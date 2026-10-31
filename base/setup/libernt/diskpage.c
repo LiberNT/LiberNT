@@ -802,6 +802,10 @@ ConvertEmptyDisk(
     return TRUE;
 }
 
+IsInstallTargetPartition(
+    _In_ PSETUPDATA pSetupData,
+    _In_ PPARTENTRY PartEntry);
+
 static BOOLEAN
 CreateRegionPartition(
     _In_ HWND hwndDlg,
@@ -838,7 +842,14 @@ CreateRegionPartition(
         goto Failed;
 
     if (Region->Volume)
-        PlanVolumeFormat(Region->Volume, L"NTFS", NULL);
+    {
+        /* A partition created for the install gets the system/install volume's file system; a data partition
+         * keeps the data-volume default.  See IsInstallTargetPartition(). */
+        if (IsInstallTargetPartition(pSetupData, Region))
+            PlanSystemVolumeFormat(Region->Volume);
+        else
+            PlanVolumeFormat(Region->Volume, L"NTFS", NULL);
+    }
 
     *pRegion = Region;
     return TRUE;
@@ -972,6 +983,66 @@ DoDeletePartition(
     RedrawDiskList(hwndDlg, pSetupData, FreeEntry);
 }
 
+
+/* The file system a system/install volume is planned with.  A build can set LIBERNT_DEFAULT_SYSTEM_FS
+ * (see CMakeLists.txt) to exercise another provider, and LIBERNT_SYSTEM_FS overrides it at run time.
+ * LIBERNT_DEFAULT_SYSTEM_FS_HELPER */
+static VOID
+PlanSystemVolumeFormat(
+    _In_ PVOLENTRY Volume)
+{
+    WCHAR SystemFs[16];
+#ifdef LIBERNT_DEFAULT_SYSTEM_FS
+    if (GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs)) == 0)
+        StringCchCopyW(SystemFs, ARRAYSIZE(SystemFs), L"" LIBERNT_DEFAULT_SYSTEM_FS);
+#else
+    if (GetEnvironmentVariableW(L"LIBERNT_SYSTEM_FS", SystemFs, ARRAYSIZE(SystemFs)) == 0)
+        StringCchCopyW(SystemFs, ARRAYSIZE(SystemFs), L"FAT32");
+#endif
+    PlanVolumeFormat(Volume, SystemFs, L"System");
+}
+
+/*
+ * E5_INSTALL_FORMAT: whether a Format press is planning the volume the install will land on.
+ *
+ * IsSystemPartitionEntry() only recognises a GPT system partition.  On an MBR disk the system partition is the
+ * *active* one, and nothing is active until InitSystemPartition runs later in the flow, so a Format on the very
+ * partition the user is about to install to planned the data-volume default and the "Ready to install" page then
+ * said "created and formatted as NTFS" (measured on a blank 1.5 GB MBR disk).
+ *
+ * The install target at this point is the recorded system partition, a GPT system partition, or -- on a disk that
+ * has no system partition yet -- the single partition this session created on it.  Anything else is a data
+ * volume and keeps the data-volume default.
+ */
+static BOOLEAN
+IsInstallTargetPartition(
+    _In_ PSETUPDATA pSetupData,
+    _In_ PPARTENTRY PartEntry)
+{
+    PLIST_ENTRY Entry;
+    ULONG Partitioned = 0;
+
+    if (PartEntry == pSetupData->PartitionList->SystemPartition || IsSystemPartitionEntry(PartEntry))
+        return TRUE;
+
+    /*
+     * Otherwise it is the partition this session created on a disk that had none: the user has one partition to
+     * install to, and InitSystemPartition will later mark exactly this one active.  The list bookkeeping is not
+     * used for the decision because on a fresh disk it still points at whatever the disk held before.
+     */
+    if (!PartEntry->New || !PartEntry->DiskEntry)
+        return FALSE;
+
+    for (Entry = PartEntry->DiskEntry->PrimaryPartListHead.Flink;
+         Entry != &PartEntry->DiskEntry->PrimaryPartListHead;
+         Entry = Entry->Flink)
+    {
+        if (CONTAINING_RECORD(Entry, PARTENTRY, ListEntry)->IsPartitioned)
+            Partitioned++;
+    }
+    return Partitioned == 1;
+}
+
 static VOID
 DoFormatPartition(
     _In_ HWND hwndDlg,
@@ -987,8 +1058,14 @@ DoFormatPartition(
     if (SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON, IDCANCEL, NULL, Text) != IDOK)
         return;
 
-    if (IsSystemPartitionEntry(PartEntry))
-        PlanVolumeFormat(PartEntry->Volume, L"FAT32", L"System");
+    if (IsInstallTargetPartition(pSetupData, PartEntry))
+    {
+        /* Which file system the install/system volume gets: the same decision the unattended seed and
+         * ApplyInstallSelection make, so "Format" on the install target and the install agree.  The environment
+         * variable lets a test medium pick one without a rebuild (LIBERNT_SYSTEM_FS=F2FS); the compile-time
+         * default is FAT32 unless a build sets LIBERNT_DEFAULT_SYSTEM_FS. */
+        PlanSystemVolumeFormat(PartEntry->Volume);
+    }
     else
         PlanVolumeFormat(PartEntry->Volume, L"NTFS", NULL);
 
