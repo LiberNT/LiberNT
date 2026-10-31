@@ -65,6 +65,9 @@ if(REACTOS_USE_WDDM)
 endif()
 add_subdirectory(rpi5gltest)
 add_subdirectory(wglgears)
-include(glmark2-reactos.cmake)
+# LOCAL BUILD FIX (f2fsnt work, not an upstream proposal): glmark2's C++ hits a GCC 13 libstdc++
+# conflict (std::copysign/std::hypot "conflicts with a previous declaration").  It is a benchmark
+# application and not needed on a boot CD that exists to load a filesystem driver.
+# include(glmark2-reactos.cmake)
 add_subdirectory(xcopy)
 add_subdirectory(i2cloop)
