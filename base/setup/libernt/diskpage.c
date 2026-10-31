@@ -1459,6 +1459,19 @@ ApplyInstallSelection(
         }
     }
 
+    /*
+     * E5_INSTALL_FORMAT: the volume this page is about to install to carries the install file system, whatever the
+     * disk style.  The plan made when the partition was created (CreateRegionPartition) is the *data-volume* default,
+     * which is right for a data partition and wrong for this one: on GPT the wizard's ESP is the system partition and
+     * the install partition is a different devnode, so nothing else re-plans it -- measured on a blank GPT disk, the
+     * summary read "Drive 0 Partition 3 (1.3 GB) is created and formatted as NTFS".
+     *
+     * This runs after the warnings above and only for the selected volume, so every other partition on the disk
+     * keeps the data-volume default.  It goes through PlanSystemVolumeFormat(), so the name still comes from
+     * LIBERNT_DEFAULT_SYSTEM_FS / LIBERNT_SYSTEM_FS and the unattended seed and this path agree.
+     */
+    PlanSystemVolumeFormat(Volume);
+
     InstallPartition = PartEntry;
     return TRUE;
 }
