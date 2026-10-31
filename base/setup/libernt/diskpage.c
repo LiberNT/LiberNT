@@ -15,7 +15,9 @@
 
 #include "resource.h"
 
-#define NDEBUG
+/* E4_TRACE_ENABLED: the unattended layout decision is compiled out by NDEBUG otherwise, and "the seed created one
+ * partition instead of two" is exactly the kind of silent misbehaviour an enterprise deployment cannot diagnose. */
+#define DBG 1
 #include <debug.h>
 
 #define DISK_MEGABYTE   (1024ULL * 1024ULL)
@@ -684,6 +686,91 @@ FindPartitionAt(
     }
 
     return NULL;
+}
+
+static VOID
+PlanSystemVolumeFormat(
+    _In_ PVOLENTRY Volume);
+
+/* Unattended seeds that start from a blank disk need two partitions, not one: a FAT boot partition for the boot
+ * chain (base/setup/lib/bootsup.c installs FreeLoader onto FAT and FAT32 only) and the system root behind it,
+ * which may be F2FS.  `BootPartitionSize` in the seed says how big the first one is; this turns the free region
+ * the disk page found into that pair and returns the install partition.  Without the key the single-partition
+ * behaviour is untouched. */
+static PPARTENTRY
+SplitFreeRegionForBootPartition(
+    _Inout_ PSETUPDATA pSetupData,
+    _Inout_ PPARTENTRY Region)
+{
+    PPARTLIST List = pSetupData->PartitionList;
+    PPARTENTRY BootPart, InstallPart = NULL;
+    ULONGLONG BootBytes, InstallBytes = 0;
+    PLIST_ENTRY PartLink;
+    BOOLEAN HaveInstall = FALSE;
+    /* The boot partition stays FAT16 up to the size where the formatter would rather use FAT32; either way the
+     * setup's boot-code step recognises it (bootsup.c:1962-1988). */
+    /* The formatter's names, not the partition types: fmifs knows "FAT" (12/16) and "FAT32", and `fsrec.c:336`
+     * maps them onto the MBR types (0x04/0x06/0x0E and 0x0B/0x0C).  Passing "FAT16" reached fmifs as an unknown
+     * file system and the format of the boot partition failed. */
+    PCWSTR BootFs = (pSetupData->USetupData.BootPartitionSize > 2048) ? L"FAT32" : L"FAT";
+
+    DPRINT1("E4_UNATTEND_LAYOUT: asked for a %lu MiB boot partition, free region %p partitioned=%d\n",
+            pSetupData->USetupData.BootPartitionSize, Region, Region ? Region->IsPartitioned : -1);
+    if (pSetupData->USetupData.BootPartitionSize == 0 || !Region || Region->IsPartitioned)
+        return NULL;
+
+    BootBytes = (ULONGLONG)pSetupData->USetupData.BootPartitionSize * 1024ULL * 1024ULL;
+    /* Leave room for a system root as well: a boot partition that eats the disk is a misconfigured seed. */
+    if (GetPartEntrySizeInBytes(Region) < BootBytes + (256ULL * 1024ULL * 1024ULL))
+        return NULL;
+
+    BootPart = Region;
+    if (!CreatePartition(List, BootPart, BootBytes, 0) || !BootPart->IsPartitioned)
+    {
+        DPRINT1("E4_UNATTEND_LAYOUT: creating the %lu MiB boot partition failed\n", pSetupData->USetupData.BootPartitionSize);
+        return NULL;
+    }
+    if (BootPart->Volume)
+        PlanVolumeFormat(BootPart->Volume, BootFs, L"System");
+    /* The partition has to be the *active* one, because that is how InitSystemPartition recognises the system
+     * partition (FindSupportedSystemPartition: "an active partition with a supported file system").  Do not set
+     * List->SystemPartition to it: that field is the "old active" hint InitSystemPartition passes to
+     * SetActivePartition, and with it already pointing here the flag write is skipped as a no-op. */
+    BootPart->BootIndicator = TRUE;
+    /* Record it as the system partition too: FindSupportedSystemPartition prefers the install partition when both
+     * live on the same disk, which is exactly our case. */
+    List->SystemPartition = BootPart;
+    /* Marking it active is InitSystemPartition's job later in the flow (it runs inside setuplib, where
+     * SetActivePartition lives, and it also keeps the "old active partition" bookkeeping straight). */
+
+    /* The install partition is whatever is left on the same disk. */
+    for (PartLink = BootPart->DiskEntry->PrimaryPartListHead.Flink;
+         PartLink != &BootPart->DiskEntry->PrimaryPartListHead;
+         PartLink = PartLink->Flink)
+    {
+        PPARTENTRY PartEntry = CONTAINING_RECORD(PartLink, PARTENTRY, ListEntry);
+        ULONGLONG Size;
+
+        if (PartEntry->IsPartitioned || PartitionCreateChecks(PartEntry, 0ULL, 0) != NOT_AN_ERROR)
+            continue;
+        Size = GetPartEntrySizeInBytes(PartEntry);
+        if (!HaveInstall || Size > InstallBytes)
+        {
+            InstallBytes = Size;
+            InstallPart = PartEntry;
+            HaveInstall = TRUE;
+        }
+    }
+    if (!InstallPart)
+        return NULL;
+    if (!CreatePartition(List, InstallPart, 0ULL, 0) || !InstallPart->IsPartitioned)
+        return NULL;
+    if (InstallPart->Volume)
+        PlanSystemVolumeFormat(InstallPart->Volume);
+
+    DPRINT1("E4_UNATTEND_LAYOUT: boot partition %lu (%lu MiB, %S, active), install partition %lu\n",
+            BootPart->PartitionNumber, pSetupData->USetupData.BootPartitionSize, BootFs, InstallPart->PartitionNumber);
+    return InstallPart;
 }
 
 static BOOLEAN
@@ -1471,6 +1558,21 @@ DiskPageProc(
                 }
                 if (PartEntry && IsContainerPartition(PartEntry->PartitionType))
                     PartEntry = NULL;
+                /* A seed that asks for a boot partition gets the two-partition layout created for it, and the
+                 * install partition it returns is the one selected below. */
+                if (!PartEntry && pSetupData->USetupData.AutoPartition)
+                {
+                    PPARTENTRY Free = FindDefaultInstallRegion(pSetupData->PartitionList);
+                    PPARTENTRY Split = SplitFreeRegionForBootPartition(pSetupData, Free);
+
+                    if (Split)
+                    {
+                        /* The list was drawn before the two partitions existed, so it has to be drawn again or
+                         * SelectRegion has no row to match and the page never advances. */
+                        RedrawDiskList(hwndDlg, pSetupData, Split);
+                        PartEntry = Split;
+                    }
+                }
                 if (!PartEntry && pSetupData->USetupData.AutoPartition)
                     PartEntry = FindDefaultInstallRegion(pSetupData->PartitionList);
                 if (PartEntry)

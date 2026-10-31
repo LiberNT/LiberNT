@@ -130,6 +130,11 @@ typedef struct _USETUP_DATA
     LONG FormatPartition;
     LONG AutoPartition;
     LONG FsType;
+    /* Size in MiB of a FAT boot partition to create ahead of the install partition when an unattended seed starts
+     * from a disk with no partitions.  Zero keeps the single-partition behaviour.  The boot chain lives on FAT
+     * (base/setup/lib/bootsup.c installs FreeLoader onto FAT and FAT32 only), so a seed that wants a bootable
+     * F2FS system needs this: one partition for the chain, one for the system root. */
+    ULONG BootPartitionSize;
     BOOLEAN SelfTest;
     BOOLEAN Upgrade;
 
