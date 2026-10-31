@@ -15,9 +15,16 @@
 
 #include "resource.h"
 
-/* E4_TRACE_ENABLED: the unattended layout decision is compiled out by NDEBUG otherwise, and "the seed created one
- * partition instead of two" is exactly the kind of silent misbehaviour an enterprise deployment cannot diagnose. */
+/* The E4_UNATTEND_LAYOUT lines in this file are a measurement channel, not release output: NDEBUG swallows them in
+ * a normal build, and a build that passes -DREACTOS_SETUP_TRACE (CMake option REACTOS_SETUP_TRACE, off by
+ * default) compiles them in so the layout decision can be followed on the serial log.  A release medium carries
+ * neither the prints nor their strings; the build check greps the binary for them. */
+#ifdef REACTOS_SETUP_TRACE
+#undef DBG
 #define DBG 1
+#else
+#define NDEBUG
+#endif
 #include <debug.h>
 
 #define DISK_MEGABYTE   (1024ULL * 1024ULL)

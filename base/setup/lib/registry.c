@@ -28,21 +28,6 @@
 /* INCLUDES *****************************************************************/
 
 #include "precomp.h"
-
-/* SETUP_REGISTRY_PROBE: the wizard reports one ERROR_NUMBER for the whole registry phase, so with this defined each
- * failure point inside RegInitializeRegistry carries a distinct status of its own.  Off by default: the shipped
- * setup reports the same statuses it always did, and a measurement run configures it on. */
-#ifdef SETUP_REGISTRY_PROBE
-#define STATUS_SE_RESTORE_PRIVILEGE ((NTSTATUS)0xC000F201L)
-#define STATUS_SE_BACKUP_PRIVILEGE  ((NTSTATUS)0xC000F202L)
-#define STATUS_PROTO_HIVE           ((NTSTATUS)0xC000F203L)
-#define STATUS_HIVE_FILE            ((NTSTATUS)0xC000F204L)
-#define STATUS_HIVE_ACCESS          ((NTSTATUS)0xC000F211L)
-#define STATUS_HIVE_PRIVILEGE       ((NTSTATUS)0xC000F212L)
-#define STATUS_HIVE_HANDLE          ((NTSTATUS)0xC000F213L)
-#define STATUS_HIVE_PARAMETER       ((NTSTATUS)0xC000F214L)
-#endif
-
 #include "filesup.h"
 #include "infsupp.h"
 #include "regutil.h"
@@ -733,11 +718,7 @@ RegInitializeRegistry(
     {
         DPRINT1("RtlAdjustPrivilege(SE_RESTORE_PRIVILEGE) failed (Status 0x%08lx)\n", Status);
         /* Exit prematurely here.... */
-#ifdef SETUP_REGISTRY_PROBE
-        return STATUS_SE_RESTORE_PRIVILEGE;
-#else
         return Status;
-#endif
     }
 
     /* Acquire backup privilege */
@@ -747,11 +728,7 @@ RegInitializeRegistry(
         DPRINT1("RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE) failed (Status 0x%08lx)\n", Status);
         RtlAdjustPrivilege(SE_RESTORE_PRIVILEGE, PrivilegeSet[0], FALSE, &PrivilegeSet[0]);
         /* Exit prematurely here.... */
-#ifdef SETUP_REGISTRY_PROBE
-        return STATUS_SE_BACKUP_PRIVILEGE;
-#else
         return Status;
-#endif
     }
 
     /*
@@ -779,11 +756,7 @@ RegInitializeRegistry(
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("NtCreateKey() failed to create the proto-hive (Status %lx)\n", Status);
-#ifdef SETUP_REGISTRY_PROBE
-        return STATUS_PROTO_HIVE;
-#else
         goto Quit;
-#endif
     }
     NtFlushKey(KeyHandle);
 
@@ -799,23 +772,6 @@ RegInitializeRegistry(
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("CreateRegistryFile(%S) failed, Status 0x%08lx\n", RegistryHives[i].HiveName, Status);
-            /* SETUP_REGISTRY_PROBE: the hive files could not be created on the destination, and the status the
-             * config manager returned is what says why; the wizard prints one number, so the common ones get a
-             * bucket of their own.  Without the probe this falls through to the original path. */
-            NtDeleteKey(KeyHandle);
-            NtClose(KeyHandle);
-#ifdef SETUP_REGISTRY_PROBE
-            switch (Status)
-            {
-                case STATUS_ACCESS_DENIED:      return STATUS_HIVE_ACCESS;
-                case STATUS_PRIVILEGE_NOT_HELD: return STATUS_HIVE_PRIVILEGE;
-                case STATUS_INVALID_HANDLE:     return STATUS_HIVE_HANDLE;
-                case STATUS_INVALID_PARAMETER:  return STATUS_HIVE_PARAMETER;
-                default:                        return STATUS_HIVE_FILE;
-            }
-#else
-            goto Quit;
-#endif
             /* Exit prematurely here.... */
             /* That is now done, remove the proto-hive */
             NtDeleteKey(KeyHandle);
