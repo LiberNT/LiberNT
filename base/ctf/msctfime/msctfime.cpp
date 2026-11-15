@@ -119,7 +119,7 @@ Inquire(
         }
         case LANGID_KOREAN: // Korean
         {
-            lpIMEInfo->fdwProperty = IME_PROP_COMPLETE_ON_UNSELECT | IME_PROP_SPECIAL_UI |
+            lpIMEInfo->fdwProperty = IME_PROP_COMPLETE_ON_UNSELECT | IME_PROP_CANDLIST_START_FROM_1 |
                                      IME_PROP_AT_CARET | IME_PROP_NEED_ALTKEY |
                                      IME_PROP_KBD_CHAR_FIRST;
             lpIMEInfo->fdwConversionCaps = IME_CMODE_FULLSHAPE | IME_CMODE_NATIVE;
@@ -132,7 +132,7 @@ Inquire(
         case LANGID_CHINESE_SIMPLIFIED: // Simplified Chinese
         case LANGID_CHINESE_TRADITIONAL: // Traditional Chinese
         {
-            lpIMEInfo->fdwProperty = IME_PROP_SPECIAL_UI | IME_PROP_AT_CARET |
+            lpIMEInfo->fdwProperty = IME_PROP_CANDLIST_START_FROM_1 | IME_PROP_AT_CARET |
                                      IME_PROP_NEED_ALTKEY | IME_PROP_KBD_CHAR_FIRST;
             lpIMEInfo->fdwConversionCaps = IME_CMODE_FULLSHAPE | IME_CMODE_NATIVE;
             lpIMEInfo->fdwSentenceCaps = SELECT_CAP_CONVERSION;
