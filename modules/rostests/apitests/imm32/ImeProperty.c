@@ -63,9 +63,9 @@ START_TEST(ImeProperty)
         HKL hKL = LoadKeyboardLayoutW(s_Layouts[i].pszKlid, KLF_NOTELLSHELL);
 
         winetest_push_context("%ls", s_Layouts[i].pszKlid);
+        ok(hKL != NULL, "LoadKeyboardLayoutW failed with error %lu\n", GetLastError());
         if (!hKL)
         {
-            skip("cannot load the layout\n");
             winetest_pop_context();
             continue;
         }
