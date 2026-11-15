@@ -760,6 +760,14 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout Text",0x00000000,%KOREAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5063"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout File",0x00000000,"kbdus.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout Text",0x00000000,%CHINESE_TRADITIONAL_US%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5065"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout File",0x00000000,"kbdus.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout Text",0x00000000,%CHINESE_SIMPLIFIED_US%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5072"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout File",0x00000000,"kbdne.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout Text",0x00000000,%DUTCH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5008"
@@ -2862,6 +2870,8 @@ CANADIAN_FRENCH = "Canadian French (Legacy)"
 CANADIAN_MULTILINGUAL = "Canadian Multilingual Standard"
 COLEMAK = "Colemak"
 CROATIAN = "Croatian"
+CHINESE_SIMPLIFIED_US = "Chinese (Simplified) - US Keyboard"
+CHINESE_TRADITIONAL_US = "Chinese (Traditional) - US Keyboard"
 CZECH = "Czech"
 CZECH_QWERTY = "Czech (QWERTY)"
 DANISH = "Danish"
