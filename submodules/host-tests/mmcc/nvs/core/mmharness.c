@@ -352,6 +352,7 @@ static const TEST_ENTRY Tests[] =
     { "paging", TestPaging, 0 },
     { "section", TestSection, 0 },
     { "image", TestImage, 0 },
+    { "noexec", TestNoExecImage, 0 },
     { "stress", TestStress, 0 },
     { "ccmm", TestCcOnMm, 0 },
     { "ntfile", TestNtFile, 0 },
