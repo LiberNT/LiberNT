@@ -1924,7 +1924,8 @@ BOOL IntRegisterShellHookWindow(HWND hWnd)
 BOOL IntDeRegisterShellHookWindow(HWND hWnd)
 {
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
-    PDESKTOP Desktop = pti->rpdesk;
+    PWND Window = UserGetObjectNoErr(gHandleTable, hWnd, TYPE_WINDOW);
+    PDESKTOP Desktop = Window ? Window->head.rpdesk : (pti ? pti->rpdesk : NULL);
     PLIST_ENTRY ListEntry;
     PSHELL_HOOK_WINDOW Current;
 

@@ -566,7 +566,8 @@ UserFreeWindowInfo(PTHREADINFO ti, PWND Wnd)
 
     if (!Wnd) return;
 
-    if (ClientInfo->CallbackWnd.pWnd == DesktopHeapAddressToUser(Wnd))
+    if (PsGetCurrentThreadWin32Thread() != NULL && PsGetCurrentProcessWin32Process() != NULL &&
+        ClientInfo->CallbackWnd.pWnd == DesktopHeapAddressToUser(Wnd))
     {
         ClientInfo->CallbackWnd.hWnd = NULL;
         ClientInfo->CallbackWnd.pWnd = NULL;
@@ -603,6 +604,7 @@ LRESULT co_UserFreeWindow(PWND Window,
    PWND Child;
    PMENU Menu;
    BOOLEAN BelongsToThreadData;
+   BOOLEAN CoReferenced;
    USER_REFERENCE_ENTRY Ref;
 
    ASSERT(Window);
@@ -844,7 +846,11 @@ LRESULT co_UserFreeWindow(PWND Window,
    WndSetChild(Window, NULL);
    WndSetLastActive(Window, NULL);
 
-   UserRefObjectCo(Window, &Ref);
+   CoReferenced = PsGetCurrentThreadWin32Thread() != NULL;
+   if (CoReferenced)
+      UserRefObjectCo(Window, &Ref);
+   else
+      UserReferenceObject(Window);
    UserMarkObjectDestroy(Window);
 
    IntDestroyScrollBars(Window);
@@ -873,7 +879,10 @@ LRESULT co_UserFreeWindow(PWND Window,
 //   ASSERT(Window != NULL);
    UserFreeWindowInfo(Window->head.pti, Window);
 
-   UserDerefObjectCo(Window);
+   if (CoReferenced)
+      UserDerefObjectCo(Window);
+   else
+      UserDereferenceObject(Window);
    UserDeleteObject(UserHMGetHandle(Window), TYPE_WINDOW);
 
    return 0;

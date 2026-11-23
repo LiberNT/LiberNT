@@ -588,9 +588,10 @@ UserClipboardFreeWindow(PWND pWindow)
 {
     PWINSTATION_OBJECT pWinStaObj;
 
-    pWinStaObj = IntGetWinStaForCbAccess();
+    pWinStaObj = pWindow->head.rpdesk ? pWindow->head.rpdesk->rpwinstaParent : NULL;
     if (!pWinStaObj)
         return;
+    ObReferenceObject(pWinStaObj);
 
     if (pWindow == pWinStaObj->spwndClipOwner)
     {
