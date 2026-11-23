@@ -52,6 +52,7 @@ list(APPEND SOURCE
     DestroyCursorIcon.c
     DestroyActiveWindow.c
     DestroyWindow.c
+    WinStaGlobalAtoms.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
     DisplayConfigTarget.c
