@@ -754,6 +754,11 @@ LRESULT co_UserFreeWindow(PWND Window,
    {
       PDESKTOPINFO pDeskInfo = Window->head.rpdesk->pDeskInfo;
 
+      if (Window->head.rpdesk->spwndTrack == Window)
+      {
+         Window->head.rpdesk->dwDTFlags &= ~(DF_TME_LEAVE | DF_TME_HOVER);
+         Window->head.rpdesk->spwndTrack = NULL;
+      }
       if (pDeskInfo->spwndShell == Window)
       {
          pDeskInfo->spwndShell = NULL;
