@@ -282,8 +282,11 @@ co_UserEndDesktopThread(_In_ PTHREADINFO pti)
     ASSERT(pti == PsGetCurrentThreadWin32Thread());
     if (Session == NULL)
         return;
+    if (gpdeskInputDesktop && gpdeskInputDesktop->dwSessionId == Session->SessionId)
+        IntReleaseInputDesktop();
     co_IntDestroyPendingDesktops(Session);
     UserSetDesktopThread(Session, NULL);
+    ASSERT(Session->DesktopThread == NULL && IsListEmpty(&Session->DesktopsToDestroy));
 }
 
 static BOOL
@@ -3420,7 +3423,8 @@ NtUserSwitchDesktop(HDESK hdesk)
     /* The first time SwitchDesktop is called, gpdeskInputDesktop is NULL */
     if (gpdeskInputDesktop != NULL)
     {
-        if ((gpdeskInputDesktop->pDeskInfo->spwnd->style & WS_VISIBLE) == WS_VISIBLE)
+        if (gpdeskInputDesktop->pDeskInfo && gpdeskInputDesktop->pDeskInfo->spwnd &&
+            (gpdeskInputDesktop->pDeskInfo->spwnd->style & WS_VISIBLE) == WS_VISIBLE)
             bRedrawDesktop = TRUE;
 
         /* Hide the previous desktop window */

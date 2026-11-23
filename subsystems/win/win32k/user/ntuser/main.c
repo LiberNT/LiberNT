@@ -983,6 +983,20 @@ ExitThreadCallback(PETHREAD Thread)
 
     TRACE_CH(UserThread, "Destroying pti 0x%p eThread 0x%p\n", ptiCurrent, Thread);
 
+    {
+        PUSER_SESSION Session = UserGetCurrentSession();
+
+        ASSERT(UserIsEnteredExclusive());
+        if (Session && Session->DesktopThread == ptiCurrent)
+            co_UserEndDesktopThread(ptiCurrent);
+    }
+
+    if (ptiRawInput == ptiCurrent)
+    {
+        ASSERT(UserIsEnteredExclusive());
+        ASSERT(ptiCurrent->TIF_flags & TIF_SYSTEMTHREAD);
+        ptiRawInput = NULL;
+    }
     ptiCurrent->TIF_flags |= TIF_INCLEANUP;
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
     if (ptiCurrent == ptiRawInput)
