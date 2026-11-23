@@ -50,6 +50,7 @@ extern void func_DestroyCursorIcon(void);
 extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
 extern void func_WinStaGlobalAtoms(void);
+extern void func_InvalidWindowReturn(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
 extern void func_DpiHostingBehavior(void);
@@ -249,6 +250,7 @@ const struct test winetest_testlist[] =
     { "DestroyActiveWindow", func_DestroyActiveWindow },
     { "DestroyWindow", func_DestroyWindow },
     { "WinStaGlobalAtoms", func_WinStaGlobalAtoms },
+    { "InvalidWindowReturn", func_InvalidWindowReturn },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
     { "DpiHostingBehavior", func_DpiHostingBehavior },

@@ -53,6 +53,7 @@ list(APPEND SOURCE
     DestroyActiveWindow.c
     DestroyWindow.c
     WinStaGlobalAtoms.c
+    InvalidWindowReturn.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
     DisplayConfigTarget.c
