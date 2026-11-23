@@ -42,6 +42,7 @@ struct rot_entry
     DWORD              cookie; /* cookie identifying this object */
     FILETIME           last_modified;
     LONG               refs;
+    DWORD              session; /* terminal session of the client that registered it */
 };
 
 static struct list RunningObjectTable = LIST_INIT(RunningObjectTable);
@@ -66,6 +67,23 @@ static inline void rot_entry_release(struct rot_entry *rot_entry)
         free(rot_entry->moniker_data);
         free(rot_entry);
     }
+}
+
+static DWORD irot_client_session(IrotHandle h)
+{
+    DWORD session = ~0u, length = 0;
+    HANDLE token;
+
+    if (RpcImpersonateClient(h) != RPC_S_OK)
+        return ~0u;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token))
+    {
+        if (!GetTokenInformation(token, TokenSessionId, &session, sizeof(session), &length))
+            session = ~0u;
+        CloseHandle(token);
+    }
+    RpcRevertToSelf();
+    return session;
 }
 
 HRESULT __cdecl IrotRegister(
@@ -119,6 +137,7 @@ HRESULT __cdecl IrotRegister(
     }
     rot_entry->moniker_data->ulCntData = data->ulCntData;
     memcpy(&rot_entry->moniker_data->abData, data->abData, data->ulCntData);
+    rot_entry->session = irot_client_session(h);
 
     EnterCriticalSection(&csRunningObjectTable);
 
@@ -126,6 +145,7 @@ HRESULT __cdecl IrotRegister(
 
     LIST_FOR_EACH_ENTRY(existing_rot_entry, &RunningObjectTable, struct rot_entry, entry)
     {
+        if (existing_rot_entry->session != rot_entry->session) continue;
         if ((existing_rot_entry->moniker_data->ulCntData == data->ulCntData) &&
             !memcmp(&data->abData, &existing_rot_entry->moniker_data->abData, data->ulCntData))
         {
@@ -199,6 +219,7 @@ HRESULT __cdecl IrotIsRunning(
 {
     const struct rot_entry *rot_entry;
     HRESULT hr = S_FALSE;
+    DWORD session = irot_client_session(h);
 
     WINE_TRACE("\n");
 
@@ -206,6 +227,7 @@ HRESULT __cdecl IrotIsRunning(
 
     LIST_FOR_EACH_ENTRY(rot_entry, &RunningObjectTable, const struct rot_entry, entry)
     {
+        if (rot_entry->session != session) continue;
         if ((rot_entry->moniker_data->ulCntData == data->ulCntData) &&
             !memcmp(&data->abData, &rot_entry->moniker_data->abData, data->ulCntData))
         {
@@ -225,6 +247,7 @@ HRESULT __cdecl IrotGetObject(
     IrotCookie *cookie)
 {
     const struct rot_entry *rot_entry;
+    DWORD session = irot_client_session(h);
 
     WINE_TRACE("%p\n", moniker_data);
 
@@ -235,6 +258,7 @@ HRESULT __cdecl IrotGetObject(
     LIST_FOR_EACH_ENTRY(rot_entry, &RunningObjectTable, const struct rot_entry, entry)
     {
         HRESULT hr = S_OK;
+        if (rot_entry->session != session) continue;
         if ((rot_entry->moniker_data->ulCntData == moniker_data->ulCntData) &&
             !memcmp(&moniker_data->abData, &rot_entry->moniker_data->abData, moniker_data->ulCntData))
         {
@@ -266,13 +290,14 @@ HRESULT __cdecl IrotNoteChangeTime(
     const FILETIME *last_modified_time)
 {
     struct rot_entry *rot_entry;
+    DWORD session = irot_client_session(h);
 
     WINE_TRACE("%ld %p\n", cookie, last_modified_time);
 
     EnterCriticalSection(&csRunningObjectTable);
     LIST_FOR_EACH_ENTRY(rot_entry, &RunningObjectTable, struct rot_entry, entry)
     {
-        if (rot_entry->cookie == cookie)
+        if (rot_entry->cookie == cookie && rot_entry->session == session)
         {
             rot_entry->last_modified = *last_modified_time;
             LeaveCriticalSection(&csRunningObjectTable);
@@ -291,6 +316,7 @@ HRESULT __cdecl IrotGetTimeOfLastChange(
 {
     const struct rot_entry *rot_entry;
     HRESULT hr = MK_E_UNAVAILABLE;
+    DWORD session = irot_client_session(h);
 
     WINE_TRACE("%p\n", moniker_data);
 
@@ -299,6 +325,7 @@ HRESULT __cdecl IrotGetTimeOfLastChange(
     EnterCriticalSection(&csRunningObjectTable);
     LIST_FOR_EACH_ENTRY(rot_entry, &RunningObjectTable, const struct rot_entry, entry)
     {
+        if (rot_entry->session != session) continue;
         if ((rot_entry->moniker_data->ulCntData == moniker_data->ulCntData) &&
             !memcmp(&moniker_data->abData, &rot_entry->moniker_data->abData, moniker_data->ulCntData))
         {
@@ -320,13 +347,14 @@ HRESULT __cdecl IrotEnumRunning(
     HRESULT hr = S_OK;
     ULONG moniker_count = 0;
     ULONG i = 0;
+    DWORD session = irot_client_session(h);
 
     WINE_TRACE("\n");
 
     EnterCriticalSection(&csRunningObjectTable);
 
     LIST_FOR_EACH_ENTRY( rot_entry, &RunningObjectTable, const struct rot_entry, entry )
-        moniker_count++;
+        if (rot_entry->session == session) moniker_count++;
 
     *list = MIDL_user_allocate(FIELD_OFFSET(InterfaceList, interfaces[moniker_count]));
     if (*list)
@@ -334,6 +362,7 @@ HRESULT __cdecl IrotEnumRunning(
         (*list)->size = moniker_count;
         LIST_FOR_EACH_ENTRY( rot_entry, &RunningObjectTable, const struct rot_entry, entry )
         {
+            if (rot_entry->session != session) continue;
             (*list)->interfaces[i] = MIDL_user_allocate(FIELD_OFFSET(InterfaceData, abData[rot_entry->moniker->ulCntData]));
             if (!(*list)->interfaces[i])
             {
