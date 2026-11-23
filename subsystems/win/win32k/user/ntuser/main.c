@@ -281,6 +281,8 @@ UserProcessDestroy(PEPROCESS Process)
     /* Clean up the process icon cache */
     IntCleanupCurIconCache(ppiCurrent);
 
+    IntUnmapProcessDesktopViews(ppiCurrent);
+
     return STATUS_SUCCESS;
 }
 

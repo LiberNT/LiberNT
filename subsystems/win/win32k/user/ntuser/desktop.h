@@ -136,6 +136,7 @@ co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL Redraw);
 NTSTATUS FASTCALL
 IntHideDesktop(PDESKTOP Desktop);
 
+VOID IntUnmapProcessDesktopViews(_Inout_ PPROCESSINFO ppi);
 BOOL IntSetThreadDesktop(IN HDESK hDesktop,
                          IN BOOL FreeOnFailure);
 

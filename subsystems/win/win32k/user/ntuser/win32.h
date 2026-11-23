@@ -229,6 +229,7 @@ typedef struct _W32HEAP_USER_MAPPING
     PVOID UserMapping;
     ULONG_PTR Limit;
     ULONG Count;
+    struct _DESKTOP* Desktop;
 } W32HEAP_USER_MAPPING, *PW32HEAP_USER_MAPPING;
 
 

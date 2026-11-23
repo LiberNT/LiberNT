@@ -3606,6 +3606,8 @@ IntUnmapDesktopView(IN PDESKTOP pdesk)
     {
         if (HeapMapping->KernelMapping == (PVOID)pdesk->pheapDesktop)
         {
+            ASSERT(HeapMapping->Desktop == pdesk);
+            ASSERT(HeapMapping->Count != 0);
             if (--HeapMapping->Count == 0)
             {
                 *PrevLink = HeapMapping->Next;
@@ -3626,6 +3628,32 @@ IntUnmapDesktopView(IN PDESKTOP pdesk)
     }
 
     return Status;
+}
+
+VOID
+IntUnmapProcessDesktopViews(
+    _Inout_ PPROCESSINFO ppi)
+{
+    PW32HEAP_USER_MAPPING HeapMapping, Next;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(ppi == PsGetCurrentProcessWin32Process());
+
+    HeapMapping = ppi->HeapMappings.Next;
+    ppi->HeapMappings.Next = NULL;
+    while (HeapMapping != NULL)
+    {
+        Next = HeapMapping->Next;
+        ASSERT(HeapMapping->Desktop != NULL);
+        ASSERT(HeapMapping->Count != 0);
+        ASSERT(HeapMapping->KernelMapping == (PVOID)HeapMapping->Desktop->pheapDesktop);
+
+        TRACE("ppi 0x%p releases heap of desktop 0x%p at exit\n", ppi, HeapMapping->Desktop);
+        MmUnmapViewOfSection(PsGetCurrentProcess(), HeapMapping->UserMapping);
+        ObDereferenceObject(HeapMapping->Desktop);
+        UserHeapFree(HeapMapping);
+        HeapMapping = Next;
+    }
 }
 
 static NTSTATUS
@@ -3695,6 +3723,7 @@ IntMapDesktopView(IN PDESKTOP pdesk)
     HeapMapping->UserMapping = UserBase;
     HeapMapping->Limit = ViewSize;
     HeapMapping->Count = 1;
+    HeapMapping->Desktop = pdesk;
     *PrevLink = HeapMapping;
 
     ObReferenceObject(pdesk);
