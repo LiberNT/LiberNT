@@ -956,6 +956,17 @@ ObpDecrementHandleCount(
 /* CREATING AND CLOSING HANDLES ***********************************************/
 
 static
+PEPROCESS
+ObpHandleOwner(
+    _In_ ULONG HandleAttributes,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    if ((HandleAttributes & OBJ_KERNEL_HANDLE) && AccessMode == KernelMode)
+        return PsInitialSystemProcess;
+    return PsGetCurrentProcess();
+}
+
+static
 PHANDLE_TABLE
 ObpTableForNewHandle(
     _In_ ULONG HandleAttributes,
@@ -1002,7 +1013,7 @@ ObpCreateHandleWorker(
                                       AccessState,
                                       AccessMode,
                                       HandleAttributes,
-                                      PsGetCurrentProcess(),
+                                      ObpHandleOwner(HandleAttributes, AccessMode),
                                       OpenReason,
                                       (BOOLEAN)(Context == NULL ||
                                                 Context->Object == Object));
@@ -1032,7 +1043,7 @@ ObpCreateHandleWorker(
     {
         InterlockedExchangeAddSizeT(&Header->PointerCount,
                                     -(LONG_PTR)AdditionalReferences);
-        ObpRollbackHandleCount(Header, FoundType, PsGetCurrentProcess());
+        ObpRollbackHandleCount(Header, FoundType, ObpHandleOwner(HandleAttributes, AccessMode));
         return STATUS_PROCESS_IS_TERMINATING;
     }
 
@@ -1041,7 +1052,7 @@ ObpCreateHandleWorker(
     {
         InterlockedExchangeAddSizeT(&Header->PointerCount,
                                     -(LONG_PTR)AdditionalReferences);
-        ObpRollbackHandleCount(Header, FoundType, PsGetCurrentProcess());
+        ObpRollbackHandleCount(Header, FoundType, ObpHandleOwner(HandleAttributes, AccessMode));
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -1148,7 +1159,7 @@ ObpCreateUnnamedHandleWorker(
                                              &Granted,
                                              AccessMode,
                                              HandleAttributes,
-                                             PsGetCurrentProcess(),
+                                             ObpHandleOwner(HandleAttributes, AccessMode),
                                              OpenReason);
     if (!NT_SUCCESS(Status))
     {
@@ -1176,7 +1187,7 @@ ObpCreateUnnamedHandleWorker(
                                     -(LONG_PTR)AdditionalReferences);
         ObpRollbackHandleCount(Header,
                                ObpGetObjectTypeFromHeader(Header),
-                               PsGetCurrentProcess());
+                               ObpHandleOwner(HandleAttributes, AccessMode));
         return (Table != NULL) ? STATUS_INSUFFICIENT_RESOURCES :
                                  STATUS_PROCESS_IS_TERMINATING;
     }
@@ -2560,7 +2571,7 @@ ObDuplicateObject(
                                       &AccessState,
                                       PreviousMode,
                                       HandleAttributes,
-                                      TargetProcess,
+                                      KernelHandle ? PsInitialSystemProcess : TargetProcess,
                                       ObDuplicateHandle,
                                       TRUE);
     if (NT_SUCCESS(Status))
@@ -2602,7 +2613,9 @@ ObDuplicateObject(
         }
         else
         {
-            ObpRollbackHandleCount(Header, ObjectType, TargetProcess);
+            ObpRollbackHandleCount(Header,
+                                   ObjectType,
+                                   KernelHandle ? PsInitialSystemProcess : TargetProcess);
             Status = STATUS_INSUFFICIENT_RESOURCES;
         }
     }
