@@ -202,6 +202,8 @@ CachedWrite(CCMM_FILE *File, ULONG Cpu, ULONG64 Offset, PVOID Buffer, ULONG Leng
     return CcmmCopy(File, Offset, Length, TRUE, &Move);
 }
 
+static PSECTION_OBJECT_POINTERS CcmmPointersFreedOnRelease;
+
 static
 void
 CcmmFileRelease(PVOID Context)
@@ -209,6 +211,8 @@ CcmmFileRelease(PVOID Context)
     CCMM_FILE *File = CONTAINING_RECORD(Context, CCMM_FILE, File);
 
     MI_ATOMIC_ADD32(&File->Released, 1);
+    if (CcmmPointersFreedOnRelease != NULL)
+        memset(CcmmPointersFreedOnRelease, 0xC0, sizeof(*CcmmPointersFreedOnRelease));
 }
 
 static NTSTATUS
@@ -1329,10 +1333,18 @@ MiDereferenceControlArea(PMI_CONTROL_AREA Control)
     MiSegmentDereference(Control->Segment);
 }
 
+static
+BOOLEAN
+CcmmPointersIntact(PSECTION_OBJECT_POINTERS Pointers)
+{
+    return (ULONG_PTR)Pointers->ImageSectionObject != (ULONG_PTR)0xC0C0C0C0C0C0C0C0ULL;
+}
+
 BOOLEAN
 MmFlushImageSection(PSECTION_OBJECT_POINTERS Pointers, ULONG Type)
 {
     CHECK(Type == MmFlushForWrite);
+    CHECK(Pointers != CcmmPointersFreedOnRelease || CcmmPointersIntact(Pointers));
     return Pointers->ImageSectionObject == NULL;
 }
 
@@ -1571,7 +1583,9 @@ CcmmPurgeWithoutCache(void)
     CHECK(World.System.UnusedSegmentCount == 1);
     CHECK(CcPurgeCacheSection(&Pointers, &Offset, PAGE_SIZE, 0));
     CHECK(File.Released == 0 && World.System.UnusedSegmentCount == 1);
+    CcmmPointersFreedOnRelease = &Pointers;
     CHECK(CcPurgeCacheSection(&Pointers, NULL, 0, 0));
+    CcmmPointersFreedOnRelease = NULL;
     CHECK(File.Released == 1 && World.System.UnusedSegmentCount == 0);
     if (File.Released == 0)
         CHECK(MiSegmentPurgeUnused(&World.System, 1) == 1);

@@ -63,7 +63,7 @@ typedef PVOID HANDLE;
 static int Failures;
 #define ASSERT(x) do { if (!(x)) { printf("assertion failed: %s\n", #x); Failures++; } } while (0)
 typedef struct { LONG left, top, right, bottom; } RECT, RECTL;
-typedef struct { BOOLEAN UseDodLayout; } MINIPORT_CONTEXT;
+typedef struct { BOOLEAN UseDodLayout; BOOLEAN IsDisplayOnlyDriver; } MINIPORT_CONTEXT;
 typedef struct { MINIPORT_CONTEXT *MiniportContext; } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 typedef struct
 {
@@ -120,6 +120,7 @@ static void DxgkpReleaseSharedSurfaceSnapshot(PDXGKRNL_SHARED_SURFACE_SNAPSHOT s
 static NTSTATUS DxgkpCallMiniportShadowPresent(PDXGKRNL_ADAPTER a, DXGKARG_PRESENT_DISPLAYONLY *p, BOOLEAN *h) { (void)a; (void)p; MiniportPresents++; *h = FALSE; return STATUS_NOT_SUPPORTED; }
 static NTSTATUS DxgkpPresentDisplayOnlyToSharedPrimary(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SNAPSHOT s, DXGKARG_PRESENT_DISPLAYONLY *p) { (void)a; (void)s; (void)p; SharedPrimaryPresents++; return STATUS_SUCCESS; }
 static NTSTATUS DxgkpBlitShadowToGop(PDXGKRNL_ADAPTER a, PDXGKRNL_SHARED_SURFACE_SNAPSHOT s, RECT *r) { (void)a; (void)s; (void)r; GopBlits++; return STATUS_SUCCESS; }
+static BOOLEAN DxgkPostDisplayCoreFirmwareScanout(BOOLEAN DisplayOnlyDriver, BOOLEAN VidPnCommitted) { return DisplayOnlyDriver || !VidPnCommitted; }
 static void DxgkPresentAccountFrame(PDXGKRNL_ADAPTER a, ULONG id) { (void)a; (void)id; }
 static NTSTATUS DxgkVidPnAcquireScanoutLease(PDXGKRNL_ADAPTER a, PVOID d, ULONG id, PVOID w, ULONGLONG g, BOOLEAN *p) { (void)a; (void)d; (void)id; (void)w; (void)g; Leases++; *p = FALSE; return STATUS_SUCCESS; }
 static void DxgkVidPnReleaseScanoutLease(void) { }
