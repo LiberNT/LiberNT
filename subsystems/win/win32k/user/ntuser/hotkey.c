@@ -254,8 +254,10 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
         /* WIN and F12 keys are not hardcoded here. See comments on top of this file. */
         if (pHotKey->id == IDHK_WINKEY)
         {
+            PWINSTATION_OBJECT InputWinSta = UserGetDisplayInputWindowStation();
+
             ASSERT(!bIsDown);
-            pWnd = ValidateHwndNoErr(UserGetDisplayInputWindowStation()->ShellWindow);
+            pWnd = InputWinSta ? ValidateHwndNoErr(InputWinSta->ShellWindow) : NULL;
             if (pWnd)
             {
                TRACE("System Hot key Id %d Key %u\n", pHotKey->id, wVk );
@@ -299,7 +301,9 @@ co_UserProcessHotKeys(WORD wVk, BOOL bIsDown)
             if (pWnd)
             {
                 //  pWnd->head.rpdesk->pDeskInfo->spwndShell needs testing.
-                if (pWnd == ValidateHwndNoErr(UserGetDisplayInputWindowStation()->ShellWindow) && pHotKey->id == SC_TASKLIST)
+                PWINSTATION_OBJECT InputWinSta = UserGetDisplayInputWindowStation();
+
+                if (InputWinSta && pWnd == ValidateHwndNoErr(InputWinSta->ShellWindow) && pHotKey->id == SC_TASKLIST)
                 {
                     UserPostMessage(UserHMGetHandle(pWnd), WM_SYSCOMMAND, SC_TASKLIST, 0);
                     co_IntShellHookNotify(HSHELL_TASKMAN, 0, 0);

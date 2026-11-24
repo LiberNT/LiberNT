@@ -52,6 +52,8 @@ list(APPEND SOURCE
     DestroyCursorIcon.c
     DestroyActiveWindow.c
     DestroyWindow.c
+    DesktopHeapCreateFailure.c
+    DesktopRetireVisibility.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c
     DisplayConfigTarget.c
@@ -191,6 +193,8 @@ list(APPEND SOURCE
     WindowStationErrors.c
     WindowStationAttributes.c
     WindowStationSecurity.c
+    WindowStationOpenByName.c
+    WindowStationProcessQuery.c
     WindowPosInsertAfter.c
     WindowCreateTerminate.c
     WndProc.c

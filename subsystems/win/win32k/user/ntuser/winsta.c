@@ -20,7 +20,6 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
  */
 
 /* Winlogon SAS window */
-HWND hwndSAS = NULL;
 ULONG gulRemoteSessionId = MAXULONG;
 
 /* Full path to WindowStations directory */
@@ -235,6 +234,340 @@ UserCreateWinstaDirectory(VOID)
 
 /* OBJECT CALLBACKS ***********************************************************/
 
+static VOID
+IntCloseCsrssHandle(
+    _Inout_ PUSER_SESSION Session,
+    _Inout_ PHANDLE Handle)
+{
+    PEPROCESS CsrProcess = Session->CsrProcess;
+    KAPC_STATE ApcState;
+
+    if (*Handle == NULL)
+        return;
+    ASSERT(CsrProcess);
+    if (!Session->Ending && CsrProcess && NT_SUCCESS(PsAcquireProcessExitSynchronization(CsrProcess)))
+    {
+        KeStackAttachProcess(&CsrProcess->Pcb, &ApcState);
+        ObCloseHandle(*Handle, UserMode);
+        KeUnstackDetachProcess(&ApcState);
+        PsReleaseProcessExitSynchronization(CsrProcess);
+    }
+    *Handle = NULL;
+}
+
+static NTSTATUS
+IntOpenCsrssHandle(
+    _Inout_ PUSER_SESSION Session,
+    _In_ PVOID Object,
+    _In_ POBJECT_TYPE ObjectType,
+    _Out_ PHANDLE Handle)
+{
+    PEPROCESS CsrProcess = Session->CsrProcess;
+    KAPC_STATE ApcState;
+    NTSTATUS Status;
+
+    *Handle = NULL;
+    if (!CsrProcess || !NT_SUCCESS(PsAcquireProcessExitSynchronization(CsrProcess)))
+        return STATUS_RETRY;
+    KeStackAttachProcess(&CsrProcess->Pcb, &ApcState);
+    Status = ObOpenObjectByPointer(Object, 0, NULL, 0, ObjectType, KernelMode, Handle);
+    KeUnstackDetachProcess(&ApcState);
+    PsReleaseProcessExitSynchronization(CsrProcess);
+    return Status;
+}
+
+static VOID
+IntReleaseDesktopSwitchEvent(
+    _Inout_ PUSER_SESSION Session,
+    _In_ BOOLEAN Signal)
+{
+    if (!Session->DesktopSwitchEvent)
+    {
+        ASSERT(Session->DesktopSwitchEventHandle == NULL);
+        return;
+    }
+
+    if (Signal)
+        KeSetEvent(Session->DesktopSwitchEvent, EVENT_INCREMENT, FALSE);
+    ObDereferenceObject(Session->DesktopSwitchEvent);
+    Session->DesktopSwitchEvent = NULL;
+    IntCloseCsrssHandle(Session, &Session->DesktopSwitchEventHandle);
+}
+
+VOID FASTCALL
+IntDetachInteractiveState(
+    _Inout_ PUSER_SESSION Session,
+    _In_ BOOLEAN End,
+    _Inout_ PUSER_INTERACTIVE_RELEASE Release)
+{
+    PWINSTATION_OBJECT WinSta = Session->InputWindowStation;
+    PDESKTOP Desktop = gpdeskInputDesktop;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (End)
+        Session->InteractiveEnded = TRUE;
+    if (WinSta == NULL)
+    {
+        ASSERT(Session->DesktopSwitchEvent == NULL && Session->DesktopSwitchEventHandle == NULL);
+        ASSERT(Session->InputWindowStationHandle == NULL);
+        return;
+    }
+
+    ASSERT(!(WinSta->Flags & WSS_NOIO));
+    ASSERT(WinSta->dwSessionId == Session->SessionId);
+    ASSERT(Release->Station == NULL && Release->InputDesktop == NULL);
+
+    if (Desktop != NULL && Desktop->rpwinstaParent == WinSta)
+    {
+        IntHideDesktop(Desktop);
+        if (gpqForeground != NULL && gpqForeground == Desktop->ActiveMessageQueue)
+            gpqForeground = NULL;
+        if (gptiForeground != NULL && gptiForeground->rpdesk == Desktop)
+            IntSetForegroundThread(NULL);
+        gpdeskInputDesktop = NULL;
+        Release->InputDesktop = Desktop;
+    }
+    WinSta->ActiveDesktop = NULL;
+    Session->SasWindow = NULL;
+    WinSta->Flags |= WSS_NOIO;
+    Session->InputWindowStation = NULL;
+    IntReleaseDesktopSwitchEvent(Session, End);
+    KeSetEvent(&Session->DesktopThreadStarted, IO_NO_INCREMENT, FALSE);
+    IntCloseCsrssHandle(Session, &Session->InputWindowStationHandle);
+    Release->Station = WinSta;
+
+    ASSERT(Session->InputWindowStation == NULL && Session->DesktopSwitchEvent == NULL);
+    ASSERT(gpdeskInputDesktop == NULL || gpdeskInputDesktop->rpwinstaParent != WinSta);
+}
+
+VOID FASTCALL
+UserReleaseInteractive(
+    _Inout_ PUSER_INTERACTIVE_RELEASE Release)
+{
+    ASSERT(!UserIsEntered());
+    if (Release->InputDesktop != NULL)
+        ObDereferenceObject(Release->InputDesktop);
+    if (Release->Station != NULL)
+    {
+        ASSERT(Release->Station->Flags & WSS_NOIO);
+        ObDereferenceObject(Release->Station);
+    }
+    Release->InputDesktop = NULL;
+    Release->Station = NULL;
+}
+
+#if DBG
+BOOLEAN FASTCALL
+UserTestStationHook(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId)
+{
+    return UserTestStationSignal(Prefix, SessionId, FALSE);
+}
+
+BOOLEAN FASTCALL
+UserTestStationSignal(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId,
+    _In_ BOOLEAN Signal)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls-%lu", Prefix, SessionId)))
+        return FALSE;
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE | EVENT_MODIFY_STATE, &Attributes)))
+        return FALSE;
+    if (Signal)
+        ZwSetEvent(Event, NULL);
+    ZwClose(Event);
+    return TRUE;
+}
+
+static PKEVENT
+UserTestStationEvent(
+    _In_ PCWSTR Prefix,
+    _In_ PCWSTR Suffix,
+    _In_ ULONG SessionId,
+    _In_ ACCESS_MASK Access)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Handle;
+    PKEVENT Event = NULL;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls%ls-%lu", Prefix, Suffix, SessionId)))
+        return NULL;
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Handle, Access, &Attributes)))
+        return NULL;
+    if (!NT_SUCCESS(ObReferenceObjectByHandle(Handle, Access, *ExEventObjectType, KernelMode, (PVOID*)&Event, NULL)))
+        Event = NULL;
+    ZwClose(Handle);
+    return Event;
+}
+
+BOOLEAN FASTCALL
+UserTestStationPausePrepare(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId,
+    _Out_ PUSER_TEST_PAUSE Pause)
+{
+    Pause->Arrived = NULL;
+    Pause->Release = UserTestStationEvent(Prefix, L"Release", SessionId, SYNCHRONIZE);
+    if (Pause->Release == NULL)
+        return FALSE;
+    Pause->Arrived = UserTestStationEvent(Prefix, L"Arrived", SessionId, EVENT_MODIFY_STATE);
+    if (Pause->Arrived == NULL)
+    {
+        ObDereferenceObject(Pause->Release);
+        Pause->Release = NULL;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+VOID FASTCALL
+UserTestStationPauseWait(
+    _In_ PUSER_TEST_PAUSE Pause)
+{
+    LARGE_INTEGER Timeout;
+
+    ASSERT(Pause->Arrived != NULL && Pause->Release != NULL);
+    KeSetEvent(Pause->Arrived, IO_NO_INCREMENT, FALSE);
+    Timeout.QuadPart = -600000000LL;
+    KeWaitForSingleObject(Pause->Release, Executive, KernelMode, FALSE, &Timeout);
+}
+
+VOID FASTCALL
+UserTestStationPauseClose(
+    _Inout_ PUSER_TEST_PAUSE Pause)
+{
+    if (Pause->Arrived != NULL)
+        ObDereferenceObject(Pause->Arrived);
+    if (Pause->Release != NULL)
+        ObDereferenceObject(Pause->Release);
+    Pause->Arrived = NULL;
+    Pause->Release = NULL;
+}
+
+VOID FASTCALL
+UserTestStationPause(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId)
+{
+    USER_TEST_PAUSE Pause;
+
+    if (!UserTestStationPausePrepare(Prefix, SessionId, &Pause))
+        return;
+    UserTestStationPauseWait(&Pause);
+    UserTestStationPauseClose(&Pause);
+}
+#endif
+
+static VOID
+IntSettleInteractiveStartup(
+    _Inout_ PUSER_SESSION Session)
+{
+    ASSERT(Session->StationAdmissionLock.Owner == KeGetCurrentThread());
+    if (Session->StartingStation == NULL)
+    {
+        ASSERT(Session->StartingCreator == NULL);
+        KeSetEvent(&Session->InteractiveStartupIdle, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static BOOLEAN
+IntMustAwaitInteractiveStartup(
+    _In_ PUSER_SESSION Session,
+    _In_ PEPROCESS Process,
+    _Out_ PULONGLONG Deadline)
+{
+    PPROCESSINFO ppi = PsGetProcessWin32Process(Process);
+    BOOLEAN Wait;
+
+    ASSERT(UserIsEnteredExclusive());
+    *Deadline = 0;
+    if (ppi != NULL && ppi->hdeskStartup != NULL)
+        return FALSE;
+    KeAcquireGuardedMutex(&Session->StationAdmissionLock);
+    ASSERT(Session->StartingStation == NULL || !KeReadStateEvent(&Session->InteractiveStartupIdle));
+    Wait = Session->StartingStation != NULL && Process != Session->StartingCreator && Process != Session->CsrProcess;
+    if (Wait)
+        *Deadline = Session->StartingSince + USER_INTERACTIVE_STARTUP_BUDGET;
+    KeReleaseGuardedMutex(&Session->StationAdmissionLock);
+    return Wait;
+}
+
+NTSTATUS FASTCALL
+UserWaitForInteractiveStartup(
+    _In_ PEPROCESS Process)
+{
+    PUSER_SESSION Session;
+    LARGE_INTEGER Timeout;
+    ULONGLONG Deadline, Now;
+    BOOLEAN Announced = FALSE;
+    NTSTATUS Status;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (PsIsSystemProcess(Process))
+        return STATUS_SUCCESS;
+    Session = UserGetProcessSession(Process);
+    if (Session == NULL)
+        return STATUS_SUCCESS;
+
+    while (IntMustAwaitInteractiveStartup(Session, Process, &Deadline))
+    {
+        if (!Announced)
+        {
+            if (UserTestStationHook(L"LiberNTStationSkipHandoff", Session->SessionId))
+                return STATUS_SUCCESS;
+            UserTestStationSignal(L"LiberNTStationHandoffWait", Session->SessionId, TRUE);
+            Announced = TRUE;
+        }
+        Now = KeQueryInterruptTime();
+        if (Now >= Deadline)
+            return STATUS_RETRY;
+        Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+        UserLeave();
+        Status = KeWaitForSingleObject(&Session->InteractiveStartupIdle, UserRequest, UserMode, FALSE, &Timeout);
+        UserEnterExclusive();
+        if (PsIsThreadTerminating(PsGetCurrentThread()))
+            return STATUS_THREAD_IS_TERMINATING;
+        ASSERT(Status == STATUS_SUCCESS || Status == STATUS_TIMEOUT || Status == STATUS_USER_APC ||
+               Status == STATUS_KERNEL_APC);
+    }
+    return STATUS_SUCCESS;
+}
+
+#if DBG
+VOID FASTCALL
+UserTestStationEntryPause(
+    _In_ PEPROCESS Process)
+{
+    PUSER_SESSION Session;
+    USER_TEST_PAUSE Pause;
+
+    ASSERT(!UserIsEntered());
+    if (PsIsSystemProcess(Process))
+        return;
+    Session = UserGetProcessSession(Process);
+    if (Session == NULL || Process == Session->CsrProcess)
+        return;
+    if (!UserTestStationPausePrepare(L"LiberNTStationPauseEntry", Session->SessionId, &Pause))
+        return;
+    if (!KeReadStateEvent(Pause.Arrived))
+        UserTestStationPauseWait(&Pause);
+    UserTestStationPauseClose(&Pause);
+}
+#endif
+
 NTSTATUS
 NTAPI
 IntWinStaObjectDelete(
@@ -242,45 +575,11 @@ IntWinStaObjectDelete(
 {
     PWIN32_DELETEMETHOD_PARAMETERS DeleteParameters = Parameters;
     PWINSTATION_OBJECT WinSta = (PWINSTATION_OBJECT)DeleteParameters->Object;
-    PUSER_SESSION Session = UserFindSession(WinSta->dwSessionId);
 
     TRACE("Deleting window station 0x%p\n", WinSta);
 
+    ASSERT(WinSta->Flags & WSS_NOIO);
     WinSta->Flags |= WSS_DYING;
-
-    if (Session && WinSta == Session->InputWindowStation)
-    {
-        ERR("WARNING: Deleting the interactive window station '%wZ'!\n",
-            &(OBJECT_HEADER_TO_NAME_INFO(OBJECT_TO_OBJECT_HEADER(WinSta))->Name));
-
-        /* The window station must NOT be tagged as non-interactive */
-        ASSERT(!(WinSta->Flags & WSS_NOIO));
-
-        /* Only Winlogon can close and delete the interactive window station */
-        ASSERT(Session->LogonPid == PsGetCurrentProcessId() || Session->Ending);
-
-        Session->InputWindowStation = NULL;
-
-        /* Signal and cleanup the global desktop-switch event */
-        if (Session->DesktopSwitchEvent)
-        {
-            KAPC_STATE ApcState;
-
-            KeSetEvent(Session->DesktopSwitchEvent, EVENT_INCREMENT, FALSE);
-            ObDereferenceObject(Session->DesktopSwitchEvent);
-            Session->DesktopSwitchEvent = NULL;
-
-            /* Close the handle in the CSRSS process */
-            ASSERT(Session->CsrProcess);
-            if (!Session->Ending)
-            {
-                KeStackAttachProcess(&Session->CsrProcess->Pcb, &ApcState);
-                ObCloseHandle(Session->DesktopSwitchEventHandle, UserMode);
-                KeUnstackDetachProcess(&ApcState);
-            }
-            Session->DesktopSwitchEventHandle = NULL;
-        }
-    }
 
     UserEmptyClipboardData(WinSta);
 
@@ -320,8 +619,6 @@ IntWinStaObjectParse(
         if (!NT_SUCCESS(Status))
             return Status;
 
-        /* Reference the window station and return */
-        ObReferenceObject(ParseParameters->ParseObject);
         *ParseParameters->Object = ParseParameters->ParseObject;
         return STATUS_SUCCESS;
     }
@@ -389,6 +686,52 @@ IntWinStaObjectOpen(
 {
     PWIN32_OPENMETHOD_PARAMETERS OpenParameters = Parameters;
     PWINSTATION_OBJECT WinSta = OpenParameters->Object;
+    PUSER_SESSION Session = UserFindSession(WinSta->dwSessionId);
+
+#if DBG
+    if (OpenParameters->OpenReason != ObCreateHandle && Session != NULL &&
+        (ReadPointerAcquire((PVOID volatile *)&Session->ClassifyingStation) == WinSta ||
+         ReadPointerAcquire((PVOID volatile *)&Session->StartingStation) == WinSta))
+    {
+        UserTestStationPause(L"LiberNTStationPauseGate", WinSta->dwSessionId);
+    }
+#endif
+    if (OpenParameters->OpenReason != ObCreateHandle)
+    {
+        BOOLEAN Deny;
+#if DBG
+        USER_TEST_PAUSE DecisionPause;
+        BOOLEAN DecisionSeam = Session != NULL &&
+            (ReadPointerAcquire((PVOID volatile *)&Session->ClassifyingStation) == WinSta ||
+             ReadPointerAcquire((PVOID volatile *)&Session->StartingStation) == WinSta) &&
+            UserTestStationPausePrepare(L"LiberNTStationPauseDecision", WinSta->dwSessionId, &DecisionPause);
+#endif
+
+        if (Session != NULL)
+            KeAcquireGuardedMutex(&Session->StationAdmissionLock);
+        Deny = (WinSta->Flags & WSS_DYING) != 0;
+#if DBG
+        if (DecisionSeam && (Session->ClassifyingStation == WinSta || Session->StartingStation == WinSta))
+            UserTestStationPauseWait(&DecisionPause);
+#endif
+        if (!Deny && Session != NULL && OpenParameters->Process != Session->CsrProcess &&
+            ((Session->ClassifyingStation == WinSta && OpenParameters->Process != Session->ClassifyingCreator) ||
+             (Session->StartingStation == WinSta && OpenParameters->Process != Session->StartingCreator)))
+        {
+            Deny = TRUE;
+        }
+        if (Session != NULL)
+            KeReleaseGuardedMutex(&Session->StationAdmissionLock);
+#if DBG
+        if (DecisionSeam)
+            UserTestStationPauseClose(&DecisionPause);
+#endif
+        if (Deny)
+        {
+            UserTestStationPause(L"LiberNTStationPauseDeny", WinSta->dwSessionId);
+            return STATUS_ACCESS_DENIED;
+        }
+    }
 
     if ((*OpenParameters->GrantedAccess & 0xFFFF) &&
         OpenParameters->Process &&
@@ -630,13 +973,12 @@ CheckWinstaAttributeAccess(ACCESS_MASK DesiredAccess, DWORD NonInteractiveError)
 PWINSTATION_OBJECT FASTCALL
 IntGetProcessWindowStation(HWINSTA *phWinSta OPTIONAL)
 {
-    PWINSTATION_OBJECT pWinSta;
     PPROCESSINFO ppi = GetW32ProcessInfo();
-    HWINSTA hWinSta = ppi->hwinsta;
+
+    ASSERT(UserIsEntered());
     if (phWinSta)
-        *phWinSta = hWinSta;
-    IntValidateWindowStationHandle(hWinSta, UserMode, 0, &pWinSta, 0);
-    return pWinSta;
+        *phWinSta = ppi->hwinsta;
+    return ppi->prpwinsta;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -768,10 +1110,14 @@ IntCreateDesktopSwitchEvent(PUSER_SESSION Session)
      * pointer to the underlying event object. Only then, duplicate the handle
      * into the CSRSS process to ensure the event name persists.)
      */
+    if (!Session->CsrProcess || !NT_SUCCESS(PsAcquireProcessExitSynchronization(Session->CsrProcess)))
+    {
+        Status = STATUS_RETRY;
+    }
+    else
     {
     KAPC_STATE ApcState;
 
-    ASSERT(Session->CsrProcess);
     KeStackAttachProcess(&Session->CsrProcess->Pcb, &ApcState);
     InitializeObjectAttributes(&ObjectAttributes,
                                &Name,
@@ -827,6 +1173,7 @@ IntCreateDesktopSwitchEvent(PUSER_SESSION Session)
         }
     }
     KeUnstackDetachProcess(&ApcState);
+    PsReleaseProcessExitSynchronization(Session->CsrProcess);
     }
 
     /* We are done with the SD DACL */
@@ -870,6 +1217,149 @@ Quit:
  *    @implemented
  */
 
+static NTSTATUS
+IntClassifyCanonicalName(
+    _In_ PUSER_SESSION Session,
+    _In_ PWINSTATION_OBJECT WindowStation,
+    _Out_ PBOOLEAN Canonical)
+{
+    static const UNICODE_STRING Leaf = RTL_CONSTANT_STRING(L"\\WinSta0");
+    POBJECT_NAME_INFORMATION NameInfo;
+    UNICODE_STRING Expected;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    *Canonical = FALSE;
+    if (UserTestStationHook(L"LiberNTStationFailClassify", Session->SessionId))
+        return STATUS_INSUFFICIENT_RESOURCES;
+    if (Session->WinStaDirName.Length == 0)
+        return STATUS_SUCCESS;
+
+    NameInfo = ExAllocatePoolWithTag(PagedPool, 512, TAG_WINSTA);
+    if (NameInfo == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Expected.MaximumLength = Session->WinStaDirName.Length + Leaf.Length;
+    Expected.Length = 0;
+    Expected.Buffer = ExAllocatePoolWithTag(PagedPool, Expected.MaximumLength, TAG_WINSTA);
+    if (Expected.Buffer == NULL)
+    {
+        ExFreePoolWithTag(NameInfo, TAG_WINSTA);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = ObQueryNameString(WindowStation, NameInfo, 512, &Length);
+    if (NT_SUCCESS(Status))
+    {
+        RtlAppendUnicodeStringToString(&Expected, &Session->WinStaDirName);
+        RtlAppendUnicodeStringToString(&Expected, &Leaf);
+        *Canonical = RtlEqualUnicodeString(&NameInfo->Name, &Expected, TRUE);
+    }
+    ExFreePoolWithTag(Expected.Buffer, TAG_WINSTA);
+    ExFreePoolWithTag(NameInfo, TAG_WINSTA);
+    return Status;
+}
+
+static NTSTATUS
+IntStartInteractiveWindowStation(
+    _Inout_ PUSER_SESSION Session,
+    _In_ PWINSTATION_OBJECT WindowStation)
+{
+    ASSERT(UserIsEnteredExclusive());
+
+    if (Session->DesktopThread == NULL && !(Session->PendingSystemThreads & ST_DESKTOP_THREAD) &&
+        !UserCreateSystemThread(ST_DESKTOP_THREAD))
+    {
+        return STATUS_RETRY;
+    }
+
+    while (Session->InputWindowStation == WindowStation && Session->DesktopThread == NULL)
+    {
+        UserLeaveCo();
+        KeWaitForSingleObject(&Session->DesktopThreadStarted,
+                              UserRequest,
+                              UserMode,
+                              FALSE,
+                              NULL);
+        UserEnterCo();
+    }
+    if (Session->InputWindowStation != WindowStation)
+        return Session->InteractiveEnded ? STATUS_ACCESS_DENIED : STATUS_RETRY;
+
+    ASSERT(!(Session->PendingSystemThreads & ST_DESKTOP_THREAD));
+    if (Session == gpDisplaySession && ptiRawInput == NULL && !(Session->PendingSystemThreads & ST_RIT) &&
+        !UserCreateSystemThread(ST_RIT))
+    {
+        return STATUS_RETRY;
+    }
+    if (Session->InputWindowStation != WindowStation)
+        return Session->InteractiveEnded ? STATUS_ACCESS_DENIED : STATUS_RETRY;
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+IntPublishInteractiveWindowStation(
+    _Inout_ PUSER_SESSION Session,
+    _In_ PWINSTATION_OBJECT WindowStation,
+    _Inout_ PUSER_INTERACTIVE_RELEASE Release)
+{
+    NTSTATUS Status;
+    HANDLE StationHandle;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(WindowStation->Flags & WSS_NOIO);
+
+    if (Session->LogonPid == NULL || Session->LogonPid != PsGetCurrentProcessId() ||
+        Session->InputWindowStation != NULL)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+
+    ASSERT(Session->InputWindowStationHandle == NULL);
+    Status = IntOpenCsrssHandle(Session, WindowStation, ExWindowStationObjectType, &StationHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = IntCreateDesktopSwitchEvent(Session);
+    if (!NT_SUCCESS(Status))
+    {
+        ASSERT(Session->DesktopSwitchEvent == NULL && Session->DesktopSwitchEventHandle == NULL);
+        IntCloseCsrssHandle(Session, &StationHandle);
+        return Status;
+    }
+
+    ObReferenceObject(WindowStation);
+    WindowStation->Flags &= ~WSS_NOIO;
+    Session->InputWindowStation = WindowStation;
+    Session->InputWindowStationHandle = StationHandle;
+    TRACE("Initializing input window station\n");
+
+    if (Session == gpDisplaySession)
+        InitCursorImpl();
+
+    KeAcquireGuardedMutex(&Session->StationAdmissionLock);
+    Session->StartingCreator = PsGetCurrentProcess();
+    Session->StartingStation = WindowStation;
+    Session->ClassifyingStation = NULL;
+    Session->ClassifyingCreator = NULL;
+    Session->StartingSince = KeQueryInterruptTime();
+    KeClearEvent(&Session->InteractiveStartupIdle);
+    KeReleaseGuardedMutex(&Session->StationAdmissionLock);
+
+#if DBG
+    UserLeaveCo();
+    UserTestStationPause(L"LiberNTStationPauseStartup", Session->SessionId);
+    UserEnterCo();
+#endif
+
+    Status = Session->InputWindowStation == WindowStation ?
+             IntStartInteractiveWindowStation(Session, WindowStation) :
+             (Session->InteractiveEnded ? STATUS_ACCESS_DENIED : STATUS_RETRY);
+    if (!NT_SUCCESS(Status) && Session->InputWindowStation == WindowStation)
+        IntDetachInteractiveState(Session, FALSE, Release);
+    return Status;
+}
+
 NTSTATUS
 FASTCALL
 IntCreateWindowStation(
@@ -882,26 +1372,31 @@ IntCreateWindowStation(
     DWORD Unknown3,
     DWORD Unknown4,
     DWORD Unknown5,
-    DWORD Unknown6)
+    DWORD Unknown6,
+    PUSER_INTERACTIVE_RELEASE Release)
 {
     NTSTATUS Status;
     HWINSTA hWinSta;
     PWINSTATION_OBJECT WindowStation;
     PUSER_SESSION Session = UserGetCurrentSession();
-    BOOLEAN DefaultSecurity;
+    BOOLEAN DefaultSecurity, Canonical = FALSE;
 
     TRACE("IntCreateWindowStation called\n");
 
     ASSERT(phWinSta);
     *phWinSta = NULL;
 
-    Status = ObOpenObjectByName(ObjectAttributes,
-                                ExWindowStationObjectType,
-                                AccessMode,
-                                NULL,
-                                dwDesiredAccess,
-                                NULL,
-                                (PVOID*)&hWinSta);
+    Status = STATUS_OBJECT_NAME_NOT_FOUND;
+    if (!UserTestStationHook(L"LiberNTStationSkipPreOpen", PsGetCurrentProcessSessionId()))
+    {
+        Status = ObOpenObjectByName(ObjectAttributes,
+                                    ExWindowStationObjectType,
+                                    AccessMode,
+                                    NULL,
+                                    dwDesiredAccess,
+                                    NULL,
+                                    (PVOID*)&hWinSta);
+    }
     if (NT_SUCCESS(Status))
     {
         TRACE("IntCreateWindowStation opened window station '%wZ'\n",
@@ -942,6 +1437,7 @@ IntCreateWindowStation(
         return Status;
     }
     RtlZeroMemory(WindowStation, sizeof(WINSTATION_OBJECT));
+    WindowStation->Flags = WSS_NOIO;
 
     /* Assign the session ID to the window station */
     WindowStation->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
@@ -958,45 +1454,42 @@ IntCreateWindowStation(
         return Status;
     }
 
-    if (Session && Session->InputWindowStation == NULL)
+    ObReferenceObject(WindowStation);
+    if (Session != NULL)
     {
-        TRACE("Initializing input window station\n");
-        /* Only Winlogon can create the interactive window station */
-        ASSERT(Session->LogonPid == PsGetCurrentProcessId());
-
-        Session->InputWindowStation = WindowStation;
-        WindowStation->Flags &= ~WSS_NOIO;
+        KeAcquireGuardedMutex(&Session->StationAdmissionLock);
+        Session->ClassifyingCreator = PsGetCurrentProcess();
+        Session->ClassifyingStation = WindowStation;
+        KeReleaseGuardedMutex(&Session->StationAdmissionLock);
     }
-    else
-    {
-        WindowStation->Flags |= WSS_NOIO;
-    }
-
-    /* Create the global WinSta0_DesktopSwitch event
-     * only when creating the interactive WinSta0 */
-    if (Session && Session->InputWindowStation == WindowStation)
-    {
-        Status = IntCreateDesktopSwitchEvent(Session);
-        if (!NT_SUCCESS(Status))
-        {
-            ObDereferenceObject(WindowStation);
-            SetLastNtError(Status);
-            return Status;
-        }
-    }
-
     Status = ObInsertObject(WindowStation,
                             NULL,
                             dwDesiredAccess,
                             0,
                             NULL,
                             (PVOID*)&hWinSta);
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) || Status == STATUS_OBJECT_NAME_EXISTS)
     {
-        ERR("ObInsertObject failed for window station, Status 0x%08lx\n", Status);
-        /* WindowStation is dereferenced on ObInsertObject() failure */
-        SetLastNtError(Status);
-        return Status;
+        if (Session != NULL)
+        {
+            KeAcquireGuardedMutex(&Session->StationAdmissionLock);
+            if (Session->ClassifyingStation == WindowStation)
+            {
+                Session->ClassifyingStation = NULL;
+                Session->ClassifyingCreator = NULL;
+            }
+            KeReleaseGuardedMutex(&Session->StationAdmissionLock);
+        }
+        ObDereferenceObject(WindowStation);
+        if (!NT_SUCCESS(Status))
+        {
+            ERR("ObInsertObject failed for window station, Status 0x%08lx\n", Status);
+            SetLastNtError(Status);
+            return Status;
+        }
+        *phWinSta = hWinSta;
+        SetLastNtError(STATUS_SUCCESS);
+        return STATUS_SUCCESS;
     }
 
     if (DefaultSecurity && Session && Session->WinStaDir)
@@ -1008,30 +1501,43 @@ IntCreateWindowStation(
 
     // FIXME! TODO: Add this new window station to a linked list
 
-    if (Session && Session->InputWindowStation == WindowStation)
+    Status = STATUS_SUCCESS;
+    if (Session != NULL)
     {
-        TRACE("Initializing input window station\n");
-
-        if (Session == gpDisplaySession)
-            InitCursorImpl();
-
-        UserCreateSystemThread(ST_DESKTOP_THREAD);
-        if (Session == gpDisplaySession)
-            UserCreateSystemThread(ST_RIT);
-
-        /* Desktop functions require the desktop thread running so wait for it to initialize */
-        UserLeaveCo();
-        KeWaitForSingleObject(&Session->DesktopThreadStarted,
-                              UserRequest,
-                              UserMode,
-                              FALSE,
-                              NULL);
-        UserEnterCo();
+        UserTestStationSignal(L"LiberNTStationHooksPresent", Session->SessionId, TRUE);
+        UserTestStationPause(L"LiberNTStationPauseClassify", Session->SessionId);
+        Status = IntClassifyCanonicalName(Session, WindowStation, &Canonical);
+        if (NT_SUCCESS(Status) && Canonical && !Session->Ending && !Session->InteractiveEnded)
+            Status = IntPublishInteractiveWindowStation(Session, WindowStation, Release);
+        KeAcquireGuardedMutex(&Session->StationAdmissionLock);
+        if (!NT_SUCCESS(Status))
+            WindowStation->Flags |= WSS_DYING;
+        if (Session->StartingStation == WindowStation)
+        {
+            Session->StartingStation = NULL;
+            Session->StartingCreator = NULL;
+        }
+        if (Session->ClassifyingStation == WindowStation)
+        {
+            Session->ClassifyingStation = NULL;
+            Session->ClassifyingCreator = NULL;
+        }
+        IntSettleInteractiveStartup(Session);
+        KeReleaseGuardedMutex(&Session->StationAdmissionLock);
+        if (!NT_SUCCESS(Status))
+            ObCloseHandle(hWinSta, AccessMode);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(WindowStation);
+        SetLastNtError(Status);
+        return Status;
     }
 
     TRACE("IntCreateWindowStation created window station '%wZ' object 0x%p handle 0x%p\n",
           ObjectAttributes->ObjectName, WindowStation, hWinSta);
 
+    ObDereferenceObject(WindowStation);
     *phWinSta = hWinSta;
     SetLastNtError(STATUS_SUCCESS);
     return STATUS_SUCCESS;
@@ -1233,6 +1739,7 @@ NtUserCreateWindowStation(
 {
     NTSTATUS Status = STATUS_SUCCESS;
     HWINSTA hWinSta = NULL;
+    USER_INTERACTIVE_RELEASE Release = { NULL, NULL };
     OBJECT_ATTRIBUTES LocalObjectAttributes;
     UNICODE_STRING CapturedName = { 0 };
     PUNICODE_STRING WindowStationName = NULL;
@@ -1315,8 +1822,10 @@ NtUserCreateWindowStation(
                                     Unknown3,
                                     Unknown4,
                                     Unknown5,
-                                    Unknown6);
+                                    Unknown6,
+                                    &Release);
     UserLeave();
+    UserReleaseInteractive(&Release);
 
     if (NT_SUCCESS(Status))
     {
@@ -2272,7 +2781,6 @@ UserForEachSessionDesktop(
     OBJECT_ATTRIBUTES ObjectAttributes;
     POBJECT_DIRECTORY_INFORMATION DirEntry;
     PWINSTATION_OBJECT WindowStation;
-    PLIST_ENTRY DesktopEntry;
     PDESKTOP *Desktops;
     HANDLE DirectoryHandle;
     UNICODE_STRING Path;
@@ -2323,31 +2831,11 @@ UserForEachSessionDesktop(
         if (!NT_SUCCESS(Status))
             continue;
 
-        Count = 0;
-        for (DesktopEntry = WindowStation->DesktopListHead.Flink;
-             DesktopEntry != &WindowStation->DesktopListHead;
-             DesktopEntry = DesktopEntry->Flink)
+        if (NT_SUCCESS(IntReferenceStationDesktops(WindowStation, TAG_WINSTA, &Desktops, &Count)))
         {
-            Count++;
-        }
-        Desktops = Count ? ExAllocatePoolWithTag(PagedPool, Count * sizeof(PDESKTOP), TAG_WINSTA) : NULL;
-        if (Desktops)
-        {
-            Count = 0;
-            for (DesktopEntry = WindowStation->DesktopListHead.Flink;
-                 DesktopEntry != &WindowStation->DesktopListHead;
-                 DesktopEntry = DesktopEntry->Flink)
-            {
-                Desktops[Count] = CONTAINING_RECORD(DesktopEntry, DESKTOP, ListEntry);
-                ObReferenceObject(Desktops[Count]);
-                Count++;
-            }
             for (Index = 0; Index < Count; Index++)
-            {
                 Callback(Desktops[Index]);
-                ObDereferenceObject(Desktops[Index]);
-            }
-            ExFreePoolWithTag(Desktops, TAG_WINSTA);
+            IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
         }
         ObDereferenceObject(WindowStation);
     }
@@ -2446,9 +2934,8 @@ BuildDesktopNameList(
 {
     NTSTATUS Status;
     PWINSTATION_OBJECT WindowStation;
-    PLIST_ENTRY DesktopEntry;
-    PDESKTOP DesktopObject;
-    ULONG EntryCount, ReturnLength, NameBytes;
+    PDESKTOP DesktopObject, *Desktops;
+    ULONG EntryCount, ReturnLength, NameBytes, Count, Index;
     UNICODE_STRING DesktopName;
     PUSER_NAME_LIST NameList;
     PWCHAR Name;
@@ -2464,17 +2951,23 @@ BuildDesktopNameList(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    Status = IntReferenceStationDesktops(WindowStation, TAG_WINSTA, &Desktops, &Count);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(WindowStation);
+        return Status;
+    }
+
     ReturnLength = USER_NAME_LIST_HEADER_SIZE;
     EntryCount = 0;
-    for (DesktopEntry = WindowStation->DesktopListHead.Flink;
-         DesktopEntry != &WindowStation->DesktopListHead;
-         DesktopEntry = DesktopEntry->Flink)
+    for (Index = 0; Index < Count; Index++)
     {
-        DesktopObject = CONTAINING_RECORD(DesktopEntry, DESKTOP, ListEntry);
+        DesktopObject = Desktops[Index];
         RtlInitUnicodeString(&DesktopName, DesktopObject->pDeskInfo->szDesktopName);
         NameBytes = DesktopName.Length + sizeof(WCHAR);
         if (ReturnLength > MAXULONG - NameBytes)
         {
+            IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
             ObDereferenceObject(WindowStation);
             return STATUS_INTEGER_OVERFLOW;
         }
@@ -2485,23 +2978,23 @@ BuildDesktopNameList(
     NameList = ExAllocatePoolWithTag(PagedPool, ReturnLength, TAG_WINSTA);
     if (!NameList)
     {
+        IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
         ObDereferenceObject(WindowStation);
         return STATUS_NO_MEMORY;
     }
 
     NameList->Count = EntryCount;
     Name = NameList->Strings;
-    for (DesktopEntry = WindowStation->DesktopListHead.Flink;
-         DesktopEntry != &WindowStation->DesktopListHead;
-         DesktopEntry = DesktopEntry->Flink)
+    for (Index = 0; Index < Count; Index++)
     {
-        DesktopObject = CONTAINING_RECORD(DesktopEntry, DESKTOP, ListEntry);
+        DesktopObject = Desktops[Index];
         RtlInitUnicodeString(&DesktopName, DesktopObject->pDeskInfo->szDesktopName);
         RtlCopyMemory(Name, DesktopName.Buffer, DesktopName.Length);
         Name += DesktopName.Length / sizeof(WCHAR);
         *Name++ = UNICODE_NULL;
     }
     *Name = UNICODE_NULL;
+    IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
 
     Status = CopyUserNameList(NameList,
                               ReturnLength,
@@ -2559,6 +3052,7 @@ BOOL APIENTRY
 NtUserSetLogonNotifyWindow(HWND hWnd)
 {
     BOOL Ret = FALSE;
+    PUSER_SESSION Session;
 
     UserEnterExclusive();
 
@@ -2571,7 +3065,11 @@ NtUserSetLogonNotifyWindow(HWND hWnd)
         goto Leave;
     }
 
-    hwndSAS = hWnd;
+    Session = UserGetCurrentSession();
+    if (!Session)
+        goto Leave;
+
+    Session->SasWindow = hWnd;
     Ret = TRUE;
 
 Leave:
@@ -2590,7 +3088,7 @@ NtUserLockWorkStation(VOID)
 
     if (pti->rpdesk == IntGetActiveDesktop())
     {
-        ret = UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_LOCK_WORKSTATION, 0);
+        ret = UserPostMessageToSas(WM_LOGONNOTIFY, LN_LOCK_WORKSTATION, 0);
     }
     else
     {

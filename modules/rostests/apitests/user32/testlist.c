@@ -49,6 +49,8 @@ extern void func_DeskWallpaper(void);
 extern void func_DestroyCursorIcon(void);
 extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
+extern void func_DesktopHeapCreateFailure(void);
+extern void func_DesktopRetireVisibility(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
 extern void func_DpiHostingBehavior(void);
@@ -192,6 +194,8 @@ extern void func_WindowBand(void);
 extern void func_WindowStationErrors(void);
 extern void func_WindowStationAttributes(void);
 extern void func_WindowStationSecurity(void);
+extern void func_WindowStationOpenByName(void);
+extern void func_WindowStationProcessQuery(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_CallWindowProc(void);
 extern void func_WindowCreateTerminate(void);
@@ -247,6 +251,8 @@ const struct test winetest_testlist[] =
     { "DestroyCursorIcon", func_DestroyCursorIcon },
     { "DestroyActiveWindow", func_DestroyActiveWindow },
     { "DestroyWindow", func_DestroyWindow },
+    { "DesktopHeapCreateFailure", func_DesktopHeapCreateFailure },
+    { "DesktopRetireVisibility", func_DesktopRetireVisibility },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
@@ -390,6 +396,8 @@ const struct test winetest_testlist[] =
     { "WindowStationErrors", func_WindowStationErrors },
     { "WindowStationAttributes", func_WindowStationAttributes },
     { "WindowStationSecurity", func_WindowStationSecurity },
+    { "WindowStationOpenByName", func_WindowStationOpenByName },
+    { "WindowStationProcessQuery", func_WindowStationProcessQuery },
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "CallWindowProc", func_CallWindowProc },
     { "WindowCreateTerminate", func_WindowCreateTerminate },

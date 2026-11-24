@@ -743,3 +743,122 @@ START_TEST(SessionControl)
     RdpClientStop(&Client);
     RdpTestEnd(&Setup);
 }
+
+#define INPUT_PAUSE_SESSIONS 32
+
+/* Winlogon creates this pipe only after its console attach returns; listing the pipe directory leaves its instances free */
+static BOOL RemoteConsolePipe(DWORD Session)
+{
+    WCHAR Name[64];
+    WIN32_FIND_DATAW Find;
+    HANDLE Search;
+
+    _snwprintf(Name, ARRAYSIZE(Name), L"\\\\.\\pipe\\LiberNT-RemoteConsole-%lu", Session);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    Search = FindFirstFileW(Name, &Find);
+    if (Search == INVALID_HANDLE_VALUE)
+        return FALSE;
+    FindClose(Search);
+    return TRUE;
+}
+
+/* A console session whose raw input thread has not published itself yet still takes the console at once */
+START_TEST(ConsoleMoveInputPending)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Client;
+    char Password[128], User[128];
+    WCHAR Name[128];
+    HANDLE Arrived[INPUT_PAUSE_SESSIONS] = { 0 }, Release[INPUT_PAUSE_SESSIONS] = { 0 };
+    DWORD Console, NewConsole = MAXDWORD, Wait, Moved, Elapsed, Session;
+    BOOL Held = FALSE;
+
+    if (!GetEnvironmentVariableA("RDPTEST_CONSOLE_PASSWORD", Password, sizeof(Password)))
+    {
+        skip("RDPTEST_CONSOLE_PASSWORD does not give the password of the console user\n");
+        return;
+    }
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    Console = ActiveConsole();
+    if (Console == MAXDWORD || !QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) || !Name[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    WideCharToMultiByte(CP_ACP, 0, Name, -1, User, sizeof(User), NULL, NULL);
+
+    for (Session = 1; Session < INPUT_PAUSE_SESSIONS; Session++)
+    {
+        WCHAR Event[96];
+
+        if (Session == Console)
+            continue;
+        _snwprintf(Event, ARRAYSIZE(Event), L"Global\\LiberNTStationPauseRitArrived-%lu", Session);
+        Event[ARRAYSIZE(Event) - 1] = 0;
+        Arrived[Session] = CreateEventW(NULL, TRUE, FALSE, Event);
+        _snwprintf(Event, ARRAYSIZE(Event), L"Global\\LiberNTStationPauseRitRelease-%lu", Session);
+        Event[ARRAYSIZE(Event) - 1] = 0;
+        Release[Session] = CreateEventW(NULL, TRUE, FALSE, Event);
+        ok(Arrived[Session] && Release[Session], "the raw input pause of session %lu was not created: %lu\n", Session,
+           GetLastError());
+        ok(!RemoteConsolePipe(Session), "session %lu has a remote console pipe before the client connects\n", Session);
+    }
+
+    if (RdpTestStart(&Setup))
+    {
+        RdpClientStartAs(&Client, User, Password);
+        ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", User, Client.Error);
+        for (Wait = 0; Client.Alive && Wait < 300 && !ConsoleMoved(Console); Wait++)
+            Sleep(100);
+        NewConsole = ActiveConsole();
+        Moved = GetTickCount();
+        if (NewConsole != Console && NewConsole < INPUT_PAUSE_SESSIONS && Arrived[NewConsole])
+            Held = WaitForSingleObject(Arrived[NewConsole], 10000) == WAIT_OBJECT_0;
+        if (!Held)
+        {
+            skip("the raw input thread of the console session %lu did not stop at its pause\n", NewConsole);
+        }
+        else
+        {
+            for (Wait = 0; Wait < 300 && QueryNumber(NewConsole, WTSConnectState) != WTSConnected; Wait++)
+                Sleep(100);
+            Elapsed = GetTickCount() - Moved;
+            for (Wait = 0; Wait < 50 && !RemoteConsolePipe(NewConsole); Wait++)
+                Sleep(100);
+            ok(RemoteConsolePipe(NewConsole),
+               "winlogon of session %lu did not finish taking the console while its raw input thread waited\n", NewConsole);
+            ok(QueryNumber(NewConsole, WTSConnectState) == WTSConnected, "the console session %lu is in state %lu\n",
+               NewConsole, QueryNumber(NewConsole, WTSConnectState));
+            ok(Elapsed < 5000, "the console session %lu took %lu ms to connect while its raw input thread waited\n",
+               NewConsole, Elapsed);
+            ok(WaitForSingleObject(Release[NewConsole], 0) == WAIT_TIMEOUT,
+               "the raw input thread of session %lu was released before the console was taken\n", NewConsole);
+        }
+    }
+
+    for (Session = 1; Session < INPUT_PAUSE_SESSIONS; Session++)
+    {
+        if (Release[Session])
+        {
+            SetEvent(Release[Session]);
+            CloseHandle(Release[Session]);
+        }
+        if (Arrived[Session])
+            CloseHandle(Arrived[Session]);
+    }
+    if (Setup.Started)
+    {
+        if (Held)
+        {
+            Sleep(2000);
+            ok(ActiveConsole() == NewConsole, "the console left session %lu once its raw input thread started\n",
+               NewConsole);
+        }
+        RdpClientStop(&Client);
+        RdpTestEnd(&Setup);
+    }
+}

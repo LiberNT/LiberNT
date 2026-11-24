@@ -87,9 +87,9 @@ DoTheScreenSaver(VOID)
                 ScreenSaverRequested = TRUE;
                 ScreenSaverRequestTick = LastInputTick;
                 if (ForegroundQueue && ForegroundQueue->spwndActive)
-                    UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_START_SCREENSAVE, 1); // lParam 1 == Secure
+                    UserPostMessageToSas(WM_LOGONNOTIFY, LN_START_SCREENSAVE, 1); // lParam 1 == Secure
                 else
-                    UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_START_SCREENSAVE, 0);
+                    UserPostMessageToSas(WM_LOGONNOTIFY, LN_START_SCREENSAVE, 0);
             }
         }
     }
@@ -972,6 +972,10 @@ ConsoleInputApply(VOID)
         TouchInputStart();
         InputDevicesStart();
         gbConsoleInputStarted = TRUE;
+#if DBG
+        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "LNT_CONSOLE_INPUT start session %lu\n",
+                   PsGetCurrentProcessSessionId());
+#endif
     }
     else if (!gbConsoleSession && gbConsoleInputStarted)
     {
@@ -979,6 +983,10 @@ ConsoleInputApply(VOID)
         HidInputStop();
         TouchInputStop();
         gbConsoleInputStarted = FALSE;
+#if DBG
+        DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "LNT_CONSOLE_INPUT stop session %lu\n",
+                   PsGetCurrentProcessSessionId());
+#endif
     }
     KeSetEvent(&gConsoleInputChange->Done, IO_NO_INCREMENT, FALSE);
 }
@@ -991,7 +999,10 @@ UserChangeConsoleInput(VOID)
     NTSTATUS Status;
 
     ASSERT(UserIsEnteredExclusive());
-    ASSERT(ptiRawInput != NULL);
+
+    /* The raw input thread applies gbConsoleSession in ConsoleInputApply once it publishes itself */
+    if (ptiRawInput == NULL)
+        return TRUE;
 
     Timeout.QuadPart = -10 * 1000 * 10000LL;
     KeClearEvent(&gConsoleInputChange->Done);
@@ -1019,37 +1030,52 @@ RawInputThreadMain(VOID)
     ULONG cWaitObjects = 0, cExpectedWaitObjects;
     PVOID ShutdownEvent;
     HWINSTA hWinSta;
+    PWINSTATION_OBJECT WinSta;
     BOOL SyncDisplay;
+    PTHREADINFO pti = GetW32ThreadInfo();
 
-    ptiRawInput = GetW32ThreadInfo();
-    ptiRawInput->TIF_flags |= TIF_SYSTEMTHREAD;
-    ptiRawInput->pClientInfo->dwTIFlags = ptiRawInput->TIF_flags;
+    ASSERT(pti != NULL);
+    pti->TIF_flags |= TIF_SYSTEMTHREAD;
+    pti->pClientInfo->dwTIFlags = pti->TIF_flags;
 
-    TRACE("Raw Input Thread %p\n", ptiRawInput);
+    TRACE("Raw Input Thread %p\n", pti);
 
     KeSetPriorityThread(&PsGetCurrentThread()->Tcb,
                         LOW_REALTIME_PRIORITY + 3);
 
-    Status = ObOpenObjectByPointer(UserGetDisplayInputWindowStation(),
+    UserTestStationPause(L"LiberNTStationPauseRit", PsGetCurrentProcessSessionId());
+    UserEnterExclusive();
+    WinSta = UserGetDisplayInputWindowStation();
+    if (WinSta != NULL && !ObReferenceObjectSafe(WinSta))
+        WinSta = NULL;
+    UserLeave();
+    if (WinSta == NULL)
+        return;
+
+    Status = ObOpenObjectByPointer(WinSta,
                                    0,
                                    NULL,
                                    MAXIMUM_ALLOWED,
                                    ExWindowStationObjectType,
                                    UserMode,
                                    (PHANDLE)&hWinSta);
-    if (NT_SUCCESS(Status))
-    {
-        UserSetProcessWindowStation(hWinSta);
-    }
-    else
-    {
-        ASSERT(FALSE);
-        /* Failed to open the interactive winsta! What now? */
-    }
 
     UserEnterExclusive();
+    if (!NT_SUCCESS(Status) || UserGetDisplayInputWindowStation() != WinSta)
+    {
+        UserLeave();
+        if (NT_SUCCESS(Status))
+            ObCloseHandle(hWinSta, UserMode);
+        ObDereferenceObject(WinSta);
+        return;
+    }
+    UserSetProcessWindowStation(hWinSta);
+    ASSERT(ptiRawInput == NULL);
+    ASSERT(!(pti->TIF_flags & TIF_INCLEANUP));
+    ptiRawInput = pti;
     StartTheTimers();
     UserLeave();
+    ObDereferenceObject(WinSta);
 
     ASSERT(ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL);
     ConsoleInputApply();

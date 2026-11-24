@@ -62,7 +62,6 @@ C_ASSERT(offsetof(WINSTATION_OBJECT, spwndClipViewer) == 0x24);
 C_ASSERT(offsetof(WINSTATION_OBJECT, spwndClipOwner) == 0x28);
 #endif
 
-extern HWND hwndSAS;
 extern ULONG gulRemoteSessionId;
 
 BOOL FASTCALL IntRegisterSessionNotification(PWND Window, ULONG Flags);
@@ -107,6 +106,8 @@ IntValidateWindowStationHandle(
    PWINSTATION_OBJECT *Object,
    POBJECT_HANDLE_INFORMATION pObjectHandleInfo);
 
+struct _USER_INTERACTIVE_RELEASE;
+
 NTSTATUS
 FASTCALL
 IntCreateWindowStation(
@@ -119,7 +120,8 @@ IntCreateWindowStation(
     DWORD Unknown3,
     DWORD Unknown4,
     DWORD Unknown5,
-    DWORD Unknown6);
+    DWORD Unknown6,
+    struct _USER_INTERACTIVE_RELEASE *Release);
 
 PWINSTATION_OBJECT FASTCALL IntGetProcessWindowStation(HWINSTA *phWinSta OPTIONAL);
 BOOL FASTCALL UserSetProcessWindowStation(HWINSTA hWindowStation);

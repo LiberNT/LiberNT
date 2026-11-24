@@ -104,28 +104,6 @@ BroadcastToDesktop(
 }
 
 static
-ULONG
-BroadcastCollectDesktops(
-    _In_ PWINSTATION_OBJECT WindowStation,
-    _Out_writes_opt_(Capacity) PDESKTOP *Desktops,
-    _In_ ULONG Capacity,
-    _In_ ULONG Count)
-{
-    PLIST_ENTRY Entry;
-
-    for (Entry = WindowStation->DesktopListHead.Flink; Entry != &WindowStation->DesktopListHead; Entry = Entry->Flink)
-    {
-        if (Desktops && Count < Capacity)
-        {
-            Desktops[Count] = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
-            ObReferenceObject(Desktops[Count]);
-        }
-        Count++;
-    }
-    return Count;
-}
-
-static
 VOID
 BroadcastToAllDesktops(
     _Inout_ PBROADCAST_STATE State,
@@ -135,33 +113,26 @@ BroadcastToAllDesktops(
 {
     PWINSTATION_OBJECT WindowStation = UserGetInputWindowStation(PsGetCurrentProcess());
     PDESKTOP *Desktops;
-    ULONG Count, Filled, Index;
+    ULONG Count, Index;
 
     ASSERT(UserIsEnteredExclusive());
 
-    if (!WindowStation)
+    if (!WindowStation || !ObReferenceObjectSafe(WindowStation))
         return;
-    Count = BroadcastCollectDesktops(WindowStation, NULL, 0, 0);
-    if (!Count)
-        return;
-    Desktops = ExAllocatePoolWithTag(PagedPool, Count * sizeof(PDESKTOP), USERTAG_WINDOWLIST);
-    if (!Desktops)
+    if (!NT_SUCCESS(IntReferenceStationDesktops(WindowStation, USERTAG_WINDOWLIST, &Desktops, &Count)))
     {
         State->Result = FALSE;
+        ObDereferenceObject(WindowStation);
         return;
     }
-    Filled = BroadcastCollectDesktops(WindowStation, Desktops, Count, 0);
-    ASSERT(Filled == Count);
-    DBG_UNREFERENCED_LOCAL_VARIABLE(Filled);
 
     for (Index = 0; Index < Count; Index++)
     {
         if (!BroadcastToDesktop(State, Desktops[Index], Msg, wParam, lParam))
             break;
     }
-    for (Index = 0; Index < Count; Index++)
-        ObDereferenceObject(Desktops[Index]);
-    ExFreePoolWithTag(Desktops, USERTAG_WINDOWLIST);
+    IntDereferenceStationDesktops(Desktops, Count, USERTAG_WINDOWLIST);
+    ObDereferenceObject(WindowStation);
 }
 
 LRESULT

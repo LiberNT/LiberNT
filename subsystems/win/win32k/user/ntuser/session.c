@@ -52,6 +52,25 @@ UserGetCurrentSession(VOID)
     return UserGetProcessSession(PsGetCurrentProcess());
 }
 
+HWND FASTCALL
+UserGetSasWindow(VOID)
+{
+    PUSER_SESSION Session = UserGetCurrentSession();
+
+    return Session ? Session->SasWindow : NULL;
+}
+
+BOOL FASTCALL
+UserPostMessageToSas(
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    HWND SasWindow = UserGetSasWindow();
+
+    return SasWindow ? UserPostMessage(SasWindow, Msg, wParam, lParam) : FALSE;
+}
+
 NTSTATUS FASTCALL
 UserCreateSession(ULONG SessionId, PUSER_SESSION *Session)
 {
@@ -74,10 +93,34 @@ UserCreateSession(ULONG SessionId, PUSER_SESSION *Session)
     KeInitializeSpinLock(&NewSession->DesktopThreadLock);
     KeInitializeEvent(&NewSession->DesktopThreadStarted, SynchronizationEvent, FALSE);
     InitializeListHead(&NewSession->DesktopsToDestroy);
+    KeInitializeGuardedMutex(&NewSession->StationAdmissionLock);
+    KeInitializeEvent(&NewSession->InteractiveStartupIdle, NotificationEvent, TRUE);
     NewSession->Next = gpUserSessions;
     WritePointerRelease((PVOID volatile *)&gpUserSessions, NewSession);
     *Session = NewSession;
     return STATUS_SUCCESS;
+}
+
+BOOLEAN FASTCALL
+UserDetachNextInteractive(
+    _Inout_ PUSER_INTERACTIVE_RELEASE Release)
+{
+    PUSER_SESSION Session;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (Session = ReadPointerAcquire((PVOID volatile *)&gpUserSessions); Session; Session = Session->Next)
+    {
+        if (Session->InputWindowStation == NULL)
+            continue;
+#if DBG
+        DbgPrint("WIN32K: session %lu ended with its interactive window station attached\n", Session->SessionId);
+        UserTestStationSignal(L"LiberNTStationFallback", Session->SessionId, TRUE);
+#endif
+        IntDetachInteractiveState(Session, TRUE, Release);
+        ASSERT(Session->InputWindowStation == NULL && Session->DesktopSwitchEvent == NULL);
+        return TRUE;
+    }
+    return FALSE;
 }
 
 VOID FASTCALL
@@ -98,6 +141,8 @@ UserReleaseSessions(VOID)
     for (Session = ReadPointerAcquire((PVOID volatile *)&gpUserSessions); Session; Session = Session->Next)
     {
         ASSERT(Session->Ending);
+        ASSERT(Session->InputWindowStation == NULL && Session->InputWindowStationHandle == NULL);
+        ASSERT(Session->DesktopSwitchEvent == NULL && Session->DesktopSwitchEventHandle == NULL);
         ResetCsrApiPort(Session);
         ResetCsrProcess(Session);
         if (Session->DesktopSwitchEvent)
@@ -125,6 +170,7 @@ FreeSessionImpl(VOID)
         ASSERT(Session->Ending);
         ASSERT(Session->CsrProcess == NULL && Session->CsrApiPort == NULL);
         ASSERT(Session->WinStaDir == NULL && Session->DesktopSwitchEvent == NULL);
+        ASSERT(Session->InputWindowStation == NULL);
         WritePointerRelease((PVOID volatile *)&gpUserSessions, Session->Next);
         RtlFreeUnicodeString(&Session->WinStaDirName);
         ExFreePoolWithTag(Session, TAG_SESSION);

@@ -130,6 +130,21 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue);
 PDESKTOP FASTCALL
 IntGetActiveDesktop(VOID);
 
+NTSTATUS
+FASTCALL
+IntReferenceStationDesktops(
+    _In_ PWINSTATION_OBJECT WinSta,
+    _In_ ULONG Tag,
+    _Outptr_result_maybenull_ PDESKTOP **Desktops,
+    _Out_ PULONG Count);
+
+VOID
+FASTCALL
+IntDereferenceStationDesktops(
+    _In_opt_ PDESKTOP *Desktops,
+    _In_ ULONG Count,
+    _In_ ULONG Tag);
+
 NTSTATUS FASTCALL
 co_IntShowDesktop(PDESKTOP Desktop, ULONG Width, ULONG Height, BOOL Redraw);
 

@@ -11,6 +11,7 @@ extern void func_KeyboardImeExit(void);
 extern void func_NewSessionAdapter(void);
 extern void func_PowerCallout(void);
 extern void func_StartSession(void);
+extern void func_StationRoot(void);
 
 const struct test winetest_testlist[] =
 {
@@ -24,5 +25,6 @@ const struct test winetest_testlist[] =
     { "NewSessionAdapter", func_NewSessionAdapter },
     { "PowerCallout", func_PowerCallout },
     { "StartSession", func_StartSession },
+    { "StationRoot", func_StationRoot },
     { 0, 0 }
 };

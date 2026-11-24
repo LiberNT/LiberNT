@@ -219,8 +219,13 @@ IntSetTimer( PWND Window,
      Elapse = USER_TIMER_MINIMUM; // 1024hz .9765625 ms, set to 10.0 ms (+/-)1 ms
   }
 
-  if ((Type & TMRF_RIT) && !ptiRawInput)
-     return 0;
+  if (Type & TMRF_RIT)
+  {
+     ASSERT(UserIsEntered());
+     if (!ptiRawInput)
+        return 0;
+     ASSERT(!(ptiRawInput->TIF_flags & TIF_INCLEANUP));
+  }
 
   /* Passing an IDEvent of 0 and the SetTimer returns 1.
      It will create the timer with an ID of 0 */

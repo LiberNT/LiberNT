@@ -250,6 +250,7 @@ BOOL UserCreateSystemThread(DWORD Type)
     USER_API_MESSAGE ApiMessage;
     PUSER_CREATE_SYSTEM_THREAD pCreateThreadRequest = &ApiMessage.Data.CreateSystemThreadRequest;
     PUSER_SESSION Session = UserGetCurrentSession();
+    NTSTATUS Status;
 
     TRACE("UserCreateSystemThread: %d\n", Type);
 
@@ -269,13 +270,32 @@ BOOL UserCreateSystemThread(DWORD Type)
 
     /* Ask winsrv to create a new system thread. This new thread will enter win32k again calling UserSystemThreadProc */
     pCreateThreadRequest->bRemote = FALSE;
-    CsrClientCallServer((PCSR_API_MESSAGE)&ApiMessage,
-                        NULL,
-                        CSR_CREATE_API_NUMBER(USERSRV_SERVERDLL_INDEX, UserpCreateSystemThreads),
-                        sizeof(USER_CREATE_SYSTEM_THREAD));
-    if (!NT_SUCCESS(ApiMessage.Status))
+    ApiMessage.Status = STATUS_SUCCESS;
+    if (UserTestStationHook(L"LiberNTStationFailSystemThread", Session->SessionId))
     {
-        ERR("Csr call failed!\n");
+        Status = STATUS_UNSUCCESSFUL;
+    }
+    else if (Type == ST_RIT && UserTestStationHook(L"LiberNTStationFailRit", Session->SessionId))
+    {
+        LARGE_INTEGER Timeout;
+
+        Timeout.QuadPart = -50000000LL;
+        UserLeaveCo();
+        KeWaitForSingleObject(&Session->DesktopThreadStarted, UserRequest, KernelMode, FALSE, &Timeout);
+        UserEnterCo();
+        Status = STATUS_UNSUCCESSFUL;
+    }
+    else
+    {
+        Status = CsrClientCallServer((PCSR_API_MESSAGE)&ApiMessage,
+                                     NULL,
+                                     CSR_CREATE_API_NUMBER(USERSRV_SERVERDLL_INDEX, UserpCreateSystemThreads),
+                                     sizeof(USER_CREATE_SYSTEM_THREAD));
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Csr call failed: 0x%08lx\n", Status);
+        Session->PendingSystemThreads &= ~Type;
         return FALSE;
     }
 

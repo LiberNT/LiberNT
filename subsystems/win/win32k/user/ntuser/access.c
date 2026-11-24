@@ -54,8 +54,7 @@ static
 VOID
 AccessSound(UINT uType)
 {
-    if (hwndSAS)
-        UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, uType);
+    UserPostMessageToSas(WM_LOGONNOTIFY, LN_MESSAGE_BEEP, uType);
 }
 
 static

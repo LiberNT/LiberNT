@@ -14,31 +14,21 @@
 #include <winuser.h>
 #include <cfgmgr32.h>
 #include <swdevice.h>
+#include <ntsecapi.h>
 #include <stdio.h>
 #include <ndk/ntndk.h>
 #include <sm/smmsg.h>
+#include "child_report.h"
 
 #define CHILD_REPORT L"\\Temp\\session_child.txt"
 
-static HANDLE AdapterReady;
-
-static WCHAR AdapterInstance[MAX_DEVICE_ID_LEN];
-
-static BOOL AdapterStarted(void)
+typedef struct _STARTED_SESSION
 {
-    ULONG status = 0, problem = 0;
-    DEVINST node;
-    return AdapterInstance[0] &&
-           CM_Locate_DevNodeW(&node, AdapterInstance, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS &&
-           CM_Get_DevNode_Status(&status, &problem, node, 0) == CR_SUCCESS && (status & DN_STARTED);
-}
-
-static VOID WINAPI AdapterCreated(HSWDEVICE device, HRESULT result, PVOID context, PCWSTR instance)
-{
-    trace("adapter %ls: 0x%08lx\n", instance ? instance : L"", result);
-    if (SUCCEEDED(result) && instance) lstrcpynW(AdapterInstance, instance, ARRAYSIZE(AdapterInstance));
-    if (SUCCEEDED(result)) SetEvent(AdapterReady);
-}
+    ULONG Id;
+    DWORD CsrssPid;
+    DWORD ChildPid;
+    WCHAR ReportPath[MAX_PATH];
+} STARTED_SESSION;
 
 static BOOL SessionSeesRemoteAdapter(void)
 {
@@ -78,6 +68,48 @@ static VOID DeleteReport(PCWSTR name)
     GetWindowsDirectoryW(path, MAX_PATH);
     lstrcatW(path, name);
     DeleteFileW(path);
+}
+
+static BOOL ReadSessionChildReport(const STARTED_SESSION *session, SESSION_CHILD_REPORT *report)
+{
+    HANDLE file;
+    DWORD read;
+    BOOL success;
+
+    file = CreateFileW(session->ReportPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                       NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    success = ReadFile(file, report, sizeof(*report), &read, NULL);
+    CloseHandle(file);
+    return success && read == sizeof(*report) && report->SessionId == session->Id &&
+           report->ProcessId == session->ChildPid;
+}
+
+static BOOL WaitForChildReport(const STARTED_SESSION *session, DWORD previous, SESSION_CHILD_REPORT *report)
+{
+    DWORD wait;
+
+    for (wait = 0; wait < 100; ++wait)
+    {
+        if (ReadSessionChildReport(session, report) && report->Sequence > previous)
+            return TRUE;
+        Sleep(100);
+    }
+    return FALSE;
+}
+
+static void CheckChildReport(const SESSION_CHILD_REPORT *report, ULONG console)
+{
+    ok(report->ConsoleId == console, "session %lu saw console %lu\n", report->SessionId, report->ConsoleId);
+    ok(report->DeviceCount == 1 && report->RemoteCount == 1,
+       "session %lu sees %lu display devices, %lu remote\n", report->SessionId, report->DeviceCount, report->RemoteCount);
+    ok(report->DeviceKey[0] != 0, "session %lu has no remote display key\n", report->SessionId);
+    ok(report->DesktopReady, "session %lu could not select its desktop, error %lu\n",
+       report->SessionId, report->DesktopError);
+    ok(report->ScreenReady, "session %lu could not obtain a screen DC\n", report->SessionId);
+    ok(report->ModeWidth > 0 && report->Width == (int)report->ModeWidth && report->Height == (int)report->ModeHeight,
+       "session %lu has screen %dx%d and display mode %lux%lu\n", report->SessionId,
+       report->Width, report->Height, report->ModeWidth, report->ModeHeight);
 }
 
 static DWORD SessionProcessId(ULONG sessionId, PCWSTR image)
@@ -291,118 +323,296 @@ static void EndProcessById(HANDLE processId)
     CloseHandle(process);
 }
 
-static void RunSession(HANDLE port, ULONG ownSession, ULONG *previous)
+typedef struct _ADAPTER_CALL
 {
-    WCHAR commandLine[MAX_PATH + 32], path[MAX_PATH], report[1024];
-    UNICODE_STRING command;
-    HANDLE csrss = NULL, initial = NULL;
-    ULONG sessionId = MAXULONG, wait;
-    DWORD csrssPid;
-    NTSTATUS status;
-    int width = 0, height = 0, devices = -1, remote = -1, desktop = 0;
-    DWORD modeWidth = 0, modeHeight = 0;
-    DWORD childSession = MAXULONG, childConsole = MAXULONG;
+    HANDLE Ready;
+    LONG References;
+    HRESULT Result;
+    WCHAR Instance[MAX_DEVICE_ID_LEN];
+} ADAPTER_CALL;
 
-    GetWindowsDirectoryW(path, MAX_PATH);
-    lstrcatW(path, CHILD_REPORT);
-    DeleteFileW(path);
-
-    GetModuleFileNameW(NULL, path, MAX_PATH);
-    lstrcpyW(wcsrchr(path, L'\\') + 1, L"session_child.exe");
-    lstrcpynW(commandLine, path, ARRAYSIZE(commandLine));
-    RtlInitUnicodeString(&command, commandLine);
-    status = SmStartCsr(port, &sessionId, &command, &csrss, &initial);
-    ok(status == STATUS_SUCCESS, "SmStartCsr returned 0x%lx\n", status);
-    if (!NT_SUCCESS(status)) return;
-    ok(sessionId != ownSession && sessionId != 0 && sessionId != *previous, "the new session is %lu\n", sessionId);
-    ok(csrss != NULL && initial != NULL && csrss != initial, "the session's processes are %p and %p\n", csrss, initial);
-    for (wait = 0; wait < 300 && !ReadChildReport(report, ARRAYSIZE(report)); wait++) Sleep(100);
-    ok(ReadChildReport(report, ARRAYSIZE(report)), "the child in the new session wrote no report\n");
-    trace("child: %ls\n", report);
-    swscanf(report, L"session %lu console %lu devices %d remote %d screen %dx%d mode %lux%lu desktop %d",
-            &childSession, &childConsole, &devices, &remote, &width, &height, &modeWidth, &modeHeight,
-            &desktop);
-    ok(childSession == sessionId, "the child ran in session %lu, not %lu\n", childSession, sessionId);
-    ok(childConsole == ownSession, "the new session saw console %lu\n", childConsole);
-    ok(devices == 1 && remote == 1, "the new session sees %d display devices, %d remote\n", devices, remote);
-    ok(desktop == 1, "the new session could not create its desktop\n");
-    ok(modeWidth > 0 && width == (int)modeWidth && height == (int)modeHeight,
-       "the new session's screen is %dx%d, its display mode %lux%lu\n", width, height, modeWidth, modeHeight);
-    ok(ProcessesInSession(sessionId, FALSE) >= 2, "the new session has %lu processes\n",
-       ProcessesInSession(sessionId, FALSE));
-    ok(DirectoryHasEntry(L"\\Sessions", sessionId), "session %lu has no object directory\n", sessionId);
-    ok(DirectoryHasEntry(L"\\Sessions\\BNOLINKS", sessionId), "session %lu has no BNOLINKS entry\n", sessionId);
-
-    csrssPid = SessionProcessId(sessionId, L"csrss.exe");
-    ok(csrssPid != 0, "session %lu has no csrss\n", sessionId);
-    ok(csrssPid == HandleToUlong(csrss), "SmStartCsr named process %lu, but the csrss of session %lu is %lu\n",
-       HandleToUlong(csrss), sessionId, csrssPid);
-    status = SmStopCsr(port, sessionId);
-    ok(status == STATUS_SUCCESS, "SmStopCsr returned 0x%lx\n", status);
-    if (!NT_SUCCESS(status))
-    {
-        EndProcessById(initial);
-        EndProcessById(csrss);
-        GetWindowsDirectoryW(path, MAX_PATH);
-        lstrcatW(path, CHILD_REPORT);
-        DeleteFileW(path);
-        *previous = sessionId;
+static VOID ReleaseAdapterCall(ADAPTER_CALL *call)
+{
+    if (InterlockedDecrement(&call->References) != 0)
         return;
-    }
-    ok(ProcessesInSession(sessionId, FALSE) == 0, "%lu processes outlived session %lu\n",
-       ProcessesInSession(sessionId, FALSE), sessionId);
-    for (wait = 0; wait < 100 && ProcessesInSession(sessionId, TRUE) != 0; wait++) Sleep(100);
-    ok(ProcessesInSession(sessionId, TRUE) == 0, "%lu exited processes of session %lu were never deleted\n",
-       ProcessesInSession(sessionId, TRUE), sessionId);
-    for (wait = 0; wait < 100 && !ProcessObjectGone(csrssPid, sessionId); wait++) Sleep(100);
-    ok(ProcessObjectGone(csrssPid, sessionId), "the csrss of session %lu (%lu) was never deleted\n",
-       sessionId, csrssPid);
-    ok(!DirectoryHasEntry(L"\\Sessions", sessionId), "the object directory of session %lu outlived it\n", sessionId);
-    ok(!DirectoryHasEntry(L"\\Sessions\\BNOLINKS", sessionId), "the BNOLINKS entry of session %lu outlived it\n",
-       sessionId);
-    status = SmStopCsr(port, sessionId);
-    ok(status == STATUS_INVALID_PARAMETER, "stopping session %lu again returned 0x%lx\n", sessionId, status);
-    GetWindowsDirectoryW(path, MAX_PATH);
-    lstrcatW(path, CHILD_REPORT);
-    DeleteFileW(path);
-    *previous = sessionId;
+    CloseHandle(call->Ready);
+    HeapFree(GetProcessHeap(), 0, call);
 }
 
-START_TEST(StartSession)
+static VOID WINAPI AdapterCallCreated(HSWDEVICE device, HRESULT result, PVOID context, PCWSTR instance)
+{
+    ADAPTER_CALL *call = context;
+
+    trace("adapter %ls: 0x%08lx\n", instance ? instance : L"", result);
+    call->Result = result;
+    if (SUCCEEDED(result) && instance) lstrcpynW(call->Instance, instance, ARRAYSIZE(call->Instance));
+    SetEvent(call->Ready);
+    ReleaseAdapterCall(call);
+}
+
+static BOOL InstanceStarted(PCWSTR instance)
+{
+    ULONG status = 0, problem = 0;
+    DEVINST node;
+    return instance[0] &&
+           CM_Locate_DevNodeW(&node, (DEVINSTID_W)instance, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS &&
+           CM_Get_DevNode_Status(&status, &problem, node, 0) == CR_SUCCESS && (status & DN_STARTED);
+}
+
+static HSWDEVICE CreateNewSessionAdapter(PCWSTR instance)
 {
     static const WCHAR hardwareIds[] = L"RdpVdd_RemoteDisplay\0";
     SW_DEVICE_CREATE_INFO info = { sizeof(info) };
     HSWDEVICE adapter = NULL;
-    HANDLE port = NULL;
-    ULONG wait, previous = MAXULONG, i;
-    PSYSTEM_POOLTAG_INFORMATION before, between, after;
-    LONG messageLists, gdiLists;
-    DWORD ownSession = 0, console;
-    NTSTATUS status;
+    ADAPTER_CALL *call;
+    BOOL ready, started = FALSE;
+    ULONG wait;
     HRESULT hr;
 
-    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
-    console = WTSGetActiveConsoleSessionId();
-    ok(console == ownSession, "the test runs in session %lu, the console is %lu\n", ownSession, console);
-
-    AdapterReady = CreateEventW(NULL, TRUE, FALSE, NULL);
-    AdapterInstance[0] = 0;
-    info.pszInstanceId = L"RdpVdd_RemoteDisplay&NewSession";
+    call = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*call));
+    ok(call != NULL, "could not allocate the adapter call for %ls\n", instance);
+    if (call == NULL)
+        return NULL;
+    call->Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(call->Ready != NULL, "CreateEvent failed, error %lu\n", GetLastError());
+    if (call->Ready == NULL)
+    {
+        HeapFree(GetProcessHeap(), 0, call);
+        return NULL;
+    }
+    call->References = 2;
+    info.pszInstanceId = instance;
     info.pszzHardwareIds = hardwareIds;
     info.pszzCompatibleIds = hardwareIds;
     info.CapabilityFlags = SWDeviceCapabilitiesRemovable | SWDeviceCapabilitiesSilentInstall |
                            SWDeviceCapabilitiesDriverRequired;
     info.pszDeviceDescription = L"LiberNT Remote Display Adapter";
-    hr = SwDeviceCreate(L"RemoteDisplayEnum", L"HTREE\\ROOT\\0", &info, 0, NULL, AdapterCreated, NULL, &adapter);
-    ok(hr == S_OK, "SwDeviceCreate returned 0x%08lx\n", hr);
+    hr = SwDeviceCreate(L"RemoteDisplayEnum", L"HTREE\\ROOT\\0", &info, 0, NULL, AdapterCallCreated, call, &adapter);
+    ok(hr == S_OK, "SwDeviceCreate(%ls) returned 0x%08lx\n", instance, hr);
     if (FAILED(hr))
     {
-        CloseHandle(AdapterReady);
-        return;
+        call->References = 1;
+        ReleaseAdapterCall(call);
+        return NULL;
     }
-    ok(WaitForSingleObject(AdapterReady, 15000) == WAIT_OBJECT_0, "the adapter was not created\n");
-    for (wait = 0; wait < 150 && !AdapterStarted(); wait++) Sleep(100);
-    ok(AdapterStarted(), "the adapter %ls did not start\n", AdapterInstance);
+    wait = WaitForSingleObject(call->Ready, 15000);
+    ok(wait == WAIT_OBJECT_0, "%ls was not created, wait %lu\n", instance, wait);
+    ready = wait == WAIT_OBJECT_0 && SUCCEEDED(call->Result);
+    if (wait == WAIT_OBJECT_0)
+        ok(ready, "%ls failed with 0x%08lx\n", instance, call->Result);
+    if (ready)
+    {
+        for (wait = 0; wait < 150 && !InstanceStarted(call->Instance); wait++) Sleep(100);
+        started = InstanceStarted(call->Instance);
+        ok(started, "%ls (%ls) did not start\n", instance, call->Instance);
+    }
+    ReleaseAdapterCall(call);
+    if (!started)
+    {
+        SwDeviceClose(adapter);
+        return NULL;
+    }
+    return adapter;
+}
+
+static BOOL StartExtraSession(HANDLE port, ULONG ownSession, STARTED_SESSION *session)
+{
+    WCHAR path[MAX_PATH], *name;
+    WCHAR nonce[SESSION_REPORT_NONCE_LENGTH + 1];
+    WCHAR commandLine[ARRAYSIZE(((PSM_START_CSR_MSG)0)->Buffer) + 1];
+    ULONG random[4];
+    UNICODE_STRING command;
+    HANDLE csrss = NULL, initial = NULL;
+    ULONG id = MAXULONG;
+    DWORD length, observedChildPid;
+    int commandLength;
+    NTSTATUS status;
+
+    length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    if (!length || length >= ARRAYSIZE(path) || !(name = wcsrchr(path, L'\\')) ||
+        ARRAYSIZE(path) - (name + 1 - path) < ARRAYSIZE(L"session_child.exe"))
+    {
+        ok(0, "could not find session_child.exe next to the test\n");
+        return FALSE;
+    }
+
+    lstrcpyW(name + 1, L"session_child.exe");
+    if (!RtlGenRandom(random, sizeof(random)))
+    {
+        ok(0, "could not generate a report nonce\n");
+        return FALSE;
+    }
+    _snwprintf(nonce, ARRAYSIZE(nonce), L"%08lx%08lx%08lx%08lx", random[0], random[1], random[2], random[3]);
+    if (!ChildReportPath(session->ReportPath, nonce))
+    {
+        ok(0, "could not build the child report path\n");
+        session->ReportPath[0] = 0;
+        return FALSE;
+    }
+
+    commandLength = _snwprintf(commandLine, ARRAYSIZE(commandLine), L"%ls %ls", path, nonce);
+    if (commandLength < 0 || (UINT)commandLength >= ARRAYSIZE(commandLine))
+    {
+        ok(0, "the child command exceeds the SMSS command buffer\n");
+        return FALSE;
+    }
+    RtlInitUnicodeString(&command, commandLine);
+    status = SmStartCsr(port, &id, &command, &csrss, &initial);
+    ok(status == STATUS_SUCCESS, "SmStartCsr returned 0x%lx\n", status);
+    if (status != STATUS_SUCCESS) return FALSE;
+    ok(id != 0 && id != ownSession && id != MAXULONG, "the new session is %lu\n", id);
+    if (id == 0 || id == ownSession || id == MAXULONG) return FALSE;
+
+    session->Id = id;
+    session->CsrssPid = SessionProcessId(id, L"csrss.exe");
+    session->ChildPid = HandleToUlong(initial);
+    ok(session->CsrssPid != 0 && session->CsrssPid == HandleToUlong(csrss),
+       "session %lu has csrss PID %lu, returned %lu\n", id, session->CsrssPid, HandleToUlong(csrss));
+    ok(session->ChildPid != 0 && session->ChildPid != session->CsrssPid,
+       "session %lu returned child PID %lu\n", id, session->ChildPid);
+    if (!session->ChildPid || session->ChildPid == session->CsrssPid) return FALSE;
+
+    observedChildPid = SessionProcessId(id, L"session_child.exe");
+    ok(observedChildPid == session->ChildPid,
+       "session %lu has child PID %lu, returned %lu\n", id, observedChildPid, session->ChildPid);
+    return observedChildPid == session->ChildPid;
+}
+
+static BOOL StopExtraSession(HANDLE port, STARTED_SESSION *session)
+{
+    ULONG sessionId = session->Id, wait;
+    NTSTATUS status;
+
+    if (sessionId == MAXULONG) return FALSE;
+
+    status = SmStopCsr(port, sessionId);
+    ok(status == STATUS_SUCCESS, "SmStopCsr returned 0x%lx\n", status);
+    if (status != STATUS_SUCCESS)
+    {
+        EndProcessById(ULongToHandle(session->ChildPid));
+        EndProcessById(ULongToHandle(session->CsrssPid));
+        if (session->ReportPath[0]) DeleteFileW(session->ReportPath);
+        session->Id = MAXULONG;
+        return FALSE;
+    }
+    session->Id = MAXULONG;
+
+    ok(ProcessesInSession(sessionId, FALSE) == 0, "%lu processes outlived session %lu\n",
+       ProcessesInSession(sessionId, FALSE), sessionId);
+    for (wait = 0; wait < 100 && ProcessesInSession(sessionId, TRUE) != 0; wait++) Sleep(100);
+    ok(ProcessesInSession(sessionId, TRUE) == 0, "%lu exited processes of session %lu were never deleted\n",
+       ProcessesInSession(sessionId, TRUE), sessionId);
+    if (session->CsrssPid)
+    {
+        for (wait = 0; wait < 100 && !ProcessObjectGone(session->CsrssPid, sessionId); wait++) Sleep(100);
+        ok(ProcessObjectGone(session->CsrssPid, sessionId), "the csrss of session %lu (%lu) was never deleted\n",
+           sessionId, session->CsrssPid);
+    }
+    ok(!DirectoryHasEntry(L"\\Sessions", sessionId), "the object directory of session %lu outlived it\n", sessionId);
+    ok(!DirectoryHasEntry(L"\\Sessions\\BNOLINKS", sessionId), "the BNOLINKS entry of session %lu outlived it\n",
+       sessionId);
+    status = SmStopCsr(port, sessionId);
+    ok(status == STATUS_INVALID_PARAMETER, "stopping session %lu again returned 0x%lx\n", sessionId, status);
+    if (session->ReportPath[0]) DeleteFileW(session->ReportPath);
+    return TRUE;
+}
+
+static void RunSession(HANDLE port, ULONG ownSession, ULONG *previous)
+{
+    STARTED_SESSION session = { MAXULONG };
+    SESSION_CHILD_REPORT report;
+    BOOL ready;
+    ULONG processes;
+
+    if (StartExtraSession(port, ownSession, &session))
+    {
+        ok(session.Id != *previous, "the previous session %lu was reused\n", *previous);
+        ready = WaitForChildReport(&session, 0, &report);
+        ok(ready, "the child in session %lu wrote no report\n", session.Id);
+        if (ready) CheckChildReport(&report, ownSession);
+        processes = ProcessesInSession(session.Id, FALSE);
+        ok(processes >= 2 && processes != MAXULONG, "the new session has %lu processes\n", processes);
+        ok(DirectoryHasEntry(L"\\Sessions", session.Id), "session %lu has no object directory\n", session.Id);
+        ok(DirectoryHasEntry(L"\\Sessions\\BNOLINKS", session.Id), "session %lu has no BNOLINKS entry\n", session.Id);
+        *previous = session.Id;
+    }
+    StopExtraSession(port, &session);
+}
+
+static void RunConcurrentSessions(HANDLE port, ULONG ownSession, HSWDEVICE *firstAdapter)
+{
+    STARTED_SESSION first = { MAXULONG }, second = { MAXULONG };
+    SESSION_CHILD_REPORT firstReport, secondReport, survivingReport;
+    HSWDEVICE secondAdapter = NULL;
+    BOOL ready;
+
+    if (!StartExtraSession(port, ownSession, &first)) goto cleanup;
+    ready = WaitForChildReport(&first, 0, &firstReport);
+    ok(ready, "the first concurrent session %lu wrote no report\n", first.Id);
+    if (!ready) goto cleanup;
+    CheckChildReport(&firstReport, ownSession);
+
+    secondAdapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_2");
+    if (!secondAdapter || !StartExtraSession(port, ownSession, &second)) goto cleanup;
+    ok(first.Id != second.Id && first.CsrssPid != second.CsrssPid && first.ChildPid != second.ChildPid,
+       "sessions %lu and %lu did not have distinct process sets\n", first.Id, second.Id);
+    if (first.Id == second.Id)
+    {
+        second.Id = MAXULONG;
+        goto cleanup;
+    }
+
+    ready = WaitForChildReport(&second, 0, &secondReport);
+    ok(ready, "the second concurrent session %lu wrote no report\n", second.Id);
+    if (!ready) goto cleanup;
+    CheckChildReport(&secondReport, ownSession);
+
+    ready = WaitForChildReport(&first, firstReport.Sequence, &survivingReport);
+    ok(ready, "session %lu stopped responding while session %lu was live\n", first.Id, second.Id);
+    if (!ready) goto cleanup;
+    CheckChildReport(&survivingReport, ownSession);
+    ok(lstrcmpiW(firstReport.DeviceKey, survivingReport.DeviceKey) == 0,
+       "session %lu changed displays from %ls to %ls\n", first.Id, firstReport.DeviceKey, survivingReport.DeviceKey);
+    ok(lstrcmpiW(survivingReport.DeviceKey, secondReport.DeviceKey) != 0,
+       "sessions %lu and %lu share display %ls\n", first.Id, second.Id, survivingReport.DeviceKey);
+
+    if (!StopExtraSession(port, &first)) goto cleanup;
+    SwDeviceClose(*firstAdapter);
+    *firstAdapter = NULL;
+
+    ready = WaitForChildReport(&second, secondReport.Sequence, &survivingReport);
+    ok(ready, "session %lu provided no report after the other session stopped\n", second.Id);
+    if (!ready) goto cleanup;
+    ready = WaitForChildReport(&second, survivingReport.Sequence, &survivingReport);
+    ok(ready, "session %lu stopped responding after the other session and its adapter were removed\n", second.Id);
+    if (!ready) goto cleanup;
+    CheckChildReport(&survivingReport, ownSession);
+    ok(lstrcmpiW(survivingReport.DeviceKey, secondReport.DeviceKey) == 0,
+       "session %lu changed displays from %ls to %ls\n", second.Id, secondReport.DeviceKey, survivingReport.DeviceKey);
+
+cleanup:
+    StopExtraSession(port, &second);
+    StopExtraSession(port, &first);
+    if (secondAdapter) SwDeviceClose(secondAdapter);
+}
+
+START_TEST(StartSession)
+{
+    HSWDEVICE adapter = NULL;
+    HANDLE port = NULL;
+    ULONG previous = MAXULONG, i;
+    PSYSTEM_POOLTAG_INFORMATION before, between, after;
+    LONG messageLists, gdiLists;
+    DWORD ownSession = 0, console;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    console = WTSGetActiveConsoleSessionId();
+    ok(console == ownSession, "the test runs in session %lu, the console is %lu\n", ownSession, console);
+
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession");
+    if (adapter == NULL)
+        return;
     ok(!SessionSeesRemoteAdapter(), "the console session took the adapter meant for a new session\n");
 
     status = SmConnectToSm(NULL, NULL, 0, &port);
@@ -453,39 +663,13 @@ START_TEST(StartSession)
         HeapFree(GetProcessHeap(), 0, before);
         HeapFree(GetProcessHeap(), 0, between);
         HeapFree(GetProcessHeap(), 0, after);
+        RunConcurrentSessions(port, ownSession, &adapter);
         NtClose(port);
     }
     ok(WTSGetActiveConsoleSessionId() == console, "the console moved to session %lu\n", WTSGetActiveConsoleSessionId());
     ok(!SessionSeesRemoteAdapter(), "the console session sees the new session's adapter\n");
     ok(ProcessesInSession(ownSession, FALSE) > 0, "the console session lost its processes\n");
-    SwDeviceClose(adapter);
-    CloseHandle(AdapterReady);
-}
-
-static HSWDEVICE CreateNewSessionAdapter(PCWSTR instance)
-{
-    static const WCHAR hardwareIds[] = L"RdpVdd_RemoteDisplay\0";
-    SW_DEVICE_CREATE_INFO info = { sizeof(info) };
-    HSWDEVICE adapter = NULL;
-    ULONG wait;
-    HRESULT hr;
-
-    ResetEvent(AdapterReady);
-    AdapterInstance[0] = 0;
-    info.pszInstanceId = instance;
-    info.pszzHardwareIds = hardwareIds;
-    info.pszzCompatibleIds = hardwareIds;
-    info.CapabilityFlags = SWDeviceCapabilitiesRemovable | SWDeviceCapabilitiesSilentInstall |
-                           SWDeviceCapabilitiesDriverRequired;
-    info.pszDeviceDescription = L"LiberNT Remote Display Adapter";
-    hr = SwDeviceCreate(L"RemoteDisplayEnum", L"HTREE\\ROOT\\0", &info, 0, NULL, AdapterCreated, NULL, &adapter);
-    ok(hr == S_OK, "SwDeviceCreate(%ls) returned 0x%08lx\n", instance, hr);
-    if (FAILED(hr))
-        return NULL;
-    ok(WaitForSingleObject(AdapterReady, 15000) == WAIT_OBJECT_0, "%ls was not created\n", instance);
-    for (wait = 0; wait < 150 && !AdapterStarted(); wait++) Sleep(100);
-    ok(AdapterStarted(), "%ls did not start\n", instance);
-    return adapter;
+    if (adapter) SwDeviceClose(adapter);
 }
 
 static ULONG StartChildSession(HANDLE port, HANDLE *csrss, HANDLE *initial, int *devices, int *remote)
@@ -531,7 +715,6 @@ START_TEST(NewSessionAdapter)
     int devices, remote;
     NTSTATUS status;
 
-    AdapterReady = CreateEventW(NULL, TRUE, FALSE, NULL);
     again = CreateEventW(NULL, TRUE, FALSE, L"Global\\SessionChildAgain");
     ok(again != NULL, "CreateEvent failed: %lu\n", GetLastError());
     first = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_901");
@@ -581,7 +764,6 @@ START_TEST(NewSessionAdapter)
         SwDeviceClose(first);
     if (again)
         CloseHandle(again);
-    CloseHandle(AdapterReady);
 }
 
 START_TEST(DisconnectedSession)

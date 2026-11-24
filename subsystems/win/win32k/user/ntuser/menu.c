@@ -4917,7 +4917,7 @@ static INT FASTCALL MENU_TrackMenu(PMENU pmenu, UINT wFlags, INT x, INT y,
                     pos = MENU_FindItemByKey(mt.OwnerWnd, mt.CurrentMenu, LOWORD(msg.wParam), FALSE);
 
                     if (pos == (UINT)-2) fInsideMenuLoop = FALSE;
-                    else if (pos == (UINT)-1) UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
+                    else if (pos == (UINT)-1) UserPostMessageToSas(WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
                     else
                     {
                         MENU_SelectItem(mt.OwnerWnd, mt.CurrentMenu, pos, TRUE, 0);
@@ -5116,7 +5116,7 @@ VOID MENU_TrackKbdMenuBar(PWND pwnd, UINT wParam, WCHAR wChar)
         uItem = MENU_FindItemByKey( pwnd, TrackMenu, wChar, (wParam & HTSYSMENU) );
         if ( uItem >= (UINT)(-2) )
         {
-            if( uItem == (UINT)(-1) ) UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
+            if( uItem == (UINT)(-1) ) UserPostMessageToSas(WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
             /* schedule end of menu tracking */
             wFlags |= TF_ENDMENU;
             goto track_menu;

@@ -25,12 +25,18 @@ C_ASSERT(DWM_ROUTINE_FLUSH == ONEPARAM_ROUTINE_DWMFLUSH);
 C_ASSERT(DWM_ROUTINE_PRESENTED == ONEPARAM_ROUTINE_DWMPRESENTED);
 
 BOOL FASTCALL
-co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
+co_IntRegisterLogonProcess(
+    _In_ HANDLE ProcessId,
+    _In_ BOOL Register,
+    _Inout_ PUSER_INTERACTIVE_RELEASE Release)
 {
+    static const LUID TcbPrivilege = { SE_TCB_PRIVILEGE, 0 };
     NTSTATUS Status;
     PEPROCESS Process;
     PUSER_SESSION Session;
+    BOOLEAN Self;
 
+    ASSERT(UserIsEnteredExclusive());
     Status = PsLookupProcessByProcessId(ProcessId, &Process);
     if (!NT_SUCCESS(Status))
     {
@@ -40,26 +46,37 @@ co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
 
     ProcessId = PsGetProcessId(Process);
     Session = UserGetProcessSession(Process);
+    Self = (Process == PsGetCurrentProcess());
 
     ObDereferenceObject(Process);
 
     if (!Session)
         return FALSE;
 
+    if (!Self)
+    {
+        EngSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+
     if (Register)
     {
-        /* Register the logon process */
-        if (Session->LogonPid != 0)
+        if (!SeSinglePrivilegeCheck(TcbPrivilege, UserMode))
+        {
+            EngSetLastError(ERROR_PRIVILEGE_NOT_HELD);
+            return FALSE;
+        }
+        if (Session->LogonPid != 0 || Session->InteractiveEnded)
             return FALSE;
 
         Session->LogonPid = ProcessId;
     }
     else
     {
-        /* Deregister the logon process */
         if (Session->LogonPid != ProcessId)
             return FALSE;
 
+        IntDetachInteractiveState(Session, TRUE, Release);
         Session->LogonPid = 0;
     }
 
@@ -687,7 +704,7 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_MESSAGEBEEP:
             /* TODO: Implement sound sentry */
-            Result = UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, Param);
+            Result = UserPostMessageToSas(WM_LOGONNOTIFY, LN_MESSAGE_BEEP, Param);
            break;
 
         case ONEPARAM_ROUTINE_CREATESYSTEMTHREADS:
@@ -729,6 +746,7 @@ NtUserCallTwoParam(
 {
     PWND Window;
     DWORD_PTR Ret;
+    USER_INTERACTIVE_RELEASE Release = { NULL, NULL };
     TRACE("Enter NtUserCallTwoParam\n");
     UserEnterExclusive();
 
@@ -974,7 +992,7 @@ NtUserCallTwoParam(
             break;
 
         case TWOPARAM_ROUTINE_REGISTERLOGONPROCESS:
-            Ret = (DWORD_PTR)co_IntRegisterLogonProcess((HANDLE)Param1, (BOOL)Param2);
+            Ret = (DWORD_PTR)co_IntRegisterLogonProcess((HANDLE)Param1, (BOOL)Param2, &Release);
             break;
 
         case TWOPARAM_ROUTINE_SETCURSORPOS:
@@ -1000,6 +1018,7 @@ NtUserCallTwoParam(
 
     TRACE("Leave NtUserCallTwoParam, ret=%p\n", (PVOID)Ret);
     UserLeave();
+    UserReleaseInteractive(&Release);
 
     return Ret;
 }

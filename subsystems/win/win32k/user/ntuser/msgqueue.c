@@ -467,17 +467,24 @@ IntMsqSetWakeMask(DWORD WakeMask)
 
    if (Win32Thread->pcti)
    {
+      BOOLEAN bDom;
+
       Win32Thread->pcti->fsWakeMask = LOWORD(WakeMask);
-      if ( (Win32Thread->pcti->fsChangeBits & LOWORD(WakeMask)) ||
+      bDom = UserDomainLockExclusive(DLT_QUEUE);
+      /* A sent message sets no bit the caller's wake mask selects. */
+      if ( !IsListEmpty(&Win32Thread->SentMessagesListHead) ||
+           (Win32Thread->pcti->fsChangeBits & LOWORD(WakeMask)) ||
            ( (dwFlags & MWMO_INPUTAVAILABLE) && (Win32Thread->pcti->fsWakeBits & LOWORD(WakeMask)) ) )
       {
          TRACE("Chg 0x%x Wake 0x%x Mask 0x%x\n",Win32Thread->pcti->fsChangeBits, Win32Thread->pcti->fsWakeBits, WakeMask);
          KeSetEvent(Win32Thread->pEventQueueServer,
                     MESSAGE_QUEUE_INCREMENT,
                     FALSE);
+         UserDomainUnlockExclusive(DLT_QUEUE, bDom);
          return MessageEventHandle;
       }
       KeClearEvent(Win32Thread->pEventQueueServer);
+      UserDomainUnlockExclusive(DLT_QUEUE, bDom);
    }
 
    IdlePing();

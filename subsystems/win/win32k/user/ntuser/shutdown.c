@@ -147,16 +147,17 @@ NotifyLogon(IN HWND hWndSta,
     }
 
     // FIXME: At the moment, always send the notifications... In real world some checks are done.
-    // if (hwndSAS && ( (Flags & EWX_SHUTDOWN) || RtlEqualLuid(CallerLuid, &SystemLuid)) )
-    if (hwndSAS)
+    if (hWndSta)
     {
+        BOOL Posted;
+
         TRACE("\tSending %s message to Winlogon\n", Notif == LN_LOGOFF ? "LN_LOGOFF" : "LN_LOGOFF_CANCELED");
-        UserPostMessage(hwndSAS, WM_LOGONNOTIFY, Notif, (LPARAM)Param);
-        return TRUE;
+        Posted = UserPostMessage(hWndSta, WM_LOGONNOTIFY, Notif, (LPARAM)Param);
+        return Posted;
     }
     else
     {
-        ERR("hwndSAS == NULL\n");
+        ERR("No SAS window for the session\n");
     }
 
     return FALSE;
@@ -266,7 +267,7 @@ UserInitiateShutdown(IN PETHREAD Thread,
     {
         // FIXME: HACK!! Do more checks!!
         TRACE("UserInitiateShutdown: Notify Winlogon for shutdown\n");
-        NotifyLogon(hwndSAS, &CallerLuid, Flags, STATUS_SUCCESS);
+        NotifyLogon(UserGetSasWindow(), &CallerLuid, Flags, STATUS_SUCCESS);
         return STATUS_PENDING;
     }
 
@@ -325,7 +326,7 @@ UserEndShutdown(IN PETHREAD Thread,
     }
 
     TRACE("UserEndShutdown: Notify Winlogon for end of shutdown\n");
-    NotifyLogon(hwndSAS, &CallerLuid, Flags, ShutdownStatus);
+    NotifyLogon(UserGetSasWindow(), &CallerLuid, Flags, ShutdownStatus);
 
     /* Always return success */
     return STATUS_SUCCESS;

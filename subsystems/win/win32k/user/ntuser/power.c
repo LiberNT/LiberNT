@@ -345,6 +345,8 @@ IntHandlePowerEventWorker(
         case PsW32EventCode:
         {
             ULONG Flags;
+            PUSER_SESSION Session;
+            HWND SasWindow;
 
             if (!(Code & PSW32_EVENT_CODE_SHUTDOWN))
                 break;
@@ -354,8 +356,10 @@ IntHandlePowerEventWorker(
             if (Code & PSW32_EVENT_CODE_SHUTDOWN_FORCE)
                 Flags |= EWX_FORCE;
 
-            if (hwndSAS == NULL ||
-                !UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_LOGOFF, (LPARAM)Flags))
+            Session = ReadPointerAcquire((PVOID volatile *)&gpDisplaySession);
+            SasWindow = Session ? Session->SasWindow : NULL;
+            if (SasWindow == NULL ||
+                !UserPostMessage(SasWindow, WM_LOGONNOTIFY, LN_LOGOFF, (LPARAM)Flags))
             {
                 ZwInitiatePowerAction((Code & PSW32_EVENT_CODE_SHUTDOWN_RESTART) ?
                                       PowerActionShutdownReset : PowerActionShutdownOff,
@@ -391,7 +395,6 @@ IntBroadcastPowerMessage(
     _In_ WPARAM Event)
 {
     PWINSTATION_OBJECT WinSta;
-    PLIST_ENTRY Entry;
     PDESKTOP *Desktops;
     ULONG Count = 0;
     ULONG i, j;
@@ -401,25 +404,18 @@ IntBroadcastPowerMessage(
     ULONGLONG Deadline;
     ULONGLONG Now;
 
+    UserEnterShared();
     WinSta = gpDisplaySession ? gpDisplaySession->InputWindowStation : NULL;
+    if (WinSta != NULL && !ObReferenceObjectSafe(WinSta))
+        WinSta = NULL;
+    UserLeave();
     if (WinSta == NULL)
         return;
 
-    for (Entry = WinSta->DesktopListHead.Flink; Entry != &WinSta->DesktopListHead; Entry = Entry->Flink)
-        Count++;
-    if (Count == 0)
-        return;
-
-    Desktops = ExAllocatePoolWithTag(PagedPool, Count * sizeof(PDESKTOP), USERTAG_POWER);
-    if (Desktops == NULL)
-        return;
-
-    i = 0;
-    for (Entry = WinSta->DesktopListHead.Flink; Entry != &WinSta->DesktopListHead; Entry = Entry->Flink)
+    if (!NT_SUCCESS(IntReferenceStationDesktops(WinSta, USERTAG_POWER, &Desktops, &Count)) || Count == 0)
     {
-        Desktops[i] = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
-        ObReferenceObject(Desktops[i]);
-        i++;
+        ObDereferenceObject(WinSta);
+        return;
     }
 
     Deadline = KeQueryInterruptTime() + 2000ULL * 10000ULL;
@@ -459,10 +455,10 @@ IntBroadcastPowerMessage(
                 ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
             }
         }
-        ObDereferenceObject(Desktops[i]);
     }
 
-    ExFreePoolWithTag(Desktops, USERTAG_POWER);
+    IntDereferenceStationDesktops(Desktops, Count, USERTAG_POWER);
+    ObDereferenceObject(WinSta);
 }
 
 static
@@ -476,9 +472,12 @@ IntHandlePowerStateWorker(
     {
         case PowerState_NotifyWL:
         {
-            if ((pParameters->Flags & POWER_ACTION_LOCK_CONSOLE) && hwndSAS != NULL)
+            PUSER_SESSION Session = ReadPointerAcquire((PVOID volatile *)&gpDisplaySession);
+            HWND SasWindow = Session ? Session->SasWindow : NULL;
+
+            if ((pParameters->Flags & POWER_ACTION_LOCK_CONSOLE) && SasWindow != NULL)
             {
-                co_IntSendMessageTimeout(hwndSAS,
+                co_IntSendMessageTimeout(SasWindow,
                                          WM_LOGONNOTIFY,
                                          LN_LOCK_WORKSTATION,
                                          0,

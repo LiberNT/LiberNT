@@ -169,7 +169,7 @@ DefWndHandleSysCommand(PWND pWnd, WPARAM wParam, LPARAM lParam)
 
       case SC_SCREENSAVE:
         ERR("Screensaver Called!\n");
-        UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_START_SCREENSAVE, 0); // always lParam 0 == not Secure
+        UserPostMessageToSas(WM_LOGONNOTIFY, LN_START_SCREENSAVE, 0); // always lParam 0 == not Secure
         break;
 
       case SC_HOTKEY:
@@ -303,7 +303,7 @@ DefWndHandleSetCursor(PWND pWnd, WPARAM wParam, LPARAM lParam)
                  // Now shake that window!
                  IntFlashWindowEx(pwndPopUP, &fwi);
              }
-             UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0);
+             UserPostMessageToSas(WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0);
          }
          break;
       }
@@ -1272,7 +1272,7 @@ IntDefWindowProc(
                     co_IntSendMessage( UserHMGetHandle(Wnd), WM_SYSCOMMAND, SC_KEYMENU, wParam );
             }
             else /* check for Ctrl-Esc */
-                if (wParam != VK_ESCAPE) UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
+                if (wParam != VK_ESCAPE) UserPostMessageToSas(WM_LOGONNOTIFY, LN_MESSAGE_BEEP, 0); //MessageBeep(0);
             break;
       }
 

@@ -7,8 +7,40 @@
 
 #include <windows.h>
 #include <stdio.h>
+#include "child_report.h"
 
 BOOL WINAPI RegisterLogonProcess(DWORD dwProcessId, BOOL bRegister);
+
+static void ObserveDisplay(SESSION_CHILD_REPORT *report)
+{
+    DISPLAY_DEVICEW device = { sizeof(device) };
+    DEVMODEW mode = { 0 };
+    HDC screen = GetDC(NULL);
+    DWORD index;
+
+    report->ScreenReady = screen != NULL;
+    report->DeviceCount = 0;
+    report->RemoteCount = 0;
+    report->DeviceKey[0] = 0;
+    for (index = 0; EnumDisplayDevicesW(NULL, index, &device, 0); index++)
+    {
+        report->DeviceCount++;
+        if (wcsstr(device.DeviceString, L"Remote Display"))
+        {
+            report->RemoteCount++;
+            lstrcpynW(report->DeviceKey, device.DeviceKey, ARRAYSIZE(report->DeviceKey));
+        }
+        device.cb = sizeof(device);
+    }
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &mode)) mode.dmPelsWidth = mode.dmPelsHeight = 0;
+    report->ModeWidth = mode.dmPelsWidth;
+    report->ModeHeight = mode.dmPelsHeight;
+    report->Width = GetSystemMetrics(SM_CXSCREEN);
+    report->Height = GetSystemMetrics(SM_CYSCREEN);
+    report->ConsoleId = WTSGetActiveConsoleSessionId();
+    if (screen) ReleaseDC(NULL, screen);
+}
 
 static VOID WriteReport(PCWSTR name, HDESK desktop, DWORD desktopError)
 {
@@ -49,25 +81,46 @@ static VOID WriteReport(PCWSTR name, HDESK desktop, DWORD desktopError)
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int show)
 {
+    SESSION_CHILD_REPORT report = { 0 };
+    WCHAR path[MAX_PATH];
     HWINSTA station;
-    HDESK desktop;
-    HANDLE again;
-    DWORD desktopError;
+    HDESK desktop = NULL;
+    HANDLE again, file;
+    DWORD written;
+    BOOL structured;
 
-    RegisterLogonProcess(GetCurrentProcessId(), TRUE);
+    report.ProcessId = GetCurrentProcessId();
+    structured = ChildReportPath(path, commandLine);
+    if (structured && !ProcessIdToSessionId(report.ProcessId, &report.SessionId))
+        return 1;
+
+    RegisterLogonProcess(report.ProcessId, TRUE);
     station = CreateWindowStationW(L"WinSta0", 0, WINSTA_ALL_ACCESS, NULL);
-    if (station) SetProcessWindowStation(station);
-    desktop = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
-    desktopError = desktop ? 0 : GetLastError();
-    if (desktop)
+    if (station && SetProcessWindowStation(station))
+        desktop = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
+    report.DesktopReady = desktop && SetThreadDesktop(desktop) && SwitchDesktop(desktop);
+    report.DesktopError = report.DesktopReady ? ERROR_SUCCESS : GetLastError();
+
+    if (structured)
     {
-        SetThreadDesktop(desktop);
-        SwitchDesktop(desktop);
+        for (;;)
+        {
+            ObserveDisplay(&report);
+            report.Sequence++;
+            file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+            if (file != INVALID_HANDLE_VALUE)
+            {
+                WriteFile(file, &report, sizeof(report), &written, NULL);
+                CloseHandle(file);
+            }
+            Sleep(250);
+        }
     }
+
     again = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\SessionChildAgain");
-    WriteReport(L"\\Temp\\session_child.txt", desktop, desktopError);
+    WriteReport(L"\\Temp\\session_child.txt", desktop, report.DesktopError);
     if (again && WaitForSingleObject(again, 60000) == WAIT_OBJECT_0)
-        WriteReport(L"\\Temp\\session_child2.txt", desktop, desktopError);
+        WriteReport(L"\\Temp\\session_child2.txt", desktop, report.DesktopError);
     Sleep(INFINITE);
     return 0;
 }

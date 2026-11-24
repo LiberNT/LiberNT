@@ -75,9 +75,10 @@ IntReferenceDesktopByName(
         ASSERT(Desktop->pDeskInfo != NULL);
         ASSERT(!(Desktop->dwDTFlags & DF_DYING));
         RtlInitUnicodeString(&DesktopName, Desktop->pDeskInfo->szDesktopName);
-        if (RtlEqualUnicodeString(Name, &DesktopName, CaseInsensitive))
+        if (RtlEqualUnicodeString(Name, &DesktopName, CaseInsensitive) &&
+            ObReferenceObjectSafe(Desktop))
         {
-            ObReferenceObject(Desktop);
+            ASSERT(Desktop->rpwinstaParent == WinStaObject);
             Found = Desktop;
             break;
         }
@@ -304,6 +305,164 @@ IntReleaseDestroyedDesktopWindow(_Inout_ PWND *WindowLink)
 }
 
 NTSTATUS
+FASTCALL
+IntReferenceStationDesktops(
+    _In_ PWINSTATION_OBJECT WinSta,
+    _In_ ULONG Tag,
+    _Outptr_result_maybenull_ PDESKTOP **Desktops,
+    _Out_ PULONG Count)
+{
+    PLIST_ENTRY Entry;
+    PDESKTOP Desktop, *Array;
+    ULONG Listed = 0, Referenced = 0;
+
+    *Desktops = NULL;
+    *Count = 0;
+
+    UserEnterShared();
+    for (Entry = WinSta->DesktopListHead.Flink; Entry != &WinSta->DesktopListHead; Entry = Entry->Flink)
+        Listed++;
+    if (Listed == 0)
+    {
+        UserLeave();
+        return STATUS_SUCCESS;
+    }
+
+    Array = ExAllocatePoolWithTag(PagedPool, Listed * sizeof(PDESKTOP), Tag);
+    if (Array == NULL)
+    {
+        UserLeave();
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    for (Entry = WinSta->DesktopListHead.Flink; Entry != &WinSta->DesktopListHead; Entry = Entry->Flink)
+    {
+        Desktop = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
+        ASSERT(Desktop->rpwinstaParent == WinSta);
+        if (ObReferenceObjectSafe(Desktop))
+            Array[Referenced++] = Desktop;
+    }
+    UserLeave();
+
+    ASSERT(Referenced <= Listed);
+    if (Referenced == 0)
+    {
+        ExFreePoolWithTag(Array, Tag);
+        return STATUS_SUCCESS;
+    }
+
+    *Desktops = Array;
+    *Count = Referenced;
+    return STATUS_SUCCESS;
+}
+
+VOID
+FASTCALL
+IntDereferenceStationDesktops(
+    _In_opt_ PDESKTOP *Desktops,
+    _In_ ULONG Count,
+    _In_ ULONG Tag)
+{
+    ULONG Index;
+
+    ASSERT(Desktops != NULL || Count == 0);
+    for (Index = 0; Index < Count; Index++)
+        ObDereferenceObject(Desktops[Index]);
+    if (Desktops != NULL)
+        ExFreePoolWithTag(Desktops, Tag);
+}
+
+#if DBG
+#define DESKTOP_TEST_NAME_LENGTH 32
+
+static
+BOOLEAN
+IntTestDesktopDeleteEvent(
+    _In_ PCWSTR Kind,
+    _In_ ULONG SessionId,
+    _In_ PCWSTR DesktopName,
+    _In_ ACCESS_MASK Access,
+    _Out_ PHANDLE Event)
+{
+    WCHAR Buffer[128];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+
+    *Event = NULL;
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTDesktopDelete%ls-%lu-%ls",
+                                       Kind, SessionId, DesktopName)))
+    {
+        return FALSE;
+    }
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    return NT_SUCCESS(ZwOpenEvent(Event, Access, &Attributes));
+}
+
+static
+VOID
+IntTestPauseDesktopDelete(
+    _In_ PDESKTOP Desktop,
+    _Out_writes_(DESKTOP_TEST_NAME_LENGTH) PWCHAR DesktopName)
+{
+    static const WCHAR Prefix[] = L"LntRetirePause";
+    HANDLE Arrived, Release;
+    BOOLEAN Unlock;
+
+    DesktopName[0] = UNICODE_NULL;
+    if (Desktop->pDeskInfo == NULL ||
+        _wcsnicmp(Desktop->pDeskInfo->szDesktopName, Prefix, ARRAYSIZE(Prefix) - 1) != 0 ||
+        !NT_SUCCESS(RtlStringCchCopyW(DesktopName, DESKTOP_TEST_NAME_LENGTH, Desktop->pDeskInfo->szDesktopName)))
+    {
+        DesktopName[0] = UNICODE_NULL;
+        return;
+    }
+
+    Unlock = UserIsEnteredExclusive();
+    if (Unlock)
+    {
+        if (gUserCrit.RecursionExclusive != 1 || !(Desktop->dwDTFlags & DF_DYING))
+            return;
+    }
+    else if (UserIsEntered())
+    {
+        return;
+    }
+
+    if (!IntTestDesktopDeleteEvent(L"Arrived", Desktop->dwSessionId, DesktopName, EVENT_MODIFY_STATE, &Arrived))
+        return;
+    if (IntTestDesktopDeleteEvent(L"Release", Desktop->dwSessionId, DesktopName, SYNCHRONIZE, &Release))
+    {
+        if (Unlock)
+            UserLeave();
+        ZwSetEvent(Arrived, NULL);
+        ZwWaitForSingleObject(Release, FALSE, NULL);
+        if (Unlock)
+            UserEnterExclusive();
+        ZwClose(Release);
+    }
+    ZwClose(Arrived);
+}
+
+static
+VOID
+IntTestDesktopDeleteDone(
+    _In_ ULONG SessionId,
+    _In_ PCWSTR DesktopName)
+{
+    HANDLE Done;
+
+    if (DesktopName[0] == UNICODE_NULL)
+        return;
+    if (IntTestDesktopDeleteEvent(L"Done", SessionId, DesktopName, EVENT_MODIFY_STATE, &Done))
+    {
+        ZwSetEvent(Done, NULL);
+        ZwClose(Done);
+    }
+}
+#endif
+
+NTSTATUS
 NTAPI
 IntDesktopObjectDelete(
     _In_ PVOID Parameters)
@@ -311,10 +470,21 @@ IntDesktopObjectDelete(
     PWIN32_DELETEMETHOD_PARAMETERS DeleteParameters = Parameters;
     PDESKTOP pdesk = (PDESKTOP)DeleteParameters->Object;
     BOOL WindowsGone = TRUE;
+#if DBG
+    WCHAR TestName[DESKTOP_TEST_NAME_LENGTH];
+    ULONG TestSessionId;
+#endif
 
     TRACE("Deleting desktop object 0x%p\n", pdesk);
 
+#if DBG
+    IntTestPauseDesktopDelete(pdesk, TestName);
+    TestSessionId = pdesk->dwSessionId;
+#endif
+
     UserEnterExclusive();
+    ASSERT(pdesk != gpdeskInputDesktop);
+
     if (pdesk->pDeskInfo)
         WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->pDeskInfo->spwnd);
     WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->spwndMessage) && WindowsGone;
@@ -322,6 +492,8 @@ IntDesktopObjectDelete(
     /* Remove the desktop from the window station's list of associated desktops */
     if (!(pdesk->dwDTFlags & DF_DYING))
         RemoveEntryList(&pdesk->ListEntry);
+    if (pdesk->rpwinstaParent->ActiveDesktop == pdesk)
+        pdesk->rpwinstaParent->ActiveDesktop = NULL;
     UserLeave();
 
     /* Free the heap */
@@ -332,6 +504,9 @@ IntDesktopObjectDelete(
 
     ObDereferenceObject(pdesk->rpwinstaParent);
 
+#if DBG
+    IntTestDesktopDeleteDone(TestSessionId, TestName);
+#endif
     return STATUS_SUCCESS;
 }
 
@@ -991,12 +1166,13 @@ IntResolveDesktop(
          * window station, and if so, perform an access check.
          */
         /* Check whether we are allowed to perform interactions */
-        if (RtlEqualUnicodeString(&WinStaName, &WinSta0Name, TRUE))
+        WinStaObject = RtlEqualUnicodeString(&WinStaName, &WinSta0Name, TRUE) ?
+                       UserGetInputWindowStation(Process) : NULL;
+        if (WinStaObject != NULL)
         {
             LUID SystemLuid = SYSTEM_LUID;
 
             /* Interactive window station: check for user LUID */
-            WinStaObject = UserGetInputWindowStation(Process);
 
             Status = STATUS_ACCESS_DENIED;
 
@@ -1094,12 +1270,18 @@ IntResolveDesktop(
                                        NULL,
                                        ServiceSD);
 
-            Status = IntCreateWindowStation(&hWinSta,
-                                            ObjectAttributes,
-                                            UserMode,
-                                            KernelMode,
-                                            MAXIMUM_ALLOWED,
-                                            0, 0, 0, 0, 0);
+            {
+                USER_INTERACTIVE_RELEASE Release = { NULL, NULL };
+
+                Status = IntCreateWindowStation(&hWinSta,
+                                                ObjectAttributes,
+                                                UserMode,
+                                                KernelMode,
+                                                MAXIMUM_ALLOWED,
+                                                0, 0, 0, 0, 0,
+                                                &Release);
+                ASSERT(Release.Station == NULL && Release.InputDesktop == NULL);
+            }
 
             if (!NT_SUCCESS(Status))
             {
@@ -1593,9 +1775,16 @@ VOID NTAPI DesktopThreadMain(VOID)
     PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
     ASSERT(pti->pEventQueueServer != NULL);
-    UserSetDesktopThread(Session, pti);
 
+    UserTestStationPause(L"LiberNTStationPauseDesktopThread", Session->SessionId);
     UserEnterExclusive();
+    if (Session->InputWindowStation == NULL)
+    {
+        KeSetEvent(&Session->DesktopThreadStarted, IO_NO_INCREMENT, FALSE);
+        UserLeave();
+        return;
+    }
+    UserSetDesktopThread(Session, pti);
 
     /* Register system classes. This thread does not belong to any desktop so the
        classes will be allocated from the shared heap */
@@ -2743,7 +2932,7 @@ IntCreateDesktop(
 {
     NTSTATUS Status;
     PDESKTOP pdesk = NULL;
-    HDESK hDesk;
+    HDESK hDesk = NULL;
     BOOLEAN Context = FALSE;
     UNICODE_STRING ClassName;
     LARGE_STRING WindowName;
@@ -2762,12 +2951,18 @@ IntCreateDesktop(
 
     ptiCurrent = PsGetCurrentThreadWin32Thread();
     ASSERT(ptiCurrent);
-    ASSERT(UserGetDesktopThread());
 
     /* Turn off hooks when calling any CreateWindowEx from inside win32k */
     NoHooks = (ptiCurrent->TIF_flags & TIF_DISABLEHOOKS);
     ptiCurrent->TIF_flags |= TIF_DISABLEHOOKS;
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
+
+    /* The desktop and message windows belong to the session's desktop thread, which starts with WinSta0 */
+    if (UserGetDesktopThread() == NULL)
+    {
+        Status = STATUS_RETRY;
+        goto Quit;
+    }
 
     /*
      * Try to open already existing desktop
@@ -3386,6 +3581,13 @@ NtUserSwitchDesktop(HDESK hdesk)
         goto Exit; // Return FALSE
     }
 
+    if (pdesk->rpwinstaParent != UserGetDisplayInputWindowStation())
+    {
+        ObDereferenceObject(pdesk);
+        ERR("Switching desktop 0x%p denied because desktop doesn't belong to the interactive winsta!\n", hdesk);
+        goto Exit; // Return FALSE
+    }
+
     if (pdesk == gpdeskInputDesktop)
     {
         ObDereferenceObject(pdesk);
@@ -3403,13 +3605,6 @@ NtUserSwitchDesktop(HDESK hdesk)
     {
         ObDereferenceObject(pdesk);
         ERR("Switching desktop 0x%p denied because the window station is locked!\n", hdesk);
-        goto Exit; // Return FALSE
-    }
-
-    if (pdesk->rpwinstaParent != UserGetDisplayInputWindowStation())
-    {
-        ObDereferenceObject(pdesk);
-        ERR("Switching desktop 0x%p denied because desktop doesn't belong to the interactive winsta!\n", hdesk);
         goto Exit; // Return FALSE
     }
 

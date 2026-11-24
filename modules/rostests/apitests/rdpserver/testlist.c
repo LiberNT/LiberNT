@@ -6,6 +6,7 @@ extern void func_BitmapUpdate(void);
 extern void func_ClearCodec(void);
 extern void func_ConsoleContention(void);
 extern void func_ConsoleMove(void);
+extern void func_ConsoleMoveInputPending(void);
 extern void func_ConsoleReturn(void);
 extern void func_ConsoleTakeover(void);
 extern void func_ControllerMode(void);
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "ClearCodec", func_ClearCodec },
     { "ConsoleContention", func_ConsoleContention },
     { "ConsoleMove", func_ConsoleMove },
+    { "ConsoleMoveInputPending", func_ConsoleMoveInputPending },
     { "ConsoleReturn", func_ConsoleReturn },
     { "ConsoleTakeover", func_ConsoleTakeover },
     { "ControllerMode", func_ControllerMode },

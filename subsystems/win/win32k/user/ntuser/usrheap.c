@@ -177,6 +177,33 @@ IntUserHeapCreate(IN PVOID SectionObject,
     return pHeap;
 }
 
+
+#if DBG
+static
+BOOLEAN
+UserTestFailHeapCreate(VOID)
+{
+    WCHAR Buffer[64];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (FAILED(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTUserHeapCreateFail-%lu",
+                                  PsGetCurrentProcessSessionId())))
+    {
+        return FALSE;
+    }
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE, &Attributes)))
+        return FALSE;
+    ZwClose(Event);
+    return TRUE;
+}
+#else
+#define UserTestFailHeapCreate() FALSE
+#endif
+
 PWIN32HEAP
 UserCreateHeap(OUT PVOID *SectionObject,
                IN OUT PVOID *SystemBase,
@@ -217,12 +244,17 @@ UserCreateHeap(OUT PVOID *SectionObject,
     }
 
     /* Create the heap */
-    pHeap = IntUserHeapCreate(*SectionObject,
-                              SystemBase,
-                              HeapSize);
+    if (!UserTestFailHeapCreate())
+    {
+        pHeap = IntUserHeapCreate(*SectionObject,
+                                  SystemBase,
+                                  HeapSize);
+    }
 
     if (pHeap == NULL)
     {
+        MmUnmapViewInSessionSpace(*SystemBase);
+        *SystemBase = NULL;
         ObDereferenceObject(*SectionObject);
         *SectionObject = NULL;
 

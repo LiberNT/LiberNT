@@ -19,7 +19,7 @@
 
 HANDLE hModuleWin;
 
-NTSTATUS ExitProcessCallback(PEPROCESS Process);
+NTSTATUS ExitProcessCallback(PEPROCESS Process, PUSER_INTERACTIVE_RELEASE Release);
 NTSTATUS NTAPI ExitThreadCallback(PETHREAD Thread);
 
 /* Undocumented but exported ntoskrnl function */
@@ -218,7 +218,7 @@ UserProcessCreate(PEPROCESS Process)
 }
 
 NTSTATUS
-UserProcessDestroy(PEPROCESS Process)
+UserProcessDestroy(PEPROCESS Process, PUSER_INTERACTIVE_RELEASE Release)
 {
     PPROCESSINFO ppiCurrent = PsGetProcessWin32Process(Process);
     ASSERT(ppiCurrent);
@@ -260,8 +260,18 @@ UserProcessDestroy(PEPROCESS Process)
     {
         PUSER_SESSION Session = UserGetProcessSession(ppiCurrent->peProcess);
 
+        BOOLEAN KeepRoot = Session && UserTestStationHook(L"LiberNTStationKeepRoot", Session->SessionId);
+
         if (Session && Session->LogonPid == PsGetProcessId(ppiCurrent->peProcess))
+        {
+            if (!KeepRoot && !UserTestStationHook(L"LiberNTStationSkipOwnerDetach", Session->SessionId))
+                IntDetachInteractiveState(Session, TRUE, Release);
             Session->LogonPid = 0;
+        }
+        else if (Session && Session->CsrProcess == Process && !KeepRoot)
+        {
+            IntDetachInteractiveState(Session, TRUE, Release);
+        }
     }
 
     /* Close the current window station */
@@ -287,7 +297,7 @@ UserProcessDestroy(PEPROCESS Process)
 }
 
 NTSTATUS
-InitProcessCallback(PEPROCESS Process)
+InitProcessCallback(PEPROCESS Process, PUSER_INTERACTIVE_RELEASE Release)
 {
     NTSTATUS Status;
     PPROCESSINFO ppiCurrent;
@@ -367,12 +377,12 @@ InitProcessCallback(PEPROCESS Process)
 error:
     ERR_CH(UserProcess, "InitProcessCallback failed! Freeing ppi 0x%p for PID:0x%lx\n",
            ppiCurrent, HandleToUlong(Process->UniqueProcessId));
-    ExitProcessCallback(Process);
+    ExitProcessCallback(Process, Release);
     return Status;
 }
 
 NTSTATUS
-ExitProcessCallback(PEPROCESS Process)
+ExitProcessCallback(PEPROCESS Process, PUSER_INTERACTIVE_RELEASE Release)
 {
     PPROCESSINFO ppiCurrent, *pppi;
 
@@ -406,7 +416,7 @@ ExitProcessCallback(PEPROCESS Process)
     IntDCompositionCleanupProcess(ppiCurrent);
 
     /* Cleanup USER info, which still uses the GDI objects of its windows */
-    UserProcessDestroy(Process);
+    UserProcessDestroy(Process, Release);
 
     /* Cleanup GDI info */
     GdiProcessDestroy(Process);
@@ -427,6 +437,7 @@ Win32kProcessCallback(PEPROCESS Process,
                       BOOLEAN Initialize)
 {
     NTSTATUS Status;
+    USER_INTERACTIVE_RELEASE Release = { NULL, NULL };
 
     /*
      * Use PsGetProcessPeb() instead of direct Process->Peb access.
@@ -448,14 +459,15 @@ Win32kProcessCallback(PEPROCESS Process,
 
     if (Initialize)
     {
-        Status = InitProcessCallback(Process);
+        Status = InitProcessCallback(Process, &Release);
     }
     else
     {
-        Status = ExitProcessCallback(Process);
+        Status = ExitProcessCallback(Process, &Release);
     }
 
     UserLeave();
+    UserReleaseInteractive(&Release);
 
     TRACE_CH(UserProcess, "<-- Win32kProcessCallback\n");
 
@@ -1092,10 +1104,9 @@ ExitThreadCallback(PETHREAD Thread)
 
                    TRACE_CH(UserProcess, "Shell process is exiting (%lu)\n", ExitCode);
 
-                    UserPostMessage(hwndSAS,
-                                    WM_LOGONNOTIFY,
-                                    LN_SHELL_EXITED,
-                                    ExitCode);
+                    UserPostMessageToSas(WM_LOGONNOTIFY,
+                                         LN_SHELL_EXITED,
+                                         ExitCode);
 
                     ptiCurrent->pDeskInfo->ppiShellProcess = NULL;
                 }
@@ -1218,12 +1229,19 @@ Win32kThreadCallback(PETHREAD Thread,
 
     ASSERT(NtCurrentTeb());
 
+#if DBG
+    if (Type == PsW32ThreadCalloutInitialize)
+        UserTestStationEntryPause(PsGetThreadProcess(Thread));
+#endif
     UserEnterExclusive();
 
     if (Type == PsW32ThreadCalloutInitialize)
     {
         ASSERT(PsGetThreadWin32Thread(Thread) == NULL);
-        Status = InitThreadCallback(Thread);
+        Status = UserWaitForInteractiveStartup(PsGetThreadProcess(Thread));
+        if (NT_SUCCESS(Status))
+            Status = InitThreadCallback(Thread);
+        ASSERT(NT_SUCCESS(Status) || PsGetThreadWin32Thread(Thread) == NULL);
     }
     else // if (Type == PsW32ThreadCalloutExit)
     {
@@ -1241,6 +1259,19 @@ VOID NTAPI
 DriverUnload(IN PDRIVER_OBJECT DriverObject)
 {
     // TODO: Do more cleanup!
+
+    for (;;)
+    {
+        USER_INTERACTIVE_RELEASE Release = { NULL, NULL };
+        BOOLEAN Detached;
+
+        UserEnterExclusive();
+        Detached = UserDetachNextInteractive(&Release);
+        UserLeave();
+        if (!Detached)
+            break;
+        UserReleaseInteractive(&Release);
+    }
 
     UserEnterExclusive();
     UserBeginSessionsEnd();
