@@ -23,6 +23,7 @@
                                                          OBJ_AUDIT_OBJECT_CLOSE)
 
 #define ObpAccessProtectCloseBit 0x02000000L
+#define OBP_DENIED_INHERIT_ACCESS GENERIC_ALL
 
 #define OB_HANDLE_EXCEPTIONS_ENABLED 0x2
 

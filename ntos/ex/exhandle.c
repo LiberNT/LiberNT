@@ -1469,9 +1469,16 @@ ExDupHandleTable(
 
     ExpRebuildFreeLists(NewTable);
 
-    ExpLinkHandleTable(NewTable);
-
     return NewTable;
+}
+
+VOID
+NTAPI
+ExInsertHandleTable(
+    _Inout_ PHANDLE_TABLE HandleTable)
+{
+    ASSERT(HandleTable->HandleTableList.Flink == NULL);
+    ExpLinkHandleTable(HandleTable);
 }
 
 #ifdef KDBG

@@ -584,6 +584,32 @@ ObpChargeInheritedHandleCallback(IN PHANDLE_TABLE_ENTRY HandleEntry,
 static
 BOOLEAN
 NTAPI
+ObpDropDeniedInheritCallback(
+    IN PHANDLE_TABLE_ENTRY HandleEntry,
+    IN HANDLE Handle,
+    IN PVOID Context)
+{
+    PHANDLE_TABLE HandleTable = Context;
+    POBJECT_HEADER ObjectHeader;
+    PVOID Object;
+
+    if (HandleEntry->GrantedAccess != OBP_DENIED_INHERIT_ACCESS)
+    {
+        ExUnlockHandleTableEntry(HandleTable, HandleEntry);
+        return FALSE;
+    }
+
+    ObjectHeader = ObpGetHandleObject(HandleEntry);
+    Object = &ObjectHeader->Body;
+    ExDestroyHandle(HandleTable, Handle, HandleEntry);
+    ObpDeleteNameCheck(Object);
+    ObDereferenceObject(Object);
+    return TRUE;
+}
+
+static
+BOOLEAN
+NTAPI
 ObpFilterInheritedHandleCallback(
     IN PHANDLE_TABLE_ENTRY HandleEntry,
     IN HANDLE Handle,
@@ -1561,8 +1587,8 @@ ObpDuplicateHandleCallback(
                                      FALSE);
     if (!NT_SUCCESS(Status))
     {
-        ObDereferenceObject(&Header->Body);
-        return FALSE;
+        HandleTableEntry->GrantedAccess = OBP_DENIED_INHERIT_ACCESS;
+        return TRUE;
     }
 
     HandleTableEntry->GrantedAccess = AccessState.PreviouslyGrantedAccess;
@@ -1665,6 +1691,14 @@ ObInitProcess(
                                 ObpDuplicateHandleCallback,
                                 OBJ_INHERIT);
 
+    if (NewTable != NULL)
+    {
+        ASSERT(NewTable->HandleTableList.Flink == NULL);
+        KeEnterCriticalRegion();
+        ExSweepHandleTable(NewTable, ObpDropDeniedInheritCallback, NewTable);
+        KeLeaveCriticalRegion();
+    }
+
     if (NewTable != NULL && HandleList != NULL)
     {
         BOOLEAN StrictFifo = NewTable->StrictFIFO;
@@ -1697,6 +1731,7 @@ ObInitProcess(
 
     if (NewTable == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
+    ExInsertHandleTable(NewTable);
     Process->ObjectTable = NewTable;
     return STATUS_SUCCESS;
 }
@@ -1843,7 +1878,11 @@ ObOpenObjectByPointer(
                                         ObOpenHandle,
                                         NULL,
                                         Handle);
-        if (!NT_SUCCESS(Status)) ObDereferenceObject(Object);
+        if (!NT_SUCCESS(Status))
+        {
+            ObpDeleteNameCheck(Object);
+            ObDereferenceObject(Object);
+        }
 
         return Status;
     }
@@ -1860,7 +1899,11 @@ ObOpenObjectByPointer(
                              Handle);
 
     /* The reference taken above is the handle's from here on */
-    if (!NT_SUCCESS(Status)) ObDereferenceObject(Object);
+    if (!NT_SUCCESS(Status))
+    {
+        ObpDeleteNameCheck(Object);
+        ObDereferenceObject(Object);
+    }
 
     return Status;
 }
@@ -1876,6 +1919,7 @@ ObOpenObjectByName(
     _Inout_opt_ PVOID ParseContext,
     _Out_ PHANDLE Handle)
 {
+    PVOID FailedObject = NULL;
     POB_TEMP_BUFFER TempBuffer;
     PACCESS_STATE AccessState = PassedAccessState;
     UNICODE_STRING ObjectName;
@@ -1967,11 +2011,17 @@ ObOpenObjectByName(
                                  Handle);
 
         /* The reference the lookup gave us is the handle's from here on */
-        if (!NT_SUCCESS(Status)) ObDereferenceObject(Object);
+        if (!NT_SUCCESS(Status)) FailedObject = Object;
 
     }
 
     ObpReleaseLookupContext(&TempBuffer->LookupContext);
+
+    if (FailedObject != NULL)
+    {
+        ObpDeleteNameCheck(FailedObject);
+        ObDereferenceObject(FailedObject);
+    }
 
     if (AccessState == &TempBuffer->LocalAccessState)
         SeDeleteAccessState(AccessState);
@@ -1994,6 +2044,7 @@ ObInsertObject(
     _Outptr_opt_ PVOID *NewObject,
     _Out_opt_ PHANDLE Handle)
 {
+    PVOID FailedFoundObject = NULL;
     POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(Object);
     POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(Header);
     POBJECT_CREATE_INFORMATION ObjectCreateInfo = Header->ObjectCreateInfo;
@@ -2197,7 +2248,7 @@ ObInsertObject(
         if (!NT_SUCCESS(Status))
         {
             /* An object that already held the name keeps it; only the lookup's reference on it goes */
-            if (FoundObject != Object) ObDereferenceObject(FoundObject);
+            if (FoundObject != Object) FailedFoundObject = FoundObject;
             /* The walk left the directory locked for exactly this undo, so
              * taking the name out again must not ask for that lock anew */
             else if (Context.DirectoryLocked) ObpDeleteEntryDirectory(&Context);
@@ -2225,6 +2276,12 @@ ObInsertObject(
         ObpFreeObjectCreateInformation(ObjectCreateInfo);
 
     ObpReleaseLookupContext(&Context);
+
+    if (FailedFoundObject != NULL)
+    {
+        ObpDeleteNameCheck(FailedFoundObject);
+        ObDereferenceObject(FailedFoundObject);
+    }
 
     /* Resolving the link's target walks the namespace, which the directory lock held until here would block */
     if (PublishDriveLetter)
@@ -2633,7 +2690,11 @@ ObDuplicateObject(
         ObpCloseSourceHandle(SourceProcess, SourceHandle, PreviousMode);
 
     /* The reference the source handle lent us belongs to the new handle */
-    if (!NT_SUCCESS(Status)) ObDereferenceObject(Object);
+    if (!NT_SUCCESS(Status))
+    {
+        ObpDeleteNameCheck(Object);
+        ObDereferenceObject(Object);
+    }
 
     return Status;
 }
