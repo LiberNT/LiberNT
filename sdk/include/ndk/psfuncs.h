@@ -421,6 +421,20 @@ PsGetProcessSessionIdEx(
 );
 
 NTKERNELAPI
+NTSTATUS
+NTAPI
+PsAcquireProcessExitSynchronization(
+    _In_ PEPROCESS Process
+);
+
+NTKERNELAPI
+VOID
+NTAPI
+PsReleaseProcessExitSynchronization(
+    _In_ PEPROCESS Process
+);
+
+NTKERNELAPI
 BOOLEAN
 NTAPI
 PsGetProcessExitProcessCalled(

@@ -130,6 +130,13 @@ ObGetObjectPointerCount(
 );
 
 NTKERNELAPI
+BOOLEAN
+FASTCALL
+ObReferenceObjectSafe(
+    _In_ PVOID Object
+);
+
+NTKERNELAPI
 POBJECT_TYPE
 NTAPI
 ObGetObjectType(

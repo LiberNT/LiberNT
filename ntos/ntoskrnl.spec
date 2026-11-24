@@ -1861,7 +1861,7 @@
 @ stdcall ObDereferenceObjectDeferDelete(ptr)
 @ stdcall -arch=win64 ObDuplicateObject()
 @ stdcall ObIsKernelHandle(ptr)
-@ stdcall -arch=win64 ObReferenceObjectSafe()
+@ fastcall ObReferenceObjectSafe(ptr)
 @ stdcall -arch=win64 PsReferenceProcessFilePointer()
 @ stdcall -arch=win64 PsResumeProcess()
 @ stdcall -arch=win64 PsSuspendProcess()
