@@ -82,6 +82,21 @@ WorldEnableFaults(TEST_WORLD *World)
 
 BOOLEAN WorldRegionRotation;
 
+ULONG
+TestNewTables(ULONG64 Mapped, ULONG64 Va)
+{
+    const MI_ARCH_DESCRIPTOR *Arch = MiArchDescribe();
+    ULONG Level, Tables = 0;
+
+    for (Level = 0; Level + 1 < Arch->PagingLevels; Level++)
+    {
+        ULONG Span = Arch->Level[Level].Shift + Arch->Level[Level].IndexBits;
+
+        Tables += (Mapped >> Span) != (Va >> Span);
+    }
+    return Tables;
+}
+
 void
 WorldCreate(TEST_WORLD *World, ULONG Frames, ULONG Cpus, LONG64 CommitLimit)
 {

@@ -52,6 +52,9 @@ ProcLifecycle(void)
     MI_PROCESS_COUNTERS Counters;
     ULONG64 Peb, Teb1, Teb2, Other;
     ULONG64 Value = 0x5A5A0001;
+    BOOLEAN Wide = MiArchDescribe()->VirtualAddressBits > 32;
+    ULONG64 BottomUp = Wide ? 0x2000010000ULL : 0x20010000ULL;
+    ULONG64 TopDown = Wide ? 0x7FF5FFFEFFFFULL : 0x7FF5FFFFULL;
     ULONG64 Base = 0, Size;
     NTSTATUS Status;
     ULONG Held[1024];
@@ -80,7 +83,7 @@ ProcLifecycle(void)
         CHECK(UserWrite64(&World, i, MI_SHARED_USER_DATA_VA + 0x320, 1) == STATUS_ACCESS_VIOLATION);
     }
 
-    Process[0].Space.BottomUpVa = 0x100030000ULL;
+    Process[0].Space.BottomUpVa = Wide ? 0x100030000ULL : 0x10030000ULL;
     CHECK(NT_SUCCESS(MiProcessCreatePeb(&Process[0], 0x1000, &Peb)));
     CHECK(MiProcessCreatePeb(&Process[0], 0x1000, &Other) == STATUS_INVALID_PARAMETER);
     CHECK(NT_SUCCESS(MiProcessCreateTeb(&Process[0], 0x2000, &Teb1)));
@@ -94,12 +97,12 @@ ProcLifecycle(void)
                                                ~0ULL)));
     CHECK(Base == Process[1].Space.LowestVa);
     CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process[1].Space, &Base, &Size, MI_MEM_RELEASE)));
-    Process[1].Space.BottomUpVa = 0x2000010000ULL;
+    Process[1].Space.BottomUpVa = BottomUp;
     Base = 0;
     Size = 0x10000;
     CHECK(NT_SUCCESS(MiAllocateVirtualMemoryEx(&Process[1].Space, &Base, &Size, MI_MEM_RESERVE, MI_PROT_READWRITE,
                                                ~0ULL)));
-    CHECK(Base == 0x2000010000ULL);
+    CHECK(Base == BottomUp);
     CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process[1].Space, &Base, &Size, MI_MEM_RELEASE)));
     Base = 0;
     Size = 0x10000;
@@ -113,18 +116,18 @@ ProcLifecycle(void)
                                                MI_PROT_READWRITE, ~0ULL)));
     CHECK(Base > Process[1].Space.BottomUpVa && Base + Size - 1 <= Process[1].Space.HighestVa);
     CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process[1].Space, &Base, &Size, MI_MEM_RELEASE)));
-    Process[1].Space.TopDownVa = 0x7FF5FFFEFFFFULL;
+    Process[1].Space.TopDownVa = TopDown;
     Base = 0;
     Size = 0x10000;
     CHECK(NT_SUCCESS(MiAllocateVirtualMemoryEx(&Process[1].Space, &Base, &Size, MI_MEM_RESERVE | MI_MEM_TOP_DOWN,
                                                MI_PROT_READWRITE, ~0ULL)));
-    CHECK(Base == 0x7FF5FFFE0000ULL);
+    CHECK(Base == TopDown + 1 - 0x10000);
     CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process[1].Space, &Base, &Size, MI_MEM_RELEASE)));
     Base = 0;
     Size = 0x10000;
     CHECK(NT_SUCCESS(MiAllocateVirtualMemoryEx(&Process[1].Space, &Base, &Size, MI_MEM_RESERVE | MI_MEM_TOP_DOWN,
                                                MI_PROT_READWRITE, 0xFFFFFFFFULL)));
-    CHECK(Base == 0xFFFF0000ULL);
+    CHECK(Base == (Wide ? 0xFFFF0000ULL : TopDown + 1 - 0x10000));
     CHECK(NT_SUCCESS(MiFreeVirtualMemory(&Process[1].Space, &Base, &Size, MI_MEM_RELEASE)));
     Base = 0;
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, Teb1 + 0x30, Teb1)));
@@ -585,8 +588,8 @@ ProcCopyPhysical(void)
 {
     static TEST_WORLD World;
     MI_ADDRESS_SPACE Space;
-    MI_FRAME_NUMBER Frames[2] = { 0, 0x100001234ULL };
-    ULONG64 Base = USER_BASE, Physical, Value = 0x4141414141414141ULL;
+    MI_FRAME_NUMBER Frames[2] = { 0, 0x100001234ULL }, Unencodable[2] = { 0, 1ULL << 44 };
+    ULONG64 Base = USER_BASE, Physical, Value = 0x4141414141414141ULL, Vads;
     MI_PFN Before;
     ULONG WriteAccess, Page;
     MI_PTE Original, Alias;
@@ -596,6 +599,13 @@ ProcCopyPhysical(void)
     CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 1024, 1)));
     ProcessCreate(&World, &Space);
     WorldAttach(&World, 0, &Space);
+    if (MiArchDescribe()->PhysicalAddressBits <= 32)
+        Frames[1] = 0xF1234;
+    Vads = Space.VadRoot.NodeCount;
+    CHECK(MiMapFramesUser(&Space, Unencodable, 2, MI_PROT_READWRITE, MI_LEAF_DEVICE, FALSE, &Base) ==
+          STATUS_INVALID_PARAMETER);
+    CHECK(Base == USER_BASE && Space.VadRoot.NodeCount == Vads && MiPtCheck(&Space) == 0);
+    CHECK(!MachineProbe(&World.Machine, 0, Base, NULL, NULL));
     Before = World.PfnArray[0];
     CHECK(Before.State == MiPageUnusable);
     CHECK(NT_SUCCESS(MiMapFramesUser(&Space, Frames, 2, MI_PROT_READWRITE, MI_LEAF_DEVICE, FALSE, &Base)));

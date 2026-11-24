@@ -132,7 +132,7 @@ VmExecutableWriteTracking(void)
     MI_ADDRESS_SPACE Space;
     ULONG64 Code = 0;
     ULONG64 EcCode = 0;
-    ULONG64 Sparse = 0x100000000ULL;
+    ULONG64 Sparse = 0x20000000ULL;
     ULONG64 Adjacent = Sparse + 0x40000000ULL;
     ULONG Old;
 
@@ -502,7 +502,8 @@ VmMemCommitAndLimits(void)
     CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Fixed, &Info)));
     CHECK(Info.RegionSize == 0x2000 && Info.Protect == MI_PROT_EXECUTE_READWRITE);
     CHECK(NT_SUCCESS(MachineTouch(&World.Machine, 0, Fixed, MachineExecute, TRUE)));
-    CHECK(MachineTouch(&World.Machine, 0, Base, MachineExecute, TRUE) == STATUS_ACCESS_VIOLATION);
+    CHECK(MachineTouch(&World.Machine, 0, Base, MachineExecute, TRUE) ==
+          (World.System.Arch->HasExecuteNever ? STATUS_ACCESS_VIOLATION : STATUS_SUCCESS));
     CHECK(MachineTouch(&World.Machine, 0, World.System.Arch->SystemAddressStart + 0x1000, MachineRead, TRUE) ==
           STATUS_ACCESS_VIOLATION);
 
@@ -1496,7 +1497,8 @@ VmCommitTableOutOfMemory(void)
         TEST_WORLD World;
         MI_ADDRESS_SPACE Space;
         MI_MEMORY_INFORMATION Info;
-        ULONG64 Base = 0x40000000ULL, Size = 0x400000, Start, Length;
+        ULONG64 Span = (ULONG64)PAGE_SIZE * (PAGE_SIZE / sizeof(MI_PTE));
+        ULONG64 Base = 0x40000000ULL, Size = 2 * Span, Start, Length;
         ULONG Held[64], Count = 0, Frame, i, Committed = 0;
         LONG64 OwnerPages = 0;
         NTSTATUS Status;
@@ -1509,7 +1511,7 @@ VmCommitTableOutOfMemory(void)
         CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Space, &Base, &Size, MI_MEM_RESERVE, MI_PROT_READWRITE)));
         if (Mode != 0)
         {
-            Start = Base + 0x200000 - PAGE_SIZE;
+            Start = Base + Span - PAGE_SIZE;
             Length = PAGE_SIZE;
             CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Space, &Start, &Length, MI_MEM_COMMIT, MI_PROT_READWRITE)));
         }
@@ -1518,7 +1520,7 @@ VmCommitTableOutOfMemory(void)
         for (i = 0; i < Available; i++)
             MiPfnFreePage(&World.System.Pfn, Held[--Count]);
 
-        Start = Base + 0x200000 - PAGE_SIZE;
+        Start = Base + Span - PAGE_SIZE;
         Length = 2 * PAGE_SIZE;
         Status = MiAllocateVirtualMemory(&Space, &Start, &Length, MI_MEM_COMMIT, MI_PROT_READWRITE);
         CHECK(Status == STATUS_NO_MEMORY || NT_SUCCESS(Status));
@@ -1526,7 +1528,7 @@ VmCommitTableOutOfMemory(void)
             CHECK(Status == STATUS_NO_MEMORY);
         for (i = 0; i < 2; i++)
         {
-            CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Base + 0x200000 - PAGE_SIZE + i * PAGE_SIZE, &Info)));
+            CHECK(NT_SUCCESS(MiQueryVirtualMemory(&Space, Base + Span - PAGE_SIZE + i * PAGE_SIZE, &Info)));
             Committed += Info.State == MI_MEM_COMMIT;
         }
         CHECK(Space.CommittedPages == Committed);
@@ -1712,7 +1714,7 @@ FaultTableOutOfMemory(void)
     ULONG Available, Mode;
 
     for (Mode = 0; Mode < 2; Mode++)
-    for (Available = 0; Available < 4; Available++)
+    for (Available = 0; Available < MiArchDescribe()->PagingLevels; Available++)
     {
         TEST_WORLD World;
         MI_ADDRESS_SPACE Space;
