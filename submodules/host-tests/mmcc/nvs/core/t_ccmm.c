@@ -1407,6 +1407,43 @@ CcmmCachedReopen(BOOLEAN Purge)
 
 static
 void
+CcmmClosedWithoutFrames(void)
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    FILE_OBJECT Object = { .References = 1, .FsContext = &File };
+    MI_CONTROL_AREA Control;
+    PCC_NT_MAP NtMap = calloc(1, sizeof(*NtMap));
+    SECTION_OBJECT_POINTERS Pointers = { .DataSectionObject = &Control, .SharedCacheMap = NtMap };
+
+    WorldCreate(&World, 256, 1, 10000);
+    World.System.UnusedSegmentLimit = 4;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&File, &World, &Cache, PAGE_SIZE);
+    CHECK(CcMapUninitialize(&File.Map));
+    Control.Segment = File.Segment;
+    NtMap->Control = &Control;
+    NtMap->Pointers = &Pointers;
+    NtMap->FileObject = &Object;
+    NtMap->ReferenceCount = 1;
+    CcNtLinkMap(NtMap);
+    CcMapInitialize(&NtMap->Map, &Cache, &CcNtBackingOps, NtMap, PAGE_SIZE, PAGE_SIZE, PAGE_SIZE);
+    NtMap->Map.Ops.MakeViewResident = CcmmNtMakeViewResident;
+    CHECK(!MiSegmentHoldsFrames(File.Segment));
+    CcNtDereferenceMap(NtMap);
+    CHECK(Pointers.SharedCacheMap == NULL && CcNtIsMapTableEmpty());
+    CHECK(Object.References == 0 && File.Released == 1);
+    CHECK(World.System.UnusedSegmentCount == 0);
+    CcCacheUninitialize(&Cache);
+    WorldExpectClean(&World, 256);
+    FileDestroy(&File.File);
+    WorldDestroy(&World);
+}
+
+static
+void
 CcmmPurgeCached(ULONG Flags, BOOLEAN Partial)
 {
     TEST_WORLD World;
@@ -1575,6 +1612,7 @@ TestCcOnMm(void)
     CcmmPurgeCached(0, FALSE);
     CcmmCachedReopen(FALSE);
     CcmmCachedReopen(TRUE);
+    CcmmClosedWithoutFrames();
     CcmmBasic();
     CcmmGrow();
     CcmmNtClose(0, FALSE, FALSE);

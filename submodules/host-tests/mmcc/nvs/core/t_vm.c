@@ -271,7 +271,7 @@ VmCommitDecommitBatch(void)
                             MI_MEM_RESERVE, MI_PROT_NOACCESS)));
     for (Iteration = 0; Iteration < (MI_EMPTY_TABLE_CACHE_SIZE + 2) * 32; Iteration++)
     {
-        LONG64 Invalidations, Generation;
+        LONG64 Invalidations, Generation, Tables;
         MACHINE_FAULT_ROUTINE Fault = World.Machine.Fault;
         ULONG PreviousTable = 0, TableFrame;
         BOOLEAN Reuse;
@@ -288,6 +288,7 @@ VmCommitDecommitBatch(void)
         CHECK(Space.CommittedPages == 16 && Space.PrivatePages == 1);
         Invalidations = World.Machine.TlbInvalidations;
         Generation = Space.PageFileGeneration;
+        Tables = Space.PageTablePages;
         CHECK(NT_SUCCESS(Free(&Space, Region, KB64, MI_MEM_DECOMMIT)));
         CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
         CHECK(Space.PageFileGeneration == Generation);

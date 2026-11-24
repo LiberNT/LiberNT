@@ -33,6 +33,9 @@
 #define KeGetCurrentIrql() MiHostIrql
 #else
 #define KeGetCurrentIrql() 0
+#else
+extern _Thread_local KIRQL MiHostIrql;
+#define KeGetCurrentIrql() MiHostIrql
 #endif
 #define STATUS_ACCESS_VIOLATION ((NTSTATUS)0xC0000005)
 #define STATUS_INVALID_USER_BUFFER ((NTSTATUS)0xC00000E8)
