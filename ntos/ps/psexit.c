@@ -710,6 +710,18 @@ PspDeleteProcess(
 
     Process->ProcessDelete = TRUE;
 
+    if (Process->ObjectTable != NULL)
+    {
+        KAPC_STATE ApcState;
+
+        ASSERT(Process->HasAddressSpace);
+        ASSERT(Process->ActiveThreads == 0);
+        KeStackAttachProcess(&Process->Pcb, &ApcState);
+        ObKillProcess(Process);
+        KeUnstackDetachProcess(&ApcState);
+        ASSERT(Process->ObjectTable == NULL);
+    }
+
     /* A process deleted without having exited leaves its jobs while it still has its identifier */
     PspRemoveProcessFromJob(Process);
 
