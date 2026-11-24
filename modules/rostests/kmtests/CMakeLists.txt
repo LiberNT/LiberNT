@@ -389,6 +389,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ob/ObCallbacks.c
     ntos_ob/ObTagged.c
     ntos_ob/ObHandle.c
+    ntos_ob/ObNameRollback.c
     ntos_ob/ObOpenByPointer.c
     ntos_ob/ObQuery.c
     ntos_ob/ObReference.c
