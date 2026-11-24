@@ -62,6 +62,9 @@ SessionLifecycle(void)
     CHECK(MmAttachSession(Session, &State) == STATUS_PROCESS_IS_TERMINATING);
     CHECK(MiSessionTestCurrent == &Outsider && Child.References == 1);
     Child.AddressSpaceInitialized = 2;
+    CHECK(MmAttachSession(Session, &State) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MiSessionTestCurrent == &Outsider && Child.References == 1);
+    MiSessionPublishProcess(&Child);
     CHECK(MmAttachSession(Session, &State) == STATUS_SUCCESS);
     CHECK(MiSessionTestCurrent == &Child);
     CHECK(Child.References == 2 && Child.RundownProtect.State == 2);
@@ -186,6 +189,7 @@ SessionAttachRundown(void)
     CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
     MiSessionAddProcess(&Child);
     MiSessionAddProcess(&Child);
+    MiSessionPublishProcess(&Child);
     Session = MmGetSessionById(Id);
     CHECK(Session != NULL);
     for (i = 0; i < 4; i++)
@@ -212,6 +216,261 @@ SessionAttachRundown(void)
     MiSessionRemoveProcess(&Leader);
     CHECK(MiSessionTestAllocations == 0);
     MiSessionTestCurrent = NULL;
+}
+
+static VOID NTAPI
+SessionTargetWoken(PVOID Context)
+{
+    InterlockedIncrement((volatile LONG *)Context);
+}
+
+static void
+SessionTargetWake(void)
+{
+    struct _EPROCESS_HOST Leader, Child, Late, Outsider;
+    MI_PROCESS Native[4];
+    MM_SESSION_TARGET_WAIT Wait;
+    volatile LONG Woken = 0;
+    KAPC_STATE State;
+    ULONG Id, Generation, Next;
+    PVOID Session;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Child, &Native[1]);
+    SessionProcessInitialize(&Late, &Native[2]);
+    SessionProcessInitialize(&Outsider, &Native[3]);
+    RtlZeroMemory(&Wait, sizeof(Wait));
+    Wait.Routine = SessionTargetWoken;
+    Wait.Context = (PVOID)&Woken;
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    MiSessionAddProcess(&Child);
+    MiSessionAddProcess(&Late);
+    Session = MmGetSessionById(Id);
+    CHECK(Session != NULL);
+    MiSessionTestCurrent = &Outsider;
+
+    CHECK(Child.AddressSpaceInitialized == 2 && Late.AddressSpaceInitialized == 2);
+    CHECK(MmAttachSessionTarget(Session, &State, &Generation) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MiSessionTestCurrent == &Outsider && Child.References == 1 && Late.References == 1);
+
+    MiSessionPublishProcess(&Late);
+    CHECK(MmParkSessionTarget(Session, Generation, &Wait) == STATUS_RETRY);
+    CHECK(!Wait.Parked && Woken == 0);
+    CHECK(MmAttachSessionTarget(Session, &State, &Next) == STATUS_SUCCESS && Next != Generation);
+    CHECK(MiSessionTestCurrent == &Late);
+    MmDetachSession(Session, &State);
+    CHECK(MiSessionTestCurrent == &Outsider);
+
+    MiSessionProcessCleaned(&Late);
+    CHECK(MmAttachSessionTarget(Session, &State, &Generation) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Generation == Next);
+    CHECK(MmParkSessionTarget(Session, Generation, &Wait) == STATUS_PENDING && Wait.Parked);
+    CHECK(MmCancelSessionTarget(Session, &Wait) && !Wait.Parked);
+    CHECK(!MmCancelSessionTarget(Session, &Wait));
+    CHECK(MmParkSessionTarget(Session, Generation, &Wait) == STATUS_PENDING && Wait.Parked);
+    CHECK(Woken == 0);
+    MiSessionPublishProcess(&Child);
+    CHECK(Woken == 1 && !Wait.Parked);
+    CHECK(!MmCancelSessionTarget(Session, &Wait));
+    CHECK(MmAttachSessionTarget(Session, &State, &Generation) == STATUS_SUCCESS);
+    CHECK(MiSessionTestCurrent == &Child);
+    MmDetachSession(Session, &State);
+
+    CHECK(MmParkSessionTarget(Session, Generation, &Wait) == STATUS_PENDING);
+    MiSessionProcessCleaned(&Child);
+    CHECK(Woken == 2 && !Wait.Parked);
+    CHECK(MmAttachSessionTarget(Session, &State, &Generation) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MmParkSessionTarget(Session, Generation, &Wait) == STATUS_PROCESS_IS_TERMINATING && !Wait.Parked);
+    CHECK(Woken == 2);
+
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
+    MiSessionRemoveProcess(&Child);
+    MiSessionRemoveProcess(&Late);
+    MmQuitNextSession(Session);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
+static void
+SessionMovePublish(void)
+{
+    struct _EPROCESS_HOST Leader, Keeper0, Keeper1, Child, Outsider;
+    MI_PROCESS Native[5];
+    MM_SESSION_TARGET_WAIT Source, Destination;
+    volatile LONG SourceWoken = 0, DestinationWoken = 0;
+    KAPC_STATE State;
+    ULONG Id0, Id1, Generation0, Generation1;
+    PVOID Session0, Session1;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Keeper0, &Native[1]);
+    SessionProcessInitialize(&Keeper1, &Native[2]);
+    SessionProcessInitialize(&Child, &Native[3]);
+    SessionProcessInitialize(&Outsider, &Native[4]);
+    RtlZeroMemory(&Source, sizeof(Source));
+    RtlZeroMemory(&Destination, sizeof(Destination));
+    Source.Routine = SessionTargetWoken;
+    Source.Context = (PVOID)&SourceWoken;
+    Destination.Routine = SessionTargetWoken;
+    Destination.Context = (PVOID)&DestinationWoken;
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id0) == STATUS_SUCCESS);
+    MiSessionAddProcess(&Keeper0);
+    MiSessionAddProcess(&Child);
+    CHECK(MmSessionDelete(Id0) == STATUS_SUCCESS);
+    CHECK(MmSessionCreate(&Id1) == STATUS_SUCCESS && Id1 != Id0);
+    MiSessionAddProcess(&Keeper1);
+    CHECK(MmSessionDelete(Id1) == STATUS_SUCCESS);
+    Session0 = MmGetSessionById(Id0);
+    Session1 = MmGetSessionById(Id1);
+    CHECK(Session0 != NULL && Session1 != NULL && Session0 != Session1);
+    MiSessionTestCurrent = &Outsider;
+
+    CHECK(MmAttachSessionTarget(Session0, &State, &Generation0) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MiSessionTestCurrent == &Outsider && Child.References == 1);
+    CHECK(MmParkSessionTarget(Session0, Generation0, &Source) == STATUS_PENDING);
+    CHECK(MmAttachSessionTarget(Session1, &State, &Generation1) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MmParkSessionTarget(Session1, Generation1, &Destination) == STATUS_PENDING);
+
+    CHECK(MmMoveProcessToSession(&Child, Id1) == STATUS_SUCCESS);
+    CHECK(Child.Session == Session1 && !Native[3].SessionAttachable);
+    CHECK(SourceWoken == 0 && DestinationWoken == 0 && Source.Parked && Destination.Parked);
+    CHECK(MmAttachSessionTarget(Session0, &State, NULL) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MmAttachSessionTarget(Session1, &State, NULL) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MiSessionTestCurrent == &Outsider && Child.References == 1);
+
+    MmPublishSessionProcess(&Child);
+    CHECK(DestinationWoken == 1 && !Destination.Parked);
+    CHECK(SourceWoken == 0 && Source.Parked);
+    CHECK(MmAttachSessionTarget(Session1, &State, &Generation1) == STATUS_SUCCESS);
+    CHECK(MiSessionTestCurrent == &Child && Child.References == 2);
+    MmDetachSession(Session1, &State);
+    CHECK(MiSessionTestCurrent == &Outsider && Child.References == 1 && Child.RundownProtect.State == 0);
+    CHECK(MmAttachSessionTarget(Session0, &State, NULL) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(MmCancelSessionTarget(Session0, &Source) && SourceWoken == 0);
+
+    MiSessionProcessCleaned(&Child);
+    MiSessionProcessCleaned(&Keeper0);
+    MiSessionProcessCleaned(&Keeper1);
+    MiSessionRemoveProcess(&Child);
+    MiSessionRemoveProcess(&Keeper0);
+    MiSessionRemoveProcess(&Keeper1);
+    MmQuitNextSession(Session0);
+    MmQuitNextSession(Session1);
+    MiSessionTestCurrent = &Leader;
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
+typedef struct _SESSION_WAKE_RACE
+{
+    PVOID Session;
+    struct _EPROCESS_HOST Outsider;
+    MI_PROCESS OutsiderNative;
+    PEPROCESS Target;
+    volatile LONG Go;
+    volatile LONG Attached;
+    volatile LONG Parks;
+    volatile LONG Retries;
+} SESSION_WAKE_RACE;
+
+static void *
+SessionWakeWaiter(void *Argument)
+{
+    SESSION_WAKE_RACE *Race = Argument;
+    MM_SESSION_TARGET_WAIT Wait;
+    volatile LONG Woken = 0;
+    KAPC_STATE State;
+    ULONG Generation;
+    ULONG64 Spins;
+    NTSTATUS Status;
+
+    MiSessionTestCurrent = &Race->Outsider;
+    RtlZeroMemory(&Wait, sizeof(Wait));
+    Wait.Routine = SessionTargetWoken;
+    Wait.Context = (PVOID)&Woken;
+    while (!MI_ATOMIC_READ32(&Race->Go))
+        MI_PAUSE();
+    for (;;)
+    {
+        if (MmAttachSessionTarget(Race->Session, &State, &Generation) == STATUS_SUCCESS)
+        {
+            CHECK(MiSessionTestCurrent == Race->Target);
+            MmDetachSession(Race->Session, &State);
+            InterlockedIncrement(&Race->Attached);
+            break;
+        }
+        Status = MmParkSessionTarget(Race->Session, Generation, &Wait);
+        CHECK(Status == STATUS_RETRY || Status == STATUS_PENDING);
+        if (Status == STATUS_RETRY)
+        {
+            InterlockedIncrement(&Race->Retries);
+            continue;
+        }
+        InterlockedIncrement(&Race->Parks);
+        for (Spins = 0; MI_ATOMIC_READ32(&Woken) == 0; Spins++)
+        {
+            CHECK(Spins < 4000000000ULL);
+            MI_PAUSE();
+        }
+        CHECK(!Wait.Parked);
+        Woken = 0;
+    }
+    return NULL;
+}
+
+static void
+SessionTargetWakeRace(void)
+{
+    struct _EPROCESS_HOST Leader, Anchor, Member;
+    MI_PROCESS Native[3];
+    SESSION_WAKE_RACE Race;
+    pthread_t Waiter;
+    ULONG Id, i, Delay;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Anchor, &Native[1]);
+    RtlZeroMemory(&Race, sizeof(Race));
+    SessionProcessInitialize(&Race.Outsider, &Race.OutsiderNative);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    MiSessionAddProcess(&Anchor);
+    Race.Session = MmGetSessionById(Id);
+    CHECK(Race.Session != NULL);
+    SessionProcessInitialize(&Member, &Native[2]);
+    for (i = 0; i < 64; i++)
+    {
+        MiSessionTestCurrent = &Leader;
+        MiSessionAddProcess(&Member);
+        CHECK(Member.Session == Anchor.Session && !Native[2].SessionAttachable);
+        Race.Target = &Member;
+        Race.Go = 0;
+        CHECK(pthread_create(&Waiter, NULL, SessionWakeWaiter, &Race) == 0);
+        InterlockedExchange(&Race.Go, 1);
+        for (Delay = 0; Delay < (i * 37) % 5000; Delay++)
+            MI_PAUSE();
+        MiSessionTestCurrent = &Member;
+        MiSessionPublishProcess(&Member);
+        CHECK(pthread_join(Waiter, NULL) == 0);
+        MiSessionProcessCleaned(&Member);
+        CHECK(!Native[2].SessionAttachable && !Native[2].SessionLive);
+        MiSessionRemoveProcess(&Member);
+        CHECK(Member.Session == NULL && Member.References == 1);
+    }
+    CHECK(Race.Attached == 64);
+
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
+    MiSessionRemoveProcess(&Anchor);
+    MmQuitNextSession(Race.Session);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+    printf("    target wake race: %ld parks, %ld retries over 64 publications\n", (long)Race.Parks, (long)Race.Retries);
 }
 
 static void
@@ -609,9 +868,11 @@ SessionNext(void)
     MiSessionTestCurrent = &Leader;
     CHECK(MmSessionCreate(&Id0) == STATUS_SUCCESS);
     MiSessionAddProcess(&Keeper0);
+    MiSessionPublishProcess(&Keeper0);
     CHECK(MmSessionDelete(Id0) == STATUS_SUCCESS);
     CHECK(MmSessionCreate(&Id1) == STATUS_SUCCESS && Id1 != Id0);
     MiSessionAddProcess(&Keeper1);
+    MiSessionPublishProcess(&Keeper1);
     CHECK(MmSessionDelete(Id1) == STATUS_SUCCESS);
 
     MiSessionTestCurrent = &Outsider;
@@ -737,6 +998,9 @@ TestSession(void)
     SessionCreateRace();
     SessionLifecycle();
     SessionAttachRundown();
+    SessionTargetWake();
+    SessionTargetWakeRace();
+    SessionMovePublish();
     SessionSetKeepsProcess();
     SessionMoveProcess();
     SessionDriverUnload();

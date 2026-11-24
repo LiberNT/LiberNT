@@ -242,6 +242,21 @@ PspAllocateProcess(
         ObDereferenceObject(Process);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
+    Process->HasAddressSpace = TRUE;
+    if (Parent != NULL && Token == NULL)
+    {
+        PACCESS_TOKEN Primary = PsReferencePrimaryToken(Process);
+#if DBG
+        ULONG TokenSession = MAXULONG;
+#endif
+
+        SeSetSessionIdToken(Primary, MmGetSessionId(Process));
+#if DBG
+        SeQuerySessionIdToken(Primary, &TokenSession);
+        ASSERT(TokenSession == MmGetSessionId(Process));
+#endif
+        PsDereferencePrimaryToken(Primary);
+    }
 
     if (Parent != NULL)
         KiAndProcessorSets(Affinity, KiProcessAffinity(&Parent->Pcb), KeActiveProcessors.Bitmap);
@@ -299,7 +314,6 @@ PspAllocateProcess(
     }
 
     Process->SeAuditProcessCreationInfo.ImageFileName = AuditName;
-    Process->HasAddressSpace = TRUE;
 #ifdef _M_AMD64
     if (Clone != NULL)
         PspStoreMitigationPolicy(Process, PSP_CONTROL_FLOW_GUARD_POLICY,
@@ -777,7 +791,8 @@ PspCreateProcessFromOperands(
     _In_ KPROCESSOR_MODE PreviousMode,
     _Inout_ PPSP_CREATE_OPERANDS Operands,
     _In_opt_ const HANDLE *HandleList,
-    _In_ SIZE_T HandleCount)
+    _In_ SIZE_T HandleCount,
+    _In_ BOOLEAN Publish)
 {
     INITIAL_PEB InitialPeb;
     PEPROCESS Process;
@@ -859,6 +874,8 @@ PspCreateProcessFromOperands(
     }
 
     PspLabelWithPrimaryToken(Process, Process);
+    if (Publish)
+        MmPublishSessionProcess(Process);
 
     *ProcessHandle = Handle;
     ObDereferenceObject(Process);
@@ -928,7 +945,8 @@ PspCreateProcess(
                                         PreviousMode,
                                         &Operands,
                                         HandleList,
-                                        HandleCount);
+                                        HandleCount,
+                                        TRUE);
 }
 
 /*
@@ -977,7 +995,8 @@ PspCreateImageProcess(
                                         PreviousMode,
                                         &Operands,
                                         HandleList,
-                                        HandleCount);
+                                        HandleCount,
+                                        FALSE);
 }
 
 /*

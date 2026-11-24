@@ -1633,6 +1633,22 @@ SeSubProcessToken(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NTAPI
+SeSetSessionIdToken(
+    _In_ PACCESS_TOKEN Token,
+    _In_ ULONG SessionId)
+{
+    PTOKEN Real = Token;
+
+    PAGED_CODE();
+
+    SepAcquireTokenLockExclusive(Real);
+    Real->SessionId = SessionId;
+    SepReleaseTokenLock(Real);
+    return STATUS_SUCCESS;
+}
+
 /* SYSTEM CALLS ***************************************************************/
 
 /*

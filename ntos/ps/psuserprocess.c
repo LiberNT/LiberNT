@@ -1821,6 +1821,7 @@ NtCreateUserProcess(
             Info.SuccessState.ProtectedProcessLight = 1;
     }
 
+    MmPublishSessionProcess(Process);
     ObDereferenceObject(Process);
 
     if (PreviousMode != KernelMode)

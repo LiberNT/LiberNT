@@ -676,6 +676,42 @@ MmAttachSession(
     _Inout_ PVOID SessionEntry,
     _Out_ PKAPC_STATE ApcState);
 
+typedef
+VOID
+(NTAPI *PMM_SESSION_TARGET_ROUTINE)(
+    _In_ PVOID Context);
+
+typedef struct _MM_SESSION_TARGET_WAIT
+{
+    LIST_ENTRY Link;
+    PMM_SESSION_TARGET_ROUTINE Routine;
+    PVOID Context;
+    BOOLEAN Parked;
+} MM_SESSION_TARGET_WAIT, *PMM_SESSION_TARGET_WAIT;
+
+_IRQL_requires_max_(APC_LEVEL)
+NTSTATUS
+NTAPI
+MmAttachSessionTarget(
+    _Inout_ PVOID SessionEntry,
+    _Out_ PKAPC_STATE ApcState,
+    _Out_opt_ PULONG Generation);
+
+_IRQL_requires_max_(APC_LEVEL)
+NTSTATUS
+NTAPI
+MmParkSessionTarget(
+    _Inout_ PVOID SessionEntry,
+    _In_ ULONG Generation,
+    _Inout_ PMM_SESSION_TARGET_WAIT Wait);
+
+_IRQL_requires_max_(APC_LEVEL)
+BOOLEAN
+NTAPI
+MmCancelSessionTarget(
+    _Inout_ PVOID SessionEntry,
+    _Inout_ PMM_SESSION_TARGET_WAIT Wait);
+
 _IRQL_requires_max_(APC_LEVEL)
 VOID
 NTAPI
@@ -712,6 +748,11 @@ NTAPI
 MmMoveProcessToSession(
     _Inout_ PEPROCESS Process,
     _In_ ULONG SessionId);
+
+VOID
+NTAPI
+MmPublishSessionProcess(
+    _Inout_ PEPROCESS Process);
 
 PVOID
 NTAPI

@@ -29,6 +29,7 @@ typedef struct _MI_PROCESS
     BOOLEAN HardWorkingSetMaximum;
     BOOLEAN SessionLeader;
     BOOLEAN SessionLive;
+    BOOLEAN SessionAttachable;
     volatile BOOLEAN Interactive;
     volatile BOOLEAN Foreground;
     volatile BOOLEAN Critical;

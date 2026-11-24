@@ -5,6 +5,7 @@ extern void func_DisconnectedSession(void);
 extern void func_LogonEnds(void);
 extern void func_FocusExit(void);
 extern void func_HookExit(void);
+extern void func_InitFailure(void);
 extern void func_KeyboardExit(void);
 extern void func_KeyboardImeExit(void);
 extern void func_NewSessionAdapter(void);
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
     { "LogonEnds", func_LogonEnds },
     { "FocusExit", func_FocusExit },
     { "HookExit", func_HookExit },
+    { "InitFailure", func_InitFailure },
     { "KeyboardExit", func_KeyboardExit },
     { "KeyboardImeExit", func_KeyboardImeExit },
     { "NewSessionAdapter", func_NewSessionAdapter },

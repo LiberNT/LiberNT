@@ -26,6 +26,8 @@ typedef struct _MI_SESSION
     LIST_ENTRY Images;
     LIST_ENTRY Drivers;
     LONG LiveProcessCount;
+    ULONG TargetGeneration;
+    LIST_ENTRY TargetWaiters;
     BOOLEAN Ending;
     BOOLEAN HasSpace;
     MI_ADDRESS_SPACE Space;
@@ -150,10 +152,31 @@ MiSessionAssertLocked(
         Count++;
     }
     ASSERT(Entry == Head && Count == Session->ProcessCount);
+    ASSERT(Session->TargetWaiters.Flink->Blink == &Session->TargetWaiters);
+    ASSERT(Session->TargetWaiters.Blink->Flink == &Session->TargetWaiters);
+    ASSERT(!Session->Ending || IsListEmpty(&Session->TargetWaiters));
 }
 #else
 #define MiSessionAssertLocked(Session) ((VOID)0)
 #endif
+
+static
+VOID
+MiSessionWakeTargetsLocked(
+    _Inout_ PMI_SESSION Session)
+{
+    PMM_SESSION_TARGET_WAIT Wait;
+
+    Session->TargetGeneration++;
+    while (!IsListEmpty(&Session->TargetWaiters))
+    {
+        Wait = CONTAINING_RECORD(RemoveHeadList(&Session->TargetWaiters), MM_SESSION_TARGET_WAIT, Link);
+        ASSERT(Wait->Parked);
+        Wait->Parked = FALSE;
+        Wait->Routine(Wait->Context);
+    }
+    MiSessionAssertLocked(Session);
+}
 
 static
 VOID
@@ -171,6 +194,7 @@ MiSessionJoinLocked(
     Session->ReferenceCount++;
     Session->ProcessCount++;
     ASSERT(!Native->SessionLive && !Session->Ending);
+    ASSERT(!Native->SessionAttachable);
     if (!Native->SessionLeader)
     {
         Native->SessionLive = TRUE;
@@ -228,14 +252,17 @@ MiSessionRetireLocked(
     if (Native->SessionLive)
     {
         Native->SessionLive = FALSE;
+        Native->SessionAttachable = FALSE;
         ASSERT(Session->LiveProcessCount > 0 && !Session->Ending);
         Session->LiveProcessCount--;
     }
     else if (!Native->SessionLeader)
         return;
+    ASSERT(!Native->SessionAttachable);
     if (Session->LiveProcessCount != 0 || Session->Ending)
         return;
     Session->Ending = TRUE;
+    MiSessionWakeTargetsLocked(Session);
     if (IsListEmpty(&Session->Drivers))
         return;
     Drivers->Flink = Session->Drivers.Flink;
@@ -352,6 +379,67 @@ MiSessionDereference(
         MiSessionFree(Session);
 }
 
+VOID
+MiSessionPublishProcess(
+    _Inout_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    PMI_SESSION Session;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Process->AddressSpaceInitialized == 2);
+    if (Native == NULL)
+        return;
+    MiSessionLockAcquire();
+    Session = MiSessionOfProcess(Process);
+    if (Session != NULL && Native->SessionLive)
+    {
+        ASSERT(!Native->SessionLeader && !Session->Ending);
+        ASSERT(!Native->SessionAttachable);
+        Native->SessionAttachable = TRUE;
+        MiSessionWakeTargetsLocked(Session);
+    }
+    KeReleaseGuardedMutex(&MiSessionLock);
+}
+
+VOID
+NTAPI
+MmPublishSessionProcess(
+    _Inout_ PEPROCESS Process)
+{
+    MiSessionPublishProcess(Process);
+}
+
+#if DBG
+VOID
+MiSessionAssertUnpublished(
+    _In_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+    PMI_SESSION Session;
+    KAPC_STATE ApcState;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    MiSessionLockAcquire();
+    Session = MiSessionOfProcess(Process);
+    ASSERT(Native == NULL || !Native->SessionAttachable);
+    if (Session != NULL)
+        Session->ReferenceCount++;
+    KeReleaseGuardedMutex(&MiSessionLock);
+    if (Session == NULL)
+        return;
+
+    Status = MmAttachSessionTarget(Session, &ApcState, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(PsGetCurrentProcess() != Process);
+        MmDetachSession(Session, &ApcState);
+    }
+    MiSessionDereference(Session);
+}
+#endif
+
 BOOLEAN
 MiSessionAddProcess(
     _Inout_ PEPROCESS NewProcess)
@@ -430,6 +518,7 @@ MmSessionCreate(
     InitializeListHead(&Session->Processes);
     InitializeListHead(&Session->Images);
     InitializeListHead(&Session->Drivers);
+    InitializeListHead(&Session->TargetWaiters);
 
     Status = MiSessionSpaceCreate(&MiSystem, &Session->Space);
     ASSERT(NT_SUCCESS(Status) || Status == STATUS_NO_MEMORY || Status == STATUS_NOT_SUPPORTED);
@@ -743,7 +832,9 @@ MmMoveProcessToSession(
             break;
         }
     }
-    if (Target == NULL || Target->Ending || MI_PROCESS_OF(Process) == NULL || MiIsSessionLeader(Process))
+    ASSERT(MI_PROCESS_OF(Process) == NULL || !MI_PROCESS_OF(Process)->SessionAttachable);
+    if (Target == NULL || Target->Ending || MI_PROCESS_OF(Process) == NULL || MiIsSessionLeader(Process) ||
+        MI_PROCESS_OF(Process)->SessionAttachable)
     {
         KeReleaseGuardedMutex(&MiSessionLock);
         return STATUS_INVALID_PARAMETER;
@@ -760,11 +851,13 @@ MmMoveProcessToSession(
     MiSessionLockAcquire();
     ASSERT(Target->LiveProcessCount > 0 && !Target->Ending);
     Target->LiveProcessCount--;
+    /* The only mover, PspMoveToTokenSession, runs once during creation and holds a process reference */
     ASSERT(MiSessionOfProcess(Process) == Current);
     if (Current != NULL)
         Free = MiSessionLeaveLocked(Process);
     MiSessionJoinLocked(Target, Process);
     ASSERT(MiSessionOfProcess(Process) == Target && Target->SessionId == SessionId);
+    ASSERT(!MI_PROCESS_OF(Process)->SessionAttachable);
     KeReleaseGuardedMutex(&MiSessionLock);
 
     if (Free)
@@ -775,20 +868,25 @@ MmMoveProcessToSession(
 
 NTSTATUS
 NTAPI
-MmAttachSession(
+MmAttachSessionTarget(
     _Inout_ PVOID SessionEntry,
-    _Out_ PKAPC_STATE ApcState)
+    _Out_ PKAPC_STATE ApcState,
+    _Out_opt_ PULONG Generation)
 {
     PMI_SESSION Session = SessionEntry;
     PEPROCESS Process = NULL;
     PLIST_ENTRY Entry;
 
     RtlZeroMemory(ApcState, sizeof(*ApcState));
+    if (Generation != NULL)
+        *Generation = 0;
     if (Session == NULL)
         return STATUS_INVALID_PARAMETER;
     MiSessionLockAcquire();
     MiSessionAssertLocked(Session);
     ASSERT(Session->ReferenceCount > Session->ProcessCount);
+    if (Generation != NULL)
+        *Generation = Session->TargetGeneration;
     for (Entry = Session->Ending ? &Session->Processes : Session->Processes.Flink;
          Entry != &Session->Processes;
          Entry = Entry->Flink)
@@ -798,7 +896,8 @@ MmAttachSession(
 
         ASSERT(Entry->Flink->Blink == Entry && Entry->Blink->Flink == Entry);
         ASSERT(Candidate != NULL && MiSessionOfProcess(Candidate) == Session);
-        if (Native->SessionLeader || Candidate->AddressSpaceInitialized < 2 ||
+        ASSERT(!Native->SessionAttachable || (Native->SessionLive && Candidate->AddressSpaceInitialized == 2));
+        if (!Native->SessionAttachable ||
             !ExAcquireRundownProtection(&Candidate->RundownProtect))
             continue;
         ObReferenceObject(Candidate);
@@ -810,6 +909,65 @@ MmAttachSession(
         return STATUS_PROCESS_IS_TERMINATING;
     KeStackAttachProcess(&Process->Pcb, ApcState);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+MmAttachSession(
+    _Inout_ PVOID SessionEntry,
+    _Out_ PKAPC_STATE ApcState)
+{
+    return MmAttachSessionTarget(SessionEntry, ApcState, NULL);
+}
+
+NTSTATUS
+NTAPI
+MmParkSessionTarget(
+    _Inout_ PVOID SessionEntry,
+    _In_ ULONG Generation,
+    _Inout_ PMM_SESSION_TARGET_WAIT Wait)
+{
+    PMI_SESSION Session = SessionEntry;
+    NTSTATUS Status;
+
+    ASSERT(Session != NULL && Wait != NULL && Wait->Routine != NULL);
+    MiSessionLockAcquire();
+    MiSessionAssertLocked(Session);
+    ASSERT(!Wait->Parked);
+    if (Session->Ending)
+        Status = STATUS_PROCESS_IS_TERMINATING;
+    else if (Session->TargetGeneration != Generation)
+        Status = STATUS_RETRY;
+    else
+    {
+        Wait->Parked = TRUE;
+        InsertTailList(&Session->TargetWaiters, &Wait->Link);
+        Status = STATUS_PENDING;
+    }
+    KeReleaseGuardedMutex(&MiSessionLock);
+    return Status;
+}
+
+BOOLEAN
+NTAPI
+MmCancelSessionTarget(
+    _Inout_ PVOID SessionEntry,
+    _Inout_ PMM_SESSION_TARGET_WAIT Wait)
+{
+    PMI_SESSION Session = SessionEntry;
+    BOOLEAN Cancelled = FALSE;
+
+    ASSERT(Session != NULL && Wait != NULL);
+    MiSessionLockAcquire();
+    MiSessionAssertLocked(Session);
+    if (Wait->Parked)
+    {
+        RemoveEntryList(&Wait->Link);
+        Wait->Parked = FALSE;
+        Cancelled = TRUE;
+    }
+    KeReleaseGuardedMutex(&MiSessionLock);
+    return Cancelled;
 }
 
 VOID

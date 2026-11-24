@@ -321,6 +321,61 @@ MiInitializeExecuteOptions(
     MiSpaceOfProcess(Process)->ExecuteData = (BOOLEAN)((Options & MEM_EXECUTE_OPTION_ENABLE) != 0);
 }
 
+#if DBG
+static
+BOOLEAN
+MiTestSignalParentEvent(
+    _In_ PEPROCESS Process,
+    _In_ PCWSTR Prefix,
+    _In_ BOOLEAN Signal)
+{
+    WCHAR Buffer[80];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls-%lu", Prefix,
+                                       HandleToUlong(Process->InheritedFromUniqueProcessId))))
+    {
+        return FALSE;
+    }
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, EVENT_MODIFY_STATE, &Attributes)))
+        return FALSE;
+    if (Signal)
+        ZwSetEvent(Event, NULL);
+    ZwClose(Event);
+    return TRUE;
+}
+
+static
+NTSTATUS
+MiTestInitFault(
+    _In_ PEPROCESS Process)
+{
+    if (Process->InheritedFromUniqueProcessId == NULL ||
+        !MiTestSignalParentEvent(Process, L"LiberNTMmInitFault", FALSE))
+    {
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+static
+VOID
+MiTestInitFailed(
+    _In_ PEPROCESS Process)
+{
+    MiSessionAssertUnpublished(Process);
+    if (Process->InheritedFromUniqueProcessId != NULL)
+        MiTestSignalParentEvent(Process, L"LiberNTMmInitFaultChecked", TRUE);
+}
+#else
+#define MiTestInitFault(Process) STATUS_SUCCESS
+#define MiTestInitFailed(Process) ((VOID)0)
+#endif
+
 NTSTATUS
 MmCreateProcessCfgBitmap(
     _In_ PEPROCESS Process,
@@ -445,7 +500,9 @@ MmInitializeProcessAddressSpace(
         MiCleanAddressSpace(&Target->Space);
         Target->Space.BottomUpVa = Source->Space.BottomUpVa;
         Target->Space.TopDownVa = Source->Space.TopDownVa;
-        Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
+        Status = MiTestInitFault(Process);
+        if (NT_SUCCESS(Status))
+            Status = MiCloneAddressSpace(&Source->Space, &Target->Space);
         if (NT_SUCCESS(Status))
         {
             PMI_VAD_NODE Node;
@@ -478,6 +535,8 @@ MmInitializeProcessAddressSpace(
         }
 CloneDone:
         ExReleaseRundownProtection(&ProcessClone->RundownProtect);
+        if (!NT_SUCCESS(Status))
+            MiTestInitFailed(Process);
         return Status;
     }
 
@@ -529,12 +588,16 @@ CloneDone:
     {
         MiInitializeExecuteOptions(Process, Section);
         MiSelectBottomUpBase(Process, Section);
-        Status = MmMapViewOfSection(Section, Process, &ImageBase, 0, 0, NULL, &ViewSize, ViewShare, MEM_COMMIT,
-                                    PAGE_READWRITE);
+        Status = MiTestInitFault(Process);
+        if (NT_SUCCESS(Status))
+            Status = MmMapViewOfSection(Section, Process, &ImageBase, 0, 0, NULL, &ViewSize, ViewShare, MEM_COMMIT,
+                                        PAGE_READWRITE);
         Process->SectionBaseAddress = ImageBase;
     }
 
     KeDetachProcess();
+    if (!NT_SUCCESS(Status))
+        MiTestInitFailed(Process);
     return Status;
 }
 

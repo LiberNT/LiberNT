@@ -12,3 +12,19 @@ old internal implementation.
 
 Do not spawn subagents, commit, or push unless the user explicitly asks.
 Do not add code comments. Preserve unrelated worktree changes.
+
+## Session attach targets
+
+A process becomes a session attach target only after its creation has fully succeeded in its final session:
+`PspCreateProcessFromOperands` and `NtCreateUserProcess` call `MmPublishSessionProcess` as their last step, after
+any token-session move. `MmMoveProcessToSession` refuses a process that is already published.
+
+`MmAttachSessionTarget`, `MmParkSessionTarget` and `MmCancelSessionTarget` follow this contract:
+
+- The wait routine of an `MM_SESSION_TARGET_WAIT` runs under `MiSessionLock`, a guarded mutex: at `PASSIVE_LEVEL`
+  inside a guarded region, with all APCs disabled. It must not block, must not re-enter any MM session API, and must
+  not free its wait record.
+- The caller keeps its session reference and the wait record alive from the park until the routine has run or
+  `MmCancelSessionTarget` has returned.
+- `MmCancelSessionTarget` returning `FALSE` means the routine already ran, or was running under the lock and has
+  finished by the time the call returns.

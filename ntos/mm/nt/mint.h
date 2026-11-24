@@ -221,6 +221,10 @@ BOOLEAN MiAddressIsImageView(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Address)
 NTSTATUS MiQuerySectionName(_In_ HANDLE ProcessHandle, _In_ PVOID BaseAddress, _Out_ PVOID MemoryInformation,
                             _In_ SIZE_T MemoryInformationLength, _Out_opt_ PSIZE_T ReturnLength);
 BOOLEAN MiSessionAddProcess(_Inout_ PEPROCESS NewProcess);
+VOID MiSessionPublishProcess(_Inout_ PEPROCESS Process);
+#if DBG
+VOID MiSessionAssertUnpublished(_In_ PEPROCESS Process);
+#endif
 VOID MiSessionRemoveProcess(_Inout_ PEPROCESS Process);
 VOID MiSessionProcessCleaned(_Inout_ PEPROCESS Process);
 VOID MiSignalMemoryAvailable(VOID);

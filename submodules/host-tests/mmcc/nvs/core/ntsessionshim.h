@@ -18,6 +18,8 @@
 #define STATUS_PROCESS_IS_TERMINATING ((NTSTATUS)0xC000010A)
 #define STATUS_NOT_FOUND ((NTSTATUS)0xC0000225)
 #define PASSIVE_LEVEL 0
+#define STATUS_RETRY ((NTSTATUS)0xC000022D)
+#define STATUS_PENDING ((NTSTATUS)0x00000103)
 #define KeGetCurrentIrql() (MiHostIrql)
 #define MiSystem (*MiSessionTestSystem)
 #define ASSERT MI_ASSERT
@@ -132,6 +134,19 @@ PVOID NTAPI MmGetSessionById(ULONG SessionId);
 NTSTATUS NTAPI MmSetProcessSession(PEPROCESS Process, ULONG SessionId);
 NTSTATUS NTAPI MmMoveProcessToSession(PEPROCESS Process, ULONG SessionId);
 NTSTATUS NTAPI MmAttachSession(PVOID SessionEntry, PKAPC_STATE State);
+typedef VOID (NTAPI *PMM_SESSION_TARGET_ROUTINE)(PVOID Context);
+typedef struct _MM_SESSION_TARGET_WAIT
+{
+    LIST_ENTRY Link;
+    PMM_SESSION_TARGET_ROUTINE Routine;
+    PVOID Context;
+    BOOLEAN Parked;
+} MM_SESSION_TARGET_WAIT, *PMM_SESSION_TARGET_WAIT;
+NTSTATUS NTAPI MmAttachSessionTarget(PVOID SessionEntry, PKAPC_STATE State, PULONG Generation);
+NTSTATUS NTAPI MmParkSessionTarget(PVOID SessionEntry, ULONG Generation, PMM_SESSION_TARGET_WAIT Wait);
+BOOLEAN NTAPI MmCancelSessionTarget(PVOID SessionEntry, PMM_SESSION_TARGET_WAIT Wait);
+VOID MiSessionPublishProcess(PEPROCESS Process);
+VOID NTAPI MmPublishSessionProcess(PEPROCESS Process);
 VOID NTAPI MmDetachSession(PVOID SessionEntry, PKAPC_STATE State);
 PVOID NTAPI MmGetNextSession(PVOID SessionEntry);
 VOID NTAPI MmQuitNextSession(PVOID SessionEntry);
