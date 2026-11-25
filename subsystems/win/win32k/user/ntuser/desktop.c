@@ -2840,6 +2840,8 @@ IntCreateDesktop(
         goto Quit;
     }
     pWnd->fnid = FNID_DESKTOP;
+    RECTL_vSetRect(&pWnd->rcWindow, Cs.x, Cs.y, Cs.x + Cs.cx, Cs.y + Cs.cy);
+    pWnd->rcClient = pWnd->rcWindow;
 
     /* Assign the desktop window to the desktop */
     pdesk->DesktopWindow = UserHMGetHandle(pWnd);
