@@ -208,6 +208,7 @@ template<class View> static void NativeUnbindInputs(NativeContext *context, View
                 ID3D11ShaderResourceView *null_view = NULL;
                 context->SetShaderResources(stage, slot, 1, &null_view);
             }
+    NativeUnbindBufferInputs(context, range.resource);
 }
 
 void STDMETHODCALLTYPE NativeContext::CSSetUnorderedAccessViews(UINT start, UINT count,
@@ -287,7 +288,7 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
     bool keep_uavs = count == D3D11_KEEP_UNORDERED_ACCESS_VIEWS;
     if (keep_targets && keep_uavs) return;
     if (!keep_targets && (target_count > 8 || (target_count && !targets))) return;
-    if (!keep_uavs && (start > 8 || count > 8 - start || (!keep_targets && count && start < target_count))) return;
+    if (!keep_uavs && (start > 8 || count > 8 - start)) return;
     if (!device->functions.pfnSetRenderTargets) return;
     NativeLock guard(device);
     NativeBindingSnapshot<ID3D11RenderTargetView, 8> old_targets(render_targets);
@@ -297,6 +298,7 @@ void STDMETHODCALLTYPE NativeContext::OMSetRenderTargetsAndUnorderedAccessViews(
     ID3D11UnorderedAccessView *next_uavs[8] = {};
     UINT counts[8];
     if (keep_targets) { depth = depth_view; target_count = min(render_target_count, start); }
+    else if (!keep_uavs) target_count = min(target_count, start);
     auto *depth_target = static_cast<NativeDepthView *>(depth);
     if (depth_target && depth_target->device != device) return;
     for (UINT i = 0; i < 8; ++i)
@@ -512,6 +514,7 @@ void STDMETHODCALLTYPE NativeContext::SOSetTargets(UINT count, ID3D11Buffer *con
     for (UINT i = 0; i < count; ++i)
     {
         if (!buffers[i]) continue;
+        NativeUnbindBufferInputs(this, buffers[i]);
         for (UINT stage = 0; stage < 6; ++stage)
             for (UINT slot = 0; slot < 128; ++slot)
                 if (NativeRange(shader_resources[stage][slot]).resource == buffers[i])
