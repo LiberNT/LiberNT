@@ -233,7 +233,7 @@ void d3d12_runtime_copyable_footprints(const D3D12_RESOURCE_DESC *desc, UINT fir
     UINT mips = d3d12_resource_mip_levels(desc);
     UINT layers = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc->DepthOrArraySize;
     UINT planes = format.planes ? format.planes : 1;
-    UINT pitch_alignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * (format.luma_bytes ? 1 : planes);
+    UINT pitch_alignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * planes;
     UINT64 total_bytes = 0;
     if (first >= mips * layers * planes || count > mips * layers * planes - first)
     {
