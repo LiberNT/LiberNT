@@ -82,6 +82,17 @@ START_TEST(heapdesc)
     desc.Alignment = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT;
     hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), NULL);
     ok(hr == S_FALSE, "multisample alignment without an output: %#lx\n", hr);
+    desc.Alignment = 0;
+    desc.SizeInBytes = 0xffffffffffbfffffull;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == S_FALSE, "largest size without an output: %#lx\n", hr);
+    desc.SizeInBytes = 0xffffffffffc00000ull;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == E_INVALIDARG, "size within 4 MB of the end without an output: %#lx\n", hr);
+    heap = NULL;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&heap));
+    ok(hr == E_INVALIDARG && !heap, "size within 4 MB of the end: %#lx, %p\n", hr, heap);
+    if (heap) heap->Release();
 
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);

@@ -1282,6 +1282,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc
 {
     if (out) *out = NULL;
     if (!desc || !desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY)) return E_INVALIDARG;
+    if (desc->SizeInBytes > ~0ull - D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT) return E_INVALIDARG;
     if (FAILED(ValidateHeapProperties(&desc->Properties, desc->Flags))) return E_INVALIDARG;
     UINT deny = desc->Flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
             | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES);
