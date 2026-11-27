@@ -148,6 +148,7 @@ class Native12Heap final : public Native12Child<ID3D12Heap1>
 {
 public:
     D3D12_HEAP_DESC desc = {};
+    UINT64 requested_size = 0;
     D3D12DDI_HHEAP driver = {};
     D3D12DDI_HRESOURCE buffer = {};
     HANDLE identity = NULL;

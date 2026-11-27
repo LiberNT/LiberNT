@@ -28,6 +28,7 @@ extern void func_mesh(void);
 extern void func_feedback(void);
 extern void func_features(void);
 extern void func_formatsupport(void);
+extern void func_heapdesc(void);
 extern void func_heaps(void);
 extern void func_interfaces(void);
 extern void func_pipeline(void);
@@ -79,6 +80,7 @@ const struct test winetest_testlist[] =
     { "feedback", func_feedback },
     { "features", func_features },
     { "formatsupport", func_formatsupport },
+    { "heapdesc", func_heapdesc },
     { "heaps", func_heaps },
     { "interfaces", func_interfaces },
     { "pipeline", func_pipeline },

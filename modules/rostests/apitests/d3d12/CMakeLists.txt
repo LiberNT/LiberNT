@@ -20,6 +20,7 @@ list(APPEND SOURCE
     feedback.cpp
     features.cpp
     formatsupport.cpp
+    heapdesc.cpp
     heaps.cpp
     interfaces.cpp
     pipeline.cpp

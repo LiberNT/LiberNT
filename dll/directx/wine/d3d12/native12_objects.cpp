@@ -1283,6 +1283,16 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc
     if (out) *out = NULL;
     if (!desc || !desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY)) return E_INVALIDARG;
     if (FAILED(ValidateHeapProperties(&desc->Properties, desc->Flags))) return E_INVALIDARG;
+    UINT deny = desc->Flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
+            | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES);
+    bool readable = desc->Properties.Type == D3D12_HEAP_TYPE_UPLOAD || desc->Properties.Type == D3D12_HEAP_TYPE_READBACK;
+    if ((deny && deny != D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS && deny != D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES
+            && deny != D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES)
+            || (!deny && static_cast<UINT>(options.ResourceHeapTier) < D3D12_RESOURCE_HEAP_TIER_2)
+            || ((desc->Flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER) && deny)
+            || ((desc->Flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS)) && readable)
+            || ((desc->Flags & D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH) && desc->Properties.Type == D3D12_HEAP_TYPE_DEFAULT))
+        return E_INVALIDARG;
     if (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT
             && desc->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
