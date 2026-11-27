@@ -677,6 +677,7 @@ static HRESULT Native12MakeHeapResident(Native12Device *device, D3D12DDI_HHEAP h
 HRESULT Native12Heap::Initialize(const D3D12_HEAP_DESC *input)
 {
     desc = *input;
+    requested_size = input->SizeInBytes;
     if (!desc.Properties.CreationNodeMask) desc.Properties.CreationNodeMask = 1;
     if (!desc.Properties.VisibleNodeMask) desc.Properties.VisibleNodeMask = 1;
     if (!desc.Alignment) desc.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
@@ -774,6 +775,7 @@ HRESULT STDMETHODCALLTYPE Native12Heap::GetProtectedResourceSession(REFIID, void
 D3D12_HEAP_DESC *STDMETHODCALLTYPE Native12Heap::GetDesc(D3D12_HEAP_DESC *out)
 {
     *out = desc;
+    out->SizeInBytes = requested_size;
     return out;
 }
 
