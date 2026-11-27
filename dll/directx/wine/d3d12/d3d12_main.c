@@ -68,15 +68,54 @@ d3d12_get_adapter(IUnknown *adapter, IDXGIAdapter **dxgi_adapter, LUID *luid)
     return S_OK;
 }
 
+static const char * const d3d12_instance_extensions[] =
+{
+    VK_KHR_SURFACE_EXTENSION_NAME,
+    "VK_KHR_win32_surface",
+};
+
+static INIT_ONCE d3d12_vkd3d_instance_once = INIT_ONCE_STATIC_INIT;
+static struct vkd3d_instance *d3d12_vkd3d_instance;
+
+static void d3d12_fill_instance_create_info(struct vkd3d_instance_create_info *instance_create_info,
+        struct vkd3d_optional_instance_extensions_info *optional_instance_extensions_info,
+        struct vkd3d_application_info *application_info)
+{
+    memset(application_info, 0, sizeof(*application_info));
+    application_info->type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
+    application_info->api_version = VKD3D_API_VERSION_1_2;
+
+    memset(optional_instance_extensions_info, 0, sizeof(*optional_instance_extensions_info));
+    optional_instance_extensions_info->type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
+    optional_instance_extensions_info->next = application_info;
+    optional_instance_extensions_info->extensions = d3d12_instance_extensions;
+    optional_instance_extensions_info->extension_count = ARRAYSIZE(d3d12_instance_extensions);
+
+    memset(instance_create_info, 0, sizeof(*instance_create_info));
+    instance_create_info->type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instance_create_info->next = optional_instance_extensions_info;
+    instance_create_info->pfn_signal_event = d3d12_signal_event;
+    instance_create_info->wchar_size = sizeof(WCHAR);
+}
+
+static BOOL CALLBACK d3d12_create_vkd3d_instance(INIT_ONCE *once, void *parameter, void **context)
+{
+    struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
+    struct vkd3d_instance_create_info instance_create_info;
+    struct vkd3d_application_info application_info;
+    struct vkd3d_instance *instance;
+
+    d3d12_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
+    if (FAILED(vkd3d_create_instance(&instance_create_info, &instance)))
+        return FALSE;
+    d3d12_vkd3d_instance = instance;
+    return TRUE;
+}
+
 static HRESULT
 d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
         const struct vkd3d_device_configuration_info *configuration, REFIID iid, void **device)
 {
-    static const char * const instance_extensions[] =
-    {
-        VK_KHR_SURFACE_EXTENSION_NAME,
-        "VK_KHR_win32_surface",
-    };
     static const char * const device_extensions[] =
     {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
@@ -94,21 +133,7 @@ d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_l
     if (FAILED(hr = d3d12_get_adapter(adapter, &dxgi_adapter, &luid)))
         return hr;
 
-    memset(&application_info, 0, sizeof(application_info));
-    application_info.type = VKD3D_STRUCTURE_TYPE_APPLICATION_INFO;
-    application_info.api_version = VKD3D_API_VERSION_1_2;
-
-    memset(&optional_instance_extensions_info, 0, sizeof(optional_instance_extensions_info));
-    optional_instance_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_INSTANCE_EXTENSIONS_INFO;
-    optional_instance_extensions_info.next = &application_info;
-    optional_instance_extensions_info.extensions = instance_extensions;
-    optional_instance_extensions_info.extension_count = ARRAYSIZE(instance_extensions);
-
-    memset(&instance_create_info, 0, sizeof(instance_create_info));
-    instance_create_info.type = VKD3D_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-    instance_create_info.next = &optional_instance_extensions_info;
-    instance_create_info.pfn_signal_event = d3d12_signal_event;
-    instance_create_info.wchar_size = sizeof(WCHAR);
+    d3d12_fill_instance_create_info(&instance_create_info, &optional_instance_extensions_info, &application_info);
 
     memset(&optional_device_extensions_info, 0, sizeof(optional_device_extensions_info));
     optional_device_extensions_info.type = VKD3D_STRUCTURE_TYPE_OPTIONAL_DEVICE_EXTENSIONS_INFO;
@@ -119,7 +144,10 @@ d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_l
     device_create_info.type = VKD3D_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
     device_create_info.next = &optional_device_extensions_info;
     device_create_info.minimum_feature_level = minimum_feature_level;
-    device_create_info.instance_create_info = &instance_create_info;
+    if (InitOnceExecuteOnce(&d3d12_vkd3d_instance_once, d3d12_create_vkd3d_instance, NULL, NULL))
+        device_create_info.instance = d3d12_vkd3d_instance;
+    else
+        device_create_info.instance_create_info = &instance_create_info;
     device_create_info.parent = (IUnknown *)dxgi_adapter;
     device_create_info.adapter_luid = luid;
     if (configuration)
