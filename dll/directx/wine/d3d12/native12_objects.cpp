@@ -1598,26 +1598,8 @@ HRESULT STDMETHODCALLTYPE Native12QueryHeap::QueryInterface(REFIID iid, void **o
 HRESULT STDMETHODCALLTYPE Native12Device::CreateQueryHeap(const D3D12_QUERY_HEAP_DESC *desc, REFIID iid,
         void **out)
 {
-    if (out) *out = NULL;
-    if (!desc || !desc->Count || !ValidNodeMask(desc->NodeMask)) return E_INVALIDARG;
-    switch (static_cast<UINT>(desc->Type))
-    {
-        case D3D12_QUERY_HEAP_TYPE_OCCLUSION: case D3D12_QUERY_HEAP_TYPE_TIMESTAMP:
-        case D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS: case D3D12_QUERY_HEAP_TYPE_SO_STATISTICS:
-        case D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP:
-        /* Type 6 has no name in the headers but is accepted. */
-        case 6:
-            break;
-        case D3D12_QUERY_HEAP_TYPE_VIDEO_DECODE_STATISTICS:
-            if (!EnsureVideo() || !video_decode_engine) return E_INVALIDARG;
-            break;
-        case D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS1:
-            if (options.MeshShaderTier == D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED) return E_INVALIDARG;
-            break;
-        default:
-            return E_INVALIDARG;
-    }
-    if (!out) return E_UNEXPECTED;
+    HRESULT check = d3d12_runtime_check_query_heap(&validation, desc, out);
+    if (check != S_OK) return check;
     Native12QueryHeap *heap = new Native12QueryHeap(this);
     if (!heap) return E_OUTOFMEMORY;
     HRESULT hr = heap->Initialize(desc);
@@ -1710,99 +1692,26 @@ HRESULT STDMETHODCALLTYPE Native12CommandSignature::QueryInterface(REFIID iid, v
     return E_NOINTERFACE;
 }
 
-static bool Native12ValidRootArgument(const Native12RootSignature *root, UINT parameter, UINT type, UINT *last,
-        bool *first)
+static const struct d3d12_runtime_root_signature *Native12RuntimeRoot(const Native12RootSignature *root,
+        struct d3d12_runtime_root_signature *storage)
 {
-    if (!root || parameter >= root->parameter_count || root->parameter_types[parameter] != type) return false;
-    if (!*first && parameter < *last) return false;
-    *last = parameter;
-    *first = false;
-    return true;
-}
-
-static bool Native12ValidCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc, const Native12RootSignature *root)
-{
-    D3D12_INDIRECT_ARGUMENT_TYPE action = desc->pArgumentDescs[desc->NumArgumentDescs - 1].Type;
-    UINT size = 0, vertex_slots = 0, last = 0, constant_end = 0;
-    bool first = true, index_buffer = false;
-
-    for (UINT i = 0; i < desc->NumArgumentDescs; ++i)
+    if (!root) return NULL;
+    storage->parameter_count = root->parameter_count;
+    for (UINT i = 0; i < root->parameter_count; ++i)
     {
-        const D3D12_INDIRECT_ARGUMENT_DESC *argument = &desc->pArgumentDescs[i];
-        UINT parameter, previous = last;
-        bool repeated = !first;
-
-        switch (argument->Type)
-        {
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH:
-                if (i != desc->NumArgumentDescs - 1) return false;
-                size += argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW ? sizeof(D3D12_DRAW_ARGUMENTS)
-                        : argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED ? sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)
-                        : argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH ? sizeof(D3D12_DISPATCH_ARGUMENTS)
-                        : sizeof(D3D12_DISPATCH_MESH_ARGUMENTS);
-                break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_VERTEX_BUFFER_VIEW:
-                if (argument->VertexBuffer.Slot >= D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT
-                        || (vertex_slots & (1u << argument->VertexBuffer.Slot)))
-                    return false;
-                vertex_slots |= 1u << argument->VertexBuffer.Slot;
-                size += sizeof(D3D12_VERTEX_BUFFER_VIEW);
-                break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW:
-                if (index_buffer) return false;
-                index_buffer = true;
-                size += sizeof(D3D12_INDEX_BUFFER_VIEW);
-                break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT:
-                parameter = argument->Constant.RootParameterIndex;
-                if (!Native12ValidRootArgument(root, parameter, D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, &last, &first)
-                        || !argument->Constant.Num32BitValuesToSet
-                        || argument->Constant.DestOffsetIn32BitValues > root->parameter_constants[parameter]
-                        || argument->Constant.Num32BitValuesToSet
-                        > root->parameter_constants[parameter] - argument->Constant.DestOffsetIn32BitValues
-                        || (repeated && parameter == previous && argument->Constant.DestOffsetIn32BitValues < constant_end))
-                    return false;
-                constant_end = argument->Constant.DestOffsetIn32BitValues + argument->Constant.Num32BitValuesToSet;
-                size += argument->Constant.Num32BitValuesToSet * sizeof(UINT);
-                break;
-            case D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW:
-            case D3D12_INDIRECT_ARGUMENT_TYPE_UNORDERED_ACCESS_VIEW:
-                parameter = argument->ConstantBufferView.RootParameterIndex;
-                if (!Native12ValidRootArgument(root, parameter, argument->Type
-                        == D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT_BUFFER_VIEW ? D3D12_ROOT_PARAMETER_TYPE_CBV
-                        : argument->Type == D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW
-                        ? D3D12_ROOT_PARAMETER_TYPE_SRV : D3D12_ROOT_PARAMETER_TYPE_UAV, &last, &first)
-                        || (repeated && parameter == previous))
-                    return false;
-                size += sizeof(D3D12_GPU_VIRTUAL_ADDRESS);
-                break;
-            /* TODO: accept ray dispatches and incrementing constants once raytracing and execute indirect tier 1.1 are reported */
-            default:
-                return false;
-        }
+        storage->parameter_types[i] = root->parameter_types[i];
+        storage->parameter_constants[i] = root->parameter_constants[i];
     }
-    if (action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED
-            && action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH && action != D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH)
-        return false;
-    if ((vertex_slots && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED)
-            || (index_buffer && action != D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED))
-        return false;
-    if (first != !root) return false;
-    return desc->ByteStride >= size && !(desc->ByteStride % sizeof(UINT));
+    return storage;
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandSignature(const D3D12_COMMAND_SIGNATURE_DESC *desc,
         ID3D12RootSignature *root_signature, REFIID iid, void **out)
 {
-    if (out) *out = NULL;
-    if (!desc || !desc->NumArgumentDescs || !desc->pArgumentDescs || !ValidNodeMask(desc->NodeMask)
-            || !Native12ValidCommandSignature(desc, static_cast<Native12RootSignature *>(root_signature)))
-        return E_INVALIDARG;
-    if (!out) return E_UNEXPECTED;
+    struct d3d12_runtime_root_signature root;
+    HRESULT check = d3d12_runtime_check_command_signature(&validation, desc,
+            Native12RuntimeRoot(static_cast<Native12RootSignature *>(root_signature), &root), out);
+    if (check != S_OK) return check;
     Native12CommandSignature *signature = new Native12CommandSignature(this);
     if (!signature) return E_OUTOFMEMORY;
     HRESULT hr = signature->Initialize(desc, root_signature);

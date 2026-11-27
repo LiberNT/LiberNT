@@ -691,6 +691,7 @@ static HRESULT d3d12_root_signature_init_push_constants(struct d3d12_root_signat
         root_constant->stage_flags = push_constant_count == 1
                 ? push_constants[0].stageFlags : stage_flags_from_visibility(p->ShaderVisibility);
         root_constant->offset = offset;
+        root_constant->count = p->u.Constants.Num32BitValues;
 
         root_signature->root_constants[j].register_space = p->u.Constants.RegisterSpace;
         root_signature->root_constants[j].register_index = p->u.Constants.ShaderRegister;

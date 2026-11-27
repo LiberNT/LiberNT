@@ -958,6 +958,7 @@ struct d3d12_root_constant
 {
     VkShaderStageFlags stage_flags;
     uint32_t offset;
+    uint32_t count;
 };
 
 struct d3d12_root_descriptor

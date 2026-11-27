@@ -5684,13 +5684,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *if
     TRACE("iface %p, desc %p, iid %s, heap %p.\n",
             iface, desc, debugstr_guid(iid), heap);
 
-    if (!desc)
-        return E_INVALIDARG;
-
+    if ((hr = d3d12_runtime_check_query_heap(&device->validation, desc, heap)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_query_heap_create(device, desc, &object)))
         return hr;
 
-    return d3d12_device_return_object(&object->ID3D12QueryHeap_iface, &IID_ID3D12QueryHeap, iid, heap, E_UNEXPECTED);
+    return return_interface(&object->ID3D12QueryHeap_iface, &IID_ID3D12QueryHeap, iid, heap);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_SetStablePowerState(ID3D12Device14 *iface, BOOL enable)
@@ -5700,25 +5699,44 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_SetStablePowerState(ID3D12Device14
     return E_NOTIMPL;
 }
 
+static const struct d3d12_runtime_root_signature *d3d12_device_runtime_root(ID3D12RootSignature *iface,
+        struct d3d12_runtime_root_signature *storage)
+{
+    struct d3d12_root_signature *root;
+    unsigned int i;
+
+    if (!(root = unsafe_impl_from_ID3D12RootSignature(iface)))
+        return NULL;
+    storage->parameter_count = min(root->parameter_count, ARRAY_SIZE(storage->parameter_types));
+    for (i = 0; i < storage->parameter_count; ++i)
+    {
+        storage->parameter_types[i] = root->parameters[i].parameter_type;
+        storage->parameter_constants[i] = root->parameters[i].parameter_type == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS
+                ? root->parameters[i].u.constant.count : 0;
+    }
+    return storage;
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandSignature(ID3D12Device14 *iface,
         const D3D12_COMMAND_SIGNATURE_DESC *desc, ID3D12RootSignature *root_signature,
         REFIID iid, void **command_signature)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_root_signature root;
     struct d3d12_command_signature *object;
     HRESULT hr;
 
     TRACE("iface %p, desc %p, root_signature %p, iid %s, command_signature %p.\n",
             iface, desc, root_signature, debugstr_guid(iid), command_signature);
 
-    if (!desc)
-        return E_INVALIDARG;
-
+    if ((hr = d3d12_runtime_check_command_signature(&device->validation, desc,
+            d3d12_device_runtime_root(root_signature, &root), command_signature)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_signature_create(device, desc, &object)))
         return hr;
 
-    return d3d12_device_return_object(&object->ID3D12CommandSignature_iface,
-            &IID_ID3D12CommandSignature, iid, command_signature, E_UNEXPECTED);
+    return return_interface(&object->ID3D12CommandSignature_iface, &IID_ID3D12CommandSignature, iid,
+            command_signature);
 }
 
 static void STDMETHODCALLTYPE d3d12_device_GetResourceTiling(ID3D12Device14 *iface,

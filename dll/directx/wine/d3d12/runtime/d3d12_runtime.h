@@ -35,6 +35,13 @@ struct d3d12_runtime_resource
     BOOL castable;
 };
 
+struct d3d12_runtime_root_signature
+{
+    UINT parameter_count;
+    BYTE parameter_types[D3D12_MAX_ROOT_COST];
+    UINT parameter_constants[D3D12_MAX_ROOT_COST];
+};
+
 struct d3d12_format_info
 {
     UINT block_width;
@@ -89,6 +96,10 @@ UINT64 d3d12_resource_default_alignment(const D3D12_RESOURCE_DESC *desc);
 HRESULT d3d12_runtime_check_placement(const D3D12_HEAP_DESC *heap_desc, UINT64 offset, const D3D12_RESOURCE_DESC *desc);
 HRESULT d3d12_runtime_check_placement_size(const D3D12_HEAP_DESC *heap_desc, UINT64 offset, UINT64 size);
 void d3d12_runtime_report_heap_desc(D3D12_HEAP_DESC *desc);
+
+HRESULT d3d12_runtime_check_query_heap(const struct d3d12_runtime *runtime, const D3D12_QUERY_HEAP_DESC *desc, void **out);
+HRESULT d3d12_runtime_check_command_signature(const struct d3d12_runtime *runtime, const D3D12_COMMAND_SIGNATURE_DESC *desc,
+        const struct d3d12_runtime_root_signature *root, void **out);
 
 HRESULT d3d12_runtime_check_root_signature_blob(const struct d3d12_runtime *runtime, UINT node_mask, const void *bytecode,
         SIZE_T length, void **out);
