@@ -889,6 +889,98 @@ static UINT Native12FormatBytes(DXGI_FORMAT format)
     return Native12GetFormatInfo(format, &info) ? info.block_bytes : 0;
 }
 
+static UINT Native12ElementAlignment(DXGI_FORMAT format)
+{
+    UINT bytes = Native12FormatBytes(format);
+
+    return bytes && bytes < sizeof(UINT) ? bytes : sizeof(UINT);
+}
+
+static UINT Native12ElementOffset(const D3D12_INPUT_ELEMENT_DESC *element, UINT next)
+{
+    UINT alignment = Native12ElementAlignment(element->Format);
+
+    return element->AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT ? (next + alignment - 1) & ~(alignment - 1)
+            : element->AlignedByteOffset;
+}
+
+static bool Native12FedInput(const D3D12_INPUT_LAYOUT_DESC *layout, const char *name, UINT index)
+{
+    for (UINT i = 0; i < layout->NumElements; ++i)
+    {
+        if (layout->pInputElementDescs[i].SemanticIndex == index
+                && !_stricmp(layout->pInputElementDescs[i].SemanticName, name))
+            return true;
+    }
+    return false;
+}
+
+static bool Native12ValidInputLayout(const D3D12_INPUT_LAYOUT_DESC *layout, const Native12Signature &inputs,
+        bool assembler)
+{
+    UINT classes[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], rates[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    UINT next[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], moduli[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    UINT residues[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], used = 0;
+
+    if (layout->NumElements > D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT
+            || (layout->NumElements && (!assembler || !layout->pInputElementDescs)))
+        return false;
+    for (UINT i = 0; i < layout->NumElements; ++i)
+    {
+        const D3D12_INPUT_ELEMENT_DESC *element = &layout->pInputElementDescs[i];
+        SIZE_T length = element->SemanticName ? strlen(element->SemanticName) : 0;
+        UINT slot = element->InputSlot, alignment, offset, residue;
+
+        if (!length || (element->SemanticName[length - 1] >= '0' && element->SemanticName[length - 1] <= '9')
+                || slot >= D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT
+                || element->InputSlotClass > D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
+                || (element->InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA
+                && element->InstanceDataStepRate)
+                || !Native12VertexFormat(element->Format))
+            return false;
+        for (UINT j = 0; j < i; ++j)
+        {
+            if (element->SemanticIndex == layout->pInputElementDescs[j].SemanticIndex
+                    && !_stricmp(element->SemanticName, layout->pInputElementDescs[j].SemanticName))
+                return false;
+        }
+        if (!(used & (1u << slot)))
+        {
+            used |= 1u << slot;
+            classes[slot] = element->InputSlotClass;
+            rates[slot] = element->InstanceDataStepRate;
+            next[slot] = 0;
+            moduli[slot] = 1;
+            residues[slot] = 0;
+        }
+        else if (classes[slot] != static_cast<UINT>(element->InputSlotClass)
+                || rates[slot] != element->InstanceDataStepRate)
+        {
+            return false;
+        }
+        alignment = Native12ElementAlignment(element->Format);
+        offset = Native12ElementOffset(element, next[slot]);
+        next[slot] = offset + Native12FormatBytes(element->Format);
+        /* Some start address of the slot must align every element of it. */
+        residue = (alignment - offset % alignment) % alignment;
+        if (alignment <= moduli[slot])
+        {
+            if (residues[slot] % alignment != residue) return false;
+            continue;
+        }
+        if (residue % moduli[slot] != residues[slot]) return false;
+        moduli[slot] = alignment;
+        residues[slot] = residue;
+    }
+    for (UINT j = 0; j < inputs.count; ++j)
+    {
+        if (inputs.entries[j].SystemValue == D3D10_SB_NAME_UNDEFINED
+                && !Native12FedInput(layout, inputs.names[j], inputs.indices[j]))
+            return false;
+    }
+    return true;
+}
+
 static Native12RootSignature *Native12EmbeddedRootSignature(Native12Device *device, const D3D12_SHADER_BYTECODE &code)
 {
     if (!code.pShaderBytecode || !code.BytecodeLength) return NULL;
@@ -932,7 +1024,12 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
     const D3D12_BLEND_DESC &blend_input = input->BlendState;
     HRESULT hr;
 
-    if (input->NumRenderTargets > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT) return E_INVALIDARG;
+    if (input->NumRenderTargets > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT || !device->ValidNodeMask(input->NodeMask)
+            || input->IBStripCutValue > D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF)
+        return E_INVALIDARG;
+    if (!mesh_pipeline && (input->PrimitiveTopologyType < D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
+            || input->PrimitiveTopologyType > D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH))
+        return E_INVALIDARG;
     if (input->Flags & ~(D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS
             | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
         return E_INVALIDARG;
@@ -1147,6 +1244,9 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
 
     UINT element_count = 0;
     D3D12DDIARG_INPUT_ELEMENT_DESC *elements = NULL;
+    if (!mesh_pipeline && !Native12ValidInputLayout(&input->InputLayout, vertex.input,
+            root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT))
+        return E_INVALIDARG;
     if (input->InputLayout.NumElements)
     {
         UINT next_offset[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
@@ -1161,8 +1261,7 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
                 HeapFree(GetProcessHeap(), 0, elements);
                 return E_INVALIDARG;
             }
-            UINT offset = source.AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT
-                    ? next_offset[source.InputSlot] : source.AlignedByteOffset;
+            UINT offset = Native12ElementOffset(&source, next_offset[source.InputSlot]);
             next_offset[source.InputSlot] = offset + Native12FormatBytes(source.Format);
             for (UINT j = 0; j < vertex.input.count; ++j)
             {
@@ -1414,12 +1513,12 @@ HRESULT Native12CreateDefaultPipelineState(Native12Device *device, bool compute,
 HRESULT STDMETHODCALLTYPE Native12Device::CreateGraphicsPipelineState(
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid, void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
-    *out = NULL;
+    if (out) *out = NULL;
+    if (!desc) return E_INVALIDARG;
     Native12PipelineState *pipeline = new Native12PipelineState(this);
     if (!pipeline) return E_OUTOFMEMORY;
     HRESULT hr = pipeline->InitializeGraphics(desc);
-    if (SUCCEEDED(hr)) hr = pipeline->QueryInterface(iid, out);
+    if (SUCCEEDED(hr)) hr = out ? pipeline->QueryInterface(iid, out) : S_FALSE;
     pipeline->Release();
     return hr;
 }
@@ -1427,12 +1526,12 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateGraphicsPipelineState(
 HRESULT STDMETHODCALLTYPE Native12Device::CreateComputePipelineState(const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc,
         REFIID iid, void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
-    *out = NULL;
+    if (out) *out = NULL;
+    if (!desc || !ValidNodeMask(desc->NodeMask)) return E_INVALIDARG;
     Native12PipelineState *pipeline = new Native12PipelineState(this);
     if (!pipeline) return E_OUTOFMEMORY;
     HRESULT hr = pipeline->InitializeCompute(desc);
-    if (SUCCEEDED(hr)) hr = pipeline->QueryInterface(iid, out);
+    if (SUCCEEDED(hr)) hr = out ? pipeline->QueryInterface(iid, out) : S_FALSE;
     pipeline->Release();
     return hr;
 }

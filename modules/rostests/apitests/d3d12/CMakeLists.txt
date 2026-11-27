@@ -22,6 +22,7 @@ list(APPEND SOURCE
     interfaces.cpp
     pipeline.cpp
     pipelib.cpp
+    psodesc.cpp
     queryheap.cpp
     queue.cpp
     queuedesc.cpp
