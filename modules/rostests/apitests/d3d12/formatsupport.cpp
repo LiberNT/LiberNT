@@ -208,6 +208,14 @@ static void RunFormatSupport(void *)
         hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
         ok(hr == S_OK && quality.NumQualityLevels == (tiled ? 1u : 0u), "tiled R8G8B8A8_UNORM: %#lx, %u levels\n",
            hr, quality.NumQualityLevels);
+        quality.SampleCount = 2;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
+        ok(hr == S_OK && !quality.NumQualityLevels, "tiled 2x R8G8B8A8_UNORM: %#lx, %u levels\n", hr,
+           quality.NumQualityLevels);
+        quality.SampleCount = 8;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
+        ok(hr == S_OK && !quality.NumQualityLevels, "tiled 8x R8G8B8A8_UNORM: %#lx, %u levels\n", hr,
+           quality.NumQualityLevels);
     }
 
     device->Release();
