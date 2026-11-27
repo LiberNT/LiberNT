@@ -50,6 +50,7 @@ list(APPEND SOURCE
     swizzle.cpp
     topology.cpp
     uav.cpp
+    uavclear.cpp
     util.cpp
     versions.cpp
     viewdesc.cpp

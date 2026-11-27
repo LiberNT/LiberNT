@@ -67,7 +67,7 @@ static const char cs_uav_clear_1d_array_float_code[] =
     "void main(int3 thread_id : SV_DispatchThreadID)\n"
     "{\n"
     "    if (thread_id.x < u_info.dst_extent.x)\n"
-    "        dst[int2(u_info.dst_offset.x + thread_id.x, thread_id.y)] = u_info.clear_value;\n"
+    "        dst[int2(u_info.dst_offset.x + thread_id.x, thread_id.z)] = u_info.clear_value;\n"
     "}\n";
 
 static const char cs_uav_clear_1d_array_uint_code[] =
@@ -84,7 +84,7 @@ static const char cs_uav_clear_1d_array_uint_code[] =
     "void main(int3 thread_id : SV_DispatchThreadID)\n"
     "{\n"
     "    if (thread_id.x < u_info.dst_extent.x)\n"
-    "        dst[int2(u_info.dst_offset.x + thread_id.x, thread_id.y)] = u_info.clear_value;\n"
+    "        dst[int2(u_info.dst_offset.x + thread_id.x, thread_id.z)] = u_info.clear_value;\n"
     "}\n";
 
 static const char cs_uav_clear_1d_float_code[] =
