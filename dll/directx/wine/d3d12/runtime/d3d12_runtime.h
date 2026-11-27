@@ -46,6 +46,9 @@ BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mas
 BOOL d3d12_runtime_existing_nodes(const struct d3d12_runtime *runtime, UINT mask);
 void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT reason);
 
+BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level);
+HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level);
+
 BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info);
 DXGI_FORMAT d3d12_format_family(DXGI_FORMAT format);
 BOOL d3d12_format_is_typeless(DXGI_FORMAT format);

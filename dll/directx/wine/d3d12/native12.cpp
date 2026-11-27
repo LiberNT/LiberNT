@@ -1426,15 +1426,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_FEATURE_LEVELS *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (!caps->NumFeatureLevels || !caps->pFeatureLevelsRequested) return E_INVALIDARG;
-            caps->MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0);
-            for (UINT i = 0; i < caps->NumFeatureLevels; ++i)
-            {
-                D3D_FEATURE_LEVEL level = caps->pFeatureLevelsRequested[i];
-                if (level <= feature_level && level > caps->MaxSupportedFeatureLevel)
-                    caps->MaxSupportedFeatureLevel = level;
-            }
-            return S_OK;
+            return d3d12_runtime_feature_levels(caps, feature_level);
         }
         case D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT:
         {
@@ -1878,14 +1870,7 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
 
     *driver_found = FALSE;
 
-    switch (minimum_level)
-    {
-        case D3D_FEATURE_LEVEL_1_0_CORE: case D3D_FEATURE_LEVEL_11_0: case D3D_FEATURE_LEVEL_11_1:
-        case D3D_FEATURE_LEVEL_12_0: case D3D_FEATURE_LEVEL_12_1: case D3D_FEATURE_LEVEL_12_2:
-            break;
-        default:
-            return E_INVALIDARG;
-    }
+    if (!d3d12_runtime_valid_feature_level(minimum_level)) return E_INVALIDARG;
     if (adapter)
     {
         if (FAILED(hr = adapter->QueryInterface(IID_IDXGIAdapter, reinterpret_cast<void **>(&selected))))
