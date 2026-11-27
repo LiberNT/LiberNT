@@ -2030,7 +2030,15 @@ static HRESULT wined3d_swapchain_state_init(struct wined3d_swapchain_state *stat
     {
         RECT client_rect;
 
-        GetClientRect(window, &client_rect);
+        if (!GetClientRect(window, &client_rect))
+        {
+            if (!state->desc.backbuffer_width || !state->desc.backbuffer_height)
+            {
+                WARN("Window %p has no client rect to size the back buffer from.\n", window);
+                return WINED3DERR_INVALIDCALL;
+            }
+            SetRectEmpty(&client_rect);
+        }
         TRACE("Client rect %s.\n", wine_dbgstr_rect(&client_rect));
 
         if (!state->desc.backbuffer_width)
