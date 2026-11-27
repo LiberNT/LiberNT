@@ -10,6 +10,7 @@ extern void func_null_output(void);
 extern void func_null_swapchain_desc(void);
 extern void func_optional_get(void);
 extern void func_query_rules(void);
+extern void func_so_rules(void);
 extern void func_state_rules(void);
 extern void func_stencil_ref(void);
 extern void func_warp_device(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "null_swapchain_desc", func_null_swapchain_desc },
     { "optional_get", func_optional_get },
     { "query_rules", func_query_rules },
+    { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },
     { "warp_device", func_warp_device },
