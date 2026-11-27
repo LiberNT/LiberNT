@@ -810,6 +810,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
 
     QueryCaps(D3D12DDICAPS_TYPE_D3D12_OPTIONS, NULL, &options, sizeof(options));
     validation.mesh_shaders = options.MeshShaderTier != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED;
+    validation.dynamic_pipeline_flags = ddi_build >= D3D12DDI_BUILD_VERSION_0099;
     if (ddi_build >= D3D12DDI_BUILD_VERSION_0090)
         QueryCaps(D3D12DDICAPS_TYPE_OPTIONS_0090, NULL, &relaxed_casting, sizeof(relaxed_casting));
     background_supported = options.BackgroundProcessingSupported && functions.pfnSetBackgroundProcessingMode;
