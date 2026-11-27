@@ -21,6 +21,7 @@ list(APPEND SOURCE
     interfaces.cpp
     pipeline.cpp
     pipelib.cpp
+    queryheap.cpp
     queue.cpp
     queuedesc.cpp
     raster.cpp

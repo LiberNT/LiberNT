@@ -1609,11 +1609,29 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateQueryHeap(const D3D12_QUERY_HEAP
         void **out)
 {
     if (out) *out = NULL;
-    if (!desc || !desc->Count) return E_INVALIDARG;
+    if (!desc || !desc->Count || !ValidNodeMask(desc->NodeMask)) return E_INVALIDARG;
+    switch (static_cast<UINT>(desc->Type))
+    {
+        case D3D12_QUERY_HEAP_TYPE_OCCLUSION: case D3D12_QUERY_HEAP_TYPE_TIMESTAMP:
+        case D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS: case D3D12_QUERY_HEAP_TYPE_SO_STATISTICS:
+        case D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP:
+        /* Type 6 has no name in the headers but is accepted. */
+        case 6:
+            break;
+        case D3D12_QUERY_HEAP_TYPE_VIDEO_DECODE_STATISTICS:
+            if (!EnsureVideo() || !video_decode_engine) return E_INVALIDARG;
+            break;
+        case D3D12_QUERY_HEAP_TYPE_PIPELINE_STATISTICS1:
+            if (options.MeshShaderTier == D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED) return E_INVALIDARG;
+            break;
+        default:
+            return E_INVALIDARG;
+    }
+    if (!out) return E_UNEXPECTED;
     Native12QueryHeap *heap = new Native12QueryHeap(this);
     if (!heap) return E_OUTOFMEMORY;
     HRESULT hr = heap->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
 }
