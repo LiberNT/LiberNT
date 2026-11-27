@@ -22,6 +22,7 @@
 #include "vkd3d_shaders.h"
 #include "vkd3d_shader_utils.h"
 #include "vkd3d_blob.h"
+#include <dxgi.h>
 
 /* ID3D12RootSignature */
 static inline struct d3d12_root_signature *impl_from_ID3D12RootSignature(ID3D12RootSignature *iface)
@@ -1863,10 +1864,22 @@ static void d3d12_pipeline_library_identity(struct d3d12_device *device,
     const struct vkd3d_vk_instance_procs *vk_procs = &device->vkd3d_instance->vk_procs;
     VkPhysicalDeviceProperties properties;
 
+    IDXGIAdapter *adapter;
+    DXGI_ADAPTER_DESC desc;
+
     VK_CALL(vkGetPhysicalDeviceProperties(device->vk_physical_device, &properties));
     header->vendor_id = properties.vendorID;
     header->device_id = properties.deviceID;
     header->driver_version = properties.driverVersion;
+    if (device->parent && SUCCEEDED(IUnknown_QueryInterface(device->parent, &IID_IDXGIAdapter, (void **)&adapter)))
+    {
+        if (SUCCEEDED(IDXGIAdapter_GetDesc(adapter, &desc)))
+        {
+            header->vendor_id = desc.VendorId;
+            header->device_id = desc.DeviceId;
+        }
+        IDXGIAdapter_Release(adapter);
+    }
 }
 
 static size_t d3d12_pipeline_library_size(const struct d3d12_pipeline_library_entry *entries, size_t count)
