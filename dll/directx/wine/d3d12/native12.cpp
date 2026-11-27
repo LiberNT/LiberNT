@@ -606,7 +606,7 @@ HRESULT Native12Device::QueryFeature106(D3D12DDICAPS_TYPE type, void *data, UINT
     return S_OK;
 }
 
-HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level)
+HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
 {
     DXGI_ADAPTER_DESC desc;
     HRESULT hr = selected_adapter->GetDesc(&desc);
@@ -674,6 +674,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
                 D3D12DDI_BUILD_VERSION_0102, D3D12DDI_BUILD_VERSION_0082);
         return DXGI_ERROR_UNSUPPORTED;
     }
+    *driver_found = TRUE;
 
     D3D12DDI_3DPIPELINELEVEL pipeline_level = static_cast<D3D12DDI_3DPIPELINELEVEL>(0);
     if (FAILED(hr = QueryCaps(D3D12DDICAPS_TYPE_3DPIPELINESUPPORT, NULL, &pipeline_level, sizeof(pipeline_level))))
@@ -1867,11 +1868,13 @@ HRESULT STDMETHODCALLTYPE Native12Device::GetDeviceRemovedReason() { return Refr
 
 HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level, BOOL factory_device, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **out)
+        void **out, BOOL *driver_found)
 {
     BOOL independent = factory_device;
     IDXGIAdapter *selected = NULL;
     HRESULT hr;
+
+    *driver_found = FALSE;
 
     switch (minimum_level)
     {
@@ -1913,7 +1916,11 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
         selected->Release();
         return DXGI_ERROR_ALREADY_EXISTS;
     }
-    if (device) hr = S_OK;
+    if (device)
+    {
+        *driver_found = TRUE;
+        hr = S_OK;
+    }
     else
     {
         device = new Native12Device();
@@ -1922,7 +1929,7 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
             selected->Release();
             return E_OUTOFMEMORY;
         }
-        hr = device->Initialize(selected, minimum_level);
+        hr = device->Initialize(selected, minimum_level, driver_found);
         if (SUCCEEDED(hr) && independent)
         {
             device->dred_auto_breadcrumbs = auto_breadcrumbs;
@@ -1964,8 +1971,8 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
 
 extern "C" HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level, BOOL factory_device,
         UINT factory_flags, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration,
-        REFIID iid, void **out)
+        REFIID iid, void **out, BOOL *driver_found)
 {
     return Native12CreateDevice(adapter, minimum_level, factory_device, factory_flags, auto_breadcrumbs, page_fault,
-            configuration, iid, out);
+            configuration, iid, out, driver_found);
 }

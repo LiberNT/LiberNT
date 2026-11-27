@@ -161,7 +161,7 @@ public:
     Native12PrivateData private_data;
 
     ~Native12Device();
-    HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL);
+    HRESULT Initialize(IDXGIAdapter *, D3D_FEATURE_LEVEL, BOOL *driver_found);
     HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
             const DXGI_FORMAT *castable_formats);
