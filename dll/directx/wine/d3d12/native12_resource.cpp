@@ -2089,10 +2089,50 @@ void STDMETHODCALLTYPE Native12Device::CreateUnorderedAccessView(ID3D12Resource 
     functions.pfnCreateUnorderedAccessView(driver_device, &args, Native12Descriptor(descriptor));
 }
 
+static void Native12InvalidView(Native12Device *device, const char *kind)
+{
+    WARN("Invalid %s description.\n", kind);
+    InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), DXGI_ERROR_INVALID_CALL, S_OK);
+}
+
+static bool Native12ValidConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc)
+{
+    return !(desc->BufferLocation % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)
+            && !(desc->SizeInBytes % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)
+            && desc->SizeInBytes <= D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 4 * sizeof(UINT);
+}
+
+static bool Native12ValidSampler(const D3D12_SAMPLER_DESC *desc, bool point_mip_anisotropy)
+{
+    UINT filter = desc->Filter;
+
+    if (filter & ~((D3D12_FILTER_REDUCTION_TYPE_MASK << D3D12_FILTER_REDUCTION_TYPE_SHIFT)
+            | D3D12_ANISOTROPIC_FILTERING_BIT | D3D12_FILTER_MIN_MAG_MIP_LINEAR))
+        return false;
+    if ((filter & D3D12_ANISOTROPIC_FILTERING_BIT)
+            && (D3D12_DECODE_MIN_FILTER(filter) != D3D12_FILTER_TYPE_LINEAR
+            || D3D12_DECODE_MAG_FILTER(filter) != D3D12_FILTER_TYPE_LINEAR
+            || (D3D12_DECODE_MIP_FILTER(filter) != D3D12_FILTER_TYPE_LINEAR && !point_mip_anisotropy)))
+        return false;
+    if (desc->AddressU < D3D12_TEXTURE_ADDRESS_MODE_WRAP || desc->AddressU > D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
+            || desc->AddressV < D3D12_TEXTURE_ADDRESS_MODE_WRAP || desc->AddressV > D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
+            || desc->AddressW < D3D12_TEXTURE_ADDRESS_MODE_WRAP || desc->AddressW > D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE)
+        return false;
+    if (desc->MipLODBias < D3D12_MIP_LOD_BIAS_MIN || desc->MipLODBias > D3D12_MIP_LOD_BIAS_MAX) return false;
+    if (desc->MaxAnisotropy > D3D12_MAX_MAXANISOTROPY) return false;
+    return !D3D12_DECODE_IS_COMPARISON_FILTER(filter)
+            || (desc->ComparisonFunc >= D3D12_COMPARISON_FUNC_NEVER && desc->ComparisonFunc <= D3D12_COMPARISON_FUNC_ALWAYS);
+}
+
 void STDMETHODCALLTYPE Native12Device::CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc,
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     D3D12DDI_CONSTANT_BUFFER_VIEW_DESC args = {};
+    if (desc && !Native12ValidConstantBufferView(desc))
+    {
+        Native12InvalidView(this, "constant buffer view");
+        return;
+    }
     if (desc)
     {
         args.BufferLocation = desc->BufferLocation;
@@ -2108,6 +2148,11 @@ void STDMETHODCALLTYPE Native12Device::CreateSampler(const D3D12_SAMPLER_DESC *d
     D3D12DDIARG_CREATE_SAMPLER_0096 args = {};
 
     if (!desc) return;
+    if (!Native12ValidSampler(desc, ddi_build >= D3D12DDI_BUILD_VERSION_0102))
+    {
+        Native12InvalidView(this, "sampler");
+        return;
+    }
     sampler.Filter = static_cast<D3D12DDI_FILTER>(desc->Filter);
     sampler.AddressU = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressU);
     sampler.AddressV = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressV);
@@ -2128,6 +2173,7 @@ void STDMETHODCALLTYPE Native12Device::CreateSampler2(const D3D12_SAMPLER_DESC2 
     D3D12DDI_SAMPLER_DESC_0096 sampler = {};
     D3D12DDIARG_CREATE_SAMPLER_0096 args = {};
 
+    /* TODO: check the sampler description the way CreateSampler does */
     if (!desc) return;
     sampler.Filter = static_cast<D3D12DDI_FILTER>(desc->Filter);
     sampler.AddressU = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressU);

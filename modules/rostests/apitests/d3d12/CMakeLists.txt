@@ -37,6 +37,7 @@ list(APPEND SOURCE
     uav.cpp
     util.cpp
     versions.cpp
+    viewdesc.cpp
     video.cpp
     viewinst.cpp
     vrs.cpp
