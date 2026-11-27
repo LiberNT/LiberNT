@@ -149,6 +149,45 @@ static void TestLists(ID3D12Device *device)
     device4->Release();
 }
 
+static void TestPriorityQuery(ID3D12Device *device)
+{
+    static const struct
+    {
+        UINT type, priority;
+        HRESULT expected;
+        BOOL supported;
+    }
+    tests[] =
+    {
+        { D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_PRIORITY_NORMAL, S_OK, TRUE },
+        { D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_PRIORITY_HIGH, S_OK, TRUE },
+        { D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME, S_OK, FALSE },
+        { D3D12_COMMAND_LIST_TYPE_DIRECT, 7, E_INVALIDARG },
+        { D3D12_COMMAND_LIST_TYPE_BUNDLE, D3D12_COMMAND_QUEUE_PRIORITY_NORMAL, S_OK, TRUE },
+        { D3D12_COMMAND_LIST_TYPE_COPY, D3D12_COMMAND_QUEUE_PRIORITY_HIGH, S_OK, TRUE },
+        { D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE, D3D12_COMMAND_QUEUE_PRIORITY_NORMAL, S_OK, TRUE },
+        { D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE, 7, E_INVALIDARG },
+        { 7, D3D12_COMMAND_QUEUE_PRIORITY_NORMAL, E_INVALIDARG },
+    };
+    D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY data;
+    HRESULT hr;
+
+    for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
+    {
+        data.CommandListType = static_cast<D3D12_COMMAND_LIST_TYPE>(tests[i].type);
+        data.Priority = tests[i].priority;
+        data.PriorityForTypeIsSupported = 0xcdcdcdcd;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_COMMAND_QUEUE_PRIORITY, &data, sizeof(data));
+        ok(hr == tests[i].expected, "type %u, priority %u: %#lx\n", tests[i].type, tests[i].priority, hr);
+        if (SUCCEEDED(tests[i].expected))
+            ok(data.PriorityForTypeIsSupported == tests[i].supported, "type %u, priority %u: supported %d\n",
+                    tests[i].type, tests[i].priority, data.PriorityForTypeIsSupported);
+        else
+            ok(data.PriorityForTypeIsSupported == (BOOL)0xcdcdcdcd, "type %u, priority %u: output %#x\n",
+                    tests[i].type, tests[i].priority, data.PriorityForTypeIsSupported);
+    }
+}
+
 START_TEST(queuedesc)
 {
     ID3D12Device *device;
@@ -158,6 +197,7 @@ START_TEST(queuedesc)
     TestQueues(device);
     TestAllocators(device);
     TestLists(device);
+    TestPriorityQuery(device);
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);
     device->Release();

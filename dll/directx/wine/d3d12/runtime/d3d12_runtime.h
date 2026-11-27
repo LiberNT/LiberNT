@@ -120,6 +120,7 @@ BOOL d3d12_runtime_check_dsv(const struct d3d12_runtime *runtime, const struct d
 BOOL d3d12_runtime_check_cbv(const struct d3d12_runtime *runtime, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc);
 BOOL d3d12_runtime_check_sampler(const struct d3d12_runtime *runtime, const D3D12_SAMPLER_DESC *desc);
 
+HRESULT d3d12_runtime_queue_priority(D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *data);
 HRESULT d3d12_runtime_check_command_queue(const struct d3d12_runtime *runtime, const D3D12_COMMAND_QUEUE_DESC *desc,
         void **out);
 HRESULT d3d12_runtime_check_command_allocator(const struct d3d12_runtime *runtime, D3D12_COMMAND_LIST_TYPE type,

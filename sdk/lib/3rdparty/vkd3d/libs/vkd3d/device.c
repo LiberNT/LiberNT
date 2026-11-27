@@ -4453,20 +4453,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
-            switch (data->CommandListType)
-            {
-                case D3D12_COMMAND_LIST_TYPE_DIRECT:
-                case D3D12_COMMAND_LIST_TYPE_COMPUTE:
-                case D3D12_COMMAND_LIST_TYPE_COPY:
-                    data->PriorityForTypeIsSupported = FALSE;
-                    TRACE("Command list type %#x, priority %u, supported %#x.\n",
-                            data->CommandListType, data->Priority, data->PriorityForTypeIsSupported);
-                    return S_OK;
-
-                default:
-                    FIXME("Unhandled command list type %#x.\n", data->CommandListType);
-                    return E_INVALIDARG;
-            }
+            return d3d12_runtime_queue_priority(data);
         }
 
         case D3D12_FEATURE_D3D12_OPTIONS3:
