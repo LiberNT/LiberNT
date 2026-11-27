@@ -5,6 +5,7 @@ extern void func_createflags(void);
 extern void func_exmodes(void);
 extern void func_hal_render(void);
 extern void func_swapchain_resize(void);
+extern void func_presentparams(void);
 extern void func_updatetexture(void);
 
 const struct test winetest_testlist[] =
@@ -13,6 +14,7 @@ const struct test winetest_testlist[] =
     { "exmodes", func_exmodes },
     { "hal_render", func_hal_render },
     { "swapchain_resize", func_swapchain_resize },
+    { "presentparams", func_presentparams },
     { "updatetexture", func_updatetexture },
 
     { 0, 0 }

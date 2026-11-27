@@ -339,6 +339,32 @@ static BOOL wined3d_swapchain_desc_from_d3d9(struct wined3d_swapchain_desc *swap
             WARN("Invalid presentation interval %#x.\n", present_parameters->PresentationInterval);
             return FALSE;
     }
+    /* TODO: the conditions under which D3DPRESENTFLAG_RESTRICT_SHARED_RESOURCE_DRIVER is accepted */
+    if (present_parameters->Flags & ~(D3DPRESENTFLAG_LOCKABLE_BACKBUFFER | D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL
+            | D3DPRESENTFLAG_DEVICECLIP | D3DPRESENTFLAG_VIDEO | D3DPRESENTFLAG_NOAUTOROTATE
+            | D3DPRESENTFLAG_UNPRUNEDMODE | D3DPRESENTFLAG_OVERLAY_LIMITEDRGB | D3DPRESENTFLAG_OVERLAY_YCbCr_BT709
+            | D3DPRESENTFLAG_OVERLAY_YCbCr_xvYCC | D3DPRESENTFLAG_RESTRICTED_CONTENT
+            | D3DPRESENTFLAG_RESTRICT_SHARED_RESOURCE_DRIVER))
+    {
+        WARN("Invalid flags %#lx.\n", present_parameters->Flags);
+        return FALSE;
+    }
+    if ((present_parameters->Flags & D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL)
+            && !present_parameters->EnableAutoDepthStencil)
+    {
+        WARN("Depth stencil discard without an automatic depth stencil.\n");
+        return FALSE;
+    }
+    if (present_parameters->Windowed
+            && (present_parameters->FullScreen_RefreshRateInHz
+            || (present_parameters->Flags & D3DPRESENTFLAG_NOAUTOROTATE)
+            || present_parameters->PresentationInterval == D3DPRESENT_INTERVAL_TWO
+            || present_parameters->PresentationInterval == D3DPRESENT_INTERVAL_THREE
+            || present_parameters->PresentationInterval == D3DPRESENT_INTERVAL_FOUR))
+    {
+        WARN("Invalid windowed parameters.\n");
+        return FALSE;
+    }
 
     swapchain_desc->output = output;
     swapchain_desc->backbuffer_width = present_parameters->BackBufferWidth;
@@ -366,9 +392,6 @@ static BOOL wined3d_swapchain_desc_from_d3d9(struct wined3d_swapchain_desc *swap
         swapchain_desc->flags |= WINED3D_SWAPCHAIN_GDI_COMPATIBLE;
     swapchain_desc->refresh_rate = present_parameters->FullScreen_RefreshRateInHz;
     swapchain_desc->auto_restore_display_mode = TRUE;
-
-    if (present_parameters->Flags & ~D3DPRESENTFLAGS_MASK)
-        FIXME("Unhandled flags %#lx.\n", present_parameters->Flags & ~D3DPRESENTFLAGS_MASK);
 
     return TRUE;
 }
