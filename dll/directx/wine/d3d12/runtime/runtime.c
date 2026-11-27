@@ -124,3 +124,17 @@ UINT d3d12_runtime_process_va_bits(UINT km_adapter, UINT resource_bits)
         return mmu.Caps.VirtualAddressBitCount;
     return resource_bits;
 }
+
+BOOL d3d12_runtime_isolated_mmu(UINT km_adapter)
+{
+    D3DKMT_WDDM_2_0_CAPS caps = {0};
+    D3DKMT_QUERYADAPTERINFO query = {0};
+
+    query.hAdapter = km_adapter;
+    query.Type = KMTQAITYPE_WDDM_2_0_CAPS;
+    query.pPrivateDriverData = &caps;
+    query.PrivateDriverDataSize = sizeof(caps);
+    if (!km_adapter || !NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)))
+        return TRUE;
+    return !caps.IoMmuSupported || caps.GpuMmuSupported;
+}

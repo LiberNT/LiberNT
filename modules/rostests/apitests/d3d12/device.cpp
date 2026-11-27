@@ -137,6 +137,14 @@ static void RunVirtualAddressBits(void *)
         query.Type = KMTQAITYPE_WDDM_2_0_CAPS;
         query.pPrivateDriverData = &caps;
         query.PrivateDriverDataSize = sizeof(caps);
+        if (D3DKMTQueryAdapterInfo(&query) >= 0)
+        {
+            D3D12_FEATURE_DATA_ARCHITECTURE1 architecture = {};
+
+            hr = device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &architecture, sizeof(architecture));
+            ok(hr == S_OK && architecture.IsolatedMMU == (!caps.IoMmuSupported || caps.GpuMmuSupported),
+               "isolated MMU %d with WDDM 2.0 caps %#x: %#lx\n", architecture.IsolatedMMU, caps.Value, hr);
+        }
         if (D3DKMTQueryAdapterInfo(&query) >= 0 && caps.IoMmuSupported && !caps.GpuMmuSupported)
         {
             GetSystemInfo(&info);
