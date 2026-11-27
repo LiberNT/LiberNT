@@ -169,6 +169,10 @@ public:
     {
         return !(mask & (mask - 1)) && mask < 1u << GetNodeCount();
     }
+    bool ExistingNodes(UINT mask)
+    {
+        return !(mask & ~((1u << GetNodeCount()) - 1));
+    }
     bool EnhancedBarriersSupported() const
     {
         return ddi_build >= D3D12DDI_BUILD_VERSION_0094 && options.EnhancedBarriersSupported;

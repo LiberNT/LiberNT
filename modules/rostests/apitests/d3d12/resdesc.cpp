@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     CreateCommittedResource checks sizes, resource flags, texture states, clear values and nodes
+ * PURPOSE:     Resource and heap creation check sizes, resource flags, texture states, clear values and nodes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -38,6 +38,8 @@ START_TEST(resdesc)
     D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
     D3D12_RESOURCE_DESC buffer = {}, texture;
     D3D12_CLEAR_VALUE clear = {};
+    D3D12_HEAP_DESC heap_desc = {};
+    ID3D12Heap *placed_heap;
     ID3D12Device *device;
     HRESULT hr;
 
@@ -136,10 +138,27 @@ START_TEST(resdesc)
     heap.VisibleNodeMask = 3;
     hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
     ok(hr == E_INVALIDARG, "visible on a missing node: %#lx\n", hr);
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == S_FALSE, "visible on a missing node without an output: %#lx\n", hr);
+    heap_desc.SizeInBytes = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    heap_desc.Properties = heap;
+    hr = device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == S_FALSE, "heap visible on a missing node without an output: %#lx\n", hr);
+    placed_heap = NULL;
+    hr = device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&placed_heap));
+    ok(hr == E_INVALIDARG, "heap visible on a missing node: %#lx\n", hr);
+    if (placed_heap) placed_heap->Release();
     heap.CreationNodeMask = 0;
     heap.VisibleNodeMask = 2;
     hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
     ok(hr == E_INVALIDARG, "visible only on a missing node: %#lx\n", hr);
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == E_INVALIDARG, "visible only on a missing node without an output: %#lx\n", hr);
+    heap_desc.Properties = heap;
+    hr = device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == E_INVALIDARG, "heap visible only on a missing node without an output: %#lx\n", hr);
 
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);

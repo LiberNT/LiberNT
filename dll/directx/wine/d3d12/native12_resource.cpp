@@ -1396,6 +1396,8 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
                 initial_state);
         return hr;
     }
+    if (!out) return S_FALSE;
+    if (!ExistingNodes(properties->VisibleNodeMask)) return E_INVALIDARG;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     if (mip_region) resource->mip_region = *mip_region;
@@ -1403,7 +1405,7 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
     hr = resource->Initialize(properties, flags, desc, initial_state, clear_value);
     resource->creation_layout = NULL;
     if (SUCCEEDED(hr)) DredTrack(resource);
-    if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = resource->QueryInterface(iid, out);
     resource->Release();
     return hr;
 }
@@ -1461,8 +1463,8 @@ HRESULT Native12Device::ValidateHeapProperties(const D3D12_HEAP_PROPERTIES *prop
             | D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS
             | D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED))
         return E_INVALIDARG;
-    if (!ValidNodeMask(properties->CreationNodeMask)
-            || (properties->VisibleNodeMask & ~((1u << GetNodeCount()) - 1)))
+    if (!ValidNodeMask(properties->CreationNodeMask) || (properties->VisibleNodeMask
+            && !(properties->VisibleNodeMask & (properties->CreationNodeMask ? properties->CreationNodeMask : 1))))
         return E_INVALIDARG;
     switch (properties->Type)
     {
