@@ -44,6 +44,7 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
         HRESULT *removed_reason, UINT node_count);
 BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mask);
 BOOL d3d12_runtime_existing_nodes(const struct d3d12_runtime *runtime, UINT mask);
+UINT d3d12_runtime_creation_node_mask(UINT mask);
 void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT reason);
 
 BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level);
@@ -61,6 +62,9 @@ BOOL d3d12_format_is_shader_view(DXGI_FORMAT format);
 BOOL d3d12_format_is_srgb(DXGI_FORMAT format);
 UINT16 d3d12_resource_mip_levels(const D3D12_RESOURCE_DESC *desc);
 UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip);
+
+HRESULT d3d12_runtime_check_descriptor_heap(const struct d3d12_runtime *runtime, const D3D12_DESCRIPTOR_HEAP_DESC *desc,
+        void **out);
 
 BOOL d3d12_runtime_check_srv(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
         const D3D12_SHADER_RESOURCE_VIEW_DESC *desc);

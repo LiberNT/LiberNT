@@ -4983,15 +4983,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateDescriptorHeap(ID3D12Device1
     TRACE("iface %p, desc %p, riid %s, descriptor_heap %p.\n",
             iface, desc, debugstr_guid(riid), descriptor_heap);
 
-    if (!descriptor_heap)
-        return S_FALSE;
-    if (!desc)
-        return E_INVALIDARG;
+    if ((hr = d3d12_runtime_check_descriptor_heap(&device->validation, desc, descriptor_heap)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_descriptor_heap_create(device, desc, &object)))
         return hr;
 
-    return d3d12_device_return_object(&object->ID3D12DescriptorHeap_iface,
-            &IID_ID3D12DescriptorHeap, riid, descriptor_heap, S_FALSE);
+    return return_interface(&object->ID3D12DescriptorHeap_iface, &IID_ID3D12DescriptorHeap, riid, descriptor_heap);
 }
 
 static UINT STDMETHODCALLTYPE d3d12_device_GetDescriptorHandleIncrementSize(ID3D12Device14 *iface,

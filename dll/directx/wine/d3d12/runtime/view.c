@@ -490,3 +490,21 @@ BOOL d3d12_runtime_check_sampler(const struct d3d12_runtime *runtime, const D3D1
     d3d12_runtime_invalid_view(runtime, "sampler");
     return FALSE;
 }
+
+HRESULT d3d12_runtime_check_descriptor_heap(const struct d3d12_runtime *runtime, const D3D12_DESCRIPTOR_HEAP_DESC *desc,
+        void **out)
+{
+    if (!out)
+        return S_FALSE;
+    *out = NULL;
+    if (!desc)
+        return E_INVALIDARG;
+    if ((desc->Flags & ~D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) || !d3d12_runtime_valid_node_mask(runtime, desc->NodeMask))
+        return E_INVALIDARG;
+    if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
+            && ((desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+            || (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+            && desc->NumDescriptors > D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE)))
+        return E_INVALIDARG;
+    return S_OK;
+}

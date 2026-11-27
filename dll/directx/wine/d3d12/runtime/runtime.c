@@ -32,6 +32,11 @@ BOOL d3d12_runtime_existing_nodes(const struct d3d12_runtime *runtime, UINT mask
     return !(mask & ~((1u << runtime->node_count) - 1));
 }
 
+UINT d3d12_runtime_creation_node_mask(UINT mask)
+{
+    return mask ? mask : 1;
+}
+
 void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT reason)
 {
     assert(FAILED(reason));
