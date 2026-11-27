@@ -910,13 +910,8 @@ public:
     }
 };
 
-void Native12PlaneLayout(const struct d3d12_format_info &format, UINT plane, UINT64 *width, UINT *height,
-        UINT *block_bytes, DXGI_FORMAT *plane_format);
 
 bool Native12VertexFormat(DXGI_FORMAT format);
-HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc);
-HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
-        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value);
 void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, bool logic_op, bool tiled,
         D3D12_FORMAT_SUPPORT1 *support1, D3D12_FORMAT_SUPPORT2 *support2);
 D3D12DDI_COMMAND_QUEUE_FLAGS Native12QueueFlags(D3D12_COMMAND_LIST_TYPE type);
