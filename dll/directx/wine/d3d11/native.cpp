@@ -4542,6 +4542,64 @@ static UINT NativeListedFormatSupport(DXGI_FORMAT format, D3D_FEATURE_LEVEL leve
     return support;
 }
 
+static bool NativeVideoFormat(DXGI_FORMAT format)
+{
+    return (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8) || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408);
+}
+
+static bool NativeLogicOpFormat(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R32G32B32A32_UINT: case DXGI_FORMAT_R32G32B32_UINT:
+        case DXGI_FORMAT_R16G16B16A16_UINT: case DXGI_FORMAT_R32G32_UINT:
+        case DXGI_FORMAT_R10G10B10A2_UINT: case DXGI_FORMAT_R8G8B8A8_UINT:
+        case DXGI_FORMAT_R16G16_UINT: case DXGI_FORMAT_R32_UINT:
+        case DXGI_FORMAT_R8G8_UINT: case DXGI_FORMAT_R16_UINT: case DXGI_FORMAT_R8_UINT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool NativeTiledFormat(DXGI_FORMAT format)
+{
+    if (format > DXGI_FORMAT_B4G4R4A4_UNORM || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8))
+        return false;
+    switch (format)
+    {
+        case DXGI_FORMAT_R32G32B32_TYPELESS: case DXGI_FORMAT_R32G32B32_FLOAT:
+        case DXGI_FORMAT_R32G32B32_UINT: case DXGI_FORMAT_R32G32B32_SINT:
+        case DXGI_FORMAT_R32G8X24_TYPELESS: case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+        case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS: case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+        case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_D24_UNORM_S8_UINT:
+        case DXGI_FORMAT_R24_UNORM_X8_TYPELESS: case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+        case DXGI_FORMAT_R1_UNORM: case DXGI_FORMAT_R8G8_B8G8_UNORM: case DXGI_FORMAT_G8R8_G8B8_UNORM:
+            return false;
+        default:
+            return true;
+    }
+}
+
+static bool NativeShareableFormat(DXGI_FORMAT format)
+{
+    return (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_R32G32B32A32_SINT)
+            || (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
+            || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
+            || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_A8_UNORM)
+            || (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC3_UNORM_SRGB)
+            || (format >= DXGI_FORMAT_B8G8R8A8_UNORM && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
+            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_NV12)
+            || (format >= DXGI_FORMAT_420_OPAQUE && format <= DXGI_FORMAT_Y216);
+}
+
+static bool NativeDisplayableFormat(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
+            || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM
+            || format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_YUY2;
+}
+
 static bool NativeIntegerFormat(DXGI_FORMAT format)
 {
     switch (format)
@@ -4589,6 +4647,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFormatSupport(DXGI_FORMAT format, U
     if (!support) return E_INVALIDARG;
     *support = 0;
     if (static_cast<UINT>(format) > DXGI_FORMAT_A4B4G4R4_UNORM) return E_FAIL;
+    if (format == DXGI_FORMAT_UNKNOWN)
+    {
+        *support = D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
+        return S_OK;
+    }
     if (!functions.pfnCheckFormatSupport) return E_NOTIMPL;
     NativeLock guard(this);
     BeginCall();
@@ -4729,22 +4792,44 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE featur
         {
             if (!NativeFeatureData(data, size, sizeof(D3D11_FEATURE_DATA_FORMAT_SUPPORT2))) return E_INVALIDARG;
             D3D11_FEATURE_DATA_FORMAT_SUPPORT2 *caps = static_cast<D3D11_FEATURE_DATA_FORMAT_SUPPORT2 *>(data);
+            DXGI_FORMAT format = caps->InFormat;
             caps->OutFormatSupport2 = 0;
-            UINT support = 0;
-            if (SUCCEEDED(CheckFormatSupport(caps->InFormat, &support))
-                    && (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW))
-                caps->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
-            bool integer32 = caps->InFormat == DXGI_FORMAT_R32_UINT || caps->InFormat == DXGI_FORMAT_R32_SINT;
+            UINT support = 0, ddi_support = 0, second = 0;
+            if (format == DXGI_FORMAT_UNKNOWN || FAILED(CheckFormatSupport(format, &support)) || !support) return E_FAIL;
+            {
+                NativeLock guard(this);
+                BeginCall();
+                functions.pfnCheckFormatSupport(driver_device, format, &ddi_support);
+                if (FAILED(operation_error)) return operation_error;
+            }
+            if (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
+            {
+                second |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+                if ((ddi_support & D3DWDDM2_0DDI_FORMAT_SUPPORT_UAV_READS) && !NativeVideoFormat(format))
+                    second |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+            }
+            bool integer32 = format == DXGI_FORMAT_R32_UINT || format == DXGI_FORMAT_R32_SINT;
             if (feature_level >= D3D_FEATURE_LEVEL_11_0 && integer32)
-                caps->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
+                second |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
                         | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
                         | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
                         | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
                         | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
-            if (feature_level >= D3D_FEATURE_LEVEL_11_0 && (integer32 || caps->InFormat == DXGI_FORMAT_R32_FLOAT))
-                caps->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
-                        | D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
-            return S_OK;
+            if (feature_level >= D3D_FEATURE_LEVEL_11_0 && (integer32 || format == DXGI_FORMAT_R32_FLOAT))
+                second |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE | D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+            if (options_caps.OutputMergerLogicOp && NativeLogicOpFormat(format)
+                    && (support & D3D11_FORMAT_SUPPORT_RENDER_TARGET))
+                second |= D3D11_FORMAT_SUPPORT2_OUTPUT_MERGER_LOGIC_OP;
+            if (TiledResourcesTier() != D3D11_TILED_RESOURCES_NOT_SUPPORTED && NativeTiledFormat(format))
+                second |= D3D11_FORMAT_SUPPORT2_TILED;
+            if (ddi_support & D3D11_1DDI_FORMAT_SUPPORT_MULTIPLANE_OVERLAY)
+                second |= D3D11_FORMAT_SUPPORT2_MULTIPLANE_OVERLAY;
+            if (NativeShareableFormat(format))
+                second |= D3D11_FORMAT_SUPPORT2_SHAREABLE;
+            if (NativeDisplayableFormat(format))
+                second |= D3D11_FORMAT_SUPPORT2_DISPLAYABLE;
+            caps->OutFormatSupport2 = second;
+            return second ? S_OK : E_FAIL;
         }
         case D3D11_FEATURE_D3D10_X_HARDWARE_OPTIONS:
         {
