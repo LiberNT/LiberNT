@@ -3867,6 +3867,12 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     for (UINT dimension = max(input->Width, input->Height); dimension > 1; dimension >>= 1) ++maximum_mips;
     UINT mip_count = input->MipLevels ? input->MipLevels : maximum_mips;
     if (mip_count > maximum_mips || (input->SampleDesc.Count > 1 && (mip_count != 1 || initial))) return E_INVALIDARG;
+    if (mip_count > 1)
+    {
+        UINT support = 0;
+        if (FAILED(CheckFormatSupport(input->Format, &support)) || !(support & D3D11_FORMAT_SUPPORT_MIP))
+            return E_INVALIDARG;
+    }
     if (input->SampleDesc.Count == 1)
     {
         if (input->SampleDesc.Quality) return E_INVALIDARG;
