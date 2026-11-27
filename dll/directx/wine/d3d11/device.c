@@ -629,6 +629,12 @@ static void d3d11_device_context_set_constant_buffers(ID3D11DeviceContext4 *ifac
             return;
         }
 
+        if (counts && counts[i] > D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT)
+        {
+            WARN("Count %u exceeds the constant buffer limit.\n", counts[i]);
+            return;
+        }
+
         wined3d_buffers[i].buffer = buffer ? buffer->wined3d_buffer : NULL;
         wined3d_buffers[i].offset = (offsets ? offsets[i] : 0) * sizeof(struct wined3d_vec4);
         wined3d_buffers[i].size = (counts ? counts[i] : WINED3D_MAX_CONSTANT_BUFFER_SIZE) * sizeof(struct wined3d_vec4);
