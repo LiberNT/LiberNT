@@ -5469,6 +5469,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap(ID3D12Device14 *iface,
 
     if (!desc)
         return E_INVALIDARG;
+    if (!heap)
+        return FAILED(hr = d3d12_heap_validate(device, desc)) ? hr : S_FALSE;
 
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, NULL, &object)))
     {
@@ -6073,6 +6075,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap1(ID3D12Device14 *iface,
 
     if (!desc)
         return E_INVALIDARG;
+    if (!heap)
+        return FAILED(hr = d3d12_heap_validate(device, desc)) ? hr : S_FALSE;
 
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, protected_session, &object)))
     {

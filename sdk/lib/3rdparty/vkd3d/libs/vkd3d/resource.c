@@ -494,7 +494,7 @@ static HRESULT validate_heap_desc(struct d3d12_device *device, const D3D12_HEAP_
         }
     }
 
-    if (!resource && !desc->SizeInBytes)
+    if (!resource && (!desc->SizeInBytes || desc->SizeInBytes > UINT64_MAX - D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT))
     {
         WARN("Invalid size %"PRIu64".\n", desc->SizeInBytes);
         return E_INVALIDARG;
@@ -614,6 +614,15 @@ static HRESULT d3d12_heap_init(struct d3d12_heap *heap,
     }
 
     return S_OK;
+}
+
+HRESULT d3d12_heap_validate(struct d3d12_device *device, const D3D12_HEAP_DESC *desc)
+{
+    D3D12_HEAP_DESC normalized = *desc;
+
+    if (!normalized.Alignment)
+        normalized.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    return validate_heap_desc(device, &normalized, NULL);
 }
 
 HRESULT d3d12_heap_create(struct d3d12_device *device, const D3D12_HEAP_DESC *desc,
