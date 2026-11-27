@@ -1080,17 +1080,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_context_GetData(ID3D11DeviceContex
     wined3d_flags = wined3d_getdata_flags_from_d3d11_async_getdata_flags(data_flags);
 
     wined3d_mutex_lock();
-    if (!data_size || wined3d_query_get_data_size(query->wined3d_query) == data_size)
-    {
-        hr = wined3d_query_get_data(query->wined3d_query, data, data_size, wined3d_flags);
-        if (hr == WINED3DERR_INVALIDCALL)
-            hr = DXGI_ERROR_INVALID_CALL;
-    }
-    else
-    {
-        WARN("Invalid data size %u.\n", data_size);
-        hr = E_INVALIDARG;
-    }
+    hr = d3d_query_get_data(query, data, data_size, wined3d_flags);
     wined3d_mutex_unlock();
 
     return hr;
