@@ -1916,6 +1916,9 @@ static HRESULT d3d12_pipeline_library_write(struct d3d12_device *device,
     return S_OK;
 }
 
+static void d3d12_pipeline_state_incref(struct d3d12_pipeline_state *state);
+static void d3d12_pipeline_state_decref(struct d3d12_pipeline_state *state);
+
 static void d3d12_pipeline_library_free_entries(struct d3d12_pipeline_library_entry *entries, size_t count)
 {
     size_t i;
@@ -1923,7 +1926,7 @@ static void d3d12_pipeline_library_free_entries(struct d3d12_pipeline_library_en
     for (i = 0; i < count; ++i)
     {
         if (entries[i].state)
-            ID3D12PipelineState_Release(&entries[i].state->ID3D12PipelineState_iface);
+            d3d12_pipeline_state_decref(entries[i].state);
         vkd3d_free(entries[i].name);
     }
     vkd3d_free(entries);
@@ -2640,12 +2643,22 @@ static HRESULT STDMETHODCALLTYPE d3d12_pipeline_state_QueryInterface(ID3D12Pipel
     return E_NOINTERFACE;
 }
 
+static void d3d12_pipeline_state_incref(struct d3d12_pipeline_state *state)
+{
+    unsigned int refcount = vkd3d_atomic_increment_u32(&state->internal_refcount);
+
+    VKD3D_ASSERT(refcount > 1);
+}
+
 static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_AddRef(ID3D12PipelineState *iface)
 {
     struct d3d12_pipeline_state *state = impl_from_ID3D12PipelineState(iface);
     unsigned int refcount = vkd3d_atomic_increment_u32(&state->refcount);
 
     TRACE("%p increasing refcount to %u.\n", state, refcount);
+
+    if (refcount == 1)
+        d3d12_pipeline_state_incref(state);
 
     return refcount;
 }
@@ -2683,13 +2696,11 @@ static void d3d12_pipeline_uav_counter_state_cleanup(struct d3d12_pipeline_uav_c
     vkd3d_free(uav_counters->bindings);
 }
 
-static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_Release(ID3D12PipelineState *iface)
+static void d3d12_pipeline_state_decref(struct d3d12_pipeline_state *state)
 {
-    struct d3d12_pipeline_state *state = impl_from_ID3D12PipelineState(iface);
-    unsigned int refcount = vkd3d_atomic_decrement_u32(&state->refcount);
+    unsigned int refcount = vkd3d_atomic_decrement_u32(&state->internal_refcount);
 
-    TRACE("%p decreasing refcount to %u.\n", state, refcount);
-
+    VKD3D_ASSERT(refcount != ~0u);
     if (!refcount)
     {
         struct d3d12_device *device = state->device;
@@ -2711,6 +2722,18 @@ static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_Release(ID3D12PipelineState 
 
         d3d12_device_release(device);
     }
+}
+
+static ULONG STDMETHODCALLTYPE d3d12_pipeline_state_Release(ID3D12PipelineState *iface)
+{
+    struct d3d12_pipeline_state *state = impl_from_ID3D12PipelineState(iface);
+    unsigned int refcount = vkd3d_atomic_decrement_u32(&state->refcount);
+
+    TRACE("%p decreasing refcount to %u.\n", state, refcount);
+
+    VKD3D_ASSERT(refcount != ~0u);
+    if (!refcount)
+        d3d12_pipeline_state_decref(state);
 
     return refcount;
 }
@@ -3120,6 +3143,7 @@ static HRESULT d3d12_pipeline_state_init_compute(struct d3d12_pipeline_state *st
 
     state->ID3D12PipelineState_iface.lpVtbl = &d3d12_pipeline_state_vtbl;
     state->refcount = 1;
+    state->internal_refcount = 1;
 
     memset(&state->uav_counters, 0, sizeof(state->uav_counters));
 
@@ -3716,6 +3740,7 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
 
     state->ID3D12PipelineState_iface.lpVtbl = &d3d12_pipeline_state_vtbl;
     state->refcount = 1;
+    state->internal_refcount = 1;
 
     memset(&state->uav_counters, 0, sizeof(state->uav_counters));
     graphics->stage_count = 0;
@@ -5161,7 +5186,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_pipeline_library_StorePipeline(ID3D12Pipe
     memcpy(entry->name, name, length * sizeof(WCHAR));
     memcpy(entry->hash, state->hash, sizeof(entry->hash));
     entry->state = state;
-    ID3D12PipelineState_AddRef(pipeline);
+    d3d12_pipeline_state_incref(state);
     ++library->count;
     vkd3d_mutex_unlock(&library->mutex);
 
@@ -5172,7 +5197,7 @@ static HRESULT d3d12_pipeline_library_load(struct d3d12_pipeline_library *librar
         const struct d3d12_pipeline_state_desc *desc, VkPipelineBindPoint bind_point, REFIID iid, void **out)
 {
     struct d3d12_pipeline_library_entry *entry;
-    struct d3d12_pipeline_state *state;
+    struct d3d12_pipeline_state *state = NULL;
     size_t index;
     HRESULT hr;
 
@@ -5193,9 +5218,14 @@ static HRESULT d3d12_pipeline_library_load(struct d3d12_pipeline_library *librar
         hr = d3d12_pipeline_state_create_checked(library->device, desc, bind_point, entry->hash, NULL);
     else if (SUCCEEDED(hr = d3d12_pipeline_state_create_checked(library->device, desc, bind_point,
             entry->hash, &state)))
+    {
         entry->state = state;
+        d3d12_pipeline_state_incref(state);
+    }
     if (SUCCEEDED(hr))
         hr = ID3D12PipelineState_QueryInterface(&entry->state->ID3D12PipelineState_iface, iid, out);
+    if (state)
+        ID3D12PipelineState_Release(&state->ID3D12PipelineState_iface);
     vkd3d_mutex_unlock(&library->mutex);
 
     return hr;

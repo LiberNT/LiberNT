@@ -1106,6 +1106,7 @@ struct d3d12_pipeline_state
 {
     ID3D12PipelineState ID3D12PipelineState_iface;
     unsigned int refcount;
+    unsigned int internal_refcount;
 
     union
     {
