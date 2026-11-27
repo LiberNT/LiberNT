@@ -5790,7 +5790,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandSignature(ID3D12Devic
     if ((hr = d3d12_runtime_check_command_signature(&device->validation, desc,
             d3d12_device_runtime_root(root_signature, &root), command_signature)) != S_OK)
         return hr;
-    if (FAILED(hr = d3d12_command_signature_create(device, desc, &object)))
+    if (FAILED(hr = d3d12_command_signature_create(device, desc, root_signature, &object)))
         return hr;
 
     return return_interface(&object->ID3D12CommandSignature_iface, &IID_ID3D12CommandSignature, iid,

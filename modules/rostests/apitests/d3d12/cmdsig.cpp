@@ -103,11 +103,25 @@ static HRESULT Check(ID3D12Device *device, ID3D12RootSignature *root, const stru
     hr = device->CreateCommandSignature(&desc, root, __uuidof(ID3D12CommandSignature), NULL);
     ok(hr == (SUCCEEDED(expected) ? E_UNEXPECTED : expected), "%s without an output: %#lx\n", name, hr);
     signature = NULL;
+    ULONG references = root ? (root->AddRef(), root->Release()) : 0;
     hr = device->CreateCommandSignature(&desc, root, __uuidof(ID3D12CommandSignature),
             reinterpret_cast<void **>(&signature));
     ok(hr == expected, "%s: %#lx\n", name, hr);
     ok((signature != NULL) == SUCCEEDED(hr), "%s: signature %p\n", name, signature);
+    if (signature && root)
+    {
+        ULONG held = (root->AddRef(), root->Release());
+
+        ok(held == references + 1, "%s: root signature references %lu, expected %lu\n", name, held, references + 1);
+    }
     if (signature) signature->Release();
+    if (root)
+    {
+        ULONG left = (root->AddRef(), root->Release());
+
+        ok(left == references, "%s: root signature references %lu after release, expected %lu\n", name, left,
+                references);
+    }
     return hr;
 }
 

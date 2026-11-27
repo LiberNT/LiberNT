@@ -2247,6 +2247,8 @@ static void d3d12_command_signature_decref(struct d3d12_command_signature *signa
 
         vkd3d_private_store_destroy(&signature->private_store);
 
+        if (signature->root_signature)
+            ID3D12RootSignature_Release(signature->root_signature);
         vkd3d_free((void *)signature->desc.pArgumentDescs);
         vkd3d_free(signature);
 
@@ -9335,7 +9337,7 @@ struct d3d12_command_signature *unsafe_impl_from_ID3D12CommandSignature(ID3D12Co
 }
 
 HRESULT d3d12_command_signature_create(struct d3d12_device *device, const D3D12_COMMAND_SIGNATURE_DESC *desc,
-        struct d3d12_command_signature **signature)
+        ID3D12RootSignature *root_signature, struct d3d12_command_signature **signature)
 {
     struct d3d12_command_signature *object;
     unsigned int i;
@@ -9383,6 +9385,8 @@ HRESULT d3d12_command_signature_create(struct d3d12_device *device, const D3D12_
         return hr;
     }
 
+    if ((object->root_signature = root_signature))
+        ID3D12RootSignature_AddRef(root_signature);
     d3d12_device_add_ref(object->device = device);
 
     TRACE("Created command signature %p.\n", object);
