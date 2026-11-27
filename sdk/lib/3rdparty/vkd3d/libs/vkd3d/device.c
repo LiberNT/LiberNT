@@ -5300,6 +5300,17 @@ static void d3d12_resource_allocation_info1_from_vkd3d(D3D12_RESOURCE_ALLOCATION
     result->SizeInBytes = info->size_in_bytes;
 }
 
+static BOOL d3d12_device_valid_allocation_desc(const D3D12_RESOURCE_DESC1 *desc1)
+{
+    D3D12_RESOURCE_DESC desc;
+
+    memcpy(&desc, desc1, sizeof(desc));
+    desc.MipLevels = d3d12_resource_mip_levels(&desc);
+    if (!desc.Alignment)
+        desc.Alignment = d3d12_resource_default_alignment(&desc);
+    return SUCCEEDED(d3d12_runtime_validate_resource_desc(&desc));
+}
+
 static void d3d12_device_get_resource1_allocation_info(struct d3d12_device *device,
         D3D12_RESOURCE_ALLOCATION_INFO1 *infos1, unsigned int count, const D3D12_RESOURCE_DESC1 *resource_descs,
         D3D12_RESOURCE_ALLOCATION_INFO *result)
@@ -5318,7 +5329,7 @@ static void d3d12_device_get_resource1_allocation_info(struct d3d12_device *devi
     {
         desc = &resource_descs[i];
 
-        if (FAILED(d3d12_resource_validate_desc(desc, device, 0)))
+        if (!d3d12_device_valid_allocation_desc(desc) || FAILED(d3d12_resource_validate_desc(desc, device, 0)))
         {
             WARN("Invalid resource desc.\n");
             goto invalid;
