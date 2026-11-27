@@ -147,6 +147,9 @@ BOOL d3d12_runtime_check_dsv(const struct d3d12_runtime *runtime, const struct d
 BOOL d3d12_runtime_check_cbv(const struct d3d12_runtime *runtime, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc);
 BOOL d3d12_runtime_check_sampler(const struct d3d12_runtime *runtime, const D3D12_SAMPLER_DESC *desc);
 
+HRESULT d3d12_runtime_root_signature_feature(const D3D12_FEATURE_DATA_ROOT_SIGNATURE *data);
+HRESULT d3d12_runtime_session_types(const struct d3d12_runtime *runtime,
+        const D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *data);
 HRESULT d3d12_runtime_queue_priority(D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *data);
 HRESULT d3d12_runtime_check_command_queue(const struct d3d12_runtime *runtime, const D3D12_COMMAND_QUEUE_DESC *desc,
         void **out);

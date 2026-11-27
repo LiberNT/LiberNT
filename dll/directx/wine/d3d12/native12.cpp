@@ -1638,8 +1638,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_ROOT_SIGNATURE *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (caps->HighestVersion > D3D_ROOT_SIGNATURE_VERSION_1_2) return E_INVALIDARG;
-            return S_OK;
+            return d3d12_runtime_root_signature_feature(caps);
         }
         case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_SUPPORT:
         {
@@ -1661,8 +1660,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (caps->NodeIndex || caps->Count) return E_INVALIDARG;
-            return S_OK;
+            return d3d12_runtime_session_types(&validation, caps);
         }
         case D3D12_FEATURE_DISPLAYABLE:
         {

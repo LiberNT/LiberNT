@@ -79,3 +79,18 @@ BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level)
             return FALSE;
     }
 }
+
+HRESULT d3d12_runtime_root_signature_feature(const D3D12_FEATURE_DATA_ROOT_SIGNATURE *data)
+{
+    if (data->HighestVersion < D3D_ROOT_SIGNATURE_VERSION_1_0 || data->HighestVersion > D3D_ROOT_SIGNATURE_VERSION_1_2)
+        return E_INVALIDARG;
+    return S_OK;
+}
+
+HRESULT d3d12_runtime_session_types(const struct d3d12_runtime *runtime,
+        const D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *data)
+{
+    if (data->NodeIndex >= runtime->node_count || data->Count)
+        return E_INVALIDARG;
+    return S_OK;
+}

@@ -4404,7 +4404,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             }
 
             TRACE("Root signature requested %#x.\n", data->HighestVersion);
-            if (data->HighestVersion > D3D_ROOT_SIGNATURE_VERSION_1_2)
+            if (FAILED(d3d12_runtime_root_signature_feature(data)))
             {
                 WARN("Unknown root signature version %#x.\n", data->HighestVersion);
                 return E_INVALIDARG;
@@ -4974,6 +4974,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             data->Count = 0;
             return S_OK;
+        }
+
+        case D3D12_FEATURE_PROTECTED_RESOURCE_SESSION_TYPES:
+        {
+            D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *data = feature_data;
+
+            if (feature_data_size != sizeof(*data))
+            {
+                WARN("Invalid size %u.\n", feature_data_size);
+                return E_INVALIDARG;
+            }
+            return d3d12_runtime_session_types(&device->validation, data);
         }
 
         case D3D12_FEATURE_DISPLAYABLE:
