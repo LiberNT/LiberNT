@@ -4805,37 +4805,23 @@ void vkd3d_uav_clear_state_cleanup(struct vkd3d_uav_clear_state *state, struct d
 
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_image, NULL));
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_buffer, NULL));
+
+    vkd3d_mutex_destroy(&state->pipeline_mutex);
 }
 
-HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device)
+#define VKD3D_META_PIPELINE_COUNT 14
+
+struct vkd3d_meta_pipeline_desc
 {
-    struct vkd3d_shader_push_constant_buffer push_constant;
-    struct vkd3d_shader_interface_info shader_interface;
-    struct vkd3d_shader_resource_binding binding;
-    VkDescriptorSetLayoutBinding set_binding;
-    VkPushConstantRange push_constant_range;
-    unsigned int i;
-    HRESULT hr;
+    VkPipeline *pipeline;
+    VkPipelineLayout *pipeline_layout;
+    struct vkd3d_shader_code code;
+};
 
-    const struct
-    {
-        VkDescriptorSetLayout *set_layout;
-        VkPipelineLayout *pipeline_layout;
-        VkDescriptorType descriptor_type;
-    }
-    set_layouts[] =
-    {
-        {&state->vk_set_layout_buffer, &state->vk_pipeline_layout_buffer, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER},
-        {&state->vk_set_layout_image,  &state->vk_pipeline_layout_image, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
-    };
-
-    const struct
-    {
-        VkPipeline *pipeline;
-        VkPipelineLayout *pipeline_layout;
-        struct vkd3d_shader_code code;
-    }
-    pipelines[] =
+static unsigned int vkd3d_uav_clear_state_describe(struct vkd3d_uav_clear_state *state,
+        struct vkd3d_meta_pipeline_desc *descs)
+{
+    const struct vkd3d_meta_pipeline_desc pipelines[] =
     {
 #define SHADER_CODE(name) {name, sizeof(name)}
         {&state->pipelines_float.buffer, &state->vk_pipeline_layout_buffer,
@@ -4871,12 +4857,20 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
 #undef SHADER_CODE
     };
 
-    memset(state, 0, sizeof(*state));
+    STATIC_ASSERT(ARRAY_SIZE(pipelines) == VKD3D_META_PIPELINE_COUNT);
+    memcpy(descs, pipelines, sizeof(pipelines));
+    return ARRAY_SIZE(pipelines);
+}
 
-    set_binding.binding = 0;
-    set_binding.descriptorCount = 1;
-    set_binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    set_binding.pImmutableSamplers = NULL;
+static HRESULT vkd3d_uav_clear_state_create_pipeline(struct vkd3d_uav_clear_state *state,
+        struct d3d12_device *device, const struct vkd3d_meta_pipeline_desc *desc)
+{
+    struct vkd3d_shader_push_constant_buffer push_constant;
+    struct vkd3d_shader_interface_info shader_interface;
+    struct vkd3d_shader_resource_binding binding;
+    struct vkd3d_shader_code dxbc;
+    HRESULT hr;
+    int ret;
 
     binding.type = VKD3D_SHADER_DESCRIPTOR_TYPE_UAV;
     binding.register_space = 0;
@@ -4885,35 +4879,14 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
     binding.binding.set = 0;
     binding.binding.binding = 0;
     binding.binding.count = 1;
-
-    push_constant_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-    push_constant_range.offset = 0;
-    push_constant_range.size = sizeof(struct vkd3d_uav_clear_args);
+    binding.flags = desc->pipeline_layout == &state->vk_pipeline_layout_buffer
+            ? VKD3D_SHADER_BINDING_FLAG_BUFFER : VKD3D_SHADER_BINDING_FLAG_IMAGE;
 
     push_constant.register_space = 0;
     push_constant.register_index = 0;
     push_constant.shader_visibility = VKD3D_SHADER_VISIBILITY_COMPUTE;
     push_constant.offset = 0;
     push_constant.size = sizeof(struct vkd3d_uav_clear_args);
-
-    for (i = 0; i < ARRAY_SIZE(set_layouts); ++i)
-    {
-        set_binding.descriptorType = set_layouts[i].descriptor_type;
-
-        if (FAILED(hr = vkd3d_create_descriptor_set_layout(device, 0,
-                1, false, &set_binding, set_layouts[i].set_layout)))
-        {
-            ERR("Failed to create descriptor set layout %u, hr %s.\n", i, debugstr_hresult(hr));
-            goto fail;
-        }
-
-        if (FAILED(hr = vkd3d_create_pipeline_layout(device, 1, set_layouts[i].set_layout,
-                1, &push_constant_range, set_layouts[i].pipeline_layout)))
-        {
-            ERR("Failed to create pipeline layout %u, hr %s.\n", i, debugstr_hresult(hr));
-            goto fail;
-        }
-    }
 
     shader_interface.type = VKD3D_SHADER_STRUCTURE_TYPE_INTERFACE_INFO;
     shader_interface.next = NULL;
@@ -4926,38 +4899,94 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
     shader_interface.uav_counters = NULL;
     shader_interface.uav_counter_count = 0;
 
-    for (i = 0; i < ARRAY_SIZE(pipelines); ++i)
+    if ((ret = compile_hlsl_cs(&desc->code, &dxbc)))
     {
-        struct vkd3d_shader_code dxbc;
-        int ret;
+        ERR("Failed to compile HLSL compute shader, ret %d.\n", ret);
+        return hresult_from_vk_result(ret);
+    }
+    hr = vkd3d_create_compute_pipeline(device, &(D3D12_SHADER_BYTECODE){dxbc.code, dxbc.size},
+            &shader_interface, *desc->pipeline_layout, desc->pipeline);
+    vkd3d_shader_free_shader_code(&dxbc);
+    if (FAILED(hr))
+        ERR("Failed to create compute pipeline, hr %s.\n", debugstr_hresult(hr));
+    return hr;
+}
 
-        if ((ret = compile_hlsl_cs(&pipelines[i].code, &dxbc)))
+VkPipeline vkd3d_uav_clear_state_get_pipeline(struct vkd3d_uav_clear_state *state, struct d3d12_device *device,
+        VkPipeline *pipeline)
+{
+    struct vkd3d_meta_pipeline_desc descs[VKD3D_META_PIPELINE_COUNT];
+    unsigned int count, i;
+    VkPipeline vk_pipeline;
+
+    vkd3d_mutex_lock(&state->pipeline_mutex);
+    if (!*pipeline)
+    {
+        count = vkd3d_uav_clear_state_describe(state, descs);
+        for (i = 0; i < count && descs[i].pipeline != pipeline; ++i)
+            ;
+        VKD3D_ASSERT(i < count);
+        if (i < count)
+            vkd3d_uav_clear_state_create_pipeline(state, device, &descs[i]);
+    }
+    vk_pipeline = *pipeline;
+    vkd3d_mutex_unlock(&state->pipeline_mutex);
+    return vk_pipeline;
+}
+
+HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device)
+{
+    VkDescriptorSetLayoutBinding set_binding;
+    VkPushConstantRange push_constant_range;
+    unsigned int i;
+    HRESULT hr;
+
+    const struct
+    {
+        VkDescriptorSetLayout *set_layout;
+        VkPipelineLayout *pipeline_layout;
+        VkDescriptorType descriptor_type;
+    }
+    set_layouts[] =
+    {
+        {&state->vk_set_layout_buffer, &state->vk_pipeline_layout_buffer, VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER},
+        {&state->vk_set_layout_image,  &state->vk_pipeline_layout_image, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+    };
+
+    memset(state, 0, sizeof(*state));
+    vkd3d_mutex_init(&state->pipeline_mutex);
+
+    set_binding.binding = 0;
+    set_binding.descriptorCount = 1;
+    set_binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    set_binding.pImmutableSamplers = NULL;
+
+    push_constant_range.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+    push_constant_range.offset = 0;
+    push_constant_range.size = sizeof(struct vkd3d_uav_clear_args);
+
+    for (i = 0; i < ARRAY_SIZE(set_layouts); ++i)
+    {
+        set_binding.descriptorType = set_layouts[i].descriptor_type;
+
+        if (FAILED(hr = vkd3d_create_descriptor_set_layout(device, 0,
+                1, false, &set_binding, set_layouts[i].set_layout)))
         {
-            ERR("Failed to compile HLSL compute shader %u, ret %d.\n", i, ret);
-            hr = hresult_from_vk_result(ret);
-            goto fail;
+            ERR("Failed to create descriptor set layout %u, hr %s.\n", i, debugstr_hresult(hr));
+            vkd3d_uav_clear_state_cleanup(state, device);
+            return hr;
         }
 
-        if (pipelines[i].pipeline_layout == &state->vk_pipeline_layout_buffer)
-            binding.flags = VKD3D_SHADER_BINDING_FLAG_BUFFER;
-        else
-            binding.flags = VKD3D_SHADER_BINDING_FLAG_IMAGE;
-
-        hr = vkd3d_create_compute_pipeline(device, &(D3D12_SHADER_BYTECODE){dxbc.code, dxbc.size},
-                &shader_interface, *pipelines[i].pipeline_layout, pipelines[i].pipeline);
-        vkd3d_shader_free_shader_code(&dxbc);
-        if (FAILED(hr))
+        if (FAILED(hr = vkd3d_create_pipeline_layout(device, 1, set_layouts[i].set_layout,
+                1, &push_constant_range, set_layouts[i].pipeline_layout)))
         {
-            ERR("Failed to create compute pipeline %u, hr %s.\n", i, debugstr_hresult(hr));
-            goto fail;
+            ERR("Failed to create pipeline layout %u, hr %s.\n", i, debugstr_hresult(hr));
+            vkd3d_uav_clear_state_cleanup(state, device);
+            return hr;
         }
     }
 
     return S_OK;
-
-fail:
-    vkd3d_uav_clear_state_cleanup(state, device);
-    return hr;
 }
 
 struct d3d12_pipeline_library

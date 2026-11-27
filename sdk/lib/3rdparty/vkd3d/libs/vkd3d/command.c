@@ -4111,6 +4111,8 @@ static bool d3d12_command_list_bind_meta_buffer(struct d3d12_command_list *list,
     VkWriteDescriptorSet write_set;
     VkBufferView vk_view;
 
+    if (!vk_pipeline)
+        return false;
     view_desc.sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO;
     view_desc.pNext = NULL;
     view_desc.flags = 0;
@@ -4362,7 +4364,7 @@ static bool d3d12_command_list_begin_predicated_copy(struct d3d12_command_list *
 static void d3d12_command_list_end_predicated_copy(struct d3d12_command_list *list,
         const struct d3d12_predicated_copy *copy)
 {
-    const struct vkd3d_uav_clear_state *state = &list->device->uav_clear_state;
+    struct vkd3d_uav_clear_state *state = &list->device->uav_clear_state;
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
     VkConditionalRenderingBeginInfoEXT cond_info;
     VkMemoryBarrier vk_barrier;
@@ -4376,7 +4378,8 @@ static void d3d12_command_list_end_predicated_copy(struct d3d12_command_list *li
     VK_CALL(vkCmdPipelineBarrier(list->vk_command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &vk_barrier, 0, NULL, 0, NULL));
 
-    if (d3d12_command_list_bind_meta_buffer(list, copy->buffer.vk_buffer, state->predicate_copy))
+    if (d3d12_command_list_bind_meta_buffer(list, copy->buffer.vk_buffer,
+            vkd3d_uav_clear_state_get_pipeline(&list->device->uav_clear_state, list->device, &state->predicate_copy)))
     {
         cond_info.sType = VK_STRUCTURE_TYPE_CONDITIONAL_RENDERING_BEGIN_INFO_EXT;
         cond_info.pNext = NULL;
@@ -6543,22 +6546,23 @@ struct vkd3d_uav_clear_pipeline
     VkExtent3D group_size;
 };
 
-static void vkd3d_uav_clear_state_get_buffer_pipeline(const struct vkd3d_uav_clear_state *state,
-        enum vkd3d_format_type format_type, struct vkd3d_uav_clear_pipeline *info)
+static void vkd3d_uav_clear_state_get_buffer_pipeline(struct vkd3d_uav_clear_state *state,
+        struct d3d12_device *device, enum vkd3d_format_type format_type, struct vkd3d_uav_clear_pipeline *info)
 {
-    const struct vkd3d_uav_clear_pipelines *pipelines;
+    struct vkd3d_uav_clear_pipelines *pipelines;
 
     pipelines = format_type == VKD3D_FORMAT_TYPE_UINT ? &state->pipelines_uint : &state->pipelines_float;
     info->vk_set_layout = state->vk_set_layout_buffer;
     info->vk_pipeline_layout = state->vk_pipeline_layout_buffer;
-    info->vk_pipeline = pipelines->buffer;
+    info->vk_pipeline = vkd3d_uav_clear_state_get_pipeline(state, device, &pipelines->buffer);
     info->group_size = (VkExtent3D){128, 1, 1};
 }
 
-static void vkd3d_uav_clear_state_get_image_pipeline(const struct vkd3d_uav_clear_state *state,
-        VkImageViewType image_view_type, enum vkd3d_format_type format_type, struct vkd3d_uav_clear_pipeline *info)
+static void vkd3d_uav_clear_state_get_image_pipeline(struct vkd3d_uav_clear_state *state,
+        struct d3d12_device *device, VkImageViewType image_view_type, enum vkd3d_format_type format_type,
+        struct vkd3d_uav_clear_pipeline *info)
 {
-    const struct vkd3d_uav_clear_pipelines *pipelines;
+    struct vkd3d_uav_clear_pipelines *pipelines;
 
     pipelines = format_type == VKD3D_FORMAT_TYPE_UINT ? &state->pipelines_uint : &state->pipelines_float;
     info->vk_set_layout = state->vk_set_layout_image;
@@ -6567,27 +6571,27 @@ static void vkd3d_uav_clear_state_get_image_pipeline(const struct vkd3d_uav_clea
     switch (image_view_type)
     {
         case VK_IMAGE_VIEW_TYPE_1D:
-            info->vk_pipeline = pipelines->image_1d;
+            info->vk_pipeline = vkd3d_uav_clear_state_get_pipeline(state, device, &pipelines->image_1d);
             info->group_size = (VkExtent3D){64, 1, 1};
             break;
 
         case VK_IMAGE_VIEW_TYPE_1D_ARRAY:
-            info->vk_pipeline = pipelines->image_1d_array;
+            info->vk_pipeline = vkd3d_uav_clear_state_get_pipeline(state, device, &pipelines->image_1d_array);
             info->group_size = (VkExtent3D){64, 1, 1};
             break;
 
         case VK_IMAGE_VIEW_TYPE_2D:
-            info->vk_pipeline = pipelines->image_2d;
+            info->vk_pipeline = vkd3d_uav_clear_state_get_pipeline(state, device, &pipelines->image_2d);
             info->group_size = (VkExtent3D){8, 8, 1};
             break;
 
         case VK_IMAGE_VIEW_TYPE_2D_ARRAY:
-            info->vk_pipeline = pipelines->image_2d_array;
+            info->vk_pipeline = vkd3d_uav_clear_state_get_pipeline(state, device, &pipelines->image_2d_array);
             info->group_size = (VkExtent3D){8, 8, 1};
             break;
 
         case VK_IMAGE_VIEW_TYPE_3D:
-            info->vk_pipeline = pipelines->image_3d;
+            info->vk_pipeline = vkd3d_uav_clear_state_get_pipeline(state, device, &pipelines->image_3d);
             info->group_size = (VkExtent3D){8, 8, 1};
             break;
 
@@ -6642,7 +6646,7 @@ static void d3d12_command_list_clear_uav(struct d3d12_command_list *list,
 
         miplevel_idx = 0;
         layer_count = 1;
-        vkd3d_uav_clear_state_get_buffer_pipeline(&list->device->uav_clear_state,
+        vkd3d_uav_clear_state_get_buffer_pipeline(&list->device->uav_clear_state, list->device,
                 view->format->type, &pipeline);
     }
     else
@@ -6660,8 +6664,14 @@ static void d3d12_command_list_clear_uav(struct d3d12_command_list *list,
         layer_count = view->info.texture.vk_view_type == VK_IMAGE_VIEW_TYPE_3D
                 ? d3d12_resource_desc_get_depth(&resource->desc, miplevel_idx)
                 : view->info.texture.layer_count;
-        vkd3d_uav_clear_state_get_image_pipeline(&list->device->uav_clear_state,
+        vkd3d_uav_clear_state_get_image_pipeline(&list->device->uav_clear_state, list->device,
                 view->info.texture.vk_view_type, view->format->type, &pipeline);
+    }
+
+    if (!pipeline.vk_pipeline)
+    {
+        ERR("No pipeline to clear the view.\n");
+        return;
     }
 
     if (!(write_set.dstSet = d3d12_command_allocator_allocate_descriptor_set(list->allocator,
@@ -7061,7 +7071,7 @@ static void STDMETHODCALLTYPE d3d12_command_list_ResolveQueryData(ID3D12Graphics
 static bool d3d12_command_list_latch_predicate(struct d3d12_command_list *list,
         struct d3d12_resource *resource, uint64_t offset, VkBuffer *vk_buffer)
 {
-    const struct vkd3d_uav_clear_state *state = &list->device->uav_clear_state;
+    struct vkd3d_uav_clear_state *state = &list->device->uav_clear_state;
     const struct vkd3d_vk_device_procs *vk_procs = &list->device->vk_procs;
     struct vkd3d_buffer buffer;
     VkMemoryBarrier vk_barrier;
@@ -7090,7 +7100,8 @@ static bool d3d12_command_list_latch_predicate(struct d3d12_command_list *list,
     VK_CALL(vkCmdPipelineBarrier(list->vk_command_buffer, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &vk_barrier, 0, NULL, 0, NULL));
 
-    if (!d3d12_command_list_bind_meta_buffer(list, buffer.vk_buffer, state->predicate_latch))
+    if (!d3d12_command_list_bind_meta_buffer(list, buffer.vk_buffer,
+            vkd3d_uav_clear_state_get_pipeline(&list->device->uav_clear_state, list->device, &state->predicate_latch)))
         return false;
     VK_CALL(vkCmdDispatch(list->vk_command_buffer, 1, 1, 1));
     d3d12_command_list_restore_compute_state(list);
