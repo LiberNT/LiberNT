@@ -1708,8 +1708,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateDescriptorHeap(const D3D12_DESCR
     if (!out) return S_FALSE;
     *out = NULL;
     if (!desc) return E_INVALIDARG;
-    if ((desc->Flags & ~D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) || (desc->NodeMask & (desc->NodeMask - 1))
-            || desc->NodeMask >= 1u << GetNodeCount())
+    if ((desc->Flags & ~D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) || !ValidNodeMask(desc->NodeMask))
         return E_INVALIDARG;
     if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
             && ((desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)

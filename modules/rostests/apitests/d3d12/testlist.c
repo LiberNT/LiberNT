@@ -30,6 +30,7 @@ extern void func_interfaces(void);
 extern void func_pipeline(void);
 extern void func_pipelib(void);
 extern void func_queue(void);
+extern void func_queuedesc(void);
 extern void func_raster(void);
 extern void func_relaxed(void);
 extern void func_renderpass(void);
@@ -73,6 +74,7 @@ const struct test winetest_testlist[] =
     { "pipeline", func_pipeline },
     { "pipelib", func_pipelib },
     { "queue", func_queue },
+    { "queuedesc", func_queuedesc },
     { "raster", func_raster },
     { "relaxed", func_relaxed },
     { "renderpass", func_renderpass },
