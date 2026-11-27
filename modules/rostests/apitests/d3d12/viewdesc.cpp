@@ -23,6 +23,7 @@ static void DestroyEnv(struct view_env *env)
     if (env->samplers) env->samplers->Release();
     if (env->views) env->views->Release();
     if (env->device) env->device->Release();
+    memset(env, 0, sizeof(*env));
 }
 
 static ID3D12DescriptorHeap *CreateHeap(ID3D12Device *device, D3D12_DESCRIPTOR_HEAP_TYPE type)
@@ -84,12 +85,12 @@ static void TestConstantBufferViews(void)
         { "oversized", FALSE, 0, 0x10100, FALSE },
     };
     D3D12_CONSTANT_BUFFER_VIEW_DESC desc;
-    struct view_env env;
+    struct view_env env = {};
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         desc.BufferLocation = env.upload->GetGPUVirtualAddress() + tests[i].offset;
         desc.SizeInBytes = tests[i].size;
         env.device->CreateConstantBufferView(tests[i].null_desc ? NULL : &desc,
@@ -97,8 +98,9 @@ static void TestConstantBufferViews(void)
         hr = env.device->GetDeviceRemovedReason();
         ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "constant buffer view %s: removed reason %#lx\n",
                 tests[i].name, hr);
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 }
 
 static BOOL AnisotropicPointMipSupported(void)
@@ -154,13 +156,13 @@ static void TestSamplers(void)
         { "comparison, no function", 0x95, { 1, 1, 1 }, 0.0f, 1, 0, 0.0f, 1000.0f, FALSE },
     };
     D3D12_SAMPLER_DESC desc = {};
-    struct view_env env;
+    struct view_env env = {};
     BOOL point_mip;
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         desc.Filter = static_cast<D3D12_FILTER>(tests[i].filter);
         desc.AddressU = static_cast<D3D12_TEXTURE_ADDRESS_MODE>(tests[i].address[0]);
         desc.AddressV = static_cast<D3D12_TEXTURE_ADDRESS_MODE>(tests[i].address[1]);
@@ -174,8 +176,9 @@ static void TestSamplers(void)
         hr = env.device->GetDeviceRemovedReason();
         ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "sampler %s: removed reason %#lx\n",
                 tests[i].name, hr);
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 
     point_mip = AnisotropicPointMipSupported();
     if (!CreateEnv(&env)) return;
@@ -526,12 +529,12 @@ static void TestShaderResourceViews(void)
     };
     D3D12_SHADER_RESOURCE_VIEW_DESC desc;
     ID3D12Resource *resource;
-    struct view_env env;
+    struct view_env env = {};
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         resource = CreateTestResource(env.device, tests[i].resource);
         memset(&desc, 0, sizeof(desc));
         desc.Format = tests[i].format;
@@ -544,8 +547,9 @@ static void TestShaderResourceViews(void)
         ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "shader resource view %s: removed reason %#lx\n",
                 tests[i].name, hr);
         if (resource) resource->Release();
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 }
 
 static void TestUnorderedAccessViews(void)
@@ -665,12 +669,12 @@ static void TestUnorderedAccessViews(void)
     };
     D3D12_UNORDERED_ACCESS_VIEW_DESC desc;
     ID3D12Resource *resource;
-    struct view_env env;
+    struct view_env env = {};
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         resource = CreateTestResource(env.device, tests[i].resource);
         memset(&desc, 0, sizeof(desc));
         desc.Format = tests[i].format;
@@ -707,8 +711,9 @@ static void TestUnorderedAccessViews(void)
         ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "unordered access view %s: removed reason %#lx\n",
                 tests[i].name, hr);
         if (resource) resource->Release();
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 }
 
 static void TestRenderTargetViews(void)
@@ -785,12 +790,12 @@ static void TestRenderTargetViews(void)
     D3D12_RENDER_TARGET_VIEW_DESC desc;
     ID3D12DescriptorHeap *heap;
     ID3D12Resource *resource;
-    struct view_env env;
+    struct view_env env = {};
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         resource = CreateTestResource(env.device, tests[i].resource);
         heap = CreateHeap(env.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
         memset(&desc, 0, sizeof(desc));
@@ -838,8 +843,9 @@ static void TestRenderTargetViews(void)
             heap->Release();
         }
         if (resource) resource->Release();
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 }
 
 static void TestDepthStencilViews(void)
@@ -906,12 +912,12 @@ static void TestDepthStencilViews(void)
     D3D12_DEPTH_STENCIL_VIEW_DESC desc;
     ID3D12DescriptorHeap *heap;
     ID3D12Resource *resource;
-    struct view_env env;
+    struct view_env env = {};
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         resource = CreateTestResource(env.device, tests[i].resource);
         heap = CreateHeap(env.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
         memset(&desc, 0, sizeof(desc));
@@ -944,8 +950,9 @@ static void TestDepthStencilViews(void)
             heap->Release();
         }
         if (resource) resource->Release();
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 }
 
 static void TestAccelerationStructureViews(void)
@@ -965,13 +972,13 @@ static void TestAccelerationStructureViews(void)
     };
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options = {};
     D3D12_SHADER_RESOURCE_VIEW_DESC desc = {};
-    struct view_env env;
+    struct view_env env = {};
     BOOL raytracing;
     HRESULT hr;
 
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
-        if (!CreateEnv(&env)) return;
+        if (!env.device && !CreateEnv(&env)) return;
         raytracing = SUCCEEDED(env.device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options)))
                 && options.RaytracingTier != D3D12_RAYTRACING_TIER_NOT_SUPPORTED;
         desc.ViewDimension = D3D12_SRV_DIMENSION_RAYTRACING_ACCELERATION_STRUCTURE;
@@ -982,8 +989,9 @@ static void TestAccelerationStructureViews(void)
         hr = env.device->GetDeviceRemovedReason();
         ok(hr == (raytracing && tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL),
                 "acceleration structure view %s (raytracing %d): removed reason %#lx\n", tests[i].name, raytracing, hr);
-        DestroyEnv(&env);
+        if (FAILED(env.device->GetDeviceRemovedReason())) DestroyEnv(&env);
     }
+    DestroyEnv(&env);
 }
 
 START_TEST(viewdesc)
