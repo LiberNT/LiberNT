@@ -209,6 +209,14 @@ enum test_resource
     RES_D32,
     RES_R32_UINT,
     RES_D32_DENIED,
+    RES_BUFFER_UAV,
+    RES_RGBA_TYPELESS_UAV,
+    RES_RGBA_UNORM_RT,
+    RES_HALF_ARRAY_RT,
+    RES_VOLUME_UAV,
+    RES_VOLUME_RT,
+    RES_LINE_RT,
+    RES_D32_ARRAY,
 };
 
 static ID3D12Resource *CreateTestResource(ID3D12Device *device, enum test_resource kind)
@@ -243,6 +251,18 @@ static ID3D12Resource *CreateTestResource(ID3D12Device *device, enum test_resour
         { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 16, 1, 1, DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_NONE },
         { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 16, 1, 1, DXGI_FORMAT_D32_FLOAT,
           static_cast<UINT>(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE },
+        { D3D12_RESOURCE_DIMENSION_BUFFER, 8192, 1, 1, 1, DXGI_FORMAT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 32, 32, 1, 0, DXGI_FORMAT_R8G8B8A8_TYPELESS,
+          static_cast<UINT>(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 16, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+          static_cast<UINT>(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 8, 8, 12, 2, DXGI_FORMAT_R16G16B16A16_FLOAT,
+          D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE3D, 8, 8, 4, 2, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE3D, 8, 8, 4, 2, DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE1D, 32, 1, 3, 1, DXGI_FORMAT_R8G8B8A8_UNORM,
+          D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET },
+        { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 16, 16, 3, 1, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL },
     };
     D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
     D3D12_RESOURCE_DESC desc = {};
@@ -528,6 +548,406 @@ static void TestShaderResourceViews(void)
     }
 }
 
+static void TestUnorderedAccessViews(void)
+{
+    static const struct
+    {
+        const char *name;
+        enum test_resource resource;
+        BOOL null_desc;
+        BOOL counter;
+        DXGI_FORMAT format;
+        UINT dimension;
+        UINT64 first;
+        UINT a, b, c;
+        UINT counter_offset;
+        BOOL valid;
+    }
+    tests[] =
+    {
+        { "structured", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 512, 16, 0, 0,
+          TRUE },
+        { "structured past end", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 513,
+          16, 0, 0, FALSE },
+        { "counter", RES_BUFFER_UAV, FALSE, TRUE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 256, 16, 0, 0,
+          TRUE },
+        { "counter in second page", RES_BUFFER_UAV, FALSE, TRUE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 256,
+          16, 0, 4096, TRUE },
+        { "counter misaligned", RES_BUFFER_UAV, FALSE, TRUE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 256,
+          16, 0, 2048, FALSE },
+        { "counter past end", RES_BUFFER_UAV, FALSE, TRUE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 256, 16,
+          0, 8192, FALSE },
+        { "counter on typed view", RES_BUFFER_UAV, FALSE, TRUE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 0, 16,
+          0, 0, 0, FALSE },
+        { "counter on raw view", RES_BUFFER_UAV, FALSE, TRUE, DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER, 0,
+          16, 0, D3D12_BUFFER_UAV_FLAG_RAW, 0, FALSE },
+        { "counter offset without counter", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_UNKNOWN,
+          D3D12_UAV_DIMENSION_BUFFER, 0, 16, 16, 0, 4096, FALSE },
+        { "structured typed", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 16,
+          0, 0, FALSE },
+        { "structured raw", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 16,
+          D3D12_BUFFER_UAV_FLAG_RAW, 0, FALSE },
+        { "raw", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER, 4, 16, 0,
+          D3D12_BUFFER_UAV_FLAG_RAW, 0, TRUE },
+        { "raw misaligned", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER, 2, 16, 0,
+          D3D12_BUFFER_UAV_FLAG_RAW, 0, FALSE },
+        { "raw typed", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 0,
+          D3D12_BUFFER_UAV_FLAG_RAW, 0, FALSE },
+        { "buffer flags", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 0, 2, 0,
+          FALSE },
+        { "typed buffer", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 0, 2048, 0, 0,
+          0, TRUE },
+        { "typed buffer past end", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 1,
+          2048, 0, 0, 0, FALSE },
+        { "rgba buffer", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 0,
+          0, 0, TRUE },
+        { "srgb buffer", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D12_UAV_DIMENSION_BUFFER, 0,
+          16, 0, 0, 0, FALSE },
+        { "typeless buffer", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_BUFFER, 0, 16,
+          0, 0, 0, FALSE },
+        { "unknown buffer", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 0, 0,
+          0, FALSE },
+        { "buffer no elements", RES_BUFFER_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_BUFFER, 0, 0, 0,
+          0, 0, FALSE },
+        { "buffer without description", RES_BUFFER_UAV, TRUE, FALSE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, 0, FALSE },
+        { "buffer without access", RES_BUFFER, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_BUFFER, 0, 16, 16,
+          0, 0, FALSE },
+        { "last mip", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_TEXTURE2D, 0,
+          5, 0, 0, 0, TRUE },
+        { "mip past end", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_TEXTURE2D,
+          0, 6, 0, 0, 0, FALSE },
+        { "typeless as uint32", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_TEXTURE2D,
+          0, 0, 0, 0, 0, TRUE },
+        { "typeless as float32", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R32_FLOAT,
+          D3D12_UAV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, 0, TRUE },
+        { "srgb", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D12_UAV_DIMENSION_TEXTURE2D, 0,
+          0, 0, 0, 0, FALSE },
+        { "typeless unknown", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_TEXTURE2D, 0,
+          0, 0, 0, 0, FALSE },
+        { "second plane", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_UAV_DIMENSION_TEXTURE2D,
+          0, 0, 0, 1, 0, FALSE },
+        { "volume dimension", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM,
+          D3D12_UAV_DIMENSION_TEXTURE3D, 0, 0, 0, ALL, 0, FALSE },
+        { "unknown dimension", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM,
+          D3D12_UAV_DIMENSION_UNKNOWN, 0, 0, 0, 0, 0, FALSE },
+        { "dimension nine", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, 9, 0, 0, 0, 0, 0, FALSE },
+        { "single slice array", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM,
+          D3D12_UAV_DIMENSION_TEXTURE2DARRAY, 0, 0, 0, 1, 0, TRUE },
+        { "slice past end", RES_RGBA_TYPELESS_UAV, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM,
+          D3D12_UAV_DIMENSION_TEXTURE2DARRAY, 1, 0, 0, 1, 0, FALSE },
+        { "typeless without description", RES_RGBA_TYPELESS_UAV, TRUE, FALSE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, 0,
+          FALSE },
+        { "typed without description", RES_RGBA_UNORM_RT, TRUE, FALSE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, 0, TRUE },
+        { "typed as uint32", RES_RGBA_UNORM_RT, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_TEXTURE2D, 0, 0,
+          0, 0, 0, TRUE },
+        { "typed as uint", RES_RGBA_UNORM_RT, FALSE, FALSE, DXGI_FORMAT_R8G8B8A8_UINT, D3D12_UAV_DIMENSION_TEXTURE2D, 0,
+          0, 0, 0, 0, TRUE },
+        { "typed other family", RES_RGBA_UNORM_RT, FALSE, FALSE, DXGI_FORMAT_B8G8R8A8_UNORM,
+          D3D12_UAV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, 0, FALSE },
+        { "without access", RES_HALF_ARRAY, FALSE, FALSE, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_UAV_DIMENSION_TEXTURE2D,
+          0, 0, 0, 0, 0, FALSE },
+        { "volume slices", RES_VOLUME_UAV, FALSE, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_UAV_DIMENSION_TEXTURE3D, 1, 1, 0,
+          ALL, 0, TRUE },
+        { "volume slices past end", RES_VOLUME_UAV, FALSE, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_UAV_DIMENSION_TEXTURE3D,
+          1, 1, 0, 2, 0, FALSE },
+        { "volume first slice past end", RES_VOLUME_UAV, FALSE, FALSE, DXGI_FORMAT_R32_FLOAT,
+          D3D12_UAV_DIMENSION_TEXTURE3D, 2, 1, 0, ALL, 0, FALSE },
+        { "float volume as uint", RES_VOLUME_UAV, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_TEXTURE3D, 0,
+          0, 0, ALL, 0, FALSE },
+        { "volume without description", RES_VOLUME_UAV, TRUE, FALSE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, 0, TRUE },
+        { "null texture", RES_NONE, FALSE, FALSE, DXGI_FORMAT_R32_UINT, D3D12_UAV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, 0,
+          TRUE },
+        { "null typeless", RES_NONE, FALSE, FALSE, DXGI_FORMAT_R32_TYPELESS, D3D12_UAV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          0, FALSE },
+        { "null unknown", RES_NONE, FALSE, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_UAV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, 0,
+          FALSE },
+        { "null without description", RES_NONE, TRUE, FALSE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, 0, FALSE },
+    };
+    D3D12_UNORDERED_ACCESS_VIEW_DESC desc;
+    ID3D12Resource *resource;
+    struct view_env env;
+    HRESULT hr;
+
+    for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
+    {
+        if (!CreateEnv(&env)) return;
+        resource = CreateTestResource(env.device, tests[i].resource);
+        memset(&desc, 0, sizeof(desc));
+        desc.Format = tests[i].format;
+        desc.ViewDimension = static_cast<D3D12_UAV_DIMENSION>(tests[i].dimension);
+        switch (desc.ViewDimension)
+        {
+            case D3D12_UAV_DIMENSION_BUFFER:
+                desc.Buffer.FirstElement = tests[i].first;
+                desc.Buffer.NumElements = tests[i].a;
+                desc.Buffer.StructureByteStride = tests[i].b;
+                desc.Buffer.CounterOffsetInBytes = tests[i].counter_offset;
+                desc.Buffer.Flags = static_cast<D3D12_BUFFER_UAV_FLAGS>(tests[i].c);
+                break;
+            case D3D12_UAV_DIMENSION_TEXTURE2D:
+                desc.Texture2D.MipSlice = tests[i].a;
+                desc.Texture2D.PlaneSlice = tests[i].c;
+                break;
+            case D3D12_UAV_DIMENSION_TEXTURE2DARRAY:
+                desc.Texture2DArray.MipSlice = tests[i].a;
+                desc.Texture2DArray.FirstArraySlice = static_cast<UINT>(tests[i].first);
+                desc.Texture2DArray.ArraySize = tests[i].c;
+                break;
+            case D3D12_UAV_DIMENSION_TEXTURE3D:
+                desc.Texture3D.MipSlice = tests[i].a;
+                desc.Texture3D.FirstWSlice = static_cast<UINT>(tests[i].first);
+                desc.Texture3D.WSize = tests[i].c;
+                break;
+            default:
+                break;
+        }
+        env.device->CreateUnorderedAccessView(resource, tests[i].counter ? resource : NULL,
+                tests[i].null_desc ? NULL : &desc, env.views->GetCPUDescriptorHandleForHeapStart());
+        hr = env.device->GetDeviceRemovedReason();
+        ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "unordered access view %s: removed reason %#lx\n",
+                tests[i].name, hr);
+        if (resource) resource->Release();
+        DestroyEnv(&env);
+    }
+}
+
+static void TestRenderTargetViews(void)
+{
+    static const struct
+    {
+        const char *name;
+        enum test_resource resource;
+        BOOL null_desc;
+        DXGI_FORMAT format;
+        UINT dimension;
+        UINT first;
+        UINT mip, count, plane;
+        BOOL valid;
+    }
+    tests[] =
+    {
+        { "typed", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, TRUE },
+        { "typed as srgb", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0,
+          0, 0, TRUE },
+        { "typed as uint", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UINT, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          TRUE },
+        { "typed as typeless", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D12_RTV_DIMENSION_TEXTURE2D, 0,
+          0, 0, 0, FALSE },
+        { "compressed", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_BC1_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          FALSE },
+        { "typed other family", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_B8G8R8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0,
+          0, 0, FALSE },
+        { "typed without description", RES_RGBA_UNORM_RT, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, TRUE },
+        { "volume dimension", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE3D, 0, 0,
+          ALL, 0, FALSE },
+        { "second plane", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 1,
+          FALSE },
+        { "mip past end", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 1, 0, 0,
+          FALSE },
+        { "unknown dimension", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_UNKNOWN, 0, 0, 0,
+          0, FALSE },
+        { "dimension nine", RES_RGBA_UNORM_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, 9, 0, 0, 0, 0, FALSE },
+        { "last mip", RES_RGBA_TYPELESS_UAV, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 5, 0, 0,
+          TRUE },
+        { "typeless mip past end", RES_RGBA_TYPELESS_UAV, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM,
+          D3D12_RTV_DIMENSION_TEXTURE2D, 0, 6, 0, 0, FALSE },
+        { "typeless unknown", RES_RGBA_TYPELESS_UAV, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0,
+          0, FALSE },
+        { "typeless without description", RES_RGBA_TYPELESS_UAV, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, FALSE },
+        { "remaining slices", RES_HALF_ARRAY_RT, FALSE, DXGI_FORMAT_R16G16B16A16_FLOAT,
+          D3D12_RTV_DIMENSION_TEXTURE2DARRAY, 3, 1, ALL, 0, TRUE },
+        { "slices past end", RES_HALF_ARRAY_RT, FALSE, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RTV_DIMENSION_TEXTURE2DARRAY,
+          3, 0, 10, 0, FALSE },
+        { "empty array", RES_HALF_ARRAY_RT, FALSE, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RTV_DIMENSION_TEXTURE2DARRAY, 0,
+          0, 0, 0, FALSE },
+        { "float as uint", RES_HALF_ARRAY_RT, FALSE, DXGI_FORMAT_R16G16B16A16_UINT, D3D12_RTV_DIMENSION_TEXTURE2DARRAY, 0,
+          0, 1, 0, FALSE },
+        { "array without description", RES_HALF_ARRAY_RT, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, TRUE },
+        { "without target flag", RES_HALF_ARRAY, FALSE, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RTV_DIMENSION_TEXTURE2D, 0,
+          0, 0, 0, FALSE },
+        { "line array", RES_LINE_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE1DARRAY, 1, 0, 2, 0,
+          TRUE },
+        { "line array past end", RES_LINE_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE1DARRAY, 1, 0,
+          3, 0, FALSE },
+        { "line", RES_LINE_RT, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE1D, 0, 0, 0, 0, TRUE },
+        { "volume", RES_VOLUME_RT, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_RTV_DIMENSION_TEXTURE3D, 0, 0, ALL, 0, TRUE },
+        { "volume second mip", RES_VOLUME_RT, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_RTV_DIMENSION_TEXTURE3D, 1, 1, 1, 0,
+          TRUE },
+        { "volume slices past end", RES_VOLUME_RT, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_RTV_DIMENSION_TEXTURE3D, 1, 1, 2, 0,
+          FALSE },
+        { "buffer", RES_BUFFER, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_RTV_DIMENSION_BUFFER, 0, 0, 16, 0, FALSE },
+        { "depth resource", RES_D32, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, FALSE },
+        { "null texture", RES_NONE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, TRUE },
+        { "null typeless", RES_NONE, FALSE, DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D12_RTV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          FALSE },
+        { "null without description", RES_NONE, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, FALSE },
+    };
+    D3D12_RENDER_TARGET_VIEW_DESC desc;
+    ID3D12DescriptorHeap *heap;
+    ID3D12Resource *resource;
+    struct view_env env;
+    HRESULT hr;
+
+    for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
+    {
+        if (!CreateEnv(&env)) return;
+        resource = CreateTestResource(env.device, tests[i].resource);
+        heap = CreateHeap(env.device, D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+        memset(&desc, 0, sizeof(desc));
+        desc.Format = tests[i].format;
+        desc.ViewDimension = static_cast<D3D12_RTV_DIMENSION>(tests[i].dimension);
+        switch (desc.ViewDimension)
+        {
+            case D3D12_RTV_DIMENSION_BUFFER:
+                desc.Buffer.FirstElement = tests[i].first;
+                desc.Buffer.NumElements = tests[i].count;
+                break;
+            case D3D12_RTV_DIMENSION_TEXTURE1D:
+                desc.Texture1D.MipSlice = tests[i].mip;
+                break;
+            case D3D12_RTV_DIMENSION_TEXTURE1DARRAY:
+                desc.Texture1DArray.MipSlice = tests[i].mip;
+                desc.Texture1DArray.FirstArraySlice = tests[i].first;
+                desc.Texture1DArray.ArraySize = tests[i].count;
+                break;
+            case D3D12_RTV_DIMENSION_TEXTURE2D:
+                desc.Texture2D.MipSlice = tests[i].mip;
+                desc.Texture2D.PlaneSlice = tests[i].plane;
+                break;
+            case D3D12_RTV_DIMENSION_TEXTURE2DARRAY:
+                desc.Texture2DArray.MipSlice = tests[i].mip;
+                desc.Texture2DArray.FirstArraySlice = tests[i].first;
+                desc.Texture2DArray.ArraySize = tests[i].count;
+                desc.Texture2DArray.PlaneSlice = tests[i].plane;
+                break;
+            case D3D12_RTV_DIMENSION_TEXTURE3D:
+                desc.Texture3D.MipSlice = tests[i].mip;
+                desc.Texture3D.FirstWSlice = tests[i].first;
+                desc.Texture3D.WSize = tests[i].count;
+                break;
+            default:
+                break;
+        }
+        if (heap)
+        {
+            env.device->CreateRenderTargetView(resource, tests[i].null_desc ? NULL : &desc,
+                    heap->GetCPUDescriptorHandleForHeapStart());
+            hr = env.device->GetDeviceRemovedReason();
+            ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "render target view %s: removed reason %#lx\n",
+                    tests[i].name, hr);
+            heap->Release();
+        }
+        if (resource) resource->Release();
+        DestroyEnv(&env);
+    }
+}
+
+static void TestDepthStencilViews(void)
+{
+    static const struct
+    {
+        const char *name;
+        enum test_resource resource;
+        BOOL null_desc;
+        DXGI_FORMAT format;
+        UINT dimension;
+        UINT flags;
+        UINT first;
+        UINT mip, count;
+        BOOL valid;
+    }
+    tests[] =
+    {
+        { "typeless", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          TRUE },
+        { "read only", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2D,
+          static_cast<UINT>(D3D12_DSV_FLAG_READ_ONLY_DEPTH) | D3D12_DSV_FLAG_READ_ONLY_STENCIL, 0, 0, 0, TRUE },
+        { "unknown flag", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2D, 4, 0, 0,
+          0, FALSE },
+        { "typeless unknown", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          FALSE },
+        { "depth plane format", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_R24_UNORM_X8_TYPELESS, D3D12_DSV_DIMENSION_TEXTURE2D,
+          0, 0, 0, 0, FALSE },
+        { "colour format", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_R32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          FALSE },
+        { "mip past end", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 1,
+          0, FALSE },
+        { "typeless without description", RES_D24_TYPELESS, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, FALSE },
+        { "line dimension", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE1D, 0, 0,
+          0, 0, FALSE },
+        { "unknown dimension", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_UNKNOWN, 0, 0,
+          0, 0, FALSE },
+        { "dimension seven", RES_D24_TYPELESS, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, 7, 0, 0, 0, 0, FALSE },
+        { "typed unknown", RES_D32, FALSE, DXGI_FORMAT_UNKNOWN, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, TRUE },
+        { "read only depth", RES_D32, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2D,
+          D3D12_DSV_FLAG_READ_ONLY_DEPTH, 0, 0, 0, TRUE },
+        { "read only stencil without stencil", RES_D32, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2D,
+          D3D12_DSV_FLAG_READ_ONLY_STENCIL, 0, 0, 0, FALSE },
+        { "multisample dimension", RES_D32, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2DMS, 0, 0, 0, 0,
+          TRUE },
+        { "typed without description", RES_D32, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, TRUE },
+        { "typed other family", RES_D32, FALSE, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0,
+          FALSE },
+        { "remaining slices", RES_D32_ARRAY, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2DARRAY, 0, 1, 0,
+          ALL, TRUE },
+        { "slices past end", RES_D32_ARRAY, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2DARRAY, 0, 1, 0, 3,
+          FALSE },
+        { "empty array", RES_D32_ARRAY, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2DARRAY, 0, 0, 0, 0,
+          FALSE },
+        { "denied read only", RES_D32_DENIED, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2D,
+          D3D12_DSV_FLAG_READ_ONLY_DEPTH, 0, 0, 0, TRUE },
+        { "denied without description", RES_D32_DENIED, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, TRUE },
+        { "without depth flag", RES_RGBA_UNORM_RT, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, FALSE },
+        { "volume resource", RES_VOLUME, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, FALSE },
+        { "null texture", RES_NONE, FALSE, DXGI_FORMAT_D32_FLOAT, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, TRUE },
+        { "null colour", RES_NONE, FALSE, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_DSV_DIMENSION_TEXTURE2D, 0, 0, 0, 0, FALSE },
+        { "null without description", RES_NONE, TRUE, DXGI_FORMAT_UNKNOWN, 0, 0, 0, 0, 0, FALSE },
+    };
+    D3D12_DEPTH_STENCIL_VIEW_DESC desc;
+    ID3D12DescriptorHeap *heap;
+    ID3D12Resource *resource;
+    struct view_env env;
+    HRESULT hr;
+
+    for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
+    {
+        if (!CreateEnv(&env)) return;
+        resource = CreateTestResource(env.device, tests[i].resource);
+        heap = CreateHeap(env.device, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
+        memset(&desc, 0, sizeof(desc));
+        desc.Format = tests[i].format;
+        desc.ViewDimension = static_cast<D3D12_DSV_DIMENSION>(tests[i].dimension);
+        desc.Flags = static_cast<D3D12_DSV_FLAGS>(tests[i].flags);
+        switch (desc.ViewDimension)
+        {
+            case D3D12_DSV_DIMENSION_TEXTURE1D:
+                desc.Texture1D.MipSlice = tests[i].mip;
+                break;
+            case D3D12_DSV_DIMENSION_TEXTURE2D:
+                desc.Texture2D.MipSlice = tests[i].mip;
+                break;
+            case D3D12_DSV_DIMENSION_TEXTURE2DARRAY:
+                desc.Texture2DArray.MipSlice = tests[i].mip;
+                desc.Texture2DArray.FirstArraySlice = tests[i].first;
+                desc.Texture2DArray.ArraySize = tests[i].count;
+                break;
+            default:
+                break;
+        }
+        if (heap)
+        {
+            env.device->CreateDepthStencilView(resource, tests[i].null_desc ? NULL : &desc,
+                    heap->GetCPUDescriptorHandleForHeapStart());
+            hr = env.device->GetDeviceRemovedReason();
+            ok(hr == (tests[i].valid ? S_OK : DXGI_ERROR_INVALID_CALL), "depth stencil view %s: removed reason %#lx\n",
+                    tests[i].name, hr);
+            heap->Release();
+        }
+        if (resource) resource->Release();
+        DestroyEnv(&env);
+    }
+}
+
 static void TestAccelerationStructureViews(void)
 {
     static const struct
@@ -572,4 +992,7 @@ START_TEST(viewdesc)
     TestSamplers();
     TestShaderResourceViews();
     TestAccelerationStructureViews();
+    TestUnorderedAccessViews();
+    TestRenderTargetViews();
+    TestDepthStencilViews();
 }
