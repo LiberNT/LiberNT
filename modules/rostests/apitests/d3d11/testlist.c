@@ -9,6 +9,7 @@ extern void func_map_default(void);
 extern void func_null_output(void);
 extern void func_null_swapchain_desc(void);
 extern void func_optional_get(void);
+extern void func_state_rules(void);
 extern void func_stencil_ref(void);
 extern void func_warp_device(void);
 extern void func_winrt_interop(void);
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "null_output", func_null_output },
     { "null_swapchain_desc", func_null_swapchain_desc },
     { "optional_get", func_optional_get },
+    { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },
     { "warp_device", func_warp_device },
     { "winrt_interop", func_winrt_interop },
