@@ -1293,6 +1293,17 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawAuto(ID3D11DeviceContext4
     FIXME("iface %p stub!\n", iface);
 }
 
+#ifdef __REACTOS__
+static BOOL d3d11_valid_indirect_args(const struct d3d_buffer *buffer, UINT offset, UINT size)
+{
+    if (buffer && (buffer->desc.MiscFlags & D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS) && !(offset & 3)
+            && offset <= buffer->desc.ByteWidth && size <= buffer->desc.ByteWidth - offset)
+        return TRUE;
+    WARN("Ignoring indirect arguments at offset %u of buffer %p.\n", offset, buffer);
+    return FALSE;
+}
+#endif
+
 static void STDMETHODCALLTYPE d3d11_device_context_DrawIndexedInstancedIndirect(ID3D11DeviceContext4 *iface,
         ID3D11Buffer *buffer, UINT offset)
 {
@@ -1302,6 +1313,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawIndexedInstancedIndirect(
     TRACE("iface %p, buffer %p, offset %u.\n", iface, buffer, offset);
 
     d3d_buffer = unsafe_impl_from_ID3D11Buffer(buffer);
+#ifdef __REACTOS__
+    if (!d3d11_valid_indirect_args(d3d_buffer, offset, sizeof(D3D11_DRAW_INDEXED_INSTANCED_INDIRECT_ARGS)))
+        return;
+#endif
 
     wined3d_device_context_draw_indirect(context->wined3d_context, d3d_buffer->wined3d_buffer, offset, true);
 }
@@ -1315,6 +1330,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_DrawInstancedIndirect(ID3D11D
     TRACE("iface %p, buffer %p, offset %u.\n", iface, buffer, offset);
 
     d3d_buffer = unsafe_impl_from_ID3D11Buffer(buffer);
+#ifdef __REACTOS__
+    if (!d3d11_valid_indirect_args(d3d_buffer, offset, sizeof(D3D11_DRAW_INSTANCED_INDIRECT_ARGS)))
+        return;
+#endif
 
     wined3d_device_context_draw_indirect(context->wined3d_context, d3d_buffer->wined3d_buffer, offset, false);
 }
@@ -1340,6 +1359,10 @@ static void STDMETHODCALLTYPE d3d11_device_context_DispatchIndirect(ID3D11Device
     TRACE("iface %p, buffer %p, offset %u.\n", iface, buffer, offset);
 
     buffer_impl = unsafe_impl_from_ID3D11Buffer(buffer);
+#ifdef __REACTOS__
+    if (!d3d11_valid_indirect_args(buffer_impl, offset, 3 * sizeof(UINT)))
+        return;
+#endif
 
     wined3d_device_context_dispatch_indirect(context->wined3d_context, buffer_impl->wined3d_buffer, offset);
 }
