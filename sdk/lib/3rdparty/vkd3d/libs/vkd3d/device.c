@@ -1932,7 +1932,7 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
         WARN("Feature level %#x is not supported.\n", create_info->minimum_feature_level);
         vkd3d_free(*user_extension_supported);
         *user_extension_supported = NULL;
-        return E_INVALIDARG;
+        return DXGI_ERROR_UNSUPPORTED;
     }
 
     /* Shader extensions. */
@@ -4150,27 +4150,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
         {
             struct vkd3d_vulkan_info *vulkan_info = &device->vk_info;
             D3D12_FEATURE_DATA_FEATURE_LEVELS *data = feature_data;
-            unsigned int i;
 
             if (feature_data_size != sizeof(*data))
             {
                 WARN("Invalid size %u.\n", feature_data_size);
                 return E_INVALIDARG;
             }
-            if (!data->NumFeatureLevels || !data->pFeatureLevelsRequested)
-                return E_INVALIDARG;
-
-            data->MaxSupportedFeatureLevel = 0;
-            for (i = 0; i < data->NumFeatureLevels; ++i)
-            {
-                D3D_FEATURE_LEVEL fl = data->pFeatureLevelsRequested[i];
-                TRACE("Requested feature level %#x.\n", fl);
-                if (data->MaxSupportedFeatureLevel < fl && fl <= vulkan_info->max_feature_level)
-                    data->MaxSupportedFeatureLevel = fl;
-            }
-
-            TRACE("Max supported feature level %#x.\n", data->MaxSupportedFeatureLevel);
-            return S_OK;
+            return d3d12_runtime_feature_levels(data, vulkan_info->max_feature_level);
         }
 
         case D3D12_FEATURE_FORMAT_SUPPORT:

@@ -37,3 +37,36 @@ void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT re
     assert(FAILED(reason));
     InterlockedCompareExchange((LONG volatile *)runtime->removed_reason, reason, S_OK);
 }
+
+HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level)
+{
+    UINT i;
+
+    if (!data->NumFeatureLevels || !data->pFeatureLevelsRequested)
+        return E_INVALIDARG;
+    data->MaxSupportedFeatureLevel = (D3D_FEATURE_LEVEL)0;
+    for (i = 0; i < data->NumFeatureLevels; ++i)
+    {
+        D3D_FEATURE_LEVEL level = data->pFeatureLevelsRequested[i];
+
+        if (level <= device_level && level > data->MaxSupportedFeatureLevel)
+            data->MaxSupportedFeatureLevel = level;
+    }
+    return data->MaxSupportedFeatureLevel ? S_OK : DXGI_ERROR_UNSUPPORTED;
+}
+
+BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level)
+{
+    switch (level)
+    {
+        case D3D_FEATURE_LEVEL_1_0_CORE:
+        case D3D_FEATURE_LEVEL_11_0:
+        case D3D_FEATURE_LEVEL_11_1:
+        case D3D_FEATURE_LEVEL_12_0:
+        case D3D_FEATURE_LEVEL_12_1:
+        case D3D_FEATURE_LEVEL_12_2:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}

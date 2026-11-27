@@ -553,33 +553,6 @@ DXGI_FORMAT vkd3d_get_dxgi_format(VkFormat format)
     return DXGI_FORMAT_UNKNOWN;
 }
 
-bool is_valid_feature_level(D3D_FEATURE_LEVEL feature_level)
-{
-    static const D3D_FEATURE_LEVEL valid_feature_levels[] =
-    {
-        D3D_FEATURE_LEVEL_12_2,
-        D3D_FEATURE_LEVEL_12_1,
-        D3D_FEATURE_LEVEL_12_0,
-        D3D_FEATURE_LEVEL_11_1,
-        D3D_FEATURE_LEVEL_11_0,
-        D3D_FEATURE_LEVEL_10_1,
-        D3D_FEATURE_LEVEL_10_0,
-        D3D_FEATURE_LEVEL_9_3,
-        D3D_FEATURE_LEVEL_9_2,
-        D3D_FEATURE_LEVEL_9_1,
-        D3D_FEATURE_LEVEL_1_0_CORE,
-    };
-    unsigned int i;
-
-    for (i = 0; i < ARRAY_SIZE(valid_feature_levels); ++i)
-    {
-        if (valid_feature_levels[i] == feature_level)
-            return true;
-    }
-
-    return false;
-}
-
 bool is_write_resource_state(D3D12_RESOURCE_STATES state)
 {
     return state & (D3D12_RESOURCE_STATE_RENDER_TARGET

@@ -45,6 +45,33 @@ START_TEST(devlevel)
     ok(hr == E_INVALIDARG, "no level list: %#lx\n", hr);
     ok(supported.MaxSupportedFeatureLevel == static_cast<D3D_FEATURE_LEVEL>(0xcdcdcdcd), "no level list: level %#x\n",
             supported.MaxSupportedFeatureLevel);
+    {
+        static const D3D_FEATURE_LEVEL unknown = static_cast<D3D_FEATURE_LEVEL>(0xd000);
+        static const D3D_FEATURE_LEVEL mixed[] = { static_cast<D3D_FEATURE_LEVEL>(0xd000), D3D_FEATURE_LEVEL_9_1 };
+        static const D3D_FEATURE_LEVEL zero = static_cast<D3D_FEATURE_LEVEL>(0);
+        static const D3D_FEATURE_LEVEL odd = static_cast<D3D_FEATURE_LEVEL>(0xb001);
+
+        supported.NumFeatureLevels = 1;
+        supported.pFeatureLevelsRequested = &unknown;
+        supported.MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0xcdcdcdcd);
+        hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
+        ok(hr == DXGI_ERROR_UNSUPPORTED && !supported.MaxSupportedFeatureLevel, "only an unknown level: %#lx, %#x\n",
+                hr, supported.MaxSupportedFeatureLevel);
+        supported.pFeatureLevelsRequested = &zero;
+        hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
+        ok(hr == DXGI_ERROR_UNSUPPORTED && !supported.MaxSupportedFeatureLevel, "only level 0: %#lx, %#x\n", hr,
+                supported.MaxSupportedFeatureLevel);
+        supported.pFeatureLevelsRequested = &odd;
+        hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
+        ok(hr == S_OK && supported.MaxSupportedFeatureLevel == odd, "level 0xb001: %#lx, %#x\n", hr,
+                supported.MaxSupportedFeatureLevel);
+        supported.NumFeatureLevels = ARRAYSIZE(mixed);
+        supported.pFeatureLevelsRequested = mixed;
+        hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
+        ok(hr == S_OK && supported.MaxSupportedFeatureLevel == D3D_FEATURE_LEVEL_9_1, "unknown and 9_1: %#lx, %#x\n",
+                hr, supported.MaxSupportedFeatureLevel);
+    }
+    supported.NumFeatureLevels = ARRAYSIZE(levels);
     supported.pFeatureLevelsRequested = levels;
     supported.MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0);
     hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
