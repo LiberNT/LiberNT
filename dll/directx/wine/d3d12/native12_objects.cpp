@@ -1293,11 +1293,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc
             || ((desc->Flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS)) && readable)
             || ((desc->Flags & D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH) && desc->Properties.Type == D3D12_HEAP_TYPE_DEFAULT))
         return E_INVALIDARG;
-    if (!out) return S_FALSE;
-    if (!ExistingNodes(desc->Properties.VisibleNodeMask)) return E_INVALIDARG;
     if (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT
             && desc->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
+    if (!out) return S_FALSE;
+    if (!ExistingNodes(desc->Properties.VisibleNodeMask)) return E_INVALIDARG;
     Native12Heap *heap = new Native12Heap(this);
     if (!heap) return E_OUTOFMEMORY;
     HRESULT hr = heap->Initialize(desc);
@@ -1330,7 +1330,7 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
             clear_value);
     resource->creation_layout = NULL;
     if (SUCCEEDED(hr)) DredTrack(resource);
-    if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = out ? resource->QueryInterface(iid, out) : E_UNEXPECTED;
     resource->Release();
     return hr;
 }

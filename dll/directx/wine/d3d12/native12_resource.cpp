@@ -783,6 +783,7 @@ D3D12_HEAP_DESC *STDMETHODCALLTYPE Native12Heap::GetDesc(D3D12_HEAP_DESC *out)
 {
     *out = desc;
     out->SizeInBytes = requested_size;
+    out->Flags &= ~D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;
     return out;
 }
 

@@ -60,6 +60,29 @@ START_TEST(heapdesc)
         ok(got.Flags == desc.Flags, "%s: flags %#x\n", tests[i].name, got.Flags);
         heap->Release();
     }
+    desc.SizeInBytes = 65536;
+    desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    desc.Flags = D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;
+    heap = NULL;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&heap));
+    ok(hr == S_OK, "not zeroed: %#lx\n", hr);
+    if (heap)
+    {
+        got = heap->GetDesc();
+        ok(!got.Flags, "not zeroed: flags %#x\n", got.Flags);
+        heap->Release();
+    }
+    desc.Flags = D3D12_HEAP_FLAG_NONE;
+    desc.Alignment = 4096;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == E_INVALIDARG, "4K alignment without an output: %#lx\n", hr);
+    desc.Alignment = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT | D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == E_INVALIDARG, "two alignments without an output: %#lx\n", hr);
+    desc.Alignment = D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT;
+    hr = device->CreateHeap(&desc, __uuidof(ID3D12Heap), NULL);
+    ok(hr == S_FALSE, "multisample alignment without an output: %#lx\n", hr);
+
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);
     device->Release();
