@@ -8,6 +8,7 @@ list(APPEND SOURCE
     bundle.cpp
     capsuse.cpp
     cmdsig.cpp
+    committed.cpp
     ddibuild.cpp
     descheap.cpp
     device.cpp

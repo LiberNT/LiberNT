@@ -1322,10 +1322,12 @@ HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE
         if (desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
             return E_INVALIDARG;
     }
-    if (heap_type == D3D12_HEAP_TYPE_UPLOAD && state != D3D12_RESOURCE_STATE_GENERIC_READ) return E_INVALIDARG;
+    if (heap_type == D3D12_HEAP_TYPE_UPLOAD && state != D3D12_RESOURCE_STATE_GENERIC_READ
+            && state != D3D12_RESOURCE_STATE_COMMON)
+        return E_INVALIDARG;
     if (heap_type == D3D12_HEAP_TYPE_READBACK && state != D3D12_RESOURCE_STATE_COPY_DEST) return E_INVALIDARG;
-    if (!Native12ValidResourceState(state)) return E_INVALIDARG;
-    if (state == D3D12_RESOURCE_STATE_RENDER_TARGET && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
+    if (!buffer && (!Native12ValidResourceState(state) || (state == D3D12_RESOURCE_STATE_RENDER_TARGET
+            && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))))
         return E_INVALIDARG;
     if (clear_value && buffer) return E_INVALIDARG;
     return Native12ValidateResourceDesc(desc);
@@ -1344,6 +1346,9 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
 {
     if (!properties || !desc) return E_INVALIDARG;
     if (out) *out = NULL;
+    if (flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
+            | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES))
+        return E_INVALIDARG;
     HRESULT hr = ValidateHeapProperties(properties, flags);
     if (FAILED(hr)) return hr;
     hr = Native12ValidateResource(properties->Type, desc, initial_state, clear_value);
@@ -1412,7 +1417,12 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
 
 HRESULT Native12Device::ValidateHeapProperties(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags)
 {
-    if (flags & D3D12_HEAP_FLAG_TOOLS_USE_MANUAL_WRITE_TRACKING) return E_INVALIDARG;
+    if (flags & ~(D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_ALLOW_DISPLAY
+            | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
+            | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES | D3D12_HEAP_FLAG_HARDWARE_PROTECTED
+            | D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS
+            | D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED))
+        return E_INVALIDARG;
     switch (properties->Type)
     {
         case D3D12_HEAP_TYPE_GPU_UPLOAD:
