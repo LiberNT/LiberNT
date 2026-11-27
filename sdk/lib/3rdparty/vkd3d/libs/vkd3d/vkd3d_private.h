@@ -35,6 +35,7 @@
 #include "wine/rbtree.h"
 
 #include "vkd3d.h"
+#include "d3d12_runtime.h"
 #include "vkd3d_shader.h"
 
 #include <inttypes.h>
@@ -1258,6 +1259,8 @@ struct d3d12_command_allocator
     struct vkd3d_dred_list *dred_records;
 };
 
+struct d3d12_command_allocator *unsafe_impl_from_ID3D12CommandAllocator(ID3D12CommandAllocator *iface);
+
 HRESULT d3d12_command_allocator_create(struct d3d12_device *device,
         D3D12_COMMAND_LIST_TYPE type, struct d3d12_command_allocator **allocator);
 
@@ -1769,6 +1772,7 @@ struct d3d12_device
     struct vkd3d_private_store private_store;
 
     HRESULT removed_reason;
+    struct d3d12_runtime validation;
 
     const struct vkd3d_format *depth_stencil_formats;
     unsigned int format_compatibility_list_count;

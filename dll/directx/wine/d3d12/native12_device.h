@@ -138,6 +138,7 @@ public:
     D3D12DDI_GPUVA_CAPS_0004 gpuva = {};
     UINT highest_shader_model = D3D_SHADER_MODEL_5_1;
     HRESULT removed_reason = S_OK;
+    struct d3d12_runtime validation = {};
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     D3D12_DRED_ENABLEMENT dred_page_fault = D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED;
     SRWLOCK dred_lock = SRWLOCK_INIT;
@@ -167,11 +168,11 @@ public:
             const DXGI_FORMAT *castable_formats);
     bool ValidNodeMask(UINT mask)
     {
-        return !(mask & (mask - 1)) && mask < 1u << GetNodeCount();
+        return d3d12_runtime_valid_node_mask(&validation, mask);
     }
     bool ExistingNodes(UINT mask)
     {
-        return !(mask & ~((1u << GetNodeCount()) - 1));
+        return d3d12_runtime_existing_nodes(&validation, mask);
     }
     bool EnhancedBarriersSupported() const
     {

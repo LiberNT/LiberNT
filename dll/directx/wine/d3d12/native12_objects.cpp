@@ -1239,10 +1239,9 @@ void STDMETHODCALLTYPE Native12CommandList::DispatchGraph(const D3D12_DISPATCH_G
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT node_mask, D3D12_COMMAND_LIST_TYPE type,
         ID3D12CommandAllocator *allocator, ID3D12PipelineState *initial_state, REFIID iid, void **out)
 {
-    if (out) *out = NULL;
-    if (!allocator || !ValidNodeMask(node_mask)) return E_INVALIDARG;
-    if (static_cast<Native12CommandAllocator *>(allocator)->type != type) return E_INVALIDARG;
-    if (!out) return E_UNEXPECTED;
+    HRESULT check = d3d12_runtime_check_command_list(&validation, node_mask, type, allocator != NULL,
+            allocator ? static_cast<Native12CommandAllocator *>(allocator)->type : type, out);
+    if (check != S_OK) return check;
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
     {
         Native12VideoDecodeCommandList *video = new Native12VideoDecodeCommandList(this);

@@ -18,6 +18,9 @@
 #include <d3dkmthk.h>
 #include <d3d12umddi.h>
 #include <drivers/directx/umd_adapter.h>
+#include "d3d12_runtime.h"
+
+extern const struct d3d12_runtime_callbacks Native12RuntimeCallbacks;
 #include <wine/debug.h>
 #include <stddef.h>
 #include <stdlib.h>
