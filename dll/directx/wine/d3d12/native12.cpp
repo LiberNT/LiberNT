@@ -1438,7 +1438,8 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             caps->MaxGPUVirtualAddressBitsPerResource = gpuva.MaxGPUVirtualAddressBitsPerResource;
-            caps->MaxGPUVirtualAddressBitsPerProcess = gpuva.MaxGPUVirtualAddressBitsPerResource;
+            caps->MaxGPUVirtualAddressBitsPerProcess = d3d12_runtime_process_va_bits(km_adapter,
+                    gpuva.MaxGPUVirtualAddressBitsPerResource);
             return S_OK;
         }
         case D3D12_FEATURE_SHADER_MODEL:
