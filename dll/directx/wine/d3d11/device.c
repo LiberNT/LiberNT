@@ -5057,6 +5057,12 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFormatSupport(ID3D11Device5 *
 
 #ifdef __REACTOS__
     TRACE("iface %p, format %u, format_support %p.\n", iface, format, format_support);
+
+    if (format == DXGI_FORMAT_UNKNOWN)
+    {
+        *format_support = D3D11_FORMAT_SUPPORT_BUFFER | D3D11_FORMAT_SUPPORT_CPU_LOCKABLE;
+        return S_OK;
+    }
 #else
     FIXME("iface %p, format %u, format_support %p partial-stub!\n", iface, format, format_support);
 #endif
@@ -5612,6 +5618,45 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFeatureSupport(ID3D11Device5 
 
             return d3d11_device_CheckFormatSupport(iface, data->InFormat, &data->OutFormatSupport);
         }
+
+#ifdef __REACTOS__
+        case D3D11_FEATURE_FORMAT_SUPPORT2:
+        {
+            D3D11_FEATURE_DATA_FORMAT_SUPPORT2 *data = feature_support_data;
+            DXGI_FORMAT format;
+            UINT support = 0;
+
+            if (feature_support_data_size != sizeof(*data))
+            {
+                WARN("Invalid size %u for D3D11_FEATURE_FORMAT_SUPPORT2.\n", feature_support_data_size);
+                return E_INVALIDARG;
+            }
+
+            format = data->InFormat;
+            data->OutFormatSupport2 = 0;
+            if (format == DXGI_FORMAT_UNKNOWN || FAILED(d3d11_device_CheckFormatSupport(iface, format, &support))
+                    || !support)
+                return E_FAIL;
+            if (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_TYPED_STORE;
+            if (device->state->feature_level >= D3D_FEATURE_LEVEL_11_0
+                    && (format == DXGI_FORMAT_R32_UINT || format == DXGI_FORMAT_R32_SINT))
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_ADD
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_BITWISE_OPS
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_COMPARE_STORE_OR_COMPARE_EXCHANGE
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
+                        | D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
+            if (device->state->feature_level >= D3D_FEATURE_LEVEL_11_0 && (format == DXGI_FORMAT_R32_UINT
+                    || format == DXGI_FORMAT_R32_SINT || format == DXGI_FORMAT_R32_FLOAT))
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
+                        | D3D11_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
+            if (format == DXGI_FORMAT_R16G16B16A16_FLOAT || format == DXGI_FORMAT_R10G10B10A2_UNORM
+                    || format == DXGI_FORMAT_R8G8B8A8_UNORM || format == DXGI_FORMAT_B8G8R8A8_UNORM
+                    || format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_YUY2)
+                data->OutFormatSupport2 |= D3D11_FORMAT_SUPPORT2_DISPLAYABLE;
+            return data->OutFormatSupport2 ? S_OK : E_FAIL;
+        }
+#endif
 
         case D3D11_FEATURE_D3D9_SIMPLE_INSTANCING_SUPPORT:
         {
