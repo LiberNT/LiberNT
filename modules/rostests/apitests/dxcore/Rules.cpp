@@ -61,8 +61,13 @@ static void TestSort(IDXCoreAdapterList *list)
     ok(!list->IsAdapterPreferenceSupported((DXCoreAdapterPreference)7), "preference 7 is supported\n");
 }
 
+static LONG callbacks;
+static HANDLE called;
+
 static void STDMETHODCALLTYPE Callback(DXCoreNotificationType type, IUnknown *object, void *context)
 {
+    if (InterlockedIncrement(&callbacks) == 2 && called)
+        SetEvent(called);
 }
 
 class Stranger : public IUnknown
@@ -98,11 +103,15 @@ static void TestNotifications(IDXCoreAdapterFactory *factory, IDXCoreAdapterList
     cookie = 0xdead;
     hr = factory->RegisterEventNotification(adapter, DXCoreNotificationType::AdapterListStale, Callback, NULL, &cookie);
     ok(hr == E_INVALIDARG && !cookie, "list stale on an adapter: %#lx, cookie %u\n", hr, cookie);
+    callbacks = 0;
+    called = CreateEventW(NULL, TRUE, FALSE, NULL);
     for (type = 1; type <= 3; type++)
     {
         hr = factory->RegisterEventNotification(adapter, (DXCoreNotificationType)type, Callback, NULL, &taken[type - 1]);
         ok(hr == S_OK, "type %u on an adapter: %#lx\n", type, hr);
     }
+    ok(WaitForSingleObject(called, 2000) == WAIT_OBJECT_0, "budget and teardown watchers were called %ld times\n",
+       callbacks);
     ok(taken[0] == first + 5 && taken[1] == first + 6 && taken[2] == first + 7,
        "cookies %u %u %u after %u\n", taken[0], taken[1], taken[2], first);
 
@@ -126,6 +135,9 @@ static void TestNotifications(IDXCoreAdapterFactory *factory, IDXCoreAdapterList
         ok(factory->UnregisterEventNotification(taken[type]) == S_OK, "unregister %u failed\n", taken[type]);
     for (cookie = first; cookie <= first + 8; cookie++)
         ok(factory->UnregisterEventNotification(cookie) == E_INVALIDARG, "cookie %u is still registered\n", cookie);
+    ok(callbacks == 2, "%ld callbacks after unregistering\n", callbacks);
+    CloseHandle(called);
+    called = NULL;
 }
 
 START_TEST(Rules)
