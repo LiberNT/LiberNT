@@ -526,6 +526,7 @@ HRESULT STDMETHODCALLTYPE Adapter::QueryState(DXCoreAdapterState state, size_t i
                                               void *outputBuffer)
 {
     if (!outputBuffer) return E_POINTER;
+    memset(outputBuffer, 0, outputBufferSize);
     if (state == DXCoreAdapterState::IsDriverUpdateInProgress)
     {
         if (outputBufferSize < sizeof(bool)) return E_INVALIDARG;
