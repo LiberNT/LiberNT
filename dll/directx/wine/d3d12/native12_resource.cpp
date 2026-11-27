@@ -297,12 +297,6 @@ HRESULT Native12Device::QueryPlacedResourceSupport(D3D12_FEATURE_DATA_PLACED_RES
     return hr;
 }
 
-static UINT64 Native12DefaultAlignment(const D3D12_RESOURCE_DESC *desc)
-{
-    return desc->SampleDesc.Count > 1 && desc->Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN
-            ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-}
-
 static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES initial_state, D3D12DDIARG_CREATERESOURCE_0109 *args)
 {
@@ -344,7 +338,7 @@ HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3
     desc = *input;
     desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
-    if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+    if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
     heap_properties = *properties;
     if (!heap_properties.CreationNodeMask) heap_properties.CreationNodeMask = 1;
     if (!heap_properties.VisibleNodeMask) heap_properties.VisibleNodeMask = 1;
@@ -667,7 +661,7 @@ D3D12_HEAP_DESC *STDMETHODCALLTYPE Native12Heap::GetDesc(D3D12_HEAP_DESC *out)
 {
     *out = desc;
     out->SizeInBytes = requested_size;
-    out->Flags &= ~D3D12_HEAP_FLAG_CREATE_NOT_ZEROED;
+    d3d12_runtime_report_heap_desc(out);
     return out;
 }
 
@@ -677,7 +671,7 @@ HRESULT Native12Resource::InitializeReserved(const D3D12_RESOURCE_DESC *input, D
     desc = *input;
     desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
-    if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+    if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
     reserved = true;
     heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
     identity = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(InterlockedIncrement64(&device->resource_sequence)));
@@ -726,12 +720,9 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
     desc = *input;
     desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
-    if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
-    UINT denied = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? D3D12_HEAP_FLAG_DENY_BUFFERS
-            : desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
-            ? D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES;
-    if ((offset % desc.Alignment) || desc.Alignment > parent->desc.Alignment || (parent->desc.Flags & denied))
-        return E_INVALIDARG;
+    if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
+    HRESULT placement = d3d12_runtime_check_placement(&parent->desc, offset, &desc);
+    if (FAILED(placement)) return placement;
     heap = parent;
     heap->AddInternal();
     heap_offset = offset;
@@ -747,9 +738,8 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
     D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation = {};
     device->functions.pfnCheckResourceAllocationInfo(device->driver_device, &resource_args,
             D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, static_cast<UINT32>(desc.Alignment), 1, &allocation);
-    if (!allocation.ResourceDataSize || allocation.ResourceDataSize == ~(UINT64)0) return E_INVALIDARG;
-    if (offset > parent->desc.SizeInBytes || allocation.ResourceDataSize > parent->desc.SizeInBytes - offset)
-        return E_INVALIDARG;
+    if (FAILED(placement = d3d12_runtime_check_placement_size(&parent->desc, offset, allocation.ResourceDataSize)))
+        return placement;
     resource_args.Layout = allocation.Layout;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.hResource = parent->buffer;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.Offset = offset;
@@ -1125,22 +1115,9 @@ HRESULT Native12Device::CreateCommittedResourceRegion(const D3D12_HEAP_PROPERTIE
         const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value,
         const D3D12_MIP_REGION *mip_region, REFIID iid, void **out, const Native12CreationLayout *layout)
 {
-    if (!properties || !desc) return E_INVALIDARG;
-    if (out) *out = NULL;
-    if (flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
-            | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES))
-        return E_INVALIDARG;
-    HRESULT hr = ValidateHeapProperties(properties, flags);
-    if (FAILED(hr)) return hr;
-    hr = d3d12_runtime_validate_resource(properties->Type, desc, initial_state, clear_value);
-    if (FAILED(hr))
-    {
-        WARN("Invalid committed resource, dimension %u, format %#x, state %#x.\n", desc->Dimension, desc->Format,
-                initial_state);
-        return hr;
-    }
-    if (!out) return S_FALSE;
-    if (!ExistingNodes(properties->VisibleNodeMask)) return E_INVALIDARG;
+    HRESULT hr = d3d12_runtime_check_committed_resource(&validation, properties, flags, desc, initial_state, clear_value,
+            out);
+    if (hr != S_OK) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
     if (mip_region) resource->mip_region = *mip_region;
@@ -1169,7 +1146,7 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
         D3D12DDIARG_CREATERESOURCE_0109 args;
         D3D12_RESOURCE_DESC desc = descs[i];
         desc.MipLevels = d3d12_resource_mip_levels(&descs[i]);
-        if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+        if (!desc.Alignment) desc.Alignment = d3d12_resource_default_alignment(&desc);
         if (FAILED(d3d12_runtime_validate_resource_desc(&desc)))
         {
             out->SizeInBytes = ~(UINT64)0;
@@ -1196,45 +1173,6 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
     if (out->Alignment)
         out->SizeInBytes = (out->SizeInBytes + out->Alignment - 1) & ~(out->Alignment - 1);
     return out;
-}
-
-HRESULT Native12Device::ValidateHeapProperties(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags)
-{
-    if (flags & ~(D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_ALLOW_DISPLAY
-            | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
-            | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES | D3D12_HEAP_FLAG_HARDWARE_PROTECTED
-            | D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS
-            | D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED))
-        return E_INVALIDARG;
-    if (!ValidNodeMask(properties->CreationNodeMask) || (properties->VisibleNodeMask
-            && !(properties->VisibleNodeMask & (properties->CreationNodeMask ? properties->CreationNodeMask : 1))))
-        return E_INVALIDARG;
-    switch (properties->Type)
-    {
-        case D3D12_HEAP_TYPE_GPU_UPLOAD:
-            if (!gpu_upload.L1MemoryFullyCpuAccessible
-                    || (flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER
-                    | D3D12_HEAP_FLAG_ALLOW_DISPLAY)))
-                return E_INVALIDARG;
-            return properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_UNKNOWN
-                    && properties->MemoryPoolPreference == D3D12_MEMORY_POOL_UNKNOWN ? S_OK : E_INVALIDARG;
-        case D3D12_HEAP_TYPE_DEFAULT:
-        case D3D12_HEAP_TYPE_UPLOAD:
-        case D3D12_HEAP_TYPE_READBACK:
-            return properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_UNKNOWN
-                    && properties->MemoryPoolPreference == D3D12_MEMORY_POOL_UNKNOWN ? S_OK : E_INVALIDARG;
-        case D3D12_HEAP_TYPE_CUSTOM:
-            if (properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_UNKNOWN
-                    || properties->CPUPageProperty > D3D12_CPU_PAGE_PROPERTY_WRITE_BACK)
-                return E_INVALIDARG;
-            if (properties->MemoryPoolPreference == D3D12_MEMORY_POOL_L0) return S_OK;
-            if (properties->MemoryPoolPreference != D3D12_MEMORY_POOL_L1 || memory.UMA) return E_INVALIDARG;
-            return properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE
-                    || (properties->CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE
-                    && gpu_upload.L1MemoryFullyCpuAccessible) ? S_OK : E_INVALIDARG;
-        default:
-            return E_INVALIDARG;
-    }
 }
 
 D3D12_HEAP_PROPERTIES *STDMETHODCALLTYPE Native12Device::GetCustomHeapProperties(D3D12_HEAP_PROPERTIES *out,

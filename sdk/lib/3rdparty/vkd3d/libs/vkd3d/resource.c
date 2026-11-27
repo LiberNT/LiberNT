@@ -437,6 +437,7 @@ static D3D12_HEAP_DESC * STDMETHODCALLTYPE d3d12_heap_GetDesc(ID3D12Heap *iface,
     TRACE("iface %p, desc %p.\n", iface, desc);
 
     *desc = heap->desc;
+    d3d12_runtime_report_heap_desc(desc);
     return desc;
 }
 
@@ -494,7 +495,7 @@ static HRESULT validate_heap_desc(struct d3d12_device *device, const D3D12_HEAP_
         }
     }
 
-    if (!resource && (!desc->SizeInBytes || desc->SizeInBytes > UINT64_MAX - D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT))
+    if (!resource && !desc->SizeInBytes)
     {
         WARN("Invalid size %"PRIu64".\n", desc->SizeInBytes);
         return E_INVALIDARG;
@@ -614,15 +615,6 @@ static HRESULT d3d12_heap_init(struct d3d12_heap *heap,
     }
 
     return S_OK;
-}
-
-HRESULT d3d12_heap_validate(struct d3d12_device *device, const D3D12_HEAP_DESC *desc)
-{
-    D3D12_HEAP_DESC normalized = *desc;
-
-    if (!normalized.Alignment)
-        normalized.Alignment = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
-    return validate_heap_desc(device, &normalized, NULL);
 }
 
 HRESULT d3d12_heap_create(struct d3d12_device *device, const D3D12_HEAP_DESC *desc,
@@ -2049,39 +2041,6 @@ HRESULT d3d12_resource_validate_desc(const D3D12_RESOURCE_DESC1 *desc, struct d3
     return S_OK;
 }
 
-static bool d3d12_resource_validate_heap_properties(const struct d3d12_resource *resource,
-        const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_RESOURCE_STATES initial_state)
-{
-    if (heap_properties->Type == D3D12_HEAP_TYPE_UPLOAD
-            || heap_properties->Type == D3D12_HEAP_TYPE_READBACK)
-    {
-        if (d3d12_resource_is_texture(resource))
-        {
-            WARN("Textures cannot be created on upload/readback heaps.\n");
-            return false;
-        }
-
-        if (resource->desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
-        {
-            WARN("Render target and unordered access buffers cannot be created on upload/readback heaps.\n");
-            return false;
-        }
-    }
-
-    if (heap_properties->Type == D3D12_HEAP_TYPE_UPLOAD && initial_state != D3D12_RESOURCE_STATE_GENERIC_READ)
-    {
-        WARN("For D3D12_HEAP_TYPE_UPLOAD the state must be D3D12_RESOURCE_STATE_GENERIC_READ.\n");
-        return false;
-    }
-    if (heap_properties->Type == D3D12_HEAP_TYPE_READBACK && initial_state != D3D12_RESOURCE_STATE_COPY_DEST)
-    {
-        WARN("For D3D12_HEAP_TYPE_READBACK the state must be D3D12_RESOURCE_STATE_COPY_DEST.\n");
-        return false;
-    }
-
-    return true;
-}
-
 static HRESULT d3d12_resource_init(struct d3d12_resource *resource, struct d3d12_device *device,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC1 *desc, D3D12_RESOURCE_STATES initial_state,
@@ -2098,26 +2057,6 @@ static HRESULT d3d12_resource_init(struct d3d12_resource *resource, struct d3d12
     if (!heap_properties && !device->vk_info.sparse_binding)
     {
         WARN("The device does not support tiled images.\n");
-        return E_INVALIDARG;
-    }
-
-    if (heap_properties && !d3d12_resource_validate_heap_properties(resource, heap_properties, initial_state))
-        return E_INVALIDARG;
-
-    if (!is_valid_resource_state(initial_state))
-    {
-        WARN("Invalid initial resource state %#x.\n", initial_state);
-        return E_INVALIDARG;
-    }
-    if (initial_state == D3D12_RESOURCE_STATE_RENDER_TARGET && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
-    {
-        WARN("Invalid initial resource state %#x for non-render-target.\n", initial_state);
-        return E_INVALIDARG;
-    }
-
-    if (optimized_clear_value && d3d12_resource_is_buffer(resource))
-    {
-        WARN("Optimized clear value must be NULL for buffers.\n");
         return E_INVALIDARG;
     }
 

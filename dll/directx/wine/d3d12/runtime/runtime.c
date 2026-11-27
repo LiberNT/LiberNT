@@ -21,6 +21,9 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
     runtime->node_count = node_count;
     runtime->anisotropic_point_mip = FALSE;
     runtime->mesh_shaders = FALSE;
+    runtime->resource_heap_tier = D3D12_RESOURCE_HEAP_TIER_1;
+    runtime->uma = FALSE;
+    runtime->gpu_upload_heaps = FALSE;
 }
 
 BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mask)
