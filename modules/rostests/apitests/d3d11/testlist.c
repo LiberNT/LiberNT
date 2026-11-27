@@ -16,6 +16,7 @@ extern void func_query_rules(void);
 extern void func_so_rules(void);
 extern void func_state_rules(void);
 extern void func_stencil_ref(void);
+extern void func_texture_rules(void);
 extern void func_viewport_rules(void);
 extern void func_warp_device(void);
 extern void func_winrt_interop(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "so_rules", func_so_rules },
     { "state_rules", func_state_rules },
     { "stencil_ref", func_stencil_ref },
+    { "texture_rules", func_texture_rules },
     { "viewport_rules", func_viewport_rules },
     { "warp_device", func_warp_device },
     { "winrt_interop", func_winrt_interop },
