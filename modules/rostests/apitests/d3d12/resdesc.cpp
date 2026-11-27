@@ -33,6 +33,44 @@ static void FillTexture(D3D12_RESOURCE_DESC *desc, DXGI_FORMAT format, UINT flag
     desc->Flags = static_cast<D3D12_RESOURCE_FLAGS>(flags);
 }
 
+static void TestAllocationInfo(ID3D12Device *device)
+{
+    static const struct
+    {
+        const char *name;
+        UINT64 width;
+        UINT height;
+        UINT16 mips;
+        BOOL valid;
+    }
+    tests[] =
+    {
+        { "zero width", 0, 32, 1, FALSE },
+        { "zero height", 32, 0, 1, FALSE },
+        { "more mip levels than the chain", 32, 32, 7, TRUE },
+    };
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    D3D12_RESOURCE_DESC desc;
+
+    for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
+    {
+        FillTexture(&desc, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+        desc.Width = tests[i].width;
+        desc.Height = tests[i].height;
+        desc.MipLevels = tests[i].mips;
+        info = device->GetResourceAllocationInfo(0, 1, &desc);
+        if (tests[i].valid)
+            ok(info.SizeInBytes && info.SizeInBytes != ~0ull, "%s: size %I64u\n", tests[i].name, info.SizeInBytes);
+        else
+            ok(info.SizeInBytes == ~0ull, "%s: size %I64u\n", tests[i].name, info.SizeInBytes);
+        ok(info.Alignment == D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT, "%s: alignment %I64u\n", tests[i].name,
+                info.Alignment);
+    }
+    FillTexture(&desc, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    info = device->GetResourceAllocationInfo(0, 1, &desc);
+    ok(info.SizeInBytes && info.SizeInBytes != ~0ull, "valid texture: size %I64u\n", info.SizeInBytes);
+}
+
 START_TEST(resdesc)
 {
     D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
@@ -160,6 +198,7 @@ START_TEST(resdesc)
     hr = device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), NULL);
     ok(hr == E_INVALIDARG, "heap visible only on a missing node without an output: %#lx\n", hr);
 
+    TestAllocationInfo(device);
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);
     device->Release();
