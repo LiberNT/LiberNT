@@ -1923,17 +1923,22 @@ static void STDMETHODCALLTYPE d3d11_device_context_IAGetVertexBuffers(ID3D11Devi
     for (i = 0; i < buffer_count; ++i)
     {
         struct wined3d_buffer *wined3d_buffer = NULL;
+        unsigned int offset = 0, stride = 0;
         struct d3d_buffer *buffer_impl;
 
         if (FAILED(wined3d_device_context_get_stream_source(context->wined3d_context, start_slot + i,
-                &wined3d_buffer, &offsets[i], &strides[i])))
+                &wined3d_buffer, &offset, &stride)))
         {
             FIXME("Failed to get vertex buffer %u.\n", start_slot + i);
-            if (strides)
-                strides[i] = 0;
-            if (offsets)
-                offsets[i] = 0;
+            wined3d_buffer = NULL;
+            offset = stride = 0;
         }
+        if (strides)
+            strides[i] = stride;
+        if (offsets)
+            offsets[i] = offset;
+        if (!buffers)
+            continue;
 
         if (!wined3d_buffer)
         {
@@ -1959,7 +1964,13 @@ static void STDMETHODCALLTYPE d3d11_device_context_IAGetIndexBuffer(ID3D11Device
 
     wined3d_mutex_lock();
     wined3d_buffer = wined3d_device_context_get_index_buffer(context->wined3d_context, &wined3d_format, offset);
-    *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (format)
+        *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (!buffer)
+    {
+        wined3d_mutex_unlock();
+        return;
+    }
     if (!wined3d_buffer)
     {
         wined3d_mutex_unlock();
@@ -6943,11 +6954,22 @@ static void STDMETHODCALLTYPE d3d10_device_IAGetVertexBuffers(ID3D10Device1 *ifa
     for (i = 0; i < buffer_count; ++i)
     {
         struct wined3d_buffer *wined3d_buffer = NULL;
+        unsigned int offset = 0, stride = 0;
         struct d3d_buffer *buffer_impl;
 
         if (FAILED(wined3d_device_context_get_stream_source(device->immediate_context.wined3d_context, start_slot + i,
-                &wined3d_buffer, &offsets[i], &strides[i])))
+                &wined3d_buffer, &offset, &stride)))
+        {
             ERR("Failed to get vertex buffer.\n");
+            wined3d_buffer = NULL;
+            offset = stride = 0;
+        }
+        if (strides)
+            strides[i] = stride;
+        if (offsets)
+            offsets[i] = offset;
+        if (!buffers)
+            continue;
 
         if (!wined3d_buffer)
         {
@@ -6975,7 +6997,13 @@ static void STDMETHODCALLTYPE d3d10_device_IAGetIndexBuffer(ID3D10Device1 *iface
     wined3d_mutex_lock();
     wined3d_buffer = wined3d_device_context_get_index_buffer(
             device->immediate_context.wined3d_context, &wined3d_format, offset);
-    *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (format)
+        *format = dxgi_format_from_wined3dformat(wined3d_format);
+    if (!buffer)
+    {
+        wined3d_mutex_unlock();
+        return;
+    }
     if (!wined3d_buffer)
     {
         wined3d_mutex_unlock();
