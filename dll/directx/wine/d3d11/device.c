@@ -1350,6 +1350,17 @@ static void STDMETHODCALLTYPE d3d11_device_context_RSSetViewports(ID3D11DeviceCo
     if (viewport_count > ARRAY_SIZE(wined3d_vp))
         return;
 
+#ifdef __REACTOS__
+    for (i = 0; i < viewport_count; ++i)
+    {
+        if (!(viewports[i].MinDepth >= 0.0f && viewports[i].MinDepth <= viewports[i].MaxDepth
+                && viewports[i].MaxDepth <= 1.0f && viewports[i].Width >= 0.0f && viewports[i].Height >= 0.0f))
+        {
+            WARN("Ignoring invalid viewport %u.\n", i);
+            return;
+        }
+    }
+#endif
     for (i = 0; i < viewport_count; ++i)
     {
         wined3d_vp[i].x = viewports[i].TopLeftX;
