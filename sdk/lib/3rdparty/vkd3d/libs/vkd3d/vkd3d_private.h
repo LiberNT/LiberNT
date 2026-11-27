@@ -1612,14 +1612,15 @@ struct d3d12_command_signature
     unsigned int internal_refcount;
 
     D3D12_COMMAND_SIGNATURE_DESC desc;
+    ID3D12RootSignature *root_signature;
 
     struct d3d12_device *device;
 
     struct vkd3d_private_store private_store;
 };
 
-HRESULT d3d12_command_signature_create(struct d3d12_device *device,
-        const D3D12_COMMAND_SIGNATURE_DESC *desc, struct d3d12_command_signature **signature);
+HRESULT d3d12_command_signature_create(struct d3d12_device *device, const D3D12_COMMAND_SIGNATURE_DESC *desc,
+        ID3D12RootSignature *root_signature, struct d3d12_command_signature **signature);
 struct d3d12_command_signature *unsafe_impl_from_ID3D12CommandSignature(ID3D12CommandSignature *iface);
 
 /* NULL resources */
