@@ -1249,7 +1249,7 @@ public:
     }
     HRESULT CreateSharedHandle(const SECURITY_ATTRIBUTES *attributes, DWORD access, const WCHAR *name, HANDLE *out)
     {
-        if (!out) return E_INVALIDARG;
+        if (!out) return DXGI_ERROR_INVALID_CALL;
         *out = NULL;
         if (!(desc.MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE)) return E_INVALIDARG;
         NativeLock guard(device);
@@ -2951,7 +2951,7 @@ HRESULT STDMETHODCALLTYPE NativeTextureResource::GetSharedHandle(HANDLE *out)
 HRESULT STDMETHODCALLTYPE NativeTextureResource::CreateSharedHandle(const SECURITY_ATTRIBUTES *attributes, DWORD access,
         const WCHAR *name, HANDLE *out)
 {
-    if (!out) return E_INVALIDARG;
+    if (!out) return DXGI_ERROR_INVALID_CALL;
     *out = NULL;
     D3D11_RESOURCE_DIMENSION dimension;
     texture->GetType(&dimension);
@@ -3862,7 +3862,7 @@ HRESULT NativeDevice::CreateTexture(const D3D11_TEXTURE2D_DESC *input,
     if ((input->MiscFlags & D3D11_RESOURCE_MISC_SHARED_NTHANDLE)
             && !(input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))) return E_INVALIDARG;
     if ((input->MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX))
-            && (input->Usage != D3D11_USAGE_DEFAULT || input->CPUAccessFlags || input->SampleDesc.Count != 1)) return E_INVALIDARG;
+            && (input->Usage != D3D11_USAGE_DEFAULT || input->CPUAccessFlags)) return E_INVALIDARG;
     UINT maximum_mips = 1;
     for (UINT dimension = max(input->Width, input->Height); dimension > 1; dimension >>= 1) ++maximum_mips;
     UINT mip_count = input->MipLevels ? input->MipLevels : maximum_mips;
@@ -4054,6 +4054,11 @@ HRESULT NativeDevice::OpenSharedResourceData(D3DKMT_OPENRESOURCE &open, const Na
     }
 }
 
+static bool NativeSharedHandleInvalid(NTSTATUS status)
+{
+    return status == STATUS_INVALID_HANDLE || status == STATUS_INVALID_PARAMETER || status == STATUS_OBJECT_TYPE_MISMATCH;
+}
+
 HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, REFIID iid, void **out)
 {
     if (!functions.pfnCalcPrivateOpenedResourceSize || !functions.pfnOpenResource) return E_NOTIMPL;
@@ -4068,13 +4073,17 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
         nt_query.hDevice = km_device;
         nt_query.hNtHandle = nt_handle;
         NTSTATUS status = D3DKMTQueryResourceInfoFromNtHandle(&nt_query);
-        hr = status == STATUS_INVALID_HANDLE ? E_INVALIDARG : StatusToHresult(status);
+        hr = NativeSharedHandleInvalid(status) ? E_INVALIDARG : StatusToHresult(status);
         query.PrivateRuntimeDataSize = nt_query.PrivateRuntimeDataSize;
         query.TotalPrivateDriverDataSize = nt_query.TotalPrivateDriverDataSize;
         query.ResourcePrivateDriverDataSize = nt_query.ResourcePrivateDriverDataSize;
         query.NumAllocations = nt_query.NumAllocations;
     }
-    else hr = StatusToHresult(D3DKMTQueryResourceInfo(&query));
+    else
+    {
+        NTSTATUS status = D3DKMTQueryResourceInfo(&query);
+        hr = NativeSharedHandleInvalid(status) ? E_INVALIDARG : StatusToHresult(status);
+    }
     if (FAILED(hr)) return hr;
     if ((query.PrivateRuntimeDataSize != sizeof(NativeSharedTextureData)
             && query.PrivateRuntimeDataSize != sizeof(NativeSharedResourceData)
