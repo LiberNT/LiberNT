@@ -1873,7 +1873,14 @@ HRESULT Native12CreateDevice(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_level,
     IDXGIAdapter *selected = NULL;
     HRESULT hr;
 
-    if (minimum_level < D3D_FEATURE_LEVEL_11_0) return E_INVALIDARG;
+    switch (minimum_level)
+    {
+        case D3D_FEATURE_LEVEL_1_0_CORE: case D3D_FEATURE_LEVEL_11_0: case D3D_FEATURE_LEVEL_11_1:
+        case D3D_FEATURE_LEVEL_12_0: case D3D_FEATURE_LEVEL_12_1: case D3D_FEATURE_LEVEL_12_2:
+            break;
+        default:
+            return E_INVALIDARG;
+    }
     if (adapter)
     {
         if (FAILED(hr = adapter->QueryInterface(IID_IDXGIAdapter, reinterpret_cast<void **>(&selected))))

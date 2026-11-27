@@ -21,6 +21,7 @@ extern void func_createlayout(void);
 extern void func_ddibuild(void);
 extern void func_descheap(void);
 extern void func_device(void);
+extern void func_devlevel(void);
 extern void func_dred(void);
 extern void func_factory(void);
 extern void func_fencekill(void);
@@ -74,6 +75,7 @@ const struct test winetest_testlist[] =
     { "ddibuild", func_ddibuild },
     { "descheap", func_descheap },
     { "device", func_device },
+    { "devlevel", func_devlevel },
     { "dred", func_dred },
     { "factory", func_factory },
     { "fencekill", func_fencekill },

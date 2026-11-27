@@ -13,6 +13,7 @@ list(APPEND SOURCE
     ddibuild.cpp
     descheap.cpp
     device.cpp
+    devlevel.cpp
     dred.cpp
     factory.cpp
     fencekill.cpp
