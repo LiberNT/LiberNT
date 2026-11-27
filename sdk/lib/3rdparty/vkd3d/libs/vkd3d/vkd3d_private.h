@@ -1677,9 +1677,13 @@ struct vkd3d_uav_clear_state
 
     VkPipeline predicate_latch;
     VkPipeline predicate_copy;
+
+    struct vkd3d_mutex pipeline_mutex;
 };
 
 HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device);
+VkPipeline vkd3d_uav_clear_state_get_pipeline(struct vkd3d_uav_clear_state *state, struct d3d12_device *device,
+        VkPipeline *pipeline);
 void vkd3d_uav_clear_state_cleanup(struct vkd3d_uav_clear_state *state, struct d3d12_device *device);
 
 struct desc_object_cache_head
