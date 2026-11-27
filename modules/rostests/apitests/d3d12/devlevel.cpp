@@ -39,6 +39,14 @@ START_TEST(devlevel)
     supported.NumFeatureLevels = ARRAYSIZE(levels);
     supported.pFeatureLevelsRequested = levels;
     supported.MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0);
+    supported.pFeatureLevelsRequested = NULL;
+    supported.MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0xcdcdcdcd);
+    hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
+    ok(hr == E_INVALIDARG, "no level list: %#lx\n", hr);
+    ok(supported.MaxSupportedFeatureLevel == static_cast<D3D_FEATURE_LEVEL>(0xcdcdcdcd), "no level list: level %#x\n",
+            supported.MaxSupportedFeatureLevel);
+    supported.pFeatureLevelsRequested = levels;
+    supported.MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0);
     hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
     ok(hr == S_OK, "CheckFeatureSupport returned %#lx\n", hr);
     for (UINT i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(levels); ++i)
