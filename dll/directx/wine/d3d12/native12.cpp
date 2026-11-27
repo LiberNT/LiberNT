@@ -1468,17 +1468,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_FORMAT_SUPPORT *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            if (caps->Format == DXGI_FORMAT_UNKNOWN)
+            UINT ddi_support = 0, support1 = 0, support2 = 0;
+            if (caps->Format != DXGI_FORMAT_UNKNOWN)
             {
-                caps->Support1 = D3D12_FORMAT_SUPPORT1_BUFFER;
-                caps->Support2 = D3D12_FORMAT_SUPPORT2_NONE;
-                return S_OK;
+                functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
+                Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
             }
-            UINT ddi_support = 0;
-            functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
-            Native12FormatSupport(caps->Format, ddi_support, !!options.OutputMergerLogicOp,
-                    options.TiledResourcesTier != 0, &caps->Support1, &caps->Support2);
-            return caps->Support1 || caps->Support2 ? S_OK : E_FAIL;
+            return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
+                    options.TiledResourcesTier != 0);
         }
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {

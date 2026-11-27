@@ -62,6 +62,9 @@ BOOL d3d12_runtime_valid_feature_level(D3D_FEATURE_LEVEL level);
 HRESULT d3d12_runtime_feature_levels(D3D12_FEATURE_DATA_FEATURE_LEVELS *data, D3D_FEATURE_LEVEL device_level);
 
 BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info);
+BOOL d3d12_runtime_format_allows(DXGI_FORMAT format, UINT support1);
+HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL known, UINT support1,
+        UINT support2, BOOL logic_op, BOOL tiled);
 DXGI_FORMAT d3d12_format_family(DXGI_FORMAT format);
 BOOL d3d12_format_is_typeless(DXGI_FORMAT format);
 BOOL d3d12_format_is_depth(DXGI_FORMAT format);

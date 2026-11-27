@@ -4166,6 +4166,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             VkFormatFeatureFlagBits image_features;
             const struct vkd3d_format *format;
             VkFormatProperties properties;
+            HRESULT hr;
 
             if (feature_data_size != sizeof(*data))
             {
@@ -4175,17 +4176,14 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             data->Support1 = D3D12_FORMAT_SUPPORT1_NONE;
             data->Support2 = D3D12_FORMAT_SUPPORT2_NONE;
-            if (data->Format == DXGI_FORMAT_UNKNOWN)
-            {
-                data->Support1 = D3D12_FORMAT_SUPPORT1_BUFFER;
-                return S_OK;
-            }
-            if (!(format = vkd3d_get_format(device, data->Format, false)))
+            format = NULL;
+            if (data->Format != DXGI_FORMAT_UNKNOWN && !(format = vkd3d_get_format(device, data->Format, false)))
                 format = vkd3d_get_format(device, data->Format, true);
             if (!format)
             {
-                FIXME("Unhandled format %#x.\n", data->Format);
-                return E_INVALIDARG;
+                if (data->Format != DXGI_FORMAT_UNKNOWN)
+                    WARN("Unhandled format %#x.\n", data->Format);
+                return d3d12_runtime_format_support(data, FALSE, 0, 0, FALSE, FALSE);
             }
 
             VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
@@ -4195,8 +4193,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_BUFFER;
             if (properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_IA_VERTEX_BUFFER;
-            if (data->Format == DXGI_FORMAT_R16_UINT || data->Format == DXGI_FORMAT_R32_UINT)
-                data->Support1 |= D3D12_FORMAT_SUPPORT1_IA_INDEX_BUFFER;
             if (image_features)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_TEXTURE1D | D3D12_FORMAT_SUPPORT1_TEXTURE2D
                         | D3D12_FORMAT_SUPPORT1_TEXTURE3D | D3D12_FORMAT_SUPPORT1_TEXTURECUBE;
@@ -4241,8 +4237,11 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             vkd3d_restrict_format_support_for_feature_level(data);
 
+            hr = d3d12_runtime_format_support(data, TRUE, data->Support1, data->Support2,
+                    device->feature_options.OutputMergerLogicOp,
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED);
             TRACE("Format %#x, support1 %#x, support2 %#x.\n", data->Format, data->Support1, data->Support2);
-            return S_OK;
+            return hr;
         }
 
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
