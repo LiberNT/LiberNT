@@ -1424,7 +1424,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
             caps->TileBasedRenderer = !!architecture.TileBasedDeferredRenderer;
             caps->UMA = !!memory.UMA;
             caps->CacheCoherentUMA = !!memory.CacheCoherent;
-            caps->IsolatedMMU = TRUE;
+            caps->IsolatedMMU = d3d12_runtime_isolated_mmu(km_adapter);
             return S_OK;
         }
         case D3D12_FEATURE_FEATURE_LEVELS:

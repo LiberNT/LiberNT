@@ -151,6 +151,7 @@ BOOL d3d12_runtime_check_sampler(const struct d3d12_runtime *runtime, const D3D1
 
 HRESULT d3d12_runtime_root_signature_feature(const D3D12_FEATURE_DATA_ROOT_SIGNATURE *data);
 UINT d3d12_runtime_process_va_bits(UINT km_adapter, UINT resource_bits);
+BOOL d3d12_runtime_isolated_mmu(UINT km_adapter);
 HRESULT d3d12_runtime_session_types(const struct d3d12_runtime *runtime,
         const D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *data);
 HRESULT d3d12_runtime_queue_priority(D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *data);
