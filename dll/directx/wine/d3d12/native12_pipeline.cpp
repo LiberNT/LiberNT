@@ -36,14 +36,37 @@ static HRESULT Native12AddRegisterRange(Native12RegisterRange *ranges, UINT capa
     return S_OK;
 }
 
-static HRESULT Native12ValidateRootSignature(const D3D12_ROOT_SIGNATURE_DESC2 *desc)
+static bool Native12ValidRootParameterFlags(const D3D12_ROOT_PARAMETER1 *parameter, bool mesh)
+{
+    if (parameter->ShaderVisibility > (mesh ? D3D12_SHADER_VISIBILITY_MESH : D3D12_SHADER_VISIBILITY_PIXEL)) return false;
+    if (parameter->ParameterType == D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS) return true;
+    if (parameter->ParameterType != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE) return static_cast<UINT>(parameter->Descriptor.Flags) <= 0xffff;
+    for (UINT i = 0; i < parameter->DescriptorTable.NumDescriptorRanges; ++i)
+    {
+        const D3D12_DESCRIPTOR_RANGE1 &range = parameter->DescriptorTable.pDescriptorRanges[i];
+
+        if (range.RangeType > D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER
+                || static_cast<UINT>(range.Flags)
+                > (static_cast<UINT>(D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_STATIC_KEEPING_BUFFER_BOUNDS_CHECKS) << 1) - 1)
+            return false;
+    }
+    return true;
+}
+
+static HRESULT Native12ValidateRootSignature(const D3D12_ROOT_SIGNATURE_DESC2 *desc, bool mesh)
 {
     UINT capacity = desc->NumStaticSamplers, count = 0, cost = 0;
     HRESULT hr = S_OK;
 
+    if (static_cast<UINT>(desc->Flags) > 0xffff || (desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE))
+        return E_FAIL;
     for (UINT i = 0; i < desc->NumParameters; ++i)
+    {
+        if (!Native12ValidRootParameterFlags(&desc->pParameters[i], mesh)) return E_FAIL;
         capacity += desc->pParameters[i].ParameterType == D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE
                 ? desc->pParameters[i].DescriptorTable.NumDescriptorRanges : 1;
+    }
+    /* TODO: check the filters, address modes and visibility of static samplers */
     if (!capacity) return S_OK;
     Native12RegisterRange *ranges = static_cast<Native12RegisterRange *>(
             HeapAlloc(GetProcessHeap(), 0, capacity * sizeof(*ranges)));
@@ -71,7 +94,7 @@ static HRESULT Native12ValidateRootSignature(const D3D12_ROOT_SIGNATURE_DESC2 *d
                             || (unbounded && range.OffsetInDescriptorsFromTableStart
                             == D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND))
                     {
-                        hr = E_INVALIDARG;
+                        hr = E_FAIL;
                         break;
                     }
                     table_offset = start + range.NumDescriptors;
@@ -121,7 +144,7 @@ static HRESULT Native12ValidateRootSignature(const D3D12_ROOT_SIGNATURE_DESC2 *d
                 continue;
             if (a.base < b.base + b.count && b.base < a.base + a.count)
             {
-                hr = E_INVALIDARG;
+                hr = E_FAIL;
                 break;
             }
         }
@@ -145,7 +168,8 @@ HRESULT Native12RootSignature::Initialize(const void *bytecode, SIZE_T length)
     }
 
     const D3D12_ROOT_SIGNATURE_DESC2 *source = &versioned->Desc_1_2;
-    if (FAILED(hr = Native12ValidateRootSignature(source)))
+    if (FAILED(hr = Native12ValidateRootSignature(source, device->options.MeshShaderTier
+            != D3D12DDI_MESH_SHADER_TIER_NOT_SUPPORTED)))
     {
         deserializer->Release();
         return hr;
@@ -330,15 +354,48 @@ HRESULT STDMETHODCALLTYPE Native12RootSignature::QueryInterface(REFIID iid, void
     return E_NOINTERFACE;
 }
 
-HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *bytecode, SIZE_T length,
+static HRESULT Native12CheckRootSignatureContainer(const void *bytecode, SIZE_T length)
+{
+    const BYTE *data = static_cast<const BYTE *>(bytecode);
+    UINT size, parts, offset;
+
+    if (length < 32 || memcmp(data, "DXBC", 4)) return E_FAIL;
+    memcpy(&size, data + 24, sizeof(size));
+    memcpy(&parts, data + 28, sizeof(parts));
+    if (size != length || parts > (length - 32) / sizeof(UINT)) return E_INVALIDARG;
+    for (UINT i = 0; i < parts; ++i)
+    {
+        memcpy(&offset, data + 32 + i * sizeof(UINT), sizeof(offset));
+        if (offset <= length - 8 && !memcmp(data + offset, "RTS0", 4)) return S_OK;
+    }
+    return E_FAIL;
+}
+
+static bool Native12SameRootSignature(const BYTE *cached, const void *bytecode, SIZE_T length)
+{
+    /* The container checksum, bytes 4 to 19, does not identify the root signature. */
+    static const SIZE_T checksum_start = 4, checksum_end = 20;
+    const BYTE *data = static_cast<const BYTE *>(bytecode);
+
+    if (length < checksum_end) return !memcmp(cached, data, length);
+    return !memcmp(cached, data, checksum_start)
+            && !memcmp(cached + checksum_end, data + checksum_end, length - checksum_end);
+}
+
+HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT node_mask, const void *bytecode, SIZE_T length,
         REFIID iid, void **out)
 {
-    if (!bytecode || !length || !out) return E_INVALIDARG;
-    *out = NULL;
+    HRESULT hr;
+
+    if (out) *out = NULL;
+    if (!ValidNodeMask(node_mask)) return E_INVALIDARG;
+    if (!bytecode || !length) return E_FAIL;
+    if (FAILED(hr = Native12CheckRootSignatureContainer(bytecode, length))) return hr;
     AcquireSRWLockExclusive(&root_signature_lock);
     for (Native12RootSignature *cached = root_signatures; cached; cached = cached->next_cached)
     {
-        if (cached->cached_size != length || memcmp(cached->cached_bytecode, bytecode, length)) continue;
+        if (cached->cached_size != length || !Native12SameRootSignature(cached->cached_bytecode, bytecode, length))
+            continue;
         LONG count = cached->references;
         while (count > 0)
         {
@@ -348,7 +405,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *
         }
         if (count <= 0) continue;
         ReleaseSRWLockExclusive(&root_signature_lock);
-        HRESULT hr = cached->QueryInterface(iid, out);
+        hr = out ? cached->QueryInterface(iid, out) : S_FALSE;
         cached->Release();
         return hr;
     }
@@ -356,7 +413,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *
 
     Native12RootSignature *signature = new Native12RootSignature(this);
     if (!signature) return E_OUTOFMEMORY;
-    HRESULT hr = signature->Initialize(bytecode, length);
+    hr = signature->Initialize(bytecode, length);
     if (SUCCEEDED(hr) && (signature->cached_bytecode = static_cast<BYTE *>(HeapAlloc(GetProcessHeap(), 0, length))))
     {
         memcpy(signature->cached_bytecode, bytecode, length);
@@ -366,7 +423,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateRootSignature(UINT, const void *
         root_signatures = signature;
         ReleaseSRWLockExclusive(&root_signature_lock);
     }
-    if (SUCCEEDED(hr)) hr = signature->QueryInterface(iid, out);
+    if (SUCCEEDED(hr)) hr = out ? signature->QueryInterface(iid, out) : S_FALSE;
     signature->Release();
     return hr;
 }

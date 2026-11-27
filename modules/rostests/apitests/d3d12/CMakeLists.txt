@@ -26,6 +26,7 @@ list(APPEND SOURCE
     raster.cpp
     relaxed.cpp
     renderpass.cpp
+    rootblob.cpp
     rootsig.cpp
     rootstate.cpp
     sharedfence.cpp
