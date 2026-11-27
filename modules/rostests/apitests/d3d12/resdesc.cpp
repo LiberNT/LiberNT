@@ -1,0 +1,147 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     CreateCommittedResource checks sizes, resource flags, texture states, clear values and nodes
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include "d3d12_apitest.h"
+
+static HRESULT Create(ID3D12Device *device, const D3D12_HEAP_PROPERTIES *heap, const D3D12_RESOURCE_DESC *desc,
+        UINT state, const D3D12_CLEAR_VALUE *clear)
+{
+    ID3D12Resource *resource = NULL;
+    HRESULT hr;
+
+    hr = device->CreateCommittedResource(heap, D3D12_HEAP_FLAG_NONE, desc, static_cast<D3D12_RESOURCE_STATES>(state),
+            clear, __uuidof(ID3D12Resource), reinterpret_cast<void **>(&resource));
+    ok((resource != NULL) == SUCCEEDED(hr), "resource %p, hr %#lx\n", resource, hr);
+    if (resource) resource->Release();
+    return hr;
+}
+
+static void FillTexture(D3D12_RESOURCE_DESC *desc, DXGI_FORMAT format, UINT flags)
+{
+    memset(desc, 0, sizeof(*desc));
+    desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc->Width = 32;
+    desc->Height = 32;
+    desc->DepthOrArraySize = 1;
+    desc->MipLevels = 1;
+    desc->Format = format;
+    desc->SampleDesc.Count = 1;
+    desc->Flags = static_cast<D3D12_RESOURCE_FLAGS>(flags);
+}
+
+START_TEST(resdesc)
+{
+    D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+    D3D12_RESOURCE_DESC buffer = {}, texture;
+    D3D12_CLEAR_VALUE clear = {};
+    ID3D12Device *device;
+    HRESULT hr;
+
+    if (!(device = d3d12_test_create_device())) return;
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = 0;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "empty buffer: %#lx\n", hr);
+    buffer.Width = 256;
+    hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == S_OK, "small buffer: %#lx\n", hr);
+
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    texture.Width = 0;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "texture without width: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    texture.Height = 0;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "texture without height: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM, 0x200);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "resource flag 0x200: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM, 0x8000);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "resource flag 0x8000: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM,
+            static_cast<UINT>(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "render target and depth stencil: %#lx\n", hr);
+
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, NULL);
+    ok(hr == S_OK, "unordered access texture: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, NULL);
+    ok(hr == E_INVALIDARG, "unordered access without the flag: %#lx\n", hr);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_DEPTH_READ, NULL);
+    ok(hr == E_INVALIDARG, "depth read without the flag: %#lx\n", hr);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_INDEX_BUFFER, NULL);
+    ok(hr == E_INVALIDARG, "texture as index buffer: %#lx\n", hr);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, NULL);
+    ok(hr == S_OK, "shader resource texture: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_DEPTH_READ, NULL);
+    ok(hr == S_OK, "depth read: %#lx\n", hr);
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, NULL);
+    ok(hr == E_INVALIDARG, "depth texture in unordered access: %#lx\n", hr);
+
+    clear.Format = DXGI_FORMAT_D32_FLOAT;
+    clear.DepthStencil.Depth = 0.5f;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear);
+    ok(hr == S_OK, "depth clear value: %#lx\n", hr);
+    clear.DepthStencil.Depth = 1.5f;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear);
+    ok(hr == E_INVALIDARG, "depth clear value past 1: %#lx\n", hr);
+    clear.DepthStencil.Depth = -0.5f;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_DEPTH_WRITE, &clear);
+    ok(hr == E_INVALIDARG, "negative depth clear value: %#lx\n", hr);
+
+    FillTexture(&texture, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    memset(&clear, 0, sizeof(clear));
+    clear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear);
+    ok(hr == S_OK, "colour clear value: %#lx\n", hr);
+    clear.Format = DXGI_FORMAT_R32_FLOAT;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear);
+    ok(hr == E_INVALIDARG, "clear value of another family: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R16G16B16A16_FLOAT, 0);
+    clear.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_COMMON, &clear);
+    ok(hr == E_INVALIDARG, "clear value without a target flag: %#lx\n", hr);
+    FillTexture(&texture, DXGI_FORMAT_R16G16B16A16_TYPELESS, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    clear.Format = DXGI_FORMAT_R16G16B16A16_UNORM;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear);
+    ok(hr == S_OK, "typeless resource, typed clear value: %#lx\n", hr);
+    clear.Format = DXGI_FORMAT_R16G16B16A16_TYPELESS;
+    hr = Create(device, &heap, &texture, D3D12_RESOURCE_STATE_RENDER_TARGET, &clear);
+    ok(hr == E_INVALIDARG, "typeless clear value: %#lx\n", hr);
+
+    buffer.Width = 256;
+    heap.CreationNodeMask = 1;
+    heap.VisibleNodeMask = 1;
+    hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == S_OK, "node 1: %#lx\n", hr);
+    heap.CreationNodeMask = 2;
+    heap.VisibleNodeMask = 2;
+    hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "node 2: %#lx\n", hr);
+    heap.CreationNodeMask = 1;
+    heap.VisibleNodeMask = 3;
+    hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "visible on a missing node: %#lx\n", hr);
+    heap.CreationNodeMask = 0;
+    heap.VisibleNodeMask = 2;
+    hr = Create(device, &heap, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL);
+    ok(hr == E_INVALIDARG, "visible only on a missing node: %#lx\n", hr);
+
+    hr = device->GetDeviceRemovedReason();
+    ok(hr == S_OK, "removed reason %#lx\n", hr);
+    device->Release();
+}

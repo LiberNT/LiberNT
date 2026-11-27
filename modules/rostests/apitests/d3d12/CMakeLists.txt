@@ -31,6 +31,7 @@ list(APPEND SOURCE
     raster.cpp
     relaxed.cpp
     renderpass.cpp
+    resdesc.cpp
     rootblob.cpp
     rootsig.cpp
     rootstate.cpp
