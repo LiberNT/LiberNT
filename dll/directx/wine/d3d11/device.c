@@ -5017,6 +5017,13 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource(ID3D11Device5 *
 {
     FIXME("iface %p, resource %p, iid %s, out %p stub!\n", iface, resource, debugstr_guid(iid), out);
 
+#ifdef __REACTOS__
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    if (!resource)
+        return E_INVALIDARG;
+#endif
     return E_NOTIMPL;
 }
 
@@ -5984,6 +5991,13 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_OpenSharedResource1(ID3D11Device5 
 {
     FIXME("iface %p, handle %p, iid %s, resource %p stub!\n", iface, handle, debugstr_guid(iid), resource);
 
+#ifdef __REACTOS__
+    if (!resource)
+        return E_INVALIDARG;
+    *resource = NULL;
+    if (!handle)
+        return E_INVALIDARG;
+#endif
     return E_NOTIMPL;
 }
 

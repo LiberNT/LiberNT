@@ -65,6 +65,14 @@ START_TEST(share_rules)
         if (opener) opener->Release();
         return;
     }
+    hr = opener->OpenSharedResource(NULL, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&opened));
+    ok(hr == E_INVALIDARG && !opened, "NULL handle: %#lx\n", hr);
+    hr = opener->OpenSharedResource(reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(0x40001234)),
+            __uuidof(ID3D11Texture2D), NULL);
+    ok(hr == E_INVALIDARG, "no output: %#lx\n", hr);
+    hr = opener->OpenSharedResource1(NULL, __uuidof(ID3D11Texture2D), reinterpret_cast<void **>(&opened));
+    ok(hr == E_INVALIDARG && !opened, "NULL NT handle: %#lx\n", hr);
+
     texture = CreateShared(creator, D3D11_RESOURCE_MISC_SHARED, 1);
     if (!texture || !SharedHandle(texture))
     {
