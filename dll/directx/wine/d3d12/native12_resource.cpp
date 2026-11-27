@@ -835,6 +835,11 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
     desc.MipLevels = Native12MipLevels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
     if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
+    UINT denied = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? D3D12_HEAP_FLAG_DENY_BUFFERS
+            : desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+            ? D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES;
+    if ((offset % desc.Alignment) || desc.Alignment > parent->desc.Alignment || (parent->desc.Flags & denied))
+        return E_INVALIDARG;
     heap = parent;
     heap->AddInternal();
     heap_offset = offset;
@@ -851,7 +856,8 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
     device->functions.pfnCheckResourceAllocationInfo(device->driver_device, &resource_args,
             D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE, static_cast<UINT32>(desc.Alignment), 1, &allocation);
     if (!allocation.ResourceDataSize || allocation.ResourceDataSize == ~(UINT64)0) return E_INVALIDARG;
-    if (offset + allocation.ResourceDataSize > parent->desc.SizeInBytes) return E_INVALIDARG;
+    if (offset > parent->desc.SizeInBytes || allocation.ResourceDataSize > parent->desc.SizeInBytes - offset)
+        return E_INVALIDARG;
     resource_args.Layout = allocation.Layout;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.hResource = parent->buffer;
     resource_args.ReuseBufferGPUVA.BaseAddress.UMD.Offset = offset;
