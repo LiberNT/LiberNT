@@ -3896,6 +3896,40 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandAllocator(ID3D12Devic
             command_allocator);
 }
 
+static HRESULT d3d12_device_check_input_layout(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc)
+{
+    const struct vkd3d_shader_code dxbc = {desc->VS.pShaderBytecode, desc->VS.BytecodeLength};
+    struct d3d12_runtime_signature_element *elements;
+    struct d3d12_runtime_signature inputs = {0};
+    struct vkd3d_shader_signature signature;
+    struct d3d12_root_signature *root;
+    unsigned int i;
+    BOOL valid;
+
+    if (!(root = unsafe_impl_from_ID3D12RootSignature(desc->pRootSignature)))
+        return S_OK;
+    if (vkd3d_shader_parse_input_signature(&dxbc, &signature, NULL) < 0)
+        return S_OK;
+    if (!(elements = vkd3d_calloc(max(signature.element_count, 1), sizeof(*elements))))
+    {
+        vkd3d_shader_free_shader_signature(&signature);
+        return E_OUTOFMEMORY;
+    }
+    for (i = 0; i < signature.element_count; ++i)
+    {
+        elements[i].name = signature.elements[i].semantic_name;
+        elements[i].index = signature.elements[i].semantic_index;
+        elements[i].system_value = signature.elements[i].sysval_semantic;
+    }
+    inputs.count = signature.element_count;
+    inputs.elements = elements;
+    valid = d3d12_runtime_valid_input_layout(&desc->InputLayout, &inputs,
+            !!(root->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT));
+    vkd3d_free(elements);
+    vkd3d_shader_free_shader_signature(&signature);
+    return valid ? S_OK : E_INVALIDARG;
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12Device14 *iface,
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID riid, void **pipeline_state)
 {
@@ -3908,6 +3942,10 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12
 
     if (!desc)
         return E_INVALIDARG;
+    if (FAILED(hr = d3d12_runtime_check_graphics_pipeline(&device->validation, desc, FALSE, FALSE)))
+        return hr;
+    if (FAILED(hr = d3d12_device_check_input_layout(desc)))
+        return hr;
 
     if (FAILED(hr = d3d12_pipeline_state_create_graphics(device, desc, &object)))
         return hr;
@@ -3926,8 +3964,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateComputePipelineState(ID3D12D
     TRACE("iface %p, desc %p, riid %s, pipeline_state %p.\n",
             iface, desc, debugstr_guid(riid), pipeline_state);
 
-    if (!desc)
-        return E_INVALIDARG;
+    if (FAILED(hr = d3d12_runtime_check_compute_pipeline(&device->validation, desc)))
+        return hr;
 
     if (FAILED(hr = d3d12_pipeline_state_create_compute(device, desc, &object)))
         return hr;
@@ -5913,6 +5951,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePipelineState(ID3D12Device14
 
     if (!pipeline_state)
         return E_INVALIDARG;
+    /* TODO: apply the shared pipeline description and input layout checks to pipeline state streams */
     if (FAILED(hr = d3d12_pipeline_state_create(device, desc, &object)))
     {
         if (pipeline_state)

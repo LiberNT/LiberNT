@@ -717,100 +717,29 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
 
 static UINT Native12FormatBytes(DXGI_FORMAT format)
 {
-    struct d3d12_format_info info = {};
-    return d3d12_format_get_info(format, &info) ? info.block_bytes : 0;
-}
-
-static UINT Native12ElementAlignment(DXGI_FORMAT format)
-{
-    UINT bytes = Native12FormatBytes(format);
-
-    return bytes && bytes < sizeof(UINT) ? bytes : sizeof(UINT);
+    return d3d12_runtime_format_bytes(format);
 }
 
 static UINT Native12ElementOffset(const D3D12_INPUT_ELEMENT_DESC *element, UINT next)
 {
-    UINT alignment = Native12ElementAlignment(element->Format);
-
-    return element->AlignedByteOffset == D3D12_APPEND_ALIGNED_ELEMENT ? (next + alignment - 1) & ~(alignment - 1)
-            : element->AlignedByteOffset;
-}
-
-static bool Native12FedInput(const D3D12_INPUT_LAYOUT_DESC *layout, const char *name, UINT index)
-{
-    for (UINT i = 0; i < layout->NumElements; ++i)
-    {
-        if (layout->pInputElementDescs[i].SemanticIndex == index
-                && !_stricmp(layout->pInputElementDescs[i].SemanticName, name))
-            return true;
-    }
-    return false;
+    return d3d12_runtime_element_offset(element, next);
 }
 
 static bool Native12ValidInputLayout(const D3D12_INPUT_LAYOUT_DESC *layout, const Native12Signature &inputs,
         bool assembler)
 {
-    UINT classes[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], rates[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
-    UINT next[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], moduli[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
-    UINT residues[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT], used = 0;
+    struct d3d12_runtime_signature_element elements[D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT * 2];
+    struct d3d12_runtime_signature signature = { 0, elements };
 
-    if (layout->NumElements > D3D12_IA_VERTEX_INPUT_STRUCTURE_ELEMENT_COUNT
-            || (layout->NumElements && (!assembler || !layout->pInputElementDescs)))
-        return false;
-    for (UINT i = 0; i < layout->NumElements; ++i)
+    if (inputs.count > ARRAYSIZE(elements)) return false;
+    for (UINT i = 0; i < inputs.count; ++i)
     {
-        const D3D12_INPUT_ELEMENT_DESC *element = &layout->pInputElementDescs[i];
-        SIZE_T length = element->SemanticName ? strlen(element->SemanticName) : 0;
-        UINT slot = element->InputSlot, alignment, offset, residue;
-
-        if (!length || (element->SemanticName[length - 1] >= '0' && element->SemanticName[length - 1] <= '9')
-                || slot >= D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT
-                || element->InputSlotClass > D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA
-                || (element->InputSlotClass == D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA
-                && element->InstanceDataStepRate)
-                || !Native12VertexFormat(element->Format))
-            return false;
-        for (UINT j = 0; j < i; ++j)
-        {
-            if (element->SemanticIndex == layout->pInputElementDescs[j].SemanticIndex
-                    && !_stricmp(element->SemanticName, layout->pInputElementDescs[j].SemanticName))
-                return false;
-        }
-        if (!(used & (1u << slot)))
-        {
-            used |= 1u << slot;
-            classes[slot] = element->InputSlotClass;
-            rates[slot] = element->InstanceDataStepRate;
-            next[slot] = 0;
-            moduli[slot] = 1;
-            residues[slot] = 0;
-        }
-        else if (classes[slot] != static_cast<UINT>(element->InputSlotClass)
-                || rates[slot] != element->InstanceDataStepRate)
-        {
-            return false;
-        }
-        alignment = Native12ElementAlignment(element->Format);
-        offset = Native12ElementOffset(element, next[slot]);
-        next[slot] = offset + Native12FormatBytes(element->Format);
-        /* Some start address of the slot must align every element of it. */
-        residue = (alignment - offset % alignment) % alignment;
-        if (alignment <= moduli[slot])
-        {
-            if (residues[slot] % alignment != residue) return false;
-            continue;
-        }
-        if (residue % moduli[slot] != residues[slot]) return false;
-        moduli[slot] = alignment;
-        residues[slot] = residue;
+        elements[i].name = inputs.names[i];
+        elements[i].index = inputs.indices[i];
+        elements[i].system_value = inputs.entries[i].SystemValue;
     }
-    for (UINT j = 0; j < inputs.count; ++j)
-    {
-        if (inputs.entries[j].SystemValue == D3D10_SB_NAME_UNDEFINED
-                && !Native12FedInput(layout, inputs.names[j], inputs.indices[j]))
-            return false;
-    }
-    return true;
+    signature.count = inputs.count;
+    return d3d12_runtime_valid_input_layout(layout, &signature, assembler);
 }
 
 static Native12RootSignature *Native12EmbeddedRootSignature(Native12Device *device, const D3D12_SHADER_BYTECODE &code)
@@ -826,12 +755,6 @@ static Native12RootSignature *Native12EmbeddedRootSignature(Native12Device *devi
     signature->AddInternal();
     signature->Release();
     return signature;
-}
-
-static bool Native12DualSourceBlend(D3D12_BLEND blend)
-{
-    return blend == D3D12_BLEND_SRC1_COLOR || blend == D3D12_BLEND_INV_SRC1_COLOR
-            || blend == D3D12_BLEND_SRC1_ALPHA || blend == D3D12_BLEND_INV_SRC1_ALPHA;
 }
 
 HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *input)
@@ -853,52 +776,12 @@ HRESULT Native12PipelineState::InitializeGraphics(const D3D12_GRAPHICS_PIPELINE_
     Native12ShaderCode mesh_code, amplification_code;
     bool mesh_pipeline = mesh_bytecode.pShaderBytecode && mesh_bytecode.BytecodeLength;
     bool stream_output = input->StreamOutput.NumEntries != 0;
-    const D3D12_BLEND_DESC &blend_input = input->BlendState;
     HRESULT hr;
 
-    if (input->NumRenderTargets > D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT || !device->ValidNodeMask(input->NodeMask)
-            || input->IBStripCutValue > D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF)
-        return E_INVALIDARG;
-    if (!mesh_pipeline && (input->PrimitiveTopologyType < D3D12_PRIMITIVE_TOPOLOGY_TYPE_POINT
-            || input->PrimitiveTopologyType > D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH))
-        return E_INVALIDARG;
-    if (input->Flags & ~(D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS
-            | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
-        return E_INVALIDARG;
-    if ((input->Flags & (D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS
-            | D3D12_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT))
-            && device->ddi_build < D3D12DDI_BUILD_VERSION_0099)
-        return E_INVALIDARG;
+    if (FAILED(hr = d3d12_runtime_check_graphics_pipeline(&device->validation, input, mesh_pipeline,
+            amplification_bytecode.BytecodeLength != 0)))
+        return hr;
     flags = input->Flags;
-    if (mesh_pipeline)
-    {
-        if (!device->options.MeshShaderTier || input->VS.BytecodeLength || input->HS.BytecodeLength
-                || input->DS.BytecodeLength || input->GS.BytecodeLength || stream_output
-                || input->InputLayout.NumElements)
-            return E_INVALIDARG;
-    }
-    else if (amplification_bytecode.BytecodeLength || !input->VS.pShaderBytecode || !input->VS.BytecodeLength)
-    {
-        return E_INVALIDARG;
-    }
-    if ((input->HS.pShaderBytecode || input->DS.pShaderBytecode)
-            && input->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH)
-        return E_INVALIDARG;
-    for (UINT i = 0; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
-    {
-        const D3D12_RENDER_TARGET_BLEND_DESC &target = blend_input.RenderTarget[blend_input.IndependentBlendEnable ? i : 0];
-        if (target.LogicOpEnable && (target.BlendEnable || blend_input.IndependentBlendEnable)) return E_INVALIDARG;
-        if (i >= input->NumRenderTargets && input->RTVFormats[i] != DXGI_FORMAT_UNKNOWN) return E_INVALIDARG;
-    }
-    const D3D12_RENDER_TARGET_BLEND_DESC &first_target = blend_input.RenderTarget[0];
-    if (first_target.BlendEnable && (Native12DualSourceBlend(first_target.SrcBlend)
-            || Native12DualSourceBlend(first_target.DestBlend) || Native12DualSourceBlend(first_target.SrcBlendAlpha)
-            || Native12DualSourceBlend(first_target.DestBlendAlpha)))
-    {
-        if (input->NumRenderTargets > 1) return E_INVALIDARG;
-        for (UINT i = 1; blend_input.IndependentBlendEnable && i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
-            if (blend_input.RenderTarget[i].BlendEnable) return E_INVALIDARG;
-    }
     if (FAILED(hr = PrepareDescription(input, NULL, input->CachedPSO)) || hash_only) return hr;
 
     if (input->pRootSignature)
@@ -1359,7 +1242,8 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateComputePipelineState(const D3D12
         REFIID iid, void **out)
 {
     if (out) *out = NULL;
-    if (!desc || !ValidNodeMask(desc->NodeMask)) return E_INVALIDARG;
+    HRESULT check = d3d12_runtime_check_compute_pipeline(&validation, desc);
+    if (FAILED(check)) return check;
     Native12PipelineState *pipeline = new Native12PipelineState(this);
     if (!pipeline) return E_OUTOFMEMORY;
     HRESULT hr = pipeline->InitializeCompute(desc);

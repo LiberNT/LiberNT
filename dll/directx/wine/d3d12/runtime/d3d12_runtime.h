@@ -24,6 +24,7 @@ struct d3d12_runtime
     UINT node_count;
     BOOL anisotropic_point_mip;
     BOOL mesh_shaders;
+    BOOL dynamic_pipeline_flags;
     UINT resource_heap_tier;
     BOOL uma;
     BOOL gpu_upload_heaps;
@@ -40,6 +41,19 @@ struct d3d12_runtime_root_signature
     UINT parameter_count;
     BYTE parameter_types[D3D12_MAX_ROOT_COST];
     UINT parameter_constants[D3D12_MAX_ROOT_COST];
+};
+
+struct d3d12_runtime_signature_element
+{
+    const char *name;
+    UINT index;
+    UINT system_value;
+};
+
+struct d3d12_runtime_signature
+{
+    UINT count;
+    const struct d3d12_runtime_signature_element *elements;
 };
 
 struct d3d12_format_info
@@ -99,6 +113,16 @@ UINT64 d3d12_resource_default_alignment(const D3D12_RESOURCE_DESC *desc);
 HRESULT d3d12_runtime_check_placement(const D3D12_HEAP_DESC *heap_desc, UINT64 offset, const D3D12_RESOURCE_DESC *desc);
 HRESULT d3d12_runtime_check_placement_size(const D3D12_HEAP_DESC *heap_desc, UINT64 offset, UINT64 size);
 void d3d12_runtime_report_heap_desc(D3D12_HEAP_DESC *desc);
+
+HRESULT d3d12_runtime_check_graphics_pipeline(const struct d3d12_runtime *runtime,
+        const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, BOOL mesh, BOOL amplification);
+HRESULT d3d12_runtime_check_compute_pipeline(const struct d3d12_runtime *runtime,
+        const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc);
+BOOL d3d12_runtime_valid_input_layout(const D3D12_INPUT_LAYOUT_DESC *layout,
+        const struct d3d12_runtime_signature *inputs, BOOL assembler);
+BOOL d3d12_runtime_vertex_format(DXGI_FORMAT format);
+UINT d3d12_runtime_format_bytes(DXGI_FORMAT format);
+UINT d3d12_runtime_element_offset(const D3D12_INPUT_ELEMENT_DESC *element, UINT next);
 
 HRESULT d3d12_runtime_check_query_heap(const struct d3d12_runtime *runtime, const D3D12_QUERY_HEAP_DESC *desc, void **out);
 HRESULT d3d12_runtime_check_command_signature(const struct d3d12_runtime *runtime, const D3D12_COMMAND_SIGNATURE_DESC *desc,

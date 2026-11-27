@@ -911,7 +911,6 @@ public:
 };
 
 
-bool Native12VertexFormat(DXGI_FORMAT format);
 void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, UINT *support1, UINT *support2);
 D3D12DDI_COMMAND_QUEUE_FLAGS Native12QueueFlags(D3D12_COMMAND_LIST_TYPE type);
 bool Native12VideoListError(HANDLE handle, HRESULT hr);

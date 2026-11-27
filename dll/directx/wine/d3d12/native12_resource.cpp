@@ -1270,15 +1270,6 @@ static D3D12DDI_CPU_DESCRIPTOR_HANDLE Native12Descriptor(D3D12_CPU_DESCRIPTOR_HA
     return result;
 }
 
-bool Native12VertexFormat(DXGI_FORMAT format)
-{
-    struct d3d12_format_info info = {};
-
-    return d3d12_format_is_shader_view(format) && !d3d12_format_is_compressed(format) && !d3d12_format_is_planar_video(format)
-            && !d3d12_format_is_packed_video(format) && d3d12_format_get_info(format, &info) && info.block_width == 1
-            && info.planes == 1;
-}
-
 void STDMETHODCALLTYPE Native12Device::CreateRenderTargetView(ID3D12Resource *input,
         const D3D12_RENDER_TARGET_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
