@@ -499,8 +499,15 @@ HRESULT WINAPI
 D3D12SerializeRootSignature(const D3D12_ROOT_SIGNATURE_DESC *root_signature_desc, D3D_ROOT_SIGNATURE_VERSION version,
                             ID3DBlob **blob, ID3DBlob **error_blob)
 {
+    UINT i;
+
     if (!root_signature_desc)
         return E_INVALIDARG;
+    for (i = 0; i < root_signature_desc->NumParameters; ++i)
+    {
+        if ((UINT)root_signature_desc->pParameters[i].ParameterType > D3D12_ROOT_PARAMETER_TYPE_UAV)
+            return E_INVALIDARG;
+    }
 
     return vkd3d_serialize_root_signature(root_signature_desc, version, blob, error_blob);
 }

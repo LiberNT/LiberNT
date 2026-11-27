@@ -46,6 +46,7 @@ extern void func_renderpass(void);
 extern void func_resdesc(void);
 extern void func_rootblob(void);
 extern void func_rootsig(void);
+extern void func_rsserial(void);
 extern void func_rootstate(void);
 extern void func_sampler(void);
 extern void func_sharedfence(void);
@@ -101,6 +102,7 @@ const struct test winetest_testlist[] =
     { "resdesc", func_resdesc },
     { "rootblob", func_rootblob },
     { "rootsig", func_rootsig },
+    { "rsserial", func_rsserial },
     { "rootstate", func_rootstate },
     { "sampler", func_sampler },
     { "sharedfence", func_sharedfence },
