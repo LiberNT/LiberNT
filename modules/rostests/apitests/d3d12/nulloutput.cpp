@@ -83,6 +83,10 @@ static void TestMemoryObjects(ID3D12Device *device)
     hr = device->CreateHeap(&heap, __uuidof(ID3D12Heap), NULL);
     ok(hr == E_INVALIDARG, "heap with 4K alignment: %#lx\n", hr);
     heap.Alignment = 0;
+    heap.SizeInBytes = 1ull << 40;
+    hr = device->CreateHeap(&heap, __uuidof(ID3D12Heap), NULL);
+    ok(hr == S_FALSE, "1 TiB heap: %#lx\n", hr);
+    heap.SizeInBytes = 65536;
 
     buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
     buffer.Width = 256;
