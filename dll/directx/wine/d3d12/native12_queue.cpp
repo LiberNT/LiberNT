@@ -636,7 +636,9 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandAllocator(D3D12_COMMAND_L
 HRESULT STDMETHODCALLTYPE Native12Device::CreateFence(UINT64 initial_value, D3D12_FENCE_FLAGS flags, REFIID iid,
         void **out)
 {
-    if (!out) return E_INVALIDARG;
+    if (flags & ~(D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER | D3D12_FENCE_FLAG_NON_MONITORED))
+        return E_INVALIDARG;
+    if (!out) return S_FALSE;
     *out = NULL;
     Native12Fence *fence = new Native12Fence(this);
     if (!fence) return E_OUTOFMEMORY;

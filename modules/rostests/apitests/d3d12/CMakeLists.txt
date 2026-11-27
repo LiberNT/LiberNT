@@ -24,6 +24,7 @@ list(APPEND SOURCE
     heapdesc.cpp
     heaps.cpp
     interfaces.cpp
+    nulloutput.cpp
     packedyuv.cpp
     pipeline.cpp
     pipelib.cpp
