@@ -3042,10 +3042,138 @@ static void STDMETHODCALLTYPE d3d11_device_context_SwapDeviceContextState(ID3D11
     wined3d_mutex_unlock();
 }
 
-static void STDMETHODCALLTYPE d3d11_device_context_ClearView(ID3D11DeviceContext4 *iface, ID3D11View *view,
-        const FLOAT color[4], const D3D11_RECT *rect, UINT num_rects)
+static BOOL d3d11_clear_view_extent(ID3D11Resource *resource, UINT mip, UINT *width, UINT *height)
 {
-    FIXME("iface %p, view %p, color %p, rect %p, num_rects %u stub!\n", iface, view, color, rect, num_rects);
+    D3D11_TEXTURE2D_DESC desc;
+    ID3D11Texture2D *texture;
+
+    if (FAILED(ID3D11Resource_QueryInterface(resource, &IID_ID3D11Texture2D, (void **)&texture)))
+        return FALSE;
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    ID3D11Texture2D_Release(texture);
+    *width = max(1, desc.Width >> mip);
+    *height = max(1, desc.Height >> mip);
+    return TRUE;
+}
+
+static BOOL d3d11_clear_view_rect(const D3D11_RECT *rect, UINT width, UINT height, RECT *clamped)
+{
+    clamped->left = max(rect->left, 0);
+    clamped->top = max(rect->top, 0);
+    clamped->right = min(rect->right, (LONG)width);
+    clamped->bottom = min(rect->bottom, (LONG)height);
+    return clamped->left < clamped->right && clamped->top < clamped->bottom;
+}
+
+static void d3d11_device_context_clear_rtv_rects(struct d3d11_device_context *context, struct d3d_rendertarget_view *view,
+        const FLOAT color[4], const D3D11_RECT *rects, UINT rect_count)
+{
+    const struct wined3d_color wined3d_color = {color[0], color[1], color[2], color[3]};
+    UINT mip, width, height, i;
+    RECT rect;
+    HRESULT hr;
+
+    switch (view->desc.ViewDimension)
+    {
+        case D3D11_RTV_DIMENSION_TEXTURE2D:
+            mip = view->desc.Texture2D.MipSlice;
+            break;
+        case D3D11_RTV_DIMENSION_TEXTURE2DARRAY:
+            mip = view->desc.Texture2DArray.MipSlice;
+            break;
+        case D3D11_RTV_DIMENSION_TEXTURE2DMS:
+        case D3D11_RTV_DIMENSION_TEXTURE2DMSARRAY:
+            mip = 0;
+            break;
+        default:
+            WARN("Ignoring a clear of a render target view of dimension %#x.\n", view->desc.ViewDimension);
+            return;
+    }
+    if (!d3d11_clear_view_extent(view->resource, mip, &width, &height))
+        return;
+
+    if (!rects || !rect_count)
+    {
+        if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(context->wined3d_context, view->wined3d_view,
+                NULL, WINED3DCLEAR_TARGET, &wined3d_color, 0.0f, 0)))
+            ERR("Failed to clear view, hr %#lx.\n", hr);
+        return;
+    }
+    for (i = 0; i < rect_count; ++i)
+    {
+        if (!d3d11_clear_view_rect(&rects[i], width, height, &rect))
+            continue;
+        if (FAILED(hr = wined3d_device_context_clear_rendertarget_view(context->wined3d_context, view->wined3d_view,
+                &rect, WINED3DCLEAR_TARGET, &wined3d_color, 0.0f, 0)))
+            ERR("Failed to clear rect %s, hr %#lx.\n", wine_dbgstr_rect(&rect), hr);
+    }
+}
+
+static void d3d11_device_context_clear_uav_rects(struct d3d11_device_context *context,
+        struct d3d11_unordered_access_view *view, const FLOAT color[4], const D3D11_RECT *rects, UINT rect_count)
+{
+    UINT mip, width, height, i;
+    RECT rect;
+
+    switch (view->desc.ViewDimension)
+    {
+        case D3D11_UAV_DIMENSION_TEXTURE2D:
+            mip = view->desc.Texture2D.MipSlice;
+            break;
+        case D3D11_UAV_DIMENSION_TEXTURE2DARRAY:
+            mip = view->desc.Texture2DArray.MipSlice;
+            break;
+        default:
+            WARN("Ignoring a clear of an unordered access view of dimension %#x.\n", view->desc.ViewDimension);
+            return;
+    }
+    if (!d3d11_clear_view_extent(view->resource, mip, &width, &height))
+        return;
+
+    for (i = 0; rects && i < rect_count; ++i)
+    {
+        if (!d3d11_clear_view_rect(&rects[i], width, height, &rect))
+            continue;
+        if (!rect.left && !rect.top && rect.right == (LONG)width && rect.bottom == (LONG)height)
+            break;
+    }
+    if (rects && i == rect_count && rect_count)
+    {
+        /* FIXME: clear only the rectangles of an unordered access view; partial rectangles are dropped */
+        FIXME("Ignoring a partial rectangle clear of an unordered access view.\n");
+        return;
+    }
+    /* FIXME: convert the color to integers for integer view formats; only float and normalized formats are cleared */
+    wined3d_device_context_clear_uav_float(context->wined3d_context, view->wined3d_view, (const struct wined3d_vec4 *)color);
+}
+
+static void STDMETHODCALLTYPE d3d11_device_context_ClearView(ID3D11DeviceContext4 *iface, ID3D11View *view,
+        const FLOAT color[4], const D3D11_RECT *rects, UINT rect_count)
+{
+    struct d3d11_device_context *context = impl_from_ID3D11DeviceContext4(iface);
+    ID3D11UnorderedAccessView *uav;
+    ID3D11RenderTargetView *rtv;
+
+    TRACE("iface %p, view %p, color %s, rects %p, rect_count %u.\n", iface, view, debug_float4(color), rects, rect_count);
+
+    if (!view)
+        return;
+
+    if (SUCCEEDED(ID3D11View_QueryInterface(view, &IID_ID3D11RenderTargetView, (void **)&rtv)))
+    {
+        d3d11_device_context_clear_rtv_rects(context, unsafe_impl_from_ID3D11RenderTargetView(rtv), color, rects,
+                rect_count);
+        ID3D11RenderTargetView_Release(rtv);
+        return;
+    }
+    if (SUCCEEDED(ID3D11View_QueryInterface(view, &IID_ID3D11UnorderedAccessView, (void **)&uav)))
+    {
+        d3d11_device_context_clear_uav_rects(context, unsafe_impl_from_ID3D11UnorderedAccessView(uav), color, rects,
+                rect_count);
+        ID3D11UnorderedAccessView_Release(uav);
+        return;
+    }
+    WARN("Ignoring a clear of view %p, which is neither a render target nor an unordered access view.\n", view);
 }
 
 static void STDMETHODCALLTYPE d3d11_device_context_DiscardView1(ID3D11DeviceContext4 *iface, ID3D11View *view,
@@ -5310,7 +5438,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_device_CheckFeatureSupport(ID3D11Device5 
             options->UAVOnlyRenderingForcedSampleCount = FALSE;
             options->DiscardAPIsSeenByDriver = FALSE;
             options->FlagsForUpdateAndCopySeenByDriver = FALSE;
-            options->ClearView = FALSE;
+            options->ClearView = TRUE;
             options->CopyWithOverlap = FALSE;
             options->ConstantBufferPartialUpdate = TRUE;
             options->ConstantBufferOffsetting = TRUE;
