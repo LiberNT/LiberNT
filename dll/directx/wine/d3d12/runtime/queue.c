@@ -91,3 +91,21 @@ HRESULT d3d12_runtime_check_command_list1(const struct d3d12_runtime *runtime, U
         return E_UNEXPECTED;
     return S_OK;
 }
+
+HRESULT d3d12_runtime_queue_priority(D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *data)
+{
+    if ((UINT)data->CommandListType > D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
+        return E_INVALIDARG;
+    switch (data->Priority)
+    {
+        case D3D12_COMMAND_QUEUE_PRIORITY_NORMAL:
+        case D3D12_COMMAND_QUEUE_PRIORITY_HIGH:
+            data->PriorityForTypeIsSupported = TRUE;
+            return S_OK;
+        case D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME:
+            data->PriorityForTypeIsSupported = FALSE;
+            return S_OK;
+        default:
+            return E_INVALIDARG;
+    }
+}

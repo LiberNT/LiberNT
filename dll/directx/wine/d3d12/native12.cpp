@@ -1634,9 +1634,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         {
             D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *caps;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            caps->PriorityForTypeIsSupported = caps->Priority == D3D12_COMMAND_QUEUE_PRIORITY_NORMAL
-                    || caps->Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
-            return S_OK;
+            return d3d12_runtime_queue_priority(caps);
         }
         case D3D12_FEATURE_ROOT_SIGNATURE:
         {
