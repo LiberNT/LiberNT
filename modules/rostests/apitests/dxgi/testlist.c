@@ -19,6 +19,7 @@ extern void func_kmt_outputdupl(void);
 extern void func_offer_resources(void);
 extern void func_subresource_surface(void);
 extern void func_feature_support(void);
+extern void func_share_rules(void);
 extern void func_shared_dimensions(void);
 extern void func_keyedmutex_kill(void);
 extern void func_d3d10_bindings(void);
@@ -71,6 +72,7 @@ const struct test winetest_testlist[] =
     { "offer_resources", func_offer_resources },
     { "subresource_surface", func_subresource_surface },
     { "feature_support", func_feature_support },
+    { "share_rules", func_share_rules },
     { "shared_dimensions", func_shared_dimensions },
     { "keyedmutex_kill", func_keyedmutex_kill },
     { "d3d10_bindings", func_d3d10_bindings },

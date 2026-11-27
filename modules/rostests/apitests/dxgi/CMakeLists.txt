@@ -23,6 +23,7 @@ add_executable(dxgi_apitest
     offer_resources.cpp
     subresource_surface.cpp
     feature_support.cpp
+    share_rules.cpp
     shared_dimensions.cpp
     keyedmutex_kill.cpp
     d3d10_bindings.cpp
