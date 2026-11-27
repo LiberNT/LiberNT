@@ -94,6 +94,11 @@ static BOOL d3d12_logic_op_format(DXGI_FORMAT format)
     }
 }
 
+static BOOL d3d12_video_format(DXGI_FORMAT format)
+{
+    return (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8) || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408);
+}
+
 static BOOL d3d12_tiled_format(DXGI_FORMAT format)
 {
     if (format > DXGI_FORMAT_B4G4R4A4_UNORM || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8))
@@ -114,7 +119,7 @@ static BOOL d3d12_tiled_format(DXGI_FORMAT format)
 }
 
 HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BOOL known, UINT support1,
-        UINT support2, BOOL logic_op, BOOL tiled)
+        UINT support2, BOOL logic_op, BOOL tiled, UINT video)
 {
     const NATIVE_FORMAT_REQUIREMENT *found;
     DXGI_FORMAT format = data->Format;
@@ -126,10 +131,15 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
     if (format == DXGI_FORMAT_UNKNOWN)
     {
         data->Support1 = D3D12_FORMAT_SUPPORT1_BUFFER;
+        if (tiled)
+            data->Support2 = D3D12_FORMAT_SUPPORT2_TILED;
         return S_OK;
     }
     if (!known || !d3d12_defined_format(format))
         return E_FAIL;
+
+    assert(!(video & ~d3d12_video_support));
+    first &= ~(d3d12_video_support & ~video);
 
     if (d3d12_format_is_typeless(format))
         first &= ~D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
@@ -149,6 +159,8 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
         second |= D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE;
     else
         second &= ~d3d12_uav_support2;
+    if (d3d12_video_format(format))
+        second &= ~D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD;
     if (format == DXGI_FORMAT_R32_FLOAT && (second & D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE))
         second |= D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE;
     if (!logic_op)
@@ -164,5 +176,29 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
         return E_FAIL;
     data->Support1 = first;
     data->Support2 = second;
+    return S_OK;
+}
+
+HRESULT d3d12_runtime_multisample_levels(D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data, BOOL format_supported,
+        BOOL tiled, BOOL *query_driver)
+{
+    assert(data);
+    assert(query_driver);
+    *query_driver = FALSE;
+    if (!format_supported)
+        return E_FAIL;
+    data->NumQualityLevels = 0;
+    if (!data->SampleCount)
+        return E_FAIL;
+    if ((data->Flags & D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_TILED_RESOURCE) && data->Format != DXGI_FORMAT_UNKNOWN
+            && (!tiled || !d3d12_tiled_format(data->Format)))
+        return S_OK;
+    if (data->SampleCount == 1)
+    {
+        data->NumQualityLevels = 1;
+        return S_OK;
+    }
+    if (data->Format != DXGI_FORMAT_UNKNOWN)
+        *query_driver = TRUE;
     return S_OK;
 }

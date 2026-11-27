@@ -4221,7 +4221,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             {
                 if (data->Format != DXGI_FORMAT_UNKNOWN)
                     WARN("Unhandled format %#x.\n", data->Format);
-                return d3d12_runtime_format_support(data, FALSE, 0, 0, FALSE, FALSE);
+                return d3d12_runtime_format_support(data, FALSE, 0, 0, FALSE,
+                        device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
             }
 
             VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
@@ -4277,7 +4278,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             hr = d3d12_runtime_format_support(data, TRUE, data->Support1, data->Support2,
                     device->feature_options.OutputMergerLogicOp,
-                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED);
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, 0);
             TRACE("Format %#x, support1 %#x, support2 %#x.\n", data->Format, data->Support1, data->Support2);
             return hr;
         }
@@ -4285,6 +4286,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *data = feature_data;
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {0};
+            BOOL query_driver;
+            HRESULT hr;
 
             if (feature_data_size != sizeof(*data))
             {
@@ -4292,6 +4296,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
+            format_support.Format = data->Format;
+            hr = d3d12_device_CheckFeatureSupport(iface, D3D12_FEATURE_FORMAT_SUPPORT,
+                    &format_support, sizeof(format_support));
+            hr = d3d12_runtime_multisample_levels(data, SUCCEEDED(hr),
+                    device->feature_options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED, &query_driver);
+            if (FAILED(hr) || !query_driver)
+                return hr;
             return d3d12_device_check_multisample_quality_levels(device, data);
         }
 
