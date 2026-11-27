@@ -58,7 +58,7 @@ static HRESULT Native12ValidateRootSignature(const D3D12_ROOT_SIGNATURE_DESC2 *d
     UINT capacity = desc->NumStaticSamplers, count = 0, cost = 0;
     HRESULT hr = S_OK;
 
-    if (static_cast<UINT>(desc->Flags) > 0xffff || (desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE))
+    if ((static_cast<UINT>(desc->Flags) & 0x7fff0000) || (desc->Flags & D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE))
         return E_FAIL;
     for (UINT i = 0; i < desc->NumParameters; ++i)
     {

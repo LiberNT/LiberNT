@@ -184,6 +184,8 @@ static void TestContents(ID3D12Device *device, const struct root_blob *base)
           | D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED, S_OK },
         { "local root signature", ROOT_FLAGS, D3D12_ROOT_SIGNATURE_FLAG_LOCAL_ROOT_SIGNATURE, E_FAIL },
         { "root flag bit 16", ROOT_FLAGS, 0x10000, E_FAIL },
+        { "root flag bit 30", ROOT_FLAGS, 0x40000000, E_FAIL },
+        { "root flag bit 31", ROOT_FLAGS, 0x80000000, S_OK },
         { "vertex visibility", TABLE_VISIBILITY, D3D12_SHADER_VISIBILITY_VERTEX, S_OK },
         { "visibility 8", TABLE_VISIBILITY, 8, E_FAIL },
         { "range type 4", RANGE_TYPE, 4, E_FAIL },
