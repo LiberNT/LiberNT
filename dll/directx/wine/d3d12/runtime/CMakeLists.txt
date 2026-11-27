@@ -1,4 +1,4 @@
 
-add_library(d3d12_runtime STATIC runtime.c queue.c format.c view.c)
+add_library(d3d12_runtime STATIC runtime.c queue.c format.c view.c root.c)
 target_include_directories(d3d12_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 add_dependencies(d3d12_runtime psdk)
