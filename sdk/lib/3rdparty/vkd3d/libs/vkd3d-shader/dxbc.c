@@ -1606,6 +1606,225 @@ static int validate_static_sampler_v_1_2(const struct vkd3d_shader_static_sample
     return VKD3D_OK;
 }
 
+struct root_signature_register_range
+{
+    enum vkd3d_shader_descriptor_type type;
+    enum vkd3d_shader_visibility visibility;
+    unsigned int space;
+    unsigned int first;
+    unsigned int last;
+};
+
+static int validate_shader_visibility(enum vkd3d_shader_visibility visibility,
+        struct vkd3d_shader_message_context *message_context)
+{
+    if ((unsigned int)visibility <= VKD3D_SHADER_VISIBILITY_MESH)
+        return VKD3D_OK;
+    vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_RS_INVALID_SHADER_VISIBILITY,
+            "Invalid shader visibility %#x.", visibility);
+    return VKD3D_ERROR_INVALID_ARGUMENT;
+}
+
+static int add_root_signature_register_range(struct root_signature_register_range *ranges, unsigned int *count,
+        enum vkd3d_shader_descriptor_type type, enum vkd3d_shader_visibility visibility, unsigned int space,
+        unsigned int first, unsigned int descriptor_count, struct vkd3d_shader_message_context *message_context)
+{
+    struct root_signature_register_range *range = &ranges[*count];
+
+    if (!descriptor_count)
+    {
+        vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE,
+                "Descriptor range of type %#x at register %u, space %u, is empty.", type, first, space);
+        return VKD3D_ERROR_INVALID_ARGUMENT;
+    }
+    if (descriptor_count != UINT_MAX && descriptor_count - 1 > UINT_MAX - first)
+    {
+        vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE,
+                "Descriptor range of type %#x at register %u, space %u, with %u descriptors ends past the last register.",
+                type, first, space, descriptor_count);
+        return VKD3D_ERROR_INVALID_ARGUMENT;
+    }
+    range->type = type;
+    range->visibility = visibility;
+    range->space = space;
+    range->first = first;
+    range->last = descriptor_count == UINT_MAX ? UINT_MAX : first + (descriptor_count - 1);
+    ++*count;
+    return VKD3D_OK;
+}
+
+static bool root_signature_register_ranges_overlap(const struct root_signature_register_range *a,
+        const struct root_signature_register_range *b)
+{
+    if (a->type != b->type || a->space != b->space)
+        return false;
+    if (a->last < b->first || b->last < a->first)
+        return false;
+    return a->visibility == b->visibility || a->visibility == VKD3D_SHADER_VISIBILITY_ALL
+            || b->visibility == VKD3D_SHADER_VISIBILITY_ALL;
+}
+
+static int validate_root_signature_table_registers(const struct vkd3d_shader_versioned_root_signature_desc *desc,
+        unsigned int index, enum vkd3d_shader_visibility visibility, struct root_signature_register_range *ranges,
+        unsigned int *count, struct vkd3d_shader_message_context *message_context)
+{
+    unsigned int i, range_count, descriptor_count, base, space, offset;
+    enum vkd3d_shader_descriptor_type type;
+    bool follows_unbounded = false;
+    int ret;
+
+    range_count = desc->version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0
+            ? desc->u.v_1_0.parameters[index].u.descriptor_table.descriptor_range_count
+            : desc->u.v_1_1.parameters[index].u.descriptor_table.descriptor_range_count;
+    for (i = 0; i < range_count; ++i)
+    {
+        if (desc->version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0)
+        {
+            const struct vkd3d_shader_descriptor_range *r
+                    = &desc->u.v_1_0.parameters[index].u.descriptor_table.descriptor_ranges[i];
+
+            type = r->range_type;
+            descriptor_count = r->descriptor_count;
+            base = r->base_shader_register;
+            space = r->register_space;
+            offset = r->descriptor_table_offset;
+        }
+        else
+        {
+            const struct vkd3d_shader_descriptor_range1 *r
+                    = &desc->u.v_1_1.parameters[index].u.descriptor_table.descriptor_ranges[i];
+
+            type = r->range_type;
+            descriptor_count = r->descriptor_count;
+            base = r->base_shader_register;
+            space = r->register_space;
+            offset = r->descriptor_table_offset;
+        }
+
+        if (follows_unbounded && offset == UINT_MAX)
+        {
+            vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_RS_INVALID_DESCRIPTOR_RANGE,
+                    "Descriptor range %u of root parameter %u is appended after an unbounded range.", i, index);
+            return VKD3D_ERROR_INVALID_ARGUMENT;
+        }
+        if ((ret = add_root_signature_register_range(ranges, count, type, visibility, space, base,
+                descriptor_count, message_context)) < 0)
+            return ret;
+        follows_unbounded = descriptor_count == UINT_MAX;
+    }
+
+    return VKD3D_OK;
+}
+
+static int validate_root_signature_registers(const struct vkd3d_shader_versioned_root_signature_desc *desc,
+        struct vkd3d_shader_message_context *message_context)
+{
+    unsigned int i, j, parameter_count, sampler_count, capacity, count = 0;
+    struct root_signature_register_range *ranges;
+    enum vkd3d_shader_visibility visibility;
+    int ret = VKD3D_OK;
+
+    parameter_count = versioned_root_signature_get_parameter_count(desc);
+    sampler_count = desc->version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2
+            ? desc->u.v_1_2.static_sampler_count : versioned_root_signature_get_static_sampler_count(desc);
+    capacity = sampler_count;
+    for (i = 0; i < parameter_count; ++i)
+    {
+        if (versioned_root_signature_get_parameter_type(desc, i) != VKD3D_SHADER_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+            ++capacity;
+        else if (desc->version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0)
+            capacity += desc->u.v_1_0.parameters[i].u.descriptor_table.descriptor_range_count;
+        else
+            capacity += desc->u.v_1_1.parameters[i].u.descriptor_table.descriptor_range_count;
+    }
+    if (!capacity)
+        return VKD3D_OK;
+    if (!(ranges = vkd3d_calloc(capacity, sizeof(*ranges))))
+        return VKD3D_ERROR_OUT_OF_MEMORY;
+
+    for (i = 0; i < parameter_count && ret >= 0; ++i)
+    {
+        visibility = versioned_root_signature_get_parameter_shader_visibility(desc, i);
+        if ((ret = validate_shader_visibility(visibility, message_context)) < 0)
+            break;
+
+        switch (versioned_root_signature_get_parameter_type(desc, i))
+        {
+            case VKD3D_SHADER_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE:
+                ret = validate_root_signature_table_registers(desc, i, visibility, ranges, &count, message_context);
+                break;
+
+            case VKD3D_SHADER_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS:
+                ret = add_root_signature_register_range(ranges, &count, VKD3D_SHADER_DESCRIPTOR_TYPE_CBV, visibility,
+                        versioned_root_signature_get_root_constants(desc, i)->register_space,
+                        versioned_root_signature_get_root_constants(desc, i)->shader_register, 1, message_context);
+                break;
+
+            case VKD3D_SHADER_ROOT_PARAMETER_TYPE_CBV:
+            case VKD3D_SHADER_ROOT_PARAMETER_TYPE_SRV:
+            case VKD3D_SHADER_ROOT_PARAMETER_TYPE_UAV:
+            {
+                enum vkd3d_shader_root_parameter_type type = versioned_root_signature_get_parameter_type(desc, i);
+                enum vkd3d_shader_descriptor_type descriptor_type = type == VKD3D_SHADER_ROOT_PARAMETER_TYPE_CBV
+                        ? VKD3D_SHADER_DESCRIPTOR_TYPE_CBV : type == VKD3D_SHADER_ROOT_PARAMETER_TYPE_SRV
+                        ? VKD3D_SHADER_DESCRIPTOR_TYPE_SRV : VKD3D_SHADER_DESCRIPTOR_TYPE_UAV;
+
+                if (desc->version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_0)
+                    ret = add_root_signature_register_range(ranges, &count, descriptor_type, visibility,
+                            desc->u.v_1_0.parameters[i].u.descriptor.register_space,
+                            desc->u.v_1_0.parameters[i].u.descriptor.shader_register, 1, message_context);
+                else
+                    ret = add_root_signature_register_range(ranges, &count, descriptor_type, visibility,
+                            desc->u.v_1_1.parameters[i].u.descriptor.register_space,
+                            desc->u.v_1_1.parameters[i].u.descriptor.shader_register, 1, message_context);
+                break;
+            }
+
+            default:
+                break;
+        }
+    }
+
+    for (i = 0; i < sampler_count && ret >= 0; ++i)
+    {
+        unsigned int shader_register, space;
+
+        if (desc->version == VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2)
+        {
+            visibility = desc->u.v_1_2.static_samplers[i].shader_visibility;
+            shader_register = desc->u.v_1_2.static_samplers[i].shader_register;
+            space = desc->u.v_1_2.static_samplers[i].register_space;
+        }
+        else
+        {
+            visibility = versioned_root_signature_get_static_samplers(desc)[i].shader_visibility;
+            shader_register = versioned_root_signature_get_static_samplers(desc)[i].shader_register;
+            space = versioned_root_signature_get_static_samplers(desc)[i].register_space;
+        }
+        if ((ret = validate_shader_visibility(visibility, message_context)) >= 0)
+            ret = add_root_signature_register_range(ranges, &count, VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER, visibility,
+                    space, shader_register, 1, message_context);
+    }
+
+    VKD3D_ASSERT(ret < 0 || count <= capacity);
+    for (i = 0; i < count && ret >= 0; ++i)
+    {
+        for (j = i + 1; j < count; ++j)
+        {
+            if (!root_signature_register_ranges_overlap(&ranges[i], &ranges[j]))
+                continue;
+            vkd3d_shader_error(message_context, NULL, VKD3D_SHADER_ERROR_RS_REGISTER_OVERLAP,
+                    "Registers %u..%u of type %#x in space %u overlap registers %u..%u visible to the same stage.",
+                    ranges[j].first, ranges[j].last, ranges[j].type, ranges[j].space, ranges[i].first, ranges[i].last);
+            ret = VKD3D_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+    }
+
+    vkd3d_free(ranges);
+    return ret;
+}
+
 static int validate_root_signature_desc(const struct vkd3d_shader_versioned_root_signature_desc *desc,
         struct vkd3d_shader_message_context *message_context)
 {
@@ -1655,7 +1874,7 @@ static int validate_root_signature_desc(const struct vkd3d_shader_versioned_root
         }
     }
 
-    return ret;
+    return validate_root_signature_registers(desc, message_context);
 }
 
 int vkd3d_shader_serialize_root_signature(const struct vkd3d_shader_versioned_root_signature_desc *root_signature,

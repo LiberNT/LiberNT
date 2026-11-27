@@ -38,6 +38,7 @@ list(APPEND SOURCE
     resdesc.cpp
     rootblob.cpp
     rootsig.cpp
+    rsserial.cpp
     rootstate.cpp
     sharedfence.cpp
     sampler.cpp
