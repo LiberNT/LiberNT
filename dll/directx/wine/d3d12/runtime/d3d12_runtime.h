@@ -24,6 +24,9 @@ struct d3d12_runtime
     UINT node_count;
     BOOL anisotropic_point_mip;
     BOOL mesh_shaders;
+    UINT resource_heap_tier;
+    BOOL uma;
+    BOOL gpu_upload_heaps;
 };
 
 struct d3d12_runtime_resource
@@ -70,6 +73,22 @@ HRESULT d3d12_runtime_validate_resource(D3D12_HEAP_TYPE heap_type, const D3D12_R
 void d3d12_runtime_copyable_footprints(const D3D12_RESOURCE_DESC *desc, UINT first, UINT count, UINT64 base_offset,
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows, UINT64 *row_sizes, UINT64 *total);
 UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip);
+
+HRESULT d3d12_runtime_validate_heap_properties(const struct d3d12_runtime *runtime, const D3D12_HEAP_PROPERTIES *properties,
+        D3D12_HEAP_FLAGS flags);
+HRESULT d3d12_runtime_check_heap(const struct d3d12_runtime *runtime, const D3D12_HEAP_DESC *desc, void **out);
+HRESULT d3d12_runtime_check_committed_resource(const struct d3d12_runtime *runtime, const D3D12_HEAP_PROPERTIES *properties,
+        D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state,
+        const D3D12_CLEAR_VALUE *clear_value, void **out);
+HRESULT d3d12_runtime_check_placed_resource(const struct d3d12_runtime *runtime, BOOL have_heap, D3D12_HEAP_TYPE heap_type,
+        const D3D12_RESOURCE_DESC *desc, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value, void **out);
+HRESULT d3d12_runtime_check_reserved_resource(const struct d3d12_runtime *runtime, const D3D12_RESOURCE_DESC *desc,
+        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value, void **out);
+
+UINT64 d3d12_resource_default_alignment(const D3D12_RESOURCE_DESC *desc);
+HRESULT d3d12_runtime_check_placement(const D3D12_HEAP_DESC *heap_desc, UINT64 offset, const D3D12_RESOURCE_DESC *desc);
+HRESULT d3d12_runtime_check_placement_size(const D3D12_HEAP_DESC *heap_desc, UINT64 offset, UINT64 size);
+void d3d12_runtime_report_heap_desc(D3D12_HEAP_DESC *desc);
 
 HRESULT d3d12_runtime_check_root_signature_blob(const struct d3d12_runtime *runtime, UINT node_mask, const void *bytecode,
         SIZE_T length, void **out);

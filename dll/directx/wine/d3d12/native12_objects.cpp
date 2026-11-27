@@ -1279,28 +1279,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT node_mask, D3D1
 
 HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc, REFIID iid, void **out)
 {
-    if (out) *out = NULL;
-    if (!desc || !desc->SizeInBytes || (desc->Flags & D3D12_HEAP_FLAG_ALLOW_DISPLAY)) return E_INVALIDARG;
-    if (desc->SizeInBytes > ~0ull - D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT) return E_INVALIDARG;
-    if (FAILED(ValidateHeapProperties(&desc->Properties, desc->Flags))) return E_INVALIDARG;
-    UINT deny = desc->Flags & (D3D12_HEAP_FLAG_DENY_BUFFERS | D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES
-            | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES);
-    bool readable = desc->Properties.Type == D3D12_HEAP_TYPE_UPLOAD || desc->Properties.Type == D3D12_HEAP_TYPE_READBACK;
-    if ((deny && deny != D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS && deny != D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES
-            && deny != D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES)
-            || (!deny && static_cast<UINT>(options.ResourceHeapTier) < D3D12_RESOURCE_HEAP_TIER_2)
-            || ((desc->Flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER) && deny)
-            || ((desc->Flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS)) && readable)
-            || ((desc->Flags & D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH) && desc->Properties.Type == D3D12_HEAP_TYPE_DEFAULT))
-        return E_INVALIDARG;
-    if (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT
-            && desc->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
-        return E_INVALIDARG;
-    if (!out) return S_FALSE;
-    if (!ExistingNodes(desc->Properties.VisibleNodeMask)) return E_INVALIDARG;
+    HRESULT hr = d3d12_runtime_check_heap(&validation, desc, out);
+    if (hr != S_OK) return hr;
     Native12Heap *heap = new Native12Heap(this);
     if (!heap) return E_OUTOFMEMORY;
-    HRESULT hr = heap->Initialize(desc);
+    hr = heap->Initialize(desc);
     if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
@@ -1317,10 +1300,9 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
         D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value, const D3D12_MIP_REGION *mip_region,
         REFIID iid, void **out, const Native12CreationLayout *layout)
 {
-    if (out) *out = NULL;
-    if (!heap || !desc) return E_INVALIDARG;
-    HRESULT hr = d3d12_runtime_validate_resource(static_cast<Native12Heap *>(heap)->desc.Properties.Type, desc,
-            initial_state, clear_value);
+    HRESULT hr = d3d12_runtime_check_placed_resource(&validation, heap != NULL,
+            heap ? static_cast<Native12Heap *>(heap)->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, desc, initial_state,
+            clear_value, out);
     if (FAILED(hr)) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;
@@ -1345,11 +1327,7 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
         D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value, REFIID iid, void **out,
         const Native12CreationLayout *layout)
 {
-    if (out) *out = NULL;
-    if (!desc) return E_INVALIDARG;
-    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE)
-        return E_INVALIDARG;
-    HRESULT hr = d3d12_runtime_validate_resource(D3D12_HEAP_TYPE_DEFAULT, desc, initial_state, clear_value);
+    HRESULT hr = d3d12_runtime_check_reserved_resource(&validation, desc, initial_state, clear_value, out);
     if (FAILED(hr)) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;

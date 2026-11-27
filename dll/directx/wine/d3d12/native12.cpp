@@ -830,6 +830,9 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         gpu_upload.L1MemoryFullyCpuAccessible = memory.UMA;
     TRACE("UMA %u, cache coherent %u, L1 fully CPU accessible %u.\n", memory.UMA, memory.CacheCoherent,
             gpu_upload.L1MemoryFullyCpuAccessible);
+    validation.resource_heap_tier = options.ResourceHeapTier;
+    validation.uma = memory.UMA;
+    validation.gpu_upload_heaps = gpu_upload.L1MemoryFullyCpuAccessible;
 
     UINT model_count = 0;
     D3D12DDI_D3D12_SHADER_MODELS_DATA_0011 models = {};

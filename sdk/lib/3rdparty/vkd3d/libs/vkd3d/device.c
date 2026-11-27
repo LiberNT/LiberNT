@@ -5463,8 +5463,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource(ID3D12Devi
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
 
-    if (!heap_properties || !desc)
-        return E_INVALIDARG;
+    if ((hr = d3d12_runtime_check_committed_resource(&device->validation, heap_properties, heap_flags, desc,
+            initial_state, optimized_clear_value, resource)) != S_OK)
+        return hr;
 
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
@@ -5489,10 +5490,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap(ID3D12Device14 *iface,
     TRACE("iface %p, desc %p, iid %s, heap %p.\n",
             iface, desc, debugstr_guid(iid), heap);
 
-    if (!desc)
-        return E_INVALIDARG;
-    if (!heap)
-        return FAILED(hr = d3d12_heap_validate(device, desc)) ? hr : S_FALSE;
+    if ((hr = d3d12_runtime_check_heap(&device->validation, desc, heap)) != S_OK)
+        return hr;
 
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, NULL, &object)))
     {
@@ -5502,6 +5501,20 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap(ID3D12Device14 *iface,
     }
 
     return d3d12_device_return_object(&object->ID3D12Heap_iface, &IID_ID3D12Heap, iid, heap, S_FALSE);
+}
+
+static HRESULT d3d12_device_check_placement(struct d3d12_device *device, struct d3d12_heap *heap, UINT64 offset,
+        const D3D12_RESOURCE_DESC1 *desc)
+{
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    D3D12_RESOURCE_DESC desc0;
+    HRESULT hr;
+
+    memcpy(&desc0, desc, sizeof(desc0));
+    if (FAILED(hr = d3d12_runtime_check_placement(&heap->desc, offset, &desc0)))
+        return hr;
+    d3d12_device_get_resource1_allocation_info(device, NULL, 1, desc, &info);
+    return d3d12_runtime_check_placement_size(&heap->desc, offset, info.SizeInBytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource(ID3D12Device14 *iface,
@@ -5520,11 +5533,14 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource(ID3D12Device1
             iface, heap, heap_offset, desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
 
-    if (!heap || !desc)
-        return E_INVALIDARG;
-
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
+    if (FAILED(hr = d3d12_runtime_check_placed_resource(&device->validation, !!heap_object,
+            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, desc, initial_state,
+            optimized_clear_value, resource)))
+        return hr;
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
+    if (FAILED(hr = d3d12_device_check_placement(device, heap_object, heap_offset, &resource_desc)))
+        return hr;
 
     if (FAILED(hr = d3d12_placed_resource_create(device, heap_object, heap_offset,
             &resource_desc, initial_state, optimized_clear_value, &object)))
@@ -5545,8 +5561,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource(ID3D12Devic
     TRACE("iface %p, desc %p, initial_state %#x, optimized_clear_value %p, iid %s, resource %p.\n",
             iface, desc, initial_state, optimized_clear_value, debugstr_guid(iid), resource);
 
-    if (!desc)
-        return E_INVALIDARG;
+    if (FAILED(hr = d3d12_runtime_check_reserved_resource(&device->validation, desc, initial_state, optimized_clear_value,
+            resource)))
+        return hr;
 
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
@@ -5977,8 +5994,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource1(ID3D12Dev
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, protected_session, debugstr_guid(iid), resource);
 
-    if (!heap_properties || !desc)
-        return E_INVALIDARG;
+    if ((hr = d3d12_runtime_check_committed_resource(&device->validation, heap_properties, heap_flags, desc,
+            initial_state, optimized_clear_value, resource)) != S_OK)
+        return hr;
 
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
@@ -6004,10 +6022,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap1(ID3D12Device14 *iface,
     TRACE("iface %p, desc %p, protected_session %p, iid %s, heap %p.\n",
             iface, desc, protected_session, debugstr_guid(iid), heap);
 
-    if (!desc)
-        return E_INVALIDARG;
-    if (!heap)
-        return FAILED(hr = d3d12_heap_validate(device, desc)) ? hr : S_FALSE;
+    if ((hr = d3d12_runtime_check_heap(&device->validation, desc, heap)) != S_OK)
+        return hr;
 
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, protected_session, &object)))
     {
@@ -6198,6 +6214,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource2(ID3D12Dev
         ID3D12ProtectedResourceSession *protected_session, REFIID iid, void **resource)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    D3D12_RESOURCE_DESC desc0;
     struct d3d12_resource *object;
     HRESULT hr;
 
@@ -6206,8 +6223,11 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource2(ID3D12Dev
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, protected_session, debugstr_guid(iid), resource);
 
-    if (!heap_properties || !desc)
-        return E_INVALIDARG;
+    if (desc)
+        memcpy(&desc0, desc, sizeof(desc0));
+    if ((hr = d3d12_runtime_check_committed_resource(&device->validation, heap_properties, heap_flags,
+            desc ? &desc0 : NULL, initial_state, optimized_clear_value, resource)) != S_OK)
+        return hr;
 
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
             desc, initial_state, optimized_clear_value, protected_session, &object)))
@@ -6227,6 +6247,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
     struct d3d12_heap *heap_object;
+    D3D12_RESOURCE_DESC desc0;
     struct d3d12_resource *object;
     HRESULT hr;
 
@@ -6235,10 +6256,15 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device
             iface, heap, heap_offset, resource_desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
 
-    if (!heap || !resource_desc)
-        return E_INVALIDARG;
-
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
+    if (resource_desc)
+        memcpy(&desc0, resource_desc, sizeof(desc0));
+    if (FAILED(hr = d3d12_runtime_check_placed_resource(&device->validation, !!heap_object,
+            heap_object ? heap_object->desc.Properties.Type : D3D12_HEAP_TYPE_DEFAULT, resource_desc ? &desc0 : NULL,
+            initial_state, optimized_clear_value, resource)))
+        return hr;
+    if (FAILED(hr = d3d12_device_check_placement(device, heap_object, heap_offset, resource_desc)))
+        return hr;
 
     if (FAILED(hr = d3d12_placed_resource_create(device, heap_object, heap_offset,
             resource_desc, initial_state, optimized_clear_value, &object)))
@@ -6979,6 +7005,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
 
     if (FAILED(hr = vkd3d_create_vk_device(device, create_info)))
         goto out_free_instance;
+    device->validation.resource_heap_tier = device->feature_options.ResourceHeapTier;
+    device->validation.uma = d3d12_device_is_uma(device, NULL);
+    device->validation.gpu_upload_heaps = device->validation.uma;
 
     if (FAILED(hr = d3d12_device_init_pipeline_cache(device)))
         goto out_free_vk_resources;
