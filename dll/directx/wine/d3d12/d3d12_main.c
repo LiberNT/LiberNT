@@ -499,14 +499,19 @@ d3d12_sdk_configuration_create(REFIID iid, void **out)
 HRESULT WINAPI
 D3D12GetDebugInterface(REFIID iid, void **debug)
 {
+    BOOL dred = IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
+            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
+            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2);
+    BOOL tools = IsEqualGUID(iid, &IID_ID3D12Tools);
+
     if (!debug)
-        return DXGI_ERROR_SDK_COMPONENT_MISSING;
+        return dred ? S_FALSE : tools ? E_NOINTERFACE : DXGI_ERROR_SDK_COMPONENT_MISSING;
     *debug = NULL;
 
-    if (IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings)
-            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings1)
-            || IsEqualGUID(iid, &IID_ID3D12DeviceRemovedExtendedDataSettings2))
+    if (dred)
         return d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug);
+    if (tools)
+        return E_NOINTERFACE;
 
     return DXGI_ERROR_SDK_COMPONENT_MISSING;
 }
@@ -798,12 +803,13 @@ static HRESULT d3d12_device_factory_create(REFIID iid, void **out)
 HRESULT WINAPI
 D3D12GetInterface(REFCLSID clsid, REFIID iid, void **debug)
 {
+    /* TODO: serve CLSID_D3D12Debug once a debug layer exists; it is reported missing without touching the output */
     if (IsEqualGUID(clsid, &CLSID_D3D12Debug))
-        return D3D12GetDebugInterface(iid, debug);
-    if (debug && IsEqualGUID(clsid, &CLSID_D3D12DeviceRemovedExtendedData))
-        return d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug);
-    if (debug && IsEqualGUID(clsid, &CLSID_D3D12SDKConfiguration))
-        return d3d12_sdk_configuration_create(iid, debug);
+        return DXGI_ERROR_SDK_COMPONENT_MISSING;
+    if (IsEqualGUID(clsid, &CLSID_D3D12DeviceRemovedExtendedData))
+        return debug ? d3d12_dred_settings_create(&d3d12_dred, NULL, iid, debug) : S_FALSE;
+    if (IsEqualGUID(clsid, &CLSID_D3D12SDKConfiguration))
+        return debug ? d3d12_sdk_configuration_create(iid, debug) : S_FALSE;
     if (debug && IsEqualGUID(clsid, &CLSID_D3D12DeviceFactory))
         return d3d12_device_factory_create(iid, debug);
 
