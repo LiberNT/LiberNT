@@ -22,6 +22,7 @@ list(APPEND SOURCE
     pipeline.cpp
     pipelib.cpp
     queue.cpp
+    queuedesc.cpp
     raster.cpp
     relaxed.cpp
     renderpass.cpp

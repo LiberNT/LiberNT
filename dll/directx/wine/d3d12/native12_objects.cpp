@@ -1236,12 +1236,13 @@ void STDMETHODCALLTYPE Native12CommandList::IASetIndexBufferStripCutValue(D3D12_
 void STDMETHODCALLTYPE Native12CommandList::SetProgram(const D3D12_SET_PROGRAM_DESC *) {}
 void STDMETHODCALLTYPE Native12CommandList::DispatchGraph(const D3D12_DISPATCH_GRAPH_DESC *) {}
 
-HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE type,
+HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList(UINT node_mask, D3D12_COMMAND_LIST_TYPE type,
         ID3D12CommandAllocator *allocator, ID3D12PipelineState *initial_state, REFIID iid, void **out)
 {
-    if (!allocator || !out) return E_INVALIDARG;
-    *out = NULL;
+    if (out) *out = NULL;
+    if (!allocator || !ValidNodeMask(node_mask)) return E_INVALIDARG;
     if (static_cast<Native12CommandAllocator *>(allocator)->type != type) return E_INVALIDARG;
+    if (!out) return E_UNEXPECTED;
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
     {
         Native12VideoDecodeCommandList *video = new Native12VideoDecodeCommandList(this);

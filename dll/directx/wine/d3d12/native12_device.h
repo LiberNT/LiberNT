@@ -165,6 +165,10 @@ public:
     HRESULT QueryCaps(D3D12DDICAPS_TYPE, void *, void *, UINT);
     HRESULT ValidateCreationLayout(const D3D12_RESOURCE_DESC *desc, D3D12_BARRIER_LAYOUT layout, UINT32 castable_count,
             const DXGI_FORMAT *castable_formats);
+    bool ValidNodeMask(UINT mask)
+    {
+        return !(mask & (mask - 1)) && mask < 1u << GetNodeCount();
+    }
     bool EnhancedBarriersSupported() const
     {
         return ddi_build >= D3D12DDI_BUILD_VERSION_0094 && options.EnhancedBarriersSupported;
