@@ -355,6 +355,14 @@ HRESULT d3d_blend_state_create(struct d3d_device *device, const D3D11_BLEND_DESC
 
     if (!desc)
         return E_INVALIDARG;
+#ifdef __REACTOS__
+    for (i = 0; i < (desc->IndependentBlendEnable ? D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT : 1); ++i)
+    {
+        if (desc->RenderTarget[i].LogicOpEnable
+                && (desc->RenderTarget[i].BlendEnable || desc->IndependentBlendEnable))
+            return E_INVALIDARG;
+    }
+#endif
 
     /* D3D11_RENDER_TARGET_BLEND_DESC1 has a hole, which is a problem because we use
      * D3D11_BLEND_DESC1 as a key in the rbtree. */
@@ -1258,6 +1266,15 @@ HRESULT d3d_rasterizer_state_create(struct d3d_device *device, const D3D11_RASTE
         WARN("Invalid fill mode %#x or cull mode %#x.\n", desc->FillMode, desc->CullMode);
         return E_INVALIDARG;
     }
+#ifdef __REACTOS__
+    /* TODO: accept a forced sample count of 16 on devices that support it */
+    if (desc->ForcedSampleCount != 0 && desc->ForcedSampleCount != 1 && desc->ForcedSampleCount != 4
+            && desc->ForcedSampleCount != 8)
+    {
+        WARN("Invalid forced sample count %u.\n", desc->ForcedSampleCount);
+        return E_INVALIDARG;
+    }
+#endif
 
     wined3d_mutex_lock();
     if ((entry = wine_rb_get(&device->rasterizer_states, desc)))
