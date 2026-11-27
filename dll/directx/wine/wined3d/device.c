@@ -3955,7 +3955,6 @@ HRESULT CDECL wined3d_device_update_texture(struct wined3d_device *device,
 
     src_level_count = src_texture->level_count;
     dst_level_count = dst_texture->level_count;
-    level_count = min(src_level_count, dst_level_count);
 
     src_size = max(src_texture->resource.width, src_texture->resource.height);
     src_size = max(src_size, src_texture->resource.depth);
@@ -3966,6 +3965,7 @@ HRESULT CDECL wined3d_device_update_texture(struct wined3d_device *device,
         src_size >>= 1;
         ++src_skip_levels;
     }
+    level_count = src_skip_levels < src_level_count ? min(src_level_count - src_skip_levels, dst_level_count) : 0;
 
     if (wined3d_texture_get_level_width(src_texture, src_skip_levels) != dst_texture->resource.width
             || wined3d_texture_get_level_height(src_texture, src_skip_levels) != dst_texture->resource.height
