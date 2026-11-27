@@ -1269,6 +1269,15 @@ static bool Native12SmallTexture(const D3D12_RESOURCE_DESC *desc, const Native12
 HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
 {
     Native12FormatInfo format = {};
+
+    if (!desc->Width || (desc->Flags & ~(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
+            | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
+            | D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
+            | D3D12_RESOURCE_FLAG_VIDEO_DECODE_REFERENCE_ONLY | D3D12_RESOURCE_FLAG_VIDEO_ENCODE_REFERENCE_ONLY
+            | D3D12_RESOURCE_FLAG_RAYTRACING_ACCELERATION_STRUCTURE | D3D12_RESOURCE_FLAG_USE_TIGHT_ALIGNMENT))
+            || ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+            && (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
+        return E_INVALIDARG;
     switch (desc->Dimension)
     {
         case D3D12_RESOURCE_DIMENSION_BUFFER:
@@ -1287,7 +1296,7 @@ HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
         default:
             return E_INVALIDARG;
     }
-    if (!desc->SampleDesc.Count) return E_INVALIDARG;
+    if (!desc->Height || !desc->DepthOrArraySize || !desc->SampleDesc.Count) return E_INVALIDARG;
     if (desc->SampleDesc.Count > 1
             && !(desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
         return E_INVALIDARG;
@@ -1312,6 +1321,9 @@ HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
     return S_OK;
 }
 
+static DXGI_FORMAT Native12FormatFamily(DXGI_FORMAT format);
+static bool Native12TypelessFormat(DXGI_FORMAT format);
+
 HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value)
 {
@@ -1326,10 +1338,21 @@ HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE
             && state != D3D12_RESOURCE_STATE_COMMON)
         return E_INVALIDARG;
     if (heap_type == D3D12_HEAP_TYPE_READBACK && state != D3D12_RESOURCE_STATE_COPY_DEST) return E_INVALIDARG;
-    if (!buffer && (!Native12ValidResourceState(state) || (state == D3D12_RESOURCE_STATE_RENDER_TARGET
-            && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))))
+    if (!buffer && (!Native12ValidResourceState(state)
+            || ((state & D3D12_RESOURCE_STATE_RENDER_TARGET) && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
+            || ((state & (D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_DEPTH_READ))
+            && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
+            || ((state & D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+            && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
+            || (state != D3D12_RESOURCE_STATE_GENERIC_READ && (state & D3D12_RESOURCE_STATE_INDEX_BUFFER))))
         return E_INVALIDARG;
     if (clear_value && buffer) return E_INVALIDARG;
+    if (clear_value && (!(desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
+            || Native12TypelessFormat(clear_value->Format)
+            || Native12FormatFamily(clear_value->Format) != Native12FormatFamily(desc->Format)
+            || ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+            && (clear_value->DepthStencil.Depth < 0.0f || clear_value->DepthStencil.Depth > 1.0f))))
+        return E_INVALIDARG;
     return Native12ValidateResourceDesc(desc);
 }
 
@@ -1422,6 +1445,9 @@ HRESULT Native12Device::ValidateHeapProperties(const D3D12_HEAP_PROPERTIES *prop
             | D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES | D3D12_HEAP_FLAG_HARDWARE_PROTECTED
             | D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS
             | D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED))
+        return E_INVALIDARG;
+    if (!ValidNodeMask(properties->CreationNodeMask)
+            || (properties->VisibleNodeMask & ~((1u << GetNodeCount()) - 1)))
         return E_INVALIDARG;
     switch (properties->Type)
     {
