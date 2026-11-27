@@ -676,6 +676,7 @@ HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_L
         return DXGI_ERROR_UNSUPPORTED;
     }
     *driver_found = TRUE;
+    validation.anisotropic_point_mip = ddi_build >= D3D12DDI_BUILD_VERSION_0102;
 
     D3D12DDI_3DPIPELINELEVEL pipeline_level = static_cast<D3D12DDI_3DPIPELINELEVEL>(0);
     if (FAILED(hr = QueryCaps(D3D12DDICAPS_TYPE_3DPIPELINESUPPORT, NULL, &pipeline_level, sizeof(pipeline_level))))
@@ -1502,14 +1503,14 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
         case D3D12_FEATURE_FORMAT_INFO:
         {
             D3D12_FEATURE_DATA_FORMAT_INFO *caps;
-            Native12FormatInfo info = {};
+            struct d3d12_format_info info = {};
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
             if (caps->Format == DXGI_FORMAT_UNKNOWN)
             {
                 caps->PlaneCount = 1;
                 return S_OK;
             }
-            if (Native12GetFormatInfo(caps->Format, &info) && info.block_bytes)
+            if (d3d12_format_get_info(caps->Format, &info) && info.block_bytes)
             {
                 caps->PlaneCount = static_cast<UINT8>(info.planes);
                 return S_OK;

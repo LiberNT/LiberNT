@@ -910,19 +910,9 @@ public:
     }
 };
 
-struct Native12FormatInfo
-{
-    UINT block_width;
-    UINT block_height;
-    UINT block_bytes;
-    UINT planes;
-    UINT luma_bytes;
-};
-
-void Native12PlaneLayout(const Native12FormatInfo &format, UINT plane, UINT64 *width, UINT *height,
+void Native12PlaneLayout(const struct d3d12_format_info &format, UINT plane, UINT64 *width, UINT *height,
         UINT *block_bytes, DXGI_FORMAT *plane_format);
 
-bool Native12GetFormatInfo(DXGI_FORMAT format, Native12FormatInfo *info);
 bool Native12VertexFormat(DXGI_FORMAT format);
 HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc);
 HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
