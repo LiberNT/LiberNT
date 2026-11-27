@@ -3869,6 +3869,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandQueue(ID3D12Device14 
     TRACE("iface %p, desc %p, riid %s, command_queue %p.\n",
             iface, desc, debugstr_guid(riid), command_queue);
 
+    if (!desc)
+        return E_INVALIDARG;
+
     if (FAILED(device->removed_reason))
         return DXGI_ERROR_DEVICE_REMOVED;
     if (FAILED(hr = d3d12_command_queue_create(device, desc, &object)))
@@ -3905,6 +3908,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12
     TRACE("iface %p, desc %p, riid %s, pipeline_state %p.\n",
             iface, desc, debugstr_guid(riid), pipeline_state);
 
+    if (!desc)
+        return E_INVALIDARG;
+
     if (FAILED(hr = d3d12_pipeline_state_create_graphics(device, desc, &object)))
         return hr;
 
@@ -3921,6 +3927,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateComputePipelineState(ID3D12D
 
     TRACE("iface %p, desc %p, riid %s, pipeline_state %p.\n",
             iface, desc, debugstr_guid(riid), pipeline_state);
+
+    if (!desc)
+        return E_INVALIDARG;
 
     if (FAILED(hr = d3d12_pipeline_state_create_compute(device, desc, &object)))
         return hr;
@@ -4987,6 +4996,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateDescriptorHeap(ID3D12Device1
 
     if (!descriptor_heap)
         return S_FALSE;
+    if (!desc)
+        return E_INVALIDARG;
     if (FAILED(hr = d3d12_descriptor_heap_create(device, desc, &object)))
         return hr;
 
@@ -5430,6 +5441,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource(ID3D12Devi
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
 
+    if (!heap_properties || !desc)
+        return E_INVALIDARG;
+
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
@@ -5452,6 +5466,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap(ID3D12Device14 *iface,
 
     TRACE("iface %p, desc %p, iid %s, heap %p.\n",
             iface, desc, debugstr_guid(iid), heap);
+
+    if (!desc)
+        return E_INVALIDARG;
 
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, NULL, &object)))
     {
@@ -5479,6 +5496,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource(ID3D12Device1
             iface, heap, heap_offset, desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
 
+    if (!heap || !desc)
+        return E_INVALIDARG;
+
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
@@ -5500,6 +5520,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource(ID3D12Devic
 
     TRACE("iface %p, desc %p, initial_state %#x, optimized_clear_value %p, iid %s, resource %p.\n",
             iface, desc, initial_state, optimized_clear_value, debugstr_guid(iid), resource);
+
+    if (!desc)
+        return E_INVALIDARG;
 
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
@@ -5713,6 +5736,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *if
     TRACE("iface %p, desc %p, iid %s, heap %p.\n",
             iface, desc, debugstr_guid(iid), heap);
 
+    if (!desc)
+        return E_INVALIDARG;
+
     if (FAILED(hr = d3d12_query_heap_create(device, desc, &object)))
         return hr;
 
@@ -5736,6 +5762,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandSignature(ID3D12Devic
 
     TRACE("iface %p, desc %p, root_signature %p, iid %s, command_signature %p.\n",
             iface, desc, root_signature, debugstr_guid(iid), command_signature);
+
+    if (!desc)
+        return E_INVALIDARG;
 
     if (FAILED(hr = d3d12_command_signature_create(device, desc, &object)))
         return hr;
@@ -6015,6 +6044,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource1(ID3D12Dev
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, protected_session, debugstr_guid(iid), resource);
 
+    if (!heap_properties || !desc)
+        return E_INVALIDARG;
+
     d3d12_resource_desc1_from_desc(&resource_desc, desc);
 
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
@@ -6038,6 +6070,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateHeap1(ID3D12Device14 *iface,
 
     TRACE("iface %p, desc %p, protected_session %p, iid %s, heap %p.\n",
             iface, desc, protected_session, debugstr_guid(iid), heap);
+
+    if (!desc)
+        return E_INVALIDARG;
 
     if (FAILED(hr = d3d12_heap_create(device, desc, NULL, protected_session, &object)))
     {
@@ -6236,6 +6271,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource2(ID3D12Dev
             iface, heap_properties, heap_flags, desc, initial_state,
             optimized_clear_value, protected_session, debugstr_guid(iid), resource);
 
+    if (!heap_properties || !desc)
+        return E_INVALIDARG;
+
     if (FAILED(hr = d3d12_committed_resource_create(device, heap_properties, heap_flags,
             desc, initial_state, optimized_clear_value, protected_session, &object)))
     {
@@ -6261,6 +6299,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource1(ID3D12Device
             "optimized_clear_value %p, iid %s, resource %p.\n",
             iface, heap, heap_offset, resource_desc, initial_state,
             optimized_clear_value, debugstr_guid(iid), resource);
+
+    if (!heap || !resource_desc)
+        return E_INVALIDARG;
 
     heap_object = unsafe_impl_from_ID3D12Heap(heap);
 

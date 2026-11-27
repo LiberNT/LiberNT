@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Device creation methods given no output pointer return without writing through it
+ * PURPOSE:     Device creation methods given no output or no description return without dereferencing it
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -172,6 +172,50 @@ static void TestPipelineObjects(ID3D12Device *device)
     signature->Release();
 }
 
+static void TestMissingDescriptions(ID3D12Device *device)
+{
+    D3D12_HEAP_PROPERTIES properties = {};
+    D3D12_RESOURCE_DESC buffer = {};
+    D3D12_HEAP_DESC heap_desc = {};
+    ID3D12Heap *heap = NULL;
+    void *out;
+    HRESULT hr;
+
+    out = NULL;
+    hr = device->CreateCommandQueue(NULL, __uuidof(ID3D12CommandQueue), &out);
+    ok(hr == E_INVALIDARG && !out, "command queue without a description: %#lx\n", hr);
+
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = 256;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    hr = device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, NULL, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), &out);
+    ok(hr == E_INVALIDARG && !out, "committed resource without a description: %#lx\n", hr);
+    hr = device->CreateReservedResource(NULL, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource), &out);
+    ok(hr == E_INVALIDARG && !out, "reserved resource without a description: %#lx\n", hr);
+
+    heap_desc.SizeInBytes = 65536;
+    heap_desc.Properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    heap_desc.Flags = D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+    hr = device->CreateHeap(&heap_desc, __uuidof(ID3D12Heap), reinterpret_cast<void **>(&heap));
+    ok(hr == S_OK, "CreateHeap: %#lx\n", hr);
+    if (heap)
+    {
+        hr = device->CreatePlacedResource(heap, 0, NULL, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource),
+                &out);
+        ok(hr == E_INVALIDARG && !out, "placed resource without a description: %#lx\n", hr);
+        heap->Release();
+    }
+    hr = device->CreatePlacedResource(NULL, 0, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL, __uuidof(ID3D12Resource),
+            &out);
+    ok(hr == E_INVALIDARG && !out, "placed resource without a heap: %#lx\n", hr);
+}
+
 START_TEST(nulloutput)
 {
     ID3D12Device *device;
@@ -180,6 +224,7 @@ START_TEST(nulloutput)
     TestCommandObjects(device);
     TestMemoryObjects(device);
     TestPipelineObjects(device);
+    TestMissingDescriptions(device);
     ok(device->GetDeviceRemovedReason() == S_OK, "device removed\n");
     device->Release();
 }
