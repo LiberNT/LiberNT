@@ -1579,6 +1579,7 @@ void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints(const D3D12_RESOURC
 HRESULT Native12DescriptorHeap::Initialize(const D3D12_DESCRIPTOR_HEAP_DESC *input)
 {
     desc = *input;
+    if (!desc.NodeMask) desc.NodeMask = 1;
     D3D12DDIARG_CREATE_DESCRIPTOR_HEAP_0001 args = {};
     args.Type = static_cast<D3D12DDI_DESCRIPTOR_HEAP_TYPE>(desc.Type);
     args.NumDescriptors = desc.NumDescriptors;
@@ -1704,10 +1705,16 @@ D3D12_GPU_DESCRIPTOR_HANDLE *STDMETHODCALLTYPE Native12DescriptorHeap::GetGPUDes
 HRESULT STDMETHODCALLTYPE Native12Device::CreateDescriptorHeap(const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid,
         void **out)
 {
-    if (!desc || !out) return E_INVALIDARG;
+    if (!out) return S_FALSE;
     *out = NULL;
+    if (!desc) return E_INVALIDARG;
+    if ((desc->Flags & ~D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE) || (desc->NodeMask & (desc->NodeMask - 1))
+            || desc->NodeMask >= 1u << GetNodeCount())
+        return E_INVALIDARG;
     if ((desc->Flags & D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)
-            && (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV || desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_DSV))
+            && ((desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER)
+            || (desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER
+            && desc->NumDescriptors > D3D12_MAX_SHADER_VISIBLE_SAMPLER_HEAP_SIZE)))
         return E_INVALIDARG;
     Native12DescriptorHeap *heap = new Native12DescriptorHeap(this);
     if (!heap) return E_OUTOFMEMORY;
@@ -1719,6 +1726,7 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateDescriptorHeap(const D3D12_DESCR
 
 UINT STDMETHODCALLTYPE Native12Device::GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE type)
 {
+    if (static_cast<UINT>(type) >= D3D12_DESCRIPTOR_HEAP_TYPE_NUM_TYPES) return 0;
     return functions.pfnGetDescriptorSizeInBytes(driver_device, static_cast<D3D12DDI_DESCRIPTOR_HEAP_TYPE>(type));
 }
 

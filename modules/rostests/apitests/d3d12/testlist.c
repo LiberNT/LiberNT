@@ -16,6 +16,7 @@ extern void func_blend(void);
 extern void func_bundle(void);
 extern void func_capsuse(void);
 extern void func_ddibuild(void);
+extern void func_descheap(void);
 extern void func_device(void);
 extern void func_dred(void);
 extern void func_factory(void);
@@ -58,6 +59,7 @@ const struct test winetest_testlist[] =
     { "bundle", func_bundle },
     { "capsuse", func_capsuse },
     { "ddibuild", func_ddibuild },
+    { "descheap", func_descheap },
     { "device", func_device },
     { "dred", func_dred },
     { "factory", func_factory },
