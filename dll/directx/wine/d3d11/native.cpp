@@ -5679,7 +5679,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateRasterizerState2(const D3D11_RASTE
     switch (input->ForcedSampleCount)
     {
         case 0: break;
-        case 1: case 2: case 4: case 8: case 16:
+        case 1: case 4: case 8: case 16:
             if (!extended) return E_INVALIDARG;
             break;
         default: return E_INVALIDARG;
@@ -6730,6 +6730,11 @@ void STDMETHODCALLTYPE NativeContext::RSSetViewports(UINT count, const D3D11_VIE
 {
     if (StateCallIgnored()) return;
     if (count > 16 || (count && !values) || !device->functions.pfnSetViewports) return;
+    for (UINT i = 0; i < count; ++i)
+    {
+        if (!(values[i].MinDepth >= 0.0f && values[i].MinDepth <= values[i].MaxDepth && values[i].MaxDepth <= 1.0f
+                && values[i].Width >= 0.0f && values[i].Height >= 0.0f)) return;
+    }
     NativeLock guard(device);
     UINT old_count = viewport_count;
     viewport_count = count;
