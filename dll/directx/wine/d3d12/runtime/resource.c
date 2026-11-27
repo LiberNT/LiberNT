@@ -117,6 +117,18 @@ HRESULT d3d12_runtime_validate_resource_desc(const D3D12_RESOURCE_DESC *desc)
         return E_INVALIDARG;
     if (desc->Format == DXGI_FORMAT_UNKNOWN || !d3d12_format_get_info(desc->Format, &format) || !format.block_bytes)
         return E_INVALIDARG;
+    if ((desc->Format == DXGI_FORMAT_NV12 || desc->Format == DXGI_FORMAT_P010 || desc->Format == DXGI_FORMAT_P016
+            || desc->Format == DXGI_FORMAT_420_OPAQUE) && ((desc->Width | desc->Height) & 1))
+        return E_INVALIDARG;
+    if (d3d12_format_is_packed_video(desc->Format) && format.block_width == 2 && (desc->Width & 1))
+        return E_INVALIDARG;
+    if (desc->Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+            && (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d3d12_resource_mip_levels(desc) != 1
+            || desc->DepthOrArraySize != 1 || desc->SampleDesc.Count != 1
+            || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) || d3d12_format_is_planar_video(desc->Format)
+            || d3d12_format_is_packed_video(desc->Format)
+            || (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)))
+        return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && format.planes > 1) return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE) return E_INVALIDARG;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D && format.block_height > 1) return E_INVALIDARG;

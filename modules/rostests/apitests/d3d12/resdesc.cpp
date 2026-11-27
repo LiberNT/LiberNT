@@ -71,6 +71,58 @@ static void TestAllocationInfo(ID3D12Device *device)
     ok(info.SizeInBytes && info.SizeInBytes != ~0ull, "valid texture: size %I64u\n", info.SizeInBytes);
 }
 
+static void TestLayoutRules(ID3D12Device *device)
+{
+    D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2];
+    D3D12_RESOURCE_ALLOCATION_INFO info;
+    D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {};
+    D3D12_RESOURCE_DESC desc;
+    UINT64 total;
+    HRESULT hr;
+
+    /* Row-major textures need a cross-adapter heap, but their layout can be queried anywhere. */
+    FillTexture(&desc, DXGI_FORMAT_R8G8B8A8_UNORM, 0);
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == E_INVALIDARG, "row-major texture in a default heap: %#lx\n", hr);
+    info = device->GetResourceAllocationInfo(0, 1, &desc);
+    ok(info.SizeInBytes && info.SizeInBytes != ~0ull, "row-major texture: size %I64u\n", info.SizeInBytes);
+    desc.MipLevels = 2;
+    info = device->GetResourceAllocationInfo(0, 1, &desc);
+    ok(info.SizeInBytes == ~0ull, "row-major texture with two mip levels: size %I64u\n", info.SizeInBytes);
+
+    /* 4:2:0 textures need an even width and height. */
+    support.Format = DXGI_FORMAT_NV12;
+    if (FAILED(device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support)))
+            || !(support.Support1 & D3D12_FORMAT_SUPPORT1_TEXTURE2D))
+    {
+        skip("NV12 textures are not supported\n");
+        return;
+    }
+    FillTexture(&desc, DXGI_FORMAT_NV12, 0);
+    desc.Width = 64;
+    desc.Height = 64;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == S_FALSE, "even NV12 texture: %#lx\n", hr);
+    desc.Width = 65;
+    desc.Height = 65;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == E_INVALIDARG, "odd NV12 texture: %#lx\n", hr);
+    total = 0;
+    device->GetCopyableFootprints(&desc, 0, 2, 0, layouts, NULL, NULL, &total);
+    ok(total == ~0ull, "odd NV12 footprints: total %I64u\n", total);
+    info = device->GetResourceAllocationInfo(0, 1, &desc);
+    ok(info.SizeInBytes == ~0ull, "odd NV12 texture: size %I64u\n", info.SizeInBytes);
+    desc.Width = 64;
+    hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
+            __uuidof(ID3D12Resource), NULL);
+    ok(hr == E_INVALIDARG, "NV12 texture with an odd height: %#lx\n", hr);
+}
+
 START_TEST(resdesc)
 {
     D3D12_HEAP_PROPERTIES heap = { D3D12_HEAP_TYPE_DEFAULT };
@@ -199,6 +251,7 @@ START_TEST(resdesc)
     ok(hr == E_INVALIDARG, "heap visible only on a missing node without an output: %#lx\n", hr);
 
     TestAllocationInfo(device);
+    TestLayoutRules(device);
     hr = device->GetDeviceRemovedReason();
     ok(hr == S_OK, "removed reason %#lx\n", hr);
     device->Release();

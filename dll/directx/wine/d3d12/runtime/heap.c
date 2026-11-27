@@ -99,6 +99,9 @@ HRESULT d3d12_runtime_check_committed_resource(const struct d3d12_runtime *runti
         return E_INVALIDARG;
     if (FAILED(hr = d3d12_runtime_validate_heap_properties(runtime, properties, flags)))
         return hr;
+    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+            && !(flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER))
+        return E_INVALIDARG;
     if (FAILED(hr = d3d12_runtime_validate_resource(properties->Type, desc, state, clear_value)))
     {
         WARN("Invalid committed resource, dimension %u, format %#x, state %#x.\n", desc->Dimension, desc->Format, state);
@@ -152,6 +155,9 @@ HRESULT d3d12_runtime_check_placement(const D3D12_HEAP_DESC *heap_desc, UINT64 o
             : normalized.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
             ? D3D12_HEAP_FLAG_DENY_RT_DS_TEXTURES : D3D12_HEAP_FLAG_DENY_NON_RT_DS_TEXTURES;
     if ((offset % normalized.Alignment) || normalized.Alignment > heap_desc->Alignment || (heap_desc->Flags & denied))
+        return E_INVALIDARG;
+    if (normalized.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && normalized.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR
+            && !(heap_desc->Flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER))
         return E_INVALIDARG;
     return S_OK;
 }
