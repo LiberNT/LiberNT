@@ -29,6 +29,7 @@ extern void func_heaps(void);
 extern void func_interfaces(void);
 extern void func_pipeline(void);
 extern void func_pipelib(void);
+extern void func_queryheap(void);
 extern void func_queue(void);
 extern void func_queuedesc(void);
 extern void func_raster(void);
@@ -74,6 +75,7 @@ const struct test winetest_testlist[] =
     { "interfaces", func_interfaces },
     { "pipeline", func_pipeline },
     { "pipelib", func_pipelib },
+    { "queryheap", func_queryheap },
     { "queue", func_queue },
     { "queuedesc", func_queuedesc },
     { "raster", func_raster },
