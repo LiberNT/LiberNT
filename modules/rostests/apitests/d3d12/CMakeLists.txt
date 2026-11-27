@@ -7,6 +7,7 @@ list(APPEND SOURCE
     blend.cpp
     bundle.cpp
     capsuse.cpp
+    cmdsig.cpp
     ddibuild.cpp
     descheap.cpp
     device.cpp
