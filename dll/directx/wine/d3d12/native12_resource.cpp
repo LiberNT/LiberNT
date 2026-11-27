@@ -1834,6 +1834,14 @@ static bool Native12ShaderViewFormat(DXGI_FORMAT format)
             && !Native12DepthFormat(format);
 }
 
+bool Native12VertexFormat(DXGI_FORMAT format)
+{
+    Native12FormatInfo info = {};
+
+    return Native12ShaderViewFormat(format) && !Native12CompressedFormat(format) && !Native12PlanarVideoFormat(format)
+            && Native12GetFormatInfo(format, &info) && info.block_width == 1 && info.planes == 1;
+}
+
 static bool Native12ViewCastable(const Native12Resource *resource, DXGI_FORMAT view, UINT plane)
 {
     DXGI_FORMAT format = resource->desc.Format, family = Native12FormatFamily(format);

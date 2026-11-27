@@ -922,6 +922,7 @@ void Native12PlaneLayout(const Native12FormatInfo &format, UINT plane, UINT64 *w
         UINT *block_bytes, DXGI_FORMAT *plane_format);
 
 bool Native12GetFormatInfo(DXGI_FORMAT format, Native12FormatInfo *info);
+bool Native12VertexFormat(DXGI_FORMAT format);
 HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc);
 HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value);
