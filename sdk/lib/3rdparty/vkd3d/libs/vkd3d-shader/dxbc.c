@@ -1133,6 +1133,8 @@ int vkd3d_shader_parse_root_signature(const struct vkd3d_shader_code *dxbc,
         struct vkd3d_shader_versioned_root_signature_desc *root_signature, char **messages)
 {
     struct vkd3d_shader_message_context message_context;
+    struct vkd3d_shader_dxbc_desc desc;
+    unsigned int i;
     int ret;
 
     TRACE("dxbc {%p, %zu}, root_signature %p, messages %p.\n", dxbc->code, dxbc->size, root_signature, messages);
@@ -1142,7 +1144,16 @@ int vkd3d_shader_parse_root_signature(const struct vkd3d_shader_code *dxbc,
         *messages = NULL;
     vkd3d_shader_message_context_init(&message_context, VKD3D_SHADER_LOG_INFO);
 
-    ret = for_each_dxbc_section(dxbc, &message_context, NULL, rts0_handler, root_signature);
+    /* A root signature is accepted whatever the checksum of its container says. */
+    if ((ret = parse_dxbc(dxbc, &message_context, NULL, VKD3D_SHADER_PARSE_DXBC_IGNORE_CHECKSUM, &desc)) >= 0)
+    {
+        for (i = 0; i < desc.section_count; ++i)
+        {
+            if ((ret = rts0_handler(&desc.sections[i], &message_context, root_signature)) < 0)
+                break;
+        }
+        vkd3d_shader_free_dxbc(&desc);
+    }
     vkd3d_shader_message_context_trace_messages(&message_context);
     vkd3d_shader_string_from_message_context(messages, &message_context);
     vkd3d_shader_message_context_cleanup(&message_context);

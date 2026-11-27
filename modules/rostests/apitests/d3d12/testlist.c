@@ -34,6 +34,7 @@ extern void func_queuedesc(void);
 extern void func_raster(void);
 extern void func_relaxed(void);
 extern void func_renderpass(void);
+extern void func_rootblob(void);
 extern void func_rootsig(void);
 extern void func_rootstate(void);
 extern void func_sampler(void);
@@ -78,6 +79,7 @@ const struct test winetest_testlist[] =
     { "raster", func_raster },
     { "relaxed", func_relaxed },
     { "renderpass", func_renderpass },
+    { "rootblob", func_rootblob },
     { "rootsig", func_rootsig },
     { "rootstate", func_rootstate },
     { "sampler", func_sampler },
