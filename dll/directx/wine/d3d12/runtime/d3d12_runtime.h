@@ -62,6 +62,13 @@ BOOL d3d12_format_is_planar_video(DXGI_FORMAT format);
 BOOL d3d12_format_is_shader_view(DXGI_FORMAT format);
 BOOL d3d12_format_is_srgb(DXGI_FORMAT format);
 UINT16 d3d12_resource_mip_levels(const D3D12_RESOURCE_DESC *desc);
+void d3d12_format_plane_layout(const struct d3d12_format_info *format, UINT plane, UINT64 *width, UINT *height,
+        UINT *block_bytes, DXGI_FORMAT *plane_format);
+HRESULT d3d12_runtime_validate_resource_desc(const D3D12_RESOURCE_DESC *desc);
+HRESULT d3d12_runtime_validate_resource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
+        D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value);
+void d3d12_runtime_copyable_footprints(const D3D12_RESOURCE_DESC *desc, UINT first, UINT count, UINT64 base_offset,
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows, UINT64 *row_sizes, UINT64 *total);
 UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip);
 
 HRESULT d3d12_runtime_check_root_signature_blob(const struct d3d12_runtime *runtime, UINT node_mask, const void *bytecode,

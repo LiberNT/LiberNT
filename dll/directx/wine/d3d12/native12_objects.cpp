@@ -1319,7 +1319,7 @@ HRESULT Native12Device::CreatePlacedResourceRegion(ID3D12Heap *heap, UINT64 offs
 {
     if (out) *out = NULL;
     if (!heap || !desc) return E_INVALIDARG;
-    HRESULT hr = Native12ValidateResource(static_cast<Native12Heap *>(heap)->desc.Properties.Type, desc,
+    HRESULT hr = d3d12_runtime_validate_resource(static_cast<Native12Heap *>(heap)->desc.Properties.Type, desc,
             initial_state, clear_value);
     if (FAILED(hr)) return hr;
     Native12Resource *resource = new Native12Resource(this);
@@ -1349,7 +1349,7 @@ HRESULT Native12Device::CreateReservedResourceRegion(const D3D12_RESOURCE_DESC *
     if (!desc) return E_INVALIDARG;
     if (desc->Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && desc->Layout != D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE)
         return E_INVALIDARG;
-    HRESULT hr = Native12ValidateResource(D3D12_HEAP_TYPE_DEFAULT, desc, initial_state, clear_value);
+    HRESULT hr = d3d12_runtime_validate_resource(D3D12_HEAP_TYPE_DEFAULT, desc, initial_state, clear_value);
     if (FAILED(hr)) return hr;
     Native12Resource *resource = new Native12Resource(this);
     if (!resource) return E_OUTOFMEMORY;

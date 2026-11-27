@@ -5643,111 +5643,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_GetDeviceRemovedReason(ID3D12Devic
     return device->removed_reason;
 }
 
-static void d3d12_device_get_copyable_footprints(struct d3d12_device *device,
-        const D3D12_RESOURCE_DESC1 *desc, unsigned int first_sub_resource, unsigned int sub_resource_count,
-        uint64_t base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *row_counts,
-        UINT64 *row_sizes, UINT64 *total_bytes)
-{
-    unsigned int i, sub_resource_idx, plane_idx, miplevel_idx, row_count, row_size, row_pitch;
-    unsigned int width, height, depth, plane_count, sub_resources_per_plane;
-    const struct vkd3d_format *format;
-    uint64_t offset, size, total;
-    DXGI_FORMAT plane_format;
-
-    if (layouts)
-        memset(layouts, 0xff, sizeof(*layouts) * sub_resource_count);
-    if (row_counts)
-        memset(row_counts, 0xff, sizeof(*row_counts) * sub_resource_count);
-    if (row_sizes)
-        memset(row_sizes, 0xff, sizeof(*row_sizes) * sub_resource_count);
-    if (total_bytes)
-        *total_bytes = ~(uint64_t)0;
-
-    if (!(format = vkd3d_get_format(device, desc->Format, true)))
-    {
-        WARN("Invalid format %#x.\n", desc->Format);
-        return;
-    }
-
-    if (FAILED(d3d12_resource_validate_desc(desc, device, VKD3D_VALIDATE_FORCE_ALLOW_DS)))
-    {
-        WARN("Invalid resource desc.\n");
-        return;
-    }
-
-    plane_count = format->plane_count;
-    sub_resources_per_plane = d3d12_resource_desc_get_sub_resource_count(desc);
-
-    if (!vkd3d_bound_range(first_sub_resource, sub_resource_count, sub_resources_per_plane * plane_count))
-    {
-        WARN("Invalid sub-resource range %u-%u for resource.\n", first_sub_resource, sub_resource_count);
-        return;
-    }
-
-    offset = 0;
-    total = 0;
-    plane_format = desc->Format;
-    for (i = 0; i < sub_resource_count; ++i)
-    {
-        sub_resource_idx = (first_sub_resource + i) % sub_resources_per_plane;
-        plane_idx = (first_sub_resource + i) / sub_resources_per_plane;
-        miplevel_idx = sub_resource_idx % desc->MipLevels;
-
-        if (plane_count > 1)
-        {
-            plane_format = !plane_idx ? DXGI_FORMAT_R32_TYPELESS : DXGI_FORMAT_R8_TYPELESS;
-            format = vkd3d_get_format(device, plane_format, true);
-        }
-
-        width = align(d3d12_resource_desc_get_width(desc, miplevel_idx), format->block_width);
-        height = align(d3d12_resource_desc_get_height(desc, miplevel_idx), format->block_height);
-        depth = d3d12_resource_desc_get_depth(desc, miplevel_idx);
-        row_count = height / format->block_height;
-        row_size = (width / format->block_width) * format->byte_count * format->block_byte_count;
-        /* Direct3D 12 requires double the alignment for dual planes. */
-        row_pitch = align(row_size, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * plane_count);
-
-        if (layouts)
-        {
-            layouts[i].Offset = base_offset + offset;
-            layouts[i].Footprint.Format = plane_format;
-            layouts[i].Footprint.Width = width;
-            layouts[i].Footprint.Height = height;
-            layouts[i].Footprint.Depth = depth;
-            layouts[i].Footprint.RowPitch = row_pitch;
-        }
-        if (row_counts)
-            row_counts[i] = row_count;
-        if (row_sizes)
-            row_sizes[i] = row_size;
-
-        size = max(0, row_count - 1) * row_pitch + row_size;
-        size = max(0, depth - 1) * align(size, D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * plane_count) + size;
-
-        total = offset + size;
-        offset = align(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-    }
-    if (total_bytes)
-        *total_bytes = total;
-}
-
 static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 *iface,
         const D3D12_RESOURCE_DESC *desc, UINT first_sub_resource, UINT sub_resource_count,
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
         UINT *row_counts, UINT64 *row_sizes, UINT64 *total_bytes)
 {
-    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
-    D3D12_RESOURCE_DESC1 resource_desc;
-
     TRACE("iface %p, desc %p, first_sub_resource %u, sub_resource_count %u, base_offset %#"PRIx64", "
             "layouts %p, row_counts %p, row_sizes %p, total_bytes %p.\n",
             iface, desc, first_sub_resource, sub_resource_count, base_offset,
             layouts, row_counts, row_sizes, total_bytes);
 
-    d3d12_resource_desc1_from_desc(&resource_desc, desc);
-
-    d3d12_device_get_copyable_footprints(device, &resource_desc, first_sub_resource, sub_resource_count,
-            base_offset, layouts, row_counts, row_sizes, total_bytes);
+    d3d12_runtime_copyable_footprints(desc, first_sub_resource, sub_resource_count, base_offset, layouts, row_counts,
+            row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *iface,
@@ -6352,15 +6259,17 @@ static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints1(ID3D12Device14
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *row_counts,
         UINT64 *row_sizes, UINT64 *total_bytes)
 {
-    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    D3D12_RESOURCE_DESC desc0;
 
     TRACE("iface %p, desc %p, first_sub_resource %u, sub_resource_count %u, base_offset %#"PRIx64", "
             "layouts %p, row_counts %p, row_sizes %p, total_bytes %p.\n",
             iface, desc, first_sub_resource, sub_resource_count, base_offset,
             layouts, row_counts, row_sizes, total_bytes);
 
-    d3d12_device_get_copyable_footprints(device, desc, first_sub_resource, sub_resource_count,
-            base_offset, layouts, row_counts, row_sizes, total_bytes);
+    if (desc)
+        memcpy(&desc0, desc, sizeof(desc0));
+    d3d12_runtime_copyable_footprints(desc ? &desc0 : NULL, first_sub_resource, sub_resource_count, base_offset,
+            layouts, row_counts, row_sizes, total_bytes);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateShaderCacheSession(ID3D12Device14 *iface,
