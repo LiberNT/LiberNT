@@ -3196,19 +3196,7 @@ static bool init_default_texture_view_desc(struct vkd3d_texture_view_desc *desc,
     return true;
 }
 
-static bool vkd3d_texture_view_desc_mips_valid(const struct vkd3d_texture_view_desc *desc,
-        const D3D12_RESOURCE_DESC1 *resource_desc)
-{
-    if (desc->miplevel_idx < resource_desc->MipLevels && desc->miplevel_count
-            && (desc->miplevel_count == VK_REMAINING_MIP_LEVELS
-            || desc->miplevel_count <= resource_desc->MipLevels - desc->miplevel_idx))
-        return true;
-    WARN("Mip levels %u+%u exceed the %u levels of the resource.\n", desc->miplevel_idx, desc->miplevel_count,
-            resource_desc->MipLevels);
-    return false;
-}
-
-static bool vkd3d_texture_view_desc_normalise(struct vkd3d_texture_view_desc *desc,
+static void vkd3d_texture_view_desc_normalise(struct vkd3d_texture_view_desc *desc,
         const D3D12_RESOURCE_DESC1 *resource_desc)
 {
     unsigned int max_layer_count;
@@ -3228,17 +3216,17 @@ static bool vkd3d_texture_view_desc_normalise(struct vkd3d_texture_view_desc *de
     if (desc->layer_idx >= max_layer_count)
     {
         WARN("Layer index %u exceeds maximum available layer %u.\n", desc->layer_idx, max_layer_count - 1);
-        return false;
+        desc->layer_count = 1;
+        return;
     }
 
     max_layer_count -= desc->layer_idx;
     if (desc->layer_count <= max_layer_count)
-        return true;
+        return;
 
     if (desc->layer_count != UINT_MAX)
         WARN("Layer count %u exceeds maximum %u.\n", desc->layer_count, max_layer_count);
     desc->layer_count = max_layer_count;
-    return true;
 }
 
 bool vkd3d_create_texture_view(struct d3d12_device *device, uint32_t magic, VkImage vk_image,
@@ -3522,11 +3510,7 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                             desc->u.Texture2DArray.PlaneSlice);
                 if (desc->u.Texture2DArray.ResourceMinLODClamp)
                     FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.Texture2DArray.ResourceMinLODClamp);
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_SRV_DIMENSION_TEXTURE2DMS:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
@@ -3535,11 +3519,7 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
                 vkd3d_desc.layer_idx = desc->u.Texture2DMSArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DMSArray.ArraySize;
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_SRV_DIMENSION_TEXTURE3D:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_3D;
@@ -3566,25 +3546,11 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                     vkd3d_desc.layer_count *= 6;
                 if (desc->u.TextureCubeArray.ResourceMinLODClamp)
                     FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.TextureCubeArray.ResourceMinLODClamp);
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             default:
                 FIXME("Unhandled view dimension %#x.\n", desc->ViewDimension);
         }
-    }
-
-    if (!vkd3d_texture_view_desc_mips_valid(&vkd3d_desc, &resource->desc))
-
-    {
-
-        d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-
-        return;
-
     }
 
     vkd3d_create_texture_view(device, VKD3D_DESCRIPTOR_MAGIC_SRV, resource->u.vk_image, &vkd3d_desc,
@@ -3748,11 +3714,7 @@ static void vkd3d_create_texture_uav(struct d3d12_desc *descriptor,
                 if (desc->u.Texture2DArray.PlaneSlice)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2DArray.PlaneSlice);
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_UAV_DIMENSION_TEXTURE3D:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_3D;
@@ -3766,16 +3728,6 @@ static void vkd3d_create_texture_uav(struct d3d12_desc *descriptor,
             default:
                 FIXME("Unhandled view dimension %#x.\n", desc->ViewDimension);
         }
-    }
-
-    if (!vkd3d_texture_view_desc_mips_valid(&vkd3d_desc, &resource->desc))
-
-    {
-
-        d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-
-        return;
-
     }
 
     vkd3d_create_texture_view(device, VKD3D_DESCRIPTOR_MAGIC_UAV, resource->u.vk_image, &vkd3d_desc,
@@ -4180,11 +4132,7 @@ void d3d12_rtv_desc_create_rtv(struct d3d12_rtv_desc *rtv_desc, struct d3d12_dev
                 if (desc->u.Texture2DArray.PlaneSlice)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2DArray.PlaneSlice);
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_RTV_DIMENSION_TEXTURE2DMS:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
@@ -4193,22 +4141,14 @@ void d3d12_rtv_desc_create_rtv(struct d3d12_rtv_desc *rtv_desc, struct d3d12_dev
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
                 vkd3d_desc.layer_idx = desc->u.Texture2DMSArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DMSArray.ArraySize;
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_RTV_DIMENSION_TEXTURE3D:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
                 vkd3d_desc.miplevel_idx = desc->u.Texture3D.MipSlice;
                 vkd3d_desc.layer_idx = desc->u.Texture3D.FirstWSlice;
                 vkd3d_desc.layer_count = desc->u.Texture3D.WSize;
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             default:
                 FIXME("Unhandled view dimension %#x.\n", desc->ViewDimension);
@@ -4222,16 +4162,6 @@ void d3d12_rtv_desc_create_rtv(struct d3d12_rtv_desc *rtv_desc, struct d3d12_dev
     }
 
     VKD3D_ASSERT(d3d12_resource_is_texture(resource));
-
-    if (!vkd3d_texture_view_desc_mips_valid(&vkd3d_desc, &resource->desc))
-
-    {
-
-        d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-
-        return;
-
-    }
 
     if (!vkd3d_create_texture_view(device, VKD3D_DESCRIPTOR_MAGIC_RTV, resource->u.vk_image, &vkd3d_desc, &view))
         return;
@@ -4301,11 +4231,7 @@ void d3d12_dsv_desc_create_dsv(struct d3d12_dsv_desc *dsv_desc, struct d3d12_dev
                 vkd3d_desc.miplevel_idx = desc->u.Texture2DArray.MipSlice;
                 vkd3d_desc.layer_idx = desc->u.Texture2DArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DArray.ArraySize;
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_DSV_DIMENSION_TEXTURE2DMS:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
@@ -4314,11 +4240,7 @@ void d3d12_dsv_desc_create_dsv(struct d3d12_dsv_desc *dsv_desc, struct d3d12_dev
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
                 vkd3d_desc.layer_idx = desc->u.Texture2DMSArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DMSArray.ArraySize;
-                if (!vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc))
-                {
-                    d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-                    return;
-                }
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             default:
                 FIXME("Unhandled view dimension %#x.\n", desc->ViewDimension);
@@ -4326,16 +4248,6 @@ void d3d12_dsv_desc_create_dsv(struct d3d12_dsv_desc *dsv_desc, struct d3d12_dev
     }
 
     VKD3D_ASSERT(d3d12_resource_is_texture(resource));
-
-    if (!vkd3d_texture_view_desc_mips_valid(&vkd3d_desc, &resource->desc))
-
-    {
-
-        d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Invalid view range.");
-
-        return;
-
-    }
 
     if (!vkd3d_create_texture_view(device, VKD3D_DESCRIPTOR_MAGIC_DSV, resource->u.vk_image, &vkd3d_desc, &view))
         return;

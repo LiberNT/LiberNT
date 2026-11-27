@@ -885,8 +885,8 @@ static HRESULT Native12CreateStreamOutputShader(Native12PipelineState *pipeline,
 
 static UINT Native12FormatBytes(DXGI_FORMAT format)
 {
-    Native12FormatInfo info = {};
-    return Native12GetFormatInfo(format, &info) ? info.block_bytes : 0;
+    struct d3d12_format_info info = {};
+    return d3d12_format_get_info(format, &info) ? info.block_bytes : 0;
 }
 
 static UINT Native12ElementAlignment(DXGI_FORMAT format)

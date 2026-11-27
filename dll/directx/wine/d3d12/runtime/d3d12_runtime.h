@@ -22,6 +22,22 @@ struct d3d12_runtime
     void *context;
     HRESULT *removed_reason;
     UINT node_count;
+    BOOL anisotropic_point_mip;
+};
+
+struct d3d12_runtime_resource
+{
+    D3D12_RESOURCE_DESC desc;
+    BOOL castable;
+};
+
+struct d3d12_format_info
+{
+    UINT block_width;
+    UINT block_height;
+    UINT block_bytes;
+    UINT planes;
+    UINT luma_bytes;
 };
 
 void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtime_callbacks *callbacks, void *context,
@@ -29,6 +45,30 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
 BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mask);
 BOOL d3d12_runtime_existing_nodes(const struct d3d12_runtime *runtime, UINT mask);
 void d3d12_runtime_remove_device(const struct d3d12_runtime *runtime, HRESULT reason);
+
+BOOL d3d12_format_get_info(DXGI_FORMAT format, struct d3d12_format_info *info);
+DXGI_FORMAT d3d12_format_family(DXGI_FORMAT format);
+BOOL d3d12_format_is_typeless(DXGI_FORMAT format);
+BOOL d3d12_format_is_depth(DXGI_FORMAT format);
+BOOL d3d12_format_is_float(DXGI_FORMAT format);
+BOOL d3d12_format_is_compressed(DXGI_FORMAT format);
+BOOL d3d12_format_is_packed_video(DXGI_FORMAT format);
+BOOL d3d12_format_is_planar_video(DXGI_FORMAT format);
+BOOL d3d12_format_is_shader_view(DXGI_FORMAT format);
+BOOL d3d12_format_is_srgb(DXGI_FORMAT format);
+UINT16 d3d12_resource_mip_levels(const D3D12_RESOURCE_DESC *desc);
+UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip);
+
+BOOL d3d12_runtime_check_srv(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
+        const D3D12_SHADER_RESOURCE_VIEW_DESC *desc);
+BOOL d3d12_runtime_check_uav(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
+        const struct d3d12_runtime_resource *counter, const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc);
+BOOL d3d12_runtime_check_rtv(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
+        const D3D12_RENDER_TARGET_VIEW_DESC *desc);
+BOOL d3d12_runtime_check_dsv(const struct d3d12_runtime *runtime, const struct d3d12_runtime_resource *resource,
+        const D3D12_DEPTH_STENCIL_VIEW_DESC *desc);
+BOOL d3d12_runtime_check_cbv(const struct d3d12_runtime *runtime, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc);
+BOOL d3d12_runtime_check_sampler(const struct d3d12_runtime *runtime, const D3D12_SAMPLER_DESC *desc);
 
 HRESULT d3d12_runtime_check_command_queue(const struct d3d12_runtime *runtime, const D3D12_COMMAND_QUEUE_DESC *desc,
         void **out);

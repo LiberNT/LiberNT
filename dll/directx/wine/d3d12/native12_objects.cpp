@@ -295,8 +295,8 @@ static void Native12CopyLocation(const D3D12_TEXTURE_COPY_LOCATION *location,
     if (location->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT)
     {
         const D3D12_SUBRESOURCE_FOOTPRINT &footprint = location->PlacedFootprint.Footprint;
-        Native12FormatInfo format = {};
-        Native12GetFormatInfo(footprint.Format, &format);
+        struct d3d12_format_info format = {};
+        d3d12_format_get_info(footprint.Format, &format);
         if (!format.block_width) format.block_width = 1;
         if (!format.block_height) format.block_height = 1;
         UINT rows = (footprint.Height + format.block_height - 1) / format.block_height;
@@ -1835,12 +1835,12 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandSignature(const D3D12_COM
 
 static void Native12TileShape(const D3D12_RESOURCE_DESC *desc, D3D12_TILE_SHAPE *shape)
 {
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     shape->WidthInTexels = D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
     shape->HeightInTexels = 1;
     shape->DepthInTexels = 1;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) return;
-    Native12GetFormatInfo(desc->Format, &format);
+    d3d12_format_get_info(desc->Format, &format);
     UINT block_bits = format.block_bytes * 8;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
     {

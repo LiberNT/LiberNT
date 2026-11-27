@@ -5085,6 +5085,18 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
             &IID_ID3D12RootSignature, riid, root_signature, S_FALSE);
 }
 
+static const struct d3d12_runtime_resource *d3d12_device_view_resource(ID3D12Resource *iface,
+        struct d3d12_runtime_resource *storage)
+{
+    struct d3d12_resource *resource;
+
+    if (!(resource = unsafe_impl_from_ID3D12Resource(iface)))
+        return NULL;
+    memcpy(&storage->desc, &resource->desc, sizeof(storage->desc));
+    storage->castable = FALSE;
+    return storage;
+}
+
 static void STDMETHODCALLTYPE d3d12_device_CreateConstantBufferView(ID3D12Device14 *iface,
         const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
@@ -5093,6 +5105,8 @@ static void STDMETHODCALLTYPE d3d12_device_CreateConstantBufferView(ID3D12Device
 
     TRACE("iface %p, desc %p, descriptor %s.\n", iface, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_cbv(&device->validation, desc))
+        return;
     d3d12_desc_create_cbv(&tmp, device, desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -5102,11 +5116,14 @@ static void STDMETHODCALLTYPE d3d12_device_CreateShaderResourceView(ID3D12Device
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource;
     struct d3d12_desc tmp = {0};
 
     TRACE("iface %p, resource %p, desc %p, descriptor %s.\n",
             iface, resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_srv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+        return;
     d3d12_desc_create_srv(&tmp, device, unsafe_impl_from_ID3D12Resource(resource), desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -5116,11 +5133,15 @@ static void STDMETHODCALLTYPE d3d12_device_CreateUnorderedAccessView(ID3D12Devic
         const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource, view_counter;
     struct d3d12_desc tmp = {0};
 
     TRACE("iface %p, resource %p, counter_resource %p, desc %p, descriptor %s.\n",
             iface, resource, counter_resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_uav(&device->validation, d3d12_device_view_resource(resource, &view_resource),
+            d3d12_device_view_resource(counter_resource, &view_counter), desc))
+        return;
     d3d12_desc_create_uav(&tmp, device, unsafe_impl_from_ID3D12Resource(resource),
             unsafe_impl_from_ID3D12Resource(counter_resource), desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
@@ -5130,9 +5151,14 @@ static void STDMETHODCALLTYPE d3d12_device_CreateRenderTargetView(ID3D12Device14
         ID3D12Resource *resource, const D3D12_RENDER_TARGET_VIEW_DESC *desc,
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
+    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource;
+
     TRACE("iface %p, resource %p, desc %p, descriptor %s.\n",
             iface, resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_rtv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+        return;
     d3d12_rtv_desc_create_rtv(d3d12_rtv_desc_from_cpu_handle(descriptor),
             impl_from_ID3D12Device14(iface), unsafe_impl_from_ID3D12Resource(resource), desc);
 }
@@ -5141,9 +5167,14 @@ static void STDMETHODCALLTYPE d3d12_device_CreateDepthStencilView(ID3D12Device14
         ID3D12Resource *resource, const D3D12_DEPTH_STENCIL_VIEW_DESC *desc,
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
+    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_runtime_resource view_resource;
+
     TRACE("iface %p, resource %p, desc %p, descriptor %s.\n",
             iface, resource, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_dsv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+        return;
     d3d12_dsv_desc_create_dsv(d3d12_dsv_desc_from_cpu_handle(descriptor),
             impl_from_ID3D12Device14(iface), unsafe_impl_from_ID3D12Resource(resource), desc);
 }
@@ -5156,6 +5187,8 @@ static void STDMETHODCALLTYPE d3d12_device_CreateSampler(ID3D12Device14 *iface,
 
     TRACE("iface %p, desc %p, descriptor %s.\n", iface, desc, debug_cpu_handle(descriptor));
 
+    if (!d3d12_runtime_check_sampler(&device->validation, desc))
+        return;
     d3d12_desc_create_sampler(&tmp, device, desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -7030,6 +7063,7 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
     device->adapter_luid = create_info->adapter_luid;
     device->removed_reason = S_OK;
     d3d12_runtime_init(&device->validation, &d3d12_device_runtime_callbacks, device, &device->removed_reason, 1);
+    device->validation.anisotropic_point_mip = TRUE;
 
     device->vk_device = VK_NULL_HANDLE;
 

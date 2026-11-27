@@ -15,5 +15,6 @@
 #include <dxgi.h>
 
 #include <assert.h>
+#include <wine/debug.h>
 
 #include "d3d12_runtime.h"

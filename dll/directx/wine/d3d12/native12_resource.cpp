@@ -11,79 +11,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
-bool Native12GetFormatInfo(DXGI_FORMAT format, Native12FormatInfo *info)
-{
-    UINT value = format;
-
-    info->block_width = 1;
-    info->block_height = 1;
-    info->planes = 1;
-    info->luma_bytes = 0;
-    if (format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_P016)
-    {
-        info->luma_bytes = format == DXGI_FORMAT_NV12 ? 1 : 2;
-        info->block_bytes = info->luma_bytes;
-        info->planes = 2;
-        return true;
-    }
-    if (value >= DXGI_FORMAT_R32G32B32A32_TYPELESS && value <= DXGI_FORMAT_R32G32B32A32_SINT) info->block_bytes = 16;
-    else if (value >= DXGI_FORMAT_R32G32B32_TYPELESS && value <= DXGI_FORMAT_R32G32B32_SINT) info->block_bytes = 12;
-    else if (value >= DXGI_FORMAT_R16G16B16A16_TYPELESS && value <= DXGI_FORMAT_R32G32_SINT) info->block_bytes = 8;
-    else if (value >= DXGI_FORMAT_R32G8X24_TYPELESS && value <= DXGI_FORMAT_X32_TYPELESS_G8X24_UINT)
-    {
-        info->block_bytes = 8;
-        info->planes = 2;
-    }
-    else if (value >= DXGI_FORMAT_R10G10B10A2_TYPELESS && value <= DXGI_FORMAT_R32_SINT) info->block_bytes = 4;
-    else if (value >= DXGI_FORMAT_R24G8_TYPELESS && value <= DXGI_FORMAT_X24_TYPELESS_G8_UINT)
-    {
-        info->block_bytes = 4;
-        info->planes = 2;
-    }
-    else if (value >= DXGI_FORMAT_R8G8_TYPELESS && value <= DXGI_FORMAT_R16_SINT) info->block_bytes = 2;
-    else if (value >= DXGI_FORMAT_R8_TYPELESS && value <= DXGI_FORMAT_A8_UNORM) info->block_bytes = 1;
-    else if (value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) info->block_bytes = 4;
-    else if (value == DXGI_FORMAT_R8G8_B8G8_UNORM || value == DXGI_FORMAT_G8R8_G8B8_UNORM || value == DXGI_FORMAT_YUY2)
-    {
-        info->block_width = 2;
-        info->block_bytes = 4;
-    }
-    else if (value == DXGI_FORMAT_Y210 || value == DXGI_FORMAT_Y216)
-    {
-        info->block_width = 2;
-        info->block_bytes = 8;
-    }
-    else if (value == DXGI_FORMAT_AYUV || value == DXGI_FORMAT_Y410) info->block_bytes = 4;
-    else if (value == DXGI_FORMAT_Y416) info->block_bytes = 8;
-    else if ((value >= DXGI_FORMAT_BC1_TYPELESS && value <= DXGI_FORMAT_BC1_UNORM_SRGB)
-            || (value >= DXGI_FORMAT_BC4_TYPELESS && value <= DXGI_FORMAT_BC4_SNORM))
-    {
-        info->block_width = 4;
-        info->block_height = 4;
-        info->block_bytes = 8;
-    }
-    else if ((value >= DXGI_FORMAT_BC2_TYPELESS && value <= DXGI_FORMAT_BC3_UNORM_SRGB)
-            || (value >= DXGI_FORMAT_BC5_TYPELESS && value <= DXGI_FORMAT_BC5_SNORM)
-            || (value >= DXGI_FORMAT_BC6H_TYPELESS && value <= DXGI_FORMAT_BC7_UNORM_SRGB))
-    {
-        info->block_width = 4;
-        info->block_height = 4;
-        info->block_bytes = 16;
-    }
-    else if (value == DXGI_FORMAT_B5G6R5_UNORM || value == DXGI_FORMAT_B5G5R5A1_UNORM
-            || value == DXGI_FORMAT_B4G4R4A4_UNORM) info->block_bytes = 2;
-    else if (value >= DXGI_FORMAT_B8G8R8A8_UNORM && value <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB) info->block_bytes = 4;
-    else if (value == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
-            || value == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE) info->block_bytes = 1;
-    else
-    {
-        info->block_bytes = 0;
-        return false;
-    }
-    return true;
-}
-
-void Native12PlaneLayout(const Native12FormatInfo &format, UINT plane, UINT64 *width, UINT *height,
+void Native12PlaneLayout(const struct d3d12_format_info &format, UINT plane, UINT64 *width, UINT *height,
         UINT *block_bytes, DXGI_FORMAT *plane_format)
 {
     if (format.luma_bytes)
@@ -124,12 +52,6 @@ static bool Native12IntegerFormat(DXGI_FORMAT format)
         default:
             return false;
     }
-}
-
-static bool Native12DepthFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT || format == DXGI_FORMAT_D32_FLOAT
-            || format == DXGI_FORMAT_D24_UNORM_S8_UINT || format == DXGI_FORMAT_D16_UNORM;
 }
 
 static bool Native12DisplayFormat(DXGI_FORMAT format)
@@ -226,10 +148,10 @@ void Native12FormatSupport(DXGI_FORMAT format, UINT ddi_support, bool logic_op, 
         D3D12_FORMAT_SUPPORT1 *support1, D3D12_FORMAT_SUPPORT2 *support2)
 {
     UINT first = 0, second = 0;
-    Native12FormatInfo info = {};
-    Native12GetFormatInfo(format, &info);
+    struct d3d12_format_info info = {};
+    d3d12_format_get_info(format, &info);
     bool integer = Native12IntegerFormat(format);
-    bool depth = Native12DepthFormat(format);
+    bool depth = d3d12_format_is_depth(format);
     bool block_compressed = info.block_width == 4 && info.block_height == 4;
     bool unsupported = !!(ddi_support & D3D10_DDI_FORMAT_SUPPORT_NOT_SUPPORTED);
 
@@ -403,22 +325,6 @@ static UINT64 Native12DefaultAlignment(const D3D12_RESOURCE_DESC *desc)
             ? D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT : D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
 }
 
-static UINT16 Native12MipLevels(const D3D12_RESOURCE_DESC *desc)
-{
-    if (desc->MipLevels) return desc->MipLevels;
-    UINT64 size = desc->Width;
-    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE1D && desc->Height > size) size = desc->Height;
-    if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && desc->DepthOrArraySize > size)
-        size = desc->DepthOrArraySize;
-    UINT16 levels = 1;
-    while (size > 1)
-    {
-        size >>= 1;
-        ++levels;
-    }
-    return levels;
-}
-
 static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES initial_state, D3D12DDIARG_CREATERESOURCE_0109 *args)
 {
@@ -427,7 +333,7 @@ static void Native12ResourceArguments(UINT ddi_build, const D3D12_RESOURCE_DESC 
     args->Width = desc->Width;
     args->Height = desc->Height;
     args->DepthOrArraySize = desc->DepthOrArraySize;
-    args->MipLevels = Native12MipLevels(desc);
+    args->MipLevels = d3d12_resource_mip_levels(desc);
     args->Format = desc->Format;
     args->SampleDesc = desc->SampleDesc;
     args->Layout = static_cast<D3D12DDI_TEXTURE_LAYOUT>(desc->Layout);
@@ -446,9 +352,9 @@ static void Native12ApplyCreationLayout(const Native12CreationLayout *layout, D3
 
 UINT Native12Resource::SubresourceCount() const
 {
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) return 1;
-    Native12GetFormatInfo(desc.Format, &format);
+    d3d12_format_get_info(desc.Format, &format);
     UINT layers = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize;
     return desc.MipLevels * layers * (format.planes ? format.planes : 1);
 }
@@ -458,7 +364,7 @@ HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3
         const D3D12_CLEAR_VALUE *clear_value)
 {
     desc = *input;
-    desc.MipLevels = Native12MipLevels(input);
+    desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
     if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
     heap_properties = *properties;
@@ -791,7 +697,7 @@ HRESULT Native12Resource::InitializeReserved(const D3D12_RESOURCE_DESC *input, D
         const D3D12_CLEAR_VALUE *clear_value)
 {
     desc = *input;
-    desc.MipLevels = Native12MipLevels(input);
+    desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
     if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
     reserved = true;
@@ -840,7 +746,7 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
         D3D12_RESOURCE_STATES initial_state, const D3D12_CLEAR_VALUE *clear_value)
 {
     desc = *input;
-    desc.MipLevels = Native12MipLevels(input);
+    desc.MipLevels = d3d12_resource_mip_levels(input);
     if (!desc.SampleDesc.Count) desc.SampleDesc.Count = 1;
     if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
     UINT denied = desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER ? D3D12_HEAP_FLAG_DENY_BUFFERS
@@ -1009,7 +915,7 @@ D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE Native12Resource::GetGPUVirtualAddre
 }
 
 static HRESULT Native12SubresourceBox(const Native12Resource *resource, UINT sub_resource, const D3D12_BOX *input,
-        D3D12_BOX *box, Native12FormatInfo *format)
+        D3D12_BOX *box, struct d3d12_format_info *format)
 {
     const D3D12_RESOURCE_DESC &desc = resource->desc;
     if (resource->reserved || desc.SampleDesc.Count > 1 || sub_resource >= resource->SubresourceCount())
@@ -1023,7 +929,7 @@ static HRESULT Native12SubresourceBox(const Native12Resource *resource, UINT sub
     format->block_width = format->block_height = format->block_bytes = format->planes = 1;
     if (desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER)
     {
-        if (!Native12GetFormatInfo(desc.Format, format)) return E_INVALIDARG;
+        if (!d3d12_format_get_info(desc.Format, format)) return E_INVALIDARG;
         UINT layers = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize;
         UINT mip = sub_resource % desc.MipLevels;
         UINT plane = sub_resource / (desc.MipLevels * layers);
@@ -1157,7 +1063,7 @@ static HRESULT Native12TransferSubresource(Native12Resource *resource, UINT sub_
         BYTE *data, UINT64 row_pitch, UINT64 slice_pitch, bool write)
 {
     D3D12_BOX box;
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     HRESULT hr = Native12SubresourceBox(resource, sub_resource, input, &box, &format);
     if (hr != S_OK) return SUCCEEDED(hr) ? S_OK : hr;
     UINT64 row_bytes = (box.right - box.left + format.block_width - 1) / format.block_width
@@ -1253,7 +1159,7 @@ static bool Native12ValidResourceState(D3D12_RESOURCE_STATES state)
     return true;
 }
 
-static bool Native12SmallTexture(const D3D12_RESOURCE_DESC *desc, const Native12FormatInfo &format)
+static bool Native12SmallTexture(const D3D12_RESOURCE_DESC *desc, const struct d3d12_format_info &format)
 {
     UINT64 tile_width, tile_height, tile_depth = 1, tiles;
     UINT tile_texels = D3D12_SMALL_RESOURCE_PLACEMENT_ALIGNMENT / format.block_bytes;
@@ -1284,7 +1190,7 @@ static bool Native12SmallTexture(const D3D12_RESOURCE_DESC *desc, const Native12
 
 HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
 {
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
 
     if (!desc->Width || (desc->Flags & ~(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL
             | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
@@ -1316,7 +1222,7 @@ HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
     if (desc->SampleDesc.Count > 1
             && !(desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)))
         return E_INVALIDARG;
-    if (desc->Format == DXGI_FORMAT_UNKNOWN || !Native12GetFormatInfo(desc->Format, &format) || !format.block_bytes)
+    if (desc->Format == DXGI_FORMAT_UNKNOWN || !d3d12_format_get_info(desc->Format, &format) || !format.block_bytes)
         return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && format.planes > 1) return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE) return E_INVALIDARG;
@@ -1336,9 +1242,6 @@ HRESULT Native12ValidateResourceDesc(const D3D12_RESOURCE_DESC *desc)
     }
     return S_OK;
 }
-
-static DXGI_FORMAT Native12FormatFamily(DXGI_FORMAT format);
-static bool Native12TypelessFormat(DXGI_FORMAT format);
 
 HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE_DESC *desc,
         D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *clear_value)
@@ -1364,8 +1267,8 @@ HRESULT Native12ValidateResource(D3D12_HEAP_TYPE heap_type, const D3D12_RESOURCE
         return E_INVALIDARG;
     if (clear_value && buffer) return E_INVALIDARG;
     if (clear_value && (!(desc->Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
-            || Native12TypelessFormat(clear_value->Format)
-            || Native12FormatFamily(clear_value->Format) != Native12FormatFamily(desc->Format)
+            || d3d12_format_is_typeless(clear_value->Format)
+            || d3d12_format_family(clear_value->Format) != d3d12_format_family(desc->Format)
             || ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
             && (clear_value->DepthStencil.Depth < 0.0f || clear_value->DepthStencil.Depth > 1.0f))))
         return E_INVALIDARG;
@@ -1426,7 +1329,7 @@ D3D12_RESOURCE_ALLOCATION_INFO *Native12Device::GetResourceAllocationInfoRegion(
     {
         D3D12DDIARG_CREATERESOURCE_0109 args;
         D3D12_RESOURCE_DESC desc = descs[i];
-        desc.MipLevels = Native12MipLevels(&descs[i]);
+        desc.MipLevels = d3d12_resource_mip_levels(&descs[i]);
         if (!desc.Alignment) desc.Alignment = Native12DefaultAlignment(&desc);
         if (FAILED(Native12ValidateResourceDesc(&desc)))
         {
@@ -1544,7 +1447,7 @@ void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints(const D3D12_RESOURC
         UINT count, UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts, UINT *rows,
         UINT64 *row_sizes, UINT64 *total)
 {
-    Native12FormatInfo format = {};
+    struct d3d12_format_info format = {};
     UINT64 offset = base_offset;
 
     if (total) *total = ~(UINT64)0;
@@ -1578,9 +1481,9 @@ void STDMETHODCALLTYPE Native12Device::GetCopyableFootprints(const D3D12_RESOURC
         if (total) *total = count ? desc->Width : 0;
         return;
     }
-    if (!Native12GetFormatInfo(desc->Format, &format)) return;
+    if (!d3d12_format_get_info(desc->Format, &format)) return;
 
-    UINT mips = Native12MipLevels(desc);
+    UINT mips = d3d12_resource_mip_levels(desc);
     UINT layers = desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc->DepthOrArraySize;
     UINT planes = format.planes ? format.planes : 1;
     UINT pitch_alignment = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT * (format.luma_bytes ? 1 : planes);
@@ -1783,6 +1686,15 @@ UINT STDMETHODCALLTYPE Native12Device::GetDescriptorHandleIncrementSize(D3D12_DE
     return functions.pfnGetDescriptorSizeInBytes(driver_device, static_cast<D3D12DDI_DESCRIPTOR_HEAP_TYPE>(type));
 }
 
+static const struct d3d12_runtime_resource *Native12ViewResource(const Native12Resource *resource,
+        struct d3d12_runtime_resource *storage)
+{
+    if (!resource) return NULL;
+    storage->desc = resource->desc;
+    storage->castable = resource->castable;
+    return storage;
+}
+
 static D3D12DDI_CPU_DESCRIPTOR_HANDLE Native12Descriptor(D3D12_CPU_DESCRIPTOR_HANDLE handle)
 {
     D3D12DDI_CPU_DESCRIPTOR_HANDLE result;
@@ -1790,525 +1702,13 @@ static D3D12DDI_CPU_DESCRIPTOR_HANDLE Native12Descriptor(D3D12_CPU_DESCRIPTOR_HA
     return result;
 }
 
-static void Native12InvalidView(Native12Device *device, const char *kind)
-{
-    WARN("Invalid %s description.\n", kind);
-    InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), DXGI_ERROR_INVALID_CALL, S_OK);
-}
-
-static DXGI_FORMAT Native12FormatFamily(DXGI_FORMAT format)
-{
-    static const BYTE roots[] =
-    {
-        DXGI_FORMAT_R32G32B32A32_TYPELESS, DXGI_FORMAT_R32G32B32_TYPELESS, DXGI_FORMAT_R16G16B16A16_TYPELESS,
-        DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_R10G10B10A2_TYPELESS,
-        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R16G16_TYPELESS,
-        DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R8G8_TYPELESS, DXGI_FORMAT_R16_TYPELESS,
-        DXGI_FORMAT_R8_TYPELESS, DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_R1_UNORM, DXGI_FORMAT_R9G9B9E5_SHAREDEXP,
-        DXGI_FORMAT_R8G8_B8G8_UNORM, DXGI_FORMAT_G8R8_G8B8_UNORM, DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC2_TYPELESS,
-        DXGI_FORMAT_BC3_TYPELESS, DXGI_FORMAT_BC4_TYPELESS, DXGI_FORMAT_BC5_TYPELESS, DXGI_FORMAT_B5G6R5_UNORM,
-        DXGI_FORMAT_B5G5R5A1_UNORM,
-    };
-    UINT i = ARRAYSIZE(roots);
-
-    switch (format)
-    {
-        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-            return DXGI_FORMAT_B8G8R8A8_TYPELESS;
-        case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
-            return DXGI_FORMAT_B8G8R8X8_TYPELESS;
-        case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM:
-            return DXGI_FORMAT_R10G10B10A2_TYPELESS;
-        case DXGI_FORMAT_BC6H_TYPELESS: case DXGI_FORMAT_BC6H_UF16: case DXGI_FORMAT_BC6H_SF16:
-            return DXGI_FORMAT_BC6H_TYPELESS;
-        case DXGI_FORMAT_BC7_TYPELESS: case DXGI_FORMAT_BC7_UNORM: case DXGI_FORMAT_BC7_UNORM_SRGB:
-            return DXGI_FORMAT_BC7_TYPELESS;
-        default:
-            break;
-    }
-    if (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_B5G5R5A1_UNORM)
-    {
-        while (roots[--i] > format);
-        return static_cast<DXGI_FORMAT>(roots[i]);
-    }
-    if ((format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_B4G4R4A4_UNORM)
-            || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408)
-            || (format >= DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE && format <= DXGI_FORMAT_A4B4G4R4_UNORM))
-        return format;
-    return DXGI_FORMAT_UNKNOWN;
-}
-
-static bool Native12TypelessFormat(DXGI_FORMAT format)
-{
-    switch (format)
-    {
-        case DXGI_FORMAT_R32G32B32A32_TYPELESS: case DXGI_FORMAT_R32G32B32_TYPELESS:
-        case DXGI_FORMAT_R16G16B16A16_TYPELESS: case DXGI_FORMAT_R32G32_TYPELESS: case DXGI_FORMAT_R32G8X24_TYPELESS:
-        case DXGI_FORMAT_R10G10B10A2_TYPELESS: case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R16G16_TYPELESS:
-        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_R8G8_TYPELESS:
-        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_R8_TYPELESS: case DXGI_FORMAT_BC1_TYPELESS:
-        case DXGI_FORMAT_BC2_TYPELESS: case DXGI_FORMAT_BC3_TYPELESS: case DXGI_FORMAT_BC4_TYPELESS:
-        case DXGI_FORMAT_BC5_TYPELESS: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_TYPELESS:
-        case DXGI_FORMAT_BC6H_TYPELESS: case DXGI_FORMAT_BC7_TYPELESS:
-            return true;
-        default:
-            return false;
-    }
-}
-
-static bool Native12FloatFormat(DXGI_FORMAT format)
-{
-    switch (format)
-    {
-        case DXGI_FORMAT_R32G32B32A32_FLOAT: case DXGI_FORMAT_R32G32B32_FLOAT: case DXGI_FORMAT_R16G16B16A16_FLOAT:
-        case DXGI_FORMAT_R32G32_FLOAT: case DXGI_FORMAT_R11G11B10_FLOAT: case DXGI_FORMAT_R16G16_FLOAT:
-        case DXGI_FORMAT_D32_FLOAT: case DXGI_FORMAT_R32_FLOAT: case DXGI_FORMAT_R16_FLOAT:
-            return true;
-        default:
-            return false;
-    }
-}
-
-static bool Native12CompressedFormat(DXGI_FORMAT format)
-{
-    return (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC5_SNORM)
-            || (format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB);
-}
-
-static bool Native12PackedVideoFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_AYUV || format == DXGI_FORMAT_Y410 || format == DXGI_FORMAT_Y416
-            || format == DXGI_FORMAT_YUY2 || format == DXGI_FORMAT_Y210 || format == DXGI_FORMAT_Y216;
-}
-
-static bool Native12PlanarVideoFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_P016
-            || format == DXGI_FORMAT_420_OPAQUE || format == DXGI_FORMAT_NV11 || format == DXGI_FORMAT_P208
-            || format == DXGI_FORMAT_V208 || format == DXGI_FORMAT_V408;
-}
-
-static bool Native12ShaderViewFormat(DXGI_FORMAT format)
-{
-    return Native12FormatFamily(format) != DXGI_FORMAT_UNKNOWN && !Native12TypelessFormat(format)
-            && !Native12DepthFormat(format);
-}
-
 bool Native12VertexFormat(DXGI_FORMAT format)
 {
-    Native12FormatInfo info = {};
+    struct d3d12_format_info info = {};
 
-    return Native12ShaderViewFormat(format) && !Native12CompressedFormat(format) && !Native12PlanarVideoFormat(format)
-            && !Native12PackedVideoFormat(format) && Native12GetFormatInfo(format, &info) && info.block_width == 1
+    return d3d12_format_is_shader_view(format) && !d3d12_format_is_compressed(format) && !d3d12_format_is_planar_video(format)
+            && !d3d12_format_is_packed_video(format) && d3d12_format_get_info(format, &info) && info.block_width == 1
             && info.planes == 1;
-}
-
-static bool Native12ViewCastable(const Native12Resource *resource, DXGI_FORMAT view, UINT plane)
-{
-    DXGI_FORMAT format = resource->desc.Format, family = Native12FormatFamily(format);
-
-    /* TODO: check the view format against the castable formats and the formats a video resource may be viewed as */
-    if (resource->castable || Native12PlanarVideoFormat(format) || Native12PackedVideoFormat(format)) return true;
-    if (family == DXGI_FORMAT_R32G8X24_TYPELESS)
-        return view == (plane ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS) && plane < 2;
-    if (family == DXGI_FORMAT_R24G8_TYPELESS)
-        return view == (plane ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS) && plane < 2;
-    if (plane) return false;
-    if (view == format) return true;
-    if (Native12FormatFamily(view) != family) return false;
-    return Native12TypelessFormat(format) || Native12FloatFormat(view) == Native12FloatFormat(format);
-}
-
-static bool Native12ValidComponentMapping(UINT mapping)
-{
-    if (mapping & ~((D3D12_SHADER_COMPONENT_MAPPING_ALWAYS_SET_BIT_AVOIDING_ZEROMEM_MISTAKES << 1) - 1)) return false;
-    if (!(mapping & D3D12_SHADER_COMPONENT_MAPPING_ALWAYS_SET_BIT_AVOIDING_ZEROMEM_MISTAKES)) return false;
-    for (UINT i = 0; i < 4; ++i)
-    {
-        if (D3D12_DECODE_SHADER_4_COMPONENT_MAPPING(i, mapping) > D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1)
-            return false;
-    }
-    return true;
-}
-
-static bool Native12ValidSubresourceRange(UINT first, UINT count, UINT total)
-{
-    if (first >= total) return false;
-    return count == UINT_MAX || (count && count <= total - first);
-}
-
-static bool Native12ValidBufferShaderResourceView(const Native12Resource *resource,
-        const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
-{
-    const D3D12_BUFFER_SRV *buffer = &desc->Buffer;
-    Native12FormatInfo info = {};
-    UINT64 count;
-    UINT size;
-
-    if (buffer->Flags & ~D3D12_BUFFER_SRV_FLAG_RAW) return false;
-    if (buffer->StructureByteStride)
-    {
-        if (desc->Format || (buffer->Flags & D3D12_BUFFER_SRV_FLAG_RAW)
-                || desc->Shader4ComponentMapping != D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING)
-            return false;
-        size = buffer->StructureByteStride;
-    }
-    else if (buffer->Flags & D3D12_BUFFER_SRV_FLAG_RAW)
-    {
-        if (desc->Format != DXGI_FORMAT_R32_TYPELESS || buffer->FirstElement % 4) return false;
-        size = sizeof(UINT);
-    }
-    else
-    {
-        if (!Native12ShaderViewFormat(desc->Format) || Native12CompressedFormat(desc->Format)) return false;
-        size = Native12GetFormatInfo(desc->Format, &info) && info.planes == 1 ? info.block_bytes : 0;
-    }
-    if (!resource) return true;
-    if (resource->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || !buffer->NumElements) return false;
-    /* TODO: check the range of a buffer view whose format has no fixed element size */
-    if (!size) return true;
-    count = resource->desc.Width / size;
-    return buffer->FirstElement <= count && buffer->NumElements <= count - buffer->FirstElement;
-}
-
-static bool Native12ValidShaderResourceView(const Native12Resource *resource,
-        const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
-{
-    D3D12_RESOURCE_DIMENSION dimension;
-    DXGI_FORMAT format;
-    UINT mips, layers;
-
-    if (resource && (resource->desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)) return false;
-    if (!desc)
-        return resource && resource->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
-                && Native12ShaderViewFormat(resource->desc.Format);
-    if (!Native12ValidComponentMapping(desc->Shader4ComponentMapping)) return false;
-    switch (desc->ViewDimension)
-    {
-        case D3D12_SRV_DIMENSION_BUFFER:
-            return Native12ValidBufferShaderResourceView(resource, desc);
-        case D3D12_SRV_DIMENSION_TEXTURE1D: case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
-            break;
-        case D3D12_SRV_DIMENSION_TEXTURE2D: case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
-        case D3D12_SRV_DIMENSION_TEXTURE2DMS: case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
-        case D3D12_SRV_DIMENSION_TEXTURECUBE: case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            break;
-        case D3D12_SRV_DIMENSION_TEXTURE3D:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-            break;
-        /* TODO: accept acceleration structure views once raytracing is reported */
-        default:
-            return false;
-    }
-    format = desc->Format;
-    if (!format && resource) format = resource->desc.Format;
-    if (!Native12ShaderViewFormat(format)) return false;
-    if (!resource) return true;
-    if (resource->desc.Dimension != dimension) return false;
-    mips = Native12MipLevels(&resource->desc);
-    layers = dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : resource->desc.DepthOrArraySize;
-    switch (desc->ViewDimension)
-    {
-        case D3D12_SRV_DIMENSION_TEXTURE1D:
-            return Native12ViewCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->Texture1D.MostDetailedMip, desc->Texture1D.MipLevels, mips);
-        case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
-            return Native12ViewCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->Texture1DArray.MostDetailedMip,
-                    desc->Texture1DArray.MipLevels, mips)
-                    && Native12ValidSubresourceRange(desc->Texture1DArray.FirstArraySlice,
-                    desc->Texture1DArray.ArraySize, layers);
-        case D3D12_SRV_DIMENSION_TEXTURE2D:
-            return Native12ViewCastable(resource, format, desc->Texture2D.PlaneSlice)
-                    && Native12ValidSubresourceRange(desc->Texture2D.MostDetailedMip, desc->Texture2D.MipLevels, mips);
-        case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
-            return Native12ViewCastable(resource, format, desc->Texture2DArray.PlaneSlice)
-                    && Native12ValidSubresourceRange(desc->Texture2DArray.MostDetailedMip,
-                    desc->Texture2DArray.MipLevels, mips)
-                    && Native12ValidSubresourceRange(desc->Texture2DArray.FirstArraySlice,
-                    desc->Texture2DArray.ArraySize, layers);
-        case D3D12_SRV_DIMENSION_TEXTURE2DMS:
-            return Native12ViewCastable(resource, format, 0);
-        case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
-            return Native12ViewCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->Texture2DMSArray.FirstArraySlice,
-                    desc->Texture2DMSArray.ArraySize, layers);
-        case D3D12_SRV_DIMENSION_TEXTURE3D:
-            return Native12ViewCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->Texture3D.MostDetailedMip, desc->Texture3D.MipLevels, mips);
-        case D3D12_SRV_DIMENSION_TEXTURECUBE:
-            return Native12ViewCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->TextureCube.MostDetailedMip, desc->TextureCube.MipLevels,
-                    mips);
-        default:
-            break;
-    }
-    if (!Native12ViewCastable(resource, format, 0)
-            || !Native12ValidSubresourceRange(desc->TextureCubeArray.MostDetailedMip,
-            desc->TextureCubeArray.MipLevels, mips)
-            || desc->TextureCubeArray.First2DArrayFace >= layers)
-        return false;
-    layers = (layers - desc->TextureCubeArray.First2DArrayFace) / 6;
-    return layers && (desc->TextureCubeArray.NumCubes == UINT_MAX || (desc->TextureCubeArray.NumCubes
-            && desc->TextureCubeArray.NumCubes <= layers));
-}
-
-static bool Native12SrgbFormat(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || format == DXGI_FORMAT_BC1_UNORM_SRGB
-            || format == DXGI_FORMAT_BC2_UNORM_SRGB || format == DXGI_FORMAT_BC3_UNORM_SRGB
-            || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB
-            || format == DXGI_FORMAT_BC7_UNORM_SRGB;
-}
-
-static UINT Native12VolumeSlices(const D3D12_RESOURCE_DESC *desc, UINT mip)
-{
-    UINT slices = mip < 16 ? desc->DepthOrArraySize >> mip : 0;
-
-    return slices ? slices : 1;
-}
-
-static bool Native12UnorderedAccessFormat(DXGI_FORMAT format)
-{
-    return Native12ShaderViewFormat(format) && !Native12SrgbFormat(format) && !Native12CompressedFormat(format);
-}
-
-static bool Native12UnorderedAccessCastable(const Native12Resource *resource, DXGI_FORMAT view, UINT plane)
-{
-    DXGI_FORMAT family = Native12FormatFamily(resource->desc.Format);
-
-    if (!plane && (view == DXGI_FORMAT_R32_UINT || view == DXGI_FORMAT_R32_SINT || view == DXGI_FORMAT_R32_FLOAT)
-            && (family == DXGI_FORMAT_R10G10B10A2_TYPELESS || family == DXGI_FORMAT_R8G8B8A8_TYPELESS
-            || family == DXGI_FORMAT_B8G8R8A8_TYPELESS || family == DXGI_FORMAT_B8G8R8X8_TYPELESS
-            || family == DXGI_FORMAT_R16G16_TYPELESS))
-        return true;
-    return Native12ViewCastable(resource, view, plane);
-}
-
-static bool Native12ValidBufferUnorderedAccessView(const Native12Resource *resource, const Native12Resource *counter,
-        const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc)
-{
-    const D3D12_BUFFER_UAV *buffer = &desc->Buffer;
-    Native12FormatInfo info = {};
-    UINT64 count;
-    UINT size;
-
-    if (buffer->Flags & ~D3D12_BUFFER_UAV_FLAG_RAW) return false;
-    if (buffer->StructureByteStride)
-    {
-        if (desc->Format || (buffer->Flags & D3D12_BUFFER_UAV_FLAG_RAW)) return false;
-        size = buffer->StructureByteStride;
-    }
-    else if (buffer->Flags & D3D12_BUFFER_UAV_FLAG_RAW)
-    {
-        if (desc->Format != DXGI_FORMAT_R32_TYPELESS || buffer->FirstElement % 4) return false;
-        size = sizeof(UINT);
-    }
-    else
-    {
-        if (!Native12UnorderedAccessFormat(desc->Format)) return false;
-        size = Native12GetFormatInfo(desc->Format, &info) && info.planes == 1 ? info.block_bytes : 0;
-    }
-    if (counter)
-    {
-        if (!buffer->StructureByteStride || counter->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
-                || buffer->CounterOffsetInBytes % D3D12_UAV_COUNTER_PLACEMENT_ALIGNMENT
-                || buffer->CounterOffsetInBytes >= counter->desc.Width
-                || counter->desc.Width - buffer->CounterOffsetInBytes < sizeof(UINT))
-            return false;
-    }
-    else if (buffer->CounterOffsetInBytes)
-    {
-        return false;
-    }
-    if (!resource) return true;
-    if (resource->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || !buffer->NumElements) return false;
-    /* TODO: check the range of a buffer view whose format has no fixed element size */
-    if (!size) return true;
-    count = resource->desc.Width / size;
-    return buffer->FirstElement <= count && buffer->NumElements <= count - buffer->FirstElement;
-}
-
-static bool Native12ValidUnorderedAccessView(const Native12Resource *resource, const Native12Resource *counter,
-        const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc)
-{
-    D3D12_RESOURCE_DIMENSION dimension;
-    DXGI_FORMAT format;
-    UINT mips, layers;
-
-    if (resource && !(resource->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)) return false;
-    if (!desc)
-        return resource && resource->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
-                && Native12UnorderedAccessFormat(resource->desc.Format);
-    switch (desc->ViewDimension)
-    {
-        case D3D12_UAV_DIMENSION_BUFFER:
-            return Native12ValidBufferUnorderedAccessView(resource, counter, desc);
-        case D3D12_UAV_DIMENSION_TEXTURE1D: case D3D12_UAV_DIMENSION_TEXTURE1DARRAY:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
-            break;
-        case D3D12_UAV_DIMENSION_TEXTURE2D: case D3D12_UAV_DIMENSION_TEXTURE2DARRAY:
-        case D3D12_UAV_DIMENSION_TEXTURE2DMS: case D3D12_UAV_DIMENSION_TEXTURE2DMSARRAY:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            break;
-        case D3D12_UAV_DIMENSION_TEXTURE3D:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-            break;
-        default:
-            return false;
-    }
-    format = desc->Format;
-    if (!format && resource) format = resource->desc.Format;
-    if (counter || !Native12UnorderedAccessFormat(format)) return false;
-    if (!resource) return true;
-    if (resource->desc.Dimension != dimension) return false;
-    mips = Native12MipLevels(&resource->desc);
-    layers = resource->desc.DepthOrArraySize;
-    switch (desc->ViewDimension)
-    {
-        case D3D12_UAV_DIMENSION_TEXTURE1D:
-            return Native12UnorderedAccessCastable(resource, format, 0) && desc->Texture1D.MipSlice < mips;
-        case D3D12_UAV_DIMENSION_TEXTURE1DARRAY:
-            return Native12UnorderedAccessCastable(resource, format, 0) && desc->Texture1DArray.MipSlice < mips
-                    && Native12ValidSubresourceRange(desc->Texture1DArray.FirstArraySlice,
-                    desc->Texture1DArray.ArraySize, layers);
-        case D3D12_UAV_DIMENSION_TEXTURE2D:
-            return Native12UnorderedAccessCastable(resource, format, desc->Texture2D.PlaneSlice)
-                    && desc->Texture2D.MipSlice < mips;
-        case D3D12_UAV_DIMENSION_TEXTURE2DARRAY:
-            return Native12UnorderedAccessCastable(resource, format, desc->Texture2DArray.PlaneSlice)
-                    && desc->Texture2DArray.MipSlice < mips
-                    && Native12ValidSubresourceRange(desc->Texture2DArray.FirstArraySlice,
-                    desc->Texture2DArray.ArraySize, layers);
-        case D3D12_UAV_DIMENSION_TEXTURE2DMS:
-            return Native12UnorderedAccessCastable(resource, format, 0);
-        case D3D12_UAV_DIMENSION_TEXTURE2DMSARRAY:
-            return Native12UnorderedAccessCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->Texture2DMSArray.FirstArraySlice,
-                    desc->Texture2DMSArray.ArraySize, layers);
-        default:
-            break;
-    }
-    return Native12UnorderedAccessCastable(resource, format, 0) && desc->Texture3D.MipSlice < mips
-            && Native12ValidSubresourceRange(desc->Texture3D.FirstWSlice, desc->Texture3D.WSize,
-            Native12VolumeSlices(&resource->desc, desc->Texture3D.MipSlice));
-}
-
-static bool Native12RenderTargetFormat(DXGI_FORMAT format)
-{
-    return Native12ShaderViewFormat(format) && !Native12CompressedFormat(format);
-}
-
-static bool Native12ValidRenderTargetView(const Native12Resource *resource, const D3D12_RENDER_TARGET_VIEW_DESC *desc)
-{
-    D3D12_RESOURCE_DIMENSION dimension;
-    DXGI_FORMAT format;
-    UINT mips, layers;
-
-    if (resource && !(resource->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)) return false;
-    if (!desc) return resource && Native12RenderTargetFormat(resource->desc.Format);
-    switch (desc->ViewDimension)
-    {
-        case D3D12_RTV_DIMENSION_BUFFER:
-            dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            break;
-        case D3D12_RTV_DIMENSION_TEXTURE1D: case D3D12_RTV_DIMENSION_TEXTURE1DARRAY:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
-            break;
-        case D3D12_RTV_DIMENSION_TEXTURE2D: case D3D12_RTV_DIMENSION_TEXTURE2DARRAY:
-        case D3D12_RTV_DIMENSION_TEXTURE2DMS: case D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            break;
-        case D3D12_RTV_DIMENSION_TEXTURE3D:
-            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-            break;
-        default:
-            return false;
-    }
-    format = desc->Format;
-    if (!format && resource) format = resource->desc.Format;
-    if (!Native12RenderTargetFormat(format)) return false;
-    if (!resource) return true;
-    if (resource->desc.Dimension != dimension) return false;
-    mips = Native12MipLevels(&resource->desc);
-    layers = resource->desc.DepthOrArraySize;
-    switch (desc->ViewDimension)
-    {
-        case D3D12_RTV_DIMENSION_BUFFER:
-            return true;
-        case D3D12_RTV_DIMENSION_TEXTURE1D:
-            return Native12ViewCastable(resource, format, 0) && desc->Texture1D.MipSlice < mips;
-        case D3D12_RTV_DIMENSION_TEXTURE1DARRAY:
-            return Native12ViewCastable(resource, format, 0) && desc->Texture1DArray.MipSlice < mips
-                    && Native12ValidSubresourceRange(desc->Texture1DArray.FirstArraySlice,
-                    desc->Texture1DArray.ArraySize, layers);
-        case D3D12_RTV_DIMENSION_TEXTURE2D:
-            return Native12ViewCastable(resource, format, desc->Texture2D.PlaneSlice) && desc->Texture2D.MipSlice < mips;
-        case D3D12_RTV_DIMENSION_TEXTURE2DARRAY:
-            return Native12ViewCastable(resource, format, desc->Texture2DArray.PlaneSlice)
-                    && desc->Texture2DArray.MipSlice < mips
-                    && Native12ValidSubresourceRange(desc->Texture2DArray.FirstArraySlice,
-                    desc->Texture2DArray.ArraySize, layers);
-        case D3D12_RTV_DIMENSION_TEXTURE2DMS:
-            return Native12ViewCastable(resource, format, 0);
-        case D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY:
-            return Native12ViewCastable(resource, format, 0)
-                    && Native12ValidSubresourceRange(desc->Texture2DMSArray.FirstArraySlice,
-                    desc->Texture2DMSArray.ArraySize, layers);
-        default:
-            break;
-    }
-    return Native12ViewCastable(resource, format, 0) && desc->Texture3D.MipSlice < mips
-            && Native12ValidSubresourceRange(desc->Texture3D.FirstWSlice, desc->Texture3D.WSize,
-            Native12VolumeSlices(&resource->desc, desc->Texture3D.MipSlice));
-}
-
-static bool Native12ValidDepthStencilView(const Native12Resource *resource, const D3D12_DEPTH_STENCIL_VIEW_DESC *desc)
-{
-    DXGI_FORMAT format;
-    UINT mips, layers;
-
-    if (resource && !(resource->desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)) return false;
-    if (!desc) return resource && Native12DepthFormat(resource->desc.Format);
-    if (desc->Flags & ~(D3D12_DSV_FLAG_READ_ONLY_DEPTH | D3D12_DSV_FLAG_READ_ONLY_STENCIL)) return false;
-    if (desc->ViewDimension < D3D12_DSV_DIMENSION_TEXTURE1D || desc->ViewDimension > D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY)
-        return false;
-    format = desc->Format;
-    if (!format && resource) format = resource->desc.Format;
-    if (!Native12DepthFormat(format)) return false;
-    if ((desc->Flags & D3D12_DSV_FLAG_READ_ONLY_STENCIL) && format != DXGI_FORMAT_D24_UNORM_S8_UINT
-            && format != DXGI_FORMAT_D32_FLOAT_S8X24_UINT)
-        return false;
-    if (!resource) return true;
-    if (resource->desc.Dimension != (desc->ViewDimension <= D3D12_DSV_DIMENSION_TEXTURE1DARRAY
-            ? D3D12_RESOURCE_DIMENSION_TEXTURE1D : D3D12_RESOURCE_DIMENSION_TEXTURE2D))
-        return false;
-    /* TODO: check the view format against the castable formats of the resource */
-    if (format != resource->desc.Format && !resource->castable && (!Native12TypelessFormat(resource->desc.Format)
-            || Native12FormatFamily(format) != Native12FormatFamily(resource->desc.Format)))
-        return false;
-    mips = Native12MipLevels(&resource->desc);
-    layers = resource->desc.DepthOrArraySize;
-    switch (desc->ViewDimension)
-    {
-        case D3D12_DSV_DIMENSION_TEXTURE1D:
-            return desc->Texture1D.MipSlice < mips;
-        case D3D12_DSV_DIMENSION_TEXTURE1DARRAY:
-            return desc->Texture1DArray.MipSlice < mips && Native12ValidSubresourceRange(
-                    desc->Texture1DArray.FirstArraySlice, desc->Texture1DArray.ArraySize, layers);
-        case D3D12_DSV_DIMENSION_TEXTURE2D:
-            return desc->Texture2D.MipSlice < mips;
-        case D3D12_DSV_DIMENSION_TEXTURE2DARRAY:
-            return desc->Texture2DArray.MipSlice < mips && Native12ValidSubresourceRange(
-                    desc->Texture2DArray.FirstArraySlice, desc->Texture2DArray.ArraySize, layers);
-        case D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY:
-            return Native12ValidSubresourceRange(desc->Texture2DMSArray.FirstArraySlice,
-                    desc->Texture2DMSArray.ArraySize, layers);
-        default:
-            return true;
-    }
 }
 
 void STDMETHODCALLTYPE Native12Device::CreateRenderTargetView(ID3D12Resource *input,
@@ -2317,11 +1717,8 @@ void STDMETHODCALLTYPE Native12Device::CreateRenderTargetView(ID3D12Resource *in
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_RENDER_TARGET_VIEW_0002 args = {};
 
-    if (!Native12ValidRenderTargetView(resource, desc))
-    {
-        Native12InvalidView(this, "render target view");
-        return;
-    }
+    struct d3d12_runtime_resource view_resource;
+    if (!d3d12_runtime_check_rtv(&validation, Native12ViewResource(resource, &view_resource), desc)) return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     D3D12_RTV_DIMENSION dimension = desc ? desc->ViewDimension : D3D12_RTV_DIMENSION_UNKNOWN;
@@ -2407,11 +1804,8 @@ void STDMETHODCALLTYPE Native12Device::CreateDepthStencilView(ID3D12Resource *in
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_DEPTH_STENCIL_VIEW args = {};
 
-    if (!Native12ValidDepthStencilView(resource, desc))
-    {
-        Native12InvalidView(this, "depth stencil view");
-        return;
-    }
+    struct d3d12_runtime_resource view_resource;
+    if (!d3d12_runtime_check_dsv(&validation, Native12ViewResource(resource, &view_resource), desc)) return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     args.Flags = static_cast<D3D12DDI_CREATE_DEPTH_STENCIL_VIEW_FLAGS>(desc ? desc->Flags : 0);
@@ -2465,11 +1859,8 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 args = {};
 
-    if (!Native12ValidShaderResourceView(resource, desc))
-    {
-        Native12InvalidView(this, "shader resource view");
-        return;
-    }
+    struct d3d12_runtime_resource view_resource;
+    if (!d3d12_runtime_check_srv(&validation, Native12ViewResource(resource, &view_resource), desc)) return;
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     args.Shader4ComponentMapping = desc ? desc->Shader4ComponentMapping : D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -2567,7 +1958,7 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
     }
     if (resource)
     {
-        UINT mips = Native12MipLevels(&resource->desc);
+        UINT mips = d3d12_resource_mip_levels(&resource->desc);
         switch (args.ResourceDimension)
         {
             case D3D12DDI_RD_TEXTURE1D:
@@ -2609,11 +2000,10 @@ void STDMETHODCALLTYPE Native12Device::CreateUnorderedAccessView(ID3D12Resource 
     Native12Resource *counter = Native12UnwrapResource(counter_input);
     D3D12DDIARG_CREATE_UNORDERED_ACCESS_VIEW_0002 args = {};
 
-    if (!Native12ValidUnorderedAccessView(resource, counter, desc))
-    {
-        Native12InvalidView(this, "unordered access view");
+    struct d3d12_runtime_resource view_resource, view_counter;
+    if (!d3d12_runtime_check_uav(&validation, Native12ViewResource(resource, &view_resource),
+            Native12ViewResource(counter, &view_counter), desc))
         return;
-    }
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     D3D12_UAV_DIMENSION dimension = desc ? desc->ViewDimension : D3D12_UAV_DIMENSION_UNKNOWN;
@@ -2694,44 +2084,11 @@ void STDMETHODCALLTYPE Native12Device::CreateUnorderedAccessView(ID3D12Resource 
     functions.pfnCreateUnorderedAccessView(driver_device, &args, Native12Descriptor(descriptor));
 }
 
-static bool Native12ValidConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc)
-{
-    return !(desc->BufferLocation % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)
-            && !(desc->SizeInBytes % D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT)
-            && desc->SizeInBytes <= D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 4 * sizeof(UINT);
-}
-
-static bool Native12ValidSampler(const D3D12_SAMPLER_DESC *desc, bool point_mip_anisotropy)
-{
-    UINT filter = desc->Filter;
-
-    if (filter & ~((D3D12_FILTER_REDUCTION_TYPE_MASK << D3D12_FILTER_REDUCTION_TYPE_SHIFT)
-            | D3D12_ANISOTROPIC_FILTERING_BIT | D3D12_FILTER_MIN_MAG_MIP_LINEAR))
-        return false;
-    if ((filter & D3D12_ANISOTROPIC_FILTERING_BIT)
-            && (D3D12_DECODE_MIN_FILTER(filter) != D3D12_FILTER_TYPE_LINEAR
-            || D3D12_DECODE_MAG_FILTER(filter) != D3D12_FILTER_TYPE_LINEAR
-            || (D3D12_DECODE_MIP_FILTER(filter) != D3D12_FILTER_TYPE_LINEAR && !point_mip_anisotropy)))
-        return false;
-    if (desc->AddressU < D3D12_TEXTURE_ADDRESS_MODE_WRAP || desc->AddressU > D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
-            || desc->AddressV < D3D12_TEXTURE_ADDRESS_MODE_WRAP || desc->AddressV > D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE
-            || desc->AddressW < D3D12_TEXTURE_ADDRESS_MODE_WRAP || desc->AddressW > D3D12_TEXTURE_ADDRESS_MODE_MIRROR_ONCE)
-        return false;
-    if (desc->MipLODBias < D3D12_MIP_LOD_BIAS_MIN || desc->MipLODBias > D3D12_MIP_LOD_BIAS_MAX) return false;
-    if (desc->MaxAnisotropy > D3D12_MAX_MAXANISOTROPY) return false;
-    return !D3D12_DECODE_IS_COMPARISON_FILTER(filter)
-            || (desc->ComparisonFunc >= D3D12_COMPARISON_FUNC_NEVER && desc->ComparisonFunc <= D3D12_COMPARISON_FUNC_ALWAYS);
-}
-
 void STDMETHODCALLTYPE Native12Device::CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc,
         D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
     D3D12DDI_CONSTANT_BUFFER_VIEW_DESC args = {};
-    if (desc && !Native12ValidConstantBufferView(desc))
-    {
-        Native12InvalidView(this, "constant buffer view");
-        return;
-    }
+    if (!d3d12_runtime_check_cbv(&validation, desc)) return;
     if (desc)
     {
         args.BufferLocation = desc->BufferLocation;
@@ -2746,12 +2103,7 @@ void STDMETHODCALLTYPE Native12Device::CreateSampler(const D3D12_SAMPLER_DESC *d
     D3D12DDI_SAMPLER_DESC_0096 sampler = {};
     D3D12DDIARG_CREATE_SAMPLER_0096 args = {};
 
-    if (!desc) return;
-    if (!Native12ValidSampler(desc, ddi_build >= D3D12DDI_BUILD_VERSION_0102))
-    {
-        Native12InvalidView(this, "sampler");
-        return;
-    }
+    if (!d3d12_runtime_check_sampler(&validation, desc)) return;
     sampler.Filter = static_cast<D3D12DDI_FILTER>(desc->Filter);
     sampler.AddressU = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressU);
     sampler.AddressV = static_cast<D3D12DDI_TEXTURE_ADDRESS_MODE>(desc->AddressV);
