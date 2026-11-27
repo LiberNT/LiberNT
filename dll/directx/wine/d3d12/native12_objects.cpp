@@ -1293,13 +1293,15 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateHeap(const D3D12_HEAP_DESC *desc
             || ((desc->Flags & (D3D12_HEAP_FLAG_SHARED | D3D12_HEAP_FLAG_ALLOW_SHADER_ATOMICS)) && readable)
             || ((desc->Flags & D3D12_HEAP_FLAG_ALLOW_WRITE_WATCH) && desc->Properties.Type == D3D12_HEAP_TYPE_DEFAULT))
         return E_INVALIDARG;
+    if (!out) return S_FALSE;
+    if (!ExistingNodes(desc->Properties.VisibleNodeMask)) return E_INVALIDARG;
     if (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT
             && desc->Alignment != D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT)
         return E_INVALIDARG;
     Native12Heap *heap = new Native12Heap(this);
     if (!heap) return E_OUTOFMEMORY;
     HRESULT hr = heap->Initialize(desc);
-    if (SUCCEEDED(hr)) hr = out ? heap->QueryInterface(iid, out) : S_FALSE;
+    if (SUCCEEDED(hr)) hr = heap->QueryInterface(iid, out);
     heap->Release();
     return hr;
 }
