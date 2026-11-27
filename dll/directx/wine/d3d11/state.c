@@ -1252,6 +1252,13 @@ HRESULT d3d_rasterizer_state_create(struct d3d_device *device, const D3D11_RASTE
     struct wine_rb_entry *entry;
     HRESULT hr;
 
+    if ((desc->FillMode != D3D11_FILL_WIREFRAME && desc->FillMode != D3D11_FILL_SOLID)
+            || desc->CullMode < D3D11_CULL_NONE || desc->CullMode > D3D11_CULL_BACK)
+    {
+        WARN("Invalid fill mode %#x or cull mode %#x.\n", desc->FillMode, desc->CullMode);
+        return E_INVALIDARG;
+    }
+
     wined3d_mutex_lock();
     if ((entry = wine_rb_get(&device->rasterizer_states, desc)))
     {
@@ -1647,6 +1654,11 @@ static HRESULT d3d_sampler_state_init(struct d3d_sampler_state *state, struct d3
     return S_OK;
 }
 
+static BOOL d3d11_texture_address_mode_is_valid(D3D11_TEXTURE_ADDRESS_MODE mode)
+{
+    return mode >= D3D11_TEXTURE_ADDRESS_WRAP && mode <= D3D11_TEXTURE_ADDRESS_MIRROR_ONCE;
+}
+
 HRESULT d3d_sampler_state_create(struct d3d_device *device, const D3D11_SAMPLER_DESC *desc,
         struct d3d_sampler_state **state)
 {
@@ -1657,6 +1669,12 @@ HRESULT d3d_sampler_state_create(struct d3d_device *device, const D3D11_SAMPLER_
 
     if (!desc)
         return E_INVALIDARG;
+    if (!d3d11_texture_address_mode_is_valid(desc->AddressU) || !d3d11_texture_address_mode_is_valid(desc->AddressV)
+            || !d3d11_texture_address_mode_is_valid(desc->AddressW))
+    {
+        WARN("Invalid address modes %#x, %#x, %#x.\n", desc->AddressU, desc->AddressV, desc->AddressW);
+        return E_INVALIDARG;
+    }
 
     normalized_desc = *desc;
     if (!D3D11_DECODE_IS_ANISOTROPIC_FILTER(normalized_desc.Filter))
