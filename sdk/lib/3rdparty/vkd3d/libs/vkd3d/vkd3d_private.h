@@ -440,7 +440,7 @@ VkResult vkd3d_create_timeline_semaphore(const struct d3d12_device *device, uint
 /* ID3D12Heap */
 struct d3d12_heap
 {
-    ID3D12Heap ID3D12Heap_iface;
+    ID3D12Heap1 ID3D12Heap_iface;
     unsigned int refcount;
     unsigned int internal_refcount;
 
