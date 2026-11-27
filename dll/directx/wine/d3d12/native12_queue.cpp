@@ -153,22 +153,27 @@ HRESULT STDMETHODCALLTYPE Native12Fence::Signal(UINT64 fence_value)
     return Native12StatusToHresult(D3DKMTSignalSynchronizationObjectFromCpu(&signal));
 }
 
-static bool Native12QueueTypeAvailable(Native12Device *device, D3D12_COMMAND_LIST_TYPE type)
+static BOOL Native12VideoListTypeSupported(void *context, D3D12_COMMAND_LIST_TYPE type, BOOL queue)
 {
+    Native12Device *device = static_cast<Native12Device *>(context);
+
     switch (type)
     {
-        case D3D12_COMMAND_LIST_TYPE_DIRECT: case D3D12_COMMAND_LIST_TYPE_COMPUTE: case D3D12_COMMAND_LIST_TYPE_COPY:
-            return true;
         case D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE:
-            return device->EnsureVideo() && device->video_decode_engine;
+            return device->EnsureVideo() && (!queue || device->video_decode_engine);
         case D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS:
             return device->EnsureVideoProcess();
         case D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE:
             return device->EnsureVideoEncode();
         default:
-            return false;
+            return FALSE;
     }
 }
+
+const struct d3d12_runtime_callbacks Native12RuntimeCallbacks =
+{
+    Native12VideoListTypeSupported,
+};
 
 HRESULT Native12CommandQueue::Initialize(const D3D12_COMMAND_QUEUE_DESC *input)
 {
@@ -593,20 +598,11 @@ HRESULT STDMETHODCALLTYPE Native12CommandAllocator::Reset()
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC *desc, REFIID iid,
         void **out)
 {
-    if (out) *out = NULL;
-    if (!desc) return E_INVALIDARG;
-    if (FAILED(removed_reason)) return DXGI_ERROR_DEVICE_REMOVED;
-    if ((desc->Priority != D3D12_COMMAND_QUEUE_PRIORITY_NORMAL && desc->Priority != D3D12_COMMAND_QUEUE_PRIORITY_HIGH
-            && desc->Priority != D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME)
-            || (desc->Flags & ~D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT) || !ValidNodeMask(desc->NodeMask))
-        return E_INVALIDARG;
-    if (!Native12QueueTypeAvailable(this, desc->Type)) return E_INVALIDARG;
-    /* TODO: create global realtime queues once the device reports their support */
-    if (desc->Priority == D3D12_COMMAND_QUEUE_PRIORITY_GLOBAL_REALTIME) return DXGI_ERROR_UNSUPPORTED;
-    if (!out) return E_UNEXPECTED;
+    HRESULT hr = d3d12_runtime_check_command_queue(&validation, desc, out);
+    if (hr != S_OK) return hr;
     Native12CommandQueue *queue = new Native12CommandQueue(this);
     if (!queue) return E_OUTOFMEMORY;
-    HRESULT hr = queue->Initialize(desc);
+    hr = queue->Initialize(desc);
     if (SUCCEEDED(hr)) hr = queue->QueryInterface(iid, out);
     queue->Release();
     return hr;
@@ -615,19 +611,11 @@ HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandQueue(const D3D12_COMMAND
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE type, REFIID iid,
         void **out)
 {
-    if (out) *out = NULL;
-    if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && !EnsureVideo()) return E_INVALIDARG;
-    if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS && !EnsureVideoProcess()) return E_INVALIDARG;
-    if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE && !EnsureVideoEncode()) return E_INVALIDARG;
-    if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_BUNDLE
-            && type != D3D12_COMMAND_LIST_TYPE_COMPUTE && type != D3D12_COMMAND_LIST_TYPE_COPY
-            && type != D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && type != D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS
-            && type != D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-        return E_INVALIDARG;
-    if (!out) return E_UNEXPECTED;
+    HRESULT hr = d3d12_runtime_check_command_allocator(&validation, type, out);
+    if (hr != S_OK) return hr;
     Native12CommandAllocator *allocator = new Native12CommandAllocator(this);
     if (!allocator) return E_OUTOFMEMORY;
-    HRESULT hr = allocator->Initialize(type);
+    hr = allocator->Initialize(type);
     if (SUCCEEDED(hr)) hr = allocator->QueryInterface(iid, out);
     allocator->Release();
     return hr;

@@ -328,18 +328,8 @@ HRESULT STDMETHODCALLTYPE Native12Device::EnqueueMakeResident(D3D12_RESIDENCY_FL
 HRESULT STDMETHODCALLTYPE Native12Device::CreateCommandList1(UINT node_mask, D3D12_COMMAND_LIST_TYPE type,
         D3D12_COMMAND_LIST_FLAGS, REFIID iid, void **out)
 {
-    if (out) *out = NULL;
-    if (!ValidNodeMask(node_mask)) return E_INVALIDARG;
-    if ((type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && !EnsureVideo())
-            || (type == D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS && !EnsureVideoProcess())
-            || (type == D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE && !EnsureVideoEncode()))
-        return E_INVALIDARG;
-    if (type != D3D12_COMMAND_LIST_TYPE_DIRECT && type != D3D12_COMMAND_LIST_TYPE_BUNDLE
-            && type != D3D12_COMMAND_LIST_TYPE_COMPUTE && type != D3D12_COMMAND_LIST_TYPE_COPY
-            && type != D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE && type != D3D12_COMMAND_LIST_TYPE_VIDEO_PROCESS
-            && type != D3D12_COMMAND_LIST_TYPE_VIDEO_ENCODE)
-        return E_INVALIDARG;
-    if (!out) return E_UNEXPECTED;
+    HRESULT check = d3d12_runtime_check_command_list1(&validation, node_mask, type, out);
+    if (check != S_OK) return check;
     if (type == D3D12_COMMAND_LIST_TYPE_VIDEO_DECODE)
     {
         Native12VideoDecodeCommandList *video = new Native12VideoDecodeCommandList(this);

@@ -608,6 +608,7 @@ HRESULT Native12Device::QueryFeature106(D3D12DDICAPS_TYPE type, void *data, UINT
 
 HRESULT Native12Device::Initialize(IDXGIAdapter *selected_adapter, D3D_FEATURE_LEVEL minimum_level, BOOL *driver_found)
 {
+    d3d12_runtime_init(&validation, &Native12RuntimeCallbacks, this, &removed_reason, GetNodeCount());
     DXGI_ADAPTER_DESC desc;
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;

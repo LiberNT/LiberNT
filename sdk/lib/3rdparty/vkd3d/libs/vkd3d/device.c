@@ -3869,16 +3869,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandQueue(ID3D12Device14 
     TRACE("iface %p, desc %p, riid %s, command_queue %p.\n",
             iface, desc, debugstr_guid(riid), command_queue);
 
-    if (!desc)
-        return E_INVALIDARG;
-
-    if (FAILED(device->removed_reason))
-        return DXGI_ERROR_DEVICE_REMOVED;
+    if ((hr = d3d12_runtime_check_command_queue(&device->validation, desc, command_queue)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_queue_create(device, desc, &object)))
         return hr;
 
-    return d3d12_device_return_object(&object->ID3D12CommandQueue_iface, &IID_ID3D12CommandQueue,
-            riid, command_queue, E_UNEXPECTED);
+    return return_interface(&object->ID3D12CommandQueue_iface, &IID_ID3D12CommandQueue, riid, command_queue);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandAllocator(ID3D12Device14 *iface,
@@ -3891,11 +3887,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandAllocator(ID3D12Devic
     TRACE("iface %p, type %#x, riid %s, command_allocator %p.\n",
             iface, type, debugstr_guid(riid), command_allocator);
 
+    if ((hr = d3d12_runtime_check_command_allocator(&device->validation, type, command_allocator)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_allocator_create(device, type, &object)))
         return hr;
 
-    return d3d12_device_return_object(&object->ID3D12CommandAllocator_iface, &IID_ID3D12CommandAllocator,
-            riid, command_allocator, E_UNEXPECTED);
+    return return_interface(&object->ID3D12CommandAllocator_iface, &IID_ID3D12CommandAllocator, riid,
+            command_allocator);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12Device14 *iface,
@@ -3943,6 +3941,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
         ID3D12PipelineState *initial_pipeline_state, REFIID riid, void **command_list)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct d3d12_command_allocator *allocator;
     struct d3d12_command_list *object;
     HRESULT hr;
 
@@ -3951,6 +3950,10 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
             iface, node_mask, type, command_allocator,
             initial_pipeline_state, debugstr_guid(riid), command_list);
 
+    allocator = unsafe_impl_from_ID3D12CommandAllocator(command_allocator);
+    if ((hr = d3d12_runtime_check_command_list(&device->validation, node_mask, type, !!allocator,
+            allocator ? allocator->type : type, command_list)) != S_OK)
+        return hr;
     if (FAILED(hr = d3d12_command_list_create(device, node_mask, type, &object)))
         return hr;
 
@@ -3960,8 +3963,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
         return hr;
     }
 
-    return d3d12_device_return_object(&object->ID3D12GraphicsCommandList10_iface,
-            &IID_ID3D12GraphicsCommandList10, riid, command_list, E_UNEXPECTED);
+    return return_interface(&object->ID3D12GraphicsCommandList10_iface, &IID_ID3D12GraphicsCommandList10, riid,
+            command_list);
 }
 
 /* Direct3D feature levels restrict which formats can be optionally supported. */
@@ -6011,14 +6014,16 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList1(ID3D12Device14 
     TRACE("iface %p, node_mask 0x%08x, type %#x, flags %#x, iid %s, command_list %p.\n",
             iface, node_mask, type, flags, debugstr_guid(iid), command_list);
 
+    if ((hr = d3d12_runtime_check_command_list1(&device->validation, node_mask, type, command_list)) != S_OK)
+        return hr;
     if (flags)
         FIXME("Ignoring flags %#x.\n", flags);
 
     if (FAILED(hr = d3d12_command_list_create(device, node_mask, type, &object)))
         return hr;
 
-    return d3d12_device_return_object(&object->ID3D12GraphicsCommandList10_iface,
-            &IID_ID3D12GraphicsCommandList10, iid, command_list, E_UNEXPECTED);
+    return return_interface(&object->ID3D12GraphicsCommandList10_iface, &IID_ID3D12GraphicsCommandList10, iid,
+            command_list);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateProtectedResourceSession(ID3D12Device14 *iface,
@@ -6999,6 +7004,8 @@ static void *device_worker_main(void *arg)
     return NULL;
 }
 
+static const struct d3d12_runtime_callbacks d3d12_device_runtime_callbacks = {0};
+
 static HRESULT d3d12_device_init(struct d3d12_device *device,
         struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
 {
@@ -7022,6 +7029,7 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
 
     device->adapter_luid = create_info->adapter_luid;
     device->removed_reason = S_OK;
+    d3d12_runtime_init(&device->validation, &d3d12_device_runtime_callbacks, device, &device->removed_reason, 1);
 
     device->vk_device = VK_NULL_HANDLE;
 
