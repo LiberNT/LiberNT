@@ -242,11 +242,13 @@ public:
     HRESULT STDMETHODCALLTYPE QueryState(DXCoreAdapterState state, size_t inputStateDetailsSize,
                                          const void *inputStateDetails, size_t outputBufferSize,
                                          void *outputBuffer) override;
-    bool STDMETHODCALLTYPE IsSetStateSupported(DXCoreAdapterState) override { return false; }
-    HRESULT STDMETHODCALLTYPE SetState(DXCoreAdapterState, size_t, const void *, size_t, const void *) override
+    bool STDMETHODCALLTYPE IsSetStateSupported(DXCoreAdapterState state) override
     {
-        return DXGI_ERROR_UNSUPPORTED;
+        return state == DXCoreAdapterState::AdapterMemoryBudget;
     }
+    HRESULT STDMETHODCALLTYPE SetState(DXCoreAdapterState state, size_t inputStateDetailsSize,
+                                       const void *inputStateDetails, size_t inputDataSize,
+                                       const void *inputData) override;
     HRESULT STDMETHODCALLTYPE GetFactory(REFIID riid, void **ppvFactory) override;
     HRESULT STDMETHODCALLTYPE GetPropertyWithInput(DXCoreAdapterProperty property, size_t inputPropertyDetailsSize,
                                                    const void *inputPropertyDetails, size_t outputBufferSize,
@@ -566,6 +568,36 @@ HRESULT STDMETHODCALLTYPE Adapter::QueryState(DXCoreAdapterState state, size_t i
     return DXGI_ERROR_INVALID_CALL;
 }
 
+HRESULT STDMETHODCALLTYPE Adapter::SetState(DXCoreAdapterState state, size_t inputStateDetailsSize,
+                                            const void *inputStateDetails, size_t inputDataSize,
+                                            const void *inputData)
+{
+    const DXCoreAdapterMemoryBudgetNodeSegmentGroup *input =
+        (const DXCoreAdapterMemoryBudgetNodeSegmentGroup *)inputStateDetails;
+    D3DKMT_OPENADAPTERFROMLUID open = {};
+    D3DKMT_CHANGEVIDEOMEMORYRESERVATION change = {};
+    NTSTATUS status;
+
+    if (state != DXCoreAdapterState::AdapterMemoryBudget) return DXGI_ERROR_INVALID_CALL;
+    if (!input) return E_POINTER;
+    if (inputStateDetailsSize < sizeof(*input)) return E_INVALIDARG;
+    if (!inputData) return E_POINTER;
+    if (inputDataSize < sizeof(uint64_t)) return E_INVALIDARG;
+    if (input->segmentGroup != DXCoreSegmentGroup::Local && input->segmentGroup != DXCoreSegmentGroup::NonLocal)
+        return E_INVALIDARG;
+    open.AdapterLuid = m_data.Luid;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open)))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    change.hAdapter = open.hAdapter;
+    change.MemorySegmentGroup = (input->segmentGroup == DXCoreSegmentGroup::Local)
+                                ? D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL : D3DKMT_MEMORY_SEGMENT_GROUP_NON_LOCAL;
+    change.Reservation = *(const uint64_t *)inputData;
+    change.PhysicalAdapterIndex = input->nodeIndex;
+    status = D3DKMTChangeVideoMemoryReservation(&change);
+    close_adapter(open.hAdapter);
+    return NT_SUCCESS(status) ? S_OK : HRESULT_FROM_NT(status);
+}
+
 HRESULT STDMETHODCALLTYPE Adapter::GetFactory(REFIID riid, void **ppvFactory)
 {
     if (!ppvFactory) return E_POINTER;
@@ -654,11 +686,7 @@ HRESULT STDMETHODCALLTYPE AdapterList::Sort(uint32_t numPreferences, const DXCor
 {
     UINT i, j, k;
 
-    if (numPreferences && !preferences) return E_INVALIDARG;
-    for (k = 0; k < numPreferences; k++)
-    {
-        if (!IsAdapterPreferenceSupported(preferences[k])) return E_INVALIDARG;
-    }
+    if (!numPreferences || !preferences) return E_INVALIDARG;
     for (i = 1; i < m_count; i++)
     {
         Adapter *adapter = m_adapters[i];
@@ -867,17 +895,31 @@ HRESULT STDMETHODCALLTYPE Factory::RegisterEventNotification(IUnknown *dxCoreObj
                                                              PFN_DXCORE_NOTIFICATION_CALLBACK callbackFunction,
                                                              void *callbackContext, uint32_t *eventCookie)
 {
+    IDXCoreAdapterList *list = NULL;
+    IDXCoreAdapter *adapter = NULL;
+    bool matches;
     UINT i;
 
-    if (!dxCoreObject || !callbackFunction || !eventCookie) return E_INVALIDARG;
-    if (!IsNotificationTypeSupported(notificationType)) return E_INVALIDARG;
+    if (!eventCookie) return E_POINTER;
+    *eventCookie = 0;
+    if (!callbackFunction) return E_POINTER;
+    if (!dxCoreObject) return E_INVALIDARG;
+    if (!IsNotificationTypeSupported(notificationType)) return DXGI_ERROR_INVALID_CALL;
+    if (SUCCEEDED(dxCoreObject->QueryInterface(IID_IDXCoreAdapterList, (void **)&list)))
+        list->Release();
+    else if (SUCCEEDED(dxCoreObject->QueryInterface(IID_IDXCoreAdapter, (void **)&adapter)))
+        adapter->Release();
+    else
+        return E_INVALIDARG;
+    matches = notificationType == DXCoreNotificationType::AdapterListStale ? list != NULL : adapter != NULL;
 
+    /* TODO: deliver registered notifications; budget change and teardown registrations get one callback at once */
     AcquireSRWLockExclusive(&m_lock);
-    for (i = 0; i < ARRAYSIZE(m_notifications); i++)
+    if (!++m_next_cookie) ++m_next_cookie;
+    for (i = 0; matches && i < ARRAYSIZE(m_notifications); i++)
     {
         if (!m_notifications[i].Cookie)
         {
-            if (!++m_next_cookie) ++m_next_cookie;
             m_notifications[i].Cookie = m_next_cookie;
             m_notifications[i].Object = dxCoreObject;
             m_notifications[i].Type = notificationType;
@@ -888,6 +930,7 @@ HRESULT STDMETHODCALLTYPE Factory::RegisterEventNotification(IUnknown *dxCoreObj
         }
     }
     ReleaseSRWLockExclusive(&m_lock);
+    if (!matches) return E_INVALIDARG;
     return i < ARRAYSIZE(m_notifications) ? S_OK : E_OUTOFMEMORY;
 }
 
