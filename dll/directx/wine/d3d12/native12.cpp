@@ -1475,21 +1475,24 @@ HRESULT STDMETHODCALLTYPE Native12Device::CheckFeatureSupport(D3D12_FEATURE feat
                 functions.pfnCheckFormatSupport(driver_device, caps->Format, &ddi_support);
                 Native12FormatSupport(caps->Format, ddi_support, &support1, &support2);
             }
+            UINT video = (EnsureVideo() ? D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT : 0)
+                    | (EnsureVideoProcess() ? D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT
+                            | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT : 0)
+                    | (EnsureVideoEncode() ? D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER : 0);
             return d3d12_runtime_format_support(caps, TRUE, support1, support2, !!options.OutputMergerLogicOp,
-                    options.TiledResourcesTier != 0);
+                    options.TiledResourcesTier != 0, video);
         }
         case D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS:
         {
             D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS *caps;
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT format_support = {};
+            BOOL query_driver;
+            HRESULT hr;
             if (!Native12FeatureData(data, size, &caps)) return E_INVALIDARG;
-            caps->NumQualityLevels = 0;
-            if (!caps->SampleCount) return E_FAIL;
-            if (caps->SampleCount == 1)
-            {
-                caps->NumQualityLevels = 1;
-                return S_OK;
-            }
-            if (caps->Format == DXGI_FORMAT_UNKNOWN) return S_OK;
+            format_support.Format = caps->Format;
+            hr = CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &format_support, sizeof(format_support));
+            hr = d3d12_runtime_multisample_levels(caps, SUCCEEDED(hr), options.TiledResourcesTier != 0, &query_driver);
+            if (FAILED(hr) || !query_driver) return hr;
             functions.pfnCheckMultisampleQualityLevels(driver_device, caps->Format, caps->SampleCount,
                     static_cast<D3D12DDI_MULTISAMPLE_QUALITY_LEVEL_FLAGS>(caps->Flags), &caps->NumQualityLevels);
             return S_OK;

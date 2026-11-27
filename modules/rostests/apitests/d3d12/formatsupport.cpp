@@ -6,6 +6,7 @@
  */
 
 #include "d3d12_apitest.h"
+#include <d3d12video.h>
 
 #define LAST_LISTED_FORMAT 115
 #define UNDEFINED_SUPPORT1_BITS 0x00022000u
@@ -167,6 +168,47 @@ static void RunFormatSupport(void *)
     ok(quality.NumQualityLevels >= 1, "D24_UNORM_S8_UINT has no 4x multisampling\n");
     ok(!!(QuerySupport(device, DXGI_FORMAT_R24_UNORM_X8_TYPELESS).Support1 & D3D12_FORMAT_SUPPORT1_MULTISAMPLE_LOAD),
        "A multisampled D24_UNORM_S8_UINT cannot be read\n");
+
+    {
+        const UINT video_bits = D3D12_FORMAT_SUPPORT1_DECODER_OUTPUT | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_OUTPUT
+                | D3D12_FORMAT_SUPPORT1_VIDEO_PROCESSOR_INPUT | D3D12_FORMAT_SUPPORT1_VIDEO_ENCODER;
+        const BOOL tiled = options.TiledResourcesTier != D3D12_TILED_RESOURCES_TIER_NOT_SUPPORTED;
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT any = QuerySupport(device, DXGI_FORMAT_UNKNOWN);
+        ID3D12VideoDevice *video = NULL;
+
+        ok(any.Support1 == D3D12_FORMAT_SUPPORT1_BUFFER && any.Support2 == (tiled ? D3D12_FORMAT_SUPPORT2_TILED : 0),
+           "UNKNOWN: %#x %#x for tier %u\n", any.Support1, any.Support2, options.TiledResourcesTier);
+        ok(!(QuerySupport(device, DXGI_FORMAT_AYUV).Support2 & D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD),
+           "AYUV reports typed UAV loads\n");
+        if (FAILED(device->QueryInterface(__uuidof(ID3D12VideoDevice), reinterpret_cast<void **>(&video))))
+        {
+            ok(!(QuerySupport(device, DXGI_FORMAT_R8G8B8A8_UNORM).Support1 & video_bits),
+               "R8G8B8A8_UNORM reports video support without a video device\n");
+            D3D12_FEATURE_DATA_FORMAT_SUPPORT nv12 = {DXGI_FORMAT_NV12};
+
+            device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &nv12, sizeof(nv12));
+            ok(!(nv12.Support1 & video_bits), "NV12 reports video support without a video device\n");
+        }
+        else
+            video->Release();
+
+        memset(&quality, 0, sizeof(quality));
+        quality.Format = static_cast<DXGI_FORMAT>(116);
+        quality.SampleCount = 1;
+        quality.NumQualityLevels = 0xcdcdcdcd;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
+        ok(hr == E_FAIL && quality.NumQualityLevels == 0xcdcdcdcd, "undefined format: %#lx, %#x levels\n",
+           hr, quality.NumQualityLevels);
+        quality.Format = DXGI_FORMAT_R32G32B32_FLOAT;
+        quality.Flags = D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_TILED_RESOURCE;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
+        ok(hr == S_OK && !quality.NumQualityLevels, "tiled R32G32B32_FLOAT: %#lx, %u levels\n",
+           hr, quality.NumQualityLevels);
+        quality.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        hr = device->CheckFeatureSupport(D3D12_FEATURE_MULTISAMPLE_QUALITY_LEVELS, &quality, sizeof(quality));
+        ok(hr == S_OK && quality.NumQualityLevels == (tiled ? 1u : 0u), "tiled R8G8B8A8_UNORM: %#lx, %u levels\n",
+           hr, quality.NumQualityLevels);
+    }
 
     device->Release();
 }
