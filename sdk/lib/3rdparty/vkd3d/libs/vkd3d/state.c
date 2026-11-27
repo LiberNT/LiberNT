@@ -2037,6 +2037,26 @@ HRESULT d3d12_root_signature_create(struct d3d12_device *device,
         return hresult_from_vkd3d_result(ret);
     }
 
+    if (original_desc.d3d12.Version == D3D_ROOT_SIGNATURE_VERSION_1_2)
+    {
+        hr = d3d12_runtime_validate_root_signature(&device->validation, &original_desc.d3d12.u.Desc_1_2);
+    }
+    else if ((ret = vkd3d_shader_convert_root_signature(&root_signature_desc.vkd3d,
+            VKD3D_SHADER_ROOT_SIGNATURE_VERSION_1_2, &original_desc.vkd3d)) < 0)
+    {
+        hr = hresult_from_vkd3d_result(ret);
+    }
+    else
+    {
+        hr = d3d12_runtime_validate_root_signature(&device->validation, &root_signature_desc.d3d12.u.Desc_1_2);
+        vkd3d_shader_free_root_signature(&root_signature_desc.vkd3d);
+    }
+    if (FAILED(hr))
+    {
+        vkd3d_shader_free_root_signature(&original_desc.vkd3d);
+        return hr;
+    }
+
     if (original_desc.d3d12.Version == D3D_ROOT_SIGNATURE_VERSION_1_2 && original_desc.d3d12.u.Desc_1_2.NumStaticSamplers)
     {
         if (!(sampler_flags = vkd3d_calloc(original_desc.d3d12.u.Desc_1_2.NumStaticSamplers, sizeof(*sampler_flags))))

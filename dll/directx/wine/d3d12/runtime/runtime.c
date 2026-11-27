@@ -20,6 +20,7 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
     runtime->removed_reason = removed_reason;
     runtime->node_count = node_count;
     runtime->anisotropic_point_mip = FALSE;
+    runtime->mesh_shaders = FALSE;
 }
 
 BOOL d3d12_runtime_valid_node_mask(const struct d3d12_runtime *runtime, UINT mask)

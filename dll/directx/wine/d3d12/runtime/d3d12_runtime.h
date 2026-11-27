@@ -23,6 +23,7 @@ struct d3d12_runtime
     HRESULT *removed_reason;
     UINT node_count;
     BOOL anisotropic_point_mip;
+    BOOL mesh_shaders;
 };
 
 struct d3d12_runtime_resource
@@ -62,6 +63,11 @@ BOOL d3d12_format_is_shader_view(DXGI_FORMAT format);
 BOOL d3d12_format_is_srgb(DXGI_FORMAT format);
 UINT16 d3d12_resource_mip_levels(const D3D12_RESOURCE_DESC *desc);
 UINT d3d12_resource_volume_slices(const D3D12_RESOURCE_DESC *desc, UINT mip);
+
+HRESULT d3d12_runtime_check_root_signature_blob(const struct d3d12_runtime *runtime, UINT node_mask, const void *bytecode,
+        SIZE_T length, void **out);
+BOOL d3d12_runtime_same_root_signature(const void *cached, const void *bytecode, SIZE_T length);
+HRESULT d3d12_runtime_validate_root_signature(const struct d3d12_runtime *runtime, const D3D12_ROOT_SIGNATURE_DESC2 *desc);
 
 HRESULT d3d12_runtime_check_descriptor_heap(const struct d3d12_runtime *runtime, const D3D12_DESCRIPTOR_HEAP_DESC *desc,
         void **out);

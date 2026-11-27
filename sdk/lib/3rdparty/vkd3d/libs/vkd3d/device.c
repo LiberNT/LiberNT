@@ -5025,14 +5025,17 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
     TRACE("iface %p, node_mask 0x%08x, bytecode %p, bytecode_length %"PRIuPTR", riid %s, root_signature %p.\n",
             iface, node_mask, bytecode, (uintptr_t)bytecode_length, debugstr_guid(riid), root_signature);
 
-    debug_ignored_node_mask(node_mask);
+    if ((hr = d3d12_runtime_check_root_signature_blob(&device->validation, node_mask, bytecode, bytecode_length,
+            root_signature)) != S_OK)
+        return hr;
 
     vkd3d_mutex_lock(&device->root_signature_cache_mutex);
     for (object = device->root_signature_cache; object; object = object->cache_next)
     {
         unsigned int refcount;
 
-        if (object->cache_blob_size != bytecode_length || memcmp(object->cache_blob, bytecode, bytecode_length))
+        if (object->cache_blob_size != bytecode_length
+                || !d3d12_runtime_same_root_signature(object->cache_blob, bytecode, bytecode_length))
             continue;
         do
         {
