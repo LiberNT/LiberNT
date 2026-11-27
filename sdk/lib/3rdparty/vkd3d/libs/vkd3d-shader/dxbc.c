@@ -2188,7 +2188,9 @@ static int convert_root_parameters_to_v_1_1(struct vkd3d_shader_root_parameter1 
                     ranges1[j].descriptor_count = ranges[j].descriptor_count;
                     ranges1[j].base_shader_register = ranges[j].base_shader_register;
                     ranges1[j].register_space = ranges[j].register_space;
-                    ranges1[j].flags = VKD3D_ROOT_SIGNATURE_1_0_DESCRIPTOR_RANGE_FLAGS;
+                    ranges1[j].flags = ranges[j].range_type == VKD3D_SHADER_DESCRIPTOR_TYPE_SAMPLER
+                            ? VKD3D_SHADER_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE
+                            : VKD3D_ROOT_SIGNATURE_1_0_DESCRIPTOR_RANGE_FLAGS;
                     ranges1[j].descriptor_table_offset = ranges[j].descriptor_table_offset;
                 }
                 break;
