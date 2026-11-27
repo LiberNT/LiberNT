@@ -5479,10 +5479,18 @@ extern "C" HRESULT WINAPI RosD3D11CreateDeviceForAdapterLuid(const LUID *luid, U
     return hr;
 }
 
+static bool NativeAddressModeValid(D3D11_TEXTURE_ADDRESS_MODE mode)
+{
+    return mode >= D3D11_TEXTURE_ADDRESS_WRAP && mode <= D3D11_TEXTURE_ADDRESS_MIRROR_ONCE;
+}
+
 HRESULT STDMETHODCALLTYPE NativeDevice::CreateSamplerState(const D3D11_SAMPLER_DESC *input, ID3D11SamplerState **out)
 {
     if (out) *out = NULL;
     if (!input) return E_INVALIDARG;
+    if (!NativeAddressModeValid(input->AddressU) || !NativeAddressModeValid(input->AddressV)
+            || !NativeAddressModeValid(input->AddressW))
+        return E_INVALIDARG;
     if (!functions.pfnCalcPrivateSamplerSize || !functions.pfnCreateSampler || !functions.pfnDestroySampler)
         return E_NOTIMPL;
     D3D11_SAMPLER_DESC desc = *input;
@@ -5660,6 +5668,9 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateRasterizerState2(const D3D11_RASTE
 {
     if (out) *out = NULL;
     if (!input) return E_INVALIDARG;
+    if ((input->FillMode != D3D11_FILL_WIREFRAME && input->FillMode != D3D11_FILL_SOLID)
+            || input->CullMode < D3D11_CULL_NONE || input->CullMode > D3D11_CULL_BACK)
+        return E_INVALIDARG;
     bool extended = wddm20 && wddm20_functions.pfnCalcPrivateRasterizerStateSize
             && wddm20_functions.pfnCreateRasterizerState;
     if (input->ConservativeRaster > D3D11_CONSERVATIVE_RASTERIZATION_MODE_ON) return E_INVALIDARG;
