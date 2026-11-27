@@ -17,6 +17,7 @@ struct required_format
     DXGI_FORMAT format;
     UINT support1;
     BOOL exact;
+    BOOL optional;
 };
 
 static const required_format required_formats[] =
@@ -50,10 +51,10 @@ static const required_format required_formats[] =
     { DXGI_FORMAT_BC3_UNORM_SRGB, 0x009013e0, TRUE },
     { DXGI_FORMAT_BC5_SNORM, 0x009013e0, TRUE },
     { DXGI_FORMAT_BC7_UNORM, 0x009013e0, TRUE },
-    { DXGI_FORMAT_AYUV, 0x0280d320, FALSE },
+    { DXGI_FORMAT_AYUV, 0x0280d320, FALSE, TRUE },
     { DXGI_FORMAT_NV12, 0x0280c320, FALSE },
     { DXGI_FORMAT_YUY2, 0x02800320, FALSE },
-    { DXGI_FORMAT_P8, 0x00000020, FALSE },
+    { DXGI_FORMAT_P8, 0x00000020, FALSE, TRUE },
 };
 
 static const DXGI_FORMAT logic_op_formats[] =
@@ -63,14 +64,32 @@ static const DXGI_FORMAT logic_op_formats[] =
     DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8_UINT, DXGI_FORMAT_R16_UINT, DXGI_FORMAT_R8_UINT,
 };
 
-static D3D12_FEATURE_DATA_FORMAT_SUPPORT QuerySupport(ID3D12Device *device, DXGI_FORMAT format)
+/* Formats no feature level requires: a device without them fails the query and reports no support. */
+static BOOL OptionalFormat(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_AYUV: case DXGI_FORMAT_Y410: case DXGI_FORMAT_Y416: case DXGI_FORMAT_P010:
+        case DXGI_FORMAT_P016: case DXGI_FORMAT_Y210: case DXGI_FORMAT_Y216: case DXGI_FORMAT_NV11:
+        case DXGI_FORMAT_AI44: case DXGI_FORMAT_IA44: case DXGI_FORMAT_P8: case DXGI_FORMAT_A8P8:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static D3D12_FEATURE_DATA_FORMAT_SUPPORT QuerySupport(ID3D12Device *device, DXGI_FORMAT format, HRESULT *result = NULL)
 {
     D3D12_FEATURE_DATA_FORMAT_SUPPORT data = {};
     HRESULT hr;
 
     data.Format = format;
     hr = device->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &data, sizeof(data));
-    ok(hr == S_OK, "format %u: CheckFeatureSupport: %#lx\n", format, hr);
+    if (OptionalFormat(format) && hr == E_FAIL)
+        ok(!data.Support1 && !data.Support2, "format %u: unsupported with %#x %#x\n", format, data.Support1, data.Support2);
+    else
+        ok(hr == S_OK, "format %u: CheckFeatureSupport: %#lx\n", format, hr);
+    if (result) *result = hr;
     return data;
 }
 
@@ -87,8 +106,11 @@ static void RunFormatSupport(void *)
 
     for (const required_format &entry : required_formats)
     {
-        UINT support = QuerySupport(device, entry.format).Support1;
+        HRESULT result;
+        UINT support = QuerySupport(device, entry.format, &result).Support1;
 
+        if (entry.optional && result == E_FAIL)
+            continue;
         /* Video support is the driver's: Windows 11 reports it for R8G8B8A8_UNORM on NVIDIA, not on virtio-gpu. */
         if (entry.exact)
             ok((support & ~VIDEO_SUPPORT1_BITS) == entry.support1, "format %u: got %#x, expected %#x\n", entry.format,
