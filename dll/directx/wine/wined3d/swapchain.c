@@ -2174,7 +2174,10 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
         FIXME("Unimplemented swap effect %#x.\n", desc->swap_effect);
 
     if (FAILED(hr = wined3d_swapchain_desc_validate_flags(desc)))
+    {
+        wined3d_mutex_unlock();
         return hr;
+    }
 
     window = desc->device_window ? desc->device_window : device->create_parms.focus_window;
     TRACE("Using target window %p.\n", window);
