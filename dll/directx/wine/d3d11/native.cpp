@@ -6697,6 +6697,7 @@ void STDMETHODCALLTYPE NativeContext::OMSetDepthStencilState(ID3D11DepthStencilS
     if ((depth && depth->device != device) || !device->functions.pfnSetDepthStencilState) return;
     NativeLock guard(device);
     D3D10DDI_HDEPTHSTENCILSTATE handle = depth ? depth->handle : device->default_depth;
+    reference &= 0xff;
     stencil_ref = reference;
     if (deferred && !recording_disabled)
     {
