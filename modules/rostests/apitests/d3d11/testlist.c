@@ -6,6 +6,7 @@ extern void func_clear_view(void);
 extern void func_hal_render(void);
 extern void func_hal_resource(void);
 extern void func_hazards(void);
+extern void func_indirect_rules(void);
 extern void func_map_default(void);
 extern void func_null_output(void);
 extern void func_null_swapchain_desc(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
     { "hal_render", func_hal_render },
     { "hal_resource", func_hal_resource },
     { "hazards", func_hazards },
+    { "indirect_rules", func_indirect_rules },
     { "map_default", func_map_default },
     { "null_output", func_null_output },
     { "null_swapchain_desc", func_null_swapchain_desc },
