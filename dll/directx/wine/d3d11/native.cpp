@@ -5268,11 +5268,7 @@ static void NativeGetConstantBuffers1(NativeDevice *device, ID3D11Buffer *const 
         if (first) first[i] = ranged[start + i] ? slot_first[start + i] : 0;
         if (constants && ranged[start + i]) constants[i] = slot_counts[start + i];
         else if (constants)
-        {
-            NativeBuffer *native = GetNativeBuffer(buffer, device);
-            constants[i] = native ? min(native->desc.ByteWidth / 16,
-                    static_cast<UINT>(D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT)) : 0;
-        }
+            constants[i] = buffer ? D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT : 0;
     }
 }
 
@@ -6668,7 +6664,7 @@ void STDMETHODCALLTYPE NativeContext::HSSetShaderResources(UINT start, UINT coun
 
 void STDMETHODCALLTYPE NativeContext::OMSetRenderTargets(UINT count, ID3D11RenderTargetView *const *targets, ID3D11DepthStencilView *depth)
 {
-    OMSetRenderTargetsAndUnorderedAccessViews(count, targets, depth, 0, D3D11_KEEP_UNORDERED_ACCESS_VIEWS, NULL, NULL);
+    OMSetRenderTargetsAndUnorderedAccessViews(count, targets, depth, count, 0, NULL, NULL);
 }
 
 void STDMETHODCALLTYPE NativeContext::OMSetBlendState(ID3D11BlendState *state, const FLOAT factors[4], UINT mask)
@@ -9382,6 +9378,31 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateInputLayout(const D3D11_INPUT_ELEM
     return S_OK;
 }
 
+static bool NativeBoundAsOutput(const NativeContext *context, ID3D11Resource *resource)
+{
+    for (UINT i = 0; i < 4; ++i)
+        if (context->stream_outputs[i] == resource) return true;
+    for (UINT i = 0; i < 8; ++i)
+        if (NativeRange(context->render_targets[i]).resource == resource
+                || NativeRange(context->compute_uavs[i]).resource == resource
+                || NativeRange(context->pixel_uavs[i]).resource == resource) return true;
+    return false;
+}
+
+static void NativeUnbindBufferInputs(NativeContext *context, ID3D11Resource *resource)
+{
+    if (!resource) return;
+    for (UINT i = 0; i < 32; ++i)
+        if (context->vertex_buffers[i] == resource)
+        {
+            ID3D11Buffer *empty = NULL;
+            UINT stride = context->vertex_strides[i], offset = context->vertex_offsets[i];
+            context->IASetVertexBuffers(i, 1, &empty, &stride, &offset);
+        }
+    if (context->index_buffer == resource)
+        context->IASetIndexBuffer(NULL, context->index_format, context->index_offset);
+}
+
 void STDMETHODCALLTYPE NativeContext::IASetVertexBuffers(UINT start, UINT count, ID3D11Buffer *const *buffers,
         const UINT *strides, const UINT *offsets)
 {
@@ -9390,6 +9411,7 @@ void STDMETHODCALLTYPE NativeContext::IASetVertexBuffers(UINT start, UINT count,
             || !device->functions.pfnIaSetVertexBuffers) return;
     NativeLock guard(device);
     D3D10DDI_HRESOURCE handles[32] = {};
+    ID3D11Buffer *accepted[32] = {};
     UINT new_strides[32] = {}, new_offsets[32] = {};
     for (UINT i = 0; i < count; ++i)
     {
@@ -9399,11 +9421,13 @@ void STDMETHODCALLTYPE NativeContext::IASetVertexBuffers(UINT start, UINT count,
         NativeBuffer *buffer = GetNativeBuffer(buffers[i], device);
         if (!buffer || !(buffer->desc.BindFlags & D3D11_BIND_VERTEX_BUFFER)
                 || strides[i] > D3D11_REQ_MULTI_ELEMENT_STRUCTURE_SIZE_IN_BYTES) return;
+        if (NativeBoundAsOutput(this, buffers[i])) continue;
         handles[i] = buffer->handle;
+        accepted[i] = buffers[i];
     }
     if (deferred && !recording_disabled)
     {
-        NativeCommandArray<ID3D11Buffer *> values(count, buffers);
+        NativeCommandArray<ID3D11Buffer *> values(count, accepted);
         NativeCommandArray<UINT> copied_strides(count, new_strides), copied_offsets(count, new_offsets);
         if (Captured(values) && Captured(copied_strides) && Captured(copied_offsets))
             Record([=](NativeContext *context) { context->IASetVertexBuffers(start, count,
@@ -9412,7 +9436,7 @@ void STDMETHODCALLTYPE NativeContext::IASetVertexBuffers(UINT start, UINT count,
     if (!deferred) device->functions.pfnIaSetVertexBuffers(device->driver_device, start, count, handles, new_strides, new_offsets);
     for (UINT i = 0; i < count; ++i)
     {
-        ReplaceObject(vertex_buffers[start + i], buffers ? buffers[i] : NULL);
+        ReplaceObject(vertex_buffers[start + i], accepted[i]);
         vertex_strides[start + i] = new_strides[i];
         vertex_offsets[start + i] = new_offsets[i];
     }
@@ -9429,7 +9453,8 @@ void STDMETHODCALLTYPE NativeContext::IASetIndexBuffer(ID3D11Buffer *buffer, DXG
         NativeBuffer *object = GetNativeBuffer(buffer, device);
         UINT alignment = format == DXGI_FORMAT_R16_UINT ? 2 : format == DXGI_FORMAT_R32_UINT ? 4 : 0;
         if (!object || !(object->desc.BindFlags & D3D11_BIND_INDEX_BUFFER) || !alignment || offset % alignment) return;
-        handle = object->handle;
+        if (NativeBoundAsOutput(this, buffer)) buffer = NULL;
+        else handle = object->handle;
     }
     if (deferred && !recording_disabled)
     {
