@@ -189,6 +189,7 @@ public:
     UINT shared_data_size = 0;
     bool reserved = false;
     bool nt_sharing = false;
+    bool castable = false;
     D3D12_RESOURCE_DESC desc = {};
     D3D12_HEAP_PROPERTIES heap_properties = {};
     D3D12_HEAP_FLAGS heap_flags = D3D12_HEAP_FLAG_NONE;

@@ -467,6 +467,7 @@ HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3
     D3D12DDIARG_CREATERESOURCE_0109 resource_args;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(creation_layout, &resource_args);
+    castable = resource_args.NumCastableFormats != 0;
     memcpy(&resource_args.SamplerFeedbackMipRegion, &mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
 
     UINT optimization = D3D12DDI_RESOURCE_OPTIMIZATION_FLAG_NONE;
@@ -790,6 +791,7 @@ HRESULT Native12Resource::InitializeReserved(const D3D12_RESOURCE_DESC *input, D
     D3D12DDIARG_CREATERESOURCE_0109 resource_args;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(creation_layout, &resource_args);
+    castable = resource_args.NumCastableFormats != 0;
     D3D12DDI_HPROTECTEDRESOURCESESSION_0030 session = {};
     D3D12DDI_HEAP_AND_RESOURCE_SIZES sizes = device->functions.pfnCalcPrivateHeapAndResourceSizes(
             device->driver_device, NULL, &resource_args, session);
@@ -841,6 +843,7 @@ HRESULT Native12Resource::InitializePlaced(Native12Heap *parent, UINT64 offset, 
     D3D12DDIARG_CREATERESOURCE_0109 resource_args;
     Native12ResourceArguments(device->ddi_build, &desc, initial_state, &resource_args);
     Native12ApplyCreationLayout(creation_layout, &resource_args);
+    castable = resource_args.NumCastableFormats != 0;
     memcpy(&resource_args.SamplerFeedbackMipRegion, &mip_region, sizeof(resource_args.SamplerFeedbackMipRegion));
     D3D12DDI_RESOURCE_ALLOCATION_INFO_0022 allocation = {};
     device->functions.pfnCheckResourceAllocationInfo(device->driver_device, &resource_args,
@@ -1726,6 +1729,256 @@ static D3D12DDI_CPU_DESCRIPTOR_HANDLE Native12Descriptor(D3D12_CPU_DESCRIPTOR_HA
     return result;
 }
 
+static void Native12InvalidView(Native12Device *device, const char *kind)
+{
+    WARN("Invalid %s description.\n", kind);
+    InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), DXGI_ERROR_INVALID_CALL, S_OK);
+}
+
+static DXGI_FORMAT Native12FormatFamily(DXGI_FORMAT format)
+{
+    static const BYTE roots[] =
+    {
+        DXGI_FORMAT_R32G32B32A32_TYPELESS, DXGI_FORMAT_R32G32B32_TYPELESS, DXGI_FORMAT_R16G16B16A16_TYPELESS,
+        DXGI_FORMAT_R32G32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS, DXGI_FORMAT_R10G10B10A2_TYPELESS,
+        DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R16G16_TYPELESS,
+        DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R24G8_TYPELESS, DXGI_FORMAT_R8G8_TYPELESS, DXGI_FORMAT_R16_TYPELESS,
+        DXGI_FORMAT_R8_TYPELESS, DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_R1_UNORM, DXGI_FORMAT_R9G9B9E5_SHAREDEXP,
+        DXGI_FORMAT_R8G8_B8G8_UNORM, DXGI_FORMAT_G8R8_G8B8_UNORM, DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC2_TYPELESS,
+        DXGI_FORMAT_BC3_TYPELESS, DXGI_FORMAT_BC4_TYPELESS, DXGI_FORMAT_BC5_TYPELESS, DXGI_FORMAT_B5G6R5_UNORM,
+        DXGI_FORMAT_B5G5R5A1_UNORM,
+    };
+    UINT i = ARRAYSIZE(roots);
+
+    switch (format)
+    {
+        case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+            return DXGI_FORMAT_B8G8R8A8_TYPELESS;
+        case DXGI_FORMAT_B8G8R8X8_UNORM: case DXGI_FORMAT_B8G8R8X8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+            return DXGI_FORMAT_B8G8R8X8_TYPELESS;
+        case DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM:
+            return DXGI_FORMAT_R10G10B10A2_TYPELESS;
+        case DXGI_FORMAT_BC6H_TYPELESS: case DXGI_FORMAT_BC6H_UF16: case DXGI_FORMAT_BC6H_SF16:
+            return DXGI_FORMAT_BC6H_TYPELESS;
+        case DXGI_FORMAT_BC7_TYPELESS: case DXGI_FORMAT_BC7_UNORM: case DXGI_FORMAT_BC7_UNORM_SRGB:
+            return DXGI_FORMAT_BC7_TYPELESS;
+        default:
+            break;
+    }
+    if (format >= DXGI_FORMAT_R32G32B32A32_TYPELESS && format <= DXGI_FORMAT_B5G5R5A1_UNORM)
+    {
+        while (roots[--i] > format);
+        return static_cast<DXGI_FORMAT>(roots[i]);
+    }
+    if ((format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_B4G4R4A4_UNORM)
+            || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408)
+            || (format >= DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE && format <= DXGI_FORMAT_A4B4G4R4_UNORM))
+        return format;
+    return DXGI_FORMAT_UNKNOWN;
+}
+
+static bool Native12TypelessFormat(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R32G32B32A32_TYPELESS: case DXGI_FORMAT_R32G32B32_TYPELESS:
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS: case DXGI_FORMAT_R32G32_TYPELESS: case DXGI_FORMAT_R32G8X24_TYPELESS:
+        case DXGI_FORMAT_R10G10B10A2_TYPELESS: case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R16G16_TYPELESS:
+        case DXGI_FORMAT_R32_TYPELESS: case DXGI_FORMAT_R24G8_TYPELESS: case DXGI_FORMAT_R8G8_TYPELESS:
+        case DXGI_FORMAT_R16_TYPELESS: case DXGI_FORMAT_R8_TYPELESS: case DXGI_FORMAT_BC1_TYPELESS:
+        case DXGI_FORMAT_BC2_TYPELESS: case DXGI_FORMAT_BC3_TYPELESS: case DXGI_FORMAT_BC4_TYPELESS:
+        case DXGI_FORMAT_BC5_TYPELESS: case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+        case DXGI_FORMAT_BC6H_TYPELESS: case DXGI_FORMAT_BC7_TYPELESS:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool Native12FloatFormat(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+        case DXGI_FORMAT_R32G32B32A32_FLOAT: case DXGI_FORMAT_R32G32B32_FLOAT: case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        case DXGI_FORMAT_R32G32_FLOAT: case DXGI_FORMAT_R11G11B10_FLOAT: case DXGI_FORMAT_R16G16_FLOAT:
+        case DXGI_FORMAT_D32_FLOAT: case DXGI_FORMAT_R32_FLOAT: case DXGI_FORMAT_R16_FLOAT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool Native12CompressedFormat(DXGI_FORMAT format)
+{
+    return (format >= DXGI_FORMAT_BC1_TYPELESS && format <= DXGI_FORMAT_BC5_SNORM)
+            || (format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB);
+}
+
+static bool Native12PlanarVideoFormat(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_P016
+            || format == DXGI_FORMAT_420_OPAQUE || format == DXGI_FORMAT_NV11 || format == DXGI_FORMAT_P208
+            || format == DXGI_FORMAT_V208 || format == DXGI_FORMAT_V408;
+}
+
+static bool Native12ShaderViewFormat(DXGI_FORMAT format)
+{
+    return Native12FormatFamily(format) != DXGI_FORMAT_UNKNOWN && !Native12TypelessFormat(format)
+            && !Native12DepthFormat(format);
+}
+
+static bool Native12ViewCastable(const Native12Resource *resource, DXGI_FORMAT view, UINT plane)
+{
+    DXGI_FORMAT format = resource->desc.Format, family = Native12FormatFamily(format);
+
+    /* TODO: check the view format against the castable formats and the planes of a planar video resource */
+    if (resource->castable || Native12PlanarVideoFormat(format)) return true;
+    if (family == DXGI_FORMAT_R32G8X24_TYPELESS)
+        return view == (plane ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS) && plane < 2;
+    if (family == DXGI_FORMAT_R24G8_TYPELESS)
+        return view == (plane ? DXGI_FORMAT_X24_TYPELESS_G8_UINT : DXGI_FORMAT_R24_UNORM_X8_TYPELESS) && plane < 2;
+    if (plane) return false;
+    if (view == format) return true;
+    if (Native12FormatFamily(view) != family) return false;
+    return Native12TypelessFormat(format) || Native12FloatFormat(view) == Native12FloatFormat(format);
+}
+
+static bool Native12ValidComponentMapping(UINT mapping)
+{
+    if (mapping & ~((D3D12_SHADER_COMPONENT_MAPPING_ALWAYS_SET_BIT_AVOIDING_ZEROMEM_MISTAKES << 1) - 1)) return false;
+    if (!(mapping & D3D12_SHADER_COMPONENT_MAPPING_ALWAYS_SET_BIT_AVOIDING_ZEROMEM_MISTAKES)) return false;
+    for (UINT i = 0; i < 4; ++i)
+    {
+        if (D3D12_DECODE_SHADER_4_COMPONENT_MAPPING(i, mapping) > D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1)
+            return false;
+    }
+    return true;
+}
+
+static bool Native12ValidSubresourceRange(UINT first, UINT count, UINT total)
+{
+    if (first >= total) return false;
+    return count == UINT_MAX || (count && count <= total - first);
+}
+
+static bool Native12ValidBufferShaderResourceView(const Native12Resource *resource,
+        const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
+{
+    const D3D12_BUFFER_SRV *buffer = &desc->Buffer;
+    Native12FormatInfo info = {};
+    UINT64 count;
+    UINT size;
+
+    if (buffer->Flags & ~D3D12_BUFFER_SRV_FLAG_RAW) return false;
+    if (buffer->StructureByteStride)
+    {
+        if (desc->Format || (buffer->Flags & D3D12_BUFFER_SRV_FLAG_RAW)
+                || desc->Shader4ComponentMapping != D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING)
+            return false;
+        size = buffer->StructureByteStride;
+    }
+    else if (buffer->Flags & D3D12_BUFFER_SRV_FLAG_RAW)
+    {
+        if (desc->Format != DXGI_FORMAT_R32_TYPELESS || buffer->FirstElement % 4) return false;
+        size = sizeof(UINT);
+    }
+    else
+    {
+        if (!Native12ShaderViewFormat(desc->Format) || Native12CompressedFormat(desc->Format)) return false;
+        size = Native12GetFormatInfo(desc->Format, &info) && info.planes == 1 ? info.block_bytes : 0;
+    }
+    if (!resource) return true;
+    if (resource->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || !buffer->NumElements) return false;
+    /* TODO: check the range of a buffer view whose format has no fixed element size */
+    if (!size) return true;
+    count = resource->desc.Width / size;
+    return buffer->FirstElement <= count && buffer->NumElements <= count - buffer->FirstElement;
+}
+
+static bool Native12ValidShaderResourceView(const Native12Resource *resource,
+        const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
+{
+    D3D12_RESOURCE_DIMENSION dimension;
+    DXGI_FORMAT format;
+    UINT mips, layers;
+
+    if (resource && (resource->desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)) return false;
+    if (!desc)
+        return resource && resource->desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
+                && Native12ShaderViewFormat(resource->desc.Format);
+    if (!Native12ValidComponentMapping(desc->Shader4ComponentMapping)) return false;
+    switch (desc->ViewDimension)
+    {
+        case D3D12_SRV_DIMENSION_BUFFER:
+            return Native12ValidBufferShaderResourceView(resource, desc);
+        case D3D12_SRV_DIMENSION_TEXTURE1D: case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
+            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
+            break;
+        case D3D12_SRV_DIMENSION_TEXTURE2D: case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
+        case D3D12_SRV_DIMENSION_TEXTURE2DMS: case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
+        case D3D12_SRV_DIMENSION_TEXTURECUBE: case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY:
+            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            break;
+        case D3D12_SRV_DIMENSION_TEXTURE3D:
+            dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+            break;
+        /* TODO: accept acceleration structure views once raytracing is reported */
+        default:
+            return false;
+    }
+    format = desc->Format;
+    if (!format && resource) format = resource->desc.Format;
+    if (!Native12ShaderViewFormat(format)) return false;
+    if (!resource) return true;
+    if (resource->desc.Dimension != dimension) return false;
+    mips = Native12MipLevels(&resource->desc);
+    layers = dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : resource->desc.DepthOrArraySize;
+    switch (desc->ViewDimension)
+    {
+        case D3D12_SRV_DIMENSION_TEXTURE1D:
+            return Native12ViewCastable(resource, format, 0)
+                    && Native12ValidSubresourceRange(desc->Texture1D.MostDetailedMip, desc->Texture1D.MipLevels, mips);
+        case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
+            return Native12ViewCastable(resource, format, 0)
+                    && Native12ValidSubresourceRange(desc->Texture1DArray.MostDetailedMip,
+                    desc->Texture1DArray.MipLevels, mips)
+                    && Native12ValidSubresourceRange(desc->Texture1DArray.FirstArraySlice,
+                    desc->Texture1DArray.ArraySize, layers);
+        case D3D12_SRV_DIMENSION_TEXTURE2D:
+            return Native12ViewCastable(resource, format, desc->Texture2D.PlaneSlice)
+                    && Native12ValidSubresourceRange(desc->Texture2D.MostDetailedMip, desc->Texture2D.MipLevels, mips);
+        case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
+            return Native12ViewCastable(resource, format, desc->Texture2DArray.PlaneSlice)
+                    && Native12ValidSubresourceRange(desc->Texture2DArray.MostDetailedMip,
+                    desc->Texture2DArray.MipLevels, mips)
+                    && Native12ValidSubresourceRange(desc->Texture2DArray.FirstArraySlice,
+                    desc->Texture2DArray.ArraySize, layers);
+        case D3D12_SRV_DIMENSION_TEXTURE2DMS:
+            return Native12ViewCastable(resource, format, 0);
+        case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
+            return Native12ViewCastable(resource, format, 0)
+                    && Native12ValidSubresourceRange(desc->Texture2DMSArray.FirstArraySlice,
+                    desc->Texture2DMSArray.ArraySize, layers);
+        case D3D12_SRV_DIMENSION_TEXTURE3D:
+            return Native12ViewCastable(resource, format, 0)
+                    && Native12ValidSubresourceRange(desc->Texture3D.MostDetailedMip, desc->Texture3D.MipLevels, mips);
+        case D3D12_SRV_DIMENSION_TEXTURECUBE:
+            return Native12ViewCastable(resource, format, 0)
+                    && Native12ValidSubresourceRange(desc->TextureCube.MostDetailedMip, desc->TextureCube.MipLevels,
+                    mips);
+        default:
+            break;
+    }
+    if (!Native12ViewCastable(resource, format, 0)
+            || !Native12ValidSubresourceRange(desc->TextureCubeArray.MostDetailedMip,
+            desc->TextureCubeArray.MipLevels, mips)
+            || desc->TextureCubeArray.First2DArrayFace >= layers)
+        return false;
+    layers = (layers - desc->TextureCubeArray.First2DArrayFace) / 6;
+    return layers && (desc->TextureCubeArray.NumCubes == UINT_MAX || (desc->TextureCubeArray.NumCubes
+            && desc->TextureCubeArray.NumCubes <= layers));
+}
+
 void STDMETHODCALLTYPE Native12Device::CreateRenderTargetView(ID3D12Resource *input,
         const D3D12_RENDER_TARGET_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE descriptor)
 {
@@ -1870,6 +2123,11 @@ void STDMETHODCALLTYPE Native12Device::CreateShaderResourceView(ID3D12Resource *
     Native12Resource *resource = Native12UnwrapResource(input);
     D3D12DDIARG_CREATE_SHADER_RESOURCE_VIEW_0002 args = {};
 
+    if (!Native12ValidShaderResourceView(resource, desc))
+    {
+        Native12InvalidView(this, "shader resource view");
+        return;
+    }
     if (resource) args.hDrvResource = resource->driver;
     args.Format = desc && desc->Format ? desc->Format : resource ? resource->desc.Format : DXGI_FORMAT_UNKNOWN;
     args.Shader4ComponentMapping = desc ? desc->Shader4ComponentMapping : D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -2087,12 +2345,6 @@ void STDMETHODCALLTYPE Native12Device::CreateUnorderedAccessView(ID3D12Resource 
         args.Tex3D.WSize = depth > args.Tex3D.FirstW ? depth - args.Tex3D.FirstW : 0;
     }
     functions.pfnCreateUnorderedAccessView(driver_device, &args, Native12Descriptor(descriptor));
-}
-
-static void Native12InvalidView(Native12Device *device, const char *kind)
-{
-    WARN("Invalid %s description.\n", kind);
-    InterlockedCompareExchange(reinterpret_cast<LONG *>(&device->removed_reason), DXGI_ERROR_INVALID_CALL, S_OK);
 }
 
 static bool Native12ValidConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc)
