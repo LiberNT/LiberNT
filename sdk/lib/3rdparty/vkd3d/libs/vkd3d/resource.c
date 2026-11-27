@@ -4867,6 +4867,14 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
     pool_info.flags = 0;
     pool_info.queryCount = desc->Count;
 
+    if (desc->Type == D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP
+            && !device->feature_options3.CopyQueueTimestampQueriesSupported)
+    {
+        WARN("Copy queue timestamp queries are not supported.\n");
+        vkd3d_free(object);
+        return E_INVALIDARG;
+    }
+
     switch (desc->Type)
     {
         case D3D12_QUERY_HEAP_TYPE_OCCLUSION:
@@ -4874,6 +4882,7 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
             pool_info.pipelineStatistics = 0;
             break;
 
+        case D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP:
         case D3D12_QUERY_HEAP_TYPE_TIMESTAMP:
             pool_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
             pool_info.pipelineStatistics = 0;
@@ -4926,8 +4935,8 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
         return hresult_from_vk_result(vr);
     }
 
-    if (desc->Type != D3D12_QUERY_HEAP_TYPE_TIMESTAMP && desc->Count
-            && d3d12_query_heap_issue_all(object, device, desc))
+    if (desc->Type != D3D12_QUERY_HEAP_TYPE_TIMESTAMP && desc->Type != D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP
+            && desc->Count && d3d12_query_heap_issue_all(object, device, desc))
         memset(object->availability_mask, 0xff, element_count * sizeof(*object->availability_mask));
 
     d3d12_device_add_ref(device);
