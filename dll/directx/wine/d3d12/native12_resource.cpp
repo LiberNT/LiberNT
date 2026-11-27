@@ -43,11 +43,18 @@ bool Native12GetFormatInfo(DXGI_FORMAT format, Native12FormatInfo *info)
     else if (value >= DXGI_FORMAT_R8G8_TYPELESS && value <= DXGI_FORMAT_R16_SINT) info->block_bytes = 2;
     else if (value >= DXGI_FORMAT_R8_TYPELESS && value <= DXGI_FORMAT_A8_UNORM) info->block_bytes = 1;
     else if (value == DXGI_FORMAT_R9G9B9E5_SHAREDEXP) info->block_bytes = 4;
-    else if (value == DXGI_FORMAT_R8G8_B8G8_UNORM || value == DXGI_FORMAT_G8R8_G8B8_UNORM)
+    else if (value == DXGI_FORMAT_R8G8_B8G8_UNORM || value == DXGI_FORMAT_G8R8_G8B8_UNORM || value == DXGI_FORMAT_YUY2)
     {
         info->block_width = 2;
         info->block_bytes = 4;
     }
+    else if (value == DXGI_FORMAT_Y210 || value == DXGI_FORMAT_Y216)
+    {
+        info->block_width = 2;
+        info->block_bytes = 8;
+    }
+    else if (value == DXGI_FORMAT_AYUV || value == DXGI_FORMAT_Y410) info->block_bytes = 4;
+    else if (value == DXGI_FORMAT_Y416) info->block_bytes = 8;
     else if ((value >= DXGI_FORMAT_BC1_TYPELESS && value <= DXGI_FORMAT_BC1_UNORM_SRGB)
             || (value >= DXGI_FORMAT_BC4_TYPELESS && value <= DXGI_FORMAT_BC4_SNORM))
     {
@@ -1865,6 +1872,12 @@ static bool Native12CompressedFormat(DXGI_FORMAT format)
             || (format >= DXGI_FORMAT_BC6H_TYPELESS && format <= DXGI_FORMAT_BC7_UNORM_SRGB);
 }
 
+static bool Native12PackedVideoFormat(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_AYUV || format == DXGI_FORMAT_Y410 || format == DXGI_FORMAT_Y416
+            || format == DXGI_FORMAT_YUY2 || format == DXGI_FORMAT_Y210 || format == DXGI_FORMAT_Y216;
+}
+
 static bool Native12PlanarVideoFormat(DXGI_FORMAT format)
 {
     return format == DXGI_FORMAT_NV12 || format == DXGI_FORMAT_P010 || format == DXGI_FORMAT_P016
@@ -1883,15 +1896,16 @@ bool Native12VertexFormat(DXGI_FORMAT format)
     Native12FormatInfo info = {};
 
     return Native12ShaderViewFormat(format) && !Native12CompressedFormat(format) && !Native12PlanarVideoFormat(format)
-            && Native12GetFormatInfo(format, &info) && info.block_width == 1 && info.planes == 1;
+            && !Native12PackedVideoFormat(format) && Native12GetFormatInfo(format, &info) && info.block_width == 1
+            && info.planes == 1;
 }
 
 static bool Native12ViewCastable(const Native12Resource *resource, DXGI_FORMAT view, UINT plane)
 {
     DXGI_FORMAT format = resource->desc.Format, family = Native12FormatFamily(format);
 
-    /* TODO: check the view format against the castable formats and the planes of a planar video resource */
-    if (resource->castable || Native12PlanarVideoFormat(format)) return true;
+    /* TODO: check the view format against the castable formats and the formats a video resource may be viewed as */
+    if (resource->castable || Native12PlanarVideoFormat(format) || Native12PackedVideoFormat(format)) return true;
     if (family == DXGI_FORMAT_R32G8X24_TYPELESS)
         return view == (plane ? DXGI_FORMAT_X32_TYPELESS_G8X24_UINT : DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS) && plane < 2;
     if (family == DXGI_FORMAT_R24G8_TYPELESS)

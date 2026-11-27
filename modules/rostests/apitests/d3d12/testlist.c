@@ -32,6 +32,7 @@ extern void func_formatsupport(void);
 extern void func_heapdesc(void);
 extern void func_heaps(void);
 extern void func_interfaces(void);
+extern void func_packedyuv(void);
 extern void func_pipeline(void);
 extern void func_pipelib(void);
 extern void func_placedres(void);
@@ -86,6 +87,7 @@ const struct test winetest_testlist[] =
     { "heapdesc", func_heapdesc },
     { "heaps", func_heaps },
     { "interfaces", func_interfaces },
+    { "packedyuv", func_packedyuv },
     { "pipeline", func_pipeline },
     { "pipelib", func_pipelib },
     { "placedres", func_placedres },
