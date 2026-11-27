@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     D3D12CreateDevice takes the core feature level and refuses levels Direct3D 12 does not define
+ * PURPOSE:     D3D12CreateDevice takes the core feature level, refuses undefined levels and levels above the adapter
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -26,10 +26,35 @@ START_TEST(devlevel)
         { 0xd000, E_INVALIDARG },
         { 0x80000000, E_INVALIDARG },
     };
+    static const D3D_FEATURE_LEVEL levels[] =
+    {
+        D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_12_0, D3D_FEATURE_LEVEL_12_1,
+        D3D_FEATURE_LEVEL_12_2,
+    };
+    D3D12_FEATURE_DATA_FEATURE_LEVELS supported;
     ID3D12Device *device, *probe;
     HRESULT hr;
 
     if (!(probe = d3d12_test_create_device())) return;
+    supported.NumFeatureLevels = ARRAYSIZE(levels);
+    supported.pFeatureLevelsRequested = levels;
+    supported.MaxSupportedFeatureLevel = static_cast<D3D_FEATURE_LEVEL>(0);
+    hr = probe->CheckFeatureSupport(D3D12_FEATURE_FEATURE_LEVELS, &supported, sizeof(supported));
+    ok(hr == S_OK, "CheckFeatureSupport returned %#lx\n", hr);
+    for (UINT i = 0; SUCCEEDED(hr) && i < ARRAYSIZE(levels); ++i)
+    {
+        HRESULT above;
+
+        if (levels[i] <= supported.MaxSupportedFeatureLevel) continue;
+        device = NULL;
+        above = D3D12CreateDevice(NULL, levels[i], __uuidof(ID3D12Device), reinterpret_cast<void **>(&device));
+        ok(above == DXGI_ERROR_UNSUPPORTED, "level %#x above %#x: D3D12CreateDevice returned %#lx\n", levels[i],
+                supported.MaxSupportedFeatureLevel, above);
+        ok(device == NULL, "level %#x above the adapter: device %p\n", levels[i], device);
+        if (device) device->Release();
+        above = D3D12CreateDevice(NULL, levels[i], __uuidof(ID3D12Device), NULL);
+        ok(above == DXGI_ERROR_UNSUPPORTED, "level %#x above the adapter without an output: %#lx\n", levels[i], above);
+    }
     for (UINT i = 0; i < ARRAYSIZE(tests); ++i)
     {
         device = NULL;

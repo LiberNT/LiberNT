@@ -27,7 +27,7 @@
 #ifdef REACTOS_D3D12_NATIVE_UMD
 HRESULT d3d12_native_create_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent, UINT factory_flags,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration, REFIID iid,
-        void **device);
+        void **device, BOOL *driver_found);
 #endif
 
 static HRESULT
@@ -139,13 +139,14 @@ d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feat
         const struct vkd3d_device_configuration_info *configuration, UINT factory_flags, REFIID iid, void **device)
 {
 #ifdef REACTOS_D3D12_NATIVE_UMD
+    BOOL driver_found = FALSE;
     HRESULT hr = configuration
             ? d3d12_native_create_device(adapter, minimum_feature_level, TRUE, factory_flags, configuration->dred_auto_breadcrumbs,
-                    configuration->dred_page_fault, configuration->configuration_flags, iid, device)
+                    configuration->dred_page_fault, configuration->configuration_flags, iid, device, &driver_found)
             : d3d12_native_create_device(adapter, minimum_feature_level, FALSE, 0, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
-                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, iid, device);
+                    D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, iid, device, &driver_found);
 
-    if (hr != DXGI_ERROR_UNSUPPORTED)
+    if (hr != DXGI_ERROR_UNSUPPORTED || driver_found)
         return hr;
 #endif
     return d3d12_create_vkd3d_device(adapter, minimum_feature_level, configuration, iid, device);
