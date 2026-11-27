@@ -4542,6 +4542,32 @@ static UINT NativeListedFormatSupport(DXGI_FORMAT format, D3D_FEATURE_LEVEL leve
     return support;
 }
 
+static UINT NativeProcessVaBits(D3DKMT_HANDLE adapter, UINT resource_bits)
+{
+    D3DKMT_WDDM_2_0_CAPS caps = {};
+    D3DKMT_QUERY_GPUMMU_CAPS mmu = {};
+    D3DKMT_QUERYADAPTERINFO query = {};
+    query.hAdapter = adapter;
+    query.Type = KMTQAITYPE_WDDM_2_0_CAPS;
+    query.pPrivateDriverData = &caps;
+    query.PrivateDriverDataSize = sizeof(caps);
+    if (adapter && NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && caps.IoMmuSupported && !caps.GpuMmuSupported)
+    {
+        SYSTEM_INFO info;
+        UINT bits = 0;
+        GetSystemInfo(&info);
+        for (ULONG_PTR highest = reinterpret_cast<ULONG_PTR>(info.lpMaximumApplicationAddress); highest; highest >>= 1)
+            ++bits;
+        return bits;
+    }
+    query.Type = KMTQAITYPE_QUERY_GPUMMU_CAPS;
+    query.pPrivateDriverData = &mmu;
+    query.PrivateDriverDataSize = sizeof(mmu);
+    if (adapter && NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && mmu.Caps.VirtualAddressBitCount)
+        return mmu.Caps.VirtualAddressBitCount;
+    return resource_bits;
+}
+
 static bool NativeVideoFormat(DXGI_FORMAT format)
 {
     return (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_A8P8) || (format >= DXGI_FORMAT_P208 && format <= DXGI_FORMAT_V408);
@@ -4935,7 +4961,8 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CheckFeatureSupport(D3D11_FEATURE featur
             D3D11_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT *caps =
                     static_cast<D3D11_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT *>(data);
             caps->MaxGPUVirtualAddressBitsPerResource = gpuva_caps.MaxGPUVirtualAddressBitsPerResource;
-            caps->MaxGPUVirtualAddressBitsPerProcess = gpuva_caps.MaxGPUVirtualAddressBitsPerResource;
+            caps->MaxGPUVirtualAddressBitsPerProcess = NativeProcessVaBits(km_adapter,
+                    gpuva_caps.MaxGPUVirtualAddressBitsPerResource);
             return S_OK;
         }
         case D3D11_FEATURE_SHADER_CACHE:
