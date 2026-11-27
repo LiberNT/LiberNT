@@ -190,8 +190,9 @@ HRESULT d3d12_runtime_multisample_levels(D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_
     data->NumQualityLevels = 0;
     if (!data->SampleCount)
         return E_FAIL;
-    if ((data->Flags & D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_TILED_RESOURCE) && data->Format != DXGI_FORMAT_UNKNOWN
-            && (!tiled || !d3d12_tiled_format(data->Format)))
+    if ((data->Flags & D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_TILED_RESOURCE)
+            && ((data->Format != DXGI_FORMAT_UNKNOWN && (!tiled || !d3d12_tiled_format(data->Format)))
+            || (data->SampleCount != 1 && data->SampleCount != 4)))
         return S_OK;
     if (data->SampleCount == 1)
     {
