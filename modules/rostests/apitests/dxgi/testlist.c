@@ -49,6 +49,7 @@ extern void func_software_adapter(void);
 extern void func_first_adapter(void);
 extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
+extern void func_tearing_present(void);
 
 const struct test winetest_testlist[] =
 {
@@ -100,5 +101,6 @@ const struct test winetest_testlist[] =
     { "first_adapter", func_first_adapter },
     { "adapter_topology", func_adapter_topology },
     { "swapchain_upload", func_swapchain_upload },
+    { "tearing_present", func_tearing_present },
     { 0, 0 }
 };
