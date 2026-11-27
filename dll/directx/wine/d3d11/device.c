@@ -1141,8 +1141,19 @@ static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargets(ID3D11Devi
 
     dsv = unsafe_impl_from_ID3D11DepthStencilView(depth_stencil_view);
 
+#ifdef __REACTOS__
+    {
+        /* Setting only render targets unbinds every output merger unordered access view. */
+        struct wined3d_unordered_access_view *wined3d_uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {0};
+
+        wined3d_device_context_set_render_targets_and_unordered_access_views(context->wined3d_context,
+                ARRAY_SIZE(wined3d_rtvs), wined3d_rtvs, dsv ? dsv->wined3d_view : NULL, ARRAY_SIZE(wined3d_uavs),
+                wined3d_uavs, NULL);
+    }
+#else
     wined3d_device_context_set_render_targets_and_unordered_access_views(context->wined3d_context,
             ARRAY_SIZE(wined3d_rtvs), wined3d_rtvs, dsv ? dsv->wined3d_view : NULL, ~0u, NULL, NULL);
+#endif
 }
 
 static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargetsAndUnorderedAccessViews(
@@ -1200,6 +1211,14 @@ static void STDMETHODCALLTYPE d3d11_device_context_OMSetRenderTargetsAndUnordere
             wined3d_uavs[uav_start_idx + i] = view ? view->wined3d_view : NULL;
             wined3d_initial_counts[uav_start_idx + i] = initial_counts ? initial_counts[i] : ~0u;
         }
+#ifdef __REACTOS__
+        /* Render targets in the slots the unordered access views start at are dropped. */
+        if (render_target_view_count != ~0u)
+        {
+            for (i = uav_start_idx; i < render_target_view_count; ++i)
+                wined3d_rtvs[i] = NULL;
+        }
+#endif
     }
 
     wined3d_device_context_set_render_targets_and_unordered_access_views(context->wined3d_context,
