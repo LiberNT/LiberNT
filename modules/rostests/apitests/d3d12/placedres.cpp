@@ -70,6 +70,15 @@ START_TEST(placedres)
             D3D12_DEFAULT_MSAA_RESOURCE_PLACEMENT_ALIGNMENT);
 
     Check(device, buffers, 0, &buffer, D3D12_RESOURCE_STATE_COMMON, "buffer", S_OK);
+    if (buffers)
+    {
+        hr = device->CreatePlacedResource(buffers, 0, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL,
+                __uuidof(ID3D12Resource), NULL);
+        ok(hr == E_UNEXPECTED, "buffer without an output: %#lx\n", hr);
+        hr = device->CreatePlacedResource(buffers, 512, &buffer, D3D12_RESOURCE_STATE_COMMON, NULL,
+                __uuidof(ID3D12Resource), NULL);
+        ok(hr == E_INVALIDARG, "unaligned buffer without an output: %#lx\n", hr);
+    }
     Check(device, buffers, 3 * PAGE, &buffer, D3D12_RESOURCE_STATE_COMMON, "last buffer", S_OK);
     Check(device, buffers, 512, &buffer, D3D12_RESOURCE_STATE_COMMON, "unaligned buffer", E_INVALIDARG);
     Check(device, buffers, 4 * PAGE, &buffer, D3D12_RESOURCE_STATE_COMMON, "buffer past the end", E_INVALIDARG);
