@@ -4171,7 +4171,8 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
                 || !data.desc.Height || data.desc.Width > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
                 || data.desc.Height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
                 || !data.desc.MipLevels || !data.desc.ArraySize
-                || data.desc.SampleDesc.Count != 1
+                || !data.desc.SampleDesc.Count || data.desc.SampleDesc.Count > D3D11_MAX_MULTISAMPLE_SAMPLE_COUNT
+                || (data.desc.SampleDesc.Count > 1 && data.desc.MipLevels != 1)
                 || !(data.desc.MiscFlags & (D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX)))
             hr = DXGI_ERROR_UNSUPPORTED;
         else if (!(texture = new NativeTexture2D(this)))
