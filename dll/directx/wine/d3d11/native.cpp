@@ -296,6 +296,15 @@ public:
     NativePrivateData private_data;
     NativeContext *context = NULL;
     D3D_FEATURE_LEVEL feature_level = D3D_FEATURE_LEVEL_11_0;
+    UINT ComputeUavSlots() const
+    {
+        return feature_level >= D3D_FEATURE_LEVEL_11_1 ? D3D11_1_UAV_SLOT_COUNT
+                : feature_level >= D3D_FEATURE_LEVEL_11_0 ? D3D11_PS_CS_UAV_REGISTER_COUNT : 1;
+    }
+    UINT OutputUavSlots() const
+    {
+        return feature_level >= D3D_FEATURE_LEVEL_11_1 ? D3D11_1_UAV_SLOT_COUNT : D3D11_PS_CS_UAV_REGISTER_COUNT;
+    }
     UINT maximum_frame_latency = 3;
     volatile LONG pending_releases = 0;
     UINT threading_caps = 0;
@@ -678,7 +687,7 @@ public:
     bool constant_ranged[6][14] = {};
     ID3D11RenderTargetView *render_targets[8] = {};
     ID3D11DepthStencilView *depth_view = NULL;
-    ID3D11UnorderedAccessView *compute_uavs[8] = {}, *pixel_uavs[8] = {};
+    ID3D11UnorderedAccessView *compute_uavs[D3D11_1_UAV_SLOT_COUNT] = {}, *pixel_uavs[D3D11_1_UAV_SLOT_COUNT] = {};
     UINT render_target_count = 0, driver_uav_end = 0, driver_target_count = 0;
     ID3D11Buffer *stream_outputs[4] = {};
     void RefreshStreamOutput();
@@ -1986,6 +1995,13 @@ struct NativeViewRange
     ID3D11Resource *resource = NULL;
     UINT mip = 0, mips = 1, first = 0, count = 1;
 };
+
+template<class Interface, UINT capacity> static UINT NativeSlotEnd(Interface *const (&slots)[capacity])
+{
+    UINT end = capacity;
+    while (end && !slots[end - 1]) --end;
+    return end;
+}
 
 static NativeViewRange NativeRange(ID3D11ShaderResourceView *object)
 {
@@ -6758,6 +6774,7 @@ void NativeContext::SetShaderResources(UINT stage, UINT start, UINT count, ID3D1
     NativeLock guard(device);
     D3D10DDI_HSHADERRESOURCEVIEW handles[128] = {};
     ID3D11ShaderResourceView *accepted[128] = {};
+    const UINT compute_end = NativeSlotEnd(compute_uavs), pixel_end = NativeSlotEnd(pixel_uavs);
     for (UINT i = 0; i < count; ++i)
     {
         NativeShaderResourceView *view = static_cast<NativeShaderResourceView *>(views[i]);
@@ -6765,8 +6782,11 @@ void NativeContext::SetShaderResources(UINT stage, UINT start, UINT count, ID3D1
         if (view->device != device) return;
         bool conflict = false;
         for (UINT j = 0; j < 8; ++j)
-            if (NativeViewsOverlap(render_targets[j], view) || NativeViewsOverlap(compute_uavs[j], view)
-                    || NativeViewsOverlap(pixel_uavs[j], view)) conflict = true;
+            if (NativeViewsOverlap(render_targets[j], view)) conflict = true;
+        for (UINT j = 0; j < compute_end; ++j)
+            if (NativeViewsOverlap(compute_uavs[j], view)) conflict = true;
+        for (UINT j = 0; j < pixel_end; ++j)
+            if (NativeViewsOverlap(pixel_uavs[j], view)) conflict = true;
         for (UINT j = 0; j < 4; ++j) if (stream_outputs[j] == view->texture) conflict = true;
         if (depth_view && static_cast<NativeDepthView *>(depth_view)->ConflictsWith(view)) conflict = true;
         if (conflict) continue;
@@ -7047,8 +7067,8 @@ void STDMETHODCALLTYPE NativeContext::ClearState()
         while (bound && !constant_buffers[i][bound - 1]) --bound;
         if (bound) SetConstantBuffers(i, 0, bound, buffers);
     }
-    ID3D11UnorderedAccessView *uavs[8] = {};
-    UINT bound_uavs = device->feature_level >= D3D_FEATURE_LEVEL_11_0 ? 8 : 1;
+    ID3D11UnorderedAccessView *uavs[D3D11_1_UAV_SLOT_COUNT] = {};
+    UINT bound_uavs = device->ComputeUavSlots();
     while (bound_uavs && !compute_uavs[bound_uavs - 1]) --bound_uavs;
     if (bound_uavs) CSSetUnorderedAccessViews(0, bound_uavs, uavs, NULL);
     if (stream_outputs[0] || stream_outputs[1] || stream_outputs[2] || stream_outputs[3]) SOSetTargets(0, NULL, NULL);
@@ -9511,9 +9531,11 @@ static bool NativeBoundAsOutput(const NativeContext *context, ID3D11Resource *re
     for (UINT i = 0; i < 4; ++i)
         if (context->stream_outputs[i] == resource) return true;
     for (UINT i = 0; i < 8; ++i)
-        if (NativeRange(context->render_targets[i]).resource == resource
-                || NativeRange(context->compute_uavs[i]).resource == resource
-                || NativeRange(context->pixel_uavs[i]).resource == resource) return true;
+        if (NativeRange(context->render_targets[i]).resource == resource) return true;
+    for (UINT i = 0, end = NativeSlotEnd(context->compute_uavs); i < end; ++i)
+        if (NativeRange(context->compute_uavs[i]).resource == resource) return true;
+    for (UINT i = 0, end = NativeSlotEnd(context->pixel_uavs); i < end; ++i)
+        if (NativeRange(context->pixel_uavs[i]).resource == resource) return true;
     return false;
 }
 
