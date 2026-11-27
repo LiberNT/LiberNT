@@ -50,7 +50,7 @@ if run.count(detach_call) == 1 and run.count(program_call) == 1:
           'a run is not programmed when the boot screen could not leave')
 
 redirect = extract(inbv, r'NTSTATUS\nNTAPI', 'InbvSetVirtualFrameBuffer')
-check(re.search(r'InbvAcquireLock\(\);\s*Status = VidSetVirtualFrameBuffer\(VirtualFrameBuffer\);\s*InbvReleaseLock\(\);', redirect) is not None,
+check(re.search(r'InbvAcquireLock\(\);\s*Status = VidSetVirtualFrameBuffer\(Buffer\);\s*InbvReleaseLock\(\);', redirect) is not None,
       'the redirect is made under the lock drawing holds')
 
 fixture = r'''
@@ -65,6 +65,8 @@ typedef long long LONGLONG;
 typedef int NTSTATUS;
 typedef void *PVOID;
 typedef void VOID;
+typedef size_t SIZE_T;
+typedef struct { PVOID Buffer; SIZE_T Size; } INBV_VIRTUAL_FRAME_BUFFER, *PINBV_VIRTUAL_FRAME_BUFFER;
 typedef union { LONGLONG QuadPart; } LARGE_INTEGER, PHYSICAL_ADDRESS;
 typedef struct { LARGE_INTEGER FrameBufferBase; ULONG FrameBufferSize; } LOADER_PARAMETER_FRAMEBUFFER, *PLOADER_PARAMETER_FRAMEBUFFER;
 #define TRUE 1
@@ -74,6 +76,7 @@ typedef struct { LARGE_INTEGER FrameBufferBase; ULONG FrameBufferSize; } LOADER_
 #define _Out_
 #define NTAPI
 #define FORCEINLINE static inline
+#define CONST const
 #define MAXULONGLONG (~0ULL)
 #define STATUS_SUCCESS 0
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009A)
@@ -133,6 +136,7 @@ static size_t LastAllocationBytes;
 static NTSTATUS RedirectStatus;
 static int Redirects;
 static PVOID RedirectTarget;
+static SIZE_T RedirectBytes;
 
 static BOOLEAN InbvIsBootDriverInstalled(void) { return BootDriver; }
 static BOOLEAN InbvHasValidGopFrameBuffer(void) { return ValidFrameBuffer; }
@@ -162,11 +166,14 @@ static void ExFreePoolWithTag(PVOID Memory, ULONG Tag)
     free(Memory);
 }
 
-static NTSTATUS InbvSetVirtualFrameBuffer(PVOID Target)
+static NTSTATUS InbvSetVirtualFrameBuffer(PINBV_VIRTUAL_FRAME_BUFFER Target)
 {
     Redirects++;
     if (NT_SUCCESS(RedirectStatus))
-        RedirectTarget = Target;
+    {
+        RedirectTarget = Target->Buffer;
+        RedirectBytes = Target->Size;
+    }
     return RedirectStatus;
 }
 '''
@@ -219,19 +226,56 @@ int main(void)
     RedirectStatus = STATUS_SUCCESS;
     Check(Run(0x70000000ULL, 0x10000, 0, 9) == STATUS_SUCCESS, "nine pages at the start of the window are accepted once the boot screen left");
     Check(Redirects == 2 && RedirectTarget == Copy, "the boot video driver draws to the first copy");
+    Check(RedirectBytes == 0x870000, "the boot video driver is told the size of the copy");
     Check(Allocations == 2 && Frees == 1, "the second copy was given back");
 
     Check(Run(0x70000000ULL, 0x10000, 9, 1) == STATUS_SUCCESS, "a later run in the window is accepted");
     Check(Redirects == 2 && Allocations == 2, "the boot screen leaves once");
+    Check(DxgkpDetachWholeBootScreen() == STATUS_SUCCESS && Redirects == 2, "a screen that already left is not moved again");
+
+    g_BootScreenDetached = 0;
+    g_BootScreenCopy = NULL;
+    Allocations = Frees = Redirects = 0;
+    RedirectTarget = NULL;
+    BootDriver = FALSE;
+    Check(DxgkpDetachWholeBootScreen() == STATUS_SUCCESS && Redirects == 0, "a full miniport without a boot video driver moves nothing");
+    BootDriver = TRUE;
+    FailAllocations = 1;
+    Check(DxgkpDetachWholeBootScreen() == STATUS_INSUFFICIENT_RESOURCES && Redirects == 0, "a full miniport is told when there is no memory for the copy");
+    FailAllocations = 0;
+    Check(DxgkpDetachWholeBootScreen() == STATUS_SUCCESS, "a full miniport moves the boot screen to a copy");
+    Check(Allocations == 1 && Redirects == 1 && RedirectTarget == g_BootScreenCopy && RedirectBytes == 0x870000, "the whole screen goes to one copy of the firmware framebuffer's size");
+    Check(Run(0x70000000ULL, 0x10000, 0, 9) == STATUS_SUCCESS && Redirects == 1, "a later aperture run finds the screen already moved");
+
+    Check(DxgkPostDisplayCoreBootScreenAction(FALSE, TRUE, TRUE) == DxgkBootScreenDrawToCopy, "a full miniport on the POST device moves the screen log to a copy");
+    Check(DxgkPostDisplayCoreBootScreenAction(FALSE, TRUE, FALSE) == DxgkBootScreenRelease, "a full miniport on the POST device takes the display without a screen log");
+    Check(DxgkPostDisplayCoreBootScreenAction(TRUE, TRUE, TRUE) == DxgkBootScreenKeep, "the root fallback leaves the boot screen in place");
+    Check(DxgkPostDisplayCoreBootScreenAction(TRUE, TRUE, FALSE) == DxgkBootScreenKeep, "the root fallback leaves the boot screen in place without a screen log");
+    Check(DxgkPostDisplayCoreBootScreenAction(FALSE, FALSE, TRUE) == DxgkBootScreenKeep, "another adapter leaves the boot screen in place");
+    Check(DxgkPostDisplayCoreBootScreenAction(FALSE, FALSE, FALSE) == DxgkBootScreenKeep, "another adapter leaves the boot screen in place without a screen log");
     return Failures != 0;
 }
 '''
 
 rule = extract(core, r'FORCEINLINE\nBOOLEAN', 'DxgkPostDisplayCoreApertureRunTakesBootWindow')
+action_type = re.search(r'(?ms)^typedef enum _DXGK_BOOT_SCREEN_ACTION\n\{.*?^\} DXGK_BOOT_SCREEN_ACTION;\n', core)
+check(action_type is not None, 'the boot screen actions are declared beside the rule')
+rule += (action_type.group(0) if action_type else '') + extract(core, r'FORCEINLINE\nDXGK_BOOT_SCREEN_ACTION', 'DxgkPostDisplayCoreBootScreenAction')
+
+start = extract(adapter, 'NTSTATUS', 'DxgkAdapterStart')
+check(re.search(r'BootScreenAction = DxgkPostDisplayCoreBootScreenAction\(Adapter->IsBasicDisplayFallback,\s*DxgkpIsPostDisplayDevice\(Adapter\),\s*DxgkpScreenLogRequested\(\)\);', start) is not None,
+      'the start decides the boot screen action from the rule')
+check(re.search(r'if \(BootScreenAction == DxgkBootScreenDrawToCopy && !NT_SUCCESS\(DxgkpDetachWholeBootScreen\(\)\)\)\s*BootScreenAction = DxgkBootScreenRelease;', start) is not None,
+      'the boot screen gives up the display when it cannot move to a copy')
+check(re.search(r'if \(BootScreenAction == DxgkBootScreenRelease\)\s*\{[^}]*InbvNotifyDisplayOwnershipLost\(', start) is not None,
+      'the boot screen gives up the display on release')
 state = re.search(r'(?m)^static PVOID g_BootScreenCopy;\nstatic volatile LONG g_BootScreenDetached;\n', adapter)
 check(state is not None, 'the boot screen copy and its state are kept by the graphics kernel')
 if state is not None:
-    program = fixture + rule + state.group(0) + extract(adapter, 'NTSTATUS', 'DxgkDetachBootScreen') + harness
+    program = (fixture + rule + state.group(0) +
+               extract(adapter, 'static\nNTSTATUS', 'DxgkpDetachBootScreenToCopy') +
+               extract(adapter, 'NTSTATUS', 'DxgkDetachBootScreen') +
+               extract(adapter, 'static\nNTSTATUS', 'DxgkpDetachWholeBootScreen') + harness)
     with tempfile.TemporaryDirectory() as temp:
         path = pathlib.Path(temp) / 'test.c'
         binary = pathlib.Path(temp) / 'test'
