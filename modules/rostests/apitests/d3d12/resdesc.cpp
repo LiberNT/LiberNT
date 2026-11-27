@@ -121,6 +121,22 @@ static void TestLayoutRules(ID3D12Device *device)
     hr = device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, NULL,
             __uuidof(ID3D12Resource), NULL);
     ok(hr == E_INVALIDARG, "NV12 texture with an odd height: %#lx\n", hr);
+
+    /* Both planes of a planar texture use twice the texture data pitch alignment. */
+    for (UINT i = 0; i < 3; ++i)
+    {
+        static const UINT widths[] = { 2, 514, 640 }, pitches[] = { 512, 1024, 1024 };
+
+        desc.Width = widths[i];
+        desc.Height = 64;
+        memset(layouts, 0, sizeof(layouts));
+        device->GetCopyableFootprints(&desc, 0, 2, 0, layouts, NULL, NULL, &total);
+        ok(layouts[0].Footprint.RowPitch == pitches[i] && layouts[1].Footprint.RowPitch == pitches[i],
+                "NV12 width %u: pitches %u %u\n", widths[i], layouts[0].Footprint.RowPitch, layouts[1].Footprint.RowPitch);
+        ok(layouts[1].Offset == 64ull * pitches[i], "NV12 width %u: chroma offset %I64u\n", widths[i], layouts[1].Offset);
+        ok(total == 64ull * pitches[i] + 31ull * pitches[i] + ((widths[i] + 1) / 2) * 2,
+                "NV12 width %u: total %I64u\n", widths[i], total);
+    }
 }
 
 START_TEST(resdesc)
