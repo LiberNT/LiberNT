@@ -126,6 +126,7 @@ list(APPEND SOURCE
     OwnerDrawButtonCues.c
     PersianLayout.c
     ArabicText.c
+    WindowMirroring.c
     PhysicalPoint.c
     PhysicalToLogicalPoint.c
     LogicalToPhysicalPoint.c

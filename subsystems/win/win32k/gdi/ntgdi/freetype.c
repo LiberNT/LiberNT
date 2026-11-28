@@ -8561,6 +8561,7 @@ IntExtTextOutW(
     if (lprc && (fuOptions & (ETO_CLIPPED | ETO_OPAQUE)))
     {
         IntLPtoDP(dc, (POINT*)lprc, 2);
+        RECTL_vMakeWellOrdered((PRECTL)lprc);
         lprc->left   += dc->ptlDCOrig.x;
         lprc->top    += dc->ptlDCOrig.y;
         lprc->right  += dc->ptlDCOrig.x;
