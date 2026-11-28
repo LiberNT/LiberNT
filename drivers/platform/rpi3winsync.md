@@ -12,7 +12,7 @@ sources in place and headers below `reactos-compat/`. Necessary source-level
 ABI adaptations must preserve the native path and use `__REACTOS__` guards.
 
 Select `Target platform -> Raspberry Pi 3` in `menuconfig` or configure with
-`-DROSCONFIG_PROFILE=rpi3`. The profile enables the common Pi boot payload,
+`-DLNTCONFIG_PROFILE=rpi3`. The profile enables the common Pi boot payload,
 Pi 3-specific boot bindings, current native Pi 3 targets, and validates this
 source snapshot.
 
