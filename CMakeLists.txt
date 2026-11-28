@@ -440,6 +440,9 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     # profile package list and validation helper must be (re)loaded here.
     include(sdk/cmake/lntconfig/profiles/apply.cmake)
     lntconfig_validate_profile_packages()
+    if(NOT LNTCONFIG_SKIP_OVERRIDES AND EXISTS "${CMAKE_BINARY_DIR}/.lntconfig/overrides.cmake")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_BINARY_DIR}/.lntconfig/overrides.cmake")
+    endif()
 
     if(ENABLE_WOW64)
         include(sdk/cmake/wow64.cmake)
