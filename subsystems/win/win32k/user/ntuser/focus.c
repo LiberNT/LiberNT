@@ -312,13 +312,20 @@ VOID IntFocusSetInputContext(PWND pWnd, BOOL bActivate, BOOL bCallback)
 //
 // Release Active, Capture and Focus Windows associated with this message queue.
 //
+static BOOLEAN
+IntDeactivateStill(PTHREADINFO pti, PUSER_MESSAGE_QUEUE DeactivatedQueue)
+{
+   return !(pti->TIF_flags & TIF_INCLEANUP) && pti->MessageQueue == DeactivatedQueue;
+}
+
 BOOL FASTCALL
 IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
 {
-   USER_REFERENCE_ENTRY Ref;
+   USER_REFERENCE_ENTRY Ref, ThreadHold, QueueHold, FlagHold;
    PTHREADINFO ptiPrev;
    PWND pwndPrev;
-   BOOL InAAPM = FALSE;
+   HWND hwndPrev = NULL;
+   BOOL Ret = FALSE, InAAPM = FALSE;
    PTHREADINFO ptiCurrent = PsGetCurrentThreadWin32Thread();
    PUSER_MESSAGE_QUEUE DeactivatedQueue;
 
@@ -329,19 +336,21 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
    }
 
    DeactivatedQueue = pti->MessageQueue;
-   IntReferenceMessageQueue(DeactivatedQueue);
 
    TRACE("IDAW : pti 0x%p tid 0x%p\n",pti,tid);
 
    if (ptiCurrent != pti)
    {
       IntReferenceThreadInfo(pti);
-      IntReferenceThreadInfo(ptiCurrent);
+      UserPushHoldCo(&ThreadHold, UserHoldThreadInfo, pti, 0);
    }
+   IntReferenceMessageQueue(DeactivatedQueue);
+   UserPushHoldCo(&QueueHold, UserHoldQueue, DeactivatedQueue, 0);
 
    if (!(pti->TIF_flags & TIF_INACTIVATEAPPMSG) )
    {
       pti->TIF_flags |= TIF_INACTIVATEAPPMSG;
+      UserPushHoldCo(&FlagHold, UserHoldThreadFlags, pti, TIF_INACTIVATEAPPMSG);
       InAAPM = TRUE;
    }
 
@@ -356,6 +365,7 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
       UserRefObjectCo(pwndCapture, &Ref);
       co_IntSendMessage(UserHMGetHandle(pwndCapture), WM_CANCELMODE, 0, 0);
       UserDerefObjectCo(pwndCapture);
+      if (!IntDeactivateStill(pti, DeactivatedQueue)) goto Release;
 
       /* Generate mouse move message */
       msg.message = WM_MOUSEMOVE;
@@ -363,6 +373,7 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
       msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
       msg.pt = gpsi->ptCursor;
       co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+      if (!IntDeactivateStill(pti, DeactivatedQueue)) goto Release;
    }
 
    //
@@ -370,28 +381,20 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
    //
    if ( pti->MessageQueue->spwndActive )
    {
-      pwndPrev = pti->MessageQueue->spwndActive;
-      ptiPrev = pwndPrev->head.pti;
+      hwndPrev = UserHMGetHandle(pti->MessageQueue->spwndActive);
 
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, TRUE))
-      {
-         if (InAAPM) pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
-         IntDereferenceMessageQueue(DeactivatedQueue);
-         if (ptiCurrent != pti)
-         {
-            IntDereferenceThreadInfo(pti);
-            IntDereferenceThreadInfo(ptiCurrent);
-         }
-         return FALSE;
-      }
+      if (!co_IntSendDeactivateMessages(hwndPrev, 0, TRUE) || !IntDeactivateStill(pti, DeactivatedQueue))
+         goto Release;
 
-      if ( pti->MessageQueue->spwndActive == pwndPrev )
+      pwndPrev = ValidateHwndNoErr(hwndPrev);
+      if ( pwndPrev && pti->MessageQueue->spwndActive == pwndPrev )
       {
           pti->MessageQueue->spwndActivePrev = pwndPrev;
           pti->MessageQueue->spwndActive     = NULL;
       }
 
-      if (ptiPrev->TIF_flags & TIF_INCLEANUP) ptiPrev = NULL;
+      ptiPrev = pwndPrev ? pwndPrev->head.pti : NULL;
+      if (ptiPrev && ptiPrev->TIF_flags & TIF_INCLEANUP) ptiPrev = NULL;
    }
    else
    {
@@ -404,10 +407,12 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
       HANDLE OldTID = PsGetThreadId(ptiPrev->pEThread);
       PWND cWindow;
       HWND *List, *phWnd;
+      USER_REFERENCE_ENTRY ListHold;
 
       List = IntWinListChildren(UserGetDesktopWindow());
       if ( List )
       {
+         UserPushHoldCo(&ListHold, UserHoldPool, List, USERTAG_WINDOWLIST);
          if ( OldTID )
          {
             for (phWnd = List; *phWnd; ++phWnd)
@@ -420,31 +425,26 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
                  UserRefObjectCo(cWindow, &Ref);
                  co_IntSendMessage(*phWnd, WM_ACTIVATEAPP, FALSE, (LPARAM)tid);
                  UserDerefObjectCo(cWindow);
+                 if (!IntDeactivateStill(pti, DeactivatedQueue)) break;
                }
             }
          }
-         ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+         UserPopHoldCo(&ListHold);
+         if (!IntDeactivateStill(pti, DeactivatedQueue)) goto Release;
       }
    }
 
    //
    // Now check for a change (Bounce), if Active same as previous window, release it too.
    //
-   if ( pti->MessageQueue->spwndActive == pwndPrev )
+   if ( hwndPrev ) pwndPrev = ValidateHwndNoErr(hwndPrev);
+   if ( pwndPrev && pti->MessageQueue->spwndActive == pwndPrev )
    {
-      if (!co_IntSendDeactivateMessages(UserHMGetHandle(pwndPrev), 0, FALSE))
-      {
-         if (InAAPM) pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
-         IntDereferenceMessageQueue(DeactivatedQueue);
-         if (ptiCurrent != pti)
-         {
-            IntDereferenceThreadInfo(pti);
-            IntDereferenceThreadInfo(ptiCurrent);
-         }
-         return FALSE;
-      }
+      if (!co_IntSendDeactivateMessages(hwndPrev, 0, FALSE) || !IntDeactivateStill(pti, DeactivatedQueue))
+         goto Release;
 
-      if ( pti->MessageQueue->spwndActive == pwndPrev )
+      pwndPrev = ValidateHwndNoErr(hwndPrev);
+      if ( pwndPrev && pti->MessageQueue->spwndActive == pwndPrev )
       {
           pti->MessageQueue->spwndActivePrev = pwndPrev;
           pti->MessageQueue->spwndActive     = NULL;
@@ -470,19 +470,18 @@ IntDeactivateWindow(PTHREADINFO pti, HANDLE tid)
          IntFocusSetInputContext(pwndFocus, FALSE, FALSE);
       }
       UserDerefObjectCo(pwndFocus);
+      if (!IntDeactivateStill(pti, DeactivatedQueue)) goto Release;
    }
 
    /* Check for keyboard modifiers and release them (CORE-14768) */
    MsqReleaseModifierKeys(pti->MessageQueue);
+   Ret = TRUE;
 
-   if (InAAPM) pti->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
-   IntDereferenceMessageQueue(DeactivatedQueue);
-   if (ptiCurrent != pti)
-   {
-      IntDereferenceThreadInfo(pti);
-      IntDereferenceThreadInfo(ptiCurrent);
-   }
-   return TRUE;
+Release:
+   if (InAAPM) UserPopHoldCo(&FlagHold);
+   UserPopHoldCo(&QueueHold);
+   if (ptiCurrent != pti) UserPopHoldCo(&ThreadHold);
+   return Ret;
 }
 
 //
@@ -578,7 +577,7 @@ co_IntMakeWindowActive(PWND Window)
 BOOL FASTCALL
 co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOOL Async)
 {
-   USER_REFERENCE_ENTRY Ref, RefPrev, RefCall;
+   USER_REFERENCE_ENTRY Ref, RefPrev, RefCall, ListHold, OldHold, OldFlagHold;
    HANDLE OldTID, NewTID;
    PTHREADINFO pti, ptiOld, ptiNew;
    BOOL InAAPM = FALSE;
@@ -644,9 +643,21 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
       List = IntWinListChildren(UserGetDesktopWindow());
       if ( List )
       {
+         UserPushHoldCo(&ListHold, UserHoldPool, List, USERTAG_WINDOWLIST);
          if ( OldTID )
          {
-            ptiOld->TIF_flags |= TIF_INACTIVATEAPPMSG;
+            BOOL OldInAAPM = !(ptiOld->TIF_flags & TIF_INACTIVATEAPPMSG);
+
+            if (ptiOld != pti)
+            {
+               IntReferenceThreadInfo(ptiOld);
+               UserPushHoldCo(&OldHold, UserHoldThreadInfo, ptiOld, 0);
+            }
+            if (OldInAAPM)
+            {
+               ptiOld->TIF_flags |= TIF_INACTIVATEAPPMSG;
+               UserPushHoldCo(&OldFlagHold, UserHoldThreadFlags, ptiOld, TIF_INACTIVATEAPPMSG);
+            }
             // Note: Do not set pci flags, this does crash!
             for (phWnd = List; *phWnd; ++phWnd)
             {
@@ -660,7 +671,8 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
                  UserDerefObjectCo(cWindow);
                }
             }
-            ptiOld->TIF_flags &= ~TIF_INACTIVATEAPPMSG;
+            if (OldInAAPM) UserPopHoldCo(&OldFlagHold);
+            if (ptiOld != pti) UserPopHoldCo(&OldHold);
          }
          if ( NewTID )
          {  //// Prevents a resource crash due to reentrance!
@@ -680,7 +692,7 @@ co_IntSendActivateMessages(PWND WindowPrev, PWND Window, BOOL MouseActivate, BOO
                }
             }
          }
-         ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+         UserPopHoldCo(&ListHold);
       }
    }
 
@@ -1165,9 +1177,10 @@ co_IntSetActiveWindow(
    PWND pWndChg, WndPrev; // State changes.
    HWND hWndPrev;
    HWND hWnd = 0;
-   BOOL InAAPM;
+   BOOL InAAPM, Ret = FALSE;
    LRESULT HookVeto;
    CBTACTIVATESTRUCT cbt;
+   USER_REFERENCE_ENTRY QueueHold;
 
    //ERR("co_IntSetActiveWindow 1\n");
 
@@ -1215,13 +1228,15 @@ co_IntSetActiveWindow(
    /* Call CBT hook chain */
    cbt.fMouse     = bMouse;
    cbt.hWndActive = hWndPrev;
+   IntReferenceMessageQueue(ThreadQueue);
+   UserPushHoldCo(&QueueHold, UserHoldQueue, ThreadQueue, 0);
    Wnd->state |= WNDS_BEINGACTIVATED;
    HookVeto = co_HOOK_CallHooks( WH_CBT, HCBT_ACTIVATE, (WPARAM)hWnd, (LPARAM)&cbt);
    Wnd->state &= ~WNDS_BEINGACTIVATED;
    if (HookVeto)
    {
       ERR("SetActiveWindow: WH_CBT Call Hook return!\n");
-      return FALSE;
+      goto Release;
    }
 
    ThreadQueue->QF_flags &= ~QF_EVENTDEACTIVATEREMOVED;
@@ -1244,7 +1259,7 @@ co_IntSetActiveWindow(
       if (!co_IntSendDeactivateMessages(UserHMGetHandle(WndPrev), hWnd, TRUE))
       {
          UserDerefObjectCo(WndPrev);
-         return FALSE;
+         goto Release;
       }
       PrevDestroyed = PrevValid && !VerifyWnd(WndPrev);
       UserDerefObjectCo(WndPrev);
@@ -1252,7 +1267,7 @@ co_IntSetActiveWindow(
       {
          ThreadQueue->spwndActive = NULL;
          ThreadQueue->spwndFocus = NULL;
-         return FALSE;
+         goto Release;
       }
    }
 
@@ -1267,7 +1282,7 @@ co_IntSetActiveWindow(
         ThreadQueue != pti->MessageQueue )
    {
       ERR("SetActiveWindow: Summary ERROR, active state changed!\n");
-      return FALSE;
+      goto Release;
    }
 
    if (!WndPrev) ThreadQueue->QF_flags &= ~QF_FOCUSNULLSINCEACTIVE;
@@ -1295,7 +1310,7 @@ co_IntSetActiveWindow(
 
    /* now change focus if necessary */
    //// Fixes CORE-6452 allows setting focus on window.
-   if (bFocus && !(ThreadQueue->QF_flags & QF_FOCUSNULLSINCEACTIVE))
+   if (ThreadQueue == pti->MessageQueue && bFocus && !(ThreadQueue->QF_flags & QF_FOCUSNULLSINCEACTIVE))
    {
       /* Do not change focus if the window is no longer active */
       if (pti->MessageQueue->spwndActive != IntGetNonChildAncestor(pti->MessageQueue->spwndFocus))
@@ -1314,11 +1329,15 @@ co_IntSetActiveWindow(
    }
 
    // Checked in MENU_TrackMenu
-   ThreadQueue->QF_flags |= QF_ACTIVATIONCHANGE;
+   if (ThreadQueue == pti->MessageQueue) ThreadQueue->QF_flags |= QF_ACTIVATIONCHANGE;
 
    //ERR("co_IntSetActiveWindow Exit\n");
    Wnd->state &= ~WNDS_BEINGACTIVATED;
-   return (ThreadQueue->spwndActive == Wnd);
+   Ret = (ThreadQueue == pti->MessageQueue && ThreadQueue->spwndActive == Wnd);
+
+Release:
+   UserPopHoldCo(&QueueHold);
+   return Ret;
 }
 
 //

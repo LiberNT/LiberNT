@@ -1155,6 +1155,17 @@ IntRemoveHook(PVOID Object)
     return TRUE;
 }
 
+static BOOLEAN
+IntHookDesktopStill(
+    _In_ PTHREADINFO pti,
+    _In_ PDESKTOP pdo,
+    _In_ BOOLEAN ActiveSource)
+{
+    PDESKTOP Now = ActiveSource ? IntGetActiveDesktop() : pti->rpdesk;
+
+    return Now == pdo && Now->pDeskInfo != NULL;
+}
+
 /*
   Win32k Kernel Space Hook Caller.
  */
@@ -1172,7 +1183,8 @@ co_HOOK_CallHooks( INT HookId,
     PDESKTOP pdo;
     BOOL Local = FALSE, Global = FALSE;
     LRESULT Result = 0;
-    USER_REFERENCE_ENTRY Ref;
+    USER_REFERENCE_ENTRY Ref, DesktopHold, ArrayHold;
+    BOOLEAN ActiveSource = FALSE;
 
     ASSERT(WH_MINHOOK <= HookId && HookId <= WH_MAXHOOK);
 
@@ -1180,6 +1192,7 @@ co_HOOK_CallHooks( INT HookId,
     if (!pti || !pti->rpdesk || !pti->rpdesk->pDeskInfo)
     {
        pdo = IntGetActiveDesktop();
+       ActiveSource = TRUE;
     /* If KeyboardThread|MouseThread|(RawInputThread or RIT) aka system threads,
        pti->fsHooks most likely, is zero. So process KbT & MsT to "send" the message.
      */
@@ -1214,6 +1227,9 @@ co_HOOK_CallHooks( INT HookId,
 
     if ( !Local && !Global ) goto Exit; // No work!
 
+    ObReferenceObject(pdo);
+    UserPushHoldCo(&DesktopHold, UserHoldDesktop, pdo, 0);
+
     Hook = NULL;
 
     /* SetWindowHookEx sorts out the Thread issue by placing the Hook to
@@ -1225,12 +1241,10 @@ co_HOOK_CallHooks( INT HookId,
        if (IsListEmpty(pLastHead))
        {
           ERR("No Local Hook Found!\n");
-          goto Exit;
+          goto Release;
        }
 
        Hook = CONTAINING_RECORD(pLastHead->Flink, HOOK, Chain);
-       ObReferenceObject(pti->pEThread);
-       IntReferenceThreadInfo(pti);
        UserRefObjectCo(Hook, &Ref);
 
        ClientInfo = pti->pClientInfo;
@@ -1284,11 +1298,9 @@ co_HOOK_CallHooks( INT HookId,
        Hook->phkNext = NULL;
        UserDomainUnlockExclusive(DLT_HOOK, bDom3);
        UserDerefObjectCo(Hook);
-       IntDereferenceThreadInfo(pti);
-       ObDereferenceObject(pti->pEThread);
 
-       if (Result)
-          goto Exit;
+       if (Result || !IntHookDesktopStill(pti, pdo, ActiveSource))
+          goto Release;
     }
 
     if ( Global )
@@ -1300,7 +1312,8 @@ co_HOOK_CallHooks( INT HookId,
        /* Keep hooks in array because hooks can be destroyed in user world */
        pHookHandles = IntGetGlobalHookHandles(pdo, HookId);
        if(!pHookHandles)
-          goto Exit;
+          goto Release;
+       UserPushHoldCo(&ArrayHold, UserHoldPool, pHookHandles, TAG_HOOK);
 
       /* Performance goes down the drain. If more hooks are associated to this
        * hook ID, this will have to post to each of the thread message queues
@@ -1341,8 +1354,6 @@ co_HOOK_CallHooks( INT HookId,
              else if (ptiHook->ppi == pti->ppi)
              {
                 TRACE("\nGlobal Hook calling to another Thread! %d\n",HookId );
-                ObReferenceObject(ptiHook->pEThread);
-                IntReferenceThreadInfo(ptiHook);
                 Result = co_IntCallHookProc( HookId,
                                              Code,
                                              wParam,
@@ -1352,15 +1363,11 @@ co_HOOK_CallHooks( INT HookId,
                                              Hook->offPfn,
                                              Hook->Ansi,
                                             &Hook->ModuleName);
-                IntDereferenceThreadInfo(ptiHook);
-                ObDereferenceObject(ptiHook->pEThread);
              }
           }
           else
           { /* Make the direct call. */
              TRACE("Global going Local Hook calling to Thread! %d\n",HookId );
-             ObReferenceObject(pti->pEThread);
-             IntReferenceThreadInfo(pti);
              if (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL)
              {
                 Result = co_HOOK_CallLowLevelChain(Hook, Code, wParam, lParam);
@@ -1377,16 +1384,18 @@ co_HOOK_CallHooks( INT HookId,
                                              Hook->Ansi,
                                             &Hook->ModuleName);
              }
-             IntDereferenceThreadInfo(pti);
-             ObDereferenceObject(pti->pEThread);
           }
           UserDerefObjectCo(Hook);
           if (HookId == WH_KEYBOARD_LL || HookId == WH_MOUSE_LL)
              break;
+          if (!IntHookDesktopStill(pti, pdo, ActiveSource))
+             break;
        }
-       ExFreePoolWithTag(pHookHandles, TAG_HOOK);
+       UserPopHoldCo(&ArrayHold);
        TRACE("Ret: Global HookId %d Result 0x%x\n", HookId,Result);
     }
+Release:
+    UserPopHoldCo(&DesktopHold);
 Exit:
     return Result;
 }

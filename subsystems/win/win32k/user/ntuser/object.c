@@ -923,6 +923,75 @@ UserReferenceObjectByHandle(HANDLE handle, HANDLE_TYPE type)
     return object;
 }
 
+VOID
+FASTCALL
+UserReleaseHold(
+    _Inout_ PUSER_REFERENCE_ENTRY Hold)
+{
+    switch (Hold->Kind)
+    {
+        case UserHoldObject:
+            UserDereferenceObject(Hold->obj);
+            break;
+        case UserHoldThreadInfo:
+            IntDereferenceThreadInfo((PTHREADINFO)Hold->obj);
+            break;
+        case UserHoldQueue:
+            IntDereferenceMessageQueue((PUSER_MESSAGE_QUEUE)Hold->obj);
+            break;
+        case UserHoldPool:
+            ExFreePoolWithTag(Hold->obj, Hold->Extra);
+            break;
+        case UserHoldDesktop:
+            ObDereferenceObject(Hold->obj);
+            break;
+        case UserHoldThreadFlags:
+            ((PTHREADINFO)Hold->obj)->TIF_flags &= ~Hold->Extra;
+            break;
+        case UserHoldThreadSnapshot:
+        {
+            PUSER_THREAD_SNAPSHOT Snapshot = Hold->obj;
+            ULONG Index;
+
+            for (Index = 0; Index < Snapshot->Count; Index++)
+                IntDereferenceThreadInfo(Snapshot->Members[Index].Thread);
+            ExFreePoolWithTag(Snapshot, Hold->Extra);
+            break;
+        }
+        default:
+            ASSERT(FALSE);
+            break;
+    }
+}
+
+VOID
+FASTCALL
+UserDrainHolds(
+    _Inout_ PTHREADINFO pti,
+    _In_ BOOLEAN ObjectsToo)
+{
+    PSINGLE_LIST_ENTRY Previous = &pti->ReferencesList, Link;
+
+    ASSERT(UserIsEnteredExclusive());
+    while ((Link = Previous->Next) != NULL)
+    {
+        PUSER_REFERENCE_ENTRY Hold = CONTAINING_RECORD(Link, USER_REFERENCE_ENTRY, Entry);
+
+        if (!ObjectsToo && Hold->Kind == UserHoldObject)
+        {
+            Previous = Link;
+            continue;
+        }
+        Previous->Next = Link->Next;
+        Link->Next = NULL;
+        TRACE_CH(UserThread, "thread clean: release hold kind %d payload 0x%p\n", Hold->Kind, Hold->obj);
+#if DBG
+        pti->cRefObjectCo--;
+#endif
+        UserReleaseHold(Hold);
+    }
+}
+
 BOOLEAN
 UserDestroyObjectsForOwner(PUSER_HANDLE_TABLE Table, PVOID Owner)
 {

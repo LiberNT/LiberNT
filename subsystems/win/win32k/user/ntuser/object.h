@@ -8,11 +8,40 @@ typedef struct _USER_DEFERRED_FREE
 
 VOID FASTCALL UserProcessDeferredFrees(PTHREADINFO pti);
 
+typedef enum _USER_HOLD_KIND
+{
+   UserHoldObject = 0,
+   UserHoldThreadInfo,
+   UserHoldQueue,
+   UserHoldPool,
+   UserHoldDesktop,
+   UserHoldThreadFlags,
+   UserHoldThreadSnapshot
+} USER_HOLD_KIND;
+
+typedef struct _USER_THREAD_SNAPSHOT_MEMBER
+{
+   PTHREADINFO Thread;
+   ULONG Revision;
+} USER_THREAD_SNAPSHOT_MEMBER;
+
+typedef struct _USER_THREAD_SNAPSHOT
+{
+   ULONG Count;
+   USER_THREAD_SNAPSHOT_MEMBER Members[ANYSIZE_ARRAY];
+} USER_THREAD_SNAPSHOT, *PUSER_THREAD_SNAPSHOT;
+
+/* An entry on the calling thread's stack; ExitThreadCallback releases what a callback that never returned left */
 typedef struct _USER_REFERENCE_ENTRY
 {
    SINGLE_LIST_ENTRY Entry;
    PVOID obj;
+   USER_HOLD_KIND Kind;
+   ULONG Extra;
 } USER_REFERENCE_ENTRY, *PUSER_REFERENCE_ENTRY;
+
+VOID FASTCALL UserReleaseHold(_Inout_ PUSER_REFERENCE_ENTRY Hold);
+VOID FASTCALL UserDrainHolds(_Inout_ PTHREADINFO pti, _In_ BOOLEAN ObjectsToo);
 
 extern PUSER_HANDLE_TABLE gHandleTable;
 VOID FASTCALL UserReferenceObject(PVOID obj);
@@ -44,6 +73,8 @@ UserRefObjectCo(PVOID obj, PUSER_REFERENCE_ENTRY UserReferenceEntry)
     ASSERT(W32Thread != NULL);
     ASSERT(UserReferenceEntry != NULL);
     UserReferenceEntry->obj = obj;
+    UserReferenceEntry->Kind = UserHoldObject;
+    UserReferenceEntry->Extra = 0;
     UserReferenceObject(obj);
     PushEntryList(&W32Thread->ReferencesList, &UserReferenceEntry->Entry);
 #if DBG
@@ -66,11 +97,68 @@ UserDerefObjectCo(PVOID obj)
     UserReferenceEntry = CONTAINING_RECORD(ReferenceEntry, USER_REFERENCE_ENTRY, Entry);
     ASSERT(UserReferenceEntry != NULL);
 
-    ASSERT(obj == UserReferenceEntry->obj);
+    ASSERT(obj == UserReferenceEntry->obj && UserReferenceEntry->Kind == UserHoldObject);
     UserDereferenceObject(obj);
 #if DBG
     W32Thread->cRefObjectCo--;
 #endif
+}
+
+static __inline BOOLEAN
+UserHoldsThreadInfo(
+    _In_ PTHREADINFO Owner,
+    _In_ PVOID Target)
+{
+    PSINGLE_LIST_ENTRY Entry;
+
+    for (Entry = Owner->ReferencesList.Next; Entry; Entry = Entry->Next)
+    {
+        PUSER_REFERENCE_ENTRY Hold = CONTAINING_RECORD(Entry, USER_REFERENCE_ENTRY, Entry);
+
+        if (Hold->Kind == UserHoldThreadInfo && Hold->obj == Target)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static __inline VOID
+UserPushHoldCo(
+    _Out_ PUSER_REFERENCE_ENTRY Hold,
+    _In_ USER_HOLD_KIND Kind,
+    _In_ PVOID Payload,
+    _In_ ULONG Extra)
+{
+    PTHREADINFO Owner = PsGetCurrentThreadWin32Thread();
+
+    ASSERT(Owner != NULL);
+    ASSERT(Kind != UserHoldObject && Payload != NULL);
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(Kind != UserHoldThreadFlags || Payload == Owner || UserHoldsThreadInfo(Owner, Payload));
+    Hold->obj = Payload;
+    Hold->Kind = Kind;
+    Hold->Extra = Extra;
+    PushEntryList(&Owner->ReferencesList, &Hold->Entry);
+#if DBG
+    Owner->cRefObjectCo++;
+#endif
+}
+
+static __inline VOID
+UserPopHoldCo(
+    _Inout_ PUSER_REFERENCE_ENTRY Hold)
+{
+    PTHREADINFO Owner = PsGetCurrentThreadWin32Thread();
+    PSINGLE_LIST_ENTRY Head;
+
+    ASSERT(Owner != NULL);
+    ASSERT(UserIsEnteredExclusive());
+    Head = PopEntryList(&Owner->ReferencesList);
+    ASSERT(Head == &Hold->Entry);
+    ASSERT(Hold->Kind != UserHoldObject);
+#if DBG
+    Owner->cRefObjectCo--;
+#endif
+    UserReleaseHold(Hold);
 }
 
 void FreeProcMarkObject(_In_ PVOID Object);

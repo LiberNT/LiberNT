@@ -21,7 +21,6 @@ DBG_DEFAULT_CHANNEL(UserKbdLayout);
 
 PKL gspklBaseLayout = NULL; /* FIXME: Please move this to pWinSta->spklList */
 static HKL ghklForeground = NULL;
-static PTHREADINFO gptiSyncingLayout = NULL;
 PKBDFILE gpkfList = NULL;
 DWORD gSystemFS = 0;
 UINT gSystemCPCharSet = 0;
@@ -594,17 +593,44 @@ UserSetDefaultInputLang(HKL hKl)
     return TRUE;
 }
 
-VOID APIENTRY
+static ULONG
+IntRequestThreadLayout(_Inout_ PTHREADINFO pti)
+{
+    PW32_THREAD_LAYOUT Layout = IntThreadLayoutState(pti);
+
+    if (++Layout->Revision == 0)
+        Layout->Revision = 1;
+    return Layout->Revision;
+}
+
+static BOOLEAN
+IntThreadLayoutRequestCurrent(_In_ PTHREADINFO pti, _In_ ULONG Revision)
+{
+    return !(pti->TIF_flags & TIF_INCLEANUP) && pti->pClientInfo && IntThreadLayoutState(pti)->Revision == Revision;
+}
+
+static VOID
+IntCommitThreadLayout(_Inout_ PTHREADINFO pti, _In_ PKL pKL)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!(pti->TIF_flags & TIF_INCLEANUP) && pti->pClientInfo);
+    UserAssignmentLock((PVOID*)&pti->KeyboardLayout, pKL);
+    pti->pClientInfo->CodePage = pKL->CodePage;
+    pti->pClientInfo->hKL = pKL->hkl;
+}
+
+static BOOLEAN
 IntImmActivateLayout(
     _Inout_ PTHREADINFO pti,
-    _Inout_ PKL pKL)
+    _Inout_ PKL pKL,
+    _In_ ULONG Revision)
 {
     PWND pImeWnd;
     HWND hImeWnd;
     USER_REFERENCE_ENTRY Ref;
 
     if (pti->KeyboardLayout == pKL)
-        return;
+        return TRUE;
 
     pImeWnd = pti->spwndDefaultIme;
     if (pImeWnd)
@@ -613,6 +639,8 @@ IntImmActivateLayout(
         hImeWnd = UserHMGetHandle(pImeWnd);
         co_IntSendMessage(hImeWnd, WM_IME_SYSTEM, IMS_ACTIVATELAYOUT, (LPARAM)pKL->hkl);
         UserDerefObjectCo(pImeWnd);
+        if (!IntThreadLayoutRequestCurrent(pti, Revision) || (pKL->dwKL_Flags & KL_UNLOAD))
+            return FALSE;
     }
     else
     {
@@ -626,43 +654,72 @@ IntImmActivateLayout(
         }
     }
 
-    UserAssignmentLock((PVOID*)&(pti->KeyboardLayout), pKL);
-    pti->pClientInfo->hKL = pKL->hkl;
-    pti->pClientInfo->CodePage = pKL->CodePage;
+    IntCommitThreadLayout(pti, pKL);
+    return TRUE;
 }
 
-static VOID co_IntSetKeyboardLayoutForProcess(PPROCESSINFO ppi, PKL pKL)
+static VOID
+co_IntSetKeyboardLayoutForProcess(
+    _In_ PPROCESSINFO ppi,
+    _Inout_ PKL pKL,
+    _In_ PTHREADINFO ptiCaller,
+    _In_ ULONG CallerRevision)
 {
-    PTHREADINFO ptiNode, ptiNext;
-    PCLIENTINFO pClientInfo;
-    BOOL bImmMode = IS_IMM_MODE();
+    PUSER_THREAD_SNAPSHOT Snapshot;
+    USER_REFERENCE_ENTRY Hold;
+    PTHREADINFO ptiNode;
+    ULONG Count = 0, Index;
 
-    for (ptiNode = ppi->ptiList; ptiNode; ptiNode = ptiNext)
+    ASSERT(UserIsEnteredExclusive());
+    if (!IS_IMM_MODE())
     {
-        IntReferenceThreadInfo(ptiNode);
-        ptiNext = ptiNode->ptiSibling;
-
-        /* Skip this thread if its keyboard layout is already the correct one, or if it's dying */
-        if (ptiNode->KeyboardLayout == pKL || (ptiNode->TIF_flags & TIF_INCLEANUP))
+        for (ptiNode = ppi->ptiList; ptiNode; ptiNode = ptiNode->ptiSibling)
         {
-            IntDereferenceThreadInfo(ptiNode);
-            continue;
+            if ((ptiNode->TIF_flags & TIF_INCLEANUP) || !ptiNode->pClientInfo)
+                continue;
+            if (ptiNode != ptiCaller)
+                IntRequestThreadLayout(ptiNode);
+            if (ptiNode->KeyboardLayout != pKL)
+                IntCommitThreadLayout(ptiNode, pKL);
         }
-
-        if (bImmMode)
-        {
-            IntImmActivateLayout(ptiNode, pKL);
-        }
-        else
-        {
-            UserAssignmentLock((PVOID*)&ptiNode->KeyboardLayout, pKL);
-            pClientInfo = ptiNode->pClientInfo;
-            pClientInfo->CodePage = pKL->CodePage;
-            pClientInfo->hKL = pKL->hkl;
-        }
-
-        IntDereferenceThreadInfo(ptiNode);
+        return;
     }
+
+    for (ptiNode = ppi->ptiList; ptiNode; ptiNode = ptiNode->ptiSibling)
+    {
+        if (!(ptiNode->TIF_flags & TIF_INCLEANUP))
+            Count++;
+    }
+    if (!Count)
+        return;
+    Snapshot = ExAllocatePoolWithTag(PagedPool, sizeof(*Snapshot) + (Count - 1) * sizeof(Snapshot->Members[0]), USERTAG_KBDLAYOUT);
+    if (!Snapshot)
+    {
+        ERR("No memory to activate the keyboard layout for the process\n");
+        return;
+    }
+    Snapshot->Count = 0;
+    for (ptiNode = ppi->ptiList; ptiNode; ptiNode = ptiNode->ptiSibling)
+    {
+        if (ptiNode->TIF_flags & TIF_INCLEANUP)
+            continue;
+        ASSERT(Snapshot->Count < Count);
+        IntReferenceThreadInfo(ptiNode);
+        Snapshot->Members[Snapshot->Count].Thread = ptiNode;
+        Snapshot->Members[Snapshot->Count].Revision = ptiNode == ptiCaller ? CallerRevision : IntRequestThreadLayout(ptiNode);
+        Snapshot->Count++;
+    }
+    UserPushHoldCo(&Hold, UserHoldThreadSnapshot, Snapshot, USERTAG_KBDLAYOUT);
+
+    for (Index = 0; Index < Snapshot->Count; Index++)
+    {
+        ptiNode = Snapshot->Members[Index].Thread;
+        if (!IntThreadLayoutRequestCurrent(ptiNode, Snapshot->Members[Index].Revision) || (pKL->dwKL_Flags & KL_UNLOAD))
+            continue;
+        IntImmActivateLayout(ptiNode, pKL, Snapshot->Members[Index].Revision);
+    }
+
+    UserPopHoldCo(&Hold);
 }
 
 HKL APIENTRY
@@ -676,12 +733,9 @@ co_UserActivateKeyboardLayout(
     PTHREADINFO pti = GetW32ThreadInfo();
     PWND pTargetWnd, pImeWnd;
     HWND hTargetWnd, hImeWnd;
-    USER_REFERENCE_ENTRY Ref1, Ref2;
-    PCLIENTINFO ClientInfo;
+    USER_REFERENCE_ENTRY RefKL, Ref1, Ref2;
     BOOL bSetForProcess = !!(uFlags & KLF_SETFORPROCESS);
-
-    IntReferenceThreadInfo(pti);
-    ClientInfo = pti->pClientInfo;
+    ULONG Revision;
 
     pOldKL = pti->KeyboardLayout;
     if (pOldKL)
@@ -693,52 +747,39 @@ co_UserActivateKeyboardLayout(
     }
 
     if (!bSetForProcess && pKL == pti->KeyboardLayout)
-    {
-        IntDereferenceThreadInfo(pti);
         return hOldKL;
-    }
 
     pKL->wchDiacritic = UNICODE_NULL;
 
+    UserRefObjectCo(pKL, &RefKL);
     if (pOldKL)
         UserRefObjectCo(pOldKL, &Ref1);
 
+    Revision = IntRequestThreadLayout(pti);
     if (pti->TIF_flags & TIF_CSRSSTHREAD)
-    {
-        UserAssignmentLock((PVOID*)&pti->KeyboardLayout, pKL);
-        ClientInfo->CodePage = pKL->CodePage;
-        ClientInfo->hKL = pKL->hkl;
-    }
+        IntCommitThreadLayout(pti, pKL);
     else if (bSetForProcess)
-    {
-        co_IntSetKeyboardLayoutForProcess(pti->ppi, pKL);
-    }
+        co_IntSetKeyboardLayoutForProcess(pti->ppi, pKL, pti, Revision);
+    else if (IS_IMM_MODE())
+        IntImmActivateLayout(pti, pKL, Revision);
     else
+        IntCommitThreadLayout(pti, pKL);
+
+    if (IntThreadLayoutRequestCurrent(pti, Revision) && pti->KeyboardLayout == pKL)
     {
-        if (IS_IMM_MODE())
-            IntImmActivateLayout(pti, pKL);
-        else
-            UserAssignmentLock((PVOID*)&pti->KeyboardLayout, pKL);
+        if (pti->MessageQueue && pti->MessageQueue == gpqForeground && !(pti->TIF_flags & TIF_CSRSSTHREAD))
+            ghklForeground = pKL->hkl;
 
-        ClientInfo->CodePage = pKL->CodePage;
-        ClientInfo->hKL = pKL->hkl;
-    }
-
-    if (pti->MessageQueue && pti->MessageQueue == gpqForeground && !(pti->TIF_flags & TIF_CSRSSTHREAD))
-        ghklForeground = pKL->hkl;
-
-    /* Send shell message if necessary */
-    if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL))
-    {
-        /* Send the HKL if needed and remember it */
-        if (ghKLSentToShell != pKL->hkl)
+        /* Send shell message if necessary */
+        if (gptiForeground && (gptiForeground->ppi == pti->ppi) && ISITHOOKED(WH_SHELL) && ghKLSentToShell != pKL->hkl)
         {
             co_IntShellHookNotify(HSHELL_LANGUAGE, 0, (LPARAM)pKL->hkl);
-            ghKLSentToShell = pKL->hkl;
+            if (IntThreadLayoutRequestCurrent(pti, Revision))
+                ghKLSentToShell = pKL->hkl;
         }
     }
 
-    if (pti->MessageQueue)
+    if (IntThreadLayoutRequestCurrent(pti, Revision) && pti->KeyboardLayout == pKL && pti->MessageQueue)
     {
         /* Determine the target window */
         pTargetWnd = pti->MessageQueue->spwndFocus;
@@ -760,7 +801,7 @@ co_UserActivateKeyboardLayout(
     }
 
     // Refresh IME UI via WM_IME_SYSTEM:IMS_SENDNOTIFICATION messaging
-    if (!(pti->TIF_flags & TIF_CSRSSTHREAD))
+    if (IntThreadLayoutRequestCurrent(pti, Revision) && !(pti->TIF_flags & TIF_CSRSSTHREAD))
     {
         if (IS_IME_HKL(pKL->hkl) || (IS_CICERO_MODE() && !IS_16BIT_MODE()))
         {
@@ -778,8 +819,7 @@ co_UserActivateKeyboardLayout(
 
     if (pOldKL)
         UserDerefObjectCo(pOldKL);
-
-    IntDereferenceThreadInfo(pti);
+    UserDerefObjectCo(pKL);
     return hOldKL;
 }
 
@@ -792,13 +832,14 @@ IntSetForegroundKeyboardLayout(_In_ HKL hKL)
 VOID FASTCALL
 co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti)
 {
-    PTHREADINFO ptiPrev;
+    PW32_THREAD_LAYOUT Layout;
     PKL pKL;
 
     ASSERT(pti == PsGetCurrentThreadWin32Thread());
+    Layout = IntThreadLayoutState(pti);
 
     if (!ghklForeground || !pti->MessageQueue || pti->MessageQueue != gpqForeground || !pti->KeyboardLayout ||
-        pti->KeyboardLayout->hkl == ghklForeground || gptiSyncingLayout == pti ||
+        pti->KeyboardLayout->hkl == ghklForeground || Layout->Syncing ||
         (pti->TIF_flags & (TIF_CSRSSTHREAD | TIF_SYSTEMTHREAD | TIF_INCLEANUP)))
     {
         return;
@@ -808,11 +849,11 @@ co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti)
     if (!pKL || (pKL->dwKL_Flags & KL_UNLOAD))
         return;
 
-    ptiPrev = gptiSyncingLayout;
-    gptiSyncingLayout = pti;
+    Layout->Syncing = TRUE;
     co_UserActivateKeyboardLayout(pKL, 0, NULL);
-    gptiSyncingLayout = ptiPrev;
-    ASSERT(pti->KeyboardLayout == pKL || pti->MessageQueue != gpqForeground);
+    Layout->Syncing = FALSE;
+    if (pti->KeyboardLayout != pKL)
+        TRACE("A later activation replaced the foreground layout %p of thread %p\n", pKL->hkl, pti);
 }
 
 HKL APIENTRY

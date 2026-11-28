@@ -80,6 +80,14 @@ BOOL NTAPI UserSendKeyboardInput(KEYBDINPUT *pKbdInput, BOOL bInjected);
 PKL NTAPI UserHklToKbl(HKL hKl);
 BOOL NTAPI UserSetDefaultInputLang(HKL hKl);
 VOID FASTCALL co_IntSyncForegroundKeyboardLayout(_Inout_ PTHREADINFO pti);
+
+typedef struct _W32_THREAD_LAYOUT
+{
+    ULONG Revision;
+    BOOLEAN Syncing;
+} W32_THREAD_LAYOUT, *PW32_THREAD_LAYOUT;
+
+PW32_THREAD_LAYOUT FASTCALL IntThreadLayoutState(_In_ PTHREADINFO pti);
 VOID FASTCALL IntSetForegroundKeyboardLayout(_In_ HKL hKL);
 extern DWORD gdwLanguageToggleKey;
 extern DWORD gdwLayoutToggleKey;

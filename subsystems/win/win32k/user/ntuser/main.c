@@ -464,10 +464,40 @@ Win32kProcessCallback(PEPROCESS Process,
 
 
 
+#define W32_THREAD_SIGNATURE 'atsU'
+
+typedef struct _W32_THREAD_ALLOCATION
+{
+    W32_THREAD_LAYOUT Layout;
+#if DBG
+    ULONG Signature;
+#endif
+    DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) THREADINFO ThreadInfo;
+} W32_THREAD_ALLOCATION, *PW32_THREAD_ALLOCATION;
+
+C_ASSERT(FIELD_OFFSET(W32_THREAD_ALLOCATION, ThreadInfo) % MEMORY_ALLOCATION_ALIGNMENT == 0);
+C_ASSERT(FIELD_OFFSET(W32_THREAD_ALLOCATION, ThreadInfo) % TYPE_ALIGNMENT(THREADINFO) == 0);
+
+PW32_THREAD_LAYOUT
+FASTCALL
+IntThreadLayoutState(
+    _In_ PTHREADINFO pti)
+{
+    PW32_THREAD_ALLOCATION Allocation = CONTAINING_RECORD(pti, W32_THREAD_ALLOCATION, ThreadInfo);
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pti->RefCount > 0);
+#if DBG
+    ASSERT(Allocation->Signature == W32_THREAD_SIGNATURE);
+#endif
+    return &Allocation->Layout;
+}
+
 NTSTATUS
 AllocW32Thread(IN  PETHREAD Thread,
                OUT PTHREADINFO* W32Thread)
 {
+    PW32_THREAD_ALLOCATION Allocation;
     PTHREADINFO ptiCurrent;
 
     TRACE_CH(UserThread, "In AllocW32Thread(0x%p)\n", Thread);
@@ -477,20 +507,25 @@ AllocW32Thread(IN  PETHREAD Thread,
     NT_ASSERT(ptiCurrent == NULL);
 
     /* Allocate a new Win32 thread info */
-    ptiCurrent = ExAllocatePoolWithTag(NonPagedPool,
-                                       sizeof(*ptiCurrent),
+    Allocation = ExAllocatePoolWithTag(NonPagedPool,
+                                       sizeof(*Allocation),
                                        USERTAG_THREADINFO);
-    if (ptiCurrent == NULL)
+    if (Allocation == NULL)
     {
         ERR_CH(UserThread, "Failed to allocate pti for TID:0x%lx\n",
                HandleToUlong(Thread->Cid.UniqueThread));
         return STATUS_NO_MEMORY;
     }
 
+    RtlZeroMemory(Allocation, sizeof(*Allocation));
+#if DBG
+    Allocation->Signature = W32_THREAD_SIGNATURE;
+#endif
+    ptiCurrent = &Allocation->ThreadInfo;
+    ASSERT(((ULONG_PTR)ptiCurrent % MEMORY_ALLOCATION_ALIGNMENT) == 0);
+
     TRACE_CH(UserThread, "Allocated pti 0x%p for TID:0x%lx\n",
              ptiCurrent, HandleToUlong(Thread->Cid.UniqueThread));
-
-    RtlZeroMemory(ptiCurrent, sizeof(*ptiCurrent));
 
     PsSetThreadWin32Thread(Thread, ptiCurrent, NULL);
     ObReferenceObject(Thread);
@@ -507,6 +542,7 @@ VOID
 UserDeleteW32Thread(PTHREADINFO pti)
 {
    PPROCESSINFO ppi = pti->ppi;
+   PW32_THREAD_ALLOCATION Allocation;
 
    TRACE_CH(UserThread, "UserDeleteW32Thread pti 0x%p\n",pti);
 
@@ -520,7 +556,12 @@ UserDeleteW32Thread(PTHREADINFO pti)
 
    ObDereferenceObject(pti->pEThread);
 
-   ExFreePoolWithTag(pti, USERTAG_THREADINFO);
+   Allocation = CONTAINING_RECORD(pti, W32_THREAD_ALLOCATION, ThreadInfo);
+#if DBG
+   ASSERT(Allocation->Signature == W32_THREAD_SIGNATURE);
+   Allocation->Signature = 0;
+#endif
+   ExFreePoolWithTag(Allocation, USERTAG_THREADINFO);
 
    IntDereferenceProcessInfo(ppi);
 
@@ -969,7 +1010,6 @@ NTAPI
 ExitThreadCallback(PETHREAD Thread)
 {
     PTHREADINFO *ppti;
-    PSINGLE_LIST_ENTRY psle;
     PPROCESSINFO ppiCurrent;
     PEPROCESS Process;
     PTHREADINFO ptiCurrent;
@@ -1070,6 +1110,7 @@ ExitThreadCallback(PETHREAD Thread)
 
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
+            UserDrainHolds(ptiCurrent, FALSE);
             DPRINT1("Failed to delete objects belonging to thread %p. This is VERY BAD!.\n", ptiCurrent);
             ASSERT(FALSE);
             return STATUS_UNSUCCESSFUL;
@@ -1089,18 +1130,7 @@ ExitThreadCallback(PETHREAD Thread)
         IntCleanupThreadCallbacks(ptiCurrent);
 
         /* cleanup user object references stack */
-        psle = PopEntryList(&ptiCurrent->ReferencesList);
-        while (psle)
-        {
-            PUSER_REFERENCE_ENTRY ref = CONTAINING_RECORD(psle, USER_REFERENCE_ENTRY, Entry);
-            TRACE_CH(UserThread, "thread clean: remove reference obj 0x%p\n",ref->obj);
-            UserDereferenceObject(ref->obj);
-
-            psle = PopEntryList(&ptiCurrent->ReferencesList);
-#if DBG
-            ptiCurrent->cRefObjectCo--;
-#endif
-        }
+        UserDrainHolds(ptiCurrent, TRUE);
     }
 
     for (Entry = usmList.Flink; Entry != &usmList; Entry = Entry->Flink)
