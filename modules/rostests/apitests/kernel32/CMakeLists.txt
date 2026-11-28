@@ -40,6 +40,7 @@ list(APPEND SOURCE
     CheckElevationEnabled.c
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
+    ProcessorFeatures.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleFontInfo.c

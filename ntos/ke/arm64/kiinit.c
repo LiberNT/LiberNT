@@ -49,7 +49,7 @@ ARM64_CPU_FEATURES
 KiArm64ReadCpuFeatures(VOID)
 {
     ARM64_CPU_FEATURES Features = {0};
-    ULONG64 Pfr0, Pfr1, Isar0, Isar1, Mmfr0, Mmfr1, Ctr;
+    ULONG64 Pfr0, Pfr1, Isar0, Isar1, Mmfr0, Mmfr1, Mmfr2, Ctr;
     ULONG AsidField;
 
     Pfr0 = ARM64_READ_SYSREG(ID_AA64PFR0_EL1);
@@ -58,6 +58,7 @@ KiArm64ReadCpuFeatures(VOID)
     Isar1 = ARM64_READ_SYSREG(ID_AA64ISAR1_EL1);
     Mmfr0 = ARM64_READ_SYSREG(ID_AA64MMFR0_EL1);
     Mmfr1 = ARM64_READ_SYSREG(ID_AA64MMFR1_EL1);
+    Mmfr2 = ARM64_READ_SYSREG(ID_AA64MMFR2_EL1);
     Ctr = ARM64_READ_SYSREG(CTR_EL0);
 
     Features.HafdbsSupported = (ULONG)(Mmfr1 & 0xFULL);
@@ -76,6 +77,7 @@ KiArm64ReadCpuFeatures(VOID)
     Features.DotProdSupported = (ULONG)((Isar0 >> 44) & 0xFULL);
     Features.JscvtSupported = (ULONG)((Isar1 >> 12) & 0xFULL);
     Features.LrcpcSupported = (ULONG)((Isar1 >> 20) & 0xFULL);
+    Features.Lse2Supported = (ULONG)((Mmfr2 >> 32) & 0xFULL);
     AsidField = (ULONG)((Mmfr0 >> 4) & 0xFULL);
     Features.AsidBits = (AsidField >= 2) ? 16 : 8;
     Features.DcacheLineSize = 4u << ((Ctr >> 16) & 0xFULL);
@@ -584,6 +586,12 @@ KiInitializeKernel(_Inout_ PKPROCESS InitProcess,
             (Arm64CpuFeatures.JscvtSupported != 0);
         MmWriteableSharedUserData->ProcessorFeatures[PF_ARM_V83_LRCPC_INSTRUCTIONS_AVAILABLE] =
             (Arm64CpuFeatures.LrcpcSupported != 0);
+        MmWriteableSharedUserData->ProcessorFeatures[PF_ARM_LSE2_AVAILABLE] =
+            (Arm64CpuFeatures.Lse2Supported != 0);
+        MmWriteableSharedUserData->ProcessorFeatures[PF_COMPARE_EXCHANGE_DOUBLE] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_NX_ENABLED] = TRUE;
+        MmWriteableSharedUserData->ProcessorFeatures[PF_FASTFAIL_AVAILABLE] = TRUE;
+        /* TODO: report PF_ARM_SVE_* and PF_ARM_SME_* once CPACR_EL1.ZEN/SMEN state is enabled and switched per thread */
 
         /* Report firmware virtualization support when EL2 is implemented */
         if (Arm64CpuFeatures.El2Implemented)
