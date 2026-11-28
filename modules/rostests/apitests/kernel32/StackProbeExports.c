@@ -33,6 +33,13 @@ START_TEST(StackProbeExports)
     Probe = GetProcAddress(Kernel32, "__chkstk");
     ok(Probe == NULL, "kernel32 exports __chkstk at %p\n", Probe);
     ok(GetLastError() == ERROR_PROC_NOT_FOUND, "GetLastError() is %lu\n", GetLastError());
+
+    Probe = GetProcAddress(Ntdll, "__chkstk_arm64ec");
+    ok(Probe == NULL, "ntdll exports __chkstk_arm64ec at %p in the native view\n", Probe);
+    Probe = GetProcAddress(KernelBase, "__chkstk_arm64ec");
+    ok(Probe == NULL, "kernelbase exports __chkstk_arm64ec at %p in the native view\n", Probe);
+    Probe = GetProcAddress(Kernel32, "__chkstk_arm64ec");
+    ok(Probe == NULL, "kernel32 exports __chkstk_arm64ec at %p in the native view\n", Probe);
 #else
     UNREFERENCED_PARAMETER(NtdllProbe);
     UNREFERENCED_PARAMETER(Probe);
