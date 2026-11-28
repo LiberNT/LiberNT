@@ -100,6 +100,7 @@ list(APPEND SOURCE
     GetPackageFamilyName.c
     GetProcessorSystemCycleTime.c
     AppModelInternal.c
+    AppPolicy.c
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
