@@ -15,10 +15,6 @@
 /* FIXME */
 #define NLSRC_OFFSET 5000
 
-#ifdef LANGUAGE_AR_SA
-    #include "winnls/lang/ar-SA.rc"
-#endif
-
 #ifdef LANGUAGE_CS_CZ
     #include "winnls/lang/cs-CZ.rc"
 #endif
