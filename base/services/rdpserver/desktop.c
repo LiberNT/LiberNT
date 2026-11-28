@@ -70,23 +70,23 @@ BOOL DesktopUnicode(UINT16 flags, UINT16 code)
 BOOL DesktopMouse(DESKTOP_INPUT *input, int width, int height, UINT16 flags, UINT16 x, UINT16 y)
 {
     INPUT event = {0};
-    BOOL down = (flags & PTR_FLAGS_DOWN) != 0;
-    if (width < 2 || height < 2) return TRUE;
     event.type = INPUT_MOUSE;
-    if (x >= width) x = (UINT16)(width - 1);
-    if (y >= height) y = (UINT16)(height - 1);
-    event.mi.dx = MulDiv(x, 65535, width - 1);
-    event.mi.dy = MulDiv(y, 65535, height - 1);
-    event.mi.dwFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE;
     if (flags & (PTR_FLAGS_WHEEL | PTR_FLAGS_HWHEEL))
     {
-        LONG delta = flags & 0x1ff;
-        if (flags & PTR_FLAGS_WHEEL_NEGATIVE) delta -= 0x200;
+        LONG delta = flags & WheelRotationMask;
+        if (flags & PTR_FLAGS_WHEEL_NEGATIVE) delta -= WheelRotationMask + 1;
         event.mi.mouseData = (DWORD)delta;
-        event.mi.dwFlags |= (flags & PTR_FLAGS_HWHEEL) ? MOUSEEVENTF_HWHEEL : MOUSEEVENTF_WHEEL;
+        event.mi.dwFlags = (flags & PTR_FLAGS_WHEEL) ? MOUSEEVENTF_WHEEL : MOUSEEVENTF_HWHEEL;
     }
     else
     {
+        BOOL down = (flags & PTR_FLAGS_DOWN) != 0;
+        if (width < 2 || height < 2) return TRUE;
+        if (x >= width) x = (UINT16)(width - 1);
+        if (y >= height) y = (UINT16)(height - 1);
+        event.mi.dx = MulDiv(x, 65535, width - 1);
+        event.mi.dy = MulDiv(y, 65535, height - 1);
+        event.mi.dwFlags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE;
         if (flags & PTR_FLAGS_BUTTON1) event.mi.dwFlags |= down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
         if (flags & PTR_FLAGS_BUTTON2) event.mi.dwFlags |= down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP;
         if (flags & PTR_FLAGS_BUTTON3) event.mi.dwFlags |= down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP;
