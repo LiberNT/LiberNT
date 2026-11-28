@@ -1129,6 +1129,55 @@ DWORD FindProtectedFile(const PackageDriver &driver, std::wstring &file)
     return file.empty() ? ERROR_SUCCESS : ERROR_LNTDRV_PROTECTED_FILE;
 }
 
+UINT CALLBACK QueuedFileScan(PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2)
+{
+    std::vector<std::wstring> *sources = (std::vector<std::wstring> *)context;
+    const FILEPATHS_W *paths = (const FILEPATHS_W *)param1;
+
+    UNREFERENCED_PARAMETER(param2);
+    if (notification == SPFILENOTIFY_QUEUESCAN_EX && paths && paths->Source)
+        sources->push_back(paths->Source);
+    return NO_ERROR;
+}
+
+/* The source paths of the files the driver's install section copies: the files Windows checks against the package's
+ * catalog (a package can ship another file of the same name, e.g. Intel's ocl\bin\x64\IntelOpenCL64.dll) */
+DWORD QueuedFiles(const PackageDriver &driver, std::vector<std::wstring> &sources)
+{
+    WCHAR section[MAX_PATH];
+    std::wstring source = driver.Inf.substr(0, driver.Inf.find_last_of(L'\\') + 1);
+    HSPFILEQ queue;
+    HINF inf;
+    DWORD result = 0, error = ERROR_SUCCESS;
+
+    sources.clear();
+    if (driver.Section.empty())
+        return ERROR_SECTION_NOT_FOUND;
+    inf = SetupOpenInfFileW(driver.Inf.c_str(), NULL, INF_STYLE_WIN4, NULL);
+    if (inf == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!SetupDiGetActualSectionToInstallW(inf, driver.Section.c_str(), section, _countof(section), NULL, NULL))
+    {
+        error = GetLastError();
+        SetupCloseInfFile(inf);
+        return error;
+    }
+    queue = SetupOpenFileQueue();
+    if (queue == INVALID_HANDLE_VALUE)
+    {
+        error = GetLastError();
+        SetupCloseInfFile(inf);
+        return error;
+    }
+    if (!SetupInstallFilesFromInfSectionW(inf, NULL, queue, section, source.c_str(), 0))
+        error = GetLastError();
+    if (!error && !SetupScanFileQueueW(queue, SPQ_SCAN_USE_CALLBACKEX, NULL, QueuedFileScan, &sources, &result))
+        error = GetLastError();
+    SetupCloseFileQueue(queue);
+    SetupCloseInfFile(inf);
+    return error;
+}
+
 DWORD InstallPackageDriver(HWND owner, const PackageDriver &driver, bool force, BOOL &reboot)
 {
     reboot = FALSE;

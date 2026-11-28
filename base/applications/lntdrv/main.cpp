@@ -443,6 +443,7 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
     HistoryEntry entry;
     PackageDriver driver;
+    bool uncovered = false;
     DWORD error;
 
     reboot = FALSE;
@@ -493,7 +494,13 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     {
         report(LoadText(IDS_PROGRESS_VERIFY), -1);
         error = VerifyPackage(package, detail);
-        if (error && error != ERROR_LNTDRV_NOT_COVERED)
+        if (error == ERROR_LNTDRV_NOT_COVERED)
+        {
+            /* A file of another model's section may be outside the catalog; decide on this driver's files below */
+            uncovered = true;
+            error = ERROR_SUCCESS;
+        }
+        else if (error)
         {
             OutputDebugStringW((L"[LNTDRV] " + device.Name + L": " + ErrorText(error) + L"\n").c_str());
             detail = LoadText(IDS_RESULT_UNSIGNED);
@@ -504,6 +511,14 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     {
         report(LoadText(IDS_PROGRESS_CHECK), -1);
         error = FindPackageDriver(device, PackageInfs(package), driver);
+    }
+    if (!error && uncovered)
+    {
+        std::vector<std::wstring> queued;
+
+        error = QueuedFiles(driver, queued);
+        if (!error)
+            error = VerifyPackage(package, detail, &queued);
     }
     if (!error)
     {

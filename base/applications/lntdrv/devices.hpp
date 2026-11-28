@@ -108,6 +108,7 @@ DWORD FindPackageDriver(const DeviceInfo &device, const std::vector<std::wstring
 std::vector<std::wstring> PackageInfs(const std::wstring &directory);
 DWORD InstallPackageDriver(HWND owner, const PackageDriver &driver, bool force, BOOL &reboot);
 DWORD FindProtectedFile(const PackageDriver &driver, std::wstring &file);
+DWORD QueuedFiles(const PackageDriver &driver, std::vector<std::wstring> &sources);
 DWORD RemoveCatalogDriver(const HistoryEntry &entry, BOOL &reboot);
 DWORD RollBackDriver(HWND owner, const HistoryEntry &entry, BOOL &reboot);
 
