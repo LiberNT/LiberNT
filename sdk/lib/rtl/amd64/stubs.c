@@ -100,3 +100,12 @@ RtlQueueApcWow64Thread(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+
+BOOLEAN
+NTAPI
+RtlpGetCurrentProcessorNumberFast(
+    _Out_ PPROCESSOR_NUMBER ProcessorNumber)
+{
+    UNREFERENCED_PARAMETER(ProcessorNumber);
+    return FALSE;
+}

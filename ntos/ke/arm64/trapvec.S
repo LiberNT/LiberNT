@@ -860,8 +860,6 @@ KiArm64PermVectorSyncSpx_Handler:
     .seh_nop
     mrs x0, tpidrro_el0
     .seh_nop
-    msr tpidrro_el0, xzr
-    .seh_nop
     .seh_pushframe
     stp x0, x1, [sp, #-ARM64_SYNC_ENTRY_FRAME_SIZE]! /* Save original x0, x1 FIRST */
     .seh_stackalloc 48
@@ -874,6 +872,10 @@ KiArm64PermVectorSyncSpx_Handler:
     add x29, sp, #64
     .seh_add_fp 64
     .seh_endprologue
+    mrs x9, tpidr_el1
+    ldr x9, [x9, #PcCurrentPrcb]
+    ldr w9, [x9, #PbNumber]
+    msr tpidrro_el0, x9
     add x9, sp, #ARM64_SYNC_ENTRY_FRAME_SIZE
     mrs x10, elr_el1
     stp x9, x10, [sp, #48]
@@ -897,12 +899,15 @@ KiArm64PermVectorSyncSpx_Handler:
     sub sp, sp, x0
     str x0, [sp, #-16]!
     mrs x0, tpidrro_el0
-    msr tpidrro_el0, xzr
     stp x0, x1, [sp, #-ARM64_SYNC_ENTRY_FRAME_SIZE]!
     stp x9, x10, [sp, #16]
     stp x11, x28, [sp, #32]
     stp x29, x30, [sp, #64]
     add x29, sp, #64
+    mrs x9, tpidr_el1
+    ldr x9, [x9, #PcCurrentPrcb]
+    ldr w9, [x9, #PbNumber]
+    msr tpidrro_el0, x9
     ldr x9, [sp, #ARM64_SYNC_ENTRY_FRAME_SIZE]
     mrs x10, elr_el1
     stp x9, x10, [sp, #48]
