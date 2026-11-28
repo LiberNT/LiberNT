@@ -41,6 +41,7 @@ list(APPEND SOURCE
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
     ProcessorFeatures.c
+    PrefetchVirtualMemory.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleFontInfo.c
