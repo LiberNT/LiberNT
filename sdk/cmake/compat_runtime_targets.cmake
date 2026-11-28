@@ -95,6 +95,7 @@ set(COMPAT_RUNTIME_MODULES
     fontext
     fontsub
     fwpuclnt
+    gameux
     gdi32
     gdiplus
     getuname
