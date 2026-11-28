@@ -1111,8 +1111,8 @@ SectionUnusedCache(void)
     static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
     TEST_WORLD World;
     MI_ADDRESS_SPACE A;
-    OWNED_FILE Owned[3];
-    PMI_SEGMENT Segment[3];
+    OWNED_FILE Owned[4];
+    PMI_SEGMENT Segment[4];
     ULONG64 Base;
     NTSTATUS Status;
     ULONG i;
@@ -1124,12 +1124,15 @@ SectionUnusedCache(void)
     SectionUnusedExceededCalls = 0;
     SpaceCreate(&World, 0, &A);
 
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 4; i++)
     {
         FileCreate(&Owned[i].File, 8 * 4096);
         CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 8 * 4096, MI_PROT_READWRITE, &OwnedOps,
                                          &Owned[i], NULL, 0, &Segment[i])));
     }
+
+    MiSegmentDereference(Segment[3]);
+    CHECK(Owned[3].Released == 1 && World.System.UnusedSegmentCount == 0);
 
     Base = 0;
     CHECK(NT_SUCCESS(Map(&A, Segment[0], &Base, 0, 0, MI_PROT_READWRITE)));
@@ -1155,6 +1158,8 @@ SectionUnusedCache(void)
     MiSegmentDereference(Segment[0]);
     CHECK(World.System.UnusedSegmentCount == 1);
 
+    CHECK(NT_SUCCESS(MiSegmentMakeResident(Segment[1], 0, 0x1000)));
+    CHECK(NT_SUCCESS(MiSegmentMakeResident(Segment[2], 0, 0x1000)));
     MiSegmentDereference(Segment[1]);
     CHECK(World.System.UnusedSegmentCount == 2 && Owned[0].Released == 0 && Owned[1].Released == 0);
     CHECK(SectionUnusedExceededCalls == 0);
@@ -1186,7 +1191,7 @@ SectionUnusedCache(void)
 
     SpaceDestroy(&World, 0, &A);
     WorldExpectClean(&World, 512);
-    for (i = 0; i < 3; i++)
+    for (i = 0; i < 4; i++)
         FileDestroy(&Owned[i].File);
     WorldDestroy(&World);
 }
@@ -1236,6 +1241,7 @@ SectionCloseWhenUnused(void)
 
     Base = 0;
     CHECK(NT_SUCCESS(Map(&A, Segment[1], &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(UserRead64(&World, 0, Base + 0x2000, &Status) == *(ULONG64 *)(Owned[1].File.Data + 0x2000));
     MiSegmentDereference(Segment[1]);
     CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
     CHECK(Owned[1].Released == 0 && Segment[1]->State == MI_SEGMENT_UNUSED);
