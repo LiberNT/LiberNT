@@ -438,8 +438,8 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
 
     # PreLoad.cmake runs apply.cmake only as an initial-cache script, so the
     # profile package list and validation helper must be (re)loaded here.
-    include(sdk/cmake/rosconfig/profiles/apply.cmake)
-    rosconfig_validate_profile_packages()
+    include(sdk/cmake/lntconfig/profiles/apply.cmake)
+    lntconfig_validate_profile_packages()
 
     if(ENABLE_WOW64)
         include(sdk/cmake/wow64.cmake)
