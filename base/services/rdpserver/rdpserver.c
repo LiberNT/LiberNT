@@ -80,6 +80,7 @@ static BOOL AddressAdded;
 #define TILE_WIDTH 64
 #define TILE_HEIGHT 64
 #define TILE_BYTES (TILE_WIDTH * TILE_HEIGHT * 4 + 2)
+#define GFX_STARTUP_WAIT_MS 600
 /* TS_UPDATE_BITMAP_DATA header, and TS_BITMAP_DATA fields with its TS_CD_HEADER */
 #define UPDATE_HEADER_BYTES 4
 #define TILE_HEADER_BYTES 26
@@ -114,7 +115,8 @@ typedef struct DESKTOP_CONTEXT
     RDP_TRANSFER *Transfer;
     DispServerContext *Disp;
     RDP_GFX *Gfx;
-    BOOL GfxTried, Deferred;
+    BOOL GfxTried, BitmapSelected, Deferred;
+    ULONGLONG GfxStartupDeadline;
     RECT RefreshRect;
     FRAME_MOVE Moves[RDPVDD_FRAME_MAX_MOVES];
     UINT32 MoveCount;
@@ -529,6 +531,9 @@ static BOOL Activate(freerdp_peer *peer)
         if (!ctx->Planar) return FALSE;
     }
     ctx->Active = TRUE;
+    if (!ControllerMode && !ctx->Frames && !ctx->GfxStartupDeadline &&
+        freerdp_settings_get_bool(ctx->rdp.settings, FreeRDP_SupportGraphicsPipeline))
+        ctx->GfxStartupDeadline = Milliseconds() + GFX_STARTUP_WAIT_MS;
     ctx->Refresh = TRUE;
     ctx->PointerSent = FALSE;
     if (ControllerMode)
@@ -724,6 +729,13 @@ static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
     BITMAP_DATA *rectangle;
     BOOL gfx = GfxActive(ctx->Gfx);
     size_t length = 0, limit = freerdp_settings_get_uint32(ctx->rdp.settings, FreeRDP_MultifragMaxRequestSize);
+    if (!ControllerMode && !gfx && !ctx->BitmapSelected)
+    {
+        /* Initializing the graphics surface after bitmap updates would clear the visible desktop. */
+        ctx->BitmapSelected = TRUE;
+        GfxFree(ctx->Gfx);
+        ctx->Gfx = NULL;
+    }
     if (gfx)
     {
         if (!GfxSurfaceReady(ctx->Gfx, (UINT32)ctx->Width, (UINT32)ctx->Height))
@@ -1048,7 +1060,8 @@ static DWORD WINAPI ClientThread(void *arg)
         if (!peer->CheckFileDescriptor(peer)) break;
         if (!WTSVirtualChannelManagerCheckFileDescriptorEx(ctx->Vcm, peer->activated)) break;
         if (ctx->Gfx && !GfxHandleMessages(ctx->Gfx)) break;
-        if (ctx->Authorized && !ctx->GfxTried && freerdp_settings_get_bool(ctx->rdp.settings, FreeRDP_SupportGraphicsPipeline) &&
+        if (ctx->Authorized && !ctx->GfxTried && !ctx->BitmapSelected &&
+            freerdp_settings_get_bool(ctx->rdp.settings, FreeRDP_SupportGraphicsPipeline) &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenGraphicsPipeline(ctx);
         if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenDisplayControl(ctx);
@@ -1058,7 +1071,10 @@ static DWORD WINAPI ClientThread(void *arg)
         if (ctx->Agent && (capture || Milliseconds() - lastStatus >= AGENT_STATUS_INTERVAL))
         {
             lastStatus = Milliseconds();
-            if (!CaptureAgent(ctx, capture && !ctx->Suppressed)) break;
+            BOOL draw = capture && !ctx->Suppressed;
+            if (draw && !ctx->Frames && Milliseconds() < ctx->GfxStartupDeadline &&
+                !GfxActive(ctx->Gfx) && (!ctx->GfxTried || ctx->Gfx)) draw = FALSE;
+            if (!CaptureAgent(ctx, draw)) break;
         }
         if (ctx->TakenOver && Disconnected(ctx, "disconnected by a sign-in at the console")) break;
         if (Superseded(ctx) && Disconnected(ctx, "replaced by a newer connection")) break;

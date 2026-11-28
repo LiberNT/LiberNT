@@ -18,6 +18,7 @@ typedef struct RDP_EXPERIENCE
 typedef struct RDP_EXPERIENCE_STATE
 {
     BOOL Saved;
+    BOOL WallpaperSuppressed;
     WCHAR Wallpaper[MAX_PATH + 1];
     BOOL DragFullWindows;
     BOOL Effects[EXPERIENCE_EFFECTS];

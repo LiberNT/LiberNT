@@ -57,10 +57,30 @@ static BOOL SetDragFullWindows(BOOL value)
 
 static BOOL SetWallpaper(const WCHAR *path)
 {
-    WCHAR current[MAX_PATH + 1];
-    if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(current), current, 0) && !lstrcmpiW(current, path))
-        return TRUE;
     return SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)path, SPIF_SENDCHANGE);
+}
+
+static BOOL RestoreWallpaper(RDP_EXPERIENCE_STATE *state)
+{
+    WCHAR current[MAX_PATH + 1];
+    if (!state->WallpaperSuppressed) return TRUE;
+    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(current), current, 0))
+        return FALSE;
+    /* Leave a wallpaper set by the user while the connection was active. */
+    if (!current[0] && !SetWallpaper(state->Wallpaper)) return FALSE;
+    state->WallpaperSuppressed = FALSE;
+    return TRUE;
+}
+
+static BOOL ApplyWallpaper(RDP_EXPERIENCE_STATE *state, BOOL visible)
+{
+    if (visible) return RestoreWallpaper(state);
+    if (state->WallpaperSuppressed) return TRUE;
+    if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(state->Wallpaper), state->Wallpaper, 0))
+        return FALSE;
+    if (!state->Wallpaper[0]) return TRUE;
+    state->WallpaperSuppressed = SetWallpaper(L"");
+    return state->WallpaperSuppressed;
 }
 
 BOOL ExperienceApply(RDP_EXPERIENCE_STATE *state, const RDP_EXPERIENCE *experience)
@@ -70,14 +90,13 @@ BOOL ExperienceApply(RDP_EXPERIENCE_STATE *state, const RDP_EXPERIENCE *experien
     assert(state && experience);
     if (!state->Saved)
     {
-        if (!SystemParametersInfoW(SPI_GETDESKWALLPAPER, ARRAYSIZE(state->Wallpaper), state->Wallpaper, 0) ||
-            !GetFlag(SPI_GETDRAGFULLWINDOWS, &state->DragFullWindows))
+        if (!GetFlag(SPI_GETDRAGFULLWINDOWS, &state->DragFullWindows))
             return FALSE;
         for (i = 0; i < EXPERIENCE_EFFECTS; ++i)
             if (!GetFlag(Effects[i].Get, &state->Effects[i])) return FALSE;
         state->Saved = TRUE;
     }
-    ok &= SetWallpaper(experience->Wallpaper ? state->Wallpaper : L"");
+    ok &= ApplyWallpaper(state, experience->Wallpaper);
     ok &= SetDragFullWindows(experience->DragFullWindows && state->DragFullWindows);
     for (i = 0; i < EXPERIENCE_EFFECTS; ++i)
         ok &= SetEffect(&Effects[i], experience->Effects && state->Effects[i]);
@@ -89,7 +108,7 @@ BOOL ExperienceRestore(RDP_EXPERIENCE_STATE *state)
     BOOL ok = TRUE;
     UINT i;
     if (!state->Saved) return TRUE;
-    ok &= SetWallpaper(state->Wallpaper);
+    ok &= RestoreWallpaper(state);
     ok &= SetDragFullWindows(state->DragFullWindows);
     for (i = 0; i < EXPERIENCE_EFFECTS; ++i)
         ok &= SetEffect(&Effects[i], state->Effects[i]);
