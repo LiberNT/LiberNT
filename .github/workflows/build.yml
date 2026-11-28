@@ -170,7 +170,7 @@ jobs:
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS --release"
         [ "${{matrix.compiler}}" = "clang" ] && FLAGS="$FLAGS --clang"
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
-        [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DROSCONFIG_PROFILE=${{matrix.profile}}"
+        [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DLNTCONFIG_PROFILE=${{matrix.profile}}"
         [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64|riscv64) FLAGS="$FLAGS -DENABLE_MESA_LLVMPIPE=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
