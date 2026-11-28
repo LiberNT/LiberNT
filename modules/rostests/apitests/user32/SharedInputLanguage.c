@@ -119,7 +119,7 @@ static void SendKey(WORD wVk, DWORD dwFlags)
     SendInput(1, &input, sizeof(input));
 }
 
-static void CheckHotkey(HWND hwndA, HWND hwndB)
+static BOOL CheckHotkey(HWND hwndA, HWND hwndB)
 {
     DWORD tidB = GetWindowThreadProcessId(hwndB, NULL);
     HKL hklBefore, hklAfter;
@@ -136,13 +136,41 @@ static void CheckHotkey(HWND hwndA, HWND hwndB)
     if (hklAfter == hklBefore)
     {
         skip("Left Alt+Shift does not switch the input language here\n");
-        return;
+        return FALSE;
     }
     ok(GetPropW(hwndA, s_szRequests) == NULL, "the window got %Iu WM_INPUTLANGCHANGEREQUEST\n",
        (size_t)GetPropW(hwndA, s_szRequests));
     ok(MakeForeground(hwndB), "the child window is not in the foreground\n");
     ok(GetKeyboardLayout(tidB) == hklAfter, "the child window has layout %p, expected %p\n", GetKeyboardLayout(tidB),
        hklAfter);
+    return TRUE;
+}
+
+/* Num Lock because Left Alt+Left Shift+Num Lock is the MouseKeys hotkey; pressed twice to leave it as it was */
+static void CheckHotkeyCancelled(HWND hwndA)
+{
+    HKL hklBefore;
+
+    ok(MakeForeground(hwndA), "the first window is not in the foreground\n");
+    hklBefore = GetKeyboardLayout(0);
+    SendKey(VK_LMENU, 0);
+    SendKey(VK_LSHIFT, 0);
+    SendKey(VK_NUMLOCK, 0);
+    SendKey(VK_NUMLOCK, KEYEVENTF_KEYUP);
+    SendKey(VK_NUMLOCK, 0);
+    SendKey(VK_NUMLOCK, KEYEVENTF_KEYUP);
+    SendKey(VK_LSHIFT, KEYEVENTF_KEYUP);
+    SendKey(VK_LMENU, KEYEVENTF_KEYUP);
+    PumpFor(500);
+    ok(GetKeyboardLayout(0) == hklBefore, "Left Alt+Shift+Num Lock switched the layout from %p to %p\n", hklBefore,
+       GetKeyboardLayout(0));
+
+    SendKey(VK_LMENU, 0);
+    SendKey(VK_LSHIFT, 0);
+    SendKey(VK_LSHIFT, KEYEVENTF_KEYUP);
+    SendKey(VK_LMENU, KEYEVENTF_KEYUP);
+    PumpFor(500);
+    ok(GetKeyboardLayout(0) != hklBefore, "Left Alt+Shift no longer switches the layout after a cancelled one\n");
 }
 
 START_TEST(SharedInputLanguage)
@@ -189,7 +217,8 @@ START_TEST(SharedInputLanguage)
 
             CheckFollows(hwndA, hwndB, hklFirst);
             CheckFollows(hwndA, hwndB, hklFirst == hklJa ? hklUs : hklJa);
-            CheckHotkey(hwndA, hwndB);
+            if (CheckHotkey(hwndA, hwndB))
+                CheckHotkeyCancelled(hwndA);
         }
         else if (hwndB)
         {
