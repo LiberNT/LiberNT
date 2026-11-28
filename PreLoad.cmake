@@ -10,8 +10,19 @@ SET(CMAKE_MODULE_PATH "${REACTOS_HOME_DIR}/sdk/cmake" CACHE INTERNAL "")
 
 # lntconfig (menuconfig): apply the options owned by this output tree. Keeping
 # the generated fragment below CMAKE_BINARY_DIR prevents one target's menu
-# selections from leaking into another target or a managed nested build. The
-# regular cache sets are not FORCEd, so explicit -D arguments still win.
+# selections from leaking into another target or a managed nested build. A
+# value changed in menuconfig since it was last applied replaces the cached
+# one; an unchanged value leaves an explicit -D argument in place.
+function(lntconfig_option _name _type _value _doc)
+    set(_applied "LNTCONFIG_APPLIED_${_name}")
+    if(DEFINED CACHE{${_applied}} AND "$CACHE{${_applied}}" STREQUAL "${_value}")
+        set(${_name} "${_value}" CACHE ${_type} "${_doc}")
+    elseif(DEFINED CACHE{${_applied}} OR NOT DEFINED CACHE{${_name}})
+        set(${_name} "${_value}" CACHE ${_type} "${_doc}" FORCE)
+    endif()
+    set(${_applied} "${_value}" CACHE INTERNAL "")
+endfunction()
+
 if(NOT EXISTS "${CMAKE_BINARY_DIR}/.lntconfig" AND IS_DIRECTORY "${CMAKE_BINARY_DIR}/.rosconfig")
     file(RENAME "${CMAKE_BINARY_DIR}/.rosconfig" "${CMAKE_BINARY_DIR}/.lntconfig")
     if(EXISTS "${CMAKE_BINARY_DIR}/.lntconfig/overrides.cmake")
