@@ -292,6 +292,9 @@ GetTextExtentPointW(
     _In_ INT cchString,
     _Out_ LPSIZE lpsz)
 {
+    if (cchString > 0 && lpString && !is_simple_ltr_text(lpString, cchString) && LoadLPK(LPK_GTEP))
+        return LpkGetTextExtentExPoint(hdc, lpString, cchString, -1, NULL, NULL, lpsz, 0, 0);
+
     return NtGdiGetTextExtent(hdc, lpString, cchString, lpsz, 0);
 }
 
@@ -428,6 +431,9 @@ GetTextExtentPoint32W(
     _In_ int cchString,
     _Out_ LPSIZE lpSize)
 {
+    if (cchString > 0 && lpString && !is_simple_ltr_text(lpString, cchString) && LoadLPK(LPK_GTEP))
+        return LpkGetTextExtentExPoint(hdc, lpString, cchString, -1, NULL, NULL, lpSize, 0, 0);
+
     return NtGdiGetTextExtent(hdc, lpString, cchString, lpSize, 0);
 }
 
