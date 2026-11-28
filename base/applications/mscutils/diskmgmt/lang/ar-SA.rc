@@ -1,0 +1,176 @@
+/*
+ * PROJECT:     LiberNT Disk Management
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     English (United States) resources
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+IDD_NEWVOLUME DIALOGEX 0, 0, 360, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "وحدة تخزين جديدة"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_SZ_TITLE, 12, 10, 336, 12
+    LTEXT "اختر مقدار المساحة الحرة التي تستخدمها وحدة التخزين الجديدة.", -1, 12, 24, 336, 10
+    CONTROL "", IDC_SZ_SLIDER, TRACKBAR_CLASSA, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 8, 42, 344, 20
+    LTEXT "", IDC_SZ_SUMMARY, 12, 74, 336, 10
+    LTEXT "ال&حجم (ميغابايت):", -1, 12, 94, 74, 10
+    EDITTEXT IDC_SZ_SIZE, 90, 92, 80, 14, ES_NUMBER
+    CONTROL "", IDC_SZ_SPIN, UPDOWN_CLASSA, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0
+    LTEXT "", IDC_SZ_RANGE, 178, 94, 170, 10
+    LTEXT "الا&سم:", -1, 12, 114, 74, 10
+    EDITTEXT IDC_SZ_NAME, 90, 112, 150, 14, ES_AUTOHSCROLL
+    LTEXT "ال&تهيئة:", -1, 12, 134, 74, 10
+    COMBOBOX IDC_SZ_FS, 90, 132, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&حرف محرك الأقراص:", -1, 12, 154, 74, 10
+    COMBOBOX IDC_SZ_LETTER, 90, 152, 100, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "إضافة", IDOK, 232, 178, 58, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 294, 178, 58, 14
+END
+
+IDD_RESIZE DIALOGEX 0, 0, 360, 136
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "تغيير حجم وحدة التخزين"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_SZ_TITLE, 12, 10, 336, 12
+    LTEXT "تقليص وحدة التخزين، أو توسيعها في المساحة الحرة التي تليها.", -1, 12, 24, 336, 10
+    CONTROL "", IDC_SZ_SLIDER, TRACKBAR_CLASSA, TBS_HORZ | TBS_NOTICKS | WS_TABSTOP, 8, 42, 344, 20
+    LTEXT "", IDC_SZ_SUMMARY, 12, 74, 336, 10
+    LTEXT "ال&حجم (ميغابايت):", -1, 12, 94, 74, 10
+    EDITTEXT IDC_SZ_SIZE, 90, 92, 80, 14, ES_NUMBER
+    CONTROL "", IDC_SZ_SPIN, UPDOWN_CLASSA, UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS, 0, 0, 0, 0
+    LTEXT "", IDC_SZ_RANGE, 178, 94, 170, 10
+    DEFPUSHBUTTON "تغيير الحجم", IDOK, 232, 114, 58, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 294, 114, 58, 14
+END
+
+IDD_ERASE DIALOGEX 0, 0, 300, 150
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "مسح"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_ER_TITLE, 12, 10, 276, 12
+    LTEXT "يؤدي المسح إلى حذف كل البيانات المخزنة عليها ولا يمكن التراجع عنه. أدخل اسمًا واختر تهيئة.", -1, 12, 26, 276, 18
+    LTEXT "الا&سم:", -1, 12, 54, 64, 10
+    EDITTEXT IDC_ER_NAME, 80, 52, 150, 14, ES_AUTOHSCROLL
+    LTEXT "ال&تهيئة:", -1, 12, 74, 64, 10
+    COMBOBOX IDC_ER_FS, 80, 72, 100, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "الم&خطط:", IDC_ER_SCHEME_LABEL, 12, 94, 64, 10
+    COMBOBOX IDC_ER_SCHEME, 80, 92, 150, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "م&سح سريع", IDC_ER_QUICK, 80, 94, 150, 10
+    DEFPUSHBUTTON "مسح", IDOK, 174, 126, 58, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 236, 126, 58, 14
+END
+
+IDD_WORK DIALOGEX 0, 0, 260, 64
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_WORK_TEXT, 12, 10, 236, 10
+    LTEXT "", IDC_WORK_STATUS, 12, 24, 236, 10
+    CONTROL "", IDC_WORK_PROGRESS, PROGRESS_CLASSA, PBS_MARQUEE, 12, 40, 236, 10
+END
+
+IDD_CHECK DIALOGEX 0, 0, 320, 224
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION ""
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "", IDC_WORK_TEXT, 12, 10, 296, 10
+    LTEXT "", IDC_WORK_STATUS, 12, 24, 296, 10
+    CONTROL "", IDC_WORK_PROGRESS, PROGRESS_CLASSA, PBS_MARQUEE, 12, 38, 296, 10
+    EDITTEXT IDC_WORK_OUTPUT, 12, 54, 296, 140, ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 250, 202, 58, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_APPTITLE "إدارة الأقراص"
+    IDS_CAT_INTERNAL "داخلي"
+    IDS_CAT_EXTERNAL "خارجي"
+    IDS_CAT_IMAGE "صور الأقراص"
+    IDS_DISK_N "القرص %lu"
+    IDS_UNKNOWN "غير معروف"
+    IDS_UNTITLED "بلا عنوان"
+    IDS_NONE "بلا"
+    IDS_RAW "RAW"
+    IDS_KIND_DATA "قسم بيانات أساسي"
+    IDS_KIND_PRIMARY "قسم أساسي"
+    IDS_KIND_ESP "قسم نظام EFI"
+    IDS_KIND_MSR "محجوز لـ Microsoft"
+    IDS_KIND_RECOVERY "قسم الاسترداد"
+    IDS_KIND_OTHER "القسم"
+    IDS_KIND_FREE "غير مخصص"
+    IDS_SCHEME_GPT "جدول أقسام GUID"
+    IDS_SCHEME_MBR "سجل الإقلاع الرئيسي"
+    IDS_SCHEME_RAW "غير مهيأ"
+    IDS_SYSTEM_VOLUME "وحدة تخزين نظام LiberNT"
+    IDS_BOOT_PARTITION "يستخدمها مدير الإقلاع"
+    IDS_CAPTION_PARTITIONS "%lu أقسام"
+    IDS_LOCATION "القرص %lu، القسم %lu"
+    IDS_USAGE "%s مستخدمة • %s حرة"
+    IDS_COL_NAME "الاسم"
+    IDS_COL_TYPE "النوع"
+    IDS_COL_FS "نظام الملفات"
+    IDS_COL_CAPACITY "السعة"
+    IDS_COL_FREE "الحرة"
+    IDS_INFO_UNALLOCATED "غير مخصص:"
+    IDS_INFO_SECTOR "حجم القطاع:"
+    IDS_INFO_DEVICE "الجهاز:"
+    IDS_INFO_DISKID "معرّف القرص:"
+    IDS_INFO_SERIAL "الرقم التسلسلي:"
+    IDS_INFO_MOUNT "نقطة التحميل:"
+    IDS_INFO_OFFSET "الإزاحة:"
+    IDS_INFO_VOLSERIAL "الرقم التسلسلي لوحدة التخزين:"
+    IDS_TB_NEW "&جديد"
+    IDS_TB_DELETE "&حذف"
+    IDS_TB_CHECK "&فحص"
+    IDS_TB_RESIZE "تغيير ال&حجم"
+    IDS_TB_ERASE "م&سح"
+    IDS_TB_MOUNT "ت&حميل"
+    IDS_TB_UNMOUNT "إل&غاء التحميل"
+    IDS_TB_INFO "م&علومات"
+    IDS_TB_REFRESH "ت&حديث"
+    IDS_NEW_VOLUME "وحدة تخزين جديدة"
+    IDS_NEW_TITLE "إضافة وحدة تخزين إلى %s"
+    IDS_RESIZE_TITLE "تغيير حجم %s"
+    IDS_SIZE_RANGE "بين %s و%s"
+    IDS_RESIZE_GROW "%s (تزيد بمقدار %s)"
+    IDS_RESIZE_SHRINK "%s (تحرر %s)"
+    IDS_LETTER_AUTO "تلقائي"
+    IDS_LETTER_NONE "بلا"
+    IDS_DELETE_MAIN "هل تريد حذف %s؟"
+    IDS_DELETE_CONTENT "تتم إزالة القسم من القرص وتُفقد كل البيانات المخزنة عليه."
+    IDS_ERASE_TITLE "مسح %s"
+    IDS_ERASE_MAIN "هل تريد مسح %s؟"
+    IDS_ERASE_CONTENT "تُفقد كل البيانات المخزنة على وحدة التخزين هذه."
+    IDS_ERASE_DISK_CONTENT "تتم إزالة كل قسم على هذا القرص وتُفقد كل البيانات المخزنة عليه."
+    IDS_WORK_CREATE "جارٍ إنشاء وحدة التخزين"
+    IDS_WORK_ERASE "جارٍ المسح"
+    IDS_WORK_CHECK "جارٍ فحص وحدة التخزين"
+    IDS_WORK_SHRINK "جارٍ تقليص وحدة التخزين"
+    IDS_WORK_EXTEND "جارٍ توسيع وحدة التخزين"
+    IDS_STATUS_PARTITION "جارٍ كتابة جدول الأقسام..."
+    IDS_STATUS_WAITING "جارٍ انتظار ظهور وحدة التخزين..."
+    IDS_STATUS_FORMATTING "جارٍ التهيئة..."
+    IDS_STATUS_ERASING "جارٍ مسح القرص..."
+    IDS_STATUS_SHRINKING "جارٍ نقل البيانات والتقليص..."
+    IDS_STATUS_EXTENDING "جارٍ التوسيع..."
+    IDS_STATUS_DONE "تم."
+    IDS_STATUS_FAILED "فشلت العملية."
+    IDS_ERR_PARTITION "تعذّر تحديث جدول الأقسام."
+    IDS_ERR_NOVOLUME "لم تظهر وحدة التخزين الجديدة."
+    IDS_ERR_FORMAT "تعذّرت تهيئة وحدة التخزين."
+    IDS_ERR_LETTER "تعذّر تغيير حرف محرك الأقراص."
+    IDS_ERR_CHECK "عثر الفحص على مشكلات في وحدة التخزين."
+    IDS_ERR_RESIZE "تعذّر تغيير حجم وحدة التخزين."
+    IDS_ERR_NOROOM "لا يمكن تغيير حجم وحدة التخزين هذه: لا توجد مساحة لتحريرها ولا مساحة حرة بعدها."
+    IDS_ERR_INUSE "وحدة التخزين قيد الاستخدام. أغلق البرامج التي تستخدمها وحاول مرة أخرى."
+    IDS_ERR_BUSY "لا يزال الفحص الذي تم إلغاؤه قيد الإيقاف. حاول مرة أخرى بعد لحظة."
+    IDS_ERR_READONLY "وحدة التخزين هذه للقراءة فقط ولا يمكن تغيير حجمها. إذا كانت تحتوي على تثبيت Windows تم إسباته أو إيقاف تشغيله باستخدام بدء التشغيل السريع، فابدأ Windows وأوقف تشغيله بالكامل، ثم حاول مرة أخرى."
+    IDS_CLOSE "إغلاق"
+END

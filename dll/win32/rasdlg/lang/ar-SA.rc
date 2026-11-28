@@ -1,0 +1,2373 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+102 DIALOGEX 0, 0, 255, 265
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "أرقام الهواتف البديلة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد أرقام الهواتف البديلة التي تريد استخدامها لإجراء هذا الاتصال.", 1018, 7, 5, 243, 16
+    LTEXT "أرقام ال&هواتف:", 1019, 7, 27, 238, 8
+    CONTROL "", 1012, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000848D, 7, 38, 217, 144
+    PUSHBUTTON "نقل لأ&على", 1017, 230, 40, 18, 16, BS_ICON
+    PUSHBUTTON "نقل لأ&سفل", 1015, 230, 61, 18, 16, BS_ICON
+    PUSHBUTTON "إ&ضافة...", 1013, 7, 187, 70, 14
+    PUSHBUTTON "&تحرير...", 1016, 81, 187, 70, 14
+    PUSHBUTTON "&حذف", 1014, 154, 187, 70, 14
+    AUTOCHECKBOX "إذا فشل ال&رقم، فجرّب الرقم التالي", 1011, 8, 210, 243, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&نقل الرقم الناجح إلى أعلى القائمة", 1010, 8, 228, 243, 10, BS_TOP | BS_MULTILINE
+    DEFPUSHBUTTON "موافق", 1, 122, 245, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 188, 245, 60, 14
+END
+
+103 DIALOGEX 6, 18, 250, 170
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+CAPTION "اتصالات الشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", 1029, 5, 5, 241, 35, NOT WS_GROUP
+    LTEXT "الا&تصالات:", -1, 5, 46, 238, 10
+    CONTROL "List1", 1677, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000440D, 5, 57, 240, 57
+    AUTOCHECKBOX "&عدم سؤالي مرة أخرى حتى تسجيل الدخول التالي", 1022, 8, 125, 235, 10
+    PUSHBUTTON "الإ&عدادات", 1026, 7, 149, 60, 14
+    DEFPUSHBUTTON "ا&تصال...", 1024, 117, 149, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1025, 183, 149, 60, 14
+END
+
+104 DIALOGEX 6, 18, 269, 263
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "أخطاء تجميع الخطوط"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 32516, 1031, 7, 7, 20, 20
+    LTEXT "لم يتصل خط إضافي واحد أو أكثر.", 1033, 37, 8, 216, 20
+    CONTROL "", 1032, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x00008401, 37, 83, 224, 136
+    AUTOCHECKBOX "&عدم محاولة الخطوط الفاشلة في المستقبل", 1030, 38, 226, 222, 10
+    DEFPUSHBUTTON "&قبول", 1, 135, 242, 60, 14
+    PUSHBUTTON "&قطع الاتصال", 2, 201, 242, 60, 14
+    LTEXT "إذا اتصل خط واحد فقط، فقد لا يكون الخادم مكوّنًا لقبول المكالمات متعددة الارتباطات. حدد 'عدم محاولة الخطوط الفاشلة' لتجنب رسوم الاتصال غير الضرورية في هذه الحالة.", -1, 37, 36, 224, 44
+END
+
+105 DIALOGEX 0, 0, 261, 253
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "إعدادات الأمان المتقدمة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "أمان تسجيل الدخول", 1547, 7, 33, 246, 191
+    LTEXT "ت&شفير البيانات:", 1546, 7, 5, 247, 10
+    COMBOBOX 1495, 7, 17, 247, 76, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    AUTORADIOBUTTON "استخدام بروتوكول المصادقة ال&قابل للتوسعة (EAP)", 1544, 17, 47, 226, 8, WS_GROUP
+    LTEXT "نوع EAP", -1, 18, 64, 35, 8, NOT WS_VISIBLE | NOT WS_GROUP
+    COMBOBOX 1034, 53, 62, 191, 42, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&خصائص", 1035, 184, 77, 60, 14
+    AUTORADIOBUTTON "السماح بهذه ال&بروتوكولات", 1545, 17, 92, 224, 10
+    AUTOCHECKBOX "كلمة مرور &غير مشفرة (PAP)", 1491, 28, 105, 215, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTOCHECKBOX "بروتوكول مصادقة كلمة مرور &Shiva (SPAP)", 1496, 28, 119, 214, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "بروتوكول مصادقة &تأكيد الاتصال بالتحدي (CHAP)", 1494, 28, 133, 215, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&MS CHAP (MS-CHAP)", 1493, 28, 148, 212, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "السماح بإصدار MS-CHAP الأقدم لخوادم &Win 95", 200, 46, 162, 198, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "M&icrosoft CHAP الإصدار 2 (MS-CHAP v2)", 1492, 28, 176, 200, 10, BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 28, 189, 208, 1
+    AUTOCHECKBOX "&للبروتوكولات المستندة إلى MS-CHAP، استخدام اسم تسجيل الدخول إلى LiberNT وكلمة المرور (والمجال إن وُجد) تلقائيًا", 1549, 28, 195, 213, 24, BS_TOP | BS_MULTILINE
+    DEFPUSHBUTTON "موافق", 1, 127, 232, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 192, 232, 60, 14
+END
+
+106 DIALOGEX 6, 18, 255, 109
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "اكتمل الاتصال"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "موافق", 1, 97, 91, 60, 14
+    ICON 563, 1046, 7, 7, 20, 20
+    LTEXT "'اسم الاتصال' متصل الآن.", 1047, 40, 7, 212, 16
+    LTEXT "للتحقق من حالة هذا الاتصال أو قطعه، انقر بزر الماوس الأيمن فوق رمزه في مجلد اتصالات الشبكة، أو انقر فوق رمزه في شريط المهام (إن وُجد).", -1, 40, 30, 212, 34
+    AUTOCHECKBOX "&عدم عرض هذه الرسالة مرة أخرى", 1045, 40, 69, 212, 10, BS_TOP | BS_MULTILINE
+END
+
+107 DIALOGEX 0, 0, 258, 167
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "رقم الهاتف", 1053, 7, 5, 243, 92
+    LTEXT "رمز ال&منطقة:", 1055, 18, 17, 54, 8
+    COMBOBOX 1049, 17, 30, 55, 129, CBS_DROPDOWN | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "رقم ال&هاتف:", 1057, 77, 17, 166, 8, NOT WS_GROUP
+    EDITTEXT 1051, 77, 30, 163, 14, ES_AUTOHSCROLL
+    LTEXT "رمز ال&بلد/المنطقة:", 1056, 18, 48, 221, 8, NOT WS_GROUP
+    COMBOBOX 1054, 17, 61, 224, 93, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "ا&ستخدام قواعد الطلب", 1048, 20, 81, 219, 10, BS_TOP | BS_MULTILINE
+    GROUPBOX "ال&تعليق", 1052, 7, 102, 243, 36
+    EDITTEXT 1050, 17, 115, 224, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 127, 147, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 191, 147, 60, 14
+END
+
+108 DIALOGEX 6, 18, 222, 104
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تغيير كلمة المرور"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "انتهت صلاحية كلمة المرور على الشبكة البعيدة. أدخل كلمات المرور، ثم اضغط على موافق لتعيين كلمة مرور جديدة.", 1062, 7, 5, 210, 24
+    LTEXT "كلمة المرور ال&جديدة:", 1064, 8, 43, 108, 8
+    EDITTEXT 1060, 118, 38, 98, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&تأكيد كلمة المرور الجديدة:", 1061, 8, 61, 102, 8
+    EDITTEXT 1058, 118, 57, 98, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 90, 84, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 154, 84, 60, 14
+END
+
+109 DIALOGEX 6, 18, 223, 122
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تغيير كلمة المرور"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "انتهت صلاحية كلمة المرور على الشبكة البعيدة. أدخل كلمات المرور، ثم اضغط على موافق لتعيين كلمة مرور جديدة.", 1062, 7, 5, 212, 29
+    LTEXT "كلمة المرور ال&قديمة:", 1063, 7, 42, 108, 8
+    EDITTEXT 1059, 116, 38, 100, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "كلمة المرور ال&جديدة:", 1064, 7, 60, 108, 8
+    EDITTEXT 1060, 116, 56, 100, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&تأكيد كلمة المرور الجديدة:", 1061, 7, 78, 108, 8
+    EDITTEXT 1058, 116, 74, 100, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 92, 101, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 156, 101, 60, 14
+END
+
+110 DIALOGEX 12, 16, 230, 105
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "معاودة الاتصال"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "لديك امتياز معاودة الاتصال 'يحدده المتصل' على الخادم. اضغط على موافق وسيعاود الخادم الاتصال بك على الرقم أدناه. اضغط على إلغاء الأمر لتخطي معاودة الاتصال.", 1066, 5, 5, 221, 39, SS_NOPREFIX
+    LTEXT "أ&دخل رقم هاتف المودم:", 1067, 5, 46, 222, 8, NOT WS_GROUP
+    EDITTEXT 1065, 5, 57, 221, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 100, 85, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 164, 85, 60, 14
+END
+
+111 DIALOGEX 6, 19, 265, 135
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "خطأ في الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 32515, 1068, 7, 7, 20, 20, WS_GROUP
+    LTEXT "", 1070, 34, 7, 226, 105
+    DEFPUSHBUTTON "Do not dial=88", 1, 4, 117, 128, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 136, 117, 60, 14
+    PUSHBUTTON "م&زيد من المعلومات", 1069, 200, 117, 60, 14
+END
+
+112 DIALOGEX 6, 18, 263, 219
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "الطلب وقطع الاتصال تلقائيًا"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يمكن لـ LiberNT طلب الأجهزة وقطع اتصالها تلقائيًا حسب مقدار المعلومات التي يتم إرسالها واستلامها.", 1085, 9, 7, 253, 30
+    GROUPBOX "الطلب التلقائي", -1, 6, 38, 249, 71
+    LTEXT "طلب خط آخر عندما يستوفي هذا الاتصال الشرطين التاليين:", 1083, 16, 51, 237, 16, NOT WS_GROUP
+    LTEXT "النشاط &على الأقل:", -1, 16, 73, 100, 8
+    COMBOBOX 1079, 117, 70, 60, 100, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "ال&مدة على الأقل:", 1084, 16, 92, 99, 8, NOT WS_GROUP
+    COMBOBOX 1080, 117, 89, 90, 162, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    GROUPBOX "قطع الاتصال التلقائي", -1, 6, 113, 248, 81
+    LTEXT "قطع اتصال أي جهاز مستخدم لهذا الاتصال عندما يستوفي الشرطين التاليين:", 1086, 16, 127, 230, 18, NOT WS_GROUP
+    LTEXT "النشاط لا يزيد &عن:", -1, 16, 150, 92, 8
+    COMBOBOX 1081, 115, 146, 60, 100, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "ا&لمدة على الأقل:", 1087, 16, 168, 92, 8, NOT WS_GROUP
+    COMBOBOX 1082, 115, 166, 90, 151, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON "موافق", 1, 131, 199, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 194, 199, 60, 14
+END
+
+113 DIALOGEX 21, 46, 225, 65
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+CAPTION "جارٍ الاتصال بـ %1..."
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 563, 1417, 7, 7, 20, 20
+    LTEXT "", 1097, 36, 7, 185, 35, SS_NOPREFIX
+    PUSHBUTTON "إلغاء الأمر", 2, 83, 47, 60, 14
+END
+
+114 DIALOGEX 6, 18, 225, 60
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "شبكة الطلب الهاتفي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 563, 1098, 7, 6, 20, 20, WS_GROUP
+    LTEXT "فشلت محاولة الطلب التلقائي. هل تريد تعطيل الطلب التلقائي من هذا الموقع؟", 1099, 40, 6, 181, 34, NOT WS_GROUP
+    PUSHBUTTON "&نعم", 1, 60, 42, 50, 14
+    DEFPUSHBUTTON "&لا", 2, 115, 42, 50, 14
+END
+
+115 DIALOGEX 0, 0, 263, 124
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 263, 50
+    LTEXT "ال&طلب:", 1412, 9, 60, 68, 8
+    COMBOBOX 1416, 88, 56, 165, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "الطلب &من:", 1415, 9, 77, 71, 8
+    COMBOBOX 1414, 88, 75, 89, 112, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&قواعد الطلب", 1108, 181, 75, 72, 14
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 8, 96, 245, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 103, 61, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 70, 103, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 132, 103, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 194, 103, 60, 14
+END
+
+116 DIALOGEX 0, 0, 265, 176
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 8, 60, 88, 8
+    EDITTEXT 1104, 103, 57, 154, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1112, 8, 79, 88, 8
+    EDITTEXT 1103, 103, 76, 154, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN, 8, 97, 248, 1
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور هذين للمستخدمين التاليين:", 1101, 14, 105, 239, 13, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أنا &فقط", 1622, 26, 120, 226, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أ&ي شخص يستخدم هذا الكمبيوتر", 1623, 26, 134, 229, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 8, 149, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 156, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 156, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 133, 156, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 195, 156, 60, 14
+END
+
+117 DIALOGEX 0, 0, 263, 192
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 9, 61, 92, 8
+    EDITTEXT 1104, 102, 57, 154, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1112, 9, 80, 92, 8
+    EDITTEXT 1103, 102, 76, 154, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1110, 9, 99, 91, 8
+    EDITTEXT 1102, 102, 95, 154, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN, 9, 116, 247, 1
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور هذين للمستخدمين التاليين:", 1101, 12, 123, 243, 13, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أنا &فقط", 1622, 25, 137, 229, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أ&ي شخص يستخدم هذا الكمبيوتر", 1623, 25, 151, 230, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 9, 167, 247, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 173, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 173, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 133, 173, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 195, 173, 60, 14
+END
+
+118 DIALOGEX 0, 0, 265, 220
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 61, 92, 8
+    EDITTEXT 1104, 104, 57, 154, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1112, 10, 80, 92, 8
+    EDITTEXT 1103, 104, 76, 154, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1110, 10, 100, 92, 8
+    EDITTEXT 1102, 104, 95, 154, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN, 11, 116, 247, 1
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور هذين للمستخدمين التاليين:", 1101, 16, 124, 239, 13, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أنا &فقط", 1622, 29, 139, 225, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أ&ي شخص يستخدم هذا الكمبيوتر", 1623, 29, 152, 225, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 167, 247, 1
+    LTEXT "ال&طلب:", 1412, 10, 177, 90, 8
+    COMBOBOX 1416, 102, 173, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 192, 247, 1
+    DEFPUSHBUTTON "&طلب", 1590, 10, 199, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 1591, 72, 199, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 134, 199, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 196, 199, 60, 14
+END
+
+119 DIALOGEX 0, 0, 265, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 62, 91, 8
+    EDITTEXT 1104, 104, 58, 154, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1112, 10, 81, 92, 8
+    EDITTEXT 1103, 104, 77, 154, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN, 10, 97, 247, 1
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور هذين للمستخدمين التاليين:", 1101, 12, 103, 243, 13, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أنا &فقط", 1622, 24, 117, 229, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أ&ي شخص يستخدم هذا الكمبيوتر", 1623, 24, 132, 229, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 147, 247, 1
+    LTEXT "ال&طلب:", 1412, 13, 157, 88, 8
+    COMBOBOX 1416, 103, 154, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 173, 247, 1
+    DEFPUSHBUTTON "&طلب", 1590, 10, 180, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 1591, 72, 180, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 134, 180, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 197, 180, 60, 14
+END
+
+121 DIALOGEX 6, 18, 230, 131
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تكوين ISDN"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "نوع ال&خط:", 1155, 9, 9, 65, 8
+    COMBOBOX 1153, 76, 7, 148, 42, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "ال&تفاوض على نوع الخط", 1150, 23, 26, 199, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    GROUPBOX "    ", 1152, 8, 48, 214, 51, WS_GROUP
+    AUTOCHECKBOX "ا&ستخدام البروتوكول الخاص القديم", 1149, 17, 48, 102, 10, BS_TOP | BS_MULTILINE
+    LTEXT "ال&قنوات المراد استخدامها:", 1154, 16, 65, 100, 8, NOT WS_GROUP
+    EDITTEXT 1151, 119, 61, 94, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX "&تمكين ضغط الأجهزة", 1148, 16, 82, 198, 10, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "موافق", 1, 99, 109, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 163, 109, 60, 14
+END
+
+122 DIALOGEX 6, 18, 220, 68
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تكوين ISDN"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "نوع ال&خط:", 1155, 9, 11, 55, 8
+    COMBOBOX 1153, 67, 7, 148, 43, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "ال&تفاوض على نوع الخط", 1150, 21, 28, 194, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    PUSHBUTTON "موافق", 1, 90, 49, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 154, 49, 60, 14
+END
+
+123 DIALOGEX 11, 20, 350, 275
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    EDITTEXT 1161, 5, 5, 338, 236, ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_GROUP
+    LTEXT "عنوان I&P:", 1163, 7, 253, 68, 8
+    CONTROL "", 1160, "RASIPADDRESS", WS_TABSTOP, 76, 250, 117, 14
+    DEFPUSHBUTTON "", 1162, 197, 252, 16, 13, NOT WS_VISIBLE | WS_GROUP | NOT WS_TABSTOP
+    PUSHBUTTON "&تم", 1, 219, 252, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 283, 252, 60, 14
+END
+
+124 DIALOGEX 6, 17, 350, 266
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    EDITTEXT 1161, 5, 4, 340, 236, ES_MULTILINE | ES_AUTOVSCROLL | WS_VSCROLL | WS_GROUP
+    DEFPUSHBUTTON "", 1162, 7, 247, 50, 14, NOT WS_VISIBLE | WS_GROUP | NOT WS_TABSTOP
+    PUSHBUTTON "&تم", 1, 222, 247, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 286, 247, 60, 14
+END
+
+125 DIALOGEX 12, 16, 261, 190
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تكوين المودم"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 15102, 1238, 7, 7, 20, 20
+    LTEXT "المودم", -1, 25, 27, 24, 8, NOT WS_VISIBLE | NOT WS_GROUP
+    EDITTEXT 1235, 40, 7, 214, 16, ES_AUTOHSCROLL | ES_READONLY | NOT WS_BORDER
+    LTEXT "السرعة ال&قصوى (بت/ث):", 1243, 7, 36, 110, 8
+    COMBOBOX 1239, 119, 34, 136, 186, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "&بروتوكول المودم", 1244, 7, 52, 111, 8
+    COMBOBOX 1245, 119, 50, 136, 186, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    GROUPBOX "ميزات الأجهزة", 1237, 6, 70, 248, 61, WS_GROUP
+    AUTOCHECKBOX "ت&مكين التحكم في تدفق الأجهزة", 1232, 19, 82, 217, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "تم&كين التحكم في أخطاء المودم", 1231, 19, 98, 217, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "تمكين &ضغط المودم", 1229, 19, 115, 217, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "إ&ظهار نافذة المحطة الطرفية", 1234, 8, 136, 246, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "تمكين &سماعة المودم", 1230, 8, 151, 247, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    DEFPUSHBUTTON "موافق", 1, 129, 171, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 194, 171, 60, 14
+END
+
+126 DIALOGEX 0, 0, 270, 117
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "تحديد نوع مكوّن الشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "انقر فوق نوع مكوّن الشبكة الذي تريد تثبيته:", -1, 8, 7, 258, 8
+    CONTROL "", 1251, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C04D, 8, 20, 188, 58
+    GROUPBOX "", -1, 8, 81, 188, 30
+    LTEXT "", 1250, 12, 90, 177, 17
+    DEFPUSHBUTTON "إ&ضافة...", 1252, 205, 20, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 205, 38, 60, 14
+END
+
+127 DIALOGEX 16, 20, 260, 135
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "اتصالات NetWare أو المتوافقة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 32515, 1278, 7, 7, 21, 20, WS_GROUP
+    LTEXT "لديك اتصالات بشبكة متوافقة مع NetWare. سيتم إغلاق هذه الاتصالات عند إنشاء اتصال PPP IPX.", 1279, 42, 7, 215, 37
+    LTEXT "قبل الطلب، ولتجنب فقدان البيانات، أغلق كل الملفات التي تستخدم هذه الاتصالات أو ألغِ تحديد IPX في إعدادات بروتوكول الشبكة لهذا الإدخال.", 1280, 42, 46, 215, 38, NOT WS_GROUP
+    AUTOCHECKBOX "&عدم عرض هذه الرسالة في المستقبل", 1277, 42, 86, 215, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    DEFPUSHBUTTON "موافق", 1, 65, 112, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 134, 112, 60, 14
+END
+
+128 DIALOGEX 7, 22, 236, 90
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الطلب اليدوي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ارفع السماعة واطلب الرقم (أو اطلب من عامل الهاتف الطلب). بعد اكتمال الطلب، انقر فوق موافق. استمع إلى السماعة حتى يسود الصمت، ثم أغلق الخط.", 1281, 8, 8, 219, 32
+    LTEXT "رقم الهاتف:", 1282, 8, 46, 91, 8
+    LTEXT "", 1283, 103, 46, 126, 8, NOT WS_GROUP
+    DEFPUSHBUTTON "موافق", 1, 104, 70, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 168, 70, 60, 14
+END
+
+129 DIALOGEX 6, 20, 260, 85
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "نتيجة اتصال بروتوكول الشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 32516, 1328, 7, 7, 21, 20, WS_GROUP
+    LTEXT "", 1329, 38, 7, 216, 24, NOT WS_GROUP
+    AUTOCHECKBOX "&عدم طلب البروتوكولات الفاشلة في المرة القادمة", 1327, 40, 44, 215, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    PUSHBUTTON "&قبول", 1, 129, 64, 60, 14
+    PUSHBUTTON "&قطع الاتصال", 2, 193, 64, 60, 14
+END
+
+133 DIALOGEX 6, 18, 231, 211
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "إعدادات تسجيل الدخول إلى X.25"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد موفر شبكة X.25 واكتب عنوان X.121 للخادم البعيد:", 1408, 7, 4, 220, 27
+    LTEXT "ال&شبكة:", 1410, 9, 35, 213, 8, NOT WS_GROUP
+    COMBOBOX 1406, 9, 46, 215, 125, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "&عنوان X.121:", 1407, 9, 66, 213, 8, NOT WS_GROUP
+    EDITTEXT 1402, 8, 77, 215, 14, ES_AUTOHSCROLL
+    GROUPBOX "اختياري", 1405, 8, 95, 215, 79
+    LTEXT "بيانات الم&ستخدم:", 1411, 19, 109, 182, 8, NOT WS_GROUP
+    EDITTEXT 1404, 19, 120, 193, 14, ES_AUTOHSCROLL
+    LTEXT "ال&مرافق:", 1409, 19, 138, 182, 8, NOT WS_GROUP
+    EDITTEXT 1403, 19, 149, 193, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 100, 189, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 164, 189, 60, 14
+END
+
+146 DIALOGEX 6, 18, 230, 210
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+CAPTION "الطلب التلقائي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "إذا انقطع اتصالك بشبكة، يحاول الطلب التلقائي الاتصال بشبكة كلما حاولت الوصول إلى معلومات بعيدة.", -1, 7, 4, 219, 32
+    LTEXT "&تمكين الطلب التلقائي حسب الموقع:", 1006, 8, 42, 213, 8
+    CONTROL "", 1004, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x0000C401, 7, 53, 216, 109
+    AUTOCHECKBOX "&سؤالي دائمًا قبل الطلب التلقائي", 1496, 8, 170, 218, 9, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&تعطيل الطلب التلقائي أثناء تسجيل دخولي", 1550, 8, 185, 217, 9, BS_TOP | BS_MULTILINE
+END
+
+147 DIALOGEX 6, 18, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+CAPTION "الطلب"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "تنطبق هذه التفضيلات على 'تسجيل الدخول باستخدام شبكة الطلب الهاتفي' عند تسجيل الدخول باستخدام Ctrl-Alt-Del. يمكنك، كمسؤول، الوصول إلى هذه الصفحة.", 1007, 7, 4, 221, 40, NOT WS_GROUP
+    LTEXT "&عدد محاولات إعادة الطلب:", 1005, 7, 55, 154, 8
+    EDITTEXT 1001, 164, 52, 60, 14, ES_AUTOHSCROLL
+    LTEXT "ال&ثواني بين محاولات إعادة الطلب:", 1009, 7, 73, 156, 8, NOT WS_GROUP
+    EDITTEXT 1003, 164, 70, 60, 14, ES_AUTOHSCROLL
+    LTEXT "ثواني ال&خمول قبل قطع الاتصال:", 1008, 7, 91, 154, 8, NOT WS_GROUP
+    EDITTEXT 1002, 164, 88, 60, 14, ES_AUTOHSCROLL
+END
+
+148 DIALOGEX 6, 18, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+CAPTION "معاودة الاتصال"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "عندما تتصل بخادم، قد يعرض معاودة الاتصال بك لتقليل رسوم الهاتف. حدد ما إذا كنت تريد معاودة الاتصال. (معاودة الاتصال غير مدعومة لاتصالات الشبكة الظاهرية الخاصة (VPN).)", 1043, 8, 4, 219, 43
+    AUTORADIOBUTTON "&بلا معاودة اتصال", 1041, 7, 48, 219, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "&سؤالي أثناء الطلب عندما يعرض الخادم ذلك", 1040, 7, 61, 219, 10, BS_TOP | BS_MULTILINE
+    AUTORADIOBUTTON "معاودة الاتصال بي &دائمًا على الرقم (الأرقام) أدناه:", 1042, 7, 74, 219, 10, BS_TOP | BS_MULTILINE
+    CONTROL "", 1037, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x00008401, 16, 88, 204, 94
+    PUSHBUTTON "&تحرير...", 1039, 96, 190, 60, 14
+    PUSHBUTTON "&حذف", 1038, 159, 190, 60, 14
+END
+
+149 DIALOGEX 6, 18, 317, 142
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يجب تعيين بيانات اعتماد الطلب الوارد التي ستستخدمها أجهزة التوجيه البعيدة عند الاتصال بهذه الواجهة. سيتم إنشاء حساب مستخدم على جهاز التوجيه هذا بالمعلومات التي تدخلها هنا.", 1094, 8, 5, 307, 35
+    LTEXT "اسم الم&ستخدم:", 1078, 8, 47, 124, 8, NOT WS_GROUP
+    EDITTEXT 1074, 135, 45, 175, 12, ES_AUTOHSCROLL | WS_DISABLED
+    LTEXT "&كلمة المرور:", 1077, 8, 68, 124, 8, NOT WS_GROUP
+    EDITTEXT 1073, 135, 66, 175, 12, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&تأكيد كلمة المرور:", 1075, 8, 90, 124, 8, NOT WS_GROUP
+    EDITTEXT 1071, 135, 87, 175, 12, ES_PASSWORD | ES_AUTOHSCROLL
+END
+
+150 DIALOGEX 6, 18, 321, 144
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يجب تعيين بيانات اعتماد الطلب الصادر التي ستستخدمها هذه الواجهة عند الاتصال بجهاز التوجيه البعيد. يجب أن تطابق بيانات الاعتماد هذه بيانات اعتماد الطلب الوارد المكوّنة على جهاز التوجيه البعيد.", 1094, 8, 5, 308, 33
+    LTEXT "اسم الم&ستخدم:", 1096, 8, 43, 130, 8, NOT WS_GROUP
+    EDITTEXT 1091, 140, 40, 175, 12, ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1093, 8, 63, 130, 8, NOT WS_GROUP
+    EDITTEXT 1089, 140, 60, 175, 12, ES_UPPERCASE | ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1095, 8, 81, 130, 8, NOT WS_GROUP
+    EDITTEXT 1090, 140, 78, 175, 12, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&تأكيد كلمة المرور:", 1092, 8, 99, 130, 8, NOT WS_GROUP
+    EDITTEXT 1088, 140, 96, 175, 12, ES_PASSWORD | ES_AUTOHSCROLL
+END
+
+153 DIALOGEX 0, 0, 315, 140
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتب اسمًا تريده لهذا الاتصال:", -1, 8, 4, 190, 8
+    EDITTEXT 1114, 8, 17, 190, 12, ES_AUTOHSCROLL
+    LTEXT "انقر فوق إنهاء لحفظه في مجلد اتصالات الشبكة.", -1, 8, 38, 193, 8
+    LTEXT "لتحرير هذا الاتصال لاحقًا، حدده، وانقر فوق القائمة ملف، ثم انقر فوق خصائص.", -1, 8, 58, 193, 16
+END
+
+155 DIALOGEX 0, 0, 231, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "الا&تصال باستخدام:", 1124, 7, 5, 219, 8
+    CONTROL "", 1128, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x00004C0D, 7, 17, 198, 44, WS_EX_CLIENTEDGE
+    PUSHBUTTON "لأ&على", 1132, 210, 18, 16, 14, BS_ICON
+    PUSHBUTTON "لأ&سفل", 1131, 210, 36, 16, 14, BS_ICON
+    AUTOCHECKBOX "&كل الأجهزة تطلب نفس الأرقام", 1119, 9, 66, 133, 14, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "ت&كوين...", 1130, 144, 66, 60, 14
+    GROUPBOX "نوع النموذج", 1125, 8, 84, 215, 100, WS_GROUP
+    LTEXT "رمز المن&طقة:", 1133, 17, 102, 52, 8
+    COMBOBOX 1122, 17, 112, 52, 110, CBS_DROPDOWN | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "رقم ال&هاتف:", 1135, 71, 102, 139, 8
+    EDITTEXT 1123, 73, 112, 79, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "البد&ائل", 1129, 154, 112, 60, 14
+    LTEXT "رمز البلد/ال&منطقة:", 1134, 17, 132, 197, 8
+    COMBOBOX 1126, 17, 143, 193, 130, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "است&خدام قواعد الطلب", 1121, 17, 163, 132, 14, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "&قواعد الطلب", 1136, 151, 161, 60, 14
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 10, 192, 214, 19, BS_TOP | BS_MULTILINE
+END
+
+156 DIALOGEX 0, 0, 231, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    PUSHBUTTON "ت&كوين...", 1130, 164, 38, 60, 14
+    GROUPBOX "نص النموذج", 1125, 8, 55, 217, 100, WS_GROUP
+    LTEXT "رمز المن&طقة:", 1133, 17, 72, 48, 8
+    COMBOBOX 1122, 17, 83, 48, 119, CBS_DROPDOWN | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "رقم ال&هاتف:", 1135, 71, 72, 146, 8
+    EDITTEXT 1123, 71, 83, 81, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "البد&ائل", 1129, 155, 83, 63, 14
+    LTEXT "رمز البلد/ال&منطقة:", 1134, 17, 103, 193, 8
+    COMBOBOX 1126, 17, 114, 201, 130, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "است&خدام قواعد الطلب", 1121, 19, 134, 136, 12, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "&قواعد الطلب", 1136, 157, 132, 60, 14
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 12, 164, 209, 18, BS_TOP | BS_MULTILINE
+    LTEXT "الاتصال باستخدام:", 1124, 8, 5, 217, 8
+    CONTROL "", 1127, "SYSLISTVIEW32", WS_DISABLED | WS_BORDER | 0x0000EC0D, 7, 18, 217, 15
+END
+
+157 DIALOGEX 6, 18, 235, 160
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "المظهر"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTOCHECKBOX "&معاينة أرقام الهواتف قبل الطلب", 1142, 8, 10, 224, 10, WS_GROUP
+    AUTOCHECKBOX "إظهار إعداد ال&موقع قبل الطلب", 1139, 8, 27, 224, 10
+    AUTOCHECKBOX "ال&سماح بتحرير الموقع أثناء تسجيل الدخول", 1140, 21, 43, 212, 10
+    AUTOCHECKBOX "إظهار &تقدم الاتصال أثناء الطلب", 1143, 8, 59, 224, 10
+    AUTOCHECKBOX "الإ&غلاق عند الطلب", 1137, 8, 76, 224, 10
+    AUTOCHECKBOX "السما&ح بتحرير دفتر الهاتف أثناء تسجيل الدخول", 1141, 8, 94, 224, 10
+    AUTOCHECKBOX "ا&ستخدام المعالج لإنشاء إدخالات جديدة في دفتر الهاتف", 1144, 22, 111, 210, 10
+END
+
+158 DIALOGEX 6, 18, 235, 160
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "المظهر"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTOCHECKBOX "&معاينة أرقام الهواتف قبل الطلب", 1142, 8, 10, 223, 10, WS_GROUP
+    AUTOCHECKBOX "إظهار إعداد ال&موقع قبل الطلب", 1139, 8, 27, 206, 10
+    AUTOCHECKBOX "بدء &مراقب شبكة الطلب الهاتفي قبل الطلب", 1138, 8, 44, 226, 10
+    AUTOCHECKBOX "إظهار &تقدم الاتصال أثناء الطلب", 1143, 8, 61, 224, 10
+    AUTOCHECKBOX "الإ&غلاق عند الطلب", 1137, 8, 79, 220, 10
+    AUTOCHECKBOX "ا&ستخدام المعالج لإنشاء إدخالات جديدة في دفتر الهاتف", 1144, 8, 97, 220, 10
+    AUTOCHECKBOX "المطالبة دائمًا &قبل الطلب التلقائي", 1136, 8, 114, 220, 10
+END
+
+160 DIALOGEX 6, 18, 320, 145
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد اسمًا لواجهة الطلب عند الحاجة هذه. من الممارسات الشائعة تسمية الواجهات باسم الشبكة أو جهاز التوجيه الذي تتصل به.", 1158, 7, 5, 309, 29
+    LTEXT "اسم ال&واجهة:", 1159, 17, 41, 285, 8, NOT WS_GROUP
+    EDITTEXT 1157, 17, 53, 284, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX "أ&عرف كل شيء عن واجهات الطلب عند الحاجة وأفضّل تحرير الخصائص مباشرة", 1156, 24, 100, 258, 31, BS_TOP | BS_MULTILINE | NOT WS_VISIBLE | WS_DISABLED
+END
+
+162 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الأمان"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "خيارات الأمان", 1580, 8, 3, 215, 139
+    AUTORADIOBUTTON "&نموذجي (الإعدادات المستحسنة)", 1540, 14, 16, 201, 9, BS_NOTIFY | WS_GROUP
+    AUTORADIOBUTTON "&متقدم (إعدادات مخصصة)", 1541, 14, 102, 198, 8, BS_NOTIFY
+    LTEXT "ال&تحقق من هويتي كما يلي:", 1537, 26, 29, 187, 8, NOT WS_GROUP
+    COMBOBOX 1178, 26, 40, 184, 78, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "ا&ستخدام اسم تسجيل الدخول إلى LiberNT وكلمة المرور (والمجال إن وُجد) تلقائيًا", 1174, 26, 58, 184, 20, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&طلب تشفير البيانات (قطع الاتصال إن لم يتوفر)", 1169, 26, 82, 183, 10, BS_TOP | BS_MULTILINE
+    LTEXT "يتطلب استخدام هذه الإعدادات معرفة ببروتوكولات الأمان.", 1539, 15, 114, 134, 20
+    PUSHBUTTON "الإ&عدادات...", 1180, 151, 115, 60, 14
+    GROUPBOX "تسجيل الدخول التفاعلي والبرمجة النصية", 1177, 8, 146, 215, 62, WS_GROUP
+    AUTOCHECKBOX "إ&ظهار نافذة المحطة الطرفية", 1173, 14, 159, 198, 11, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&تشغيل برنامج نصي:", 1172, 14, 172, 57, 10, BS_TOP | BS_MULTILINE
+    COMBOBOX 1179, 72, 171, 140, 104, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&تحرير...", 1182, 87, 187, 60, 14
+    PUSHBUTTON "ا&ستعراض...", 1181, 151, 187, 60, 14
+END
+
+163 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "لديك أكثر من جهاز طلب هاتفي واحد على الكمبيوتر.", -1, 6, 3, 307, 13
+    LTEXT "&حدد الأجهزة المراد استخدامها في هذا الاتصال:", -1, 6, 15, 307, 11
+    CONTROL "", 1228, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C415, 7, 28, 304, 77
+END
+
+165 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بالشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&نوع خادم الطلب الهاتفي الذي أتصل به:", 1583, 7, 4, 219, 8
+    COMBOBOX 1418, 7, 17, 215, 46, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "الإ&عدادات", 1419, 160, 35, 60, 14
+    LTEXT "يستخدم هذا الا&تصال العناصر التالية:", 1684, 8, 64, 219, 10
+    CONTROL "", 1251, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C40D, 7, 75, 216, 53
+    PUSHBUTTON "ت&ثبيت...", 1252, 7, 133, 67, 14
+    PUSHBUTTON "إ&لغاء التثبيت", 1254, 80, 133, 67, 14
+    PUSHBUTTON "&خصائص", 1253, 153, 133, 67, 14
+    GROUPBOX "الوصف", 1585, 9, 158, 213, 43
+    LTEXT "", 1250, 18, 167, 195, 25
+END
+
+166 DIALOGEX 6, 18, 320, 145
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "أدخل عنوان IP لخادم DNS أو WINS على الشبكة البعيدة، أو اتركه 0.0.0.0 إذا كنت تتوقع أن يوفرها جهاز التوجيه البعيد، أو إذا كنت لا تعرف.", 1275, 7, 2, 311, 25
+    LTEXT "خادم &DNS:", 1274, 7, 29, 160, 8, NOT WS_GROUP
+    CONTROL "", 1272, "RASIPADDRESS", WS_TABSTOP, 21, 41, 85, 12
+    LTEXT "خادم &WINS:", 1276, 7, 65, 166, 8, NOT WS_GROUP
+    CONTROL "", 1273, "RASIPADDRESS", WS_TABSTOP, 21, 77, 85, 12
+END
+
+167 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الخيارات"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "خيارات الطلب", 1289, 7, 2, 213, 64
+    AUTOCHECKBOX "&عرض التقدم أثناء الاتصال", 1284, 16, 14, 201, 10
+    AUTOCHECKBOX "ال&مطالبة بالاسم وكلمة المرور والشهادة وما إلى ذلك", 1554, 16, 27, 201, 10
+    AUTOCHECKBOX "تضمين مجال تسجيل الدخول إلى &LiberNT", 1555, 16, 39, 201, 10
+    AUTOCHECKBOX "المطالبة برقم ال&هاتف", 1285, 16, 52, 200, 10, BS_TOP | BS_MULTILINE
+    GROUPBOX "خيارات إعادة الطلب", 1290, 6, 72, 213, 79
+    LTEXT "محاولات إعادة ال&طلب:", 1300, 16, 87, 123, 8
+    EDITTEXT 1287, 141, 84, 69, 14, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT "ال&وقت بين محاولات إعادة الطلب:", 1301, 16, 103, 123, 8
+    COMBOBOX 1292, 141, 101, 70, 123, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "وقت ال&خمول قبل قطع الاتصال:", 1299, 16, 120, 123, 8
+    COMBOBOX 1291, 141, 116, 70, 108, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "إعادة الطلب في حالة ان&قطاع الخط", 1286, 16, 136, 199, 10, BS_TOP | BS_MULTILINE
+    GROUPBOX "أجهزة متعددة", 1288, 7, 156, 213, 32
+    COMBOBOX 1551, 16, 169, 128, 45, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "ت&كوين...", 1293, 150, 168, 60, 14
+    PUSHBUTTON "&X.25", 1295, 7, 194, 50, 14
+    PUSHBUTTON "اتصال ""نفق"" &ظاهري", 1294, 62, 194, 120, 14, NOT WS_VISIBLE | WS_DISABLED
+END
+
+168 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتب رقم الهاتف أدناه.", -1, 7, 4, 306, 14
+    LTEXT "رقم ال&هاتف:", 1308, 7, 19, 130, 8
+    EDITTEXT 1304, 7, 30, 304, 14, ES_AUTOHSCROLL
+    LTEXT "قد تحتاج إلى تضمين ""1"" أو رمز المنطقة أو كليهما. إذا لم تكن متأكدًا من حاجتك إلى الأرقام الإضافية، فاطلب رقم الهاتف على هاتفك. إذا سمعت صوت مودم، فالرقم الذي طلبته صحيح.", -1, 20, 50, 291, 53
+END
+
+169 DIALOGEX 6, 18, 235, 135
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "دفتر الهاتف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "استخدام دفتر الهاتف هذا:", 1326, 8, 8, 222, 8
+    AUTORADIOBUTTON "دفتر هاتف ال&نظام", 1325, 14, 22, 216, 10, WS_GROUP
+    AUTORADIOBUTTON "دفتر الهاتف ال&شخصي", 1324, 14, 34, 216, 10
+    AUTORADIOBUTTON "دفتر الهاتف ال&بديل هذا:", 1323, 14, 46, 217, 10
+    COMBOBOX 1321, 26, 61, 201, 77, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_GROUP | NOT WS_TABSTOP
+    PUSHBUTTON "ا&ستعراض...", 1322, 167, 81, 60, 14
+END
+
+170 DIALOGEX 6, 18, 235, 135
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "دفتر الهاتف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "استخدام دفتر الهاتف هذا:", 1326, 8, 8, 223, 8
+    AUTORADIOBUTTON "دفتر هاتف ال&نظام", 1325, 14, 22, 217, 10, WS_GROUP
+    AUTORADIOBUTTON "دفتر الهاتف ال&بديل هذا:", 1323, 14, 36, 216, 10
+    COMBOBOX 1321, 26, 51, 203, 77, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_GROUP | NOT WS_TABSTOP
+    PUSHBUTTON "ا&ستعراض...", 1322, 169, 69, 60, 14
+END
+
+171 DIALOGEX 6, 18, 317, 144
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "أدخل عنوان IP لجهاز التوجيه هذا على الشبكة البعيدة، أو اتركه 0.0.0.0 إذا كنت تتوقع أن يوفر جهاز التوجيه البعيد العنوان. عادةً ما يخبرك مشغّل الشبكة البعيدة أو جهاز التوجيه بما يجب استخدامه.", 1331, 5, 4, 308, 35
+    LTEXT "عنوان &IP الخاص بي:", 1332, 4, 51, 100, 8, NOT WS_GROUP
+    CONTROL "", 1330, "RASIPADDRESS", WS_TABSTOP, 21, 62, 104, 12
+    LTEXT "ملاحظة: إذا كان لديك محوّل شبكة مثبت، فيجب ألا تختار نفس عنوان محوّل الشبكة.", 1333, 5, 94, 306, 36, NOT WS_GROUP
+END
+
+172 DIALOGEX 6, 18, 317, 144
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "تتطلب بعض خوادم الطلب الهاتفي وأجهزة التوجيه تسجيل دخول تفاعليًا بعد الاتصال. يمكنك تشغيل برنامج نصي تلقائيًا للاستجابة نيابة عنك.", 1339, 5, 3, 309, 27
+    AUTOCHECKBOX "إظهار نافذة ال&محطة الطرفية", 1462, 15, 31, 162, 10
+    AUTOCHECKBOX "&تشغيل برنامج نصي:", 1463, 15, 45, 58, 10
+    COMBOBOX 1334, 30, 60, 275, 88, CBS_DROPDOWN | CBS_AUTOHSCROLL | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&تحرير...", 1335, 180, 77, 60, 14
+    PUSHBUTTON "ا&ستعراض...", 1465, 244, 77, 60, 14
+END
+
+173 DIALOGEX 6, 18, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+CAPTION "الطلب"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "نهج الطلب", 1344, 9, 4, 213, 53, WS_GROUP
+    LTEXT "&عدد محاولات إعادة الطلب:", 1349, 16, 22, 140, 8, NOT WS_GROUP
+    EDITTEXT 1340, 158, 19, 56, 14, ES_AUTOHSCROLL
+    LTEXT "ال&ثواني بين محاولات إعادة الطلب:", 1351, 16, 38, 140, 8, NOT WS_GROUP
+    EDITTEXT 1342, 158, 36, 56, 14, ES_AUTOHSCROLL
+    GROUPBOX "نوع الاتصال", 1343, 9, 63, 213, 56, WS_GROUP
+    LTEXT "ثواني الخ&مول قبل قطع الاتصال:", 1350, 28, 88, 124, 8, NOT WS_GROUP
+    AUTORADIOBUTTON "اتصال &طلب عند الحاجة", 1347, 16, 78, 135, 10, WS_GROUP
+    AUTORADIOBUTTON "اتصال &دائم", 1348, 16, 103, 199, 10, NOT WS_TABSTOP, WS_EX_TRANSPARENT
+    EDITTEXT 1341, 159, 85, 56, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "&معاودة الاتصال...", 1345, 150, 125, 70, 14, WS_GROUP
+    PUSHBUTTON "&خطوط متعددة...", 1346, 74, 125, 70, 14
+END
+
+174 DIALOGEX 0, 0, 215, 226
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "جهاز التوجيه"
+FONT 8, "MS Shell Dlg"
+BEGIN
+ CTEXT "NYI...need spec from KCrocker", -1, 57, 86, 106, 28
+END
+
+175 DIALOGEX 6, 18, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "إكمال معالج واجهة الطلب عند الحاجة.", 1352, 122, 5, 192, 32
+    LTEXT "لإنشاء هذه الواجهة وتمكينها على جهاز التوجيه، انقر فوق إنهاء.", 1354, 122, 41, 192, 26, NOT WS_GROUP
+    LTEXT "لتحرير هذه الواجهة في إدارة التوجيه والوصول البعيد، حددها في واجهات التوجيه واضغط على خصائص.", 1355, 122, 68, 190, 39, NOT WS_GROUP
+END
+
+179 DIALOGEX 6, 18, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد ال&مودم أو المحوّل الذي ستستخدمه هذه الواجهة.", 1356, 7, 4, 306, 11
+    CONTROL "", 1355, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C415, 6, 15, 305, 80
+    LTEXT "تعرض القائمة الأجهزة المعدّة للتوجيه.", 1357, 15, 98, 288, 37, NOT WS_GROUP
+END
+
+180 DIALOGEX 6, 18, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "أدخل رقم هاتف خادم الطلب الهاتفي أو جهاز التوجيه الذي تتصل به. يتم طلب أرقام الهواتف البديلة، إن وُجدت، تلقائيًا إذا تعذّر الوصول إلى الرقم الأساسي.", 1360, 7, 4, 305, 42
+    LTEXT "رقم ال&هاتف أو العنوان:", 1361, 7, 50, 275, 8, NOT WS_GROUP
+    EDITTEXT 1358, 7, 62, 304, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "البدائل...", 1359, 250, 80, 60, 14
+END
+
+181 DIALOGEX 6, 18, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_VISIBLE | WS_CAPTION
+CAPTION "الأمان"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "نهج المصادقة والتشفير", 1367, 6, 8, 216, 103, WS_GROUP
+    AUTORADIOBUTTON "&قبول أي مصادقة بما فيها النص الواضح", 1370, 16, 20, 195, 10, BS_TOP | BS_MULTILINE
+    AUTORADIOBUTTON "ق&بول المصادقة المشفرة فقط", 1373, 16, 36, 195, 10, BS_TOP | BS_MULTILINE
+    AUTORADIOBUTTON "قبول مصادقة MS المشفرة &فقط", 1374, 16, 52, 195, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&طلب تشفير البيانات", 1363, 27, 65, 184, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTOCHECKBOX "طلب تشفير بيانات &قوي", 1364, 41, 80, 172, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "استخدام المصادقة &ثنائية الاتجاه", 1362, 17, 95, 194, 10, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "إل&غاء حفظ كلمة المرور", 1369, 59, 117, 80, 14, WS_GROUP
+    PUSHBUTTON "&خيارات متقدمة...", 1368, 142, 117, 80, 14, NOT WS_VISIBLE | WS_DISABLED
+    AUTOCHECKBOX "ال&كشف عن مشاركة الملفات والطباعة قبل الطلب", 1365, 7, 198, 218, 10, BS_TOP | BS_MULTILINE | NOT WS_VISIBLE | WS_DISABLED
+END
+
+182 DIALOGEX 6, 18, 248, 148
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "الأمان"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "نهج المصادقة والتشفير", 1367, 7, 8, 200, 98, WS_GROUP
+    AUTORADIOBUTTON "قبول أي مصادقة بما فيها النص ال&واضح", 1370, 14, 24, 183, 10
+    AUTORADIOBUTTON "قبول المصادقة ال&مشفرة فقط", 1373, 14, 39, 183, 10
+    AUTORADIOBUTTON "قبول مصادقة &MS المشفرة فقط", 1374, 14, 53, 184, 10
+    AUTOCHECKBOX "طلب تشفير ال&بيانات", 1363, 33, 67, 165, 10, WS_GROUP
+    AUTOCHECKBOX "طلب تشفير بيانات &قوي", 1364, 48, 79, 152, 10
+    AUTOCHECKBOX "ا&ستخدام اسم المستخدم وكلمة المرور الحاليين", 1366, 31, 91, 165, 10
+    PUSHBUTTON "إلغاء حفظ &كلمة المرور", 1369, 6, 114, 100, 14, WS_GROUP
+    PUSHBUTTON "&خيارات متقدمة...", 1368, 109, 114, 60, 14, NOT WS_VISIBLE | WS_DISABLED
+    AUTOCHECKBOX "الكشف عن مشاركة ال&ملفات والطباعة قبل الطلب", 1365, 14, 134, 193, 10, NOT WS_VISIBLE | WS_DISABLED
+END
+
+183 DIALOGEX 6, 18, 317, 144
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد كل ما ينطبق:", 1388, 7, 4, 296, 9
+    AUTOCHECKBOX "توجيه حزم &IP على هذه الواجهة.", 1386, 20, 19, 285, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "توجيه حزم IP&X على هذه الواجهة.", 1387, 20, 35, 287, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "إ&ضافة حساب مستخدم حتى يتمكن جهاز توجيه بعيد من الطلب.", 1382, 20, 52, 287, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "إرسال كلمة مرور ب&نص عادي إذا كانت هذه هي الطريقة الوحيدة للاتصال.", 1385, 20, 70, 287, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "ا&ستخدام البرمجة النصية لإكمال الاتصال بجهاز التوجيه البعيد.", 1384, 20, 87, 289, 22, BS_LEFT | BS_TOP | BS_MULTILINE
+END
+
+184 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED
+FONT 8, "MS Shell Dlg"
+BEGIN
+END
+
+186 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يتم حفظ الاتصال الذي يتم إنشاؤه لاستخدامك فقط في حساب المستخدم الخاص بك ولا يتوفر ما لم تكن مسجّل الدخول.", -1, 7, 4, 306, 23
+    LTEXT "إنشاء هذا الاتصال لـ:", -1, 14, 27, 288, 12
+    AUTORADIOBUTTON "استخدام &أي شخص", 1400, 26, 40, 265, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    AUTORADIOBUTTON "استخدامي &فقط", 1401, 26, 55, 265, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+END
+
+498 DIALOGEX 12, 16, 215, 126
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "تعذّر على LiberNT الاتصال بالشبكة باستخدام اسم المستخدم وكلمة المرور اللذين قدمتهما. أعد إدخال اسم المستخدم وكلمة المرور.", 1396, 7, 6, 206, 36
+    LTEXT "اسم الم&ستخدم:", 1399, 8, 51, 49, 8
+    EDITTEXT 1394, 66, 46, 143, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1397, 8, 70, 49, 8, NOT WS_GROUP
+    EDITTEXT 1393, 66, 64, 143, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    AUTOCHECKBOX "&حفظ كلمة المرور", 1391, 66, 84, 143, 10
+    CONTROL "", 1398, "STATIC", SS_ETCHEDHORZ | WS_GROUP, 7, 98, 200, 1
+    DEFPUSHBUTTON "موافق", 1, 81, 104, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 145, 104, 60, 14
+END
+
+500 DIALOGEX 12, 16, 215, 173
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "تعذّر على LiberNT الاتصال بالشبكة باستخدام اسم المستخدم وكلمة المرور اللذين قدمتهما. أعد إدخال اسم المستخدم وكلمة المرور.", 1396, 7, 6, 209, 26
+    LTEXT "اسم الم&ستخدم:", 1399, 7, 72, 44, 8
+    EDITTEXT 1394, 97, 69, 115, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1397, 7, 90, 45, 8, NOT WS_GROUP
+    EDITTEXT 1393, 97, 87, 115, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1395, 7, 108, 53, 8, NOT WS_GROUP
+    EDITTEXT 1392, 97, 105, 115, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور", 1391, 85, 125, 123, 10, BS_TOP | BS_MULTILINE
+    DEFPUSHBUTTON "موافق", 1, 87, 146, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 151, 146, 60, 14
+    CONTROL "", 1398, "STATIC", SS_ETCHEDHORZ | WS_GROUP, 7, 140, 205, 1
+    LTEXT "يمكنك إدخال اسم مجال أو ترك حقل المجال فارغًا.\n(أسماء المجالات غير مطلوبة للاتصالات بالإنترنت)", -1, 8, 38, 209, 26
+END
+
+502 DIALOGEX 20, 60, 215, 73
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "إعدادات PPP"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTOCHECKBOX "&تمكين ملحقات LCP", 1423, 9, 7, 200, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "ت&مكين ضغط البرامج", 1424, 9, 22, 201, 10, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "التفاوض على الارتباط ال&متعدد لاتصالات الارتباط الواحد", 1557, 9, 37, 202, 10, BS_TOP | BS_MULTILINE
+    DEFPUSHBUTTON "موافق", 1, 82, 53, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 148, 53, 60, 14
+END
+
+509 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اختر الدور الذي تريده لهذا الكمبيوتر:", -1, 10, 5, 275, 9
+    AUTORADIOBUTTON "الم&ضيف", 1483, 31, 20, 265, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "ال&ضيف", 1484, 31, 44, 265, 10, BS_TOP | BS_MULTILINE
+    LTEXT "يحتوي هذا الكمبيوتر على المعلومات التي تريد الوصول إليها.", -1, 43, 31, 253, 13, NOT WS_GROUP | WS_TABSTOP
+    LTEXT "يُستخدم هذا الكمبيوتر للوصول إلى المعلومات على الكمبيوتر المضيف.", -1, 43, 56, 253, 23, NOT WS_GROUP
+END
+
+511 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&حدد جهازًا:", -1, 8, 5, 261, 8
+    COMBOBOX 1485, 9, 18, 302, 62, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+528 DIALOGEX 0, 0, 227, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الاتصالات"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "امتيازات تسجيل الدخول", 1582, 8, 10, 213, 63
+    LTEXT "قد يُسمح لغير المسؤولين بإنشاء الاتصالات أو تعديلها قبل تسجيل الدخول.", 1581, 16, 21, 194, 30
+    AUTOCHECKBOX "ال&سماح بإنشاء الاتصالات وتعديلها قبل تسجيل الدخول", 1497, 16, 56, 195, 10, BS_TOP | BS_MULTILINE
+END
+
+532 DIALOGEX 0, 0, 263, 263
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "معاودة اتصال جهاز التوجيه"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "عندما تتصل بجهاز توجيه، قد يعرض معاودة الاتصال بك لتقليل رسوم الهاتف أو لزيادة الأمان. حدد ما إذا كنت تريد معاودة الاتصال أم لا.", 1043, 7, 5, 253, 24
+    AUTORADIOBUTTON "&بلا معاودة اتصال", 1501, 9, 36, 252, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "معاودة الاتصال بي &دائمًا على الرقم (الأرقام) أدناه:", 1502, 9, 48, 252, 10, BS_TOP | BS_MULTILINE, WS_EX_TRANSPARENT
+    CONTROL "", 1503, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x00008401, 15, 63, 240, 143
+    PUSHBUTTON "&تحرير...", 1504, 131, 213, 60, 14
+    PUSHBUTTON "&حذف", 1505, 194, 213, 60, 14
+    CONTROL "", -1, "STATIC", SS_ETCHEDHORZ, 7, 233, 249, 1
+    DEFPUSHBUTTON "موافق", 1, 132, 242, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 196, 242, 60, 14
+END
+
+534 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الخيارات"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "نوع الاتصال", 1289, 7, 7, 215, 55
+    AUTORADIOBUTTON "ال&طلب عند الحاجة", 1506, 16, 20, 199, 9, BS_TOP | BS_MULTILINE | WS_GROUP | NOT WS_TABSTOP
+    LTEXT "وقت ال&خمول قبل قطع الاتصال:", 1299, 27, 33, 99, 8, NOT WS_GROUP
+    COMBOBOX 1291, 144, 30, 70, 108, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    AUTORADIOBUTTON "اتصال &دائم", 1507, 16, 47, 197, 9, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    GROUPBOX "نهج الطلب", 1290, 7, 66, 215, 48
+    LTEXT "محاولات إعادة ال&طلب:", 1300, 14, 79, 123, 8
+    EDITTEXT 1287, 143, 76, 70, 14, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT "&متوسط فترات إعادة الطلب:", 1301, 14, 96, 123, 8
+    COMBOBOX 1292, 143, 94, 70, 123, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    GROUPBOX "أجهزة متعددة", 1288, 7, 116, 215, 35
+    COMBOBOX 1551, 16, 130, 128, 41, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "ت&كوين...", 1293, 150, 129, 65, 14
+    PUSHBUTTON "معاودة الا&تصال", 1302, 8, 195, 60, 14
+    PUSHBUTTON "&X.25", 1295, 73, 195, 50, 14
+END
+
+539 DIALOGEX 0, 0, 265, 110
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 14, 64, 84, 8
+    EDITTEXT 1104, 102, 62, 154, 14, ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 9, 82, 247, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 89, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 89, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 133, 89, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 195, 89, 60, 14
+END
+
+540 DIALOGEX 0, 0, 265, 133
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 64, 90, 8
+    EDITTEXT 1104, 105, 60, 154, 14, ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 7, 80, 252, 1
+    LTEXT "ال&طلب:", 1412, 10, 91, 92, 10
+    COMBOBOX 1416, 105, 88, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 7, 107, 251, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 113, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 113, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 134, 113, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 197, 113, 60, 14
+END
+
+541 DIALOGEX 0, 0, 265, 157
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 67, 87, 8
+    EDITTEXT 1104, 103, 63, 154, 14, ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 9, 84, 248, 1
+    LTEXT "ال&طلب:", 1412, 11, 96, 48, 8
+    COMBOBOX 1416, 103, 92, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "الطلب &من:", 1415, 10, 114, 46, 8
+    COMBOBOX 1414, 103, 110, 87, 112, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&قواعد الطلب", 1108, 193, 110, 64, 14
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 7, 130, 250, 1
+    DEFPUSHBUTTON "&طلب", 1590, 6, 136, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 69, 136, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 132, 136, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 196, 136, 60, 14
+END
+
+544 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "تسمح مشاركة اتصال الإنترنت لأجهزة الكمبيوتر الأخرى على الشبكة المحلية بالوصول إلى الموارد الخارجية عبر هذا الاتصال.", -1, 10, 5, 300, 22
+    AUTOCHECKBOX "&تمكين مشاركة اتصال الإنترنت لهذا الاتصال", 1512, 21, 31, 272, 10
+    LTEXT "لطلب هذا الاتصال تلقائيًا عندما يحاول كمبيوتر على الشبكة المحلية الوصول إلى الموارد الخارجية، حدد خانة الاختيار التالية.", 1514, 10, 56, 294, 22
+    AUTOCHECKBOX "تمك&ين الطلب عند الحاجة", 1513, 21, 86, 260, 10
+END
+
+545 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يسمح الوصول المشترك لأجهزة الكمبيوتر الأخرى على الشبكة المحلية بالوصول إلى الموارد الخارجية عبر اتصال الطلب الهاتفي هذا. يمكنك تمكين الوصول المشترك لاتصال واحد وشبكة محلية واحدة في كل مرة.", -1, 10, 5, 300, 25
+    LTEXT "&حدد الشبكة المحلية التي ستصل إلى الموارد عبر هذا الاتصال:", -1, 21, 35, 285, 8
+    COMBOBOX 1522, 21, 48, 231, 56, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+546 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يمكنك تكوين هذا الاتصال لاستخدام البطاقة الذكية لتسجيل دخولك إلى الشبكة البعيدة. حدد ما إذا كنت تريد استخدام البطاقة الذكية مع هذا الاتصال.", -1, 10, 5, 303, 22
+    AUTORADIOBUTTON "ا&ستخدام البطاقة الذكية", 1524, 26, 29, 264, 12, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP | NOT WS_TABSTOP
+    AUTORADIOBUTTON "&عدم استخدام البطاقة الذكية", 1525, 26, 44, 261, 16, BS_LEFT | BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+END
+
+547 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "معالج واجهة الطلب عند الحاجة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "مرحبًا بك في معالج واجهة الطلب عند الحاجة.", 1530, 122, 8, 192, 32
+    LTEXT "باستخدام هذا المعالج يمكنك إنشاء واجهة طلب عند الحاجة لتوصيل جهاز التوجيه هذا بأجهزة توجيه أخرى.", 1531, 122, 43, 192, 37
+    LTEXT "اضغط على التالي للمتابعة.", 1532, 122, 85, 191, 29
+END
+
+548 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTORADIOBUTTON "الاتصال باستخدام &مودم أو محوّل ISDN أو جهاز فعلي آخر.", 1531, 21, 17, 290, 15, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP | NOT WS_TABSTOP
+    AUTORADIOBUTTON "الاتصال باستخدام الشبكات الظاهرية ال&خاصة (VPN)", 1532, 21, 38, 291, 15, BS_LEFT | BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    AUTORADIOBUTTON "الاتصال باستخدام PPP عبر Ethernet ‏(PPPoE)", 1688, 21, 58, 290, 12, NOT WS_TABSTOP
+END
+
+550 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "أدخل اسم جهاز التوجيه الذي تتصل به أو عنوان IP الخاص به.", 1535, 10, 8, 289, 18
+    LTEXT "اسم ال&مضيف أو عنوان IP (مثل reactos.org أو 145.52.0.1):", 1537, 21, 35, 285, 8
+    EDITTEXT 1536, 21, 47, 285, 14, ES_AUTOHSCROLL
+END
+
+551 DIALOGEX 0, 0, 265, 127
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 12, 62, 89, 8
+    EDITTEXT 1104, 104, 58, 154, 14, ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1110, 12, 82, 90, 8
+    EDITTEXT 1102, 104, 79, 154, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 99, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 9, 106, 61, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 72, 106, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 135, 106, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 198, 106, 60, 14
+END
+
+552 DIALOGEX 0, 0, 265, 159
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 67, 91, 10
+    EDITTEXT 1104, 104, 64, 154, 14, ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1110, 10, 86, 91, 8
+    EDITTEXT 1102, 104, 83, 154, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 103, 248, 1
+    LTEXT "ال&طلب:", 1412, 10, 115, 91, 8
+    COMBOBOX 1416, 104, 111, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 132, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 139, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 139, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 134, 139, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 198, 139, 60, 14
+END
+
+553 DIALOGEX 0, 0, 265, 183
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 68, 92, 10
+    EDITTEXT 1104, 104, 65, 154, 14, ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1110, 10, 90, 91, 8
+    EDITTEXT 1102, 104, 86, 154, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 106, 248, 1
+    LTEXT "ال&طلب:", 1412, 10, 118, 92, 8
+    COMBOBOX 1416, 104, 114, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "الطلب &من:", 1415, 10, 137, 91, 8
+    COMBOBOX 1414, 104, 134, 87, 112, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&قواعد الطلب", 1108, 194, 134, 65, 14
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 154, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 162, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 162, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 134, 162, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 198, 162, 60, 14
+END
+
+554 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "الا&تصال باستخدام:", 1124, 7, 4, 193, 8
+    CONTROL "", 1128, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x00004C0D, 7, 17, 195, 44, WS_EX_CLIENTEDGE
+    PUSHBUTTON "لأ&على", 1132, 208, 18, 16, 14, BS_ICON
+    PUSHBUTTON "لأ&سفل", 1131, 208, 36, 16, 14, BS_ICON
+    AUTOCHECKBOX "&كل الأجهزة تطلب نفس الأرقام", 1119, 7, 65, 131, 21, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "ت&كوين...", 1130, 140, 66, 60, 14
+    GROUPBOX "نوع النموذج", 1125, 7, 87, 213, 56, WS_GROUP
+    LTEXT "رقم ال&هاتف:", 1135, 19, 102, 191, 8
+    EDITTEXT 1123, 17, 112, 138, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "البد&ائل", 1129, 161, 112, 50, 14
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 11, 194, 212, 20, BS_TOP | BS_MULTILINE
+END
+
+555 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    PUSHBUTTON "ت&كوين...", 1130, 160, 38, 60, 14
+    LTEXT "رقم ال&هاتف:", 1135, 8, 72, 194, 8
+    EDITTEXT 1123, 8, 83, 148, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "البد&ائل", 1129, 160, 83, 60, 14
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 11, 194, 213, 10, BS_TOP | BS_MULTILINE
+    LTEXT "الا&تصال باستخدام:", 1124, 8, 5, 214, 8
+    CONTROL "", 1127, "SYSLISTVIEW32", WS_DISABLED | WS_BORDER | 0x0000EC0D, 7, 18, 214, 15
+END
+
+556 DIALOGEX 0, 0, 220, 165
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "إعدادات البرنامج"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&وصف البرنامج الذي يعمل على الشبكة:", -1, 7, 5, 203, 8
+    EDITTEXT 1565, 7, 17, 206, 14, ES_AUTOHSCROLL
+    LTEXT "رقم منفذ خادم الإ&نترنت:", -1, 7, 35, 202, 8
+    EDITTEXT 1566, 7, 47, 113, 14, ES_AUTOHSCROLL | ES_NUMBER
+    AUTORADIOBUTTON "&TCP", 1548, 128, 49, 30, 10, NOT WS_TABSTOP
+    AUTORADIOBUTTON "&UDP", 1567, 166, 49, 31, 10, NOT WS_TABSTOP
+    LTEXT "الا&ستماع لاستجابات خادم الإنترنت على المنفذ أو نطاق المنافذ:\n(على سبيل المثال: 1024-1209، 1300-1310، 1450)", -1, 7, 70, 207, 22
+    LTEXT "T&CP:", -1, 7, 100, 28, 8
+    EDITTEXT 1569, 50, 97, 162, 14, ES_AUTOHSCROLL
+    LTEXT "UD&P:", -1, 7, 121, 30, 8
+    EDITTEXT 1551, 50, 117, 162, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 90, 144, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 154, 144, 60, 14
+END
+
+557 DIALOGEX 0, 0, 217, 164
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "إعدادات الخدمة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&وصف الخدمة:", -1, 7, 5, 203, 8
+    EDITTEXT 1552, 7, 18, 205, 14, ES_AUTOHSCROLL
+    LTEXT "ا&سم الكمبيوتر الذي يستضيف هذه الخدمة على الشبكة أو عنوان IP الخاص به (على سبيل المثال 192.168.0.12):", -1, 7, 37, 208, 16
+    EDITTEXT 1556, 7, 57, 203, 14, ES_AUTOHSCROLL
+    LTEXT "رقم ال&منفذ الذي توجد عليه هذه الخدمة:", -1, 7, 85, 203, 8
+    EDITTEXT 1553, 7, 97, 113, 14, ES_AUTOHSCROLL | ES_NUMBER
+    AUTORADIOBUTTON "&TCP", 1554, 128, 99, 30, 10, NOT WS_TABSTOP
+    AUTORADIOBUTTON "&UDP", 1555, 166, 99, 31, 10, NOT WS_TABSTOP
+    DEFPUSHBUTTON "موافق", 1, 86, 143, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 150, 143, 60, 14
+END
+
+558 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "البرامج"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "تم تخصيص اتصال الإنترنت على هذا الكمبيوتر للسماح للبرامج التالية بالعمل بشكل صحيح عبر الشبكة:", -1, 7, 7, 218, 28
+    CONTROL "List1", 1558, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000441D, 7, 37, 215, 155, WS_EX_CLIENTEDGE
+    PUSHBUTTON "إ&ضافة...", 1538, 7, 197, 67, 14
+    PUSHBUTTON "&تحرير...", 1559, 80, 197, 67, 14
+    PUSHBUTTON "&حذف", 1568, 153, 197, 67, 14
+END
+
+559 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الخدمات"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&حدد الخدمات التي تعمل على الشبكة والتي يمكن لمستخدمي الإنترنت الوصول إليها.", -1, 7, 5, 216, 22
+    LTEXT "الخدمات:", -1, 7, 27, 143, 8
+    CONTROL "List1", 1560, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000441D, 7, 37, 215, 155, WS_EX_CLIENTEDGE
+    PUSHBUTTON "إ&ضافة...", 1561, 7, 197, 67, 14
+    PUSHBUTTON "&تحرير...", 1563, 80, 197, 67, 14
+    PUSHBUTTON "&حذف", 1562, 153, 197, 67, 14
+END
+
+560 DIALOGEX 6, 18, 240, 88
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "الاتصال الأولي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "&نعم", 6, 68, 68, 50, 14
+    PUSHBUTTON "&لا", 7, 125, 68, 50, 14
+    ICON 32516, 1575, 7, 7, 20, 20
+    LTEXT "", 1576, 40, 7, 190, 33
+    AUTOCHECKBOX "&عدم عرض هذا التذكير مرة أخرى", 1579, 40, 48, 192, 11, BS_TOP | BS_MULTILINE
+END
+
+567 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتب اسم الخدمة في مربع النص التالي. إذا تركت مربع النص فارغًا، فسيكتشف LiberNT الخدمة ويكوّنها تلقائيًا عند الاتصال.", -1, 10, 7, 301, 25
+    LTEXT "اسم ال&خدمة (اختياري):", -1, 22, 32, 229, 8
+    EDITTEXT 1593, 22, 44, 275, 14, ES_AUTOHSCROLL
+END
+
+568 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اسم ال&خدمة:", 1686, 7, 5, 217, 10
+    EDITTEXT 1594, 7, 17, 217, 14, ES_AUTOHSCROLL
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 9, 196, 215, 8
+END
+
+569 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الأمان"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "خيارات الأمان", 1580, 8, 4, 213, 151
+    AUTORADIOBUTTON "&نموذجي (الإعدادات المستحسنة)", 1540, 14, 16, 197, 9, BS_NOTIFY | WS_GROUP
+    AUTORADIOBUTTON "&متقدم (إعدادات مخصصة)", 1541, 14, 100, 197, 8, BS_NOTIFY
+    LTEXT "ال&تحقق من هويتي كما يلي:", 1537, 26, 29, 183, 8, NOT WS_GROUP
+    COMBOBOX 1178, 26, 40, 184, 78, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "ا&ستخدام اسم تسجيل الدخول إلى LiberNT وكلمة المرور (والمجال إن وُجد) تلقائيًا", 1174, 26, 59, 182, 20, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&طلب تشفير البيانات (قطع الاتصال إن لم يتوفر)", 1169, 26, 83, 182, 10, BS_TOP | BS_MULTILINE
+    LTEXT "يتطلب استخدام هذه الإعدادات معرفة ببروتوكولات الأمان.", 1539, 26, 111, 136, 20
+    PUSHBUTTON "الإ&عدادات...", 1180, 151, 134, 60, 14
+    PUSHBUTTON "إعدادات I&PSec...", 1598, 126, 163, 85, 14
+END
+
+570 DIALOGEX 0, 0, 265, 126
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "إعدادات IPSec"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "موافق", 1, 151, 104, 50, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 207, 104, 50, 14
+    AUTOCHECKBOX "ا&ستخدام مفتاح مشترك مسبقًا للمصادقة", 1604, 21, 15, 217, 10
+    LTEXT "ال&مفتاح:", 1602, 20, 31, 44, 12
+    EDITTEXT 1605, 66, 30, 172, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX "السماح بالشهادات من مخزن المستخدم بالإضافة إلى شهادات الجهاز", 1606, 20, 50, 242, 13, WS_DISABLED
+    AUTOCHECKBOX "استخدام شهادة محددة", 1607, 20, 67, 239, 10, WS_DISABLED
+    PUSHBUTTON "تحديد", 1608, 31, 84, 50, 14, WS_DISABLED
+    COMBOBOX 1610, 91, 84, 135, 30, CBS_DROPDOWN | CBS_SORT | WS_DISABLED | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+571 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "تسجيل الأمان"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "خيارات التسجيل:", -1, 6, 8, 216, 47
+    AUTOCHECKBOX "تسجيل محاولات الاتصال الوا&ردة غير الناجحة", 1642, 14, 22, 201, 10
+    AUTOCHECKBOX "تسجيل الاتصالات الصا&درة الناجحة", 1641, 14, 37, 200, 10
+    GROUPBOX "خيارات ملف السجل:", -1, 7, 64, 215, 91
+    LTEXT "الا&سم:", -1, 14, 78, 199, 8
+    EDITTEXT 1674, 14, 90, 199, 14, ES_READONLY
+    PUSHBUTTON "ا&ستعراض...", 1639, 153, 108, 60, 14
+    LTEXT "حد ال&حجم:", -1, 14, 133, 67, 8
+    EDITTEXT 1640, 86, 130, 50, 14, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT "كيلوبايت", -1, 140, 133, 20, 8
+    PUSHBUTTON "ا&ستعادة الإعدادات الافتراضية", 1643, 135, 197, 85, 14
+END
+
+572 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "ICMP"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&يسمح بروتوكول رسائل التحكم في الإنترنت (ICMP) لأجهزة الكمبيوتر على الشبكة بمشاركة معلومات الخطأ والحالة. حدد طلبات المعلومات من الإنترنت التي سيستجيب لها هذا الكمبيوتر:", -1, 7, 5, 215, 37
+    CONTROL "IList1", 1644, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000440D, 7, 45, 215, 100, WS_EX_CLIENTEDGE
+    GROUPBOX "الوصف:", -1, 7, 153, 215, 55
+    LTEXT "", 1645, 14, 171, 199, 32
+END
+
+574 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "خيارات متقدمة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", 575, 7, 60, 213, 100
+END
+
+577 DIALOGEX 0, 0, 312, 144
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتب اسم موفر خدمة الإنترنت في مربع النص التالي.", 1681, 10, 3, 296, 11
+    LTEXT "الا&سم:", 1690, 18, 20, 127, 10
+    EDITTEXT 1680, 17, 32, 222, 14, ES_AUTOHSCROLL
+    LTEXT "سيكون الاسم الذي تكتبه هنا اسم الاتصال الذي تنشئه.", 1683, 17, 52, 282, 42
+END
+
+580 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTORADIOBUTTON "ال&تحديد التلقائي", 1534, 21, 20, 288, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP | NOT WS_TABSTOP
+    AUTORADIOBUTTON "بروتوكول الاتصال النفقي من نقطة إلى نقطة (&PPTP)", 1532, 21, 39, 290, 11, BS_LEFT | BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    AUTORADIOBUTTON "بروتوكول الاتصال النفقي من الطبقة &2 (L2TP)", 1533, 21, 56, 286, 11, BS_LEFT | BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+END
+
+1420 DIALOGEX 0, 0, 265, 108
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "ال&طلب:", 1412, 14, 63, 86, 8
+    COMBOBOX 1416, 104, 60, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 80, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 9, 87, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1591, 72, 87, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 135, 87, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 198, 87, 60, 14
+END
+
+1421 DIALOGEX 0, 0, 265, 223
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 61, 90, 8
+    EDITTEXT 1104, 104, 58, 154, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1112, 11, 81, 90, 8
+    EDITTEXT 1103, 104, 77, 154, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN, 10, 98, 248, 1
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور هذين للمستخدمين التاليين:", 1101, 14, 105, 242, 13, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أنا &فقط", 1622, 26, 119, 225, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أ&ي شخص يستخدم هذا الكمبيوتر", 1623, 26, 133, 225, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 149, 248, 1
+    LTEXT "ال&طلب:", 1412, 14, 161, 87, 8
+    COMBOBOX 1416, 104, 157, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "الطلب &من:", 1415, 14, 178, 88, 8
+    COMBOBOX 1414, 104, 175, 87, 112, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&قواعد الطلب", 1108, 193, 175, 65, 14
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 196, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 9, 202, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 1591, 72, 202, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 135, 202, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 198, 202, 60, 14
+END
+
+1422 DIALOGEX 0, 0, 265, 242
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بـ %1"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL 1678, 1100, "STATIC", SS_BITMAP, 0, 0, 265, 50
+    LTEXT "اسم الم&ستخدم:", 1413, 10, 67, 91, 8
+    EDITTEXT 1104, 104, 63, 154, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1112, 10, 85, 92, 8
+    EDITTEXT 1103, 104, 82, 154, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "الم&جال:", 1110, 10, 104, 92, 8
+    EDITTEXT 1102, 104, 101, 154, 14, ES_UPPERCASE | ES_AUTOHSCROLL
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN, 10, 121, 248, 1
+    AUTOCHECKBOX "&حفظ اسم المستخدم وكلمة المرور هذين للمستخدمين التاليين:", 1101, 12, 127, 242, 13, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أنا &فقط", 1622, 24, 141, 227, 11, BS_LEFT | BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "أ&ي شخص يستخدم هذا الكمبيوتر", 1623, 24, 155, 230, 11, BS_LEFT | BS_TOP | BS_MULTILINE
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 170, 248, 1
+    LTEXT "ال&طلب:", 1412, 14, 182, 87, 8
+    COMBOBOX 1416, 104, 178, 154, 112, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "الطلب &من:", 1415, 14, 198, 87, 8
+    COMBOBOX 1414, 104, 195, 87, 112, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    PUSHBUTTON "&قواعد الطلب", 1108, 193, 195, 65, 14
+    CONTROL "", -1, "STATIC", SS_LEFTNOWORDWRAP | SS_SUNKEN | WS_GROUP, 10, 215, 248, 1
+    DEFPUSHBUTTON "&طلب", 1590, 8, 221, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 1591, 71, 221, 60, 14
+    PUSHBUTTON "&خصائص", 1107, 134, 221, 60, 14
+    PUSHBUTTON "&تعليمات", 1592, 198, 221, 60, 14
+END
+
+1425 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اسم المضيف أو عنوان &IP للوجهة (مثل reactos.org أو 145.52.0.1):", 1430, 7, 5, 217, 18
+    EDITTEXT 1427, 7, 25, 215, 14, ES_AUTOHSCROLL
+    GROUPBOX "الاتصال أولاً", 1431, 9, 48, 213, 78
+    LTEXT "يمكن لـ LiberNT الاتصال أولاً بالشبكة العامة، مثل الإنترنت، قبل محاولة إنشاء هذا الاتصال الظاهري.", 1432, 17, 63, 199, 24
+    AUTOCHECKBOX "&طلب اتصال آخر أولاً:", 1428, 19, 89, 183, 10
+    COMBOBOX 1429, 29, 103, 182, 87, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 10, 192, 213, 13
+END
+
+1426 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الخيارات"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "خيارات الطلب", 1289, 8, 7, 214, 56
+    AUTOCHECKBOX "&عرض التقدم أثناء الاتصال", 1284, 16, 17, 199, 10
+    AUTOCHECKBOX "ال&مطالبة بالاسم وكلمة المرور والشهادة وما إلى ذلك", 1554, 16, 32, 199, 10
+    AUTOCHECKBOX "تضمين مجال تسجيل الدخول إلى &LiberNT", 1555, 16, 47, 178, 10
+    GROUPBOX "خيارات إعادة الطلب", 1290, 8, 68, 214, 89
+    LTEXT "محاولات إعادة ال&طلب:", 1300, 16, 81, 121, 8
+    EDITTEXT 1287, 140, 77, 70, 14, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT "ال&وقت بين محاولات إعادة الطلب:", 1301, 16, 99, 121, 8
+    COMBOBOX 1292, 141, 95, 70, 123, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "وقت ال&خمول قبل قطع الاتصال:", 1299, 16, 117, 121, 8
+    COMBOBOX 1291, 141, 113, 70, 108, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "إعادة الطلب في حالة ان&قطاع الخط", 1286, 16, 138, 199, 10, BS_TOP | BS_MULTILINE
+END
+
+1427 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتب اسم المضيف أو عنوان بروتوكول الإنترنت (IP) للكمبيوتر الذي تتصل به.", -1, 10, 6, 275, 16
+    LTEXT "اسم ال&مضيف أو عنوان IP (على سبيل المثال، reactos.org أو 145.52.0.1 ):", -1, 21, 28, 277, 11
+    EDITTEXT 1433, 21, 42, 275, 14, ES_AUTOHSCROLL
+END
+
+1428 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "يمكن لـ LiberNT طلب الاتصال الأولي بالإنترنت أو بشبكة عامة أخرى تلقائيًا، قبل إنشاء الاتصال الظاهري.", -1, 10, 6, 275, 24
+    AUTORADIOBUTTON "&عدم طلب الاتصال الأولي.", 1509, 32, 31, 271, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    AUTORADIOBUTTON "طلب هذا الاتصال الأولي &تلقائيًا:", 1510, 32, 45, 269, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    COMBOBOX 1435, 43, 62, 253, 87, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+END
+
+1436 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&حدد جهازًا:", 1597, 8, 5, 213, 8
+    COMBOBOX 1437, 7, 17, 217, 166, CBS_DROPDOWNLIST | CBS_AUTOHSCROLL | WS_VSCROLL | NOT WS_TABSTOP
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 1120, 11, 195, 213, 10, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "ت&كوين...", 1130, 160, 34, 60, 14
+END
+
+1448 DIALOGEX 10, 20, 265, 71
+STYLE DS_SHELLFONT | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "اتصالات الشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ا&ختيار اتصال شبكة:", 1456, 7, 7, 251, 10
+    COMBOBOX 1457, 8, 18, 250, 140, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL | NOT WS_TABSTOP
+    DEFPUSHBUTTON "ا&تصال...", 1449, 7, 50, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 1455, 70, 50, 60, 14
+    PUSHBUTTON "&جديد...", 1459, 134, 50, 60, 14
+    PUSHBUTTON "&خصائص", 1460, 198, 50, 60, 14
+END
+
+1466 DIALOGEX 6, 18, 265, 262
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "نص النموذج", 1469, 7, 7, 251, 8
+    EDITTEXT 1470, 7, 17, 193, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "إ&ضافة", 1471, 77, 36, 60, 14
+    PUSHBUTTON "ا&ستبدال", 1472, 141, 36, 60, 14
+    LTEXT "نص النموذج", 1473, 7, 57, 193, 8
+    LISTBOX 1474, 7, 68, 193, 145, WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "", 1475, 206, 68, 51, 14, BS_BITMAP | WS_GROUP
+    PUSHBUTTON "لأ&سفل", 1476, 206, 86, 51, 14, BS_BITMAP
+    PUSHBUTTON "&حذف", 1477, 141, 215, 60, 14
+    CONTROL "", 1479, "STATIC", SS_ETCHEDHORZ, 7, 233, 249, 1
+    PUSHBUTTON "موافق", 1, 132, 242, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 196, 242, 60, 14
+END
+
+1467 DIALOGEX 6, 18, 263, 263
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "نص النموذج", 1469, 7, 7, 197, 8
+    EDITTEXT 1470, 7, 17, 193, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "إ&ضافة", 1471, 76, 36, 60, 14
+    PUSHBUTTON "ا&ستبدال", 1472, 141, 36, 60, 14
+    LTEXT "نص النموذج", 1473, 7, 57, 193, 8
+    LISTBOX 1474, 7, 68, 193, 135, WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "لأ&على", 1475, 206, 68, 51, 14, BS_BITMAP | WS_GROUP
+    PUSHBUTTON "لأ&سفل", 1476, 206, 86, 51, 14, BS_BITMAP
+    PUSHBUTTON "&حذف", 1477, 141, 204, 60, 14
+    AUTOCHECKBOX "نص النموذج", 1478, 7, 225, 249, 10, BS_TOP | BS_MULTILINE
+    PUSHBUTTON "موافق", 1, 132, 242, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 196, 242, 60, 14
+END
+
+1468 DIALOGEX 6, 18, 263, 263
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "نص النموذج", 1469, 7, 5, 249, 8
+    EDITTEXT 1470, 7, 17, 249, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "إ&ضافة", 1471, 132, 36, 60, 14
+    PUSHBUTTON "ا&ستبدال", 1472, 196, 36, 60, 14
+    LTEXT "نص النموذج", 1473, 7, 55, 251, 8
+    LISTBOX 1474, 7, 68, 249, 140, LBS_STANDARD | WS_TABSTOP
+    PUSHBUTTON "&حذف", 1477, 196, 214, 60, 14, WS_GROUP
+    CONTROL "", 1479, "STATIC", SS_ETCHEDHORZ, 7, 233, 249, 1
+    PUSHBUTTON "موافق", 1, 132, 242, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 196, 242, 60, 14
+END
+
+1469 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTORADIOBUTTON "الطلب الهاتفي لشبكة &خاصة.", 1488, 24, 9, 116, 10, NOT WS_TABSTOP
+    AUTORADIOBUTTON "الاتصال بشبكة خاصة &عبر الإنترنت.", 1489, 24, 34, 206, 10, NOT WS_TABSTOP
+    AUTORADIOBUTTON "الا&تصال مباشرة بكمبيوتر آخر.", 1490, 24, 59, 157, 10, NOT WS_TABSTOP
+    AUTORADIOBUTTON "الاتصال بالشبكة عبر ال&نطاق العريض", 1491, 24, 83, 273, 10, NOT WS_TABSTOP
+    LTEXT "الاتصال باستخدام خط الهاتف (مودم أو ISDN).", -1, 45, 21, 156, 8
+    LTEXT "إنشاء اتصال شبكة ظاهرية خاصة (VPN) أو نفق عبر الإنترنت.", -1, 45, 46, 266, 8
+    LTEXT "الاتصال باستخدام المنفذ التسلسلي أو المتوازي أو منفذ الأشعة تحت الحمراء.", -1, 45, 71, 266, 8
+    LTEXT "الاتصال عبر اتصال النطاق العريض.", -1, 45, 95, 266, 8
+END
+
+1480 DIALOGEX 0, 0, 230, 61
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "محرر أرقام الهواتف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&أدخل رقم الهاتف الجديد:", 1481, 7, 7, 218, 8
+    EDITTEXT 1482, 7, 17, 217, 15, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", 1, 99, 40, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 163, 40, 60, 14
+END
+
+1481 DIALOGEX 0, 0, 321, 157
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "معالج الاتصال الجديد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اكتب اسم حساب موفر خدمة الإنترنت وكلمة المرور، ثم دوّن هذه المعلومات واحفظها في مكان آمن. (إذا نسيت اسم حساب أو كلمة مرور موجودة، فاتصل بموفر خدمة الإنترنت.)", 1689, 10, 4, 308, 25
+    LTEXT "اسم الم&ستخدم:", 1636, 23, 35, 89, 15
+    EDITTEXT 1614, 115, 34, 190, 15, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", 1637, 23, 55, 90, 13
+    EDITTEXT 1615, 115, 54, 190, 15, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&تأكيد كلمة المرور:", 1638, 23, 74, 88, 13
+    EDITTEXT 1616, 115, 73, 190, 15, ES_PASSWORD | ES_AUTOHSCROLL
+    AUTOCHECKBOX "ا&ستخدام اسم الحساب وكلمة المرور هذين عندما يتصل أي شخص بالإنترنت من هذا الكمبيوتر", 1596, 23, 91, 291, 17, BS_LEFT | BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "&جعل هذا اتصال الإنترنت الافتراضي", 1595, 23, 112, 288, 14
+    AUTOCHECKBOX "&تشغيل جدار حماية اتصال الإنترنت لهذا الاتصال", 1682, 23, 133, 290, 14
+END
+
+1660 DIALOGEX 0, 0, 258, 78
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "جدار حماية اتصال الإنترنت"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 32515, -1, 7, 7, 20, 20
+    LTEXT "قد يؤدي إيقاف تشغيل جدار حماية اتصال الإنترنت إلى تعريض الكمبيوتر للوصول غير المصرح به عبر الإنترنت. هل تريد بالتأكيد إيقاف تشغيله؟", -1, 44, 5, 212, 24
+    AUTOCHECKBOX "&عدم إظهار مربع الحوار هذا مرة أخرى", 1662, 42, 40, 210, 10
+    DEFPUSHBUTTON "&نعم", 6, 74, 60, 50, 14
+    PUSHBUTTON "&لا", 7, 128, 60, 50, 14
+END
+
+7000 DIALOGEX 0, 0, 215, 103
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "اسم الم&ستخدم:", -1, 7, 8, 90, 12, SS_CENTERIMAGE
+    EDITTEXT 7001, 101, 7, 108, 14, ES_AUTOHSCROLL
+    LTEXT "الاسم ال&كامل:", -1, 7, 26, 90, 12
+    EDITTEXT 7002, 101, 25, 108, 14, ES_AUTOHSCROLL
+    LTEXT "&كلمة المرور:", -1, 7, 44, 90, 12
+    EDITTEXT 7003, 101, 43, 108, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    LTEXT "&تأكيد كلمة المرور:", -1, 7, 62, 91, 12
+    EDITTEXT 7004, 101, 61, 108, 14, ES_PASSWORD | ES_AUTOHSCROLL
+    PUSHBUTTON "موافق", 1, 84, 82, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 149, 82, 60, 14
+END
+
+7005 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_CONTEXTHELP | WS_CHILD | WS_CAPTION
+CAPTION "معاودة الاتصال"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTORADIOBUTTON "&عدم السماح بمعاودة الاتصال", 7009, 9, 7, 219, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "ال&سماح للمتصل بتعيين رقم معاودة الاتصال", 7006, 9, 20, 218, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    AUTORADIOBUTTON "استخدام رقم معاودة الاتصال التالي &دائمًا:", 7007, 9, 34, 217, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    EDITTEXT 7008, 19, 49, 204, 14, ES_AUTOHSCROLL | WS_GROUP
+END
+
+7010 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_CONTEXTHELP | WS_CHILD | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "الاتصالات الواردة", -1, 7, 4, 214, 110, WS_GROUP
+    LTEXT "السماح بالاتصالات الواردة على هذه الأجهزة.", -1, 17, 17, 195, 8
+    LTEXT "الأ&جهزة:", -1, 17, 29, 29, 8
+    CONTROL "", 7011, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x00004405, 17, 41, 193, 47, WS_EX_CLIENTEDGE
+    AUTOCHECKBOX "&تمكين الارتباط المتعدد", 7012, 17, 96, 121, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    PUSHBUTTON "&خصائص", 7013, 145, 94, 65, 14, WS_GROUP
+    GROUPBOX "الشبكة الظاهرية الخاصة", -1, 6, 122, 214, 49, WS_GROUP
+    AUTOCHECKBOX "ال&سماح للآخرين بإجراء اتصالات خاصة بالكمبيوتر عبر نفق في الإنترنت أو في شبكة أخرى", 7014, 17, 137, 195, 27, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTOCHECKBOX "إ&ظهار رمز في منطقة الإعلامات عند الاتصال", 7015, 12, 184, 209, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+END
+
+7016 DIALOGEX 0, 0, 265, 190
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "خصائص TCP/IP الواردة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "الوصول إلى الشبكة", -1, 6, 5, 252, 32
+    AUTOCHECKBOX "السماح لل&متصلين بالوصول إلى الشبكة المحلية", 7017, 20, 20, 228, 9, BS_LEFT | BS_TOP | BS_MULTILINE
+    GROUPBOX "تعيين عناوين TCP/IP", -1, 6, 42, 250, 122
+    AUTORADIOBUTTON "&تعيين عناوين TCP/IP تلقائيًا باستخدام DHCP", 7019, 20, 54, 231, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "ت&حديد عناوين TCP/IP", 7020, 20, 71, 231, 10, BS_TOP | BS_MULTILINE
+    LTEXT "&من:", -1, 29, 88, 53, 8
+    CONTROL "", 7018, "RASIPADDRESS", WS_GROUP | WS_TABSTOP, 90, 85, 103, 13
+    LTEXT "إ&لى:", -1, 29, 105, 53, 8
+    CONTROL "", 7021, "RASIPADDRESS", WS_GROUP | WS_TABSTOP, 90, 102, 103, 13
+    LTEXT "الإجمالي:", -1, 29, 124, 53, 10
+    LTEXT "", 7024, 90, 121, 150, 14, 0, WS_EX_STATICEDGE
+    AUTOCHECKBOX "ال&سماح للكمبيوتر المتصل بتحديد عنوان IP الخاص به", 7022, 20, 144, 231, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    DEFPUSHBUTTON "موافق", 1, 133, 169, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 197, 169, 60, 14
+END
+
+7025 DIALOGEX 0, 0, 250, 157
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "خصائص IPX الواردة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "الوصول إلى الشبكة", -1, 8, 6, 234, 32
+    AUTOCHECKBOX "السماح لل&متصلين بالوصول إلى الشبكة المحلية", 7032, 18, 19, 194, 12, BS_LEFT | BS_TOP | BS_MULTILINE
+    GROUPBOX "تعيين رقم الشبكة", -1, 8, 43, 234, 87
+    AUTOCHECKBOX "&تعيين رقم الشبكة نفسه لكل أجهزة الكمبيوتر", 7028, 17, 56, 203, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "تعي&ين أرقام الشبكة تلقائيًا", 7026, 28, 68, 191, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "&تحديد أرقام الشبكة:", 7027, 28, 81, 189, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    EDITTEXT 7029, 40, 92, 154, 14, ES_UPPERCASE | WS_GROUP
+    AUTOCHECKBOX "ال&سماح للمتصلين بتحديد أرقام العقد الخاصة بهم", 7031, 17, 113, 208, 11, BS_TOP | BS_MULTILINE | WS_GROUP
+    DEFPUSHBUTTON "موافق", 1, 116, 136, 60, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", 2, 181, 136, 60, 14
+END
+
+7033 DIALOGEX 0, 0, 220, 50
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "خصائص البروتوكول الوارد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    AUTOCHECKBOX "السماح لل&متصلين بالوصول إلى الشبكة المحلية", 7034, 7, 7, 208, 18, BS_LEFT | BS_TOP | BS_MULTILINE
+    DEFPUSHBUTTON "موافق", 1, 86, 30, 60, 14
+    PUSHBUTTON "إلغاء الأمر", 2, 151, 30, 60, 14
+END
+
+7035 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "الاتصال بالشبكة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "مكونات ال&شبكة:", -1, 7, 7, 217, 9
+    CONTROL "", 7036, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000440D, 7, 17, 215, 89, WS_EX_CLIENTEDGE
+    PUSHBUTTON "ت&ثبيت...", 7037, 9, 110, 67, 14, WS_GROUP
+    PUSHBUTTON "إ&لغاء التثبيت", 7038, 80, 110, 67, 14, WS_GROUP
+    PUSHBUTTON "&خصائص", 7039, 153, 110, 67, 14, WS_GROUP
+    GROUPBOX "الوصف", -1, 7, 138, 213, 69
+    LTEXT "<وصف البروتوكول>", 7040, 17, 150, 193, 48
+END
+
+7042 DIALOGEX 0, 0, 230, 215
+STYLE DS_SHELLFONT | DS_CONTEXTHELP | WS_CHILD | WS_CAPTION
+CAPTION "المستخدمون"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ال&مستخدمون المسموح لهم بالاتصال:", -1, 7, 5, 213, 8
+    CONTROL "", 7043, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x0000440D, 7, 19, 214, 83, WS_EX_CLIENTEDGE
+    PUSHBUTTON "&جديد...", 7044, 7, 107, 67, 14, WS_GROUP
+    PUSHBUTTON "&حذف", 7045, 80, 107, 67, 14, WS_GROUP
+    PUSHBUTTON "&خصائص", 7046, 153, 107, 67, 14, WS_GROUP
+    AUTOCHECKBOX "&طلب تأمين كل المستخدمين لكلمات المرور والبيانات الخاصة بهم.", 7048, 8, 151, 217, 12, BS_TOP | BS_MULTILINE
+    AUTOCHECKBOX "ال&سماح دائمًا للأجهزة المتصلة مباشرة مثل أجهزة الكمبيوتر الكفية بالاتصال دون تقديم كلمة مرور.", 7049, 8, 169, 217, 23, BS_TOP | BS_MULTILINE
+    LTEXT "لاحظ أن عوامل أخرى، مثل حساب مستخدم معطّل، قد تؤثر على قدرة المستخدم على الاتصال.", -1, 9, 126, 212, 23
+END
+
+7049 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد خانة الاختيار بجانب كل مستخدم يجب السماح له بالاتصال بهذا الكمبيوتر. لاحظ أن عوامل أخرى، مثل حساب مستخدم معطّل، قد تؤثر على قدرة المستخدم على الاتصال.", -1, 10, 1, 275, 27
+    LTEXT "ال&مستخدمون المسموح لهم بالاتصال:", -1, 10, 28, 275, 8
+    CONTROL "", 7043, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x0000440D, 10, 42, 275, 73
+    PUSHBUTTON "إ&ضافة...", 7044, 10, 122, 65, 14, WS_GROUP
+    PUSHBUTTON "إ&زالة", 7045, 79, 122, 65, 14, WS_GROUP
+    PUSHBUTTON "&خصائص", 7046, 147, 122, 65, 14, WS_GROUP
+END
+
+7050 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد خانة الاختيار بجانب كل جهاز تريد استخدامه للاتصالات الواردة.", -1, 10, 4, 299, 10
+    LTEXT "أجهزة الا&تصال:", -1, 10, 16, 275, 8
+    CONTROL "", 7011, "SYSLISTVIEW32", WS_BORDER | WS_GROUP | WS_TABSTOP | 0x0000440D, 10, 26, 297, 87
+    PUSHBUTTON "&خصائص", 7013, 243, 120, 65, 14, WS_GROUP
+END
+
+7051 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "حدد خانة الاختيار بجانب كل نوع من برامج الشبكة يجب تمكينه للاتصالات الواردة.", -1, 10, 1, 288, 20
+    LTEXT "&برامج الشبكة:", -1, 10, 24, 274, 8
+    CONTROL "", 7036, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000440D, 10, 34, 286, 33
+    PUSHBUTTON "ت&ثبيت...", 7037, 108, 71, 60, 14, WS_GROUP
+    PUSHBUTTON "إ&لغاء التثبيت", 7038, 172, 71, 60, 14, WS_GROUP
+    PUSHBUTTON "&خصائص", 7039, 236, 71, 60, 14, WS_GROUP
+    LTEXT "<وصف البروتوكول>", 7040, 21, 105, 273, 38
+    LTEXT "الوصف:", -1, 21, 95, 275, 8
+END
+
+7052 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "لا تكون الاتصالات الظاهرية الخاصة بالكمبيوتر عبر الإنترنت ممكنة إلا إذا كان للكمبيوتر اسم أو عنوان IP معروف على الإنترنت.", -1, 10, 4, 290, 20
+    AUTORADIOBUTTON "ال&سماح بالاتصالات الظاهرية الخاصة", 7053, 29, 63, 265, 10, BS_TOP | BS_MULTILINE | WS_GROUP
+    AUTORADIOBUTTON "&عدم السماح بالاتصالات الظاهرية الخاصة", 7054, 29, 78, 265, 10, BS_TOP | BS_MULTILINE | NOT WS_TABSTOP
+    LTEXT "هل تريد السماح بالاتصالات الظاهرية الخاصة بهذا الكمبيوتر؟", -1, 17, 49, 275, 8
+    LTEXT " إذا سمحت باتصالات VPN، فسيعدّل LiberNT جدار حماية اتصال الإنترنت للسماح للكمبيوتر بإرسال حزم VPN واستلامها.", -1, 10, 25, 293, 25
+END
+
+7055 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "ال&جهاز لهذا الاتصال:", -1, 23, 24, 275, 8
+    COMBOBOX 7056, 22, 36, 275, 125, CBS_DROPDOWNLIST | WS_VSCROLL | NOT WS_TABSTOP
+    LTEXT "لن تتأثر الأجهزة الأخرى غير الجهاز الذي تحدده ويمكن استخدامها لأغراض أخرى.", -1, 10, 4, 275, 17
+    PUSHBUTTON "&خصائص", 7061, 232, 53, 65, 14, WS_GROUP
+END
+
+7379 DIALOGEX 0, 0, 317, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+END
+
+19900 DIALOGEX 0, 0, 156, 44
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION
+CAPTION "شبكة الطلب الهاتفي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 563, 19901, 10, 10, 18, 20
+    LTEXT "جارٍ انتظار بدء الخدمات...", 19902, 34, 16, 120, 8
+END
+
+STRINGTABLE
+BEGIN
+    187 "&لا، عدم الطلب\0"
+    188 "طلبت أنت (أو أحد البرامج) معلومات من %1. ما الاتصال الذي تريد استخدامه؟\0"
+    189 "إضافة رقم هاتف بديل\0"
+    190 "طلب أول جهاز متوفر فقط\0"
+    191 "طلب كل الأجهزة\0"
+    192 "طلب الأجهزة عند الحاجة فقط\0"
+    193 "أدخل اسم مستخدم وكلمة مرور لهما حق الوصول إلى مجال الشبكة البعيدة.\0"
+    194 "ترجمة عناوين الشبكة (NAT) مثبتة حاليًا كبروتوكول توجيه،\nويجب إزالتها قبل تمكين مشاركة اتصال الإنترنت.\nلإزالة ترجمة عناوين الشبكة، افتح الأداة الإضافية لإدارة التوجيه والوصول البعيد\nووسّع إدخال جهاز التوجيه في الجزء الأيمن.\nاحذف بروتوكول التوجيه لترجمة عناوين الشبكة من قائمة بروتوكولات\nتوجيه IP.\0"
+    195 "يجب أن يحتوي رمز المنطقة على الأرقام من 0 إلى 9 فقط.\0"
+    196 "يجب أن يحتوي اسم الإدخال على حرف واحد على الأقل غير المسافة ولا يمكن أن يبدأ بنقطة. اختر اسمًا مختلفًا.\0"
+    197 "يجب اختيار قيمة من %1 إلى %2 لهذا الحقل.\0"
+    198 "تعذّر تحميل ملف DLL لتكوين المصادقة المخصصة. تأكد من تثبيت حزمة المصادقة المخصصة بشكل صحيح.\0"
+    199 "أنشأ جهاز التوجيه متعدد البروتوكولات الاتصال المحدد.\nاستخدم أداة 'إدارة التوجيه وRAS' لقطع الاتصال.\0"
+    200 "التعليق\0"
+    201 "فشل تكوين حزمة المصادقة المخصصة.\0"
+    202 "TCP/IP غير مثبت أو معطّل للتوجيه والوصول البعيد. في لوحة التحكم، ابدأ الشبكة، وانتقل إلى صفحة الخدمات، واختر خصائص 'خدمة التوجيه والوصول البعيد'، واضغط على الزر الشبكة.\0"
+    203 "IPX غير مثبت أو معطّل للتوجيه والوصول البعيد. يمكنك تثبيت IPX أو تمكينه بعرض خصائص أي اتصال في المجلد ""الاتصالات"".\0"
+    204 "هل تريد إزالة الجهاز (الأجهزة) المحدد من القائمة؟\0"
+    205 "هل تريد حذف %1 من دفتر الهاتف؟\0"
+    206 "هل تريد قطع الاتصال بـ %1؟\0"
+    207 "يوجد ملف باسم %1 بالفعل. هل تريد الكتابة فوقه؟\0"
+    208 "تم العثور على أخطاء في بناء الجملة في البرنامج النصي. هل تريد عرض سجل الأخطاء؟\0"
+    209 "'%1' متصل الآن.\0"
+    210 "انقر بزر الماوس الأيمن فوق مراقب شبكة الطلب الهاتفي في شريط المهام لقطع الاتصال أو التحقق من حالته.\0"
+    212 "تم الاتصال بنجاح.\0"
+    213 "يجب تهيئة أسلوب المصادقة المخصص المحدد بالضغط على خصائص.\0"
+    214 "lnk\0"
+    215 "ملفات اختصارات الطلب الهاتفي (*.rnk)\0"
+    216 "*.rnk\0"
+    217 "إنشاء اختصار طلب هاتفي\0"
+    218 "فشل الارتباط بـ %1. إعادة الاتصال معلقة...\0"
+    219 "لا يمكن استرداد معلومات الإطارات.\0"
+    220 "لا يمكن استرداد معلومات المنفذ.\0"
+    221 "لا يمكن استرداد معلومات الإسقاط.\0"
+    222 "لا يمكن تحميل قائمة الاتصالات.\0"
+    223 "العميل:\0"
+    224 "التفاصيل\0"
+    225 "الجهاز:\0"
+    226 "الشبكة:\0"
+    227 "(غير متصل)\0"
+    228 "ا&تصال...\0"
+    229 "&قطع الاتصال\0"
+    230 "اتصال طلب هاتفي\0"
+    231 "تم تعيين تكوين المودم إلى الإعدادات الافتراضية\0"
+    232 "COM1\0"
+    233 "جهاز التوجيه البعيد\0"
+    234 "مودم أو جهاز\0"
+    235 "أدخل اسم مستخدم لحساب هذه الواجهة على جهاز التوجيه البعيد.\0"
+    236 "يوجد إدخال باسم %1 بالفعل. اختر اسمًا مختلفًا.\0"
+    237 "قد ترغب في السماح بإرسال كلمة المرور دون تشفير.\0"
+    238 "تشفير كلمة المرور\0"
+    239 "المعالج جاهز لإنشاء الاتصال.\0"
+    240 "انتهى\0"
+    241 "رقم ال&هاتف:\0"
+    242 "معاودة الاتصال بي على\0"
+    243 "تحرير رقم الهاتف البديل\0"
+    244 "نظرًا لأن هذا الاتصال نشط حاليًا، لن تصبح بعض الإعدادات سارية المفعول حتى المرة القادمة التي تطلبه فيها.\0"
+    245 "لا توجد اتصالات متوفرة لكل المستخدمين. يجب تسجيل الدخول قبل الطلب.\0"
+    246 "دفتر الهاتف فارغ.\n\nاضغط على موافق لإضافة إدخال.\0"
+    247 "بسبب قيود الاستيراد والتصدير، تشفير البيانات غير متوفر في إصدار LiberNT هذا.\0"
+    248 "أدخل عنوان X.25 في الشاشة التالية.\0"
+    249 "الخطأ %1: %2\0"
+    250 "%1\n\nالخطأ %2: %3\0"
+    251 "%1\n\nالخطأ %2: %3\nالتشخيص: %4\0"
+    252 "%1\n\nالخطأ %2: %3\nرمز الفشل: %4\0"
+    253 "%1\n\nالخطأ %2: %3\n\nاضغط على F1 لمزيد من المعلومات.\0"
+    254 "%1\n\nالخطأ %2: %3\nالاسم: %4\0"
+    255 "%1\n\n%4\0"
+    256 "%1\n\nالخطأ %2: %3\nالاستجابة: %4\0"
+    257 "رمز الفشل: 0x%1\n\0"
+    258 "الاسم: %1\n\0"
+    259 "أبلغ %1 CP عن الخطأ %2: %3\n\0"
+    260 "تم اتصال %1 CP بنجاح.\n\0"
+    261 "يمكنك اختيار بروتوكول الطلب الهاتفي المراد استخدامه.\0"
+    262 "اختيار بروتوكول الطلب الهاتفي\0"
+    263 "اضغط على إنهاء لحفظ '%1'.\0"
+    264 "netcfg.hlp\0"
+    265 "&نقل الرقم الناجح إلى أعلى القائمة عند الاتصال\0"
+    266 "رقم الهاتف ال&جديد:\0"
+    267 "أرقام ال&هواتف:\0"
+    268 "أرقام الهواتف\0"
+    269 "يمكنك إدخال عنوان IP ثابت.\0"
+    270 "عنوان IP\0"
+    271 "بروتوكولات الإنترنت (TCP/IP) غير مثبتة أو معطّلة للوصول البعيد. في لوحة التحكم، ابدأ الشبكة، وانتقل إلى صفحة الخدمات، واختر خصائص 'خدمة الوصول البعيد'، واضغط على الزر الشبكة.\0"
+    272 "TCP/IP\0"
+    273 "IPSec، النهج الافتراضي\0"
+    274 "IPX/SPX أو متوافق\0"
+    275 " (الموقع الحالي)\0"
+    276 "ISDN\0"
+    277 "كل خطوط ISDN المتوفرة متعددة الارتباطات\0"
+    278 "رقمي 64K\0"
+    279 "رقمي 56K\0"
+    280 "صوتي 56K\0"
+    281 "قد تحتاج إلى إجراء خاص قبل الاتصال.\0"
+    282 "اختيار خيارات تسجيل الدخول\0"
+    283 "%d%%\0"
+    284 "رقم الهاتف لـ %s\0"
+    285 "الموقع ال&جديد:\0"
+    286 "ال&مواقع:\0"
+    287 "المواقع\0"
+    288 "هذا هو الجهاز الذي سيتم استخدامه لإجراء الاتصال.\0"
+    289 "تحديد جهاز\0"
+    290 "لا يمكن تجميع خطوط متعددة ما لم تكن تتصل بخادم PPP.\0"
+    291 "المودم\0"
+    292 "المودم غير مثبت.\0"
+    293 "تشفير MS من نقطة إلى نقطة، 128 بت RSA/RC4\0"
+    294 "تشفير MS من نقطة إلى نقطة، 40 بت RSA/RC4\0"
+    295 "خطوط متعددة\0"
+    296 "(اضغط على تكوين للتعيين)\0"
+    297 "يمكنك إدخال عناوين DNS وWINS ثابتة.\0"
+    298 "عناوين خوادم الأسماء\0"
+    299 "RAS من المستوى الأدنى\0"
+    300 "PPP\0"
+    301 "PPP متعدد الارتباطات\0"
+    302 "SLIP\0"
+    303 "NetBEUI\0"
+    304 "تم إنشاء دفتر هاتف شخصي وتهيئته بمحتويات دفتر هاتف النظام.\0"
+    305 "لم يتم تحديد دفتر هاتف بديل.\0"
+    306 "لا يمكن تكوين هذا الجهاز ديناميكيًا.\0"
+    307 "لا يمكن حذف الإدخال لأنه متصل.\0"
+    308 "لم يتم تحديد إدخال. اضغط على الزر جديد لإنشاء إدخال.\0"
+    309 "يجب توفير عنوان IP غير صفري عند تحديد 'تحديد عنوان IP'.\0"
+    310 "عنوان X.25 مطلوب عند تحديد شبكة طلب هاتفي X.25 أو جهاز X.25.\0"
+    311 "(بلا)\0"
+    312 "'%1' موجود بالفعل في القائمة.\0"
+    313 "تأمين كلمة المرور والبيانات\0"
+    314 "لا يمكن تحديد البروتوكول %1 لأنه غير مثبت أو معطّل للوصول البعيد. للتغيير، في لوحة التحكم ابدأ الشبكة، واختر صفحة الخدمات، وخصائص الوصول البعيد، واضغط على الزر الشبكة.\0"
+    315 "لا يمكن حفظ كلمة المرور.\0"
+    316 "لا يمكن عرض البيانات.\0"
+    317 "لا يمكن الحصول على معلومات الطلب التلقائي.\0"
+    318 "لا يمكن تحميل مربع الحوار.\0"
+    319 "لا يمكن تعطيل الوصول المشترك.\0"
+    320 "لا يمكن تحميل صفحة الخصائص.\0"
+    321 "لا يمكن تحميل دفتر الهاتف.\0"
+    322 "لا يمكن تحميل معلومات منفذ إدارة RAS.\0"
+    323 "لا يمكن قراءة تفضيلات المستخدم من السجل.\0"
+    324 "لا يمكن تحميل معلومات البرنامج النصي.\0"
+    325 "لا يمكن عرض script.log باستخدام notepad.exe\0"
+    326 "لا يمكن تحرير switch.inf باستخدام notepad.exe\0"
+    327 "لا يمكن تحميل معلومات TAPI.\0"
+    328 "لا يمكن تحميل معلومات X.25.\0"
+    329 "لا يمكن إنشاء دفتر هاتف جديد.\0"
+    330 "لا يمكن تمكين الوصول المشترك.\0"
+    331 "لا يمكن الاتصال بإدخال دفتر الهاتف.\0"
+    332 "لا يمكن الحصول على مخزن الإرسال/الاستلام المؤقت.\0"
+    333 "لا يمكن الحصول على معلومات الحالة لمنفذ.\0"
+    334 "لا يمكن استرداد معلومات البروتوكول.\0"
+    335 "لا يمكن استلام المخزن المؤقت من الجهاز.\0"
+    336 "لا يمكن إرسال المخزن المؤقت إلى الجهاز.\0"
+    337 "لا يمكن استرداد البيانات.\0"
+    338 "لا يمكن حفظ معلومات TAPI.\0"
+    339 "لا يمكن حفظ البيانات.\0"
+    340 "توقف البرنامج النصي.\0"
+    341 "توقف البرنامج النصي بسبب خطأ. هل تريد عرض سجل الأخطاء؟\0"
+    342 "لا يمكن تعيين معلومات الطلب التلقائي.\0"
+    343 "لا يمكن حذف كلمة المرور المحفوظة.\0"
+    344 "لا يمكن كتابة دفتر الهاتف.\0"
+    345 "جارٍ كتابة التفضيلات في السجل\0"
+    346 "لا يمكن كتابة ملف الاختصار.\0"
+    347 "موافق\0"
+    348 "ما رقم هاتف موفر خدمة الإنترنت؟\0"
+    349 "رقم الهاتف المراد طلبه\0"
+    350 "حقلا كلمة المرور وتأكيد كلمة المرور غير متطابقين.\0"
+    351 "حقلا كلمة المرور الجديدة وتأكيد كلمة المرور الجديدة غير متطابقين.\0"
+    352 "pbk\0"
+    353 "ملفات دفتر الهاتف (*.pbk)\0"
+    354 "*.pbk\0"
+    355 "فتح دفتر الهاتف\0"
+    356 "استنساخ إدخال دفتر الهاتف\0"
+    357 "تحرير إدخال دفتر الهاتف\0"
+    358 "إدخال جديد في دفتر الهاتف\0"
+    359 "رقم الهاتف\0"
+    360 "أرقام الهواتف\0"
+    361 "اتصالات الشبكة\0"
+    362 "يجب تحديد بروتوكول شبكة واحد على الأقل.\0"
+    363 "قبل أن تتمكن من الاتصال بخوادم PPP، يجب تثبيت بروتوكول شبكة باستخدام تطبيق الشبكة في لوحة التحكم.\0"
+    364 "البادئة ال&جديدة:\0"
+    365 "ال&بادئات:\0"
+    366 "بادئات أرقام الهواتف\0"
+    367 "لم يتصل بروتوكول شبكة مطلوب واحد أو أكثر بنجاح.\n\n\0"
+    368 "اضغط على قبول لاستخدام الاتصال كما هو، أو على قطع الاتصال لقطعه.\0"
+    369 "إعدادات بروتوكول نقطة إلى نقطة المراد استخدامها عندما يبدأ %1 اتصال طلب عند الحاجة على الواجهة %2:\0"
+    370 "[لتغيير كلمة المرور المحفوظة، انقر هنا]\0"
+    405 "بروتوكول NetBEUI مطلوب للاتصال بخوادم RAS الأقدم.\0"
+    406 "قبل أن تتمكن من الاتصال بخوادم RAS الأقدم، يجب تثبيت بروتوكول NetBEUI. يمكن تثبيت NetBEUI باستخدام تطبيق الشبكة في لوحة التحكم.\0"
+    407 "إعادة ال&طلب\0"
+    408 "اخترت تعطيل وسيلة نقل واحدة أو أكثر. يتطلب ذلك إزالة إدارات التوجيه وبروتوكولات التوجيه لوسائل النقل المعطّلة من واجهة الطلب عند الحاجة هذه.\nانقر فوق نعم إذا كنت تريد المتابعة، أو لا إذا كنت تريد إعادة تمكين وسائل النقل.\0"
+    409 "مشاركة اتصال الإنترنت\0"
+    410 "حساب الطلب الوارد لواجهة الطلب عند الحاجة.\0"
+    411 "يجب الآن تعيين بيانات اعتماد الطلب الصادر التي ستستخدمها الواجهة '%1' عند الاتصال بجهاز التوجيه البعيد. يجب أن تطابق بيانات الاعتماد هذه بيانات اعتماد الطلب الوارد المكوّنة على جهاز التوجيه البعيد. عند الاتصال بجهاز توجيه Win NT4/2000، يجب أن يطابق اسم المستخدم أيضًا اسم واجهة جهاز التوجيه البعيد.\0"
+    412 "mpradmin.hlp\0"
+    413 "&نقل الرقم أو العنوان الناجح إلى أعلى القائمة عند الاتصال\0"
+    414 "رقم الهاتف أو العنوان ال&جديد:\0"
+    415 "أرقام ال&هواتف أو العناوين:\0"
+    416 "الأرقام والعناوين\0"
+    417 "PPP: Win 95/98/NT4/2000، الإنترنت\0"
+    418 "بلا\0"
+    419 "SLIP: اتصال Unix\0"
+    420 "كل الأجهزة متصلة.\0"
+    421 "جارٍ تلقي نتيجة التسجيل...\0"
+    422 "جارٍ إرسال معلومات معاودة الاتصال...\0"
+    423 "جارٍ إرسال كلمة المرور الجديدة...\0"
+    424 "جارٍ حساب سرعة الارتباط...\0"
+    425 "جارٍ التحقق من حالة المصادقة...\0"
+    426 "جارٍ تسجيل الكمبيوتر على الشبكة...\0"
+    427 "جارٍ إعادة محاولة المصادقة...\0"
+    428 "جارٍ التحقق من اسم المستخدم وكلمة المرور...\0"
+    429 "تمت المصادقة.\0"
+    430 "جارٍ الاتصال عبر %1...\0"
+    431 "جارٍ الطلب...\0"
+    432 "جارٍ اتصال أجهزة المودم...\0"
+    433 "جارٍ الاتصال عبر الكابل...\0"
+    434 "جارٍ طلب %1...\0"
+    435 "جارٍ الاتصال عبر X.25 بـ %1...\0"
+    436 "جارٍ ما بعد الاتصال عبر %1...\0"
+    437 "جارٍ ما قبل الاتصال عبر %1...\0"
+    438 "متصل.\0"
+    439 "الجهاز متصل.\0"
+    440 "تم قطع الاتصال.\0"
+    441 "المودم متصل.\0"
+    442 "الكابل متصل.\0"
+    443 "جارٍ فتح المنفذ...\0"
+    444 "X.25 متصل.\0"
+    445 "تم فتح المنفذ.\0"
+    446 "اكتمل ما بعد الاتصال.\0"
+    447 "اكتمل ما قبل الاتصال.\0"
+    448 "جارٍ التحضير لمعاودة الاتصال...\0"
+    449 "جارٍ التحقق من اتصالات بروتوكول الشبكة...\0"
+    450 "جارٍ التحقق من اسم المستخدم وكلمة المرور...\0"
+    451 "متصل، جارٍ تجميع خطوط إضافية\0"
+    452 "حالة غير معروفة.\0"
+    453 "جارٍ انتظار معاودة الاتصال...\0"
+    454 "جارٍ انتظار إعادة تعيين المودم...\0"
+    455 "هل تريد جعل تغيير رقم الهاتف دائمًا؟\0"
+    456 "scp\0"
+    457 "*.scp\0"
+    458 "ملفات البرامج النصية للطلب الهاتفي (*.scp)\0"
+    459 "استعراض البرامج النصية للطلب الهاتفي\0"
+    460 "يجب تحديد مودم أو محوّل واحد على الأقل.\0"
+    461 "رقم الهاتف\0"
+    462 "بروتوكول TCP/IP مطلوب للاتصال بخوادم SLIP.\0"
+    463 "قبل أن تتمكن من الاتصال بخوادم SLIP، يجب تثبيت بروتوكول TCP/IP. يمكن تثبيت TCP/IP باستخدام تطبيق الشبكة في لوحة التحكم.\0"
+    464 "الحالة\0"
+    465 "اللاحقة ال&جديدة:\0"
+    466 "ال&لواحق:\0"
+    467 "لواحق أرقام الهواتف\0"
+    468 "يمكنك المتابعة لاختيار إعدادات خاصة، إذا لزم الأمر.\0"
+    469 "الإعدادات المخصصة\0"
+    470 "محطة أوامر المودم اليدوية\0"
+    471 "المحطة الطرفية بعد الطلب\0"
+    472 "المحطة الطرفية قبل الطلب\0"
+    473 "محطة تسجيل الدخول إلى SLIP\0"
+    474 "10 دقائق\0"
+    475 "10 ثوانٍ\0"
+    476 "ساعة واحدة\0"
+    477 "دقيقة واحدة\0"
+    478 "24 ساعة\0"
+    479 "ساعتان\0"
+    480 "دقيقتان\0"
+    481 "30 دقيقة\0"
+    482 "30 ثانية\0"
+    483 "3 ثوانٍ\0"
+    484 "4 ساعات\0"
+    485 "4 دقائق\0"
+    486 "5 دقائق\0"
+    487 "5 ثوانٍ\0"
+    488 "8 ساعات\0"
+    489 "أبدًا\0"
+    490 "يمكنك جعل الاتصال الجديد متوفرًا لأي مستخدم أو لك فقط.\0"
+    491 "توفر الاتصال\0"
+    492 "هل تريد تجاهل إعدادات الخطوط المتعددة لهذا الإدخال؟\0"
+    493 "جهاز غير متوفر\0"
+    494 "تفضيلات تسجيل الدخول\0"
+    495 "تفضيلات الطلب الهاتفي\0"
+    496 "X.25\0"
+    497 "X.25 PAD\0"
+    498 "يمكنك السماح لأجهزة كمبيوتر أخرى بالوصول إلى الموارد عبر اتصال الطلب الهاتفي هذا.\0"
+    499 "تحديد خادم VPN\0"
+    500 "لا يمكن تمكين الطلب عند الحاجة.\0"
+    501 "ما اسم خادم VPN أو عنوانه؟\0"
+    502 "لا يمكن تعطيل الطلب عند الحاجة.\0"
+    503 "الشبكة العامة\0"
+    504 "يمكن لـ LiberNT التأكد من الاتصال بالشبكة العامة أولاً.\0"
+    505 "VPN1\0"
+    506 "مشاركة اتصال الإنترنت\0"
+    507 "يمكنك السماح لشبكة محلية بالوصول إلى الموارد عبر اتصال الطلب الهاتفي هذا.\0"
+    508 "مضيف أم ضيف؟\0"
+    509 "مشاركة اتصال الإنترنت ممكّنة حاليًا للاتصال '%1'.\n\nسيتم تمكينها الآن للاتصال '%2' بدلاً من ذلك.\0"
+    510 "لتوصيل جهازي كمبيوتر، يجب تعريف الكمبيوتر إما كمضيف أو كضيف.\0"
+    511 "عند تمكين مشاركة اتصال الإنترنت، سيتم تعيين محوّل LAN لاستخدام عنوان IP ‏192.168.0.1. قد يفقد الكمبيوتر الاتصال بأجهزة الكمبيوتر الأخرى على الشبكة. إذا كانت لأجهزة الكمبيوتر الأخرى هذه عناوين IP ثابتة، فيجب تعيينها للحصول على عناوين IP الخاصة بها تلقائيًا. هل تريد بالتأكيد تمكين مشاركة اتصال الإنترنت؟\0"
+    512 "تحديد جهاز\0"
+    513 "هذا هو الجهاز الذي سيتم استخدامه لإجراء الاتصال.\0"
+    514 "ا&تصال\0"
+    515 "ترك الخادم يحدد التشفير\0"
+    516 "تشفير البيانات دائمًا\0"
+    517 "استخدام تشفير بيانات MPPE-40\0"
+    518 "استخدام تشفير بيانات MPPE-128\0"
+    519 "يتطلب تحديد التشفير الحالي مصادقة MS-CHAP أو EAP.\0"
+    520 "رسالة المصادقة المخصصة\0"
+    521 "جارٍ الاتصال بـ %1...\0"
+    522 "اسم الاتصال\0"
+    523 "تلقائي\0"
+    524 "PPTP VPN\0"
+    525 "L2TP IPSec VPN\0"
+    526 "حدد نوع الاتصال.\0"
+    527 "نوع الاتصال\0"
+    528 "hh.exe netcfg.chm::/trouble_all.htm\0"
+    529 "اتصال ظاهري خاص\0"
+    530 "استخدام أي شكل من أشكال المصادقة المطلوبة بما فيها النص الواضح. عدم تشفير البيانات.\0"
+    531 "استخدام أي شكل من أشكال المصادقة التي تتطلب تشفير كلمات المرور. عدم تشفير البيانات.\0"
+    532 "اكتب اسمًا للإدخال.\0"
+    533 "تشفير كلمات المرور والبيانات.\0"
+    534 "اكتب رقم منفذ بين 1 و65535.\0"
+    535 "حدد المصادقة المخصصة وتشفير البيانات باستخدام الزر إعدادات.\0"
+    536 "استخدام أي شكل من أشكال المصادقة التي تتطلب كلمات مرور مشفرة. عدم تشفير البيانات.\0"
+    537 "تشفير كلمات المرور والبيانات.\0"
+    538 "حدد المصادقة المخصصة وتشفير البيانات باستخدام الزر إعدادات.\0"
+    539 "رقم المنفذ مستخدم بالفعل من قبل إدخال آخر.\nأدخل رقم منفذ فريدًا.\0"
+    540 "أدخل منفذًا واحدًا أو أكثر للاستجابات الواردة.\0"
+    541 "حدد الإدخال المراد حذفه.\0"
+    542 "ثانية واحدة\0"
+    543 "حدد الإدخال المراد تعديله.\0"
+    549 "ما اسم الكمبيوتر الآخر الذي تتصل به؟\0"
+    576 "20 دقيقة\0"
+    579 "حدد اسمًا لهذا الاتصال بمكان عملك.\0"
+    581 "إعدادات تطبيقات الشبكة\0"
+    582 "اكتب اسمًا لهذا الاتصال في المربع التالي.\0"
+    583 "اكتب اسم الكمبيوتر الآخر في المربع التالي.\0"
+    584 "اكتب اسم موفر خدمة الإنترنت في المربع التالي.\0"
+    585 "ما اسم الخدمة التي توفر اتصال الإنترنت؟\0"
+    586 "اكتب عنوان IP لكمبيوتر الخادم على الشبكة الخاصة.\0"
+    587 "الإعدادات المتقدمة\0"
+    588 "يبدأ اسم الإدخال بنقطة أو يحتوي على بعض الأحرف غير الصالحة.\nاختر اسمًا مختلفًا.\0"
+    589 "خصائص\0"
+    1512 "منفذ الاتصالات\0"
+    1523 " قناة\0"
+    1526 "البطاقات الذكية\0"
+    1527 "يمكنك استخدام البطاقة الذكية مع هذا الاتصال.\0"
+    1528 "اتصال مباشر\0"
+    1529 "حدد جهازًا لهذا الاتصال.\0"
+    1530 "Verdana Bold\0"
+    1531 "12\0"
+    1532 "نوع الاتصال\0"
+    1533 "حدد نوع واجهة الطلب عند الحاجة التي تريد إنشاءها.\0"
+    1534 "تحديد جهاز\0"
+    1535 "هذا هو الجهاز الذي سيتم استخدامه لإجراء الاتصال.\0"
+    1536 "رقم الهاتف\0"
+    1537 "أدخل رقم هاتف الخادم البعيد أو جهاز التوجيه الذي تتصل به.\0"
+    1538 "نوع VPN\0"
+    1539 "حدد نوع واجهة VPN التي تريد إنشاءها.\0"
+    1540 "عنوان الوجهة\0"
+    1541 "ما اسم جهاز التوجيه البعيد أو عنوانه؟\0"
+    1544 "عنوان IP\0"
+    1545 "تكوين عنوان IP لجهاز التوجيه هذا لهذه الواجهة.\0"
+    1546 "عناوين خوادم الأسماء\0"
+    1547 "تكوين عناوين DNS وWINS لاستخدامها بواسطة هذه الواجهة.\0"
+    1548 "البرمجة النصية لجهاز التوجيه\0"
+    1549 "يمكنك إعداد برمجة نصية للاتصال بجهاز التوجيه البعيد.\0"
+    1550 "بيانات اعتماد الطلب الوارد\0"
+    1551 "تكوين اسم المستخدم وكلمة المرور اللذين سيستخدمهما جهاز التوجيه البعيد عند الطلب إلى هذا الخادم.\0"
+    1552 "بيانات اعتماد الطلب الصادر\0"
+    1553 "تكوين اسم المستخدم وكلمة المرور المراد استخدامهما عند الاتصال بجهاز التوجيه البعيد.\0"
+    1554 "اسم الواجهة\0"
+    1555 "حدد الاسم الذي ستُعرف به هذه الواجهة الجديدة.\0"
+    1556 "لا توجد أجهزة متوفرة\0"
+    1557 "يوجد حساب مستخدم باسم %1 بالفعل على الكمبيوتر المحلي. هل يجب تكوين واجهة الطلب عند الحاجة لاستخدام حساب المستخدم هذا؟\0"
+    1558 "لا توجد إعدادات بروتوكول أمان لاتصالات خادم SLIP.\0"
+    1559 "السماح بكلمة مرور غير آمنة\0"
+    1560 "طلب كلمة مرور آمنة\0"
+    1561 "استخدام البطاقة الذكية\0"
+    1562 "يجب تحديد بروتوكول مصادقة كلمة مرور واحد على الأقل.\0"
+    1563 "لا يُسمح بالتشفير (سيقطع الخادم الاتصال إذا كان يتطلب التشفير)\0"
+    1564 "تشفير اختياري (الاتصال حتى بدون تشفير)\0"
+    1565 "طلب التشفير (قطع الاتصال إذا رفض الخادم)\0"
+    1566 "تشفير بأقصى قوة (قطع الاتصال إذا رفض الخادم)\0"
+    1567 " (التشفير ممكّن)\0"
+    1568 "معلومات حساب الإنترنت\0"
+    1569 "ستحتاج إلى اسم حساب وكلمة مرور لتسجيل الدخول إلى حساب الإنترنت.\0"
+    1570 "لا توفر حزمة EAP المحددة مفاتيح تشفير. حدد حزمة EAP توفر مفاتيح أو حدد عدم التشفير.\0"
+    1571 "يتطلب تحديد التشفير الحالي EAP أو أحد إصدارات أساليب أمان تسجيل الدخول MS-CHAP.\0"
+    1572 "البروتوكولات والأمان\0"
+    1573 "حدد وسائل النقل وخيارات الأمان لهذا الاتصال.\0"
+    1574 "تتضمن البروتوكولات التي حددتها PAP وSPAP و/أو CHAP. إذا تم التفاوض على أحدها، فلن يحدث تشفير للبيانات. هل تريد الاحتفاظ بهذه الإعدادات؟\0"
+    1575 "للاتصال بـ '%1'، يجب أن تكون متصلاً أولاً بـ '%2'. هل تريد الاتصال بـ '%2' الآن؟\0"
+    1576 "جارٍ الاتصال عبر كابل متوازٍ...\0"
+    1577 "جارٍ الاتصال عبر الأشعة تحت الحمراء...\0"
+    1578 "الكابل المتوازي متصل.\0"
+    1579 "الأشعة تحت الحمراء متصلة.\0"
+    1580 "تم تكوين هذا الاتصال لاستخدام قوة تشفير بيانات غير مدعومة من البرامج المثبتة. تمت إعادة تعيين خصائص الأمان لهذا الاتصال إلى قوى التشفير المتوفرة.\0"
+    1581 "&نوع VPN:\0"
+    1582 "أدخل اسم مستخدم.\0"
+    1583 "سيتم حفظ اسم المستخدم وكلمة المرور هذين لاستخدامك الخاص. يوجد بالفعل اسم مستخدم وكلمة مرور محفوظان لكل المستخدمين الآخرين لهذا الاتصال. هل تريد حذف اسم المستخدم وكلمة المرور المحفوظين لكل المستخدمين الآخرين؟\0"
+    1584 "على سبيل المثال، يمكنك كتابة اسم مكان عملك أو اسم خادم ستتصل به.\0"
+    1585 "معلومات الحساب\0"
+    1586 "عناصر التحكم في صفحة الخصائص هذه معطّلة لأنه يجب إعادة تشغيل النظام أولاً قبل إجراء أي تغييرات في التكوين.\0"
+    1587 "عناصر التحكم في صفحة الخصائص هذه معطّلة لأن صفحة خصائص شبكة أخرى أو أكثر مفتوحة بالفعل. لاستخدام عناصر التحكم هذه، أغلق كل صفحات الخصائص هذه ثم أعد فتح هذه الصفحة.\0"
+    1588 "بعض عناصر التحكم في صفحة الخصائص هذه معطّلة لأنه ليست لديك امتيازات كافية للوصول إليها.\0"
+    1589 "تم تلقي الرسالة التالية من موفر الخدمة:\r\n\r\n%1\0"
+    1590 "إعادة الاتصال بـ %1\0"
+    1591 "اسم الخدمة\0"
+    1592 "ما اسم الخدمة التي توفر اتصال النطاق العريض؟\0"
+    1593 "ستحتاج إلى اسم حساب وكلمة مرور لتسجيل الدخول إلى حسابك\0"
+    1594 "PPPOE1-0\0"
+    1595 "بروتوكول نقطة إلى نقطة عبر Ethernet ‏(PPPoE)\0"
+    1596 "نوع اتصال النطاق ال&عريض المراد إجراؤه:\0"
+    1611 "اتصال النطاق العريض\0"
+    1612 "حددت استخدام مفتاح مشترك مسبقًا لكنك لم تُدخله.\nأدخل مفتاحًا مشتركًا مسبقًا.\0"
+    1613 "لا يمكن تثبيت بيانات الاعتماد\0"
+    1634 "نظرًا لتعطيل خدمة Windows Management Instrumentation (WMI)، لا يستطيع LiberNT عرض خصائص هذا الاتصال أو الشبكة المنزلية.\n\nلتكوين خصائص هذا الاتصال أو الشبكة المنزلية، يجب أولاً تمكين خدمة WMI. للقيام بذلك، في الأدوات الإدارية في لوحة التحكم، انقر نقرًا مزدوجًا فوق الخدمات، وانقر بزر الماوس الأيمن فوق Windows Management Instrumentation، ثم انقر فوق بدء.\0"
+    1635 "لا يستطيع LiberNT عرض خصائص هذا الاتصال. قد تكون معلومات Windows Management Instrumentation (WMI) تالفة. لتصحيح ذلك، استخدم استعادة النظام لاستعادة LiberNT إلى وقت سابق (يسمى نقطة استعادة). توجد استعادة النظام في مجلد أدوات النظام في البرامج الملحقة.\0"
+    1646 "السماح بطلب الصدى الوارد\0"
+    1647 "السماح بطلب الطابع الزمني الوارد\0"
+    1648 "السماح بطلب القناع الوارد\0"
+    1649 "السماح بطلب جهاز التوجيه الوارد\0"
+    1650 "السماح برسالة تعذّر الوصول إلى الوجهة الصادرة\0"
+    1651 "السماح بإخماد المصدر الصادر\0"
+    1652 "السماح بمشكلة المعلمة الصادرة\0"
+    1653 "السماح بتجاوز الوقت الصادر\0"
+    1654 "السماح بإعادة التوجيه\0"
+    1655 "log\0"
+    1656 "*.log\0"
+    1657 "ملفات سجل جدار الحماية (*.log)\0"
+    1658 "استعراض\0"
+    1663 "تحديد اتصال شبكة خاصة\0"
+    1664 "لتمكين مشاركة اتصال الإنترنت يجب تحديد اتصال للشبكة الخاصة. حدد اتصالاً من قائمة الاتصالات المتوفرة.\0"
+    1665 "سيتم تكرار الرسائل المرسلة إلى هذا الكمبيوتر إلى المرسل. يُستخدم هذا عادةً لاستكشاف الأخطاء وإصلاحها، على سبيل المثال، لاختبار الاتصال بجهاز (ping).\0"
+    1666 "يمكن الإقرار باستلام البيانات المرسلة إلى هذا الكمبيوتر برسالة تأكيد تشير إلى وقت استلام البيانات.\0"
+    1667 "سيستمع هذا الكمبيوتر إلى طلبات المزيد من المعلومات عن الشبكة العامة التي يتصل بها ويستجيب لها.\0"
+    1668 "سيستجيب هذا الكمبيوتر لطلبات المعلومات عن المسارات التي يتعرف عليها.\0"
+    1669 "سيتم تجاهل البيانات المرسلة عبر الإنترنت التي تفشل في الوصول إلى هذا الكمبيوتر بسبب خطأ، وسيتم الإقرار بها برسالة ""تعذّر الوصول إلى الوجهة"" تشرح الفشل.\0"
+    1670 "عندما لا تستطيع قدرة هذا الكمبيوتر على معالجة البيانات الواردة مواكبة معدل الإرسال، سيتم إسقاط البيانات وسيُطلب من المرسل الإبطاء.\0"
+    1671 "عندما يتجاهل هذا الكمبيوتر بيانات تلقاها بسبب رأس به مشكلة، فسيرد على المرسل برسالة خطأ ""رأس غير صالح"".\0"
+    1672 "عندما يتجاهل هذا الكمبيوتر إرسال بيانات غير مكتمل لأن الإرسال الكامل تطلب وقتًا أكثر من المسموح به، فسيرد على المرسل برسالة ""انتهى الوقت"".\0"
+    1673 "سيتم إعادة توجيه البيانات المرسلة من هذا الكمبيوتر إذا تغير المسار الافتراضي.\0"
+    1675 "القيمة التي تم إدخالها لحجم ملف السجل غير صالحة. أدخل قيمة بين 1 و32767 كيلوبايت.\0"
+    1685 "ليس لدى حساب المستخدم الخاص بك إذن لاستخدام هذا الاتصال. يحدث ذلك عادةً لأنك مسجّل الدخول كضيف.\0"
+    1686 "اكتب اسم حساب وكلمة مرور. (إذا نسيت اسم حساب أو كلمة مرور موجودة، فاتصل بمسؤول الشبكة.)\0"
+    1687 "ا&سم الكمبيوتر\0"
+    1688 "ا&سم موفر خدمة الإنترنت\0"
+    1689 "ا&سم الشركة\0"
+    1690 "ما رقم الهاتف الذي ستستخدمه لإجراء هذا الاتصال؟\n\0"
+    7301 "خصائص TCP/IP الواردة\0"
+    7302 "يجب اختيار قيمة من %1 إلى %2 لهذا الحقل.\0"
+    7306 "خطأ في الاتصالات الواردة\0"
+    7307 "خطأ عام في الاتصالات الواردة\0"
+    7308 "الاتصالات الواردة\0"
+    7309 "خطأ في شبكة الاتصالات الواردة\0"
+    7310 "خطأ في حالة الارتباط المتعدد للاتصالات الواردة\0"
+    7311 "خطأ في الاتصالات الواردة\0"
+    7312 "خطأ في تهيئة الاتصالات الواردة\0"
+    7313 "خطأ في خصائص TCP/IP للاتصالات الواردة\0"
+    7314 "خطأ في خصائص IPX للاتصالات الواردة\0"
+    7315 "خطأ في الاتصالات الواردة\0"
+    7316 "عام\0"
+    7317 "الجهاز\0"
+    7318 "قاعدة بيانات متنوعة\0"
+    7319 "قاعدة بيانات المستخدمين\0"
+    7320 "قاعدة بيانات البروتوكولات\0"
+    7321 "يجب إدخال اسم تسجيل دخول للمستخدم الجديد أو الضغط على إلغاء الأمر.\0"
+    7322 "كلمة المرور التي أدخلتها قصيرة جدًا.\0"
+    7323 "كلمتا المرور اللتان أدخلتهما غير متطابقتين. أعد إدخالهما.\0"
+    7324 "حدث خطأ داخلي.\0"
+    7325 "Listview\0"
+    7326 "حدث خطأ أثناء محاولة تثبيت التغييرات التي أجريتها على قاعدة بيانات المستخدمين المحلية.\0"
+    7327 "ليست لديك امتيازات كافية لإضافة مستخدم إلى قاعدة بيانات النظام المحلية.\0"
+    7328 "المستخدم الذي تحاول إنشاءه موجود بالفعل في قاعدة بيانات المستخدمين المحلية.\0"
+    7329 "لم تتم إضافة المستخدم إلى قاعدة بيانات المستخدمين المحلية لأن كلمة المرور التي أدخلتها تم رفضها.\0"
+    7330 "تعذّرت إعادة تحميل قاعدة بيانات مستخدمي النظام بسبب خطأ داخلي.\0"
+    7331 "حدث خطأ داخلي: مؤشر قاعدة بيانات المستخدمين المحلية تالف.\0"
+    7332 "تعذّر تحميل الموارد اللازمة لعرض علامة تبويب المستخدم.\0"
+    7333 "حدث خطأ داخلي أثناء محاولة التراجع عن التغييرات التي أجريتها على قاعدة بيانات المستخدمين المحلية.\0"
+    7334 "مؤشر قاعدة بيانات الأجهزة تالف.\0"
+    7335 "تعذّر تحميل الموارد اللازمة لعرض علامة التبويب عام.\0"
+    7336 "حدث خطأ أثناء محاولة تثبيت بعض التغييرات المتعلقة بالأجهزة/VPN التي أجريتها.\0"
+    7337 "حدث خطأ داخلي.\0"
+    7338 "حدث خطأ داخلي: مؤشر قاعدة بيانات مكونات الشبكة تالف.\0"
+    7339 "حدث خطأ داخلي.\0"
+    7340 "حدث خطأ أثناء محاولة تثبيت التغييرات التي أجريتها على مكونات الشبكة.\0"
+    7341 "حدث خطأ داخلي.\0"
+    7342 "تعذّر تثبيت التغييرات التي أجريتها على بروتوكول TCP/IP في النظام.\0"
+    7343 "تعذّر حفظ التغييرات التي أجريتها على بروتوكول IPX في النظام.\0"
+    7344 "تعذّر عرض خصائص TCP/IP.\0"
+    7345 "تعذّر عرض خصائص IPX.\0"
+    7346 "تعذّر تحميل خصائص TCP/IP من النظام.\0"
+    7347 "تعذّر تحميل خصائص IPX من النظام.\0"
+    7348 "تعتمد الاتصالات الواردة على خدمة التوجيه والوصول البعيد التي تعذّر بدؤها. لمزيد من المعلومات، راجع سجل أحداث النظام.\0"
+    7349 "تعذّر السماح بتحرير مكونات الشبكة في الوقت الحالي لأنه يتم تعديلها حاليًا في مكان آخر.\0"
+    7350 "لم تتم إضافة المستخدم الجديد الذي أدخلته إلى قاعدة بيانات المستخدمين المحلية لأن الاسم أو كلمة المرور التي أدخلتها انتهكت نهج النظام (كانت كبيرة جدًا أو صغيرة جدًا أو غير منسقة بشكل صحيح).\0"
+    7351 "لا يستطيع النظام حذف المستخدم المطلوب.\0"
+    7352 "تعذّرت إزالة مكوّن الشبكة المحدد لأنه قيد الاستخدام.\0"
+    7353 "تحذير الاتصالات الواردة\0"
+    7354 "ستتم إزالة أي مستخدمين تحذفهم من النظام نهائيًا حتى إذا تم الضغط على إلغاء الأمر. هل تريد بالتأكيد إزالة %s نهائيًا؟\0"
+    7355 "أنت على وشك التبديل إلى وحدة تحكم إدارة النظام. سيتم إغلاق صفحة خصائص الاتصالات الواردة هذه وسيتم تثبيت أي تغييرات ربما أجريتها في النظام. هل تريد المتابعة؟\0"
+    7356 "تم تغيير قيمة قناع الشبكة. لا يمكن أن يتبع البت الصفري في القناع إلا بتات صفرية أخرى. على سبيل المثال، قيمة قناع الشبكة 255.255.0.0 بالتدوين العشري المنقط صالحة، لكن 255.0.255.0 ليست كذلك.\n\0"
+    7357 "أذونات المستخدمين\0"
+    7358 "يمكنك تحديد المستخدمين الذين يمكنهم الاتصال بهذا الكمبيوتر.\0"
+    7359 "أجهزة الاتصالات الواردة\0"
+    7360 "يمكنك اختيار الأجهزة التي يستخدمها الكمبيوتر لقبول الاتصالات الواردة.\0"
+    7361 "اتصال الشبكة الظاهرية الخاصة (VPN) الوارد\0"
+    7362 "يمكن لكمبيوتر آخر الاتصال بكمبيوترك عبر اتصال VPN\0"
+    7363 "برامج الشبكة\0"
+    7364 "تتيح برامج الشبكة لهذا الكمبيوتر قبول الاتصالات من أنواع أخرى من أجهزة الكمبيوتر.\0"
+    7365 "إكمال معالج الاتصال الجديد\0"
+    7366 " \0"
+    7367 "الاتصالات الواردة\0"
+    7371 "لا توجد أجهزة مثبتة قادرة على قبول المكالمات.\0"
+    7372 " \0"
+    7373 "تعيين رقم ال&شبكة المحدد:\0"
+    7374 "تعيين أرقام ال&شبكة بالتسلسل بدءًا من:\0"
+    7375 "مستخدم جديد\0"
+    7376 "جهاز الاتصال\0"
+    7377 "ما الجهاز الذي تريد استخدامه لإجراء هذا الاتصال؟\0"
+    7378 "لا توجد حاليًا أجهزة مثبتة قادرة على قبول الاتصالات المباشرة.\0"
+    7379 "تحذير الاتصال الوارد الجديد\0"
+    7380 "نظرًا لأن خادم Win 2000 هذا ينتمي إلى مجال أو يتحكم فيه، يجب استخدام وحدة تحكم نظام التوجيه والوصول البعيد لتكوين هذا الجهاز لتلقي الاتصالات الواردة. هل تريد إلغاء التغييرات والتبديل إلى وحدة التحكم هذه؟\n\0"
+    7381 "تع&يين رقم الشبكة تلقائيًا\0"
+    7382 "تع&يين أرقام الشبكة تلقائيًا\0"
+    7383 "لا يمكن للاتصالات الواردة إصدار أرقام شبكة IPX ‏00000000 أو FFFFFFFF. غيّر أرقام الشبكة المعيّنة أو استخدم التعيين التلقائي لأرقام الشبكة.\0"
+    7384 "إلى\0"
+    7385 "منفذ الاتصالات (%s)\0"
+    7386 "لا تعرض اتصالات الشبكة بعض الخيارات المتخصصة للاتصالات الواردة التي تم تعيينها باستخدام وحدتي التحكم إدارة المستخدمين المحليين أو نهج الوصول البعيد. للحصول على معلومات كاملة وصحيحة عن الاتصالات الواردة، ستحتاج إلى استخدام وحدات التحكم هذه.\0"
+    7387 "يتطلب وضع معاودة الاتصال بالمستخدم الذي حددته إدخال رقم معاودة اتصال صالح.\0"
+    7388 "يجب إعادة تشغيل LiberNT لإكمال العملية. هل تريد إعادة التشغيل الآن؟\0"
+    7389 "لا تتوفر خيارات تكوين للجهاز المحدد حاليًا.\0"
+    7390 "نطاق غير صالح\0"
+    7391 "طلبت تعطيل '%1' للاتصالات الواردة. لتعطيل ذلك، يجب إيقاف خدمة 'الخادم'. بعد إيقافها، لن تكون أي مجلدات أو طابعات مشتركة على هذا الكمبيوتر متوفرة لأي كمبيوتر آخر. هل تريد فتح وحدة تحكم نظام تتيح لك إيقاف خدمة 'الخادم'؟\r\n\nضمن إدارة الكمبيوتر، انقر فوق أدوات النظام ثم انقر فوق الخدمات. في الجزء الأيسر، انقر بزر الماوس الأيمن فوق الخادم وانقر فوق إيقاف.\0"
+    7392 "هذا المنفذ التسلسلي غير ممكّن للاستخدام في اتصال مباشر بكمبيوتر آخر. سيتم تمكينه بعد إكمال هذا المعالج. يمكنك بعد ذلك تكوين سرعة المنفذ والخصائص الأخرى بالنقر بزر الماوس الأيمن فوق رمز هذا الاتصال وتحديد خصائص.\n\0"
+    7393 "الاتصالات الواردة\0"
+    7394 "تجمع عناوين IP الذي أدخلته غير صالح.\0"
+    7395 "القناع المقدم غير صالح.\0"
+    7396 "عنوان البدء الذي تم إدخاله لتجمع TCP/IP غير صالح. يجب أن يقع بين 1.0.0.0 و224.0.0.0 ويجب ألا يكون بالشكل 127.x.x.x.\0"
+    7397 "تجمع TCP/IP الذي تم إدخاله غير صالح لأن العنوان أكثر تحديدًا من القناع.\0"
+    7398 "يجب أن يكون عنوان البدء أقل من عنوان النهاية.\0"
+    7399 "خدمة التوجيه والوصول البعيد قيد الإيقاف. حتى تتوقف، لن يتوفر خيار الاتصالات الواردة. انتظر بضع لحظات وأعد المحاولة.\0"
+    7400 "%s (%s)\0"
+    7401 "%s (%d قنوات)\0"
+    7402 "اتصال VPN وارد (PPTP)\0"
+    7403 "اتصال VPN وارد (L2TP)\0"
+    7404 "أمان IP ‏(IKE)\0"
+    7405 "127.0.0.1\0"
+    7406 "ليست لديك امتيازات كافية لإعداد الاتصالات الواردة\0"
+    29900 "لا يمكن تحميل خدمة إدارة اتصالات الوصول البعيد.\0"
+    29901 "لا يمكن تحميل الملف MPRAPI.DLL في المجلد system32.\0"
+END
