@@ -194,6 +194,7 @@ list(APPEND SOURCE
     SetThreadIdealProcessor.c
     SetThreadStackGuarantee.c
     SetUnhandledExceptionFilter.c
+    StackProbeExports.c
     SetWaitableTimerEx.c
     WaitableTimerHighResolution.c
     WaitableTimerApcReset.c
