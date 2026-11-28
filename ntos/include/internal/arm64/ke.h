@@ -971,6 +971,7 @@ typedef struct _ARM64_CPU_FEATURES
     ULONG HaEnabled:1;          /* TCR_EL1.HA committed by BSP                   */
     ULONG HdEnabled:1;          /* TCR_EL1.HD committed (DBM hardware dirty)     */
     ULONG SsbsSupported:1;
+    ULONG Lse2Supported:4;
     ULONG DcacheLineSize;       /* CTR_EL0.DminLine decoded in bytes             */
     ULONG IcacheLineSize;       /* CTR_EL0.IminLine decoded in bytes             */
 } ARM64_CPU_FEATURES;

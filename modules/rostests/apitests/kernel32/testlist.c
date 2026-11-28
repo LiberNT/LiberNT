@@ -38,6 +38,7 @@ extern void func_Mailslot(void);
 extern void func_WriteProcessMemoryAccess(void);
 extern void func_Arm64ThreadContext(void);
 extern void func_Arm64ThreadIdRegister(void);
+extern void func_ProcessorFeatures(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
@@ -288,6 +289,7 @@ const struct test winetest_testlist[] =
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },
     { "Arm64ThreadContext",          func_Arm64ThreadContext },
     { "Arm64ThreadIdRegister",       func_Arm64ThreadIdRegister },
+    { "ProcessorFeatures",           func_ProcessorFeatures },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
