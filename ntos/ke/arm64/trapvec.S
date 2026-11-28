@@ -713,7 +713,7 @@ KiArm64UserServiceEntry:
     mrs x16, tpidr_el1
     ldr x16, [x16, #PcCurrentThread]
     ldr x17, [x16, #ThTeb]
-    msr tpidr_el0, x17
+    str x17, [sp, #TfX18]
     ldr x16, [x16, #ThInitialStack]
     ldp x0, x1, [sp, #TfX0]
     ldp x2, x3, [sp, #TfX2]
@@ -728,7 +728,7 @@ KiArm64UserServiceEntry:
     mov x18, sp
     mov sp, x16
     ldp x16, x17, [x18, #TfX16]
-    mrs x18, tpidr_el0
+    ldr x18, [x18, #TfX18]
     eret
     .seh_endproc
 
