@@ -318,6 +318,12 @@ Used Version: 2.2.0
 License: Modified BSD License (drivers/network/tcpip/lwip/COPYING)
 URL: https://savannah.nongnu.org/projects/lwip/
 
+Title: FluidSynth
+Path: sdk/lib/3rdparty/fluidsynth
+Used Version: 2.4.2 (as bundled in Wine-11.14 libs/fluidsynth)
+License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
+URL: https://www.fluidsynth.org/
+
 Title: FreeType
 Path: sdk/lib/3rdparty/freetype
 Used Version: 2.15.0
