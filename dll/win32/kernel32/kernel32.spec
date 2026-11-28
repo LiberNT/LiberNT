@@ -1470,6 +1470,7 @@
 @ stdcall ZombifyActCtx(ptr)
 @ stdcall -arch=win64 __C_specific_handler() ntdll.__C_specific_handler
 @ stdcall -arch=x86_64,arm64ec __chkstk() ntdll.__chkstk
+@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll.__chkstk_arm64ec
 ;@ stdcall -arch=x86_64 __misaligned_access() ntdll.__misaligned_access
 @ stdcall _hread(long ptr long)
 @ stdcall _hwrite(long ptr long)

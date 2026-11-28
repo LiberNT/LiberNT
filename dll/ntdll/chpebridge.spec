@@ -216,6 +216,7 @@
 1903 cdecl _local_unwind(ptr ptr) ChpeLocalUnwind
 1973 cdecl memcpy(ptr ptr long) ChpeMemcpy
 2035 stdcall ChpeEmulationDispatch(ptr)
+2036 cdecl __chkstk_arm64ec()
 1352 stdcall RtlWow64GetThreadSelectorEntry(ptr ptr long ptr) ChpeRtlWow64GetThreadSelectorEntry
 
 284 stdcall NtCreateThread(ptr long ptr long ptr ptr ptr long) ChpeNtCreateThread

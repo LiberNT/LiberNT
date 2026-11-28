@@ -1462,6 +1462,7 @@
 @ stdcall -thunk ZombifyActCtx(ptr) kernel32.ZombifyActCtx
 @ stdcall -arch=win64 __C_specific_handler() ntdll.__C_specific_handler
 @ stdcall -arch=x86_64,arm64 __chkstk() ntdll.__chkstk
+@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll.__chkstk_arm64ec
 @ stdcall -arch=x86_64 _local_unwind() ntdll._local_unwind
 @ stdcall lstrcmp(str str) lstrcmpA
 @ stdcall lstrcmpA(str str)
