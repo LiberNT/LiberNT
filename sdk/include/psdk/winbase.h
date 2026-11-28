@@ -23,6 +23,7 @@ extern "C" {
 
 #include <minwinbase.h>
 #include <synchapi.h>
+#include <fileapi.h>
 #include <ioapiset.h>
 #include <processthreadsapi.h>
 #include <sysinfoapi.h>
