@@ -371,6 +371,8 @@ KiSwapContextInternal:
     bl      KiRestoreVfpState
     ldr     w0, [sp, #8]
     ldr     x30, [sp], #16       /* Restore return address to LR */
+    ldr     x9, [sp, #SwTpidr]
+    msr     tpidr_el0, x9
 
     ret                          /* Return (new threads: to KiThreadStartup) */
 

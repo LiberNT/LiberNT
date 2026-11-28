@@ -39,6 +39,7 @@ list(APPEND SOURCE
     CallbackMayRunLong.c
     CheckElevationEnabled.c
     Arm64ThreadContext.c
+    Arm64ThreadIdRegister.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleFontInfo.c
