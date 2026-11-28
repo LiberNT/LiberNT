@@ -15,6 +15,7 @@
 @ stdcall CcGetDirtyPages(ptr ptr ptr ptr)
 @ stdcall CcGetFileObjectFromBcb(ptr)
 @ stdcall CcGetFileObjectFromSectionPtrs(ptr)
+@ stdcall CcGetFileObjectFromSectionPtrsRef(ptr)
 @ stdcall CcGetFlushedValidData(ptr long)
 @ stdcall CcGetLsnForFileObject(ptr ptr)
 @ stdcall CcInitializeCacheMap(ptr ptr long ptr ptr)
@@ -2026,7 +2027,6 @@
 @ stub -arch=win64 CcErrorCallbackRoutine
 @ stub -arch=win64 CcFlushCacheToLsn
 @ stub -arch=win64 CcGetCachedDirtyPageCountForFile
-@ stub -arch=win64 CcGetFileObjectFromSectionPtrsRef
 @ stub -arch=win64 CcGetNumberOfMappedPages
 @ stub -arch=win64 CcInitializeCacheMapEx
 @ stub -arch=win64 CcInitializeCacheMapEx2
