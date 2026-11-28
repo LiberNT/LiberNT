@@ -107,6 +107,7 @@ dll/win32/faultrep            # Synced to Wine-11.14
 dll/win32/feclient            # Synced to Wine-11.14
 dll/win32/fontsub             # Synced to Wine-11.14
 dll/win32/fusion              # Synced to Wine-11.14
+dll/win32/gameux              # Synced to Wine-11.23
 dll/win32/gdiplus             # Synced to Wine-11.14
 dll/win32/hhctrl.ocx          # Synced to Wine-11.14
 dll/win32/hlink               # Synced to Wine-11.14
@@ -481,6 +482,7 @@ schannel -
   dll/win32/schannel                    # Synced to Wine-11.14
   dll/win32/secur32/schannel.c          # Synced to Wine-11.14
   modules/rostests/winetests/msasn1 # Synced to Wine-11.13-83-ge8781e7c8d0
+  modules/rostests/winetests/gameux # Synced to Wine-11.23
   modules/rostests/winetests/schannel   # Synced to Wine-11.14
   modules/rostests/winetests/secur32/schannel.c # Synced to Wine-11.14
 

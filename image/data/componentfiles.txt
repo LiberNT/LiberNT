@@ -493,6 +493,7 @@ windows/system32/format.com
 windows/system32/fsutil.exe
 windows/system32/ftp.exe
 windows/system32/fwpuclnt.dll
+windows/system32/gameux.dll
 windows/system32/gdi32.dll
 windows/system32/gdiplus.dll
 windows/system32/getuname.dll
@@ -1150,6 +1151,7 @@ windows/syswow64/format.com
 windows/syswow64/fsutil.exe
 windows/syswow64/ftp.exe
 windows/syswow64/fwpuclnt.dll
+windows/syswow64/gameux.dll
 windows/syswow64/gdi32.dll
 windows/syswow64/gdiplus.dll
 windows/syswow64/getuname.dll
