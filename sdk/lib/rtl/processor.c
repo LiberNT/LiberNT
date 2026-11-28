@@ -41,6 +41,11 @@ NTAPI
 RtlGetCurrentProcessorNumber(
     VOID)
 {
+    PROCESSOR_NUMBER ProcessorNumber;
+
+    if (RtlpGetCurrentProcessorNumberFast(&ProcessorNumber))
+        return ProcessorNumber.Number;
+
     return NtGetCurrentProcessorNumber();
 }
 
@@ -49,5 +54,8 @@ NTAPI
 RtlGetCurrentProcessorNumberEx(
     _Out_ PPROCESSOR_NUMBER ProcessorNumber)
 {
+    if (RtlpGetCurrentProcessorNumberFast(ProcessorNumber))
+        return;
+
     NtGetCurrentProcessorNumberEx(ProcessorNumber);
 }

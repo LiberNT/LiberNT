@@ -917,6 +917,8 @@ KiInitializePcr(_In_ ULONG ProcessorNumber,
          * currently running CPU.
          */
         ARM64_WRITE_SYSREG(TPIDR_EL1, Pcr);
+        /* Windows 11 ARM64 user mode reads the current processor number from TPIDRRO_EL0 */
+        ARM64_WRITE_SYSREG(TPIDRRO_EL0, (ULONG64)ProcessorNumber);
 #if defined(_MSC_VER) && !defined(__clang__)
         KiArm64SetPcrRegister(Pcr);
 #else

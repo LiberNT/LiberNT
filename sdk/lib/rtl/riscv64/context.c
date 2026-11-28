@@ -66,3 +66,12 @@ RtlRestoreContext(PCONTEXT ContextRecord, PEXCEPTION_RECORD ExceptionRecord)
     RtlpRiscv64PrepareContextRestore(&Context);
     RtlpRiscv64RestoreContext(&Context);
 }
+
+BOOLEAN
+NTAPI
+RtlpGetCurrentProcessorNumberFast(
+    _Out_ PPROCESSOR_NUMBER ProcessorNumber)
+{
+    UNREFERENCED_PARAMETER(ProcessorNumber);
+    return FALSE;
+}

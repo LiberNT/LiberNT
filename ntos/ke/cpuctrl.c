@@ -140,6 +140,11 @@ KiCompleteProcessorNumbering(VOID)
 
     KeMaximumProcessors = KeProcessorCount;
     KiProcessorSetWords = Words;
+
+    MmWriteableSharedUserData->ActiveProcessorCount = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+    MmWriteableSharedUserData->ActiveGroupCount = (UCHAR)KeQueryActiveGroupCount();
+    ASSERT(MmWriteableSharedUserData->ActiveProcessorCount != 0);
+    ASSERT(MmWriteableSharedUserData->ActiveGroupCount != 0);
 }
 
 /* A group is a run of KiMaximumGroupSize processor numbers, which starts inside a word when that size is below a word */

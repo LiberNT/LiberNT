@@ -213,6 +213,7 @@ list(APPEND SOURCE
     RtlExitUserProcess.c
     RtlFirstFreeAce.c
     RtlGenerate8dot3Name.c
+    RtlGetCurrentProcessorNumber.c
     RtlGetFullPathName_U.c
     RtlGetFullPathName_UEx.c
     RtlGetFullPathName_Ustr.c

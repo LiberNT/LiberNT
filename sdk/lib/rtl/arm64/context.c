@@ -6,6 +6,7 @@
  */
 
 #include <rtl.h>
+#include <libernt/arm64/sysreg.h>
 
 typedef PVOID (CALLBACK *PRTL_CONSOLIDATE_CALLBACK)(
     _In_ PEXCEPTION_RECORD ExceptionRecord);
@@ -82,4 +83,23 @@ RtlRestoreContext(
     }
 
     RtlpRestoreContextInternal(ContextRecord);
+}
+
+BOOLEAN
+NTAPI
+RtlpGetCurrentProcessorNumberFast(
+    _Out_ PPROCESSOR_NUMBER ProcessorNumber)
+{
+    ULONG64 Number;
+
+    if (SharedUserData->ActiveGroupCount != 1)
+        return FALSE;
+
+    Number = ARM64_READ_SYSREG(TPIDRRO_EL0);
+    ASSERT(Number < SharedUserData->ActiveProcessorCount);
+
+    ProcessorNumber->Group = 0;
+    ProcessorNumber->Number = (UCHAR)Number;
+    ProcessorNumber->Reserved = 0;
+    return TRUE;
 }
