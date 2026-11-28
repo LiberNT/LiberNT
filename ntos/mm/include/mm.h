@@ -595,6 +595,7 @@ typedef struct _MI_FILE_OPS
 #define MI_MAX_FILE_IO_PAGES 16
 #define MI_MAX_FILE_WRITE_PAGES 64
 #define MI_MAX_FILE_FLUSH_PAGES 256
+#define MI_MAX_FILE_PREFETCH_PAGES 256
 
 typedef struct _MI_SEGMENT_LAYOUT
 {
@@ -744,6 +745,7 @@ NTSTATUS MiSegmentFaultIn(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page, _In_ U
 NTSTATUS MiSegmentMakeResidentBeyond(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length,
                                      _In_ ULONG64 ValidDataLength);
 NTSTATUS MiSegmentPrefetch(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
+NTSTATUS MiPrefetchVirtualRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Base, _In_ ULONG64 Size);
 VOID MiSegmentDrainReads(_Inout_ PMI_SEGMENT Segment, _Inout_ PMI_ASYNC_DRAIN Drain);
 NTSTATUS MiSegmentMarkDirty(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentCopyResident(_Inout_ PMI_SEGMENT Segment, _Inout_ PVOID Buffer,

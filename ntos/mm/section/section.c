@@ -3642,18 +3642,20 @@ MiSegmentMakeResident(
  * prototypes untouched and let the caller retry that page on its own. */
 static
 ULONG
-MiSegmentReadCluster(
+MiSegmentReadClusterEx(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Page,
     _In_ ULONG64 Last,
-    _In_ ULONG64 ValidDataLength)
+    _In_ ULONG64 ValidDataLength,
+    _In_ ULONG MaxPages,
+    _Out_writes_(MaxPages) PULONG Frames,
+    _Out_writes_(MaxPages) PMI_PTE Originals)
 {
-    ULONG Frames[MI_MAX_FILE_IO_PAGES];
-    MI_PTE Originals[MI_MAX_FILE_IO_PAGES];
     ULONG Count = 0, i;
     ULONG64 Offset;
     NTSTATUS Status;
 
+    MI_ASSERT(MaxPages >= MI_MAX_FILE_IO_PAGES && MaxPages <= MI_MAX_FILE_PREFETCH_PAGES);
     if (Segment->FileOps.ReadPages == NULL)
         return 0;
     Originals[0] = MiSegmentProtoRead(Segment, Page);
@@ -3664,7 +3666,7 @@ MiSegmentReadCluster(
     if (Segment->Kind == MiSegmentImage && Offset == 0)
         return 0;
 
-    while (Count < MI_MAX_FILE_IO_PAGES && Page + Count < Last)
+    while (Count < MaxPages && Page + Count < Last)
     {
         PMI_PTE Slot = MiSegmentProtoEnsure(Segment, Page + Count);
         MI_PTE Pte;
@@ -3724,6 +3726,20 @@ MiSegmentReadCluster(
     return 0;
 }
 
+static
+ULONG
+MiSegmentReadCluster(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG64 Last,
+    _In_ ULONG64 ValidDataLength)
+{
+    ULONG Frames[MI_MAX_FILE_IO_PAGES];
+    MI_PTE Originals[MI_MAX_FILE_IO_PAGES];
+
+    return MiSegmentReadClusterEx(Segment, Page, Last, ValidDataLength, MI_MAX_FILE_IO_PAGES, Frames, Originals);
+}
+
 NTSTATUS
 MiSegmentFaultIn(
     _Inout_ PMI_SEGMENT Segment,
@@ -3762,12 +3778,16 @@ MiSegmentFaultIn(
     return Status;
 }
 
+static
 NTSTATUS
-MiSegmentMakeResidentBeyond(
+MiSegmentMakeResidentClustered(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Offset,
     _In_ ULONG64 Length,
-    _In_ ULONG64 ValidDataLength)
+    _In_ ULONG64 ValidDataLength,
+    _In_ ULONG MaxPages,
+    _Inout_updates_(MaxPages) PULONG Frames,
+    _Inout_updates_(MaxPages) PMI_PTE Originals)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG64 Last;
@@ -3798,7 +3818,7 @@ MiSegmentMakeResidentBeyond(
         if (Kind == MiSoftResident || Kind == MiSoftTransition || Pte == 0)
             continue;
 
-        Cluster = MiSegmentReadCluster(Segment, Page, Last, ValidDataLength);
+        Cluster = MiSegmentReadClusterEx(Segment, Page, Last, ValidDataLength, MaxPages, Frames, Originals);
         if (Cluster != 0)
         {
             Page += Cluster - 1;
@@ -3812,6 +3832,126 @@ MiSegmentMakeResidentBeyond(
 
     MI_MUTEX_RELEASE(&Segment->Lock);
     return Status;
+}
+
+NTSTATUS
+MiSegmentMakeResidentBeyond(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length,
+    _In_ ULONG64 ValidDataLength)
+{
+    ULONG Frames[MI_MAX_FILE_IO_PAGES];
+    MI_PTE Originals[MI_MAX_FILE_IO_PAGES];
+
+    return MiSegmentMakeResidentClustered(Segment, Offset, Length, ValidDataLength, MI_MAX_FILE_IO_PAGES, Frames,
+                                          Originals);
+}
+
+static
+NTSTATUS
+MiSegmentPrefetchResident(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length)
+{
+    PULONG Frames = MI_ALLOCATE(MI_MAX_FILE_PREFETCH_PAGES * (sizeof(ULONG) + sizeof(MI_PTE)));
+    NTSTATUS Status;
+
+    if (Frames == NULL)
+        return MiSegmentMakeResidentBeyond(Segment, Offset, Length, ~0ULL);
+
+    Status = MiSegmentMakeResidentClustered(Segment, Offset, Length, ~0ULL, MI_MAX_FILE_PREFETCH_PAGES, Frames,
+                                            (PMI_PTE)(Frames + MI_MAX_FILE_PREFETCH_PAGES));
+    MI_FREE(Frames);
+    return Status;
+}
+
+#define MI_PREFETCH_CHUNK (1ULL << 20)
+
+static
+PMI_VAD
+MiPrefetchFirstVad(
+    _In_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Va,
+    _In_ ULONG64 End)
+{
+    PMI_VAD_NODE Node = MiVadFindOverlap(&Space->VadRoot, Va >> PAGE_SHIFT, (End - 1) >> PAGE_SHIFT);
+
+    while (Node != NULL && Node->StartingVpn > (Va >> PAGE_SHIFT))
+    {
+        PMI_VAD_NODE Lower = MiVadFindOverlap(&Space->VadRoot, Va >> PAGE_SHIFT, Node->StartingVpn - 1);
+
+        if (Lower == NULL)
+            break;
+        MI_ASSERT(Lower->StartingVpn < Node->StartingVpn);
+        Node = Lower;
+    }
+
+    return (Node != NULL) ? CONTAINING_RECORD(Node, MI_VAD, Node) : NULL;
+}
+
+NTSTATUS
+MiPrefetchVirtualRange(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Base,
+    _In_ ULONG64 Size)
+{
+    ULONG64 Va;
+    ULONG64 End;
+
+    if (Size == 0 || Base > ~(ULONG64)0 - Size || Base + Size > ~(ULONG64)0 - (PAGE_SIZE - 1))
+        return STATUS_INVALID_PARAMETER;
+
+    Va = Base & ~((ULONG64)PAGE_SIZE - 1);
+    End = MI_PAGE_ALIGN_UP(Base + Size);
+    MI_ASSERT(Va < End);
+
+    while (Va < End)
+    {
+        PMI_SEGMENT Segment = NULL;
+        ULONG64 Offset = 0;
+        ULONG64 Stop;
+        PMI_VAD Vad;
+        NTSTATUS Status;
+
+        MI_RW_ACQUIRE_SHARED(&Space->Lock);
+        Vad = MiPrefetchFirstVad(Space, Va, End);
+        if (Vad == NULL)
+        {
+            MI_RW_RELEASE_SHARED(&Space->Lock);
+            break;
+        }
+
+        if (MI_VAD_START(Vad) > Va)
+            Va = MI_VAD_START(Vad);
+        MI_ASSERT(MI_VAD_START(Vad) <= Va && Va < MI_VAD_END(Vad) && Va < End);
+        Stop = (MI_VAD_END(Vad) < End) ? MI_VAD_END(Vad) : End;
+
+        /* TODO: prefetch image and page-file-backed ranges, which are skipped here */
+        if (Vad->Type == MiVadMapped && Vad->Segment != NULL && Vad->Segment->Kind == MiSegmentDataFile)
+        {
+            if (Stop - Va > MI_PREFETCH_CHUNK)
+                Stop = Va + MI_PREFETCH_CHUNK;
+            Segment = Vad->Segment;
+            MiSegmentReference(Segment);
+            Offset = (Vad->SegmentPageOffset << PAGE_SHIFT) + (Va - MI_VAD_START(Vad));
+        }
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+
+        if (Segment != NULL)
+        {
+            Status = MiSegmentPrefetchResident(Segment, Offset, Stop - Va);
+            MiSegmentDereference(Segment);
+            if (!NT_SUCCESS(Status))
+                return Status;
+        }
+
+        MI_ASSERT(Stop > Va);
+        Va = Stop;
+    }
+
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
