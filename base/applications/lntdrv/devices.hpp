@@ -92,7 +92,7 @@ std::wstring DeviceStatus(const DeviceInfo &device);
 std::wstring DeviceDetails(const DeviceInfo &device, const std::vector<HistoryEntry> &history);
 std::vector<std::wstring> CatalogQueries(const DeviceInfo &device);
 DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
-                               const std::vector<std::wstring> &offeredIds = {});
+                               const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>());
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver);
 std::wstring ReadInfText(const std::wstring &path);
 std::wstring CachedDeviceName(const DeviceInfo &device);
