@@ -127,6 +127,31 @@ BcmH4DownloadPatch(
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+BcmH4RaiseBaudRate(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    UCHAR Parameters[6];
+    NTSTATUS Status;
+
+    Parameters[0] = 0;
+    Parameters[1] = 0;
+    Parameters[2] = (UCHAR)BCMH4_UART_OPER_BAUD;
+    Parameters[3] = (UCHAR)(BCMH4_UART_OPER_BAUD >> 8);
+    Parameters[4] = (UCHAR)(BCMH4_UART_OPER_BAUD >> 16);
+    Parameters[5] = (UCHAR)(BCMH4_UART_OPER_BAUD >> 24);
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_UPDATE_BAUDRATE, Parameters, sizeof(Parameters), NULL, 0, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("BCMH4BT: staying at %u baud, speed change failed 0x%08lx\n", BCMH4_UART_BAUD, Status);
+        return STATUS_SUCCESS;
+    }
+    Status = BcmH4SetHostBaudRate(Dev, BCMH4_UART_OPER_BAUD);
+    DPRINT1("BCMH4BT: UART at %u baud: 0x%08lx\n", BCMH4_UART_OPER_BAUD, Status);
+    return Status;
+}
+
 NTSTATUS
 BcmH4InitializeController(
     _In_ PBCMH4_DEVICE Dev)
@@ -146,18 +171,25 @@ BcmH4InitializeController(
     {
         /* FIXME: without the patch RAM file the controller runs its ROM firmware */
         DPRINT1("BCMH4BT: patch file unavailable 0x%08lx, running the ROM firmware\n", Status);
-        return STATUS_SUCCESS;
+        return BcmH4RaiseBaudRate(Dev);
     }
 
-    Status = BcmH4DownloadPatch(Dev, Patch, PatchLength);
+    Status = BcmH4RaiseBaudRate(Dev);
+    if (NT_SUCCESS(Status))
+        Status = BcmH4DownloadPatch(Dev, Patch, PatchLength);
     ExFreePoolWithTag(Patch, BCMH4_TAG);
     if (!NT_SUCCESS(Status))
         return Status;
 
+    /* The patched firmware restarts at the initial UART speed. */
+    Status = BcmH4SetHostBaudRate(Dev, BCMH4_UART_BAUD);
+    if (!NT_SUCCESS(Status))
+        return Status;
     BcmH4ResetParser(Dev);
     Status = BcmH4HciCommand(Dev, BCMH4_OP_RESET, NULL, 0, NULL, 0, NULL);
     if (NT_SUCCESS(Status))
         Status = BcmH4ReadVersion(Dev);
-    /* TODO: raise the link to the 3 Mbaud operational speed */
+    if (NT_SUCCESS(Status))
+        Status = BcmH4RaiseBaudRate(Dev);
     return Status;
 }
