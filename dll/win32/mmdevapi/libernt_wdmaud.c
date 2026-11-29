@@ -4081,6 +4081,10 @@ static void capture_ring_append(struct reactos_stream *stream, const BYTE *frame
     stream->capture_ring_frames += count;
     stream->capture_ring_qpc_100ns = query_performance_time_100ns();
     stream->padding = stream->capture_ring_frames + stream->capture_frames;
+}
+
+static void signal_capture_packet(struct reactos_stream *stream)
+{
     if (stream->event && stream->capture_ring_frames >= capture_packet_frames(stream))
         SetEvent(stream->event);
 }
@@ -4103,13 +4107,16 @@ static void capture_store_device_frames(struct reactos_stream *stream, const BYT
 
 static void reactos_shared_capture_timer_loop(struct reactos_stream *stream)
 {
+    HANDLE wait_handles[2] = {stream->stop_event, reactos_shared_capture_get_event(stream->shared_capture)};
     struct reactos_shared_capture_read_result result;
-    BOOL device_action;
+    BOOL device_action, appended;
     UINT32 frames;
+    DWORD wait;
 
-    while (WaitForSingleObject(stream->stop_event, 5) == WAIT_TIMEOUT)
+    while ((wait = WaitForMultipleObjects(2, wait_handles, FALSE, 5)) == WAIT_TIMEOUT || wait == WAIT_OBJECT_0 + 1)
     {
         device_action = FALSE;
+        appended = FALSE;
         EnterCriticalSection(&stream->lock);
         if (stream->closing || !stream->started)
         {
@@ -4126,8 +4133,13 @@ static void reactos_shared_capture_timer_loop(struct reactos_stream *stream)
             if (result.device_action)
                 device_action = TRUE;
             if (frames)
+            {
                 capture_store_device_frames(stream, stream->device_buffer, frames);
+                appended = TRUE;
+            }
         } while (frames == stream->device_period_frames);
+        if (appended)
+            signal_capture_packet(stream);
         if (result.invalidated)
         {
             stream->started = FALSE;
@@ -4169,6 +4181,7 @@ static void reactos_capture_timer_loop(struct reactos_stream *stream)
             break;
         }
         capture_store_device_frames(stream, stream->device_buffer, used / stream->device_frame_size);
+        signal_capture_packet(stream);
         LeaveCriticalSection(&stream->lock);
     }
 }
@@ -4177,6 +4190,7 @@ static void reactos_capture_rt_timer_loop(struct reactos_stream *stream)
 {
     HANDLE waits[2] = { stream->stop_event, stream->rt_event };
     UINT32 device_frame, available, frames, first;
+    BOOL appended;
 
     while (stream_from_handle((stream_handle)(ULONG_PTR)stream))
     {
@@ -4197,6 +4211,7 @@ static void reactos_capture_rt_timer_loop(struct reactos_stream *stream)
         MemoryBarrier();
 
         available = (device_frame + stream->rt_buffer_frames - stream->rt_capture_frame) % stream->rt_buffer_frames;
+        appended = available != 0;
         while (available)
         {
             frames = min(available, stream->device_period_frames);
@@ -4209,6 +4224,8 @@ static void reactos_capture_rt_timer_loop(struct reactos_stream *stream)
             capture_store_device_frames(stream, stream->device_buffer, frames);
             available -= frames;
         }
+        if (appended)
+            signal_capture_packet(stream);
         LeaveCriticalSection(&stream->lock);
     }
 }

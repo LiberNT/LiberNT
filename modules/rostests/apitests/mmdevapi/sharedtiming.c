@@ -298,6 +298,76 @@ done:
     if (client) IAudioClient_Release(client);
 }
 
+static void test_capture_cadence(IMMDevice *device)
+{
+    IAudioClient *client = activate_client(device);
+    IAudioCaptureClient *capture = NULL;
+    WAVEFORMATEX *format = NULL;
+    LARGE_INTEGER frequency, start, now;
+    REFERENCE_TIME period = 0, min_period = 0;
+    UINT32 frames = 0, packet, min_packet = MAXDWORD, max_packet = 0, total = 0;
+    unsigned wakes = 0, timeouts = 0, packets = 0, empty = 0;
+    DWORD flags;
+    HANDLE event = NULL;
+    BYTE *data;
+    HRESULT hr;
+
+    if (!client) return;
+    hr = IAudioClient_GetDevicePeriod(client, &period, &min_period);
+    ok(hr == S_OK, "capture GetDevicePeriod %#lx\n", hr);
+    trace("capture default period %lu min %lu\n", (ULONG)period, (ULONG)min_period);
+    hr = IAudioClient_GetMixFormat(client, &format);
+    ok(hr == S_OK, "capture GetMixFormat %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, format, NULL);
+    ok(hr == S_OK, "capture Initialize %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    IAudioClient_GetBufferSize(client, &frames);
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hr = IAudioClient_SetEventHandle(client, event);
+    ok(hr == S_OK, "capture SetEventHandle %#lx\n", hr);
+    hr = IAudioClient_GetService(client, &IID_IAudioCaptureClient, (void **)&capture);
+    ok(hr == S_OK, "capture GetService %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    QueryPerformanceFrequency(&frequency);
+    hr = IAudioClient_Start(client);
+    ok(hr == S_OK, "capture Start %#lx\n", hr);
+    QueryPerformanceCounter(&start);
+    for (;;)
+    {
+        if (WaitForSingleObject(event, 1000) != WAIT_OBJECT_0)
+        {
+            if (++timeouts > 2) break;
+            continue;
+        }
+        ++wakes;
+        if (IAudioCaptureClient_GetNextPacketSize(capture, &packet) == S_OK && !packet) ++empty;
+        while (IAudioCaptureClient_GetBuffer(capture, &data, &packet, &flags, NULL, NULL) == S_OK)
+        {
+            ++packets;
+            total += packet;
+            if (packet < min_packet) min_packet = packet;
+            if (packet > max_packet) max_packet = packet;
+            IAudioCaptureClient_ReleaseBuffer(capture, packet);
+        }
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart - start.QuadPart >= 2 * frequency.QuadPart) break;
+    }
+    IAudioClient_Stop(client);
+    trace("capture rate %lu period %lu min %lu buffer %u wakes %u empty %u packets %u frames %u packet %u..%u\n",
+          format->nSamplesPerSec, (ULONG)period, (ULONG)min_period, frames, wakes, empty, packets, total, min_packet, max_packet);
+    ok(!timeouts, "%u capture event timeouts\n", timeouts);
+    ok(wakes >= 150, "%u capture wakes in 2 s\n", wakes);
+    ok(empty * 20 <= wakes, "%u of %u capture wakes found no packet\n", empty, wakes);
+    ok(max_packet && max_packet <= frames, "capture packets %u..%u frames, buffer %u\n", min_packet, max_packet, frames);
+
+done:
+    if (event) CloseHandle(event);
+    if (capture) IAudioCaptureClient_Release(capture);
+    CoTaskMemFree(format);
+    IAudioClient_Release(client);
+}
+
 START_TEST(sharedtiming)
 {
     IMMDeviceEnumerator *enumerator = NULL;
@@ -329,6 +399,7 @@ START_TEST(sharedtiming)
         goto done;
     }
     test_buffer_sizes(device, eCapture);
+    test_capture_cadence(device);
 done:
     if (device) IMMDevice_Release(device);
     if (enumerator) IMMDeviceEnumerator_Release(enumerator);

@@ -35,6 +35,8 @@ reactos_shared_capture_create(
     struct reactos_shared_capture_client **client);
 void
 reactos_shared_capture_release(struct reactos_shared_capture_client *client);
+HANDLE
+reactos_shared_capture_get_event(const struct reactos_shared_capture_client *client);
 HRESULT
 reactos_shared_capture_start(struct reactos_shared_capture_client *client);
 void
