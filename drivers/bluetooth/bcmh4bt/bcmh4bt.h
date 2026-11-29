@@ -35,6 +35,9 @@
 
 #define BCMH4_OP_RESET              0x0C03
 #define BCMH4_OP_READ_LOCAL_VERSION 0x1001
+#define BCMH4_OP_READ_BD_ADDR       0x1009
+#define BCMH4_OP_WRITE_BD_ADDR      0xFC01
+#define BCMH4_BD_ADDR_LENGTH        6
 #define BCMH4_OP_DOWNLOAD_MINIDRV   0xFC2E
 #define BCMH4_OP_UPDATE_BAUDRATE    0xFC18
 
@@ -83,6 +86,8 @@ typedef struct _BCMH4_DEVICE
 
     USHORT LmpSubversion;
     USHORT HciRevision;
+    UCHAR PlatformAddress[BCMH4_BD_ADDR_LENGTH];
+    BOOLEAN HavePlatformAddress;
 } BCMH4_DEVICE, *PBCMH4_DEVICE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(BCMH4_DEVICE, BcmH4GetDevice)

@@ -6,6 +6,7 @@
  */
 
 #include "bcmh4bt.h"
+#include <acpiioct.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -164,6 +165,118 @@ BcmH4Thread(
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+static const UCHAR BcmH4DsdUuid[16] =
+{
+    0x14, 0xD8, 0xFF, 0xDA, 0xBA, 0x6E, 0x8C, 0x4D,
+    0x8A, 0x91, 0xBC, 0x9B, 0xBF, 0x4A, 0xA3, 0x01
+};
+
+static
+BOOLEAN
+BcmH4ArgumentFits(
+    _In_ PACPI_METHOD_ARGUMENT Argument,
+    _In_ PUCHAR End)
+{
+    return (PUCHAR)Argument + FIELD_OFFSET(ACPI_METHOD_ARGUMENT, Data) <= End &&
+           (PUCHAR)Argument->Data + Argument->DataLength <= End;
+}
+
+static
+BOOLEAN
+BcmH4ParseAddress(
+    _In_ PACPI_METHOD_ARGUMENT Value,
+    _Out_writes_(BCMH4_BD_ADDR_LENGTH) PUCHAR Address)
+{
+    PUCHAR End = Value->Data + Value->DataLength;
+    PACPI_METHOD_ARGUMENT Element = (PACPI_METHOD_ARGUMENT)Value->Data;
+    ULONG Index;
+    UCHAR Or = 0, And = 0xFF;
+
+    if (Value->Type != ACPI_METHOD_ARGUMENT_PACKAGE)
+        return FALSE;
+    for (Index = 0; Index < BCMH4_BD_ADDR_LENGTH; Index++)
+    {
+        if (!BcmH4ArgumentFits(Element, End) ||
+            Element->Type != ACPI_METHOD_ARGUMENT_INTEGER ||
+            Element->DataLength != sizeof(ULONG) ||
+            Element->Argument > 0xFF)
+        {
+            return FALSE;
+        }
+        Address[Index] = (UCHAR)Element->Argument;
+        Or |= Address[Index];
+        And &= Address[Index];
+        Element = ACPI_METHOD_NEXT_ARGUMENT(Element);
+    }
+    return (PUCHAR)Element == End && Or != 0 && And != 0xFF;
+}
+
+static
+VOID
+BcmH4ReadPlatformAddress(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    ULONG OutputStorage[128];
+    ACPI_EVAL_INPUT_BUFFER Input;
+    PACPI_EVAL_OUTPUT_BUFFER Output = (PACPI_EVAL_OUTPUT_BUFFER)OutputStorage;
+    WDF_MEMORY_DESCRIPTOR InputDescriptor, OutputDescriptor;
+    PACPI_METHOD_ARGUMENT Uuid, Properties, Pair;
+    ULONG_PTR Returned = 0;
+    PUCHAR End;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Dev->HavePlatformAddress = FALSE;
+    RtlZeroMemory(&Input, sizeof(Input));
+    RtlZeroMemory(OutputStorage, sizeof(OutputStorage));
+    Input.Signature = ACPI_EVAL_INPUT_BUFFER_SIGNATURE;
+    Input.MethodNameAsUlong = 'DSD_';
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&InputDescriptor, &Input, sizeof(Input));
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&OutputDescriptor, OutputStorage, sizeof(OutputStorage));
+    Status = WdfIoTargetSendIoctlSynchronously(WdfDeviceGetIoTarget(Dev->Device), NULL, IOCTL_ACPI_EVAL_METHOD,
+                                               &InputDescriptor, &OutputDescriptor, NULL, &Returned);
+    if (!NT_SUCCESS(Status) || Returned < sizeof(ACPI_EVAL_OUTPUT_BUFFER) ||
+        Output->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE || Output->Count < 2)
+    {
+        DPRINT1("BCMH4BT: no platform address in _DSD (0x%08lx)\n", Status);
+        return;
+    }
+
+    End = (PUCHAR)OutputStorage + min(Returned, sizeof(OutputStorage));
+    Uuid = Output->Argument;
+    if (!BcmH4ArgumentFits(Uuid, End) || Uuid->Type != ACPI_METHOD_ARGUMENT_BUFFER ||
+        Uuid->DataLength != sizeof(BcmH4DsdUuid) ||
+        RtlCompareMemory(Uuid->Data, BcmH4DsdUuid, sizeof(BcmH4DsdUuid)) != sizeof(BcmH4DsdUuid))
+    {
+        return;
+    }
+    Properties = ACPI_METHOD_NEXT_ARGUMENT(Uuid);
+    if (!BcmH4ArgumentFits(Properties, End) || Properties->Type != ACPI_METHOD_ARGUMENT_PACKAGE)
+        return;
+
+    End = Properties->Data + Properties->DataLength;
+    for (Pair = (PACPI_METHOD_ARGUMENT)Properties->Data; BcmH4ArgumentFits(Pair, End);
+         Pair = ACPI_METHOD_NEXT_ARGUMENT(Pair))
+    {
+        PUCHAR PairEnd = Pair->Data + Pair->DataLength;
+        PACPI_METHOD_ARGUMENT Name = (PACPI_METHOD_ARGUMENT)Pair->Data;
+
+        if (Pair->Type != ACPI_METHOD_ARGUMENT_PACKAGE || !BcmH4ArgumentFits(Name, PairEnd) ||
+            Name->Type != ACPI_METHOD_ARGUMENT_STRING || Name->DataLength != sizeof("local-bd-address") ||
+            RtlCompareMemory(Name->Data, "local-bd-address", sizeof("local-bd-address")) != sizeof("local-bd-address"))
+        {
+            continue;
+        }
+        if (BcmH4ArgumentFits(ACPI_METHOD_NEXT_ARGUMENT(Name), PairEnd) &&
+            BcmH4ParseAddress(ACPI_METHOD_NEXT_ARGUMENT(Name), Dev->PlatformAddress))
+        {
+            Dev->HavePlatformAddress = TRUE;
+        }
+        break;
+    }
+    DPRINT1("BCMH4BT: %s platform address\n", Dev->HavePlatformAddress ? "valid" : "no valid");
+}
+
 static
 NTSTATUS
 NTAPI
@@ -197,7 +310,10 @@ BcmH4EvtPrepareHardware(
             Dev->HasGpio = TRUE;
         }
     }
-    return Dev->HasUart ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (!Dev->HasUart)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    BcmH4ReadPlatformAddress(Dev);
+    return STATUS_SUCCESS;
 }
 
 static
