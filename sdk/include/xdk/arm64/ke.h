@@ -317,17 +317,7 @@ $if (_NTDDK_)
 #define ARM64_MAX_BREAKPOINTS 8
 #define ARM64_MAX_WATCHPOINTS 2
 
-typedef union NEON128 {
-    struct {
-        ULONGLONG Low;
-        LONGLONG High;
-    } DUMMYSTRUCTNAME;
-    double D[2];
-    float  S[4];
-    USHORT H[8];
-    UCHAR  B[16];
-} NEON128, *PNEON128;
-typedef NEON128 NEON128, *PNEON128;
+typedef ARM64_NT_NEON128 NEON128, *PNEON128;
 
 typedef struct _CONTEXT {
 
