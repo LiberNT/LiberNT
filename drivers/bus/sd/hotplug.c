@@ -286,8 +286,12 @@ SdBusEnumerateInsertedCard(
 
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("SdBusEnumerateInsertedCard: card enumeration failed "
-                "(0x%08lx)\n", Status);
+        /* A slot without card detect reports an empty slot as no card answering */
+        if (Status != STATUS_SD_CARD_NOT_DETECTED)
+        {
+            DPRINT1("SdBusEnumerateInsertedCard: card enumeration failed "
+                    "(0x%08lx)\n", Status);
+        }
         IoDeleteDevice(NewPdo->Common.Self);
         return Status;
     }
