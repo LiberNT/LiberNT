@@ -134,7 +134,12 @@ static INT_PTR CDECL cabinet_open(char *pszFile, int oflag, int pmode)
         dwCreateDisposition = CREATE_ALWAYS;
 
     path = strdupUtoW(pszFile);
+#ifdef __REACTOS__
+    msi_enable_backup_privileges();
+    handle = CreateFileW(path, dwAccess, dwShareMode, NULL, dwCreateDisposition, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+#else
     handle = CreateFileW(path, dwAccess, dwShareMode, NULL, dwCreateDisposition, 0, NULL);
+#endif
     free(path);
     return (INT_PTR)handle;
 }
@@ -231,7 +236,6 @@ static UINT CDECL cabinet_read_stream( INT_PTR hf, void *pv, UINT cb )
     hr = IStream_Read( stm, pv, cb, &read );
     if (hr == S_OK || hr == S_FALSE)
         return read;
-
     return 0;
 }
 

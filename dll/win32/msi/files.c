@@ -57,12 +57,38 @@ BOOL msi_get_temp_file_name( MSIPACKAGE *package, const WCHAR *tmp_path, const W
     return ret;
 }
 
+#ifdef __REACTOS__
+void msi_enable_backup_privileges(void)
+{
+    static BOOL done;
+    TOKEN_PRIVILEGES privileges;
+    HANDLE token;
+
+    if (done)
+        return;
+    done = TRUE;
+    if (!OpenProcessToken( GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &token ))
+        return;
+    privileges.PrivilegeCount = 1;
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (LookupPrivilegeValueW( NULL, L"SeRestorePrivilege", &privileges.Privileges[0].Luid ))
+        AdjustTokenPrivileges( token, FALSE, &privileges, 0, NULL, NULL );
+    if (LookupPrivilegeValueW( NULL, L"SeBackupPrivilege", &privileges.Privileges[0].Luid ))
+        AdjustTokenPrivileges( token, FALSE, &privileges, 0, NULL, NULL );
+    CloseHandle( token );
+}
+#endif
+
 HANDLE msi_create_file( MSIPACKAGE *package, const WCHAR *filename, DWORD access, DWORD sharing, DWORD creation,
                         DWORD flags )
 {
     HANDLE handle;
     msi_disable_fs_redirection( package );
-    handle = CreateFileW( filename, access, sharing, NULL, creation, flags, NULL );
+    handle = CreateFileW( filename, access, sharing, NULL, creation, flags
+#ifdef __REACTOS__
+                          | FILE_FLAG_BACKUP_SEMANTICS
+#endif
+                          , NULL );
     msi_revert_fs_redirection( package );
     return handle;
 }
@@ -578,6 +604,9 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
     UINT rc = ERROR_SUCCESS;
     MSIFILE *file;
 
+#ifdef __REACTOS__
+    msi_enable_backup_privileges();
+#endif
     msi_set_sourcedir_props(package, FALSE);
 
     if (package->script == SCRIPT_NONE)
