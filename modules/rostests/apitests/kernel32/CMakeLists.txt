@@ -45,6 +45,7 @@ list(APPEND SOURCE
     ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
+    ConsoleCtrlCRead.c
     ConsoleFontInfo.c
     ConsoleInputSignal.c
     ConsoleRequestStress.c
