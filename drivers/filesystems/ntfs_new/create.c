@@ -1883,6 +1883,8 @@ NtfsRegisterOpenLink(
     Ccb->FileName = FileCB->FileName;
     Ccb->FileObject = FileObject;
     InsertTailList(&FileCB->StreamCB->NativeScb.CcbList, &Ccb->StreamEntry);
+    if (!Lcb)
+        InterlockedIncrement(&VolCB->LinklessOpenCount);
     NtfsUnlockOpenLinks(VolCB, LinksLocked);
     if (SpareLink)
         NtfsFreeLinkEntry(SpareLink);
@@ -1940,6 +1942,13 @@ NtfsRemoveOpenLink(_In_ PVolumeContextBlock VolCB,
         RemoveEntryList(&Ccb->StreamEntry);
         Ccb->StreamEntry.Flink = Ccb->StreamEntry.Blink = NULL;
         Lcb = Ccb->Lcb;
+        if (!Lcb)
+        {
+            LONG Linkless = InterlockedDecrement(&VolCB->LinklessOpenCount);
+
+            ASSERT(Linkless >= 0);
+            UNREFERENCED_PARAMETER(Linkless);
+        }
         if (Lcb)
         {
             if (!FileCB->CleanupComplete)

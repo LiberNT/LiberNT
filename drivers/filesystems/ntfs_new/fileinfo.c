@@ -1551,6 +1551,9 @@ NtfsCollectOpenByIdBelow(_In_ PVolumeContextBlock VolCB,
     SIZE_T Found = 0;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    /* Only opens without a link can be named below another file, and none come or go under the exclusive lock */
+    if (ReadAcquire(&VolCB->LinklessOpenCount) == 0)
+        return 0;
     NtfsLockAllStreamBuckets(VolCB);
     for (Bucket = 0; Bucket < NTFS_STREAM_HASH_BUCKETS; Bucket++)
     {
