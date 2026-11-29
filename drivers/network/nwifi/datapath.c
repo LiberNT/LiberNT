@@ -114,6 +114,7 @@ NwifiBuildNbl(
     Ctx->DataBuffer = FrameBuffer;
     Ctx->DataLength = FrameLength;
     Ctx->Mdl = Mdl;
+    Ctx->SendWait = NULL;
 
     return Nbl;
 }
@@ -414,6 +415,7 @@ NwifiSendCompleteFromLower(
         PNET_BUFFER_LIST NextNbl = NET_BUFFER_LIST_NEXT_NBL(Nbl);
         PNWIFI_NBL_CONTEXT Ctx = NWIFI_NBL_CTX(Nbl);
         PNET_BUFFER_LIST OriginalNbl = Ctx->OriginalNbl;
+        PNWIFI_SEND_WAIT SendWait = Ctx->SendWait;
         NDIS_STATUS Status = NET_BUFFER_LIST_STATUS(Nbl);
         PDOT11_EXTSTA_SEND_CONTEXT SendCtx =
             (PDOT11_EXTSTA_SEND_CONTEXT)Nbl->ProtocolReserved[0];
@@ -439,6 +441,14 @@ NwifiSendCompleteFromLower(
             NwifiFree(SendCtx);
         }
         NwifiFreeBuiltNbl(Nbl);
+
+        if (SendWait != NULL)
+        {
+            ASSERT(OriginalNbl == NULL);
+            SendWait->Status = Status;
+            KeSetEvent(&SendWait->Completed, IO_NO_INCREMENT, FALSE);
+            NwifiReleaseSendWait(SendWait);
+        }
 
         /* Complete the original upper-edge NBL back to TCP/IP. */
         if (OriginalNbl != NULL)
@@ -467,7 +477,8 @@ NwifiInjectL2Frame(
     _In_ USHORT EtherType,
     _In_reads_bytes_(PayloadLength) PUCHAR Payload,
     _In_ ULONG PayloadLength,
-    _In_ BOOLEAN SendUnencrypted)
+    _In_ BOOLEAN SendUnencrypted,
+    _In_opt_ PNWIFI_SEND_WAIT SendWait)
 {
     ULONG FrameLength;
     PUCHAR Frame;
@@ -548,11 +559,65 @@ NwifiInjectL2Frame(
     NET_BUFFER_LIST_INFO(Nbl, MediaSpecificInformation) = SendCtx;
     Nbl->ProtocolReserved[0] = SendCtx;
     Nbl->SourceHandle = Adapter->FilterHandle;
+    if (SendWait != NULL)
+    {
+        LONG References = InterlockedIncrement(&SendWait->References);
+
+        ASSERT(References == 2);
+        NWIFI_NBL_CTX(Nbl)->SendWait = SendWait;
+    }
 
     InterlockedIncrement(&Adapter->PendingSends);
     NdisFSendNetBufferLists(Adapter->FilterHandle, Nbl,
                             NDIS_DEFAULT_PORT_NUMBER, 0);
     return NDIS_STATUS_SUCCESS;
+}
+
+PNWIFI_SEND_WAIT
+NwifiAllocateSendWait(VOID)
+{
+    PNWIFI_SEND_WAIT SendWait = (PNWIFI_SEND_WAIT)NwifiAllocate(sizeof(NWIFI_SEND_WAIT));
+
+    if (SendWait != NULL)
+    {
+        KeInitializeEvent(&SendWait->Completed, NotificationEvent, FALSE);
+        SendWait->References = 1;
+        SendWait->Status = NDIS_STATUS_PENDING;
+    }
+    return SendWait;
+}
+
+VOID
+NwifiReleaseSendWait(
+    _In_ PNWIFI_SEND_WAIT SendWait)
+{
+    LONG References = InterlockedDecrement(&SendWait->References);
+
+    ASSERT(References >= 0);
+    if (References == 0)
+    {
+        NwifiFree(SendWait);
+    }
+}
+
+NDIS_STATUS
+NwifiWaitSend(
+    _In_ PNWIFI_SEND_WAIT SendWait,
+    _In_ ULONG TimeoutMs)
+{
+    LARGE_INTEGER Timeout;
+    NTSTATUS WaitStatus;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Timeout.QuadPart = -(LONGLONG)TimeoutMs * 10000;
+    WaitStatus = KeWaitForSingleObject(&SendWait->Completed, Executive, KernelMode, FALSE, &Timeout);
+    if (WaitStatus != STATUS_SUCCESS)
+    {
+        ASSERT(WaitStatus == STATUS_TIMEOUT);
+        return NDIS_STATUS_PENDING;
+    }
+    ASSERT(SendWait->Status != NDIS_STATUS_PENDING);
+    return SendWait->Status;
 }
 
 /* ===========================================================================
