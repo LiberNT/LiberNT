@@ -277,6 +277,8 @@ TestStickyHotkey(void)
 
     Baseline();
     ok(SetFlags(&Sticky, SKF_AVAILABLE | SKF_HOTKEYACTIVE), "Cannot set up the StickyKeys shortcut\n");
+    /* Another key restarts the count, so Shift presses of the previous test do not count */
+    Tap(SC_F13);
     for (i = 0; i < 5; i++)
         Tap(SC_LSHIFT);
     ok(WaitFlags(&Sticky, SKF_STICKYKEYSON, SKF_STICKYKEYSON, 2000), "Shift pressed five times did not turn StickyKeys on\n");
