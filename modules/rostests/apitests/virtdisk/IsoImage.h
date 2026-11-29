@@ -1,0 +1,12 @@
+#ifndef VIRTDISK_APITEST_ISOIMAGE_H
+#define VIRTDISK_APITEST_ISOIMAGE_H
+
+#define ISO_SECTOR 2048
+#define ISO_SECTORS 24
+#define ISO_FILE_SECTOR 21
+#define ISO_FILE_SIZE 5000
+
+UCHAR FilePattern(_In_ ULONG Offset);
+BOOL BuildIso(_In_z_ PCWSTR Path);
+
+#endif
