@@ -7,6 +7,7 @@
 
 #include "precomp.h"
 #include <winreg.h>
+#include <winnls.h>
 #include <objbase.h>
 #include <gdiplus.h>
 
@@ -137,6 +138,90 @@ CheckWallpaper(
     printf("%S: transcoded size %lu, source size %lu\n", Path, FileSize, SourceSize);
 }
 
+static
+VOID
+CheckGetW(
+    _In_ PCWSTR Path,
+    _In_ UINT Size,
+    _In_ int Line)
+{
+    WCHAR Buffer[MAX_PATH + 8];
+    UINT Length = lstrlenW(Path), Copied, Index;
+    BOOL Ret;
+
+    for (Index = 0; Index < ARRAYSIZE(Buffer); Index++)
+        Buffer[Index] = 0xCCCC;
+    SetLastError(0xdeadbeef);
+    Ret = SystemParametersInfoW(SPI_GETDESKWALLPAPER, Size, Buffer, 0);
+    ok_(__FILE__, Line)(GetLastError() == 0xdeadbeef, "size %u: error %lu\n", Size, GetLastError());
+    if (!Size)
+    {
+        ok_(__FILE__, Line)(!Ret, "size 0 succeeded\n");
+        ok_(__FILE__, Line)(Buffer[0] == 0xCCCC, "size 0 wrote 0x%04x\n", Buffer[0]);
+        return;
+    }
+    ok_(__FILE__, Line)(Ret, "size %u failed\n", Size);
+    Copied = min(Length, Size - 1);
+    ok_(__FILE__, Line)(!memcmp(Buffer, Path, Copied * sizeof(WCHAR)), "size %u: the first %u characters differ from %S\n",
+                        Size, Copied, Path);
+    for (Index = Copied; Index < Size; Index++)
+        if (Buffer[Index]) break;
+    ok_(__FILE__, Line)(Index == Size, "size %u: 0x%04x at %u, expected zeros from %u\n", Size,
+                        Index < Size ? Buffer[Index] : 0, Index, Copied);
+    ok_(__FILE__, Line)(Buffer[Size] == 0xCCCC, "size %u: wrote 0x%04x past the buffer\n", Size, Buffer[Size]);
+}
+
+static
+VOID
+CheckGetA(
+    _In_ PCSTR Path,
+    _In_ UINT Size,
+    _In_ int Line)
+{
+    CHAR Buffer[MAX_PATH + 8];
+    UINT Length = lstrlenA(Path), Copied;
+    BOOL Ret;
+
+    memset(Buffer, 0xCC, sizeof(Buffer));
+    SetLastError(0xdeadbeef);
+    Ret = SystemParametersInfoA(SPI_GETDESKWALLPAPER, Size, Buffer, 0);
+    ok_(__FILE__, Line)(GetLastError() == 0xdeadbeef, "size %u: error %lu\n", Size, GetLastError());
+    if (!Size)
+    {
+        ok_(__FILE__, Line)(!Ret, "size 0 succeeded\n");
+        ok_(__FILE__, Line)((BYTE)Buffer[0] == 0xCC, "size 0 wrote 0x%02x\n", (BYTE)Buffer[0]);
+        return;
+    }
+    ok_(__FILE__, Line)(Ret, "size %u failed\n", Size);
+    Copied = min(Length, Size - 1);
+    ok_(__FILE__, Line)(!memcmp(Buffer, Path, Copied) && !Buffer[Copied], "size %u: '%.*s', expected '%.*s'\n",
+                        Size, (int)Copied, Buffer, (int)Copied, Path);
+}
+
+static
+VOID
+TestGetBuffer(
+    _In_ PCWSTR Path)
+{
+    static const UINT Sizes[] = { MAX_PATH, 1, 2, 4, 0 };
+    CHAR PathA[MAX_PATH];
+    UINT Index;
+
+    WideCharToMultiByte(CP_ACP, 0, Path, -1, PathA, ARRAYSIZE(PathA), NULL, NULL);
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)Path, 0), "SPI_SETDESKWALLPAPER(%S) failed\n", Path);
+    for (Index = 0; Index < ARRAYSIZE(Sizes); Index++)
+    {
+        CheckGetW(Path, Sizes[Index], __LINE__);
+        CheckGetA(PathA, Sizes[Index], __LINE__);
+    }
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, (PVOID)L"", 0), "SPI_SETDESKWALLPAPER('') failed\n");
+    for (Index = 0; Index < ARRAYSIZE(Sizes); Index++)
+    {
+        CheckGetW(L"", Sizes[Index], __LINE__);
+        CheckGetA("", Sizes[Index], __LINE__);
+    }
+}
+
 START_TEST(DeskWallpaper)
 {
     WCHAR Original[MAX_PATH + 1], Temp[MAX_PATH], Png[MAX_PATH], Jpg[MAX_PATH], Bmp[MAX_PATH], Missing[MAX_PATH], Transcoded[MAX_PATH];
@@ -169,6 +254,7 @@ START_TEST(DeskWallpaper)
     CheckWallpaper(Missing, Transcoded, 0x00FFD8FF, 0x00FFFFFF, __LINE__);
     CountAfter = QueryTranscodedCount();
     printf("TranscodedImageCount went from %lu to %lu\n", CountBefore, CountAfter);
+    TestGetBuffer(Bmp);
 
     SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Original, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
     DeleteFileW(Png);
