@@ -854,6 +854,11 @@ tcp_process(struct tcp_pcb *pcb)
     if (acceptable) {
       LWIP_DEBUGF(TCP_INPUT_DEBUG, ("tcp_process: Connection RESET\n"));
       LWIP_ASSERT("tcp_input: pcb->state != CLOSED", pcb->state != CLOSED);
+#ifdef __REACTOS__
+      if (pcb->state == ESTABLISHED || pcb->state == CLOSE_WAIT) {
+        MIB2_STATS_INC(mib2.tcpestabresets);
+      }
+#endif
       recv_flags |= TF_RESET;
       tcp_clear_flags(pcb, TF_ACK_DELAY);
       return ERR_RST;
