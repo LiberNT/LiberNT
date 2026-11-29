@@ -29,7 +29,6 @@ MiPfnShardCount(PMI_PFN_DATABASE Db)
     return (Db->DirectFrames < Db->FrameCount) ? MI_PFN_ZONES * MI_PFN_SHARDS : MI_PFN_SHARDS;
 }
 
-static
 VOID
 MiPfnLockAtDispatch(
     _Inout_ PMI_PFN_DATABASE Db,
@@ -48,7 +47,6 @@ MiPfnLockAtDispatch(
     }
 }
 
-static
 VOID
 MiPfnUnlockAtDispatch(
     _Inout_ PMI_PFN_DATABASE Db,

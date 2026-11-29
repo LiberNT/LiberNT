@@ -218,6 +218,13 @@ MiArchPteSetAccessed(_In_ MI_PTE Pte, _In_ BOOLEAN Accessed)
 }
 
 BOOLEAN
+MiArchPteMayBeCached(_In_ MI_PTE Pte)
+{
+    UNREFERENCED_PARAMETER(Pte);
+    return TRUE;
+}
+
+BOOLEAN
 MiArchPteNeedsBreak(_In_ MI_PTE Old, _In_ MI_PTE New)
 {
     const MI_PTE Sensitive = A64_FRAME_MASK | (7ULL << A64_ATTR_SHIFT) | A64_SH_INNER | A64_NG | A64_TYPE_PAGE;
