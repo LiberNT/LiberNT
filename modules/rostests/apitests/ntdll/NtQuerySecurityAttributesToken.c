@@ -45,7 +45,7 @@ CheckProcUnique(
     ok((PUCHAR)Attribute >= Buffer && (PUCHAR)(Attribute + 1) <= Buffer + Length, "%s: attribute outside the answer\n", Tag);
     ok(Attribute->Name.Length == 32, "%s: name length %u\n", Tag, Attribute->Name.Length);
     ok(Attribute->Name.MaximumLength == Attribute->Name.Length, "%s: name maximum length %u\n", Tag, Attribute->Name.MaximumLength);
-    ok(Attribute->Name.Length == 32 && !_wcsnicmp(Attribute->Name.Buffer, L"TSA://ProcUnique", 16), "%s: name %wZ\n", Tag, &Attribute->Name);
+    ok(Attribute->Name.Length == 32 && !_wcsnicmp(Attribute->Name.Buffer, L"TSA://ProcUnique", 16), "%s: name %.*ls\n", Tag, (int)(Attribute->Name.Length / sizeof(WCHAR)), Attribute->Name.Buffer);
     ok(Attribute->ValueType == CLAIM_SECURITY_ATTRIBUTE_TYPE_UINT64, "%s: value type %u\n", Tag, Attribute->ValueType);
     ok(Attribute->Flags == 0x41, "%s: flags 0x%lx\n", Tag, Attribute->Flags);
     ok((PUCHAR)Attribute->Values >= Buffer && (PUCHAR)(Attribute->Values + 2) <= Buffer + Length, "%s: values outside the answer\n", Tag);

@@ -127,6 +127,8 @@ AllocateInHighestRange(
     PMDL Mdl = NULL;
     ULONG Index, Best;
 
+    Low->QuadPart = 0;
+    High->QuadPart = 0;
     Ranges = MmGetPhysicalMemoryRanges();
     ok(Ranges != NULL, "MmGetPhysicalMemoryRanges failed\n");
     if (Ranges == NULL)
