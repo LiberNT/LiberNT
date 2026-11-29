@@ -370,6 +370,18 @@ end:
 	return_ACPI_STATUS(status);
 }
 
+static VOID
+acpi_registry_key_name(PCHAR Name)
+{
+    for (; *Name != ANSI_NULL; Name++)
+    {
+        if (*Name == ' ')
+        {
+            *Name = '_';
+        }
+    }
+}
+
 NTSTATUS
 acpi_create_registry_table(HANDLE ParentKeyHandle, ACPI_TABLE_HEADER *OutTable, PCWSTR KeyName)
 {
@@ -387,6 +399,8 @@ acpi_create_registry_table(HANDLE ParentKeyHandle, ACPI_TABLE_HEADER *OutTable, 
     /* Copy OEM data from the table */
     RtlCopyMemory(OemId, OutTable->OemId, sizeof(OutTable->OemId));
     RtlCopyMemory(OemTableId, OutTable->OemTableId, sizeof(OutTable->OemTableId));
+    acpi_registry_key_name(OemId);
+    acpi_registry_key_name(OemTableId);
     /* Create table subkey */
     RtlInitUnicodeString(&HardwareKeyName, KeyName);
     InitializeObjectAttributes(&ObjectAttributes,
