@@ -177,7 +177,7 @@ VOID
 Ndis6InitializeNblLookasides(VOID)
 {
     ExInitializeNPagedLookasideList(&Ndis6InternalNblLookaside, NULL, NULL, 0,
-                                    NDIS6_NBL_ALLOCATION_HEADER_SIZE + sizeof(NET_BUFFER_LIST),
+                                    NDIS6_NBL_ALLOCATION_HEADER_SIZE + sizeof(NET_BUFFER_LIST) + sizeof(NET_BUFFER),
                                     NBL_TAG, 0);
     ExInitializeNPagedLookasideList(&Ndis6DerivedNblLookaside, NULL, NULL, 0,
                                     sizeof(NDIS6_DERIVED_NBL_CONTEXT), DERIVED_NBL_TAG, 0);
@@ -1906,7 +1906,8 @@ Ndis6AllocateInternalNetBufferList(VOID)
     ULONG AllocationSize;
 
     AllocationSize = NDIS6_NBL_ALLOCATION_HEADER_SIZE +
-                     sizeof(NET_BUFFER_LIST);
+                     sizeof(NET_BUFFER_LIST) +
+                     sizeof(NET_BUFFER);
     Allocation = (PNDIS6_NBL_ALLOCATION_HEADER)ExAllocateFromNPagedLookasideList(&Ndis6InternalNblLookaside);
     if (Allocation == NULL)
         return NULL;
@@ -1917,6 +1918,7 @@ Ndis6AllocateInternalNetBufferList(VOID)
     Allocation->PoolTag = NBL_TAG;
     NetBufferList = (PNET_BUFFER_LIST)
         ((PUCHAR)Allocation + NDIS6_NBL_ALLOCATION_HEADER_SIZE);
+    NetBufferList->FirstNetBuffer = (PNET_BUFFER)(NetBufferList + 1);
     return NetBufferList;
 }
 
