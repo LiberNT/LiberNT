@@ -10,6 +10,7 @@
 #include <winsock2.h>
 
 #define PAIRS 4
+#define TRANSFER_CHUNKS 16
 
 static BOOL
 OpenPair(SOCKET Listener, const struct sockaddr_in *Address, SOCKET *Client, SOCKET *Server)
@@ -55,7 +56,7 @@ START_TEST(GetTcpStatistics)
     struct linger Linger = { 1, 0 };
     static char Buffer[65536];
     WSADATA WsaData;
-    int Sent, Received, Got;
+    int Sent = 0, Received, Got, Chunk;
 
     ok(GetTcpStatistics(NULL) == ERROR_INVALID_PARAMETER, "a NULL buffer was accepted\n");
     ok(WSAStartup(MAKEWORD(2, 2), &WsaData) == 0, "WSAStartup failed\n");
@@ -90,21 +91,29 @@ START_TEST(GetTcpStatistics)
 
     if (Opened)
     {
-        Sent = send(Client[0], Buffer, sizeof(Buffer), 0);
-        ok(Sent == sizeof(Buffer), "send returned %d\n", Sent);
-        for (Received = 0; Received < Sent; Received += Got)
+        for (Sent = 0, Index = 0; Index < TRANSFER_CHUNKS; Index++)
         {
-            Got = recv(Server[0], Buffer, sizeof(Buffer), 0);
+            Got = send(Client[0], Buffer, sizeof(Buffer), 0);
             if (Got <= 0)
                 break;
+            Sent += Got;
+            for (Received = 0; Received < Got; Received += Chunk)
+            {
+                Chunk = recv(Server[0], Buffer, sizeof(Buffer), 0);
+                if (Chunk <= 0)
+                    break;
+            }
         }
-        ok(Received == Sent, "received %d of %d bytes\n", Received, Sent);
+        ok(Sent == TRANSFER_CHUNKS * (int)sizeof(Buffer), "sent %d bytes\n", Sent);
     }
     ok(GetTcpStatistics(&Data) == NO_ERROR, "GetTcpStatistics failed\n");
-    ok(Data.dwOutSegs - Open.dwOutSegs >= sizeof(Buffer) / 65495, "segments sent rose by %lu\n",
+    ok(Data.dwOutSegs - Open.dwOutSegs >= TRANSFER_CHUNKS, "segments sent rose by %lu\n",
        Data.dwOutSegs - Open.dwOutSegs);
-    ok(Data.dwInSegs - Open.dwInSegs >= sizeof(Buffer) / 65495, "segments received rose by %lu\n",
+    ok(Data.dwInSegs - Open.dwInSegs >= TRANSFER_CHUNKS, "segments received rose by %lu\n",
        Data.dwInSegs - Open.dwInSegs);
+    ok(Data.dwOutSegs - Open.dwOutSegs + PAIRS >= Data.dwInSegs - Open.dwInSegs,
+       "loopback sent %lu segments but received %lu\n",
+       Data.dwOutSegs - Open.dwOutSegs, Data.dwInSegs - Open.dwInSegs);
 
     for (Index = 1; Index < Opened; Index++)
         CloseGracefully(Client[Index], Server[Index]);
