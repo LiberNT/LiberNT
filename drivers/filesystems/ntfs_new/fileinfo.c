@@ -72,7 +72,7 @@
          return 0;
 
      ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
-     ExAcquireFastMutex(&VolCB->StreamListMutex);
+     NtfsLockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
      Bucket = NtfsStreamHashBucket(VolCB, FileCB->StreamCB->FileReference);
      for (StreamEntry = Bucket->Flink;
           StreamEntry != Bucket;
@@ -97,7 +97,7 @@
              }
          }
      }
-     ExReleaseFastMutex(&VolCB->StreamListMutex);
+     NtfsUnlockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
      return Count;
  }
 
@@ -1187,7 +1187,7 @@ NtfsIsFileRecordOpen(_In_ PVolumeContextBlock VolCB,
     BOOLEAN Open = FALSE;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, RecordNumber);
     for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
     {
         PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
@@ -1203,7 +1203,7 @@ NtfsIsFileRecordOpen(_In_ PVolumeContextBlock VolCB,
         }
         ExReleaseResourceLite(&StreamCB->PagingIoResource);
     }
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, RecordNumber);
     return Open;
 }
 
@@ -1215,7 +1215,7 @@ NtfsMarkFileRecordStreamsDeleted(_In_ PVolumeContextBlock VolCB,
     PLIST_ENTRY Entry;
     PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, RecordNumber);
 
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, RecordNumber);
     for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
     {
         PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
@@ -1226,7 +1226,7 @@ NtfsMarkFileRecordStreamsDeleted(_In_ PVolumeContextBlock VolCB,
             StreamCB->SizePending = FALSE;
         }
     }
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, RecordNumber);
 }
 
 static
@@ -1547,34 +1547,38 @@ NtfsCollectOpenByIdBelow(_In_ PVolumeContextBlock VolCB,
                          _In_ SIZE_T Capacity)
 {
     PLIST_ENTRY StreamEntry;
+    ULONG Bucket;
     SIZE_T Found = 0;
 
     ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
-    for (StreamEntry = VolCB->StreamList.Flink;
-         StreamEntry != &VolCB->StreamList;
-         StreamEntry = StreamEntry->Flink)
+    NtfsLockAllStreamBuckets(VolCB);
+    for (Bucket = 0; Bucket < NTFS_STREAM_HASH_BUCKETS; Bucket++)
     {
-        PStreamContextBlock Stream = CONTAINING_RECORD(StreamEntry, StreamContextBlock, ListEntry);
-        PLIST_ENTRY CcbEntry;
-
-        for (CcbEntry = Stream->NativeScb.CcbList.Flink;
-             CcbEntry != &Stream->NativeScb.CcbList;
-             CcbEntry = CcbEntry->Flink)
+        for (StreamEntry = VolCB->StreamHash[Bucket].Flink;
+             StreamEntry != &VolCB->StreamHash[Bucket];
+             StreamEntry = StreamEntry->Flink)
         {
-            PFileContextBlock Other =
-                CONTAINING_RECORD(CONTAINING_RECORD(CcbEntry, NTFS_NATIVE_CCB, StreamEntry),
-                                  FileContextBlock,
-                                  NativeCcb);
+            PStreamContextBlock Stream = CONTAINING_RECORD(StreamEntry, StreamContextBlock, HashEntry);
+            PLIST_ENTRY CcbEntry;
 
-            if (Other == FileCB || !NtfsIsBelowRenamedName(Other, &FileCB->FileName))
-                continue;
-            if (Files && Found < Capacity)
-                Files[Found] = Other;
-            Found++;
+            for (CcbEntry = Stream->NativeScb.CcbList.Flink;
+                 CcbEntry != &Stream->NativeScb.CcbList;
+                 CcbEntry = CcbEntry->Flink)
+            {
+                PFileContextBlock Other =
+                    CONTAINING_RECORD(CONTAINING_RECORD(CcbEntry, NTFS_NATIVE_CCB, StreamEntry),
+                                      FileContextBlock,
+                                      NativeCcb);
+
+                if (Other == FileCB || !NtfsIsBelowRenamedName(Other, &FileCB->FileName))
+                    continue;
+                if (Files && Found < Capacity)
+                    Files[Found] = Other;
+                Found++;
+            }
         }
     }
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockAllStreamBuckets(VolCB);
     return Files ? min(Found, Capacity) : Found;
 }
 
@@ -2022,10 +2026,10 @@ NtfsRenameStream(_In_ PVolumeContextBlock VolCB,
     if (RtlEqualUnicodeString(&StreamName, &OldStream, TRUE))
         return STATUS_SUCCESS;
 
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, StreamCB->FileReference);
     TargetCB = NtfsFindDataStreamContext(VolCB, StreamCB->FileReference, &StreamName);
     Status = (ReplaceIfExists && TargetCB && TargetCB->UncleanCount) ? STATUS_INVALID_PARAMETER : STATUS_SUCCESS;
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, StreamCB->FileReference);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -2066,7 +2070,7 @@ NtfsRenameStream(_In_ PVolumeContextBlock VolCB,
     }
     NtfsFreeStreamRenames(Renames, RenameCount);
 
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, StreamCB->FileReference);
     TargetCB = NtfsFindDataStreamContext(VolCB, StreamCB->FileReference, &StreamName);
     if (TargetCB && TargetCB != StreamCB)
     {
@@ -2078,7 +2082,7 @@ NtfsRenameStream(_In_ PVolumeContextBlock VolCB,
     StreamCB->RequestedStream.Buffer = NewName;
     StreamCB->RequestedStream.Length = StreamName.Length;
     StreamCB->RequestedStream.MaximumLength = NewName ? StreamName.Length + sizeof(WCHAR) : 0;
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, StreamCB->FileReference);
 
     InterlockedIncrement(&VolCB->DirGeneration);
     FileObject->Flags |= FO_FILE_MODIFIED;
@@ -2124,7 +2128,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     ASSERT((TargetReference & 0x0000FFFFFFFFFFFFULL) == RecordNumber);
 
     Bucket = NtfsStreamHashBucket(VolCB, TargetReference);
-    ExAcquireFastMutex(&VolCB->StreamListMutex);
+    NtfsLockStreamBucket(VolCB, TargetReference);
     for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
     {
         PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
@@ -2151,7 +2155,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
                 Records[RecordCount++] = Other->FileRec;
         }
     }
-    ExReleaseFastMutex(&VolCB->StreamListMutex);
+    NtfsUnlockStreamBucket(VolCB, TargetReference);
     /* FIXME: open records of the replaced file beyond the eighth distinct one are not refreshed */
     if (ImageStream)
     {
@@ -2178,7 +2182,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
 
     if (LastLink)
     {
-        ExAcquireFastMutex(&VolCB->StreamListMutex);
+        NtfsLockStreamBucket(VolCB, TargetReference);
         for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
         {
             PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
@@ -2189,7 +2193,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
                 StreamCB->DeletePending = TRUE;
             }
         }
-        ExReleaseFastMutex(&VolCB->StreamListMutex);
+        NtfsUnlockStreamBucket(VolCB, TargetReference);
     }
 
     Bucket = NtfsLinkHashBucket(VolCB, &Parent->NativeScb, Leaf);

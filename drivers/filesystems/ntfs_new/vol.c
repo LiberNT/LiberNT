@@ -502,7 +502,8 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     ExInitializeRundownProtection(&VolCB->FileWrites);
     ExInitializeRundownProtection(&VolCB->PagingWrites);
     ExInitializeFastMutex(&VolCB->VolumeStateMutex);
-    ExInitializeFastMutex(&VolCB->StreamListMutex);
+    for (Index = 0; Index < NTFS_STREAM_BUCKET_LOCKS; Index++)
+        ExInitializeFastMutex(&VolCB->StreamBucketMutex[Index]);
     ExInitializeFastMutex(&VolCB->MissingNameMutex);
     ExInitializeFastMutex(&VolCB->OpenLinkMutex);
     InitializeListHead(&VolCB->MissingNameList);
@@ -526,10 +527,8 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     VolCB->CachedDirPathLength = 0;
     VolCB->CachedDirGeneration = 0;
     VolCB->DirGeneration = 0;
-    ExInitializeFastMutex(&VolCB->IdleFcbMutex);
-    InitializeListHead(&VolCB->IdleFcbList);
-    VolCB->IdleFcbCount = 0;
-    InitializeListHead(&VolCB->StreamList);
+    ASSERT(((ULONG_PTR)&VolCB->IdleFcbList & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
+    InitializeSListHead(&VolCB->IdleFcbList);
     ExInitializeNPagedLookasideList(&VolCB->StreamLookaside, NtfsAllocateStreamContext, NtfsFreeStreamContext,
                                     POOL_NX_ALLOCATION, sizeof(StreamContextBlock), TAG_NTFS, 0);
     for (Index = 0; Index < NTFS_STREAM_HASH_BUCKETS; Index++)
@@ -642,6 +641,9 @@ NtfsIsNameKnownMissing(_In_ PVolumeContextBlock VolCB,
     BOOLEAN Found = FALSE;
 
     if (!VolCB || !Name || !Length)
+        return FALSE;
+
+    if (ReadULongAcquire(&VolCB->MissingNameCount) == 0)
         return FALSE;
 
     Length = NtfsMissingNameLength(Name, Length);

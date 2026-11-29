@@ -129,14 +129,12 @@ NtfsFsdClose(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
                 BOOLEAN Kept = FALSE;
 
-                ExAcquireFastMutex(&Vol->IdleFcbMutex);
-                if (Vol->IdleFcbCount < NTFS_MAX_IDLE_FCBS)
+                ASSERT(((ULONG_PTR)&FileCB->IdleLink & (MEMORY_ALLOCATION_ALIGNMENT - 1)) == 0);
+                if (ExQueryDepthSList(&Vol->IdleFcbList) < NTFS_MAX_IDLE_FCBS)
                 {
-                    InsertHeadList(&Vol->IdleFcbList, &FileCB->IdleLink);
-                    Vol->IdleFcbCount++;
+                    InterlockedPushEntrySList(&Vol->IdleFcbList, &FileCB->IdleLink);
                     Kept = TRUE;
                 }
-                ExReleaseFastMutex(&Vol->IdleFcbMutex);
 
                 if (!Kept)
                 {
