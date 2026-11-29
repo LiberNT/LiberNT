@@ -1,6 +1,7 @@
 disable_overscan=1
 
 [pi3]
+force_turbo=1
 device_tree_address=0x1f0000
 device_tree_end=0x200000
 device_tree=bcm2710-rpi-3-b.dtb
@@ -13,6 +14,7 @@ hdmi_group=1
 hdmi_mode=16
 
 [pi3+]
+force_turbo=1
 device_tree_address=0x1f0000
 device_tree_end=0x200000
 device_tree=bcm2710-rpi-3-b-plus.dtb
@@ -21,6 +23,7 @@ arm_freq=1400
 arm_freq_min=1000
 
 [pi4]
+force_turbo=1
 enable_gic=1
 disable_commandline_tags=1
 device_tree_address=0x3e0000
@@ -57,7 +60,6 @@ dtparam=pciex1_gen=3
 device_tree=bcm2712-rpi-cm5-cm5io.dtb
 
 [all]
-force_turbo=1
 arm_64bit=1
 disable_commandline_tags=2
 enable_uart=1
