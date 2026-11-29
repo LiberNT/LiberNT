@@ -17,9 +17,10 @@ File: brcmfmac43430-sdio.txt
 
 File: brcmfmac43455-sdio.bin
 File: brcmfmac43455-sdio.clm_blob
-  Broadcom firmware image and regulatory (CLM) blob, from linux-firmware
-  (brcm/). Copyright (c) Broadcom Corporation. Redistributable in binary form,
-  without modification, under the terms in LICENCE.broadcom_bcm43xx (this
+  Cypress firmware image 7.45.234 (4ca95bb CY) and regulatory (CLM) blob,
+  distributed by linux-firmware as cypress/cyfmac43455-sdio.bin and
+  cypress/cyfmac43455-sdio.clm_blob. Redistributable in binary form solely for
+  use with Cypress integrated circuit products under LICENCE.cypress (this
   directory).
 
 File: brcmfmac43455-sdio.txt
