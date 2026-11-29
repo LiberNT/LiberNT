@@ -462,7 +462,7 @@ CywCompletePendingConnect(
             (Status == NDIS_STATUS_SUCCESS) ? DOT11_ASSOC_STATUS_SUCCESS
                                              : DOT11_ASSOC_STATUS_FAILURE;
 
-        DPRINT1("CYW: connect request completed with %lx\n", Status);
+        DPRINT("CYW: connect request completed with %lx\n", Status);
 
         CywIndicateAssocComplete(Adapter, AssocStatus);
         CywIndicateConnectComplete(Adapter, AssocStatus);
@@ -612,7 +612,7 @@ CywIndicateScanCompleteInternal(
     {
         return FALSE;
     }
-    DPRINT1("CYW: %sscan complete with status %08lx, %lu networks%s\n", Internal ? "join " : "", ScanStatus, BssCount,
+    DPRINT("CYW: %sscan complete with status %08lx, %lu networks%s\n", Internal ? "join " : "", ScanStatus, BssCount,
             CheckSequence ? " (no completion event, timed out)" : "");
     KeSetEvent(&Adapter->ScanDoneEvent, IO_NO_INCREMENT, FALSE);
     if (Internal)
