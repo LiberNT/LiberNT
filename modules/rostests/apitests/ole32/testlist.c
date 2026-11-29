@@ -6,6 +6,7 @@ extern void func_globaloptions(void);
 extern void func_initializespy(void);
 extern void func_localserver(void);
 extern void func_revokeforeign(void);
+extern void func_serverexit(void);
 extern void func_storagestat(void);
 extern void func_uninitquit(void);
 
@@ -18,6 +19,7 @@ const struct test winetest_testlist[] =
     { "initializespy", func_initializespy },
     { "localserver", func_localserver },
     { "revokeforeign", func_revokeforeign },
+    { "serverexit", func_serverexit },
     { "storagestat", func_storagestat },
     { "uninitquit", func_uninitquit },
 
