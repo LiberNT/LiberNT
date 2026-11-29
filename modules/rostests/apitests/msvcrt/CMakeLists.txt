@@ -88,6 +88,7 @@ add_asm_files(crt_asm ${ASM_SOURCE_CRT_TESTS})
 list(APPEND SOURCE
     ${SOURCE_CRT_TESTS}
     ${crt_asm}
+    _set_FMA3_enable.c
     CommandLine.c
     ExitFlush.c
     ieee.c

@@ -64,6 +64,7 @@ extern void func___fto64(void);
 extern void func___64tof(void);
 #endif
 
+extern void func__set_FMA3_enable(void);
 extern void func_CommandLine(void);
 extern void func_ExitFlush(void);
 extern void func_ieee(void);
@@ -136,6 +137,7 @@ const struct test winetest_testlist[] =
     { "__64tof", func___64tof },
 #endif
 
+    { "_set_FMA3_enable", func__set_FMA3_enable },
     { "CommandLine", func_CommandLine },
     { "ExitFlush", func_ExitFlush },
     { "ieee", func_ieee },
