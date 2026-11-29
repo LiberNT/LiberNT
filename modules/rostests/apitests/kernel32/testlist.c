@@ -131,6 +131,7 @@ extern void func_IdleClockAccounting(void);
 extern void func_InitOnce(void);
 extern void func_interlck(void);
 extern void func_IoCompletion(void);
+extern void func_IoCompletionClosedPort(void);
 extern void func_CancelIoEx(void);
 extern void func_IsDBCSLeadByteEx(void);
 extern void func_JapaneseCalendar(void);
@@ -416,6 +417,7 @@ const struct test winetest_testlist[] =
     { "InitOnce",                    func_InitOnce },
     { "interlck",                    func_interlck },
     { "IoCompletion",                func_IoCompletion },
+    { "IoCompletionClosedPort",      func_IoCompletionClosedPort },
     { "CancelIoEx",                  func_CancelIoEx },
     { "IsDBCSLeadByteEx",            func_IsDBCSLeadByteEx },
     { "JapaneseCalendar",            func_JapaneseCalendar },
