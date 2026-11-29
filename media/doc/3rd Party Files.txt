@@ -324,6 +324,14 @@ Used Version: 2.4.2 (as bundled in Wine-11.14 libs/fluidsynth)
 License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
 URL: https://www.fluidsynth.org/
 
+Title: bzip2
+Path: submodules/bzip2 (feed)
+Path: sdk/lib/3rdparty/bzip2
+Used Version: 1.0.8 (git tag bzip2-1.0.8)
+License: bzip2-1.0.6 (https://spdx.org/licenses/bzip2-1.0.6.html)
+URL: https://sourceware.org/bzip2/
+Modifications: none; only the library sources are built, with BZ_NO_STDIO, for the RDP server to unpack the OpenH264 binary Cisco publishes as .bz2
+
 Title: FreeRDP
 Path: submodules/freerdp (feed)
 Path: sdk/lib/3rdparty/freerdp
