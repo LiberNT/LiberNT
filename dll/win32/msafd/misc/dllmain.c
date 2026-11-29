@@ -3280,17 +3280,14 @@ WSPIoctl(IN  SOCKET Handle,
                 break;
             }
 
-            Ret = WSPSendTo(Handle,
-                            SendMsg->lpMsg->lpBuffers,
-                            SendMsg->lpMsg->dwBufferCount,
-                            SendMsg->lpNumberOfBytesSent,
-                            SendMsg->dwFlags,
-                            SendMsg->lpMsg->name,
-                            SendMsg->lpMsg->namelen,
-                            SendMsg->lpOverlapped,
-                            SendMsg->lpCompletionRoutine,
-                            lpThreadId,
-                            &Errno);
+            Ret = MsafdSendMsg(Handle,
+                               SendMsg->lpMsg,
+                               SendMsg->dwFlags,
+                               SendMsg->lpNumberOfBytesSent,
+                               SendMsg->lpOverlapped,
+                               SendMsg->lpCompletionRoutine,
+                               lpThreadId,
+                               &Errno);
             break;
         }
         case SIO_BASE_HANDLE:
