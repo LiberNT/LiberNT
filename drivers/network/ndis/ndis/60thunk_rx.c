@@ -517,6 +517,45 @@ typedef struct _NDIS6_RX_BINDING_SNAPSHOT_ENTRY
 
 #define NDIS6_RX_INLINE_BINDINGS 4
 
+/* A binding that named frame types at open is not given frames of other types; frames NDIS cannot classify go to every binding */
+static BOOLEAN
+Ndis6RxBindingWantsFrame(
+    _In_ PNDIS6_PROTOCOL_BINDING Binding,
+    _In_ PNET_BUFFER_LIST NetBufferList)
+{
+    PNET_BUFFER NetBuffer = NET_BUFFER_LIST_FIRST_NB(NetBufferList);
+    UCHAR Storage[18];
+    PUCHAR Frame;
+    NET_FRAME_TYPE FrameType;
+    ULONG TypeOffset = 12;
+    ULONG i;
+
+    ASSERT(Binding->FrameTypeCount <= ARRAYSIZE(Binding->FrameTypes));
+    if (Binding->FrameTypeCount == 0 || NetBuffer == NULL || NET_BUFFER_NEXT_NB(NetBuffer) != NULL)
+        return TRUE;
+
+    Frame = NdisGetDataBuffer(NetBuffer, 14, Storage, 1, 0);
+    if (Frame == NULL)
+        return TRUE;
+
+    if (Frame[12] == 0x81 && Frame[13] == 0x00)
+    {
+        Frame = NdisGetDataBuffer(NetBuffer, 18, Storage, 1, 0);
+        if (Frame == NULL)
+            return TRUE;
+        TypeOffset = 16;
+    }
+
+    RtlCopyMemory(&FrameType, Frame + TypeOffset, sizeof(FrameType));
+    for (i = 0; i < Binding->FrameTypeCount; i++)
+    {
+        if (Binding->FrameTypes[i] == FrameType)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
 static PNDIS6_RX_BINDING_SNAPSHOT_ENTRY
 Ndis6RxSnapshotNativeBindings(
     _In_ PNDIS6_ADAPTER_EXT Ext,
@@ -649,8 +688,11 @@ Ndis6FilterTerminalReceive(
 
             for (i = 0; i < SnapshotCount; i++)
             {
-                PNET_BUFFER_LIST Clone =
-                    Ndis6RxAllocateResourcesClone(CurrentNbl);
+                PNET_BUFFER_LIST Clone;
+
+                if (!Ndis6RxBindingWantsFrame(Snapshot[i].Binding, CurrentNbl))
+                    continue;
+                Clone = Ndis6RxAllocateResourcesClone(CurrentNbl);
                 if (Clone == NULL)
                     continue;
 
@@ -713,6 +755,8 @@ Ndis6FilterTerminalReceive(
         {
             PNET_BUFFER_LIST Clone;
 
+            if (!Ndis6RxBindingWantsFrame(Snapshot[i].Binding, CurrentNbl))
+                continue;
             if (!Ndis6ReferenceProtocolBinding(Snapshot[i].Binding))
                 continue;
             Clone = Ndis6RxAllocateNativeClone(Snapshot[i].Binding, ReturnContext);
