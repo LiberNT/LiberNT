@@ -1664,6 +1664,56 @@ void WINAPI NdrServerCallAll( PRPC_MESSAGE msg )
     FIXME("%p stub\n", msg);
 }
 
+#ifdef _WIN64
+
+/***********************************************************************
+ *            NdrServerCallNdr64 [RPCRT4.@]
+ */
+void WINAPI NdrServerCallNdr64( PRPC_MESSAGE msg )
+{
+    FIXME("%p stub\n", msg);
+}
+
+/***********************************************************************
+ *            Ndr64AsyncServerCall64 [RPCRT4.@]
+ */
+void WINAPI Ndr64AsyncServerCall64( PRPC_MESSAGE msg )
+{
+    FIXME("%p stub\n", msg);
+}
+
+/***********************************************************************
+ *            Ndr64AsyncServerCallAll [RPCRT4.@]
+ */
+void WINAPI Ndr64AsyncServerCallAll( PRPC_MESSAGE msg )
+{
+    FIXME("%p stub\n", msg);
+}
+
+/***********************************************************************
+ *            Ndr64DcomAsyncStubCall [RPCRT4.@]
+ */
+LONG WINAPI Ndr64DcomAsyncStubCall( struct IRpcStubBuffer *This, struct IRpcChannelBuffer *channel,
+                                    PRPC_MESSAGE msg, DWORD *phase )
+{
+    FIXME("(%p, %p, %p, %p) stub\n", This, channel, msg, phase);
+    return 0;
+}
+
+/***********************************************************************
+ *            Ndr64DcomAsyncClientCall [RPCRT4.@]
+ */
+CLIENT_CALL_RETURN WINAPIV Ndr64DcomAsyncClientCall( MIDL_STUBLESS_PROXY_INFO *info, ULONG proc, void *retval, ... )
+{
+    CLIENT_CALL_RETURN ret;
+
+    FIXME("%p %lu %p stub\n", info, proc, retval);
+    memset(&ret, 0, sizeof(ret));
+    return ret;
+}
+
+#endif /* _WIN64 */
+
 /* Helper for ndr_async_client_call, to factor out the part that may or may not be
  * guarded by a try/except block. */
 static void do_ndr_async_client_call( const MIDL_STUB_DESC *pStubDesc, PFORMAT_STRING pFormat, void **stack_top )
