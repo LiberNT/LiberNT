@@ -2037,7 +2037,7 @@ acpi_bus_init (void)
 
 		status = AcpiEvaluateObject(NULL, "\\_PIC", &ArgList, NULL);
 		if (status == AE_NOT_FOUND) {
-			DPRINT1("ACPI: _PIC method not present; firmware assumed APIC-ready\n");
+			DPRINT("ACPI: _PIC method not present; firmware assumed APIC-ready\n");
 		} else if (ACPI_FAILURE(status)) {
 			DPRINT1("ACPI: _PIC(1) evaluation failed (0x%X)\n", status);
 		} else {
