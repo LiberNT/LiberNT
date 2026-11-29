@@ -778,6 +778,8 @@ BEGIN
     IDS_PASTE "插入"
     IDS_EJECT "退出"
     IDS_DISCONNECT "中斷"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "開啟檔案位置(&I)"
     IDS_SENDTO_MENU "傳送到(&N)"
     IDS_COPYASPATHMENU "複製路徑"

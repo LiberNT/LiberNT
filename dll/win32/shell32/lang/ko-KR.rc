@@ -778,6 +778,8 @@ BEGIN
     IDS_PASTE "붙여넣기"
     IDS_EJECT "꺼내기"
     IDS_DISCONNECT "연결 끊기"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "Open f&ile location"
     IDS_SENDTO_MENU "Se&nd To"
     IDS_COPYASPATHMENU "경로로 복사"

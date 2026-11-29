@@ -770,6 +770,8 @@ BEGIN
     IDS_PASTE "Beillesztés"
     IDS_EJECT "Kiadás"
     IDS_DISCONNECT "Leválasztás"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "Tartalmazó &mappa megnyitása"
     IDS_SENDTO_MENU "&Küldés"
     IDS_COPYASPATHMENU "Másolás elérési útként"
