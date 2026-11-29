@@ -196,13 +196,15 @@ sys_mbox_free(sys_mbox_t *mbox)
     sys_mbox_set_invalid(mbox);
 }
 
-void
-sys_mbox_post(sys_mbox_t *mbox, void *msg)
+static
+BOOLEAN
+sys_mbox_enqueue(sys_mbox_t *mbox, void *msg)
 {
     PLWIP_MESSAGE_CONTAINER Container;
 
     Container = ExAllocateFromNPagedLookasideList(&MessageContainerLookasideList);
-    ASSERT(Container);
+    if (!Container)
+        return FALSE;
 
     Container->Message = msg;
 
@@ -211,6 +213,17 @@ sys_mbox_post(sys_mbox_t *mbox, void *msg)
                                 &mbox->Lock);
 
     KeReleaseSemaphore(&mbox->Semaphore, IO_NO_INCREMENT, 1, FALSE);
+    return TRUE;
+}
+
+void
+sys_mbox_post(sys_mbox_t *mbox, void *msg)
+{
+    BOOLEAN Posted;
+
+    Posted = sys_mbox_enqueue(mbox, msg);
+    /* FIXME: lwIP gives a post no way to fail, so a container allocation failure loses the message */
+    ASSERT(Posted);
 }
 
 u32_t
@@ -284,9 +297,7 @@ sys_arch_mbox_tryfetch(sys_mbox_t *mbox, void **msg)
 err_t
 sys_mbox_trypost(sys_mbox_t *mbox, void *msg)
 {
-    sys_mbox_post(mbox, msg);
-
-    return ERR_OK;
+    return sys_mbox_enqueue(mbox, msg) ? ERR_OK : ERR_MEM;
 }
 
 VOID
