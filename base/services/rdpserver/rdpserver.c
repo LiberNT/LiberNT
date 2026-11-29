@@ -37,6 +37,7 @@
 #include <openssl/x509v3.h>
 #include <freerdp/channels/wtsvc.h>
 #include <freerdp/channels/channels.h>
+#include <freerdp/channels/drdynvc.h>
 #include <freerdp/server/disp.h>
 #include <ntsecapi.h>
 #include <swdevice.h>
@@ -1230,6 +1231,14 @@ static UINT32 ApplyMoves(DESKTOP_CONTEXT *ctx)
     return applied;
 }
 
+static BOOL BitmapsHeld(DESKTOP_CONTEXT *ctx)
+{
+    if (!freerdp_settings_get_bool(ctx->rdp.settings, FreeRDP_SupportGraphicsPipeline)) return FALSE;
+    if (ctx->GfxTried) return GfxNegotiating(ctx->Gfx);
+    return WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, DRDYNVC_SVC_CHANNEL_NAME) &&
+           WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) != DRDYNVC_STATE_FAILED;
+}
+
 static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
 {
     int x, y, row, width, height;
@@ -1238,6 +1247,11 @@ static BOOL SendDesktop(DESKTOP_CONTEXT *ctx, BOOL masked)
     BITMAP_DATA rectangle = {0};
     BITMAP_UPDATE update = {0};
     BOOL gfx = GfxActive(ctx->Gfx);
+    if (!gfx && BitmapsHeld(ctx))
+    {
+        ctx->MoveCount = 0;
+        return TRUE;
+    }
     if (gfx)
     {
         if (!GfxSurfaceReady(ctx->Gfx, (UINT32)ctx->Width, (UINT32)ctx->Height))

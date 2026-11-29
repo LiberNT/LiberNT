@@ -26,6 +26,7 @@ BOOL GfxChannelCreated(RDP_GFX *gfx, INT32 status);
 HANDLE GfxEventHandle(const RDP_GFX *gfx);
 BOOL GfxHandleMessages(RDP_GFX *gfx);
 BOOL GfxActive(const RDP_GFX *gfx);
+BOOL GfxNegotiating(const RDP_GFX *gfx);
 BOOL GfxSurfaceReady(const RDP_GFX *gfx, UINT32 width, UINT32 height);
 BOOL GfxResetSurface(RDP_GFX *gfx, UINT32 width, UINT32 height);
 BOOL GfxFrameAllowed(const RDP_GFX *gfx);
