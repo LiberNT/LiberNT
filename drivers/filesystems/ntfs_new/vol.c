@@ -131,6 +131,24 @@ NtfsGetSectorSizeInfo(PVolumeContextBlock VolCB,
 
 static
 NTSTATUS
+NtfsGetDeviceInfo(PVolumeContextBlock VolCB,
+                  PFILE_FS_DEVICE_INFORMATION Buffer,
+                  PULONG Length)
+{
+    if (*Length < sizeof(FILE_FS_DEVICE_INFORMATION))
+        return STATUS_BUFFER_OVERFLOW;
+
+    if (!VolCB->StorageDevice)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    Buffer->DeviceType = FILE_DEVICE_DISK;
+    Buffer->Characteristics = VolCB->StorageDevice->Characteristics;
+    *Length -= sizeof(FILE_FS_DEVICE_INFORMATION);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NtfsGetSizeInfo(PDEVICE_OBJECT DeviceObject,
                 PFILE_FS_SIZE_INFORMATION Buffer,
                 PULONG Length)
@@ -343,8 +361,12 @@ NtfsFsdQueryVolumeInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                          (PFILE_FS_FULL_SIZE_INFORMATION)SystemBuffer,
                                          &BufferLength);
             break;
-        case FileFsControlInformation:
         case FileFsDeviceInformation:
+            Status = NtfsGetDeviceInfo(VolCB,
+                                       (PFILE_FS_DEVICE_INFORMATION)SystemBuffer,
+                                       &BufferLength);
+            break;
+        case FileFsControlInformation:
         case FileFsDriverPathInformation:
             Status = STATUS_NOT_IMPLEMENTED;
             break;
