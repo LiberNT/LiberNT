@@ -551,6 +551,12 @@ KiInitializeKernel(_Inout_ PKPROCESS InitProcess,
                 ARM64_DSB(ISH);
                 ARM64_ISB();
             }
+            if ((LoaderBlock && LoaderBlock->LoadOptions && strstr(LoaderBlock->LoadOptions, "KVASHADOW")) ||
+                KiArm64CpuNeedsKvaShadow())
+            {
+                KiArm64KvaShadow = TRUE;
+                MiArm64ForceKernelNonGlobal();
+            }
             KiArm64InitializeAsidSpace(Arm64CpuFeatures.AsidBits);
         }
 
@@ -1429,6 +1435,7 @@ KiInitializeSystem(_Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock)
         LocalFeatures = KiArm64ReadCpuFeatures();
         KiArm64ValidateProcessorFeatures(ProcessorNumber, LocalFeatures);
         KiArm64InitializeBranchPredictorHardening();
+        KiArm64NoteKvaShadowNeed();
 
         /*
          * Match BSP alignment policy. Ordinary unaligned data accesses are
