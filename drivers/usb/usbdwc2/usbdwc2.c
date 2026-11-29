@@ -1357,13 +1357,15 @@ Dwc2ProcessChannel(
 
     /*
      * A periodic channel can miss its selected (micro)frame when its DPC is
-     * delayed.  No USB transaction took place, so do not consume the
+     * delayed; the core then halts it with a frame overrun or with no reason
+     * at all.  No USB transaction took place, so do not consume the
      * transaction-error budget or halt the endpoint.  Start again at the
      * endpoint's next polling opportunity; a split transaction must begin
      * again because its previous frame is no longer collectable.
      */
     if (!(InterruptStatus & DWC2_HCINT_XFERCOMPL) &&
-        (InterruptStatus & DWC2_HCINT_ERROR_MASK) == DWC2_HCINT_FRMOVRUN &&
+        ((InterruptStatus & DWC2_HCINT_ERROR_MASK) == DWC2_HCINT_FRMOVRUN ||
+         !(InterruptStatus & DWC2_HCINT_REASON_MASK)) &&
         Endpoint->Properties.TransferType == USBPORT_TRANSFER_TYPE_INTERRUPT)
     {
         Transfer->CompleteSplit = FALSE;
