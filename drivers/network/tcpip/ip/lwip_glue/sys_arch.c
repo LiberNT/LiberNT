@@ -338,6 +338,7 @@ sys_init(void)
                                     sizeof(LWIP_MESSAGE_CONTAINER),
                                     LWIP_MESSAGE_TAG,
                                     0);
+    LibMemInitialize();
 }
 
 void
@@ -371,6 +372,7 @@ sys_shutdown(void)
 
     ExDeleteNPagedLookasideList(&QueueEntryLookasideList);
     ExDeleteNPagedLookasideList(&MessageContainerLookasideList);
+    LibMemShutdown();
 }
 
 static PVOID volatile LibTCPCoreOwner;
