@@ -81,8 +81,8 @@ typedef struct _MI_ADDRESS_SPACE
     ULONG RootFrame;
     BOOLEAN IsSystem;
     BOOLEAN IsSession;
-    MI_RWLOCK Lock;
-    MI_VAD_ROOT VadRoot;
+    MI_CACHE_ALIGNED MI_RWLOCK Lock;
+    MI_CACHE_ALIGNED MI_VAD_ROOT VadRoot;
     struct _MI_VAD *CfgBitmap;
     BOOLEAN CfgExportSuppression;
     MI_VAD_ROOT AweRoot;
@@ -99,7 +99,7 @@ typedef struct _MI_ADDRESS_SPACE
     BOOLEAN HasWriteWatch;
     BOOLEAN ExecuteData;
 
-    volatile LONG64 CommittedPages;
+    MI_CACHE_ALIGNED volatile LONG64 CommittedPages;
     volatile LONG64 ResidentPages;
     volatile LONG64 PageTablePages;
     volatile LONG64 Faults;

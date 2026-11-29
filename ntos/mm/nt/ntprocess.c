@@ -172,7 +172,7 @@ MmCreateProcessAddressSpace(
 
     ASSERT(Process->Vm.Instance.VmWorkingSetList == NULL);
 
-    Native = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Native), 'rPmM');
+    Native = ExAllocatePoolWithTag(NonPagedPoolCacheAligned, sizeof(*Native), 'rPmM');
     if (Native == NULL)
         return FALSE;
 
