@@ -6,7 +6,9 @@
 
 static LIST_ENTRY ThreadListHead;
 static KSPIN_LOCK ThreadListLock;
-static ERESOURCE GlobalLock;
+static KSPIN_LOCK GlobalLock;
+static ULONG GlobalLockOwner = MAXULONG;
+static KIRQL GlobalLockIrql;
 static ULONG GlobalLockLevel = 0;
 
 KEVENT TerminationEvent;
@@ -41,18 +43,43 @@ LibSysNowToSystemTime(u32_t Tick)
 void
 sys_arch_protect(sys_prot_t *lev)
 {
-    /* Acquire the global resource to prevent other CPUs from running */
-    ExEnterCriticalRegionAndAcquireResourceExclusive(&GlobalLock);
+    ULONG Processor;
+    KIRQL OldIrql;
+
+    /* lwIP nests this protection and takes it up to DISPATCH_LEVEL, so it is a spin lock the holding processor re-enters */
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    Processor = KeGetCurrentProcessorNumberEx(NULL);
+    if (*(volatile ULONG *)&GlobalLockOwner != Processor)
+    {
+        KeAcquireSpinLockAtDpcLevel(&GlobalLock);
+        ASSERT(GlobalLockLevel == 0);
+        ASSERT(GlobalLockOwner == MAXULONG);
+        GlobalLockOwner = Processor;
+        GlobalLockIrql = OldIrql;
+    }
+    else
+    {
+        ASSERT(OldIrql == DISPATCH_LEVEL);
+        ASSERT(GlobalLockLevel > 0);
+    }
     *lev = ++GlobalLockLevel;
 }
 
 void
 sys_arch_unprotect(sys_prot_t lev)
 {
-    /* Release the global resource */
-    ASSERT((GlobalLockLevel > 0) && (lev == GlobalLockLevel));
-    GlobalLockLevel--;
-    ExReleaseResourceAndLeaveCriticalRegion(&GlobalLock);
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(GlobalLockOwner == KeGetCurrentProcessorNumberEx(NULL));
+    ASSERT(GlobalLockLevel > 0);
+    ASSERT(lev == GlobalLockLevel);
+    if (--GlobalLockLevel == 0)
+    {
+        KIRQL OldIrql = GlobalLockIrql;
+
+        GlobalLockOwner = MAXULONG;
+        KeReleaseSpinLock(&GlobalLock, OldIrql);
+    }
 }
 
 err_t
@@ -318,6 +345,7 @@ sys_init(void)
 {
     KeInitializeSpinLock(&ThreadListLock);
     InitializeListHead(&ThreadListHead);
+    KeInitializeSpinLock(&GlobalLock);
 
     KeQuerySystemTime(&StartSystemTime);
     StartTick = KeQueryInterruptTime() / 10000;
