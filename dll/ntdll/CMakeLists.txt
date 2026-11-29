@@ -53,6 +53,7 @@ list(APPEND SOURCE
     rtl/exit.c
     rtl/mui.c
     rtl/nls.c
+    rtl/placeholder.c
     rtl/reflect.c
     rtl/secmem.c
     rtl/sku.c

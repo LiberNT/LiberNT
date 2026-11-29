@@ -206,6 +206,7 @@ extern void func_RtlGetProcessHeaps(void);
 extern void func_RtlHeapApis(void);
 extern void func_RtlGetProductInfo(void);
 extern void func_RtlGetThreadErrorMode(void);
+extern void func_RtlPlaceholderCompatibilityMode(void);
 extern void func_RtlGetUnloadEventTrace(void);
 extern void func_RtlTryAcquirePebLock(void);
 extern void func_RtlHandle(void);
@@ -487,6 +488,7 @@ const struct test winetest_testlist[] =
     { "RtlHeapApis",                    func_RtlHeapApis },
     { "RtlGetProductInfo",              func_RtlGetProductInfo },
     { "RtlGetThreadErrorMode",          func_RtlGetThreadErrorMode },
+    { "RtlPlaceholderCompatibilityMode", func_RtlPlaceholderCompatibilityMode },
     { "RtlGetUnloadEventTrace",         func_RtlGetUnloadEventTrace },
     { "RtlTryAcquirePebLock",           func_RtlTryAcquirePebLock },
     { "RtlHandle",                      func_RtlHandle },
