@@ -1597,7 +1597,7 @@ HalpRegisterPciRouteQuery(
 
     if (Provider)
     {
-        DPRINT1("[arm64][PCI] Registered PCI routing query provider at %p\n", Provider);
+        DPRINT("[arm64][PCI] Registered PCI routing query provider at %p\n", Provider);
     }
     else
     {
@@ -3293,7 +3293,7 @@ HalpConfigureDmaAdapter(
 
     for (Index = 0; Index < WindowCount; Index++)
     {
-        DPRINT1("[arm64][DMA] window %lu device=%I64x cpu=%I64x length=%I64x\n",
+        DPRINT("[arm64][DMA] window %lu device=%I64x cpu=%I64x length=%I64x\n",
                 Index,
                 Windows[Index].DeviceBase,
                 Windows[Index].CpuBase,

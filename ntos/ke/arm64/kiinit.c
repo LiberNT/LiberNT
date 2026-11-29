@@ -804,7 +804,7 @@ KiArm64SaveProcessorClock(_In_ ULONG ProcessorNumber)
             KiProcessorBlock[ProcessorNumber]->MHz =
                 (ULONG)((CpuClock + 500000ULL) / 1000000ULL);
         }
-        DPRINT1("[arm64] CPU%u clock %u MHz\n",
+        DPRINT("[arm64] CPU%u clock %u MHz\n",
                 ProcessorNumber,
                 (ULONG)((CpuClock + 500000ULL) / 1000000ULL));
     }

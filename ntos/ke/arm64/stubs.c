@@ -706,7 +706,7 @@ KeStartAllProcessors(
     if ((KeBootprocSpecified != 0) && (KeBootprocSpecified < MaximumProcessors))
         MaximumProcessors = KeBootprocSpecified;
 
-    DPRINT1("[arm64] KeStartAllProcessors: Max=%lu (numproc=%lu bootproc=%lu)\n",
+    DPRINT("[arm64] KeStartAllProcessors: Max=%lu (numproc=%lu bootproc=%lu)\n",
             MaximumProcessors, KeNumprocSpecified, KeBootprocSpecified);
 
     /* Start from processor 1 since BSP (processor 0) is already running */
@@ -817,7 +817,7 @@ KeStartAllProcessors(
             /* Call HAL to start the processor */
             if (!HalStartNextProcessor(KeLoaderBlock, ProcessorState))
             {
-                DPRINT1("[arm64] KeStartAllProcessors: HalStartNextProcessor failed for CPU %lu\n",
+                DPRINT("[arm64] KeStartAllProcessors: HalStartNextProcessor failed for CPU %lu\n",
                         ProcessorCount);
                 break;
             }
@@ -846,7 +846,7 @@ KeStartAllProcessors(
                 }
             }
 
-            DPRINT1("[arm64] KeStartAllProcessors: CPU %lu started successfully\n",
+            DPRINT("[arm64] KeStartAllProcessors: CPU %lu started successfully\n",
                     ProcessorCount);
 
             APInfo = NULL;
@@ -871,7 +871,7 @@ KeStartAllProcessors(
     if (PanicStack)
         MmDeleteKernelStack(PanicStack, FALSE);
 
-    DPRINT1("[arm64] KeStartAllProcessors: Successfully started %lu APs\n", ProcessorCount);
+    DPRINT("[arm64] KeStartAllProcessors: Successfully started %lu APs\n", ProcessorCount);
 
     KiArm64FinalizeNumaTopology();
     KiArm64FinalizeSmtTopology();
