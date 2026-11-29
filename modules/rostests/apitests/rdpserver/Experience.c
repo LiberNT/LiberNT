@@ -190,8 +190,51 @@ static void TestApply(void)
     DeleteFileW(path);
 }
 
+static void TestWallpaperChanged(void)
+{
+    SETTINGS original, baseline = {0};
+    RDP_EXPERIENCE visible, hidden;
+    RDP_EXPERIENCE_STATE state = {0};
+    WCHAR first[MAX_PATH], second[MAX_PATH];
+    UINT i;
+
+    if (!GetTempPathW(ARRAYSIZE(first) - 32, first) || !lstrcpyW(second, first) ||
+        !lstrcatW(first, L"rdpexperience1.bmp") || !lstrcatW(second, L"rdpexperience2.bmp") ||
+        !WriteBitmap(first) || !WriteBitmap(second))
+    {
+        skip("Cannot write the wallpaper bitmaps\n");
+        return;
+    }
+    ReadSettings(&original);
+    lstrcpyW(baseline.Wallpaper, first);
+    baseline.DragFullWindows = TRUE;
+    for (i = 0; i < EXPERIENCE_EFFECTS; ++i) baseline.Effects[i] = TRUE;
+    WriteSettings(&baseline);
+    ExperienceFromClient(PERF_ENABLE_FONT_SMOOTHING, CONNECTION_TYPE_LAN, &visible);
+    ExperienceFromClient(PERF_DISABLE_WALLPAPER | PERF_ENABLE_FONT_SMOOTHING, CONNECTION_TYPE_LAN, &hidden);
+
+    ok(ExperienceApply(&state, &hidden), "applying a client without wallpaper failed\n");
+    CheckSettings(L"", TRUE, TRUE, "hidden");
+    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, second, SPIF_SENDCHANGE), "setting a wallpaper failed\n");
+    CheckSettings(second, TRUE, TRUE, "set while hidden");
+    ok(ExperienceRestore(&state), "restoring failed\n");
+    CheckSettings(second, TRUE, TRUE, "restored after a change");
+
+    ok(ExperienceApply(&state, &hidden), "hiding again failed\n");
+    CheckSettings(L"", TRUE, TRUE, "hidden again");
+    ok(ExperienceApply(&state, &visible), "applying a client with wallpaper failed\n");
+    CheckSettings(second, TRUE, TRUE, "shown by the next client");
+    ok(ExperienceRestore(&state), "restoring failed\n");
+    CheckSettings(second, TRUE, TRUE, "restored without a change");
+
+    WriteSettings(&original);
+    DeleteFileW(first);
+    DeleteFileW(second);
+}
+
 START_TEST(Experience)
 {
     TestMapping();
     TestApply();
+    TestWallpaperChanged();
 }
