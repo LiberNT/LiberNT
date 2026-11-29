@@ -1245,7 +1245,10 @@ SoftGpuStartDevice(
     RequiredFrameBufferSize = max(
         RequiredFrameBufferSize,
         PlatformConfig.MinimumAllocationSlabSize);
-    PreferredFrameBufferSize = RequiredFrameBufferSize;
+    PreferredFrameBufferSize = max(
+        RequiredFrameBufferSize,
+        min(PlatformConfig.PreferredAllocationSlabSize,
+            SOFTGPU_MAX_ALLOCATION_SLAB_SIZE));
     for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
     {
         PreferredFrameBufferSize = max(
@@ -1279,7 +1282,10 @@ SoftGpuStartDevice(
     while (Status == STATUS_INSUFFICIENT_RESOURCES &&
            PreferredFrameBufferSize > RequiredFrameBufferSize)
     {
-        SIZE_T NextFrameBufferSize = RequiredFrameBufferSize;
+        SIZE_T NextFrameBufferSize = max(
+            RequiredFrameBufferSize,
+            (PreferredFrameBufferSize - PreferredFrameBufferSize / 4) &
+                ~((SIZE_T)PAGE_SIZE - 1));
 
         for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
         {
