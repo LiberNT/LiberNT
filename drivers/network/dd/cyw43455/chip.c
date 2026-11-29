@@ -1474,6 +1474,27 @@ CywChipBringUp(
     return CywChipConfigureFirmware(Adapter);
 }
 
+static
+BOOLEAN
+CywCapabilityPresent(
+    _In_z_ PCSTR Capabilities,
+    _In_z_ PCSTR Name)
+{
+    SIZE_T NameLength = strlen(Name);
+    PCSTR Cursor = Capabilities;
+
+    while ((Cursor = strstr(Cursor, Name)) != NULL)
+    {
+        if ((Cursor == Capabilities || Cursor[-1] == ' ') &&
+            (Cursor[NameLength] == ' ' || Cursor[NameLength] == '\0'))
+        {
+            return TRUE;
+        }
+        Cursor += NameLength;
+    }
+    return FALSE;
+}
+
 NTSTATUS
 CywChipConfigureFirmware(
     _In_ PCYW_ADAPTER Adapter)
@@ -1631,6 +1652,17 @@ CywChipConfigureFirmware(
         DPRINT1("CYW: firmware supplicant %s\n", Adapter->FirmwareSupplicantSupported ? "available" : "unavailable");
     }
 
+    {
+        CHAR Capabilities[512];
+
+        RtlZeroMemory(Capabilities, sizeof(Capabilities));
+        Adapter->FirmwareSaeSupported =
+            NT_SUCCESS(CywFilIovarGet(Adapter, "cap", Capabilities, sizeof(Capabilities) - 1)) &&
+            CywCapabilityPresent(Capabilities, "sae");
+        DPRINT1("CYW: firmware SAE %s\n", Adapter->FirmwareSaeSupported ? "available" : "unavailable");
+    }
+
+    /* FIXME: the NVRAM template's macaddr is the same on every board; no per-board Wi-Fi address source yet */
     Status = CywFilIovarGet(Adapter, "cur_etheraddr",
                             Adapter->CurrentAddress, CYW_ADDRESS_LENGTH);
     if (!NT_SUCCESS(Status))
