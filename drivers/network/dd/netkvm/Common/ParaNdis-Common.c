@@ -457,8 +457,9 @@ Return value:
 static BOOLEAN GetAdapterResources(NDIS_HANDLE MiniportHandle, PNDIS_RESOURCE_LIST RList, tAdapterResources *pResources)
 {
     UINT i;
-    int read, bar = -1;
+    int read, bar;
     PCI_COMMON_HEADER pci_config;
+    BOOLEAN BarFound = FALSE;
     BOOLEAN InterruptFound = FALSE;
     NdisZeroMemory(pResources, sizeof(*pResources));
 
@@ -491,11 +492,12 @@ static BOOLEAN GetAdapterResources(NDIS_HANDLE MiniportHandle, PNDIS_RESOURCE_LI
             ULONG len = RList->PartialDescriptors[i].u.Port.Length;
             bar = virtio_get_bar_index(&pci_config, Start);
             if (bar < 0) {
-               break;
+               continue;
             }
             pResources->PciBars[bar].BasePA = Start;
             pResources->PciBars[bar].uLength = len;
             pResources->PciBars[bar].bPortSpace = TRUE;
+            BarFound = TRUE;
         }
         else if (type == CmResourceTypeMemory)
         {
@@ -503,11 +505,13 @@ static BOOLEAN GetAdapterResources(NDIS_HANDLE MiniportHandle, PNDIS_RESOURCE_LI
             ULONG len = RList->PartialDescriptors[i].u.Memory.Length;
             bar = virtio_get_bar_index(&pci_config, Start);
             if (bar < 0) {
-               break;
+               /* An I/O BAR translated to CPU memory space does not match its config space value */
+               continue;
             }
             pResources->PciBars[bar].BasePA = Start;
             pResources->PciBars[bar].uLength = len;
             pResources->PciBars[bar].bPortSpace = FALSE;
+            BarFound = TRUE;
         }
         else if (type == CmResourceTypeInterrupt)
         {
@@ -518,7 +522,7 @@ static BOOLEAN GetAdapterResources(NDIS_HANDLE MiniportHandle, PNDIS_RESOURCE_LI
             InterruptFound = TRUE;
         }
     }
-    return bar >= 0 && InterruptFound;
+    return BarFound && InterruptFound;
 }
 
 static void DumpVirtIOFeatures(PARANDIS_ADAPTER *pContext)
