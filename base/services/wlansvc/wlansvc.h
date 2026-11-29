@@ -414,6 +414,7 @@ DWORD WlanSvcTryAutoConnect(PWLANSVC_INTERFACE Iface);
 DWORD WlanSvcScanInterface(const GUID *pInterfaceGuid, PDOT11_SSID pDot11Ssid);
 VOID WlanSvcStartAutoConfig(VOID);
 VOID WlanSvcStopAutoConfig(VOID);
+VOID WlanSvcKickAutoConfig(VOID);
 VOID WlanSvcIndicateConnection(PWLANSVC_INTERFACE Iface, DWORD NotificationCode,
                                WLAN_CONNECTION_MODE Mode, LPCWSTR ProfileName,
                                WLAN_REASON_CODE Reason);
