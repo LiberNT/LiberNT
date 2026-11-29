@@ -125,9 +125,10 @@ ExAllocatePoolWithTag(
     if (PoolType & POOL_ZERO_ALLOCATION)
         HeapFlags |= POOL_ALLOC_ZERO;
 
-    if ((ExpPoolFlags & EX_POOL_FLAG_SPECIAL_POOL) && MmUseSpecialPool(NumberOfBytes, Tag))
+#if !defined(POOL_HOST_TEST)
+    if (!(HeapFlags & POOL_ALLOC_CACHE_ALIGNED) && MmUseSpecialPool(NumberOfBytes, Tag))
     {
-        Block = MmAllocateSpecialPool(NumberOfBytes, Tag, PoolType, 2);
+        Block = MmAllocateSpecialPool(NumberOfBytes, Tag, PoolType, 2, _ReturnAddress());
         if (Block != NULL)
         {
             if (HeapFlags & POOL_ALLOC_ZERO)
@@ -137,6 +138,7 @@ ExAllocatePoolWithTag(
         }
     }
 
+#endif
     Block = ExpPoolAllocate(HeapIndex, NumberOfBytes, Tag, HeapFlags);
     if (Block != NULL)
         return Block;
@@ -222,10 +224,11 @@ ExAllocatePool2(
     if (Flags & POOL_FLAG_CACHE_ALIGNED)
         HeapFlags |= POOL_ALLOC_CACHE_ALIGNED;
 
-    if ((ExpPoolFlags & EX_POOL_FLAG_SPECIAL_POOL) && MmUseSpecialPool(NumberOfBytes, Tag))
+#if !defined(POOL_HOST_TEST)
+    if (!(HeapFlags & POOL_ALLOC_CACHE_ALIGNED) && MmUseSpecialPool(NumberOfBytes, Tag))
     {
         Block = MmAllocateSpecialPool(NumberOfBytes, Tag,
-                                      ExpPoolTypeFromHeap(HeapIndex), 2);
+                                      ExpPoolTypeFromHeap(HeapIndex), 2, _ReturnAddress());
         if (Block != NULL)
         {
             if (HeapFlags & POOL_ALLOC_ZERO)
@@ -235,6 +238,7 @@ ExAllocatePool2(
         }
     }
 
+#endif
     Block = ExpPoolAllocate(HeapIndex, NumberOfBytes, Tag, HeapFlags);
     if (Block == NULL && (Flags & POOL_FLAG_RAISE_ON_FAILURE))
         ExRaiseStatus(STATUS_INSUFFICIENT_RESOURCES);
