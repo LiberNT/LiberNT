@@ -2369,24 +2369,13 @@ NtFlushWriteBuffer(VOID)
     return STATUS_SUCCESS;
 }
 
-static
-ULONG_PTR
-NTAPI
-IopFlushWriteBuffersTarget(
-    _In_ ULONG_PTR Argument)
-{
-    UNREFERENCED_PARAMETER(Argument);
-    KeFlushWriteBuffer();
-    return 0;
-}
-
 NTSTATUS
 NTAPI
 NtFlushProcessWriteBuffers(VOID)
 {
     PAGED_CODE();
 
-    KeIpiGenericCall(IopFlushWriteBuffersTarget, 0);
+    KeFlushProcessWriteBuffers();
 
     return STATUS_SUCCESS;
 }

@@ -764,6 +764,10 @@ KiSwapProcess(
 
 VOID
 NTAPI
+KeFlushProcessWriteBuffers(VOID);
+
+VOID
+NTAPI
 KiInitializeContextThread(
     PKTHREAD Thread,
     PKSYSTEM_ROUTINE SystemRoutine,
