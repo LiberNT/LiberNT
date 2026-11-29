@@ -152,6 +152,30 @@ BcmH4RaiseBaudRate(
     return Status;
 }
 
+static
+VOID
+BcmH4ProgramAddress(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    static const UCHAR DefaultAddress[BCMH4_BD_ADDR_LENGTH] = { 0xAC, 0x1F, 0x00, 0xC0, 0x45, 0x43 };
+    UCHAR Result[1 + BCMH4_BD_ADDR_LENGTH];
+    ULONG Length;
+    NTSTATUS Status;
+
+    if (!Dev->HavePlatformAddress)
+        return;
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_READ_BD_ADDR, NULL, 0, Result, sizeof(Result), &Length);
+    if (!NT_SUCCESS(Status) || Length < sizeof(Result) ||
+        RtlCompareMemory(Result + 1, DefaultAddress, sizeof(DefaultAddress)) != sizeof(DefaultAddress))
+    {
+        return;
+    }
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_WRITE_BD_ADDR, Dev->PlatformAddress, BCMH4_BD_ADDR_LENGTH, NULL, 0, NULL);
+    DPRINT1("BCMH4BT: platform address %02x:%02x:%02x:%02x:%02x:%02x programmed: 0x%08lx\n",
+            Dev->PlatformAddress[5], Dev->PlatformAddress[4], Dev->PlatformAddress[3],
+            Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0], Status);
+}
+
 NTSTATUS
 BcmH4InitializeController(
     _In_ PBCMH4_DEVICE Dev)
@@ -171,7 +195,10 @@ BcmH4InitializeController(
     {
         /* FIXME: without the patch RAM file the controller runs its ROM firmware */
         DPRINT1("BCMH4BT: patch file unavailable 0x%08lx, running the ROM firmware\n", Status);
-        return BcmH4RaiseBaudRate(Dev);
+        Status = BcmH4RaiseBaudRate(Dev);
+        if (NT_SUCCESS(Status))
+            BcmH4ProgramAddress(Dev);
+        return Status;
     }
 
     Status = BcmH4RaiseBaudRate(Dev);
@@ -191,5 +218,7 @@ BcmH4InitializeController(
         Status = BcmH4ReadVersion(Dev);
     if (NT_SUCCESS(Status))
         Status = BcmH4RaiseBaudRate(Dev);
+    if (NT_SUCCESS(Status))
+        BcmH4ProgramAddress(Dev);
     return Status;
 }
