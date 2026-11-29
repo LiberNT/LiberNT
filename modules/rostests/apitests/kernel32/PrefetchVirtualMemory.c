@@ -118,7 +118,8 @@ TestOtherProcess(HANDLE Section)
     }
     CheckRange("child_free", Info.hProcess, (PVOID)(ULONG_PTR)0x10000000, 0x10000, 0, TRUE, 0, STATUS_SUCCESS);
 
-    TerminateProcess(Info.hProcess, 0);
+    ok(TerminateProcess(Info.hProcess, 0), "TerminateProcess failed, error %lu\n", GetLastError());
+    ok(WaitForSingleObject(Info.hProcess, 10000) == WAIT_OBJECT_0, "the terminated child did not exit\n");
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
 }
