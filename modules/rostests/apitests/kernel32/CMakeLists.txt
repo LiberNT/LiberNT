@@ -42,6 +42,7 @@ list(APPEND SOURCE
     Arm64ThreadIdRegister.c
     ConsoleCommandHistory.c
     ConsoleCP.c
+    ConsoleCtrlCRead.c
     ConsoleFontInfo.c
     ConsoleInputSignal.c
     ConsoleRequestStress.c

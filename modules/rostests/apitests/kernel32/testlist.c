@@ -48,6 +48,7 @@ extern void func_ConsoleRequestStress(void);
 extern void func_ConsoleDbcsCells(void);
 extern void func_ConsoleEchoWide(void);
 extern void func_ConsoleInsertMode(void);
+extern void func_ConsoleCtrlCRead(void);
 extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
 extern void func_ConsoleVirtualTerminal(void);
@@ -301,6 +302,7 @@ const struct test winetest_testlist[] =
     { "ConsoleDbcsCells",            func_ConsoleDbcsCells },
     { "ConsoleEchoWide",             func_ConsoleEchoWide },
     { "ConsoleInsertMode",           func_ConsoleInsertMode },
+    { "ConsoleCtrlCRead",            func_ConsoleCtrlCRead },
     { "ConsoleProcessInheritance",   func_ConsoleProcessInheritance },
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },

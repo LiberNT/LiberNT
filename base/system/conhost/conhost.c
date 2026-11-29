@@ -2002,6 +2002,9 @@ static NTSTATUS process_console_input( struct console *console )
         TRACE( "return %s\n", debugstr_wn( ctx->buf, ctx->len ));
     }
 
+#ifdef __REACTOS__
+    if (ctx->status == STATUS_ALERTED) ctx->len = 0;
+#endif
     console->read_buffer = ctx->buf;
     console->read_buffer_count = ctx->len;
     console->read_buffer_size = ctx->size;
@@ -2080,6 +2083,16 @@ static NTSTATUS read_console( struct console *console, unsigned int ioctl, size_
     return process_console_input( console );
 }
 
+#ifdef __REACTOS__
+static BOOL is_pending_line_read( const struct console *console )
+{
+    return (console->mode & ENABLE_LINE_INPUT) &&
+           (console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE ||
+            console->read_ioctl == IOCTL_CONDRV_READ_CONSOLE_CONTROL) &&
+           console->edit_line.status == STATUS_PENDING;
+}
+#endif
+
 static BOOL map_to_ctrlevent( struct console *console, const INPUT_RECORD *record,
                               unsigned int* event)
 {
@@ -2104,9 +2117,23 @@ static BOOL map_to_ctrlevent( struct console *console, const INPUT_RECORD *recor
     return FALSE;
 }
 
+#ifdef __REACTOS__
+static NTSTATUS write_input_records( struct console *console, const INPUT_RECORD *records,
+                                     unsigned int count, BOOL flush, BOOL ctrl_events );
+
+NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *records,
+                              unsigned int count, BOOL flush )
+{
+    return write_input_records( console, records, count, flush, TRUE );
+}
+
+static NTSTATUS write_input_records( struct console *console, const INPUT_RECORD *records,
+                                     unsigned int count, BOOL flush, BOOL ctrl_events )
+#else
 /* add input events to a console input queue */
 NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *records,
                               unsigned int count, BOOL flush )
+#endif
 {
     unsigned int i;
 
@@ -2136,7 +2163,11 @@ NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *recor
     {
         unsigned int event;
 
+#ifdef __REACTOS__
+        if (ctrl_events && map_to_ctrlevent( console, &records[i], &event ))
+#else
         if (map_to_ctrlevent( console, &records[i], &event ))
+#endif
         {
             if (records[i].Event.KeyEvent.bKeyDown)
             {
@@ -2147,6 +2178,18 @@ NTSTATUS write_console_input( struct console *console, const INPUT_RECORD *recor
                 ctrl_event.group_id = 0;
                 NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_CTRL_EVENT,
                                        &ctrl_event, sizeof(ctrl_event), NULL, 0 );
+#ifdef __REACTOS__
+                if (event == CTRL_C_EVENT && is_pending_line_read( console ))
+                {
+                    process_console_input( console );
+                    if (is_pending_line_read( console ))
+                    {
+                        console->edit_line.status = STATUS_ALERTED;
+                        process_console_input( console );
+                        assert( !console->read_ioctl );
+                    }
+                }
+#endif
             }
         }
         else
@@ -4103,7 +4146,11 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
 
     case IOCTL_CONDRV_WRITE_INPUT:
         if (in_size % sizeof(INPUT_RECORD) || *out_size) return STATUS_INVALID_PARAMETER;
+#ifdef __REACTOS__
+        return write_input_records( console, in_data, in_size / sizeof(INPUT_RECORD), TRUE, FALSE );
+#else
         return write_console_input( console, in_data, in_size / sizeof(INPUT_RECORD), TRUE );
+#endif
 
     case IOCTL_CONDRV_PEEK:
         {
