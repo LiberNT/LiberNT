@@ -186,6 +186,21 @@ int main(void)
 
 text = fixture % {'defines': defines, 'switch': switch}
 
+order_failures = 0
+order_checks = 0
+for source in sorted((pathlib.Path(args.root) / 'ntos/ke/arm64').glob('*.c')) + \
+        [pathlib.Path(args.root) / 'ntos/include/internal/arm64/ke.h']:
+    body = source.read_text()
+    for match in re.finditer(r'ARM64_WRITE_SYSREG\(TTBR[01]_EL1,', body):
+        tail = body[match.end():]
+        tlbi = re.search(r'ARM64_TLBI', tail)
+        isb = re.search(r'ARM64_ISB\(\)', tail)
+        order_checks += 1
+        if tlbi and (not isb or isb.start() > tlbi.start()):
+            order_failures += 1
+            line = body.count('\n', 0, match.start()) + 1
+            print('FAIL %s:%d: TTBR write reaches a TLBI before an ISB' % (source.name, line))
+
 with tempfile.TemporaryDirectory(prefix='ke-ttbr-switch-') as tmp:
     path = pathlib.Path(tmp)
     c_file = path / 'test.c'
@@ -197,5 +212,8 @@ with tempfile.TemporaryDirectory(prefix='ke-ttbr-switch-') as tmp:
     print(result.stdout, end='')
     if result.stderr:
         print(result.stderr, end='', file=sys.stderr)
+    print('arm64-ttbr-order: %d checks, %d failures' % (order_checks, order_failures))
     if result.returncode != 0:
         raise SystemExit(result.returncode)
+    if order_failures:
+        raise SystemExit(1)
