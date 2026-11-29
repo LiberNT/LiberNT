@@ -547,7 +547,7 @@ acpi_create_volatile_registry_tables(void)
     ACPI_PHYSICAL_ADDRESS RsdpAddress;
     ACPI_TABLE_RSDP *Rsdp;
     ACPI_PHYSICAL_ADDRESS Address;
-    UINT32 TableEntrySize;
+    UINT32 TableLength;
 
     /* Create Main Hardware ACPI key*/
     InitializeObjectAttributes(&ObjectAttributes,
@@ -636,20 +636,33 @@ acpi_create_volatile_registry_tables(void)
         * as per the ACPI specification.
         */
         Address = (ACPI_PHYSICAL_ADDRESS)Rsdp->XsdtPhysicalAddress;
-        TableEntrySize = ACPI_XSDT_ENTRY_SIZE;
     }
     else
     {
         /* Root table is an RSDT (32-bit physical addresses) */
         Address = (ACPI_PHYSICAL_ADDRESS)Rsdp->RsdtPhysicalAddress;
-        TableEntrySize = ACPI_RSDT_ENTRY_SIZE;
     }
     /*
     * It is not possible to map more than one entry in some environments,
     * so unmap the RSDP here before mapping other tables
     */
     AcpiOsUnmapMemory(Rsdp, sizeof(ACPI_TABLE_RSDP));
-    OutTable = AcpiOsMapMemory(Address, TableEntrySize);
+    OutTable = AcpiOsMapMemory(Address, sizeof(ACPI_TABLE_HEADER));
+    if (!OutTable)
+    {
+        DPRINT1("AcpiOsMapMemory() failed\n");
+        Status = STATUS_NO_MEMORY;
+        goto done;
+    }
+    TableLength = OutTable->Length;
+    AcpiOsUnmapMemory(OutTable, sizeof(ACPI_TABLE_HEADER));
+    if (TableLength < sizeof(ACPI_TABLE_HEADER))
+    {
+        DPRINT1("Root table length %lu is invalid\n", TableLength);
+        Status = STATUS_UNSUCCESSFUL;
+        goto done;
+    }
+    OutTable = AcpiOsMapMemory(Address, TableLength);
     if (!OutTable)
     {
         DPRINT1("AcpiOsMapMemory() failed\n");
@@ -658,7 +671,7 @@ acpi_create_volatile_registry_tables(void)
     }
     /* Dump RSDT table */
     Status = acpi_create_registry_table(KeyHandle, OutTable, L"RSDT");
-    AcpiOsUnmapMemory(OutTable, TableEntrySize);
+    AcpiOsUnmapMemory(OutTable, TableLength);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("acpi_dump_table_to_registry() for RSDT failed (Status 0x%08lx)\n", Status);
