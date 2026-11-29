@@ -393,7 +393,8 @@ VOID LanReceiveWorker( PVOID Context ) {
     PacketType = PC(IPPacket.NdisPacket)->PacketType;
 
     /* Update interface stats */
-    Interface->Stats.InBytes += IPPacket.TotalSize + Adapter->HeaderSize;
+    InterlockedExchangeAdd((volatile LONG *)&Interface->Stats.InBytes,
+                           (LONG)(IPPacket.TotalSize + Adapter->HeaderSize));
 
     /* NDIS packet is freed in all of these cases */
     switch (PacketType) {
@@ -413,10 +414,44 @@ VOID LanReceiveWorker( PVOID Context ) {
     ExReleaseRundownProtection(&Adapter->WorkRundown);
 }
 
-BOOLEAN LanSubmitReceiveWork(
+/* Unfragmented TCP for a local address runs only spin-locked code up to lwIP's mailbox, so it is received in place */
+static BOOLEAN LanCanReceiveInline(
+    PIP_INTERFACE Interface,
+    PNDIS_PACKET Packet) {
+    PIPv4_HEADER Header;
+    IP_ADDRESS Destination;
+    BOOLEAN Forward;
+    PCHAR Data;
+    UINT Size;
+    UINT HeaderSize;
+
+    if (PC(Packet)->PacketType != ETYPE_IPv4)
+        return FALSE;
+
+    GetDataPtr(Packet, 0, &Data, &Size);
+    if (!Data || Size < sizeof(IPv4_HEADER))
+        return FALSE;
+
+    Header = (PIPv4_HEADER)Data;
+    HeaderSize = (Header->VerIHL & 0x0F) << 2;
+    if ((Header->VerIHL >> 4) != 4 ||
+        HeaderSize < sizeof(IPv4_HEADER) ||
+        HeaderSize > Size ||
+        Header->Protocol != IPPROTO_TCP ||
+        (WN2H(Header->FlagsFragOfs) & (IPv4_FRAGOFS_MASK | IPv4_MF_MASK)) != 0)
+    {
+        return FALSE;
+    }
+
+    AddrInitIPv4(&Destination, Header->DstAddr);
+    return IPv4AcceptDestination(Interface, &Destination, &Forward);
+}
+
+static BOOLEAN LanSubmitReceive(
     NDIS_HANDLE BindingContext,
     PNDIS_PACKET Packet,
-    UINT BytesTransferred) {
+    UINT BytesTransferred,
+    BOOLEAN AllowInline) {
     PLAN_ADAPTER Adapter = (PLAN_ADAPTER)BindingContext;
     PLAN_WQ_ITEM WQItem;
     PIP_INTERFACE Interface;
@@ -445,6 +480,13 @@ BOOLEAN LanSubmitReceiveWork(
     WQItem->Interface = Interface;
     WQItem->BytesTransferred = BytesTransferred;
 
+    if (AllowInline && LanCanReceiveInline(Interface, Packet))
+    {
+        ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+        LanReceiveWorker(WQItem);
+        return TRUE;
+    }
+
     if (!ChewCreate( LanReceiveWorker, WQItem ))
     {
         ExFreeToNPagedLookasideList(&LanWqLookaside, WQItem);
@@ -457,6 +499,13 @@ BOOLEAN LanSubmitReceiveWork(
 Failure:
     ExReleaseRundownProtection(&Adapter->WorkRundown);
     return FALSE;
+}
+
+BOOLEAN LanSubmitReceiveWork(
+    NDIS_HANDLE BindingContext,
+    PNDIS_PACKET Packet,
+    UINT BytesTransferred) {
+    return LanSubmitReceive(BindingContext, Packet, BytesTransferred, FALSE);
 }
 
 static ULONG LanCopyNetBuffer(
@@ -558,7 +607,7 @@ VOID NTAPI ProtocolReceive(
             GetDataPtr(NdisPacket, 0, &BufferData, &PacketSize);
 
             if (LanCopyNetBuffer(NetBuffer, Adapter->HeaderSize, (PUCHAR)BufferData, PacketSize) != PacketSize ||
-                !LanSubmitReceiveWork(BindingContext, NdisPacket, PacketSize))
+                !LanSubmitReceive(BindingContext, NdisPacket, PacketSize, TRUE))
             {
                 FreeNdisPacket(NdisPacket);
             }
