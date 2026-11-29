@@ -1614,8 +1614,8 @@ BOOL CDefView::CreateList()
 
     if (m_FolderSettings.fFlags & FWF_DESKTOP)
     {
-        m_FolderSettings.fFlags |= FWF_NOCLIENTEDGE | FWF_NOSCROLL;
-        dwStyle |= LVS_ALIGNLEFT;
+        m_FolderSettings.fFlags |= FWF_NOCLIENTEDGE;
+        dwStyle |= LVS_ALIGNLEFT | LVS_NOSCROLL;
         // LVS_EX_REGIONAL?
     }
     else
@@ -1664,6 +1664,9 @@ BOOL CDefView::CreateList()
 
     if (m_FolderSettings.fFlags & FWF_NOCOLUMNHEADER)
         dwStyle |= LVS_NOCOLUMNHEADER;
+
+    if (m_FolderSettings.fFlags & FWF_NOSCROLL)
+        dwStyle |= LVS_NOSCROLL;
 
 #if 0
     // FIXME: Because this is a negative, everyone gets the new flag by default unless they

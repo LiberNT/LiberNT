@@ -304,6 +304,7 @@ static void TestDesktop(void)
     ok(flags & FWF_DESKTOP, "Desktop folder flags 0x%lx lack FWF_DESKTOP\n", flags);
     ok(flags & FWF_SNAPTOGRID, "Desktop folder flags 0x%lx lack FWF_SNAPTOGRID\n", flags);
     ok(!(flags & FWF_AUTOARRANGE), "Desktop folder flags 0x%lx have FWF_AUTOARRANGE\n", flags);
+    ok(!(flags & FWF_NOSCROLL), "Desktop folder flags 0x%lx have FWF_NOSCROLL\n", flags);
 
     CComPtr<IShellView> psv;
     CComPtr<IShellFolder> psf;
@@ -336,6 +337,29 @@ static void TestDesktop(void)
         ok(pt.x == target.x && pt.y == target.y, "%S is at (%ld,%ld) instead of (%ld,%ld)\n",
            DESKTOP_ITEM, pt.x, pt.y, target.x, target.y);
         ok_hex(pfv->GetAutoArrange(), S_FALSE);
+
+        HWND hwndProgman = FindWindowW(L"Progman", NULL);
+        HWND hwndView = hwndProgman ? FindWindowExW(hwndProgman, NULL, L"SHELLDLL_DefView", NULL) : NULL;
+        HWND hwndList = hwndView ? FindWindowExW(hwndView, NULL, WC_LISTVIEWW, NULL) : NULL;
+        ok(hwndList != NULL, "No desktop list view\n");
+        if (hwndList)
+        {
+            LONG style = GetWindowLongW(hwndList, GWL_STYLE);
+            ok(style & LVS_NOSCROLL, "Desktop list view style 0x%lx lacks LVS_NOSCROLL\n", style);
+
+            RECT rcClient;
+            GetClientRect(hwndList, &rcClient);
+            POINT outside = { rcClient.right + spacing.x * 2, rcClient.bottom + spacing.y * 2 };
+            ok_hex(pfv->SelectAndPositionItems(1, apidl, &outside, SVSI_POSITIONITEM), S_OK);
+            UpdateWindow(hwndList);
+            pt.x = pt.y = -1;
+            pfv->GetItemPosition(pidl, &pt);
+            trace("%S put at (%ld,%ld) is at (%ld,%ld)\n", DESKTOP_ITEM, outside.x, outside.y, pt.x, pt.y);
+            style = GetWindowLongW(hwndList, GWL_STYLE);
+            ok(!(style & (WS_HSCROLL | WS_VSCROLL)),
+               "Desktop list view style 0x%lx has scroll bars with %S put at (%ld,%ld) outside %s\n",
+               style, DESKTOP_ITEM, outside.x, outside.y, wine_dbgstr_rect(&rcClient));
+        }
     }
 
     DeleteTestFile(szPath);
