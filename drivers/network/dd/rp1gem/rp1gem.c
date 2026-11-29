@@ -325,8 +325,6 @@ Rp1GemStartTransmit(
     Rp1GemWrite32(Adapter,
                   MACB_NCR,
                   Rp1GemRead32(Adapter, MACB_NCR) | MACB_NCR_TSTART);
-    /* Flush the RP1 PCIe posted write so the TSTART doorbell reaches GEM. */
-    (VOID)Rp1GemRead32(Adapter, MACB_NCR);
 }
 
 static VOID

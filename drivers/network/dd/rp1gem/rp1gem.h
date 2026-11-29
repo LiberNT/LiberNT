@@ -146,7 +146,7 @@
 /* RXUBR is normal backpressure while NDIS owns receive descriptors. */
 #define RP1GEM_INT_MASK (MACB_INT_RCOMP | MACB_INT_TXUBR | \
                          MACB_INT_TUND | MACB_INT_RLE | MACB_INT_TXERR | \
-                         MACB_INT_TCOMP | MACB_INT_ROVR | MACB_INT_HRESP)
+                         MACB_INT_ROVR | MACB_INT_HRESP)
 
 #define MACB_RX_USED (1u << 0)
 #define MACB_RX_WRAP (1u << 1)
