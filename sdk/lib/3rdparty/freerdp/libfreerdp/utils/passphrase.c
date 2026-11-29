@@ -105,9 +105,8 @@ const char* freerdp_passphrase_read(rdpContext* context, const char* prompt, cha
 	BOOL fSave = FALSE;
 	DWORD dwFlags = 0;
 	WCHAR* promptW = ConvertUtf8ToWCharAlloc(prompt, nullptr);
-	const DWORD status =
-	    CredUICmdLinePromptForCredentialsW(promptW, nullptr, 0, UserNameW, ARRAYSIZE(UserNameW),
-	                                       PasswordW, ARRAYSIZE(PasswordW), &fSave, dwFlags);
+	CredUICmdLinePromptForCredentialsW(promptW, nullptr, 0, UserNameW, ARRAYSIZE(UserNameW),
+	                                  PasswordW, ARRAYSIZE(PasswordW), &fSave, dwFlags);
 	free(promptW);
 	if (ConvertWCharNToUtf8(PasswordW, ARRAYSIZE(PasswordW), buf, bufsiz) < 0)
 		return nullptr;

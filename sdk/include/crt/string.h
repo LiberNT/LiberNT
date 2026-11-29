@@ -563,6 +563,15 @@ _CRT_RESTORE_GCC_WARNINGS
   _CRTIMP
   errno_t
   __cdecl
+  strerror_s(
+    _Out_writes_z_(_SizeInBytes) char *_Buf,
+    _In_ size_t _SizeInBytes,
+    _In_ int _ErrNum);
+
+  _Check_return_wat_
+  _CRTIMP
+  errno_t
+  __cdecl
   _strlwr_s(
     _Inout_updates_z_(_Size) char *_Str,
     _In_ size_t _Size);

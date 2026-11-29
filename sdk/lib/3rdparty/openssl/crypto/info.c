@@ -20,19 +20,22 @@
 # include <jitterentropy.h>
 #endif
 
-#if defined(__arm__) || defined(__arm) || defined(__aarch64__)
-# include "arm_arch.h"
-# define CPU_INFO_STR_LEN 128
-#elif defined(__powerpc__) || defined(__POWERPC__) || defined(_ARCH_PPC)
-# include "crypto/ppc_arch.h"
-# define CPU_INFO_STR_LEN 128
-#elif defined(__s390__) || defined(__s390x__)
-# include "s390x_arch.h"
-# define CPU_INFO_STR_LEN 2048
-#elif defined(__riscv)
-# include "crypto/riscv_arch.h"
-# define CPU_INFO_STR_LEN 2048
-#else
+#if defined(OPENSSL_CPUID_OBJ)
+# if defined(__arm__) || defined(__arm) || defined(__aarch64__)
+#  include "arm_arch.h"
+#  define CPU_INFO_STR_LEN 128
+# elif defined(__powerpc__) || defined(__POWERPC__) || defined(_ARCH_PPC)
+#  include "crypto/ppc_arch.h"
+#  define CPU_INFO_STR_LEN 128
+# elif defined(__s390__) || defined(__s390x__)
+#  include "s390x_arch.h"
+#  define CPU_INFO_STR_LEN 2048
+# elif defined(__riscv)
+#  include "crypto/riscv_arch.h"
+#  define CPU_INFO_STR_LEN 2048
+# endif
+#endif
+#ifndef CPU_INFO_STR_LEN
 # define CPU_INFO_STR_LEN 256
 #endif
 

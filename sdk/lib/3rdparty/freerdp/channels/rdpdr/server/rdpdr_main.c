@@ -1330,12 +1330,7 @@ static UINT rdpdr_server_receive_io_create_request(RdpdrServerContext* context, 
 	if (!Stream_CheckAndLogRequiredLengthWLog(priv->log, s, 32))
 		return ERROR_INVALID_DATA;
 
-	WINPR_ATTR_UNUSED const UINT32 DesiredAccess = Stream_Get_UINT32(s);
-	WINPR_ATTR_UNUSED const UINT32 AllocationSize = Stream_Get_UINT32(s);
-	WINPR_ATTR_UNUSED const UINT32 FileAttributes = Stream_Get_UINT32(s);
-	WINPR_ATTR_UNUSED const UINT32 SharedAccess = Stream_Get_UINT32(s);
-	WINPR_ATTR_UNUSED const UINT32 CreateDisposition = Stream_Get_UINT32(s);
-	WINPR_ATTR_UNUSED const UINT32 CreateOptions = Stream_Get_UINT32(s);
+	Stream_Seek(s, 6 * sizeof(UINT32));
 	const UINT32 PathLength = Stream_Get_UINT32(s);
 
 	const WCHAR* path = rdpdr_read_ustring(priv->log, s, PathLength);
@@ -1444,8 +1439,7 @@ static UINT rdpdr_server_receive_io_device_control_request(RdpdrServerContext* c
 
 	WINPR_ATTR_UNUSED const UINT32 OutputBufferLength = Stream_Get_UINT32(s);
 	WINPR_ATTR_UNUSED const UINT32 InputBufferLength = Stream_Get_UINT32(s);
-	WINPR_ATTR_UNUSED const UINT32 IoControlCode = Stream_Get_UINT32(s);
-	Stream_Seek(s, 20); /* Padding */
+	Stream_Seek(s, sizeof(UINT32) + 20);
 
 	const BYTE* InputBuffer = Stream_ConstPointer(s);
 	if (!Stream_CheckAndLogRequiredLengthWLog(priv->log, s, InputBufferLength))
@@ -1645,9 +1639,7 @@ static UINT rdpdr_server_receive_io_change_directory_request(RdpdrServerContext*
 	if (!Stream_CheckAndLogRequiredLengthWLog(priv->log, s, 32))
 		return ERROR_INVALID_DATA;
 
-	WINPR_ATTR_UNUSED const BYTE WatchTree = Stream_Get_UINT8(s);
-	WINPR_ATTR_UNUSED const UINT32 CompletionFilter = Stream_Get_UINT32(s);
-	Stream_Seek(s, 27); /* Padding */
+	Stream_Seek(s, sizeof(BYTE) + sizeof(UINT32) + 27);
 
 	WLog_Print(priv->log, WLOG_WARN,
 	           "[MS-RDPEFS] 2.2.3.3.11 Server Drive NotifyChange Directory Request "
@@ -3608,8 +3600,7 @@ static UINT rdpdr_server_drive_rename_file_callback2(RdpdrServerContext* context
 	if (!Stream_CheckAndLogRequiredLengthWLog(priv->log, s, 5))
 		return ERROR_INVALID_DATA;
 
-	WINPR_ATTR_UNUSED const UINT32 length = Stream_Get_UINT32(s); /* Length (4 bytes) */
-	Stream_Seek(s, 1);                                            /* Padding (1 byte) */
+	Stream_Seek(s, sizeof(UINT32) + 1);
 
 	/* Invoke the rename file completion routine. */
 	context->OnDriveRenameFileComplete(context, irp->CallbackData, ioStatus);

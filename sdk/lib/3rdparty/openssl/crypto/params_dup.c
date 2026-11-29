@@ -177,8 +177,8 @@ OSSL_PARAM *OSSL_PARAM_merge(const OSSL_PARAM *p1, const OSSL_PARAM *p2)
     }
 
     /* Sort the 2 lists */
-    qsort(list1, list1_sz, sizeof(OSSL_PARAM *), compare_params);
-    qsort(list2, list2_sz, sizeof(OSSL_PARAM *), compare_params);
+    qsort((void *)list1, list1_sz, sizeof(list1[0]), compare_params);
+    qsort((void *)list2, list2_sz, sizeof(list2[0]), compare_params);
 
    /* Allocate enough space to store the merged parameters */
     params = OPENSSL_zalloc((list1_sz + list2_sz + 1) * sizeof(*p1));

@@ -100,13 +100,13 @@
 #    define _InterlockedExchangeAdd64 _InterlockedExchangeAdd64_nf
 #    pragma intrinsic(_InterlockedExchangeAdd64_nf)
 #    pragma intrinsic(__iso_volatile_load64, __iso_volatile_store64)
-#    define tsan_load(ptr) (sizeof(*(ptr)) == 8 ? __iso_volatile_load64(ptr) \
-                                               : __iso_volatile_load32(ptr))
-#    define tsan_store(ptr, val) (sizeof(*(ptr)) == 8 ? __iso_volatile_store64((ptr), (val)) \
-                                                     : __iso_volatile_store32((ptr), (val)))
+#    define tsan_load(ptr) (sizeof(*(ptr)) == 8 ? __iso_volatile_load64((const volatile __int64 *)(ptr)) \
+                                               : __iso_volatile_load32((const volatile int *)(ptr)))
+#    define tsan_store(ptr, val) (sizeof(*(ptr)) == 8 ? __iso_volatile_store64((volatile __int64 *)(ptr), (val)) \
+                                                     : __iso_volatile_store32((volatile int *)(ptr), (val)))
 #   else
-#    define tsan_load(ptr) __iso_volatile_load32(ptr)
-#    define tsan_store(ptr, val) __iso_volatile_store32((ptr), (val))
+#    define tsan_load(ptr) __iso_volatile_load32((const volatile int *)(ptr))
+#    define tsan_store(ptr, val) __iso_volatile_store32((volatile int *)(ptr), (val))
 #   endif
 #  else
 #   define tsan_load(ptr) (*(ptr))
@@ -115,10 +115,10 @@
 #  pragma intrinsic(_InterlockedExchangeAdd)
 #  ifdef _WIN64
 #   pragma intrinsic(_InterlockedExchangeAdd64)
-#   define tsan_add(ptr, n) (sizeof(*(ptr)) == 8 ? _InterlockedExchangeAdd64((ptr), (n)) \
-                                                : _InterlockedExchangeAdd((ptr), (n)))
+#   define tsan_add(ptr, n) (sizeof(*(ptr)) == 8 ? _InterlockedExchangeAdd64((volatile __int64 *)(ptr), (n)) \
+                                                : _InterlockedExchangeAdd((volatile long *)(ptr), (n)))
 #  else
-#   define tsan_add(ptr, n) _InterlockedExchangeAdd((ptr), (n))
+#   define tsan_add(ptr, n) _InterlockedExchangeAdd((volatile long *)(ptr), (n))
 #  endif
 #  if !defined(_ISO_VOLATILE)
 #   define tsan_ld_acq(ptr) (*(ptr))

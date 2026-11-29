@@ -25,7 +25,7 @@
 
 /* Data Alignment: http://msdn.microsoft.com/en-us/library/fs9stz4e/ */
 
-#if !defined(_WIN32) || (defined(__MINGW32__) && !defined(_UCRT))
+#if !defined(_WIN32) || defined(__REACTOS__) || (defined(__MINGW32__) && !defined(_UCRT))
 
 #include <stdint.h>
 #include <limits.h>

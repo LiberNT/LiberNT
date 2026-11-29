@@ -188,9 +188,10 @@ extern "C"
 
 #endif /* _WIN32 */
 
-#if !defined(_WIN32) || (defined(__MINGW32__) && !defined(_UCRT))
+#if !defined(_WIN32) || defined(__REACTOS__) || (defined(__MINGW32__) && !defined(_UCRT))
 /* note: we use our own implementation of _aligned_XXX function when:
  * - it's not win32
+ * - the LiberNT build links against msvcrt without _aligned_recalloc
  * - it's mingw with native libs (not ucrt64) because we didn't managed to have it working
  *   and not have C runtime deadly mixes
  */
@@ -252,12 +253,9 @@ extern "C"
 #define winpr_aligned_offset_recalloc _aligned_offset_recalloc
 #define winpr_aligned_msize _aligned_msize
 #define winpr_aligned_free _aligned_free
-#endif /* !defined(_WIN32) || (defined(__MINGW32__) ... */
-
-#if defined(_WIN32) && (!defined(__MINGW32__) || defined(_UCRT))
 #define winpr_aligned_calloc(count, size, alignment) \
 	_aligned_recalloc(nullptr, count, size, alignment)
-#endif /* defined(_WIN32) && (!defined(__MINGW32__) || defined(_UCRT)) */
+#endif
 
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 WINPR_PRAGMA_DIAG_POP

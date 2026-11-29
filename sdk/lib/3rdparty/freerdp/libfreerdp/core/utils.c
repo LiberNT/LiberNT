@@ -601,7 +601,8 @@ const char* guid2str(const GUID* guid, char* buffer, size_t len)
 		return nullptr;
 	RPC_CSTR strguid = nullptr;
 
-	RPC_STATUS rpcStatus = UuidToStringA(guid, &strguid);
+	GUID uuid = *guid;
+	RPC_STATUS rpcStatus = UuidToStringA(&uuid, &strguid);
 
 	if (rpcStatus != RPC_S_OK)
 		return nullptr;
