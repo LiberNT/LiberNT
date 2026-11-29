@@ -5,7 +5,7 @@
 </p>
 
 > [!IMPORTANT]
-> LiberNT is in active development. The builds on the [Releases](https://github.com/LiberNT/LiberNT/releases) page are Debug pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
+> LiberNT is in active development. The builds on the [LiberNT download](https://libernt.com/download) and [Releases](https://github.com/LiberNT/LiberNT/releases) page are pre-releases for testing: run them in a virtual machine or on spare hardware, not on a computer you depend on.
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 
 <br>
 
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
+[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://libernt.com/download)
 
 </div>
 
@@ -105,7 +105,7 @@ LiberNT brings modern hardware and platforms to the NT architecture.
 | **amd64** | ✓ | ✓ | Clang (default) or GCC |
 | **arm64** | ✓ | ✓ | Includes Raspberry Pi support |
 | **riscv64** | ✓ | ✓ | A separate image is built for JH7110 boards |
-| **i386** | | ✓ | 32-bit x86 |
+| **i386** | ✓ | ✓ | 32-bit x86 |
 
 Release builds also include PowerPC images.
 
@@ -115,7 +115,7 @@ Release builds also include PowerPC images.
 
 ### Step 1: Download a Build
 
-Every build on the [Releases](https://github.com/LiberNT/LiberNT/releases) page comes as one file per architecture:
+Every build on the [LiberNT download](https://libernt.com/download) and [Releases](https://github.com/LiberNT/LiberNT/releases) pages comes as one file per architecture:
 
 | File | What it is |
 | --- | --- |
