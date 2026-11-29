@@ -3,6 +3,13 @@
 # PURPOSE:     Import the prebuilt OpenSSL and FreeRDP libraries of the RDP server payload
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
+get_property(_payload_imported GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT SET)
+if(_payload_imported)
+    get_property(RDPSERVER_PAYLOAD_ROOT GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT)
+    return()
+endif()
+set_property(GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT "")
+
 set(RDPSERVER_PAYLOAD_RELEASE "freerdp-3.32.0-openssl-3.5.4-1")
 set(RDPSERVER_PAYLOAD "" CACHE FILEPATH "Local RDP server payload .zip used instead of downloading the release asset")
 set(RDPSERVER_PAYLOAD_LIBRARIES libcrypto libssl winpr freerdp freerdp-server)
@@ -62,7 +69,7 @@ foreach(_payload_library ${RDPSERVER_PAYLOAD_LIBRARIES})
     if(NOT EXISTS "${_payload_file}")
         message(FATAL_ERROR "The RDP server payload lacks lib/lib${_payload_library}.a")
     endif()
-    add_library(${_payload_library} STATIC IMPORTED)
+    add_library(${_payload_library} STATIC IMPORTED GLOBAL)
     set_target_properties(${_payload_library} PROPERTIES
         IMPORTED_LOCATION "${_payload_file}"
         INTERFACE_INCLUDE_DIRECTORIES "${_payload_extract}/include")
@@ -72,3 +79,4 @@ set_property(TARGET winpr PROPERTY INTERFACE_LINK_LIBRARIES libssl libcrypto)
 set_property(TARGET freerdp PROPERTY INTERFACE_LINK_LIBRARIES winpr)
 set_property(TARGET freerdp-server PROPERTY INTERFACE_LINK_LIBRARIES freerdp)
 set(RDPSERVER_PAYLOAD_ROOT "${_payload_extract}")
+set_property(GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT "${_payload_extract}")
