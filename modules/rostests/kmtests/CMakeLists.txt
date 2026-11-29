@@ -15,6 +15,7 @@ add_subdirectory(ndis)
 add_subdirectory(ntfs)
 add_subdirectory(ntos_cc)
 add_subdirectory(ntos_cm)
+add_subdirectory(ntos_fsrtl)
 add_subdirectory(ntos_io)
 add_subdirectory(ntos_ke)
 add_subdirectory(ntos_mm)
@@ -665,6 +666,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_register/fltmgr_reg_user.c
 
     ntos_cm/CmFlushReaders_user.c
+    ntos_fsrtl/FsRtlUncProvider_user.c
 
     ntfs/NtfsTxfRecovery_user.c
 
@@ -776,6 +778,7 @@ add_custom_target(kmtest_drivers)
 add_dependencies(kmtest_drivers
     kmtest_drv
     example_drv
+    fsrtluncprovider_drv
     ndissg_drv
     FltMgrLoad_drv
     fltmgrio_drv

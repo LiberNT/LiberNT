@@ -2305,8 +2305,8 @@
 @ stub -arch=win64 FsRtlQueryMaximumVirtualDiskNestingLevel
 @ stub -arch=win64 FsRtlRegisterFltMgrCalls
 @ stub -arch=win64 FsRtlRegisterMupCalls
-@ stub -arch=win64 FsRtlRegisterUncProviderEx
-@ stub -arch=win64 FsRtlRegisterUncProviderEx2
+@ stdcall FsRtlRegisterUncProviderEx(ptr ptr ptr long)
+@ stdcall FsRtlRegisterUncProviderEx2(ptr ptr ptr ptr)
 @ stub -arch=win64 FsRtlReleaseEofLock
 @ stub -arch=win64 FsRtlReleaseFileNameInformation
 @ stub -arch=win64 FsRtlReleaseHeaderMutex
