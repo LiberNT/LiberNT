@@ -215,7 +215,6 @@ HalpGicv3SendSgi(
     if ((TargetSet == 0) || (SgiId > 15))
         return;
 
-    /* ICC_SGI1R_EL1 is not a memory access, so only a DSB makes the request visible before the SGI */
     ARM64_DSB(ISHST);
     Remaining = TargetSet;
     MaxAffinityBits = sizeof(KAFFINITY) * 8;
