@@ -588,6 +588,7 @@ NTSTATUS
 BcmH4CreatePdo(
     _In_ PBCMH4_DEVICE Dev)
 {
+    /* FIXME: the hardware ID names the BCM4345C0 whichever chip the controller is */
     DECLARE_CONST_UNICODE_STRING(HardwareId, BCMH4_PDO_HARDWARE_ID);
     DECLARE_CONST_UNICODE_STRING(CompatibleId, BCMH4_PDO_COMPATIBLE_ID);
     DECLARE_CONST_UNICODE_STRING(InstanceId, L"00");

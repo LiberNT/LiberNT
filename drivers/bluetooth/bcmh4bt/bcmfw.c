@@ -193,10 +193,37 @@ BcmH4ProgramAddress(
             Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0], Status);
 }
 
+/* The patch RAM file is named after the chip the ROM firmware's LMP subversion identifies */
+static
+PCWSTR
+BcmH4PatchPath(
+    _In_ USHORT LmpSubversion)
+{
+    static const struct
+    {
+        USHORT LmpSubversion;
+        PCWSTR Path;
+    } Patches[] =
+    {
+        { 0x2209, BCMH4_FIRMWARE_DIRECTORY L"BCM43430A1.hcd" },
+        { 0x6119, BCMH4_FIRMWARE_DIRECTORY L"BCM4345C0.hcd" },
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Patches); Index++)
+    {
+        if (Patches[Index].LmpSubversion == LmpSubversion)
+            return Patches[Index].Path;
+    }
+
+    return NULL;
+}
+
 NTSTATUS
 BcmH4InitializeController(
     _In_ PBCMH4_DEVICE Dev)
 {
+    PCWSTR PatchPath;
     PUCHAR Patch;
     ULONG PatchLength;
     NTSTATUS Status;
@@ -207,7 +234,8 @@ BcmH4InitializeController(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = BcmH4LoadFile(BCMH4_FIRMWARE_PATH, &Patch, &PatchLength);
+    PatchPath = BcmH4PatchPath(Dev->LmpSubversion);
+    Status = PatchPath ? BcmH4LoadFile(PatchPath, &Patch, &PatchLength) : STATUS_NOT_FOUND;
     if (!NT_SUCCESS(Status))
     {
         /* FIXME: without the patch RAM file the controller runs its ROM firmware */

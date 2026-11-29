@@ -41,7 +41,7 @@
 #define BCMH4_OP_DOWNLOAD_MINIDRV   0xFC2E
 #define BCMH4_OP_UPDATE_BAUDRATE    0xFC18
 
-#define BCMH4_FIRMWARE_PATH         L"\\SystemRoot\\System32\\drivers\\broadcom\\BCM4345C0.hcd"
+#define BCMH4_FIRMWARE_DIRECTORY    L"\\SystemRoot\\System32\\drivers\\broadcom\\"
 #define BCMH4_FIRMWARE_MAX_SIZE     (256 * 1024)
 
 #define BCMH4_PDO_HARDWARE_ID       L"BCMH4BT\\BCM4345C0"
