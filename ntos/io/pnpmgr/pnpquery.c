@@ -628,6 +628,33 @@ PiSendQueryRemoveIrp(
     if (Result != NULL) *Result = Status;
 }
 
+#define PI_CLOSE_DRAIN_STEP_MS  10
+#define PI_CLOSE_DRAIN_LIMIT_MS 2000
+
+/* A registrant that closes its handle on query-remove can still leave its file object open for a moment: a read it had
+ * pending completes in an APC on the thread that issued it, and the file object is then deleted from a worker thread.
+ * Only that delete lowers the device's reference count, so give such closes a bounded time to finish before vetoing */
+static
+BOOLEAN
+PiStackIsOpenAfterCloses(
+    _In_ PDEVICE_OBJECT PhysicalDeviceObject)
+{
+    LARGE_INTEGER Delay;
+    ULONG Waited;
+
+    PAGED_CODE();
+
+    Delay.QuadPart = -(LONGLONG)PI_CLOSE_DRAIN_STEP_MS * 10000;
+
+    for (Waited = 0; PiStackIsOpen(PhysicalDeviceObject); Waited += PI_CLOSE_DRAIN_STEP_MS)
+    {
+        if (Waited >= PI_CLOSE_DRAIN_LIMIT_MS) return TRUE;
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+
+    return FALSE;
+}
+
 /* Each device of the subtree, children first, asks its target registrants, then its drivers; a refusal puts back what was reached */
 NTSTATUS
 PiQueryRemoveDevice(
@@ -686,7 +713,7 @@ PiQueryRemoveDevice(
         }
 
         /* A handle its holder did not close keeps the device (irp-mn-query-remove-device: open handles fail the query) */
-        if (PiStackIsOpen(Node->PhysicalDeviceObject))
+        if (PiStackIsOpenAfterCloses(Node->PhysicalDeviceObject))
         {
             ObReferenceObject(Node->PhysicalDeviceObject);
             RemoveData->VetoType = PNP_VetoOutstandingOpen;
