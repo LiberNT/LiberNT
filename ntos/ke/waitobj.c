@@ -184,6 +184,27 @@ KiPublishWaitBlock(
     InsertTailList(&Object->WaitListHead, &WaitBlock->WaitListEntry);
 }
 
+/* An object found signalled during the scan is taken only if no signaller of an earlier block has ended the wait meanwhile */
+static
+BOOLEAN
+KiClaimOwnWait(
+    _Inout_ PKTHREAD Thread)
+{
+    BOOLEAN Claimed;
+
+    ASSERT(Thread == KeGetCurrentThread());
+
+    KiAcquireThreadLock(Thread);
+    ASSERT(Thread->WaitRegister.State != KI_WAIT_COMMITTED);
+    Claimed = (Thread->WaitRegister.State != KI_WAIT_SATISFIED);
+    if (Thread->WaitRegister.State == KI_WAIT_IN_PROGRESS)
+        Thread->WaitRegister.State = KI_WAIT_ABORTED;
+    KiReleaseThreadLock(Thread);
+
+    ASSERT(Claimed || Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+    return Claimed;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 /*
@@ -210,6 +231,7 @@ KeWaitForSingleObject(
     PLARGE_INTEGER OriginalDueTime = Timeout;
     LARGE_INTEGER DueTime, NewDueTime;
     BOOLEAN Swappable;
+    BOOLEAN Claimed;
     NTSTATUS Status;
     LONG_PTR WaitStatus;
 
@@ -301,8 +323,9 @@ KeWaitForSingleObject(
             {
                 KiEndThreadWait(Thread);
                 Thread->WaitBlockList = NULL;
+                Status = (Thread->WaitRegister.State == KI_WAIT_SATISFIED) ? Thread->WaitStatus : STATUS_TIMEOUT;
                 KiExitDispatcher(Thread->WaitIrql);
-                return STATUS_TIMEOUT;
+                return Status;
             }
         }
 
@@ -318,9 +341,11 @@ KeWaitForSingleObject(
         {
             KiEndThreadWait(Thread);
             Thread->WaitBlockList = NULL;
+            Claimed = (Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+            Status = Thread->WaitStatus;
             KxExitDispatcherForRetry(Thread);
-            if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+            if (Claimed)
+                return Status;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
@@ -375,7 +400,7 @@ KeWaitForMultipleObjects(
     PKWAIT_BLOCK TimerBlock = &Thread->WaitBlock[TIMER_WAIT_BLOCK];
     PLARGE_INTEGER OriginalDueTime = Timeout;
     LARGE_INTEGER DueTime, NewDueTime;
-    BOOLEAN Swappable, AllSignalled, Poll;
+    BOOLEAN Swappable, AllSignalled, Poll, Claimed;
     NTSTATUS Status;
     LONG_PTR WaitStatus;
     ULONG Index;
@@ -459,12 +484,28 @@ KeWaitForMultipleObjects(
                     KiReleaseDispatcherObject(&CurrentObject->Header);
                     KiEndThreadWait(Thread);
                     Thread->WaitBlockList = NULL;
+                    if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
+                    {
+                        Status = Thread->WaitStatus;
+                        KiExitDispatcher(Thread->WaitIrql);
+                        return Status;
+                    }
                     KiExitDispatcher(Thread->WaitIrql);
                     ExRaiseStatus(STATUS_MUTANT_LIMIT_EXCEEDED);
                 }
 
                 if (KiIsObjectSignalled(CurrentObject, Thread))
                 {
+                    if ((Thread->WaitBlockCount != 0) && !KiClaimOwnWait(Thread))
+                    {
+                        KiReleaseDispatcherObject(&CurrentObject->Header);
+                        KiEndThreadWait(Thread);
+                        Thread->WaitBlockList = NULL;
+                        Status = Thread->WaitStatus;
+                        KiExitDispatcher(Thread->WaitIrql);
+                        return Status;
+                    }
+
                     Thread->WaitStatus = STATUS_SUCCESS;
                     KiSatisfyOwnWait(CurrentObject, Thread);
                     Status = (NTSTATUS)(Thread->WaitStatus |
@@ -545,8 +586,9 @@ KeWaitForMultipleObjects(
             {
                 KiEndThreadWait(Thread);
                 Thread->WaitBlockList = NULL;
+                Status = (Thread->WaitRegister.State == KI_WAIT_SATISFIED) ? Thread->WaitStatus : STATUS_TIMEOUT;
                 KiExitDispatcher(Thread->WaitIrql);
-                return STATUS_TIMEOUT;
+                return Status;
             }
         }
 
@@ -561,9 +603,11 @@ KeWaitForMultipleObjects(
         {
             KiEndThreadWait(Thread);
             Thread->WaitBlockList = NULL;
+            Claimed = (Thread->WaitRegister.State == KI_WAIT_SATISFIED);
+            Status = Thread->WaitStatus;
             KxExitDispatcherForRetry(Thread);
-            if (Thread->WaitRegister.State == KI_WAIT_SATISFIED)
-                return Thread->WaitStatus;
+            if (Claimed)
+                return Status;
             if ((Timeout != NULL) && (DueTime.QuadPart != 0))
             {
                 Timeout = KiRecalculateDueTime(OriginalDueTime,
