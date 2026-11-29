@@ -32,6 +32,7 @@ typedef enum _BM_FOUND_SYSTEM
 {
     BmFoundLiberNT,
     BmFoundWindows,
+    BmFoundOtherOS,
     BmFoundRemovable
 } BM_FOUND_SYSTEM;
 
@@ -42,6 +43,7 @@ static const PCWSTR BmStorePaths[] =
 };
 
 static BM_ENTRY BmEntries[BM_MAX_ENTRIES];
+static WCHAR BmEntryPaths[BM_MAX_ENTRIES][BM_PATH_CHARS];
 static CHAR BmNames[BM_MAX_ENTRIES][BM_NAME_CHARS];
 static PCSTR BmMenuNames[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
 static UI_MENU_ICON BmMenuIcons[BM_MAX_ENTRIES + BM_EXTRA_ITEMS];
@@ -287,13 +289,121 @@ BmAppendLocation(
     RtlStringCchCatW(Description, Chars, Suffix);
 }
 
+static const struct
+{
+    PCWSTR Directory;
+    PCWSTR Name;
+} BmLinuxDistros[] =
+{
+    { L"ubuntu", L"Ubuntu" },
+    { L"fedora", L"Fedora" },
+    { L"debian", L"Debian" },
+    { L"linuxmint", L"Linux Mint" },
+    { L"mint", L"Linux Mint" },
+    { L"arch", L"Arch Linux" },
+    { L"manjaro", L"Manjaro" },
+    { L"opensuse", L"openSUSE" },
+    { L"centos", L"CentOS" },
+    { L"rhel", L"Red Hat Enterprise Linux" },
+    { L"gentoo", L"Gentoo" },
+    { L"nixos", L"NixOS" },
+};
+
+static const struct
+{
+    PCWSTR Pattern;
+    PCWSTR Name;
+} BmFixedLoaders[] =
+{
+    { L"\\EFI\\freebsd\\loader.efi", L"FreeBSD" },
+    { L"\\EFI\\openbsd\\boot%s.efi", L"OpenBSD" },
+    { L"\\EFI\\haiku\\haiku_loader.efi", L"Haiku" },
+    { L"\\EFI\\OC\\OpenCore.efi", L"macOS (OpenCore)" },
+    { L"\\EFI\\CLOVER\\CLOVER%s.efi", L"macOS (Clover)" },
+};
+
+static
+PCWSTR
+BmMachineSuffix(VOID)
+{
+    switch (FwGetImageMachine())
+    {
+    case IMAGE_FILE_MACHINE_AMD64:    return L"x64";
+    case IMAGE_FILE_MACHINE_ARM64:    return L"aa64";
+    case IMAGE_FILE_MACHINE_I386:     return L"ia32";
+    case IMAGE_FILE_MACHINE_ARMNT:    return L"arm";
+    case IMAGE_FILE_MACHINE_RISCV64:  return L"riscv64";
+    default:                          return L"x64";
+    }
+}
+
 static
 BOOLEAN
 BmAddFoundEntry(
     _In_ PVOID Device,
     _In_ BOOLEAN Usb,
     _In_ BM_FOUND_SYSTEM System,
-    _In_ PCWSTR Path)
+    _In_ PCWSTR Path,
+    _In_opt_ PCWSTR Name);
+
+static
+BOOLEAN
+BmScanOtherSystems(
+    _In_ PVOID Device,
+    _In_ BOOLEAN Usb)
+{
+    WCHAR Probe[BM_PATH_CHARS];
+    PCWSTR Suffix = BmMachineSuffix();
+    BOOLEAN Added = FALSE;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(BmLinuxDistros); i++)
+    {
+        /* prefer the Secure Boot shim when the distro ships one */
+        if (!(NT_SUCCESS(RtlStringCchPrintfW(Probe, RTL_NUMBER_OF(Probe), L"\\EFI\\%s\\shim%s.efi",
+                                             BmLinuxDistros[i].Directory, Suffix)) &&
+              FwFileExists(Device, Probe)) &&
+            !(NT_SUCCESS(RtlStringCchPrintfW(Probe, RTL_NUMBER_OF(Probe), L"\\EFI\\%s\\grub%s.efi",
+                                             BmLinuxDistros[i].Directory, Suffix)) &&
+              FwFileExists(Device, Probe)))
+        {
+            continue;
+        }
+
+        if (BmAddFoundEntry(Device, Usb, BmFoundOtherOS, Probe, BmLinuxDistros[i].Name))
+            Added = TRUE;
+    }
+
+    /* systemd-boot installs under its own vendor directory */
+    if (NT_SUCCESS(RtlStringCchPrintfW(Probe, RTL_NUMBER_OF(Probe), L"\\EFI\\systemd\\systemd-boot%s.efi", Suffix)) &&
+        FwFileExists(Device, Probe) &&
+        BmAddFoundEntry(Device, Usb, BmFoundOtherOS, Probe, L"Linux (systemd-boot)"))
+    {
+        Added = TRUE;
+    }
+
+    /* other systems with a vendor path on the ESP; macOS is chainloaded through its OpenCore or Clover loader */
+    for (i = 0; i < RTL_NUMBER_OF(BmFixedLoaders); i++)
+    {
+        if (NT_SUCCESS(RtlStringCchPrintfW(Probe, RTL_NUMBER_OF(Probe), BmFixedLoaders[i].Pattern, Suffix)) &&
+            FwFileExists(Device, Probe) &&
+            BmAddFoundEntry(Device, Usb, BmFoundOtherOS, Probe, BmFixedLoaders[i].Name))
+        {
+            Added = TRUE;
+        }
+    }
+
+    return Added;
+}
+
+static
+BOOLEAN
+BmAddFoundEntry(
+    _In_ PVOID Device,
+    _In_ BOOLEAN Usb,
+    _In_ BM_FOUND_SYSTEM System,
+    _In_ PCWSTR Path,
+    _In_opt_ PCWSTR Name)
 {
     PBM_ENTRY Entry;
     ULONG Index;
@@ -304,7 +414,8 @@ BmAddFoundEntry(
 
     Entry = &BmEntries[Index];
     Entry->FirmwareDevice = Device;
-    Entry->FirmwarePath = Path;
+    RtlStringCchCopyW(BmEntryPaths[Index], RTL_NUMBER_OF(BmEntryPaths[Index]), Path);
+    Entry->FirmwarePath = BmEntryPaths[Index];
     if (System == BmFoundLiberNT)
     {
         Entry->FirmwareOptions = BM_START_DEFAULT_OPTION;
@@ -315,6 +426,13 @@ BmAddFoundEntry(
         BmGetStoreDescription(Device, TRUE, Entry->Description, RTL_NUMBER_OF(Entry->Description));
         if (!BmLoadWindowsLogo(Device, &BmLogos[Index]))
             RtlZeroMemory(&BmLogos[Index], sizeof(BmLogos[Index]));
+    }
+    else if (System == BmFoundOtherOS)
+    {
+        if (Name)
+            RtlStringCchCopyW(Entry->Description, RTL_NUMBER_OF(Entry->Description), Name);
+        else
+            RtlStringCchCopyW(Entry->Description, RTL_NUMBER_OF(Entry->Description), L"Operating system");
     }
     else
     {
@@ -349,22 +467,25 @@ BmExamineVolume(
     LiberNTManager = FwGetSystemManagerPath(FALSE);
     WindowsManager = FwGetSystemManagerPath(TRUE);
     if (!Boot && FwFileExists(Device, LiberNTManager) && FwIsLiberNTManager(Device, LiberNTManager) &&
-        BmAddFoundEntry(Device, Usb, BmFoundLiberNT, LiberNTManager))
+        BmAddFoundEntry(Device, Usb, BmFoundLiberNT, LiberNTManager, NULL))
     {
         Added = TRUE;
     }
 
     if (FwFileExists(Device, WindowsManager) && !FwIsLiberNTManager(Device, WindowsManager) &&
-        BmAddFoundEntry(Device, Usb, BmFoundWindows, WindowsManager))
+        BmAddFoundEntry(Device, Usb, BmFoundWindows, WindowsManager, NULL))
     {
         Added = TRUE;
     }
+
+    if (BmScanOtherSystems(Device, Usb))
+        Added = TRUE;
 
     if (!Added && Usb && !Boot)
     {
         Removable = FwGetRemovableMediaPath();
         if (Removable && FwFileExists(Device, Removable))
-            Added = BmAddFoundEntry(Device, Usb, BmFoundRemovable, Removable);
+            Added = BmAddFoundEntry(Device, Usb, BmFoundRemovable, Removable, NULL);
     }
 
     return Added;

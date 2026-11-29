@@ -96,6 +96,9 @@ FwGetVolumeDiskNumber(
 PCWSTR
 FwGetRemovableMediaPath(VOID);
 
+USHORT
+FwGetImageMachine(VOID);
+
 PCWSTR
 FwGetSystemManagerPath(
     _In_ BOOLEAN Windows);
