@@ -291,7 +291,7 @@ CheckAppended(_In_ PCWSTR Path, _In_ ULONG Blocks)
     Buffer = VirtualAlloc(NULL, WRITER_BLOCK, MEM_COMMIT, PAGE_READWRITE);
     if (Buffer == NULL)
     {
-        skip(FALSE, "VirtualAlloc failed: %lu\n", GetLastError());
+        skip("VirtualAlloc failed: %lu\n", GetLastError());
         return;
     }
     File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
@@ -339,7 +339,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
 
     if (!MakeFile(SmallPath, 4096))
     {
-        skip(FALSE, "could not lay down %ls: %lu\n", SmallPath, GetLastError());
+        skip("could not lay down %ls: %lu\n", SmallPath, GetLastError());
         return;
     }
 
@@ -361,7 +361,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     Writer.Thread = NULL;
     if (Writer.Stop == NULL || Writer.Ready == NULL)
     {
-        skip(FALSE, "CreateEventW failed: %lu\n", GetLastError());
+        skip("CreateEventW failed: %lu\n", GetLastError());
         if (Writer.Stop)
             CloseHandle(Writer.Stop);
         if (Writer.Ready)
@@ -373,7 +373,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     Writer.Thread = CreateThread(NULL, 0, WriterThread, &Writer, 0, NULL);
     if (Writer.Thread == NULL)
     {
-        skip(FALSE, "CreateThread failed: %lu\n", GetLastError());
+        skip("CreateThread failed: %lu\n", GetLastError());
         CloseHandle(Writer.Stop);
         CloseHandle(Writer.Ready);
         DeleteFileW(SmallPath);
@@ -412,7 +412,7 @@ MeasureVolume(_In_ BOOL Append, _In_ BOOL Fresh)
     }
     else
     {
-        skip(FALSE, "the writer produced no timed transfer\n");
+        skip("the writer produced no timed transfer\n");
     }
 
     if (Append && Writer.Error == ERROR_SUCCESS)
@@ -504,7 +504,7 @@ MeasureGap(VOID)
 
     if (!MakeFile(SmallPath, 4096))
     {
-        skip(FALSE, "could not lay down %ls: %lu\n", SmallPath, GetLastError());
+        skip("could not lay down %ls: %lu\n", SmallPath, GetLastError());
         return;
     }
     if (!QueryRound(SmallPath, &Idle) || !QueryRound(SmallPath, &Idle))
@@ -519,14 +519,14 @@ MeasureGap(VOID)
     Writer.Error = ERROR_SUCCESS;
     if (Writer.Ready == NULL)
     {
-        skip(FALSE, "CreateEventW failed: %lu\n", GetLastError());
+        skip("CreateEventW failed: %lu\n", GetLastError());
         DeleteFileW(SmallPath);
         return;
     }
     Thread = CreateThread(NULL, 0, GapWriterThread, &Writer, 0, NULL);
     if (Thread == NULL)
     {
-        skip(FALSE, "CreateThread failed: %lu\n", GetLastError());
+        skip("CreateThread failed: %lu\n", GetLastError());
         CloseHandle(Writer.Ready);
         DeleteFileW(SmallPath);
         return;
@@ -577,7 +577,7 @@ MeasureGap(VOID)
     }
     else
     {
-        skip(FALSE, "the gap flush produced no timed overlap\n");
+        skip("the gap flush produced no timed overlap\n");
     }
 
     CloseHandle(Thread);
@@ -592,14 +592,14 @@ START_TEST(ConcurrentIo)
 
     if (!QueryPerformanceFrequency(&Counter) || Counter.QuadPart == 0)
     {
-        skip(FALSE, "no performance counter\n");
+        skip("no performance counter\n");
         return;
     }
     Frequency = Counter.QuadPart;
 
     if (!FindTestVolume())
     {
-        skip(FALSE, "no NTFS volume to test on\n");
+        skip("no NTFS volume to test on\n");
         return;
     }
     trace("testing on %ls\n", VolumeRoot);

@@ -42,8 +42,10 @@ CheckReflection(
     if (NT_SUCCESS(NtQueryInformationProcess(NtCurrentProcess(), ProcessImageFileName, Own, sizeof(Own), &Length)) &&
         NT_SUCCESS(NtQueryInformationProcess(Info.ReflectionProcessHandle, ProcessImageFileName, Clone, sizeof(Clone), &Length)))
     {
-        ok(RtlEqualUnicodeString((PUNICODE_STRING)Own, (PUNICODE_STRING)Clone, TRUE), "Flags 0x%lx: image %wZ, expected %wZ\n",
-           Flags, (PUNICODE_STRING)Clone, (PUNICODE_STRING)Own);
+        PUNICODE_STRING OwnName = (PUNICODE_STRING)Own, CloneName = (PUNICODE_STRING)Clone;
+
+        ok(RtlEqualUnicodeString(OwnName, CloneName, TRUE), "Flags 0x%lx: image %.*ls, expected %.*ls\n",
+           Flags, (int)(CloneName->Length / sizeof(WCHAR)), CloneName->Buffer, (int)(OwnName->Length / sizeof(WCHAR)), OwnName->Buffer);
     }
 
     if (Flags & RTL_PROCESS_REFLECTION_FLAGS_NO_SUSPEND)
