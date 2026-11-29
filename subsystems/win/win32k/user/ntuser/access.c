@@ -120,6 +120,28 @@ static ACCESS_HOLD_HOTKEY gToggleHotkey = { VK_NUMLOCK, 8000, ToggleHotkeyToggle
 static VOID AccessDeliver(KEYBDINPUT *pKbdInput);
 static VOID AccessRequestUserMode(UINT SpiAction, WORD Request);
 
+/*
+ * RIT timer callbacks run inside ProcessTimers, which holds TimerLock. Input injected there can call a
+ * low-level hook, which leaves the user lock to wait for the hook's thread, and that thread waits for
+ * TimerLock in PostTimerMessages: a deadlock. The callbacks only record that they fired, and
+ * UserAccessRunTimers does the work once ProcessTimers has released TimerLock.
+ */
+#define ACCESS_TIMER_MOUSEKEYS     0x01
+#define ACCESS_TIMER_FILTER_SLOW   0x02
+#define ACCESS_TIMER_FILTER_REPEAT 0x04
+#define ACCESS_TIMER_FILTER_HOTKEY 0x08
+#define ACCESS_TIMER_TOGGLE_HOTKEY 0x10
+
+static ULONG gAccessTimersFired;
+
+static
+VOID
+AccessTimerFired(ULONG Timer)
+{
+    ASSERT(UserIsEnteredExclusive());
+    gAccessTimersFired |= Timer;
+}
+
 static
 VOID
 AccessSound(UINT uType)
@@ -415,6 +437,13 @@ VOID
 CALLBACK
 MouseKeysTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
 {
+    AccessTimerFired(ACCESS_TIMER_MOUSEKEYS);
+}
+
+static
+VOID
+MouseKeysTick(VOID)
+{
     DWORD Now = EngGetTickCount32(), TimeToMax, Elapsed, Delta;
     ULONG Speed, Step;
 
@@ -578,6 +607,13 @@ VOID
 CALLBACK
 FilterRepeatTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
 {
+    AccessTimerFired(ACCESS_TIMER_FILTER_REPEAT);
+}
+
+static
+VOID
+FilterRepeatTick(VOID)
+{
     DWORD Now = EngGetTickCount32();
     UINT Key;
 
@@ -609,6 +645,13 @@ static
 VOID
 CALLBACK
 FilterSlowKeysTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
+{
+    AccessTimerFired(ACCESS_TIMER_FILTER_SLOW);
+}
+
+static
+VOID
+FilterSlowKeysTick(VOID)
 {
     KEYBDINPUT KbdInput;
     UINT Key;
@@ -891,7 +934,7 @@ VOID
 CALLBACK
 FilterHotkeyTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
 {
-    HoldHotkeyTick(&gFilterHotkey);
+    AccessTimerFired(ACCESS_TIMER_FILTER_HOTKEY);
 }
 
 static
@@ -899,7 +942,7 @@ VOID
 CALLBACK
 ToggleHotkeyTimer(HWND hwnd, UINT uMsg, UINT_PTR idEvent, DWORD dwTime)
 {
-    HoldHotkeyTick(&gToggleHotkey);
+    AccessTimerFired(ACCESS_TIMER_TOGGLE_HOTKEY);
 }
 
 static
@@ -929,6 +972,29 @@ HoldHotkeyProcess(ACCESS_HOLD_HOTKEY *Hotkey, KEYBDINPUT *pKbdInput, BOOL bRepea
     Hotkey->DownTime = EngGetTickCount32();
     if (!Hotkey->TimerArmed)
         HoldHotkeyArm(Hotkey, Hotkey->HoldMs);
+}
+
+/* Called by the raw input thread after ProcessTimers, with the user lock held and TimerLock released */
+VOID
+NTAPI
+UserAccessRunTimers(VOID)
+{
+    ULONG Fired;
+
+    ASSERT(UserIsEnteredExclusive());
+
+    Fired = gAccessTimersFired;
+    gAccessTimersFired = 0;
+    if (Fired & ACCESS_TIMER_FILTER_HOTKEY)
+        HoldHotkeyTick(&gFilterHotkey);
+    if (Fired & ACCESS_TIMER_TOGGLE_HOTKEY)
+        HoldHotkeyTick(&gToggleHotkey);
+    if (Fired & ACCESS_TIMER_FILTER_SLOW)
+        FilterSlowKeysTick();
+    if (Fired & ACCESS_TIMER_FILTER_REPEAT)
+        FilterRepeatTick();
+    if (Fired & ACCESS_TIMER_MOUSEKEYS)
+        MouseKeysTick();
 }
 
 VOID
