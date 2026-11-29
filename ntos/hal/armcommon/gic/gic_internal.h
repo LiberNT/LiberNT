@@ -389,6 +389,7 @@
  */
 #define HAL_ARM64_ITS_CMD_ENTRY_SIZE    32      /* 256 bits per command */
 #define HAL_ARM64_ITS_CMD_QUEUE_SIZE    (64 * 1024)   /* 64KB total */
+#define HAL_ARM64_ITS_CMD_QUEUE_ALIGN   (64 * 1024)
 #define HAL_ARM64_ITS_CMD_QUEUE_PAGES   ((HAL_ARM64_ITS_CMD_QUEUE_SIZE) / PAGE_SIZE)
 #define HAL_ARM64_ITS_CMD_QUEUE_ENTRIES ((HAL_ARM64_ITS_CMD_QUEUE_SIZE) / HAL_ARM64_ITS_CMD_ENTRY_SIZE)
 
@@ -536,6 +537,7 @@ typedef struct _HALP_GIC_ITS_NODE
 
     /* Command queue */
     PVOID CmdQueueBase;             /* Virtual address of command queue */
+    PVOID CmdQueueRaw;
     PHYSICAL_ADDRESS CmdQueuePa;    /* Physical address for GITS_CBASER */
     ULONG CmdWriteIndex;            /* Next write position (entry index) */
     ULONG CmdQueueEntries;          /* Total entries in queue */
