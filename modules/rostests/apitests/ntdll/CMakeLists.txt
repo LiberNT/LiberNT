@@ -303,6 +303,8 @@ elseif(ARCH STREQUAL "amd64")
         amd64/NullGsSelector.S
         amd64/x87Exception.S
     )
+elseif(ARCH STREQUAL "arm64")
+    list(APPEND SOURCE RtlVirtualUnwindEcContext.c)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND SOURCE InstructionCacheMigration.c)
 endif()

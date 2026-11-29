@@ -76,6 +76,9 @@ extern void func_RtlVirtualUnwindTailJump(void);
 extern void func_SyscallStub(void);
 extern void func_x87Exception(void);
 #endif
+#ifdef _M_ARM64
+extern void func_RtlVirtualUnwindEcContext(void);
+#endif
 #ifdef _M_RISCV64
 extern void func_InstructionCacheMigration(void);
 #endif
@@ -352,6 +355,9 @@ const struct test winetest_testlist[] =
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
     { "SyscallStub",                    func_SyscallStub },
     { "x87Exception",                   func_x87Exception },
+#endif
+#ifdef _M_ARM64
+    { "RtlVirtualUnwindEcContext",      func_RtlVirtualUnwindEcContext },
 #endif
 #ifdef _M_RISCV64
     { "InstructionCacheMigration",      func_InstructionCacheMigration },
