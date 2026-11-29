@@ -332,6 +332,8 @@ static TDI_STATUS InfoTdiQueryInformationExForEntity(
                          return InfoTdiQueryGetATInfo(ID->toi_entity, EntityListContext, Buffer, BufferSize);
                      else
                          return TDI_INVALID_PARAMETER;
+                 else if (ID->toi_entity.tei_entity == CO_TL_ENTITY)
+                     return InfoTdiQueryGetTcpStatistics(Buffer, BufferSize);
                  else
                      return TDI_INVALID_PARAMETER;
 
