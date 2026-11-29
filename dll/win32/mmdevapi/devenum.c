@@ -619,8 +619,12 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
                 CoTaskMemFree(pv.pwszVal);
             }
 
-            pv.pwszVal = guidstr;
-            MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            if (FAILED(set_driver_prop_value(id, flow, &deviceinterface_key)))
+            {
+                pv.vt = VT_LPWSTR;
+                pv.pwszVal = guidstr;
+                MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            }
 
             if (FAILED(set_driver_prop_value(id, flow, &PKEY_AudioEndpoint_FormFactor)))
             {

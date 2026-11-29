@@ -936,6 +936,39 @@ static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
     return buffer;
 }
 
+static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
+{
+    static const PROPERTYKEY deviceinterface_key = {
+        {0x233164c8, 0x1b2c, 0x4c7d, {0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67}}, 1
+    };
+    static const WCHAR prefix[] = L"{2}.";
+    EDataFlow flow;
+    DWORD index;
+    WCHAR *path;
+    unsigned int size;
+
+    assert(params && params->prop && params->value && params->buffer_size);
+    if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
+        !parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
+        flow != params->flow)
+        return E_NOTIMPL;
+    if (!(path = wave_filter_path(flow, index)))
+        return E_NOTIMPL;
+
+    size = (unsigned int)((ARRAY_SIZE(prefix) - 1 + wcslen(path) + 1) * sizeof(WCHAR));
+    if (!params->buffer || *params->buffer_size < size)
+    {
+        *params->buffer_size = size;
+        free(path);
+        return E_NOT_SUFFICIENT_BUFFER;
+    }
+    swprintf(params->buffer, size / sizeof(WCHAR), L"%ls%ls", prefix, path);
+    free(path);
+    params->value->vt = VT_LPWSTR;
+    params->value->pwszVal = params->buffer;
+    return S_OK;
+}
+
 static BOOL query_packet_constraints(EDataFlow flow, DWORD index, KSAUDIO_PACKETSIZE_CONSTRAINTS *constraints)
 {
     SP_DEVICE_INTERFACE_DATA iface;
@@ -4912,7 +4945,7 @@ NTSTATUS reactos_mmdevapi_call(unsigned int code, void *args)
         case get_prop_value:
         {
             struct get_prop_value_params *params = args;
-            params->result = E_NOTIMPL;
+            params->result = reactos_get_prop_value(params);
             return STATUS_SUCCESS;
         }
 
