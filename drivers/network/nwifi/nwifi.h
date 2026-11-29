@@ -126,6 +126,13 @@ typedef struct _NWIFI_ADAPTER
 
 /* Per-NBL bookkeeping for locally built NBLs, stored in the pool's per-NBL
  * context area so the free path can recover the original buffers. */
+typedef struct _NWIFI_SEND_WAIT
+{
+    KEVENT Completed;
+    volatile LONG References;
+    NDIS_STATUS Status;
+} NWIFI_SEND_WAIT, *PNWIFI_SEND_WAIT;
+
 typedef struct _NWIFI_NBL_CONTEXT
 {
     PNWIFI_ADAPTER Adapter;
@@ -133,6 +140,7 @@ typedef struct _NWIFI_NBL_CONTEXT
     PUCHAR        DataBuffer;        /* allocated frame buffer for this NBL */
     ULONG         DataLength;
     PMDL          Mdl;
+    PNWIFI_SEND_WAIT SendWait;
 } NWIFI_NBL_CONTEXT, *PNWIFI_NBL_CONTEXT;
 
 #define NWIFI_NBL_CONTEXT_SIZE \
@@ -243,7 +251,17 @@ NDIS_STATUS NwifiInjectL2Frame(
     _In_ USHORT EtherType,
     _In_reads_bytes_(PayloadLength) PUCHAR Payload,
     _In_ ULONG PayloadLength,
-    _In_ BOOLEAN SendUnencrypted);
+    _In_ BOOLEAN SendUnencrypted,
+    _In_opt_ PNWIFI_SEND_WAIT SendWait);
+
+PNWIFI_SEND_WAIT NwifiAllocateSendWait(VOID);
+
+VOID NwifiReleaseSendWait(
+    _In_ PNWIFI_SEND_WAIT SendWait);
+
+NDIS_STATUS NwifiWaitSend(
+    _In_ PNWIFI_SEND_WAIT SendWait,
+    _In_ ULONG TimeoutMs);
 
 #include "msm.h"
 
