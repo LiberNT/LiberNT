@@ -96,6 +96,7 @@ list(APPEND mshtml_rc_deps
     ${CMAKE_CURRENT_SOURCE_DIR}/mshtml.inf)
 
 set_source_files_properties(rsrc.rc PROPERTIES OBJECT_DEPENDS "${mshtml_rc_deps}")
+set_source_files_properties(ifacewrap.c PROPERTIES COMPILE_OPTIONS -O1)
 set_module_type(mshtml win32dll)
 add_idl_reg_scripts(mshtml registry mshtml_classes.idl)
 target_link_libraries(mshtml uuid wine wine_dll_canunload strmiids oldnames)

@@ -43,6 +43,10 @@ typedef struct _FILESYSTEM_CHKDSK
     PULIB_CHKDSK ChkdskFunc;
 } FILESYSTEM_CHKDSK, *PFILESYSTEM_CHKDSK;
 
+/* Implemented below: F2FS consistency is the driver's (journal and orphan replay at mount). */
+BOOLEAN NTAPI F2fsChkdsk(PUNICODE_STRING, PFMIFSCALLBACK, BOOLEAN, BOOLEAN, BOOLEAN, BOOLEAN,
+                         PVOID, PVOID, PVOID, PVOID, PULONG);
+
 FILESYSTEM_CHKDSK FileSystems[] =
 {
     { L"FAT", VfatChkdsk },
@@ -50,6 +54,7 @@ FILESYSTEM_CHKDSK FileSystems[] =
     { L"FATX" , VfatxChkdsk },
     { L"NTFS", NtfsChkdsk },
     { L"CDFS", CdfsChkdsk },
+    { L"F2FS", F2fsChkdsk },
 };
 
 HANDLE KeyboardHandle = NULL;
@@ -284,6 +289,64 @@ GetFileSystem(
     }
 
     return STATUS_SUCCESS;
+}
+
+/* F2FS check: the driver owns consistency and replays its journals and orphan list when it
+ * mounts, so autochk's question is whether the volume came up dirty.  FSCTL_IS_VOLUME_DIRTY is
+ * the driver's answer, and a dirty volume is reported the way a checked NTFS reports one. */
+BOOLEAN NTAPI
+F2fsChkdsk(
+    _In_ PUNICODE_STRING DriveRoot,
+    _In_ PFMIFSCALLBACK Callback,
+    _In_ BOOLEAN FixErrors,
+    _In_ BOOLEAN Verbose,
+    _In_ BOOLEAN CheckOnlyIfDirty,
+    _In_ BOOLEAN ScanDrive,
+    _In_opt_ PVOID pUnknown1,
+    _In_opt_ PVOID pUnknown2,
+    _In_opt_ PVOID pUnknown3,
+    _In_opt_ PVOID pUnknown4,
+    _Out_ PULONG ExitStatus)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE FileHandle;
+    NTSTATUS Status;
+    ULONG Flags = 0;
+    const ULONG IoctlIsDirty = 0x00090078; /* FSCTL_IS_VOLUME_DIRTY */
+
+    UNREFERENCED_PARAMETER(FixErrors);
+    UNREFERENCED_PARAMETER(Verbose);
+    UNREFERENCED_PARAMETER(CheckOnlyIfDirty);
+    UNREFERENCED_PARAMETER(ScanDrive);
+    UNREFERENCED_PARAMETER(pUnknown1);
+    UNREFERENCED_PARAMETER(pUnknown2);
+    UNREFERENCED_PARAMETER(pUnknown3);
+    UNREFERENCED_PARAMETER(pUnknown4);
+    UNREFERENCED_PARAMETER(Callback);
+
+    InitializeObjectAttributes(&ObjectAttributes, DriveRoot, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(&FileHandle, FILE_GENERIC_READ, &ObjectAttributes, &IoStatusBlock,
+                          NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, 0);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("F2fsChkdsk: cannot open %wZ, Status 0x%08lx\n", DriveRoot, Status);
+        *ExitStatus = Status;
+        return FALSE;
+    }
+
+    Status = NtDeviceIoControlFile(FileHandle, NULL, NULL, NULL, &IoStatusBlock,
+                                   IoctlIsDirty, NULL, 0, &Flags, sizeof(Flags));
+    NtClose(FileHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("F2fsChkdsk: FSCTL_IS_VOLUME_DIRTY failed, Status 0x%08lx\n", Status);
+        *ExitStatus = Status;
+        return FALSE;
+    }
+
+    *ExitStatus = (Flags & 1) ? STATUS_DISK_CORRUPT_ERROR : STATUS_SUCCESS;
+    return TRUE;
 }
 
 /* This is based on SysInternals' ChkDsk application */

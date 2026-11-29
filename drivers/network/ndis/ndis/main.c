@@ -13,6 +13,8 @@
 
 #include "ndissys.h"
 
+PDRIVER_OBJECT NdisDriverObject;
+
 #if DBG
 
 /* See debug.h for debug/trace constants */

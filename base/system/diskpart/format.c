@@ -222,6 +222,10 @@ format_main(
     }
 #endif
 
+    /* The same alias the cmdutils format accepts: SIT names F2FS. */
+    if (pszFileSystem != NULL && _wcsicmp(pszFileSystem, L"SIT") == 0)
+        pszFileSystem = L"F2FS";
+
     DPRINT("FileSystem: %S\n", pszFileSystem);
     DPRINT("Label: %S\n", pszLabel);
     DPRINT("Quick: %d\n", bQuickFormat);

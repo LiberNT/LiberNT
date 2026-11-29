@@ -809,6 +809,7 @@ ConvertEmptyDisk(
     return TRUE;
 }
 
+static BOOLEAN
 IsInstallTargetPartition(
     _In_ PSETUPDATA pSetupData,
     _In_ PPARTENTRY PartEntry);
