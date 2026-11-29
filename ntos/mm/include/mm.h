@@ -506,6 +506,8 @@ NTSTATUS MiCopyOnWrite(_Inout_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ U
 NTSTATUS MiResolvePrototypeFault(_Inout_ PMI_ADDRESS_SPACE Space, _In_ PMI_VAD Vad, _In_ ULONG64 VirtualAddress,
                                  _Inout_ PMI_PTE Slot, _In_ ULONG TableFrame, _In_ MI_FAULT_ACCESS Access,
                                  _In_ BOOLEAN ConsumeGuard);
+VOID MiPrefaultCacheView(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _In_ ULONG64 Length,
+                         _In_ MI_FAULT_ACCESS Access);
 NTSTATUS MiMakePageValid(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _Inout_ PMI_PTE Slot,
                          _In_ ULONG TableFrame, _In_ ULONG Frame, _In_ ULONG Protection, _In_ BOOLEAN Dirty);
 VOID MiReleasePageBacking(_Inout_ struct _MI_SYSTEM *System, _In_ ULONG Frame);

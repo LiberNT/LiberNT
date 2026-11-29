@@ -1970,6 +1970,63 @@ MiResolvePrototypeFault(
     return Status;
 }
 
+VOID
+MiPrefaultCacheView(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 VirtualAddress,
+    _In_ ULONG64 Length,
+    _In_ MI_FAULT_ACCESS Access)
+{
+    PMI_SYSTEM System = Space->System;
+    ULONG64 Va = VirtualAddress & ~((ULONG64)PAGE_SIZE - 1);
+    ULONG64 End = VirtualAddress + Length;
+    PMI_VAD Vad;
+
+    MI_ASSERT(Space == &System->SystemSpace);
+    MI_ASSERT(Access == MiFaultRead || Access == MiFaultWrite);
+    MI_ASSERT(Length != 0);
+    MI_ASSERT(End > VirtualAddress);
+
+    MI_RW_ACQUIRE_SHARED(&Space->Lock);
+    Vad = MiVadLocate(Space, Va);
+    if (Vad == NULL || Vad->Type != MiVadMapped || Vad->Segment == NULL)
+    {
+        MI_RW_RELEASE_SHARED(&Space->Lock);
+        return;
+    }
+    MI_ASSERT(MI_VAD_START(Vad) <= Va);
+    if (End > MI_VAD_END(Vad))
+        End = MI_VAD_END(Vad);
+    if (!MI_ATOMIC_READ32(&Vad->PteTouched))
+        MI_ATOMIC_CAS32(&Vad->PteTouched, TRUE, FALSE);
+
+    while (Va < End)
+    {
+        ULONG64 TableEnd = MiPtNextTableBoundary(Space, Va);
+        ULONG TableFrame;
+        PMI_PTE Slot = MiPtEnsure(Space, Va, &TableFrame);
+        KIRQL OldIrql;
+
+        if (Slot == NULL)
+            break;
+        if (TableEnd > End)
+            TableEnd = End;
+
+        OldIrql = MiPfnLock(&System->Pfn, TableFrame);
+        for (; Va < TableEnd; Va += PAGE_SIZE, Slot++)
+        {
+            MI_PTE Pte = MiArchPteRead(Slot);
+
+            if (MiArchPteIsValid(Pte) || (Pte != 0 && MiSoftKind(Pte) != MiSoftPrototype))
+                continue;
+            (VOID)MiResolvePrototypeFault(Space, Vad, Va, Slot, TableFrame, Access, FALSE);
+        }
+        MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
+    }
+
+    MI_RW_RELEASE_SHARED(&Space->Lock);
+}
+
 NTSTATUS
 MiCopyOnWrite(
     _Inout_ PMI_ADDRESS_SPACE Space,
