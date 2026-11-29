@@ -40,6 +40,7 @@ extern void func_Arm64ThreadContext(void);
 extern void func_Arm64ThreadIdRegister(void);
 extern void func_ProcessorFeatures(void);
 extern void func_PrefetchVirtualMemory(void);
+extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
@@ -294,6 +295,7 @@ const struct test winetest_testlist[] =
     { "Arm64ThreadIdRegister",       func_Arm64ThreadIdRegister },
     { "ProcessorFeatures",           func_ProcessorFeatures },
     { "PrefetchVirtualMemory",       func_PrefetchVirtualMemory },
+    { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },

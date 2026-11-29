@@ -397,25 +397,22 @@ KiSystemServiceConvertInPlace(
     _In_ ULONG Instruction);
 
 /*
- * TCR_EL1.AS is intentionally clear, so the hardware tag is eight bits. Pack
- * a 24-bit software generation above it in KPROCESS.Asid. On rollover, ASIDs
- * that are still installed on a CPU are reserved; every CPU lazily invalidates
- * its local old-generation translations before installing a new-generation
- * tag. This prevents an active old context from colliding with a reused ASID
- * without broadcasting a full invalidation on every process switch.
+ * The hardware tag is 8 bits, or 16 when every CPU implements 16-bit ASIDs and
+ * TCR_EL1.AS is set. Pack a software generation above it in KPROCESS.Asid. On
+ * rollover, ASIDs that are still installed on a CPU are reserved; every CPU
+ * lazily invalidates its local old-generation translations before installing
+ * a new-generation tag. This prevents an active old context from colliding
+ * with a reused ASID without broadcasting a full invalidation on every process
+ * switch.
  */
-#define KI_ARM64_ASID_BITS             8
-#define KI_ARM64_ASID_COUNT            (1UL << KI_ARM64_ASID_BITS)
-#define KI_ARM64_ASID_MASK             (KI_ARM64_ASID_COUNT - 1)
-#define KI_ARM64_ASID_GENERATION_MASK  (~KI_ARM64_ASID_MASK)
-#define KI_ARM64_ASID_FIRST_GENERATION KI_ARM64_ASID_COUNT
+#define KI_ARM64_ASID_MAX_COUNT        (1UL << 16)
 
 static volatile LONG KiArm64AsidLock;
-static ULONG KiArm64AsidGeneration = KI_ARM64_ASID_FIRST_GENERATION;
+static ULONG KiArm64AsidCount = 1UL << 8;
+static ULONG KiArm64AsidGeneration = 1UL << 8;
 static ULONG KiArm64NextAsid = 1;
-static ULONG64 KiArm64AsidBitmap[KI_ARM64_ASID_COUNT / 64] = {1};
-static PKPROCESS KiArm64AsidOwner[KI_ARM64_ASID_COUNT];
-static UCHAR KiArm64ActiveAsid[MAXIMUM_PROCESSORS];
+static ULONG64 KiArm64AsidBitmap[KI_ARM64_ASID_MAX_COUNT / 64] = {1};
+static USHORT KiArm64ActiveAsid[MAXIMUM_PROCESSORS];
 static BOOLEAN KiArm64BranchPredictorHardening[MAXIMUM_PROCESSORS];
 
 extern BOOLEAN NTAPI HalArm64QueryBranchPredictorWorkaround(VOID);
@@ -574,6 +571,20 @@ KiArm64InitializeBranchPredictorHardening(VOID)
 static ULONG KiArm64AsidGenerationSeen[MAXIMUM_PROCESSORS];
 static BOOLEAN KiArm64AsidsDisabled;
 
+VOID
+NTAPI
+KiArm64InitializeAsidSpace(
+    _In_ ULONG AsidBits)
+{
+    ASSERT(AsidBits == 8 || AsidBits == 16);
+    ASSERT(KiArm64AsidLock == 0);
+    ASSERT(KiArm64AsidCount == (1UL << 8) && KiArm64AsidGeneration == (1UL << 8) && KiArm64NextAsid == 1);
+    ASSERT(KiArm64AsidBitmap[0] == 1);
+
+    KiArm64AsidCount = 1UL << AsidBits;
+    KiArm64AsidGeneration = KiArm64AsidCount;
+}
+
 static
 VOID
 KiArm64AcquireAsidLock(VOID)
@@ -606,7 +617,7 @@ VOID
 KiArm64ReserveAsidLocked(
     _In_ ULONG Asid)
 {
-    ASSERT(Asid < KI_ARM64_ASID_COUNT);
+    ASSERT(Asid < KiArm64AsidCount);
     KiArm64AsidBitmap[Asid >> 6] |= 1ULL << (Asid & 63);
 }
 
@@ -614,18 +625,20 @@ static
 ULONG
 KiArm64AllocateAsidIndexLocked(VOID)
 {
+    ULONG Mask = KiArm64AsidCount - 1;
     ULONG Offset;
 
     ASSERT(KiArm64AsidLock != 0);
+    ASSERT(KiArm64NextAsid != 0 && KiArm64NextAsid <= Mask);
 
-    for (Offset = 0; Offset < KI_ARM64_ASID_MASK; Offset++)
+    for (Offset = 0; Offset < Mask; Offset++)
     {
-        ULONG Asid = 1 + ((KiArm64NextAsid - 1 + Offset) % KI_ARM64_ASID_MASK);
+        ULONG Asid = 1 + ((KiArm64NextAsid - 1 + Offset) % Mask);
 
         if ((KiArm64AsidBitmap[Asid >> 6] & (1ULL << (Asid & 63))) == 0)
         {
             KiArm64ReserveAsidLocked(Asid);
-            KiArm64NextAsid = (Asid == KI_ARM64_ASID_MASK) ? 1 : Asid + 1;
+            KiArm64NextAsid = (Asid == Mask) ? 1 : Asid + 1;
             return Asid;
         }
     }
@@ -642,16 +655,15 @@ KiArm64RollAsidGenerationLocked(VOID)
 
     ASSERT(KiArm64AsidLock != 0);
 
-    NextGeneration = KiArm64AsidGeneration + KI_ARM64_ASID_COUNT;
-    if ((NextGeneration & KI_ARM64_ASID_GENERATION_MASK) == 0)
+    NextGeneration = KiArm64AsidGeneration + KiArm64AsidCount;
+    if ((NextGeneration & ~(KiArm64AsidCount - 1)) == 0)
     {
         /* Never let a wrapped software generation alias a live process token. */
         KiArm64AsidsDisabled = TRUE;
         return FALSE;
     }
 
-    RtlZeroMemory(KiArm64AsidBitmap, sizeof(KiArm64AsidBitmap));
-    RtlZeroMemory(KiArm64AsidOwner, sizeof(KiArm64AsidOwner));
+    RtlZeroMemory(KiArm64AsidBitmap, KiArm64AsidCount / 8);
     KiArm64ReserveAsidLocked(0);
 
     /* An installed old-generation ASID can keep filling until that CPU next
@@ -713,10 +725,11 @@ KiArm64SwitchAddressSpace(
     }
 
     Token = NewProcess->Asid;
-    Asid = Token & KI_ARM64_ASID_MASK;
-    if (((Token & KI_ARM64_ASID_GENERATION_MASK) != KiArm64AsidGeneration) ||
-        (Asid == 0) ||
-        (KiArm64AsidOwner[Asid] != NewProcess))
+    Asid = Token & (KiArm64AsidCount - 1);
+    ASSERT((Token & ~(KiArm64AsidCount - 1)) != KiArm64AsidGeneration ||
+           (Asid != 0 && (KiArm64AsidBitmap[Asid >> 6] & (1ULL << (Asid & 63))) != 0));
+    if (((Token & ~(KiArm64AsidCount - 1)) != KiArm64AsidGeneration) ||
+        (Asid == 0))
     {
         Asid = KiArm64AllocateAsidIndexLocked();
         if (Asid == 0)
@@ -750,11 +763,11 @@ KiArm64SwitchAddressSpace(
 
         Token = KiArm64AsidGeneration | Asid;
         NewProcess->Asid = Token;
-        KiArm64AsidOwner[Asid] = NewProcess;
     }
 
-    KiArm64WriteUserTtbr(NewUserRoot, NewKernelRoot, (UCHAR)Asid, FALSE);
-    KiArm64ActiveAsid[Processor] = (UCHAR)Asid;
+    ASSERT(Asid != 0 && Asid < KiArm64AsidCount);
+    KiArm64WriteUserTtbr(NewUserRoot, NewKernelRoot, (USHORT)Asid, FALSE);
+    KiArm64ActiveAsid[Processor] = (USHORT)Asid;
     KiArm64ReleaseAsidLock();
     if (AuditStart) KiCpuAuditEvent(CPU_AUDIT_ASID, 0, AuditAcquired - AuditStart, KiCpuAuditClock() - AuditStart);
     ARM64_WRITE_SYSREG(DAIF, SavedDaif);

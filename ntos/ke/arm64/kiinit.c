@@ -538,12 +538,20 @@ KiInitializeKernel(_Inout_ PKPROCESS InitProcess,
 
             CurrentTcr = ARM64_READ_SYSREG(TCR_EL1);
             FixedTcr = CurrentTcr | (1ULL << 22);
+            if (Arm64CpuFeatures.AsidBits == 16)
+                FixedTcr |= (1ULL << 36);
+            else
+                FixedTcr &= ~(1ULL << 36);
             if (FixedTcr != CurrentTcr)
             {
                 ARM64_DSB(ISH);
                 ARM64_WRITE_SYSREG(TCR_EL1, FixedTcr);
                 ARM64_ISB();
+                ARM64_TLBI_ALL(VMALLE1IS);
+                ARM64_DSB(ISH);
+                ARM64_ISB();
             }
+            KiArm64InitializeAsidSpace(Arm64CpuFeatures.AsidBits);
         }
 
         KxUnexpectedInterrupt.DispatchAddress = KiUnexpectedInterrupt;
@@ -1455,6 +1463,8 @@ KiInitializeSystem(_Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock)
             NewTcr = CurrentTcr & ~((1ULL << 39) | (1ULL << 40));
             NewTcr |= (1ULL << 22); /* A1: TTBR1 ASID selector */
             NewTcr &= ~(1ULL << 36);
+            if (Arm64CpuFeatures.AsidBits == 16)
+                NewTcr |= (1ULL << 36);
             if (Arm64CpuFeatures.HaEnabled)
                 NewTcr |= (1ULL << 39);
             if (Arm64CpuFeatures.HdEnabled)
