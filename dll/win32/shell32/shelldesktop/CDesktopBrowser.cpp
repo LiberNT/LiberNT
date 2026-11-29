@@ -446,7 +446,7 @@ HRESULT CDesktopBrowser::Initialize(IShellDesktopTray *ShellDesk)
     FOLDERSETTINGS fs;
     RECT rcShellView = {0,0,0,0};
     fs.ViewMode = FVM_ICON;
-    fs.fFlags = FWF_DESKTOP | FWF_NOCLIENTEDGE | FWF_NOSCROLL | FWF_TRANSPARENT |
+    fs.fFlags = FWF_DESKTOP | FWF_NOCLIENTEDGE | FWF_TRANSPARENT |
                 FWF_SNAPTOGRID | (fHideIcons ? FWF_NOICONS : 0);
     hRet = m_ShellView->CreateViewWindow(NULL, &fs, (IShellBrowser *)this, &rcShellView, &m_hWndShellView);
     if (FAILED_UNEXPECTEDLY(hRet))
