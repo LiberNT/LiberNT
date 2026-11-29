@@ -11,6 +11,7 @@ static ULONG GlobalLockLevel = 0;
 
 KEVENT TerminationEvent;
 NPAGED_LOOKASIDE_LIST QueueEntryLookasideList;
+static NPAGED_LOOKASIDE_LIST MessageContainerLookasideList;
 
 static LARGE_INTEGER StartSystemTime;
 static ULONGLONG StartTick;
@@ -173,7 +174,7 @@ sys_mbox_post(sys_mbox_t *mbox, void *msg)
 {
     PLWIP_MESSAGE_CONTAINER Container;
 
-    Container = ExAllocatePool(NonPagedPool, sizeof(*Container));
+    Container = ExAllocateFromNPagedLookasideList(&MessageContainerLookasideList);
     ASSERT(Container);
 
     Container->Message = msg;
@@ -219,7 +220,7 @@ sys_arch_mbox_fetch(sys_mbox_t *mbox, void **msg, u32_t timeout)
 
         Container = CONTAINING_RECORD(Entry, LWIP_MESSAGE_CONTAINER, ListEntry);
         Message = Container->Message;
-        ExFreePool(Container);
+        ExFreeToNPagedLookasideList(&MessageContainerLookasideList, Container);
 
         if (msg)
             *msg = Message;
@@ -330,6 +331,13 @@ sys_init(void)
                                     sizeof(QUEUE_ENTRY),
                                     LWIP_QUEUE_TAG,
                                     0);
+    ExInitializeNPagedLookasideList(&MessageContainerLookasideList,
+                                    NULL,
+                                    NULL,
+                                    0,
+                                    sizeof(LWIP_MESSAGE_CONTAINER),
+                                    LWIP_MESSAGE_TAG,
+                                    0);
 }
 
 void
@@ -362,6 +370,7 @@ sys_shutdown(void)
     }
 
     ExDeleteNPagedLookasideList(&QueueEntryLookasideList);
+    ExDeleteNPagedLookasideList(&MessageContainerLookasideList);
 }
 
 static PVOID volatile LibTCPCoreOwner;
