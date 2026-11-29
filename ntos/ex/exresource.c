@@ -189,18 +189,26 @@ ExpExpandResourceOwnerTable(
         RtlCopyMemory(Table, OldTable, OldSize * sizeof(OWNER_ENTRY));
     }
 
-    Table[0].OwnerThread = 0;
+    /* A replaced table stays chained to its successor until the resource goes, as owners read it without the lock */
+    Table[0].OwnerThread = (ERESOURCE_THREAD)OldTable;
     Table[0].TableSize = NewSize;
-    Resource->OwnerTable = Table;
-
-    if (OldTable != NULL)
-    {
-        KeReleaseSpinLock(&Resource->SpinLock, *OldIrql);
-        ExFreePoolWithTag(OldTable, EXP_RESOURCE_TAG);
-        KeAcquireSpinLock(&Resource->SpinLock, OldIrql);
-    }
+    WritePointerRelease((PVOID volatile *)&Resource->OwnerTable, Table);
 
     return TRUE;
+}
+
+static
+VOID
+ExpFreeOwnerTables(
+    _In_opt_ POWNER_ENTRY Table)
+{
+    while (Table != NULL)
+    {
+        POWNER_ENTRY Previous = (POWNER_ENTRY)Table[0].OwnerThread;
+
+        ExFreePoolWithTag(Table, EXP_RESOURCE_TAG);
+        Table = Previous;
+    }
 }
 
 static
@@ -655,10 +663,7 @@ ExReinitializeResourceLite(
     Resource->OwnerEntry.OwnerThread = 0;
     Resource->OwnerEntry.TableSize = 0;
 
-    if (Table != NULL)
-    {
-        ExFreePoolWithTag(Table, EXP_RESOURCE_TAG);
-    }
+    ExpFreeOwnerTables(Table);
 
     if (Event != NULL)
     {
@@ -733,11 +738,8 @@ ExDeleteResourceLite(
         KeReleaseSpinLock(&ExpResourceSpinLock, OldIrql);
     }
 
-    if (Resource->OwnerTable != NULL)
-    {
-        ExFreePoolWithTag(Resource->OwnerTable, EXP_RESOURCE_TAG);
-        Resource->OwnerTable = NULL;
-    }
+    ExpFreeOwnerTables(Resource->OwnerTable);
+    Resource->OwnerTable = NULL;
 
     if (Resource->ExclusiveWaiters != NULL)
     {
@@ -1050,29 +1052,36 @@ NTAPI
 ExIsResourceAcquiredSharedLite(
     _In_ PERESOURCE Resource)
 {
-    POWNER_ENTRY Entry;
-    ULONG Count = 0;
-    KIRQL OldIrql;
+    ERESOURCE_THREAD Thread = (ERESOURCE_THREAD)KeGetCurrentThread();
+    POWNER_ENTRY Table;
+    ULONG Size;
+    ULONG Index;
 
-    if (ReadULongPtrNoFence((volatile ULONG_PTR *)&Resource->OwnerEntry.OwnerThread) ==
-        (ERESOURCE_THREAD)KeGetCurrentThread())
+    if (ReadULongPtrNoFence((volatile ULONG_PTR *)&Resource->OwnerEntry.OwnerThread) == Thread)
     {
         ASSERT(Resource->OwnerEntry.OwnerCount != 0);
         return Resource->OwnerEntry.OwnerCount;
     }
 
-    KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
+    /*
+     * Only this thread names itself in an entry, and every table it could have
+     * used is still allocated, so the newest table it can see holds its answer.
+     */
+    Table = (POWNER_ENTRY)ReadPointerAcquire((PVOID volatile *)&Resource->OwnerTable);
+    if (Table == NULL)
+        return 0;
 
-    Entry = ExpFindEntryForThread(Resource,
-                                  (ERESOURCE_THREAD)KeGetCurrentThread());
-    if (Entry != NULL)
+    Size = Table[0].TableSize;
+    for (Index = 1; Index < Size; Index++)
     {
-        Count = Entry->OwnerCount;
+        if (ReadULongPtrNoFence((volatile ULONG_PTR *)&Table[Index].OwnerThread) == Thread)
+        {
+            ASSERT(Table[Index].OwnerCount != 0);
+            return Table[Index].OwnerCount;
+        }
     }
 
-    KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
-
-    return Count;
+    return 0;
 }
 
 ULONG
