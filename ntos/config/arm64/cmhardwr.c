@@ -154,6 +154,7 @@ CmpInitializeMachineDependentConfiguration(_In_ PLOADER_PARAMETER_BLOCK LoaderBl
     CHAR Buffer[128];
     ULONGLONG Midr, Pfr0, Pfr1, Isar0, Isar1, Isar2;
     ULONGLONG Mmfr0, Mmfr1, Mmfr2, Ctr;
+    ULONGLONG Dfr0, Dfr1, Afr0, Afr1, Sctlr, Actlr, Ttbr0, Mair;
     ULONG Implementer, Architecture, Variant, PartNumber, Revision;
     const WCHAR *VendorName;
     USHORT IndexTable[MaximumType + 1] = {0};
@@ -175,6 +176,14 @@ CmpInitializeMachineDependentConfiguration(_In_ PLOADER_PARAMETER_BLOCK LoaderBl
     Mmfr1 = ARM64_READ_SYSREG(ID_AA64MMFR1_EL1);
     Mmfr2 = ARM64_READ_SYSREG(ID_AA64MMFR2_EL1);
     Ctr = ARM64_READ_SYSREG(CTR_EL0);
+    Dfr0 = ARM64_READ_SYSREG(ID_AA64DFR0_EL1);
+    Dfr1 = ARM64_READ_SYSREG(ID_AA64DFR1_EL1);
+    Afr0 = ARM64_READ_SYSREG(ID_AA64AFR0_EL1);
+    Afr1 = ARM64_READ_SYSREG(ID_AA64AFR1_EL1);
+    Sctlr = ARM64_READ_SYSREG(SCTLR_EL1);
+    Actlr = ARM64_READ_SYSREG(ACTLR_EL1);
+    Ttbr0 = ARM64_READ_SYSREG(TTBR0_EL1);
+    Mair = ARM64_READ_SYSREG(MAIR_EL1);
     Implementer = (ULONG)((Midr >> 24) & 0xFF);
     Variant = (ULONG)((Midr >> 20) & 0xF);
     Architecture = (ULONG)((Midr >> 16) & 0xF);
@@ -292,12 +301,20 @@ CmpInitializeMachineDependentConfiguration(_In_ PLOADER_PARAMETER_BLOCK LoaderBl
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4000", Midr);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4020", Pfr0);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4021", Pfr1);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 4028", Dfr0);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 4029", Dfr1);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 402C", Afr0);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 402D", Afr1);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4030", Isar0);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4031", Isar1);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4032", Isar2);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4038", Mmfr0);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 4039", Mmfr1);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 403A", Mmfr2);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 4080", Sctlr);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 4081", Actlr);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 4100", Ttbr0);
+            CmpArm64SetProcessorRegister(KeyHandle, L"CP 4510", Mair);
             CmpArm64SetProcessorRegister(KeyHandle, L"CP 5801", Ctr);
 
             /* Set VendorIdentifier based on MIDR_EL1 implementer field */
