@@ -136,6 +136,12 @@ if(BUILD_TESTING)
     target_link_libraries(ntfslib_pool_new_test PRIVATE ntfslib_linux)
     add_test(NAME ntfslib_linux_pool_new COMMAND ntfslib_pool_new_test)
 
+    add_executable(ntfslib_corrupt_mft_test tests/corrupt_mft.cpp)
+    target_include_directories(ntfslib_corrupt_mft_test PRIVATE
+        "${NTFSLIB_ROOT}/include/internal")
+    target_link_libraries(ntfslib_corrupt_mft_test PRIVATE ntfslib_linux ntfslib_format_host)
+    add_test(NAME ntfslib_linux_corrupt_mft COMMAND ntfslib_corrupt_mft_test)
+
     add_executable(ntfslib_format_image
         tests/format_image.cpp
     )
