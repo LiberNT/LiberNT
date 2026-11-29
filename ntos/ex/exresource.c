@@ -1035,18 +1035,14 @@ NTAPI
 ExIsResourceAcquiredExclusiveLite(
     _In_ PERESOURCE Resource)
 {
-    BOOLEAN Owned;
-    KIRQL OldIrql;
+    /* Only the owner puts or clears its own thread in the entry, so the entry naming this thread is stable. */
+    if (ReadULongPtrNoFence((volatile ULONG_PTR *)&Resource->OwnerEntry.OwnerThread) !=
+        (ERESOURCE_THREAD)KeGetCurrentThread())
+    {
+        return FALSE;
+    }
 
-    KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
-
-    Owned = (Resource->Flag & ResourceOwnedExclusive) &&
-            (Resource->OwnerEntry.OwnerThread ==
-             (ERESOURCE_THREAD)KeGetCurrentThread());
-
-    KeReleaseSpinLock(&Resource->SpinLock, OldIrql);
-
-    return Owned;
+    return (BOOLEAN)((Resource->Flag & ResourceOwnedExclusive) != 0);
 }
 
 ULONG
@@ -1057,6 +1053,13 @@ ExIsResourceAcquiredSharedLite(
     POWNER_ENTRY Entry;
     ULONG Count = 0;
     KIRQL OldIrql;
+
+    if (ReadULongPtrNoFence((volatile ULONG_PTR *)&Resource->OwnerEntry.OwnerThread) ==
+        (ERESOURCE_THREAD)KeGetCurrentThread())
+    {
+        ASSERT(Resource->OwnerEntry.OwnerCount != 0);
+        return Resource->OwnerEntry.OwnerCount;
+    }
 
     KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
 
