@@ -2568,11 +2568,15 @@ HalpPsciCall(
 #define HALP_SMCCC_VERSION                0x80000000ULL
 #define HALP_SMCCC_ARCH_FEATURES          0x80000001ULL
 #define HALP_SMCCC_ARCH_WORKAROUND_1      0x80008000ULL
+#define HALP_SMCCC_ARCH_WORKAROUND_3      0x80003FFFULL
 
+static
 BOOLEAN
-NTAPI
-HalArm64QueryBranchPredictorWorkaround(VOID)
+HalpQuerySmcccArchWorkaround(
+    _In_ ULONGLONG FunctionId)
 {
+    LONG Status;
+
     if (!HalpArm64PsciInfo.Present)
         return FALSE;
     if (HalpPsciCall(HALP_PSCI_VERSION, 0, 0, 0) < 0x10000)
@@ -2581,7 +2585,24 @@ HalArm64QueryBranchPredictorWorkaround(VOID)
         return FALSE;
     if (HalpPsciCall(HALP_SMCCC_VERSION, 0, 0, 0) < 0x10001)
         return FALSE;
-    return HalpPsciCall(HALP_SMCCC_ARCH_FEATURES, HALP_SMCCC_ARCH_WORKAROUND_1, 0, 0) == 0;
+    Status = HalpPsciCall(HALP_SMCCC_ARCH_FEATURES, FunctionId, 0, 0);
+    return Status == 0 || Status == 1;
+}
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchPredictorWorkaround(VOID)
+{
+    return HalpQuerySmcccArchWorkaround(HALP_SMCCC_ARCH_WORKAROUND_1);
+}
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchHistoryWorkaround(
+    _Out_ PBOOLEAN UseHvc)
+{
+    *UseHvc = HalpArm64PsciInfo.UseHvc;
+    return HalpQuerySmcccArchWorkaround(HALP_SMCCC_ARCH_WORKAROUND_3);
 }
 
 VOID
