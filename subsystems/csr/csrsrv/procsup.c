@@ -346,6 +346,94 @@ CsrRemoveProcess(IN PCSR_PROCESS CsrProcess)
     }
 }
 
+NTSYSAPI NTSTATUS NTAPI TpAllocWait(PTP_WAIT *Wait, PTP_WAIT_CALLBACK Callback, PVOID Context, PTP_CALLBACK_ENVIRON Environment);
+NTSYSAPI VOID NTAPI TpSetWait(PTP_WAIT Wait, HANDLE Handle, PLARGE_INTEGER Timeout);
+NTSYSAPI VOID NTAPI TpReleaseWait(PTP_WAIT Wait);
+
+typedef struct _CSR_PROCESS_EXIT_WAIT
+{
+    PCSR_PROCESS CsrProcess;
+    PTP_WAIT Wait;
+} CSR_PROCESS_EXIT_WAIT;
+
+/* A thread killed before it ran never reports its death, so the process signalling is what retires a process whose threads did not all report */
+static
+VOID
+NTAPI
+CsrpProcessExited(IN PTP_CALLBACK_INSTANCE Instance,
+                  IN PVOID Context,
+                  IN PTP_WAIT Wait,
+                  IN TP_WAIT_RESULT WaitResult)
+{
+    PCSR_PROCESS_EXIT_WAIT ExitWait = Context;
+    PCSR_PROCESS CsrProcess;
+    PCSR_THREAD CsrThread;
+    CLIENT_ID ClientId;
+
+    UNREFERENCED_PARAMETER(Instance);
+    ASSERT(WaitResult == WAIT_OBJECT_0);
+    ASSERT(Wait == ExitWait->Wait);
+
+    CsrAcquireProcessLock();
+    CsrProcess = ExitWait->CsrProcess;
+    ASSERT(CsrProcess != NULL);
+    ASSERT(CsrProcess->ReferenceCount != 0);
+    if (!(CsrProcess->Flags & CsrProcessTerminating) && !IsListEmpty(&CsrProcess->ThreadList))
+    {
+        CsrThread = CONTAINING_RECORD(CsrProcess->ThreadList.Flink, CSR_THREAD, Link);
+        ClientId = CsrThread->ClientId;
+        CsrDestroyProcess(&ClientId, 0);
+        ASSERT(CsrProcess->Flags & CsrProcessTerminating);
+    }
+    TpReleaseWait(Wait);
+    CsrLockedDereferenceProcess(CsrProcess);
+    CsrReleaseProcessLock();
+
+    RtlFreeHeap(CsrHeap, 0, ExitWait);
+}
+
+NTSTATUS
+NTAPI
+CsrPrepareProcessExitWait(IN HANDLE ProcessHandle,
+                          OUT PCSR_PROCESS_EXIT_WAIT *ExitWait)
+{
+    OBJECT_BASIC_INFORMATION BasicInformation;
+    PCSR_PROCESS_EXIT_WAIT NewWait;
+    NTSTATUS Status;
+
+    *ExitWait = NULL;
+
+    Status = NtQueryObject(ProcessHandle, ObjectBasicInformation, &BasicInformation, sizeof(BasicInformation), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!(BasicInformation.GrantedAccess & SYNCHRONIZE))
+        return STATUS_ACCESS_DENIED;
+
+    NewWait = RtlAllocateHeap(CsrHeap, HEAP_ZERO_MEMORY, sizeof(*NewWait));
+    if (!NewWait)
+        return STATUS_NO_MEMORY;
+
+    Status = TpAllocWait(&NewWait->Wait, CsrpProcessExited, NewWait, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlFreeHeap(CsrHeap, 0, NewWait);
+        return Status;
+    }
+
+    *ExitWait = NewWait;
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+CsrCancelProcessExitWait(IN PCSR_PROCESS_EXIT_WAIT ExitWait)
+{
+    ASSERT(ExitWait->CsrProcess == NULL);
+
+    TpReleaseWait(ExitWait->Wait);
+    RtlFreeHeap(CsrHeap, 0, ExitWait);
+}
+
 /*++
  * @name CsrInsertProcess
  *
@@ -366,7 +454,8 @@ CsrRemoveProcess(IN PCSR_PROCESS CsrProcess)
 VOID
 NTAPI
 CsrInsertProcess(IN PCSR_PROCESS ParentProcess OPTIONAL,
-                 IN PCSR_PROCESS CsrProcess)
+                 IN PCSR_PROCESS CsrProcess,
+                 IN PCSR_PROCESS_EXIT_WAIT ExitWait)
 {
     PCSR_SERVER_DLL ServerDll;
     ULONG i;
@@ -374,6 +463,11 @@ CsrInsertProcess(IN PCSR_PROCESS ParentProcess OPTIONAL,
 
     /* Insert it into the Root List */
     InsertTailList(&CsrRootProcess->ListLink, &CsrProcess->ListLink);
+
+    ASSERT(ExitWait->CsrProcess == NULL);
+    ExitWait->CsrProcess = CsrProcess;
+    CsrLockedReferenceProcess(CsrProcess);
+    TpSetWait(ExitWait->Wait, CsrProcess->ProcessHandle, NULL);
 
     /* Notify the Server DLLs */
     for (i = 0; i < CSR_SERVER_DLL_MAX; i++)
@@ -437,6 +531,7 @@ CsrCreateProcess(IN HANDLE hProcess,
     PCSR_PROCESS CsrProcess;
     NTSTATUS Status;
     PCSR_THREAD CsrThread;
+    PCSR_PROCESS_EXIT_WAIT ExitWait;
     KERNEL_USER_TIMES KernelTimes;
 
     /* Get the current CID and lock Processes */
@@ -596,11 +691,22 @@ CsrCreateProcess(IN HANDLE hProcess,
     ProtectHandle(hThread);
     CsrThread->Flags = 0;
 
+    Status = CsrPrepareProcessExitWait(hProcess, &ExitWait);
+    if (!NT_SUCCESS(Status))
+    {
+        UnProtectHandle(CsrThread->ThreadHandle);
+        CsrDeallocateProcess(CsrProcess);
+        CsrDeallocateThread(CsrThread);
+        CsrReleaseProcessLock();
+        return Status;
+    }
+
     /* Insert the Thread into the Process */
     Status = CsrInsertThread(CsrProcess, CsrThread);
     if (!NT_SUCCESS(Status))
     {
         /* Bail out */
+        CsrCancelProcessExitWait(ExitWait);
         UnProtectHandle(CsrThread->ThreadHandle);
         CsrDeallocateProcess(CsrProcess);
         CsrDeallocateThread(CsrThread);
@@ -622,7 +728,7 @@ CsrCreateProcess(IN HANDLE hProcess,
     CsrSetBackgroundPriority(CsrProcess);
 
     /* Insert the Process */
-    CsrInsertProcess(CurrentProcess, CsrProcess);
+    CsrInsertProcess(CurrentProcess, CsrProcess, ExitWait);
 
     /* Release lock and return */
     CsrReleaseProcessLock();

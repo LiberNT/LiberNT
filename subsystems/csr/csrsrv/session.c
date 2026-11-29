@@ -211,6 +211,7 @@ CsrSbCreateSession(IN PSB_API_MSG ApiMessage)
     HANDLE hProcess, hThread;
     PCSR_PROCESS CsrProcess;
     PCSR_THREAD CsrThread;
+    PCSR_PROCESS_EXIT_WAIT ExitWait;
     PCSR_SERVER_DLL ServerDll;
     PVOID ProcessData;
     NTSTATUS Status;
@@ -288,17 +289,26 @@ CsrSbCreateSession(IN PSB_API_MSG ApiMessage)
     ProtectHandle(hThread);
     CsrThread->Flags = 0;
 
-    /* Insert it into the Process List */
-    Status = CsrInsertThread(CsrProcess, CsrThread);
+    ExitWait = NULL;
+    Status = CsrPrepareProcessExitWait(hProcess, &ExitWait);
+    if (NT_SUCCESS(Status))
+    {
+        /* Insert it into the Process List */
+        Status = CsrInsertThread(CsrProcess, CsrThread);
+    }
     if (!NT_SUCCESS(Status))
     {
-        /* Bail out */
+        /* SMSS waits for the status, and the handles it passed are ours to close */
+        if (ExitWait)
+            CsrCancelProcessExitWait(ExitWait);
+        UnProtectHandle(hThread);
         CsrDeallocateProcess(CsrProcess);
         CsrDeallocateThread(CsrThread);
         CsrReleaseProcessLock();
-
-        /* Strange as it seems, NTSTATUSes are actually returned */
-        return (BOOLEAN)Status;
+        NtClose(hThread);
+        NtClose(hProcess);
+        ApiMessage->ReturnValue = Status;
+        return TRUE;
     }
 
     /* Setup Process Data */
@@ -339,7 +349,7 @@ CsrSbCreateSession(IN PSB_API_MSG ApiMessage)
     }
 
     /* Insert the Process */
-    CsrInsertProcess(NULL, CsrProcess);
+    CsrInsertProcess(NULL, CsrProcess, ExitWait);
 
     /* Activate the Thread */
     ApiMessage->ReturnValue = NtResumeThread(hThread, NULL);

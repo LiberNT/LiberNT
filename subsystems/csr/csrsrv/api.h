@@ -121,10 +121,22 @@ VOID
 NTAPI
 CsrDeallocateProcess(IN PCSR_PROCESS CsrProcess);
 
+typedef struct _CSR_PROCESS_EXIT_WAIT *PCSR_PROCESS_EXIT_WAIT;
+
+NTSTATUS
+NTAPI
+CsrPrepareProcessExitWait(IN HANDLE ProcessHandle,
+                          OUT PCSR_PROCESS_EXIT_WAIT *ExitWait);
+
+VOID
+NTAPI
+CsrCancelProcessExitWait(IN PCSR_PROCESS_EXIT_WAIT ExitWait);
+
 VOID
 NTAPI
 CsrInsertProcess(IN PCSR_PROCESS ParentProcess OPTIONAL,
-                 IN PCSR_PROCESS CsrProcess);
+                 IN PCSR_PROCESS CsrProcess,
+                 IN PCSR_PROCESS_EXIT_WAIT ExitWait);
 
 VOID
 NTAPI
