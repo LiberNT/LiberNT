@@ -416,6 +416,24 @@ static ULONG KiArm64NextAsid = 1;
 static ULONG64 KiArm64AsidBitmap[KI_ARM64_ASID_COUNT / 64] = {1};
 static PKPROCESS KiArm64AsidOwner[KI_ARM64_ASID_COUNT];
 static UCHAR KiArm64ActiveAsid[MAXIMUM_PROCESSORS];
+static BOOLEAN KiArm64BranchPredictorHardening[MAXIMUM_PROCESSORS];
+
+extern BOOLEAN NTAPI HalArm64QueryBranchPredictorWorkaround(VOID);
+extern VOID NTAPI HalArm64InvokeBranchPredictorWorkaround(VOID);
+
+VOID
+NTAPI
+KiArm64InitializeBranchPredictorHardening(VOID)
+{
+    ULONG Processor = KeGetCurrentProcessorNumber();
+    ULONG64 Pfr0 = ARM64_READ_SYSREG(ID_AA64PFR0_EL1);
+
+    ASSERT(Processor < MAXIMUM_PROCESSORS);
+    if (Processor >= MAXIMUM_PROCESSORS)
+        return;
+    KiArm64BranchPredictorHardening[Processor] =
+        (((Pfr0 >> 56) & 0xF) == 0) && HalArm64QueryBranchPredictorWorkaround();
+}
 static ULONG KiArm64AsidGenerationSeen[MAXIMUM_PROCESSORS];
 static BOOLEAN KiArm64AsidsDisabled;
 
@@ -645,6 +663,8 @@ KiSwapProcess(_Inout_ PKPROCESS NewProcess,
     ASSERT(NewProcess->Unused0 != 0);   /* hyperspace root (Win11 ARM64: 0x030 is the ASID field) */
 
     KiArm64SwitchAddressSpace(NewProcess, NewUserRoot, NewKernelRoot);
+    if (KiArm64BranchPredictorHardening[KeGetCurrentProcessorNumber() % MAXIMUM_PROCESSORS])
+        HalArm64InvokeBranchPredictorWorkaround();
 
 #ifdef CONFIG_SMP
     /* Keep this CPU visible to old-process TLB shootdowns until the new
