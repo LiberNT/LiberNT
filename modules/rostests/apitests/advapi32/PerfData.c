@@ -179,7 +179,7 @@ START_TEST(PerfData)
         ok(NameTableHas((WCHAR *)Buffer, 2, L"System"), "no System name\n");
         ok(NameTableHas((WCHAR *)Buffer, 4, L"Memory"), "no Memory name\n");
         ok(NameTableHas((WCHAR *)Buffer, 238, L"Processor"), "no Processor name\n");
-        ok(NameTableHas((WCHAR *)Buffer, 6, L"% Processor Time"), "no % Processor Time name\n");
+        ok(NameTableHas((WCHAR *)Buffer, 6, L"% Processor Time"), "no %% Processor Time name\n");
         ok(NameTableHas((WCHAR *)Buffer, 674, L"System Up Time"), "no System Up Time name\n");
     }
     HeapFree(GetProcessHeap(), 0, Buffer);
