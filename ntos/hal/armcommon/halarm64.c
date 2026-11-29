@@ -6958,19 +6958,20 @@ IoMapTransfer(
     if (!NeedsBounceBuffer && !HalpArm64DmaCoherent(AdapterObject) && TransferLength > 0)
     {
         ULONG_PTR KsegVa = (ULONG_PTR)HalpPhysicalAlias(PhysicalAddress.QuadPart);
-        ULONG_PTR Aligned = KsegVa & ~63ULL;
+        ULONG_PTR Line = HalpArm64GetCacheLineSize();
+        ULONG_PTR Aligned = KsegVa & ~(Line - 1);
         ULONG_PTR End = KsegVa + TransferLength;
 
         if (WriteToDevice)
         {
             /* Device will read from memory - clean cache */
-            for (; Aligned < End; Aligned += 64)
+            for (; Aligned < End; Aligned += Line)
                 ARM64_DC(CVAC, Aligned);
         }
         else
         {
             /* Device will write to memory - clean and invalidate cache */
-            for (; Aligned < End; Aligned += 64)
+            for (; Aligned < End; Aligned += Line)
                 ARM64_DC(CIVAC, Aligned);
         }
 
