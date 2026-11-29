@@ -34,6 +34,7 @@ fixture = r'''
 #define TRUE 1
 #define FALSE 0
 typedef unsigned char UCHAR;
+typedef unsigned short USHORT;
 typedef unsigned char BOOLEAN;
 typedef uint64_t ULONGLONG;
 
@@ -54,7 +55,7 @@ static ULONGLONG Ttbr0, Ttbr1, Daif;
 static unsigned Writes, Isbs, Tlbis, DsbIsh, DsbIshst, Order;
 static unsigned FirstWrite, LastWrite, LastIsb, FirstDsbIshst, LastTlbi, LastDsbIsh, Restore;
 static ULONGLONG Walkable[2];
-static UCHAR WalkableAsid[2];
+static USHORT WalkableAsid[2];
 
 static ULONGLONG Asid(ULONGLONG Ttbr) { return Ttbr >> KI_ARM64_TTBR_ASID_SHIFT; }
 
@@ -141,7 +142,7 @@ static void Barrier(const char *Name)
 
 %(switch)s
 
-static void Switch(ULONGLONG OldRoot, UCHAR OldAsid, ULONGLONG NewRoot, UCHAR NewAsid, BOOLEAN FlushAll)
+static void Switch(ULONGLONG OldRoot, USHORT OldAsid, ULONGLONG NewRoot, USHORT NewAsid, BOOLEAN FlushAll)
 {
     Ttbr0 = OldRoot | ((ULONGLONG)OldAsid << KI_ARM64_TTBR_ASID_SHIFT);
     Ttbr1 = KERNEL_ROOT | ((ULONGLONG)OldAsid << KI_ARM64_TTBR_ASID_SHIFT);
@@ -178,6 +179,8 @@ int main(void)
     Switch(ROOT_A, 0, ROOT_B, 0, TRUE);
     Switch(ROOT_A, 7, ROOT_B, 0, TRUE);
     Switch(ROOT_A, 0, ROOT_B, 5, FALSE);
+    Switch(ROOT_B, 5, ROOT_A, 0xBEEF, FALSE);
+    Switch(ROOT_A, 0xBEEF, ROOT_B, 0x0100, FALSE);
     CHECK(Asserts == 0);
     printf("arm64-ttbr-switch: %%u checks, %%u failures\n", Checks, Failures);
     return Failures != 0;
