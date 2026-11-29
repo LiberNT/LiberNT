@@ -1000,6 +1000,60 @@ FltQueryVolumeInformationFile(
 
 NTSTATUS
 FLTAPI
+FltQueryVolumeInformation(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _Out_writes_bytes_(Length) PVOID FsInformation,
+    _In_ ULONG Length,
+    _In_ FS_INFORMATION_CLASS FsInformationClass)
+{
+    FLT_PARAMETERS Parameters;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.QueryVolumeInformation.Length = Length;
+    Parameters.QueryVolumeInformation.FsInformationClass = FsInformationClass;
+    Parameters.QueryVolumeInformation.VolumeBuffer = FsInformation;
+
+    Status = FltpGeneratedIo(Instance, NULL, IRP_MJ_QUERY_VOLUME_INFORMATION, 0, 0, 0, &Parameters, &Information);
+
+    Iosb->Status = Status;
+    Iosb->Information = Information;
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltSetVolumeInformation(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _Out_writes_bytes_(Length) PVOID FsInformation,
+    _In_ ULONG Length,
+    _In_ FS_INFORMATION_CLASS FsInformationClass)
+{
+    FLT_PARAMETERS Parameters;
+    ULONG_PTR Information;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.SetVolumeInformation.Length = Length;
+    Parameters.SetVolumeInformation.FsInformationClass = FsInformationClass;
+    Parameters.SetVolumeInformation.VolumeBuffer = FsInformation;
+
+    Status = FltpGeneratedIo(Instance, NULL, IRP_MJ_SET_VOLUME_INFORMATION, 0, 0, 0, &Parameters, &Information);
+
+    Iosb->Status = Status;
+    Iosb->Information = Information;
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
 FltQueryDirectoryFileEx(
     _In_ PFLT_INSTANCE Instance,
     _In_ PFILE_OBJECT FileObject,
