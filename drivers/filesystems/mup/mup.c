@@ -1159,13 +1159,14 @@ RegisterUncProvider(PDEVICE_OBJECT DeviceObject,
         UncProvider->MailslotsSupported = RegInfo->MailslotsSupported;
         ++UncProvider->NodeReferences;
 
-        /* Open a handle to the device */
+        /* Open the device with a kernel handle: a handle in the registering process's table can be closed or
+         * reused by that process, and closing it later would then miss our file object */
         InitializeObjectAttributes(&ObjectAttributes,
                                    &UncProvider->DeviceName,
-                                   OBJ_CASE_INSENSITIVE,
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
                                    NULL,
                                    NULL);
-        Status = NtOpenFile(&UncProvider->DeviceHandle,
+        Status = ZwOpenFile(&UncProvider->DeviceHandle,
                             FILE_TRAVERSE,
                             &ObjectAttributes,
                             &IoStatusBlock,
@@ -1183,7 +1184,7 @@ RegisterUncProvider(PDEVICE_OBJECT DeviceObject,
             Status = ObReferenceObjectByHandle(UncProvider->DeviceHandle, 0, NULL, KernelMode, (PVOID *)&UncProvider->FileObject, &HandleInfo);
             if (!NT_SUCCESS(Status))
             {
-                NtClose(UncProvider->DeviceHandle);
+                ZwClose(UncProvider->DeviceHandle);
             }
         }
 
