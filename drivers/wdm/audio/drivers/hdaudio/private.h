@@ -593,7 +593,7 @@ class CMiniportWaveRTStream : public CUnknownImpl<IMiniportWaveRTStreamNotificat
         PULONG Nodes,
         PPCFILTER_DESCRIPTOR FilterDescription)
         : m_OutNode(OutNode), m_Capture(Capture), m_DmaEngine(DmaEngine),
-          m_BufferSize(0), m_NodeCount(NodeCount), m_Nodes(Nodes)
+          m_BufferSize(0), m_NodeCount(NodeCount), m_Nodes(Nodes), m_Started(0)
     {
        RtlCopyMemory(&m_Interface, Interface, sizeof(HDAUDIO_BUS_INTERFACE_V2));
        RtlCopyMemory(&m_StreamFormat, StreamFormat, sizeof(HDAUDIO_STREAM_FORMAT));
@@ -620,6 +620,7 @@ class CMiniportWaveRTStream : public CUnknownImpl<IMiniportWaveRTStreamNotificat
     ULONG m_BufferSize;
     ULONG m_NodeCount;
     PULONG m_Nodes;
+    volatile LONG m_Started;
 };
 
 NTSTATUS

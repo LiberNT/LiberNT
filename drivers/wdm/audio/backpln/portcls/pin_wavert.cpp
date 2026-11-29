@@ -1060,8 +1060,8 @@ CPortPinWaveRT::Init(
 
     Status = PcCreateSubdeviceDescriptor(
         &m_Descriptor, SubDeviceDescriptor->InterfaceCount, SubDeviceDescriptor->Interfaces,
-        0, /* FIXME KSINTERFACE_STANDARD with KSINTERFACE_STANDARD_STREAMING / KSINTERFACE_STANDARD_LOOPED_STREAMING */
-        NULL,
+        1,
+        &WaveRTStreamingInterface,
         sizeof(PinWaveRTPropertySet) / sizeof(KSPROPERTY_SET),
         PinWaveRTPropertySet,
         0,

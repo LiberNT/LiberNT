@@ -1488,7 +1488,7 @@ PcCreateSubdeviceDescriptor(
     PPCPROPERTY_ITEM PropertyItem;
 
     if (!OutSubdeviceDescriptor || !FilterDescription ||
-        (EventSetCount && !EventSet))
+        (EventSetCount && !EventSet) || (IdentifierCount && !Identifier))
         return STATUS_INVALID_PARAMETER;
 
     *OutSubdeviceDescriptor = NULL;
@@ -1633,6 +1633,13 @@ PcCreateSubdeviceDescriptor(
         {
             // copy pin descriptor
             RtlMoveMemory(&Descriptor->Factory.KsPinDescriptor[Index], &SrcDescriptor->KsPinDescriptor, sizeof(KSPIN_DESCRIPTOR));
+            if (IdentifierCount && !SrcDescriptor->KsPinDescriptor.InterfacesCount &&
+                (SrcDescriptor->KsPinDescriptor.Communication == KSPIN_COMMUNICATION_SINK ||
+                 SrcDescriptor->KsPinDescriptor.Communication == KSPIN_COMMUNICATION_BOTH))
+            {
+                Descriptor->Factory.KsPinDescriptor[Index].InterfacesCount = IdentifierCount;
+                Descriptor->Factory.KsPinDescriptor[Index].Interfaces = Identifier;
+            }
 
             // initialize pin factory instance data
             Descriptor->Factory.Instances[Index].CurrentPinInstanceCount = 0;
