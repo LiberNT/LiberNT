@@ -33,6 +33,7 @@
 #define RPI5_HVS_PRI_MAP1_C             0xBC
 #define RPI5_HVS_PRI_MAP0_D             0x38    /* SCALER6D0_PRI_MAP0 (D-step) */
 #define RPI5_HVS_PRI_MAP1_D             0x3C
+#define RPI5_HVS_PRI_MAP_SCANOUT        0xFFFFFFFFu
 #define RPI5_HVS_CONTROL_HVS_EN         (1u << 31)
 #define RPI5_HVS_LPTRS_C                0x3c    /* SCALER6_DISP0_LPTRS  (C-step) */
 #define RPI5_HVS_STATUS_C               0x44    /* SCALER6_DISP0_STATUS */
