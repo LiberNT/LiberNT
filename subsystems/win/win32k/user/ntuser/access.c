@@ -6,6 +6,7 @@
  */
 
 #include <win32k.h>
+DBG_DEFAULT_CHANNEL(UserInput);
 
 typedef struct _ACCESS_MODIFIER
 {
