@@ -113,6 +113,7 @@ extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
 extern void func_ProcessIdToSessionId(void);
+extern void func_CsrProcessLifetime(void);
 extern void func_ProcessImageRename(void);
 extern void func_ProcessInitModuleName(void);
 extern void func_PipeRelisten(void);
@@ -503,6 +504,7 @@ const struct test winetest_testlist[] =
     { "BatchShellPath",              func_BatchShellPath },
     { "JobCloseAssign",              func_JobCloseAssign },
     { "ProcessIdToSessionId",        func_ProcessIdToSessionId },
+    { "CsrProcessLifetime",          func_CsrProcessLifetime },
     { "ProcessImageRename",          func_ProcessImageRename },
     { "ProcessInitModuleName",       func_ProcessInitModuleName },
     { "PipeRelisten",                func_PipeRelisten },

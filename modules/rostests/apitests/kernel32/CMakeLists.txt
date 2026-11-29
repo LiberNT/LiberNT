@@ -118,6 +118,7 @@ list(APPEND SOURCE
     JobCloseAssign.c
     ProcessIdToSessionId.c
     ProcessInitModuleName.c
+    CsrProcessLifetime.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeTransactMoreData.c
