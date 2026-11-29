@@ -6,8 +6,7 @@
 include("${CMAKE_CURRENT_LIST_DIR}/compat_runtime_targets.cmake")
 
 set(EMU_AMD64_MODULES ${COMPAT_RUNTIME_MODULES}
-    ntdll
-    vcruntime140_1)
+    ntdll)
 set(EMU_AMD64_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES}
     msvcm80
     msvcm90

@@ -64,7 +64,6 @@ if(ARCH STREQUAL "i386")
     list(APPEND SOURCE ${MSVCRT_DIR}/except_i386.c)
     list(APPEND ASM_SOURCE
         ${MSVCRT_DIR}/i386/__wine_RtlUnwind.s
-        ${MSVCRT_DIR}/i386/exception_ptr.s
         ${MSVCRT_DIR}/i386/inout.s)
 elseif(ARCH STREQUAL "amd64")
     list(APPEND SOURCE ${MSVCRT_DIR}/except_x86_64.c)
@@ -87,7 +86,8 @@ if(MSVC)
     if(ARCH STREQUAL "i386")
         list(APPEND ASM_SOURCE
             ${REACTOS_SOURCE_DIR}/dll/win32/msvcr90/i386/cpp_vtables.s
-            ${MSVCRT_DIR}/i386/except_i386_asm.s)
+            ${MSVCRT_DIR}/i386/except_i386_asm.s
+            ${MSVCRT_DIR}/i386/exception_ptr.s)
     elseif(ARCH STREQUAL "amd64")
         add_compile_options(/wd4334)
         list(APPEND ASM_SOURCE
@@ -117,6 +117,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     set_property(SOURCE ${MSVCRT_DIR}/string.c APPEND PROPERTY COMPILE_OPTIONS -Wno-unused-function)
 elseif(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     set_source_files_properties(${MSVCRT_DIR}/math.c PROPERTIES COMPILE_OPTIONS "-Wno-builtin-declaration-mismatch")
+    set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/msvcr120_stubs.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 endif()
 
 set_module_type(msvcr120 win32dll ENTRYPOINT DllMain 12)

@@ -4,7 +4,7 @@ include_directories(BEFORE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
 include_directories(${MSVCP90_DIR})
 
 add_definitions(-D_MSVCR_VER=120 -D_MSVCP_VER=120 -D__WINESRC__ -D_CRT_DECLARE_NONSTDC_NAMES=1)
-add_compile_options("SHELL:-include stdlib.h" "SHELL:-include ${REACTOS_SOURCE_DIR}/dll/win32/msvcp140/msvcp140_crt.h")
+add_compile_options("$<$<COMPILE_LANGUAGE:C>:-includestdlib.h>" "$<$<COMPILE_LANGUAGE:C>:-include${REACTOS_SOURCE_DIR}/dll/win32/msvcp140/msvcp140_crt.h>")
 
 spec2def(msvcp120.dll msvcp120.spec ADD_IMPORTLIB)
 

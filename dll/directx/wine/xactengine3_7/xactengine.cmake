@@ -28,4 +28,8 @@ function(add_xactengine_module module version)
     if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
         target_compile_options(${module} PRIVATE -Wno-pragma-pack)
     endif()
+
+    if(MSVC)
+        remove_target_compile_option(${module} "/we4098")
+    endif()
 endfunction()
