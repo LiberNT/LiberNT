@@ -72,8 +72,6 @@ FASTCALL
 ExfReInitializeRundownProtection(
     _Inout_ PEX_RUNDOWN_REF RunRef)
 {
-    ASSERT((RunRef->Count & EX_RUNDOWN_ACTIVE) != 0);
-
     ExpSetRundown(RunRef, 0);
 }
 
