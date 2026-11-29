@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include <internal/dump.h>
+#include <libernt/buildno.h>
 #include "keprivate.h"
 #define NDEBUG
 #include <debug.h>
@@ -774,6 +775,7 @@ KiReportBugCheck(
               "\r\nStop code: 0x%08lX\r\n",
               BugCheckCode);
     KiDisplayAndLogBugCheckString(Line);
+    KiDisplayAndLogBugCheckString("Build revision: " KERNEL_VERSION_COMMIT_HASH "\r\n");
 
     for (Index = 0; Index < 4; Index++)
     {

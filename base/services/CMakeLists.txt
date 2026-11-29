@@ -32,3 +32,5 @@ add_subdirectory(wkssvc)
 add_subdirectory(wlansvc)
 add_subdirectory(wmisvc)
 add_subdirectory(wuauserv)
+
+add_subdirectory(crashreport)

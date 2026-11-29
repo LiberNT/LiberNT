@@ -1,0 +1,6 @@
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTCrashReport","DisplayName",0x00000000,"LiberNT Crash Reporter"
+HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTCrashReport","ImagePath",0x00020000,"%SystemRoot%\system32\crashreport.exe"
+HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTCrashReport","Start",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTCrashReport","Type",0x00010001,0x10
+HKLM,"SYSTEM\CurrentControlSet\Services\LiberNTCrashReport","ErrorControl",0x00010001,1
