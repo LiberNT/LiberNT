@@ -953,6 +953,8 @@ KiChargeRunTime(
     Process = (Thread == Prcb->IdleThread) ? Thread->Process : Thread->ApcState.Process;
     ASSERT((Thread != Prcb->IdleThread) || (Process != NULL));
 
+    KiAccountServiceLoad(Prcb, (Irql > DISPATCH_LEVEL) || Prcb->DpcRoutineActive, Ticks);
+
     if (Irql > DISPATCH_LEVEL)
     {
         /* Above the dispatcher: this is interrupt service, not thread time */
