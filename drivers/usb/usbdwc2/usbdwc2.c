@@ -512,7 +512,7 @@ Dwc2ConfigureFifos(
     HardwareConfig3 = Dwc2ReadRegister(Extension, DWC2_GHWCFG3);
     FifoDepth = (HardwareConfig3 & DWC2_GHWCFG3_DFIFO_DEPTH_MASK) >> DWC2_GHWCFG3_DFIFO_DEPTH_SHIFT;
     RequiredDepth = DWC2_HOST_RX_FIFO_SIZE + DWC2_HOST_NPERIODIC_TX_FIFO_SIZE + DWC2_HOST_PERIODIC_TX_FIFO_SIZE;
-    DPRINT1("[DWC2] dynamic FIFO before partition depth=%lu required=%lu RX=%08lx NP=%08lx P=%08lx\n",
+    DPRINT("[DWC2] dynamic FIFO before partition depth=%lu required=%lu RX=%08lx NP=%08lx P=%08lx\n",
             FifoDepth,
             RequiredDepth,
             Dwc2ReadRegister(Extension, DWC2_GRXFSIZ),
@@ -543,7 +543,7 @@ Dwc2ConfigureFifos(
         return FALSE;
     }
 
-    DPRINT1("[DWC2] dynamic FIFO depth=%lu configured RX=%lu NP=%lu P=%lu\n",
+    DPRINT("[DWC2] dynamic FIFO depth=%lu configured RX=%lu NP=%lu P=%lu\n",
             FifoDepth,
             DWC2_HOST_RX_FIFO_SIZE,
             DWC2_HOST_NPERIODIC_TX_FIFO_SIZE,
@@ -633,9 +633,7 @@ Dwc2InitializeHardware(
     Dwc2WritePort(Extension, DWC2_HPRT_PWR, 0, 0);
     Dwc2RegPacket.UsbPortWait(Extension, 20);
 
-    Dwc2DumpControllerState(Extension, "initialization complete");
-
-    DPRINT1("[DWC2] initialized GSNPSID=%08lx GHWCFG2=%08lx channels=%lu GAHBCFG=%08lx PCGCCTL=%08lx RXFIFO=%08lx NPTXFIFO=%08lx PTXFIFO=%08lx HPRT0=%08lx\n",
+    DPRINT("[DWC2] initialized GSNPSID=%08lx GHWCFG2=%08lx channels=%lu GAHBCFG=%08lx PCGCCTL=%08lx RXFIFO=%08lx NPTXFIFO=%08lx PTXFIFO=%08lx HPRT0=%08lx\n",
             Dwc2ReadRegister(Extension, DWC2_GSNPSID),
             HardwareConfig,
             Extension->NumberOfChannels,
@@ -1811,7 +1809,7 @@ Dwc2StartController(
         return MP_STATUS_HW_ERROR;
     }
 
-    DPRINT1("[DWC2] start MMIO=%p length=%lu IRQ vector=%lu level=%u affinity=%p GSNPSID=%08lx\n",
+    DPRINT("[DWC2] start MMIO=%p length=%lu IRQ vector=%lu level=%u affinity=%p GSNPSID=%08lx\n",
             Extension->Registers,
             Extension->RegisterLength,
             Resources->InterruptVector,
@@ -1829,7 +1827,7 @@ Dwc2StartController(
     Extension->FrameHighBits = 0;
     Extension->Started = TRUE;
     Extension->LastConnectStatus = !!(Dwc2ReadRegister(Extension, DWC2_HPRT0) & DWC2_HPRT_CONNSTS);
-    DPRINT1("[DWC2] start complete; waiting for USBPORT to enable interrupts\n");
+    DPRINT("[DWC2] start complete; waiting for USBPORT to enable interrupts\n");
     return MP_STATUS_SUCCESS;
 }
 
@@ -2124,7 +2122,7 @@ Dwc2AbortTransfer(
     Dwc2UpdateSofMask(Extension);
     Dwc2TryStartPending(Extension);
     KeReleaseSpinLock(&Extension->Lock, OldIrql);
-    DPRINT1("[DWC2] abort ep=%p transfer=%p completed=%lu\n", Endpoint, Transfer, *CompletedLength);
+    DPRINT("[DWC2] abort ep=%p transfer=%p completed=%lu\n", Endpoint, Transfer, *CompletedLength);
 }
 
 static ULONG
