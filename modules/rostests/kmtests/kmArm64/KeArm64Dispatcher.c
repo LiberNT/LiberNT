@@ -215,15 +215,22 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
                 if (Held)
                 {
                     /* A thread the held processor already runs at the second worker's priority or above is not preempted, so that worker stays ready too */
-                    if (Threads[0]->State != Ready ||
-                        Threads[1]->State != ((Hold.RunningPriority >= 27) ? Ready : Standby))
+                    UCHAR State0 = Threads[0]->State, State1 = Threads[1]->State;
+                    if (State0 != Ready || State1 != ((Hold.RunningPriority >= 27) ? Ready : Standby))
                     {
                         StateErrors++;
+                        trace("SCHED_STATE cpu=%lu mode=%lu round=%lu held states=%u/%u running_priority=%ld\n",
+                              Cpu, Mode, Round, State0, State1, Hold.RunningPriority);
                     }
                 }
-                else if (Threads[0]->State != Running || Threads[1]->State != Ready)
+                else
                 {
-                    StateErrors++;
+                    UCHAR State0 = Threads[0]->State, State1 = Threads[1]->State;
+                    if (State0 != Running || State1 != Ready)
+                    {
+                        StateErrors++;
+                        trace("SCHED_STATE cpu=%lu mode=%lu round=%lu states=%u/%u\n", Cpu, Mode, Round, State0, State1);
+                    }
                 }
                 if (!Held)
                 {
