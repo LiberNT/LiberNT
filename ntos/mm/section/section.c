@@ -1702,7 +1702,10 @@ MiTlbBatchFlush(
         MI_ASSERT(Entry->Segment == NULL || !Entry->Private);
     }
 #endif
+    MI_ASSERT(Batch->CoverStart <= Batch->CoverEnd);
     Invalidate = Batch->Invalidate;
+    if (Invalidate == MI_TLB_INVALIDATE_NONE && Batch->CoverEnd != Batch->CoverStart)
+        Invalidate = MI_TLB_INVALIDATE_RANGES;
     for (i = 0; i < Batch->Count && Invalidate == MI_TLB_INVALIDATE_NONE; i++)
     {
         if (Batch->Entry[i].Segment == NULL)
@@ -1712,12 +1715,23 @@ MiTlbBatchFlush(
     if (Invalidate == MI_TLB_INVALIDATE_ALL)
         MiArchTlbInvalidateAll(TRUE);
 
-    if (Invalidate == MI_TLB_INVALIDATE_RANGES && Batch->Count != 0)
+    if (Invalidate == MI_TLB_INVALIDATE_RANGES && (Batch->Count != 0 || Batch->CoverEnd != Batch->CoverStart))
     {
-        MI_ASSERT(Batch->Entry[Batch->Count - 1].Va >= Batch->Entry[0].Va);
-        MiTlbInvalidateSpace(Space, Batch->Entry[0].Va,
-                             ((Batch->Entry[Batch->Count - 1].Va - Batch->Entry[0].Va) >> PAGE_SHIFT) + 1);
+        ULONG64 Low = Batch->CoverStart;
+        ULONG64 High = Batch->CoverEnd;
+
+        if (Batch->Count != 0)
+        {
+            MI_ASSERT(Batch->Entry[Batch->Count - 1].Va >= Batch->Entry[0].Va);
+            if (Low == High || Batch->Entry[0].Va < Low)
+                Low = Batch->Entry[0].Va;
+            if (Low == High || Batch->Entry[Batch->Count - 1].Va + PAGE_SIZE > High)
+                High = Batch->Entry[Batch->Count - 1].Va + PAGE_SIZE;
+        }
+        MI_ASSERT(High > Low);
+        MiTlbInvalidateSpace(Space, Low, (High - Low) >> PAGE_SHIFT);
     }
+    Batch->CoverStart = Batch->CoverEnd = 0;
 
     for (i = 0; i < Batch->Count; i++)
     {
@@ -1752,12 +1766,31 @@ MiTlbBatchBegin(
     Batch->Count = 0;
     Batch->DeferTables = FALSE;
     Batch->Invalidate = MI_TLB_INVALIDATE_RANGES;
+    Batch->CoverStart = Batch->CoverEnd = 0;
 
     if (Space->TlbBatch != NULL)
         return FALSE;
 
     Space->TlbBatch = Batch;
     return TRUE;
+}
+
+/* The next flush of the batch also covers [Start, End), for PTEs cleared without a batch entry */
+VOID
+MiTlbBatchCover(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    PMI_TLB_BATCH Batch = Space->TlbBatch;
+
+    MI_ASSERT(Batch != NULL);
+    MI_ASSERT(Start < End);
+    MI_ASSERT(((Start | End) & (PAGE_SIZE - 1)) == 0);
+    if (Batch->CoverStart == Batch->CoverEnd || Start < Batch->CoverStart)
+        Batch->CoverStart = Start;
+    if (End > Batch->CoverEnd)
+        Batch->CoverEnd = End;
 }
 
 VOID

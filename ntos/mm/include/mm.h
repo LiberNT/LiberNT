@@ -66,6 +66,8 @@ typedef struct _MI_TLB_BATCH
     ULONG Count;
     BOOLEAN DeferTables;
     UCHAR Invalidate;
+    ULONG64 CoverStart;
+    ULONG64 CoverEnd;
     MI_TLB_BATCH_ENTRY Entry[MI_TLB_BATCH_SIZE];
 } MI_TLB_BATCH, *PMI_TLB_BATCH;
 
@@ -719,6 +721,7 @@ VOID MiSegmentReleaseAdoptedFrame(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Page
 VOID MiSegmentReference(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiSegmentTryReference(_Inout_ PMI_SEGMENT Segment);
 BOOLEAN MiTlbBatchBegin(_Inout_ PMI_ADDRESS_SPACE Space, _Out_ PMI_TLB_BATCH Batch);
+VOID MiTlbBatchCover(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 VOID MiTlbBatchEnd(_Inout_ PMI_ADDRESS_SPACE Space, _In_ BOOLEAN Owner);
 VOID MiTlbBatchAdd(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddress, _In_ ULONG Frame,
                    _In_opt_ PMI_SEGMENT Segment, _In_opt_ PMI_PTE Proto, _In_ BOOLEAN Private);
