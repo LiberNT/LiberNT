@@ -15,7 +15,7 @@ else()
     set(_rdpserver_openssl_license "${RDPSERVER_PAYLOAD_ROOT}/licenses/OpenSSL-LICENSE")
 endif()
 
-add_executable(rdpserver rdpserver.c transfer.c)
+add_executable(rdpserver rdpserver.c transfer.c gfx.c clearenc.c)
 target_compile_definitions(rdpserver PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)
     target_compile_options(rdpserver PRIVATE -std=gnu11)
