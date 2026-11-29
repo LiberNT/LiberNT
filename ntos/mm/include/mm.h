@@ -645,6 +645,8 @@ typedef struct _MI_SEGMENT
     UCHAR Kind;
     BOOLEAN Reserved;
     BOOLEAN CloseWhenUnused;
+    /* Unused without frames: the segment thread deletes it, so no caller's transient reference closes its file */
+    BOOLEAN DeleteWhenIdle;
     VOID (*BuildCfgPage)(PVOID Page, ULONG64 Bitmap, BOOLEAN ExportSuppression);
     BOOLEAN CfgInstrumented;
     BOOLEAN CfgSystemDll;
