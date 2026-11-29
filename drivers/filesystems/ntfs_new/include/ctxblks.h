@@ -52,6 +52,8 @@ typedef struct _VolumeContextBlock
     LIST_ENTRY LinkHash[256];
     /* Open links change under the exclusive metadata lock, or under the shared one while this is held */
     FAST_MUTEX OpenLinkMutex;
+    /* Opens registered without a link, such as opens by file id */
+    volatile LONG LinklessOpenCount;
     PNOTIFY_SYNC NotifySync;
     LIST_ENTRY NotifyList;
     TUNNEL Tunnel;
