@@ -1864,6 +1864,11 @@ static void wined3d_adapter_apply_wddm_identifier(struct wined3d_adapter *adapte
         adapter->wddm_identifier_queried = TRUE;
     }
 
+    /* A software rasterizer on a display adapter that is not itself the software renderer (a display-only
+     * VMware SVGA) keeps its Basic Render identity: it is not that display hardware */
+    if (adapter->software_rasterizer && (cached->vendor_id != 0x1414 || cached->device_id != 0x008c))
+        return;
+
     wined3d_copy_name(identifier->driver, cached->driver, identifier->driver_size);
     wined3d_copy_name(identifier->description, cached->description, identifier->description_size);
     identifier->driver_version = cached->driver_version;

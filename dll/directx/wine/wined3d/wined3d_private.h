@@ -2620,6 +2620,7 @@ struct wined3d_adapter
     char wddm_driver[512];
     char wddm_description[512];
     BOOL wddm_identifier_queried;
+    BOOL software_rasterizer;
 #endif
     UINT64 vram_bytes_used;
     GUID driver_uuid;
