@@ -133,6 +133,29 @@ diff -ruN a/include/freerdp/server/rdpdr.h b/include/freerdp/server/rdpdr.h
  	typedef UINT (*psRdpdrDriveCloseFile)(RdpdrServerContext* context, void* callbackData,
  	                                      UINT32 deviceId, UINT32 fileId);
  	typedef UINT (*psRdpdrDriveDeleteFile)(RdpdrServerContext* context, void* callbackData,
+diff -ruN a/libfreerdp/core/update.c b/libfreerdp/core/update.c
+--- a/libfreerdp/core/update.c
++++ b/libfreerdp/core/update.c
+@@ -262,6 +262,10 @@
+ static BOOL update_write_bitmap_data_header(const BITMAP_DATA* bitmapData, wStream* s)
+ {
+ 	WINPR_ASSERT(bitmapData);
++	size_t bitmapLength = bitmapData->bitmapLength;
++	if ((bitmapData->flags & BITMAP_COMPRESSION) &&
++	    !(bitmapData->flags & NO_BITMAP_COMPRESSION_HDR))
++		bitmapLength += 8;
+ 	if (!Stream_EnsureRemainingCapacity(s, 18))
+ 		return FALSE;
+ 	Stream_Write_UINT16(s, WINPR_ASSERTING_INT_CAST(uint16_t, bitmapData->destLeft));
+@@ -272,7 +276,7 @@
+ 	Stream_Write_UINT16(s, WINPR_ASSERTING_INT_CAST(uint16_t, bitmapData->height));
+ 	Stream_Write_UINT16(s, WINPR_ASSERTING_INT_CAST(uint16_t, bitmapData->bitsPerPixel));
+ 	Stream_Write_UINT16(s, WINPR_ASSERTING_INT_CAST(uint16_t, bitmapData->flags));
+-	Stream_Write_UINT16(s, WINPR_ASSERTING_INT_CAST(uint16_t, bitmapData->bitmapLength));
++	Stream_Write_UINT16(s, WINPR_ASSERTING_INT_CAST(uint16_t, bitmapLength));
+ 	return TRUE;
+ }
+ 
 diff -ruN a/winpr/include/winpr/crt.h b/winpr/include/winpr/crt.h
 --- a/winpr/include/winpr/crt.h
 +++ b/winpr/include/winpr/crt.h
