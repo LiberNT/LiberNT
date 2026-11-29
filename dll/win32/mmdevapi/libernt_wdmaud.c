@@ -204,6 +204,9 @@ static DWORD WINAPI reactos_timer_thread(void *param);
 static const GUID wdmaud_category = {STATIC_KSCATEGORY_WDMAUD};
 static const GUID rt_audio_property_set = {STATIC_KSPROPSETID_RtAudio};
 static const GUID audio_property_set = {STATIC_KSPROPSETID_Audio};
+static const GUID topology_property_set = {STATIC_KSPROPSETID_Topology};
+static const GUID volume_node_type = {STATIC_KSNODETYPE_VOLUME};
+static const GUID mute_node_type = {STATIC_KSNODETYPE_MUTE};
 
 static struct reactos_stream *stream_from_handle(stream_handle handle)
 {
@@ -362,200 +365,6 @@ static HRESULT wdmaud_error_hresult(void)
     return HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
 }
 
-static BOOL query_wave_mixer_id(EDataFlow flow, DWORD index, DWORD *mixer_index)
-{
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = device_type_from_flow(flow);
-    info.DeviceIndex = index;
-    if (!wdmaud_ioctl(IOCTL_GETWAVEMIXERID, &info))
-        return FALSE;
-
-    *mixer_index = info.u.MixerId;
-    return TRUE;
-}
-
-static BOOL query_mixer_line(DWORD mixer_index, DWORD component_type,
-                             MIXERLINEW *line)
-{
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(line, sizeof(*line));
-    line->cbStruct = sizeof(*line);
-    line->dwComponentType = component_type;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER | MIXER_GETLINEINFOF_COMPONENTTYPE;
-    info.u.MixLine = *line;
-    if (!wdmaud_ioctl(IOCTL_GETLINEINFO, &info))
-        return FALSE;
-
-    *line = info.u.MixLine;
-    return TRUE;
-}
-
-static BOOL query_render_mixer_line(DWORD mixer_index, MIXERLINEW *line)
-{
-    static const DWORD component_types[] =
-    {
-        MIXERLINE_COMPONENTTYPE_DST_SPEAKERS,
-        MIXERLINE_COMPONENTTYPE_DST_HEADPHONES,
-        MIXERLINE_COMPONENTTYPE_DST_DIGITAL,
-        MIXERLINE_COMPONENTTYPE_DST_LINE
-    };
-    UINT i;
-
-    for (i = 0; i < ARRAY_SIZE(component_types); ++i)
-    {
-        if (query_mixer_line(mixer_index, component_types[i], line))
-            return TRUE;
-    }
-
-    return FALSE;
-}
-
-static BOOL query_mixer_control(DWORD mixer_index, DWORD line_id,
-                                DWORD control_type, MIXERCONTROLW *control)
-{
-    MIXERLINECONTROLSW controls;
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(control, sizeof(*control));
-    control->cbStruct = sizeof(*control);
-
-    ZeroMemory(&controls, sizeof(controls));
-    controls.cbStruct = sizeof(controls);
-    controls.dwLineID = line_id;
-    controls.dwControlType = control_type;
-    controls.cControls = 1;
-    controls.cbmxctrl = sizeof(*control);
-    controls.pamxctrl = control;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER | MIXER_GETLINECONTROLSF_ONEBYTYPE;
-    info.u.MixControls = controls;
-    return wdmaud_ioctl(IOCTL_GETLINECONTROLS, &info);
-}
-
-static HRESULT endpoint_volume_details(
-    const struct reactos_endpoint_volume_state *state, BOOL set,
-    MIXERCONTROLDETAILS_UNSIGNED *values)
-{
-    MIXERCONTROLDETAILS details;
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(&details, sizeof(details));
-    details.cbStruct = sizeof(details);
-    details.dwControlID = state->volume_control_id;
-    details.cChannels = state->volume_control_channels;
-    details.cbDetails = sizeof(*values);
-    details.paDetails = values;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = state->mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER;
-    info.u.MixDetails = details;
-    if (!wdmaud_ioctl(set ? IOCTL_SETCONTROLDETAILS : IOCTL_GETCONTROLDETAILS,
-                      &info))
-    {
-        return wdmaud_error_hresult();
-    }
-
-    return S_OK;
-}
-
-static HRESULT endpoint_mute_details(
-    const struct reactos_endpoint_volume_state *state, BOOL set,
-    MIXERCONTROLDETAILS_BOOLEAN *values)
-{
-    MIXERCONTROLDETAILS details;
-    WDMAUD_DEVICE_INFO info;
-
-    ZeroMemory(&details, sizeof(details));
-    details.cbStruct = sizeof(details);
-    details.dwControlID = state->mute_control_id;
-    details.cChannels = state->mute_control_channels;
-    details.cbDetails = sizeof(*values);
-    details.paDetails = values;
-
-    ZeroMemory(&info, sizeof(info));
-    info.DeviceType = MIXER_DEVICE_TYPE;
-    info.DeviceIndex = state->mixer_index;
-    info.Flags = MIXER_OBJECTF_MIXER;
-    info.u.MixDetails = details;
-    if (!wdmaud_ioctl(set ? IOCTL_SETCONTROLDETAILS : IOCTL_GETCONTROLDETAILS,
-                      &info))
-    {
-        return wdmaud_error_hresult();
-    }
-
-    return S_OK;
-}
-
-HRESULT reactos_endpoint_volume_initialize(
-    const GUID *guid, struct reactos_endpoint_volume_state *state)
-{
-    MIXERCONTROLW volume_control;
-    MIXERCONTROLW mute_control;
-    MIXERLINEW line;
-    EDataFlow flow;
-    DWORD wave_index;
-    char *device;
-
-    if (!guid || !state)
-        return E_POINTER;
-
-    ZeroMemory(state, sizeof(*state));
-    if (!get_device_name_from_guid(guid, &device, &flow))
-        return AUDCLNT_E_DEVICE_INVALIDATED;
-
-    if (!parse_device_name(device, &flow, &wave_index) || flow != eRender)
-    {
-        free(device);
-        return E_NOINTERFACE;
-    }
-    free(device);
-
-    if (!open_wdmaud())
-        return AUDCLNT_E_DEVICE_INVALIDATED;
-    if (!query_wave_mixer_id(flow, wave_index, &state->mixer_index))
-        return wdmaud_error_hresult();
-    if (!query_render_mixer_line(state->mixer_index, &line))
-        return wdmaud_error_hresult();
-    if (!query_mixer_control(state->mixer_index, line.dwLineID,
-                             MIXERCONTROL_CONTROLTYPE_VOLUME,
-                             &volume_control))
-    {
-        return wdmaud_error_hresult();
-    }
-
-    state->channel_count = max(line.cChannels, 1);
-    state->volume_control_channels =
-        (volume_control.fdwControl & MIXERCONTROL_CONTROLF_UNIFORM) ?
-        1 : state->channel_count;
-    state->volume_control_id = volume_control.dwControlID;
-    state->step_count = max(volume_control.Metrics.cSteps, 2);
-
-    if (query_mixer_control(state->mixer_index, line.dwLineID,
-                            MIXERCONTROL_CONTROLTYPE_MUTE,
-                            &mute_control))
-    {
-        state->mute_control_id = mute_control.dwControlID;
-        state->mute_control_channels =
-            (mute_control.fdwControl & MIXERCONTROL_CONTROLF_UNIFORM) ?
-            1 : state->channel_count;
-        state->mute_supported = TRUE;
-    }
-
-    return S_OK;
-}
-
 HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
 {
     WDMAUD_DEVICE_INFO info;
@@ -612,43 +421,178 @@ HRESULT reactos_wave_connector(const GUID *guid, WCHAR **path, ULONG *pin)
     return S_OK;
 }
 
+static BOOL topology_property(HANDLE filter, void *request, ULONG request_size, void *data, ULONG data_size,
+                              ULONG *returned)
+{
+    DWORD bytes = 0;
+    BOOL ret;
+
+    ret = DeviceIoControl(filter, IOCTL_KS_PROPERTY, request, request_size, data, data_size, &bytes, NULL);
+    if (returned)
+        *returned = bytes;
+    return ret;
+}
+
+static KSMULTIPLE_ITEM *topology_list(HANDLE filter, ULONG id, ULONG item_size)
+{
+    KSMULTIPLE_ITEM *items;
+    KSPROPERTY request;
+    ULONG size = 0;
+
+    request.Set = topology_property_set;
+    request.Id = id;
+    request.Flags = KSPROPERTY_TYPE_GET;
+    if (!topology_property(filter, &request, sizeof(request), NULL, 0, &size) && GetLastError() != ERROR_MORE_DATA)
+        size = 0;
+    if (size < sizeof(KSMULTIPLE_ITEM))
+        size = sizeof(KSMULTIPLE_ITEM) + 256 * item_size;
+    if (!(items = malloc(size)))
+        return NULL;
+    if (!topology_property(filter, &request, sizeof(request), items, size, &size) || size < sizeof(*items) ||
+        items->Size > size || items->Count > (items->Size - sizeof(*items)) / item_size)
+    {
+        free(items);
+        return NULL;
+    }
+    return items;
+}
+
+/* Follows the data path from the endpoint's jack pin: upstream for render, downstream for capture */
+static void find_path_nodes(const KSMULTIPLE_ITEM *nodes, const KSMULTIPLE_ITEM *connections, EDataFlow flow,
+                            ULONG pin, ULONG *volume, ULONG *mute)
+{
+    const KSTOPOLOGY_CONNECTION *conn = (const KSTOPOLOGY_CONNECTION *)(connections + 1);
+    const GUID *types = (const GUID *)(nodes + 1);
+    ULONG node = KSFILTER_NODE, node_pin = pin, steps, i;
+
+    *volume = *mute = ~0u;
+    for (steps = 0; steps <= nodes->Count; ++steps)
+    {
+        for (i = 0; i < connections->Count; ++i)
+        {
+            if (flow == eCapture && conn[i].FromNode == node && (node != KSFILTER_NODE || conn[i].FromNodePin == node_pin))
+                break;
+            if (flow == eRender && conn[i].ToNode == node && (node != KSFILTER_NODE || conn[i].ToNodePin == node_pin))
+                break;
+        }
+        if (i == connections->Count)
+            return;
+        node = flow == eCapture ? conn[i].ToNode : conn[i].FromNode;
+        if (node == KSFILTER_NODE || node >= nodes->Count)
+            return;
+        if (*volume == ~0u && IsEqualGUID(&types[node], &volume_node_type))
+            *volume = node;
+        if (*mute == ~0u && IsEqualGUID(&types[node], &mute_node_type))
+            *mute = node;
+    }
+}
+
+static BOOL node_property(const struct reactos_endpoint_volume_state *state, ULONG node, ULONG id, ULONG flags,
+                          LONG channel, void *data, ULONG size, ULONG *returned)
+{
+    KSNODEPROPERTY_AUDIO_CHANNEL request;
+
+    ZeroMemory(&request, sizeof(request));
+    request.NodeProperty.Property.Set = audio_property_set;
+    request.NodeProperty.Property.Id = id;
+    request.NodeProperty.Property.Flags = flags | KSPROPERTY_TYPE_TOPOLOGY;
+    request.NodeProperty.NodeId = node;
+    request.Channel = channel;
+    return topology_property(state->filter, &request, sizeof(request), data, size, returned);
+}
+
+static HRESULT query_volume_range(struct reactos_endpoint_volume_state *state)
+{
+    BYTE buffer[sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 8 * sizeof(KSPROPERTY_STEPPING_LONG)];
+    KSPROPERTY_DESCRIPTION *desc = (KSPROPERTY_DESCRIPTION *)buffer;
+    KSPROPERTY_MEMBERSHEADER *members = (KSPROPERTY_MEMBERSHEADER *)(desc + 1);
+    KSPROPERTY_STEPPING_LONG *range = (KSPROPERTY_STEPPING_LONG *)(members + 1);
+    ULONG returned = 0;
+
+    if (!node_property(state, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_BASICSUPPORT, 0,
+                       buffer, sizeof(buffer), &returned))
+        return wdmaud_error_hresult();
+    if (returned < sizeof(*desc) + sizeof(*members) + sizeof(*range) || !desc->MembersListCount ||
+        members->MembersSize != sizeof(*range) || !members->MembersCount ||
+        !(members->MembersFlags & KSPROPERTY_MEMBER_STEPPEDRANGES) ||
+        range->Bounds.SignedMinimum >= range->Bounds.SignedMaximum || range->SteppingDelta <= 0)
+        return E_UNEXPECTED;
+
+    state->channel_count = (members->Flags & KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL) ? members->MembersCount : 1;
+    state->min_db = range->Bounds.SignedMinimum / 65536.0f;
+    state->max_db = range->Bounds.SignedMaximum / 65536.0f;
+    state->increment_db = range->SteppingDelta / 65536.0f;
+    return S_OK;
+}
+
+HRESULT reactos_endpoint_volume_initialize(
+    const GUID *guid, struct reactos_endpoint_volume_state *state)
+{
+    KSMULTIPLE_ITEM *nodes = NULL, *connections = NULL;
+    EDataFlow flow;
+    WCHAR *path;
+    char *device;
+    ULONG pin;
+    HRESULT hr;
+
+    if (!guid || !state)
+        return E_POINTER;
+
+    ZeroMemory(state, sizeof(*state));
+    state->filter = INVALID_HANDLE_VALUE;
+    if (!get_device_name_from_guid(guid, &device, &flow))
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+    free(device);
+    if (FAILED(hr = reactos_wave_connector(guid, &path, &pin)))
+        return hr == E_NOTFOUND ? E_NOINTERFACE : hr;
+    if (path[0] == '\\' && path[1] == '?' && path[2] == '?' && path[3] == '\\')
+        path[1] = '\\';
+    state->filter = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    free(path);
+    if (state->filter == INVALID_HANDLE_VALUE)
+        return wdmaud_error_hresult();
+
+    nodes = topology_list(state->filter, KSPROPERTY_TOPOLOGY_NODES, sizeof(GUID));
+    connections = topology_list(state->filter, KSPROPERTY_TOPOLOGY_CONNECTIONS, sizeof(KSTOPOLOGY_CONNECTION));
+    if (nodes && connections)
+        find_path_nodes(nodes, connections, flow, pin, &state->volume_node, &state->mute_node);
+    free(nodes);
+    free(connections);
+    if (!nodes || !connections)
+        hr = E_UNEXPECTED;
+    else if (state->volume_node == ~0u)
+        hr = E_NOINTERFACE;
+    else
+        hr = query_volume_range(state);
+    if (FAILED(hr))
+    {
+        reactos_endpoint_volume_release(state);
+        return hr;
+    }
+    state->mute_supported = state->mute_node != ~0u;
+    if (!(state->levels = calloc(state->channel_count, sizeof(*state->levels))))
+    {
+        reactos_endpoint_volume_release(state);
+        return E_OUTOFMEMORY;
+    }
+    assert(state->channel_count && state->min_db < state->max_db && state->increment_db > 0.0f);
+    return S_OK;
+}
+
+void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state)
+{
+    if (state->filter != INVALID_HANDLE_VALUE)
+        CloseHandle(state->filter);
+    state->filter = INVALID_HANDLE_VALUE;
+    free(state->levels);
+    state->levels = NULL;
+}
+
 HRESULT reactos_endpoint_volume_get(
     const struct reactos_endpoint_volume_state *state, float *levels,
     UINT count)
 {
-    MIXERCONTROLDETAILS_UNSIGNED *values;
-    HRESULT hr;
-    UINT i;
-
-    if (!state || !levels)
-        return E_POINTER;
-    if (count != state->channel_count)
-        return E_INVALIDARG;
-
-    values = calloc(state->volume_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    hr = endpoint_volume_details(state, FALSE, values);
-    if (SUCCEEDED(hr))
-    {
-        for (i = 0; i < count; ++i)
-        {
-            levels[i] = min(values[state->volume_control_channels == 1 ? 0 : i].dwValue,
-                            0xffff) / 65535.0f;
-        }
-    }
-
-    free(values);
-    return hr;
-}
-
-HRESULT reactos_endpoint_volume_set(
-    const struct reactos_endpoint_volume_state *state, const float *levels,
-    UINT count)
-{
-    MIXERCONTROLDETAILS_UNSIGNED *values;
-    HRESULT hr;
+    LONG level;
     UINT i;
 
     if (!state || !levels)
@@ -658,72 +602,72 @@ HRESULT reactos_endpoint_volume_set(
 
     for (i = 0; i < count; ++i)
     {
-        if (levels[i] < 0.0f || levels[i] > 1.0f)
+        if (!node_property(state, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, i,
+                           &level, sizeof(level), NULL))
+            return wdmaud_error_hresult();
+        /* the node holds 16.16 dB: keep the caller's own float while the node still has it */
+        levels[i] = level == (LONG)(state->levels[i] * 65536.0f) ? state->levels[i] : level / 65536.0f;
+    }
+    return S_OK;
+}
+
+HRESULT reactos_endpoint_volume_set(
+    struct reactos_endpoint_volume_state *state, const float *levels,
+    UINT count)
+{
+    LONG level;
+    UINT i;
+
+    if (!state || !levels)
+        return E_POINTER;
+    if (count != state->channel_count)
+        return E_INVALIDARG;
+
+    for (i = 0; i < count; ++i)
+    {
+        if (levels[i] < state->min_db || levels[i] > state->max_db)
             return E_INVALIDARG;
     }
-
-    values = calloc(state->volume_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < state->volume_control_channels; ++i)
-        values[i].dwValue = (DWORD)(levels[i] * 65535.0f + 0.5f);
-
-    hr = endpoint_volume_details(state, TRUE, values);
-    free(values);
-    return hr;
+    for (i = 0; i < count; ++i)
+    {
+        level = (LONG)(levels[i] * 65536.0f);
+        if (!node_property(state, state->volume_node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_SET, i,
+                           &level, sizeof(level), NULL))
+            return wdmaud_error_hresult();
+        state->levels[i] = levels[i];
+    }
+    return S_OK;
 }
 
 HRESULT reactos_endpoint_mute_get(
     const struct reactos_endpoint_volume_state *state, BOOL *mute)
 {
-    MIXERCONTROLDETAILS_BOOLEAN *values;
-    HRESULT hr;
-    UINT i;
+    BOOL value = FALSE;
 
     if (!state || !mute)
         return E_POINTER;
     if (!state->mute_supported)
         return E_NOTIMPL;
-
-    values = calloc(state->mute_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    hr = endpoint_mute_details(state, FALSE, values);
-    if (SUCCEEDED(hr))
-    {
-        *mute = FALSE;
-        for (i = 0; i < state->mute_control_channels; ++i)
-            *mute = *mute || values[i].fValue;
-    }
-
-    free(values);
-    return hr;
+    if (!node_property(state, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
+                       &value, sizeof(value), NULL))
+        return wdmaud_error_hresult();
+    *mute = value ? TRUE : FALSE;
+    return S_OK;
 }
 
 HRESULT reactos_endpoint_mute_set(
     const struct reactos_endpoint_volume_state *state, BOOL mute)
 {
-    MIXERCONTROLDETAILS_BOOLEAN *values;
-    HRESULT hr;
-    UINT i;
+    BOOL value = mute ? TRUE : FALSE;
 
     if (!state)
         return E_POINTER;
     if (!state->mute_supported)
         return E_NOTIMPL;
-
-    values = calloc(state->mute_control_channels, sizeof(*values));
-    if (!values)
-        return E_OUTOFMEMORY;
-
-    for (i = 0; i < state->mute_control_channels; ++i)
-        values[i].fValue = mute;
-
-    hr = endpoint_mute_details(state, TRUE, values);
-    free(values);
-    return hr;
+    if (!node_property(state, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
+                       &value, sizeof(value), NULL))
+        return wdmaud_error_hresult();
+    return S_OK;
 }
 
 static void format_device_name(EDataFlow flow, DWORD index, char *buffer, size_t size)
