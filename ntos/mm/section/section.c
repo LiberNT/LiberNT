@@ -927,6 +927,7 @@ MiSegmentTryReference(
             RemoveEntryList(&Segment->UnusedLink);
             System->UnusedSegmentCount--;
             Segment->State = MI_SEGMENT_ACTIVE;
+            Segment->DeleteWhenIdle = FALSE;
             MI_ATOMIC_ADD32(&Segment->ReferenceCount, 1);
             MiAssertUnusedSegments(System);
             MI_SPIN_RELEASE(&System->SegmentListLock, OldIrql);
@@ -984,6 +985,7 @@ MiSegmentRelease(
     PMI_SEGMENT Victim = NULL;
     BOOLEAN Closed = FALSE;
     BOOLEAN Exceeded = FALSE;
+    BOOLEAN FileBacked;
     BOOLEAN Cacheable;
     KIRQL OldIrql;
 
@@ -1002,8 +1004,9 @@ MiSegmentRelease(
             return FALSE;
     }
 
-    Cacheable = AllowCache && System->UnusedSegmentLimit != 0 && Segment->Kind != MiSegmentPageFileBacked &&
-                Segment->FileOps.Release != NULL && MiSegmentHoldsFrames(Segment);
+    FileBacked = AllowCache && System->UnusedSegmentLimit != 0 && Segment->Kind != MiSegmentPageFileBacked &&
+                 Segment->FileOps.Release != NULL;
+    Cacheable = FileBacked && MiSegmentHoldsFrames(Segment);
 
     MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
     MiAssertUnusedSegments(System);
@@ -1016,12 +1019,22 @@ MiSegmentRelease(
     }
 
     MI_ASSERT(Segment->State == MI_SEGMENT_ACTIVE);
+    MI_ASSERT(!Segment->DeleteWhenIdle);
     if (Cacheable && !Segment->CloseWhenUnused && System->UnusedSegmentLimit != 0)
     {
         Segment->State = MI_SEGMENT_UNUSED;
         InsertTailList(&System->UnusedSegmentList, &Segment->UnusedLink);
         System->UnusedSegmentCount++;
         Exceeded = System->UnusedSegmentCount > System->UnusedSegmentLimit;
+    }
+    else if (FileBacked && !Segment->CloseWhenUnused && System->UnusedSegmentLimit != 0 &&
+             System->UnusedSegmentsExceeded != NULL)
+    {
+        Segment->State = MI_SEGMENT_UNUSED;
+        Segment->DeleteWhenIdle = TRUE;
+        InsertHeadList(&System->UnusedSegmentList, &Segment->UnusedLink);
+        System->UnusedSegmentCount++;
+        Exceeded = TRUE;
     }
     else
     {
@@ -1125,9 +1138,15 @@ MiSegmentTrimUnused(
         MI_SPIN_ACQUIRE(&System->SegmentListLock, &OldIrql);
         MiAssertUnusedSegments(System);
 
-        if (System->UnusedSegmentCount > System->UnusedSegmentLimit && !IsListEmpty(&System->UnusedSegmentList))
+        if (!IsListEmpty(&System->UnusedSegmentList))
         {
             Victim = CONTAINING_RECORD(System->UnusedSegmentList.Flink, MI_SEGMENT, UnusedLink);
+            if (System->UnusedSegmentCount <= System->UnusedSegmentLimit && !Victim->DeleteWhenIdle)
+                Victim = NULL;
+        }
+
+        if (Victim != NULL)
+        {
             MI_ASSERT(Victim->State == MI_SEGMENT_UNUSED);
             MI_ASSERT(MI_ATOMIC_READ32(&Victim->ReferenceCount) == 0);
             MI_ASSERT(System->UnusedSegmentCount != 0);
