@@ -20,6 +20,7 @@
 static const GUID AudioCategory = { STATIC_KSCATEGORY_AUDIO };
 static const GUID RenderCategory = { STATIC_KSCATEGORY_RENDER };
 static const GUID CaptureCategory = { STATIC_KSCATEGORY_CAPTURE };
+static const GUID RealtimeCategory = { 0xeb115ffc, 0x10c8, 0x4964, { 0x83, 0x1d, 0x6d, 0xcb, 0x02, 0xe6, 0xf2, 0x3f } };
 static const PROPERTYKEY DeviceInterfaceKey = { { 0x233164c8, 0x1b2c, 0x4c7d, { 0xbc, 0x68, 0xb6, 0x71, 0x68, 0x7a, 0x25, 0x67 } }, 1 };
 
 static UINT wave_message(BOOL out, UINT id, UINT msg, DWORD_PTR p1, DWORD_PTR p2)
@@ -61,7 +62,7 @@ static void run_child(const char *exe, const char *arg)
     CloseHandle(pi.hThread);
 }
 
-static BOOL find_ks_interface(const WCHAR *path, const GUID *alias_category)
+static BOOL find_ks_interface(const WCHAR *path, BOOL out)
 {
     HDEVINFO set;
     SP_DEVICE_INTERFACE_DATA data, alias;
@@ -82,9 +83,18 @@ static BOOL find_ks_interface(const WCHAR *path, const GUID *alias_category)
             continue;
         if (_wcsicmp(detail->DevicePath, path))
             continue;
+        found = TRUE;
         alias.cbSize = sizeof(alias);
-        found = SetupDiGetDeviceInterfaceAlias(set, &data, alias_category, &alias);
-        ok(found, "%ls has no alias %lu\n", path, GetLastError());
+        ok(SetupDiGetDeviceInterfaceAlias(set, &data, out ? &RenderCategory : &CaptureCategory, &alias),
+           "%ls has no %s alias %lu\n", path, out ? "render" : "capture", GetLastError());
+        ok(SetupDiGetDeviceInterfaceAlias(set, &data, &RealtimeCategory, &alias),
+           "%ls has no realtime alias %lu\n", path, GetLastError());
+        alias.Flags = 0;
+        SetLastError(0xdeadbeef);
+        if (SetupDiGetDeviceInterfaceAlias(set, &data, out ? &CaptureCategory : &RenderCategory, &alias))
+            ok(!(alias.Flags & SPINT_ACTIVE), "%ls has an active %s alias\n", path, out ? "capture" : "render");
+        else
+            ok(GetLastError() == ERROR_NO_SUCH_DEVICE_INTERFACE, "error %lu\n", GetLastError());
     }
     SetupDiDestroyDeviceInfoList(set);
     return found;
@@ -155,7 +165,7 @@ static void test_interface(BOOL out)
         return;
     ok((wcslen(path) + 1) * sizeof(WCHAR) == size, "length %Iu size %lu\n", wcslen(path), size);
     trace("%s 0: %ls\n", out ? "out" : "in", path);
-    ok(find_ks_interface(path, out ? &RenderCategory : &CaptureCategory),
+    ok(find_ks_interface(path, out),
        "%s 0 path %ls is not a KSCATEGORY_AUDIO %s filter\n", out ? "out" : "in", path, out ? "render" : "capture");
 
     test_endpoint_property(out, path);

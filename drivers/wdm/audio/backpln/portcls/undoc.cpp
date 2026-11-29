@@ -1503,17 +1503,21 @@ PcCreateSubdeviceDescriptor(
     InitializeListHead(&Descriptor->PhysicalConnectionList);
 
     // Add driver category guids
-    Descriptor->Interfaces = (GUID*)AllocateItem(NonPagedPool, sizeof(GUID) * (InterfaceCount + FilterDescription->CategoryCount), TAG_PORTCLASS);
+    ASSERT(!FilterDescription->CategoryCount || FilterDescription->Categories);
+    ASSERT(InterfaceCount && InterfaceGuids);
+    if (FilterDescription->CategoryCount)
+    {
+        InterfaceCount = FilterDescription->CategoryCount;
+        InterfaceGuids = (GUID *)FilterDescription->Categories;
+    }
+    Descriptor->Interfaces = (GUID*)AllocateItem(NonPagedPool, sizeof(GUID) * InterfaceCount, TAG_PORTCLASS);
     if (!Descriptor->Interfaces)
         goto cleanup;
 
     // copy interface guids
     RtlCopyMemory(Descriptor->Interfaces, InterfaceGuids, sizeof(GUID) * InterfaceCount);
-    RtlCopyMemory(
-        &Descriptor->Interfaces[InterfaceCount], FilterDescription->Categories,
-        sizeof(GUID) * FilterDescription->CategoryCount);
 
-    Descriptor->InterfaceCount = InterfaceCount + FilterDescription->CategoryCount;
+    Descriptor->InterfaceCount = InterfaceCount;
 
     Descriptor->RawEventSetCount = EventSetCount;
     Descriptor->RawEventSet = EventSet;
