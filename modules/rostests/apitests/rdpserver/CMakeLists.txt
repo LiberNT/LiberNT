@@ -6,7 +6,7 @@ if(NOT RDPSERVER_FROM_SOURCE)
     endif()
 endif()
 
-add_executable(rdpserver_apitest BitmapUpdate.c testlist.c)
+add_executable(rdpserver_apitest BitmapUpdate.c Zgfx.c testlist.c)
 target_compile_definitions(rdpserver_apitest PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)
     target_compile_options(rdpserver_apitest PRIVATE -std=gnu11)
