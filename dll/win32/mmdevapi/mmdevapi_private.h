@@ -174,7 +174,7 @@ typedef struct MMDevice {
 #ifdef __REACTOS__
 struct reactos_endpoint_volume_state
 {
-    HANDLE filter;
+    WCHAR *path;
     ULONG volume_node;
     ULONG mute_node;
     UINT channel_count;
