@@ -452,6 +452,8 @@ KiResolveUserDispatcherAddress(
 #define KI_ARM64_TTBR1_ADDR_MASK  0x0000FFFFFFFFF800ULL
 #define KI_ARM64_TTBR_ASID_SHIFT  48
 
+extern ULONGLONG KiArm64EmptyUserRootPhysical;
+
 FORCEINLINE
 ULONGLONG
 KiArm64KernelTtbrBase(
@@ -494,9 +496,14 @@ KiArm64WriteUserTtbr(
     ARM64_DAIFSET(0xF);
 
     ARM64_DSB(ISHST);
-    ARM64_WRITE_SYSREG(TTBR0_EL1, TaggedUserRoot);
-    ARM64_ISB();
+    ASSERT(KiArm64EmptyUserRootPhysical != 0);
+    if (KiArm64EmptyUserRootPhysical != 0)
+    {
+        /* DDI 0487 M.d Example D8-2: with TCR_EL1.A1=1, TTBR0 holds no valid entries while TTBR1 changes the ASID */
+        ARM64_WRITE_SYSREG(TTBR0_EL1, KiArm64EmptyUserRootPhysical);
+    }
     ARM64_WRITE_SYSREG(TTBR1_EL1, TaggedKernelRoot);
+    ARM64_WRITE_SYSREG(TTBR0_EL1, TaggedUserRoot);
     ARM64_ISB();
 
     if (FlushAll)
