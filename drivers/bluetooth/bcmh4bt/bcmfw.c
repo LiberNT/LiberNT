@@ -78,7 +78,7 @@ BcmH4ReadVersion(
         return NT_SUCCESS(Status) ? STATUS_DEVICE_PROTOCOL_ERROR : Status;
     Dev->HciRevision = (USHORT)(Version[2] | (Version[3] << 8));
     Dev->LmpSubversion = (USHORT)(Version[7] | (Version[8] << 8));
-    DPRINT1("BCMH4BT: HCI %u revision 0x%04x, LMP %u subversion 0x%04x\n",
+    DPRINT("BCMH4BT: HCI %u revision 0x%04x, LMP %u subversion 0x%04x\n",
             Version[1], Dev->HciRevision, Version[4], Dev->LmpSubversion);
     return STATUS_SUCCESS;
 }
@@ -122,7 +122,7 @@ BcmH4DownloadPatch(
     }
 
     ASSERT(Offset == Length);
-    DPRINT1("BCMH4BT: patch RAM loaded, %lu records\n", Records);
+    DPRINT("BCMH4BT: patch RAM loaded, %lu records\n", Records);
     BcmH4Sleep(BCMH4_PATCH_BOOT_DELAY_MS);
     return STATUS_SUCCESS;
 }
@@ -148,7 +148,7 @@ BcmH4RaiseBaudRate(
         return STATUS_SUCCESS;
     }
     Status = BcmH4SetHostBaudRate(Dev, BCMH4_UART_OPER_BAUD);
-    DPRINT1("BCMH4BT: UART at %u baud: 0x%08lx\n", BCMH4_UART_OPER_BAUD, Status);
+    DPRINT("BCMH4BT: UART at %u baud: 0x%08lx\n", BCMH4_UART_OPER_BAUD, Status);
     return Status;
 }
 
@@ -171,7 +171,7 @@ BcmH4ProgramAddress(
         return;
     }
     Status = BcmH4HciCommand(Dev, BCMH4_OP_WRITE_BD_ADDR, Dev->PlatformAddress, BCMH4_BD_ADDR_LENGTH, NULL, 0, NULL);
-    DPRINT1("BCMH4BT: platform address %02x:%02x:%02x:%02x:%02x:%02x programmed: 0x%08lx\n",
+    DPRINT("BCMH4BT: platform address %02x:%02x:%02x:%02x:%02x:%02x programmed: 0x%08lx\n",
             Dev->PlatformAddress[5], Dev->PlatformAddress[4], Dev->PlatformAddress[3],
             Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0], Status);
 }
