@@ -1300,3 +1300,56 @@ FltEnumerateVolumeInformation(
     ExReleaseRundownProtection(&Volume->Base.RundownRef);
     return Status;
 }
+
+NTSTATUS
+FLTAPI
+FltOpenVolume(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE VolumeHandle,
+    _Outptr_opt_ PFILE_OBJECT *VolumeFileObject)
+{
+    PFLT_VOLUME Volume;
+    PFILE_OBJECT FileObject;
+    PDEVICE_OBJECT DeviceObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *VolumeHandle = NULL;
+    if (VolumeFileObject != NULL) *VolumeFileObject = NULL;
+
+    Volume = Instance->Volume;
+    if (Volume == NULL || (Volume->Flags & FLTP_VOLUME_DISMOUNTED))
+    {
+        return STATUS_FLT_VOLUME_NOT_FOUND;
+    }
+
+    Status = IoGetDeviceObjectPointer(&Volume->DeviceName,
+                                      FILE_READ_ATTRIBUTES,
+                                      &FileObject,
+                                      &DeviceObject);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = ObOpenObjectByPointer(FileObject,
+                                   OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   FILE_READ_ATTRIBUTES,
+                                   NULL,
+                                   KernelMode,
+                                   VolumeHandle);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(FileObject);
+        return Status;
+    }
+
+    if (VolumeFileObject != NULL)
+    {
+        *VolumeFileObject = FileObject;
+    }
+    else
+    {
+        ObDereferenceObject(FileObject);
+    }
+    return STATUS_SUCCESS;
+}

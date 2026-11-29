@@ -180,7 +180,7 @@
  @ stub FltMupGetProviderInfoFromFileObject
  @ stub FltNotifyFilterChangeDirectory
  @ stdcall FltObjectReference(ptr)
- @ stub FltOpenVolume
+ @ stdcall FltOpenVolume(ptr ptr ptr)
  @ stub FltOplockBreakH
  @ stub FltOplockBreakToNone
  @ stub FltOplockBreakToNoneEx
