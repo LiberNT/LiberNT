@@ -27,6 +27,7 @@
 
 /* Memory Tags */
 #define TAG_GLOBAL_DATA     'DGtS'
+#define TAG_MESSAGE_ORDER   'OMtS'
 #define TAG_INIT_DATA       'DItS'
 #define TAG_MINIPORT_DATA   'DMtS'
 #define TAG_ACCRESS_RANGE   'RAtS'
@@ -170,6 +171,8 @@ typedef struct _FDO_DEVICE_EXTENSION
     /* Non-NULL when the adapter is connected message-based; each entry owns
      * the KINTERRUPT whose lock serializes that message. */
     PIO_INTERRUPT_MESSAGE_INFO MessageInfo;
+    /* Message indexes by ascending IRQL, the order every message lock is taken in. */
+    PULONG MessageLockOrder;
     ULONG PerfFlags;
     ULONG PerfConcurrentChannels;
     BOOLEAN PerfConfigured;

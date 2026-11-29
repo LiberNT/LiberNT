@@ -146,12 +146,18 @@ PortAcquireMessageLocks(
     ULONG Count)
 {
     PIO_INTERRUPT_MESSAGE_INFO Info = DeviceExtension->MessageInfo;
+    PULONG Order = DeviceExtension->MessageLockOrder;
     KIRQL OldIrql;
     ULONG Index;
 
-    OldIrql = KeAcquireInterruptSpinLock(Info->MessageInfo[0].InterruptObject);
+    ASSERT(Order != NULL);
+    ASSERT(Count != 0 && Count <= Info->MessageCount);
+    OldIrql = KeAcquireInterruptSpinLock(Info->MessageInfo[Order[0]].InterruptObject);
     for (Index = 1; Index < Count; Index++)
-        KeAcquireInterruptSpinLock(Info->MessageInfo[Index].InterruptObject);
+    {
+        ASSERT(Info->MessageInfo[Order[Index]].Irql >= Info->MessageInfo[Order[Index - 1]].Irql);
+        KeAcquireInterruptSpinLock(Info->MessageInfo[Order[Index]].InterruptObject);
+    }
     return OldIrql;
 }
 
@@ -163,11 +169,15 @@ PortReleaseMessageLocks(
     KIRQL OldIrql)
 {
     PIO_INTERRUPT_MESSAGE_INFO Info = DeviceExtension->MessageInfo;
+    PULONG Order = DeviceExtension->MessageLockOrder;
     ULONG Index;
 
+    ASSERT(Order != NULL);
+    ASSERT(Count != 0 && Count <= Info->MessageCount);
     for (Index = Count - 1; Index > 0; Index--)
-        KeReleaseInterruptSpinLock(Info->MessageInfo[Index].InterruptObject, Info->UnifiedIrql);
-    KeReleaseInterruptSpinLock(Info->MessageInfo[0].InterruptObject, OldIrql);
+        KeReleaseInterruptSpinLock(Info->MessageInfo[Order[Index]].InterruptObject,
+                                   (KIRQL)Info->MessageInfo[Order[Index - 1]].Irql);
+    KeReleaseInterruptSpinLock(Info->MessageInfo[Order[0]].InterruptObject, OldIrql);
 }
 
 C_ASSERT(RTL_FIELD_SIZE(STOR_LOCK_HANDLE, Context) == sizeof(KLOCK_QUEUE_HANDLE));
