@@ -181,6 +181,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExResourceDeleteHeld.c
     ntos_ex/ExResourceBoost.c
     ntos_ex/ExResourceExtra.c
+    ntos_ex/ExResourceStress.c
     ntos_ex/ExRundown.c
     ntos_ex/ExSequencedList.c
     ntos_ex/ExTimeZone.c

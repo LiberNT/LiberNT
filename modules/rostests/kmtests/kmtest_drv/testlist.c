@@ -95,6 +95,7 @@ KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
+KMT_TESTFUNC Test_ExResourceStress;
 KMT_TESTFUNC Test_ExTimerExtra;
 KMT_TESTFUNC Test_ExTimerInvalidAttributes;
 KMT_TESTFUNC Test_ExTimerCombinedAttributes;
@@ -598,6 +599,7 @@ const KMT_TEST TestList[] =
     { "ExPoolExtra",                        Test_ExPoolExtra },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
+    { "ExResourceStress",                   Test_ExResourceStress },
     { "ExTimerExtra",                       Test_ExTimerExtra },
     { "-ExTimerInvalidAttributes",           Test_ExTimerInvalidAttributes },
     { "-ExTimerCombinedAttributes",          Test_ExTimerCombinedAttributes },
