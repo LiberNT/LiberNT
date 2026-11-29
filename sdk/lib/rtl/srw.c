@@ -116,7 +116,7 @@ ULONG
 RtlpSrwBackoff(
     _In_ ULONG Spins)
 {
-    ULONG Pause = 1u << min(Spins, 6u);
+    ULONG Pause = 16u << min(Spins, 6u);
     ULONG Index;
 
     for (Index = 0; Index < Pause; Index++)
