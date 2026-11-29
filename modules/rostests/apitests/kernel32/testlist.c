@@ -232,6 +232,7 @@ extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
 extern void func_SecureBootFlag(void);
 extern void func_TerminateProcess(void);
+extern void func_TerminateProcessConcurrent(void);
 extern void func_TerminateThread(void);
 extern void func_ThreadpoolPriority(void);
 extern void func_TlsFree(void);
@@ -514,6 +515,7 @@ const struct test winetest_testlist[] =
     { "SystemFileCacheSize",         func_SystemFileCacheSize },
     { "SecureBootFlag",              func_SecureBootFlag },
     { "TerminateProcess",            func_TerminateProcess },
+    { "TerminateProcessConcurrent",  func_TerminateProcessConcurrent },
     { "TerminateThread",             func_TerminateThread },
     { "ThreadpoolPriority",          func_ThreadpoolPriority },
     { "TlsFree",                     func_TlsFree },
