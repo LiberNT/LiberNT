@@ -704,6 +704,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoDeviceTree_user.c
+    ntos_io/IoDriverDatabase_user.c
     ntos_io/IoDriverKey_user.c
     ntos_io/IoErrorLogEntry_user.c
     ntos_io/IoInterfaceOrder_user.c
