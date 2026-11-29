@@ -22,6 +22,7 @@
 #include "winternl.h"
 #include "winioctl.h"
 #include "winreg.h"
+#include "devpropdef.h"
 #include "mmsystem.h"
 #include "mmreg.h"
 #include "audiopolicy.h"
@@ -49,7 +50,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define REACTOS_DEFAULT_PERIOD 100000
 #define REACTOS_MIN_PERIOD 30000
 #define REACTOS_DEFAULT_BUFFER_FRAMES 4096
-#define REACTOS_MIN_SHARED_BUFFER 220000
+#define REACTOS_SHARED_BUFFER_MARGIN 20000
+#define REACTOS_MAX_PACKET_ALIGNMENT 0x1ff
 #define REACTOS_RENDER_PACKET_COUNT 16
 
 #if defined(WOW64_I386_RUNTIME)
@@ -949,6 +951,138 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
     fmt->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
 
     return TRUE;
+}
+
+static WCHAR *wave_filter_path(EDataFlow flow, DWORD index)
+{
+    WDMAUD_DEVICE_INFO info;
+    WCHAR *buffer;
+    ULONG size;
+
+    if (!open_wdmaud())
+        return NULL;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    if (!wdmaud_ioctl(IOCTL_QUERYDEVICEINTERFACESTRING, &info))
+        return NULL;
+    size = info.u.Interface.DeviceInterfaceStringSize;
+    if (size < 5 * sizeof(WCHAR) || size % sizeof(WCHAR) || !(buffer = malloc(size)))
+        return NULL;
+
+    ZeroMemory(&info, sizeof(info));
+    info.DeviceType = device_type_from_flow(flow);
+    info.DeviceIndex = index;
+    info.u.Interface.DeviceInterfaceString = buffer;
+    info.u.Interface.DeviceInterfaceStringSize = size;
+    if (!wdmaud_ioctl(IOCTL_QUERYDEVICEINTERFACESTRING, &info))
+    {
+        free(buffer);
+        return NULL;
+    }
+    buffer[size / sizeof(WCHAR) - 1] = 0;
+    /* wdmaud names the interface by its kernel link, \??\..., which SetupAPI only accepts as \\?\... */
+    if (buffer[0] == '\\' && buffer[1] == '?' && buffer[2] == '?' && buffer[3] == '\\')
+        buffer[1] = '\\';
+    return buffer;
+}
+
+static BOOL query_packet_constraints(EDataFlow flow, DWORD index, KSAUDIO_PACKETSIZE_CONSTRAINTS *constraints)
+{
+    SP_DEVICE_INTERFACE_DATA iface;
+    DEVPROPTYPE type = 0;
+    DWORD size = 0;
+    BYTE *data = NULL;
+    HDEVINFO set;
+    WCHAR *path;
+    BOOL ret = FALSE;
+
+    assert(constraints);
+    if (!(path = wave_filter_path(flow, index)))
+        return FALSE;
+    set = SetupDiCreateDeviceInfoList(NULL, NULL);
+    if (set == INVALID_HANDLE_VALUE)
+    {
+        free(path);
+        return FALSE;
+    }
+    iface.cbSize = sizeof(iface);
+    if (SetupDiOpenDeviceInterfaceW(set, path, 0, &iface) &&
+        !SetupDiGetDeviceInterfacePropertyW(set, &iface, &DEVPKEY_KsAudio_PacketSize_Constraints, &type,
+                                            NULL, 0, &size, 0) &&
+        GetLastError() == ERROR_INSUFFICIENT_BUFFER &&
+        size >= FIELD_OFFSET(KSAUDIO_PACKETSIZE_CONSTRAINTS, ProcessingModeConstraints) &&
+        (data = malloc(size)) &&
+        SetupDiGetDeviceInterfacePropertyW(set, &iface, &DEVPKEY_KsAudio_PacketSize_Constraints, &type,
+                                           data, size, &size, 0) &&
+        type == DEVPROP_TYPE_BINARY &&
+        size >= FIELD_OFFSET(KSAUDIO_PACKETSIZE_CONSTRAINTS, ProcessingModeConstraints))
+    {
+        ZeroMemory(constraints, sizeof(*constraints));
+        memcpy(constraints, data, FIELD_OFFSET(KSAUDIO_PACKETSIZE_CONSTRAINTS, ProcessingModeConstraints));
+        ret = constraints->MinPacketPeriodInHns &&
+              constraints->PacketSizeFileAlignment <= REACTOS_MAX_PACKET_ALIGNMENT &&
+              !(constraints->PacketSizeFileAlignment & (constraints->PacketSizeFileAlignment + 1));
+    }
+    if (!ret)
+        TRACE("No packet size constraints on %s, error %lu\n", debugstr_w(path), GetLastError());
+    free(data);
+    SetupDiDestroyDeviceInfoList(set);
+    free(path);
+    return ret;
+}
+
+static UINT32 align_packet_frames(UINT64 frames, ULONG alignment, UINT32 block_align)
+{
+    UINT64 bytes = (frames * block_align + alignment) & ~(UINT64)alignment;
+
+    return (UINT32)min((bytes + block_align - 1) / block_align, (UINT64)MAXDWORD);
+}
+
+static REFERENCE_TIME packet_frames_to_hns(UINT32 frames, UINT32 rate)
+{
+    return ((REFERENCE_TIME)frames * 10000000 + rate / 2) / rate;
+}
+
+static void get_packet_periods(EDataFlow flow, DWORD index, const WAVEFORMATEX *device_format,
+                               REFERENCE_TIME *def_period, REFERENCE_TIME *min_period)
+{
+    KSAUDIO_PACKETSIZE_CONSTRAINTS constraints;
+    UINT32 rate = device_format->nSamplesPerSec;
+    UINT32 block_align = device_format->nBlockAlign;
+    UINT64 min_frames;
+
+    assert(def_period && min_period);
+    *def_period = REACTOS_DEFAULT_PERIOD;
+    *min_period = REACTOS_MIN_PERIOD;
+    if (!rate || !block_align || !query_packet_constraints(flow, index, &constraints))
+        return;
+
+    min_frames = ((UINT64)constraints.MinPacketPeriodInHns * rate + 10000000 - 1) / 10000000;
+    *def_period = packet_frames_to_hns(
+        align_packet_frames((UINT64)rate * REACTOS_DEFAULT_PERIOD / 10000000, constraints.PacketSizeFileAlignment,
+                            block_align),
+        rate);
+    *min_period = packet_frames_to_hns(align_packet_frames(min_frames, constraints.PacketSizeFileAlignment, block_align),
+                                       rate);
+    *min_period = min(*min_period, *def_period);
+    assert(*min_period > 0 && *min_period <= *def_period);
+}
+
+static REFERENCE_TIME get_default_packet_period(EDataFlow flow, DWORD index, const WAVEFORMATEX *device_format)
+{
+    REFERENCE_TIME def_period, min_period;
+
+    get_packet_periods(flow, index, device_format, &def_period, &min_period);
+    return def_period;
+}
+
+static UINT32 period_hns_to_frames(REFERENCE_TIME period, UINT32 rate)
+{
+    UINT32 frames = (UINT32)(((UINT64)period * rate + 5000000) / 10000000);
+
+    return frames ? frames : 1;
 }
 
 static WORD valid_bits_from_format(const WAVEFORMATEX *fmt)
@@ -2602,9 +2736,8 @@ static HRESULT create_shared_capture_transport(
     stream->frame_size = format->Format.nBlockAlign;
     stream->device_frame_size = format->Format.nBlockAlign;
     stream->buffer_frames = REACTOS_DEFAULT_BUFFER_FRAMES;
-    stream->period_frames = (UINT32)((UINT64)format->Format.nSamplesPerSec * REACTOS_DEFAULT_PERIOD / 10000000ULL);
-    if (!stream->period_frames)
-        stream->period_frames = 1;
+    stream->period_frames = period_hns_to_frames(get_default_packet_period(eCapture, endpoint_index, &format->Format),
+                                                 format->Format.nSamplesPerSec);
     stream->device_period_frames = stream->period_frames;
     stream->volume_passthrough = TRUE;
     stream->capture_sink = sink;
@@ -2672,11 +2805,8 @@ static HRESULT create_shared_render_transport(
     stream->frame_size = format->Format.nBlockAlign;
     stream->device_frame_size = format->Format.nBlockAlign;
     stream->buffer_frames = REACTOS_DEFAULT_BUFFER_FRAMES;
-    stream->period_frames = (UINT32)(
-        (UINT64)format->Format.nSamplesPerSec * REACTOS_DEFAULT_PERIOD /
-        10000000ULL);
-    if (!stream->period_frames)
-        stream->period_frames = 1;
+    stream->period_frames = period_hns_to_frames(get_default_packet_period(eRender, endpoint_index, &format->Format),
+                                                 format->Format.nSamplesPerSec);
     stream->device_period_frames = stream->period_frames;
     stream->volume_passthrough = TRUE;
     stream->event = completion_event; /* Borrowed from the shared engine. */
@@ -2883,6 +3013,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
     struct reactos_stream *stream;
     WAVEFORMATEXTENSIBLE mix;
     UINT64 duration_frames;
+    REFERENCE_TIME def_period;
     BOOL capture_conversion = FALSE;
     BOOL render_conversion = FALSE;
     BOOL shared_render;
@@ -2971,12 +3102,9 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         stream->capture_conversion = capture_conversion;
         stream->render_conversion = render_conversion;
     }
-    stream->period_frames = (UINT32)(((UINT64)params->fmt->nSamplesPerSec *
-                                      REACTOS_DEFAULT_PERIOD) / 10000000);
-    if (!stream->period_frames)
-        stream->period_frames = 1;
-    stream->device_period_frames = (UINT32)(((UINT64)stream->device_format.Format.nSamplesPerSec *
-                                             REACTOS_DEFAULT_PERIOD) / 10000000);
+    def_period = get_default_packet_period(loopback ? eRender : flow, index, &stream->device_format.Format);
+    stream->period_frames = period_hns_to_frames(def_period, params->fmt->nSamplesPerSec);
+    stream->device_period_frames = period_hns_to_frames(def_period, stream->device_format.Format.nSamplesPerSec);
     if (exclusive_event)
         stream->device_period_frames = (UINT32)(((UINT64)stream->device_format.Format.nSamplesPerSec *
                                                  params->period + 5000000) / 10000000);
@@ -2996,10 +3124,10 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
                                 (UINT32)duration_frames :
                                 REACTOS_DEFAULT_BUFFER_FRAMES;
 
-    if (shared_render)
+    if (shared_render || (flow == eCapture && params->share == AUDCLNT_SHAREMODE_SHARED && !loopback))
     {
         UINT32 minimum_frames = (UINT32)((UINT64)params->fmt->nSamplesPerSec *
-                                         REACTOS_MIN_SHARED_BUFFER / 10000000ULL);
+                                         (2 * def_period + REACTOS_SHARED_BUFFER_MARGIN) / 10000000ULL);
 
         stream->buffer_frames = duration_frames > minimum_frames ?
                                     (UINT32)duration_frames : minimum_frames;
@@ -4458,10 +4586,17 @@ static NTSTATUS reactos_get_mix_format(struct get_mix_format_params *params)
 
 static NTSTATUS reactos_get_device_period(struct get_device_period_params *params)
 {
+    REFERENCE_TIME def_period = REACTOS_DEFAULT_PERIOD, min_period = REACTOS_MIN_PERIOD;
+    WAVEFORMATEXTENSIBLE mix;
+    EDataFlow flow;
+    DWORD index;
+
+    if (parse_device_name(params->device, &flow, &index) && fill_mix_format(params->device, params->flow, &mix))
+        get_packet_periods(flow, index, &mix.Format, &def_period, &min_period);
     if (params->def_period)
-        *params->def_period = REACTOS_DEFAULT_PERIOD;
+        *params->def_period = def_period;
     if (params->min_period)
-        *params->min_period = REACTOS_MIN_PERIOD;
+        *params->min_period = min_period;
     params->result = S_OK;
     return STATUS_SUCCESS;
 }
