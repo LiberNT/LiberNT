@@ -2590,6 +2590,215 @@ Leave:
     return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
 }
 
+
+static
+BOOL
+MsafdSendAll(
+    _In_ SOCKET Handle,
+    _In_reads_bytes_(Length) CONST VOID *Buffer,
+    _In_ DWORD Length,
+    _Inout_ PDWORD TotalSent)
+{
+    DWORD Sent;
+
+    while (Length > 0)
+    {
+        WSABUF Buf;
+        int Errno;
+        int Ret;
+
+        Buf.buf = (CHAR *)Buffer;
+        Buf.len = Length;
+        Sent = 0;
+        Ret = WSPSend(Handle, &Buf, 1, &Sent, 0, NULL, NULL, NULL, &Errno);
+        if (Ret != 0 || Sent == 0)
+            return FALSE;
+        *TotalSent += Sent;
+        Buffer = (CONST VOID *)((CONST CHAR *)Buffer + Sent);
+        Length -= Sent;
+    }
+
+    return TRUE;
+}
+
+static
+BOOL
+MsafdTransmitFileData(
+    _In_ SOCKET Handle,
+    _In_ HANDLE hFile,
+    _In_ DWORD nNumberOfBytesToWrite,
+    _In_ DWORD nNumberOfBytesPerSend,
+    _Inout_ PDWORD TotalSent)
+{
+    LARGE_INTEGER FileSize;
+    DWORD PerSend = nNumberOfBytesPerSend;
+    DWORD Remaining = nNumberOfBytesToWrite;
+    PBYTE Chunk;
+    BOOL Success = FALSE;
+
+    if (PerSend == 0)
+        PerSend = 65536;
+
+    if (!GetFileSizeEx(hFile, &FileSize))
+        return FALSE;
+
+    if (Remaining == 0 || Remaining > (DWORD)FileSize.QuadPart)
+        Remaining = (DWORD)FileSize.QuadPart;
+
+    Chunk = HeapAlloc(GetProcessHeap(), 0, PerSend);
+    if (Chunk == NULL)
+        return FALSE;
+
+    while (Remaining > 0)
+    {
+        DWORD Want = min(Remaining, PerSend);
+        DWORD Got = 0;
+
+        if (!ReadFile(hFile, Chunk, Want, &Got, NULL) || Got == 0)
+            goto Done;
+        if (!MsafdSendAll(Handle, Chunk, Got, TotalSent))
+            goto Done;
+        Remaining -= Got;
+    }
+
+    Success = TRUE;
+Done:
+    HeapFree(GetProcessHeap(), 0, Chunk);
+    return Success;
+}
+
+BOOL
+PASCAL
+WSPTransmitFile(
+    _In_ SOCKET hSocket,
+    _In_ HANDLE hFile,
+    _In_ DWORD nNumberOfBytesToWrite,
+    _In_ DWORD nNumberOfBytesPerSend,
+    _Inout_opt_ LPOVERLAPPED lpOverlapped,
+    _In_opt_ LPTRANSMIT_FILE_BUFFERS lpTransmitBuffers,
+    _In_ DWORD dwReserved)
+{
+    DWORD TotalSent = 0;
+    BOOL Success = FALSE;
+
+    UNREFERENCED_PARAMETER(dwReserved);
+
+    if (lpTransmitBuffers != NULL && lpTransmitBuffers->Head != NULL && lpTransmitBuffers->HeadLength != 0)
+    {
+        if (!MsafdSendAll(hSocket, lpTransmitBuffers->Head, lpTransmitBuffers->HeadLength, &TotalSent))
+            goto Done;
+    }
+
+    if (hFile != NULL)
+    {
+        if (!MsafdTransmitFileData(hSocket, hFile, nNumberOfBytesToWrite, nNumberOfBytesPerSend, &TotalSent))
+            goto Done;
+    }
+
+    if (lpTransmitBuffers != NULL && lpTransmitBuffers->Tail != NULL && lpTransmitBuffers->TailLength != 0)
+    {
+        if (!MsafdSendAll(hSocket, lpTransmitBuffers->Tail, lpTransmitBuffers->TailLength, &TotalSent))
+            goto Done;
+    }
+
+    Success = TRUE;
+Done:
+    if (lpOverlapped != NULL)
+    {
+        lpOverlapped->Internal = Success ? 0 : (ULONG_PTR)-1;
+        lpOverlapped->InternalHigh = TotalSent;
+        if (lpOverlapped->hEvent != NULL)
+            SetEvent(lpOverlapped->hEvent);
+    }
+
+    return Success;
+}
+
+BOOL
+PASCAL
+WSPTransmitPackets(
+    _In_ SOCKET hSocket,
+    _In_opt_ LPTRANSMIT_PACKETS_ELEMENT lpPacketArray,
+    _In_ DWORD nElementCount,
+    _In_ DWORD nSendSize,
+    _Inout_opt_ LPOVERLAPPED lpOverlapped,
+    _In_ DWORD dwFlags)
+{
+    DWORD TotalSent = 0;
+    DWORD Index;
+    BOOL Success = FALSE;
+
+    UNREFERENCED_PARAMETER(dwFlags);
+
+    if (nSendSize == 0)
+        nSendSize = 65536;
+
+    for (Index = 0; Index < nElementCount; Index++)
+    {
+        LPTRANSMIT_PACKETS_ELEMENT Element = &lpPacketArray[Index];
+
+        if (Element->dwElFlags & TP_ELEMENT_EOP)
+            break;
+
+        if (Element->dwElFlags & TP_ELEMENT_FILE)
+        {
+            LARGE_INTEGER Pos;
+            DWORD Remaining = Element->cLength;
+
+            Pos.QuadPart = Element->nFileOffset.QuadPart;
+            if (Remaining == 0)
+            {
+                LARGE_INTEGER FileSize;
+                if (!GetFileSizeEx(Element->hFile, &FileSize))
+                    goto Done;
+                Remaining = (DWORD)(FileSize.QuadPart - Pos.QuadPart);
+            }
+
+            while (Remaining > 0)
+            {
+                OVERLAPPED ReadOv;
+                BYTE Chunk[16384];
+                DWORD Want = min(Remaining, (DWORD)sizeof(Chunk));
+                DWORD Got = 0;
+
+                ZeroMemory(&ReadOv, sizeof(ReadOv));
+                ReadOv.Offset = Pos.LowPart;
+                ReadOv.OffsetHigh = (DWORD)Pos.HighPart;
+                if (!ReadFile(Element->hFile, Chunk, Want, &Got, &ReadOv))
+                {
+                    if (GetLastError() != ERROR_IO_PENDING)
+                        goto Done;
+                    if (!GetOverlappedResult(Element->hFile, &ReadOv, &Got, TRUE))
+                        goto Done;
+                }
+                if (Got == 0)
+                    goto Done;
+                if (!MsafdSendAll(hSocket, Chunk, Got, &TotalSent))
+                    goto Done;
+                Pos.QuadPart += Got;
+                Remaining -= Got;
+            }
+        }
+        else
+        {
+            if (!MsafdSendAll(hSocket, Element->pBuffer, Element->cLength, &TotalSent))
+                goto Done;
+        }
+    }
+
+    Success = TRUE;
+Done:
+    if (lpOverlapped != NULL)
+    {
+        lpOverlapped->Internal = Success ? 0 : (ULONG_PTR)-1;
+        lpOverlapped->InternalHigh = TotalSent;
+        if (lpOverlapped->hEvent != NULL)
+            SetEvent(lpOverlapped->hEvent);
+    }
+
+    return Success;
+}
+
 BOOL
 WSPAPI
 WSPConnectEx(
@@ -3179,6 +3388,8 @@ WSPIoctl(IN  SOCKET Handle,
             }
 
             {
+                GUID TransmitFileGUID = WSAID_TRANSMITFILE;
+                GUID TransmitPacketsGUID = WSAID_TRANSMITPACKETS;
                 GUID AcceptExGUID = WSAID_ACCEPTEX;
                 GUID ConnectExGUID = WSAID_CONNECTEX;
                 GUID DisconnectExGUID = WSAID_DISCONNECTEX;
@@ -3186,7 +3397,21 @@ WSPIoctl(IN  SOCKET Handle,
                 GUID RecvMsgGUID = WSAID_WSARECVMSG;
                 GUID SendMsgGUID = WSAID_WSASENDMSG;
 
-                if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
+                if (IsEqualGUID(&TransmitFileGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitFile;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
+                else if (IsEqualGUID(&TransmitPacketsGUID, lpvInBuffer))
+                {
+                    *((PVOID *)lpvOutBuffer) = WSPTransmitPackets;
+                    cbRet = sizeof(PVOID);
+                    Errno = NO_ERROR;
+                    Ret = NO_ERROR;
+                }
+                else if (IsEqualGUID(&AcceptExGUID, lpvInBuffer))
                 {
                     *((PVOID *)lpvOutBuffer) = WSPAcceptEx;
                     cbRet = sizeof(PVOID);
