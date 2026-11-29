@@ -352,6 +352,7 @@ KMT_TESTFUNC Test_KeKernelStackOverflow;
 KMT_TESTFUNC Test_KeSystemThreadException;
 KMT_TESTFUNC Test_KeUnhandledException;
 KMT_TESTFUNC Test_KePcr;
+KMT_TESTFUNC Test_KePerformanceCounter;
 KMT_TESTFUNC Test_RtlImageKM;
 KMT_TESTFUNC Test_CrtSecureKM;
 KMT_TESTFUNC Test_RtlQueryRegistryKM;
@@ -832,6 +833,7 @@ const KMT_TEST TestList[] =
     { "KeIpiKM",                            Test_KeIpiKM },
     { "KeMutex",                            Test_KeMutex },
     { "KePcr",                              Test_KePcr },
+    { "KePerformanceCounter",               Test_KePerformanceCounter },
     { "KePulseWaiter",                      Test_KePulseWaiter },
     { "KeQueue",                            Test_KeQueue },
     { "KeProcessStackCount",                Test_KeProcessStackCount },
