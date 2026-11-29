@@ -36,8 +36,8 @@ def definitions(file, names):
 
 query = definitions('halarm64.c', ('HalpQuerySmcccArchWorkaround', 'HalArm64QueryBranchPredictorWorkaround',
                                    'HalArm64QueryBranchHistoryWorkaround', 'HalArm64InvokeBranchPredictorWorkaround'))
-init = definitions('trapc.c', ('KiArm64ArmPartNumber', 'KiArm64BranchTargetInjectionUnaffected',
-                               'KiArm64BranchHistoryNeedsFirmware', 'KiArm64BranchHistoryLoopCount',
+init = definitions('trapc.c', ('KiArm64CorePart', 'KiArm64BranchTargetInjectionUnaffected',
+                               'KiArm64BranchHistoryUnaffected', 'KiArm64BranchHistoryLoopCount',
                                'KiArm64InitializeBranchPredictorHardening'))
 swap = src.definition('trapc.c', 'KiSwapProcess')
 vectors = (root / 'ntos/ke/arm64/trapvec.S').read_text()
@@ -48,6 +48,10 @@ hardening = swap.find('HalArm64InvokeBranchPredictorWorkaround()')
 if switch_call < 0 or hardening < 0 or hardening < switch_call:
     placement_failures += 1
     print('FAIL KiSwapProcess does not invoke the workaround after the address space switch')
+firmware_gate = swap.rfind('KI_ARM64_BHB_FIRMWARE', 0, hardening) if hardening >= 0 else -1
+if firmware_gate < 0 or firmware_gate < switch_call:
+    placement_failures += 1
+    print('FAIL KiSwapProcess invokes WORKAROUND_1 even when WORKAROUND_3 runs on every entry')
 early_return = swap.find('if (OldProcess == NewProcess)')
 if early_return < 0 or early_return > hardening:
     placement_failures += 1
@@ -180,6 +184,7 @@ static volatile LONG KiArm64BhbMitigation;
 #define ARM_CORE(Part) CORE(0x41, Part)
 #define CSV2_NONE 0x0000000010110011ULL
 #define CSV2_ONE  0x1101000010110011ULL
+#define CSV2_THREE 0x1301000010110011ULL
 
 static ULONG Mitigation(ULONG64 CoreMidr, ULONG64 CorePfr0, ULONG64 CoreMmfr1, ULONG64 CoreIsar2)
 {
@@ -248,6 +253,18 @@ int main(void)
     Midr = 0x610F0000ULL | (0x038ULL << 4);
     KiArm64InitializeBranchPredictorHardening();
     CHECK(KiArm64BranchPredictorHardening[4]);
+    Midr = CORE(0x51, 0x803);
+    KiArm64InitializeBranchPredictorHardening();
+    CHECK(!KiArm64BranchPredictorHardening[4]);
+    Midr = CORE(0x42, 0x100);
+    KiArm64InitializeBranchPredictorHardening();
+    CHECK(!KiArm64BranchPredictorHardening[4]);
+    Midr = CORE(0x48, 0xD01);
+    KiArm64InitializeBranchPredictorHardening();
+    CHECK(!KiArm64BranchPredictorHardening[4]);
+    Midr = CORE(0x51, 0x802);
+    KiArm64InitializeBranchPredictorHardening();
+    CHECK(KiArm64BranchPredictorHardening[4]);
 
     CHECK(Mitigation(ARM_CORE(0xD07), CSV2_NONE, 0, 0) == 8);
     CHECK(Mitigation(ARM_CORE(0xD08), CSV2_ONE, 0, 0) == 8);
@@ -284,7 +301,7 @@ int main(void)
     CHECK(Mitigation(ARM_CORE(0xD41), CSV2_ONE, 1ULL << 60, 1ULL << 28) == 0);
     CHECK(Mitigation(ARM_CORE(0xFFF), CSV2_ONE, 0, 1ULL << 28) == KI_ARM64_BHB_CLEAR);
     CHECK(Mitigation(ARM_CORE(0xFFF), CSV2_ONE, 0, 2ULL << 28) == 0);
-    CHECK(Mitigation(ARM_CORE(0xD81), CSV2_ONE, 0, 1ULL << 28) == (38 | KI_ARM64_BHB_CLEAR));
+    CHECK(Mitigation(ARM_CORE(0xD81), CSV2_ONE, 0, 1ULL << 28) == KI_ARM64_BHB_CLEAR);
     CHECK(Mitigation(0x610F0000ULL | (0x038ULL << 4), CSV2_ONE, 0, 0) == 0);
     CHECK(Mitigation(ARM_CORE(0xD0A), CSV2_NONE, 0, 0) == 0);
     Workaround3 = 1;
@@ -294,7 +311,28 @@ int main(void)
     HalpArm64PsciInfo.UseHvc = TRUE;
     CHECK(Mitigation(ARM_CORE(0xD09), CSV2_NONE, 0, 0) == (KI_ARM64_BHB_FIRMWARE | KI_ARM64_BHB_FIRMWARE_HVC));
     CHECK(Mitigation(ARM_CORE(0xD0B), CSV2_ONE, 0, 0) == 24);
+    CHECK(Mitigation(CORE(0x51, 0x802), CSV2_NONE, 0, 0) == (KI_ARM64_BHB_FIRMWARE | KI_ARM64_BHB_FIRMWARE_HVC));
     HalpArm64PsciInfo.UseHvc = FALSE;
+    CHECK(Mitigation(CORE(0x51, 0x802), CSV2_NONE, 0, 0) == KI_ARM64_BHB_FIRMWARE);
+    CHECK(Mitigation(CORE(0x51, 0x800), CSV2_NONE, 0, 0) == KI_ARM64_BHB_FIRMWARE);
+    CHECK(Mitigation(CORE(0x51, 0x801), CSV2_NONE, 0, 0) == 0);
+    CHECK(Mitigation(CORE(0x51, 0x803), CSV2_NONE, 0, 0) == 0);
+    CHECK(Mitigation(CORE(0x51, 0x805), CSV2_NONE, 0, 0) == 0);
+    CHECK(Mitigation(CORE(0x42, 0x100), CSV2_NONE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xD03), CSV2_NONE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xD46), CSV2_ONE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xD80), CSV2_ONE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xFFF), CSV2_ONE, 0, 0) == KI_ARM64_BHB_FIRMWARE);
+    CHECK(Mitigation(ARM_CORE(0xFFF), CSV2_ONE, 0, 1ULL << 28) == KI_ARM64_BHB_CLEAR);
+    CHECK(Mitigation(ARM_CORE(0xD0B), CSV2_ONE, 0, 1ULL << 28) == KI_ARM64_BHB_CLEAR);
+    CHECK(Mitigation(ARM_CORE(0xD0B), CSV2_ONE, 0, 0) == 24);
+    CHECK(Mitigation(ARM_CORE(0xD4F), CSV2_THREE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xFFF), CSV2_THREE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xD0A), CSV2_NONE, 1ULL << 60, 0) == 0);
+    Workaround3 = -1;
+    CHECK(Mitigation(CORE(0x51, 0x802), CSV2_NONE, 0, 0) == 0);
+    CHECK(Mitigation(ARM_CORE(0xFFF), CSV2_ONE, 0, 0) == 0);
+    Workaround3 = 0;
 
     KiArm64BhbMitigation = 0;
     Midr = ARM_CORE(0xD05); Pfr0 = CSV2_NONE; Mmfr1 = 0; Isar2 = 0;
