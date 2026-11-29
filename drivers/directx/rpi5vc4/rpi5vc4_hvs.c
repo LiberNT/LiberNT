@@ -644,6 +644,8 @@ VOID
 Rpi5HvsInstallScanout(
     _In_ PRPI5VC4_DEVICE_EXTENSION DeviceExtension)
 {
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
     KeWaitForSingleObject(&DeviceExtension->HvsMutex, Executive, KernelMode, FALSE, NULL);
     Rpi5HvsInstallScanoutLocked(DeviceExtension);
     KeReleaseMutex(&DeviceExtension->HvsMutex, FALSE);
@@ -1138,6 +1140,8 @@ Rpi5HvsFlipScanout(
 {
     BOOLEAN Result;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
     /* Keep flips ordered through activation, but let cursor updates acquire
      * HvsMutex while the display finishes its previous frame. An inactive
      * list can be armed immediately; no preliminary PixelValve wait is needed. */
@@ -1151,4 +1155,31 @@ Rpi5HvsFlipScanout(
         Result = Rpi5HvsWaitForScanout(DeviceExtension, FrameBufferPhysical);
     KeReleaseMutex(&DeviceExtension->HvsFlipMutex, FALSE);
     return Result;
+}
+
+BOOLEAN
+Rpi5HvsSystemDisplayScanout(
+    _In_ PRPI5VC4_DEVICE_EXTENSION DeviceExtension,
+    _In_ PHYSICAL_ADDRESS FrameBufferPhysical)
+{
+    ASSERT(DeviceExtension != NULL);
+
+    if (DeviceExtension->Headless)
+        return TRUE;
+
+    if (DeviceExtension->HvsBase == NULL)
+        return FALSE;
+
+    /* FIXME: a flip a stopped processor holds keeps its buffer on screen; the stop text is drawn but not scanned out */
+    if (KeReadStateMutex(&DeviceExtension->HvsFlipMutex) != 1 ||
+        KeReadStateMutex(&DeviceExtension->HvsMutex) != 1)
+    {
+        return FALSE;
+    }
+
+    if (!Rpi5HvsFlipScanoutUnlocked(DeviceExtension, FrameBufferPhysical))
+        return FALSE;
+
+    Rpi5HvsInstallScanoutLocked(DeviceExtension);
+    return TRUE;
 }

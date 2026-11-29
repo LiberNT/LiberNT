@@ -208,6 +208,12 @@ Rpi5HvsFlipScanout(
     _In_ PRPI5VC4_DEVICE_EXTENSION DeviceExtension,
     _In_ PHYSICAL_ADDRESS FrameBufferPhysical);
 
+/* Callable at any IRQL with the other processors stopped: never waits or maps. */
+BOOLEAN
+Rpi5HvsSystemDisplayScanout(
+    _In_ PRPI5VC4_DEVICE_EXTENSION DeviceExtension,
+    _In_ PHYSICAL_ADDRESS FrameBufferPhysical);
+
 /* Read the base-plane address of the list the HVS is scanning. Callable at
  * DISPATCH_LEVEL; fails until the register block has been mapped. */
 BOOLEAN
