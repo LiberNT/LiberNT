@@ -139,6 +139,40 @@ PortMessageLockCount(
     return DeviceExtension->MessageInfo->MessageCount;
 }
 
+/* The message of the redirection range that interrupts the processor starting the request */
+static
+ULONG
+PortStartIoMessage(
+    PFDO_DEVICE_EXTENSION DeviceExtension,
+    PPROCESSOR_NUMBER ProcessorNumber,
+    ULONG ProcessorIndex)
+{
+    PIO_INTERRUPT_MESSAGE_INFO Info = DeviceExtension->MessageInfo;
+    ULONG First = DeviceExtension->PerfFirstMessage;
+    ULONG Last = DeviceExtension->PerfLastMessage;
+    ULONG Message;
+
+    if (!DeviceExtension->PerfConfigured || !(DeviceExtension->PerfFlags & STOR_PERF_INTERRUPT_MESSAGE_RANGES) ||
+        Info == NULL || First > Last || First >= Info->MessageCount)
+    {
+        return 0;
+    }
+    if (Last >= Info->MessageCount)
+        Last = Info->MessageCount - 1;
+
+    if (ProcessorNumber->Group == 0 && ProcessorNumber->Number < sizeof(KAFFINITY) * 8)
+    {
+        for (Message = First; Message <= Last; Message++)
+        {
+            if (Info->MessageInfo[Message].TargetProcessorSet & ((KAFFINITY)1 << ProcessorNumber->Number))
+                return Message;
+        }
+    }
+
+    /* TODO: message targets past processor group 0; those processors take a message of the range in turn */
+    return First + ProcessorIndex % (Last - First + 1);
+}
+
 static
 KIRQL
 PortAcquireMessageLocks(
@@ -2033,6 +2067,8 @@ StorPortExtendedFunction(
 
             DeviceExtension->PerfFlags = PerfConfig->Flags;
             DeviceExtension->PerfConcurrentChannels = (PerfConfig->Flags & STOR_PERF_CONCURRENT_CHANNELS) ? PerfConfig->ConcurrentChannels : 0;
+            DeviceExtension->PerfFirstMessage = PerfConfig->FirstRedirectionMessageNumber;
+            DeviceExtension->PerfLastMessage = PerfConfig->LastRedirectionMessageNumber;
             DeviceExtension->PerfConfigured = TRUE;
             DPRINT1("StorPort: performance options 0x%08lx, %lu channels\n", DeviceExtension->PerfFlags, DeviceExtension->PerfConcurrentChannels);
             Status = STOR_STATUS_SUCCESS;
@@ -2059,7 +2095,7 @@ StorPortExtendedFunction(
             MiniportExtension = CONTAINING_RECORD(HwDeviceExtension, MINIPORT_DEVICE_EXTENSION, HwDeviceExtension);
             DeviceExtension = MiniportExtension->Miniport->DeviceExtension;
             ProcessorIndex = KeGetCurrentProcessorNumberEx(&ProcessorNumber);
-            Parameters->MessageNumber = 0;
+            Parameters->MessageNumber = PortStartIoMessage(DeviceExtension, &ProcessorNumber, ProcessorIndex);
             Parameters->ChannelNumber = (DeviceExtension->PerfConfigured && DeviceExtension->PerfConcurrentChannels) ? ProcessorIndex % DeviceExtension->PerfConcurrentChannels : 0;
             if (Parameters->Version >= 2 && Parameters->Size >= sizeof(*ParametersV2))
             {

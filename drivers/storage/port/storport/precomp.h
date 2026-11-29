@@ -175,6 +175,8 @@ typedef struct _FDO_DEVICE_EXTENSION
     PULONG MessageLockOrder;
     ULONG PerfFlags;
     ULONG PerfConcurrentChannels;
+    ULONG PerfFirstMessage;
+    ULONG PerfLastMessage;
     BOOLEAN PerfConfigured;
 
     /* CPU-only per-request state. Device-visible extensions use DMA buffers. */
