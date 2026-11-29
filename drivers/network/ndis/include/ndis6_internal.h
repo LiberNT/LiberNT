@@ -505,6 +505,14 @@ Ndis6DereferenceAdapterLifecycle(
 /* 60driver.c */
 VOID Ndis6DriverInit(VOID);
 
+/* 60nbl.c */
+VOID Ndis6InitializeNblLookasides(VOID);
+VOID Ndis6DeleteNblLookasides(VOID);
+
+/* 60thunk_rx.c */
+VOID Ndis6RxInitializeLookasides(VOID);
+VOID Ndis6RxDeleteLookasides(VOID);
+
 NDIS_STATUS
 Ndis6RegisterMiniportDriverInternal(
     _In_ PDRIVER_OBJECT DriverObject,
