@@ -159,6 +159,10 @@ static int ParseCommandLine(int argc, WCHAR *argv[])
                 {
                     if (gotFormat) return -1;
                     FileSystem = &argv[i][4];
+                    /* SIT -- the segment information table every F2FS volume is built around -- is
+                     * the short spelling the format tools accept beside F2FS. */
+                    if (_wcsicmp(FileSystem, L"SIT") == 0)
+                        FileSystem = L"F2FS";
                     gotFormat = TRUE;
                 }
                 else if (!_wcsnicmp(&argv[i][1], L"A:", 2))

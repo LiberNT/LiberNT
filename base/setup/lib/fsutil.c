@@ -292,6 +292,17 @@ ChkdskFileSystem(
 
 
 /** FormatEx() **/
+/* SIT is the segment information table, the structure an F2FS volume is built around, so the
+ * format tools accept it as a filesystem name beside F2FS.  One predicate keeps the three
+ * call sites -- formatter selection, MBR type, and the partition-device path -- in step. */
+static
+BOOLEAN
+IsF2fsName(
+    _In_ PCWSTR Name)
+{
+    return _wcsicmp(Name, L"F2FS") == 0 || _wcsicmp(Name, L"SIT") == 0;
+}
+
 NTSTATUS
 NTAPI
 FormatFileSystem_UStr(
@@ -312,10 +323,10 @@ FormatFileSystem_UStr(
      * F2FS is formatted by its own provider DLL rather than through fmifs: fmifs builds its list from
      * HKLM\SOFTWARE\ReactOS\ReactOS\CurrentVersion\IFS, and on the target image fmifs.dll cannot even load
      * (its WaitOnAddress import is missing from the apiset), so asking it for a provider is not an option.
-     * uf2fs.dll exports the same PULIB_FORMAT shape fmifs would call (fmifs.h:232-240), so this calls it
+     * usit.dll exports the same PULIB_FORMAT shape fmifs would call (fmifs.h:232-240), so this calls it
      * directly and emits the DONE the caller expects.  F2FS_FORMAT_DIRECT
      */
-    if (_wcsicmp(FileSystemName, L"F2FS") == 0)
+    if (IsF2fsName(FileSystemName))
     {
         typedef BOOLEAN (NTAPI *PULIB_FORMAT_LOCAL)(PUNICODE_STRING, PFMIFSCALLBACK, BOOLEAN, BOOLEAN,
                                                    MEDIA_TYPE, PUNICODE_STRING, ULONG);
@@ -323,12 +334,12 @@ FormatFileSystem_UStr(
         PULIB_FORMAT_LOCAL ProviderFormat = NULL;
         BOOLEAN Done = FALSE;
 
-        ModuleHandle = LoadLibraryW(L"uf2fs.dll");
+        ModuleHandle = LoadLibraryW(L"usit.dll");
         if (ModuleHandle)
             ProviderFormat = (PULIB_FORMAT_LOCAL)GetProcAddress(ModuleHandle, "Format");
         if (!ProviderFormat)
         {
-            DPRINT1("F2FS formatter: uf2fs.dll!Format not available (error %lu)\n", GetLastError());
+            DPRINT1("F2FS formatter: usit.dll!Format not available (error %lu)\n", GetLastError());
             if (Callback)
                 Callback(DONE, 0, &Done);
             return STATUS_NOT_SUPPORTED;
@@ -805,7 +816,7 @@ FormatPartition(
      * before ever reaching the formatter.  Linux records F2FS as partition type 0x83, so do the same and skip
      * the geometry-driven FAT/FAT32 selection.  F2FS_MBR_TYPE
      */
-    if (_wcsicmp(FileSystemName, L"F2FS") == 0)
+    if (IsF2fsName(FileSystemName))
     {
         PartitionType = PARTITION_LINUX;   /* 0x83 */
     }
@@ -860,7 +871,7 @@ FormatPartition(
      * that open blocks forever (measured -- the installer's format step froze with nothing written).  The
      * partition numbers are known exactly here.  F2FS_PARTITION_DEVICE
      */
-    if (_wcsicmp(FileSystemName, L"F2FS") == 0)
+    if (IsF2fsName(FileSystemName))
     {
         WCHAR PartitionPath[64];
 
