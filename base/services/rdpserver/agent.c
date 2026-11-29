@@ -174,7 +174,8 @@ static BOOL FindRemoteDisplay(WCHAR *name)
     {
         device.cb = sizeof(device);
         if (!EnumDisplayDevicesW(NULL, index, &device, 0)) return FALSE;
-        if (!lstrcmpiW(device.DeviceID, L"RdpVdd_RemoteDisplay"))
+        if ((!AdoptedDisplay || (device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)) &&
+            !lstrcmpiW(device.DeviceID, L"RdpVdd_RemoteDisplay"))
         {
             lstrcpynW(name, device.DeviceName, ARRAYSIZE(device.DeviceName));
             return TRUE;
@@ -225,7 +226,7 @@ static BOOL WaitForRemoteDisplayMode(int width, int height)
     }
 }
 
-static BOOL OpenRemoteAdapter(D3DKMT_HANDLE *adapter)
+static BOOL OpenConsoleRemoteAdapter(D3DKMT_HANDLE *adapter)
 {
     WCHAR interfaces[512];
     D3DKMT_OPENADAPTERFROMDEVICENAME open = {0};
@@ -240,6 +241,30 @@ static BOOL OpenRemoteAdapter(D3DKMT_HANDLE *adapter)
     }
     open.pDeviceName = interfaces;
     status = D3DKMTOpenAdapterFromDeviceName(&open);
+    if (!NT_SUCCESS(status))
+    {
+        Log("Cannot open the remote display adapter: 0x%08lx", status);
+        return FALSE;
+    }
+    *adapter = open.hAdapter;
+    return TRUE;
+}
+
+static BOOL OpenRemoteAdapter(D3DKMT_HANDLE *adapter)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {0};
+    NTSTATUS status;
+
+    if (!AdoptedDisplay)
+        return OpenConsoleRemoteAdapter(adapter);
+
+    // The broker's provisional device can differ from the one Win32k assigned to this session.
+    if (!FindRemoteDisplay(open.DeviceName))
+    {
+        Log("No remote display is attached to the session desktop");
+        return FALSE;
+    }
+    status = D3DKMTOpenAdapterFromGdiDisplayName(&open);
     if (!NT_SUCCESS(status))
     {
         Log("Cannot open the remote display adapter: 0x%08lx", status);
@@ -416,7 +441,6 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
     if (AdoptedDisplay)
     {
         /* The service made this session's display before the session existed */
-        lstrcpynW(RemoteDisplayInstance, AdoptedDisplay, ARRAYSIZE(RemoteDisplayInstance));
         SetEvent(RemoteDisplayReady);
         hr = S_OK;
     }
