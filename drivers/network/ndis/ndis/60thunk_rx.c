@@ -61,6 +61,25 @@ typedef struct _NDIS6_RX_NATIVE_CONTEXT
     PNDIS6_RX_PARENT_CONTEXT Parent;
 } NDIS6_RX_NATIVE_CONTEXT, *PNDIS6_RX_NATIVE_CONTEXT;
 
+static NPAGED_LOOKASIDE_LIST Ndis6RxParentLookaside;
+static NPAGED_LOOKASIDE_LIST Ndis6RxNativeLookaside;
+
+VOID
+Ndis6RxInitializeLookasides(VOID)
+{
+    ExInitializeNPagedLookasideList(&Ndis6RxParentLookaside, NULL, NULL, 0,
+                                    sizeof(NDIS6_RX_PARENT_CONTEXT), NDIS6_RX_PARENT_CONTEXT_TAG, 0);
+    ExInitializeNPagedLookasideList(&Ndis6RxNativeLookaside, NULL, NULL, 0,
+                                    sizeof(NDIS6_RX_NATIVE_CONTEXT), NDIS6_RX_NATIVE_CONTEXT_TAG, 0);
+}
+
+VOID
+Ndis6RxDeleteLookasides(VOID)
+{
+    ExDeleteNPagedLookasideList(&Ndis6RxParentLookaside);
+    ExDeleteNPagedLookasideList(&Ndis6RxNativeLookaside);
+}
+
 static PNDIS6_RX_PARENT_CONTEXT
 Ndis6RxAllocateParentContext(
     _In_ PLOGICAL_ADAPTER Adapter,
@@ -68,13 +87,13 @@ Ndis6RxAllocateParentContext(
 {
     PNDIS6_RX_PARENT_CONTEXT Context;
 
-    Context = (PNDIS6_RX_PARENT_CONTEXT)ExAllocatePoolWithTag(NonPagedPool, sizeof(*Context), NDIS6_RX_PARENT_CONTEXT_TAG);
+    Context = (PNDIS6_RX_PARENT_CONTEXT)ExAllocateFromNPagedLookasideList(&Ndis6RxParentLookaside);
     if (Context == NULL)
         return NULL;
 
     if (!Ndis6ReferenceAdapterLifecycle(Adapter))
     {
-        ExFreePoolWithTag(Context, NDIS6_RX_PARENT_CONTEXT_TAG);
+        ExFreeToNPagedLookasideList(&Ndis6RxParentLookaside, Context);
         return NULL;
     }
 
@@ -105,7 +124,7 @@ Ndis6RxReleaseParentContext(
     NetBufferList = Context->NetBufferList;
     Adapter = Context->Adapter;
     Context->Magic = 0;
-    ExFreePoolWithTag(Context, NDIS6_RX_PARENT_CONTEXT_TAG);
+    ExFreeToNPagedLookasideList(&Ndis6RxParentLookaside, Context);
 
     Ndis6FilterDispatchReturn(Adapter, NetBufferList, ReturnFlags);
     Ndis6DereferenceAdapterLifecycle(Adapter);
@@ -123,8 +142,7 @@ Ndis6RxAllocateNativeClone(
     if (Clone == NULL)
         return NULL;
 
-    Context = (PNDIS6_RX_NATIVE_CONTEXT)ExAllocatePoolWithTag(
-        NonPagedPool, sizeof(*Context), NDIS6_RX_NATIVE_CONTEXT_TAG);
+    Context = (PNDIS6_RX_NATIVE_CONTEXT)ExAllocateFromNPagedLookasideList(&Ndis6RxNativeLookaside);
     if (Context == NULL)
     {
         NdisFreeCloneNetBufferList(Clone, 0);
@@ -182,7 +200,7 @@ Ndis6RxReturnNativeNetBufferList(
     Parent = Context->Parent;
     NetBufferList->NdisReserved[0] = NULL;
     Context->Magic = 0;
-    ExFreePoolWithTag(Context, NDIS6_RX_NATIVE_CONTEXT_TAG);
+    ExFreeToNPagedLookasideList(&Ndis6RxNativeLookaside, Context);
     NdisFreeCloneNetBufferList(NetBufferList, 0);
     Ndis6DereferenceProtocolBinding(Binding);
     Ndis6RxReleaseParentContext(Parent, ReturnFlags);
