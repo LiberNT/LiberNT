@@ -290,6 +290,8 @@ ObReferenceObjectByPointer(
     return STATUS_SUCCESS;
 }
 
+static GENERIC_MAPPING ZeroGenericMapping;
+
 NTSTATUS
 NTAPI
 ObReferenceObjectByName(
@@ -323,11 +325,14 @@ ObReferenceObjectByName(
 
     if (AccessState == NULL)
     {
+        PGENERIC_MAPPING Mapping;
+
+        Mapping = ObjectType ? &ObjectType->TypeInfo.GenericMapping : &ZeroGenericMapping;
         AccessState = &LocalAccessState;
         Status = SeCreateAccessState(&LocalAccessState,
                                      &AuxData,
                                      DesiredAccess,
-                                     &ObjectType->TypeInfo.GenericMapping);
+                                     Mapping);
         if (!NT_SUCCESS(Status))
         {
             ObpFreeObjectNameBuffer(&Captured);
