@@ -81,6 +81,7 @@ extern void func_GetProp(void);
 extern void func_SetWindowPlacementMaximized(void);
 extern void func_MdiCreateDelivery(void);
 extern void func_RetainedDCResize(void);
+extern void func_WindowFromPointExit(void);
 extern void func_WindowRegionDC(void);
 extern void func_GetIconInfo(void);
 extern void func_GetKeyState(void);
@@ -278,6 +279,7 @@ const struct test winetest_testlist[] =
     { "SetWindowPlacementMaximized", func_SetWindowPlacementMaximized },
     { "MdiCreateDelivery", func_MdiCreateDelivery },
     { "RetainedDCResize", func_RetainedDCResize },
+    { "WindowFromPointExit", func_WindowFromPointExit },
     { "WindowRegionDC", func_WindowRegionDC },
     { "GetIconInfo", func_GetIconInfo },
     { "GetKeyState", func_GetKeyState },

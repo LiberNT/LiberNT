@@ -80,6 +80,7 @@ list(APPEND SOURCE
     SetWindowPlacementMaximized.c
     MdiCreateDelivery.c
     RetainedDCResize.c
+    WindowFromPointExit.c
     WindowRegionDC.c
     GetIconInfo.c
     GetKeyState.c
