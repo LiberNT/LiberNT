@@ -16,7 +16,7 @@ GrowsInPlace(
 {
     PVOID Block = HeapAlloc(Heap, 0, Size), Grown;
 
-    ok(Block != NULL, "HeapAlloc(%Iu) failed\n", Size);
+    ok(Block != NULL, "HeapAlloc(%Iu) failed\n", (size_t)Size);
     if (!Block)
         return FALSE;
     Grown = HeapReAlloc(Heap, HEAP_REALLOC_IN_PLACE_ONLY, Block, Size + Growth);
@@ -44,7 +44,7 @@ TestFreshHeapGrowth(VOID)
         if (!Heap)
             continue;
         ok(GrowsInPlace(Heap, 3000, Cases[Index].Growth) == Cases[Index].InPlace,
-           "growing a fresh heap's first block by %#Ix in place: expected %d\n", Cases[Index].Growth, Cases[Index].InPlace);
+           "growing a fresh heap's first block by %#Ix in place: expected %d\n", (size_t)Cases[Index].Growth, Cases[Index].InPlace);
         HeapDestroy(Heap);
     }
 }
@@ -71,7 +71,7 @@ TestLowFragmentationActivation(VOID)
                 break;
             }
         }
-        ok(First == 16, "size %Iu: the first block that cannot grow in place is number %lu, expected 16\n", Sizes[Index], First);
+        ok(First == 16, "size %Iu: the first block that cannot grow in place is number %lu, expected 16\n", (size_t)Sizes[Index], First);
         HeapDestroy(Heap);
     }
 }
