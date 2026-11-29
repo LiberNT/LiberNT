@@ -161,6 +161,8 @@ START_TEST(PipeSquat)
     _snwprintf(Second, ARRAYSIZE(Second), L"rdpsq%06lxb", Run);
     _snprintf(FirstA, sizeof(FirstA), "%ls", First);
     _snprintf(SecondA, sizeof(SecondA), "%ls", Second);
+    if (!RdpTestLiberNTServer())
+        return;
     if (!RdpTestStart(&Setup))
         return;
     if (RdpTestAddUser(First) && RdpTestAddUser(Second))

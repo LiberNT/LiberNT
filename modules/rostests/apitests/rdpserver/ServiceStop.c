@@ -88,6 +88,8 @@ START_TEST(ServiceStop)
     _snwprintf(User, ARRAYSIZE(User), L"rdpst%06lx", GetTickCount() & 0xffffff);
     _snprintf(UserA, sizeof(UserA), "%ls", User);
     ProcessIdToSessionId(GetCurrentProcessId(), &Own);
+    if (!RdpTestLiberNTServer())
+        return;
     if (!RdpTestEnableDebugPrivilege())
     {
         skip("Finding the sessions of other users' processes needs SeDebugPrivilege\n");

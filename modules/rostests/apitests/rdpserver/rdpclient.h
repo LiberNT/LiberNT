@@ -29,6 +29,7 @@ typedef struct _RDP_TEST_SETUP
     BOOL Started;
 } RDP_TEST_SETUP, *PRDP_TEST_SETUP;
 
+BOOL RdpTestLiberNTServer(VOID);
 BOOL RdpTestEnableDebugPrivilege(VOID);
 const char *RdpTestPassword(VOID);
 BOOL RdpTestStart(PRDP_TEST_SETUP Setup);
