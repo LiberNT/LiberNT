@@ -114,7 +114,7 @@ the selected target.
 
 | Entry | Contents |
 | --- | --- |
-| Target architecture | `ARCH`: x86-64, x86 or AArch64. |
+| Target architecture | `ARCH`: x86-64, x86, ARMv7, AArch64, RISC-V 64 or PowerPC. |
 | Target profile | The machine or board to build for; the list depends on the architecture. |
 | Compiler toolchain | Clang, GCC or MSVC. |
 | Build type | Debug or Release. |
@@ -140,6 +140,7 @@ profiles/
   apply.cmake
   amd64/{profiles.def,generic.cmake,lattepandamu.cmake}
   i386/{profiles.def,generic.cmake,pc98.cmake,xbox.cmake}
+  arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
   arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_nintendo_switch.cmake,
          profile_macbook_m3.cmake}
 ```
