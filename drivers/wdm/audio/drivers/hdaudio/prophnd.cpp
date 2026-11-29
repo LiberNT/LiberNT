@@ -432,15 +432,18 @@ HDAUDIO_RestoreMasterSettings(
     {
         for (Channel = 0; Channel < Amps.Channels; Channel++)
         {
-            /* Windows 11's HD Audio class driver starts a codec amp with no saved level at -6 dB */
+            /* Windows 11's HD Audio class driver reports -6 dB for a codec amp with no saved level and leaves its gain as is */
             if (!Key || !HdaQuerySetting(Key, HdaSettingName(Miniport, FALSE, Channel), &Value) ||
                 (LONG)Value < HdaLevelFromGain(0, &Amps.Caps) || (LONG)Value > HdaLevelFromGain(Amps.Caps.NumSteps, &Amps.Caps))
             {
                 Value = (ULONG)max(HDA_DEFAULT_LEVEL, HdaLevelFromGain(0, &Amps.Caps));
                 Value = (ULONG)min((LONG)Value, HdaLevelFromGain(Amps.Caps.NumSteps, &Amps.Caps));
-            }
-            if (NT_SUCCESS(HdaSetChannelGain(Node, &Amps, Channel, HdaGainFromLevel((LONG)Value, &Amps.Caps))))
                 Miniport->SetLevel(Channel, (LONG)Value);
+            }
+            else if (NT_SUCCESS(HdaSetChannelGain(Node, &Amps, Channel, HdaGainFromLevel((LONG)Value, &Amps.Caps))))
+            {
+                Miniport->SetLevel(Channel, (LONG)Value);
+            }
         }
     }
     if (Amps.Caps.MuteCapable && Key && HdaQuerySetting(Key, HdaSettingName(Miniport, TRUE, 0), &Value))
