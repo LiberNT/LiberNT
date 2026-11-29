@@ -9,6 +9,8 @@
 
 #pragma once
 
+#define MI_ARM64_TLBI_VA_MASK 0x00000FFFFFFFFFFFULL
+
 #ifdef MM_HOST_TEST
 VOID MiArm64TlbStoreBarrier(VOID);
 VOID MiArm64TlbCompleteBarrier(VOID);
