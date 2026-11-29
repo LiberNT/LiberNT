@@ -25,6 +25,28 @@ static KSPIN_LOCK PspQuotaLock;
  * refuses, which is what the default block does: it keeps the account so a
  * caller can read it back, without standing in anybody's way.
  */
+C_ASSERT(sizeof(SIZE_T) == sizeof(PVOID));
+
+static
+SIZE_T
+PspReadQuotaValue(
+    _In_ volatile SIZE_T *Value)
+{
+    return (SIZE_T)ReadPointerAcquire((PVOID volatile *)Value);
+}
+
+static
+BOOLEAN
+PspExchangeQuotaValue(
+    _Inout_ volatile SIZE_T *Value,
+    _In_ SIZE_T Expected,
+    _In_ SIZE_T New,
+    _Out_ PSIZE_T Seen)
+{
+    *Seen = (SIZE_T)InterlockedCompareExchangePointer((PVOID volatile *)Value, (PVOID)New, (PVOID)Expected);
+    return (BOOLEAN)(*Seen == Expected);
+}
+
 static
 NTSTATUS
 PspChargeQuotaBlock(
@@ -33,25 +55,31 @@ PspChargeQuotaBlock(
     _In_ SIZE_T Amount)
 {
     PEPROCESS_QUOTA_ENTRY Entry = &Block->QuotaEntry[QuotaType];
+    SIZE_T Limit = PspReadQuotaValue(&Entry->Limit);
+    SIZE_T Usage = PspReadQuotaValue(&Entry->Usage);
+    SIZE_T Peak;
+    SIZE_T Seen;
     SIZE_T New;
-    KIRQL OldIrql;
 
-    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
-
-    New = Entry->Usage + Amount;
-
-    /* An account that would wrap is as good as one that would overrun */
-    if (New < Entry->Usage ||
-        (Entry->Limit != 0 && New > Entry->Limit))
+    for (;;)
     {
-        KeReleaseSpinLock(&PspQuotaLock, OldIrql);
-        return STATUS_QUOTA_EXCEEDED;
+        New = Usage + Amount;
+
+        /* An account that would wrap is as good as one that would overrun */
+        if (New < Usage || (Limit != 0 && New > Limit))
+            return STATUS_QUOTA_EXCEEDED;
+        if (PspExchangeQuotaValue(&Entry->Usage, Usage, New, &Seen))
+            break;
+        Usage = Seen;
     }
 
-    Entry->Usage = New;
-    if (New > Entry->Peak) Entry->Peak = New;
-
-    KeReleaseSpinLock(&PspQuotaLock, OldIrql);
+    Peak = PspReadQuotaValue(&Entry->Peak);
+    while (New > Peak)
+    {
+        if (PspExchangeQuotaValue(&Entry->Peak, Peak, New, &Seen))
+            break;
+        Peak = Seen;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -63,18 +91,42 @@ PspReturnQuotaBlock(
     _In_ SIZE_T Amount)
 {
     PEPROCESS_QUOTA_ENTRY Entry = &Block->QuotaEntry[QuotaType];
-    KIRQL OldIrql;
+    SIZE_T Usage = PspReadQuotaValue(&Entry->Usage);
+    SIZE_T Seen;
+    SIZE_T New;
 
-    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
+    for (;;)
+    {
+        /*
+         * Returning more than was charged would turn the account negative and
+         * make every later charge succeed, so the account is emptied instead.
+         */
+        New = (Amount > Usage) ? 0 : Usage - Amount;
+        if (PspExchangeQuotaValue(&Entry->Usage, Usage, New, &Seen))
+            return;
+        Usage = Seen;
+    }
+}
 
-    /*
-     * Returning more than was charged would turn the account negative and
-     * make every later charge succeed, so the account is emptied instead.
-     */
-    if (Amount > Entry->Usage) Entry->Usage = 0;
-    else Entry->Usage -= Amount;
+/* A block's references are taken only by holders of one, so a count that reached zero stays there. */
+static
+ULONG
+PspDecrementQuotaReference(
+    _Inout_ PEPROCESS_QUOTA_BLOCK Block)
+{
+    LONG Count = ReadAcquire((volatile LONG *)&Block->ReferenceCount);
+    LONG Seen;
 
-    KeReleaseSpinLock(&PspQuotaLock, OldIrql);
+    for (;;)
+    {
+        ASSERT(Count > 0);
+        if (Count <= 0)
+            return 0;
+        Seen = InterlockedCompareExchange((volatile LONG *)&Block->ReferenceCount, Count - 1, Count);
+        if (Seen == Count)
+            return (ULONG)(Count - 1);
+        Count = Seen;
+    }
 }
 
 static
@@ -143,7 +195,7 @@ PspInheritQuota(
         Block = ParentProcess->QuotaBlock;
 
     KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
-    Block->ReferenceCount++;
+    InterlockedIncrement((volatile LONG *)&Block->ReferenceCount);
     Block->ProcessCount++;
     KeReleaseSpinLock(&PspQuotaLock, OldIrql);
 
@@ -160,31 +212,31 @@ PspDereferenceQuotaBlock(
     _In_opt_ PEPROCESS Process,
     _In_ PEPROCESS_QUOTA_BLOCK QuotaBlock)
 {
-    BOOLEAN Free = FALSE;
     KIRQL OldIrql;
 
     PAGED_CODE();
 
     if (QuotaBlock == NULL) return;
-    if (Process != NULL) Process->QuotaBlock = NULL;
-
-    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
-
-    if (Process != NULL && QuotaBlock->ProcessCount != 0)
-        QuotaBlock->ProcessCount--;
-
-    if (QuotaBlock->ReferenceCount != 0) QuotaBlock->ReferenceCount--;
-
-    if (QuotaBlock->ReferenceCount == 0 &&
-        QuotaBlock != &PspDefaultQuotaBlock)
+    if (Process != NULL)
     {
-        RemoveEntryList(&QuotaBlock->QuotaList);
-        Free = TRUE;
+        Process->QuotaBlock = NULL;
+        KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
+        if (QuotaBlock->ProcessCount != 0)
+            QuotaBlock->ProcessCount--;
+        KeReleaseSpinLock(&PspQuotaLock, OldIrql);
     }
 
+    if (PspDecrementQuotaReference(QuotaBlock) != 0 ||
+        QuotaBlock == &PspDefaultQuotaBlock)
+    {
+        return;
+    }
+
+    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
+    RemoveEntryList(&QuotaBlock->QuotaList);
     KeReleaseSpinLock(&PspQuotaLock, OldIrql);
 
-    if (Free) ExFreePoolWithTag(QuotaBlock, TAG_QUOTA_BLOCK);
+    ExFreePoolWithTag(QuotaBlock, TAG_QUOTA_BLOCK);
 }
 
 /*
@@ -394,7 +446,7 @@ PsChargeSharedPoolQuota(
     _In_ SIZE_T AmountToChargeNonPaged)
 {
     PEPROCESS_QUOTA_BLOCK Block = Process->QuotaBlock;
-    KIRQL OldIrql;
+    LONG ReferenceCount;
 
     if (Block == NULL) return NULL;
 
@@ -417,9 +469,9 @@ PsChargeSharedPoolQuota(
         return NULL;
     }
 
-    KeAcquireSpinLock(&PspQuotaLock, &OldIrql);
-    Block->ReferenceCount++;
-    KeReleaseSpinLock(&PspQuotaLock, OldIrql);
+    ReferenceCount = InterlockedIncrement((volatile LONG *)&Block->ReferenceCount);
+    ASSERT(ReferenceCount > 1);
+    UNREFERENCED_PARAMETER(ReferenceCount);
 
     return Block;
 }
