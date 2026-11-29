@@ -781,6 +781,8 @@ BEGIN
     IDS_PASTE "Yapıştır"
     IDS_EJECT "Çıkar"
     IDS_DISCONNECT "Bağlantıyı kes"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "&Dosya konumunu aç"
     IDS_SENDTO_MENU "&Gönder"
     IDS_COPYASPATHMENU "Yol olarak kopyala"

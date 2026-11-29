@@ -779,6 +779,8 @@ BEGIN
     IDS_PASTE "&Lipire"
     IDS_EJECT "S&coatere"
     IDS_DISCONNECT "&Deconectare"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "&Deschidere locaţie fişier"
     IDS_SENDTO_MENU "Trimitere &la"
     IDS_COPYASPATHMENU "Copiere ca ţintă"

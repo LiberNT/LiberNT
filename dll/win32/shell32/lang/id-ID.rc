@@ -768,6 +768,8 @@ BEGIN
     IDS_PASTE "Tempel"
     IDS_EJECT "Keluarkan"
     IDS_DISCONNECT "Putuskan"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "&Buka lokasi berkas"
     IDS_SENDTO_MENU "Kiri&m Ke"
     IDS_COPYASPATHMENU "Salin sebagai jalur"

@@ -779,6 +779,8 @@ BEGIN
     IDS_PASTE "贴上"
     IDS_EJECT "弹出"
     IDS_DISCONNECT "断开"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "打开文件位置(&I)"
     IDS_SENDTO_MENU "发送到(&N)"
     IDS_COPYASPATHMENU "复制文件地址"

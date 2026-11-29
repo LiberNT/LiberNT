@@ -778,6 +778,8 @@ BEGIN
     IDS_PASTE "הכנס"
     IDS_EJECT "הוצא"
     IDS_DISCONNECT "נתק"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "&פתח מיקום קובץ"
     IDS_SENDTO_MENU "&שלח אל"
     IDS_COPYASPATHMENU "העתק כנתיב"

@@ -773,6 +773,8 @@ BEGIN
     IDS_PASTE "لصق" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
     IDS_EJECT "إخراج"
     IDS_DISCONNECT "قطع الاتصال"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "فتح موقع ال&ملف"
     IDS_SENDTO_MENU "إر&سال إلى"
     IDS_COPYASPATHMENU "نسخ كمسار"
