@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Shared-mode render periods, buffer sizes and event cadence
+ * PURPOSE:     Shared and exclusive render periods, buffer sizes and event cadence
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
 #define COBJMACROS
@@ -116,6 +116,7 @@ static void test_event_cadence(IMMDevice *device)
     ok(hr == S_OK, "GetBuffer %#lx\n", hr);
     if (FAILED(hr)) goto done;
     IAudioRenderClient_ReleaseBuffer(render, frames, AUDCLNT_BUFFERFLAGS_SILENT);
+    ok(WaitForSingleObject(event, 0) == WAIT_TIMEOUT, "event signaled by the prefill ReleaseBuffer\n");
 
     QueryPerformanceFrequency(&frequency);
     period_ticks = period * frequency.QuadPart / 10000000;
@@ -172,6 +173,131 @@ done:
     IAudioClient_Release(client);
 }
 
+static IAudioClient *initialize_exclusive(IMMDevice *device, const WAVEFORMATEX *format, REFERENCE_TIME period,
+                                          UINT32 *frames)
+{
+    IAudioClient *client = activate_client(device);
+    HRESULT hr;
+
+    if (!client) return NULL;
+    hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                 period, period, format, NULL);
+    if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED)
+    {
+        IAudioClient_GetBufferSize(client, frames);
+        IAudioClient_Release(client);
+        trace("exclusive period %lu not aligned, %u frames\n", (ULONG)period, *frames);
+        period = (REFERENCE_TIME)(10000000.0 * *frames / format->nSamplesPerSec + 0.5);
+        client = activate_client(device);
+        if (!client) return NULL;
+        hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                                     period, period, format, NULL);
+    }
+    ok(hr == S_OK || hr == AUDCLNT_E_DEVICE_IN_USE, "exclusive Initialize %#lx\n", hr);
+    if (FAILED(hr))
+    {
+        if (hr == AUDCLNT_E_DEVICE_IN_USE) skip("exclusive device in use\n");
+        IAudioClient_Release(client);
+        return NULL;
+    }
+    hr = IAudioClient_GetBufferSize(client, frames);
+    ok(hr == S_OK && *frames, "exclusive GetBufferSize %#lx %u\n", hr, *frames);
+    return client;
+}
+
+static void test_exclusive_cadence(IMMDevice *device)
+{
+    IAudioClient *client;
+    IAudioRenderClient *render = NULL;
+    WAVEFORMATEX format;
+    LARGE_INTEGER frequency, start, previous, now;
+    LONGLONG gap, max_gap = 0, min_gap = MAXLONGLONG, period_ticks;
+    REFERENCE_TIME period = 0;
+    UINT32 frames = 0;
+    unsigned wakes = 0, timeouts = 0, late = 0, early = 0, failed = 0;
+    HANDLE event = NULL;
+    DWORD wait;
+    BYTE *data;
+    HRESULT hr;
+
+    ZeroMemory(&format, sizeof(format));
+    format.wFormatTag = WAVE_FORMAT_PCM;
+    format.nChannels = 2;
+    format.nSamplesPerSec = 48000;
+    format.wBitsPerSample = 16;
+    format.nBlockAlign = 4;
+    format.nAvgBytesPerSec = 48000 * 4;
+    client = activate_client(device);
+    if (!client) return;
+    IAudioClient_GetDevicePeriod(client, &period, NULL);
+    IAudioClient_Release(client);
+    client = initialize_exclusive(device, &format, period, &frames);
+    if (!client || !frames) goto done;
+    trace("exclusive device period %lu buffer %u\n", (ULONG)period, frames);
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hr = IAudioClient_SetEventHandle(client, event);
+    ok(hr == S_OK, "SetEventHandle %#lx\n", hr);
+    hr = IAudioClient_GetService(client, &IID_IAudioRenderClient, (void **)&render);
+    ok(hr == S_OK, "GetService %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IAudioRenderClient_GetBuffer(render, frames, &data);
+    ok(hr == S_OK, "GetBuffer %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IAudioRenderClient_ReleaseBuffer(render, frames, AUDCLNT_BUFFERFLAGS_SILENT);
+    ok(hr == S_OK, "ReleaseBuffer %#lx\n", hr);
+    wait = WaitForSingleObject(event, 0);
+    ok(wait == WAIT_TIMEOUT, "event signaled by the prefill ReleaseBuffer, %lu\n", wait);
+
+    QueryPerformanceFrequency(&frequency);
+    period_ticks = (LONGLONG)frames * frequency.QuadPart / format.nSamplesPerSec;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    hr = IAudioClient_Start(client);
+    ok(hr == S_OK, "Start %#lx\n", hr);
+    QueryPerformanceCounter(&start);
+    previous = start;
+    for (;;)
+    {
+        if (WaitForSingleObject(event, 1000) != WAIT_OBJECT_0)
+        {
+            if (++timeouts > 2) break;
+            continue;
+        }
+        QueryPerformanceCounter(&now);
+        if (++wakes > 1)
+        {
+            gap = now.QuadPart - previous.QuadPart;
+            if (gap > max_gap) max_gap = gap;
+            if (gap < min_gap) min_gap = gap;
+            if (gap > 2 * period_ticks) ++late;
+        }
+        previous = now;
+        if (SUCCEEDED(IAudioRenderClient_GetBuffer(render, frames, &data)))
+        {
+            IAudioRenderClient_ReleaseBuffer(render, frames, AUDCLNT_BUFFERFLAGS_SILENT);
+            if (WaitForSingleObject(event, 0) == WAIT_OBJECT_0)
+                ++early;
+        }
+        else
+            ++failed;
+        if (now.QuadPart - start.QuadPart >= 2 * frequency.QuadPart) break;
+    }
+    IAudioClient_Stop(client);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    trace("exclusive buffer %u wakes %u late %u early %u gap min %lu max %lu us\n", frames, wakes, late, early,
+          (ULONG)(min_gap * 1000000 / frequency.QuadPart), (ULONG)(max_gap * 1000000 / frequency.QuadPart));
+    ok(!timeouts, "%u exclusive event timeouts\n", timeouts);
+    ok(!failed, "%u exclusive GetBuffer failures\n", failed);
+    ok(wakes >= 2 * format.nSamplesPerSec / frames * 95 / 100 && wakes <= 2 * format.nSamplesPerSec / frames * 105 / 100,
+       "%u exclusive wakes in 2 s, period %u frames\n", wakes, frames);
+    ok(!early, "%u exclusive ReleaseBuffer calls left the event signaled\n", early);
+    ok(!late, "%u exclusive wakes more than 2 periods late\n", late);
+
+done:
+    if (event) CloseHandle(event);
+    if (render) IAudioRenderClient_Release(render);
+    if (client) IAudioClient_Release(client);
+}
+
 START_TEST(sharedtiming)
 {
     IMMDeviceEnumerator *enumerator = NULL;
@@ -193,6 +319,7 @@ START_TEST(sharedtiming)
     test_periods(device);
     test_buffer_sizes(device, eRender);
     test_event_cadence(device);
+    test_exclusive_cadence(device);
     IMMDevice_Release(device);
     device = NULL;
     hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eCapture, eConsole, &device);

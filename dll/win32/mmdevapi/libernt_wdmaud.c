@@ -3815,8 +3815,6 @@ static NTSTATUS reactos_release_render_buffer(struct release_render_buffer_param
     LeaveCriticalSection(&stream->lock);
     if (params->written_frames && stream->render_wake_event)
         SetEvent(stream->render_wake_event);
-    if (stream->event)
-        SetEvent(stream->event);
     params->result = S_OK;
     return STATUS_SUCCESS;
 }
