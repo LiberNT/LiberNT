@@ -656,8 +656,8 @@ Rp1GemInitializeDatapath(
            GEM_AMP_AW2B_FILL;
     Rp1GemWrite32(Adapter, GEM_AMP, Amp);
 
-    /* Per-packet interrupts avoid delaying sparse RX traffic such as TCP ACKs. */
-    Intmod = 0;
+    /* TODO: honour the *InterruptModeration keyword; moderation is always on */
+    Intmod = GEM_INTMOD_RX(RP1GEM_INTMOD_50US);
     Rp1GemWrite32(Adapter, GEM_INTMOD, Intmod);
 
     Rp1GemWrite32(Adapter, MACB_RBQPH, Adapter->RxRingPhysical.HighPart);
