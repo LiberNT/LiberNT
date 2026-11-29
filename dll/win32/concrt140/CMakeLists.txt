@@ -22,6 +22,11 @@ list(APPEND SOURCE
     ${MSVCRT_DIR}/exception_ptr.c
     ${CMAKE_CURRENT_BINARY_DIR}/concrt140_stubs.c)
 
+if(ARCH STREQUAL "arm" AND CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    # FIXME: clang's ARM backend reads an undefined r6 in the inlined __except filter of execute_chore
+    set_source_files_properties(${MSVCRT_DIR}/concurrency.c PROPERTIES COMPILE_OPTIONS "-fno-inline-functions")
+endif()
+
 add_library(concrt140 MODULE
     ${SOURCE}
     ${CMAKE_CURRENT_BINARY_DIR}/concrt140.def)
