@@ -1,0 +1,13 @@
+; Virtual disk miniport and its root-enumerated adapter
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\vdiskmp","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\vdiskmp","Group",0x00000000,"SCSI Miniport"
+HKLM,"SYSTEM\CurrentControlSet\Services\vdiskmp","ImagePath",0x00020000,"system32\drivers\vdiskmp.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\vdiskmp","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\vdiskmp","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\vdiskmp\0000","HardwareID",0x00010000,"Root\vdiskmp"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\vdiskmp\0000","Service",0x00000000,"vdiskmp"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\vdiskmp\0000","Class",0x00000000,"SCSIAdapter"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\vdiskmp\0000","ClassGUID",0x00000000,"{4D36E97B-E325-11CE-BFC1-08002BE10318}"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\vdiskmp\0000","DeviceDesc",0x00000000,"Virtual Disk Adapter"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\vdiskmp\0000","ConfigFlags",0x00010001,0x00000000
