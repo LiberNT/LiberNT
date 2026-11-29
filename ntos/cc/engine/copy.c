@@ -38,6 +38,8 @@ CcCopyRange(
         {
             Status = Map->Ops.MakeResident(Map->Context, Range.FileOffset, Range.Length, Map->ValidDataLength);
         }
+        if (NT_SUCCESS(Status) && Map->Ops.PrefaultView != NULL)
+            Map->Ops.PrefaultView(Map->Context, Range.Address, Range.Length, ForWrite);
         if (NT_SUCCESS(Status))
         {
             if (Map->Ops.MakeViewResident != NULL)
