@@ -570,18 +570,21 @@ acpi_create_volatile_registry_tables(void)
     }
     /* Read FACS table */
     AcpiStatus = AcpiGetTable(ACPI_SIG_FACS, 0, &OutTable);
-    if (ACPI_FAILURE(AcpiStatus))
+    if (ACPI_FAILURE(AcpiStatus) && !(AcpiStatus == AE_NOT_FOUND && AcpiGbl_ReducedHardware))
     {
         DPRINT1("AcpiGetTable() for FACS failed (Status 0x%08lx)\n", AcpiStatus);
         Status = STATUS_UNSUCCESSFUL;
         goto done;
     }
     /* Dump FACS table */
-    Status = acpi_create_registry_table(KeyHandle, OutTable, L"FACS");
-    if (!NT_SUCCESS(Status))
+    if (ACPI_SUCCESS(AcpiStatus))
     {
-        DPRINT1("acpi_dump_table_to_registry() for FACS failed (Status 0x%08lx)\n", Status);
-        goto done;
+        Status = acpi_create_registry_table(KeyHandle, OutTable, L"FACS");
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("acpi_dump_table_to_registry() for FACS failed (Status 0x%08lx)\n", Status);
+            goto done;
+        }
     }
     /* Read FACS table */
     AcpiStatus = AcpiGetTable(ACPI_SIG_FADT, 0, &OutTable);
