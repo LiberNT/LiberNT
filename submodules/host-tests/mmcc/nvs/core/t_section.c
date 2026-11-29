@@ -1173,6 +1173,68 @@ SectionUnusedExceeded(PMI_SYSTEM System)
 
 static
 void
+SectionFramelessReleaseDeferred(void)
+{
+    static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE A;
+    OWNED_FILE Owned[2];
+    PMI_SEGMENT Segment[2];
+    ULONG64 Base;
+    ULONG i;
+
+    memset(Owned, 0, sizeof(Owned));
+    SectionUnusedExceededCalls = 0;
+    WorldCreate(&World, 512, 1, 1000);
+    World.System.UnusedSegmentLimit = 4;
+    World.System.UnusedSegmentsExceeded = SectionUnusedExceeded;
+    SpaceCreate(&World, 0, &A);
+
+    for (i = 0; i < 2; i++)
+    {
+        FileCreate(&Owned[i].File, 8 * 4096);
+        CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 8 * 4096, MI_PROT_READWRITE, &OwnedOps,
+                                         &Owned[i], NULL, 0, &Segment[i])));
+    }
+
+    Base = 0;
+    CHECK(NT_SUCCESS(Map(&A, Segment[1], &Base, 0, 0, MI_PROT_READWRITE)));
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, Base + 0x1000, 0x5AA5C33C)));
+    CHECK(NT_SUCCESS(MiUnmapView(&A, Base)));
+    MiSegmentDereference(Segment[1]);
+    CHECK(Segment[1]->State == MI_SEGMENT_UNUSED && !Segment[1]->DeleteWhenIdle);
+    CHECK(World.System.UnusedSegmentCount == 1 && SectionUnusedExceededCalls == 0);
+
+    MiSegmentDereference(Segment[0]);
+    CHECK(Owned[0].Released == 0);
+    CHECK(Segment[0]->State == MI_SEGMENT_UNUSED && Segment[0]->DeleteWhenIdle);
+    CHECK(World.System.UnusedSegmentCount == 2 && SectionUnusedExceededCalls == 1);
+
+    CHECK(MiSegmentTryReference(Segment[0]));
+    CHECK(Segment[0]->State == MI_SEGMENT_ACTIVE && !Segment[0]->DeleteWhenIdle);
+    CHECK(World.System.UnusedSegmentCount == 1);
+    MiSegmentDereference(Segment[0]);
+    CHECK(Owned[0].Released == 0 && Segment[0]->DeleteWhenIdle && SectionUnusedExceededCalls == 2);
+
+    CHECK(MiSegmentTrimUnused(&World.System) == 1);
+    CHECK(Owned[0].Released == 1 && Owned[1].Released == 0);
+    CHECK(World.System.UnusedSegmentCount == 1 && Segment[1]->State == MI_SEGMENT_UNUSED);
+    CHECK(MiSegmentTrimUnused(&World.System) == 0);
+
+    CHECK(MiSegmentPurgeUnused(&World.System, 0xffffffff) == 1);
+    CHECK(Owned[1].Released == 1 && World.System.UnusedSegmentCount == 0);
+    CHECK(*(ULONG64 *)(Owned[1].File.Data + 0x1000) == 0x5AA5C33C);
+    CHECK(IsListEmpty(&World.System.SegmentList));
+
+    SpaceDestroy(&World, 0, &A);
+    WorldExpectClean(&World, 512);
+    for (i = 0; i < 2; i++)
+        FileDestroy(&Owned[i].File);
+    WorldDestroy(&World);
+}
+
+static
+void
 SectionUnusedNeedsFrames(void)
 {
     static MI_FILE_OPS OwnedOps = { .Read = OwnedRead, .Write = OwnedWrite, .Release = OwnedRelease };
@@ -2488,6 +2550,7 @@ TestSection(void)
     SectionUnusedCache();
     SectionUnusedNeedsFrames();
     SectionCloseWhenUnused();
+    SectionFramelessReleaseDeferred();
     SectionViewProtection();
     SectionClusterRead();
     SectionPlaceholderView();
