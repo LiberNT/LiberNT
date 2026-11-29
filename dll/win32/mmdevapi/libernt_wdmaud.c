@@ -2690,6 +2690,8 @@ static HRESULT create_shared_render_transport(
     }
     if (FAILED(hr = open_stream_pin(stream)))
         goto failed;
+    if (stream->rt_enabled)
+        stream->buffer_frames = stream->rt_buffer_frames;
     if (!initialize_render_queue(stream))
     {
         hr = E_OUTOFMEMORY;
@@ -2750,6 +2752,9 @@ static UINT32 shared_render_transport_writable_frames(void *transport)
     EnterCriticalSection(&stream->lock);
     writable = stream->padding < stream->buffer_frames ?
                    stream->buffer_frames - stream->padding : 0;
+    if (stream->rt_enabled && !stream->rt_refill_ready)
+        writable = stream->padding < stream->rt_period_frames ?
+                       min(writable, stream->rt_period_frames - stream->padding) : 0;
     LeaveCriticalSection(&stream->lock);
     return writable;
 }
@@ -2977,7 +2982,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
                                                  params->period + 5000000) / 10000000);
     if (!stream->device_period_frames)
         stream->device_period_frames = 1;
-    if (params->duration <= 0 ||
+    if (params->duration < 0 ||
         (UINT64)params->duration >
             (UINT64)MAXDWORD * 10000000ULL /
                 params->fmt->nSamplesPerSec)
@@ -3776,8 +3781,6 @@ static NTSTATUS reactos_release_render_buffer(struct release_render_buffer_param
             stream->render_device_frames += device_frames;
         }
         LeaveCriticalSection(&stream->lock);
-        if (stream->event)
-            SetEvent(stream->event);
         params->result = hr;
         return STATUS_SUCCESS;
     }
@@ -4329,7 +4332,7 @@ static void reactos_shared_render_timer_loop(struct reactos_stream *stream)
             LeaveCriticalSection(&stream->lock);
             break;
         }
-        if (stream->event && (!stream->started || padding < stream->buffer_frames))
+        if (stream->event && (!stream->started || (wait == WAIT_OBJECT_0 + 1 && padding < stream->buffer_frames)))
             SetEvent(stream->event);
         LeaveCriticalSection(&stream->lock);
     }

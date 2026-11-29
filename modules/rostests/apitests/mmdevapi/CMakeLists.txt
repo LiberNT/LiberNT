@@ -36,6 +36,7 @@ add_executable(mmdevapi_apitest
     sessioncrossproc.c
     sessionpublic.c
     sessionregistry.c
+    sharedtiming.c
     testlist.c
     wdmaudbroker.c
     ${SESSION_SOURCE})

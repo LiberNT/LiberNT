@@ -1,0 +1,209 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Shared-mode render periods, buffer sizes and event cadence
+ * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
+ */
+#define COBJMACROS
+#include <apitest.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+
+static IAudioClient *activate_client(IMMDevice *device)
+{
+    IAudioClient *client = NULL;
+    HRESULT hr;
+
+    hr = IMMDevice_Activate(device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&client);
+    ok(hr == S_OK, "Activate %#lx\n", hr);
+    return SUCCEEDED(hr) ? client : NULL;
+}
+
+static void test_periods(IMMDevice *device)
+{
+    REFERENCE_TIME def = 0, min = 0;
+    IAudioClient *client;
+    HRESULT hr;
+
+    client = activate_client(device);
+    if (!client) return;
+    hr = IAudioClient_GetDevicePeriod(client, &def, &min);
+    ok(hr == S_OK, "GetDevicePeriod %#lx\n", hr);
+    ok(def == 100000, "default period %lu\n", (ULONG)def);
+    ok(min > 0 && min <= def, "minimum period %lu\n", (ULONG)min);
+    if (min != 26667)
+        trace("minimum period %lu, Windows 11 reports 26667 on QEMU HDA\n", (ULONG)min);
+    IAudioClient_Release(client);
+}
+
+static void test_buffer_sizes(IMMDevice *device, EDataFlow flow)
+{
+    static const REFERENCE_TIME durations[] = { 0, 1, 50000, 100000, 200000, 220000, 300000, 500000, 1000000, 20000000 };
+    static const DWORD flags[] = { 0, AUDCLNT_STREAMFLAGS_EVENTCALLBACK };
+    unsigned i, j;
+
+    for (j = 0; j < ARRAY_SIZE(flags); ++j)
+    {
+        for (i = 0; i < ARRAY_SIZE(durations); ++i)
+        {
+            IAudioClient *client = activate_client(device);
+            WAVEFORMATEX *format = NULL;
+            REFERENCE_TIME latency = 0;
+            UINT32 frames = 0;
+            HRESULT hr;
+
+            if (!client) return;
+            hr = IAudioClient_GetMixFormat(client, &format);
+            ok(hr == S_OK, "GetMixFormat %#lx\n", hr);
+            if (FAILED(hr)) { IAudioClient_Release(client); return; }
+            hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags[j], durations[i], 0, format, NULL);
+            ok(hr == S_OK, "flags %#lx duration %lu: Initialize %#lx\n", flags[j], (ULONG)durations[i], hr);
+            if (SUCCEEDED(hr))
+            {
+                UINT32 requested = (UINT32)(durations[i] * format->nSamplesPerSec / 10000000);
+
+                hr = IAudioClient_GetBufferSize(client, &frames);
+                ok(hr == S_OK, "GetBufferSize %#lx\n", hr);
+                hr = IAudioClient_GetStreamLatency(client, &latency);
+                ok(hr == S_OK, "GetStreamLatency %#lx\n", hr);
+                ok(frames >= requested, "flags %#lx duration %lu: buffer %u\n", flags[j], (ULONG)durations[i], frames);
+                if (flow == eRender && format->nSamplesPerSec == 48000)
+                    ok(frames == max(requested, 1056), "flags %#lx duration %lu: buffer %u\n", flags[j],
+                       (ULONG)durations[i], frames);
+                else if (frames != max(requested, (UINT32)(220000 * format->nSamplesPerSec / 10000000)))
+                    trace("flow %u rate %lu flags %#lx duration %lu: buffer %u, Windows 11 gives 984 below 22 ms at 44.1 kHz capture\n",
+                          flow, format->nSamplesPerSec, flags[j], (ULONG)durations[i], frames);
+            }
+            CoTaskMemFree(format);
+            IAudioClient_Release(client);
+        }
+    }
+}
+
+static void test_event_cadence(IMMDevice *device)
+{
+    IAudioClient *client = activate_client(device);
+    IAudioRenderClient *render = NULL;
+    WAVEFORMATEX *format = NULL;
+    LARGE_INTEGER frequency, start, previous, now;
+    LONGLONG gap, max_gap = 0, min_gap = MAXLONGLONG, period_ticks;
+    REFERENCE_TIME period = 0;
+    UINT32 period_frames;
+    unsigned late = 0, irregular = 0, first_irregular = 0;
+    UINT32 frames = 0, padding, last_padding, consumed, min_consumed = MAXDWORD, max_consumed = 0;
+    unsigned wakes = 0, timeouts = 0, starved = 0;
+    HANDLE event = NULL;
+    BYTE *data;
+    HRESULT hr;
+
+    if (!client) return;
+    hr = IAudioClient_GetMixFormat(client, &format);
+    ok(hr == S_OK, "GetMixFormat %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 0, 0, format, NULL);
+    ok(hr == S_OK, "Initialize %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    IAudioClient_GetDevicePeriod(client, &period, NULL);
+    period_frames = (UINT32)(period * format->nSamplesPerSec / 10000000);
+    event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    hr = IAudioClient_SetEventHandle(client, event);
+    ok(hr == S_OK, "SetEventHandle %#lx\n", hr);
+    IAudioClient_GetBufferSize(client, &frames);
+    hr = IAudioClient_GetService(client, &IID_IAudioRenderClient, (void **)&render);
+    ok(hr == S_OK, "GetService %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IAudioRenderClient_GetBuffer(render, frames, &data);
+    ok(hr == S_OK, "GetBuffer %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    IAudioRenderClient_ReleaseBuffer(render, frames, AUDCLNT_BUFFERFLAGS_SILENT);
+
+    QueryPerformanceFrequency(&frequency);
+    period_ticks = period * frequency.QuadPart / 10000000;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    hr = IAudioClient_Start(client);
+    ok(hr == S_OK, "Start %#lx\n", hr);
+    QueryPerformanceCounter(&start);
+    previous = start;
+    last_padding = frames;
+    for (;;)
+    {
+        if (WaitForSingleObject(event, 1000) != WAIT_OBJECT_0)
+        {
+            if (++timeouts > 2) break;
+            continue;
+        }
+        QueryPerformanceCounter(&now);
+        IAudioClient_GetCurrentPadding(client, &padding);
+        consumed = last_padding - padding;
+        if (++wakes > 1)
+        {
+            gap = now.QuadPart - previous.QuadPart;
+            if (gap > max_gap) max_gap = gap;
+            if (gap < min_gap) min_gap = gap;
+            if (gap > 2 * period_ticks) ++late;
+            if (consumed > max_consumed) max_consumed = consumed;
+            if (consumed < min_consumed) min_consumed = consumed;
+            if (!padding) ++starved;
+            if (consumed != period_frames && !irregular++) first_irregular = wakes;
+        }
+        previous = now;
+        if (frames > padding && SUCCEEDED(IAudioRenderClient_GetBuffer(render, frames - padding, &data)))
+            IAudioRenderClient_ReleaseBuffer(render, frames - padding, AUDCLNT_BUFFERFLAGS_SILENT);
+        last_padding = frames;
+        if (now.QuadPart - start.QuadPart >= 2 * frequency.QuadPart) break;
+    }
+    IAudioClient_Stop(client);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    trace("irregular wakes %u, first at wake %u\n", irregular, first_irregular);
+    trace("buffer %u wakes %u late %u gap min %lu max %lu us consumed min %u max %u\n", frames, wakes, late,
+          (ULONG)(min_gap * 1000000 / frequency.QuadPart), (ULONG)(max_gap * 1000000 / frequency.QuadPart),
+          min_consumed, max_consumed);
+    ok(!timeouts, "%u event timeouts\n", timeouts);
+    ok(wakes >= 190 && wakes <= 210, "%u wakes in 2 s\n", wakes);
+    ok(min_consumed == period_frames && max_consumed == period_frames, "consumed %u to %u frames per wake, period %u\n",
+       min_consumed, max_consumed, period_frames);
+    ok(!starved, "%u starved wakes\n", starved);
+    ok(!late, "%u wakes more than 2 periods late\n", late);
+
+done:
+    if (event) CloseHandle(event);
+    if (render) IAudioRenderClient_Release(render);
+    CoTaskMemFree(format);
+    IAudioClient_Release(client);
+}
+
+START_TEST(sharedtiming)
+{
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDevice *device = NULL;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "CoInitializeEx %#lx\n", hr);
+    if (FAILED(hr)) return;
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, (void **)&enumerator);
+    ok(hr == S_OK, "Create enumerator %#lx\n", hr);
+    if (FAILED(hr)) goto done;
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &device);
+    if (FAILED(hr))
+    {
+        skip("No render endpoint, %#lx\n", hr);
+        goto done;
+    }
+    test_periods(device);
+    test_buffer_sizes(device, eRender);
+    test_event_cadence(device);
+    IMMDevice_Release(device);
+    device = NULL;
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eCapture, eConsole, &device);
+    if (FAILED(hr))
+    {
+        skip("No capture endpoint, %#lx\n", hr);
+        goto done;
+    }
+    test_buffer_sizes(device, eCapture);
+done:
+    if (device) IMMDevice_Release(device);
+    if (enumerator) IMMDeviceEnumerator_Release(enumerator);
+    CoUninitialize();
+}
