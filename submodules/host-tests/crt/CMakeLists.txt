@@ -25,4 +25,6 @@ find_program(CRT_OBJDUMP NAMES llvm-objdump objdump)
 if(Python3_Interpreter_FOUND AND CRT_OBJDUMP)
     add_test(NAME crt.lse_atomics COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/lse-atomics-test.py
         --source ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/vcruntime/arm64/lse.S --cc ${CMAKE_C_COMPILER} --objdump ${CRT_OBJDUMP})
+    add_test(NAME crt.a53_erratum_835769 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/a53-erratum-835769-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --objdump ${CRT_OBJDUMP})
 endif()
