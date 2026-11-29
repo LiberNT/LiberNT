@@ -1720,6 +1720,21 @@ PortPdoPnp(
         case IRP_MN_REMOVE_DEVICE:
             PdoExtension->PnpState = dsRemoved;
             Status = STATUS_SUCCESS;
+            if (PdoExtension->Missing)
+            {
+                PFDO_DEVICE_EXTENSION FdoExtension = PdoExtension->FdoExtension;
+
+                ASSERT(FdoExtension != NULL);
+                ASSERT(PdoExtension->OutstandingRequests == 0);
+                Irp->IoStatus.Information = 0;
+                Irp->IoStatus.Status = Status;
+                IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                PortUnregisterLunMap(PdoExtension);
+                PortDeletePdo(PdoExtension);
+                FdoExtension->BusRescanPending = TRUE;
+                IoInvalidateDeviceRelations(FdoExtension->PhysicalDevice, BusRelations);
+                return Status;
+            }
             break;
 
         case IRP_MN_QUERY_ID:

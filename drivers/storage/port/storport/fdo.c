@@ -918,6 +918,133 @@ PortFdoHasTarget(
 
 
 static
+BOOLEAN
+PortProbeLun(
+    _In_ PPDO_DEVICE_EXTENSION PdoExtension)
+{
+    IO_STATUS_BLOCK IoStatusBlock;
+    PIO_STACK_LOCATION IrpStack;
+    SCSI_REQUEST_BLOCK Srb;
+    PSENSE_DATA SenseBuffer;
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+    UCHAR SrbStatus;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!PdoExtension->Missing);
+
+    SenseBuffer = ExAllocatePoolWithTag(NonPagedPool, SENSE_BUFFER_SIZE, TAG_SENSE_DATA);
+    if (SenseBuffer == NULL)
+        return TRUE;
+    RtlZeroMemory(SenseBuffer, SENSE_BUFFER_SIZE);
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_SCSI_EXECUTE_NONE,
+                                        PdoExtension->Device,
+                                        NULL,
+                                        0,
+                                        NULL,
+                                        0,
+                                        TRUE,
+                                        &Event,
+                                        &IoStatusBlock);
+    if (Irp == NULL)
+    {
+        ExFreePoolWithTag(SenseBuffer, TAG_SENSE_DATA);
+        return TRUE;
+    }
+
+    RtlZeroMemory(&Srb, sizeof(Srb));
+    Srb.Length = sizeof(Srb);
+    Srb.OriginalRequest = Irp;
+    Srb.PathId = (UCHAR)PdoExtension->Bus;
+    Srb.TargetId = (UCHAR)PdoExtension->Target;
+    Srb.Lun = (UCHAR)PdoExtension->Lun;
+    Srb.Function = SRB_FUNCTION_EXECUTE_SCSI;
+    Srb.SrbFlags = SRB_FLAGS_NO_DATA_TRANSFER | SRB_FLAGS_NO_QUEUE_FREEZE | SRB_FLAGS_DISABLE_SYNCH_TRANSFER;
+    Srb.TimeOutValue = 4;
+    Srb.CdbLength = 6;
+    Srb.SenseInfoBuffer = SenseBuffer;
+    Srb.SenseInfoBufferLength = SENSE_BUFFER_SIZE;
+    ((PCDB)Srb.Cdb)->CDB6GENERIC.OperationCode = SCSIOP_TEST_UNIT_READY;
+
+    IrpStack = IoGetNextIrpStackLocation(Irp);
+    IrpStack->Parameters.Scsi.Srb = &Srb;
+
+    Status = IoCallDriver(PdoExtension->Device, Irp);
+    if (Status == STATUS_PENDING)
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+
+    ExFreePoolWithTag(SenseBuffer, TAG_SENSE_DATA);
+
+    SrbStatus = SRB_STATUS(Srb.SrbStatus);
+    return (SrbStatus != SRB_STATUS_SELECTION_TIMEOUT) &&
+           (SrbStatus != SRB_STATUS_NO_DEVICE) &&
+           (SrbStatus != SRB_STATUS_INVALID_LUN) &&
+           (SrbStatus != SRB_STATUS_INVALID_TARGET_ID) &&
+           (SrbStatus != SRB_STATUS_NO_HBA);
+}
+
+
+static
+VOID
+PortFdoProbeLuns(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
+{
+    PPDO_DEVICE_EXTENSION *Units;
+    PPDO_DEVICE_EXTENSION PdoExtension;
+    KLOCK_QUEUE_HANDLE LockHandle;
+    PLIST_ENTRY Entry;
+    ULONG Count;
+    ULONG Index;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeAcquireInStackQueuedSpinLock(&DeviceExtension->PdoListLock, &LockHandle);
+    Count = DeviceExtension->PdoCount;
+    KeReleaseInStackQueuedSpinLock(&LockHandle);
+    if (Count == 0)
+        return;
+
+    Units = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Units), TAG_DEVICE_RELATION);
+    if (Units == NULL)
+        return;
+
+    Index = 0;
+    KeAcquireInStackQueuedSpinLock(&DeviceExtension->PdoListLock, &LockHandle);
+    for (Entry = DeviceExtension->PdoListHead.Flink;
+         (Entry != &DeviceExtension->PdoListHead) && (Index < Count);
+         Entry = Entry->Flink)
+    {
+        PdoExtension = CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, PdoListEntry);
+        if (PdoExtension->Missing)
+            continue;
+        ObReferenceObject(PdoExtension->Device);
+        Units[Index++] = PdoExtension;
+    }
+    KeReleaseInStackQueuedSpinLock(&LockHandle);
+    Count = Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        PdoExtension = Units[Index];
+        if (!PortProbeLun(PdoExtension))
+        {
+            DPRINT1("StorPort: unit %lu:%lu:%lu is gone\n",
+                    PdoExtension->Bus, PdoExtension->Target, PdoExtension->Lun);
+            KeAcquireInStackQueuedSpinLock(&DeviceExtension->PdoListLock, &LockHandle);
+            PdoExtension->Missing = TRUE;
+            KeReleaseInStackQueuedSpinLock(&LockHandle);
+        }
+        ObDereferenceObject(PdoExtension->Device);
+    }
+
+    ExFreePoolWithTag(Units, TAG_DEVICE_RELATION);
+}
+
+
+static
 NTSTATUS
 PortFdoScanBus(
     _In_ PFDO_DEVICE_EXTENSION DeviceExtension)
@@ -1001,6 +1128,8 @@ PortFdoQueryBusRelations(
     if (!DeviceExtension->BusScanned || DeviceExtension->BusRescanPending)
     {
         DeviceExtension->BusRescanPending = FALSE;
+        if (DeviceExtension->BusScanned)
+            PortFdoProbeLuns(DeviceExtension);
         Status = PortFdoScanBus(DeviceExtension);
         if (!NT_SUCCESS(Status))
         {
@@ -1037,6 +1166,8 @@ PortFdoQueryBusRelations(
         PdoExtension = CONTAINING_RECORD(Entry,
                                          PDO_DEVICE_EXTENSION,
                                          PdoListEntry);
+        if (PdoExtension->Missing)
+            continue;
         Relations->Objects[Index] = PdoExtension->Device;
         ObReferenceObject(PdoExtension->Device);
         Index++;
@@ -1219,6 +1350,16 @@ PortFdoReleaseAdapter(
             break;
         PortDeletePdo(CONTAINING_RECORD(Entry, PDO_DEVICE_EXTENSION, PdoListEntry));
     }
+
+    if (DeviceExtension->Miniport.PortConfig.VirtualDevice &&
+        DeviceExtension->Miniport.InitData != NULL &&
+        DeviceExtension->Miniport.InitData->HwCompleteServiceIrp != NULL &&
+        DeviceExtension->Miniport.MiniportExtension != NULL)
+    {
+        DeviceExtension->Miniport.InitData->HwCompleteServiceIrp(
+            &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension);
+    }
+    ASSERT(DeviceExtension->ServiceIrpCount == 0);
 
     KeCancelTimer(&DeviceExtension->MiniportTimer);
     PortFreeMiniportTimers(DeviceExtension);
