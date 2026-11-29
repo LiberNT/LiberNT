@@ -42,3 +42,72 @@ START_TEST(IoErrorLogEntry)
     RtlCopyMemory((PUCHAR)Packet + Packet->StringOffset + sizeof(First), Second, sizeof(Second));
     IoWriteErrorLogEntry(Packet);
 }
+
+static
+BOOLEAN
+WaitForPointerCounts(
+    _In_ PDEVICE_OBJECT Device,
+    _In_ LONG_PTR DeviceCount,
+    _In_ LONG_PTR DriverCount)
+{
+    LARGE_INTEGER Interval;
+    ULONG Try;
+
+    Interval.QuadPart = -50LL * 1000 * 10;
+    for (Try = 0; Try < 200; Try++)
+    {
+        if (OBJECT_TO_OBJECT_HEADER(Device)->PointerCount == DeviceCount &&
+            OBJECT_TO_OBJECT_HEADER(KmtDriverObject)->PointerCount == DriverCount)
+        {
+            return TRUE;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+    return FALSE;
+}
+
+START_TEST(IoErrorLogReference)
+{
+    PIO_ERROR_LOG_PACKET Packet;
+    PDEVICE_OBJECT Device;
+    LONG_PTR DeviceBefore;
+    LONG_PTR DriverBefore;
+    NTSTATUS Status;
+
+    if (skip(KmtDriverObject != NULL, "no kmtest driver object\n"))
+        return;
+
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Device);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    DeviceBefore = OBJECT_TO_OBJECT_HEADER(Device)->PointerCount;
+    DriverBefore = OBJECT_TO_OBJECT_HEADER(KmtDriverObject)->PointerCount;
+
+    Packet = IoAllocateErrorLogEntry(Device, sizeof(IO_ERROR_LOG_PACKET));
+    ok(Packet != NULL, "IoAllocateErrorLogEntry failed\n");
+    if (Packet != NULL)
+    {
+        IoFreeErrorLogEntry(Packet);
+        ok_eq_longptr(OBJECT_TO_OBJECT_HEADER(Device)->PointerCount, DeviceBefore);
+        ok_eq_longptr(OBJECT_TO_OBJECT_HEADER(KmtDriverObject)->PointerCount, DriverBefore);
+    }
+
+    Packet = IoAllocateErrorLogEntry(Device, sizeof(IO_ERROR_LOG_PACKET));
+    ok(Packet != NULL, "IoAllocateErrorLogEntry failed\n");
+    if (Packet != NULL)
+    {
+        Packet->ErrorCode = STATUS_DEVICE_NOT_READY;
+        Packet->FinalStatus = STATUS_UNSUCCESSFUL;
+        Packet->UniqueErrorValue = 0x4B4D5246;
+        IoWriteErrorLogEntry(Packet);
+
+        ok(WaitForPointerCounts(Device, DeviceBefore, DriverBefore),
+           "A written entry still holds its objects: device %Id, was %Id; driver %Id, was %Id\n",
+           OBJECT_TO_OBJECT_HEADER(Device)->PointerCount, DeviceBefore,
+           OBJECT_TO_OBJECT_HEADER(KmtDriverObject)->PointerCount, DriverBefore);
+    }
+
+    IoDeleteDevice(Device);
+}
