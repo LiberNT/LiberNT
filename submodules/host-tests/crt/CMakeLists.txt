@@ -27,4 +27,6 @@ if(Python3_Interpreter_FOUND AND CRT_OBJDUMP)
         --source ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/vcruntime/arm64/lse.S --cc ${CMAKE_C_COMPILER} --objdump ${CRT_OBJDUMP})
     add_test(NAME crt.a53_erratum_835769 COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/a53-erratum-835769-test.py
         --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER} --objdump ${CRT_OBJDUMP})
+    add_test(NAME crt.arm64_register_access COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm64-register-access-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
