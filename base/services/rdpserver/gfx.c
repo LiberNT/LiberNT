@@ -42,7 +42,7 @@ struct RDP_GFX
     RdpgfxServerContext *Context;
     GFX_LOG Log;
     UINT32 ChannelId;
-    BOOL Opened, Active, SurfaceCreated;
+    BOOL Opened, Active, Declined, SurfaceCreated;
     RDPGFX_CAPSET CapSet;
     UINT32 Width, Height;
     UINT32 NextFrameId, LastAckedFrameId;
@@ -89,6 +89,7 @@ static UINT CapsAdvertise(RdpgfxServerContext *context, const RDPGFX_CAPS_ADVERT
     if (!chosen)
     {
         gfx->Log("Client offered no graphics pipeline version this server knows");
+        gfx->Declined = TRUE;
         return CHANNEL_RC_UNSUPPORTED_VERSION;
     }
     gfx->CapSet = *chosen;
@@ -203,6 +204,7 @@ BOOL GfxChannelCreated(RDP_GFX *gfx, INT32 status)
 {
     if (status >= 0) return TRUE;
     gfx->Log("Client declined the graphics pipeline channel status=%ld", (long)status);
+    gfx->Declined = TRUE;
     return TRUE;
 }
 
@@ -224,6 +226,11 @@ BOOL GfxHandleMessages(RDP_GFX *gfx)
 BOOL GfxActive(const RDP_GFX *gfx)
 {
     return gfx && gfx->Active;
+}
+
+BOOL GfxNegotiating(const RDP_GFX *gfx)
+{
+    return gfx && gfx->Opened && !gfx->Active && !gfx->Declined;
 }
 
 BOOL GfxSurfaceReady(const RDP_GFX *gfx, UINT32 width, UINT32 height)
