@@ -288,6 +288,8 @@ typedef struct _RP1GEM_ADAPTER
     RP1GEM_RX_BUFFER RxBuffers[RP1GEM_RX_RING_SIZE];
     ULONG RxTail;
     volatile LONG RxReturnedSinceKick;
+    volatile LONG RxPollOwner;
+    volatile LONG RxPollAgain;
 
     PRP1GEM_DMA_DESCRIPTOR TxRing;
     NDIS_PHYSICAL_ADDRESS TxRingPhysical;

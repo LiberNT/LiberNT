@@ -1766,7 +1766,7 @@ Rp1GemReceivePending(
 }
 
 static VOID
-Rp1GemPollReceive(
+Rp1GemPollReceiveBatch(
     _In_ PRP1GEM_ADAPTER Adapter,
     _In_ ULONG Budget)
 {
@@ -1854,6 +1854,38 @@ Rp1GemPollReceive(
     }
 
     Rp1GemWrite32(Adapter, MACB_RSR, MACB_RSR_ALL);
+}
+
+/* One poller at a time takes and indicates frames, so they reach the protocols in ring order. */
+static VOID
+Rp1GemPollReceive(
+    _In_ PRP1GEM_ADAPTER Adapter,
+    _In_ ULONG Budget)
+{
+    LONG Owner;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    InterlockedExchange(&Adapter->RxPollAgain, 1);
+    for (;;)
+    {
+        Owner = InterlockedCompareExchange(&Adapter->RxPollOwner, 1, 0);
+        if (Owner != 0)
+        {
+            ASSERT(Owner == 1);
+            return;
+        }
+
+        while (InterlockedExchange(&Adapter->RxPollAgain, 0) != 0)
+            Rp1GemPollReceiveBatch(Adapter, Budget);
+
+        Owner = InterlockedExchange(&Adapter->RxPollOwner, 0);
+        ASSERT(Owner == 1);
+
+        /* A poller that arrived after the last batch left its request behind. */
+        if (InterlockedCompareExchange(&Adapter->RxPollAgain, 0, 0) == 0)
+            return;
+    }
 }
 
 static BOOLEAN NTAPI
