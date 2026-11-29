@@ -1,0 +1,163 @@
+/*
+ * PROJECT:     LiberNT Broadcom Bluetooth UART transport
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Broadcom controller identification and patch RAM download
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include "bcmh4bt.h"
+
+#define NDEBUG
+#include <debug.h>
+
+static
+NTSTATUS
+BcmH4LoadFile(
+    _In_ PCWSTR FileName,
+    _Out_ PUCHAR *Data,
+    _Out_ PULONG Length)
+{
+    FILE_STANDARD_INFORMATION FileInfo;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    UNICODE_STRING Path;
+    HANDLE Handle;
+    PUCHAR Buffer;
+    ULONG Size;
+    NTSTATUS Status;
+
+    *Data = NULL;
+    *Length = 0;
+    RtlInitUnicodeString(&Path, FileName);
+    InitializeObjectAttributes(&Attributes, &Path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(&Handle, GENERIC_READ | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ZwQueryInformationFile(Handle, &IoStatus, &FileInfo, sizeof(FileInfo), FileStandardInformation);
+    if (!NT_SUCCESS(Status) || FileInfo.EndOfFile.QuadPart == 0 ||
+        FileInfo.EndOfFile.QuadPart > BCMH4_FIRMWARE_MAX_SIZE)
+    {
+        ZwClose(Handle);
+        return NT_SUCCESS(Status) ? STATUS_INVALID_IMAGE_FORMAT : Status;
+    }
+
+    Size = (ULONG)FileInfo.EndOfFile.QuadPart;
+    Buffer = ExAllocatePoolWithTag(PagedPool, Size, BCMH4_TAG);
+    if (!Buffer)
+    {
+        ZwClose(Handle);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Status = ZwReadFile(Handle, NULL, NULL, NULL, &IoStatus, Buffer, Size, NULL, NULL);
+    ZwClose(Handle);
+    if (!NT_SUCCESS(Status) || IoStatus.Information != Size)
+    {
+        ExFreePoolWithTag(Buffer, BCMH4_TAG);
+        return NT_SUCCESS(Status) ? STATUS_END_OF_FILE : Status;
+    }
+
+    *Data = Buffer;
+    *Length = Size;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+BcmH4ReadVersion(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    UCHAR Version[9];
+    ULONG Length;
+    NTSTATUS Status;
+
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_READ_LOCAL_VERSION, NULL, 0, Version, sizeof(Version), &Length);
+    if (!NT_SUCCESS(Status) || Length < sizeof(Version))
+        return NT_SUCCESS(Status) ? STATUS_DEVICE_PROTOCOL_ERROR : Status;
+    Dev->HciRevision = (USHORT)(Version[2] | (Version[3] << 8));
+    Dev->LmpSubversion = (USHORT)(Version[7] | (Version[8] << 8));
+    DPRINT1("BCMH4BT: HCI %u revision 0x%04x, LMP %u subversion 0x%04x\n",
+            Version[1], Dev->HciRevision, Version[4], Dev->LmpSubversion);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+BcmH4DownloadPatch(
+    _In_ PBCMH4_DEVICE Dev,
+    _In_reads_bytes_(Length) const UCHAR *Patch,
+    _In_ ULONG Length)
+{
+    ULONG Offset = 0;
+    ULONG Records = 0;
+    NTSTATUS Status;
+
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_DOWNLOAD_MINIDRV, NULL, 0, NULL, 0, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    BcmH4Sleep(BCMH4_MINIDRIVER_DELAY_MS);
+
+    while (Offset < Length)
+    {
+        USHORT Opcode;
+        UCHAR ParameterLength;
+
+        if (Length - Offset < 3)
+            return STATUS_INVALID_IMAGE_FORMAT;
+        Opcode = (USHORT)(Patch[Offset] | (Patch[Offset + 1] << 8));
+        ParameterLength = Patch[Offset + 2];
+        if (Length - Offset - 3 < ParameterLength)
+            return STATUS_INVALID_IMAGE_FORMAT;
+
+        Status = BcmH4HciCommand(Dev, Opcode, Patch + Offset + 3, ParameterLength, NULL, 0, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("BCMH4BT: patch record %lu (opcode 0x%04x) failed 0x%08lx\n", Records, Opcode, Status);
+            return Status;
+        }
+        Offset += 3 + ParameterLength;
+        Records++;
+    }
+
+    ASSERT(Offset == Length);
+    DPRINT1("BCMH4BT: patch RAM loaded, %lu records\n", Records);
+    BcmH4Sleep(BCMH4_PATCH_BOOT_DELAY_MS);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+BcmH4InitializeController(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    PUCHAR Patch;
+    ULONG PatchLength;
+    NTSTATUS Status;
+
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_RESET, NULL, 0, NULL, 0, NULL);
+    if (NT_SUCCESS(Status))
+        Status = BcmH4ReadVersion(Dev);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = BcmH4LoadFile(BCMH4_FIRMWARE_PATH, &Patch, &PatchLength);
+    if (!NT_SUCCESS(Status))
+    {
+        /* FIXME: without the patch RAM file the controller runs its ROM firmware */
+        DPRINT1("BCMH4BT: patch file unavailable 0x%08lx, running the ROM firmware\n", Status);
+        return STATUS_SUCCESS;
+    }
+
+    Status = BcmH4DownloadPatch(Dev, Patch, PatchLength);
+    ExFreePoolWithTag(Patch, BCMH4_TAG);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    BcmH4ResetParser(Dev);
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_RESET, NULL, 0, NULL, 0, NULL);
+    if (NT_SUCCESS(Status))
+        Status = BcmH4ReadVersion(Dev);
+    /* TODO: raise the link to the 3 Mbaud operational speed */
+    return Status;
+}
