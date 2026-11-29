@@ -244,7 +244,7 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     ConfigInfo->NumberOfBuses = 1;
     ConfigInfo->SynchronizationModel = StorSynchronizeFullDuplex;
     ConfigInfo->HwMSInterruptRoutine = NvmeHwMSInterrupt;
-    ConfigInfo->InterruptSynchronizationMode = InterruptSynchronizeAll;
+    ConfigInfo->InterruptSynchronizationMode = InterruptSynchronizePerMessage;
 
     return SP_RETURN_FOUND;
 }
