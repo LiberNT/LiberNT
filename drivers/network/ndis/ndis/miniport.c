@@ -332,6 +332,31 @@ NdisReturnPackets(
 
 #define MINI_RECEIVE_INLINE_BINDINGS 4
 
+BOOLEAN
+MiniHasReceiveBindings(
+    PLOGICAL_ADAPTER Adapter)
+{
+    PLIST_ENTRY Entry;
+    BOOLEAN Found = FALSE;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Adapter->NdisMiniportBlock.Lock, &OldIrql);
+    for (Entry = Adapter->ProtocolListHead.Flink;
+         Entry != &Adapter->ProtocolListHead && !Found;
+         Entry = Entry->Flink)
+    {
+        PADAPTER_BINDING Binding =
+            CONTAINING_RECORD(Entry, ADAPTER_BINDING, AdapterListEntry);
+
+        Found = Binding->ProtocolBinding != NULL &&
+                (Binding->ProtocolBinding->Chars.ReceivePacketHandler != NULL ||
+                 Binding->ProtocolBinding->Chars.ReceiveHandler != NULL);
+    }
+    KeReleaseSpinLock(&Adapter->NdisMiniportBlock.Lock, OldIrql);
+
+    return Found;
+}
+
 typedef struct _MINI_RECEIVE_BINDING_SNAPSHOT
 {
     PADAPTER_BINDING Binding;
