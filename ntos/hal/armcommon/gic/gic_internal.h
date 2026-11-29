@@ -915,6 +915,7 @@ ULONGLONG
 HalpReadCntvct(VOID)
 {
     ULONGLONG v;
+    ARM64_ISB();
     v = ARM64_READ_SYSREG(CNTVCT_EL0);
     return v;
 }
