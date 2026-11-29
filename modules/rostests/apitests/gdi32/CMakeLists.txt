@@ -71,6 +71,7 @@ list(APPEND SOURCE
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
+    PenDelete.c
     Rectangle.c
     RealizePalette.c
     ScreenRows.c
