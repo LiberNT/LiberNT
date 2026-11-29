@@ -766,6 +766,8 @@ KiArm64MeasureCpuClockHz(_In_ ULONG64 CounterFrequency)
 }
 
 ULONG64 KiArm64CpuClockHz[MAXIMUM_PROCESSORS];
+DECLSPEC_ALIGN(PAGE_SIZE) static ULONG64 KiArm64EmptyUserRoot[PAGE_SIZE / sizeof(ULONG64)];
+ULONGLONG KiArm64EmptyUserRootPhysical;
 
 VOID
 NTAPI
@@ -1296,9 +1298,20 @@ KiInitializeSystem(_Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock)
     if (ProcessorNumber == 0)
     {
         ULONG64 Cpacr;
+        ULONG64 EmptyRootPar;
 
         /* Read and publish the BSP hardware capability policy once. */
         Arm64CpuFeatures = KiArm64ReadCpuFeatures();
+
+        ASSERT(((ULONG_PTR)KiArm64EmptyUserRoot & (PAGE_SIZE - 1)) == 0);
+        RtlZeroMemory(KiArm64EmptyUserRoot, sizeof(KiArm64EmptyUserRoot));
+        ARM64_DSB(ISHST);
+        ARM64_AT(S1E1R, (ULONG_PTR)KiArm64EmptyUserRoot);
+        ARM64_ISB();
+        EmptyRootPar = ARM64_READ_SYSREG(PAR_EL1);
+        ASSERT((EmptyRootPar & 1) == 0);
+        if ((EmptyRootPar & 1) == 0)
+            KiArm64EmptyUserRootPhysical = EmptyRootPar & KI_ARM64_TTBR_ADDR_MASK;
 
         /*
          * PAN (Privileged Access Never):
