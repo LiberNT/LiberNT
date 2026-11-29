@@ -112,6 +112,19 @@ BcmH4ConfigureUart(
     return Status;
 }
 
+NTSTATUS
+BcmH4SetHostBaudRate(
+    _In_ PBCMH4_DEVICE Dev,
+    _In_ ULONG BaudRate)
+{
+    SERIAL_BAUD_RATE Baud;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Dev->Uart != NULL);
+    Baud.BaudRate = BaudRate;
+    return BcmH4Ioctl(Dev->Uart, IOCTL_SERIAL_SET_BAUD_RATE, &Baud, sizeof(Baud));
+}
+
 static
 VOID
 NTAPI

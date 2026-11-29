@@ -18,6 +18,7 @@
 
 #define BCMH4_TAG                   'h4cB'
 #define BCMH4_UART_BAUD             115200
+#define BCMH4_UART_OPER_BAUD        3000000
 #define BCMH4_READ_TIMEOUT_MS       20
 #define BCMH4_COMMAND_TIMEOUT_MS    3000
 #define BCMH4_MINIDRIVER_DELAY_MS   50
@@ -35,6 +36,7 @@
 #define BCMH4_OP_RESET              0x0C03
 #define BCMH4_OP_READ_LOCAL_VERSION 0x1001
 #define BCMH4_OP_DOWNLOAD_MINIDRV   0xFC2E
+#define BCMH4_OP_UPDATE_BAUDRATE    0xFC18
 
 #define BCMH4_FIRMWARE_PATH         L"\\SystemRoot\\System32\\drivers\\broadcom\\BCM4345C0.hcd"
 #define BCMH4_FIRMWARE_MAX_SIZE     (256 * 1024)
@@ -131,6 +133,11 @@ BcmH4HciCommand(
 NTSTATUS
 BcmH4InitializeController(
     _In_ PBCMH4_DEVICE Dev);
+
+NTSTATUS
+BcmH4SetHostBaudRate(
+    _In_ PBCMH4_DEVICE Dev,
+    _In_ ULONG BaudRate);
 
 VOID
 BcmH4DeliverPackets(
