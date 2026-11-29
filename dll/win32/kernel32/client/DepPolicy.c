@@ -109,9 +109,7 @@ VOID
 WINAPI
 FlushProcessWriteBuffers(VOID)
 {
-    MemoryBarrier();
-    (VOID)NtFlushInstructionCache(NtCurrentProcess(), NULL, 0);
-    MemoryBarrier();
+    NtFlushProcessWriteBuffers();
 }
 
 VOID

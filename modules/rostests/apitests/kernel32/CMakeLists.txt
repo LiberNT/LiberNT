@@ -88,6 +88,7 @@ list(APPEND SOURCE
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c
+    FlushProcessWriteBuffers.c
     FormatMessage.c
     GetComputerNameEx.c
     GetCPInfo.c
