@@ -936,6 +936,7 @@ typedef struct _CYW_ADAPTER
     BOOLEAN FirmwareSupplicant;
     BOOLEAN FirmwareHandshakeComplete;
     BOOLEAN FirmwareSupplicantSupported;
+    BOOLEAN FirmwareSaeSupported;
     BOOLEAN PortAuthorized;
     PNDIS_OID_REQUEST PendingConnectOid;
 

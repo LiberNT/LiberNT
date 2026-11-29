@@ -1611,6 +1611,10 @@ CywOidSet(
             {
                 return NDIS_STATUS_NOT_SUPPORTED;
             }
+            if (Algorithm == DOT11_AUTH_ALGO_WPA3_SAE && !Adapter->FirmwareSaeSupported)
+            {
+                return NDIS_STATUS_NOT_SUPPORTED;
+            }
             NdisAcquireSpinLock(&Adapter->Lock);
             Adapter->AuthAlgorithm = Algorithm;
             NdisReleaseSpinLock(&Adapter->Lock);
