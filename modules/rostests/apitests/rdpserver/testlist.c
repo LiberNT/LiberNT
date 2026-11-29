@@ -17,6 +17,7 @@ extern void func_PasswordMemory(void);
 extern void func_PipeSquat(void);
 extern void func_PreAuthSession(void);
 extern void func_RemoteLogonType(void);
+extern void func_SameUser(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
 extern void func_VideoDetect(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "PipeSquat", func_PipeSquat },
     { "PreAuthSession", func_PreAuthSession },
     { "RemoteLogonType", func_RemoteLogonType },
+    { "SameUser", func_SameUser },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },
     { "VideoDetect", func_VideoDetect },
