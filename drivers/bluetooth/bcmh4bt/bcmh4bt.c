@@ -238,7 +238,7 @@ BcmH4ReadPlatformAddress(
     if (!NT_SUCCESS(Status) || Returned < sizeof(ACPI_EVAL_OUTPUT_BUFFER) ||
         Output->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE || Output->Count < 2)
     {
-        DPRINT1("BCMH4BT: no platform address in _DSD (0x%08lx)\n", Status);
+        DPRINT("BCMH4BT: no platform address in _DSD (0x%08lx)\n", Status);
         return;
     }
 
@@ -274,7 +274,7 @@ BcmH4ReadPlatformAddress(
         }
         break;
     }
-    DPRINT1("BCMH4BT: %s platform address\n", Dev->HavePlatformAddress ? "valid" : "no valid");
+    DPRINT("BCMH4BT: %s platform address\n", Dev->HavePlatformAddress ? "valid" : "no valid");
 }
 
 static
@@ -650,7 +650,7 @@ BcmH4CreatePdo(
     }
     Dev->Child = Child;
     IoInvalidateDeviceRelations(WdfDeviceWdmGetPhysicalDevice(Dev->Device), BusRelations);
-    DPRINT1("BCMH4BT: radio ready\n");
+    DPRINT("BCMH4BT: radio ready\n");
     return STATUS_SUCCESS;
 }
 
