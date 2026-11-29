@@ -2497,6 +2497,7 @@ TestSection(void)
     SectionImageWindow();
     SectionImageWindowTopDown();
     SectionExecCleanFrames();
+    SectionCacheViewPrefault();
 }
 
 static void
