@@ -130,6 +130,31 @@ KiArm64InterruptDispatchOnIsrStack:
  * complete nonvolatile Q8-Q15 bank in the trap-owned buffer so the context
  * helpers can still materialize a complete CONTEXT when requested.
  */
+.equ KI_ARM64_BHB_LOOP_MASK,          0xFFFF
+.equ KI_ARM64_BHB_FIRMWARE_BIT,       17
+.equ KI_ARM64_BHB_FIRMWARE_HVC_BIT,   18
+
+.macro ARM64_CLEAR_BRANCH_HISTORY Xreg, Wreg
+    adrp \Xreg, KiArm64BhbMitigation
+    ldr \Wreg, [\Xreg, :lo12:KiArm64BhbMitigation]
+    cbz \Wreg, .Lbhb_done\@
+    tbz \Wreg, #KI_ARM64_BHB_FIRMWARE_BIT, .Lbhb_local\@
+    bl KiArm64BranchHistoryFirmwareWorkaround
+.Lbhb_local\@:
+    and \Wreg, \Wreg, #KI_ARM64_BHB_LOOP_MASK
+    cbz \Wreg, .Lbhb_clear\@
+.Lbhb_loop\@:
+    b .Lbhb_next\@
+.Lbhb_next\@:
+    subs \Wreg, \Wreg, #1
+    b.ne .Lbhb_loop\@
+.Lbhb_clear\@:
+    hint #22
+    dsb nsh
+    isb
+.Lbhb_done\@:
+.endm
+
 .macro ARM64_SAVE_SERVICE_NEON Base, Offset
     add x9, \Base, #\Offset
     stp q8,  q9,  [x9, #0x080]
@@ -607,6 +632,7 @@ KiArm64UserServiceEntry:
     str x29, [sp, #TfFp]
     .seh_save_reg x29, TfFp
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x19, w19
     stp x0, x1, [sp, #TfX0]
     stp x2, x3, [sp, #TfX2]
     stp x4, x5, [sp, #TfX4]
@@ -936,6 +962,7 @@ KiArm64PermVectorSyncLowerA64_Handler:
     add x29, sp, #64
     .seh_add_fp 64
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x9, w9
 
     mov w1, #8                    /* Vector ID in x1, preserving x0 */
     bl KiArm64SyncVectorCommon
@@ -959,6 +986,7 @@ KiArm64PermVectorSyncLowerA32_Handler:
     add x29, sp, #64
     .seh_add_fp 64
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x9, w9
     mov w1, #12                   /* Vector ID in x1, preserving x0 */
     bl KiArm64SyncVectorCommon
     brk #0xf001
@@ -1033,6 +1061,7 @@ KiArm64PermVectorSErrorLowerA64_Handler:
     add x29, sp, #64
     .seh_add_fp 64
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x9, w9
     mov w1, #11                   /* Vector ID in x1, preserving x0 */
     bl KiArm64SyncVectorCommon
     brk #0xf001
@@ -1055,6 +1084,7 @@ KiArm64PermVectorSErrorLowerA32_Handler:
     add x29, sp, #64
     .seh_add_fp 64
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x9, w9
     mov w1, #15                   /* Vector ID in x1, preserving x0 */
     bl KiArm64SyncVectorCommon
     brk #0xf001
@@ -1361,6 +1391,7 @@ KiArm64PermVectorIrqLowerA64_Handler:
     stp x29, x30, [sp, #0xB0]
     .seh_save_fplr 0xB0
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x20, w20
     mrs x20, elr_el1
     mrs x21, spsr_el1
     stp x20, x21, [sp, #0xC0]
@@ -1437,6 +1468,7 @@ KiArm64PermVectorFiqLowerA64_Handler:
     stp x29, x30, [sp, #0xB0]
     .seh_save_fplr 0xB0
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x20, w20
     mrs x20, elr_el1
     mrs x21, spsr_el1
     stp x20, x21, [sp, #0xC0]
@@ -1513,6 +1545,7 @@ KiArm64PermVectorIrqLowerA32_Handler:
     stp x29, x30, [sp, #0xB0]
     .seh_save_fplr 0xB0
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x20, w20
     mrs x20, elr_el1
     mrs x21, spsr_el1
     stp x20, x21, [sp, #0xC0]
@@ -1584,6 +1617,7 @@ KiArm64PermVectorFiqLowerA32_Handler:
     stp x29, x30, [sp, #0xB0]
     .seh_save_fplr 0xB0
     .seh_endprologue
+    ARM64_CLEAR_BRANCH_HISTORY x20, w20
     mrs x20, elr_el1
     mrs x21, spsr_el1
     stp x20, x21, [sp, #0xC0]
@@ -1664,6 +1698,34 @@ KiArm64PermVectorFiqLowerA32_Handler:
  * alignment to ensure VBAR_EL1 requirements are met (bits [10:0] must be 0).
  * ============================================================================
  */
+
+    .seh_proc KiArm64BranchHistoryFirmwareWorkaround
+KiArm64BranchHistoryFirmwareWorkaround:
+    sub sp, sp, #32
+    .seh_stackalloc 32
+    stp x0, x1, [sp]
+    .seh_nop
+    stp x2, x3, [sp, #16]
+    .seh_nop
+    .seh_endprologue
+    adrp x1, KiArm64BhbMitigation
+    ldr w1, [x1, :lo12:KiArm64BhbMitigation]
+    mov w0, #0x3FFF
+    movk w0, #0x8000, lsl #16
+    tbnz w1, #KI_ARM64_BHB_FIRMWARE_HVC_BIT, 1f
+    smc #0
+    b 2f
+1:
+    hvc #0
+2:
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp]
+    .seh_startepilogue
+    add sp, sp, #32
+    .seh_stackalloc 32
+    .seh_endepilogue
+    ret
+    .seh_endproc
 
     .section .pvec, "ax"
     .balign 2048   /* Ensure 2048-byte alignment for VBAR_EL1 */

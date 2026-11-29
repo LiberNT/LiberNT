@@ -420,19 +420,140 @@ static BOOLEAN KiArm64BranchPredictorHardening[MAXIMUM_PROCESSORS];
 
 extern BOOLEAN NTAPI HalArm64QueryBranchPredictorWorkaround(VOID);
 extern VOID NTAPI HalArm64InvokeBranchPredictorWorkaround(VOID);
+extern BOOLEAN NTAPI HalArm64QueryBranchHistoryWorkaround(_Out_ PBOOLEAN UseHvc);
+
+#define KI_ARM64_BHB_LOOP_MASK      0xFFFFUL
+#define KI_ARM64_BHB_CLEAR          0x10000UL
+#define KI_ARM64_BHB_FIRMWARE       0x20000UL
+#define KI_ARM64_BHB_FIRMWARE_HVC   0x40000UL
+
+volatile LONG KiArm64BhbMitigation;
+
+static
+ULONG
+KiArm64ArmPartNumber(
+    _In_ ULONG64 Midr)
+{
+    if (((Midr >> 24) & 0xFF) != 0x41)
+        return 0;
+    return (ULONG)((Midr >> 4) & 0xFFF);
+}
+
+static
+BOOLEAN
+KiArm64BranchTargetInjectionUnaffected(
+    _In_ ULONG64 Midr)
+{
+    switch (KiArm64ArmPartNumber(Midr))
+    {
+        case 0xD03:
+        case 0xD04:
+        case 0xD05:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static
+BOOLEAN
+KiArm64BranchHistoryNeedsFirmware(
+    _In_ ULONG64 Midr)
+{
+    switch (KiArm64ArmPartNumber(Midr))
+    {
+        case 0xD09:
+        case 0xD0A:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
+static
+ULONG
+KiArm64BranchHistoryLoopCount(
+    _In_ ULONG64 Midr)
+{
+    switch ((ULONG)(((Midr >> 24) & 0xFF) << 12) | (ULONG)((Midr >> 4) & 0xFFF))
+    {
+        case 0x41D07:
+        case 0x41D08:
+            return 8;
+        case 0xC0AC3:
+            return 11;
+        case 0x41D0B:
+        case 0x41D0C:
+        case 0x41D0D:
+        case 0x41D0E:
+        case 0x48D02:
+        case 0x51804:
+            return 24;
+        case 0x41D40:
+        case 0x41D41:
+        case 0x41D42:
+        case 0x41D44:
+        case 0x41D47:
+        case 0x41D48:
+        case 0x41D49:
+        case 0x41D4B:
+        case 0x41D4C:
+        case 0x48D01:
+            return 32;
+        case 0x41D4D:
+        case 0x41D81:
+        case 0x41D89:
+            return 38;
+        case 0x41D4E:
+        case 0x41D4F:
+            return 132;
+        default:
+            return 0;
+    }
+}
 
 VOID
 NTAPI
 KiArm64InitializeBranchPredictorHardening(VOID)
 {
     ULONG Processor = KeGetCurrentProcessorNumber();
+    ULONG64 Midr = ARM64_READ_SYSREG(MIDR_EL1);
     ULONG64 Pfr0 = ARM64_READ_SYSREG(ID_AA64PFR0_EL1);
+    ULONG64 Mmfr1 = ARM64_READ_SYSREG(ID_AA64MMFR1_EL1);
+    ULONG64 Isar2 = ARM64_READ_SYSREG(ID_AA64ISAR2_EL1);
+    ULONG Mitigation = 0;
+    ULONG Current, Merged;
+    BOOLEAN UseHvc;
 
     ASSERT(Processor < MAXIMUM_PROCESSORS);
     if (Processor >= MAXIMUM_PROCESSORS)
         return;
     KiArm64BranchPredictorHardening[Processor] =
-        (((Pfr0 >> 56) & 0xF) == 0) && HalArm64QueryBranchPredictorWorkaround();
+        (((Pfr0 >> 56) & 0xF) == 0) &&
+        !KiArm64BranchTargetInjectionUnaffected(Midr) &&
+        HalArm64QueryBranchPredictorWorkaround();
+
+    if (((Mmfr1 >> 60) & 0xF) == 0)
+    {
+        Mitigation = KiArm64BranchHistoryLoopCount(Midr);
+        if (((Isar2 >> 28) & 0xF) == 1)
+            Mitigation |= KI_ARM64_BHB_CLEAR;
+        if (KiArm64BranchHistoryNeedsFirmware(Midr) && HalArm64QueryBranchHistoryWorkaround(&UseHvc))
+            Mitigation |= KI_ARM64_BHB_FIRMWARE | (UseHvc ? KI_ARM64_BHB_FIRMWARE_HVC : 0);
+    }
+    ASSERT((Mitigation & KI_ARM64_BHB_LOOP_MASK) <= 132);
+
+    for (;;)
+    {
+        Current = (ULONG)KiArm64BhbMitigation;
+        Merged = (Current | Mitigation) & ~KI_ARM64_BHB_LOOP_MASK;
+        Merged |= max(Current & KI_ARM64_BHB_LOOP_MASK, Mitigation & KI_ARM64_BHB_LOOP_MASK);
+        if (Merged == Current ||
+            (ULONG)InterlockedCompareExchange(&KiArm64BhbMitigation, (LONG)Merged, (LONG)Current) == Current)
+            break;
+    }
+    ASSERT(((ULONG)KiArm64BhbMitigation & Mitigation & ~KI_ARM64_BHB_LOOP_MASK) == (Mitigation & ~KI_ARM64_BHB_LOOP_MASK));
+    ASSERT(((ULONG)KiArm64BhbMitigation & KI_ARM64_BHB_LOOP_MASK) >= (Mitigation & KI_ARM64_BHB_LOOP_MASK));
 }
 static ULONG KiArm64AsidGenerationSeen[MAXIMUM_PROCESSORS];
 static BOOLEAN KiArm64AsidsDisabled;
