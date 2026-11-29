@@ -1420,6 +1420,7 @@ KiInitializeSystem(_Inout_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 
         LocalFeatures = KiArm64ReadCpuFeatures();
         KiArm64ValidateProcessorFeatures(ProcessorNumber, LocalFeatures);
+        KiArm64InitializeBranchPredictorHardening();
 
         /*
          * Match BSP alignment policy. Ordinary unaligned data accesses are

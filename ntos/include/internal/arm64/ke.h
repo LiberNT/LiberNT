@@ -455,6 +455,10 @@ KiResolveUserDispatcherAddress(
 
 extern ULONGLONG KiArm64EmptyUserRootPhysical;
 
+VOID
+NTAPI
+KiArm64InitializeBranchPredictorHardening(VOID);
+
 FORCEINLINE
 ULONGLONG
 KiArm64KernelTtbrBase(

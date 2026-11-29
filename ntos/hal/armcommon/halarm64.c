@@ -2563,6 +2563,35 @@ HalpPsciCall(
     }
 }
 
+#define HALP_PSCI_VERSION                 0x84000000ULL
+#define HALP_PSCI_FEATURES                0x8400000AULL
+#define HALP_SMCCC_VERSION                0x80000000ULL
+#define HALP_SMCCC_ARCH_FEATURES          0x80000001ULL
+#define HALP_SMCCC_ARCH_WORKAROUND_1      0x80008000ULL
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchPredictorWorkaround(VOID)
+{
+    if (!HalpArm64PsciInfo.Present)
+        return FALSE;
+    if (HalpPsciCall(HALP_PSCI_VERSION, 0, 0, 0) < 0x10000)
+        return FALSE;
+    if (HalpPsciCall(HALP_PSCI_FEATURES, HALP_SMCCC_VERSION, 0, 0) != PSCI_SUCCESS)
+        return FALSE;
+    if (HalpPsciCall(HALP_SMCCC_VERSION, 0, 0, 0) < 0x10001)
+        return FALSE;
+    return HalpPsciCall(HALP_SMCCC_ARCH_FEATURES, HALP_SMCCC_ARCH_WORKAROUND_1, 0, 0) == 0;
+}
+
+VOID
+NTAPI
+HalArm64InvokeBranchPredictorWorkaround(VOID)
+{
+    ASSERT(HalpArm64PsciInfo.Present);
+    (VOID)HalpPsciCall(HALP_SMCCC_ARCH_WORKAROUND_1, 0, 0, 0);
+}
+
 /*
  * PSCI SYSTEM_RESET - reset the entire system.
  * This function does not return on success.
