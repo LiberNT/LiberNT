@@ -5,6 +5,7 @@ extern void func_Avc420(void);
 extern void func_BitmapUpdate(void);
 extern void func_ClearCodec(void);
 extern void func_ControllerMode(void);
+extern void func_ControllerSecret(void);
 extern void func_Cookie(void);
 extern void func_Experience(void);
 extern void func_FrameMove(void);
@@ -24,6 +25,7 @@ const struct test winetest_testlist[] =
     { "BitmapUpdate", func_BitmapUpdate },
     { "ClearCodec", func_ClearCodec },
     { "ControllerMode", func_ControllerMode },
+    { "ControllerSecret", func_ControllerSecret },
     { "Cookie", func_Cookie },
     { "Experience", func_Experience },
     { "FrameMove", func_FrameMove },
