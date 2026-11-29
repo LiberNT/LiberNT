@@ -44,6 +44,37 @@ CheckFeature(
     ok(!Present == !Expected, "IsProcessorFeaturePresent(%lu) is %d, expected %d\n", Feature, Present, Expected);
 }
 
+static
+VOID
+CheckRegisterValues(
+    _In_ HKEY Key)
+{
+    static const PCWSTR Names[] =
+    {
+        L"CP 4000", L"CP 4020", L"CP 4021", L"CP 4028", L"CP 4029", L"CP 402C", L"CP 402D", L"CP 4030",
+        L"CP 4031", L"CP 4032", L"CP 4038", L"CP 4039", L"CP 403A", L"CP 4080", L"CP 4081", L"CP 4100",
+        L"CP 4510", L"CP 5801",
+    };
+    ULONG64 Value;
+    DWORD Size, Type;
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        Size = sizeof(Value);
+        Type = 0;
+        ok(RegQueryValueExW(Key, Names[Index], NULL, &Type, (PBYTE)&Value, &Size) == ERROR_SUCCESS &&
+           Type == REG_QWORD && Size == sizeof(Value),
+           "%ls is missing or not a REG_QWORD (type %lu, size %lu)\n", Names[Index], Type, Size);
+    }
+
+    ok(ReadCpuRegister(Key, L"CP 4080") & 1, "CP 4080 (SCTLR_EL1) does not have M set\n");
+    ok(ReadCpuRegister(Key, L"CP 4510") != 0, "CP 4510 (MAIR_EL1) is zero\n");
+    ok(Field(ReadCpuRegister(Key, L"CP 4028"), 0) >= 6, "CP 4028 (ID_AA64DFR0_EL1) DebugVer is below Armv8\n");
+    trace("SCTLR_EL1 0x%llx MAIR_EL1 0x%llx ID_AA64DFR0 0x%llx\n", ReadCpuRegister(Key, L"CP 4080"),
+          ReadCpuRegister(Key, L"CP 4510"), ReadCpuRegister(Key, L"CP 4028"));
+}
+
 START_TEST(ProcessorFeatures)
 {
     static const ULONG X86Features[] =
@@ -72,6 +103,7 @@ START_TEST(ProcessorFeatures)
     Isar0 = ReadCpuRegister(Key, L"CP 4030");
     Isar1 = ReadCpuRegister(Key, L"CP 4031");
     Mmfr2 = ReadCpuRegister(Key, L"CP 403A");
+    CheckRegisterValues(Key);
     RegCloseKey(Key);
     ok(Isar0 != 0, "CP 4030 (ID_AA64ISAR0_EL1) is missing\n");
     trace("ID_AA64PFR0 0x%llx ID_AA64ISAR0 0x%llx ID_AA64ISAR1 0x%llx ID_AA64MMFR2 0x%llx\n", Pfr0, Isar0, Isar1, Mmfr2);
