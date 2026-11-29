@@ -1184,6 +1184,68 @@ NtfsIsDirectoryIndexName(
     return RtlEqualUnicodeString(&StreamName, &IndexName, TRUE);
 }
 
+C_ASSERT(FIELD_OFFSET(StreamContextBlock, PagingIoResource) ==
+         FIELD_OFFSET(StreamContextBlock, MainResource) + sizeof(ERESOURCE));
+C_ASSERT(FIELD_OFFSET(StreamContextBlock, HeaderMutex) ==
+         FIELD_OFFSET(StreamContextBlock, PagingIoResource) + sizeof(ERESOURCE));
+
+/*
+ * Stream contexts are recycled through a per-volume lookaside list with their
+ * two resources kept initialized, so an open and its close do not initialize
+ * and delete resources each time.
+ */
+PVOID
+NTAPI
+NtfsAllocateStreamContext(
+    _In_ POOL_TYPE PoolType,
+    _In_ SIZE_T NumberOfBytes,
+    _In_ ULONG Tag)
+{
+    PStreamContextBlock StreamCB;
+
+    ASSERT(NumberOfBytes == sizeof(StreamContextBlock));
+    StreamCB = ExAllocatePoolZero(PoolType, NumberOfBytes, Tag);
+    if (!StreamCB)
+        return NULL;
+    if (!NT_SUCCESS(ExInitializeResourceLite(&StreamCB->MainResource)))
+    {
+        ExFreePoolWithTag(StreamCB, Tag);
+        return NULL;
+    }
+    if (!NT_SUCCESS(ExInitializeResourceLite(&StreamCB->PagingIoResource)))
+    {
+        ExDeleteResourceLite(&StreamCB->MainResource);
+        ExFreePoolWithTag(StreamCB, Tag);
+        return NULL;
+    }
+    return StreamCB;
+}
+
+VOID
+NTAPI
+NtfsFreeStreamContext(
+    _In_ PVOID Buffer)
+{
+    PStreamContextBlock StreamCB = Buffer;
+
+    ExDeleteResourceLite(&StreamCB->MainResource);
+    ExDeleteResourceLite(&StreamCB->PagingIoResource);
+    ExFreePool(StreamCB);
+}
+
+static
+VOID
+NtfsResetStreamContext(
+    _Out_ PStreamContextBlock StreamCB)
+{
+    ASSERT(!ExIsResourceAcquiredSharedLite(&StreamCB->MainResource));
+    ASSERT(!ExIsResourceAcquiredSharedLite(&StreamCB->PagingIoResource));
+    RtlZeroMemory(StreamCB, FIELD_OFFSET(StreamContextBlock, MainResource));
+    RtlZeroMemory(&StreamCB->HeaderMutex, sizeof(*StreamCB) - FIELD_OFFSET(StreamContextBlock, HeaderMutex));
+    ExReinitializeResourceLite(&StreamCB->MainResource);
+    ExReinitializeResourceLite(&StreamCB->PagingIoResource);
+}
+
 PStreamContextBlock
 NtfsReferenceStreamContext(
     _In_ PVolumeContextBlock VolCB,
@@ -1243,14 +1305,13 @@ NtfsReferenceStreamContext(
         }
     }
 
-    StreamCB = (PStreamContextBlock)ExAllocatePoolZero(NonPagedPoolNx,
-                                                        sizeof(*StreamCB),
-                                                        TAG_NTFS);
+    StreamCB = (PStreamContextBlock)ExAllocateFromNPagedLookasideList(&VolCB->StreamLookaside);
     if (!StreamCB)
     {
         ExReleaseFastMutex(&VolCB->StreamListMutex);
         return NULL;
     }
+    NtfsResetStreamContext(StreamCB);
 
     if (StreamName.Length != 0)
     {
@@ -1262,7 +1323,7 @@ NtfsReferenceStreamContext(
                                          TAG_NTFS);
         if (!StreamCB->RequestedStream.Buffer)
         {
-            ExFreePool(StreamCB);
+            ExFreeToNPagedLookasideList(&VolCB->StreamLookaside, StreamCB);
             ExReleaseFastMutex(&VolCB->StreamListMutex);
             return NULL;
         }
@@ -1281,23 +1342,6 @@ NtfsReferenceStreamContext(
     StreamCB->ReferenceCount = 1;
     InitializeListHead(&StreamCB->NativeScb.CcbList);
     InitializeListHead(&StreamCB->NativeScb.ChildLcbList);
-    if (!NT_SUCCESS(ExInitializeResourceLite(&StreamCB->MainResource)))
-    {
-        if (StreamCB->RequestedStream.Buffer)
-            ExFreePool(StreamCB->RequestedStream.Buffer);
-        ExFreePool(StreamCB);
-        ExReleaseFastMutex(&VolCB->StreamListMutex);
-        return NULL;
-    }
-    if (!NT_SUCCESS(ExInitializeResourceLite(&StreamCB->PagingIoResource)))
-    {
-        ExDeleteResourceLite(&StreamCB->MainResource);
-        if (StreamCB->RequestedStream.Buffer)
-            ExFreePool(StreamCB->RequestedStream.Buffer);
-        ExFreePool(StreamCB);
-        ExReleaseFastMutex(&VolCB->StreamListMutex);
-        return NULL;
-    }
     KeInitializeEvent(&StreamCB->DirectExtendDone, NotificationEvent, TRUE);
     ExInitializeFastMutex(&StreamCB->HeaderMutex);
     FsRtlSetupAdvancedHeader(&StreamCB->CommonFCBHeader, &StreamCB->HeaderMutex);
@@ -1350,11 +1394,9 @@ NtfsDereferenceStreamContext(
         ASSERT(IsListEmpty(&StreamCB->NativeScb.CcbList));
         ASSERT(IsListEmpty(&StreamCB->NativeScb.ChildLcbList));
         FsRtlUninitializeFileLock(&StreamCB->FileLock);
-        ExDeleteResourceLite(&StreamCB->MainResource);
-        ExDeleteResourceLite(&StreamCB->PagingIoResource);
         if (StreamCB->RequestedStream.Buffer)
             ExFreePool(StreamCB->RequestedStream.Buffer);
-        ExFreePool(StreamCB);
+        ExFreeToNPagedLookasideList(&VolCB->StreamLookaside, StreamCB);
     }
 }
 
