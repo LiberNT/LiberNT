@@ -21,6 +21,7 @@ root = pathlib.Path(args.root)
 src = kt.Sources(args.root)
 src.text['trapc.c'] = (root / 'ntos/ke/arm64/trapc.c').read_text()
 src.text['pte.c'] = (root / 'ntos/mm/arch/arm64/pte.c').read_text()
+src.text['kvashadow.c'] = (root / 'ntos/mm/arch/arm64/kvashadow.c').read_text()
 vectors = (root / 'ntos/ke/arm64/trapvec.S').read_text()
 trapret = (root / 'ntos/ke/arm64/trapret.S').read_text()
 
@@ -42,8 +43,8 @@ def definitions(file, names):
 
 
 detect = definitions('trapc.c', ('KiArm64CorePart', 'KiArm64MeltdownSafeCore', 'KiArm64CpuNeedsKvaShadow'))
-walk = definitions('pte.c', ('MiArm64ForceKernelNonGlobal', 'MiArchPteMakeTable', 'MiArchPteBlockToPage',
-                             'MiArm64SetTableNonGlobal', 'MiArm64MakeKernelMappingsNonGlobal', 'MiArm64BuildKvaShadow'))
+walk = definitions('pte.c', ('MiArm64ForceKernelNonGlobal', 'MiArchPteMakeTable', 'MiArchPteBlockToPage'))
+walk += definitions('kvashadow.c', ('MiArm64SetTableNonGlobal', 'MiArm64MakeKernelMappingsNonGlobal', 'MiArm64BuildKvaShadow'))
 defines = '\n'.join(re.findall(r'^#define A64_\w+ (?:.*\\\n)*.*$', src.text['pte.c'], re.M))
 
 # Static checks: every lower-EL slot of the trampoline table switches TTBR1 first, and every EL0 return goes through the KVA-aware tails.
