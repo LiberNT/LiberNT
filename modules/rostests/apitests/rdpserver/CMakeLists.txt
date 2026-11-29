@@ -6,7 +6,7 @@ if(NOT RDPSERVER_FROM_SOURCE)
     endif()
 endif()
 
-add_executable(rdpserver_apitest Avc420.c BitmapUpdate.c ClearCodec.c ControllerMode.c Cookie.c Experience.c FrameMove.c GfxBatch.c GfxStartup.c OpenH264.c OtherUser.c PipeSquat.c rdpclient.c VideoDetect.c Zgfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/clearenc.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/framemove.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/gfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/experience.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/videodetect.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/cookie.c testlist.c)
+add_executable(rdpserver_apitest Avc420.c BitmapUpdate.c ClearCodec.c ControllerMode.c Cookie.c Experience.c FrameMove.c GfxBatch.c GfxStartup.c OpenH264.c OtherUser.c PasswordMemory.c PipeSquat.c rdpclient.c VideoDetect.c Zgfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/clearenc.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/framemove.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/gfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/experience.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/videodetect.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/cookie.c testlist.c)
 target_include_directories(rdpserver_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
 target_compile_definitions(rdpserver_apitest PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)
