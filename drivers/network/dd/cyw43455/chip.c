@@ -1662,7 +1662,24 @@ CywChipConfigureFirmware(
         DPRINT1("CYW: firmware SAE %s\n", Adapter->FirmwareSaeSupported ? "available" : "unavailable");
     }
 
-    /* FIXME: the NVRAM template's macaddr is the same on every board; no per-board Wi-Fi address source yet */
+    if (Adapter->Pcie == NULL)
+    {
+        UCHAR PlatformAddress[CYW_ADDRESS_LENGTH];
+
+        if (CywSdioQueryPlatformAddress(Adapter, PlatformAddress))
+        {
+            Status = CywFilIovarSet(Adapter, "cur_etheraddr", PlatformAddress, CYW_ADDRESS_LENGTH);
+            DPRINT1("CYW: platform address %02x:%02x:%02x:%02x:%02x:%02x: 0x%08lx\n", PlatformAddress[0],
+                    PlatformAddress[1], PlatformAddress[2], PlatformAddress[3], PlatformAddress[4],
+                    PlatformAddress[5], Status);
+        }
+        else
+        {
+            /* FIXME: without a platform local-mac-address the NVRAM template address is used */
+            DPRINT1("CYW: no platform address, keeping the NVRAM address\n");
+        }
+    }
+
     Status = CywFilIovarGet(Adapter, "cur_etheraddr",
                             Adapter->CurrentAddress, CYW_ADDRESS_LENGTH);
     if (!NT_SUCCESS(Status))
