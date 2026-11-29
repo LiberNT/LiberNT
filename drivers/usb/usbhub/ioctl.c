@@ -44,7 +44,7 @@ static NTSTATUS USBH_ForwardDumpInterfaceRequest(_In_ PUSBHUB_PORT_PDO_EXTENSION
         Status = IoStatus.Status;
     }
     if (!NT_SUCCESS(Status))
-        DPRINT1("USBHUB: USBPORT dump interface request failed (0x%08lx)\n", Status);
+        DPRINT("USBHUB: USBPORT dump interface request failed (0x%08lx)\n", Status);
 
     return Status;
 }

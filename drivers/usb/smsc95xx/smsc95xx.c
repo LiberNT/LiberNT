@@ -3884,7 +3884,7 @@ SmscMiniportInitializeEx(
         goto Cleanup;
     }
 
-    DPRINT1("SMSC95XX: VID %04x PID %04x ID_REV %08lx initialized, MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
+    DPRINT("SMSC95XX: VID %04x PID %04x ID_REV %08lx initialized, MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
             Adapter->DeviceDescriptor->idVendor,
             Adapter->DeviceDescriptor->idProduct,
             Adapter->DeviceIdRevision,
