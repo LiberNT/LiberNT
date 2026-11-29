@@ -10,6 +10,7 @@
 
 extern void func_capturestream(void);
 extern void func_deviceenum(void);
+extern void func_deviceremoval(void);
 extern void func_devicetopology(void);
 extern void func_endpointvolume(void);
 extern void func_exclusivestream(void);
@@ -27,6 +28,7 @@ const struct test winetest_testlist[] =
 {
     { "capturestream", func_capturestream },
     { "deviceenum", func_deviceenum },
+    { "deviceremoval", func_deviceremoval },
     { "devicetopology", func_devicetopology },
     { "endpointvolume", func_endpointvolume },
     { "exclusivestream", func_exclusivestream },
