@@ -11,6 +11,7 @@ extern void func_FrameMove(void);
 extern void func_GfxBatch(void);
 extern void func_GfxStartup(void);
 extern void func_OpenH264(void);
+extern void func_OtherUser(void);
 extern void func_VideoDetect(void);
 extern void func_Zgfx(void);
 
@@ -26,6 +27,7 @@ const struct test winetest_testlist[] =
     { "GfxBatch", func_GfxBatch },
     { "GfxStartup", func_GfxStartup },
     { "OpenH264", func_OpenH264 },
+    { "OtherUser", func_OtherUser },
     { "VideoDetect", func_VideoDetect },
     { "Zgfx", func_Zgfx },
     { 0, 0 }
