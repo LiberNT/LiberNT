@@ -74,14 +74,33 @@ Failure:
     return FALSE;
 }
 
+/*
+ * A queue whose completion message interrupts the processor that submits to it lets the
+ * completion run where the requester waits.
+ */
 PNVME_QUEUE
-NvmeSelectQueue(_In_ PNVME_DEVICE_EXTENSION Device)
+NvmeSelectQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb)
 {
 #if (NTDDI_VERSION >= NTDDI_WIN7)
     ULONG Processor = KeGetCurrentProcessorNumberEx(NULL);
 #else
     ULONG Processor = KeGetCurrentProcessorNumber();
 #endif
+
+    if (Device->MessageRanges)
+    {
+        STARTIO_PERFORMANCE_PARAMETERS Perf;
+
+        RtlZeroMemory(&Perf, sizeof(Perf));
+        Perf.Version = STOR_PERF_VERSION_2;
+        Perf.Size = sizeof(Perf);
+        if (StorPortGetStartIoPerfParams(Device, Srb, &Perf) == STOR_STATUS_SUCCESS &&
+            Perf.MessageNumber != 0 && Perf.MessageNumber <= Device->IoQueueCount)
+        {
+            ASSERT(Device->IoQueues[Perf.MessageNumber - 1].Vector == Perf.MessageNumber);
+            return &Device->IoQueues[Perf.MessageNumber - 1];
+        }
+    }
 
     return &Device->IoQueues[Processor % Device->IoQueueCount];
 }
