@@ -975,6 +975,7 @@ MINIPORT_OID_REQUEST             CywMiniportOidRequest;
 MINIPORT_CANCEL_OID_REQUEST      CywMiniportCancelOidRequest;
 
 NTSTATUS CywSdioOpen(_In_ PCYW_ADAPTER Adapter);
+BOOLEAN CywSdioQueryPlatformAddress(_In_ PCYW_ADAPTER Adapter, _Out_writes_(CYW_ADDRESS_LENGTH) PUCHAR Address);
 VOID CywSdioClose(_In_ PCYW_ADAPTER Adapter);
 NTSTATUS CywSdioReadByte(_In_ PCYW_ADAPTER Adapter, _In_ UCHAR Function, _In_ ULONG Address, _Out_ PUCHAR Value);
 NTSTATUS CywSdioWriteByte(_In_ PCYW_ADAPTER Adapter, _In_ UCHAR Function, _In_ ULONG Address, _In_ UCHAR Value);
