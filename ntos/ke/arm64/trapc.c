@@ -431,12 +431,10 @@ volatile LONG KiArm64BhbMitigation;
 
 static
 ULONG
-KiArm64ArmPartNumber(
+KiArm64CorePart(
     _In_ ULONG64 Midr)
 {
-    if (((Midr >> 24) & 0xFF) != 0x41)
-        return 0;
-    return (ULONG)((Midr >> 4) & 0xFFF);
+    return (ULONG)(((Midr >> 24) & 0xFF) << 12) | (ULONG)((Midr >> 4) & 0xFFF);
 }
 
 static
@@ -444,11 +442,16 @@ BOOLEAN
 KiArm64BranchTargetInjectionUnaffected(
     _In_ ULONG64 Midr)
 {
-    switch (KiArm64ArmPartNumber(Midr))
+    switch (KiArm64CorePart(Midr))
     {
-        case 0xD03:
-        case 0xD04:
-        case 0xD05:
+        case 0x41D03:
+        case 0x41D04:
+        case 0x41D05:
+        case 0x42100:
+        case 0x48D01:
+        case 0x51801:
+        case 0x51803:
+        case 0x51805:
             return TRUE;
         default:
             return FALSE;
@@ -457,13 +460,20 @@ KiArm64BranchTargetInjectionUnaffected(
 
 static
 BOOLEAN
-KiArm64BranchHistoryNeedsFirmware(
+KiArm64BranchHistoryUnaffected(
     _In_ ULONG64 Midr)
 {
-    switch (KiArm64ArmPartNumber(Midr))
+    switch (KiArm64CorePart(Midr))
     {
-        case 0xD09:
-        case 0xD0A:
+        case 0x41D03:
+        case 0x41D04:
+        case 0x41D05:
+        case 0x41D46:
+        case 0x41D80:
+        case 0x42100:
+        case 0x51801:
+        case 0x51803:
+        case 0x51805:
             return TRUE;
         default:
             return FALSE;
@@ -475,7 +485,7 @@ ULONG
 KiArm64BranchHistoryLoopCount(
     _In_ ULONG64 Midr)
 {
-    switch ((ULONG)(((Midr >> 24) & 0xFF) << 12) | (ULONG)((Midr >> 4) & 0xFFF))
+    switch (KiArm64CorePart(Midr))
     {
         case 0x41D07:
         case 0x41D08:
@@ -533,15 +543,21 @@ KiArm64InitializeBranchPredictorHardening(VOID)
         !KiArm64BranchTargetInjectionUnaffected(Midr) &&
         HalArm64QueryBranchPredictorWorkaround();
 
-    if (((Mmfr1 >> 60) & 0xF) == 0)
+    if (((Mmfr1 >> 60) & 0xF) == 0 &&
+        ((Pfr0 >> 56) & 0xF) != 3 &&
+        !KiArm64BranchHistoryUnaffected(Midr))
     {
-        Mitigation = KiArm64BranchHistoryLoopCount(Midr);
         if (((Isar2 >> 28) & 0xF) == 1)
-            Mitigation |= KI_ARM64_BHB_CLEAR;
-        if (KiArm64BranchHistoryNeedsFirmware(Midr) && HalArm64QueryBranchHistoryWorkaround(&UseHvc))
-            Mitigation |= KI_ARM64_BHB_FIRMWARE | (UseHvc ? KI_ARM64_BHB_FIRMWARE_HVC : 0);
+            Mitigation = KI_ARM64_BHB_CLEAR;
+        else
+            Mitigation = KiArm64BranchHistoryLoopCount(Midr);
+        if (Mitigation == 0 && HalArm64QueryBranchHistoryWorkaround(&UseHvc))
+            Mitigation = KI_ARM64_BHB_FIRMWARE | (UseHvc ? KI_ARM64_BHB_FIRMWARE_HVC : 0);
     }
     ASSERT((Mitigation & KI_ARM64_BHB_LOOP_MASK) <= 132);
+    ASSERT(!(Mitigation & KI_ARM64_BHB_CLEAR) || (Mitigation & KI_ARM64_BHB_LOOP_MASK) == 0);
+    ASSERT(!(Mitigation & KI_ARM64_BHB_FIRMWARE) ||
+           (Mitigation & (KI_ARM64_BHB_CLEAR | KI_ARM64_BHB_LOOP_MASK)) == 0);
 
     for (;;)
     {
@@ -784,7 +800,8 @@ KiSwapProcess(_Inout_ PKPROCESS NewProcess,
     ASSERT(NewProcess->Unused0 != 0);   /* hyperspace root (Win11 ARM64: 0x030 is the ASID field) */
 
     KiArm64SwitchAddressSpace(NewProcess, NewUserRoot, NewKernelRoot);
-    if (KiArm64BranchPredictorHardening[KeGetCurrentProcessorNumber() % MAXIMUM_PROCESSORS])
+    if (KiArm64BranchPredictorHardening[KeGetCurrentProcessorNumber() % MAXIMUM_PROCESSORS] &&
+        !((ULONG)KiArm64BhbMitigation & KI_ARM64_BHB_FIRMWARE))
         HalArm64InvokeBranchPredictorWorkaround();
 
 #ifdef CONFIG_SMP
