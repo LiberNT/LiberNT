@@ -240,6 +240,7 @@ list(APPEND SOURCE
     SystemFileCacheSize.c
     SecureBootFlag.c
     TerminateProcess.c
+    TerminateProcessConcurrent.c
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
