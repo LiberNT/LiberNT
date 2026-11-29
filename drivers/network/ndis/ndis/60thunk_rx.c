@@ -119,7 +119,7 @@ Ndis6RxAllocateNativeClone(
     PNDIS6_RX_NATIVE_CONTEXT Context;
     PNET_BUFFER_LIST Clone;
 
-    Clone = NdisAllocateCloneNetBufferList(Parent->NetBufferList, NULL, NULL, 0);
+    Clone = NdisAllocateCloneNetBufferList(Parent->NetBufferList, NULL, NULL, NDIS_CLONE_FLAGS_USE_ORIGINAL_MDLS);
     if (Clone == NULL)
         return NULL;
 
@@ -147,7 +147,7 @@ Ndis6RxAllocateResourcesClone(
 {
     PNET_BUFFER_LIST Clone;
 
-    Clone = NdisAllocateCloneNetBufferList(Original, NULL, NULL, 0);
+    Clone = NdisAllocateCloneNetBufferList(Original, NULL, NULL, NDIS_CLONE_FLAGS_USE_ORIGINAL_MDLS);
     if (Clone != NULL)
     {
         NET_BUFFER_LIST_NEXT_NBL(Clone) = NULL;
