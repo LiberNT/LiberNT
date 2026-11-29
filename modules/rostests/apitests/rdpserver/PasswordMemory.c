@@ -103,6 +103,8 @@ START_TEST(PasswordMemory)
 
     _snwprintf(User, ARRAYSIZE(User), L"rdppw%06lx", GetTickCount() & 0xffffff);
     _snprintf(UserA, sizeof(UserA), "%ls", User);
+    if (!RdpTestLiberNTServer())
+        return;
     if (!RdpTestEnableDebugPrivilege())
     {
         skip("Reading the server's memory needs SeDebugPrivilege\n");

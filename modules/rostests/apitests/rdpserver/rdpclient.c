@@ -62,6 +62,15 @@ WaitForListener(VOID)
 }
 
 BOOL
+RdpTestLiberNTServer(VOID)
+{
+    if (ServiceRunning(L"LiberNTRDPServer"))
+        return TRUE;
+    skip("No LiberNT RDP server is running\n");
+    return FALSE;
+}
+
+BOOL
 RdpTestEnableDebugPrivilege(VOID)
 {
     TOKEN_PRIVILEGES Privileges = { 1 };
