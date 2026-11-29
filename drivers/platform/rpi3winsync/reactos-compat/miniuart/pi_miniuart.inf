@@ -23,7 +23,7 @@ CopyFiles=Serial_CopyFiles
 pi_miniuart.sys
 
 [Serial_Inst.NT.Services]
-AddService=Serial,0x00000002,Serial_Service
+AddService=pi_miniuart,0x00000002,Serial_Service
 
 [Serial_Service]
 DisplayName=%Serial.SvcDesc%
