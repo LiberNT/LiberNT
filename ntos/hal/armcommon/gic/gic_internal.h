@@ -161,6 +161,8 @@
  * ============================================================================
  */
 #define GITS_CTLR           0x0000
+#define GITS_CTLR_ENABLED   0x00000001u
+#define GITS_CTLR_QUIESCENT 0x80000000u
 #define GITS_IIDR           0x0004
 #define GITS_TYPER          0x0008
 #define GITS_CBASER         0x0080
