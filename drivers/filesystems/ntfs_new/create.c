@@ -3123,8 +3123,6 @@ LookupName:
         }
     }
     ResolvedGeneration = VolCB->DirGeneration;
-    NtfsReleaseMetadata(VolCB);
-    KeLeaveCriticalRegion();
 
     // Create file context block.
     /*
@@ -3152,6 +3150,8 @@ LookupName:
                                                        TAG_NTFS);
         if (!FileCB)
         {
+            NtfsReleaseMetadata(VolCB);
+            KeLeaveCriticalRegion();
             return NtfsCompleteFailedCreate(VolumeDeviceObject,
                                             Irp,
                                             NULL,
@@ -3187,6 +3187,8 @@ LookupName:
     }
     if (!FileNameBuffer)
     {
+        NtfsReleaseMetadata(VolCB);
+        KeLeaveCriticalRegion();
         return NtfsCompleteFailedCreate(VolumeDeviceObject,
                                         Irp,
                                         FileCB,
@@ -3210,6 +3212,8 @@ LookupName:
 
     if (!NT_SUCCESS(Status))
     {
+        NtfsReleaseMetadata(VolCB);
+        KeLeaveCriticalRegion();
         return NtfsCompleteFailedCreate(VolumeDeviceObject,
                                         Irp,
                                         FileCB,
@@ -3218,8 +3222,6 @@ LookupName:
                                         Status);
     }
 
-    KeEnterCriticalRegion();
-    NtfsAcquireCreateMetadata(VolCB, SharedOpen);
     if (ResolvedGeneration != VolCB->DirGeneration)
         NtfsUpgradeCreateMetadata(VolCB, &SharedOpen);
     FileCB->CachedRecord = CachedRecord;
