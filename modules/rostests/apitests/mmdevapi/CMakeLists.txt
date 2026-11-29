@@ -28,6 +28,7 @@ add_executable(mmdevapi_apitest
     capturestream.c
     deviceenum.c
     devicetopology.c
+    endpointvolume.c
     exclusivestream.c
     renderendpoint.c
     renderstream.c

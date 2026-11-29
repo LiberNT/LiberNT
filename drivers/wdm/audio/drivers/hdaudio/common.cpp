@@ -497,7 +497,8 @@ CAdapterCommon::InstallDevice(
         DPRINT("Topology\n");
         // allocate new topology
         Status =
-            HDAUDIO_NewMiniportTopology(&MiniportTopology, AssociatedPinsCount, AssociatedPinIds, OutNode, this, FilterDescription);
+            HDAUDIO_NewMiniportTopology(&MiniportTopology, AssociatedPinsCount, AssociatedPinIds, OutNode, this, FilterDescription,
+                                        FilterDescription == TopoInFilterDescription);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("HDAUDIO: HDAUDIO_NewMiniportTopology failed with %x\n", Status);
