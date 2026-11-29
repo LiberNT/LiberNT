@@ -113,8 +113,7 @@ KiCancelDequeueWait(
     KiAcquireDispatcherObject(&Queue->Header);
     if (Queue->Header.Abandoned)
         Status = STATUS_ABANDONED;
-    else
-        KiIncrementQueueCurrentCount(Queue);
+    KiIncrementQueueCurrentCount(Queue);
     KiReleaseDispatcherObject(&Queue->Header);
     return Status;
 }
@@ -198,6 +197,7 @@ KiDequeueOrWait(
         KiAcquireDispatcherObject(&Queue->Header);
         if (Queue->Header.Abandoned)
         {
+            KiIncrementQueueCurrentCount(Queue);
             KiReleaseDispatcherObject(&Queue->Header);
             KiExitDispatcher(Thread->WaitIrql);
             *Status = STATUS_ABANDONED;
@@ -627,6 +627,7 @@ KeRundownQueue(
 
     Queue->Header.SignalState = 0;
     Queue->Header.Abandoned = TRUE;
+    Queue->CurrentCount = 0;
 
     /*
      * A thread that asked the queue for work is told there will be none. One
@@ -681,8 +682,6 @@ KeRundownQueue(
         Thread->Queue = NULL;
         KiReleaseThreadLock(Thread);
     }
-
-    Queue->CurrentCount = 0;
 
     KiReleaseDispatcherObject(&Queue->Header);
     KiExitDispatcher(OldIrql);

@@ -361,7 +361,7 @@ TestQueueRundown(VOID)
         Poll.QuadPart = 0;
         First = KeRemoveQueue(&Queue, KernelMode, &Poll);
         ok_eq_pointer(First, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
-        ok_eq_ulong(Queue.CurrentCount, 0UL);
+        ok_eq_ulong(Queue.CurrentCount, 1UL);
         ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "Abandoned queue has a new worker");
     }
 
@@ -377,6 +377,61 @@ TestQueueRundown(VOID)
     ok_eq_ulong(Queue.CurrentCount, 0UL);
     ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "Rundown thread list should be empty");
     ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+}
+
+static
+VOID
+TestQueueAbandonedCount(VOID)
+{
+    KQUEUE Queue;
+    KQUEUE Other;
+    LIST_ENTRY Entry;
+    LARGE_INTEGER Poll;
+    PLIST_ENTRY Result;
+
+    Poll.QuadPart = 0;
+
+    KeInitializeQueue(&Queue, 0);
+    KeRundownQueue(&Queue);
+    Result = KeRemoveQueue(&Queue, KernelMode, &Poll);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 1UL);
+    Result = KeRemoveQueue(&Queue, KernelMode, &Poll);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 2UL);
+    ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "An abandoned dequeue should not join the queue");
+    ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+    ok_eq_pointer(KeRundownQueue(&Queue), NULL);
+    ok_eq_ulong(Queue.CurrentCount, 0UL);
+
+    KeInitializeQueue(&Queue, 1);
+    KeInsertQueue(&Queue, &Entry);
+    ok_eq_pointer(KeRemoveQueue(&Queue, KernelMode, NULL), &Entry);
+    ok_eq_ulong(Queue.CurrentCount, 1UL);
+    ok_eq_pointer(KeRundownQueue(&Queue), NULL);
+    ok_eq_ulong(Queue.CurrentCount, 0UL);
+    ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+    Result = KeRemoveQueue(&Queue, KernelMode, &Poll);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 1UL);
+    ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "An abandoned dequeue should not join the queue");
+    KeRundownQueue(&Queue);
+
+    KeInitializeQueue(&Queue, 1);
+    KeInsertQueue(&Queue, &Entry);
+    ok_eq_pointer(KeRemoveQueue(&Queue, KernelMode, NULL), &Entry);
+    KeInitializeQueue(&Other, 0);
+    KeRundownQueue(&Other);
+    Result = KeRemoveQueue(&Other, KernelMode, &Poll);
+    trace("[KeQueue][AbandonedCount] leave current=%lu other=%lu thread-queue=%p\n", Queue.CurrentCount, Other.CurrentCount, KeGetCurrentThread()->Queue);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 0UL);
+    ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "The queue left behind should drop the thread");
+    ok_eq_ulong(Other.CurrentCount, 1UL);
+    ok_bool_true(IsListEmpty(&Other.ThreadListHead), "An abandoned dequeue should not join the queue");
+    ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+    KeRundownQueue(&Queue);
+    KeRundownQueue(&Other);
 }
 
 static
@@ -585,6 +640,8 @@ TestQueueRundownWaiter(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     trace("[KeQueue][Rundown] result=%p abandoned=%u current=%lu wait-empty=%u thread-empty=%u\n", Context.Result, Context.Queue.Header.Abandoned, Context.CurrentCount, IsListEmpty(&Context.Queue.Header.WaitListHead), IsListEmpty(&Context.Queue.ThreadListHead));
     ok_eq_pointer(Context.Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Context.CurrentCount, 1UL);
+    ok_eq_ulong(Context.Queue.CurrentCount, 1UL);
     ok_bool_true(Context.Queue.Header.Abandoned, "Rundown queue should be abandoned");
     ok_bool_true(IsListEmpty(&Context.Queue.Header.WaitListHead), "Rundown wait list should be empty");
     ok_bool_true(IsListEmpty(&Context.Queue.ThreadListHead), "Rundown thread list should be empty");
@@ -900,6 +957,7 @@ START_TEST(KeQueue)
     TestQueueHeadInsert();
     TestQueueRundown();
     TestQueueRundownWaiter();
+    TestQueueAbandonedCount();
     TestQueueRundownObjectWaiter();
     TestQueueRundownMultipleWaiter(WaitAny);
     TestQueueRundownMultipleWaiter(WaitAll);
