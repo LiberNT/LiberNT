@@ -208,6 +208,7 @@ extern void func_SuspendThread(void);
 extern void func_SynchronizationBarrier(void);
 extern void func_SystemFirmware(void);
 extern void func_SystemFirmwareAcpi(void);
+extern void func_AcpiRegistryTables(void);
 extern void func_ProcessTokenSession(void);
 extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
@@ -462,6 +463,7 @@ const struct test winetest_testlist[] =
     { "SynchronizationBarrier",      func_SynchronizationBarrier },
     { "SystemFirmware",              func_SystemFirmware },
     { "SystemFirmwareAcpi",          func_SystemFirmwareAcpi },
+    { "AcpiRegistryTables",          func_AcpiRegistryTables },
     { "ProcessTokenSession",         func_ProcessTokenSession },
     { "LimitedProcessQueries",       func_LimitedProcessQueries },
     { "SystemFileCacheSize",         func_SystemFileCacheSize },
