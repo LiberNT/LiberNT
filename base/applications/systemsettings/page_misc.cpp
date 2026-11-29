@@ -297,12 +297,13 @@ FormatSeconds(const DWORD *values, UINT count, DWORD current, int *selected)
 static void
 AddRepeatKeys(PageBuilder &page, const FILTERKEYS &filter)
 {
+    std::vector<std::wstring> options;
     int selected;
 
     if (filter.iBounceMSec)
         return;
-    page.Choice(Str(IDS_FILTER_REPEAT_DELAY), Str(IDS_FILTER_REPEAT_DELAY_DESC), NULL,
-                FormatSeconds(RepeatDelays, _countof(RepeatDelays), filter.iDelayMSec, &selected), selected,
+    options = FormatSeconds(RepeatDelays, _countof(RepeatDelays), filter.iDelayMSec, &selected);
+    page.Choice(Str(IDS_FILTER_REPEAT_DELAY), Str(IDS_FILTER_REPEAT_DELAY_DESC), NULL, options, selected,
                 [](int index)
                 {
                     FILTERKEYS value = GetAccess<FILTERKEYS>(SPI_GETFILTERKEYS);
@@ -311,8 +312,8 @@ AddRepeatKeys(PageBuilder &page, const FILTERKEYS &filter)
                     SetAccess(SPI_SETFILTERKEYS, value);
                     RememberRepeat(value);
                 });
-    page.Choice(Str(IDS_FILTER_REPEAT_RATE), Str(IDS_FILTER_REPEAT_RATE_DESC), NULL,
-                FormatSeconds(RepeatRates, _countof(RepeatRates), filter.iRepeatMSec, &selected), selected,
+    options = FormatSeconds(RepeatRates, _countof(RepeatRates), filter.iRepeatMSec, &selected);
+    page.Choice(Str(IDS_FILTER_REPEAT_RATE), Str(IDS_FILTER_REPEAT_RATE_DESC), NULL, options, selected,
                 [](int index)
                 {
                     FILTERKEYS value = GetAccess<FILTERKEYS>(SPI_GETFILTERKEYS);
