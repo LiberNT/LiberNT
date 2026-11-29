@@ -438,7 +438,7 @@ TestMouseKeysAcceleration(void)
 
     if (g_MouseKeysMode == MAXDWORD)
     {
-        skip("The keypad did not move the pointer; no acceleration test\n");
+        skip(FALSE, "The keypad did not move the pointer; no acceleration test\n");
         return;
     }
     Baseline();
@@ -632,7 +632,7 @@ START_TEST(KbdAccess)
     Filename = (Length && Length < RTL_NUMBER_OF(InfPath)) ? wcsrchr(InfPath, L'\\') : NULL;
     if (!Filename || Filename - InfPath + RTL_NUMBER_OF(L"\\kmtest_kbdaccess.inf") > RTL_NUMBER_OF(InfPath))
     {
-        skip("Cannot build the fixture INF path\n");
+        skip(FALSE, "Cannot build the fixture INF path\n");
         return;
     }
     wcscpy(Filename + 1, L"kmtest_kbdaccess.inf");
@@ -641,7 +641,7 @@ START_TEST(KbdAccess)
     {
         if (!GetFeature(Features[i], &Saved[i]))
         {
-            skip("Cannot read the accessibility settings\n");
+            skip(FALSE, "Cannot read the accessibility settings\n");
             return;
         }
     }
