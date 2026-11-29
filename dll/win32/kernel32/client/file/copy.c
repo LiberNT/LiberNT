@@ -34,13 +34,26 @@ CopyLoop (
     NTSTATUS errCode;
     IO_STATUS_BLOCK IoStatusBlock;
     UCHAR *lpBuffer = NULL;
-    SIZE_T RegionSize = 0x40000;
+    SIZE_T RegionSize = 0x100000;
+    FILE_END_OF_FILE_INFORMATION EndOfFile;
     LARGE_INTEGER BytesCopied;
     DWORD CallbackReason;
     DWORD ProgressResult;
     BOOL EndOfFileFound;
 
     *KeepDest = FALSE;
+
+    /* The destination takes the source's size before any data, so the writes below never extend it */
+    if (SourceFileSize.QuadPart > 0)
+    {
+        EndOfFile.EndOfFile = SourceFileSize;
+        (VOID)NtSetInformationFile(FileHandleDest,
+                                   &IoStatusBlock,
+                                   &EndOfFile,
+                                   sizeof(EndOfFile),
+                                   FileEndOfFileInformation);
+    }
+
     errCode = NtAllocateVirtualMemory(NtCurrentProcess(),
                                       (PVOID *)&lpBuffer,
                                       0,
