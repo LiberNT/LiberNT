@@ -195,8 +195,8 @@ ULONGLONG WINAPI DECLSPEC_HOTPATCH GetTickCount64(void)
 
     do
     {
-        high = user_shared_data->TickCount.High1Time;
-        low = user_shared_data->TickCount.LowPart;
+        high = ReadAcquire( (LONG const volatile *)&user_shared_data->TickCount.High1Time );
+        low = ReadAcquire( (LONG const volatile *)&user_shared_data->TickCount.LowPart );
     }
     while (high != user_shared_data->TickCount.High2Time);
     /* note: we ignore TickCountMultiplier */
@@ -213,8 +213,8 @@ void WINAPI DECLSPEC_HOTPATCH QueryInterruptTime( ULONGLONG *time )
 
     do
     {
-        high = user_shared_data->InterruptTime.High1Time;
-        low = user_shared_data->InterruptTime.LowPart;
+        high = ReadAcquire( (LONG const volatile *)&user_shared_data->InterruptTime.High1Time );
+        low = ReadAcquire( (LONG const volatile *)&user_shared_data->InterruptTime.LowPart );
     }
     while (high != user_shared_data->InterruptTime.High2Time);
     *time = (ULONGLONG)high << 32 | low;

@@ -22,7 +22,7 @@
  * speed up when a caller asks for a finer timer resolution, so a wait time
  * recorded against it stays comparable.
  */
-volatile KSYSTEM_TIME KeTickCount;
+DECLSPEC_ALIGN(8) volatile KSYSTEM_TIME KeTickCount;
 
 /* The system time the machine started at, and the bias between the clock the
    firmware keeps and the one the system reports. */
@@ -80,8 +80,8 @@ static BOOLEAN KiQuantumCalibrated;
  * mirror of these for user mode to read without a call, and it may not exist
  * yet when the first ticks arrive, so these and not the page are the truth.
  */
-static volatile KSYSTEM_TIME KiInterruptTimeValue;
-static volatile KSYSTEM_TIME KiSystemTimeValue;
+static DECLSPEC_ALIGN(8) volatile KSYSTEM_TIME KiInterruptTimeValue;
+static DECLSPEC_ALIGN(8) volatile KSYSTEM_TIME KiSystemTimeValue;
 
 /* The clock owner's tick reads and writes the system time back; a set from another processor must not fall in between.
    It is held at IPI_LEVEL, as the sleep IPI resumes the clock under it. */
@@ -405,6 +405,7 @@ KeSetTimeIncrement(
     ULONG Index;
 
     ASSERT(MaxIncrement >= MinIncrement);
+    ASSERT((((ULONG_PTR)&KeTickCount | (ULONG_PTR)&KiInterruptTimeValue | (ULONG_PTR)&KiSystemTimeValue) & 7) == 0);
 
     KeMaximumIncrement = MaxIncrement;
     KeMinimumIncrement = MinIncrement;
