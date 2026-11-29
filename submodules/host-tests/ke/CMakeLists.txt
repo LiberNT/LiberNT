@@ -10,6 +10,12 @@ add_custom_command(OUTPUT ${XSTATE_TEST_SOURCE}
 add_executable(ke_xstate_layout ${XSTATE_TEST_SOURCE})
 add_test(NAME ke.xstate_layout COMMAND ke_xstate_layout)
 
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ke.empty_yield_pacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/empty-yield-pacing-test.py
+        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
+endif()
+
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     find_package(Python3 QUIET COMPONENTS Interpreter)
     if(Python3_Interpreter_FOUND)

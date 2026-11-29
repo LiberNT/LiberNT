@@ -11,15 +11,15 @@
 #define NDEBUG
 #include <debug.h>
 
-/* Only a run of back-to-back empty yields is paced; a lone yield between spins returns at once */
-#define KI_EMPTY_YIELD_BURST 8
+/* Only a yield spin longer than this is paced, so a short spin such as a barrier wait returns at once */
+#define KI_EMPTY_YIELD_FREE_NS 8000
 #define KI_EMPTY_YIELD_GAP_NS 1000
 
 typedef struct _KI_EMPTY_YIELD
 {
     PKTHREAD Thread;
+    LONGLONG Start;
     LONGLONG LastTime;
-    ULONG Burst;
 } KI_EMPTY_YIELD;
 
 static KI_EMPTY_YIELD KiEmptyYields[KE_MAXIMUM_PROCESSORS];
@@ -34,6 +34,7 @@ KiTrackEmptyYield(
     LARGE_INTEGER Frequency;
     LONGLONG Now;
     LONGLONG Gap;
+    LONGLONG Free;
     ULONGLONG Stall = 0;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
@@ -48,20 +49,17 @@ KiTrackEmptyYield(
     Now = KeQueryPerformanceCounter(&Frequency).QuadPart;
     ASSERT(Frequency.QuadPart > 0);
     Gap = (LONGLONG)(((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_GAP_NS + 999999999ULL) / 1000000000ULL);
+    Free = (LONGLONG)(((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_FREE_NS + 999999999ULL) / 1000000000ULL);
+    ASSERT(Gap > 0 && Free >= Gap);
 
-    if ((Slot->Thread == Thread) && (Now - Slot->LastTime <= Gap))
-    {
-        if (Slot->Burst < KI_EMPTY_YIELD_BURST)
-            Slot->Burst++;
-    }
-    else
+    if ((Slot->Thread != Thread) || (Now - Slot->LastTime > Gap))
     {
         Slot->Thread = Thread;
-        Slot->Burst = 0;
+        Slot->Start = Now;
     }
-    ASSERT(Slot->Burst <= KI_EMPTY_YIELD_BURST);
+    ASSERT(Slot->Thread == Thread);
 
-    if (Slot->Burst == KI_EMPTY_YIELD_BURST)
+    if (Now - Slot->Start >= Free)
         Stall = ((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_STALL_NS + 999999999ULL) / 1000000000ULL;
 
     Slot->LastTime = Now + (LONGLONG)Stall;
