@@ -1903,16 +1903,13 @@ Ndis6AllocateInternalNetBufferList(VOID)
 {
     PNDIS6_NBL_ALLOCATION_HEADER Allocation;
     PNET_BUFFER_LIST NetBufferList;
-    ULONG AllocationSize;
 
-    AllocationSize = NDIS6_NBL_ALLOCATION_HEADER_SIZE +
-                     sizeof(NET_BUFFER_LIST) +
-                     sizeof(NET_BUFFER);
     Allocation = (PNDIS6_NBL_ALLOCATION_HEADER)ExAllocateFromNPagedLookasideList(&Ndis6InternalNblLookaside);
     if (Allocation == NULL)
         return NULL;
 
-    RtlZeroMemory(Allocation, AllocationSize);
+    /* The embedded net buffer is cleared when the derived NBL takes it */
+    RtlZeroMemory(Allocation, NDIS6_NBL_ALLOCATION_HEADER_SIZE + sizeof(NET_BUFFER_LIST));
     Allocation->Magic = NDIS6_NBL_ALLOCATION_MAGIC;
     Allocation->FromLookaside = TRUE;
     Allocation->PoolTag = NBL_TAG;
