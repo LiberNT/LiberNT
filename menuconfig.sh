@@ -73,7 +73,7 @@ infer_build_identity() {
 			;;
 	esac
 	case "$INFERRED_ARCH" in
-		amd64|i386|arm64|arm) ;;
+		amd64|i386|arm64|arm|riscv64|ppc) ;;
 		*)
 			INFERRED_ARCH=
 			INFERRED_BUILD_TYPE=
@@ -120,7 +120,7 @@ ARCH=$(cmake_cache_get "$CMAKE_CACHE" ARCH)
 [ -n "$ARCH" ] || ARCH=$(rosconfig_file_get "$ROSCONFIG_CACHE" ARCH)
 [ -n "$ARCH" ] || ARCH=$INFERRED_ARCH
 case "$ARCH" in
-	amd64|i386|arm64|arm) ;;
+	amd64|i386|arm64|arm|riscv64|ppc) ;;
 	*) fail "cannot determine a valid target architecture for $BUILD_DIR" ;;
 esac
 
@@ -154,18 +154,57 @@ if [ ! -d "$BUILD_DIR" ]; then
 	ROSCONFIG_OVERRIDES="$ROSCONFIG_STATE_DIR/overrides.cmake"
 fi
 
-mkdir -p "$ROSCONFIG_STATE_DIR"
-"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not initialize $ROSCONFIG_CACHE"
+MENU_DIR=$(mktemp -d "${TMPDIR:-/tmp}/libernt-menuconfig.XXXXXX") || fail "could not create a temporary menuconfig directory"
+MENU_CACHE="$MENU_DIR/config.cache"
+trap 'rm -rf "$MENU_DIR"' 0 1 2 3 15
+if [ -f "$ROSCONFIG_CACHE" ]; then
+	cp "$ROSCONFIG_CACHE" "$MENU_CACHE" || fail "could not prepare the menuconfig cache"
+fi
+"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$MENU_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not initialize the menuconfig cache"
 
-"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --menu
+"$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$MENU_CACHE" --menu
 menu_status=$?
 if [ "$menu_status" -ne 0 ]; then
 	[ "$menu_status" -eq 130 ] && echo "menuconfig.sh: cancelled; configuration was not regenerated." >&2
 	exit "$menu_status"
 fi
 
-# The output directory fixes these identity values; menu changes apply only to
-# the configuration owned by this tree.
+MENU_ARCH=$(rosconfig_file_get "$MENU_CACHE" ARCH)
+MENU_TOOLCHAIN=$(rosconfig_file_get "$MENU_CACHE" TOOLCHAIN)
+MENU_BUILD_TYPE=$(rosconfig_file_get "$MENU_CACHE" BUILD_TYPE)
+if [ "$MENU_ARCH" != "$ARCH" ] || [ "$MENU_TOOLCHAIN" != "$TOOLCHAIN" ] || [ "$MENU_BUILD_TYPE" != "$BUILD_TYPE" ]; then
+	case "$MENU_ARCH" in
+		amd64|i386|arm64|arm|riscv64|ppc) ;;
+		*) fail "menuconfig selected an unsupported architecture: $MENU_ARCH" ;;
+	esac
+	case "$MENU_TOOLCHAIN" in
+		clang) MENU_ENVIRONMENT=Clang ;;
+		gcc) MENU_ENVIRONMENT=GCC ;;
+		msvc) MENU_ENVIRONMENT=VS ;;
+		*) fail "menuconfig selected an unsupported toolchain: $MENU_TOOLCHAIN" ;;
+	esac
+	case "$MENU_BUILD_TYPE" in
+		Debug) MENU_TYPE_SUFFIX=debug ;;
+		Release) MENU_TYPE_SUFFIX=release ;;
+		*) fail "menuconfig selected an unsupported build type: $MENU_BUILD_TYPE" ;;
+	esac
+	ARCH=$MENU_ARCH
+	TOOLCHAIN=$MENU_TOOLCHAIN
+	BUILD_TYPE=$MENU_BUILD_TYPE
+	BUILD_DIR="$(dirname "$BUILD_DIR")/output-$MENU_ENVIRONMENT-$ARCH-$MENU_TYPE_SUFFIX"
+	ROSCONFIG_STATE_DIR="$BUILD_DIR/.rosconfig"
+	ROSCONFIG_CACHE="$ROSCONFIG_STATE_DIR/config.cache"
+	ROSCONFIG_OVERRIDES="$ROSCONFIG_STATE_DIR/overrides.cmake"
+	CMAKE_CACHE="$BUILD_DIR/CMakeCache.txt"
+	CACHED_ARCH=$(cmake_cache_get "$CMAKE_CACHE" ARCH)
+	[ -z "$CACHED_ARCH" ] || [ "$CACHED_ARCH" = "$ARCH" ] || fail "$BUILD_DIR is configured for $CACHED_ARCH, not $ARCH"
+	echo "The selected target is built in $BUILD_DIR."
+fi
+
+mkdir -p "$ROSCONFIG_STATE_DIR" || fail "could not create $ROSCONFIG_STATE_DIR"
+cp "$MENU_CACHE" "$ROSCONFIG_CACHE" || fail "could not store the menuconfig selections in $ROSCONFIG_CACHE"
+rm -rf "$MENU_DIR"
+trap - 0 1 2 3 15
 "$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --defaults --set "ARCH=$ARCH" --set "TOOLCHAIN=$TOOLCHAIN" --set "BUILD_TYPE=$BUILD_TYPE" || fail "could not write $ROSCONFIG_CACHE"
 "$ROSCONFIG_BIN" --def "$ROSCONFIG_DEF" --cache "$ROSCONFIG_CACHE" --generate "$ROSCONFIG_OVERRIDES" || fail "could not write $ROSCONFIG_OVERRIDES"
 

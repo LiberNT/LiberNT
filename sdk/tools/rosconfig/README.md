@@ -92,9 +92,9 @@ source root. Persistent selections live below the output tree they configure:
   options. They are never emitted to CMake directly. In the integrated
   `configure.sh menuconfig` workflow they select the matching output directory;
   the completed menu is copied there before CMake starts. Explicit configure
-  flags still win. The standalone `menuconfig.sh` workflow instead keeps the
-  identity encoded by its selected output directory, so use `--build-dir` to
-  choose another standalone target tree.
+  flags still win. The standalone `menuconfig.sh` works the same way: when the
+  menu selects another target than its output directory, the selections are
+  stored in the matching `output-<toolchain>-<arch>-<type>` directory next to it.
 - Bool options can hold the value `auto`, which means "do not emit to
   CMake" — the conditional defaults in `sdk/cmake/config.cmake` (e.g.
   `ENABLE_WOW64`) stay in charge.
