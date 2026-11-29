@@ -659,6 +659,7 @@ KeStartAllProcessors(
     VOID)
 {
 #ifndef CONFIG_SMP
+    KiArm64EnableKvaShadow();
     return;
 #else
     PVOID KernelStack = NULL;
@@ -875,6 +876,7 @@ KeStartAllProcessors(
 
     KiArm64FinalizeNumaTopology();
     KiArm64FinalizeSmtTopology();
+    KiArm64EnableKvaShadow();
 
     {
         extern KSCHEDULER_SUBNODE KiNode0SubNode;
