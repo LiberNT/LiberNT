@@ -233,8 +233,8 @@
 @ stub FwpsQueryConnectionSioFormatRedirectRecords0
 @ stub FwpsQueryOutstandingNbls0
 @ stub FwpsReassembleForwardFragmentGroup0
-@ stub FwpsRedirectHandleCreate0
-@ stub FwpsRedirectHandleDestroy0
+@ stdcall FwpsRedirectHandleCreate0(ptr long ptr)
+@ stdcall FwpsRedirectHandleDestroy0(ptr)
 @ stdcall FwpsReferenceNetBufferList0(ptr long) netio.FwpsReferenceNetBufferList0
 @ stub FwpsReferencevSwitchPacketContext0
 @ stub FwpsReleaseClassifyHandle0
