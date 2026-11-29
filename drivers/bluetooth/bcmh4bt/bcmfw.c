@@ -132,23 +132,40 @@ NTSTATUS
 BcmH4RaiseBaudRate(
     _In_ PBCMH4_DEVICE Dev)
 {
+    /* A mini UART divides its core clock and cannot reach every rate the controller can */
+    static const ULONG Rates[] = { BCMH4_UART_OPER_BAUD, 921600, 460800 };
     UCHAR Parameters[6];
     NTSTATUS Status;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Rates); Index++)
+    {
+        if (NT_SUCCESS(BcmH4SetHostBaudRate(Dev, Rates[Index])))
+            break;
+    }
+    Status = BcmH4SetHostBaudRate(Dev, BCMH4_UART_BAUD);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Index == RTL_NUMBER_OF(Rates))
+    {
+        DPRINT1("BCMH4BT: staying at %u baud, the UART takes no faster rate\n", BCMH4_UART_BAUD);
+        return STATUS_SUCCESS;
+    }
 
     Parameters[0] = 0;
     Parameters[1] = 0;
-    Parameters[2] = (UCHAR)BCMH4_UART_OPER_BAUD;
-    Parameters[3] = (UCHAR)(BCMH4_UART_OPER_BAUD >> 8);
-    Parameters[4] = (UCHAR)(BCMH4_UART_OPER_BAUD >> 16);
-    Parameters[5] = (UCHAR)(BCMH4_UART_OPER_BAUD >> 24);
+    Parameters[2] = (UCHAR)Rates[Index];
+    Parameters[3] = (UCHAR)(Rates[Index] >> 8);
+    Parameters[4] = (UCHAR)(Rates[Index] >> 16);
+    Parameters[5] = (UCHAR)(Rates[Index] >> 24);
     Status = BcmH4HciCommand(Dev, BCMH4_OP_UPDATE_BAUDRATE, Parameters, sizeof(Parameters), NULL, 0, NULL);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("BCMH4BT: staying at %u baud, speed change failed 0x%08lx\n", BCMH4_UART_BAUD, Status);
         return STATUS_SUCCESS;
     }
-    Status = BcmH4SetHostBaudRate(Dev, BCMH4_UART_OPER_BAUD);
-    DPRINT("BCMH4BT: UART at %u baud: 0x%08lx\n", BCMH4_UART_OPER_BAUD, Status);
+    Status = BcmH4SetHostBaudRate(Dev, Rates[Index]);
+    DPRINT("BCMH4BT: UART at %lu baud: 0x%08lx\n", Rates[Index], Status);
     return Status;
 }
 
