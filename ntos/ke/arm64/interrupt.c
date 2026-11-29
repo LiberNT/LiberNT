@@ -573,6 +573,7 @@ static __inline VOID KiArm64WriteTimerCompare(ULONGLONG Value)
         ARM64_WRITE_SYSREG(CNTV_CVAL_EL0, Value);
     else
         ARM64_WRITE_SYSREG(CNTP_CVAL_EL0, Value);
+    ARM64_ISB();
 }
 
 static __inline VOID KiArm64WriteCntpCtl(ULONG v)

@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT host-native tests
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Verifies that every ARM64 performance counter read is ordered after earlier memory accesses
+# PURPOSE:     Verifies that ARM64 generic timer reads and compare writes are synchronized
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 import argparse
 import pathlib
@@ -34,6 +34,7 @@ def function(path, name):
 
 hal = function('ntos/hal/armcommon/gic/gic_internal.h', 'HalpReadCntvct')
 kernel = function('ntos/ke/arm64/interrupt.c', 'KiArm64ReadCounter')
+compare = function('ntos/ke/arm64/interrupt.c', 'KiArm64WriteTimerCompare')
 user = function('dll/ntdll/rtl/arm64/perfctr.c', 'RtlpArchQueryPerformanceCounter')
 user_defines = '\n'.join(re.findall(r'^#define RTL_ARM64_\w+ +\S+$', (root / 'dll/ntdll/rtl/arm64/perfctr.c').read_text(), re.M))
 
@@ -53,8 +54,9 @@ typedef uint64_t ULONG64, ULONGLONG;
 typedef int64_t LONGLONG;
 typedef union { LONGLONG QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER;
 
-static unsigned Checks, Failures, Isb, Reads, Unordered;
-static int Synchronized;
+static unsigned Checks, Failures, Isb, Reads, Unordered, Writes;
+static int Synchronized, Pending;
+static char LastWrite[32];
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("FAIL %%s:%%d %%s\n", __FILE__, __LINE__, #e); } } while (0)
 
 static ULONG64 ReadSysreg(const char *Name)
@@ -75,12 +77,22 @@ static void Barrier(const char *Name)
     {
         Isb++;
         Synchronized = 1;
+        Pending = 0;
     }
+}
+
+static void WriteSysreg(const char *Name, ULONG64 Value)
+{
+    (void)Value;
+    Writes++;
+    Pending = 1;
+    snprintf(LastWrite, sizeof(LastWrite), "%%s", Name);
 }
 
 static void Load(void) { Synchronized = 0; }
 
 #define ARM64_READ_SYSREG(r) ReadSysreg(#r)
+#define ARM64_WRITE_SYSREG(r, v) WriteSysreg(#r, (ULONG64)(v))
 #define ARM64_ISB() Barrier("isb")
 #define ARM64_DMB(x) Barrier(#x)
 
@@ -90,6 +102,7 @@ static struct { USHORT QpcData; ULONG64 QpcBias; ULONG64 QpcFrequency; } SharedU
 
 %(hal)s
 %(kernel)s
+%(compare)s
 %(user_defines)s
 %(user)s
 
@@ -110,6 +123,15 @@ int main(void)
     (void)KiArm64ReadCounter();
     CHECK(Reads == 1 && Unordered == 0);
 
+    KiArm64UseVirtualTimer = 1;
+    Writes = 0;
+    KiArm64WriteTimerCompare(1234);
+    CHECK(Writes == 1 && !strcmp(LastWrite, "CNTV_CVAL_EL0") && Pending == 0);
+    KiArm64UseVirtualTimer = 0;
+    Writes = 0;
+    KiArm64WriteTimerCompare(1234);
+    CHECK(Writes == 1 && !strcmp(LastWrite, "CNTP_CVAL_EL0") && Pending == 0);
+
     Load(); Reads = Unordered = 0;
     CHECK(RtlpArchQueryPerformanceCounter(&Counter));
     CHECK(Reads == 1 && Unordered == 0 && Counter.QuadPart == 1005);
@@ -119,7 +141,7 @@ int main(void)
 }
 '''
 
-text = fixture % {'hal': hal, 'kernel': kernel, 'user': user, 'user_defines': user_defines}
+text = fixture % {'hal': hal, 'kernel': kernel, 'compare': compare, 'user': user, 'user_defines': user_defines}
 
 with tempfile.TemporaryDirectory(prefix='ke-counter-read-') as tmp:
     path = pathlib.Path(tmp)
