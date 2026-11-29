@@ -6,7 +6,7 @@ if(NOT RDPSERVER_FROM_SOURCE)
     endif()
 endif()
 
-add_executable(rdpserver_apitest BitmapUpdate.c ClearCodec.c Experience.c FrameMove.c GfxBatch.c Zgfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/clearenc.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/framemove.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/experience.c testlist.c)
+add_executable(rdpserver_apitest Avc420.c BitmapUpdate.c ClearCodec.c Experience.c FrameMove.c GfxBatch.c Zgfx.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/clearenc.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/framemove.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/experience.c testlist.c)
 target_include_directories(rdpserver_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
 target_compile_definitions(rdpserver_apitest PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)
