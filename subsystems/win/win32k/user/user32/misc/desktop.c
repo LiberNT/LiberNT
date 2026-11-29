@@ -596,6 +596,8 @@ RealSystemParametersInfoA(UINT uiAction,
         UNICODE_STRING ustrWallpaper;
         ANSI_STRING astrWallpaper;
 
+        if (!uiParam)
+            return FALSE;
         Ret = NtUserSystemParametersInfo(SPI_GETDESKWALLPAPER, MAX_PATH, awc, fWinIni);
         RtlInitUnicodeString(&ustrWallpaper, awc);
         RtlInitEmptyAnsiString(&astrWallpaper, pvParam, uiParam);
