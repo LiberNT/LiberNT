@@ -45,6 +45,7 @@ typedef struct _VolumeContextBlock
     BOOLEAN Dismounted;
     FAST_MUTEX StreamListMutex;
     LIST_ENTRY StreamList;
+    NPAGED_LOOKASIDE_LIST StreamLookaside;
     LIST_ENTRY StreamHash[256];
     LIST_ENTRY LinkHash[256];
     /* Open links change under the exclusive metadata lock, or under the shared one while this is held */
@@ -541,6 +542,18 @@ NtfsReferenceStreamContext(
     _In_ PNtfsFileRecord File,
     _In_ AttributeType RequestedType,
     _In_opt_ PWSTR RequestedStream);
+
+PVOID
+NTAPI
+NtfsAllocateStreamContext(
+    _In_ POOL_TYPE PoolType,
+    _In_ SIZE_T NumberOfBytes,
+    _In_ ULONG Tag);
+
+VOID
+NTAPI
+NtfsFreeStreamContext(
+    _In_ PVOID Buffer);
 
 VOID
 NtfsDereferenceStreamContext(

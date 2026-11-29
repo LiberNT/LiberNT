@@ -530,6 +530,8 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     InitializeListHead(&VolCB->IdleFcbList);
     VolCB->IdleFcbCount = 0;
     InitializeListHead(&VolCB->StreamList);
+    ExInitializeNPagedLookasideList(&VolCB->StreamLookaside, NtfsAllocateStreamContext, NtfsFreeStreamContext,
+                                    POOL_NX_ALLOCATION, sizeof(StreamContextBlock), TAG_NTFS, 0);
     for (Index = 0; Index < NTFS_STREAM_HASH_BUCKETS; Index++)
         InitializeListHead(&VolCB->StreamHash[Index]);
     for (Index = 0; Index < NTFS_LINK_HASH_BUCKETS; Index++)
