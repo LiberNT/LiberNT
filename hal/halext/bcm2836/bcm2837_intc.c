@@ -848,7 +848,7 @@ Bcm2837Phase0Initialize(
     /* Per-CPU setup for the BSP (APs get it via InitializeProcessor). */
     Bcm2837InitializeProcessor(KeGetCurrentProcessorNumber());
 
-    DPRINT1("[BCM2837] Interrupt backend initialized (local @%I64x, ARMCTRL @%I64x)\n",
+    DPRINT("[BCM2837] Interrupt backend initialized (local @%I64x, ARMCTRL @%I64x)\n",
             Bcm2837LocalBase, Bcm2837ArmctrlBase);
 
     return TRUE;
