@@ -1547,9 +1547,67 @@ VmCommitTableOutOfMemory(void)
     CHECK(SawPartial);
 }
 
+static
+void
+VmReleaseFlushesOnce(void)
+{
+    TEST_WORLD World;
+    MI_ADDRESS_SPACE Space;
+    MACHINE_FAULT_ROUTINE Fault;
+    ULONG64 Base = 0;
+    ULONG64 Available;
+    LONG64 Invalidations;
+    NTSTATUS Status;
+    ULONG Page;
+    ULONG Cpu;
+
+    WorldCreate(&World, 1024, 4, 100000);
+    World.Machine.StrictTlb = TRUE;
+    ProcessCreate(&World, &Space);
+    for (Cpu = 1; Cpu < 4; Cpu++)
+        WorldAttach(&World, Cpu, &Space);
+    CHECK(NT_SUCCESS(Alloc(&Space, &Base, 256 * PAGE_SIZE, MI_MEM_COMMIT | MI_MEM_RESERVE, MI_PROT_READWRITE)));
+    for (Page = 0; Page < 256; Page++)
+        CHECK(NT_SUCCESS(UserWrite64(&World, Page % 4, Base + Page * PAGE_SIZE, Page + 1)));
+    for (Page = 0; Page < 256; Page++)
+        CHECK(UserRead64(&World, (Page + 1) % 4, Base + Page * PAGE_SIZE, &Status) == Page + 1 && NT_SUCCESS(Status));
+    CHECK(Space.PrivatePages == 256);
+    MiPfnDrainCaches(&World.System.Pfn);
+    Available = MiPfnAvailablePages(&World.System.Pfn);
+
+    Invalidations = World.Machine.TlbInvalidations;
+    CHECK(NT_SUCCESS(Free(&Space, Base, 0, MI_MEM_RELEASE)));
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(Space.PrivatePages == 0);
+    CHECK(Space.CommittedPages == 0);
+    MiPfnDrainCaches(&World.System.Pfn);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) >= Available + 256);
+    CHECK(MiPfnDbCheck(&World.System.Pfn) == 0);
+
+    Fault = World.Machine.Fault;
+    World.Machine.Fault = NULL;
+    for (Cpu = 0; Cpu < 4; Cpu++)
+    {
+        for (Page = Cpu; Page < 256; Page += 4)
+        {
+            UserRead64(&World, Cpu, Base + Page * PAGE_SIZE, &Status);
+            CHECK(Status == STATUS_ACCESS_VIOLATION);
+        }
+    }
+    World.Machine.Fault = Fault;
+    CHECK(MiPtCheck(&Space) == 0);
+
+    for (Cpu = 1; Cpu < 4; Cpu++)
+        WorldAttach(&World, Cpu, NULL);
+    ProcessDestroy(&World, &Space);
+    WorldExpectClean(&World, 1024);
+    WorldDestroy(&World);
+}
+
 void
 TestVm(void)
 {
+    VmReleaseFlushesOnce();
     VmCommitTableOutOfMemory();
     VmRotateConcurrentReservation();
     VmRotatePageFailure();
