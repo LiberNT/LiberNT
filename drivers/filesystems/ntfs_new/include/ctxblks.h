@@ -503,7 +503,7 @@ typedef struct _FCB
     BOOLEAN TxfPhysicalDone;
 
     /* Links this block into the volume's idle list while it is not in use. */
-    SLIST_ENTRY IdleLink;
+    DECLSPEC_ALIGN(MEMORY_ALLOCATION_ALIGNMENT) SLIST_ENTRY IdleLink;
 
     NTFS_NATIVE_CCB NativeCcb;
 
