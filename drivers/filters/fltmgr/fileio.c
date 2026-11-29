@@ -998,6 +998,85 @@ FltQueryVolumeInformationFile(
     return Status;
 }
 
+static
+NTSTATUS
+FltpVolumeInformationIo(
+    _In_ PFLT_INSTANCE Instance,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _In_ PVOID FsInformation,
+    _In_ ULONG Length,
+    _In_ FS_INFORMATION_CLASS FsInformationClass,
+    _In_ UCHAR MajorFunction)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK CreateIosb;
+    FLT_PARAMETERS Parameters;
+    PFILE_OBJECT FileObject;
+    ULONG_PTR Information;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(MajorFunction == IRP_MJ_QUERY_VOLUME_INFORMATION || MajorFunction == IRP_MJ_SET_VOLUME_INFORMATION);
+
+    if (Instance->Volume->Flags & FLTP_VOLUME_NETWORK)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Instance->Volume->DeviceName,
+                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+    Status = FltCreateFileEx(Instance->Filter,
+                             Instance,
+                             &Handle,
+                             &FileObject,
+                             FILE_READ_DATA | SYNCHRONIZE,
+                             &ObjectAttributes,
+                             &CreateIosb,
+                             NULL,
+                             0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             FILE_OPEN,
+                             FILE_SYNCHRONOUS_IO_NONALERT,
+                             NULL,
+                             0,
+                             IO_IGNORE_SHARE_ACCESS_CHECK);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    ASSERT(FileObject != NULL);
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    if (MajorFunction == IRP_MJ_QUERY_VOLUME_INFORMATION)
+    {
+        Parameters.QueryVolumeInformation.Length = Length;
+        Parameters.QueryVolumeInformation.FsInformationClass = FsInformationClass;
+        Parameters.QueryVolumeInformation.VolumeBuffer = FsInformation;
+    }
+    else
+    {
+        Parameters.SetVolumeInformation.Length = Length;
+        Parameters.SetVolumeInformation.FsInformationClass = FsInformationClass;
+        Parameters.SetVolumeInformation.VolumeBuffer = FsInformation;
+    }
+
+    Status = FltpGeneratedIo(Instance, FileObject, MajorFunction, 0, 0, 0, &Parameters, &Information);
+
+    ObDereferenceObject(FileObject);
+    FltClose(Handle);
+
+    if (!NT_ERROR(Status))
+    {
+        Iosb->Status = Status;
+        Iosb->Information = Information;
+    }
+    return Status;
+}
+
 NTSTATUS
 FLTAPI
 FltQueryVolumeInformation(
@@ -1007,22 +1086,19 @@ FltQueryVolumeInformation(
     _In_ ULONG Length,
     _In_ FS_INFORMATION_CLASS FsInformationClass)
 {
-    FLT_PARAMETERS Parameters;
-    ULONG_PTR Information;
-    NTSTATUS Status;
-
     PAGED_CODE();
 
-    RtlZeroMemory(&Parameters, sizeof(Parameters));
-    Parameters.QueryVolumeInformation.Length = Length;
-    Parameters.QueryVolumeInformation.FsInformationClass = FsInformationClass;
-    Parameters.QueryVolumeInformation.VolumeBuffer = FsInformation;
+    if ((ULONG)FsInformationClass == 0 || (ULONG)FsInformationClass >= FileFsMaximumInformation)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
 
-    Status = FltpGeneratedIo(Instance, NULL, IRP_MJ_QUERY_VOLUME_INFORMATION, 0, 0, 0, &Parameters, &Information);
-
-    Iosb->Status = Status;
-    Iosb->Information = Information;
-    return Status;
+    return FltpVolumeInformationIo(Instance,
+                                   Iosb,
+                                   FsInformation,
+                                   Length,
+                                   FsInformationClass,
+                                   IRP_MJ_QUERY_VOLUME_INFORMATION);
 }
 
 NTSTATUS
@@ -1034,22 +1110,21 @@ FltSetVolumeInformation(
     _In_ ULONG Length,
     _In_ FS_INFORMATION_CLASS FsInformationClass)
 {
-    FLT_PARAMETERS Parameters;
-    ULONG_PTR Information;
-    NTSTATUS Status;
-
     PAGED_CODE();
 
-    RtlZeroMemory(&Parameters, sizeof(Parameters));
-    Parameters.SetVolumeInformation.Length = Length;
-    Parameters.SetVolumeInformation.FsInformationClass = FsInformationClass;
-    Parameters.SetVolumeInformation.VolumeBuffer = FsInformation;
+    if (FsInformationClass != FileFsLabelInformation &&
+        FsInformationClass != FileFsControlInformation &&
+        FsInformationClass != FileFsObjectIdInformation)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
 
-    Status = FltpGeneratedIo(Instance, NULL, IRP_MJ_SET_VOLUME_INFORMATION, 0, 0, 0, &Parameters, &Information);
-
-    Iosb->Status = Status;
-    Iosb->Information = Information;
-    return Status;
+    return FltpVolumeInformationIo(Instance,
+                                   Iosb,
+                                   FsInformation,
+                                   Length,
+                                   FsInformationClass,
+                                   IRP_MJ_SET_VOLUME_INFORMATION);
 }
 
 NTSTATUS
