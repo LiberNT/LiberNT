@@ -58,6 +58,17 @@ WaitSchedulerFlag(volatile LONG *Flag, LONG Value, LONGLONG Frequency)
 }
 
 static BOOLEAN
+WaitSchedulerThreadWaiting(PKTHREAD Thread, LONGLONG Frequency)
+{
+    LONGLONG Deadline = KeQueryPerformanceCounter(NULL).QuadPart + Frequency;
+
+    while (*(volatile UCHAR *)&Thread->State != Waiting && KeQueryPerformanceCounter(NULL).QuadPart < Deadline)
+        YieldProcessor();
+    KeMemoryBarrier();
+    return Thread->State == Waiting;
+}
+
+static BOOLEAN
 WaitSchedulerEvent(PKEVENT Event)
 {
     LARGE_INTEGER Timeout;
@@ -184,6 +195,12 @@ CheckSchedulerCpu(ULONG Controller, ULONG Cpu, ULONG OtherCpu, LONGLONG Frequenc
         NoRuntimeTick = LatencyErrors = 0;
         for (Round = 0; Round < SCHEDULER_ROUNDS; Round++)
         {
+            if (!WaitSchedulerThreadWaiting(Threads[0], Frequency) ||
+                !WaitSchedulerThreadWaiting(Threads[1], Frequency))
+            {
+                Timeouts++;
+                break;
+            }
             Sequence = 0;
             Hold.Entered = Hold.Release = Hold.Expired = 0;
             for (Index = 0; Index < 2; Index++)
