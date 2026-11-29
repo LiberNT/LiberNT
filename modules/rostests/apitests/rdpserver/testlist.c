@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_Avc420(void);
 extern void func_BitmapUpdate(void);
 extern void func_ClearCodec(void);
 extern void func_Experience(void);
@@ -10,6 +11,7 @@ extern void func_Zgfx(void);
 
 const struct test winetest_testlist[] =
 {
+    { "Avc420", func_Avc420 },
     { "BitmapUpdate", func_BitmapUpdate },
     { "ClearCodec", func_ClearCodec },
     { "Experience", func_Experience },

@@ -380,6 +380,13 @@ Used Version: 2.12.10
 License: MIT (https://spdx.org/licenses/MIT.htmlf)
 URL: http://xmlsoft.org, ftp://xmlsoft.org/libxml2/
 
+Title: OpenH264 API headers
+Path: submodules/openh264 (feed)
+Used Version: 2.6.0 (git tag v2.6.0)
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://github.com/cisco/openh264
+Modifications: none. Only the codec/api/wels headers are used, by the FreeRDP OpenH264 backend that loads openh264.dll at run time; the codec itself is Cisco's binary, downloaded at run time when the user turns it on
+
 Title: OpenSSL
 Path: submodules/openssl (feed)
 Path: sdk/lib/3rdparty/openssl

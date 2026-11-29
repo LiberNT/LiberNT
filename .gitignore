@@ -24,4 +24,5 @@ feeds.conf
 /submodules/fex-arm64ec/
 /submodules/ffmpeg/
 /submodules/mesa/
+/submodules/openh264/
 /submodules/openssl/
