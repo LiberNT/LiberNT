@@ -19,6 +19,8 @@ static const DEVPROPKEY PacketSizeConstraintsKey =
     { { 0x13e004d6, 0xb066, 0x43bd, { 0x91, 0x3b, 0xa4, 0x15, 0xcd, 0x13, 0xda, 0x87 } }, 2 };
 static const PROPERTYKEY DeviceFormatKey =
     { { 0xf19f064d, 0x082c, 0x4e27, { 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c } }, 0 };
+static const PROPERTYKEY OEMFormatKey =
+    { { 0xe4870e26, 0x3cc5, 0x4cd2, { 0xba, 0x46, 0xca, 0x0a, 0x9a, 0x70, 0xed, 0x04 } }, 3 };
 
 static KSAUDIO_PACKETSIZE_CONSTRAINTS packet_constraints;
 static BOOL have_packet_constraints;
@@ -165,6 +167,64 @@ static void test_periods(IMMDevice *device, EDataFlow flow)
             ok(min == 26667, "minimum period %lu\n", (ULONG)min);
         }
     }
+    IAudioClient_Release(client);
+}
+
+static BOOL exclusive_supported(IAudioClient *client, DWORD rate)
+{
+    WAVEFORMATEXTENSIBLE format = { { WAVE_FORMAT_EXTENSIBLE, 2, rate, rate * 4, 4, 16,
+                                      sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX) } };
+
+    format.Samples.wValidBitsPerSample = 16;
+    format.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
+    format.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    return IAudioClient_IsFormatSupported(client, AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, NULL) == S_OK;
+}
+
+static void test_default_format(IMMDevice *device, EDataFlow flow)
+{
+    WAVEFORMATEXTENSIBLE *mix = NULL;
+    WAVEFORMATEX device_format;
+    IPropertyStore *store = NULL;
+    IAudioClient *client;
+    PROPVARIANT oem;
+    HRESULT hr;
+
+    if (!get_device_format(device, &device_format)) return;
+    client = activate_client(device);
+    if (!client) return;
+    hr = IAudioClient_GetMixFormat(client, (WAVEFORMATEX **)&mix);
+    ok(hr == S_OK, "GetMixFormat %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(mix->Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE, "flow %u mix tag %#x\n", flow, mix->Format.wFormatTag);
+        ok(IsEqualGUID(&mix->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT) && mix->Format.wBitsPerSample == 32,
+           "flow %u mix sub %08lx bits %u\n", flow, mix->SubFormat.Data1, mix->Format.wBitsPerSample);
+        ok(mix->Format.nSamplesPerSec == device_format.nSamplesPerSec && mix->Format.nChannels == device_format.nChannels,
+           "flow %u mix %lu Hz %u ch, device %lu Hz %u ch\n", flow, mix->Format.nSamplesPerSec, mix->Format.nChannels,
+           device_format.nSamplesPerSec, device_format.nChannels);
+    }
+    hr = IMMDevice_OpenPropertyStore(device, STGM_READ, &store);
+    ok(hr == S_OK, "OpenPropertyStore %#lx\n", hr);
+    PropVariantInit(&oem);
+    if (store) hr = IPropertyStore_GetValue(store, &OEMFormatKey, &oem);
+    if (store)
+    {
+        ok(hr == S_OK && oem.vt == VT_EMPTY, "flow %u OEMFormat %#lx vt %u\n", flow, hr, oem.vt);
+        if (exclusive_supported(client, 44100) && exclusive_supported(client, 48000) && device_format.wBitsPerSample == 16)
+        {
+            ok(device_format.nSamplesPerSec == (flow == eCapture ? 44100 : 48000), "flow %u device format %lu Hz\n",
+               flow, device_format.nSamplesPerSec);
+            ok(device_format.nChannels == 2 && device_format.nBlockAlign == 4 &&
+               device_format.wFormatTag == WAVE_FORMAT_EXTENSIBLE, "flow %u device format tag %#x %u ch align %u\n",
+               flow, device_format.wFormatTag, device_format.nChannels, device_format.nBlockAlign);
+        }
+        else
+            skip("flow %u: 16-bit stereo 44.1 and 48 kHz not both supported\n", flow);
+    }
+    PropVariantClear(&oem);
+    if (store) IPropertyStore_Release(store);
+    CoTaskMemFree(mix);
     IAudioClient_Release(client);
 }
 
@@ -524,6 +584,7 @@ START_TEST(sharedtiming)
         goto done;
     }
     test_packet_constraints();
+    test_default_format(device, eRender);
     test_periods(device, eRender);
     test_buffer_sizes(device, eRender);
     test_event_cadence(device);
@@ -536,6 +597,7 @@ START_TEST(sharedtiming)
         skip("No capture endpoint, %#lx\n", hr);
         goto done;
     }
+    test_default_format(device, eCapture);
     test_periods(device, eCapture);
     test_buffer_sizes(device, eCapture);
     test_capture_cadence(device);

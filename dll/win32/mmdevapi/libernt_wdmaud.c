@@ -932,7 +932,11 @@ static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENS
         }
     }
 
-    preferred = RosSoundChooseBestLegacyFormat(formats);
+    /* Win11 opens capture endpoints at 44.1 kHz and render endpoints at 48 kHz when the pin admits both */
+    if (parsed_flow == eCapture && (formats & WAVE_FORMAT_4S16))
+        preferred = WAVE_FORMAT_4S16;
+    else
+        preferred = RosSoundChooseBestLegacyFormat(formats);
     if (preferred)
         RosSoundLegacyFlagToWaveFormatFields(preferred, &samples_per_sec, &bits_per_sample, &channels);
     else if (query_preferred_wave_format(parsed_flow, index, fmt))
