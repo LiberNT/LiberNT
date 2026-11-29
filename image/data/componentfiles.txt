@@ -78,6 +78,7 @@ windows/inf/input.inf
 windows/inf/keyboard.inf
 windows/inf/ks.inf
 windows/inf/kscaptur.inf
+windows/inf/lntuas.inf
 windows/inf/lsi_sas.inf
 windows/inf/machine.inf
 windows/inf/monitor.inf
@@ -387,6 +388,7 @@ windows/system32/drivers/knetpwrdepbroker.sys
 windows/system32/drivers/ks.sys
 windows/system32/drivers/ksecdd.sys
 windows/system32/drivers/lltdio.sys
+windows/system32/drivers/lntuas.sys
 windows/system32/drivers/lxcore.sys
 windows/system32/drivers/mmcss.sys
 windows/system32/drivers/monitor.sys

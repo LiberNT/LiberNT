@@ -2233,6 +2233,13 @@ HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS","Type",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS","Tag",0x00010001,0x00000007
 HKLM,"SYSTEM\CurrentControlSet\Services\LSI_SAS\Parameters","BusType",0x00010001,0x0000000A
 
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","ErrorControl",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","Group",0x00000000,"SCSI Miniport"
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","ImagePath",0x00020000,"system32\drivers\lntuas.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","Start",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\lntuas\Parameters","BusType",0x00010001,0x00000007
+
 ; SD Bus driver (bus FDO on SD Host Controller, creates child PDOs for cards)
 HKLM,"SYSTEM\CurrentControlSet\Services\sdbus","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\sdbus","Group",0x00000000,"System Bus Extender"
