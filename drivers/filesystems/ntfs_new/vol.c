@@ -449,12 +449,13 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
                 IN PDEVICE_OBJECT FsDeviceObject)
 {
     PDEVICE_OBJECT FSDeviceObject;
-    PNtfsVolume DiskVolume;
+    PNtfsVolume DiskVolume = NULL;
     NTSTATUS Status;
     PVolumeContextBlock VolCB;
     DISK_GEOMETRY DiskGeometry;
     ULONG Index;
     ULONG Size;
+    BOOLEAN Prepared = FALSE;
 
     // Get disk geometry.
     Size = sizeof(DISK_GEOMETRY);
@@ -471,6 +472,13 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         goto Cleanup;
     }
 
+    if (DiskGeometry.BytesPerSector != 512 &&
+        DiskGeometry.BytesPerSector != 4096)
+    {
+        Status = STATUS_UNRECOGNIZED_VOLUME;
+        goto Cleanup;
+    }
+
     // Set up NTFS library to use disk routines.
     Status = NtfsDiskPrepareMountKm(TargetDeviceObject,
                                     DiskGeometry.BytesPerSector);
@@ -480,6 +488,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
         DPRINT1("Failed to prepare the disk for mounting (Status %lx)\n", Status);
         goto Cleanup;
     }
+    Prepared = TRUE;
 
     /* Check if we're really NTFS. It's OK if we're not.
      * We're a boot driver, NT will try every possible filesystem.
@@ -489,7 +498,15 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
                                                &DiskVolume);
 
     if (!NT_SUCCESS(Status))
+    {
+        if (Status != STATUS_INSUFFICIENT_RESOURCES &&
+            Status != STATUS_NO_MEDIA_IN_DEVICE &&
+            Status != STATUS_DEVICE_NOT_READY)
+        {
+            Status = STATUS_UNRECOGNIZED_VOLUME;
+        }
         goto Cleanup;
+    }
 
     // Create file system device object.
     Status = IoCreateDevice(NtfsDriverObject,
@@ -598,7 +615,12 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
 
 Cleanup:
     if (!NT_SUCCESS(Status))
-        NtfsDiskReleaseKm(TargetDeviceObject);
+    {
+        if (DiskVolume)
+            NtfsVolumeDestroy(DiskVolume);
+        if (Prepared)
+            NtfsDiskReleaseKm(TargetDeviceObject);
+    }
     return Status;
 }
 
