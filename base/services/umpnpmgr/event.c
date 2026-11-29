@@ -357,13 +357,13 @@ ProcessTargetDeviceEvent(
     }
     else if (UuidEqual(&PnpEvent->EventGuid, (UUID*)&GUID_DEVICE_SAFE_REMOVAL, &RpcStatus))
     {
-        DPRINT1("Safe removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
+        DPRINT("Safe removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
         BroadcastTargetRemoveComplete(PnpEvent->TargetDevice.DeviceIds);
         BroadcastDeviceNodesChanged();
     }
     else if (UuidEqual(&PnpEvent->EventGuid, (UUID*)&GUID_DEVICE_SURPRISE_REMOVAL, &RpcStatus))
     {
-        DPRINT1("Surprise removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
+        DPRINT("Surprise removal: %S\n", PnpEvent->TargetDevice.DeviceIds);
         BroadcastTargetRemoveComplete(PnpEvent->TargetDevice.DeviceIds);
         BroadcastDeviceNodesChanged();
     }
