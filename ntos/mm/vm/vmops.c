@@ -164,6 +164,7 @@ typedef struct _MI_PROTECT_FLUSH
 {
     ULONG64 Start;
     ULONG64 Count;
+    BOOLEAN TableLocked;
 } MI_PROTECT_FLUSH, *PMI_PROTECT_FLUSH;
 
 static
@@ -257,6 +258,7 @@ MiSetPrivateRangeProtection(
 
         if (LockTables)
             TableIrql = MiPfnLock(&Space->System->Pfn, TableFrame);
+        Flush.TableLocked = LockTables;
 
         for (; Va < TableEnd && NT_SUCCESS(Status); Va += PAGE_SIZE, Slot++)
         {
@@ -324,6 +326,32 @@ MiCountUncommittedPrivate(
     return Count;
 }
 
+/*
+ * A leaf that keeps the frame, the cache type and every right of the old one
+ * needs no shootdown: an access through a stale, stricter translation faults,
+ * and the fault handler finds the new entry valid and refreshes only that
+ * processor's translation.
+ */
+static
+BOOLEAN
+MiLeafOnlyGrants(
+    _In_ MI_PTE Old,
+    _In_ MI_PTE New)
+{
+    MI_ASSERT(MiArchPteIsValid(Old));
+    MI_ASSERT(MiArchPteIsValid(New));
+
+    return MiArchPteFrame(Old) == MiArchPteFrame(New) &&
+           MiArchPteLeafFlags(Old) == MiArchPteLeafFlags(New) &&
+           MiArchPteIsUser(Old) == MiArchPteIsUser(New) &&
+           !MiArchPteIsCopyOnWrite(Old) && !MiArchPteIsCopyOnWrite(New) &&
+           !MiArchPteNeedsBreak(Old, New) &&
+           (!MiArchPteIsHardwareWritable(Old) || MiArchPteIsHardwareWritable(New)) &&
+           (!MiArchPteIsWritable(Old) || MiArchPteIsWritable(New)) &&
+           (!MiArchPteIsExecutable(Old, TRUE) || MiArchPteIsExecutable(New, TRUE)) &&
+           (!MiArchPteIsExecutable(Old, FALSE) || MiArchPteIsExecutable(New, FALSE));
+}
+
 static
 NTSTATUS
 MiSetPrivatePageProtectionAt(
@@ -336,6 +364,7 @@ MiSetPrivatePageProtectionAt(
 {
     PMI_SYSTEM System = Space->System;
     MI_PTE Pte;
+    MI_PTE Leaf;
 
     Pte = MiArchPteRead(Slot);
 
@@ -346,16 +375,15 @@ MiSetPrivatePageProtectionAt(
     {
         ULONG Frame = (ULONG)MiArchPteFrame(Pte);
         PMI_PFN Entry = &System->Pfn.Pfn[Frame];
-        ULONG Flags = MI_SPACE_LEAF_OWNER(Space) |
-                      (MiArchPteIsDirty(Pte) ? MI_LEAF_DIRTY : 0);
+        BOOLEAN NeedFlush;
 
-        if (MiArchPteIsDirty(Pte))
+        if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) && Flush != NULL && Flush->TableLocked)
         {
-            MiPfnSetModified(&System->Pfn, Frame);
-            MiWriteWatchNoteWriteLocked(Space, VirtualAddress);
+            MiPfnLockAtDispatch(&System->Pfn, Frame);
+            Entry->OriginalPte = MiSoftWithProtection(Entry->OriginalPte, Protection);
+            MiPfnUnlockAtDispatch(&System->Pfn, Frame);
         }
-
-        if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
+        else if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
         {
             KIRQL OldIrql = MiPfnLock(&System->Pfn, Frame);
 
@@ -367,6 +395,11 @@ MiSetPrivatePageProtectionAt(
         {
             MI_PTE Transition = MiSoftMake(MiSoftTransition, Protection, Frame);
 
+            if (MiArchPteIsDirty(Pte))
+            {
+                MiPfnSetModified(&System->Pfn, Frame);
+                MiWriteWatchNoteWriteLocked(Space, VirtualAddress);
+            }
             MiPtWrite(Space, VirtualAddress, Slot, TableFrame, Transition);
             MiTlbInvalidateSpace(Space, VirtualAddress, 1);
             MiPfnShareDecrement(&System->Pfn, Frame, FALSE);
@@ -374,7 +407,38 @@ MiSetPrivatePageProtectionAt(
             return STATUS_SUCCESS;
         }
 
-        MiPtWrite(Space, VirtualAddress, Slot, TableFrame, MiArchPteMakeLeaf(Frame, Protection, Flags));
+        for (;;)
+        {
+            ULONG Flags = MI_SPACE_LEAF_OWNER(Space) | (MiArchPteIsDirty(Pte) ? MI_LEAF_DIRTY : 0);
+            BOOLEAN TracksCaching;
+
+            Leaf = MiArchPteMakeLeaf(Frame, Protection, Flags);
+            MI_ASSERT(MiArchPteIsValid(Leaf));
+            MI_ASSERT(MiArchPteFrame(Leaf) == Frame);
+            NeedFlush = MiArchPteMayBeCached(Pte) && !MiLeafOnlyGrants(Pte, Leaf);
+            TracksCaching = !MiArchPteMayBeCached(MiArchPteSetAccessed(Leaf, FALSE));
+            if (TracksCaching)
+                Leaf = MiArchPteSetAccessed(Leaf, !NeedFlush && MiArchPteIsAccessed(Pte));
+            if (MiArchPteNeedsBreak(Pte, Leaf))
+            {
+                MiPtWrite(Space, VirtualAddress, Slot, TableFrame, Leaf);
+                NeedFlush = TRUE;
+                break;
+            }
+            if (MiArchPteCompareExchange(Slot, Pte, Leaf))
+                break;
+            Pte = MiArchPteRead(Slot);
+            MI_ASSERT(MiArchPteIsValid(Pte));
+            MI_ASSERT(MiArchPteFrame(Pte) == Frame);
+        }
+
+        if (MiArchPteIsDirty(Pte))
+        {
+            MiPfnSetModified(&System->Pfn, Frame);
+            MiWriteWatchNoteWriteLocked(Space, VirtualAddress);
+        }
+        if (!NeedFlush)
+            return STATUS_SUCCESS;
         if (Flush != NULL)
             MiProtectFlushAdd(Space, Flush, VirtualAddress);
         else

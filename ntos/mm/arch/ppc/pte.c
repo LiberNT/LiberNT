@@ -198,6 +198,13 @@ MiArchPteSetAccessed(_In_ MI_PTE Pte, _In_ BOOLEAN Accessed)
 }
 
 BOOLEAN
+MiArchPteMayBeCached(_In_ MI_PTE Pte)
+{
+    UNREFERENCED_PARAMETER(Pte);
+    return TRUE;
+}
+
+BOOLEAN
 MiArchPteNeedsBreak(_In_ MI_PTE Old, _In_ MI_PTE New)
 {
     /* A valid entry may be replaced in place; the caller invalidates the
