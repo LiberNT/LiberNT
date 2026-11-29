@@ -691,7 +691,6 @@ KiArm64CacheWritebackGranule(VOID)
 {
     ULONG Cwg = (ULONG)((ARM64_READ_SYSREG(CTR_EL0) >> 24) & 0xF);
 
-    /* CTR_EL0.CWG 0 gives no granule: assume the architectural maximum of 2KB */
     return (Cwg != 0) ? ((ULONG_PTR)4 << Cwg) : 2048;
 }
 

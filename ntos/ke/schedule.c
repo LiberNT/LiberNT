@@ -11,7 +11,6 @@
 #define NDEBUG
 #include <debug.h>
 
-/* Only a yield spin longer than this is paced, so a short spin such as a barrier wait returns at once */
 #define KI_EMPTY_YIELD_FREE_NS 8000
 #define KI_EMPTY_YIELD_GAP_NS 1000
 

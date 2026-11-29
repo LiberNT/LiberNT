@@ -499,7 +499,6 @@ KiArm64WriteUserTtbr(
     ASSERT(KiArm64EmptyUserRootPhysical != 0);
     if (KiArm64EmptyUserRootPhysical != 0)
     {
-        /* DDI 0487 M.d Example D8-2: with TCR_EL1.A1=1, TTBR0 holds no valid entries while TTBR1 changes the ASID */
         ARM64_WRITE_SYSREG(TTBR0_EL1, KiArm64EmptyUserRootPhysical);
     }
     ARM64_WRITE_SYSREG(TTBR1_EL1, TaggedKernelRoot);
