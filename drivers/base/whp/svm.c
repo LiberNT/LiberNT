@@ -119,6 +119,17 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
         case 0x64: /* Virtual interrupt window */
             Exit->Reason = WhpExitInterruptWindow;
             break;
+        case 0x72: /* CPUID */
+            if (!Length || Length > 15)
+                Length = Vmcb->InstructionLength;
+            if (Length >= 2 && Length <= 15)
+            {
+                WhpEmulateCpuid(State, (UCHAR)Length);
+                Exit->Reason = WhpExitNone;
+            }
+            else
+                Exit->Reason = WhpExitUnsupported;
+            break;
         case 0x78: /* HLT */
             if (Length == 0 || Length > 15)
                 Length = 1;

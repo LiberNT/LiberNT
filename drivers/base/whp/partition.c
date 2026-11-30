@@ -155,6 +155,39 @@ WhpUnmap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
     return STATUS_NOT_FOUND;
 }
 
+VOID
+WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    ULONG Leaf = (ULONG)Reg[WhpRax].Scalar;
+    INT Cpu[4] = {0};
+
+    switch (Leaf)
+    {
+        case 0:
+            __cpuid(Cpu, 0);
+            Cpu[0] = 1;
+            break;
+        case 1:
+            __cpuid(Cpu, 1);
+            Cpu[1] = 0;
+            Cpu[2] = 0;
+            /* FPU, PSE, TSC, CX8, CMOV and MMX are usable by this guest. */
+            Cpu[3] &= (1u << 0) | (1u << 3) | (1u << 4) |
+                      (1u << 8) | (1u << 15) | (1u << 23);
+            break;
+        case 0x80000000:
+            Cpu[0] = (INT)0x80000000;
+            break;
+    }
+
+    Reg[WhpRax].Scalar = (ULONG)Cpu[0];
+    Reg[WhpRbx].Scalar = (ULONG)Cpu[1];
+    Reg[WhpRcx].Scalar = (ULONG)Cpu[2];
+    Reg[WhpRdx].Scalar = (ULONG)Cpu[3];
+    Reg[WhpRip].Scalar += Length;
+}
+
 static VOID
 WhpResetVp(WHP_VP_STATE *State)
 {

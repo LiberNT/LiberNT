@@ -11,6 +11,8 @@ typedef enum
 {
     WhpRax = 0,
     WhpRcx = 1,
+    WhpRdx = 2,
+    WhpRbx = 3,
     WhpRsp = 4,
     WhpRsi = 6,
     WhpRdi = 7,
@@ -80,3 +82,5 @@ C_ASSERT(WhpCr8 == 0x20);
 
 VOID WhpSvmEnter(WHP_VP_STATE *State, ULONG64 GuestVmcb, ULONG64 HostVmload);
 ULONG WhpVmxLaunch(WHP_VP_STATE *State);
+
+VOID WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length);
