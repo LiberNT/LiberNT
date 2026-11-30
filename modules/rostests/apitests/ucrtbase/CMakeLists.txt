@@ -30,6 +30,7 @@ list(APPEND SOURCE
     ../crt/setjmp.c
     ../crt/sin.c
     ../crt/sqrt.c
+    fdim.c
     ../crt/system.c
     ../crt/tan.c
     trunc.c
