@@ -808,8 +808,7 @@ RawUserFsCtrl(
             return STATUS_SUCCESS;
 
         case FSCTL_IS_VOLUME_MOUNTED:
-            return Vcb->Dismounted ? STATUS_VOLUME_DISMOUNTED
-                                   : STATUS_SUCCESS;
+            return STATUS_INVALID_PARAMETER;
 
         default:
             return STATUS_INVALID_DEVICE_REQUEST;
