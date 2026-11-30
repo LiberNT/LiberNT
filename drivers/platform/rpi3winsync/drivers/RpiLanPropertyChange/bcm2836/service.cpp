@@ -126,12 +126,11 @@ void Service::ServiceMain(_In_ DWORD /*argc*/, _In_ PTSTR argv[])
 //
 void Service::Start()
 {
-    HRESULT hr = S_OK;
     bool bUpdateDone = false;
 
-    hr = UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
-
 #ifdef __REACTOS__
+    (void)UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
+
     /* A new image installs the adapter after the services start: wait until the mailbox driver has flagged it */
     HKEY hNetClass = nullptr;
     HANDLE hChanged = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -150,7 +149,7 @@ void Service::Start()
         LanDevice device;
         HANDLE events[2] = { m_hStopEvent, hChanged };
 
-        hr = device.CheckAndUpdateProperty(bUpdateDone);
+        (void)device.CheckAndUpdateProperty(bUpdateDone);
         if (device.IsSettled() || !bArmed)
         {
             break;
@@ -174,6 +173,8 @@ void Service::Start()
         Stop();
     }
 #else
+    HRESULT hr = UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
+
     if (!m_LanDevice)
     {
         m_LanDevice = new LanDevice;
