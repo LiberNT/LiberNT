@@ -9,6 +9,7 @@ if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
 endif()
 if((ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm") AND RPI3_SUPPORT)
     include(rpi3winsync.cmake)
+    # TODO: build RpiLanPropertyChange, which restarts the LAN adapter so the board MAC written by the mailbox driver applies on the first boot
     add_subdirectory(rpi3winsync/drivers/mailbox/bcm2836)
     add_subdirectory(rpi3winsync/drivers/pwm/bcm2836)
     add_subdirectory(rpi3winsync/drivers/gpio/bcm2836)
