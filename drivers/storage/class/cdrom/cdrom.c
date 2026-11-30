@@ -487,6 +487,18 @@ Return Value:
                 goto Exit;
             }
 
+#ifdef __REACTOS__
+            {
+                DECLARE_CONST_UNICODE_STRING(cdromSddl, L"D:(A;;FX;;;WD)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FX;;;RC)(A;;0x13019f;;;IU)");
+
+                status = WdfDeviceInitAssignSDDLString(DeviceInit, &cdromSddl);
+                if (!NT_SUCCESS(status))
+                {
+                    goto Exit;
+                }
+            }
+#endif
+
             status = WdfDeviceCreate(&DeviceInit, &attributes, &device);
 
             deviceNumber++;
