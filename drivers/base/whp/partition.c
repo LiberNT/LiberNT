@@ -1,0 +1,321 @@
+/*
+ * PROJECT:     LiberNT
+ * LICENSE:     GPL-3.0-or-later
+ * PURPOSE:     WHP partition and guest-memory ownership
+ */
+
+#include <ntifs.h>
+#include <wdmsec.h>
+#include <pseh/pseh2.h>
+#include <libernt/whpdevice.h>
+
+#define WHP_POOL_TAG 'PhWL'
+#define WHP_PROCESSOR_COUNT 0x1fff
+#define WHP_MAX_MAPPINGS 64
+#define WHP_PIN_LIMIT (128ULL * 1024 * 1024)
+#define WHP_GPA_LIMIT (1ULL << 32)
+#define WHP_GPA_READ 1
+#define WHP_GPA_WRITE 2
+#define WHP_GPA_EXECUTE 4
+
+typedef struct
+{
+    ULONG64 Address;
+    ULONG64 Size;
+    ULONG Flags;
+    PMDL Mdl;
+} WHP_GPA_RANGE;
+
+typedef struct
+{
+    FAST_MUTEX Lock;
+    PEPROCESS Owner;
+    BOOLEAN Configured;
+    BOOLEAN Ready;
+    BOOLEAN Closing;
+    ULONG64 Pinned;
+    WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
+} WHP_PARTITION;
+
+static const UNICODE_STRING WhpDeviceName = RTL_CONSTANT_STRING(L"\\Device\\LiberNTWhp");
+static const UNICODE_STRING WhpLinkName = RTL_CONSTANT_STRING(L"\\DosDevices\\LiberNTWhp");
+static const GUID WhpClass = {0xe867731f, 0x01a4, 0x4dd5, {0xa0, 0xe5, 0x5e, 0x5a, 0xa3, 0x24, 0x0a, 0xfa}};
+
+static VOID
+WhpReleaseRange(WHP_PARTITION *Partition, WHP_GPA_RANGE *Range)
+{
+    ASSERT(Range->Mdl != NULL && Partition->Pinned >= Range->Size);
+    MmUnlockPages(Range->Mdl);
+    IoFreeMdl(Range->Mdl);
+    Partition->Pinned -= Range->Size;
+    RtlZeroMemory(Range, sizeof(*Range));
+}
+
+static NTSTATUS
+WhpMap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
+{
+    WHP_GPA_RANGE *Slot = NULL;
+    ULONG Index;
+    ULONG64 End;
+    PMDL Mdl;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG_PTR Source = (ULONG_PTR)Map->SourceAddress;
+
+    if (!Map->Size || Map->Size > WHP_PIN_LIMIT || Map->Reserved ||
+        ((Map->GuestAddress | Map->Size | Source) & (PAGE_SIZE - 1)) ||
+        !Source || Source > (ULONG_PTR)MmHighestUserAddress ||
+        Map->Size - 1 > (ULONG_PTR)MmHighestUserAddress - Source ||
+        Map->GuestAddress >= WHP_GPA_LIMIT ||
+        Map->Size > WHP_GPA_LIMIT - Map->GuestAddress ||
+        !(Map->Flags & WHP_GPA_READ) ||
+        (Map->Flags & ~(WHP_GPA_READ | WHP_GPA_WRITE | WHP_GPA_EXECUTE)))
+        return STATUS_INVALID_PARAMETER;
+
+    if (Map->Size > WHP_PIN_LIMIT - Partition->Pinned)
+        return STATUS_QUOTA_EXCEEDED;
+
+    End = Map->GuestAddress + Map->Size;
+    for (Index = 0; Index < RTL_NUMBER_OF(Partition->Range); Index++)
+    {
+        WHP_GPA_RANGE *Range = &Partition->Range[Index];
+
+        if (!Range->Mdl)
+        {
+            if (!Slot)
+                Slot = Range;
+        }
+        else if (Map->GuestAddress < Range->Address + Range->Size && Range->Address < End)
+        {
+            return STATUS_CONFLICTING_ADDRESSES;
+        }
+    }
+    if (!Slot)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Mdl = IoAllocateMdl((PVOID)Source, (ULONG)Map->Size, FALSE, FALSE, NULL);
+    if (!Mdl)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    _SEH2_TRY
+    {
+        MmProbeAndLockPages(Mdl, UserMode, (Map->Flags & WHP_GPA_WRITE) ? IoWriteAccess : IoReadAccess);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        IoFreeMdl(Mdl);
+        return Status;
+    }
+
+    Slot->Address = Map->GuestAddress;
+    Slot->Size = Map->Size;
+    Slot->Flags = Map->Flags;
+    Slot->Mdl = Mdl;
+    Partition->Pinned += Map->Size;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+WhpUnmap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
+{
+    ULONG Index;
+
+    if (!Map->Size || Map->SourceAddress || Map->Flags || Map->Reserved)
+        return STATUS_INVALID_PARAMETER;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Partition->Range); Index++)
+    {
+        WHP_GPA_RANGE *Range = &Partition->Range[Index];
+        if (Range->Mdl && Range->Address == Map->GuestAddress && Range->Size == Map->Size)
+        {
+            WhpReleaseRange(Partition, Range);
+            return STATUS_SUCCESS;
+        }
+    }
+    return STATUS_NOT_FOUND;
+}
+
+static NTSTATUS
+WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
+                   ULONG InputSize, ULONG OutputSize, PULONG_PTR Written)
+{
+    if (Partition->Closing)
+        return STATUS_FILE_CLOSED;
+    if (PsGetCurrentProcess() != Partition->Owner)
+        return STATUS_ACCESS_DENIED;
+
+    switch (Code)
+    {
+        case IOCTL_WHP_CAPABILITY:
+            if (InputSize != sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            if (*(PULONG)Buffer != 0)
+                return STATUS_NOT_SUPPORTED;
+            if (OutputSize < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+
+            /* A capability is advertised once a guest execution engine is wired up. */
+            *(PULONG)Buffer = FALSE;
+            *Written = sizeof(ULONG);
+            return STATUS_SUCCESS;
+
+        case IOCTL_WHP_PROPERTY:
+        {
+            LNT_WHP_PROPERTY *Property = Buffer;
+            /* KvikDOS supplies a zero-extended 64-bit processor count. The
+             * documented value occupies its low 32 bits. */
+            if (Partition->Ready || InputSize < sizeof(*Property) + sizeof(ULONG) ||
+                InputSize > sizeof(*Property) + LNT_WHP_MAX_PROPERTY ||
+                Property->Code != WHP_PROCESSOR_COUNT ||
+                Property->Size != InputSize - sizeof(*Property) ||
+                *(PULONG)(Property + 1) != 1)
+                return STATUS_INVALID_PARAMETER;
+            Partition->Configured = TRUE;
+            return STATUS_SUCCESS;
+        }
+
+        case IOCTL_WHP_SETUP:
+            if (InputSize || Partition->Ready || !Partition->Configured)
+                return STATUS_INVALID_DEVICE_STATE;
+            Partition->Ready = TRUE;
+            return STATUS_SUCCESS;
+
+        case IOCTL_WHP_MAP:
+        case IOCTL_WHP_UNMAP:
+            if (!Partition->Ready)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (InputSize != sizeof(LNT_WHP_MAP))
+                return STATUS_INVALID_PARAMETER;
+            return Code == IOCTL_WHP_MAP ? WhpMap(Partition, Buffer) : WhpUnmap(Partition, Buffer);
+
+        default:
+            return STATUS_NOT_SUPPORTED;
+    }
+}
+
+static VOID
+WhpCleanup(WHP_PARTITION *Partition)
+{
+    ULONG Index;
+
+    ExAcquireFastMutex(&Partition->Lock);
+    Partition->Closing = TRUE;
+    for (Index = 0; Index < RTL_NUMBER_OF(Partition->Range); Index++)
+    {
+        if (Partition->Range[Index].Mdl)
+            WhpReleaseRange(Partition, &Partition->Range[Index]);
+    }
+    ASSERT(Partition->Pinned == 0);
+    ExReleaseFastMutex(&Partition->Lock);
+}
+
+static NTSTATUS NTAPI
+WhpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
+{
+    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
+    PFILE_OBJECT File = Stack->FileObject;
+    WHP_PARTITION *Partition = File->FsContext;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG_PTR Written = 0;
+
+    UNREFERENCED_PARAMETER(Device);
+    PAGED_CODE();
+
+    if (Stack->MajorFunction != IRP_MJ_CREATE && !Partition)
+    {
+        Status = STATUS_INVALID_HANDLE;
+        goto Complete;
+    }
+
+    switch (Stack->MajorFunction)
+    {
+        case IRP_MJ_CREATE:
+            if (File->FileName.Length)
+            {
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                break;
+            }
+            Partition = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Partition), WHP_POOL_TAG);
+            if (!Partition)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                break;
+            }
+            ExInitializeFastMutex(&Partition->Lock);
+            Partition->Owner = PsGetCurrentProcess();
+            ObReferenceObject(Partition->Owner);
+            File->FsContext = Partition;
+            break;
+
+        case IRP_MJ_CLEANUP:
+            WhpCleanup(Partition);
+            break;
+
+        case IRP_MJ_CLOSE:
+            ASSERT(Partition->Closing);
+            File->FsContext = NULL;
+            ObDereferenceObject(Partition->Owner);
+            ExFreePoolWithTag(Partition, WHP_POOL_TAG);
+            break;
+
+        case IRP_MJ_DEVICE_CONTROL:
+            ExAcquireFastMutex(&Partition->Lock);
+            Status = WhpDispatchRequest(Partition, Stack->Parameters.DeviceIoControl.IoControlCode,
+                                        Irp->AssociatedIrp.SystemBuffer,
+                                        Stack->Parameters.DeviceIoControl.InputBufferLength,
+                                        Stack->Parameters.DeviceIoControl.OutputBufferLength, &Written);
+            ExReleaseFastMutex(&Partition->Lock);
+            break;
+
+        default:
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            break;
+    }
+
+Complete:
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = Written;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static VOID NTAPI
+WhpUnload(PDRIVER_OBJECT Driver)
+{
+    IoDeleteSymbolicLink((PUNICODE_STRING)&WhpLinkName);
+    IoDeleteDevice(Driver->DeviceObject);
+}
+
+NTSTATUS NTAPI
+DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
+{
+    PDEVICE_OBJECT Device;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+
+    Status = IoCreateDeviceSecure(Driver, 0, (PUNICODE_STRING)&WhpDeviceName,
+                                  FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE,
+                                  &SDDL_DEVOBJ_SYS_ALL_ADM_ALL, &WhpClass, &Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = IoCreateSymbolicLink((PUNICODE_STRING)&WhpLinkName, (PUNICODE_STRING)&WhpDeviceName);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(Device);
+        return Status;
+    }
+
+    Driver->MajorFunction[IRP_MJ_CREATE] = WhpDispatch;
+    Driver->MajorFunction[IRP_MJ_CLEANUP] = WhpDispatch;
+    Driver->MajorFunction[IRP_MJ_CLOSE] = WhpDispatch;
+    Driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WhpDispatch;
+    Driver->DriverUnload = WhpUnload;
+    Device->Flags &= ~DO_DEVICE_INITIALIZING;
+    return STATUS_SUCCESS;
+}

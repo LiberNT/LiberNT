@@ -1,0 +1,5 @@
+add_library(lntwhp MODULE partition.c)
+target_link_libraries(lntwhp wdmsec ${PSEH_LIB})
+set_module_type(lntwhp kernelmodedriver)
+add_importlibs(lntwhp ntoskrnl hal)
+add_cd_file(TARGET lntwhp DESTINATION reactos/system32/drivers FOR all)
