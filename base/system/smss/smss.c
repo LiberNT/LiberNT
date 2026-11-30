@@ -23,6 +23,76 @@ HANDLE SmpInitialCommandProcessId;
 
 /* FUNCTIONS ******************************************************************/
 
+static
+NTSTATUS
+SmpCreateProtectedSubsystem(
+    _In_ PUNICODE_STRING ImageName,
+    _Inout_ PRTL_USER_PROCESS_PARAMETERS Parameters,
+    _Out_ PRTL_USER_PROCESS_INFORMATION Information)
+{
+    PS_PROTECTION Protection = {0};
+    PS_CREATE_INFO CreateInfo = {0};
+    struct
+    {
+        SIZE_T TotalLength;
+        PS_ATTRIBUTE Attributes[4];
+    } Attributes = {0};
+    ULONG Privilege = SE_TCB_PRIVILEGE;
+    PVOID PrivilegeState;
+    NTSTATUS Status;
+
+    Status = RtlAcquirePrivilege(&Privilege, 1, 0, &PrivilegeState);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Protection.Type = PsProtectedTypeProtectedLight;
+    Protection.Signer = PsProtectedSignerWinTcb;
+
+    Attributes.TotalLength = FIELD_OFFSET(PS_ATTRIBUTE_LIST, Attributes) +
+                             sizeof(Attributes.Attributes);
+    Attributes.Attributes[0] = (PS_ATTRIBUTE){
+        .Attribute = PS_ATTRIBUTE_IMAGE_NAME,
+        .Size = ImageName->Length,
+        .ValuePtr = ImageName->Buffer };
+    Attributes.Attributes[1] = (PS_ATTRIBUTE){
+        .Attribute = PS_ATTRIBUTE_CLIENT_ID,
+        .Size = sizeof(Information->ClientId),
+        .ValuePtr = &Information->ClientId };
+    Attributes.Attributes[2] = (PS_ATTRIBUTE){
+        .Attribute = PS_ATTRIBUTE_IMAGE_INFO,
+        .Size = sizeof(Information->ImageInformation),
+        .ValuePtr = &Information->ImageInformation };
+    Attributes.Attributes[3] = (PS_ATTRIBUTE){
+        .Attribute = PS_ATTRIBUTE_PROTECTION_LEVEL,
+        .Size = sizeof(Protection),
+        .ValuePtr = &Protection };
+
+    Parameters->CurrentDirectory.Handle = NULL;
+    RtlNormalizeProcessParams(Parameters);
+    CreateInfo.Size = sizeof(CreateInfo);
+    CreateInfo.State = PsCreateInitialState;
+
+    Status = NtCreateUserProcess(&Information->ProcessHandle,
+                                 &Information->ThreadHandle,
+                                 PROCESS_ALL_ACCESS,
+                                 THREAD_RESUME | SYNCHRONIZE,
+                                 NULL,
+                                 NULL,
+                                 0,
+                                 THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
+                                 Parameters,
+                                 &CreateInfo,
+                                 (PPS_ATTRIBUTE_LIST)&Attributes);
+    RtlReleasePrivilege(PrivilegeState);
+    if (NT_SUCCESS(Status))
+    {
+        if (CreateInfo.SuccessState.FileHandle) NtClose(CreateInfo.SuccessState.FileHandle);
+        if (CreateInfo.SuccessState.SectionHandle) NtClose(CreateInfo.SuccessState.SectionHandle);
+    }
+
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 SmpExecuteImage(IN PUNICODE_STRING FileName,
@@ -97,16 +167,19 @@ SmpExecuteImage(IN PUNICODE_STRING FileName,
     ProcessParameters->Flags |= RTL_USER_PROCESS_PARAMETERS_NX;
 
     /* Now create the process in suspended state */
-    Status = RtlCreateUserProcess(FileName,
-                                  OBJ_CASE_INSENSITIVE,
-                                  ProcessParameters,
-                                  NULL,
-                                  NULL,
-                                  NULL,
-                                  FALSE,
-                                  NULL,
-                                  NULL,
-                                  ProcessInfo);
+    if (Flags & SMP_PROTECTED_FLAG)
+        Status = SmpCreateProtectedSubsystem(FileName, ProcessParameters, ProcessInfo);
+    else
+        Status = RtlCreateUserProcess(FileName,
+                                      OBJ_CASE_INSENSITIVE,
+                                      ProcessParameters,
+                                      NULL,
+                                      NULL,
+                                      NULL,
+                                      FALSE,
+                                      NULL,
+                                      NULL,
+                                      ProcessInfo);
     RtlDestroyProcessParameters(ProcessParameters);
     if (!NT_SUCCESS(Status))
     {

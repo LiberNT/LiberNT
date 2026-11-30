@@ -169,6 +169,43 @@ typedef enum _PS_ATTRIBUTE_NUM
 #define PS_ATTRIBUTE_IDEAL_PROCESSOR    (PsAttributeIdealProcessor | PS_ATTRIBUTE_THREAD | PS_ATTRIBUTE_INPUT)
 #define PS_ATTRIBUTE_MITIGATION_OPTIONS (PsAttributeMitigationOptions | PS_ATTRIBUTE_INPUT)
 #define PS_ATTRIBUTE_PROTECTION_LEVEL   (PsAttributeProtectionLevel | PS_ATTRIBUTE_INPUT | PS_ATTRIBUTE_ADDITIVE)
+
+typedef enum _PS_PROTECTED_TYPE
+{
+    PsProtectedTypeNone = 0,
+    PsProtectedTypeProtectedLight = 1,
+    PsProtectedTypeProtected = 2,
+    PsProtectedTypeMax = 3
+} PS_PROTECTED_TYPE;
+
+typedef enum _PS_PROTECTED_SIGNER
+{
+    PsProtectedSignerNone = 0,
+    PsProtectedSignerAuthenticode = 1,
+    PsProtectedSignerCodeGen = 2,
+    PsProtectedSignerAntimalware = 3,
+    PsProtectedSignerLsa = 4,
+    PsProtectedSignerWindows = 5,
+    PsProtectedSignerWinTcb = 6,
+    PsProtectedSignerWinSystem = 7,
+    PsProtectedSignerApp = 8,
+    PsProtectedSignerMax = 9
+} PS_PROTECTED_SIGNER;
+
+typedef struct _PS_PROTECTION
+{
+    union
+    {
+        UCHAR Level;
+        struct
+        {
+            UCHAR Type:3;
+            UCHAR Audit:1;
+            UCHAR Signer:4;
+        };
+    };
+} PS_PROTECTION, *PPS_PROTECTION;
+
 #define PS_ATTRIBUTE_JOB_LIST           (PsAttributeJobList | PS_ATTRIBUTE_INPUT)
 #define PS_ATTRIBUTE_CHILD_PROCESS_POLICY (PsAttributeChildProcessPolicy | PS_ATTRIBUTE_INPUT)
 #define PS_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY (PsAttributeAllApplicationPackagesPolicy | PS_ATTRIBUTE_INPUT)
@@ -1825,42 +1862,6 @@ C_ASSERT(FIELD_OFFSET(ETHREAD, UserGsBase) == 0x680);
 C_ASSERT(FIELD_OFFSET(ETHREAD, Silo) == 0x698);
 C_ASSERT(FIELD_OFFSET(ETHREAD, ThreadName) == 0x6A0);
 #endif
-
-typedef enum _PS_PROTECTED_TYPE
-{
-    PsProtectedTypeNone = 0,
-    PsProtectedTypeProtectedLight = 1,
-    PsProtectedTypeProtected = 2,
-    PsProtectedTypeMax = 3
-} PS_PROTECTED_TYPE;
-
-typedef enum _PS_PROTECTED_SIGNER
-{
-    PsProtectedSignerNone = 0,
-    PsProtectedSignerAuthenticode = 1,
-    PsProtectedSignerCodeGen = 2,
-    PsProtectedSignerAntimalware = 3,
-    PsProtectedSignerLsa = 4,
-    PsProtectedSignerWindows = 5,
-    PsProtectedSignerWinTcb = 6,
-    PsProtectedSignerWinSystem = 7,
-    PsProtectedSignerApp = 8,
-    PsProtectedSignerMax = 9
-} PS_PROTECTED_SIGNER;
-
-typedef struct _PS_PROTECTION
-{
-    union
-    {
-        UCHAR Level;
-        struct
-        {
-            UCHAR Type:3;
-            UCHAR Audit:1;
-            UCHAR Signer:4;
-        };
-    };
-} PS_PROTECTION, *PPS_PROTECTION;
 
 typedef enum _SYSTEM_DLL_TYPE
 {

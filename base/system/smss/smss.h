@@ -50,6 +50,7 @@
 #define SMP_SUBSYSTEM_FLAG  0x08
 #define SMP_INVALID_PATH    0x10
 #define SMP_DEFERRED_FLAG   0x20
+#define SMP_PROTECTED_FLAG  0x40
 #define SMP_POSIX_FLAG      0x100
 #define SMP_OS2_FLAG        0x200
 
