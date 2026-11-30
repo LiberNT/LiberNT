@@ -1539,6 +1539,9 @@ static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPR
         {
             WCHAR path[MAX_PATH];
             len = swprintf( path, ARRAY_SIZE(path), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+#ifdef __REACTOS__
+            if (all || CfgmgrIsDevicePresent( path ))
+#endif
             err = callback( hkey, dev, path, len + 1, context );
         }
         RegCloseKey( hkey );
