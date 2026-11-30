@@ -30,6 +30,7 @@ list(APPEND SOURCE
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
+    PciBridgeInterrupt.c
     PciBridgeWindows.c
     PciDebuggerDevice.c
     PciDeviceIds.c
