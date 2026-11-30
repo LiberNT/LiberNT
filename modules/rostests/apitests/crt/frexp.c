@@ -84,6 +84,7 @@ START_TEST(frexp)
         else
             ok(ToBits(Result) == Special[Index].Input, "frexp(%s) returned 0x%I64x, expected 0x%I64x\n",
                Special[Index].Name, ToBits(Result), Special[Index].Input);
-        trace("frexp(%s) exponent %d errno %d\n", Special[Index].Name, Exponent, errno);
+        ok(Exponent == -1, "frexp(%s) exponent %d, expected -1\n", Special[Index].Name, Exponent);
+        ok(errno == 0, "frexp(%s) errno %d, expected 0\n", Special[Index].Name, errno);
     }
 }
