@@ -446,6 +446,31 @@ CmpValidateValueListByCount(
             ASSERT_VALUE_BIG(Hive, DataSize);
         }
 
+        /* Inline data holds at most CM_KEY_VALUE_SMALL bytes, and a data cell at least DataLength */
+        if (CmpIsKeyValueSmall(&DataSize, ValueData->u.KeyValue.DataLength) ?
+                DataSize > CM_KEY_VALUE_SMALL :
+                (DataSize != 0 &&
+                 !CmpIsKeyValueBig(Hive, DataSize) &&
+                 (ULONG)HvGetCellSize(Hive, HvGetCell(Hive, DataCell)) < DataSize))
+        {
+            if (!CmpRepairValueListCount(Hive,
+                                         CurrentCell,
+                                         ListCountIndex,
+                                         ValueListData,
+                                         FixHive))
+            {
+                DPRINT1("The value data is longer than what holds it (length 0x%x)\n",
+                        ValueData->u.KeyValue.DataLength);
+                return CM_CHECK_REGISTRY_CORRUPT_VALUE_DATA;
+            }
+
+            /* Decrease the list count and go to the next value */
+            ListCount--;
+            (*ValuesRemoved)++;
+            DPRINT1("Damaged value removed, continuing with the next value...\n");
+            continue;
+        }
+
         /* Is the signature valid? */
         if (ValueData->u.KeyValue.Signature != CM_KEY_VALUE_SIGNATURE)
         {
