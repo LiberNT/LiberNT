@@ -188,9 +188,15 @@ EnumerateRootCertificates(
     DWORD cbBufferSize,
     PDWORD pcbRequired)
 {
+    /* Note: the AuthRoot store is deliberately not enumerated here.  Its
+     * certificates are visible through the logical Root store by physical
+     * store composition (see CRYPT_AddPhysicalStoresToCollection in
+     * dll/win32/crypt32/store.c), like on Windows.  Copying them into the
+     * Root store here would make every copied certificate appear twice in
+     * the logical store.
+     */
     const WCHAR* aszStoreKeyNames[] = {
-        L"Software\\Microsoft\\SystemCertificates\\Root\\Certificates",
-        L"Software\\Microsoft\\SystemCertificates\\AuthRoot\\Certificates"
+        L"Software\\Microsoft\\SystemCertificates\\Root\\Certificates"
     };
     static DWORD dwStoreIndex = 0;
     static HKEY hStoreKey = NULL;

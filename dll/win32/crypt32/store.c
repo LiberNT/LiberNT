@@ -679,6 +679,81 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreA(HCRYPTPROV hCryptProv,
     return ret;
 }
 
+#ifdef __REACTOS__
+/* Logical system stores are collections of physical stores, see
+ * https://learn.microsoft.com/en-us/windows/win32/seccrypto/system-store-locations
+ * The .Default physical store is the logical store's own registry key and is
+ * always the first collection member, so it is not in this table.  The current
+ * user .LocalMachine physical store is the local machine store of the same
+ * name, which CRYPT_SysOpenStoreW already merges into the collection, and the
+ * .SmartCard physical store is not registry backed, so neither of them is in
+ * this table.
+ */
+static const struct
+{
+    LPCWSTR logical_name; /* logical store the physical store belongs to */
+    DWORD location;       /* location the logical store is opened at */
+    DWORD phys_location;  /* location of the physical store, 0 for the logical store's own location */
+    LPCWSTR phys_name;    /* system store name of the physical store, NULL for the logical store's name */
+} physical_store_table[] =
+{
+    /* CERT_SYSTEM_STORE_LOCAL_MACHINE Root: .Default .AuthRoot .GroupPolicy .Enterprise .SmartCard */
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, 0, L"AuthRoot" },                                     /* .AuthRoot */
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, NULL }, /* .GroupPolicy */
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, NULL },   /* .Enterprise */
+};
+
+/* Adds the predefined physical stores of a logical system store to its
+ * collection.  Physical stores missing from the registry are empty stores
+ * rather than an error, so they are opened only when they exist and are never
+ * created.  New certificates written to a logical store still go to its
+ * .Default physical store, the only collection member added with
+ * CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG.
+ */
+static void CRYPT_AddPhysicalStoresToCollection(HCERTSTORE collection,
+ DWORD dwFlags, LPCWSTR storeName)
+{
+    DWORD location = dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK;
+    DWORD phys_flags;
+    unsigned int i;
+
+    if (!collection || (dwFlags & CERT_STORE_DELETE_FLAG))
+        return;
+
+    phys_flags = (dwFlags & ~(CERT_SYSTEM_STORE_LOCATION_MASK |
+      CERT_STORE_CREATE_NEW_FLAG | CERT_STORE_DELETE_FLAG)) |
+      CERT_STORE_OPEN_EXISTING_FLAG;
+
+    for (i = 0; i < ARRAY_SIZE(physical_store_table); i++)
+    {
+        DWORD flags;
+        LPCWSTR name;
+        HCERTSTORE physStore;
+
+        if (physical_store_table[i].location != location)
+            continue;
+        if (lstrcmpiW(storeName, physical_store_table[i].logical_name))
+            continue;
+
+        flags = phys_flags | (physical_store_table[i].phys_location ?
+         physical_store_table[i].phys_location : location);
+        name = physical_store_table[i].phys_name ?
+         physical_store_table[i].phys_name : storeName;
+
+        physStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0, 0,
+         flags, name);
+        if (!physStore)
+        {
+            TRACE("physical store %s of %s is not present, treating as empty\n",
+             debugstr_w(name), debugstr_w(storeName));
+            continue;
+        }
+        CertAddStoreToCollection(collection, physStore, 0, 0);
+        CertCloseStore(physStore, 0);
+    }
+}
+#endif
+
 static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
  DWORD dwFlags, const void *pvPara)
 {
@@ -725,6 +800,13 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
              dwFlags & CERT_STORE_READONLY_FLAG ? 0 :
              CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0);
             CertCloseStore(regStore, 0);
+#ifdef __REACTOS__
+            /* The store opened above is only the .Default physical store.
+             * Add the remaining predefined physical stores of the logical
+             * store to the collection.
+             */
+            CRYPT_AddPhysicalStoresToCollection(store, dwFlags, pvPara);
+#endif
             /* CERT_SYSTEM_STORE_CURRENT_USER returns both the HKCU and HKLM
              * stores.
              */
