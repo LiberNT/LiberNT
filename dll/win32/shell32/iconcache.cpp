@@ -1619,7 +1619,7 @@ SIC_AcquireViewImageList(INT size)
     }
     else if (ShellSmallIconList && ShellBigIconList)
     {
-        list = (ViewIconList *)HeapAlloc(GetProcessHeap(), 0, sizeof(*list));
+        list = static_cast<ViewIconList *>(HeapAlloc(GetProcessHeap(), 0, sizeof(*list)));
         if (list)
         {
             icons = SIC_CreateSizedList(size);

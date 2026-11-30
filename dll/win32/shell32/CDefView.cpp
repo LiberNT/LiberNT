@@ -5643,7 +5643,7 @@ HRESULT STDMETHODCALLTYPE CDefView::InvokeVerbOnSelection(LPCSTR verb)
 
 HRESULT STDMETHODCALLTYPE CDefView::SetViewModeAndIconSize(FOLDERVIEWMODE mode, int size)
 {
-    return SetViewMode(mode, size, true);
+    return SetViewMode(mode, size, mode == FVM_ICON || mode == FVM_SMALLICON);
 }
 
 HRESULT STDMETHODCALLTYPE CDefView::GetViewModeAndIconSize(FOLDERVIEWMODE *mode, int *size)
