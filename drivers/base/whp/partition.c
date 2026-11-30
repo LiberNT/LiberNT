@@ -10,6 +10,8 @@
 #include <libernt/whpdevice.h>
 #include "slat.h"
 #include "vpstate.h"
+#include "vpexit.h"
+#include "svm.h"
 
 #define WHP_POOL_TAG 'PhWL'
 #define WHP_PROCESSOR_COUNT 0x1fff
@@ -34,6 +36,7 @@ typedef struct
     BOOLEAN Closing;
     BOOLEAN VpCreated;
     WHP_VP_STATE Vp;
+    WHP_SVM_PAGES *Svm;
     ULONG64 Pinned;
     WHP_SLAT Translation;
     WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
@@ -275,6 +278,17 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_INVALID_DEVICE_STATE;
             if (InputSize != sizeof(*Vp) || Vp->Index || Vp->Flags)
                 return STATUS_INVALID_PARAMETER;
+            if (Create && !Partition->Translation.Intel)
+            {
+                Partition->Svm = WhpSvmAllocate(Partition->Translation.RootPhysical);
+                if (!Partition->Svm)
+                    return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            if (!Create && Partition->Svm)
+            {
+                MmFreeContiguousMemory(Partition->Svm);
+                Partition->Svm = NULL;
+            }
             RtlZeroMemory(&Partition->Vp, sizeof(Partition->Vp));
             Partition->VpCreated = Create;
             return STATUS_SUCCESS;
@@ -302,6 +316,11 @@ WhpCleanup(WHP_PARTITION *Partition)
             WhpReleaseRange(Partition, &Partition->Range[Index]);
     }
     ASSERT(Partition->Pinned == 0);
+    if (Partition->Svm)
+    {
+        MmFreeContiguousMemory(Partition->Svm);
+        Partition->Svm = NULL;
+    }
     WhpSlatDestroy(&Partition->Translation);
     ExReleaseFastMutex(&Partition->Lock);
 }

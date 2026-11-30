@@ -132,3 +132,20 @@ VOID WhpSvmSaveState(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb);
 
 VOID WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
                       WHP_EXIT_CONTEXT *Exit);
+
+typedef struct
+{
+    WHP_SVM_VMCB Guest;
+    UCHAR HostVmload[PAGE_SIZE];
+    UCHAR HostSave[PAGE_SIZE];
+    UCHAR IoBitmap[3 * PAGE_SIZE];
+    UCHAR MsrBitmap[2 * PAGE_SIZE];
+} WHP_SVM_PAGES;
+
+C_ASSERT(FIELD_OFFSET(WHP_SVM_PAGES, HostVmload) == PAGE_SIZE);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_PAGES, HostSave) == 2 * PAGE_SIZE);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_PAGES, IoBitmap) == 3 * PAGE_SIZE);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_PAGES, MsrBitmap) == 6 * PAGE_SIZE);
+C_ASSERT(sizeof(WHP_SVM_PAGES) == 8 * PAGE_SIZE);
+
+WHP_SVM_PAGES *WhpSvmAllocate(ULONG64 NestedRoot);
