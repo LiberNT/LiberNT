@@ -1,6 +1,7 @@
 
 add_subdirectory(bench)
 add_subdirectory(cacls)
+add_subdirectory(icacls)
 add_subdirectory(calc)
 add_subdirectory(camera)
 add_subdirectory(charmap)
