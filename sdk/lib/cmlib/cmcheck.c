@@ -664,6 +664,19 @@ CmpValidateValueList(
  * the whole subkeys list. If the damage is so bad that there's
  * possibility the key itself is even damaged, no healing is done.
  */
+/* The Count entries of a subkey index lie inside its cell */
+static
+BOOLEAN
+CmpIsKeyIndexInCell(
+    _In_ PHHIVE Hive,
+    _In_ PCM_KEY_INDEX KeyIndex)
+{
+    ULONG EntrySize = (KeyIndex->Signature == CM_KEY_FAST_LEAF || KeyIndex->Signature == CM_KEY_HASH_LEAF) ?
+                      sizeof(CM_INDEX) : sizeof(HCELL_INDEX);
+
+    return FIELD_OFFSET(CM_KEY_INDEX, List) + KeyIndex->Count * EntrySize <= (ULONG)HvGetCellSize(Hive, KeyIndex);
+}
+
 static
 CM_CHECK_REGISTRY_STATUS
 CmpValidateSubKeyList(
@@ -737,6 +750,13 @@ CmpValidateSubKeyList(
             return CM_CHECK_REGISTRY_CORRUPT_SUBKEYS_INDEX;
         }
 
+        if (!CmpIsKeyIndexInCell(Hive, RootKeyIndex))
+        {
+            DPRINT1("The subkeys list has more entries than its cell holds (count %u)\n", RootKeyIndex->Count);
+            *DoRepair = TRUE;
+            return CM_CHECK_REGISTRY_CORRUPT_SUBKEYS_INDEX;
+        }
+
         /*
          * For simple, fast and hashed leaves we would want
          * that the corresponding root index count matches with
@@ -803,6 +823,14 @@ CmpValidateSubKeyList(
                     DPRINT1("The leaf's signature is invalid!\n");
                     *DoRepair = TRUE;
                     return CM_CHECK_REGISTRY_CORRUPT_LEAF_SIGNATURE;
+                }
+
+                if (!CmpIsKeyIndexInCell(Hive, LeafKeyIndex))
+                {
+                    DPRINT1("The leaf has more entries than its cell holds (count %u, at index %u)\n",
+                            LeafKeyIndex->Count, RootIndex);
+                    *DoRepair = TRUE;
+                    return CM_CHECK_REGISTRY_CORRUPT_LEAF_ON_ROOT;
                 }
 
                 /* Add up the count of the leaf */
