@@ -951,7 +951,7 @@ CmpHandleNotifyWorker(
                                 WM_DEVICECHANGE,
                                 (WPARAM)pEvent->dwEventType,
                                 (LPARAM)&pEvent->Header,
-                                SMTO_ABORTIFHUNG,
+                                SMTO_ABORTIFHUNG | SMTO_NOTIMEOUTIFNOTHUNG,
                                 2000,
                                 NULL);
         }
