@@ -41,6 +41,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/fabs.c
     ../crt/floor.c
     ../crt/fmod.c
+    frexp.c
     ../crt/log.c
     ../crt/log10.c
     ../crt/mbstowcs.c
