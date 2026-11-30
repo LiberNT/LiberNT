@@ -1243,7 +1243,8 @@ Dwc2ProcessChannel(
     InterruptStatus = Dwc2ReadRegister(Extension, DWC2_HCINT(Channel)) & DWC2_HCINT_VALID_MASK;
     if (!InterruptStatus)
     {
-        DPRINT1("[DWC2] CH%u selected for DPC with no HCINT pending=%08lx HAINT=%08lx GINTSTS=%08lx\n",
+        /* The ISR's HAINT snapshot can name a channel an earlier drain pass already reaped */
+        DPRINT("[DWC2] CH%u selected for DPC with no HCINT pending=%08lx HAINT=%08lx GINTSTS=%08lx\n",
                 Channel,
                 (ULONG)InterlockedCompareExchange(&Extension->PendingChannelInterrupts, 0, 0),
                 Dwc2ReadRegister(Extension, DWC2_HAINT),
