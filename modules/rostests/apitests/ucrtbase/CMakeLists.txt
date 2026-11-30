@@ -40,6 +40,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     fdim.c
     ../crt/system.c
+    ilogb.c
     ../crt/tan.c
     trunc.c
     ../crt/wctomb.c

@@ -143,6 +143,34 @@ long long int llrintf(float x)
     return f;
 }
 
+int __cdecl ilogb(double value)
+{
+    switch (fpclassify(value))
+    {
+        case FP_ZERO:
+            return FP_ILOGB0;
+        case FP_INFINITE:
+        case FP_NAN:
+            return FP_ILOGBNAN;
+        default:
+            return (int)logb(value);
+    }
+}
+
+int __cdecl ilogbf(float value)
+{
+    switch (fpclassify(value))
+    {
+        case FP_ZERO:
+            return FP_ILOGB0;
+        case FP_INFINITE:
+        case FP_NAN:
+            return FP_ILOGBNAN;
+        default:
+            return (int)logbf(value);
+    }
+}
+
 long long int llround(double x)
 {
     double rounded = round(x);
