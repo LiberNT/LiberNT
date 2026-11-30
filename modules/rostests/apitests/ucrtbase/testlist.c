@@ -22,6 +22,7 @@ extern void func_log10(void);
 extern void func_round(void);
 extern void func_setjmp(void);
 extern void func_sin(void);
+extern void func_remainder(void);
 extern void func_sqrt(void);
 extern void func_system(void);
 extern void func_tan(void);
@@ -49,6 +50,7 @@ const struct test winetest_testlist[] =
     { "round", func_round },
     { "setjmp", func_setjmp },
     { "sin", func_sin },
+    { "remainder", func_remainder },
     { "sqrt", func_sqrt },
     { "system", func_system },
     { "tan", func_tan },

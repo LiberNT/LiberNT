@@ -29,6 +29,7 @@ list(APPEND SOURCE
     ../crt/round.c
     ../crt/setjmp.c
     ../crt/sin.c
+    remainder.c
     ../crt/sqrt.c
     ../crt/system.c
     ../crt/tan.c
