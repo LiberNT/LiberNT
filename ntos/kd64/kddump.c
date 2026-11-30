@@ -564,15 +564,13 @@ static NTSTATUS KdpAllocateCrashDumpCoreResources(VOID)
 
     if (KdpCrashDumpState.DumpType != DUMP_TYPE_FULL)
     {
-        PPHYSICAL_MEMORY_RUN LastRun;
         ULONG BitmapBits;
         ULONG BitmapBytes;
 
         if (MmPhysicalMemoryBlock->NumberOfRuns == 0)
             return STATUS_INVALID_DEVICE_STATE;
 
-        LastRun = &MmPhysicalMemoryBlock->Run[MmPhysicalMemoryBlock->NumberOfRuns - 1];
-        BitmapBits = (ULONG)(LastRun->BasePage + LastRun->PageCount);
+        BitmapBits = (ULONG)(MmHighestPhysicalPage + 1);
         BitmapBytes = ALIGN_UP_BY(BitmapBits, 32) / 8;
 
         KdpCrashDumpState.PageBitmapBuffer = ExAllocatePoolWithTag(NonPagedPool, BitmapBytes, TAG_CRASH_DUMP);
@@ -1880,7 +1878,6 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
     PSUMMARY_DUMP64 Summary = NULL;
     PULONG BitmapBuffer = NULL;
     RTL_BITMAP Bitmap;
-    PPHYSICAL_MEMORY_RUN LastRun;
     PFILE_OBJECT FileObject = NULL;
     PKEVENT CancelEvent = NULL;
     HANDLE DumpHandle = NULL;
@@ -1972,8 +1969,7 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
 
     /* Live dumps carry only the in-use pages: kernel-space ones by default,
      * user-space ones as well when the caller asked for them */
-    LastRun = &MmPhysicalMemoryBlock->Run[MmPhysicalMemoryBlock->NumberOfRuns - 1];
-    BitmapBits = (ULONG)(LastRun->BasePage + LastRun->PageCount);
+    BitmapBits = (ULONG)(MmHighestPhysicalPage + 1);
     BitmapBytes = ALIGN_UP_BY(BitmapBits, 32) / 8;
     Operation = "allocating the dump page bitmap";
     BitmapBuffer = ExAllocatePoolWithTag(NonPagedPool, BitmapBytes, TAG_LIVE_DUMP);
