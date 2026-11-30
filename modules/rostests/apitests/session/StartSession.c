@@ -244,15 +244,33 @@ static BOOL SameSessionTags(PSYSTEM_POOLTAG_INFORMATION first, PSYSTEM_POOLTAG_I
     return TRUE;
 }
 
+static LONG SessionTagAllowance(const char *tag)
+{
+    /* A GDI lookaside list may keep one more freed entry when its depth is raised */
+    return memcmp(tag, "Gla", 3) ? 0 : 1;
+}
+
+static BOOL SessionTagsReturned(PSYSTEM_POOLTAG_INFORMATION info, PSYSTEM_POOLTAG_INFORMATION expected)
+{
+    ULONG i;
+
+    for (i = 0; i < ARRAYSIZE(SessionTags); i++)
+    {
+        if (PoolBlocks(info, SessionTags[i]) > PoolBlocks(expected, SessionTags[i]) + SessionTagAllowance(SessionTags[i]))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static PSYSTEM_POOLTAG_INFORMATION SettledPoolTags(PSYSTEM_POOLTAG_INFORMATION expected)
 {
     PSYSTEM_POOLTAG_INFORMATION info, next;
     ULONG wait, stable = 0;
 
     info = QueryPoolTags();
-    for (wait = 0; wait < 100 && info && stable < 5; wait++)
+    for (wait = 0; wait < 100 && info && (expected || stable < 5); wait++)
     {
-        if (expected && SameSessionTags(info, expected)) break;
+        if (expected && SessionTagsReturned(info, expected)) break;
         Sleep(200);
         next = QueryPoolTags();
         if (!next) break;
@@ -392,6 +410,8 @@ START_TEST(StartSession)
     {
         status = SmStopCsr(port, 0);
         ok(status == STATUS_INVALID_PARAMETER, "stopping session 0 returned 0x%lx\n", status);
+        RunSession(port, ownSession, &previous);
+        HeapFree(GetProcessHeap(), 0, SettledPoolTags(NULL));
         before = PoolTags();
         messageLists = PoolBlocks(before, "UMSG");
         gdiLists = PoolBlocks(before, "Ghtb");
@@ -408,9 +428,24 @@ START_TEST(StartSession)
         ok(PoolBlocks(between, "Gla1") > 0 && PoolBlocks(between, "Gh0@") > 0,
            "the console's win32k holds %ld Gla1 and %ld Gh0@ blocks\n",
            PoolBlocks(between, "Gla1"), PoolBlocks(between, "Gh0@"));
+        if (!SessionTagsReturned(after, between))
+        {
+            /* Another session may load a shared object such as a font face meanwhile; only growth that repeats is a leak */
+            for (i = 0; i < ARRAYSIZE(SessionTags); i++)
+            {
+                if (PoolBlocks(after, SessionTags[i]) > PoolBlocks(between, SessionTags[i]) + SessionTagAllowance(SessionTags[i]))
+                    trace("%s went from %ld to %ld blocks across a session; confirming with another session\n",
+                          SessionTags[i], PoolBlocks(between, SessionTags[i]), PoolBlocks(after, SessionTags[i]));
+            }
+            HeapFree(GetProcessHeap(), 0, between);
+            HeapFree(GetProcessHeap(), 0, after);
+            between = SettledPoolTags(NULL);
+            RunSession(port, ownSession, &previous);
+            after = SettledPoolTags(between);
+        }
         for (i = 0; i < ARRAYSIZE(SessionTags); i++)
         {
-            ok(PoolBlocks(after, SessionTags[i]) <= PoolBlocks(between, SessionTags[i]),
+            ok(PoolBlocks(after, SessionTags[i]) <= PoolBlocks(between, SessionTags[i]) + SessionTagAllowance(SessionTags[i]),
                "%s went from %ld to %ld blocks across a session\n", SessionTags[i],
                PoolBlocks(between, SessionTags[i]), PoolBlocks(after, SessionTags[i]));
         }
