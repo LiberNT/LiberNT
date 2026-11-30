@@ -521,6 +521,23 @@ protected:
                     return result;
                 if (header->hwndFrom == m_NavTree && header->code == NM_CUSTOMDRAW)
                     return DrawNavItem((NMTVCUSTOMDRAW *)lParam);
+                if (header->hwndFrom == m_NavTree && header->code == NM_CLICK)
+                {
+                    DWORD position = GetMessagePos();
+                    TVHITTESTINFO hit = { { GET_X_LPARAM(position), GET_Y_LPARAM(position) } };
+                    ScreenToClient(m_NavTree, &hit.pt);
+                    TreeView_HitTest(m_NavTree, &hit);
+                    if (hit.hItem && hit.hItem == TreeView_GetSelection(m_NavTree) &&
+                        (hit.flags & (TVHT_ONITEMICON | TVHT_ONITEMLABEL | TVHT_ONITEMINDENT | TVHT_ONITEMRIGHT)))
+                    {
+                        TVITEMW data = { TVIF_PARAM };
+                        data.hItem = hit.hItem;
+                        if (SendMessageW(m_NavTree, TVM_GETITEMW, 0, (LPARAM)&data) &&
+                            (PageId)data.lParam != PageId::Legacy)
+                            PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)data.lParam, 0);
+                    }
+                    return 0;
+                }
                 if (header->hwndFrom == m_NavTree && header->code == TVN_SELCHANGEDW)
                 {
                     NMTREEVIEWW *tree = (NMTREEVIEWW *)lParam;
