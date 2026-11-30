@@ -2251,6 +2251,7 @@ NtfsOpenVolume(
         InterlockedIncrement(&VolCB->OpenHandleCount);
         FileObject->FsContext = FileCB;
         FileObject->Vpb = IrpSp->DeviceObject->Vpb;
+        FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
     }
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
