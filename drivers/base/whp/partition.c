@@ -153,6 +153,32 @@ WhpUnmap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
     return STATUS_NOT_FOUND;
 }
 
+static VOID
+WhpResetVp(WHP_VP_STATE *State)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    ULONG Index;
+
+    RtlZeroMemory(State, sizeof(*State));
+    for (Index = WhpEs; Index <= WhpGs; Index++)
+    {
+        Reg[Index].Segment.Limit = 0xffff;
+        Reg[Index].Segment.Attributes = 0x93;
+    }
+    Reg[WhpCs].Segment.Selector = 0xf000;
+    Reg[WhpCs].Segment.Base = 0xffff0000;
+    Reg[WhpCs].Segment.Attributes = 0x9b;
+    Reg[WhpLdtr].Segment.Limit = 0xffff;
+    Reg[WhpLdtr].Segment.Attributes = 0x82;
+    Reg[WhpTr].Segment.Limit = 0xffff;
+    Reg[WhpTr].Segment.Attributes = 0x8b;
+    Reg[WhpGdtr].Table.Limit = 0xffff;
+    Reg[WhpIdtr].Table.Limit = 0xffff;
+    Reg[WhpRip].Scalar = 0xfff0;
+    Reg[WhpRflags].Scalar = 2;
+    Reg[WhpCr0].Scalar = 0x60000010;
+}
+
 static NTSTATUS
 WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
              ULONG InputSize, ULONG OutputSize, PULONG_PTR Written)
@@ -288,7 +314,8 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 MmFreeContiguousMemory(Partition->Svm);
                 Partition->Svm = NULL;
             }
-            RtlZeroMemory(&Partition->Vp, sizeof(Partition->Vp));
+            if (Create)
+                WhpResetVp(&Partition->Vp);
             Partition->VpCreated = Create;
             return STATUS_SUCCESS;
         }
