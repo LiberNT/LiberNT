@@ -1290,7 +1290,7 @@
 @ cdecl _lrotl(long long) msvcr120._lrotl
 @ cdecl _lrotr(long long) msvcr120._lrotr
 @ cdecl _lsearch(ptr ptr ptr long ptr) msvcr120._lsearch
-@ stub _lsearch_s
+@ cdecl _lsearch_s(ptr ptr ptr long ptr ptr)
 @ cdecl _lseek(long long long) msvcr120._lseek
 @ cdecl -ret64 _lseeki64(long int64 long) msvcr120._lseeki64
 @ cdecl _ltoa(long ptr long) msvcr120._ltoa
