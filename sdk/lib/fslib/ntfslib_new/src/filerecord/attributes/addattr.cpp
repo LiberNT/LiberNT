@@ -1716,6 +1716,7 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
     PAttribute EaInformationCandidate = NULL;
     PAttribute FallbackCandidate = NULL;
     PAttribute IndexCandidate = NULL;
+    PAttribute IndexRootCandidate = NULL;
     PAttribute ListAttribute = NULL;
     PAttribute MovedAttributes[2] = {};
     PFileRecord Extension = NULL;
@@ -1838,6 +1839,13 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
         {
             DataCandidate = Attribute;
         }
+        else if (!Attribute->IsNonResident &&
+                 Attribute->AttributeType == TypeIndexRoot &&
+                 (!IndexRootCandidate ||
+                  Attribute->Length > IndexRootCandidate->Length))
+        {
+            IndexRootCandidate = Attribute;
+        }
         else if (Attribute->IsNonResident &&
                  Attribute->AttributeType == TypeIndexAllocation &&
                  Attribute->Flags == 0 &&
@@ -1924,6 +1932,13 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
     {
         Candidates[CandidateCount++] =
             IndexCandidate;
+    }
+    if (CandidateCount == 0 &&
+        BaseFull &&
+        IndexRootCandidate)
+    {
+        Candidates[CandidateCount++] =
+            IndexRootCandidate;
     }
     if (CandidateCount == 0 &&
         BaseFull)
@@ -2042,6 +2057,14 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
             }
             if (!NT_SUCCESS(Status))
                 goto Done;
+            MovedAttributes[Index]->Flags =
+                Candidates[Index]->Flags;
+            if (!Candidates[Index]->IsNonResident)
+            {
+                ASSERT(!MovedAttributes[Index]->IsNonResident);
+                MovedAttributes[Index]->Resident.IndexedFlag =
+                    Candidates[Index]->Resident.IndexedFlag;
+            }
             MovedCount++;
         }
         Status = DiskVolume->MFT->

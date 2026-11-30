@@ -270,6 +270,16 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         PROPERTIES TIMEOUT 600
     )
     add_test(
+        NAME ntfslib_linux_long_name_first_promotion
+        COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/long_name_first_promotion_smoke.sh"
+            "$<TARGET_FILE:ntfslib_fuse>"
+    )
+    set_tests_properties(
+        ntfslib_linux_long_name_first_promotion
+        PROPERTIES TIMEOUT 60
+    )
+    add_test(
         NAME ntfslib_linux_mft_zone
         COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/mft_zone_smoke.sh"
