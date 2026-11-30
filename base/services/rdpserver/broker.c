@@ -17,6 +17,7 @@
 #include <assert.h>
 #include <bcrypt.h>
 #include <tlhelp32.h>
+#include <sddl.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #define NTOS_MODE_USER
@@ -48,7 +49,7 @@ static BROKER_LOG Log;
 static BROKER_START_AGENT StartAgent;
 static BROKER_ALLOWED Allowed;
 static BROKER_ACCEPTED Accepted;
-static HANDLE BrokerThread, BrokerStopEvent;
+static HANDLE BrokerThread, SessionManagerThread, BrokerStopEvent;
 static CRITICAL_SECTION TableLock;
 static AGENT *Console;
 static DWORD ConsoleSession;
@@ -478,6 +479,137 @@ static void EndSignedOutSessions(void)
     LeaveCriticalSection(&TableLock);
 }
 
+static HANDLE OpenWinlogon(DWORD session);
+
+static BOOL ProcessIsSystem(DWORD id, DWORD session, const WCHAR *image)
+{
+    BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    WCHAR path[MAX_PATH];
+    DWORD owner = (DWORD)-1, length = ARRAYSIZE(path);
+    HANDLE process, token;
+    const WCHAR *name;
+    BOOL system = FALSE;
+    if (!ProcessIdToSessionId(id, &owner) || owner != session) return FALSE;
+    process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return FALSE;
+    if (OpenProcessToken(process, TOKEN_QUERY, &token))
+    {
+        system = GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &length) &&
+                 IsWellKnownSid(((TOKEN_USER *)buffer)->User.Sid, WinLocalSystemSid);
+        CloseHandle(token);
+    }
+    length = ARRAYSIZE(path);
+    if (system && image)
+    {
+        system = QueryFullProcessImageNameW(process, 0, path, &length);
+        name = system ? wcsrchr(path, L'\\') : NULL;
+        system = name && !_wcsicmp(name + 1, image);
+    }
+    CloseHandle(process);
+    return system;
+}
+
+/* Winlogon of the session takes the console for the user who signed in at the console */
+static DWORD AttachSession(DWORD session)
+{
+    REMOTE_CONSOLE_MESSAGE message = {REMOTE_CONSOLE_ATTACH};
+    WCHAR name[64];
+    DWORD bytes, server = 0, mode = PIPE_READMODE_MESSAGE, wait;
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    _snwprintf(name, ARRAYSIZE(name), REMOTE_CONSOLE_PIPE_FORMAT, session);
+    name[ARRAYSIZE(name) - 1] = 0;
+    for (wait = 0; wait < 100 && pipe == INVALID_HANDLE_VALUE; ++wait)
+    {
+        pipe = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (pipe == INVALID_HANDLE_VALUE) WaitNamedPipeW(name, 100);
+    }
+    if (pipe == INVALID_HANDLE_VALUE) return GetLastError();
+    if (!GetNamedPipeServerProcessId(pipe, &server) || !ProcessIsSystem(server, session, L"winlogon.exe") ||
+        !SetNamedPipeHandleState(pipe, &mode, NULL, NULL))
+        message.Status = ERROR_ACCESS_DENIED;
+    else if (!WriteFile(pipe, &message, sizeof(message), &bytes, NULL) ||
+             !ReadFile(pipe, &message, sizeof(message), &bytes, NULL) || bytes != sizeof(message))
+        message.Status = ERROR_BROKEN_PIPE;
+    CloseHandle(pipe);
+    return message.Status;
+}
+
+/* A user who signs in at the console and has a session of their own gets that session at the console */
+static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
+{
+    HANDLE winlogon = NULL;
+    AGENT *agent = NULL;
+    DWORD i, wait, bytes;
+    LONG connections = 0;
+    NTSTATUS status;
+    EnterCriticalSection(&TableLock);
+    for (i = 0; i < MAX_AGENTS && !agent; ++i)
+        if (Agents[i] && Agents[i]->Session != message->Session && SessionBelongsTo(Agents[i], message->Sid))
+            agent = Agents[i];
+    if (agent) InterlockedIncrement(&agent->References);
+    LeaveCriticalSection(&TableLock);
+    message->Status = agent ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+    if (agent) winlogon = OpenWinlogon(message->Session);
+    WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
+    if (!agent) return;
+
+    Log("The user of session %lu signed in at console session %lu", agent->Session, message->Session);
+    AgentTakeOver(agent);
+    for (wait = 0; wait < 150; ++wait)
+    {
+        EnterCriticalSection(&agent->Lock);
+        connections = agent->Connections;
+        LeaveCriticalSection(&agent->Lock);
+        if (!connections) break;
+        Sleep(100);
+    }
+    if (connections) Log("The client of session %lu is still connected", agent->Session);
+    if (winlogon)
+    {
+        WaitForSingleObject(winlogon, 15000);
+        CloseHandle(winlogon);
+    }
+    status = StopSession(message->Session);
+    Log("Console session %lu ended: 0x%08lx; session %lu takes the console: %lu", message->Session, status,
+        agent->Session, AttachSession(agent->Session));
+    ReleaseAgent(agent);
+}
+
+static DWORD WINAPI SessionManagerMain(void *unused)
+{
+    SECURITY_ATTRIBUTES attributes = {sizeof(attributes), NULL, FALSE};
+    SESSION_MANAGER_MESSAGE message;
+    HANDLE pipe;
+    DWORD bytes, client;
+    (void)unused;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1,
+                                                              &attributes.lpSecurityDescriptor, NULL))
+        return GetLastError();
+    pipe = CreateNamedPipeW(SESSION_MANAGER_PIPE, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, sizeof(message),
+                            sizeof(message), 0, &attributes);
+    LocalFree(attributes.lpSecurityDescriptor);
+    if (pipe == INVALID_HANDLE_VALUE)
+    {
+        Log("Cannot create the session manager pipe: %lu", GetLastError());
+        return GetLastError();
+    }
+    while (WaitForSingleObject(BrokerStopEvent, 0) == WAIT_TIMEOUT)
+    {
+        if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) break;
+        if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT) break;
+        if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message) &&
+            message.Code == SESSION_MANAGER_CONSOLE_SIGNIN && GetNamedPipeClientProcessId(pipe, &client) &&
+            ProcessIsSystem(client, message.Session, L"winlogon.exe") && IsValidSid(message.Sid) &&
+            GetLengthSid(message.Sid) <= sizeof(message.Sid))
+            ConsoleSignIn(pipe, &message);
+        DisconnectNamedPipe(pipe);
+    }
+    CloseHandle(pipe);
+    return 0;
+}
+
 static SOCKET Listen(void)
 {
     struct sockaddr_in6 address = {0};
@@ -562,16 +694,24 @@ BOOL BrokerStart(BROKER_LOG log, BROKER_START_AGENT start, BROKER_ALLOWED allowe
     BrokerStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!BrokerStopEvent) return FALSE;
     BrokerThread = CreateThread(NULL, 0, BrokerMain, NULL, 0, NULL);
-    return BrokerThread != NULL;
+    SessionManagerThread = CreateThread(NULL, 0, SessionManagerMain, NULL, 0, NULL);
+    return BrokerThread != NULL && SessionManagerThread != NULL;
 }
 
 void BrokerClose(void)
 {
+    HANDLE wake;
     if (!BrokerThread) return;
     SetEvent(BrokerStopEvent);
     WaitForSingleObject(BrokerThread, INFINITE);
     CloseHandle(BrokerThread);
     BrokerThread = NULL;
+    if (!SessionManagerThread) return;
+    wake = CreateFileW(SESSION_MANAGER_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
+    WaitForSingleObject(SessionManagerThread, INFINITE);
+    CloseHandle(SessionManagerThread);
+    SessionManagerThread = NULL;
 }
 
 void BrokerStop(void)

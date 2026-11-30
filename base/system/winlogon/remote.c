@@ -163,6 +163,11 @@ RemoteOnlySession(VOID)
 }
 
 static
+DWORD
+AttachUserSession(
+    _In_ PWLSESSION Session);
+
+static
 BOOL
 IsConsoleSession(VOID)
 {
@@ -301,6 +306,15 @@ EndRemoteOnlySession(VOID)
     ExitProcess(0);
 }
 
+/* The console session ends once the user's own session has the console */
+VOID
+EndConsoleSession(VOID)
+{
+    RtlSetThreadIsCritical(FALSE, NULL, FALSE);
+    RtlSetProcessIsCritical(FALSE, NULL, FALSE);
+    ExitProcess(0);
+}
+
 BOOL
 QueryRemoteLogonCredentials(
     _Out_ PWLX_CLIENT_CREDENTIALS_INFO_V2_0 Credentials)
@@ -364,6 +378,8 @@ HandleRemoteConsoleMessage(
             return ConnectRemote(Session, Message);
         case REMOTE_CONSOLE_DISCONNECT:
             return DisconnectRemote(Session);
+        case REMOTE_CONSOLE_ATTACH:
+            return AttachUserSession(Session);
         default:
             return ERROR_INVALID_FUNCTION;
     }
@@ -479,16 +495,13 @@ RemoteConsoleThread(
     return 0;
 }
 
-/* A session started while no session has the console is the new console session */
 static
-VOID
-AttachConsole(VOID)
+LONG
+TakeConsole(VOID)
 {
     LONG lRet = ERROR_BUSY;
     ULONG Try;
 
-    if (WTSGetActiveConsoleSessionId() != MAXULONG || RemoteOnlySession())
-        return;
     /* The session that gave the console away may still be releasing its displays */
     for (Try = 0; Try < 60 && lRet == ERROR_BUSY; Try++)
     {
@@ -499,10 +512,103 @@ AttachConsole(VOID)
     if (lRet != ERROR_SUCCESS)
     {
         ERR("WL: Session %lu cannot take the console: %ld\n", RemoteSessionId, lRet);
-        return;
+        return lRet;
     }
     NotifyWindows(WTS_CONSOLE_CONNECT);
     NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
+    return ERROR_SUCCESS;
+}
+
+/* A session started while no session has the console is the new console session */
+static
+VOID
+AttachConsole(VOID)
+{
+    if (WTSGetActiveConsoleSessionId() == MAXULONG && !RemoteOnlySession())
+        TakeConsole();
+}
+
+/* The user signed in at the console has this session, which comes to the console unlocked */
+static
+DWORD
+AttachUserSession(
+    _In_ PWLSESSION Session)
+{
+    LONG lRet;
+
+    if (RemoteConnected || IsConsoleSession())
+        return ERROR_INVALID_STATE;
+    lRet = TakeConsole();
+    if (lRet != ERROR_SUCCESS)
+        return lRet;
+    RemoteLeftSession = FALSE;
+    SetRemoteRecord(FALSE, FALSE, 0);
+    if (Session->LogonState == STATE_LOCKED || Session->LogonState == STATE_LOCKED_SAS)
+    {
+        CloseAllDialogWindows();
+        CallNotificationDlls(Session, UnlockHandler);
+        SwitchDesktop(Session->ApplicationDesktop);
+        Session->LogonState = STATE_LOGGED_ON;
+        NotifyWindows(WTS_SESSION_UNLOCK);
+        NotifyServices(WTS_SESSION_UNLOCK, RemoteSessionId);
+    }
+    return ERROR_SUCCESS;
+}
+
+static
+BOOL
+IsSystemService(
+    _In_ DWORD ProcessId)
+{
+    UCHAR Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD Session = MAXULONG, Length;
+    HANDLE hProcess, hToken;
+    BOOL bSystem = FALSE;
+
+    if (!ProcessIdToSessionId(ProcessId, &Session) || Session != 0)
+        return FALSE;
+    hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+    if (!hProcess)
+        return FALSE;
+    if (OpenProcessToken(hProcess, TOKEN_QUERY, &hToken))
+    {
+        bSystem = GetTokenInformation(hToken, TokenUser, Buffer, sizeof(Buffer), &Length) &&
+                  IsWellKnownSid(((PTOKEN_USER)Buffer)->User.Sid, WinLocalSystemSid);
+        CloseHandle(hToken);
+    }
+    CloseHandle(hProcess);
+    return bSystem;
+}
+
+/* Signing in at the console as a user who has another session moves that session here, as on Windows */
+BOOL
+HandOverConsoleSignIn(
+    _In_ PWLSESSION Session)
+{
+    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_CONSOLE_SIGNIN };
+    UCHAR Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD Length, Server = 0, Mode = PIPE_READMODE_MESSAGE;
+    HANDLE Pipe;
+    BOOL bMoved;
+
+    if (RemoteLogonPending || !IsConsoleSession() || !Session->UserToken ||
+        !GetTokenInformation(Session->UserToken, TokenUser, Buffer, sizeof(Buffer), &Length) ||
+        !CopySid(sizeof(Message.Sid), Message.Sid, ((PTOKEN_USER)Buffer)->User.Sid))
+    {
+        return FALSE;
+    }
+    Pipe = CreateFileW(SESSION_MANAGER_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    if (Pipe == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Message.Session = RemoteSessionId;
+    bMoved = GetNamedPipeServerProcessId(Pipe, &Server) && IsSystemService(Server) &&
+             SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) &&
+             WriteFile(Pipe, &Message, sizeof(Message), &Length, NULL) &&
+             ReadFile(Pipe, &Message, sizeof(Message), &Length, NULL) && Length == sizeof(Message) &&
+             Message.Status == ERROR_SUCCESS;
+    CloseHandle(Pipe);
+    return bMoved;
 }
 
 BOOL

@@ -1745,6 +1745,13 @@ DoGenericAction(
         case WLX_SAS_ACTION_LOGON: /* 0x01 */
             if (Session->LogonState == STATE_LOGGED_OFF_SAS)
             {
+                if (HandOverConsoleSignIn(Session))
+                {
+                    CloseHandle(Session->UserToken);
+                    Session->UserToken = NULL;
+                    Session->LogonState = STATE_LOGGED_OFF;
+                    EndConsoleSession();
+                }
                 if (!HandleLogon(Session))
                 {
                     Session->LogonState = STATE_LOGGED_OFF;

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test that the session of the console user moves to a Remote Desktop client and the console gets a new session
+ * PURPOSE:     Test how the session of the console user moves between the console and a Remote Desktop client
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
@@ -9,6 +9,8 @@
 #include <winnls.h>
 #include <wtsapi32.h>
 #include "rdpclient.h"
+
+#define ERRINFO_RPC_INITIATED_DISCONNECT 0x00000001
 
 typedef DWORD (WINAPI *ACTIVE_CONSOLE)(VOID);
 typedef BOOL (WINAPI *QUERY_SESSION)(HANDLE, DWORD, WTS_INFO_CLASS, LPWSTR *, DWORD *);
@@ -133,5 +135,69 @@ START_TEST(ConsoleMove)
     {
         RdpClientStop(&Client);
     }
+    RdpTestEnd(&Setup);
+}
+
+/* The harness signs the user in at the physical console while the test waits */
+START_TEST(ConsoleReturn)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Client;
+    char Password[128], User[128];
+    WCHAR Name[128], Station[64];
+    DWORD Console, NewConsole, Wait;
+
+    if (!GetEnvironmentVariableA("RDPTEST_CONSOLE_PASSWORD", Password, sizeof(Password)) ||
+        !GetEnvironmentVariableA("RDPTEST_CONSOLE_SIGNIN", User, sizeof(User)))
+    {
+        skip("RDPTEST_CONSOLE_PASSWORD and RDPTEST_CONSOLE_SIGNIN are needed\n");
+        return;
+    }
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    Console = ActiveConsole();
+    if (Console == MAXDWORD || !QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) || !Name[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    WideCharToMultiByte(CP_ACP, 0, Name, -1, User, sizeof(User), NULL, NULL);
+    if (!RdpTestStart(&Setup))
+        return;
+
+    RdpClientStartAs(&Client, User, Password);
+    ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", User, Client.Error);
+    if (Client.Alive)
+    {
+        for (Wait = 0; Wait < 300 && !ConsoleMoved(Console); Wait++)
+            Sleep(100);
+        NewConsole = ActiveConsole();
+        ok(NewConsole != Console && NewConsole != MAXDWORD, "the console stayed in session %lu\n", NewConsole);
+        trace("sign in as %s at the console of session %lu\n", User, NewConsole);
+        for (Wait = 0; Wait < 1800 && ActiveConsole() != Console; Wait++)
+            Sleep(100);
+        ok(ActiveConsole() == Console, "the console is session %lu, not %lu\n", ActiveConsole(), Console);
+        for (Wait = 0; Wait < 300 && !Client.Disconnected; Wait++)
+            Sleep(100);
+        ok(Client.Disconnected, "the client of session %lu stayed connected\n", Console);
+        ok(Client.ErrorInfo == ERRINFO_RPC_INITIATED_DISCONNECT, "the client ended with error info 0x%x\n",
+           Client.ErrorInfo);
+        for (Wait = 0; Wait < 300 && QueryNumber(Console, WTSConnectState) != WTSActive; Wait++)
+            Sleep(100);
+        ok(QueryNumber(Console, WTSConnectState) == WTSActive, "session %lu of %s is in state %lu\n", Console, User,
+           QueryNumber(Console, WTSConnectState));
+        ok(QueryNumber(Console, WTSClientProtocolType) == 0, "session %lu of %s has protocol type %lu\n", Console,
+           User, QueryNumber(Console, WTSClientProtocolType));
+        QueryString(Console, WTSWinStationName, Station, ARRAYSIZE(Station));
+        ok(!_wcsicmp(Station, L"Console"), "session %lu of %s is on station '%ls'\n", Console, User, Station);
+        for (Wait = 0; Wait < 300 && QueryNumber(NewConsole, WTSConnectState) != MAXDWORD; Wait++)
+            Sleep(100);
+        ok(QueryNumber(NewConsole, WTSConnectState) == MAXDWORD, "the console session %lu is still in state %lu\n",
+           NewConsole, QueryNumber(NewConsole, WTSConnectState));
+    }
+    RdpClientStop(&Client);
     RdpTestEnd(&Setup);
 }

@@ -458,6 +458,13 @@ HandleRemoteConsoleMessage(
     _Inout_ struct _REMOTE_CONSOLE_MESSAGE *Message);
 
 VOID
+EndConsoleSession(VOID);
+
+BOOL
+HandOverConsoleSignIn(
+    _In_ PWLSESSION Session);
+
+VOID
 HandleConsoleSignIn(
     _In_ PWLSESSION Session);
 
