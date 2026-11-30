@@ -23,6 +23,7 @@ list(APPEND SOURCE
     ../crt/cos.c
     ../crt/exp.c
     hypot.c
+    hypotf_range.c
     ../crt/frexp.c
     ../crt/log2.c
     ../crt/ldexp.c

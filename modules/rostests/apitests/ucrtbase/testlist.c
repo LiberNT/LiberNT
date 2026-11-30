@@ -16,6 +16,7 @@ extern void func_ceil(void);
 extern void func_cos(void);
 extern void func_exp(void);
 extern void func_hypot(void);
+extern void func_hypotf_range(void);
 extern void func_frexp(void);
 extern void func_log2(void);
 extern void func_log2_special_values(void);
@@ -52,6 +53,7 @@ const struct test winetest_testlist[] =
     { "cos", func_cos },
     { "exp", func_exp },
     { "hypot", func_hypot },
+    { "hypotf_range", func_hypotf_range },
     { "frexp", func_frexp },
     { "log2", func_log2 },
     { "log2_special_values", func_log2_special_values },
