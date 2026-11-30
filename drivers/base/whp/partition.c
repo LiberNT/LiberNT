@@ -451,6 +451,19 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             return STATUS_SUCCESS;
         }
 
+        case IOCTL_WHP_GET_PROPERTY:
+            if (InputSize != sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            if (*(PULONG)Buffer != WHP_PROCESSOR_COUNT)
+                return STATUS_NOT_SUPPORTED;
+            if (!Partition->Configured)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (OutputSize < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            *(PULONG)Buffer = 1;
+            *Written = sizeof(ULONG);
+            return STATUS_SUCCESS;
+
         case IOCTL_WHP_PROPERTY:
         {
             LNT_WHP_PROPERTY *Property = Buffer;

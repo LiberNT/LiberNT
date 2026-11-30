@@ -100,6 +100,16 @@ WHvSetupPartition(HANDLE Partition)
 }
 
 HRESULT WINAPI
+WHvGetPartitionProperty(HANDLE Partition, ULONG Code, VOID *Buffer, ULONG Size, ULONG *Written)
+{
+    if (Written)
+        *Written = 0;
+    if (!Buffer || !Size)
+        return E_INVALIDARG;
+    return WhpRequest(Partition, IOCTL_WHP_GET_PROPERTY, &Code, sizeof(Code), Buffer, Size, Written);
+}
+
+HRESULT WINAPI
 WHvSetPartitionProperty(HANDLE Partition, ULONG Code, const VOID *Buffer, ULONG Size)
 {
     HANDLE Heap = GetProcessHeap();
