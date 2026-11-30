@@ -2056,6 +2056,8 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
     {
         UserName = &((PMSV1_0_INTERACTIVE_LOGON)LocalAuthInfo)->UserName;
         LogonDomainName = &((PMSV1_0_INTERACTIVE_LOGON)LocalAuthInfo)->LogonDomainName;
+        if (AuthenticatingAuthority != NULL && AuthenticatingAuthority->Length != 0)
+            LogonDomainName = AuthenticatingAuthority;
     }
     else
     {
