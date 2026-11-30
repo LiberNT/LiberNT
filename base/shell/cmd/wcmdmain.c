@@ -2000,7 +2000,6 @@ static CMD_NODE *node_create_binary(CMD_OPERATOR op, CMD_NODE *l, CMD_NODE *r)
     new->left = l;
     new->right = r;
     new->redirects = NULL;
-    /* A leading @ suppresses echoing of the whole command chain. */
     new->do_echo = l->do_echo;
 
     return new;
@@ -3632,7 +3631,8 @@ struct rebuild_flags
     unsigned in_echo : 1,
              depth;
 #ifdef __REACTOS__
-    unsigned show_noecho : 1;
+    unsigned show_noecho : 1,
+             noecho_shown : 1;
 #endif
 };
 
@@ -3776,8 +3776,11 @@ static BOOL rebuild_command_binary(struct command_rebuild *rb, const CMD_NODE *n
     if (rbflags.in_echo)
     {
         new_rbflags.depth = rbflags.depth;
+        new_rbflags.show_noecho = rbflags.show_noecho;
+        new_rbflags.noecho_shown = rbflags.show_noecho && !node->do_echo;
         ret = rebuild_append_command(rb, node->left, new_rbflags);
-        if (rebuild_shall_echo(node->left))
+        new_rbflags.noecho_shown = 0;
+        if (rbflags.show_noecho || rebuild_shall_echo(node->left))
             ret = ret && rebuild_append(rb, L" ") && rebuild_append(rb, op_string) &&
                 rebuild_append(rb, L" ") && rebuild_append_command(rb, node->right, new_rbflags);
         return ret;
@@ -3970,10 +3973,11 @@ static BOOL rebuild_append_command(struct command_rebuild *rb, const CMD_NODE *n
     {
 #ifdef __REACTOS__
         if (rbflags.in_echo && !rbflags.show_noecho) return TRUE;
+        if (!rbflags.noecho_shown && !rebuild_append(rb, L"@")) return FALSE;
 #else
         if (rbflags.in_echo) return TRUE;
-#endif
         if (!rebuild_append(rb, L"@")) return FALSE;
+#endif
     }
     switch (node->op)
     {
