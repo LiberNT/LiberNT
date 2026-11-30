@@ -1030,6 +1030,10 @@ Bcm2837InterruptProbe(
 
     Bcm2837Detected = TRUE;
 
+    /* The generic counter must tick at the CNTFRQ rate: 19.2 MHz crystal, step 1, prescaler 1:1 */
+    Bcm2837LocalWrite(BCM2837_LOCAL_CONTROL, 0);
+    Bcm2837LocalWrite(BCM2837_LOCAL_PRESCALER, 0x80000000);
+
     /* Until proven otherwise, logical CPU n sits on core n. */
     for (Cpu = 0; Cpu < MAXIMUM_PROCESSORS; Cpu++)
         Bcm2837CoreForCpu[Cpu] = (UCHAR)(Cpu & (BCM2837_CORE_COUNT - 1));
