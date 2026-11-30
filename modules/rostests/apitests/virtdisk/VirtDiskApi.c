@@ -1761,13 +1761,16 @@ static void SentMessageWakeProbe(void)
     SentProbeSeen = 0;
     Thread = CreateThread(NULL, 0, SentProbeSender, Window, 0, NULL);
     Start = GetTickCount();
-    Result = MsgWaitForMultipleObjects(0, NULL, FALSE, 5000, QS_ALLINPUT);
-    Elapsed = GetTickCount() - Start;
+    do
+    {
+        Result = MsgWaitForMultipleObjects(0, NULL, FALSE, 5000 - min(GetTickCount() - Start, 5000), QS_ALLINPUT);
+        Elapsed = GetTickCount() - Start;
+        trace("MsgWaitForMultipleObjects returned %lu after %lu ms\n", Result, Elapsed);
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Message);
+    } while (!SentProbeSeen && Result == WAIT_OBJECT_0 && Elapsed < 5000);
     Pin("shell-msgwait-sent-result", Result);
     Pin("shell-msgwait-sent-early", Elapsed < 3000);
-    trace("MsgWaitForMultipleObjects returned %lu after %lu ms\n", Result, Elapsed);
-    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-        DispatchMessageW(&Message);
     Pin("shell-msgwait-sent-dispatched", SentProbeSeen);
     if (Thread)
     {
