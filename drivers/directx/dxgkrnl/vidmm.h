@@ -499,6 +499,8 @@ typedef struct _DXGKVMM_ALLOCATION
      * SystemMemory (system memory / aperture).  NULL when not mapped.
      */
     PVOID               CpuAddress;
+    PVOID               SegmentCpuMapping;
+    SIZE_T              SegmentCpuMappingSize;
 
     /* One cached D3DKMTLock mapping per process, shared by nested locks. */
     LIST_ENTRY          UserModeMappingList;
