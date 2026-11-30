@@ -3582,7 +3582,7 @@ int __cdecl _memicmp_l(const void *v1, const void *v2, size_t len, _locale_t loc
 
     while (len--)
     {
-        if ((ret = _tolower_l(*s1, locale) - _tolower_l(*s2, locale)))
+        if ((ret = _tolower_l((unsigned char)*s1, locale) - _tolower_l((unsigned char)*s2, locale)))
             break;
         s1++;
         s2++;
