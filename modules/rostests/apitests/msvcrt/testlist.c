@@ -23,6 +23,7 @@ extern void func__umask_s(void);
 extern void func__lsearch_s(void);
 extern void func__chvalidator(void);
 extern void func__mbsncpy_s(void);
+extern void func__mbsninc_l(void);
 extern void func__strnset(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
@@ -111,6 +112,7 @@ const struct test winetest_testlist[] =
     { "_lsearch_s", func__lsearch_s },
     { "_chvalidator", func__chvalidator },
     { "_mbsncpy_s", func__mbsncpy_s },
+    { "_mbsninc_l", func__mbsninc_l },
     { "_strnset", func__strnset },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },

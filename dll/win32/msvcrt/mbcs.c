@@ -724,6 +724,22 @@ unsigned char* CDECL _mbsinc(const unsigned char* str)
 }
 
 /*********************************************************************
+ *		_mbsninc_l(MSVCRT.@)
+ */
+unsigned char* CDECL _mbsninc_l(const unsigned char* str, size_t num, _locale_t locale)
+{
+  if(!str)
+    return NULL;
+
+  while(num && *str)
+  {
+    str++;
+    num--;
+  }
+  return (unsigned char*)str;
+}
+
+/*********************************************************************
  *		_mbsninc(MSVCRT.@)
  */
 unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
