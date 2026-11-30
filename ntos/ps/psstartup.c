@@ -162,7 +162,15 @@ PspThreadOpen(
         *GrantedAccess |= THREAD_RESUME;
 
     if (PspRestrictProtectedHandle(Reason, AccessMode, Process, PsGetThreadProcess(ObjectBody)))
-        *GrantedAccess &= THREAD_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+    {
+        ACCESS_MASK Allowed = THREAD_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+
+        /* The trusted creator may start its suspended thread after setup. A
+         * later open, duplicate, or inheritance never receives this right. */
+        if (Reason == ObCreateHandle && SeSinglePrivilegeCheck(SeTcbPrivilege, AccessMode))
+            Allowed |= THREAD_RESUME;
+        *GrantedAccess &= Allowed;
+    }
 
     return STATUS_SUCCESS;
 }

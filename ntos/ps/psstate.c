@@ -267,6 +267,13 @@ NtResumeThread(
                                        PreviousMode,
                                        (PVOID*)&Thread,
                                        NULL);
+    if (Status == STATUS_ACCESS_DENIED)
+        Status = ObReferenceObjectByHandle(ThreadHandle,
+                                           THREAD_RESUME,
+                                           PsThreadType,
+                                           PreviousMode,
+                                           (PVOID*)&Thread,
+                                           NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
     Status = PsResumeThread(Thread, &Count);
