@@ -325,6 +325,8 @@ private:
     CComPtr<IShellFolderViewDual> m_pShellFolderViewDual;
     ClipboardViewerChain      m_ClipboardChain;
     CListView                 m_ListView;
+    HIMAGELIST                m_ViewImageList;
+    INT                       m_ViewImageListSlot;
     HWND                      m_hWndParent;
     FOLDERSETTINGS            m_FolderSettings;
     HMENU                     m_hMenu;                // Handle to the menu bar of the browser
@@ -403,6 +405,8 @@ private:
 
     HICON                     m_hMyComputerIcon;
 
+    void SetViewImageList(INT slot, HIMAGELIST icons, BOOL acquired);
+    HRESULT SetViewMode(UINT mode, INT size, bool resizeIcons);
     HRESULT _MergeToolbar();
     void _MergeMenus();
     void _UnmergeMenus();
@@ -794,6 +798,8 @@ typedef void (CALLBACK *PFNSHGETSETTINGSPROC)(LPSHELLFLAGSTATE lpsfs, DWORD dwMa
 
 CDefView::CDefView() :
     m_ListView(),
+    m_ViewImageList(NULL),
+    m_ViewImageListSlot(LVSIL_NORMAL),
     m_hWndParent(NULL),
     m_hMenu(NULL),
     m_hMenuArrangeModes(NULL),
@@ -2779,6 +2785,11 @@ LRESULT CDefView::OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHand
     if (!m_Destroyed)
     {
         m_Destroyed = TRUE;
+        if (m_ViewImageList)
+        {
+            INT list = m_ViewImageListSlot == LVSIL_NORMAL ? SHIL_LARGE : SHIL_SMALL;
+            SetViewImageList(m_ViewImageListSlot, SIC_GetImageList(list), FALSE);
+        }
         ClearExplorerContentBackdrop(true);
         CancelFillList();
         ClearComputerTiles();
@@ -5026,7 +5037,22 @@ static LRESULT CallListViewProc(HWND hwndList, UINT uMsg, WPARAM wParam, LPARAM 
     return CallWindowProcW((WNDPROC)GetClassLongPtrW(hwndList, GCLP_WNDPROC), hwndList, uMsg, wParam, lParam);
 }
 
+void CDefView::SetViewImageList(INT slot, HIMAGELIST icons, BOOL acquired)
+{
+    if (icons != ListView_GetImageList(m_ListView, slot))
+        CallListViewProc(m_ListView, LVM_SETIMAGELIST, slot, (LPARAM)icons);
+    if (m_ViewImageList)
+        SIC_ReleaseViewImageList(m_ViewImageList);
+    m_ViewImageList = acquired ? icons : NULL;
+    m_ViewImageListSlot = slot;
+}
+
 HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
+{
+    return SetViewMode(ViewMode, 0, false);
+}
+
+HRESULT CDefView::SetViewMode(UINT ViewMode, INT size, bool resizeIcons)
 {
     DWORD dwView;
     TRACE("(%p)->(%u), stub\n", this, ViewMode);
@@ -5056,6 +5082,45 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
        This mimics the behavior of Windows XP. */
     m_FolderSettings.ViewMode = ViewMode;
     m_ListView.SendMessage(WM_SETREDRAW, FALSE, 0);
+    const bool useSmallIcons = ViewMode == FVM_SMALLICON;
+    const bool useSizedIcons = ViewMode == FVM_ICON || useSmallIcons;
+    const INT slot = useSmallIcons ? LVSIL_SMALL : LVSIL_NORMAL;
+
+    if (m_ViewImageList && (!useSizedIcons || slot != m_ViewImageListSlot))
+    {
+        INT list = m_ViewImageListSlot == LVSIL_NORMAL ? SHIL_LARGE : SHIL_SMALL;
+        SetViewImageList(m_ViewImageListSlot, SIC_GetImageList(list), FALSE);
+    }
+    if (useSizedIcons && resizeIcons && !IsComputerTileView())
+    {
+        INT list = useSmallIcons ? SHIL_SMALL : SHIL_LARGE;
+        HIMAGELIST icons = SIC_GetImageList(list);
+        HIMAGELIST preset = NULL;
+        if (!useSmallIcons && size == 48)
+            preset = SIC_GetImageList(SHIL_EXTRALARGE);
+        else if (!useSmallIcons && size == 256)
+            preset = SIC_GetImageList(SHIL_JUMBO);
+
+        INT width, height;
+        BOOL acquired = FALSE;
+        if (preset && ImageList_GetIconSize(preset, &width, &height) && width == size && height == size)
+        {
+            icons = preset;
+        }
+        else if (size >= 16 && size <= 256 && !(m_FolderSettings.fFlags & FWF_DESKTOP) &&
+                 (!icons || !ImageList_GetIconSize(icons, &width, &height) || width != size || height != size))
+        {
+            HIMAGELIST sized = SIC_AcquireViewImageList(size);
+            if (sized)
+            {
+                icons = sized;
+                acquired = TRUE;
+            }
+        }
+        if (icons)
+            SetViewImageList(slot, icons, acquired);
+    }
+
     if (CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0) == -1 && ViewMode == FVM_TILE)
         CallListViewProc(m_ListView, LVM_SETVIEW, LV_VIEW_LIST, 0);
     if (IsComputerTileView())
@@ -5578,25 +5643,7 @@ HRESULT STDMETHODCALLTYPE CDefView::InvokeVerbOnSelection(LPCSTR verb)
 
 HRESULT STDMETHODCALLTYPE CDefView::SetViewModeAndIconSize(FOLDERVIEWMODE mode, int size)
 {
-    if (mode == FVM_ICON && m_ListView)
-    {
-        int list = SHIL_LARGE;
-        if (size == 48)
-            list = SHIL_EXTRALARGE;
-        else if (size == 256)
-            list = SHIL_JUMBO;
-
-        HIMAGELIST icons = SIC_GetImageList(list);
-        int width, height;
-        if (list != SHIL_LARGE &&
-            (!icons || !ImageList_GetIconSize(icons, &width, &height) || width != size || height != size))
-        {
-            icons = SIC_GetImageList(SHIL_LARGE);
-        }
-        if (icons && icons != ListView_GetImageList(m_ListView, LVSIL_NORMAL))
-            CallListViewProc(m_ListView, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)icons);
-    }
-    return SetCurrentViewMode(mode);
+    return SetViewMode(mode, size, true);
 }
 
 HRESULT STDMETHODCALLTYPE CDefView::GetViewModeAndIconSize(FOLDERVIEWMODE *mode, int *size)
