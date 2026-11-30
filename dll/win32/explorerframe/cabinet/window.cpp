@@ -2389,6 +2389,13 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
     StrTrimW(text, L" \t");
     if (!text[0])
         return;
+    if (wcschr(text, L'%'))
+    {
+        WCHAR expanded[_countof(text)];
+        DWORD length = ExpandEnvironmentStringsW(text, expanded, _countof(expanded));
+        if (length && length <= _countof(expanded))
+            StringCchCopyW(text, _countof(text), expanded);
+    }
     if (tab && tab->Pidl && SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &current)))
     {
         BOOL same = !lstrcmpiW(current, text);
