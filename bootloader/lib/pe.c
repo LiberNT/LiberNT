@@ -351,6 +351,7 @@ PeLoadImage(
     ULONG FileSize, ImageSize, HeaderSize, VirtualSize, RawSize, i;
     ULONG HeaderOffset, SectionOffset;
 
+    /* TODO: verify the image signature against the Secure Boot databases; the kernel, HAL and boot drivers load unverified */
     File = FsReadFileA(Device, Path, &FileSize);
     if (!File)
         return NULL;
