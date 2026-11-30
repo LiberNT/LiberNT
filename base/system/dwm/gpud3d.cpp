@@ -7,7 +7,9 @@
 
 #include <ntstatus.h>
 #define WIN32_NO_STATUS
+#define PSAPI_VERSION 2
 #include <windows.h>
+#include <psapi.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <d3dkmthk.h>
@@ -169,7 +171,7 @@ struct Compositor
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
-    BOOL Registered, Active, FrameValid, WorkPending;
+    BOOL Registered, Active, FrameValid, WorkPending, Software;
     LONG Width, Height;
     char Renderer[160];
     LUID AdapterLuid;
@@ -201,7 +203,7 @@ struct Compositor
     /* ClientCopies fences the copies Begin makes of new client publications.
      * A copy made after that fence cannot be released early. */
     BOOL CopyingClients, ClientCopiesFenced, ClientCopiesUnfenced;
-    Texture Canvas, Backdrop, PointerImage, PointerInvert;
+    Texture Canvas, Backdrop, PointerImage, PointerInvert, Hud;
     ID3D11Texture2D *BackBuffer, *Mirror;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
@@ -851,80 +853,84 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
         return FALSE;
     const HMONITOR Monitor = MonitorFromWindow(State.Window, MONITOR_DEFAULTTOPRIMARY);
     BOOL Success = FALSE;
-    for (ULONG Index = 0; !Success; ++Index)
+    for (ULONG Pass = 0; Pass < 2 && !Success; ++Pass)
     {
-        IDXGIAdapter1 *Adapter = NULL;
-        HRESULT Status = Factory->EnumAdapters1(Index, &Adapter);
-        if (Status == DXGI_ERROR_NOT_FOUND)
-            break;
-        if (!Result(Status, "EnumAdapters1"))
-            break;
-        DXGI_ADAPTER_DESC1 Desc = {};
-        Status = Adapter->GetDesc1(&Desc);
-        BOOL OwnsOutput = FALSE;
-        if (SUCCEEDED(Status) && Desc.VendorId != 0 && Desc.VendorId != 0x1414 &&
-            !(Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && HasNativeDriver(Desc.AdapterLuid))
+        for (ULONG Index = 0; !Success; ++Index)
         {
-            for (ULONG OutputIndex = 0; ; ++OutputIndex)
+            IDXGIAdapter1 *Adapter = NULL;
+            HRESULT Status = Factory->EnumAdapters1(Index, &Adapter);
+            if (Status == DXGI_ERROR_NOT_FOUND)
+                break;
+            if (!Result(Status, "EnumAdapters1"))
+                break;
+            DXGI_ADAPTER_DESC1 Desc = {};
+            Status = Adapter->GetDesc1(&Desc);
+            BOOL IsSoftware = (Desc.VendorId == 0x1414) || ((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0);
+            BOOL OwnsOutput = FALSE;
+            if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
+                (Pass == 0 ? !IsSoftware : IsSoftware) &&
+                HasNativeDriver(Desc.AdapterLuid))
             {
-                IDXGIOutput *Output = NULL;
-                if (Adapter->EnumOutputs(OutputIndex, &Output) != S_OK)
-                    break;
-                DXGI_OUTPUT_DESC OutputDesc = {};
-                /* DXGI lists the primary output under a hybrid system's preferred GPU; the window
-                 * surfaces DWM imports live on the adapter that scans the output out. */
-                if (SUCCEEDED(Output->GetDesc(&OutputDesc)) && OutputDesc.AttachedToDesktop && OutputDesc.Monitor == Monitor &&
-                    ScansOutOutput(OutputDesc.DeviceName, Desc.AdapterLuid))
-                    OwnsOutput = TRUE;
-                Release(Output);
-                if (OwnsOutput)
-                    break;
+                for (ULONG OutputIndex = 0; ; ++OutputIndex)
+                {
+                    IDXGIOutput *Output = NULL;
+                    if (Adapter->EnumOutputs(OutputIndex, &Output) != S_OK)
+                        break;
+                    DXGI_OUTPUT_DESC OutputDesc = {};
+                    if (SUCCEEDED(Output->GetDesc(&OutputDesc)) && OutputDesc.AttachedToDesktop && OutputDesc.Monitor == Monitor &&
+                        ScansOutOutput(OutputDesc.DeviceName, Desc.AdapterLuid))
+                        OwnsOutput = TRUE;
+                    Release(Output);
+                    if (OwnsOutput)
+                        break;
+                }
             }
-        }
-        if (OwnsOutput)
-        {
-            const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
-            D3D_FEATURE_LEVEL Obtained;
-            Status = Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Levels, ARRAYSIZE(Levels), D3D11_SDK_VERSION, &State.Device, &Obtained, &State.Context);
-            Success = Result(Status, "D3D11CreateDevice");
-            if (Success)
+            if (OwnsOutput)
             {
-                IDXGIDevice *DxgiDevice = NULL;
-                IDXGIAdapter *ActualAdapter = NULL;
-                DXGI_ADAPTER_DESC Actual = {};
-                Success = Result(State.Device->QueryInterface(IID_IDXGIDevice, (void **)&DxgiDevice), "Get DXGI device") &&
-                    Result(DxgiDevice->GetAdapter(&ActualAdapter), "Get device adapter") &&
-                    Result(ActualAdapter->GetDesc(&Actual), "Get device adapter description") &&
-                    Actual.VendorId == Desc.VendorId && Actual.DeviceId == Desc.DeviceId &&
-                    Actual.AdapterLuid.HighPart == Desc.AdapterLuid.HighPart &&
-                    Actual.AdapterLuid.LowPart == Desc.AdapterLuid.LowPart;
-                Release(ActualAdapter);
-                Release(DxgiDevice);
+                const D3D_FEATURE_LEVEL Levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
+                D3D_FEATURE_LEVEL Obtained;
+                Status = Create(Adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Levels, ARRAYSIZE(Levels), D3D11_SDK_VERSION, &State.Device, &Obtained, &State.Context);
+                Success = Result(Status, "D3D11CreateDevice");
                 if (Success)
-                    Success = CheckSharedSurfaceSupport();
-                if (!Success)
                 {
-                    Release(State.Context);
-                    Release(State.Device);
-                }
-            }
-            if (Success)
-            {
-                *Selected = Adapter;
-                WideCharToMultiByte(CP_UTF8, 0, Desc.Description, -1, State.Renderer, sizeof(State.Renderer), NULL, NULL);
-                State.Renderer[sizeof(State.Renderer) - 1] = 0;
-                State.AdapterLuid = Desc.AdapterLuid;
-                IDXGIDevice1 *DxgiDevice = NULL;
-                if (SUCCEEDED(State.Device->QueryInterface(IID_IDXGIDevice1, (void **)&DxgiDevice)))
-                {
-                    DxgiDevice->SetMaximumFrameLatency(1);
+                    IDXGIDevice *DxgiDevice = NULL;
+                    IDXGIAdapter *ActualAdapter = NULL;
+                    DXGI_ADAPTER_DESC Actual = {};
+                    Success = Result(State.Device->QueryInterface(IID_IDXGIDevice, (void **)&DxgiDevice), "Get DXGI device") &&
+                        Result(DxgiDevice->GetAdapter(&ActualAdapter), "Get device adapter") &&
+                        Result(ActualAdapter->GetDesc(&Actual), "Get device adapter description") &&
+                        Actual.VendorId == Desc.VendorId && Actual.DeviceId == Desc.DeviceId &&
+                        Actual.AdapterLuid.HighPart == Desc.AdapterLuid.HighPart &&
+                        Actual.AdapterLuid.LowPart == Desc.AdapterLuid.LowPart;
+                    Release(ActualAdapter);
                     Release(DxgiDevice);
+                    if (Success)
+                        Success = CheckSharedSurfaceSupport();
+                    if (!Success)
+                    {
+                        Release(State.Context);
+                        Release(State.Device);
+                    }
+                }
+                if (Success)
+                {
+                    *Selected = Adapter;
+                    State.Software = IsSoftware;
+                    WideCharToMultiByte(CP_UTF8, 0, Desc.Description, -1, State.Renderer, sizeof(State.Renderer), NULL, NULL);
+                    State.Renderer[sizeof(State.Renderer) - 1] = 0;
+                    State.AdapterLuid = Desc.AdapterLuid;
+                    IDXGIDevice1 *DxgiDevice = NULL;
+                    if (SUCCEEDED(State.Device->QueryInterface(IID_IDXGIDevice1, (void **)&DxgiDevice)))
+                    {
+                        DxgiDevice->SetMaximumFrameLatency(1);
+                        Release(DxgiDevice);
+                    }
                 }
             }
+            if (!Success)
+                Release(Adapter);
         }
-        if (!Success)
-            Release(Adapter);
     }
     Release(Factory);
     return Success;
@@ -1709,7 +1715,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     }
     if (Image == NULL)
         return FALSE;
-    BOOL Glass = Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
+    BOOL Glass = !State.Software && Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
         Window->BackdropOpacity < 255 && (!Client || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW);
     RECT Capture = {};
     BlurTarget *Blur = NULL;
@@ -1953,6 +1959,7 @@ DwmD3dShutdown(void)
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
+    State.Hud.Reset();
     Release(State.Mirror);
     Release(State.BackBuffer);
     Release(State.ClientCopies);
@@ -2018,6 +2025,7 @@ DwmD3dResize(LONG Width, LONG Height)
     State.Canvas.Reset();
     State.PointerImage.Reset();
     State.PointerInvert.Reset();
+    State.Hud.Reset();
     Release(State.Mirror);
     Release(State.BackBuffer);
 
@@ -2136,7 +2144,10 @@ DwmD3dScene(const DWM_WIN *Windows, ULONG Count, const RECTL *BlurRects,
         State.Scene.Valid = FALSE;
         return;
     }
-    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height, BlurRadius, *ShadowMargins};
+    RECT ZeroMargins = {};
+    DWM_GPU_SCENE_SPACE Space = {OriginX, OriginY, State.Width, State.Height,
+                                 State.Software ? 0 : BlurRadius,
+                                 State.Software ? ZeroMargins : *ShadowMargins};
     DwmGpuCacheScene(&State.Scene, Windows, Count, BlurRects, BlurRectCount, &Space, RefreshBackdrop, State.LowerUnchanged);
     State.SceneCurrent = TRUE;
     PruneClientSources(Windows, Count);
@@ -2540,6 +2551,8 @@ DwmD3dBlurRect(const RECT *Rect, ULONG Radius)
 {
     if (!State.Active || Rect == NULL || Radius > 64)
         return FALSE;
+    if (State.Software)
+        return TRUE;
     RECT Capture;
     if (!DwmGpuDamageBounds(&Capture, State.Width, State.Height, Rect->left, Rect->top, Rect->right, Rect->bottom) ||
         !DrawIntersects(Capture))
@@ -2570,7 +2583,7 @@ WindowBlurRect(const DWM_WIN *Window, const RECTL *Region, LONG OriginX, LONG Or
 BOOL
 DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles, LONG OriginX, LONG OriginY, ULONG Radius)
 {
-    if (!(Window->BlurFlags & DWM_BLUR_ENABLE))
+    if (!(Window->BlurFlags & DWM_BLUR_ENABLE) || State.Software)
         return TRUE;
     if (Radius > 64 || (Window->BlurRectCount != 0 && Rectangles == NULL))
         return FALSE;
@@ -2619,7 +2632,7 @@ DwmD3dShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y, LONG Width, LONG Height
 {
     if (!State.Active || Bounds == NULL || Width <= 0 || Height <= 0 || WideExtent <= 0)
         return FALSE;
-    if (WindowAlpha == 0 || !DrawIntersects(*Bounds))
+    if (State.Software || WindowAlpha == 0 || !DrawIntersects(*Bounds))
         return TRUE;
     Constants Data = {};
     SetRectangle(Data, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
@@ -2861,11 +2874,108 @@ static BOOL PresentExtraOutputs()
     return TRUE;
 }
 
+static void DrawHudBadge()
+{
+    static ULONG LastMemMB = ~0ul;
+    PROCESS_MEMORY_COUNTERS_EX Mem = {sizeof(Mem)};
+    ULONG WsMB = 0, PrivMB = 0;
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PPROCESS_MEMORY_COUNTERS)&Mem, sizeof(Mem)))
+    {
+        WsMB = (ULONG)((Mem.WorkingSetSize + 512 * 1024) / (1024 * 1024));
+        PrivMB = (ULONG)((Mem.PrivateUsage + 512 * 1024) / (1024 * 1024));
+    }
+    ULONG CurMemKey = (WsMB << 16) | PrivMB;
+    if (State.Hud.Resource == NULL || ((State.Frame & 63) == 0 && CurMemKey != LastMemMB))
+    {
+        LastMemMB = CurMemKey;
+        WCHAR Label[240];
+        WCHAR AdapterWide[96] = {};
+        D3D_FEATURE_LEVEL Fl = State.Device ? State.Device->GetFeatureLevel() : D3D_FEATURE_LEVEL_10_0;
+        ULONG FlMaj = ((ULONG)Fl >> 12) & 0xFu;
+        ULONG FlMin = ((ULONG)Fl >> 8) & 0xFu;
+        MultiByteToWideChar(CP_UTF8, 0, State.Renderer, -1, AdapterWide, ARRAYSIZE(AdapterWide) - 1);
+        _snwprintf(Label, ARRAYSIZE(Label) - 1,
+                   State.Software ? L"DWM: D3D11 FL%lu_%lu SW [softgpud3d (LLVMpipe) | %ls | WS:%luMB Priv:%luMB]"
+                                  : L"DWM: D3D11 FL%lu_%lu HW [%ls | WS:%luMB Priv:%luMB]",
+                   FlMaj, FlMin, AdapterWide, WsMB, PrivMB);
+        Label[ARRAYSIZE(Label) - 1] = 0;
+
+        HDC ScreenDc = GetDC(NULL);
+        HDC MemDc = CreateCompatibleDC(ScreenDc);
+        NONCLIENTMETRICSW Metrics = {sizeof(Metrics)};
+        HFONT Font = SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0)
+                         ? CreateFontIndirectW(&Metrics.lfMessageFont)
+                         : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        HGDIOBJ OldFont = SelectObject(MemDc, Font);
+        SIZE TextSize = {};
+        GetTextExtentPoint32W(MemDc, Label, lstrlenW(Label), &TextSize);
+        LONG W = max(TextSize.cx + 16, 64), H = max(TextSize.cy + 8, 20);
+        BITMAPINFO Bmi = {};
+        Bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        Bmi.bmiHeader.biWidth = W;
+        Bmi.bmiHeader.biHeight = -H;
+        Bmi.bmiHeader.biPlanes = 1;
+        Bmi.bmiHeader.biBitCount = 32;
+        Bmi.bmiHeader.biCompression = BI_RGB;
+        ULONG *Bits = NULL;
+        HBITMAP Dib = CreateDIBSection(MemDc, &Bmi, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+        if (Dib != NULL && Bits != NULL)
+        {
+            HGDIOBJ OldBmp = SelectObject(MemDc, Dib);
+            RECT Rc = {0, 0, W, H};
+            HBRUSH Bg = CreateSolidBrush(RGB(0, 0, 0));
+            FillRect(MemDc, &Rc, Bg);
+            DeleteObject(Bg);
+            SetBkMode(MemDc, TRANSPARENT);
+            SetTextColor(MemDc, State.Software ? RGB(100, 230, 255) : RGB(120, 255, 140));
+            RECT TextRc = {8, 4, W - 8, H - 4};
+            DrawTextW(MemDc, Label, -1, &TextRc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+            GdiFlush();
+            for (LONG i = 0; i < W * H; ++i)
+            {
+                ULONG Px = Bits[i];
+                ULONG R = (Px >> 16) & 0xFFu, G = (Px >> 8) & 0xFFu, B = Px & 0xFFu;
+                if (R == 0 && G == 0 && B == 0)
+                {
+                    Bits[i] = (176u << 24) | (16u << 16) | (24u << 8) | 36u;
+                }
+                else
+                {
+                    Bits[i] = (255u << 24) | (R << 16) | (G << 8) | B;
+                }
+            }
+            CreateTexture(State.Hud, W, H, FALSE, (const BYTE *)Bits, (ULONG)W * 4);
+            SelectObject(MemDc, OldBmp);
+            DeleteObject(Dib);
+        }
+        SelectObject(MemDc, OldFont);
+        if (Font != GetStockObject(DEFAULT_GUI_FONT))
+            DeleteObject(Font);
+        DeleteDC(MemDc);
+        if (ScreenDc)
+            ReleaseDC(NULL, ScreenDc);
+    }
+    if (State.Hud.View == NULL)
+        return;
+    LONG Right = State.OutputRect.right - 8;
+    LONG Bottom = State.OutputRect.bottom - 88;
+    RECT HudRect = {Right - State.Hud.Width, Bottom - State.Hud.Height, Right, Bottom};
+    if (!DrawIntersects(HudRect))
+        return;
+    BOOL SavedOccluder = State.OccluderActive;
+    State.OccluderActive = FALSE;
+    Constants Data = {};
+    SetRectangle(Data, HudRect.left, HudRect.top, HudRect.right, HudRect.bottom);
+    Draw(State.Canvas, PointerSprite, ClipDraw(HudRect), Data, State.Hud.View, NULL, TRUE, TRUE);
+    State.OccluderActive = SavedOccluder;
+}
+
 DWM_GPU_RESULT
 DwmD3dEnd(void)
 {
     if (!State.Active)
         return DWM_GPU_FAILED;
+    DrawHudBadge();
     UnbindTextures();
     CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)

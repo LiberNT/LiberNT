@@ -2135,6 +2135,7 @@ SoftGpuDdiCreateDevice(
     KmdDevice->Magic = SOFTGPU_KMD_DEVICE_MAGIC;
     KmdDevice->Adapter = Device;
     KmdDevice->Process = Process;
+    CreateDevice->pInfo = NULL;
     CreateDevice->hDevice = KmdDevice;
 
     DPRINT("SOFTGPU: CreateDevice process=%p -> hDevice=%p\n",
@@ -2497,6 +2498,47 @@ SoftGpuDdiGetStandardAllocationDriverData(
     if (Pitch == 0)
         Pitch = Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL;
 
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WIN7) && !defined(SOFTGPU_PLATFORM_HARDWARE_3D)
+    if (GetStandardAllocationDriverData->StandardAllocationType == DXGK_STDALLOCATION_GDISURFACE &&
+        GetStandardAllocationDriverData->pCreateGdiSurfaceData != NULL &&
+        GetStandardAllocationDriverData->pCreateGdiSurfaceData->Type == D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE)
+    {
+        SOFTGPU_SWD3D_ALLOCATION_DATA SwData;
+        ULONGLONG TotalBytes = (ULONGLONG)Pitch * Height;
+
+        if (TotalBytes == 0 || TotalBytes > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE)
+            return STATUS_GRAPHICS_NO_VIDEO_MEMORY;
+
+        RtlZeroMemory(&SwData, sizeof(SwData));
+        SwData.Width = Width;
+        SwData.Height = Height;
+        SwData.BitsPerPixel = SOFTGPU_DISPLAY_BITS_PER_PIXEL;
+        SwData.Magic = SOFTGPU_SWD3D_ALLOCATION_MAGIC;
+        SwData.Version = SOFTGPU_SWD3D_ALLOCATION_VERSION;
+        SwData.ByteSize = (ULONG)TotalBytes;
+        SwData.Stride = Pitch;
+        SwData.ResourceDimension = 3u;
+        SwData.Usage = 0u;
+        SwData.BindFlags = 0x8u | 0x20u;
+        SwData.MiscFlags = 0x2u;
+        SwData.Format = 87u;
+        SwData.SampleCount = 1u;
+        SwData.MipLevels = 1u;
+        SwData.ArraySize = 1u;
+        SwData.Depth = 1u;
+
+        SuppliedPrivateSize = GetStandardAllocationDriverData->AllocationPrivateDriverDataSize;
+        GetStandardAllocationDriverData->AllocationPrivateDriverDataSize = sizeof(SwData);
+        GetStandardAllocationDriverData->ResourcePrivateDriverDataSize = 0;
+        if (GetStandardAllocationDriverData->pAllocationPrivateDriverData == NULL)
+            return STATUS_SUCCESS;
+        if (SuppliedPrivateSize < sizeof(SwData))
+            return STATUS_BUFFER_TOO_SMALL;
+        RtlCopyMemory(GetStandardAllocationDriverData->pAllocationPrivateDriverData, &SwData, sizeof(SwData));
+        return STATUS_SUCCESS;
+    }
+#endif
+
     RtlZeroMemory(&PrivateData, sizeof(PrivateData));
     PrivateData.Width = Width;
     PrivateData.Height = Height;
@@ -2598,6 +2640,7 @@ SoftGpuDdiCreateAllocation(
     {
         ULONGLONG RequiredSize = 0;
         SIZE_T RequestedSize;
+        BOOLEAN IsSwD3d = FALSE;
 
         pInfo = &CreateAllocation->pAllocationInfo[i];
 
@@ -2607,7 +2650,14 @@ SoftGpuDdiCreateAllocation(
             Status = STATUS_INVALID_PARAMETER;
             goto Rollback;
         }
-        if (pInfo->Size > Device->FrameBufferSize)
+        if (pInfo->pPrivateDriverData != NULL &&
+            pInfo->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA) &&
+            ((const SOFTGPU_SWD3D_ALLOCATION_DATA *)pInfo->pPrivateDriverData)->Magic ==
+                SOFTGPU_SWD3D_ALLOCATION_MAGIC)
+        {
+            IsSwD3d = TRUE;
+        }
+        if (!IsSwD3d && pInfo->Size > Device->FrameBufferSize)
         {
             Status = STATUS_GRAPHICS_NO_VIDEO_MEMORY;
             goto Rollback;
@@ -2628,6 +2678,34 @@ SoftGpuDdiCreateAllocation(
         Alloc->Magic = SOFTGPU_ALLOC_MAGIC;
 
         Alloc->Format = D3DDDIFMT_A8R8G8B8;    /* default */
+
+        if (IsSwD3d)
+        {
+            SOFTGPU_SWD3D_ALLOCATION_DATA SwData;
+
+            RtlCopyMemory(&SwData, pInfo->pPrivateDriverData, sizeof(SwData));
+            if (SwData.Version != SOFTGPU_SWD3D_ALLOCATION_VERSION ||
+                SwData.ByteSize == 0 ||
+                SwData.ByteSize > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE ||
+                SwData.Width == 0 || SwData.Height == 0 || SwData.Depth == 0 ||
+                SwData.ArraySize == 0 || SwData.MipLevels == 0 || SwData.SampleCount == 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                goto Rollback;
+            }
+            Alloc->Size = ((SIZE_T)SwData.ByteSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+            ASSERT(Alloc->Size >= SwData.ByteSize);
+            pInfo->Size                    = Alloc->Size;
+            pInfo->Alignment               = PAGE_SIZE;
+            pInfo->SupportedReadSegmentSet = 0;
+            pInfo->SupportedWriteSegmentSet= 0;
+            pInfo->EvictionSegmentSet      = 0;
+            pInfo->Flags.CpuVisible        = 1;
+            pInfo->Flags.Cached            = 1;
+            pInfo->hAllocation             = (HANDLE)Alloc;
+            Alloc = NULL;
+            continue;
+        }
 
         if (pInfo->pPrivateDriverData != NULL &&
             pInfo->PrivateDriverDataSize >=
@@ -2967,7 +3045,26 @@ SoftGpuDdiOpenAllocation(
         Open->Device = KmdDevice;
         Open->hAllocation = pInfo->hAllocation;
 
-        if (pInfo->PrivateDriverDataSize >=
+        if (pInfo->PrivateDriverDataSize == sizeof(SOFTGPU_SWD3D_ALLOCATION_DATA) &&
+            ((const SOFTGPU_SWD3D_ALLOCATION_DATA *)pInfo->pPrivateDriverData)->Magic ==
+                SOFTGPU_SWD3D_ALLOCATION_MAGIC)
+        {
+            SOFTGPU_SWD3D_ALLOCATION_DATA SwData;
+
+            RtlCopyMemory(&SwData, pInfo->pPrivateDriverData, sizeof(SwData));
+            if (SwData.Version != SOFTGPU_SWD3D_ALLOCATION_VERSION ||
+                SwData.ByteSize == 0 ||
+                SwData.ByteSize > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE ||
+                SwData.Width == 0 || SwData.Height == 0 || SwData.Depth == 0 ||
+                SwData.ArraySize == 0 || SwData.MipLevels == 0 || SwData.SampleCount == 0)
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                goto Rollback;
+            }
+            Open->Size = ((SIZE_T)SwData.ByteSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1);
+            ASSERT(Open->Size >= SwData.ByteSize);
+        }
+        else if (pInfo->PrivateDriverDataSize >=
                 SOFTGPU_ALLOCATION_PRIVATE_VERSION_1_SIZE)
         {
             ULONGLONG RequiredSize;

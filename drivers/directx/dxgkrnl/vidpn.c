@@ -6567,7 +6567,7 @@ DxgkpCreateGdiSurface(
      * Normal residency policy still applies after publication; do not
      * introduce an unconditional eviction before the first producer access.
      */
-    if (!Allocation->Resident)
+    if (!Allocation->Resident && Allocation->SupportedWriteSegmentSet != 0)
     {
         Status = DxgkVidMmMakeResident(Allocation, Adapter);
         if (!NT_SUCCESS(Status))
@@ -6600,7 +6600,8 @@ DxgkpCreateGdiSurface(
     /* CDD paints its kernel-owned redirection bitmap through CpuAddress.  A
      * user DWM/ICD resource is instead a GPU texture opened by global share;
      * production KMDs legitimately describe that texture as non-CPU-visible. */
-    if (SurfaceType == D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE)
+    if (SurfaceType == D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE ||
+        SurfaceType == D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE)
     {
         Status = DxgkVidMmMapAllocationCpu(Allocation, &CpuAddress);
         if (!NT_SUCCESS(Status) || CpuAddress == NULL)
@@ -6657,6 +6658,12 @@ DxgkCreateRedirectionSurface(
     if (Device != NULL && !DxgkIsDisplayAdapter(Adapter))
     {
         Status = DxgkpCreateGdiSurface(Adapter, Device, Create, D3DKMDT_GDISURFACE_STAGING_CPUVISIBLE);
+        if (NT_SUCCESS(Status))
+            return Status;
+    }
+    if (Device == NULL)
+    {
+        Status = DxgkpCreateGdiSurface(Adapter, NULL, Create, D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE);
         if (NT_SUCCESS(Status))
             return Status;
     }

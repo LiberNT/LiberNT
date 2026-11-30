@@ -341,13 +341,20 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     }
 #if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
     if (driver_type == D3D_DRIVER_TYPE_HARDWARE || driver_type == D3D_DRIVER_TYPE_UNKNOWN
-            || (driver_type == D3D_DRIVER_TYPE_WARP && d3d11_native_adapter_is_software_render(adapter)))
-        hr = d3d11_native_create_device(adapter, flags, feature_levels, levels, &device);
+            || driver_type == D3D_DRIVER_TYPE_WARP)
+    {
+        if (driver_type == D3D_DRIVER_TYPE_WARP && !d3d11_native_adapter_is_software_render(adapter))
+            hr = DXGI_ERROR_UNSUPPORTED;
+        else
+            hr = d3d11_native_create_device(adapter, flags, feature_levels, levels, &device);
+    }
+    else if (driver_type == D3D_DRIVER_TYPE_NULL)
+        hr = D3D11CoreCreateDevice(factory, adapter, flags, feature_levels, levels, &device);
     else
         hr = DXGI_ERROR_UNSUPPORTED;
-    if (hr == DXGI_ERROR_UNSUPPORTED)
+#else
+    hr = D3D11CoreCreateDevice(factory, adapter, flags, feature_levels, levels, &device);
 #endif
-        hr = D3D11CoreCreateDevice(factory, adapter, flags, feature_levels, levels, &device);
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))

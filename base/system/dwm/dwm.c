@@ -5312,6 +5312,22 @@ DwmComposeLoop(HANDLE hStopEvent)
                     publication.Bitmap = (ULONG_PTR)g_hbmComp;
                     publication.Rect = (RECTL){pl, pt, pr, pb};
                     publication.MoveCount = DwmFindMoves(wins, hdr->Count, publication.Moves);
+                    {
+                        static const WCHAR FallbackLabel[] = L"DWM: Legacy CPU/GDI Fallback [dwm.c]";
+                        RECT HudRc = {g_W - 290, g_H - 112, g_W - 8, g_H - 88};
+                        RECT ClipCheck, DamageRc = {cl, ct, cr, cb};
+                        if (IntersectRect(&ClipCheck, &HudRc, &DamageRc))
+                        {
+                            HBRUSH Bg = CreateSolidBrush(RGB(64, 24, 24));
+                            HGDIOBJ OldFont = SelectObject(g_hdcComp, GetStockObject(DEFAULT_GUI_FONT));
+                            FillRect(g_hdcComp, &HudRc, Bg);
+                            DeleteObject(Bg);
+                            SetBkMode(g_hdcComp, TRANSPARENT);
+                            SetTextColor(g_hdcComp, RGB(255, 190, 120));
+                            DrawTextW(g_hdcComp, FallbackLabel, -1, &HudRc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                            SelectObject(g_hdcComp, OldFont);
+                        }
+                    }
                     bltResult = g_originX == 0 && g_originY == 0 &&
                         ExtEscape(hdcScreen, DWM_ESCAPE_PRESENT_BITMAP,
                                   sizeof(publication), (LPCSTR)&publication,

@@ -857,6 +857,39 @@ IntCompositionDereferenceDevice(_In_opt_ PPDEVOBJ ppdev)
         PDEVOBJ_vRelease(ppdev);
 }
 
+static VOID
+IntCompositionUpdateCursorSuppression(_In_ BOOL Composed)
+{
+    PPDEVOBJ ppdev;
+    HDC hdcScreen;
+    PSYSTEM_CURSORINFO CurInfo;
+    LONG Suppress = Composed ? 1 : 0;
+
+    if (g_DwmPointerComposed == Composed)
+        return;
+    g_DwmPointerComposed = Composed;
+
+    ppdev = IntCompositionLockDevice();
+    if (ppdev != NULL)
+    {
+        if (ppdev->DriverFunctions.Escape != NULL && ppdev->pSurface != NULL)
+        {
+            ppdev->DriverFunctions.Escape(&ppdev->pSurface->SurfObj,
+                                          CDD_ESCAPE_SUPPRESS_CURSOR,
+                                          sizeof(Suppress),
+                                          &Suppress,
+                                          0,
+                                          NULL);
+        }
+        IntCompositionUnlockDevice(ppdev);
+    }
+
+    hdcScreen = IntGetScreenDC();
+    CurInfo = IntGetSysCursorInfo();
+    if (hdcScreen != NULL && CurInfo != NULL && CurInfo->CurrentCursorObject != NULL)
+        IntSetPointerShape(hdcScreen, CurInfo->CurrentCursorObject);
+}
+
 /*
  * OpenGL (pixel-format) top-level windows: the SW OpenGL implementation holds
  * its window DC (fb->Hdc) across frames and presents via SetDIBitsToDevice on
@@ -3268,7 +3301,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
 
     RtlZeroMemory(&Frame, sizeof(Frame));
     Frame.Magic = DWM_FRAME_MAGIC;
-    g_DwmPointerComposed = Input.PointerComposed != 0;
+    IntCompositionUpdateCursorSuppression(Input.PointerComposed != 0);
     g_DwmScreenMirror = Input.ScreenMirror != 0;
     if (Input.ScreenReadServed != 0)
     {
@@ -4029,7 +4062,7 @@ IntCompositionDwmTeardown(VOID)
     PKEVENT WakeEvent;
 
     g_DwmAttached = FALSE;
-    g_DwmPointerComposed = FALSE;
+    IntCompositionUpdateCursorSuppression(FALSE);
     g_DwmScreenMirror = FALSE;
     IntCompositionWakeFlushWaiters();
     IntCompositionReleaseFrameSurfaces();

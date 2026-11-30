@@ -85,6 +85,7 @@ export_sdk_libraries(mesa_llvmpipe_sdk_libs "${MESA_SDK_LIBDIR}"
 string(JOIN " " _mesa_sdk_arch_flags ${MESA_ARCH_FLAGS})
 set(MESA_SDK_CMAKE_ARGS
     -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${REACTOS_SOURCE_DIR}/submodules/reactos-sdk.cmake
+    -DCMAKE_CXX_SCAN_FOR_MODULES:BOOL=OFF
     -DCMAKE_MAKE_PROGRAM:FILEPATH=${MESA_NINJA}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
     -DREACTOS_SDK_ARCH:STRING=${MESA_SDK_ARCH}
@@ -286,11 +287,11 @@ add_custom_command(
 
 add_custom_target(mesa-llvmpipe DEPENDS "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${VULKAN_LOADER_DLL}" "${MESA_LICENSES}")
 add_dependencies(mesa-llvmpipe mesa_gallium)
-add_cd_file(FILE "${MESA_LAVAPIPE_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 OPTIONAL FOR all)
-add_cd_file(FILE "${MESA_LAVAPIPE_MANIFEST}" TARGET mesa-llvmpipe DESTINATION reactos/system32 OPTIONAL FOR all)
-add_cd_file(FILE "${VULKAN_LOADER_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 OPTIONAL FOR all)
-add_cd_file(FILE "${MESA_LICENSES}" TARGET mesa-llvmpipe DESTINATION reactos/3rdParty OPTIONAL FOR all)
-add_optional_registry_inf(INF "${REACTOS_SOURCE_DIR}/submodules/mesa-llvmpipe.inf" REQUIRES "${MESA_LAVAPIPE_MANIFEST}")
+add_cd_file(FILE "${MESA_LAVAPIPE_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${MESA_LAVAPIPE_MANIFEST}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${VULKAN_LOADER_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
+add_cd_file(FILE "${MESA_LICENSES}" TARGET mesa-llvmpipe DESTINATION reactos/3rdParty FOR all)
+add_registry_inf(mesa-llvmpipe.inf)
 add_dependencies(submodules mesa-llvmpipe)
 if(ARCH STREQUAL "arm64")
     set(_mesa_wgl_profile "VC4/V3D/LLVMpipe WGL")
