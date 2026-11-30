@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Změnit &datum a čas", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Upravit notifikace...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Okna na &sebe", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Zobrazit okna &vedle sebe", ID_SHELL_CMD_TILE_WND_H
