@@ -17,7 +17,6 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsncmp.c
     ../crt/_mbsstr.c
     ../crt/_mbslwrupr.c
-    ../crt/_mbstrnlen.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
@@ -69,6 +68,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/wcstombs.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
+    ../crt/_mbstrnlen.c
 )
 
 if(ARCH STREQUAL "i386")
