@@ -15,7 +15,8 @@ typedef enum
     WhpExitInvalidRegisters,
     WhpExitUnsupported,
     WhpExitInterruptWindow,
-    WhpExitHalt
+    WhpExitHalt,
+    WhpExitCancelled = 0x2001
 } WHP_EXIT_REASON;
 
 typedef struct

@@ -15,7 +15,7 @@ static HANDLE
 WhpOpenDevice(VOID)
 {
     return CreateFileW(LNT_WHP_DEVICE_NAME, GENERIC_READ | GENERIC_WRITE,
-                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+                       FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
 }
 
 static HRESULT
@@ -28,14 +28,25 @@ WhpRequest(
     DWORD OutputSize,
     DWORD *Written)
 {
-    DWORD Bytes = 0;
+    DWORD Bytes = 0, Error;
+    BOOL Success;
+    OVERLAPPED Request = {0};
 
     if (!Partition || Partition == INVALID_HANDLE_VALUE)
         return E_HANDLE;
 
-    if (!DeviceIoControl(Partition, Code, (PVOID)Input, InputSize,
-                         Output, OutputSize, &Bytes, NULL))
+    Request.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Request.hEvent)
         return HRESULT_FROM_WIN32(GetLastError());
+
+    Success = DeviceIoControl(Partition, Code, (PVOID)Input, InputSize,
+                              Output, OutputSize, &Bytes, &Request);
+    if (!Success && GetLastError() == ERROR_IO_PENDING)
+        Success = GetOverlappedResult(Partition, &Request, &Bytes, TRUE);
+    Error = Success ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(Request.hEvent);
+    if (!Success)
+        return HRESULT_FROM_WIN32(Error);
 
     if (Written)
         *Written = Bytes;
@@ -260,4 +271,14 @@ WHvTranslateGva(HANDLE Partition, ULONG Index, ULONG64 Address, ULONG Flags,
         *Physical = Reply.GuestPhysicalAddress;
     }
     return Status;
+}
+
+HRESULT WINAPI
+WHvCancelRunVirtualProcessor(HANDLE Partition, ULONG Index, ULONG Flags)
+{
+    LNT_WHP_VP Request = {Index, Flags};
+
+    if (Flags)
+        return E_INVALIDARG;
+    return WhpRequest(Partition, IOCTL_WHP_CANCEL_VP, &Request, sizeof(Request), NULL, 0, NULL);
 }
