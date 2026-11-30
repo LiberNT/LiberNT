@@ -5,7 +5,7 @@ Signature   = "$Windows NT$"
 Class       = Net
 ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %LiberNT%
-DriverVer   = 08/02/2026,1.0.0.0
+DriverVer   = 11/30/2026,1.0.1.0
 
 [DestinationDirs]
 DefaultDestDir = 12
