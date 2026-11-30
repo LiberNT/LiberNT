@@ -129,7 +129,7 @@ BmStartApplication(
             FwFreePages(Image, Size);
             return FALSE;
         }
-        Started = FwStartImage(Image, Size, Options, Cancelled);
+        Started = FwStartImage(Path, Image, Size, Options, Cancelled);
         if (!Started && !*Cancelled)
             FwPrint(L"%s did not start the operating system.\r\n", Path);
     }
