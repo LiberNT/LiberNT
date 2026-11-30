@@ -5054,6 +5054,9 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
     CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0);
     if (IsComputerTileView())
     {
+        HIMAGELIST icons = SIC_GetImageList(SHIL_LARGE);
+        if (icons && icons != ListView_GetImageList(m_ListView, LVSIL_NORMAL))
+            CallListViewProc(m_ListView, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)icons);
         m_ComputerNeedsFinalArrange = true;
         m_ListView.ModifyStyle(LVS_AUTOARRANGE, 0);
         ArrangeComputerView();
@@ -5569,6 +5572,24 @@ HRESULT STDMETHODCALLTYPE CDefView::InvokeVerbOnSelection(LPCSTR verb)
 
 HRESULT STDMETHODCALLTYPE CDefView::SetViewModeAndIconSize(FOLDERVIEWMODE mode, int size)
 {
+    if (mode == FVM_ICON && m_ListView)
+    {
+        int list = SHIL_LARGE;
+        if (size == 48)
+            list = SHIL_EXTRALARGE;
+        else if (size == 256)
+            list = SHIL_JUMBO;
+
+        HIMAGELIST icons = SIC_GetImageList(list);
+        int width, height;
+        if (list != SHIL_LARGE &&
+            (!icons || !ImageList_GetIconSize(icons, &width, &height) || width != size || height != size))
+        {
+            icons = SIC_GetImageList(SHIL_LARGE);
+        }
+        if (icons && icons != ListView_GetImageList(m_ListView, LVSIL_NORMAL))
+            CallListViewProc(m_ListView, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)icons);
+    }
     return SetCurrentViewMode(mode);
 }
 
