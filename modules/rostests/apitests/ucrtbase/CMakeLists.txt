@@ -38,6 +38,7 @@ list(APPEND SOURCE
     ../crt/sin.c
     remainder.c
     ../crt/sqrt.c
+    fdim.c
     ../crt/system.c
     ../crt/tan.c
     trunc.c
