@@ -190,6 +190,13 @@ public:
 
     HWND Window() const override { return m_hwnd; }
 
+    void FocusInitialSearch()
+    {
+        if (m_Search && IsWindowVisible(m_Search) && IsWindowEnabled(m_Search) &&
+            GetForegroundWindow() == m_hwnd && !IsIconic(m_hwnd))
+            SetFocus(m_Search);
+    }
+
     void Refresh() override
     {
         Rebuild(FALSE);
@@ -2326,6 +2333,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     MSG msg;
     LPWSTR *argv;
     int argc;
+    bool focusHome = false;
 
     UNREFERENCED_PARAMETER(previous);
     Instance = instance;
@@ -2349,7 +2357,10 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         return failures;
     }
     if (argv)
+    {
+        focusHome = argc == 1 || (argc == 2 && !lstrcmpiW(argv[1], L"ms-settings:"));
         LocalFree(argv);
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     existing = FindWindowW(L"LiberNTSettingsWindow", NULL);
     if (existing)
@@ -2372,6 +2383,8 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
         Shutdown();
         return 1;
     }
+    if (focusHome)
+        window.FocusInitialSearch();
     while (GetMessageW(&msg, NULL, 0, 0))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))
