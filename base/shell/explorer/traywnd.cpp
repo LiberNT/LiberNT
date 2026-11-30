@@ -1492,8 +1492,17 @@ public:
             break;
 
         case ID_SHELL_CMD_OPEN_TASKMGR:
-            OpenTaskManager(m_hWnd);
+        {
+            WCHAR Path[MAX_PATH];
+            const UINT Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+            if (!Length || Length >= ARRAYSIZE(Path) ||
+                !PathAppendW(Path, L"taskmgr11.exe") ||
+                reinterpret_cast<INT_PTR>(ShellExecuteW(m_hWnd, L"open", Path, NULL, NULL, SW_SHOWNORMAL)) <= 32)
+            {
+                OpenTaskManager(m_hWnd);
+            }
             break;
+        }
 
         case ID_SHELL_CMD_UNDO_ACTION:
             RestoreWindowPos();
