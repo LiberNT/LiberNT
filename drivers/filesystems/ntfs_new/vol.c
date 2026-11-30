@@ -498,15 +498,7 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
                                                &DiskVolume);
 
     if (!NT_SUCCESS(Status))
-    {
-        if (Status != STATUS_INSUFFICIENT_RESOURCES &&
-            Status != STATUS_NO_MEDIA_IN_DEVICE &&
-            Status != STATUS_DEVICE_NOT_READY)
-        {
-            Status = STATUS_UNRECOGNIZED_VOLUME;
-        }
         goto Cleanup;
-    }
 
     // Create file system device object.
     Status = IoCreateDevice(NtfsDriverObject,
