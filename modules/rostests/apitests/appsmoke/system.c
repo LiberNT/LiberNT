@@ -10,6 +10,7 @@
 #include <winreg.h>
 #include <aclapi.h>
 #include <shlobj.h>
+#include <strsafe.h>
 
 START_TEST(program_folders)
 {
@@ -57,6 +58,54 @@ START_TEST(program_folders)
         ok(Attributes != INVALID_FILE_ATTRIBUTES && (Attributes & FILE_ATTRIBUTE_DIRECTORY),
            "%s is %ls, which is not a directory\n", Folders[Index].Name, Folder);
     }
+}
+
+START_TEST(profile_appdata)
+{
+    WCHAR Profile[MAX_PATH], AppData[MAX_PATH], Drive[4];
+    DWORD Attributes;
+    HRESULT Hr;
+
+    Hr = SHGetFolderPathW(NULL, CSIDL_PROFILE, NULL, SHGFP_TYPE_CURRENT, Profile);
+    if (Hr != S_OK || lstrlenW(Profile) < 3 || Profile[1] != L':' || Profile[2] != L'\\')
+    {
+        skip("No local profile directory (0x%lx)\n", Hr);
+        return;
+    }
+
+    Drive[0] = Profile[0];
+    Drive[1] = L':';
+    Drive[2] = L'\\';
+    Drive[3] = 0;
+    Attributes = GetFileAttributesW(Profile);
+    if (GetDriveTypeW(Drive) != DRIVE_FIXED || Attributes == INVALID_FILE_ATTRIBUTES ||
+        !(Attributes & FILE_ATTRIBUTE_DIRECTORY) || (Attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+    {
+        skip("The active profile is not an ordinary directory on a fixed drive\n");
+        return;
+    }
+
+    Hr = StringCchPrintfW(AppData, ARRAYSIZE(AppData), L"%ls\\AppData", Profile);
+    if (FAILED(Hr))
+    {
+        skip("The profile AppData path does not fit (0x%lx)\n", Hr);
+        return;
+    }
+
+    Attributes = GetFileAttributesW(AppData);
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("Could not query profile AppData: error %lu\n", GetLastError());
+        return;
+    }
+    if (!(Attributes & FILE_ATTRIBUTE_DIRECTORY) || (Attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+    {
+        skip("Profile AppData is not an ordinary directory: attributes 0x%lx\n", Attributes);
+        return;
+    }
+
+    trace("Profile AppData attributes 0x%lx\n", Attributes);
+    ok(Attributes & FILE_ATTRIBUTE_HIDDEN, "Profile AppData is visible: attributes 0x%lx\n", Attributes);
 }
 
 START_TEST(registry_security)
