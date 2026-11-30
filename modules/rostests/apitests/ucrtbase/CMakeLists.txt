@@ -67,6 +67,7 @@ list(APPEND SOURCE
     trunc.c
     atanh_negative.c
     ../crt/wctomb.c
+    wcstod_subject.c
     asinh_range.c
     nextafter.c
     atan2_quadrants.c
