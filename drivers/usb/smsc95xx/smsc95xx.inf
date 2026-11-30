@@ -5,7 +5,7 @@ Signature   = "$Windows NT$"
 Class       = Net
 ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %LiberNT%
-DriverVer   = 11/30/2026,1.0.1.0
+DriverVer   = 11/30/2026,1.0.2.0
 
 [DestinationDirs]
 DefaultDestDir = 12
@@ -138,6 +138,6 @@ smsc95xx.sys = 1
 LiberNT                = "LiberNT Team"
 SMSC                   = "SMSC/Microchip"
 LAN95xx.DeviceDesc     = "SMSC LAN95xx USB 2.0 Ethernet Adapter"
-LAN951x.DeviceDesc     = "LAN9512/LAN9514 USB 2.0 Ethernet Adapter"
+LAN951x.DeviceDesc     = "LAN9512/LAN9514 USB 2.0 to Ethernet 10/100 Adapter"
 LAN95xx.ServiceDesc    = "SMSC LAN95xx USB Ethernet Driver"
 DiskName               = "SMSC LAN95xx USB Ethernet Driver Installation Disk"

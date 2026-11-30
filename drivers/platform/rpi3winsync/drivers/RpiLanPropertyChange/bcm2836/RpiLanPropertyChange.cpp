@@ -86,7 +86,7 @@ LanDevice::LanPropertyChangeStatus LanDevice::LanPropertyChange()
     CONFIGRET cr = CR_SUCCESS;
     HKEY hKey = 0;
     WCHAR pSubKey[] = L"PropertyChangeStatus";
-    DWORD type, data, datasize, ret;
+    DWORD type, data = 0, datasize = sizeof(data), ret;
 
     if (!m_Devinst)
     {

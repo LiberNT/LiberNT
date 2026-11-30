@@ -12,6 +12,7 @@ set(ROSCONFIG_PROFILE_PACKAGES
     cyw43455sdio
     cyw43455
     rpiq
+    rpilanpropertychange
     bcmgpio
     pi_miniuart
     bcm2836pwm
