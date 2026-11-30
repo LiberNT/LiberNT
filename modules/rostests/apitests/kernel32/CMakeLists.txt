@@ -59,6 +59,7 @@ list(APPEND SOURCE
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
+    CreateDirectoryReparse.c
     CreateDirectoryRoot.c
     CreateProcess.c
     ProcessImageRename.c
