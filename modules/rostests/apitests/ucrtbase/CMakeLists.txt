@@ -41,6 +41,7 @@ list(APPEND SOURCE
     ../crt/log10.c
     log1p.c
     modf.c
+    lround_boundary.c
     ../crt/round.c
     scalbn.c
     remquo.c
