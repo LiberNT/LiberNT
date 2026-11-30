@@ -41,6 +41,7 @@ list(APPEND SOURCE
     modf.c
     ../crt/round.c
     scalbn.c
+    remquo.c
     ../crt/setjmp.c
     rint.c
     ../crt/sin.c
