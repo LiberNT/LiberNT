@@ -32,6 +32,7 @@ extern void func_remainder(void);
 extern void func_sqrt(void);
 extern void func_system(void);
 extern void func_tan(void);
+extern void func_round_mode(void);
 extern void func_trunc(void);
 extern void func_wctomb(void);
 extern void func_nextafter(void);
@@ -68,6 +69,7 @@ const struct test winetest_testlist[] =
     { "sqrt", func_sqrt },
     { "system", func_system },
     { "tan", func_tan },
+    { "round_mode", func_round_mode },
     { "trunc", func_trunc },
     { "wctomb", func_wctomb },
     { "nextafter", func_nextafter },

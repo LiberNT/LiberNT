@@ -38,6 +38,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     ../crt/system.c
     ../crt/tan.c
+    round_mode.c
     trunc.c
     ../crt/wctomb.c
     nextafter.c
