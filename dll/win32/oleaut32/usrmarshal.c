@@ -191,6 +191,34 @@ void WINAPI BSTR_UserFree(ULONG *pFlags, BSTR *pstr)
     *pstr = NULL;
 }
 
+#if defined(__x86_64__)
+/* Dual-syntax proxies link both tables even when RPC negotiates NDR32.
+ * RPC does not currently negotiate NDR64. Reject its wire operations
+ * explicitly; the in-memory representation used for cleanup is shared. */
+ULONG WINAPI BSTR_UserSize64(ULONG *flags, ULONG start, BSTR *value)
+{
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return 0;
+}
+
+unsigned char * WINAPI BSTR_UserMarshal64(ULONG *flags, unsigned char *buffer, BSTR *value)
+{
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return NULL;
+}
+
+unsigned char * WINAPI BSTR_UserUnmarshal64(ULONG *flags, unsigned char *buffer, BSTR *value)
+{
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return NULL;
+}
+
+void WINAPI BSTR_UserFree64(ULONG *flags, BSTR *value)
+{
+    BSTR_UserFree(flags, value);
+}
+#endif
+
 /* VARIANT */
 
 typedef struct
@@ -1251,6 +1279,31 @@ void WINAPI LPSAFEARRAY_UserFree(ULONG *pFlags, LPSAFEARRAY *ppsa)
     *ppsa = NULL;
 }
 
+
+#if defined(__x86_64__)
+ULONG WINAPI LPSAFEARRAY_UserSize64(ULONG *flags, ULONG start, LPSAFEARRAY *value)
+{
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return 0;
+}
+
+unsigned char * WINAPI LPSAFEARRAY_UserMarshal64(ULONG *flags, unsigned char *buffer, LPSAFEARRAY *value)
+{
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return NULL;
+}
+
+unsigned char * WINAPI LPSAFEARRAY_UserUnmarshal64(ULONG *flags, unsigned char *buffer, LPSAFEARRAY *value)
+{
+    RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+    return NULL;
+}
+
+void WINAPI LPSAFEARRAY_UserFree64(ULONG *flags, LPSAFEARRAY *value)
+{
+    LPSAFEARRAY_UserFree(flags, value);
+}
+#endif
 
 ULONG WINAPI HFONT_UserSize(ULONG *pFlags, ULONG Start, HFONT *phfont)
 {
