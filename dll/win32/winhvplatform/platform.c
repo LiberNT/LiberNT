@@ -241,3 +241,23 @@ WHvRequestInterrupt(HANDLE Partition, const VOID *Control, ULONG Size)
 
     return WhpRequest(Partition, IOCTL_WHP_INTERRUPT, Control, Size, NULL, 0, NULL);
 }
+
+HRESULT WINAPI
+WHvTranslateGva(HANDLE Partition, ULONG Index, ULONG64 Address, ULONG Flags,
+                VOID *Result, ULONG64 *Physical)
+{
+    LNT_WHP_TRANSLATE Request = {Address, Index, Flags};
+    LNT_WHP_TRANSLATION Reply;
+    HRESULT Status;
+
+    if (!Result || !Physical)
+        return E_POINTER;
+    Status = WhpRequest(Partition, IOCTL_WHP_TRANSLATE, &Request, sizeof(Request),
+                        &Reply, sizeof(Reply), NULL);
+    if (SUCCEEDED(Status))
+    {
+        CopyMemory(Result, &Reply, FIELD_OFFSET(LNT_WHP_TRANSLATION, GuestPhysicalAddress));
+        *Physical = Reply.GuestPhysicalAddress;
+    }
+    return Status;
+}

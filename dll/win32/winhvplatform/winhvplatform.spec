@@ -12,3 +12,4 @@
 @ stdcall WHvGetVirtualProcessorRegisters(ptr long ptr long ptr)
 @ stdcall WHvSetVirtualProcessorRegisters(ptr long ptr long ptr)
 @ stdcall WHvRequestInterrupt(ptr ptr long)
+@ stdcall WHvTranslateGva(ptr long int64 long ptr ptr)
