@@ -2037,9 +2037,129 @@ static HRESULT unmarshal_ORPCTHAT(RPC_MESSAGE *msg, ORPCTHAT *orpcthat,
     return S_OK;
 }
 
+#ifdef __REACTOS__
+struct server_call_security
+{
+    IServerSecurity IServerSecurity_iface;
+    LONG refs;
+    DWORD thread_id;
+    RPC_BINDING_HANDLE binding;
+    HANDLE previous_token;
+    BOOL impersonating;
+};
+
+static inline struct server_call_security *impl_from_IServerSecurity(IServerSecurity *iface)
+{
+    return CONTAINING_RECORD(iface, struct server_call_security, IServerSecurity_iface);
+}
+
+static ULONG WINAPI server_security_AddRef(IServerSecurity *iface)
+{
+    return InterlockedIncrement(&impl_from_IServerSecurity(iface)->refs);
+}
+
+static ULONG WINAPI server_security_Release(IServerSecurity *iface)
+{
+    struct server_call_security *security = impl_from_IServerSecurity(iface);
+    ULONG refs = InterlockedDecrement(&security->refs);
+
+    if (!refs) free(security);
+    return refs;
+}
+
+static HRESULT WINAPI server_security_QueryInterface(IServerSecurity *iface, REFIID iid, void **out)
+{
+    *out = NULL;
+    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IServerSecurity))
+        return E_NOINTERFACE;
+    *out = iface;
+    IServerSecurity_AddRef(iface);
+    return S_OK;
+}
+
+static HRESULT WINAPI server_security_QueryBlanket(IServerSecurity *iface, DWORD *authn_service,
+        DWORD *authz_service, OLECHAR **principal, DWORD *authn_level, DWORD *imp_level,
+        void **privileges, DWORD *capabilities)
+{
+    return E_NOTIMPL;
+}
+
+static BOOL server_security_is_current(const struct server_call_security *security)
+{
+    struct tlsdata *tlsdata;
+
+    return security->thread_id == GetCurrentThreadId() && security->binding &&
+           SUCCEEDED(com_get_tlsdata(&tlsdata)) &&
+           tlsdata->call_state == (IUnknown *)&security->IServerSecurity_iface;
+}
+
+static HRESULT WINAPI server_security_ImpersonateClient(IServerSecurity *iface)
+{
+    struct server_call_security *security = impl_from_IServerSecurity(iface);
+    HANDLE previous_token = NULL;
+    RPC_STATUS status;
+
+    if (!server_security_is_current(security)) return RPC_E_CALL_COMPLETE;
+    if (security->impersonating) return S_OK;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_IMPERSONATE, TRUE, &previous_token) &&
+        GetLastError() != ERROR_NO_TOKEN)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    status = RpcImpersonateClient(security->binding);
+    if (status != RPC_S_OK)
+    {
+        if (previous_token) CloseHandle(previous_token);
+        return HRESULT_FROM_WIN32(status);
+    }
+
+    security->previous_token = previous_token;
+    security->impersonating = TRUE;
+    return S_OK;
+}
+
+static HRESULT WINAPI server_security_RevertToSelf(IServerSecurity *iface)
+{
+    struct server_call_security *security = impl_from_IServerSecurity(iface);
+
+    if (!server_security_is_current(security)) return RPC_E_CALL_COMPLETE;
+    if (!security->impersonating) return S_OK;
+
+    /* Local RPC uses a named-pipe impersonation token on this thread. */
+    if (!SetThreadToken(NULL, security->previous_token))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (security->previous_token) CloseHandle(security->previous_token);
+    security->previous_token = NULL;
+    security->impersonating = FALSE;
+    return S_OK;
+}
+
+static BOOL WINAPI server_security_IsImpersonating(IServerSecurity *iface)
+{
+    struct server_call_security *security = impl_from_IServerSecurity(iface);
+
+    return server_security_is_current(security) && security->impersonating;
+}
+
+static const IServerSecurityVtbl server_security_vtbl =
+{
+    server_security_QueryInterface,
+    server_security_AddRef,
+    server_security_Release,
+    server_security_QueryBlanket,
+    server_security_ImpersonateClient,
+    server_security_RevertToSelf,
+    server_security_IsImpersonating
+};
+#endif
+
 void rpc_execute_call(struct dispatch_params *params)
 {
     struct message_state *message_state = NULL;
+#ifdef __REACTOS__
+    struct server_call_security *security = NULL;
+    IUnknown *old_call_state;
+#endif
     RPC_MESSAGE *msg = (RPC_MESSAGE *)params->msg;
     char *original_buffer = msg->Buffer;
     ORPCTHIS orpcthis;
@@ -2140,6 +2260,23 @@ void rpc_execute_call(struct dispatch_params *params)
      * this call - this should be checked with what Windows does */
     old_causality_id = tlsdata->causality_id;
     tlsdata->causality_id = orpcthis.cid;
+#ifdef __REACTOS__
+    if (!params->bypass_rpcrt && message_state->binding_handle)
+    {
+        if (!(security = calloc(1, sizeof(*security))))
+        {
+            params->hr = E_OUTOFMEMORY;
+            tlsdata->causality_id = old_causality_id;
+            goto exit_reset_state;
+        }
+        security->IServerSecurity_iface.lpVtbl = &server_security_vtbl;
+        security->refs = 1;
+        security->thread_id = GetCurrentThreadId();
+        security->binding = message_state->binding_handle;
+    }
+    old_call_state = tlsdata->call_state;
+    tlsdata->call_state = security ? (IUnknown *)&security->IServerSecurity_iface : NULL;
+#endif
     tlsdata->pending_call_count_server++;
 #ifdef __REACTOS__
     __TRY
@@ -2153,6 +2290,24 @@ void rpc_execute_call(struct dispatch_params *params)
     __ENDTRY
 #else
     params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
+#endif
+#ifdef __REACTOS__
+    if (security)
+    {
+        HRESULT hr;
+        /* Restore this context if the method used CoSwitchCallContext. */
+        tlsdata->call_state = (IUnknown *)&security->IServerSecurity_iface;
+        if (FAILED(hr = IServerSecurity_RevertToSelf(&security->IServerSecurity_iface)))
+        {
+            ERR("Could not restore server thread token, hr %#lx\n", hr);
+            params->hr = hr;
+            if (security->previous_token) CloseHandle(security->previous_token);
+            if (!RevertToSelf()) abort();
+        }
+        security->binding = NULL;
+        IServerSecurity_Release(&security->IServerSecurity_iface);
+    }
+    tlsdata->call_state = old_call_state;
 #endif
     tlsdata->pending_call_count_server--;
     tlsdata->causality_id = old_causality_id;
