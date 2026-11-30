@@ -1716,7 +1716,7 @@
 @ cdecl _strnset_s(str long long long)
 @ cdecl _strrev(str)
 @ cdecl _strset(str long)
-@ stub _strset_s
+@ cdecl _strset_s(str long long)
 @ cdecl _strtime(ptr)
 @ cdecl _strtime_s(ptr long)
 @ cdecl _strtod_l(str ptr ptr)

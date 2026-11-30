@@ -1440,7 +1440,7 @@
 @ cdecl _strnset_s(str long long long) msvcr120._strnset_s
 @ cdecl _strrev(str) msvcr120._strrev
 @ cdecl _strset(str long) msvcr120._strset
-@ stub _strset_s
+@ cdecl _strset_s(str long long)
 @ cdecl _strtime(ptr) msvcr120._strtime
 @ cdecl _strtime_s(ptr long) msvcr120._strtime_s
 @ cdecl _strtod_l(str ptr ptr) msvcr120._strtod_l
