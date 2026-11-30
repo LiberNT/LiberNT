@@ -314,6 +314,7 @@ KMT_TESTFUNC Test_KeArm64Profile;
 KMT_TESTFUNC Test_RtlArm64Context;
 KMT_TESTFUNC Test_RtlArm64UnwindLayout;
 KMT_TESTFUNC Test_KeArm64DpcIpi;
+KMT_TESTFUNC Test_UsbXhciArm64DmaMemory;
 #endif
 KMT_TESTFUNC Test_KeDeviceQueue;
 KMT_TESTFUNC Test_KeDpc;
@@ -804,6 +805,7 @@ const KMT_TEST TestList[] =
     { "RtlArm64Context",                    Test_RtlArm64Context },
     { "RtlArm64UnwindLayout",               Test_RtlArm64UnwindLayout },
     { "KeArm64DpcIpi",                      Test_KeArm64DpcIpi },
+    { "UsbXhciArm64DmaMemory",              Test_UsbXhciArm64DmaMemory },
 #endif
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "IoSafeBootPolicy",                   Test_IoSafeBootPolicy },
