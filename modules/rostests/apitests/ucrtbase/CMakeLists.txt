@@ -79,6 +79,7 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     scalbn.c
+    wcstof_range.c
     remquo.c
     gmtime64utc.c
     ../crt/setjmp.c
