@@ -25,6 +25,7 @@ list(APPEND SOURCE
     ../crt/ldexp.c
     ../crt/log.c
     ../crt/log10.c
+    log1p.c
     ../crt/round.c
     ../crt/setjmp.c
     ../crt/sin.c
