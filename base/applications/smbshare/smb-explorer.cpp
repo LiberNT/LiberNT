@@ -6,6 +6,7 @@
  */
 
 #include "smb-session.h"
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <wincred.h>
@@ -606,13 +607,76 @@ public:
     HRESULT STDMETHODCALLTYPE EnumDAdvise(IEnumSTATDATA **) override { return OLE_E_ADVISENOTSUPPORTED; }
 };
 
-class Folder final : public IShellFolder2, public IPersistFolder2, private Lifetime {
+struct LocalUpload {
+    std::wstring path;
+    std::wstring name;
+};
+
+HRESULT local_uploads(IDataObject *data, std::vector<LocalUpload> &files) {
+    FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    struct DropMedium {
+        STGMEDIUM medium{};
+        ~DropMedium() { ReleaseStgMedium(&medium); }
+    } source;
+    HRESULT hr = data->GetData(&format, &source.medium);
+    if (FAILED(hr)) return hr;
+    if (source.medium.tymed != TYMED_HGLOBAL || !source.medium.hGlobal) return DV_E_TYMED;
+    auto handle = source.medium.hGlobal;
+    const SIZE_T size = GlobalSize(handle);
+    if (size < sizeof(DROPFILES)) return DV_E_FORMATETC;
+    const auto drop = static_cast<const DROPFILES *>(GlobalLock(handle));
+    if (!drop) return DV_E_FORMATETC;
+    struct LockedDrop {
+        HGLOBAL handle;
+        ~LockedDrop() { GlobalUnlock(handle); }
+    } unlock{handle};
+
+    if (drop->pFiles < sizeof(*drop) || drop->pFiles >= size) return DV_E_FORMATETC;
+    const auto start = reinterpret_cast<const char *>(drop) + drop->pFiles;
+    if (drop->fWide) {
+        if (drop->pFiles % alignof(WCHAR)) return DV_E_FORMATETC;
+        const auto first = reinterpret_cast<const WCHAR *>(start);
+        const auto end = first + (size - drop->pFiles) / sizeof(WCHAR);
+        if (std::adjacent_find(first, end, [](WCHAR a, WCHAR b) { return !a && !b; }) == end)
+            return DV_E_FORMATETC;
+    } else {
+        const auto end = start + size - drop->pFiles;
+        if (std::adjacent_find(start, end, [](char a, char b) { return !a && !b; }) == end)
+            return DV_E_FORMATETC;
+    }
+
+    const auto fileDrop = reinterpret_cast<HDROP>(handle);
+    const UINT count = DragQueryFileW(fileDrop, UINT_MAX, nullptr, 0);
+    if (!count) return DV_E_FORMATETC;
+    files.reserve(count);
+    for (UINT index = 0; index < count; ++index) {
+        const UINT length = DragQueryFileW(fileDrop, index, nullptr, 0);
+        if (!length || length >= 32768) return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+        std::wstring path(length + 1, L'\0');
+        if (DragQueryFileW(fileDrop, index, path.data(), length + 1) != length) return DV_E_FORMATETC;
+        path.resize(length);
+        auto separator = path.find_last_of(L"\\/");
+        if (separator == path.npos || PathIsRelativeW(path.c_str())) return E_INVALIDARG;
+        std::wstring name = path.substr(separator + 1);
+        if (!valid_name(name)) return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+        DWORD attributes = GetFileAttributesW(path.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) return HRESULT_FROM_WIN32(GetLastError());
+        if (attributes & FILE_ATTRIBUTE_DIRECTORY) return HRESULT_FROM_WIN32(ERROR_DIRECTORY);
+        files.push_back({std::move(path), std::move(name)});
+    }
+    return S_OK;
+}
+
+class Folder final : public IShellFolder2, public IPersistFolder2, public IDropTarget, private Lifetime {
     Profile profile;
     std::wstring directory;
     std::shared_ptr<Session> session;
     std::shared_ptr<Tree> tree;
     PIDLIST_ABSOLUTE location = nullptr;
     HWND owner = nullptr;
+    bool canDrop = false;
+
+    bool accepts_uploads() const { return profile.present() && !profile.serverView; }
 
     HRESULT ensure_session(HWND parent) {
         if (session && session->serves(profile) && tree) return S_OK;
@@ -642,6 +706,8 @@ public:
             *out = static_cast<IShellFolder2 *>(this);
         else if (iid == IID_IPersist || iid == IID_IPersistFolder || iid == IID_IPersistFolder2)
             *out = static_cast<IPersistFolder2 *>(this);
+        else if (iid == IID_IDropTarget && accepts_uploads())
+            *out = static_cast<IDropTarget *>(this);
         else return E_NOINTERFACE;
         AddRef();
         return S_OK;
@@ -771,14 +837,22 @@ public:
 
     HRESULT STDMETHODCALLTYPE CreateViewObject(HWND window, REFIID iid, void **out) override {
         *out = nullptr;
+        if (window) owner = window;
+        if (iid == IID_IDropTarget) return QueryInterface(iid, out);
+        if (iid == IID_IContextMenu && accepts_uploads()) {
+            DEFCONTEXTMENU menu{};
+            menu.hwnd = owner;
+            menu.pidlFolder = location;
+            menu.psf = this;
+            return SHCreateDefaultContextMenu(&menu, iid, out);
+        }
         if (iid != IID_IShellView) return E_NOINTERFACE;
-        owner = window;
         SFV_CREATE create{sizeof(create), this, nullptr, nullptr};
         return SHCreateShellFolderView(&create, reinterpret_cast<IShellView **>(out));
     }
     HRESULT STDMETHODCALLTYPE GetAttributesOf(UINT count, PCUITEMID_CHILD_ARRAY items, SFGAOF *out) override try {
         if (!out) return E_POINTER;
-        if (!count) *out &= SFGAO_FOLDER | SFGAO_BROWSABLE;
+        if (!count) *out &= SFGAO_FOLDER | SFGAO_BROWSABLE | (accepts_uploads() ? SFGAO_DROPTARGET : 0);
         for (UINT i = 0; i < count; ++i) {
             Entry item;
             if (!read_item(items[i], profile.identity, item)) return E_INVALIDARG;
@@ -826,6 +900,71 @@ public:
         }
         *out = static_cast<IDataObject *>(new (std::nothrow) Selection(tree, directory, std::move(files)));
         return *out ? S_OK : E_OUTOFMEMORY;
+    } catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
+
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject *data, DWORD keys, POINTL point, DWORD *effect) override {
+        FORMATETC format{CF_HDROP, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+        canDrop = accepts_uploads() && data && data->QueryGetData(&format) == S_OK;
+        return DragOver(keys, point, effect);
+    }
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL, DWORD *effect) override {
+        if (!effect) return E_POINTER;
+        *effect = canDrop && !(keys & MK_SHIFT) ? *effect & DROPEFFECT_COPY : DROPEFFECT_NONE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE DragLeave() override {
+        canDrop = false;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject *data, DWORD keys, POINTL point, DWORD *effect) override try {
+        if (!effect) return E_POINTER;
+        DragEnter(data, keys, point, effect);
+        bool copy = *effect == DROPEFFECT_COPY;
+        *effect = DROPEFFECT_NONE;
+        DragLeave();
+        if (!copy) return S_OK;
+
+        std::vector<LocalUpload> files;
+        HRESULT hr = local_uploads(data, files);
+        if (SUCCEEDED(hr)) {
+            hr = ensure_session(owner);
+            if (FAILED(hr)) return hr;
+        }
+        size_t completed = 0;
+        BOOL temporaryLeft = FALSE;
+        if (SUCCEEDED(hr)) {
+            auto &session = *tree->session;
+            std::lock_guard<std::mutex> lock(session.lock);
+            if (!tree->select()) hr = HRESULT_FROM_WIN32(ERROR_CONNECTION_UNAVAIL);
+            for (; SUCCEEDED(hr) && completed < files.size(); ++completed) {
+                const auto &file = files[completed];
+                Utf8 path(smb_utf8(append_path(directory, file.name).c_str()), free);
+                hr = path ? smb_upload_file(session.ctx, file.path.c_str(), path.get(), &temporaryLeft)
+                          : E_OUTOFMEMORY;
+                if (FAILED(hr)) break;
+            }
+        }
+        if (completed && location) SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, location, nullptr);
+        if (SUCCEEDED(hr)) {
+            *effect = DROPEFFECT_COPY;
+            return S_OK;
+        }
+
+        std::wstring message = L"Could not paste files into the SMB folder.";
+        if (hr == HRESULT_FROM_WIN32(ERROR_DIRECTORY))
+            message += L"\nPaste individual files, not folders.";
+        else if (hr == HRESULT_FROM_WIN32(ERROR_FILE_EXISTS))
+            message += L"\nA file with the same name already exists.";
+        else {
+            WCHAR detail[256];
+            if (FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                               HRESULT_CODE(hr), 0, detail, ARRAYSIZE(detail), nullptr))
+                message += std::wstring(L"\n") + detail;
+        }
+        if (completed) message += L"\nFiles already copied were kept.";
+        if (temporaryLeft) message += L"\nThe server could not remove a temporary upload file.";
+        MessageBoxW(owner, message.c_str(), FolderName, MB_ICONERROR);
+        return hr;
     } catch (const std::bad_alloc &) { return E_OUTOFMEMORY; }
 
     HRESULT STDMETHODCALLTYPE GetDisplayNameOf(PCUITEMID_CHILD item, SHGDNF flags, STRRET *out) override try {

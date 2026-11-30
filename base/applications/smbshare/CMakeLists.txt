@@ -19,11 +19,11 @@ target_compile_definitions(smb2 PRIVATE _WINDOWS)
 
 add_library(smb-session STATIC smb-session.c)
 target_compile_definitions(smb-session PUBLIC _WINDOWS)
-target_link_libraries(smb-session PUBLIC smb2 ws2_32)
+target_link_libraries(smb-session PUBLIC smb2 ws2_32 bcrypt)
 
 add_executable(smb-share smb-share.c)
 target_compile_definitions(smb-share PRIVATE UNICODE _UNICODE _WINDOWS)
-target_link_libraries(smb-share PRIVATE smb-session bcrypt shell32 ole32 advapi32 uuid)
+target_link_libraries(smb-share PRIVATE smb-session shell32 ole32 advapi32 uuid)
 
 add_library(smb-explorer MODULE smb-explorer.cpp smb-explorer.def)
 target_compile_features(smb-explorer PRIVATE cxx_std_17)
