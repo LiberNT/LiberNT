@@ -15,6 +15,7 @@ extern void func_cos(void);
 extern void func_exp(void);
 extern void func_log2(void);
 extern void func_ldexp(void);
+extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
 extern void func_round(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "exp", func_exp },
     { "log2", func_log2 },
     { "ldexp", func_ldexp },
+    { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
     { "round", func_round },

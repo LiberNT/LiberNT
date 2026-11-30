@@ -22,6 +22,7 @@ list(APPEND SOURCE
     ../crt/exp.c
     ../crt/log2.c
     ../crt/ldexp.c
+    ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
     ../crt/round.c
