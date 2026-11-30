@@ -47,6 +47,16 @@ static BOOL NdisSgRead(HKEY Key, PCWSTR Name, PULONG Value)
     return RegQueryValueExW(Key, Name, NULL, &Type, (PBYTE)Value, &Size) == ERROR_SUCCESS && Type == REG_DWORD;
 }
 
+static PCSTR NdisSgCacheName(ULONG Cache)
+{
+    switch (Cache)
+    {
+        case NDISSG_CACHE_WRITEBACK: return "write-back (PCD, PWT and PAT clear)";
+        case NDISSG_CACHE_NONCACHED: return "non-cached (PCD and PWT set)";
+        default: return "of an unrecognised cache type";
+    }
+}
+
 START_TEST(NdisSgDma)
 {
     WCHAR InfPath[MAX_PATH];
@@ -100,6 +110,25 @@ START_TEST(NdisSgDma)
         ok(Size != NDISSG_UNSET, "Mapping %lu: ScatterGatherListSize was not set\n", NdisSgMappings[i]);
         ok(Size >= Required, "Mapping %lu: ScatterGatherListSize %lu, a list needs %lu\n", NdisSgMappings[i], Size, Required);
         trace("Mapping %lu: ScatterGatherListSize %lu, list needs %lu\n", NdisSgMappings[i], Size, Required);
+    }
+
+    for (i = 0; i < NDISSG_CACHE_COUNT; ++i)
+    {
+        ULONG Allocated = 0, Cache = NDISSG_CACHE_UNREADABLE, Logical = 0, Data = 0;
+        BOOL Cached = i != 0;
+
+        NdisSgRead(Key, NdisSgSharedNames[i][NDISSG_SHARED_ALLOCATED], &Allocated);
+        NdisSgRead(Key, NdisSgSharedNames[i][NDISSG_SHARED_CACHE], &Cache);
+        NdisSgRead(Key, NdisSgSharedNames[i][NDISSG_SHARED_LOGICAL], &Logical);
+        NdisSgRead(Key, NdisSgSharedNames[i][NDISSG_SHARED_DATA], &Data);
+        ok(Allocated == 1, "Cached %d: NdisMAllocateSharedMemory returned no memory\n", Cached);
+        if (skip(Cache != NDISSG_CACHE_UNREADABLE, "Cached %d: no page table entry reader for this architecture\n", Cached))
+            continue;
+        ok(Cache == (Cached ? NDISSG_CACHE_WRITEBACK : NDISSG_CACHE_NONCACHED),
+           "Cached %d: the page table entry maps the buffer %s, expected %s\n",
+           Cached, NdisSgCacheName(Cache), NdisSgCacheName(Cached ? NDISSG_CACHE_WRITEBACK : NDISSG_CACHE_NONCACHED));
+        ok(Logical == 1, "Cached %d: the logical address is not the buffer's physical address\n", Cached);
+        ok(Data == 1, "Cached %d: the buffer did not keep its bytes\n", Cached);
     }
 
     Value = 0;

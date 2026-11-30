@@ -69,6 +69,85 @@ NdisSgRead(
     return Value;
 }
 
+#if defined(_M_AMD64)
+#define NDISSG_PTE_BASE 0xFFFFF68000000000ULL
+#define NDISSG_PTE_CHECKS 1
+#elif defined(_M_IX86)
+#define NDISSG_PTE_BASE 0xC0000000u
+#define NDISSG_PTE_CHECKS 1
+#else
+#define NDISSG_PTE_CHECKS 0
+#endif
+
+#if NDISSG_PTE_CHECKS
+#define NDISSG_PTE_PWT        (1ULL << 3)
+#define NDISSG_PTE_PCD        (1ULL << 4)
+#define NDISSG_PTE_PAT        (1ULL << 7)
+#define NDISSG_PTE_CACHE_BITS (NDISSG_PTE_PWT | NDISSG_PTE_PCD | NDISSG_PTE_PAT)
+
+/* The cache type the page table entry of Address gives its page; the entry is read through the
+ * page table self-map, whose index is the whole virtual page number */
+static
+ULONG
+NdisSgCacheType(
+    _In_ PVOID Address)
+{
+    ULONGLONG Pte;
+
+#if defined(_M_AMD64)
+    Pte = *(PULONGLONG)(NDISSG_PTE_BASE + ((((ULONG64)Address >> PAGE_SHIFT) & 0xFFFFFFFFFULL) << 3));
+#else
+    if (ExIsProcessorFeaturePresent(PF_PAE_ENABLED))
+        Pte = *(PULONGLONG)(NDISSG_PTE_BASE + (((ULONG)Address >> PAGE_SHIFT) << 3));
+    else
+        Pte = *(PULONG)(NDISSG_PTE_BASE + (((ULONG)Address >> PAGE_SHIFT) << 2));
+#endif
+    if (!(Pte & 1))
+        return NDISSG_CACHE_UNREADABLE;
+    switch ((ULONG)(Pte & NDISSG_PTE_CACHE_BITS))
+    {
+        case NDISSG_PTE_PCD | NDISSG_PTE_PWT: return NDISSG_CACHE_NONCACHED;
+        case 0: return NDISSG_CACHE_WRITEBACK;
+        default: return NDISSG_CACHE_OTHER;
+    }
+}
+#else
+#define NdisSgCacheType(Address) ((ULONG)NDISSG_CACHE_UNREADABLE)
+#endif
+
+/* NdisMAllocateSharedMemory must give a non-cached buffer for Cached FALSE and a write-back one
+ * for Cached TRUE; the cache type is read from the page table entry of the buffer, as the HAL
+ * common buffer test does */
+static
+VOID
+NdisSgCheckSharedCache(
+    _In_ NDIS_HANDLE MiniportAdapterHandle,
+    _In_ ULONG Cache)
+{
+    const PCWSTR *Names = NdisSgSharedNames[Cache];
+    NDIS_PHYSICAL_ADDRESS PhysicalAddress;
+    volatile ULONG *Bytes;
+    ULONG i, Kept = 1, Pattern;
+    PVOID Shared;
+
+    PhysicalAddress.QuadPart = 0;
+    NdisMAllocateSharedMemory(MiniportAdapterHandle, PAGE_SIZE, Cache != 0, &Shared, &PhysicalAddress);
+    NdisSgWrite(Names[NDISSG_SHARED_ALLOCATED], Shared != NULL);
+    if (!Shared)
+        return;
+
+    NdisSgWrite(Names[NDISSG_SHARED_CACHE], NdisSgCacheType(Shared));
+    NdisSgWrite(Names[NDISSG_SHARED_LOGICAL], MmGetPhysicalAddress(Shared).QuadPart == PhysicalAddress.QuadPart);
+    Bytes = (volatile ULONG *)Shared;
+    Pattern = Cache ? 0x11111111u : 0x22222222u;
+    for (i = 0; i < PAGE_SIZE / sizeof(ULONG); ++i)
+        Bytes[i] = (i * 0x9E3779B9u) ^ Pattern;
+    for (i = 0; i < PAGE_SIZE / sizeof(ULONG); ++i)
+        Kept &= Bytes[i] == ((i * 0x9E3779B9u) ^ Pattern);
+    NdisSgWrite(Names[NDISSG_SHARED_DATA], Kept);
+    NdisMFreeSharedMemory(MiniportAdapterHandle, PAGE_SIZE, Cache != 0, Shared, PhysicalAddress);
+}
+
 static
 VOID
 NTAPI
@@ -336,6 +415,8 @@ NdisSgInitialize(
     }
     for (i = 0; i < NDISSG_WIDTH_COUNT; ++i)
         NdisSgMapHighBuffer(MiniportAdapterHandle, i);
+    for (i = 0; i < NDISSG_CACHE_COUNT; ++i)
+        NdisSgCheckSharedCache(MiniportAdapterHandle, i);
     NdisSgWrite(L"Done", 1);
     return NDIS_STATUS_FAILURE;
 }

@@ -27,3 +27,26 @@ static const PCWSTR NdisSgWidthNames[NDISSG_WIDTH_COUNT][8] =
     { L"Status32", L"SharedHigh32", L"ListStatus32", L"Elements32", L"Length32", L"Reachable32", L"Matches32", L"Direct32" },
     { L"Status64", L"SharedHigh64", L"ListStatus64", L"Elements64", L"Length64", L"Reachable64", L"Matches64", L"Direct64" },
 };
+
+#define NDISSG_CACHE_COUNT 2
+#define NDISSG_CACHE_UNREADABLE  3UL  /* no page table entry reader for this architecture */
+#define NDISSG_CACHE_WRITEBACK   0UL  /* PCD, PWT and PAT clear */
+#define NDISSG_CACHE_NONCACHED   1UL  /* PCD and PWT set */
+#define NDISSG_CACHE_OTHER       2UL
+
+/* NdisMAllocateSharedMemory with Cached FALSE (0) and TRUE (1): what the miniport records of
+ * the buffer, the cache type being the one its page table entry gives */
+enum
+{
+    NDISSG_SHARED_ALLOCATED,
+    NDISSG_SHARED_CACHE,
+    NDISSG_SHARED_LOGICAL,
+    NDISSG_SHARED_DATA,
+    NDISSG_SHARED_COUNT
+};
+
+static const PCWSTR NdisSgSharedNames[NDISSG_CACHE_COUNT][NDISSG_SHARED_COUNT] =
+{
+    { L"SharedAllocated0", L"SharedCache0", L"SharedLogical0", L"SharedData0" },
+    { L"SharedAllocated1", L"SharedCache1", L"SharedLogical1", L"SharedData1" },
+};
