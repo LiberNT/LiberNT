@@ -1197,11 +1197,8 @@ IoIsWdmVersionAvailable(
     _In_ UCHAR MajorVersion,
     _In_ UCHAR MinorVersion)
 {
-    /* Since Windows Vista the WDM version is the NT version: drivers probe
-       IoIsWdmVersionAvailable(6, 0) for Vista-or-later. Compare against the
-       version the kernel reports instead of the NT4-era 1.x WDM numbering. */
-    if (MajorVersion < NtMajorVersion) return TRUE;
-    if (MajorVersion > NtMajorVersion) return FALSE;
+    if (MajorVersion < WDM_MAJORVERSION) return TRUE;
+    if (MajorVersion > WDM_MAJORVERSION) return FALSE;
 
-    return MinorVersion <= NtMinorVersion;
+    return MinorVersion <= WDM_MINORVERSION;
 }
