@@ -27,6 +27,7 @@ list(APPEND SOURCE
     ../crt/exp.c
     exp2_range.c
     hypot.c
+    hypotf_range.c
     ../crt/frexp.c
     ../crt/log2.c
     pow_special.c
