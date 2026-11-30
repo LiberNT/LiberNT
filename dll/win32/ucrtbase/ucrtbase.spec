@@ -2418,8 +2418,8 @@
 @ cdecl getwc(ptr)
 @ cdecl getwchar()
 @ cdecl hypot(double double) _hypot
-@ cdecl -stub ilogb(double)
-@ cdecl -stub ilogbf(float)
+@ cdecl ilogb(double)
+@ cdecl ilogbf(float)
 @ cdecl ilogbl(double) ilogb
 @ cdecl -ret64 imaxabs(int64)
 @ cdecl -ret64 imaxdiv(int64 int64)

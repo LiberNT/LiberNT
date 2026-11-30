@@ -31,6 +31,7 @@ list(APPEND SOURCE
     ../crt/sin.c
     ../crt/sqrt.c
     ../crt/system.c
+    ilogb.c
     ../crt/tan.c
     trunc.c
     ../crt/wctomb.c
