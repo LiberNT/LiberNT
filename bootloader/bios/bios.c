@@ -258,7 +258,7 @@ BiosScanRsdp(
         if (Candidate[15] >= 2)
         {
             Length = LeUlong(Candidate + BIOS_RSDP_LENGTH_OFFSET);
-            if (Length < BIOS_RSDP_V2_MINIMUM || Base + Length > End || !BiosChecksum(Candidate, Length))
+            if (Length < BIOS_RSDP_V2_MINIMUM || Length > End - Base || !BiosChecksum(Candidate, Length))
                 continue;
         }
 
