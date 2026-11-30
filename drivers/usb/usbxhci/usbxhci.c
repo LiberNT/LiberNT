@@ -3138,7 +3138,7 @@ XHCI_GetDmaCacheType(
     if (Extension && (Extension->Quirks & XHCI_QUIRK_NON_COHERENT_DMA))
         return MmNonCached;
 
-    return MmNonCached;
+    return MmCached;
 }
 
 static MPSTATUS
@@ -9338,7 +9338,7 @@ XHCI_InitializeScratchpads(
     if (Extension->ScratchpadCount == 0)
     {
         Extension->Dcbaa[0] = 0;
-
+        return MP_STATUS_SUCCESS;
     }
 
     BufferBase = Extension->ScratchpadBuffersPhysical.QuadPart;

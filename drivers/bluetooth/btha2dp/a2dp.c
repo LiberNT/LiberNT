@@ -729,7 +729,7 @@ A2dpApplyCodec(
     RtlCopyMemory(Context->Codec, Codec, 4);
     Context->FrameLength = SbcFrameLength(&Context->Encoder);
     Context->FrameSamples = SbcSamplesPerFrame(&Context->Encoder);
-    DPRINT1("BTHA2DP: SBC 48 kHz mode %u, %u blocks, bitpool %u, frame %lu bytes\n", Mode, Blocks[BlockIndex],
+    DPRINT("BTHA2DP: SBC 48 kHz mode %u, %u blocks, bitpool %u, frame %lu bytes\n", Mode, Blocks[BlockIndex],
             Context->Encoder.Bitpool, Context->FrameLength);
     return TRUE;
 }
@@ -855,7 +855,7 @@ A2dpHandleCommand(
             Context->RemoteSeid = Parameters[1] >> 2;
             Context->State = A2DP_STATE_CONFIGURED;
             A2dpSendSignal(Context, Label, AVDTP_MESSAGE_ACCEPT, Signal, NULL, 0);
-            DPRINT1("BTHA2DP: %012I64x configured our stream (remote SEID %u)\n", Context->Address, Context->RemoteSeid);
+            DPRINT("BTHA2DP: %012I64x configured our stream (remote SEID %u)\n", Context->Address, Context->RemoteSeid);
             return;
 
         case AVDTP_GET_CONFIGURATION:
@@ -957,7 +957,7 @@ A2dpHandleCommand(
                                                                                       AVDTP_ERROR_BAD_LENGTH);
                 return;
             }
-            DPRINT1("BTHA2DP: sink delay %u.%u ms\n", ((Parameters[1] << 8) | Parameters[2]) / 10,
+            DPRINT("BTHA2DP: sink delay %u.%u ms\n", ((Parameters[1] << 8) | Parameters[2]) / 10,
                     ((Parameters[1] << 8) | Parameters[2]) % 10);
             A2dpSendSignal(Context, Label, AVDTP_MESSAGE_ACCEPT, Signal, NULL, 0);
             return;
@@ -1061,14 +1061,14 @@ A2dpProcessEvents(
                 if (!Context->Signaling)
                 {
                     Context->Signaling = Event->Handle;
-                    DPRINT1("BTHA2DP: %012I64x opened AVDTP signaling\n", Context->Address);
+                    DPRINT("BTHA2DP: %012I64x opened AVDTP signaling\n", Context->Address);
                     A2dpStartReads(Context);
                 }
                 else if (!Context->Transport && Context->State == A2DP_STATE_OPEN)
                 {
                     Context->Transport = Event->Handle;
                     Context->TransportMtu = *(PUSHORT)Event->Data;
-                    DPRINT1("BTHA2DP: %012I64x opened the media transport (MTU %u)\n", Context->Address,
+                    DPRINT("BTHA2DP: %012I64x opened the media transport (MTU %u)\n", Context->Address,
                             Context->TransportMtu);
                 }
                 else
@@ -1091,7 +1091,7 @@ A2dpProcessEvents(
                     A2dpCloseChannel(Context, Event->Handle);
                     A2dpResetStream(Context);
                     Context->PendingWaiting = FALSE;
-                    DPRINT1("BTHA2DP: %012I64x closed AVDTP signaling\n", Context->Address);
+                    DPRINT("BTHA2DP: %012I64x closed AVDTP signaling\n", Context->Address);
                 }
                 break;
         }
@@ -1287,7 +1287,7 @@ A2dpSetupStream(
         Context->Transport = Handle;
         Context->TransportMtu = Mtu;
     }
-    DPRINT1("BTHA2DP: stream to %012I64x open (remote SEID %u, MTU %u)\n", Context->Address, Context->RemoteSeid,
+    DPRINT("BTHA2DP: stream to %012I64x open (remote SEID %u, MTU %u)\n", Context->Address, Context->RemoteSeid,
             Context->TransportMtu);
     return STATUS_SUCCESS;
 }
@@ -1305,7 +1305,7 @@ A2dpSetStreaming(
         if (NT_SUCCESS(A2dpTransact(Context, AVDTP_START, &Parameter, 1)))
         {
             Context->State = A2DP_STATE_STREAMING;
-            DPRINT1("BTHA2DP: streaming to %012I64x\n", Context->Address);
+            DPRINT("BTHA2DP: streaming to %012I64x\n", Context->Address);
         }
     }
     else if (!Start && Context->State == A2DP_STATE_STREAMING)
@@ -1697,7 +1697,7 @@ A2dpCreate(
         A2dpDestroy(Context);
         return Status;
     }
-    DPRINT1("BTHA2DP: A2DP source ready for %012I64x\n", Context->Address);
+    DPRINT("BTHA2DP: A2DP source ready for %012I64x\n", Context->Address);
     *Created = Context;
     return STATUS_SUCCESS;
 }

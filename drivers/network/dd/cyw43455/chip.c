@@ -1553,7 +1553,7 @@ CywChipConfigureFirmware(
         ULONG Mpc = MAXULONG;
 
         Status = CywFilIovarGet(Adapter, "mpc", &Mpc, sizeof(Mpc));
-        DPRINT1("CYW: radio minimum power consumption mode %lu, left at the firmware default (0x%08lx)\n", Mpc, Status);
+        DPRINT("CYW: radio minimum power consumption mode %lu, left at the firmware default (0x%08lx)\n", Mpc, Status);
     }
 
     if (Adapter->CpuCoreType == CywCpuCoreArmCr4 ||
@@ -1624,7 +1624,7 @@ CywChipConfigureFirmware(
         {
             Adapter->ScanVersion = ScanVersion.ScanVerMajor;
         }
-        DPRINT1("CYW: firmware scan_ver %u.%u major %u, scan parameters v%u\n", ScanVersion.Version, ScanVersion.Length,
+        DPRINT("CYW: firmware scan_ver %u.%u major %u, scan parameters v%u\n", ScanVersion.Version, ScanVersion.Length,
                 ScanVersion.ScanVerMajor, Adapter->ScanVersion);
     }
 
@@ -1640,7 +1640,7 @@ CywChipConfigureFirmware(
                               (WlcVersion.WlcVerMajor == 14 &&
                                (WlcVersion.WlcVerMinor == 2 || WlcVersion.WlcVerMinor == 4));
         }
-        DPRINT1("CYW: firmware wlc_ver %u.%u, join parameters v%u\n", WlcVersion.WlcVerMajor,
+        DPRINT("CYW: firmware wlc_ver %u.%u, join parameters v%u\n", WlcVersion.WlcVerMajor,
                 WlcVersion.WlcVerMinor, Adapter->JoinV1 ? 1 : 0);
     }
 
@@ -1649,7 +1649,7 @@ CywChipConfigureFirmware(
 
         Adapter->FirmwareSupplicantSupported =
             NT_SUCCESS(CywFilIovarGet(Adapter, "sup_wpa", &SupWpa, sizeof(SupWpa)));
-        DPRINT1("CYW: firmware supplicant %s\n", Adapter->FirmwareSupplicantSupported ? "available" : "unavailable");
+        DPRINT("CYW: firmware supplicant %s\n", Adapter->FirmwareSupplicantSupported ? "available" : "unavailable");
     }
 
     {
@@ -1659,7 +1659,7 @@ CywChipConfigureFirmware(
         Adapter->FirmwareSaeSupported =
             NT_SUCCESS(CywFilIovarGet(Adapter, "cap", Capabilities, sizeof(Capabilities) - 1)) &&
             CywCapabilityPresent(Capabilities, "sae");
-        DPRINT1("CYW: firmware SAE %s\n", Adapter->FirmwareSaeSupported ? "available" : "unavailable");
+        DPRINT("CYW: firmware SAE %s\n", Adapter->FirmwareSaeSupported ? "available" : "unavailable");
     }
 
     if (Adapter->Pcie == NULL)
@@ -1675,8 +1675,7 @@ CywChipConfigureFirmware(
         }
         else
         {
-            /* FIXME: without a platform local-mac-address the NVRAM template address is used */
-            DPRINT1("CYW: no platform address, keeping the NVRAM address\n");
+            DPRINT("CYW: no platform address, keeping the address the chip reports\n");
         }
     }
 

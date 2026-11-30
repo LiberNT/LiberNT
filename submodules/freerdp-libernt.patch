@@ -672,6 +672,43 @@ diff -ruN a/libfreerdp/codec/zgfx.c b/libfreerdp/codec/zgfx.c
 +	}
  	free(zgfx);
  }
+diff -ruN a/libfreerdp/core/info.c b/libfreerdp/core/info.c
+--- a/libfreerdp/core/info.c
++++ b/libfreerdp/core/info.c
+@@ -696,8 +696,10 @@
+ 
+ 			memcpy(wstr, Stream_Pointer(s), cbLenNonNull);
+ 			const WCHAR* domain = wstr;
+-			if (!freerdp_settings_set_string_from_utf16N(settings, id, domain,
+-			                                             cbLenNonNull / sizeof(WCHAR)))
++			const BOOL set = freerdp_settings_set_string_from_utf16N(settings, id, domain,
++			                                                         cbLenNonNull / sizeof(WCHAR));
++			SecureZeroMemory(wstr, sizeof(wstr));
++			if (!set)
+ 				return FALSE;
+ 		}
+ 		else
+@@ -708,6 +710,8 @@
+ 		}
+ 	}
+ 
++	if (id == FreeRDP_Password)
++		SecureZeroMemory(Stream_Pointer(s), cbLenNonNull);
+ 	Stream_Seek(s, cbLenNonNull);
+ 
+ 	terminator.w = L'\0';
+diff -ruN a/libfreerdp/core/nla.c b/libfreerdp/core/nla.c
+--- a/libfreerdp/core/nla.c
++++ b/libfreerdp/core/nla.c
+@@ -1199,7 +1199,7 @@
+ 	const BOOL rc = freerdp_settings_set_string_from_utf16N(
+ 	    settings, settingId, WINPR_PACKED_ALIGN_CAST(const WCHAR*, value.data),
+ 	    value.len / sizeof(WCHAR));
+-	free(value.data);
++	winpr_znfree(value.data, value.len);
+ 	return rc;
+ }
+ 
 diff -ruN a/libfreerdp/core/update.c b/libfreerdp/core/update.c
 --- a/libfreerdp/core/update.c
 +++ b/libfreerdp/core/update.c

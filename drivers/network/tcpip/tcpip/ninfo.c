@@ -191,6 +191,24 @@ TDI_STATUS InfoTdiQueryGetAddrTable(TDIEntityID ID,
     return Status;
 }
 
+TDI_STATUS InfoTdiQueryGetTcpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize)
+{
+    MIB_TCPSTATS Statistics;
+
+    TCPGetStatistics(&Statistics);
+    return InfoCopyOut((PCHAR)&Statistics, sizeof(Statistics), Buffer, BufferSize);
+}
+
+TDI_STATUS InfoTdiQueryGetUdpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize)
+{
+    MIB_UDPSTATS Statistics;
+
+    UDPGetStatistics(&Statistics);
+    return InfoCopyOut((PCHAR)&Statistics, sizeof(Statistics), Buffer, BufferSize);
+}
+
 TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
                                       PIP_INTERFACE IF,
 				      PNDIS_BUFFER Buffer,
@@ -204,6 +222,7 @@ TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
 
     RtlZeroMemory(&SnmpInfo, sizeof(SnmpInfo));
 
+    /* TODO: count received, delivered, sent and discarded datagrams */
     SnmpInfo.ipsi_forwarding = IP_NOT_FORWARDING;
     SnmpInfo.ipsi_defaultttl = IP_DEFAULT_TTL;
 

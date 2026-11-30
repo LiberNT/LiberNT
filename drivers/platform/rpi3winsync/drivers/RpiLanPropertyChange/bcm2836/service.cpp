@@ -12,7 +12,9 @@
 #include "stdafx.h"
 #include "Service.h"
 #include <cstdint>
+#ifndef __REACTOS__
 #include <thread>
+#endif
 
 
 using namespace RpiLanPropertyChange;
@@ -30,6 +32,17 @@ namespace
         Service* pThis = reinterpret_cast<Service*>(pContext);
         return pThis->ServiceHandler(opcode, eventType, pEventData);
     }
+#ifdef __REACTOS__
+
+    /* The thread holds the module the way std::thread does, as svchost unloads it once the service stops */
+    HMODULE g_hThreadModule;
+
+    DWORD WINAPI StartThunk(_In_ LPVOID pContext)
+    {
+        reinterpret_cast<Service*>(pContext)->Start();
+        ::FreeLibraryAndExitThread(g_hThreadModule, 0);
+    }
+#endif
 }
 
 //
@@ -38,6 +51,10 @@ namespace
 Service::Service() :
     m_hServiceStatus(nullptr),
     m_LanDevice(nullptr)
+#ifdef __REACTOS__
+    , m_hStopEvent(::CreateEventW(nullptr, TRUE, FALSE, nullptr))
+    , m_Stopped(0)
+#endif
 {
     ZeroMemory(&m_serviceStatus, sizeof(m_serviceStatus));
     m_serviceStatus.dwServiceType = SERVICE_WIN32_SHARE_PROCESS;
@@ -70,10 +87,32 @@ void Service::ServiceMain(_In_ DWORD /*argc*/, _In_ PTSTR argv[])
         // is loaded when this method is running. On top of that, calling FreeLibraryAndExitThread()
         // here will exit the thread and leak the ref count taken by std::thread. Hence keep it simple
         // and don't bother with module ref count here.
+#ifdef __REACTOS__
+        HANDLE hThread = nullptr;
+
+        if (::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&StartThunk), &g_hThreadModule))
+        {
+            hThread = ::CreateThread(nullptr, 0, StartThunk, this, 0, nullptr);
+        }
+        if (hThread != nullptr)
+        {
+            ::CloseHandle(hThread);
+        }
+        else
+        {
+            hr = HRESULT_FROM_WIN32(::GetLastError());
+            if (g_hThreadModule != nullptr)
+            {
+                ::FreeLibrary(g_hThreadModule);
+                g_hThreadModule = nullptr;
+            }
+        }
+#else
         std::thread([=]()
         {
             Start();
         }).detach();
+#endif
     }
 
     if (FAILED(hr))
@@ -87,10 +126,54 @@ void Service::ServiceMain(_In_ DWORD /*argc*/, _In_ PTSTR argv[])
 //
 void Service::Start()
 {
-    HRESULT hr = S_OK;
     bool bUpdateDone = false;
 
-    hr = UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
+#ifdef __REACTOS__
+    (void)UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
+
+    /* A new image installs the adapter after the services start: wait until the mailbox driver has flagged it */
+    HKEY hNetClass = nullptr;
+    HANDLE hChanged = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    bool bStopRequested = false;
+
+    (void)::RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                          L"SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e972-e325-11ce-bfc1-08002be10318}",
+                          0,
+                          KEY_NOTIFY,
+                          &hNetClass);
+    for (;;)
+    {
+        bool bArmed = hNetClass != nullptr && hChanged != nullptr && m_hStopEvent != nullptr &&
+                      ::RegNotifyChangeKeyValue(hNetClass, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET,
+                                                hChanged, TRUE) == ERROR_SUCCESS;
+        LanDevice device;
+        HANDLE events[2] = { m_hStopEvent, hChanged };
+
+        (void)device.CheckAndUpdateProperty(bUpdateDone);
+        if (device.IsSettled() || !bArmed)
+        {
+            break;
+        }
+        if (::WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
+        {
+            bStopRequested = true;
+            break;
+        }
+    }
+    if (hNetClass != nullptr)
+    {
+        ::RegCloseKey(hNetClass);
+    }
+    if (hChanged != nullptr)
+    {
+        ::CloseHandle(hChanged);
+    }
+    if (!bStopRequested)
+    {
+        Stop();
+    }
+#else
+    HRESULT hr = UpdateServiceStatus(SERVICE_RUNNING, NO_ERROR, 0);
 
     if (!m_LanDevice)
     {
@@ -107,6 +190,7 @@ void Service::Start()
         // Signal SCM to stop the NT service
         Stop();
     }
+#endif
 }
 
 //
@@ -114,6 +198,12 @@ void Service::Start()
 //
 void Service::Stop()
 {
+#ifdef __REACTOS__
+    if (::InterlockedExchange(&m_Stopped, 1) != 0)
+    {
+        return;
+    }
+#endif
     if (m_LanDevice)
     {
         delete m_LanDevice;
@@ -139,6 +229,12 @@ DWORD Service::ServiceHandler(DWORD opcode, DWORD /*eventType*/, _In_ void* /*pE
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
     {
+#ifdef __REACTOS__
+        if (m_hStopEvent != nullptr)
+        {
+            ::SetEvent(m_hStopEvent);
+        }
+#endif
         if (SUCCEEDED(UpdateServiceStatus(SERVICE_STOP_PENDING, NO_ERROR)))
         {
             Stop();

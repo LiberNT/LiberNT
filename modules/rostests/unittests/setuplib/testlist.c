@@ -6,6 +6,7 @@ extern void func_ForeignBootManager(void);
 extern void func_IsValidInstallDirectory(void);
 extern void func_PartitionListRegions(void);
 extern void func_PrepareUpgradeFileCopy(void);
+extern void func_KeyboardLayoutCatalog(void);
 
 const struct test winetest_testlist[] =
 {
@@ -14,5 +15,6 @@ const struct test winetest_testlist[] =
     { "IsValidInstallDirectory", func_IsValidInstallDirectory },
     { "PartitionListRegions", func_PartitionListRegions },
     { "PrepareUpgradeFileCopy", func_PrepareUpgradeFileCopy },
+    { "KeyboardLayoutCatalog", func_KeyboardLayoutCatalog },
     { 0, 0 }
 };

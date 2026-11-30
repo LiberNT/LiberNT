@@ -621,6 +621,127 @@ WRITE_REGISTER_BUFFER_ULONG64(
 }
 #endif
 
+#if defined(_M_ARM) && !defined(NO_PORT_MACROS)
+
+FORCEINLINE
+UCHAR
+READ_REGISTER_NOFENCE_UCHAR(
+  IN volatile UCHAR *Register)
+{
+  return ReadUCharNoFence(Register);
+}
+
+FORCEINLINE
+USHORT
+READ_REGISTER_NOFENCE_USHORT(
+  IN volatile USHORT *Register)
+{
+  return ReadUShortNoFence(Register);
+}
+
+FORCEINLINE
+ULONG
+READ_REGISTER_NOFENCE_ULONG(
+  IN volatile ULONG *Register)
+{
+  return ReadULongNoFence(Register);
+}
+
+FORCEINLINE
+VOID
+READ_REGISTER_NOFENCE_BUFFER_UCHAR(
+  IN volatile UCHAR *Register,
+  OUT PUCHAR Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    *Buffer++ = ReadUCharNoFence(Register++);
+}
+
+FORCEINLINE
+VOID
+READ_REGISTER_NOFENCE_BUFFER_USHORT(
+  IN volatile USHORT *Register,
+  OUT PUSHORT Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    *Buffer++ = ReadUShortNoFence(Register++);
+}
+
+FORCEINLINE
+VOID
+READ_REGISTER_NOFENCE_BUFFER_ULONG(
+  IN volatile ULONG *Register,
+  OUT PULONG Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    *Buffer++ = ReadULongNoFence(Register++);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_UCHAR(
+  IN volatile UCHAR *Register,
+  IN UCHAR Value)
+{
+  WriteUCharNoFence(Register, Value);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_USHORT(
+  IN volatile USHORT *Register,
+  IN USHORT Value)
+{
+  WriteUShortNoFence(Register, Value);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_ULONG(
+  IN volatile ULONG *Register,
+  IN ULONG Value)
+{
+  WriteULongNoFence(Register, Value);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_BUFFER_UCHAR(
+  IN volatile UCHAR *Register,
+  IN PUCHAR Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    WriteUCharNoFence(Register++, *Buffer++);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_BUFFER_USHORT(
+  IN volatile USHORT *Register,
+  IN PUSHORT Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    WriteUShortNoFence(Register++, *Buffer++);
+}
+
+FORCEINLINE
+VOID
+WRITE_REGISTER_NOFENCE_BUFFER_ULONG(
+  IN volatile ULONG *Register,
+  IN PULONG Buffer,
+  IN ULONG Count)
+{
+  while (Count--)
+    WriteULongNoFence(Register++, *Buffer++);
+}
+
+#endif /* _M_ARM */
+
 #if defined(_M_RISCV64) && !defined(NO_PORT_MACROS)
 /* Order each register access against all memory and I/O accesses around it. */
 #define _RISCV64_REGISTER_FENCE() __asm__ __volatile__("fence iorw, iorw" ::: "memory")

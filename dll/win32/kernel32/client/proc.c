@@ -4468,7 +4468,7 @@ StartScan:
                 /* Set the command line to this */
                 lpCommandLine = DebuggerString.Buffer;
                 lpApplicationName = NULL;
-                DPRINT1("Retrying with: %S\n", lpCommandLine);
+                DPRINT("Retrying with: %S\n", lpCommandLine);
             }
 
             /* We've already done all these checks, don't do them again */

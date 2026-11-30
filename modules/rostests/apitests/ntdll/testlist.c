@@ -4,6 +4,7 @@
 
 extern void func_ThreadLastSystemCall(void);
 extern void func_NtNotifyChangeKey(void);
+extern void func__i64toa(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
@@ -26,6 +27,7 @@ extern void func_strlen(void);
 extern void func_strtoul(void);
 extern void func_wcstoul(void);
 extern void func_wcstombs(void);
+extern void func_wcsstr(void);
 
 extern void func_ApiSetMap(void);
 extern void func_AppendOnlyWrite(void);
@@ -287,6 +289,7 @@ const struct test winetest_testlist[] =
     { "ThreadLastSystemCall", func_ThreadLastSystemCall },
     { "NtNotifyChangeKey", func_NtNotifyChangeKey },
     // CRT tests from ../crt
+    { "_i64toa", func__i64toa },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
@@ -309,6 +312,7 @@ const struct test winetest_testlist[] =
     { "strtoul", func_strtoul },
     { "wcstoul", func_wcstoul },
     { "wcstombs", func_wcstombs },
+    { "wcsstr", func_wcsstr },
 
     { "AppendOnlyWrite",                func_AppendOnlyWrite },
     { "BootLog",                        func_BootLog },

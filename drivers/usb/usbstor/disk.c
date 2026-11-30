@@ -248,7 +248,7 @@ static NTSTATUS USBSTOR_GetDumpInterface(_In_ PPDO_DEVICE_EXTENSION PdoExtension
         Status = USBSTOR_SyncInternalRequest(FdoExtension->LowerDeviceObject, IOCTL_INTERNAL_REACTOS_USB_GET_DUMP_INTERFACE, &UsbInterface);
         if (!NT_SUCCESS(Status))
         {
-            DPRINT1("USBSTOR: USB dump interface request failed (0x%08lx)\n", Status);
+            DPRINT("USBSTOR: USB dump interface request failed (0x%08lx)\n", Status);
             return Status;
         }
         if ((UsbInterface.Version != ROS_USB_DUMP_INTERFACE_VERSION) || (UsbInterface.Size < sizeof(UsbInterface)) || (UsbInterface.Context == NULL) || (UsbInterface.Prepare == NULL) || (UsbInterface.Transfer == NULL) || (UsbInterface.TransferPhysical == NULL))

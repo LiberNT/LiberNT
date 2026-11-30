@@ -8,6 +8,7 @@ endif()
 
 list(APPEND SOURCE_CRT_TESTS
     ../crt/_finite.c
+    ../crt/_i64toa.c
     ../crt/_isnan.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsncat.c
@@ -56,6 +57,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/tan.c
+    ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
