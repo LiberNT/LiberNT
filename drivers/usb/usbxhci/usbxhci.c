@@ -9338,7 +9338,7 @@ XHCI_InitializeScratchpads(
     if (Extension->ScratchpadCount == 0)
     {
         Extension->Dcbaa[0] = 0;
-
+        return MP_STATUS_SUCCESS;
     }
 
     BufferBase = Extension->ScratchpadBuffersPhysical.QuadPart;
