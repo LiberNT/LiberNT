@@ -87,6 +87,7 @@ static NTSTATUS DxgkpVidMmUnmapAllocationUserProcess(_In_ PDXGKVMM_ALLOCATION Al
 static NTSTATUS DxgkpVidMmLockResidencyForExternalOperation(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSwizzleRange(_Inout_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSegmentPlacement(_In_ PDXGKVMM_ALLOCATION Allocation);
+static VOID DxgkpVidMmDropSegmentCpuMapping(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmReleaseSystemBacking(_In_ PDXGKVMM_ALLOCATION Allocation);
 static VOID DxgkpVidMmFinalizeAllocation(_In_ PDXGKVMM_ALLOCATION Allocation);
 
@@ -10519,6 +10520,9 @@ DxgkpVidMmReleaseSegmentPlacement(
     if (Allocation == NULL || !Allocation->Resident)
         return;
 
+    DxgkpVidMmDropSegmentCpuMapping(Allocation);
+    ASSERT(Allocation->SegmentCpuMapping == NULL);
+
     /*
      * Cached, unlocked process mappings do not pin a placement.  Remove them
      * before dxgmms2 makes the range available to another allocation.
@@ -14068,6 +14072,67 @@ Cleanup:
  *
  * Called only for non-aperture, CPU-visible segments.
  */
+static BOOLEAN
+VidMmMapsWholeSegments(VOID)
+{
+    /* A 32-bit system PTE space cannot hold every CPU-visible segment whole */
+    return sizeof(PVOID) == sizeof(ULONGLONG);
+}
+
+static VOID
+DxgkpVidMmDropSegmentCpuMapping(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    ASSERT(Allocation != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT((Allocation->SegmentCpuMapping == NULL) == (Allocation->SegmentCpuMappingSize == 0));
+
+    if (Allocation->SegmentCpuMapping == NULL)
+        return;
+    if (Allocation->CpuAddress == Allocation->SegmentCpuMapping)
+        Allocation->CpuAddress = NULL;
+    MmUnmapIoSpace(Allocation->SegmentCpuMapping, Allocation->SegmentCpuMappingSize);
+    Allocation->SegmentCpuMapping = NULL;
+    Allocation->SegmentCpuMappingSize = 0;
+}
+
+static NTSTATUS
+DxgkpVidMmMapAllocationSegmentRange(
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ PDXGKRNL_SEGMENT Segment)
+{
+    PHYSICAL_ADDRESS Address;
+
+    ASSERT(!VidMmMapsWholeSegments());
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(VidMmSegmentIsCpuVisible(Segment));
+    ASSERT((Allocation->SegmentCpuMapping == NULL) == (Allocation->SegmentCpuMappingSize == 0));
+
+    if (Allocation->SegmentCpuMapping != NULL)
+    {
+        ASSERT(Allocation->SegmentCpuMappingSize == (SIZE_T)Allocation->Size);
+        return STATUS_SUCCESS;
+    }
+    if (Allocation->Size == 0 ||
+        Allocation->SegmentOffset > Segment->Size ||
+        Allocation->Size > Segment->Size - Allocation->SegmentOffset)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+    Address.QuadPart = Segment->CpuTranslatedAddress.QuadPart + (LONGLONG)Allocation->SegmentOffset;
+    Allocation->SegmentCpuMapping = MmMapIoSpace(Address, (SIZE_T)Allocation->Size,
+                                                 Segment->Flags.CacheCoherent ? MmCached : MmWriteCombined);
+    if (Allocation->SegmentCpuMapping == NULL)
+    {
+        DPRINT1("DxgkpVidMmMapAllocationSegmentRange: MmMapIoSpace failed for seg %lu "
+                "(PA=0x%I64x size=0x%I64x)\n",
+                Segment->SegmentId, (ULONGLONG)Address.QuadPart, (ULONGLONG)Allocation->Size);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Allocation->SegmentCpuMappingSize = (SIZE_T)Allocation->Size;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS
 VidMmMapSegmentCpu(
     _In_ PDXGKRNL_SEGMENT Segment)
@@ -15082,11 +15147,27 @@ DxgkpVidMmTransferAllocationContent(
      * owning device (standard kernel allocations are valid in that state). */
     if (VidMmSegmentIsCpuVisible(Segment) && !LayoutChange)
     {
-        if (NT_SUCCESS(VidMmMapSegmentCpu(Segment)) &&
-            Allocation->SegmentOffset + Allocation->Size <= Segment->Size)
-        {
-            PUCHAR SegmentVa = (PUCHAR)Segment->CpuBase + Allocation->SegmentOffset;
+        PUCHAR SegmentVa = NULL;
+        BOOLEAN TemporaryMapping = FALSE;
 
+        if (VidMmMapsWholeSegments())
+        {
+            if (NT_SUCCESS(VidMmMapSegmentCpu(Segment)) &&
+                Allocation->SegmentOffset + Allocation->Size <= Segment->Size)
+            {
+                SegmentVa = (PUCHAR)Segment->CpuBase + Allocation->SegmentOffset;
+            }
+        }
+        else
+        {
+            TemporaryMapping = Allocation->SegmentCpuMapping == NULL;
+            if (NT_SUCCESS(DxgkpVidMmMapAllocationSegmentRange(Allocation, Segment)))
+                SegmentVa = Allocation->SegmentCpuMapping;
+            else
+                TemporaryMapping = FALSE;
+        }
+        if (SegmentVa != NULL)
+        {
             if (ToSegment)
             {
                 RtlCopyMemory(SegmentVa, Allocation->SystemMemory, Allocation->Size);
@@ -15098,6 +15179,8 @@ DxgkpVidMmTransferAllocationContent(
             }
             Status = STATUS_SUCCESS;
         }
+        if (TemporaryMapping)
+            DxgkpVidMmDropSegmentCpuMapping(Allocation);
         if (NT_SUCCESS(Status))
         {
             if (!ToSegment)
@@ -16650,6 +16733,16 @@ DxgkVidMmMapAllocationCpu(
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (!VidMmMapsWholeSegments())
+    {
+        Status = DxgkpVidMmMapAllocationSegmentRange(Allocation, Segment);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Allocation->CpuAddress = Allocation->SegmentCpuMapping;
+        *OutVa = Allocation->CpuAddress;
+        return STATUS_SUCCESS;
+    }
+
     /* Establish segment CPU mapping lazily. */
     Status = VidMmMapSegmentCpu(Segment);
 
@@ -16698,6 +16791,7 @@ DxgkVidMmUnmapAllocationCpu(
     DPRINT("DxgkVidMmUnmapAllocationCpu: Alloc=%p CpuAddr=%p\n",
            Allocation, Allocation->CpuAddress);
 
+    DxgkpVidMmDropSegmentCpuMapping(Allocation);
     Allocation->CpuAddress = NULL;
 }
 
