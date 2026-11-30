@@ -20,6 +20,7 @@ extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
 extern void func_round(void);
+extern void func_scalbn(void);
 extern void func_setjmp(void);
 extern void func_sin(void);
 extern void func_sqrt(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "log", func_log },
     { "log10", func_log10 },
     { "round", func_round },
+    { "scalbn", func_scalbn },
     { "setjmp", func_setjmp },
     { "sin", func_sin },
     { "sqrt", func_sqrt },
