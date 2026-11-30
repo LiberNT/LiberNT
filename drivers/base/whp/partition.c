@@ -381,6 +381,58 @@ Complete:
     return Status;
 }
 
+/*
+ * Read-only preflight. CPUID tells us whether the instructions exist, but the
+ * firmware and the outer hypervisor can still withhold the required controls.
+ */
+static const char *
+WhpProbeHost(VOID)
+{
+    INT Cpu[4];
+    const ULONG VmxSecondary = (1u << 1) | (1u << 7); /* EPT, unrestricted guest */
+    const ULONG64 EptRequired = (1ULL << 6) | (1ULL << 14) |
+                                (1ULL << 20) | (1ULL << 25);
+
+    __cpuid(Cpu, 0);
+    _SEH2_TRY
+    {
+        if (Cpu[1] == 0x756e6547 && Cpu[3] == 0x49656e69 && Cpu[2] == 0x6c65746e)
+        {
+            __cpuid(Cpu, 1);
+            if (!(Cpu[2] & (1 << 5)))
+                _SEH2_YIELD(return "VMX is absent from CPUID");
+            if ((__readmsr(0x3a) & 5) != 5)
+                _SEH2_YIELD(return "VMX is not enabled and locked by firmware");
+            if (!(__readmsr(0x482) & (1ULL << 63)) ||
+                ((__readmsr(0x48b) >> 32) & VmxSecondary) != VmxSecondary ||
+                (__readmsr(0x48c) & EptRequired) != EptRequired)
+                _SEH2_YIELD(return "VMX lacks required EPT or unrestricted guest controls");
+            _SEH2_YIELD(return "VMX and EPT controls available");
+        }
+        if (Cpu[1] == 0x68747541 && Cpu[3] == 0x69746e65 && Cpu[2] == 0x444d4163)
+        {
+            __cpuid(Cpu, 0x80000000);
+            if ((ULONG)Cpu[0] < 0x8000000a)
+                _SEH2_YIELD(return "SVM capability leaf is absent");
+            __cpuid(Cpu, 0x80000001);
+            if (!(Cpu[2] & (1 << 2)) || !(Cpu[3] & (1 << 20)))
+                _SEH2_YIELD(return "SVM or NX is absent from CPUID");
+            if (__readmsr(0xc0010114) & (1ULL << 4))
+                _SEH2_YIELD(return "SVM is disabled by firmware");
+            __cpuid(Cpu, 0x8000000a);
+            if (!(Cpu[3] & 1) || (ULONG)Cpu[1] <= 1)
+                _SEH2_YIELD(return "SVM lacks nested paging or guest ASIDs");
+            _SEH2_YIELD(return "SVM and nested paging controls available");
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return "virtualization capability MSR is inaccessible");
+    }
+    _SEH2_END;
+    return "unsupported processor vendor";
+}
+
 static VOID NTAPI
 WhpUnload(PDRIVER_OBJECT Driver)
 {
@@ -414,6 +466,7 @@ DriverEntry(PDRIVER_OBJECT Driver, PUNICODE_STRING RegistryPath)
     Driver->MajorFunction[IRP_MJ_CLOSE] = WhpDispatch;
     Driver->MajorFunction[IRP_MJ_DEVICE_CONTROL] = WhpDispatch;
     Driver->DriverUnload = WhpUnload;
+    DbgPrint("lntwhp: %s\n", WhpProbeHost());
     Device->Flags &= ~DO_DEVICE_INITIALIZING;
     return STATUS_SUCCESS;
 }
