@@ -13,6 +13,7 @@ extern void func_atan(void);
 extern void func_ceil(void);
 extern void func_cos(void);
 extern void func_exp(void);
+extern void func_exp2_range(void);
 extern void func_hypot(void);
 extern void func_frexp(void);
 extern void func_log2(void);
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "cos", func_cos },
     { "exp", func_exp },
+    { "exp2_range", func_exp2_range },
     { "hypot", func_hypot },
     { "frexp", func_frexp },
     { "log2", func_log2 },
