@@ -10,6 +10,7 @@ extern void func__isnan(void);
 extern void func__wsystem(void);
 extern void func_acos(void);
 extern void func_asin(void);
+extern void func_logb(void);
 extern void func_atan(void);
 extern void func_expm1(void);
 extern void func_ceil(void);
@@ -53,6 +54,7 @@ const struct test winetest_testlist[] =
     { "_wsystem", func__wsystem },
     { "acos", func_acos },
     { "asin", func_asin },
+    { "logb", func_logb },
     { "atan", func_atan },
     { "expm1", func_expm1 },
     { "ceil", func_ceil },

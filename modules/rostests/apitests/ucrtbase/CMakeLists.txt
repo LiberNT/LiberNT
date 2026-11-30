@@ -17,6 +17,7 @@ list(APPEND SOURCE
     ../crt/_wsystem.c
     ../crt/acos.c
     ../crt/asin.c
+    logb.c
     ../crt/atan.c
     expm1.c
     ../crt/ceil.c
