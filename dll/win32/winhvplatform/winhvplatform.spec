@@ -1,6 +1,7 @@
 @ stdcall WHvGetCapability(long ptr long ptr)
 @ stdcall WHvCreatePartition(ptr)
 @ stdcall WHvSetupPartition(ptr)
+@ stdcall WHvGetPartitionProperty(ptr long ptr long ptr)
 @ stdcall WHvSetPartitionProperty(ptr long ptr long)
 @ stdcall WHvDeletePartition(ptr)
 @ stdcall WHvMapGpaRange(ptr ptr int64 int64 long)
