@@ -51,17 +51,6 @@ int __cdecl __acrt_initialize_sse2(void)
 #pragma function(lroundf)
 #endif
 
-double log2(double x)
-{
-    // Simplistic implementation: log2(x) = log(x) / log(2)
-    return log(x) * M_LOG2E;
-}
-
-float log2f(float x)
-{
-    return (float)log2((double)x);
-}
-
 long int lrint(double x)
 {
     double d;
