@@ -103,4 +103,23 @@ WhpVmxRestore:
     ret
 .ENDP
 
+/* Return nonzero for either VMfail status. */
+PUBLIC WhpVmxWrite
+WhpVmxWrite:
+    vmwrite rcx, rdx
+    setbe al
+    ret
+
+PUBLIC WhpVmxRead
+WhpVmxRead:
+    vmread rax, rcx
+    jbe WhpVmxReadFailed
+    mov [rdx], rax
+    xor eax, eax
+    ret
+
+WhpVmxReadFailed:
+    mov eax, 1
+    ret
+
 END
