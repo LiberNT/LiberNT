@@ -1353,13 +1353,13 @@ using remove_all_extents_t = typename remove_all_extents<_Tp>::type;
 // decay
 
 template <class _Up, bool>
-struct __decay
+struct __wi_decay_impl
 {
     typedef typename remove_cv<_Up>::type type;
 };
 
 template <class _Up>
-struct __decay<_Up, true>
+struct __wi_decay_impl<_Up, true>
 {
 public:
     typedef typename conditional<
@@ -1375,7 +1375,7 @@ private:
     typedef typename remove_reference<_Tp>::type _Up;
 
 public:
-    typedef typename __decay<_Up, __is_referenceable<_Up>::value>::type type;
+    typedef typename __wi_decay_impl<_Up, __is_referenceable<_Up>::value>::type type;
 };
 
 #if __WI_LIBCPP_STD_VER > 11
