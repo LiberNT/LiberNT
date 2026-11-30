@@ -149,6 +149,8 @@ TDI_STATUS InfoTdiQueryGetIFInfo(PVOID Context,
 
 TDI_STATUS InfoTdiQueryGetTcpStatistics(PNDIS_BUFFER Buffer,
                                         PUINT BufferSize);
+TDI_STATUS InfoTdiQueryGetUdpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize);
 
 TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
                                       PIP_INTERFACE IF,

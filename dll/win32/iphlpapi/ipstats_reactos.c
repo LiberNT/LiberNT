@@ -245,8 +245,7 @@ tdiGetMibForUdpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
-    /* FIXME: tcpip keeps no UDP statistics; its refusal reaches here as a zeroed entry and success */
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForUdpEntity() => status = 0x%08lx, entry = {\n"
            "  dwInDatagrams ....... %lu\n"
