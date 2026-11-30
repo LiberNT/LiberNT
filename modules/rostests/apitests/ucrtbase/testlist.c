@@ -19,6 +19,7 @@ extern void func_ldexp(void);
 extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
+extern void func_log1p(void);
 extern void func_round(void);
 extern void func_setjmp(void);
 extern void func_sin(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
+    { "log1p", func_log1p },
     { "round", func_round },
     { "setjmp", func_setjmp },
     { "sin", func_sin },
