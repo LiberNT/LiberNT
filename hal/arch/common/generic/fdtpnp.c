@@ -905,6 +905,8 @@ HalpFdtQueryRequirements(
     return STATUS_SUCCESS;
 }
 
+/* The resource hub is reached through the I/O manager, which the unit test does not have */
+#ifndef UNIT_TEST
 NTSTATUS
 NTAPI
 HalpFdtRegisterSerialConnection(
@@ -984,6 +986,7 @@ HalpFdtRegisterSerialConnection(
     ObDereferenceObject(FileObject);
     return Status;
 }
+#endif
 
 static
 VOID
