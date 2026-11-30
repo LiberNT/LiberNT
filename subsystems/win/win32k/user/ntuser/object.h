@@ -58,6 +58,8 @@ BOOL FASTCALL UserMarkHandleGranted(HANDLE);
 void DbgUserDumpHandleTable();
 PVOID FASTCALL ValidateHandle(HANDLE handle, HANDLE_TYPE type);
 BOOLEAN UserDestroyObjectsForOwner(PUSER_HANDLE_TABLE Table, PVOID Owner);
+VOID FASTCALL UserForEachOwnerObject(PUSER_HANDLE_TABLE Table, PVOID Owner, HANDLE_TYPE Type,
+                                     VOID (FASTCALL *Callback)(PVOID Object, PVOID Context), PVOID Context);
 BOOL FASTCALL UserMarkObjectDestroy(PVOID);
 VOID FASTCALL UserSetProcMarkObjectOwner(PVOID Object, PPROCESSINFO ppi);
 VOID FASTCALL UserClearProcMarkObjectOwner(PVOID Object);

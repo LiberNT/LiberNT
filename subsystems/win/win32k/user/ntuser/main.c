@@ -1121,11 +1121,13 @@ ExitThreadCallback(PETHREAD Thread)
 
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
+            co_UserFinishDesktopThreadCleanup(ptiCurrent);
             UserDrainHolds(ptiCurrent, FALSE);
             DPRINT1("Failed to delete objects belonging to thread %p. This is VERY BAD!.\n", ptiCurrent);
             ASSERT(FALSE);
             return STATUS_UNSUCCESSFUL;
         }
+        co_UserFinishDesktopThreadCleanup(ptiCurrent);
         UserAssignmentUnlock((PVOID*)&ptiCurrent->spDefaultImc);
 
         if (ppiCurrent && ppiCurrent->ptiList == ptiCurrent && !ptiCurrent->ptiSibling &&

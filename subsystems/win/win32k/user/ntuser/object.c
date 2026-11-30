@@ -1023,6 +1023,24 @@ UserDestroyObjectsForOwner(PUSER_HANDLE_TABLE Table, PVOID Owner)
     return Ret;
 }
 
+/* Visits the live objects of one type an owner has; the callback may leave USER, so the table is reread each time */
+VOID FASTCALL
+UserForEachOwnerObject(PUSER_HANDLE_TABLE Table, PVOID Owner, HANDLE_TYPE Type,
+                       VOID (FASTCALL *Callback)(PVOID Object, PVOID Context), PVOID Context)
+{
+    int i;
+    PUSER_HANDLE_ENTRY Entry;
+
+    ASSERT(UserIsEnteredExclusive());
+    for (i = 0; i < Table->allocated_handles; i++)
+    {
+        Entry = &Table->handles[i];
+        if (Entry->pi != Owner || Entry->type != Type || Entry->ptr == NULL)
+            continue;
+        Callback(Entry->ptr, Context);
+    }
+}
+
 /*
  *
  * Status

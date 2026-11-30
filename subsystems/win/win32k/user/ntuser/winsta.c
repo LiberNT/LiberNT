@@ -325,6 +325,7 @@ IntDetachInteractiveState(
         if (gptiForeground != NULL && gptiForeground->rpdesk == Desktop)
             IntSetForegroundThread(NULL);
         gpdeskInputDesktop = NULL;
+        IntWakeDesktopDestroy(Desktop);
         Release->InputDesktop = Desktop;
     }
     WinSta->ActiveDesktop = NULL;

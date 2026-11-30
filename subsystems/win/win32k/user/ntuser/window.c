@@ -884,6 +884,8 @@ LRESULT co_UserFreeWindow(PWND Window,
 //   ASSERT(Window != NULL);
    UserFreeWindowInfo(Window->head.pti, Window);
 
+   IntDesktopRootFreed(Window);
+
    if (CoReferenced)
       UserDerefObjectCo(Window);
    else
@@ -2276,7 +2278,9 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    InitializeListHead(&pWnd->ThreadListEntry);
    pWnd->head.pti->cWindows++;
 
-   if (Class->spicn && !Class->spicnSm)
+   /* A desktop's root windows are built under the USER lock held from its creation, so they call no user mode */
+   ASSERT(pdeskCreated == NULL || (!Class->spicn && !Class->lpszMenuName));
+   if (pdeskCreated == NULL && Class->spicn && !Class->spicnSm)
    {
        HICON IconSmHandle = NULL;
        if((Class->spicn->CURSORF_flags & (CURSORF_LRSHARED | CURSORF_FROMRESOURCE))
@@ -2409,7 +2413,7 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
       {
          IntSetMenu(pWnd, Cs->hMenu, &MenuChanged);
       }
-      else if (pWnd->pcls->lpszMenuName) // Take it from the parent.
+      else if (pdeskCreated == NULL && pWnd->pcls->lpszMenuName) // Take it from the parent.
       {
           UNICODE_STRING MenuName;
           HMENU hMenu;

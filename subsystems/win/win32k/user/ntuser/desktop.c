@@ -189,101 +189,193 @@ IntDesktopObjectParse(IN PVOID ParseObject,
     return STATUS_SUCCESS;
 }
 
-typedef struct _DESKTOP_DESTROY_REQUEST
+/* A retired desktop is linked through its own ListEntry, which left the station list when it was marked dying */
+static VOID
+IntUnlinkDesktop(_Inout_ PDESKTOP pdesk)
 {
-    LIST_ENTRY ListEntry;
-    PDESKTOP Desktop;
-} DESKTOP_DESTROY_REQUEST, *PDESKTOP_DESTROY_REQUEST;
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pdesk->ListEntry.Flink != NULL && pdesk->ListEntry.Blink != NULL);
+    RemoveEntryList(&pdesk->ListEntry);
+    pdesk->ListEntry.Flink = pdesk->ListEntry.Blink = NULL;
+}
+
+static BOOLEAN
+IntDesktopHasRoots(_In_ PDESKTOP pdesk)
+{
+    return pdesk->spwndMessage != NULL || (pdesk->pDeskInfo != NULL && pdesk->pDeskInfo->spwnd != NULL);
+}
+
+VOID FASTCALL
+IntWakeDesktopDestroy(_In_ PDESKTOP pdesk)
+{
+    PUSER_SESSION Session;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!(pdesk->dwDTFlags & DF_DYING) || pdesk->ListEntry.Flink == NULL)
+        return;
+    Session = UserFindSession(pdesk->dwSessionId);
+    if (Session != NULL && Session->DesktopThread != NULL)
+        UserWakeDesktopThread(Session);
+}
+
+/* Moves a desktop from its station to the session's destroy queue, which owns its roots from then on */
+static VOID
+IntRetireDesktopLocked(_Inout_ PDESKTOP pdesk)
+{
+    PUSER_SESSION Session;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!(pdesk->dwDTFlags & DF_DYING));
+    pdesk->dwDTFlags |= DF_DYING;
+    IntUnlinkDesktop(pdesk);
+    if (!IntDesktopHasRoots(pdesk))
+        return;
+
+    Session = UserFindSession(pdesk->dwSessionId);
+    ASSERT(Session != NULL && Session->DesktopCleanup != USER_DESKTOP_CLEANUP_COMPLETE);
+    if (Session == NULL)
+        return;
+    if (Session->DesktopCleanup == USER_DESKTOP_CLEANUP_COMPLETE)
+        ERR("Desktop %p is retired with roots after its session's desktop thread completed its exit\n", pdesk);
+    ObReferenceObject(pdesk);
+    InsertTailList(&Session->DesktopsToDestroy, &pdesk->ListEntry);
+    if (Session->DesktopThread != NULL)
+        UserWakeDesktopThread(Session);
+}
 
 static VOID
 IntQueueDesktopDestroy(_In_ PDESKTOP pdesk)
 {
-    PDESKTOP_DESTROY_REQUEST Request;
-    PUSER_SESSION Session;
-    BOOLEAN HasWindows;
-
-    Request = ExAllocatePoolWithTag(PagedPool, sizeof(*Request), USERTAG_TRACKDESKTOP);
-
     UserEnterExclusive();
     /* An open that won the race since the last charge went away keeps the desktop */
-    if (*(volatile LONG_PTR *)&OBJECT_TO_OBJECT_HEADER(pdesk)->HandleCount != 0 ||
-        (pdesk->dwDTFlags & DF_DYING))
+    if (*(volatile LONG_PTR *)&OBJECT_TO_OBJECT_HEADER(pdesk)->HandleCount == 0 &&
+        !(pdesk->dwDTFlags & DF_DYING))
     {
-        UserLeave();
-        if (Request != NULL)
-            ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
-        return;
-    }
-
-    pdesk->dwDTFlags |= DF_DYING;
-    RemoveEntryList(&pdesk->ListEntry);
-    HasWindows = pdesk->pDeskInfo != NULL &&
-                 (pdesk->pDeskInfo->spwnd != NULL || pdesk->spwndMessage != NULL);
-    Session = UserFindSession(pdesk->rpwinstaParent->dwSessionId);
-    if (HasWindows && Request != NULL && Session != NULL && Session->DesktopThread != NULL && !Session->Ending)
-    {
-        ObReferenceObject(pdesk);
-        Request->Desktop = pdesk;
-        InsertTailList(&Session->DesktopsToDestroy, &Request->ListEntry);
-        UserWakeDesktopThread(Session);
-        Request = NULL;
-    }
-    else if (HasWindows)
-    {
-        /* FIXME: the windows of this desktop are left to the session's teardown until its desktop thread owns them */
-        ERR("No destroy request for the windows of desktop %p\n", pdesk);
+        IntRetireDesktopLocked(pdesk);
     }
     UserLeave();
-
-    if (Request != NULL)
-        ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
 }
 
-static VOID
-co_IntDestroyDesktopWindow(_Inout_ PWND *WindowLink)
+/* Called by co_UserFreeWindow at the end of every window's kernel cleanup, while its own reference still pins the window */
+VOID FASTCALL
+IntDesktopRootFreed(_In_ PWND pwnd)
 {
-    PWND pwnd = *WindowLink;
-    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+    PDESKTOP pdesk = pwnd->head.rpdesk;
+    PWND *Slot;
 
-    if (pwnd == NULL)
+    ASSERT(UserIsEnteredExclusive());
+    if (pdesk == NULL)
+        return;
+    if (pdesk->pDeskInfo != NULL && pdesk->pDeskInfo->spwnd == pwnd)
+        Slot = &pdesk->pDeskInfo->spwnd;
+    else if (pdesk->spwndMessage == pwnd)
+        Slot = &pdesk->spwndMessage;
+    else
         return;
 
+    *Slot = NULL;
+    if (pdesk->DesktopWindow == UserHMGetHandle(pwnd))
+        pdesk->DesktopWindow = NULL;
+    UserDereferenceObject(pwnd);
+
+    /* The last root of a queued desktop ends its queue entry, wherever that root's destroy completed */
+    if ((pdesk->dwDTFlags & DF_DYING) && pdesk->ListEntry.Flink != NULL && !IntDesktopHasRoots(pdesk))
+    {
+        IntUnlinkDesktop(pdesk);
+        ObDereferenceObjectDeferDelete(pdesk);
+    }
+}
+
+/* Runs a root's destroy when this thread may; its completion is the slot being cleared by IntDesktopRootFreed */
+static BOOLEAN
+co_IntReleaseDesktopRoot(_In_ PDESKTOP pdesk, _Inout_ PWND *Slot)
+{
+    PWND pwnd = *Slot;
+    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+    ASSERT(UserIsEnteredExclusive());
+    if (pwnd == NULL)
+        return TRUE;
+
+    ASSERT(pwnd->head.rpdesk == pdesk);
     ASSERT(pwnd->head.pti == pti);
-    *WindowLink = NULL;
+    if (pwnd->head.pti != pti)
+        return FALSE;
+    /* Another destroy of this window is still in charge unless its abandoned frame belongs to this exiting thread */
+    if ((pwnd->state2 & WNDS2_INDESTROY) && !(pti->TIF_flags & TIF_INCLEANUP))
+        return FALSE;
+
+    UserReferenceObject(pwnd);
     co_UserFreeWindow(pwnd, pti->ppi, pti, FALSE);
     UserDereferenceObject(pwnd);
+    return *Slot != pwnd;
+}
+
+static BOOLEAN
+co_IntReleaseDesktopRoots(_In_ PDESKTOP pdesk)
+{
+    BOOLEAN Done = TRUE;
+
+    if (pdesk->pDeskInfo != NULL)
+        Done = co_IntReleaseDesktopRoot(pdesk, &pdesk->pDeskInfo->spwnd);
+    return co_IntReleaseDesktopRoot(pdesk, &pdesk->spwndMessage) && Done;
+}
+
+/* A desktop takes new threads and input only while it is live with both roots and its session's windows still have an owner */
+static BOOLEAN
+IntDesktopAcceptsThreads(_In_ PDESKTOP pdesk)
+{
+    PUSER_SESSION Session;
+
+    ASSERT(UserIsEnteredExclusive());
+    if ((pdesk->dwDTFlags & DF_DYING) || pdesk->pDeskInfo == NULL ||
+        pdesk->pDeskInfo->spwnd == NULL || pdesk->spwndMessage == NULL)
+    {
+        return FALSE;
+    }
+    Session = UserFindSession(pdesk->dwSessionId);
+    return Session != NULL && Session->DesktopCleanup == USER_DESKTOP_CLEANUP_NONE;
+}
+
+static BOOLEAN
+IntDesktopBusy(_In_ PDESKTOP pdesk)
+{
+    return !IsListEmpty(&pdesk->PtiList) || pdesk == gpdeskInputDesktop;
 }
 
 static VOID
 co_IntDestroyPendingDesktops(_In_ PUSER_SESSION Session)
 {
-    PDESKTOP_DESTROY_REQUEST Request;
+    PLIST_ENTRY Entry;
     PDESKTOP pdesk;
+    ULONG Count = 0, Index;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(Session->DesktopThread == PsGetCurrentThreadWin32Thread());
 
-    while (!IsListEmpty(&Session->DesktopsToDestroy))
-    {
-        Request = CONTAINING_RECORD(RemoveHeadList(&Session->DesktopsToDestroy), DESKTOP_DESTROY_REQUEST, ListEntry);
-        pdesk = Request->Desktop;
-        ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
-        ASSERT(pdesk->dwDTFlags & DF_DYING);
+    for (Entry = Session->DesktopsToDestroy.Flink; Entry != &Session->DesktopsToDestroy; Entry = Entry->Flink)
+        Count++;
 
-        if (IsListEmpty(&pdesk->PtiList) && pdesk != gpdeskInputDesktop)
-        {
-            ASSERT(pdesk->pDeskInfo->spwnd == NULL || pdesk->pDeskInfo->spwnd->spwndChild == NULL);
-            co_IntDestroyDesktopWindow(&pdesk->pDeskInfo->spwnd);
-            co_IntDestroyDesktopWindow(&pdesk->spwndMessage);
-        }
-        else
-        {
-            ERR("Desktop %p is closed while it is still in use\n", pdesk);
-        }
+    /* Each pass takes the head and moves it to the tail first, so no position is held while USER may be left */
+    for (Index = 0; Index < Count && !IsListEmpty(&Session->DesktopsToDestroy); Index++)
+    {
+        Entry = Session->DesktopsToDestroy.Flink;
+        pdesk = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
+        ASSERT(pdesk->dwDTFlags & DF_DYING);
+        RemoveEntryList(Entry);
+        InsertTailList(&Session->DesktopsToDestroy, Entry);
+        if (IntDesktopBusy(pdesk))
+            continue;
+
+        ASSERT(pdesk->pDeskInfo == NULL || pdesk->pDeskInfo->spwnd == NULL ||
+               pdesk->pDeskInfo->spwnd->spwndChild == NULL);
+        ObReferenceObject(pdesk);
+        co_IntReleaseDesktopRoots(pdesk);
         ObDereferenceObject(pdesk);
     }
 }
 
+/* The exit is published before anything that can leave USER; the owner sweep and the final pass then own every root */
 VOID FASTCALL
 co_UserEndDesktopThread(_In_ PTHREADINFO pti)
 {
@@ -293,11 +385,92 @@ co_UserEndDesktopThread(_In_ PTHREADINFO pti)
     ASSERT(pti == PsGetCurrentThreadWin32Thread());
     if (Session == NULL)
         return;
+    ASSERT(Session->DesktopCleanup == USER_DESKTOP_CLEANUP_NONE);
+    Session->ExitingDesktopThread = pti;
+    Session->DesktopCleanup = USER_DESKTOP_CLEANUP_IN_PROGRESS;
+    UserSetDesktopThread(Session, NULL);
+    ASSERT(Session->DesktopThread == NULL);
     if (gpdeskInputDesktop && gpdeskInputDesktop->dwSessionId == Session->SessionId)
         IntReleaseInputDesktop();
-    co_IntDestroyPendingDesktops(Session);
-    UserSetDesktopThread(Session, NULL);
-    ASSERT(Session->DesktopThread == NULL && IsListEmpty(&Session->DesktopsToDestroy));
+}
+
+static PWND *
+IntDesktopRootSlot(_In_ PWND pwnd)
+{
+    PDESKTOP pdesk = pwnd->head.rpdesk;
+
+    if (pdesk == NULL)
+        return NULL;
+    if (pdesk->pDeskInfo != NULL && pdesk->pDeskInfo->spwnd == pwnd)
+        return &pdesk->pDeskInfo->spwnd;
+    if (pdesk->spwndMessage == pwnd)
+        return &pdesk->spwndMessage;
+    return NULL;
+}
+
+static VOID FASTCALL
+IntCountOwnedRoot(PVOID Object, PVOID Context)
+{
+    if (IntDesktopRootSlot(Object) != NULL)
+        (*(PULONG)Context)++;
+}
+
+static VOID FASTCALL
+co_IntReleaseOwnedRoot(PVOID Object, PVOID Context)
+{
+    PWND pwnd = Object;
+    PDESKTOP pdesk = pwnd->head.rpdesk;
+    PWND *Slot;
+
+    UNREFERENCED_PARAMETER(Context);
+    Slot = IntDesktopRootSlot(pwnd);
+    if (Slot == NULL)
+        return;
+    ObReferenceObject(pdesk);
+    co_IntReleaseDesktopRoot(pdesk, Slot);
+    ObDereferenceObject(pdesk);
+}
+
+/* Runs after the exiting desktop thread's owner sweep; the exit completes only once every root it owned has */
+VOID FASTCALL
+co_UserFinishDesktopThreadCleanup(_In_ PTHREADINFO pti)
+{
+    PUSER_SESSION Session = UserGetCurrentSession();
+    PLIST_ENTRY Entry;
+    PDESKTOP pdesk;
+    ULONG Count = 0, Index, Remaining = 0;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Session == NULL || Session->ExitingDesktopThread != pti)
+        return;
+    ASSERT(Session->DesktopCleanup == USER_DESKTOP_CLEANUP_IN_PROGRESS);
+
+    UserForEachOwnerObject(gHandleTable, pti, TYPE_WINDOW, co_IntReleaseOwnedRoot, NULL);
+
+    for (Entry = Session->DesktopsToDestroy.Flink; Entry != &Session->DesktopsToDestroy; Entry = Entry->Flink)
+        Count++;
+    for (Index = 0; Index < Count && !IsListEmpty(&Session->DesktopsToDestroy); Index++)
+    {
+        Entry = Session->DesktopsToDestroy.Flink;
+        pdesk = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
+        RemoveEntryList(Entry);
+        InsertTailList(&Session->DesktopsToDestroy, Entry);
+        ObReferenceObject(pdesk);
+        co_IntReleaseDesktopRoots(pdesk);
+        ObDereferenceObject(pdesk);
+    }
+
+    /* No later pass owns these roots: one left here is an invariant failure, contained by keeping its entry pinned */
+    UserForEachOwnerObject(gHandleTable, pti, TYPE_WINDOW, IntCountOwnedRoot, &Remaining);
+    Session->ExitingDesktopThread = NULL;
+    if (Remaining != 0 || !IsListEmpty(&Session->DesktopsToDestroy))
+    {
+        ERR("The desktop thread of session %lu exits with %lu owned desktop roots and %s queue left\n",
+            Session->SessionId, Remaining, IsListEmpty(&Session->DesktopsToDestroy) ? "an empty" : "a non-empty");
+        ASSERT(FALSE);
+        return;
+    }
+    Session->DesktopCleanup = USER_DESKTOP_CLEANUP_COMPLETE;
 }
 
 static BOOL
@@ -1816,6 +1989,7 @@ VOID NTAPI DesktopThreadMain(VOID)
         UserLeave();
         return;
     }
+    ASSERT(Session->DesktopCleanup == USER_DESKTOP_CLEANUP_NONE && Session->ExitingDesktopThread == NULL);
     UserSetDesktopThread(Session, pti);
 
     /* Register system classes. This thread does not belong to any desktop so the
@@ -1857,6 +2031,7 @@ IntReleaseInputDesktop(VOID)
     gpdeskInputDesktop = NULL;
     if (pdesk->rpwinstaParent->ActiveDesktop == pdesk)
         pdesk->rpwinstaParent->ActiveDesktop = NULL;
+    IntWakeDesktopDestroy(pdesk);
     ObDereferenceObject(pdesk);
 }
 
@@ -2875,6 +3050,7 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
     /* Link the desktop with the parent window station */
     ObReferenceObject(pwinsta);
     pdesk->rpwinstaParent = pwinsta;
+    ASSERT(UserIsEnteredExclusive());
     InsertTailList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
 
     /* Create the desktop heap */
@@ -3033,6 +3209,15 @@ IntCreateDesktop(
         goto Quit;
     }
 
+    if (UserGetDesktopThread() == NULL ||
+        UserFindSession(pdesk->dwSessionId) == NULL ||
+        UserFindSession(pdesk->dwSessionId)->DesktopCleanup != USER_DESKTOP_CLEANUP_NONE)
+    {
+        ERR("No desktop thread owns the windows of new desktop %p\n", pdesk);
+        Status = STATUS_UNSUCCESSFUL;
+        goto Quit;
+    }
+
     /* Get the desktop window class. The thread desktop does not belong to any desktop
      * so the classes created there (including the desktop class) are allocated in the shared heap
      * It would cause problems if we used a class that belongs to the caller
@@ -3071,8 +3256,18 @@ IntCreateDesktop(
     pWnd->rcClient = pWnd->rcWindow;
 
     /* Assign the desktop window to the desktop */
+    ASSERT(UserIsEnteredExclusive());
     pdesk->DesktopWindow = UserHMGetHandle(pWnd);
     pdesk->pDeskInfo->spwnd = pWnd;
+
+#if DBG
+    if (_wcsnicmp(pdesk->pDeskInfo->szDesktopName, L"LntDeskLife", 11) == 0 &&
+        UserTestStationHook(L"LiberNTDesktopRootFail", pdesk->dwSessionId))
+    {
+        Status = STATUS_UNSUCCESSFUL;
+        goto Quit;
+    }
+#endif
 
     ClassName.Buffer = MAKEINTATOM(gpsi->atomSysClass[ICLS_HWNDMESSAGE]);
     ClassName.Length = 0;
@@ -3103,6 +3298,7 @@ IntCreateDesktop(
     pWnd->rcClient = pWnd->rcWindow;
 
     /* Assign the message window to the desktop */
+    ASSERT(UserIsEnteredExclusive());
     pdesk->spwndMessage = pWnd;
 
     /* Now...
@@ -3116,6 +3312,12 @@ IntCreateDesktop(
     Status = STATUS_SUCCESS;
 
 Quit:
+    /* A partly built desktop goes to the destroy queue while USER is still held from its creation */
+    if (!NT_SUCCESS(Status) && pdesk != NULL && !(pdesk->dwDTFlags & DF_DYING) && IntDesktopHasRoots(pdesk))
+    {
+        ASSERT(UserIsEnteredExclusive());
+        IntRetireDesktopLocked(pdesk);
+    }
     if (pdesk != NULL)
     {
         ObDereferenceObject(pdesk);
@@ -3613,6 +3815,14 @@ NtUserSwitchDesktop(HDESK hdesk)
         goto Exit; // Return FALSE
     }
 
+    if (!IntDesktopAcceptsThreads(pdesk))
+    {
+        ObDereferenceObject(pdesk);
+        ERR("NtUserSwitchDesktop called for desktop %p, which no longer accepts input\n", pdesk);
+        SetLastNtError(STATUS_ACCESS_DENIED);
+        goto Exit; // Return FALSE
+    }
+
     if (pdesk->rpwinstaParent != UserGetDisplayInputWindowStation())
     {
         ObDereferenceObject(pdesk);
@@ -3685,7 +3895,11 @@ NtUserSwitchDesktop(HDESK hdesk)
 
     TRACE("SwitchDesktop gpdeskInputDesktop 0x%p\n", gpdeskInputDesktop);
     if (pdeskPrevious != NULL)
+    {
+        if (pdeskPrevious != pdesk)
+            IntWakeDesktopDestroy(pdeskPrevious);
         ObDereferenceObject(pdeskPrevious);
+    }
 
     Ret = TRUE;
 
@@ -3994,6 +4208,14 @@ IntSetThreadDesktop(IN HDESK hDesktop,
             ObDereferenceObject(pdesk);
             return TRUE;
         }
+
+        if (!IntDesktopAcceptsThreads(pdesk))
+        {
+            ERR("Desktop %p no longer accepts threads\n", pdesk);
+            ObDereferenceObject(pdesk);
+            SetLastNtError(STATUS_ACCESS_DENIED);
+            return FALSE;
+        }
     }
 
     /* Make sure that we don't own any window in the current desktop */
@@ -4132,6 +4354,8 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     if (pdeskOld != NULL)
     {
         RemoveEntryList(&pti->PtiLink);
+        if (IsListEmpty(&pdeskOld->PtiList))
+            IntWakeDesktopDestroy(pdeskOld);
         if (pctiOld) DesktopHeapFree(pdeskOld, pctiOld);
         IntUnmapDesktopView(pdeskOld);
         ObDereferenceObject(pdeskOld);

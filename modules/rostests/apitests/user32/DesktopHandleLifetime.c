@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test desktop handle admission across inheritance, duplication and refused opens
+ * PURPOSE:     Test desktop handle admission and desktop retirement across inheritance, duplication, refused opens and the input desktop
  * COPYRIGHT:   Copyright 2026 Emrul Islam <emrul@emrul.com>
  */
 
@@ -37,14 +37,87 @@ DesktopNamed(HDESK Desktop, PCWSTR Name)
 }
 
 static HANDLE
-OpenTestFault(void)
+OpenNamedFault(PCWSTR Prefix)
 {
     WCHAR Name[80];
     DWORD Session = 0;
 
     ProcessIdToSessionId(GetCurrentProcessId(), &Session);
-    wsprintfW(Name, L"Global\\LiberNTDesktopOpenFail-%lu", Session);
+    wsprintfW(Name, L"Global\\%ls-%lu", Prefix, Session);
     return CreateEventW(NULL, TRUE, FALSE, Name);
+}
+
+static HANDLE
+OpenTestFault(void)
+{
+    return OpenNamedFault(L"LiberNTDesktopOpenFail");
+}
+
+static BOOL CALLBACK
+FindDesktopName(LPWSTR Name, LPARAM Param)
+{
+    if (!lstrcmpiW(Name, (PCWSTR)((PVOID *)Param)[0]))
+    {
+        ((PVOID *)Param)[1] = (PVOID)TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+DesktopListed(PCWSTR Name)
+{
+    PVOID Param[2] = { (PVOID)Name, NULL };
+
+    EnumDesktopsW(GetProcessWindowStation(), FindDesktopName, (LPARAM)Param);
+    return Param[1] != NULL;
+}
+
+static DWORD WINAPI
+DesktopWindowThread(LPVOID Param)
+{
+    PVOID *Values = Param;
+
+    if (!SetThreadDesktop((HDESK)Values[0]))
+        return GetLastError();
+    Values[1] = GetDesktopWindow();
+    return ERROR_SUCCESS;
+}
+
+static HWND
+GetDesktopRoot(HDESK Desktop)
+{
+    PVOID Values[2] = { Desktop, NULL };
+    HANDLE Thread;
+    DWORD Code = ~0u;
+
+    Thread = CreateThread(NULL, 0, DesktopWindowThread, Values, 0, NULL);
+    if (!Thread)
+        return NULL;
+    WaitForSingleObject(Thread, 30000);
+    GetExitCodeThread(Thread, &Code);
+    CloseHandle(Thread);
+    ok(Code == ERROR_SUCCESS, "SetThreadDesktop failed: %lu\n", Code);
+    return Values[1];
+}
+
+/* IsWindow reads the window's desktop heap, which a process no longer maps once it closed that desktop */
+static BOOL
+WindowAlive(HWND Window)
+{
+    WCHAR Name[64];
+
+    return GetClassNameW(Window, Name, ARRAYSIZE(Name)) > 0;
+}
+
+static BOOL
+WaitWindowGone(HWND Window)
+{
+    int Index;
+
+    for (Index = 0; Index < 100 && WindowAlive(Window); Index++)
+        Sleep(50);
+    return !WindowAlive(Window);
 }
 
 static DWORD
@@ -277,6 +350,103 @@ TestTwoFailingOpens(void)
     ok(OpenDesktopW(L"LntDeskLifeFail", 0, FALSE, GENERIC_READ) == NULL, "the closed desktop can still be opened\n");
 }
 
+static void
+TestBusyInputDesktopReleased(void)
+{
+    HDESK Desktop, Original;
+    HWND Root;
+
+    Original = OpenInputDesktop(0, FALSE, DESKTOP_SWITCHDESKTOP);
+    if (!Original)
+    {
+        skip("OpenInputDesktop failed: %lu\n", GetLastError());
+        return;
+    }
+    Desktop = CreateTestDesktop(L"LntDeskLifeBusy", FALSE);
+    if (!Desktop)
+    {
+        CloseDesktop(Original);
+        return;
+    }
+    Root = GetDesktopRoot(Desktop);
+    ok(Root != NULL && WindowAlive(Root), "the new desktop has no desktop window\n");
+    if (!SwitchDesktop(Desktop))
+    {
+        skip("SwitchDesktop failed: %lu\n", GetLastError());
+        CloseDesktop(Desktop);
+        CloseDesktop(Original);
+        return;
+    }
+    ok(CloseDesktop(Desktop), "CloseDesktop failed: %lu\n", GetLastError());
+    ok(OpenDesktopW(L"LntDeskLifeBusy", 0, FALSE, GENERIC_READ) == NULL, "the closed input desktop can still be opened\n");
+    ok(!DesktopListed(L"LntDeskLifeBusy"), "the closed input desktop is still listed\n");
+    Sleep(200);
+    ok(WindowAlive(Root), "the input desktop lost its desktop window while it was still the input desktop\n");
+    ok(SwitchDesktop(Original), "switching back failed: %lu\n", GetLastError());
+    ok(WaitWindowGone(Root), "the closed desktop kept its desktop window after it stopped being the input desktop\n");
+    CloseDesktop(Original);
+}
+
+static void
+TestRefusedCreateRetired(void)
+{
+    HANDLE Fault;
+    HDESK Desktop;
+    HWND Root;
+
+    Fault = OpenTestFault();
+    ok(Fault != NULL, "creating the open fault failed: %lu\n", GetLastError());
+    SetLastError(0xdeadbeef);
+    Desktop = CreateDesktopW(L"LntDeskLifeCreate", NULL, NULL, 0, GENERIC_ALL, NULL);
+    ok(Desktop == NULL, "creating a desktop whose open is refused succeeded\n");
+    if (Fault)
+        CloseHandle(Fault);
+    if (Desktop)
+        CloseDesktop(Desktop);
+    ok(!DesktopListed(L"LntDeskLifeCreate"), "a desktop whose only open was refused is still listed\n");
+    ok(OpenDesktopW(L"LntDeskLifeCreate", 0, FALSE, GENERIC_READ) == NULL,
+       "a desktop whose only open was refused can still be opened\n");
+
+    Desktop = CreateTestDesktop(L"LntDeskLifeCreate", FALSE);
+    if (!Desktop)
+        return;
+    Root = GetDesktopRoot(Desktop);
+    ok(Root != NULL, "the desktop created again has no desktop window\n");
+    ok(CloseDesktop(Desktop), "CloseDesktop failed: %lu\n", GetLastError());
+    ok(Root == NULL || WaitWindowGone(Root), "the closed desktop kept its desktop window\n");
+}
+
+static void
+TestPartialCreationHandedOff(void)
+{
+    HANDLE Fault;
+    HDESK Desktop;
+    HWND Root;
+
+    Fault = OpenNamedFault(L"LiberNTDesktopRootFail");
+    ok(Fault != NULL, "creating the root fault failed: %lu\n", GetLastError());
+    Desktop = CreateDesktopW(L"LntDeskLifeRoot", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (Fault)
+        CloseHandle(Fault);
+    if (Desktop)
+    {
+        skip("this build has no root creation fault\n");
+        CloseDesktop(Desktop);
+        return;
+    }
+    ok(!DesktopListed(L"LntDeskLifeRoot"), "a desktop whose creation failed is still listed\n");
+    ok(OpenDesktopW(L"LntDeskLifeRoot", 0, FALSE, GENERIC_READ) == NULL,
+       "a desktop whose creation failed can still be opened\n");
+
+    Desktop = CreateTestDesktop(L"LntDeskLifeRoot", FALSE);
+    if (!Desktop)
+        return;
+    Root = GetDesktopRoot(Desktop);
+    ok(Root != NULL, "the desktop created again has no desktop window\n");
+    ok(CloseDesktop(Desktop), "CloseDesktop failed: %lu\n", GetLastError());
+    ok(Root == NULL || WaitWindowGone(Root), "the closed desktop kept its desktop window\n");
+}
+
 START_TEST(DesktopHandleLifetime)
 {
     char **argv;
@@ -291,4 +461,7 @@ START_TEST(DesktopHandleLifetime)
     TestRefusedInheritDropped();
     TestDuplicateIntoChild();
     TestTwoFailingOpens();
+    TestBusyInputDesktopReleased();
+    TestRefusedCreateRetired();
+    TestPartialCreationHandedOff();
 }

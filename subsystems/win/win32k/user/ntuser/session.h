@@ -7,6 +7,10 @@
 
 #pragma once
 
+#define USER_DESKTOP_CLEANUP_NONE        0
+#define USER_DESKTOP_CLEANUP_IN_PROGRESS 1
+#define USER_DESKTOP_CLEANUP_COMPLETE    2
+
 typedef struct _USER_SESSION
 {
     struct _USER_SESSION *Next;
@@ -26,6 +30,8 @@ typedef struct _USER_SESSION
     struct _THREADINFO *DesktopThread;
     KEVENT DesktopThreadStarted;
     LIST_ENTRY DesktopsToDestroy;
+    struct _THREADINFO *ExitingDesktopThread;
+    UCHAR DesktopCleanup;
     BOOLEAN Ending;
     BOOLEAN InteractiveEnded;
     KGUARDED_MUTEX StationAdmissionLock;
