@@ -480,6 +480,7 @@ KMT_TESTFUNC Test_IoPciBridgeWindow;
 KMT_TESTFUNC Test_IoPciRom;
 KMT_TESTFUNC Test_IoStackLimits;
 KMT_TESTFUNC Test_IoVpb;
+KMT_TESTFUNC Test_IoWdmVersion;
 KMT_TESTFUNC Test_SmcLib;
 KMT_TESTFUNC Test_SmcLibRemove;
 KMT_TESTFUNC Test_KeCriticalRegionKM;
@@ -736,6 +737,7 @@ const KMT_TEST TestList[] =
     { "IoPagingIrpRetire",                  Test_IoPagingIrpRetire },
     { "IoStackLimits",                      Test_IoStackLimits },
     { "IoVpb",                              Test_IoVpb },
+    { "IoWdmVersion",                       Test_IoWdmVersion },
     { "SmcLib",                             Test_SmcLib },
     { "SmcLibRemove",                       Test_SmcLibRemove },
     { "IoDeviceNumaNode",                    Test_IoDeviceNumaNode },
