@@ -11,6 +11,7 @@
 static DK_DEVICE FsMountedDevice;
 static PNTFS_VOLUME_INFO FsMountedVolume;
 static BOOLEAN FsMountedExFat;
+static BOOLEAN FsMountedF2fs;
 static BOOLEAN FsMountedCdfs;
 
 PVOID (*FsMemoryReader)(PCSTR Path, PULONG Size);
@@ -21,14 +22,15 @@ BOOLEAN
 FsMount(
     _In_ PDK_DEVICE Device)
 {
-    if ((!FsMountedVolume && !FsMountedExFat && !FsMountedCdfs) ||
+    if ((!FsMountedVolume && !FsMountedExFat && !FsMountedF2fs && !FsMountedCdfs) ||
         FsMountedDevice.Firmware != Device->Firmware ||
         FsMountedDevice.Offset != Device->Offset)
     {
         FsMountedVolume = NtfsMount(Device);
         FsMountedExFat = !FsMountedVolume && ExFatMount(Device);
-        FsMountedCdfs = !FsMountedVolume && !FsMountedExFat && CdfsMount(Device);
-        if (!FsMountedVolume && !FsMountedExFat && !FsMountedCdfs)
+        FsMountedF2fs = !FsMountedVolume && !FsMountedExFat && F2fsMount(Device);
+        FsMountedCdfs = !FsMountedVolume && !FsMountedExFat && !FsMountedF2fs && CdfsMount(Device);
+        if (!FsMountedVolume && !FsMountedExFat && !FsMountedF2fs && !FsMountedCdfs)
             return FALSE;
 
         FsMountedDevice = *Device;
@@ -54,7 +56,10 @@ FsReadFileA(
     if (FsMountedVolume)
         return NtfsReadFile(FsMountedVolume, Path, Size);
 
-    return FsMountedExFat ? ExFatReadFile(Path, Size) : CdfsReadFile(Path, Size);
+    if (FsMountedExFat)
+        return ExFatReadFile(Path, Size);
+
+    return FsMountedF2fs ? F2fsReadFile(Path, Size) : CdfsReadFile(Path, Size);
 }
 
 PVOID
@@ -119,6 +124,9 @@ FsGetDriverName(
 
     if (FsMountedExFat)
         return ExFatIsExFat() ? L"exfat" : L"fastfat";
+
+    if (FsMountedF2fs)
+        return L"f2fs";
 
     if (FsMountedCdfs)
         return L"cdfs";

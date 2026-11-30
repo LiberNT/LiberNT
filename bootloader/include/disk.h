@@ -113,3 +113,15 @@ PVOID
 ExFatReadFile(
     _In_ PCSTR Path,
     _Out_ PULONG Size);
+
+BOOLEAN
+F2fsMount(
+    _In_ PDK_DEVICE Device);
+
+BOOLEAN
+F2fsIsF2fs(VOID);
+
+PVOID
+F2fsReadFile(
+    _In_ PCSTR Path,
+    _Out_ PULONG Size);
