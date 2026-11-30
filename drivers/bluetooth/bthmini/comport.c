@@ -1060,7 +1060,8 @@ BthComSdpDone(
     UNREFERENCED_PARAMETER(Context);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("BTHMINI: %012I64x has no serial port service (0x%08lx)\n", Remote->Address, Status);
+        if (Status != STATUS_NOT_FOUND)
+            DPRINT1("BTHMINI: serial port service lookup on %012I64x failed 0x%08lx\n", Remote->Address, Status);
         return;
     }
     Status = BthComCreatePort(Dev, Remote, RfcommChannel);
