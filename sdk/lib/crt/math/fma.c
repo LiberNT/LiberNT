@@ -75,9 +75,19 @@ double __cdecl fma(double x, double y, double z)
 	}
 	if (nz.e >= ZEROINFNAN) {
 		if (nz.e > ZEROINFNAN) { /* z==0 */
-			double r = x * y + z;
+			double r = x * y;
 			if (!isnan(x) && !isnan(y) && isnan(r)) errno = EDOM;
-			return r;
+			/*
+			 * When the exact product is too small to represent,
+			 * the hardware multiplication rounds it to a zero
+			 * that already carries the sign of the exact result.
+			 * Adding z would lose it: (-0) + (+0) is +0 in the
+			 * default rounding mode, while the correct fma result
+			 * keeps the sign of the exact product.
+			 */
+			if (r == 0.0 && x != 0.0 && y != 0.0 && isfinite(x) && isfinite(y))
+				return r;
+			return r + z;
 		}
 		return z;
 	}
