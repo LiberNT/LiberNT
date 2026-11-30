@@ -33,6 +33,7 @@ list(APPEND SOURCE
     ../crt/system.c
     ../crt/tan.c
     ../crt/wctomb.c
+    nextafter.c
     testlist.c
 )
 
