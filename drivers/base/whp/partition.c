@@ -325,7 +325,7 @@ WhpInstructionGpa(const WHP_PARTITION *Partition, ULONG Linear, PULONG64 Address
 }
 
 static VOID
-WhpCompleteVmxMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
+WhpCompleteMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
 {
     WHP_EXIT_MEMORY *Memory = &Exit->Detail.Memory;
     BOOLEAN Default32 = (Exit->Vp.Cs.Attributes & 0x4000) != 0;
@@ -343,7 +343,7 @@ WhpCompleteVmxMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
             break;
     }
 
-    Length = WhpVmxMmioInstructionLength(Memory->Bytes, Count, Default32);
+    Length = WhpMmioInstructionLength(Memory->Bytes, Count, Default32);
     if (!Length)
     {
         RtlZeroMemory(Memory, sizeof(*Memory));
@@ -467,8 +467,8 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             if (NT_SUCCESS(Status))
             {
                 WHP_EXIT_CONTEXT *Exit = Buffer;
-                if (Partition->Vmx && Exit->Reason == WhpExitMemory)
-                    WhpCompleteVmxMemoryExit(Partition, Exit);
+                if (Exit->Reason == WhpExitMemory && !Exit->Detail.Memory.ByteCount)
+                    WhpCompleteMemoryExit(Partition, Exit);
                 *Written = sizeof(*Exit);
             }
             return Status;

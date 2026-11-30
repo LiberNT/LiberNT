@@ -69,3 +69,5 @@ C_ASSERT(sizeof(WHP_EXIT_MEMORY) == 40);
 C_ASSERT(sizeof(WHP_EXIT_IO) == 96);
 C_ASSERT(FIELD_OFFSET(WHP_EXIT_IO, Rax) == 32);
 C_ASSERT(sizeof(WHP_EXIT_CONTEXT) == 144);
+
+UCHAR WhpMmioInstructionLength(const UCHAR *Bytes, ULONG Count, BOOLEAN Default32);

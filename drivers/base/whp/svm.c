@@ -159,14 +159,20 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
         {
             WHP_EXIT_MEMORY *Memory = &Exit->Detail.Memory;
             Length = Vmcb->InstructionLength;
-            if (!Length || Length > sizeof(Vmcb->InstructionBytes) || (Info & (1ULL << 32)) == 0)
+            /* Guest-page-table accesses are never MMIO. A flat guest
+             * requires no guest page walk, even when exit info omits bit 32. */
+            if ((Info & (1ULL << 33)) ||
+                ((Vmcb->Cr0 & (1ULL << 31)) && !(Info & (1ULL << 32))))
             {
                 Exit->Reason = WhpExitUnsupported;
                 break;
             }
             Exit->Reason = WhpExitMemory;
-            Memory->ByteCount = (UCHAR)Length;
-            RtlCopyMemory(Memory->Bytes, Vmcb->InstructionBytes, Length);
+            if (Length && Length <= sizeof(Vmcb->InstructionBytes))
+            {
+                Memory->ByteCount = (UCHAR)Length;
+                RtlCopyMemory(Memory->Bytes, Vmcb->InstructionBytes, Length);
+            }
             Memory->AccessInfo = ((Info & 16) ? 2 : (Info & 2) ? 1 : 0) |
                                  ((Info & 1) ? 0 : 4);
             Memory->Gpa = Vmcb->ExitInfo2;

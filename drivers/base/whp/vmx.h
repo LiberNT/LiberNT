@@ -31,5 +31,3 @@ BOOLEAN WhpVmxAvailable(VOID);
 WHP_VMX_PAGES *WhpVmxAllocate(VOID);
 NTSTATUS WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
                    WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit);
-
-UCHAR WhpVmxMmioInstructionLength(const UCHAR *Bytes, ULONG Count, BOOLEAN Default32);
