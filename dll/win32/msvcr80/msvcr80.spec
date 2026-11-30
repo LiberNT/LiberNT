@@ -889,8 +889,8 @@
 @ cdecl _mbstowcs_s_l(ptr ptr long str long ptr)
 @ cdecl _mbstrlen(str)
 @ cdecl _mbstrlen_l(str ptr)
-@ stub _mbstrnlen
-@ stub _mbstrnlen_l
+@ cdecl _mbstrnlen(str long)
+@ cdecl _mbstrnlen_l(str long ptr)
 @ cdecl _mbsupr(str)
 @ cdecl _mbsupr_l(str ptr)
 @ cdecl _mbsupr_s(str long)

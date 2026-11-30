@@ -1307,8 +1307,8 @@
 @ cdecl _mbstowcs_s_l(ptr ptr long str long ptr) msvcr120._mbstowcs_s_l
 @ cdecl _mbstrlen(str) msvcr120._mbstrlen
 @ cdecl _mbstrlen_l(str ptr) msvcr120._mbstrlen_l
-@ stub _mbstrnlen
-@ stub _mbstrnlen_l
+@ cdecl _mbstrnlen(str long)
+@ cdecl _mbstrnlen_l(str long ptr)
 @ cdecl _mbtowc_l(ptr str long ptr) msvcr120._mbtowc_l
 @ cdecl _memccpy(ptr ptr long long) msvcr120._memccpy
 @ cdecl _memicmp(str str long) msvcr120._memicmp
