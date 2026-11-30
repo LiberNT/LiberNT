@@ -12,6 +12,7 @@ typedef struct _RDP_CLIENT
 {
     const char *User;
     const char *RoutingUser;
+    const char *Password;
     HANDLE Thread;
     HANDLE Stop;
     HANDLE Connected;
@@ -36,5 +37,6 @@ BOOL RdpTestStart(PRDP_TEST_SETUP Setup);
 VOID RdpTestEnd(PRDP_TEST_SETUP Setup);
 BOOL RdpTestAddUser(PCWSTR Name);
 BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser);
+BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);
 BOOL RdpClientWaitConnected(PRDP_CLIENT Client);
 VOID RdpClientStop(PRDP_CLIENT Client);

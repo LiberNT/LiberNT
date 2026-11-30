@@ -89,6 +89,16 @@ EngpIsConsoleSession(VOID)
 
 static
 BOOLEAN
+EngpUseGraphicsDeviceInSession(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN bEnable);
+
+static
+NTSTATUS
+EngpRegisterDisconnectedGraphicsDevice(VOID);
+
+static
+BOOLEAN
 EngpOwnsConsole(VOID)
 {
     ULONG ConsoleId = RtlGetActiveConsoleId();
@@ -447,6 +457,74 @@ EngpReleaseRemovedGraphicsDevices(VOID)
     }
 
     ASSERT(UserIsEnteredExclusive());
+    UserLeave();
+    EngpReleaseRetiredNotifications();
+    UserEnterExclusive();
+}
+
+PGRAPHICS_DEVICE
+NTAPI
+EngpGetDisconnectedGraphicsDevice(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice;
+
+    if (!NT_SUCCESS(EngpRegisterDisconnectedGraphicsDevice()))
+        return NULL;
+    EngAcquireSemaphore(ghsemGraphicsDeviceList);
+    for (pGraphicsDevice = gpGraphicsDeviceFirst; pGraphicsDevice; pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+    {
+        if (EngpIsDisconnectedGraphicsDevice(pGraphicsDevice))
+            break;
+    }
+    EngReleaseSemaphore(ghsemGraphicsDeviceList);
+    return pGraphicsDevice;
+}
+
+/* A session that gives the console away leaves every display it no longer draws on to the next console session */
+VOID
+NTAPI
+EngpReleaseUnusedGraphicsDevices(VOID)
+{
+    PGRAPHICS_DEVICE pGraphicsDevice, pOther;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!EngpOwnsConsole());
+
+    for (;;)
+    {
+        EngAcquireSemaphore(ghsemGraphicsDeviceList);
+        for (pGraphicsDevice = gpGraphicsDeviceFirst; pGraphicsDevice; pGraphicsDevice = pGraphicsDevice->pNextGraphicsDevice)
+        {
+            if (!EngpIsDisconnectedGraphicsDevice(pGraphicsDevice) &&
+                !(pGraphicsDevice->StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) &&
+                !PDEVOBJ_bGraphicsDeviceInUse(pGraphicsDevice))
+            {
+                break;
+            }
+        }
+        if (pGraphicsDevice)
+        {
+            EngpUnlinkGraphicsDevice(pGraphicsDevice);
+            for (pOther = gpGraphicsDeviceFirst; pOther; pOther = pOther->pNextGraphicsDevice)
+            {
+                if (pOther->pVgaDevice == pGraphicsDevice)
+                    pOther->pVgaDevice = NULL;
+            }
+            if (gpPrimaryGraphicsDevice == pGraphicsDevice)
+                gpPrimaryGraphicsDevice = NULL;
+            if (gpVgaGraphicsDevice == pGraphicsDevice)
+                gpVgaGraphicsDevice = NULL;
+        }
+        EngReleaseSemaphore(ghsemGraphicsDeviceList);
+        if (!pGraphicsDevice)
+            break;
+
+        TRACE("Leaving graphics device %S to the console\n", pGraphicsDevice->szWinDeviceName);
+        if (!EngpUseGraphicsDeviceInSession(pGraphicsDevice->DeviceObject, FALSE))
+            ERR("%S did not let this session go\n", pGraphicsDevice->szNtDeviceName);
+        EngpFreeGraphicsDevice(pGraphicsDevice);
+    }
+
     UserLeave();
     EngpReleaseRetiredNotifications();
     UserEnterExclusive();
@@ -1199,7 +1277,8 @@ EngpReferenceMonitorDevice(
 static
 BOOLEAN
 EngpUseGraphicsDeviceInSession(
-    _In_ PDEVICE_OBJECT DeviceObject)
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN bEnable)
 {
     VIDEO_DEVICE_SESSION_STATUS SessionStatus;
     ULONG ulReturn = 0;
@@ -1208,7 +1287,7 @@ EngpUseGraphicsDeviceInSession(
     if (ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) == NULL)
         return TRUE;
 
-    SessionStatus.bEnable = TRUE;
+    SessionStatus.bEnable = bEnable;
     SessionStatus.bSuccess = FALSE;
     Error = EngDeviceIoControl((HANDLE)DeviceObject,
                                IOCTL_VIDEO_USE_DEVICE_IN_SESSION,
@@ -1263,7 +1342,7 @@ EngpRegisterGraphicsDevice(
         return NULL;
     }
 
-    if (!EngpUseGraphicsDeviceInSession(pDeviceObject))
+    if (!EngpUseGraphicsDeviceInSession(pDeviceObject, TRUE))
     {
         TRACE("%wZ belongs to another session\n", pustrDeviceName);
         ObDereferenceObject(pFileObject);

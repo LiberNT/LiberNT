@@ -755,6 +755,16 @@ NtUserCallTwoParam(
             Ret = IntNotifySessionChange((ULONG)Param1, (ULONG)Param2);
             break;
 
+        case ROS_CONSOLE_ATTACH:
+        case ROS_CONSOLE_DETACH:
+            if (!UserIsLogonProcess(PsGetCurrentProcessId()) || Param1 != PsGetCurrentProcessSessionId())
+            {
+                Ret = ERROR_ACCESS_DENIED;
+                break;
+            }
+            Ret = Routine == ROS_CONSOLE_ATTACH ? UserAttachConsole() : UserDetachConsole();
+            break;
+
         case ROS_TOUCH_REGISTER:
         case ROS_TOUCH_UNREGISTER:
         case ROS_TOUCH_QUERY:

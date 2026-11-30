@@ -491,12 +491,19 @@ RemoteOnlySession(VOID)
 }
 
 static
+BOOL
+IsConsoleSession(VOID)
+{
+    return WTSGetActiveConsoleSessionId() == RemoteSessionId;
+}
+
+static
 DWORD
 ConnectRemote(
     _In_ PWLSESSION Session,
     _In_ PREMOTE_CONSOLE_MESSAGE Message)
 {
-    BOOL bLocked, bRemoteOnly;
+    BOOL bLocked, bRemoteOnly, bConsole;
     LONG lRet;
 
     if (RemoteConnected)
@@ -524,11 +531,12 @@ ConnectRemote(
         return ERROR_ACCESS_DENIED;
     }
     bRemoteOnly = RemoteOnlySession();
-    if (!bRemoteOnly && !FindConsoleDevice())
+    bConsole = !bRemoteOnly && IsConsoleSession();
+    if (bConsole && !FindConsoleDevice())
         return ERROR_GEN_FAILURE;
 
     bLocked = Session->LogonState == STATE_LOCKED || Session->LogonState == STATE_LOCKED_SAS;
-    if (!RemoteLeftSession && !bRemoteOnly)
+    if (!RemoteLeftSession && bConsole)
     {
         NotifyWindows(WTS_CONSOLE_DISCONNECT);
         NotifyServices(WTS_CONSOLE_DISCONNECT, RemoteSessionId);
@@ -554,13 +562,15 @@ ConnectRemote(
         if (lRet != ERROR_SUCCESS)
             ERR("WL: Cannot move the desktop to the remote display: %ld\n", lRet);
     }
+    if (bConsole && lRet == ERROR_SUCCESS)
+    {
+        /* The console gets a session of its own, as on Windows */
+        lRet = (LONG)NtUserCallTwoParam(RemoteSessionId, 0, ROS_CONSOLE_DETACH);
+        if (lRet != ERROR_SUCCESS)
+            ERR("WL: Cannot give the console away: %ld\n", lRet);
+    }
 
     RemoteConnected = TRUE;
-    if (!bRemoteOnly)
-    {
-        DrawConsoleLock(Session);
-        SetTimer(Session->SASWindow, CONSOLE_CLOCK_TIMER, 15000, NULL);
-    }
 
     if (bLocked)
     {
@@ -651,7 +661,7 @@ DisconnectRemote(
 VOID
 EndRemoteOnlySession(VOID)
 {
-    if (!RemoteOnlySession())
+    if (!RemoteOnlySession() && IsConsoleSession())
         return;
     RtlSetThreadIsCritical(FALSE, NULL, FALSE);
     RtlSetProcessIsCritical(FALSE, NULL, FALSE);
@@ -836,6 +846,32 @@ RemoteConsoleThread(
     return 0;
 }
 
+/* A session started while no session has the console is the new console session */
+static
+VOID
+AttachConsole(VOID)
+{
+    LONG lRet = ERROR_BUSY;
+    ULONG Try;
+
+    if (WTSGetActiveConsoleSessionId() != MAXULONG || RemoteOnlySession())
+        return;
+    /* The session that gave the console away may still be releasing its displays */
+    for (Try = 0; Try < 60 && lRet == ERROR_BUSY; Try++)
+    {
+        if (Try)
+            Sleep(500);
+        lRet = (LONG)NtUserCallTwoParam(RemoteSessionId, 0, ROS_CONSOLE_ATTACH);
+    }
+    if (lRet != ERROR_SUCCESS)
+    {
+        ERR("WL: Session %lu cannot take the console: %ld\n", RemoteSessionId, lRet);
+        return;
+    }
+    NotifyWindows(WTS_CONSOLE_CONNECT);
+    NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
+}
+
 BOOL
 StartRemoteConsole(
     _In_ PWLSESSION Session)
@@ -848,6 +884,7 @@ StartRemoteConsole(
     InitializeCriticalSection(&RemotePipeLock);
     RemoteLogonDone = CreateEventW(NULL, TRUE, FALSE, NULL);
     SetRemoteRecord(FALSE, FALSE, 0);
+    AttachConsole();
     hThread = CreateThread(NULL, 0, RemoteConsoleThread, Session, 0, NULL);
     if (!hThread)
         return FALSE;

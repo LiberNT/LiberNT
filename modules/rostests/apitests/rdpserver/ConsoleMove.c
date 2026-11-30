@@ -1,0 +1,137 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Test that the session of the console user moves to a Remote Desktop client and the console gets a new session
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ */
+
+#include <apitest.h>
+#include <winnls.h>
+#include <wtsapi32.h>
+#include "rdpclient.h"
+
+typedef DWORD (WINAPI *ACTIVE_CONSOLE)(VOID);
+typedef BOOL (WINAPI *QUERY_SESSION)(HANDLE, DWORD, WTS_INFO_CLASS, LPWSTR *, DWORD *);
+typedef VOID (WINAPI *FREE_MEMORY)(PVOID);
+
+static ACTIVE_CONSOLE ActiveConsole;
+static QUERY_SESSION QuerySession;
+static FREE_MEMORY FreeMemory;
+
+/* winpr links WTS functions of its own, so the system's are looked up */
+static BOOL
+LoadSessionFunctions(VOID)
+{
+    HMODULE Wtsapi = LoadLibraryW(L"wtsapi32.dll");
+
+    ActiveConsole = (ACTIVE_CONSOLE)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                           "WTSGetActiveConsoleSessionId");
+    if (Wtsapi)
+    {
+        QuerySession = (QUERY_SESSION)(void *)GetProcAddress(Wtsapi, "WTSQuerySessionInformationW");
+        FreeMemory = (FREE_MEMORY)(void *)GetProcAddress(Wtsapi, "WTSFreeMemory");
+    }
+    return ActiveConsole && QuerySession && FreeMemory;
+}
+
+static BOOL
+QueryString(DWORD Session, WTS_INFO_CLASS Class, PWSTR Text, DWORD Count)
+{
+    WCHAR *Value;
+    DWORD Size;
+
+    Text[0] = 0;
+    if (!QuerySession(WTS_CURRENT_SERVER_HANDLE, Session, Class, &Value, &Size))
+        return FALSE;
+    lstrcpynW(Text, Value, Count);
+    FreeMemory(Value);
+    return TRUE;
+}
+
+static DWORD
+QueryNumber(DWORD Session, WTS_INFO_CLASS Class)
+{
+    WCHAR *Value;
+    DWORD Size, Number = MAXDWORD;
+
+    if (!QuerySession(WTS_CURRENT_SERVER_HANDLE, Session, Class, &Value, &Size))
+        return MAXDWORD;
+    if (Size == sizeof(USHORT))
+        Number = *(USHORT *)Value;
+    else if (Size >= sizeof(DWORD))
+        Number = *(DWORD *)Value;
+    FreeMemory(Value);
+    return Number;
+}
+
+static BOOL
+ConsoleMoved(DWORD Console)
+{
+    DWORD Now = ActiveConsole();
+    return Now != Console && Now != MAXDWORD;
+}
+
+START_TEST(ConsoleMove)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Client;
+    char Password[128], User[128];
+    WCHAR Name[128], Station[64];
+    DWORD Console, NewConsole, Wait;
+
+    if (!GetEnvironmentVariableA("RDPTEST_CONSOLE_PASSWORD", Password, sizeof(Password)))
+    {
+        skip("RDPTEST_CONSOLE_PASSWORD does not give the password of the console user\n");
+        return;
+    }
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    Console = ActiveConsole();
+    if (Console == MAXDWORD || !QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) || !Name[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    WideCharToMultiByte(CP_ACP, 0, Name, -1, User, sizeof(User), NULL, NULL);
+    if (!RdpTestStart(&Setup))
+        return;
+
+    RdpClientStartAs(&Client, User, Password);
+    ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", User, Client.Error);
+    if (Client.Alive)
+    {
+        for (Wait = 0; Wait < 300 && !ConsoleMoved(Console); Wait++)
+            Sleep(100);
+        NewConsole = ActiveConsole();
+        ok(NewConsole != Console && NewConsole != MAXDWORD, "the console stayed in session %lu\n", NewConsole);
+        ok(QueryNumber(Console, WTSClientProtocolType) == WTS_PROTOCOL_TYPE_RDP,
+           "session %lu of %s has protocol type %lu\n", Console, User, QueryNumber(Console, WTSClientProtocolType));
+        ok(QueryNumber(Console, WTSConnectState) == WTSActive, "session %lu of %s is in state %lu\n", Console, User,
+           QueryNumber(Console, WTSConnectState));
+        QueryString(Console, WTSWinStationName, Station, ARRAYSIZE(Station));
+        ok(!_wcsnicmp(Station, L"RDP-Tcp#", 8), "session %lu of %s is on station '%ls'\n", Console, User, Station);
+        for (Wait = 0; Wait < 300 && QueryNumber(NewConsole, WTSConnectState) != WTSConnected; Wait++)
+            Sleep(100);
+        ok(QueryNumber(NewConsole, WTSConnectState) == WTSConnected, "the console session %lu is in state %lu\n",
+           NewConsole, QueryNumber(NewConsole, WTSConnectState));
+        ok(QueryString(NewConsole, WTSUserName, Name, ARRAYSIZE(Name)) && !Name[0],
+           "'%ls' is signed in at the console session %lu\n", Name, NewConsole);
+        QueryString(NewConsole, WTSWinStationName, Station, ARRAYSIZE(Station));
+        ok(!_wcsicmp(Station, L"Console"), "the console session %lu is on station '%ls'\n", NewConsole, Station);
+
+        RdpClientStop(&Client);
+        for (Wait = 0; Wait < 300 && QueryNumber(Console, WTSConnectState) != WTSDisconnected; Wait++)
+            Sleep(100);
+        ok(QueryNumber(Console, WTSConnectState) == WTSDisconnected, "session %lu of %s is in state %lu\n", Console,
+           User, QueryNumber(Console, WTSConnectState));
+        ok(ActiveConsole() == NewConsole, "the console went from session %lu to %lu\n", NewConsole, ActiveConsole());
+    }
+    else
+    {
+        RdpClientStop(&Client);
+    }
+    RdpTestEnd(&Setup);
+}
