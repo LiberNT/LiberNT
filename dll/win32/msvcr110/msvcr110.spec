@@ -1765,7 +1765,7 @@
 @ cdecl _ultow(long ptr long)
 @ cdecl _ultow_s(long ptr long long)
 @ cdecl _umask(long)
-@ stub _umask_s
+@ cdecl _umask_s(long ptr)
 @ cdecl _ungetc_nolock(long ptr)
 @ cdecl _ungetch(long)
 @ cdecl _ungetch_nolock(long)

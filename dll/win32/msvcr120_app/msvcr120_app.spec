@@ -1495,7 +1495,7 @@
 @ cdecl _ultow(long ptr long) msvcr120._ultow
 @ cdecl _ultow_s(long ptr long long) msvcr120._ultow_s
 @ cdecl _umask(long) msvcr120._umask
-@ stub _umask_s
+@ cdecl _umask_s(long ptr)
 @ cdecl _ungetc_nolock(long ptr) msvcr120._ungetc_nolock
 @ cdecl _ungetwc_nolock(long ptr) msvcr120._ungetwc_nolock
 @ cdecl _unlink(str) msvcr120._unlink
