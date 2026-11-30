@@ -526,7 +526,8 @@ if(ARCH STREQUAL "arm64")
         kmArm64/KeArm64Profile.c
         kmArm64/RtlArm64Context.c
         kmArm64/RtlArm64UnwindLayout.c
-        kmArm64/KeArm64DpcIpi.c)
+        kmArm64/KeArm64DpcIpi.c
+        kmArm64/UsbXhciArm64DmaMemory.c)
 endif()
 
 if(ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64")
