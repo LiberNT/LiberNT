@@ -886,7 +886,10 @@ CywScanStart(
     {
         Status = CywFilIovarSet(Adapter, "escan", Params, Size);
     }
-    DPRINT("CYW: escan v%u with %lu SSIDs started: %lx\n", Adapter->ScanVersion, SsidCount, Status);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("CYW: escan v%u with %lu SSIDs not started: 0x%08lx\n", Adapter->ScanVersion, SsidCount, Status);
+    else
+        DPRINT("CYW: escan v%u with %lu SSIDs started\n", Adapter->ScanVersion, SsidCount);
 
     CywFree(Params);
 
