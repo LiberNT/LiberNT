@@ -462,6 +462,34 @@ static BOOL search_path(const WCHAR *firstParam, WCHAR **full_path)
     return FALSE;
 }
 
+#ifdef __REACTOS__
+static WCHAR *get_absolute_directory(const WCHAR *path)
+{
+    DWORD attributes = GetFileAttributesW(path);
+    DWORD size, length;
+    WCHAR *directory;
+
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return NULL;
+
+    size = GetFullPathNameW(path, 0, NULL, NULL);
+    if (!size)
+        return NULL;
+
+    directory = malloc(size * sizeof(WCHAR));
+    if (!directory)
+        fatal_string_error(STRING_EXECFAIL, ERROR_OUTOFMEMORY, path);
+
+    length = GetFullPathNameW(path, size, directory, NULL);
+    if (!length || length >= size)
+    {
+        free(directory);
+        return NULL;
+    }
+    return directory;
+}
+#endif
+
 static struct
 {
     SHELLEXECUTEINFOW sei;
@@ -613,6 +641,18 @@ static void parse_command_line( int argc, WCHAR *argv[] )
 
         if (search_path(file, &fullpath)) opts.sei.lpFile = fullpath;
         else opts.sei.lpFile = file;
+#ifdef __REACTOS__
+        if (!opts.sei.lpDirectory && !unix_mode && !progid_open)
+        {
+            WCHAR *directory = get_absolute_directory(opts.sei.lpFile);
+            if (directory)
+            {
+                if (opts.sei.lpFile != file)
+                    free(fullpath);
+                opts.sei.lpFile = directory;
+            }
+        }
+#endif
     }
 }
 
