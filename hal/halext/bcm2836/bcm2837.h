@@ -35,6 +35,8 @@
 /* ------------------------------------------------------------------ */
 /*  ARM-local (QA7) register offsets                                  */
 /* ------------------------------------------------------------------ */
+#define BCM2837_LOCAL_CONTROL               0x00  /* core timer source and step */
+#define BCM2837_LOCAL_PRESCALER             0x08  /* core timer = input * value / 2^31 */
 #define BCM2837_LOCAL_GPU_INT_ROUTING       0x0C  /* [1:0] IRQ core      */
 #define BCM2837_LOCAL_PMU_INT_ROUTING_SET   0x10
 #define BCM2837_LOCAL_PMU_INT_ROUTING_CLR   0x14
