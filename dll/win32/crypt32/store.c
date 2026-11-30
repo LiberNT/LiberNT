@@ -815,8 +815,18 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
             {
                 dwFlags &= ~CERT_SYSTEM_STORE_CURRENT_USER;
                 dwFlags |= CERT_SYSTEM_STORE_LOCAL_MACHINE;
+#ifdef __REACTOS__
+                /* The .LocalMachine physical store is the logical local
+                 * machine store of the same name, not only its .Default
+                 * physical store: the machine AuthRoot physical store of the
+                 * logical Root store is visible through it.
+                 */
+                regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0,
+                 0, dwFlags, pvPara);
+#else
                 regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0,
                  0, dwFlags, pvPara);
+#endif
                 if (regStore)
                 {
                     CertAddStoreToCollection(store, regStore,
