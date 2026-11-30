@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Su&ai tarikh/masa", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "Menyesuaikan pemberitahuan...(&C)", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Lata Window&s", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Jubin Windows Melintang(&H)", ID_SHELL_CMD_TILE_WND_H

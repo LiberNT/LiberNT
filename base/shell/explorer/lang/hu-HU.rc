@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Dátum/idő beállítása", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "É&rtesítések testreszabása...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Ablakok &lépcsőzetes elrendezése", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Ablakok &vízszintes mozaik elrendezése", ID_SHELL_CMD_TILE_WND_H

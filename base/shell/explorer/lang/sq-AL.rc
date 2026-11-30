@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Modifilo daten/Orën", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Modifiko njoftimet...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Shfaq dritaret", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Shfaq dritaret &Horizontalisht", ID_SHELL_CMD_TILE_WND_H

@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Ajustar Data/Hora", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Personalizar Notificações...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&Janelas em Cascata", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Lado a Lado &Horizontalmente", ID_SHELL_CMD_TILE_WND_H
