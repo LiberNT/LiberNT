@@ -10,7 +10,10 @@
 typedef enum
 {
     WhpRax = 0,
+    WhpRcx = 1,
     WhpRsp = 4,
+    WhpRsi = 6,
+    WhpRdi = 7,
     WhpRip = 0x10,
     WhpRflags,
     WhpEs,

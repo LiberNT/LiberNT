@@ -129,3 +129,6 @@ C_ASSERT(sizeof(WHP_SVM_VMCB) == PAGE_SIZE);
 
 VOID WhpSvmLoadState(WHP_SVM_VMCB *Vmcb, const WHP_VP_STATE *State);
 VOID WhpSvmSaveState(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb);
+
+VOID WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
+                      WHP_EXIT_CONTEXT *Exit);
