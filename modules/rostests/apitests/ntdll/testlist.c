@@ -6,6 +6,7 @@ extern void func_ThreadLastSystemCall(void);
 extern void func_NtNotifyChangeKey(void);
 extern void func__i64toa(void);
 extern void func_isascii(void);
+extern void func_isctype(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
@@ -292,6 +293,7 @@ const struct test winetest_testlist[] =
     // CRT tests from ../crt
     { "_i64toa", func__i64toa },
     { "isascii", func_isascii },
+    { "isctype", func_isctype },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
