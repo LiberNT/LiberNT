@@ -1308,9 +1308,10 @@ FltOpenVolume(
     _Out_ PHANDLE VolumeHandle,
     _Outptr_opt_ PFILE_OBJECT *VolumeFileObject)
 {
-    PFLT_VOLUME Volume;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
     PFILE_OBJECT FileObject;
-    PDEVICE_OBJECT DeviceObject;
+    PFLT_VOLUME Volume;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1324,24 +1325,32 @@ FltOpenVolume(
         return STATUS_FLT_VOLUME_NOT_FOUND;
     }
 
-    Status = IoGetDeviceObjectPointer(&Volume->DeviceName,
-                                      FILE_READ_ATTRIBUTES,
-                                      &FileObject,
-                                      &DeviceObject);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    Status = ObOpenObjectByPointer(FileObject,
-                                   OBJ_KERNEL_HANDLE,
-                                   NULL,
-                                   FILE_READ_ATTRIBUTES,
-                                   NULL,
-                                   KernelMode,
-                                   VolumeHandle);
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Volume->DeviceName,
+                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE,
+                               NULL,
+                               NULL);
+    Status = FltCreateFileEx(Instance->Filter,
+                             Instance,
+                             VolumeHandle,
+                             &FileObject,
+                             SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                             &ObjectAttributes,
+                             &IoStatus,
+                             NULL,
+                             0,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             FILE_OPEN,
+                             FILE_SYNCHRONOUS_IO_NONALERT,
+                             NULL,
+                             0,
+                             IO_IGNORE_SHARE_ACCESS_CHECK);
     if (!NT_SUCCESS(Status))
     {
-        ObDereferenceObject(FileObject);
+        *VolumeHandle = NULL;
         return Status;
     }
+    ASSERT(*VolumeHandle != NULL && FileObject != NULL);
 
     if (VolumeFileObject != NULL)
     {
