@@ -33,8 +33,7 @@ DxgkChildPollsThroughDetectControl(
 
 BOOLEAN
 DxgkChildConnectionFromStatusQuery(
-    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness,
-    _In_ BOOLEAN ReportsConnectionChanges);
+    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness);
 
 typedef struct _DXGK_CHILD_CONNECTION_RECORD
 {

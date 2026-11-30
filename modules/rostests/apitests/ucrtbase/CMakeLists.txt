@@ -13,34 +13,58 @@ list(APPEND SOURCE
     C99Math.c
     cbrt.c
     ../crt/_finite.c
+    fmod_special.c
     ../crt/_isnan.c
     ../crt/_wsystem.c
     ../crt/acos.c
     ../crt/asin.c
+    logb.c
+    acosh_boundaries.c
     ../crt/atan.c
     expm1.c
     ../crt/ceil.c
+    nearbyint.c
+    copysign_special.c
     ../crt/cos.c
+    minmax.c
+    erf_special.c
     ../crt/exp.c
+    exp2_range.c
     hypot.c
+    hypotf_range.c
     ../crt/frexp.c
     ../crt/log2.c
+    pow_special.c
     ../crt/ldexp.c
     ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
+    modff_split.c
     log1p.c
+    modf.c
+    lround_boundary.c
     ../crt/round.c
+    scalbn.c
+    remquo.c
     ../crt/setjmp.c
     rint.c
     ../crt/sin.c
+    cosh_range.c
     remainder.c
+    sinh_range.c
     ../crt/sqrt.c
+    fdim.c
     ../crt/system.c
+    ilogb.c
+    tanh_boundaries.c
     ../crt/tan.c
+    round_mode.c
     trunc.c
+    atanh_negative.c
     ../crt/wctomb.c
+    asinh_range.c
     nextafter.c
+    atan2_quadrants.c
     testlist.c
 )
 

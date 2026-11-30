@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "התאם תאריך/שעה", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "התאם הודעות...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "חלונות מדורגים", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "הצג חלונות מוערמים", ID_SHELL_CMD_TILE_WND_H

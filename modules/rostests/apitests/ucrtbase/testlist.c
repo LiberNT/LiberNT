@@ -6,35 +6,59 @@
 extern void func_C99Math(void);
 extern void func_cbrt(void);
 extern void func__finite(void);
+extern void func_fmod_special(void);
 extern void func__isnan(void);
 extern void func__wsystem(void);
 extern void func_acos(void);
 extern void func_asin(void);
+extern void func_logb(void);
+extern void func_acosh_boundaries(void);
 extern void func_atan(void);
 extern void func_expm1(void);
 extern void func_ceil(void);
+extern void func_nearbyint(void);
+extern void func_copysign_special(void);
 extern void func_cos(void);
+extern void func_minmax(void);
+extern void func_erf_special(void);
 extern void func_exp(void);
+extern void func_exp2_range(void);
 extern void func_hypot(void);
+extern void func_hypotf_range(void);
 extern void func_frexp(void);
 extern void func_log2(void);
+extern void func_pow_special(void);
 extern void func_log2_special_values(void);
 extern void func_ldexp(void);
 extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
+extern void func_modff_split(void);
 extern void func_log1p(void);
+extern void func_modf(void);
+extern void func_lround_boundary(void);
 extern void func_round(void);
+extern void func_scalbn(void);
+extern void func_remquo(void);
 extern void func_setjmp(void);
 extern void func_rint(void);
 extern void func_sin(void);
+extern void func_cosh_range(void);
 extern void func_remainder(void);
+extern void func_sinh_range(void);
 extern void func_sqrt(void);
+extern void func_fdim(void);
 extern void func_system(void);
+extern void func_ilogb(void);
+extern void func_tanh_boundaries(void);
 extern void func_tan(void);
+extern void func_round_mode(void);
 extern void func_trunc(void);
+extern void func_atanh_negative(void);
 extern void func_wctomb(void);
+extern void func_asinh_range(void);
 extern void func_nextafter(void);
+extern void func_atan2_quadrants(void);
 
 
 const struct test winetest_testlist[] =
@@ -42,35 +66,59 @@ const struct test winetest_testlist[] =
     { "C99Math", func_C99Math },
     { "cbrt", func_cbrt },
     { "_finite", func__finite },
+    { "fmod_special", func_fmod_special },
     { "_isnan", func__isnan },
     { "_wsystem", func__wsystem },
     { "acos", func_acos },
     { "asin", func_asin },
+    { "logb", func_logb },
+    { "acosh_boundaries", func_acosh_boundaries },
     { "atan", func_atan },
     { "expm1", func_expm1 },
     { "ceil", func_ceil },
+    { "nearbyint", func_nearbyint },
+    { "copysign_special", func_copysign_special },
     { "cos", func_cos },
+    { "minmax", func_minmax },
+    { "erf_special", func_erf_special },
     { "exp", func_exp },
+    { "exp2_range", func_exp2_range },
     { "hypot", func_hypot },
+    { "hypotf_range", func_hypotf_range },
     { "frexp", func_frexp },
     { "log2", func_log2 },
+    { "pow_special", func_pow_special },
     { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },
     { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
+    { "modff_split", func_modff_split },
     { "log1p", func_log1p },
+    { "modf", func_modf },
+    { "lround_boundary", func_lround_boundary },
     { "round", func_round },
+    { "scalbn", func_scalbn },
+    { "remquo", func_remquo },
     { "setjmp", func_setjmp },
     { "rint", func_rint },
     { "sin", func_sin },
+    { "cosh_range", func_cosh_range },
     { "remainder", func_remainder },
+    { "sinh_range", func_sinh_range },
     { "sqrt", func_sqrt },
+    { "fdim", func_fdim },
     { "system", func_system },
+    { "ilogb", func_ilogb },
+    { "tanh_boundaries", func_tanh_boundaries },
     { "tan", func_tan },
+    { "round_mode", func_round_mode },
     { "trunc", func_trunc },
+    { "atanh_negative", func_atanh_negative },
     { "wctomb", func_wctomb },
+    { "asinh_range", func_asinh_range },
     { "nextafter", func_nextafter },
+    { "atan2_quadrants", func_atan2_quadrants },
 
     { 0, 0 }
 };

@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Modifica Data/Ora", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Personalizza Notifiche...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Finestre a cascata", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Affianca Finestre &Orizzontalmente", ID_SHELL_CMD_TILE_WND_H

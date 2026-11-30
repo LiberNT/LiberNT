@@ -36,6 +36,7 @@ typedef struct _INTERFACE
     PVOID InterfaceDereference;
 } INTERFACE, *PINTERFACE;
 
+#define NTHALAPI
 #define PagedPool 1
 #define PLUGPLAY_REGKEY_DEVICE 1
 

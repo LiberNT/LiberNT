@@ -15,7 +15,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "現在日時の修正(&A)", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "通知をカスタマイズ(&C)...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "重ねて表示(&S)", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "ウィンドウを上下に並べて表示(&H)", ID_SHELL_CMD_TILE_WND_H

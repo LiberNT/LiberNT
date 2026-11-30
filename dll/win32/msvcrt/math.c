@@ -430,6 +430,26 @@ double CDECL MSVCRT_exp( double x )
 
 extern short CDECL _dclass(double x);
 
+double CDECL MSVCRT_frexp( double x, int *exp )
+{
+    short classify = _dclass( x );
+
+    if (classify == FP_ZERO)
+    {
+        *exp = 0;
+        return 0.0;
+    }
+
+    if (classify == FP_INFINITE || classify == FP_NAN)
+    {
+        *exp = -1;
+        *_errno() = EDOM;
+        return classify == FP_NAN ? x : ret_nan( FALSE );
+    }
+
+    return frexp( x, exp );
+}
+
 static BOOL sqrt_validate( double *x, BOOL update_sw )
 {
     short c = _dclass(*x);

@@ -55,7 +55,7 @@ PciPdoIoBarReachable(
     ULONG AddressSpace = 1;
 
     BusAddress.QuadPart = (LONGLONG)Base;
-    return HalTranslateBusAddress(PCIBus, BusNumber, BusAddress, &AddressSpace, &Translated);
+    return HalTranslateBusAddress(PCIBus, BusNumber, BusAddress, &AddressSpace, &Translated) && AddressSpace == 1;
 }
 
 #if defined(_M_ARM64)
@@ -3211,7 +3211,7 @@ PdoQueryResourceRequirements(
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
                 IoMax = 0xFFFFFFFF;
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode)
+            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
             {
                 ULONG IoLength = IoLimitFull - IoBaseFull + 1;
 
@@ -3605,7 +3605,7 @@ PdoQueryResources(
                 IoBaseFull |= ((ULONG)PciConfig.u.type1.IOBaseUpper16 << 16);
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode)
+            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
                 ResCount++;
         }
         {
@@ -3834,7 +3834,7 @@ PdoQueryResources(
                 IoBaseFull |= ((ULONG)PciConfig.u.type1.IOBaseUpper16 << 16);
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode)
+            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
             {
                 Descriptor->Type = CmResourceTypePort;
                 Descriptor->ShareDisposition = CmResourceShareDeviceExclusive;

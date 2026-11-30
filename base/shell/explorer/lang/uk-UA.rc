@@ -17,7 +17,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Налаштування дати та часу", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "Н&алаштування сповіщень...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "Вікна &каскадом", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Вікна &горизонтально", ID_SHELL_CMD_TILE_WND_H

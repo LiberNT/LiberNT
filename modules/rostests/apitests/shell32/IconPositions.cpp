@@ -245,8 +245,10 @@ static void TestFolderViews(void)
     RemoveDirectoryW(szDir);
 }
 
-static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl)
+static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl, BOOL *valid = NULL)
 {
+    if (valid)
+        *valid = FALSE;
     *ppidl = NULL;
     int count = 0;
     if (FAILED(pfv->ItemCount(SVGIO_ALLVIEW, &count)))
@@ -256,18 +258,33 @@ static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, P
     {
         PITEMID_CHILD pidl = NULL;
         if (FAILED(pfv->Item(i, &pidl)) || !pidl)
+        {
+            CoTaskMemFree(pidl);
+            if (valid)
+                return FALSE;
             continue;
+        }
         STRRET sr;
         WCHAR szName[MAX_PATH];
-        if (SUCCEEDED(psf->GetDisplayNameOf(pidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr)) &&
-            SUCCEEDED(StrRetToBufW(&sr, pidl, szName, _countof(szName))) &&
-            !lstrcmpiW(szName, pszName))
+        HRESULT hr = psf->GetDisplayNameOf(pidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr);
+        if (SUCCEEDED(hr))
+            hr = StrRetToBufW(&sr, pidl, szName, _countof(szName));
+        if (FAILED(hr) && valid)
+        {
+            CoTaskMemFree(pidl);
+            return FALSE;
+        }
+        if (SUCCEEDED(hr) && !lstrcmpiW(szName, pszName))
         {
             *ppidl = pidl;
+            if (valid)
+                *valid = TRUE;
             return TRUE;
         }
         CoTaskMemFree(pidl);
     }
+    if (valid)
+        *valid = TRUE;
     return FALSE;
 }
 
@@ -523,6 +540,184 @@ static void TestDesktopDisplays(void)
            DESKTOP_ITEM, wine_dbgstr_point(&target), pt.x, pt.y, wine_dbgstr_rect(&rcList));
     }
     DeleteTestFile(szPath);
+}
+
+static BOOL WaitDesktopRename(IFolderView *view, IShellFolder *desktop, LPCWSTR oldName,
+                              LPCWSTR newName, BOOL wantOld, BOOL wantNew)
+{
+    BOOL oldFound = FALSE, newFound = FALSE, validOld = FALSE, validNew = FALSE;
+    DWORD start = GetTickCount();
+    do
+    {
+        CComHeapPtr<ITEMID_CHILD> oldPidl, newPidl;
+        oldFound = FindViewItem(view, desktop, oldName, &oldPidl, &validOld);
+        newFound = FindViewItem(view, desktop, newName, &newPidl, &validNew);
+        if (validOld && validNew && oldFound == wantOld && newFound == wantNew)
+            return TRUE;
+        Sleep(100);
+    } while (GetTickCount() - start < 10000);
+    trace("Desktop view old=%d new=%d valid=%d/%d, expected=%d/%d\n",
+          oldFound, newFound, validOld, validNew, wantOld, wantNew);
+    return FALSE;
+}
+
+static void RemoveOwnedDesktopFile(LPCWSTR path, const BY_HANDLE_FILE_INFORMATION *identity)
+{
+    HANDLE file = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        ok(error == ERROR_FILE_NOT_FOUND, "Cannot open cleanup path: %lu\n", error);
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION current;
+    BOOL got = GetFileInformationByHandle(file, &current);
+    DWORD error = got ? ERROR_SUCCESS : GetLastError();
+    ok(got, "Cannot identify cleanup path: %lu\n", error);
+    BOOL same = got && current.dwVolumeSerialNumber == identity->dwVolumeSerialNumber &&
+                current.nFileIndexHigh == identity->nFileIndexHigh && current.nFileIndexLow == identity->nFileIndexLow;
+    if (got)
+        ok(same, "Cleanup path refers to a different file\n");
+    if (same)
+    {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        BOOL removed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        error = removed ? ERROR_SUCCESS : GetLastError();
+        ok(removed, "Cannot remove own test file: %lu\n", error);
+    }
+    CloseHandle(file);
+}
+
+static void TestDesktopRename(void)
+{
+    CComPtr<IShellWindows> windows;
+    CComPtr<IDispatch> dispatch;
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    HRESULT hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
+                                  IID_PPV_ARG(IShellWindows, &windows));
+    if (FAILED(hr) || !windows)
+    {
+        skip("No shell windows (0x%lx)\n", hr);
+        return;
+    }
+    VARIANT location, root;
+    V_VT(&location) = VT_I4;
+    V_I4(&location) = CSIDL_DESKTOP;
+    VariantInit(&root);
+    long hwnd = 0;
+    hr = windows->FindWindowSW(&location, &root, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &dispatch);
+    if (hr == S_OK && dispatch)
+        hr = ViewFromDispatch(dispatch, &view);
+    if (hr != S_OK || !view || FAILED(SHGetDesktopFolder(&desktop)) || !desktop)
+    {
+        skip("No desktop folder view (0x%lx)\n", hr);
+        return;
+    }
+
+    WCHAR dir[MAX_PATH], expected[MAX_PATH], oldName[80], newName[80], oldPath[MAX_PATH], newPath[MAX_PATH];
+    DWORD length = GetEnvironmentVariableW(L"USERPROFILE", expected, _countof(expected));
+    if (!length || length >= _countof(expected) || FAILED(StringCchCatW(expected, _countof(expected), L"\\Desktop")) ||
+        FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dir)) ||
+        lstrcmpiW(expected, dir) || PathIsUNCW(dir) || dir[1] != L':' || dir[2] != L'\\')
+    {
+        skip("Desktop is not the ordinary local user profile Desktop\n");
+        return;
+    }
+    WCHAR rootPath[] = {dir[0], L':', L'\\', 0};
+    if (GetDriveTypeW(rootPath) != DRIVE_FIXED)
+    {
+        skip("Desktop is not on a fixed local drive\n");
+        return;
+    }
+    GUID id;
+    WCHAR guid[40];
+    hr = CoCreateGuid(&id);
+    if (FAILED(hr) || !StringFromGUID2(id, guid, _countof(guid)) ||
+        FAILED(StringCchPrintfW(oldName, _countof(oldName), L"rename-%s-old.txt", guid)) ||
+        FAILED(StringCchPrintfW(newName, _countof(newName), L"rename-%s-new.txt", guid)) ||
+        FAILED(StringCchPrintfW(oldPath, _countof(oldPath), L"%s\\%s", dir, oldName)) ||
+        FAILED(StringCchPrintfW(newPath, _countof(newPath), L"%s\\%s", dir, newName)))
+    {
+        ok(FALSE, "Cannot construct unique desktop paths (0x%lx)\n", hr);
+        return;
+    }
+    trace("Desktop rename %S -> %S\n", oldName, newName);
+    DWORD attrs = GetFileAttributesW(newPath);
+    if (attrs != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
+    {
+        ok(FALSE, "Destination is not absent (%lu, error %lu)\n", attrs, GetLastError());
+        return;
+    }
+    HANDLE file = CreateFileW(oldPath, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        ok(FALSE, "Create old file failed: %lu\n", GetLastError());
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION identity;
+    if (!GetFileInformationByHandle(file, &identity))
+    {
+        ok(FALSE, "Cannot identify created file: %lu\n", GetLastError());
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        BOOL removed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        DWORD error = removed ? ERROR_SUCCESS : GetLastError();
+        ok(removed, "Cannot remove created file: %lu\n", error);
+        CloseHandle(file);
+        return;
+    }
+    CloseHandle(file);
+    BOOL observed = WaitDesktopRename(view, desktop, oldName, newName, TRUE, FALSE);
+    ok(observed, "Created old file did not appear alone in the live desktop view\n");
+    if (observed)
+    {
+        BOOL moved = MoveFileW(oldPath, newPath);
+        DWORD moveError = moved ? ERROR_SUCCESS : GetLastError();
+        ok(moved, "MoveFileW failed: %lu\n", moveError);
+        if (moved)
+        {
+            DWORD oldAttrs = GetFileAttributesW(oldPath);
+            DWORD oldError = oldAttrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+            HANDLE renamed = CreateFileW(newPath, FILE_READ_ATTRIBUTES,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         NULL, OPEN_EXISTING, 0, NULL);
+            DWORD openError = renamed == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+            ok(oldAttrs == INVALID_FILE_ATTRIBUTES && oldError == ERROR_FILE_NOT_FOUND,
+               "Old file still exists or check failed: %lu, error %lu\n", oldAttrs, oldError);
+            ok(renamed != INVALID_HANDLE_VALUE, "Cannot open renamed file: %lu\n", openError);
+            if (renamed != INVALID_HANDLE_VALUE)
+            {
+                BY_HANDLE_FILE_INFORMATION newIdentity;
+                BOOL got = GetFileInformationByHandle(renamed, &newIdentity);
+                DWORD error = got ? ERROR_SUCCESS : GetLastError();
+                ok(got, "Cannot identify renamed file: %lu\n", error);
+                if (got)
+                    ok(newIdentity.dwVolumeSerialNumber == identity.dwVolumeSerialNumber &&
+                       newIdentity.nFileIndexHigh == identity.nFileIndexHigh &&
+                       newIdentity.nFileIndexLow == identity.nFileIndexLow,
+                       "Renamed path does not refer to the created file\n");
+                CloseHandle(renamed);
+            }
+            ok(WaitDesktopRename(view, desktop, oldName, newName, FALSE, TRUE),
+               "Live desktop view did not update the renamed file\n");
+        }
+    }
+    RemoveOwnedDesktopFile(oldPath, &identity);
+    RemoveOwnedDesktopFile(newPath, &identity);
+}
+
+START_TEST(DesktopRename)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        TestDesktopRename();
+        CoUninitialize();
+    }
 }
 
 START_TEST(IconPositions)
