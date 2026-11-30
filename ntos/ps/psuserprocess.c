@@ -665,13 +665,8 @@ PspApplyCreateAttributes(
 
     if (Attributes->HasProtection)
     {
-        /*
-         * A protected process is closed to everything that is not at least
-         * as trusted, so only something trusted may ask for one.
-         */
-        if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
-            return STATUS_PRIVILEGE_NOT_HELD;
-
+        if (Attributes->Protection.Type == PsProtectedTypeProtectedLight)
+            PspStoreMitigationPolicy(Process, PSP_SIGNATURE_POLICY, 0x1);
         Process->Protection = Attributes->Protection;
     }
 
@@ -1504,6 +1499,9 @@ NtCreateUserProcess(
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Attributes.ImageName == NULL) return STATUS_INVALID_PARAMETER;
+    if (Attributes.HasProtection && !SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
+        return STATUS_PRIVILEGE_NOT_HELD;
+
 
     Status = PspOpenImageSection(Attributes.ImageName,
                                  Info.InitState.AdditionalFileAccess,
@@ -1545,6 +1543,20 @@ NtCreateUserProcess(
         ObDereferenceObject(Section);
         ZwClose(FileHandle);
         return Status;
+    }
+
+    if (Attributes.HasProtection && Attributes.Protection.Type == PsProtectedTypeProtectedLight)
+    {
+        /* The native loader and the executable are both present before the initial thread. */
+        Status = MmVerifyProtectedProcessImage(Section);
+        if (NT_SUCCESS(Status))
+            Status = MmVerifyProtectedProcessImage(PspSystemDllSection);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Section);
+            ZwClose(FileHandle);
+            return Status;
+        }
     }
 
     if (Attributes.HandleList != NULL)

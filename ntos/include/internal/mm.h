@@ -240,6 +240,10 @@ MiInitializeKernelVaLayout(
     _In_ const LOADER_PARAMETER_BLOCK* LoaderBlock);
 
 NTSTATUS
+MmVerifyProtectedProcessImage(
+    _In_ PVOID SectionObject);
+
+NTSTATUS
 MiValidateImageSigningPolicy(
     _In_ PEPROCESS Process,
     _In_ PFILE_OBJECT FileObject,
