@@ -194,6 +194,7 @@ extern void func_WindowStationAttributes(void);
 extern void func_WindowStationSecurity(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_CallWindowProc(void);
+extern void func_WindowCreateTerminate(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
@@ -391,6 +392,7 @@ const struct test winetest_testlist[] =
     { "WindowStationSecurity", func_WindowStationSecurity },
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "CallWindowProc", func_CallWindowProc },
+    { "WindowCreateTerminate", func_WindowCreateTerminate },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }

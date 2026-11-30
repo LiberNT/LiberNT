@@ -2103,6 +2103,41 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
 #undef IS_DEFAULT
 }
 
+#if DBG
+static
+VOID
+IntTestPauseWindowCreate(VOID)
+{
+    WCHAR Buffer[80];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Arrived, Release;
+    LARGE_INTEGER Timeout;
+    ULONG ThreadId = HandleToUlong(PsGetCurrentThreadId());
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTWindowCreateArrived-%lu", ThreadId)))
+        return;
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Arrived, EVENT_MODIFY_STATE, &Attributes)))
+        return;
+    if (NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTWindowCreateRelease-%lu", ThreadId)))
+    {
+        RtlInitUnicodeString(&Name, Buffer);
+        if (NT_SUCCESS(ZwOpenEvent(&Release, SYNCHRONIZE, &Attributes)))
+        {
+            ZwSetEvent(Arrived, NULL);
+            Timeout.QuadPart = -600000000LL;
+            ZwWaitForSingleObject(Release, FALSE, &Timeout);
+            ZwClose(Release);
+        }
+    }
+    ZwClose(Arrived);
+}
+#else
+#define IntTestPauseWindowCreate() ((VOID)0)
+#endif
+
 /* Allocates and initializes a window */
 PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
                               PLARGE_STRING WindowName,
@@ -2173,6 +2208,10 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    {
       goto AllocError;
    }
+
+   InitializeListHead(&pWnd->PropListHead);
+   pWnd->PropListItems = 0;
+   IntTestPauseWindowCreate();
 
    TRACE("Created window object with handle %p\n", hWnd);
 
@@ -2359,9 +2398,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
          UserAddCallProcToClass(pWnd->pcls, CallProc);
       }
    }
-
-   InitializeListHead(&pWnd->PropListHead);
-   pWnd->PropListItems = 0;
 
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
