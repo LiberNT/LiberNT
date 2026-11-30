@@ -3012,6 +3012,7 @@ size_t CDECL wcslen(const wchar_t *str)
 /*********************************************************************
  *              wcsstr (MSVCRT.@)
  */
+/* TODO: Use the shared CRT wcsstr (sdk/lib/crt/wstring/wcsstr.c) instead of this second copy */
 wchar_t* CDECL wcsstr(const wchar_t *str, const wchar_t *sub)
 {
     if(!*sub)
