@@ -80,6 +80,22 @@ PDRIVER_OBJECT HalpDriverObject;
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+BOOLEAN
+NTAPI
+HalpPnpGetFdtNode(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PULONG Node,
+    _Out_ PULONG Bus)
+{
+    PPDO_EXTENSION PdoExtension = DeviceObject->DeviceExtension;
+
+    if (!PdoExtension || PdoExtension->ExtensionType != PdoExtensionType || PdoExtension->PdoType != FdtPdo)
+        return FALSE;
+    *Node = PdoExtension->FdtNode;
+    *Bus = PdoExtension->FdtParent;
+    return TRUE;
+}
+
 static
 PLONG
 HalpGetInterfaceReferenceCount(
