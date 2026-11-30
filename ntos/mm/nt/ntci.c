@@ -166,17 +166,18 @@ MiVerifyImageSigning(
 
 NTSTATUS
 MiValidateImageSigningPolicy(
+    _In_ PEPROCESS Process,
     _In_ PFILE_OBJECT FileObject,
     _Inout_ PLONG SigningState)
 {
-    ULONG Policy = PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), PSP_SIGNATURE_POLICY);
+    ULONG Policy = PsGetProcessMitigationPolicyFlags(Process, PSP_SIGNATURE_POLICY);
     BOOLEAN Verified;
     NTSTATUS Status;
     LONG State;
 
     PAGED_CODE();
 
-    if (!(Policy & 9) || ExGetPreviousMode() != UserMode)
+    if (!(Policy & 9))
         return STATUS_SUCCESS;
 
     State = InterlockedCompareExchange(SigningState, MI_IMAGE_SIGNING_UNKNOWN, MI_IMAGE_SIGNING_UNKNOWN);
