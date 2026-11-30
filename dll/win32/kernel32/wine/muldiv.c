@@ -26,27 +26,36 @@ MulDiv(INT nNumber,
        INT nNumerator,
        INT nDenominator)
 {
-    LARGE_INTEGER Result;
+    ULARGE_INTEGER Result;
+    ULONG Number;
+    ULONG Numerator;
+    ULONG Denominator;
     LONG Negative;
  
     /* Find out if this will be a negative result */
     Negative = nNumber ^ nNumerator ^ nDenominator;
  
+    if ((nNumber == -2147483647 - 1 && nNumerator != 0) ||
+        (nNumerator == -2147483647 - 1 && nNumber != 0))
+    {
+        return -1;
+    }
+
     /* Turn all the parameters into absolute values */
-    if (nNumber < 0) nNumber *= -1;
-    if (nNumerator < 0) nNumerator *= -1;
-    if (nDenominator < 0) nDenominator *= -1;
+    Number = nNumber < 0 ? 0UL - (ULONG)nNumber : (ULONG)nNumber;
+    Numerator = nNumerator < 0 ? 0UL - (ULONG)nNumerator : (ULONG)nNumerator;
+    Denominator = nDenominator < 0 ? 0UL - (ULONG)nDenominator : (ULONG)nDenominator;
  
     /* Calculate the result */
-    Result.QuadPart = Int32x32To64(nNumber, nNumerator) + (nDenominator / 2);
+    Result.QuadPart = UInt32x32To64(Number, Numerator) + (Denominator / 2);
  
     /* Now check for overflow */
-    if (nDenominator > Result.HighPart)
+    if (Denominator > Result.HighPart)
     {
         /* Divide the product to get the quotient and remainder */
-        Result.LowPart = RtlEnlargedUnsignedDivide(*(PULARGE_INTEGER)&Result,
-                                                   (ULONG)nDenominator,
-                                                   (PULONG)&Result.HighPart);
+        Result.LowPart = RtlEnlargedUnsignedDivide(Result,
+                                                   Denominator,
+                                                   &Result.HighPart);
  
         /* Do the sign changes */
         if ((LONG)Result.LowPart >= 0)
