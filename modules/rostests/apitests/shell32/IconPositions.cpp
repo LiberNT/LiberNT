@@ -671,6 +671,7 @@ static void TestDesktopRename(void)
     }
     CloseHandle(file);
     BOOL observed = WaitDesktopRename(view, desktop, oldName, newName, TRUE, FALSE);
+    BOOL renamedVisible = FALSE;
     ok(observed, "Created old file did not appear alone in the live desktop view\n");
     if (observed)
     {
@@ -701,12 +702,21 @@ static void TestDesktopRename(void)
                        "Renamed path does not refer to the created file\n");
                 CloseHandle(renamed);
             }
-            ok(WaitDesktopRename(view, desktop, oldName, newName, FALSE, TRUE),
-               "Live desktop view did not update the renamed file\n");
+            renamedVisible = WaitDesktopRename(view, desktop, oldName, newName, FALSE, TRUE);
+            ok(renamedVisible, "Live desktop view did not update the renamed file\n");
         }
     }
     RemoveOwnedDesktopFile(oldPath, &identity);
     RemoveOwnedDesktopFile(newPath, &identity);
+    if (renamedVisible)
+    {
+        attrs = GetFileAttributesW(newPath);
+        DWORD error = attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+        ok(attrs == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+           "Deleted file remains or check failed: %lu, error %lu\n", attrs, error);
+        ok(WaitDesktopRename(view, desktop, oldName, newName, FALSE, FALSE),
+           "Live desktop view did not remove the deleted file\n");
+    }
 }
 
 START_TEST(DesktopRename)
