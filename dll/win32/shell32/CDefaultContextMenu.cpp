@@ -849,6 +849,7 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
 
                 if ((res == ERROR_SUCCESS && *wszDispVerb) ||
                     (idVerbRes && LoadStringW(shell32_hInstance, idVerbRes, wszDispVerb, _countof(wszDispVerb))) ||
+                    SUCCEEDED(SHELL_GetExplorerCommandTitle(hkVerb, m_pDataObj, m_pidlFolder, wszDispVerb, _countof(wszDispVerb))) ||
                     SUCCEEDED(GetFriendlyVerb(info.Verb, wszDispVerb, _countof(wszDispVerb))))
                 {
                     mii.dwTypeData = wszDispVerb;

@@ -772,6 +772,12 @@ BEGIN
     IDS_RENAME "Rename" //FIXME: 2nd: This must be changed to &M for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_RENAME. This will free &R for P&roperties.
     IDS_PASTE "Paste" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
     IDS_EJECT "Eject"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT_VERB "Mount"
+    IDS_MOUNT_ERROR_TITLE "Couldn't Mount File"
+    IDS_MOUNT_ERROR_TEXT "Sorry, there was a problem mounting the file."
+    IDS_VHDFILE "Disk Image File"
+    IDS_MOUNT_NO_VOLUME_TEXT "The disk image was mounted, but it has no volume with a drive letter. Use Disk Management to initialize the disk or to assign a drive letter to its volumes."
     IDS_DISCONNECT "Disconnect"
     IDS_OPENFILELOCATION "Open f&ile location"
     IDS_SENDTO_MENU "Se&nd To"
