@@ -11,11 +11,13 @@
 /* Add handlers here for subcommands */
 static HandlerProc DismountMain;
 static HandlerProc DiskFreeMain;
+static HandlerProc ListMain;
 static HandlerItem HandlersList[] =
 {
     /* Proc, name, help */
     { DismountMain, _T("dismount"), _T("Dismounts a volume") },
     { DiskFreeMain, _T("diskfree"), _T("Prints free space on a volume") },
+    { ListMain, _T("list"), _T("Lists volumes") },
 };
 
 static int
@@ -113,6 +115,92 @@ PrintUsage(const TCHAR * Command)
 {
     PrintDefaultUsage(_T(" VOLUME "), Command, (HandlerItem *)&HandlersList,
                       (sizeof(HandlersList) / sizeof(HandlersList[0])));
+}
+
+static int
+ListMain(int argc, const TCHAR *argv[])
+{
+    TCHAR VolumeName[MAX_PATH];
+    TCHAR MountPoints[2048];
+    DWORD MountPointsLen;
+    DWORD Error;
+    HANDLE FindHandle;
+    PTCHAR MountPoint;
+    PTCHAR MountPointsBuffer;
+    int Ret;
+
+    FindHandle = FindFirstVolume(VolumeName, MAX_PATH);
+    if (FindHandle == INVALID_HANDLE_VALUE)
+    {
+        return PrintErrorMessage(GetLastError());
+    }
+
+    _ftprintf(stdout, _T("Possible volumes and current mount points are:\n"));
+
+    Ret = 0;
+    for (;;)
+    {
+        _ftprintf(stdout, _T("\n%s\n"), VolumeName);
+
+        MountPointsBuffer = MountPoints;
+        if (!GetVolumePathNamesForVolumeName(VolumeName, MountPointsBuffer,
+                                             ARRAYSIZE(MountPoints), &MountPointsLen))
+        {
+            Error = GetLastError();
+            if (Error != ERROR_MORE_DATA)
+            {
+                Ret = PrintErrorMessage(Error);
+                break;
+            }
+
+            if ((SIZE_T)MountPointsLen > ((SIZE_T)-1) / sizeof(*MountPointsBuffer))
+            {
+                Ret = PrintErrorMessage(ERROR_NOT_ENOUGH_MEMORY);
+                break;
+            }
+
+            MountPointsBuffer = HeapAlloc(GetProcessHeap(), 0,
+                                          (SIZE_T)MountPointsLen * sizeof(*MountPointsBuffer));
+            if (MountPointsBuffer == NULL)
+            {
+                Ret = PrintErrorMessage(ERROR_NOT_ENOUGH_MEMORY);
+                break;
+            }
+
+            if (!GetVolumePathNamesForVolumeName(VolumeName, MountPointsBuffer,
+                                                 MountPointsLen, &MountPointsLen))
+            {
+                Error = GetLastError();
+                HeapFree(GetProcessHeap(), 0, MountPointsBuffer);
+                Ret = PrintErrorMessage(Error);
+                break;
+            }
+        }
+
+        for (MountPoint = MountPointsBuffer; *MountPoint != _T('\0');
+             MountPoint += lstrlen(MountPoint) + 1)
+        {
+            _ftprintf(stdout, _T("%s\n"), MountPoint);
+        }
+
+        if (MountPointsBuffer != MountPoints)
+        {
+            HeapFree(GetProcessHeap(), 0, MountPointsBuffer);
+        }
+
+        if (!FindNextVolume(FindHandle, VolumeName, MAX_PATH))
+        {
+            Error = GetLastError();
+            if (Error != ERROR_NO_MORE_FILES)
+            {
+                Ret = PrintErrorMessage(Error);
+            }
+            break;
+        }
+    }
+
+    FindVolumeClose(FindHandle);
+    return Ret;
 }
 
 int
