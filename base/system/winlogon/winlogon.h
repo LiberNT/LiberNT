@@ -329,6 +329,10 @@ IsFirstLogon(
 BOOL
 CreateUserEnvironment(IN PWLSESSION Session);
 
+/* devnodes.c */
+VOID
+StartDeviceEventDelivery(VOID);
+
 /* notify.c */
 BOOL
 InitNotifications(VOID);
