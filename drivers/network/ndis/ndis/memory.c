@@ -203,9 +203,7 @@ NdisMAllocateSharedMemory(
  *     VirtualAddress:  Pointer to memory is returned here
  *     PhysicalAddress:  Physical address corresponding to virtual address
  * NOTES:
- *     - Cached is the miniport's choice and reaches the HAL's common buffer as CacheEnabled:
- *       FALSE maps the block non-cached (what a No-Snoop bus master needs), TRUE write-back
- *       cached; the NDIS 6 bridge forwards the same flag
+ *     - Cached is ignored; we always allocate non-cached
  */
 {
   PLOGICAL_ADAPTER Adapter = (PLOGICAL_ADAPTER)MiniportAdapterHandle;
