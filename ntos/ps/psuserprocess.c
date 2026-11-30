@@ -39,7 +39,7 @@ PspCaptureAttributeValue(
 
     _SEH2_TRY
     {
-        ProbeForRead(Value, Size, sizeof(ULONG));
+        ProbeForRead(Value, Size, Size == sizeof(UCHAR) ? sizeof(UCHAR) : sizeof(ULONG));
         RtlCopyMemory(Captured, Value, Size);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
