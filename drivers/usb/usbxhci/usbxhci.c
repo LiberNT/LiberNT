@@ -3138,7 +3138,7 @@ XHCI_GetDmaCacheType(
     if (Extension && (Extension->Quirks & XHCI_QUIRK_NON_COHERENT_DMA))
         return MmNonCached;
 
-    return MmNonCached;
+    return MmCached;
 }
 
 static MPSTATUS
