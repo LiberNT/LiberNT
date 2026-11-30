@@ -29,6 +29,7 @@ list(APPEND SOURCE
     hypot.c
     ../crt/frexp.c
     ../crt/log2.c
+    pow_special.c
     ../crt/ldexp.c
     ../crt/fma.c
     ../crt/log.c
