@@ -354,6 +354,30 @@ AddCallout(
 
 static
 VOID
+TestRedirectHandle(VOID)
+{
+    HANDLE First = NULL, Second = NULL, Flagged = (HANDLE)1;
+    NTSTATUS Status;
+
+    Status = FwpsRedirectHandleCreate0(&TEST_SUBLAYER, 0, &First);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(First != NULL, "No redirect handle\n");
+    Status = FwpsRedirectHandleCreate0(&TEST_SUBLAYER, 0, &Second);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Second != NULL && Second != First, "Second redirect handle %p, first %p\n", Second, First);
+
+    Status = FwpsRedirectHandleCreate0(&TEST_SUBLAYER, 1, &Flagged);
+    ok_eq_hex(Status, STATUS_FWP_INVALID_PARAMETER);
+    ok_eq_pointer(Flagged, (HANDLE)1);
+
+    if (First != NULL)
+        FwpsRedirectHandleDestroy0(First);
+    if (Second != NULL)
+        FwpsRedirectHandleDestroy0(Second);
+}
+
+static
+VOID
 TestSetup(
     _In_ PDEVICE_OBJECT DeviceObject)
 {
@@ -396,6 +420,8 @@ TestSetup(
 
     Status = FwpmTransactionCommit0(EngineHandle);
     ok_eq_hex(Status, STATUS_SUCCESS);
+
+    TestRedirectHandle();
 }
 
 static
