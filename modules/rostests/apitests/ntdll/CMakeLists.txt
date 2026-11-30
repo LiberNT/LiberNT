@@ -78,6 +78,7 @@ list(APPEND SOURCE
     LdrForwarderPath.c
     LdrGetDllHandleByName.c
     LdrLoadDll.c
+    LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
     Breakpoint.c
