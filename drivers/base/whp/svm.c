@@ -174,3 +174,44 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
             break;
     }
 }
+
+WHP_SVM_PAGES *
+WhpSvmAllocate(ULONG64 NestedRoot)
+{
+    PHYSICAL_ADDRESS Lowest = {0}, Boundary = {0}, Highest;
+    WHP_SVM_PAGES *Pages;
+    WHP_SVM_VMCB *Vmcb;
+
+    Highest.QuadPart = MAXLONGLONG;
+    Pages = MmAllocateContiguousMemorySpecifyCache(sizeof(*Pages), Lowest, Highest,
+                                                   Boundary, MmCached);
+    if (!Pages)
+        return NULL;
+
+    RtlZeroMemory(Pages, sizeof(*Pages));
+    RtlFillMemory(Pages->IoBitmap, sizeof(Pages->IoBitmap), 0xff);
+    RtlFillMemory(Pages->MsrBitmap, sizeof(Pages->MsrBitmap), 0xff);
+
+    Vmcb = &Pages->Guest;
+    Vmcb->IoPermissions = MmGetPhysicalAddress(Pages->IoBitmap).QuadPart;
+    Vmcb->MsrPermissions = MmGetPhysicalAddress(Pages->MsrBitmap).QuadPart;
+    Vmcb->Asid = 1;
+    /* Flush all ASIDs on entry. This vCPU can migrate and reuses ASID 1. */
+    Vmcb->TlbControl = 1;
+    Vmcb->InterruptControl = 1u << 24; /* Virtualize guest IF and TPR. */
+    Vmcb->DrIntercept = 0xffffffff;
+    Vmcb->Intercept =
+        (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) | /* INTR, NMI, SMI, INIT */
+        (1u << 15) | (1u << 18) | (1u << 19) | (1u << 22) | /* RDPMC, CPUID, RSM, INVD */
+        (1u << 24) | (1u << 26) | (1u << 27) | (1u << 28) | (1u << 31);
+        /* HLT, INVLPGA, IOIO, MSR, shutdown */
+    Vmcb->InterceptExtended =
+        0x7f | (1u << 9) | (1u << 10) | (1u << 11) | (1u << 13);
+        /* SVM operations, WBINVD, MONITOR, MWAIT, XSETBV */
+    Vmcb->NestedControl = 1;
+    Vmcb->NestedRoot = NestedRoot;
+    Vmcb->Dr6 = 0xffff0ff0;
+    Vmcb->Dr7 = 0x400;
+    Vmcb->Pat = 0x0007040600070406ULL;
+    return Pages;
+}
