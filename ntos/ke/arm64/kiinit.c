@@ -382,11 +382,10 @@ KiInitMachineDependent(VOID)
      * via KiInitializePcr before calling KiInitializeKernel, which in turn
      * calls KiInitSpinLocks to initialize the PRCB LockQueue.
      * We must NOT overwrite KeArm64CurrentPcr with the stub if it's already
-     * pointing to a real, initialized PCR/PRCB. Check if LockQueue has been
-     * initialized (LockQueue[0].Lock should be non-NULL after KiInitSpinLocks). */
+     * pointing to a real, initialized PCR/PRCB. */
     if (KeArm64CurrentPcr == NULL ||
         KeArm64CurrentPcr == &KiArm64PcrStub ||
-        KeArm64CurrentPcr->Prcb.LockQueue[LockQueueDispatcherLock].Lock == NULL)
+        KeArm64CurrentPcr->Prcb.LockQueue[LockQueuePfnLock].Lock == NULL)
     {
         /* PCR not initialized yet, use stub */
         KiArm64InitializeStubPcr();
