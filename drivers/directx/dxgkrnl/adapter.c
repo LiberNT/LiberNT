@@ -760,7 +760,7 @@ DxgkpSetBasicDisplayUiSuppressed(
         return;
 
     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
-    DXGKRNL_INFO("BASICDISPLAY_UI: adapter %p device UI %s\n",
+    DXGKRNL_TRACE("BASICDISPLAY_UI: adapter %p device UI %s\n",
                  Adapter,
                  Suppressed ? "suppressed" : "restored");
 }
@@ -6589,7 +6589,7 @@ DxgkpInitializePowerManagement(
         /* A miniport with no runtime power components answers with a failure
          * status; BasicDisplay returns STATUS_NOT_IMPLEMENTED.  That is not
          * an adapter-start error. */
-        DXGKRNL_INFO("PoFx: no runtime power components 0x%08lX\n", Status);
+        DXGKRNL_TRACE("PoFx: no runtime power components 0x%08lX\n", Status);
         return STATUS_SUCCESS;
     }
     if (ComponentCount == 0)
@@ -13341,7 +13341,7 @@ Complete:
     AcquireCount = InterlockedIncrement(&Claimant->PostDisplayAcquireCount);
     if (AcquireCount <= 8 || !NT_SUCCESS(Status))
     {
-        DXGKRNL_INFO("DxgkCbAcquirePostDisplayOwnership #%ld: claimant=%p "
+        DXGKRNL_TRACE("DxgkCbAcquirePostDisplayOwnership #%ld: claimant=%p "
                     "owner=%p -> status=0x%08lx %lux%lu pitch=%lu fmt=%d "
                     "pa=0x%I64x fbstate=%d\n",
                     AcquireCount, Claimant, PreviousOwner, Status,

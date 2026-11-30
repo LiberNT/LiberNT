@@ -11,10 +11,15 @@ ExcludeFromSelect=*
 DefaultDestDir=12
 
 [Manufacturer]
-%MSFT%=Standard,NTarm64
+%MSFT%=Standard,NTarm,NTarm64
+
+[Standard.NTarm]
+%Serial.DeviceDesc%=Serial_Inst,ACPI\BCM2836
+%Serial.DeviceDesc%=Serial_Inst,FDT\brcm_bcm2835-aux-uart
 
 [Standard.NTarm64]
 %Serial.DeviceDesc%=Serial_Inst,ACPI\BCM2836
+%Serial.DeviceDesc%=Serial_Inst,FDT\brcm_bcm2835-aux-uart
 
 [Serial_Inst.NT]
 CopyFiles=Serial_CopyFiles
@@ -23,7 +28,7 @@ CopyFiles=Serial_CopyFiles
 pi_miniuart.sys
 
 [Serial_Inst.NT.Services]
-AddService=Serial,0x00000002,Serial_Service
+AddService=pi_miniuart,0x00000002,Serial_Service
 
 [Serial_Service]
 DisplayName=%Serial.SvcDesc%

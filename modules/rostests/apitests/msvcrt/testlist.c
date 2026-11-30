@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func__finite(void);
+extern void func__i64toa(void);
 extern void func__isnan(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsncat(void);
@@ -13,6 +14,7 @@ extern void func__snwprintf(void);
 extern void func__stricmp(void);
 extern void func__strlwr(void);
 extern void func__strnicmp(void);
+extern void func__strnset(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -53,6 +55,7 @@ extern void func_strlen(void);
 extern void func_strtoul(void);
 extern void func_system(void);
 extern void func_tan(void);
+extern void func_wcsstr(void);
 extern void func_wcstombs(void);
 extern void func_wcstoul(void);
 extern void func_wctomb(void);
@@ -65,6 +68,7 @@ extern void func___fto64(void);
 extern void func___64tof(void);
 #endif
 
+extern void func__set_FMA3_enable(void);
 extern void func_CommandLine(void);
 extern void func_ExitFlush(void);
 extern void func_ieee(void);
@@ -74,6 +78,7 @@ extern void func_splitpath(void);
 const struct test winetest_testlist[] =
 {
     { "_finite", func__finite },
+    { "_i64toa", func__i64toa },
     { "_isnan", func__isnan },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsncat", func__mbsncat },
@@ -84,6 +89,7 @@ const struct test winetest_testlist[] =
     { "_stricmp", func__stricmp },
     { "_strlwr", func__strlwr },
     { "_strnicmp", func__strnicmp },
+    { "_strnset", func__strnset },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
@@ -123,6 +129,7 @@ const struct test winetest_testlist[] =
     { "strtoul", func_strtoul },
     { "system", func_system },
     { "tan", func_tan },
+    { "wcsstr", func_wcsstr },
     { "wcstombs", func_wcstombs },
     { "wcstoul", func_wcstoul },
     { "wctomb", func_wctomb },
@@ -138,6 +145,7 @@ const struct test winetest_testlist[] =
     { "__64tof", func___64tof },
 #endif
 
+    { "_set_FMA3_enable", func__set_FMA3_enable },
     { "CommandLine", func_CommandLine },
     { "ExitFlush", func_ExitFlush },
     { "ieee", func_ieee },

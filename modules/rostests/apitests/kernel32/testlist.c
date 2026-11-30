@@ -61,6 +61,7 @@ extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
 extern void func_CreateDirectoryRoot(void);
+extern void func_CreateFileDirectory(void);
 extern void func_CreateProcess(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
@@ -97,6 +98,7 @@ extern void func_GetDriveType(void);
 extern void func_GetEnvironmentVariable(void);
 extern void func_GetFinalPathNameByHandle(void);
 extern void func_GetLocaleInfo(void);
+extern void func_GetLocaleKeyboardProfiles(void);
 extern void func_GetModuleFileName(void);
 extern void func_GetNumberOfConsoleMouseButtons(void);
 extern void func_GetNumaNodeProcessorMaskEx(void);
@@ -321,6 +323,7 @@ const struct test winetest_testlist[] =
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
     { "CreateDirectoryRoot",         func_CreateDirectoryRoot },
+    { "CreateFileDirectory",         func_CreateFileDirectory },
     { "CreateProcess",               func_CreateProcess },
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
@@ -357,6 +360,7 @@ const struct test winetest_testlist[] =
     { "GetEnvironmentVariable",      func_GetEnvironmentVariable },
     { "GetFinalPathNameByHandle",    func_GetFinalPathNameByHandle },
     { "GetLocaleInfo",               func_GetLocaleInfo },
+    { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
     { "GetModuleFileName",           func_GetModuleFileName },
     { "GetNumberOfConsoleMouseButtons",  func_GetNumberOfConsoleMouseButtons },
     { "GetNumaNodeProcessorMaskEx",  func_GetNumaNodeProcessorMaskEx },

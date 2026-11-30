@@ -8,6 +8,7 @@ endif()
 
 list(APPEND SOURCE_CRT_TESTS
     ../crt/_finite.c
+    ../crt/_i64toa.c
     ../crt/_isnan.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsncat.c
@@ -18,6 +19,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_stricmp.c
     ../crt/_strlwr.c
     ../crt/_strnicmp.c
+    ../crt/_strnset.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
@@ -56,6 +58,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/tan.c
+    ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
@@ -89,6 +92,7 @@ add_asm_files(crt_asm ${ASM_SOURCE_CRT_TESTS})
 list(APPEND SOURCE
     ${SOURCE_CRT_TESTS}
     ${crt_asm}
+    _set_FMA3_enable.c
     CommandLine.c
     ExitFlush.c
     ieee.c

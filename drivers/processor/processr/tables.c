@@ -164,7 +164,7 @@ ProcIdentify(
     if (!Device->HardwareIdValid)
     {
         /* TODO: a processor whose _MAT is missing is not looked up in the MADT by its UID */
-        DPRINT1("Processor UID %lu: no usable _MAT entry\n", Device->Uid);
+        DPRINT("Processor UID %lu: no usable _MAT entry\n", Device->Uid);
         return FALSE;
     }
 

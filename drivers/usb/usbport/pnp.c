@@ -1219,7 +1219,7 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
          * mastering and the HAL provides the DMA window, so tolerate this and
          * continue with zeroed identity fields instead of failing the start.
          * Modelled on the null-guard in USBPORT_GetSetConfigSpaceData. */
-        DPRINT1("USBPORT_StartDevice: no PCI config space (ACPI-enumerated controller), continuing\n");
+        DPRINT("USBPORT_StartDevice: no PCI config space (ACPI-enumerated controller), continuing\n");
         FdoExtension->VendorID = 0;
         FdoExtension->DeviceID = 0;
         FdoExtension->RevisionID = 0;

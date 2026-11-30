@@ -4,51 +4,73 @@
 #include <wine/test.h>
 
 extern void func_C99Math(void);
+extern void func_cbrt(void);
 extern void func__finite(void);
 extern void func__isnan(void);
 extern void func__wsystem(void);
 extern void func_acos(void);
 extern void func_asin(void);
 extern void func_atan(void);
+extern void func_expm1(void);
 extern void func_ceil(void);
 extern void func_cos(void);
 extern void func_exp(void);
+extern void func_hypot(void);
+extern void func_frexp(void);
 extern void func_log2(void);
+extern void func_log2_special_values(void);
 extern void func_ldexp(void);
+extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
+extern void func_log1p(void);
 extern void func_round(void);
 extern void func_setjmp(void);
+extern void func_rint(void);
 extern void func_sin(void);
+extern void func_remainder(void);
 extern void func_sqrt(void);
 extern void func_system(void);
 extern void func_tan(void);
+extern void func_trunc(void);
 extern void func_wctomb(void);
+extern void func_nextafter(void);
 
 
 const struct test winetest_testlist[] =
 {
     { "C99Math", func_C99Math },
+    { "cbrt", func_cbrt },
     { "_finite", func__finite },
     { "_isnan", func__isnan },
     { "_wsystem", func__wsystem },
     { "acos", func_acos },
     { "asin", func_asin },
     { "atan", func_atan },
+    { "expm1", func_expm1 },
     { "ceil", func_ceil },
     { "cos", func_cos },
     { "exp", func_exp },
+    { "hypot", func_hypot },
+    { "frexp", func_frexp },
     { "log2", func_log2 },
+    { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },
+    { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
+    { "log1p", func_log1p },
     { "round", func_round },
     { "setjmp", func_setjmp },
+    { "rint", func_rint },
     { "sin", func_sin },
+    { "remainder", func_remainder },
     { "sqrt", func_sqrt },
     { "system", func_system },
     { "tan", func_tan },
+    { "trunc", func_trunc },
     { "wctomb", func_wctomb },
+    { "nextafter", func_nextafter },
 
     { 0, 0 }
 };

@@ -22,7 +22,7 @@ src = kt.Sources(args.root)
 trapc = (root / 'ntos/ke/arm64/trapc.c').read_text()
 src.text['trapc.c'] = trapc
 
-names = ('KiArm64InitializeAsidSpace', 'KiArm64AcquireAsidLock', 'KiArm64ReleaseAsidLock',
+names = ('KiArm64ReserveUserAsidsLocked', 'KiArm64InitializeAsidSpace', 'KiArm64AcquireAsidLock', 'KiArm64ReleaseAsidLock',
          'KiArm64FlushLocalAsidGeneration', 'KiArm64ReserveAsidLocked', 'KiArm64AllocateAsidIndexLocked',
          'KiArm64RollAsidGenerationLocked', 'KiArm64SwitchAddressSpace')
 missing = [name for name in names if '\n' + name + '(' not in trapc]
@@ -79,7 +79,7 @@ static ULONG KeGetCurrentProcessorNumber(void) { return Current; }
    translations that tag holds there (0 = none). */
 #define TLB(Cpu) ((Cpu) / 2)
 static ULONG Owner[CPUS / 2][1 << 16];
-static ULONG InstalledAsid[CPUS], MaxAsid, Aliases, FullFlushes, LocalFlushes;
+static ULONG InstalledAsid[CPUS], MaxAsid, Aliases, FullFlushes, LocalFlushes, OddAsids;
 static PKPROCESS InstalledProcess[CPUS];
 
 static void LocalFlush(void) { memset(Owner[TLB(Current)], 0, sizeof(Owner[TLB(Current)])); LocalFlushes++; }
@@ -89,6 +89,7 @@ static void KiArm64WriteUserTtbr(ULONGLONG User, ULONGLONG Kernel, USHORT Asid, 
     if (FlushAll) { memset(Owner, 0, sizeof(Owner)); FullFlushes++; }
     InstalledAsid[Current] = Asid;
     if (Asid > MaxAsid) MaxAsid = Asid;
+    if (Asid & 1) OddAsids++;
 }
 static void Run(ULONG Cpu)
 {
@@ -106,7 +107,14 @@ static void Run(ULONG Cpu)
 static unsigned Checks, Failures;
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("FAIL %%s:%%d %%s\n", __FILE__, __LINE__, #e); } } while (0)
 
+static void Reset2(ULONG Bits, BOOLEAN Kva);
+
 static void Reset(ULONG Bits)
+{
+    Reset2(Bits, FALSE);
+}
+
+static void Reset2(ULONG Bits, BOOLEAN Kva)
 {
     memset(KiArm64AsidBitmap, 0, sizeof(KiArm64AsidBitmap));
     KiArm64AsidBitmap[0] = 1;
@@ -119,7 +127,8 @@ static void Reset(ULONG Bits)
     KiArm64AsidGeneration = 1UL << 8;
     KiArm64NextAsid = 1;
     KiArm64AsidsDisabled = FALSE;
-    MaxAsid = Aliases = FullFlushes = LocalFlushes = 0;
+    KiArm64KvaShadow = Kva;
+    MaxAsid = Aliases = FullFlushes = LocalFlushes = OddAsids = 0;
     KiArm64InitializeAsidSpace(Bits);
 }
 
@@ -136,12 +145,12 @@ static BOOLEAN Switch(ULONG Cpu, PKPROCESS Process)
 static unsigned long long Rng = 88172645463325252ULL;
 static ULONG Random(ULONG Limit) { Rng ^= Rng << 13; Rng ^= Rng >> 7; Rng ^= Rng << 17; return (ULONG)(Rng %% Limit); }
 
-static void Churn(ULONG Bits, ULONG Live, ULONG Creations, ULONG Switches)
+static void Churn2(ULONG Bits, ULONG Live, ULONG Creations, ULONG Switches, BOOLEAN Kva)
 {
     PKPROCESS Processes = calloc(Live, sizeof(KPROCESS));
     ULONG NextId = 1, i, Created = 0;
 
-    Reset(Bits);
+    Reset2(Bits, Kva);
     for (i = 0; i < Live; i++) Processes[i].Id = NextId++;
     for (i = 0; i < Switches; i++)
     {
@@ -165,6 +174,11 @@ Busy:
         Switch(Random(CPUS), &Processes[Slot]);
     }
     free(Processes);
+}
+
+static void Churn(ULONG Bits, ULONG Live, ULONG Creations, ULONG Switches)
+{
+    Churn2(Bits, Live, Creations, Switches, FALSE);
 }
 
 int main(void)
@@ -214,6 +228,18 @@ int main(void)
     CHECK(Aliases == 0 && !KiArm64AsidsDisabled);
     CHECK(KiArm64AsidGeneration >= 3 * 65536);
     CHECK(MaxAsid > 255 && FullFlushes == 0);
+
+    Reset2(8, TRUE);
+    memset(Many, 0, sizeof(Many));
+    for (i = 0; i < 300; i++) { Many[i].Id = i + 1; Switch(i %% CPUS, &Many[i]); }
+    CHECK(OddAsids == 0 && MaxAsid <= 254);
+    CHECK(KiArm64AsidGeneration > 256);
+    CHECK(Aliases == 0);
+
+    Churn2(8, 600, 5000, 80000, TRUE);
+    CHECK(Aliases == 0 && OddAsids == 0 && !KiArm64AsidsDisabled);
+    Churn2(16, 3000, 70000, 600000, TRUE);
+    CHECK(Aliases == 0 && OddAsids == 0 && KiArm64AsidGeneration >= 3 * 65536 && MaxAsid > 255);
 
     CHECK(Asserts == 0);
     printf("arm64-asid-allocator: %%u checks, %%u failures\n", Checks, Failures);

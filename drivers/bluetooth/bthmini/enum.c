@@ -593,7 +593,7 @@ BthEnumCreatePdo(
     Service->Pdo = Child;
     InsertTailList(&Dev->Services, &Service->Link);
     IoInvalidateDeviceRelations(WdfDeviceWdmGetPhysicalDevice(Dev->Device), BusRelations);
-    DPRINT1("BTHMINI: %wZ for %012I64x enumerated\n", &DeviceId, Remote->Address);
+    DPRINT("BTHMINI: %wZ for %012I64x enumerated\n", &DeviceId, Remote->Address);
     return STATUS_SUCCESS;
 }
 
@@ -977,7 +977,7 @@ BthEnumCreateLocalPdo(
     Local->Pdo = Child;
     InsertTailList(&Dev->LocalServices, &Local->Link);
     IoInvalidateDeviceRelations(WdfDeviceWdmGetPhysicalDevice(Dev->Device), BusRelations);
-    DPRINT1("BTHMINI: local service %wZ instance %lu enumerated\n", &DeviceId, Info->Instance);
+    DPRINT("BTHMINI: local service %wZ instance %lu enumerated\n", &DeviceId, Info->Instance);
     return STATUS_SUCCESS;
 }
 

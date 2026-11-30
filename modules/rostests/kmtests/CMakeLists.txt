@@ -328,6 +328,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeModern.c
     ntos_ke/KeMutex.c
     ntos_ke/KePcr.c
+    ntos_ke/KePerformanceCounter.c
     ntos_ke/KePulseWaiter.c
     ntos_ke/KeQueue.c
     ntos_ke/KeProcessStackCount.c
@@ -526,7 +527,8 @@ if(ARCH STREQUAL "arm64")
         kmArm64/KeArm64Profile.c
         kmArm64/RtlArm64Context.c
         kmArm64/RtlArm64UnwindLayout.c
-        kmArm64/KeArm64DpcIpi.c)
+        kmArm64/KeArm64DpcIpi.c
+        kmArm64/UsbXhciArm64DmaMemory.c)
 endif()
 
 if(ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64")
@@ -702,6 +704,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoDeviceTree_user.c
+    ntos_io/IoDriverDatabase_user.c
     ntos_io/IoDriverKey_user.c
     ntos_io/IoErrorLogEntry_user.c
     ntos_io/IoInterfaceOrder_user.c

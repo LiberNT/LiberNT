@@ -166,7 +166,7 @@ PoDisableSleepStates(
     PopUpdateSleepCapabilities();
     KeReleaseGuardedMutex(&PopStateHandlerLock);
 
-    DPRINT1("Sleep states 0x%lx disabled, reason %u\n", SleepMask, Reason);
+    DPRINT("Sleep states 0x%lx disabled, reason %u\n", SleepMask, Reason);
     *Token = Disable;
     return STATUS_SUCCESS;
 }
@@ -185,7 +185,7 @@ PoReenableSleepStates(
     PopUpdateSleepCapabilities();
     KeReleaseGuardedMutex(&PopStateHandlerLock);
 
-    DPRINT1("Sleep states 0x%lx reenabled, reason %lu\n",
+    DPRINT("Sleep states 0x%lx reenabled, reason %lu\n",
             Disable->Information[1], Disable->Information[0]);
     ExFreePoolWithTag(Disable, POP_SLEEP_TAG);
 }

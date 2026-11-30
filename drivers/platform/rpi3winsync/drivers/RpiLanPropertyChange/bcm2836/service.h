@@ -32,6 +32,10 @@ namespace RpiLanPropertyChange
         SERVICE_STATUS_HANDLE m_hServiceStatus;
 
         class LanDevice * m_LanDevice;
+#ifdef __REACTOS__
+        HANDLE m_hStopEvent;
+        LONG m_Stopped;
+#endif
     };
 
     class LanDevice final
@@ -41,6 +45,9 @@ namespace RpiLanPropertyChange
         ~LanDevice();
 
         HRESULT CheckAndUpdateProperty(bool & bUpdateDone);
+#ifdef __REACTOS__
+        bool IsSettled() { return m_Devinst && LanPropertyChange() == LanPropertyUpdated; }
+#endif
 
     private:
         enum LanPropertyChangeStatus

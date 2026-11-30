@@ -253,9 +253,14 @@ if(DEFINED RPI3VC4_MESA_FROM_SOURCE AND NOT DEFINED MESA_GALLIUM_FROM_SOURCE)
     set(MESA_GALLIUM_FROM_SOURCE "${RPI3VC4_MESA_FROM_SOURCE}" CACHE BOOL
         "Build the Mesa Gallium OpenGL ICD from source")
 endif()
+set(_mesa_gallium_source_arch FALSE)
+if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64" OR ARCH STREQUAL "riscv64" OR
+   (ARCH STREQUAL "arm" AND RPI3_SUPPORT))
+    set(_mesa_gallium_source_arch TRUE)
+endif()
 cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
                        "Build the Mesa Gallium OpenGL ICD from source" ON
-                       "ARCH STREQUAL i386 OR ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR ARCH STREQUAL riscv64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
+                       "_mesa_gallium_source_arch;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC" OFF)
 unset(ENABLE_MESA_SOFTPIPE CACHE)
 
 cmake_dependent_option(ENABLE_FFMPEG

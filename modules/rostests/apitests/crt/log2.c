@@ -51,3 +51,44 @@ START_TEST(log2)
     Result = log2(-1.0);
     ok(isnan(Result), "log2(-1) = %g\n", Result);
 }
+
+START_TEST(log2_special_values)
+{
+    static const struct
+    {
+        const char *Name;
+        double Input;
+        double Expected;
+    } Cases[] = {
+        { "+zero", 0.0, -INFINITY },
+        { "-zero", -0.0, -INFINITY },
+        { "one", 1.0, 0.0 },
+        { "negative finite", -1.0, NAN },
+        { "+infinity", INFINITY, INFINITY },
+        { "-infinity", -INFINITY, NAN },
+        { "NaN", NAN, NAN },
+    };
+    unsigned int Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+    {
+        volatile double Input = Cases[Index].Input;
+        volatile float InputF = (float)Cases[Index].Input;
+        double Expected = Cases[Index].Expected;
+        double Result = log2(Input);
+        float ResultF = log2f(InputF);
+
+        if (isnan(Expected))
+        {
+            ok(isnan(Result), "log2(%s) returned %g, expected NaN\n", Cases[Index].Name, Result);
+            ok(isnan(ResultF), "log2f(%s) returned %g, expected NaN\n", Cases[Index].Name, ResultF);
+        }
+        else
+        {
+            ok(Result == Expected && SignBit(Result) == SignBit(Expected),
+               "log2(%s) returned %g, expected %g\n", Cases[Index].Name, Result, Expected);
+            ok(ResultF == Expected && SignBit(ResultF) == SignBit(Expected),
+               "log2f(%s) returned %g, expected %g\n", Cases[Index].Name, ResultF, Expected);
+        }
+    }
+}

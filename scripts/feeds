@@ -22,6 +22,24 @@ fail() {
 	exit 1
 }
 
+# Run a network Git command up to four times: hosts such as sourceware.org answer
+# HTTP 429 or 5xx for a while under load, which failed whole CI builds.
+git_retry() {
+	_try=1
+	while :; do
+		"$@" && return 0
+		[ "$_try" -lt 4 ] || return 1
+		echo "feeds: attempt $_try failed, retrying in $((_try * 30)) s" >&2
+		sleep $((_try * 30))
+		_try=$((_try + 1))
+	done
+}
+
+feed_clone() {
+	rm -rf "${3:?}"
+	git clone --depth 1 --single-branch --branch "$1" "$2" "$3"
+}
+
 usage() {
 	cat >&2 <<'USAGE'
 Usage: scripts/feeds <command> [options] [feed ...]
@@ -141,7 +159,7 @@ feed_update() {
 		fi
 		echo "feeds: cloning $_name from $_url ($_branch)"
 		mkdir -p "$FEEDS_DIR" || fail "could not create $FEEDS_DIR"
-		git clone --depth 1 --single-branch --branch "$_branch" "$_url" "$_dir" ||
+		git_retry feed_clone "$_branch" "$_url" "$_dir" ||
 			fail "could not clone $_name"
 	else
 		# Never discard local work: a dirty or diverged feed is left as it is.
@@ -150,7 +168,7 @@ feed_update() {
 			return 0
 		fi
 		echo "feeds: updating $_name to $_branch"
-		git -C "$_dir" fetch --depth 1 "$_url" "$_branch" ||
+		git_retry git -C "$_dir" fetch --depth 1 "$_url" "$_branch" ||
 			fail "could not fetch $_branch for $_name"
 		_head=$(git -C "$_dir" rev-parse HEAD)
 		_target=$(git -C "$_dir" rev-parse FETCH_HEAD)

@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT Build System
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Import the prebuilt OpenSSL and FreeRDP libraries of the RDP server payload
+# PURPOSE:     Import the prebuilt OpenSSL, FreeRDP and bzip2 libraries of the RDP server payload
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
 get_property(_payload_imported GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT SET)
@@ -12,7 +12,7 @@ set_property(GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT "")
 
 set(RDPSERVER_PAYLOAD_RELEASE "freerdp-3.32.0-openssl-3.5.4-1")
 set(RDPSERVER_PAYLOAD "" CACHE FILEPATH "Local RDP server payload .zip used instead of downloading the release asset")
-set(RDPSERVER_PAYLOAD_LIBRARIES libcrypto libssl winpr freerdp freerdp-server)
+set(RDPSERVER_PAYLOAD_LIBRARIES libcrypto libssl winpr freerdp freerdp-server bzip2)
 
 include("${CMAKE_CURRENT_LIST_DIR}/payload-download.cmake")
 
@@ -78,5 +78,6 @@ set_property(TARGET libssl PROPERTY INTERFACE_LINK_LIBRARIES libcrypto)
 set_property(TARGET winpr PROPERTY INTERFACE_LINK_LIBRARIES libssl libcrypto)
 set_property(TARGET freerdp PROPERTY INTERFACE_LINK_LIBRARIES winpr)
 set_property(TARGET freerdp-server PROPERTY INTERFACE_LINK_LIBRARIES freerdp)
+set_property(TARGET bzip2 PROPERTY INTERFACE_COMPILE_DEFINITIONS BZ_NO_STDIO)
 set(RDPSERVER_PAYLOAD_ROOT "${_payload_extract}")
 set_property(GLOBAL PROPERTY RDPSERVER_PAYLOAD_ROOT "${_payload_extract}")
