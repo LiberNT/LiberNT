@@ -1675,8 +1675,7 @@ CywChipConfigureFirmware(
         }
         else
         {
-            /* FIXME: without a platform local-mac-address the NVRAM template address is used */
-            DPRINT1("CYW: no platform address, keeping the NVRAM address\n");
+            DPRINT("CYW: no platform address, keeping the address the chip reports\n");
         }
     }
 
