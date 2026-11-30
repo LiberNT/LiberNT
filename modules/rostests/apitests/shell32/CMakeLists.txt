@@ -29,6 +29,7 @@ list(APPEND SOURCE
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
+    FolderReuseObserver.c
     GetDisplayNameOf.cpp
     GUIDFromString.cpp
     IconPositions.cpp
