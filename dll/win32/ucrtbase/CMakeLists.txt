@@ -40,6 +40,7 @@ add_library(ucrtbase SHARED
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainder.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remquo.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rint.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rintf.c
     ucrtbase_stubs.c
