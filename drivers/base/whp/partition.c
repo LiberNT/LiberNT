@@ -18,6 +18,12 @@
 #define WHP_GPA_WRITE 2
 #define WHP_GPA_EXECUTE 4
 
+/* WHV_REGISTER_NAME values used by the initial x64 backend. */
+#define WHP_LAST_CORE_REGISTER 0x20
+#define WHP_REGISTER_EFER 0x2001
+#define WHP_REGISTER_APIC_BASE 0x2003
+#define WHP_REG_BANK_SIZE (WHP_LAST_CORE_REGISTER + 3)
+
 typedef struct
 {
     ULONG64 Address;
@@ -33,6 +39,8 @@ typedef struct
     BOOLEAN Configured;
     BOOLEAN Ready;
     BOOLEAN Closing;
+    BOOLEAN VpCreated;
+    UCHAR Registers[WHP_REG_BANK_SIZE][LNT_WHP_REGISTER_VALUE_SIZE];
     ULONG64 Pinned;
     WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
 } WHP_PARTITION;
@@ -140,6 +148,64 @@ WhpUnmap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
 }
 
 static NTSTATUS
+WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
+             ULONG InputSize, ULONG OutputSize, PULONG_PTR Written)
+{
+    const LNT_WHP_REGISTERS *Request = Buffer;
+    const UCHAR *Payload;
+    UCHAR Slots[LNT_WHP_MAX_REGISTERS];
+    ULONG NamesSize, ValuesSize, Count, Index;
+    BOOLEAN Set = Code == IOCTL_WHP_SET_REGS;
+
+    if (!Partition->VpCreated)
+        return STATUS_INVALID_DEVICE_STATE;
+    if (InputSize < sizeof(*Request) || Request->Index != 0 ||
+        !Request->Count || Request->Count > LNT_WHP_MAX_REGISTERS)
+        return STATUS_INVALID_PARAMETER;
+
+    Payload = (const UCHAR *)(Request + 1);
+    Count = Request->Count;
+    NamesSize = Count * sizeof(ULONG);
+    ValuesSize = Count * LNT_WHP_REGISTER_VALUE_SIZE;
+    if (InputSize != sizeof(*Request) + NamesSize + (Set ? ValuesSize : 0))
+        return STATUS_INVALID_PARAMETER;
+    if (!Set && OutputSize < ValuesSize)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    /* Validate the whole request first. For GET, the output shares the
+     * METHOD_BUFFERED input storage, so save slot numbers before writing. */
+    for (Index = 0; Index < Count; Index++)
+    {
+        ULONG Name;
+        RtlCopyMemory(&Name, Payload + Index * sizeof(Name), sizeof(Name));
+        if (Name <= WHP_LAST_CORE_REGISTER)
+            Slots[Index] = (UCHAR)Name;
+        else if (Name == WHP_REGISTER_EFER)
+            Slots[Index] = WHP_LAST_CORE_REGISTER + 1;
+        else if (Name == WHP_REGISTER_APIC_BASE)
+            Slots[Index] = WHP_LAST_CORE_REGISTER + 2;
+        else
+            return STATUS_NOT_SUPPORTED;
+    }
+
+    if (Set)
+    {
+        for (Index = 0; Index < Count; Index++)
+            RtlCopyMemory(Partition->Registers[Slots[Index]],
+                          Payload + NamesSize + Index * LNT_WHP_REGISTER_VALUE_SIZE,
+                          LNT_WHP_REGISTER_VALUE_SIZE);
+    }
+    else
+    {
+        for (Index = 0; Index < Count; Index++)
+            RtlCopyMemory((PUCHAR)Buffer + Index * LNT_WHP_REGISTER_VALUE_SIZE,
+                          Partition->Registers[Slots[Index]], LNT_WHP_REGISTER_VALUE_SIZE);
+        *Written = ValuesSize;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
 WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                    ULONG InputSize, ULONG OutputSize, PULONG_PTR Written)
 {
@@ -191,6 +257,24 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             if (InputSize != sizeof(LNT_WHP_MAP))
                 return STATUS_INVALID_PARAMETER;
             return Code == IOCTL_WHP_MAP ? WhpMap(Partition, Buffer) : WhpUnmap(Partition, Buffer);
+
+        case IOCTL_WHP_CREATE_VP:
+        case IOCTL_WHP_DELETE_VP:
+        {
+            const LNT_WHP_VP *Vp = Buffer;
+            BOOLEAN Create = Code == IOCTL_WHP_CREATE_VP;
+            if (!Partition->Ready || Partition->VpCreated == Create)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (InputSize != sizeof(*Vp) || Vp->Index || Vp->Flags)
+                return STATUS_INVALID_PARAMETER;
+            RtlZeroMemory(Partition->Registers, sizeof(Partition->Registers));
+            Partition->VpCreated = Create;
+            return STATUS_SUCCESS;
+        }
+
+        case IOCTL_WHP_GET_REGS:
+        case IOCTL_WHP_SET_REGS:
+            return WhpRegisters(Partition, Code, Buffer, InputSize, OutputSize, Written);
 
         default:
             return STATUS_NOT_SUPPORTED;
