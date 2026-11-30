@@ -2475,8 +2475,8 @@
 @ cdecl log2(double)
 @ cdecl log2f(float)
 @ cdecl log2l(double) log2
-@ cdecl logb(double) _logb
-@ cdecl logbf(float)
+@ cdecl logb(double) ucrt_logb
+@ cdecl logbf(float) ucrt_logbf
 @ cdecl logbl(double) _logb
 @ cdecl -arch=!i386 logf(float)
 @ cdecl longjmp(ptr long)

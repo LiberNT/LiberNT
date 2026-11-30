@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <intrin.h>
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <malloc.h>
 #define _USE_MATH_DEFINES
@@ -157,4 +158,14 @@ long int lroundf(float x)
     }
 
     return (long int)rounded;
+}
+
+double __cdecl ucrt_logb(double value)
+{
+    return isinf(value) ? INFINITY : _logb(value);
+}
+
+float __cdecl ucrt_logbf(float value)
+{
+    return isinf(value) ? INFINITY : logbf(value);
 }
