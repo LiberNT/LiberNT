@@ -53,6 +53,7 @@ list(APPEND SOURCE
     cosh_range.c
     remainder.c
     sinh_range.c
+    splitpath_s.c
     ../crt/sqrt.c
     fdim.c
     ../crt/system.c
