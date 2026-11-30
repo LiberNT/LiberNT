@@ -20,8 +20,12 @@
 #define KMT_PTE_NONCACHED  (KMT_PTE_PCD | KMT_PTE_PWT)
 #define KMT_PTE_WRITEBACK  0ULL
 
+/* What the adapter is expected to map: one line each, so the expectation can follow a
+ * measured run on Windows */
+#define KMT_EXPECT_CACHED    KMT_PTE_WRITEBACK
+#define KMT_EXPECT_NONCACHED KMT_PTE_NONCACHED
+
 #if defined(_M_AMD64)
-#define KMT_PTE_BASE 0xFFFFF68000000000ULL
 #define KMT_PTE_CHECKS 1
 #elif defined(_M_IX86)
 #define KMT_PTE_BASE 0xC0000000u
@@ -52,44 +56,112 @@ typedef struct _COMMON_BUFFER
     PVOID VirtualAddress;
     PHYSICAL_ADDRESS LogicalAddress;
     ULONGLONG FirstPte;
+    ULONG FirstShift;
 } COMMON_BUFFER, *PCOMMON_BUFFER;
 
 #if KMT_PTE_CHECKS
 #if defined(_M_AMD64)
+/* The entry that maps Address and the shift it sits at (PAGE_SHIFT for a 4 KB page, 21 for a
+ * 2 MB page, 30 for a 1 GB page), read by walking the current page tables from CR3: Windows
+ * places the self-map anywhere, so no fixed address is used, and MmCopyMemory reads the table
+ * pages without mapping them, as ntos_mm/MmMdl.c does. FALSE when a table page cannot be read */
 static
-ULONGLONG
-ReadPte(PVOID Address)
+BOOLEAN
+ReadPte(
+    PVOID Address,
+    PULONGLONG Pte,
+    PULONG Shift)
 {
-    ULONG64 Offset = (((ULONG64)Address >> PAGE_SHIFT) & 0xFFFFFFFFFULL) << 3;
-    return *(PULONGLONG)(KMT_PTE_BASE + Offset);
+    const ULONGLONG AddressMask = 0x000FFFFFFFFFF000ULL;
+    MM_COPY_ADDRESS Source;
+    ULONGLONG Entry = __readcr3();
+    SIZE_T BytesCopied;
+    NTSTATUS Status;
+    ULONG Level = (__readcr4() & (1UL << 12)) ? 48 : 39;
+
+    *Pte = 0;
+    *Shift = Level;
+    for (;; Level -= 9)
+    {
+        Source.PhysicalAddress.QuadPart = (Entry & AddressMask) +
+            (((ULONG_PTR)Address >> Level) & 0x1ff) * sizeof(Entry);
+        Status = MmCopyMemory(&Entry, Source, sizeof(Entry), MM_COPY_MEMORY_PHYSICAL, &BytesCopied);
+        if (!NT_SUCCESS(Status) || BytesCopied != sizeof(Entry))
+            return FALSE;
+        *Pte = Entry;
+        *Shift = Level;
+        if (!(Entry & 1))
+            break;
+        if (Level == PAGE_SHIFT || ((Level == 30 || Level == 21) && (Entry & 0x80)))
+            break;
+    }
+    return TRUE;
 }
 
 static
 ULONGLONG
-PteFrame(ULONGLONG Pte)
+PteFrame(ULONGLONG Pte, ULONG Shift)
 {
-    return (Pte & 0x000FFFFFFFFFF000ULL) >> PAGE_SHIFT;
+    return (Pte & 0x000FFFFFFFFFF000ULL & ~((1ULL << Shift) - 1)) >> PAGE_SHIFT;
 }
 #else
 static
-ULONGLONG
-ReadPte(PVOID Address)
+BOOLEAN
+ReadPte(
+    PVOID Address,
+    PULONGLONG Pte,
+    PULONG Shift)
 {
     ULONG Offset = (ULONG)Address >> PAGE_SHIFT;
+
+    *Pte = 0;
+    *Shift = PAGE_SHIFT;
     if (ExIsProcessorFeaturePresent(PF_PAE_ENABLED))
-        return *(PULONGLONG)(KMT_PTE_BASE + (Offset << 3));
-    return *(PULONG)(KMT_PTE_BASE + (Offset << 2));
+        *Pte = *(PULONGLONG)(KMT_PTE_BASE + (Offset << 3));
+    else
+        *Pte = *(PULONG)(KMT_PTE_BASE + (Offset << 2));
+    return TRUE;
 }
 
 static
 ULONGLONG
-PteFrame(ULONGLONG Pte)
+PteFrame(ULONGLONG Pte, ULONG Shift)
 {
+    UNREFERENCED_PARAMETER(Shift);
     if (ExIsProcessorFeaturePresent(PF_PAE_ENABLED))
         return (Pte >> PAGE_SHIFT) & 0xFFFFFFULL;
     return (Pte >> PAGE_SHIFT) & 0xFFFFFULL;
 }
 #endif
+
+/* The cache bits of the entry, the PAT bit moved to bit 7 where a 4 KB entry keeps it */
+static
+ULONGLONG
+PteCacheBits(ULONGLONG Pte, ULONG Shift)
+{
+    ULONGLONG PatBit = Shift == PAGE_SHIFT ? KMT_PTE_PAT : (1ULL << 12);
+    return (Pte & (KMT_PTE_PWT | KMT_PTE_PCD)) | ((Pte & PatBit) ? KMT_PTE_PAT : 0);
+}
+
+/* The memory type the entry's PAT index selects in IA32_PAT */
+static
+PCSTR
+PteMemoryType(ULONGLONG Pte, ULONG Shift)
+{
+    ULONG PatBit = Shift == PAGE_SHIFT ? 7 : 12;
+    ULONG PatIndex = (ULONG)(((Pte >> 3) & 3) | (((Pte >> PatBit) & 1) << 2));
+    UCHAR Type = (UCHAR)((__readmsr(0x277) >> (PatIndex * 8)) & 0xff);
+
+    switch (Type)
+    {
+        case 0: return "uncacheable";
+        case 1: return "write-combining";
+        case 2: return "uncacheable, minus";
+        case 4: return "write-through";
+        case 6: return "write-back";
+        default: return "unknown";
+    }
+}
 
 static
 PCSTR
@@ -137,21 +209,39 @@ AllocateAndCheck(
 
 #if KMT_PTE_CHECKS
     {
-        ULONGLONG ExpectedCache = CacheEnabled ? KMT_PTE_WRITEBACK : KMT_PTE_NONCACHED;
-        ULONGLONG Pte = ReadPte(Buffer->VirtualAddress);
-        PHYSICAL_ADDRESS Physical = MmGetPhysicalAddress(Buffer->VirtualAddress);
+        ULONGLONG ExpectedCache = CacheEnabled ? KMT_EXPECT_CACHED : KMT_EXPECT_NONCACHED;
+        ULONGLONG Pte = 0, Bits;
+        PHYSICAL_ADDRESS Physical;
+        ULONG Shift = PAGE_SHIFT;
+        BOOLEAN Read;
 
-        trace_dbg("CacheEnabled %d, %lu pages: buffer %p, logical address %I64x, PTE %I64x: %s\n",
-                  CacheEnabled, Pages, Buffer->VirtualAddress, Buffer->LogicalAddress.QuadPart, Pte,
-                  CacheTypeOf(Pte & KMT_PTE_CACHE_BITS));
-        ok_dbg((Pte & KMT_PTE_VALID) != 0, "CacheEnabled %d: PTE %I64x of %p is not valid\n",
-               CacheEnabled, Pte, Buffer->VirtualAddress);
-        ok_dbg((Pte & KMT_PTE_CACHE_BITS) == ExpectedCache,
-               "CacheEnabled %d: PTE %I64x maps the buffer %s, expected %s\n",
-               CacheEnabled, Pte, CacheTypeOf(Pte & KMT_PTE_CACHE_BITS), CacheTypeOf(ExpectedCache));
-        ok_dbg(PteFrame(Pte) == (ULONGLONG)(Buffer->LogicalAddress.QuadPart >> PAGE_SHIFT),
-               "CacheEnabled %d: PTE %I64x holds frame %I64x, but the logical address the caller got is %I64x\n",
-               CacheEnabled, Pte, PteFrame(Pte), Buffer->LogicalAddress.QuadPart);
+        Read = ReadPte(Buffer->VirtualAddress, &Pte, &Shift);
+        Physical = MmGetPhysicalAddress(Buffer->VirtualAddress);
+        Bits = PteCacheBits(Pte, Shift);
+        trace_dbg("CacheEnabled %d, %lu pages: buffer %p, logical address %I64x, MmGetPhysicalAddress %I64x\n",
+                  CacheEnabled, Pages, Buffer->VirtualAddress, Buffer->LogicalAddress.QuadPart, Physical.QuadPart);
+        if (Read)
+        {
+            trace_dbg("CacheEnabled %d: entry of %p %I64x at shift %lu: PWT %lu, PCD %lu, PAT %lu, %s, IA32_PAT type %s, frame %I64x\n",
+                      CacheEnabled, Buffer->VirtualAddress, Pte, Shift,
+                      (ULONG)((Bits & KMT_PTE_PWT) >> 3), (ULONG)((Bits & KMT_PTE_PCD) >> 4),
+                      (ULONG)((Bits & KMT_PTE_PAT) >> 7),
+                      CacheTypeOf(Bits), PteMemoryType(Pte, Shift), PteFrame(Pte, Shift));
+        }
+        ok_dbg(Read, "CacheEnabled %d: the page table entry of %p cannot be read\n",
+               CacheEnabled, Buffer->VirtualAddress);
+        if (!skip(Read, "CacheEnabled %d: no page table entry for %p, its cache type and frame are not checked\n",
+                  CacheEnabled, Buffer->VirtualAddress))
+        {
+            ok_dbg((Pte & KMT_PTE_VALID) != 0, "CacheEnabled %d: PTE %I64x of %p is not valid\n",
+                   CacheEnabled, Pte, Buffer->VirtualAddress);
+            ok_dbg(Bits == ExpectedCache,
+                   "CacheEnabled %d: PTE %I64x maps the buffer %s, expected %s\n",
+                   CacheEnabled, Pte, CacheTypeOf(Bits), CacheTypeOf(ExpectedCache));
+            ok_dbg(PteFrame(Pte, Shift) == (ULONGLONG)(Buffer->LogicalAddress.QuadPart >> PAGE_SHIFT),
+                   "CacheEnabled %d: PTE %I64x holds frame %I64x, but the logical address the caller got is %I64x\n",
+                   CacheEnabled, Pte, PteFrame(Pte, Shift), Buffer->LogicalAddress.QuadPart);
+        }
         ok_dbg(Physical.QuadPart == Buffer->LogicalAddress.QuadPart,
                "CacheEnabled %d: MmGetPhysicalAddress(%p) is %I64x, but the logical address the caller got is %I64x\n",
                CacheEnabled, Buffer->VirtualAddress, Physical.QuadPart, Buffer->LogicalAddress.QuadPart);
@@ -160,17 +250,33 @@ AllocateAndCheck(
         for (i = 1; i < Pages; i++)
         {
             PVOID Page = (PUCHAR)Buffer->VirtualAddress + i * PAGE_SIZE;
-            ULONGLONG PagePte = ReadPte(Page);
+            ULONGLONG PagePte = 0;
+            ULONG PageShift = PAGE_SHIFT;
 
-            ok_dbg((PagePte & KMT_PTE_CACHE_BITS) == ExpectedCache,
+            Read = ReadPte(Page, &PagePte, &PageShift);
+            ok_dbg(Read, "CacheEnabled %d: the page table entry of page %lu at %p cannot be read\n",
+                   CacheEnabled, i, Page);
+            if (skip(Read, "CacheEnabled %d: no page table entry for page %lu at %p, its cache type and frame are not checked\n",
+                     CacheEnabled, i, Page))
+            {
+                continue;
+            }
+            Bits = PteCacheBits(PagePte, PageShift);
+            trace_dbg("CacheEnabled %d: entry of page %lu at %p %I64x at shift %lu: PWT %lu, PCD %lu, PAT %lu, %s, IA32_PAT type %s, frame %I64x\n",
+                      CacheEnabled, i, Page, PagePte, PageShift,
+                      (ULONG)((Bits & KMT_PTE_PWT) >> 3), (ULONG)((Bits & KMT_PTE_PCD) >> 4),
+                      (ULONG)((Bits & KMT_PTE_PAT) >> 7),
+                      CacheTypeOf(Bits), PteMemoryType(PagePte, PageShift), PteFrame(PagePte, PageShift));
+            ok_dbg(Bits == ExpectedCache,
                    "CacheEnabled %d: page %lu at %p has PTE %I64x: %s, expected %s\n",
-                   CacheEnabled, i, Page, PagePte, CacheTypeOf(PagePte & KMT_PTE_CACHE_BITS),
+                   CacheEnabled, i, Page, PagePte, CacheTypeOf(Bits),
                    CacheTypeOf(ExpectedCache));
-            ok_dbg(PteFrame(PagePte) == PteFrame(Pte) + i,
+            ok_dbg(PteFrame(PagePte, PageShift) == PteFrame(Pte, Shift) + i,
                    "CacheEnabled %d: page %lu at %p holds frame %I64x, page 0 holds %I64x: not contiguous\n",
-                   CacheEnabled, i, Page, PteFrame(PagePte), PteFrame(Pte));
+                   CacheEnabled, i, Page, PteFrame(PagePte, PageShift), PteFrame(Pte, Shift));
         }
         Buffer->FirstPte = Pte;
+        Buffer->FirstShift = Shift;
     }
 #else
     trace("CacheEnabled %d, %lu pages: buffer %p, logical address %I64x (no page table check on this architecture)\n",
@@ -203,11 +309,21 @@ FreeAndCheck(
                                              Buffer->VirtualAddress, CacheEnabled);
 #if KMT_PTE_CHECKS
     {
-        ULONGLONG Pte = ReadPte(Buffer->VirtualAddress);
-        trace_dbg("CacheEnabled %d: FreeCommonBuffer of %p done, PTE now %I64x\n", CacheEnabled,
-                  Buffer->VirtualAddress, Pte);
-        ok_dbg((Pte & KMT_PTE_VALID) == 0, "CacheEnabled %d: PTE %I64x of the freed buffer %p is still valid\n",
-               CacheEnabled, Pte, Buffer->VirtualAddress);
+        ULONGLONG Pte = 0;
+        ULONG Shift = PAGE_SHIFT;
+
+        if (ReadPte(Buffer->VirtualAddress, &Pte, &Shift))
+        {
+            trace_dbg("CacheEnabled %d: FreeCommonBuffer of %p done, entry now %I64x at shift %lu\n", CacheEnabled,
+                      Buffer->VirtualAddress, Pte, Shift);
+            ok_dbg((Pte & KMT_PTE_VALID) == 0, "CacheEnabled %d: PTE %I64x of the freed buffer %p is still valid\n",
+                   CacheEnabled, Pte, Buffer->VirtualAddress);
+        }
+        else
+        {
+            ok_dbg(FALSE, "CacheEnabled %d: the page table entry of the freed buffer %p cannot be read\n",
+                   CacheEnabled, Buffer->VirtualAddress);
+        }
     }
 #else
     trace("CacheEnabled %d: FreeCommonBuffer of %p done\n", CacheEnabled, Buffer->VirtualAddress);
@@ -285,9 +401,9 @@ START_TEST(HalCommonBufferCache)
                        "the second non-cached buffer has the first one's logical address %I64x\n",
                        NonCached.LogicalAddress.QuadPart);
 #if KMT_PTE_CHECKS
-                ok_dbg(PteFrame(NonCached.FirstPte) != PteFrame(NonCached2.FirstPte),
+                ok_dbg(PteFrame(NonCached.FirstPte, NonCached.FirstShift) != PteFrame(NonCached2.FirstPte, NonCached2.FirstShift),
                        "the second non-cached buffer aliases the first one's frame %I64x\n",
-                       PteFrame(NonCached.FirstPte));
+                       PteFrame(NonCached.FirstPte, NonCached.FirstShift));
 #endif
                 First[0] = 0x13572468u;
                 Second[0] = 0x8ACE0BDFu;
