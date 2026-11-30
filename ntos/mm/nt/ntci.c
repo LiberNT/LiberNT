@@ -310,16 +310,17 @@ MiQueryImageSigning(
 
 NTSTATUS
 MiValidateImageSigningPolicy(
+    _In_ PEPROCESS Process,
     _In_ PFILE_OBJECT FileObject,
     _Inout_ PLONG SigningState)
 {
-    ULONG Policy = PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), PSP_SIGNATURE_POLICY);
+    ULONG Policy = PsGetProcessMitigationPolicyFlags(Process, PSP_SIGNATURE_POLICY);
     NTSTATUS Status;
     LONG State;
 
     PAGED_CODE();
 
-    if (!(Policy & 9) || ExGetPreviousMode() != UserMode)
+    if (!(Policy & 9))
         return STATUS_SUCCESS;
 
     Status = MiQueryImageSigning(FileObject, SigningState, &State);
@@ -330,8 +331,8 @@ MiValidateImageSigningPolicy(
         return STATUS_SUCCESS;
 
     DPRINT1("%s (process %lu) loads only Microsoft-signed images: %wZ is refused\n",
-            PsGetProcessImageFileName(PsGetCurrentProcess()),
-            HandleToUlong(PsGetCurrentProcessId()),
+            PsGetProcessImageFileName(Process),
+            HandleToUlong(PsGetProcessId(Process)),
             &FileObject->FileName);
     return STATUS_INVALID_IMAGE_HASH;
 }

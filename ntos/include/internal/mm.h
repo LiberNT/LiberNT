@@ -241,6 +241,7 @@ MiInitializeKernelVaLayout(
 
 NTSTATUS
 MiValidateImageSigningPolicy(
+    _In_ PEPROCESS Process,
     _In_ PFILE_OBJECT FileObject,
     _Inout_ PLONG SigningState);
 

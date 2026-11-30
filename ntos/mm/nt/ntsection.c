@@ -1989,8 +1989,8 @@ MiCreateSectionWithMode(
         if (NT_SUCCESS(Status))
         {
             /* An image section that cannot execute gets no signature check. */
-            if (!(AllocationAttributes & SEC_NOCACHE))
-                Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            if (!(AllocationAttributes & SEC_NOCACHE) && ExGetPreviousMode() == UserMode)
+                Status = MiValidateImageSigningPolicy(PsGetCurrentProcess(), File, &Control->SigningState);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
@@ -2410,6 +2410,15 @@ MiMapViewOfSectionInProcess(
 
     if (MI_PROCESS_OF(Process) == NULL)
         return STATUS_PROCESS_IS_TERMINATING;
+
+    /* An existing section can also be mapped into a process with a different policy. */
+    if (Section->Control->Image)
+    {
+        Status = MiValidateImageSigningPolicy(Process, Section->Control->FileObject,
+                                              &Section->Control->SigningState);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
 
     if (CommitSize != 0 && !Section->Control->Image && Section->Control->Segment != NULL &&
         Section->Control->Segment->Reserved)
