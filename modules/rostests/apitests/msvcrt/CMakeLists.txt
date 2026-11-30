@@ -57,6 +57,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/tan.c
+    ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
