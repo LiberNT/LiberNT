@@ -5032,7 +5032,7 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
     {
         if (wasComputerTileView && (m_FolderSettings.fFlags & FWF_AUTOARRANGE))
             m_ListView.ModifyStyle(0, LVS_AUTOARRANGE);
-        CallListViewProc(m_ListView, LVM_SETICONSPACING, 0, MAKELPARAM(-1, -1));
+        CallListViewProc(m_ListView, LVM_SETICONSPACING, 0, -1);
         if (GetAutoArrange() == S_OK)
             CallListViewProc(m_ListView, LVM_ARRANGE, LVA_DEFAULT, 0);
         m_ListView.InvalidateRect(NULL, TRUE);
