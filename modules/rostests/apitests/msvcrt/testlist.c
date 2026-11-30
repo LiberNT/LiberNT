@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func__finite(void);
+extern void func__i64toa(void);
 extern void func__isnan(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsncat(void);
@@ -75,6 +76,7 @@ extern void func_splitpath(void);
 const struct test winetest_testlist[] =
 {
     { "_finite", func__finite },
+    { "_i64toa", func__i64toa },
     { "_isnan", func__isnan },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsncat", func__mbsncat },
