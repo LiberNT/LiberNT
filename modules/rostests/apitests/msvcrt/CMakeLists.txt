@@ -27,6 +27,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_umask_s.c
     ../crt/_lsearch_s.c
     ../crt/_chvalidator.c
+    ../crt/_mbsncpy_s.c
     ../crt/_strnset.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
