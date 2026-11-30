@@ -3014,6 +3014,9 @@ size_t CDECL wcslen(const wchar_t *str)
  */
 wchar_t* CDECL wcsstr(const wchar_t *str, const wchar_t *sub)
 {
+    if(!*sub)
+        return (wchar_t*)str;
+
     while(*str)
     {
         const wchar_t *p1 = str, *p2 = sub;

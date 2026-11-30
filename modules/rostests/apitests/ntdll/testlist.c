@@ -26,6 +26,7 @@ extern void func_strlen(void);
 extern void func_strtoul(void);
 extern void func_wcstoul(void);
 extern void func_wcstombs(void);
+extern void func_wcsstr(void);
 
 extern void func_ApiSetMap(void);
 extern void func_AppendOnlyWrite(void);
@@ -304,6 +305,7 @@ const struct test winetest_testlist[] =
     { "strtoul", func_strtoul },
     { "wcstoul", func_wcstoul },
     { "wcstombs", func_wcstombs },
+    { "wcsstr", func_wcsstr },
 
     { "AppendOnlyWrite",                func_AppendOnlyWrite },
     { "BootLog",                        func_BootLog },
