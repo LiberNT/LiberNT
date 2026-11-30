@@ -39,6 +39,7 @@ list(APPEND SOURCE
     ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
+    modff_split.c
     log1p.c
     modf.c
     lround_boundary.c
