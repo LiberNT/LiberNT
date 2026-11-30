@@ -74,3 +74,6 @@ dtoverlay=dwc2,dr_mode=host
 # The 3B Bluetooth radio stays powered on the mini UART, whose baud follows the core clock.
 core_freq=250
 dtoverlay=miniuart-bt
+# Route the mini UART to the radio and hold its CTS low, as it has no flow control.
+gpio=32,33=a5
+gpio=31=op,dl

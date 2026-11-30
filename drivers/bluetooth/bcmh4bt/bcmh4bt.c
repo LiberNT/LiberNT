@@ -213,6 +213,38 @@ BcmH4ParseAddress(
 
 static
 VOID
+BcmH4ReadDeviceTreeAddress(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    DECLARE_CONST_UNICODE_STRING(ValueName, L"local-bd-address");
+    UCHAR Address[BCMH4_BD_ADDR_LENGTH];
+    UCHAR Or = 0, And = 0xFF;
+    ULONG Length = 0, Type = REG_NONE, Index;
+    WDFKEY Key;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Dev->HavePlatformAddress);
+    Status = WdfDeviceOpenRegistryKey(Dev->Device, PLUGPLAY_REGKEY_DEVICE, KEY_READ, WDF_NO_OBJECT_ATTRIBUTES, &Key);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = WdfRegistryQueryValue(Key, &ValueName, sizeof(Address), Address, &Length, &Type);
+    WdfRegistryClose(Key);
+    if (!NT_SUCCESS(Status) || Type != REG_BINARY || Length != sizeof(Address))
+        return;
+    for (Index = 0; Index < BCMH4_BD_ADDR_LENGTH; Index++)
+    {
+        Or |= Address[Index];
+        And &= Address[Index];
+    }
+    if (Or == 0 || And == 0xFF)
+        return;
+    RtlCopyMemory(Dev->PlatformAddress, Address, sizeof(Address));
+    Dev->HavePlatformAddress = TRUE;
+}
+
+static
+VOID
 BcmH4ReadPlatformAddress(
     _In_ PBCMH4_DEVICE Dev)
 {
@@ -239,6 +271,7 @@ BcmH4ReadPlatformAddress(
         Output->Signature != ACPI_EVAL_OUTPUT_BUFFER_SIGNATURE || Output->Count < 2)
     {
         DPRINT("BCMH4BT: no platform address in _DSD (0x%08lx)\n", Status);
+        BcmH4ReadDeviceTreeAddress(Dev);
         return;
     }
 
