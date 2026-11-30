@@ -82,9 +82,6 @@ typedef struct _IOP_SD_ENTRY
     ACCESS_MASK Access;
 } IOP_SD_ENTRY;
 
-#define IOP_READ_WRITE_EXECUTE \
-    (GENERIC_READ | GENERIC_WRITE | GENERIC_EXECUTE)
-
 static const IOP_SD_ENTRY IopRestrictedPublicAces[] =
 {
     {&SeLocalSystemSid, GENERIC_ALL},
@@ -101,10 +98,10 @@ static const IOP_SD_ENTRY IopUnrestrictedPublicAces[] =
 
 static const IOP_SD_ENTRY IopRestrictedPublicOpenAces[] =
 {
+    {&SeWorldSid, GENERIC_EXECUTE},
     {&SeLocalSystemSid, GENERIC_ALL},
     {&SeAliasAdminsSid, GENERIC_ALL},
-    {&SeWorldSid, IOP_READ_WRITE_EXECUTE},
-    {&SeRestrictedSid, GENERIC_READ | GENERIC_EXECUTE}
+    {&SeRestrictedSid, GENERIC_EXECUTE}
 };
 
 static const IOP_SD_ENTRY IopUnrestrictedPublicOpenAces[] =
@@ -341,6 +338,8 @@ NTSTATUS
 IopBuildSecurityDescriptor(
     _In_reads_(Count) const IOP_SD_ENTRY *Aces,
     _In_ ULONG Count,
+    _In_ PSID Owner,
+    _In_opt_ PSID Group,
     _Out_ PSECURITY_DESCRIPTOR *Descriptor)
 {
     PSECURITY_DESCRIPTOR Absolute;
@@ -401,7 +400,9 @@ IopBuildSecurityDescriptor(
         return Status;
     }
 
-    Status = RtlSetOwnerSecurityDescriptor(Absolute, SeLocalSystemSid, FALSE);
+    Status = RtlSetOwnerSecurityDescriptor(Absolute, Owner, FALSE);
+    if (NT_SUCCESS(Status) && Group != NULL)
+        Status = RtlSetGroupSecurityDescriptor(Absolute, Group, FALSE);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Absolute, TAG_SD);
@@ -445,26 +446,36 @@ IopCreateSecurityDescriptors(VOID)
 
     Status = IopBuildSecurityDescriptor(IopRestrictedPublicAces,
                                         RTL_NUMBER_OF(IopRestrictedPublicAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopRestrictedPublicSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopUnrestrictedPublicAces,
                                         RTL_NUMBER_OF(IopUnrestrictedPublicAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopUnrestrictedPublicSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopRestrictedPublicOpenAces,
                                         RTL_NUMBER_OF(IopRestrictedPublicOpenAces),
+                                        SeAliasAdminsSid,
+                                        SeLocalSystemSid,
                                         &IopRestrictedPublicOpenSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopUnrestrictedPublicOpenAces,
                                         RTL_NUMBER_OF(IopUnrestrictedPublicOpenAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopUnrestrictedPublicOpenSd);
     if (!NT_SUCCESS(Status)) return FALSE;
 
     Status = IopBuildSecurityDescriptor(IopSystemDefaultAces,
                                         RTL_NUMBER_OF(IopSystemDefaultAces),
+                                        SeLocalSystemSid,
+                                        NULL,
                                         &IopSystemDefaultSd);
     return NT_SUCCESS(Status);
 }
