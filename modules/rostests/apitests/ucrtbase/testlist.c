@@ -35,6 +35,7 @@ extern void func_log(void);
 extern void func_log10(void);
 extern void func_log1p(void);
 extern void func_modf(void);
+extern void func_lround_boundary(void);
 extern void func_round(void);
 extern void func_scalbn(void);
 extern void func_remquo(void);
@@ -93,6 +94,7 @@ const struct test winetest_testlist[] =
     { "log10", func_log10 },
     { "log1p", func_log1p },
     { "modf", func_modf },
+    { "lround_boundary", func_lround_boundary },
     { "round", func_round },
     { "scalbn", func_scalbn },
     { "remquo", func_remquo },
