@@ -6,6 +6,7 @@
  */
 
 #include "../../winload/winload.h"
+#include <libernt/imageprotection.h>
 
 #define AMD64_LOADER_PAGES   0x100000
 #define AMD64_RAMDISK_PAGES  0x8000000
@@ -195,7 +196,7 @@ Amd64ProtectBootImages(
                 ULONG Size = max(Section->Misc.VirtualSize, Section->SizeOfRawData);
 
                 if (Size && Start < Page + MM_PAGE_SIZE && Start + Size > Page)
-                    Flags |= Section->Characteristics;
+                    Flags |= LntFinalImageSectionCharacteristics(Section, MM_PAGE_SIZE);
             }
 
             if ((Flags & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE)) ==

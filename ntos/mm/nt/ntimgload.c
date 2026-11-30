@@ -6,6 +6,7 @@
  */
 
 #include <mm/nt/ntsysimg.h>
+#include <libernt/imageprotection.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -284,6 +285,7 @@ MiProtectSystemImage(
         ULONG64 End = (ULONG64)Section->VirtualAddress + Size;
         ULONG Last;
         UCHAR Flags = 0;
+        ULONG Characteristics = LntFinalImageSectionCharacteristics(Section, PAGE_SIZE);
 
         if (Size == 0)
             continue;
@@ -294,9 +296,9 @@ MiProtectSystemImage(
         }
         Last = (ULONG)((End + PAGE_SIZE - 1) >> PAGE_SHIFT);
 
-        if (Section->Characteristics & IMAGE_SCN_MEM_WRITE)
+        if (Characteristics & IMAGE_SCN_MEM_WRITE)
             Flags |= MI_IMAGE_PAGE_WRITE;
-        if (Section->Characteristics & IMAGE_SCN_MEM_EXECUTE)
+        if (Characteristics & IMAGE_SCN_MEM_EXECUTE)
             Flags |= MI_IMAGE_PAGE_EXECUTE;
 
         for (Page = First; Page < Last; Page++)
