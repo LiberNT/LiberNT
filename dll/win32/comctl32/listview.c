@@ -7849,6 +7849,15 @@ static INT LISTVIEW_GetItemTextT(const LISTVIEW_INFO *infoPtr, INT nItem, LPLVIT
     return textlenT(lpLVItem->pszText, isW);
 }
 
+#ifdef __REACTOS__
+static BOOL LISTVIEW_IsFocusedSingleton(const LISTVIEW_INFO *infoPtr, INT item)
+{
+    return item == 0 && infoPtr->nItemCount == 1 && infoPtr->nFocusedItem == item &&
+           !infoPtr->bGroupView && !(infoPtr->dwStyle & LVS_OWNERDATA) &&
+           !(infoPtr->uCallbackMask & (LVIS_FOCUSED | LVIS_SELECTED));
+}
+#endif
+
 /***
  * DESCRIPTION:
  * Searches for an item based on properties + relationships.
@@ -7952,6 +7961,10 @@ static INT LISTVIEW_GetNextItem(const LISTVIEW_INFO *infoPtr, INT nItem, UINT uF
     {
       if ((infoPtr->uView == LV_VIEW_LIST) || (infoPtr->uView == LV_VIEW_DETAILS))
       {
+#ifdef __REACTOS__
+        if (uFlags == LVNI_BELOW && LISTVIEW_IsFocusedSingleton(infoPtr, nItem))
+          return nItem;
+#endif
         while (nItem < infoPtr->nItemCount - 1)
         {
           nItem++;
@@ -10814,6 +10827,16 @@ static LRESULT LISTVIEW_KeyDown(LISTVIEW_INFO *infoPtr, INT nVirtualKey, LONG lK
 
   case VK_DOWN:
     nItem = LISTVIEW_GetNextItem(infoPtr, infoPtr->nFocusedItem, LVNI_BELOW);
+#ifdef __REACTOS__
+    if (infoPtr->uView <= LV_VIEW_LIST && LISTVIEW_IsFocusedSingleton(infoPtr, nItem) &&
+        !LISTVIEW_GetSelectedCount(infoPtr) &&
+        !((GetKeyState(VK_SHIFT) | GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) |
+           GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000))
+    {
+      LISTVIEW_KeySelection(infoPtr, nItem, 0);
+      return 0;
+    }
+#endif
     break;
 
   case VK_PRIOR:
