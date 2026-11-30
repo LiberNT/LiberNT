@@ -15,7 +15,6 @@
 
 #define MI_EXPORT_FORWARD_DEPTH 8
 
-extern BOOLEAN MmEnforceWriteProtection;
 
 VOID
 MiLockSystemImages(VOID);
