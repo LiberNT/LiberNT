@@ -66,6 +66,7 @@ list(APPEND SOURCE
     asinh_range.c
     nextafter.c
     atan2_quadrants.c
+    makepath_s.c
     testlist.c
 )
 

@@ -62,6 +62,8 @@ extern void func_nextafter(void);
 extern void func_atan2_quadrants(void);
 
 
+extern void func_makepath_s(void);
+
 const struct test winetest_testlist[] =
 {
     { "C99Math", func_C99Math },
@@ -122,5 +124,6 @@ const struct test winetest_testlist[] =
     { "nextafter", func_nextafter },
     { "atan2_quadrants", func_atan2_quadrants },
 
+    { "makepath_s", func_makepath_s },
     { 0, 0 }
 };
