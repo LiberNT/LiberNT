@@ -879,6 +879,7 @@ Bcm2837Phase1MapRuntimeMmio(VOID)
     }
     Bcm2837ArmctrlBase = (ULONGLONG)(ULONG_PTR)Va;
 
+    Bcm2837WdtPhase1MapRuntimeMmio();
     return TRUE;
 }
 
@@ -974,6 +975,7 @@ Bcm2837FindInDeviceTree(
 
     Bcm2837LocalBase = LocalBase;
     Bcm2837ArmctrlBase = ArmctrlBase;
+    Bcm2837WdtProbe(&Fdt);
     return TRUE;
 }
 
