@@ -382,6 +382,13 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
         case 2: /* Triple fault */
             Exit->Reason = WhpExitUnrecoverable;
             break;
+        case 10: /* CPUID */
+            if (!WhpVmxRead(0x440c, &Length) && Length >= 2 && Length <= 15)
+            {
+                WhpEmulateCpuid(State, (UCHAR)Length);
+                Exit->Reason = WhpExitNone;
+            }
+            break;
         case 12: /* HLT */
             if (!WhpVmxRead(0x440c, &Length) && Length && Length <= 15)
             {
