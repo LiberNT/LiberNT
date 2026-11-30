@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
- * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * LICENSE:     See COPYING in the top-level directory
  * PURPOSE:     Test that a device is configured from the driver database only when its service is installed
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
