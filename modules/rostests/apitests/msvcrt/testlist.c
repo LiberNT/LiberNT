@@ -8,6 +8,7 @@ extern void func__mbsnbcat(void);
 extern void func__mbsncat(void);
 extern void func__mbsncmp(void);
 extern void func__mbsstr(void);
+extern void func__mbsnbicmp(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
@@ -78,6 +79,7 @@ const struct test winetest_testlist[] =
     { "_mbsncat", func__mbsncat },
     { "_mbsncmp", func__mbsncmp },
     { "_mbsstr", func__mbsstr },
+    { "_mbsnbicmp", func__mbsnbicmp },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
