@@ -22,6 +22,7 @@ list(APPEND SOURCE
     expm1.c
     ../crt/ceil.c
     nearbyint.c
+    copysign_special.c
     ../crt/cos.c
     minmax.c
     ../crt/exp.c
