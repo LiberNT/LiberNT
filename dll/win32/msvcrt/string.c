@@ -280,6 +280,26 @@ char* CDECL _strrev(char* str)
 }
 
 /*********************************************************************
+ *              _strset_s (MSVCRT.@)
+ */
+int CDECL _strset_s(char *str, size_t size, int value)
+{
+    char *p = str;
+
+    if(!MSVCRT_CHECK_PMT(str != NULL)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(size > 0)) return EINVAL;
+
+    while(*p && --size) *p++ = value;
+    if(!size) {
+        str[0] = 0;
+        _invalid_parameter(NULL, NULL, NULL, 0, 0);
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    return 0;
+}
+
+/*********************************************************************
  *		_strset (MSVCRT.@)
  */
 char* CDECL _strset(char* str, int value)

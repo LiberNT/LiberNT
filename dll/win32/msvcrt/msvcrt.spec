@@ -990,7 +990,7 @@
 @ cdecl -version=0x600+ _strnset_s(str long long long)
 @ cdecl _strrev(str)
 @ cdecl _strset(str long)
-# stub -version=0x600+ _strset_s(str long long)
+@ cdecl -version=0x600+ _strset_s(str long long)
 @ cdecl _strtime(ptr)
 @ cdecl -version=0x600+ _strtime_s(ptr long)
 @ cdecl -version=0x600+ _strtod_l(str ptr ptr)

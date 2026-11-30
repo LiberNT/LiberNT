@@ -23,6 +23,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/underscore_case.c
     ../crt/_strlwr.c
     ../crt/_strnicmp.c
+    ../crt/_strset_s.c
     ../crt/_strnset.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
