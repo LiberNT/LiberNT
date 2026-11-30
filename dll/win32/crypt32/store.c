@@ -466,6 +466,16 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         SetLastError(E_INVALIDARG);
         return NULL;
     }
+#ifdef __REACTOS__
+    /* Windows 11 fails opening a system store with an empty name with
+     * ERROR_INVALID_PARAMETER, verified by black-box CertOpenStore().
+     */
+    if (!*storeName)
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
+#endif
 
     switch (dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK)
     {
