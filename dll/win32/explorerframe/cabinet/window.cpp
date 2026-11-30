@@ -6,6 +6,7 @@
  */
 
 #include "cabinet.h"
+#include "reuse.h"
 #include "../resource.h"
 #include <commoncontrols.h>
 #include <propvarutil.h>
@@ -14,6 +15,7 @@
 #include <shldisp.h>
 #include <wincodec.h>
 #include <windowsx.h>
+#include <limits.h>
 #include <dwmapi.h>
 #include <shellframe.h>
 #include <propsys.h>
@@ -2123,6 +2125,68 @@ CCabinetWindow::Refresh()
     UpdateStatus();
 }
 
+BOOL
+CCabinetWindow::IsReuseState(PCIDLIST_ABSOLUTE pidl)
+{
+    CabinetTab *tab = ActiveTab();
+    return m_hwnd && IsWindowVisible(m_hwnd) && !m_ClosePending && !m_NavigationDepth &&
+           tab && !tab->NavigationPending && tab->Pidl && pidl && ILIsEqual(tab->Pidl, pidl);
+}
+
+BOOL
+CCabinetWindow::IsReuseTarget(PCIDLIST_ABSOLUTE pidl)
+{
+    CabinetTab *tab = ActiveTab();
+    IExplorerBrowser *browser;
+    IFolderView *view = NULL;
+    IPersistFolder2 *folder = NULL;
+    PIDLIST_ABSOLUTE current = NULL;
+    BOOL match = FALSE;
+    if (!m_hwnd || !IsWindowVisible(m_hwnd) || m_ClosePending || m_NavigationDepth ||
+        !tab || tab->NavigationPending || !tab->Pidl || !pidl || !ILIsEqual(tab->Pidl, pidl) ||
+        !tab->Browser)
+        return FALSE;
+    browser = tab->Browser;
+    browser->AddRef();
+    if (SUCCEEDED(browser->GetCurrentView(IID_PPV_ARG(IFolderView, &view))) && view &&
+        SUCCEEDED(view->GetFolder(IID_PPV_ARG(IPersistFolder2, &folder))) && folder &&
+        SUCCEEDED(folder->GetCurFolder(&current)) && current && ILIsEqual(current, pidl))
+    {
+        tab = ActiveTab();
+        match = m_hwnd && IsWindowVisible(m_hwnd) && !m_ClosePending && !m_NavigationDepth &&
+                tab && tab->Browser == browser && !tab->NavigationPending && tab->Pidl &&
+                ILIsEqual(tab->Pidl, pidl);
+    }
+    if (current) ILFree(current);
+    if (folder) folder->Release();
+    if (view) view->Release();
+    browser->Release();
+    return match;
+}
+
+void
+CCabinetWindow::ActivateReuse()
+{
+    HWND hwnd = m_hwnd;
+    if (!hwnd)
+        return;
+    if (IsIconic(hwnd))
+        ShowWindow(hwnd, SW_RESTORE);
+    if (m_hwnd == hwnd && GetForegroundWindow() != hwnd && !SetForegroundWindow(hwnd))
+    {
+        FLASHWINFO flash = { sizeof(flash), hwnd, FLASHW_TRAY, 3, 0 };
+        FlashWindowEx(&flash);
+    }
+}
+
+void
+CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser)
+{
+    for (int i = 0; i < m_TabCount; i++)
+        if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending != UINT_MAX)
+            ++m_Tabs[i].NavigationPending;
+}
+
 void
 CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl)
 {
@@ -2135,6 +2199,8 @@ CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUT
     }
     if (!tab)
         return;
+    if (tab->NavigationPending)
+        --tab->NavigationPending;
     if (tab == ActiveTab())
         CancelSelectionSize();
     FreeIdList(&tab->Pidl);
@@ -2209,8 +2275,10 @@ CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUT
 void
 CCabinetWindow::OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl)
 {
-    UNREFERENCED_PARAMETER(browser);
     UNREFERENCED_PARAMETER(pidl);
+    for (int i = 0; i < m_TabCount; i++)
+        if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending)
+            --m_Tabs[i].NavigationPending;
     MessageBeep(MB_ICONWARNING);
 }
 
@@ -3439,6 +3507,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         return result;
     switch (msg)
     {
+        case WM_CABINET_REUSE:
+            Cabinet_DispatchReuse(this, m_hwnd, (ULONG_PTR)wParam);
+            return 0;
         case WM_CREATE:
             OnCreate();
             SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
