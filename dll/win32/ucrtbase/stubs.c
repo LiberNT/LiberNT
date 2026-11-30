@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <intrin.h>
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <malloc.h>
 #define _USE_MATH_DEFINES
@@ -34,6 +35,41 @@ void _chkesp_failed(void)
 int __cdecl __acrt_initialize_sse2(void)
 {
     return 0;
+}
+
+static int scale_overflowed(double value, int scale, double result, double maximum, int maximum_exponent)
+{
+    int exponent;
+
+    if (scale <= 0 || fabs(result) < maximum || !_finite(value))
+        return 0;
+
+    frexp(value, &exponent);
+    return scale > maximum_exponent - exponent;
+}
+
+double __cdecl ucrt_scalbn(double value, int scale)
+{
+    double result = scalbn(value, scale);
+
+    if (scale_overflowed(value, scale, result, DBL_MAX, DBL_MAX_EXP))
+    {
+        errno = ERANGE;
+        return value < 0.0 ? -INFINITY : INFINITY;
+    }
+    return result;
+}
+
+float __cdecl ucrt_scalbnf(float value, int scale)
+{
+    float result = scalbnf(value, scale);
+
+    if (scale_overflowed(value, scale, result, FLT_MAX, FLT_MAX_EXP))
+    {
+        errno = ERANGE;
+        return value < 0.0f ? -INFINITY : INFINITY;
+    }
+    return result;
 }
 
 // The following stubs cannot be implemented as stubs by spec2def, because they are intrinsics
