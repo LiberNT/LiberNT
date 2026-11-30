@@ -10,12 +10,14 @@
 
 extern void func_EmbeddedPointers(void);
 extern void func_InterfaceGroup(void);
+extern void func_Ndr64Exports(void);
 extern void func_ServerRestart(void);
 
 const struct test winetest_testlist[] =
 {
     { "EmbeddedPointers", func_EmbeddedPointers },
     { "InterfaceGroup", func_InterfaceGroup },
+    { "Ndr64Exports", func_Ndr64Exports },
     { "ServerRestart", func_ServerRestart },
     { 0, 0 }
 };
