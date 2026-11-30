@@ -1,4 +1,4 @@
-add_library(lntwhp MODULE partition.c)
+add_library(lntwhp MODULE partition.c slat.c)
 target_link_libraries(lntwhp wdmsec ${PSEH_LIB})
 set_module_type(lntwhp kernelmodedriver)
 add_importlibs(lntwhp ntoskrnl hal)

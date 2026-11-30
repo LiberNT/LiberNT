@@ -8,15 +8,13 @@
 #include <wdmsec.h>
 #include <pseh/pseh2.h>
 #include <libernt/whpdevice.h>
+#include "slat.h"
 
 #define WHP_POOL_TAG 'PhWL'
 #define WHP_PROCESSOR_COUNT 0x1fff
 #define WHP_MAX_MAPPINGS 64
 #define WHP_PIN_LIMIT (128ULL * 1024 * 1024)
 #define WHP_GPA_LIMIT (1ULL << 32)
-#define WHP_GPA_READ 1
-#define WHP_GPA_WRITE 2
-#define WHP_GPA_EXECUTE 4
 
 /* WHV_REGISTER_NAME values used by the initial x64 backend. */
 #define WHP_LAST_CORE_REGISTER 0x20
@@ -42,6 +40,7 @@ typedef struct
     BOOLEAN VpCreated;
     UCHAR Registers[WHP_REG_BANK_SIZE][LNT_WHP_REGISTER_VALUE_SIZE];
     ULONG64 Pinned;
+    WHP_SLAT Translation;
     WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
 } WHP_PARTITION;
 
@@ -53,6 +52,7 @@ static VOID
 WhpReleaseRange(WHP_PARTITION *Partition, WHP_GPA_RANGE *Range)
 {
     ASSERT(Range->Mdl != NULL && Partition->Pinned >= Range->Size);
+    WhpSlatUnmap(&Partition->Translation, Range->Address, (ULONG)(Range->Size >> PAGE_SHIFT));
     MmUnlockPages(Range->Mdl);
     IoFreeMdl(Range->Mdl);
     Partition->Pinned -= Range->Size;
@@ -115,6 +115,14 @@ WhpMap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
     _SEH2_END;
     if (!NT_SUCCESS(Status))
     {
+        IoFreeMdl(Mdl);
+        return Status;
+    }
+
+    Status = WhpSlatMap(&Partition->Translation, Map->GuestAddress, Mdl, Map->Flags);
+    if (!NT_SUCCESS(Status))
+    {
+        MmUnlockPages(Mdl);
         IoFreeMdl(Mdl);
         return Status;
     }
@@ -245,10 +253,15 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
         }
 
         case IOCTL_WHP_SETUP:
+        {
+            NTSTATUS Status;
             if (InputSize || Partition->Ready || !Partition->Configured)
                 return STATUS_INVALID_DEVICE_STATE;
-            Partition->Ready = TRUE;
-            return STATUS_SUCCESS;
+            Status = WhpSlatInitialize(&Partition->Translation);
+            if (NT_SUCCESS(Status))
+                Partition->Ready = TRUE;
+            return Status;
+        }
 
         case IOCTL_WHP_MAP:
         case IOCTL_WHP_UNMAP:
@@ -294,6 +307,7 @@ WhpCleanup(WHP_PARTITION *Partition)
             WhpReleaseRange(Partition, &Partition->Range[Index]);
     }
     ASSERT(Partition->Pinned == 0);
+    WhpSlatDestroy(&Partition->Translation);
     ExReleaseFastMutex(&Partition->Lock);
 }
 
