@@ -689,7 +689,7 @@
 @ cdecl _lrotl(long long) MSVCRT__lrotl
 @ cdecl _lrotr(long long) MSVCRT__lrotr
 @ cdecl _lsearch(ptr ptr ptr long ptr)
-# stub -version=0x600+ _lsearch_s(ptr ptr ptr long ptr ptr)
+@ cdecl -version=0x600+ _lsearch_s(ptr ptr ptr long ptr ptr)
 @ cdecl _lseek(long long long)
 @ cdecl -ret64 _lseeki64(long int64 long)
 @ cdecl _ltoa(long ptr long)
