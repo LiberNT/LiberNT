@@ -4,11 +4,8 @@
  * Copyright (c) 2018, ARM Limited.
  * SPDX-License-Identifier: MIT
  *
- * Imported from musl libc (src/math/log2.c + log2_data.c), made
- * self-contained for this CRT: data tables inlined, musl-internal
- * helpers expanded. The previous ucrtbase stub computed
- * log2(x) as log(x) * M_LOG2E, which is not exact even for exact
- * powers of two (log2(2^-1020) came out as -1019.9999999999999).
+ * Imported from musl libc (src/math/log2.c + log2_data.c), with the data
+ * tables and the musl-internal helpers in this file.
  */
 
 #include <math.h>
