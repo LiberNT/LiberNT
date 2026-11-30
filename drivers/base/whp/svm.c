@@ -7,6 +7,7 @@
 #include <ntifs.h>
 #include <libernt/whpdevice.h>
 #include "vpstate.h"
+#include "vpexit.h"
 #include "svm.h"
 
 static VOID
@@ -84,4 +85,92 @@ WhpSvmSaveState(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb)
     Reg[WhpCr4].Scalar = Vmcb->Cr4;
     Reg[WhpEfer].Scalar = Vmcb->Efer & ~WHP_SVM_EFER_SVME;
     Reg[WhpCr8].Scalar = Vmcb->InterruptControl & 0xf;
+}
+
+VOID
+WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
+                 WHP_EXIT_CONTEXT *Exit)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    ULONG64 Length = Vmcb->NextRip - Vmcb->Rip;
+    ULONG64 Info = Vmcb->ExitInfo1;
+
+    RtlZeroMemory(Exit, sizeof(*Exit));
+    Exit->Vp.ExecutionState = (Vmcb->Cpl & 3) |
+        ((Vmcb->Cr0 & 1) ? 4 : 0) |
+        ((Vmcb->Cr0 & (1 << 18)) ? 8 : 0) |
+        ((Vmcb->Efer & (1 << 10)) ? 16 : 0);
+    Exit->Vp.LengthCr8 = (UCHAR)((Reg[WhpCr8].Scalar & 15) << 4);
+    Exit->Vp.Cs = Reg[WhpCs].Segment;
+    Exit->Vp.Rip = Vmcb->Rip;
+    Exit->Vp.Rflags = Vmcb->Rflags;
+
+    switch (Vmcb->ExitCode)
+    {
+        case 0x60: /* Physical interrupt. Retry after the host handles it. */
+            Exit->Reason = WhpExitNone;
+            break;
+        case 0x64: /* Virtual interrupt window */
+            Exit->Reason = WhpExitInterruptWindow;
+            break;
+        case 0x78: /* HLT */
+            if (Length == 0 || Length > 15)
+                Length = 1;
+            Exit->Reason = WhpExitHalt;
+            Exit->Vp.LengthCr8 |= (UCHAR)Length;
+            Reg[WhpRip].Scalar = Vmcb->Rip + Length;
+            break;
+        case 0x7b: /* I/O instruction */
+        {
+            WHP_EXIT_IO *Io = &Exit->Detail.Io;
+            ULONG Size = (Info >> 4) & 7;
+
+            Length = Vmcb->ExitInfo2 - Vmcb->Rip;
+            if (!Length || Length > 15 || (Size != 1 && Size != 2 && Size != 4))
+            {
+                Exit->Reason = WhpExitUnsupported;
+                break;
+            }
+            Exit->Reason = WhpExitIo;
+            Exit->Vp.LengthCr8 |= (UCHAR)Length;
+            Io->ByteCount = (UCHAR)Length;
+            if (Vmcb->InstructionLength == Length)
+                RtlCopyMemory(Io->Bytes, Vmcb->InstructionBytes, Length);
+            Io->AccessInfo = !(Info & 1) | (Size << 1) | ((Info & 0xc) << 2);
+            Io->Port = (USHORT)(Info >> 16);
+            Io->Rax = Reg[WhpRax].Scalar;
+            Io->Rcx = Reg[WhpRcx].Scalar;
+            Io->Rsi = Reg[WhpRsi].Scalar;
+            Io->Rdi = Reg[WhpRdi].Scalar;
+            Io->Ds = Reg[WhpDs].Segment;
+            Io->Es = Reg[WhpEs].Segment;
+            break;
+        }
+        case 0x7f: /* Guest shutdown */
+            Exit->Reason = WhpExitUnrecoverable;
+            break;
+        case 0x400: /* Nested page fault */
+        {
+            WHP_EXIT_MEMORY *Memory = &Exit->Detail.Memory;
+            Length = Vmcb->InstructionLength;
+            if (!Length || Length > sizeof(Vmcb->InstructionBytes) || (Info & (1ULL << 32)) == 0)
+            {
+                Exit->Reason = WhpExitUnsupported;
+                break;
+            }
+            Exit->Reason = WhpExitMemory;
+            Memory->ByteCount = (UCHAR)Length;
+            RtlCopyMemory(Memory->Bytes, Vmcb->InstructionBytes, Length);
+            Memory->AccessInfo = ((Info & 16) ? 2 : (Info & 2) ? 1 : 0) |
+                                 ((Info & 1) ? 0 : 4);
+            Memory->Gpa = Vmcb->ExitInfo2;
+            break;
+        }
+        case MAXULONG64: /* VMRUN rejected the control block */
+            Exit->Reason = WhpExitInvalidRegisters;
+            break;
+        default:
+            Exit->Reason = WhpExitUnsupported;
+            break;
+    }
 }
