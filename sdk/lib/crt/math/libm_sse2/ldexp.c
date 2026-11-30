@@ -65,6 +65,18 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
     if((val.u64 == 0x0000000000000000) || (n==0))
         return x; /* x= +-0 or n= 0*/
 
+    /*
+     * n is not bounded by the contract and can be as large as INT_MAX;
+     * exponent+n below must not overflow int. The largest meaningful
+     * magnitude is bounded by the denormal range (output exponents stay
+     * within a few thousand of zero either way), so clamping at 4096
+     * does not change any result.
+     */
+    if(n > 4096)
+        n = 4096;
+    else if(n < -4096)
+        n = -4096;
+
     exponent = val.u32[1] >> 20; /* get the exponent */
 
     if(exponent == 0)/*x is denormal*/
