@@ -16,6 +16,7 @@ list(APPEND SOURCE
     fmod_special.c
     ../crt/_isnan.c
     ../crt/_wsystem.c
+    wcsnlen.c
     ../crt/acos.c
     ../crt/asin.c
     logb.c
