@@ -51,6 +51,7 @@ list(APPEND SOURCE
     fdim.c
     ../crt/system.c
     ilogb.c
+    tanh_boundaries.c
     ../crt/tan.c
     trunc.c
     atanh_negative.c
