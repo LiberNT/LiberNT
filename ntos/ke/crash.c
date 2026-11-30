@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include <internal/dump.h>
+#include <mm/nt/mmkernel.h>
 #include "keprivate.h"
 #define NDEBUG
 #include <debug.h>
@@ -1453,6 +1454,7 @@ KeInitializeCrashDumpHeader(
     PDUMP_HEADER64 Header;
     PCONTEXT Context;
     LARGE_INTEGER SystemTime, BootTime;
+    ULONG Runs, Capacity, Run;
 
     UNREFERENCED_PARAMETER(Flags);
 
@@ -1521,11 +1523,28 @@ KeInitializeCrashDumpHeader(
 
     Header->KdDebuggerDataBlock = (ULONG64)(ULONG_PTR)&KdDebuggerDataBlock;
 
-    /*
-     * TODO: the runs of physical memory the file will hold are left empty;
-     * the memory manager here publishes no run descriptor for the dump
-     * writer to copy, and inventing one would describe memory wrongly.
-     */
+    Capacity = (DUMP_PHYSICAL_MEMORY_BLOCK_SIZE64 -
+                FIELD_OFFSET(DUMP_PHYSICAL_MEMORY_DESCRIPTOR64, Run)) / sizeof(DUMP_PHYSICAL_MEMORY_RUN64);
+    Runs = 0;
+    if (MmPhysicalMemoryBlock != NULL)
+    {
+        Runs = MmPhysicalMemoryBlock->NumberOfRuns;
+        /* FIXME: runs past the header's capacity are dropped, so a full dump misses that memory */
+        if (Runs > Capacity)
+            Runs = Capacity;
+    }
+    Header->PhysicalMemoryBlock.NumberOfRuns = Runs;
+    Header->PhysicalMemoryBlock.NumberOfPages = 0;
+    for (Run = 0; Run < Runs; Run++)
+    {
+        ASSERT(MmPhysicalMemoryBlock->Run[Run].PageCount != 0);
+        ASSERT(Run == 0 ||
+               MmPhysicalMemoryBlock->Run[Run].BasePage >=
+               MmPhysicalMemoryBlock->Run[Run - 1].BasePage + MmPhysicalMemoryBlock->Run[Run - 1].PageCount);
+        Header->PhysicalMemoryBlock.Run[Run].BasePage = MmPhysicalMemoryBlock->Run[Run].BasePage;
+        Header->PhysicalMemoryBlock.Run[Run].PageCount = MmPhysicalMemoryBlock->Run[Run].PageCount;
+        Header->PhysicalMemoryBlock.NumberOfPages += MmPhysicalMemoryBlock->Run[Run].PageCount;
+    }
 
     Context = KiPrcbContext(KeGetCurrentPrcb());
     if (Context != NULL)
