@@ -13,7 +13,9 @@ set(ROSCONFIG_PROFILE_PACKAGES
     cyw43455
     rpiq
     bcmgpio
-    pi_miniuart)
+    pi_miniuart
+    bcm2836pwm
+    rpiwav)
 
 if(MESA_GALLIUM_FROM_SOURCE)
     list(APPEND ROSCONFIG_PROFILE_PACKAGES mesa_gallium)
