@@ -9,18 +9,13 @@
 #include <pseh/pseh2.h>
 #include <libernt/whpdevice.h>
 #include "slat.h"
+#include "vpstate.h"
 
 #define WHP_POOL_TAG 'PhWL'
 #define WHP_PROCESSOR_COUNT 0x1fff
 #define WHP_MAX_MAPPINGS 64
 #define WHP_PIN_LIMIT (128ULL * 1024 * 1024)
 #define WHP_GPA_LIMIT (1ULL << 32)
-
-/* WHV_REGISTER_NAME values used by the initial x64 backend. */
-#define WHP_LAST_CORE_REGISTER 0x20
-#define WHP_REGISTER_EFER 0x2001
-#define WHP_REGISTER_APIC_BASE 0x2003
-#define WHP_REG_BANK_SIZE (WHP_LAST_CORE_REGISTER + 3)
 
 typedef struct
 {
@@ -38,7 +33,7 @@ typedef struct
     BOOLEAN Ready;
     BOOLEAN Closing;
     BOOLEAN VpCreated;
-    UCHAR Registers[WHP_REG_BANK_SIZE][LNT_WHP_REGISTER_VALUE_SIZE];
+    WHP_VP_STATE Vp;
     ULONG64 Pinned;
     WHP_SLAT Translation;
     WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
@@ -186,12 +181,12 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
     {
         ULONG Name;
         RtlCopyMemory(&Name, Payload + Index * sizeof(Name), sizeof(Name));
-        if (Name <= WHP_LAST_CORE_REGISTER)
+        if (Name <= WhpCr8)
             Slots[Index] = (UCHAR)Name;
         else if (Name == WHP_REGISTER_EFER)
-            Slots[Index] = WHP_LAST_CORE_REGISTER + 1;
+            Slots[Index] = WhpEfer;
         else if (Name == WHP_REGISTER_APIC_BASE)
-            Slots[Index] = WHP_LAST_CORE_REGISTER + 2;
+            Slots[Index] = WhpApicBase;
         else
             return STATUS_NOT_SUPPORTED;
     }
@@ -199,7 +194,7 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
     if (Set)
     {
         for (Index = 0; Index < Count; Index++)
-            RtlCopyMemory(Partition->Registers[Slots[Index]],
+            RtlCopyMemory(&Partition->Vp.Registers[Slots[Index]],
                           Payload + NamesSize + Index * LNT_WHP_REGISTER_VALUE_SIZE,
                           LNT_WHP_REGISTER_VALUE_SIZE);
     }
@@ -207,7 +202,7 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
     {
         for (Index = 0; Index < Count; Index++)
             RtlCopyMemory((PUCHAR)Buffer + Index * LNT_WHP_REGISTER_VALUE_SIZE,
-                          Partition->Registers[Slots[Index]], LNT_WHP_REGISTER_VALUE_SIZE);
+                          &Partition->Vp.Registers[Slots[Index]], LNT_WHP_REGISTER_VALUE_SIZE);
         *Written = ValuesSize;
     }
     return STATUS_SUCCESS;
@@ -280,7 +275,7 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_INVALID_DEVICE_STATE;
             if (InputSize != sizeof(*Vp) || Vp->Index || Vp->Flags)
                 return STATUS_INVALID_PARAMETER;
-            RtlZeroMemory(Partition->Registers, sizeof(Partition->Registers));
+            RtlZeroMemory(&Partition->Vp, sizeof(Partition->Vp));
             Partition->VpCreated = Create;
             return STATUS_SUCCESS;
         }
