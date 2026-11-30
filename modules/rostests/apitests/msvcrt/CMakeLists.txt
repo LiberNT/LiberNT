@@ -38,6 +38,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/asin.c
     ../crt/atan.c
     ../crt/atexit.c
+    ../crt/caseconv_input.c
     ../crt/ceil.c
     ../crt/cos.c
     ../crt/crtdata.c
