@@ -37,3 +37,25 @@ extern "C"
 {
 extern HINSTANCE shell32_hInstance;
 }
+
+typedef struct _DESKTOP_VOLUMES *PDESKTOP_VOLUMES;
+
+PDESKTOP_VOLUMES
+DesktopVolumesStart(
+    _In_ HWND Window);
+
+VOID
+DesktopVolumesStop(
+    _In_opt_ PDESKTOP_VOLUMES Volumes);
+
+BOOL
+DesktopVolumeInterfaceChange(
+    _In_opt_ PDESKTOP_VOLUMES Volumes,
+    _In_ WPARAM Event,
+    _In_ const struct _DEV_BROADCAST_HDR *Header);
+
+LRESULT
+DesktopVolumeChange(
+    _In_ WPARAM Event,
+    _In_ const struct _DEV_BROADCAST_VOLUME *Volume,
+    _Inout_ PDWORD KnownDrives);
