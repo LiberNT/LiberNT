@@ -180,6 +180,7 @@ KMT_TESTFUNC Test_HalBusData;
 KMT_TESTFUNC Test_HalMessageState;
 KMT_TESTFUNC Test_HalPortIo;
 #endif
+KMT_TESTFUNC Test_HalCommonBufferCache;
 KMT_TESTFUNC Test_HalDmaAlignment;
 KMT_TESTFUNC Test_HdAudBusInterface;
 KMT_TESTFUNC Test_KsCreateItemSlot;
@@ -640,6 +641,7 @@ const KMT_TEST TestList[] =
     { "HalPortIo",                          Test_HalPortIo },
 #endif
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
+    { "HalCommonBufferCache",               Test_HalCommonBufferCache },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
     { "KsCreateItemSlot",                   Test_KsCreateItemSlot },
     { "KsDispatchFileObject",               Test_KsDispatchFileObject },
