@@ -557,7 +557,6 @@ ObInheritDeviceMap(
 {
     PDEVICE_MAP Inherited, Previous;
 
-    /* With LUID device maps a process binds to its own token's logon session on first use */
     if (ObpLUIDDeviceMapsEnabled != 0) return;
 
     if (Parent != NULL)
