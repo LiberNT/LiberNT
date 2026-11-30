@@ -2179,11 +2179,6 @@ SASWindowProc(
         {
             switch(wParam)
             {
-                case LN_CONSOLE_KEY:
-                {
-                    HandleConsoleKey(Session, LOWORD(lParam), HIWORD(lParam));
-                    break;
-                }
                 case LN_MESSAGE_BEEP:
                 {
                     return HandleMessageBeep(Session, lParam);
@@ -2322,10 +2317,6 @@ SASWindowProc(
                 {
                     RestartDesktopCompositor(Session);
                 }
-            }
-            else if (wParam == CONSOLE_CLOCK_TIMER)
-            {
-                HandleConsoleClock(Session);
             }
             break;
         }

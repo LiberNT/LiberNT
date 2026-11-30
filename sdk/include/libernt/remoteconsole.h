@@ -11,7 +11,6 @@
 
 #define REMOTE_CONSOLE_CONNECT    1
 #define REMOTE_CONSOLE_DISCONNECT 2
-#define REMOTE_CONSOLE_TAKEOVER   3
 
 #define REMOTE_CONSOLE_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\RemoteSessions"
 
@@ -20,7 +19,6 @@ typedef struct _REMOTE_CONSOLE_MESSAGE
     ULONG Code;
     ULONG Status;
     ULONG Connection;
-    ULONG TakenOver;
     WCHAR UserName[257];
     WCHAR Domain[256];
     WCHAR Password[256];

@@ -22,7 +22,6 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
 ULONG gulRemoteSessionId = MAXULONG;
-BOOLEAN gbConsoleInputHeld = FALSE;
 
 /* Full path to WindowStations directory */
 
@@ -139,10 +138,6 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
             break;
         case WTS_REMOTE_CONNECT:
             gulRemoteSessionId = SessionId;
-            gbConsoleInputHeld = TRUE;
-            break;
-        case WTS_REMOTE_DISCONNECT:
-            gbConsoleInputHeld = FALSE;
             break;
     }
 

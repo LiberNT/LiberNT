@@ -7,10 +7,7 @@
 
 #include "winlogon.h"
 
-#include <winnls.h>
 #include <winsvc.h>
-#include <ntsecapi.h>
-#include <ntddkbd.h>
 #include <sddl.h>
 #include <wtsapi32.h>
 #include <winsvc_undoc.h>
@@ -22,19 +19,11 @@ static CRITICAL_SECTION RemotePipeLock;
 static DWORD RemoteSessionId;
 static BOOL RemoteConnected;
 static BOOL RemoteLeftSession;
-static BOOL RemoteTakeoverSent;
-static WCHAR ConsoleDevice[CCHDEVICENAME];
-static WCHAR ConsolePassword[256];
-static ULONG ConsolePasswordLength;
-static BOOL ConsolePasswordWrong;
-static BYTE ConsoleKeys[256];
-static HANDLE ConsoleLsa;
 static HANDLE RemoteLogonDone;
 static BOOL RemoteLogonPending;
 static WCHAR RemoteLogonUser[257];
 static WCHAR RemoteLogonDomain[256];
 static WCHAR RemoteLogonPassword[256];
-static ULONG ConsolePackage;
 
 static
 VOID
@@ -130,212 +119,6 @@ SetRemoteRecord(
 }
 
 static
-HFONT
-CreateConsoleFont(
-    _In_ INT Height,
-    _In_ INT Weight)
-{
-    return CreateFontW(-Height, 0, 0, 0, Weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                       CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-}
-
-static
-VOID
-DrawConsoleText(
-    _In_ HDC hdc,
-    _In_ PCWSTR Text,
-    _In_ INT Height,
-    _In_ INT Weight,
-    _Inout_ PRECT Rect)
-{
-    HFONT hFont, hOldFont;
-    RECT Line = *Rect;
-
-    hFont = CreateConsoleFont(Height, Weight);
-    hOldFont = SelectObject(hdc, hFont);
-    DrawTextW(hdc, Text, -1, &Line, DT_CENTER | DT_SINGLELINE | DT_NOPREFIX | DT_TOP);
-    Rect->top += Height + Height / 2;
-    SelectObject(hdc, hOldFont);
-    DeleteObject(hFont);
-}
-
-static
-VOID
-DrawConsoleLock(
-    _In_ PWLSESSION Session)
-{
-    WCHAR Text[256], Format[192];
-    HBRUSH hBrush;
-    RECT Rect, Box;
-    HDC hdc;
-    INT Width, Height, Unit;
-    ULONG i;
-
-    if (!ConsoleDevice[0])
-        return;
-    hdc = CreateDCW(ConsoleDevice, NULL, NULL, NULL);
-    if (!hdc)
-    {
-        ERR("WL: Cannot draw on the console display %S: %lu\n", ConsoleDevice, GetLastError());
-        return;
-    }
-
-    Width = GetDeviceCaps(hdc, HORZRES);
-    Height = GetDeviceCaps(hdc, VERTRES);
-    Unit = max(Height / 40, 8);
-    SetRect(&Rect, 0, 0, Width, Height);
-    hBrush = CreateSolidBrush(RGB(0x10, 0x24, 0x48));
-    FillRect(hdc, &Rect, hBrush);
-    DeleteObject(hBrush);
-    SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(0xFF, 0xFF, 0xFF));
-
-    Rect.top = Height / 6;
-    if (GetTimeFormatW(LOCALE_USER_DEFAULT, TIME_NOSECONDS, NULL, NULL, Text, ARRAYSIZE(Text)))
-        DrawConsoleText(hdc, Text, Unit * 5, FW_LIGHT, &Rect);
-    if (GetDateFormatW(LOCALE_USER_DEFAULT, DATE_LONGDATE, NULL, NULL, Text, ARRAYSIZE(Text)))
-        DrawConsoleText(hdc, Text, Unit * 3 / 2, FW_NORMAL, &Rect);
-
-    Rect.top = Height / 2;
-    if (Session->UserName)
-        DrawConsoleText(hdc, Session->UserName, Unit * 2, FW_SEMIBOLD, &Rect);
-    if (LoadStringW(hAppInstance, IDS_REMOTE_CONSOLE_INUSE, Text, ARRAYSIZE(Text)))
-        DrawConsoleText(hdc, Text, Unit, FW_NORMAL, &Rect);
-
-    SetRect(&Box, Width / 2 - Unit * 8, Rect.top, Width / 2 + Unit * 8, Rect.top + Unit * 2);
-    hBrush = CreateSolidBrush(RGB(0xFF, 0xFF, 0xFF));
-    FillRect(hdc, &Box, hBrush);
-    DeleteObject(hBrush);
-    SetTextColor(hdc, RGB(0x20, 0x20, 0x20));
-    for (i = 0; i < ConsolePasswordLength && i < ARRAYSIZE(Text) - 1; i++)
-        Text[i] = 0x25CF;
-    Text[i] = UNICODE_NULL;
-    if (!i && LoadStringW(hAppInstance, IDS_REMOTE_CONSOLE_PASSWORD, Text, ARRAYSIZE(Text)))
-        SetTextColor(hdc, RGB(0x70, 0x70, 0x70));
-    Rect = Box;
-    Rect.top += Unit / 2;
-    DrawConsoleText(hdc, Text, Unit, FW_NORMAL, &Rect);
-
-    if (ConsolePasswordWrong && LoadStringW(hAppInstance, IDS_REMOTE_CONSOLE_WRONG, Format, ARRAYSIZE(Format)))
-    {
-        SetTextColor(hdc, RGB(0xFF, 0xFF, 0xFF));
-        SetRect(&Rect, 0, Box.bottom + Unit, Width, Height);
-        DrawConsoleText(hdc, Format, Unit, FW_NORMAL, &Rect);
-    }
-
-    GdiFlush();
-    DeleteDC(hdc);
-}
-
-static
-VOID
-ClearConsolePassword(VOID)
-{
-    SecureZeroMemory(ConsolePassword, sizeof(ConsolePassword));
-    ConsolePasswordLength = 0;
-}
-
-static
-BOOL
-IsSessionUser(
-    _In_ HANDLE Token,
-    _In_ HANDLE SessionToken)
-{
-    UCHAR Buffer1[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
-    UCHAR Buffer2[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
-    DWORD Length;
-
-    return SessionToken &&
-           GetTokenInformation(Token, TokenUser, Buffer1, sizeof(Buffer1), &Length) &&
-           GetTokenInformation(SessionToken, TokenUser, Buffer2, sizeof(Buffer2), &Length) &&
-           EqualSid(((PTOKEN_USER)Buffer1)->User.Sid, ((PTOKEN_USER)Buffer2)->User.Sid);
-}
-
-static
-BOOL
-VerifyConsolePassword(
-    _In_ PWLSESSION Session)
-{
-    static const CHAR SourceName[] = "User32  ";
-    PMSV1_0_INTERACTIVE_LOGON AuthInfo;
-    PVOID Profile = NULL;
-    LSA_STRING Name;
-    TOKEN_SOURCE Source;
-    QUOTA_LIMITS Quotas;
-    HANDLE Token = NULL;
-    LUID LogonId;
-    ULONG ProfileLength, AuthLength;
-    ULONG UserLength, DomainLength, PasswordLength;
-    LSA_OPERATIONAL_MODE Mode;
-    NTSTATUS Status, SubStatus;
-    PBYTE Ptr;
-    BOOL bRet;
-
-    if (!Session->UserName)
-        return FALSE;
-
-    if (!ConsoleLsa)
-    {
-        RtlInitAnsiString((PANSI_STRING)&Name, "Winlogon");
-        Status = LsaRegisterLogonProcess(&Name, &ConsoleLsa, &Mode);
-        if (NT_SUCCESS(Status))
-        {
-            RtlInitAnsiString((PANSI_STRING)&Name, MSV1_0_PACKAGE_NAME);
-            Status = LsaLookupAuthenticationPackage(ConsoleLsa, &Name, &ConsolePackage);
-        }
-        if (!NT_SUCCESS(Status))
-        {
-            ERR("WL: Cannot connect to the LSA: 0x%08lx\n", Status);
-            if (ConsoleLsa)
-                LsaDeregisterLogonProcess(ConsoleLsa);
-            ConsoleLsa = NULL;
-            return FALSE;
-        }
-    }
-
-    UserLength = (ULONG)wcslen(Session->UserName) * sizeof(WCHAR);
-    DomainLength = Session->Domain ? (ULONG)wcslen(Session->Domain) * sizeof(WCHAR) : 0;
-    PasswordLength = ConsolePasswordLength * sizeof(WCHAR);
-    AuthLength = sizeof(*AuthInfo) + UserLength + DomainLength + PasswordLength;
-    AuthInfo = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, AuthLength);
-    if (!AuthInfo)
-        return FALSE;
-
-    AuthInfo->MessageType = MsV1_0WorkstationUnlockLogon;
-    Ptr = (PBYTE)(AuthInfo + 1);
-    AuthInfo->LogonDomainName.Length = AuthInfo->LogonDomainName.MaximumLength = (USHORT)DomainLength;
-    AuthInfo->LogonDomainName.Buffer = (PWCHAR)Ptr;
-    RtlCopyMemory(Ptr, Session->Domain, DomainLength);
-    Ptr += DomainLength;
-    AuthInfo->UserName.Length = AuthInfo->UserName.MaximumLength = (USHORT)UserLength;
-    AuthInfo->UserName.Buffer = (PWCHAR)Ptr;
-    RtlCopyMemory(Ptr, Session->UserName, UserLength);
-    Ptr += UserLength;
-    AuthInfo->Password.Length = AuthInfo->Password.MaximumLength = (USHORT)PasswordLength;
-    AuthInfo->Password.Buffer = (PWCHAR)Ptr;
-    RtlCopyMemory(Ptr, ConsolePassword, PasswordLength);
-
-    RtlCopyMemory(Source.SourceName, SourceName, sizeof(Source.SourceName));
-    AllocateLocallyUniqueId(&Source.SourceIdentifier);
-    RtlInitAnsiString((PANSI_STRING)&Name, "Winlogon");
-    Status = LsaLogonUser(ConsoleLsa, &Name, Unlock, ConsolePackage, AuthInfo, AuthLength, NULL, &Source,
-                          &Profile, &ProfileLength, &LogonId, &Token, &Quotas, &SubStatus);
-    SecureZeroMemory(AuthInfo, AuthLength);
-    RtlFreeHeap(RtlGetProcessHeap(), 0, AuthInfo);
-    if (Profile)
-        LsaFreeReturnBuffer(Profile);
-    if (!NT_SUCCESS(Status))
-    {
-        TRACE("WL: Console sign-in failed: 0x%08lx 0x%08lx\n", Status, SubStatus);
-        return FALSE;
-    }
-
-    bRet = IsSessionUser(Token, Session->UserToken);
-    CloseHandle(Token);
-    return bRet;
-}
-
-static
 BOOL
 WriteRemoteMessage(
     _In_ PREMOTE_CONSOLE_MESSAGE Message)
@@ -359,117 +142,6 @@ WriteRemoteMessage(
     }
     LeaveCriticalSection(&RemotePipeLock);
     return bRet;
-}
-
-static
-VOID
-SubmitConsolePassword(
-    _In_ PWLSESSION Session)
-{
-    REMOTE_CONSOLE_MESSAGE Message = { 0 };
-
-    if (RemoteTakeoverSent)
-        return;
-
-    ConsolePasswordWrong = !VerifyConsolePassword(Session);
-    ClearConsolePassword();
-    if (ConsolePasswordWrong)
-    {
-        DrawConsoleLock(Session);
-        return;
-    }
-
-    Message.Code = REMOTE_CONSOLE_TAKEOVER;
-    RemoteTakeoverSent = WriteRemoteMessage(&Message);
-    if (!RemoteTakeoverSent)
-        ERR("WL: Cannot ask the RDP server to disconnect its client\n");
-}
-
-VOID
-HandleConsoleKey(
-    _In_ PWLSESSION Session,
-    _In_ USHORT MakeCode,
-    _In_ USHORT Flags)
-{
-    WCHAR Chars[4];
-    UINT Vk;
-    INT Count;
-    HKL Layout = GetKeyboardLayout(0);
-
-    if (!RemoteConnected)
-        return;
-
-    Vk = MapVirtualKeyExW(MakeCode | ((Flags & KEY_E0) ? 0xE000 : 0), MAPVK_VSC_TO_VK_EX, Layout);
-    if (!Vk || Vk >= ARRAYSIZE(ConsoleKeys))
-        return;
-
-    if (Flags & KEY_BREAK)
-    {
-        ConsoleKeys[Vk] &= ~0x80;
-    }
-    else
-    {
-        if (Vk == VK_CAPITAL && !(ConsoleKeys[Vk] & 0x80))
-            ConsoleKeys[Vk] ^= 0x01;
-        ConsoleKeys[Vk] |= 0x80;
-    }
-    ConsoleKeys[VK_SHIFT] = (ConsoleKeys[VK_LSHIFT] | ConsoleKeys[VK_RSHIFT]) & 0x80;
-    ConsoleKeys[VK_CONTROL] = (ConsoleKeys[VK_LCONTROL] | ConsoleKeys[VK_RCONTROL]) & 0x80;
-    ConsoleKeys[VK_MENU] = (ConsoleKeys[VK_LMENU] | ConsoleKeys[VK_RMENU]) & 0x80;
-    if (Flags & KEY_BREAK)
-        return;
-
-    switch (Vk)
-    {
-        case VK_RETURN:
-            SubmitConsolePassword(Session);
-            return;
-        case VK_BACK:
-            if (ConsolePasswordLength)
-                ConsolePassword[--ConsolePasswordLength] = UNICODE_NULL;
-            break;
-        case VK_ESCAPE:
-            ClearConsolePassword();
-            break;
-        default:
-            if ((ConsoleKeys[VK_CONTROL] & 0x80) && !(ConsoleKeys[VK_MENU] & 0x80))
-                return;
-            Count = ToUnicodeEx(Vk, MakeCode, ConsoleKeys, Chars, ARRAYSIZE(Chars), 0, Layout);
-            if (Count != 1 || Chars[0] < L' ' || ConsolePasswordLength >= ARRAYSIZE(ConsolePassword) - 1)
-                return;
-            ConsolePassword[ConsolePasswordLength++] = Chars[0];
-            break;
-    }
-    ConsolePasswordWrong = FALSE;
-    DrawConsoleLock(Session);
-}
-
-VOID
-HandleConsoleClock(
-    _In_ PWLSESSION Session)
-{
-    if (RemoteConnected)
-        DrawConsoleLock(Session);
-}
-
-static
-BOOL
-FindConsoleDevice(VOID)
-{
-    DISPLAY_DEVICEW Device;
-    DWORD Index;
-
-    for (Index = 0;; Index++)
-    {
-        Device.cb = sizeof(Device);
-        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
-            return FALSE;
-        if (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
-        {
-            StringCchCopyW(ConsoleDevice, ARRAYSIZE(ConsoleDevice), Device.DeviceName);
-            return TRUE;
-        }
-    }
 }
 
 /* A session started for a remote client has no console display to hand over or to lock */
@@ -532,8 +204,6 @@ ConnectRemote(
     }
     bRemoteOnly = RemoteOnlySession();
     bConsole = !bRemoteOnly && IsConsoleSession();
-    if (bConsole && !FindConsoleDevice())
-        return ERROR_GEN_FAILURE;
 
     bLocked = Session->LogonState == STATE_LOCKED || Session->LogonState == STATE_LOCKED_SAS;
     if (!RemoteLeftSession && bConsole)
@@ -550,10 +220,6 @@ ConnectRemote(
         NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
 
     RemoteLeftSession = FALSE;
-    RemoteTakeoverSent = FALSE;
-    ConsolePasswordWrong = FALSE;
-    ClearConsolePassword();
-    RtlZeroMemory(ConsoleKeys, sizeof(ConsoleKeys));
 
     lRet = ERROR_SUCCESS;
     if (!bRemoteOnly)
@@ -590,31 +256,19 @@ ConnectRemote(
 static
 DWORD
 DisconnectRemote(
-    _In_ PWLSESSION Session,
-    _In_ BOOL TakenOver)
+    _In_ PWLSESSION Session)
 {
-    BOOL bLocked;
     LONG lRet;
 
     if (!RemoteConnected)
         return ERROR_SUCCESS;
 
-    KillTimer(Session->SASWindow, CONSOLE_CLOCK_TIMER);
     RemoteConnected = FALSE;
-    RemoteTakeoverSent = FALSE;
-    ClearConsolePassword();
-    bLocked = Session->LogonState == STATE_LOCKED || Session->LogonState == STATE_LOCKED_SAS;
 
     SetRemoteRecord(TRUE, FALSE, 0);
     NotifyWindows(WTS_REMOTE_DISCONNECT);
     NotifyServices(WTS_REMOTE_DISCONNECT, RemoteSessionId);
-    if (TakenOver)
-    {
-        if (!bLocked)
-            NotifyWindows(WTS_SESSION_LOCK);
-        NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
-    }
-    else if (Session->LogonState == STATE_LOGGED_ON || Session->LogonState == STATE_LOGGED_ON_SAS)
+    if (Session->LogonState == STATE_LOGGED_ON || Session->LogonState == STATE_LOGGED_ON_SAS)
     {
         Session->LogonState = STATE_LOCKED;
         SwitchDesktop(Session->WinlogonDesktop);
@@ -631,29 +285,8 @@ DisconnectRemote(
             ERR("WL: Cannot move the desktop back to the console display: %ld\n", lRet);
     }
 
-    if (!TakenOver)
-    {
-        RemoteLeftSession = TRUE;
-        PostMessageW(Session->SASWindow, WLX_WM_REMOTE_LOCKED, 0, 0);
-        return lRet;
-    }
-
-    RemoteLeftSession = FALSE;
-    SetRemoteRecord(FALSE, FALSE, 0);
-    NotifyWindows(WTS_CONSOLE_CONNECT);
-    NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
-    if (bLocked)
-    {
-        CloseAllDialogWindows();
-        CallNotificationDlls(Session, UnlockHandler);
-        SwitchDesktop(Session->ApplicationDesktop);
-        Session->LogonState = STATE_LOGGED_ON;
-    }
-    else
-    {
-        NotifyWindows(WTS_SESSION_UNLOCK);
-    }
-    NotifyServices(WTS_SESSION_UNLOCK, RemoteSessionId);
+    RemoteLeftSession = TRUE;
+    PostMessageW(Session->SASWindow, WLX_WM_REMOTE_LOCKED, 0, 0);
     return lRet;
 }
 
@@ -730,7 +363,7 @@ HandleRemoteConsoleMessage(
         case REMOTE_CONSOLE_CONNECT:
             return ConnectRemote(Session, Message);
         case REMOTE_CONSOLE_DISCONNECT:
-            return DisconnectRemote(Session, Message->TakenOver != 0);
+            return DisconnectRemote(Session);
         default:
             return ERROR_INVALID_FUNCTION;
     }

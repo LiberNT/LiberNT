@@ -934,8 +934,7 @@ InputDevicesProcess(VOID)
         if (!Device->Keyboard)
         {
             TRACE("MouseEvent\n");
-            if (!gbConsoleInputHeld)
-                InputProcessMouse(Device);
+            InputProcessMouse(Device);
             continue;
         }
 
@@ -946,18 +945,9 @@ InputDevicesProcess(VOID)
         IntLastInputTick(TRUE);
 
         UserEnterExclusive();
-        if (gbConsoleInputHeld)
-        {
-            if (hwndSAS)
-                UserPostMessage(hwndSAS, WM_LOGONNOTIFY, LN_CONSOLE_KEY,
-                                MAKELPARAM(Device->Data.Keyboard.MakeCode, Device->Data.Keyboard.Flags));
-        }
-        else
-        {
-            RawInputSetSourceDevice(&Device->Path);
-            UserProcessKeyboardInput(&Device->Data.Keyboard);
-            RawInputSetSourceDevice(NULL);
-        }
+        RawInputSetSourceDevice(&Device->Path);
+        UserProcessKeyboardInput(&Device->Data.Keyboard);
+        RawInputSetSourceDevice(NULL);
         UserLeave();
     }
 }
