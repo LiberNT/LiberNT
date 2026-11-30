@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     A hive whose value claims more data than its cell holds fails validation and is never read past the cell
+ * PURPOSE:     A hive value or subkey index that claims more than its cell holds fails validation and is never read past the cell
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -42,8 +42,30 @@ static HCELL_INDEX AllocateCell(ULONG Size)
 
 static PVOID CellData(HCELL_INDEX Cell) { return HiveData() + Cell + sizeof(HCELL); }
 
-/* Root key "R" with one REG_BINARY value "V" of DATA_BYTES bytes in a cell of its own; returns the value cell */
-static HCELL_INDEX BuildHive(USHORT Minor)
+static HCELL_INDEX Subkey(HCELL_INDEX Parent, char Name)
+{
+    HCELL_INDEX Cell = AllocateCell(FIELD_OFFSET(CM_KEY_NODE, Name) + 1);
+    PCM_KEY_NODE Key = CellData(Cell);
+
+    Key->Signature = CM_KEY_NODE_SIGNATURE;
+    Key->Flags = KEY_COMP_NAME;
+    Key->Parent = Parent;
+    Key->SubKeyLists[Stable] = HCELL_NIL;
+    Key->SubKeyLists[Volatile] = HCELL_NIL;
+    Key->ValueList.List = HCELL_NIL;
+    Key->Security = HCELL_NIL;
+    Key->Class = HCELL_NIL;
+    Key->NameLength = 1;
+    ((PCHAR)Key->Name)[0] = Name;
+    return Cell;
+}
+
+/*
+ * Root key "R" with one REG_BINARY value "V" of DATA_BYTES bytes in a cell of its own, and subkeys "S" and "T" in an
+ * index leaf whose cell holds exactly two entries. A free cell follows the leaf, sized so that its header reads as the
+ * cell of a third subkey "U". Returns the value cell.
+ */
+static HCELL_INDEX BuildHive(USHORT Minor, USHORT LeafCount)
 {
     PHBASE_BLOCK Base = (PHBASE_BLOCK)HiveImage;
     PHBIN Bin = (PHBIN)HiveData();
@@ -58,13 +80,26 @@ static HCELL_INDEX BuildHive(USHORT Minor)
     List = AllocateCell(sizeof(HCELL_INDEX));
     ValueCell = AllocateCell(FIELD_OFFSET(CM_KEY_VALUE, Name) + 1);
     Data = AllocateCell(DATA_BYTES);
+    {
+        HCELL_INDEX S = Subkey(Root, 'S'), T = Subkey(Root, 'T'), U = Subkey(Root, 'U');
+        HCELL_INDEX Leaf = AllocateCell(FIELD_OFFSET(CM_KEY_INDEX, List) + 2 * sizeof(HCELL_INDEX));
+        PCM_KEY_INDEX Index = CellData(Leaf);
+
+        Index->Signature = CM_KEY_INDEX_LEAF;
+        Index->Count = LeafCount;
+        Index->List[0] = S;
+        Index->List[1] = T;
+        ((PHCELL)(HiveData() + NextCell))->Size = (LONG)U;
+        NextCell += U;
+        ((PCM_KEY_NODE)CellData(Root))->SubKeyCounts[Stable] = LeafCount;
+        ((PCM_KEY_NODE)CellData(Root))->SubKeyLists[Stable] = Leaf;
+    }
     ((PHCELL)(HiveData() + NextCell))->Size = (LONG)(BIN_SIZE - NextCell);
 
     Key = CellData(Root);
     Key->Signature = CM_KEY_NODE_SIGNATURE;
     Key->Flags = KEY_HIVE_ENTRY | KEY_NO_DELETE | KEY_COMP_NAME;
     Key->Parent = HCELL_NIL;
-    Key->SubKeyLists[Stable] = HCELL_NIL;
     Key->SubKeyLists[Volatile] = HCELL_NIL;
     Key->ValueList.Count = 1;
     Key->ValueList.List = List;
@@ -143,13 +178,13 @@ int main(void)
     ULONG Length;
     BOOLEAN Valid;
 
-    ValueCell = BuildHive(HSYS_WHISTLER);
+    ValueCell = BuildHive(HSYS_WHISTLER, 2);
     Data = OpenAndRead(&Hive, ValueCell, &Length, &Valid);
     CHECK(Valid && Data && Length == DATA_BYTES && Sum(Data, Length) == 0x5A * DATA_BYTES,
           "a well-formed value was not read (valid %d, length %u)", Valid, Length);
 
     /* An inline value holds at most 4 bytes */
-    ValueCell = BuildHive(HSYS_WHISTLER);
+    ValueCell = BuildHive(HSYS_WHISTLER, 2);
     Value(ValueCell)->DataLength = CM_KEY_VALUE_SPECIAL_SIZE | 0x8000;
     Data = OpenAndRead(&Hive, ValueCell, &Length, &Valid);
     CHECK(!Valid, "an inline value of %u bytes passed validation", Length);
@@ -157,7 +192,7 @@ int main(void)
         Sink = Sum(Data, Length);
 
     /* A data cell of 8 bytes behind a value of 0x3000 */
-    ValueCell = BuildHive(HSYS_WHISTLER);
+    ValueCell = BuildHive(HSYS_WHISTLER, 2);
     Value(ValueCell)->DataLength = 0x3000;
     Data = OpenAndRead(&Hive, ValueCell, &Length, &Valid);
     CHECK(!Valid, "a value longer than its data cell passed validation");
@@ -165,12 +200,17 @@ int main(void)
         Sink = Sum(Data, Length);
 
     /* A big value is stored as a list of segments; its data cell is not its data */
-    ValueCell = BuildHive(HSYS_WHISTLER);
+    ValueCell = BuildHive(HSYS_WHISTLER, 2);
     Value(ValueCell)->DataLength = CM_KEY_VALUE_BIG + 0x1000;
     Data = OpenAndRead(&Hive, ValueCell, &Length, &Valid);
     CHECK(!Data, "the data cell of a big value was returned as %u bytes of data", Length);
     if (Data)
         Sink = Sum(Data, Length);
+
+    /* The index claims a third subkey; the entry for it would be read from the header of the cell after the index */
+    ValueCell = BuildHive(HSYS_WHISTLER, 3);
+    Data = OpenAndRead(&Hive, ValueCell, &Length, &Valid);
+    CHECK(!Valid, "a subkey index with more entries than its cell holds passed validation");
 
     printf("hive value data: %d failure(s)\n", Failures);
     return Failures != 0;
