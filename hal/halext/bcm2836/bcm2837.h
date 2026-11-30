@@ -124,3 +124,10 @@ extern BOOLEAN Bcm2837Detected;
 BOOLEAN
 Bcm2837InterruptProbe(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+
+VOID
+Bcm2837WdtProbe(
+    _In_ PFDT Fdt);
+
+VOID
+Bcm2837WdtPhase1MapRuntimeMmio(VOID);
