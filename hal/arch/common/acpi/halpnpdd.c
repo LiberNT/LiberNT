@@ -15,6 +15,7 @@
 
 #include <initguid.h>
 #include <wdmguid.h>
+#include <acpiioct.h>
 
 #include <ntstrsafe.h>
 
@@ -1200,6 +1201,37 @@ HalpDispatchWmi(IN PDEVICE_OBJECT DeviceObject,
 
 NTSTATUS
 NTAPI
+HalpDispatchDeviceControl(IN PDEVICE_OBJECT DeviceObject,
+                          IN PIRP Irp)
+{
+    PPDO_EXTENSION PdoExtension = DeviceObject->DeviceExtension;
+    NTSTATUS Status = STATUS_INVALID_DEVICE_REQUEST;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(PdoExtension->ExtensionType == PdoExtensionType || PdoExtension->ExtensionType == FdoExtensionType);
+
+    /* A device-tree node has no ACPI namespace object, so it has none of the methods a driver asks for */
+    if (PdoExtension->ExtensionType == PdoExtensionType && PdoExtension->PdoType == FdtPdo)
+    {
+        switch (IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode)
+        {
+            case IOCTL_ACPI_EVAL_METHOD:
+            case IOCTL_ACPI_ASYNC_EVAL_METHOD:
+            case IOCTL_ACPI_EVAL_METHOD_EX:
+            case IOCTL_ACPI_ASYNC_EVAL_METHOD_EX:
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                break;
+        }
+    }
+
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 HalpDispatchPower(IN PDEVICE_OBJECT DeviceObject,
                   IN PIRP Irp)
 {
@@ -1276,6 +1308,7 @@ HalpDriverEntry(IN PDRIVER_OBJECT DriverObject,
     DriverObject->MajorFunction[IRP_MJ_PNP] = HalpDispatchPnp;
     DriverObject->MajorFunction[IRP_MJ_POWER] = HalpDispatchPower;
     DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = HalpDispatchWmi;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = HalpDispatchDeviceControl;
 
     /* Create the PDO and tell the PnP manager about us*/
     Status = IoReportDetectedDevice(DriverObject,
