@@ -12,6 +12,7 @@
 #include "vpstate.h"
 #include "vpexit.h"
 #include "svm.h"
+#include "vmx.h"
 
 #define WHP_POOL_TAG 'PhWL'
 #define WHP_PROCESSOR_COUNT 0x1fff
@@ -37,6 +38,7 @@ typedef struct
     BOOLEAN VpCreated;
     WHP_VP_STATE Vp;
     WHP_SVM_PAGES *Svm;
+    WHP_VMX_PAGES *Vmx;
     ULONG64 Pinned;
     WHP_SLAT Translation;
     WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
@@ -256,7 +258,7 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             if (OutputSize < sizeof(ULONG))
                 return STATUS_BUFFER_TOO_SMALL;
 
-            *(PULONG)Buffer = WhpSvmAvailable();
+            *(PULONG)Buffer = WhpSvmAvailable() || WhpVmxAvailable();
             *Written = sizeof(ULONG);
             return STATUS_SUCCESS;
 
@@ -303,11 +305,22 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_INVALID_DEVICE_STATE;
             if (InputSize != sizeof(*Vp) || Vp->Index || Vp->Flags)
                 return STATUS_INVALID_PARAMETER;
+            if (Create && Partition->Translation.Intel)
+            {
+                Partition->Vmx = WhpVmxAllocate();
+                if (!Partition->Vmx)
+                    return STATUS_INSUFFICIENT_RESOURCES;
+            }
             if (Create && !Partition->Translation.Intel)
             {
                 Partition->Svm = WhpSvmAllocate(Partition->Translation.RootPhysical);
                 if (!Partition->Svm)
                     return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            if (!Create && Partition->Vmx)
+            {
+                MmFreeContiguousMemory(Partition->Vmx);
+                Partition->Vmx = NULL;
             }
             if (!Create && Partition->Svm)
             {
@@ -330,9 +343,11 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_INVALID_DEVICE_STATE;
             if (OutputSize < sizeof(WHP_EXIT_CONTEXT))
                 return STATUS_BUFFER_TOO_SMALL;
-            if (!Partition->Svm)
-                return STATUS_NOT_SUPPORTED;
-            Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
+            if (Partition->Vmx)
+                Status = WhpVmxRun(Partition->Vmx, Partition->Translation.RootPhysical,
+                                   &Partition->Vp, Buffer);
+            else
+                Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
             if (NT_SUCCESS(Status))
                 *Written = sizeof(WHP_EXIT_CONTEXT);
             return Status;
@@ -364,6 +379,11 @@ WhpCleanup(WHP_PARTITION *Partition)
     {
         MmFreeContiguousMemory(Partition->Svm);
         Partition->Svm = NULL;
+    }
+    if (Partition->Vmx)
+    {
+        MmFreeContiguousMemory(Partition->Vmx);
+        Partition->Vmx = NULL;
     }
     WhpSlatDestroy(&Partition->Translation);
     ExReleaseFastMutex(&Partition->Lock);
