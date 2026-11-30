@@ -1225,7 +1225,15 @@ PortDispatchDeviceControl(
             break;
 
         default:
-            Status = STATUS_NOT_SUPPORTED;
+            if (ExtensionType == FdoExtension)
+            {
+                FdoDeviceExtension = DeviceObject->DeviceExtension;
+                Status = PortAdapterDeviceControl(FdoDeviceExtension, Irp, PortMaximumPhysicalPages(FdoDeviceExtension));
+            }
+            else
+            {
+                Status = STATUS_NOT_SUPPORTED;
+            }
             break;
     }
 

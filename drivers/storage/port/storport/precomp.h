@@ -432,6 +432,12 @@ VOID PortRegisterAdapterMap(_In_ PFDO_DEVICE_EXTENSION DeviceExtension);
 
 VOID PortRegisterLunMap(_In_ PPDO_DEVICE_EXTENSION PdoExtension);
 
+NTSTATUS
+PortAdapterDeviceControl(
+    _In_ PFDO_DEVICE_EXTENSION Adapter,
+    _Inout_ PIRP Irp,
+    _In_ ULONG MaximumPhysicalPages);
+
 /* fdo.c */
 
 NTSTATUS
