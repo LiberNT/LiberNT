@@ -32,6 +32,7 @@ list(APPEND SOURCE
     log1p.c
     ../crt/round.c
     ../crt/setjmp.c
+    rint.c
     ../crt/sin.c
     remainder.c
     ../crt/sqrt.c
