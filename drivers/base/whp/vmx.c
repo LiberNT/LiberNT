@@ -5,8 +5,11 @@
  */
 
 #include <ntifs.h>
+#include <immintrin.h>
+#include <pseh/pseh2.h>
 #include <libernt/whpdevice.h>
 #include "vpstate.h"
+#include "vpexit.h"
 #include "vmx.h"
 
 /* VMCS encodings from the Intel SDM, appendix B. */
@@ -160,4 +163,322 @@ WhpVmxSaveState(WHP_VP_STATE *State)
     Reg[WhpGdtr].Table.Limit = (USHORT)GdtrLimit;
     Reg[WhpIdtr].Table.Limit = (USHORT)IdtrLimit;
     return TRUE;
+}
+
+#define WHP_CR4_VMXE (1ULL << 13)
+#define WHP_MSR_FEATURE_CONTROL 0x3a
+#define WHP_MSR_VMX_BASIC 0x480
+#define WHP_MSR_VMX_CR0_FIXED0 0x486
+#define WHP_MSR_VMX_CR4_FIXED0 0x488
+#define WHP_MSR_VMX_SECONDARY 0x48b
+#define WHP_MSR_VMX_EPT_CAP 0x48c
+#define WHP_MSR_VMX_TRUE_PIN 0x48d
+#define WHP_MSR_PAT 0x277
+#define WHP_MSR_EFER 0xc0000080
+#define WHP_MSR_FS_BASE 0xc0000100
+#define WHP_MSR_GS_BASE 0xc0000101
+
+/* Require timer exits so a guest cannot hold the host CPU indefinitely. */
+#define WHP_VMX_PIN ((1u << 0) | (1u << 3) | (1u << 6))
+#define WHP_VMX_PRIMARY ((1u << 7) | (1u << 11) | (1u << 19) | (1u << 20) | \
+                         (1u << 23) | (1u << 24) | (1u << 29) | (1u << 31))
+#define WHP_VMX_SECONDARY ((1u << 1) | (1u << 7))
+#define WHP_VMX_EXIT ((1u << 9) | (1u << 19) | (1u << 21))
+#define WHP_VMX_ENTRY ((1u << 14) | (1u << 15))
+#define WHP_VMX_EPT_CAP ((1ULL << 6) | (1ULL << 14) | (1ULL << 20) | (1ULL << 25))
+
+BOOLEAN WhpVmxOn(const ULONG64 *Physical);
+VOID WhpVmxOff(VOID);
+BOOLEAN WhpVmxClear(const ULONG64 *Physical);
+BOOLEAN WhpVmxLoad(const ULONG64 *Physical);
+BOOLEAN WhpVmxInvalidate(ULONG_PTR Type, const ULONG64 *Descriptor);
+VOID WhpVmxReadHostSegments(UCHAR *Tables, USHORT *Selectors);
+VOID WhpWriteCr2(ULONG64 Value);
+
+static BOOLEAN
+WhpVmxControl(ULONG Msr, ULONG Required, PULONG Value)
+{
+    ULONG64 Bits = __readmsr(Msr);
+    ULONG Allowed = (ULONG)(Bits >> 32);
+
+    *Value = ((ULONG)Bits | Required) & Allowed;
+    return (*Value & Required) == Required;
+}
+
+BOOLEAN
+WhpVmxAvailable(VOID)
+{
+    INT Cpu[4];
+    ULONG Value;
+    BOOLEAN Available = FALSE;
+    ULONG64 Basic;
+
+    __cpuid(Cpu, 0);
+    if (Cpu[1] != 0x756e6547 || Cpu[3] != 0x49656e69 || Cpu[2] != 0x6c65746e)
+        return FALSE;
+    __cpuid(Cpu, 1);
+    if (!(Cpu[2] & (1u << 5)) || (__readcr4() & WHP_CR4_VMXE))
+        return FALSE;
+
+    _SEH2_TRY
+    {
+        Basic = __readmsr(WHP_MSR_VMX_BASIC);
+        Available = (Basic & (1ULL << 55)) &&
+                    ((Basic >> 50) & 15) == 6 &&
+                    (__readmsr(WHP_MSR_FEATURE_CONTROL) & 5) == 5 &&
+                    WhpVmxControl(WHP_MSR_VMX_TRUE_PIN, WHP_VMX_PIN, &Value) &&
+                    WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 1, WHP_VMX_PRIMARY, &Value) &&
+                    WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 2, WHP_VMX_EXIT, &Value) &&
+                    WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 3, WHP_VMX_ENTRY, &Value) &&
+                    WhpVmxControl(WHP_MSR_VMX_SECONDARY, WHP_VMX_SECONDARY, &Value) &&
+                    (__readmsr(WHP_MSR_VMX_EPT_CAP) & WHP_VMX_EPT_CAP) == WHP_VMX_EPT_CAP;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Available = FALSE;
+    }
+    _SEH2_END;
+    return Available;
+}
+
+WHP_VMX_PAGES *
+WhpVmxAllocate(VOID)
+{
+    PHYSICAL_ADDRESS Lowest = {0}, Boundary = {0}, Highest;
+    WHP_VMX_PAGES *Pages;
+
+    Highest.QuadPart = MAXULONG; /* Accommodate CPUs with 32-bit VMX physical pointers. */
+    Pages = MmAllocateContiguousMemorySpecifyCache(sizeof(*Pages), Lowest, Highest,
+                                                   Boundary, MmCached);
+    if (Pages)
+    {
+        RtlZeroMemory(Pages, sizeof(*Pages));
+        *(PUSHORT)&Pages->GuestFx[0] = 0x037f;
+        *(PULONG)&Pages->GuestFx[24] = 0x1f80;
+    }
+    return Pages;
+}
+
+static BOOLEAN
+WhpVmxLoadHost(VOID)
+{
+    UCHAR Tables[20];
+    USHORT Selectors[7];
+    ULONG64 Gdt, Idt, TrLow, TrHigh, TrBase;
+    USHORT TrOffset, GdtLimit;
+    ULONG Index;
+
+    WhpVmxReadHostSegments(Tables, Selectors);
+    RtlCopyMemory(&GdtLimit, Tables, sizeof(GdtLimit));
+    RtlCopyMemory(&Gdt, Tables + 2, sizeof(Gdt));
+    RtlCopyMemory(&Idt, Tables + 12, sizeof(Idt));
+    TrOffset = Selectors[6] & ~7u;
+    if (!TrOffset || TrOffset + 15 > GdtLimit)
+        return FALSE;
+
+    RtlCopyMemory(&TrLow, (PVOID)(Gdt + TrOffset), sizeof(TrLow));
+    RtlCopyMemory(&TrHigh, (PVOID)(Gdt + TrOffset + 8), sizeof(TrHigh));
+    TrBase = ((TrLow >> 16) & 0xffffff) | ((TrLow >> 32) & 0xff000000) |
+             ((TrHigh & 0xffffffff) << 32);
+    for (Index = 0; Index < RTL_NUMBER_OF(Selectors); Index++)
+    {
+        if (WhpVmxWrite(0xc00 + 2 * Index, Selectors[Index] & ~7u))
+            return FALSE;
+    }
+
+    return !(WhpVmxWrite(0x6c00, __readcr0()) ||
+             WhpVmxWrite(0x6c02, __readcr3()) ||
+             WhpVmxWrite(0x6c04, __readcr4()) ||
+             WhpVmxWrite(0x6c06, __readmsr(WHP_MSR_FS_BASE)) ||
+             WhpVmxWrite(0x6c08, __readmsr(WHP_MSR_GS_BASE)) ||
+             WhpVmxWrite(0x6c0a, TrBase) ||
+             WhpVmxWrite(0x6c0c, Gdt) ||
+             WhpVmxWrite(0x6c0e, Idt) ||
+             WhpVmxWrite(0x4c00, __readmsr(0x174)) ||
+             WhpVmxWrite(0x6c10, __readmsr(0x175)) ||
+             WhpVmxWrite(0x6c12, __readmsr(0x176)) ||
+             WhpVmxWrite(0x2c00, __readmsr(WHP_MSR_PAT)) ||
+             WhpVmxWrite(0x2c02, __readmsr(WHP_MSR_EFER)));
+}
+
+static BOOLEAN
+WhpVmxLoadControls(ULONG64 Eptp)
+{
+    ULONG Pin, Primary, Secondary, Exit, Entry;
+
+    if (!WhpVmxControl(WHP_MSR_VMX_TRUE_PIN, WHP_VMX_PIN, &Pin) ||
+        !WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 1, WHP_VMX_PRIMARY, &Primary) ||
+        !WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 2, WHP_VMX_EXIT, &Exit) ||
+        !WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 3, WHP_VMX_ENTRY, &Entry) ||
+        !WhpVmxControl(WHP_MSR_VMX_SECONDARY, WHP_VMX_SECONDARY, &Secondary))
+        return FALSE;
+
+    return !(WhpVmxWrite(0x4000, Pin) ||
+             WhpVmxWrite(0x4002, Primary) ||
+             WhpVmxWrite(0x4004, 0) || /* Deliver ordinary guest exceptions. */
+             WhpVmxWrite(0x400a, 0) || /* CR3 targets */
+             WhpVmxWrite(0x400c, Exit) ||
+             WhpVmxWrite(0x400e, 0) ||
+             WhpVmxWrite(0x4010, 0) ||
+             WhpVmxWrite(0x4012, Entry) ||
+             WhpVmxWrite(0x4014, 0) ||
+             WhpVmxWrite(0x4016, 0) ||
+             WhpVmxWrite(0x401e, Secondary) ||
+             WhpVmxWrite(0x201a, Eptp) ||
+             WhpVmxWrite(0x482e, 0x10000) || /* VMX preemption timer */
+             WhpVmxWrite(0x2800, MAXULONG64) || /* No linked VMCS. */
+             WhpVmxWrite(0x2802, 0) || /* Guest DEBUGCTL */
+             WhpVmxWrite(0x2804, 0x0007040600070406ULL) ||
+             WhpVmxWrite(0x4824, 0) || /* Interruptibility */
+             WhpVmxWrite(0x4826, 0) || /* Active */
+             WhpVmxWrite(0x482a, 0) || /* SYSENTER_CS */
+             WhpVmxWrite(0x681a, 0x400) || /* DR7 */
+             WhpVmxWrite(0x6822, 0) || /* Pending debug exceptions */
+             WhpVmxWrite(0x6824, 0) ||
+             WhpVmxWrite(0x6826, 0));
+}
+
+static VOID
+WhpVmxDecodeExit(WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    ULONG_PTR Reason, Length = 0, Info = 0;
+    WHP_EXIT_IO *Io = &Exit->Detail.Io;
+    ULONG Size;
+
+    RtlZeroMemory(Exit, sizeof(*Exit));
+    Exit->Reason = WhpExitUnsupported;
+    Exit->Vp.ExecutionState = ((Reg[WhpSs].Segment.Attributes >> 5) & 3) |
+        ((Reg[WhpCr0].Scalar & 1) ? 4 : 0) |
+        ((Reg[WhpCr0].Scalar & (1 << 18)) ? 8 : 0) |
+        ((Reg[WhpEfer].Scalar & (1 << 10)) ? 16 : 0);
+    Exit->Vp.LengthCr8 = (UCHAR)((Reg[WhpCr8].Scalar & 15) << 4);
+    Exit->Vp.Cs = Reg[WhpCs].Segment;
+    Exit->Vp.Rip = Reg[WhpRip].Scalar;
+    Exit->Vp.Rflags = Reg[WhpRflags].Scalar;
+
+    if (WhpVmxRead(0x4402, &Reason))
+        return;
+    if (Reason & (1u << 31))
+    {
+        Exit->Reason = WhpExitInvalidRegisters;
+        return;
+    }
+    switch (Reason & 0xffff)
+    {
+        case 1: /* External interrupt */
+        case 52: /* Preemption timer */
+            Exit->Reason = WhpExitNone;
+            break;
+        case 2: /* Triple fault */
+            Exit->Reason = WhpExitUnrecoverable;
+            break;
+        case 12: /* HLT */
+            if (!WhpVmxRead(0x440c, &Length) && Length && Length <= 15)
+            {
+                Exit->Reason = WhpExitHalt;
+                Exit->Vp.LengthCr8 |= (UCHAR)Length;
+                Reg[WhpRip].Scalar += Length;
+            }
+            break;
+        case 30: /* Port I/O */
+            if (WhpVmxRead(0x440c, &Length) || !Length || Length > 15 ||
+                WhpVmxRead(0x6400, &Info))
+                break;
+            Size = (Info & 7) + 1;
+            if (Size != 1 && Size != 2 && Size != 4)
+                break;
+            Exit->Reason = WhpExitIo;
+            Exit->Vp.LengthCr8 |= (UCHAR)Length;
+            Io->ByteCount = (UCHAR)Length;
+            Io->AccessInfo = !(Info & 8) | (Size << 1) | ((Info & 0x30));
+            Io->Port = (USHORT)(Info >> 16);
+            Io->Rax = Reg[WhpRax].Scalar;
+            Io->Rcx = Reg[WhpRcx].Scalar;
+            Io->Rsi = Reg[WhpRsi].Scalar;
+            Io->Rdi = Reg[WhpRdi].Scalar;
+            Io->Ds = Reg[WhpDs].Segment;
+            Io->Es = Reg[WhpEs].Segment;
+            break;
+    }
+}
+
+#ifdef __clang__
+__attribute__((target("fxsr")))
+#endif
+NTSTATUS
+WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
+          WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
+{
+    DECLSPEC_ALIGN(16) UCHAR HostFx[512];
+    ULONG64 OnPa = MmGetPhysicalAddress(Pages->On).QuadPart;
+    ULONG64 VmcsPa = MmGetPhysicalAddress(Pages->Vmcs).QuadPart;
+    ULONG64 Ept[2] = {NestedRoot | 0x1e, 0}; /* WB, four-level walk */
+    WHP_VMX_FIXED_BITS Fixed;
+    ULONG64 HostCr4, HostCr0, HostCr2, HostDr6, HostFlags, Revision;
+    NTSTATUS Status = STATUS_NOT_SUPPORTED;
+    KIRQL OldIrql;
+
+    if ((State->Registers[WhpCr4].Scalar & ~0x7ffULL) ||
+        (State->Registers[WhpEfer].Scalar & (1u << 10)))
+        return STATUS_NOT_SUPPORTED;
+
+    OldIrql = KeRaiseIrqlToDpcLevel();
+    if (!WhpVmxAvailable())
+        goto LowerIrql;
+
+    Fixed.Cr0Fixed0 = __readmsr(WHP_MSR_VMX_CR0_FIXED0);
+    Fixed.Cr0Fixed1 = __readmsr(WHP_MSR_VMX_CR0_FIXED0 + 1);
+    Fixed.Cr4Fixed0 = __readmsr(WHP_MSR_VMX_CR4_FIXED0);
+    Fixed.Cr4Fixed1 = __readmsr(WHP_MSR_VMX_CR4_FIXED0 + 1);
+    HostCr0 = __readcr0();
+    HostCr4 = __readcr4();
+    if (((HostCr0 | Fixed.Cr0Fixed0) & Fixed.Cr0Fixed1) != HostCr0 ||
+        (((HostCr4 | WHP_CR4_VMXE) | Fixed.Cr4Fixed0) & Fixed.Cr4Fixed1) != (HostCr4 | WHP_CR4_VMXE))
+        goto LowerIrql;
+
+    Revision = __readmsr(WHP_MSR_VMX_BASIC) & 0x7fffffff;
+    *(PULONG)Pages->On = (ULONG)Revision;
+    *(PULONG)Pages->Vmcs = (ULONG)Revision;
+    HostFlags = __readeflags();
+    _disable();
+    __writecr4(HostCr4 | WHP_CR4_VMXE);
+    if (WhpVmxOn(&OnPa))
+        goto RestoreHost;
+    if (WhpVmxClear(&VmcsPa) || WhpVmxLoad(&VmcsPa))
+        goto LeaveVmx;
+
+    if (!WhpVmxLoadHost() || !WhpVmxLoadControls(Ept[0]) ||
+        !WhpVmxLoadState(State, &Fixed) || WhpVmxInvalidate(1, Ept))
+        goto ClearVmcs;
+
+    HostCr2 = __readcr2();
+    HostDr6 = __readdr(6);
+    _fxsave64(HostFx);
+    _fxrstor64(Pages->GuestFx);
+    WhpWriteCr2(State->Registers[WhpCr2].Scalar);
+    Status = WhpVmxLaunch(State) ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
+    State->Registers[WhpCr2].Scalar = __readcr2();
+    WhpWriteCr2(HostCr2);
+    __writedr(6, HostDr6);
+    _fxsave64(Pages->GuestFx);
+    _fxrstor64(HostFx);
+    if (NT_SUCCESS(Status))
+    {
+        if (WhpVmxSaveState(State))
+            WhpVmxDecodeExit(State, Exit);
+        else
+            Status = STATUS_UNSUCCESSFUL;
+    }
+
+ClearVmcs:
+    WhpVmxClear(&VmcsPa);
+LeaveVmx:
+    WhpVmxOff();
+RestoreHost:
+    __writecr4(HostCr4);
+    __writeeflags(HostFlags);
+LowerIrql:
+    KeLowerIrql(OldIrql);
+    return Status;
 }

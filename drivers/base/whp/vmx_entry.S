@@ -122,4 +122,47 @@ WhpVmxReadFailed:
     mov eax, 1
     ret
 
+PUBLIC WhpVmxOn
+WhpVmxOn:
+    vmxon qword ptr [rcx]
+    setbe al
+    ret
+
+PUBLIC WhpVmxOff
+WhpVmxOff:
+    vmxoff
+    ret
+
+PUBLIC WhpVmxClear
+WhpVmxClear:
+    vmclear qword ptr [rcx]
+    setbe al
+    ret
+
+PUBLIC WhpVmxLoad
+WhpVmxLoad:
+    vmptrld qword ptr [rcx]
+    setbe al
+    ret
+
+PUBLIC WhpVmxInvalidate
+WhpVmxInvalidate:
+    /* INVEPT RCX, [RDX]. The descriptor is 16 bytes. */
+    .byte 0x66, 0x0f, 0x38, 0x80, 0x0a
+    setbe al
+    ret
+
+PUBLIC WhpVmxReadHostSegments
+WhpVmxReadHostSegments:
+    sgdt [rcx]
+    sidt [rcx + 10]
+    mov [rdx], es
+    mov [rdx + 2], cs
+    mov [rdx + 4], ss
+    mov [rdx + 6], ds
+    mov [rdx + 8], fs
+    mov [rdx + 10], gs
+    str [rdx + 12]
+    ret
+
 END
