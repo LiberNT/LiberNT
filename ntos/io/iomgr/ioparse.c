@@ -1309,7 +1309,14 @@ IopParseDeviceEx(
 
     FileObject->Vpb = Vpb;
 
-    if (DirectOpen) FileObject->Flags |= FO_DIRECT_DEVICE_OPEN;
+    if (DirectOpen)
+    {
+        FileObject->Flags |= FO_DIRECT_DEVICE_OPEN;
+    }
+    else if (Vpb != NULL && RemainingName->Length == 0 && OpenPacket->RelatedFileObject == NULL)
+    {
+        FileObject->Flags |= FO_VOLUME_OPEN;
+    }
 
     if (OpenPacket->CreateOptions & FILE_DELETE_ON_CLOSE)
     {
