@@ -22,6 +22,7 @@ list(APPEND SOURCE
     ../crt/ceil.c
     nearbyint.c
     ../crt/cos.c
+    minmax.c
     ../crt/exp.c
     hypot.c
     ../crt/frexp.c

@@ -15,6 +15,7 @@ extern void func_expm1(void);
 extern void func_ceil(void);
 extern void func_nearbyint(void);
 extern void func_cos(void);
+extern void func_minmax(void);
 extern void func_exp(void);
 extern void func_hypot(void);
 extern void func_frexp(void);
@@ -57,6 +58,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "nearbyint", func_nearbyint },
     { "cos", func_cos },
+    { "minmax", func_minmax },
     { "exp", func_exp },
     { "hypot", func_hypot },
     { "frexp", func_frexp },
