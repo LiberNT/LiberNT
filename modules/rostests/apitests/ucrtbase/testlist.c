@@ -49,6 +49,7 @@ extern void func_system(void);
 extern void func_ilogb(void);
 extern void func_tanh_boundaries(void);
 extern void func_tan(void);
+extern void func_round_mode(void);
 extern void func_trunc(void);
 extern void func_atanh_negative(void);
 extern void func_wctomb(void);
@@ -105,6 +106,7 @@ const struct test winetest_testlist[] =
     { "ilogb", func_ilogb },
     { "tanh_boundaries", func_tanh_boundaries },
     { "tan", func_tan },
+    { "round_mode", func_round_mode },
     { "trunc", func_trunc },
     { "atanh_negative", func_atanh_negative },
     { "wctomb", func_wctomb },
