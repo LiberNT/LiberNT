@@ -573,6 +573,115 @@ TestMenuPinsDesktop(void)
         CloseHandle(Go);
 }
 
+typedef struct _OVERLAP_CREATE
+{
+    PCSTR Arguments;
+    PROCESS_INFORMATION Info;
+    DWORD Error;
+} OVERLAP_CREATE;
+
+static DWORD WINAPI
+OverlapCreateThread(LPVOID Param)
+{
+    OVERLAP_CREATE *Create = Param;
+
+    Create->Error = RunChildProcess(Create->Arguments, TRUE, CREATE_SUSPENDED, &Create->Info);
+    return 0;
+}
+
+static DWORD WINAPI
+OverlapCloseThread(LPVOID Param)
+{
+    return CloseDesktop((HDESK)Param) ? ERROR_SUCCESS : GetLastError();
+}
+
+static void
+TestInheritOverlapsParentClose(void)
+{
+    static OVERLAP_CREATE Create;
+    char Arguments[128];
+    WCHAR Name[80];
+    HANDLE Arrived, Release, Creator = NULL, Closer = NULL;
+    HDESK Desktop;
+    DWORD Code = ~0u;
+
+    Desktop = CreateTestDesktop(L"LntDeskLifeOverlap", TRUE);
+    if (!Desktop)
+        return;
+    wsprintfW(Name, L"Global\\LiberNTObInheritPauseArrived-%lu", GetCurrentProcessId());
+    Arrived = CreateEventW(NULL, TRUE, FALSE, Name);
+    wsprintfW(Name, L"Global\\LiberNTObInheritPauseRelease-%lu", GetCurrentProcessId());
+    Release = CreateEventW(NULL, TRUE, FALSE, Name);
+    ok(Arrived && Release, "creating the pause events failed: %lu\n", GetLastError());
+    if (!Arrived || !Release)
+        goto cleanup;
+
+    wsprintfA(Arguments, "use %p LntDeskLifeOverlap", Desktop);
+    ZeroMemory(&Create, sizeof(Create));
+    Create.Arguments = Arguments;
+    Create.Error = ~0u;
+    Creator = CreateThread(NULL, 0, OverlapCreateThread, &Create, 0, NULL);
+    ok(Creator != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (!Creator)
+        goto cleanup;
+    if (WaitForSingleObject(Arrived, 10000) != WAIT_OBJECT_0)
+    {
+        SetEvent(Release);
+        skip("This build has no inheritance reservation pause\n");
+        ok(WaitForSingleObject(Creator, 30000) == WAIT_OBJECT_0, "the child creation did not finish\n");
+        if (Create.Error == ERROR_SUCCESS)
+        {
+            TerminateProcess(Create.Info.hProcess, 0);
+            WaitChild(&Create.Info);
+        }
+        goto cleanup;
+    }
+
+    /* The parent's last close overlaps the copy, which already holds its reserved charge */
+    Closer = CreateThread(NULL, 0, OverlapCloseThread, Desktop, 0, NULL);
+    ok(Closer != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Closer)
+        WaitForSingleObject(Closer, 500);
+    SetEvent(Release);
+    ok(WaitForSingleObject(Creator, 30000) == WAIT_OBJECT_0, "the child creation did not finish\n");
+    if (Closer)
+    {
+        ok(WaitForSingleObject(Closer, 30000) == WAIT_OBJECT_0, "the parent's close did not finish\n");
+        GetExitCodeThread(Closer, &Code);
+        ok(Code == ERROR_SUCCESS, "the parent's CloseDesktop failed: %lu\n", Code);
+        Desktop = NULL;
+    }
+    ok(Create.Error == ERROR_SUCCESS, "CreateProcess failed: %lu\n", Create.Error);
+    if (Create.Error == ERROR_SUCCESS)
+    {
+        ok(DesktopListed(L"LntDeskLifeOverlap"), "the desktop was retired while its inherited copy held a charge\n");
+        ResumeThread(Create.Info.hThread);
+        ok(WaitChild(&Create.Info) == 0, "the child could not use the desktop inherited across the parent's close\n");
+        ok(OpenDesktopW(L"LntDeskLifeOverlap", 0, FALSE, GENERIC_READ) == NULL,
+           "the desktop outlived both of its handles\n");
+    }
+
+cleanup:
+    if (Release)
+        SetEvent(Release);
+    if (Closer)
+    {
+        WaitForSingleObject(Closer, 30000);
+        CloseHandle(Closer);
+    }
+    if (Creator)
+    {
+        WaitForSingleObject(Creator, 30000);
+        CloseHandle(Creator);
+    }
+    if (Desktop)
+        CloseDesktop(Desktop);
+    if (Arrived)
+        CloseHandle(Arrived);
+    if (Release)
+        CloseHandle(Release);
+}
+
 START_TEST(DesktopHandleLifetime)
 {
     char **argv;
@@ -584,6 +693,7 @@ START_TEST(DesktopHandleLifetime)
         return;
     }
     TestInheritAfterParentClose();
+    TestInheritOverlapsParentClose();
     TestRefusedInheritDropped();
     TestDuplicateIntoChild();
     TestTwoFailingOpens();

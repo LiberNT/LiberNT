@@ -1713,6 +1713,40 @@ ObpCloseHandleCallback(
     return TRUE;
 }
 
+#if DBG
+/* Holds an inherited desktop's reserved copy before its source handle is unlocked, for the process that creates the child */
+static VOID
+ObpTestPauseInheritReservation(VOID)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Arrived, Release;
+    LARGE_INTEGER Timeout;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTObInheritPauseRelease-%Iu",
+                                       (ULONG_PTR)PsGetCurrentProcessId())))
+        return;
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Release, SYNCHRONIZE, &Attributes)))
+        return;
+    if (NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTObInheritPauseArrived-%Iu",
+                                      (ULONG_PTR)PsGetCurrentProcessId())))
+    {
+        RtlInitUnicodeString(&Name, Buffer);
+        if (NT_SUCCESS(ZwOpenEvent(&Arrived, EVENT_MODIFY_STATE, &Attributes)))
+        {
+            ZwSetEvent(Arrived, NULL);
+            Timeout.QuadPart = -100000000LL;
+            ZwWaitForSingleObject(Release, FALSE, &Timeout);
+            ZwClose(Arrived);
+        }
+    }
+    ZwClose(Release);
+}
+#endif
+
 static
 BOOLEAN
 NTAPI
@@ -1763,6 +1797,10 @@ ObpDuplicateHandleCallback(
                                        NULL,
                                        Deferred,
                                        NULL);
+#if DBG
+    if (Deferred && NT_SUCCESS(Status) && ObpGetObjectTypeFromHeader(Header) == ExDesktopObjectType)
+        ObpTestPauseInheritReservation();
+#endif
     if (Deferred) ExUnlockHandleTableEntry(HandleTable, OldEntry);
     if (!NT_SUCCESS(Status))
     {
