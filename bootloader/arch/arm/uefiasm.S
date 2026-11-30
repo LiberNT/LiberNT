@@ -6,6 +6,7 @@
  */
 
     .syntax unified
+    .arch_extension virt
     .thumb
     .text
     .align 2
@@ -51,6 +52,31 @@ ArmEnterKernel:
     mov     r6, r2
     mov     r7, r3
     ldr     r8, [sp]
+    mrs     r0, cpsr
+    and     r0, r0, #0x1F
+    cmp     r0, #0x1A
+    bne     1f
+    /* Firmware may start the loader in Hyp mode; the kernel runs in Supervisor mode with nothing trapped to Hyp */
+    mov     r0, #0
+    mcr     p15, 4, r0, c1, c1, 0
+    mcr     p15, 4, r0, c1, c1, 3
+    movw    r0, #0x33FF
+    mcr     p15, 4, r0, c1, c1, 2
+    mrc     p15, 4, r0, c14, c1, 0
+    orr     r0, r0, #3
+    mcr     p15, 4, r0, c14, c1, 0
+    mov     r0, #0
+    mcrr    p15, 4, r0, r0, c14
+    mrc     p15, 0, r0, c0, c0, 0
+    mcr     p15, 4, r0, c0, c0, 0
+    mrc     p15, 0, r0, c0, c0, 5
+    mcr     p15, 4, r0, c0, c0, 5
+    adr     r0, 1f
+    msr     elr_hyp, r0
+    mov     r0, #0x1F3
+    msr     spsr_hyp, r0
+    eret
+1:
     mrc     p15, 0, r0, c1, c0, 0
     bic     r0, r0, #1
     mcr     p15, 0, r0, c1, c0, 0
