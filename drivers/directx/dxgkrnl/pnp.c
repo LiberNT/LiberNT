@@ -1392,9 +1392,7 @@ DxgkpQueryChildConnectionForEnumeration(
         *Connected = TRUE;
         return STATUS_SUCCESS;
     }
-    if (!DxgkChildConnectionFromStatusQuery(Descriptor->ChildCapabilities.HpdAwareness,
-                                            DXGK_CB_FULL(Adapter, DxgkDdiDisplayDetectControl) != NULL &&
-                                            DXGK_CB_FULL(Adapter, DxgkDdiQueryConnectionChange) != NULL))
+    if (!DxgkChildConnectionFromStatusQuery(Descriptor->ChildCapabilities.HpdAwareness))
         return STATUS_SUCCESS;
     QueryChildStatus = DXGK_CB(Adapter, DxgkDdiQueryChildStatus);
     if (QueryChildStatus == NULL)
