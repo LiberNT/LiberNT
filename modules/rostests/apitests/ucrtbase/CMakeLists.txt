@@ -20,6 +20,7 @@ list(APPEND SOURCE
     ../crt/atan.c
     expm1.c
     ../crt/ceil.c
+    nearbyint.c
     ../crt/cos.c
     ../crt/exp.c
     hypot.c
