@@ -109,6 +109,44 @@ FsRtlpQueryStorageProperty(
     return Status;
 }
 
+static
+NTSTATUS
+FsRtlpQueryPartitionStart(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PULONGLONG Start)
+{
+    PARTITION_INFORMATION_EX Partition;
+    IO_STATUS_BLOCK IoStatus;
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Start = 0;
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(IOCTL_DISK_GET_PARTITION_INFO_EX,
+                                        DeviceObject,
+                                        NULL,
+                                        0,
+                                        &Partition,
+                                        sizeof(Partition),
+                                        FALSE,
+                                        &Event,
+                                        &IoStatus);
+    if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = IoCallDriver(DeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (NT_SUCCESS(Status) && IoStatus.Information < sizeof(Partition)) Status = STATUS_INFO_LENGTH_MISMATCH;
+    if (NT_SUCCESS(Status)) *Start = (ULONGLONG)Partition.StartingOffset.QuadPart;
+    return Status;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -210,6 +248,7 @@ FsRtlGetSectorSizeInformation(
     STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR Alignment;
     DEVICE_SEEK_PENALTY_DESCRIPTOR SeekPenalty;
     DEVICE_TRIM_DESCRIPTOR Trim;
+    ULONGLONG PartitionStart;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -248,6 +287,21 @@ FsRtlGetSectorSizeInformation(
     if (Alignment.BytesOffsetForSectorAlignment == 0)
     {
         SectorSizeInfo->Flags |= SSINFO_FLAGS_ALIGNED_DEVICE;
+    }
+
+    if (Alignment.BytesOffsetForSectorAlignment != SSINFO_OFFSET_UNKNOWN &&
+        NT_SUCCESS(FsRtlpQueryPartitionStart(DeviceObject, &PartitionStart)))
+    {
+        ULONG Physical = Alignment.BytesPerPhysicalSector;
+        ULONG Offset = (ULONG)((Physical - ((PartitionStart + Physical - Alignment.BytesOffsetForSectorAlignment % Physical) %
+                                            Physical)) % Physical);
+
+        ASSERT(Offset < Physical);
+        SectorSizeInfo->ByteOffsetForPartitionAlignment = Offset;
+        if (Offset == 0)
+        {
+            SectorSizeInfo->Flags |= SSINFO_FLAGS_PARTITION_ALIGNED_ON_DEVICE;
+        }
     }
 
     if (NT_SUCCESS(FsRtlpQueryStorageProperty(DeviceObject,
