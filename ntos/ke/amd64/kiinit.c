@@ -324,7 +324,7 @@ KiInitializeKernelMachineDependent(
 
     HvRecommendations = KiQueryHypervisorRecommendations(&HvPrivileges);
     KiHvApicMsrs = (HvPrivileges & HV_ACCESS_INTR_CTRL_REGS) &&
-                   (HvRecommendations & (HV_APIC_ACCESS_RECOMMENDED | HV_X2APIC_MSRS_RECOMMENDED));
+                   (HvRecommendations & HV_APIC_ACCESS_RECOMMENDED);
     KiRelaxedTiming = (HvRecommendations & HV_RELAXED_TIMING_RECOMMENDED) != 0;
 
     KeI386CpuType = Prcb->CpuType;

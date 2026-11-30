@@ -438,7 +438,7 @@ ApicHvMsrsRecommended(VOID)
         return FALSE;
 
     __cpuid(CpuInfo, 0x40000004);
-    return (CpuInfo[0] & (HV_APIC_ACCESS_RECOMMENDED | HV_X2APIC_MSRS_RECOMMENDED)) != 0;
+    return (CpuInfo[0] & HV_APIC_ACCESS_RECOMMENDED) != 0;
 }
 
 /*
