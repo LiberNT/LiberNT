@@ -40,6 +40,7 @@ extern void func_modf(void);
 extern void func_lround_boundary(void);
 extern void func_round(void);
 extern void func_scalbn(void);
+extern void func_scalbln(void);
 extern void func_remquo(void);
 extern void func_setjmp(void);
 extern void func_rint(void);
@@ -103,6 +104,7 @@ const struct test winetest_testlist[] =
     { "lround_boundary", func_lround_boundary },
     { "round", func_round },
     { "scalbn", func_scalbn },
+    { "scalbln", func_scalbln },
     { "remquo", func_remquo },
     { "setjmp", func_setjmp },
     { "rint", func_rint },
