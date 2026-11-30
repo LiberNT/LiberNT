@@ -12,6 +12,7 @@ extern void func_asin(void);
 extern void func_atan(void);
 extern void func_ceil(void);
 extern void func_cos(void);
+extern void func_minmax(void);
 extern void func_exp(void);
 extern void func_frexp(void);
 extern void func_log2(void);
@@ -40,6 +41,7 @@ const struct test winetest_testlist[] =
     { "atan", func_atan },
     { "ceil", func_ceil },
     { "cos", func_cos },
+    { "minmax", func_minmax },
     { "exp", func_exp },
     { "frexp", func_frexp },
     { "log2", func_log2 },

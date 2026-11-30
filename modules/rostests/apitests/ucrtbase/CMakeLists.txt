@@ -19,6 +19,7 @@ list(APPEND SOURCE
     ../crt/atan.c
     ../crt/ceil.c
     ../crt/cos.c
+    minmax.c
     ../crt/exp.c
     ../crt/frexp.c
     ../crt/log2.c
