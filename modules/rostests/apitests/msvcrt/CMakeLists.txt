@@ -13,6 +13,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsncat.c
     ../crt/_mbsncmp.c
     ../crt/_mbsstr.c
+    ../crt/_mbsicmp.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
