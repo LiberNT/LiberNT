@@ -30,6 +30,7 @@ extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
 extern void func_log1p(void);
+extern void func_modf(void);
 extern void func_round(void);
 extern void func_scalbn(void);
 extern void func_setjmp(void);
@@ -80,6 +81,7 @@ const struct test winetest_testlist[] =
     { "log", func_log },
     { "log10", func_log10 },
     { "log1p", func_log1p },
+    { "modf", func_modf },
     { "round", func_round },
     { "scalbn", func_scalbn },
     { "setjmp", func_setjmp },
