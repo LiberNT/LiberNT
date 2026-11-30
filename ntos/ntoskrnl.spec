@@ -1013,6 +1013,7 @@
 @ stdcall ObOpenObjectByName(ptr ptr long ptr long ptr ptr)
 @ stdcall ObOpenObjectByPointer(ptr long ptr long ptr long ptr)
 @ stdcall ObQueryNameInfo(ptr)
+@ extern -dbg ObpTestFailHandleInsertThread
 @ stdcall ObQueryNameString(ptr ptr long ptr)
 @ stdcall ObQueryObjectAuditingByHandle(ptr ptr)
 @ stdcall ObReferenceObjectByHandle(ptr long ptr long ptr ptr)

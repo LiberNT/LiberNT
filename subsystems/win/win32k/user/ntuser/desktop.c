@@ -200,33 +200,43 @@ IntQueueDesktopDestroy(_In_ PDESKTOP pdesk)
 {
     PDESKTOP_DESTROY_REQUEST Request;
     PUSER_SESSION Session;
-
-    if (pdesk->pDeskInfo == NULL ||
-        (pdesk->pDeskInfo->spwnd == NULL && pdesk->spwndMessage == NULL))
-        return;
+    BOOLEAN HasWindows;
 
     Request = ExAllocatePoolWithTag(PagedPool, sizeof(*Request), USERTAG_TRACKDESKTOP);
-    if (Request == NULL)
+
+    UserEnterExclusive();
+    /* An open that won the race since the last charge went away keeps the desktop */
+    if (*(volatile LONG_PTR *)&OBJECT_TO_OBJECT_HEADER(pdesk)->HandleCount != 0 ||
+        (pdesk->dwDTFlags & DF_DYING))
     {
-        ERR("No memory to destroy the windows of desktop %p\n", pdesk);
+        UserLeave();
+        if (Request != NULL)
+            ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
         return;
     }
 
-    UserEnterExclusive();
-    Session = UserFindSession(pdesk->rpwinstaParent->dwSessionId);
-    if (Session == NULL || Session->DesktopThread == NULL || Session->Ending || (pdesk->dwDTFlags & DF_DYING))
-    {
-        UserLeave();
-        ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
-        return;
-    }
-    ObReferenceObject(pdesk);
     pdesk->dwDTFlags |= DF_DYING;
     RemoveEntryList(&pdesk->ListEntry);
-    Request->Desktop = pdesk;
-    InsertTailList(&Session->DesktopsToDestroy, &Request->ListEntry);
-    UserWakeDesktopThread(Session);
+    HasWindows = pdesk->pDeskInfo != NULL &&
+                 (pdesk->pDeskInfo->spwnd != NULL || pdesk->spwndMessage != NULL);
+    Session = UserFindSession(pdesk->rpwinstaParent->dwSessionId);
+    if (HasWindows && Request != NULL && Session != NULL && Session->DesktopThread != NULL && !Session->Ending)
+    {
+        ObReferenceObject(pdesk);
+        Request->Desktop = pdesk;
+        InsertTailList(&Session->DesktopsToDestroy, &Request->ListEntry);
+        UserWakeDesktopThread(Session);
+        Request = NULL;
+    }
+    else if (HasWindows)
+    {
+        /* FIXME: the windows of this desktop are left to the session's teardown until its desktop thread owns them */
+        ERR("No destroy request for the windows of desktop %p\n", pdesk);
+    }
     UserLeave();
+
+    if (Request != NULL)
+        ExFreePoolWithTag(Request, USERTAG_TRACKDESKTOP);
 }
 
 static VOID
@@ -553,12 +563,25 @@ IntDesktopObjectOpen(
 {
     NTSTATUS Ret;
     PWIN32_OPENMETHOD_PARAMETERS OpenParameters = Parameters;
+    PDESKTOP pdesk = (PDESKTOP)OpenParameters->Object;
     PPROCESSINFO ppi = PsGetProcessWin32Process(OpenParameters->Process);
-    if (ppi == NULL)
-        return STATUS_SUCCESS;
 
     UserEnterExclusive();
-    Ret = IntMapDesktopView((PDESKTOP)OpenParameters->Object);
+    /* Every charge is admitted here, whether or not the process has window manager state */
+    if (pdesk->dwDTFlags & DF_DYING)
+    {
+        UserLeave();
+        return STATUS_ACCESS_DENIED;
+    }
+    if (pdesk->pDeskInfo != NULL &&
+        _wcsnicmp(pdesk->pDeskInfo->szDesktopName, L"LntDeskLife", 11) == 0 &&
+        UserTestStationHook(L"LiberNTDesktopOpenFail", pdesk->dwSessionId))
+    {
+        UserLeave();
+        return STATUS_ACCESS_DENIED;
+    }
+    /* The view goes only into the handle's own process, the one Close unmaps it from */
+    Ret = (ppi != NULL && PsGetCurrentProcess() == OpenParameters->Process) ? IntMapDesktopView(pdesk) : STATUS_SUCCESS;
     UserLeave();
     return Ret;
 }
@@ -570,12 +593,21 @@ IntDesktopObjectClose(
 {
     NTSTATUS Ret;
     PWIN32_CLOSEMETHOD_PARAMETERS CloseParameters = Parameters;
-    PPROCESSINFO ppi = PsGetProcessWin32Process(CloseParameters->Process);
+    PPROCESSINFO ppi;
 
+    /* A rollback that took the last charge has no process and nothing mapped, only the retirement */
+    if (CloseParameters->Process == NULL)
+    {
+        ASSERT(CloseParameters->SystemHandleCount == 1 && CloseParameters->ProcessHandleCount == 0);
+        IntQueueDesktopDestroy((PDESKTOP)CloseParameters->Object);
+        return STATUS_SUCCESS;
+    }
+
+    ppi = PsGetProcessWin32Process(CloseParameters->Process);
     if (CloseParameters->SystemHandleCount == 1)
         IntQueueDesktopDestroy((PDESKTOP)CloseParameters->Object);
 
-    if (ppi == NULL)
+    if (ppi == NULL || PsGetCurrentProcess() != CloseParameters->Process)
     {
         /* This happens when the process leaks desktop handles.
          * At this point the PPROCESSINFO is already destroyed */

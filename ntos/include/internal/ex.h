@@ -696,6 +696,11 @@ ExpWin32kInit(VOID);
 
 VOID
 NTAPI
+ExpDesktopLastHandleCharge(
+    _In_ PVOID Object);
+
+VOID
+NTAPI
 ExSwapinWorkerThreads(
     _In_ BOOLEAN AllowSwap);
 

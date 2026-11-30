@@ -199,6 +199,7 @@ extern void func_WindowStationProcessQuery(void);
 extern void func_WindowPosInsertAfter(void);
 extern void func_CallWindowProc(void);
 extern void func_WindowCreateTerminate(void);
+extern void func_DesktopHandleLifetime(void);
 extern void func_WndProc(void);
 extern void func_wsprintfApi(void);
 
@@ -401,6 +402,7 @@ const struct test winetest_testlist[] =
     { "WindowPosInsertAfter", func_WindowPosInsertAfter },
     { "CallWindowProc", func_CallWindowProc },
     { "WindowCreateTerminate", func_WindowCreateTerminate },
+    { "DesktopHandleLifetime", func_DesktopHandleLifetime },
     { "WndProc", func_WndProc },
     { "wsprintfApi", func_wsprintfApi },
     { 0, 0 }

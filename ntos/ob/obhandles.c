@@ -373,6 +373,14 @@ ObpDecrementHandleCount(
     _In_opt_ PEPROCESS Process,
     _In_ POBJECT_TYPE ObjectType);
 
+static
+VOID
+ObpDecrementHandleCountEx(
+    _In_ PVOID Object,
+    _In_opt_ PEPROCESS Process,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ BOOLEAN DeleteName);
+
 typedef struct _OBP_INHERIT_HANDLE_CONTEXT
 {
     PEPROCESS Process;
@@ -408,6 +416,11 @@ ObpChargeHandleCachedReferencesLocked(IN PHANDLE_TABLE HandleTable,
 #endif
 }
 
+#if DBG
+/* One-shot: the next handle insertion by this thread fails, for kernel-mode tests of the rollback paths */
+PETHREAD ObpTestFailHandleInsertThread;
+#endif
+
 static
 HANDLE
 NTAPI
@@ -420,6 +433,18 @@ ObpInsertHandleEntry(IN PHANDLE_TABLE HandleTable,
 
     PAGED_CODE();
     ASSERT(ObpGetHandleObject(NewEntry) == ObjectHeader);
+
+#if DBG
+    {
+        PETHREAD Self = PsGetCurrentThread();
+
+        if (ObpTestFailHandleInsertThread == Self &&
+            InterlockedCompareExchangePointer((PVOID *)&ObpTestFailHandleInsertThread, NULL, Self) == Self)
+        {
+            return NULL;
+        }
+    }
+#endif
 
     /* The entry stays locked until its references are charged, or a close of the new value finds it uncharged */
     KeEnterCriticalRegion();
@@ -564,6 +589,32 @@ ObpRollbackHandleCount(
     }
 
     ObpReleaseObjectLock(ObjectHeader);
+
+    ASSERT(NewCount >= 0);
+    if (NewCount == 0 && ObjectType == ExDesktopObjectType)
+        ExpDesktopLastHandleCharge(&ObjectHeader->Body);
+}
+
+static
+BOOLEAN
+ObpIsWin32SessionType(
+    _In_ POBJECT_TYPE ObjectType)
+{
+    return (ObjectType == ExDesktopObjectType || ObjectType == ExWindowStationObjectType);
+}
+
+/* A desktop charge whose Open mapped a view gives it back through Close; the caller owns the name */
+static
+VOID
+ObpUndoOpenedHandleCharge(
+    _In_ POBJECT_HEADER Header,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_opt_ PEPROCESS Process)
+{
+    if (ObjectType == ExDesktopObjectType)
+        ObpDecrementHandleCountEx(&Header->Body, Process, ObjectType, FALSE);
+    else
+        ObpRollbackHandleCount(Header, ObjectType, Process);
 }
 
 static
@@ -582,26 +633,99 @@ ObpChargeInheritedHandleCallback(IN PHANDLE_TABLE_ENTRY HandleEntry,
 }
 
 static
+ULONG
+ObpQueryProcessHandleCount(
+    _In_ POBJECT_HEADER Header,
+    _In_ PEPROCESS Process)
+{
+    POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(Header);
+    POBJECT_HEADER_HANDLE_INFO HandleInfo;
+    POBJECT_HANDLE_COUNT_DATABASE Database;
+    ULONG Count = 0, Index;
+
+    if (!ObjectType->TypeInfo.MaintainHandleCount) return 0;
+
+    ObpAcquireObjectLock(Header);
+    HandleInfo = OBJECT_HEADER_TO_HANDLE_INFO(Header);
+    if (Header->Flags & OB_FLAG_SINGLE_PROCESS)
+    {
+        if (HandleInfo->SingleEntry.Process == Process) Count = HandleInfo->SingleEntry.HandleCount;
+    }
+    else if ((Database = HandleInfo->HandleCountDatabase) != NULL)
+    {
+        for (Index = 0; Index < Database->CountEntries; Index++)
+        {
+            if (Database->HandleCountEntries[Index].Process == Process)
+                Count = Database->HandleCountEntries[Index].HandleCount;
+        }
+    }
+    ObpReleaseObjectLock(Header);
+    return Count;
+}
+
+/*
+ * Runs on the child's table after the parent's has been released: it drops
+ * the copies the duplication denied, and admits the window manager copies
+ * whose charge was taken without the type's Open, with no table lock held.
+ */
+static
 BOOLEAN
 NTAPI
-ObpDropDeniedInheritCallback(
+ObpAdmitInheritedCallback(
     IN PHANDLE_TABLE_ENTRY HandleEntry,
     IN HANDLE Handle,
     IN PVOID Context)
 {
-    PHANDLE_TABLE HandleTable = Context;
-    POBJECT_HEADER ObjectHeader;
-    PVOID Object;
+    POBP_INHERIT_HANDLE_CONTEXT Admit = Context;
+    POBJECT_HEADER ObjectHeader = ObpGetHandleObject(HandleEntry);
+    POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(ObjectHeader);
+    PVOID Object = &ObjectHeader->Body;
+    ACCESS_MASK Granted;
+    ULONG ProcessHandleCount;
+    NTSTATUS Status;
+    KIRQL CalloutIrql;
 
-    if (HandleEntry->GrantedAccess != OBP_DENIED_INHERIT_ACCESS)
+    if (HandleEntry->GrantedAccess == OBP_DENIED_INHERIT_ACCESS)
     {
-        ExUnlockHandleTableEntry(HandleTable, HandleEntry);
+        ExDestroyHandle(Admit->HandleTable, Handle, HandleEntry);
+        ObpDeleteNameCheck(Object);
+        ObDereferenceObject(Object);
+        return TRUE;
+    }
+
+    if (!(HandleEntry->GrantedAccess & OBP_PENDING_INHERIT_ACCESS))
+    {
+        ExUnlockHandleTableEntry(Admit->HandleTable, HandleEntry);
         return FALSE;
     }
 
-    ObjectHeader = ObpGetHandleObject(HandleEntry);
-    Object = &ObjectHeader->Body;
-    ExDestroyHandle(HandleTable, Handle, HandleEntry);
+    ASSERT(ObpIsWin32SessionType(ObjectType) && ObjectType->TypeInfo.OpenProcedure != NULL);
+    ASSERT(ObjectHeader->HandleCount != 0);
+    Granted = HandleEntry->GrantedAccess & ~OBP_PENDING_INHERIT_ACCESS;
+    ExUnlockHandleTableEntry(Admit->HandleTable, HandleEntry);
+
+    ProcessHandleCount = ObpQueryProcessHandleCount(ObjectHeader, Admit->Process);
+    ObpCalloutStart(&CalloutIrql);
+    Status = ObjectType->TypeInfo.OpenProcedure(ObInheritHandle,
+                                                KernelMode,
+                                                Admit->Process,
+                                                Object,
+                                                &Granted,
+                                                ProcessHandleCount);
+    ObpCalloutEnd(CalloutIrql, "Open", ObjectType, Object);
+
+    /* The child's table is not published yet, so the entry is still the one copied */
+    HandleEntry = ExMapHandleToPointer(Admit->HandleTable, Handle);
+    ASSERT(HandleEntry != NULL && ObpGetHandleObject(HandleEntry) == ObjectHeader);
+    if (NT_SUCCESS(Status))
+    {
+        HandleEntry->GrantedAccess = Granted;
+        ExUnlockHandleTableEntry(Admit->HandleTable, HandleEntry);
+        return FALSE;
+    }
+
+    ExDestroyHandle(Admit->HandleTable, Handle, HandleEntry);
+    ObpRollbackHandleCount(ObjectHeader, ObjectType, Admit->Process);
     ObpDeleteNameCheck(Object);
     ObDereferenceObject(Object);
     return TRUE;
@@ -717,14 +841,17 @@ NtCompareObjects(IN HANDLE FirstObjectHandle,
  */
 static
 NTSTATUS
-ObpIncrementHandleCount(
+ObpIncrementHandleCountEx(
     _In_ PVOID Object,
     _In_opt_ PACCESS_STATE AccessState,
     _In_ KPROCESSOR_MODE AccessMode,
     _In_ ULONG HandleAttributes,
     _In_opt_ PEPROCESS Process,
     _In_ OB_OPEN_REASON OpenReason,
-    _In_ BOOLEAN CheckObjectAccess)
+    _In_ BOOLEAN CheckObjectAccess,
+    _In_opt_ PEPROCESS CalloutProcess,
+    _In_ BOOLEAN DeferOpen,
+    _Out_opt_ PULONG ProcessHandleCountOut)
 {
     POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(Object);
     POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(Header);
@@ -850,8 +977,16 @@ ObpIncrementHandleCount(
                                             &ProcessHandleCount);
         if (!NT_SUCCESS(Status))
         {
+            LONG_PTR Remaining;
+
+            /* No per-process charge was recorded, so only the global ones are given back */
+            Remaining = InterlockedDecrementSizeT(&Header->HandleCount);
+            InterlockedDecrement((PLONG)&ObjectType->TotalNumberOfHandles);
             ObpReleaseObjectLock(Header);
-            ObpRollbackHandleCount(Header, ObjectType, Process);
+            ASSERT(Remaining >= 0);
+            ASSERT(!DeferOpen || Remaining != 0);
+            if (Remaining == 0 && ObjectType == ExDesktopObjectType)
+                ExpDesktopLastHandleCharge(Object);
             return Status;
         }
     }
@@ -862,9 +997,21 @@ ObpIncrementHandleCount(
 
     ObpReleaseObjectLock(Header);
 
+    if (ProcessHandleCountOut != NULL) *ProcessHandleCountOut = ProcessHandleCount;
+
     /* The type gets the last word, and may narrow what was granted */
-    if (ObjectType->TypeInfo.OpenProcedure != NULL)
+    ASSERT(!DeferOpen || ObpIsWin32SessionType(ObjectType));
+    ASSERT(CalloutProcess == NULL || ObpIsWin32SessionType(ObjectType));
+    if (ObjectType->TypeInfo.OpenProcedure != NULL && !DeferOpen)
     {
+        KAPC_STATE ApcState;
+        BOOLEAN Attached = FALSE;
+
+        if (CalloutProcess != NULL && CalloutProcess != PsGetCurrentProcess())
+        {
+            KeStackAttachProcess(&CalloutProcess->Pcb, &ApcState);
+            Attached = TRUE;
+        }
         ObpCalloutStart(&CalloutIrql);
         Status = ObjectType->TypeInfo.OpenProcedure(OpenReason,
                                                     AccessMode,
@@ -873,6 +1020,7 @@ ObpIncrementHandleCount(
                                                     &Granted,
                                                     ProcessHandleCount);
         ObpCalloutEnd(CalloutIrql, "Open", ObjectType, Object);
+        if (Attached) KeUnstackDetachProcess(&ApcState);
 
         if (!NT_SUCCESS(Status))
         {
@@ -884,6 +1032,21 @@ ObpIncrementHandleCount(
     if (AccessState != NULL) AccessState->PreviouslyGrantedAccess = Granted;
 
     return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+ObpIncrementHandleCount(
+    _In_ PVOID Object,
+    _In_opt_ PACCESS_STATE AccessState,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_ ULONG HandleAttributes,
+    _In_opt_ PEPROCESS Process,
+    _In_ OB_OPEN_REASON OpenReason,
+    _In_ BOOLEAN CheckObjectAccess)
+{
+    return ObpIncrementHandleCountEx(Object, AccessState, AccessMode, HandleAttributes, Process,
+                                     OpenReason, CheckObjectAccess, NULL, FALSE, NULL);
 }
 
 static
@@ -932,10 +1095,11 @@ ObpIncrementUnnamedHandleCount(
  */
 static
 VOID
-ObpDecrementHandleCount(
+ObpDecrementHandleCountEx(
     _In_ PVOID Object,
     _In_opt_ PEPROCESS Process,
-    _In_ POBJECT_TYPE ObjectType)
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ BOOLEAN DeleteName)
 {
     POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(Object);
     POBJECT_HEADER_PROCESS_INFO ProcessInfo;
@@ -976,7 +1140,17 @@ ObpDecrementHandleCount(
         ObpCalloutEnd(CalloutIrql, "Close", ObjectType, Object);
     }
 
-    ObpDeleteNameCheck(Object);
+    if (DeleteName) ObpDeleteNameCheck(Object);
+}
+
+static
+VOID
+ObpDecrementHandleCount(
+    _In_ PVOID Object,
+    _In_opt_ PEPROCESS Process,
+    _In_ POBJECT_TYPE ObjectType)
+{
+    ObpDecrementHandleCountEx(Object, Process, ObjectType, TRUE);
 }
 
 /* CREATING AND CLOSING HANDLES ***********************************************/
@@ -1069,7 +1243,7 @@ ObpCreateHandleWorker(
     {
         InterlockedExchangeAddSizeT(&Header->PointerCount,
                                     -(LONG_PTR)AdditionalReferences);
-        ObpRollbackHandleCount(Header, FoundType, ObpHandleOwner(HandleAttributes, AccessMode));
+        ObpUndoOpenedHandleCharge(Header, FoundType, ObpHandleOwner(HandleAttributes, AccessMode));
         return STATUS_PROCESS_IS_TERMINATING;
     }
 
@@ -1078,7 +1252,7 @@ ObpCreateHandleWorker(
     {
         InterlockedExchangeAddSizeT(&Header->PointerCount,
                                     -(LONG_PTR)AdditionalReferences);
-        ObpRollbackHandleCount(Header, FoundType, ObpHandleOwner(HandleAttributes, AccessMode));
+        ObpUndoOpenedHandleCharge(Header, FoundType, ObpHandleOwner(HandleAttributes, AccessMode));
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -1211,9 +1385,9 @@ ObpCreateUnnamedHandleWorker(
     {
         InterlockedExchangeAddSizeT(&Header->PointerCount,
                                     -(LONG_PTR)AdditionalReferences);
-        ObpRollbackHandleCount(Header,
-                               ObpGetObjectTypeFromHeader(Header),
-                               ObpHandleOwner(HandleAttributes, AccessMode));
+        ObpUndoOpenedHandleCharge(Header,
+                                  ObpGetObjectTypeFromHeader(Header),
+                                  ObpHandleOwner(HandleAttributes, AccessMode));
         return (Table != NULL) ? STATUS_INSUFFICIENT_RESOURCES :
                                  STATUS_PROCESS_IS_TERMINATING;
     }
@@ -1551,7 +1725,7 @@ ObpDuplicateHandleCallback(
     POBJECT_HEADER Header;
     ACCESS_STATE AccessState;
     NTSTATUS Status;
-    BOOLEAN Inheritable;
+    BOOLEAN Inheritable, Deferred;
 
     PAGED_CODE();
 
@@ -1569,29 +1743,36 @@ ObpDuplicateHandleCallback(
      * charged by the walk that follows the duplication */
     InterlockedIncrementSizeT(&Header->PointerCount);
 
-    ExUnlockHandleTableEntry(HandleTable, OldEntry);
-
     /* Nothing is being asked for beyond what the source handle already had,
      * so the state says so rather than leaving it to the stack */
     RtlZeroMemory(&AccessState, sizeof(AccessState));
     AccessState.PreviouslyGrantedAccess =
         HandleTableEntry->GrantedAccess & ~ObpAccessProtectCloseBit;
 
-    Status = ObpIncrementHandleCount(&Header->Body,
-                                     &AccessState,
-                                     KernelMode,
-                                     HandleTableEntry->ObAttributes &
-                                     OBJ_HANDLE_ATTRIBUTES,
-                                     Process,
-                                     ObInheritHandle,
-                                     FALSE);
+    /* A window manager copy takes its charge while the source handle still holds one, and is admitted once no table lock is held */
+    Deferred = ObpIsWin32SessionType(ObpGetObjectTypeFromHeader(Header));
+    if (!Deferred) ExUnlockHandleTableEntry(HandleTable, OldEntry);
+    Status = ObpIncrementHandleCountEx(&Header->Body,
+                                       &AccessState,
+                                       KernelMode,
+                                       HandleTableEntry->ObAttributes &
+                                       OBJ_HANDLE_ATTRIBUTES,
+                                       Process,
+                                       ObInheritHandle,
+                                       FALSE,
+                                       NULL,
+                                       Deferred,
+                                       NULL);
+    if (Deferred) ExUnlockHandleTableEntry(HandleTable, OldEntry);
     if (!NT_SUCCESS(Status))
     {
         HandleTableEntry->GrantedAccess = OBP_DENIED_INHERIT_ACCESS;
         return TRUE;
     }
 
-    HandleTableEntry->GrantedAccess = AccessState.PreviouslyGrantedAccess;
+    ASSERT(!(AccessState.PreviouslyGrantedAccess & OBP_PENDING_INHERIT_ACCESS));
+    HandleTableEntry->GrantedAccess = AccessState.PreviouslyGrantedAccess |
+                                      (Deferred ? OBP_PENDING_INHERIT_ACCESS : 0);
     return TRUE;
 }
 
@@ -1695,7 +1876,11 @@ ObInitProcess(
     {
         ASSERT(NewTable->HandleTableList.Flink == NULL);
         KeEnterCriticalRegion();
-        ExSweepHandleTable(NewTable, ObpDropDeniedInheritCallback, NewTable);
+        Filter.Process = Process;
+        Filter.HandleTable = NewTable;
+        Filter.HandleList = NULL;
+        Filter.HandleCount = 0;
+        ExSweepHandleTable(NewTable, ObpAdmitInheritedCallback, &Filter);
         KeLeaveCriticalRegion();
     }
 
@@ -2462,6 +2647,7 @@ ObDuplicateObject(
     ACCESS_STATE AccessState;
     AUX_ACCESS_DATA AuxData;
     BOOLEAN Attached = FALSE;
+    PEPROCESS CalloutProcess = NULL;
     BOOLEAN KernelHandle = FALSE;
     KAPC_STATE ApcState;
     NTSTATUS Status;
@@ -2624,13 +2810,20 @@ ObDuplicateObject(
     AccessState.RemainingDesiredAccess &= Desired;
     AccessState.PreviouslyGrantedAccess &= Desired;
 
-    Status = ObpIncrementHandleCount(Object,
-                                      &AccessState,
-                                      PreviousMode,
-                                      HandleAttributes,
-                                      KernelHandle ? PsInitialSystemProcess : TargetProcess,
-                                      ObDuplicateHandle,
-                                      TRUE);
+    /* A window manager view is mapped into the process that receives the handle, when it is in the object's session */
+    if (!KernelHandle && ObpIsWin32SessionType(ObjectType) && MmGetSessionIdEx(TargetProcess) == *(PULONG)Object)
+        CalloutProcess = TargetProcess;
+
+    Status = ObpIncrementHandleCountEx(Object,
+                                       &AccessState,
+                                       PreviousMode,
+                                       HandleAttributes,
+                                       KernelHandle ? PsInitialSystemProcess : TargetProcess,
+                                       ObDuplicateHandle,
+                                       TRUE,
+                                       CalloutProcess,
+                                       FALSE,
+                                       NULL);
     if (NT_SUCCESS(Status))
     {
         NewEntry.Object = Header;
@@ -2655,6 +2848,8 @@ ObDuplicateObject(
         }
 
         NewHandle = ObpInsertHandleEntry(TargetTable, &NewEntry, Header);
+        if (NewHandle == NULL && CalloutProcess != NULL)
+            ObpUndoOpenedHandleCharge(Header, ObjectType, TargetProcess);
 
         if (Attached) KeUnstackDetachProcess(&ApcState);
 
@@ -2670,9 +2865,12 @@ ObDuplicateObject(
         }
         else
         {
-            ObpRollbackHandleCount(Header,
-                                   ObjectType,
-                                   KernelHandle ? PsInitialSystemProcess : TargetProcess);
+            if (CalloutProcess == NULL)
+            {
+                ObpUndoOpenedHandleCharge(Header,
+                                          ObjectType,
+                                          KernelHandle ? PsInitialSystemProcess : TargetProcess);
+            }
             Status = STATUS_INSUFFICIENT_RESOURCES;
         }
     }

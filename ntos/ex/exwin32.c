@@ -265,6 +265,24 @@ ExpDesktopClose(
     ExpWin32SessionCallout(Object, ExpDesktopObjectClose, &Parameters);
 }
 
+/* The last handle charge went away in a rollback, which has no handle of its own to close */
+VOID
+NTAPI
+ExpDesktopLastHandleCharge(
+    _In_ PVOID Object)
+{
+    WIN32_CLOSEMETHOD_PARAMETERS Parameters;
+
+    PAGED_CODE();
+
+    Parameters.Process = NULL;
+    Parameters.Object = Object;
+    Parameters.ProcessHandleCount = 0;
+    Parameters.SystemHandleCount = 1;
+
+    ExpWin32SessionCallout(Object, ExpDesktopObjectClose, &Parameters);
+}
+
 VOID
 NTAPI
 ExpDesktopDelete(

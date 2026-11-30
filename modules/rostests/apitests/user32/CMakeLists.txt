@@ -196,6 +196,7 @@ list(APPEND SOURCE
     WindowStationOpenByName.c
     WindowStationProcessQuery.c
     WindowPosInsertAfter.c
+    DesktopHandleLifetime.c
     WindowCreateTerminate.c
     WndProc.c
     wsprintf.c)
