@@ -164,12 +164,42 @@ BcmH4RaiseBaudRate(
         DPRINT1("BCMH4BT: staying at %u baud, speed change failed 0x%08lx\n", BCMH4_UART_BAUD, Status);
         return STATUS_SUCCESS;
     }
+    Dev->ControllerBaudRate = Rates[Index];
     Status = BcmH4SetHostBaudRate(Dev, Rates[Index]);
     if (!NT_SUCCESS(Status))
         DPRINT1("BCMH4BT: host UART not switched to %lu baud: 0x%08lx\n", Rates[Index], Status);
     else
         DPRINT("BCMH4BT: UART at %lu baud\n", Rates[Index]);
     return Status;
+}
+
+VOID
+BcmH4RestoreBaudRate(
+    _In_ PBCMH4_DEVICE Dev)
+{
+    UCHAR Parameters[6];
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Dev->Ready);
+    if (Dev->Uart == NULL || Dev->ControllerBaudRate == BCMH4_UART_BAUD)
+        return;
+
+    /* Without a power line the controller keeps its rate, so the next bring-up must find it at the initial one */
+    Parameters[0] = 0;
+    Parameters[1] = 0;
+    Parameters[2] = (UCHAR)BCMH4_UART_BAUD;
+    Parameters[3] = (UCHAR)(BCMH4_UART_BAUD >> 8);
+    Parameters[4] = (UCHAR)(BCMH4_UART_BAUD >> 16);
+    Parameters[5] = (UCHAR)(BCMH4_UART_BAUD >> 24);
+    Status = BcmH4HciCommand(Dev, BCMH4_OP_UPDATE_BAUDRATE, Parameters, sizeof(Parameters), NULL, 0, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("BCMH4BT: controller left at %lu baud, speed change failed 0x%08lx\n", Dev->ControllerBaudRate, Status);
+        return;
+    }
+    Dev->ControllerBaudRate = BCMH4_UART_BAUD;
+    BcmH4SetHostBaudRate(Dev, BCMH4_UART_BAUD);
 }
 
 static
@@ -240,6 +270,7 @@ BcmH4InitializeController(
     ULONG PatchLength;
     NTSTATUS Status;
 
+    Dev->ControllerBaudRate = BCMH4_UART_BAUD;
     Status = BcmH4HciCommand(Dev, BCMH4_OP_RESET, NULL, 0, NULL, 0, NULL);
     if (NT_SUCCESS(Status))
         Status = BcmH4ReadVersion(Dev);
@@ -266,6 +297,7 @@ BcmH4InitializeController(
         return Status;
 
     /* The patched firmware restarts at the initial UART speed. */
+    Dev->ControllerBaudRate = BCMH4_UART_BAUD;
     Status = BcmH4SetHostBaudRate(Dev, BCMH4_UART_BAUD);
     if (!NT_SUCCESS(Status))
         return Status;
