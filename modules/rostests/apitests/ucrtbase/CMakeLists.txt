@@ -25,6 +25,7 @@ list(APPEND SOURCE
     copysign_special.c
     ../crt/cos.c
     minmax.c
+    erf_special.c
     ../crt/exp.c
     exp2_range.c
     hypot.c
