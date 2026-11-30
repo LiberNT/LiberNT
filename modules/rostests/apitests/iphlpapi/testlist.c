@@ -12,6 +12,7 @@ extern void func_GetOwnerModuleFromTcpEntry(void);
 extern void func_GetOwnerModuleFromUdp6Entry(void);
 extern void func_GetOwnerModuleFromUdpEntry(void);
 extern void func_GetTcpStatistics(void);
+extern void func_GetUdpStatistics(void);
 extern void func_IcmpEchoTimeChange(void);
 extern void func_icmp(void);
 extern void func_icmp_echo(void);
@@ -35,6 +36,7 @@ const struct test winetest_testlist[] =
     { "GetOwnerModuleFromUdp6Entry",  func_GetOwnerModuleFromUdp6Entry },
     { "GetOwnerModuleFromUdpEntry", func_GetOwnerModuleFromUdpEntry },
     { "GetTcpStatistics",           func_GetTcpStatistics },
+    { "GetUdpStatistics",           func_GetUdpStatistics },
     { "IcmpEchoTimeChange",         func_IcmpEchoTimeChange },
     { "icmp",                       func_icmp },
     { "icmp_echo",                  func_icmp_echo },

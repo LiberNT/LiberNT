@@ -84,6 +84,8 @@ NTSTATUS UDPStartup(
 NTSTATUS UDPShutdown(
   VOID);
 UINT UDPAllocatePort( UINT HintPort );
+struct _MIB_UDPSTATS;
+VOID UDPGetStatistics(struct _MIB_UDPSTATS *Statistics);
 VOID UDPFreePort( UINT Port );
 
 NTSTATUS LibIP6QueryTable(

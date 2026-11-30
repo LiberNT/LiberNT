@@ -200,6 +200,15 @@ TDI_STATUS InfoTdiQueryGetTcpStatistics(PNDIS_BUFFER Buffer,
     return InfoCopyOut((PCHAR)&Statistics, sizeof(Statistics), Buffer, BufferSize);
 }
 
+TDI_STATUS InfoTdiQueryGetUdpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize)
+{
+    MIB_UDPSTATS Statistics;
+
+    UDPGetStatistics(&Statistics);
+    return InfoCopyOut((PCHAR)&Statistics, sizeof(Statistics), Buffer, BufferSize);
+}
+
 TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
                                       PIP_INTERFACE IF,
 				      PNDIS_BUFFER Buffer,
