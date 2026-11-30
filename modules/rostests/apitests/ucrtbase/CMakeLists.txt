@@ -25,6 +25,7 @@ list(APPEND SOURCE
     ../crt/cos.c
     minmax.c
     ../crt/exp.c
+    exp2_range.c
     hypot.c
     ../crt/frexp.c
     ../crt/log2.c
