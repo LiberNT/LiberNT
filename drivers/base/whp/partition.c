@@ -400,16 +400,56 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
     switch (Code)
     {
         case IOCTL_WHP_CAPABILITY:
+        {
+            /* Capability codes and payload sizes follow WinHvPlatformDefs.h. */
+            ULONG64 Value = 0;
+            ULONG Size;
+            INT Cpu[4];
+
             if (InputSize != sizeof(ULONG))
                 return STATUS_INVALID_PARAMETER;
-            if (*(PULONG)Buffer != 0)
-                return STATUS_NOT_SUPPORTED;
-            if (OutputSize < sizeof(ULONG))
+            switch (*(PULONG)Buffer)
+            {
+                case 0: /* HypervisorPresent */
+                    Size = sizeof(ULONG);
+                    Value = WhpSvmAvailable() || WhpVmxAvailable();
+                    break;
+                case 1: /* Features */
+                case 2: /* ExtendedVmExits */
+                case 3: /* ExceptionExitBitmap */
+                case 0x1001: /* ProcessorFeatures */
+                    Size = sizeof(ULONG64);
+                    break;
+                case 0x1000: /* ProcessorVendor */
+                    Size = sizeof(ULONG);
+                    __cpuid(Cpu, 0);
+                    if (Cpu[1] == 0x756e6547 && Cpu[3] == 0x49656e69 && Cpu[2] == 0x6c65746e)
+                        Value = 1; /* Intel */
+                    else if (Cpu[1] != 0x68747541 || Cpu[3] != 0x69746e65 || Cpu[2] != 0x444d4163)
+                        return STATUS_NOT_SUPPORTED;
+                    break;
+                case 0x1002: /* ProcessorClFlushSize, log2(bytes) */
+                    Size = sizeof(UCHAR);
+                    __cpuid(Cpu, 1);
+                    if (Cpu[3] & (1u << 19))
+                    {
+                        ULONG Line = ((ULONG)Cpu[1] >> 8) & 0xff;
+                        if (Line && !(Line & (Line - 1)))
+                        {
+                            for (Value = 3; Line > 1; Line >>= 1)
+                                Value++;
+                        }
+                    }
+                    break;
+                default:
+                    return STATUS_NOT_SUPPORTED;
+            }
+            if (OutputSize < Size)
                 return STATUS_BUFFER_TOO_SMALL;
-
-            *(PULONG)Buffer = WhpSvmAvailable() || WhpVmxAvailable();
-            *Written = sizeof(ULONG);
+            RtlCopyMemory(Buffer, &Value, Size);
+            *Written = Size;
             return STATUS_SUCCESS;
+        }
 
         case IOCTL_WHP_PROPERTY:
         {
