@@ -1,4 +1,4 @@
-add_asm_files(whp_asm svm_entry.S)
+add_asm_files(whp_asm svm_entry.S vmx_entry.S)
 add_library(lntwhp MODULE partition.c slat.c ${whp_asm})
 target_link_libraries(lntwhp wdmsec ${PSEH_LIB})
 set_module_type(lntwhp kernelmodedriver)

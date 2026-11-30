@@ -73,3 +73,4 @@ C_ASSERT(FIELD_OFFSET(WHP_DESCRIPTOR_TABLE, Base) == 8);
 C_ASSERT(WhpCr8 == 0x20);
 
 VOID WhpSvmEnter(WHP_VP_STATE *State, ULONG64 GuestVmcb, ULONG64 HostVmload);
+ULONG WhpVmxLaunch(WHP_VP_STATE *State);
