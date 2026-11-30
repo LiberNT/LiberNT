@@ -28,6 +28,7 @@ list(APPEND SOURCE
     ../crt/log10.c
     ../crt/round.c
     ../crt/setjmp.c
+    rint.c
     ../crt/sin.c
     ../crt/sqrt.c
     ../crt/system.c
