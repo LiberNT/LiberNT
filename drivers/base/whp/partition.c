@@ -353,6 +353,24 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             return Status;
         }
 
+        case IOCTL_WHP_INTERRUPT:
+        {
+            const LNT_WHP_INTERRUPT *Request = Buffer;
+
+            /* Real-mode PIC interrupts use vectors below 0x10. */
+            if (InputSize != sizeof(*Request) || Request->Flags ||
+                Request->Destination || Request->Vector > 0xff)
+                return STATUS_INVALID_PARAMETER;
+            if (!Partition->VpCreated)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (Partition->Vp.InterruptPending &&
+                Partition->Vp.PendingVector != Request->Vector)
+                return STATUS_DEVICE_BUSY;
+            Partition->Vp.PendingVector = (UCHAR)Request->Vector;
+            Partition->Vp.InterruptPending = TRUE;
+            return STATUS_SUCCESS;
+        }
+
         case IOCTL_WHP_GET_REGS:
         case IOCTL_WHP_SET_REGS:
             return WhpRegisters(Partition, Code, Buffer, InputSize, OutputSize, Written);

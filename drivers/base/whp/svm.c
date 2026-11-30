@@ -12,6 +12,10 @@
 #include "vpexit.h"
 #include "svm.h"
 
+#define WHP_SVM_V_IRQ (1u << 8)
+#define WHP_SVM_V_IGNORE_TPR (1u << 20)
+#define WHP_SVM_EXIT_INT_VALID (1ULL << 31)
+
 static VOID
 WhpSvmLoadSegment(WHP_SVM_SEGMENT *Dest, const WHP_SEGMENT *Source)
 {
@@ -281,6 +285,13 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
         return STATUS_NOT_SUPPORTED;
 
     WhpSvmLoadState(Vmcb, State);
+    Vmcb->InterruptControl &= ~(WHP_SVM_V_IRQ | WHP_SVM_V_IGNORE_TPR | (0xfu << 16));
+    if (State->InterruptPending)
+    {
+        Vmcb->InterruptControl |= WHP_SVM_V_IRQ | WHP_SVM_V_IGNORE_TPR |
+                                  ((State->PendingVector >> 4) << 16);
+        Vmcb->InterruptVector = State->PendingVector;
+    }
     Vmcb->TlbControl = 1;
     Vmcb->NextRip = 0;
     Vmcb->InstructionLength = 0;
@@ -315,7 +326,13 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
     KeLowerIrql(OldIrql);
 
     if (Vmcb->ExitCode != MAXULONG64)
+    {
         WhpSvmSaveState(State, Vmcb);
+        if (State->InterruptPending && !(Vmcb->InterruptControl & WHP_SVM_V_IRQ) &&
+            (Vmcb->ExitInterrupt & (WHP_SVM_EXIT_INT_VALID | 0x7ff)) !=
+                (WHP_SVM_EXIT_INT_VALID | State->PendingVector))
+            State->InterruptPending = FALSE;
+    }
     WhpSvmDecodeExit(State, Vmcb, Exit);
     return STATUS_SUCCESS;
 }

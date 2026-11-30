@@ -50,6 +50,14 @@ typedef struct
     ULONG Count;
 } LNT_WHP_REGISTERS;
 
+/* Public WHV_INTERRUPT_CONTROL wire layout. */
+typedef struct
+{
+    ULONG64 Flags;
+    ULONG Destination;
+    ULONG Vector;
+} LNT_WHP_INTERRUPT;
+
 /* Public WHV_REGISTER_VALUE is a 16-byte value. Its memory representation
  * is passed by value. No nested pointers are allowed except SourceAddress
  * on map, which the driver must interpret in the calling process. */
