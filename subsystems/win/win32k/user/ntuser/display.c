@@ -1688,7 +1688,6 @@ UserDetachConsole(VOID)
     PDEVOBJ_vRelease(ppdevDetached);
 
     gbConsoleSession = FALSE;
-    gbConsoleInputHeld = FALSE;
     UserChangeConsoleInput();
     PDEVOBJ_vReleaseDetachedDisplay();
     if (RtlGetActiveConsoleId() == SessionId)
@@ -1758,7 +1757,6 @@ UserAttachConsole(VOID)
     }
     PDEVOBJ_vReleaseDetachedDisplay();
     gulRemoteSessionId = MAXULONG;
-    gbConsoleInputHeld = FALSE;
     gbConsoleSession = TRUE;
     UserChangeConsoleInput();
 

@@ -73,7 +73,6 @@ typedef struct AGENT_FRAME_REPLY
     ULONG Status;
     UINT32 Error;
     ULONG ConsoleStatus;
-    BOOL TakenOver;
     ULONG Serial;
     ULONG64 Section;
     LONG Width, Height;

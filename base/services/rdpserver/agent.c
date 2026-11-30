@@ -40,7 +40,6 @@ static WCHAR RemoteDisplayInstance[MAX_DEVICE_ID_LEN];
 static BOOL RemoteDisplayShown;
 static BYTE RemoteDisplaySid[SECURITY_MAX_SID_SIZE];
 static HANDLE RemoteConsole;
-static BOOL ConsoleTakeover;
 static ULONG ConnectionNumber;
 static int Width, Height, FrameWidth, FrameHeight;
 static HANDLE Section;
@@ -304,11 +303,6 @@ static BOOL CallRemoteConsole(REMOTE_CONSOLE_MESSAGE *message)
     DWORD bytes;
     while (ReadFile(RemoteConsole, &reply, sizeof(reply), &bytes, NULL) && bytes == sizeof(reply))
     {
-        if (reply.Code == REMOTE_CONSOLE_TAKEOVER)
-        {
-            ConsoleTakeover = TRUE;
-            continue;
-        }
         *message = reply;
         return reply.Code == message->Code;
     }
@@ -359,29 +353,17 @@ static BOOL ConnectRemoteConsole(AGENT_ATTACH_REQUEST *request, ULONG *consoleSt
     return FALSE;
 }
 
-static void DisconnectRemoteConsole(BOOL takenOver)
+static void DisconnectRemoteConsole(void)
 {
     REMOTE_CONSOLE_MESSAGE message = {0};
     DWORD bytes;
     if (!RemoteConsole) return;
     message.Code = REMOTE_CONSOLE_DISCONNECT;
-    message.TakenOver = takenOver;
     if (!WriteFile(RemoteConsole, &message, sizeof(message), &bytes, NULL) || !CallRemoteConsole(&message))
         message.Status = ERROR_BROKEN_PIPE;
-    Log("Session back on the console display%s: %lu", takenOver ? " after a console sign-in" : "", message.Status);
+    Log("Session left by its client: %lu", message.Status);
     CloseHandle(RemoteConsole);
     RemoteConsole = NULL;
-}
-
-static BOOL ConsoleSignedIn(void)
-{
-    REMOTE_CONSOLE_MESSAGE message;
-    DWORD bytes, available = 0;
-    if (!ConsoleTakeover && RemoteConsole && PeekNamedPipe(RemoteConsole, NULL, 0, NULL, &available, NULL) &&
-        available && ReadFile(RemoteConsole, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message) &&
-        message.Code == REMOTE_CONSOLE_TAKEOVER)
-        ConsoleTakeover = TRUE;
-    return ConsoleTakeover;
 }
 
 static void CloseRemoteDisplay(void)
@@ -412,7 +394,6 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
                            SWDeviceCapabilitiesDriverRequired;
     info.pszDeviceDescription = L"LiberNT Remote Display Adapter";
     ResetEvent(RemoteDisplayReady);
-    ConsoleTakeover = FALSE;
     if (AdoptedDisplay)
     {
         /* The service made this session's display before the session existed */
@@ -497,8 +478,7 @@ static void Detach(void)
     if (!ExperienceRestore(&Experience)) Log("Cannot restore the console's visual settings");
     RemoteDisplayShown = FALSE;
     ZeroMemory(RemoteDisplaySid, sizeof(RemoteDisplaySid));
-    DisconnectRemoteConsole(ConsoleTakeover);
-    ConsoleTakeover = FALSE;
+    DisconnectRemoteConsole();
     CloseRemoteDisplay();
 }
 
@@ -743,7 +723,6 @@ static BOOL Capture(const AGENT_CAPTURE_REQUEST *request, AGENT_FRAME_REPLY *rep
     LONG size = request->RequestedSize;
     UINT32 i;
     reply->Status = AGENT_FRAME_NONE;
-    reply->TakenOver = ConsoleSignedIn();
     if (!request->Frame || !RemoteDisplayShown) return TRUE;
     reply->Status = AGENT_FRAME_GONE;
     if (!FollowInputDesktop() || !FrameAdapter) return TRUE;

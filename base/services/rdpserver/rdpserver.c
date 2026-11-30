@@ -98,7 +98,6 @@ typedef struct DESKTOP_CONTEXT
     GFX_TILE *GfxTiles;
     AGENT *Agent;
     LONG Owner;
-    BOOL TakenOver;
     ULONG Serial;
     AGENT_FRAME_REPLY Frame;
     AGENT_POINTER_REPLY *PointerReply;
@@ -921,7 +920,6 @@ static BOOL CaptureAgent(DESKTOP_CONTEXT *ctx, BOOL frame)
     if (ok && frame && reply->Status != AGENT_FRAME_GONE && !MapSurface(ctx, reply)) ok = FALSE;
     AgentLeave(ctx->Agent);
     if (!ok || !shown) return FALSE;
-    ctx->TakenOver = reply->TakenOver;
     if (!frame) return TRUE;
     if (reply->Status == AGENT_FRAME_GONE) return FALSE;
     if (reply->Status == AGENT_FRAME_CHANGED) ctx->PointerSent = TRUE;
@@ -1055,7 +1053,6 @@ static DWORD WINAPI ClientThread(void *arg)
             lastStatus = Milliseconds();
             if (!CaptureAgent(ctx, capture && !ctx->Suppressed)) break;
         }
-        if (ctx->TakenOver && Disconnected(ctx, "disconnected by a sign-in at the console")) break;
         if (Superseded(ctx) && Disconnected(ctx, "replaced by a newer connection")) break;
         if (capture && ControllerMode && ctx->Authorized && !ctx->Suppressed && !CaptureConsole(ctx)) break;
     }
