@@ -19,7 +19,7 @@ list(APPEND SOURCE
     misc/appmgmt.c
     misc/traceguids.c
     misc/dllmain.c
-    misc/efs.c
+    misc/encryption.c
     misc/evntrace.c
     misc/hwprofiles.c
     misc/logon.c
