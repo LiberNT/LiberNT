@@ -2000,7 +2000,8 @@ static CMD_NODE *node_create_binary(CMD_OPERATOR op, CMD_NODE *l, CMD_NODE *r)
     new->left = l;
     new->right = r;
     new->redirects = NULL;
-    new->do_echo = TRUE; /* always TRUE */
+    /* A leading @ suppresses echoing of the whole command chain. */
+    new->do_echo = l->do_echo;
 
     return new;
 }
@@ -5176,6 +5177,8 @@ static RETURN_CODE node_execute_with_echo(CMD_NODE *node, BOOL with_echo)
         WCHAR buffer[MAXSTRING];
         struct command_rebuild rb = {buffer, ARRAY_SIZE(buffer), 0};
         struct rebuild_flags rbflags = {.depth = 0, .in_echo = 1};
+
+        buffer[0] = L'\0';
 #ifdef __REACTOS__
         BOOL saved_delayed = delayedsubst;
         BOOL rebuilt;
