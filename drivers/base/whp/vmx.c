@@ -451,6 +451,8 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     KIRQL OldIrql;
     BOOLEAN Injected;
     ULONG_PTR Interruptibility, Vectoring;
+    ULONG_PTR VmxError = MAXULONG_PTR, EntryReason = MAXULONG_PTR;
+    const char *Failure = "capability check";
 
     if ((State->Registers[WhpCr4].Scalar & ~0x7ffULL) ||
         (State->Registers[WhpEfer].Scalar & (1u << 10)))
@@ -460,6 +462,7 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     if (!WhpVmxAvailable())
         goto LowerIrql;
 
+    Failure = "host control registers";
     Fixed.Cr0Fixed0 = __readmsr(WHP_MSR_VMX_CR0_FIXED0);
     Fixed.Cr0Fixed1 = __readmsr(WHP_MSR_VMX_CR0_FIXED0 + 1);
     Fixed.Cr4Fixed0 = __readmsr(WHP_MSR_VMX_CR4_FIXED0);
@@ -476,13 +479,24 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     HostFlags = __readeflags();
     _disable();
     __writecr4(HostCr4 | WHP_CR4_VMXE);
+    Failure = "VMXON";
     if (WhpVmxOn(&OnPa))
         goto RestoreHost;
+    Failure = "VMCLEAR/VMPTRLD";
     if (WhpVmxClear(&VmcsPa) || WhpVmxLoad(&VmcsPa))
         goto LeaveVmx;
 
-    if (!WhpVmxLoadHost() || !WhpVmxLoadControls(Ept[0], State, &Injected) ||
-        !WhpVmxLoadState(State, &Fixed) || WhpVmxInvalidate(1, Ept))
+    Failure = "host VMCS fields";
+    if (!WhpVmxLoadHost())
+        goto ClearVmcs;
+    Failure = "VM execution controls";
+    if (!WhpVmxLoadControls(Ept[0], State, &Injected))
+        goto ClearVmcs;
+    Failure = "guest VMCS fields";
+    if (!WhpVmxLoadState(State, &Fixed))
+        goto ClearVmcs;
+    Failure = "INVEPT";
+    if (WhpVmxInvalidate(1, Ept))
         goto ClearVmcs;
 
     HostCr2 = __readcr2();
@@ -490,6 +504,7 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     _fxsave64(HostFx);
     _fxrstor64(Pages->GuestFx);
     WhpWriteCr2(State->Registers[WhpCr2].Scalar);
+    Failure = "VMLAUNCH";
     Status = WhpVmxLaunch(State) ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
     State->Registers[WhpCr2].Scalar = __readcr2();
     WhpWriteCr2(HostCr2);
@@ -498,12 +513,20 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     _fxrstor64(HostFx);
     if (NT_SUCCESS(Status))
     {
+        Failure = "VM-exit state";
         if (WhpVmxSaveState(State) &&
             !WhpVmxRead(0x4824, &Interruptibility) &&
             !WhpVmxRead(0x4408, &Vectoring))
         {
             State->Interruptibility = (ULONG)Interruptibility;
             WhpVmxDecodeExit(State, Exit);
+            if (Exit->Reason == WhpExitInvalidRegisters)
+            {
+                Failure = "guest state rejected at VM entry";
+                WhpVmxRead(0x4402, &EntryReason);
+            }
+            else
+                Failure = NULL;
             if (Injected && Exit->Reason != WhpExitInvalidRegisters &&
                 (Vectoring & ((1u << 31) | 0x7ff)) != ((1u << 31) | State->PendingVector))
                 State->InterruptPending = FALSE;
@@ -513,6 +536,8 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     }
 
 ClearVmcs:
+    if (Failure && EntryReason == MAXULONG_PTR)
+        WhpVmxRead(0x4400, &VmxError);
     WhpVmxClear(&VmcsPa);
 LeaveVmx:
     WhpVmxOff();
@@ -521,5 +546,9 @@ RestoreHost:
     __writeeflags(HostFlags);
 LowerIrql:
     KeLowerIrql(OldIrql);
+    if (Failure)
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL,
+                   "lntwhp: VMX %s failed, NTSTATUS %08lx, instruction error %Ix, exit reason %Ix\n",
+                   Failure, Status, VmxError, EntryReason);
     return Status;
 }
