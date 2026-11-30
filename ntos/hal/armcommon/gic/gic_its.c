@@ -355,7 +355,8 @@ HalpGicItsAllocCommandQueue(
     QueueBytes = HAL_ARM64_ITS_CMD_QUEUE_SIZE;
     Low.QuadPart = 0;
     High.QuadPart = ~0ULL;
-    Boundary.QuadPart = 0;
+    /* A 64 KiB queue within one 64 KiB physical window starts on its boundary. */
+    Boundary.QuadPart = QueueBytes;
 
     ItsNode->CmdQueueBase = MmAllocateContiguousMemorySpecifyCache(
         QueueBytes, Low, High, Boundary, MmCached);
