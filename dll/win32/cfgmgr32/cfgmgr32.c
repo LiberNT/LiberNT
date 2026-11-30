@@ -479,6 +479,9 @@ static LSTATUS get_class_property( const GUID *class, struct property *prop )
     if (!(err = open_class_key( HKEY_LOCAL_MACHINE, path, KEY_QUERY_VALUE, TRUE, &hkey )))
     {
         err = query_class_property( hkey, prop );
+#ifdef __REACTOS__
+        if (err == ERROR_FILE_NOT_FOUND) err = ERROR_NOT_FOUND;
+#endif
         RegCloseKey( hkey );
     }
 
