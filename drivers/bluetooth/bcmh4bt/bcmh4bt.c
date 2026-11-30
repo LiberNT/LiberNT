@@ -588,11 +588,11 @@ NTSTATUS
 BcmH4CreatePdo(
     _In_ PBCMH4_DEVICE Dev)
 {
-    /* FIXME: the hardware ID names the BCM4345C0 whichever chip the controller is */
-    DECLARE_CONST_UNICODE_STRING(HardwareId, BCMH4_PDO_HARDWARE_ID);
     DECLARE_CONST_UNICODE_STRING(CompatibleId, BCMH4_PDO_COMPATIBLE_ID);
     DECLARE_CONST_UNICODE_STRING(InstanceId, L"00");
-    DECLARE_CONST_UNICODE_STRING(Description, L"Broadcom BCM4345C0 Bluetooth Radio");
+    const BCMH4_CHIP *Chip = BcmH4FindChip(Dev->LmpSubversion);
+    UNICODE_STRING HardwareId;
+    UNICODE_STRING Description;
     WDF_IO_QUEUE_CONFIG QueueConfig;
     WDF_OBJECT_ATTRIBUTES Attributes;
     PWDFDEVICE_INIT Init;
@@ -601,6 +601,8 @@ BcmH4CreatePdo(
     NTSTATUS Status;
 
     ASSERT(Dev->Child == NULL);
+    RtlInitUnicodeString(&HardwareId, Chip ? Chip->HardwareId : BCMH4_PDO_HARDWARE_ID);
+    RtlInitUnicodeString(&Description, Chip ? Chip->Description : BCMH4_PDO_DESCRIPTION);
     Init = WdfPdoInitAllocate(Dev->Device);
     if (!Init)
         return STATUS_INSUFFICIENT_RESOURCES;

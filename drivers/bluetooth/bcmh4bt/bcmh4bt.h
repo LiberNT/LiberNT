@@ -44,7 +44,8 @@
 #define BCMH4_FIRMWARE_DIRECTORY    L"\\SystemRoot\\System32\\drivers\\broadcom\\"
 #define BCMH4_FIRMWARE_MAX_SIZE     (256 * 1024)
 
-#define BCMH4_PDO_HARDWARE_ID       L"BCMH4BT\\BCM4345C0"
+#define BCMH4_PDO_HARDWARE_ID       L"BCMH4BT\\RADIO"
+#define BCMH4_PDO_DESCRIPTION       L"Broadcom Bluetooth Radio"
 #define BCMH4_PDO_COMPATIBLE_ID     L"MS_BTHX_BTHMINI"
 
 typedef struct _BCMH4_PACKET
@@ -134,6 +135,19 @@ BcmH4HciCommand(
     _Out_writes_bytes_to_opt_(ResultSize, *ResultLength) PUCHAR Result,
     _In_ ULONG ResultSize,
     _Out_opt_ PULONG ResultLength);
+
+typedef struct _BCMH4_CHIP
+{
+    USHORT LmpSubversion;
+    PCWSTR PatchPath;
+    PCWSTR HardwareId;
+    PCWSTR Description;
+    UCHAR DefaultAddress[BCMH4_BD_ADDR_LENGTH];
+} BCMH4_CHIP;
+
+const BCMH4_CHIP *
+BcmH4FindChip(
+    _In_ USHORT LmpSubversion);
 
 NTSTATUS
 BcmH4InitializeController(
