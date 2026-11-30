@@ -8481,6 +8481,7 @@ ClassDeviceControl(
                 status = ClassReadDriveCapacity(DeviceObject);
                 if (NT_SUCCESS(status) && fdoData->IsCachedDriveCapDataValid) {
 
+                    RtlZeroMemory(readCapacity, sizeof(STORAGE_READ_CAPACITY));
                     readCapacity->Version = sizeof(STORAGE_READ_CAPACITY);
                     readCapacity->Size = sizeof(STORAGE_READ_CAPACITY);
 
