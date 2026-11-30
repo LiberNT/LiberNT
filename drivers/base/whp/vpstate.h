@@ -67,6 +67,9 @@ typedef union
 typedef struct
 {
     WHP_REGISTER_VALUE Registers[WhpRegisterCount];
+    ULONG Interruptibility;
+    UCHAR PendingVector;
+    BOOLEAN InterruptPending;
 } WHP_VP_STATE;
 
 C_ASSERT(sizeof(WHP_REGISTER_VALUE) == LNT_WHP_REGISTER_VALUE_SIZE);

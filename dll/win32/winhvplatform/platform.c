@@ -226,7 +226,7 @@ WHvSetVirtualProcessorRegisters(HANDLE Partition, ULONG Index, const ULONG *Name
 HRESULT WINAPI
 WHvRequestInterrupt(HANDLE Partition, const VOID *Control, ULONG Size)
 {
-    if (!Control || Size != 2 * sizeof(ULONG64))
+    if (!Control || Size != sizeof(LNT_WHP_INTERRUPT))
         return E_INVALIDARG;
 
     return WhpRequest(Partition, IOCTL_WHP_INTERRUPT, Control, Size, NULL, 0, NULL);

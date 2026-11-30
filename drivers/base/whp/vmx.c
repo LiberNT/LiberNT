@@ -302,7 +302,7 @@ WhpVmxLoadHost(VOID)
 }
 
 static BOOLEAN
-WhpVmxLoadControls(ULONG64 Eptp)
+WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State, PBOOLEAN Injected)
 {
     ULONG Pin, Primary, Secondary, Exit, Entry;
 
@@ -313,6 +313,12 @@ WhpVmxLoadControls(ULONG64 Eptp)
         !WhpVmxControl(WHP_MSR_VMX_SECONDARY, WHP_VMX_SECONDARY, &Secondary))
         return FALSE;
 
+    *Injected = State->InterruptPending &&
+                (State->Registers[WhpRflags].Scalar & (1u << 9)) &&
+                !(State->Interruptibility & 3);
+    if (State->InterruptPending && !*Injected)
+        Primary |= 1u << 2; /* Interrupt-window exiting. */
+
     return !(WhpVmxWrite(0x4000, Pin) ||
              WhpVmxWrite(0x4002, Primary) ||
              WhpVmxWrite(0x4004, 0) || /* Deliver ordinary guest exceptions. */
@@ -322,14 +328,14 @@ WhpVmxLoadControls(ULONG64 Eptp)
              WhpVmxWrite(0x4010, 0) ||
              WhpVmxWrite(0x4012, Entry) ||
              WhpVmxWrite(0x4014, 0) ||
-             WhpVmxWrite(0x4016, 0) ||
+             WhpVmxWrite(0x4016, *Injected ? (1u << 31) | State->PendingVector : 0) ||
              WhpVmxWrite(0x401e, Secondary) ||
              WhpVmxWrite(0x201a, Eptp) ||
              WhpVmxWrite(0x482e, 0x10000) || /* VMX preemption timer */
              WhpVmxWrite(0x2800, MAXULONG64) || /* No linked VMCS. */
              WhpVmxWrite(0x2802, 0) || /* Guest DEBUGCTL */
              WhpVmxWrite(0x2804, 0x0007040600070406ULL) ||
-             WhpVmxWrite(0x4824, 0) || /* Interruptibility */
+             WhpVmxWrite(0x4824, State->Interruptibility) ||
              WhpVmxWrite(0x4826, 0) || /* Active */
              WhpVmxWrite(0x482a, 0) || /* SYSENTER_CS */
              WhpVmxWrite(0x681a, 0x400) || /* DR7 */
@@ -369,6 +375,9 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
         case 1: /* External interrupt */
         case 52: /* Preemption timer */
             Exit->Reason = WhpExitNone;
+            break;
+        case 7: /* Interrupt window */
+            Exit->Reason = WhpExitInterruptWindow;
             break;
         case 2: /* Triple fault */
             Exit->Reason = WhpExitUnrecoverable;
@@ -418,6 +427,8 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     ULONG64 HostCr4, HostCr0, HostCr2, HostDr6, HostFlags, Revision;
     NTSTATUS Status = STATUS_NOT_SUPPORTED;
     KIRQL OldIrql;
+    BOOLEAN Injected;
+    ULONG_PTR Interruptibility, Vectoring;
 
     if ((State->Registers[WhpCr4].Scalar & ~0x7ffULL) ||
         (State->Registers[WhpEfer].Scalar & (1u << 10)))
@@ -448,7 +459,7 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     if (WhpVmxClear(&VmcsPa) || WhpVmxLoad(&VmcsPa))
         goto LeaveVmx;
 
-    if (!WhpVmxLoadHost() || !WhpVmxLoadControls(Ept[0]) ||
+    if (!WhpVmxLoadHost() || !WhpVmxLoadControls(Ept[0], State, &Injected) ||
         !WhpVmxLoadState(State, &Fixed) || WhpVmxInvalidate(1, Ept))
         goto ClearVmcs;
 
@@ -465,8 +476,16 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     _fxrstor64(HostFx);
     if (NT_SUCCESS(Status))
     {
-        if (WhpVmxSaveState(State))
+        if (WhpVmxSaveState(State) &&
+            !WhpVmxRead(0x4824, &Interruptibility) &&
+            !WhpVmxRead(0x4408, &Vectoring))
+        {
+            State->Interruptibility = (ULONG)Interruptibility;
             WhpVmxDecodeExit(State, Exit);
+            if (Injected && Exit->Reason != WhpExitInvalidRegisters &&
+                (Vectoring & ((1u << 31) | 0x7ff)) != ((1u << 31) | State->PendingVector))
+                State->InterruptPending = FALSE;
+        }
         else
             Status = STATUS_UNSUCCESSFUL;
     }

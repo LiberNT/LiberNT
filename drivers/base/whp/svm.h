@@ -32,7 +32,7 @@ typedef struct
     UCHAR TlbControl;
     UCHAR Reserved05D[0x3];
     ULONG InterruptControl;
-    UCHAR Reserved064[0x4];
+    ULONG InterruptVector;
     ULONG InterruptState;
     UCHAR Reserved06C[0x4];
     ULONG64 ExitCode;
@@ -91,6 +91,7 @@ C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, MsrPermissions) == 0x48);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Asid) == 0x58);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, TlbControl) == 0x5c);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, InterruptControl) == 0x60);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, InterruptVector) == 0x64);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, InterruptState) == 0x68);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, ExitCode) == 0x70);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, ExitInfo1) == 0x78);
