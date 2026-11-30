@@ -14,6 +14,10 @@
 #include "svm.h"
 #include "vmx.h"
 
+#define WHP_RUN_IDLE 0
+#define WHP_RUN_ACTIVE 1
+#define WHP_RUN_CANCELLED 2
+
 #define WHP_POOL_TAG 'PhWL'
 #define WHP_PROCESSOR_COUNT 0x1fff
 #define WHP_MAX_MAPPINGS 64
@@ -31,10 +35,11 @@ typedef struct
 typedef struct
 {
     FAST_MUTEX Lock;
+    volatile LONG RunState;
     PEPROCESS Owner;
     BOOLEAN Configured;
     BOOLEAN Ready;
-    BOOLEAN Closing;
+    volatile LONG Closing;
     BOOLEAN VpCreated;
     WHP_VP_STATE Vp;
     WHP_SVM_PAGES *Svm;
@@ -623,14 +628,24 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_INVALID_DEVICE_STATE;
             if (OutputSize < sizeof(WHP_EXIT_CONTEXT))
                 return STATUS_BUFFER_TOO_SMALL;
-            if (Partition->Vmx)
-                Status = WhpVmxRun(Partition->Vmx, Partition->Translation.RootPhysical,
-                                   &Partition->Vp, Buffer);
-            else
-                Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
+            InterlockedExchange(&Partition->RunState, WHP_RUN_ACTIVE);
+            do
+            {
+                if (Partition->Vmx)
+                    Status = WhpVmxRun(Partition->Vmx, Partition->Translation.RootPhysical,
+                                       &Partition->Vp, Buffer);
+                else
+                    Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
+            } while (NT_SUCCESS(Status) &&
+                     ((WHP_EXIT_CONTEXT *)Buffer)->Reason == WhpExitNone &&
+                     !InterlockedCompareExchange(&Partition->Closing, 0, 0) &&
+                     InterlockedCompareExchange(&Partition->RunState, 0, 0) == WHP_RUN_ACTIVE);
+            InterlockedExchange(&Partition->RunState, WHP_RUN_IDLE);
             if (NT_SUCCESS(Status))
             {
                 WHP_EXIT_CONTEXT *Exit = Buffer;
+                if (Exit->Reason == WhpExitNone)
+                    Exit->Reason = WhpExitCancelled;
                 if (Exit->Reason == WhpExitMemory && !Exit->Detail.Memory.ByteCount)
                     WhpCompleteMemoryExit(Partition, Exit);
                 *Written = sizeof(*Exit);
@@ -670,8 +685,8 @@ WhpCleanup(WHP_PARTITION *Partition)
 {
     ULONG Index;
 
+    InterlockedExchange(&Partition->Closing, TRUE);
     ExAcquireFastMutex(&Partition->Lock);
-    Partition->Closing = TRUE;
     for (Index = 0; Index < RTL_NUMBER_OF(Partition->Range); Index++)
     {
         if (Partition->Range[Index].Mdl)
@@ -742,6 +757,18 @@ WhpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
             break;
 
         case IRP_MJ_DEVICE_CONTROL:
+            if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_WHP_CANCEL_VP)
+            {
+                const LNT_WHP_VP *Vp = Irp->AssociatedIrp.SystemBuffer;
+                if (PsGetCurrentProcess() != Partition->Owner)
+                    Status = STATUS_ACCESS_DENIED;
+                else if (Stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(*Vp) ||
+                         Vp->Index || Vp->Flags)
+                    Status = STATUS_INVALID_PARAMETER;
+                else
+                    InterlockedCompareExchange(&Partition->RunState, WHP_RUN_CANCELLED, WHP_RUN_ACTIVE);
+                break;
+            }
             ExAcquireFastMutex(&Partition->Lock);
             Status = WhpDispatchRequest(Partition, Stack->Parameters.DeviceIoControl.IoControlCode,
                                         Irp->AssociatedIrp.SystemBuffer,
