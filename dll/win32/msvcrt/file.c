@@ -3497,8 +3497,22 @@ int CDECL _umask(int umask)
 {
   int old_umask = MSVCRT_umask;
   TRACE("(%d)\n",umask);
-  MSVCRT_umask = umask;
+  MSVCRT_umask = umask & (_S_IREAD | _S_IWRITE);
   return old_umask;
+}
+
+/*********************************************************************
+ *		_umask_s (MSVCRT.@)
+ */
+errno_t CDECL _umask_s(int mode, int *old_mode)
+{
+  if(!MSVCRT_CHECK_PMT(old_mode != NULL)) return EINVAL;
+
+  *old_mode = MSVCRT_umask;
+  if(!MSVCRT_CHECK_PMT((mode & ~(_S_IREAD | _S_IWRITE)) == 0)) return EINVAL;
+
+  MSVCRT_umask = mode;
+  return 0;
 }
 
 /*********************************************************************

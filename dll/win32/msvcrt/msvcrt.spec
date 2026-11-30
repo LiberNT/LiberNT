@@ -1040,7 +1040,7 @@
 @ cdecl _ultow(long ptr long)
 @ cdecl -version=0x600+ _ultow_s(long ptr long long)
 @ cdecl _umask(long)
-# stub -version=0x600+ _umask_s(long ptr)
+@ cdecl -version=0x600+ _umask_s(long ptr)
 @ cdecl _ungetch(long)
 @ cdecl _ungetwch(long)
 @ cdecl _unlink(str)
