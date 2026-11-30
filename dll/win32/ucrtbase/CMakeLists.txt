@@ -33,6 +33,7 @@ add_library(ucrtbase SHARED
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/erff.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1f.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log2.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1p.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1pf.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
