@@ -261,7 +261,8 @@ RPC_STATUS RpcTransport_GetTopOfTower(unsigned char *tower_data, size_t *tower_s
 RPC_STATUS RpcTransport_ParseTopOfTower(const unsigned char *tower_data, size_t tower_size, char **protseq, char **networkaddr, char **endpoint);
 
 void RPCRT4_SetThreadCurrentConnection(RpcConnection *Connection);
-void RPCRT4_SetThreadCurrentCallHandle(RpcBinding *Binding);
+void RPCRT4_SetThreadCurrentCallHandle(RpcBinding *Binding, USHORT Operation);
+USHORT RPCRT4_GetThreadCurrentCallOperation(void);
 RpcBinding *RPCRT4_GetThreadCurrentCallHandle(void);
 #ifdef __REACTOS__
 void RPCRT4_PushThreadContextHandle(NDR_SCONTEXT SContext, BOOL locked);

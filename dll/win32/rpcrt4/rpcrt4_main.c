@@ -94,6 +94,7 @@ struct threaddata
     DWORD thread_id;
     RpcConnection *connection;
     RpcBinding *server_binding;
+    USHORT call_operation;
     struct context_handle_list *context_handle_list;
 };
 
@@ -1000,12 +1001,19 @@ void RPCRT4_SetThreadCurrentConnection(RpcConnection *Connection)
     LeaveCriticalSection(&tdata->cs);
 }
 
-void RPCRT4_SetThreadCurrentCallHandle(RpcBinding *Binding)
+void RPCRT4_SetThreadCurrentCallHandle(RpcBinding *Binding, USHORT Operation)
 {
     struct threaddata *tdata = get_or_create_threaddata();
     if (!tdata) return;
 
     tdata->server_binding = Binding;
+    tdata->call_operation = Operation;
+}
+
+USHORT RPCRT4_GetThreadCurrentCallOperation(void)
+{
+    struct threaddata *tdata = get_or_create_threaddata();
+    return tdata ? tdata->call_operation : 0;
 }
 
 RpcBinding *RPCRT4_GetThreadCurrentCallHandle(void)

@@ -509,7 +509,7 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
   exception = FALSE;
 
   /* dispatch */
-  RPCRT4_SetThreadCurrentCallHandle(msg->Handle);
+  RPCRT4_SetThreadCurrentCallHandle(msg->Handle, hdr->opnum);
   __TRY {
     if (func) func(msg);
   } __EXCEPT_ALL {
@@ -522,7 +522,7 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
     response = RPCRT4_BuildFaultHeader(msg->DataRepresentation,
                                        RPC2NCA_STATUS(status));
   } __ENDTRY
-    RPCRT4_SetThreadCurrentCallHandle(NULL);
+    RPCRT4_SetThreadCurrentCallHandle(NULL, 0);
 
   /* release any unmarshalled context handles */
 #ifdef __REACTOS__
