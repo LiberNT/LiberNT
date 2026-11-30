@@ -11,6 +11,7 @@ extern void func_acos(void);
 extern void func_asin(void);
 extern void func_atan(void);
 extern void func_ceil(void);
+extern void func_nearbyint(void);
 extern void func_cos(void);
 extern void func_exp(void);
 extern void func_frexp(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "asin", func_asin },
     { "atan", func_atan },
     { "ceil", func_ceil },
+    { "nearbyint", func_nearbyint },
     { "cos", func_cos },
     { "exp", func_exp },
     { "frexp", func_frexp },
