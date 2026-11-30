@@ -169,6 +169,7 @@ list(APPEND SOURCE
     lstrcpynW.c
     lstrlen.c
     MaximumProcessorCount.c
+    MulDiv.c
     MuiResources.c
     MultiByteToWideChar.c
     NamedPipeClientComputerName.c
