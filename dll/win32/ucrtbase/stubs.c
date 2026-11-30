@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <intrin.h>
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <malloc.h>
 #define _USE_MATH_DEFINES
@@ -117,7 +118,7 @@ int __cdecl ilogb(double value)
         case FP_NAN:
             return FP_ILOGBNAN;
         default:
-            return (int)logb(value);
+            return (int)_logb(value);
     }
 }
 
