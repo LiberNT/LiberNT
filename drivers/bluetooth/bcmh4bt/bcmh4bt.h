@@ -89,6 +89,7 @@ typedef struct _BCMH4_DEVICE
     USHORT HciRevision;
     UCHAR PlatformAddress[BCMH4_BD_ADDR_LENGTH];
     BOOLEAN HavePlatformAddress;
+    ULONG ControllerBaudRate;
 } BCMH4_DEVICE, *PBCMH4_DEVICE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(BCMH4_DEVICE, BcmH4GetDevice)
@@ -148,6 +149,10 @@ typedef struct _BCMH4_CHIP
 const BCMH4_CHIP *
 BcmH4FindChip(
     _In_ USHORT LmpSubversion);
+
+VOID
+BcmH4RestoreBaudRate(
+    _In_ PBCMH4_DEVICE Dev);
 
 NTSTATUS
 BcmH4InitializeController(

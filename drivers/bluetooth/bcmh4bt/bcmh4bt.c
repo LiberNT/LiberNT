@@ -399,6 +399,14 @@ BcmH4EvtD0Exit(
         Dev->Thread = NULL;
     }
     BcmH4FlushPackets(Dev);
+    if (Dev->Uart && !Dev->Gpio)
+    {
+        Dev->StopThread = FALSE;
+        BcmH4ResetParser(Dev);
+        BcmH4RestoreBaudRate(Dev);
+        BcmH4FlushPackets(Dev);
+        Dev->StopThread = TRUE;
+    }
     BcmH4SetEnable(Dev, FALSE);
     if (Dev->Gpio)
     {
