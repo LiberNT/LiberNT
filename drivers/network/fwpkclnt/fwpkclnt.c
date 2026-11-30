@@ -37,9 +37,7 @@ FwpsRedirectHandleCreate0(
 
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(Flags);
-
-    *RedirectHandle = NULL;
+    if (Flags != 0) return STATUS_FWP_INVALID_PARAMETER;
 
     Object = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Object), FWPSK_REDIRECT_TAG);
     if (Object == NULL) return STATUS_INSUFFICIENT_RESOURCES;
