@@ -145,6 +145,8 @@ WaitChild(PROCESS_INFORMATION *Info)
     return Code;
 }
 
+static DWORD ChildMenu(PCSTR Name, PCSTR ReadyName, PCSTR GoName);
+
 static void
 ChildMain(int argc, char **argv)
 {
@@ -172,6 +174,10 @@ ChildMain(int argc, char **argv)
         {
             Result |= CHILD_FAILED;
         }
+    }
+    else if (!strcmp(argv[2], "menu") && argc >= 7)
+    {
+        Result = ChildMenu(argv[4], argv[5], argv[6]);
     }
     else if (!strcmp(argv[2], "dup") && argc >= 6)
     {
@@ -447,6 +453,126 @@ TestPartialCreationHandedOff(void)
     ok(Root == NULL || WaitWindowGone(Root), "the closed desktop kept its desktop window\n");
 }
 
+static DWORD WINAPI
+DesktopMenuThread(LPVOID Param)
+{
+    PVOID *Values = Param;
+
+    if (!SetThreadDesktop((HDESK)Values[0]))
+        return GetLastError();
+    Values[2] = CreateMenu();
+    if (!Values[2] || !AppendMenuW((HMENU)Values[2], MF_STRING, 1, L"LntDeskLife"))
+        return 1;
+    if (!SetThreadDesktop((HDESK)Values[1]))
+        return GetLastError();
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+ChildMenu(PCSTR Name, PCSTR ReadyName, PCSTR GoName)
+{
+    PVOID Values[3] = { NULL, NULL, NULL };
+    HANDLE Ready = OpenEventA(EVENT_MODIFY_STATE, FALSE, ReadyName);
+    HANDLE Go = OpenEventA(SYNCHRONIZE, FALSE, GoName);
+    HANDLE Thread;
+    HDESK Desktop;
+    DWORD Code = ~0u;
+
+    if (!Ready || !Go)
+        return CHILD_FAILED;
+    Desktop = OpenDesktopA(Name, 0, FALSE, GENERIC_ALL);
+    if (!Desktop)
+        return CHILD_FAILED;
+    Values[0] = Desktop;
+    Values[1] = GetThreadDesktop(GetCurrentThreadId());
+    Thread = CreateThread(NULL, 0, DesktopMenuThread, Values, 0, NULL);
+    if (!Thread || WaitForSingleObject(Thread, 30000) != WAIT_OBJECT_0 ||
+        !GetExitCodeThread(Thread, &Code) || Code != ERROR_SUCCESS)
+    {
+        ExitProcess(CHILD_FAILED);
+    }
+    CloseHandle(Thread);
+    if (!CloseDesktop(Desktop))
+        return CHILD_FAILED;
+    SetEvent(Ready);
+    WaitForSingleObject(Go, 30000);
+    return 0;
+}
+
+static BOOL
+HasDeleteHook(DWORD Session)
+{
+    WCHAR DoneName[128];
+    HANDLE Done;
+    HDESK Desktop;
+    BOOL Signalled = FALSE;
+
+    wsprintfW(DoneName, L"Global\\LiberNTDesktopDeleteDone-%lu-LntRetirePauseProbe", Session);
+    Done = CreateEventW(NULL, TRUE, FALSE, DoneName);
+    if (!Done)
+        return FALSE;
+    Desktop = CreateDesktopW(L"LntRetirePauseProbe", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (Desktop)
+    {
+        CloseDesktop(Desktop);
+        Signalled = WaitForSingleObject(Done, 5000) == WAIT_OBJECT_0;
+    }
+    CloseHandle(Done);
+    return Signalled;
+}
+
+static void
+TestMenuPinsDesktop(void)
+{
+    PROCESS_INFORMATION Info;
+    char Arguments[192], ReadyName[64], GoName[64];
+    WCHAR DoneName[128];
+    HANDLE Ready, Go, Done;
+    HDESK Desktop;
+    DWORD Error, Session = 0;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &Session);
+    if (!HasDeleteHook(Session))
+    {
+        skip("This build has no desktop deletion hook\n");
+        return;
+    }
+    Desktop = CreateTestDesktop(L"LntRetirePauseMenu", FALSE);
+    if (!Desktop)
+        return;
+    wsprintfW(DoneName, L"Global\\LiberNTDesktopDeleteDone-%lu-LntRetirePauseMenu", Session);
+    Done = CreateEventW(NULL, TRUE, FALSE, DoneName);
+    wsprintfA(ReadyName, "LntDeskLifeMenuReady%lu", GetCurrentProcessId());
+    wsprintfA(GoName, "LntDeskLifeMenuGo%lu", GetCurrentProcessId());
+    Ready = CreateEventA(NULL, TRUE, FALSE, ReadyName);
+    Go = CreateEventA(NULL, TRUE, FALSE, GoName);
+    ok(Done && Ready && Go, "creating the events failed: %lu\n", GetLastError());
+    wsprintfA(Arguments, "menu 0 LntRetirePauseMenu %s %s", ReadyName, GoName);
+    Error = RunChildProcess(Arguments, FALSE, 0, &Info);
+    ok(Error == ERROR_SUCCESS, "CreateProcess failed: %lu\n", Error);
+    if (Error == ERROR_SUCCESS)
+    {
+        ok(WaitForSingleObject(Ready, 30000) == WAIT_OBJECT_0, "the child did not create its menu\n");
+        ok(CloseDesktop(Desktop), "CloseDesktop failed: %lu\n", GetLastError());
+        Desktop = NULL;
+        ok(!DesktopListed(L"LntRetirePauseMenu"), "the closed desktop is still listed\n");
+        if (Done)
+            ok(WaitForSingleObject(Done, 1000) == WAIT_TIMEOUT, "the desktop was deleted while a menu in its heap was alive\n");
+        SetEvent(Go);
+        ok(WaitChild(&Info) == 0, "the child failed to create its menu on the desktop\n");
+        if (Done)
+            ok(WaitForSingleObject(Done, 10000) == WAIT_OBJECT_0, "the desktop was not deleted after its last menu was freed\n");
+    }
+    if (Desktop)
+        CloseDesktop(Desktop);
+    if (Done)
+        CloseHandle(Done);
+    if (Ready)
+        CloseHandle(Ready);
+    if (Go)
+        CloseHandle(Go);
+}
+
 START_TEST(DesktopHandleLifetime)
 {
     char **argv;
@@ -464,4 +590,5 @@ START_TEST(DesktopHandleLifetime)
     TestBusyInputDesktopReleased();
     TestRefusedCreateRetired();
     TestPartialCreationHandedOff();
+    TestMenuPinsDesktop();
 }

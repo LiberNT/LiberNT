@@ -199,6 +199,17 @@ IntUnlinkDesktop(_Inout_ PDESKTOP pdesk)
     pdesk->ListEntry.Flink = pdesk->ListEntry.Blink = NULL;
 }
 
+#if DBG
+static BOOLEAN
+IntIsExitTestDesktop(_In_ PDESKTOP pdesk)
+{
+    static const WCHAR Prefix[] = L"LntRetirePauseExit";
+
+    return pdesk->pDeskInfo != NULL &&
+           _wcsnicmp(pdesk->pDeskInfo->szDesktopName, Prefix, ARRAYSIZE(Prefix) - 1) == 0;
+}
+#endif
+
 static BOOLEAN
 IntDesktopHasRoots(_In_ PDESKTOP pdesk)
 {
@@ -229,7 +240,14 @@ IntRetireDesktopLocked(_Inout_ PDESKTOP pdesk)
     pdesk->dwDTFlags |= DF_DYING;
     IntUnlinkDesktop(pdesk);
     if (!IntDesktopHasRoots(pdesk))
+    {
+#if DBG
+        Session = UserFindSession(pdesk->dwSessionId);
+        if (Session != NULL && Session->DesktopCleanup == USER_DESKTOP_CLEANUP_COMPLETE && IntIsExitTestDesktop(pdesk))
+            UserTestStationSignal(L"LiberNTDesktopRetiredAfterExit", pdesk->dwSessionId, TRUE);
+#endif
         return;
+    }
 
     Session = UserFindSession(pdesk->dwSessionId);
     ASSERT(Session != NULL && Session->DesktopCleanup != USER_DESKTOP_CLEANUP_COMPLETE);
@@ -239,6 +257,10 @@ IntRetireDesktopLocked(_Inout_ PDESKTOP pdesk)
         ERR("Desktop %p is retired with roots after its session's desktop thread completed its exit\n", pdesk);
     ObReferenceObject(pdesk);
     InsertTailList(&Session->DesktopsToDestroy, &pdesk->ListEntry);
+#if DBG
+    if (Session->DesktopCleanup == USER_DESKTOP_CLEANUP_IN_PROGRESS && IntIsExitTestDesktop(pdesk))
+        UserTestStationSignal(L"LiberNTDesktopQueuedInExit", pdesk->dwSessionId, TRUE);
+#endif
     if (Session->DesktopThread != NULL)
         UserWakeDesktopThread(Session);
 }
@@ -471,21 +493,46 @@ co_UserFinishDesktopThreadCleanup(_In_ PTHREADINFO pti)
         return;
     }
     Session->DesktopCleanup = USER_DESKTOP_CLEANUP_COMPLETE;
+#if DBG
+    UserTestStationSignal(L"LiberNTDesktopExitAfter", Session->SessionId, TRUE);
+#endif
 }
 
-static BOOL
-IntReleaseDestroyedDesktopWindow(_Inout_ PWND *WindowLink)
+#if DBG
+/* Holds the exiting desktop thread before its owner sweep, with USER released, so a test can close a desktop during the exit */
+VOID FASTCALL
+UserTestPauseDesktopThreadExit(_In_ PTHREADINFO pti)
 {
-    PWND pwnd = *WindowLink;
+    PUSER_SESSION Session = UserGetCurrentSession();
+    USER_TEST_PAUSE Pause;
 
-    if (pwnd == NULL)
-        return TRUE;
-    if (!UserObjectInDestroy(UserHMGetHandle(pwnd)))
-        return FALSE;
-    *WindowLink = NULL;
-    UserDereferenceObject(pwnd);
-    return TRUE;
+    ASSERT(UserIsEnteredExclusive());
+    if (Session == NULL || Session->ExitingDesktopThread != pti || gUserCrit.RecursionExclusive != 1)
+        return;
+    ASSERT(Session->DesktopCleanup == USER_DESKTOP_CLEANUP_IN_PROGRESS);
+    if (!UserTestStationPausePrepare(L"LiberNTDesktopExitDuring", Session->SessionId, &Pause))
+        return;
+    UserLeave();
+    UserTestStationPauseWait(&Pause);
+    UserEnterExclusive();
+    UserTestStationPauseClose(&Pause);
 }
+
+/* NtUserCloseDesktop closes the handle under one exclusive USER level, which the pause gives up while it waits */
+static VOID
+IntTestPauseDesktopClose(_In_ PDESKTOP pdesk)
+{
+    BOOLEAN Unlock = UserIsEnteredExclusive();
+
+    if (!IntIsExitTestDesktop(pdesk) || (Unlock ? gUserCrit.RecursionExclusive != 1 : UserIsEntered()))
+        return;
+    if (Unlock)
+        UserLeave();
+    UserTestStationPause(L"LiberNTDesktopClosePause", pdesk->dwSessionId);
+    if (Unlock)
+        UserEnterExclusive();
+}
+#endif
 
 NTSTATUS
 FASTCALL
@@ -652,7 +699,6 @@ IntDesktopObjectDelete(
 {
     PWIN32_DELETEMETHOD_PARAMETERS DeleteParameters = Parameters;
     PDESKTOP pdesk = (PDESKTOP)DeleteParameters->Object;
-    BOOL WindowsGone = TRUE;
 #if DBG
     WCHAR TestName[DESKTOP_TEST_NAME_LENGTH];
     ULONG TestSessionId;
@@ -668,9 +714,10 @@ IntDesktopObjectDelete(
     UserEnterExclusive();
     ASSERT(pdesk != gpdeskInputDesktop);
 
-    if (pdesk->pDeskInfo)
-        WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->pDeskInfo->spwnd);
-    WindowsGone = IntReleaseDestroyedDesktopWindow(&pdesk->spwndMessage) && WindowsGone;
+    /* Every desktop-heap object pins its desktop, so no window can outlive this */
+    ASSERT(pdesk->spwndMessage == NULL);
+    ASSERT(pdesk->pDeskInfo == NULL || pdesk->pDeskInfo->spwnd == NULL);
+    ASSERT(pdesk->ListEntry.Flink == NULL || !(pdesk->dwDTFlags & DF_DYING));
 
     /* Remove the desktop from the window station's list of associated desktops */
     if (!(pdesk->dwDTFlags & DF_DYING))
@@ -680,10 +727,7 @@ IntDesktopObjectDelete(
     UserLeave();
 
     /* Free the heap */
-    if (WindowsGone)
-        IntFreeDesktopHeap(pdesk);
-    else
-        ERR("Desktop %p is deleted with its windows; keeping its heap\n", pdesk);
+    IntFreeDesktopHeap(pdesk);
 
     ObDereferenceObject(pdesk->rpwinstaParent);
 
@@ -778,7 +822,12 @@ IntDesktopObjectClose(
 
     ppi = PsGetProcessWin32Process(CloseParameters->Process);
     if (CloseParameters->SystemHandleCount == 1)
+    {
+#if DBG
+        IntTestPauseDesktopClose((PDESKTOP)CloseParameters->Object);
+#endif
         IntQueueDesktopDestroy((PDESKTOP)CloseParameters->Object);
+    }
 
     if (ppi == NULL || PsGetCurrentProcess() != CloseParameters->Process)
     {

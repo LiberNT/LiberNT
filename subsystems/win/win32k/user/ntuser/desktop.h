@@ -196,6 +196,9 @@ VOID FASTCALL co_UserEndDesktopThread(PTHREADINFO pti);
 VOID FASTCALL co_UserFinishDesktopThreadCleanup(PTHREADINFO pti);
 VOID FASTCALL IntWakeDesktopDestroy(PDESKTOP pdesk);
 VOID FASTCALL IntDesktopRootFreed(struct _WND *pwnd);
+#if DBG
+VOID FASTCALL UserTestPauseDesktopThreadExit(PTHREADINFO pti);
+#endif
 VOID co_IntShellHookNotify(WPARAM Message, WPARAM wParam, LPARAM lParam);
 BOOL co_IntGetShellMinRect(HWND hWnd, RECTL *prc);
 HDC FASTCALL UserGetDesktopDC(ULONG,BOOL,BOOL);

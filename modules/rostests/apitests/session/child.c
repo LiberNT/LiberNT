@@ -79,6 +79,22 @@ static VOID WriteReport(PCWSTR name, HDESK desktop, DWORD desktopError)
     }
 }
 
+static DWORD WINAPI HoldExitDesktop(LPVOID parameter)
+{
+    HANDLE created = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"Global\\LntDeskExitCreated");
+    HANDLE close = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\LntDeskExitClose");
+    HDESK desktop;
+
+    UNREFERENCED_PARAMETER(parameter);
+    if (!created || !close) return 1;
+    desktop = CreateDesktopW(L"LntRetirePauseExit", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!desktop) return 1;
+    SetEvent(created);
+    WaitForSingleObject(close, 60000);
+    CloseDesktop(desktop);
+    return 0;
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int show)
 {
     SESSION_CHILD_REPORT report = { 0 };
@@ -103,6 +119,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, 
 
     if (structured)
     {
+        if ((file = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\LntDeskExitHold")) != NULL)
+        {
+            CloseHandle(file);
+            file = CreateThread(NULL, 0, HoldExitDesktop, NULL, 0, NULL);
+            if (file) CloseHandle(file);
+        }
         for (;;)
         {
             ObserveDisplay(&report);

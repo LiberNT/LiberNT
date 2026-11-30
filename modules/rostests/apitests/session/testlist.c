@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DesktopExitClose(void);
 extern void func_DisconnectedSession(void);
 extern void func_LogonEnds(void);
 extern void func_FocusExit(void);
@@ -15,6 +16,7 @@ extern void func_StationRoot(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DesktopExitClose", func_DesktopExitClose },
     { "DisconnectedSession", func_DisconnectedSession },
     { "LogonEnds", func_LogonEnds },
     { "FocusExit", func_FocusExit },

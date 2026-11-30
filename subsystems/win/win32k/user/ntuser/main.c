@@ -1119,6 +1119,9 @@ ExitThreadCallback(PETHREAD Thread)
         UnregisterThreadHotKeys(ptiCurrent);
         RawInputCleanupThread(ptiCurrent);
 
+#if DBG
+        UserTestPauseDesktopThreadExit(ptiCurrent);
+#endif
         if (!UserDestroyObjectsForOwner(gHandleTable, ptiCurrent))
         {
             co_UserFinishDesktopThreadCleanup(ptiCurrent);

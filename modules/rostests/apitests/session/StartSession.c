@@ -478,14 +478,10 @@ static BOOL StartExtraSession(HANDLE port, ULONG ownSession, STARTED_SESSION *se
     return observedChildPid == session->ChildPid;
 }
 
-static BOOL StopExtraSession(HANDLE port, STARTED_SESSION *session)
+static BOOL FinishStoppedSession(HANDLE port, STARTED_SESSION *session, NTSTATUS status)
 {
     ULONG sessionId = session->Id, wait;
-    NTSTATUS status;
 
-    if (sessionId == MAXULONG) return FALSE;
-
-    status = SmStopCsr(port, sessionId);
     ok(status == STATUS_SUCCESS, "SmStopCsr returned 0x%lx\n", status);
     if (status != STATUS_SUCCESS)
     {
@@ -515,6 +511,12 @@ static BOOL StopExtraSession(HANDLE port, STARTED_SESSION *session)
     ok(status == STATUS_INVALID_PARAMETER, "stopping session %lu again returned 0x%lx\n", sessionId, status);
     if (session->ReportPath[0]) DeleteFileW(session->ReportPath);
     return TRUE;
+}
+
+static BOOL StopExtraSession(HANDLE port, STARTED_SESSION *session)
+{
+    if (session->Id == MAXULONG) return FALSE;
+    return FinishStoppedSession(port, session, SmStopCsr(port, session->Id));
 }
 
 static void RunSession(HANDLE port, ULONG ownSession, ULONG *previous)
@@ -828,4 +830,156 @@ START_TEST(DisconnectedSession)
     }
     DeleteReport(CHILD_REPORT);
     NtClose(port);
+}
+
+typedef struct _EXIT_STOP
+{
+    HANDLE Port;
+    ULONG SessionId;
+    NTSTATUS Status;
+} EXIT_STOP;
+
+static DWORD WINAPI StopSessionWorker(LPVOID parameter)
+{
+    EXIT_STOP *stop = parameter;
+
+    stop->Status = SmStopCsr(stop->Port, stop->SessionId);
+    return 0;
+}
+
+static HANDLE SessionEvent(PCWSTR format, ULONG sessionId, BOOL set)
+{
+    WCHAR name[160];
+
+    _snwprintf(name, ARRAYSIZE(name), format, sessionId, L"LntRetirePauseExit");
+    name[ARRAYSIZE(name) - 1] = 0;
+    return CreateEventW(NULL, TRUE, set, name);
+}
+
+static BOOL WaitSignal(HANDLE event, DWORD timeout)
+{
+    return event && WaitForSingleObject(event, timeout) == WAIT_OBJECT_0;
+}
+
+static void RunLateClose(HANDLE port, ULONG ownSession, BOOL afterExit)
+{
+    STARTED_SESSION session = { MAXULONG };
+    SESSION_CHILD_REPORT report;
+    EXIT_STOP stop;
+    HANDLE hold, created, closeNow, worker = NULL;
+    HANDLE closeArrived = NULL, closeRelease = NULL, exitArrived = NULL, exitRelease = NULL;
+    HANDLE queued = NULL, retired = NULL, after = NULL, deleteArrived = NULL, deleteRelease = NULL, deleteDone = NULL;
+    BOOL ready;
+
+    hold = CreateEventW(NULL, TRUE, TRUE, L"Global\\LntDeskExitHold");
+    created = CreateEventW(NULL, TRUE, FALSE, L"Global\\LntDeskExitCreated");
+    closeNow = CreateEventW(NULL, TRUE, FALSE, L"Global\\LntDeskExitClose");
+    ok(hold && created && closeNow, "creating the child's events failed: %lu\n", GetLastError());
+    if (!hold || !created || !closeNow || !StartExtraSession(port, ownSession, &session))
+        goto cleanup;
+    ready = WaitForChildReport(&session, 0, &report);
+    ok(ready, "the child in session %lu wrote no report\n", session.Id);
+    ok(WaitSignal(created, 10000), "the child in session %lu did not create its desktop\n", session.Id);
+
+    closeArrived = SessionEvent(L"Global\\LiberNTDesktopClosePauseArrived-%lu", session.Id, FALSE);
+    closeRelease = SessionEvent(L"Global\\LiberNTDesktopClosePauseRelease-%lu", session.Id, FALSE);
+    deleteArrived = SessionEvent(L"Global\\LiberNTDesktopDeleteArrived-%lu-%ls", session.Id, FALSE);
+    deleteRelease = SessionEvent(L"Global\\LiberNTDesktopDeleteRelease-%lu-%ls", session.Id, TRUE);
+    deleteDone = SessionEvent(L"Global\\LiberNTDesktopDeleteDone-%lu-%ls", session.Id, FALSE);
+    if (afterExit)
+    {
+        after = SessionEvent(L"Global\\LiberNTDesktopExitAfter-%lu", session.Id, FALSE);
+        retired = SessionEvent(L"Global\\LiberNTDesktopRetiredAfterExit-%lu", session.Id, FALSE);
+    }
+    else
+    {
+        exitArrived = SessionEvent(L"Global\\LiberNTDesktopExitDuringArrived-%lu", session.Id, FALSE);
+        exitRelease = SessionEvent(L"Global\\LiberNTDesktopExitDuringRelease-%lu", session.Id, FALSE);
+        queued = SessionEvent(L"Global\\LiberNTDesktopQueuedInExit-%lu", session.Id, FALSE);
+    }
+    ok(closeArrived && closeRelease && deleteArrived && deleteRelease && deleteDone &&
+       (afterExit ? after && retired : exitArrived && exitRelease && queued),
+       "creating the kernel barriers failed: %lu\n", GetLastError());
+
+    SetEvent(closeNow);
+    if (!WaitSignal(closeArrived, 10000))
+    {
+        skip("This build has no desktop close pause hook\n");
+        goto cleanup;
+    }
+
+    stop.Port = port;
+    stop.SessionId = session.Id;
+    stop.Status = STATUS_PENDING;
+    worker = CreateThread(NULL, 0, StopSessionWorker, &stop, 0, NULL);
+    ok(worker != NULL, "CreateThread failed: %lu\n", GetLastError());
+
+    if (afterExit)
+    {
+        ok(WaitSignal(after, 8000), "the desktop thread of session %lu did not complete its exit\n", session.Id);
+        SetEvent(closeRelease);
+        ok(WaitSignal(retired, 5000), "the late close did not retire the desktop directly after the exit\n");
+    }
+    else
+    {
+        ok(WaitSignal(exitArrived, 8000), "the desktop thread of session %lu did not reach its exit\n", session.Id);
+        SetEvent(closeRelease);
+        ok(WaitSignal(queued, 5000), "the close during the exit did not queue its desktop with its roots\n");
+        SetEvent(exitRelease);
+    }
+    ok(WaitSignal(deleteDone, 15000), "the desktop closed %s the exit was never deleted\n", afterExit ? "after" : "during");
+
+cleanup:
+    if (closeRelease) SetEvent(closeRelease);
+    if (exitRelease) SetEvent(exitRelease);
+    if (deleteRelease) SetEvent(deleteRelease);
+    if (closeNow) SetEvent(closeNow);
+    if (worker)
+    {
+        ok(WaitForSingleObject(worker, 60000) == WAIT_OBJECT_0, "stopping session %lu did not return\n", session.Id);
+        CloseHandle(worker);
+        FinishStoppedSession(port, &session, stop.Status);
+    }
+    else
+    {
+        StopExtraSession(port, &session);
+    }
+    if (hold) CloseHandle(hold);
+    if (created) CloseHandle(created);
+    if (closeNow) CloseHandle(closeNow);
+    if (closeArrived) CloseHandle(closeArrived);
+    if (closeRelease) CloseHandle(closeRelease);
+    if (exitArrived) CloseHandle(exitArrived);
+    if (exitRelease) CloseHandle(exitRelease);
+    if (queued) CloseHandle(queued);
+    if (retired) CloseHandle(retired);
+    if (after) CloseHandle(after);
+    if (deleteArrived) CloseHandle(deleteArrived);
+    if (deleteRelease) CloseHandle(deleteRelease);
+    if (deleteDone) CloseHandle(deleteDone);
+}
+
+START_TEST(DesktopExitClose)
+{
+    HSWDEVICE adapter;
+    HANDLE port = NULL;
+    DWORD ownSession = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_ExitClose");
+    if (!adapter)
+    {
+        skip("no display adapter for a new session\n");
+        return;
+    }
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        RunLateClose(port, ownSession, FALSE);
+        RunLateClose(port, ownSession, TRUE);
+        NtClose(port);
+    }
+    SwDeviceClose(adapter);
 }

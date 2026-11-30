@@ -77,6 +77,7 @@ static PVOID AllocDeskThreadObject(
 
     ObjHead->pSelf = ObjHead;
     ObjHead->rpdesk = pDesk;
+    ObReferenceObject(pDesk);
     ObjHead->pti = pti;
     IntReferenceThreadInfo(pti);
     *HandleOwner = pti;
@@ -97,6 +98,7 @@ static void FreeDeskThreadObject(
 
     pti->ppi->UserHandleCount--;
     IntDereferenceThreadInfo(pti);
+    ObDereferenceObject(pDesk);
 }
 
 _Success_(return!=NULL)
@@ -123,6 +125,7 @@ static PVOID AllocDeskProcObject(
 
     ObjHead->pSelf = ObjHead;
     ObjHead->rpdesk = pDesk;
+    ObReferenceObject(pDesk);
     ObjHead->hTaskWow = (DWORD_PTR)ppi;
     ppi->UserHandleCount++;
     IntReferenceProcessInfo(ppi);
@@ -142,6 +145,7 @@ static void FreeDeskProcObject(
     IntDereferenceProcessInfo(ppi);
 
     DesktopHeapFree(pDesk, Object);
+    ObDereferenceObject(pDesk);
 }
 
 _Success_(return!=NULL)
