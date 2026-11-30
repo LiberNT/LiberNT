@@ -1556,7 +1556,7 @@
 @ cdecl _mbsspnp(str str)
 @ cdecl _mbsspnp_l(str str ptr)
 @ cdecl _mbsstr(str str)
-@ stub _mbsstr_l
+@ cdecl _mbsstr_l(str str ptr)
 @ cdecl _mbstok(str str)
 @ cdecl _mbstok_l(str str ptr)
 @ cdecl _mbstok_s(str str ptr)

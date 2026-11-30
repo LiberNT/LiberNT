@@ -822,7 +822,7 @@
 @ cdecl _mbsspnp(str str)
 @ cdecl -version=0x600+ _mbsspnp_l(str str ptr)
 @ cdecl _mbsstr(str str)
-# stub -version=0x600+ _mbsstr_l(str str ptr)
+@ cdecl -version=0x600+ _mbsstr_l(str str ptr)
 @ cdecl _mbstok(str str)
 @ cdecl -version=0x600+ _mbstok_l(str str ptr)
 @ cdecl -version=0x600+ _mbstok_s(str str ptr)

@@ -74,6 +74,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/wcstoul.c
     ../crt/wctomb.c
     ../crt/_mbstrnlen.c
+    ../crt/_mbsstr_l.c
 )
 
 if(ARCH STREQUAL "i386")

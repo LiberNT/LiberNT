@@ -1583,6 +1583,14 @@ unsigned char* CDECL _mbscpy( unsigned char *dst, const unsigned char *src )
 }
 
 /*********************************************************************
+ *		_mbsstr_l (MSVCRT.@)
+ */
+unsigned char * CDECL _mbsstr_l(const unsigned char *haystack, const unsigned char *needle, _locale_t locale)
+{
+    return (unsigned char *)strstr( (const char *)haystack, (const char *)needle );
+}
+
+/*********************************************************************
  *		_mbsstr (MSVCRT.@)
  */
 unsigned char * CDECL _mbsstr(const unsigned char *haystack, const unsigned char *needle)
