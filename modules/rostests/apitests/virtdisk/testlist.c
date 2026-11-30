@@ -1,0 +1,40 @@
+#define STANDALONE
+#include <apitest.h>
+
+extern void func_DiskImageWmi(void);
+extern void func_IsoMount(void);
+extern void func_IsoScsi(void);
+extern void func_ShellImageEvents(void);
+extern void func_ShellMount(void);
+extern void func_SentProbeChild(void);
+extern void func_ShellVhdMount(void);
+extern void func_VhdForeign(void);
+extern void func_VhdLog(void);
+extern void func_VhdMount(void);
+extern void func_VhdScsi(void);
+extern void func_UdfMount(void);
+extern void func_VdiskDiskpart(void);
+extern void func_VirtDiskApi(void);
+extern void func_VirtDiskHost(void);
+extern void func_VirtDiskLetters(void);
+
+const struct test winetest_testlist[] =
+{
+    { "DiskImageWmi", func_DiskImageWmi },
+    { "IsoMount", func_IsoMount },
+    { "IsoScsi", func_IsoScsi },
+    { "ShellImageEvents", func_ShellImageEvents },
+    { "ShellMount", func_ShellMount },
+    { "SentProbeChild", func_SentProbeChild },
+    { "ShellVhdMount", func_ShellVhdMount },
+    { "VhdForeign", func_VhdForeign },
+    { "VhdLog", func_VhdLog },
+    { "VhdMount", func_VhdMount },
+    { "VhdScsi", func_VhdScsi },
+    { "UdfMount", func_UdfMount },
+    { "VdiskDiskpart", func_VdiskDiskpart },
+    { "VirtDiskApi", func_VirtDiskApi },
+    { "VirtDiskHost", func_VirtDiskHost },
+    { "VirtDiskLetters", func_VirtDiskLetters },
+    { 0, 0 }
+};
