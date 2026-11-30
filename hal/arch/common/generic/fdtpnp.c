@@ -11,6 +11,7 @@
 #include <libernt/fdtlib.h>
 #include "../include/halpnp.h"
 #include "../include/halfdt.h"
+#include <libernt/hal/acpi_pci.h>
 
 #define TAG_HAL_FDT 'tdFH'
 #define HALP_FDT_MAX_MEMORY 8
@@ -455,6 +456,78 @@ HalpFdtInitialize(VOID)
     {
         ZwSetValueKey(Key, &ValueName, 0, REG_BINARY, (PVOID)HalpFdt.Blob, HalpFdt.TotalSize);
         ZwClose(Key);
+    }
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+HalpFdtQueryDma(
+    _In_ ULONG Node,
+    _In_ ULONG Bus,
+    _Out_writes_to_(MaximumCount, *WindowCount) PHAL_ACPI_DMA_WINDOW Windows,
+    _In_ ULONG MaximumCount,
+    _Out_ PULONG WindowCount,
+    _Out_ PBOOLEAN Coherent)
+{
+    ULONG Root, Current, Parent, Length, ChildCells, SizeCells, ParentCells, ParentSizeCells, Stride, Entry;
+    ULONGLONG DeviceBase, CpuBase, Size;
+    const VOID *Ranges;
+
+    *WindowCount = 0;
+    *Coherent = FALSE;
+    if (!HalpFdtOpened)
+        return FALSE;
+    Root = FdtRootNode(&HalpFdt);
+
+    for (Current = Node; Current != FDT_NO_NODE;)
+    {
+        if (HalpFdtHasProperty(Current, "dma-coherent"))
+        {
+            *Coherent = TRUE;
+            break;
+        }
+        if (HalpFdtHasProperty(Current, "dma-noncoherent") || Current == Root ||
+            !FdtParentNode(&HalpFdt, Current, &Current))
+        {
+            break;
+        }
+    }
+
+    for (Current = Bus; Current != FDT_NO_NODE && Current != Root; Current = Parent)
+    {
+        if (!FdtParentNode(&HalpFdt, Current, &Parent))
+            return FALSE;
+        Ranges = FdtGetProperty(&HalpFdt, Current, "dma-ranges", &Length);
+        if (!Ranges)
+            continue;
+        if (Length == 0)
+            return TRUE;
+
+        /* TODO: compose the dma-ranges of buses above the nearest one that has them */
+        FdtGetCellCounts(&HalpFdt, Current, &ChildCells, &SizeCells);
+        FdtGetCellCounts(&HalpFdt, Parent, &ParentCells, &ParentSizeCells);
+        Stride = ChildCells + ParentCells + SizeCells;
+        if (Stride == 0)
+            return FALSE;
+        for (Entry = 0; Entry < Length / (Stride * sizeof(ULONG)); Entry++)
+        {
+            if (!FdtReadCells(Ranges, Length, Entry * Stride, ChildCells, &DeviceBase) ||
+                !FdtReadCells(Ranges, Length, Entry * Stride + ChildCells, ParentCells, &CpuBase) ||
+                !FdtReadCells(Ranges, Length, Entry * Stride + ChildCells + ParentCells, SizeCells, &Size))
+            {
+                return FALSE;
+            }
+            if (Size == 0)
+                continue;
+            if (*WindowCount == MaximumCount)
+                return FALSE;
+            Windows[*WindowCount].DeviceBase = DeviceBase;
+            Windows[*WindowCount].CpuBase = CpuBase;
+            Windows[*WindowCount].Length = Size;
+            (*WindowCount)++;
+        }
+        return TRUE;
     }
     return TRUE;
 }
