@@ -67,6 +67,9 @@ if(MODE STREQUAL "list")
     endif()
     if(DEFINED SYSTEM_DIR)
         string(REGEX REPLACE "\nreactos([/=])" "\n${SYSTEM_DIR}\\1" _content "\n${_content}")
+        # Store the native System32 spelling in the image. NT file-name
+        # queries can expose the stored spelling to callers.
+        string(REGEX REPLACE "\n${SYSTEM_DIR}/system32([/=])" "\n${SYSTEM_DIR}/System32\\1" _content "${_content}")
         string(SUBSTRING "${_content}" 1 -1 _content)
     endif()
     if(DEFINED INVENTORY AND DEFINED SYSTEM_DIR)
