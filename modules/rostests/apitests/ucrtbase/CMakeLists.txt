@@ -43,6 +43,7 @@ list(APPEND SOURCE
     modff_split.c
     log1p.c
     modf.c
+    wcstol_status.c
     lround_boundary.c
     ../crt/round.c
     scalbn.c
