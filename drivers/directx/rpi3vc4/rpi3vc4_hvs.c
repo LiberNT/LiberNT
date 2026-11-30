@@ -104,17 +104,23 @@ Rpi3Vc4MapResources(
     }
 
     Resources = DeviceInfo.TranslatedResourceList;
-    if (Resources == NULL ||
-        !Rpi3Vc4FindMemoryResource(Resources,
+    if (Resources == NULL)
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+
+    /* FIXME: a device tree gives the HVS and the pixel valve nodes of their own; they are mapped at their SoC address */
+    if (!Rpi3Vc4FindMemoryResource(Resources,
                                    RPI3VC4_HVS_PHYSICAL_BASE,
                                    RPI3VC4_HVS_LENGTH,
-                                   &Context->HvsPhysical) ||
-        !Rpi3Vc4FindMemoryResource(Resources,
+                                   &Context->HvsPhysical))
+    {
+        Context->HvsPhysical.QuadPart = RPI3VC4_HVS_PHYSICAL_BASE;
+    }
+    if (!Rpi3Vc4FindMemoryResource(Resources,
                                    RPI3VC4_PV2_PHYSICAL_BASE,
                                    RPI3VC4_PV2_LENGTH,
                                    &Context->Pv2Physical))
     {
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        Context->Pv2Physical.QuadPart = RPI3VC4_PV2_PHYSICAL_BASE;
     }
 
     if (Rpi3Vc4FindMemoryResource(Resources,
@@ -248,7 +254,7 @@ Rpi3Vc4QueryPlatform(
     Config->ScanoutSize = VisibleLength;
     Config->HighestFrameBufferAddress.QuadPart =
         RPI3VC4_HIGHEST_SCANOUT_ADDRESS;
-    Config->MinimumAllocationSlabSize = RPI3VC4_ALLOCATION_SLAB_SIZE;
+    Config->PreferredAllocationSlabSize = RPI3VC4_ALLOCATION_SLAB_SIZE;
     return STATUS_SUCCESS;
 }
 

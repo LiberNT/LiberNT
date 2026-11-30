@@ -23,6 +23,7 @@ list(APPEND SOURCE
     ../crt/frexp.c
     ../crt/log2.c
     ../crt/ldexp.c
+    ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
     ../crt/round.c
@@ -31,6 +32,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     ../crt/system.c
     ../crt/tan.c
+    trunc.c
     ../crt/wctomb.c
     testlist.c
 )

@@ -16,6 +16,7 @@ extern void func_exp(void);
 extern void func_frexp(void);
 extern void func_log2(void);
 extern void func_ldexp(void);
+extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
 extern void func_round(void);
@@ -24,6 +25,7 @@ extern void func_sin(void);
 extern void func_sqrt(void);
 extern void func_system(void);
 extern void func_tan(void);
+extern void func_trunc(void);
 extern void func_wctomb(void);
 
 
@@ -42,6 +44,7 @@ const struct test winetest_testlist[] =
     { "frexp", func_frexp },
     { "log2", func_log2 },
     { "ldexp", func_ldexp },
+    { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
     { "round", func_round },
@@ -50,6 +53,7 @@ const struct test winetest_testlist[] =
     { "sqrt", func_sqrt },
     { "system", func_system },
     { "tan", func_tan },
+    { "trunc", func_trunc },
     { "wctomb", func_wctomb },
 
     { 0, 0 }

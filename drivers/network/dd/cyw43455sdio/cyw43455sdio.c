@@ -294,7 +294,7 @@ Cyw43455SdioStartHardware(
         DeviceExtension->InterfaceEnabled = TRUE;
     }
 
-    DPRINT1("CYW43455SDIO: started function %u\n", FunctionNumber);
+    DPRINT("CYW43455SDIO: started function %u\n", FunctionNumber);
     return STATUS_SUCCESS;
 
 Failure:

@@ -1539,6 +1539,9 @@ static LSTATUS enum_device_instances( HKEY root, struct device *dev, const DEVPR
         {
             WCHAR path[MAX_PATH];
             len = swprintf( path, ARRAY_SIZE(path), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+#ifdef __REACTOS__
+            if (all || CfgmgrIsDevicePresent( path ))
+#endif
             err = callback( hkey, dev, path, len + 1, context );
         }
         RegCloseKey( hkey );
@@ -2802,7 +2805,12 @@ CONFIGRET WINAPI CM_Open_DevNode_Key_Ex( DEVINST node, REGSAM access, ULONG prof
         WCHAR driver[MAX_PATH];
         DWORD len = sizeof(driver);
 
+#ifdef __REACTOS__
+        /* The driver value is read whatever access the caller asks for on the software key */
+        if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, KEY_QUERY_VALUE, open, &dev_key ))) return map_error( err );
+#else
         if ((err = open_device_key( HKEY_LOCAL_MACHINE, &dev, access, open, &dev_key ))) return map_error( err );
+#endif
         if (RegQueryValueExW( dev_key, L"Driver", NULL, NULL, (BYTE *)driver, &len )) err = ERROR_NOT_FOUND;
         RegCloseKey( dev_key );
 

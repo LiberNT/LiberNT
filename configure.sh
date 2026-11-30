@@ -286,7 +286,7 @@ sync_feeds() {
 		FEEDS_WANTED="$FEEDS_WANTED felix86"
 	fi
 	if rdpserver_from_source_enabled; then
-		FEEDS_WANTED="$FEEDS_WANTED openssl freerdp"
+		FEEDS_WANTED="$FEEDS_WANTED openssl freerdp openh264 bzip2"
 	fi
 
 	echo "Updating source feeds:$FEEDS_WANTED"

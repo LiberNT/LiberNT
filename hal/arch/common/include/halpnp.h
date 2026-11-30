@@ -42,6 +42,14 @@ NTAPI
 HalpQueryReservedResources(
     _Out_opt_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptors);
 
+/* The device-tree node and bus of a HAL child; FALSE for a child the device tree does not describe */
+BOOLEAN
+NTAPI
+HalpPnpGetFdtNode(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PULONG Node,
+    _Out_ PULONG Bus);
+
 /* The firmware device tree; FALSE when the platform was not booted with one */
 BOOLEAN
 NTAPI

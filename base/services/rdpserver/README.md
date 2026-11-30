@@ -1,11 +1,13 @@
 # LiberNT RDP console server
 
-`rdpserver.exe` is the Remote Desktop server of LiberNT. Like Windows 11 Pro,
-it serves the console session to one client at a time once Remote Desktop is
-turned on; a client that signs in replaces the one already connected. FreeRDP implements the wire protocol, TLS and CredSSP; the server
-captures the desktop with GDI and injects keyboard and mouse input with
-`SendInput` once a client has authenticated. It does not implement Terminal
-Services or create remote sessions. The RDP drive redirection channel also
+`rdpserver.exe` is the Remote Desktop server of LiberNT. Once Remote Desktop
+is turned on, the user signed in at the console gets the console session,
+one client at a time; a client that signs in replaces the one already
+connected. Any other user gets a session of their own, started for them on a
+remote display adapter and kept for their next connection. FreeRDP implements
+the wire protocol, TLS and CredSSP; the server captures the desktop and
+injects keyboard and mouse input with `SendInput` once a client has
+authenticated. The RDP drive redirection channel also
 carries authenticated file transfers to a configured local directory.
 
 ## Building
@@ -32,17 +34,38 @@ and OpenSSL licenses in `licenses`.
 
 The service (`rdpserver.exe /service [ini]`) runs in session 0, which has no
 interactive desktop. While `fDenyTSConnections` under
-`HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` is 0, it starts
-the server as SYSTEM in the active console session and restarts it when it
-exits or when the console session changes; it stops the server within seconds
-when the value changes back to 1. *Settings > System > Remote Desktop* sets
-this value, and it is 1 on a new installation, as on Windows 11.
-The server follows the desktop that receives input, so a client sees and
-drives the logon screen and the lock screen as well as the user's desktop.
-Started by hand, the server ignores `fDenyTSConnections`, runs in the
-caller's session and reaches the Winlogon desktop only when it runs as SYSTEM.
+`HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server` is 0, it listens on
+port 3389 and runs the whole protocol itself: TLS, Network Level
+Authentication, the codecs and the channels. It closes the port and drops its
+connections within seconds when the value changes back to 1. A connection
+reaches a session only after NLA has signed its user in, and the service picks
+the session from that user's account, never from anything the client sends
+before:
 
-The server listens on port 3389 of every address and only accepts Network
+- the user signed in at the console, or any user while nobody is signed in
+  there, gets the console session;
+- a user with a session the service started earlier gets that session back;
+- any other user gets a new session: the service creates a
+  `RdpVdd_RemoteDisplay&NewSession_<n>` adapter and starts the session through
+  the session manager.
+
+In the chosen session the service starts an agent (`/agent`) as SYSTEM. The
+agent shows the session on a remote display adapter, signs the user in through
+Winlogon with the NLA credentials, copies each changed region of the display
+to a section it shares with the service, reads the pointer and injects the
+client's keyboard and mouse input with `SendInput`. The service and the agent
+talk over the pipe `\\.\pipe\LiberNT-RDPServer-<session>`, which only SYSTEM
+can open; each side checks that the other end is the process it expects. A new
+connection of the same user replaces the one already connected; the agent
+leaves the display when the last connection of its session ends. A session the
+service started ends when its user signs out or when the service stops.
+*Settings > System > Remote Desktop* sets the value, and it is 1 on a new
+installation, as on Windows 11. The agent follows the desktop that receives
+input, so a client sees and drives the logon screen and the lock screen as well
+as the user's desktop. Started by hand, the server needs a controller
+configuration (see below).
+
+Port 3389 listens on every address and only accepts Network
 Level Authentication (CredSSP): a client that offers only TLS or standard
 RDP security gets `HYBRID_REQUIRED_BY_SERVER`. The credentials go through the
 Negotiate package, and the server logs the user on with `LogonUser`. The

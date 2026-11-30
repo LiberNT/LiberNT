@@ -1308,7 +1308,8 @@ BuspCreateRequirementsListFromAcpiResources(
                 {
                     ULONG Interrupt = irq->Interrupts[i];
 
-                    RequirementDescriptor->Option = (i == 0) ? IO_RESOURCE_PREFERRED : IO_RESOURCE_ALTERNATIVE;
+                    /* A current descriptor consumes every interrupt it lists; a possible one offers a choice */
+                    RequirementDescriptor->Option = (CurrentRes || i == 0) ? IO_RESOURCE_PREFERRED : IO_RESOURCE_ALTERNATIVE;
                     RequirementDescriptor->Type = CmResourceTypeInterrupt;
                     RequirementDescriptor->ShareDisposition =
                         (BuspShouldForceSharedInterrupt(DeviceData, Interrupt) ||

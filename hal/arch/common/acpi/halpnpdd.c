@@ -15,6 +15,7 @@
 
 #include <initguid.h>
 #include <wdmguid.h>
+#include <acpiioct.h>
 
 #include <ntstrsafe.h>
 
@@ -72,6 +73,7 @@ typedef struct _PDO_EXTENSION
     DEVICE_POWER_STATE CurrentDevicePowerState;
     SYSTEM_POWER_STATE CurrentSystemPowerState;
     LONG InterfaceReferenceCount;
+    LONG SerialDevicesReported;
 } PDO_EXTENSION, *PPDO_EXTENSION;
 
 /* GLOBALS ********************************************************************/
@@ -79,6 +81,22 @@ typedef struct _PDO_EXTENSION
 PDRIVER_OBJECT HalpDriverObject;
 
 /* PRIVATE FUNCTIONS **********************************************************/
+
+BOOLEAN
+NTAPI
+HalpPnpGetFdtNode(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Out_ PULONG Node,
+    _Out_ PULONG Bus)
+{
+    PPDO_EXTENSION PdoExtension = DeviceObject->DeviceExtension;
+
+    if (!PdoExtension || PdoExtension->ExtensionType != PdoExtensionType || PdoExtension->PdoType != FdtPdo)
+        return FALSE;
+    *Node = PdoExtension->FdtNode;
+    *Bus = PdoExtension->FdtParent;
+    return TRUE;
+}
 
 static
 PLONG
@@ -179,6 +197,91 @@ HalpDeletePdo(
     PdoExtension->ParentFdoDeviceObject = NULL;
     IoDeleteDevice(PdoExtension->PhysicalDeviceObject);
     ObDereferenceObject(ParentFdoDeviceObject);
+}
+
+static
+PPDO_EXTENSION
+HalpFindFdtPdoLocked(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Node)
+{
+    PPDO_EXTENSION PdoExtension;
+
+    for (PdoExtension = FdoExtension->ChildPdoList; PdoExtension; PdoExtension = PdoExtension->Next)
+    {
+        if (PdoExtension->PdoType == FdtPdo && PdoExtension->FdtNode == Node)
+            return PdoExtension;
+    }
+    return NULL;
+}
+
+static
+BOOLEAN
+HalpIsPdoReportedLocked(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PPDO_EXTENSION PdoExtension)
+{
+    PPDO_EXTENSION Controller;
+
+    if (PdoExtension->PdoType != FdtPdo || !HalpFdtIsSerialController(PdoExtension->FdtParent))
+        return TRUE;
+
+    /* A device on a serial line is reported once its controller has started */
+    Controller = HalpFindFdtPdoLocked(FdoExtension, PdoExtension->FdtParent);
+    return Controller && ReadAcquire(&Controller->SerialDevicesReported);
+}
+
+static
+NTSTATUS
+HalpStartFdtPdo(
+    _In_ PPDO_EXTENSION PdoExtension)
+{
+    PFDO_EXTENSION FdoExtension = PdoExtension->ParentFdoExtension;
+    PDEVICE_OBJECT ControllerDevice = NULL;
+    PPDO_EXTENSION Controller, Child;
+    BOOLEAN HasSerialDevices = FALSE;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(PdoExtension->PdoType == FdtPdo);
+    ASSERT(FdoExtension != NULL && FdoExtension->ExtensionType == FdoExtensionType);
+
+    if (HalpFdtIsSerialController(PdoExtension->FdtParent))
+    {
+        ExAcquireFastMutex(&FdoExtension->ChildPdoLock);
+        Controller = HalpFindFdtPdoLocked(FdoExtension, PdoExtension->FdtParent);
+        if (Controller)
+        {
+            ControllerDevice = Controller->PhysicalDeviceObject;
+            ObReferenceObject(ControllerDevice);
+        }
+        ExReleaseFastMutex(&FdoExtension->ChildPdoLock);
+        if (!ControllerDevice)
+            return STATUS_NO_SUCH_DEVICE;
+
+        Status = HalpFdtRegisterSerialConnection(PdoExtension->FdtNode, PdoExtension->FdtParent, ControllerDevice);
+        ObDereferenceObject(ControllerDevice);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("HAL: serial connection of device-tree node %lx not registered (0x%08lx)\n",
+                    PdoExtension->FdtNode, Status);
+            return Status;
+        }
+    }
+
+    if (HalpFdtIsSerialController(PdoExtension->FdtNode))
+    {
+        ExAcquireFastMutex(&FdoExtension->ChildPdoLock);
+        for (Child = FdoExtension->ChildPdoList; Child; Child = Child->Next)
+        {
+            if (Child->PdoType == FdtPdo && Child->FdtParent == PdoExtension->FdtNode)
+                HasSerialDevices = TRUE;
+        }
+        ExReleaseFastMutex(&FdoExtension->ChildPdoLock);
+        if (HasSerialDevices && !InterlockedExchange(&PdoExtension->SerialDevicesReported, TRUE))
+            IoInvalidateDeviceRelations(FdoExtension->PhysicalDeviceObject, BusRelations);
+    }
+    return STATUS_SUCCESS;
 }
 
 static
@@ -356,13 +459,13 @@ HalpQueryDeviceRelations(IN PDEVICE_OBJECT DeviceObject,
         {
             ExAcquireFastMutex(&FdoExtension->ChildPdoLock);
 
-            /* Count how many PDOs we have */
+            /* Count how many PDOs we report */
             PdoExtension = FdoExtension->ChildPdoList;
             while (PdoExtension)
             {
-                /* Next one */
+                if (HalpIsPdoReportedLocked(FdoExtension, PdoExtension))
+                    PdoCount++;
                 PdoExtension = PdoExtension->Next;
-                PdoCount++;
             }
 
             /* Add the PDOs that already exist in the device relations */
@@ -406,22 +509,16 @@ HalpQueryDeviceRelations(IN PDEVICE_OBJECT DeviceObject,
                 ExFreePool(*DeviceRelations);
             }
 
-            /* Now check if we have a PDO list */
-            PdoExtension = FdoExtension->ChildPdoList;
-            if (PdoExtension)
+            /* Save our own PDOs and reference them */
+            for (PdoExtension = FdoExtension->ChildPdoList; PdoExtension; PdoExtension = PdoExtension->Next)
             {
-                /* Loop the PDOs */
-                do
-                {
-                    /* Save our own PDO and reference it */
-                    *ObjectEntry++ = PdoExtension->PhysicalDeviceObject;
-                    ObReferenceObject(PdoExtension->PhysicalDeviceObject);
-
-                    /* Go to our next PDO */
-                    PdoExtension = PdoExtension->Next;
-                }
-                while (PdoExtension);
+                if (!HalpIsPdoReportedLocked(FdoExtension, PdoExtension))
+                    continue;
+                ASSERT(ObjectEntry < &FdoRelations->Objects[FdoRelations->Count]);
+                *ObjectEntry++ = PdoExtension->PhysicalDeviceObject;
+                ObReferenceObject(PdoExtension->PhysicalDeviceObject);
             }
+            ASSERT(ObjectEntry == &FdoRelations->Objects[FdoRelations->Count]);
 
             ExReleaseFastMutex(&FdoExtension->ChildPdoLock);
 
@@ -950,14 +1047,19 @@ HalpDispatchPnpPdo(
         case IRP_MN_START_DEVICE:
 
             DPRINT("Start device received\n");
+            Status = STATUS_SUCCESS;
+            if (PdoExtension->PdoType == FdtPdo)
+            {
+                HalpFdtPublishProperties(DeviceObject, PdoExtension->FdtNode, PdoExtension->FdtParent);
+                Status = HalpStartFdtPdo(PdoExtension);
+            }
+            if (!NT_SUCCESS(Status))
+                break;
             ExAcquireFastMutex(&PdoExtension->PnpStateLock);
             PdoExtension->PreviousPnpState = PdoExtension->PnpState;
             PdoExtension->PnpState = HalpPnpStateStarted;
             PdoExtension->CurrentDevicePowerState = PowerDeviceD0;
             ExReleaseFastMutex(&PdoExtension->PnpStateLock);
-            if (PdoExtension->PdoType == FdtPdo)
-                HalpFdtPublishProperties(DeviceObject, PdoExtension->FdtNode, PdoExtension->FdtParent);
-            Status = STATUS_SUCCESS;
             break;
 
         case IRP_MN_QUERY_BUS_INFORMATION:
@@ -1184,6 +1286,37 @@ HalpDispatchWmi(IN PDEVICE_OBJECT DeviceObject,
 
 NTSTATUS
 NTAPI
+HalpDispatchDeviceControl(IN PDEVICE_OBJECT DeviceObject,
+                          IN PIRP Irp)
+{
+    PPDO_EXTENSION PdoExtension = DeviceObject->DeviceExtension;
+    NTSTATUS Status = STATUS_INVALID_DEVICE_REQUEST;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(PdoExtension->ExtensionType == PdoExtensionType || PdoExtension->ExtensionType == FdoExtensionType);
+
+    /* A device-tree node has no ACPI namespace object, so it has none of the methods a driver asks for */
+    if (PdoExtension->ExtensionType == PdoExtensionType && PdoExtension->PdoType == FdtPdo)
+    {
+        switch (IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode)
+        {
+            case IOCTL_ACPI_EVAL_METHOD:
+            case IOCTL_ACPI_ASYNC_EVAL_METHOD:
+            case IOCTL_ACPI_EVAL_METHOD_EX:
+            case IOCTL_ACPI_ASYNC_EVAL_METHOD_EX:
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+                break;
+        }
+    }
+
+    Irp->IoStatus.Status = Status;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 HalpDispatchPower(IN PDEVICE_OBJECT DeviceObject,
                   IN PIRP Irp)
 {
@@ -1260,6 +1393,7 @@ HalpDriverEntry(IN PDRIVER_OBJECT DriverObject,
     DriverObject->MajorFunction[IRP_MJ_PNP] = HalpDispatchPnp;
     DriverObject->MajorFunction[IRP_MJ_POWER] = HalpDispatchPower;
     DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = HalpDispatchWmi;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = HalpDispatchDeviceControl;
 
     /* Create the PDO and tell the PnP manager about us*/
     Status = IoReportDetectedDevice(DriverObject,

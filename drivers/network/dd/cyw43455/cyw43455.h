@@ -210,6 +210,7 @@ typedef struct _CYW_DLOAD_DATA
 
 #define BCDC_PROTO_VER                  2
 #define BCDC_DCMD_ERROR                 0x01
+#define BCDC_FIRMWARE_UNSUPPORTED       (-23)
 #define BCDC_DCMD_SET                   0x02
 #define BCDC_DCMD_IF_MASK               0xF000
 #define BCDC_DCMD_IF_SHIFT              12

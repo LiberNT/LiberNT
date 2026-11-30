@@ -508,7 +508,7 @@ SdBusBcm2847GetSlotCapabilities(
     }
     if (HasCaps || HasCapsMask)
     {
-        DPRINT1("SDHCI: firmware _DSD sdhci-caps 0x%08lx mask 0x%08lx -> capabilities 0x%08lx\n",
+        DPRINT("SDHCI: firmware _DSD sdhci-caps 0x%08lx mask 0x%08lx -> capabilities 0x%08lx\n",
                 DsdCaps, DsdCapsMask, *Capabilities);
         return;
     }
@@ -961,7 +961,7 @@ SdBusHardwareAttach(
         Status = SdBusHardwareAttachOps(FdoExtension, &SdBusBcm2847Ops);
         if (NT_SUCCESS(Status))
         {
-            DPRINT1("SdBusHardwareAttach: BCM2847 hardware ops attached\n");
+            DPRINT("SdBusHardwareAttach: BCM2847 hardware ops attached\n");
         }
         return STATUS_SUCCESS;
     }

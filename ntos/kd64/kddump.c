@@ -779,7 +779,7 @@ BOOLEAN NTAPI KdpInitializeCrashDump(_In_ HANDLE DumpFileHandle)
     return TRUE;
 
 Failure:
-    DPRINT1("KD: Crash dump target initialization failed while %s (0x%08lx)\n", KdpCrashDumpInitializationStage, Status);
+    DPRINT("KD: Crash dump target initialization failed while %s (0x%08lx)\n", KdpCrashDumpInitializationStage, Status);
     KdpCrashDumpInitializationStatus = Status;
     KdpCleanupCrashDumpTarget();
     return FALSE;
