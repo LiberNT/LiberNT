@@ -174,16 +174,19 @@ VOID
 BcmH4ProgramAddress(
     _In_ PBCMH4_DEVICE Dev)
 {
-    static const UCHAR DefaultAddress[BCMH4_BD_ADDR_LENGTH] = { 0xAC, 0x1F, 0x00, 0xC0, 0x45, 0x43 };
+    const BCMH4_CHIP *Chip;
     UCHAR Result[1 + BCMH4_BD_ADDR_LENGTH];
     ULONG Length;
     NTSTATUS Status;
 
     if (!Dev->HavePlatformAddress)
         return;
+    Chip = BcmH4FindChip(Dev->LmpSubversion);
+    if (!Chip)
+        return;
     Status = BcmH4HciCommand(Dev, BCMH4_OP_READ_BD_ADDR, NULL, 0, Result, sizeof(Result), &Length);
     if (!NT_SUCCESS(Status) || Length < sizeof(Result) ||
-        RtlCompareMemory(Result + 1, DefaultAddress, sizeof(DefaultAddress)) != sizeof(DefaultAddress))
+        RtlCompareMemory(Result + 1, Chip->DefaultAddress, sizeof(Chip->DefaultAddress)) != sizeof(Chip->DefaultAddress))
     {
         return;
     }
@@ -193,27 +196,26 @@ BcmH4ProgramAddress(
             Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0], Status);
 }
 
-/* The patch RAM file is named after the chip the ROM firmware's LMP subversion identifies */
-static
-PCWSTR
-BcmH4PatchPath(
+#define BCMH4_CHIP_ENTRY(Subversion, Name, A0, A1, A2, A3, A4, A5) \
+    { Subversion, BCMH4_FIRMWARE_DIRECTORY Name L".hcd", L"BCMH4BT\\" Name, L"Broadcom " Name L" Bluetooth Radio", { A0, A1, A2, A3, A4, A5 } }
+
+/* The ROM firmware's LMP subversion names the chip, and the ROM reports its default address until one is programmed */
+static const BCMH4_CHIP BcmH4Chips[] =
+{
+    BCMH4_CHIP_ENTRY(0x2209, L"BCM43430A1", 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA),
+    BCMH4_CHIP_ENTRY(0x6119, L"BCM4345C0", 0xAC, 0x1F, 0x00, 0xC0, 0x45, 0x43),
+};
+
+const BCMH4_CHIP *
+BcmH4FindChip(
     _In_ USHORT LmpSubversion)
 {
-    static const struct
-    {
-        USHORT LmpSubversion;
-        PCWSTR Path;
-    } Patches[] =
-    {
-        { 0x2209, BCMH4_FIRMWARE_DIRECTORY L"BCM43430A1.hcd" },
-        { 0x6119, BCMH4_FIRMWARE_DIRECTORY L"BCM4345C0.hcd" },
-    };
     ULONG Index;
 
-    for (Index = 0; Index < RTL_NUMBER_OF(Patches); Index++)
+    for (Index = 0; Index < RTL_NUMBER_OF(BcmH4Chips); Index++)
     {
-        if (Patches[Index].LmpSubversion == LmpSubversion)
-            return Patches[Index].Path;
+        if (BcmH4Chips[Index].LmpSubversion == LmpSubversion)
+            return &BcmH4Chips[Index];
     }
 
     return NULL;
@@ -223,7 +225,7 @@ NTSTATUS
 BcmH4InitializeController(
     _In_ PBCMH4_DEVICE Dev)
 {
-    PCWSTR PatchPath;
+    const BCMH4_CHIP *Chip;
     PUCHAR Patch;
     ULONG PatchLength;
     NTSTATUS Status;
@@ -234,8 +236,8 @@ BcmH4InitializeController(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    PatchPath = BcmH4PatchPath(Dev->LmpSubversion);
-    Status = PatchPath ? BcmH4LoadFile(PatchPath, &Patch, &PatchLength) : STATUS_NOT_FOUND;
+    Chip = BcmH4FindChip(Dev->LmpSubversion);
+    Status = Chip ? BcmH4LoadFile(Chip->PatchPath, &Patch, &PatchLength) : STATUS_NOT_FOUND;
     if (!NT_SUCCESS(Status))
     {
         /* FIXME: without the patch RAM file the controller runs its ROM firmware */
