@@ -25,7 +25,8 @@ def hive_value(key, name):
 expected = {
     'Start': '0x00000000',
     'Type': '0x00000001',
-    'ErrorControl': '0x00000003',
+    'BootFlags': '0x00000014',
+    'ErrorControl': '0x00000001',
     'Group': '"SCSI Miniport"',
     'ImagePath': '"system32\\drivers\\lntuas.sys"',
 }
