@@ -239,6 +239,122 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
     return STATUS_SUCCESS;
 }
 
+/* Reads are confined to ranges pinned by this partition. The system mapping
+ * stays valid until the MDL is unlocked, under the same partition mutex. */
+static BOOLEAN
+WhpReadGpa(const WHP_PARTITION *Partition, ULONG64 Address,
+           PVOID Buffer, ULONG Size, ULONG RequiredFlags)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Partition->Range); Index++)
+    {
+        const WHP_GPA_RANGE *Range = &Partition->Range[Index];
+        ULONG64 Offset;
+        PUCHAR Bytes;
+
+        if (!Range->Mdl || (Range->Flags & RequiredFlags) != RequiredFlags ||
+            Address < Range->Address)
+            continue;
+        Offset = Address - Range->Address;
+        if (Offset >= Range->Size || Size > Range->Size - Offset)
+            continue;
+        Bytes = MmGetSystemAddressForMdlSafe(Range->Mdl, NormalPagePriority |
+                                           MdlMappingNoWrite | MdlMappingNoExecute);
+        if (!Bytes)
+            return FALSE;
+        RtlCopyMemory(Buffer, Bytes + Offset, Size);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOLEAN
+WhpInstructionGpa(const WHP_PARTITION *Partition, ULONG Linear, PULONG64 Address)
+{
+    const WHP_REGISTER_VALUE *Reg = Partition->Vp.Registers;
+    const ULONG64 Mask = 0x000ffffffffff000ULL;
+    ULONG64 Table = Reg[WhpCr3].Scalar;
+    ULONG64 Entry;
+    ULONG Entry32;
+
+    if (!(Reg[WhpCr0].Scalar & (1u << 31)))
+    {
+        *Address = Linear;
+        return TRUE;
+    }
+    if (Reg[WhpCr4].Scalar & (1u << 5)) /* PAE */
+    {
+        Table &= ~31ULL;
+        if (!WhpReadGpa(Partition, Table + 8 * (Linear >> 30),
+                       &Entry, sizeof(Entry), WHP_GPA_READ) || !(Entry & 1))
+            return FALSE;
+        Table = Entry & Mask;
+        if (!WhpReadGpa(Partition, Table + 8 * ((Linear >> 21) & 511),
+                       &Entry, sizeof(Entry), WHP_GPA_READ) || !(Entry & 1))
+            return FALSE;
+        if (Entry & (1u << 7))
+        {
+            *Address = (Entry & Mask & ~0x1fffffULL) | (Linear & 0x1fffff);
+            return TRUE;
+        }
+        Table = Entry & Mask;
+        if (!WhpReadGpa(Partition, Table + 8 * ((Linear >> 12) & 511),
+                       &Entry, sizeof(Entry), WHP_GPA_READ) || !(Entry & 1))
+            return FALSE;
+        *Address = (Entry & Mask) | (Linear & 0xfff);
+        return TRUE;
+    }
+
+    Table &= 0xfffff000ULL;
+    if (!WhpReadGpa(Partition, Table + 4 * (Linear >> 22),
+                   &Entry32, sizeof(Entry32), WHP_GPA_READ) || !(Entry32 & 1))
+        return FALSE;
+    if ((Reg[WhpCr4].Scalar & (1u << 4)) && (Entry32 & (1u << 7)))
+    {
+        *Address = (Entry32 & 0xffc00000) | (Linear & 0x3fffff) |
+                   ((ULONG64)(Entry32 & 0x001fe000) << 19);
+        return TRUE;
+    }
+    Table = Entry32 & 0xfffff000;
+    if (!WhpReadGpa(Partition, Table + 4 * ((Linear >> 12) & 1023),
+                   &Entry32, sizeof(Entry32), WHP_GPA_READ) || !(Entry32 & 1))
+        return FALSE;
+    *Address = (Entry32 & 0xfffff000) | (Linear & 0xfff);
+    return TRUE;
+}
+
+static VOID
+WhpCompleteVmxMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
+{
+    WHP_EXIT_MEMORY *Memory = &Exit->Detail.Memory;
+    BOOLEAN Default32 = (Exit->Vp.Cs.Attributes & 0x4000) != 0;
+    ULONG Count;
+    UCHAR Length;
+
+    for (Count = 0; Count < 15; Count++)
+    {
+        ULONG64 Address;
+        ULONG64 Offset = Exit->Vp.Rip + Count;
+
+        if (Offset > Exit->Vp.Cs.Limit ||
+            !WhpInstructionGpa(Partition, (ULONG)(Exit->Vp.Cs.Base + Offset), &Address) ||
+            !WhpReadGpa(Partition, Address, &Memory->Bytes[Count], 1, WHP_GPA_EXECUTE))
+            break;
+    }
+
+    Length = WhpVmxMmioInstructionLength(Memory->Bytes, Count, Default32);
+    if (!Length)
+    {
+        RtlZeroMemory(Memory, sizeof(*Memory));
+        Exit->Reason = WhpExitUnsupported;
+        return;
+    }
+    Memory->ByteCount = Length;
+    RtlZeroMemory(Memory->Bytes + Length, sizeof(Memory->Bytes) - Length);
+    Exit->Vp.LengthCr8 |= Length;
+}
+
 static NTSTATUS
 WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                    ULONG InputSize, ULONG OutputSize, PULONG_PTR Written)
@@ -349,7 +465,12 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             else
                 Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
             if (NT_SUCCESS(Status))
-                *Written = sizeof(WHP_EXIT_CONTEXT);
+            {
+                WHP_EXIT_CONTEXT *Exit = Buffer;
+                if (Partition->Vmx && Exit->Reason == WhpExitMemory)
+                    WhpCompleteVmxMemoryExit(Partition, Exit);
+                *Written = sizeof(*Exit);
+            }
             return Status;
         }
 
