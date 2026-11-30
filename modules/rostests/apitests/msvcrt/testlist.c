@@ -35,6 +35,7 @@ extern void func_fabs(void);
 extern void func_floor(void);
 extern void func_fmod(void);
 extern void func_fpcontrol(void);
+extern void func_frexp(void);
 extern void func_log(void);
 extern void func_log10(void);
 extern void func_mbstowcs(void);
@@ -104,6 +105,7 @@ const struct test winetest_testlist[] =
     { "fabs", func_fabs },
     { "floor", func_floor },
     { "fmod", func_fmod },
+    { "frexp", func_frexp },
     { "log", func_log },
     { "log10", func_log10 },
     { "mbstowcs", func_mbstowcs },
