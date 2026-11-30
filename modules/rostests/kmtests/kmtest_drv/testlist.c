@@ -89,6 +89,7 @@ KMT_TESTFUNC Test_ExInterlocked;
 KMT_TESTFUNC Test_ExPoolBench;
 KMT_TESTFUNC Test_ExPool2;
 KMT_TESTFUNC Test_ExPools;
+KMT_TESTFUNC Test_ExSpecialPool;
 KMT_TESTFUNC Test_ExCallbackExtra;
 KMT_TESTFUNC Test_ExFastMutexExtra;
 KMT_TESTFUNC Test_ExLookaside;
@@ -597,6 +598,7 @@ const KMT_TEST TestList[] =
     { "-ExPoolBench",                       Test_ExPoolBench },
     { "ExPool2",                            Test_ExPool2 },
     { "ExPools",                            Test_ExPools },
+    { "-ExSpecialPool",                     Test_ExSpecialPool },
     { "ExLookaside",                        Test_ExLookaside },
     { "ExCallbackExtra",                    Test_ExCallbackExtra },
     { "ExFastMutexExtra",                   Test_ExFastMutexExtra },

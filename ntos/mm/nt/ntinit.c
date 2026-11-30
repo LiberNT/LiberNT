@@ -664,6 +664,7 @@ MiInitializePhase0(
     MiReportPhysicalRuns();
     MiInitializeLoadedModuleList(LoaderBlock);
     MiReportBootImages(LoaderBlock);
+    MiInitializeSpecialPool(LoaderBlock->LoadOptions);
 }
 
 CODE_SEG("INIT")

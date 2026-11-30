@@ -445,13 +445,17 @@ VOID
 MmShutdownSystem(
     _In_ ULONG Phase);
 
+VOID MiInitializeSpecialPool(_In_opt_ PCSTR Options);
+SIZE_T MmQuerySpecialPoolSize(_In_ PVOID P);
+
 PVOID
 NTAPI
 MmAllocateSpecialPool(
     _In_ SIZE_T NumberOfBytes,
     _In_ ULONG Tag,
     _In_ POOL_TYPE PoolType,
-    _In_ ULONG SpecialType);
+    _In_ ULONG SpecialType,
+    _In_ PVOID AllocationSite);
 
 VOID
 NTAPI
