@@ -197,6 +197,8 @@ int CDECL _isctype_l(int c, int type, _locale_t locale)
  */
 int CDECL _isctype(int c, int type)
 {
+    if (c != -1)
+        c = (unsigned char)c;
     return _isctype_l(c, type, NULL);
 }
 
