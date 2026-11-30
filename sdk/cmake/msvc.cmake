@@ -309,8 +309,8 @@ function(set_module_type_toolchain MODULE TYPE)
     if((TYPE STREQUAL win32dll) OR (TYPE STREQUAL win32ocx) OR (TYPE STREQUAL cpl))
         target_link_options(${MODULE} PRIVATE /DLL)
     elseif(TYPE IN_LIST KERNEL_MODULE_TYPES)
-        # Mark INIT section as Executable Read Write Discardable
-        target_link_options(${MODULE} PRIVATE /SECTION:INIT,ERWD)
+        # Mark INIT code as Executable Read Discardable
+        target_link_options(${MODULE} PRIVATE /SECTION:INIT,ERD)
 
         if(TYPE STREQUAL kernelmodedriver)
             target_link_options(${MODULE} PRIVATE /DRIVER)

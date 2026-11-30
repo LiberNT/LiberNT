@@ -161,6 +161,68 @@ Amd64MapPages(
     return TRUE;
 }
 
+/* The loader needs to write each image while binding it. Seal both aliases
+ * once those writes are complete and before entering the kernel. */
+static
+BOOLEAN
+Amd64ProtectBootImages(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PLIST_ENTRY Head = &LoaderBlock->LoadOrderListHead;
+    PLIST_ENTRY Link;
+
+    for (Link = VaToPa(Head->Flink); Link != Head; Link = VaToPa(Link->Flink))
+    {
+        PKLDR_DATA_TABLE_ENTRY Entry = CONTAINING_RECORD(Link, KLDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+        ULONG64 VirtualBase = (ULONG_PTR)Entry->DllBase;
+        ULONG64 PhysicalBase = (ULONG_PTR)VaToPa(Entry->DllBase);
+        PIMAGE_NT_HEADERS Headers = RtlImageNtHeader((PVOID)(ULONG_PTR)PhysicalBase);
+        ULONG64 Page;
+
+        if (!Headers || !Entry->SizeOfImage ||
+            (VirtualBase & MM_PAGE_MASK) || (PhysicalBase & MM_PAGE_MASK))
+            return FALSE;
+
+        for (Page = 0; Page < Entry->SizeOfImage; Page += MM_PAGE_SIZE)
+        {
+            PIMAGE_SECTION_HEADER Section = IMAGE_FIRST_SECTION(Headers);
+            ULONG Index, Flags = 0;
+            PHARDWARE_PTE Identity, Kernel;
+
+            for (Index = 0; Index < Headers->FileHeader.NumberOfSections; Index++, Section++)
+            {
+                ULONG64 Start = Section->VirtualAddress;
+                ULONG Size = max(Section->Misc.VirtualSize, Section->SizeOfRawData);
+
+                if (Size && Start < Page + MM_PAGE_SIZE && Start + Size > Page)
+                    Flags |= Section->Characteristics;
+            }
+
+            if ((Flags & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE)) ==
+                (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE))
+            {
+                OslTrace("W^X: boot image at %p has a writable executable page at RVA 0x%lx",
+                         Entry->DllBase, (ULONG)Page);
+                return FALSE;
+            }
+
+            Identity = Amd64GetPte(PhysicalBase + Page);
+            Kernel = Amd64GetPte(VirtualBase + Page);
+            if (!Identity || !Kernel || !Identity->Valid || !Kernel->Valid ||
+                Identity->PageFrameNumber != (PhysicalBase + Page) >> MM_PAGE_SHIFT ||
+                Kernel->PageFrameNumber != Identity->PageFrameNumber)
+                return FALSE;
+
+            Identity->Write = Kernel->Write = !!(Flags & IMAGE_SCN_MEM_WRITE);
+            /* Only the kernel mapping is used to execute the loaded image. */
+            Identity->NoExecute = 1;
+            Kernel->NoExecute = !(Flags & IMAGE_SCN_MEM_EXECUTE);
+        }
+    }
+
+    return TRUE;
+}
+
 BOOLEAN
 MempSetupPaging(
     _In_ PFN_NUMBER StartPage,
@@ -329,6 +391,7 @@ WinLdrSetProcessorContext(
 
     _disable();
     __writeeflags(0);
+    __writemsr(MSR_EFER, __readmsr(MSR_EFER) | MSR_NXE);
     __writecr3((ULONG64)Amd64Pml4);
     Amd64LoadDescriptorTables(&Gdtr.Limit, &Idtr.Limit);
 }
@@ -437,7 +500,7 @@ OslArchPrepareHandoff(
     OslTrace("OS loader: machine-dependent state built, amd64 %s",
              Amd64Ready ? "ready" : "NOT ready");
 
-    if (!Amd64Ready || !WinLdrSetupMemoryLayout(LoaderBlock))
+    if (!Amd64Ready || !WinLdrSetupMemoryLayout(LoaderBlock) || !Amd64ProtectBootImages(LoaderBlock))
     {
         OslTrace("OS loader: the kernel memory layout could not be built");
         return FALSE;
