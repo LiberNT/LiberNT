@@ -35,6 +35,7 @@ extern void func_PciBridgeInterrupt(void);
 extern void func_PciBridgeWindows(void);
 extern void func_PciDebuggerDevice(void);
 extern void func_PciDeviceIds(void);
+extern void func_PciPortResources(void);
 extern void func_DisableableParents(void);
 extern void func_HalDeviceIds(void);
 extern void func_ProcessorDeviceIds(void);
@@ -90,6 +91,7 @@ const struct test winetest_testlist[] =
     { "PciBridgeWindows", func_PciBridgeWindows },
     { "PciDebuggerDevice", func_PciDebuggerDevice },
     { "PciDeviceIds", func_PciDeviceIds },
+    { "PciPortResources", func_PciPortResources },
     { "DisableableParents", func_DisableableParents },
     { "HalDeviceIds", func_HalDeviceIds },
     { "ProcessorDeviceIds", func_ProcessorDeviceIds },

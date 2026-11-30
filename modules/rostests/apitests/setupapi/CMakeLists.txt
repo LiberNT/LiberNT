@@ -32,6 +32,7 @@ list(APPEND SOURCE
     ParentIdPrefix.c
     PciBridgeInterrupt.c
     PciBridgeWindows.c
+    PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
