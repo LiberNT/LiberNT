@@ -20,6 +20,7 @@
 #define IOCTL_WHP_SET_REGS   LNT_WHP_IOCTL(0x809)
 #define IOCTL_WHP_INTERRUPT  LNT_WHP_IOCTL(0x80A)
 #define IOCTL_WHP_GET_PROPERTY LNT_WHP_IOCTL(0x80B)
+#define IOCTL_WHP_TRANSLATE LNT_WHP_IOCTL(0x80C)
 
 #define LNT_WHP_MAX_REGISTERS 512
 #define LNT_WHP_MAX_PROPERTY 4096
@@ -63,3 +64,17 @@ typedef struct
  * is passed by value. No nested pointers are allowed except SourceAddress
  * on map, which the driver must interpret in the calling process. */
 #define LNT_WHP_REGISTER_VALUE_SIZE 16
+
+typedef struct
+{
+    ULONG64 GuestVirtualAddress;
+    ULONG Index;
+    ULONG Flags;
+} LNT_WHP_TRANSLATE;
+
+typedef struct
+{
+    ULONG Code;
+    ULONG Reserved;
+    ULONG64 GuestPhysicalAddress;
+} LNT_WHP_TRANSLATION;

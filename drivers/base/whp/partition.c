@@ -357,6 +357,64 @@ WhpInstructionGpa(const WHP_PARTITION *Partition, ULONG Linear, PULONG64 Address
     return TRUE;
 }
 
+/* Return the WHV_TRANSLATE_GVA_RESULT_CODE. This walk does not modify
+ * guest page table entries. */
+static ULONG
+WhpTranslateAddress(const WHP_PARTITION *Partition, ULONG64 Address, PULONG64 Physical)
+{
+    const WHP_REGISTER_VALUE *Reg = Partition->Vp.Registers;
+    ULONG64 Translated;
+    ULONG Index;
+
+    if (Reg[WhpEfer].Scalar & (1ULL << 10))
+    {
+        const ULONG64 Frame = 0x000ffffffffff000ULL;
+        ULONG64 Table = Reg[WhpCr3].Scalar & Frame;
+        ULONG Shift;
+
+        if ((Reg[WhpCr4].Scalar & (1u << 12)) ||
+            (Address >> 47 && Address >> 47 != 0x1ffff))
+            return 3; /* InvalidPageTableFlags */
+        for (Shift = 39; ; Shift -= 9)
+        {
+            ULONG64 Entry, Mask;
+            if (!WhpReadGpa(Partition, Table + 8 * ((Address >> Shift) & 511),
+                            &Entry, sizeof(Entry), WHP_GPA_READ))
+                return 4; /* GpaUnmapped */
+            if (!(Entry & 1))
+                return 1; /* PageNotPresent */
+            Table = Entry & Frame;
+            if (Shift == 12 || (Entry & 0x80))
+            {
+                if (Shift == 39)
+                    return 3;
+                Mask = (1ULL << Shift) - 1;
+                if (Shift != 12 && (Table & Mask & ~(1ULL << 12)))
+                    return 3;
+                Translated = (Table & ~Mask) | (Address & Mask);
+                break;
+            }
+        }
+    }
+    else
+    {
+        if (Address > MAXULONG)
+            return 3;
+        if (!WhpInstructionGpa(Partition, (ULONG)Address, &Translated))
+            return 1;
+    }
+
+    *Physical = Translated;
+    for (Index = 0; Index < RTL_NUMBER_OF(Partition->Range); Index++)
+    {
+        const WHP_GPA_RANGE *Range = &Partition->Range[Index];
+        if (Range->Mdl && Translated >= Range->Address &&
+            Translated - Range->Address < Range->Size)
+            return 0; /* Success */
+    }
+    return 4;
+}
+
 static VOID
 WhpCompleteMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
 {
@@ -448,6 +506,26 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_BUFFER_TOO_SMALL;
             RtlCopyMemory(Buffer, &Value, Size);
             *Written = Size;
+            return STATUS_SUCCESS;
+        }
+
+        case IOCTL_WHP_TRANSLATE:
+        {
+            const LNT_WHP_TRANSLATE *Request = Buffer;
+            LNT_WHP_TRANSLATION Result = {0};
+
+            if (InputSize != sizeof(*Request) || Request->Index)
+                return STATUS_INVALID_PARAMETER;
+            if (Request->Flags)
+                return STATUS_NOT_SUPPORTED;
+            if (!Partition->VpCreated)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (OutputSize < sizeof(Result))
+                return STATUS_BUFFER_TOO_SMALL;
+            Result.Code = WhpTranslateAddress(Partition, Request->GuestVirtualAddress,
+                                              &Result.GuestPhysicalAddress);
+            RtlCopyMemory(Buffer, &Result, sizeof(Result));
+            *Written = sizeof(Result);
             return STATUS_SUCCESS;
         }
 
