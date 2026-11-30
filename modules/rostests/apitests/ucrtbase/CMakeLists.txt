@@ -40,6 +40,7 @@ list(APPEND SOURCE
     rint.c
     ../crt/sin.c
     remainder.c
+    sinh_range.c
     ../crt/sqrt.c
     fdim.c
     ../crt/system.c

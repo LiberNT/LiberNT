@@ -34,6 +34,7 @@ extern void func_setjmp(void);
 extern void func_rint(void);
 extern void func_sin(void);
 extern void func_remainder(void);
+extern void func_sinh_range(void);
 extern void func_sqrt(void);
 extern void func_fdim(void);
 extern void func_system(void);
@@ -80,6 +81,7 @@ const struct test winetest_testlist[] =
     { "rint", func_rint },
     { "sin", func_sin },
     { "remainder", func_remainder },
+    { "sinh_range", func_sinh_range },
     { "sqrt", func_sqrt },
     { "fdim", func_fdim },
     { "system", func_system },
