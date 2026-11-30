@@ -3139,6 +3139,72 @@ size_t CDECL mbrlen(const char *str, size_t len, mbstate_t *state)
     return ret;
 }
 
+size_t CDECL _mbstrnlen_l(const char *str, size_t maxsize, _locale_t locale)
+{
+    pthreadlocinfo locinfo;
+    CPINFO cpi;
+    size_t size = 0, len = 0;
+    int i;
+
+    if(!MSVCRT_CHECK_PMT(str != NULL)) return -1;
+    if(!MSVCRT_CHECK_PMT(maxsize <= INT_MAX)) return -1;
+
+    if(!locale)
+        locinfo = get_locinfo();
+    else
+        locinfo = locale->locinfo;
+
+    if(locinfo->mb_cur_max == 1)
+        return strnlen(str, maxsize);
+
+    if(!maxsize) {
+        *_errno() = EILSEQ;
+        return -1;
+    }
+
+    if(!MultiByteToWideChar(locinfo->lc_codepage, MB_PRECOMPOSED | MB_ERR_INVALID_CHARS,
+                            str, (int)maxsize, NULL, 0)) {
+        *_errno() = EILSEQ;
+        return -1;
+    }
+
+    if(!GetCPInfo(locinfo->lc_codepage, &cpi)) {
+        *_errno() = EILSEQ;
+        return -1;
+    }
+
+    while(size < maxsize && str[size])
+    {
+        BOOL lead = FALSE;
+
+        for(i=0; i<MAX_LEADBYTES && (cpi.LeadByte[i] || cpi.LeadByte[i+1]); i+=2)
+            if((unsigned char)str[size] >= cpi.LeadByte[i] &&
+               (unsigned char)str[size] <= cpi.LeadByte[i+1])
+            {
+                lead = TRUE;
+                break;
+            }
+
+        if(lead)
+        {
+            size++;
+            if(size >= maxsize)
+                break;
+            if(!str[size])
+                break;
+        }
+        size++;
+        len++;
+    }
+
+    return size >= maxsize ? maxsize : len;
+}
+
+size_t CDECL _mbstrnlen(const char *str, size_t maxsize)
+{
+    return _mbstrnlen_l(str, maxsize, NULL);
+}
+
 /*********************************************************************
  *		_mbstrlen_l(MSVCRT.@)
  */
