@@ -11213,13 +11213,13 @@ DxgkCbMapMemory(
     Adapter = DxgkpHandleToAdapter(DeviceHandle);
     if (Adapter == NULL)
         return STATUS_INVALID_HANDLE;
-    if (CacheType < MmNonCached || CacheType > MmWriteCombined || !DxgkAdapterMapRangeAssigned(Adapter->TranslatedResources, TranslatedAddress, Length, InIoSpace))
+    if (CacheType < MmNonCached || CacheType > MmWriteCombined || !DxgkAdapterMapRangeAssigned(Adapter->TranslatedResources, TranslatedAddress, Length, InIoSpace, MapToUserMode))
     {
         /* A refused mapping is how a miniport loses an aperture it needs, and
          * the caller only sees STATUS_INVALID_PARAMETER. */
         DXGKRNL_ERR("DxgkCbMapMemory: refused adapter %p PA=0x%I64X len=0x%lX "
-                    "io=%d cache=%d (not in the adapter's translated resources)\n",
-                    Adapter, TranslatedAddress.QuadPart, Length, InIoSpace, CacheType);
+                    "io=%d user=%d cache=%d (invalid range or not in the adapter's translated resources)\n",
+                    Adapter, TranslatedAddress.QuadPart, Length, InIoSpace, MapToUserMode, CacheType);
         ExReleaseRundownProtection(&Adapter->ReverseCallbackRundownRef);
         return STATUS_INVALID_PARAMETER;
     }

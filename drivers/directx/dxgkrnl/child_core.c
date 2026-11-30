@@ -74,15 +74,11 @@ DxgkChildPollsThroughDetectControl(
     return HasDisplayDetectControl && HasQueryConnectionChange;
 }
 
-/* Windows answers DisplayDetectControl and QueryConnectionChange with DxgkDdiQueryChildStatus only for a miniport that lacks them */
 BOOLEAN
 DxgkChildConnectionFromStatusQuery(
-    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness,
-    _In_ BOOLEAN ReportsConnectionChanges)
+    _In_ DXGK_CHILD_DEVICE_HPD_AWARENESS HpdAwareness)
 {
-    if (HpdAwareness != HpdAwarenessPolled && HpdAwareness != HpdAwarenessInterruptible)
-        return FALSE;
-    return !ReportsConnectionChanges;
+    return HpdAwareness == HpdAwarenessPolled || HpdAwareness == HpdAwarenessInterruptible;
 }
 
 ULONG
