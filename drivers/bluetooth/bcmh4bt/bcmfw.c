@@ -165,7 +165,10 @@ BcmH4RaiseBaudRate(
         return STATUS_SUCCESS;
     }
     Status = BcmH4SetHostBaudRate(Dev, Rates[Index]);
-    DPRINT("BCMH4BT: UART at %lu baud: 0x%08lx\n", Rates[Index], Status);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("BCMH4BT: host UART not switched to %lu baud: 0x%08lx\n", Rates[Index], Status);
+    else
+        DPRINT("BCMH4BT: UART at %lu baud\n", Rates[Index]);
     return Status;
 }
 
@@ -191,9 +194,16 @@ BcmH4ProgramAddress(
         return;
     }
     Status = BcmH4HciCommand(Dev, BCMH4_OP_WRITE_BD_ADDR, Dev->PlatformAddress, BCMH4_BD_ADDR_LENGTH, NULL, 0, NULL);
-    DPRINT("BCMH4BT: platform address %02x:%02x:%02x:%02x:%02x:%02x programmed: 0x%08lx\n",
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("BCMH4BT: platform address %02x:%02x:%02x:%02x:%02x:%02x not programmed: 0x%08lx\n",
+                Dev->PlatformAddress[5], Dev->PlatformAddress[4], Dev->PlatformAddress[3],
+                Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0], Status);
+        return;
+    }
+    DPRINT("BCMH4BT: platform address %02x:%02x:%02x:%02x:%02x:%02x programmed\n",
             Dev->PlatformAddress[5], Dev->PlatformAddress[4], Dev->PlatformAddress[3],
-            Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0], Status);
+            Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0]);
 }
 
 #define BCMH4_CHIP_ENTRY(Subversion, Name, A0, A1, A2, A3, A4, A5) \
