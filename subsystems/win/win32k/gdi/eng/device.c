@@ -89,6 +89,15 @@ EngpIsConsoleSession(VOID)
 
 static
 BOOLEAN
+EngpOwnsConsole(VOID)
+{
+    ULONG ConsoleId = RtlGetActiveConsoleId();
+
+    return ConsoleId == 0 || ConsoleId == PsGetCurrentProcessSessionId();
+}
+
+static
+BOOLEAN
 EngpHasVgaDriver(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
 {
@@ -485,7 +494,7 @@ EngpRegisterDisconnectedGraphicsDevice(VOID)
     PGRAPHICS_DEVICE pGraphicsDevice, pRegistered;
     PWSTR pwsz;
 
-    ASSERT(!EngpIsConsoleSession());
+    ASSERT(!EngpIsConsoleSession() || !EngpOwnsConsole());
 
     if (EngpIsGraphicsDeviceRegistered(gszDisconnectedDisplayNtName))
         return STATUS_SUCCESS;
@@ -606,6 +615,14 @@ EngpUpdateGraphicsDeviceList(VOID)
 
     /* Close the device map registry key */
     ZwClose(hkey);
+
+    /* A session started off the console without a remote display of its own comes up disconnected */
+    if (!EngpOwnsConsole() && !EngpFindGraphicsDevice(NULL, 0))
+    {
+        Status = EngpRegisterDisconnectedGraphicsDevice();
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
 
     /* Choose a VGA device */
     /* Try a device with DISPLAY_DEVICE_VGA_COMPATIBLE flag. If not found,
