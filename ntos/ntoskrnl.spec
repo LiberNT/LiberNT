@@ -2649,7 +2649,7 @@
 @ stub -arch=win64 MmAddVerifierSpecialThunks
 @ stub -arch=win64 MmAllocateContiguousMemoryEx
 @ stdcall -arch=win64 MmAllocateContiguousMemorySpecifyCacheNode(long long long long long long long long long)
-@ stdcall -arch=win64 MmAllocateContiguousNodeMemory(long long long long long long long long long)
+@ stdcall MmAllocateContiguousNodeMemory(long long long long long long long long long)
 @ stub -arch=win64 MmAllocateMappingAddressEx
 @ stdcall MmAllocateMdlForIoSpace(ptr long ptr)
 @ stub -arch=win64 MmAllocateMemoryRanges
@@ -2674,7 +2674,7 @@
 @ stdcall -arch=win64,arm MmIsDriverVerifyingByAddress(ptr)
 @ stub -arch=win64 MmIsFileSectionActive
 @ stub -arch=arm64 MmLockPreChargedPagedPool
-@ stdcall -arch=win64 MmMapIoSpaceEx(long long long long)
+@ stdcall MmMapIoSpaceEx(long long long long)
 @ stub -arch=win64 MmMapMdl
 @ stub -arch=win64 MmMapMemoryDumpMdlEx
 @ stdcall MmMapViewInSessionSpaceEx(ptr ptr ptr ptr ptr) MmpMapViewInSessionSpaceEx
