@@ -196,7 +196,7 @@ ClientThread(PVOID Parameter)
     Set = freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
           freerdp_settings_set_uint32(Settings, FreeRDP_ServerPort, 3389) &&
           freerdp_settings_set_string(Settings, FreeRDP_Username, Client->User) &&
-          freerdp_settings_set_string(Settings, FreeRDP_Password, RdpTestPassword()) &&
+          freerdp_settings_set_string(Settings, FreeRDP_Password, Client->Password ? Client->Password : RdpTestPassword()) &&
           freerdp_settings_set_bool(Settings, FreeRDP_IgnoreCertificate, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_NlaSecurity, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_DeactivateClientDecoding, TRUE);
@@ -236,14 +236,15 @@ ClientThread(PVOID Parameter)
     return 0;
 }
 
-BOOL
-RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
+static BOOL
+ClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser, const char *Password)
 {
     freerdp *Instance;
 
     ZeroMemory(Client, sizeof(*Client));
     Client->User = User;
     Client->RoutingUser = RoutingUser;
+    Client->Password = Password;
     Client->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     Client->Connected = CreateEventW(NULL, TRUE, FALSE, NULL);
     Instance = freerdp_new();
@@ -260,6 +261,18 @@ RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
         ok(Client->Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
     }
     return Client->Thread != NULL;
+}
+
+BOOL
+RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser)
+{
+    return ClientStart(Client, User, RoutingUser, NULL);
+}
+
+BOOL
+RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password)
+{
+    return ClientStart(Client, User, NULL, Password);
 }
 
 BOOL

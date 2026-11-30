@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <assert.h>
 #include <bcrypt.h>
+#include <tlhelp32.h>
 #undef WIN32_NO_STATUS
 #include <ntstatus.h>
 #define NTOS_MODE_USER
@@ -53,6 +54,7 @@ static AGENT *Console;
 static DWORD ConsoleSession;
 static AGENT *Agents[MAX_AGENTS];
 static LONG NextDisplay, NextOwner;
+static HANDLE ConsoleWinlogon;
 
 static AGENT *NewAgent(DWORD session, BOOL console)
 {
@@ -312,7 +314,7 @@ static BOOL RunAgent(AGENT *agent)
     if (agent->Pipe && !agent->Broken && ProcessAlive(agent->Process)) return TRUE;
     StopAgentProcess(agent);
     if (!NewPipeKey(agent)) return FALSE;
-    agent->Process = StartAgent(agent->Session, agent->PipeKey, agent->Console ? NULL : agent->DisplayInstance);
+    agent->Process = StartAgent(agent->Session, agent->PipeKey, agent->DisplayInstance[0] ? agent->DisplayInstance : NULL);
     if (!agent->Process) return FALSE;
     _snwprintf(pipe, ARRAYSIZE(pipe), AGENT_PIPE_FORMAT, agent->Session, agent->PipeKey);
     pipe[ARRAYSIZE(pipe) - 1] = 0;
@@ -592,17 +594,77 @@ void BrokerStop(void)
     LeaveCriticalSection(&TableLock);
 }
 
+static HANDLE OpenWinlogon(DWORD session)
+{
+    PROCESSENTRY32W entry = {sizeof(entry)};
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0), process = NULL;
+    DWORD owner;
+    BOOL more;
+    if (snapshot == INVALID_HANDLE_VALUE) return NULL;
+    for (more = Process32FirstW(snapshot, &entry); more && !process; more = Process32NextW(snapshot, &entry))
+    {
+        if (!_wcsicmp(entry.szExeFile, L"winlogon.exe") && ProcessIdToSessionId(entry.th32ProcessID, &owner) &&
+            owner == session)
+            process = OpenProcess(SYNCHRONIZE, FALSE, entry.th32ProcessID);
+    }
+    CloseHandle(snapshot);
+    return process;
+}
+
+/* The console always has a session: one is started when the console session goes to a client */
+static void StartConsoleSession(void)
+{
+    HANDLE port = NULL, csrss = NULL, initial = NULL;
+    NTSTATUS status;
+    ULONG session = 0;
+    if (ConsoleWinlogon && WaitForSingleObject(ConsoleWinlogon, 0) == WAIT_TIMEOUT) return;
+    if (ConsoleWinlogon) CloseHandle(ConsoleWinlogon);
+    ConsoleWinlogon = NULL;
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    if (NT_SUCCESS(status)) status = SmStartCsr(port, &session, NULL, &csrss, &initial);
+    if (port) NtClose(port);
+    if (!NT_SUCCESS(status))
+    {
+        Log("Cannot start a console session: 0x%08lx", status);
+        return;
+    }
+    ConsoleWinlogon = OpenProcess(SYNCHRONIZE, FALSE, HandleToUlong(initial));
+    Log("Session %lu started for the console", session);
+}
+
+/* A console session shown to a client stays that user's session when the console gets another one */
+static BOOL KeepSession(AGENT *agent)
+{
+    DWORD i;
+    for (i = 0; i < MAX_AGENTS; ++i)
+    {
+        if (Agents[i]) continue;
+        if (!SessionUserSid(agent->Session, agent->Sid)) return FALSE;
+        agent->Winlogon = OpenWinlogon(agent->Session);
+        agent->Console = FALSE;
+        Agents[i] = agent;
+        Log("Session %lu left the console for its client", agent->Session);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 void BrokerSetConsoleSession(DWORD session)
 {
     AGENT *old = NULL;
-    /* The console has no session while its session is shown remotely */
-    if (session == 0xFFFFFFFF) return;
     EnterCriticalSection(&TableLock);
-    if (session != ConsoleSession)
+    if (session == 0xFFFFFFFF)
+    {
+        StartConsoleSession();
+    }
+    else if (session != ConsoleSession)
     {
         old = Console;
         Console = NULL;
         ConsoleSession = session;
+        if (ConsoleWinlogon) CloseHandle(ConsoleWinlogon);
+        ConsoleWinlogon = NULL;
+        if (old && KeepSession(old)) old = NULL;
     }
     LeaveCriticalSection(&TableLock);
     if (!old) return;

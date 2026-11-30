@@ -65,6 +65,14 @@ EngpReleaseRemovedGraphicsDevices(VOID);
 
 VOID
 NTAPI
+EngpReleaseUnusedGraphicsDevices(VOID);
+
+PGRAPHICS_DEVICE
+NTAPI
+EngpGetDisconnectedGraphicsDevice(VOID);
+
+VOID
+NTAPI
 EngpReleaseAllGraphicsDevices(VOID);
 
 /* Read configuration of a graphics card from registry:

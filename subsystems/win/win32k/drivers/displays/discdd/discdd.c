@@ -201,7 +201,7 @@ DrvCompletePDEV(
 
     ASSERT(Pdev != NULL);
     ASSERT(hdev != NULL);
-    ASSERT(Pdev->Hdev == NULL);
+    /* A display exchange completes the PDEV again with the handle it moves to */
     Pdev->Hdev = hdev;
 }
 
