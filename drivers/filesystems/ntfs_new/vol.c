@@ -482,6 +482,9 @@ NtfsMountVolume(IN PDEVICE_OBJECT TargetDeviceObject,
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to prepare the disk for mounting (Status %lx)\n", Status);
+        /* FIXME: the NTFS library handles only 512 and 4096-byte sectors, so 1024 and 2048-byte NTFS volumes stay unrecognized */
+        if (Status == STATUS_INVALID_PARAMETER)
+            Status = STATUS_UNRECOGNIZED_VOLUME;
         goto Cleanup;
     }
     Prepared = TRUE;
