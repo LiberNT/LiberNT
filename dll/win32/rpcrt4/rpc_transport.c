@@ -875,11 +875,9 @@ static RPC_STATUS rpcrt4_conn_np_impersonate_client(RpcConnection *conn)
     {
         DWORD error = GetLastError();
         WARN("ImpersonateNamedPipeClient failed with error %lu\n", error);
-        switch (error)
-        {
-        case ERROR_CANNOT_IMPERSONATE:
+        if (error == ERROR_CANNOT_IMPERSONATE)
             return RPC_S_NO_CONTEXT_AVAILABLE;
-        }
+        return error;
     }
     return RPC_S_OK;
 }
