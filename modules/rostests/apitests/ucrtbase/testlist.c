@@ -20,6 +20,7 @@ extern void func_frexp(void);
 extern void func_log2(void);
 extern void func_log2_special_values(void);
 extern void func_ldexp(void);
+extern void func_ldexp_status(void);
 extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
@@ -56,6 +57,7 @@ const struct test winetest_testlist[] =
     { "log2", func_log2 },
     { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },
+    { "ldexp_status", func_ldexp_status },
     { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
