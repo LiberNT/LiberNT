@@ -15,6 +15,7 @@ extern void func__mbslwrupr(void);
 extern void func__mbsnbicmp(void);
 extern void func__strnset_s(void);
 extern void func__memicmp(void);
+extern void func__mbsicmp(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
@@ -112,6 +113,7 @@ const struct test winetest_testlist[] =
     { "_mbsnbicmp", func__mbsnbicmp },
     { "_strnset_s", func__strnset_s },
     { "_memicmp", func__memicmp },
+    { "_mbsicmp", func__mbsicmp },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
