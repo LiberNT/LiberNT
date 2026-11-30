@@ -1684,8 +1684,8 @@
 @ cdecl _o_fma(double double double) fma
 @ cdecl _o_fmaf(float float float) fmaf
 @ cdecl _o_fmal(double double double) fma
-@ cdecl _o_fmod(double double) fmod
-@ cdecl -arch=!i386 _o_fmodf(float float) fmodf
+@ cdecl _o_fmod(double double) ucrt_fmod
+@ cdecl -arch=!i386 _o_fmodf(float float) ucrt_fmodf
 @ cdecl _o_fopen(str str) fopen
 @ cdecl _o_fopen_s(ptr str str) fopen_s
 @ cdecl _o_fputc(long ptr) fputc
@@ -2391,8 +2391,8 @@
 @ cdecl fmin(double double)
 @ cdecl fminf(float float)
 @ cdecl fminl(double double) fmin
-@ cdecl fmod(double double)
-@ cdecl -arch=!i386 fmodf(float float)
+@ cdecl fmod(double double) ucrt_fmod
+@ cdecl -arch=!i386 fmodf(float float) ucrt_fmodf
 @ cdecl fopen(str str)
 @ cdecl fopen_s(ptr str str)
 @ cdecl fputc(long ptr)

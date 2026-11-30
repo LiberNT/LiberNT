@@ -14,6 +14,7 @@ add_compile_definitions(
 )
 
 add_library(ucrtbase SHARED
+    fmod.c
     printf.c
     stubs.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acosh.c
