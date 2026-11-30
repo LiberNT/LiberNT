@@ -36,6 +36,7 @@ list(APPEND SOURCE
     ../crt/tan.c
     trunc.c
     ../crt/wctomb.c
+    nextafter.c
     testlist.c
 )
 
