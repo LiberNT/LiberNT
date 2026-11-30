@@ -846,10 +846,8 @@ Ndis6MAllocateSharedMemory(
             return;
     }
 
-    UNREFERENCED_PARAMETER(Cached);
-
     va = Ext->DmaAdapter->DmaOperations->AllocateCommonBuffer(
-        Ext->DmaAdapter, Length, &pa, FALSE);
+        Ext->DmaAdapter, Length, &pa, Cached);
     if (va == NULL)
     {
         DbgPrint("NDIS6: NdisMAllocateSharedMemory of %lu bytes failed\n", Length);
