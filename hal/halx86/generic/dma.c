@@ -1224,7 +1224,9 @@ HalPutDmaAdapter(IN PADAPTER_OBJECT AdapterObject)
  * @param LogicalAddress
  *        Logical address the driver can use to access the buffer.
  * @param CacheEnabled
- *        Specifies if the memory can be cached.
+ *        TRUE: the memory is mapped write-back cached. FALSE: it is mapped non-cached, as a
+ *        device that reads it with No-Snoop needs (a device DMA engine reads the memory, not
+ *        the processor's cache lines).
  *
  * @return The base virtual address of the memory allocated or NULL on failure.
  *
@@ -1262,12 +1264,12 @@ HalAllocateCommonBuffer(IN PADAPTER_OBJECT AdapterObject,
         BoundryAddressMultiple.LowPart = 0x10000;
     }
 
-    UNREFERENCED_PARAMETER(CacheEnabled);
+    /* the cache type is the caller's: a non-cached common buffer is what a No-Snoop device needs */
     VirtualAddress = MmAllocateContiguousMemorySpecifyCache(Length,
                                                             LowestAcceptableAddress,
                                                             HighestAcceptableAddress,
                                                             BoundryAddressMultiple,
-                                                            MmCached);
+                                                            CacheEnabled ? MmCached : MmNonCached);
     if (VirtualAddress == NULL) return NULL;
 
     *LogicalAddress = MmGetPhysicalAddress(VirtualAddress);
