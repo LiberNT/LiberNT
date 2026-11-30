@@ -1821,7 +1821,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Environment","windir",0x0
 
 
 ; Known DLLs
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","DllDirectory",0x00020000,"%SystemRoot%\system32"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","DllDirectory",0x00020000,"%SystemRoot%\System32"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","*kernel32",0x00000000,"kernel32.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","_wow64cpu",0x00000000,"wow64cpu.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\KnownDlls","_wowarmhw",0x00000000,"wowarmhw.dll"
