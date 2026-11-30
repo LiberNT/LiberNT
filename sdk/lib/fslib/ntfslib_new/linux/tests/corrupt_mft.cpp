@@ -82,10 +82,10 @@ int main()
     PNtfsVolume Volume = reinterpret_cast<PNtfsVolume>(1);
     NTSTATUS Status = NtfsProbePartitionAndOpenVolume(SectorBytes, &Volume);
     NtfsDiskCloseLinux();
-    if (Status != STATUS_FILE_CORRUPT_ERROR || Volume != NULL)
+    if (Status != STATUS_DISK_CORRUPT_ERROR || Volume != NULL)
     {
-        fprintf(stderr, "Expected STATUS_FILE_CORRUPT_ERROR (0x%08x), got 0x%08x (Volume=%p)\n",
-                (unsigned)STATUS_FILE_CORRUPT_ERROR, (unsigned)Status, (void*)Volume);
+        fprintf(stderr, "Expected STATUS_DISK_CORRUPT_ERROR (0x%08x), got 0x%08x (Volume=%p)\n",
+                (unsigned)STATUS_DISK_CORRUPT_ERROR, (unsigned)Status, (void*)Volume);
         fclose(Image);
         return 1;
     }
