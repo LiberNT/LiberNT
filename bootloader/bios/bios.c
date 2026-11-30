@@ -416,6 +416,7 @@ FwGetImageDirectory(
 
 BOOLEAN
 FwStartImage(
+    _In_z_ PCWSTR Path,
     _In_reads_bytes_(Size) PVOID Image,
     _In_ ULONG Size,
     _In_ PCWSTR LoadOptions,
@@ -427,6 +428,8 @@ FwStartImage(
     PBIOS_APPLICATION_ENTRY Entry;
     PUCHAR Base;
     ULONG ImageSize, Copy, i;
+
+    UNREFERENCED_PARAMETER(Path);
 
     *Cancelled = FALSE;
 
