@@ -16,7 +16,10 @@ set(ROSCONFIG_PROFILE_PACKAGES
     bcmgpio
     pi_miniuart
     bcm2836pwm
-    rpiwav)
+    rpiwav
+    vcos_win32_kern
+    vchiq_arm_kern
+    vchiq)
 
 if(MESA_GALLIUM_FROM_SOURCE)
     list(APPEND ROSCONFIG_PROFILE_PACKAGES mesa_gallium)
