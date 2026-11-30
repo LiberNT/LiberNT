@@ -611,7 +611,7 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
   msg->ReservedForRuntime = &dispatch;
 
   /* dispatch */
-  RPCRT4_SetThreadCurrentCallHandle(msg->Handle);
+  RPCRT4_SetThreadCurrentCallHandle(msg->Handle, hdr->opnum);
   __TRY {
     if (func) func(msg);
   } __EXCEPT_ALL {
@@ -624,7 +624,7 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
     response = RPCRT4_BuildFaultHeader(msg->DataRepresentation,
                                        RPC2NCA_STATUS(status));
   } __ENDTRY
-    RPCRT4_SetThreadCurrentCallHandle(NULL);
+    RPCRT4_SetThreadCurrentCallHandle(NULL, 0);
   msg->ReservedForRuntime = NULL;
 
   /* release any unmarshalled context handles */
@@ -3083,9 +3083,9 @@ static RPC_STATUS inq_call_attributes( RPC_BINDING_HANDLE ClientBinding, void *a
     attr->CallStatus = 0;
     attr->CallType = rctNormal;
     attr->CallLocalAddress = NULL;
-    attr->OpNum = 0;
+    attr->OpNum = RPCRT4_GetThreadCurrentCallOperation();
     attr->InterfaceUuid = bind->FromConn->ActiveInterface.SyntaxGUID;
-    /* FIXME: CallLocalAddress, OpNum and the V3 client ID are not tracked by the server call */
+    /* FIXME: CallLocalAddress and the V3 client ID are not tracked by the server call */
   }
   return result;
 }
