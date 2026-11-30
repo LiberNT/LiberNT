@@ -216,6 +216,7 @@ VOID
 BroadcastDeviceNodesChanged(VOID)
 {
     DWORD Recipients = BSM_ALLDESKTOPS | BSM_APPLICATIONS;
+    DEV_BROADCAST_HDR Header = { sizeof(Header) };
 
     BroadcastSystemMessageExW(BSF_SENDNOTIFYMESSAGE |
                               BSF_FORCEIFHUNG |
@@ -225,6 +226,7 @@ BroadcastDeviceNodesChanged(VOID)
                               DBT_DEVNODES_CHANGED,
                               0,
                               NULL);
+    BroadcastListenerEvent(DBT_DEVNODES_CHANGED, L"", (PBYTE)&Header, sizeof(Header));
 }
 
 

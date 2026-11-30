@@ -561,6 +561,7 @@ WinMain(
         ERR("WL: Failed to initialize SAS\n");
         ExitProcess(2);
     }
+    StartDeviceEventDelivery();
 
     if (!GetSetupType() && !StartRemoteConsole(WLSession))
         TRACE("WL: No remote console for this session\n");
