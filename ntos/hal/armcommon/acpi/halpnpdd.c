@@ -536,10 +536,13 @@ HalQueryPciRoutedInterrupt(
     ULONG BlobSize;
 
     *Gsi = 0;
-    if (HalpAcpiFirmwareDescribesDevices() || !HalpArm64GetDeviceTree(&Blob, &BlobSize) || !Blob ||
+    if (Pin < 1 || Pin > 4 || Device > 31 || Function > 7 || Bus > 255)
+        return FALSE;
+    if (HalpAcpiFirmwareDescribesDevices())
+        return HalpArm64QueryPciRoute(Segment, (UCHAR)Bus, (UCHAR)Device, (UCHAR)Function, (UCHAR)Pin, Gsi, NULL, NULL) && *Gsi != 0;
+    if (!HalpArm64GetDeviceTree(&Blob, &BlobSize) || !Blob ||
         !FdtOpen(Blob, BlobSize, &Fdt) ||
-        !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match) ||
-        Pin < 1 || Pin > 4 || Device > 31 || Function > 7 || Bus > 255)
+        !HalpArm64FindDeviceTreeNode(&Fdt, Compatibles, RTL_NUMBER_OF(Compatibles), &Node, &Parent, &Match))
         return FALSE;
     if (FdtReadU32(&Fdt, Node, "linux,pci-domain", &Domain) && Domain != Segment)
         return FALSE;
