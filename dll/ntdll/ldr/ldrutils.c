@@ -1238,10 +1238,6 @@ SkipCheck:
         Status = STATUS_SUCCESS;
     }
 
-    /* The kernel reports ComPlusNativeReady for a 2.5-stamped IL-only image, but
-     * no ComPlus flag for one stamped with runtime 2.0. Windows 11 26200 maps the
-     * 2.0-stamped image into a 64-bit process all the same, so recognize it from
-     * the image's own COR header. */
     if (sizeof(PVOID) == sizeof(ULONG64) &&
         !DataImage &&
         NtHeaders->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
