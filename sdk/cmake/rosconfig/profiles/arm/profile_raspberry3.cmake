@@ -8,6 +8,11 @@
 set(ROSCONFIG_PROFILE_PACKAGES
     sdbus
     usbdwc2
-    smsc95xx)
+    smsc95xx
+    cyw43455sdio
+    cyw43455
+    rpiq
+    bcmgpio)
 set(ROSCONFIG_PROFILE_CONFIGS
-    "RPI_SUPPORT:BOOL=ON")
+    "RPI_SUPPORT:BOOL=ON"
+    "RPI3_SUPPORT:BOOL=ON")

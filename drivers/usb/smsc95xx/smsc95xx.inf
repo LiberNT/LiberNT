@@ -11,7 +11,7 @@ DriverVer   = 08/02/2026,1.0.0.0
 DefaultDestDir = 12
 
 [Manufacturer]
-%SMSC% = SMSCDevices,NTx86,NTamd64,NTarm64
+%SMSC% = SMSCDevices,NTx86,NTamd64,NTarm,NTarm64
 
 [SMSCDevices.NTx86]
 %LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9500
@@ -34,6 +34,26 @@ DefaultDestDir = 12
 %LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9909
 
 [SMSCDevices.NTamd64]
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9500
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9505
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9530
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9730
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9E00
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9E01
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9E08
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_EC00
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9900
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9901
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9902
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9903
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9904
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9905
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9906
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9907
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9908
+%LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9909
+
+[SMSCDevices.NTarm]
 %LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9500
 %LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9505
 %LAN95xx.DeviceDesc% = LAN95xx.Install, USB\VID_0424&PID_9530
