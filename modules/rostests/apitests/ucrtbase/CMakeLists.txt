@@ -18,6 +18,7 @@ list(APPEND SOURCE
     ../crt/acos.c
     ../crt/asin.c
     ../crt/atan.c
+    expm1.c
     ../crt/ceil.c
     ../crt/cos.c
     ../crt/exp.c
