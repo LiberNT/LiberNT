@@ -1199,6 +1199,9 @@ IopParseDeviceEx(
                                   DeviceOnlyOpen);
     if (!NT_SUCCESS(Status)) return Status;
 
+    Status = IopReferenceDeviceObject(DeviceObject, OpenPacket);
+    if (!NT_SUCCESS(Status)) return Status;
+
     DeviceExtension = IoGetDevObjExtension(DeviceObject);
 
     if (OpenPacket->InternalFlags & IOP_USE_TOP_LEVEL_DEVICE_HINT)
@@ -1208,7 +1211,11 @@ IopParseDeviceEx(
         Status = IopCheckTopDeviceHint(DeviceExtension,
                                        &TargetDevice,
                                        OpenPacket);
-        if (!NT_SUCCESS(Status)) return Status;
+        if (!NT_SUCCESS(Status))
+        {
+            IopDecrementDeviceObjectRef(DeviceObject, FALSE);
+            return Status;
+        }
     }
     else if (DeviceOnlyOpen &&
              (OpenPacket->RelatedFileObject == NULL) &&
@@ -1240,7 +1247,11 @@ IopParseDeviceEx(
                                  DeviceObject,
                                  RemainingName,
                                  &Status);
-        if (!NT_SUCCESS(Status)) return Status;
+        if (!NT_SUCCESS(Status))
+        {
+            IopDecrementDeviceObjectRef(DeviceObject, FALSE);
+            return Status;
+        }
 
         if (Vpb != NULL)
         {
@@ -1260,15 +1271,7 @@ IopParseDeviceEx(
     }
     if (!NT_SUCCESS(Status))
     {
-        if (Vpb != NULL) IopDereferenceVpbAndFree(Vpb);
-        return Status;
-    }
-
-    /* The file object names the device that was opened; requests go to the top of what serves it */
-    Status = IopReferenceDeviceObject(DeviceObject, OpenPacket);
-    if (!NT_SUCCESS(Status))
-    {
-        if (TxnParameters.TransactionObject != NULL) ObDereferenceObject(TxnParameters.TransactionObject);
+        IopDecrementDeviceObjectRef(DeviceObject, FALSE);
         if (Vpb != NULL) IopDereferenceVpbAndFree(Vpb);
         return Status;
     }
