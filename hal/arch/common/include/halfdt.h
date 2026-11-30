@@ -32,6 +32,14 @@ HalpFdtQueryDma(
     _Out_ PULONG WindowCount,
     _Out_ PBOOLEAN Coherent);
 
+BOOLEAN
+NTAPI
+HalpFdtIsSerialController(_In_ ULONG Node);
+
+NTSTATUS
+NTAPI
+HalpFdtRegisterSerialConnection(_In_ ULONG Node, _In_ ULONG Controller, _In_ PDEVICE_OBJECT ControllerDevice);
+
 ULONG
 NTAPI
 HalpFdtEnumerateDevices(
