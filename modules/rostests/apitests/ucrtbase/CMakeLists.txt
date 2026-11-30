@@ -32,6 +32,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     ../crt/system.c
     ../crt/tan.c
+    trunc.c
     ../crt/wctomb.c
     testlist.c
 )
