@@ -315,12 +315,14 @@ elseif(ARCH STREQUAL "ppc")
 endif()
 
 if(NOT ARCH STREQUAL "ppc")
-    list(APPEND WINLOAD_SOURCE
-        net/uefidhcp.c
-        net/uefihttp.c
-        net/uefinet.c
-        net/snpnet.c
-        uefi/memory.c)
+    list(APPEND WINLOAD_SOURCE uefi/memory.c)
+    if(DBG)
+        list(APPEND WINLOAD_SOURCE
+            net/uefidhcp.c
+            net/uefihttp.c
+            net/uefinet.c
+            net/snpnet.c)
+    endif()
 endif()
 
 list(APPEND WINLOAD_COMMON_SOURCE
@@ -338,8 +340,11 @@ list(APPEND WINLOAD_COMMON_SOURCE
     winload/resume.c
     winload/smbios.c
     winload/startup.c
-    winload/httpsync.c
     winload/install.c)
+
+if(DBG)
+    list(APPEND WINLOAD_COMMON_SOURCE winload/httpsync.c)
+endif()
 
 if(WINLOAD_ASM_SOURCE)
     add_asm_files(winload_asm ${WINLOAD_ASM_SOURCE})
