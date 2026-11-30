@@ -11,7 +11,7 @@
 /*
  * RCX = WHP_VP_STATE, RDX = guest VMCB PA, R8 = host VMLOAD area PA.
  * The caller must pin execution to this CPU, configure VM_HSAVE_PA and
- * EFER.SVME, mask host IRQs, and switch extended CPU state separately.
+ * EFER.SVME, enter with IF set, and switch extended CPU state separately.
  * On entry the host GIF must be set. VMRUN switches RAX and RSP itself.
  */
 PUBLIC WhpSvmEnter
@@ -78,6 +78,7 @@ PUBLIC WhpSvmEnter
     mov [rax + 224], r14
     mov [rax + 240], r15
 
+    cli /* The caller restores host flags after restoring CPU state. */
     .byte 0x0f, 0x01, 0xdc /* STGI */
     pop r15
     pop r14
@@ -89,5 +90,10 @@ PUBLIC WhpSvmEnter
     pop rbx
     ret
 .ENDP
+
+PUBLIC WhpWriteCr2
+WhpWriteCr2:
+    mov cr2, rcx
+    ret
 
 END
