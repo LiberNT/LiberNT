@@ -31,6 +31,7 @@ list(APPEND SOURCE
     NewDeviceInstall.c
     ParentIdPrefix.c
     PciBridgeWindows.c
+    PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
