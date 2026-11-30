@@ -582,7 +582,6 @@ PspTerminateProcessThreads(
     ExReleasePushLockExclusive(&Process->ProcessLock);
     KeLeaveCriticalRegion();
 
-    /* A termination of the walking thread waits until the walk has given back the thread it holds */
     KeEnterCriticalRegion();
     Thread = PsGetNextProcessThread(Process, NULL);
     while (Thread != NULL)
