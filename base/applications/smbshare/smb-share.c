@@ -9,7 +9,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
-#include <bcrypt.h>
 #include <shlobj.h>
 #include <shellapi.h>
 #include <fcntl.h>
@@ -104,14 +103,6 @@ static int show_directory(struct smb2_context *ctx, const char *path)
     return 0;
 }
 
-static int nonce_hex(char suffix[25])
-{
-    unsigned char bytes[12];
-    if (BCryptGenRandom(NULL, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return 0;
-    for (size_t i = 0; i < sizeof(bytes); ++i) snprintf(suffix + 2 * i, 3, "%02x", bytes[i]);
-    return 1;
-}
-
 static int download(struct smb2_context *ctx, const char *remote, const WCHAR *local)
 {
     struct smb2_stat_64 info;
@@ -121,7 +112,7 @@ static int download(struct smb2_context *ctx, const char *remote, const WCHAR *l
         return 1;
     }
     char token[25];
-    if (!nonce_hex(token)) return 1;
+    if (!smb_generate_token(token)) return 1;
     size_t cap = wcslen(local) + 40;
     WCHAR *temporary = malloc(cap * sizeof(*temporary));
     if (!temporary) return 1;
@@ -157,52 +148,18 @@ static int download(struct smb2_context *ctx, const char *remote, const WCHAR *l
 
 static int upload(struct smb2_context *ctx, const WCHAR *local, const char *remote)
 {
-    FILE *file = _wfopen(local, L"rb");
-    if (!file) {
-        fputs("Could not read the local source file.\n", stderr);
-        return 1;
-    }
-    char token[25];
-    if (!nonce_hex(token)) { fclose(file); return 1; }
-    size_t cap = strlen(remote) + 40;
-    char *temporary = malloc(cap);
-    if (!temporary) { fclose(file); return 1; }
-    snprintf(temporary, cap, "%s.smb-part-%s", remote, token);
-    struct smb2fh *output = smb2_open(ctx, temporary, O_WRONLY | O_CREAT | O_EXCL);
-    if (!output) {
-        free(temporary);
-        fclose(file);
-        return -1;
-    }
-
-    int success = 0;
-    uint8_t block[BLOCK_SIZE];
-    uint32_t size = smb2_get_max_write_size(ctx);
-    if (size > sizeof(block)) size = sizeof(block);
-    for (;;) {
-        size_t count = fread(block, 1, size, file);
-        if (!count) break;
-        size_t offset = 0;
-        while (offset < count) {
-            int sent = smb2_write(ctx, output, block + offset, (uint32_t)(count - offset));
-            if (sent <= 0) { success = -1; break; }
-            offset += sent;
-        }
-        if (success) break;
-    }
-    if (ferror(file) && !success) { fputs("Could not read the whole local file.\n", stderr); success = 1; }
-    fclose(file);
-    if (!success && smb2_fsync(ctx, output) < 0) success = -1;
-    if (smb2_close(ctx, output) < 0 && !success) success = -1;
-    if (!success && smb2_rename(ctx, temporary, remote) < 0) success = -1;
-    if (success) {
-        if (success < 0) fprintf(stderr, "SMB upload failed: %s\n", smb2_get_error(ctx));
-        if (smb2_unlink(ctx, temporary) < 0)
-            fputs("The server did not remove the partial upload. Check the destination folder.\n", stderr);
-        success = 1;
-    }
-    free(temporary);
-    return success;
+    BOOL temporary_left;
+    HRESULT result = smb_upload_file(ctx, local, remote, &temporary_left);
+    if (SUCCEEDED(result)) return 0;
+    WCHAR message[256];
+    if (FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                       NULL, HRESULT_CODE(result), 0, message, ARRAYSIZE(message), NULL))
+        fwprintf(stderr, L"SMB upload failed: %ls", message);
+    else
+        fprintf(stderr, "SMB upload failed (0x%08lx).\n", (unsigned long)result);
+    if (temporary_left)
+        fputs("The server did not remove the partial upload. Check the destination folder.\n", stderr);
+    return 1;
 }
 
 static int check_server(const WCHAR *server)

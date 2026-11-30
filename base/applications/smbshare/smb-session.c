@@ -7,6 +7,9 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include "smb-session.h"
+#include <bcrypt.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -30,6 +33,96 @@ char *smb_utf8(const WCHAR *text)
 int smb_valid_share_part(const WCHAR *value)
 {
     return *value && !wcspbrk(value, L"\\/\r\n");
+}
+
+int smb_generate_token(char suffix[25])
+{
+    unsigned char bytes[12];
+    if (BCryptGenRandom(NULL, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) return 0;
+    for (size_t i = 0; i < sizeof(bytes); ++i) snprintf(suffix + 2 * i, 3, "%02x", bytes[i]);
+    return 1;
+}
+
+static HRESULT upload_error(int error)
+{
+    switch (error) {
+    case EEXIST: return HRESULT_FROM_WIN32(ERROR_FILE_EXISTS);
+    case EACCES:
+    case EPERM: return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    case ENOSPC: return HRESULT_FROM_WIN32(ERROR_DISK_FULL);
+    case ENOENT: return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    case ETIMEDOUT: return HRESULT_FROM_WIN32(ERROR_SEM_TIMEOUT);
+    case ENOMEM: return E_OUTOFMEMORY;
+    default: return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    }
+}
+
+static HRESULT write_upload(struct smb2_context *ctx, HANDLE input, struct smb2fh *output)
+{
+    uint8_t block[65536];
+    uint32_t size = smb2_get_max_write_size(ctx);
+    if (!size) return HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
+    if (size > sizeof(block)) size = sizeof(block);
+
+    for (;;) {
+        DWORD bytes;
+        if (!ReadFile(input, block, size, &bytes, NULL)) return HRESULT_FROM_WIN32(GetLastError());
+        if (!bytes) return S_OK;
+        for (DWORD offset = 0; offset < bytes;) {
+            int sent = smb2_write(ctx, output, block + offset, bytes - offset);
+            if (sent <= 0) return upload_error(-sent);
+            offset += sent;
+        }
+    }
+}
+
+HRESULT smb_upload_file(struct smb2_context *ctx, const WCHAR *local, const char *remote,
+                        BOOL *temporary_left)
+{
+    *temporary_left = FALSE;
+    HANDLE input = CreateFileW(local, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                               FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    if (input == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32(GetLastError());
+    if (GetFileType(input) != FILE_TYPE_DISK) {
+        CloseHandle(input);
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+
+    char suffix[25];
+    if (!smb_generate_token(suffix)) {
+        CloseHandle(input);
+        return E_FAIL;
+    }
+    size_t directory = 0;
+    for (size_t i = 0; remote[i]; ++i)
+        if (remote[i] == '/' || remote[i] == '\\') directory = i + 1;
+    const size_t capacity = directory + sizeof(".smb-part-") + sizeof(suffix);
+    char *temporary = malloc(capacity);
+    if (!temporary) {
+        CloseHandle(input);
+        return E_OUTOFMEMORY;
+    }
+    memcpy(temporary, remote, directory);
+    snprintf(temporary + directory, capacity - directory, ".smb-part-%s", suffix);
+
+    struct smb2fh *output = smb2_open(ctx, temporary, O_WRONLY | O_CREAT | O_EXCL);
+    HRESULT result;
+    if (output) {
+        result = write_upload(ctx, input, output);
+        int status = SUCCEEDED(result) ? smb2_fsync(ctx, output) : 0;
+        if (status < 0) result = upload_error(-status);
+        status = smb2_close(ctx, output);
+        if (SUCCEEDED(result) && status < 0) result = upload_error(-status);
+        if (SUCCEEDED(result)) {
+            status = smb2_rename(ctx, temporary, remote);
+            if (status < 0) result = upload_error(-status);
+        }
+        if (FAILED(result)) *temporary_left = smb2_unlink(ctx, temporary) < 0;
+    } else result = upload_error(nterror_to_errno((uint32_t)smb2_get_nterror(ctx)));
+
+    free(temporary);
+    CloseHandle(input);
+    return result;
 }
 
 void smb_connection_finished(struct smb2_context *ctx, int status, void *data, void *opaque)
