@@ -46,6 +46,7 @@ list(APPEND SOURCE
     remainder.c
     sinh_range.c
     ../crt/sqrt.c
+    strtof_hex.c
     fdim.c
     ../crt/system.c
     ilogb.c

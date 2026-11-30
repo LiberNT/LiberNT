@@ -40,6 +40,7 @@ extern void func_cosh_range(void);
 extern void func_remainder(void);
 extern void func_sinh_range(void);
 extern void func_sqrt(void);
+extern void func_strtof_hex(void);
 extern void func_fdim(void);
 extern void func_system(void);
 extern void func_ilogb(void);
@@ -91,6 +92,7 @@ const struct test winetest_testlist[] =
     { "remainder", func_remainder },
     { "sinh_range", func_sinh_range },
     { "sqrt", func_sqrt },
+    { "strtof_hex", func_strtof_hex },
     { "fdim", func_fdim },
     { "system", func_system },
     { "ilogb", func_ilogb },
