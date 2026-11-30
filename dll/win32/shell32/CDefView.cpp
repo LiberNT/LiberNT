@@ -417,7 +417,7 @@ private:
     void ClearSavedItemPositions();
     void CaptureItemPositions();
     void ApplySavedItemPositions();
-    void MoveItemToFreeSlot(INT nItem);
+    void MoveItemToFreeSlot(INT nItem, const POINT *desired = NULL);
     UINT GetListWorkAreas(RECT *prcAreas);
     void PlaceItemsInWorkAreas();
     HRESULT LoadItemPositions(IStream *pStream);
@@ -2432,7 +2432,7 @@ void CDefView::PlaceItemsInWorkAreas()
     }
 }
 
-void CDefView::MoveItemToFreeSlot(INT nItem)
+void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
 {
     if (nItem < 0 || !m_ListView || GetAutoArrange() == S_OK || IsComputerTileView())
         return;
@@ -2468,9 +2468,8 @@ void CDefView::MoveItemToFreeSlot(INT nItem)
     };
 
     RECT rcAreas[LV_MAX_WORKAREAS];
-    const UINT nAreas = GetListWorkAreas(rcAreas);
-    const RECT rcLayout = nAreas ? rcAreas[0] : rcClient;
-    if (IsFree(ptItem) && PointInWorkAreas(rcAreas, nAreas, ptItem))
+    UINT nAreas = GetListWorkAreas(rcAreas);
+    if (!desired && IsFree(ptItem) && PointInWorkAreas(rcAreas, nAreas, ptItem))
         return;
 
     RECT rcBounds;
@@ -2480,6 +2479,56 @@ void CDefView::MoveItemToFreeSlot(INT nItem)
     if (cx <= 0 || cy <= 0)
         return;
 
+    if (desired)
+    {
+        if (!nAreas)
+            rcAreas[nAreas++] = rcClient;
+
+        RECT requested = rcBounds;
+        OffsetRect(&requested, desired->x - ptItem.x, desired->y - ptItem.y);
+        for (UINT i = 0; i < nAreas; ++i)
+        {
+            const RECT &area = rcAreas[i];
+            if (requested.left >= area.left && requested.top >= area.top &&
+                requested.right <= area.right && requested.bottom <= area.bottom)
+            {
+                POINT position = *desired;
+                m_ListView.SetItemPosition(nItem, &position);
+                return;
+            }
+        }
+
+        const DWORD spacing = ListView_GetItemSpacing(m_ListView, m_FolderSettings.ViewMode == FVM_SMALLICON);
+        const INT stepX = max(cx, (INT)LOWORD(spacing)), stepY = max(cy, (INT)HIWORD(spacing));
+        POINT nearest = {};
+        double bestDistance = 0;
+        BOOL found = FALSE;
+        for (UINT i = 0; i < nAreas; ++i)
+        {
+            const RECT &area = rcAreas[i];
+            for (LONG y = area.top; y <= area.bottom - cy; y += stepY)
+            {
+                for (LONG x = area.left; x <= area.right - cx; x += stepX)
+                {
+                    POINT slot = {x + ptItem.x - rcBounds.left, y + ptItem.y - rcBounds.top};
+                    const double deltaX = (double)slot.x - desired->x;
+                    const double deltaY = (double)slot.y - desired->y;
+                    const double distance = deltaX * deltaX + deltaY * deltaY;
+                    if ((!found || distance < bestDistance) && IsFree(slot))
+                    {
+                        nearest = slot;
+                        bestDistance = distance;
+                        found = TRUE;
+                    }
+                }
+            }
+        }
+        if (found)
+            m_ListView.SetItemPosition(nItem, &nearest);
+        return;
+    }
+
+    const RECT rcLayout = nAreas ? rcAreas[0] : rcClient;
     const BOOL bAlignLeft = (m_ListView.GetStyle() & LVS_ALIGNMASK) == LVS_ALIGNLEFT;
     const INT nLines = max(1, bAlignLeft ? (INT)((rcLayout.bottom - rcLayout.top) / cy)
                                          : (INT)((rcLayout.right - rcLayout.left) / cx));
@@ -6451,7 +6500,10 @@ HRESULT WINAPI CDefView::Drop(IDataObject* pDataObject, DWORD grfKeyState, POINT
                 {
                     ptItem.x += m_ptLastMousePos.x - m_ptFirstMousePos.x;
                     ptItem.y += m_ptLastMousePos.y - m_ptFirstMousePos.y;
-                    m_ListView.SetItemPosition(iItem, &ptItem);
+                    if (IsDesktop())
+                        MoveItemToFreeSlot(iItem, &ptItem);
+                    else
+                        m_ListView.SetItemPosition(iItem, &ptItem);
                 }
             }
         }
