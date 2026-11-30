@@ -13,6 +13,7 @@ extern void func__snwprintf(void);
 extern void func__stricmp(void);
 extern void func__strlwr(void);
 extern void func__strnicmp(void);
+extern void func__strnset(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -84,6 +85,7 @@ const struct test winetest_testlist[] =
     { "_stricmp", func__stricmp },
     { "_strlwr", func__strlwr },
     { "_strnicmp", func__strnicmp },
+    { "_strnset", func__strnset },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },

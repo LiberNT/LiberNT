@@ -18,6 +18,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_stricmp.c
     ../crt/_strlwr.c
     ../crt/_strnicmp.c
+    ../crt/_strnset.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c

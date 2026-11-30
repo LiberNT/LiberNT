@@ -253,10 +253,11 @@ int CDECL _strnset_s(char *str, size_t size, int c, size_t count)
  */
 char* CDECL _strnset(char* str, int value, size_t len)
 {
+  char *ret = str;
   if (len > 0 && str)
     while (*str && len--)
       *str++ = value;
-  return str;
+  return ret;
 }
 
 /*********************************************************************
