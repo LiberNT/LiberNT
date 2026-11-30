@@ -20,6 +20,7 @@ list(APPEND SOURCE
     ../crt/ceil.c
     ../crt/cos.c
     ../crt/exp.c
+    ../crt/log2.c
     ../crt/log.c
     ../crt/log10.c
     ../crt/round.c
