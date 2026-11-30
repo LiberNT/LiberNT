@@ -1860,7 +1860,7 @@
 @ stdcall -arch=win64 NtWriteFileGather()
 @ stdcall ObDereferenceObjectDeferDelete(ptr)
 @ stdcall -arch=win64 ObDuplicateObject()
-@ stdcall -arch=win64 ObIsKernelHandle()
+@ stdcall ObIsKernelHandle(ptr)
 @ stdcall -arch=win64 ObReferenceObjectSafe()
 @ stdcall -arch=win64 PsReferenceProcessFilePointer()
 @ stdcall -arch=win64 PsResumeProcess()
