@@ -5,6 +5,8 @@
  */
 
 #include <ntifs.h>
+#include <immintrin.h>
+#include <pseh/pseh2.h>
 #include <libernt/whpdevice.h>
 #include "vpstate.h"
 #include "vpexit.h"
@@ -199,6 +201,8 @@ WhpSvmAllocate(ULONG64 NestedRoot)
     /* Flush all ASIDs on entry. This vCPU can migrate and reuses ASID 1. */
     Vmcb->TlbControl = 1;
     Vmcb->InterruptControl = 1u << 24; /* Virtualize guest IF and TPR. */
+    /* CR4 cannot enable guest state managed outside the legacy x87/SSE area. */
+    Vmcb->CrIntercept = 1u << (16 + 4);
     Vmcb->DrIntercept = 0xffffffff;
     Vmcb->Intercept =
         (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) | /* INTR, NMI, SMI, INIT */
@@ -213,5 +217,105 @@ WhpSvmAllocate(ULONG64 NestedRoot)
     Vmcb->Dr6 = 0xffff0ff0;
     Vmcb->Dr7 = 0x400;
     Vmcb->Pat = 0x0007040600070406ULL;
+    *(PUSHORT)&Pages->GuestFx[0] = 0x037f; /* x87 control word */
+    *(PULONG)&Pages->GuestFx[24] = 0x1f80; /* MXCSR */
     return Pages;
+}
+
+#define WHP_MSR_EFER 0xc0000080
+#define WHP_MSR_VM_CR 0xc0010114
+#define WHP_MSR_VM_HSAVE 0xc0010117
+#define WHP_SVM_VM_CR_DISABLED (1ULL << 4)
+#define WHP_HOST_IF (1ULL << 9)
+
+VOID WhpWriteCr2(ULONG64 Value);
+
+BOOLEAN
+WhpSvmAvailable(VOID)
+{
+    INT Cpu[4];
+    BOOLEAN Available = FALSE;
+
+    __cpuid(Cpu, 0);
+    if (Cpu[1] != 0x68747541 || Cpu[3] != 0x69746e65 || Cpu[2] != 0x444d4163)
+        return FALSE;
+    __cpuid(Cpu, 0x80000000);
+    if ((ULONG)Cpu[0] < 0x8000000a)
+        return FALSE;
+    __cpuid(Cpu, 0x80000001);
+    if (!(Cpu[2] & (1 << 2)) || !(Cpu[3] & (1 << 20)))
+        return FALSE;
+    __cpuid(Cpu, 0x8000000a);
+    if (!(Cpu[3] & 1) || (ULONG)Cpu[1] <= 1)
+        return FALSE;
+
+    _SEH2_TRY
+    {
+        Available = !(__readmsr(WHP_MSR_VM_CR) & WHP_SVM_VM_CR_DISABLED) &&
+                    !(__readmsr(WHP_MSR_EFER) & WHP_SVM_EFER_SVME);
+        (VOID)__readmsr(WHP_MSR_VM_HSAVE);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Available = FALSE;
+    }
+    _SEH2_END;
+    return Available;
+}
+
+#ifdef __clang__
+__attribute__((target("fxsr")))
+#endif
+NTSTATUS
+WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
+{
+    DECLSPEC_ALIGN(16) UCHAR HostFx[512];
+    WHP_SVM_VMCB *Vmcb = &Pages->Guest;
+    ULONG64 GuestPa = MmGetPhysicalAddress(Vmcb).QuadPart;
+    ULONG64 VmloadPa = MmGetPhysicalAddress(Pages->HostVmload).QuadPart;
+    ULONG64 SavePa = MmGetPhysicalAddress(Pages->HostSave).QuadPart;
+    ULONG64 HostEfer, HostSavePa, HostFlags, HostCr2, HostDr6;
+    KIRQL OldIrql;
+
+    if (State->Registers[WhpCr4].Scalar & ~0x7ffULL)
+        return STATUS_NOT_SUPPORTED;
+
+    WhpSvmLoadState(Vmcb, State);
+    Vmcb->TlbControl = 1;
+    Vmcb->NextRip = 0;
+    Vmcb->InstructionLength = 0;
+
+    OldIrql = KeRaiseIrqlToDpcLevel();
+    HostFlags = __readeflags();
+    if (!(HostFlags & WHP_HOST_IF) || !WhpSvmAvailable())
+    {
+        KeLowerIrql(OldIrql);
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    HostEfer = __readmsr(WHP_MSR_EFER);
+    HostSavePa = __readmsr(WHP_MSR_VM_HSAVE);
+    HostCr2 = __readcr2();
+    HostDr6 = __readdr(6);
+
+    __writemsr(WHP_MSR_EFER, HostEfer | WHP_SVM_EFER_SVME);
+    __writemsr(WHP_MSR_VM_HSAVE, SavePa);
+
+    _fxsave64(HostFx);
+    _fxrstor64(Pages->GuestFx);
+    WhpSvmEnter(State, GuestPa, VmloadPa);
+    _fxsave64(Pages->GuestFx);
+    _fxrstor64(HostFx);
+
+    __writedr(6, HostDr6);
+    WhpWriteCr2(HostCr2);
+    __writemsr(WHP_MSR_VM_HSAVE, HostSavePa);
+    __writemsr(WHP_MSR_EFER, HostEfer);
+    __writeeflags(HostFlags);
+    KeLowerIrql(OldIrql);
+
+    if (Vmcb->ExitCode != MAXULONG64)
+        WhpSvmSaveState(State, Vmcb);
+    WhpSvmDecodeExit(State, Vmcb, Exit);
+    return STATUS_SUCCESS;
 }

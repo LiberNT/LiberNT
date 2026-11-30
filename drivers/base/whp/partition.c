@@ -230,8 +230,7 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             if (OutputSize < sizeof(ULONG))
                 return STATUS_BUFFER_TOO_SMALL;
 
-            /* A capability is advertised once a guest execution engine is wired up. */
-            *(PULONG)Buffer = FALSE;
+            *(PULONG)Buffer = WhpSvmAvailable();
             *Written = sizeof(ULONG);
             return STATUS_SUCCESS;
 
@@ -292,6 +291,24 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             RtlZeroMemory(&Partition->Vp, sizeof(Partition->Vp));
             Partition->VpCreated = Create;
             return STATUS_SUCCESS;
+        }
+
+        case IOCTL_WHP_RUN_VP:
+        {
+            NTSTATUS Status;
+
+            if (InputSize != sizeof(ULONG) || *(PULONG)Buffer != 0)
+                return STATUS_INVALID_PARAMETER;
+            if (!Partition->VpCreated)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (OutputSize < sizeof(WHP_EXIT_CONTEXT))
+                return STATUS_BUFFER_TOO_SMALL;
+            if (!Partition->Svm)
+                return STATUS_NOT_SUPPORTED;
+            Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
+            if (NT_SUCCESS(Status))
+                *Written = sizeof(WHP_EXIT_CONTEXT);
+            return Status;
         }
 
         case IOCTL_WHP_GET_REGS:
