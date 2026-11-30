@@ -59,7 +59,3 @@ STRINGTABLE
 BEGIN
     IDS_FAILEDACTIVATEUSERSHELL "Winlogon failed to activate user shell!"
 END
-
-STRINGTABLE
-BEGIN
-END
