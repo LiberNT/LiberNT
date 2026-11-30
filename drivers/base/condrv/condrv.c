@@ -679,8 +679,14 @@ CdAttachProcess(
 {
     PCD_PROCESS Attached;
 
-    if (CdFindProcess(Process))
-        return STATUS_ACCESS_DENIED;
+    Attached = CdFindProcess(Process);
+    if (Attached)
+    {
+        if (Attached->Console != Console || Attached->Connection)
+            return STATUS_ACCESS_DENIED;
+        Attached->Connection = Connection;
+        return STATUS_SUCCESS;
+    }
     Attached = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Attached), CD_TAG);
     if (!Attached)
         return STATUS_NO_MEMORY;
@@ -1086,6 +1092,76 @@ CdConsoleIoctl(
 
     switch (Code)
     {
+        case IOCTL_CONDRV_REGISTER_PROCESS:
+        {
+            PCONDRV_PROCESS_REGISTRATION Registration = Irp->AssociatedIrp.SystemBuffer;
+            PCD_PROCESS Attached, Caller;
+            PEPROCESS Process;
+            NTSTATUS Status;
+            KIRQL LockIrql;
+
+            if (InLength != sizeof(*Registration) ||
+                (Registration->Flags & ~CONDRV_REGISTER_INHERIT_CTRL_ROUTINE))
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+
+            ExReleaseSpinLockShared(&CdLock, OldIrql);
+            *Unlocked = TRUE;
+
+            Status = PsLookupProcessByProcessId(ULongToHandle(Registration->ProcessId),
+                                                &Process);
+            if (!NT_SUCCESS(Status))
+                return Status;
+
+            if (PsGetProcessInheritedFromUniqueProcessId(Process) != PsGetCurrentProcessId())
+            {
+                ObDereferenceObject(Process);
+                return STATUS_ACCESS_DENIED;
+            }
+
+            LockIrql = ExAcquireSpinLockExclusive(&CdLock);
+            Caller = CdFindProcess(PsGetCurrentProcess());
+            if (!Caller || Caller->Console != Console)
+                Status = STATUS_ACCESS_DENIED;
+            else
+            {
+                Attached = CdFindProcess(Process);
+                if (Attached)
+                {
+                    if (Attached->Console != Console)
+                        Status = STATUS_ACCESS_DENIED;
+                    else
+                    {
+                        Attached->GroupId = Registration->GroupId;
+                        if ((Registration->Flags & CONDRV_REGISTER_INHERIT_CTRL_ROUTINE) &&
+                            Caller->CtrlRoutine)
+                        {
+                            Attached->CtrlRoutine = Caller->CtrlRoutine;
+                        }
+                        Status = STATUS_SUCCESS;
+                    }
+                }
+                else
+                {
+                    Status = CdAttachProcess(Process, Console, NULL);
+                    if (NT_SUCCESS(Status))
+                    {
+                        Attached = CdFindProcess(Process);
+                        if (Attached)
+                        {
+                            Attached->GroupId = Registration->GroupId;
+                            if (Registration->Flags & CONDRV_REGISTER_INHERIT_CTRL_ROUTINE)
+                                Attached->CtrlRoutine = Caller->CtrlRoutine;
+                        }
+                    }
+                }
+            }
+            ExReleaseSpinLockExclusive(&CdLock, LockIrql);
+            ObDereferenceObject(Process);
+            return Status;
+        }
+
         case IOCTL_CONDRV_CTRL_EVENT:
         {
             PCD_CTRL_EVENT Event = Irp->AssociatedIrp.SystemBuffer;
@@ -2440,7 +2516,8 @@ CdFastIoDeviceControl(
     }
     if (DEVICE_TYPE_FROM_CTL_CODE(IoControlCode) != FILE_DEVICE_CONSOLE ||
         METHOD_FROM_CTL_CODE(IoControlCode) != METHOD_BUFFERED ||
-        CdIsBlockingRead(IoControlCode) || IoControlCode == IOCTL_CONDRV_CTRL_EVENT)
+        CdIsBlockingRead(IoControlCode) || IoControlCode == IOCTL_CONDRV_CTRL_EVENT ||
+        IoControlCode == IOCTL_CONDRV_REGISTER_PROCESS)
     {
         return FALSE;
     }
@@ -2643,6 +2720,47 @@ CdCreateLink(
     IoCreateSymbolicLink(&LinkName, &TargetName);
 }
 
+static
+VOID
+NTAPI
+CdProcessNotifyRoutine(
+    _In_ HANDLE ParentId,
+    _In_ HANDLE ProcessId,
+    _In_ BOOLEAN Create)
+{
+    CD_DEFERRED Deferred;
+    PLIST_ENTRY Bucket, Entry;
+    PEPROCESS Process;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(ParentId);
+
+    if (Create)
+        return;
+    if (!NT_SUCCESS(PsLookupProcessByProcessId(ProcessId, &Process)))
+        return;
+
+    CdInitDeferred(&Deferred);
+    OldIrql = ExAcquireSpinLockExclusive(&CdLock);
+    Bucket = CdProcessBucket(Process);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PCD_PROCESS Attached = CONTAINING_RECORD(Entry, CD_PROCESS, HashEntry);
+
+        if (Attached->Process != Process)
+            continue;
+        RemoveEntryList(&Attached->Entry);
+        RemoveEntryList(&Attached->HashEntry);
+        CdDereferenceConsole(Attached->Console, &Deferred);
+        CdDeferProcess(Attached->Process, FALSE, &Deferred);
+        ExFreePoolWithTag(Attached, CD_TAG);
+        break;
+    }
+    ExReleaseSpinLockExclusive(&CdLock, OldIrql);
+    CdRunDeferred(&Deferred);
+    ObDereferenceObject(Process);
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(
@@ -2661,6 +2779,10 @@ DriverEntry(
     for (Index = 0; Index < CD_PROCESS_BUCKETS; Index++)
         InitializeListHead(&CdProcessHash[Index]);
 
+    Status = PsSetCreateProcessNotifyRoutine(CdProcessNotifyRoutine, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     for (Index = 0; Index <= IRP_MJ_MAXIMUM_FUNCTION; Index++)
         DriverObject->MajorFunction[Index] = CdDispatchInvalid;
     DriverObject->MajorFunction[IRP_MJ_CREATE] = CdDispatchCreate;
@@ -2678,7 +2800,10 @@ DriverEntry(
     Status = IoCreateDevice(DriverObject, 0, &DeviceName, FILE_DEVICE_CONSOLE,
                             FILE_DEVICE_ALLOW_APPCONTAINER_TRAVERSAL, FALSE, &DeviceObject);
     if (!NT_SUCCESS(Status))
+    {
+        PsSetCreateProcessNotifyRoutine(CdProcessNotifyRoutine, TRUE);
         return Status;
+    }
     DeviceObject->Flags |= DO_BUFFERED_IO;
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 

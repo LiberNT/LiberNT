@@ -12,6 +12,7 @@
 
 #include <k32.h>
 #include <wow64shared.h>
+#include <drivers/condrv/condrvhost.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -133,6 +134,53 @@ BasepStuffChildHandle(IN HANDLE ProcessHandle,
     }
 
     BasepWriteChildHandle(ProcessHandle, TargetHandle, RemoteParameters, RemoteParameters32, Offset, Offset32);
+}
+
+static
+VOID
+BasepRegisterConsoleProcess(IN HANDLE ProcessHandle,
+                            IN DWORD CreationFlags,
+                            IN ULONG SubSystemType,
+                            IN USHORT ImageMachine)
+{
+    PRTL_USER_PROCESS_PARAMETERS Params = NtCurrentPeb()->ProcessParameters;
+    PROCESS_BASIC_INFORMATION BasicInfo;
+    CONDRV_PROCESS_REGISTRATION Registration;
+    IO_STATUS_BLOCK IoStatusBlock;
+    PIMAGE_NT_HEADERS NtHeaders;
+
+    if (SubSystemType != IMAGE_SUBSYSTEM_WINDOWS_CUI)
+        return;
+
+    if (!Params->ConsoleHandle)
+        return;
+
+    if (!NT_SUCCESS(NtQueryInformationProcess(ProcessHandle,
+                                              ProcessBasicInformation,
+                                              &BasicInfo,
+                                              sizeof(BasicInfo),
+                                              NULL)))
+    {
+        return;
+    }
+
+    Registration.ProcessId = HandleToUlong((HANDLE)BasicInfo.UniqueProcessId);
+    Registration.GroupId = (CreationFlags & CREATE_NEW_PROCESS_GROUP) ?
+                           Registration.ProcessId : Params->ProcessGroupId;
+    Registration.Flags = 0;
+    NtHeaders = RtlImageNtHeader(GetModuleHandleW(NULL));
+    if (NtHeaders && NtHeaders->FileHeader.Machine == ImageMachine)
+        Registration.Flags |= CONDRV_REGISTER_INHERIT_CTRL_ROUTINE;
+    NtDeviceIoControlFile(Params->ConsoleHandle,
+                          NULL,
+                          NULL,
+                          NULL,
+                          &IoStatusBlock,
+                          IOCTL_CONDRV_REGISTER_PROCESS,
+                          &Registration,
+                          sizeof(Registration),
+                          NULL,
+                          0);
 }
 
 static
@@ -3246,6 +3294,14 @@ BasepCreateUserProcess(IN HANDLE UserToken,
                         ChildConsoleHandle,
                         DuplicateStdHandles,
                         ImageInformation.SubSystemType);
+    if (!(CreationFlags & (DETACHED_PROCESS | CREATE_NEW_CONSOLE | CREATE_NO_WINDOW)) &&
+        !Extended->PseudoConsole)
+    {
+        BasepRegisterConsoleProcess(ProcessHandle,
+                                    CreationFlags,
+                                    ImageInformation.SubSystemType,
+                                    ImageInformation.Machine);
+    }
 
     LocalPriorityClass = *PriorityClass;
     if (LocalPriorityClass.PriorityClass)
@@ -5276,6 +5332,10 @@ StartScan:
     {
         BasepInheritConsole(ProcessHandle, RemotePeb, 0, Peb->ProcessParameters->ConsoleHandle, FALSE,
                             ImageInformation.SubSystemType);
+        BasepRegisterConsoleProcess(ProcessHandle,
+                                    dwCreationFlags | NoWindow,
+                                    ImageInformation.SubSystemType,
+                                    ImageInformation.Machine);
     }
     if (!Result)
     {
