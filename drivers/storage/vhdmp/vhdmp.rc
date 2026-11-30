@@ -1,0 +1,12 @@
+/*
+ * PROJECT:     LiberNT VHD Loopback Controller
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Version resource of the CD and DVD image controller
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION "VHD Miniport Driver"
+#define REACTOS_STR_INTERNAL_NAME "vhdmp"
+#define REACTOS_STR_ORIGINAL_FILENAME "vhdmp.sys"
+#include <libernt/version.rc>
