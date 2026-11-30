@@ -34,6 +34,7 @@ extern void func_system(void);
 extern void func_tan(void);
 extern void func_trunc(void);
 extern void func_wctomb(void);
+extern void func_asinh_range(void);
 extern void func_nextafter(void);
 
 
@@ -70,6 +71,7 @@ const struct test winetest_testlist[] =
     { "tan", func_tan },
     { "trunc", func_trunc },
     { "wctomb", func_wctomb },
+    { "asinh_range", func_asinh_range },
     { "nextafter", func_nextafter },
 
     { 0, 0 }
