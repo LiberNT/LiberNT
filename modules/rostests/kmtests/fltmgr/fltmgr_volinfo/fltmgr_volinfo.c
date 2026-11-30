@@ -501,6 +501,97 @@ TestSweep(
 
 static
 VOID
+TestOpenVolume(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PCSTR Fs)
+{
+    struct
+    {
+        FILE_FS_ATTRIBUTE_INFORMATION Info;
+        WCHAR Name[16];
+    } Attributes;
+    PUBLIC_OBJECT_BASIC_INFORMATION Basic;
+    FILE_FS_DEVICE_INFORMATION Device;
+    IO_STATUS_BLOCK Iosb;
+    PFILE_OBJECT FileObject = NULL;
+    PFILE_OBJECT Referenced;
+    ANSI_STRING FsAnsi;
+    UNICODE_STRING FsName, Name;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    Status = FltOpenVolume(Instance, &Handle, &FileObject);
+    ok(Status == STATUS_SUCCESS, "%s: FltOpenVolume returned %lx\n", Fs, Status);
+    if (!NT_SUCCESS(Status))
+    {
+        return;
+    }
+    ok(ObIsKernelHandle(Handle), "%s: handle %p is not a kernel handle\n", Fs, Handle);
+    ok(FileObject != NULL, "%s: no file object\n", Fs);
+
+    Status = ObReferenceObjectByHandle(Handle, 0, *IoFileObjectType, KernelMode, (PVOID *)&Referenced, NULL);
+    ok(Status == STATUS_SUCCESS, "%s: handle reference returned %lx\n", Fs, Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(Referenced == FileObject, "%s: handle names %p, not %p\n", Fs, Referenced, FileObject);
+        ObDereferenceObject(Referenced);
+    }
+
+    Status = ZwQueryObject(Handle, ObjectBasicInformation, &Basic, sizeof(Basic), NULL);
+    ok(Status == STATUS_SUCCESS, "%s: ZwQueryObject returned %lx\n", Fs, Status);
+    if (NT_SUCCESS(Status))
+    {
+        ok(Basic.GrantedAccess == (SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES),
+           "%s: granted access %lx\n", Fs, Basic.GrantedAccess);
+    }
+
+    if (FileObject != NULL)
+    {
+        ok((FileObject->Flags & (FO_SYNCHRONOUS_IO | FO_DIRECT_DEVICE_OPEN)) == FO_SYNCHRONOUS_IO,
+           "%s: file object flags %lx\n", Fs, FileObject->Flags);
+        ok(FileObject->FileName.Length == 0, "%s: file name length %u\n", Fs, FileObject->FileName.Length);
+        ok(FileObject->Vpb != NULL && FileObject->Vpb->DeviceObject != NULL, "%s: no mounted VPB\n", Fs);
+    }
+
+    Status = ZwQueryVolumeInformationFile(Handle, &Iosb, &Attributes, sizeof(Attributes), FileFsAttributeInformation);
+    ok(Status == STATUS_SUCCESS, "%s: FileFsAttributeInformation returned %lx\n", Fs, Status);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitAnsiString(&FsAnsi, Fs);
+        Status = RtlAnsiStringToUnicodeString(&FsName, &FsAnsi, TRUE);
+        if (NT_SUCCESS(Status))
+        {
+            Name.Buffer = Attributes.Info.FileSystemName;
+            Name.Length = Name.MaximumLength = (USHORT)min(Attributes.Info.FileSystemNameLength, sizeof(Attributes.Name) + sizeof(WCHAR));
+            ok(RtlPrefixUnicodeString(&FsName, &Name, FALSE), "%s: file system %wZ\n", Fs, &Name);
+            RtlFreeUnicodeString(&FsName);
+        }
+    }
+
+    if (FileObject != NULL)
+    {
+        Status = FltQueryVolumeInformationFile(Instance, FileObject, &Device, sizeof(Device), FileFsDeviceInformation, NULL);
+        ok(Status == STATUS_SUCCESS, "%s: FltQueryVolumeInformationFile returned %lx\n", Fs, Status);
+        if (NT_SUCCESS(Status))
+        {
+            ok(Device.DeviceType == FILE_DEVICE_DISK, "%s: device type %lx\n", Fs, Device.DeviceType);
+        }
+        ObDereferenceObject(FileObject);
+    }
+    FltClose(Handle);
+
+    Handle = NULL;
+    Status = FltOpenVolume(Instance, &Handle, NULL);
+    ok(Status == STATUS_SUCCESS, "%s: FltOpenVolume without a file object returned %lx\n", Fs, Status);
+    ok(Handle != NULL, "%s: no handle\n", Fs);
+    if (NT_SUCCESS(Status))
+    {
+        FltClose(Handle);
+    }
+}
+
+static
+VOID
 TestInstance(
     _In_ PFLT_INSTANCE Instance,
     _Inout_ PULONG Fat,
@@ -537,6 +628,7 @@ TestInstance(
             TestQueryEdges(Instance, Flt, Type == FLT_FSTYPE_FAT, Fs);
             TestSet(Instance, Handle, Flt, Ref, Type == FLT_FSTYPE_FAT, Fs);
             TestSweep(Instance, Flt, Type == FLT_FSTYPE_FAT, Fs);
+            TestOpenVolume(Instance, Fs);
         }
         if (Flt != NULL)
         {
