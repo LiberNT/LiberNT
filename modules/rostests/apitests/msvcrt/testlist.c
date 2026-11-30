@@ -12,6 +12,7 @@ extern void func__mbsstr(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
+extern void func_underscore_case(void);
 extern void func__strlwr(void);
 extern void func__strnicmp(void);
 extern void func__strnset(void);
@@ -86,6 +87,7 @@ const struct test winetest_testlist[] =
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
+    { "underscore_case", func_underscore_case },
     { "_strlwr", func__strlwr },
     { "_strnicmp", func__strnicmp },
     { "_strnset", func__strnset },
