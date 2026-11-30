@@ -5,12 +5,9 @@
  * COPYRIGHT:   Copyright 2026 phsbcode <phsb@nsgpremier.com>
  */
 
-#define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
-#include <shlobj.h>
-#include <shellapi.h>
 #include <fcntl.h>
 #include <io.h>
 #include <sys/stat.h>
@@ -32,8 +29,8 @@ static void usage(void)
     puts("  smb-share list SERVER SHARE USER [FOLDER]");
     puts("  smb-share get  SERVER SHARE USER REMOTE-FILE LOCAL-FILE");
     puts("  smb-share put  SERVER SHARE USER LOCAL-FILE REMOTE-FILE");
+    puts("  smb-share cat  SERVER SHARE USER REMOTE-FILE");
     puts("  smb-share check SERVER");
-    puts("  smb-share [--encrypt] explore SERVER SHARE [USER]");
     puts("  Add --encrypt before the command to require SMB3 encryption.");
     puts("  USER can be COMPUTER\\username or DOMAIN\\username.");
     puts("  Run without arguments for interactive prompts.");
@@ -146,6 +143,29 @@ static int download(struct smb2_context *ctx, const char *remote, const WCHAR *l
     return success;
 }
 
+static int print_file(struct smb2_context *ctx, const char *remote)
+{
+    struct smb2_stat_64 info;
+    if (smb2_stat(ctx, remote, &info) < 0 || info.smb2_type != SMB2_TYPE_FILE) return -1;
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
+    struct smb2fh *file = smb2_open(ctx, remote, O_RDONLY);
+    if (!file) return -1;
+    uint8_t block[BLOCK_SIZE];
+    uint32_t size = smb2_get_max_read_size(ctx);
+    if (size > sizeof(block)) size = sizeof(block);
+    uint64_t offset = 0;
+    int status = 0;
+    for (;;) {
+        int received = smb2_pread(ctx, file, block, size, offset);
+        if (received < 0) { status = -1; break; }
+        if (!received) break;
+        if (fwrite(block, 1, received, stdout) != (size_t)received) { status = 1; break; }
+        offset += received;
+    }
+    if (smb2_close(ctx, file) < 0 && !status) status = -1;
+    return status;
+}
+
 static int upload(struct smb2_context *ctx, const WCHAR *local, const char *remote)
 {
     BOOL temporary_left;
@@ -192,8 +212,9 @@ static int run_command(const WCHAR **args, int count, int encrypt)
     int list = !wcscmp(verb, L"list");
     int get = !wcscmp(verb, L"get");
     int put = !wcscmp(verb, L"put");
-    if ((!list && !get && !put) || (list && count != 4 && count != 5) ||
-        (!list && count != 6)) { usage(); return 2; }
+    int cat = !wcscmp(verb, L"cat");
+    if ((!list && !get && !put && !cat) || (list && count != 4 && count != 5) ||
+        (cat && count != 5) || (!list && !cat && count != 6)) { usage(); return 2; }
     const WCHAR *remote = list && count == 4 ? L"" : args[put ? 5 : 4];
     if (!smb_valid_share_part(args[1]) || !smb_valid_share_part(args[2]) ||
         !*args[3] || !valid_remote_path(remote, list)) {
@@ -216,13 +237,14 @@ static int run_command(const WCHAR **args, int count, int encrypt)
         fprintf(stderr, "SMB connection failed: %s\n", error);
         goto done;
     }
-    printf("Connected using SMB dialect 0x%04x.\n", smb2_get_dialect(ctx));
+    if (!cat) printf("Connected using SMB dialect 0x%04x.\n", smb2_get_dialect(ctx));
     status = list ? show_directory(ctx, path)
-                  : get ? download(ctx, path, args[5]) : upload(ctx, args[4], path);
+                  : get ? download(ctx, path, args[5])
+                  : put ? upload(ctx, args[4], path) : print_file(ctx, path);
     if (status < 0) {
         fprintf(stderr, "SMB operation failed: %s\n", smb2_get_error(ctx));
         status = 1;
-    } else if (!status && !list) puts("Transfer complete.");
+    } else if (!status && (get || put)) puts("Transfer complete.");
     smb2_disconnect_share(ctx);
 
 done:
@@ -242,7 +264,7 @@ static int interactive(void)
         !read_line("Share name: ", fields[2], INPUT_SIZE, 0) ||
         !read_line("Share user: ", fields[3], INPUT_SIZE, 0)) return 1;
 
-    while (read_line("\nCommand (list, get, put, check, exit): ", fields[0], INPUT_SIZE, 0)) {
+    while (read_line("\nCommand (list, get, put, cat, check, exit): ", fields[0], INPUT_SIZE, 0)) {
         if (!wcscmp(fields[0], L"exit")) break;
         if (!wcscmp(fields[0], L"check")) {
             status = check_server(fields[1]);
@@ -257,95 +279,21 @@ static int interactive(void)
             if (!read_line("Local file: ", fields[4], INPUT_SIZE, 0) ||
                 !read_line("Save as remote file: ", fields[5], INPUT_SIZE, 0)) break;
             status = run_command(args, 6, 0);
-        } else puts("Choose list, get, put, check, or exit.");
+        } else if (!wcscmp(fields[0], L"cat")) {
+            if (!read_line("Remote file: ", fields[4], INPUT_SIZE, 0)) break;
+            status = run_command(args, 5, 0);
+        } else puts("Choose list, get, put, cat, check, or exit.");
     }
     return status;
 }
 
-static int create_shortcut(void)
-{
-    WCHAR desktop[MAX_PATH], shortcut[MAX_PATH], exe[MAX_PATH];
-    DWORD length = GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
-    if (!length || length >= ARRAYSIZE(exe) ||
-        FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, desktop)))
-        return 1;
-    int chars = swprintf(shortcut, ARRAYSIZE(shortcut), L"%ls\\SMB Share Client.lnk", desktop);
-    if (chars < 0 || chars >= (int)ARRAYSIZE(shortcut)) return 1;
-
-    HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (FAILED(result)) return 1;
-    IShellLinkW *link = NULL;
-    IPersistFile *file = NULL;
-    result = CoCreateInstance(&CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link);
-    if (SUCCEEDED(result)) result = IShellLinkW_SetPath(link, exe);
-    if (SUCCEEDED(result)) result = IShellLinkW_SetDescription(link, L"List and transfer files on SMB shares");
-    if (SUCCEEDED(result)) result = IShellLinkW_QueryInterface(link, &IID_IPersistFile, (void **)&file);
-    if (SUCCEEDED(result)) result = IPersistFile_Save(file, shortcut, TRUE);
-    if (file) IPersistFile_Release(file);
-    if (link) IShellLinkW_Release(link);
-    CoUninitialize();
-    return FAILED(result);
-}
-
-static int open_explorer(const WCHAR **args, int count, int encrypt)
-{
-    if ((count != 2 && count != 3) || !smb_valid_share_part(args[0]) || !smb_valid_share_part(args[1]) ||
-        (count == 3 && wcspbrk(args[2], L"\r\n"))) {
-        usage();
-        return 2;
-    }
-    WCHAR profile[2048];
-    GUID identity;
-    WCHAR id[39];
-    if (FAILED(CoCreateGuid(&identity)) || !StringFromGUID2(&identity, id, ARRAYSIZE(id))) return 1;
-    int length = swprintf(profile, ARRAYSIZE(profile), L"%ls\n%ls\n%ls\n%d\n%ls", args[0], args[1],
-                         count == 3 ? args[2] : L"", encrypt, id);
-    if (length < 0 || length >= (int)ARRAYSIZE(profile) - 1) return 2;
-    static const WCHAR clsid[] = L"CLSID\\{47CF339F-7A55-47BE-A571-6529A07D9649}\\InprocServer32";
-    HKEY key;
-    if (RegOpenKeyExW(HKEY_CLASSES_ROOT, clsid, 0, KEY_QUERY_VALUE, &key)) {
-        fputs("Register smb-explorer.dll with regsvr32 before opening a share in Explorer.\n", stderr);
-        return 1;
-    }
-    RegCloseKey(key);
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\LiberNT\\SmbExplorer", 0, NULL, 0,
-                       KEY_SET_VALUE, NULL, &key, NULL)) return 1;
-    LONG status = RegSetValueExW(key, L"Target", 0, REG_SZ, (const BYTE *)profile,
-                                 (length + 1) * sizeof(WCHAR));
-    RegCloseKey(key);
-    if (status) return 1;
-    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    PIDLIST_ABSOLUTE folder = NULL;
-    if (FAILED(hr)) return 1;
-    hr = SHParseDisplayName(L"::{47CF339F-7A55-47BE-A571-6529A07D9649}", NULL, &folder, 0, NULL);
-    if (SUCCEEDED(hr)) {
-        SHELLEXECUTEINFOW open = {0};
-        open.cbSize = sizeof(open);
-        open.fMask = SEE_MASK_IDLIST | SEE_MASK_FLAG_NO_UI;
-        open.lpVerb = L"open";
-        open.lpIDList = folder;
-        open.nShow = SW_SHOWNORMAL;
-        if (!ShellExecuteExW(&open)) {
-            DWORD error = GetLastError();
-            fprintf(stderr, "Explorer could not open the SMB folder (%lu).\n", error);
-            hr = error ? HRESULT_FROM_WIN32(error) : E_FAIL;
-        }
-    } else fprintf(stderr, "Explorer could not find the SMB folder (0x%08lx).\n", (ULONG)hr);
-    CoTaskMemFree(folder);
-    CoUninitialize();
-    return FAILED(hr);
-}
-
 int wmain(int argc, WCHAR **argv)
 {
-    if (argc == 2 && !wcscmp(argv[1], L"--create-shortcut")) return create_shortcut();
     if (argc == 2 && (!wcscmp(argv[1], L"--help") || !wcscmp(argv[1], L"-h"))) {
         usage();
         return 0;
     }
     int encrypt = argc > 1 && !wcscmp(argv[1], L"--encrypt");
-    if (argc > encrypt + 1 && !wcscmp(argv[encrypt + 1], L"explore"))
-        return open_explorer((const WCHAR **)(argv + encrypt + 2), argc - encrypt - 2, encrypt);
     SetConsoleOutputCP(CP_UTF8);
     WSADATA network;
     if (WSAStartup(MAKEWORD(2, 2), &network)) {

@@ -351,6 +351,13 @@ Used Version: 1.26.1
 License: LGPL-2.1 (https://spdx.org/licenses/LGPL-2.1.html)
 URL: http://www.mpg123.de/
 
+Title: libsmb2
+Path: sdk/lib/3rdparty/libsmb2
+Used Version: 7.0.0 (git commit 62a861a043fadb69ee375464efb17e94099f8f76)
+License: LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later.html)
+URL: https://github.com/sahlberg/libsmb2
+Modifications: listed in sdk/lib/3rdparty/libsmb2/PATCHES.md; only the client library (lib/ and include/) is imported and built, as smb2.dll; libdcerpc is not imported
+
 Title: libsamplerate
 Path: sdk/lib/3rdparty/libsamplerate
 Used Version: 0.1.9
