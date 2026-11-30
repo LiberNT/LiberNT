@@ -46,6 +46,7 @@ list(APPEND SOURCE
     ilogb.c
     ../crt/tan.c
     trunc.c
+    atanh_negative.c
     ../crt/wctomb.c
     asinh_range.c
     nextafter.c
