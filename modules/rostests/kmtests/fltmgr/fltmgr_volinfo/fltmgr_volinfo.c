@@ -499,6 +499,82 @@ TestSweep(
     }
 }
 
+#define OPEN_FLAGS (FO_VOLUME_OPEN | FO_NO_INTERMEDIATE_BUFFERING | FO_DIRECT_DEVICE_OPEN | FO_SYNCHRONOUS_IO)
+
+static
+VOID
+TestOpenFlags_(
+    _In_ PFLT_VOLUME Volume,
+    _In_ PCSTR Fs,
+    _In_ PCWSTR Suffix,
+    _In_ ACCESS_MASK Access,
+    _In_ ULONG Options,
+    _In_ ULONG Expected,
+    _In_ PCSTR FileAndLine)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name;
+    IO_STATUS_BLOCK Iosb;
+    PFILE_OBJECT FileObject;
+    HANDLE Handle;
+    ULONG Needed = 0;
+    NTSTATUS Status;
+
+    Status = FltGetVolumeName(Volume, NULL, &Needed);
+    KmtOk(Status == STATUS_BUFFER_TOO_SMALL && Needed != 0, FileAndLine, "%s: volume name size %lx, %lu\n", Fs, Status, Needed);
+    if (Needed == 0 || Needed > MAXUSHORT - 16)
+        return;
+    Name.Buffer = ExAllocatePoolWithTag(PagedPool, Needed + 16, TEST_TAG);
+    if (Name.Buffer == NULL)
+        return;
+    Name.Length = 0;
+    Name.MaximumLength = (USHORT)(Needed + 16);
+    Status = FltGetVolumeName(Volume, &Name, NULL);
+    if (NT_SUCCESS(Status))
+        Status = RtlAppendUnicodeToString(&Name, Suffix);
+    KmtOk(NT_SUCCESS(Status), FileAndLine, "%s: volume name %lx\n", Fs, Status);
+    if (NT_SUCCESS(Status))
+    {
+        InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+        Status = ZwCreateFile(&Handle, Access, &ObjectAttributes, &Iosb, NULL, 0,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, Options, NULL, 0);
+        KmtOk(Status == STATUS_SUCCESS, FileAndLine, "%s: open %lx\n", Fs, Status);
+        if (NT_SUCCESS(Status))
+        {
+            Status = ObReferenceObjectByHandle(Handle, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+            KmtOk(Status == STATUS_SUCCESS, FileAndLine, "%s: reference %lx\n", Fs, Status);
+            if (NT_SUCCESS(Status))
+            {
+                KmtOk((FileObject->Flags & OPEN_FLAGS) == Expected, FileAndLine, "%s: file object flags %lx, expected %lx of %lx\n",
+                      Fs, FileObject->Flags, Expected, OPEN_FLAGS);
+                ObDereferenceObject(FileObject);
+            }
+            ZwClose(Handle);
+        }
+    }
+    ExFreePoolWithTag(Name.Buffer, TEST_TAG);
+}
+#define TestOpenFlags(Volume, Fs, Suffix, Access, Options, Expected) \
+    TestOpenFlags_(Volume, Fs, Suffix, Access, Options, Expected, __FILE__ ":" KMT_STRINGIZE(__LINE__))
+
+static
+VOID
+TestVolumeOpenFlags(
+    _In_ PFLT_VOLUME Volume,
+    _In_ PCSTR Fs)
+{
+    TestOpenFlags(Volume, Fs, L"", FILE_READ_DATA | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT,
+                  FO_VOLUME_OPEN | FO_NO_INTERMEDIATE_BUFFERING | FO_SYNCHRONOUS_IO);
+    TestOpenFlags(Volume, Fs, L"", FILE_READ_DATA | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING,
+                  FO_VOLUME_OPEN | FO_NO_INTERMEDIATE_BUFFERING | FO_SYNCHRONOUS_IO);
+    TestOpenFlags(Volume, Fs, L"", FILE_READ_DATA, 0, FO_VOLUME_OPEN | FO_NO_INTERMEDIATE_BUFFERING);
+    TestOpenFlags(Volume, Fs, L"", FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT,
+                  FO_DIRECT_DEVICE_OPEN | FO_SYNCHRONOUS_IO);
+    TestOpenFlags(Volume, Fs, L"", FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT,
+                  FO_VOLUME_OPEN | FO_NO_INTERMEDIATE_BUFFERING | FO_SYNCHRONOUS_IO);
+    TestOpenFlags(Volume, Fs, L"\\", FILE_READ_DATA | SYNCHRONIZE, FILE_SYNCHRONOUS_IO_NONALERT, FO_SYNCHRONOUS_IO);
+}
+
 static
 VOID
 TestOpenVolume(
@@ -547,7 +623,7 @@ TestOpenVolume(
 
     if (FileObject != NULL)
     {
-        ok((FileObject->Flags & (FO_SYNCHRONOUS_IO | FO_DIRECT_DEVICE_OPEN)) == FO_SYNCHRONOUS_IO,
+        ok((FileObject->Flags & OPEN_FLAGS) == (FO_VOLUME_OPEN | FO_NO_INTERMEDIATE_BUFFERING | FO_SYNCHRONOUS_IO),
            "%s: file object flags %lx\n", Fs, FileObject->Flags);
         ok(FileObject->FileName.Length == 0, "%s: file name length %u\n", Fs, FileObject->FileName.Length);
         ok(FileObject->Vpb != NULL && FileObject->Vpb->DeviceObject != NULL, "%s: no mounted VPB\n", Fs);
@@ -629,6 +705,7 @@ TestInstance(
             TestSet(Instance, Handle, Flt, Ref, Type == FLT_FSTYPE_FAT, Fs);
             TestSweep(Instance, Flt, Type == FLT_FSTYPE_FAT, Fs);
             TestOpenVolume(Instance, Fs);
+            TestVolumeOpenFlags(Volume, Fs);
         }
         if (Flt != NULL)
         {
