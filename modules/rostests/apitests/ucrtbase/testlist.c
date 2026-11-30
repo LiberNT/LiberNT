@@ -33,6 +33,7 @@ extern void func_tan(void);
 extern void func_trunc(void);
 extern void func_wctomb(void);
 extern void func_nextafter(void);
+extern void func_atan2_quadrants(void);
 
 
 const struct test winetest_testlist[] =
@@ -67,6 +68,7 @@ const struct test winetest_testlist[] =
     { "trunc", func_trunc },
     { "wctomb", func_wctomb },
     { "nextafter", func_nextafter },
+    { "atan2_quadrants", func_atan2_quadrants },
 
     { 0, 0 }
 };

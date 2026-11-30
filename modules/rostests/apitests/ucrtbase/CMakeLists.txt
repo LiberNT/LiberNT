@@ -40,6 +40,7 @@ list(APPEND SOURCE
     trunc.c
     ../crt/wctomb.c
     nextafter.c
+    atan2_quadrants.c
     testlist.c
 )
 
