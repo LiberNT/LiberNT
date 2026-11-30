@@ -133,6 +133,7 @@ CCabinetWindow::CCabinetWindow() :
     m_PinnedCount(0),
     m_QuickAccess(TRUE),
     m_FocusSave(NULL),
+    m_ViewWheelDelta(0),
     m_DetailsPane(FALSE),
     m_PreviewPane(FALSE),
     m_PreviewHandler(NULL),
@@ -2015,6 +2016,7 @@ CCabinetWindow::ActivateTab(int index)
     if (index < 0 || index >= m_TabCount)
         return;
     CancelSelectionSize();
+    m_ViewWheelDelta = 0;
     m_ActiveTab = index;
     SyncTabs();
     PlaceBrowsers();
@@ -2067,6 +2069,8 @@ CCabinetWindow::BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl)
 {
     HRESULT hr;
 
+    if (tab == ActiveTab())
+        m_ViewWheelDelta = 0;
     m_NavigationDepth++;
     hr = tab->Browser->BrowseToIDList(pidl, SBSP_ABSOLUTE);
     m_NavigationDepth--;
@@ -3304,6 +3308,54 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
 }
 
 BOOL
+CCabinetWindow::ChangeViewWithWheel(IShellView *view, const MSG &msg)
+{
+    static const UINT Modes[] = { FVM_DETAILS, FVM_LIST, FVM_SMALLICON };
+    HWND viewWindow;
+
+    if (!(GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL) ||
+        FAILED(view->GetWindow(&viewWindow)) || !viewWindow)
+    {
+        m_ViewWheelDelta = 0;
+        return FALSE;
+    }
+
+    POINT screen = { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) };
+    HWND target = WindowFromPoint(screen);
+    IFolderView *folderView = NULL;
+    if ((target != viewWindow && !IsChild(viewWindow, target)) ||
+        FAILED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))))
+    {
+        m_ViewWheelDelta = 0;
+        return FALSE;
+    }
+
+    UINT mode;
+    BOOL handled = FALSE;
+    int delta = m_ViewWheelDelta + GET_WHEEL_DELTA_WPARAM(msg.wParam);
+    m_ViewWheelDelta = 0;
+    if (SUCCEEDED(folderView->GetCurrentViewMode(&mode)))
+    {
+        for (int index = 0; index < (int)_countof(Modes); ++index)
+        {
+            if (Modes[index] != mode)
+                continue;
+            int next = max(0, min(index + delta / WHEEL_DELTA, (int)_countof(Modes) - 1));
+            handled = next == index || SUCCEEDED(folderView->SetCurrentViewMode(Modes[next]));
+            if (handled)
+            {
+                m_ViewWheelDelta = delta % WHEEL_DELTA;
+                if (next != index)
+                    UpdateViewToggles();
+            }
+            break;
+        }
+    }
+    folderView->Release();
+    return handled;
+}
+
+BOOL
 CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
 {
     BOOL control = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
@@ -3403,6 +3455,11 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
     view = CurrentView();
     if (view)
     {
+        if (msg->message == WM_MOUSEWHEEL && ChangeViewWithWheel(view, *msg))
+        {
+            view->Release();
+            return TRUE;
+        }
         HRESULT hr = view->TranslateAccelerator(msg);
         view->Release();
         if (hr == S_OK)

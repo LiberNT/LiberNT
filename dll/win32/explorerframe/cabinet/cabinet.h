@@ -142,6 +142,7 @@ private:
     void ShowSortMenu();
     void ShowViewMenu();
     void ShowMoreMenu();
+    BOOL ChangeViewWithWheel(IShellView *view, const MSG &msg);
     RECT MenuAnchor(CabinetCommand command);
     void LoadText(UINT id, LPWSTR buffer, int length);
     void CreateBands();
@@ -227,6 +228,7 @@ private:
     HWND m_FocusSave;
     RECT m_PanelRect;
     RECT m_ViewRect;
+    int m_ViewWheelDelta;
     RECT m_PaneRect;
     BOOL m_DetailsPane;
     BOOL m_PreviewPane;
