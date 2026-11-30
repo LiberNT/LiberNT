@@ -10,6 +10,7 @@
 #include <initguid.h>
 #include <fwpsk.h>
 #include <fwpmk.h>
+#include <aux_klib.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -377,6 +378,72 @@ TestRedirectHandle(VOID)
 }
 
 static
+PUCHAR
+FindModule(
+    _In_ PCSTR Name)
+{
+    PAUX_MODULE_EXTENDED_INFO Modules;
+    PUCHAR Base = NULL;
+    ULONG Size = 0, Index;
+    NTSTATUS Status;
+
+    Status = AuxKlibInitialize();
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = AuxKlibQueryModuleInformation(&Size, sizeof(AUX_MODULE_EXTENDED_INFO), NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status) || Size == 0)
+        return NULL;
+    Modules = ExAllocatePoolWithTag(PagedPool, Size, 'cpfW');
+    ok(Modules != NULL, "Out of memory\n");
+    if (Modules == NULL)
+        return NULL;
+    Status = AuxKlibQueryModuleInformation(&Size, sizeof(AUX_MODULE_EXTENDED_INFO), Modules);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    for (Index = 0; NT_SUCCESS(Status) && Index < Size / sizeof(AUX_MODULE_EXTENDED_INFO); Index++)
+    {
+        if (_stricmp((PCSTR)Modules[Index].FullPathName + Modules[Index].FileNameOffset, Name) == 0)
+            Base = Modules[Index].BasicInfo.ImageBase;
+    }
+    ExFreePoolWithTag(Modules, 'cpfW');
+    return Base;
+}
+
+static
+VOID
+TestExportsAreCode(VOID)
+{
+    PIMAGE_EXPORT_DIRECTORY Exports;
+    PIMAGE_NT_HEADERS NtHeaders;
+    IMAGE_DATA_DIRECTORY Directory;
+    PUCHAR Base;
+    PULONG Functions;
+    ULONG Index, Total = 0, Forwarded = 0;
+
+    Base = FindModule("fwpkclnt.sys");
+    ok(Base != NULL, "fwpkclnt.sys not found\n");
+    if (Base == NULL)
+        return;
+
+    NtHeaders = (PIMAGE_NT_HEADERS)(Base + ((PIMAGE_DOS_HEADER)Base)->e_lfanew);
+    Directory = NtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    ok(Directory.VirtualAddress != 0 && Directory.Size != 0, "fwpkclnt.sys has no export directory\n");
+    if (Directory.VirtualAddress == 0)
+        return;
+    Exports = (PIMAGE_EXPORT_DIRECTORY)(Base + Directory.VirtualAddress);
+    Functions = (PULONG)(Base + Exports->AddressOfFunctions);
+    for (Index = 0; Index < Exports->NumberOfFunctions; Index++)
+    {
+        if (Functions[Index] == 0)
+            continue;
+        Total++;
+        if (Functions[Index] >= Directory.VirtualAddress && Functions[Index] < Directory.VirtualAddress + Directory.Size)
+            Forwarded++;
+    }
+    ok(Total != 0, "fwpkclnt.sys exports nothing\n");
+    ok(Forwarded == 0, "%lu of %lu fwpkclnt.sys exports are forwarders\n", Forwarded, Total);
+}
+
+static
 VOID
 TestSetup(
     _In_ PDEVICE_OBJECT DeviceObject)
@@ -422,6 +489,7 @@ TestSetup(
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     TestRedirectHandle();
+    TestExportsAreCode();
 }
 
 static
