@@ -38,6 +38,7 @@ list(APPEND SOURCE
     ../crt/system.c
     ../crt/tan.c
     trunc.c
+    atanh_negative.c
     ../crt/wctomb.c
     nextafter.c
     testlist.c
