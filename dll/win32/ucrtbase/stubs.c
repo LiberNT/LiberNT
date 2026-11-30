@@ -153,7 +153,7 @@ int __cdecl ilogb(double value)
         case FP_NAN:
             return FP_ILOGBNAN;
         default:
-            return (int)logb(value);
+            return (int)_logb(value);
     }
 }
 
