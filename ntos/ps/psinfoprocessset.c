@@ -1137,6 +1137,14 @@ NtSetInformationProcess(
                 break;
             }
 
+            /* Protected-light creation verifies the bootstrap images and
+             * installs signing policy before the initial thread can run. */
+            if (Protection.Type == PsProtectedTypeProtectedLight)
+            {
+                Status = STATUS_NOT_SUPPORTED;
+                break;
+            }
+
             /*
              * Protection is given once, as the process starts: a process
              * that could raise its own protection later would be protected
