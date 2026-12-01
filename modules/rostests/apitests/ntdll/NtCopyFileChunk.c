@@ -50,7 +50,7 @@ START_TEST(NtCopyFileChunk)
     memset(&Iosb, 0xcc, sizeof(Iosb));
     Status = CopyChunk(Source, Dest, NULL, &Iosb, sizeof(Data), &Zero, &Zero, NULL, NULL, 0);
     ok(Status == STATUS_SUCCESS, "copy: 0x%lx\n", Status);
-    ok(Iosb.Status == STATUS_SUCCESS && Iosb.Information == sizeof(Data), "copy: iosb 0x%lx %Iu\n", Iosb.Status, Iosb.Information);
+    ok(Iosb.Status == STATUS_SUCCESS && Iosb.Information == sizeof(Data), "copy: iosb 0x%lx %lu\n", Iosb.Status, (ULONG)Iosb.Information);
     SetFilePointer(Dest, 0, NULL, FILE_BEGIN);
     memset(Buffer, 0, sizeof(Buffer));
     ok(ReadFile(Dest, Buffer, sizeof(Buffer), &Bytes, NULL) && Bytes == sizeof(Data) && !memcmp(Buffer, Data, sizeof(Data)),
@@ -59,7 +59,7 @@ START_TEST(NtCopyFileChunk)
     Four.QuadPart = 4;
     Event = CreateEventW(NULL, TRUE, FALSE, NULL);
     Status = CopyChunk(Source, Dest, Event, &Iosb, 8, &Four, &Zero, NULL, NULL, 0);
-    ok(Status == STATUS_SUCCESS && Iosb.Information == 8, "copy at an offset: 0x%lx %Iu\n", Status, Iosb.Information);
+    ok(Status == STATUS_SUCCESS && Iosb.Information == 8, "copy at an offset: 0x%lx %lu\n", Status, (ULONG)Iosb.Information);
     ok(WaitForSingleObject(Event, 0) == WAIT_OBJECT_0, "the event was not signaled\n");
 
     Status = CopyChunk(Source, Dest, NULL, &Iosb, sizeof(Data), &Zero, &Zero, NULL, NULL, 2);
@@ -69,7 +69,7 @@ START_TEST(NtCopyFileChunk)
     Status = CopyChunk(Source, Dest, NULL, &Iosb, sizeof(Data), &Zero, &Zero, NULL, NULL, 1);
     ok(Status == STATUS_INVALID_DEVICE_REQUEST, "duplicate extents: 0x%lx\n", Status);
     ok(Iosb.Status == (NTSTATUS)0xcccccccc, "duplicate extents wrote the IO status block: 0x%lx\n", Iosb.Status);
-    trace("duplicate extents: 0x%lx, iosb 0x%lx %Iu\n", Status, Iosb.Status, Iosb.Information);
+    trace("duplicate extents: 0x%lx, iosb 0x%lx %lu\n", Status, Iosb.Status, (ULONG)Iosb.Information);
 
     CloseHandle(Event);
     CloseHandle(Dest);
