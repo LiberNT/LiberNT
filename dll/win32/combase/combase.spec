@@ -74,8 +74,8 @@
 @ stdcall CleanupTlsOleState(ptr)
 @ stub ClearCleanupFlag
 @ stdcall CoAddRefServerProcess()
-@ stub CoAllowUnmarshalerCLSID
-@ stub CoCancelCall
+@ stdcall CoAllowUnmarshalerCLSID(ptr)
+@ stdcall CoCancelCall(long long)
 @ stdcall CoCopyProxy(ptr ptr)
 @ stdcall CoCreateErrorInfo(ptr) CreateErrorInfo
 @ stdcall CoCreateFreeThreadedMarshaler(ptr ptr)
@@ -88,7 +88,7 @@
 @ stdcall CoDecodeProxy(long int64 ptr)
 @ stdcall CoDecrementMTAUsage(ptr)
 @ stdcall CoDisableCallCancellation(ptr)
-@ stub CoDisconnectContext
+@ stdcall CoDisconnectContext(long)
 @ stdcall CoDisconnectObject(ptr long)
 @ stdcall CoEnableCallCancellation(ptr)
 @ stdcall CoFileTimeNow(ptr)
@@ -100,7 +100,7 @@
 @ stdcall CoGetCallContext(ptr ptr)
 @ stdcall CoGetCallState(long ptr)
 @ stdcall CoGetCallerTID(ptr)
-@ stub CoGetCancelObject
+@ stdcall CoGetCancelObject(long ptr ptr)
 @ stdcall CoGetClassObject(ptr long ptr ptr ptr)
 @ stub CoGetClassVersion
 @ stdcall CoGetContextToken(ptr)
@@ -126,7 +126,7 @@
 @ stdcall CoInitializeEx(ptr long)
 @ stdcall CoInitializeSecurity(ptr long ptr ptr long long ptr long ptr)
 @ stdcall CoInitializeWOW(long long)
-@ stub CoInvalidateRemoteMachineBindings
+@ stdcall CoInvalidateRemoteMachineBindings(wstr)
 @ stdcall CoIsHandlerConnected(ptr)
 @ stdcall CoIsOle1Class(ptr)
 @ stdcall CoLockObjectExternal(ptr long long)
@@ -135,7 +135,7 @@
 @ stdcall CoMarshalInterface(ptr ptr ptr long ptr long)
 @ stub CoPopServiceDomain
 @ stub CoPushServiceDomain
-@ stub CoQueryAuthenticationServices
+@ stdcall CoQueryAuthenticationServices(ptr ptr)
 @ stdcall CoQueryClientBlanket(ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall CoQueryProxyBlanket(ptr ptr ptr ptr ptr ptr ptr ptr)
 @ stub CoReactivateObject
@@ -156,7 +156,7 @@
 @ stdcall CoRevokeClassObject(long)
 @ stdcall CoRevokeInitializeSpy(int64)
 @ stdcall CoRevokeMallocSpy()
-@ stub CoSetCancelObject
+@ stdcall CoSetCancelObject(ptr)
 @ stdcall CoSetErrorInfo(long ptr) SetErrorInfo
 @ stdcall CoSetProxyBlanket(ptr long long ptr long long ptr long)
 @ stdcall CoSuspendClassObjects()
@@ -164,7 +164,7 @@
 @ stdcall CoTaskMemAlloc(long)
 @ stdcall CoTaskMemFree(ptr)
 @ stdcall CoTaskMemRealloc(ptr long)
-@ stub CoTestCancel
+@ stdcall CoTestCancel()
 @ stdcall CoTreatAsClass(ptr ptr)
 @ stdcall CoUninitialize()
 @ stub CoUnloadingWOW
@@ -174,7 +174,7 @@
 @ stub CoVrfGetThreadState
 @ stub CoVrfReleaseThreadState
 @ stdcall CoWaitForMultipleHandles(long long long ptr ptr)
-@ stub CoWaitForMultipleObjects
+@ stdcall CoWaitForMultipleObjects(long long long ptr ptr)
 @ stdcall CreateErrorInfo(ptr)
 @ stdcall CreateStreamOnHGlobal(ptr long ptr)
 @ stub DcomChannelSetHResult
@@ -313,12 +313,12 @@
 @ stdcall RoReportFailedDelegate(ptr ptr)
 @ stdcall RoReportUnhandledError(ptr)
 @ stub RoResolveRestrictedErrorInfoReference
-@ stub RoRevokeActivationFactories
+@ stdcall RoRevokeActivationFactories(ptr)
 @ stdcall RoSetErrorReportingFlags(long)
 @ stdcall RoTransformError(long long ptr)
 @ stdcall RoTransformErrorW(long long long ptr)
 @ stdcall RoUninitialize()
-@ stub RoUnregisterForApartmentShutdown
+@ stdcall RoUnregisterForApartmentShutdown(ptr)
 @ stub SetCleanupFlag
 @ stdcall SetErrorInfo(long ptr)
 @ stdcall SetRestrictedErrorInfo(ptr)
