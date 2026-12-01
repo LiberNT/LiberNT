@@ -83,7 +83,7 @@ typedef struct _MI_PFN_LIST
 {
     ULONG Head;
     ULONG Tail;
-    ULONG64 Count;
+    volatile LONG64 Count;
 } MI_PFN_LIST, *PMI_PFN_LIST;
 
 typedef struct MI_CACHE_ALIGNED _MI_PFN_SHARD

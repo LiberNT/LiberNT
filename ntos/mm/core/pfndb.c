@@ -121,7 +121,7 @@ MiPfnListInsert(
         List->Tail = Frame;
     }
 
-    List->Count++;
+    MI_ATOMIC_ADD64(&List->Count, 1);
     MI_SPIN_RELEASE(&Shard->Lock, OldIrql);
 }
 
@@ -161,7 +161,7 @@ MiPfnListRemove(
     else
         List->Tail = Entry->Blink;
 
-    List->Count--;
+    MI_ATOMIC_ADD64(&List->Count, -1);
     MI_ASSERT((List->Count == 0) == (List->Head == MI_FRAME_INVALID));
     MI_ASSERT((List->Count == 0) == (List->Tail == MI_FRAME_INVALID));
     Entry->State = MiPageTransition;
@@ -186,7 +186,7 @@ MiPfnListPop(
         ULONG Frame;
         KIRQL OldIrql;
 
-        if (MI_PEEK(Shard->List[State].Count) == 0)
+        if (MI_ATOMIC_READ64(&Shard->List[State].Count) == 0)
             continue;
 
         MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
@@ -446,7 +446,7 @@ MiPfnCacheRefillRotated(
             ULONG Limit = (Wanted - Count < MI_PFN_CACHE_RUN) ? Wanted : Count + MI_PFN_CACHE_RUN;
             KIRQL OldIrql;
 
-            if (MI_PEEK(List->Count) == 0)
+            if (MI_ATOMIC_READ64(&List->Count) == 0)
                 continue;
 
             MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
@@ -465,7 +465,7 @@ MiPfnCacheRefillRotated(
                 else
                     List->Tail = MI_FRAME_INVALID;
 
-                List->Count--;
+                MI_ATOMIC_ADD64(&List->Count, -1);
                 Entry->State = MiPageCached;
                 Entry->Flink = Entry->Blink = MI_FRAME_INVALID;
                 Run[Count++] = Frame;
@@ -509,7 +509,7 @@ MiPfnCacheRefill(
         PMI_PFN_LIST List = &Shard->List[State];
         KIRQL OldIrql;
 
-        if (MI_PEEK(List->Count) == 0)
+        if (MI_ATOMIC_READ64(&List->Count) == 0)
             continue;
 
         MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
@@ -528,7 +528,7 @@ MiPfnCacheRefill(
             else
                 List->Tail = MI_FRAME_INVALID;
 
-            List->Count--;
+            MI_ATOMIC_ADD64(&List->Count, -1);
             Entry->State = MiPageCached;
             Entry->Flink = Entry->Blink = MI_FRAME_INVALID;
             Frames[(*Depth)++] = Frame;
@@ -582,7 +582,7 @@ MiPfnCacheDrain(
             else
                 List->Tail = Candidate;
             List->Head = Candidate;
-            List->Count++;
+            MI_ATOMIC_ADD64(&List->Count, 1);
 
             Cache->Frame[Index - 1] = Cache->Frame[Cache->Depth - 1];
             Cache->Depth--;
@@ -611,7 +611,7 @@ MiPfnReclaimStandby(
         ULONG Candidate;
         PMI_PFN_SHARD Shard = &Db->Shard[Zone + ((StartShard + Attempt) & (MI_PFN_SHARDS - 1))];
 
-        if (MI_PEEK(Shard->List[MiPageStandby].Count) == 0)
+        if (MI_ATOMIC_READ64(&Shard->List[MiPageStandby].Count) == 0)
             continue;
 
         MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
@@ -651,8 +651,9 @@ MiPfnAboveFloor(
 
     for (i = 0; i < MI_PFN_SHARDS && Total <= Floor; i++)
     {
-        Total += MI_PEEK(Db->Shard[i].List[MiPageZeroed].Count) + MI_PEEK(Db->Shard[i].List[MiPageFree].Count) +
-                 MI_PEEK(Db->Shard[i].List[MiPageStandby].Count);
+        Total += MI_ATOMIC_READ64(&Db->Shard[i].List[MiPageZeroed].Count);
+        Total += MI_ATOMIC_READ64(&Db->Shard[i].List[MiPageFree].Count);
+        Total += MI_ATOMIC_READ64(&Db->Shard[i].List[MiPageStandby].Count);
     }
 
     return Total > Floor;
@@ -1148,7 +1149,7 @@ MiPfnZeroFreeRun(
     MI_ASSERT(MaximumPages != 0);
     if (MaximumPages > MI_PFN_ZERO_RUN)
         MaximumPages = MI_PFN_ZERO_RUN;
-    if (MI_PEEK(Free->Count) == 0)
+    if (MI_ATOMIC_READ64(&Free->Count) == 0)
         return 0;
 
     MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
@@ -1166,7 +1167,7 @@ MiPfnZeroFreeRun(
             Db->Pfn[Free->Tail].Flink = MI_FRAME_INVALID;
         else
             Free->Head = MI_FRAME_INVALID;
-        Free->Count--;
+        MI_ATOMIC_ADD64(&Free->Count, -1);
         Entry->State = MiPageTransition;
         Entry->Flink = Entry->Blink = MI_FRAME_INVALID;
         Frames[Count++] = Frame;
@@ -1201,7 +1202,7 @@ MiPfnZeroFreeRun(
         else
             Zeroed->Head = Frame;
         Zeroed->Tail = Frame;
-        Zeroed->Count++;
+        MI_ATOMIC_ADD64(&Zeroed->Count, 1);
     }
     MI_SPIN_RELEASE(&Shard->Lock, OldIrql);
     return Count;
@@ -1300,7 +1301,7 @@ MiPfnPurgeStandby(
 
     for (Shard = 0; Shard < MiPfnShardCount(Db); Shard++)
     {
-        ULONG64 Budget = MI_PEEK(Db->Shard[Shard].List[MiPageStandby].Count);
+        ULONG64 Budget = MI_ATOMIC_READ64(&Db->Shard[Shard].List[MiPageStandby].Count);
 
         while (Budget-- != 0)
         {
@@ -1702,7 +1703,7 @@ MiPfnDbCheck(
             const MI_PFN_LIST *List = &Db->Shard[s].List[l];
             ULONG Frame = List->Head;
             ULONG Previous = MI_FRAME_INVALID;
-            ULONG64 Walked = 0;
+            LONG64 Walked = 0;
 
             while (Frame != MI_FRAME_INVALID && Walked <= Db->FrameCount)
             {

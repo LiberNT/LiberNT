@@ -235,7 +235,7 @@ ExpKdbgExtVm(
     for (Shard = 0; Shard < MI_PFN_ZONES * MI_PFN_SHARDS; Shard++)
     {
         for (List = 0; List < MiPageListCount; List++)
-            Counts[List] += MiSystem.Pfn.Shard[Shard].List[List].Count;
+            Counts[List] += MI_ATOMIC_READ64(&MiSystem.Pfn.Shard[Shard].List[List].Count);
     }
 
     KdbpPrint("physical pages %lu frames %lu\n", (ULONG)MmNumberOfPhysicalPages, MiSystem.Pfn.FrameCount);
