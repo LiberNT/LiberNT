@@ -1732,9 +1732,8 @@ Return Value:
 
             ThisIoRun->TransferBuffer = CurrentUserBuffer;
             ThisIoRun->TransferMdl = Irp->MdlAddress;
-            ThisIoRun->TransferVirtualAddress = Add2Ptr( Irp->UserBuffer,
-                                                         CurrentUserBufferOffset,
-                                                         PVOID );
+            ThisIoRun->TransferVirtualAddress =
+                (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(ThisIoRun->TransferMdl) + CurrentUserBufferOffset);
         }
 
         //
@@ -2119,9 +2118,8 @@ Return Value:
 
                 ThisIoRun->TransferBuffer = CurrentUserBuffer;
                 ThisIoRun->TransferMdl = Irp->MdlAddress;
-                ThisIoRun->TransferVirtualAddress = Add2Ptr( Irp->UserBuffer,
-                                                             CurrentUserBufferOffset,
-                                                             PVOID);
+                ThisIoRun->TransferVirtualAddress =
+                    (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(ThisIoRun->TransferMdl) + CurrentUserBufferOffset);
 
             } else {
 
