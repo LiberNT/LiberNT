@@ -135,6 +135,17 @@ EtwpParseRecord(PETWP_TRACE Trace)
                 break;
             Trace->RawTime = System->SystemTime.QuadPart;
         }
+        else if (HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32 || HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER64)
+        {
+            PETW_EVENT_HEADER_RECORD Event = (PETW_EVENT_HEADER_RECORD)(Trace->Buffer + Trace->Offset);
+
+            if (Trace->Offset + sizeof(ETW_EVENT_HEADER_RECORD) > Trace->Used)
+                break;
+            Size = Event->Size;
+            if (Size < sizeof(ETW_EVENT_HEADER_RECORD) || Trace->Offset + Size > Trace->Used)
+                break;
+            Trace->RawTime = Event->TimeStamp.QuadPart;
+        }
         else if (HeaderType == TRACE_HEADER_TYPE_FULL_HEADER32 || HeaderType == TRACE_HEADER_TYPE_FULL_HEADER64)
         {
             PEVENT_TRACE_HEADER Event = (PEVENT_TRACE_HEADER)(Trace->Buffer + Trace->Offset);
@@ -194,6 +205,90 @@ EtwpConvertTime(PETWP_TRACE Trace, LONGLONG Raw)
 }
 
 static VOID
+EtwpDeliverEventRecord(PETWP_TRACE Trace)
+{
+    PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Trace->Buffer;
+    PETW_EVENT_HEADER_RECORD Source = (PETW_EVENT_HEADER_RECORD)Trace->Record;
+    EVENT_HEADER_EXTENDED_DATA_ITEM Items[8];
+    PETW_EVENT_EXTENDED_ITEM Item;
+    EVENT_RECORD Record;
+    EVENT_TRACE Event;
+    ULONG ItemCount = 0, Offset = sizeof(ETW_EVENT_HEADER_RECORD);
+    LONGLONG Time;
+
+    ASSERT(Trace->RecordSize >= sizeof(ETW_EVENT_HEADER_RECORD));
+    Time = EtwpConvertTime(Trace, Trace->RawTime);
+    Logfile->CurrentTime = Time;
+
+    if (Source->Flags & ETW_EVENT_FLAG_EXTENDED_INFO)
+    {
+        while (Offset + sizeof(ETW_EVENT_EXTENDED_ITEM) <= Trace->RecordSize && ItemCount < ARRAYSIZE(Items))
+        {
+            Item = (PETW_EVENT_EXTENDED_ITEM)(Trace->Record + Offset);
+            if (Item->Size < sizeof(*Item) + Item->DataSize || Offset + Item->Size > Trace->RecordSize)
+                break;
+            RtlZeroMemory(&Items[ItemCount], sizeof(Items[ItemCount]));
+            Items[ItemCount].ExtType = Item->ExtType;
+            Items[ItemCount].Linkage = Item->Linkage & 1;
+            Items[ItemCount].DataSize = Item->DataSize;
+            Items[ItemCount].DataPtr = (ULONG_PTR)(Item + 1);
+            ItemCount++;
+            Offset += Item->Size;
+            if (!(Item->Linkage & 1))
+                break;
+        }
+    }
+
+    if (Logfile->ProcessTraceMode & PROCESS_TRACE_MODE_EVENT_RECORD)
+    {
+        if (!Logfile->EventRecordCallback)
+            return;
+
+        RtlZeroMemory(&Record, sizeof(Record));
+        Record.EventHeader.Size = Source->Size;
+        Record.EventHeader.HeaderType = 0;
+        Record.EventHeader.Flags = Source->Flags |
+            ((Trace->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32) ? EVENT_HEADER_FLAG_32_BIT_HEADER : EVENT_HEADER_FLAG_64_BIT_HEADER);
+        if (Buffer->BufferFlag & ETW_BUFFER_FLAG_PROC_INDEX)
+            Record.EventHeader.Flags |= EVENT_HEADER_FLAG_PROCESSOR_INDEX;
+        Record.EventHeader.EventProperty = Source->EventProperty;
+        Record.EventHeader.ThreadId = Source->ThreadId;
+        Record.EventHeader.ProcessId = Source->ProcessId;
+        Record.EventHeader.TimeStamp.QuadPart = Time;
+        Record.EventHeader.ProviderId = Source->ProviderId;
+        RtlCopyMemory(&Record.EventHeader.EventDescriptor, &Source->Descriptor, sizeof(Record.EventHeader.EventDescriptor));
+        Record.EventHeader.ActivityId = Source->ActivityId;
+        Record.BufferContext = Buffer->ClientContext;
+        Record.ExtendedDataCount = (USHORT)ItemCount;
+        Record.ExtendedData = ItemCount ? Items : NULL;
+        Record.UserDataLength = (USHORT)(Trace->RecordSize - Offset);
+        Record.UserData = Record.UserDataLength ? Trace->Record + Offset : NULL;
+        Record.UserContext = Logfile->Context;
+        Logfile->EventRecordCallback(&Record);
+        return;
+    }
+
+    RtlZeroMemory(&Event, sizeof(Event));
+    Event.Header.Size = (USHORT)Trace->RecordSize;
+    Event.Header.HeaderType = Trace->HeaderType;
+    Event.Header.MarkerFlags = (UCHAR)((TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24);
+    Event.Header.Class.Type = Source->Descriptor.Opcode;
+    Event.Header.Class.Level = Source->Descriptor.Level;
+    Event.Header.Class.Version = Source->Descriptor.Version;
+    Event.Header.ThreadId = Source->ThreadId;
+    Event.Header.ProcessId = Source->ProcessId;
+    Event.Header.TimeStamp.QuadPart = Time;
+    Event.Header.Guid = Source->ProviderId;
+    Event.MofLength = Trace->RecordSize - Offset;
+    Event.MofData = Event.MofLength ? Trace->Record + Offset : NULL;
+    Event.BufferContext = Buffer->ClientContext;
+    Logfile->CurrentEvent = Event;
+    if (Logfile->EventCallback)
+        Logfile->EventCallback(&Event);
+}
+
+static VOID
 EtwpDeliverRecord(PETWP_TRACE Trace)
 {
     PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
@@ -205,6 +300,12 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
     USHORT Version;
     ULONG ThreadId, ProcessId, KernelTime, UserTime, HeaderSize;
     LONGLONG Time;
+
+    if (Trace->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32 || Trace->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER64)
+    {
+        EtwpDeliverEventRecord(Trace);
+        return;
+    }
 
     if (Trace->HeaderType == TRACE_HEADER_TYPE_SYSTEM32 || Trace->HeaderType == TRACE_HEADER_TYPE_SYSTEM64)
     {

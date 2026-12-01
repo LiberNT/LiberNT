@@ -73,36 +73,63 @@ VOID
 EtwpApplyRegistrationState(
     _Inout_ PETWP_REGISTRATION Registration,
     _In_ ULONG ControlCode,
-    _In_ const ETW_REGISTRATION_STATE *Enable)
+    _In_ const ETW_SESSION_ENABLE *Session)
 {
     PETW_REGISTRATION_STATE State = &Registration->State;
+    PETW_ENABLE_NOTIFICATION Notification;
+    ULONG Index;
+
+    ASSERT(State->SessionCount <= ETW_MAX_SESSIONS_PER_PROVIDER);
+    ASSERT(State->NotificationCount <= ETW_MAX_REGISTRATION_NOTIFICATIONS);
+
+    for (Index = 0; Index < State->SessionCount; Index++)
+    {
+        if (State->Sessions[Index].LoggerId == Session->LoggerId)
+            break;
+    }
 
     if (ControlCode == EVENT_CONTROL_CODE_ENABLE_PROVIDER)
     {
-        State->Enabled = TRUE;
-        State->LoggerId = Enable->LoggerId;
-        State->Level = Enable->Level;
-        State->MatchAnyKeyword = Enable->MatchAnyKeyword;
-        State->MatchAllKeyword = Enable->MatchAllKeyword;
-        State->Sequence++;
+        if (Index == State->SessionCount)
+        {
+            if (State->SessionCount == ETW_MAX_SESSIONS_PER_PROVIDER)
+                return;
+            State->SessionCount++;
+        }
+        State->Sessions[Index] = *Session;
     }
     else if (ControlCode == EVENT_CONTROL_CODE_DISABLE_PROVIDER)
     {
-        if (!State->Enabled || State->LoggerId != Enable->LoggerId)
+        if (Index == State->SessionCount)
             return;
-        State->Enabled = FALSE;
-        State->Level = 0;
-        State->MatchAnyKeyword = 0;
-        State->MatchAllKeyword = 0;
-        State->Sequence++;
+        State->Sessions[Index] = State->Sessions[State->SessionCount - 1];
+        RtlZeroMemory(&State->Sessions[State->SessionCount - 1], sizeof(State->Sessions[0]));
+        State->SessionCount--;
+        if (State->SessionCount != 0)
+            ControlCode = EVENT_CONTROL_CODE_ENABLE_PROVIDER;
     }
     else
     {
         ASSERT(ControlCode == EVENT_CONTROL_CODE_CAPTURE_STATE);
-        if (!State->Enabled || State->LoggerId != Enable->LoggerId)
+        if (Index == State->SessionCount)
             return;
-        State->CaptureSequence++;
     }
+
+    RtlZeroMemory(&State->Combined, sizeof(State->Combined));
+    for (Index = 0; Index < State->SessionCount; Index++)
+        EtwCombineSessionFilter(&State->Combined, &State->Sessions[Index], Index == 0);
+
+    if (State->NotificationCount == ETW_MAX_REGISTRATION_NOTIFICATIONS)
+    {
+        RtlMoveMemory(&State->Notifications[0], &State->Notifications[1],
+                      (ETW_MAX_REGISTRATION_NOTIFICATIONS - 1) * sizeof(State->Notifications[0]));
+        State->NotificationCount--;
+    }
+    Notification = &State->Notifications[State->NotificationCount++];
+    Notification->ControlCode = ControlCode;
+    Notification->Reserved = 0;
+    Notification->Session = State->Combined;
+    Notification->Session.LoggerId = Session->LoggerId;
     KeSetEvent(&Registration->Event, IO_NO_INCREMENT, FALSE);
 }
 
@@ -110,7 +137,7 @@ VOID
 EtwpNotifyRegistrations(
     _In_ LPCGUID Guid,
     _In_ ULONG ControlCode,
-    _In_ const ETW_REGISTRATION_STATE *Enable)
+    _In_ const ETW_SESSION_ENABLE *Session)
 {
     PETWP_REGISTRATION Registration;
     PLIST_ENTRY Entry;
@@ -123,7 +150,7 @@ EtwpNotifyRegistrations(
     {
         Registration = CONTAINING_RECORD(Entry, ETWP_REGISTRATION, Link);
         if (IsEqualGUID(&Registration->Guid, Guid))
-            EtwpApplyRegistrationState(Registration, ControlCode, Enable);
+            EtwpApplyRegistrationState(Registration, ControlCode, Session);
     }
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
@@ -139,8 +166,9 @@ EtwpRegisterGuid(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     ETW_REGISTER_GUID_INFO Info;
-    ETW_REGISTRATION_STATE Enable;
+    ETW_SESSION_ENABLE Sessions[ETW_MAX_SESSIONS_PER_PROVIDER];
     PETWP_REGISTRATION Registration;
+    ULONG SessionCount, Index;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -191,11 +219,14 @@ EtwpRegisterGuid(
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
 
-    if (EtwpLookupEnable(&Info.Guid, &Enable))
+    SessionCount = EtwpLookupEnables(&Info.Guid, Sessions, ETW_MAX_SESSIONS_PER_PROVIDER);
+    ASSERT(SessionCount <= ETW_MAX_SESSIONS_PER_PROVIDER);
+    if (SessionCount != 0)
     {
         KeEnterCriticalRegion();
         ExAcquirePushLockExclusive(&EtwpRegistrationLock);
-        EtwpApplyRegistrationState(Registration, EVENT_CONTROL_CODE_ENABLE_PROVIDER, &Enable);
+        for (Index = 0; Index < SessionCount; Index++)
+            EtwpApplyRegistrationState(Registration, EVENT_CONTROL_CODE_ENABLE_PROVIDER, &Sessions[Index]);
         ExReleasePushLockExclusive(&EtwpRegistrationLock);
         KeLeaveCriticalRegion();
     }
@@ -299,9 +330,10 @@ EtwpQueryRegistrationState(
         return Status;
 
     KeEnterCriticalRegion();
-    ExAcquirePushLockShared(&EtwpRegistrationLock);
+    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
     State = Registration->State;
-    ExReleasePushLockShared(&EtwpRegistrationLock);
+    Registration->State.NotificationCount = 0;
+    ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
     ObDereferenceObject(Registration);
 

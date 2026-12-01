@@ -20,7 +20,7 @@ typedef struct _ETWP_ENABLE_ENTRY
 {
     LIST_ENTRY Link;
     GUID ProviderId;
-    ETW_REGISTRATION_STATE State;
+    ETW_SESSION_ENABLE Session;
 } ETWP_ENABLE_ENTRY, *PETWP_ENABLE_ENTRY;
 
 typedef struct _ETWP_PERIODIC_CAPTURE
@@ -51,46 +51,50 @@ static
 PETWP_ENABLE_ENTRY
 EtwpFindEnable(
     _In_ LPCGUID ProviderId,
-    _In_ ULONG LoggerId)
+    _In_ ULONG LoggerId,
+    _Out_opt_ PULONG SessionCount)
 {
-    PETWP_ENABLE_ENTRY Enable;
+    PETWP_ENABLE_ENTRY Enable, Found = NULL;
     PLIST_ENTRY Entry;
+    ULONG Count = 0;
 
     for (Entry = EtwpEnableList.Flink; Entry != &EtwpEnableList; Entry = Entry->Flink)
     {
         Enable = CONTAINING_RECORD(Entry, ETWP_ENABLE_ENTRY, Link);
-        if (Enable->State.LoggerId == LoggerId && IsEqualGUID(&Enable->ProviderId, ProviderId))
-            return Enable;
+        if (!IsEqualGUID(&Enable->ProviderId, ProviderId))
+            continue;
+        Count++;
+        if (Enable->Session.LoggerId == LoggerId)
+            Found = Enable;
     }
-    return NULL;
+    if (SessionCount)
+        *SessionCount = Count;
+    return Found;
 }
 
-BOOLEAN
-EtwpLookupEnable(
+ULONG
+EtwpLookupEnables(
     _In_ LPCGUID ProviderId,
-    _Out_ PETW_REGISTRATION_STATE State)
+    _Out_writes_to_(Capacity, return) PETW_SESSION_ENABLE Sessions,
+    _In_ ULONG Capacity)
 {
     PETWP_ENABLE_ENTRY Enable;
     PLIST_ENTRY Entry;
-    BOOLEAN Found = FALSE;
+    ULONG Count = 0;
 
     PAGED_CODE();
 
     KeEnterCriticalRegion();
     ExAcquirePushLockShared(&EtwpEnableLock);
-    for (Entry = EtwpEnableList.Flink; Entry != &EtwpEnableList; Entry = Entry->Flink)
+    for (Entry = EtwpEnableList.Flink; Entry != &EtwpEnableList && Count < Capacity; Entry = Entry->Flink)
     {
         Enable = CONTAINING_RECORD(Entry, ETWP_ENABLE_ENTRY, Link);
         if (IsEqualGUID(&Enable->ProviderId, ProviderId))
-        {
-            *State = Enable->State;
-            Found = TRUE;
-            break;
-        }
+            Sessions[Count++] = Enable->Session;
     }
     ExReleasePushLockShared(&EtwpEnableLock);
     KeLeaveCriticalRegion();
-    return Found;
+    return Count;
 }
 
 static
@@ -98,13 +102,13 @@ VOID
 EtwpDeliverControl(
     _In_ LPCGUID ProviderId,
     _In_ ULONG ControlCode,
-    _In_ const ETW_REGISTRATION_STATE *State)
+    _In_ const ETW_SESSION_ENABLE *Session)
 {
     PAGED_CODE();
 
-    EtwpEnableProvider(ProviderId, NULL, ControlCode, State->LoggerId, State->Level,
-                       State->MatchAnyKeyword, State->MatchAllKeyword, NULL);
-    EtwpNotifyRegistrations(ProviderId, ControlCode, State);
+    EtwpEnableProvider(ProviderId, NULL, ControlCode, Session->LoggerId, Session->Level,
+                       Session->MatchAnyKeyword, Session->MatchAllKeyword, NULL);
+    EtwpNotifyRegistrations(ProviderId, ControlCode, Session);
 }
 
 static
@@ -112,15 +116,15 @@ BOOLEAN
 EtwpIsEnabledInLogger(
     _In_ LPCGUID ProviderId,
     _In_ ULONG LoggerId,
-    _Out_ PETW_REGISTRATION_STATE State)
+    _Out_ PETW_SESSION_ENABLE Session)
 {
     PETWP_ENABLE_ENTRY Enable;
 
     KeEnterCriticalRegion();
     ExAcquirePushLockShared(&EtwpEnableLock);
-    Enable = EtwpFindEnable(ProviderId, LoggerId);
+    Enable = EtwpFindEnable(ProviderId, LoggerId, NULL);
     if (Enable)
-        *State = Enable->State;
+        *Session = Enable->Session;
     ExReleasePushLockShared(&EtwpEnableLock);
     KeLeaveCriticalRegion();
     return Enable != NULL;
@@ -133,10 +137,10 @@ EtwpEnableGuid(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     ETW_ENABLE_GUID_INFO Info;
-    ETW_REGISTRATION_STATE State;
+    ETW_SESSION_ENABLE Session;
     PETWP_ENABLE_ENTRY Enable, NewEnable = NULL;
-    NTSTATUS Status;
-    ULONG LoggerId;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG LoggerId, SessionCount;
 
     PAGED_CODE();
 
@@ -169,11 +173,11 @@ EtwpEnableGuid(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    RtlZeroMemory(&State, sizeof(State));
-    State.LoggerId = LoggerId;
-    State.Level = Info.Level;
-    State.MatchAnyKeyword = Info.MatchAnyKeyword;
-    State.MatchAllKeyword = Info.MatchAllKeyword;
+    RtlZeroMemory(&Session, sizeof(Session));
+    Session.LoggerId = LoggerId;
+    Session.Level = Info.Level;
+    Session.MatchAnyKeyword = Info.MatchAnyKeyword;
+    Session.MatchAllKeyword = Info.MatchAllKeyword;
 
     if (Info.ControlCode == EVENT_CONTROL_CODE_ENABLE_PROVIDER)
     {
@@ -181,18 +185,22 @@ EtwpEnableGuid(
         if (!NewEnable)
             return STATUS_INSUFFICIENT_RESOURCES;
         NewEnable->ProviderId = Info.ProviderId;
-        NewEnable->State = State;
-        NewEnable->State.Enabled = TRUE;
+        NewEnable->Session = Session;
     }
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&EtwpEnableLock);
-    Enable = EtwpFindEnable(&Info.ProviderId, LoggerId);
+    Enable = EtwpFindEnable(&Info.ProviderId, LoggerId, &SessionCount);
+    ASSERT(SessionCount <= ETW_MAX_SESSIONS_PER_PROVIDER);
     if (Info.ControlCode == EVENT_CONTROL_CODE_ENABLE_PROVIDER)
     {
         if (Enable)
         {
-            Enable->State = NewEnable->State;
+            Enable->Session = Session;
+        }
+        else if (SessionCount == ETW_MAX_SESSIONS_PER_PROVIDER)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
         }
         else
         {
@@ -206,20 +214,21 @@ EtwpEnableGuid(
     }
     else if (Info.ControlCode == EVENT_CONTROL_CODE_CAPTURE_STATE && Enable)
     {
-        State = Enable->State;
+        Session = Enable->Session;
     }
     ExReleasePushLockExclusive(&EtwpEnableLock);
     KeLeaveCriticalRegion();
 
     if (NewEnable)
         ExFreePoolWithTag(NewEnable, ETWP_ENABLE_TAG);
+    if (!NT_SUCCESS(Status))
+        return Status;
     if (Info.ControlCode == EVENT_CONTROL_CODE_DISABLE_PROVIDER && Enable)
         ExFreePoolWithTag(Enable, ETWP_ENABLE_TAG);
-    if (Info.ControlCode == EVENT_CONTROL_CODE_CAPTURE_STATE && !Enable)
+    if (Info.ControlCode != EVENT_CONTROL_CODE_ENABLE_PROVIDER && !Enable)
         return STATUS_SUCCESS;
 
-    /* FIXME: a provider enabled by several sessions writes its events to the session that enabled it last */
-    EtwpDeliverControl(&Info.ProviderId, Info.ControlCode, &State);
+    EtwpDeliverControl(&Info.ProviderId, Info.ControlCode, &Session);
     return STATUS_SUCCESS;
 }
 
@@ -230,7 +239,7 @@ EtwpPeriodicCaptureWorker(
     _In_ PVOID Context)
 {
     PETWP_PERIODIC_CAPTURE Capture = Context;
-    ETW_REGISTRATION_STATE State;
+    ETW_SESSION_ENABLE Session;
     ULONG Index;
 
     PAGED_CODE();
@@ -239,8 +248,8 @@ EtwpPeriodicCaptureWorker(
 
     for (Index = 0; Index < Capture->ProviderCount; Index++)
     {
-        if (EtwpIsEnabledInLogger(&Capture->Providers[Index], Capture->LoggerId, &State))
-            EtwpDeliverControl(&Capture->Providers[Index], EVENT_CONTROL_CODE_CAPTURE_STATE, &State);
+        if (EtwpIsEnabledInLogger(&Capture->Providers[Index], Capture->LoggerId, &Session))
+            EtwpDeliverControl(&Capture->Providers[Index], EVENT_CONTROL_CODE_CAPTURE_STATE, &Session);
     }
 
     InterlockedExchange(&Capture->WorkQueued, 0);
@@ -393,7 +402,7 @@ EtwpLoggerStopped(
     {
         Next = Entry->Flink;
         Enable = CONTAINING_RECORD(Entry, ETWP_ENABLE_ENTRY, Link);
-        if (Enable->State.LoggerId == LoggerId)
+        if (Enable->Session.LoggerId == LoggerId)
         {
             RemoveEntryList(&Enable->Link);
             InsertTailList(&Removed, &Enable->Link);
@@ -405,7 +414,7 @@ EtwpLoggerStopped(
     while (!IsListEmpty(&Removed))
     {
         Enable = CONTAINING_RECORD(RemoveHeadList(&Removed), ETWP_ENABLE_ENTRY, Link);
-        EtwpDeliverControl(&Enable->ProviderId, EVENT_CONTROL_CODE_DISABLE_PROVIDER, &Enable->State);
+        EtwpDeliverControl(&Enable->ProviderId, EVENT_CONTROL_CODE_DISABLE_PROVIDER, &Enable->Session);
         ExFreePoolWithTag(Enable, ETWP_ENABLE_TAG);
     }
 }
