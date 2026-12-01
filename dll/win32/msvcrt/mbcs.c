@@ -2838,11 +2838,11 @@ errno_t CDECL _mbsnbset_s(unsigned char* str, size_t size, unsigned int c, size_
 unsigned char* CDECL _mbsnset_l(unsigned char* str, unsigned int c, size_t len, _locale_t locale)
 {
     unsigned char *ret = str;
+    unsigned char highval;
+    unsigned char lowval;
     pthreadmbcinfo mbcinfo;
 
-    if (!len)
-        return ret;
-    if (!MSVCRT_CHECK_PMT(str))
+    if (!MSVCRT_CHECK_PMT(str != NULL || len == 0))
         return NULL;
 
     if (locale)
@@ -2853,15 +2853,26 @@ unsigned char* CDECL _mbsnset_l(unsigned char* str, unsigned int c, size_t len, 
     if (!mbcinfo->ismbcodepage || c < 256)
         return u__strnset(str, c, len); /* ASCII CP or SB char */
 
-    c &= 0xffff; /* Strip high bits */
-
-    while (str[0] && str[1] && len--)
+    highval = c >> 8;
+    lowval = c & 0xff;
+    if (!lowval)
     {
-        *str++ = c >> 8;
-        *str++ = c & 0xff;
+        errno = EINVAL;
+        highval = ' ';
+        lowval = ' ';
     }
-    if (len && str[0])
-        str[0] = '\0'; /* FIXME: OK to shorten? */
+
+    while (len-- && str[0])
+    {
+        *str++ = highval;
+        if (str[0])
+            *str++ = lowval;
+        else
+        {
+            str[-1] = ' ';
+            break;
+        }
+    }
 
     return ret;
 }
