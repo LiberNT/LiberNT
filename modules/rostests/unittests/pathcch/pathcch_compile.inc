@@ -148,6 +148,16 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = PathCchAddExtension(szPathOut, _countof(szPathOut), L".txt");
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, szCanonPath);
+
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\notes");
+    ok_hr(hr, S_OK);
+    hr = PathCchAddExtension(szPathOut, _countof(szPathOut), L".txt");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\notes.txt");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath1);
     ok_hr(hr, S_OK);
     hr = PathCchAppend(szPathOut, _countof(szPathOut), szExtraPath2);
