@@ -34,6 +34,7 @@ list(APPEND SOURCE
     SHGetFileDescription.c
     SHGetRestriction.c
     SHInvokeCommandsOnContextMenu.cpp
+    PathSkipRootW.c
     SHLoadIndirectString.c
     SHLoadRegUIString.c
     SHPropertyBag.cpp

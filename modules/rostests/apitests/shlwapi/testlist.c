@@ -30,6 +30,7 @@ extern void func_SHAreIconsEqual(void);
 extern void func_SHGetFileDescription(void);
 extern void func_SHGetRestriction(void);
 extern void func_SHInvokeCommandsOnContextMenu(void);
+extern void func_PathSkipRootW(void);
 extern void func_SHLoadIndirectString(void);
 extern void func_SHLoadRegUIString(void);
 extern void func_SHPropertyBag(void);
@@ -69,6 +70,7 @@ const struct test winetest_testlist[] =
     { "SHGetFileDescription", func_SHGetFileDescription },
     { "SHGetRestriction", func_SHGetRestriction },
     { "SHInvokeCommandsOnContextMenu", func_SHInvokeCommandsOnContextMenu },
+    { "PathSkipRootW", func_PathSkipRootW },
     { "SHLoadIndirectString", func_SHLoadIndirectString },
     { "SHLoadRegUIString", func_SHLoadRegUIString },
     { "SHPropertyBag", func_SHPropertyBag },
