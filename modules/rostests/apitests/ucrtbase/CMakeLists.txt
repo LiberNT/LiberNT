@@ -71,6 +71,7 @@ list(APPEND SOURCE
     ../crt/log2.c
     c32rtomb.c
     pow_special.c
+    _wcsxfrm_l.c
     mkgmtime64.c
     ../crt/ldexp.c
     gmtime32.c

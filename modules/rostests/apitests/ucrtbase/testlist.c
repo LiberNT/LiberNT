@@ -58,6 +58,7 @@ extern void func_wmemcpy_s(void);
 extern void func_log2(void);
 extern void func_c32rtomb(void);
 extern void func_pow_special(void);
+extern void func__wcsxfrm_l(void);
 extern void func_mkgmtime64(void);
 extern void func_log2_special_values(void);
 extern void func_ldexp(void);
@@ -194,6 +195,7 @@ const struct test winetest_testlist[] =
     { "log2", func_log2 },
     { "c32rtomb", func_c32rtomb },
     { "pow_special", func_pow_special },
+    { "_wcsxfrm_l", func__wcsxfrm_l },
     { "mkgmtime64", func_mkgmtime64 },
     { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },
