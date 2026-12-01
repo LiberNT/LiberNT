@@ -52,6 +52,7 @@ list(APPEND SOURCE
     ../crt/exp.c
     wcsrtombs_s.c
     exp2_range.c
+    mbrtoc16.c
     hypot.c
     mbrlen.c
     hypotf_range.c

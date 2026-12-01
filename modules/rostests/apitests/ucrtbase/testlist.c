@@ -42,6 +42,7 @@ extern void func_wmemmove_s(void);
 extern void func_exp(void);
 extern void func_wcsrtombs_s(void);
 extern void func_exp2_range(void);
+extern void func_mbrtoc16(void);
 extern void func_hypot(void);
 extern void func_mbrlen(void);
 extern void func_hypotf_range(void);
@@ -146,6 +147,7 @@ const struct test winetest_testlist[] =
     { "exp", func_exp },
     { "wcsrtombs_s", func_wcsrtombs_s },
     { "exp2_range", func_exp2_range },
+    { "mbrtoc16", func_mbrtoc16 },
     { "hypot", func_hypot },
     { "mbrlen", func_mbrlen },
     { "hypotf_range", func_hypotf_range },
