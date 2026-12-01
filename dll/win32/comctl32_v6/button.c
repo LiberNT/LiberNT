@@ -717,7 +717,12 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
     case WM_SETTEXT:
     {
         /* Clear an old text here as Windows does */
+#ifdef __REACTOS__
+        /* Nothing paints a BS_PUSHBOX button again, so nothing is cleared for it */
+        if (IsWindowVisible(hWnd) && btn_type != BS_PUSHBOX)
+#else
         if (IsWindowVisible(hWnd))
+#endif
         {
             HDC hdc = GetDC(hWnd);
             HBRUSH hbrush;
