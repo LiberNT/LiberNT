@@ -212,6 +212,16 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"C:\\");
 
+    hr = PathCchStripToRoot(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, L"C:\\");
+
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"\\\\node\\team\\notes.txt");
+    ok_hr(hr, S_OK);
+    hr = PathCchStripToRoot(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\node\\team");
+
 #ifdef __cplusplus // Won't compile in C; is OK in C++
     psz = NULL;
     res = PathIsUNCEx(const_cast<PWSTR>(szCanonPath), &psz);
