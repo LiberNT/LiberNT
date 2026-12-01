@@ -558,12 +558,15 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
    }
 
    // Make sure the page size is valid
-   MaxPage = abs(Info->nMax - Info->nMin) + 1;
+   MaxPage = (UINT)Info->nMax - (UINT)Info->nMin;
+   if ((int)MaxPage < 0)
+      MaxPage = 0U - MaxPage;
+   MaxPage++;
    if (Info->nPage > MaxPage)
       pSBData->page = Info->nPage = MaxPage;
 
    // Make sure the pos is inside the range
-   MaxPos = Info->nMax + 1 - (int)max(Info->nPage, 1);
+   MaxPos = (int)((UINT)Info->nMax + 1U - max(Info->nPage, 1U));
    ASSERT(MaxPos >= Info->nMin);
    if (Info->nPos < Info->nMin)
       pSBData->pos = Info->nPos = Info->nMin;
@@ -578,7 +581,7 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
    if (lpsi->fMask & (SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL))
    {
       new_flags = SBINFO_GETFLAGS(Window->pSBInfo, nBar);
-      if (Info->nMin + (int)max(Info->nPage, 1) > Info->nMax)
+      if ((int)((UINT)Info->nMin + max(Info->nPage, 1U)) > Info->nMax)
       {
          // Hide or disable scrollbar
          if (lpsi->fMask & SIF_DISABLENOSCROLL)

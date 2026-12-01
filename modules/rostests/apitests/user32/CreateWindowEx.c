@@ -1126,8 +1126,77 @@ static void Test_Messages_MDI_Child(void)
 }
 
 
+static void Test_Extents(void)
+{
+    static const struct
+    {
+        int x, y, cx, cy;
+        RECT rcChild;
+        RECT rcPopup;
+    } tests[] =
+    {
+        { 10, 10, 100, 100, { 110, 210, 210, 310 }, { 10, 10, 110, 110 } },
+        { 10, 10, -10, -10, { 110, 210, 110, 210 }, { 10, 10, 10, 10 } },
+        { -20, -20, -10, -10, { 80, 180, 80, 180 }, { -20, -20, -20, -20 } },
+        { 10, 10, 100, INT_MAX, { 110, 210, 210, 65745 }, { 10, 10, 110, 65545 } },
+        { 20, 10, INT_MAX, INT_MAX, { 120, 210, 65655, 65745 }, { 20, 10, 65555, 65545 } },
+        { 32767, 32767, 10, 10, { 32767, 32767, 32777, 32777 }, { 32767, 32767, 32777, 32777 } },
+        { 40000, 100000, 10, 10, { 32767, 32767, 32777, 32777 }, { 32767, 32767, 32777, 32777 } },
+        { 32768, 32768, 10, 10, { 100, 200, 110, 210 }, { 0, 0, 10, 10 } },
+        { -32768, -32768, 10, 10, { -32668, -32568, -32658, -32558 }, { -32768, -32768, -32758, -32758 } },
+        { -32769, -32769, 10, 10, { -32669, -32569, -32659, -32559 }, { -32768, -32768, -32758, -32758 } },
+        { -40000, -100000, 10, 10, { -32768, -32768, -32758, -32758 }, { -32768, -32768, -32758, -32758 } },
+        { INT_MIN + 1, INT_MIN + 1, 10, 10, { -32768, -32768, -32758, -32758 }, { -32768, -32768, -32758, -32758 } },
+        { INT_MAX - 1, INT_MAX - 1, 10, 10, { -32768, -32768, -32758, -32758 }, { 32767, 32767, 32777, 32777 } },
+        { 5, 5, 65535, 65535, { 105, 205, 65640, 65740 }, { 5, 5, 65540, 65540 } },
+        { 5, 5, 65536, 65536, { 105, 205, 65640, 65740 }, { 5, 5, 65540, 65540 } },
+        { 5, 5, 70000, 100000, { 105, 205, 65640, 65740 }, { 5, 5, 65540, 65540 } },
+        { 5, 5, 32767, 32768, { 105, 205, 32872, 32973 }, { 5, 5, 32772, 32773 } },
+        { 5, 5, INT_MAX, 1, { 105, 205, 65640, 206 }, { 5, 5, 65540, 6 } },
+        { 5, 5, -1, 1, { 105, 205, 105, 206 }, { 5, 5, 5, 6 } },
+        { 30000, 30000, 60000, 60000, { 30100, 30200, 90100, 90200 }, { 30000, 30000, 90000, 90000 } },
+        { -30000, -30000, 60000, 60000, { -29900, -29800, 30100, 30200 }, { -30000, -30000, 30000, 30000 } },
+    };
+    HWND hwndParent, hwnd;
+    RECT rc;
+    UINT i;
+
+    hwndParent = CreateWindowExW(0, L"static", NULL, WS_POPUP, 100, 200, 300, 300, NULL, NULL, NULL, NULL);
+    ok(hwndParent != NULL, "CreateWindowExW failed\n");
+    if (hwndParent == NULL)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        hwnd = CreateWindowExW(0, L"static", NULL, WS_CHILD, tests[i].x, tests[i].y, tests[i].cx, tests[i].cy,
+                               hwndParent, NULL, NULL, NULL);
+        ok(hwnd != NULL, "%u: child was not created\n", i);
+        if (hwnd != NULL)
+        {
+            GetWindowRect(hwnd, &rc);
+            ok(EqualRect(&rc, &tests[i].rcChild), "%u: child rect is %s, expected %s\n",
+               i, wine_dbgstr_rect(&rc), wine_dbgstr_rect(&tests[i].rcChild));
+            DestroyWindow(hwnd);
+        }
+
+        hwnd = CreateWindowExW(0, L"static", NULL, WS_POPUP, tests[i].x, tests[i].y, tests[i].cx, tests[i].cy,
+                               NULL, NULL, NULL, NULL);
+        ok(hwnd != NULL, "%u: popup was not created\n", i);
+        if (hwnd != NULL)
+        {
+            GetWindowRect(hwnd, &rc);
+            ok(EqualRect(&rc, &tests[i].rcPopup), "%u: popup rect is %s, expected %s\n",
+               i, wine_dbgstr_rect(&rc), wine_dbgstr_rect(&tests[i].rcPopup));
+            DestroyWindow(hwnd);
+        }
+    }
+
+    DestroyWindow(hwndParent);
+}
+
 START_TEST(CreateWindowEx)
 {
+    Test_Extents();
     Test_Params();
     Test_Messages();
     Test_Messages_Child();
