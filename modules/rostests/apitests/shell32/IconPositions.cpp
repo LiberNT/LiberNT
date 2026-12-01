@@ -759,7 +759,7 @@ static void TestDesktopFolderNotifications(void)
 {
     CComPtr<IFolderView2> view;
     CComPtr<IShellFolder> desktop;
-    WCHAR path[MAX_PATH], dir[MAX_PATH], name[80], guid[40];
+    WCHAR path[MAX_PATH], renamedPath[MAX_PATH], dir[MAX_PATH], name[80], renamedName[80], guid[40];
     if (!OpenOrdinaryDesktop(view, desktop, dir))
         return;
 
@@ -767,7 +767,9 @@ static void TestDesktopFolderNotifications(void)
     HRESULT hr = CoCreateGuid(&id);
     BOOL named = SUCCEEDED(hr) && StringFromGUID2(id, guid, _countof(guid)) &&
                  SUCCEEDED(StringCchPrintfW(name, _countof(name), L"notify-%s", guid)) &&
-                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%s\\%s", dir, name));
+                 SUCCEEDED(StringCchPrintfW(renamedName, _countof(renamedName), L"%s-renamed", name)) &&
+                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%s\\%s", dir, name)) &&
+                 SUCCEEDED(StringCchPrintfW(renamedPath, _countof(renamedPath), L"%s\\%s", dir, renamedName));
     ok(named, "Could not construct a unique Desktop folder path\n");
     if (!named)
         return;
@@ -786,18 +788,35 @@ static void TestDesktopFolderNotifications(void)
         return;
     }
 
-    ok(WaitDesktopFolder(view, desktop, name, TRUE), "New folder did not appear in the live Desktop view\n");
+    BOOL appeared = WaitDesktopFolder(view, desktop, name, TRUE);
+    ok(appeared, "New folder did not appear in the live Desktop view\n");
+    BOOL renamed = FALSE;
+    if (appeared)
+    {
+        renamed = MoveFileW(path, renamedPath);
+        ok(renamed, "MoveFileW failed to rename the empty folder: %lu\n", GetLastError());
+        if (renamed)
+        {
+            DWORD attributes = GetFileAttributesW(path);
+            DWORD error = GetLastError();
+            ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+               "Old folder path remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
+            ok(WaitDesktopRename(view, desktop, name, renamedName, FALSE, TRUE),
+               "Live Desktop view did not show the folder under its new name\n");
+        }
+    }
     FILE_DISPOSITION_INFO disposition = { TRUE };
     BOOL removed = SetFileInformationByHandle(folder, FileDispositionInfo, &disposition, sizeof(disposition));
     ok(removed, "Could not mark the new folder for deletion: %lu\n", GetLastError());
     CloseHandle(folder);
     if (removed)
     {
-        DWORD attributes = GetFileAttributesW(path);
+        DWORD attributes = GetFileAttributesW(renamed ? renamedPath : path);
         DWORD error = GetLastError();
         ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
            "Deleted folder remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
-        ok(WaitDesktopFolder(view, desktop, name, FALSE), "Deleted folder remains in the live Desktop view\n");
+        ok(WaitDesktopRename(view, desktop, name, renamedName, FALSE, FALSE),
+           "Deleted folder remains in the live Desktop view\n");
     }
 }
 
