@@ -87,6 +87,7 @@ list(APPEND SOURCE
     lround_boundary.c
     mbrtoc32split.c
     ../crt/round.c
+    memcmp.c
     strftime_week.c
     scalbn.c
     wcstof_range.c
