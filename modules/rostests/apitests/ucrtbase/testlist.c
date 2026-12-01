@@ -113,6 +113,7 @@ extern void func_atanh_negative(void);
 extern void func_wcstoll_range(void);
 extern void func_wctomb(void);
 extern void func_wcstod_subject(void);
+extern void func_wcscspn(void);
 extern void func_asinh_range(void);
 extern void func_wcsicmp(void);
 extern void func_nextafter(void);
@@ -233,6 +234,7 @@ const struct test winetest_testlist[] =
     { "wcstoll_range", func_wcstoll_range },
     { "wctomb", func_wctomb },
     { "wcstod_subject", func_wcstod_subject },
+    { "wcscspn", func_wcscspn },
     { "asinh_range", func_asinh_range },
     { "wcsicmp", func_wcsicmp },
     { "nextafter", func_nextafter },
