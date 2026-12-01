@@ -531,6 +531,13 @@ static inline HRESULT encoder_check_initialize(BOOL initialized, BOOL *refused, 
     }
     return S_OK;
 }
+
+static inline BOOL palette_is_empty(IWICPalette *palette)
+{
+    UINT count = 0;
+
+    return SUCCEEDED(palette->lpVtbl->GetColorCount(palette, &count)) && !count;
+}
 #endif
 
 #endif /* WINCODECS_PRIVATE_H */

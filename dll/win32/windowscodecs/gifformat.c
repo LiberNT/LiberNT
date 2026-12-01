@@ -1251,7 +1251,11 @@ static HRESULT WINAPI GifFrameEncode_SetPalette(IWICBitmapFrameEncode *iface, IW
 
     EnterCriticalSection(&This->encoder->lock);
 
+#ifdef __REACTOS__
+    if (This->initialized && !palette_is_empty(palette))
+#else
     if (This->initialized)
+#endif
         hr = IWICPalette_GetColors(palette, 256, This->palette, &This->colors);
     else
         hr = WINCODEC_ERR_NOTINITIALIZED;

@@ -393,6 +393,10 @@ static HRESULT WINAPI CommonEncoderFrame_SetPalette(IWICBitmapFrameEncode *iface
         hr = WINCODEC_ERR_NOTINITIALIZED;
     else if (This->frame_created)
         hr = WINCODEC_ERR_WRONGSTATE;
+#ifdef __REACTOS__
+    else if (palette_is_empty(palette))
+        hr = WINCODEC_ERR_NOTINITIALIZED;
+#endif
     else
         hr = IWICPalette_GetColors(palette, 256, This->encoder_frame.palette,
             &This->encoder_frame.num_colors);

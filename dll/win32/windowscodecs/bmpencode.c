@@ -221,6 +221,11 @@ static HRESULT WINAPI BmpFrameEncode_SetPalette(IWICBitmapFrameEncode *iface,
     if (!This->initialized)
         return WINCODEC_ERR_NOTINITIALIZED;
 
+#ifdef __REACTOS__
+    if (palette_is_empty(palette))
+        return WINCODEC_ERR_NOTINITIALIZED;
+#endif
+
     hr = IWICPalette_GetColors(palette, 256, This->palette, &This->colors);
     if (hr == S_OK)
     {
