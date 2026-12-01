@@ -2708,7 +2708,6 @@ int CDECL _mbsbtype_l(const unsigned char *str, size_t count, _locale_t locale)
 
     if (!mbcinfo->ismbcodepage)
         return _MBC_SINGLE;
-
     do
     {
         if (!count && !*str)
