@@ -17,6 +17,7 @@ list(APPEND SOURCE
     ../crt/_isnan.c
     ../crt/_wsystem.c
     ../crt/acos.c
+    wctype.c
     ../crt/asin.c
     logb.c
     acosh_boundaries.c

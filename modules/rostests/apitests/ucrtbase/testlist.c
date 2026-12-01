@@ -10,6 +10,7 @@ extern void func_fmod_special(void);
 extern void func__isnan(void);
 extern void func__wsystem(void);
 extern void func_acos(void);
+extern void func_wctype(void);
 extern void func_asin(void);
 extern void func_logb(void);
 extern void func_acosh_boundaries(void);
@@ -73,6 +74,7 @@ const struct test winetest_testlist[] =
     { "_isnan", func__isnan },
     { "_wsystem", func__wsystem },
     { "acos", func_acos },
+    { "wctype", func_wctype },
     { "asin", func_asin },
     { "logb", func_logb },
     { "acosh_boundaries", func_acosh_boundaries },
