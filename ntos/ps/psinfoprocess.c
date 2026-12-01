@@ -241,7 +241,16 @@ PspReturnInformation(
 
     if (Length < DataLength) return STATUS_INFO_LENGTH_MISMATCH;
 
-    RtlCopyMemory(Buffer, Data, DataLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, Data, DataLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
     return STATUS_SUCCESS;
 }
 
