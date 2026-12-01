@@ -21,6 +21,7 @@ extern void func_PipeSquat(void);
 extern void func_PreAuthSession(void);
 extern void func_RemoteContention(void);
 extern void func_RemoteLogonType(void);
+extern void func_EarlyAuthorization(void);
 extern void func_SameUser(void);
 extern void func_SameUserEarly(void);
 extern void func_SessionControl(void);
@@ -51,6 +52,7 @@ const struct test winetest_testlist[] =
     { "PreAuthSession", func_PreAuthSession },
     { "RemoteContention", func_RemoteContention },
     { "RemoteLogonType", func_RemoteLogonType },
+    { "EarlyAuthorization", func_EarlyAuthorization },
     { "SameUser", func_SameUser },
     { "SameUserEarly", func_SameUserEarly },
     { "SessionControl", func_SessionControl },
