@@ -409,7 +409,8 @@ SaveContrastPalette(BOOL themed)
             status = RegOpenKeyExW(HKEY_CURRENT_USER, THEME_MANAGER_KEY, 0, KEY_QUERY_VALUE, &themeKey);
             if (status == ERROR_SUCCESS)
             {
-                for (LPCWSTR name : { L"DllName", L"ColorName", L"SizeName" })
+                const LPCWSTR names[] = { L"DllName", L"ColorName", L"SizeName" };
+                for (LPCWSTR name : names)
                 {
                     if (!CopyRegistryValue(themeKey, paletteKey, name))
                         status = ERROR_WRITE_FAULT;
