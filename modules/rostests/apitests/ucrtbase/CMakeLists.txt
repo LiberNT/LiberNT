@@ -123,6 +123,7 @@ list(APPEND SOURCE
     ../crt/tan.c
     strnlen.c
     round_mode.c
+    _ismbbtrail_l.c
     difftime64.c
     trunc.c
     crt_error_state.c
