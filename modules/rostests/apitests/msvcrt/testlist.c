@@ -75,6 +75,7 @@ extern void func___64tof(void);
 extern void func__set_FMA3_enable(void);
 extern void func_CommandLine(void);
 extern void func_ExitFlush(void);
+extern void func_Msvcr120Errno(void);
 extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_splitpath(void);
@@ -156,6 +157,7 @@ const struct test winetest_testlist[] =
     { "_set_FMA3_enable", func__set_FMA3_enable },
     { "CommandLine", func_CommandLine },
     { "ExitFlush", func_ExitFlush },
+    { "Msvcr120Errno", func_Msvcr120Errno },
     { "ieee", func_ieee },
     { "popen", func_popen },
     { "splitpath", func_splitpath },

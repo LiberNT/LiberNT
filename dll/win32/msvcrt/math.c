@@ -3077,6 +3077,18 @@ double CDECL MSVCRT_nexttoward(double x, double y)
         *_errno() = ERANGE;
     return ret;
 }
+
+/*********************************************************************
+ *      nexttowardf (MSVCR120.@)
+ */
+float CDECL MSVCRT_nexttowardf(float x, double y)
+{
+    float ret = nexttowardf(x, y);
+
+    if (!isnan(x) && !isnan(y) && !isinf(x) && !isnormal(ret))
+        *_errno() = ERANGE;
+    return ret;
+}
 #endif
 
 /*********************************************************************
