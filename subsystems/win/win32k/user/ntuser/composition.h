@@ -92,6 +92,7 @@ typedef struct _WND_REDIRECT
     ULONG     DxFrameHeight;     /* frame reported to the compositor        */
     LONG      DxFrameClientX;
     LONG      DxFrameClientY;
+    RECTL     DxRestoreClient;
     ULONG     DxPublication;     /* 1 + g_DxPublications slot of the current
                                   * publication, or 0                      */
     ULONGLONG DxIssuedUpdateId;
