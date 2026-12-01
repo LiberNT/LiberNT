@@ -30,6 +30,7 @@ extern void func_iswdigit(void);
 extern void func_acosh_boundaries(void);
 extern void func_btowc(void);
 extern void func_atan(void);
+extern void func__strrev(void);
 extern void func_wcscmp(void);
 extern void func_wcsncpy(void);
 extern void func_wcsncat(void);
@@ -185,6 +186,7 @@ const struct test winetest_testlist[] =
     { "acosh_boundaries", func_acosh_boundaries },
     { "btowc", func_btowc },
     { "atan", func_atan },
+    { "_strrev", func__strrev },
     { "wcscmp", func_wcscmp },
     { "wcsncpy", func_wcsncpy },
     { "wcsncat", func_wcsncat },

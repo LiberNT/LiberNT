@@ -43,6 +43,7 @@ list(APPEND SOURCE
     acosh_boundaries.c
     btowc.c
     ../crt/atan.c
+    _strrev.c
     wcscmp.c
     wcsncpy.c
     wcsncat.c
