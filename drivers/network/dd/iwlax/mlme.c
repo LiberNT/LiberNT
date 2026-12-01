@@ -23,6 +23,7 @@
 #define IWL_DOT11_SUBTYPE_DISASSOC      0xA0
 #define IWL_DOT11_SUBTYPE_AUTH          0xB0
 #define IWL_DOT11_SUBTYPE_DEAUTH        0xC0
+#define IWL_DOT11_SUBTYPE_ACTION        0xD0
 #define IWL_DOT11_FC0_QOS_SUBTYPE       0x80
 #define IWL_DOT11_FC0_NODATA_BIT        0x40
 
@@ -54,6 +55,22 @@
 #define IWL_ASSOC_TIMEOUT_MS            500
 #define IWL_LISTEN_INTERVAL             10
 #define IWL_DEAUTH_REASON_LEAVING       3
+#define IWL_ASSOC_RESP_FIXED_LENGTH     6
+#define IWL_ACTION_CATEGORY_BLOCK_ACK   3
+#define IWL_ACTION_ADDBA_REQUEST        0
+#define IWL_ACTION_ADDBA_RESPONSE       1
+#define IWL_ADDBA_REQUEST_LENGTH        9
+#define IWL_ADDBA_RESPONSE_LENGTH       9
+#define IWL_STATUS_REQUEST_DECLINED     37
+#define IWL_STATUS_SUCCESS              0
+#define IWL_ACTION_DELBA                2
+#define IWL_DELBA_LENGTH                6
+#define IWL_ADDBA_PARAM_POLICY_IMMEDIATE 0x0002
+#define IWL_ADDBA_PARAM_TID_MASK        0x003C
+#define IWL_ADDBA_PARAM_TID_SHIFT       2
+#define IWL_ADDBA_PARAM_BUFFER_SHIFT    6
+#define IWL_DELBA_PARAM_INITIATOR       0x0800
+#define IWL_DELBA_PARAM_TID_SHIFT       12
 #define IWL_BEACON_LOSS_MIN_100NS       (10ULL * 10000000ULL)
 
 typedef struct _IWL_RX_PACKET_CTX
@@ -168,6 +185,51 @@ IwlReleaseHeldRx(
 }
 
 static
+ULONG
+IwlBuildMgmtHeader(
+    _In_ PIWL_ADAPTER Adapter,
+    _Out_writes_bytes_(IWL_DOT11_HEADER_LENGTH) PUCHAR Frame,
+    _In_ UCHAR Subtype,
+    _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid);
+
+VOID
+IwlSendAddbaResponse(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _In_ const IWL_ADDBA_REQUEST *Request,
+    _In_ USHORT Status,
+    _In_ USHORT WinSize)
+{
+    UCHAR Frame[IWL_DOT11_HEADER_LENGTH + IWL_ADDBA_RESPONSE_LENGTH];
+    ULONG Length = IwlBuildMgmtHeader(Adapter, Frame, IWL_DOT11_SUBTYPE_ACTION, Bssid);
+    USHORT Parameters = Request->Parameters;
+    NTSTATUS SendStatus;
+
+    if (Status == IWL_STATUS_SUCCESS)
+    {
+        ASSERT(WinSize != 0 && WinSize <= IWL_RX_BA_WINDOW);
+        Parameters = (USHORT)((Parameters & (IWL_ADDBA_PARAM_TID_MASK | IWL_ADDBA_PARAM_POLICY_IMMEDIATE)) |
+                              (WinSize << IWL_ADDBA_PARAM_BUFFER_SHIFT));
+    }
+
+    Frame[Length++] = IWL_ACTION_CATEGORY_BLOCK_ACK;
+    Frame[Length++] = IWL_ACTION_ADDBA_RESPONSE;
+    Frame[Length++] = Request->Dialog;
+    Frame[Length++] = (UCHAR)Status;
+    Frame[Length++] = (UCHAR)(Status >> 8);
+    Frame[Length++] = (UCHAR)Parameters;
+    Frame[Length++] = (UCHAR)(Parameters >> 8);
+    Frame[Length++] = (UCHAR)Request->Timeout;
+    Frame[Length++] = (UCHAR)(Request->Timeout >> 8);
+    ASSERT(Length == sizeof(Frame));
+
+    SendStatus = IwlTxSendManagement(Adapter, Frame, Length);
+    DPRINT1("IWLAX: BlockAck for TID %u answered with status %u, window %u (0x%08lx)\n",
+            (Request->Parameters & IWL_ADDBA_PARAM_TID_MASK) >> IWL_ADDBA_PARAM_TID_SHIFT,
+            Status, WinSize, SendStatus);
+}
+
+static
 VOID
 IwlRxHandleManagement(
     _In_ PIWL_ADAPTER Adapter,
@@ -182,6 +244,9 @@ IwlRxHandleManagement(
     const UCHAR *Body;
     ULONG BodyLength;
     BOOLEAN WakeWorker = FALSE;
+    BOOLEAN DeclineAddba = FALSE;
+    UCHAR Bssid[IWL_ADDRESS_LENGTH];
+    IWL_ADDBA_REQUEST Addba = { 0 };
 
     if (MpduLength < HeaderLength + PadLength + TrailerLength)
         return;
@@ -242,22 +307,69 @@ IwlRxHandleManagement(
             }
             break;
 
+        case IWL_DOT11_SUBTYPE_ACTION:
+            if (Adapter->LinkState != IwlLinkAssociated ||
+                BodyLength < 2 ||
+                Body[0] != IWL_ACTION_CATEGORY_BLOCK_ACK ||
+                !RtlEqualMemory(Frame + 4, Adapter->PermanentAddress, IWL_ADDRESS_LENGTH) ||
+                !RtlEqualMemory(Frame + 10, Adapter->Target.Bssid, IWL_ADDRESS_LENGTH))
+            {
+                break;
+            }
+            if (Body[1] == IWL_ACTION_ADDBA_REQUEST && BodyLength >= IWL_ADDBA_REQUEST_LENGTH)
+            {
+                ULONG Tid;
+
+                Addba.Dialog = Body[2];
+                Addba.Parameters = (USHORT)(Body[3] | (Body[4] << 8));
+                Addba.Timeout = (USHORT)(Body[5] | (Body[6] << 8));
+                Addba.Ssn = (USHORT)((Body[7] | (Body[8] << 8)) >> 4);
+                Tid = (Addba.Parameters & IWL_ADDBA_PARAM_TID_MASK) >> IWL_ADDBA_PARAM_TID_SHIFT;
+                if (Tid < IWL_RX_BA_MAX_TID && (Addba.Parameters & IWL_ADDBA_PARAM_POLICY_IMMEDIATE))
+                {
+                    Adapter->AddbaRequest[Tid] = Addba;
+                    Adapter->AddbaStartMask |= 1UL << Tid;
+                    Adapter->AddbaStopMask &= ~(1UL << Tid);
+                    WakeWorker = TRUE;
+                }
+                else
+                {
+                    RtlCopyMemory(Bssid, Adapter->Target.Bssid, IWL_ADDRESS_LENGTH);
+                    DeclineAddba = TRUE;
+                }
+            }
+            else if (Body[1] == IWL_ACTION_DELBA && BodyLength >= IWL_DELBA_LENGTH)
+            {
+                USHORT Parameters = (USHORT)(Body[2] | (Body[3] << 8));
+                ULONG Tid = Parameters >> IWL_DELBA_PARAM_TID_SHIFT;
+
+                if ((Parameters & IWL_DELBA_PARAM_INITIATOR) && Tid < IWL_RX_BA_MAX_TID)
+                {
+                    Adapter->AddbaStartMask &= ~(1UL << Tid);
+                    Adapter->AddbaStopMask |= 1UL << Tid;
+                    WakeWorker = TRUE;
+                }
+            }
+            break;
+
         default:
             break;
     }
     KeReleaseSpinLockFromDpcLevel(&Adapter->StateLock);
 
+    if (DeclineAddba)
+        IwlSendAddbaResponse(Adapter, Bssid, &Addba, IWL_STATUS_REQUEST_DECLINED, 0);
     if (WakeWorker)
         KeSetEvent(&Adapter->WorkerEvent, IO_NETWORK_INCREMENT, FALSE);
 }
 
-static
 VOID
-IwlRxHandleData(
+IwlRxDeliverData(
     _In_ PIWL_ADAPTER Adapter,
     _In_ const IWL_RX_MPDU_DESC_V1 UNALIGNED *Descriptor,
     _In_reads_bytes_(MpduLength) const UCHAR *Frame,
-    _In_ ULONG MpduLength)
+    _In_ ULONG MpduLength,
+    _Inout_ PIWL_RX_CHAIN Chain)
 {
     ULONG HeaderLength;
     ULONG PadLength;
@@ -278,11 +390,12 @@ IwlRxHandleData(
     USHORT SeqCtrl;
     BOOLEAN Retry;
     BOOLEAN Accept = FALSE;
-    BOOLEAN IndicateNow = FALSE;
     ULONG Frequency = 0;
     ULONG PhyId = 0;
     PIWL_RX_PACKET_CTX Packet;
     PNET_BUFFER_LIST Nbl;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 
     if (!Adapter->DataPathRunning || Adapter->Halting || Adapter->RxNblPool == NULL)
         return;
@@ -506,22 +619,37 @@ IwlRxHandleData(
     {
         InterlockedIncrement(&Adapter->RxOk);
         InterlockedIncrement(&Adapter->RxOutstanding);
-        IndicateNow = TRUE;
+        if (Chain->Tail != NULL)
+            NET_BUFFER_LIST_NEXT_NBL(Chain->Tail) = Nbl;
+        else
+            Chain->Head = Nbl;
+        Chain->Tail = Nbl;
+        Chain->Count++;
+        Nbl = NULL;
     }
     KeReleaseSpinLockFromDpcLevel(&Adapter->StateLock);
 
-    if (IndicateNow)
-    {
-        NdisMIndicateReceiveNetBufferLists(Adapter->MiniportAdapterHandle,
-                                           Nbl,
-                                           NDIS_DEFAULT_PORT_NUMBER,
-                                           1,
-                                           NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL);
-    }
-    else
-    {
+    if (Nbl != NULL)
         IwlFreeRxNbl(Nbl);
+}
+
+VOID
+IwlRxIndicateChain(
+    _In_ PIWL_ADAPTER Adapter,
+    _Inout_ PIWL_RX_CHAIN Chain)
+{
+    if (Chain->Head != NULL)
+    {
+        ASSERT(Chain->Count != 0);
+        NdisMIndicateReceiveNetBufferLists(Adapter->MiniportAdapterHandle,
+                                           Chain->Head,
+                                           NDIS_DEFAULT_PORT_NUMBER,
+                                           Chain->Count,
+                                           KeGetCurrentIrql() == DISPATCH_LEVEL ? NDIS_RECEIVE_FLAGS_DISPATCH_LEVEL : 0);
     }
+    Chain->Head = NULL;
+    Chain->Tail = NULL;
+    Chain->Count = 0;
 }
 
 VOID
@@ -577,7 +705,13 @@ IwlRxMpdu(
     }
 
     if (Type == IWL_DOT11_FC0_TYPE_DATA)
-        IwlRxHandleData(Adapter, Descriptor, Frame, MpduLength);
+    {
+        IWL_RX_CHAIN Chain = { NULL, NULL, 0 };
+
+        if (!IwlRxBaProcess(Adapter, Descriptor, Frame, MpduLength, &Chain))
+            IwlRxDeliverData(Adapter, Descriptor, Frame, MpduLength, &Chain);
+        IwlRxIndicateChain(Adapter, &Chain);
+    }
 }
 
 VOID
@@ -722,20 +856,6 @@ IwlAppendAssocRates(
     }
 
     return Offset;
-}
-
-static
-ULONG
-IwlBuildHtCapIe(
-    _Out_writes_bytes_(28) PUCHAR Out)
-{
-    RtlZeroMemory(Out, 28);
-    Out[0] = IWL_DOT11_IE_HT_CAP;
-    Out[1] = 26;
-    Out[2] = 0x0C;
-    Out[3] = 0x00;
-    Out[5] = 0xFF;
-    return 28;
 }
 
 static
@@ -1072,7 +1192,6 @@ IwlAssociate(
     UCHAR SsidLength = 0;
     BOOLEAN Secure = Adapter->AuthAlgorithm == DOT11_AUTH_ALGO_RSNA_PSK ||
                      Adapter->AuthAlgorithm == DOT11_AUTH_ALGO_RSNA;
-    BOOLEAN HasHtCap = IwlFindIe(Bss->Ies, Bss->IeLength, IWL_DOT11_IE_HT_CAP) != NULL;
     BOOLEAN ApRequiresHt = FALSE;
     ULONG Attempt;
     KIRQL OldIrql;
@@ -1108,8 +1227,9 @@ IwlAssociate(
         Length += IwlAppendAssocRates(Bss, Frame + Length, &ApRequiresHt);
         if (Secure)
             Length += IwlBuildRsnIe(Adapter, Frame + Length);
-        if (HasHtCap || ApRequiresHt)
-            Length += IwlBuildHtCapIe(Frame + Length);
+        Length += IwlLinkBuildAssocIes(Adapter, &Adapter->Link, Frame + Length);
+        if (ApRequiresHt && !Adapter->Link.Ht)
+            DPRINT1("IWLAX: the network requires HT but advertises no WMM or HT operation\n");
 
         ASSERT(Length - BodyStart <= sizeof(Adapter->AssocRequestIes));
         Adapter->AssocRequestIeLength = Length - BodyStart;
@@ -1186,9 +1306,12 @@ IwlMlmeLeave(
     RtlZeroMemory(Adapter->RxPnUnicast, sizeof(Adapter->RxPnUnicast));
     RtlZeroMemory(Adapter->RxPnGroup, sizeof(Adapter->RxPnGroup));
     RtlZeroMemory(Adapter->RxLastSequenceValid, sizeof(Adapter->RxLastSequenceValid));
+    Adapter->AddbaStartMask = 0;
+    Adapter->AddbaStopMask = 0;
     KeReleaseSpinLock(&Adapter->StateLock, OldIrql);
 
     IwlReleaseHeldRx(Adapter, FALSE, FALSE);
+    IwlRxBaStopAll(Adapter, TRUE);
     IwlCtxtLeave(Adapter);
 
     if (WasAssociated)
@@ -1205,6 +1328,7 @@ IwlMlmeConnect(
     _In_ PIWL_ADAPTER Adapter)
 {
     IWL_BSS Candidate;
+    IWL_LINK Link;
     DOT11_SSID DesiredSsid;
     DOT11_ASSOC_STATUS AssocStatus = DOT11_ASSOC_STATUS_FAILURE;
     USHORT FrameStatus = 0;
@@ -1255,8 +1379,11 @@ IwlMlmeConnect(
                 HasHt ? 1 : 0);
     }
 
+    IwlLinkNegotiate(Adapter, &Candidate, Candidate.Ies, Candidate.IeLength, &Link);
+
     KeAcquireSpinLock(&Adapter->StateLock, &OldIrql);
     Adapter->Target = Candidate;
+    Adapter->Link = Link;
     Adapter->LinkState = IwlLinkJoining;
     Adapter->AssociationId = 0;
     Adapter->LinkLost = FALSE;
@@ -1334,7 +1461,18 @@ IwlMlmeConnect(
         Adapter->LinkLostReason = 0;
         KeReleaseSpinLock(&Adapter->StateLock, OldIrql);
 
-        Status = IwlCtxtRun(Adapter, &Adapter->Target, Rates);
+        if (Adapter->AssocResponseIeLength > IWL_ASSOC_RESP_FIXED_LENGTH)
+        {
+            IwlLinkNegotiate(Adapter, &Adapter->Target,
+                             Adapter->AssocResponseIes + IWL_ASSOC_RESP_FIXED_LENGTH,
+                             Adapter->AssocResponseIeLength - IWL_ASSOC_RESP_FIXED_LENGTH, &Link);
+        }
+        else
+        {
+            Link = Adapter->Link;
+        }
+
+        Status = IwlCtxtRun(Adapter, &Adapter->Target, &Link, Rates);
         if (NT_SUCCESS(Status))
         {
             IwlIndicateAssociationCompletion(Adapter, Adapter->Target.Bssid, DOT11_ASSOC_STATUS_SUCCESS);

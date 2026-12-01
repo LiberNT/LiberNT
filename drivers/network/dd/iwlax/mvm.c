@@ -408,6 +408,10 @@ IwlMvmRxNotification(
             IwlTxComplete(Adapter, Packet->Data, PayloadLength, Packet->Header.Sequence);
             break;
 
+        case IWL_BAR_FRAME_RELEASE:
+            IwlRxBaBarRelease(Adapter, Packet->Data, PayloadLength);
+            break;
+
         case IWL_SCAN_COMPLETE_UMAC:
             IwlScanComplete(Adapter, Packet->Data, PayloadLength);
             break;

@@ -76,8 +76,8 @@ IwlSetGeneralAttributes(
     General.MediaType = NdisMediumNative802_11;
     General.PhysicalMediumType = NdisPhysicalMediumNative802_11;
     General.MtuSize = IWL_MTU_SIZE;
-    General.MaxXmitLinkSpeed = IWL_LINK_SPEED_BPS;
-    General.MaxRcvLinkSpeed = IWL_LINK_SPEED_BPS;
+    General.MaxXmitLinkSpeed = IWL_LINK_SPEED_MAX_BPS;
+    General.MaxRcvLinkSpeed = IWL_LINK_SPEED_MAX_BPS;
     General.XmitLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
     General.MediaConnectState = MediaConnectStateDisconnected;
@@ -132,6 +132,7 @@ IwlIndicateLinkState(
     _In_ BOOLEAN Connected)
 {
     NDIS_LINK_STATE LinkState;
+    ULONGLONG Speed = Connected ? IwlLinkSpeed(Adapter) : 0;
 
     RtlZeroMemory(&LinkState, sizeof(LinkState));
     LinkState.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
@@ -139,8 +140,8 @@ IwlIndicateLinkState(
     LinkState.Header.Size = NDIS_SIZEOF_LINK_STATE_REVISION_1;
     LinkState.MediaConnectState = Connected ? MediaConnectStateConnected : MediaConnectStateDisconnected;
     LinkState.MediaDuplexState = MediaDuplexStateFull;
-    LinkState.XmitLinkSpeed = Connected ? IWL_LINK_SPEED_BPS : NDIS_LINK_SPEED_UNKNOWN;
-    LinkState.RcvLinkSpeed = Connected ? IWL_LINK_SPEED_BPS : NDIS_LINK_SPEED_UNKNOWN;
+    LinkState.XmitLinkSpeed = Speed != 0 ? Speed : NDIS_LINK_SPEED_UNKNOWN;
+    LinkState.RcvLinkSpeed = Speed != 0 ? Speed : NDIS_LINK_SPEED_UNKNOWN;
     IwlIndicateStatus(Adapter, NDIS_STATUS_LINK_STATE, &LinkState, sizeof(LinkState));
 }
 
@@ -183,9 +184,9 @@ IwlWorkerThread(
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
-    Period.QuadPart = -(LONGLONG)IWL_WORKER_PERIOD_MS * 10000;
     for (;;)
     {
+        Period.QuadPart = -(LONGLONG)IwlRxBaPollMs(Adapter) * 10000;
         KeWaitForSingleObject(&Adapter->WorkerEvent, Executive, KernelMode, FALSE, &Period);
         if (Adapter->WorkerStop)
             break;
@@ -235,6 +236,7 @@ IwlWorkerThread(
             IwlMlmeConnect(Adapter);
 
         IwlCompletePendingOid(Adapter);
+        IwlRxBaWork(Adapter);
         IwlMlmeCheckLink(Adapter);
     }
 
@@ -297,6 +299,7 @@ IwlReleaseAdapter(
     IwlStopWorker(Adapter);
     IwlCompletePendingOid(Adapter);
     IwlTransClose(Adapter);
+    IwlRxBaStopAll(Adapter, FALSE);
     if (Adapter->RxNblPool != NULL)
     {
         ASSERT(Adapter->RxOutstanding == 0);
@@ -340,6 +343,7 @@ IwlMiniportInitializeEx(
     KeInitializeEvent(&Adapter->ScanCompleteEvent, NotificationEvent, FALSE);
     KeInitializeSpinLock(&Adapter->StateLock);
     KeInitializeSpinLock(&Adapter->BssLock);
+    IwlRxBaInitialize(Adapter);
 
     Adapter->OperationMode = DOT11_OPERATION_MODE_EXTENSIBLE_STATION;
     Adapter->CurrentPhyType = dot11_phy_type_erp;

@@ -16,6 +16,8 @@ list(APPEND SOURCE
     mvm.c
     scan.c
     ctxt.c
+    ht.c
+    rxba.c
     tx.c
     mlme.c
     oid.c

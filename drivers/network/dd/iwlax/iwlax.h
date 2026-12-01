@@ -37,7 +37,7 @@
 #define IWL_MTU_SIZE                    1500
 #define IWL_MAX_80211_FRAME             2346
 #define IWL_TX_QUEUE_DEPTH              16
-#define IWL_LINK_SPEED_BPS              54000000ULL
+#define IWL_LINK_SPEED_MAX_BPS          866666666ULL
 #define IWL_MAX_BSS                     64
 #define IWL_MAX_IE_BYTES                1024
 #define IWL_BSS_EXPIRY_100NS            (60ULL * 10000000ULL)
@@ -60,6 +60,11 @@
 #define IWL_CCMP_HEADER_LENGTH          8
 #define IWL_DOT11_HEADER_LENGTH         24
 #define IWL_WORKER_PERIOD_MS            1000
+#define IWL_RX_BA_MAX_TID               8
+#define IWL_RX_BA_MAX_BAID              32
+#define IWL_RX_BA_WINDOW                64
+#define IWL_RX_BA_FLUSH_MS              100
+#define IWL_RX_BA_POLL_MS               20
 
 C_ASSERT((IWL_RX_QUEUE_SIZE & (IWL_RX_QUEUE_SIZE - 1)) == 0);
 C_ASSERT((1 << IWL_RX_QUEUE_CB_SIZE) == IWL_RX_QUEUE_SIZE);
@@ -129,6 +134,68 @@ typedef struct _IWL_BSS
     ULONG IeLength;
     UCHAR Ies[IWL_MAX_IE_BYTES];
 } IWL_BSS, *PIWL_BSS;
+
+typedef struct _IWL_RX_BA_FRAME
+{
+    struct _IWL_RX_BA_FRAME *Next;
+    ULONG MpduLength;
+    IWL_RX_MPDU_DESC_V1 Descriptor;
+    UCHAR Frame[ANYSIZE_ARRAY];
+} IWL_RX_BA_FRAME, *PIWL_RX_BA_FRAME;
+
+typedef struct _IWL_RX_BA_SLOT
+{
+    PIWL_RX_BA_FRAME Head;
+    PIWL_RX_BA_FRAME Tail;
+} IWL_RX_BA_SLOT, *PIWL_RX_BA_SLOT;
+
+typedef struct _IWL_RX_BA
+{
+    BOOLEAN Active;
+    BOOLEAN Valid;
+    UCHAR Baid;
+    USHORT HeadSn;
+    USHORT WinSize;
+    ULONG Stored;
+    ULONGLONG StoredSince;
+    IWL_RX_BA_SLOT Slots[IWL_RX_BA_WINDOW];
+} IWL_RX_BA, *PIWL_RX_BA;
+
+typedef struct _IWL_ADDBA_REQUEST
+{
+    UCHAR Dialog;
+    USHORT Parameters;
+    USHORT Timeout;
+    USHORT Ssn;
+} IWL_ADDBA_REQUEST, *PIWL_ADDBA_REQUEST;
+
+typedef struct _IWL_RX_CHAIN
+{
+    PNET_BUFFER_LIST Head;
+    PNET_BUFFER_LIST Tail;
+    ULONG Count;
+} IWL_RX_CHAIN, *PIWL_RX_CHAIN;
+
+typedef struct _IWL_LINK
+{
+    BOOLEAN Wmm;
+    BOOLEAN Ht;
+    BOOLEAN Vht;
+    BOOLEAN Ldpc;
+    BOOLEAN Stbc;
+    UCHAR Width;
+    UCHAR ControlPosition;
+    UCHAR Streams;
+    UCHAR RxChains;
+    UCHAR SgiWidths;
+    UCHAR HtProtection;
+    UCHAR AmpduFactor;
+    UCHAR AmpduDensity;
+    USHORT McsMask[IWL_TLC_NSS_MAX];
+    ULONGLONG Speed;
+} IWL_LINK, *PIWL_LINK;
+
+#define IWL_LINK_ASSOC_IES_MAX          (28 + 14 + 9)
 
 typedef enum _IWL_LINK_STATE
 {
@@ -275,6 +342,7 @@ typedef struct _IWL_ADAPTER
     IWL_LINK_STATE LinkState;
     ULONG FwContexts;
     IWL_BSS Target;
+    IWL_LINK Link;
     USHORT AssociationId;
     BOOLEAN DisconnectQueued;
     BOOLEAN LinkLost;
@@ -296,6 +364,13 @@ typedef struct _IWL_ADAPTER
     ULONGLONG RxPnGroup[IWL_GROUP_KEY_SLOTS];
     USHORT RxLastSequence[IWL_RX_SEQ_SLOTS];
     BOOLEAN RxLastSequenceValid[IWL_RX_SEQ_SLOTS];
+
+    KSPIN_LOCK RxBaLock;
+    IWL_RX_BA RxBa[IWL_RX_BA_MAX_TID];
+    volatile LONG RxBaStored;
+    ULONG AddbaStartMask;
+    ULONG AddbaStopMask;
+    IWL_ADDBA_REQUEST AddbaRequest[IWL_RX_BA_MAX_TID];
 
     NDIS_HANDLE RxNblPool;
     volatile LONG RxOutstanding;
@@ -511,6 +586,30 @@ IwlChannelToFrequency(
     _In_ ULONG Channel,
     _In_ BOOLEAN FiveGhz);
 
+USHORT
+IwlChannelFlags(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Channel,
+    _In_ BOOLEAN FiveGhz);
+
+VOID
+IwlLinkNegotiate(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ PIWL_BSS Bss,
+    _In_reads_bytes_(IeLength) const UCHAR *Ies,
+    _In_ ULONG IeLength,
+    _Out_ PIWL_LINK Link);
+
+ULONG
+IwlLinkBuildAssocIes(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_LINK *Link,
+    _Out_writes_bytes_(IWL_LINK_ASSOC_IES_MAX) PUCHAR Out);
+
+ULONGLONG
+IwlLinkSpeed(
+    _In_ PIWL_ADAPTER Adapter);
+
 NTSTATUS
 IwlCtxtCheckFirmware(
     _In_ PIWL_ADAPTER Adapter);
@@ -524,6 +623,7 @@ NTSTATUS
 IwlCtxtRun(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PIWL_BSS Bss,
+    _In_ const IWL_LINK *Link,
     _In_ ULONG NonHtRates);
 
 VOID
@@ -588,6 +688,58 @@ VOID
 IwlRxReturnNetBufferLists(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PNET_BUFFER_LIST NetBufferLists);
+
+VOID
+IwlRxDeliverData(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_RX_MPDU_DESC_V1 UNALIGNED *Descriptor,
+    _In_reads_bytes_(MpduLength) const UCHAR *Frame,
+    _In_ ULONG MpduLength,
+    _Inout_ PIWL_RX_CHAIN Chain);
+
+VOID
+IwlRxIndicateChain(
+    _In_ PIWL_ADAPTER Adapter,
+    _Inout_ PIWL_RX_CHAIN Chain);
+
+VOID
+IwlSendAddbaResponse(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_reads_bytes_(IWL_ADDRESS_LENGTH) const UCHAR *Bssid,
+    _In_ const IWL_ADDBA_REQUEST *Request,
+    _In_ USHORT Status,
+    _In_ USHORT WinSize);
+
+VOID
+IwlRxBaInitialize(
+    _Inout_ PIWL_ADAPTER Adapter);
+
+BOOLEAN
+IwlRxBaProcess(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_RX_MPDU_DESC_V1 UNALIGNED *Descriptor,
+    _In_reads_bytes_(MpduLength) const UCHAR *Frame,
+    _In_ ULONG MpduLength,
+    _Inout_ PIWL_RX_CHAIN Chain);
+
+VOID
+IwlRxBaBarRelease(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_reads_bytes_(Length) const UCHAR *Data,
+    _In_ ULONG Length);
+
+VOID
+IwlRxBaWork(
+    _In_ PIWL_ADAPTER Adapter);
+
+VOID
+IwlRxBaStopAll(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ BOOLEAN SendCommands);
+
+ULONG
+IwlRxBaPollMs(
+    _In_ PIWL_ADAPTER Adapter);
 
 VOID
 IwlMlmeConnect(

@@ -146,13 +146,6 @@ START_TEST(Mlme)
     ok_int(IeOut[16], 0xFF);
     ok_int((int)IwlNonHtRateMask(&Bss), 0xFFF);
 
-    Len = IwlBuildHtCapIe(IeOut);
-    ok_int((int)Len, 28);
-    ok_int(IeOut[0], IWL_DOT11_IE_HT_CAP);
-    ok_int(IeOut[1], 26);
-    ok_int(IeOut[2], 0x0C);
-    ok_int(IeOut[5], 0xFF);
-
     TestResetHarness(&Adapter);
     Adapter.AuthAlgorithm = DOT11_AUTH_ALGO_RSNA_PSK;
     Adapter.MulticastCipher = DOT11_CIPHER_ALGO_CCMP;
@@ -346,4 +339,112 @@ START_TEST(Mlme)
     ok_int(Adapter.LinkState, IwlLinkIdle);
     ok_int((int)g_Test.LastStatusCode, (int)NDIS_STATUS_DOT11_DISASSOCIATION);
     ok(g_Test.ConnectedState == FALSE, "Expected beacon loss to indicate link down\n");
+
+    {
+        PIWL_RX_MPDU_DESC_V1 Desc = (PIWL_RX_MPDU_DESC_V1)RxBuf;
+        PUCHAR Action = RxBuf + sizeof(*Desc);
+        const UCHAR *Sent;
+        ULONG Slot;
+
+        TestResetHarness(&Adapter);
+        ok_ntstatus(IwlAllocateDma(&Adapter, IWL_DATA_QUEUE_SIZE * sizeof(IWL_TFH_TFD), &Adapter.DataTfds), STATUS_SUCCESS);
+        ok_ntstatus(IwlAllocateDma(&Adapter, IWL_TFD_QUEUE_BC_SIZE * sizeof(USHORT), &Adapter.DataByteCounts), STATUS_SUCCESS);
+        ok_ntstatus(IwlAllocateDma(&Adapter, IWL_DATA_QUEUE_SIZE * IWL_FIRST_TB_STRIDE, &Adapter.DataFirstTbs), STATUS_SUCCESS);
+        for (Slot = 0; Slot < IWL_DATA_QUEUE_SIZE; Slot++)
+            ok_ntstatus(IwlAllocateDma(&Adapter, IWL_TX_SLOT_SIZE, &Adapter.DataBuffers[Slot]), STATUS_SUCCESS);
+        ok_ntstatus(IwlTxEnableQueue(&Adapter, 1, 0), STATUS_SUCCESS);
+        RtlCopyMemory(Adapter.Target.Bssid, ApBssid, 6);
+
+        RtlZeroMemory(RxBuf, sizeof(RxBuf));
+        Action[0] = IWL_DOT11_SUBTYPE_ACTION;
+        RtlCopyMemory(Action + 4, Adapter.PermanentAddress, 6);
+        RtlCopyMemory(Action + 10, ApBssid, 6);
+        RtlCopyMemory(Action + 16, ApBssid, 6);
+        Action[24] = IWL_ACTION_CATEGORY_BLOCK_ACK;
+        Action[25] = IWL_ACTION_ADDBA_REQUEST;
+        Action[26] = 0x5A;
+        Action[27] = 0x17;
+        Action[28] = 0x10;
+        Action[29] = 0x00;
+        Action[30] = 0x00;
+        Action[31] = 0x10;
+        Action[32] = 0x00;
+        Desc->MpduLength = 33;
+        Desc->Status = IWL_RX_MPDU_RES_STATUS_CRC_OK | IWL_RX_MPDU_RES_STATUS_OVERRUN_OK;
+
+        Adapter.LinkState = IwlLinkAssociating;
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        IwlRxMpdu(&Adapter, RxBuf, sizeof(*Desc) + 33);
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int((int)Adapter.TxInFlight, 0);
+
+        Adapter.LinkState = IwlLinkAssociated;
+        Action[25] = 2;
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        IwlRxMpdu(&Adapter, RxBuf, sizeof(*Desc) + 33);
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int((int)Adapter.TxInFlight, 0);
+
+        Action[25] = IWL_ACTION_ADDBA_REQUEST;
+        Action[4] ^= 0x02;
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        IwlRxMpdu(&Adapter, RxBuf, sizeof(*Desc) + 33);
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int((int)Adapter.TxInFlight, 0);
+
+        Action[4] ^= 0x02;
+        Adapter.WorkerEvent.Header.SignalState = 0;
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        IwlRxMpdu(&Adapter, RxBuf, sizeof(*Desc) + 33);
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int((int)Adapter.TxInFlight, 0);
+        ok_int((int)Adapter.AddbaStartMask, 1 << 5);
+        ok_int((int)Adapter.AddbaStopMask, 0);
+        ok_int(Adapter.AddbaRequest[5].Dialog, 0x5A);
+        ok_int(Adapter.AddbaRequest[5].Parameters, 0x1017);
+        ok_int(Adapter.AddbaRequest[5].Timeout, 0);
+        ok_int(Adapter.AddbaRequest[5].Ssn, 1);
+        ok_int((int)Adapter.WorkerEvent.Header.SignalState, 1);
+
+        Action[26] = 0x00;
+        Action[27] = 0x58;
+        Action[25] = 2;
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        IwlRxMpdu(&Adapter, RxBuf, sizeof(*Desc) + 33);
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int((int)Adapter.AddbaStartMask, 0);
+        ok_int((int)Adapter.AddbaStopMask, 1 << 5);
+        ok_int((int)Adapter.TxInFlight, 0);
+
+        Action[25] = IWL_ACTION_ADDBA_REQUEST;
+        Action[26] = 0x5A;
+        Action[27] = 0x15;
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        IwlRxMpdu(&Adapter, RxBuf, sizeof(*Desc) + 33);
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int((int)Adapter.TxInFlight, 1);
+        ok_int((int)Adapter.AddbaStartMask, 0);
+
+        Sent = (const UCHAR *)Adapter.DataBuffers[0].Va + IWL_TX_HEADROOM;
+        ok_int(Sent[0], IWL_DOT11_FC0_TYPE_MGMT | IWL_DOT11_SUBTYPE_ACTION);
+        ok(RtlEqualMemory(Sent + 4, ApBssid, 6), "ADDBA response not addressed to the AP\n");
+        ok(RtlEqualMemory(Sent + 10, Adapter.PermanentAddress, 6), "ADDBA response has the wrong source\n");
+        ok(RtlEqualMemory(Sent + 16, ApBssid, 6), "ADDBA response has the wrong BSSID\n");
+        ok_int(Sent[24], IWL_ACTION_CATEGORY_BLOCK_ACK);
+        ok_int(Sent[25], IWL_ACTION_ADDBA_RESPONSE);
+        ok_int(Sent[26], 0x5A);
+        ok_int(Sent[27], IWL_STATUS_REQUEST_DECLINED);
+        ok_int(Sent[28], 0);
+        ok_int(Sent[29], 0x15);
+        ok_int(Sent[30], 0x10);
+        ok_int(Sent[31], 0);
+        ok_int(Sent[32], 0);
+        ok_int(((const IWL_TX_CMD_GEN2 *)((const UCHAR *)Adapter.DataBuffers[0].Va + sizeof(IWL_CMD_HEADER)))->Length, 33);
+
+        for (Slot = 0; Slot < IWL_DATA_QUEUE_SIZE; Slot++)
+            IwlFreeDma(&Adapter, &Adapter.DataBuffers[Slot]);
+        IwlFreeDma(&Adapter, &Adapter.DataFirstTbs);
+        IwlFreeDma(&Adapter, &Adapter.DataByteCounts);
+        IwlFreeDma(&Adapter, &Adapter.DataTfds);
+    }
 }

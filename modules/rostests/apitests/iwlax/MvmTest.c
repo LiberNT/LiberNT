@@ -183,4 +183,23 @@ START_TEST(Mvm)
     TestSetCurrentIrql(PASSIVE_LEVEL);
     ok(Adapter.ScanInProgress == FALSE, "Expected IwlMvmRxNotification to dispatch IWL_SCAN_COMPLETE_UMAC\n");
     ok_int(Adapter.ScanCompleteStatus, 1);
+
+    {
+        PIWL_BAR_FRAME_RELEASE_NOTIF Bar = (PIWL_BAR_FRAME_RELEASE_NOTIF)Pkt->Data;
+
+        TestResetHarness(&Adapter);
+        Adapter.RxBa[3].Active = TRUE;
+        Adapter.RxBa[3].Baid = 9;
+        Adapter.RxBa[3].HeadSn = 10;
+        Adapter.RxBa[3].WinSize = IWL_RX_BA_WINDOW;
+        RtlZeroMemory(PktBuf, sizeof(PktBuf));
+        Pkt->Header.Group = IWL_LEGACY_GROUP;
+        Pkt->Header.Command = IWL_BAR_FRAME_RELEASE;
+        Bar->StaTid = 3;
+        Bar->BaInfo = 20 | (9UL << IWL_BAR_FRAME_RELEASE_BAID_SHIFT);
+        TestSetCurrentIrql(DISPATCH_LEVEL);
+        Real_IwlMvmRxNotification(&Adapter, Pkt, sizeof(*Bar));
+        TestSetCurrentIrql(PASSIVE_LEVEL);
+        ok_int(Adapter.RxBa[3].HeadSn, 20);
+    }
 }

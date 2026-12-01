@@ -379,6 +379,7 @@ C_ASSERT(sizeof(IWL_NVM_GET_INFO_RSP_HEAD) == 28);
 #define IWL_TX_ANT_CONFIGURATION_CMD            0x98
 #define IWL_BT_CONFIG                           0x9B
 #define IWL_REPLY_RX_MPDU_CMD                   0xC1
+#define IWL_BAR_FRAME_RELEASE                   0xC2
 #define IWL_MCC_UPDATE_CMD                      0xC8
 
 #define IWL_UCODE_TLV_CAPA_LAR_SUPPORT          1
@@ -408,6 +409,8 @@ C_ASSERT(sizeof(IWL_NVM_GET_INFO_RSP_HEAD) == 28);
 #define IWL_NVM_NUM_CHANNELS_UHB                110
 #define IWL_NVM_CHANNEL_VALID                   0x0001
 #define IWL_NVM_CHANNEL_ACTIVE                  0x0008
+#define IWL_NVM_CHANNEL_40MHZ                   0x0200
+#define IWL_NVM_CHANNEL_80MHZ                   0x0400
 
 #define IWL_PHY_BAND_5                          0
 #define IWL_PHY_BAND_24                         1
@@ -672,6 +675,9 @@ C_ASSERT(FIELD_OFFSET(IWL_RX_MPDU_DESC_V1, EnergyA) == 32);
 #define IWL_TLC_MNG_CONFIG_CMD                  0x0F
 #define IWL_SCD_QUEUE_CONFIG_CMD                0x17
 #define IWL_SEC_KEY_CMD                         0x18
+#define IWL_RX_BAID_ALLOCATION_CONFIG_CMD       0x16
+
+#define IWL_UCODE_TLV_CAPA_BAID_ML_SUPPORT      63
 
 #define IWL_UCODE_TLV_CAPA_ULTRA_HB_CHANNELS    48
 #define IWL_UCODE_TLV_CAPA_CDB_SUPPORT          40
@@ -688,7 +694,12 @@ C_ASSERT(FIELD_OFFSET(IWL_RX_MPDU_DESC_V1, EnergyA) == 32);
 #define IWL_LMAC_5G_INDEX                       1
 
 #define IWL_PHY_VHT_CHANNEL_MODE20              0x0
+#define IWL_PHY_VHT_CHANNEL_MODE40              0x1
+#define IWL_PHY_VHT_CHANNEL_MODE80              0x2
 #define IWL_PHY_VHT_CTRL_POS_1_BELOW            0x0
+#define IWL_PHY_VHT_CTRL_POS_2_BELOW            0x1
+#define IWL_PHY_VHT_CTRL_POS_1_ABOVE            0x4
+#define IWL_PHY_VHT_CTRL_POS_2_ABOVE            0x5
 #define IWL_PHY_RX_CHAIN_VALID_POS              1
 #define IWL_PHY_RX_CHAIN_CNT_POS                10
 #define IWL_PHY_RX_CHAIN_MIMO_CNT_POS           12
@@ -700,7 +711,10 @@ C_ASSERT(FIELD_OFFSET(IWL_RX_MPDU_DESC_V1, EnergyA) == 32);
 #define IWL_MAC_FLG_SHORT_SLOT                  0x00000010
 #define IWL_MAC_FLG_SHORT_PREAMBLE              0x00000020
 #define IWL_MAC_PROT_FLG_TGG_PROTECT            0x00000008
+#define IWL_MAC_PROT_FLG_HT_PROT                0x00800000
+#define IWL_MAC_PROT_FLG_FAT_PROT               0x01000000
 #define IWL_MAC_QOS_FLG_UPDATE_EDCA             0x00000001
+#define IWL_MAC_QOS_FLG_TGN                     0x00000002
 #define IWL_AC_NUM                              4
 #define IWL_GEN2_EDCA_TX_FIFO_BK                1
 #define IWL_GEN2_EDCA_TX_FIFO_BE                2
@@ -710,10 +724,38 @@ C_ASSERT(FIELD_OFFSET(IWL_RX_MPDU_DESC_V1, EnergyA) == 32);
 #define IWL_STA_LINK                            0
 #define IWL_STA_MODE_MODIFY                     1
 #define IWL_STA_FLG_DRAIN_FLOW                  0x00001000
+#define IWL_STA_FLG_MAX_AGG_SIZE_SHIFT          19
+#define IWL_STA_FLG_MAX_AGG_SIZE_MSK            0x00780000
+#define IWL_STA_FLG_AGG_MPDU_DENS_SHIFT         23
+#define IWL_STA_FLG_AGG_MPDU_DENS_MSK           0x03800000
+#define IWL_STA_FLG_FAT_EN_40MHZ                0x04000000
+#define IWL_STA_FLG_FAT_EN_80MHZ                0x08000000
 #define IWL_STA_FLG_FAT_EN_MSK                  0x0C000000
+#define IWL_STA_FLG_MIMO_EN_MIMO2               0x10000000
 #define IWL_STA_FLG_MIMO_EN_MSK                 0x30000000
 #define IWL_ADD_STA_SUCCESS                     0x1
 #define IWL_ADD_STA_STATUS_MASK                 0xFF
+#define IWL_ADD_STA_BAID_VALID_MASK             0x8000
+#define IWL_ADD_STA_BAID_MASK                   0x7F00
+#define IWL_ADD_STA_BAID_SHIFT                  8
+#define IWL_STA_MODIFY_ADD_BA_TID               0x08
+#define IWL_STA_MODIFY_REMOVE_BA_TID            0x10
+
+#define IWL_RX_BAID_ACTION_ADD                  0
+#define IWL_RX_BAID_ACTION_REMOVE               2
+#define IWL_RX_REORDER_DATA_INVALID_BAID        0x7F
+#define IWL_RX_MPDU_REORDER_NSSN_MASK           0x00000FFF
+#define IWL_RX_MPDU_REORDER_SN_MASK             0x00FFF000
+#define IWL_RX_MPDU_REORDER_SN_SHIFT            12
+#define IWL_RX_MPDU_REORDER_BAID_MASK           0x7F000000
+#define IWL_RX_MPDU_REORDER_BAID_SHIFT          24
+#define IWL_RX_MPDU_REORDER_BA_OLD_SN           0x80000000
+#define IWL_BAR_FRAME_RELEASE_TID_MASK          0x0000000F
+#define IWL_BAR_FRAME_RELEASE_STA_MASK          0x000001F0
+#define IWL_BAR_FRAME_RELEASE_STA_SHIFT         4
+#define IWL_BAR_FRAME_RELEASE_NSSN_MASK         0x00000FFF
+#define IWL_BAR_FRAME_RELEASE_BAID_MASK         0x3F000000
+#define IWL_BAR_FRAME_RELEASE_BAID_SHIFT        24
 
 #define IWL_SCD_QUEUE_ADD                       0
 #define IWL_SCD_QUEUE_REMOVE                    1
@@ -725,9 +767,19 @@ C_ASSERT(FIELD_OFFSET(IWL_RX_MPDU_DESC_V1, EnergyA) == 32);
 #define IWL_SEC_KEY_FLAG_MCAST_KEY              0x40
 
 #define IWL_TLC_MNG_MODE_NON_HT                 0
+#define IWL_TLC_MNG_MODE_HT                     1
+#define IWL_TLC_MNG_MODE_VHT                    2
 #define IWL_TLC_MNG_CH_WIDTH_20MHZ              0
+#define IWL_TLC_MNG_CH_WIDTH_40MHZ              1
+#define IWL_TLC_MNG_CH_WIDTH_80MHZ              2
 #define IWL_TLC_MNG_CHAIN_A_MSK                 0x1
+#define IWL_TLC_MNG_CHAIN_B_MSK                 0x2
+#define IWL_TLC_MNG_CFG_FLAGS_STBC_MSK          0x0001
+#define IWL_TLC_MNG_CFG_FLAGS_LDPC_MSK          0x0002
+#define IWL_TLC_NSS_1                           0
+#define IWL_TLC_NSS_2                           1
 #define IWL_TLC_NSS_MAX                         2
+#define IWL_TLC_MCS_PER_BW_80                   0
 #define IWL_TLC_MCS_PER_BW_NUM_V4               3
 
 #define IWL_SF_FULL_ON                          1
@@ -764,6 +816,8 @@ C_ASSERT(FIELD_OFFSET(IWL_RX_MPDU_DESC_V1, EnergyA) == 32);
 #define IWL_RX_MPDU_RES_STATUS_DEC_DONE         0x00000800
 #define IWL_RX_MPDU_MFLG2_AMSDU                 0x40
 #define IWL_RX_MPDU_AMSDU_SUBFRAME_IDX_MASK     0x7F
+#define IWL_RX_MPDU_AMSDU_LAST_SUBFRAME         0x80
+#define IWL_RX_MPDU_RES_STATUS_DUPLICATE        0x00400000
 
 #pragma pack(push, 1)
 
@@ -886,6 +940,37 @@ typedef struct _IWL_REMOVE_STA_CMD
     UCHAR StaId;
     UCHAR Reserved[3];
 } IWL_REMOVE_STA_CMD, *PIWL_REMOVE_STA_CMD;
+
+typedef struct _IWL_RX_BAID_CFG_CMD
+{
+    ULONG Action;
+    union
+    {
+        struct
+        {
+            ULONG StaIdMask;
+            UCHAR Tid;
+            UCHAR Reserved[3];
+            USHORT Ssn;
+            USHORT WinSize;
+        } Alloc;
+        struct
+        {
+            ULONG Baid;
+        } RemoveV1;
+        struct
+        {
+            ULONG StaIdMask;
+            ULONG Tid;
+        } Remove;
+    } u;
+} IWL_RX_BAID_CFG_CMD, *PIWL_RX_BAID_CFG_CMD;
+
+typedef struct _IWL_BAR_FRAME_RELEASE_NOTIF
+{
+    ULONG StaTid;
+    ULONG BaInfo;
+} IWL_BAR_FRAME_RELEASE_NOTIF, *PIWL_BAR_FRAME_RELEASE_NOTIF;
 
 typedef struct _IWL_SCD_QUEUE_CFG_ADD
 {
@@ -1104,6 +1189,9 @@ C_ASSERT(sizeof(IWL_ADD_STA_CMD) == 48);
 C_ASSERT(FIELD_OFFSET(IWL_ADD_STA_CMD, StationFlags) == 20);
 C_ASSERT(FIELD_OFFSET(IWL_ADD_STA_CMD, StationType) == 35);
 C_ASSERT(sizeof(IWL_REMOVE_STA_CMD) == 4);
+C_ASSERT(sizeof(IWL_RX_BAID_CFG_CMD) == 16);
+C_ASSERT(FIELD_OFFSET(IWL_RX_BAID_CFG_CMD, u.Alloc.Ssn) == 12);
+C_ASSERT(sizeof(IWL_BAR_FRAME_RELEASE_NOTIF) == 8);
 C_ASSERT(sizeof(IWL_SCD_QUEUE_CFG_CMD) == 36);
 C_ASSERT(sizeof(IWL_TX_QUEUE_CFG_RSP) == 8);
 C_ASSERT(sizeof(IWL_SESSION_PROT_CMD) == 24);
