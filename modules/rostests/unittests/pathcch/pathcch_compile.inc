@@ -246,6 +246,14 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"C:\\freeldr.txt");
 
+    hr = PathCchRenameExtension(szPathOut, _countof(szPathOut), L"");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\freeldr");
+
+    hr = PathCchRenameExtension(szPathOut, _countof(szPathOut), L".log");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\freeldr.log");
+
 #ifdef __cplusplus // Won't compile in C; is OK in C++
     psz = NULL;
     hr = PathCchSkipRoot(const_cast<PWSTR>(szCanonPath), &psz);
