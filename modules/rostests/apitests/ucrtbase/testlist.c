@@ -57,6 +57,7 @@ extern void func_tanh_boundaries(void);
 extern void func_tan(void);
 extern void func_round_mode(void);
 extern void func_trunc(void);
+extern void func_crt_error_state(void);
 extern void func_atanh_negative(void);
 extern void func_wctomb(void);
 extern void func_asinh_range(void);
@@ -120,6 +121,7 @@ const struct test winetest_testlist[] =
     { "tan", func_tan },
     { "round_mode", func_round_mode },
     { "trunc", func_trunc },
+    { "crt_error_state", func_crt_error_state },
     { "atanh_negative", func_atanh_negative },
     { "wctomb", func_wctomb },
     { "asinh_range", func_asinh_range },

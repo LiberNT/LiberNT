@@ -63,6 +63,7 @@ list(APPEND SOURCE
     ../crt/tan.c
     round_mode.c
     trunc.c
+    crt_error_state.c
     atanh_negative.c
     ../crt/wctomb.c
     asinh_range.c
