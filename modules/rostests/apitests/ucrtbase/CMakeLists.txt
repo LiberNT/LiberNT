@@ -155,6 +155,7 @@ list(APPEND SOURCE
     wcsncmp.c
     wcstok_s.c
     ilogb.c
+    _mbclen_l.c
     wctomb_s.c
     tanh_boundaries.c
     strncmp.c
