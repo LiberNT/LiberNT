@@ -211,8 +211,12 @@ static INT CBGetTextAreaHeight(HEADCOMBO *lphc, BOOL clip_item_height)
   if (clip_item_height && !CB_OWNERDRAWN(lphc))
   {
       text_height = combo_get_text_height(lphc);
+#ifdef __REACTOS__
+      lphc->item_height = text_height;
+#else
       if (lphc->item_height < text_height)
           lphc->item_height = text_height;
+#endif
   }
   item_height = lphc->item_height;
 
@@ -1665,7 +1669,11 @@ static LRESULT COMBO_SetItemHeight( LPHEADCOMBO lphc, INT index, INT height )
 	   CBForceDummyResize(lphc);
 	 }
 
+#ifdef __REACTOS__
+	   lRet = CB_OKAY;
+#else
 	   lRet = height;
+#endif
        }
    }
    else if ( CB_OWNERDRAWN(lphc) )	/* set listbox item height */
@@ -2169,7 +2177,11 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
     case CB_GETITEMHEIGHT:
         if ((INT)wParam >= 0) /* listbox item */
             return SendMessageW(lphc->hWndLBox, LB_GETITEMHEIGHT, wParam, 0);
+#ifdef __REACTOS__
+        return CBGetTextAreaHeight(lphc, FALSE) - 2;
+#else
         return CBGetTextAreaHeight(lphc, FALSE);
+#endif
 
     case CB_RESETCONTENT:
         SendMessageW(lphc->hWndLBox, LB_RESETCONTENT, 0, 0);
