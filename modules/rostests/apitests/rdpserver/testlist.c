@@ -23,6 +23,7 @@ extern void func_RemoteContention(void);
 extern void func_RemoteLogonType(void);
 extern void func_EarlyAuthorization(void);
 extern void func_SameUser(void);
+extern void func_SessionStart(void);
 extern void func_SameUserEarly(void);
 extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
@@ -54,6 +55,7 @@ const struct test winetest_testlist[] =
     { "RemoteLogonType", func_RemoteLogonType },
     { "EarlyAuthorization", func_EarlyAuthorization },
     { "SameUser", func_SameUser },
+    { "SessionStart", func_SessionStart },
     { "SameUserEarly", func_SameUserEarly },
     { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
