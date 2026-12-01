@@ -381,3 +381,95 @@ CcScheduleReadAhead(
     CcNtReadAhead(FileObject, NtMap, Offset, Length);
     CcNtDereferenceMap(NtMap);
 }
+
+typedef struct _CC_NT_ASYNC_READ
+{
+    WORK_QUEUE_ITEM WorkItem;
+    PFILE_OBJECT FileObject;
+    LARGE_INTEGER FileOffset;
+    ULONG Length;
+    PVOID Buffer;
+    PIO_STATUS_BLOCK IoStatus;
+    PASYNC_READ_COMPLETION_CALLBACK CompletionRoutine;
+    PVOID Context;
+} CC_NT_ASYNC_READ, *PCC_NT_ASYNC_READ;
+
+#define CC_NT_ASYNC_READ_TAG 'raCC'
+
+static
+VOID
+NTAPI
+CcNtAsyncReadWorker(
+    _In_ PVOID Parameter)
+{
+    PCC_NT_ASYNC_READ Read = Parameter;
+    IO_STATUS_BLOCK IoStatus;
+
+    _SEH2_TRY
+    {
+        CcCopyRead(Read->FileObject, &Read->FileOffset, Read->Length, TRUE, Read->Buffer, &IoStatus);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        IoStatus.Status = _SEH2_GetExceptionCode();
+        IoStatus.Information = 0;
+    }
+    _SEH2_END;
+
+    *Read->IoStatus = IoStatus;
+    Read->CompletionRoutine(Read->Context);
+    ObDereferenceObject(Read->FileObject);
+    ExFreePoolWithTag(Read, CC_NT_ASYNC_READ_TAG);
+}
+
+BOOLEAN
+NTAPI
+CcAsyncCopyRead(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ BOOLEAN Wait,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _In_ PETHREAD IoIssuerThread,
+    _In_ PCC_ASYNC_READ_CONTEXT AsyncReadContext)
+{
+    PCC_NT_ASYNC_READ Read;
+
+    UNREFERENCED_PARAMETER(IoIssuerThread);
+
+    if (CcCopyRead(FileObject, FileOffset, Length, Wait, Buffer, IoStatus))
+        return TRUE;
+    if (Wait || AsyncReadContext == NULL || AsyncReadContext->CompletionRoutine == NULL)
+        return FALSE;
+
+    Read = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Read), CC_NT_ASYNC_READ_TAG);
+    if (Read == NULL)
+        return FALSE;
+
+    ObReferenceObject(FileObject);
+    Read->FileObject = FileObject;
+    Read->FileOffset = *FileOffset;
+    Read->Length = Length;
+    Read->Buffer = Buffer;
+    Read->IoStatus = IoStatus;
+    Read->CompletionRoutine = AsyncReadContext->CompletionRoutine;
+    Read->Context = AsyncReadContext->Context;
+    IoStatus->Status = STATUS_PENDING;
+    IoStatus->Information = 0;
+    ExInitializeWorkItem(&Read->WorkItem, CcNtAsyncReadWorker, Read);
+    ExQueueWorkItem(&Read->WorkItem, CriticalWorkQueue);
+    return FALSE;
+}
+
+VOID
+NTAPI
+CcScheduleReadAheadEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ PETHREAD IoIssuerThread)
+{
+    UNREFERENCED_PARAMETER(IoIssuerThread);
+    CcScheduleReadAhead(FileObject, FileOffset, Length);
+}

@@ -2097,3 +2097,20 @@ KeConvertAuxiliaryCounterToPerformanceCounter(
 
     return STATUS_NOT_SUPPORTED;
 }
+
+NTSTATUS
+NTAPI
+KeConvertPerformanceCounterToAuxiliaryCounter(
+    _In_ ULONG64 PerformanceCounterValue,
+    _Out_ PULONG64 AuxiliaryCounterValue,
+    _Out_opt_ PULONG64 ConversionError)
+{
+    UNREFERENCED_PARAMETER(PerformanceCounterValue);
+
+    if (AuxiliaryCounterValue != NULL)
+        *AuxiliaryCounterValue = 0;
+    if (ConversionError != NULL)
+        *ConversionError = 0;
+
+    return STATUS_NOT_SUPPORTED;
+}

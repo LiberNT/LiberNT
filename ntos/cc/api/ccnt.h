@@ -29,6 +29,8 @@ typedef struct _CC_NT_MAP
     PSECTION_OBJECT_POINTERS Pointers;
     PMI_CONTROL_AREA Control;
     CACHE_MANAGER_CALLBACKS Callbacks;
+    CACHE_MANAGER_CALLBACK_FUNCTIONS ExCallbacks;
+    BOOLEAN ExCallbacksValid;
     PVOID LazyWriteContext;
     volatile LONG ReferenceCount;
     BOOLEAN PinAccess;

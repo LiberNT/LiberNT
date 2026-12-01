@@ -437,6 +437,48 @@ EtwpEnableProvider(
     }
 }
 
+ULONG
+EtwpCollectKernelProviderGuids(
+    _Out_writes_opt_(Capacity) GUID *Guids,
+    _In_ ULONG Capacity)
+{
+    PETWP_PROVIDER_BLOCK Block;
+    PETWP_PROVIDER Provider;
+    ULONG Count = 0;
+    ULONG Index;
+    ULONG i;
+
+    PAGED_CODE();
+    ASSERT(Guids != NULL || Capacity == 0);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&EtwpProviderLock);
+
+    for (Block = &EtwpProviderBlock; Block != NULL; Block = ReadPointerAcquire((PVOID volatile *)&Block->Next))
+    {
+        for (i = 0; i < ETWP_PROVIDER_SLOTS; i++)
+        {
+            Provider = ReadPointerAcquire((PVOID volatile *)&Block->Slots[i]);
+            if (Provider == NULL || !ETWP_COOKIE_IS_LIVE(ReadULongNoFence(&Provider->Cookie)))
+                continue;
+            for (Index = 0; Index < Count && Index < Capacity; Index++)
+            {
+                if (IsEqualGUID(&Guids[Index], &Provider->ProviderId))
+                    break;
+            }
+            if (Index < Count && Index < Capacity)
+                continue;
+            if (Count < Capacity)
+                Guids[Count] = Provider->ProviderId;
+            Count++;
+        }
+    }
+
+    ExReleasePushLockShared(&EtwpProviderLock);
+    KeLeaveCriticalRegion();
+    return Count;
+}
+
 NTSTATUS
 NTAPI
 EtwRegister(

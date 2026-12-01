@@ -180,6 +180,11 @@ NTAPI
 WmipIsDataBlockRegistered(
     _In_ LPCGUID Guid);
 
+ULONG
+EtwpCollectKernelProviderGuids(
+    _Out_writes_opt_(Capacity) GUID *Guids,
+    _In_ ULONG Capacity);
+
 NTSTATUS
 EtwpEnumTraceGuidList(
     _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,

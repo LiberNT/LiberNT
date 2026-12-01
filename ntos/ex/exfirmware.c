@@ -1603,3 +1603,21 @@ NtSetDriverEntryOrder(
 }
 
 /* EOF */
+
+NTSTATUS
+NTAPI
+ExEnumerateSystemFirmwareTables(
+    _In_ ULONG FirmwareTableProviderSignature,
+    _Out_writes_bytes_to_opt_(BufferLength, *ReturnLength) PVOID FirmwareTableBuffer,
+    _In_ ULONG BufferLength,
+    _Out_opt_ PULONG ReturnLength)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(FirmwareTableProviderSignature);
+    UNREFERENCED_PARAMETER(FirmwareTableBuffer);
+    UNREFERENCED_PARAMETER(BufferLength);
+    UNREFERENCED_PARAMETER(ReturnLength);
+    /* FIXME: Windows 11 answers STATUS_NOT_IMPLEMENTED for every provider; the condition under which it enumerates is not known */
+    return STATUS_NOT_IMPLEMENTED;
+}
