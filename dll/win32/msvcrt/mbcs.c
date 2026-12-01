@@ -990,60 +990,88 @@ unsigned char* CDECL _mbsncpy(unsigned char* dst, const unsigned char* src, size
 int CDECL _mbsnbcpy_s_l(unsigned char* dst, size_t size,
         const unsigned char* src, size_t n, _locale_t locale)
 {
-    size_t pos = 0;
+    size_t copied = 0;
+    size_t leadpos = (size_t)-1;
+    size_t remaining = n;
+    BOOL truncate = n == _TRUNCATE;
+    BOOL invalid_lead;
 
-    if(!dst || size == 0)
-        return EINVAL;
-    if(!src)
-    {
-        dst[0] = '\0';
-        return EINVAL;
-    }
-    if(!n)
+    if (!dst && !size && !n)
         return 0;
-
-    if((locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
-    {
-        BOOL is_lead = FALSE;
-        while (*src && n)
-        {
-            if(pos == size)
-            {
-                dst[0] = '\0';
-                return ERANGE;
-            }
-            is_lead = (!is_lead && _ismbblead(*src));
-            n--;
-            dst[pos++] = *src++;
-        }
-
-        if (is_lead) /* if string ends with a lead, remove it */
-            dst[pos - 1] = 0;
-    }
-    else
-    {
-        while (n)
-        {
-            n--;
-            if(pos == size)
-            {
-                dst[0] = '\0';
-                return ERANGE;
-            }
-
-            if(!(*src)) break;
-            dst[pos++] = *src++;
-        }
-    }
-
-    if(pos < size)
-        dst[pos] = '\0';
-    else
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if (!n)
     {
         dst[0] = '\0';
+        return 0;
+    }
+    if (!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        dst[0] = '\0';
+        return EINVAL;
+    }
+
+    if (!locale || !locale->mbcinfo->ismbcodepage)
+    {
+        int ret = strncpy_s((char *)dst, size, (const char *)src, n);
+
+        if (ret == ERANGE)
+            *_errno() = ERANGE;
+        return ret;
+    }
+
+    while (copied < size && *src && remaining)
+    {
+        unsigned char c = *src;
+
+        dst[copied] = c;
+        if (leadpos != (size_t)-1)
+            leadpos = (size_t)-1;
+        else if (_ismbblead_l(c, locale))
+            leadpos = copied;
+        copied++;
+        src++;
+        remaining--;
+    }
+
+    invalid_lead = leadpos != (size_t)-1 &&
+        (copied < size || !remaining || !*src);
+    if (invalid_lead)
+    {
+        dst[leadpos] = '\0';
+        if (leadpos + 1 < size)
+            dst[leadpos + 1] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    if (copied == size)
+    {
+        if (truncate)
+        {
+            size_t end = 0;
+
+            while (end + 1 < size)
+            {
+                if (_ismbblead_l(dst[end], locale))
+                {
+                    if (end + 2 >= size)
+                        break;
+                    end += 2;
+                }
+                else
+                    end++;
+            }
+            dst[end] = '\0';
+            return STRUNCATE;
+        }
+
+        dst[0] = '\0';
+        *_errno() = ERANGE;
         return ERANGE;
     }
 
+    dst[copied] = '\0';
     return 0;
 }
 
