@@ -3,6 +3,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_memset(void);
 extern void func_wcsupr_s(void);
@@ -201,6 +202,7 @@ extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
 {
+    { "_ismbchira_l", func__ismbchira_l },
     { "C99Math", func_C99Math },
     { "memset", func_memset },
     { "wcsupr_s", func_wcsupr_s },

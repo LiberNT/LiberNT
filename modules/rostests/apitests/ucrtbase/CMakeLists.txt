@@ -10,6 +10,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 list(APPEND SOURCE
+    _ismbchira_l.c
     wcsncat_s.c
     wcsncpy_s.c
     wcsdup.c
