@@ -182,6 +182,11 @@ IntSetDesktopHandleProtection(
     _In_ BOOLEAN ProtectFromClose);
 
 NTSTATUS FASTCALL
+IntAdmitAssociation(
+    _In_ PVOID Body,
+    _In_ PEPROCESS Holder);
+
+NTSTATUS FASTCALL
 IntValidateDesktopHandle(
    HDESK Desktop,
    KPROCESSOR_MODE AccessMode,

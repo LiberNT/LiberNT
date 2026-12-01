@@ -67,11 +67,20 @@ typedef struct _OBP_SET_HANDLE_ATTRIBUTES_CONTEXT
     OBJECT_HANDLE_ATTRIBUTE_INFORMATION Information;
 } OBP_SET_HANDLE_ATTRIBUTES_CONTEXT, *POBP_SET_HANDLE_ATTRIBUTES_CONTEXT;
 
+typedef
+BOOLEAN
+(NTAPI *POB_HANDLE_PREDICATE)(
+    _In_ PVOID Object,
+    _In_opt_ PVOID Context);
+
 typedef struct _OBP_FIND_HANDLE_DATA
 {
     POBJECT_HEADER ObjectHeader;
     POBJECT_TYPE ObjectType;
     POBJECT_HANDLE_INFORMATION HandleInformation;
+    POB_HANDLE_PREDICATE Predicate;
+    PVOID PredicateContext;
+    PVOID Found;
 } OBP_FIND_HANDLE_DATA, *POBP_FIND_HANDLE_DATA;
 
 typedef struct _SECURITY_DESCRIPTOR_HEADER
@@ -645,6 +654,33 @@ ObpSetRetireHook(
 VOID
 NTAPI
 ObpFreeRetiredObject(
+    _In_ PVOID Object);
+
+BOOLEAN
+NTAPI
+ObpFindHandleMatching(
+    _In_ PEPROCESS Process,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ POB_HANDLE_PREDICATE Predicate,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle,
+    _Outptr_ PVOID *Object);
+
+BOOLEAN
+NTAPI
+ObpFindConstructingHandleMatching(
+    _In_ PEPROCESS Process,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ POB_HANDLE_PREDICATE Predicate,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle,
+    _Outptr_ PVOID *Object);
+
+NTSTATUS
+NTAPI
+ObpCloseProcessHandle(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE Handle,
     _In_ PVOID Object);
 
 #include "ob_x.h"

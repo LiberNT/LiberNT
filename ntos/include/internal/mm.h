@@ -804,6 +804,12 @@ MmReferenceProcessWin32Registry(
     _Out_ struct _EX_WIN32_REGISTRY **Registry,
     _Out_ PBOOLEAN Managed);
 
+NTSTATUS
+NTAPI
+MmReferenceConstructingWin32Registry(
+    _In_ PEPROCESS Process,
+    _Out_ struct _EX_WIN32_REGISTRY **Registry);
+
 PVOID
 NTAPI
 MmGetNextSession(

@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -36,10 +37,37 @@ ObReferenceProcessHandleTable(
     if (ExAcquireRundownProtection(&Process->RundownProtect))
     {
         HandleTable = Process->ObjectTable;
+        if (HandleTable != NULL && ExIsWin32ProcessStaged(Process))
+            HandleTable = NULL;
         if (HandleTable == NULL)
             ExReleaseRundownProtection(&Process->RundownProtect);
     }
 
+    if (HandleTable == NULL) KeLeaveCriticalRegion();
+
+    return HandleTable;
+}
+
+/* Only the creator's commit reaches a staged table, and only while the creation is still under way */
+static
+PHANDLE_TABLE
+ObpReferenceConstructingHandleTable(
+    _In_ PEPROCESS Process)
+{
+    PHANDLE_TABLE HandleTable = NULL;
+
+    PAGED_CODE();
+    if (!ExIsWin32ProcessStaged(Process))
+        return ObReferenceProcessHandleTable(Process);
+    ASSERT(Process->ActiveThreads == 0);
+
+    KeEnterCriticalRegion();
+    if (ExAcquireRundownProtection(&Process->RundownProtect))
+    {
+        HandleTable = Process->ObjectTable;
+        if (HandleTable == NULL)
+            ExReleaseRundownProtection(&Process->RundownProtect);
+    }
     if (HandleTable == NULL) KeLeaveCriticalRegion();
 
     return HandleTable;
@@ -1519,6 +1547,37 @@ ObpCloseHandleTableEntry(
     return STATUS_SUCCESS;
 }
 
+/* Takes an entry out of a process table that is not the caller's, protected or not, with the ordinary close accounting */
+NTSTATUS
+NTAPI
+ObpCloseProcessHandle(
+    _In_ PEPROCESS Process,
+    _In_ HANDLE Handle,
+    _In_ PVOID Object)
+{
+    PHANDLE_TABLE_ENTRY HandleEntry;
+    PHANDLE_TABLE HandleTable;
+    KAPC_STATE ApcState;
+    NTSTATUS Status = STATUS_INVALID_HANDLE;
+
+    PAGED_CODE();
+    ASSERT(Process != PsInitialSystemProcess && !ObpIsKernelHandle(Handle, KernelMode));
+    HandleTable = ObpReferenceConstructingHandleTable(Process);
+    if (HandleTable == NULL) return STATUS_PROCESS_IS_TERMINATING;
+    KeStackAttachProcess(&Process->Pcb, &ApcState);
+    HandleEntry = ExMapHandleToPointer(HandleTable, Handle);
+    if (HandleEntry != NULL && &ObpGetHandleObject(HandleEntry)->Body != Object)
+    {
+        ExUnlockHandleTableEntry(HandleTable, HandleEntry);
+        Status = STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    else if (HandleEntry != NULL)
+        Status = ObpCloseHandleTableEntry(HandleTable, HandleEntry, Handle, KernelMode, TRUE);
+    KeUnstackDetachProcess(&ApcState);
+    ObDereferenceProcessHandleTable(Process);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 ObpCloseHandle(
@@ -1901,6 +1960,23 @@ ObpHandleListInheritable(
     return Inheritable;
 }
 
+static
+BOOLEAN
+NTAPI
+ObpInheritedWin32EntryProcedure(
+    _In_ PHANDLE_TABLE_ENTRY HandleEntry,
+    _In_ HANDLE Handle,
+    _In_ PVOID Context)
+{
+    POBJECT_HEADER Header = ObpGetHandleObject(HandleEntry);
+    POBJECT_TYPE Type = ObpGetObjectTypeFromHeader(Header);
+
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(Context);
+    return (Type == ExDesktopObjectType || Type == ExWindowStationObjectType) &&
+           ExIsWin32ObjectParticipating(&Header->Body);
+}
+
 NTSTATUS
 NTAPI
 ObInitProcess(
@@ -1911,6 +1987,7 @@ ObInitProcess(
 {
     OBP_INHERIT_HANDLE_CONTEXT Filter;
     PHANDLE_TABLE ParentTable, NewTable;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
@@ -1985,9 +2062,13 @@ ObInitProcess(
 
     if (NewTable == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
+    Status = STATUS_SUCCESS;
+    if (ExIsWin32RetirementEnabled() && ExEnumHandleTable(NewTable, ObpInheritedWin32EntryProcedure, NULL, NULL))
+        Status = ExStageWin32InheritedHandles(Process);
+
     ExInsertHandleTable(NewTable);
     Process->ObjectTable = NewTable;
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 VOID
@@ -2002,6 +2083,7 @@ ObKillProcess(
     /* Nothing may reach the table once rundown has completed */
     ExWaitForRundownProtectionRelease(&Process->RundownProtect);
     ExRundownCompleted(&Process->RundownProtect);
+    ExUnstageWin32InheritedHandles(Process);
 
     if (HandleTable == NULL) return;
 
@@ -2054,6 +2136,14 @@ ObpEnumFindHandleProcedure(
         }
     }
 
+    if (Match->Predicate != NULL)
+    {
+        if (!Match->Predicate(&Header->Body, Match->PredicateContext))
+            return FALSE;
+        ObReferenceObject(&Header->Body);
+        Match->Found = &Header->Body;
+    }
+
     return TRUE;
 }
 
@@ -2076,6 +2166,9 @@ ObFindHandleForObject(
                          OBJECT_TO_OBJECT_HEADER(Object) : NULL;
     Match.ObjectType = ObjectType;
     Match.HandleInformation = HandleInformation;
+    Match.Predicate = NULL;
+    Match.PredicateContext = NULL;
+    Match.Found = NULL;
 
     HandleTable = ObReferenceProcessHandleTable(Process);
     if (HandleTable == NULL) return FALSE;
@@ -2087,6 +2180,81 @@ ObFindHandleForObject(
 
     ObDereferenceProcessHandleTable(Process);
 
+    return Found;
+}
+
+static
+BOOLEAN
+ObpFindHandleMatchingInTable(
+    _In_ PHANDLE_TABLE HandleTable,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ POB_HANDLE_PREDICATE Predicate,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle,
+    _Outptr_ PVOID *Object)
+{
+    OBP_FIND_HANDLE_DATA Match;
+    BOOLEAN Found;
+
+    Match.ObjectHeader = NULL;
+    Match.ObjectType = ObjectType;
+    Match.HandleInformation = NULL;
+    Match.Predicate = Predicate;
+    Match.PredicateContext = Context;
+    Match.Found = NULL;
+    Found = ExEnumHandleTable(HandleTable, ObpEnumFindHandleProcedure, &Match, Handle);
+    ASSERT(Found == (Match.Found != NULL));
+    *Object = Match.Found;
+    return Found;
+}
+
+/* Finds the first handle of a type whose object the predicate accepts; the object is returned referenced */
+BOOLEAN
+NTAPI
+ObpFindHandleMatching(
+    _In_ PEPROCESS Process,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ POB_HANDLE_PREDICATE Predicate,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle,
+    _Outptr_ PVOID *Object)
+{
+    PHANDLE_TABLE HandleTable;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+    ASSERT(ObjectType != NULL && Predicate != NULL);
+    *Handle = NULL;
+    *Object = NULL;
+    HandleTable = ObReferenceProcessHandleTable(Process);
+    if (HandleTable == NULL) return FALSE;
+    Found = ObpFindHandleMatchingInTable(HandleTable, ObjectType, Predicate, Context, Handle, Object);
+    ObDereferenceProcessHandleTable(Process);
+    return Found;
+}
+
+/* The same search over a table still staged for its creator's commit */
+BOOLEAN
+NTAPI
+ObpFindConstructingHandleMatching(
+    _In_ PEPROCESS Process,
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ POB_HANDLE_PREDICATE Predicate,
+    _In_opt_ PVOID Context,
+    _Out_ PHANDLE Handle,
+    _Outptr_ PVOID *Object)
+{
+    PHANDLE_TABLE HandleTable;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+    ASSERT(ObjectType != NULL && Predicate != NULL);
+    *Handle = NULL;
+    *Object = NULL;
+    HandleTable = ObpReferenceConstructingHandleTable(Process);
+    if (HandleTable == NULL) return FALSE;
+    Found = ObpFindHandleMatchingInTable(HandleTable, ObjectType, Predicate, Context, Handle, Object);
+    ObDereferenceProcessHandleTable(Process);
     return Found;
 }
 

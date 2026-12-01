@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <internal/exwin32reg.h>
 #include <immdev.h>
 #include <unaligned.h>
 #include <ndk/inbvfuncs.h>
@@ -1701,6 +1702,7 @@ NtUserBuildHwndList(
    NTSTATUS Status = STATUS_SUCCESS;
    PDESKTOP Desktop = NULL;
    BOOLEAN DesktopReferenced = FALSE;
+   EX_WIN32_PIN UsePin = { 0 };
    PETHREAD Thread = NULL;
    PTHREADINFO pti = NULL;
    PWINDOWLIST pwl = NULL, pwlMessage = NULL;
@@ -1743,6 +1745,9 @@ NtUserBuildHwndList(
          goto Quit;
       }
       DesktopReferenced = TRUE;
+      Status = ExAdmitWin32ObjectUse(Desktop, &UsePin);
+      if (!NT_SUCCESS(Status))
+         goto Quit;
    }
 
    if (hwndParent)
@@ -1912,6 +1917,7 @@ Quit:
       IntFreeHwndList(pwlMessage);
    if (pwl)
       IntFreeHwndList(pwl);
+   ExReleaseWin32Pin(&UsePin);
    if (DesktopReferenced)
       ObDereferenceObject(Desktop);
    if (Thread)

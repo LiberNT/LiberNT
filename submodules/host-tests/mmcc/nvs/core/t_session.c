@@ -1003,12 +1003,15 @@ ExBeginWin32Retirement(PEX_WIN32_REGISTRY Registry)
     CHECK(__atomic_add_fetch(&SessionTestRetiring, 1, __ATOMIC_SEQ_CST) > 0);
 }
 
+static BOOLEAN SessionTestEndResult = TRUE;
+
 BOOLEAN NTAPI
 ExEndWin32Retirement(PEX_WIN32_REGISTRY Registry)
 {
     CHECK(Registry->State == ExWin32RegistryClosing);
     CHECK(__atomic_sub_fetch(&SessionTestRetiring, 1, __ATOMIC_SEQ_CST) >= 0);
-    return TRUE;
+    SessionTestTrace('E', Registry);
+    return SessionTestEndResult;
 }
 
 static volatile LONG SessionTestDetachGate, SessionTestDetachWaiting;
@@ -1611,6 +1614,77 @@ SessionCreationPinWait(void)
     MiSessionTestCurrent = NULL;
 }
 
+static void
+SessionWin32RetentionRun(BOOLEAN Complete)
+{
+    struct _EPROCESS_HOST Leader;
+    MI_PROCESS Native[1];
+    EX_WIN32_REGISTRY Registry;
+    MM_WIN32_LOAD Load;
+    ULONG Id;
+    LONG Allocations;
+    int Earlier, Win32, Later;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionRegistryInit(&Registry);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmSessionAddDriver(&Earlier) == STATUS_SUCCESS);
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+    CHECK(MmSessionAddWin32Driver(&Win32, &Load) == STATUS_SUCCESS);
+    MmReleaseSessionWin32Load(&Load);
+    CHECK(MmSessionAddDriver(&Later) == STATUS_SUCCESS);
+    RtlZeroMemory(&MiSessionTestUnload, sizeof(MiSessionTestUnload));
+    SessionTestEndResult = Complete;
+    Allocations = MiSessionTestAllocations;
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
+    CHECK(MiSessionTestUnload.TraceKind[0] == 'U' && MiSessionTestUnload.TraceDriver[0] == &Earlier);
+    CHECK(MiSessionTestUnload.TraceKind[1] == 'D' && MiSessionTestUnload.TraceDriver[1] == &Earlier);
+    CHECK(MiSessionTestUnload.TraceKind[2] == 'U' && MiSessionTestUnload.TraceDriver[2] == &Win32);
+    CHECK(MiSessionTestUnload.TraceKind[3] == 'E' && MiSessionTestUnload.TraceDriver[3] == &Registry);
+    if (Complete)
+    {
+        CHECK(MiSessionTestUnload.TraceCount == 7 && MiSessionTestUnload.Count == 3 && MiSessionTestUnload.Deletes == 3);
+        CHECK(MiSessionTestUnload.TraceKind[4] == 'D' && MiSessionTestUnload.TraceDriver[4] == &Win32);
+        CHECK(MiSessionTestUnload.TraceKind[5] == 'U' && MiSessionTestUnload.TraceDriver[5] == &Later);
+        CHECK(MiSessionTestUnload.TraceKind[6] == 'D' && MiSessionTestUnload.TraceDriver[6] == &Later);
+        CHECK(Registry.State == ExWin32RegistryDetached && Registry.MmSession == NULL && Registry.References == 1);
+    }
+    else
+    {
+        CHECK(MiSessionTestUnload.TraceCount == 4 && MiSessionTestUnload.Count == 2 && MiSessionTestUnload.Deletes == 1);
+        CHECK(Registry.State == ExWin32RegistryClosing && Registry.MmSession != NULL && Registry.References == 3);
+        CHECK(MiSessionTestAllocations == Allocations - 1);
+    }
+    for (LONG Index = 0; Index < MiSessionTestUnload.TraceCount && Index < 16; Index++)
+        CHECK(MiSessionTestUnload.TraceProcess[Index] == (PEPROCESS)&Leader);
+    SessionTestEndResult = TRUE;
+    if (Complete)
+        MiSessionRemoveProcess(&Leader);
+    MiSessionTestCurrent = NULL;
+}
+
+static void
+SessionWin32Retention(void)
+{
+    pid_t Child;
+    int Status;
+
+    SessionWin32RetentionRun(TRUE);
+    CHECK(MiSessionTestAllocations == 0);
+    fflush(stdout);
+    Child = fork();
+    if (Child == 0)
+    {
+        LONG Failures = TestFailures;
+
+        SessionWin32RetentionRun(FALSE);
+        _exit(TestFailures == Failures ? 0 : 1);
+    }
+    CHECK(Child > 0 && waitpid(Child, &Status, 0) == Child);
+    CHECK(WIFEXITED(Status) && WEXITSTATUS(Status) == 0);
+}
+
 void
 TestSession(void)
 {
@@ -1639,6 +1713,7 @@ TestSession(void)
     SessionDriverUnload();
     SessionJoinWhileEnding();
     SessionMoveWhileTargetEnds();
+    SessionWin32Retention();
     SessionCreateOutOfFrames();
     SessionMoveLastProcess();
     SessionNext();

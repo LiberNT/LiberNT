@@ -9,6 +9,7 @@
  */
 
 #include <win32k.h>
+#include <internal/exwin32reg.h>
 
 DBG_DEFAULT_CHANNEL(UserCsr);
 
@@ -18,13 +19,17 @@ InitCsrProcess(PUSER_SESSION Session)
     /* Save the EPROCESS of CSRSS */
     Session->CsrProcess = PsGetCurrentProcess();
     ObReferenceObject(Session->CsrProcess);
+    ExSetWin32RegistryCsr(Session->CsrProcess, TRUE);
 }
 
 VOID
 ResetCsrProcess(PUSER_SESSION Session)
 {
     if (Session->CsrProcess)
+    {
+        ExSetWin32RegistryCsr(Session->CsrProcess, FALSE);
         ObDereferenceObject(Session->CsrProcess);
+    }
 
     Session->CsrProcess = NULL;
 }

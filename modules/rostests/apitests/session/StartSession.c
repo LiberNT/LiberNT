@@ -19,6 +19,11 @@
 #include <ndk/ntndk.h>
 #include <sm/smmsg.h>
 #include "child_report.h"
+#include <initguid.h>
+#include <ntddvdeo.h>
+#include <d3dkmthk.h>
+#include <drivers/directx/rdpvdd.h>
+#include "display_report.h"
 
 #define CHILD_REPORT L"\\Temp\\session_child.txt"
 
@@ -416,7 +421,7 @@ static HSWDEVICE CreateNewSessionAdapter(PCWSTR instance)
     return adapter;
 }
 
-static BOOL StartExtraSession(HANDLE port, ULONG ownSession, STARTED_SESSION *session)
+static BOOL StartExtraSessionImage(HANDLE port, ULONG ownSession, STARTED_SESSION *session, PCWSTR image)
 {
     WCHAR path[MAX_PATH], *name;
     WCHAR nonce[SESSION_REPORT_NONCE_LENGTH + 1];
@@ -431,13 +436,13 @@ static BOOL StartExtraSession(HANDLE port, ULONG ownSession, STARTED_SESSION *se
 
     length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
     if (!length || length >= ARRAYSIZE(path) || !(name = wcsrchr(path, L'\\')) ||
-        ARRAYSIZE(path) - (name + 1 - path) < ARRAYSIZE(L"session_child.exe"))
+        ARRAYSIZE(path) - (name + 1 - path) <= wcslen(image))
     {
-        ok(0, "could not find session_child.exe next to the test\n");
+        ok(0, "could not find %ls next to the test\n", image);
         return FALSE;
     }
 
-    lstrcpyW(name + 1, L"session_child.exe");
+    lstrcpyW(name + 1, image);
     if (!RtlGenRandom(random, sizeof(random)))
     {
         ok(0, "could not generate a report nonce\n");
@@ -473,13 +478,18 @@ static BOOL StartExtraSession(HANDLE port, ULONG ownSession, STARTED_SESSION *se
        "session %lu returned child PID %lu\n", id, session->ChildPid);
     if (!session->ChildPid || session->ChildPid == session->CsrssPid) return FALSE;
 
-    observedChildPid = SessionProcessId(id, L"session_child.exe");
+    observedChildPid = SessionProcessId(id, image);
     ok(observedChildPid == session->ChildPid,
        "session %lu has child PID %lu, returned %lu\n", id, observedChildPid, session->ChildPid);
     return observedChildPid == session->ChildPid;
 }
 
-static BOOL FinishStoppedSession(HANDLE port, STARTED_SESSION *session, NTSTATUS status)
+static BOOL StartExtraSession(HANDLE port, ULONG ownSession, STARTED_SESSION *session)
+{
+    return StartExtraSessionImage(port, ownSession, session, L"session_child.exe");
+}
+
+static BOOL FinishStoppedSession(HANDLE port, STARTED_SESSION *session, NTSTATUS status, BOOL retained)
 {
     ULONG sessionId = session->Id, wait;
 
@@ -499,7 +509,12 @@ static BOOL FinishStoppedSession(HANDLE port, STARTED_SESSION *session, NTSTATUS
     for (wait = 0; wait < 100 && ProcessesInSession(sessionId, TRUE) != 0; wait++) Sleep(100);
     ok(ProcessesInSession(sessionId, TRUE) == 0, "%lu exited processes of session %lu were never deleted\n",
        ProcessesInSession(sessionId, TRUE), sessionId);
-    if (session->CsrssPid)
+    if (session->CsrssPid && retained)
+    {
+        ok(!ProcessObjectGone(session->CsrssPid, sessionId), "the retained session %lu released its csrss (%lu)\n",
+           sessionId, session->CsrssPid);
+    }
+    else if (session->CsrssPid)
     {
         for (wait = 0; wait < 100 && !ProcessObjectGone(session->CsrssPid, sessionId); wait++) Sleep(100);
         ok(ProcessObjectGone(session->CsrssPid, sessionId), "the csrss of session %lu (%lu) was never deleted\n",
@@ -514,10 +529,15 @@ static BOOL FinishStoppedSession(HANDLE port, STARTED_SESSION *session, NTSTATUS
     return TRUE;
 }
 
-static BOOL StopExtraSession(HANDLE port, STARTED_SESSION *session)
+static BOOL StopExtraSessionEx(HANDLE port, STARTED_SESSION *session, BOOL retained)
 {
     if (session->Id == MAXULONG) return FALSE;
-    return FinishStoppedSession(port, session, SmStopCsr(port, session->Id));
+    return FinishStoppedSession(port, session, SmStopCsr(port, session->Id), retained);
+}
+
+static BOOL StopExtraSession(HANDLE port, STARTED_SESSION *session)
+{
+    return StopExtraSessionEx(port, session, FALSE);
 }
 
 static void RunSession(HANDLE port, ULONG ownSession, ULONG *previous)
@@ -1336,7 +1356,7 @@ cleanup:
     {
         ok(WaitForSingleObject(worker, 60000) == WAIT_OBJECT_0, "stopping session %lu did not return\n", session.Id);
         CloseHandle(worker);
-        FinishStoppedSession(port, &session, stop.Status);
+        FinishStoppedSession(port, &session, stop.Status, FALSE);
     }
     else
     {
@@ -1379,5 +1399,344 @@ START_TEST(DesktopExitClose)
         RunLateClose(port, ownSession, TRUE);
         NtClose(port);
     }
+    SwDeviceClose(adapter);
+}
+
+START_TEST(RetireEnabled)
+{
+    STARTED_SESSION session = { MAXULONG };
+    SESSION_CHILD_REPORT report;
+    HSWDEVICE adapter;
+    HANDLE enable, port = NULL, child, unloaded, keep;
+    HWINSTA station = NULL;
+    HDESK desktop = NULL;
+    ULONG previous = MAXULONG;
+    DWORD ownSession = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    enable = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireEnable");
+    ok(enable != NULL, "could not create the retirement enable event: %lu\n", GetLastError());
+    if (!enable) return;
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession");
+    if (!adapter) { CloseHandle(enable); return; }
+    keep = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireKeepStation");
+    ok(keep != NULL, "could not create the station survivor: %lu\n", GetLastError());
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        if (StartReporting(port, ownSession, &session, &report))
+        {
+            BOOLEAN wasEnabled;
+
+            status = RtlAdjustPrivilege(SE_DEBUG_PRIVILEGE, TRUE, FALSE, &wasEnabled);
+            ok(status == STATUS_SUCCESS, "could not enable the debug privilege: 0x%lx\n", status);
+            child = OpenProcess(PROCESS_DUP_HANDLE, FALSE, session.ChildPid);
+            ok(child != NULL, "could not open the child of session %lu: %lu\n", session.Id, GetLastError());
+            if (child)
+            {
+                SetLastError(0);
+                ok(!DuplicateHandle(child, ULongToHandle(report.StationHandle), GetCurrentProcess(), (PHANDLE)&station,
+                                    READ_CONTROL, FALSE, 0) && GetLastError() == ERROR_ACCESS_DENIED,
+                   "duplicating the station of session %lu into session %lu gave %lu\n", session.Id, ownSession,
+                   GetLastError());
+                SetLastError(0);
+                ok(!DuplicateHandle(child, ULongToHandle(report.DesktopHandle), GetCurrentProcess(), (PHANDLE)&desktop,
+                                    0, FALSE, DUPLICATE_SAME_ACCESS) && GetLastError() == ERROR_ACCESS_DENIED,
+                   "duplicating the desktop of session %lu into session %lu gave %lu\n", session.Id, ownSession,
+                   GetLastError());
+                CloseHandle(child);
+            }
+        }
+        unloaded = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32kUnloaded");
+        ok(unloaded != NULL, "could not create the unload signal: %lu\n", GetLastError());
+        StopExtraSession(port, &session);
+        ok(unloaded && WaitForSingleObject(unloaded, 60000) == WAIT_OBJECT_0,
+           "the window manager of session %lu did not finish its retirement\n", session.Id);
+        if (unloaded) CloseHandle(unloaded);
+        if (keep) CloseHandle(keep);
+        keep = NULL;
+        if (desktop) CloseDesktop(desktop);
+        if (station) CloseWindowStation(station);
+        RunSession(port, ownSession, &previous);
+        RunSession(port, ownSession, &previous);
+        NtClose(port);
+    }
+    SwDeviceClose(adapter);
+    if (keep) CloseHandle(keep);
+    CloseHandle(enable);
+}
+
+START_TEST(RetireRetained)
+{
+    STARTED_SESSION session = { MAXULONG };
+    SESSION_CHILD_REPORT report;
+    HSWDEVICE adapter;
+    HANDLE enable, port = NULL, fault = NULL, keep = NULL, retained, unloaded;
+    WCHAR name[64] = { 0 };
+    ULONG id = MAXULONG;
+    ULONG previous = MAXULONG;
+    DWORD ownSession = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    enable = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireEnable");
+    ok(enable != NULL, "could not create the retirement enable event: %lu\n", GetLastError());
+    if (!enable) return;
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession");
+    if (!adapter) { CloseHandle(enable); return; }
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        keep = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireKeepStation");
+        ok(keep != NULL, "could not create the station survivor: %lu\n", GetLastError());
+        if (StartReporting(port, ownSession, &session, &report))
+        {
+            _snwprintf(name, ARRAYSIZE(name) - 1, L"Global\\LiberNTWin32RetireFailCutoff-%lu", session.Id);
+            fault = CreateEventW(NULL, TRUE, FALSE, name);
+            ok(fault != NULL, "could not create the cutoff fault for session %lu: %lu\n", session.Id, GetLastError());
+            id = session.Id;
+        }
+        _snwprintf(name, ARRAYSIZE(name) - 1, L"Global\\LiberNTWin32DriverObjectRetained-%lu", id);
+        retained = CreateEventW(NULL, TRUE, FALSE, name);
+        unloaded = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32kUnloaded");
+        ok(retained != NULL && unloaded != NULL, "could not create the retirement signals: %lu\n", GetLastError());
+        StopExtraSessionEx(port, &session, TRUE);
+        ok(retained && WaitForSingleObject(retained, 60000) == WAIT_OBJECT_0,
+           "MM did not retain the window manager driver object and registry of session %lu after its failed cutoff\n", id);
+        ok(unloaded && WaitForSingleObject(unloaded, 0) == WAIT_TIMEOUT,
+           "the window manager of session %lu finished its teardown after a failed cutoff\n", id);
+        if (fault) CloseHandle(fault);
+        if (keep) CloseHandle(keep);
+        if (retained) CloseHandle(retained);
+        if (unloaded) CloseHandle(unloaded);
+        RunSession(port, ownSession, &previous);
+        RunSession(port, ownSession, &previous);
+        NtClose(port);
+    }
+    SwDeviceClose(adapter);
+    CloseHandle(enable);
+}
+
+typedef NTSTATUS (APIENTRY *PFN_OPEN_FROM_DEVICE_NAME)(D3DKMT_OPENADAPTERFROMDEVICENAME *);
+typedef NTSTATUS (APIENTRY *PFN_ESCAPE)(const D3DKMT_ESCAPE *);
+typedef NTSTATUS (APIENTRY *PFN_CLOSE_ADAPTER)(const D3DKMT_CLOSEADAPTER *);
+
+static PFN_ESCAPE pEscape;
+
+static D3DKMT_HANDLE OpenRemoteAdapter(PCWSTR instance, PFN_OPEN_FROM_DEVICE_NAME openFromDeviceName)
+{
+    D3DKMT_OPENADAPTERFROMDEVICENAME open = { 0 };
+    WCHAR interfaces[512];
+    DWORD wait;
+
+    for (wait = 0; wait < 150; wait++)
+    {
+        if (CM_Get_Device_Interface_ListW((LPGUID)&GUID_DISPLAY_DEVICE_ARRIVAL, (DEVINSTID_W)instance, interfaces,
+                                          ARRAYSIZE(interfaces), CM_GET_DEVICE_INTERFACE_LIST_PRESENT) == CR_SUCCESS &&
+            interfaces[0])
+        {
+            open.pDeviceName = interfaces;
+            if (NT_SUCCESS(openFromDeviceName(&open))) return open.hAdapter;
+        }
+        Sleep(100);
+    }
+    return 0;
+}
+
+static NTSTATUS ResizeRemoteDisplay(D3DKMT_HANDLE adapter, ULONG width, ULONG height)
+{
+    RDPVDD_ESCAPE request = { RDPVDD_ESCAPE_SET_MODE, width, height };
+    D3DKMT_ESCAPE escape = { 0 };
+
+    escape.hAdapter = adapter;
+    escape.Type = D3DKMT_ESCAPE_DRIVERPRIVATE;
+    escape.pPrivateDriverData = &request;
+    escape.PrivateDriverDataSize = sizeof(request);
+    return pEscape(&escape);
+}
+
+static BOOL WaitForDisplayReport(const STARTED_SESSION *session, DWORD stage, DISPLAY_REPORT *report)
+{
+    DISPLAY_REPORT read;
+    HANDLE file;
+    DWORD wait, bytes;
+    BOOL success;
+
+    ZeroMemory(report, sizeof(*report));
+    for (wait = 0; wait < 300; wait++)
+    {
+        file = CreateFileW(session->ReportPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, 0, NULL);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            success = ReadFile(file, &read, sizeof(read), &bytes, NULL) && bytes == sizeof(read);
+            CloseHandle(file);
+            if (success && read.SessionId == session->Id && read.ProcessId == session->ChildPid &&
+                (read.Stage == stage || read.Stage == MAXDWORD))
+            {
+                *report = read;
+                return read.Stage == stage;
+            }
+        }
+        Sleep(100);
+    }
+    return FALSE;
+}
+
+static const char *DisplayDesktopNames[DISPLAY_DESKTOPS] = { "input desktop", "second desktop", "other window station" };
+
+static void CheckDisplayDesktop(const DISPLAY_REPORT *report, ULONG index, PCSTR step, LONG expected,
+                                ULONG width, ULONG height)
+{
+    const DISPLAY_DESKTOP_REPORT *desktop = &report->Desktop[index];
+
+    ok(desktop->Received == expected, "%s, %s: %ld WM_DISPLAYCHANGE, expected %ld\n", step,
+       DisplayDesktopNames[index], desktop->Received, expected);
+    ok(desktop->QueriedRect.left == 0 && desktop->QueriedRect.top == 0 &&
+       desktop->QueriedRect.right == (LONG)width && desktop->QueriedRect.bottom == (LONG)height,
+       "%s, %s: desktop window %s, expected %lux%lu\n", step, DisplayDesktopNames[index],
+       wine_dbgstr_rect(&desktop->QueriedRect), width, height);
+}
+
+static void CheckDisplayMessage(const DISPLAY_REPORT *report, ULONG index, PCSTR step, ULONG width, ULONG height)
+{
+    const DISPLAY_DESKTOP_REPORT *desktop = &report->Desktop[index];
+
+    ok(desktop->Bits == report->ModeBits && desktop->Size == (DWORD)MAKELPARAM(width, height),
+       "%s, %s: WM_DISPLAYCHANGE %lu %ux%u, expected %lu %lux%lu\n", step, DisplayDesktopNames[index],
+       desktop->Bits, LOWORD(desktop->Size), HIWORD(desktop->Size), report->ModeBits, width, height);
+    ok(desktop->MessageRect.right - desktop->MessageRect.left == (LONG)width &&
+       desktop->MessageRect.bottom - desktop->MessageRect.top == (LONG)height,
+       "%s, %s: desktop window %s at WM_DISPLAYCHANGE, expected %lux%lu\n", step, DisplayDesktopNames[index],
+       wine_dbgstr_rect(&desktop->MessageRect), width, height);
+}
+
+START_TEST(SessionDisplayChange)
+{
+    static const WCHAR instance[] = L"SWD\\RemoteDisplayEnum\\RdpVdd_RemoteDisplay&NewSession_D";
+    STARTED_SESSION session = { MAXULONG };
+    PFN_OPEN_FROM_DEVICE_NAME openFromDeviceName;
+    PFN_CLOSE_ADAPTER closeAdapter;
+    D3DKMT_CLOSEADAPTER close;
+    D3DKMT_HANDLE remote = 0;
+    DISPLAY_REPORT report = { 0 };
+    HSWDEVICE adapter;
+    HANDLE port = NULL, step = NULL;
+    HMODULE gdi;
+    WCHAR name[64];
+    DWORD ownSession = 0;
+    ULONG width, height;
+    NTSTATUS status;
+
+    gdi = LoadLibraryW(L"gdi32.dll");
+    openFromDeviceName = (PFN_OPEN_FROM_DEVICE_NAME)GetProcAddress(gdi, "D3DKMTOpenAdapterFromDeviceName");
+    pEscape = (PFN_ESCAPE)GetProcAddress(gdi, "D3DKMTEscape");
+    closeAdapter = (PFN_CLOSE_ADAPTER)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    ok(openFromDeviceName && pEscape && closeAdapter, "gdi32 has no D3DKMT open, escape or close\n");
+    if (!openFromDeviceName || !pEscape || !closeAdapter) return;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_D");
+    if (!adapter) return;
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (!NT_SUCCESS(status)) goto done;
+    if (!StartExtraSessionImage(port, ownSession, &session, L"session_display.exe")) goto stop;
+    DisplayStepEventName(name, session.Id);
+    step = CreateEventW(NULL, FALSE, FALSE, name);
+    ok(step != NULL, "could not create the display step event: %lu\n", GetLastError());
+    if (!step) goto stop;
+
+    if (!WaitForDisplayReport(&session, 1, &report))
+    {
+        ok(0, "the display child of session %lu did not set up (stage %lu, error %lu)\n",
+           session.Id, report.Stage, report.Error);
+        goto stop;
+    }
+    trace("session %lu: %lu remote display(s), %lux%lu %lu bpp, %lu mode(s)\n", session.Id, report.RemoteCount,
+          report.ModeWidth, report.ModeHeight, report.ModeBits, report.ModeCount);
+    ok(report.RemoteCount == 1, "session %lu sees %lu remote displays\n", session.Id, report.RemoteCount);
+    ok(report.ModeCount == 1, "the remote display of session %lu lists %lu modes\n", session.Id, report.ModeCount);
+    width = report.ModeWidth;
+    height = report.ModeHeight;
+    ok(width != 0 && height != 0, "session %lu has no current display mode\n", session.Id);
+    if (report.RemoteCount != 1 || !width || !height) goto stop;
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "setup", 0, width, height);
+    CheckDisplayDesktop(&report, DISPLAY_SECOND, "setup", 0, width, height);
+    CheckDisplayDesktop(&report, DISPLAY_OTHER, "setup", 0, width, height);
+
+    remote = OpenRemoteAdapter(instance, openFromDeviceName);
+    ok(remote != 0, "session %lu could not open the remote adapter of session %lu\n", ownSession, session.Id);
+    if (!remote) goto stop;
+
+    ok_hex(ResizeRemoteDisplay(remote, 800, 600), STATUS_SUCCESS);
+    SetEvent(step);
+    if (!WaitForDisplayReport(&session, 2, &report))
+    {
+        ok(0, "no report after the first resize\n");
+        goto stop;
+    }
+    ok(report.ModeWidth == 800 && report.ModeHeight == 600, "session %lu is at %lux%lu after the first resize\n",
+       session.Id, report.ModeWidth, report.ModeHeight);
+    ok(report.ModeCount == 1, "the remote display lists %lu modes after the first resize\n", report.ModeCount);
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "resize", 1, 800, 600);
+    if (report.Desktop[DISPLAY_INPUT].Received == 1) CheckDisplayMessage(&report, DISPLAY_INPUT, "resize", 800, 600);
+    CheckDisplayDesktop(&report, DISPLAY_SECOND, "resize", 0, 800, 600);
+    CheckDisplayDesktop(&report, DISPLAY_OTHER, "resize", 0, 800, 600);
+
+    SetEvent(step);
+    if (!WaitForDisplayReport(&session, 3, &report))
+    {
+        ok(0, "no report after switching to the second desktop\n");
+        goto stop;
+    }
+    ok(report.Switched, "switching to the second desktop failed\n");
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "switch to the second desktop", 1, 800, 600);
+    CheckDisplayDesktop(&report, DISPLAY_SECOND, "switch to the second desktop", 1, 800, 600);
+    if (report.Desktop[DISPLAY_SECOND].Received == 1)
+        CheckDisplayMessage(&report, DISPLAY_SECOND, "switch to the second desktop", 800, 600);
+    CheckDisplayDesktop(&report, DISPLAY_OTHER, "switch to the second desktop", 0, 800, 600);
+
+    ok_hex(ResizeRemoteDisplay(remote, 1280, 800), STATUS_SUCCESS);
+    SetEvent(step);
+    if (!WaitForDisplayReport(&session, 4, &report))
+    {
+        ok(0, "no report after the second resize\n");
+        goto stop;
+    }
+    ok(report.ModeWidth == 1280 && report.ModeHeight == 800, "session %lu is at %lux%lu after the second resize\n",
+       session.Id, report.ModeWidth, report.ModeHeight);
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "resize on the second desktop", 1, 1280, 800);
+    CheckDisplayDesktop(&report, DISPLAY_SECOND, "resize on the second desktop", 2, 1280, 800);
+    if (report.Desktop[DISPLAY_SECOND].Received == 2)
+        CheckDisplayMessage(&report, DISPLAY_SECOND, "resize on the second desktop", 1280, 800);
+    CheckDisplayDesktop(&report, DISPLAY_OTHER, "resize on the second desktop", 0, 1280, 800);
+
+    SetEvent(step);
+    if (!WaitForDisplayReport(&session, 5, &report))
+    {
+        ok(0, "no report after switching back\n");
+        goto stop;
+    }
+    ok(report.Switched, "switching between the desktops failed\n");
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "switch back", 2, 1280, 800);
+    if (report.Desktop[DISPLAY_INPUT].Received == 2)
+        CheckDisplayMessage(&report, DISPLAY_INPUT, "switch back", 1280, 800);
+    CheckDisplayDesktop(&report, DISPLAY_SECOND, "switch back", 2, 1280, 800);
+    CheckDisplayDesktop(&report, DISPLAY_OTHER, "switch back", 0, 1280, 800);
+
+stop:
+    if (remote)
+    {
+        close.hAdapter = remote;
+        ok_hex(closeAdapter(&close), STATUS_SUCCESS);
+    }
+    StopExtraSession(port, &session);
+    if (step) CloseHandle(step);
+    NtClose(port);
+done:
     SwDeviceClose(adapter);
 }

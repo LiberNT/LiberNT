@@ -628,6 +628,21 @@ NTAPI
 IoUnloadSessionDriver(
     _In_ PVOID Driver);
 
+VOID
+NTAPI
+IoCallSessionDriverUnload(
+    _In_ PVOID Driver);
+
+VOID
+NTAPI
+IoDeleteSessionDriver(
+    _In_ PVOID Driver);
+
+BOOLEAN
+NTAPI
+IoIsSessionDriverKept(
+    _In_ PVOID Driver);
+
 NTSTATUS
 IopGetDriverNames(
     _In_ HANDLE ServiceHandle,

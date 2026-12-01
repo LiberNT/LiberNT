@@ -5,8 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Emrul Islam <emrul@emrul.com>
  */
 
+#define WIN32_NO_STATUS
 #include <windows.h>
 #include <stdio.h>
+#include <tlhelp32.h>
+#include <ndk/ntndk.h>
 #include "station_report.h"
 
 BOOL WINAPI RegisterLogonProcess(DWORD dwProcessId, BOOL bRegister);
@@ -634,6 +637,15 @@ RunOpener(VOID)
         CloseWindowStation(Station);
     Report.Stage = 2;
     WriteReport(L'Q', &Report);
+
+    WaitStep(L"Again");
+    SetLastError(0);
+    Station = OpenWindowStationW(L"WinSta0", FALSE, WINSTA_ENUMDESKTOPS);
+    Report.Value[SV_OPEN_AGAIN_ERROR] = Station ? ERROR_SUCCESS : GetLastError();
+    if (Station)
+        CloseWindowStation(Station);
+    Report.Stage = 3;
+    WriteReport(L'Q', &Report);
     Sleep(INFINITE);
 }
 
@@ -1094,6 +1106,426 @@ RunInheritWhilePending(PCWSTR Self)
     Sleep(INFINITE);
 }
 
+static DWORD
+ProbeChildHandle(HANDLE Child, HANDLE Value)
+{
+    HANDLE Copy;
+
+    if (!DuplicateHandle(Child, Value, GetCurrentProcess(), &Copy, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return GetLastError();
+    CloseHandle(Copy);
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+SpawnCommitChild(PCWSTR Self, HANDLE Token, PCWSTR Arguments, DWORD Flags, PWSTR DesktopName, PHANDLE Process)
+{
+    PROCESS_INFORMATION Info = { 0 };
+    STARTUPINFOW Startup = { sizeof(Startup) };
+    WCHAR Command[MAX_PATH + 96];
+    BOOL Started;
+
+    *Process = NULL;
+    Startup.lpDesktop = DesktopName;
+    _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\" %ls %ls", Self, Nonce, Arguments);
+    Command[ARRAYSIZE(Command) - 1] = 0;
+    Started = Token ? CreateProcessAsUserW(Token, Self, Command, NULL, NULL, TRUE, Flags, NULL, NULL, &Startup, &Info) :
+                      CreateProcessW(Self, Command, NULL, NULL, TRUE, Flags, NULL, NULL, &Startup, &Info);
+    if (!Started)
+        return GetLastError();
+    CloseHandle(Info.hThread);
+    *Process = Info.hProcess;
+    return ERROR_SUCCESS;
+}
+
+/* Starts the inheritor straight from NtCreateUserProcess, so its first thread runs once the kernel readies it */
+static DWORD
+SpawnRawInheritor(PCWSTR Self, HANDLE Token, HANDLE Candidate, WCHAR Role)
+{
+    WCHAR Path[MAX_PATH + 4], Command[MAX_PATH + 96], *Name;
+    UNICODE_STRING ImagePath, CommandLine;
+    PRTL_USER_PROCESS_PARAMETERS Parameters = NULL;
+    PS_CREATE_INFO CreateInfo;
+    struct
+    {
+        SIZE_T TotalLength;
+        PS_ATTRIBUTE Attributes[2];
+    } List;
+    HANDLE Process = NULL, Thread = NULL;
+    STATION_REPORT Report;
+    NTSTATUS Status;
+    DWORD Result = MAXDWORD;
+
+    lstrcpyW(Path, L"\\??\\");
+    lstrcpynW(Path + 4, Self, MAX_PATH);
+    Name = wcsrchr(Path, L'\\');
+    if (!Name || (SIZE_T)(ARRAYSIZE(Path) - (Name + 1 - Path)) <= wcslen(L"session_inheritor.exe"))
+        return MAXDWORD;
+    lstrcpyW(Name + 1, L"session_inheritor.exe");
+    _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\" %ls %Ix 0 %lc", Path + 4, Nonce, (ULONG_PTR)Candidate, Role);
+    Command[ARRAYSIZE(Command) - 1] = 0;
+    RtlInitUnicodeString(&ImagePath, Path);
+    RtlInitUnicodeString(&CommandLine, Command);
+    if (!NT_SUCCESS(RtlCreateProcessParametersEx(&Parameters, &ImagePath, NULL, NULL, &CommandLine, NULL, NULL, NULL,
+                                                 NULL, NULL, RTL_USER_PROCESS_PARAMETERS_NORMALIZED)))
+    {
+        return MAXDWORD;
+    }
+    ZeroMemory(&CreateInfo, sizeof(CreateInfo));
+    CreateInfo.Size = sizeof(CreateInfo);
+    ZeroMemory(&List, sizeof(List));
+    List.Attributes[0].Attribute = PS_ATTRIBUTE_IMAGE_NAME;
+    List.Attributes[0].Size = ImagePath.Length;
+    List.Attributes[0].ValuePtr = ImagePath.Buffer;
+    List.Attributes[1].Attribute = PS_ATTRIBUTE_TOKEN;
+    List.Attributes[1].Size = sizeof(HANDLE);
+    List.Attributes[1].ValuePtr = Token;
+    List.TotalLength = FIELD_OFFSET(PS_ATTRIBUTE_LIST, Attributes) + (Token ? 2 : 1) * sizeof(PS_ATTRIBUTE);
+    Status = NtCreateUserProcess(&Process, &Thread, PROCESS_ALL_ACCESS, THREAD_ALL_ACCESS, NULL, NULL,
+                                 PROCESS_CREATE_FLAGS_INHERIT_HANDLES, 0, Parameters, &CreateInfo,
+                                 (PPS_ATTRIBUTE_LIST)&List);
+    RtlDestroyProcessParameters(Parameters);
+    if (!NT_SUCCESS(Status))
+        return MAXDWORD - 1;
+    if (WaitForSingleObject(Process, 30000) == WAIT_OBJECT_0 && ReadRoleReport(Role, &Report) && Report.Stage == 1)
+        Result = Report.Value[SV_INHERIT_PRESENT];
+    TerminateProcess(Process, 0);
+    CloseHandle(Thread);
+    CloseHandle(Process);
+    return Result;
+}
+
+typedef struct _STAGED_SPAWN
+{
+    PCWSTR Self;
+    HANDLE Process;
+    DWORD Result;
+    HANDLE Retained;
+    HANDLE Station;
+    DWORD Count;
+    DWORD Dup;
+} STAGED_SPAWN;
+
+static VOID
+ProbeRetainedChild(HANDLE Retained, HANDLE Station, DWORD *Count, DWORD *Dup)
+{
+    DWORD Handles = MAXDWORD;
+
+    *Count = GetProcessHandleCount(Retained, &Handles) ? Handles : MAXDWORD - 1;
+    *Dup = ProbeChildHandle(Retained, Station);
+}
+
+static DWORD WINAPI
+StagedSpawnThread(PVOID Context)
+{
+    STAGED_SPAWN *Spawn = Context;
+    HANDLE Own, Token = NULL;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Own))
+        return 0;
+    if (DuplicateTokenEx(Own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &Token))
+        Spawn->Result = SpawnCommitChild(Spawn->Self, Token, L"0 0 F", CREATE_SUSPENDED, NULL, &Spawn->Process);
+    if (Token) CloseHandle(Token);
+    CloseHandle(Own);
+    if (Spawn->Retained)
+        ProbeRetainedChild(Spawn->Retained, Spawn->Station, &Spawn->Count, &Spawn->Dup);
+    return 0;
+}
+
+static DWORD
+CreateStagedThread(DWORD ChildId)
+{
+    HANDLE Child, Thread;
+    DWORD Error;
+
+    if (!ChildId)
+        return MAXDWORD - 2;
+    Child = OpenProcess(PROCESS_ALL_ACCESS, FALSE, ChildId);
+    if (!Child)
+        return 0x40000000 | GetLastError();
+    Thread = CreateRemoteThread(Child, NULL, 0, (LPTHREAD_START_ROUTINE)GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                "RtlExitUserThread"), NULL, CREATE_SUSPENDED, NULL);
+    Error = Thread ? ERROR_SUCCESS : GetLastError();
+    if (Thread)
+    {
+        TerminateThread(Thread, 0);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Child);
+    return Error;
+}
+
+static DWORD
+FindChildOf(DWORD Parent)
+{
+    PROCESSENTRY32W Entry = { sizeof(Entry) };
+    HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    DWORD Child = 0;
+
+    if (Snapshot == INVALID_HANDLE_VALUE)
+        return 0;
+    if (Process32FirstW(Snapshot, &Entry))
+    {
+        do
+        {
+            if (Entry.th32ParentProcessID == Parent && !lstrcmpiW(Entry.szExeFile, L"session_station.exe"))
+                Child = Entry.th32ProcessID;
+        } while (!Child && Process32NextW(Snapshot, &Entry));
+    }
+    CloseHandle(Snapshot);
+    return Child;
+}
+
+/* Holds a staged child between its publication and its commit while the kernel probes its table from another thread */
+static VOID
+ProbeStagedChild(PCWSTR Self, HANDLE Station, STATION_REPORT *Report)
+{
+    STAGED_SPAWN Spawn = { Self, NULL, MAXDWORD, NULL, NULL, MAXDWORD, MAXDWORD };
+    WCHAR Name[96];
+    HANDLE Arrived, Release, Refused, Exposed, Thread;
+    DWORD Session = 0, ChildId = 0;
+
+    Report->Value[SV_COMMIT_STAGED_DUP] = Report->Value[SV_COMMIT_STAGED_AFTER] = MAXDWORD;
+    Report->Value[SV_COMMIT_STAGED_THREAD] = MAXDWORD;
+    ProcessIdToSessionId(GetCurrentProcessId(), &Session);
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\LiberNTInheritCommitArrived-%lu", Session);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    Arrived = CreateEventW(NULL, TRUE, FALSE, Name);
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\LiberNTInheritCommitRelease-%lu", Session);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    Release = CreateEventW(NULL, TRUE, FALSE, Name);
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\LiberNTInheritStagedRefused-%lu", Session);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    Refused = CreateEventW(NULL, TRUE, FALSE, Name);
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\LiberNTInheritStagedExposed-%lu", Session);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    Exposed = CreateEventW(NULL, TRUE, FALSE, Name);
+    if (!Arrived || !Release || !Refused || !Exposed)
+        goto Quit;
+    Thread = CreateThread(NULL, 0, StagedSpawnThread, &Spawn, 0, NULL);
+    if (!Thread)
+        goto Quit;
+    if (WaitForSingleObject(Arrived, 20000) == WAIT_OBJECT_0)
+    {
+        ChildId = FindChildOf(GetCurrentProcessId());
+        Report->Value[SV_COMMIT_STAGED_FOUND] = ChildId != 0;
+        Report->Value[SV_COMMIT_STAGED_THREAD] = CreateStagedThread(ChildId);
+        Report->Value[SV_COMMIT_STAGED_DUP] =
+            WaitForSingleObject(Refused, 0) == WAIT_OBJECT_0 ? ERROR_ACCESS_DENIED :
+            WaitForSingleObject(Exposed, 0) == WAIT_OBJECT_0 ? ERROR_SUCCESS : MAXDWORD - 1;
+    }
+    SetEvent(Release);
+    WaitForSingleObject(Thread, 30000);
+    CloseHandle(Thread);
+    if (Spawn.Result == ERROR_SUCCESS && Spawn.Process)
+    {
+        Report->Value[SV_COMMIT_STAGED_AFTER] = ProbeChildHandle(Spawn.Process, Station);
+        TerminateProcess(Spawn.Process, 0);
+        CloseHandle(Spawn.Process);
+    }
+Quit:
+    if (Arrived) CloseHandle(Arrived);
+    if (Release) CloseHandle(Release);
+    if (Refused) CloseHandle(Refused);
+    if (Exposed) CloseHandle(Exposed);
+}
+
+static HANDLE
+CreateCommitEvent(PCWSTR Prefix, DWORD Session, BOOL Signaled)
+{
+    WCHAR Name[96];
+
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\%ls-%lu", Prefix, Session);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    return CreateEventW(NULL, TRUE, Signaled, Name);
+}
+
+/* Fails a staged creation after its identifier is published while another holder keeps the child; its table stays closed to everyone, the creator included, until teardown */
+static VOID
+ProbeFailedStagedChild(PCWSTR Self, HANDLE Station, STATION_REPORT *Report)
+{
+    STAGED_SPAWN Spawn = { Self, NULL, MAXDWORD, NULL, Station, MAXDWORD, MAXDWORD };
+    HANDLE Arrived, Release, Fail, Thread, Probe;
+    DWORD Session = 0, ChildId = 0, Wait;
+
+    Report->Value[SV_COMMIT_FAILED_CREATE] = Report->Value[SV_COMMIT_FAILED_CREATOR_COUNT] = MAXDWORD;
+    Report->Value[SV_COMMIT_FAILED_CREATOR_DUP] = Report->Value[SV_COMMIT_FAILED_OTHER_COUNT] = MAXDWORD;
+    Report->Value[SV_COMMIT_FAILED_OTHER_DUP] = Report->Value[SV_COMMIT_FAILED_GONE] = MAXDWORD;
+    ProcessIdToSessionId(GetCurrentProcessId(), &Session);
+    Arrived = CreateCommitEvent(L"LiberNTInheritCommitArrived", Session, FALSE);
+    Release = CreateCommitEvent(L"LiberNTInheritCommitRelease", Session, FALSE);
+    Fail = CreateCommitEvent(L"LiberNTInheritCommitFail", Session, TRUE);
+    if (!Arrived || !Release || !Fail)
+        goto Quit;
+    Thread = CreateThread(NULL, 0, StagedSpawnThread, &Spawn, 0, NULL);
+    if (!Thread)
+        goto Quit;
+    if (WaitForSingleObject(Arrived, 20000) == WAIT_OBJECT_0)
+    {
+        ChildId = FindChildOf(GetCurrentProcessId());
+        Spawn.Retained = ChildId ? OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_DUP_HANDLE, FALSE, ChildId) : NULL;
+    }
+    SetEvent(Release);
+    WaitForSingleObject(Thread, 30000);
+    CloseHandle(Thread);
+    Report->Value[SV_COMMIT_FAILED_CREATE] = Spawn.Result;
+    if (Spawn.Process)
+    {
+        TerminateProcess(Spawn.Process, 0);
+        CloseHandle(Spawn.Process);
+    }
+    if (!Spawn.Retained)
+        goto Quit;
+    Report->Value[SV_COMMIT_FAILED_CREATOR_COUNT] = Spawn.Count;
+    Report->Value[SV_COMMIT_FAILED_CREATOR_DUP] = Spawn.Dup;
+    ProbeRetainedChild(Spawn.Retained, Station, &Report->Value[SV_COMMIT_FAILED_OTHER_COUNT],
+                       &Report->Value[SV_COMMIT_FAILED_OTHER_DUP]);
+    CloseHandle(Spawn.Retained);
+    Report->Value[SV_COMMIT_FAILED_GONE] = 0;
+    for (Wait = 0; Wait < 50; Wait++)
+    {
+        Probe = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ChildId);
+        if (!Probe)
+        {
+            Report->Value[SV_COMMIT_FAILED_GONE] = 1;
+            break;
+        }
+        CloseHandle(Probe);
+        Sleep(100);
+    }
+Quit:
+    if (Arrived) CloseHandle(Arrived);
+    if (Release) CloseHandle(Release);
+    if (Fail) CloseHandle(Fail);
+}
+
+static VOID
+RunInheritCommit(PCWSTR Self)
+{
+    STATION_REPORT Report = { 0 };
+    SECURITY_ATTRIBUTES Inherit = { sizeof(Inherit), NULL, TRUE };
+    HANDLE Token = NULL, Moved = NULL, Stay = NULL;
+    HWINSTA Station;
+    HDESK Desktop = NULL;
+    DWORD Session = 0;
+
+    Report.ProcessId = GetCurrentProcessId();
+    Report.Registered = RegisterLogonProcess(Report.ProcessId, TRUE);
+    WaitStep(L"Go");
+    Report.Value[SV_COMMIT_MOVED_SESSION] = MAXDWORD;
+    Station = CreateWindowStationW(L"WinSta0", 0, WINSTA_ALL_ACCESS, &Inherit);
+    if (Station && SetProcessWindowStation(Station))
+        Desktop = CreateDesktopW(L"InheritCommit", NULL, NULL, 0, GENERIC_ALL, &Inherit);
+    if (!Station || !Desktop)
+        Report.Value[SV_COMMIT_SETUP] = GetLastError() ? GetLastError() : ERROR_GEN_FAILURE;
+    else
+    {
+        HANDLE Own = NULL;
+
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &Own) ||
+            !DuplicateTokenEx(Own, TOKEN_ALL_ACCESS, NULL, SecurityImpersonation, TokenPrimary, &Token) ||
+            !SetTokenInformation(Token, TokenSessionId, &Session, sizeof(Session)))
+        {
+            Report.Value[SV_COMMIT_SETUP] = GetLastError();
+        }
+        if (Own)
+            CloseHandle(Own);
+        if (!Report.Value[SV_COMMIT_SETUP])
+            ProbeStagedChild(Self, Station, &Report);
+        if (!Report.Value[SV_COMMIT_SETUP])
+            ProbeFailedStagedChild(Self, Station, &Report);
+        if (!Report.Value[SV_COMMIT_SETUP])
+            Report.Value[SV_COMMIT_SETUP] = SpawnCommitChild(Self, Token, L"0 0 F", CREATE_SUSPENDED, NULL, &Moved);
+        if (!Report.Value[SV_COMMIT_SETUP])
+            Report.Value[SV_COMMIT_SETUP] = SpawnCommitChild(Self, NULL, L"0 0 F", CREATE_SUSPENDED, NULL, &Stay);
+    }
+    if (Moved && Stay)
+    {
+        ProcessIdToSessionId(GetProcessId(Moved), &Report.Value[SV_COMMIT_MOVED_SESSION]);
+        Report.Value[SV_COMMIT_MOVED_STATION] = ProbeChildHandle(Moved, Station);
+        Report.Value[SV_COMMIT_MOVED_DESKTOP] = ProbeChildHandle(Moved, Desktop);
+        Report.Value[SV_COMMIT_STAY_STATION] = ProbeChildHandle(Stay, Station);
+        Report.Value[SV_COMMIT_STAY_DESKTOP] = ProbeChildHandle(Stay, Desktop);
+    }
+    if (Moved)
+    {
+        TerminateProcess(Moved, 0);
+        CloseHandle(Moved);
+    }
+    if (Stay)
+    {
+        TerminateProcess(Stay, 0);
+        CloseHandle(Stay);
+    }
+    Report.Value[SV_COMMIT_RUN_MOVED_STATION] = Report.Value[SV_COMMIT_RUN_MOVED_DESKTOP] = MAXDWORD;
+    Report.Value[SV_COMMIT_RUN_STAY_STATION] = Report.Value[SV_COMMIT_RUN_STAY_DESKTOP] = MAXDWORD;
+    if (!Report.Value[SV_COMMIT_SETUP])
+    {
+        WCHAR Arguments[64], OwnDesktop[] = L"WinSta0\\InheritCommit";
+        STATION_REPORT Probe;
+
+        _snwprintf(Arguments, ARRAYSIZE(Arguments), L"P %Ix %Ix", (ULONG_PTR)Station, (ULONG_PTR)Desktop);
+        Arguments[ARRAYSIZE(Arguments) - 1] = 0;
+        if (SpawnCommitChild(Self, Token, Arguments, 0, NULL, &Moved) == ERROR_SUCCESS)
+        {
+            if (WaitForSingleObject(Moved, 30000) == WAIT_OBJECT_0 && ReadRoleReport(L'P', &Probe) && Probe.Stage == 1)
+            {
+                Report.Value[SV_COMMIT_RUN_MOVED_STATION] = Probe.Value[SV_COMMIT_RUN_MOVED_STATION];
+                Report.Value[SV_COMMIT_RUN_MOVED_DESKTOP] = Probe.Value[SV_COMMIT_RUN_MOVED_DESKTOP];
+            }
+            TerminateProcess(Moved, 0);
+            CloseHandle(Moved);
+        }
+        Arguments[0] = L'B';
+        if (SpawnCommitChild(Self, NULL, Arguments, 0, OwnDesktop, &Stay) == ERROR_SUCCESS)
+        {
+            if (WaitForSingleObject(Stay, 30000) == WAIT_OBJECT_0 && ReadRoleReport(L'B', &Probe) && Probe.Stage == 1)
+            {
+                Report.Value[SV_COMMIT_RUN_STAY_STATION] = Probe.Value[SV_COMMIT_RUN_MOVED_STATION];
+                Report.Value[SV_COMMIT_RUN_STAY_DESKTOP] = Probe.Value[SV_COMMIT_RUN_MOVED_DESKTOP];
+            }
+            TerminateProcess(Stay, 0);
+            CloseHandle(Stay);
+        }
+        Report.Value[SV_COMMIT_RAW_MOVED] = SpawnRawInheritor(Self, Token, Station, L'U');
+        Report.Value[SV_COMMIT_RAW_STAY] = SpawnRawInheritor(Self, NULL, Station, L'W');
+    }
+    if (Token)
+        CloseHandle(Token);
+    Report.Stage = 1;
+    WriteReport(L'I', &Report);
+    Sleep(INFINITE);
+}
+
+static DWORD
+InheritedObjectIs(HANDLE Handle, PCWSTR Type)
+{
+    WCHAR Name[32];
+    DWORD Length = 0, Flags;
+
+    if (!GetHandleInformation(Handle, &Flags))
+        return 0;
+    if (!GetUserObjectInformationW(Handle, UOI_TYPE, Name, sizeof(Name), &Length))
+        return 0;
+    return lstrcmpW(Name, Type) == 0;
+}
+
+static VOID
+RunInheritProbe(WCHAR Role, PCWSTR Arguments)
+{
+    STATION_REPORT Report = { 0 };
+    SIZE_T Station = 0, Desktop = 0;
+
+    Report.ProcessId = GetCurrentProcessId();
+    if (swscanf(Arguments, L"%Ix %Ix", &Station, &Desktop) == 2)
+    {
+        Report.Value[SV_COMMIT_RUN_MOVED_STATION] = InheritedObjectIs((HANDLE)Station, L"WindowStation");
+        Report.Value[SV_COMMIT_RUN_MOVED_DESKTOP] = InheritedObjectIs((HANDLE)Desktop, L"Desktop");
+    }
+    Report.Stage = 1;
+    WriteReport(Role, &Report);
+}
+
 static VOID
 RunEntryOrdering(PCWSTR Self)
 {
@@ -1198,7 +1630,10 @@ int WINAPI wWinMain(HINSTANCE Instance, HINSTANCE Previous, LPWSTR CommandLine, 
 {
     WCHAR Self[MAX_PATH];
 
-    if (!CommandLine || wcslen(CommandLine) != STATION_NONCE_LENGTH + 2 || CommandLine[STATION_NONCE_LENGTH] != L' ' ||
+    if (!CommandLine || wcslen(CommandLine) < STATION_NONCE_LENGTH + 2 ||
+        (wcslen(CommandLine) != STATION_NONCE_LENGTH + 2 && CommandLine[STATION_NONCE_LENGTH + 1] != L'P' &&
+         CommandLine[STATION_NONCE_LENGTH + 1] != L'B') ||
+        CommandLine[STATION_NONCE_LENGTH] != L' ' ||
         !StationNonceValid(CommandLine) || !GetModuleFileNameW(NULL, Self, ARRAYSIZE(Self)))
     {
         return 1;
@@ -1268,6 +1703,13 @@ int WINAPI wWinMain(HINSTANCE Instance, HINSTANCE Previous, LPWSTR CommandLine, 
         case L'N':
             RunInheritWhilePending(Self);
             break;
+        case L'I':
+            RunInheritCommit(Self);
+            break;
+        case L'P':
+        case L'B':
+            RunInheritProbe(CommandLine[STATION_NONCE_LENGTH + 1], CommandLine + STATION_NONCE_LENGTH + 3);
+            return 0;
         case L'Z':
         case L'W':
             RunRace(CommandLine[STATION_NONCE_LENGTH + 1], Self);

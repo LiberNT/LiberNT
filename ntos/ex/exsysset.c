@@ -474,7 +474,20 @@ ExpTestSignalWin32Published(VOID)
     ZwSetEvent(Event, NULL);
     ZwClose(Event);
 }
+
+static
+VOID
+ExpTestEnableWin32Retirement(VOID)
+{
+    HANDLE Enable = ExpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32RetireEnable");
+
+    if (Enable == NULL)
+        return;
+    ZwClose(Enable);
+    ExpDbgEnableWin32Retirement();
+}
 #else
+#define ExpTestEnableWin32Retirement() ((VOID)0)
 #define ExpTestPauseWin32Load(SessionId) ((VOID)0)
 #define ExpTestRaiseWin32Load(Registry, Name) ((VOID)0)
 #define ExpTestFailWin32Entry(Registry) FALSE
@@ -521,6 +534,7 @@ ExpExtendServiceTable(
         return Status;
     }
 
+    ExpTestEnableWin32Retirement();
     Status = ExCreateWin32Registry(PsGetCurrentProcessSessionId(), &Registry);
     if (NT_SUCCESS(Status))
     {
@@ -561,6 +575,7 @@ ExpExtendServiceTable(
         ASSERT(MmIsSessionAddress(ImageBase));
 
         /* A driver starts as a call from the kernel, though the session's process asked for it */
+        /* TODO: the session driver object does not own its image: DriverSection stays NULL and nothing unloads the module */
         if (ExpTestFailWin32Entry(Registry))
         {
             Status = STATUS_UNSUCCESSFUL;

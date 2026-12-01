@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -41,6 +42,16 @@ PspInsertThread(
         PspRemoveCid(Thread->Cid.UniqueThread);
         Thread->Cid.UniqueThread = NULL;
         return STATUS_PROCESS_IS_TERMINATING;
+    }
+
+    if (ExIsWin32ProcessStaged(Process))
+    {
+        ASSERT(Process->ActiveThreads == 0);
+        ExReleasePushLockExclusive(&Process->ProcessLock);
+        KeLeaveCriticalRegion();
+        PspRemoveCid(Thread->Cid.UniqueThread);
+        Thread->Cid.UniqueThread = NULL;
+        return STATUS_ACCESS_DENIED;
     }
 
     InsertTailList(&Process->ThreadListHead, &Thread->ThreadListEntry);

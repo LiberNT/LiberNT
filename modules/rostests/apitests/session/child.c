@@ -117,6 +117,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, 
     if (station && SetProcessWindowStation(station))
         desktop = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
     report.DesktopReady = desktop && SetThreadDesktop(desktop) && SwitchDesktop(desktop);
+    report.StationHandle = HandleToUlong(station);
+    report.DesktopHandle = HandleToUlong(desktop);
     report.DesktopError = report.DesktopReady ? ERROR_SUCCESS : GetLastError();
 
     if (structured)

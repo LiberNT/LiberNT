@@ -21,7 +21,7 @@
 
 static const PCWSTR Steps[] = { L"SiblingReady", L"Open", L"Exit", L"Close", L"Dereg", L"SiblingDone", L"After",
                                  L"Retry", L"Go", L"Seam", L"Dup", L"GuiStarted", L"Guard", L"GuardDone",
-                                 L"Console", L"Held", L"Spawn", L"Unrelated" };
+                                 L"Console", L"Held", L"Spawn", L"Unrelated", L"Again" };
 
 typedef struct _STATION_SESSION
 {
@@ -1074,7 +1074,7 @@ DecisionOverlapsRejection(HANDLE Port, ULONG OwnSession)
         if (!RejectedDuringDecision)
             Sleep(100);
     }
-    ok(!RejectedDuringDecision, "the rejection completed while an admission decision was in progress\n");
+    ok(RejectedDuringDecision, "the rejection waited for an admission decision paused after its snapshot\n");
     ClosePause(NULL, DecisionRelease);
     ok(WaitReport(&Session, L'Q', 1, &Opener), "the opener wrote no report\n");
     ok(!Opener.Value[SV_OPEN_DURING] && Opener.Value[SV_OPEN_DURING_ERROR] == ERROR_ACCESS_DENIED,
@@ -1379,6 +1379,161 @@ InFlightDetach(HANDLE Port, ULONG OwnSession)
     StopStationSession(Port, &Session);
 }
 
+static HANDLE
+CreateSessionEvent(PCWSTR Prefix, ULONG SessionId)
+{
+    WCHAR Name[96];
+
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\%ls-%lu", Prefix, SessionId);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    return CreateEventW(NULL, TRUE, FALSE, Name);
+}
+
+/* A typed reference by name that makes no handle meets the gate in the caller's own session context */
+static VOID
+NameReferenceAcrossGate(HANDLE Port, ULONG OwnSession)
+{
+    STATION_SESSION Session = { MAXULONG };
+    STATION_REPORT Creator, Opener;
+    HANDLE ClassifyArrived = NULL, ClassifyRelease = NULL, Hook = NULL, Granted = NULL, Denied = NULL, Other = NULL;
+
+    if (!StartStationSession(Port, OwnSession, L'K', &Session))
+    {
+        skip("could not start a session running session_station.exe\n");
+        StopStationSession(Port, &Session);
+        return;
+    }
+    ok(WaitReport(&Session, L'K', 0, &Creator), "the creator of session %lu wrote no report\n", Session.Id);
+    Hook = CreateSessionEvent(L"LiberNTStationNameRef", Session.Id);
+    Granted = CreateSessionEvent(L"LiberNTStationNameRefGranted", Session.Id);
+    Denied = CreateSessionEvent(L"LiberNTStationNameRefDenied", Session.Id);
+    Other = CreateSessionEvent(L"LiberNTStationNameRefOther", Session.Id);
+    ok(Hook && Granted && Denied && Other &&
+       CreatePause(L"LiberNTStationPauseClassify", Session.Id, &ClassifyArrived, &ClassifyRelease),
+       "creating the name reference events failed: %lu\n", GetLastError());
+    SignalStep(&Session, L"Go");
+    ok(ClassifyArrived && WaitForSingleObject(ClassifyArrived, 20000) == WAIT_OBJECT_0,
+       "creation never reached the classification pause\n");
+    SignalStep(&Session, L"Open");
+    ok(WaitReport(&Session, L'Q', 1, &Opener), "the opener wrote no report\n");
+    ok(Denied && WaitForSingleObject(Denied, 0) == WAIT_OBJECT_0 && WaitForSingleObject(Granted, 0) == WAIT_TIMEOUT &&
+       WaitForSingleObject(Other, 0) == WAIT_TIMEOUT,
+       "a name-only reference to the classifying WinSta0 of session %lu was not denied\n", Session.Id);
+    if (Denied) ResetEvent(Denied);
+    ClosePause(ClassifyArrived, ClassifyRelease);
+    ok(WaitReport(&Session, L'K', 1, &Creator), "the creator wrote no report after its rejection\n");
+    SignalStep(&Session, L"After");
+    ok(WaitReport(&Session, L'Q', 2, &Opener), "the opener wrote no second report\n");
+    SignalStep(&Session, L"Retry");
+    ok(WaitReport(&Session, L'K', 2, &Creator), "the creator wrote no report after retrying\n");
+    CheckRetry(&Creator, "name reference");
+    if (Granted) ResetEvent(Granted);
+    if (Denied) ResetEvent(Denied);
+    if (Other) ResetEvent(Other);
+    SignalStep(&Session, L"Again");
+    ok(WaitReport(&Session, L'Q', 3, &Opener), "the opener wrote no third report\n");
+    ok(Opener.Value[SV_OPEN_AGAIN_ERROR] == ERROR_SUCCESS, "opening the ready WinSta0 failed: %lu\n",
+       Opener.Value[SV_OPEN_AGAIN_ERROR]);
+    ok(Granted && WaitForSingleObject(Granted, 0) == WAIT_OBJECT_0 && WaitForSingleObject(Denied, 0) == WAIT_TIMEOUT,
+       "a name-only reference to the ready WinSta0 of session %lu was not granted\n", Session.Id);
+    if (Hook) CloseHandle(Hook);
+    if (Granted) CloseHandle(Granted);
+    if (Denied) CloseHandle(Denied);
+    if (Other) CloseHandle(Other);
+    StopStationSession(Port, &Session);
+}
+
+static VOID
+InheritCommit(HANDLE Port, ULONG OwnSession)
+{
+    STATION_SESSION Session = { MAXULONG };
+    STATION_REPORT Report;
+
+    if (!StartStationSession(Port, OwnSession, L'I', &Session))
+    {
+        skip("could not start a session running session_station.exe\n");
+        StopStationSession(Port, &Session);
+        return;
+    }
+    SignalStep(&Session, L"Go");
+    ok(WaitReport(&Session, L'I', 1, &Report), "the owner of session %lu wrote no report\n", Session.Id);
+    ok(Report.Value[SV_COMMIT_SETUP] == ERROR_SUCCESS, "setting up the inheriting children failed: %lu\n",
+       Report.Value[SV_COMMIT_SETUP]);
+    ok(Report.Value[SV_COMMIT_MOVED_SESSION] == 0, "the moved child is in session %lu\n",
+       Report.Value[SV_COMMIT_MOVED_SESSION]);
+    ok(Report.Value[SV_COMMIT_MOVED_STATION] == ERROR_INVALID_HANDLE,
+       "the child moved out of session %lu kept its inherited station: %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_MOVED_STATION]);
+    ok(Report.Value[SV_COMMIT_MOVED_DESKTOP] == ERROR_INVALID_HANDLE,
+       "the child moved out of session %lu kept its inherited desktop: %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_MOVED_DESKTOP]);
+    ok(Report.Value[SV_COMMIT_STAY_STATION] == ERROR_SUCCESS && Report.Value[SV_COMMIT_STAY_DESKTOP] == ERROR_SUCCESS,
+       "the child kept in session %lu lost its inherited pair: station %lu desktop %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_STAY_STATION], Report.Value[SV_COMMIT_STAY_DESKTOP]);
+    ok(Report.Value[SV_COMMIT_RUN_MOVED_STATION] == 0 && Report.Value[SV_COMMIT_RUN_MOVED_DESKTOP] == 0,
+       "the first thread of a child moved out of session %lu saw its inherited pair: station %lu desktop %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_RUN_MOVED_STATION], Report.Value[SV_COMMIT_RUN_MOVED_DESKTOP]);
+    ok(Report.Value[SV_COMMIT_RUN_STAY_STATION] == 1 && Report.Value[SV_COMMIT_RUN_STAY_DESKTOP] == 1,
+       "the first thread of a child kept in session %lu did not see its inherited pair: station %lu desktop %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_RUN_STAY_STATION], Report.Value[SV_COMMIT_RUN_STAY_DESKTOP]);
+    ok(Report.Value[SV_COMMIT_STAGED_FOUND] == 1, "the staged child of session %lu was not discoverable\n", Session.Id);
+    ok(Report.Value[SV_COMMIT_STAGED_DUP] == ERROR_ACCESS_DENIED,
+       "the table of a staged child in session %lu was reachable from another thread before its commit: %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_STAGED_DUP]);
+    ok(Report.Value[SV_COMMIT_STAGED_THREAD] == ERROR_ACCESS_DENIED,
+       "a thread was created into the staged child of session %lu before its commit: %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_STAGED_THREAD]);
+    ok(Report.Value[SV_COMMIT_FAILED_CREATE] != ERROR_SUCCESS && Report.Value[SV_COMMIT_FAILED_CREATE] != MAXDWORD,
+       "the staged creation failed at its commit in session %lu returned %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_FAILED_CREATE]);
+    ok(Report.Value[SV_COMMIT_FAILED_CREATOR_COUNT] == 0 && Report.Value[SV_COMMIT_FAILED_CREATOR_DUP] == ERROR_ACCESS_DENIED,
+       "the creator reached the table of its failed staged child in session %lu: %lu handles, duplicate %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_FAILED_CREATOR_COUNT], Report.Value[SV_COMMIT_FAILED_CREATOR_DUP]);
+    ok(Report.Value[SV_COMMIT_FAILED_OTHER_COUNT] == 0 && Report.Value[SV_COMMIT_FAILED_OTHER_DUP] == ERROR_ACCESS_DENIED,
+       "another thread reached the table of a failed staged child in session %lu: %lu handles, duplicate %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_FAILED_OTHER_COUNT], Report.Value[SV_COMMIT_FAILED_OTHER_DUP]);
+    ok(Report.Value[SV_COMMIT_FAILED_GONE] == 1, "the failed staged child of session %lu outlived its last reference: %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_FAILED_GONE]);
+    ok(Report.Value[SV_COMMIT_STAGED_AFTER] == ERROR_SUCCESS,
+       "the committed child of session %lu lost its inherited station: %lu\n", Session.Id,
+       Report.Value[SV_COMMIT_STAGED_AFTER]);
+    ok(Report.Value[SV_COMMIT_RAW_MOVED] == 0,
+       "the first thread of a child started unsuspended out of session %lu saw its inherited station: %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_RAW_MOVED]);
+    ok(Report.Value[SV_COMMIT_RAW_STAY] == 1,
+       "the first thread of a child started unsuspended in session %lu did not see its inherited station: %lu\n",
+       Session.Id, Report.Value[SV_COMMIT_RAW_STAY]);
+    StopStationSession(Port, &Session);
+}
+
+START_TEST(StationInheritCommit)
+{
+    HSWDEVICE Adapter;
+    HANDLE Port = NULL, Enable;
+    DWORD OwnSession = 0;
+    NTSTATUS Status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &OwnSession);
+    Enable = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireEnable");
+    ok(Enable != NULL, "could not create the retirement enable event: %lu\n", GetLastError());
+    Adapter = CreateRemoteAdapter();
+    if (!Adapter)
+    {
+        skip("no remote display adapter for a new session\n");
+        if (Enable) CloseHandle(Enable);
+        return;
+    }
+    Status = SmConnectToSm(NULL, NULL, 0, &Port);
+    ok(Status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        InheritCommit(Port, OwnSession);
+        NtClose(Port);
+    }
+    SwDeviceClose(Adapter);
+    if (Enable) CloseHandle(Enable);
+}
+
 START_TEST(StationRoot)
 {
     HSWDEVICE Adapter;
@@ -1420,6 +1575,7 @@ START_TEST(StationRoot)
         EntryOrdering(Port, OwnSession);
         ReadinessExpiry(Port, OwnSession);
         DecisionOverlapsRejection(Port, OwnSession);
+        NameReferenceAcrossGate(Port, OwnSession);
         {
             LONG ThreadDelta = -1;
 

@@ -37,10 +37,9 @@ typedef struct _USER_SESSION
     KGUARDED_MUTEX StationAdmissionLock;
     KEVENT InteractiveStartupIdle;
     ULONGLONG StartingSince;
-    struct _WINSTATION_OBJECT *ClassifyingStation;
-    PEPROCESS ClassifyingCreator;
     struct _WINSTATION_OBJECT *StartingStation;
     PEPROCESS StartingCreator;
+    struct _EX_WIN32_REGISTRY *Win32Registry;
 } USER_SESSION, *PUSER_SESSION;
 
 typedef struct _USER_INTERACTIVE_RELEASE
@@ -85,6 +84,8 @@ typedef struct _USER_TEST_PAUSE
 BOOLEAN FASTCALL UserTestStationHook(PCWSTR Prefix, ULONG SessionId);
 BOOLEAN FASTCALL UserTestStationSignal(PCWSTR Prefix, ULONG SessionId, BOOLEAN Signal);
 VOID FASTCALL UserTestSignalGlobal(PCWSTR Name);
+BOOLEAN FASTCALL UserTestGlobalHook(PCWSTR Name);
+extern PVOID gDbgRetireSurvivor;
 BOOLEAN FASTCALL UserTestStationPausePrepare(PCWSTR Prefix, ULONG SessionId, PUSER_TEST_PAUSE Pause);
 VOID FASTCALL UserTestStationPauseWait(PUSER_TEST_PAUSE Pause);
 VOID FASTCALL UserTestStationPauseClose(PUSER_TEST_PAUSE Pause);

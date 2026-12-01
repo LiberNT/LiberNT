@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -295,6 +296,7 @@ PspExitThread(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
 
+    ASSERT(!ExIsWin32ProcessStaged(Process));
     LastThread = (InterlockedDecrement((PLONG)&Process->ActiveThreads) == 0);
     Process->LastThreadExitStatus = ExitStatus;
 
@@ -576,6 +578,7 @@ PspTerminateProcessThreads(
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&Process->ProcessLock);
+    ASSERT(Process->ActiveThreads == 0 || !ExIsWin32ProcessStaged(Process));
     if (Process->ExitStatus == STATUS_PENDING) Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
     Process->ProcessExiting = TRUE;

@@ -32,6 +32,15 @@ typedef enum _EX_WIN32_LIFE_STATE
     ExWin32LifeFailed
 } EX_WIN32_LIFE_STATE;
 
+typedef enum _EX_WIN32_GATE_PHASE
+{
+    ExWin32GateNone,
+    ExWin32GateClassifying,
+    ExWin32GateStarting,
+    ExWin32GateReady,
+    ExWin32GateDying
+} EX_WIN32_GATE_PHASE;
+
 typedef struct _EX_WIN32_REGISTRY
 {
     KSPIN_LOCK Lock;
@@ -77,7 +86,8 @@ typedef enum _EX_WIN32_RETIRE_STATE
     ExWin32RetireLive = 0,
     ExWin32RetireQueued,
     ExWin32RetireClaimed,
-    ExWin32RetireBodyOnly
+    ExWin32RetireBodyOnly,
+    ExWin32RetireHeld
 } EX_WIN32_RETIRE_STATE;
 
 typedef
@@ -132,6 +142,10 @@ ExIsWin32RetirementEnabled(VOID);
 
 VOID
 NTAPI
+ExActivateWin32Retirement(VOID);
+
+VOID
+NTAPI
 ExBeginWin32Retirement(
     _Inout_ PEX_WIN32_REGISTRY Registry);
 
@@ -149,6 +163,127 @@ VOID
 NTAPI
 ExRetireWin32BodyOnly(
     _In_ PVOID Body);
+
+NTSTATUS
+NTAPI
+ExAdmitWin32ObjectUse(
+    _In_ PVOID Body,
+    _Out_ PEX_WIN32_PIN Pin);
+
+#if DBG
+VOID
+NTAPI
+ExpDbgEnableWin32Retirement(VOID);
+#endif
+
+BOOLEAN
+NTAPI
+ExIsWin32ObjectForeign(
+    _In_ PVOID Body,
+    _In_ PEPROCESS Process);
+
+VOID
+NTAPI
+ExSetWin32StationGate(
+    _In_ PVOID Body,
+    _In_ EX_WIN32_GATE_PHASE Phase);
+
+EX_WIN32_GATE_PHASE
+NTAPI
+ExQueryWin32StationGate(
+    _In_ PVOID Body);
+
+NTSTATUS
+NTAPI
+ExCheckWin32StationGate(
+    _In_ PVOID Body,
+    _In_ PEPROCESS Process);
+
+VOID
+NTAPI
+ExSetWin32RegistryCsr(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Registered);
+
+ULONG
+NTAPI
+ExQueryWin32RegistryResources(
+    _In_ PEX_WIN32_REGISTRY Registry);
+
+NTSTATUS
+NTAPI
+ExStageWin32InheritedHandles(
+    _In_ PEPROCESS Process);
+
+VOID
+NTAPI
+ExUnstageWin32InheritedHandles(
+    _In_ PEPROCESS Process);
+
+BOOLEAN
+NTAPI
+ExIsWin32ProcessStaged(
+    _In_ PEPROCESS Process);
+
+#if DBG
+NTSTATUS
+NTAPI
+ExpDbgPauseWin32Commit(
+    _In_ PEPROCESS Process);
+#endif
+
+NTSTATUS
+NTAPI
+ExCommitWin32InheritedHandles(
+    _In_ PEPROCESS Process);
+
+NTSTATUS
+NTAPI
+ExAcquireWin32ObjectRundown(
+    _In_ PVOID Body,
+    _Out_ PEX_WIN32_REGISTRY *Held);
+
+NTSTATUS
+NTAPI
+ExReferenceCurrentWin32Registry(
+    _Out_ PEX_WIN32_REGISTRY *Registry);
+
+NTSTATUS
+NTAPI
+ExAcquireWin32RegistryRundown(
+    _In_ PEX_WIN32_REGISTRY Registry);
+
+NTSTATUS
+NTAPI
+ExReferenceWin32StationBodies(
+    _In_ PEX_WIN32_REGISTRY Registry,
+    _In_ ULONG Tag,
+    _Outptr_result_maybenull_ PVOID **Bodies,
+    _Out_ PULONG Count);
+
+VOID
+NTAPI
+ExReleaseWin32ObjectRundown(
+    _In_opt_ PEX_WIN32_REGISTRY Held);
+
+BOOLEAN
+NTAPI
+ExIsWin32ObjectParticipating(
+    _In_ PVOID Body);
+
+NTSTATUS
+NTAPI
+ExCheckWin32ObjectHolder(
+    _In_ PVOID Body,
+    _In_ PEPROCESS Holder);
+
+BOOLEAN
+NTAPI
+ExFindWin32HolderHandle(
+    _In_ PEPROCESS Holder,
+    _In_ POBJECT_TYPE ObjectType,
+    _Out_ PHANDLE Handle,
+    _Outptr_ PVOID *Object);
 
 NTSTATUS
 NTAPI

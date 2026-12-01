@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -858,6 +859,12 @@ PspCreateProcessFromOperands(
      * caller its handle. The creation reference goes to the handle, so one is
      * taken here for what follows.
      */
+#if DBG
+    if (NT_SUCCESS(Status) && Publish)
+        Status = ExpDbgPauseWin32Commit(Process);
+#endif
+    if (NT_SUCCESS(Status) && Publish)
+        Status = ExCommitWin32InheritedHandles(Process);
     if (NT_SUCCESS(Status))
     {
         ObReferenceObject(Process);

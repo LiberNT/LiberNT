@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include <internal/exwin32reg.h>
 
 /* GLOBALS *******************************************************************/
 
@@ -75,6 +76,8 @@ NTSTATUS FASTCALL
 UserCreateSession(ULONG SessionId, PUSER_SESSION *Session)
 {
     PUSER_SESSION NewSession;
+    PEX_WIN32_REGISTRY Registry;
+    NTSTATUS Status;
 
     ASSERT(UserIsEnteredExclusive());
 
@@ -85,12 +88,23 @@ UserCreateSession(ULONG SessionId, PUSER_SESSION *Session)
         return STATUS_SUCCESS;
     }
 
+    Status = ExReferenceCurrentWin32Registry(&Registry);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Registry != NULL);
+    if (Registry == NULL)
+        return STATUS_NOT_FOUND;
+
     NewSession = ExAllocatePoolZero(NonPagedPool, sizeof(*NewSession), TAG_SESSION);
     if (!NewSession)
+    {
+        ExDereferenceWin32Registry(Registry);
         return STATUS_INSUFFICIENT_RESOURCES;
+    }
 
     NewSession->SessionId = SessionId;
     KeInitializeSpinLock(&NewSession->DesktopThreadLock);
+    NewSession->Win32Registry = Registry;
     KeInitializeEvent(&NewSession->DesktopThreadStarted, SynchronizationEvent, FALSE);
     InitializeListHead(&NewSession->DesktopsToDestroy);
     KeInitializeGuardedMutex(&NewSession->StationAdmissionLock);
@@ -145,6 +159,11 @@ UserReleaseSessions(VOID)
         ASSERT(Session->DesktopSwitchEvent == NULL && Session->DesktopSwitchEventHandle == NULL);
         ResetCsrApiPort(Session);
         ResetCsrProcess(Session);
+        if (Session->Win32Registry != NULL)
+        {
+            ExDereferenceWin32Registry(Session->Win32Registry);
+            Session->Win32Registry = NULL;
+        }
         if (Session->DesktopSwitchEvent)
         {
             ObDereferenceObject(Session->DesktopSwitchEvent);

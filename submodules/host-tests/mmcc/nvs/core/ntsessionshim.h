@@ -23,6 +23,7 @@
 #define KeGetCurrentIrql() (MiHostIrql)
 #define MiSystem (*MiSessionTestSystem)
 #define ASSERT MI_ASSERT
+#define DPRINT1(...) ((void)0)
 #define InterlockedIncrement(p) __sync_add_and_fetch((p), 1)
 #define InterlockedDecrement(p) __sync_sub_and_fetch((p), 1)
 #define InterlockedCompareExchange(p, n, o) MI_ATOMIC_CAS32(p, n, o)
@@ -38,6 +39,15 @@ typedef struct _SESSION_TEST_RUNDOWN { volatile LONG State; } SESSION_TEST_RUNDO
 typedef LONG KSPIN_LOCK;
 typedef SESSION_TEST_RUNDOWN EX_RUNDOWN_REF;
 typedef PVOID PKTHREAD;
+typedef struct _OBJECT_TYPE *POBJECT_TYPE;
+typedef PVOID *PHANDLE;
+#ifndef _Outptr_
+#define _Outptr_
+#endif
+#ifndef _Outptr_result_maybenull_
+#define _Outptr_result_maybenull_
+#endif
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001)
 #include <include/internal/exwin32reg.h>
 #define STATUS_IMAGE_ALREADY_LOADED ((NTSTATUS)0xC000010E)
 #define STATUS_DEVICE_BUSY ((NTSTATUS)0x80000011)
@@ -66,6 +76,11 @@ typedef struct _SESSION_TEST_UNLOAD
     VOID (*Hook)(VOID);
     volatile LONG Gate;
     volatile LONG Waiting;
+    volatile LONG Deletes;
+    volatile LONG TraceCount;
+    char TraceKind[16];
+    PVOID TraceDriver[16];
+    PEPROCESS TraceProcess[16];
 } SESSION_TEST_UNLOAD;
 
 extern PMI_SYSTEM MiSessionTestSystem;
@@ -123,7 +138,17 @@ static inline VOID KeStackAttachProcess(SESSION_TEST_KPROCESS *Process, PKAPC_ST
     MiSessionTestCurrent = Process->Owner;
 }
 static inline VOID KeUnstackDetachProcess(PKAPC_STATE State) { MiSessionTestCurrent = State->Process; }
-static inline VOID NTAPI IoUnloadSessionDriver(PVOID Driver)
+static inline VOID SessionTestTrace(char Kind, PVOID Driver)
+{
+    LONG Index = InterlockedIncrement(&MiSessionTestUnload.TraceCount) - 1;
+
+    if (Index >= 16)
+        return;
+    MiSessionTestUnload.TraceKind[Index] = Kind;
+    MiSessionTestUnload.TraceDriver[Index] = Driver;
+    MiSessionTestUnload.TraceProcess[Index] = MiSessionTestCurrent;
+}
+static inline VOID NTAPI IoCallSessionDriverUnload(PVOID Driver)
 {
     if (MI_ATOMIC_READ32(&MiSessionTestUnload.Gate))
     {
@@ -136,6 +161,12 @@ static inline VOID NTAPI IoUnloadSessionDriver(PVOID Driver)
     MiSessionTestUnload.LastProcess = MiSessionTestCurrent;
     if (MiSessionTestUnload.Hook != NULL)
         MiSessionTestUnload.Hook();
+    SessionTestTrace('U', Driver);
+}
+static inline VOID NTAPI IoDeleteSessionDriver(PVOID Driver)
+{
+    InterlockedIncrement(&MiSessionTestUnload.Deletes);
+    SessionTestTrace('D', Driver);
 }
 
 NTSTATUS NTAPI MmSessionCreate(PULONG SessionId);

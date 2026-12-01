@@ -11,6 +11,10 @@ extern void func_KeyboardExit(void);
 extern void func_KeyboardImeExit(void);
 extern void func_NewSessionAdapter(void);
 extern void func_PowerCallout(void);
+extern void func_RetireEnabled(void);
+extern void func_RetireRetained(void);
+extern void func_SessionDisplayChange(void);
+extern void func_StationInheritCommit(void);
 extern void func_StartSession(void);
 extern void func_StationRoot(void);
 
@@ -26,6 +30,10 @@ const struct test winetest_testlist[] =
     { "KeyboardImeExit", func_KeyboardImeExit },
     { "NewSessionAdapter", func_NewSessionAdapter },
     { "PowerCallout", func_PowerCallout },
+    { "RetireEnabled", func_RetireEnabled },
+    { "RetireRetained", func_RetireRetained },
+    { "SessionDisplayChange", func_SessionDisplayChange },
+    { "StationInheritCommit", func_StationInheritCommit },
     { "StartSession", func_StartSession },
     { "StationRoot", func_StationRoot },
     { 0, 0 }

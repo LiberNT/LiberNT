@@ -952,6 +952,13 @@ InitThreadCallback(PETHREAD Thread)
             ERR_CH(UserThread, "Failed to validate initial desktop handle\n");
             goto error;
         }
+        Status = IntAdmitAssociation(pdesk, ptiCurrent->ppi->peProcess);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(pdesk);
+            ERR_CH(UserThread, "The initial desktop does not belong to the process's session\n");
+            goto error;
+        }
 
         /* Store the parsed desktop as the initial desktop */
         ASSERT(ptiCurrent->ppi->hdeskStartup == NULL);
@@ -1265,6 +1272,9 @@ VOID NTAPI
 DriverUnload(IN PDRIVER_OBJECT DriverObject)
 {
     // TODO: Do more cleanup!
+#if DBG
+    PVOID Survivor = InterlockedExchangePointer(&gDbgRetireSurvivor, NULL);
+#endif
 
     for (;;)
     {
@@ -1291,7 +1301,13 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
         {
             { NULL, IntRetireStationResources, IntRetireDesktopResources }
         };
+#if DBG
+        static const EX_WIN32_RETIRE_CUTOFF FaultCutoff = { { NULL, NULL, NULL } };
+        NTSTATUS Status = ExCompleteWin32Retirement(
+            UserTestStationHook(L"LiberNTWin32RetireFailCutoff", PsGetCurrentProcessSessionId()) ? &FaultCutoff : &Cutoff);
+#else
         NTSTATUS Status = ExCompleteWin32Retirement(&Cutoff);
+#endif
 
         if (!NT_SUCCESS(Status) && Status != STATUS_NOT_SUPPORTED && Status != STATUS_NOT_FOUND)
         {
@@ -1300,6 +1316,10 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
             return;
         }
     }
+#if DBG
+    if (Survivor != NULL)
+        ObDereferenceObject(Survivor);
+#endif
 
     GDIOBJ_vDeleteSessionObjects(GDIObjType_DC_TYPE);
     if (gpmdev != NULL)

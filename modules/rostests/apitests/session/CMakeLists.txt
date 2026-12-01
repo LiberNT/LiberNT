@@ -18,13 +18,18 @@ add_rostests_file(TARGET session_hookchild)
 
 add_executable(session_station station.c)
 set_module_type(session_station win32gui UNICODE)
-add_importlibs(session_station user32 advapi32 kernel32 msvcrt)
+add_importlibs(session_station user32 advapi32 kernel32 ntdll msvcrt)
 add_rostests_file(TARGET session_station)
 
 add_executable(session_inheritor inheritor.c)
 set_module_type(session_inheritor win32cui UNICODE)
 add_importlibs(session_inheritor kernel32 msvcrt)
 add_rostests_file(TARGET session_inheritor)
+
+add_executable(session_display display.c)
+set_module_type(session_display win32gui UNICODE)
+add_importlibs(session_display user32 kernel32 msvcrt)
+add_rostests_file(TARGET session_display)
 
 add_executable(session_guichild guichild.c)
 set_module_type(session_guichild win32gui UNICODE)

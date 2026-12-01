@@ -7,6 +7,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #include "pspriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -1626,6 +1627,13 @@ NtCreateUserProcess(
                                                &RemoteParameters,
                                                &RemoteParameters32);
         }
+
+#if DBG
+        if (NT_SUCCESS(Status))
+            Status = ExpDbgPauseWin32Commit(Process);
+#endif
+        if (NT_SUCCESS(Status))
+            Status = ExCommitWin32InheritedHandles(Process);
     }
 
     /*

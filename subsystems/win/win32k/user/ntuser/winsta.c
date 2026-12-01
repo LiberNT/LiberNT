@@ -390,6 +390,27 @@ UserTestStationSignal(
     return TRUE;
 }
 
+PVOID gDbgRetireSurvivor;
+
+BOOLEAN FASTCALL
+UserTestGlobalHook(
+    _In_ PCWSTR Name)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls", Name)))
+        return FALSE;
+    RtlInitUnicodeString(&String, Buffer);
+    InitializeObjectAttributes(&Attributes, &String, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE, &Attributes)))
+        return FALSE;
+    ZwClose(Event);
+    return TRUE;
+}
+
 VOID FASTCALL
 UserTestSignalGlobal(
     _In_ PCWSTR Name)
@@ -491,6 +512,31 @@ UserTestStationPause(
     UserTestStationPauseClose(&Pause);
 }
 #endif
+
+/* A gate principal is compared by identity, so it stays referenced while the gate names it */
+static VOID
+IntSetGatePrincipal(
+    _Inout_ PEPROCESS *Slot,
+    _In_opt_ PEPROCESS Process,
+    _Inout_ PEPROCESS *Dropped)
+{
+    ASSERT(*Dropped == NULL);
+    if (Process != NULL)
+        ObReferenceObject(Process);
+    *Dropped = *Slot;
+    *Slot = Process;
+}
+
+static VOID
+IntDropGatePrincipals(
+    _In_opt_ PEPROCESS First,
+    _In_opt_ PEPROCESS Second)
+{
+    if (First != NULL)
+        ObDereferenceObject(First);
+    if (Second != NULL)
+        ObDereferenceObject(Second);
+}
 
 static VOID
 IntSettleInteractiveStartup(
@@ -596,6 +642,7 @@ IntRetireStationResources(
 {
     PWINSTATION_OBJECT WinSta = Body;
 
+    ExSetWin32StationGate(WinSta, ExWin32GateDying);
     ASSERT(WinSta->Flags & WSS_NOIO);
     WinSta->Flags |= WSS_DYING;
 
@@ -626,6 +673,36 @@ IntWinStaObjectDelete(
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS
+IntAdmitStationGate(
+    _In_ PWINSTATION_OBJECT WinSta,
+    _In_opt_ PEPROCESS Process)
+{
+    NTSTATUS Status;
+#if DBG
+    USER_TEST_PAUSE DecisionPause;
+    EX_WIN32_GATE_PHASE Phase = ExQueryWin32StationGate(WinSta);
+    BOOLEAN Gating = (Phase == ExWin32GateClassifying || Phase == ExWin32GateStarting);
+    BOOLEAN DecisionSeam;
+
+    if (Gating)
+        UserTestStationPause(L"LiberNTStationPauseGate", WinSta->dwSessionId);
+    DecisionSeam = Gating &&
+        UserTestStationPausePrepare(L"LiberNTStationPauseDecision", WinSta->dwSessionId, &DecisionPause);
+#endif
+    Status = ExCheckWin32StationGate(WinSta, Process);
+#if DBG
+    if (DecisionSeam)
+    {
+        UserTestStationPauseWait(&DecisionPause);
+        UserTestStationPauseClose(&DecisionPause);
+    }
+#endif
+    if (!NT_SUCCESS(Status))
+        UserTestStationPause(L"LiberNTStationPauseDeny", WinSta->dwSessionId);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 IntWinStaObjectParse(
@@ -637,6 +714,9 @@ IntWinStaObjectParse(
 
     /* Assume we don't find anything */
     *ParseParameters->Object = NULL;
+
+    if (!NT_SUCCESS(IntAdmitStationGate(ParseParameters->ParseObject, PsGetThreadProcess(PsGetCurrentThread()))))
+        return STATUS_ACCESS_DENIED;
 
     /* Check for an empty name */
     if (!RemainingName->Length)
@@ -722,51 +802,11 @@ IntWinStaObjectOpen(
 {
     PWIN32_OPENMETHOD_PARAMETERS OpenParameters = Parameters;
     PWINSTATION_OBJECT WinSta = OpenParameters->Object;
-    PUSER_SESSION Session = UserFindSession(WinSta->dwSessionId);
 
-#if DBG
-    if (OpenParameters->OpenReason != ObCreateHandle && Session != NULL &&
-        (ReadPointerAcquire((PVOID volatile *)&Session->ClassifyingStation) == WinSta ||
-         ReadPointerAcquire((PVOID volatile *)&Session->StartingStation) == WinSta))
+    if (OpenParameters->OpenReason != ObCreateHandle &&
+        !NT_SUCCESS(IntAdmitStationGate(WinSta, OpenParameters->Process)))
     {
-        UserTestStationPause(L"LiberNTStationPauseGate", WinSta->dwSessionId);
-    }
-#endif
-    if (OpenParameters->OpenReason != ObCreateHandle)
-    {
-        BOOLEAN Deny;
-#if DBG
-        USER_TEST_PAUSE DecisionPause;
-        BOOLEAN DecisionSeam = Session != NULL &&
-            (ReadPointerAcquire((PVOID volatile *)&Session->ClassifyingStation) == WinSta ||
-             ReadPointerAcquire((PVOID volatile *)&Session->StartingStation) == WinSta) &&
-            UserTestStationPausePrepare(L"LiberNTStationPauseDecision", WinSta->dwSessionId, &DecisionPause);
-#endif
-
-        if (Session != NULL)
-            KeAcquireGuardedMutex(&Session->StationAdmissionLock);
-        Deny = (WinSta->Flags & WSS_DYING) != 0;
-#if DBG
-        if (DecisionSeam && (Session->ClassifyingStation == WinSta || Session->StartingStation == WinSta))
-            UserTestStationPauseWait(&DecisionPause);
-#endif
-        if (!Deny && Session != NULL && OpenParameters->Process != Session->CsrProcess &&
-            ((Session->ClassifyingStation == WinSta && OpenParameters->Process != Session->ClassifyingCreator) ||
-             (Session->StartingStation == WinSta && OpenParameters->Process != Session->StartingCreator)))
-        {
-            Deny = TRUE;
-        }
-        if (Session != NULL)
-            KeReleaseGuardedMutex(&Session->StationAdmissionLock);
-#if DBG
-        if (DecisionSeam)
-            UserTestStationPauseClose(&DecisionPause);
-#endif
-        if (Deny)
-        {
-            UserTestStationPause(L"LiberNTStationPauseDeny", WinSta->dwSessionId);
-            return STATUS_ACCESS_DENIED;
-        }
+        return STATUS_ACCESS_DENIED;
     }
 
     if ((*OpenParameters->GrantedAccess & 0xFFFF) &&
@@ -1341,6 +1381,7 @@ IntPublishInteractiveWindowStation(
 {
     NTSTATUS Status;
     HANDLE StationHandle;
+    PEPROCESS DroppedStarting = NULL;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(WindowStation->Flags & WSS_NOIO);
@@ -1368,19 +1409,27 @@ IntPublishInteractiveWindowStation(
     WindowStation->Flags &= ~WSS_NOIO;
     Session->InputWindowStation = WindowStation;
     Session->InputWindowStationHandle = StationHandle;
+#if DBG
+    if (UserTestGlobalHook(L"LiberNTWin32RetireKeepStation"))
+    {
+        ObReferenceObject(WindowStation);
+        if (InterlockedCompareExchangePointer(&gDbgRetireSurvivor, WindowStation, NULL) != NULL)
+            ObDereferenceObject(WindowStation);
+    }
+#endif
     TRACE("Initializing input window station\n");
 
     if (Session == gpDisplaySession)
         InitCursorImpl();
 
+    ExSetWin32StationGate(WindowStation, ExWin32GateStarting);
     KeAcquireGuardedMutex(&Session->StationAdmissionLock);
-    Session->StartingCreator = PsGetCurrentProcess();
+    IntSetGatePrincipal(&Session->StartingCreator, PsGetCurrentProcess(), &DroppedStarting);
     Session->StartingStation = WindowStation;
-    Session->ClassifyingStation = NULL;
-    Session->ClassifyingCreator = NULL;
     Session->StartingSince = KeQueryInterruptTime();
     KeClearEvent(&Session->InteractiveStartupIdle);
     KeReleaseGuardedMutex(&Session->StationAdmissionLock);
+    IntDropGatePrincipals(DroppedStarting, NULL);
 
 #if DBG
     UserLeaveCo();
@@ -1413,6 +1462,7 @@ IntCreateRecordedWindowStation(
     PWINSTATION_OBJECT WindowStation;
     PUSER_SESSION Session = UserGetCurrentSession();
     BOOLEAN DefaultSecurity, Canonical = FALSE;
+    PEPROCESS DroppedStarting = NULL;
 
     TRACE("IntCreateWindowStation called\n");
 
@@ -1503,14 +1553,8 @@ IntCreateRecordedWindowStation(
     }
     ExMarkWin32Resource(WindowStation, WINSTATION_RESOURCE_ATOMS);
 
+    ASSERT(ExQueryWin32StationGate(WindowStation) == ExWin32GateClassifying);
     ObReferenceObject(WindowStation);
-    if (Session != NULL)
-    {
-        KeAcquireGuardedMutex(&Session->StationAdmissionLock);
-        Session->ClassifyingCreator = PsGetCurrentProcess();
-        Session->ClassifyingStation = WindowStation;
-        KeReleaseGuardedMutex(&Session->StationAdmissionLock);
-    }
     Status = ObInsertObject(WindowStation,
                             NULL,
                             dwDesiredAccess,
@@ -1519,16 +1563,6 @@ IntCreateRecordedWindowStation(
                             (PVOID*)&hWinSta);
     if (!NT_SUCCESS(Status) || Status == STATUS_OBJECT_NAME_EXISTS)
     {
-        if (Session != NULL)
-        {
-            KeAcquireGuardedMutex(&Session->StationAdmissionLock);
-            if (Session->ClassifyingStation == WindowStation)
-            {
-                Session->ClassifyingStation = NULL;
-                Session->ClassifyingCreator = NULL;
-            }
-            KeReleaseGuardedMutex(&Session->StationAdmissionLock);
-        }
         ExSetWin32ObjectLife(WindowStation, ExWin32LifeFailed);
         ObDereferenceObject(WindowStation);
         if (!NT_SUCCESS(Status))
@@ -1559,27 +1593,26 @@ IntCreateRecordedWindowStation(
         Status = IntClassifyCanonicalName(Session, WindowStation, &Canonical);
         if (NT_SUCCESS(Status) && Canonical && !Session->Ending && !Session->InteractiveEnded)
             Status = IntPublishInteractiveWindowStation(Session, WindowStation, Release);
+    }
+    if (!NT_SUCCESS(Status))
+        WindowStation->Flags |= WSS_DYING;
+    ExSetWin32ObjectLife(WindowStation, NT_SUCCESS(Status) ? ExWin32LifeReady : ExWin32LifeFailed);
+    if (Session != NULL)
+    {
         KeAcquireGuardedMutex(&Session->StationAdmissionLock);
-        if (!NT_SUCCESS(Status))
-            WindowStation->Flags |= WSS_DYING;
         if (Session->StartingStation == WindowStation)
         {
             Session->StartingStation = NULL;
-            Session->StartingCreator = NULL;
-        }
-        if (Session->ClassifyingStation == WindowStation)
-        {
-            Session->ClassifyingStation = NULL;
-            Session->ClassifyingCreator = NULL;
+            IntSetGatePrincipal(&Session->StartingCreator, NULL, &DroppedStarting);
         }
         IntSettleInteractiveStartup(Session);
         KeReleaseGuardedMutex(&Session->StationAdmissionLock);
-        if (!NT_SUCCESS(Status))
-            ObCloseHandle(hWinSta, AccessMode);
+        IntDropGatePrincipals(DroppedStarting, NULL);
+        DroppedStarting = NULL;
     }
     if (!NT_SUCCESS(Status))
     {
-        ExSetWin32ObjectLife(WindowStation, ExWin32LifeFailed);
+        ObCloseHandle(hWinSta, AccessMode);
         ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
@@ -1588,7 +1621,6 @@ IntCreateRecordedWindowStation(
     TRACE("IntCreateWindowStation created window station '%wZ' object 0x%p handle 0x%p\n",
           ObjectAttributes->ObjectName, WindowStation, hWinSta);
 
-    ExSetWin32ObjectLife(WindowStation, ExWin32LifeReady);
     ObDereferenceObject(WindowStation);
     *phWinSta = hWinSta;
     SetLastNtError(STATUS_SUCCESS);
@@ -1965,6 +1997,44 @@ NtUserCreateWindowStation(
  *    @implemented
  */
 
+#if DBG
+/* Makes a typed reference to the session's WinSta0 by name without a handle, from the caller's own context */
+static VOID
+IntTestStationNameReference(VOID)
+{
+    static const WCHAR Leaf[] = L"\\WinSta0";
+    PUSER_SESSION Session = UserGetCurrentSession();
+    ULONG SessionId = PsGetCurrentProcessSessionId();
+    UNICODE_STRING Path;
+    PVOID Object = NULL;
+    NTSTATUS Status;
+
+    if (Session == NULL || !UserTestStationHook(L"LiberNTStationNameRef", SessionId))
+        return;
+    if (Session->WinStaDirName.Length > MAXUSHORT - sizeof(Leaf))
+        return;
+    Path.Length = 0;
+    Path.MaximumLength = Session->WinStaDirName.Length + sizeof(Leaf);
+    Path.Buffer = ExAllocatePoolWithTag(PagedPool, Path.MaximumLength, TAG_WINSTA);
+    if (Path.Buffer == NULL)
+        return;
+    Status = RtlAppendUnicodeStringToString(&Path, &Session->WinStaDirName);
+    if (NT_SUCCESS(Status))
+        Status = RtlAppendUnicodeToString(&Path, Leaf);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ObReferenceObjectByName(&Path, OBJ_CASE_INSENSITIVE, NULL, 0, ExWindowStationObjectType, KernelMode,
+                                         NULL, &Object);
+    }
+    ExFreePoolWithTag(Path.Buffer, TAG_WINSTA);
+    if (NT_SUCCESS(Status))
+        ObDereferenceObject(Object);
+    UserTestStationSignal(NT_SUCCESS(Status) ? L"LiberNTStationNameRefGranted" :
+                          Status == STATUS_ACCESS_DENIED ? L"LiberNTStationNameRefDenied" : L"LiberNTStationNameRefOther",
+                          SessionId, TRUE);
+}
+#endif
+
 HWINSTA
 APIENTRY
 NtUserOpenWindowStation(
@@ -2063,6 +2133,10 @@ NtUserOpenWindowStation(
         SetLastNtError(Status);
         return NULL;
     }
+
+#if DBG
+    IntTestStationNameReference();
+#endif
 
     /* Open the window station */
     Status = ObOpenObjectByName(ObjectAttributes,
@@ -2219,6 +2293,7 @@ NtUserGetObjectInformation(
     PUNICODE_STRING pStrNameU = NULL;
     PVOID pvData = NULL;
     SIZE_T nDataSize = 0;
+    EX_WIN32_PIN UsePin = { 0 };
 
     _SEH2_TRY
     {
@@ -2247,10 +2322,12 @@ NtUserGetObjectInformation(
         /* Try desktop */
         TRACE("Trying to open desktop %p\n", hObject);
         WinStaObject = NULL;
-        Status = IntValidateDesktopHandle(hObject,
-                                          UserMode,
-                                          0,
-                                          &DesktopObject);
+        Status = ObReferenceObjectByHandle(hObject,
+                                           0,
+                                           ExDesktopObjectType,
+                                           UserMode,
+                                           (PVOID*)&DesktopObject,
+                                           &HandleInfo);
     }
 
     if (!NT_SUCCESS(Status))
@@ -2314,9 +2391,16 @@ NtUserGetObjectInformation(
             }
             else if (DesktopObject != NULL)
             {
+                if (ExQueryWin32ObjectLife(DesktopObject) != ExWin32LifeReady)
+                {
+                    Status = STATUS_ACCESS_DENIED;
+                    break;
+                }
+                Status = ExAdmitWin32ObjectUse(DesktopObject, &UsePin);
+                if (!NT_SUCCESS(Status))
+                    break;
                 pvData = DesktopObject->pDeskInfo->szDesktopName;
                 nDataSize = (wcslen(DesktopObject->pDeskInfo->szDesktopName) + 1) * sizeof(WCHAR);
-                Status = STATUS_SUCCESS;
             }
             else
             {
@@ -2392,6 +2476,8 @@ Exit:
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
+
+    ExReleaseWin32Pin(&UsePin);
 
     /* Release objects */
     if (DesktopObject != NULL)
@@ -2546,6 +2632,14 @@ UserSetProcessWindowStation(HWINSTA hWindowStation)
         if (!NT_SUCCESS(Status))
         {
             TRACE("Validation of window station handle 0x%p failed\n", hWindowStation);
+            SetLastNtError(Status);
+            return FALSE;
+        }
+        ASSERT(ppi->peProcess == PsGetCurrentProcess());
+        Status = IntAdmitAssociation(NewWinSta, ppi->peProcess);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(NewWinSta);
             SetLastNtError(Status);
             return FALSE;
         }
@@ -2712,6 +2806,14 @@ NtUserLockWindowStation(HWINSTA hWindowStation)
         return FALSE;
     }
 
+    Status = IntAdmitAssociation(Object, PsGetCurrentProcess());
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(Object);
+        SetLastNtError(Status);
+        return FALSE;
+    }
+
     Object->Flags |= WSS_LOCKED;
 
     ObDereferenceObject(Object);
@@ -2753,6 +2855,14 @@ NtUserUnlockWindowStation(HWINSTA hWindowStation)
     {
         TRACE("Validation of window station handle (%p) failed\n",
               hWindowStation);
+        SetLastNtError(Status);
+        return FALSE;
+    }
+
+    Status = IntAdmitAssociation(Object, PsGetCurrentProcess());
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(Object);
         SetLastNtError(Status);
         return FALSE;
     }
@@ -2860,75 +2970,40 @@ IntQueryWindowStationDirectory(
     }
 }
 
+/* Walks the session's live stations from its registry under the owner's rundown, never reopening them by name */
 VOID FASTCALL
 UserForEachSessionDesktop(
     _In_ PUSER_SESSION Session,
     _In_ VOID (FASTCALL *Callback)(PDESKTOP Desktop))
 {
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    POBJECT_DIRECTORY_INFORMATION DirEntry;
-    PWINSTATION_OBJECT WindowStation;
+    PWINSTATION_OBJECT *Stations;
     PDESKTOP *Desktops;
-    HANDLE DirectoryHandle;
-    UNICODE_STRING Path;
-    PVOID Buffer;
-    NTSTATUS Status;
-    ULONG Count, Index;
+    ULONG Count, Index, DesktopCount, DesktopIndex;
 
-    InitializeObjectAttributes(&ObjectAttributes,
-                               &Session->WinStaDirName,
-                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                               NULL,
-                               NULL);
-    Status = ZwOpenDirectoryObject(&DirectoryHandle, DIRECTORY_QUERY, &ObjectAttributes);
-    if (!NT_SUCCESS(Status))
-    {
-        ERR("Cannot open %wZ: 0x%08lx\n", &Session->WinStaDirName, Status);
+    if (Session == NULL)
         return;
-    }
-
-    Status = IntQueryWindowStationDirectory(DirectoryHandle, &Buffer);
-    if (!NT_SUCCESS(Status))
-    {
-        ERR("Cannot list %wZ: 0x%08lx\n", &Session->WinStaDirName, Status);
-        ZwClose(DirectoryHandle);
+    ASSERT(PsGetCurrentProcessSessionId() == Session->SessionId);
+    ASSERT(Session->Win32Registry != NULL);
+    if (Session->Win32Registry == NULL)
         return;
-    }
-
-    for (DirEntry = Buffer; DirEntry->Name.Length; ++DirEntry)
+    if (!NT_SUCCESS(ExAcquireWin32RegistryRundown(Session->Win32Registry)))
+        return;
+    if (NT_SUCCESS(ExReferenceWin32StationBodies(Session->Win32Registry, TAG_WINSTA, (PVOID **)&Stations, &Count)))
     {
-        /* A kernel handle to a window station is closed in the System process, which has no session to run win32k's close check */
-        Path.MaximumLength = Session->WinStaDirName.Length + sizeof(WCHAR) + DirEntry->Name.Length;
-        Path.Length = 0;
-        Path.Buffer = ExAllocatePoolWithTag(PagedPool, Path.MaximumLength, TAG_WINSTA);
-        if (Path.Buffer == NULL)
-            continue;
-        RtlAppendUnicodeStringToString(&Path, &Session->WinStaDirName);
-        RtlAppendUnicodeToString(&Path, L"\\");
-        RtlAppendUnicodeStringToString(&Path, &DirEntry->Name);
-        Status = ObReferenceObjectByName(&Path,
-                                         OBJ_CASE_INSENSITIVE,
-                                         NULL,
-                                         0,
-                                         ExWindowStationObjectType,
-                                         KernelMode,
-                                         NULL,
-                                         (PVOID*)&WindowStation);
-        ExFreePoolWithTag(Path.Buffer, TAG_WINSTA);
-        if (!NT_SUCCESS(Status))
-            continue;
-
-        if (NT_SUCCESS(IntReferenceStationDesktops(WindowStation, TAG_WINSTA, &Desktops, &Count)))
+        for (Index = 0; Index < Count; Index++)
         {
-            for (Index = 0; Index < Count; Index++)
-                Callback(Desktops[Index]);
-            IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
+            if (NT_SUCCESS(IntReferenceStationDesktops(Stations[Index], TAG_WINSTA, &Desktops, &DesktopCount)))
+            {
+                for (DesktopIndex = 0; DesktopIndex < DesktopCount; DesktopIndex++)
+                    Callback(Desktops[DesktopIndex]);
+                IntDereferenceStationDesktops(Desktops, DesktopCount, TAG_WINSTA);
+            }
+            ObDereferenceObject(Stations[Index]);
         }
-        ObDereferenceObject(WindowStation);
+        if (Stations != NULL)
+            ExFreePoolWithTag(Stations, TAG_WINSTA);
     }
-
-    ExFreePoolWithTag(Buffer, TAG_WINSTA);
-    ZwClose(DirectoryHandle);
+    ExReleaseWin32ObjectRundown(Session->Win32Registry);
 }
 
 static NTSTATUS FASTCALL
@@ -3019,6 +3094,7 @@ BuildDesktopNameList(
     PUSER_NAME_LIST lpBuffer,
     PULONG pRequiredSize)
 {
+    EX_WIN32_PIN UsePin;
     NTSTATUS Status;
     PWINSTATION_OBJECT WindowStation;
     PDESKTOP DesktopObject, *Desktops;
@@ -3038,9 +3114,17 @@ BuildDesktopNameList(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    Status = ExAdmitWin32ObjectUse(WindowStation, &UsePin);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(WindowStation);
+        return Status;
+    }
+
     Status = IntReferenceStationDesktops(WindowStation, TAG_WINSTA, &Desktops, &Count);
     if (!NT_SUCCESS(Status))
     {
+        ExReleaseWin32Pin(&UsePin);
         ObDereferenceObject(WindowStation);
         return Status;
     }
@@ -3055,6 +3139,7 @@ BuildDesktopNameList(
         if (ReturnLength > MAXULONG - NameBytes)
         {
             IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
+            ExReleaseWin32Pin(&UsePin);
             ObDereferenceObject(WindowStation);
             return STATUS_INTEGER_OVERFLOW;
         }
@@ -3066,6 +3151,7 @@ BuildDesktopNameList(
     if (!NameList)
     {
         IntDereferenceStationDesktops(Desktops, Count, TAG_WINSTA);
+        ExReleaseWin32Pin(&UsePin);
         ObDereferenceObject(WindowStation);
         return STATUS_NO_MEMORY;
     }
@@ -3090,6 +3176,7 @@ BuildDesktopNameList(
                               pRequiredSize);
 
     ExFreePoolWithTag(NameList, TAG_WINSTA);
+    ExReleaseWin32Pin(&UsePin);
     ObDereferenceObject(WindowStation);
     return Status;
 }
@@ -3216,6 +3303,14 @@ NtUserSetWindowStationUser(
                                             NULL);
     if (!NT_SUCCESS(Status))
     {
+        goto Leave;
+    }
+    Status = IntAdmitAssociation(WindowStation, PsGetCurrentProcess());
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(WindowStation);
+        WindowStation = NULL;
+        SetLastNtError(Status);
         goto Leave;
     }
 

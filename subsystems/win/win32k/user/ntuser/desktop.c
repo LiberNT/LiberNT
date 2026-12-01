@@ -1272,6 +1272,21 @@ GetSystemVersionString(OUT PWSTR pwszzVersion,
  *    Status code.
  */
 
+/* With retirement active an inherited handle must name an object its holder may use; the first such one is taken */
+static
+BOOLEAN
+IntFindInheritedHandle(
+    _In_ PEPROCESS Holder,
+    _In_ POBJECT_TYPE Type,
+    _Out_ PHANDLE Handle,
+    _Outptr_result_maybenull_ PVOID *Candidate)
+{
+    *Candidate = NULL;
+    if (!ExIsWin32RetirementEnabled())
+        return ObFindHandleForObject(Holder, NULL, Type, NULL, Handle);
+    return ExFindWin32HolderHandle(Holder, Type, Handle, Candidate);
+}
+
 NTSTATUS
 FASTCALL
 IntResolveDesktop(
@@ -1296,6 +1311,7 @@ IntResolveDesktop(
     const UNICODE_STRING WinSta0Name = RTL_CONSTANT_STRING(L"WinSta0");
     const UNICODE_STRING DefaultDesktopName = RTL_CONSTANT_STRING(L"Default");
     PWINSTATION_OBJECT WinStaObject;
+    PVOID InheritedStation = NULL, InheritedDesktop = NULL;
     HWINSTA hTempWinSta = NULL;
     BOOLEAN bUseDefaultWinSta = FALSE;
     BOOLEAN bInteractive = FALSE;
@@ -1462,11 +1478,7 @@ IntResolveDesktop(
         WinStaName = WinSta0Name;
 
         if (DesktopName.Buffer == NULL &&
-            ObFindHandleForObject(Process,
-                                  NULL,
-                                  ExWindowStationObjectType,
-                                  NULL,
-                                  (PHANDLE)&hWinSta))
+            IntFindInheritedHandle(Process, ExWindowStationObjectType, (PHANDLE)&hWinSta, &InheritedStation))
         {
             TRACE("IntResolveDesktop: Inherited window station is: 0x%p\n", hWinSta);
         }
@@ -1483,11 +1495,7 @@ IntResolveDesktop(
         /* Use a default desktop name */
         RtlInitUnicodeString(&DesktopName, L"Default");
 
-        if (ObFindHandleForObject(Process,
-                                  NULL,
-                                  ExDesktopObjectType,
-                                  NULL,
-                                  (PHANDLE)&hDesktop))
+        if (IntFindInheritedHandle(Process, ExDesktopObjectType, (PHANDLE)&hDesktop, &InheritedDesktop))
         {
             TRACE("IntResolveDesktop: Inherited desktop is: 0x%p\n", hDesktop);
         }
@@ -1598,6 +1606,11 @@ IntResolveDesktop(
                                            KernelMode,
                                            (PVOID*)&WinStaObject,
                                            NULL);
+        if (NT_SUCCESS(Status) && InheritedStation != NULL && WinStaObject != InheritedStation)
+        {
+            ObDereferenceObject(WinStaObject);
+            Status = STATUS_ACCESS_DENIED;
+        }
         if (!NT_SUCCESS(Status))
         {
             ERR("Failed to reference the inherited window station, Status 0x%08lx\n", Status);
@@ -1929,6 +1942,11 @@ IntResolveDesktop(
     }
 
 Quit:
+    if (InheritedStation != NULL)
+        ObDereferenceObject(InheritedStation);
+    if (InheritedDesktop != NULL)
+        ObDereferenceObject(InheritedDesktop);
+
     /* Release the object attributes */
     if (ObjectAttributes)
     {
@@ -1977,6 +1995,16 @@ Quit:
  *    If the function succeeds, the handle remains referenced. If the
  *    fucntion fails, last error is set.
  */
+
+/* A retained association is checked against the process that will hold it; that live member keeps its session open */
+NTSTATUS FASTCALL
+IntAdmitAssociation(
+    _In_ PVOID Body,
+    _In_ PEPROCESS Holder)
+{
+    ASSERT(Holder != NULL);
+    return ExCheckWin32ObjectHolder(Body, Holder);
+}
 
 NTSTATUS FASTCALL
 IntValidateDesktopHandle(
@@ -4132,6 +4160,7 @@ NtUserSwitchDesktop(HDESK hdesk)
     NTSTATUS Status;
     BOOL bRedrawDesktop;
     BOOL Ret = FALSE;
+    EX_WIN32_PIN UsePin = { 0 };
 
     UserEnterExclusive();
     TRACE("Enter NtUserSwitchDesktop(0x%p)\n", hdesk);
@@ -4147,6 +4176,14 @@ NtUserSwitchDesktop(HDESK hdesk)
     if (!NT_SUCCESS(Status))
     {
         ERR("Validation of desktop handle 0x%p failed\n", hdesk);
+        goto Exit; // Return FALSE
+    }
+
+    Status = ExAdmitWin32ObjectUse(pdesk, &UsePin);
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(pdesk);
+        SetLastNtError(Status);
         goto Exit; // Return FALSE
     }
 
@@ -4247,6 +4284,7 @@ NtUserSwitchDesktop(HDESK hdesk)
 
 Exit:
     TRACE("Leave NtUserSwitchDesktop, ret=%i\n", Ret);
+    ExReleaseWin32Pin(&UsePin);
     UserLeave();
     return Ret;
 }
@@ -4541,6 +4579,14 @@ IntSetThreadDesktop(IN HDESK hDesktop,
         if (!NT_SUCCESS(Status))
         {
             ERR("Validation of desktop handle 0x%p failed\n", hDesktop);
+            return FALSE;
+        }
+
+        Status = IntAdmitAssociation(pdesk, pti->ppi->peProcess);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(pdesk);
+            SetLastNtError(Status);
             return FALSE;
         }
 

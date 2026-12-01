@@ -1047,7 +1047,7 @@ IoCreateDriver(
 
 VOID
 NTAPI
-IoUnloadSessionDriver(
+IoCallSessionDriverUnload(
     _In_ PVOID Driver)
 {
     PDRIVER_OBJECT DriverObject = Driver;
@@ -1057,8 +1057,40 @@ IoUnloadSessionDriver(
 
     if (DriverObject->DriverUnload != NULL)
         DriverObject->DriverUnload(DriverObject);
+}
+
+VOID
+NTAPI
+IoDeleteSessionDriver(
+    _In_ PVOID Driver)
+{
+    PDRIVER_OBJECT DriverObject = Driver;
+
+    PAGED_CODE();
+    ASSERT(DriverObject != NULL && DriverObject->Type == IO_TYPE_DRIVER);
+
     IoDeleteDriver(DriverObject);
     ObDereferenceObject(DriverObject);
+}
+
+BOOLEAN
+NTAPI
+IoIsSessionDriverKept(
+    _In_ PVOID Driver)
+{
+    PDRIVER_OBJECT DriverObject = Driver;
+
+    ASSERT(DriverObject != NULL && DriverObject->Type == IO_TYPE_DRIVER);
+    return (OBJECT_TO_OBJECT_HEADER(DriverObject)->Flags & OB_FLAG_PERMANENT) != 0;
+}
+
+VOID
+NTAPI
+IoUnloadSessionDriver(
+    _In_ PVOID Driver)
+{
+    IoCallSessionDriverUnload(Driver);
+    IoDeleteSessionDriver(Driver);
 }
 
 VOID

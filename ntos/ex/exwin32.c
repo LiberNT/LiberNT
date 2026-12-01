@@ -147,7 +147,146 @@ ExpEnableWin32Retirement(VOID)
     ExRegisterWin32RetireCallbacks(&Callbacks);
     ObpSetRetireHook(ExDesktopObjectType, ExpWin32ObRetireHook);
     ObpSetRetireHook(ExWindowStationObjectType, ExpWin32ObRetireHook);
+    ExActivateWin32Retirement();
 }
+
+#if DBG
+VOID
+NTAPI
+ExpDbgEnableWin32Retirement(VOID)
+{
+    static volatile LONG Enabled;
+
+    PAGED_CODE();
+    if (InterlockedCompareExchange(&Enabled, 1, 0) != 0)
+        return;
+    DPRINT1("Window manager retirement enabled for this boot by a test\n");
+    ExpEnableWin32Retirement();
+}
+#endif
+
+static
+NTSTATUS
+ExpCheckWin32OpenRecipient(
+    _In_ PVOID Object,
+    _In_ OB_OPEN_REASON OpenReason,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_opt_ PEPROCESS Process)
+{
+    PEPROCESS Recipient = Process != NULL ? Process : PsInitialSystemProcess;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (OpenReason == ObInheritHandle)
+        return STATUS_SUCCESS;
+    Status = ExCheckWin32ObjectHolder(Object, Recipient);
+#if DBG
+    if (!NT_SUCCESS(Status) && Recipient == PsInitialSystemProcess)
+    {
+        DPRINT1("Refused a System handle to a session window manager object %p (reason %d, mode %d): 0x%lx\n",
+                Object, (INT)OpenReason, (INT)AccessMode, Status);
+    }
+#else
+    UNREFERENCED_PARAMETER(AccessMode);
+#endif
+    return Status;
+}
+
+#if DBG
+static
+HANDLE
+ExpDbgOpenSessionEvent(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls-%lu", Prefix, SessionId)))
+        return NULL;
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE | EVENT_MODIFY_STATE, &Attributes)))
+        return NULL;
+    return Event;
+}
+
+typedef struct _EXP_DBG_STAGED_PROBE
+{
+    WORK_QUEUE_ITEM Item;
+    PEPROCESS Process;
+    ULONG SessionId;
+    KEVENT Done;
+} EXP_DBG_STAGED_PROBE, *PEXP_DBG_STAGED_PROBE;
+
+static
+VOID
+NTAPI
+ExpDbgProbeStagedTable(
+    _In_ PVOID Context)
+{
+    PEXP_DBG_STAGED_PROBE Probe = Context;
+    PHANDLE_TABLE Table = ObReferenceProcessHandleTable(Probe->Process);
+    HANDLE Signal;
+
+    if (Table != NULL)
+        ObDereferenceProcessHandleTable(Probe->Process);
+    Signal = ExpDbgOpenSessionEvent(Table != NULL ? L"LiberNTInheritStagedExposed" : L"LiberNTInheritStagedRefused",
+                                    Probe->SessionId);
+    if (Signal != NULL)
+    {
+        ZwSetEvent(Signal, NULL);
+        ZwClose(Signal);
+    }
+    KeSetEvent(&Probe->Done, IO_NO_INCREMENT, FALSE);
+}
+
+/* Holds the first staged creation in a session between its publication and its commit, once, and may fail it there */
+NTSTATUS
+NTAPI
+ExpDbgPauseWin32Commit(
+    _In_ PEPROCESS Process)
+{
+    LARGE_INTEGER Zero = { { 0 } }, Timeout;
+    HANDLE Arrived, Release, Fail;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG SessionId = PsGetCurrentProcessSessionId();
+    EXP_DBG_STAGED_PROBE Probe;
+
+    PAGED_CODE();
+    if (!ExIsWin32ProcessStaged(Process))
+        return STATUS_SUCCESS;
+    Arrived = ExpDbgOpenSessionEvent(L"LiberNTInheritCommitArrived", SessionId);
+    if (Arrived == NULL)
+        return STATUS_SUCCESS;
+    Release = ExpDbgOpenSessionEvent(L"LiberNTInheritCommitRelease", SessionId);
+    if (Release != NULL && ZwWaitForSingleObject(Arrived, FALSE, &Zero) == STATUS_TIMEOUT)
+    {
+        Probe.Process = Process;
+        Probe.SessionId = SessionId;
+        KeInitializeEvent(&Probe.Done, NotificationEvent, FALSE);
+        ExInitializeWorkItem(&Probe.Item, ExpDbgProbeStagedTable, &Probe);
+        ExQueueWorkItem(&Probe.Item, DelayedWorkQueue);
+        KeWaitForSingleObject(&Probe.Done, Executive, KernelMode, FALSE, NULL);
+        ZwSetEvent(Arrived, NULL);
+        Timeout.QuadPart = -600000000LL;
+        ZwWaitForSingleObject(Release, FALSE, &Timeout);
+        Fail = ExpDbgOpenSessionEvent(L"LiberNTInheritCommitFail", SessionId);
+        if (Fail != NULL)
+        {
+            if (ZwWaitForSingleObject(Fail, FALSE, &Zero) == STATUS_SUCCESS)
+                Status = STATUS_UNSUCCESSFUL;
+            ZwClose(Fail);
+        }
+    }
+    if (Release != NULL)
+        ZwClose(Release);
+    ZwClose(Arrived);
+    return Status;
+}
+#endif
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
@@ -162,6 +301,11 @@ ExpWindowStationOpen(
     _In_ ULONG HandleCount)
 {
     WIN32_OPENMETHOD_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    Status = ExpCheckWin32OpenRecipient(Object, OpenReason, AccessMode, Process);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Parameters.OpenReason = OpenReason;
     Parameters.AccessMode = AccessMode;
@@ -244,6 +388,9 @@ ExpWinStaObjectParse(
     _Out_ PVOID *Object)
 {
     WIN32_PARSEMETHOD_PARAMETERS Parameters;
+    PEPROCESS Caller = PsGetThreadProcess(PsGetCurrentThread());
+    PEX_WIN32_REGISTRY Held;
+    NTSTATUS Status;
 
     Parameters.ParseObject = ParseObject;
     Parameters.ObjectType = ObjectType;
@@ -263,7 +410,22 @@ ExpWinStaObjectParse(
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
 
-    return ExpWin32SessionCallout(ParseObject, ExpWindowStationObjectParse, &Parameters);
+    if (ExIsWin32ObjectParticipating(ParseObject) &&
+        (KeIsAttachedProcess() || PsGetCurrentProcess() != Caller))
+    {
+        return STATUS_ACCESS_DENIED;
+    }
+    Status = ExCheckWin32ObjectHolder(ParseObject, Caller);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ExAcquireWin32ObjectRundown(ParseObject, &Held);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ObReferenceObject(ParseObject);
+    Status = ExpWin32SessionCallout(ParseObject, ExpWindowStationObjectParse, &Parameters);
+    ObDereferenceObject(ParseObject);
+    ExReleaseWin32ObjectRundown(Held);
+    return Status;
 }
 
 NTSTATUS
@@ -277,6 +439,11 @@ ExpDesktopOpen(
     _In_ ULONG HandleCount)
 {
     WIN32_OPENMETHOD_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    Status = ExpCheckWin32OpenRecipient(Object, OpenReason, AccessMode, Process);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     Parameters.OpenReason = OpenReason;
     Parameters.AccessMode = AccessMode;

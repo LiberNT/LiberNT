@@ -37,6 +37,8 @@ fixture = r'''
 #define _Out_
 #define _In_opt_
 #define _Inout_
+#define _Outptr_
+#define _Outptr_result_maybenull_
 #define TRUE 1
 #define FALSE 0
 #define PASSIVE_LEVEL 0
@@ -47,9 +49,18 @@ fixture = r'''
 #define STATUS_PROCESS_IS_TERMINATING ((NTSTATUS)0xC000010AL)
 #define STATUS_IMAGE_ALREADY_LOADED ((NTSTATUS)0xC000010EL)
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
+#define STATUS_INTEGER_OVERFLOW ((NTSTATUS)0xC0000095L)
+#define MAXULONG 0xFFFFFFFFUL
 #define CHECK(x) do { if (!(x)) { printf("%s:%d: %s failed\n", Scenario, __LINE__, #x); fflush(stdout); _exit(1); } } while (0)
 #define ASSERT(x) CHECK(x)
 #define PAGED_CODE() CHECK(Irql == PASSIVE_LEVEL)
+typedef const char *PCSTR;
+static int FailureReports;
+static void FakeDprint(const char *Format, ...) { (void)Format; FailureReports++; }
+#define DPRINT1 FakeDprint
+#define APC_LEVEL 1
+#define STATUS_OBJECT_TYPE_MISMATCH ((NTSTATUS)0xC0000024L)
+#define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
 #define CONTAINING_RECORD(a, t, f) ((t *)((char *)(a) - offsetof(t, f)))
 typedef unsigned char BOOLEAN, UCHAR, KIRQL;
 typedef uint32_t ULONG;
@@ -57,7 +68,9 @@ typedef int32_t LONG, NTSTATUS;
 typedef uintptr_t ULONG_PTR;
 typedef void *PVOID, *PKTHREAD;
 typedef KIRQL *PKIRQL;
-typedef enum { NonPagedPool } POOL_TYPE;
+typedef void *PEPROCESS, *PETHREAD, *HANDLE, **PHANDLE, *POBJECT_TYPE;
+typedef enum { NonPagedPool, PagedPool } POOL_TYPE;
+typedef ULONG *PULONG;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
 typedef pthread_mutex_t KSPIN_LOCK;
 typedef struct { pthread_mutex_t Mutex; pthread_cond_t Cond; LONG Count; int Waiting; } EX_RUNDOWN_REF;
@@ -71,16 +84,24 @@ static PKTHREAD KeGetCurrentThread(void) { return (PKTHREAD)&ThreadTag; }
 static void KeInitializeSpinLock(KSPIN_LOCK *Lock) { pthread_mutex_init(Lock, NULL); }
 static void KeAcquireSpinLock(KSPIN_LOCK *Lock, PKIRQL Old) { CHECK(Irql <= DISPATCH_LEVEL); pthread_mutex_lock(Lock); *Old = Irql; Irql = DISPATCH_LEVEL; }
 static void KeReleaseSpinLock(KSPIN_LOCK *Lock, KIRQL Old) { CHECK(Irql == DISPATCH_LEVEL); Irql = Old; pthread_mutex_unlock(Lock); }
+static void (*PoolAllocHook)(void);
 static PVOID ExAllocatePoolWithTag(POOL_TYPE Type, size_t Size, ULONG Tag)
 {
-    (void)Type; (void)Tag;
+    POOL_TYPE *Block;
+    void (*Hook)(void) = PoolAllocHook;
+    (void)Tag;
     CHECK(Irql <= DISPATCH_LEVEL);
+    if (Hook != NULL) { PoolAllocHook = NULL; Hook(); }
     if (PoolFailAfter == 0) return NULL;
     if (PoolFailAfter > 0) PoolFailAfter--;
+    Block = malloc(Size + 16);
+    CHECK(Block != NULL);
+    *Block = Type;
     __atomic_add_fetch(&PoolLive, 1, __ATOMIC_SEQ_CST);
-    return malloc(Size);
+    return (char *)Block + 16;
 }
-static void ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; CHECK(P != NULL); __atomic_sub_fetch(&PoolLive, 1, __ATOMIC_SEQ_CST); free(P); }
+static POOL_TYPE PoolTypeOf(PVOID P) { return *(POOL_TYPE *)((char *)P - 16); }
+static void ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; CHECK(P != NULL); __atomic_sub_fetch(&PoolLive, 1, __ATOMIC_SEQ_CST); free((char *)P - 16); }
 static void RtlZeroMemory(PVOID Buffer, size_t Length) { memset(Buffer, 0, Length); }
 static LONG ReadAcquire(volatile LONG *V) { return __atomic_load_n(V, __ATOMIC_ACQUIRE); }
 static LONG InterlockedIncrement(volatile LONG *V) { return __atomic_add_fetch(V, 1, __ATOMIC_SEQ_CST); }
@@ -142,6 +163,8 @@ static void ExQueueWorkItem(WORK_QUEUE_ITEM *I, WORK_QUEUE_TYPE T) { (void)I; (v
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
 #define STATUS_NOT_FOUND ((NTSTATUS)0xC0000225L)
 #define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
+#define STATUS_ACCESS_DENIED ((NTSTATUS)0xC0000022L)
+#define STATUS_INVALID_HANDLE ((NTSTATUS)0xC0000008L)
 #define ReadPointerAcquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 typedef void (NTAPI *PMM_SESSION_TARGET_ROUTINE)(PVOID Context);
 typedef struct _MM_SESSION_TARGET_WAIT { LIST_ENTRY Link; PMM_SESSION_TARGET_ROUTINE Routine; PVOID Context; BOOLEAN Parked; } MM_SESSION_TARGET_WAIT, *PMM_SESSION_TARGET_WAIT;
@@ -186,10 +209,43 @@ static BOOLEAN ObReferenceObjectSafe(PVOID Body)
     while (V > 0) if (__atomic_compare_exchange_n(C, &V, V + 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) return TRUE;
     return FALSE;
 }
+typedef BOOLEAN (NTAPI *POB_HANDLE_PREDICATE)(PVOID Object, PVOID Context);
+static PVOID FakeHandleBodies[8];
+static int FakeHandleCount;
+static int FakeConstructingSearches;
+static BOOLEAN ObpFindHandleMatching(PEPROCESS P, POBJECT_TYPE T, POB_HANDLE_PREDICATE Pred, PVOID C, PHANDLE H, PVOID *O)
+{
+    int I;
+    (void)P; (void)T;
+    *H = NULL; *O = NULL;
+    for (I = 0; I < FakeHandleCount; I++)
+        if (Pred(FakeHandleBodies[I], C))
+        {
+            __atomic_add_fetch(&ObCounts[(int *)FakeHandleBodies[I] - Bodies], 1, __ATOMIC_SEQ_CST);
+            *H = (PHANDLE)(uintptr_t)(4 * (I + 1));
+            *O = FakeHandleBodies[I];
+            return TRUE;
+        }
+    return FALSE;
+}
+static BOOLEAN ObpFindConstructingHandleMatching(PEPROCESS P, POBJECT_TYPE T, POB_HANDLE_PREDICATE Pred, PVOID C, PHANDLE H, PVOID *O)
+{
+    FakeConstructingSearches++;
+    return ObpFindHandleMatching(P, T, Pred, C, H, O);
+}
 static void FakeObZero(PVOID Body);
+static volatile LONG FakeProcessRefs;
+static int FakeIsBody(PVOID Body) { return (int *)Body >= Bodies && (int *)Body < Bodies + 4096; }
+static void ObReferenceObject(PVOID Body)
+{
+    if (!FakeIsBody(Body)) { __atomic_add_fetch(&FakeProcessRefs, 1, __ATOMIC_SEQ_CST); return; }
+    CHECK(__atomic_add_fetch(&ObCounts[(int *)Body - Bodies], 1, __ATOMIC_SEQ_CST) > 1);
+}
 static void ObDereferenceObject(PVOID Body)
 {
-    LONG V = __atomic_sub_fetch(&ObCounts[(int *)Body - Bodies], 1, __ATOMIC_SEQ_CST);
+    LONG V;
+    if (!FakeIsBody(Body)) { CHECK(__atomic_sub_fetch(&FakeProcessRefs, 1, __ATOMIC_SEQ_CST) >= 0); return; }
+    V = __atomic_sub_fetch(&ObCounts[(int *)Body - Bodies], 1, __ATOMIC_SEQ_CST);
     CHECK(V >= 0);
     if (V == 0) FakeObZero(Body);
 }
@@ -201,7 +257,6 @@ static void (*Win32RetireHook)(PVOID Registry, int Point);
 @QUEUE_DECLARATIONS@
 @QUEUE_SOURCE@
 @HEADER@
-typedef void *PEPROCESS, *PETHREAD;
 static PVOID FakeCurrentRegistry;
 static NTSTATUS FakeLookupStatus = STATUS_SUCCESS;
 static PETHREAD PsGetCurrentThread(void) { return (PETHREAD)&ThreadTag; }
@@ -209,10 +264,20 @@ static PEPROCESS PsGetThreadProcess(PETHREAD Thread) { (void)Thread; return (PEP
 static int FakeAttached;
 static BOOLEAN KeIsAttachedProcess(void) { return FakeAttached != 0; }
 VOID NTAPI ExReferenceWin32Registry(PEX_WIN32_REGISTRY Registry);
+static int ForeignProcessTag;
+static PVOID FakeForeignRegistry;
+static NTSTATUS FakeForeignStatus = STATUS_SUCCESS;
 static NTSTATUS NTAPI MmReferenceProcessWin32Registry(PEPROCESS Process, PEX_WIN32_REGISTRY *Registry, BOOLEAN *Managed)
 {
-    (void)Process;
     *Registry = NULL;
+    if (Process == (PEPROCESS)&ForeignProcessTag)
+    {
+        *Managed = TRUE;
+        if (FakeForeignStatus != STATUS_SUCCESS) return FakeForeignStatus;
+        *Managed = FakeForeignRegistry != NULL;
+        if (FakeForeignRegistry != NULL) { ExReferenceWin32Registry(FakeForeignRegistry); *Registry = FakeForeignRegistry; }
+        return STATUS_SUCCESS;
+    }
     *Managed = FakeCurrentRegistry != NULL || FakeLookupStatus != STATUS_SUCCESS;
     if (FakeLookupStatus != STATUS_SUCCESS)
         return FakeLookupStatus;
@@ -221,6 +286,37 @@ static NTSTATUS NTAPI MmReferenceProcessWin32Registry(PEPROCESS Process, PEX_WIN
         ExReferenceWin32Registry(FakeCurrentRegistry);
         *Registry = FakeCurrentRegistry;
     }
+    return STATUS_SUCCESS;
+}
+static int CsrProcessTag, OtherProcessTag;
+static PEPROCESS FakeCurrentProcess;
+static PEPROCESS PsGetCurrentProcess(void) { return FakeCurrentProcess != NULL ? FakeCurrentProcess : (PEPROCESS)&Scenario; }
+static POBJECT_TYPE ExDesktopObjectType = (POBJECT_TYPE)1, ExWindowStationObjectType = (POBJECT_TYPE)2;
+static PVOID FakeConstructRegistry;
+static NTSTATUS FakeConstructStatus = STATUS_SUCCESS;
+static NTSTATUS NTAPI MmReferenceConstructingWin32Registry(PEPROCESS Process, PEX_WIN32_REGISTRY *Registry)
+{
+    (void)Process;
+    *Registry = NULL;
+    if (FakeConstructStatus != STATUS_SUCCESS) return FakeConstructStatus;
+    if (FakeConstructRegistry != NULL) { ExReferenceWin32Registry(FakeConstructRegistry); *Registry = FakeConstructRegistry; }
+    return STATUS_SUCCESS;
+}
+static int FakeClosedHandles;
+static NTSTATUS FakeCloseStatus = STATUS_SUCCESS;
+static NTSTATUS NTAPI ObpCloseProcessHandle(PEPROCESS Process, HANDLE Handle, PVOID Object)
+{
+    int I = (int)((uintptr_t)Handle / 4) - 1;
+    PVOID Body;
+    (void)Process;
+    CHECK(I >= 0 && I < FakeHandleCount);
+    Body = FakeHandleBodies[I];
+    CHECK(Body == Object);
+    if (FakeCloseStatus != STATUS_SUCCESS) return FakeCloseStatus;
+    for (; I + 1 < FakeHandleCount; I++) FakeHandleBodies[I] = FakeHandleBodies[I + 1];
+    FakeHandleCount--;
+    FakeClosedHandles++;
+    ObDereferenceObject(Body);
     return STATUS_SUCCESS;
 }
 @SOURCE@
@@ -237,9 +333,12 @@ static NTSTATUS FakeClaimWin32Registry(PEX_WIN32_REGISTRY R, PVOID S, ULONG Id)
     return Status;
 }
 
+static void EnsureRetireActive(void);
+static int FixtureKeepInactive;
 static PEX_WIN32_REGISTRY Published(void)
 {
     PEX_WIN32_REGISTRY R;
+    if (!FixtureKeepInactive) EnsureRetireActive();
     CHECK(ExCreateWin32Registry(3, &R) == STATUS_SUCCESS);
     CHECK(FakeClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
     CHECK(ExConsumeWin32Claim(R));
@@ -274,6 +373,7 @@ static void Expect(void (*Body)(void), const char *Name)
 }
 
 static int RetireDeletes, RetireFrees, RetireDraining;
+static int LeakyDeleteBody = -1;
 static PVOID RetirePendingFree, RetireLastFree;
 static PVOID RetireLastBody;
 static void NTAPI NestedRetireDelete(PVOID Body, BOOLEAN Draining);
@@ -286,7 +386,7 @@ static void NTAPI FakeRetireDelete(PVOID Body, BOOLEAN Draining)
     CHECK(RetirePendingFree == NULL);
     CHECK(Draining || FakeAttachedNow);
     RetirePendingFree = Body;
-    if (ExQueryWin32Resources(Body) != 0)
+    if (ExQueryWin32Resources(Body) != 0 && (int *)Body - Bodies != LeakyDeleteBody)
         ExClearWin32Resource(Body, ExQueryWin32Resources(Body));
     RetireDeletes++;
     RetireDraining = Draining;
@@ -300,11 +400,15 @@ static void NTAPI FakeRetireFree(PVOID Body, BOOLEAN Draining)
     RetireLastFree = Body;
     RetireFrees++;
 }
-static void RegisterRetire(void)
+static void EnsureRetireActive(void)
 {
     static const EX_WIN32_RETIRE_CALLBACKS Callbacks = { DispatchRetireDelete, FakeRetireFree };
     static int Registered;
-    if (!Registered) { ExRegisterWin32RetireCallbacks(&Callbacks); Registered = 1; }
+    if (!Registered) { ExRegisterWin32RetireCallbacks(&Callbacks); ExActivateWin32Retirement(); Registered = 1; }
+}
+static void RegisterRetire(void)
+{
+    EnsureRetireActive();
     RetireDeletes = RetireFrees = RetireDraining = 0;
     RetireWorkQueued = 0;
 }
@@ -379,10 +483,10 @@ static void EndWithoutCutoffRefuses(void)
     PVOID B;
     RegisterRetire();
     B = CreateCounted(R, 70, ExWin32Desktop, 1, 4);
-    CutoffReleases = 0;
+    CutoffReleases = FailureReports = 0;
     CHECK(ExCompleteWin32Retirement(&FakeCutoff) == STATUS_NOT_FOUND);
     BeginRetire(R);
-    CHECK(!ExEndWin32Retirement(R));
+    CHECK(!ExEndWin32Retirement(R) && FailureReports == 1);
     CHECK(!QueueOf(R)->Sealed && ExQueryWin32RetireState(B) == ExWin32RetireLive && ExQueryWin32Resources(B) == 4);
     CHECK(CutoffReleases == 0 && RetireDeletes == 0);
 }
@@ -396,10 +500,22 @@ static void EndWithoutCutoffRefusesResourceFree(void)
     CHECK(!ExEndWin32Retirement(R));
     CHECK(!QueueOf(R)->Sealed && ExQueryWin32RetireState(B) == ExWin32RetireLive);
 }
+static void NTAPI LeakyReleaseDropping(PVOID Body);
 static void NTAPI LeakyRelease(PVOID Body)
 {
     CutoffReleases++;
     ExClearWin32Resource(Body, ExQueryWin32Resources(Body) & ~0x4u);
+}
+static void NTAPI LeakyReleaseDropping(PVOID Body)
+{
+    if (Body == DropDuringRelease)
+    {
+        DropDuringRelease = NULL;
+        CHECK(ObCounts[(int *)Body - Bodies] == 2);
+        ObDereferenceObject(Body);
+        CHECK(ExQueryWin32RetireState(Body) == ExWin32RetireLive);
+    }
+    LeakyRelease(Body);
 }
 static void IncompleteCutoffRefusesSeal(void)
 {
@@ -408,16 +524,442 @@ static void IncompleteCutoffRefusesSeal(void)
     PVOID B;
     RegisterRetire();
     B = CreateCounted(R, 73, ExWin32Desktop, 1, 0x4 | 0x2);
-    CutoffReleases = SyncBodyOnlyFrees = SyncWin32Deletes = 0;
+    CutoffReleases = SyncBodyOnlyFrees = SyncWin32Deletes = FailureReports = 0;
     BeginRetire(R);
-    CHECK(ExCompleteWin32Retirement(&Leaky) == STATUS_UNSUCCESSFUL);
+    CHECK(ExCompleteWin32Retirement(&Leaky) == STATUS_UNSUCCESSFUL && FailureReports == 1);
     CHECK(CutoffReleases == 1 && !QueueOf(R)->Sealed && ExQueryWin32Resources(B) == 0x4);
     CHECK(ExQueryWin32RetireState(B) == ExWin32RetireLive);
     CHECK(!ExSealWin32Retirement(R));
-    CHECK(!ExEndWin32Retirement(R));
+    CHECK(!ExEndWin32Retirement(R) && FailureReports == 1);
     ObDereferenceObject(B);
-    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireQueued && SyncBodyOnlyFrees == 0 && SyncWin32Deletes == 0);
-    CHECK(RetireDeletes == 0 && RetireFrees == 0);
+    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireHeld && SyncBodyOnlyFrees == 0 && SyncWin32Deletes == 0);
+    CHECK(RetireDeletes == 0 && RetireFrees == 0 && ExQueryWin32Resources(B) == 0x4);
+}
+static void LeakyReleaseWithLastReference(void)
+{
+    static const EX_WIN32_RETIRE_CUTOFF Leaky = { { NULL, FakeReleaseResources, LeakyReleaseDropping } };
+    PEX_WIN32_REGISTRY R = Published();
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 77, ExWin32Desktop, 1, 0x4 | 0x2);
+    CutoffReleases = SyncBodyOnlyFrees = SyncWin32Deletes = 0;
+    DropDuringRelease = B;
+    BeginRetire(R);
+    CHECK(ExCompleteWin32Retirement(&Leaky) == STATUS_UNSUCCESSFUL);
+    CHECK(DropDuringRelease == NULL && CutoffReleases == 1 && ObCounts[77] == 0);
+    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireHeld && ExQueryWin32Resources(B) == 0x4);
+    CHECK(RetireDeletes == 0 && RetireFrees == 0 && SyncBodyOnlyFrees == 0 && SyncWin32Deletes == 0);
+    CHECK(!ExSealWin32Retirement(R) && !QueueOf(R)->Sealed && !ExEndWin32Retirement(R));
+    CHECK(ExLookupWin32Record(B) != NULL);
+}
+static PVOID PendingZeroBody;
+static void NTAPI LeakyReleasePendingZero(PVOID Body)
+{
+    if (Body == PendingZeroBody)
+    {
+        PendingZeroBody = NULL;
+        CHECK(ObCounts[(int *)Body - Bodies] == 0);
+        FakeObZero(Body);
+        CHECK(ExQueryWin32RetireState(Body) == ExWin32RetireQueued);
+    }
+    LeakyRelease(Body);
+}
+static void PendingZeroQueuedBeforeUnproved(void)
+{
+    static const EX_WIN32_RETIRE_CUTOFF Leaky = { { NULL, FakeReleaseResources, LeakyReleasePendingZero } };
+    PEX_WIN32_REGISTRY R = Published();
+    PEX_WIN32_RECORD Rec;
+    LONG RecordRefs, QueueRefs;
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 79, ExWin32Desktop, 0, 0x4 | 0x2);
+    Rec = ExLookupWin32Record(B);
+    CHECK(Rec != NULL);
+    RecordRefs = Rec->References;
+    CutoffReleases = SyncBodyOnlyFrees = SyncWin32Deletes = 0;
+    PendingZeroBody = B;
+    BeginRetire(R);
+    QueueRefs = QueueOf(R)->References;
+    CHECK(ExCompleteWin32Retirement(&Leaky) == STATUS_UNSUCCESSFUL);
+    CHECK(PendingZeroBody == NULL && CutoffReleases == 1 && RetireWorkQueued == 0);
+    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireHeld && ExQueryWin32Resources(B) == 0x4);
+    CHECK(EXP_WIN32_RECORD_PRIVATE(Rec)->Sweep == ExpWin32SweepUnproved);
+    CHECK(EXP_WIN32_RECORD_PRIVATE(Rec)->Entry.State == ExRetireEntryIdle);
+    CHECK(Rec->References == RecordRefs && QueueOf(R)->References == QueueRefs);
+    CHECK(RetireDeletes == 0 && RetireFrees == 0 && SyncBodyOnlyFrees == 0 && SyncWin32Deletes == 0);
+    CHECK(!ExSealWin32Retirement(R) && !QueueOf(R)->Sealed && !ExEndWin32Retirement(R));
+    ExDereferenceWin32Record(Rec);
+}
+#define GATE_OF(B, P) ExCheckWin32StationGate((B), (PEPROCESS)(P))
+static void StationGatePhases(void)
+{
+    PEX_WIN32_REGISTRY R = Published();
+    PEX_WIN32_RECORD Prepared;
+    LONG Base = FakeProcessRefs;
+    PVOID B;
+    FakeCurrentRegistry = R;
+    B = Create(R, 90, ExWin32WindowStation);
+    CHECK(FakeProcessRefs == Base + 1 && ExQueryWin32StationGate(B) == ExWin32GateClassifying);
+    CHECK(GATE_OF(B, &Scenario) == STATUS_SUCCESS && GATE_OF(B, &OtherProcessTag) == STATUS_ACCESS_DENIED);
+    CHECK(GATE_OF(B, &CsrProcessTag) == STATUS_ACCESS_DENIED && GATE_OF(B, NULL) == STATUS_ACCESS_DENIED);
+    ExSetWin32RegistryCsr((PEPROCESS)&CsrProcessTag, TRUE);
+    CHECK(FakeProcessRefs == Base + 2 && GATE_OF(B, &CsrProcessTag) == STATUS_SUCCESS);
+    ExSetWin32StationGate(B, ExWin32GateStarting);
+    CHECK(ExQueryWin32StationGate(B) == ExWin32GateStarting && FakeProcessRefs == Base + 2);
+    CHECK(GATE_OF(B, &Scenario) == STATUS_SUCCESS && GATE_OF(B, &CsrProcessTag) == STATUS_SUCCESS);
+    CHECK(GATE_OF(B, &OtherProcessTag) == STATUS_ACCESS_DENIED);
+    ExSetWin32RegistryCsr((PEPROCESS)&OtherProcessTag, FALSE);
+    CHECK(FakeProcessRefs == Base + 2 && GATE_OF(B, &CsrProcessTag) == STATUS_SUCCESS);
+    ExSetWin32RegistryCsr((PEPROCESS)&CsrProcessTag, FALSE);
+    CHECK(FakeProcessRefs == Base + 1 && GATE_OF(B, &CsrProcessTag) == STATUS_ACCESS_DENIED);
+    ExSetWin32RegistryCsr((PEPROCESS)&CsrProcessTag, TRUE);
+    ExSetWin32RegistryCsr((PEPROCESS)&OtherProcessTag, TRUE);
+    CHECK(FakeProcessRefs == Base + 2 && GATE_OF(B, &OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(GATE_OF(B, &CsrProcessTag) == STATUS_ACCESS_DENIED);
+    ExSetWin32ObjectLife(B, ExWin32LifeReady);
+    CHECK(ExQueryWin32StationGate(B) == ExWin32GateReady && FakeProcessRefs == Base + 1);
+    CHECK(GATE_OF(B, &CsrProcessTag) == STATUS_SUCCESS && GATE_OF(B, &ForeignProcessTag) == STATUS_SUCCESS);
+    ExSetWin32StationGate(B, ExWin32GateDying);
+    CHECK(ExQueryWin32StationGate(B) == ExWin32GateDying && FakeProcessRefs == Base + 1);
+    CHECK(GATE_OF(B, &Scenario) == STATUS_ACCESS_DENIED && GATE_OF(B, &OtherProcessTag) == STATUS_ACCESS_DENIED);
+    CHECK(GATE_OF(&Bodies[91], &Scenario) == STATUS_INVALID_HANDLE);
+    CHECK(ExPrepareWin32Record(R, ExWin32WindowStation, &Prepared) == STATUS_SUCCESS && FakeProcessRefs == Base + 2);
+    ExReleasePreparedWin32Record(Prepared);
+    CHECK(FakeProcessRefs == Base + 1);
+    ExUnbindWin32Record(B);
+    Retire(R);
+    CHECK(FakeProcessRefs == Base);
+    ExDereferenceWin32Registry(R);
+    FakeCurrentRegistry = NULL;
+    CHECK(PoolLive == 0);
+}
+static void StationGateFailureAndOrphan(void)
+{
+    PEX_WIN32_REGISTRY R = Published();
+    LONG Base = FakeProcessRefs;
+    PVOID B, D, O;
+    B = Create(R, 92, ExWin32WindowStation);
+    D = Create(R, 93, ExWin32Desktop);
+    CHECK(FakeProcessRefs == Base + 1 && ExQueryWin32StationGate(D) == ExWin32GateNone);
+    ExSetWin32ObjectLife(B, ExWin32LifeFailed);
+    CHECK(ExQueryWin32StationGate(B) == ExWin32GateDying && FakeProcessRefs == Base);
+    CHECK(GATE_OF(B, &Scenario) == STATUS_ACCESS_DENIED);
+    ExSetWin32ObjectLife(D, ExWin32LifeReady);
+    CHECK(ExQueryWin32ObjectLife(D) == ExWin32LifeReady && FakeProcessRefs == Base);
+    O = Create(NULL, 94, ExWin32WindowStation);
+    CHECK(FakeProcessRefs == Base + 1 && ExQueryWin32StationGate(O) == ExWin32GateClassifying);
+    CHECK(GATE_OF(O, &Scenario) == STATUS_SUCCESS && GATE_OF(O, &CsrProcessTag) == STATUS_ACCESS_DENIED);
+    ExSetWin32StationGate(O, ExWin32GateStarting);
+    CHECK(GATE_OF(O, &OtherProcessTag) == STATUS_ACCESS_DENIED);
+    ExSetWin32StationGate(O, ExWin32GateDying);
+    CHECK(GATE_OF(O, &Scenario) == STATUS_ACCESS_DENIED && FakeProcessRefs == Base);
+    ExUnbindWin32Record(B);
+    ExUnbindWin32Record(D);
+    ExUnbindWin32Record(O);
+    Retire(R);
+    ExDereferenceWin32Registry(R);
+    CHECK(FakeProcessRefs == Base && PoolLive == 0);
+}
+static void InheritedCommit(void)
+{
+    PEX_WIN32_REGISTRY R = Published(), Other = Published();
+    PVOID Local, Foreign, LocalDesk;
+    RegisterRetire();
+    Local = CreateCounted(R, 95, ExWin32WindowStation, 1, 0);
+    LocalDesk = CreateCounted(R, 96, ExWin32Desktop, 1, 0);
+    Foreign = CreateCounted(Other, 97, ExWin32WindowStation, 1, 0);
+    FakeHandleBodies[0] = Foreign;
+    FakeHandleBodies[1] = Local;
+    FakeHandleBodies[2] = LocalDesk;
+    FakeHandleCount = 3;
+    ObCounts[95]++; ObCounts[96]++; ObCounts[97]++;
+    FakeConstructRegistry = R;
+    FakeClosedHandles = 0;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(FakeClosedHandles == 1 && FakeHandleCount == 2 && ObCounts[97] == 1);
+    CHECK(FakeHandleBodies[0] == Local && FakeHandleBodies[1] == LocalDesk && ObCounts[95] == 2 && ObCounts[96] == 2);
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(FakeClosedHandles == 1 && FakeHandleCount == 2);
+    FakeConstructRegistry = Other;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(FakeClosedHandles == 3 && FakeHandleCount == 0 && ObCounts[95] == 1 && ObCounts[96] == 1);
+    FakeHandleBodies[0] = Foreign;
+    FakeHandleCount = 1;
+    ObCounts[97]++;
+    FakeConstructRegistry = NULL;
+    FakeConstructStatus = STATUS_PROCESS_IS_TERMINATING;
+    CHECK(ExStageWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(FakeClosedHandles == 3 && FakeHandleCount == 1 && ObCounts[97] == 2);
+    CHECK(ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag));
+    ExUnstageWin32InheritedHandles((PEPROCESS)&OtherProcessTag);
+    CHECK(!ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag));
+    FakeConstructStatus = STATUS_SUCCESS;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(FakeClosedHandles == 4 && FakeHandleCount == 0 && ObCounts[97] == 1);
+    FakeConstructRegistry = R;
+    FakeHandleBodies[0] = Foreign;
+    FakeHandleBodies[1] = Local;
+    FakeHandleCount = 2;
+    ObCounts[95]++; ObCounts[97]++;
+    FakeCloseStatus = STATUS_OBJECT_TYPE_MISMATCH;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_OBJECT_TYPE_MISMATCH);
+    CHECK(FakeClosedHandles == 4 && FakeHandleCount == 2 && ObCounts[97] == 2 && ObCounts[95] == 2);
+    FakeCloseStatus = STATUS_SUCCESS;
+    FakeHandleCount = 0;
+    ObCounts[95]--; ObCounts[97]--;
+    ExUnbindWin32Record(Local);
+    ExUnbindWin32Record(LocalDesk);
+    ExUnbindWin32Record(Foreign);
+    Retire(R);
+    ExDereferenceWin32Registry(R);
+    Retire(Other);
+    ExDereferenceWin32Registry(Other);
+    CHECK(PoolLive == 0);
+}
+static void InheritedCommitInactive(void)
+{
+    PEX_WIN32_REGISTRY R, Other;
+    PVOID Foreign;
+    FixtureKeepInactive = 1;
+    ExpWin32RetireActive = 0;
+    R = Published();
+    Other = Published();
+    Foreign = Create(Other, 98, ExWin32WindowStation);
+    ExSetWin32ObjectLife(Foreign, ExWin32LifeReady);
+    ObCounts[98] = 2;
+    FakeHandleBodies[0] = Foreign;
+    FakeHandleCount = 1;
+    FakeConstructRegistry = R;
+    FakeClosedHandles = 0;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(FakeClosedHandles == 0 && FakeHandleCount == 1);
+    ExpWin32RetireActive = 1;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(FakeClosedHandles == 0 && FakeHandleCount == 1);
+    FakeHandleCount = 0;
+    ExUnbindWin32Record(Foreign);
+    Retire(R);
+    ExDereferenceWin32Registry(R);
+    Retire(Other);
+    ExDereferenceWin32Registry(Other);
+    CHECK(PoolLive == 0);
+}
+static volatile LONG RundownWaitDone;
+static PEX_WIN32_REGISTRY RundownWaitRegistry;
+static void *RundownWaitThread(void *U)
+{
+    (void)U;
+    ExWaitWin32RegistryRundown(RundownWaitRegistry);
+    __atomic_store_n(&RundownWaitDone, 1, __ATOMIC_SEQ_CST);
+    return NULL;
+}
+static void ParseRundownBlocksCutoff(void)
+{
+    PEX_WIN32_REGISTRY R = Published(), Held;
+    pthread_t Waiter;
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 89, ExWin32WindowStation, 1, 0);
+    FakeCurrentRegistry = R;
+    CHECK(ExAcquireWin32ObjectRundown(B, &Held) == STATUS_SUCCESS && Held == R);
+    ExCloseWin32Registry(R);
+    RundownWaitRegistry = R;
+    __atomic_store_n(&RundownWaitDone, 0, __ATOMIC_SEQ_CST);
+    CHECK(pthread_create(&Waiter, NULL, RundownWaitThread, NULL) == 0);
+    usleep(50000);
+    CHECK(!__atomic_load_n(&RundownWaitDone, __ATOMIC_SEQ_CST));
+    CHECK(ExAcquireWin32ObjectRundown(B, &Held) == STATUS_PROCESS_IS_TERMINATING && Held == NULL);
+    ExReleaseWin32ObjectRundown(R);
+    pthread_join(Waiter, NULL);
+    CHECK(__atomic_load_n(&RundownWaitDone, __ATOMIC_SEQ_CST));
+    FakeCurrentRegistry = NULL;
+    ExUnbindWin32Record(B);
+    ExDetachWin32Registry(R);
+    ExDereferenceWin32Registry(R);
+    CHECK(PoolLive == 0);
+}
+static void CsrSlotLifecycle(void)
+{
+    PEX_WIN32_REGISTRY R = Published();
+    LONG Base;
+    PVOID B;
+    RegisterRetire();
+    FakeCurrentRegistry = R;
+    B = Create(R, 88, ExWin32WindowStation);
+    Base = FakeProcessRefs;
+    ExSetWin32RegistryCsr((PEPROCESS)&CsrProcessTag, TRUE);
+    CHECK(FakeProcessRefs == Base + 1 && GATE_OF(B, &CsrProcessTag) == STATUS_SUCCESS);
+    ExCloseWin32Registry(R);
+    ExSetWin32RegistryCsr((PEPROCESS)&OtherProcessTag, TRUE);
+    CHECK(FakeProcessRefs == Base + 1 && GATE_OF(B, &CsrProcessTag) == STATUS_SUCCESS);
+    CHECK(GATE_OF(B, &OtherProcessTag) == STATUS_ACCESS_DENIED);
+    ExWaitWin32RegistryRundown(R);
+    ExBeginWin32Retirement(R);
+    CHECK(FakeProcessRefs == Base && GATE_OF(B, &CsrProcessTag) == STATUS_ACCESS_DENIED);
+    ExUnbindWin32Record(B);
+    Base--;
+    CHECK(ExEndWin32Retirement(R));
+    ExDetachWin32Registry(R);
+    CHECK(FakeProcessRefs == Base);
+    FakeCurrentRegistry = NULL;
+    ExDereferenceWin32Registry(R);
+    CHECK(PoolLive == 0);
+}
+static volatile LONG StagedSeenByOther;
+static void *StagedProbeThread(void *U)
+{
+    __atomic_store_n(&StagedSeenByOther, ExIsWin32ProcessStaged((PEPROCESS)U) ? 1 : 2, __ATOMIC_SEQ_CST);
+    return NULL;
+}
+static int StagedOther(PEPROCESS Process)
+{
+    pthread_t T;
+    __atomic_store_n(&StagedSeenByOther, 0, __ATOMIC_SEQ_CST);
+    CHECK(pthread_create(&T, NULL, StagedProbeThread, Process) == 0);
+    pthread_join(T, NULL);
+    return __atomic_load_n(&StagedSeenByOther, __ATOMIC_SEQ_CST) == 1;
+}
+static void InheritedStagingBoundary(void)
+{
+    PEX_WIN32_REGISTRY R = Published(), Other = Published();
+    PVOID Foreign;
+    LONG Pool;
+    RegisterRetire();
+    Foreign = CreateCounted(Other, 87, ExWin32WindowStation, 1, 0);
+    Pool = PoolLive;
+    CHECK(!ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag) && !StagedOther((PEPROCESS)&OtherProcessTag));
+    CHECK(ExStageWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS && PoolLive == Pool + 1);
+    CHECK(ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag));
+    CHECK(ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag) && StagedOther((PEPROCESS)&OtherProcessTag));
+    CHECK(!StagedOther((PEPROCESS)&ForeignProcessTag));
+    FakeHandleBodies[0] = Foreign;
+    FakeHandleCount = 1;
+    ObCounts[87]++;
+    FakeConstructRegistry = R;
+    FakeCloseStatus = STATUS_OBJECT_TYPE_MISMATCH;
+    FakeConstructingSearches = 0;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_OBJECT_TYPE_MISMATCH);
+    CHECK(FakeConstructingSearches == 1);
+    CHECK(ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag) && StagedOther((PEPROCESS)&OtherProcessTag));
+    FakeCloseStatus = STATUS_SUCCESS;
+    CHECK(ExCommitWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    CHECK(!ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag) && !StagedOther((PEPROCESS)&OtherProcessTag));
+    CHECK(FakeHandleCount == 0 && ObCounts[87] == 1 && PoolLive == Pool);
+    CHECK(ExStageWin32InheritedHandles((PEPROCESS)&OtherProcessTag) == STATUS_SUCCESS);
+    ExUnstageWin32InheritedHandles((PEPROCESS)&OtherProcessTag);
+    ExUnstageWin32InheritedHandles((PEPROCESS)&OtherProcessTag);
+    CHECK(!ExIsWin32ProcessStaged((PEPROCESS)&OtherProcessTag) && PoolLive == Pool);
+    FakeConstructRegistry = NULL;
+    ExUnbindWin32Record(Foreign);
+    Retire(R);
+    ExDereferenceWin32Registry(R);
+    Retire(Other);
+    ExDereferenceWin32Registry(Other);
+    CHECK(PoolLive == 0);
+}
+static PEX_WIN32_REGISTRY GrowRegistry;
+static PVOID Grown[2];
+static void GrowStations(void)
+{
+    Grown[0] = CreateCounted(GrowRegistry, 84, ExWin32WindowStation, 1, 0);
+    Grown[1] = CreateCounted(GrowRegistry, 85, ExWin32WindowStation, 1, 0);
+}
+static void StationSnapshotForIterator(void)
+{
+    PEX_WIN32_REGISTRY R = Published();
+    PVOID Ready, Pending, Failed, Desktop, *Bodies;
+    ULONG Count, I;
+    LONG Refs;
+    RegisterRetire();
+    Ready = CreateCounted(R, 80, ExWin32WindowStation, 1, 0);
+    Pending = Create(R, 81, ExWin32WindowStation);
+    ObCounts[81] = 1;
+    Failed = Create(R, 82, ExWin32WindowStation);
+    ObCounts[82] = 1;
+    ExSetWin32ObjectLife(Failed, ExWin32LifeFailed);
+    Desktop = CreateCounted(R, 83, ExWin32Desktop, 1, 0);
+    Refs = R->References;
+    CHECK(ExAcquireWin32RegistryRundown(R) == STATUS_SUCCESS && R->Rundown.Count == 1 && R->References == Refs + 1);
+    CHECK(ExReferenceWin32StationBodies(R, 0, &Bodies, &Count) == STATUS_SUCCESS && Count == 2);
+    CHECK(PoolTypeOf(Bodies) == NonPagedPool);
+    for (I = 0; I < Count; I++)
+        CHECK(Bodies[I] == Ready || Bodies[I] == Pending);
+    CHECK(ObCounts[80] == 2 && ObCounts[81] == 2 && ObCounts[82] == 1 && ObCounts[83] == 1);
+    for (I = 0; I < Count; I++)
+        ObDereferenceObject(Bodies[I]);
+    ExFreePoolWithTag(Bodies, 0);
+    GrowRegistry = R;
+    PoolAllocHook = GrowStations;
+    CHECK(ExReferenceWin32StationBodies(R, 0, &Bodies, &Count) == STATUS_SUCCESS && Count == 4);
+    CHECK(PoolAllocHook == NULL && PoolTypeOf(Bodies) == NonPagedPool);
+    for (I = 0; I < Count; I++)
+        CHECK(Bodies[I] == Ready || Bodies[I] == Pending || Bodies[I] == Grown[0] || Bodies[I] == Grown[1]);
+    CHECK(ObCounts[80] == 2 && ObCounts[81] == 2 && ObCounts[82] == 1 && ObCounts[83] == 1 && ObCounts[84] == 2 && ObCounts[85] == 2);
+    for (I = 0; I < Count; I++)
+        ObDereferenceObject(Bodies[I]);
+    ExFreePoolWithTag(Bodies, 0);
+    ExReleaseWin32ObjectRundown(R);
+    CHECK(R->Rundown.Count == 0 && R->References == Refs + 2);
+    ExCloseWin32Registry(R);
+    CHECK(ExAcquireWin32RegistryRundown(R) == STATUS_PROCESS_IS_TERMINATING && R->References == Refs + 2);
+    ExWaitWin32RegistryRundown(R);
+    ExUnbindWin32Record(Ready);
+    ExUnbindWin32Record(Pending);
+    ExUnbindWin32Record(Failed);
+    ExUnbindWin32Record(Desktop);
+    ExUnbindWin32Record(Grown[0]);
+    ExUnbindWin32Record(Grown[1]);
+    ExDetachWin32Registry(R);
+    ExDereferenceWin32Registry(R);
+    CHECK(PoolLive == 0);
+}
+static void ParseRundownOutlivesNestedPin(void)
+{
+    PEX_WIN32_REGISTRY R = Published(), Other = Published(), Held;
+    EX_WIN32_PIN Pin;
+    LONG Refs;
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 99, ExWin32WindowStation, 1, 0);
+    FakeCurrentRegistry = Other;
+    CHECK(ExAcquireWin32ObjectRundown(B, &Held) == STATUS_ACCESS_DENIED && Held == NULL);
+    FakeCurrentRegistry = R;
+    Refs = R->References;
+    CHECK(ExAcquireWin32ObjectRundown(B, &Held) == STATUS_SUCCESS && Held == R && R->References == Refs + 1);
+    CHECK(R->Rundown.Count == 1 && IsListEmpty(&R->Admitted));
+    CHECK(ExAdmitWin32ObjectUse(B, &Pin) == STATUS_SUCCESS && Pin.Owner == NULL && Pin.Depth == 1);
+    ExReleaseWin32ObjectRundown(Held);
+    CHECK(R->Rundown.Count == 1 && R->References == Refs + 1);
+    ExReleaseWin32Pin(&Pin);
+    CHECK(R->Rundown.Count == 0 && R->References == Refs && IsListEmpty(&R->Admitted));
+    ExCloseWin32Registry(R);
+    CHECK(ExAcquireWin32ObjectRundown(B, &Held) == STATUS_PROCESS_IS_TERMINATING && Held == NULL);
+    CHECK(R->Rundown.Count == 0 && R->References == Refs);
+    ExWaitWin32RegistryRundown(R);
+    FakeCurrentRegistry = NULL;
+    ExUnbindWin32Record(B);
+    ExDetachWin32Registry(R);
+    ExDereferenceWin32Registry(R);
+    Retire(Other);
+    ExDereferenceWin32Registry(Other);
+    CHECK(PoolLive == 0);
+}
+static void LeakyDrainDelete(void)
+{
+    PEX_WIN32_REGISTRY R = Published();
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 78, ExWin32Desktop, 1, 0x8);
+    LeakyDeleteBody = 78;
+    BeginRetire(R);
+    ExFenceRetireQueue(QueueOf(R));
+    ObDereferenceObject(B);
+    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireQueued);
+    CHECK(ExCompleteWin32Retirement(&FakeCutoff) == STATUS_UNSUCCESSFUL);
+    CHECK(RetireDeletes == 1 && RetireFrees == 0 && ExQueryWin32RetireState(B) == ExWin32RetireHeld);
+    CHECK(ExQueryWin32Resources(B) == 0x8 && ExLookupWin32Record(B) != NULL && !QueueOf(R)->Sealed);
+    CHECK(!ExEndWin32Retirement(R));
 }
 static void MissingReleaserFails(void)
 {
@@ -571,15 +1113,34 @@ int main(void)
     Reset("retire-disabled-cutoff-is-not-supported");
     {
         static const EX_WIN32_RETIRE_CUTOFF Cutoff = { { NULL, NULL, NULL } };
+        EX_WIN32_PIN UsePin;
         CHECK(!ExIsWin32RetirementEnabled());
         CHECK(ExCompleteWin32Retirement(&Cutoff) == STATUS_NOT_SUPPORTED);
+        FixtureKeepInactive = 1;
         R = Published();
+        FixtureKeepInactive = 0;
         B = Create(R, 60, ExWin32Desktop);
+        FakeCurrentRegistry = NULL;
+        CHECK(ExAdmitWin32ObjectUse(B, &UsePin) == STATUS_SUCCESS && UsePin.Registry == NULL);
+        CHECK(!ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        EnsureRetireActive();
+        CHECK(ExIsWin32RetirementEnabled());
+        Other = Published();
+        CHECK(EXP_WIN32_REGISTRY_PRIVATE(Other)->Participating && !EXP_WIN32_REGISTRY_PRIVATE(R)->Participating);
+        FakeCurrentRegistry = Other;
+        CHECK(ExAdmitWin32ObjectUse(B, &UsePin) == STATUS_SUCCESS && UsePin.Registry == NULL);
+        CHECK(!ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        CHECK(!ExQueueWin32Retirement(B) && ExQueryWin32RetireState(B) == ExWin32RetireLive);
+        FakeCurrentRegistry = NULL;
+        Retire(Other);
+        ExDereferenceWin32Registry(Other);
         ExCloseWin32Registry(R);
         ExWaitWin32RegistryRundown(R);
         ExBeginWin32Retirement(R);
-        ExEndWin32Retirement(R);
+        CHECK(ExCompleteWin32Retirement(&Cutoff) == STATUS_NOT_SUPPORTED);
+        CHECK(ExEndWin32Retirement(R));
         CHECK(!QueueOf(R)->Sealed && !QueueOf(R)->TransferRequested && ExQueryWin32RetireState(B) == ExWin32RetireLive);
+        CHECK(QueueOf(R)->References == 1);
         ExDetachWin32Registry(R);
         ExUnbindWin32Record(B);
         ExDereferenceWin32Registry(R);
@@ -1094,6 +1655,101 @@ int main(void)
         printf("retire-zero-races-seal: queued first %d, sealed first %d\n", QueuedWins, SealWins);
     }
 
+    Reset("use-admission-by-registry-identity");
+    R = Published();
+    Other = Published();
+    {
+        PVOID B = CreateCounted(R, 80, ExWin32Desktop, 1, 0x4);
+        PEX_WIN32_RECORD Unmanaged;
+        EX_WIN32_PIN Use, Nested;
+        LONG Base = R->References, OtherBase = Other->References;
+        RegisterRetire();
+        FakeCurrentRegistry = R;
+        CHECK(ExAdmitWin32ObjectUse(B, &Use) == STATUS_SUCCESS && Use.Registry == R && !IsListEmpty(&R->Admitted));
+        CHECK(R->References == Base + 1);
+        ExReleaseWin32Pin(&Use);
+        CHECK(IsListEmpty(&R->Admitted) && R->References == Base);
+        FakeCurrentRegistry = Other;
+        CHECK(ExAdmitWin32ObjectUse(B, &Use) == STATUS_ACCESS_DENIED && Use.Registry == NULL);
+        CHECK(IsListEmpty(&R->Admitted) && R->References == Base && Other->References == OtherBase);
+        FakeCurrentRegistry = R;
+        FakeLookupStatus = STATUS_PROCESS_IS_TERMINATING;
+        CHECK(ExAdmitWin32ObjectUse(B, &Use) == STATUS_PROCESS_IS_TERMINATING && Use.Registry == NULL);
+        FakeLookupStatus = STATUS_SUCCESS;
+        CHECK(ExAdmitWin32ObjectUse(&Bodies[81], &Use) == STATUS_INVALID_HANDLE && Use.Registry == NULL);
+        CHECK(ExIsWin32ObjectForeign(&Bodies[81], (PEPROCESS)&ForeignProcessTag));
+        CHECK(ExPrepareWin32Record(NULL, ExWin32Desktop, &Unmanaged) == STATUS_SUCCESS);
+        CHECK(ExBindWin32Record(Unmanaged, &Bodies[82]) == STATUS_SUCCESS);
+        CHECK(ExAdmitWin32ObjectUse(&Bodies[82], &Use) == STATUS_SUCCESS && Use.Registry == NULL);
+        CHECK(!ExIsWin32ObjectForeign(&Bodies[82], (PEPROCESS)&ForeignProcessTag));
+        ExUnbindWin32Record(&Bodies[82]);
+        FakeForeignRegistry = R;
+        CHECK(!ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        FakeForeignStatus = STATUS_PROCESS_IS_TERMINATING;
+        CHECK(ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        FakeForeignStatus = STATUS_SUCCESS;
+        FakeForeignRegistry = Other;
+        CHECK(ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        FakeForeignRegistry = NULL;
+        CHECK(ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        CHECK(ExAdmitWin32ObjectUse(B, &Use) == STATUS_SUCCESS && Use.Registry == R);
+        ExCloseWin32Registry(R);
+        CHECK(ExAdmitWin32ObjectUse(B, &Nested) == STATUS_SUCCESS && Nested.Owner != NULL);
+        ExReleaseWin32Pin(&Nested);
+        ExReleaseWin32Pin(&Use);
+        CHECK(ExAdmitWin32ObjectUse(B, &Use) == STATUS_PROCESS_IS_TERMINATING && Use.Registry == NULL);
+        ExWaitWin32RegistryRundown(R);
+        ExBeginWin32Retirement(R);
+        CHECK(ExCompleteWin32Retirement(&FakeCutoff) == STATUS_SUCCESS);
+        CHECK(ExQueryWin32RetireState(B) == ExWin32RetireBodyOnly);
+        CHECK(ExAdmitWin32ObjectUse(B, &Use) == STATUS_PROCESS_IS_TERMINATING && Use.Registry == NULL);
+        CHECK(ExIsWin32ObjectForeign(B, (PEPROCESS)&ForeignProcessTag));
+        EndRetire(R);
+        FakeCurrentRegistry = NULL;
+        ObDereferenceObject(B);
+        CHECK(ExLookupWin32Record(B) == NULL);
+    }
+    ExDereferenceWin32Registry(R);
+    Retire(Other);
+    ExDereferenceWin32Registry(Other);
+    CHECK(PoolLive == 0);
+
+    Reset("holder-check-and-first-local-handle");
+    R = Published();
+    Other = Published();
+    {
+        PVOID Local = CreateCounted(R, 84, ExWin32WindowStation, 1, 0);
+        PVOID Foreign = CreateCounted(Other, 85, ExWin32WindowStation, 1, 0);
+        HANDLE Handle;
+        PVOID Object;
+        RegisterRetire();
+        FakeForeignRegistry = R;
+        CHECK(ExCheckWin32ObjectHolder(Local, (PEPROCESS)&ForeignProcessTag) == STATUS_SUCCESS);
+        CHECK(ExCheckWin32ObjectHolder(Foreign, (PEPROCESS)&ForeignProcessTag) == STATUS_ACCESS_DENIED);
+        CHECK(ExCheckWin32ObjectHolder(&Bodies[86], (PEPROCESS)&ForeignProcessTag) == STATUS_INVALID_HANDLE);
+        FakeForeignStatus = STATUS_PROCESS_IS_TERMINATING;
+        CHECK(ExCheckWin32ObjectHolder(Local, (PEPROCESS)&ForeignProcessTag) == STATUS_PROCESS_IS_TERMINATING);
+        CHECK(!ExFindWin32HolderHandle((PEPROCESS)&ForeignProcessTag, NULL, &Handle, &Object) && Object == NULL);
+        FakeForeignStatus = STATUS_SUCCESS;
+        FakeHandleBodies[0] = Foreign;
+        FakeHandleBodies[1] = Local;
+        FakeHandleCount = 2;
+        CHECK(ExFindWin32HolderHandle((PEPROCESS)&ForeignProcessTag, NULL, &Handle, &Object));
+        CHECK(Object == Local && Handle == (HANDLE)8 && ObCounts[84] == 2);
+        ObDereferenceObject(Object);
+        FakeHandleCount = 1;
+        CHECK(!ExFindWin32HolderHandle((PEPROCESS)&ForeignProcessTag, NULL, &Handle, &Object) && Object == NULL);
+        FakeHandleCount = 0;
+        FakeForeignRegistry = NULL;
+        ExUnbindWin32Record(Local);
+        ExUnbindWin32Record(Foreign);
+    }
+    Retire(R);
+    ExDereferenceWin32Registry(R);
+    Retire(Other);
+    ExDereferenceWin32Registry(Other);
+    CHECK(PoolLive == 0);
+
     Reset("retire-worker-attaches-around-delete");
     R = Published();
     {
@@ -1282,6 +1938,18 @@ int main(void)
     ExpectOk(EndWithoutCutoffRefusesResourceFree, "retire-end-without-cutoff-refuses-a-resource-free-bound-record");
     ExpectOk(IncompleteCutoffRefusesSeal, "retire-incomplete-cutoff-refuses-seal");
     ExpectOk(MissingReleaserFails, "retire-missing-releaser-fails");
+    ExpectOk(LeakyReleaseWithLastReference, "retire-leaky-release-with-last-reference-stays-held");
+    ExpectOk(LeakyDrainDelete, "retire-leaky-drain-delete-stays-held");
+    ExpectOk(PendingZeroQueuedBeforeUnproved, "retire-pending-zero-queued-before-unproved-stays-held");
+    ExpectOk(StationGatePhases, "station-gate-phases-principals-and-late-csr");
+    ExpectOk(StationGateFailureAndOrphan, "station-gate-failure-desktop-and-no-registry");
+    ExpectOk(InheritedCommit, "inherited-commit-closes-foreign-entries");
+    ExpectOk(InheritedCommitInactive, "inherited-commit-keeps-legacy-entries");
+    ExpectOk(ParseRundownOutlivesNestedPin, "parse-rundown-outlives-nested-creation-pin");
+    ExpectOk(ParseRundownBlocksCutoff, "parse-rundown-blocks-cutoff-until-released");
+    ExpectOk(CsrSlotLifecycle, "csr-slot-refused-after-close-and-cleared-at-retirement");
+    ExpectOk(InheritedStagingBoundary, "inherited-staging-hides-table-until-commit");
+    ExpectOk(StationSnapshotForIterator, "station-snapshot-lists-live-stations-under-owner-rundown");
 
     Expect(ResourcesAtBodyOnly, "retire-body-only-with-resources-asserts");
     Expect(DoubleQueue, "retire-double-queue-asserts");
