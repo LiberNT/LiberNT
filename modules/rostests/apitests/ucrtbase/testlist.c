@@ -88,6 +88,7 @@ extern void func_pow_special(void);
 extern void func__wcsxfrm_l(void);
 extern void func_mkgmtime64(void);
 extern void func_log2_special_values(void);
+extern void func__mbctokata_l(void);
 extern void func_ldexp(void);
 extern void func__wcsnicoll_l(void);
 extern void func_gmtime32(void);
@@ -288,6 +289,7 @@ const struct test winetest_testlist[] =
     { "_wcsxfrm_l", func__wcsxfrm_l },
     { "mkgmtime64", func_mkgmtime64 },
     { "log2_special_values", func_log2_special_values },
+    { "_mbctokata_l", func__mbctokata_l },
     { "ldexp", func_ldexp },
     { "_wcsnicoll_l", func__wcsnicoll_l },
     { "gmtime32", func_gmtime32 },

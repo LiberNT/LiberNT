@@ -217,6 +217,7 @@ elseif(ARCH STREQUAL "amd64")
 endif()
 
 add_executable(ucrtbase_apitest ${SOURCE} ${ucrtbase_apitest_asm})
+target_sources(ucrtbase_apitest PRIVATE _mbctokata_l.c)
 set_module_type(ucrtbase_apitest win32cui)
 target_compile_definitions(ucrtbase_apitest PRIVATE USE_WINE_TODOS TEST_UCRTBASE TEST_DLL_NAME="ucrtbase.dll")
 
