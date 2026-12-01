@@ -13005,8 +13005,19 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     POINT *point = (POINT *)lParam;
 
     if (!point) return FALSE;
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    /* Version 6 answers in every view; in report view the rows start below the header */
+    if (infoPtr->uView == LV_VIEW_DETAILS || infoPtr->uView == LV_VIEW_LIST)
+    {
+        LISTVIEW_GetOrigin(infoPtr, point);
+        point->x = -point->x;
+        point->y = infoPtr->rcList.top - point->y;
+        return TRUE;
+    }
+#else
     if (infoPtr->uView == LV_VIEW_DETAILS ||
         infoPtr->uView == LV_VIEW_LIST) return FALSE;
+#endif
     LISTVIEW_GetOrigin(infoPtr, point);
     point->x = -point->x;
     point->y = -point->y;
