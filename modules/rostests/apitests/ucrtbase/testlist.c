@@ -46,6 +46,7 @@ extern void func_wcsset_s(void);
 extern void func_erf_special(void);
 extern void func_wmemmove_s(void);
 extern void func_exp(void);
+extern void func__ismbbkana_l(void);
 extern void func_wcsrtombs_s(void);
 extern void func_exp2_range(void);
 extern void func_mbrtoc16(void);
@@ -182,6 +183,7 @@ const struct test winetest_testlist[] =
     { "erf_special", func_erf_special },
     { "wmemmove_s", func_wmemmove_s },
     { "exp", func_exp },
+    { "_ismbbkana_l", func__ismbbkana_l },
     { "wcsrtombs_s", func_wcsrtombs_s },
     { "exp2_range", func_exp2_range },
     { "mbrtoc16", func_mbrtoc16 },
