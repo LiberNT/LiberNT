@@ -168,6 +168,9 @@ typedef struct DdsEncoder {
     UINT frame_index;
     BOOL uncommitted_frame;
     BOOL committed;
+#ifdef __REACTOS__
+    BOOL initialize_refused;
+#endif
     dds_info info;
 } DdsEncoder;
 
@@ -1826,6 +1829,14 @@ static HRESULT WINAPI DdsEncoder_Dds_CreateNewFrame(IWICDdsEncoder *iface,
 
     EnterCriticalSection(&This->lock);
 
+#ifdef __REACTOS__
+    if (!This->stream)
+    {
+        hr = WINCODEC_ERR_NOTINITIALIZED;
+        goto end;
+    }
+#endif
+
     if (!This->stream || This->committed || This->uncommitted_frame)
     {
         hr = WINCODEC_ERR_WRONGSTATE;
@@ -1928,6 +1939,13 @@ static HRESULT WINAPI DdsEncoder_Initialize(IWICBitmapEncoder *iface,
 
     TRACE("(%p,%p,%u)\n", iface, stream, cacheOption);
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&This->lock);
+
+    hr = encoder_check_initialize(This->stream != NULL, &This->initialize_refused, stream, cacheOption);
+    if (FAILED(hr))
+        goto end;
+#else
     if (cacheOption != WICBitmapEncoderNoCache)
         FIXME("Cache option %#x is not supported.\n", cacheOption);
 
@@ -1940,6 +1958,7 @@ static HRESULT WINAPI DdsEncoder_Initialize(IWICBitmapEncoder *iface,
         hr = WINCODEC_ERR_WRONGSTATE;
         goto end;
     }
+#endif
 
     This->stream = stream;
     IStream_AddRef(stream);
@@ -2088,6 +2107,9 @@ HRESULT DdsEncoder_CreateInstance( REFIID iid, void **ppv)
     This->frame_index = 0;
     This->uncommitted_frame = FALSE;
     This->committed = FALSE;
+#ifdef __REACTOS__
+    This->initialize_refused = FALSE;
+#endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": DdsEncoder.lock");
 

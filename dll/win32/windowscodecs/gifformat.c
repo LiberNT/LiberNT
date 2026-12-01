@@ -1042,6 +1042,9 @@ typedef struct GifEncoder
     IStream *stream;
     CRITICAL_SECTION lock;
     BOOL initialized, info_written, committed;
+#ifdef __REACTOS__
+    BOOL initialize_refused;
+#endif
     UINT n_frames;
     WICColor palette[256];
     UINT colors;
@@ -1793,6 +1796,17 @@ static HRESULT WINAPI GifEncoder_Initialize(IWICBitmapEncoder *iface, IStream *s
 
     TRACE("%p,%p,%#x\n", iface, stream, option);
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&This->lock);
+
+    hr = encoder_check_initialize(This->initialized, &This->initialize_refused, stream, option);
+    if (SUCCEEDED(hr))
+    {
+        IStream_AddRef(stream);
+        This->stream = stream;
+        This->initialized = TRUE;
+    }
+#else
     if (!stream) return E_INVALIDARG;
 
     EnterCriticalSection(&This->lock);
@@ -1806,6 +1820,7 @@ static HRESULT WINAPI GifEncoder_Initialize(IWICBitmapEncoder *iface, IStream *s
     }
     else
         hr = WINCODEC_ERR_WRONGSTATE;
+#endif
 
     LeaveCriticalSection(&This->lock);
 
@@ -2108,6 +2123,9 @@ HRESULT GifEncoder_CreateInstance(REFIID iid, void **ppv)
     This->initialized = FALSE;
     This->info_written = FALSE;
     This->committed = FALSE;
+#ifdef __REACTOS__
+    This->initialize_refused = FALSE;
+#endif
     This->n_frames = 0;
     This->colors = 0;
 

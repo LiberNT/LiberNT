@@ -517,4 +517,20 @@ extern HRESULT CommonEncoder_CreateInstance(struct encoder *encoder,
 HRESULT WmpEncoder_CreateInstance(REFIID iid, void **result);
 HRESULT WmpDecoder_CreateInstance(REFIID iid, void **result);
 
+#ifdef __REACTOS__
+/* Windows 11 takes no cache option but WICBitmapEncoderNoCache, and an encoder that refused one stays unusable */
+static inline HRESULT encoder_check_initialize(BOOL initialized, BOOL *refused, IStream *stream,
+    WICBitmapEncoderCacheOption option)
+{
+    if (initialized) return WINCODEC_ERR_WRONGSTATE;
+    if (!stream || *refused) return E_INVALIDARG;
+    if (option != WICBitmapEncoderNoCache)
+    {
+        *refused = TRUE;
+        return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+    }
+    return S_OK;
+}
+#endif
+
 #endif /* WINCODECS_PRIVATE_H */
