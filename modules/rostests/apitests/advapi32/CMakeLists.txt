@@ -23,7 +23,9 @@ list(APPEND SOURCE
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
     SechostExports.c
+    ServiceDynamic.c
     ServiceWait.c
+    TraceQueryInformation.c
     TraceCallback.c
     eventlog.c
     Hash.c

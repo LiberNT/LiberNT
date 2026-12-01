@@ -98,7 +98,7 @@
 @ stub GetDefaultIdentityProvider
 @ stub GetIdentityProviderInfoByGUID
 @ stub GetIdentityProviderInfoByName
-@ stub GetServiceDirectory
+@ stdcall GetServiceDirectory(ptr long ptr long ptr) advapi32.#1001
 @ stdcall GetServiceDisplayNameW(ptr wstr ptr ptr) advapi32.GetServiceDisplayNameW
 @ stdcall GetServiceKeyNameW(long wstr ptr ptr) advapi32.GetServiceKeyNameW
 @ stdcall GetServiceRegistryStateKey(ptr long long ptr) advapi32.#1000
@@ -173,11 +173,11 @@
 @ stdcall QueryServiceConfig2W(long long ptr long ptr) advapi32.QueryServiceConfig2W
 @ stdcall QueryServiceConfigA(long ptr long ptr) advapi32.QueryServiceConfigA
 @ stdcall QueryServiceConfigW(long ptr long ptr) advapi32.QueryServiceConfigW
-@ stub QueryServiceDynamicInformation
+@ stdcall QueryServiceDynamicInformation(ptr long ptr) advapi32.QueryServiceDynamicInformation
 @ stdcall QueryServiceObjectSecurity(long long ptr long ptr) advapi32.QueryServiceObjectSecurity
 @ stdcall QueryServiceStatus(long ptr) advapi32.QueryServiceStatus
 @ stdcall QueryServiceStatusEx(long long ptr long ptr) advapi32.QueryServiceStatusEx
-@ stub QueryTraceProcessingHandle
+@ stdcall QueryTraceProcessingHandle(int64 long ptr long ptr long ptr) advapi32.QueryTraceProcessingHandle
 @ stub QueryTransientObjectSecurityDescriptor
 @ stub QueryUserServiceName
 @ stub QueryUserServiceNameForContext
@@ -202,7 +202,7 @@
 @ stdcall StartTraceW(ptr wstr ptr) advapi32.StartTraceW
 @ stdcall StopTraceW(int64 wstr ptr) advapi32.StopTraceW
 @ stdcall SubscribeServiceChangeNotifications(ptr long ptr ptr ptr)
-@ stub TraceQueryInformation
+@ stdcall TraceQueryInformation(int64 long ptr long ptr)
 @ stdcall TraceSetInformation(int64 long ptr long)
 @ stdcall UnsubscribeServiceChangeNotifications(ptr)
 @ stdcall WaitServiceState(ptr long long ptr)
