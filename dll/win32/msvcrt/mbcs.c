@@ -2216,14 +2216,17 @@ int CDECL _ismbcupper(unsigned int ch)
  */
 int CDECL _ismbcsymbol_l(unsigned int ch, _locale_t locale)
 {
-    wchar_t wch = msvcrt_mbc_to_wc_l( ch, locale );
-    WORD ctype;
-    if (!GetStringTypeW(CT_CTYPE3, &wch, 1, &ctype))
-    {
-        WARN("GetStringTypeW failed on %x\n", ch);
-        return 0;
-    }
-    return ((ctype & C3_SYMBOL) != 0);
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (mbcinfo->mbcodepage == 932)
+        return ch >= 0x8141 && ch <= 0x81ac && ch != 0x817f;
+
+    return 0;
 }
 
 /*********************************************************************

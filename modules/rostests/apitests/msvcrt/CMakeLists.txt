@@ -11,6 +11,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_i64toa.c
     ../crt/isascii.c
     ../crt/isctype.c
+    ../crt/_ismbcsymbol.c
     ../crt/_isnan.c
     ../crt/_mbsntcnt.c
     ../crt/_mbctocase.c
