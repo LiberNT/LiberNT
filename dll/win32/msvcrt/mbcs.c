@@ -2976,6 +2976,153 @@ int CDECL _mbsnbcat_s(unsigned char *dst, size_t size, const unsigned char *src,
     return _mbsnbcat_s_l(dst, size, src, len, NULL);
 }
 
+
+static BOOL mbsncat_ends_with_orphan_lead(const unsigned char *start,
+        const unsigned char *end, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < end)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == end)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
+/*********************************************************************
+ *		_mbsncat_s_l(MSVCRT.@)
+ */
+int CDECL _mbsncat_s_l(unsigned char *dst, size_t size, const unsigned char *src,
+        size_t count, _locale_t locale)
+{
+    unsigned char *p;
+    size_t available;
+    BOOL invalid_mbc = FALSE;
+
+    if (count == 0 && dst == NULL && size == 0)
+        return 0;
+
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if (count != 0 && !MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = '\0';
+        return EINVAL;
+    }
+
+    /* The legacy CRT entry point treats a null locale as the single-byte
+     * conversion path, even when the process locale is multibyte. */
+    if (!locale || !locale->mbcinfo->ismbcodepage)
+        return strncat_s((char *)dst, size, (const char *)src, count);
+
+    p = dst;
+    available = size;
+    while (available > 0 && *p != 0)
+    {
+        p++;
+        available--;
+    }
+
+    if (available == 0)
+    {
+        *dst = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (p != dst && mbsncat_ends_with_orphan_lead(dst, p, locale))
+    {
+        p--;
+        *p = '\0';
+        available++;
+        invalid_mbc = TRUE;
+    }
+
+    if (count == _TRUNCATE)
+    {
+        while ((*p++ = *src++) != 0 && --available > 0)
+        {
+        }
+    }
+    else
+    {
+        while (count > 0)
+        {
+            if (_ismbblead_l(*src, locale))
+            {
+                if (src[1] == 0)
+                {
+                    *p = '\0';
+                    invalid_mbc = TRUE;
+                    break;
+                }
+                if (available <= 2)
+                {
+                    available = 0;
+                    break;
+                }
+                *p++ = *src++;
+                *p++ = *src++;
+                available -= 2;
+            }
+            else
+            {
+                if ((*p++ = *src++) == 0 || --available == 0)
+                    break;
+            }
+            count--;
+        }
+        if (count == 0)
+            *p++ = '\0';
+    }
+
+    if (available == 0)
+    {
+        if (count == _TRUNCATE)
+        {
+            if (invalid_mbc)
+                *_errno() = EILSEQ;
+
+            if (size > 1 && mbsncat_ends_with_orphan_lead(dst, dst + size - 1, locale))
+            {
+                dst[size - 2] = '\0';
+                return STRUNCATE;
+            }
+
+            dst[size - 1] = '\0';
+            return STRUNCATE;
+        }
+
+        *dst = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    if (invalid_mbc)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    return 0;
+}
+
+/*********************************************************************
+ *		_mbsncat_s(MSVCRT.@)
+ */
+int CDECL _mbsncat_s(unsigned char *dst, size_t size, const unsigned char *src, size_t count)
+{
+    return _mbsncat_s_l(dst, size, src, count, NULL);
+}
+
 /*********************************************************************
  *		_mbsncat_l(MSVCRT.@)
  */
