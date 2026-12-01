@@ -97,7 +97,7 @@ START_TEST(SameUserEarly)
 {
     RDP_TEST_SETUP Setup;
     RDP_CLIENT First, Second;
-    DWORD Wait;
+    DWORD Wait, Console, Bumped, NewConsole = MAXDWORD;
     LONG Index;
 
     if (!RdpTestStart(&Setup))
@@ -108,6 +108,7 @@ START_TEST(SameUserEarly)
         ok(RdpClientWaitConnected(&First), "the first connection could not connect: 0x%08x\n", First.Error);
         if (First.Alive)
         {
+            Console = WTSGetActiveConsoleSessionId();
             if (!RdpClientAcceptBump(&First))
             {
                 skip("Nobody is active at the console, so the first connection did not have to bump anyone\n");
@@ -116,6 +117,7 @@ START_TEST(SameUserEarly)
                 RdpTestEnd(&Setup);
                 return;
             }
+            Bumped = GetTickCount();
             Sleep(1000);
             ok(!DesktopStarted(), "the desktop started before the second connection\n");
             RdpClientStart(&Second, USER, NULL);
@@ -133,6 +135,17 @@ START_TEST(SameUserEarly)
             ok(DesktopStarted(), "the desktop of the first connection did not start\n");
             ok(!First.Disconnected && First.Alive, "the first connection ended: 0x%08x, error info 0x%x\n", First.Error,
                First.ErrorInfo);
+            for (Wait = 0; Wait < 1200; Wait++)
+            {
+                NewConsole = WTSGetActiveConsoleSessionId();
+                if (NewConsole != Console && NewConsole != MAXDWORD)
+                    break;
+                Sleep(100);
+            }
+            Wait = GetTickCount() - Bumped;
+            trace("the console went from session %lu to %lu %lu ms after the bump\n", Console, NewConsole, Wait);
+            ok(NewConsole != Console && NewConsole != MAXDWORD, "the console has no session of its own: %lu\n",
+               NewConsole);
             RdpClientStop(&Second);
         }
         RdpClientStop(&First);
