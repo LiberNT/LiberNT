@@ -63,6 +63,7 @@ list(APPEND SOURCE
     wcsset_s.c
     wcsnset_s.c
     erf_special.c
+    qsort.c
     wmemmove_s.c
     ../crt/exp.c
     wcsrtombs_s.c
