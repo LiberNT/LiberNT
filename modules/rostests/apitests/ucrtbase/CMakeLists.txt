@@ -32,6 +32,7 @@ list(APPEND SOURCE
     copysign_special.c
     ../crt/cos.c
     minmax.c
+    wcsset_s.c
     erf_special.c
     ../crt/exp.c
     exp2_range.c
