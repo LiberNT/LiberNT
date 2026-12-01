@@ -1232,17 +1232,40 @@ int CDECL _mbscmp(const unsigned char* str, const unsigned char* cmp)
 int CDECL _mbsnbicoll_l(const unsigned char *str1, const unsigned char *str2, size_t len, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
+    int result;
 
-    if(!locale)
+    if (!len)
+        return 0;
+
+    if (!MSVCRT_CHECK_PMT(str1 && str2))
+        return _NLSCMPERROR;
+
+    if (!locale)
         mbcinfo = get_mbcinfo();
     else
         mbcinfo = locale->mbcinfo;
 
-    if(!mbcinfo->ismbcodepage)
+    if (!mbcinfo->ismbcodepage)
         return _strnicoll_l((const char*)str1, (const char*)str2, len, locale);
-    return CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
-            (const char*)str1, strnlen((const char*)str1, len),
-            (const char*)str2, strnlen((const char*)str2, len)) - CSTR_EQUAL;
+
+    {
+        size_t len1 = strnlen((const char*)str1, len);
+        size_t len2 = strnlen((const char*)str2, len);
+
+        if ((len1 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+                (const char*)str1, len1, NULL, 0)) ||
+            (len2 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+                (const char*)str2, len2, NULL, 0)))
+        {
+            return _NLSCMPERROR;
+        }
+
+        result = CompareStringA(mbcinfo->mblcid, NORM_IGNORECASE,
+                (const char*)str1, len1, (const char*)str2, len2);
+    }
+    if (!result)
+        return _NLSCMPERROR;
+    return result - CSTR_EQUAL;
 }
 
 /*********************************************************************
