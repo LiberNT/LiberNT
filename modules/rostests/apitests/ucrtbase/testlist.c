@@ -93,6 +93,7 @@ extern void func_mblen(void);
 extern void func_sin(void);
 extern void func_mbrtowc(void);
 extern void func_cosh_range(void);
+extern void func_qsort_s(void);
 extern void func_wcrtomb(void);
 extern void func_remainder(void);
 extern void func_wcsrtombs(void);
@@ -229,6 +230,7 @@ const struct test winetest_testlist[] =
     { "sin", func_sin },
     { "mbrtowc", func_mbrtowc },
     { "cosh_range", func_cosh_range },
+    { "qsort_s", func_qsort_s },
     { "wcrtomb", func_wcrtomb },
     { "remainder", func_remainder },
     { "wcsrtombs", func_wcsrtombs },
