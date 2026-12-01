@@ -79,6 +79,7 @@ list(APPEND SOURCE
     ../crt/round.c
     scalbn.c
     remquo.c
+    gmtime64utc.c
     ../crt/setjmp.c
     mbsrtowcs.c
     rint.c

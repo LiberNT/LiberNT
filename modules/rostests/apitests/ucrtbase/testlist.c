@@ -73,6 +73,7 @@ extern void func_round(void);
 extern void func_scalbn(void);
 extern void func_scalbln(void);
 extern void func_remquo(void);
+extern void func_gmtime64utc(void);
 extern void func_setjmp(void);
 extern void func_mbsrtowcs(void);
 extern void func_rint(void);
@@ -183,6 +184,7 @@ const struct test winetest_testlist[] =
     { "scalbn", func_scalbn },
     { "scalbln", func_scalbln },
     { "remquo", func_remquo },
+    { "gmtime64utc", func_gmtime64utc },
     { "setjmp", func_setjmp },
     { "mbsrtowcs", func_mbsrtowcs },
     { "rint", func_rint },
