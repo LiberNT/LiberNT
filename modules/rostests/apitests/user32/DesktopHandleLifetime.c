@@ -738,11 +738,11 @@ TestHeldRootPinsDesktop(void)
     Root = GetDesktopRoot(Desktop);
     ok(Root != NULL, "the desktop has no desktop window\n");
     ok(CloseDesktop(Desktop), "CloseDesktop failed: %lu\n", GetLastError());
-    ok(WaitForSingleObject(Arrived, 10000) == WAIT_OBJECT_0, "the drain did not take the held reference to the root\n");
+    ok(WaitForSingleObject(Arrived, 10000) == WAIT_OBJECT_0, "the drain did not take the held reference to the desktop window\n");
     if (WaitForSingleObject(Arrived, 0) != WAIT_OBJECT_0)
         goto cleanup;
-    ok(Root == NULL || WaitWindowGone(Root), "the held root was not destroyed\n");
-    ok(WaitForSingleObject(Done, 1000) == WAIT_TIMEOUT, "the desktop was deleted while a reference to its root lived\n");
+    ok(Root == NULL || WaitWindowGone(Root), "the held desktop window was not destroyed\n");
+    ok(WaitForSingleObject(Done, 1000) == WAIT_TIMEOUT, "the desktop was deleted while a reference to its desktop window lived\n");
     SetEvent(Release);
     ok(WaitForSingleObject(Done, 10000) == WAIT_OBJECT_0, "the desktop was not deleted after the root's reference was dropped\n");
 

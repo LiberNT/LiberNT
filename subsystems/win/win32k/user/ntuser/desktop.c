@@ -331,7 +331,7 @@ IntTestDesktopRootHoldThread(_In_ PVOID Context)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-/* Keeps a reference to a test desktop's root across its destroy, on a thread of the desktop thread's process */
+/* Keeps a reference to a test desktop's desktop window across its destroy, on a thread of the desktop thread's process */
 static VOID
 IntTestHoldDesktopRoot(_In_ PDESKTOP pdesk, _In_ PWND pwnd)
 {
@@ -340,8 +340,11 @@ IntTestHoldDesktopRoot(_In_ PDESKTOP pdesk, _In_ PWND pwnd)
     HANDLE Thread;
 
     ASSERT(UserIsEnteredExclusive());
-    if (pdesk->pDeskInfo == NULL || _wcsnicmp(pdesk->pDeskInfo->szDesktopName, Prefix, ARRAYSIZE(Prefix) - 1) != 0)
+    if (pdesk->pDeskInfo == NULL || pdesk->pDeskInfo->spwnd != pwnd ||
+        _wcsnicmp(pdesk->pDeskInfo->szDesktopName, Prefix, ARRAYSIZE(Prefix) - 1) != 0)
+    {
         return;
+    }
     Hold = ExAllocatePoolZero(NonPagedPool, sizeof(*Hold), USERTAG_TRACKDESKTOP);
     if (Hold == NULL)
         return;
