@@ -213,16 +213,17 @@ EtwpGetTraceGuidInfo(
 VOID
 EtwpInitializeEnable(VOID);
 
-BOOLEAN
-EtwpLookupEnable(
+ULONG
+EtwpLookupEnables(
     _In_ LPCGUID ProviderId,
-    _Out_ PETW_REGISTRATION_STATE State);
+    _Out_writes_to_(Capacity, return) PETW_SESSION_ENABLE Sessions,
+    _In_ ULONG Capacity);
 
 VOID
 EtwpNotifyRegistrations(
     _In_ LPCGUID Guid,
     _In_ ULONG ControlCode,
-    _In_ const ETW_REGISTRATION_STATE *Enable);
+    _In_ const ETW_SESSION_ENABLE *Session);
 
 NTSTATUS
 EtwpQueryRegistrationState(
@@ -250,6 +251,13 @@ EtwpQueryProfileSources(
     _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
     _In_ ULONG OutBufferLen,
     _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpTraceEventRecord(
+    _In_opt_ HANDLE TraceHandle,
+    _In_ ULONG InfoSize,
+    _In_ PVOID Info,
     _In_ KPROCESSOR_MODE PreviousMode);
 
 VOID

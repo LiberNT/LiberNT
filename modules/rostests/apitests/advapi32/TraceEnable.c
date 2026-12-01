@@ -28,6 +28,8 @@ typedef struct _CALLBACK_RECORD
     ULONGLONG LastAny;
     ULONGLONG LastAll;
     BOOL SourceIdPresent;
+    ULONG Codes[64];
+    volatile LONG CodeCount;
 } CALLBACK_RECORD, *PCALLBACK_RECORD;
 
 typedef struct _SESSION_PROPERTIES
@@ -50,6 +52,8 @@ EnableCallback(LPCGUID SourceId, ULONG IsEnabled, UCHAR Level, ULONGLONG MatchAn
     Record->LastAny = MatchAny;
     Record->LastAll = MatchAll;
     Record->SourceIdPresent = SourceId != NULL;
+    if (Record->CodeCount < (LONG)ARRAYSIZE(Record->Codes))
+        Record->Codes[Record->CodeCount++] = IsEnabled;
     InterlockedIncrement(&Record->Count);
     SetEvent(Record->Event);
 }
@@ -60,6 +64,17 @@ WaitCallback(PCALLBACK_RECORD Record, ULONG Code)
     while (WaitForSingleObject(Record->Event, 5000) == WAIT_OBJECT_0)
     {
         if (Record->LastCode == Code)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+WaitCallbackWith(PCALLBACK_RECORD Record, ULONG Code, UCHAR Level, ULONGLONG Any)
+{
+    while (WaitForSingleObject(Record->Event, 5000) == WAIT_OBJECT_0)
+    {
+        if (Record->LastCode == Code && Record->LastLevel == Level && Record->LastAny == Any)
             return TRUE;
     }
     return FALSE;
@@ -84,6 +99,185 @@ RecordCallback(PEVENT_RECORD Record)
 {
     if (IsEqualGUID(&Record->EventHeader.ProviderId, &Provider1))
         InterlockedIncrement(&EventsSeen);
+}
+
+typedef struct _LOG_SUMMARY
+{
+    LONG Total;
+    LONG Level4;
+    LONG Level5;
+    LONG Transfer;
+    LONG Strings;
+    BOOL TransferOk;
+    BOOL StringOk;
+} LOG_SUMMARY, *PLOG_SUMMARY;
+
+static const GUID ActivityGuid = { 0xa1a1a1a1, 0, 0, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+static const GUID RelatedGuid = { 0xb2b2b2b2, 0, 0, { 8, 7, 6, 5, 4, 3, 2, 1 } };
+
+static void WINAPI
+SummaryCallback(PEVENT_RECORD Record)
+{
+    PLOG_SUMMARY Summary = Record->UserContext;
+    const EVENT_DESCRIPTOR *D = &Record->EventHeader.EventDescriptor;
+
+    if (!IsEqualGUID(&Record->EventHeader.ProviderId, &Provider1))
+        return;
+    Summary->Total++;
+    if (D->Id == 0x1234)
+    {
+        Summary->Transfer++;
+        Summary->TransferOk = D->Version == 3 && D->Channel == 0x10 && D->Level == 4 && D->Opcode == 5 && D->Task == 0x77 &&
+            D->Keyword == 0x10 && Record->EventHeader.HeaderType == 0 &&
+            (Record->EventHeader.Flags & (EVENT_HEADER_FLAG_EXTENDED_INFO | EVENT_HEADER_FLAG_CLASSIC_HEADER)) == EVENT_HEADER_FLAG_EXTENDED_INFO &&
+            (Record->EventHeader.Flags & (sizeof(PVOID) == 8 ? EVENT_HEADER_FLAG_64_BIT_HEADER : EVENT_HEADER_FLAG_32_BIT_HEADER)) &&
+            IsEqualGUID(&Record->EventHeader.ActivityId, &ActivityGuid) &&
+            Record->ExtendedDataCount == 1 && Record->ExtendedData[0].ExtType == EVENT_HEADER_EXT_TYPE_RELATED_ACTIVITYID &&
+            Record->ExtendedData[0].DataSize == sizeof(GUID) &&
+            IsEqualGUID((const GUID *)(ULONG_PTR)Record->ExtendedData[0].DataPtr, &RelatedGuid) &&
+            Record->UserDataLength == 10 && !memcmp(Record->UserData, "helloWorld", 10) &&
+            Record->EventHeader.ProcessId == GetCurrentProcessId() && Record->EventHeader.ThreadId == GetCurrentThreadId();
+    }
+    else if (D->Id == 0 && (Record->EventHeader.Flags & EVENT_HEADER_FLAG_STRING_ONLY))
+    {
+        Summary->Strings++;
+        Summary->StringOk = D->Level == 4 && D->Keyword == 0x10 && Record->UserDataLength == sizeof(L"str") &&
+            !memcmp(Record->UserData, L"str", sizeof(L"str")) && Record->ExtendedDataCount == 0;
+    }
+    else if (D->Level == 4)
+    {
+        Summary->Level4++;
+    }
+    else if (D->Level == 5)
+    {
+        Summary->Level5++;
+    }
+}
+
+static void
+ReadLog(PCWSTR LogFile, PLOG_SUMMARY Summary)
+{
+    EVENT_TRACE_LOGFILEW Log;
+    TRACEHANDLE Processing;
+
+    ZeroMemory(Summary, sizeof(*Summary));
+    ZeroMemory(&Log, sizeof(Log));
+    Log.LogFileName = (PWSTR)LogFile;
+    Log.ProcessTraceMode = PROCESS_TRACE_MODE_EVENT_RECORD;
+    Log.EventRecordCallback = SummaryCallback;
+    Log.Context = Summary;
+    Processing = OpenTraceW(&Log);
+    ok(Processing != INVALID_PROCESSTRACE_HANDLE, "OpenTraceW(%ls) failed: %lu\n", LogFile, GetLastError());
+    if (Processing == INVALID_PROCESSTRACE_HANDLE)
+        return;
+    ok(ProcessTrace(&Processing, 1, NULL, NULL) == ERROR_SUCCESS, "ProcessTrace failed\n");
+    CloseTrace(Processing);
+}
+
+static ULONG
+StartSession(PCWSTR Name, PCWSTR LogFile, SESSION_PROPERTIES *Props, TRACEHANDLE *Session)
+{
+    InitProperties(Props, NULL);
+    ControlTraceW(0, Name, &Props->Properties, EVENT_TRACE_CONTROL_STOP);
+    DeleteFileW(LogFile);
+    InitProperties(Props, LogFile);
+    return StartTraceW(Session, Name, &Props->Properties);
+}
+
+static void
+TestSessionsAndRecords(void)
+{
+    static const WCHAR Names[9][32] =
+    {
+        L"LiberNTTraceEnable0", L"LiberNTTraceEnable1", L"LiberNTTraceEnable2", L"LiberNTTraceEnable3", L"LiberNTTraceEnable4",
+        L"LiberNTTraceEnable5", L"LiberNTTraceEnable6", L"LiberNTTraceEnable7", L"LiberNTTraceEnable8",
+    };
+    static SESSION_PROPERTIES Props[9];
+    WCHAR LogFiles[9][MAX_PATH];
+    TRACEHANDLE Sessions[9] = { 0 };
+    CALLBACK_RECORD Record;
+    REGHANDLE Handle = 0;
+    EVENT_DESCRIPTOR Level4 = { 2, 0, 0, 4, 0, 0, 0x10 };
+    EVENT_DESCRIPTOR Level5 = { 3, 0, 0, 5, 0, 0, 0x20 };
+    EVENT_DESCRIPTOR Transfer = { 0x1234, 3, 0x10, 4, 5, 0x77, 0x10 };
+    EVENT_DATA_DESCRIPTOR Data[2];
+    LOG_SUMMARY First, Second;
+    ULONG Index, Status, Started = 0;
+
+    ZeroMemory(&Record, sizeof(Record));
+    Record.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    for (Index = 0; Index < 9; Index++)
+    {
+        GetTempPathW(MAX_PATH, LogFiles[Index]);
+        lstrcatW(LogFiles[Index], Names[Index]);
+        lstrcatW(LogFiles[Index], L".etl");
+        Status = StartSession(Names[Index], LogFiles[Index], &Props[Index], &Sessions[Index]);
+        if (Status != ERROR_SUCCESS)
+            break;
+        Started++;
+    }
+    if (Started < 9)
+    {
+        skip("only %lu sessions started\n", Started);
+        goto cleanup;
+    }
+
+    ok(EventRegister(&Provider1, EnableCallback, &Record, &Handle) == ERROR_SUCCESS, "EventRegister failed\n");
+    ok(EnableTraceEx2(Sessions[0], &Provider1, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x10, 0, 0, NULL) == ERROR_SUCCESS,
+       "enabling the first session failed\n");
+    ok(WaitCallback(&Record, EVENT_CONTROL_CODE_ENABLE_PROVIDER) && Record.LastLevel == 4 && Record.LastAny == 0x10,
+       "first session callback: level %u any %I64x\n", Record.LastLevel, Record.LastAny);
+    ok(EnableTraceEx2(Sessions[1], &Provider1, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0x20, 0, 0, NULL) == ERROR_SUCCESS,
+       "enabling the second session failed\n");
+    ok(WaitCallback(&Record, EVENT_CONTROL_CODE_ENABLE_PROVIDER) && Record.LastLevel == 5 && Record.LastAny == 0x30,
+       "second session callback: level %u any %I64x\n", Record.LastLevel, Record.LastAny);
+    for (Index = 2; Index < 8; Index++)
+        ok(EnableTraceEx2(Sessions[Index], &Provider1, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 1, 0x40, 0, 0, NULL) == ERROR_SUCCESS,
+           "enabling session %lu failed\n", Index);
+    Status = EnableTraceEx2(Sessions[8], &Provider1, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 1, 0x40, 0, 0, NULL);
+    ok(Status == ERROR_NO_SYSTEM_RESOURCES, "a ninth session: %lu\n", Status);
+    for (Index = 2; Index < 8; Index++)
+        EnableTraceEx2(Sessions[Index], &Provider1, EVENT_CONTROL_CODE_DISABLE_PROVIDER, 0, 0, 0, 0, NULL);
+
+    ok(EventProviderEnabled(Handle, 4, 0x10) && EventProviderEnabled(Handle, 5, 0x20), "both filters are not enabled\n");
+    ok(EventProviderEnabled(Handle, 5, 0x10), "the combined filter does not take level 5 with keyword 0x10\n");
+    ok(!EventProviderEnabled(Handle, 6, 0x10), "level 6 is enabled\n");
+    ok(EventWrite(Handle, &Level4, 0, NULL) == ERROR_SUCCESS, "writing a level 4 event failed\n");
+    ok(EventWrite(Handle, &Level5, 0, NULL) == ERROR_SUCCESS, "writing a level 5 event failed\n");
+    Data[0].Ptr = (ULONG_PTR)"hello";
+    Data[0].Size = 5;
+    Data[0].Reserved = 0;
+    Data[1].Ptr = (ULONG_PTR)"World";
+    Data[1].Size = 5;
+    Data[1].Reserved = 0;
+    ok(EventWriteTransfer(Handle, &Transfer, &ActivityGuid, &RelatedGuid, 2, Data) == ERROR_SUCCESS, "EventWriteTransfer failed\n");
+    ok(EventWriteString(Handle, 4, 0x10, L"str") == ERROR_SUCCESS, "EventWriteString failed\n");
+    ok(EnableTraceEx2(Sessions[1], &Provider1, EVENT_CONTROL_CODE_DISABLE_PROVIDER, 0, 0, 0, 0, NULL) == ERROR_SUCCESS,
+       "disabling the second session failed\n");
+    ok(WaitCallbackWith(&Record, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x10),
+       "a partial disable did not report the remaining session: level %u any %I64x\n", Record.LastLevel, Record.LastAny);
+    ok(EventProviderEnabled(Handle, 4, 0x10) && !EventProviderEnabled(Handle, 5, 0x20),
+       "the filter after a partial disable: 4/0x10 %d 5/0x20 %d\n", EventProviderEnabled(Handle, 4, 0x10),
+       EventProviderEnabled(Handle, 5, 0x20));
+    EventUnregister(Handle);
+
+cleanup:
+    for (Index = 0; Index < Started; Index++)
+        ControlTraceW(Sessions[Index], NULL, &Props[Index].Properties, EVENT_TRACE_CONTROL_STOP);
+    if (Started == 9)
+    {
+        ReadLog(LogFiles[0], &First);
+        ReadLog(LogFiles[1], &Second);
+        ok(First.Level4 == 1 && First.Level5 == 0 && First.Transfer == 1 && First.Strings == 1,
+           "first session: %ld level 4, %ld level 5, %ld transfer, %ld strings\n", First.Level4, First.Level5, First.Transfer, First.Strings);
+        ok(First.TransferOk, "the transferred event did not round-trip\n");
+        ok(First.StringOk, "the string event did not round-trip\n");
+        ok(Second.Level4 == 0 && Second.Level5 == 1 && Second.Transfer == 0 && Second.Strings == 0,
+           "second session: %ld level 4, %ld level 5, %ld transfer, %ld strings\n", Second.Level4, Second.Level5, Second.Transfer, Second.Strings);
+    }
+    for (Index = 0; Index < 9; Index++)
+        DeleteFileW(LogFiles[Index]);
+    CloseHandle(Record.Event);
 }
 
 static void
@@ -189,4 +383,6 @@ START_TEST(TraceEnable)
     DeleteFileW(LogFile);
     CloseHandle(Record1.Event);
     CloseHandle(Record2.Event);
+
+    TestSessionsAndRecords();
 }

@@ -1599,6 +1599,156 @@ EtwpTraceClassicEvent(
 }
 
 NTSTATUS
+EtwpTraceEventRecord(
+    _In_opt_ HANDLE TraceHandle,
+    _In_ ULONG InfoSize,
+    _In_ PVOID Info,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    ETW_EVENT_WRITE_INFO Header;
+    ETW_EVENT_DATA Data[ETW_EVENT_WRITE_MAX_DATA];
+    PETW_EVENT_HEADER_RECORD Record = NULL;
+    PETW_EVENT_EXTENDED_ITEM Item;
+    PWMI_BUFFER_HEADER Buffer = NULL;
+    PETWP_LOGGER Logger;
+    PUCHAR Captured = NULL, Destination;
+    ULONG DataLength = 0, ExtendedLength, Total, Reserved, i;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!Info || InfoSize < FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data))
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(Info, InfoSize, sizeof(ULONG));
+        RtlCopyMemory(&Header, Info, FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data));
+        if (Header.DataCount > ETW_EVENT_WRITE_MAX_DATA ||
+            InfoSize != FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data) + Header.DataCount * sizeof(ETW_EVENT_DATA))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+        }
+        else
+        {
+            RtlCopyMemory(Data, ((PETW_EVENT_WRITE_INFO)Info)->Data, Header.DataCount * sizeof(ETW_EVENT_DATA));
+            for (i = 0; i < Header.DataCount; i++)
+            {
+                if (Data[i].Size > MAXUSHORT || (Data[i].Size && !Data[i].Ptr))
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+                }
+                DataLength += Data[i].Size;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    ExtendedLength = (Header.Flags & ETW_EVENT_WRITE_RELATED_ACTIVITY) ? sizeof(ETW_EVENT_EXTENDED_ITEM) + sizeof(GUID) : 0;
+    Total = sizeof(ETW_EVENT_HEADER_RECORD) + ExtendedLength + DataLength;
+    Reserved = ALIGN_UP_BY(Total, sizeof(ULONG64));
+    if (DataLength > MAXUSHORT || Reserved > MAXUSHORT)
+        return STATUS_INTEGER_OVERFLOW;
+
+    if (DataLength)
+    {
+        Captured = ExAllocatePoolWithTag(PagedPool, DataLength, ETWP_TAG);
+        if (!Captured)
+            return STATUS_NO_MEMORY;
+        Destination = Captured;
+        _SEH2_TRY
+        {
+            for (i = 0; i < Header.DataCount; i++)
+            {
+                if (!Data[i].Size)
+                    continue;
+                if (PreviousMode != KernelMode)
+                    ProbeForRead((PVOID)(ULONG_PTR)Data[i].Ptr, Data[i].Size, sizeof(UCHAR));
+                RtlCopyMemory(Destination, (PVOID)(ULONG_PTR)Data[i].Ptr, Data[i].Size);
+                Destination += Data[i].Size;
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Captured, ETWP_TAG);
+            return Status;
+        }
+        ASSERT(Destination == Captured + DataLength);
+    }
+
+    Logger = EtwpEnterLogger((USHORT)(ULONG_PTR)TraceHandle);
+    if (!Logger)
+    {
+        if (Captured)
+            ExFreePoolWithTag(Captured, ETWP_TAG);
+        return STATUS_INVALID_HANDLE;
+    }
+
+    if (Reserved > Logger->BufferSize - sizeof(WMI_BUFFER_HEADER))
+    {
+        Status = STATUS_BUFFER_OVERFLOW;
+    }
+    else if (Logger->PoolType == PagedPool && KeGetCurrentIrql() > APC_LEVEL)
+    {
+        InterlockedIncrement((PLONG)&Logger->EventsLost);
+        Status = STATUS_NO_MEMORY;
+    }
+    else
+    {
+        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record);
+    }
+
+    if (NT_SUCCESS(Status))
+    {
+        RtlZeroMemory(Record, Reserved);
+        Record->Size = (USHORT)Total;
+        Record->HeaderType = ((Header.Flags & ETW_EVENT_WRITE_NARROW) || sizeof(PVOID) == sizeof(ULONG)) ?
+                             TRACE_HEADER_TYPE_EVENT_HEADER32 : TRACE_HEADER_TYPE_EVENT_HEADER64;
+        Record->MarkerFlags = (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24;
+        Record->Flags = (ExtendedLength ? ETW_EVENT_FLAG_EXTENDED_INFO : 0) |
+                        ((Header.Flags & ETW_EVENT_WRITE_STRING_ONLY) ? ETW_EVENT_FLAG_STRING_ONLY : 0);
+        Record->ThreadId = HandleToUlong(PsGetCurrentThreadId());
+        Record->ProcessId = HandleToUlong(PsGetCurrentProcessId());
+        Record->TimeStamp.QuadPart = EtwpQueryClock(Logger);
+        Record->ProviderId = Header.ProviderId;
+        Record->Descriptor = Header.Descriptor;
+        Record->ActivityId = Header.ActivityId;
+        Destination = (PUCHAR)(Record + 1);
+        if (ExtendedLength)
+        {
+            Item = (PETW_EVENT_EXTENDED_ITEM)Destination;
+            Item->Size = (USHORT)ExtendedLength;
+            Item->ExtType = ETW_EVENT_EXT_RELATED_ACTIVITYID;
+            Item->Linkage = 0;
+            Item->DataSize = sizeof(GUID);
+            RtlCopyMemory(Item + 1, &Header.RelatedActivityId, sizeof(GUID));
+            Destination += ExtendedLength;
+        }
+        if (DataLength)
+            RtlCopyMemory(Destination, Captured, DataLength);
+
+        InterlockedIncrement((PLONG)&Logger->EventsLogged);
+        InterlockedDecrement(&Buffer->ReferenceCount);
+    }
+
+    EtwpLeaveLogger(Logger);
+    if (Captured)
+        ExFreePoolWithTag(Captured, ETWP_TAG);
+    return Status;
+}
+
+NTSTATUS
 NTAPI
 NtTraceEvent(
     _In_opt_ HANDLE TraceHandle,
@@ -1608,6 +1758,8 @@ NtTraceEvent(
 {
     if ((Flags & ETW_NT_TRACE_TYPE_MASK) == ETW_NT_FLAGS_TRACE_HEADER)
         return EtwpTraceClassicEvent(TraceHandle, TraceHeaderLength, TraceHeader, ExGetPreviousMode());
+    if ((Flags & ETW_NT_TRACE_TYPE_MASK) == ETW_NT_FLAGS_TRACE_EVENT)
+        return EtwpTraceEventRecord(TraceHandle, TraceHeaderLength, TraceHeader, ExGetPreviousMode());
 
     UNIMPLEMENTED;
     return STATUS_NOT_IMPLEMENTED;

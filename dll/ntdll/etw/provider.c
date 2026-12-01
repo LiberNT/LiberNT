@@ -24,20 +24,19 @@ typedef struct _ETW_USER_PROVIDER
     BOOLEAN UseDescriptorType;
     HANDLE WaitHandle;
     RTL_SRWLOCK RefreshLock;
-    ULONG Sequence;
-    ULONG CaptureSequence;
-    BOOLEAN Enabled;
-    UCHAR Level;
-    ULONG LoggerId;
-    ULONGLONG MatchAnyKeyword;
-    ULONGLONG MatchAllKeyword;
+    ULONG SessionCount;
+    ETW_SESSION_ENABLE Combined;
+    ETW_SESSION_ENABLE Sessions[ETW_MAX_SESSIONS_PER_PROVIDER];
 } ETW_USER_PROVIDER, *PETW_USER_PROVIDER;
 
 typedef struct _ETW_USER_EVENT
 {
-    EVENT_TRACE_HEADER Header;
-    MOF_FIELD Fields[MAX_MOF_FIELDS];
+    ETW_EVENT_WRITE_INFO Info;
+    ETW_EVENT_DATA More[ETW_EVENT_WRITE_MAX_DATA - 1];
 } ETW_USER_EVENT, *PETW_USER_EVENT;
+
+C_ASSERT(sizeof(EVENT_DESCRIPTOR) == sizeof(ETW_EVENT_DESCRIPTOR_DATA));
+C_ASSERT(sizeof(EVENT_DATA_DESCRIPTOR) == sizeof(ETW_EVENT_DATA));
 
 static const GUID EtwpNullSourceId;
 
@@ -63,17 +62,24 @@ EtwpFindProvider(
 
 static
 BOOLEAN
+EtwpSessionWants(
+    _In_ const ETW_SESSION_ENABLE *Session,
+    _In_ UCHAR Level,
+    _In_ ULONGLONG Keyword)
+{
+    return EtwSessionFilterWants(Session, Level, Keyword);
+}
+
+static
+BOOLEAN
 EtwpProviderWants(
     _In_ PETW_USER_PROVIDER Provider,
     _In_ UCHAR Level,
     _In_ ULONGLONG Keyword)
 {
-    if (!Provider->Enabled) return FALSE;
-    if (Provider->Level != 0 && Level != 0 && Level > Provider->Level) return FALSE;
-    if (Keyword == 0) return TRUE;
-    if (Provider->MatchAnyKeyword != 0 && (Keyword & Provider->MatchAnyKeyword) == 0) return FALSE;
-    if ((Keyword & Provider->MatchAllKeyword) != Provider->MatchAllKeyword) return FALSE;
-    return TRUE;
+    ASSERT(Provider->SessionCount <= ETW_MAX_SESSIONS_PER_PROVIDER);
+    if (Provider->SessionCount == 0) return FALSE;
+    return EtwSessionFilterWants(&Provider->Combined, Level, Keyword);
 }
 
 static
@@ -84,42 +90,33 @@ EtwpRefreshProvider(
     ETW_REGISTRATION_STATE State;
     PENABLECALLBACK Callback;
     ULONG64 Handle = (ULONG64)(ULONG_PTR)Provider->RegistrationHandle;
-    ULONG Controls[2];
-    ULONG Count = 0, Index, ReturnSize;
+    ULONG Index, ReturnSize;
     PVOID Context;
     NTSTATUS Status;
 
     RtlAcquireSRWLockExclusive(&Provider->RefreshLock);
     Status = NtTraceControl(EtwQueryRegistrationStateCode, &Handle, sizeof(Handle), &State, sizeof(State), &ReturnSize);
-    if (!NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status) || State.SessionCount > ETW_MAX_SESSIONS_PER_PROVIDER ||
+        State.NotificationCount > ETW_MAX_REGISTRATION_NOTIFICATIONS)
     {
         RtlReleaseSRWLockExclusive(&Provider->RefreshLock);
         return;
     }
 
     RtlAcquireSRWLockExclusive(&EtwpProviderLock);
-    if (State.Sequence != Provider->Sequence)
-    {
-        Provider->Sequence = State.Sequence;
-        Provider->Enabled = State.Enabled != 0;
-        Provider->Level = State.Level;
-        Provider->LoggerId = State.LoggerId;
-        Provider->MatchAnyKeyword = State.MatchAnyKeyword;
-        Provider->MatchAllKeyword = State.MatchAllKeyword;
-        Controls[Count++] = State.Enabled ? EVENT_CONTROL_CODE_ENABLE_PROVIDER : EVENT_CONTROL_CODE_DISABLE_PROVIDER;
-    }
-    if (State.CaptureSequence != Provider->CaptureSequence)
-    {
-        Provider->CaptureSequence = State.CaptureSequence;
-        if (State.Enabled)
-            Controls[Count++] = EVENT_CONTROL_CODE_CAPTURE_STATE;
-    }
+    Provider->SessionCount = State.SessionCount;
+    Provider->Combined = State.Combined;
+    RtlCopyMemory(Provider->Sessions, State.Sessions, sizeof(Provider->Sessions));
     Callback = Provider->EnableCallback;
     Context = Provider->CallbackContext;
     RtlReleaseSRWLockExclusive(&EtwpProviderLock);
 
-    for (Index = 0; Index < Count && Callback; Index++)
-        Callback(&EtwpNullSourceId, Controls[Index], State.Level, State.MatchAnyKeyword, State.MatchAllKeyword, NULL, Context);
+    for (Index = 0; Index < State.NotificationCount && Callback; Index++)
+    {
+        Callback(&EtwpNullSourceId, State.Notifications[Index].ControlCode, State.Notifications[Index].Session.Level,
+                 State.Notifications[Index].Session.MatchAnyKeyword, State.Notifications[Index].Session.MatchAllKeyword,
+                 NULL, Context);
+    }
     RtlReleaseSRWLockExclusive(&Provider->RefreshLock);
 }
 
@@ -139,15 +136,17 @@ ULONG
 EtwpWriteEvent(
     _In_ REGHANDLE RegHandle,
     _In_opt_ PCEVENT_DESCRIPTOR EventDescriptor,
+    _In_opt_ LPCGUID ActivityId,
+    _In_opt_ LPCGUID RelatedActivityId,
+    _In_ BOOLEAN StringOnly,
     _In_ ULONG UserDataCount,
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
     PETW_USER_PROVIDER Provider;
     ETW_USER_EVENT Event;
-    PUCHAR Joined = NULL;
-    ULONG LoggerId = 0, FieldCount = 0, Index;
+    ULONG Loggers[ETW_MAX_SESSIONS_PER_PROVIDER];
+    ULONG LoggerCount = 0, Index, Error = ERROR_SUCCESS, InfoSize;
     ULONG64 Total = 0;
-    BOOLEAN Wanted = FALSE;
     GUID ProviderId;
     NTSTATUS Status;
 
@@ -155,57 +154,50 @@ EtwpWriteEvent(
     Provider = EtwpFindProvider(RegHandle);
     if (Provider && EventDescriptor)
     {
-        Wanted = EtwpProviderWants(Provider, EventDescriptor->Level, EventDescriptor->Keyword);
-        LoggerId = Provider->LoggerId;
+        for (Index = 0; Index < Provider->SessionCount; Index++)
+        {
+            if (EtwpSessionWants(&Provider->Sessions[Index], EventDescriptor->Level, EventDescriptor->Keyword))
+                Loggers[LoggerCount++] = Provider->Sessions[Index].LoggerId;
+        }
         ProviderId = Provider->ProviderId;
     }
     RtlReleaseSRWLockShared(&EtwpProviderLock);
     if (!Provider) return ERROR_INVALID_HANDLE;
     if (!EventDescriptor) return ERROR_INVALID_PARAMETER;
-    if (UserDataCount && !UserData) return ERROR_INVALID_PARAMETER;
-    if (!Wanted) return ERROR_SUCCESS;
+    if (UserDataCount > ETW_EVENT_WRITE_MAX_DATA || (UserDataCount && !UserData)) return ERROR_INVALID_PARAMETER;
+    if (LoggerCount == 0) return ERROR_SUCCESS;
 
     for (Index = 0; Index < UserDataCount; Index++)
         Total += UserData[Index].Size;
-    if (Total > MAXUSHORT - sizeof(Event)) return ERROR_ARITHMETIC_OVERFLOW;
+    if (Total + sizeof(ETW_EVENT_HEADER_RECORD) + sizeof(ETW_EVENT_EXTENDED_ITEM) + sizeof(GUID) > MAXUSHORT)
+        return ERROR_ARITHMETIC_OVERFLOW;
 
-    RtlZeroMemory(&Event.Header, sizeof(Event.Header));
-    if (UserDataCount > MAX_MOF_FIELDS)
+    RtlZeroMemory(&Event.Info, FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data));
+    Event.Info.ProviderId = ProviderId;
+    RtlCopyMemory(&Event.Info.Descriptor, EventDescriptor, sizeof(Event.Info.Descriptor));
+    Event.Info.ActivityId = ActivityId ? *ActivityId : NtCurrentTeb()->ActivityId;
+    if (RelatedActivityId)
     {
-        Joined = RtlAllocateHeap(RtlGetProcessHeap(), 0, (SIZE_T)Total);
-        if (!Joined && Total) return ERROR_NOT_ENOUGH_MEMORY;
-        for (Index = 0, Total = 0; Index < UserDataCount; Index++)
-        {
-            RtlCopyMemory(Joined + Total, (PVOID)(ULONG_PTR)UserData[Index].Ptr, UserData[Index].Size);
-            Total += UserData[Index].Size;
-        }
-        Event.Fields[0].DataPtr = (ULONG64)(ULONG_PTR)Joined;
-        Event.Fields[0].Length = (ULONG)Total;
-        Event.Fields[0].DataType = 0;
-        FieldCount = Total ? 1 : 0;
+        Event.Info.RelatedActivityId = *RelatedActivityId;
+        Event.Info.Flags |= ETW_EVENT_WRITE_RELATED_ACTIVITY;
     }
-    else
+    if (StringOnly) Event.Info.Flags |= ETW_EVENT_WRITE_STRING_ONLY;
+    if (sizeof(PVOID) == sizeof(ULONG)) Event.Info.Flags |= ETW_EVENT_WRITE_NARROW;
+    Event.Info.DataCount = UserDataCount;
+    for (Index = 0; Index < UserDataCount; Index++)
     {
-        for (Index = 0; Index < UserDataCount; Index++)
-        {
-            if (UserData[Index].Size == 0) continue;
-            Event.Fields[FieldCount].DataPtr = UserData[Index].Ptr;
-            Event.Fields[FieldCount].Length = UserData[Index].Size;
-            Event.Fields[FieldCount].DataType = 0;
-            FieldCount++;
-        }
+        Event.Info.Data[Index].Ptr = UserData[Index].Ptr;
+        Event.Info.Data[Index].Size = UserData[Index].Size;
+        Event.Info.Data[Index].Reserved = 0;
     }
+    InfoSize = FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data) + UserDataCount * sizeof(ETW_EVENT_DATA);
 
-    Event.Header.Size = (USHORT)(sizeof(Event.Header) + FieldCount * sizeof(MOF_FIELD));
-    Event.Header.Flags = WNODE_FLAG_TRACED_GUID | WNODE_FLAG_USE_MOF_PTR;
-    Event.Header.Guid = ProviderId;
-    /* FIXME: the classic record keeps the opcode, level and version but not the event identifier, channel or activity */
-    Event.Header.Class.Type = EventDescriptor->Opcode;
-    Event.Header.Class.Level = EventDescriptor->Level;
-    Event.Header.Class.Version = (USHORT)EventDescriptor->Id;
-    Status = NtTraceEvent((HANDLE)(ULONG_PTR)LoggerId, ETW_NT_FLAGS_TRACE_HEADER, Event.Header.Size, &Event.Header);
-    if (Joined) RtlFreeHeap(RtlGetProcessHeap(), 0, Joined);
-    return NT_SUCCESS(Status) ? ERROR_SUCCESS : RtlNtStatusToDosError(Status);
+    for (Index = 0; Index < LoggerCount; Index++)
+    {
+        Status = NtTraceEvent((HANDLE)(ULONG_PTR)Loggers[Index], ETW_NT_FLAGS_TRACE_EVENT, InfoSize, (PEVENT_TRACE_HEADER)&Event.Info);
+        if (!NT_SUCCESS(Status) && Error == ERROR_SUCCESS) Error = RtlNtStatusToDosError(Status);
+    }
+    return Error;
 }
 
 static
@@ -457,7 +449,7 @@ EtwEventWrite(
     _In_ ULONG UserDataCount,
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
-    return EtwpWriteEvent(RegHandle, EventDescriptor, UserDataCount, UserData);
+    return EtwpWriteEvent(RegHandle, EventDescriptor, NULL, NULL, FALSE, UserDataCount, UserData);
 }
 
 ULONG
@@ -474,9 +466,7 @@ EtwEventWriteEx(
 {
     UNREFERENCED_PARAMETER(Filter);
     UNREFERENCED_PARAMETER(Flags);
-    UNREFERENCED_PARAMETER(ActivityId);
-    UNREFERENCED_PARAMETER(RelatedActivityId);
-    return EtwpWriteEvent(RegHandle, EventDescriptor, UserDataCount, UserData);
+    return EtwpWriteEvent(RegHandle, EventDescriptor, ActivityId, RelatedActivityId, FALSE, UserDataCount, UserData);
 }
 
 ULONG
@@ -505,7 +495,7 @@ EtwEventWriteString(
     Data.Ptr = (ULONG64)(ULONG_PTR)String;
     Data.Size = (ULONG)((wcslen(String) + 1) * sizeof(WCHAR));
     Data.Reserved = 0;
-    return EtwpWriteEvent(RegHandle, &Descriptor, 1, &Data);
+    return EtwpWriteEvent(RegHandle, &Descriptor, NULL, NULL, TRUE, 1, &Data);
 }
 
 ULONG
@@ -518,9 +508,7 @@ EtwEventWriteTransfer(
     _In_ ULONG UserDataCount,
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
-    UNREFERENCED_PARAMETER(ActivityId);
-    UNREFERENCED_PARAMETER(RelatedActivityId);
-    return EtwpWriteEvent(RegHandle, EventDescriptor, UserDataCount, UserData);
+    return EtwpWriteEvent(RegHandle, EventDescriptor, ActivityId, RelatedActivityId, FALSE, UserDataCount, UserData);
 }
 
 BOOLEAN
