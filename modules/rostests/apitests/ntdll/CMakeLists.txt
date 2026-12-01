@@ -269,6 +269,7 @@ list(APPEND SOURCE
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c
+    RtlSecondsSince1980ToTime.c
     RtlReAllocateHeap.c
     RtlSRWLock.c
     RtlRemovePrivileges.c
