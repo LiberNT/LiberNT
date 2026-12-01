@@ -2141,7 +2141,22 @@ int CDECL _ismbcalpha(unsigned int ch)
  */
 int CDECL _ismbclower_l(unsigned int ch, _locale_t locale)
 {
-    return _iswlower_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+    {
+        if (ch > 0xff)
+            return 0;
+        if (locale)
+            return _isctype_l(ch, _LOWER, locale) != 0;
+    }
+
+    return _iswlower_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************

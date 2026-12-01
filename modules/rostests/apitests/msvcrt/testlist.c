@@ -29,6 +29,7 @@ extern void func__ismbclegal(void);
 extern void func__ismbckana(void);
 extern void func__ismbcdigit(void);
 extern void func__ismbcalnum(void);
+extern void func__ismbclower(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsnbset(void);
 extern void func__mbsnbcpy(void);
@@ -169,6 +170,7 @@ const struct test winetest_testlist[] =
     { "_ismbckana", func__ismbckana },
     { "_ismbcdigit", func__ismbcdigit },
     { "_ismbcalnum", func__ismbcalnum },
+    { "_ismbclower", func__ismbclower },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsnbset", func__mbsnbset },
     { "_mbsnbcpy", func__mbsnbcpy },
