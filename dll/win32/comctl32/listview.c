@@ -252,6 +252,9 @@ typedef struct tagLISTVIEW_INFO
   HWND hwndNotify;
   DWORD notify_mask;
   UINT uCallbackMask;
+#ifdef __REACTOS__
+  UINT uCallbackMaskSet;
+#endif
 
   /* tooltips */
   HWND hwndToolTip;
@@ -9589,6 +9592,10 @@ static BOOL LISTVIEW_SetItemCount(LISTVIEW_INFO *infoPtr, INT nItems, DWORD dwFl
                 infoPtr->nFocusedItem = -1;
 		SetRectEmpty(&infoPtr->rcFocus);
 	    }
+#ifdef __REACTOS__
+	    if (infoPtr->nSelectionMark >= nItems)
+		infoPtr->nSelectionMark = -1;
+#endif
 	}
 
 	LISTVIEW_UpdateScroll(infoPtr);
@@ -12873,7 +12880,11 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   /* case LVM_GETBKIMAGE: */
 
   case LVM_GETCALLBACKMASK:
+#ifdef __REACTOS__
+    return infoPtr->uCallbackMaskSet;
+#else
     return infoPtr->uCallbackMask;
+#endif
 
   case LVM_GETCOLUMNA:
   case LVM_GETCOLUMNW:
@@ -13156,7 +13167,13 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_SetBkImage(infoPtr, (LVBKIMAGEW *)lParam, uMsg == LVM_SETBKIMAGEW);
 
   case LVM_SETCALLBACKMASK:
+#ifdef __REACTOS__
+    /* An owner-data control keeps the focus itself, whatever the mask asks for */
+    infoPtr->uCallbackMaskSet = (UINT)wParam;
+    infoPtr->uCallbackMask = (infoPtr->dwStyle & LVS_OWNERDATA) ? (UINT)wParam & ~LVIS_FOCUSED : (UINT)wParam;
+#else
     infoPtr->uCallbackMask = (UINT)wParam;
+#endif
     return TRUE;
 
   case LVM_SETCOLUMNA:
