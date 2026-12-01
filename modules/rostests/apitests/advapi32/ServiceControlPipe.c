@@ -80,7 +80,7 @@ ImpostorThread(
 }
 
 /* Connect to the control pipe of the service being started as a plain client, before its process does, the way
- * another program calling StartServiceCtrlDispatcher at that moment would; hold it for a second, then hand the
+ * another program calling StartServiceCtrlDispatcher at that moment would; hold it for 1.5 s, then hand the
  * manager this process's id so that it drops the connection (event 7039). */
 static
 BOOL
@@ -111,7 +111,7 @@ HoldControlPipe(VOID)
     if (Pipe == INVALID_HANDLE_VALUE)
         return FALSE;
 
-    Sleep(1000);
+    Sleep(1500);
     SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL);
     WriteFile(Pipe, &ProcessId, sizeof(ProcessId), &Written, NULL);
     Sleep(200);
@@ -203,6 +203,8 @@ START_TEST(ServiceControlPipe)
     {
         SERVICE_TABLE_ENTRYW BusyTable[] = { { BusyServiceName, ServiceMainW }, { NULL, NULL } };
 
+        /* Connect while the test holds the pipe (it takes it at once and keeps it for 1.5 s). */
+        Sleep(500);
         StartServiceCtrlDispatcherW(BusyTable);
         return;
     }
