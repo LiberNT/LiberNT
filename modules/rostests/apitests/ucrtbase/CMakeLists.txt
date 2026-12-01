@@ -64,6 +64,7 @@ list(APPEND SOURCE
     round_mode.c
     trunc.c
     atanh_negative.c
+    wcstoll_range.c
     ../crt/wctomb.c
     asinh_range.c
     nextafter.c
