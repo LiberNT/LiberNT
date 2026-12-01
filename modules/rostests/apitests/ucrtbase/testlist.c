@@ -125,6 +125,7 @@ extern void func_splitpath_s(void);
 extern void func_strncat_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
+extern void func__mbtowc_l(void);
 extern void func_asctime_s(void);
 extern void func_strtof_hex(void);
 extern void func_wcstoull_range(void);
@@ -294,6 +295,7 @@ const struct test winetest_testlist[] =
     { "strncat_s", func_strncat_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
+    { "_mbtowc_l", func__mbtowc_l },
     { "asctime_s", func_asctime_s },
     { "strtof_hex", func_strtof_hex },
     { "wcstoull_range", func_wcstoull_range },
