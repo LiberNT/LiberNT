@@ -11,6 +11,24 @@
 #define OBP_NAME_LOOKASIDE_MAX_SIZE 248
 
 FORCEINLINE
+VOID
+ObpIncrementTypeCount(
+    _Inout_ volatile ULONG *Total,
+    _Inout_ volatile ULONG *HighWater)
+{
+    ULONG Count = (ULONG)InterlockedIncrement((volatile LONG *)Total);
+    ULONG Peak = ReadULongNoFence(HighWater);
+
+    while (Count > Peak)
+    {
+        ULONG Previous = (ULONG)InterlockedCompareExchange((volatile LONG *)HighWater, Count, Peak);
+        if (Previous == Peak)
+            break;
+        Peak = Previous;
+    }
+}
+
+FORCEINLINE
 ULONG
 ObpValidateAttributes(
     _In_ ULONG Attributes,

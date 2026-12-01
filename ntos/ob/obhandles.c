@@ -815,9 +815,7 @@ ObpIncrementHandleCount(
 
     InterlockedIncrementSizeT(&Header->HandleCount);
 
-    InterlockedIncrement((PLONG)&ObjectType->TotalNumberOfHandles);
-    if (ObjectType->TotalNumberOfHandles > ObjectType->HighWaterNumberOfHandles)
-        ObjectType->HighWaterNumberOfHandles = ObjectType->TotalNumberOfHandles;
+    ObpIncrementTypeCount(&ObjectType->TotalNumberOfHandles, &ObjectType->HighWaterNumberOfHandles);
 
     if (ObjectType->TypeInfo.MaintainHandleCount && Process != NULL)
     {
