@@ -65,6 +65,7 @@ extern void func_exp2_range(void);
 extern void func_strspn(void);
 extern void func_mbrtoc16(void);
 extern void func_hypot(void);
+extern void func__mbsinc_l(void);
 extern void func_mbrlen(void);
 extern void func_hypotf_range(void);
 extern void func__strnicoll_l(void);
@@ -243,6 +244,7 @@ const struct test winetest_testlist[] =
     { "strspn", func_strspn },
     { "mbrtoc16", func_mbrtoc16 },
     { "hypot", func_hypot },
+    { "_mbsinc_l", func__mbsinc_l },
     { "mbrlen", func_mbrlen },
     { "hypotf_range", func_hypotf_range },
     { "_strnicoll_l", func__strnicoll_l },

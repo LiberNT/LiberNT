@@ -79,6 +79,7 @@ list(APPEND SOURCE
     strspn.c
     mbrtoc16.c
     hypot.c
+    _mbsinc_l.c
     mbrlen.c
     hypotf_range.c
     _strnicoll_l.c
