@@ -32,6 +32,7 @@ extern void func_wcscmp(void);
 extern void func_wcsncpy(void);
 extern void func_wcsncat(void);
 extern void func_expm1(void);
+extern void func__mbsnextc_l(void);
 extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_iswupper(void);
@@ -168,6 +169,7 @@ const struct test winetest_testlist[] =
     { "wcsncpy", func_wcsncpy },
     { "wcsncat", func_wcsncat },
     { "expm1", func_expm1 },
+    { "_mbsnextc_l", func__mbsnextc_l },
     { "iswprint", func_iswprint },
     { "ceil", func_ceil },
     { "iswupper", func_iswupper },

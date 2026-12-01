@@ -45,6 +45,7 @@ list(APPEND SOURCE
     wcsncpy.c
     wcsncat.c
     expm1.c
+    _mbsnextc_l.c
     iswprint.c
     ../crt/ceil.c
     iswupper.c
