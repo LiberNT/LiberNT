@@ -55,6 +55,7 @@ list(APPEND SOURCE
     strstr.c
     iswupper.c
     nearbyint.c
+    _mblen_l.c
     iswalpha.c
     copysign_special.c
     wctob.c
