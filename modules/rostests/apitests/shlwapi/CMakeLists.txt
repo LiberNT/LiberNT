@@ -31,6 +31,7 @@ list(APPEND SOURCE
     SHPropertyBag.cpp
     StrChrNIW.c
     StrDup.c
+    StrCmpLogicalW.c
     StrFormatByteSizeW.c
     StrToInt.c
     testdata.rc
