@@ -1047,7 +1047,7 @@ invalid:
 done:
     if (!ret)
     {
-        if (pcbDecoded) *pcbDecoded = 0;
+        if (pcbDecoded && GetLastError() != ERROR_MORE_DATA) *pcbDecoded = 0;
         if (ppXchgCert && *ppXchgCert)
         {
             CertFreeCertificateContext(*ppXchgCert);
