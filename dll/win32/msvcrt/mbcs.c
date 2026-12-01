@@ -729,6 +729,9 @@ unsigned char* CDECL _mbsinc_l(const unsigned char* str, _locale_t locale)
  */
 unsigned char* CDECL _mbsinc(const unsigned char* str)
 {
+    if (!MSVCRT_CHECK_PMT(str != NULL))
+        return NULL;
+
     return _mbsinc_l(str, NULL);
 }
 
