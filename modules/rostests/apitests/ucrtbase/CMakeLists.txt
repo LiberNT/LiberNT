@@ -49,6 +49,7 @@ list(APPEND SOURCE
     remquo.c
     ../crt/setjmp.c
     rint.c
+    mblen.c
     ../crt/sin.c
     cosh_range.c
     remainder.c

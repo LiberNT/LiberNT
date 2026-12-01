@@ -43,6 +43,7 @@ extern void func_scalbn(void);
 extern void func_remquo(void);
 extern void func_setjmp(void);
 extern void func_rint(void);
+extern void func_mblen(void);
 extern void func_sin(void);
 extern void func_cosh_range(void);
 extern void func_remainder(void);
@@ -106,6 +107,7 @@ const struct test winetest_testlist[] =
     { "remquo", func_remquo },
     { "setjmp", func_setjmp },
     { "rint", func_rint },
+    { "mblen", func_mblen },
     { "sin", func_sin },
     { "cosh_range", func_cosh_range },
     { "remainder", func_remainder },
