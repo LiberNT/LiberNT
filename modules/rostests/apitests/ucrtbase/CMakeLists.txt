@@ -78,6 +78,7 @@ list(APPEND SOURCE
     ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
+    _wcstombs_s_l.c
     modff_split.c
     ../crt/mbstowcs.c
     log1p.c
