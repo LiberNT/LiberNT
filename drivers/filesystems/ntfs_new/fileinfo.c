@@ -2642,8 +2642,6 @@ NTAPI
 NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
                         _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
 
     /* Overview:
      * Determine if file information request is appropriate.
@@ -3135,8 +3133,6 @@ NTAPI
 NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                       _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     PIO_STACK_LOCATION IrpSp;
     PFILE_OBJECT FileObject;
     PFileContextBlock FileCB;
@@ -3890,8 +3886,6 @@ NTAPI
 NtfsFsdDirectoryControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                         _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     /* Overview:
      * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-directory-control
      */

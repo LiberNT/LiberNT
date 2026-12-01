@@ -731,8 +731,6 @@ NTAPI
 NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             _Inout_ PIRP Irp)
 {
-    if (VolumeDeviceObject != NtfsDiskFileSystemDeviceObject)
-        NtfsBindVolumeDisk((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension);
     if (NtfsAsyncDirectRead(VolumeDeviceObject, Irp))
         return STATUS_PENDING;
     if (NtfsPostAsyncRead(VolumeDeviceObject, Irp))

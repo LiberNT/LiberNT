@@ -218,19 +218,6 @@ NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
                          _In_ ULONGLONG FileReference,
                          _Out_ PUSHORT Length);
 
-/*
- * The library keeps the disk it reads through in one process-global slot, so
- * every mount probe overwrites it. Re-point it at this volume before touching
- * the library, otherwise requests are served from the last device probed.
- */
-FORCEINLINE
-VOID
-NtfsBindVolumeDisk(_In_ PVolumeContextBlock VolCB)
-{
-    if (VolCB && VolCB->StorageDevice && VolCB->BytesPerSector)
-        NtfsDiskInitializeKm(VolCB->StorageDevice, VolCB->BytesPerSector);
-}
-
 typedef struct _NTFS_NATIVE_SCB
 {
     UCHAR Unused0[sizeof(PVOID) == 8 ? 0x1e0 : 0x148];

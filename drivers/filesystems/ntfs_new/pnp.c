@@ -152,8 +152,6 @@ NtfsFsdPnp(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
 
     VolCB = (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
-    NtfsBindVolumeDisk(VolCB);
-
     switch (IrpSp->MinorFunction)
     {
         case IRP_MN_QUERY_REMOVE_DEVICE:
