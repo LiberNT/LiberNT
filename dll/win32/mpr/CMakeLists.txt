@@ -11,12 +11,14 @@ list(APPEND SOURCE
     nps.c
     pwcache.c
     wnet.c
+    wnetdlg.c
     precomp.h
     ${CMAKE_CURRENT_BINARY_DIR}/mpr_stubs.c)
 
 add_library(mpr MODULE
     ${SOURCE}
     mpr.rc
+    wnetdlg.rc
     ${CMAKE_CURRENT_BINARY_DIR}/mpr.def)
 
 set_module_type(mpr win32dll ENTRYPOINT DllMain 12)

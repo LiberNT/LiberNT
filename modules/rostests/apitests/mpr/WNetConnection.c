@@ -8,9 +8,9 @@
  * Runs unchanged on Windows 11 and on LiberNT. The share comes from
  * APITEST_UNC_SHARE (see uncshare.h), the account for the bad-password path
  * from APITEST_UNC_USER. Lane needed for each check group:
- *   - M1a: a deviceless WNetAddConnection2W to the share and its cancel, the
- *     bad-share error path (ERROR_BAD_NET_NAME).
- *   - lane B (M1c, drive letters): WNetAddConnection2W with a letter, the
+ *   - lane B (M1c, the LANMAN provider and drive letters): the deviceless
+ *     WNetAddConnection2W to the share and its cancel, the bad-share error
+ *     path (ERROR_BAD_NET_NAME), WNetAddConnection2W with a letter, the
  *     drive's view of the files, WNetGetConnectionW, WNetGetUniversalNameW,
  *     WNetGetResourceParentW, WNetUseConnectionW with CONNECT_UPDATE_PROFILE.
  *   - lane C (M1d, credentials): the wrong-password path (ERROR_LOGON_FAILURE)
@@ -98,7 +98,19 @@ START_TEST(WNetConnection)
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
-    /* M1a: a deviceless connection to the share is established and cancelled */
+    /* lane B: connections go through the LANMAN provider; without it (not yet registered on the
+       system) the checks below would only measure another provider's refusal */
+    Buffer[0] = 0;
+    Size = _countof(Buffer);
+    Error = WNetGetProviderNameW(WNNC_NET_LANMAN, Buffer, &Size);
+    trace("WNetGetProviderNameW(WNNC_NET_LANMAN) returned %lu, \"%ls\"\n", Error, Buffer);
+    if (Error != NO_ERROR)
+    {
+        skip("Connections need lane B (M1c): the Microsoft Windows Network provider is not registered (WNetGetProviderNameW returned %lu)\n", Error);
+    }
+    else
+    {
+    /* lane B: a deviceless connection to the share is established and cancelled */
     FillResource(&Resource, Root, NULL);
     SetLastError(0xdeadbeef);
     Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
@@ -107,7 +119,7 @@ START_TEST(WNetConnection)
     Error = WNetCancelConnection2W(Root, 0, FALSE);
     ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls) returned %lu, expected NO_ERROR\n", Root, Error);
 
-    /* M1a: a missing share is ERROR_BAD_NET_NAME (67) */
+    /* lane B: a missing share is ERROR_BAD_NET_NAME (67) */
     ok(UncServer(Server, _countof(Server)), "build the server part\n");
     StringCchPrintfW(Buffer, _countof(Buffer), L"%s\\apitest-no-such-share-%lu", Server, (DWORD)GetCurrentProcessId());
     FillResource(&Resource, Buffer, NULL);
@@ -152,6 +164,7 @@ START_TEST(WNetConnection)
                 ok(Buffer[Size - 1] == 0 && ProviderBuffer[ProviderSize - 1] == 0, "WNetGetLastErrorW did not terminate its buffers\n");
             }
         }
+    }
     }
 
     /* lane B: a connection with a drive letter */

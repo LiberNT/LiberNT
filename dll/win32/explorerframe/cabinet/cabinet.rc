@@ -70,6 +70,8 @@ BEGIN
     IDS_CAB_PINNED "Pinned"
     IDS_CAB_LOCATION "Location"
     IDS_CAB_NEW_FOLDER "New folder"
+    IDS_CAB_MAP_DRIVE "Map network drive"
+    IDS_CAB_DISCONNECT_DRIVE "Disconnect network drive"
 END
 
 #pragma code_page(65001)

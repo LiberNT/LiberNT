@@ -83,6 +83,8 @@ enum class CabinetCommand
     NewTab,
     ViewDetails,
     ViewLarge,
+    MapDrive,
+    DisconnectDrive,
     Count
 };
 
