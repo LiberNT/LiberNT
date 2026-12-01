@@ -507,6 +507,9 @@ endif()
 
 if(ARCH STREQUAL "amd64")
     list(APPEND KMTEST_DRV_SOURCE ntos_ke/amd64/KeSwitchHandoff.c ntos_ke/amd64/KeTrapDebugRegisters.c ntos_ke/amd64/KeTrapFilterX87.c ntos_ke/amd64/KeXState.c)
+    if(ENABLE_KERNEL_UBSAN)
+        set_source_files_properties(ntos_ke/amd64/KeTrapDebugRegisters.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=integer-divide-by-zero")
+    endif()
 endif()
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
