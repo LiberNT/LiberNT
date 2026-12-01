@@ -26,6 +26,7 @@ list(APPEND SOURCE
     ../crt/_wsystem.c
     wcsnlen.c
     wcspbrk.c
+    wcsspn.c
     ../crt/acos.c
     wctype.c
     ../crt/asin.c
