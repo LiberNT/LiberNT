@@ -243,7 +243,7 @@ ULONG WINAPI EnumerateTraceGuidsEx( TRACE_QUERY_INFO_CLASS class, void *in, ULON
     return RtlNtStatusToDosError( status );
 }
 
-static BOOL trace_session_exists( TRACEHANDLE id )
+static BOOL trace_session_query( TRACEHANDLE id, ULONG *mode )
 {
     struct
     {
@@ -255,7 +255,14 @@ static BOOL trace_session_exists( TRACEHANDLE id )
     query.properties.Wnode.BufferSize = sizeof(query);
     query.properties.LoggerNameOffset = sizeof(query.properties);
     query.properties.LogFileNameOffset = sizeof(query.properties) + 1024 * sizeof(WCHAR);
-    return ControlTraceW( id, NULL, &query.properties, EVENT_TRACE_CONTROL_QUERY ) == ERROR_SUCCESS;
+    if (ControlTraceW( id, NULL, &query.properties, EVENT_TRACE_CONTROL_QUERY ) != ERROR_SUCCESS) return FALSE;
+    if (mode) *mode = query.properties.LogFileMode;
+    return TRUE;
+}
+
+static BOOL trace_session_exists( TRACEHANDLE id )
+{
+    return trace_session_query( id, NULL );
 }
 
 static void set_return_length( ULONG *ret_len, ULONG value )
@@ -404,17 +411,22 @@ ULONG WINAPI TraceQueryInformation( TRACEHANDLE id, TRACE_INFO_CLASS class, void
         return ERROR_SUCCESS;
 
     case TraceStreamCount:
+    {
+        SYSTEM_INFO system;
+        ULONG mode;
+
         if (len != sizeof(ULONG) || !info) return ERROR_INVALID_PARAMETER;
         if (!id)
         {
             set_return_length( ret_len, 0 );
             return ERROR_INVALID_PARAMETER;
         }
-        if (!trace_session_exists( id )) return ERROR_INVALID_PARAMETER;
-        /* FIXME: the kernel logger writes one buffer stream, not one per processor */
-        *(ULONG *)info = 1;
+        if (!trace_session_query( id, &mode )) return ERROR_INVALID_PARAMETER;
+        GetSystemInfo( &system );
+        *(ULONG *)info = (mode & EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING) ? 1 : system.dwNumberOfProcessors;
         set_return_length( ret_len, sizeof(ULONG) );
         return ERROR_SUCCESS;
+    }
 
     case TracePmcCounterOwners:
         if (!id && len >= 2 * sizeof(ULONG)) set_return_length( ret_len, 0 );
