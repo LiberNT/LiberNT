@@ -91,6 +91,7 @@ list(APPEND SOURCE
     scalbn.c
     wcstof_range.c
     remquo.c
+    _ismbbprint_l.c
     gmtime64utc.c
     ../crt/setjmp.c
     mbsrtowcs.c
