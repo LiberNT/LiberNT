@@ -103,7 +103,11 @@ START_TEST(_mbsnset_s)
     ok(ret == EINVAL && err == EINVAL, "null size zero ret %d errno %d\n", ret, err);
     *_errno() = 0; ret = pfn_l(NULL, 4, 'x', 1, NULL); err = *_errno();
     ok(ret == EINVAL && err == EINVAL, "null ret %d errno %d\n", ret, err);
+    *_errno() = 0; ret = pfn_l(NULL, 4, 'x', 0, NULL); err = *_errno();
+    ok(ret == EINVAL && err == EINVAL, "null count zero nonzero size ret %d errno %d\n", ret, err);
 
+    memcpy(expected, allA, sizeof(expected)); expected[0] = 0;
+    check_l("unterminated-count0", allA, 4, 'x', 0, NULL, EINVAL, EINVAL, expected);
     check_l("abc-count0", abc, 4, 'x', 0, NULL, 0, 0, abc);
     apply_bytes(expected, abc, 'x', 1);
     check_l("abc-count1", abc, 4, 'x', 1, NULL, 0, 0, expected);
@@ -159,6 +163,12 @@ START_TEST(_mbsnset_s)
     check_l("lexplicit-low-zero", fourdb, 16, 0x8200, 2, loc, EILSEQ, EILSEQ, invalid_expected);
     check_l("lexplicit-high-not-lead", fourdb, 16, 0x2041, 2, loc, EILSEQ, EILSEQ, invalid_expected);
     check_l("lexplicit-high-zero-lead", fourdb, 16, 0x0082, 2, loc, EILSEQ, EILSEQ, invalid_expected);
+    memcpy(expected, fourdb, sizeof(expected)); expected[0] = 'x'; expected[1] = ' ';
+    check_l("lexplicit-single-overlap1", fourdb, 16, 'x', 1, loc, EILSEQ, EILSEQ, expected);
+    memcpy(expected, fourdb, sizeof(expected)); expected[0] = 'x'; expected[1] = 'x';
+    check_l("lexplicit-single-overlap2", fourdb, 16, 'x', 2, loc, 0, 0, expected);
+    memcpy(expected, fourdb, sizeof(expected)); expected[0] = 'x'; expected[1] = 'x'; expected[2] = 'x'; expected[3] = ' ';
+    check_l("lexplicit-single-overlap3", fourdb, 16, 'x', 3, loc, EILSEQ, EILSEQ, expected);
 
     check_plain("plain-valid-high-invalid", fourdb, 16, 0x82a4, 2, EILSEQ, EILSEQ, invalid_expected);
     apply_bytes(expected, fourdb, 0x82, 1);

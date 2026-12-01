@@ -2512,9 +2512,9 @@ static errno_t mbsnset_s_common(unsigned char* str, size_t size, unsigned int c,
 {
     unsigned char *p, *end, *write_limit;
     unsigned char lead, trail, byte;
-    BOOL dbcs = FALSE;
+    BOOL dbcs = FALSE, mbcs_error = FALSE, mblead = FALSE;
 
-    if (!count)
+    if (!count && !str && !size)
         return 0;
 
     if (!str || !size)
@@ -2562,6 +2562,8 @@ static errno_t mbsnset_s_common(unsigned char* str, size_t size, unsigned int c,
     {
         if (!dbcs)
         {
+            if (use_locale && locale->mbcinfo->ismbcodepage)
+                mblead = mblead ? FALSE : (_ismbblead_l(*p, locale) != 0);
             *p++ = byte;
             count--;
             continue;
@@ -2582,6 +2584,15 @@ static errno_t mbsnset_s_common(unsigned char* str, size_t size, unsigned int c,
         count--;
     }
 
+    if (!count && mblead && *p && p < write_limit)
+    {
+        mbcs_error = TRUE;
+        if (!p[1])
+            *p = '\0';
+        else
+            *p++ = ' ';
+    }
+
     while (p < end && *p)
         p++;
     if (p == end)
@@ -2591,6 +2602,11 @@ static errno_t mbsnset_s_common(unsigned char* str, size_t size, unsigned int c,
         return EINVAL;
     }
 
+    if (mbcs_error)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
     return 0;
 }
 
