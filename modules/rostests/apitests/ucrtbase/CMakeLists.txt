@@ -21,6 +21,7 @@ list(APPEND SOURCE
     logb.c
     acosh_boundaries.c
     ../crt/atan.c
+    wcscmp.c
     expm1.c
     ../crt/ceil.c
     nearbyint.c
