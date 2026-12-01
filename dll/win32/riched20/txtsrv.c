@@ -318,7 +318,11 @@ HRESULT __thiscall fnTextSrv_TxGetText( ITextServices *iface, BSTR *text )
         if (bstr == NULL) return E_OUTOFMEMORY;
 
         cursor_from_char_ofs( services->editor, 0, &start );
+#ifdef __REACTOS__
+        ME_GetTextWObj( services->editor, bstr, length, &start, INT_MAX, FALSE, FALSE, TRUE );
+#else
         ME_GetTextW( services->editor, bstr, length, &start, INT_MAX, FALSE, FALSE );
+#endif
         *text = bstr;
     }
     else *text = NULL;
