@@ -778,3 +778,134 @@ START_TEST(ListViewTileColumns)
     ok_int(actualFormats[1], LVCFMT_FILL);
     DestroyWindow(window);
 }
+
+static LVTILEVIEWINFO
+GetTileViewSettings(HWND hWnd, DWORD Mask)
+{
+    LVTILEVIEWINFO Info = {
+        sizeof(Info), Mask, 0x1234, {101, 102}, 103, {104, 105, 106, 107}
+    };
+
+    ok_long(SendMessageW(hWnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&Info), TRUE);
+    return Info;
+}
+
+START_TEST(ListViewTileViewSettings)
+{
+    static const RECT Margins = {3, 4, 5, 6};
+    LVTILEVIEWINFO Info, Request = {sizeof(Request)};
+    HWND hWnd, Other;
+    SIZE Automatic;
+
+    InitCommonControls();
+    hWnd = CreateList(LVS_REPORT);
+    ok(hWnd != NULL, "could not create a list view\n");
+    if (!hWnd)
+        return;
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.sizeTile.cx, 0);
+    ok_long(Info.sizeTile.cy, 0);
+    ok_long(Info.cLines, 1);
+    ok(IsRectEmpty(&Info.rcLabelMargin), "default margins are not empty\n");
+
+    Request.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN;
+    Request.dwFlags = LVTVIF_FIXEDSIZE;
+    Request.sizeTile.cx = 120;
+    Request.sizeTile.cy = 48;
+    Request.cLines = 2;
+    Request.rcLabelMargin = Margins;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Info.sizeTile.cx, 120);
+    ok_long(Info.sizeTile.cy, 48);
+    ok_long(Info.cLines, 103);
+    ok_long(Info.rcLabelMargin.left, 104);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.cLines, 2);
+    ok(EqualRect(&Info.rcLabelMargin, &Margins), "label margins changed\n");
+    ok_long(Info.dwFlags, 0x1234);
+    ok_long(Info.sizeTile.cx, 101);
+    ok_long(Info.sizeTile.cy, 102);
+
+    Request.dwMask = 0;
+    Request.dwFlags = LVTVIF_AUTOSIZE;
+    Request.sizeTile.cx = 0;
+    Request.sizeTile.cy = 0;
+    Request.cLines = 0;
+    SetRectEmpty(&Request.rcLabelMargin);
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Info.sizeTile.cx, 120);
+    ok_long(Info.sizeTile.cy, 48);
+    ok_long(Info.cLines, 2);
+    ok(EqualRect(&Info.rcLabelMargin, &Margins), "unmasked margins changed\n");
+
+    Request.dwMask = LVTVIM_TILESIZE;
+    Request.dwFlags = LVTVIF_FIXEDWIDTH;
+    Request.sizeTile.cx = 100;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDWIDTH);
+    ok_long(Info.sizeTile.cx, 100);
+    Automatic.cy = Info.sizeTile.cy;
+    ok(Automatic.cy > Margins.top + Margins.bottom, "invalid automatic height %ld\n", Automatic.cy);
+
+    Request.dwFlags = LVTVIF_FIXEDHEIGHT;
+    Request.sizeTile.cy = 52;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDHEIGHT);
+    ok_long(Info.sizeTile.cy, 52);
+    Automatic.cx = Info.sizeTile.cx;
+    ok(Automatic.cx > Margins.left + Margins.right, "invalid automatic width %ld\n", Automatic.cx);
+
+    Request.dwFlags = LVTVIF_AUTOSIZE;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.sizeTile.cx, Automatic.cx);
+    ok_long(Info.sizeTile.cy, Automatic.cy);
+
+    Request.dwMask = LVTVIM_LABELMARGIN;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.sizeTile.cx, Automatic.cx - Margins.left - Margins.right);
+    ok_long(Info.sizeTile.cy, Automatic.cy - Margins.top - Margins.bottom);
+    ok_long(Info.cLines, 2);
+    ok(IsRectEmpty(&Info.rcLabelMargin), "margins were not cleared\n");
+
+    Request.cbSize = FIELD_OFFSET(LVTILEVIEWINFO, rcLabelMargin);
+    Request.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS;
+    Request.dwFlags = LVTVIF_FIXEDSIZE;
+    Request.sizeTile.cx = 99;
+    Request.sizeTile.cy = 111;
+    Request.cLines = 17;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), FALSE);
+    ok_long(SendMessageW(hWnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    ok_long(Request.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Request.sizeTile.cx, 99);
+    ok_long(Request.sizeTile.cy, 111);
+    ok_long(Request.cLines, 17);
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.cLines, 2);
+
+    Other = CreateList(LVS_REPORT);
+    ok(Other != NULL, "could not create a second list view\n");
+    if (Other)
+    {
+        Info = GetTileViewSettings(Other, LVTVIM_TILESIZE | LVTVIM_COLUMNS);
+        ok_long(Info.sizeTile.cx, 0);
+        ok_long(Info.sizeTile.cy, 0);
+        ok_long(Info.cLines, 1);
+        DestroyWindow(Other);
+    }
+    DestroyWindow(hWnd);
+}

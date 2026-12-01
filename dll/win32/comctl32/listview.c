@@ -310,6 +310,10 @@ typedef struct tagLISTVIEW_INFO
   DWORD dwLvExStyle;		/* extended listview style */
   DWORD uView;			/* current view available through LVM_[G,S]ETVIEW */
 
+#if __WINE_COMCTL32_VERSION == 6
+  LVTILEVIEWINFO tileView;
+#endif
+
   /* edit item */
   HWND hwndEdit;
   WNDPROC EditWndProc;
@@ -10537,6 +10541,67 @@ static BOOL LISTVIEW_SetTileInfo(LISTVIEW_INFO *infoPtr, const LVTILEINFO *tile)
     }
     return LISTVIEW_SetItemT(infoPtr, &item, TRUE);
 }
+
+static void LISTVIEW_UpdateTileViewSize(LISTVIEW_INFO *infoPtr)
+{
+    LVTILEVIEWINFO *tile = &infoPtr->tileView;
+    INT iconWidth = 0, iconHeight = 0;
+
+    if (infoPtr->himlNormal)
+        ImageList_GetIconSize(infoPtr->himlNormal, &iconWidth, &iconHeight);
+    if (!(tile->dwFlags & LVTVIF_FIXEDWIDTH))
+    {
+        LONGLONG labelWidth = LISTVIEW_GetStringWidthT(infoPtr, L"mmmmmmmmmmmmmmmmmmmm", TRUE);
+        LONGLONG width = labelWidth + ICON_LR_HALF + iconWidth
+                         + tile->rcLabelMargin.left + tile->rcLabelMargin.right;
+        tile->sizeTile.cx = min(max(width, 0), LONG_MAX);
+    }
+    if (!(tile->dwFlags & LVTVIF_FIXEDHEIGHT))
+    {
+        LONGLONG textHeight = (max((LONGLONG)tile->cLines, 0) + 1) * infoPtr->ntmHeight;
+        LONGLONG height = max(textHeight, iconHeight) + HEIGHT_PADDING
+                          + tile->rcLabelMargin.top + tile->rcLabelMargin.bottom;
+        tile->sizeTile.cy = min(max(height, 0), LONG_MAX);
+    }
+}
+
+static BOOL LISTVIEW_GetTileViewInfo(const LISTVIEW_INFO *infoPtr, LVTILEVIEWINFO *tile)
+{
+    if (!tile || tile->cbSize != sizeof(*tile))
+        return TRUE;
+
+    if (tile->dwMask & LVTVIM_TILESIZE)
+    {
+        tile->dwFlags = infoPtr->tileView.dwFlags;
+        tile->sizeTile = infoPtr->tileView.sizeTile;
+    }
+    if (tile->dwMask & LVTVIM_COLUMNS)
+        tile->cLines = infoPtr->tileView.cLines;
+    if (tile->dwMask & LVTVIM_LABELMARGIN)
+        tile->rcLabelMargin = infoPtr->tileView.rcLabelMargin;
+    return TRUE;
+}
+
+static BOOL LISTVIEW_SetTileViewInfo(LISTVIEW_INFO *infoPtr, const LVTILEVIEWINFO *tile)
+{
+    LVTILEVIEWINFO *settings = &infoPtr->tileView;
+
+    if (!tile || tile->cbSize != sizeof(*tile))
+        return FALSE;
+
+    if (tile->dwMask & LVTVIM_TILESIZE)
+    {
+        settings->dwFlags = tile->dwFlags;
+        settings->sizeTile = tile->sizeTile;
+    }
+    if (tile->dwMask & LVTVIM_COLUMNS)
+        settings->cLines = tile->cLines;
+    if (tile->dwMask & LVTVIM_LABELMARGIN)
+        settings->rcLabelMargin = tile->rcLabelMargin;
+    if (tile->dwMask & (LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN))
+        LISTVIEW_UpdateTileViewSize(infoPtr);
+    return TRUE;
+}
 #endif
 
 /* LISTVIEW_SetWorkAreas */
@@ -10854,6 +10919,9 @@ static LRESULT LISTVIEW_Create(HWND hwnd, const CREATESTRUCTW *lpcs)
 
   infoPtr->dwStyle = lpcs->style;
   map_style_view(infoPtr);
+#if __WINE_COMCTL32_VERSION == 6
+  infoPtr->tileView.cLines = 1;
+#endif
 
   infoPtr->notifyFormat = SendMessageW(infoPtr->hwndNotify, WM_NOTIFYFORMAT,
                                        (WPARAM)infoPtr->hwndSelf, NF_QUERY);
@@ -13594,7 +13662,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_GetTileInfo(infoPtr, (LVTILEINFO *)lParam);
 #endif
 
-  /* case LVM_GETTILEVIEWINFO: */
+#if __WINE_COMCTL32_VERSION == 6
+  case LVM_GETTILEVIEWINFO:
+    return LISTVIEW_GetTileViewInfo(infoPtr, (LVTILEVIEWINFO *)lParam);
+#endif
 
   case LVM_GETTOOLTIPS:
     if( !infoPtr->hwndToolTip )
@@ -13829,7 +13900,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_SetTileInfo(infoPtr, (const LVTILEINFO *)lParam);
 #endif
 
-  /* case LVM_SETTILEVIEWINFO: */
+#if __WINE_COMCTL32_VERSION == 6
+  case LVM_SETTILEVIEWINFO:
+    return LISTVIEW_SetTileViewInfo(infoPtr, (const LVTILEVIEWINFO *)lParam);
+#endif
 
   /* case LVM_SETTILEWIDTH: */
 
