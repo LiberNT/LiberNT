@@ -93,6 +93,7 @@ list(APPEND SOURCE
     ../crt/wctomb.c
     wcstod_subject.c
     asinh_range.c
+    wcsicmp.c
     nextafter.c
     atan2_quadrants.c
     makepath_s.c
