@@ -16,6 +16,7 @@
 typedef double (__cdecl *PUNARY_DOUBLE)(double);
 typedef float (__cdecl *PUNARY_FLOAT)(float);
 typedef double (__cdecl *PBINARY_DOUBLE)(double, double);
+typedef double (__cdecl *PCABS)(struct _complex);
 typedef float (__cdecl *PBINARY_FLOAT)(float, float);
 typedef void (__cdecl *PSET_USER_MATHERR)(int (__cdecl *)(struct _exception *));
 
@@ -144,6 +145,84 @@ static void CheckMatherrIsolation(HMODULE Module)
     SetUserMatherr(NULL);
 }
 
+static double DoubleFromBits(unsigned long long Bits)
+{
+    union
+    {
+        unsigned long long Bits;
+        double Value;
+    } Convert;
+
+    Convert.Bits = Bits;
+    return Convert.Value;
+}
+
+static void CheckLegacyCabs(HMODULE Module)
+{
+    PCABS Cabs = (PCABS)(PVOID)RequireExport(Module, "_cabs");
+    PSET_USER_MATHERR SetUserMatherr = (PSET_USER_MATHERR)(PVOID)RequireExport(Module, "__setusermatherr");
+    struct _complex Input;
+    double Result;
+
+    if (!Cabs) return;
+
+    Input.x = 3.0;
+    Input.y = 4.0;
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result == 5.0, "_cabs(3+4i) returned %.17g instead of 5\n", Result);
+    ok_long(errno, -1);
+
+    Input.x = -0.0;
+    Input.y = -0.0;
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result == 0.0, "_cabs(-0-0i) returned %.17g instead of zero\n", Result);
+    ok(!_dsign(Result), "_cabs(-0-0i) returned negative zero\n");
+    ok_long(errno, -1);
+
+    Input.x = DoubleFromBits(0x7fefffffffffffffULL);
+    Input.y = Input.x;
+    errno = 0;
+    Result = Cabs(Input);
+    ok(Result > DBL_MAX, "_cabs(DBL_MAX+DBL_MAXi) returned %.17g instead of infinity\n", Result);
+    ok_long(errno, ERANGE);
+
+    Input.x = DoubleFromBits(0x7ff0000000000000ULL);
+    Input.y = DoubleFromBits(0x7ff8000000000000ULL);
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result > DBL_MAX, "_cabs(inf+NaNi) returned %.17g instead of infinity\n", Result);
+    ok_long(errno, -1);
+
+    Input.x = DoubleFromBits(0x7ff8000000000000ULL);
+    Input.y = 1.0;
+    errno = -1;
+    Result = Cabs(Input);
+    ok(Result != Result, "_cabs(NaN+1i) returned %.17g instead of NaN\n", Result);
+    ok_long(errno, -1);
+
+    if (SetUserMatherr)
+    {
+        Input.x = DoubleFromBits(0x7fe8000000000000ULL);
+        Input.y = Input.x;
+        ZeroMemory(&LastException, sizeof(LastException));
+        MatherrCalls = 0;
+        MatherrReturn = 1;
+        MatherrResult = 42.0;
+        SetUserMatherr(MatherrCallback);
+        errno = -1;
+        Result = Cabs(Input);
+        SetUserMatherr(NULL);
+        ok(Result == 42.0, "_cabs returned %.17g instead of the matherr result\n", Result);
+        ok_long(errno, -1);
+        ok_long(MatherrCalls, 1);
+        ok(LastException.type == _OVERFLOW, "_cabs matherr type %d, expected _OVERFLOW\n", LastException.type);
+        ok(LastException.name != NULL && strcmp(LastException.name, "_hypot") == 0,
+           "_cabs matherr name %s, expected _hypot\n", LastException.name ? LastException.name : "(null)");
+    }
+}
+
 START_TEST(C99Math)
 {
     static const char *const AcoshNames[] = {"acosh", "acoshl"};
@@ -192,4 +271,5 @@ START_TEST(C99Math)
 
     CheckDomainErrors(Module);
     CheckMatherrIsolation(Module);
+    CheckLegacyCabs(Module);
 }
