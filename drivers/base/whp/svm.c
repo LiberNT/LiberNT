@@ -212,13 +212,23 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
             else
                 Exit->Reason = WhpExitUnsupported;
             break;
+        case 0x81: /* VMMCALL, intercepted because nested SVM is not exposed. */
+            if (Vmcb->ExceptionIntercept & (1u << 6))
+            {
+                /* WHP clients emulate guest hypercalls through the #UD exit. */
+                Exit->Detail.Exception.Vector = 6;
+                Exit->Reason = WhpExitException;
+            }
+            break;
         case 0x78: /* HLT */
             if (Length == 0 || Length > 15)
                 Length = 1;
             Exit->Reason = WhpExitHalt;
             Exit->Vp.LengthCr8 |= (UCHAR)Length;
             Reg[WhpRip].Scalar = Vmcb->Rip + Length;
-            /* HLT retires before the VP resumes on a virtual interrupt. */
+            /* Retiring HLT ends the one-instruction shadow from STI or MOV SS. */
+            State->Interruptibility &= ~3u;
+            Exit->Vp.ExecutionState &= ~(1u << 12);
             Exit->Vp.Rip = Reg[WhpRip].Scalar;
             break;
         case 0x7b: /* I/O instruction */
