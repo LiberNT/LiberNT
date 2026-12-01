@@ -555,6 +555,12 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
          pSBData->posMax = lpsi->nMax;
          bChangeParams = TRUE;
       }
+      else
+      {
+         /* A range never set reads as 0..100 while Info holds 0..0: setting 0..0 changes what is read, not the bar */
+         pSBData->posMin = lpsi->nMin;
+         pSBData->posMax = lpsi->nMax;
+      }
    }
 
    // Make sure the page size is valid
