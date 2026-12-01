@@ -98,13 +98,16 @@ BOOL WINAPI InternetDebugGetLocalTime(SYSTEMTIME *pstLocalTime, DWORD *pdwReserv
 
 static const WCHAR *security_protocol_name(DWORD protocol)
 {
-    if (protocol & SP_PROT_TLS1_3) return L"TLS 1.3";
-    if (protocol & SP_PROT_TLS1_2) return L"TLS 1.2";
-    if (protocol & SP_PROT_TLS1_1) return L"TLS 1.1";
-    if (protocol & SP_PROT_TLS1) return L"TLS 1.0";
-    if (protocol & SP_PROT_SSL3) return L"SSL 3.0";
-    if (protocol & SP_PROT_PCT1) return L"PCT 1.0";
-    if (protocol & SP_PROT_SSL2) return L"SSL 2.0";
+    switch (protocol)
+    {
+    case SP_PROT_SSL2_CLIENT: return L"SSL 2.0";
+    case SP_PROT_SSL3_CLIENT: return L"SSL 3.0";
+    case SP_PROT_PCT1_CLIENT: return L"PCT 1.0";
+    case SP_PROT_TLS1_CLIENT: return L"TLS 1.0";
+    case SP_PROT_TLS1_1_CLIENT: return L"TLS 1.1";
+    case SP_PROT_TLS1_2_CLIENT: return L"TLS 1.2";
+    case SP_PROT_TLS1_3_CLIENT: return L"TLS 1.3";
+    }
     return NULL;
 }
 
@@ -120,6 +123,8 @@ BOOL WINAPI InternetSecurityProtocolToStringW(DWORD dwProtocol, LPWSTR lpstr, LP
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (!lpstr)
+        *lpdwstrLength = 0;
     if (!(name = security_protocol_name(dwProtocol)))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
@@ -149,6 +154,8 @@ BOOL WINAPI InternetSecurityProtocolToStringA(DWORD dwProtocol, LPSTR lpstr, LPD
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
+    if (!lpstr)
+        *lpdwstrLength = 0;
     if (!(name = security_protocol_name(dwProtocol)))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
