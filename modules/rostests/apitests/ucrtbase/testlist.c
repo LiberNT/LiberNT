@@ -79,6 +79,7 @@ extern void func_mbstowcs(void);
 extern void func_log1p(void);
 extern void func_mkgmtime32(void);
 extern void func_modf(void);
+extern void func_strrchr(void);
 extern void func_wcstol_status(void);
 extern void func_lround_boundary(void);
 extern void func_mbrtoc32split(void);
@@ -227,6 +228,7 @@ const struct test winetest_testlist[] =
     { "log1p", func_log1p },
     { "mkgmtime32", func_mkgmtime32 },
     { "modf", func_modf },
+    { "strrchr", func_strrchr },
     { "wcstol_status", func_wcstol_status },
     { "lround_boundary", func_lround_boundary },
     { "mbrtoc32split", func_mbrtoc32split },
