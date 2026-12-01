@@ -321,7 +321,7 @@ RdpVddDdiStartDevice(
 
     Adapter->SourceActive = FALSE;
     Adapter->SourceVisible = FALSE;
-    Adapter->Connected = TRUE;
+    Adapter->Connected = FALSE;
     Adapter->Started = TRUE;
     *NumberOfVideoPresentSources = RDPVDD_SOURCE_COUNT;
     *NumberOfChildren = RDPVDD_CHILD_COUNT;
@@ -627,16 +627,25 @@ RdpVddSetMode(
         return STATUS_INVALID_PARAMETER;
     if (!Adapter->Started)
         return STATUS_DEVICE_NOT_READY;
+    if (Adapter->Connected && Adapter->PreferredWidth == Request->Width && Adapter->PreferredHeight == Request->Height)
+        return STATUS_SUCCESS;
 
-    Status = RdpVddIndicateConnection(Adapter, FALSE);
-    if (!NT_SUCCESS(Status))
+    if (Adapter->Connected)
     {
-        Adapter->Connected = TRUE;
-        return Status;
+        Status = RdpVddIndicateConnection(Adapter, FALSE);
+        if (!NT_SUCCESS(Status))
+        {
+            Adapter->Connected = TRUE;
+            return Status;
+        }
     }
     Adapter->PreferredWidth = Request->Width;
     Adapter->PreferredHeight = Request->Height;
-    return RdpVddIndicateConnection(Adapter, TRUE);
+    Status = RdpVddIndicateConnection(Adapter, TRUE);
+    if (!NT_SUCCESS(Status))
+        Adapter->Connected = FALSE;
+    ASSERT(Adapter->Connected == NT_SUCCESS(Status));
+    return Status;
 }
 
 static

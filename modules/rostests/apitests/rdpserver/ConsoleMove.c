@@ -148,7 +148,8 @@ SignInNextToConsole(DWORD Console)
 }
 
 /* What a top-level window of the session hears while the session moves: T time change, D display change,
-   A and R arrival and removal of a monitor interface */
+   A and R arrival and removal of a monitor interface; C a monitor that arrived in that time was removed or
+   arrived again */
 typedef struct _SESSION_WATCH
 {
     HANDLE Thread, Ready;
@@ -156,6 +157,8 @@ typedef struct _SESSION_WATCH
     HWND Window;
     volatile LONG Count;
     char Events[64];
+    DWORD Arrived;
+    WCHAR Monitors[8][128];
 } SESSION_WATCH;
 
 static SESSION_WATCH Watch;
@@ -166,6 +169,24 @@ WatchEvent(char Event)
     LONG Index = InterlockedIncrement(&Watch.Count) - 1;
     if (Index < (LONG)sizeof(Watch.Events) - 1)
         Watch.Events[Index] = Event;
+}
+
+static VOID
+WatchMonitor(BOOL Arrival, PCWSTR Name)
+{
+    DWORD Index;
+
+    WatchEvent(Arrival ? 'A' : 'R');
+    for (Index = 0; Index < Watch.Arrived; Index++)
+    {
+        if (!_wcsicmp(Watch.Monitors[Index], Name))
+        {
+            WatchEvent('C');
+            return;
+        }
+    }
+    if (Arrival && Watch.Arrived < ARRAYSIZE(Watch.Monitors))
+        lstrcpynW(Watch.Monitors[Watch.Arrived++], Name, ARRAYSIZE(Watch.Monitors[0]));
 }
 
 static LRESULT CALLBACK
@@ -179,7 +200,7 @@ WatchProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
         WatchEvent('D');
     else if (Message == WM_DEVICECHANGE && Header && Header->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE &&
              (WParam == DBT_DEVICEARRIVAL || WParam == DBT_DEVICEREMOVECOMPLETE))
-        WatchEvent(WParam == DBT_DEVICEARRIVAL ? 'A' : 'R');
+        WatchMonitor(WParam == DBT_DEVICEARRIVAL, ((const DEV_BROADCAST_DEVICEINTERFACE_W *)Header)->dbcc_name);
     return DefWindowProcW(Window, Message, WParam, LParam);
 }
 
@@ -275,6 +296,8 @@ START_TEST(ConsoleMove)
         trace("messages while the session moved to the client: '%s'\n", Events);
         ok(strchr(Events, 'T') && (!strchr(Events, 'D') || strchr(Events, 'T') < strchr(Events, 'D')),
            "the session was not told that the time may have changed before its display moved: '%s'\n", Events);
+        ok(Watch.Arrived == 1 && !strchr(Events, 'C'), "the monitor of the client did not arrive just once: '%s'\n",
+           Events);
         NewConsole = ActiveConsole();
         ok(NewConsole != Console && NewConsole != MAXDWORD, "the console stayed in session %lu\n", NewConsole);
         for (Wait = 0; Wait < 300 && QueryNumber(Console, WTSConnectState) != WTSActive; Wait++)
