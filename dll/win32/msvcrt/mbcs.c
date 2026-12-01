@@ -25,6 +25,7 @@
 
 #include "include/stdio.h"
 #include "include/limits.h"
+#include "include/ctype.h"
 #include "include/mbctype.h"
 #include "include/mbstring.h"
 
@@ -2101,7 +2102,17 @@ int CDECL _ismbcgraph(unsigned int ch)
  */
 int CDECL _ismbcalpha_l(unsigned int ch, _locale_t locale)
 {
-    return _iswalpha_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return ch <= 0xff && _isctype_l(ch, _ALPHA, locale) != 0;
+
+    return _iswalpha_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
