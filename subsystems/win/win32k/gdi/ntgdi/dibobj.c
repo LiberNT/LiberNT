@@ -467,7 +467,7 @@ IntGdiCreateMaskFromRLE(
 
     x = y = 0;
 
-    while (i < BitsSize)
+    while ((i + 1) < BitsSize)
     {
         NumPixels = Bits[i];
         Data = Bits[i + 1];
