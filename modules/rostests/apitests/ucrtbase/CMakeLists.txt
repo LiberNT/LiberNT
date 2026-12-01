@@ -121,6 +121,7 @@ list(APPEND SOURCE
     crt_error_state.c
     atanh_negative.c
     wcstoll_range.c
+    ../crt/wcsstr.c
     ../crt/wctomb.c
     wcstod_subject.c
     wcscspn.c
