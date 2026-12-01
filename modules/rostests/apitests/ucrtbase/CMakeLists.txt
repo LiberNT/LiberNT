@@ -17,6 +17,7 @@ list(APPEND SOURCE
     cbrt.c
     ../crt/_finite.c
     fmod_special.c
+    mbstowcs_s.c
     ../crt/_isnan.c
     ../crt/_wsystem.c
     wcsnlen.c
