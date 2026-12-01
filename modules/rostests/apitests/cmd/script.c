@@ -289,6 +289,30 @@ static void test_echo_on_noecho_chains(void)
     delete_file("echoon3.cmd");
 }
 
+static void test_set_filter_redirections(void)
+{
+    /* Whitespace left in the command tail before a redirection is not part
+       of the variable name prefix filter: 'set WENVF 2>nul' must still find
+       WENVF. echo, in contrast, keeps that whitespace verbatim. */
+    write_file("setfilter.cmd",
+        "@echo off\r\n"
+        "set WENVF=visible\r\n"
+        "set WENVF 2>nul\r\n"
+        "set WENVF \r\n"
+        "set WENVF 1>sfltr1.out\r\n"
+        "set WENVF >sfltr2.out\r\n"
+        "set WENVF 2>nul 1>sfltr3.out\r\n"
+        "echo echokeep 2>nul\r\n");
+    check_cmd(__LINE__, "cmd /c setfilter.cmd", NULL, 0,
+        "WENVF=visible\r\n"
+        "WENVF=visible\r\n"
+        "echokeep \r\n", TRUE);
+    check_file(__LINE__, "sfltr1.out", "WENVF=visible\r\n");
+    check_file(__LINE__, "sfltr2.out", "WENVF=visible\r\n");
+    check_file(__LINE__, "sfltr3.out", "WENVF=visible\r\n");
+    delete_file("setfilter.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -535,6 +559,7 @@ START_TEST(script)
 
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
+    test_set_filter_redirections();
     test_echo_on_noecho_chains();
     test_all_arguments();
     test_syntax_errors();

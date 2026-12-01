@@ -3223,7 +3223,16 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
 
     p = wcschr (s, '=');
     if (p == NULL) {
-      WCHAR *env = GetEnvironmentStringsW();
+      WCHAR *env;
+      WCHAR *end;
+
+      /* Whitespace left in the command tail (eg before a redirection)
+         is not part of the variable name prefix */
+      end = s + lstrlenW(s);
+      while (end > s && (end[-1] == L' ' || end[-1] == L'\t'))
+        *--end = L'\0';
+
+      env = GetEnvironmentStringsW();
       if (WCMD_setshow_sortenv( env, s ) == 0) {
         WCMD_output_stderr(WCMD_LoadMessage(WCMD_MISSINGENV), s);
         return_code = ERROR_INVALID_FUNCTION;
