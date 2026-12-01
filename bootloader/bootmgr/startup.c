@@ -19,7 +19,7 @@ static PCSTR BmStartupNames[] =
     "Debugging",
     "Debugging (isolated)",
 #ifdef REMOTE_ASSISTANCE
-    "Remote debugging"
+    "Remote assistance"
 #endif
 };
 
@@ -49,6 +49,21 @@ static const ULONG BmStartupProfiles[] =
 
 C_ASSERT(RTL_NUMBER_OF(BmStartupNames) == RTL_NUMBER_OF(BmStartupProfiles));
 C_ASSERT(RTL_NUMBER_OF(BmStartupDescriptions) == RTL_NUMBER_OF(BmStartupProfiles));
+
+PCSTR
+BmStartupName(
+    _In_ ULONG Profile)
+{
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(BmStartupProfiles); i++)
+    {
+        if (BmStartupProfiles[i] == Profile)
+            return BmStartupNames[i];
+    }
+
+    return NULL;
+}
 
 BOOLEAN
 BmEditBootOptions(
