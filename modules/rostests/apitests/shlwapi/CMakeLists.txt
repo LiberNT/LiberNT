@@ -8,6 +8,7 @@ list(APPEND SOURCE
     AssocQueryKey.c
     AssocQueryString.c
     CharUpperNoDBCS.cpp
+    StrCmpICA.c
     IShellFolderHelpers.cpp
     IsOS.c
     IsQSForward.cpp
