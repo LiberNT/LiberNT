@@ -2200,6 +2200,9 @@ static INT HEADER_StyleChanged(HEADER_INFO *infoPtr, WPARAM wStyleType,
     if (wStyleType != GWL_STYLE) return 0;
 
     infoPtr->dwStyle = lpss->styleNew;
+#ifdef __REACTOS__
+    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+#endif
 
     return 0;
 }

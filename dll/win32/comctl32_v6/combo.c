@@ -2005,6 +2005,13 @@ static LRESULT CALLBACK COMBO_WindowProc( HWND hwnd, UINT message, WPARAM wParam
     case WM_MEASUREITEM:
         return COMBO_ItemOp(lphc, message, lParam);
 
+#ifdef __REACTOS__
+    case WM_STYLECHANGED:
+        if (wParam == GWL_STYLE)
+            RedrawWindow( lphc->self, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW );
+        break;
+#endif
+
     case WM_ENABLE:
         if (lphc->wState & CBF_EDIT)
             EnableWindow( lphc->hWndEdit, (BOOL)wParam );
