@@ -56,6 +56,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbscmp.c
     ../crt/_mbccpy.c
     ../crt/_ismbcalpha.c
+    ../crt/_mbsninc.c
     ../crt/_mbsncmp.c
     ../crt/_mbsncoll_l.c
     ../crt/_mbsrchr.c

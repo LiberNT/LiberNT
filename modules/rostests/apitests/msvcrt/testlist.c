@@ -55,6 +55,7 @@ extern void func__mbscmp(void);
 extern void func__mbccpy(void);
 extern void func__ismbcalpha(void);
 extern void func__mbsnbcoll(void);
+extern void func__mbsninc(void);
 extern void func__mbsncmp(void);
 extern void func__mbsncoll_l(void);
 extern void func__mbsrchr(void);
@@ -209,6 +210,7 @@ const struct test winetest_testlist[] =
     { "_mbccpy", func__mbccpy },
     { "_ismbcalpha", func__ismbcalpha },
     { "_mbsnbcoll", func__mbsnbcoll },
+    { "_mbsninc", func__mbsninc },
     { "_mbsncmp", func__mbsncmp },
     { "_mbsncoll_l", func__mbsncoll_l },
     { "_mbsrchr", func__mbsrchr },

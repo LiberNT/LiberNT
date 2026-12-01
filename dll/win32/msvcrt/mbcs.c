@@ -776,28 +776,16 @@ unsigned char* CDECL _mbsinc(const unsigned char* str)
  */
 unsigned char* CDECL _mbsninc_l(const unsigned char* str, size_t num, _locale_t locale)
 {
+  pthreadmbcinfo mbcinfo;
+
   if(!str)
     return NULL;
 
-  while(num && *str)
-  {
-    str++;
-    num--;
-  }
-  return (unsigned char*)str;
-}
-
-/*********************************************************************
- *		_mbsninc(MSVCRT.@)
- */
-unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
-{
-  if(!str)
-    return NULL;
+  mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
 
   while (num > 0 && *str)
   {
-    if (_ismbblead(*str))
+    if (mbcinfo->ismbcodepage && _ismbblead_l(*str, locale))
     {
       if (!*(str+1))
          break;
@@ -808,6 +796,14 @@ unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
   }
 
   return (unsigned char*)str;
+}
+
+/*********************************************************************
+ *		_mbsninc(MSVCRT.@)
+ */
+unsigned char* CDECL _mbsninc(const unsigned char* str, size_t num)
+{
+  return _mbsninc_l(str, num, NULL);
 }
 
 /*********************************************************************
