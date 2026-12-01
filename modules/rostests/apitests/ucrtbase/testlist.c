@@ -5,6 +5,7 @@
 
 extern void func_C99Math(void);
 extern void func_cbrt(void);
+extern void func_iswblank(void);
 extern void func__finite(void);
 extern void func_fmod_special(void);
 extern void func__isnan(void);
@@ -68,6 +69,7 @@ const struct test winetest_testlist[] =
 {
     { "C99Math", func_C99Math },
     { "cbrt", func_cbrt },
+    { "iswblank", func_iswblank },
     { "_finite", func__finite },
     { "fmod_special", func_fmod_special },
     { "_isnan", func__isnan },

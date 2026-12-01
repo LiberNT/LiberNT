@@ -12,6 +12,7 @@ endif()
 list(APPEND SOURCE
     C99Math.c
     cbrt.c
+    iswblank.c
     ../crt/_finite.c
     fmod_special.c
     ../crt/_isnan.c
