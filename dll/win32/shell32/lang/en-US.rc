@@ -68,7 +68,7 @@ BEGIN
         MENUITEM "&Copy", IDM_COPY
         MENUITEM "Paste", IDM_INSERT //FIXME: accel is missing, check the comment in "context menus" comment-section on how to proceed
         MENUITEM SEPARATOR
-        MENUITEM "Create &Link", IDM_CREATELINK
+        MENUITEM "Create &shortcut", IDM_CREATELINK
         MENUITEM "&Delete", IDM_DELETE
         MENUITEM "&Rename", IDM_RENAME //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
         MENUITEM SEPARATOR
