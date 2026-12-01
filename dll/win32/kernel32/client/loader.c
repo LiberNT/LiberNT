@@ -507,6 +507,16 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
     ULONG DllCharacteristics = 0;
     PWSTR UnknownPath;
     BOOL FreeString = FALSE;
+    ULONG SearchFlags = dwFlags & (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                   LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                                   LOAD_LIBRARY_SEARCH_USER_DIRS |
+                                   LOAD_LIBRARY_SEARCH_SYSTEM32 |
+                                   LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
+                                   LOAD_WITH_ALTERED_SEARCH_PATH);
+
+    /* Windows 11 reads the altered search path as the DLL load directory once a search flag is given */
+    if ((SearchFlags & LOAD_WITH_ALTERED_SEARCH_PATH) && (SearchFlags & ~LOAD_WITH_ALTERED_SEARCH_PATH))
+        SearchFlags = (SearchFlags & ~LOAD_WITH_ALTERED_SEARCH_PATH) | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
 
     /* Check for any flags LdrLoadDll might be interested in */
     if (dwFlags & DONT_RESOLVE_DLL_REFERENCES)
@@ -553,15 +563,7 @@ LoadLibraryExW(LPCWSTR lpLibFileName,
         FreeString = TRUE;
     }
 
-    Status = LdrGetDllPath(DllName.Buffer,
-                           dwFlags & (LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
-                                      LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
-                                      LOAD_LIBRARY_SEARCH_USER_DIRS |
-                                      LOAD_LIBRARY_SEARCH_SYSTEM32 |
-                                      LOAD_LIBRARY_SEARCH_DEFAULT_DIRS |
-                                      LOAD_WITH_ALTERED_SEARCH_PATH),
-                           &SearchPath,
-                           &UnknownPath);
+    Status = LdrGetDllPath(DllName.Buffer, SearchFlags, &SearchPath, &UnknownPath);
     if (Status == STATUS_INVALID_PARAMETER)
     {
         /* Windows still returns a loaded module or a KnownDLL for a bare name */
