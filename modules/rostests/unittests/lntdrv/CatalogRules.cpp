@@ -247,6 +247,99 @@ static void CheckRanking()
     ok(updates[0].Title == L"NVIDIA - Display - 31.0.15.2892", "first update '%ls'\n", updates[0].Title.c_str());
 }
 
+static CatalogUpdate TruncatedUpdate(const wchar_t *title, const wchar_t *version, const wchar_t *date,
+                                     const wchar_t *first, const wchar_t *subsystemVendor)
+{
+    CatalogUpdate update;
+
+    update.Title = title;
+    update.Version = version;
+    update.LastUpdated = date;
+    update.Fit = 2;
+    update.Detailed = true;
+    update.HardwareIds.push_back(first);
+    while (update.HardwareIds.size() < 300)
+        update.HardwareIds.push_back(std::wstring(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_") + subsystemVendor +
+                                     NumberText(1000 + update.HardwareIds.size()));
+    return update;
+}
+
+static void CheckTruncatedCodec()
+{
+    std::vector<std::wstring> ids;
+    std::vector<CatalogUpdate> updates, ranked;
+
+    ids.push_back(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454");
+    ids.push_back(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256");
+    updates.push_back(TruncatedUpdate(L"Huawei Device Co., Ltd. - Extension - 27.0.4.28", L"27.0.4.28", L"8/19/2024",
+                                      L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_19E53221", L"19E5"));
+    updates.push_back(TruncatedUpdate(L"Realtek Semiconductor Corp. - MEDIA - 6.0.9876.1", L"6.0.9876.1",
+                                      L"8/18/2025", L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10431774",
+                                      L"1043"));
+    updates.push_back(TruncatedUpdate(L"Realtek Semiconductor Corp. MEDIA Driver Update (6.0.10029.1)", L"6.0.10029.1",
+                                      L"8/10/2026", L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251603",
+                                      L"1025"));
+
+    ok(TitleClass(updates[0].Title) == L"Extension", "class '%ls'\n", TitleClass(updates[0].Title).c_str());
+    ok(TitleClass(updates[1].Title) == L"MEDIA", "class '%ls'\n", TitleClass(updates[1].Title).c_str());
+    ok(TitleClass(updates[2].Title) == L"MEDIA", "class '%ls'\n", TitleClass(updates[2].Title).c_str());
+    ok(TitleClass(L"Microsoft driver update for Realtek Audio").empty(), "class of an untyped title\n");
+    ok(!OffersFunctionDriver(updates[0]), "an extension package was offered as the codec's driver\n");
+    ok(OffersFunctionDriver(updates[1]) && OffersFunctionDriver(updates[2]), "a MEDIA package was not offered\n");
+
+    ok(SubsystemVendor(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454") == L"1025", "INTELAUDIO vendor\n");
+    ok(SubsystemVendor(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_19E5321B") == L"19E5", "HDAUDIO vendor\n");
+    ok(SubsystemVendor(L"PCI\\VEN_10DE&DEV_1F14&SUBSYS_12B41462&REV_A1") == L"1462", "PCI vendor\n");
+    ok(SubsystemVendor(L"USB\\VID_0BDA&PID_8153&REV_3000").empty(), "USB vendor\n");
+    ok(SubsystemVendor(L"PCI\\VEN_10DE&DEV_1F14&SUBSYS_12B4").empty(), "short SUBSYS vendor\n");
+
+    for (CatalogUpdate &update : updates)
+    {
+        ok(SupportsHardwareIds(update, ids), "'%ls' was rejected\n", update.Title.c_str());
+        ok(HardwareIdMatch(update, ids) == 0, "'%ls' scored %d\n", update.Title.c_str(), HardwareIdMatch(update, ids));
+    }
+    ok(!SubsystemVendorMatch(updates[0], ids), "Huawei subsystems matched an Acer codec\n");
+    ok(!SubsystemVendorMatch(updates[1], ids), "Asus subsystems matched an Acer codec\n");
+    ok(SubsystemVendorMatch(updates[2], ids), "Acer subsystems did not match an Acer codec\n");
+
+    for (CatalogUpdate &update : updates)
+    {
+        if (!OffersFunctionDriver(update))
+            continue;
+        update.Match = HardwareIdMatch(update, ids);
+        update.SameVendor = SubsystemVendorMatch(update, ids);
+        ranked.push_back(update);
+    }
+    ok(ranked.size() == 2, "%u candidates\n", (unsigned)ranked.size());
+    ranked[0].LastUpdated = L"8/10/2026";
+    ranked[1].LastUpdated = L"3/2/2026";
+    RankUpdates(ranked);
+    ok(ranked[0].Version == L"6.0.10029.1", "first candidate %ls\n", ranked[0].Version.c_str());
+
+    updates[0].Match = updates[1].Match = updates[2].Match = 0;
+    RankUpdates(updates);
+    ok(updates[0].Version == L"6.0.10029.1", "first update %ls\n", updates[0].Version.c_str());
+}
+
+static void CheckRankingAcrossVendors()
+{
+    std::vector<CatalogUpdate> updates(2);
+
+    updates[0].Title = L"Huawei Device Co., Ltd. - Extension - 27.0.4.28";
+    updates[0].Version = L"27.0.4.28";
+    updates[0].LastUpdated = L"8/19/2024";
+    updates[1].Title = L"Realtek Semiconductor Corp. - MEDIA - 6.0.9876.1";
+    updates[1].Version = L"6.0.9876.1";
+    updates[1].LastUpdated = L"8/18/2025";
+    RankUpdates(updates);
+    ok(updates[0].Version == L"6.0.9876.1", "first update %ls\n", updates[0].Version.c_str());
+
+    updates[0].LastUpdated = updates[1].LastUpdated = L"8/18/2025";
+    updates[1].Version = L"6.0.9752.1";
+    RankUpdates(updates);
+    ok(updates[0].Version == L"6.0.9876.1", "first update on the same date %ls\n", updates[0].Version.c_str());
+}
+
 static void CheckRanges(ULONGLONG size, size_t expected)
 {
     std::vector<std::pair<ULONGLONG, ULONGLONG>> ranges = DownloadRanges(size);
@@ -331,6 +424,8 @@ START_TEST(CatalogRules)
     CheckSearchTerms();
     CheckSupported();
     CheckRanking();
+    CheckTruncatedCodec();
+    CheckRankingAcrossVendors();
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 26100, false, 0);
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 20348, true, 0);
     CheckProductFit(L"Windows XP", 26100, false, 0);

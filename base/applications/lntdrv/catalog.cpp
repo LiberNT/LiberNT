@@ -737,20 +737,82 @@ int HardwareIdMatch(const CatalogUpdate &update, const std::vector<std::wstring>
     return 0;
 }
 
-/* Best first: the closest hardware match, then the best fit for this Windows, the newest version, the latest date */
+std::wstring SubsystemVendor(const std::wstring &id)
+{
+    static const WCHAR Token[] = L"&SUBSYS_";
+    std::wstring upper = Upper(id);
+    size_t at = upper.find(Token);
+
+    if (at == std::wstring::npos || upper.size() < at + wcslen(Token) + 8)
+        return std::wstring();
+    at += wcslen(Token);
+    if (upper.compare(0, 4, L"PCI\\") == 0)
+        return upper.substr(at + 4, 4);
+    if (upper.compare(0, 8, L"HDAUDIO\\") == 0 || upper.compare(0, 11, L"INTELAUDIO\\") == 0)
+        return upper.substr(at, 4);
+    return std::wstring();
+}
+
+bool SubsystemVendorMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids)
+{
+    for (const std::wstring &id : ids)
+    {
+        std::wstring core = Upper(HardwareIdCore(id)), vendor = SubsystemVendor(id);
+
+        if (core.empty() || vendor.empty())
+            continue;
+        for (const std::wstring &listed : update.HardwareIds)
+        {
+            if (listed.size() > core.size() && listed.compare(0, core.size(), core) == 0 &&
+                listed[core.size()] == L'&' && SubsystemVendor(listed) == vendor)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::wstring TitleClass(const std::wstring &title)
+{
+    static const WCHAR Suffix[] = L" Driver Update (";
+    size_t end = title.rfind(L" - "), start;
+
+    if (end != std::wstring::npos && end > 0)
+    {
+        start = title.rfind(L" - ", end - 1);
+        return start == std::wstring::npos ? std::wstring() : title.substr(start + 3, end - start - 3);
+    }
+    end = title.rfind(Suffix);
+    if (end == std::wstring::npos || end == 0)
+        return std::wstring();
+    start = title.rfind(L' ', end - 1);
+    start = start == std::wstring::npos ? 0 : start + 1;
+    return title.substr(start, end - start);
+}
+
+bool OffersFunctionDriver(const CatalogUpdate &update)
+{
+    std::wstring type = TitleClass(update.Title);
+
+    return _wcsicmp(type.c_str(), L"Extension") != 0 && _wcsicmp(type.c_str(), L"SoftwareComponent") != 0;
+}
+
+/* Best first: the closest hardware match, then the best fit for this Windows, the latest date, the newest version */
 void RankUpdates(std::vector<CatalogUpdate> &updates)
 {
     std::stable_sort(updates.begin(), updates.end(), [](const CatalogUpdate &left, const CatalogUpdate &right) {
-        int order;
+        ULONG leftDate = DateKey(left.LastUpdated), rightDate = DateKey(right.LastUpdated);
 
         if (left.Match != right.Match)
             return left.Match > right.Match;
+        if (left.SameVendor != right.SameVendor)
+            return left.SameVendor;
         if (left.Fit != right.Fit)
             return left.Fit > right.Fit;
-        order = CompareVersions(left.Version, right.Version);
-        if (order)
-            return order > 0;
-        return DateKey(left.LastUpdated) > DateKey(right.LastUpdated);
+        if (leftDate != rightDate)
+            return leftDate > rightDate;
+        return CompareVersions(left.Version, right.Version) > 0;
     });
 }
 
@@ -1310,16 +1372,17 @@ DWORD Catalog::Advance(SearchPlan &plan)
         return error;
     for (const CatalogUpdate &update : fresh)
     {
-        if (!update.Detailed || !SupportsHardwareIds(update, plan.Ids))
+        if (!update.Detailed || !OffersFunctionDriver(update) || !SupportsHardwareIds(update, plan.Ids))
             continue;
         plan.Supported = true;
         if (ArchitectureMatches(update.Architecture))
         {
             plan.Updates.push_back(update);
             plan.Updates.back().Match = HardwareIdMatch(update, plan.Ids);
+            plan.Updates.back().SameVendor = SubsystemVendorMatch(update, plan.Ids);
             continue;
         }
-        if (plan.OtherModel.empty())
+        if (plan.OtherModel.empty() && HardwareIdMatch(update, plan.Ids) > 0)
             plan.OtherModel = update.Model;
         if (std::find(plan.Others.begin(), plan.Others.end(), update.Architecture) == plan.Others.end())
             plan.Others.push_back(update.Architecture);

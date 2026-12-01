@@ -37,6 +37,7 @@ struct CatalogUpdate
     std::wstring Query;
     int Fit = 1;
     int Match = 0;      /* HardwareIdMatch of the device it was found for */
+    bool SameVendor = false;
     bool Detailed = false;
 };
 
@@ -177,6 +178,10 @@ std::vector<std::wstring> CatalogNarrowerTerms(const std::wstring &term, const s
 std::vector<std::wstring> CatalogSearchTerms(const std::vector<std::wstring> &ids);
 bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 int HardwareIdMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
+std::wstring SubsystemVendor(const std::wstring &id);
+bool SubsystemVendorMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
+std::wstring TitleClass(const std::wstring &title);
+bool OffersFunctionDriver(const CatalogUpdate &update);
 void RankUpdates(std::vector<CatalogUpdate> &updates);
 std::vector<std::pair<ULONGLONG, ULONGLONG>> DownloadRanges(ULONGLONG size);
 ULONGLONG ThrottleDelay(ULONGLONG windowStart, ULONGLONG now);
