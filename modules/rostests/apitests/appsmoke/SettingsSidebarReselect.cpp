@@ -88,8 +88,8 @@ START_TEST(SettingsSidebarReselect)
         return;
     }
 
-    HINSTANCE opened = ShellExecuteW(NULL, L"open", L"ms-settings:personalization-background", NULL, NULL, SW_SHOWNORMAL);
-    ok(reinterpret_cast<INT_PTR>(opened) > 32, "Could not open Background settings\n");
+    HINSTANCE opened = ShellExecuteW(NULL, L"open", L"ms-settings:", NULL, NULL, SW_SHOWNORMAL);
+    ok(reinterpret_cast<INT_PTR>(opened) > 32, "Could not open Settings\n");
     if (reinterpret_cast<INT_PTR>(opened) <= 32)
         return;
 
@@ -129,21 +129,69 @@ START_TEST(SettingsSidebarReselect)
             ui = CoCreateInstance(__uuidof(CUIAutomation), NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation));
         }
 
-        bool ready = false;
+        DWORD_PTR home = 0;
+        bool homeReady = false;
         for (unsigned int attempt = 0; attempt < 24 && SUCCEEDED(ui); ++attempt)
         {
             if (libernt)
             {
-                caret = tree && breadcrumb ? ReadCaret(tree) : 0;
-                ready = caret && ReadLiberNTBackground(breadcrumb);
+                home = tree && breadcrumb ? ReadCaret(tree) : 0;
+                homeReady = home && !IsWindowVisible(breadcrumb);
             }
             else
-                ready = ReadWindowsPage(automation, window, &background, &landing) && background && !landing;
-            if (ready)
+                homeReady = ReadWindowsPage(automation, window, &background, &landing) && !background && !landing;
+            if (homeReady)
                 break;
             Sleep(500);
         }
-        ok(ready, "The expected Background page and selected category did not appear, UIA %#lx\n", ui);
+        ok(homeReady, "Settings did not show its starting page and sidebar, UIA %#lx\n", ui);
+
+        bool category = false;
+        if (homeReady)
+        {
+            trace("SETTINGS_HOME_READY\n");
+            fflush(stdout);
+            const ULONGLONG until = GetTickCount64() + 65000;
+            while (GetTickCount64() < until && IsWindow(window))
+            {
+                if (GetForegroundWindow() == window)
+                {
+                    if (libernt)
+                    {
+                        caret = ReadCaret(tree);
+                        category = caret && caret != home && !IsWindowVisible(breadcrumb);
+                    }
+                    else
+                        category = ReadWindowsPage(automation, window, &background, &landing) && !background && landing;
+                }
+                if (category)
+                    break;
+                Sleep(500);
+            }
+            ok(category, "The Personalization landing did not appear\n");
+        }
+
+        bool ready = false;
+        if (category)
+        {
+            trace("SETTINGS_CATEGORY_READY\n");
+            fflush(stdout);
+            const ULONGLONG until = GetTickCount64() + 65000;
+            while (GetTickCount64() < until && IsWindow(window))
+            {
+                if (GetForegroundWindow() == window)
+                {
+                    if (libernt)
+                        ready = ReadCaret(tree) == caret && ReadLiberNTBackground(breadcrumb);
+                    else
+                        ready = ReadWindowsPage(automation, window, &background, &landing) && background && !landing;
+                }
+                if (ready)
+                    break;
+                Sleep(500);
+            }
+            ok(ready, "Clicking Background did not open its page under Personalization\n");
+        }
 
         if (ready)
         {
