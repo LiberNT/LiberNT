@@ -142,6 +142,7 @@ list(APPEND SOURCE
     strncmp.c
     wcsftime.c
     ../crt/tan.c
+    _strxfrm_l.c
     strnlen.c
     round_mode.c
     difftime64.c
