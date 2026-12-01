@@ -57,6 +57,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     strtof_hex.c
     fdim.c
+    mbsrtowcs_s_bounded.c
     ../crt/system.c
     ilogb.c
     tanh_boundaries.c

@@ -51,6 +51,7 @@ extern void func_splitpath_s(void);
 extern void func_sqrt(void);
 extern void func_strtof_hex(void);
 extern void func_fdim(void);
+extern void func_mbsrtowcs_s_bounded(void);
 extern void func_system(void);
 extern void func_ilogb(void);
 extern void func_tanh_boundaries(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "sqrt", func_sqrt },
     { "strtof_hex", func_strtof_hex },
     { "fdim", func_fdim },
+    { "mbsrtowcs_s_bounded", func_mbsrtowcs_s_bounded },
     { "system", func_system },
     { "ilogb", func_ilogb },
     { "tanh_boundaries", func_tanh_boundaries },
