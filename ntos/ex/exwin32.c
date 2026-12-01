@@ -31,7 +31,7 @@ PKWIN32_SESSION_CALLOUT ExpWindowStationObjectClose = NULL;
 PKWIN32_SESSION_CALLOUT ExpWindowStationObjectDelete = NULL;
 PKWIN32_SESSION_CALLOUT ExpWindowStationObjectParse = NULL;
 
-BOOLEAN ExpWin32RetireSwitch = FALSE;
+BOOLEAN ExpWin32RetireSwitch = TRUE;
 
 GENERIC_MAPPING ExpWindowStationMapping =
 {
