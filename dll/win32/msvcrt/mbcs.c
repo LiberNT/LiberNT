@@ -1419,6 +1419,8 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
     if (mbcinfo->ismbcodepage)
     {
         unsigned int strc, cmpc;
+        if (!MSVCRT_CHECK_PMT(str && cmp))
+            return _NLSCMPERROR;
         while (len)
         {
             int clen;

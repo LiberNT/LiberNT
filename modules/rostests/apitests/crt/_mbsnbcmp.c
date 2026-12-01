@@ -38,6 +38,20 @@ CheckCompare(
     trace("%s-%u: %d/%d\n", Name, (unsigned int)Length, Result, ExpectedInsensitive);
 }
 
+static void
+CheckInvalidInsensitive(
+    _In_z_ const unsigned char *String,
+    _In_z_ const unsigned char *Compare,
+    _In_opt_ _locale_t Locale)
+{
+    int Result;
+
+    errno = 0;
+    Result = _mbsnbicmp_l(String, Compare, 1, Locale);
+    ok_int(Result, INT_MAX);
+    ok_int(errno, EINVAL);
+}
+
 START_TEST(_mbsnbcmp)
 {
     static const unsigned char AsciiA[] = "a";
@@ -70,14 +84,8 @@ START_TEST(_mbsnbcmp)
         (void)_mbsnbcmp_l(AsciiA, NULL, 1, NULL);
     EndSeh(STATUS_ACCESS_VIOLATION);
 
-    errno = 0;
-    Result = _mbsnbicmp_l(NULL, AsciiA, 1, NULL);
-    ok_int(Result, INT_MAX);
-    ok_int(errno, EINVAL);
-    errno = 0;
-    Result = _mbsnbicmp_l(AsciiA, NULL, 1, NULL);
-    ok_int(Result, INT_MAX);
-    ok_int(errno, EINVAL);
+    CheckInvalidInsensitive(NULL, AsciiA, NULL);
+    CheckInvalidInsensitive(AsciiA, NULL, NULL);
 
     CheckCompare("initial-a-b", AsciiA, AsciiB, 1, NULL, -1, -1);
     CheckCompare("initial-equal", AsciiA, AsciiA, 1, NULL, 0, 0);
@@ -93,6 +101,23 @@ START_TEST(_mbsnbcmp)
     ok(CLocale != NULL, "_create_locale failed\n");
     if (JapaneseLocale == NULL || CLocale == NULL)
         return;
+
+    errno = 0;
+    Result = _mbsnbcmp_l(NULL, AsciiA, 1, JapaneseLocale);
+    ok_int(Result, INT_MAX);
+    ok_int(errno, EINVAL);
+    errno = 0;
+    Result = _mbsnbcmp_l(AsciiA, NULL, 1, JapaneseLocale);
+    ok_int(Result, INT_MAX);
+    ok_int(errno, EINVAL);
+    CheckInvalidInsensitive(NULL, AsciiA, JapaneseLocale);
+    CheckInvalidInsensitive(AsciiA, NULL, JapaneseLocale);
+    StartSeh()
+        (void)_mbsnbcmp_l(NULL, AsciiA, 1, CLocale);
+    EndSeh(STATUS_ACCESS_VIOLATION);
+    StartSeh()
+        (void)_mbsnbcmp_l(AsciiA, NULL, 1, CLocale);
+    EndSeh(STATUS_ACCESS_VIOLATION);
 
     CheckCompare("explicit-c-lead", X, Y, 1, CLocale, 0, 0);
     CheckCompare("different-pair", X, Y, 1, JapaneseLocale, 0, 0);
