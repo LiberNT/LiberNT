@@ -190,6 +190,10 @@ DWORD WINAPI StrCmpCA(const char *str, const char *cmp)
 
 DWORD WINAPI StrCmpCW(const WCHAR *str, const WCHAR *cmp)
 {
+#ifdef __REACTOS__
+    if (str && cmp)
+        return wcscmp(str, cmp);
+#endif
     return lstrcmpW(str, cmp);
 }
 

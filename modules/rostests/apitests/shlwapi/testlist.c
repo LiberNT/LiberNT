@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AssocQueryKey(void);
+extern void func_StrCmpCW(void);
 extern void func_AssocQueryString(void);
 extern void func_CharUpperNoDBCS(void);
 extern void func_IShellFolderHelpers(void);
@@ -36,6 +37,7 @@ extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
     { "AssocQueryKey", func_AssocQueryKey },
+    { "StrCmpCW", func_StrCmpCW },
     { "AssocQueryString", func_AssocQueryString },
     { "CharUpperNoDBCS", func_CharUpperNoDBCS },
     { "IShellFolderHelpers", func_IShellFolderHelpers },
