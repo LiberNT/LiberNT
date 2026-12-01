@@ -99,6 +99,7 @@ extern void func_SHSetUnreadMailCountW(void);
 extern void func_StrRStr(void);
 extern void func_UsersFilesFolder(void);
 extern void func_DesktopRenameAvailability(void);
+extern void func_StartButtonExplorerMenu(void);
 extern void func_StartMenuPin(void);
 
 extern void func_Win81Ordinals(void);
@@ -123,6 +124,7 @@ const struct test winetest_testlist[] =
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
     { "WindowPropertyStore", func_WindowPropertyStore },
+    { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
     { "StartMenuPin", func_StartMenuPin },
     { "AddCommas", func_AddCommas },
     { "AssocCreateElement", func_AssocCreateElement },

@@ -10,6 +10,7 @@
 #include <shlwapi.h>
 #include <unknownbase.h>
 #include <shlguid_undoc.h>
+#include <uiautomationclient.h>
 
 #define test_S_OK(hres, message) ok(hres == S_OK, "%s (0x%lx instead of S_OK)\n",message, hResult);
 #define test_HRES(hres, hresExpected, message) ok(hres == hresExpected, "%s (0x%lx instead of 0x%lx)\n",message, hResult,hresExpected);
@@ -463,3 +464,140 @@ START_TEST(menu)
     test_CShellMenu_with_DeskBar(shellFolder, hmenu);
 }
 
+struct StartButtonMenuObservation
+{
+    DWORD shellProcess;
+    BOOL recognized;
+    UINT exploreAllUsers;
+};
+
+static void StripMenuMnemonic(WCHAR *caption)
+{
+    WCHAR *out = caption;
+    for (const WCHAR *in = caption; *in && *in != L'\t'; ++in)
+        if (*in != L'&')
+            *out++ = *in;
+    *out = 0;
+}
+
+static BOOL CALLBACK ReadStartButtonMenu(HWND window, LPARAM parameter)
+{
+    StartButtonMenuObservation *observation = reinterpret_cast<StartButtonMenuObservation *>(parameter);
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    WCHAR className[16];
+    if (process != observation->shellProcess || !IsWindowVisible(window) ||
+        !GetClassNameW(window, className, _countof(className)) || lstrcmpW(className, L"#32768"))
+        return TRUE;
+
+    DWORD_PTR result = 0;
+    if (!SendMessageTimeoutW(window, MN_GETHMENU, 0, 0, SMTO_ABORTIFHUNG, 250, &result) || !result)
+        return TRUE;
+
+    HMENU menu = reinterpret_cast<HMENU>(result);
+    BOOL hasFileExplorer = FALSE, hasOpenAllUsers = FALSE, hasRun = FALSE;
+    UINT exploreAllUsers = 0;
+    int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count; ++i)
+    {
+        WCHAR caption[128];
+        if (!GetMenuStringW(menu, i, caption, _countof(caption), MF_BYPOSITION))
+            continue;
+        StripMenuMnemonic(caption);
+        hasFileExplorer |= !lstrcmpiW(caption, L"File Explorer");
+        hasOpenAllUsers |= !lstrcmpiW(caption, L"Open All Users");
+        hasRun |= !lstrcmpiW(caption, L"Run");
+        if (!lstrcmpiW(caption, L"Explore All Users"))
+            ++exploreAllUsers;
+    }
+
+    if (!(hasOpenAllUsers || (hasFileExplorer && hasRun)))
+        return TRUE;
+    observation->recognized = TRUE;
+    observation->exploreAllUsers = exploreAllUsers;
+    return FALSE;
+}
+
+
+static BOOL ContainsAutomationName(IUIAutomation *automation, IUIAutomationElement *menu, PCWSTR name)
+{
+    VARIANT value = {};
+    V_VT(&value) = VT_BSTR;
+    V_BSTR(&value) = SysAllocString(name);
+    if (!V_BSTR(&value))
+        return FALSE;
+    CComPtr<IUIAutomationCondition> named;
+    HRESULT result = automation->CreatePropertyCondition(UIA_NamePropertyId, value, &named);
+    VariantClear(&value);
+    if (FAILED(result))
+        return FALSE;
+
+    CComPtr<IUIAutomationElement> match;
+    return SUCCEEDED(menu->FindFirst(TreeScope_Descendants, named, &match)) && match;
+}
+
+static BOOL ReadFocusedStartMenu(IUIAutomation *automation, StartButtonMenuObservation *observation)
+{
+    CComPtr<IUIAutomationElement> element;
+    CComPtr<IUIAutomationTreeWalker> walker;
+    if (FAILED(automation->GetFocusedElement(&element)) ||
+        FAILED(automation->get_ControlViewWalker(&walker)) || !walker)
+        return FALSE;
+
+    for (UINT depth = 0; element && depth < 4; ++depth)
+    {
+        int type;
+        if (SUCCEEDED(element->get_CurrentControlType(&type)) && type == UIA_MenuControlTypeId &&
+            ContainsAutomationName(automation, element, L"File Explorer") &&
+            ContainsAutomationName(automation, element, L"Run"))
+        {
+            observation->recognized = TRUE;
+            observation->exploreAllUsers = ContainsAutomationName(automation, element, L"Explore All Users");
+            return TRUE;
+        }
+        CComPtr<IUIAutomationElement> parent;
+        walker->GetParentElement(element, &parent);
+        element = parent;
+    }
+    return FALSE;
+}
+
+START_TEST(StartButtonExplorerMenu)
+{
+    if (!winetest_interactive || PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    {
+        skip("Run on an isolated English desktop with the Start button context menu available\n");
+        return;
+    }
+
+    StartButtonMenuObservation observation = {};
+    HWND shell = GetShellWindow();
+    if (shell)
+        GetWindowThreadProcessId(shell, &observation.shellProcess);
+    ok(observation.shellProcess != 0, "Expected a desktop shell process\n");
+    if (!observation.shellProcess)
+        return;
+
+    trace("Open the Start button's context menu. Leave it visible until this test finishes.\n");
+    fflush(stdout);
+    HRESULT initialization = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    CComPtr<IUIAutomation> automation;
+    if (SUCCEEDED(initialization))
+        CoCreateInstance(__uuidof(CUIAutomation), NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&automation));
+    ULONGLONG started = GetTickCount64();
+    do
+    {
+        EnumWindows(ReadStartButtonMenu, reinterpret_cast<LPARAM>(&observation));
+        if (observation.recognized || (automation && ReadFocusedStartMenu(automation, &observation)))
+            break;
+        Sleep(60);
+    } while (GetTickCount64() - started < 120000);
+
+    automation.Release();
+    if (SUCCEEDED(initialization))
+        CoUninitialize();
+
+    ok(observation.recognized, "Did not observe the shell's Start button context menu\n");
+    if (observation.recognized)
+        ok(observation.exploreAllUsers == 0, "Explore All Users appears %u time(s)\n", observation.exploreAllUsers);
+}
