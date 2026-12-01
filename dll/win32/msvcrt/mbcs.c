@@ -2911,60 +2911,130 @@ unsigned char* CDECL _mbsnbcat(unsigned char *dst, const unsigned char *src, siz
     return _mbsnbcat_l(dst, src, len, NULL);
 }
 
+static BOOL mbsnbcat_orphan_lead_before(const unsigned char *start,
+        const unsigned char *boundary, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < boundary)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == boundary)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
 /*********************************************************************
  *		_mbsnbcat_s_l(MSVCRT.@)
  */
 int CDECL _mbsnbcat_s_l(unsigned char *dst, size_t size, const unsigned char *src, size_t len, _locale_t locale)
 {
-    unsigned char *ptr = dst;
-    size_t i;
-    pthreadmbcinfo mbcinfo;
+    unsigned char *p;
+    size_t available;
+    BOOL invalid_mbc = FALSE;
 
-    if (!dst && !size && !len)
+    if (len == 0 && dst == NULL && size == 0)
         return 0;
 
-    if (!MSVCRT_CHECK_PMT(dst && size && src))
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if (len != 0 && !MSVCRT_CHECK_PMT(src != NULL))
     {
-        if (dst && size)
-            *dst = '\0';
+        *dst = '\0';
         return EINVAL;
     }
 
-    /* Find the null terminator of the destination buffer. */
-    while (size && *ptr)
-        size--, ptr++;
+    p = dst;
+    available = size;
+    while (available > 0 && *p != 0)
+    {
+        p++;
+        available--;
+    }
 
-    if (!size)
+    if (available == 0)
     {
         *dst = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
 
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
+    if (!locale || !locale->mbcinfo->ismbcodepage)
+        return strncat_s((char *)dst, size, (const char *)src, len);
 
-    /* If necessary, check that the character preceding the null terminator is
-     * a lead byte and move the pointer back by one for later overwrite. */
-    if (ptr != dst && mbcinfo->ismbcodepage && _ismbblead_l(*(ptr - 1), locale))
-        size++, ptr--;
-
-    for (i = 0; *src && i < len; i++)
+    if (p != dst && mbsnbcat_orphan_lead_before(dst, p, locale))
     {
-        *ptr++ = *src++;
-        size--;
-
-        if (!size)
-        {
-            *dst = '\0';
-            *_errno() = ERANGE;
-            return ERANGE;
-        }
+        p--;
+        *p = '\0';
+        available++;
+        invalid_mbc = TRUE;
     }
 
-    *ptr = '\0';
+    if (len == _TRUNCATE)
+    {
+        while ((*p++ = *src++) != 0 && --available > 0)
+        {
+        }
+    }
+    else
+    {
+        while (len > 0 && (*p++ = *src++) != 0 && --available > 0)
+        {
+            len--;
+        }
+        if (len == 0)
+            *p++ = '\0';
+    }
+
+    if (available == 0)
+    {
+        if (len != _TRUNCATE && (*src == 0 || len == 1) &&
+                mbsnbcat_orphan_lead_before(dst, p, locale))
+        {
+            p[-1] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        if (len == _TRUNCATE)
+        {
+            if (invalid_mbc)
+                *_errno() = EILSEQ;
+
+            if (size > 1 && mbsnbcat_orphan_lead_before(dst, dst + size - 1, locale))
+            {
+                dst[size - 2] = '\0';
+                return STRUNCATE;
+            }
+
+            dst[size - 1] = '\0';
+            return STRUNCATE;
+        }
+
+        *dst = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    if (available < size && mbsnbcat_orphan_lead_before(dst, p - 1, locale))
+    {
+        p[-2] = '\0';
+        invalid_mbc = TRUE;
+    }
+
+    if (invalid_mbc)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
     return 0;
 }
 
