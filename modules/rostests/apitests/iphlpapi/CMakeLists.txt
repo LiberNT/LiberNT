@@ -17,6 +17,7 @@ list(APPEND SOURCE
     icmp6_echo.c
     InitializeIpInterfaceEntry.c
     NotifyIpInterfaceChange.c
+    PacketFilter.c
     SendARP.c
     TcpTableAccepted.c
     UnicastIpAddressChange.c

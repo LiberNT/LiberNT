@@ -24,6 +24,7 @@ extern void func_TcpTableAccepted(void);
 extern void func_UnicastIpAddressChange(void);
 extern void func_UnicastIpAddressTimeChange(void);
 
+extern void func_PacketFilter(void);
 const struct test winetest_testlist[] =
 {
     { "GetExtendedTcpTable",        func_GetExtendedTcpTable },
@@ -48,5 +49,6 @@ const struct test winetest_testlist[] =
     { "UnicastIpAddressChange",     func_UnicastIpAddressChange },
     { "UnicastIpAddressTimeChange", func_UnicastIpAddressTimeChange },
 
+    { "PacketFilter", func_PacketFilter },
     { 0, 0 }
 };
