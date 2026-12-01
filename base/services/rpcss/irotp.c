@@ -69,7 +69,7 @@ static inline void rot_entry_release(struct rot_entry *rot_entry)
     }
 }
 
-static DWORD irot_client_session(IrotHandle h)
+DWORD irot_client_session(IrotHandle h)
 {
     DWORD session = ~0u, length = 0;
     HANDLE token;

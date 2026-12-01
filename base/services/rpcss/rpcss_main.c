@@ -52,6 +52,8 @@ struct registered_class
     unsigned int single_use : 1;
 #ifdef __REACTOS__
     HANDLE process;
+    DWORD session;
+    BOOL any_session;
 #endif
 };
 
@@ -60,6 +62,8 @@ static struct list registered_classes = LIST_INIT(registered_classes);
 
 #ifdef __REACTOS__
 static void scm_prune_dead_classes(void);
+static BOOL scm_class_spans_sessions(handle_t h, const GUID *clsid, ULONG pid);
+DWORD irot_client_session(handle_t h);
 
 struct scm_exit_wait
 {
@@ -122,14 +126,19 @@ HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned i
     memcpy(&entry->object->abData, object->abData, object->ulCntData);
     *cookie = entry->cookie = InterlockedIncrement(&next_cookie);
 #ifdef __REACTOS__
+    entry->session = irot_client_session(h);
     {
         ULONG pid;
 
-        /* RpcSs runs as Network Service, so open the server process with its own token */
-        if (I_RpcBindingInqLocalClientPID(h, &pid) == RPC_S_OK && RpcImpersonateClient(h) == RPC_S_OK)
+        if (I_RpcBindingInqLocalClientPID(h, &pid) == RPC_S_OK)
         {
-            entry->process = OpenProcess(SYNCHRONIZE, FALSE, pid);
-            RpcRevertToSelf();
+            entry->any_session = scm_class_spans_sessions(h, clsid, pid);
+            /* RpcSs runs as Network Service, so open the server process with its own token */
+            if (RpcImpersonateClient(h) == RPC_S_OK)
+            {
+                entry->process = OpenProcess(SYNCHRONIZE, FALSE, pid);
+                RpcRevertToSelf();
+            }
         }
     }
 #endif
@@ -192,6 +201,9 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
         PMInterfacePointer *object)
 {
     struct registered_class *cur;
+#ifdef __REACTOS__
+    DWORD session = irot_client_session(h);
+#endif
 
     *object = NULL;
 
@@ -203,6 +215,9 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
 
     LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
     {
+#ifdef __REACTOS__
+        if (!cur->any_session && (session == ~0u || cur->session != session)) continue;
+#endif
         if (!memcmp(clsid, &cur->clsid, sizeof(*clsid)))
         {
             *object = MIDL_user_allocate(FIELD_OFFSET(MInterfacePointer, abData[cur->object->ulCntData]));
@@ -253,6 +268,97 @@ static HKEY open_appid_key(const GUID *clsid, REGSAM view)
     }
     RegCloseKey(key);
     return result;
+}
+
+static BOOL scm_query_appid_string(HKEY key, const WCHAR *name, WCHAR *value, DWORD count)
+{
+    DWORD type, size = (count - 1) * sizeof(WCHAR);
+
+    if (RegQueryValueExW(key, name, NULL, &type, (BYTE *)value, &size) || type != REG_SZ || !size)
+        return FALSE;
+    value[size / sizeof(WCHAR)] = 0;
+    return value[0] != 0;
+}
+
+static BOOL scm_is_service_process(const WCHAR *service, ULONG pid)
+{
+    SERVICE_STATUS_PROCESS status;
+    SC_HANDLE manager, handle;
+    DWORD size;
+    BOOL match = FALSE;
+
+    if (!(manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT)))
+        return FALSE;
+    if ((handle = OpenServiceW(manager, service, SERVICE_QUERY_STATUS)))
+    {
+        match = QueryServiceStatusEx(handle, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &size) &&
+                status.dwProcessId && status.dwProcessId == pid;
+        CloseServiceHandle(handle);
+    }
+    CloseServiceHandle(manager);
+    return match;
+}
+
+static BOOL scm_client_is_account(handle_t h, const WCHAR *account)
+{
+    union
+    {
+        SID sid;
+        BYTE buffer[SECURITY_MAX_SID_SIZE];
+    } sid;
+    union
+    {
+        TOKEN_USER user;
+        BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    } user;
+    WCHAR domain[256];
+    DWORD sid_size = sizeof(sid), domain_size = ARRAY_SIZE(domain), length;
+    SID_NAME_USE use;
+    HANDLE token;
+    BOOL match = FALSE;
+
+    if (!LookupAccountNameW(NULL, account, &sid.sid, &sid_size, domain, &domain_size, &use))
+        return FALSE;
+    if (RpcImpersonateClient(h) != RPC_S_OK)
+        return FALSE;
+    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token))
+    {
+        match = GetTokenInformation(token, TokenUser, &user, sizeof(user), &length) &&
+                EqualSid(user.user.User.Sid, &sid.sid);
+        CloseHandle(token);
+    }
+    RpcRevertToSelf();
+    return match;
+}
+
+static BOOL scm_class_spans_sessions(handle_t h, const GUID *clsid, ULONG pid)
+{
+    static const REGSAM views[] = { 0, KEY_WOW64_32KEY };
+    WCHAR value[257];
+    BOOL service = FALSE, spans = FALSE;
+    HKEY key;
+    DWORD i;
+
+    for (i = 0; i < ARRAY_SIZE(views) && !spans; i++)
+    {
+        if (!(key = open_appid_key(clsid, views[i])))
+            continue;
+        if (scm_query_appid_string(key, L"LocalService", value, ARRAY_SIZE(value)))
+        {
+            service = TRUE;
+            spans = scm_is_service_process(value, pid);
+        }
+        RegCloseKey(key);
+    }
+    for (i = 0; i < ARRAY_SIZE(views) && !service && !spans; i++)
+    {
+        if (!(key = open_appid_key(clsid, views[i])))
+            continue;
+        if (scm_query_appid_string(key, L"RunAs", value, ARRAY_SIZE(value)) && _wcsicmp(value, L"Interactive User"))
+            spans = scm_client_is_account(h, value);
+        RegCloseKey(key);
+    }
+    return spans;
 }
 
 HRESULT __cdecl irpcss_start_local_service(handle_t h, const GUID *clsid)

@@ -24,6 +24,8 @@
 #include <d3dkmthk.h>
 #include <drivers/directx/rdpvdd.h>
 #include "display_report.h"
+#include "class_report.h"
+#include <winsvc.h>
 
 #define CHILD_REPORT L"\\Temp\\session_child.txt"
 
@@ -1926,4 +1928,307 @@ stop:
     NtClose(port);
 done:
     SwDeviceClose(adapter);
+}
+
+static BOOL ReadClassReport(PCWSTR path, DWORD pid, CLASS_CHILD_REPORT *report)
+{
+    HANDLE file;
+    DWORD read;
+    BOOL success;
+
+    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return FALSE;
+    success = ReadFile(file, report, sizeof(*report), &read, NULL);
+    CloseHandle(file);
+    return success && read == sizeof(*report) && report->ProcessId == pid && report->Sequence > 0;
+}
+
+static BOOL WaitForClassReport(PCWSTR path, DWORD pid, CLASS_CHILD_REPORT *report)
+{
+    DWORD wait;
+
+    for (wait = 0; wait < 600; ++wait)
+    {
+        if (ReadClassReport(path, pid, report)) return TRUE;
+        Sleep(100);
+    }
+    return FALSE;
+}
+
+static HANDLE StartClassChild(PCWSTR mode, WCHAR reportPath[MAX_PATH], DWORD *pid)
+{
+    WCHAR path[MAX_PATH], command[2 * MAX_PATH], nonce[SESSION_REPORT_NONCE_LENGTH + 1], *name;
+    STARTUPINFOW startup = { sizeof(startup) };
+    PROCESS_INFORMATION process;
+    ULONG random[4];
+    DWORD length;
+
+    length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    if (!length || length >= ARRAYSIZE(path) || !(name = wcsrchr(path, L'\\')) ||
+        ARRAYSIZE(path) - (name + 1 - path) <= wcslen(L"session_comchild.exe"))
+        return NULL;
+    lstrcpyW(name + 1, L"session_comchild.exe");
+    if (!RtlGenRandom(random, sizeof(random))) return NULL;
+    _snwprintf(nonce, ARRAYSIZE(nonce), L"%08lx%08lx%08lx%08lx", random[0], random[1], random[2], random[3]);
+    if (!ChildReportPath(reportPath, nonce)) return NULL;
+    _snwprintf(command, ARRAYSIZE(command), L"\"%ls\" %ls %ls", path, nonce, mode);
+    if (!CreateProcessW(path, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &process)) return NULL;
+    CloseHandle(process.hThread);
+    *pid = process.dwProcessId;
+    return process.hProcess;
+}
+
+static void FormatGuid(const GUID *guid, WCHAR text[39])
+{
+    _snwprintf(text, 39, L"{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", guid->Data1, guid->Data2,
+               guid->Data3, guid->Data4[0], guid->Data4[1], guid->Data4[2], guid->Data4[3], guid->Data4[4],
+               guid->Data4[5], guid->Data4[6], guid->Data4[7]);
+}
+
+static const struct
+{
+    const CLSID *Clsid;
+    const GUID *AppId;
+    PCWSTR Name;
+    PCWSTR Value;
+} ClassConfigs[] =
+{
+    { &CLSID_ServiceClass, &APPID_ServiceClass, L"LocalService", CLASS_SERVICE_NAME },
+    { &CLSID_InteractiveClass, &APPID_InteractiveClass, L"RunAs", L"Interactive User" },
+    { &CLSID_SystemClass, &APPID_SystemClass, L"RunAs", L"NT AUTHORITY\\SYSTEM" },
+};
+
+static void ClassKeyPaths(ULONG index, WCHAR clsidKey[MAX_PATH], WCHAR appidKey[MAX_PATH], WCHAR appid[39])
+{
+    WCHAR clsid[39];
+
+    FormatGuid(ClassConfigs[index].Clsid, clsid);
+    FormatGuid(ClassConfigs[index].AppId, appid);
+    _snwprintf(clsidKey, MAX_PATH, L"Software\\Classes\\CLSID\\%ls", clsid);
+    _snwprintf(appidKey, MAX_PATH, L"Software\\Classes\\AppID\\%ls", appid);
+}
+
+static BOOL SetClassValue(PCWSTR keyPath, PCWSTR name, PCWSTR value)
+{
+    HKEY key;
+    LONG error;
+
+    error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, keyPath, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
+    if (error == ERROR_SUCCESS)
+    {
+        error = RegSetValueExW(key, name, 0, REG_SZ, (const BYTE *)value, (DWORD)((wcslen(value) + 1) * sizeof(WCHAR)));
+        RegCloseKey(key);
+    }
+    ok(error == ERROR_SUCCESS, "could not set %ls in %ls: %ld\n", name, keyPath, error);
+    return error == ERROR_SUCCESS;
+}
+
+static BOOL StopClassService(BOOL remove)
+{
+    SERVICE_STATUS status;
+    SC_HANDLE manager, service;
+    DWORD wait;
+    BOOL stopped = FALSE;
+
+    if ((manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT)))
+    {
+        if ((service = OpenServiceW(manager, CLASS_SERVICE_NAME, SERVICE_STOP | SERVICE_QUERY_STATUS | DELETE)))
+        {
+            ControlService(service, SERVICE_CONTROL_STOP, &status);
+            for (wait = 0; wait < 100 && QueryServiceStatus(service, &status) && status.dwCurrentState != SERVICE_STOPPED;
+                 wait++)
+                Sleep(100);
+            stopped = QueryServiceStatus(service, &status) && status.dwCurrentState == SERVICE_STOPPED;
+            if (remove) DeleteService(service);
+            CloseServiceHandle(service);
+        }
+        CloseServiceHandle(manager);
+    }
+    return stopped;
+}
+
+static void RemoveClassService(void)
+{
+    WCHAR clsidKey[MAX_PATH], appidKey[MAX_PATH], appid[39];
+
+    ULONG index;
+
+    StopClassService(TRUE);
+    for (index = 0; index < ARRAYSIZE(ClassConfigs); index++)
+    {
+        ClassKeyPaths(index, clsidKey, appidKey, appid);
+        RegDeleteTreeW(HKEY_LOCAL_MACHINE, clsidKey);
+        RegDeleteTreeW(HKEY_LOCAL_MACHINE, appidKey);
+    }
+}
+
+static BOOL InstallClassService(void)
+{
+    WCHAR path[MAX_PATH], command[MAX_PATH + 16], clsidKey[MAX_PATH], appidKey[MAX_PATH], appid[39], *name;
+    SC_HANDLE manager, service = NULL;
+    DWORD length;
+    ULONG index;
+
+    RemoveClassService();
+    length = GetModuleFileNameW(NULL, path, ARRAYSIZE(path));
+    if (!length || length >= ARRAYSIZE(path) || !(name = wcsrchr(path, L'\\')) ||
+        ARRAYSIZE(path) - (name + 1 - path) <= wcslen(L"session_comchild.exe"))
+        return FALSE;
+    lstrcpyW(name + 1, L"session_comchild.exe");
+    _snwprintf(command, ARRAYSIZE(command), L"\"%ls\" service", path);
+    if ((manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CREATE_SERVICE)))
+    {
+        service = CreateServiceW(manager, CLASS_SERVICE_NAME, CLASS_SERVICE_NAME, SERVICE_QUERY_STATUS,
+                                 SERVICE_WIN32_OWN_PROCESS, SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE, command, NULL,
+                                 NULL, NULL, NULL, NULL);
+        ok(service != NULL, "could not create the class service: %lu\n", GetLastError());
+        if (service) CloseServiceHandle(service);
+        CloseServiceHandle(manager);
+    }
+    else
+        ok(0, "could not open the service manager: %lu\n", GetLastError());
+    if (!service) return FALSE;
+    for (index = 0; index < ARRAYSIZE(ClassConfigs); index++)
+    {
+        ClassKeyPaths(index, clsidKey, appidKey, appid);
+        if (!SetClassValue(clsidKey, L"AppID", appid) ||
+            !SetClassValue(appidKey, ClassConfigs[index].Name, ClassConfigs[index].Value))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static void CheckServiceLookup(const CLASS_CHILD_REPORT *report, PCWSTR where)
+{
+    ok(report->Service.Get == S_OK && report->Service.Create == S_OK,
+       "the configured local service class looked up %ls returned 0x%08lx, its instance 0x%08lx\n", where,
+       report->Service.Get, report->Service.Create);
+    if (report->Service.Get == S_OK && report->Service.Create == S_OK)
+        ok(report->Service.ServerSession == 0, "the configured local service class looked up %ls was served by "
+           "process %lu in session %lu\n", where, report->Service.ServerPid, report->Service.ServerSession);
+    ok(report->ServiceRunning.Get == S_OK && report->ServiceRunning.Create == S_OK &&
+       report->ServiceRunning.ServerPid == report->Service.ServerPid && report->ServiceRunning.ServerSession == 0,
+       "the running local service looked up again %ls returned 0x%08lx, served by process %lu in session %lu, first by "
+       "%lu\n", where, report->ServiceRunning.Get, report->ServiceRunning.ServerPid,
+       report->ServiceRunning.ServerSession, report->Service.ServerPid);
+}
+
+static void CheckSystemLookup(const CLASS_CHILD_REPORT *report, PCWSTR where)
+{
+    ok(report->System.Get == S_OK && report->System.Create == S_OK && report->System.ServerSession == 0 &&
+       report->System.ServerPid == report->Service.ServerPid,
+       "a class run as SYSTEM looked up %ls from the running service returned 0x%08lx, served by process %lu in "
+       "session %lu, the service is %lu\n", where, report->System.Get, report->System.ServerPid,
+       report->System.ServerSession, report->Service.ServerPid);
+}
+
+START_TEST(ClassSession)
+{
+    STARTED_SESSION session = { MAXULONG };
+    CLASS_CHILD_REPORT registered, same, other, decoyed;
+    WCHAR registeredPath[MAX_PATH], samePath[MAX_PATH], decoyPath[MAX_PATH];
+    HANDLE registrant, client, decoy = NULL, port = NULL;
+    HSWDEVICE adapter;
+    DWORD ownSession = 0, registrantPid = 0, clientPid = 0, decoyPid = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    if (!InstallClassService()) goto done;
+    registrant = StartClassChild(L"reg", registeredPath, &registrantPid);
+    ok(registrant != NULL, "could not start the registering child: %lu\n", GetLastError());
+    if (!registrant) goto done;
+    if (!WaitForClassReport(registeredPath, registrantPid, &registered))
+    {
+        ok(0, "the registering child wrote no report\n");
+        goto registered;
+    }
+    ok(registered.Register == S_OK && registered.SessionId == ownSession,
+       "the class registration in session %lu returned 0x%08lx\n", registered.SessionId, registered.Register);
+    if (registered.Register != S_OK) goto registered;
+
+    client = StartClassChild(L"get", samePath, &clientPid);
+    ok(client != NULL, "could not start the same-session client: %lu\n", GetLastError());
+    if (client)
+    {
+        if (WaitForClassReport(samePath, clientPid, &same))
+        {
+            ok(same.Session.Get == S_OK && same.Session.Create == S_OK,
+               "a client in the registering session %lu got 0x%08lx, its instance 0x%08lx\n", same.SessionId,
+               same.Session.Get, same.Session.Create);
+            ok(same.Session.ServerPid == registrantPid && same.Session.ServerSession == ownSession,
+               "a client in session %lu was served by process %lu in session %lu, the registrant is %lu\n",
+               same.SessionId, same.Session.ServerPid, same.Session.ServerSession, registrantPid);
+            ok(same.Interactive.Get == S_OK && same.Interactive.Create == S_OK &&
+               same.Interactive.ServerPid == registrantPid && same.Interactive.ServerSession == ownSession,
+               "an interactive user class looked up in its registering session %lu got 0x%08lx, served by process %lu "
+               "in session %lu, the registrant is %lu\n", same.SessionId, same.Interactive.Get,
+               same.Interactive.ServerPid, same.Interactive.ServerSession, registrantPid);
+            CheckServiceLookup(&same, L"from the registering session");
+            CheckSystemLookup(&same, L"from the registering session");
+        }
+        else
+            ok(0, "the same-session client wrote no report\n");
+        WaitForSingleObject(client, 10000);
+        CloseHandle(client);
+        DeleteFileW(samePath);
+    }
+
+    ok(StopClassService(FALSE), "the class service did not stop\n");
+    decoy = StartClassChild(L"decoy", decoyPath, &decoyPid);
+    ok(decoy != NULL, "could not start the decoy registrant: %lu\n", GetLastError());
+    if (!decoy) goto registered;
+    if (!WaitForClassReport(decoyPath, decoyPid, &decoyed) || decoyed.Register != S_OK)
+    {
+        ok(0, "an ordinary process could not register the service class in session %lu\n", ownSession);
+        goto registered;
+    }
+
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession");
+    if (!adapter) goto registered;
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        if (StartExtraSessionImage(port, ownSession, &session, L"session_comchild.exe"))
+        {
+            if (WaitForClassReport(session.ReportPath, session.ChildPid, &other))
+            {
+                ok(other.SessionId == session.Id, "the client reported session %lu, started in %lu\n", other.SessionId,
+                   session.Id);
+                ok(other.Session.Get == REGDB_E_CLASSNOTREG,
+                   "a client in session %lu got 0x%08lx for a class registered only in session %lu, served by process "
+                   "%lu in session %lu\n", other.SessionId, other.Session.Get, ownSession, other.Session.ServerPid,
+                   other.Session.ServerSession);
+                CheckServiceLookup(&other, L"from another session");
+                ok(other.Interactive.Get == REGDB_E_CLASSNOTREG,
+                   "a client in session %lu got 0x%08lx for an interactive user class registered only in session %lu, "
+                   "served by process %lu in session %lu\n", other.SessionId, other.Interactive.Get, ownSession,
+                   other.Interactive.ServerPid, other.Interactive.ServerSession);
+                CheckSystemLookup(&other, L"from another session");
+                ok(other.Service.ServerPid != decoyPid,
+                   "a client in session %lu reached the ordinary registration of the service class in session %lu\n",
+                   other.SessionId, ownSession);
+            }
+            else
+                ok(0, "the client in session %lu wrote no report\n", session.Id);
+        }
+        StopExtraSession(port, &session);
+        NtClose(port);
+    }
+    SwDeviceClose(adapter);
+
+registered:
+    if (decoy)
+    {
+        TerminateProcess(decoy, 0);
+        WaitForSingleObject(decoy, 10000);
+        CloseHandle(decoy);
+        DeleteFileW(decoyPath);
+    }
+    TerminateProcess(registrant, 0);
+    WaitForSingleObject(registrant, 10000);
+    CloseHandle(registrant);
+    DeleteFileW(registeredPath);
+done:
+    RemoveClassService();
 }
