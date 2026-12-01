@@ -5043,7 +5043,16 @@ static LRESULT CALLBACK EDIT_WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
     case WM_SIZE:
         EDIT_WM_Size(es, (UINT)wParam);
+#ifdef __REACTOS__
+        result = 1;
+#endif
         break;
+
+#ifdef __REACTOS__
+    case WM_DESTROY:
+        result = 1;
+        break;
+#endif
 
     case WM_STYLECHANGED:
         result = EDIT_WM_StyleChanged(es, wParam, (const STYLESTRUCT *)lParam);
