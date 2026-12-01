@@ -107,6 +107,7 @@ list(APPEND SOURCE
     splitpath_s.c
     wcstombs_s.c
     ../crt/sqrt.c
+    _mbtowc_l.c
     asctime_s.c
     strtof_hex.c
     wcstoull_range.c
