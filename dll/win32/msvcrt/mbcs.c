@@ -2237,8 +2237,20 @@ int CDECL _ismbcalnum(unsigned int ch)
  */
 int CDECL _ismbcspace_l(unsigned int ch, _locale_t locale)
 {
-    if (ch <= 0x7f) return MSVCRT__ctype[ch + 1] & _SPACE;
-    return _iswspace_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (ch <= 0xff)
+        return _isctype_l(ch, _SPACE, locale);
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return 0;
+
+    return _iswspace_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************

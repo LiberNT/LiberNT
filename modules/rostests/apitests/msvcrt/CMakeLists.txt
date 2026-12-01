@@ -35,6 +35,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ismbcdigit.c
     ../crt/_ismbcalnum.c
     ../crt/_ismbclower.c
+    ../crt/_ismbcspace.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsnbset.c
     ../crt/_mbsnbcpy.c
