@@ -522,6 +522,103 @@ EtwpProcessRealTime(PETWP_TRACE Trace)
     return Error;
 }
 
+static VOID
+EtwpFormatEmptyPartition(PWSTR Text)
+{
+    static const WCHAR Empty[] = L"00000000-0000-0000-0000-000000000000";
+
+    RtlCopyMemory(Text, Empty, sizeof(Empty));
+}
+
+ULONG
+WINAPI
+QueryTraceProcessingHandle(IN PROCESSTRACE_HANDLE ProcessingHandle,
+                           IN ETW_PROCESS_HANDLE_INFO_TYPE InformationClass,
+                           IN PVOID InBuffer OPTIONAL,
+                           IN ULONG InBufferSize,
+                           OUT PVOID OutBuffer OPTIONAL,
+                           IN ULONG OutBufferSize,
+                           IN OUT PULONG ReturnLength)
+{
+    static const ULONG PartitionTextSize = sizeof(L"00000000-0000-0000-0000-000000000000");
+    PETW_TRACE_PARTITION_INFORMATION_V2 PartitionV2;
+    PETWP_TRACE Trace;
+    ULONG Error = ERROR_SUCCESS;
+    ULONG Size = 0;
+
+    UNREFERENCED_PARAMETER(InBuffer);
+    UNREFERENCED_PARAMETER(InBufferSize);
+
+    if (!ReturnLength)
+        return ERROR_INVALID_PARAMETER;
+    *ReturnLength = 0;
+
+    RtlAcquireSRWLockShared(&EtwpTraceLock);
+    Trace = EtwpFindTrace(ProcessingHandle);
+    if (!Trace)
+    {
+        RtlReleaseSRWLockShared(&EtwpTraceLock);
+        return ERROR_INVALID_HANDLE;
+    }
+    ASSERT(Trace->Logfile != NULL);
+
+    switch (InformationClass)
+    {
+        case EtwQueryPartitionInformation:
+            Size = sizeof(ETW_TRACE_PARTITION_INFORMATION);
+            if (!OutBuffer || OutBufferSize < Size)
+            {
+                Error = ERROR_INSUFFICIENT_BUFFER;
+                break;
+            }
+            RtlZeroMemory(OutBuffer, Size);
+            *ReturnLength = Size;
+            break;
+
+        case EtwQueryPartitionInformationV2:
+            Size = sizeof(ETW_TRACE_PARTITION_INFORMATION_V2) + 2 * PartitionTextSize;
+            if (!OutBuffer || OutBufferSize < Size)
+            {
+                *ReturnLength = Size;
+                Error = ERROR_INSUFFICIENT_BUFFER;
+                break;
+            }
+            PartitionV2 = OutBuffer;
+            PartitionV2->QpcOffsetFromRoot = 0;
+            PartitionV2->PartitionType = 0;
+            PartitionV2->PartitionId = (PWSTR)(PartitionV2 + 1);
+            PartitionV2->ParentId = (PWSTR)((PUCHAR)PartitionV2->PartitionId + PartitionTextSize);
+            EtwpFormatEmptyPartition(PartitionV2->PartitionId);
+            EtwpFormatEmptyPartition(PartitionV2->ParentId);
+            *ReturnLength = Size;
+            break;
+
+        case EtwQueryLastDroppedTimes:
+            /* TODO: the kernel logger records no real-time drop times */
+            Error = ERROR_NOT_FOUND;
+            break;
+
+        case EtwQueryLogFileHeader:
+            Size = sizeof(TRACE_LOGFILE_HEADER);
+            if (!OutBuffer || OutBufferSize < Size)
+            {
+                Error = ERROR_INSUFFICIENT_BUFFER;
+                break;
+            }
+            RtlCopyMemory(OutBuffer, &Trace->Logfile->LogfileHeader, Size);
+            *ReturnLength = Size;
+            break;
+
+        default:
+            Error = ERROR_NOT_SUPPORTED;
+            break;
+    }
+
+    RtlReleaseSRWLockShared(&EtwpTraceLock);
+    ASSERT(Error == ERROR_SUCCESS || Error == ERROR_INSUFFICIENT_BUFFER || *ReturnLength == 0);
+    return Error;
+}
+
 ULONG
 WINAPI
 ProcessTrace(IN PTRACEHANDLE HandleArray,

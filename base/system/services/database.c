@@ -1997,6 +1997,7 @@ ScmControlServiceEx(
     _In_ DWORD dwControl,
     _In_ DWORD hServiceStatus,
     _In_opt_ DWORD dwServiceTag,
+    _In_ DWORD dwStartReason,
     _In_opt_ DWORD argc,
     _In_reads_opt_(argc) const PCWSTR* argv)
 {
@@ -2043,6 +2044,7 @@ ScmControlServiceEx(
     ControlPacket->dwControl = dwControl;
     ControlPacket->hServiceStatus = hServiceStatus;
     ControlPacket->dwServiceTag = dwServiceTag;
+    ControlPacket->dwStartReason = dwStartReason;
 
     /* Copy the start command line */
     ControlPacket->dwServiceNameOffset = sizeof(SCM_CONTROL_PACKET);
@@ -2512,6 +2514,7 @@ Quit:
                                      ? SERVICE_CONTROL_START_OWN : SERVICE_CONTROL_START_SHARE,
                                   Service->dwResumeCount,
                                   Service->dwServiceTag,
+                                  Service->dwStartReason,
                                   argc, argv);
     return dwError;
 }
@@ -2592,6 +2595,7 @@ ScmStartDependencies(
                 dwError = ERROR_SERVICE_DEPENDENCY_FAIL;
                 break;
             }
+            Dependency->dwStartReason = Service->dwStartReason;
             dwError = ScmLoadService(Dependency, 0, NULL);
             if (dwError != ERROR_SUCCESS && dwError != ERROR_SERVICE_ALREADY_RUNNING)
             {
@@ -2855,6 +2859,7 @@ ScmAutoStartServices(VOID)
         CurrentService->ServiceVisited == FALSE)
     {
         CurrentService->ServiceVisited = TRUE;
+        CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
         dwError = ScmLoadService(CurrentService, 0, NULL);
         if (dwError == ERROR_SUCCESS)
             dwError = ScmWaitForDependency(CurrentService);
@@ -2884,6 +2889,7 @@ ScmAutoStartServices(VOID)
                     (CurrentService->dwTag == CurrentGroup->TagArray[i]))
                 {
                     CurrentService->ServiceVisited = TRUE;
+                    CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
                     ScmLoadService(CurrentService, 0, NULL);
                 }
 
@@ -2902,6 +2908,7 @@ ScmAutoStartServices(VOID)
                 (CurrentService->ServiceVisited == FALSE))
             {
                 CurrentService->ServiceVisited = TRUE;
+                CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
                 ScmLoadService(CurrentService, 0, NULL);
             }
 
@@ -2922,6 +2929,7 @@ ScmAutoStartServices(VOID)
             (CurrentService->ServiceVisited == FALSE))
         {
             CurrentService->ServiceVisited = TRUE;
+            CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
             ScmLoadService(CurrentService, 0, NULL);
         }
 
@@ -2939,6 +2947,7 @@ ScmAutoStartServices(VOID)
             (CurrentService->ServiceVisited == FALSE))
         {
             CurrentService->ServiceVisited = TRUE;
+            CurrentService->dwStartReason = SERVICE_START_REASON_AUTO;
             ScmLoadService(CurrentService, 0, NULL);
         }
 

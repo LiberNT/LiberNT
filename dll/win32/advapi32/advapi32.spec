@@ -544,6 +544,7 @@
 @ stdcall QueryServiceConfig2W(long long ptr long ptr)
 @ stdcall QueryServiceConfigA(long ptr long ptr)
 @ stdcall QueryServiceConfigW(long ptr long ptr)
+@ stdcall QueryServiceDynamicInformation(ptr long ptr)
 @ stdcall QueryServiceLockStatusA(long ptr long ptr)
 @ stdcall QueryServiceLockStatusW(long ptr long ptr)
 @ stdcall QueryServiceObjectSecurity(long long ptr long ptr)
@@ -553,6 +554,7 @@
 @ stdcall -version=0x600+ QueryTraceA(double str ptr) EtwQueryTraceA
 @ stdcall -version=0x502 QueryTraceW(double str ptr) ntdll.EtwQueryTraceW
 @ stdcall -version=0x600+ QueryTraceW(double str ptr) EtwQueryTraceW
+@ stdcall QueryTraceProcessingHandle(int64 long ptr long ptr long ptr)
 @ stdcall QueryUsersOnEncryptedFile(wstr ptr)
 @ stdcall ReadEncryptedFileRaw(ptr ptr ptr)
 @ stdcall ReadEventLogA(long long long ptr long ptr ptr)
@@ -816,4 +818,6 @@
 @ stdcall -thunk -version=0x600+ RegLoadMUIStringW(ptr wstr wstr long ptr long wstr) kernelbase.RegLoadMUIStringW
 @ stdcall -thunk -version=0x600+ RegLoadMUIStringA(ptr str str long ptr long str) kernelbase.RegLoadMUIStringA
 1000 stdcall -noname GetServiceRegistryStateKey(ptr long long ptr)
+1001 stdcall -noname GetServiceDirectory(ptr long ptr long ptr)
+@ stdcall TraceQueryInformation(int64 long ptr long ptr) sechost.TraceQueryInformation
 @ stdcall TraceSetInformation(int64 long ptr long) sechost.TraceSetInformation

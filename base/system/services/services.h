@@ -89,6 +89,7 @@ typedef struct _SERVICE
     BOOLEAN ServiceVisited;
 
     LIST_ENTRY HandleListHead;
+    DWORD dwStartReason;
 
     WCHAR szServiceName[1];
 } SERVICE, *PSERVICE;
@@ -238,6 +239,7 @@ ScmControlServiceEx(
     _In_ DWORD dwControl,
     _In_ DWORD hServiceStatus,
     _In_opt_ DWORD dwServiceTag,
+    _In_ DWORD dwStartReason,
     _In_opt_ DWORD argc,
     _In_reads_opt_(argc) const PCWSTR* argv);
 

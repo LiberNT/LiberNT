@@ -3649,6 +3649,7 @@ RStartServiceW(
         return ERROR_SERVICE_MARKED_FOR_DELETE;
 
     /* Start the service */
+    lpService->dwStartReason = SERVICE_START_REASON_DEMAND;
     dwError = ScmStartService(lpService, argc, (PCWSTR*)argv);
 
     return dwError;
@@ -4771,6 +4772,7 @@ RStartServiceA(
     }
 
     /* Start the service */
+    lpService->dwStartReason = SERVICE_START_REASON_DEMAND;
     dwError = ScmStartService(lpService, argc, (PCWSTR*)pVector);
 
 done:
