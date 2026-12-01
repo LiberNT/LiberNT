@@ -10370,7 +10370,11 @@ static LRESULT LISTVIEW_Create(HWND hwnd, const CREATESTRUCTW *lpcs)
   if (infoPtr->notifyFormat == 0) infoPtr->notifyFormat = NFR_ANSI;
   TRACE("notify format=%d\n", infoPtr->notifyFormat);
 
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+  if (infoPtr->uView == LV_VIEW_DETAILS)
+#else
   if ((infoPtr->uView == LV_VIEW_DETAILS) && (lpcs->style & WS_VISIBLE))
+#endif
   {
     if (LISTVIEW_CreateHeader(infoPtr) < 0)  return -1;
   }
