@@ -24,15 +24,15 @@ START_TEST(ReplacePartitionUnit)
     SetLastError(0xdeadbeef);
     Ret = pReplace(NULL, Spare, 0);
     ok(!Ret, "NULL target succeeded\n");
-    trace("NULL target: %lu\n", GetLastError());
+    ok(GetLastError() == ERROR_PRIVILEGE_NOT_HELD, "NULL target: %lu\n", GetLastError());
     SetLastError(0xdeadbeef);
     Ret = pReplace(Target, NULL, 0);
     ok(!Ret, "NULL spare succeeded\n");
-    trace("NULL spare: %lu\n", GetLastError());
+    ok(GetLastError() == ERROR_PRIVILEGE_NOT_HELD, "NULL spare: %lu\n", GetLastError());
     SetLastError(0xdeadbeef);
     Ret = pReplace(Target, Spare, 0);
     ok(!Ret, "replacing a partition unit succeeded\n");
-    trace("replacing a partition unit: error %lu\n", GetLastError());
+    ok(GetLastError() == ERROR_PRIVILEGE_NOT_HELD, "replacing a partition unit: error %lu\n", GetLastError());
     SetLastError(0xdeadbeef);
     Ret = pReplace(Target, Spare, 0xffffffff);
     ok(!Ret, "replacing with all flags succeeded\n");

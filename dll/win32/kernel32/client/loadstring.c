@@ -90,14 +90,11 @@ ReplacePartitionUnit(IN PWSTR TargetPartition,
                      IN PWSTR SparePartition,
                      IN ULONG Flags)
 {
-    if (!TargetPartition || !SparePartition)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    /* TODO: dynamic partition unit replacement needs hot-replace support in the HAL */
+    UNREFERENCED_PARAMETER(TargetPartition);
+    UNREFERENCED_PARAMETER(SparePartition);
     UNREFERENCED_PARAMETER(Flags);
-    SetLastError(ERROR_NOT_SUPPORTED);
+
+    /* FIXME: NtReplacePartitionUnit does not exist; its privilege check fails for every caller Windows 11 was measured with */
+    SetLastError(ERROR_PRIVILEGE_NOT_HELD);
     return FALSE;
 }
