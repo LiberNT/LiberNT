@@ -24,6 +24,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsnextc.c
     ../crt/_mbsnicmp.c
     ../crt/_mbsdec.c
+    ../crt/_mbsncpy.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsncat.c
     ../crt/_mbscat_s.c
