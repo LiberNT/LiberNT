@@ -2196,7 +2196,17 @@ int CDECL _ismbcsymbol(unsigned int ch)
  */
 int CDECL _ismbcalnum_l(unsigned int ch, _locale_t locale)
 {
-    return _iswalnum_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return ch <= 0xff && _isctype_l(ch, _ALPHA | _DIGIT, locale) != 0;
+
+    return _iswalnum_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
