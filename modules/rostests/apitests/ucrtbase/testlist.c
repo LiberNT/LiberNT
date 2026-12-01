@@ -15,6 +15,7 @@ extern void func__isnan(void);
 extern void func_iswspace(void);
 extern void func__wsystem(void);
 extern void func_wcsnlen(void);
+extern void func_wcspbrk(void);
 extern void func_acos(void);
 extern void func_wctype(void);
 extern void func_asin(void);
@@ -133,6 +134,7 @@ const struct test winetest_testlist[] =
     { "iswspace", func_iswspace },
     { "_wsystem", func__wsystem },
     { "wcsnlen", func_wcsnlen },
+    { "wcspbrk", func_wcspbrk },
     { "acos", func_acos },
     { "wctype", func_wctype },
     { "asin", func_asin },
