@@ -1506,6 +1506,100 @@ InheritCommit(HANDLE Port, ULONG OwnSession)
     StopStationSession(Port, &Session);
 }
 
+static BOOL
+EventSignalled(HANDLE Event)
+{
+    return Event && WaitForSingleObject(Event, 0) == WAIT_OBJECT_0;
+}
+
+static VOID
+AttachedParse(HANDLE Port, ULONG OwnSession)
+{
+    static const PCWSTR Rounds[] = { L"Open", L"Again" };
+    STATION_SESSION Session = { MAXULONG };
+    STATION_REPORT Report;
+    HANDLE Probe, Denied, Leaked, Admitted, Refused;
+    WCHAR Name[96];
+    ULONG Round;
+
+    if (!StartStationSession(Port, OwnSession, L'p', &Session))
+    {
+        skip("could not start a session running session_station.exe\n");
+        StopStationSession(Port, &Session);
+        return;
+    }
+    SignalStep(&Session, L"Go");
+    ok(WaitReport(&Session, L'p', 1, &Report), "the owner of session %lu wrote no report\n", Session.Id);
+    ok(Report.Value[SV_PARSE_SETUP] == ERROR_SUCCESS, "the owner of session %lu could not create its desktop: %lu\n",
+       Session.Id, Report.Value[SV_PARSE_SETUP]);
+    Denied = CreateSessionEvent(L"LiberNTParseAttachDenied", Session.Id);
+    Leaked = CreateSessionEvent(L"LiberNTParseAttachLeaked", Session.Id);
+    Admitted = CreateSessionEvent(L"LiberNTParseOwnerAdmitted", Session.Id);
+    Refused = CreateSessionEvent(L"LiberNTParseOwnerRefused", Session.Id);
+    _snwprintf(Name, ARRAYSIZE(Name), L"Global\\LiberNTParseAttachProbe-%lu", Session.Id);
+    Name[ARRAYSIZE(Name) - 1] = 0;
+    Probe = CreateEventW(NULL, FALSE, FALSE, Name);
+    ok(Probe && Denied && Leaked && Admitted && Refused, "could not create the probe events of session %lu: %lu\n",
+       Session.Id, GetLastError());
+    for (Round = 0; Round < ARRAYSIZE(Rounds); Round++)
+    {
+        if (Denied) ResetEvent(Denied);
+        if (Leaked) ResetEvent(Leaked);
+        if (Admitted) ResetEvent(Admitted);
+        if (Refused) ResetEvent(Refused);
+        if (Probe) SetEvent(Probe);
+        SignalStep(&Session, Rounds[Round]);
+        ok(WaitReport(&Session, L'p', 2 + Round, &Report), "the owner of session %lu wrote no lookup report in round %lu\n",
+           Session.Id, Round);
+        ok(Probe && WaitForSingleObject(Probe, 0) == WAIT_TIMEOUT,
+           "the probe of session %lu did not run in round %lu\n", Session.Id, Round);
+        ok(EventSignalled(Denied),
+           "a thread of session %lu attached to another process was not refused at the station Parse with no result and no "
+           "window manager parse in round %lu\n", Session.Id, Round);
+        ok(!EventSignalled(Leaked), "an attached lookup through the station of session %lu reached the window manager or "
+           "returned an object in round %lu\n", Session.Id, Round);
+        ok(EventSignalled(Admitted) && !EventSignalled(Refused),
+           "the unattached owner lookup through the same station of session %lu was not admitted in round %lu\n", Session.Id,
+           Round);
+        ok(Report.Value[SV_PARSE_OWNER_OPEN] == ERROR_SUCCESS, "the owner of session %lu could not open its desktop in round "
+           "%lu: %lu\n", Session.Id, Round, Report.Value[SV_PARSE_OWNER_OPEN]);
+    }
+    if (Probe) CloseHandle(Probe);
+    if (Denied) CloseHandle(Denied);
+    if (Leaked) CloseHandle(Leaked);
+    if (Admitted) CloseHandle(Admitted);
+    if (Refused) CloseHandle(Refused);
+    StopStationSession(Port, &Session);
+}
+
+START_TEST(StationAttachedParse)
+{
+    HSWDEVICE Adapter;
+    HANDLE Port = NULL, Enable;
+    DWORD OwnSession = 0;
+    NTSTATUS Status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &OwnSession);
+    Enable = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireEnable");
+    ok(Enable != NULL, "could not create the retirement enable event: %lu\n", GetLastError());
+    Adapter = CreateRemoteAdapter();
+    if (!Adapter)
+    {
+        skip("no remote display adapter for a new session\n");
+        if (Enable) CloseHandle(Enable);
+        return;
+    }
+    Status = SmConnectToSm(NULL, NULL, 0, &Port);
+    ok(Status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", Status);
+    if (NT_SUCCESS(Status))
+    {
+        AttachedParse(Port, OwnSession);
+        NtClose(Port);
+    }
+    SwDeviceClose(Adapter);
+    if (Enable) CloseHandle(Enable);
+}
+
 START_TEST(StationInheritCommit)
 {
     HSWDEVICE Adapter;

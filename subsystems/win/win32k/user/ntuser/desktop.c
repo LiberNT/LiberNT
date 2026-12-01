@@ -947,6 +947,7 @@ IntRetireDesktopResources(
 {
     PWINSTATION_OBJECT Parent;
 
+    ASSERT(!UserIsEntered() || !ExIsWin32ObjectParticipating(Body));
     UserEnterExclusive();
     Parent = IntReleaseDesktopResources((PDESKTOP)Body);
     UserLeave();

@@ -142,6 +142,7 @@
 @ stdcall ExCompleteWin32Retirement(ptr)
 @ stdcall ExFindWin32HolderHandle(ptr ptr ptr ptr)
 @ stdcall ExIsWin32ObjectForeign(ptr ptr)
+@ stdcall ExIsWin32ObjectParticipating(ptr)
 @ stdcall ExIsWin32RetirementEnabled()
 @ stdcall ExMarkWin32Resource(ptr long)
 @ stdcall ExNotifyCallback(ptr ptr ptr)

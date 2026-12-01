@@ -1626,6 +1626,42 @@ RunReadinessExpiry(PCWSTR Self)
     Sleep(INFINITE);
 }
 
+static VOID
+RunParseProbe(VOID)
+{
+    static const PCWSTR Rounds[] = { L"Open", L"Again" };
+    STATION_REPORT Report = { 0 };
+    HWINSTA Station;
+    HDESK Desktop = NULL, Opened;
+    ULONG Round;
+
+    Report.ProcessId = GetCurrentProcessId();
+    Report.Registered = RegisterLogonProcess(Report.ProcessId, TRUE);
+    WaitStep(L"Go");
+    Station = CreateWindowStationW(L"WinSta0", 0, WINSTA_ALL_ACCESS, NULL);
+    if (Station && SetProcessWindowStation(Station))
+        Desktop = CreateDesktopW(L"ParseProbe", NULL, NULL, 0, GENERIC_ALL, NULL);
+    Report.Value[SV_PARSE_SETUP] = Desktop ? ERROR_SUCCESS : (GetLastError() ? GetLastError() : ERROR_GEN_FAILURE);
+    Report.Value[SV_PARSE_OWNER_OPEN] = MAXDWORD;
+    Report.Stage = 1;
+    WriteReport(L'p', &Report);
+    for (Round = 0; Round < ARRAYSIZE(Rounds); Round++)
+    {
+        Report.Value[SV_PARSE_OWNER_OPEN] = MAXDWORD;
+        if (Desktop && WaitStep(Rounds[Round]))
+        {
+            SetLastError(0);
+            Opened = OpenDesktopW(L"ParseProbe", 0, FALSE, DESKTOP_READOBJECTS);
+            Report.Value[SV_PARSE_OWNER_OPEN] = Opened ? ERROR_SUCCESS : GetLastError();
+            if (Opened)
+                CloseDesktop(Opened);
+        }
+        Report.Stage = 2 + Round;
+        WriteReport(L'p', &Report);
+    }
+    Sleep(INFINITE);
+}
+
 int WINAPI wWinMain(HINSTANCE Instance, HINSTANCE Previous, LPWSTR CommandLine, int Show)
 {
     WCHAR Self[MAX_PATH];
@@ -1713,6 +1749,9 @@ int WINAPI wWinMain(HINSTANCE Instance, HINSTANCE Previous, LPWSTR CommandLine, 
         case L'Z':
         case L'W':
             RunRace(CommandLine[STATION_NONCE_LENGTH + 1], Self);
+            break;
+        case L'p':
+            RunParseProbe();
             break;
     }
     return 1;

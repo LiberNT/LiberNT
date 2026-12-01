@@ -160,6 +160,11 @@ ExpDbgEnableWin32Retirement(VOID)
     PAGED_CODE();
     if (InterlockedCompareExchange(&Enabled, 1, 0) != 0)
         return;
+    if (ExIsWin32RetirementEnabled())
+    {
+        DPRINT1("Window manager retirement is already enabled at boot; the test enable is ignored\n");
+        return;
+    }
     DPRINT1("Window manager retirement enabled for this boot by a test\n");
     ExpEnableWin32Retirement();
 }
@@ -211,6 +216,124 @@ ExpDbgOpenSessionEvent(
     if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE | EVENT_MODIFY_STATE, &Attributes)))
         return NULL;
     return Event;
+}
+
+static PKTHREAD ExpDbgParseProbeThread;
+static volatile LONG ExpDbgParseProbeCallouts;
+
+static
+VOID
+ExpDbgSignalSessionEvent(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId)
+{
+    HANDLE Event = ExpDbgOpenSessionEvent(Prefix, SessionId);
+
+    if (Event == NULL)
+        return;
+    ZwSetEvent(Event, NULL);
+    ZwClose(Event);
+}
+
+static
+BOOLEAN
+ExpDbgTakeParseProbeTrigger(
+    _In_ ULONG SessionId)
+{
+    LARGE_INTEGER Timeout = { .QuadPart = 0 };
+    HANDLE Probe = ExpDbgOpenSessionEvent(L"LiberNTParseAttachProbe", SessionId);
+    NTSTATUS Status;
+
+    if (Probe == NULL)
+        return FALSE;
+    Status = ZwWaitForSingleObject(Probe, FALSE, &Timeout);
+    ZwClose(Probe);
+    return Status == STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+ExpDbgLookupProbeDesktop(
+    _In_ PUNICODE_STRING Name,
+    _In_ BOOLEAN Attached,
+    _Out_ PVOID *Found,
+    _Out_ PLONG Callouts)
+{
+    KAPC_STATE ApcState;
+    NTSTATUS Status;
+
+    *Found = NULL;
+    *Callouts = ReadAcquire(&ExpDbgParseProbeCallouts);
+    if (Attached)
+        KeStackAttachProcess(&PsInitialSystemProcess->Pcb, &ApcState);
+    Status = ObReferenceObjectByName(Name, OBJ_CASE_INSENSITIVE, NULL, 0, ExDesktopObjectType, KernelMode, NULL, Found);
+    if (Attached)
+        KeUnstackDetachProcess(&ApcState);
+    *Callouts = ReadAcquire(&ExpDbgParseProbeCallouts) - *Callouts;
+    DPRINT1("Session %lu: %s lookup of %wZ by process %p returned 0x%08lx, object %p, %ld window manager parse calls\n",
+            PsGetCurrentProcessSessionId(), Attached ? "attached" : "unattached owner", Name, PsGetCurrentProcessId(), Status,
+            *Found, *Callouts);
+    if (!NT_SUCCESS(Status))
+        *Found = NULL;
+    return Status;
+}
+
+static
+VOID
+ExpDbgProbeAttachedParse(
+    _In_ PVOID Station,
+    _In_ PUNICODE_STRING RemainingName)
+{
+    ULONG SessionId = PsGetCurrentProcessSessionId();
+    POBJECT_NAME_INFORMATION StationName;
+    UNICODE_STRING Name;
+    PVOID Found, Owned;
+    LONG Callouts, OwnerCallouts;
+    BOOLEAN Denied = FALSE, Admitted = FALSE;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(!KeIsAttachedProcess());
+    if (ReadPointerAcquire((PVOID *)&ExpDbgParseProbeThread) != NULL || !ExIsWin32ObjectParticipating(Station))
+        return;
+    if (InterlockedCompareExchangePointer((PVOID *)&ExpDbgParseProbeThread, KeGetCurrentThread(), NULL) != NULL)
+        return;
+    if (!ExpDbgTakeParseProbeTrigger(SessionId))
+    {
+        InterlockedExchangePointer((PVOID *)&ExpDbgParseProbeThread, NULL);
+        return;
+    }
+    Length = sizeof(OBJECT_NAME_INFORMATION) + 512 + RemainingName->Length + sizeof(WCHAR);
+    StationName = ExAllocatePoolWithTag(PagedPool, Length, 'pDxE');
+    Status = StationName == NULL ? STATUS_INSUFFICIENT_RESOURCES :
+             ObQueryNameString(Station, StationName, Length - RemainingName->Length - sizeof(WCHAR), &Length);
+    if (NT_SUCCESS(Status) && StationName->Name.Length != 0)
+    {
+        Name.Buffer = StationName->Name.Buffer;
+        Name.Length = StationName->Name.Length;
+        Name.MaximumLength = Name.Length + RemainingName->Length + sizeof(WCHAR);
+        if (RemainingName->Length == 0 || RemainingName->Buffer[0] != OBJ_NAME_PATH_SEPARATOR)
+            RtlAppendUnicodeToString(&Name, L"\\");
+        RtlAppendUnicodeStringToString(&Name, RemainingName);
+        Status = ExpDbgLookupProbeDesktop(&Name, TRUE, &Found, &Callouts);
+        Denied = (Status == STATUS_ACCESS_DENIED && Found == NULL && Callouts == 0);
+        if (Found != NULL)
+            ObDereferenceObject(Found);
+        Status = ExpDbgLookupProbeDesktop(&Name, FALSE, &Owned, &OwnerCallouts);
+        Admitted = (NT_SUCCESS(Status) && Owned != NULL && OwnerCallouts == 1);
+        if (Owned != NULL)
+            ObDereferenceObject(Owned);
+    }
+    else
+    {
+        DPRINT1("Session %lu: the station of the attached lookup has no name (0x%08lx)\n", SessionId, Status);
+    }
+    if (StationName != NULL)
+        ExFreePoolWithTag(StationName, 'pDxE');
+    InterlockedExchangePointer((PVOID *)&ExpDbgParseProbeThread, NULL);
+    ExpDbgSignalSessionEvent(Denied ? L"LiberNTParseAttachDenied" : L"LiberNTParseAttachLeaked", SessionId);
+    ExpDbgSignalSessionEvent(Admitted ? L"LiberNTParseOwnerAdmitted" : L"LiberNTParseOwnerRefused", SessionId);
 }
 
 typedef struct _EXP_DBG_STAGED_PROBE
@@ -410,6 +533,10 @@ ExpWinStaObjectParse(
         return STATUS_OBJECT_NAME_NOT_FOUND;
     }
 
+#if DBG
+    if (!KeIsAttachedProcess())
+        ExpDbgProbeAttachedParse(ParseObject, RemainingName);
+#endif
     if (ExIsWin32ObjectParticipating(ParseObject) &&
         (KeIsAttachedProcess() || PsGetCurrentProcess() != Caller))
     {
@@ -422,6 +549,10 @@ ExpWinStaObjectParse(
     if (!NT_SUCCESS(Status))
         return Status;
     ObReferenceObject(ParseObject);
+#if DBG
+    if (ReadPointerAcquire((PVOID *)&ExpDbgParseProbeThread) == KeGetCurrentThread())
+        InterlockedIncrement(&ExpDbgParseProbeCallouts);
+#endif
     Status = ExpWin32SessionCallout(ParseObject, ExpWindowStationObjectParse, &Parameters);
     ObDereferenceObject(ParseObject);
     ExReleaseWin32ObjectRundown(Held);

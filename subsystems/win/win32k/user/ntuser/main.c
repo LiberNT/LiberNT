@@ -1354,6 +1354,7 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
     UserDestroyGlobalHeap();
 #if DBG
     UserTestSignalGlobal(L"LiberNTWin32kUnloaded");
+    UserTestStationSignal(L"LiberNTWin32kUnloaded", PsGetCurrentProcessSessionId(), TRUE);
 #endif
 }
 

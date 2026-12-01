@@ -1740,3 +1740,190 @@ stop:
 done:
     SwDeviceClose(adapter);
 }
+
+static HANDLE CreateSessionSignal(PCWSTR prefix, ULONG sessionId)
+{
+    WCHAR name[96];
+    HANDLE event;
+
+    _snwprintf(name, ARRAYSIZE(name), L"Global\\%ls-%lu", prefix, sessionId);
+    name[ARRAYSIZE(name) - 1] = 0;
+    event = CreateEventW(NULL, TRUE, FALSE, name);
+    ok(event != NULL, "creating %ls failed: %lu\n", name, GetLastError());
+    return event;
+}
+
+static BOOL SignalWait(HANDLE event, DWORD timeout)
+{
+    return event && WaitForSingleObject(event, timeout) == WAIT_OBJECT_0;
+}
+
+START_TEST(RetireCascade)
+{
+    STARTED_SESSION session = { MAXULONG };
+    SESSION_CHILD_REPORT report;
+    HSWDEVICE adapter;
+    HANDLE enable, keep, port = NULL, cascade, sealed, unloaded;
+    ULONG previous = MAXULONG, id;
+    DWORD ownSession = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    enable = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTWin32RetireEnable");
+    ok(enable != NULL, "could not create the retirement enable event: %lu\n", GetLastError());
+    if (!enable) return;
+    keep = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\LiberNTWin32RetireKeepStation");
+    ok(keep == NULL, "a station survivor is armed in this boot\n");
+    if (keep) CloseHandle(keep);
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession");
+    if (!adapter) { CloseHandle(enable); return; }
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        if (StartReporting(port, ownSession, &session, &report))
+        {
+            id = session.Id;
+            cascade = CreateSessionSignal(L"LiberNTRetireCascade", id);
+            sealed = CreateSessionSignal(L"LiberNTWin32RetireSealed", id);
+            unloaded = CreateSessionSignal(L"LiberNTWin32kUnloaded", id);
+            StopExtraSession(port, &session);
+            ok(SignalWait(sealed, 60000), "the cutoff of session %lu did not seal\n", id);
+            ok(SignalWait(cascade, 0),
+               "no station of session %lu was queued by the cleanup of its desktop during the cutoff and drained with one "
+               "cleanup and one free before the seal\n", id);
+            ok(SignalWait(unloaded, 60000), "the window manager of session %lu did not unload\n", id);
+            if (cascade) CloseHandle(cascade);
+            if (sealed) CloseHandle(sealed);
+            if (unloaded) CloseHandle(unloaded);
+        }
+        RunSession(port, ownSession, &previous);
+        NtClose(port);
+    }
+    SwDeviceClose(adapter);
+    CloseHandle(enable);
+}
+
+START_TEST(RetireSwitchOn)
+{
+    static const WCHAR instance[] = L"SWD\\RemoteDisplayEnum\\RdpVdd_RemoteDisplay&NewSession_D";
+    STARTED_SESSION session = { MAXULONG };
+    PFN_OPEN_FROM_DEVICE_NAME openFromDeviceName;
+    PFN_CLOSE_ADAPTER closeAdapter;
+    D3DKMT_CLOSEADAPTER close;
+    D3DKMT_HANDLE remote = 0;
+    DISPLAY_REPORT report = { 0 };
+    HSWDEVICE adapter;
+    HANDLE enable, port = NULL, step = NULL, sealed = NULL, unloaded = NULL, retained = NULL, denied, leaked, admitted, refused, probe;
+    HMODULE gdi;
+    HDESK desktop;
+    WCHAR name[64];
+    DWORD ownSession = 0;
+    ULONG id = MAXULONG;
+    BOOL participating;
+    NTSTATUS status;
+
+    enable = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\LiberNTWin32RetireEnable");
+    ok(enable == NULL, "the retirement enable event exists in this boot\n");
+    if (enable) CloseHandle(enable);
+    gdi = LoadLibraryW(L"gdi32.dll");
+    openFromDeviceName = (PFN_OPEN_FROM_DEVICE_NAME)GetProcAddress(gdi, "D3DKMTOpenAdapterFromDeviceName");
+    pEscape = (PFN_ESCAPE)GetProcAddress(gdi, "D3DKMTEscape");
+    closeAdapter = (PFN_CLOSE_ADAPTER)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    ok(openFromDeviceName && pEscape && closeAdapter, "gdi32 has no D3DKMT open, escape or close\n");
+    if (!openFromDeviceName || !pEscape || !closeAdapter) return;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    denied = CreateSessionSignal(L"LiberNTParseAttachDenied", ownSession);
+    leaked = CreateSessionSignal(L"LiberNTParseAttachLeaked", ownSession);
+    admitted = CreateSessionSignal(L"LiberNTParseOwnerAdmitted", ownSession);
+    refused = CreateSessionSignal(L"LiberNTParseOwnerRefused", ownSession);
+    _snwprintf(name, ARRAYSIZE(name), L"Global\\LiberNTParseAttachProbe-%lu", ownSession);
+    name[ARRAYSIZE(name) - 1] = 0;
+    probe = CreateEventW(NULL, FALSE, TRUE, name);
+    ok(probe != NULL, "could not create the probe trigger of session %lu: %lu\n", ownSession, GetLastError());
+    desktop = OpenDesktopW(L"Default", 0, FALSE, DESKTOP_READOBJECTS);
+    ok(desktop != NULL, "could not open the Default desktop of session %lu: %lu\n", ownSession, GetLastError());
+    if (desktop) CloseDesktop(desktop);
+    participating = probe && WaitForSingleObject(probe, 0) == WAIT_TIMEOUT;
+    if (participating)
+    {
+        ok(SignalWait(denied, 0) && !SignalWait(leaked, 0),
+           "an attached lookup through the boot station of session %lu was not refused\n", ownSession);
+        ok(SignalWait(admitted, 0) && !SignalWait(refused, 0),
+           "the owner lookup through the boot station of session %lu was not admitted\n", ownSession);
+    }
+    else
+    {
+        ok(!SignalWait(denied, 0) && !SignalWait(leaked, 0) && !SignalWait(admitted, 0) && !SignalWait(refused, 0),
+           "the probe of session %lu reported without taking its trigger\n", ownSession);
+    }
+    if (denied) CloseHandle(denied);
+    if (leaked) CloseHandle(leaked);
+    if (admitted) CloseHandle(admitted);
+    if (refused) CloseHandle(refused);
+    if (probe) CloseHandle(probe);
+    if (!participating)
+    {
+        skip("window manager retirement is not enabled at boot\n");
+        return;
+    }
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_D");
+    if (!adapter) return;
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (!NT_SUCCESS(status)) goto done;
+    if (!StartExtraSessionImage(port, ownSession, &session, L"session_display.exe")) goto stop;
+    id = session.Id;
+    sealed = CreateSessionSignal(L"LiberNTWin32RetireSealed", id);
+    unloaded = CreateSessionSignal(L"LiberNTWin32kUnloaded", id);
+    retained = CreateSessionSignal(L"LiberNTWin32DriverObjectRetained", id);
+
+    DisplayStepEventName(name, id);
+    step = CreateEventW(NULL, FALSE, FALSE, name);
+    ok(step != NULL, "could not create the display step event: %lu\n", GetLastError());
+    if (!step) goto stop;
+    if (!WaitForDisplayReport(&session, 1, &report))
+    {
+        ok(0, "the display child of session %lu did not set up (stage %lu, error %lu)\n", id, report.Stage, report.Error);
+        goto stop;
+    }
+    ok(report.RemoteCount == 1 && report.ModeWidth && report.ModeHeight, "session %lu sees %lu remote displays at %lux%lu\n",
+       id, report.RemoteCount, report.ModeWidth, report.ModeHeight);
+    remote = OpenRemoteAdapter(instance, openFromDeviceName);
+    ok(remote != 0, "session %lu could not open the remote adapter of session %lu\n", ownSession, id);
+    if (!remote) goto stop;
+    ok_hex(ResizeRemoteDisplay(remote, 800, 600), STATUS_SUCCESS);
+    SetEvent(step);
+    if (!WaitForDisplayReport(&session, 2, &report))
+    {
+        ok(0, "no report after the resize\n");
+        goto stop;
+    }
+    ok(report.ModeWidth == 800 && report.ModeHeight == 600, "session %lu is at %lux%lu after the resize\n", id,
+       report.ModeWidth, report.ModeHeight);
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "resize", 1, 800, 600);
+    if (report.Desktop[DISPLAY_INPUT].Received == 1) CheckDisplayMessage(&report, DISPLAY_INPUT, "resize", 800, 600);
+    CheckDisplayDesktop(&report, DISPLAY_SECOND, "resize", 0, 800, 600);
+    CheckDisplayDesktop(&report, DISPLAY_OTHER, "resize", 0, 800, 600);
+
+stop:
+    if (remote)
+    {
+        close.hAdapter = remote;
+        ok_hex(closeAdapter(&close), STATUS_SUCCESS);
+    }
+    if (StopExtraSession(port, &session))
+    {
+        ok(SignalWait(sealed, 60000), "the window manager retirement of session %lu did not seal\n", id);
+        ok(SignalWait(unloaded, 60000), "the window manager of session %lu did not unload\n", id);
+        ok(!SignalWait(retained, 0), "session %lu retained its window manager after a clean teardown\n", id);
+    }
+    if (step) CloseHandle(step);
+    if (sealed) CloseHandle(sealed);
+    if (unloaded) CloseHandle(unloaded);
+    if (retained) CloseHandle(retained);
+    NtClose(port);
+done:
+    SwDeviceClose(adapter);
+}

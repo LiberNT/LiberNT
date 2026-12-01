@@ -38,6 +38,14 @@ typedef struct _EX_WIN32_REGISTRY_PRIVATE
     BOOLEAN Participating;
     volatile LONG FailureReported;
     PEPROCESS Csr;
+#if DBG
+    PKTHREAD DbgCleanupThread;
+    PVOID DbgCleanupDesktop;
+    PVOID DbgCascadeStation;
+    LONG DbgCascadeDeletes;
+    LONG DbgCascadeFrees;
+    BOOLEAN DbgCascadeDrained;
+#endif
 } EX_WIN32_REGISTRY_PRIVATE, *PEX_WIN32_REGISTRY_PRIVATE;
 
 typedef struct _EX_WIN32_RECORD_PRIVATE
@@ -58,6 +66,85 @@ static KSPIN_LOCK ExpWin32IndexLock;
 static LIST_ENTRY ExpWin32Index[EX_WIN32_INDEX_BUCKETS];
 static EX_WIN32_RETIRE_CALLBACKS ExpWin32RetireCallbacks;
 static volatile LONG ExpWin32RetireActive;
+
+#if DBG
+static
+VOID
+ExpDbgSignalWin32SessionEvent(
+    _In_ PCWSTR Prefix,
+    _In_ ULONG SessionId)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls-%lu", Prefix, SessionId)))
+        return;
+    RtlInitUnicodeString(&Name, Buffer);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, EVENT_MODIFY_STATE, &Attributes)))
+        return;
+    ZwSetEvent(Event, NULL);
+    ZwClose(Event);
+}
+
+static
+VOID
+ExpDbgBeginWin32Cleanup(
+    _In_ PEX_WIN32_REGISTRY Registry,
+    _In_ PEX_WIN32_RECORD Record)
+{
+    PEX_WIN32_REGISTRY_PRIVATE Private = EXP_WIN32_REGISTRY_PRIVATE(Registry);
+
+    if (Record->Type != ExWin32Desktop)
+        return;
+    ASSERT(Private->DbgCleanupThread == NULL);
+    Private->DbgCleanupDesktop = Record->Body;
+    Private->DbgCleanupThread = KeGetCurrentThread();
+}
+
+static
+VOID
+ExpDbgEndWin32Cleanup(
+    _In_ PEX_WIN32_REGISTRY Registry,
+    _In_ PEX_WIN32_RECORD Record)
+{
+    PEX_WIN32_REGISTRY_PRIVATE Private = EXP_WIN32_REGISTRY_PRIVATE(Registry);
+
+    if (Record->Type != ExWin32Desktop)
+        return;
+    ASSERT(Private->DbgCleanupThread == KeGetCurrentThread());
+    Private->DbgCleanupThread = NULL;
+    Private->DbgCleanupDesktop = NULL;
+}
+
+static
+VOID
+ExpDbgNoteWin32Run(
+    _In_ PEX_WIN32_REGISTRY Registry,
+    _In_ PVOID Body,
+    _In_ BOOLEAN Deleted,
+    _In_ BOOLEAN Freed,
+    _In_ BOOLEAN Draining)
+{
+    PEX_WIN32_REGISTRY_PRIVATE Private = EXP_WIN32_REGISTRY_PRIVATE(Registry);
+
+    if (Body != Private->DbgCascadeStation)
+        return;
+    if (Deleted)
+        Private->DbgCascadeDeletes++;
+    if (Freed)
+    {
+        Private->DbgCascadeFrees++;
+        Private->DbgCascadeDrained = Draining;
+    }
+}
+#else
+#define ExpDbgBeginWin32Cleanup(Registry, Record) ((VOID)0)
+#define ExpDbgEndWin32Cleanup(Registry, Record) ((VOID)0)
+#define ExpDbgNoteWin32Run(Registry, Body, Deleted, Freed, Draining) ((VOID)0)
+#endif
 static KSPIN_LOCK ExpWin32RetiringLock;
 static LIST_ENTRY ExpWin32Retiring;
 static KSPIN_LOCK ExpWin32StagingLock;
@@ -121,7 +208,12 @@ ExpWin32RetireRun(
     KeReleaseSpinLock(&Registry->Lock, OldIrql);
 
     if (!Swept)
+    {
+        ExpDbgBeginWin32Cleanup(Registry, &Private->Public);
         ExpWin32RetireCallbacks.Delete(Body, Draining);
+        ExpDbgEndWin32Cleanup(Registry, &Private->Public);
+    }
+    ExpDbgNoteWin32Run(Registry, Body, !Swept, FALSE, Draining);
     KeAcquireSpinLock(&Registry->Lock, &OldIrql);
     Unproved = (ReadAcquire(&Private->Public.Resources) != 0);
     if (Unproved)
@@ -130,6 +222,7 @@ ExpWin32RetireRun(
     if (Unproved)
         return;
     ExpUnbindWin32RecordDirect(&Private->Public);
+    ExpDbgNoteWin32Run(Registry, Body, FALSE, TRUE, Draining);
     ExpWin32RetireCallbacks.Free(Body, Draining);
 }
 
@@ -531,6 +624,13 @@ ExClaimWin32Registry(
         InterlockedIncrement(&Registry->References);
     }
     KeReleaseSpinLock(&Registry->Lock, OldIrql);
+#if DBG
+    if (NT_SUCCESS(Status))
+    {
+        DPRINT1("Session %lu: window manager registry claimed, participating %u\n", SessionId,
+                EXP_WIN32_REGISTRY_PRIVATE(Registry)->Participating);
+    }
+#endif
     return Status;
 }
 
@@ -1356,7 +1456,27 @@ ExQueueWin32Retirement(
         if (Inserted)
             Private->Retire = ExWin32RetireQueued;
     }
+#if DBG
+    {
+        PEX_WIN32_REGISTRY_PRIVATE RegistryPrivate = EXP_WIN32_REGISTRY_PRIVATE(Registry);
+        PVOID Desktop = NULL;
+
+        if (Inserted && Record->Type == ExWin32WindowStation && RegistryPrivate->Queue.TransferRequested &&
+            RegistryPrivate->DbgCleanupThread == KeGetCurrentThread() && RegistryPrivate->DbgCascadeStation == NULL)
+        {
+            RegistryPrivate->DbgCascadeStation = Body;
+            Desktop = RegistryPrivate->DbgCleanupDesktop;
+        }
+        KeReleaseSpinLock(&Registry->Lock, OldIrql);
+        if (Desktop != NULL)
+        {
+            DPRINT1("Session %lu: the cleanup of desktop %p dropped the last reference of station %p during the cutoff\n",
+                    Registry->SessionId, Desktop, Body);
+        }
+    }
+#else
     KeReleaseSpinLock(&Registry->Lock, OldIrql);
+#endif
 
     ExpWin32RetireTestPoint(Registry, 1);
     if (Schedule)
@@ -1539,7 +1659,9 @@ ExpSweepWin32Records(
         Referenced = ObReferenceObjectSafe(Body);
         KeReleaseSpinLock(&Registry->Lock, OldIrql);
 
+        ExpDbgBeginWin32Cleanup(Registry, &Private->Public);
         Release(Body);
+        ExpDbgEndWin32Cleanup(Registry, &Private->Public);
 
         KeAcquireSpinLock(&Registry->Lock, &OldIrql);
         ASSERT(Private->Sweep == ExpWin32SweepRunning);
@@ -1591,6 +1713,20 @@ ExpCompleteWin32Retirement(
         }
     }
     RegistryPrivate->Completed = TRUE;
+#if DBG
+    if (RegistryPrivate->DbgCascadeStation != NULL)
+    {
+        DPRINT1("Session %lu: station %p retired by the cutoff with %ld cleanup(s) and %ld free(s), drained %u, before the seal\n",
+                Registry->SessionId, RegistryPrivate->DbgCascadeStation, RegistryPrivate->DbgCascadeDeletes,
+                RegistryPrivate->DbgCascadeFrees, RegistryPrivate->DbgCascadeDrained);
+        if (RegistryPrivate->DbgCascadeDeletes == 1 && RegistryPrivate->DbgCascadeFrees == 1 &&
+            RegistryPrivate->DbgCascadeDrained)
+        {
+            ExpDbgSignalWin32SessionEvent(L"LiberNTRetireCascade", Registry->SessionId);
+        }
+    }
+    ExpDbgSignalWin32SessionEvent(L"LiberNTWin32RetireSealed", Registry->SessionId);
+#endif
     return STATUS_SUCCESS;
 }
 
