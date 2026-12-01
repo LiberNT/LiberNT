@@ -2216,3 +2216,4 @@
 @ stdcall RtlCrc32(ptr long long)
 @ stdcall RtlCrc64(ptr long int64)
 @ stdcall -version=0xa00+ RtlAreLongPathsEnabled()
+@ stdcall -arch=x86_64 CsrClientCallServerWithHandles(ptr ptr long long ptr ptr)

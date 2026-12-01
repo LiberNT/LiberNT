@@ -8,6 +8,7 @@
 
 #include <ntoskrnl.h>
 #include "pspriv.h"
+#include <internal/alpc.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -621,6 +622,63 @@ PspApplyThreadAttributes(
          * named, rather than wherever the memory manager would pick */
         NOTHING;
     }
+}
+
+/*
+ * Native children in the creator's session can use the same system CSR
+ * listener. A creator's private LPC endpoint must never be inherited here.
+ */
+static
+VOID
+PspInheritCsrExceptionPort(
+    _Inout_ PEPROCESS Process)
+{
+    PEPROCESS Creator = PsGetCurrentProcess();
+    PALPC_PORT Port = Creator->ExceptionPortData;
+    PEPROCESS Owner = NULL;
+    PACCESS_TOKEN Token;
+    PTOKEN_USER User = NULL;
+    PS_PROTECTION Protection;
+    NTSTATUS Status;
+
+    if (Port == NULL || MmGetSessionId(Process) != MmGetSessionId(Creator))
+        return;
+
+    AlpcpAcquirePortLock(Port);
+    if (AlpcpPortType(Port) == ALPC_PORT_TYPE_CONNECTION &&
+        !(Port->Flags & (ALPC_PORT_FLAG_CLOSED | ALPC_PORT_FLAG_DISCONNECTED)) &&
+        Port->OwnerProcess != NULL && ObReferenceObjectSafe(Port->OwnerProcess))
+    {
+        Owner = Port->OwnerProcess;
+    }
+    AlpcpReleasePortLock(Port);
+
+    if (Owner == NULL)
+        return;
+
+    Protection = Owner->Protection;
+    if (Protection.Type == PsProtectedTypeProtectedLight &&
+        Protection.Signer == PsProtectedSignerWinTcb &&
+        MmGetSessionId(Owner) == MmGetSessionId(Creator))
+    {
+        Token = PsReferencePrimaryToken(Owner);
+        Status = SeQueryInformationToken(Token, TokenUser, (PVOID *)&User);
+        PsDereferencePrimaryToken(Token);
+        if (NT_SUCCESS(Status))
+        {
+            if (RtlEqualSid(User->User.Sid, SeLocalSystemSid))
+            {
+                ObReferenceObject(Port);
+                if (InterlockedCompareExchangePointer(&Process->ExceptionPortData,
+                                                      Port, NULL) != NULL)
+                    ObDereferenceObject(Port);
+            }
+
+            ExFreePool(User);
+        }
+    }
+
+    ObDereferenceObject(Owner);
 }
 
 static
@@ -1932,6 +1990,13 @@ NtCreateUserProcess(
                                             NULL,
                                             TRUE);
             }
+        }
+
+        if (NT_SUCCESS(Status) && Attributes.Token == NULL && Attributes.ParentProcess == NULL &&
+            (ImageInformation.SubSystemType == IMAGE_SUBSYSTEM_WINDOWS_CUI ||
+             ImageInformation.SubSystemType == IMAGE_SUBSYSTEM_WINDOWS_GUI))
+        {
+            PspInheritCsrExceptionPort(Process);
         }
 
         if (NT_SUCCESS(Status) && Attributes.PriorityClass != 0)
