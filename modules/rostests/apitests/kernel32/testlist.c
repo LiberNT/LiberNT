@@ -193,6 +193,7 @@ extern void func_QueueUserAPC(void);
 extern void func_QueryProcessCycleTime(void);
 extern void func_ResizePseudoConsole(void);
 extern void func_SetCalendarInfo(void);
+extern void func_FatDateTimePrecision(void);
 extern void func_SetComputerNameExW(void);
 extern void func_SetConsoleWindowInfo(void);
 extern void func_SetCurrentDirectory(void);
@@ -466,6 +467,7 @@ const struct test winetest_testlist[] =
     { "QueryProcessCycleTime",       func_QueryProcessCycleTime },
     { "ResizePseudoConsole",         func_ResizePseudoConsole },
     { "SetCalendarInfo",             func_SetCalendarInfo },
+    { "FatDateTimePrecision",        func_FatDateTimePrecision },
     { "SetComputerNameExW",          func_SetComputerNameExW },
     { "SetConsoleWindowInfo",        func_SetConsoleWindowInfo },
     { "SetCurrentDirectory",         func_SetCurrentDirectory },

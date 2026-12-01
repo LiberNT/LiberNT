@@ -956,3 +956,73 @@ START_TEST(CalendarDateTime)
     TestHijriAdjustment();
     TestOtherCalendarFormat();
 }
+
+START_TEST(FatDateTimePrecision)
+{
+    static const SYSTEMTIME Start = {2000, 2, 0, 29, 12, 34, 0, 0};
+    static const struct
+    {
+        ULONGLONG Offset;
+        WORD PackedTime;
+    } Cases[] =
+    {
+        {        0, 0x6440},
+        {        1, 0x6441},
+        {  9999999, 0x6441},
+        { 10000000, 0x6441},
+        { 19999999, 0x6441},
+        { 20000000, 0x6441},
+        { 39999999, 0x6442},
+        {590000000, 0x6460},
+        {599999999, 0x6460},
+        {600000000, 0x6460},
+    };
+    FILETIME Base;
+    BOOL Valid = SystemTimeToFileTime(&Start, &Base);
+    ok(Valid, "Could not prepare the beginning of the minute\n");
+    if (!Valid)
+        return;
+    ULARGE_INTEGER Origin;
+    Origin.LowPart = Base.dwLowDateTime;
+    Origin.HighPart = Base.dwHighDateTime;
+
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        ULARGE_INTEGER Offset;
+        Offset.QuadPart = Origin.QuadPart + Cases[i].Offset;
+        FILETIME Time = {Offset.LowPart, Offset.HighPart};
+        WORD Date = 0, PackedTime = 0;
+        Valid = FileTimeToDosDateTime(&Time, &Date, &PackedTime);
+        ok(Valid, "Case %u: could not pack the FILETIME\n", i);
+        if (Valid)
+            ok(Date == 0x285d && PackedTime == Cases[i].PackedTime,
+               "Case %u: packed %#x:%#x, expected 0x285d:%#x\n", i, Date, PackedTime, Cases[i].PackedTime);
+    }
+
+    static const struct
+    {
+        SYSTEMTIME Time;
+        LONGLONG Adjustment;
+    } Boundaries[] =
+    {
+        {{1980, 1, 0, 1, 0, 0, 0, 0}, -1},
+        {{2107, 12, 0, 31, 23, 59, 58, 0}, 1},
+    };
+    for (UINT i = 0; i < _countof(Boundaries); ++i)
+    {
+        FILETIME Time;
+        if (!SystemTimeToFileTime(&Boundaries[i].Time, &Time))
+            continue;
+        LARGE_INTEGER Adjusted;
+        Adjusted.HighPart = Time.dwHighDateTime;
+        Adjusted.LowPart = Time.dwLowDateTime;
+        Adjusted.QuadPart += Boundaries[i].Adjustment;
+        Time.dwHighDateTime = Adjusted.HighPart;
+        Time.dwLowDateTime = Adjusted.LowPart;
+        WORD Date = 0, PackedTime = 0;
+        Valid = FileTimeToDosDateTime(&Time, &Date, &PackedTime);
+        trace("Range edge %u: returned %d, packed %#x:%#x, error %lu\n",
+              i, Valid, Date, PackedTime, Valid ? 0 : GetLastError());
+    }
+
+}
