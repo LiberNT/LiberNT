@@ -7,6 +7,8 @@
 
 #include <apitest.h>
 #include <winnls.h>
+#include <wingdi.h>
+#include <winuser.h>
 #include <wtsapi32.h>
 #include <lm.h>
 #include "rdpclient.h"
@@ -70,6 +72,27 @@ QueryNumber(DWORD Session, WTS_INFO_CLASS Class)
     return Number;
 }
 
+/* A session shown to a client draws to the remote display adapter, not to the disconnected display */
+static VOID
+CheckRemoteDisplay(VOID)
+{
+    DISPLAY_DEVICEW Device = { sizeof(Device) };
+    DWORD Index;
+    BOOL Found = FALSE;
+
+    for (Index = 0; !Found && EnumDisplayDevicesW(NULL, Index, &Device, 0); Index++)
+    {
+        Found = (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0;
+        if (!Found)
+            Device.cb = sizeof(Device);
+    }
+    /* Windows 11 lists no display device in a session shown to a client */
+    trace("primary display '%ls' '%ls', %lu devices\n", Found ? Device.DeviceString : L"", Found ? Device.DeviceID : L"",
+          Index);
+    ok(!Found || wcsstr(Device.DeviceString, L"Remote Display") != NULL, "the session draws to '%ls'\n",
+       Device.DeviceString);
+}
+
 static BOOL
 ConsoleMoved(DWORD Console)
 {
@@ -113,12 +136,15 @@ START_TEST(ConsoleMove)
             Sleep(100);
         NewConsole = ActiveConsole();
         ok(NewConsole != Console && NewConsole != MAXDWORD, "the console stayed in session %lu\n", NewConsole);
+        for (Wait = 0; Wait < 300 && QueryNumber(Console, WTSConnectState) != WTSActive; Wait++)
+            Sleep(100);
         ok(QueryNumber(Console, WTSClientProtocolType) == WTS_PROTOCOL_TYPE_RDP,
            "session %lu of %s has protocol type %lu\n", Console, User, QueryNumber(Console, WTSClientProtocolType));
         ok(QueryNumber(Console, WTSConnectState) == WTSActive, "session %lu of %s is in state %lu\n", Console, User,
            QueryNumber(Console, WTSConnectState));
         QueryString(Console, WTSWinStationName, Station, ARRAYSIZE(Station));
         ok(!_wcsnicmp(Station, L"RDP-Tcp#", 8), "session %lu of %s is on station '%ls'\n", Console, User, Station);
+        CheckRemoteDisplay();
         for (Wait = 0; Wait < 300 && QueryNumber(NewConsole, WTSConnectState) != WTSConnected; Wait++)
             Sleep(100);
         ok(QueryNumber(NewConsole, WTSConnectState) == WTSConnected, "the console session %lu is in state %lu\n",

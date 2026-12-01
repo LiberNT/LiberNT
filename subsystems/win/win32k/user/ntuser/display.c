@@ -1525,6 +1525,7 @@ UserIsExternalDisplay(
 {
     return pGraphicsDevice != ppdev->pGraphicsDevice &&
            pGraphicsDevice != ppdev->pGraphicsDevice->pVgaDevice &&
+           pGraphicsDevice->DeviceObject != NULL &&
            !(pGraphicsDevice->StateFlags & (DISPLAY_DEVICE_MIRRORING_DRIVER | DISPLAY_DEVICE_ATTACHED_TO_DESKTOP));
 }
 
