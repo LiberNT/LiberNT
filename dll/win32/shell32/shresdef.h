@@ -259,6 +259,8 @@
 #define IDS_COPYERRORSUBFOLDER   350
 #define IDS_MOVEERROR            351
 #define IDS_COPYERROR            352
+#define IDS_DRIVE_SHORTCUT_TITLE 368
+#define IDS_DRIVE_SHORTCUT_PROMPT 369
 
 /* Shortcut property sheet */
 #define IDS_SHORTCUT_RUN_NORMAL  4167
