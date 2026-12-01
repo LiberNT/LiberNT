@@ -47,6 +47,7 @@ struct AGENT
     volatile LONG NoticeData;
     volatile LONG DropInfo;
     volatile LONG Ending;
+    volatile LONG Busy;
 };
 
 static BROKER_LOG Log;
@@ -417,6 +418,11 @@ BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data)
     return *type != 0;
 }
 
+BOOL AgentBusy(AGENT *agent)
+{
+    return InterlockedCompareExchange(&agent->Busy, 0, 0) != 0;
+}
+
 UINT32 AgentDropInfo(AGENT *agent)
 {
     return (UINT32)InterlockedCompareExchange(&agent->DropInfo, 0, 0);
@@ -694,6 +700,7 @@ static void RemoteSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         caller = CallerAgent(message->Session);
         if (caller)
         {
+            InterlockedExchange(&caller->Busy, TRUE);
             SetNotice(caller, message->Notice, message->NoticeData);
             ReleaseAgent(caller);
         }
@@ -735,6 +742,11 @@ static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         }
         ReleaseAgent(agent);
     }
+    if ((caller = CallerAgent(message->Session)) != NULL)
+    {
+        InterlockedExchange(&caller->Busy, FALSE);
+        ReleaseAgent(caller);
+    }
     WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
 }
 
@@ -746,6 +758,7 @@ static void DropClient(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     if (agent)
     {
         if (message->Flags & SESSION_MANAGER_SESSION_ENDS) InterlockedExchange(&agent->Ending, TRUE);
+        InterlockedExchange(&agent->Busy, FALSE);
         if (message->Notice) SetNotice(agent, message->Notice, message->NoticeData);
         TakeOver(agent, message->Status);
         WaitForClientsToLeave(agent);
