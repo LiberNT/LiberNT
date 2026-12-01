@@ -80,6 +80,7 @@ list(APPEND SOURCE
     ../crt/system.c
     wcsncmp.c
     ilogb.c
+    wctomb_s.c
     tanh_boundaries.c
     ../crt/tan.c
     round_mode.c
