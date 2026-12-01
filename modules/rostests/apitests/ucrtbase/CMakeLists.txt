@@ -136,6 +136,7 @@ list(APPEND SOURCE
     qsort_s.c
     wcrtomb.c
     remainder.c
+    _ismbblead_l.c
     wcsrtombs.c
     sinh_range.c
     strpbrk.c
