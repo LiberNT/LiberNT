@@ -19,6 +19,7 @@ list(APPEND SOURCE
     PathIsUNC.c
     PathIsUNCServer.c
     PathIsUNCServerShare.c
+    PathParseIconLocationW.c
     PathUnExpandEnvStrings.c
     PathUnExpandEnvStringsForUser.c
     QuerySourceCreateFromKey.cpp

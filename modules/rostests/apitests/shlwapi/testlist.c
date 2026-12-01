@@ -15,6 +15,7 @@ extern void func_PathFindOnPath(void);
 extern void func_PathIsUNC(void);
 extern void func_PathIsUNCServer(void);
 extern void func_PathIsUNCServerShare(void);
+extern void func_PathParseIconLocationW(void);
 extern void func_PathUnExpandEnvStrings(void);
 extern void func_PathUnExpandEnvStringsForUser(void);
 extern void func_QuerySourceCreateFromKey(void);
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "PathIsUNC", func_PathIsUNC },
     { "PathIsUNCServer", func_PathIsUNCServer },
     { "PathIsUNCServerShare", func_PathIsUNCServerShare },
+    { "PathParseIconLocationW", func_PathParseIconLocationW },
     { "PathUnExpandEnvStrings", func_PathUnExpandEnvStrings },
     { "PathUnExpandEnvStringsForUser", func_PathUnExpandEnvStringsForUser },
     { "QuerySourceCreateFromKey", func_QuerySourceCreateFromKey },
