@@ -2602,7 +2602,8 @@ RPC_STATUS WINAPI RpcServerInqIf( RPC_IF_HANDLE IfSpec, UUID *MgrTypeUuid, RPC_M
 
   TRACE("(%p, %s, %p)\n", IfSpec, debugstr_guid(MgrTypeUuid), MgrEpv);
 
-  if (!If || !MgrEpv) return RPC_S_INVALID_ARG;
+  if (!If) return RPC_S_UNKNOWN_IF;
+  if (!MgrEpv) return RPC_S_INVALID_ARG;
 
   EnterCriticalSection(&server_cs);
   LIST_FOR_EACH_ENTRY(cif, &server_interfaces, RpcServerInterface, entry)
@@ -2623,21 +2624,29 @@ RPC_STATUS WINAPI RpcServerInqIf( RPC_IF_HANDLE IfSpec, UUID *MgrTypeUuid, RPC_M
 static RPC_STATUS use_all_protseqs( UINT MaxCalls, void *SecurityDescriptor, PRPC_POLICY Policy )
 {
   RPC_PROTSEQ_VECTORW *protseqs;
-  RPC_STATUS status;
+  RPC_STATUS status, last = RPC_S_OK;
   BOOL used = FALSE;
   unsigned int i;
 
   if ((status = RpcNetworkInqProtseqsW(&protseqs))) return status;
   for (i = 0; i < protseqs->Count; i++)
   {
+    if (!_wcsnicmp(protseqs->Protseq[i], L"ncacn_at_dsp", 12) || !_wcsnicmp(protseqs->Protseq[i], L"ncacn_http", 10))
+      continue;
     if (Policy)
       status = RpcServerUseProtseqExW(protseqs->Protseq[i], MaxCalls, SecurityDescriptor, Policy);
     else
       status = RpcServerUseProtseqW(protseqs->Protseq[i], MaxCalls, SecurityDescriptor);
     if (status == RPC_S_OK) used = TRUE;
+    else if (status == ERROR_INVALID_SECURITY_DESCR || status == RPC_S_OUT_OF_MEMORY || status == RPC_S_OUT_OF_RESOURCES)
+    {
+      RpcProtseqVectorFreeW(&protseqs);
+      return status;
+    }
+    else last = status;
   }
   RpcProtseqVectorFreeW(&protseqs);
-  return used ? RPC_S_OK : RPC_S_NO_PROTSEQS;
+  return used ? RPC_S_OK : last;
 }
 
 /***********************************************************************
@@ -2656,6 +2665,7 @@ RPC_STATUS WINAPI RpcServerUseAllProtseqsEx( UINT MaxCalls, void *SecurityDescri
 {
   TRACE("(%u, %p, %p)\n", MaxCalls, SecurityDescriptor, Policy);
   if (!Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
   return use_all_protseqs(MaxCalls, SecurityDescriptor, Policy);
 }
 
@@ -2710,8 +2720,8 @@ static RPC_STATUS use_if_protseqs( const char *protseq, UINT MaxCalls, RPC_IF_HA
     else
       status = RpcServerUseProtseqEpA(ep->RpcProtocolSequence, MaxCalls, ep->Endpoint, SecurityDescriptor);
     if (status == RPC_S_OK) used = TRUE;
+    else if (protseq) return status;
     else last = status;
-    if (protseq) break;
   }
   if (used) return RPC_S_OK;
   if (!protseq) return RPC_S_NO_PROTSEQS;
@@ -2736,6 +2746,7 @@ RPC_STATUS WINAPI RpcServerUseProtseqIfExA( RPC_CSTR Protseq, UINT MaxCalls, RPC
 {
   TRACE("(%s, %u, %p, %p, %p)\n", debugstr_a((const char *)Protseq), MaxCalls, IfSpec, SecurityDescriptor, Policy);
   if (!Protseq || !Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
   return use_if_protseqs((const char *)Protseq, MaxCalls, IfSpec, SecurityDescriptor, Policy);
 }
 
@@ -2766,6 +2777,7 @@ RPC_STATUS WINAPI RpcServerUseProtseqIfExW( RPC_WSTR Protseq, UINT MaxCalls, RPC
 
   TRACE("(%s, %u, %p, %p, %p)\n", debugstr_w(Protseq), MaxCalls, IfSpec, SecurityDescriptor, Policy);
   if (!Protseq || !Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
   if (!(protseq = RPCRT4_strdupWtoA(Protseq))) return RPC_S_OUT_OF_MEMORY;
   status = use_if_protseqs(protseq, MaxCalls, IfSpec, SecurityDescriptor, Policy);
   free(protseq);
@@ -2788,6 +2800,7 @@ RPC_STATUS WINAPI RpcServerUseAllProtseqsIfEx( UINT MaxCalls, RPC_IF_HANDLE IfSp
 {
   TRACE("(%u, %p, %p, %p)\n", MaxCalls, IfSpec, SecurityDescriptor, Policy);
   if (!Policy) return RPC_S_INVALID_ARG;
+  if (Policy->Length < sizeof(RPC_POLICY)) return RPC_S_INVALID_BOUND;
   return use_if_protseqs(NULL, MaxCalls, IfSpec, SecurityDescriptor, Policy);
 }
 
@@ -2881,19 +2894,28 @@ static RPC_STATUS inq_call_attributes( RPC_BINDING_HANDLE ClientBinding, void *a
   ULONG level = 0, service = 0;
   RPC_AUTHZ_HANDLE privs = NULL;
   RPC_STATUS status, result = RPC_S_OK;
+  BOOL lrpc;
 
   if (!attr) return RPC_S_INVALID_ARG;
   if (attr->Version < 1 || attr->Version > 3) return RPC_S_INVALID_ARG;
+  if (((attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME) && !attr->ServerPrincipalName && attr->ServerPrincipalNameBufferLength) ||
+      ((attr->Flags & RPC_QUERY_CLIENT_PRINCIPAL_NAME) && !attr->ClientPrincipalName && attr->ClientPrincipalNameBufferLength))
+    return RPC_S_INVALID_ARG;
+  if (attr->Version >= 3 && (attr->Flags & RPC_QUERY_CLIENT_ID) &&
+      !((RPC_CALL_ATTRIBUTES_V3_W *)attr)->ClientIdentifier && ((RPC_CALL_ATTRIBUTES_V3_W *)attr)->ClientIdentifierBufferLength)
+    return RPC_S_INVALID_ARG;
   if (!ClientBinding && !I_RpcGetCurrentCallHandle()) return RPC_S_NO_CALL_ACTIVE;
   if (!(bind = current_server_binding(ClientBinding)) || !bind->FromConn) return RPC_S_INVALID_BINDING;
+  lrpc = bind->Protseq && !strcmp(bind->Protseq, "ncalrpc");
+  if (lrpc && (attr->Flags & RPC_QUERY_CALL_LOCAL_ADDRESS)) return RPC_S_CANNOT_SUPPORT;
 
   status = rpcrt4_conn_inquire_auth_client(bind->FromConn, &privs,
                                            (attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME) ? &server_name : NULL,
                                            &level, &service, NULL, 0);
   if (status == RPC_S_BINDING_HAS_NO_AUTH)
   {
-    level = (bind->Protseq && !strcmp(bind->Protseq, "ncalrpc")) ? RPC_C_AUTHN_LEVEL_PKT_PRIVACY : RPC_C_AUTHN_LEVEL_NONE;
-    service = RPC_C_AUTHN_NONE;
+    level = lrpc ? RPC_C_AUTHN_LEVEL_PKT_PRIVACY : RPC_C_AUTHN_LEVEL_NONE;
+    service = lrpc ? RPC_C_AUTHN_WINNT : RPC_C_AUTHN_NONE;
     privs = NULL;
   }
   else if (status != RPC_S_OK)
@@ -2904,7 +2926,9 @@ static RPC_STATUS inq_call_attributes( RPC_BINDING_HANDLE ClientBinding, void *a
   attr->AuthenticationService = service;
   attr->NullSession = FALSE;
 
-  if (attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME)
+  if ((attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME) && lrpc)
+    attr->ServerPrincipalNameBufferLength = 0;
+  else if (attr->Flags & RPC_QUERY_SERVER_PRINCIPAL_NAME)
   {
     if (copy_principal(server_name, unicode, &attr->ServerPrincipalNameBufferLength, attr->ServerPrincipalName))
       result = ERROR_MORE_DATA;
@@ -2923,10 +2947,10 @@ static RPC_STATUS inq_call_attributes( RPC_BINDING_HANDLE ClientBinding, void *a
 
     attr->KernelModeCaller = FALSE;
     attr->ProtocolSequence = protseq;
-    attr->IsClientLocal = protseq == RPC_PROTSEQ_LRPC ? rcclLocal : rcclClientUnknownLocality;
-    attr->ClientPID = NULL;
-    if ((attr->Flags & RPC_QUERY_CLIENT_PID) && I_RpcBindingInqLocalClientPID(bind, &pid) == RPC_S_OK)
-      attr->ClientPID = ULongToHandle(pid);
+    if (attr->Flags & RPC_QUERY_IS_CLIENT_LOCAL)
+      attr->IsClientLocal = protseq == RPC_PROTSEQ_LRPC ? rcclLocal : rcclClientUnknownLocality;
+    if (attr->Flags & RPC_QUERY_CLIENT_PID)
+      attr->ClientPID = I_RpcBindingInqLocalClientPID(bind, &pid) == RPC_S_OK ? ULongToHandle(pid) : NULL;
     attr->CallStatus = 0;
     attr->CallType = rctNormal;
     attr->CallLocalAddress = NULL;
