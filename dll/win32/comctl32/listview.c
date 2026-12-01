@@ -8750,7 +8750,12 @@ static BOOL LISTVIEW_SetBkImage(LISTVIEW_INFO *infoPtr, const LVBKIMAGEW *image,
         if (GetObjectW(image->hbm, sizeof(bm), &bm) == sizeof(bm))
         {
             infoPtr->hBkBitmap = image->hbm;
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+            /* Version 5 takes the bitmap and still answers FALSE */
+            return FALSE;
+#else
             return TRUE;
+#endif
         }
         break;
     }
