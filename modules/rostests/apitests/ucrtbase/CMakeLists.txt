@@ -33,6 +33,7 @@ list(APPEND SOURCE
     hypot.c
     hypotf_range.c
     ../crt/frexp.c
+    wmemcpy_s.c
     ../crt/log2.c
     pow_special.c
     ../crt/ldexp.c
