@@ -25,6 +25,7 @@ list(APPEND SOURCE
     ../crt/ceil.c
     nearbyint.c
     copysign_special.c
+    wctob.c
     ../crt/cos.c
     minmax.c
     erf_special.c
