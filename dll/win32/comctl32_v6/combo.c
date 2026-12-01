@@ -1093,7 +1093,11 @@ static void CBDropDown( LPHEADCOMBO lphc )
    if (r.bottom > mon_info.rcWork.bottom)
    {
        r.top = max( rect.top - nDroppedHeight, mon_info.rcWork.top );
+#ifdef __REACTOS__
+       r.bottom = r.top + nDroppedHeight;
+#else
        r.bottom = min( r.top + nDroppedHeight, mon_info.rcWork.bottom );
+#endif
    }
 
    SetWindowPos( lphc->hWndLBox, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top,
