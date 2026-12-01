@@ -102,7 +102,7 @@
 @ stdcall GetServiceDisplayNameW(ptr wstr ptr ptr) advapi32.GetServiceDisplayNameW
 @ stdcall GetServiceKeyNameW(long wstr ptr ptr) advapi32.GetServiceKeyNameW
 @ stdcall GetServiceRegistryStateKey(ptr long long ptr) advapi32.#1000
-@ stub I_QueryTagInformation
+@ stdcall I_QueryTagInformation(ptr long ptr) advapi32.I_QueryTagInformation
 @ stub I_RegisterSvchostNotificationCallback
 @ stub I_ScBroadcastServiceControlMessage
 @ stub I_ScIsSecurityProcess
@@ -147,7 +147,7 @@
 @ stub LsaLookupSids2
 @ stub LsaLookupTranslateNames
 @ stub LsaLookupTranslateSids
-@ stub LsaLookupUserAccountType
+#@ stub LsaLookupUserAccountType
 @ stdcall LsaOpenPolicy(long ptr long long) advapi32.LsaOpenPolicy
 @ stub LsaOpenSecret
 @ stdcall LsaQueryInformationPolicy(ptr long ptr) advapi32.LsaQueryInformationPolicy

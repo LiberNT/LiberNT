@@ -68,6 +68,7 @@ list(APPEND SOURCE
     ServiceCrash.c
     ServiceControlPipe.c
     ServiceDisplay.c
+    SechostExports.c
     ServiceEnv.c
     ServiceRegistryState.c
     ServiceNetwork.c
