@@ -2283,11 +2283,90 @@ LsaLookupSids2(IN LSA_HANDLE PolicyHandle,
                OUT PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains,
                OUT PLSA_TRANSLATED_NAME *Names)
 {
+    LSAPR_SID_ENUM_BUFFER SidEnumBuffer;
+    LSAPR_TRANSLATED_NAMES_EX TranslatedNames;
+    PLSA_TRANSLATED_NAME Output;
+    PWCHAR Strings;
+    ULONG MappedCount = 0, Index;
+    SIZE_T Size;
+    NTSTATUS Status;
+
+    TRACE("LsaLookupSids2(%p %lu %lu %p %p %p)\n",
+          PolicyHandle, LookupOptions, Count, Sids, ReferencedDomains, Names);
+
     if (Names == NULL)
         return STATUS_INVALID_PARAMETER;
     if ((LookupOptions & 0xC0000000) != 0 && PolicyHandle == NULL)
         return STATUS_INVALID_HANDLE;
+    if (Count == 0)
+        return STATUS_INVALID_PARAMETER;
 
-    /* TODO: pass LSA_LOOKUP_PREFER_INTERNET_NAMES and LSA_LOOKUP_DISALLOW_CONNECTED_ACCOUNT_INTERNET_SID to the lookup */
-    return LsaLookupSids(PolicyHandle, Count, Sids, ReferencedDomains, Names);
+    SidEnumBuffer.Entries = Count;
+    SidEnumBuffer.SidInfo = (PLSAPR_SID_INFORMATION)Sids;
+    TranslatedNames.Entries = 0;
+    TranslatedNames.Names = NULL;
+    *ReferencedDomains = NULL;
+    *Names = NULL;
+
+    RpcTryExcept
+    {
+        Status = LsarLookupSids2((LSAPR_HANDLE)PolicyHandle,
+                                 &SidEnumBuffer,
+                                 (PLSAPR_REFERENCED_DOMAIN_LIST *)ReferencedDomains,
+                                 &TranslatedNames,
+                                 LsapLookupWksta,
+                                 &MappedCount,
+                                 LookupOptions,
+                                 2);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = I_RpcMapWin32Status(RpcExceptionCode());
+    }
+    RpcEndExcept;
+
+    if (TranslatedNames.Names == NULL)
+        return Status;
+
+    Size = (SIZE_T)TranslatedNames.Entries * sizeof(LSA_TRANSLATED_NAME);
+    for (Index = 0; Index < TranslatedNames.Entries; Index++)
+        Size += TranslatedNames.Names[Index].Name.MaximumLength;
+
+    Output = midl_user_allocate(Size);
+    if (Output == NULL)
+    {
+        if (*ReferencedDomains != NULL)
+        {
+            LsaFreeMemory(*ReferencedDomains);
+            *ReferencedDomains = NULL;
+        }
+        Status = STATUS_NO_MEMORY;
+    }
+    else
+    {
+        RtlZeroMemory(Output, Size);
+        Strings = (PWCHAR)(Output + TranslatedNames.Entries);
+        for (Index = 0; Index < TranslatedNames.Entries; Index++)
+        {
+            PLSAPR_TRANSLATED_NAME_EX Entry = &TranslatedNames.Names[Index];
+
+            Output[Index].Use = Entry->Use;
+            Output[Index].DomainIndex = Entry->DomainIndex;
+            Output[Index].Name.Length = Entry->Name.Length;
+            Output[Index].Name.MaximumLength = Entry->Name.MaximumLength;
+            Output[Index].Name.Buffer = Strings;
+            if (Entry->Name.Buffer != NULL)
+                RtlCopyMemory(Strings, Entry->Name.Buffer, Entry->Name.Length);
+            Strings = (PWCHAR)((PUCHAR)Strings + Entry->Name.MaximumLength);
+        }
+        *Names = Output;
+    }
+
+    for (Index = 0; Index < TranslatedNames.Entries; Index++)
+    {
+        if (TranslatedNames.Names[Index].Name.Buffer != NULL)
+            midl_user_free(TranslatedNames.Names[Index].Name.Buffer);
+    }
+    midl_user_free(TranslatedNames.Names);
+    return Status;
 }

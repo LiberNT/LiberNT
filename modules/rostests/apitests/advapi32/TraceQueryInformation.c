@@ -187,7 +187,7 @@ TestWithoutSession(PFN_QUERY Function)
     ok(Status == ERROR_SUCCESS && Length == sizeof(Interval), "profile interval: %lu, length %lu\n", Status, Length);
     ok(Interval.Source == ProfileTime && Interval.Interval != 0 && Interval.Interval != POISON,
        "timer source interval %lu (source %lu)\n", Interval.Interval, Interval.Source);
-    trace("timer profile interval %lu\n", Interval.Interval);
+    ok(Interval.Interval == 10000, "timer profile interval %lu\n", Interval.Interval);
     Interval.Source = 0xcccccccc;
     Interval.Interval = POISON;
     Status = Function(0, TraceSampledProfileIntervalInfo, &Interval, sizeof(Interval), &Length);
