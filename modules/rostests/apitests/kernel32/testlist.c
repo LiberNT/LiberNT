@@ -67,6 +67,7 @@ extern void func_CreateFileDirectory(void);
 extern void func_CreateProcess(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
+extern void func_PipeZeroLengthRead(void);
 extern void func_DefaultActCtx(void);
 extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
@@ -344,6 +345,7 @@ const struct test winetest_testlist[] =
     { "CreateProcess",               func_CreateProcess },
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
+    { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
     { "DefaultActCtx",               func_DefaultActCtx },
     { "DeleteFileCase",              func_DeleteFileCase },
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },

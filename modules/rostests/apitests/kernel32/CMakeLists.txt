@@ -71,6 +71,7 @@ list(APPEND SOURCE
     CreateProcess.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeZeroLengthRead.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
