@@ -817,6 +817,7 @@ static BOOL catadmin_calc_hash_from_filehandle(HCATADMIN catAdmin, HANDLE hFile,
         HCRYPTPROV prov;
         HCRYPTHASH hash;
         DWORD bytes_read;
+        DWORD error;
         BYTE *buffer;
 
         if (!(buffer = malloc(4096)))
@@ -838,8 +839,10 @@ static BOOL catadmin_calc_hash_from_filehandle(HCATADMIN catAdmin, HANDLE hFile,
             return FALSE;
         }
 
+        error = GetLastError();
         if (!(ret = pe_image_hash(hFile, hash)) && !(ret = cab_image_hash(hFile, hash)))
         {
+            SetLastError(error);
             while ((ret = ReadFile(hFile, buffer, 4096, &bytes_read, NULL)) && bytes_read)
             {
                 CryptHashData(hash, buffer, bytes_read, 0);
