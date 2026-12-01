@@ -99,6 +99,7 @@ extern void func_wcsrtombs(void);
 extern void func_sinh_range(void);
 extern void func_mbtowc(void);
 extern void func_splitpath_s(void);
+extern void func_strncat_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
 extern void func_asctime_s(void);
@@ -239,6 +240,7 @@ const struct test winetest_testlist[] =
     { "sinh_range", func_sinh_range },
     { "mbtowc", func_mbtowc },
     { "splitpath_s", func_splitpath_s },
+    { "strncat_s", func_strncat_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
     { "asctime_s", func_asctime_s },
