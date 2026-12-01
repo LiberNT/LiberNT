@@ -2641,34 +2641,42 @@ errno_t CDECL _mbsset_s(unsigned char* str, size_t size, unsigned int c)
 unsigned char* CDECL _mbsnbset_l(unsigned char *str, unsigned int c, size_t len, _locale_t locale)
 {
     unsigned char *ret = str;
+    unsigned char highval;
+    unsigned char lowval;
     pthreadmbcinfo mbcinfo;
-
-    if (!len)
-        return ret;
-    if (!MSVCRT_CHECK_PMT(str))
-        return NULL;
 
     if (locale)
         mbcinfo = locale->mbcinfo;
     else
         mbcinfo = get_mbcinfo();
 
-    if (!mbcinfo->ismbcodepage || c < 256)
-        return u__strnset(str, c, len); /* ASCII CP or SB char */
+    if (!mbcinfo->ismbcodepage)
+        return u__strnset(str, c, len); /* ASCII CP */
 
-    c &= 0xffff; /* Strip high bits */
+    if (!MSVCRT_CHECK_PMT(str != NULL || len == 0))
+        return NULL;
 
-    while (str[0] && str[1] && (len > 1))
+    if (c < 256)
+        return u__strnset(str, c, len); /* SB char */
+
+    highval = c >> 8;
+    lowval = c & 0xff;
+    if (!lowval)
     {
-        *str++ = c >> 8;
-        len--;
-        *str++ = c & 0xff;
-        len--;
+        errno = EINVAL;
+        highval = ' ';
+        lowval = ' ';
     }
-    if (len && str[0])
+
+    while (len-- && str[0])
     {
-        /* as per msdn pad with a blank character */
-        str[0] = ' ';
+        if (!len-- || !str[1])
+        {
+            str[0] = ' ';
+            break;
+        }
+        *str++ = highval;
+        *str++ = lowval;
     }
 
     return ret;

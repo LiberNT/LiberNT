@@ -28,6 +28,7 @@ extern void func__mbstok(void);
 extern void func__ismbclegal(void);
 extern void func__ismbckana(void);
 extern void func__mbsnbcat(void);
+extern void func__mbsnbset(void);
 extern void func__mbsncat(void);
 extern void func__mbscat_s(void);
 extern void func__mbscpy_s(void);
@@ -151,6 +152,7 @@ const struct test winetest_testlist[] =
     { "_ismbclegal", func__ismbclegal },
     { "_ismbckana", func__ismbckana },
     { "_mbsnbcat", func__mbsnbcat },
+    { "_mbsnbset", func__mbsnbset },
     { "_mbsncat", func__mbsncat },
     { "_mbscat_s", func__mbscat_s },
     { "_mbscpy_s", func__mbscpy_s },

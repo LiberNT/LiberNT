@@ -33,6 +33,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ismbclegal.c
     ../crt/_ismbckana.c
     ../crt/_mbsnbcat.c
+    ../crt/_mbsnbset.c
     ../crt/_mbsncat.c
     ../crt/_mbscat_s.c
     ../crt/_mbscpy_s.c
