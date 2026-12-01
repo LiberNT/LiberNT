@@ -11,7 +11,9 @@
 
 #define PI_2 1.57079632679489661923
 #define PI_4 0.78539816339744830962
-#define LN10 2.30258509299404568402
+#define LOG10E 0.43429448190325182765
+
+static const union { unsigned long long u; double d; } quiet_nan = { 0x7ff8000000000000ULL };
 #define LN2  0.69314718055994530942
 
 static _Dcomplex mk(double re, double im)
@@ -89,9 +91,7 @@ double __cdecl cabs(_Dcomplex z) { return _hypot(z._Val[0], z._Val[1]); }
 double __cdecl carg(_Dcomplex z) { return atan2(z._Val[1], z._Val[0]); }
 double __cdecl norm(_Dcomplex z)
 {
-    if (isinf(z._Val[0]) || isinf(z._Val[1]))
-        return INFINITY;
-    return z._Val[0] * z._Val[0] + z._Val[1] * z._Val[1];
+    return z._Val[1] * z._Val[1] + z._Val[0] * z._Val[0];
 }
 
 _Dcomplex __cdecl cproj(_Dcomplex z)
@@ -110,7 +110,7 @@ _Dcomplex __cdecl cexp(_Dcomplex z)
     if (isinf(x) && !isfinite(y))
     {
         if (x < 0.0)
-            return mk(0.0, copysign(0.0, y));
+            return mk(0.0, isnan(y) ? 0.0 : copysign(0.0, y));
         return mk(x, y - y);
     }
     if (!isfinite(y))
@@ -147,19 +147,17 @@ _Dcomplex __cdecl clog10(_Dcomplex z)
 {
     _Dcomplex w = clog(z);
 
-    return mk(w._Val[0] / LN10, w._Val[1] / LN10);
+    return mk(w._Val[0] * LOG10E, w._Val[1] * LOG10E);
 }
 
 _Dcomplex __cdecl cpow(_Dcomplex z, _Dcomplex w)
 {
-    if (z._Val[0] == 0.0 && z._Val[1] == 0.0)
-    {
-        if (w._Val[0] == 0.0 && w._Val[1] == 0.0)
-            return mk(1.0, 0.0);
-        if (w._Val[1] == 0.0 && w._Val[0] > 0.0)
-            return mk(0.0, 0.0);
-    }
-    return cexp(_Cmulcc(w, clog(z)));
+    _Dcomplex l;
+
+    if (z._Val[1] == 0.0 && z._Val[0] >= 0.0 && w._Val[1] == 0.0)
+        return mk(pow(z._Val[0], w._Val[0]), 0.0);
+    l = clog(z);
+    return cexp(mk(l._Val[0] * w._Val[0] - l._Val[1] * w._Val[1], l._Val[1] * w._Val[0] + l._Val[0] * w._Val[1]));
 }
 
 _Dcomplex __cdecl csqrt(_Dcomplex z)
@@ -174,6 +172,8 @@ _Dcomplex __cdecl csqrt(_Dcomplex z)
         return mk(x, y - y + x);
     if (isinf(x))
     {
+        if (signbit(x) && isnan(y))
+            return mk(y, x);
         if (signbit(x))
             return mk(fabs(y - y), copysign(INFINITY, y));
         return mk(x, copysign(y - y, y));
@@ -206,8 +206,6 @@ _Dcomplex __cdecl csinh(_Dcomplex z)
             return mk(x, y - y);
         return mk(y - y, y - y);
     }
-    if (x == 0.0)
-        return mk(x, sin(y));
     return mk(sinh(x) * cos(y), cosh(x) * sin(y));
 }
 
@@ -220,37 +218,37 @@ _Dcomplex __cdecl ccosh(_Dcomplex z)
     if (!isfinite(y))
     {
         if (x == 0.0)
-            return mk(y - y, 0.0);
+            return mk(y - y, isnan(y) ? x : copysign(0.0, y));
         if (isinf(x))
             return mk(INFINITY, y - y);
         return mk(y - y, y - y);
     }
     if (x == 0.0)
         return mk(cos(y), x * sin(y));
+    if (isinf(x))
+        return mk(INFINITY * cos(y), INFINITY * sin(y));
     return mk(cosh(x) * cos(y), sinh(x) * sin(y));
 }
 
 _Dcomplex __cdecl ctanh(_Dcomplex z)
 {
-    double x = z._Val[0], y = z._Val[1], t, beta, s, rho, denom, e;
+    double x = z._Val[0], y = z._Val[1], t, bs, s, denom;
 
     if (isinf(x))
-        return mk(copysign(1.0, x), isfinite(y) ? copysign(0.0, sin(y) * cos(y)) : copysign(0.0, y));
+        return mk(copysign(1.0, x), copysign(0.0, y));
+    if (isnan(y))
+        return mk(y, y);
     if (isnan(x))
         return mk(x, y == 0.0 ? y : x);
-    if (!isfinite(y))
-        return mk(x == 0.0 ? x : y - y, y - y);
-    if (fabs(x) >= 22.0)
-    {
-        e = exp(-fabs(x));
-        return mk(copysign(1.0, x), 4.0 * sin(y) * cos(y) * e * e);
-    }
+    if (isinf(y))
+        return mk(quiet_nan.d, quiet_nan.d);
     t = tan(y);
-    beta = 1.0 + t * t;
     s = sinh(x);
-    rho = sqrt(1.0 + s * s);
-    denom = 1.0 + beta * s * s;
-    return mk((beta * rho * s) / denom, t / denom);
+    bs = (t * t + 1.0) * s;
+    denom = s * bs + 1.0;
+    if (denom == INFINITY)
+        return mk(copysign(1.0, s), t * 0.0);
+    return mk((sqrt(s * s + 1.0) * bs) / denom, t / denom);
 }
 
 _Dcomplex __cdecl csin(_Dcomplex z) { return mul_minus_i(csinh(mul_i(z))); }
@@ -282,7 +280,7 @@ _Dcomplex __cdecl casinh(_Dcomplex z)
         if (y == 0.0)
             return mk(x, y);
         if (isinf(y))
-            return mk(INFINITY, x);
+            return mk(y, x);
         return mk(x, x);
     }
     if (isinf(x))
@@ -294,7 +292,7 @@ _Dcomplex __cdecl casinh(_Dcomplex z)
         return mk(x, copysign(0.0, y));
     }
     if (isinf(y))
-        return mk(copysign(INFINITY, x), copysign(PI_2, y));
+        return mk(y, copysign(PI_2, y));
     if (isnan(y))
         return mk(y, y);
     w = casinh_positive(fabs(x), fabs(y));
@@ -308,6 +306,15 @@ _Dcomplex __cdecl cacos(_Dcomplex z)
     double x = z._Val[0], y = z._Val[1];
     _Dcomplex w;
 
+    if (isnan(x))
+        return isnan(y) ? mk(x, y) : isinf(y) ? mk(x, -y) : mk(x, x);
+    if (isnan(y))
+        return isinf(x) ? mk(y, INFINITY) : x == 0.0 ? mk(PI_2, y) : mk(y, y);
+    if (isinf(x))
+        return mk(isinf(y) ? (x < 0.0 ? 3.0 * PI_4 : PI_4) : (x < 0.0 ? 2.0 * PI_2 : 0.0),
+                  signbit(y) ? INFINITY : -INFINITY);
+    if (isinf(y))
+        return mk(PI_2, -y);
     if (y == 0.0 && fabs(x) <= 1.0)
         return mk(acos(x), -y);
     w = casin(z);
@@ -316,8 +323,18 @@ _Dcomplex __cdecl cacos(_Dcomplex z)
 
 _Dcomplex __cdecl cacosh(_Dcomplex z)
 {
-    _Dcomplex w = cacos(z), r;
+    double x = z._Val[0], y = z._Val[1];
+    _Dcomplex w, r;
 
+    if (isnan(x))
+        return isinf(y) ? mk(INFINITY, x) : isnan(y) ? mk(x, y) : mk(x, x);
+    if (isnan(y))
+        return isinf(x) ? mk(INFINITY, y) : mk(y, y);
+    if (isinf(x))
+        return mk(INFINITY, copysign(isinf(y) ? (x < 0.0 ? 3.0 * PI_4 : PI_4) : (x < 0.0 ? 2.0 * PI_2 : 0.0), y));
+    if (isinf(y))
+        return mk(INFINITY, copysign(PI_2, y));
+    w = cacos(z);
     r = mk(-w._Val[1], w._Val[0]);
     if (signbit(r._Val[0]) && !isnan(r._Val[0]))
         r = mk(w._Val[1], -w._Val[0]);
@@ -331,7 +348,7 @@ _Dcomplex __cdecl catanh(_Dcomplex z)
     if (isnan(x))
     {
         if (isinf(y))
-            return mk(copysign(0.0, x), copysign(PI_2, y));
+            return mk(0.0, copysign(PI_2, y));
         return mk(x, x);
     }
     if (isinf(x) || isinf(y))
