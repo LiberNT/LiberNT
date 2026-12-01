@@ -31,6 +31,27 @@ static HRESULT (WINAPI * volatile dcomp_create_device3_import)(IUnknown *, REFII
         = DCompositionCreateDevice3;
 #endif
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static CRITICAL_SECTION dxgi_cs;
+static CRITICAL_SECTION_DEBUG dxgi_cs_debug =
+{
+    0, 0, &dxgi_cs,
+    { &dxgi_cs_debug.ProcessLocksList, &dxgi_cs_debug.ProcessLocksList },
+    0, 0, { (DWORD_PTR)(__FILE__ ": dxgi_cs") }
+};
+static CRITICAL_SECTION dxgi_cs = { &dxgi_cs_debug, -1, 0, 0, 0, 0 };
+
+void dxgi_lock(void)
+{
+    EnterCriticalSection(&dxgi_cs);
+}
+
+void dxgi_unlock(void)
+{
+    LeaveCriticalSection(&dxgi_cs);
+}
+#endif
+
 struct dxgi_main
 {
     HMODULE d3d10core;
@@ -89,6 +110,28 @@ HRESULT WINAPI CreateDXGIFactory(REFIID iid, void **factory)
     return dxgi_factory_create(iid, factory, FALSE);
 }
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+HRESULT WINAPI DXGID3D10CreateDevice(HMODULE d3d10core, IDXGIFactory *factory, IDXGIAdapter *adapter,
+        unsigned int flags, const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count, void **device)
+{
+    (void)d3d10core;
+    (void)factory;
+    (void)adapter;
+    (void)flags;
+    (void)feature_levels;
+    (void)level_count;
+    if (device)
+        *device = NULL;
+    return E_NOTIMPL;
+}
+
+HRESULT WINAPI DXGID3D10RegisterLayers(const struct dxgi_device_layer *layers, UINT layer_count)
+{
+    (void)layers;
+    (void)layer_count;
+    return S_OK;
+}
+#else
 static BOOL get_layer(enum dxgi_device_layer_id id, struct dxgi_device_layer *layer)
 {
     UINT i;
@@ -254,6 +297,7 @@ HRESULT WINAPI DXGID3D10RegisterLayers(const struct dxgi_device_layer *layers, U
 
     return S_OK;
 }
+#endif
 
 HRESULT WINAPI DXGIGetDebugInterface1(UINT flags, REFIID iid, void **debug)
 {

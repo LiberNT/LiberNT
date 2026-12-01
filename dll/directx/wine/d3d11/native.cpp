@@ -32,6 +32,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
 extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
+extern "C" BOOL d3d11_native_adapter_is_software_render(IDXGIAdapter *adapter);
 
 static_assert(sizeof(D3D11DDI_DEVICEFUNCS) == 150 * sizeof(void *), "D3D11 device DDI layout");
 #ifdef _WIN64
@@ -288,6 +289,9 @@ public:
     void *driver_device_storage = NULL;
     bool wddm20 = false;
     bool ddi11_1 = false;
+    bool software_render = false;
+    bool null_render = false;
+    LUID adapter_luid = {};
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
     D3DDDI_DEVICECALLBACKS kernel_callbacks = {};
     D3D11DDI_CORELAYER_DEVICECALLBACKS core_callbacks = {};
@@ -2256,8 +2260,37 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     DXGI_ADAPTER_DESC desc;
     HRESULT hr = selected_adapter->GetDesc(&desc);
     if (FAILED(hr)) return hr;
+    adapter_luid = desc.AdapterLuid;
+    if (HMODULE dxgi_mod = GetModuleHandleW(L"dxgi.dll"))
+    {
+        auto is_null_fn = reinterpret_cast<BOOL (WINAPI *)(IDXGIAdapter *)>(
+                GetProcAddress(dxgi_mod, "RosDxgiIsNullAdapter"));
+        if (is_null_fn && is_null_fn(selected_adapter))
+        {
+            null_render = true;
+            software_render = true;
+            if (!adapter_luid.LowPart && !adapter_luid.HighPart)
+            {
+                IDXGIFactory4 *factory4 = NULL;
+                IDXGIAdapter *warp_adapter = NULL;
+                if (SUCCEEDED(CreateDXGIFactory1(__uuidof(IDXGIFactory4), reinterpret_cast<void **>(&factory4))))
+                {
+                    if (SUCCEEDED(factory4->EnumWarpAdapter(__uuidof(IDXGIAdapter), reinterpret_cast<void **>(&warp_adapter))))
+                    {
+                        DXGI_ADAPTER_DESC warp_desc = {};
+                        if (SUCCEEDED(warp_adapter->GetDesc(&warp_desc)))
+                            adapter_luid = warp_desc.AdapterLuid;
+                        warp_adapter->Release();
+                    }
+                    factory4->Release();
+                }
+            }
+        }
+    }
+    if (!null_render)
+        software_render = !!d3d11_native_adapter_is_software_render(selected_adapter);
     D3DKMT_OPENADAPTERFROMLUID open = {};
-    open.AdapterLuid = desc.AdapterLuid;
+    open.AdapterLuid = adapter_luid;
     if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
     km_adapter = open.hAdapter;
     D3DKMT_UMDFILENAMEINFO name = {};
@@ -8005,6 +8038,12 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
             opened->Release();
             foreign_share = share;
         }
+        else
+        {
+            (void)update_surface(window, update, DWM_DX_UPDATE_CANCEL, NULL, NULL);
+            window_write = true;
+            hr = S_OK;
+        }
     }
     NativeTexture2D *region = texture;
     if (SUCCEEDED(hr) && source_width && source_height &&
@@ -8055,16 +8094,15 @@ HRESULT NativeSwapChain::PublishForeign(NativeTexture2D *texture)
 HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
 {
     DXGI_FORMAT format = texture->desc.Format;
+    if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    else if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) format = DXGI_FORMAT_R8G8B8A8_UNORM;
     if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM)
         return DXGI_ERROR_UNSUPPORTED;
     DWM_DX_SURFACE_EXCHANGE exchange = {};
     exchange.StructSize = sizeof(exchange);
     exchange.Action = DWM_DX_SURFACE_PUBLISH;
     exchange.Window = reinterpret_cast<ULONG_PTR>(window);
-    DXGI_ADAPTER_DESC adapter_desc;
-    HRESULT hr = device->adapter->GetDesc(&adapter_desc);
-    if (FAILED(hr)) return hr;
-    exchange.AdapterLuid = adapter_desc.AdapterLuid;
+    exchange.AdapterLuid = device->adapter_luid;
     D3DKMT_HANDLE shared = 0;
     HANDLE release = ReleaseEvent(texture, &shared);
     if (!release) return E_OUTOFMEMORY;
@@ -8096,7 +8134,20 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     exchange.UpdateRect.bottom = desc.Height;
     ResetEvent(release);
     ULONGLONG trace_start = NativeTraceNow();
-    hr = QueuePublish(exchange, release);
+    HRESULT hr;
+    if (device->software_render)
+    {
+        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
+                reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
+        EnterCriticalSection(&publish_lock);
+        if (status >= 0) publication = exchange;
+        LeaveCriticalSection(&publish_lock);
+        hr = StatusToHresult(status);
+    }
+    else
+    {
+        hr = QueuePublish(exchange, release);
+    }
     trace_submit += NativeTraceNow() - trace_start;
     if (FAILED(hr)) SetEvent(release);
     return hr;
@@ -9134,6 +9185,21 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     }
     bool sequence = !(flags & DXGI_PRESENT_DO_NOT_SEQUENCE);
     if (!sequence && !present_count) return S_OK;
+    if (device->null_render)
+    {
+        ++present_count;
+        if (sequence && (desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL || desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD))
+        {
+            ID3D11RenderTargetView *targets[8];
+            for (UINT i = 0; i < 8; ++i)
+            {
+                NativeRenderTargetView *view = static_cast<NativeRenderTargetView *>(device->context->render_targets[i]);
+                targets[i] = view && view->texture == buffers[0] ? NULL : view;
+            }
+            NativeStateBypass(device->context)->OMSetRenderTargets(8, targets, NULL);
+        }
+        return S_OK;
+    }
     if (!primary && !exclusive && sequence)
     {
         NativeWaitPendingRelease(buffers[0]);
@@ -9218,6 +9284,25 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         hr = device->dxgi_functions.pfnRotateResourceIdentities(&rotate);
         if (SUCCEEDED(hr)) hr = device->rotate_resources(device->runtime_device, runtime_resources, desc.BufferCount);
         if (FAILED(hr)) { device->SetRemovedReason(DXGI_ERROR_DRIVER_INTERNAL_ERROR); return hr; }
+        if (!interval && desc.SwapEffect == DXGI_SWAP_EFFECT_FLIP_DISCARD &&
+            window && !transports[0] && !exclusive && desc.BufferCount > 2 && !Released(buffers[0]))
+        {
+            for (UINT k = 1; k + 1 < desc.BufferCount; ++k)
+            {
+                if (Released(buffers[k]))
+                {
+                    DXGI_DDI_HRESOURCE pair_res[2] = {
+                        reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[0]->handle.pDrvPrivate),
+                        reinterpret_cast<DXGI_DDI_HRESOURCE>(buffers[k]->handle.pDrvPrivate)
+                    };
+                    HANDLE pair_rt[2] = { buffers[0]->runtime_handle.handle, buffers[k]->runtime_handle.handle };
+                    DXGI_DDI_ARG_ROTATE_RESOURCE_IDENTITIES swap_pair = { args.hDevice, pair_res, 2 };
+                    if (SUCCEEDED(device->dxgi_functions.pfnRotateResourceIdentities(&swap_pair)))
+                        (void)device->rotate_resources(device->runtime_device, pair_rt, 2);
+                    break;
+                }
+            }
+        }
         back_damage[back_presents++ % ARRAYSIZE(back_damage)] = NativePresentDamage(desc, parameters);
         /* The application renders into the new back buffer once Present
          * returns, so DWM must have released that frame first. */

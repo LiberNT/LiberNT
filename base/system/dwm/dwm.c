@@ -4807,7 +4807,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             BOOL refreshBackdrop = forceFull || hdr->FullDamage;
             BOOL windowDamage = hdr->DmgR > hdr->DmgL && hdr->DmgB > hdr->DmgT;
             BOOL contentDamage = hdr->ContentR > hdr->ContentL && hdr->ContentB > hdr->ContentT;
-            RECT damageParts[4];
+            RECT damageParts[8];
             ULONG damagePartCount = 0;
 
             if (forceFull || hdr->FullDamage || (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0))
@@ -4828,11 +4828,82 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (contentDamage)
                 {
-                    DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
-                                   (LONGLONG)hdr->ContentL - g_originX,
-                                   (LONGLONG)hdr->ContentT - g_originY,
-                                   (LONGLONG)hdr->ContentR - g_originX,
-                                   (LONGLONG)hdr->ContentB - g_originY);
+                    static struct { ULONG SurfaceId; ULONGLONG UpdateId; } s_dxSeen[DWM_MAX_WINDOWS];
+                    static ULONG s_dxSeenCount;
+                    RECT splitRects[6];
+                    RECT splitUnion = {0, 0, 0, 0};
+                    ULONG splitCount = 0;
+                    BOOL splitExact = TRUE;
+
+                    for (i = 0; i < hdr->Count; ++i)
+                    {
+                        ULONG k;
+                        ULONGLONG prevId = 0;
+                        BOOL foundPrev = FALSE;
+                        if (wins[i].DxGlobalShare == 0 || wins[i].DxUpdateId == 0)
+                            continue;
+                        for (k = 0; k < s_dxSeenCount; ++k)
+                        {
+                            if (s_dxSeen[k].SurfaceId == wins[i].SurfaceId)
+                            {
+                                prevId = s_dxSeen[k].UpdateId;
+                                s_dxSeen[k].UpdateId = wins[i].DxUpdateId;
+                                foundPrev = TRUE;
+                                break;
+                            }
+                        }
+                        if (!foundPrev && s_dxSeenCount < ARRAYSIZE(s_dxSeen))
+                        {
+                            s_dxSeen[s_dxSeenCount].SurfaceId = wins[i].SurfaceId;
+                            s_dxSeen[s_dxSeenCount].UpdateId = wins[i].DxUpdateId;
+                            ++s_dxSeenCount;
+                        }
+                        if (!foundPrev || prevId != wins[i].DxUpdateId)
+                        {
+                            RECT wr = {
+                                wins[i].x + wins[i].DxClientX,
+                                wins[i].y + wins[i].DxClientY,
+                                wins[i].x + wins[i].DxClientX + (LONG)wins[i].DxWidth,
+                                wins[i].y + wins[i].DxClientY + (LONG)wins[i].DxHeight
+                            };
+                            if (wr.right > wr.left && wr.bottom > wr.top)
+                            {
+                                if (splitCount < ARRAYSIZE(splitRects) &&
+                                    damagePartCount + splitCount + 3 <= ARRAYSIZE(damageParts))
+                                {
+                                    splitRects[splitCount++] = wr;
+                                    UnionRect(&splitUnion, &splitUnion, &wr);
+                                }
+                                else
+                                {
+                                    splitExact = FALSE;
+                                }
+                            }
+                        }
+                    }
+
+                    if (splitExact && splitCount > 1 &&
+                        splitUnion.left <= hdr->ContentL && splitUnion.top <= hdr->ContentT &&
+                        splitUnion.right >= hdr->ContentR && splitUnion.bottom >= hdr->ContentB)
+                    {
+                        ULONG s;
+                        for (s = 0; s < splitCount; ++s)
+                        {
+                            DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                           (LONGLONG)splitRects[s].left - g_originX,
+                                           (LONGLONG)splitRects[s].top - g_originY,
+                                           (LONGLONG)splitRects[s].right - g_originX,
+                                           (LONGLONG)splitRects[s].bottom - g_originY);
+                        }
+                    }
+                    else
+                    {
+                        DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                       (LONGLONG)hdr->ContentL - g_originX,
+                                       (LONGLONG)hdr->ContentT - g_originY,
+                                       (LONGLONG)hdr->ContentR - g_originX,
+                                       (LONGLONG)hdr->ContentB - g_originY);
+                    }
                 }
                 if (g_pointer.Composed)
                 {
@@ -4941,7 +5012,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         FrameTrace.Start = FetchTrace.Start;
                     /* Repair window and content damage apart: one bounding
                      * box of both can span most of the screen. */
-                    if ((pl != 0 || pt != 0 || pr != g_W || pb != g_H) && damagePartCount != 0)
+                    if (!refreshBackdrop && damagePartCount != 0)
                     {
                         memcpy(gpuDamage, damageParts, damagePartCount * sizeof(damageParts[0]));
                         gpuDamageCount = damagePartCount;

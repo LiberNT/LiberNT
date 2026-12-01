@@ -15292,6 +15292,7 @@ DxgkAdapterStart(
                  &Adapter->MiniportContext->RegistryPath,
                  Adapter->NumberOfVideoPresentSources,
                  Adapter->IsBasicDisplayFallback ? "(basic display fallback)" :
+                 Adapter->MiniportContext->IsBasicRenderAdapter ? "(basic render)" :
                  Adapter->MiniportContext->IsDisplayOnlyDriver ? "(display only)" : "(full)");
     if (!Adapter->MiniportContext->IsDisplayOnlyDriver &&
         DXGK_CB_FULL(Adapter, DxgkDdiQueryAdapterInfo) != NULL)
@@ -19101,6 +19102,7 @@ DxgkpInitializeMiniport(
         if (ServiceName.Length > 0)
         {
             UNICODE_STRING FallbackName = RTL_CONSTANT_STRING(L"BasicDisplay");
+            UNICODE_STRING RenderName   = RTL_CONSTANT_STRING(L"BasicRender");
 
             if (RtlEqualUnicodeString(&ServiceName, &FallbackName, TRUE))
             {
@@ -19112,6 +19114,12 @@ DxgkpInitializeMiniport(
                 MpCtx->BasicDisplayNegotiatesModes =
                     GetFirmwareType != NULL && GetFirmwareType() == FirmwareTypeBios;
                 DXGKRNL_TRACE("DxgkInitializeEx: basic-display fallback "
+                              "miniport (%wZ)\n", &ServiceName);
+            }
+            else if (RtlEqualUnicodeString(&ServiceName, &RenderName, TRUE))
+            {
+                MpCtx->IsBasicRenderAdapter = TRUE;
+                DXGKRNL_TRACE("DxgkInitializeEx: basic-render software "
                               "miniport (%wZ)\n", &ServiceName);
             }
         }

@@ -80,6 +80,7 @@ d3d12_create_vkd3d_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_l
     static const char * const device_extensions[] =
     {
         VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+        "VK_EXT_external_memory_host",
     };
     struct vkd3d_optional_instance_extensions_info optional_instance_extensions_info;
     struct vkd3d_optional_device_extensions_info optional_device_extensions_info;

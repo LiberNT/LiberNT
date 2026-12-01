@@ -81,8 +81,10 @@ static ULONG STDMETHODCALLTYPE dxgi_factory_Release(IWineDXGIFactory *iface)
         if (factory->device_window)
             DestroyWindow(factory->device_window);
 
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_decref(factory->wined3d);
-        wined3d_private_store_cleanup(&factory->private_store);
+#endif
+        dxgi_private_store_cleanup(&factory->private_store);
 #ifdef __REACTOS__
         free(factory->associations);
 #endif
@@ -278,15 +280,22 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_MakeWindowAssociation(IWineDXGIFac
 
     if (!window)
     {
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_unregister_windows(factory->wined3d);
+#endif
 #ifdef __REACTOS__
         dxgi_factory_set_association(factory, NULL, 0);
 #endif
         return S_OK;
     }
 
+#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!wined3d_register_window(factory->wined3d, window, NULL, flags))
         return E_FAIL;
+#else
+    if (!IsWindow(window))
+        return DXGI_ERROR_INVALID_CALL;
+#endif
 #ifdef __REACTOS__
     dxgi_factory_set_association(factory, window, flags);
 #endif
@@ -777,6 +786,10 @@ static CRITICAL_SECTION dxgi_driver_call_cs = { &dxgi_driver_call_cs_debug, -1, 
  * thread may hold the WineD3D lock while it waits on that driver. */
 void dxgi_factory_lock(const struct dxgi_factory *factory)
 {
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    (void)factory;
+    dxgi_lock();
+#else
 #ifdef __REACTOS__
     if (factory->driver_call)
     {
@@ -785,10 +798,15 @@ void dxgi_factory_lock(const struct dxgi_factory *factory)
     }
 #endif
     wined3d_mutex_lock();
+#endif
 }
 
 void dxgi_factory_unlock(const struct dxgi_factory *factory)
 {
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    (void)factory;
+    dxgi_unlock();
+#else
 #ifdef __REACTOS__
     if (factory->driver_call)
     {
@@ -797,8 +815,60 @@ void dxgi_factory_unlock(const struct dxgi_factory *factory)
     }
 #endif
     wined3d_mutex_unlock();
+#endif
 }
 
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static HRESULT dxgi_factory_init(struct dxgi_factory *factory, BOOL extended)
+{
+    factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->refcount = 1;
+    dxgi_private_store_init(&factory->private_store);
+    factory->extended = extended;
+    return S_OK;
+}
+
+static HRESULT dxgi_factory_create_warp_adapter(unsigned int flags, REFIID iid, void **adapter)
+{
+    struct dxgi_adapter *adapter_object;
+    struct dxgi_factory *factory;
+    HRESULT hr;
+
+    (void)flags;
+    *adapter = NULL;
+    if (!(factory = calloc(1, sizeof(*factory))))
+        return E_OUTOFMEMORY;
+
+    factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->refcount = 1;
+    dxgi_private_store_init(&factory->private_store);
+    factory->extended = TRUE;
+    factory->software = TRUE;
+    factory->null_driver = TRUE;
+
+    if (FAILED(hr = dxgi_adapter_create(factory, 0, &adapter_object)))
+    {
+        IWineDXGIFactory_Release(&factory->IWineDXGIFactory_iface);
+        return hr;
+    }
+
+    hr = IWineDXGIAdapter_QueryInterface(&adapter_object->IWineDXGIAdapter_iface,
+            iid, adapter);
+    IWineDXGIAdapter_Release(&adapter_object->IWineDXGIAdapter_iface);
+    IWineDXGIFactory_Release(&factory->IWineDXGIFactory_iface);
+    return hr;
+}
+
+HRESULT WINAPI RosDxgiCreateNullAdapter(REFIID iid, void **adapter)
+{
+    TRACE("iid %s, adapter %p.\n", debugstr_guid(iid), adapter);
+
+    if (!adapter)
+        return DXGI_ERROR_INVALID_CALL;
+
+    return dxgi_factory_create_warp_adapter(0, iid, adapter);
+}
+#else
 #ifdef __REACTOS__
 static struct wined3d *dxgi_cached_wined3d;
 static BOOL dxgi_wined3d_initialized;
@@ -946,6 +1016,19 @@ HRESULT WINAPI RosDxgiCreateNullAdapter(REFIID iid, void **adapter)
         return DXGI_ERROR_INVALID_CALL;
 
     return dxgi_factory_create_warp_adapter(WINED3D_NULL_DRIVER, iid, adapter);
+}
+#endif
+#endif
+
+#ifdef __REACTOS__
+BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
+{
+    struct dxgi_adapter *adapter;
+
+    if (!iface)
+        return FALSE;
+    adapter = unsafe_impl_from_IDXGIAdapter(iface);
+    return adapter && adapter->factory && adapter->factory->null_driver;
 }
 #endif
 

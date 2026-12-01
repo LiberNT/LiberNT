@@ -34,6 +34,11 @@
 #ifdef D3D11_INIT_GUID
 #include "initguid.h"
 #endif
+#if defined(__REACTOS__) && defined(REACTOS_D3D11_NATIVE_UMD)
+struct wined3d_resource;
+struct wined3d_texture;
+#include "wine/winedxgi.h"
+#else
 #include "wine/wined3d.h"
 #include "wine/winedxgi.h"
 #include "wine/rbtree.h"
@@ -688,5 +693,6 @@ struct dxgi_device_layer
 HRESULT WINAPI DXGID3D10CreateDevice(HMODULE d3d10core, IDXGIFactory *factory, IDXGIAdapter *adapter,
         unsigned int flags, const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count, void **device);
 HRESULT WINAPI DXGID3D10RegisterLayers(const struct dxgi_device_layer *layers, UINT layer_count);
+#endif
 
 #endif /* __WINE_D3D11_PRIVATE_H */

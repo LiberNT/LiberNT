@@ -50,6 +50,7 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
         HMODULE swrast, UINT flags, UINT sdk_version, ID3D10Device **device)
 {
     IDXGIFactory *factory;
+    BOOL caller_adapter = adapter != NULL;
     HRESULT hr;
 
     TRACE("adapter %p, driver_type %s, swrast %p, flags %#x, sdk_version %#x, device %p.\n",
@@ -203,6 +204,23 @@ static HRESULT d3d10_create_device(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE driv
     }
 
     hr = D3D10CoreCreateDevice(factory, adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
+#ifdef __REACTOS__
+    if (hr == DXGI_ERROR_UNSUPPORTED && !caller_adapter && driver_type == D3D10_DRIVER_TYPE_HARDWARE)
+    {
+        IDXGIFactory4 *factory4;
+        IDXGIAdapter *warp_adapter = NULL;
+
+        if (SUCCEEDED(IDXGIFactory_QueryInterface(factory, &IID_IDXGIFactory4, (void **)&factory4)))
+        {
+            if (SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory4, &IID_IDXGIAdapter, (void **)&warp_adapter)))
+            {
+                hr = D3D10CoreCreateDevice(factory, warp_adapter, flags, D3D_FEATURE_LEVEL_10_0, device);
+                IDXGIAdapter_Release(warp_adapter);
+            }
+            IDXGIFactory4_Release(factory4);
+        }
+    }
+#endif
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))

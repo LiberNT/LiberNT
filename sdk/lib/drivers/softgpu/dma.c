@@ -1725,8 +1725,9 @@ SoftGpuValidateSurfaceOpen(
 
     RequiredSize = (ULONGLONG)Open->Pitch * Open->Height;
     if (RequiredSize == 0 ||
-        RequiredSize > (ULONGLONG)MAXULONG_PTR ||
-        Open->Size != (SIZE_T)RequiredSize)
+        RequiredSize > (ULONGLONG)MAXULONG_PTR - (PAGE_SIZE - 1) ||
+        (Open->Size != (SIZE_T)RequiredSize &&
+         Open->Size != (((SIZE_T)RequiredSize + PAGE_SIZE - 1) & ~(SIZE_T)(PAGE_SIZE - 1))))
     {
         return STATUS_INVALID_BUFFER_SIZE;
     }

@@ -148,7 +148,7 @@ enum Shader { Solid, Copy, Window, Filter, Shadow, BlurCopy, PointerSprite, Shad
  * redraw everything between it. */
 struct RepairSet
 {
-    RECT Parts[4];
+    RECT Parts[8];
     ULONG Count;
 };
 
@@ -171,7 +171,7 @@ struct Compositor
     RECT OutputRect;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
-    BOOL Registered, Active, FrameValid, WorkPending, Software;
+    BOOL Registered, Active, FrameValid, WorkPending, Software, DirectBackBuffer;
     LONG Width, Height;
     char Renderer[160];
     LUID AdapterLuid;
@@ -944,8 +944,24 @@ BOOL BindOutput()
 {
     Release(State.BackBuffer);
     Release(State.Mirror);
-    return Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer") &&
-           CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
+    State.Canvas.Reset();
+    State.DirectBackBuffer = FALSE;
+    if (!Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer"))
+        return FALSE;
+    if (State.Software && State.ExtraCount == 0 &&
+        State.OutputRect.left == 0 && State.OutputRect.top == 0 &&
+        State.OutputRect.right == State.Width && State.OutputRect.bottom == State.Height &&
+        SUCCEEDED(State.Device->CreateRenderTargetView(State.BackBuffer, NULL, &State.Canvas.Target)))
+    {
+        State.BackBuffer->AddRef();
+        State.Canvas.Resource = State.BackBuffer;
+        State.Canvas.Width = State.Width;
+        State.Canvas.Height = State.Height;
+        State.Canvas.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        State.DirectBackBuffer = TRUE;
+        return TRUE;
+    }
+    return CreateTexture(State.Canvas, State.Width, State.Height, TRUE);
 }
 
 BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, HWND Window, LONG Width, LONG Height, IDXGISwapChain1 **SwapChain)
@@ -1898,12 +1914,17 @@ DwmD3dInitialize(LONG Width, LONG Height)
         DwmD3dShutdown();
         return FALSE;
     }
+    {
+        WCHAR LpThreads[16];
+        if (!GetEnvironmentVariableW(L"LP_NUM_THREADS", LpThreads, ARRAYSIZE(LpThreads)))
+            SetEnvironmentVariableW(L"LP_NUM_THREADS", L"0");
+    }
     if (!State.Runtime) State.Runtime = LoadLibraryW(L"d3d11.dll");
     if (!State.Dxgi) State.Dxgi = LoadLibraryW(L"dxgi.dll");
     if (!State.Compiler) State.Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
     IDXGIAdapter1 *Adapter = NULL;
     BOOL Success = State.Runtime && State.Dxgi && State.Compiler && CreateDevice(&Adapter) &&
-        CreateSwapChain(Adapter) && CreateShaders() && BindOutput();
+        CreateSwapChain(Adapter) && CreateShaders();
     if (Success)
     {
         SetNativeTraceProvider(Adapter);
@@ -1911,6 +1932,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
         if (FAILED(State.SwapChain->QueryInterface(IID_IDwmOverlaySwapChain, (void **)&State.OverlayChain)))
             State.OverlayChain = NULL;
         CreateExtraOutputs(Adapter, Layout);
+        Success = BindOutput();
     }
     Release(Adapter);
     if (!Success)
@@ -2046,6 +2068,7 @@ DwmD3dResize(LONG Width, LONG Height)
         ID3D11BlendState *Blend, *PremultipliedBlend, *InvertBlend;
         ID3D11RasterizerState *Rasterizer;
         ID3D11Query *Completion, *ClientCopies;
+        BOOL Software;
     } Kept;
     Kept.Runtime = State.Runtime;
     Kept.Dxgi = State.Dxgi;
@@ -2069,6 +2092,7 @@ DwmD3dResize(LONG Width, LONG Height)
     Kept.Rasterizer = State.Rasterizer;
     Kept.Completion = State.Completion;
     Kept.ClientCopies = State.ClientCopies;
+    Kept.Software = State.Software;
     ZeroMemory(&State, sizeof(State));
     State.Runtime = Kept.Runtime;
     State.Dxgi = Kept.Dxgi;
@@ -2093,6 +2117,7 @@ DwmD3dResize(LONG Width, LONG Height)
     State.Rasterizer = Kept.Rasterizer;
     State.Completion = Kept.Completion;
     State.ClientCopies = Kept.ClientCopies;
+    State.Software = Kept.Software;
     State.Width = Width;
     State.Height = Height;
     MonitorLayout Layout;
@@ -2114,8 +2139,7 @@ DwmD3dResize(LONG Width, LONG Height)
         Output.Height = OutputHeight;
         State.Registered = (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
         Success = State.Registered &&
-            Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers") &&
-            BindOutput();
+            Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
     }
     if (Success)
     {
@@ -2123,6 +2147,7 @@ DwmD3dResize(LONG Width, LONG Height)
         if (Adapter != NULL)
             CreateExtraOutputs(Adapter, Layout);
         Release(Adapter);
+        Success = BindOutput();
     }
     if (!Success)
     {
@@ -2445,7 +2470,8 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     }
     SelectOverlays();
     RECT Full = {0, 0, State.Width, State.Height}, Part;
-    BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL;
+    BOOL Incremental = State.FrameValid && !RefreshBackdrop && Damage != NULL &&
+                       (!State.DirectBackBuffer || State.PresentedBuffers >= 2);
     State.Repair.Count = 0;
     if (Incremental)
     {
@@ -2485,6 +2511,11 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
     PinCachedCaptures();
     ExpandRepair(State.Repair);
     State.Clip = State.Repair;
+    if (State.DirectBackBuffer && Incremental)
+    {
+        for (ULONG Index = 0; Index < State.PreviousRepair.Count; ++Index)
+            AddRepair(State.Clip, State.PreviousRepair.Parts[Index]);
+    }
     SetRectEmpty(&State.Draw);
     for (ULONG Index = 0; Index < State.Clip.Count; ++Index)
         DwmGpuDamageUnion(&State.Draw, &State.Clip.Parts[Index]);
@@ -2977,7 +3008,8 @@ DwmD3dEnd(void)
         return DWM_GPU_FAILED;
     DrawHudBadge();
     UnbindTextures();
-    CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
+    if (!State.DirectBackBuffer)
+        CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     for (ULONG Index = 0; Index < State.ExtraCount; ++Index)
         CopyOutput(State.Extras[Index].BackBuffer, State.Extras[Index].Rect, State.Extras[Index].PresentedBuffers);
     State.WorkPending = TRUE;

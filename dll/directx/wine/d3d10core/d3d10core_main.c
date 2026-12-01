@@ -73,7 +73,7 @@ HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapte
     IUnknown_Release(dxgi_device);
     if (FAILED(hr))
     {
-        ERR("Failed to query ID3D10Device interface, returning E_FAIL.\n");
+        ERR("Failed to query ID3D10Device interface, returning E_FAIL.\n", hr);
         return E_FAIL;
     }
 

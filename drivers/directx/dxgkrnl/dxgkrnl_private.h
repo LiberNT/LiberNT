@@ -385,6 +385,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
      * miniport-visible contract is attached to it. */
     BOOLEAN                     IsBasicDisplayFallback;
     BOOLEAN                     BasicDisplayNegotiatesModes;
+    BOOLEAN                     IsBasicRenderAdapter;
 
     /*
      * Copy of the miniport's RegistryPath (NUL-terminated buffer

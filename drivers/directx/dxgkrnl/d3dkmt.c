@@ -2686,6 +2686,7 @@ DxgkpFirstRenderPair(
             Snapshot[i]->State != DxgkAdapterStateStarted ||
             Snapshot[i]->MiniportContext == NULL ||
             Snapshot[i]->MiniportContext->IsBasicDisplayFallback ||
+            Snapshot[i]->MiniportContext->IsBasicRenderAdapter ||
             !DxgkpAdapterSupportsRender(Snapshot[i]))
         {
             continue;
@@ -3244,7 +3245,8 @@ DxgkpQueryCurrentDisplayModeForAdapter(
     Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, CurrentMode);
     if (NT_SUCCESS(Status) ||
         Adapter->MiniportContext == NULL ||
-        Adapter->MiniportContext->IsBasicDisplayFallback)
+        Adapter->MiniportContext->IsBasicDisplayFallback ||
+        Adapter->MiniportContext->IsBasicRenderAdapter)
     {
         return Status;
     }
@@ -4034,7 +4036,9 @@ DxgkpQueryAdapterInfoCaptured(
             RtlZeroMemory(&AdapterType, sizeof(AdapterType));
             AdapterType.RenderSupported = DxgkpAdapterSupportsRender(Adapter);
             AdapterType.DisplaySupported = Adapter->NumberOfVideoPresentSources != 0;
-            AdapterType.SoftwareDevice = Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicDisplayFallback;
+            AdapterType.SoftwareDevice = Adapter->MiniportContext != NULL &&
+                                         (Adapter->MiniportContext->IsBasicDisplayFallback ||
+                                          Adapter->MiniportContext->IsBasicRenderAdapter);
             AdapterType.PostDevice = DxgkPostDisplayCoreReportsPostDevice(DxgkpIsPostDisplayOwner(Adapter),
                                                                           DxgkpPostDisplayRole(Adapter));
             AdapterType.HybridDiscrete = Adapter->HybridDiscrete ? 1 : 0;
@@ -7431,7 +7435,8 @@ DxgkpQueryStatisticsPhysicalAdapter(
     PAGED_CODE();
 
     if (Adapter->MiniportContext == NULL ||
-        Adapter->MiniportContext->IsBasicDisplayFallback)
+        Adapter->MiniportContext->IsBasicDisplayFallback ||
+        Adapter->MiniportContext->IsBasicRenderAdapter)
         return STATUS_INVALID_PARAMETER;
 
     /* These telemetry DDIs were introduced in WDDM 2.4. Check the miniport's

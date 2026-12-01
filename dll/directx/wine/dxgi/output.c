@@ -18,96 +18,131 @@
 
 #include "dxgi_private.h"
 
-WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
+#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 
-static inline DXGI_MODE_SCANLINE_ORDER dxgi_mode_scanline_order_from_wined3d(enum wined3d_scanline_ordering ordering)
+static inline struct dxgi_output *impl_from_IDXGIOutput6(IDXGIOutput6 *iface)
 {
-    return (DXGI_MODE_SCANLINE_ORDER)ordering;
+    return CONTAINING_RECORD(iface, struct dxgi_output, IDXGIOutput6_iface);
 }
 
-static inline DXGI_MODE_ROTATION dxgi_mode_rotation_from_wined3d(enum wined3d_display_rotation rotation)
+static DXGI_MODE_ROTATION dxgi_rotation_from_devmode(const DEVMODEW *dm)
 {
-    return (DXGI_MODE_ROTATION)rotation;
-}
-
-static void dxgi_mode_from_wined3d(DXGI_MODE_DESC *mode, const struct wined3d_display_mode *wined3d_mode)
-{
-    mode->Width = wined3d_mode->width;
-    mode->Height = wined3d_mode->height;
-    mode->RefreshRate.Numerator = wined3d_mode->refresh_rate;
-    mode->RefreshRate.Denominator = 1;
-    mode->Format = dxgi_format_from_wined3dformat(wined3d_mode->format_id);
-    mode->ScanlineOrdering = dxgi_mode_scanline_order_from_wined3d(wined3d_mode->scanline_ordering);
-    mode->Scaling = DXGI_MODE_SCALING_UNSPECIFIED; /* FIXME */
-}
-
-static void dxgi_mode1_from_wined3d(DXGI_MODE_DESC1 *mode, const struct wined3d_display_mode *wined3d_mode)
-{
-    mode->Width = wined3d_mode->width;
-    mode->Height = wined3d_mode->height;
-    mode->RefreshRate.Numerator = wined3d_mode->refresh_rate;
-    mode->RefreshRate.Denominator = 1;
-    mode->Format = dxgi_format_from_wined3dformat(wined3d_mode->format_id);
-    mode->ScanlineOrdering = dxgi_mode_scanline_order_from_wined3d(wined3d_mode->scanline_ordering);
-    mode->Scaling = DXGI_MODE_SCALING_UNSPECIFIED; /* FIXME */
-    mode->Stereo = FALSE; /* FIXME */
-}
-
-static HRESULT dxgi_output_find_closest_matching_mode(struct dxgi_output *output,
-        struct wined3d_display_mode *mode, IUnknown *device)
-{
-    HRESULT hr;
-
-    if (!mode->width != !mode->height)
-        return DXGI_ERROR_INVALID_CALL;
-
-    if (mode->format_id == WINED3DFMT_UNKNOWN && !device)
-        return DXGI_ERROR_INVALID_CALL;
-
-#ifdef __REACTOS__
-    dxgi_factory_lock(output->adapter->factory);
-    if (mode->format_id == WINED3DFMT_UNKNOWN)
+    if (!(dm->dmFields & DM_DISPLAYORIENTATION))
+        return DXGI_MODE_ROTATION_IDENTITY;
+    switch (dm->dmDisplayOrientation)
     {
-        struct wined3d_display_mode current_mode;
+        case DMDO_90:  return DXGI_MODE_ROTATION_ROTATE90;
+        case DMDO_180: return DXGI_MODE_ROTATION_ROTATE180;
+        case DMDO_270: return DXGI_MODE_ROTATION_ROTATE270;
+        default:       return DXGI_MODE_ROTATION_IDENTITY;
+    }
+}
 
-        if (FAILED(hr = wined3d_output_get_display_mode(output->wined3d_output, &current_mode, NULL)))
+static BOOL dxgi_is_32bpp_mode_format(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_B8G8R8A8_UNORM
+            || format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+            || format == DXGI_FORMAT_R8G8B8A8_UNORM
+            || format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+            || format == DXGI_FORMAT_B8G8R8X8_UNORM
+            || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB;
+}
+
+struct dxgi_monitor_match
+{
+    const WCHAR *device_name;
+    HMONITOR monitor;
+};
+
+static BOOL CALLBACK dxgi_match_monitor_proc(HMONITOR monitor, HDC hdc, LPRECT rect, LPARAM lparam)
+{
+    struct dxgi_monitor_match *match = (struct dxgi_monitor_match *)lparam;
+    MONITORINFOEXW info;
+
+    (void)hdc;
+    (void)rect;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(monitor, (MONITORINFO *)&info)
+            && !wcsicmp(info.szDevice, match->device_name))
+    {
+        match->monitor = monitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static HRESULT dxgi_query_output_desc(struct dxgi_output *output, DXGI_OUTPUT_DESC *desc)
+{
+    struct dxgi_monitor_match match;
+    DISPLAY_DEVICEW display_dev;
+    DEVMODEW dm;
+    DWORD i;
+
+    memset(desc, 0, sizeof(*desc));
+    lstrcpynW(desc->DeviceName, output->device_name, ARRAY_SIZE(desc->DeviceName));
+
+    memset(&display_dev, 0, sizeof(display_dev));
+    display_dev.cb = sizeof(display_dev);
+    for (i = 0; EnumDisplayDevicesW(NULL, i, &display_dev, 0); ++i)
+    {
+        if (!wcsicmp(display_dev.DeviceName, output->device_name))
         {
-            dxgi_factory_unlock(output->adapter->factory);
-            return hr;
+            desc->AttachedToDesktop = !!(display_dev.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+            break;
         }
-        mode->format_id = current_mode.format_id;
-    }
-#else
-    if (mode->format_id == WINED3DFMT_UNKNOWN)
-    {
-        FIXME("Matching formats to device not implemented.\n");
-        return E_NOTIMPL;
+        memset(&display_dev, 0, sizeof(display_dev));
+        display_dev.cb = sizeof(display_dev);
     }
 
-    dxgi_factory_lock(output->adapter->factory);
-#endif
-    hr = wined3d_output_find_closest_matching_mode(output->wined3d_output, mode);
-    dxgi_factory_unlock(output->adapter->factory);
+    memset(&dm, 0, sizeof(dm));
+    dm.dmSize = sizeof(dm);
+    if (!EnumDisplaySettingsExW(output->device_name, ENUM_CURRENT_SETTINGS, &dm, 0))
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
 
-    return hr;
+    desc->DesktopCoordinates.left = dm.dmPosition.x;
+    desc->DesktopCoordinates.top = dm.dmPosition.y;
+    desc->DesktopCoordinates.right = dm.dmPosition.x + (LONG)dm.dmPelsWidth;
+    desc->DesktopCoordinates.bottom = dm.dmPosition.y + (LONG)dm.dmPelsHeight;
+    desc->Rotation = dxgi_rotation_from_devmode(&dm);
+
+    match.device_name = output->device_name;
+    match.monitor = NULL;
+    EnumDisplayMonitors(NULL, NULL, dxgi_match_monitor_proc, (LPARAM)&match);
+    desc->Monitor = match.monitor ? match.monitor
+            : MonitorFromRect(&desc->DesktopCoordinates, MONITOR_DEFAULTTOPRIMARY);
+    return S_OK;
 }
 
 static int dxgi_mode_desc_compare(const void *l, const void *r)
 {
     const DXGI_MODE_DESC *left = l, *right = r;
-    int a, b;
+    ULONGLONG a, b;
 
     if (left->Width != right->Width)
-        return left->Width - right->Width;
-
+        return left->Width < right->Width ? -1 : 1;
     if (left->Height != right->Height)
-        return left->Height - right->Height;
-
-    a = left->RefreshRate.Numerator * right->RefreshRate.Denominator;
-    b = right->RefreshRate.Numerator * left->RefreshRate.Denominator;
+        return left->Height < right->Height ? -1 : 1;
+    a = (ULONGLONG)left->RefreshRate.Numerator * right->RefreshRate.Denominator;
+    b = (ULONGLONG)right->RefreshRate.Numerator * left->RefreshRate.Denominator;
     if (a != b)
-        return a - b;
+        return a < b ? -1 : 1;
+    return 0;
+}
 
+static int dxgi_mode_desc1_compare(const void *l, const void *r)
+{
+    const DXGI_MODE_DESC1 *left = l, *right = r;
+    ULONGLONG a, b;
+
+    if (left->Width != right->Width)
+        return left->Width < right->Width ? -1 : 1;
+    if (left->Height != right->Height)
+        return left->Height < right->Height ? -1 : 1;
+    a = (ULONGLONG)left->RefreshRate.Numerator * right->RefreshRate.Denominator;
+    b = (ULONGLONG)right->RefreshRate.Numerator * left->RefreshRate.Denominator;
+    if (a != b)
+        return a < b ? -1 : 1;
     return 0;
 }
 
@@ -121,94 +156,141 @@ static HRESULT dxgi_output_get_display_mode_list(struct dxgi_output *output,
         DXGI_FORMAT format, unsigned int *mode_count, void *modes,
         enum dxgi_mode_struct_version struct_version)
 {
-    enum wined3d_format_id wined3d_format;
-    struct wined3d_display_mode mode;
-    unsigned int i, max_count;
-    HRESULT hr;
+    unsigned int count = 0;
+    DEVMODEW dm;
+    DWORD idx;
 
     if (!mode_count)
         return DXGI_ERROR_INVALID_CALL;
 
-    if (format == DXGI_FORMAT_UNKNOWN)
+    if (format == DXGI_FORMAT_UNKNOWN || !dxgi_is_32bpp_mode_format(format))
     {
         *mode_count = 0;
         return S_OK;
     }
 
-    wined3d_format = wined3dformat_from_dxgi_format(format);
-
-    dxgi_factory_lock(output->adapter->factory);
-    max_count = wined3d_output_get_mode_count(output->wined3d_output,
-            wined3d_format, WINED3D_SCANLINE_ORDERING_UNKNOWN, false);
-
-    if (!modes)
+    for (idx = 0; ; ++idx)
     {
-        dxgi_factory_unlock(output->adapter->factory);
-        *mode_count = max_count;
-        return S_OK;
-    }
-
-    if (max_count > *mode_count)
-    {
-        dxgi_factory_unlock(output->adapter->factory);
-        return DXGI_ERROR_MORE_DATA;
-    }
-
-    *mode_count = max_count;
-
-    for (i = 0; i < *mode_count; ++i)
-    {
-        if (FAILED(hr = wined3d_output_get_mode(output->wined3d_output, wined3d_format,
-                WINED3D_SCANLINE_ORDERING_UNKNOWN, i, &mode, true)))
+        memset(&dm, 0, sizeof(dm));
+        dm.dmSize = sizeof(dm);
+        if (!EnumDisplaySettingsExW(output->device_name, idx, &dm, 0))
+            break;
+        if (dm.dmBitsPerPel != 32 || !dm.dmPelsWidth || !dm.dmPelsHeight)
+            continue;
+        if (modes)
         {
-            WARN("Failed to get output mode %u, hr %#lx.\n", i, hr);
-            dxgi_factory_unlock(output->adapter->factory);
-            return hr;
-        }
-
-        switch (struct_version)
-        {
-            case DXGI_MODE_STRUCT_VERSION_0:
+            if (count >= *mode_count)
+                return DXGI_ERROR_MORE_DATA;
+            if (struct_version == DXGI_MODE_STRUCT_VERSION_0)
             {
-                DXGI_MODE_DESC *desc = modes;
-                dxgi_mode_from_wined3d(&desc[i], &mode);
-                break;
+                DXGI_MODE_DESC *desc = &((DXGI_MODE_DESC *)modes)[count];
+                desc->Width = dm.dmPelsWidth;
+                desc->Height = dm.dmPelsHeight;
+                desc->RefreshRate.Numerator = dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 60;
+                desc->RefreshRate.Denominator = 1;
+                desc->Format = format;
+                desc->ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_PROGRESSIVE;
+                desc->Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
             }
-
-            case DXGI_MODE_STRUCT_VERSION_1:
+            else
             {
-                DXGI_MODE_DESC1 *desc = modes;
-                dxgi_mode1_from_wined3d(&desc[i], &mode);
-                break;
+                DXGI_MODE_DESC1 *desc = &((DXGI_MODE_DESC1 *)modes)[count];
+                desc->Width = dm.dmPelsWidth;
+                desc->Height = dm.dmPelsHeight;
+                desc->RefreshRate.Numerator = dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 60;
+                desc->RefreshRate.Denominator = 1;
+                desc->Format = format;
+                desc->ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_PROGRESSIVE;
+                desc->Scaling = DXGI_MODE_SCALING_UNSPECIFIED;
+                desc->Stereo = FALSE;
             }
         }
+        ++count;
     }
-    dxgi_factory_unlock(output->adapter->factory);
 
-    switch (struct_version)
+    *mode_count = count;
+    if (modes && count > 1)
     {
-        case DXGI_MODE_STRUCT_VERSION_0:
-            qsort(modes, *mode_count, sizeof(DXGI_MODE_DESC), dxgi_mode_desc_compare);
-            break;
-        case DXGI_MODE_STRUCT_VERSION_1:
-            qsort(modes, *mode_count, sizeof(DXGI_MODE_DESC1), dxgi_mode_desc_compare);
-            break;
+        if (struct_version == DXGI_MODE_STRUCT_VERSION_0)
+            qsort(modes, count, sizeof(DXGI_MODE_DESC), dxgi_mode_desc_compare);
+        else
+            qsort(modes, count, sizeof(DXGI_MODE_DESC1), dxgi_mode_desc1_compare);
     }
-
     return S_OK;
 }
 
-static inline struct dxgi_output *impl_from_IDXGIOutput6(IDXGIOutput6 *iface)
+static HRESULT dxgi_output_match_mode1(struct dxgi_output *output,
+        const DXGI_MODE_DESC1 *mode, DXGI_MODE_DESC1 *closest_match, IUnknown *device)
 {
-    return CONTAINING_RECORD(iface, struct dxgi_output, IDXGIOutput6_iface);
-}
+    DXGI_FORMAT target_fmt;
+    UINT target_w, target_h, target_hz;
+    DEVMODEW dm, best_dm;
+    BOOL have_best = FALSE;
+    ULONGLONG best_dist = ~(ULONGLONG)0;
+    DWORD idx;
 
-/* IUnknown methods */
+    if (!mode || !closest_match || (!mode->Width != !mode->Height) || mode->Stereo)
+        return DXGI_ERROR_INVALID_CALL;
+    target_fmt = mode->Format;
+    if (target_fmt == DXGI_FORMAT_UNKNOWN)
+    {
+        if (!device)
+            return DXGI_ERROR_INVALID_CALL;
+        target_fmt = DXGI_FORMAT_B8G8R8A8_UNORM;
+    }
+    if (!dxgi_is_32bpp_mode_format(target_fmt))
+        return DXGI_ERROR_UNSUPPORTED;
+
+    memset(&dm, 0, sizeof(dm));
+    dm.dmSize = sizeof(dm);
+    if (!EnumDisplaySettingsExW(output->device_name, ENUM_CURRENT_SETTINGS, &dm, 0))
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+
+    target_w = mode->Width ? mode->Width : dm.dmPelsWidth;
+    target_h = mode->Height ? mode->Height : dm.dmPelsHeight;
+    target_hz = (mode->RefreshRate.Numerator && mode->RefreshRate.Denominator)
+            ? mode->RefreshRate.Numerator / mode->RefreshRate.Denominator
+            : (dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 60);
+
+    for (idx = 0; ; ++idx)
+    {
+        ULONGLONG dw, dh, dhz, dist;
+        UINT hz;
+
+        memset(&dm, 0, sizeof(dm));
+        dm.dmSize = sizeof(dm);
+        if (!EnumDisplaySettingsExW(output->device_name, idx, &dm, 0))
+            break;
+        if (dm.dmBitsPerPel != 32 || !dm.dmPelsWidth || !dm.dmPelsHeight)
+            continue;
+        hz = dm.dmDisplayFrequency > 1 ? dm.dmDisplayFrequency : 60;
+        dw = dm.dmPelsWidth > target_w ? dm.dmPelsWidth - target_w : target_w - dm.dmPelsWidth;
+        dh = dm.dmPelsHeight > target_h ? dm.dmPelsHeight - target_h : target_h - dm.dmPelsHeight;
+        dhz = hz > target_hz ? hz - target_hz : target_hz - hz;
+        dist = (dw * dw + dh * dh) * 1000ULL + dhz;
+        if (!have_best || dist < best_dist)
+        {
+            best_dist = dist;
+            best_dm = dm;
+            have_best = TRUE;
+        }
+    }
+    if (!have_best)
+        return DXGI_ERROR_NOT_FOUND;
+
+    closest_match->Width = best_dm.dmPelsWidth;
+    closest_match->Height = best_dm.dmPelsHeight;
+    closest_match->RefreshRate.Numerator = best_dm.dmDisplayFrequency > 1 ? best_dm.dmDisplayFrequency : 60;
+    closest_match->RefreshRate.Denominator = 1;
+    closest_match->Format = target_fmt;
+    closest_match->ScanlineOrdering = DXGI_MODE_SCANLINE_ORDER_PROGRESSIVE;
+    closest_match->Scaling = mode->Scaling ? mode->Scaling : DXGI_MODE_SCALING_UNSPECIFIED;
+    closest_match->Stereo = FALSE;
+    return S_OK;
+}
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_QueryInterface(IDXGIOutput6 *iface, REFIID iid, void **object)
 {
-    TRACE("iface %p, iid %s, object %p.\n", iface, debugstr_guid(iid), object);
-
     if (IsEqualGUID(iid, &IID_IDXGIOutput6)
             || IsEqualGUID(iid, &IID_IDXGIOutput5)
             || IsEqualGUID(iid, &IID_IDXGIOutput4)
@@ -224,8 +306,6 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_QueryInterface(IDXGIOutput6 *iface,
         return S_OK;
     }
 
-    WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
-
     *object = NULL;
     return E_NOINTERFACE;
 }
@@ -233,11 +313,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_QueryInterface(IDXGIOutput6 *iface,
 static ULONG STDMETHODCALLTYPE dxgi_output_AddRef(IDXGIOutput6 *iface)
 {
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    ULONG refcount = InterlockedIncrement(&output->refcount);
-
-    TRACE("%p increasing refcount to %lu.\n", output, refcount);
-
-    return refcount;
+    return InterlockedIncrement(&output->refcount);
 }
 
 static ULONG STDMETHODCALLTYPE dxgi_output_Release(IDXGIOutput6 *iface)
@@ -245,445 +321,274 @@ static ULONG STDMETHODCALLTYPE dxgi_output_Release(IDXGIOutput6 *iface)
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
     ULONG refcount = InterlockedDecrement(&output->refcount);
 
-    TRACE("%p decreasing refcount to %lu.\n", output, refcount);
-
     if (!refcount)
     {
-        wined3d_private_store_cleanup(&output->private_store);
+        dxgi_private_store_cleanup(&output->private_store);
         IWineDXGIAdapter_Release(&output->adapter->IWineDXGIAdapter_iface);
         free(output);
     }
-
     return refcount;
 }
-
-/* IDXGIObject methods */
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_SetPrivateData(IDXGIOutput6 *iface,
         REFGUID guid, UINT data_size, const void *data)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    TRACE("iface %p, guid %s, data_size %u, data %p.\n", iface, debugstr_guid(guid), data_size, data);
-
-    return dxgi_set_private_data(&output->private_store, guid, data_size, data);
+    return dxgi_set_private_data(&impl_from_IDXGIOutput6(iface)->private_store, guid, data_size, data);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_SetPrivateDataInterface(IDXGIOutput6 *iface,
         REFGUID guid, const IUnknown *object)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    TRACE("iface %p, guid %s, object %p.\n", iface, debugstr_guid(guid), object);
-
-    return dxgi_set_private_data_interface(&output->private_store, guid, object);
+    return dxgi_set_private_data_interface(&impl_from_IDXGIOutput6(iface)->private_store, guid, object);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetPrivateData(IDXGIOutput6 *iface,
         REFGUID guid, UINT *data_size, void *data)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    TRACE("iface %p, guid %s, data_size %p, data %p.\n", iface, debugstr_guid(guid), data_size, data);
-
-    return dxgi_get_private_data(&output->private_store, guid, data_size, data);
+    return dxgi_get_private_data(&impl_from_IDXGIOutput6(iface)->private_store, guid, data_size, data);
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_output_GetParent(IDXGIOutput6 *iface,
-        REFIID riid, void **parent)
+static HRESULT STDMETHODCALLTYPE dxgi_output_GetParent(IDXGIOutput6 *iface, REFIID riid, void **parent)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    TRACE("iface %p, riid %s, parent %p.\n", iface, debugstr_guid(riid), parent);
-
-    return IWineDXGIAdapter_QueryInterface(&output->adapter->IWineDXGIAdapter_iface, riid, parent);
+    return IWineDXGIAdapter_QueryInterface(&impl_from_IDXGIOutput6(iface)->adapter->IWineDXGIAdapter_iface, riid, parent);
 }
-
-/* IDXGIOutput methods */
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc(IDXGIOutput6 *iface, DXGI_OUTPUT_DESC *desc)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_output_desc wined3d_desc;
-    enum wined3d_display_rotation rotation;
-    struct wined3d_display_mode mode;
-    HRESULT hr;
-
-    TRACE("iface %p, desc %p.\n", iface, desc);
-
     if (!desc)
         return E_INVALIDARG;
-
-    dxgi_factory_lock(output->adapter->factory);
-    hr = wined3d_output_get_desc(output->wined3d_output, &wined3d_desc);
-    if (FAILED(hr))
-    {
-        WARN("Failed to get output desc, hr %#lx.\n", hr);
-        dxgi_factory_unlock(output->adapter->factory);
-        return hr;
-    }
-
-    hr = wined3d_output_get_display_mode(output->wined3d_output, &mode, &rotation);
-    if (FAILED(hr))
-    {
-        WARN("Failed to get output display mode, hr %#lx.\n", hr);
-        dxgi_factory_unlock(output->adapter->factory);
-        return hr;
-    }
-    dxgi_factory_unlock(output->adapter->factory);
-
-    memcpy(desc->DeviceName, wined3d_desc.device_name, sizeof(desc->DeviceName));
-    desc->DesktopCoordinates = wined3d_desc.desktop_rect;
-    desc->AttachedToDesktop = wined3d_desc.attached_to_desktop;
-    desc->Rotation = dxgi_mode_rotation_from_wined3d(rotation);
-    desc->Monitor = wined3d_desc.monitor;
-
-    return S_OK;
+    return dxgi_query_output_desc(impl_from_IDXGIOutput6(iface), desc);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetDisplayModeList(IDXGIOutput6 *iface,
         DXGI_FORMAT format, UINT flags, UINT *mode_count, DXGI_MODE_DESC *modes)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    FIXME("iface %p, format %s, flags %#x, mode_count %p, modes %p partial stub!\n",
-            iface, debug_dxgi_format(format), flags, mode_count, modes);
-
-    return dxgi_output_get_display_mode_list(output,
+    (void)flags;
+    return dxgi_output_get_display_mode_list(impl_from_IDXGIOutput6(iface),
             format, mode_count, modes, DXGI_MODE_STRUCT_VERSION_0);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_FindClosestMatchingMode(IDXGIOutput6 *iface,
         const DXGI_MODE_DESC *mode, DXGI_MODE_DESC *closest_match, IUnknown *device)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_display_mode wined3d_mode;
+    DXGI_MODE_DESC1 in1, out1;
     HRESULT hr;
 
-    TRACE("iface %p, mode %p, closest_match %p, device %p.\n",
-            iface, mode, closest_match, device);
-
-    TRACE("Mode: %s.\n", debug_dxgi_mode(mode));
-
-    wined3d_display_mode_from_dxgi(&wined3d_mode, mode);
-    hr = dxgi_output_find_closest_matching_mode(output, &wined3d_mode, device);
-    if (SUCCEEDED(hr))
+    if (!mode || !closest_match)
+        return DXGI_ERROR_INVALID_CALL;
+    in1.Width = mode->Width;
+    in1.Height = mode->Height;
+    in1.RefreshRate = mode->RefreshRate;
+    in1.Format = mode->Format;
+    in1.ScanlineOrdering = mode->ScanlineOrdering;
+    in1.Scaling = mode->Scaling;
+    in1.Stereo = FALSE;
+    if (SUCCEEDED(hr = dxgi_output_match_mode1(impl_from_IDXGIOutput6(iface), &in1, &out1, device)))
     {
-        dxgi_mode_from_wined3d(closest_match, &wined3d_mode);
-        TRACE("Returning %s.\n", debug_dxgi_mode(closest_match));
+        closest_match->Width = out1.Width;
+        closest_match->Height = out1.Height;
+        closest_match->RefreshRate = out1.RefreshRate;
+        closest_match->Format = out1.Format;
+        closest_match->ScanlineOrdering = out1.ScanlineOrdering;
+        closest_match->Scaling = out1.Scaling;
     }
-
     return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_WaitForVBlank(IDXGIOutput6 *iface)
 {
-#ifdef __REACTOS__
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    TRACE("iface %p.\n", iface);
-
-    return wined3d_output_wait_vblank(output->wined3d_output);
-#else
-    static BOOL once = FALSE;
-
-    if (!once++)
-        FIXME("iface %p stub!\n", iface);
-    else
-        TRACE("iface %p stub!\n", iface);
-
-    return E_NOTIMPL;
-#endif
+    return dxgi_wait_wddm_vblank(impl_from_IDXGIOutput6(iface)->device_name);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_TakeOwnership(IDXGIOutput6 *iface, IUnknown *device, BOOL exclusive)
 {
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    HRESULT hr;
+    IDXGIDevice *dxgi_device;
 
-    TRACE("iface %p, device %p, exclusive %d.\n", iface, device, exclusive);
-
+    (void)exclusive;
     if (!device)
         return DXGI_ERROR_INVALID_CALL;
-#ifdef __REACTOS__
-    {
-        IDXGIDevice *dxgi_device;
+    if (FAILED(IUnknown_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi_device)))
+        return E_NOINTERFACE;
+    IDXGIDevice_Release(dxgi_device);
 
-        if (FAILED(IUnknown_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi_device)))
-            return E_NOINTERFACE;
-        IDXGIDevice_Release(dxgi_device);
-    }
-#endif
-
-    dxgi_factory_lock(output->adapter->factory);
-    hr = wined3d_output_take_ownership(output->wined3d_output, exclusive);
-    dxgi_factory_unlock(output->adapter->factory);
-
-    return hr;
+    dxgi_lock();
+    output->owned = TRUE;
+    dxgi_unlock();
+    return S_OK;
 }
 
 static void STDMETHODCALLTYPE dxgi_output_ReleaseOwnership(IDXGIOutput6 *iface)
 {
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
 
-    TRACE("iface %p.\n", iface);
-
-    dxgi_factory_lock(output->adapter->factory);
-    wined3d_output_release_ownership(output->wined3d_output);
-    dxgi_factory_unlock(output->adapter->factory);
+    dxgi_lock();
+    output->owned = FALSE;
+    dxgi_unlock();
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetGammaControlCapabilities(IDXGIOutput6 *iface,
         DXGI_GAMMA_CONTROL_CAPABILITIES *gamma_caps)
 {
+    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
     unsigned int i;
-
-    TRACE("iface %p, gamma_caps %p.\n", iface, gamma_caps);
 
     if (!gamma_caps)
         return E_INVALIDARG;
-#ifdef __REACTOS__
-    /* FIXME: a native D3D11 fullscreen swap chain composites through DWM and takes no ownership, so this fails there */
-    if (!wined3d_output_is_exclusively_owned(impl_from_IDXGIOutput6(iface)->wined3d_output))
+    if (!output->owned)
         return DXGI_ERROR_INVALID_CALL;
-#endif
 
     gamma_caps->ScaleAndOffsetSupported = FALSE;
     gamma_caps->MaxConvertedValue = 1.0f;
     gamma_caps->MinConvertedValue = 0.0f;
     gamma_caps->NumGammaControlPoints = 256;
-
     for (i = 0; i < gamma_caps->NumGammaControlPoints; ++i)
         gamma_caps->ControlPointPositions[i] = i / 255.0f;
-
     return S_OK;
 }
 
 static WORD uint16_from_float(float f)
 {
     f *= 65535.0f;
-    if (f < 0.0f)
-        f = 0.0f;
-    else if (f > 65535.0f)
-        f = 65535.0f;
-
-    return f + 0.5f;
+    if (f < 0.0f) f = 0.0f;
+    else if (f > 65535.0f) f = 65535.0f;
+    return (WORD)(f + 0.5f);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_SetGammaControl(IDXGIOutput6 *iface,
         const DXGI_GAMMA_CONTROL *gamma_control)
 {
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_gamma_ramp ramp;
-    const DXGI_RGB *p;
+    WORD ramp[3][256];
     unsigned int i;
+    HDC dc;
 
-    TRACE("iface %p, gamma_control %p.\n", iface, gamma_control);
-
-#ifdef __REACTOS__
     if (!gamma_control)
         return E_INVALIDARG;
-    if (!wined3d_output_is_exclusively_owned(output->wined3d_output))
+    if (!output->owned)
         return DXGI_ERROR_INVALID_CALL;
-#endif
-    if (gamma_control->Scale.Red != 1.0f || gamma_control->Scale.Green != 1.0f || gamma_control->Scale.Blue != 1.0f)
-        FIXME("Ignoring unhandled scale {%.8e, %.8e, %.8e}.\n", gamma_control->Scale.Red,
-                gamma_control->Scale.Green, gamma_control->Scale.Blue);
-    if (gamma_control->Offset.Red != 0.0f || gamma_control->Offset.Green != 0.0f || gamma_control->Offset.Blue != 0.0f)
-        FIXME("Ignoring unhandled offset {%.8e, %.8e, %.8e}.\n", gamma_control->Offset.Red,
-                gamma_control->Offset.Green, gamma_control->Offset.Blue);
-
     for (i = 0; i < 256; ++i)
     {
-        p = &gamma_control->GammaCurve[i];
-        ramp.red[i] = uint16_from_float(p->Red);
-        ramp.green[i] = uint16_from_float(p->Green);
-        ramp.blue[i] = uint16_from_float(p->Blue);
+        ramp[0][i] = uint16_from_float(gamma_control->GammaCurve[i].Red);
+        ramp[1][i] = uint16_from_float(gamma_control->GammaCurve[i].Green);
+        ramp[2][i] = uint16_from_float(gamma_control->GammaCurve[i].Blue);
     }
-
-    dxgi_factory_lock(output->adapter->factory);
-    wined3d_output_set_gamma_ramp(output->wined3d_output, &ramp);
-    dxgi_factory_unlock(output->adapter->factory);
-
+    dc = CreateDCW(NULL, output->device_name, NULL, NULL);
+    if (dc)
+    {
+        SetDeviceGammaRamp(dc, ramp);
+        DeleteDC(dc);
+    }
     return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetGammaControl(IDXGIOutput6 *iface,
         DXGI_GAMMA_CONTROL *gamma_control)
 {
-#ifdef __REACTOS__
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_gamma_ramp ramp;
+    WORD ramp[3][256];
     unsigned int i;
-
-    TRACE("iface %p, gamma_control %p.\n", iface, gamma_control);
+    BOOL ok = FALSE;
+    HDC dc;
 
     if (!gamma_control)
         return E_INVALIDARG;
-    if (!wined3d_output_is_exclusively_owned(output->wined3d_output))
+    if (!output->owned)
         return DXGI_ERROR_INVALID_CALL;
 
-    dxgi_factory_lock(output->adapter->factory);
-    wined3d_output_query_gamma_ramp(output->wined3d_output, &ramp);
-    dxgi_factory_unlock(output->adapter->factory);
-
+    dc = CreateDCW(NULL, output->device_name, NULL, NULL);
+    if (dc)
+    {
+        ok = GetDeviceGammaRamp(dc, ramp);
+        DeleteDC(dc);
+    }
     memset(gamma_control, 0, sizeof(*gamma_control));
     gamma_control->Scale.Red = gamma_control->Scale.Green = gamma_control->Scale.Blue = 1.0f;
     for (i = 0; i < 256; ++i)
     {
-        gamma_control->GammaCurve[i].Red = ramp.red[i] / 65535.0f;
-        gamma_control->GammaCurve[i].Green = ramp.green[i] / 65535.0f;
-        gamma_control->GammaCurve[i].Blue = ramp.blue[i] / 65535.0f;
+        float v = ok ? 0.0f : (float)i / 255.0f;
+        gamma_control->GammaCurve[i].Red   = ok ? ramp[0][i] / 65535.0f : v;
+        gamma_control->GammaCurve[i].Green = ok ? ramp[1][i] / 65535.0f : v;
+        gamma_control->GammaCurve[i].Blue  = ok ? ramp[2][i] / 65535.0f : v;
     }
     return S_OK;
-#else
-    FIXME("iface %p, gamma_control %p stub!\n", iface, gamma_control);
-
-    return E_NOTIMPL;
-#endif
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_SetDisplaySurface(IDXGIOutput6 *iface, IDXGISurface *surface)
 {
-    FIXME("iface %p, surface %p stub!\n", iface, surface);
-
+    (void)iface; (void)surface;
     return E_NOTIMPL;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetDisplaySurfaceData(IDXGIOutput6 *iface, IDXGISurface *surface)
 {
-    FIXME("iface %p, surface %p stub!\n", iface, surface);
-
+    (void)iface; (void)surface;
     return E_NOTIMPL;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetFrameStatistics(IDXGIOutput6 *iface, DXGI_FRAME_STATISTICS *stats)
 {
-    FIXME("iface %p, stats %p stub!\n", iface, stats);
-
+    (void)iface; (void)stats;
     return E_NOTIMPL;
 }
-
-/* IDXGIOutput1 methods */
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_GetDisplayModeList1(IDXGIOutput6 *iface,
         DXGI_FORMAT format, UINT flags, UINT *mode_count, DXGI_MODE_DESC1 *modes)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-
-    FIXME("iface %p, format %s, flags %#x, mode_count %p, modes %p partial stub!\n",
-            iface, debug_dxgi_format(format), flags, mode_count, modes);
-
-    return dxgi_output_get_display_mode_list(output,
+    (void)flags;
+    return dxgi_output_get_display_mode_list(impl_from_IDXGIOutput6(iface),
             format, mode_count, modes, DXGI_MODE_STRUCT_VERSION_1);
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_FindClosestMatchingMode1(IDXGIOutput6 *iface,
         const DXGI_MODE_DESC1 *mode, DXGI_MODE_DESC1 *closest_match, IUnknown *device)
 {
-    struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_display_mode wined3d_mode;
-    HRESULT hr;
-
-    TRACE("iface %p, mode %p, closest_match %p, device %p.\n",
-            iface, mode, closest_match, device);
-
-    TRACE("Mode: %s.\n", debug_dxgi_mode1(mode));
-
-    wined3d_display_mode_from_dxgi1(&wined3d_mode, mode);
-    hr = dxgi_output_find_closest_matching_mode(output, &wined3d_mode, device);
-    if (SUCCEEDED(hr))
-    {
-        dxgi_mode1_from_wined3d(closest_match, &wined3d_mode);
-        TRACE("Returning %s.\n", debug_dxgi_mode1(closest_match));
-    }
-
-    return hr;
+    return dxgi_output_match_mode1(impl_from_IDXGIOutput6(iface), mode, closest_match, device);
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_output_GetDisplaySurfaceData1(IDXGIOutput6 *iface,
-        IDXGIResource *resource)
+static HRESULT STDMETHODCALLTYPE dxgi_output_GetDisplaySurfaceData1(IDXGIOutput6 *iface, IDXGIResource *resource)
 {
-    FIXME("iface %p, resource %p stub!\n", iface, resource);
-
+    (void)iface; (void)resource;
     return E_NOTIMPL;
 }
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_DuplicateOutput(IDXGIOutput6 *iface,
         IUnknown *device, IDXGIOutputDuplication **output_duplication)
 {
-#ifdef __REACTOS__
-    TRACE("iface %p, device %p, output_duplication %p.\n", iface, device, output_duplication);
-
     return dxgi_output_duplication_create((IDXGIOutput *)iface, device, output_duplication);
-#else
-    FIXME("iface %p, device %p, output_duplication %p stub!\n", iface, device, output_duplication);
-
-    return E_NOTIMPL;
-#endif
 }
-
-/* IDXGIOutput2 methods */
 
 static BOOL STDMETHODCALLTYPE dxgi_output_SupportsOverlays(IDXGIOutput6 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
-
+    (void)iface;
     return FALSE;
 }
-
-/* IDXGIOutput3 methods */
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_CheckOverlaySupport(IDXGIOutput6 *iface,
         DXGI_FORMAT format, IUnknown *device, UINT *flags)
 {
-#ifdef __REACTOS__
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_adapter_identifier adapter_id = {0};
-    LUID luid;
-    HRESULT hr;
 
-    TRACE("iface %p, format %#x, device %p, flags %p.\n", iface, format, device, flags);
-
+    (void)format;
     if (!device || !flags)
         return E_INVALIDARG;
-
     *flags = 0;
-    if (FAILED(hr = wined3d_adapter_get_identifier(output->adapter->wined3d_adapter, 0, &adapter_id)))
-        return hr;
-    luid = output->adapter->wddm_foreign ? output->adapter->wddm_luid : adapter_id.adapter_luid;
-    if (dxgi_wddm_adapter_supports_mpo(luid))
-        FIXME("Overlay planes are supported; per-format overlay support is not queried.\n");
+    (void)dxgi_wddm_adapter_supports_mpo(output->adapter->wddm_luid);
     return S_OK;
-#else
-    FIXME("iface %p, format %#x, device %p, flags %p stub!\n", iface, format, device, flags);
-
-    return E_NOTIMPL;
-#endif
 }
-
-/* IDXGIOutput4 methods */
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_CheckOverlayColorSpaceSupport(IDXGIOutput6 *iface,
         DXGI_FORMAT format, DXGI_COLOR_SPACE_TYPE color_space, IUnknown *device, UINT *flags)
 {
-    FIXME("iface %p, format %#x, color_space %#x, device %p, flags %p stub!\n",
-            iface, format, color_space, device, flags);
-
+    (void)iface; (void)format; (void)color_space; (void)device; (void)flags;
     return E_NOTIMPL;
 }
-
-/* IDXGIOutput5 methods */
 
 static HRESULT STDMETHODCALLTYPE dxgi_output_DuplicateOutput1(IDXGIOutput6 *iface,
         IUnknown *device, UINT flags, UINT format_count, const DXGI_FORMAT *formats,
         IDXGIOutputDuplication **output_duplication)
 {
-#ifdef __REACTOS__
     UINT i;
-
-    TRACE("iface %p, device %p, flags %#x, format_count %u, formats %p, output_duplication %p.\n",
-            iface, device, flags, format_count, formats, output_duplication);
 
     if (flags || !format_count || !formats)
         return E_INVALIDARG;
@@ -693,91 +598,33 @@ static HRESULT STDMETHODCALLTYPE dxgi_output_DuplicateOutput1(IDXGIOutput6 *ifac
             return dxgi_output_duplication_create((IDXGIOutput *)iface, device, output_duplication);
     }
     return DXGI_ERROR_UNSUPPORTED;
-#else
-    FIXME("iface %p, device %p, flags %#x, format_count %u, formats %p, "
-            "output_duplication %p stub!\n", iface, device, flags, format_count,
-            formats, output_duplication);
-
-    return E_NOTIMPL;
-#endif
 }
 
-/* IDXGIOutput6 methods */
-
-static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface,
-        DXGI_OUTPUT_DESC1 *desc)
+static HRESULT STDMETHODCALLTYPE dxgi_output_GetDesc1(IDXGIOutput6 *iface, DXGI_OUTPUT_DESC1 *desc)
 {
     struct dxgi_output *output = impl_from_IDXGIOutput6(iface);
-    struct wined3d_output_desc wined3d_desc;
-    enum wined3d_display_rotation rotation;
-    struct wined3d_display_mode mode;
+    DXGI_OUTPUT_DESC base_desc;
     HRESULT hr;
-
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    TRACE("iface %p, desc %p.\n", iface, desc);
-#else
-    FIXME("iface %p, desc %p semi-stub!\n", iface, desc);
-#endif
 
     if (!desc)
         return E_INVALIDARG;
-
-    dxgi_factory_lock(output->adapter->factory);
-    hr = wined3d_output_get_desc(output->wined3d_output, &wined3d_desc);
-    if (FAILED(hr))
-    {
-        WARN("Failed to get output desc, hr %#lx.\n", hr);
-        dxgi_factory_unlock(output->adapter->factory);
+    if (FAILED(hr = dxgi_query_output_desc(output, &base_desc)))
         return hr;
-    }
 
-    hr = wined3d_output_get_display_mode(output->wined3d_output, &mode, &rotation);
-    if (FAILED(hr))
-    {
-        WARN("Failed to get output display mode, hr %#lx.\n", hr);
-        dxgi_factory_unlock(output->adapter->factory);
-        return hr;
-    }
-    dxgi_factory_unlock(output->adapter->factory);
-
-    if (FAILED(hr))
-    {
-        WARN("Failed to get output desc, hr %#lx.\n", hr);
-        return hr;
-    }
-
-    memcpy(desc->DeviceName, wined3d_desc.device_name, sizeof(desc->DeviceName));
-    desc->DesktopCoordinates = wined3d_desc.desktop_rect;
-    desc->AttachedToDesktop = wined3d_desc.attached_to_desktop;
-    desc->Rotation = dxgi_mode_rotation_from_wined3d(rotation);
-    desc->Monitor = wined3d_desc.monitor;
-
-    /* FIXME: fill this from monitor EDID */
-    desc->BitsPerColor = 0;
+    memset(desc, 0, sizeof(*desc));
+    memcpy(desc->DeviceName, base_desc.DeviceName, sizeof(desc->DeviceName));
+    desc->DesktopCoordinates = base_desc.DesktopCoordinates;
+    desc->AttachedToDesktop = base_desc.AttachedToDesktop;
+    desc->Rotation = base_desc.Rotation;
+    desc->Monitor = base_desc.Monitor;
     desc->ColorSpace = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-    desc->RedPrimary[0] = 0.f;
-    desc->RedPrimary[1] = 0.f;
-    desc->GreenPrimary[0] = 0.f;
-    desc->GreenPrimary[1] = 0.f;
-    desc->BluePrimary[0] = 0.f;
-    desc->BluePrimary[1] = 0.f;
-    desc->WhitePoint[0] = 0.f;
-    desc->WhitePoint[1] = 0.f;
-    desc->MinLuminance = 0.f;
-    desc->MaxLuminance = 0.f;
-    desc->MaxFullFrameLuminance = 0.f;
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    dxgi_get_wddm_output_color(wined3d_desc.device_name, desc);
-#endif
-
+    dxgi_get_wddm_output_color(output->device_name, desc);
     return S_OK;
 }
 
-static HRESULT STDMETHODCALLTYPE dxgi_output_CheckHardwareCompositionSupport(IDXGIOutput6 *iface,
-        UINT *flags)
+static HRESULT STDMETHODCALLTYPE dxgi_output_CheckHardwareCompositionSupport(IDXGIOutput6 *iface, UINT *flags)
 {
-    FIXME("iface %p, flags %p stub!\n", iface, flags);
-
+    (void)iface; (void)flags;
     return E_NOTIMPL;
 }
 
@@ -786,12 +633,10 @@ static const struct IDXGIOutput6Vtbl dxgi_output_vtbl =
     dxgi_output_QueryInterface,
     dxgi_output_AddRef,
     dxgi_output_Release,
-    /* IDXGIObject methods */
     dxgi_output_SetPrivateData,
     dxgi_output_SetPrivateDataInterface,
     dxgi_output_GetPrivateData,
     dxgi_output_GetParent,
-    /* IDXGIOutput methods */
     dxgi_output_GetDesc,
     dxgi_output_GetDisplayModeList,
     dxgi_output_FindClosestMatchingMode,
@@ -804,20 +649,14 @@ static const struct IDXGIOutput6Vtbl dxgi_output_vtbl =
     dxgi_output_SetDisplaySurface,
     dxgi_output_GetDisplaySurfaceData,
     dxgi_output_GetFrameStatistics,
-    /* IDXGIOutput1 methods */
     dxgi_output_GetDisplayModeList1,
     dxgi_output_FindClosestMatchingMode1,
     dxgi_output_GetDisplaySurfaceData1,
     dxgi_output_DuplicateOutput,
-    /* IDXGIOutput2 methods */
     dxgi_output_SupportsOverlays,
-    /* IDXGIOutput3 methods */
     dxgi_output_CheckOverlaySupport,
-    /* IDXGIOutput4 methods */
     dxgi_output_CheckOverlayColorSpaceSupport,
-    /* IDXGIOutput5 methods */
     dxgi_output_DuplicateOutput1,
-    /* IDXGIOutput6 methods */
     dxgi_output_GetDesc1,
     dxgi_output_CheckHardwareCompositionSupport,
 };
@@ -830,23 +669,29 @@ struct dxgi_output *unsafe_impl_from_IDXGIOutput(IDXGIOutput *iface)
     return CONTAINING_RECORD(iface, struct dxgi_output, IDXGIOutput6_iface);
 }
 
-static void dxgi_output_init(struct dxgi_output *output, unsigned int output_idx,
-        struct dxgi_adapter *adapter)
-{
-    output->IDXGIOutput6_iface.lpVtbl = &dxgi_output_vtbl;
-    output->refcount = 1;
-    output->wined3d_output = wined3d_adapter_get_output(adapter->wined3d_adapter, output_idx);
-    wined3d_private_store_init(&output->private_store);
-    output->adapter = adapter;
-    IWineDXGIAdapter_AddRef(&output->adapter->IWineDXGIAdapter_iface);
-}
-
-HRESULT dxgi_output_create(struct dxgi_adapter *adapter, unsigned int output_idx,
+HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *device_name,
         struct dxgi_output **output)
 {
-    if (!(*output = calloc(1, sizeof(**output))))
+    struct dxgi_output *obj;
+
+    if (!device_name || !output)
+        return E_INVALIDARG;
+    if (!(obj = calloc(1, sizeof(*obj))))
         return E_OUTOFMEMORY;
 
-    dxgi_output_init(*output, output_idx, adapter);
+    obj->IDXGIOutput6_iface.lpVtbl = &dxgi_output_vtbl;
+    obj->refcount = 1;
+    lstrcpynW(obj->device_name, device_name, ARRAY_SIZE(obj->device_name));
+    dxgi_private_store_init(&obj->private_store);
+    obj->adapter = adapter;
+    IWineDXGIAdapter_AddRef(&adapter->IWineDXGIAdapter_iface);
+    *output = obj;
     return S_OK;
 }
+
+#else
+
+/* Legacy non-WDDM output path omitted when REACTOS_DXGI_D3DKMT_ADAPTER_ORDER is active. */
+#error "REACTOS_DXGI_D3DKMT_ADAPTER_ORDER is required for LiberNT WDDM builds"
+
+#endif

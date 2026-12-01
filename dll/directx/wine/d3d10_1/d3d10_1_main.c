@@ -73,6 +73,7 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
         UINT flags, D3D10_FEATURE_LEVEL1 hw_level, UINT sdk_version, ID3D10Device1 **device)
 {
     IDXGIFactory *factory;
+    BOOL caller_adapter = adapter != NULL;
     HRESULT hr;
 
     TRACE("adapter %p, driver_type %s, swrast %p, flags %#x, hw_level %s, sdk_version %d, device %p.\n",
@@ -154,8 +155,24 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
             }
 
             case D3D10_DRIVER_TYPE_NULL:
+#ifdef __REACTOS__
+            {
+                HRESULT (WINAPI *create_null_adapter)(REFIID iid, void **adapter);
+
+                create_null_adapter = (void *)GetProcAddress(GetModuleHandleW(L"dxgi.dll"), "RosDxgiCreateNullAdapter");
+                hr = create_null_adapter ? create_null_adapter(&IID_IDXGIAdapter, (void **)&adapter) : E_FAIL;
+                if (FAILED(hr))
+                {
+                    WARN("Failed to create a null adapter, hr %#lx.\n", hr);
+                    IDXGIFactory_Release(factory);
+                    return hr;
+                }
+                break;
+            }
+#else
                 FIXME("NULL device not implemented, falling back to refrast.\n");
                 /* Fall through, for now. */
+#endif
             case D3D10_DRIVER_TYPE_REFERENCE:
             {
                 HMODULE refrast;
@@ -209,6 +226,24 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
 
     hr = D3D10CoreCreateDevice(factory, adapter, flags,
             d3d_feature_level_from_d3d10_1(hw_level), (ID3D10Device **)device);
+#ifdef __REACTOS__
+    if (hr == DXGI_ERROR_UNSUPPORTED && !caller_adapter && driver_type == D3D10_DRIVER_TYPE_HARDWARE)
+    {
+        IDXGIFactory4 *factory4;
+        IDXGIAdapter *warp_adapter = NULL;
+
+        if (SUCCEEDED(IDXGIFactory_QueryInterface(factory, &IID_IDXGIFactory4, (void **)&factory4)))
+        {
+            if (SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory4, &IID_IDXGIAdapter, (void **)&warp_adapter)))
+            {
+                hr = D3D10CoreCreateDevice(factory, warp_adapter, flags,
+                        d3d_feature_level_from_d3d10_1(hw_level), (ID3D10Device **)device);
+                IDXGIAdapter_Release(warp_adapter);
+            }
+            IDXGIFactory4_Release(factory4);
+        }
+    }
+#endif
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))
