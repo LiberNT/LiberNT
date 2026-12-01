@@ -8,8 +8,11 @@ extern void func_CertUpdateStore(void);
 extern void func_ChainNotBefore(void);
 extern void func_ChainRevocation(void);
 extern void func_Countersign(void);
+extern void func_CryptBinaryToStringHex(void);
 extern void func_CryptProtectMemory(void);
 extern void func_CryptStringToBinary(void);
+extern void func_CryptStringToBinaryHex(void);
+extern void func_CryptStringToBinaryHexDump(void);
 extern void func_FindOIDInfo(void);
 extern void func_GeneralizedTime(void);
 extern void func_NameToStr(void);
@@ -27,8 +30,11 @@ const struct test winetest_testlist[] =
     { "ChainNotBefore", func_ChainNotBefore },
     { "ChainRevocation", func_ChainRevocation },
     { "Countersign", func_Countersign },
+    { "CryptBinaryToStringHex", func_CryptBinaryToStringHex },
     { "CryptProtectMemory", func_CryptProtectMemory },
     { "CryptStringToBinary", func_CryptStringToBinary },
+    { "CryptStringToBinaryHex", func_CryptStringToBinaryHex },
+    { "CryptStringToBinaryHexDump", func_CryptStringToBinaryHexDump },
     { "FindOIDInfo", func_FindOIDInfo },
     { "GeneralizedTime", func_GeneralizedTime },
     { "NameToStr", func_NameToStr },
