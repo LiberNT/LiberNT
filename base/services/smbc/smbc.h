@@ -17,6 +17,8 @@
 #include <stdio.h>
 
 #include "mrxsmb.h"
+#include "creds.h"
+#include "policy.h"
 
 /* psdk/ntstatus.h cannot be included next to windows.h here (WIN32_NO_STATUS):
  * the values the engine produces itself, with their ntstatus.h lines */
@@ -40,6 +42,8 @@
 #define SMBC_STATUS_NETWORK_UNREACHABLE        0xC000023C /* :826 */
 #define SMBC_STATUS_NO_MORE_FILES              0x80000006 /* :267 */
 #define SMBC_STATUS_FILE_CLOSED                 0xC0000128 /* :626 */
+#define SMBC_STATUS_LOGON_FAILURE               0xC000006D /* :392: no valid credentials (Win32 1326) */
+#define SMBC_STATUS_NETWORK_ACCESS_DENIED       0xC00000CA /* :528: guest refused by policy (Win32 65) */
 
 #define SMBC_MAX_SESSIONS      16
 #define SMBC_MAX_OPENS         256
@@ -64,7 +68,18 @@ typedef struct _SMBC_SESSION {
     ULONG MaxReadSize;
     ULONG TreeCount;
     SMBC_TREE Trees[SMBC_MAX_TREES];   /* the shares tree-connected on this session */
+    /* lane C (creds.c, link.c, power.c): appended at the end, never reordered */
+    SMBC_CRED_RECORD Cred;        /* the account this session logged on with (a copy: a reconnect reuses it) */
+    BOOL HaveCred;                /* Cred is an account; FALSE is a guest session */
+    BOOL Sign;                    /* the policy's signing decision for this session */
+    ULONG LinkState;              /* SMBC_LINK_*: the connection between requests */
+    ULONG BackOffIndex;           /* the next back-off is 1 << index seconds, up to SMBC_LINK_BACKOFF_MAX_S */
+    ULONGLONG ReconnectAt;        /* GetTickCount64() when a reconnect may be tried again */
 } SMBC_SESSION, *PSMBC_SESSION;
+
+#define SMBC_LINK_UP            0   /* the context is connected, or never used */
+#define SMBC_LINK_DOWN          1   /* the link dropped or the machine slept: the next request reconnects */
+#define SMBC_LINK_BACKOFF_MAX_S 60
 
 /* one open: the engine handle the driver stamps on READ, CLOSE and QUERY_* upcalls */
 typedef struct _SMBC_OPEN {
@@ -121,5 +136,45 @@ NTSTATUS SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_D
 VOID SmbcEngineRingAdd(ULONGLONG Xid, ULONG Opcode, NTSTATUS Status, ULONG Information, const char *Text);
 ULONG SmbcEngineRingDump(PSTR Buffer, ULONG Size);
 VOID SmbcEngineRingWrite(VOID);
+
+/* ---- lane C: the credential store (creds.c), the policy (policy.c), link.c, power.c ------------------ */
+struct smb2_context;
+/* libsmb2's smb2_command_cb, named here so the hook's line needs no libsmb2 header */
+typedef VOID (*SMBC_CRED_CALLBACK)(struct smb2_context *Ctx, int Status, PVOID CommandData, PVOID PrivateData);
+
+/* creds.c: CONNECT's hook. The lookup (stored record > the prompt > the file account > guest), the
+ * policy, then the logon and its wait; Private is engine.c's SMBC_CB. Returns 0, or negative: an
+ * errno for SmbcStatusFromLib, or an NTSTATUS as a negative int (the policy's refusal). Fills
+ * Session->Cred/HaveCred/Sign with what it logged on with. */
+int SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server, int ConfigSign,
+                     const char *ConfigUser, const char *ConfigPassword, const char *ConfigDomain,
+                     SMBC_CRED_CALLBACK Callback, PVOID Private);
+/* creds.c: the account Session->Cred on a fresh context, the logon and its wait (link.c's reconnect) */
+int SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PVOID Private,
+                       DWORD WaitMs);
+/* creds.c: why the last CONNECT ended as it did, for the ring's text */
+PCSTR SmbcCredsLastReason(VOID);
+/* creds.c: --cred-add / --cred-del / --cred-list; -1 when argv is not ours, else the exit code */
+int SmbcCredCli(int argc, char **argv);
+/* creds.c: at START: the records the command line left pending become protected records */
+VOID SmbcCredsStart(VOID);
+/* policy.c: the policy values and the server's switch into the decision's input (creds.c fills the rest) */
+VOID SmbcPolicyLoad(PCWSTR Server, int ConfigSign, SMBC_POLICY_INPUT *Input);
+
+/* link.c: CREATE's hook, after the session lookup: reconnects a session the link dropped, under
+ * its back-off; the READ / QUERY_DIRECTORY hook: an open of a dropped connection is refused */
+NTSTATUS SmbcLinkEnsureConnected(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session);
+NTSTATUS SmbcLinkCheckOpen(PSMBC_SESSION Session, UINT32 TreeId);
+VOID SmbcLinkCommandFailed(PSMBC_SESSION Session, NTSTATUS Status);
+/* creds.c registers each connected session; power.c drops them all */
+VOID SmbcLinkWatch(PSMBC_SESSION Session);
+VOID SmbcLinkDropAll(const char *Why);
+VOID SmbcLinkStart(VOID);
+VOID SmbcLinkStop(VOID);
+
+/* power.c: SERVICE_ACCEPT_POWEREVENT; the service's handler passes every power event here */
+VOID SmbcPowerStart(VOID);
+VOID SmbcPowerStop(VOID);
+VOID SmbcPowerEventHandler(DWORD EventType, PVOID EventData);
 
 #endif /* _SMBC_H_ */

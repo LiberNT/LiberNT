@@ -60,7 +60,7 @@ ReportStatus(DWORD State, DWORD Win32ExitCode, DWORD WaitHint)
     g_Status.dwCurrentState = State;
     g_Status.dwWin32ExitCode = Win32ExitCode;
     g_Status.dwWaitHint = WaitHint;
-    g_Status.dwControlsAccepted = (State == SERVICE_RUNNING) ? SERVICE_ACCEPT_STOP : 0;
+    g_Status.dwControlsAccepted = (State == SERVICE_RUNNING) ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_POWEREVENT : 0;
     if (State == SERVICE_RUNNING || State == SERVICE_STOPPED)
         g_Status.dwCheckPoint = 0;
     else
@@ -185,8 +185,8 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
         Status = SmbcEngineConnect(Upcall, (PSMB2_CONNECT_RESULT)Buffer);
         if (Status == SMBC_STATUS_SUCCESS)
             DataLength = sizeof(SMB2_CONNECT_RESULT);
-        _snprintf(Text, sizeof(Text) - 1, "connect %.*S", Upcall->Server.Length / 2,
-                  (PCWSTR)(Record + Upcall->Server.Offset));
+        _snprintf(Text, sizeof(Text) - 1, "connect %.*S %s", Upcall->Server.Length / 2,
+                  (PCWSTR)(Record + Upcall->Server.Offset), SmbcCredsLastReason()); /* lane C: why the CONNECT ended as it did */
         break;
     }
     case SMB2_OP_CREATE:
@@ -370,13 +370,14 @@ EngineLoop(VOID)
     return NO_ERROR;
 }
 
-static VOID WINAPI
-ServiceCtrlHandler(DWORD Code)
+static DWORD WINAPI
+ServiceCtrlHandler(DWORD Code, DWORD EventType, PVOID EventData, PVOID Context)
 {
     /* Nothing that can block here, and no SetServiceStatus: the SCM holds its database lock until
      * this returns (rpcserver.c:1443-1460) and RSetServiceStatus takes the same lock (:1955).
      * The STOP IOCTL goes from a thread of its own on a handle of its own: on the reader's
      * synchronous handle it waited behind the pending READ (section 21 of the design note). */
+    UNREFERENCED_PARAMETER(Context);
     switch (Code)
     {
     case SERVICE_CONTROL_STOP:
@@ -384,9 +385,13 @@ ServiceCtrlHandler(DWORD Code)
         SetEvent(g_StopEvent);
         CreateThread(NULL, 0, SmbcStopHelper, NULL, 0, NULL);
         break;
+    case SERVICE_CONTROL_POWEREVENT:
+        SmbcPowerEventHandler(EventType, EventData); /* lane C: suspend and resume drop every session */
+        break;
     default:
         break;
     }
+    return NO_ERROR;
 }
 
 static VOID WINAPI
@@ -401,7 +406,7 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
     g_Status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     g_Status.dwServiceSpecificExitCode = 0;
 
-    g_StatusHandle = RegisterServiceCtrlHandler(SMBC_SERVICE_NAME, ServiceCtrlHandler);
+    g_StatusHandle = RegisterServiceCtrlHandlerExA(SMBC_SERVICE_NAME, ServiceCtrlHandler, NULL);
     if (g_StatusHandle == NULL)
         return;
     if (!ReportStatus(SERVICE_START_PENDING, NO_ERROR, 3000))
@@ -424,6 +429,9 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
     if (!SmbcEngineStart())
         goto out;
     SmbcDiscoveryStart();
+    SmbcCredsStart();   /* lane C: the records the command line left pending */
+    SmbcLinkStart();   /* lane C: the interface change notifications */
+    SmbcPowerStart();  /* lane C: SERVICE_ACCEPT_POWEREVENT and the sleep watcher */
 
     SmbcLog("smbc: starting the redirector, protocol version %lu\n", Version);
     if (!SmbcIoControl(IOCTL_SMB2_START, &Version, sizeof(Version), NULL, 0, &Returned))
@@ -444,6 +452,8 @@ out:
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
     SmbcDiscoveryStop();
+    SmbcPowerStop();   /* lane C: before the contexts go */
+    SmbcLinkStop();
     SmbcEngineStop();
     if (g_Device != INVALID_HANDLE_VALUE)
     {
@@ -512,6 +522,10 @@ int main(int argc, char **argv)
     };
     int Result;
 
+    int Rc;
+
+    if (argc > 1 && (Rc = SmbcCredCli(argc, argv)) >= 0) /* lane C: --cred-add / --cred-del / --cred-list */
+        return Rc;
     if (argc > 1 && strcmp(argv[1], "--status") == 0)
         return SmbcStatus();
     if (argc > 1 && SmbcServersConsole(argc, argv, &Result))

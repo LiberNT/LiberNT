@@ -574,22 +574,9 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
      * SESSION_SETUP with the account, the signing key, the credits — is built by
      * smb2_connect_share_async (libsmb2.c:1442-1528), which also tree-connects a share. IPC$ is
      * the share every server has; the shares the driver names are tree connects on this session. */
-    Length = smb2_connect_share_async(Session->Ctx, Utf8, "IPC$", NULL, SmbcLibCallback, &Cb);
-    if (Length < 0)
-    {
-        SmbcLog("smbc: connect: smb2_connect_share_async refused (%d): %s\n", Length, smb2_get_error(Session->Ctx));
-        Status = SmbcStatusFromLib(Session, Length);
-    }
-    else
-    {
-        int ResultStatus = SmbcLibWait(Session, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
-        if (ResultStatus == WSAETIMEDOUT)
-            Status = SMBC_STATUS_IO_TIMEOUT;
-        else if (ResultStatus == EIO)
-            Status = SMBC_STATUS_CONNECTION_DISCONNECTED;
-        else
-            Status = SmbcStatusFromLib(Session, ResultStatus);
-    }
+    /* lane C: the store, the policy and the prompt decide who logs on; the logon and its wait run inside */
+    Length = SmbcCredsConnect(Upcall, Session, Utf8, g_Config.Sign, g_Config.User, g_Config.Password, g_Config.Domain, SmbcLibCallback, &Cb);
+    Status = Length < 0 ? SmbcStatusFromLib(Session, Length) : SMBC_STATUS_SUCCESS;
     if (Status != SMBC_STATUS_SUCCESS)
     {
         SmbcLog("smbc: CONNECT %S luid %08lX.%08lX failed %08lX: %s\n", Server,
@@ -712,6 +699,8 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     Session = SmbcSessionById(Upcall->Session);
     if (Session == NULL)
         return SMBC_STATUS_CONNECTION_DISCONNECTED;
+    if ((Status = SmbcLinkEnsureConnected(Upcall, Session)) != SMBC_STATUS_SUCCESS) /* lane C: a dropped link reconnects here, under its back-off */
+        return Status;
     if (!SmbcRecordString(Upcall, &Upcall->Share, Share, ARRAYSIZE(Share)) ||
         !SmbcRecordString(Upcall, &Upcall->Path, Path, ARRAYSIZE(Path)) ||
         !SmbcUnicodeToUtf8(Path, (ULONG)(wcslen(Path) * sizeof(WCHAR)), Utf8, sizeof(Utf8)))
@@ -745,6 +734,7 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     Status = SmbcLibCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     if (Status != SMBC_STATUS_SUCCESS)
     {
+        SmbcLinkCommandFailed(Session, Status); /* lane C: a timeout or a disconnect marks the server down */
         SmbcLog("smbc: CREATE \\%S\\%S access %08lX disposition %lu failed %08lX: %s\n",
                 Session->Server, Path, Params->DesiredAccess, Params->CreateDisposition, (ULONG)Status,
                 smb2_get_error(Session->Ctx));
@@ -874,6 +864,8 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
     Session = SmbcSessionById(Upcall->Session);
     if (Open == NULL || Session == NULL)
         return SMBC_STATUS_FILE_CLOSED;
+    if ((Status = SmbcLinkCheckOpen(Session, Open->TreeId)) != SMBC_STATUS_SUCCESS) /* lane C: an open of a dropped connection */
+        return Status;
     if (Params->Length > Capacity)
         return SMBC_STATUS_INVALID_PARAMETER;
     EnterCriticalSection(&Session->Lock);
@@ -902,8 +894,11 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
     else if (Status == SMBC_STATUS_END_OF_FILE)
         Status = SMBC_STATUS_SUCCESS; /* a read at the end of the file: no bytes */
     else
+    {
+        SmbcLinkCommandFailed(Session, Status); /* lane C: a timeout or a disconnect marks the server down */
         SmbcLog("smbc: READ handle %I64u offset %I64d length %lu failed %08lX\n", Upcall->Handle,
                 Params->ByteOffset.QuadPart, Params->Length, (ULONG)Status);
+    }
     LeaveCriticalSection(&Session->Lock);
     return Status;
 }
@@ -1065,6 +1060,8 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
     Session = SmbcSessionById(Upcall->Session);
     if (Open == NULL || Session == NULL)
         return SMBC_STATUS_FILE_CLOSED;
+    if ((Status = SmbcLinkCheckOpen(Session, Open->TreeId)) != SMBC_STATUS_SUCCESS) /* lane C: an open of a dropped connection */
+        return Status;
     if (!SmbcRecordString(Upcall, &Upcall->Path, Filter, ARRAYSIZE(Filter)))
         return SMBC_STATUS_INVALID_PARAMETER;
     Utf8[0] = 0;
@@ -1115,6 +1112,7 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
         Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
     if (Status != SMBC_STATUS_SUCCESS)
     {
+        SmbcLinkCommandFailed(Session, Status); /* lane C: a timeout or a disconnect marks the server down */
         if (Status != SMBC_STATUS_NO_MORE_FILES && Status != SMB2_STATUS_OBJECT_NAME_NOT_FOUND)
             SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' failed %08lX\n",
                     Upcall->Handle, Params->FileInformationClass, Utf8, (ULONG)Status);
