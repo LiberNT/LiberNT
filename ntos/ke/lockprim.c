@@ -316,11 +316,11 @@ KiAcquireGuardedMutex(
     LONG OldValue, NewValue;
     BOOLEAN Registered = FALSE;
 
-    GuardedMutex->Contention++;
+    InterlockedIncrement((volatile LONG *)&GuardedMutex->Contention);
 
     for (;;)
     {
-        OldValue = GuardedMutex->Count;
+        OldValue = ReadNoFence(&GuardedMutex->Count);
 
         if (OldValue & GM_LOCK_BIT)
         {
