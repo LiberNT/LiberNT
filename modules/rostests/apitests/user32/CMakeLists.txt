@@ -10,6 +10,7 @@ list(APPEND SOURCE
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
     MinimizeSizeMessage.c
+    MinimizeZOrder.c
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c

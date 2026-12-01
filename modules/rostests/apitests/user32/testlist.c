@@ -4,6 +4,7 @@
 
 extern void func_LayeredWindowAlpha(void);
 extern void func_MinimizeSizeMessage(void);
+extern void func_MinimizeZOrder(void);
 extern void func_TouchProximity(void);
 extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
@@ -192,6 +193,7 @@ const struct test winetest_testlist[] =
 {
     { "LayeredWindowAlpha", func_LayeredWindowAlpha },
     { "MinimizeSizeMessage", func_MinimizeSizeMessage },
+    { "MinimizeZOrder", func_MinimizeZOrder },
     { "TouchProximity", func_TouchProximity },
     { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
