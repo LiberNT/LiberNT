@@ -258,6 +258,9 @@ LsaCreateSecret(IN LSA_HANDLE PolicyHandle,
     TRACE("LsaCreateSecret(%p %p 0x%08lx %p)\n",
           PolicyHandle, SecretName, DesiredAccess, SecretHandle);
 
+    if (PolicyHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+
     RpcTryExcept
     {
         Status = LsarCreateSecret((LSAPR_HANDLE)PolicyHandle,
@@ -355,6 +358,9 @@ LsaDelete(IN LSA_HANDLE ObjectHandle)
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
 
     TRACE("LsaDelete(%p)\n", ObjectHandle);
+
+    if (ObjectHandle == NULL)
+        return STATUS_INVALID_HANDLE;
 
     RpcTryExcept
     {
@@ -1272,6 +1278,9 @@ LsaOpenSecret(IN LSA_HANDLE PolicyHandle,
     TRACE("LsaOpenSecret(%p %p 0x%08lx %p)\n",
           PolicyHandle, SecretName, DesiredAccess, SecretHandle);
 
+    if (PolicyHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+
     RpcTryExcept
     {
         *SecretHandle = NULL;
@@ -1523,6 +1532,9 @@ LsaQuerySecret(IN LSA_HANDLE SecretHandle,
     TRACE("LsaQuerySecret(%p %p %p %p %p)\n",
           SecretHandle, CurrentValue, CurrentValueSetTime,
           OldValue, OldValueSetTime);
+
+    if (SecretHandle == NULL)
+        return STATUS_INVALID_HANDLE;
 
     RpcTryExcept
     {
@@ -2271,6 +2283,11 @@ LsaLookupSids2(IN LSA_HANDLE PolicyHandle,
                OUT PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains,
                OUT PLSA_TRANSLATED_NAME *Names)
 {
+    if (Names == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if ((LookupOptions & 0xC0000000) != 0 && PolicyHandle == NULL)
+        return STATUS_INVALID_HANDLE;
 
+    /* TODO: pass LSA_LOOKUP_PREFER_INTERNET_NAMES and LSA_LOOKUP_DISALLOW_CONNECTED_ACCOUNT_INTERNET_SID to the lookup */
     return LsaLookupSids(PolicyHandle, Count, Sids, ReferencedDomains, Names);
 }

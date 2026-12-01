@@ -975,6 +975,8 @@ QueryTraceProcessingHandle(IN PROCESSTRACE_HANDLE ProcessingHandle,
             }
             RtlCopyMemory(OutBuffer, &Trace->Logfile->LogfileHeader, Size);
             *ReturnLength = Size;
+            if (Trace->Logfile->LogfileHeader.BufferSize == 0)
+                Error = ERROR_NOT_READY;
             break;
 
         default:
@@ -983,7 +985,7 @@ QueryTraceProcessingHandle(IN PROCESSTRACE_HANDLE ProcessingHandle,
     }
 
     RtlReleaseSRWLockShared(&EtwpTraceLock);
-    ASSERT(Error == ERROR_SUCCESS || Error == ERROR_INSUFFICIENT_BUFFER || *ReturnLength == 0);
+    ASSERT(Error == ERROR_SUCCESS || Error == ERROR_INSUFFICIENT_BUFFER || Error == ERROR_NOT_READY || *ReturnLength == 0);
     return Error;
 }
 

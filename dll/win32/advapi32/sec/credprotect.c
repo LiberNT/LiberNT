@@ -10,14 +10,10 @@
 #include <wincrypt.h>
 
 
-#define PROTECTED_PREFIX L"@@D"
-#define TRUSTED_PREFIX L"@@T"
-#define PROTECTED_PREFIX_LENGTH 3
-
 typedef BOOL (WINAPI *PFN_PROTECT)(DATA_BLOB *, LPCWSTR, DATA_BLOB *, PVOID, PVOID, DWORD, DATA_BLOB *);
 typedef BOOL (WINAPI *PFN_UNPROTECT)(DATA_BLOB *, LPWSTR *, DATA_BLOB *, PVOID, PVOID, DWORD, DATA_BLOB *);
 
-static const char Base64Alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+static const LUID SystemLuid = SYSTEM_LUID;
 
 static FARPROC
 GetCryptFunction(const char *Name)
@@ -28,72 +24,6 @@ GetCryptFunction(const char *Name)
 }
 
 static DWORD
-Base64Length(DWORD Bytes)
-{
-    return ((Bytes + 2) / 3) * 4;
-}
-
-static void
-Base64Encode(const BYTE *Data, DWORD Length, LPWSTR Out)
-{
-    DWORD i, o = 0, Value;
-
-    for (i = 0; i < Length; i += 3)
-    {
-        Value = (DWORD)Data[i] << 16;
-        if (i + 1 < Length) Value |= (DWORD)Data[i + 1] << 8;
-        if (i + 2 < Length) Value |= Data[i + 2];
-        Out[o++] = Base64Alphabet[(Value >> 18) & 0x3f];
-        Out[o++] = Base64Alphabet[(Value >> 12) & 0x3f];
-        Out[o++] = (i + 1 < Length) ? Base64Alphabet[(Value >> 6) & 0x3f] : L'=';
-        Out[o++] = (i + 2 < Length) ? Base64Alphabet[Value & 0x3f] : L'=';
-    }
-    Out[o] = 0;
-}
-
-static int
-Base64Value(WCHAR c)
-{
-    if (c >= L'A' && c <= L'Z') return c - L'A';
-    if (c >= L'a' && c <= L'z') return c - L'a' + 26;
-    if (c >= L'0' && c <= L'9') return c - L'0' + 52;
-    if (c == L'+') return 62;
-    if (c == L'/') return 63;
-    return -1;
-}
-
-static BYTE *
-Base64Decode(LPCWSTR In, DWORD Chars, DWORD *Length)
-{
-    DWORD i, o = 0;
-    BYTE *Data;
-    int v[4], j;
-
-    if (!Chars || (Chars % 4))
-        return NULL;
-    if (!(Data = HeapAlloc(GetProcessHeap(), 0, Chars / 4 * 3)))
-        return NULL;
-
-    for (i = 0; i < Chars; i += 4)
-    {
-        for (j = 0; j < 4; j++)
-        {
-            v[j] = (In[i + j] == L'=' && i + 4 == Chars && j >= 2) ? -2 : Base64Value(In[i + j]);
-            if (v[j] == -1 || (v[j] == -2 && j == 2 && In[i + 3] != L'='))
-            {
-                HeapFree(GetProcessHeap(), 0, Data);
-                return NULL;
-            }
-        }
-        Data[o++] = (BYTE)((v[0] << 2) | (v[1] >> 4));
-        if (v[2] != -2) Data[o++] = (BYTE)(((v[1] & 0xf) << 4) | (v[2] >> 2));
-        if (v[3] != -2) Data[o++] = (BYTE)(((v[2] & 0x3) << 6) | v[3]);
-    }
-    *Length = o;
-    return Data;
-}
-
-static DWORD
 CountChars(LPCWSTR String, DWORD Chars)
 {
     if (Chars == 0)
@@ -101,43 +31,42 @@ CountChars(LPCWSTR String, DWORD Chars)
     return Chars;
 }
 
-static CRED_PROTECTION_TYPE
-ProtectionOfString(LPCWSTR String, DWORD Chars)
-{
-    DWORD Length;
-
-    Length = (Chars && String[Chars - 1] == 0) ? Chars - 1 : Chars;
-    if (Length <= PROTECTED_PREFIX_LENGTH)
-        return CredUnprotected;
-    if (!memcmp(String, PROTECTED_PREFIX, PROTECTED_PREFIX_LENGTH * sizeof(WCHAR)))
-        return CredUserProtection;
-    if (!memcmp(String, TRUSTED_PREFIX, PROTECTED_PREFIX_LENGTH * sizeof(WCHAR)))
-        return CredTrustedProtection;
-    return CredUnprotected;
-}
-
 static BOOL
-IsProtectedString(LPCWSTR String, DWORD Chars)
+CallerLogonId(LUID *LogonId)
 {
-    return ProtectionOfString(String, Chars) != CredUnprotected;
-}
-
-static CRED_PROTECTION_TYPE
-CallerProtectionType(void)
-{
-    BYTE Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_STATISTICS Statistics;
     HANDLE Token;
     DWORD Size;
-    BOOL System = FALSE;
+    BOOL Ret;
 
-    if (OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Token) ||
-        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &Token) &&
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token))
+        return FALSE;
+    Ret = GetTokenInformation(Token, TokenStatistics, &Statistics, sizeof(Statistics), &Size);
+    CloseHandle(Token);
+    if (Ret)
+        *LogonId = Statistics.AuthenticationId;
+    return Ret;
+}
+
+static PBINARY_BLOB_CREDENTIAL_INFO
+UnmarshalProtected(LPCWSTR String)
+{
+    CRED_MARSHAL_TYPE Type;
+    PVOID Info;
+    DWORD Error = GetLastError();
+
+    if (!CredUnmarshalCredentialW(String, &Type, &Info))
     {
-        if (GetTokenInformation(Token, TokenUser, Buffer, sizeof(Buffer), &Size))
-            System = IsWellKnownSid(((PTOKEN_USER)Buffer)->User.Sid, WinLocalSystemSid);
-        CloseHandle(Token);
+        SetLastError(Error);
+        return NULL;
     }
-    return System ? CredTrustedProtection : CredUserProtection;
+    if (Type != BinaryBlobCredential && Type != BinaryBlobForSystem)
+    {
+        CredFree(Info);
+        return NULL;
+    }
+    return Info;
 }
 
 BOOL
@@ -149,21 +78,25 @@ CredProtectW(BOOL fAsSelf,
              DWORD *pcchMaxChars,
              CRED_PROTECTION_TYPE *ProtectionType)
 {
+    BINARY_BLOB_CREDENTIAL_INFO Blob;
     PFN_PROTECT pProtect;
     DATA_BLOB In, Out;
+    LPWSTR Marshaled;
+    LUID LogonId;
     DWORD Chars, Required;
-    CRED_PROTECTION_TYPE Type;
+    BOOL Ret;
 
     UNREFERENCED_PARAMETER(fAsSelf);
 
-    if (!pszCredentials || !pcchMaxChars)
+    if (!pszCredentials || !pcchMaxChars || (*pcchMaxChars != 0 && !pszProtectedCredentials))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
     Chars = CountChars(pszCredentials, cchCredentials);
-    Type = CallerProtectionType();
+    if (!CallerLogonId(&LogonId))
+        return FALSE;
 
     if (!(pProtect = (PFN_PROTECT)GetCryptFunction("CryptProtectData")))
     {
@@ -176,22 +109,37 @@ CredProtectW(BOOL fAsSelf,
     if (!pProtect(&In, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &Out))
         return FALSE;
 
-    Required = PROTECTED_PREFIX_LENGTH + Base64Length(Out.cbData) + 1;
-    if (!pszProtectedCredentials || *pcchMaxChars < Required)
+    Blob.cbBlob = sizeof(LogonId) + ((Out.cbData + 1) & ~1UL);
+    Blob.pbBlob = LocalAlloc(LPTR, Blob.cbBlob);
+    if (!Blob.pbBlob)
+    {
+        LocalFree(Out.pbData);
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    memcpy(Blob.pbBlob, &LogonId, sizeof(LogonId));
+    memcpy(Blob.pbBlob + sizeof(LogonId), Out.pbData, Out.cbData);
+    LocalFree(Out.pbData);
+
+    Ret = CredMarshalCredentialW(BinaryBlobCredential, &Blob, &Marshaled);
+    LocalFree(Blob.pbBlob);
+    if (!Ret)
+        return FALSE;
+
+    Required = lstrlenW(Marshaled) + 1;
+    if (*pcchMaxChars < Required)
     {
         *pcchMaxChars = Required;
-        LocalFree(Out.pbData);
+        CredFree(Marshaled);
         SetLastError(ERROR_INSUFFICIENT_BUFFER);
         return FALSE;
     }
 
-    memcpy(pszProtectedCredentials, Type == CredTrustedProtection ? TRUSTED_PREFIX : PROTECTED_PREFIX,
-           PROTECTED_PREFIX_LENGTH * sizeof(WCHAR));
-    Base64Encode(Out.pbData, Out.cbData, pszProtectedCredentials + PROTECTED_PREFIX_LENGTH);
-    LocalFree(Out.pbData);
+    memcpy(pszProtectedCredentials, Marshaled, Required * sizeof(WCHAR));
+    CredFree(Marshaled);
     *pcchMaxChars = Required;
     if (ProtectionType)
-        *ProtectionType = Type;
+        *ProtectionType = RtlEqualLuid(&LogonId, &SystemLuid) ? CredTrustedProtection : CredUserProtection;
     return TRUE;
 }
 
@@ -203,23 +151,26 @@ CredUnprotectW(BOOL fAsSelf,
                LPWSTR pszCredentials,
                DWORD *pcchMaxChars)
 {
+    PBINARY_BLOB_CREDENTIAL_INFO Blob;
     PFN_UNPROTECT pUnprotect;
     DATA_BLOB In, Out;
-    DWORD Chars, Length, Required;
-    BYTE *Data;
+    DWORD Chars, Required;
 
     UNREFERENCED_PARAMETER(fAsSelf);
 
-    if (!pszProtectedCredentials || !pcchMaxChars)
+    if (!pszProtectedCredentials || !pcchMaxChars || (*pcchMaxChars != 0 && !pszCredentials))
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    Chars = CountChars(pszProtectedCredentials, cchProtectedCredentials);
-    if (!IsProtectedString(pszProtectedCredentials, Chars))
+    Blob = UnmarshalProtected(pszProtectedCredentials);
+    if (!Blob || Blob->cbBlob <= sizeof(LUID))
     {
-        if (!pszCredentials || *pcchMaxChars < Chars)
+        if (Blob)
+            CredFree(Blob);
+        Chars = CountChars(pszProtectedCredentials, cchProtectedCredentials);
+        if (*pcchMaxChars < Chars)
         {
             *pcchMaxChars = Chars;
             SetLastError(ERROR_INSUFFICIENT_BUFFER);
@@ -227,37 +178,27 @@ CredUnprotectW(BOOL fAsSelf,
         }
         memcpy(pszCredentials, pszProtectedCredentials, Chars * sizeof(WCHAR));
         *pcchMaxChars = Chars;
-        SetLastError(ERROR_INVALID_PARAMETER);
         return TRUE;
-    }
-    if (pszProtectedCredentials[Chars - 1] == 0)
-        Chars--;
-
-    Data = Base64Decode(pszProtectedCredentials + PROTECTED_PREFIX_LENGTH, Chars - PROTECTED_PREFIX_LENGTH, &Length);
-    if (!Data)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
     }
 
     if (!(pUnprotect = (PFN_UNPROTECT)GetCryptFunction("CryptUnprotectData")))
     {
-        HeapFree(GetProcessHeap(), 0, Data);
+        CredFree(Blob);
         SetLastError(ERROR_MOD_NOT_FOUND);
         return FALSE;
     }
 
-    In.cbData = Length;
-    In.pbData = Data;
+    In.cbData = Blob->cbBlob - sizeof(LUID);
+    In.pbData = Blob->pbBlob + sizeof(LUID);
     if (!pUnprotect(&In, NULL, NULL, NULL, NULL, CRYPTPROTECT_UI_FORBIDDEN, &Out))
     {
-        HeapFree(GetProcessHeap(), 0, Data);
+        CredFree(Blob);
         return FALSE;
     }
-    HeapFree(GetProcessHeap(), 0, Data);
+    CredFree(Blob);
 
     Required = Out.cbData / sizeof(WCHAR);
-    if (!pszCredentials || *pcchMaxChars < Required)
+    if (*pcchMaxChars < Required)
     {
         *pcchMaxChars = Required;
         SecureZeroMemory(Out.pbData, Out.cbData);
@@ -278,13 +219,23 @@ WINAPI
 CredIsProtectedW(LPWSTR pszProtectedCredentials,
                  CRED_PROTECTION_TYPE *pProtectionType)
 {
+    PBINARY_BLOB_CREDENTIAL_INFO Blob;
+
     if (!pszProtectedCredentials || !pProtectionType)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    *pProtectionType = ProtectionOfString(pszProtectedCredentials, lstrlenW(pszProtectedCredentials));
+    Blob = UnmarshalProtected(pszProtectedCredentials);
+    if (!Blob)
+    {
+        *pProtectionType = CredUnprotected;
+        return TRUE;
+    }
+    if (Blob->cbBlob > sizeof(LUID))
+        *pProtectionType = RtlEqualLuid((PLUID)Blob->pbBlob, &SystemLuid) ? CredTrustedProtection : CredUserProtection;
+    CredFree(Blob);
     return TRUE;
 }
 
@@ -388,21 +339,21 @@ WINAPI
 CredIsProtectedA(LPSTR pszProtectedCredentials,
                  CRED_PROTECTION_TYPE *pProtectionType)
 {
+    LPWSTR Wide;
+    DWORD WideChars;
+    BOOL Ret;
+
     if (!pszProtectedCredentials || !pProtectionType)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    if (lstrlenA(pszProtectedCredentials) <= PROTECTED_PREFIX_LENGTH)
-        *pProtectionType = CredUnprotected;
-    else if (!memcmp(pszProtectedCredentials, "@@D", PROTECTED_PREFIX_LENGTH))
-        *pProtectionType = CredUserProtection;
-    else if (!memcmp(pszProtectedCredentials, "@@T", PROTECTED_PREFIX_LENGTH))
-        *pProtectionType = CredTrustedProtection;
-    else
-        *pProtectionType = CredUnprotected;
-    return TRUE;
+    if (!(Wide = AnsiToWide(pszProtectedCredentials, 0, &WideChars)))
+        return FALSE;
+    Ret = CredIsProtectedW(Wide, pProtectionType);
+    HeapFree(GetProcessHeap(), 0, Wide);
+    return Ret;
 }
 
 static BOOL

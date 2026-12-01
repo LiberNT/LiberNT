@@ -980,7 +980,7 @@ GetServiceDirectory(
     TRACE("GetServiceDirectory(%p %d %p %lu %p)\n",
           hServiceStatus, eDirectoryType, lpPathBuffer, cchPathBufferLength, lpcchRequiredBufferLength);
 
-    if (lpcchRequiredBufferLength == NULL || (ULONG)eDirectoryType >= ServiceDirectoryTypeMax)
+    if (hServiceStatus == NULL || lpcchRequiredBufferLength == NULL || (ULONG)eDirectoryType >= ServiceDirectoryTypeMax)
         return ERROR_INVALID_PARAMETER;
     Service = ScLookupServiceByStatusHandle(hServiceStatus);
     if (Service == NULL)
@@ -1055,7 +1055,14 @@ I_ScPnPGetServiceName(IN SERVICE_STATUS_HANDLE hServiceStatus,
     {
         if (lpActiveServices[i].hServiceStatus == hServiceStatus)
         {
-            wcscpy(lpServiceName, lpActiveServices[i].ServiceName.Buffer);
+            if (cchServiceName != 0)
+            {
+                SIZE_T Length = wcsnlen(lpActiveServices[i].ServiceName.Buffer, cchServiceName);
+                if (Length == cchServiceName)
+                    Length--;
+                RtlCopyMemory(lpServiceName, lpActiveServices[i].ServiceName.Buffer, Length * sizeof(WCHAR));
+                lpServiceName[Length] = UNICODE_NULL;
+            }
             return ERROR_SUCCESS;
         }
     }
@@ -1078,28 +1085,14 @@ I_ScSetServiceBitsA(SERVICE_STATUS_HANDLE hServiceStatus,
                     BOOL bUpdateImmediately,
                     LPSTR lpString)
 {
-    BOOL bResult = FALSE;
+    UNREFERENCED_PARAMETER(hServiceStatus);
+    UNREFERENCED_PARAMETER(dwServiceBits);
+    UNREFERENCED_PARAMETER(bSetBitsOn);
+    UNREFERENCED_PARAMETER(bUpdateImmediately);
+    UNREFERENCED_PARAMETER(lpString);
 
-    TRACE("I_ScSetServiceBitsA(%lu %lx %u %u %s)\n",
-          hServiceStatus, dwServiceBits, bSetBitsOn, bUpdateImmediately,
-          debugstr_a(lpString));
-
-    RpcTryExcept
-    {
-        bResult = RI_ScSetServiceBitsA((RPC_SERVICE_STATUS_HANDLE)(ULONG_PTR)hServiceStatus,
-                                       dwServiceBits,
-                                       bSetBitsOn,
-                                       bUpdateImmediately,
-                                       lpString);
-    }
-    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
-    {
-        SetLastError(ScmRpcStatusToWinError(RpcExceptionCode()));
-        bResult = FALSE;
-    }
-    RpcEndExcept;
-
-    return bResult;
+    SetLastError(ERROR_NOT_SUPPORTED);
+    return FALSE;
 }
 
 
@@ -1117,7 +1110,7 @@ I_ScSetServiceBitsW(SERVICE_STATUS_HANDLE hServiceStatus,
                     BOOL bUpdateImmediately,
                     LPWSTR lpString)
 {
-    BOOL bResult = FALSE;
+    DWORD dwError;
 
     TRACE("I_ScSetServiceBitsW(%lu %lx %u %u %s)\n",
           hServiceStatus, dwServiceBits, bSetBitsOn, bUpdateImmediately,
@@ -1125,20 +1118,24 @@ I_ScSetServiceBitsW(SERVICE_STATUS_HANDLE hServiceStatus,
 
     RpcTryExcept
     {
-        bResult = RI_ScSetServiceBitsW((RPC_SERVICE_STATUS_HANDLE)(ULONG_PTR)hServiceStatus,
+        dwError = RI_ScSetServiceBitsW((RPC_SERVICE_STATUS_HANDLE)(ULONG_PTR)hServiceStatus,
                                        dwServiceBits,
-                                       bSetBitsOn,
-                                       bUpdateImmediately,
+                                       bSetBitsOn != FALSE,
+                                       bUpdateImmediately != FALSE,
                                        lpString);
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        SetLastError(ScmRpcStatusToWinError(RpcExceptionCode()));
-        bResult = FALSE;
+        dwError = ScmRpcStatusToWinError(RpcExceptionCode());
     }
     RpcEndExcept;
 
-    return bResult;
+    if (dwError != ERROR_SUCCESS)
+    {
+        SetLastError(dwError);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 

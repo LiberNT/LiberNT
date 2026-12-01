@@ -1756,6 +1756,9 @@ BOOL WINAPI CredMarshalCredentialA( CRED_MARSHAL_TYPE type, PVOID cred, LPSTR *o
     return ret;
 }
 
+static const WCHAR blob_marker[5] = { 7, 8, 12, 10, 13 };
+static const WCHAR system_blob_marker[5] = { 8, 7, 12, 10, 13 };
+
 static UINT cred_encode( const char *bin, unsigned int len, WCHAR *cred )
 {
     static const char enc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789#-";
@@ -1792,13 +1795,15 @@ BOOL WINAPI CredMarshalCredentialW( CRED_MARSHAL_TYPE type, PVOID cred, LPWSTR *
 {
     CERT_CREDENTIAL_INFO *cert = cred;
     USERNAME_TARGET_CREDENTIAL_INFO *target = cred;
+    BINARY_BLOB_CREDENTIAL_INFO *blob = cred;
     DWORD len, size;
     WCHAR *p;
 
     TRACE("%u, %p, %p\n", type, cred, out);
 
     if (!cred || (type == CertCredential && cert->cbSize < sizeof(*cert)) ||
-        (type != CertCredential && type != UsernameTargetCredential && type != BinaryBlobCredential) ||
+        (type != CertCredential && type != UsernameTargetCredential && type != BinaryBlobCredential &&
+         type != BinaryBlobForSystem) ||
         (type == UsernameTargetCredential && (!target->UserName || !target->UserName[0])))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -1832,8 +1837,19 @@ BOOL WINAPI CredMarshalCredentialW( CRED_MARSHAL_TYPE type, PVOID cred, LPWSTR *
         break;
     }
     case BinaryBlobCredential:
-        FIXME("BinaryBlobCredential not implemented\n");
-        return FALSE;
+    case BinaryBlobForSystem:
+    {
+        size = (sizeof(DWORD) + blob->cbBlob + 2) * 4 / 3;
+        if (!(p = malloc( (size + 9) * sizeof(WCHAR) ))) return FALSE;
+        p[0] = '@';
+        p[1] = '@';
+        p[2] = 'A' + type;
+        memcpy( p + 3, type == BinaryBlobCredential ? blob_marker : system_blob_marker, sizeof(blob_marker) );
+        len = cred_encode( (const char *)&blob->cbBlob, sizeof(DWORD), p + 8 );
+        len += cred_encode( (const char *)blob->pbBlob, blob->cbBlob, p + 8 + len );
+        p[len + 8] = 0;
+        break;
+    }
     default:
         return FALSE;
     }
@@ -1974,8 +1990,32 @@ BOOL WINAPI CredUnmarshalCredentialW( LPCWSTR cred, PCRED_MARSHAL_TYPE type, PVO
         break;
     }
     case BinaryBlobCredential:
-        FIXME("BinaryBlobCredential not implemented\n");
-        return FALSE;
+    case BinaryBlobForSystem:
+    {
+        BINARY_BLOB_CREDENTIAL_INFO *blob;
+        DWORD size;
+
+        if (len < 11 || memcmp( cred + 3, *type == BinaryBlobCredential ? blob_marker : system_blob_marker,
+                                sizeof(blob_marker) ) ||
+            !cred_decode( cred + 8, 6, (char *)&size ) || !size || size % sizeof(WCHAR) ||
+            len - 11 != (size * 4 + 2) / 3)
+        {
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        if (!(blob = malloc( sizeof(*blob) + size + sizeof(WCHAR) ))) return FALSE;
+        if (!cred_decode( cred + 14, len - 11, (char *)(blob + 1) ))
+        {
+            free( blob );
+            SetLastError( ERROR_INVALID_PARAMETER );
+            return FALSE;
+        }
+        blob->cbBlob = size;
+        blob->pbBlob = (BYTE *)(blob + 1);
+        *(WCHAR *)(blob->pbBlob + size) = 0;
+        *out = blob;
+        break;
+    }
     default:
         WARN("unhandled type %u\n", *type);
         SetLastError( ERROR_INVALID_PARAMETER );
