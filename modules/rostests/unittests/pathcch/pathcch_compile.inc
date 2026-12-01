@@ -72,9 +72,21 @@ void test_C_PathCch(void)
 
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath0);
     ok_hr(hr, S_OK);
-    hr = PathCchAddBackslashEx(szPathOut, _countof(szPathOut), NULL, NULL);
+    pszEnd = NULL;
+    cchRemaining = 0;
+    hr = PathCchAddBackslashEx(szPathOut, _countof(szPathOut), &pszEnd, &cchRemaining);
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szExtraPath1);
+    ok_ptr(pszEnd, szPathOut + _countof(szExtraPath1) - 1);
+    ok_size_t(cchRemaining, _countof(szPathOut) - _countof(szExtraPath1) + 1);
+
+    pszEnd = NULL;
+    cchRemaining = 0;
+    hr = PathCchAddBackslashEx(szPathOut, _countof(szPathOut), &pszEnd, &cchRemaining);
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, szExtraPath1);
+    ok_ptr(pszEnd, szPathOut + _countof(szExtraPath1) - 1);
+    ok_size_t(cchRemaining, _countof(szPathOut) - _countof(szExtraPath1) + 1);
 
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\freeldr");
     ok_hr(hr, S_OK);
