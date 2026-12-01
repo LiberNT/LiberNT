@@ -4079,10 +4079,12 @@ HRESULT WINAPI DllGetClassObject(REFCLSID rclsid, REFIID riid, void **obj)
 HRESULT WINAPI CoWaitForMultipleObjects(DWORD flags, DWORD timeout, ULONG handle_count, const HANDLE *handles,
         DWORD *index)
 {
-    DWORD cowait = COWAIT_DEFAULT;
+    DWORD cowait = COWAIT_INPUTAVAILABLE;
 
     TRACE("%#lx, %#lx, %lu, %p, %p\n", flags, timeout, handle_count, handles, index);
 
+    if (index)
+        *index = 0;
     if (flags & ~(CWMO_DISPATCH_CALLS | CWMO_DISPATCH_WINDOW_MESSAGES))
         return E_INVALIDARG;
     if (handle_count > CWMO_MAX_HANDLES)
@@ -4098,6 +4100,7 @@ HRESULT WINAPI CoWaitForMultipleObjects(DWORD flags, DWORD timeout, ULONG handle
         cowait |= COWAIT_DISPATCH_CALLS;
     if (flags & CWMO_DISPATCH_WINDOW_MESSAGES)
         cowait |= COWAIT_DISPATCH_WINDOW_MESSAGES;
+    SetLastError(ERROR_SUCCESS);
 
     return CoWaitForMultipleHandles(cowait, timeout, handle_count, (HANDLE *)handles, index);
 }
@@ -4180,7 +4183,7 @@ HRESULT WINAPI CoSetCancelObject(IUnknown *object)
     LeaveCriticalSection(&cancel_cs);
 
     if (!found)
-        return RPC_E_CALL_COMPLETE;
+        return S_OK;
     IUnknown_Release(found->object);
     free(found);
     return S_OK;
@@ -4244,8 +4247,6 @@ HRESULT WINAPI CoAllowUnmarshalerCLSID(REFCLSID clsid)
 
     TRACE("%s\n", debugstr_guid(clsid));
 
-    if (!clsid)
-        return E_INVALIDARG;
     if (!(apt = apartment_get_current_or_mta()))
         return CO_E_NOTINITIALIZED;
     apartment_release(apt);
