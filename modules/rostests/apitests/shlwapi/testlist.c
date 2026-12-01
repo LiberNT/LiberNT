@@ -15,6 +15,7 @@ extern void func_PathIsPrefixW(void);
 extern void func_PathFindOnPath(void);
 extern void func_PathParseIconLocationA(void);
 extern void func_PathIsUNC(void);
+extern void func_PathIsFileSpecW(void);
 extern void func_PathIsUNCServer(void);
 extern void func_PathIsSameRootW(void);
 extern void func_PathIsUNCServerShare(void);
@@ -50,6 +51,7 @@ const struct test winetest_testlist[] =
     { "PathFindOnPath", func_PathFindOnPath },
     { "PathParseIconLocationA", func_PathParseIconLocationA },
     { "PathIsUNC", func_PathIsUNC },
+    { "PathIsFileSpecW", func_PathIsFileSpecW },
     { "PathIsUNCServer", func_PathIsUNCServer },
     { "PathIsSameRootW", func_PathIsSameRootW },
     { "PathIsUNCServerShare", func_PathIsUNCServerShare },

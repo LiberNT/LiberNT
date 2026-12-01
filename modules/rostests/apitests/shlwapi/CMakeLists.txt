@@ -19,6 +19,7 @@ list(APPEND SOURCE
     PathFindOnPath.c
     PathParseIconLocationA.c
     PathIsUNC.c
+    PathIsFileSpecW.c
     PathIsUNCServer.c
     PathIsSameRootW.c
     PathIsUNCServerShare.c
