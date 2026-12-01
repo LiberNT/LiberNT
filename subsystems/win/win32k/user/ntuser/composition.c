@@ -1687,6 +1687,91 @@ IntCompositionGetRedirectSurface(_In_ PWND Wnd)
     return e->Redirect.psurf;
 }
 
+BOOL
+IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY)
+{
+    REDIRECT_ENTRY *e;
+    PSURFACE psurfDst, psurfSrc;
+    PPDEVOBJ ppdev;
+    EXLATEOBJ exlo;
+    RECTL rcDst, rcBacking;
+    POINTL ptSrc;
+    PDC pdcSrc;
+    BOOL Ok;
+
+    ASSERT(Wnd != NULL);
+    ASSERT(Dest != NULL);
+    if (!gbCompositionEnabled || Wnd->spwndParent != UserGetDesktopWindow() || Wnd == UserGetDesktopWindow())
+        return FALSE;
+
+    e = IntCompositionFind(Wnd);
+    if (e == NULL)
+        e = IntCompositionAlloc(Wnd);
+    if (e == NULL)
+        return FALSE;
+    psurfDst = IntCompositionEnsureSurface(Wnd, &e->Redirect);
+    if (psurfDst == NULL || e->Redirect.Virtual)
+        return FALSE;
+
+    pdcSrc = DC_LockDc(hdcSrc);
+    if (pdcSrc == NULL)
+        return FALSE;
+    psurfSrc = pdcSrc->dclevel.pSurface;
+    if (psurfSrc == NULL)
+    {
+        DC_UnlockDc(pdcSrc);
+        return FALSE;
+    }
+
+    rcBacking.left = 0;
+    rcBacking.top = 0;
+    rcBacking.right = e->Redirect.cx;
+    rcBacking.bottom = e->Redirect.cy;
+    rcDst = *Dest;
+    ptSrc.x = SrcX + pdcSrc->ptlDCOrig.x;
+    ptSrc.y = SrcY + pdcSrc->ptlDCOrig.y;
+    if (ptSrc.x < 0)
+    {
+        rcDst.left -= ptSrc.x;
+        ptSrc.x = 0;
+    }
+    if (ptSrc.y < 0)
+    {
+        rcDst.top -= ptSrc.y;
+        ptSrc.y = 0;
+    }
+    rcDst.right = min(rcDst.right, rcDst.left + psurfSrc->SurfObj.sizlBitmap.cx - ptSrc.x);
+    rcDst.bottom = min(rcDst.bottom, rcDst.top + psurfSrc->SurfObj.sizlBitmap.cy - ptSrc.y);
+    if (rcDst.left < 0)
+    {
+        ptSrc.x -= rcDst.left;
+        rcDst.left = 0;
+    }
+    if (rcDst.top < 0)
+    {
+        ptSrc.y -= rcDst.top;
+        rcDst.top = 0;
+    }
+    if (!RECTL_bIntersectRect(&rcDst, &rcDst, &rcBacking))
+    {
+        DC_UnlockDc(pdcSrc);
+        return TRUE;
+    }
+    ASSERT(ptSrc.x >= 0 && ptSrc.y >= 0);
+    ASSERT(ptSrc.x + (rcDst.right - rcDst.left) <= psurfSrc->SurfObj.sizlBitmap.cx);
+    ASSERT(ptSrc.y + (rcDst.bottom - rcDst.top) <= psurfSrc->SurfObj.sizlBitmap.cy);
+
+    EXLATEOBJ_vInitialize(&exlo, psurfSrc->ppal, psurfDst->ppal, 0xffffff, 0xffffff, 0);
+    ppdev = IntCompositionLockDevice();
+    Ok = IntEngCopyBits(&psurfDst->SurfObj, &psurfSrc->SurfObj, NULL, &exlo.xlo, &rcDst, &ptSrc);
+    if (Ok)
+        IntCompositionDamageBacking(psurfDst, &rcDst);
+    IntCompositionUnlockDevice(ppdev);
+    EXLATEOBJ_vCleanup(&exlo);
+    DC_UnlockDc(pdcSrc);
+    return Ok;
+}
+
 VOID
 IntCompositionOnWindowCreate(_In_ PWND Wnd)
 {
@@ -5651,6 +5736,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         prgn = IntSysCreateRectpRgn(0, 0, 0, 0);
     if (prgn == NULL)
         return;
+    if (ancestor != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(ancestor))
+        REGION_SetRectRgn(prgn, 0, 0, 0, 0);
     if (Virtual)
     {
         PREGION prgnLogical = UserDpiCreateLogicalRegion(prgn);
