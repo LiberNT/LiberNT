@@ -452,10 +452,15 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State,
     }
     else if (State->Registers[WhpDeliverability].Scalar & WHP_NOTIFY_EXTERNAL_INTERRUPT)
     {
+        ULONG Priority = (State->Registers[WhpDeliverability].Scalar &
+                          WHP_NOTIFY_INTERRUPT_PRIORITY) >> WHP_NOTIFY_INTERRUPT_PRIORITY_SHIFT;
+
         /* Intercept delivery of this dummy vector before the guest sees it. */
         Vmcb->Intercept |= WHP_SVM_VINTR;
-        Vmcb->InterruptControl |= WHP_SVM_V_IRQ | WHP_SVM_V_IGNORE_TPR;
-        Vmcb->InterruptVector = 0;
+        Vmcb->InterruptControl |= WHP_SVM_V_IRQ | (Priority << 16);
+        if (!Priority)
+            Vmcb->InterruptControl |= WHP_SVM_V_IGNORE_TPR;
+        Vmcb->InterruptVector = Priority << 4;
     }
     Vmcb->TlbControl = 1;
     Vmcb->NextRip = 0;

@@ -486,7 +486,8 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                         return STATUS_NOT_SUPPORTED;
                     break;
                 case WhpDeliverability:
-                    if (Value & ~(ULONG64)WHP_NOTIFY_EXTERNAL_INTERRUPT)
+                    if (Value & ~(ULONG64)(WHP_NOTIFY_EXTERNAL_INTERRUPT |
+                                          (Vp->Svm ? WHP_NOTIFY_INTERRUPT_PRIORITY : 0)))
                         return STATUS_NOT_SUPPORTED;
                     break;
                 case WhpDr7:
