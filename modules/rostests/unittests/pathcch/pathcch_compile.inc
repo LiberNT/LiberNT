@@ -130,9 +130,21 @@ void test_C_PathCch(void)
 
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath1);
     ok_hr(hr, S_OK);
+    pszEnd = NULL;
+    cchRemaining = 0;
     hr = PathCchRemoveBackslashEx(szPathOut, _countof(szPathOut), &pszEnd, &cchRemaining);
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szExtraPath0);
+    ok_ptr(pszEnd, szPathOut + _countof(szExtraPath0) - 1);
+    ok_size_t(cchRemaining, _countof(szPathOut) - _countof(szExtraPath0) + 1);
+
+    pszEnd = NULL;
+    cchRemaining = 0;
+    hr = PathCchRemoveBackslashEx(szPathOut, _countof(szPathOut), &pszEnd, &cchRemaining);
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, szExtraPath0);
+    ok_ptr(pszEnd, szPathOut + _countof(szExtraPath0) - 1);
+    ok_size_t(cchRemaining, _countof(szPathOut) - _countof(szExtraPath0) + 1);
 
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szCanonPath);
     ok_hr(hr, S_OK);
