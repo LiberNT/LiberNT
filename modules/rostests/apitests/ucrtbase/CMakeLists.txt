@@ -76,6 +76,7 @@ list(APPEND SOURCE
     gmtime32.c
     ldexp_status.c
     ../crt/fma.c
+    _memccpy.c
     ../crt/log.c
     ../crt/log10.c
     modff_split.c
