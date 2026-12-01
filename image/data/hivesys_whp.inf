@@ -1,0 +1,9 @@
+; PROJECT:     LiberNT
+; LICENSE:     GPL-2.0+
+; PURPOSE:     Windows Hypervisor Platform driver service
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\LntWhp","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\LntWhp","ImagePath",0x00020000,"system32\drivers\lntwhp.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\LntWhp","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\LntWhp","Type",0x00010001,0x00000001
