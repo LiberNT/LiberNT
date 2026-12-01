@@ -99,6 +99,7 @@ list(APPEND SOURCE
     _set_FMA3_enable.c
     CommandLine.c
     ExitFlush.c
+    Msvcr120Errno.c
     ieee.c
     onexit_export.c
     popen.c
