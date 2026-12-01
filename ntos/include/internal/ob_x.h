@@ -291,12 +291,12 @@ ObpAllocateObjectCreateInfoBuffer(
 
     for (Index = 0; Index < RTL_NUMBER_OF(Lists); Index++)
     {
-        Lists[Index]->TotalAllocates++;
+        InterlockedIncrement((PLONG)&Lists[Index]->TotalAllocates);
         Buffer = InterlockedPopEntrySList(&Lists[Index]->ListHead);
         if (Buffer != NULL)
             return Buffer;
 
-        Lists[Index]->AllocateMisses++;
+        InterlockedIncrement((PLONG)&Lists[Index]->AllocateMisses);
     }
 
     return Lists[1]->Allocate(Lists[1]->Type, Lists[1]->Size, Lists[1]->Tag);
@@ -317,14 +317,14 @@ ObpFreeCapturedAttributes(
 
     for (Index = 0; Index < RTL_NUMBER_OF(Lists); Index++)
     {
-        Lists[Index]->TotalFrees++;
+        InterlockedIncrement((PLONG)&Lists[Index]->TotalFrees);
         if (ExQueryDepthSList(&Lists[Index]->ListHead) < Lists[Index]->Depth)
         {
             InterlockedPushEntrySList(&Lists[Index]->ListHead, (PSLIST_ENTRY)Buffer);
             return;
         }
 
-        Lists[Index]->FreeMisses++;
+        InterlockedIncrement((PLONG)&Lists[Index]->FreeMisses);
     }
 
     Lists[1]->Free(Buffer);

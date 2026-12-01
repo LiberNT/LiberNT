@@ -495,7 +495,7 @@ if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
 endif()
 
 if(ENABLE_KERNEL_KCSAN)
-    list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceSampling.c)
+    list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceLookaside.c ksan/KernelRaceSampling.c)
 endif()
 if(ENABLE_KERNEL_ASAN)
     list(APPEND KMTEST_DRV_SOURCE ksan/KernelPoolShadow.c)

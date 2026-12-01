@@ -63,6 +63,7 @@ KMT_TESTFUNC Test_Dxgmms2VidMm;
 KMT_TESTFUNC Test_DxgkWddmAbi;
 #endif
 #ifdef KMT_KCSAN
+KMT_TESTFUNC Test_KernelRaceLookaside;
 KMT_TESTFUNC Test_KernelRaceSampling;
 #endif
 #ifdef KMT_KASAN
@@ -578,6 +579,7 @@ const KMT_TEST TestList[] =
     { "DxgkWddmAbi",                       Test_DxgkWddmAbi },
 #endif
 #ifdef KMT_KCSAN
+    { "KernelRaceLookaside",               Test_KernelRaceLookaside },
     { "KernelRaceSampling",                Test_KernelRaceSampling },
 #endif
 #ifdef KMT_KASAN
