@@ -187,6 +187,7 @@ list(APPEND SOURCE
     wcscspn.c
     wcsnicmp.c
     asinh_range.c
+    _ismbbgraph_l.c
     wcsicmp.c
     nextafter.c
     atan2_quadrants.c

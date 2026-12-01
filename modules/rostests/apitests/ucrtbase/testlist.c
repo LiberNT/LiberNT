@@ -181,6 +181,7 @@ extern void func_strncpy_s(void);
 extern void func_wcstod_subject(void);
 extern void func_wcscspn(void);
 extern void func_asinh_range(void);
+extern void func__ismbbgraph_l(void);
 extern void func_wcsicmp(void);
 extern void func_nextafter(void);
 extern void func_atan2_quadrants(void);
@@ -372,6 +373,7 @@ const struct test winetest_testlist[] =
     { "wcstod_subject", func_wcstod_subject },
     { "wcscspn", func_wcscspn },
     { "asinh_range", func_asinh_range },
+    { "_ismbbgraph_l", func__ismbbgraph_l },
     { "wcsicmp", func_wcsicmp },
     { "nextafter", func_nextafter },
     { "atan2_quadrants", func_atan2_quadrants },
