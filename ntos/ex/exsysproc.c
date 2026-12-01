@@ -202,6 +202,7 @@ ExpWriteProcessInformation(
 {
     PMMSUPPORT_INSTANCE Vm = &Process->Vm.Instance;
 
+    MmUpdateProcessCounters(Process);
     RtlZeroMemory(Info, sizeof(*Info));
 
     Info->NumberOfThreads = ThreadCount;
@@ -216,7 +217,7 @@ ExpWriteProcessInformation(
     Info->NumberOfThreadsHighWatermark = ThreadCount;
     Info->HardFaultCount = 0;
     Info->WorkingSetPrivateSize.QuadPart =
-        (LONGLONG)(Process->CommitCharge << PAGE_SHIFT);
+        (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 
     Info->PeakVirtualSize = Process->PeakVirtualSize;
     Info->VirtualSize = Process->VirtualSize;

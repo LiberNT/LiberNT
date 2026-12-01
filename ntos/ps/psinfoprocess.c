@@ -959,7 +959,7 @@ NtQueryInformationProcess(
             Counters.CountersEx.PrivateUsage =
                 Counters.CountersEx.PagefileUsage;
             Counters.PrivateWorkingSetSize =
-                Process->Vm.Instance.WorkingSetPrivateSize;
+                (SIZE_T)Process->Vm.Instance.WorkingSetPrivateSize << PAGE_SHIFT;
             Counters.SharedCommitUsage = Process->SharedCommitCharge;
 
             /*

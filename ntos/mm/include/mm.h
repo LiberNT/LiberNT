@@ -103,6 +103,7 @@ typedef struct _MI_ADDRESS_SPACE
 
     MI_CACHE_ALIGNED volatile LONG64 CommittedPages;
     volatile LONG64 ResidentPages;
+    volatile LONG64 ResidentPrivatePages;
     volatile LONG64 PageTablePages;
     volatile LONG64 Faults;
     volatile LONG64 DemandZeroFaults;
