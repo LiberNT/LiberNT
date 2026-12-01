@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AssocQueryKey(void);
+extern void func_StrCmpCW(void);
 extern void func_AssocQueryString(void);
 extern void func_PathIsPrefixA(void);
 extern void func_CharUpperNoDBCS(void);
@@ -9,6 +10,7 @@ extern void func_StrCmpICA(void);
 extern void func_IShellFolderHelpers(void);
 extern void func_PathIsFileSpecA(void);
 extern void func_IsOS(void);
+extern void func_StrCmpNCA(void);
 extern void func_IsQSForward(void);
 extern void func_StrSpnA(void);
 extern void func_IStreamPidl(void);
@@ -16,6 +18,7 @@ extern void func_StrCmpICW(void);
 extern void func_MapWin32ErrorToSTG(void);
 extern void func_StrCSpnA(void);
 extern void func_NextPath(void);
+extern void func_StrCmpNCW(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
 extern void func_PathIsPrefixW(void);
 extern void func_PathFindOnPath(void);
@@ -37,6 +40,7 @@ extern void func_PathIsSameRootA(void);
 extern void func_SHAreIconsEqual(void);
 extern void func_StrCmpIW(void);
 extern void func_SHGetFileDescription(void);
+extern void func_StrCmpCA(void);
 extern void func_SHGetRestriction(void);
 extern void func_StrSpnW(void);
 extern void func_SHInvokeCommandsOnContextMenu(void);
@@ -57,6 +61,7 @@ extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
     { "AssocQueryKey", func_AssocQueryKey },
+    { "StrCmpCW", func_StrCmpCW },
     { "AssocQueryString", func_AssocQueryString },
     { "PathIsPrefixA", func_PathIsPrefixA },
     { "CharUpperNoDBCS", func_CharUpperNoDBCS },
@@ -64,6 +69,7 @@ const struct test winetest_testlist[] =
     { "IShellFolderHelpers", func_IShellFolderHelpers },
     { "PathIsFileSpecA", func_PathIsFileSpecA },
     { "IsOS", func_IsOS },
+    { "StrCmpNCA", func_StrCmpNCA },
     { "IsQSForward", func_IsQSForward },
     { "StrSpnA", func_StrSpnA },
     { "IStreamPidl", func_IStreamPidl },
@@ -71,6 +77,7 @@ const struct test winetest_testlist[] =
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
     { "StrCSpnA", func_StrCSpnA },
     { "NextPath", func_NextPath },
+    { "StrCmpNCW", func_StrCmpNCW },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
     { "PathIsPrefixW", func_PathIsPrefixW },
     { "PathFindOnPath", func_PathFindOnPath },
@@ -92,6 +99,7 @@ const struct test winetest_testlist[] =
     { "SHAreIconsEqual", func_SHAreIconsEqual },
     { "StrCmpIW", func_StrCmpIW },
     { "SHGetFileDescription", func_SHGetFileDescription },
+    { "StrCmpCA", func_StrCmpCA },
     { "SHGetRestriction", func_SHGetRestriction },
     { "StrSpnW", func_StrSpnW },
     { "SHInvokeCommandsOnContextMenu", func_SHInvokeCommandsOnContextMenu },
