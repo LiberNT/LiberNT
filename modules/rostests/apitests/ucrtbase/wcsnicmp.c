@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Cover bounded _wcsnicmp comparisons
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
 #include <apitest.h>
 #include <wchar.h>
 
