@@ -92,6 +92,7 @@ list(APPEND SOURCE
     memchr.c
     wmemcpy_s.c
     ../crt/log2.c
+    _ismbbkprint_l.c
     c32rtomb.c
     pow_special.c
     _wcsxfrm_l.c

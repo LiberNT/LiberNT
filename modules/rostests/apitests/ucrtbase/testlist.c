@@ -78,6 +78,7 @@ extern void func_frexp(void);
 extern void func_memchr(void);
 extern void func_wmemcpy_s(void);
 extern void func_log2(void);
+extern void func__ismbbkprint_l(void);
 extern void func_c32rtomb(void);
 extern void func_pow_special(void);
 extern void func__wcsxfrm_l(void);
@@ -267,6 +268,7 @@ const struct test winetest_testlist[] =
     { "memchr", func_memchr },
     { "wmemcpy_s", func_wmemcpy_s },
     { "log2", func_log2 },
+    { "_ismbbkprint_l", func__ismbbkprint_l },
     { "c32rtomb", func_c32rtomb },
     { "pow_special", func_pow_special },
     { "_wcsxfrm_l", func__wcsxfrm_l },
