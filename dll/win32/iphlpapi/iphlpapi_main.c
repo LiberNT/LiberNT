@@ -4867,6 +4867,85 @@ DWORD WINAPI PfBindInterfaceToIPAddress(INTERFACE_HANDLE interface, PFADDRESSTYP
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
+#ifdef __REACTOS__
+/* FIXME: there is no packet filter engine behind the Pf* API, so every call fails like PfCreateInterface */
+DWORD WINAPI PfAddFiltersToInterface(INTERFACE_HANDLE ih, DWORD cInFilters, PPF_FILTER_DESCRIPTOR pfiltIn,
+        DWORD cOutFilters, PPF_FILTER_DESCRIPTOR pfiltOut, PFILTER_HANDLE pfHandle)
+{
+    FIXME("(%p %lu %p %lu %p %p) stub\n", ih, cInFilters, pfiltIn, cOutFilters, pfiltOut, pfHandle);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfRemoveFiltersFromInterface(INTERFACE_HANDLE ih, DWORD cInFilters, PPF_FILTER_DESCRIPTOR pfiltIn,
+        DWORD cOutFilters, PPF_FILTER_DESCRIPTOR pfiltOut)
+{
+    FIXME("(%p %lu %p %lu %p) stub\n", ih, cInFilters, pfiltIn, cOutFilters, pfiltOut);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfRemoveFilterHandles(INTERFACE_HANDLE ih, DWORD cFilters, PFILTER_HANDLE pvHandles)
+{
+    FIXME("(%p %lu %p) stub\n", ih, cFilters, pvHandles);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfBindInterfaceToIndex(INTERFACE_HANDLE ih, DWORD dwIndex, PFADDRESSTYPE pfatLinkType, PBYTE LinkIPAddress)
+{
+    FIXME("(%p %lu %d %p) stub\n", ih, dwIndex, pfatLinkType, LinkIPAddress);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfRebindFilters(INTERFACE_HANDLE ih, PPF_LATEBIND_INFO pLateBindInfo)
+{
+    FIXME("(%p %p) stub\n", ih, pLateBindInfo);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfAddGlobalFilterToInterface(INTERFACE_HANDLE ih, GLOBAL_FILTER gfFilter)
+{
+    FIXME("(%p %d) stub\n", ih, gfFilter);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfRemoveGlobalFilterFromInterface(INTERFACE_HANDLE ih, GLOBAL_FILTER gfFilter)
+{
+    FIXME("(%p %d) stub\n", ih, gfFilter);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfMakeLog(HANDLE hEvent)
+{
+    FIXME("(%p) stub\n", hEvent);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfSetLogBuffer(PBYTE pbBuffer, DWORD dwSize, DWORD dwThreshold, DWORD dwEntries,
+        PDWORD pdwLoggedEntries, PDWORD pdwLostEntries, PDWORD pdwSizeUsed)
+{
+    FIXME("(%p %lu %lu %lu %p %p %p) stub\n", pbBuffer, dwSize, dwThreshold, dwEntries, pdwLoggedEntries, pdwLostEntries, pdwSizeUsed);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfDeleteLog(VOID)
+{
+    FIXME("() stub\n");
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfGetInterfaceStatistics(INTERFACE_HANDLE ih, PPF_INTERFACE_STATS ppfStats, PDWORD pdwBufferSize, BOOL fResetCounters)
+{
+    FIXME("(%p %p %p %d) stub\n", ih, ppfStats, pdwBufferSize, fResetCounters);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+
+DWORD WINAPI PfTestPacket(INTERFACE_HANDLE pInInterface, INTERFACE_HANDLE pOutInterface, DWORD cBytes, PBYTE pbPacket,
+        PPFFORWARD_ACTION ppAction)
+{
+    FIXME("(%p %p %lu %p %p) stub\n", pInInterface, pOutInterface, cBytes, pbPacket, ppAction);
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}
+#endif
+
 /******************************************************************
  *    ConvertInterfaceAliasToLuid (IPHLPAPI.@)
  */
