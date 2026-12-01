@@ -174,22 +174,42 @@ MiBuildPhysicalMemoryBlock(
     {
         PMEMORY_ALLOCATION_DESCRIPTOR Descriptor = CONTAINING_RECORD(Entry, MEMORY_ALLOCATION_DESCRIPTOR,
                                                                      ListEntry);
-        PPHYSICAL_MEMORY_RUN Last = (Block->NumberOfRuns != 0) ? &Block->Run[Block->NumberOfRuns - 1] : NULL;
+        PPHYSICAL_MEMORY_RUN Run;
+        ULONG Index;
 
         if (Descriptor->PageCount == 0 || MiMemoryTypeIsInvisible(Descriptor->MemoryType))
             continue;
 
         Block->NumberOfPages += Descriptor->PageCount;
 
-        if (Last != NULL && Last->BasePage + Last->PageCount == Descriptor->BasePage)
+        for (Index = 0; Index < Block->NumberOfRuns && Block->Run[Index].BasePage < Descriptor->BasePage; Index++)
+            ;
+        ASSERT(Index == 0 ||
+               Block->Run[Index - 1].BasePage + Block->Run[Index - 1].PageCount <= Descriptor->BasePage);
+        ASSERT(Index == Block->NumberOfRuns ||
+               Descriptor->BasePage + Descriptor->PageCount <= Block->Run[Index].BasePage);
+
+        if (Index != 0 && Block->Run[Index - 1].BasePage + Block->Run[Index - 1].PageCount == Descriptor->BasePage)
         {
-            Last->PageCount += Descriptor->PageCount;
-            continue;
+            Index--;
+            Block->Run[Index].PageCount += Descriptor->PageCount;
+        }
+        else
+        {
+            RtlMoveMemory(&Block->Run[Index + 1], &Block->Run[Index],
+                          (Block->NumberOfRuns - Index) * sizeof(PHYSICAL_MEMORY_RUN));
+            Block->Run[Index].BasePage = Descriptor->BasePage;
+            Block->Run[Index].PageCount = Descriptor->PageCount;
+            Block->NumberOfRuns++;
         }
 
-        Block->Run[Block->NumberOfRuns].BasePage = Descriptor->BasePage;
-        Block->Run[Block->NumberOfRuns].PageCount = Descriptor->PageCount;
-        Block->NumberOfRuns++;
+        Run = &Block->Run[Index];
+        if (Index + 1 < Block->NumberOfRuns && Run->BasePage + Run->PageCount == Run[1].BasePage)
+        {
+            Run->PageCount += Run[1].PageCount;
+            RtlMoveMemory(&Run[1], &Run[2], (Block->NumberOfRuns - Index - 2) * sizeof(PHYSICAL_MEMORY_RUN));
+            Block->NumberOfRuns--;
+        }
     }
 
     MmPhysicalMemoryBlock = Block;
