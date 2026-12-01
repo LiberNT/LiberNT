@@ -82,6 +82,7 @@ list(APPEND SOURCE
     GetPointerDevices.c
     GetSetWindowInt.c
     GetSystemMetrics.c
+    GetTitleBarInfo.c
     GetTitleBarInfoEx.c
     GetUserObjectInformation.c
     GetWindowPlacement.c
