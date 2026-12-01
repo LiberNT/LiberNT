@@ -8245,10 +8245,23 @@ static INT LISTVIEW_HitTest(const LISTVIEW_INFO *infoPtr, LPLVHITTESTINFO lpht, 
 	else if (infoPtr->rcList.right < lpht->pt.x)
 	    lpht->flags |= LVHT_TORIGHT;
 
+#ifdef __REACTOS__
+	/* The header is inside the client area: a point over it is not above the control, and no item is there */
+	if (lpht->pt.y < 0)
+	    lpht->flags |= LVHT_ABOVE;
+	else if (infoPtr->rcList.bottom < lpht->pt.y)
+	    lpht->flags |= LVHT_BELOW;
+	else if (lpht->pt.y < infoPtr->rcList.top && !lpht->flags)
+	{
+	    lpht->flags = LVHT_NOWHERE;
+	    return -1;
+	}
+#else
 	if (infoPtr->rcList.top > lpht->pt.y)
 	    lpht->flags |= LVHT_ABOVE;
 	else if (infoPtr->rcList.bottom < lpht->pt.y)
 	    lpht->flags |= LVHT_BELOW;
+#endif
     }
 
     /* even if item is invalid try to find subitem */
