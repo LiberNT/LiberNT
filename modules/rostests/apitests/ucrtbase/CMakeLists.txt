@@ -156,6 +156,7 @@ list(APPEND SOURCE
     _mbtowc_l.c
     asctime_s.c
     strtof_hex.c
+    _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
     fdim.c
