@@ -112,6 +112,7 @@ list(APPEND SOURCE
     wcstoull_range.c
     wcsrchr.c
     fdim.c
+    memcpy_s.c
     mbsrtowcs_s_bounded.c
     ../crt/system.c
     wcsncmp.c
