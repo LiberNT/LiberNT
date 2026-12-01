@@ -147,6 +147,7 @@ list(APPEND SOURCE
     ScrollBarRedraw.c
     ScrollBarWndExtra.c
     ScrollDC.c
+    ScrollRangeDefault.c
     ScrollWindowEx.c
     UnhookWinEvent.c
     SendMessageTimeout.c
