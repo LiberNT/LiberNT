@@ -639,6 +639,7 @@ PsSetProcessPriorityByClass(
 
     Priority = PspComputeQuantumAndPriority(Process, Type, &Quantum);
     KeSetPriorityAndQuantumProcess(&Process->Pcb, Priority, Quantum);
+    MmSetProcessForegroundMemory(Process, (BOOLEAN)(Type == PsProcessPriorityForeground));
 }
 
 /*
