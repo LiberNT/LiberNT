@@ -76,7 +76,8 @@ WhpVmxLoadState(const WHP_VP_STATE *State, const WHP_VMX_FIXED_BITS *Fixed)
     ULONG64 Cr0Fixed0 = Fixed->Cr0Fixed0 & ~((1ULL << 31) | 1);
     ULONG64 Cr0Mask = Cr0Fixed0 | ~Fixed->Cr0Fixed1;
     /* Retain control of host-managed extended state features. */
-    ULONG64 Cr4Mask = Fixed->Cr4Fixed0 | ~0x7ffULL | ~Fixed->Cr4Fixed1;
+    ULONG64 Cr4Allowed = WhpGuestCr4Mask();
+    ULONG64 Cr4Mask = Fixed->Cr4Fixed0 | ~Cr4Allowed | ~Fixed->Cr4Fixed1;
     ULONG Index;
 
     for (Index = 0; Index < RTL_NUMBER_OF(WhpVmxScalar); Index++)
@@ -111,7 +112,7 @@ WhpVmxLoadState(const WHP_VP_STATE *State, const WHP_VMX_FIXED_BITS *Fixed)
              WhpVmxWrite(WhpVmcsCr0Shadow, Reg[WhpCr0].Scalar) ||
              WhpVmxWrite(WhpVmcsCr4Shadow, Reg[WhpCr4].Scalar) ||
              WhpVmxWrite(WhpVmcsCr0, (Reg[WhpCr0].Scalar | Cr0Fixed0) & Fixed->Cr0Fixed1) ||
-             WhpVmxWrite(WhpVmcsCr4, ((Reg[WhpCr4].Scalar & 0x7ff) |
+             WhpVmxWrite(WhpVmcsCr4, ((Reg[WhpCr4].Scalar & Cr4Allowed) |
                                         Fixed->Cr4Fixed0) & Fixed->Cr4Fixed1));
 }
 
@@ -191,7 +192,7 @@ WhpVmxSaveState(WHP_VP_STATE *State)
 #define WHP_VMX_PIN ((1u << 0) | (1u << 3) | (1u << 6))
 #define WHP_VMX_PRIMARY ((1u << 3) | (1u << 7) | (1u << 11) | (1u << 19) | (1u << 20) | \
                          (1u << 23) | (1u << 24) | (1u << 29) | (1u << 31))
-#define WHP_VMX_SECONDARY ((1u << 1) | (1u << 7))
+#define WHP_VMX_SECONDARY ((1u << 1) | (1u << 6) | (1u << 7))
 #define WHP_VMX_EXIT ((1u << 9) | (1u << 19) | (1u << 21))
 #define WHP_VMX_ENTRY ((1u << 14) | (1u << 15))
 #define WHP_VMX_EPT_CAP ((1ULL << 6) | (1ULL << 14) | (1ULL << 20) | (1ULL << 25))
@@ -357,6 +358,34 @@ WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State,
              WhpVmxWrite(0x6822, 0)); /* Pending debug exceptions */
 }
 
+static BOOLEAN
+WhpVmxMoveControlRegister(WHP_REGISTER_VALUE *Reg, ULONG_PTR Qualification)
+{
+    const ULONG64 Cr0Allowed = 0xe005003fULL;
+    ULONG64 Value = Reg[(Qualification >> 8) & 15].Scalar;
+
+    if ((Qualification & 0x30) || (Reg[WhpSs].Segment.Attributes & 0x60))
+        return FALSE;
+
+    switch (Qualification & 15)
+    {
+        case 0:
+            if ((Value & ~Cr0Allowed) ||
+                ((Value & (1ULL << 31)) && !(Value & 1)) ||
+                ((Value & (1ULL << 29)) && !(Value & (1ULL << 30))))
+                return FALSE;
+            Reg[WhpCr0].Scalar = Value | (1u << 4); /* ET is fixed to one. */
+            return TRUE;
+        case 4:
+            if (Value & ~WhpGuestCr4Mask())
+                return FALSE;
+            Reg[WhpCr4].Scalar = Value;
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 static VOID
 WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *Exit)
 {
@@ -454,6 +483,14 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *E
                 }
             }
             break;
+        case 28: /* Control-register access */
+            if (!WhpVmxRead(0x6400, &Info) && !WhpVmxRead(0x440c, &Length) &&
+                Length >= 3 && Length <= 15 && WhpVmxMoveControlRegister(Reg, Info))
+            {
+                Reg[WhpRip].Scalar += Length;
+                Exit->Reason = WhpExitNone;
+            }
+            break;
         case 29: /* MOV DR */
             if (!WhpVmxRead(0x6400, &Info) && !WhpVmxRead(0x440c, &Length) &&
                 Length >= 3 && Length <= 15 && WhpMoveDebugRegister(State, Info & 7, (Info >> 8) & 15,
@@ -484,6 +521,8 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *E
                 Exit->Reason = WhpExitHalt;
                 Exit->Vp.LengthCr8 |= (UCHAR)Length;
                 Reg[WhpRip].Scalar += Length;
+                /* HLT retires before the VP resumes on a virtual interrupt. */
+                Exit->Vp.Rip = Reg[WhpRip].Scalar;
             }
             break;
         case 48: /* EPT violation */
@@ -501,6 +540,16 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *E
             Exit->Reason = WhpExitMemory;
             break;
         }
+        case 54: /* WBINVD */
+            if (!(Reg[WhpSs].Segment.Attributes & 0x60) &&
+                !WhpVmxRead(0x440c, &Length) && Length >= 2 && Length <= 15)
+            {
+                /* Guest memory is coherent RAM. No physical devices are assigned. */
+                KeMemoryBarrier();
+                Reg[WhpRip].Scalar += Length;
+                Exit->Reason = WhpExitNone;
+            }
+            break;
         case 30: /* Port I/O */
             if (WhpVmxRead(0x440c, &Length) || !Length || Length > 15 ||
                 WhpVmxRead(0x6400, &Info))
@@ -552,7 +601,7 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     ULONG_PTR VmxError = MAXULONG_PTR, EntryReason = MAXULONG_PTR;
     const char *Failure = "capability check";
 
-    if ((State->Registers[WhpCr4].Scalar & ~0x7ffULL) ||
+    if ((State->Registers[WhpCr4].Scalar & ~WhpGuestCr4Mask()) ||
         (State->Registers[WhpEfer].Scalar & (1u << 10)))
         return STATUS_NOT_SUPPORTED;
 
