@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CaptionGlyphs(void);
+extern void func_ClassList(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
 extern void func_DrawThemeParentBackground(void);
@@ -28,6 +29,7 @@ extern void func_ThemeSysSize(void);
 const struct test winetest_testlist[] =
 {
     { "CaptionGlyphs", func_CaptionGlyphs },
+    { "ClassList", func_ClassList },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
