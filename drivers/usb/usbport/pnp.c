@@ -1273,6 +1273,22 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
         UsbPortResources->Reserved |= USBPORT_RES_DMA_NONCOHERENT;
     }
 
+    UsbPortResources->Reserved &= ~(ULONG_PTR)USBPORT_RES_DMA_WIDTH_MASK;
+    if (DmaAdapter->DmaOperations->Size > FIELD_OFFSET(DMA_OPERATIONS, GetDmaAdapterInfo) &&
+        DmaAdapter->DmaOperations->GetDmaAdapterInfo)
+    {
+        DMA_ADAPTER_INFO AdapterInfo;
+
+        RtlZeroMemory(&AdapterInfo, sizeof(AdapterInfo));
+        AdapterInfo.Version = DMA_ADAPTER_INFO_VERSION1;
+        if (NT_SUCCESS(DmaAdapter->DmaOperations->GetDmaAdapterInfo(DmaAdapter, &AdapterInfo)) &&
+            AdapterInfo.V1.DmaAddressWidth != 0 &&
+            AdapterInfo.V1.DmaAddressWidth < 64)
+        {
+            UsbPortResources->Reserved |= (ULONG_PTR)AdapterInfo.V1.DmaAddressWidth << USBPORT_RES_DMA_WIDTH_SHIFT;
+        }
+    }
+
     Status = USBPORT_CreateWorkerThread(FdoDevice);
     if (!NT_SUCCESS(Status))
         goto ExitWithError;
