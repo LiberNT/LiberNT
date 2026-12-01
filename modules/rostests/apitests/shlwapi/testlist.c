@@ -10,6 +10,7 @@ extern void func_IsQSForward(void);
 extern void func_StrSpnA(void);
 extern void func_IStreamPidl(void);
 extern void func_MapWin32ErrorToSTG(void);
+extern void func_StrCSpnA(void);
 extern void func_NextPath(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
 extern void func_PathFindOnPath(void);
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "StrSpnA", func_StrSpnA },
     { "IStreamPidl", func_IStreamPidl },
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
+    { "StrCSpnA", func_StrCSpnA },
     { "NextPath", func_NextPath },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
     { "PathFindOnPath", func_PathFindOnPath },

@@ -14,6 +14,7 @@ list(APPEND SOURCE
     StrSpnA.c
     IStreamPidl.cpp
     MapWin32ErrorToSTG.c
+    StrCSpnA.c
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
     PathFindOnPath.c
