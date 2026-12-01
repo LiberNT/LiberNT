@@ -798,7 +798,7 @@ static LRESULT WINAPI MSIText_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     }
 
     r = CallWindowProcW(info->oldproc, hWnd, msg, wParam, lParam);
-    if ( info->font )
+    if ( info->font && info->font->color != MSI_NULL_INTEGER )
         SetTextColor( (HDC)wParam, info->font->color );
 
     switch( msg )
