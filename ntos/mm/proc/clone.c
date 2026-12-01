@@ -834,6 +834,8 @@ MiClonePublishPage(PMI_ADDRESS_SPACE Source, PMI_ADDRESS_SPACE Target, PMI_CLONE
         else
             MiArchPteWrite(&Page->Proto, MiSoftWithProtection(Pte, PrototypeProtection));
         MI_ATOMIC_ADD64(&Source->PrivatePages, -1);
+        if (Valid)
+            MI_ATOMIC_ADD64(&Source->ResidentPrivatePages, -1);
     }
     Work->Page = NULL;
 TargetReady:

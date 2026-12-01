@@ -603,6 +603,11 @@ MmSetMemoryPriorityProcess(
     _In_ PEPROCESS Process,
     _In_ UCHAR MemoryPriority);
 
+VOID
+NTAPI
+MmUpdateProcessCounters(
+    _Inout_ PEPROCESS Process);
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI

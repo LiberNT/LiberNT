@@ -404,6 +404,8 @@ MiSetPrivatePageProtectionAt(
             MiTlbInvalidateSpace(Space, VirtualAddress, 1);
             MiPfnShareDecrement(&System->Pfn, Frame, FALSE);
             MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+            if (!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE))
+                MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
             return STATUS_SUCCESS;
         }
 
@@ -498,6 +500,7 @@ MiDeferPrivateFrame(
     MiPtWrite(Space, VirtualAddress, Slot, TableFrame, NewValue);
     MI_ATOMIC_ADD64(&Space->PrivatePages, -1);
     MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+    MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
     Entry->Flink = *DeferredFrames;
     *DeferredFrames = Frame;
     return TRUE;
