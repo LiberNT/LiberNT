@@ -55,25 +55,21 @@ CERT_HASH_PROP_ID = 3
 CERT_CERT_PROP_ID = 32
 CERT_CRL_PROP_ID = 33
 
-# Certificates and CRLs Windows ships in the intermediate certification authorities
-# (CA) store of a fresh installation.  Windows 11 black-box observation of the local
-# machine store (HKLM\SOFTWARE\Microsoft\SystemCertificates\CA): the certificates are
-# the legacy VeriSign and Microsoft intermediates that have shipped in the box since
-# the NT4 era, and the CRL expired in 2004, so none of them can be a runtime download
-# and all of them are install-time state.  They are public CA certificates, static by
-# now, so there is no download source to update them from.
+# Public CA objects shipped in the intermediate certification authorities (CA)
+# store.  The Microsoft-internal legacy objects visible in a Windows 11 CA store
+# are deliberately not shipped: Root Agency is a test root that validates only
+# test signatures, and the Microsoft Windows Hardware Compatibility intermediate
+# expired in 2002 and validates nothing loadable on x64.  Neither has a
+# legitimate public distribution channel, and shipping Microsoft-internal
+# artifacts is avoided.  The VeriSign certificates are third-party public CA
+# data, byte-verified against public archives: the DER encoding of
+# SVRIntl-aia-2.crt at symantec.tbs-certificats.com matches SHA-1
+# D559A586669B08F46A30A133F8A9ED3D038E2EA8, and the commercial software publishers
+# certificate is published by the public Microsoft root-program certificate
+# endpoint under SHA-1 24A40A1F573643A67F0A4B0749F6A22BF28ABB6B.  The public
+# CCADB report lists it as a disabled historical certificate; it is kept as
+# install-state-compatible public CA data, not because it validates modern chains.
 WINDOWS_INBOX_CA_CERTIFICATES = {
-    "Root Agency": (
-        "MIIByjCCAXSgAwIBAgIQBjdsAKoAZIoRz7jUqlw19DANBgkqhkiG9w0BAQQFADAWMRQwEgYDVQQD"
-        "EwtSb290IEFnZW5jeTAeFw05NjA1MjgyMjAyNTlaFw0zOTEyMzEyMzU5NTlaMBYxFDASBgNVBAMT"
-        "C1Jvb3QgQWdlbmN5MFswDQYJKoZIhvcNAQEBBQADSgAwRwJAgVUiuYqkb+3W59lmD1W8183VvE5A"
-        "AiGisfeHMIVe0vJEudybdbb7Rl9Ctp0jNgveVA/NvR+ZKhBYEctAy7WnQQIDAQABo4GeMIGbMFAG"
-        "A1UEAwRJE0dGb3IgVGVzdGluZyBQdXJwb3NlcyBPbmx5IFNhbXBsZSBTb2Z0d2FyZSBQdWJsaXNo"
-        "aW5nIENyZWRlbnRpYWxzIEFnZW5jeTBHBgNVHQEEQDA+gBAS5AktBh0dTwCNYSHcFmRjoRgwFjEU"
-        "MBIGA1UEAxMLUm9vdCBBZ2VuY3mCEAY3bACqAGSKEc+41KpcNfQwDQYJKoZIhvcNAQEEBQADQQAt"
-        "Lj57iUKJP6ghF/rw9cOV22JpW8ncwbP68MRvb2SavecbJWhyg2e9VrCNAb0q98xLvYeluocgTEIR"
-        "Qa0QFzuM"
-    ),
     "VeriSign International Server CA - Class 3": (
         "MIIDgzCCAuygAwIBAgIQRvzrurTQLw+SYJgjP5MHjzANBgkqhkiG9w0BAQUFADBfMQswCQYDVQQG"
         "EwJVUzEXMBUGA1UEChMOVmVyaVNpZ24sIEluYy4xNzA1BgNVBAsTLkNsYXNzIDMgUHVibGljIFBy"
@@ -92,38 +88,54 @@ WINDOWS_INBOX_CA_CERTIFICATES = {
         "PeJu2CzHv/S5jDabyqLQnHJGOfamggNlEcS8vy2m9dk7CrWY+rN4uR7yK0xi1f2yeh3fM/1z+aXY"
         "LYwq6tH8sCi26UlIE0uDihtIeyT3ON5vQVS4q1drBt/HotSp9vE2YoCI8ot11oBx"
     ),
-    "Microsoft Windows Hardware Compatibility": (
-        "MIIEDzCCAvegAwIBAgIKGYsR0T+aj/5poDANBgkqhkiG9w0BAQQFADBwMSswKQYDVQQLEyJDb3B5"
-        "cmlnaHQgKGMpIDE5OTcgTWljcm9zb2Z0IENvcnAuMR4wHAYDVQQLExVNaWNyb3NvZnQgQ29ycG9y"
-        "YXRpb24xITAfBgNVBAMTGE1pY3Jvc29mdCBSb290IEF1dGhvcml0eTAeFw05NzEwMDEwNzAwMDBa"
-        "Fw0wMjEyMzEwNzAwMDBaMIHDMSswKQYDVQQLEyJDb3B5cmlnaHQgKGMpIDE5OTcgTWljcm9zb2Z0"
-        "IENvcnAuMUEwPwYDVQQLEzhNaWNyb3NvZnQgV2luZG93cyBIYXJkd2FyZSBDb21wYXRpYmlsaXR5"
-        "IEludGVybWVkaWF0ZSBDQTEeMBwGA1UECxMVTWljcm9zb2Z0IENvcnBvcmF0aW9uMTEwLwYDVQQD"
-        "EyhNaWNyb3NvZnQgV2luZG93cyBIYXJkd2FyZSBDb21wYXRpYmlsaXR5MIGfMA0GCSqGSIb3DQEB"
-        "AQUAA4GNADCBiQKBgQDgThAOuKfvIcpgWtyfHj6Dd1opLvlO5Qhd3uHPCcAfRLcHqEukIjA7GQaD"
-        "7vOsJ3iuytZAK855AeGdVos2crFjkF+gssBmpknFPPomomLD07XMYRVM8j+050UIQ4l/ao3VZvvX"
-        "/2QAxBH9LKMLdbD75awmZaOB5mZJPR1zeptx1wIDAQABo4HaMIHXMA8GA1UdEwEB/wQFMAMBAf8w"
-        "HwYDVR0lBBgwFgYIKwYBBQUHAwMGCisGAQQBgjcKAwUwgaIGA1UdAQSBmjCBl4AQW9Bw72lyniNR"
-        "fhSyTY7/y6FyMHAxKzApBgNVBAsTIkNvcHlyaWdodCAoYykgMTk5NyBNaWNyb3NvZnQgQ29ycC4x"
-        "HjAcBgNVBAsTFU1pY3Jvc29mdCBDb3Jwb3JhdGlvbjEhMB8GA1UEAxMYTWljcm9zb2Z0IFJvb3Qg"
-        "QXV0aG9yaXR5gg8AwQCLPDyIEdE+9mPs30AwDQYJKoZIhvcNAQEEBQADggEBABbYWHaDYIvoSVgs"
-        "BQtkTUCtLU3C/F99ljzQr7lUUigo1WVej3EOswgOFQnJ1ZLMJBFEJC1R369UREt71nHU1zo1fNGG"
-        "tAXcpwl0mLIbFm05p0RqrXnqos3/Wypj0YSEIquYxodiYhtTlhVgRzFXHuABYa0278UtCrTQGFPz"
-        "Vpy0t7cFBDOtKSeTUQcMnr6A/xW8JsdB82ziwuqvtK5eCLuoyVtQm0oIQwzO3P+7KqeBb1+svHUo"
-        "6jY+vAqURQtczbXjnyOMtQeBPVl4UUY5vKf2bRcDf+5Smjm8CfLSuqjXlQXrRlJUcY7ofs2abudK"
-        "86RJ8MrGlaVRYFW9dB7LLAE="
+    "VeriSign Commercial Software Publishers CA": (
+        "MIICQDCCAakCEAPHjzfbkijfPLsarYL6ZxAwDQYJKoZIhvcNAQECBQAwYTERMA8GA1UEBxMISW50"
+        "ZXJuZXQxFzAVBgNVBAoTDlZlcmlTaWduLCBJbmMuMTMwMQYDVQQLEypWZXJpU2lnbiBDb21tZXJj"
+        "aWFsIFNvZnR3YXJlIFB1Ymxpc2hlcnMgQ0EwHhcNOTYwNDA5MDAwMDAwWhcNMDQwMTA3MjM1OTU5"
+        "WjBhMREwDwYDVQQHEwhJbnRlcm5ldDEXMBUGA1UEChMOVmVyaVNpZ24sIEluYy4xMzAxBgNVBAsT"
+        "KlZlcmlTaWduIENvbW1lcmNpYWwgU29mdHdhcmUgUHVibGlzaGVycyBDQTCBnzANBgkqhkiG9w0B"
+        "AQEFAAOBjQAwgYkCgYEAw9NpZVIBlFSrKMZiGLNUVcVEh0VKO8J+2NPXyICGjdgM8RaczGupKbKP"
+        "dnOSyMVipjztHgV18BMAbBRN1JiQB75pc4G4Yk4xHtH8yQzrfZC/rrRHUexvzmQ1AtZ9ZwV34o/Z"
+        "Udf7lxm8Ptd3gcZD3fLd38qjg4vLQcE9IkhIphkCAwEAATANBgkqhkiG9w0BAQIFAAOBgQC1vLB1"
+        "aomihr1keMOnMnVyEaomAhdgMEzjSDQZuVJKURiA/lMte9UxjMVlmUFBL/KuY3roc5kVkBofeotB"
+        "0I460M04NETQdfjqccSBGTgXNUquxT4y5iG4BcCT4cc4XNj3kzhkkO1UzsrT09Bf7wSb3gKC3Ygp"
+        "scNPpc1xZDE8PA=="
     ),
 }
+# Downloaded from http://crl.verisign.com/pca3.crl on 2026-12-01, SHA-256
+# fee095f60b0c085ac42649b86e8cba730b54a1c5e367f1ec1f8b0317af51a3f7.
+# This is the live canonical CA distribution point named by the VeriSign
+# International Server CA certificate.  The embedded response has issuer
+# "Class 3 Public Primary Certification Authority", thisUpdate 2026-11-23 and
+# nextUpdate 2027-12-31.
 WINDOWS_INBOX_CA_CRLS = {
-    "VeriSign Commercial Software Publishers CA": (
-        "MIIBsTCCARoCAQEwDQYJKoZIhvcNAQECBQAwYTERMA8GA1UEBxMISW50ZXJuZXQxFzAVBgNVBAoT"
-        "DlZlcmlTaWduLCBJbmMuMTMwMQYDVQQLEypWZXJpU2lnbiBDb21tZXJjaWFsIFNvZnR3YXJlIFB1"
-        "Ymxpc2hlcnMgQ0EXDTAxMDMyNDAwMDAwMFoXDTA0MDEwNzIzNTk1OVowaTAhAhAbUZD3NyQ5nJJU"
-        "zUJGN5lqFw0wMTAxMzAwMDAxMjRaMCECEHUOQP+X8Eft9VbHCE6xq/0XDTAxMDEzMTAwMDA0OVow"
-        "IQIQd+ZaQ1mTXV96dYAaza3CIhcNMDAwODMxMDAwMDU2WqAaMBgwCQYDVR0TBAIwADALBgNVHQ8E"
-        "BAMCBaAwDQYJKoZIhvcNAQECBQADgYEAGCzo/BZtkUo9iFRIXbgRv2S7+dpZGd0OZavADPpnfiEe"
-        "gw7Pm4mKzwxLwTmd52qsRnRqkWIiDcQIvfUKkH8GIT1+p6pezSIV5gx1jm6t8YTkIrQwb/tkj9eA"
-        "Q/UZGGYdcqPjlIIoUqAGTrHIkgyXvhUHq3rJ6ghnQ01RYzucnM0="
+    "Class 3 Public Primary Certification Authority": (
+        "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"
     ),
 }
 CAROOTS_HEADER = """; Auto-generated caroots.inf
@@ -234,7 +246,7 @@ def format_crl(name: str, data: bytes) -> str:
 
 
 def windows_inbox_ca_entries() -> list[str]:
-    """INF entries of the certificates and CRLs Windows ships in the CA store, see
+    """INF entries of the public objects shipped in the CA store, see
     WINDOWS_INBOX_CA_CERTIFICATES.  Certificates carry only their certificate property,
     like the root certificates do; CRLs also carry their SHA-1 hash property, matching
     the blobs observed in the Windows 11 store."""
@@ -575,8 +587,8 @@ def main():
         for cert in certificates:
             f.write(format_certificate(cert))
             f.write("\n")
-        f.write("; Certificates and CRLs Windows ships in the intermediate certification\n")
-        f.write("; authorities (CA) store of a fresh installation, see update_caroots.py\n")
+        f.write("; Public certificates and CRL carried in the intermediate certification\n")
+        f.write("; authorities (CA) store, see update_caroots.py\n")
         for entry in windows_inbox_ca_entries():
             f.write(entry)
             f.write("\n")
