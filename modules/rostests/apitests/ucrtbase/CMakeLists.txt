@@ -32,6 +32,7 @@ list(APPEND SOURCE
     _wcsupr_s_l.c
     iswspace.c
     ../crt/_wsystem.c
+    _mbsnccnt_l.c
     wcsnlen.c
     wcspbrk.c
     wcsspn.c
