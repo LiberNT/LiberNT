@@ -58,6 +58,7 @@ list(APPEND SOURCE
     scalbn.c
     remquo.c
     ../crt/setjmp.c
+    mbsrtowcs.c
     rint.c
     ../crt/sin.c
     cosh_range.c
