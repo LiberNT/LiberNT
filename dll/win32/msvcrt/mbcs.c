@@ -2319,10 +2319,12 @@ unsigned char* CDECL _mbsset(unsigned char* str, unsigned int c)
 /*********************************************************************
  *		_mbsset_s_l(MSVCRT.@)
  */
-errno_t CDECL _mbsset_s_l(unsigned char* str, size_t size, unsigned int c, _locale_t locale)
+static errno_t mbsset_s_common(unsigned char* str, size_t size, unsigned int c,
+                               _locale_t locale, BOOL use_locale, BOOL validate_sbcs)
 {
-    unsigned char* p = str;
-    size_t available = size;
+    unsigned char *p, *end, *write_limit;
+    unsigned char lead, trail, byte;
+    BOOL dbcs = FALSE;
 
     if (!str || !size)
     {
@@ -2330,16 +2332,78 @@ errno_t CDECL _mbsset_s_l(unsigned char* str, size_t size, unsigned int c, _loca
         return EINVAL;
     }
 
-    while (*p && --available > 0)
-        *p++ = (unsigned char)c;
+    lead = (unsigned char)(c >> 8);
+    trail = (unsigned char)c;
+    byte = trail;
 
-    if (!available)
+    if (use_locale)
+    {
+        if (lead)
+        {
+            if (!locale->mbcinfo->ismbcodepage ||
+                !_ismbblead_l(lead, locale) || !trail)
+            {
+                str[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+            dbcs = TRUE;
+        }
+        else if (locale->mbcinfo->ismbcodepage && _ismbblead_l(trail, locale))
+        {
+            str[0] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+    }
+    else if (validate_sbcs && lead)
+    {
+        str[0] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    p = str;
+    end = str + size;
+    write_limit = end - 1;
+
+    while (*p && p < write_limit)
+    {
+        if (!dbcs)
+        {
+            *p++ = byte;
+            continue;
+        }
+
+        if (!p[1])
+        {
+            *p = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        *p = lead;
+        if (p + 1 >= write_limit)
+            break;
+        p[1] = trail;
+        p += 2;
+    }
+
+    while (p < end && *p)
+        p++;
+    if (p == end)
     {
         str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
+
     return 0;
+}
+
+errno_t CDECL _mbsset_s_l(unsigned char* str, size_t size, unsigned int c, _locale_t locale)
+{
+    return mbsset_s_common(str, size, c, locale, locale != NULL, FALSE);
 }
 
 /*********************************************************************
@@ -2347,7 +2411,7 @@ errno_t CDECL _mbsset_s_l(unsigned char* str, size_t size, unsigned int c, _loca
  */
 errno_t CDECL _mbsset_s(unsigned char* str, size_t size, unsigned int c)
 {
-    return _mbsset_s_l(str, size, c, NULL);
+    return mbsset_s_common(str, size, c, NULL, FALSE, TRUE);
 }
 
 /*********************************************************************
