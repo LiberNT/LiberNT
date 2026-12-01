@@ -3628,3 +3628,203 @@ int CDECL _ismbcl2(unsigned int c)
 {
     return _ismbcl2_l(c, NULL);
 }
+
+#ifdef __REACTOS__
+int CDECL _isalnum_l(int c, _locale_t locale);
+int CDECL _isalpha_l(int c, _locale_t locale);
+int CDECL _isgraph_l(int c, _locale_t locale);
+int CDECL _ispunct_l(int c, _locale_t locale);
+
+static int ismbb_flags(unsigned int c, unsigned char flags, _locale_t locale)
+{
+    pthreadmbcinfo mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
+
+    return (mbcinfo->mbctype[(c & 0xff) + 1] & flags) != 0;
+}
+
+/*********************************************************************
+ *		_ismbbkalnum_l(MSVCRT.@)
+ */
+int CDECL _ismbbkalnum_l(unsigned int c, _locale_t locale)
+{
+    return ismbb_flags(c, _MS, locale);
+}
+
+/*********************************************************************
+ *		_ismbbkalnum(MSVCRT.@)
+ */
+int CDECL _ismbbkalnum(unsigned int c)
+{
+    return _ismbbkalnum_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbkpunct_l(MSVCRT.@)
+ */
+int CDECL _ismbbkpunct_l(unsigned int c, _locale_t locale)
+{
+    return ismbb_flags(c, _MP, locale);
+}
+
+/*********************************************************************
+ *		_ismbbkpunct(MSVCRT.@)
+ */
+int CDECL _ismbbkpunct(unsigned int c)
+{
+    return _ismbbkpunct_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbkprint_l(MSVCRT.@)
+ */
+int CDECL _ismbbkprint_l(unsigned int c, _locale_t locale)
+{
+    return ismbb_flags(c, _MS | _MP, locale);
+}
+
+/*********************************************************************
+ *		_ismbbkprint(MSVCRT.@)
+ */
+int CDECL _ismbbkprint(unsigned int c)
+{
+    return _ismbbkprint_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbalnum_l(MSVCRT.@)
+ */
+int CDECL _ismbbalnum_l(unsigned int c, _locale_t locale)
+{
+    return _isalnum_l(c & 0xff, locale) || _ismbbkalnum_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbalnum(MSVCRT.@)
+ */
+int CDECL _ismbbalnum(unsigned int c)
+{
+    return _ismbbalnum_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbalpha_l(MSVCRT.@)
+ */
+int CDECL _ismbbalpha_l(unsigned int c, _locale_t locale)
+{
+    return _isalpha_l(c & 0xff, locale) || _ismbbkalnum_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbalpha(MSVCRT.@)
+ */
+int CDECL _ismbbalpha(unsigned int c)
+{
+    return _ismbbalpha_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbgraph_l(MSVCRT.@)
+ */
+int CDECL _ismbbgraph_l(unsigned int c, _locale_t locale)
+{
+    return _isgraph_l(c & 0xff, locale) || _ismbbkprint_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbgraph(MSVCRT.@)
+ */
+int CDECL _ismbbgraph(unsigned int c)
+{
+    return _ismbbgraph_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbprint_l(MSVCRT.@)
+ */
+int CDECL _ismbbprint_l(unsigned int c, _locale_t locale)
+{
+    return _isprint_l(c & 0xff, locale) || _ismbbkprint_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbprint(MSVCRT.@)
+ */
+int CDECL _ismbbprint(unsigned int c)
+{
+    return _ismbbprint_l(c, NULL);
+}
+
+/*********************************************************************
+ *		_ismbbpunct_l(MSVCRT.@)
+ */
+int CDECL _ismbbpunct_l(unsigned int c, _locale_t locale)
+{
+    return _ispunct_l(c & 0xff, locale) || _ismbbkpunct_l(c, locale);
+}
+
+/*********************************************************************
+ *		_ismbbpunct(MSVCRT.@)
+ */
+int CDECL _ismbbpunct(unsigned int c)
+{
+    return _ismbbpunct_l(c, NULL);
+}
+
+static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, size_t count, DWORD flags, _locale_t locale)
+{
+    pthreadmbcinfo mbcinfo;
+    size_t len1, len2;
+    int ret;
+
+    if (!MSVCRT_CHECK_PMT(str1 != NULL)) return _NLSCMPERROR;
+    if (!MSVCRT_CHECK_PMT(str2 != NULL)) return _NLSCMPERROR;
+    if (!count) return 0;
+
+    mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
+    if (!mbcinfo->ismbcodepage)
+        return flags ? _strnicoll_l((const char *)str1, (const char *)str2, count, locale)
+                     : _strncoll_l((const char *)str1, (const char *)str2, count, locale);
+
+    len1 = _mbsnbcnt_l(str1, count, locale);
+    len2 = _mbsnbcnt_l(str2, count, locale);
+    ret = CompareStringA(mbcinfo->mblcid, flags, (const char *)str1, (int)len1, (const char *)str2, (int)len2);
+    if (!ret)
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+    return ret - CSTR_EQUAL;
+}
+
+/*********************************************************************
+ *		_mbsncoll_l(MSVCRT.@)
+ */
+int CDECL _mbsncoll_l(const unsigned char *str1, const unsigned char *str2, size_t count, _locale_t locale)
+{
+    return mbsncoll_flags(str1, str2, count, 0, locale);
+}
+
+/*********************************************************************
+ *		_mbsncoll(MSVCRT.@)
+ */
+int CDECL _mbsncoll(const unsigned char *str1, const unsigned char *str2, size_t count)
+{
+    return mbsncoll_flags(str1, str2, count, 0, NULL);
+}
+
+/*********************************************************************
+ *		_mbsnicoll_l(MSVCRT.@)
+ */
+int CDECL _mbsnicoll_l(const unsigned char *str1, const unsigned char *str2, size_t count, _locale_t locale)
+{
+    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, locale);
+}
+
+/*********************************************************************
+ *		_mbsnicoll(MSVCRT.@)
+ */
+int CDECL _mbsnicoll(const unsigned char *str1, const unsigned char *str2, size_t count)
+{
+    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, NULL);
+}
+#endif

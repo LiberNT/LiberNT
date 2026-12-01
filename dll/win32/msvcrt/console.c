@@ -647,3 +647,239 @@ int CDECL __conio_common_vcwprintf(unsigned __int64 options, const wchar_t* form
 }
 
 #endif /* _MSVCR_VER>=140 */
+
+#if defined(__REACTOS__) && _MSVCR_VER<=120
+static int vcprintf_p_opt_a(const char *format, DWORD options, _locale_t locale, va_list valist)
+{
+    printf_arg args_ctx[_ARGMAX+1];
+    int ret;
+
+    if (!MSVCRT_CHECK_PMT(format != NULL)) return -1;
+    memset(args_ctx, 0, sizeof(args_ctx));
+    ret = create_positional_ctx_a(args_ctx, format, valist);
+    if (ret < 0)
+    {
+        _invalid_parameter(NULL, NULL, NULL, 0, 0);
+        *_errno() = EINVAL;
+        return ret;
+    }
+    if (ret == 0)
+        return pf_printf_a(puts_clbk_console_a, NULL, format, locale,
+                           MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER | options, arg_clbk_valist, NULL, &valist);
+    return pf_printf_a(puts_clbk_console_a, NULL, format, locale,
+                       MSVCRT_PRINTF_POSITIONAL_PARAMS | MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER | options,
+                       arg_clbk_positional, args_ctx, NULL);
+}
+
+static int vcprintf_p_opt_w(const wchar_t *format, DWORD options, _locale_t locale, va_list valist)
+{
+    printf_arg args_ctx[_ARGMAX+1];
+    int ret;
+
+    if (!MSVCRT_CHECK_PMT(format != NULL)) return -1;
+    memset(args_ctx, 0, sizeof(args_ctx));
+    ret = create_positional_ctx_w(args_ctx, format, valist);
+    if (ret < 0)
+    {
+        _invalid_parameter(NULL, NULL, NULL, 0, 0);
+        *_errno() = EINVAL;
+        return ret;
+    }
+    if (ret == 0)
+        return pf_printf_w(puts_clbk_console_w, NULL, format, locale,
+                           MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER | options, arg_clbk_valist, NULL, &valist);
+    return pf_printf_w(puts_clbk_console_w, NULL, format, locale,
+                       MSVCRT_PRINTF_POSITIONAL_PARAMS | MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER | options,
+                       arg_clbk_positional, args_ctx, NULL);
+}
+
+static int vcprintf_s_a(const char *format, _locale_t locale, va_list valist)
+{
+    if (!MSVCRT_CHECK_PMT(format != NULL)) return -1;
+    return pf_printf_a(puts_clbk_console_a, NULL, format, locale,
+                       MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER, arg_clbk_valist, NULL, &valist);
+}
+
+static int vcprintf_s_w(const wchar_t *format, _locale_t locale, va_list valist)
+{
+    if (!MSVCRT_CHECK_PMT(format != NULL)) return -1;
+    return pf_printf_w(puts_clbk_console_w, NULL, format, locale,
+                       MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER, arg_clbk_valist, NULL, &valist);
+}
+
+/*********************************************************************
+ *		_vcprintf_p_l (MSVCRT.@)
+ */
+int CDECL _vcprintf_p_l(const char *format, _locale_t locale, va_list valist)
+{
+    return vcprintf_p_opt_a(format, 0, locale, valist);
+}
+
+/*********************************************************************
+ *		_vcprintf_p (MSVCRT.@)
+ */
+int CDECL _vcprintf_p(const char *format, va_list valist)
+{
+    return vcprintf_p_opt_a(format, 0, NULL, valist);
+}
+
+/*********************************************************************
+ *		_cprintf_p_l (MSVCRT.@)
+ */
+int WINAPIV _cprintf_p_l(const char *format, _locale_t locale, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, locale);
+    ret = vcprintf_p_opt_a(format, 0, locale, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_cprintf_p (MSVCRT.@)
+ */
+int WINAPIV _cprintf_p(const char *format, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, format);
+    ret = vcprintf_p_opt_a(format, 0, NULL, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_vcprintf_s_l (MSVCRT.@)
+ */
+int CDECL _vcprintf_s_l(const char *format, _locale_t locale, va_list valist)
+{
+    return vcprintf_s_a(format, locale, valist);
+}
+
+/*********************************************************************
+ *		_vcprintf_s (MSVCRT.@)
+ */
+int CDECL _vcprintf_s(const char *format, va_list valist)
+{
+    return vcprintf_s_a(format, NULL, valist);
+}
+
+/*********************************************************************
+ *		_cprintf_s_l (MSVCRT.@)
+ */
+int WINAPIV _cprintf_s_l(const char *format, _locale_t locale, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, locale);
+    ret = vcprintf_s_a(format, locale, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_cprintf_s (MSVCRT.@)
+ */
+int WINAPIV _cprintf_s(const char *format, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, format);
+    ret = vcprintf_s_a(format, NULL, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_vcwprintf_p_l (MSVCRT.@)
+ */
+int CDECL _vcwprintf_p_l(const wchar_t *format, _locale_t locale, va_list valist)
+{
+    return vcprintf_p_opt_w(format, 0, locale, valist);
+}
+
+/*********************************************************************
+ *		_vcwprintf_p (MSVCRT.@)
+ */
+int CDECL _vcwprintf_p(const wchar_t *format, va_list valist)
+{
+    return vcprintf_p_opt_w(format, 0, NULL, valist);
+}
+
+/*********************************************************************
+ *		_cwprintf_p_l (MSVCRT.@)
+ */
+int WINAPIV _cwprintf_p_l(const wchar_t *format, _locale_t locale, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, locale);
+    ret = vcprintf_p_opt_w(format, 0, locale, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_cwprintf_p (MSVCRT.@)
+ */
+int WINAPIV _cwprintf_p(const wchar_t *format, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, format);
+    ret = vcprintf_p_opt_w(format, 0, NULL, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_vcwprintf_s_l (MSVCRT.@)
+ */
+int CDECL _vcwprintf_s_l(const wchar_t *format, _locale_t locale, va_list valist)
+{
+    return vcprintf_s_w(format, locale, valist);
+}
+
+/*********************************************************************
+ *		_vcwprintf_s (MSVCRT.@)
+ */
+int CDECL _vcwprintf_s(const wchar_t *format, va_list valist)
+{
+    return vcprintf_s_w(format, NULL, valist);
+}
+
+/*********************************************************************
+ *		_cwprintf_s_l (MSVCRT.@)
+ */
+int WINAPIV _cwprintf_s_l(const wchar_t *format, _locale_t locale, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, locale);
+    ret = vcprintf_s_w(format, locale, valist);
+    va_end(valist);
+    return ret;
+}
+
+/*********************************************************************
+ *		_cwprintf_s (MSVCRT.@)
+ */
+int WINAPIV _cwprintf_s(const wchar_t *format, ...)
+{
+    va_list valist;
+    int ret;
+
+    va_start(valist, format);
+    ret = vcprintf_s_w(format, NULL, valist);
+    va_end(valist);
+    return ret;
+}
+#endif

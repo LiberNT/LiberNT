@@ -80,6 +80,7 @@ extern void func_ieee(void);
 extern void func_popen(void);
 extern void func_splitpath(void);
 
+extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
 {
     { "_finite", func__finite },
@@ -162,5 +163,6 @@ const struct test winetest_testlist[] =
     { "popen", func_popen },
     { "splitpath", func_splitpath },
 
+    { "legacy_exports", func_legacy_exports },
     { 0, 0 }
 };

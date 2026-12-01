@@ -18,6 +18,8 @@ double sinh(double x)
      return *(double *)&u64;
  }
 
+ if (fabs(x) < 3.7252902984619141e-09)
+     return x;
  if(x >= 0.0)
  {
    const double epos = exp(x);

@@ -16,6 +16,8 @@ list(APPEND SOURCE
     wcsrev.c
     C99Math.c
     wcsupr_s.c
+    complex_math.c
+    unexpected_handler.c
     cbrt.c
     iswblank.c
     ../crt/_finite.c

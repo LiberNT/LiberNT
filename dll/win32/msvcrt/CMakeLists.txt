@@ -155,6 +155,7 @@ add_dependencies(msvcrt_undname_ucrt psdk)
 list(APPEND MSVCRT_SOURCE
     ${SHARED_SOURCE}
     ${msvcrt_shared_asm}
+    reactos/legacy.c
     reactos/misc.c
     reactos/system.cpp
     concurrency.c

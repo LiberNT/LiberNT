@@ -101,6 +101,7 @@ list(APPEND SOURCE
     ExitFlush.c
     Msvcr120Errno.c
     ieee.c
+    legacy_exports.c
     onexit_export.c
     popen.c
     splitpath.c

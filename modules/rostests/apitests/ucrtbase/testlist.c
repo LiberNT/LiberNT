@@ -136,6 +136,8 @@ extern void func_wcschr(void);
 
 
 extern void func_makepath_s(void);
+extern void func_complex_math(void);
+extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
 {
@@ -271,5 +273,7 @@ const struct test winetest_testlist[] =
     { "wcschr", func_wcschr },
 
     { "makepath_s", func_makepath_s },
+    { "complex_math", func_complex_math },
+    { "unexpected_handler", func_unexpected_handler },
     { 0, 0 }
 };
