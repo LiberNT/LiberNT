@@ -6866,6 +6866,55 @@ static BOOL WINAPI CRYPT_AsnDecodeOCSPBasicResponse(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __REACTOS__
+struct DECODED_PRIVATE_KEY_INFO
+{
+    CRYPT_PRIVATE_KEY_INFO info;
+    CRYPT_ATTRIBUTES attributes;
+};
+
+static BOOL WINAPI CRYPT_AsnDecodePrivateKeyInfo(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, DWORD dwFlags,
+ PCRYPT_DECODE_PARA pDecodePara, void *pvStructInfo, DWORD *pcbStructInfo)
+{
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        struct AsnDecodeSequenceItem items[] = {
+         { ASN_INTEGER, offsetof(struct DECODED_PRIVATE_KEY_INFO, info.Version),
+           CRYPT_AsnDecodeIntInternal, sizeof(DWORD), FALSE, FALSE, 0, 0 },
+         { ASN_SEQUENCEOF, offsetof(struct DECODED_PRIVATE_KEY_INFO, info.Algorithm),
+           CRYPT_AsnDecodeAlgorithmId, sizeof(CRYPT_ALGORITHM_IDENTIFIER), FALSE, TRUE,
+           offsetof(struct DECODED_PRIVATE_KEY_INFO, info.Algorithm.pszObjId), 0 },
+         { ASN_OCTETSTRING, offsetof(struct DECODED_PRIVATE_KEY_INFO, info.PrivateKey),
+           CRYPT_AsnDecodeOctets, sizeof(CRYPT_DER_BLOB), FALSE, TRUE,
+           offsetof(struct DECODED_PRIVATE_KEY_INFO, info.PrivateKey.pbData), 0 },
+         { ASN_CONTEXT | ASN_CONSTRUCTOR | 0, offsetof(struct DECODED_PRIVATE_KEY_INFO, attributes),
+           CRYPT_AsnDecodePKCSAttributesInternal, sizeof(CRYPT_ATTRIBUTES), TRUE, TRUE,
+           offsetof(struct DECODED_PRIVATE_KEY_INFO, attributes.rgAttr), 0 },
+        };
+
+        ret = CRYPT_AsnDecodeSequence(items, ARRAY_SIZE(items), pbEncoded, cbEncoded, dwFlags, pDecodePara,
+         pvStructInfo, pcbStructInfo, NULL, NULL);
+        if (ret && pvStructInfo)
+        {
+            struct DECODED_PRIVATE_KEY_INFO *decoded = (dwFlags & CRYPT_DECODE_ALLOC_FLAG) ?
+             *(struct DECODED_PRIVATE_KEY_INFO **)pvStructInfo : pvStructInfo;
+
+            decoded->info.pAttributes = decoded->attributes.cAttr ? &decoded->attributes : NULL;
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
+
 static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
  LPCSTR lpszStructType)
 {
@@ -6923,6 +6972,11 @@ static CryptDecodeObjectExFunc CRYPT_GetBuiltinDecoder(DWORD dwCertEncodingType,
         case LOWORD(PKCS_RSA_PRIVATE_KEY):
             decodeFunc = CRYPT_AsnDecodeRsaPrivKey;
             break;
+#ifdef __REACTOS__
+        case LOWORD(PKCS_PRIVATE_KEY_INFO):
+            decodeFunc = CRYPT_AsnDecodePrivateKeyInfo;
+            break;
+#endif
         case LOWORD(X509_UNICODE_NAME):
             decodeFunc = CRYPT_AsnDecodeUnicodeName;
             break;
