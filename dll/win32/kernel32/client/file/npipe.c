@@ -1607,7 +1607,8 @@ NpPipeAttribute(IN HANDLE hNamedPipe,
     static const ULONG SetCodes[] = { FSCTL_PIPE_SET_PIPE_ATTRIBUTE, FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE, FSCTL_PIPE_SET_HANDLE_ATTRIBUTE };
     IO_STATUS_BLOCK Iosb;
     NTSTATUS Status;
-    PVOID Input;
+    HANDLE Event;
+    PVOID Input = NULL;
     SIZE_T NameLength, Length;
 
     if ((ULONG)AttributeType >= RTL_NUMBER_OF(GetCodes) || !AttributeName)
@@ -1617,12 +1618,7 @@ NpPipeAttribute(IN HANDLE hNamedPipe,
     }
 
     NameLength = strlen(AttributeName) + 1;
-    if (!Set)
-    {
-        Status = NtFsControlFile(hNamedPipe, NULL, NULL, NULL, &Iosb, GetCodes[AttributeType],
-                                 AttributeName, (ULONG)NameLength, AttributeValue, (ULONG)InputLength);
-    }
-    else
+    if (Set)
     {
         if (NameLength + InputLength < NameLength || NameLength + InputLength > MAXULONG)
         {
@@ -1639,21 +1635,32 @@ NpPipeAttribute(IN HANDLE hNamedPipe,
         RtlCopyMemory(Input, AttributeName, NameLength);
         if (InputLength)
             RtlCopyMemory((PCHAR)Input + NameLength, AttributeValue, InputLength);
-        Status = NtFsControlFile(hNamedPipe, NULL, NULL, NULL, &Iosb, SetCodes[AttributeType],
-                                 Input, (ULONG)Length, NULL, 0);
-        if (Status == STATUS_PENDING)
-        {
-            Status = NtWaitForSingleObject(hNamedPipe, FALSE, NULL);
-            if (NT_SUCCESS(Status)) Status = Iosb.Status;
-        }
-        RtlFreeHeap(RtlGetProcessHeap(), 0, Input);
     }
 
+    Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, NotificationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        if (Input)
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Input);
+        BaseSetLastNTError(Status);
+        return FALSE;
+    }
+
+    if (Set)
+        Status = NtFsControlFile(hNamedPipe, Event, NULL, NULL, &Iosb, SetCodes[AttributeType],
+                                 Input, (ULONG)Length, NULL, 0);
+    else
+        Status = NtFsControlFile(hNamedPipe, Event, NULL, NULL, &Iosb, GetCodes[AttributeType],
+                                 AttributeName, (ULONG)NameLength, AttributeValue, (ULONG)InputLength);
     if (Status == STATUS_PENDING)
     {
-        Status = NtWaitForSingleObject(hNamedPipe, FALSE, NULL);
-        if (NT_SUCCESS(Status)) Status = Iosb.Status;
+        Status = NtWaitForSingleObject(Event, FALSE, NULL);
+        if (NT_SUCCESS(Status))
+            Status = Iosb.Status;
     }
+    NtClose(Event);
+    if (Input)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Input);
 
     if (!NT_SUCCESS(Status))
     {
