@@ -3776,9 +3776,10 @@ static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, 
     size_t len1, len2;
     int ret;
 
+    if (!count) return 0;
     if (!MSVCRT_CHECK_PMT(str1 != NULL)) return _NLSCMPERROR;
     if (!MSVCRT_CHECK_PMT(str2 != NULL)) return _NLSCMPERROR;
-    if (!count) return 0;
+    if (!MSVCRT_CHECK_PMT(count <= INT_MAX)) return _NLSCMPERROR;
 
     mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
     if (!mbcinfo->ismbcodepage)
@@ -3787,7 +3788,7 @@ static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, 
 
     len1 = _mbsnbcnt_l(str1, count, locale);
     len2 = _mbsnbcnt_l(str2, count, locale);
-    ret = CompareStringA(mbcinfo->mblcid, flags, (const char *)str1, (int)len1, (const char *)str2, (int)len2);
+    ret = CompareStringA(mbcinfo->mblcid, SORT_STRINGSORT | flags, (const char *)str1, (int)len1, (const char *)str2, (int)len2);
     if (!ret)
     {
         *_errno() = EINVAL;
