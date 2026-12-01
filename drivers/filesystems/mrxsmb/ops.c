@@ -1,0 +1,430 @@
+/*
+ * PROJECT:     LiberNT SMB client redirector
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     The open, close, read and query callbacks of the mini-redirector
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ *
+ * Every callback raises one upcall through the channel and waits for it with the
+ * bounded wait of channel.c (design section 6): the NT parameters travel 1:1 in the
+ * record's parameters section, the path relative to the share in the Path string,
+ * and the completion's data section carries the result (design sections 15 to 19).
+ * Modelled on nfs41_Create, nfs41_CloseSrvCall, nfs41_Read and
+ * nfs41_QueryFileInformation (nfs41_driver.c:3747, 4210, 6048, 5470).
+ */
+#define MINIRDR__NAME "Value is ignored, only fact of definition"
+#include <rx.h>
+#include <windef.h>
+#include <winerror.h>
+#include <debug.h>
+
+#define MRXSMB_KERNEL
+#include "mrxsmb.h"
+
+/* rxce.c: the system address of the user buffer of the current IRP (its MDL mapped) */
+PVOID RxNewMapUserBuffer(PRX_CONTEXT RxContext);
+
+/* a name copied without its leading separators into a buffer of BufferChars WCHARs */
+NTSTATUS
+MrxsmbCopyName(PCUNICODE_STRING Name, PUNICODE_STRING Copy, PWCH Buffer, ULONG BufferChars)
+{
+    ULONG Length;
+    PCWCH Start = Name->Buffer, End = Name->Buffer + Name->Length / sizeof(WCHAR);
+
+    while (Start < End && *Start == OBJ_NAME_PATH_SEPARATOR)
+        Start++;
+    Length = (ULONG)((PBYTE)End - (PBYTE)Start);
+    if (Length > BufferChars * sizeof(WCHAR))
+        return STATUS_NAME_TOO_LONG;
+    Copy->Buffer = Buffer;
+    Copy->Length = Copy->MaximumLength = (USHORT)Length;
+    if (Length != 0)
+        RtlCopyMemory(Buffer, Start, Length);
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Start an upcall record for an open: the session of the open's V_NET_ROOT and the
+ * logon of its server. With NeedHandle the open must hold an engine handle, which is
+ * then stamped on the record; CREATE, which has none yet, passes FALSE.
+ * Returns FALSE when the open has no session (a server the engine never connected).
+ */
+static BOOLEAN
+MrxsmbBeginOpenUpcall(SMB2_UPCALL_REQUEST *Request, PMRX_SRV_OPEN SrvOpen, ULONG Opcode,
+                      PVOID Params, ULONG ParamsLength, BOOLEAN NeedHandle)
+{
+    PMRX_V_NET_ROOT VNetRoot = SrvOpen->pVNetRoot;
+    PSMB2_V_NET_ROOT VNetCtx;
+    PSMB2_SRVCALL SrvCtx;
+
+    RtlZeroMemory(Request, sizeof(SMB2_UPCALL_REQUEST));
+    Request->Opcode = Opcode;
+    Request->Params = Params;
+    Request->ParamsLength = ParamsLength;
+    if (VNetRoot == NULL || VNetRoot->pNetRoot == NULL || VNetRoot->pNetRoot->pSrvCall == NULL)
+    {
+        DPRINT1("mrxsmb: %lu refused: no V_NET_ROOT or server\n", Opcode);
+        return FALSE;
+    }
+    VNetCtx = (PSMB2_V_NET_ROOT)VNetRoot->Context;
+    SrvCtx = (PSMB2_SRVCALL)VNetRoot->pNetRoot->pSrvCall->Context;
+    if (VNetCtx == NULL || SrvCtx == NULL || VNetCtx->Session == 0)
+    {
+        DPRINT1("mrxsmb: %lu refused: no session (vnet %p srv %p session %I64x)\n", Opcode,
+                VNetCtx, SrvCtx, VNetCtx != NULL ? VNetCtx->Session : 0);
+        return FALSE;
+    }
+    Request->LogonId = &SrvCtx->LogonId;
+    Request->Session = VNetCtx->Session;
+    Request->Server = &SrvCtx->Server;
+    if (NeedHandle)
+    {
+        PSMB2_SRV_OPEN Open = (PSMB2_SRV_OPEN)SrvOpen->Context;
+
+        if (Open == NULL || Open->Handle == 0)
+        {
+            DPRINT1("mrxsmb: %lu refused: no engine handle (srvopen %p context %p)\n", Opcode,
+                    SrvOpen, Open);
+            return FALSE;
+        }
+        Request->Session = Open->Session;
+        Request->Handle = Open->Handle;
+    }
+    return TRUE;
+}
+
+/* the share of an open and its path relative to it */
+static NTSTATUS
+MrxsmbOpenNames(PMRX_SRV_OPEN SrvOpen, PUNICODE_STRING Share, PWCH ShareBuffer, PUNICODE_STRING Path,
+                PWCH PathBuffer, ULONG PathChars)
+{
+    PMRX_NET_ROOT NetRoot = SrvOpen->pVNetRoot->pNetRoot;
+    PMRX_SRV_CALL SrvCall = NetRoot->pSrvCall;
+    UNICODE_STRING ShareName;
+    NTSTATUS status;
+
+    /* pNetRootName is the verbatim concatenation of the server's prefix and the share
+     * ('\server\share', rxce.c:1739-1759, as nfs41 skips the server at nfs41_driver.c:3281) */
+    ShareName = *NetRoot->pNetRootName;
+    if (ShareName.Length > SrvCall->pSrvCallName->Length)
+    {
+        ShareName.Buffer = (PWCH)((PCHAR)ShareName.Buffer + SrvCall->pSrvCallName->Length);
+        ShareName.Length -= (USHORT)SrvCall->pSrvCallName->Length;
+    }
+    status = MrxsmbCopyName(&ShareName, Share, ShareBuffer, SMB2_MAX_NAME);
+    if (status != STATUS_SUCCESS)
+        return status;
+    /* pAlreadyPrefixedName is the NET_ROOT's inner prefix (empty in this tree, rxce.c:1549-1551)
+     * followed by the remaining name: the path relative to the share */
+    return MrxsmbCopyName(SrvOpen->pAlreadyPrefixedName, Path, PathBuffer, PathChars);
+}
+
+/* the CLOSE upcall of a record whose session and handle are set */
+static NTSTATUS
+MrxsmbCloseUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Open)
+{
+    SMB2_UPCALL_REQUEST Request = *Open;
+    SMB2_CLOSE_PARAMS Params;
+    ULONG Returned;
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Request.Opcode = SMB2_OP_CLOSE;
+    Request.Params = &Params;
+    Request.ParamsLength = sizeof(Params);
+    Request.Data = NULL;
+    Request.DataLength = 0;
+    Request.DataCapacity = 0;
+    return Smb2ChannelUpcall(Channel, &Request, NULL, 0, &Returned);
+}
+
+/* the server's logon again: the engine was restarted and keeps no session, so the one RDBSS
+ * stamped at MRxCreateSrvCall is unknown to it; a create reconnects once (design section 27) */
+static NTSTATUS
+MrxsmbReconnect(PSMB2_CHANNEL Channel, PMRX_V_NET_ROOT VNetRoot)
+{
+    PSMB2_SRVCALL SrvCtx = (PSMB2_SRVCALL)VNetRoot->pNetRoot->pSrvCall->Context;
+    PSMB2_V_NET_ROOT VNetCtx = (PSMB2_V_NET_ROOT)VNetRoot->Context;
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_CONNECT_RESULT Result;
+    ULONG Returned;
+    NTSTATUS status;
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Opcode = SMB2_OP_CONNECT;
+    Request.LogonId = &SrvCtx->LogonId;
+    Request.Server = &SrvCtx->Server;
+    Request.DataCapacity = sizeof(Result);
+    status = Smb2ChannelUpcall(Channel, &Request, &Result, sizeof(Result), &Returned);
+    if (status != STATUS_SUCCESS)
+        return status;
+    if (Returned != sizeof(Result) || Result.Session == 0)
+        return STATUS_INVALID_NETWORK_RESPONSE;
+    DPRINT1("mrxsmb: CONNECT again for %wZ: session %I64x -> %I64x\n", &SrvCtx->Server, VNetCtx->Session,
+            Result.Session);
+    SrvCtx->Session = Result.Session;
+    VNetCtx->Session = Result.Session;
+    return STATUS_SUCCESS;
+}
+
+/* MRxCreate: the CREATE upcall (design section 16) */
+NTSTATUS NTAPI
+MrxsmbCreate(PRX_CONTEXT RxContext)
+{
+    PNT_CREATE_PARAMETERS Params = &RxContext->Create.NtCreateParameters;
+    PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
+    PMRX_FCB Fcb = RxContext->pFcb;
+    MrxsmbGetDeviceExtension(RxContext, DevExt);
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_CREATE_PARAMS Create;
+    SMB2_CREATE_RESULT Result;
+    UNICODE_STRING Share, Path;
+    WCHAR ShareBuffer[SMB2_MAX_NAME];
+    PWCH PathBuffer;
+    ULONG PathChars;
+    NTSTATUS status;
+    ULONG Returned;
+
+    if (SrvOpen == NULL || Fcb == NULL || SrvOpen->pAlreadyPrefixedName == NULL ||
+        SrvOpen->Context == NULL)
+        return STATUS_INVALID_PARAMETER;
+    /* the NT parameters, 1:1 */
+    RtlZeroMemory(&Create, sizeof(Create));
+    Create.DesiredAccess = Params->DesiredAccess;
+    Create.FileAttributes = Params->FileAttributes;
+    Create.ShareAccess = Params->ShareAccess;
+    Create.CreateDisposition = Params->Disposition;
+    Create.CreateOptions = Params->CreateOptions;
+    Create.ImpersonationLevel = Params->ImpersonationLevel;
+    Create.AllocationSize = Params->AllocationSize;
+    Create.EaLength = RxContext->Create.EaLength;
+    Create.EaErrorOffset = 0;
+
+    if (!MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_CREATE, &Create, sizeof(Create), FALSE))
+        return STATUS_CONNECTION_DISCONNECTED;
+
+    PathChars = SrvOpen->pAlreadyPrefixedName->Length / sizeof(WCHAR);
+    PathBuffer = RxAllocatePoolWithTag(NonPagedPool, (PathChars + 1) * sizeof(WCHAR), SMB2_POOL_TAG);
+    if (PathBuffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    status = MrxsmbOpenNames(SrvOpen, &Share, ShareBuffer, &Path, PathBuffer, PathChars);
+    if (status != STATUS_SUCCESS)
+    {
+        RxFreePool(PathBuffer);
+        return status;
+    }
+
+    Request.Share = &Share;
+    Request.Path = &Path;
+    Request.DataCapacity = sizeof(Result);
+    status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
+    if (status == STATUS_CONNECTION_DISCONNECTED)
+    {
+        /* the engine answered for a session it does not know (it was restarted): one reconnect;
+         * the names are still the ones of this call */
+        NTSTATUS Reconnect = MrxsmbReconnect(&DevExt->Channel, SrvOpen->pVNetRoot);
+
+        if (Reconnect == STATUS_SUCCESS)
+        {
+            Request.Session = ((PSMB2_V_NET_ROOT)SrvOpen->pVNetRoot->Context)->Session;
+            status = Smb2ChannelUpcall(&DevExt->Channel, &Request, &Result, sizeof(Result), &Returned);
+        }
+    }
+    RxFreePool(PathBuffer);
+    if (status != STATUS_SUCCESS)
+        return status;
+    if (Returned != sizeof(Result) || Result.Handle == 0 || Result.Session == 0)
+        return STATUS_INVALID_NETWORK_RESPONSE;
+
+    if (!RxIsFcbAcquiredExclusive(Fcb))
+        RxAcquireExclusiveFcbResourceInMRx(Fcb);
+
+    RxContext->pFobx = RxCreateNetFobx(RxContext, SrvOpen);
+    if (RxContext->pFobx == NULL)
+    {
+        /* the server's open goes away again; the create fails */
+        Request.Session = Result.Session;
+        Request.Handle = Result.Handle;
+        MrxsmbCloseUpcall(&DevExt->Channel, &Request);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    ((PSMB2_SRV_OPEN)SrvOpen->Context)->Session = Result.Session;
+    ((PSMB2_SRV_OPEN)SrvOpen->Context)->Handle = Result.Handle;
+    ((PSMB2_SRV_OPEN)SrvOpen->Context)->IsDirectory = Result.IsDirectory;
+
+    /* the FCB takes the sizes and times of the create reply (nfs41_driver.c:3941-3969) */
+    if (Fcb->OpenCount == 0)
+    {
+        FCB_INIT_PACKET InitPacket;
+        ULONG NumberOfLinks = 1;
+
+        RxFormInitPacket(InitPacket, &Result.FileAttributes, &NumberOfLinks,
+                         &Result.CreationTime, &Result.LastAccessTime,
+                         &Result.LastWriteTime, &Result.ChangeTime,
+                         &Result.AllocationSize, &Result.EndOfFile, &Result.EndOfFile);
+        RxFinishFcbInitialization(Fcb, RDBSS_STORAGE_NTC(Result.IsDirectory ? FileTypeDirectory : FileTypeFile),
+                                  &InitPacket);
+    }
+
+    /* every file uncached (plan v2 3.3): no cache manager, one upcall per read */
+    SrvOpen->BufferingFlags = FCB_STATE_DISABLE_LOCAL_BUFFERING;
+    SrvOpen->Flags |= SRVOPEN_FLAG_DONTUSE_READ_CACHING | SRVOPEN_FLAG_DONTUSE_WRITE_CACHING;
+    SetFlag(RxContext->CurrentIrpSp->FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING);
+
+    /* RDBSS moves this to IoStatus.Information (rdbss.c:1862); IoStatus is its cookie until then */
+    RxContext->Create.ReturnedCreateInformation = Result.CreateAction;
+    return STATUS_SUCCESS;
+}
+
+/* MRxCloseSrvOpen: the CLOSE upcall (design section 17) */
+NTSTATUS NTAPI
+MrxsmbCloseSrvOpen(PRX_CONTEXT RxContext)
+{
+    PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
+    MrxsmbGetDeviceExtension(RxContext, DevExt);
+    SMB2_UPCALL_REQUEST Request;
+    NTSTATUS status;
+
+    if (SrvOpen == NULL)
+        return STATUS_SUCCESS;
+    if (!MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_CLOSE, NULL, 0, TRUE))
+        return STATUS_SUCCESS; /* never opened, or already closed */
+    ((PSMB2_SRV_OPEN)SrvOpen->Context)->Handle = 0;
+    status = MrxsmbCloseUpcall(&DevExt->Channel, &Request);
+    return status;
+}
+
+/* MRxLowIOSubmit[LOWIO_OP_READ]: READ upcalls of at most the record's data section (design section 18) */
+NTSTATUS NTAPI
+MrxsmbRead(PRX_CONTEXT RxContext)
+{
+    PLOWIO_CONTEXT LowIo = &RxContext->LowIoContext;
+    PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
+    MrxsmbGetDeviceExtension(RxContext, DevExt);
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_READ_PARAMS Read;
+    PUCHAR Buffer;
+    ULONGLONG Offset;
+    ULONG Remaining, Total = 0, Length, Returned;
+    NTSTATUS status;
+
+    Remaining = LowIo->ParamsFor.ReadWrite.ByteCount;
+    Offset = LowIo->ParamsFor.ReadWrite.ByteOffset;
+    RtlZeroMemory(&Read, sizeof(Read));
+    if (Remaining == 0)
+        return STATUS_SUCCESS;
+    Buffer = RxNewMapUserBuffer(RxContext);
+    if (Buffer == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (SrvOpen == NULL ||
+        !MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_READ, &Read, sizeof(Read), TRUE))
+        return STATUS_CONNECTION_DISCONNECTED;
+
+    /* one upcall per chunk of the data section (SMB2_RDR_MAX_DATA); a short chunk ends the read */
+    while (Remaining > 0)
+    {
+        Length = Remaining > SMB2_RDR_MAX_DATA ? SMB2_RDR_MAX_DATA : Remaining;
+        RtlZeroMemory(&Read, sizeof(Read));
+        Read.ByteOffset.QuadPart = Offset;
+        Read.Length = Length;
+        Read.Key = 0;
+        Request.DataCapacity = Length;
+        status = Smb2ChannelUpcall(&DevExt->Channel, &Request, Buffer + Total, Length, &Returned);
+        if (status == STATUS_END_OF_FILE)
+        {
+            status = STATUS_SUCCESS;
+            break;
+        }
+        if (status != STATUS_SUCCESS)
+        {
+            /* what arrived before the failure is a short read, as a lost connection leaves it */
+            if (Total != 0)
+                status = STATUS_SUCCESS;
+            break;
+        }
+        if (Returned == 0)
+            break; /* end of file */
+        if (Returned > Length)
+            Returned = Length;
+        Total += Returned;
+        Offset += Returned;
+        Remaining -= Returned;
+        if (Returned < Length)
+            break;
+    }
+
+    /* RxLowIoSubmit hands this to RxLowIoReadShellCompletion (rxce.c:5586, rdbss.c:7345) */
+    RxContext->IoStatusBlock.Information = Total;
+    return status;
+}
+
+/* MRxQueryFileInfo: QUERY_INFO with the NT class passed through (design section 19) */
+NTSTATUS NTAPI
+MrxsmbQueryFileInfo(PRX_CONTEXT RxContext)
+{
+    PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
+    MrxsmbGetDeviceExtension(RxContext, DevExt);
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_QUERY_INFO_PARAMS Query;
+    ULONG Length, Capacity, Returned;
+    NTSTATUS status;
+
+    Length = RxContext->Info.Length;
+    if (Length > SMB2_RDR_MAX_DATA)
+        Length = SMB2_RDR_MAX_DATA;
+    RtlZeroMemory(&Query, sizeof(Query));
+    if (SrvOpen == NULL ||
+        !MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_QUERY_INFO, &Query, sizeof(Query), TRUE))
+        return STATUS_CONNECTION_DISCONNECTED;
+
+    Query.FileInformationClass = (ULONG)RxContext->Info.FileInformationClass;
+    Capacity = Length;
+    Request.DataCapacity = Capacity;
+    status = Smb2ChannelUpcall(&DevExt->Channel, &Request, RxContext->Info.Buffer, Capacity, &Returned);
+    if (status == STATUS_SUCCESS)
+        RxContext->Info.Length -= Returned; /* what is left, as RDBSS counts it (rdbss.c:3147) */
+    else if (status == STATUS_BUFFER_TOO_SMALL)
+        RxContext->InformationToReturn = Returned;
+    return status;
+}
+
+/* MRxQueryDirectory: QUERY_DIRECTORY with the NT class and the filter passed through (design section 19) */
+NTSTATUS NTAPI
+MrxsmbQueryDirectory(PRX_CONTEXT RxContext)
+{
+    PMRX_SRV_OPEN SrvOpen = RxContext->pRelevantSrvOpen;
+    MrxsmbGetDeviceExtension(RxContext, DevExt);
+    SMB2_UPCALL_REQUEST Request;
+    SMB2_QUERY_DIRECTORY_PARAMS Query;
+    UNICODE_STRING Filter;
+    ULONG Length, Capacity, Returned;
+    NTSTATUS status;
+
+    Length = RxContext->Info.Length;
+    if (Length > SMB2_RDR_MAX_DATA)
+        Length = SMB2_RDR_MAX_DATA;
+    RtlZeroMemory(&Query, sizeof(Query));
+    if (SrvOpen == NULL ||
+        !MrxsmbBeginOpenUpcall(&Request, SrvOpen, SMB2_OP_QUERY_DIRECTORY, &Query, sizeof(Query), TRUE))
+        return STATUS_CONNECTION_DISCONNECTED;
+
+    Query.FileInformationClass = (ULONG)RxContext->Info.FileInformationClass;
+    if (RxContext->QueryDirectory.RestartScan)
+        Query.Flags |= SL_RESTART_SCAN;
+    if (RxContext->QueryDirectory.ReturnSingleEntry)
+        Query.Flags |= SL_RETURN_SINGLE_ENTRY;
+    if (RxContext->QueryDirectory.IndexSpecified)
+        Query.Flags |= SL_INDEX_SPECIFIED;
+    Query.FileIndex = RxContext->QueryDirectory.FileIndex;
+    RtlInitEmptyUnicodeString(&Filter, NULL, 0);
+    if (RxContext->pFobx != NULL && RxContext->pFobx->UnicodeQueryTemplate.Buffer != NULL)
+        Filter = RxContext->pFobx->UnicodeQueryTemplate;
+    Request.Path = &Filter;
+    Capacity = Length;
+    Request.DataCapacity = Capacity;
+    status = Smb2ChannelUpcall(&DevExt->Channel, &Request, RxContext->Info.Buffer, Capacity, &Returned);
+    if (status == STATUS_SUCCESS)
+        RxContext->Info.Length -= Returned;
+    else if (status == STATUS_BUFFER_TOO_SMALL)
+        RxContext->InformationToReturn = Returned;
+    return status;
+}
