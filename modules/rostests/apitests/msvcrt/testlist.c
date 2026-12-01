@@ -17,6 +17,7 @@ extern void func__mbslen(void);
 extern void func__mbsnlen(void);
 extern void func__mbsnbcmp(void);
 extern void func__mbsnextc(void);
+extern void func__mbsnicmp(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsncat(void);
 extern void func__mbscat_s(void);
@@ -130,6 +131,7 @@ const struct test winetest_testlist[] =
     { "_mbsnlen", func__mbsnlen },
     { "_mbsnbcmp", func__mbsnbcmp },
     { "_mbsnextc", func__mbsnextc },
+    { "_mbsnicmp", func__mbsnicmp },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsncat", func__mbsncat },
     { "_mbscat_s", func__mbscat_s },
