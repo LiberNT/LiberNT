@@ -114,6 +114,7 @@ list(APPEND SOURCE
     ../crt/sin.c
     mbrtowc.c
     cosh_range.c
+    qsort_s.c
     wcrtomb.c
     remainder.c
     wcsrtombs.c
