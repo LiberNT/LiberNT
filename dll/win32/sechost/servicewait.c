@@ -82,7 +82,7 @@ static DWORD wait_service_state(SC_HANDLE hService, DWORD dwNotify, DWORD dwTime
     DWORD size, result, wait, err;
 
     if (!hService) return ERROR_INVALID_HANDLE;
-    if (!dwNotify || (dwNotify & ~SERVICE_NOTIFY_ALL_STATES)) return ERROR_INVALID_PARAMETER;
+    dwNotify &= SERVICE_NOTIFY_ALL_STATES;
     if (!QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (BYTE *)&status, sizeof(status), &size))
         return GetLastError();
     if (state_to_notify(status.dwCurrentState) & dwNotify)
@@ -105,7 +105,7 @@ static DWORD wait_service_state(SC_HANDLE hService, DWORD dwNotify, DWORD dwTime
         pending->notify.dwVersion = SERVICE_NOTIFY_STATUS_CHANGE;
         pending->notify.pfnNotifyCallback = wait_notify_callback;
         pending->notify.pContext = pending;
-        if ((err = NotifyServiceStatusChangeW(private_service, dwNotify, &pending->notify)))
+        if ((err = NotifyServiceStatusChangeW(private_service, dwNotify | SERVICE_NOTIFY_DELETE_PENDING, &pending->notify)))
         {
             free(pending);
             pending = NULL;
@@ -139,6 +139,11 @@ static DWORD wait_service_state(SC_HANDLE hService, DWORD dwNotify, DWORD dwTime
             if (notify_status != ERROR_SUCCESS)
             {
                 result = notify_status;
+                break;
+            }
+            if (triggered & SERVICE_NOTIFY_DELETE_PENDING)
+            {
+                result = ERROR_SERVICE_MARKED_FOR_DELETE;
                 break;
             }
             if (triggered & dwNotify)

@@ -251,6 +251,8 @@ BOOLEAN WINAPI AuditQuerySystemPolicy(const GUID *pSubCategoryGuids, ULONG dwPol
                                       PAUDIT_POLICY_INFORMATION *ppAuditPolicy)
 {
     TRACE("%p %lu %p\n", pSubCategoryGuids, dwPolicyCount, ppAuditPolicy);
+    if (!ppAuditPolicy) return fail(ERROR_INVALID_PARAMETER);
+    *ppAuditPolicy = NULL;
 
     /* FIXME: the local security authority keeps no audit policy and generates no audit events */
     return query_policy(pSubCategoryGuids, dwPolicyCount, POLICY_AUDIT_EVENT_NONE, ppAuditPolicy);
@@ -277,7 +279,9 @@ BOOLEAN WINAPI AuditQueryPerUserPolicy(const PSID pSid, const GUID *pSubCategory
 {
     TRACE("%p %p %lu %p\n", pSid, pSubCategoryGuids, dwPolicyCount, ppAuditPolicy);
 
-    if (!pSid || !IsValidSid(pSid)) return fail(ERROR_INVALID_PARAMETER);
+    if (!pSid || !ppAuditPolicy) return fail(ERROR_INVALID_PARAMETER);
+    *ppAuditPolicy = NULL;
+    if (!IsValidSid(pSid)) return fail(ERROR_INVALID_PARAMETER);
     return query_policy(pSubCategoryGuids, dwPolicyCount, PER_USER_POLICY_UNCHANGED, ppAuditPolicy);
 }
 
@@ -304,6 +308,7 @@ BOOLEAN WINAPI AuditQuerySecurity(SECURITY_INFORMATION SecurityInformation, PSEC
 {
     FIXME("%#lx %p: the audit policy security descriptor is not implemented\n", SecurityInformation, ppSecurityDescriptor);
     if (!ppSecurityDescriptor) return fail(ERROR_INVALID_PARAMETER);
+    *ppSecurityDescriptor = NULL;
     return fail(ERROR_NOT_SUPPORTED);
 }
 
