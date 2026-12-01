@@ -123,6 +123,7 @@ list(APPEND SOURCE
     ../crt/wctomb.c
     wcstod_subject.c
     wcscspn.c
+    wcsnicmp.c
     asinh_range.c
     wcsicmp.c
     nextafter.c
