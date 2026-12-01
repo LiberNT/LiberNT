@@ -16,6 +16,7 @@ list(APPEND SOURCE
     C99Math.c
     wcsupr_s.c
     cbrt.c
+    iswblank.c
     ../crt/_finite.c
     fmod_special.c
     mbstowcs_s.c
