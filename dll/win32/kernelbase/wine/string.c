@@ -461,6 +461,10 @@ int WINAPI StrCmpNW(const WCHAR *str, const WCHAR *comp, int len)
 
 DWORD WINAPI StrCmpNCA(const char *str, const char *comp, int len)
 {
+#ifdef __REACTOS__
+    if (str && comp && len > 0)
+        return strncmp(str, comp, len);
+#endif
     return StrCmpNA(str, comp, len);
 }
 

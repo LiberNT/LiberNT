@@ -10,6 +10,7 @@ list(APPEND SOURCE
     CharUpperNoDBCS.cpp
     IShellFolderHelpers.cpp
     IsOS.c
+    StrCmpNCA.c
     IsQSForward.cpp
     IStreamPidl.cpp
     MapWin32ErrorToSTG.c

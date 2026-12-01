@@ -6,6 +6,7 @@ extern void func_AssocQueryString(void);
 extern void func_CharUpperNoDBCS(void);
 extern void func_IShellFolderHelpers(void);
 extern void func_IsOS(void);
+extern void func_StrCmpNCA(void);
 extern void func_IsQSForward(void);
 extern void func_IStreamPidl(void);
 extern void func_MapWin32ErrorToSTG(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "CharUpperNoDBCS", func_CharUpperNoDBCS },
     { "IShellFolderHelpers", func_IShellFolderHelpers },
     { "IsOS", func_IsOS },
+    { "StrCmpNCA", func_StrCmpNCA },
     { "IsQSForward", func_IsQSForward },
     { "IStreamPidl", func_IStreamPidl },
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
