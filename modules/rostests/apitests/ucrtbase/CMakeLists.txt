@@ -97,6 +97,7 @@ list(APPEND SOURCE
     rint.c
     mblen.c
     ../crt/sin.c
+    _wcsncoll_l.c
     mbrtowc.c
     cosh_range.c
     wcrtomb.c
