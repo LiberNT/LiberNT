@@ -282,6 +282,8 @@ WSPSocket(int AddressFamily,
     Socket->RemoteAddress = (PSOCKADDR)&Socket->SharedData->WSRemoteAddress;
     Socket->SanData = NULL;
     RtlCopyMemory(&Socket->ProtocolInfo, lpProtocolInfo, sizeof(Socket->ProtocolInfo));
+    Socket->ProtocolInfo.dwServiceFlags3 = 0;
+    Socket->ProtocolInfo.dwServiceFlags4 = 0;
     if (SharedData)
         goto ok;
 
@@ -1325,6 +1327,7 @@ WSPBind(SOCKET Handle,
     /* Set up Socket Data */
     Socket->SharedData->State = SocketBound;
     Socket->TdiAddressHandle = (HANDLE)IOSB.Information;
+    CreateContext(Socket);
 
     if (Socket->HelperEvents & WSH_NOTIFY_BIND)
     {
@@ -1408,6 +1411,7 @@ WSPListen(SOCKET Handle,
 
     /* Set to Listening */
     Socket->SharedData->Listening = TRUE;
+    CreateContext(Socket);
 
     if (Socket->HelperEvents & WSH_NOTIFY_LISTEN)
     {
@@ -2212,6 +2216,8 @@ WSPAccept(
         }
     }
 
+    CreateContext(AcceptSocketInfo);
+
     if (lpErrno) *lpErrno = NO_ERROR;
 
     /* Return Socket */
@@ -2244,6 +2250,7 @@ MsafdCompleteConnect(
             Socket->SharedData->State = SocketConnected;
             MsafdRefreshTdiHandles(Socket);
             Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
+            CreateContext(Socket);
         }
 
         /* Re-enable Async Event */
@@ -2513,6 +2520,7 @@ WSPConnect(SOCKET Handle,
         Socket->SharedData->State = SocketConnected;
         MsafdRefreshTdiHandles(Socket);
         Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
+        CreateContext(Socket);
     }
 
     /* Get any pending connect data */

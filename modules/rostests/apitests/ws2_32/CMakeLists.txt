@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     BufferedRecv.c
+    SocketHandleInherit.c
     BusyLoopback.c
     CloseCompletion.c
     DuplicateSocketInherit.c
