@@ -89,6 +89,7 @@ list(APPEND SOURCE
     ../crt/fma.c
     _memccpy.c
     ../crt/log.c
+    _strcoll_l.c
     ../crt/log10.c
     modff_split.c
     ../crt/mbstowcs.c
