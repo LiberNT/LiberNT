@@ -1189,6 +1189,7 @@ KiArm64RefreshProcessorRunTime(
             Ticks = KiArm64ConsumeIdleTicks(TimerState, KiArm64ReadCounter());
             Prcb->KernelTime += Ticks;
             Prcb->IdleThread->KernelTime += Ticks;
+            InterlockedExchangeAdd((PLONG)&Prcb->IdleThread->Process->KernelTime, (LONG)Ticks);
             KiChargeThreadCycleTime(Prcb, Prcb->IdleThread);
         }
         KxReleaseSpinLock(&TimerState->AccountingLock);
