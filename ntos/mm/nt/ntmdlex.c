@@ -321,6 +321,15 @@ MmProtectDriverSection(
     return STATUS_NOT_SUPPORTED;
 }
 
+ULONGLONG
+NTAPI
+MmGetMaximumFileSectionSize(VOID)
+{
+    PAGED_CODE();
+
+    return MI_MAXIMUM_SEGMENT_PAGES * PAGE_SIZE;
+}
+
 NTSTATUS
 NTAPI
 MmIsFileSectionActive(

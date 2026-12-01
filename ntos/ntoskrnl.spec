@@ -2665,7 +2665,7 @@
 @ stdcall -arch=win64 MmFreePagesFromMdlEx(ptr long)
 @ stdcall -arch=win64 MmGetCacheAttribute(int64 ptr)
 @ stdcall -arch=win64 MmGetCacheAttributeEx(int64 long ptr)
-@ stub -arch=win64 MmGetMaximumFileSectionSize
+@ stdcall MmGetMaximumFileSectionSize()
 @ stub -arch=win64 MmGetPageBadStatus
 @ stdcall MmGetPhysicalMemoryRangesEx(ptr)
 @ stdcall -arch=win64 MmGetPhysicalMemoryRangesEx2(ptr long)
@@ -2864,7 +2864,7 @@
 @ stdcall -arch=win64 PsInsertSiloContext(ptr long ptr)
 @ stub -arch=win64 PsIsComponentEnabled
 @ stdcall PsIsCurrentThreadInServerSilo()
-@ stub -arch=win64 PsIsCurrentThreadPrefetching
+@ stdcall PsIsCurrentThreadPrefetching()
 @ stdcall PsIsHostSilo(ptr)
 @ stdcall PsIsProcessCommitRelinquished(ptr)
 @ stub -arch=win64 PsIsProcessInAppSilo
@@ -2910,7 +2910,7 @@
 @ stdcall -arch=win64 PsRevertToUserMultipleGroupAffinityThread(ptr)
 @ stdcall -version=0xA00+ PsSetCreateProcessNotifyRoutineEx2(long ptr long)
 @ stdcall -arch=win64 PsSetCreateThreadNotifyRoutineEx(long ptr)
-@ stub -arch=win64 PsSetCurrentThreadPrefetching
+@ stdcall PsSetCurrentThreadPrefetching(long)
 @ stdcall PsSetJobProperty(ptr ptr ptr)
 @ stdcall -arch=win64 PsSetLoadImageNotifyRoutineEx(ptr ptr)
 @ stdcall PsSetProcessDxgProcess(ptr ptr)
