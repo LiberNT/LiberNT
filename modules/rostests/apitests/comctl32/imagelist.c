@@ -372,3 +372,63 @@ START_TEST(ImageListResizeEdges)
         ImageList_Destroy(list);
     }
 }
+
+static void CheckImageListStatistics(HIMAGELIST handle, IImageList2 *list, int count)
+{
+    IMAGELISTSTATS stats = { sizeof(stats), -1, -1, -1 };
+    HRESULT hr = list->lpVtbl->GetStatistics(list, &stats);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    ok_int(stats.cbSize, sizeof(stats));
+    ok_int(stats.cUsed, count);
+    ok_int(stats.cStandby, 0);
+    ok(stats.cAlloc >= count, "Only %d slots for %d images\n", stats.cAlloc, count);
+    if (count > 0)
+    {
+        IMAGEINFO info;
+        BITMAP bitmap;
+        BOOL haveInfo = ImageList_GetImageInfo(handle, 0, &info);
+        ok(haveInfo, "Could not obtain the first image's backing bitmap\n");
+        if (!haveInfo)
+            return;
+        BOOL haveBitmap = GetObjectW(info.hbmImage, sizeof(bitmap), &bitmap) == sizeof(bitmap);
+        ok(haveBitmap, "Could not measure the backing bitmap\n");
+        if (haveBitmap)
+            ok_int(stats.cAlloc, (bitmap.bmWidth / 12) * (bitmap.bmHeight / 7));
+    }
+}
+
+START_TEST(ImageListStatistics)
+{
+    InitCommonControls();
+    HIMAGELIST handle = ImageList_Create(12, 7, ILC_COLOR32, 3, 4);
+    ok(handle != NULL, "Could not create the image list\n");
+    if (!handle)
+        return;
+
+    IImageList2 *list = NULL;
+    HRESULT hr = HIMAGELIST_QueryInterface(handle, &IID_IImageList2, (void **)&list);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr) && list)
+    {
+        CheckImageListStatistics(handle, list, 0);
+        HBITMAP bitmap = CreateBitmap(12, 7, 1, 32, NULL);
+        ok(bitmap != NULL, "Could not create the fixture bitmap\n");
+        if (bitmap)
+        {
+            ok_int(ImageList_Add(handle, bitmap, NULL), 0);
+            CheckImageListStatistics(handle, list, 1);
+            DeleteObject(bitmap);
+        }
+        ok(ImageList_SetImageCount(handle, 9), "Could not extend the image count\n");
+        CheckImageListStatistics(handle, list, 9);
+        ok(ImageList_SetImageCount(handle, 3), "Could not reduce the image count\n");
+        CheckImageListStatistics(handle, list, 3);
+        ok(ImageList_Remove(handle, -1), "Could not remove all images\n");
+        CheckImageListStatistics(handle, list, 0);
+        list->lpVtbl->Release(list);
+    }
+    ImageList_Destroy(handle);
+}
