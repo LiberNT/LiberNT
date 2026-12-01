@@ -93,6 +93,7 @@ extern void func_sqrt(void);
 extern void func_strtof_hex(void);
 extern void func_wcstoull_range(void);
 extern void func_fdim(void);
+extern void func_mbsrtowcs_s_bounded(void);
 extern void func_system(void);
 extern void func_wcsncmp(void);
 extern void func_ilogb(void);
@@ -205,6 +206,7 @@ const struct test winetest_testlist[] =
     { "strtof_hex", func_strtof_hex },
     { "wcstoull_range", func_wcstoull_range },
     { "fdim", func_fdim },
+    { "mbsrtowcs_s_bounded", func_mbsrtowcs_s_bounded },
     { "system", func_system },
     { "wcsncmp", func_wcsncmp },
     { "ilogb", func_ilogb },

@@ -99,6 +99,7 @@ list(APPEND SOURCE
     strtof_hex.c
     wcstoull_range.c
     fdim.c
+    mbsrtowcs_s_bounded.c
     ../crt/system.c
     wcsncmp.c
     ilogb.c
