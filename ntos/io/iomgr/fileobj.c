@@ -524,6 +524,35 @@ IopQueryDeviceSecurityDescriptor(
     return Status;
 }
 
+static
+NTSTATUS
+IopQueryUnsupportedFileSecurityDescriptor(
+    _In_ PSECURITY_INFORMATION SecurityInformation,
+    _Out_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Inout_ PULONG BufferLength)
+{
+    SECURITY_DESCRIPTOR Descriptor;
+    PSECURITY_DESCRIPTOR Pointer = &Descriptor;
+    NTSTATUS Status;
+
+    Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = RtlSetOwnerSecurityDescriptor(&Descriptor, SeWorldSid, FALSE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = RtlSetGroupSecurityDescriptor(&Descriptor, SeWorldSid, FALSE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = RtlSetDaclSecurityDescriptor(&Descriptor, TRUE, NULL, FALSE);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    return SeQuerySecurityDescriptorInfo(SecurityInformation,
+                                         SecurityDescriptor,
+                                         BufferLength,
+                                         &Pointer);
+}
+
 NTSTATUS
 NTAPI
 IopGetSetSecurityObject(
@@ -544,6 +573,7 @@ IopGetSetSecurityObject(
     BOOLEAN LocalFileObject;
     KEVENT Event;
     NTSTATUS Status;
+    BOOLEAN UnsupportedSecurity = FALSE;
     PIRP Irp;
 
     PAGED_CODE();
@@ -668,7 +698,22 @@ IopGetSetSecurityObject(
         Status = IoStatusBlock.Status;
     }
 
-    if (OperationCode == QuerySecurityDescriptor)
+    if (Status == STATUS_INVALID_DEVICE_REQUEST)
+    {
+        UnsupportedSecurity = TRUE;
+        if (OperationCode == QuerySecurityDescriptor)
+        {
+            Status = IopQueryUnsupportedFileSecurityDescriptor(SecurityInformation,
+                                                               SecurityDescriptor,
+                                                               BufferLength);
+        }
+        else
+        {
+            Status = STATUS_SUCCESS;
+        }
+    }
+
+    if (OperationCode == QuerySecurityDescriptor && !UnsupportedSecurity)
     {
         if (Status == STATUS_BUFFER_OVERFLOW ||
             Status == STATUS_BUFFER_TOO_SMALL)
