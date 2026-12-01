@@ -102,6 +102,7 @@ extern void func_tanh_boundaries(void);
 extern void func_wcsftime(void);
 extern void func_tan(void);
 extern void func_round_mode(void);
+extern void func_difftime64(void);
 extern void func_trunc(void);
 extern void func_atanh_negative(void);
 extern void func_wcstoll_range(void);
@@ -216,6 +217,7 @@ const struct test winetest_testlist[] =
     { "wcsftime", func_wcsftime },
     { "tan", func_tan },
     { "round_mode", func_round_mode },
+    { "difftime64", func_difftime64 },
     { "trunc", func_trunc },
     { "atanh_negative", func_atanh_negative },
     { "wcstoll_range", func_wcstoll_range },

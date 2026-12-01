@@ -108,6 +108,7 @@ list(APPEND SOURCE
     wcsftime.c
     ../crt/tan.c
     round_mode.c
+    difftime64.c
     trunc.c
     atanh_negative.c
     wcstoll_range.c
