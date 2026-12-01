@@ -2790,6 +2790,17 @@ static HRESULT WINAPI FormatConverter_Initialize(IWICFormatConverter *iface,
             break;
         }
 
+#ifdef __REACTOS__
+        if (res == S_OK && palette && dstinfo->is_indexed_format)
+        {
+            UINT count = 0;
+
+            res = IWICPalette_GetColorCount(palette, &count);
+            if (res == S_OK && count > (1u << bpp))
+                res = E_INVALIDARG;
+        }
+#endif
+
         if (res != S_OK)
         {
             IWICPalette_Release(palette);
