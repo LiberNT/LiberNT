@@ -521,7 +521,9 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *E
                 Exit->Reason = WhpExitHalt;
                 Exit->Vp.LengthCr8 |= (UCHAR)Length;
                 Reg[WhpRip].Scalar += Length;
-                /* HLT retires before the VP resumes on a virtual interrupt. */
+                /* Retiring HLT ends the one-instruction shadow from STI or MOV SS. */
+                State->Interruptibility &= ~3u;
+                Exit->Vp.ExecutionState &= ~(1u << 12);
                 Exit->Vp.Rip = Reg[WhpRip].Scalar;
             }
             break;
