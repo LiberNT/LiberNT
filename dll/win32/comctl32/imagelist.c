@@ -50,6 +50,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(imagelist);
 
 #define MAX_OVERLAYIMAGE 15
+#define ILIF_UNLOADED 0x80000000u
 
 struct _IMAGELIST
 {
@@ -737,6 +738,7 @@ ImageList_Copy (HIMAGELIST himlDst, INT iDst,	HIMAGELIST himlSrc,
     imagelist_point_from_index( himlDst, iDst, &ptDst );
     imagelist_point_from_index( himlSrc, iSrc, &ptSrc );
 
+    DWORD unloaded = himlSrc->item_flags[iSrc] & ILIF_UNLOADED;
     if (uFlags & ILCF_SWAP) {
         /* swap */
         HDC     hdcBmp;
@@ -785,6 +787,8 @@ ImageList_Copy (HIMAGELIST himlDst, INT iDst,	HIMAGELIST himlSrc,
         DeleteObject (hbmTempMask);
         DeleteObject (hbmTempImage);
         DeleteDC(hdcBmp);
+        himlSrc->item_flags[iSrc] = (himlSrc->item_flags[iSrc] & ~ILIF_UNLOADED) |
+                                   (himlDst->item_flags[iDst] & ILIF_UNLOADED);
     }
     else {
         /* copy image */
@@ -798,6 +802,7 @@ ImageList_Copy (HIMAGELIST himlDst, INT iDst,	HIMAGELIST himlSrc,
                       SRCCOPY);
     }
 
+    himlDst->item_flags[iDst] = (himlDst->item_flags[iDst] & ~ILIF_UNLOADED) | unloaded;
     return TRUE;
 }
 
@@ -1385,6 +1390,7 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
     if (!pimldp || !(himl = pimldp->himl)) return FALSE;
     if (!is_valid(himl)) return FALSE;
     if ((pimldp->i < 0) || (pimldp->i >= himl->cCurImage)) return FALSE;
+    if (himl->item_flags[pimldp->i] & ILIF_UNLOADED) return FALSE;
 
     imagelist_point_from_index( himl, pimldp->i, &pt );
     pt.x += pimldp->xBitmap;
@@ -1539,7 +1545,8 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
     nOvlIdx = (pimldp->fStyle & ILD_OVERLAYMASK) >> 8;
     if ( (nOvlIdx >= 1) && (nOvlIdx <= MAX_OVERLAYIMAGE)) {
 	nOvlIdx = himl->nOvlIdx[nOvlIdx - 1];
-	if ((nOvlIdx >= 0) && (nOvlIdx < himl->cCurImage)) {
+        if (nOvlIdx >= 0 && nOvlIdx < himl->cCurImage &&
+            !(himl->item_flags[nOvlIdx] & ILIF_UNLOADED)) {
             POINT ptOvl;
             imagelist_point_from_index( himl, nOvlIdx, &ptOvl );
             ptOvl.x += pimldp->xBitmap;
@@ -2487,7 +2494,11 @@ ImageList_Remove (HIMAGELIST himl, INT i)
             himl->hbmMask = hbmNewMask;
         }
 
-        himl->cCurImage--;
+        --himl->cCurImage;
+        for (INT index = i; index < himl->cCurImage; ++index)
+            himl->item_flags[index] = (himl->item_flags[index] & ~ILIF_UNLOADED) |
+                                      (himl->item_flags[index + 1] & ILIF_UNLOADED);
+        himl->item_flags[himl->cCurImage] &= ~ILIF_UNLOADED;
     }
 
     return TRUE;
@@ -2565,6 +2576,7 @@ ImageList_Replace (HIMAGELIST himl, INT i, HBITMAP hbmImage,
     }
 
 done:
+    himl->item_flags[i] &= ~ILIF_UNLOADED;
     DeleteDC (hdcImage);
 
     return TRUE;
@@ -2675,6 +2687,7 @@ ImageList_ReplaceIcon (HIMAGELIST himl, INT nIndex, HICON hIcon)
     }
 
 done:
+    himl->item_flags[nIndex] &= ~ILIF_UNLOADED;
     DestroyIcon(hBestFitIcon);
 
     TRACE("Insert index = %d, himl->cCurImage = %d\n", nIndex, himl->cCurImage);
@@ -3669,7 +3682,7 @@ static HRESULT WINAPI ImageListImpl_GetItemFlags(IImageList2 *iface, int i, DWOR
     if (i < 0 || i >= This->cCurImage)
         return E_INVALIDARG;
 
-    *flags = This->item_flags[i];
+    *flags = This->item_flags[i] & ~ILIF_UNLOADED;
 
     return S_OK;
 }
@@ -3697,8 +3710,60 @@ static HRESULT WINAPI ImageListImpl_GetOverlayImage(IImageList2 *iface, int iOve
 
 static HRESULT WINAPI ImageListImpl_Resize(IImageList2 *iface, INT cx, INT cy)
 {
-    FIXME("(%p)->(%d %d): stub\n", iface, cx, cy);
-    return E_NOTIMPL;
+    HIMAGELIST This = impl_from_IImageList2(iface);
+    struct _IMAGELIST sized;
+    HBITMAP image, mask = NULL;
+    SIZE bitmapSize;
+
+    if (cx <= 0 || cy <= 0)
+        return E_INVALIDARG;
+    if (!This->hbmImage || !This->item_flags || This->cMaxImage <= 0)
+        return E_FAIL;
+    if (cx == This->cx && cy == This->cy)
+        return S_FALSE;
+    if (cx > MAXLONG / TILE_COUNT || cy > MAXLONG / imagelist_height(This->cMaxImage))
+        return E_INVALIDARG;
+
+    sized = *This;
+    sized.cx = cx;
+    sized.cy = cy;
+    image = ImageList_CreateImage(This->hdcImage, &sized, This->cMaxImage);
+    if (!image)
+        return E_FAIL;
+    if (This->hbmMask)
+    {
+        imagelist_get_bitmap_size(&sized, This->cMaxImage, &bitmapSize);
+        mask = CreateBitmap(bitmapSize.cx, bitmapSize.cy, 1, 1, NULL);
+        if (!mask)
+            goto fail;
+    }
+    if (!SelectObject(This->hdcImage, image))
+        goto fail;
+    if (mask && !SelectObject(This->hdcMask, mask))
+    {
+        SelectObject(This->hdcImage, This->hbmImage);
+        goto fail;
+    }
+
+    DeleteObject(This->hbmImage);
+    This->hbmImage = image;
+    if (mask)
+    {
+        DeleteObject(This->hbmMask);
+        This->hbmMask = mask;
+    }
+    This->cx = cx;
+    This->cy = cy;
+    memset(This->item_flags, 0, This->cMaxImage * sizeof(*This->item_flags));
+    for (INT index = 0; index < This->cCurImage; ++index)
+        This->item_flags[index] = ILIF_UNLOADED;
+    return S_OK;
+
+fail:
+    if (mask)
+        DeleteObject(mask);
+    DeleteObject(image);
+    return E_FAIL;
 }
 
 static HRESULT WINAPI ImageListImpl_GetOriginalSize(IImageList2 *iface, INT image, DWORD flags, INT *cx, INT *cy)

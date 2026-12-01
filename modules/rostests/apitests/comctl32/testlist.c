@@ -8,6 +8,8 @@ extern void func_ClassModule(void);
 extern void func_EditCreateNotify(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
+extern void func_ImageListResize(void);
+extern void func_ImageListResizeEdges(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewGroups(void);
 extern void func_ListViewHover(void);
@@ -43,6 +45,8 @@ const struct test winetest_testlist[] =
     { "EditCreateNotify", func_EditCreateNotify },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
+    { "ImageListResize", func_ImageListResize },
+    { "ImageListResizeEdges", func_ImageListResizeEdges },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewGroups", func_ListViewGroups },
     { "ListViewHover", func_ListViewHover },
