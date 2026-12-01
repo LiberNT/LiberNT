@@ -19,6 +19,7 @@ list(APPEND SOURCE
     C99Math.c
     wcsupr_s.c
     cbrt.c
+    _wcslwr_s_l.c
     iswblank.c
     ../crt/_finite.c
     iswxdigit.c
