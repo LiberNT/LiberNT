@@ -1,2 +1,4 @@
 boot.cmd text eol=lf
 boot.scr binary
+boot-orangepi-rv2.cmd text eol=lf
+boot-orangepi-rv2.scr binary

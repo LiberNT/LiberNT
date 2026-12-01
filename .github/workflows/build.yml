@@ -52,6 +52,11 @@ jobs:
             profile: profile_spacemit_k1
             build: debug
           - compiler: clang
+            arch: riscv64
+            profile: profile_orangepi_rv2
+            variant: -orangepi-rv2
+            build: release
+          - compiler: clang
             arch: ppc
       fail-fast: false
     runs-on: ubuntu-24.04

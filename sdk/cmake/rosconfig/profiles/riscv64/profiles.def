@@ -5,6 +5,7 @@ config PROFILE_RISCV64
     value generic "Generic RISC-V"
     value profile_spacemit_k1 "SpacemiT K1 (Banana Pi BPI-F3)"
     value profile_starfive_jh7110 "StarFive JH7110 (Orange Pi RV)"
+    value profile_orangepi_rv2 "Orange Pi RV2 (Ky X1, WIP)"
     default generic
     depends ARCH=riscv64
     help
@@ -23,3 +24,10 @@ config PROFILE_RISCV64
       from the USB disk.
       It compiles for the RVA20U64 profile, which the JH7110's U74 harts
       implement.
+
+      Orange Pi RV2 (Ky X1, WIP) builds LiberNT.img for a microSD card or
+      USB disk that the board's own U-Boot, kept in its SPI NOR flash, starts
+      through UEFI with boot.scr. The image carries no boot firmware. The
+      Ky X1 is the SpacemiT K1 and uses the K1 drivers, with the RV2 device
+      tree and its fixups.
+      It compiles for the RVA22U64 profile like the SpacemiT K1 profile.
