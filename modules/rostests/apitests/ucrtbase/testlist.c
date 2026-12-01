@@ -64,6 +64,7 @@ extern void func_gmtime32(void);
 extern void func_ldexp_status(void);
 extern void func_wcsnset_s(void);
 extern void func_fma(void);
+extern void func_wcsdup(void);
 extern void func_log(void);
 extern void func_wcsncat_s(void);
 extern void func_log10(void);
@@ -195,6 +196,7 @@ const struct test winetest_testlist[] =
     { "ldexp_status", func_ldexp_status },
     { "wcsnset_s", func_wcsnset_s },
     { "fma", func_fma },
+    { "wcsdup", func_wcsdup },
     { "log", func_log },
     { "wcsncat_s", func_wcsncat_s },
     { "log10", func_log10 },
