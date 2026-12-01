@@ -3242,6 +3242,7 @@ RxCommonRead(
     PRDBSS_DEVICE_OBJECT RxDeviceObject;
     ULONG ReadLength, CapturedRxContextSerialNumber = RxContext->SerialNumber;
     BOOLEAN CanWait, PagingIo, NoCache, Sync, PostRequest, IsPipe, ReadCachingEnabled, ReadCachingDisabled, InFsp, OwnerSet;
+    BOOLEAN FlushAcquiredFcb;
 
     PAGED_CODE();
 
@@ -3328,6 +3329,7 @@ RxCommonRead(
 
     PostRequest = FALSE;
     ReadCachingDisabled = FALSE;
+    FlushAcquiredFcb = FALSE;
     OwnerSet = FALSE;
     ReadCachingEnabled = BooleanFlagOn(Fcb->FcbState, FCB_STATE_READCACHING_ENABLED);
     FileObject = Stack->FileObject;
@@ -3350,6 +3352,13 @@ RxCommonRead(
                 _SEH2_LEAVE;
             }
 
+            /* This acquisition is the operation's lock: the FCB stays held across the read and
+             * the epilogue releases it once (the ReadCachingDisabled branch below), so the lock
+             * section must not acquire it a second time. Acquiring again left the FCB held by
+             * the thread after the request and the context's FCB tracker at one, which asserts
+             * at the request's completion (RxDereferenceAndDeleteRxContext_Real, RDBSS_TRACKER):
+             * the SMB mini-redirector's uncached reads hit it on every request (M1a-3, diag9). */
+            FlushAcquiredFcb = TRUE;
             ExAcquireResourceSharedLite(Fcb->Header.PagingIoResource, TRUE);
             CcFlushCache(FileObject->SectionObjectPointer, &ByteOffset, ReadLength, &Irp->IoStatus);
             RxReleasePagingIoResource(RxContext, Fcb);
@@ -3382,7 +3391,7 @@ RxCommonRead(
         }
         else
         {
-            if (!ReadCachingEnabled)
+            if (!ReadCachingEnabled && !FlushAcquiredFcb)
             {
                 if (!CanWait && NoCache)
                 {
@@ -7226,13 +7235,57 @@ RxLogEventWithAnnotation(
     UNIMPLEMENTED;
 }
 
+/*
+ * @implemented
+ */
 NTSTATUS
 NTAPI
 RxLowIoCompletion(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+
+    /* The mini-rdr calls this from the thread that finished a LOWIO operation it
+     * left pending, with IoStatusBlock holding the result. That thread can be a DPC,
+     * so the dispatcher-level question comes first, before any paged code: the tail
+     * asks the same after its own PAGED_CODE (rxce.c:5342-5348) and answers
+     * STATUS_MORE_PROCESSING_REQUIRED, which the caller must get from here to post
+     * the call (nfs41_driver.c:1953 is the caller).
+     * A synchronous submitter is in RxWaitSync inside RxLowIoSubmit's loop
+     * (rxce.c:5585-5590) and picks the status up from IoStatusBlock once the sync
+     * event is signalled: nothing to complete, the submitter completes the request.
+     * An asynchronous one returned STATUS_PENDING to the I/O manager
+     * (rxce.c:5563-5567) after taking a context reference and marking the IRP
+     * pending. The request is finished by the tail, nothing else: it runs the
+     * completion routine, which releases what the submitter acquired
+     * (RxLowIoReadShellCompletion, below), and, SYNCCALL being clear on this path
+     * (it is set only after the submitter's loop, rxce.c:5617), completes the IRP
+     * itself (rxce.c:5379-5381), dropping the submitter's reference. The dispatcher's
+     * reference (RxCreateRxContext, rxce.c:4556; left taken on STATUS_PENDING,
+     * rdbss.c:6477-6480) is dropped by the mini-rdr's RxDereferenceAndDeleteRxContext
+     * after this call, never by a second RxCompleteRequest here: that would assert
+     * on the NULL'd CurrentIrp (rxce.c:978) and, without the assertion, drop the
+     * second reference through the NULL-IRP branch (rxce.c:1016-1023). The tail's
+     * status is the caller's.
+     */
+    if (RxShouldPostCompletion() &&
+        !BooleanFlagOn(RxContext->LowIoContext.Flags, LOWIO_CONTEXT_FLAG_CAN_COMPLETE_AT_DPC_LEVEL))
+    {
+        return STATUS_MORE_PROCESSING_REQUIRED;
+    }
+
+    PAGED_CODE();
+
+    DPRINT("RxLowIoCompletion(%p)\n", RxContext);
+
+    if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_ASYNC_OPERATION))
+    {
+        RxSignalSynchronousWaiter(RxContext);
+        return STATUS_SUCCESS;
+    }
+
+    Status = RxLowIoCompletionTail(RxContext);
+    return Status;
 }
 
 /*

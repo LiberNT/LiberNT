@@ -3880,6 +3880,30 @@ RetryLookup:
                     /* If it's not good... */
                     if (SrvCall->Condition != Condition_Good)
                     {
+                        if (SrvCall->Condition == Condition_Bad && SrvCall->Status != STATUS_SUCCESS)
+                        {
+                            /* A SRV_CALL whose construction failed must not answer for its server forever
+                             * with the cached failure: take it off the table and look again, so that this
+                             * create constructs a new one and the mini-redirector's start routine is asked
+                             * once more. Finalizing needs the exclusive lock; it queues the destroy with a
+                             * reference of its own, and the one dereference here (measured: refs 2 at this
+                             * point, 3 after the finalize) leaves the object to the destroy. */
+                            if (*LockState != LHS_ExclusiveLockHeld)
+                            {
+                                RxReleasePrefixTableLock(PrefixTable);
+                                RxAcquirePrefixTableLockExclusive(PrefixTable, TRUE);
+                                *LockState = LHS_ExclusiveLockHeld;
+                            }
+
+                            DPRINT1("Dropping the failed SRV_CALL %p for %wZ (status %x), constructing again\n",
+                                    SrvCall, &SrvCall->PrefixEntry.Prefix, SrvCall->Status);
+                            RxFinalizeSrvCall(SrvCall, TRUE);
+                            RxDereferenceSrvCall(SrvCall, *LockState);
+                            Container = NULL;
+                            SrvCall = NULL;
+                            goto RetryLookup;
+                        }
+
                         /* But SRV_CALL was well constructed, assume a connection was active */
                         if (SrvCall->Status == STATUS_SUCCESS)
                         {
@@ -5597,7 +5621,8 @@ RxLowIoSubmit(
                         {
                             if (!BooleanFlagOn(RxContext->Flags, RX_CONTEXT_FLAG_IN_FSP))
                             {
-                                RxContext->CurrentIrpSp->Flags &= ~SL_PENDING_RETURNED;
+                                /* IoMarkIrpPending set Control, not Flags: the I/O manager reads PendingReturned from Control */
+                                RxContext->CurrentIrpSp->Control &= ~SL_PENDING_RETURNED;
                             }
 
                             InterlockedDecrement((volatile long *)&RxContext->ReferenceCount);
