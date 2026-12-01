@@ -19,6 +19,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsrev.c
     ../crt/_mbschr.c
     ../crt/_mbslen.c
+    ../crt/_mbsnlen.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsncat.c
     ../crt/_mbscat_s.c
