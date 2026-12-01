@@ -92,7 +92,7 @@ START_TEST(MmExtras)
     Status = MmGetCacheAttributeEx(MmGetPhysicalAddress(&Status), 1, &CacheType);
     trace("MmGetCacheAttributeEx with flag 1: %lx\n", Status);
     trace("MmIsDriverSuspectForVerifier: %d\n", MmIsDriverSuspectForVerifier(KmtDriverObject));
-    trace("MmProtectDriverSection: %lx\n", MmProtectDriverSection((PVOID)TestMdlRoutine, PAGE_SIZE, 0));
+    ok_eq_hex(MmProtectDriverSection((PVOID)TestMdlRoutine, PAGE_SIZE, 0), STATUS_INVALID_DEVICE_STATE);
 
     {
         SECTION_OBJECT_POINTERS Pointers = { 0 };

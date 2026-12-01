@@ -297,6 +297,7 @@
 @ stdcall NtContinue(ptr long)
 @ stdcall -version=0xA00+ NtContinueEx(ptr ptr)
 @ stdcall -version=0xA00+ NtConvertBetweenAuxiliaryCounterAndPerformanceCounter(long ptr ptr ptr)
+@ stdcall NtCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long)
 @ stdcall NtCreateDebugObject(ptr long ptr long)
 @ stdcall NtCreateDirectoryObject(long long long)
 @ stdcall -version=0x600+ NtCreateEnlistment(ptr long ptr ptr ptr long long ptr)
@@ -1621,6 +1622,7 @@
 @ stdcall ZwCompressKey(ptr)
 @ stdcall ZwConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall ZwContinue(ptr long)
+@ stdcall ZwCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long)
 @ stdcall ZwCreateDebugObject(ptr long ptr long)
 @ stdcall ZwCreateDirectoryObject(long long long)
 @ stdcall -version=0x600+ ZwCreateEnlistment(ptr long ptr ptr ptr long long ptr) NtCreateEnlistment

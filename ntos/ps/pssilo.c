@@ -54,7 +54,7 @@ PspInitializeSiloLock(VOID)
     }
 }
 
-FORCEINLINE
+static inline
 KIRQL
 PspAcquireSiloLock(VOID)
 {
@@ -65,7 +65,7 @@ PspAcquireSiloLock(VOID)
     return OldIrql;
 }
 
-FORCEINLINE
+static inline
 VOID
 PspReleaseSiloLock(
     _In_ KIRQL OldIrql)
