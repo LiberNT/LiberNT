@@ -813,6 +813,37 @@ static void TestOtherCalendarFormat(void)
     ok_error(Ret, ERROR_INVALID_PARAMETER);
 }
 
+START_TEST(InvalidFatDateTime)
+{
+    static const struct
+    {
+        WORD Date;
+        WORD Time;
+    } Cases[] =
+    {
+        {(1 << 5), 0},
+        {1, 0},
+        {(13 << 5) | 1, 0},
+        {(4 << 5) | 31, 0},
+        {(120 << 9) | (2 << 5) | 29, 0},
+        {(1 << 5) | 1, 24 << 11},
+        {(1 << 5) | 1, 60 << 5},
+        {(1 << 5) | 1, 30},
+    };
+    const FILETIME Sentinel = {0xdeadbeef, 0xbaadf00d};
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        FILETIME Output = Sentinel;
+        SetLastError(0xdeadbeef);
+        BOOL Success = DosDateTimeToFileTime(Cases[i].Date, Cases[i].Time, &Output);
+        DWORD Error = GetLastError();
+        ok(!Success, "Case %u: invalid FAT fields were accepted\n", i);
+        ok(Error == ERROR_INVALID_PARAMETER, "Case %u: got error %lu\n", i, Error);
+        ok(Output.dwLowDateTime == Sentinel.dwLowDateTime && Output.dwHighDateTime == Sentinel.dwHighDateTime,
+           "Case %u: output changed to %08lx:%08lx\n", i, Output.dwHighDateTime, Output.dwLowDateTime);
+    }
+}
+
 START_TEST(GregorianUtcConversion)
 {
     static const struct
