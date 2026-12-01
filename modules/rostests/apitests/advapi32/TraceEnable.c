@@ -488,6 +488,271 @@ TestStreams(ULONG Mode, PCWSTR Name)
     DeleteFileW(LogFile);
 }
 
+static const GUID RealTimeProvider = { 0x1d6e3a4b, 0x9b2c, 0x4f11, { 0x8a, 0x77, 0x41, 0x62, 0x65, 0x72, 0x4e, 0x12 } };
+
+typedef struct _RT_CONSUMER
+{
+    EVENT_TRACE_LOGFILEW Log;
+    TRACEHANDLE Handle;
+    HANDLE Seen;
+    HANDLE Thread;
+    ULONG Result;
+    LONG Count;
+    LONG Ids[8];
+    LONG Buffers;
+    LONG BadRecords;
+    USHORT LoggerId;
+    LONGLONG Earliest;
+    LONGLONG Latest;
+} RT_CONSUMER, *PRT_CONSUMER;
+
+static REGHANDLE RealTimeHandle;
+
+static void WINAPI
+RealTimeCallback(PEVENT_RECORD Record)
+{
+    PRT_CONSUMER Consumer = Record->UserContext;
+    FILETIME Now;
+    LONGLONG Time = Record->EventHeader.TimeStamp.QuadPart;
+
+    if (!IsEqualGUID(&Record->EventHeader.ProviderId, &RealTimeProvider))
+        return;
+    GetSystemTimeAsFileTime(&Now);
+    Consumer->Count++;
+    if (Record->EventHeader.EventDescriptor.Id < ARRAYSIZE(Consumer->Ids))
+        Consumer->Ids[Record->EventHeader.EventDescriptor.Id]++;
+    if (Record->EventHeader.Size != sizeof(EVENT_HEADER) + 16 ||
+        Record->UserDataLength != 16 || Record->BufferContext.LoggerId != Consumer->LoggerId ||
+        (Record->EventHeader.Flags & EVENT_HEADER_FLAG_PROCESSOR_INDEX) == 0 ||
+        (Record->EventHeader.Flags & (sizeof(PVOID) == 8 ? EVENT_HEADER_FLAG_64_BIT_HEADER : EVENT_HEADER_FLAG_32_BIT_HEADER)) == 0 ||
+        Time < Consumer->Earliest - 10000000 || Time > (((LONGLONG)Now.dwHighDateTime << 32) | Now.dwLowDateTime) + 10000000)
+    {
+        Consumer->BadRecords++;
+    }
+    if (Record->EventHeader.EventDescriptor.Id == 7)
+        SetEvent(Consumer->Seen);
+}
+
+static ULONG WINAPI
+RealTimeBufferCallback(PEVENT_TRACE_LOGFILEW Log)
+{
+    PRT_CONSUMER Consumer = Log->Context;
+
+    Consumer->Buffers++;
+    return TRUE;
+}
+
+static DWORD WINAPI
+RealTimeProcess(PVOID Parameter)
+{
+    PRT_CONSUMER Consumer = Parameter;
+
+    Consumer->Result = ProcessTrace(&Consumer->Handle, 1, NULL, NULL);
+    return 0;
+}
+
+static void
+RealTimeWrite(USHORT Id, ULONG Count)
+{
+    EVENT_DESCRIPTOR Descriptor = { 0, 0, 0, 4, 0, 0, 0 };
+    EVENT_DATA_DESCRIPTOR Data;
+    BYTE Payload[16] = { 1, 2, 3 };
+    ULONG Index;
+
+    Descriptor.Id = Id;
+    EventDataDescCreate(&Data, Payload, sizeof(Payload));
+    for (Index = 0; Index < Count; Index++)
+        ok(EventWrite(RealTimeHandle, &Descriptor, 1, &Data) == ERROR_SUCCESS, "EventWrite %u failed\n", Id);
+}
+
+static void
+RealTimeOpen(PRT_CONSUMER Consumer, PCWSTR Name, USHORT LoggerId)
+{
+    FILETIME Now;
+
+    ZeroMemory(Consumer, sizeof(*Consumer));
+    Consumer->Seen = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Consumer->LoggerId = LoggerId;
+    GetSystemTimeAsFileTime(&Now);
+    Consumer->Earliest = ((LONGLONG)Now.dwHighDateTime << 32) | Now.dwLowDateTime;
+    Consumer->Log.LoggerName = (PWSTR)Name;
+    Consumer->Log.ProcessTraceMode = PROCESS_TRACE_MODE_REAL_TIME | PROCESS_TRACE_MODE_EVENT_RECORD;
+    Consumer->Log.EventRecordCallback = RealTimeCallback;
+    Consumer->Log.BufferCallback = RealTimeBufferCallback;
+    Consumer->Log.Context = Consumer;
+    Consumer->Handle = OpenTraceW(&Consumer->Log);
+    ok(Consumer->Handle != INVALID_PROCESSTRACE_HANDLE, "OpenTraceW(%ls) failed: %lu\n", Name, GetLastError());
+}
+
+static ULONG
+RealTimeStart(PCWSTR Name, ULONG Mode, PCWSTR LogFile, SESSION_PROPERTIES *Props, TRACEHANDLE *Session)
+{
+    ULONG Status;
+
+    InitProperties(Props, NULL);
+    ControlTraceW(0, Name, &Props->Properties, EVENT_TRACE_CONTROL_STOP);
+    InitProperties(Props, LogFile);
+    Props->Properties.LogFileMode = Mode;
+    Props->Properties.BufferSize = 4;
+    Status = StartTraceW(Session, Name, &Props->Properties);
+    ok(Status == ERROR_SUCCESS, "StartTraceW(%ls) failed: %lu\n", Name, Status);
+    if (Status == ERROR_SUCCESS)
+        ok(EnableTraceEx2(*Session, &RealTimeProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 0, NULL) == ERROR_SUCCESS,
+           "enabling the real-time provider failed\n");
+    return Status;
+}
+
+static void
+TestRealTime(void)
+{
+    static SESSION_PROPERTIES Props, Props2;
+    RT_CONSUMER First, Second, Missing;
+    TRACEHANDLE Session = 0, Session2 = 0;
+    WCHAR LogFile[MAX_PATH];
+    SYSTEM_INFO Info;
+    USHORT LoggerId;
+    ULONG Status;
+
+    GetSystemInfo(&Info);
+    ok(EventRegister(&RealTimeProvider, NULL, NULL, &RealTimeHandle) == ERROR_SUCCESS, "EventRegister failed\n");
+
+    RealTimeOpen(&Missing, L"LiberNTTraceRtMissing", 0);
+    ok(Missing.Log.LogfileHeader.BufferSize == 0 && Missing.Log.LogfileHeader.LogFileMode == 0 &&
+       Missing.Log.LogfileHeader.NumberOfProcessors == 0, "a missing session filled the header\n");
+    if (Missing.Handle != INVALID_PROCESSTRACE_HANDLE)
+    {
+        Status = ProcessTrace(&Missing.Handle, 1, NULL, NULL);
+        ok(Status == ERROR_WMI_INSTANCE_NOT_FOUND, "ProcessTrace on a missing session: %lu\n", Status);
+        ok(CloseTrace(Missing.Handle) == ERROR_SUCCESS, "CloseTrace failed\n");
+    }
+    CloseHandle(Missing.Seen);
+
+    GetTempPathW(MAX_PATH, LogFile);
+    lstrcatW(LogFile, L"LiberNTTraceRtFile.etl");
+    DeleteFileW(LogFile);
+    if (RealTimeStart(L"LiberNTTraceRtFile", EVENT_TRACE_FILE_MODE_SEQUENTIAL, LogFile, &Props2, &Session2) == ERROR_SUCCESS)
+    {
+        RealTimeOpen(&Missing, L"LiberNTTraceRtFile", 0);
+        ok(Missing.Log.LogfileHeader.BufferSize == 4096, "file session buffer size %lu\n", Missing.Log.LogfileHeader.BufferSize);
+        ok((Missing.Log.LogfileHeader.LogFileMode & (EVENT_TRACE_FILE_MODE_SEQUENTIAL | EVENT_TRACE_REAL_TIME_MODE)) ==
+           EVENT_TRACE_FILE_MODE_SEQUENTIAL, "file session mode 0x%lx\n", Missing.Log.LogfileHeader.LogFileMode);
+        ok(Missing.Log.LogfileHeader.NumberOfProcessors == 0, "file session names %lu processors\n",
+           Missing.Log.LogfileHeader.NumberOfProcessors);
+        if (Missing.Handle != INVALID_PROCESSTRACE_HANDLE)
+        {
+            Status = ProcessTrace(&Missing.Handle, 1, NULL, NULL);
+            ok(Status == ERROR_WMI_INSTANCE_NOT_FOUND, "ProcessTrace on a file session: %lu\n", Status);
+            CloseTrace(Missing.Handle);
+        }
+        CloseHandle(Missing.Seen);
+        ControlTraceW(Session2, NULL, &Props2.Properties, EVENT_TRACE_CONTROL_STOP);
+    }
+    DeleteFileW(LogFile);
+
+    if (RealTimeStart(L"LiberNTTraceRt", EVENT_TRACE_REAL_TIME_MODE, NULL, &Props, &Session) != ERROR_SUCCESS)
+        goto done;
+    LoggerId = (USHORT)Session;
+    ok(Props.Properties.FlushTimer == 1, "real-time flush timer %lu\n", Props.Properties.FlushTimer);
+
+    RealTimeWrite(0, 5);
+    ok(ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_FLUSH) == ERROR_SUCCESS, "flush failed\n");
+    ok(ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_QUERY) == ERROR_SUCCESS, "query failed\n");
+    ok(Props.Properties.RealTimeBuffersLost == 0 && Props.Properties.BuffersWritten == 0,
+       "without a consumer: %lu written, %lu lost\n", Props.Properties.BuffersWritten, Props.Properties.RealTimeBuffersLost);
+
+    RealTimeOpen(&First, L"LiberNTTraceRt", LoggerId);
+    ok(First.Log.LogfileHeader.BufferSize == 4096, "buffer size %lu\n", First.Log.LogfileHeader.BufferSize);
+    ok((First.Log.LogfileHeader.LogFileMode & (EVENT_TRACE_FILE_MODE_SEQUENTIAL | EVENT_TRACE_REAL_TIME_MODE)) ==
+       EVENT_TRACE_REAL_TIME_MODE, "mode 0x%lx\n", First.Log.LogfileHeader.LogFileMode);
+    ok(First.Log.LogfileHeader.NumberOfProcessors == Info.dwNumberOfProcessors, "%lu processors\n",
+       First.Log.LogfileHeader.NumberOfProcessors);
+    ZeroMemory(&Second, sizeof(Second));
+    Second.Handle = INVALID_PROCESSTRACE_HANDLE;
+    if (First.Handle == INVALID_PROCESSTRACE_HANDLE)
+        goto stop;
+
+    RealTimeWrite(1, 7);
+    ok(ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_FLUSH) == ERROR_SUCCESS, "flush failed\n");
+    First.Thread = CreateThread(NULL, 0, RealTimeProcess, &First, 0, NULL);
+    RealTimeWrite(2, 11);
+    RealTimeWrite(7, 1);
+    ok(ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_FLUSH) == ERROR_SUCCESS, "flush failed\n");
+    ok(WaitForSingleObject(First.Seen, 10000) == WAIT_OBJECT_0, "the first consumer saw no events\n");
+    RealTimeOpen(&Second, L"LiberNTTraceRt", LoggerId);
+    if (Second.Handle != INVALID_PROCESSTRACE_HANDLE)
+        Second.Thread = CreateThread(NULL, 0, RealTimeProcess, &Second, 0, NULL);
+    RealTimeWrite(3, 13);
+
+stop:
+    Status = ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_STOP);
+    ok(Status == ERROR_SUCCESS, "stopping the real-time session: %lu\n", Status);
+    ok(Props.Properties.BuffersWritten != 0 && Props.Properties.RealTimeBuffersLost == 0 && Props.Properties.EventsLost == 0,
+       "after the stop: %lu written, %lu buffers lost, %lu events lost\n", Props.Properties.BuffersWritten,
+       Props.Properties.RealTimeBuffersLost, Props.Properties.EventsLost);
+    if (First.Thread)
+    {
+        WaitForSingleObject(First.Thread, INFINITE);
+        CloseHandle(First.Thread);
+        ok(First.Result == ERROR_SUCCESS, "ProcessTrace returned %lu after the stop\n", First.Result);
+        ok(First.Ids[0] == 0 && First.Ids[1] == 7 && First.Ids[2] == 11 && First.Ids[3] == 13 && First.Ids[7] == 1 &&
+           First.Count == 32, "first consumer: %ld events, %ld/%ld/%ld/%ld/%ld\n", First.Count, First.Ids[0], First.Ids[1],
+           First.Ids[2], First.Ids[3], First.Ids[7]);
+        ok(First.BadRecords == 0, "%ld records with wrong fields\n", First.BadRecords);
+        ok(First.Buffers != 0 && First.Log.BuffersRead == 0, "%ld buffer callbacks, %lu buffers read\n", First.Buffers,
+           First.Log.BuffersRead);
+    }
+    if (Second.Thread)
+    {
+        WaitForSingleObject(Second.Thread, INFINITE);
+        CloseHandle(Second.Thread);
+        ok(Second.Result == ERROR_SUCCESS || Second.Result == ERROR_WMI_INSTANCE_NOT_FOUND,
+           "the second ProcessTrace returned %lu\n", Second.Result);
+        ok(Second.Ids[0] == 0 && Second.Ids[1] == 0 && Second.Ids[2] == 0 && Second.Ids[7] == 0,
+           "the second consumer got events from before it opened: %ld/%ld/%ld/%ld\n", Second.Ids[0], Second.Ids[1],
+           Second.Ids[2], Second.Ids[7]);
+        ok(Second.BadRecords == 0, "%ld records with wrong fields\n", Second.BadRecords);
+    }
+    if (First.Handle != INVALID_PROCESSTRACE_HANDLE)
+    {
+        ok(CloseTrace(First.Handle) == ERROR_SUCCESS, "CloseTrace failed\n");
+        ok(CloseTrace(First.Handle) == ERROR_INVALID_HANDLE, "a second CloseTrace succeeded\n");
+    }
+    if (Second.Handle != INVALID_PROCESSTRACE_HANDLE)
+        CloseTrace(Second.Handle);
+    CloseHandle(First.Seen);
+    if (Second.Seen)
+        CloseHandle(Second.Seen);
+
+    if (RealTimeStart(L"LiberNTTraceRt2", EVENT_TRACE_REAL_TIME_MODE, NULL, &Props2, &Session2) == ERROR_SUCCESS)
+    {
+        RealTimeOpen(&First, L"LiberNTTraceRt2", (USHORT)Session2);
+        if (First.Handle != INVALID_PROCESSTRACE_HANDLE)
+        {
+            First.Thread = CreateThread(NULL, 0, RealTimeProcess, &First, 0, NULL);
+            RealTimeWrite(7, 1);
+            ControlTraceW(Session2, NULL, &Props2.Properties, EVENT_TRACE_CONTROL_FLUSH);
+            ok(WaitForSingleObject(First.Seen, 10000) == WAIT_OBJECT_0, "the consumer saw no events\n");
+            Status = CloseTrace(First.Handle);
+            ok(Status == ERROR_CTX_CLOSE_PENDING, "CloseTrace while processing: %lu\n", Status);
+            WaitForSingleObject(First.Thread, INFINITE);
+            CloseHandle(First.Thread);
+            ok(First.Result == ERROR_SUCCESS && First.Count == 1, "ProcessTrace after a close: %lu, %ld events\n",
+               First.Result, First.Count);
+            RealTimeWrite(4, 3);
+            ControlTraceW(Session2, NULL, &Props2.Properties, EVENT_TRACE_CONTROL_FLUSH);
+            ok(ControlTraceW(Session2, NULL, &Props2.Properties, EVENT_TRACE_CONTROL_QUERY) == ERROR_SUCCESS, "query failed\n");
+            ok(Props2.Properties.BuffersWritten == 1, "%lu buffers written after the consumer left\n",
+               Props2.Properties.BuffersWritten);
+            ok(CloseTrace(First.Handle) == ERROR_INVALID_HANDLE, "CloseTrace after the close succeeded\n");
+        }
+        CloseHandle(First.Seen);
+        ControlTraceW(Session2, NULL, &Props2.Properties, EVENT_TRACE_CONTROL_STOP);
+    }
+
+done:
+    EventUnregister(RealTimeHandle);
+}
+
 static void
 TestEnabled(REGHANDLE Handle)
 {
@@ -595,4 +860,5 @@ START_TEST(TraceEnable)
     TestSessionsAndRecords();
     TestStreams(0, L"LiberNTTraceStreams");
     TestStreams(EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, L"LiberNTTraceOneStream");
+    TestRealTime();
 }
