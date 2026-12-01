@@ -16,6 +16,7 @@ list(APPEND SOURCE
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
     PathFindOnPath.c
+    PathParseIconLocationA.c
     PathIsUNC.c
     PathIsUNCServer.c
     PathIsUNCServerShare.c

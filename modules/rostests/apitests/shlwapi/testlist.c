@@ -12,6 +12,7 @@ extern void func_MapWin32ErrorToSTG(void);
 extern void func_NextPath(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
 extern void func_PathFindOnPath(void);
+extern void func_PathParseIconLocationA(void);
 extern void func_PathIsUNC(void);
 extern void func_PathIsUNCServer(void);
 extern void func_PathIsUNCServerShare(void);
@@ -44,6 +45,7 @@ const struct test winetest_testlist[] =
     { "NextPath", func_NextPath },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
     { "PathFindOnPath", func_PathFindOnPath },
+    { "PathParseIconLocationA", func_PathParseIconLocationA },
     { "PathIsUNC", func_PathIsUNC },
     { "PathIsUNCServer", func_PathIsUNCServer },
     { "PathIsUNCServerShare", func_PathIsUNCServerShare },
