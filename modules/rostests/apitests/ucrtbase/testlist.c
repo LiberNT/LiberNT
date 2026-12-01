@@ -63,6 +63,7 @@ extern void func_log2_special_values(void);
 extern void func_ldexp(void);
 extern void func_gmtime32(void);
 extern void func_ldexp_status(void);
+extern void func_bsearch(void);
 extern void func_wcsnset_s(void);
 extern void func_fma(void);
 extern void func_wcsdup(void);
@@ -199,6 +200,7 @@ const struct test winetest_testlist[] =
     { "ldexp", func_ldexp },
     { "gmtime32", func_gmtime32 },
     { "ldexp_status", func_ldexp_status },
+    { "bsearch", func_bsearch },
     { "wcsnset_s", func_wcsnset_s },
     { "fma", func_fma },
     { "wcsdup", func_wcsdup },

@@ -75,6 +75,7 @@ list(APPEND SOURCE
     ../crt/ldexp.c
     gmtime32.c
     ldexp_status.c
+    bsearch.c
     ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
