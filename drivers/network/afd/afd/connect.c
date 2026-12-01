@@ -789,6 +789,9 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
             FCB->ConnectCallInfo->Options = FCB->ConnectOptions;
             FCB->ConnectCallInfo->OptionsLength = FCB->ConnectOptionsSize;
 
+            FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+            FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+            FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
             FCB->SharedData.State = SOCKET_STATE_CONNECTING;
 
             AFD_DbgPrint(MID_TRACE,("Queueing IRP %p\n", Irp));
@@ -950,6 +953,9 @@ AfdStreamSocketSuperConnect(
         FCB->ConnectCallInfo->UserDataLength = FCB->ConnectData ?  FCB->ConnectDataSize : FCB->OnConnectSendBufferSize;
         FCB->ConnectCallInfo->Options = FCB->ConnectOptions;
         FCB->ConnectCallInfo->OptionsLength = FCB->ConnectOptionsSize;
+        FCB->PollState &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+        FCB->EventSelectDisabled &= ~(AFD_EVENT_CONNECT | AFD_EVENT_CONNECT_FAIL);
+        FCB->PollStatus[FD_CONNECT_BIT] = STATUS_SUCCESS;
         FCB->SharedData.State = SOCKET_STATE_CONNECTING;
 
         AFD_DbgPrint(MID_TRACE,("Queueing IRP %p\n", Irp));

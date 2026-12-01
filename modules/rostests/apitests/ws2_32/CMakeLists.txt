@@ -1,7 +1,9 @@
 
 list(APPEND SOURCE
     BufferedRecv.c
+    EventSelectPending.c
     SocketHandleInherit.c
+    RefusedConnectClose.c
     BusyLoopback.c
     CloseCompletion.c
     DuplicateSocketInherit.c
