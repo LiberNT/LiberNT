@@ -267,7 +267,7 @@ TestSession(PFN_QUERY Function, TRACEHANDLE Session)
     Length = POISON;
     Status = Function(Session, TraceStreamCount, &Value, sizeof(Value), &Length);
     ok(Status == ERROR_SUCCESS && Length == sizeof(Value), "streams: %lu, length %lu\n", Status, Length);
-    ok(Value >= 1 && Value <= Info.dwNumberOfProcessors, "%lu streams for %lu processors\n", Value, Info.dwNumberOfProcessors);
+    ok(Value == Info.dwNumberOfProcessors, "%lu streams for %lu processors\n", Value, Info.dwNumberOfProcessors);
     Status = Query(Function, Session, TraceStreamCount, Buffer, 8, &Length);
     ok(Status == ERROR_INVALID_PARAMETER && Length == POISON, "streams, 8 bytes: %lu, length %lu\n", Status, Length);
 }

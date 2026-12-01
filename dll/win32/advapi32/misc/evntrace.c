@@ -24,6 +24,19 @@ C_ASSERT(FIELD_OFFSET(EVENT_TRACE_LOGFILEA, EventCallback) == FIELD_OFFSET(EVENT
 C_ASSERT(FIELD_OFFSET(EVENT_TRACE_LOGFILEA, Context) == FIELD_OFFSET(EVENT_TRACE_LOGFILEW, Context));
 C_ASSERT(sizeof(EVENT_TRACE_LOGFILEA) == sizeof(EVENT_TRACE_LOGFILEW));
 
+typedef struct _ETWP_STREAM
+{
+    ULONG BufferIndex;
+    PUCHAR Buffer;
+    ULONG Used;
+    ULONG Offset;
+    BOOL Pending;
+    PUCHAR Record;
+    ULONG RecordSize;
+    UCHAR HeaderType;
+    LONGLONG RawTime;
+} ETWP_STREAM, *PETWP_STREAM;
+
 typedef struct _ETWP_TRACE
 {
     LIST_ENTRY Entry;
@@ -36,22 +49,19 @@ typedef struct _ETWP_TRACE
     HANDLE File;
     ULONG BufferSize;
     ULONG BufferCount;
-    ULONG BufferIndex;
-    PUCHAR Buffer;
-    ULONG Used;
-    ULONG Offset;
+    PUSHORT BufferStreams;
+    ULONG StreamCount;
+    PETWP_STREAM Streams;
+    PETWP_STREAM Current;
     ULONG ClockType;
     ULONG CpuSpeedInMHz;
     LONGLONG BaseRaw;
     LONGLONG BaseTime;
     LONGLONG Frequency;
     ULONG EventsLost;
-    BOOL Pending;
-    PUCHAR Record;
-    ULONG RecordSize;
-    UCHAR HeaderType;
-    LONGLONG RawTime;
 } ETWP_TRACE, *PETWP_TRACE;
+
+#define ETWP_MAX_STREAMS 1024
 
 static RTL_SRWLOCK EtwpTraceLock = RTL_SRWLOCK_INIT;
 static LIST_ENTRY EtwpTraces = { &EtwpTraces, &EtwpTraces };
@@ -78,46 +88,83 @@ EtwpFindTrace(TRACEHANDLE Handle)
 static VOID
 EtwpFreeTrace(PETWP_TRACE Trace)
 {
+    ULONG Stream;
+
     if (Trace->File && Trace->File != INVALID_HANDLE_VALUE)
         CloseHandle(Trace->File);
-    HeapFree(GetProcessHeap(), 0, Trace->Buffer);
+    for (Stream = 0; Trace->Streams && Stream < Trace->StreamCount; Stream++)
+        HeapFree(GetProcessHeap(), 0, Trace->Streams[Stream].Buffer);
+    HeapFree(GetProcessHeap(), 0, Trace->Streams);
+    HeapFree(GetProcessHeap(), 0, Trace->BufferStreams);
     HeapFree(GetProcessHeap(), 0, Trace->LoggerName);
     HeapFree(GetProcessHeap(), 0, Trace);
 }
 
 static BOOL
-EtwpReadBuffer(PETWP_TRACE Trace, ULONG Index)
+EtwpReadBuffer(PETWP_TRACE Trace, PETWP_STREAM Stream, ULONG Index)
 {
     PWMI_BUFFER_HEADER Header;
     LARGE_INTEGER Offset;
     DWORD Read;
 
+    ASSERT(Stream->Buffer != NULL);
     Offset.QuadPart = (LONGLONG)Index * Trace->BufferSize;
     if (!SetFilePointerEx(Trace->File, Offset, NULL, FILE_BEGIN) ||
-        !ReadFile(Trace->File, Trace->Buffer, Trace->BufferSize, &Read, NULL) ||
+        !ReadFile(Trace->File, Stream->Buffer, Trace->BufferSize, &Read, NULL) ||
         Read != Trace->BufferSize)
     {
         return FALSE;
     }
 
-    Header = (PWMI_BUFFER_HEADER)Trace->Buffer;
+    Header = (PWMI_BUFFER_HEADER)Stream->Buffer;
     if (Header->SavedOffset < sizeof(WMI_BUFFER_HEADER) || Header->SavedOffset > Trace->BufferSize)
         return FALSE;
 
-    Trace->Used = Header->SavedOffset;
-    Trace->Offset = sizeof(WMI_BUFFER_HEADER);
+    Stream->BufferIndex = Index;
+    Stream->Used = Header->SavedOffset;
+    Stream->Offset = sizeof(WMI_BUFFER_HEADER);
     return TRUE;
 }
 
+static USHORT
+EtwpBufferStream(PETWP_TRACE Trace, const WMI_BUFFER_HEADER *Header)
+{
+    ULONG Processor;
+
+    ASSERT(Trace->StreamCount != 0 && Trace->StreamCount <= ETWP_MAX_STREAMS);
+    Processor = (Header->BufferFlag & ETW_BUFFER_FLAG_PROC_INDEX) ? Header->ClientContext.ProcessorIndex :
+                                                                   Header->ClientContext.ProcessorNumber;
+    return (USHORT)(Processor % Trace->StreamCount);
+}
+
 static BOOL
-EtwpParseRecord(PETWP_TRACE Trace)
+EtwpNextBuffer(PETWP_TRACE Trace, PETWP_STREAM Stream, ULONG First, PBOOL Failed)
+{
+    ULONG Index, Number = (ULONG)(Stream - Trace->Streams);
+
+    ASSERT(Number < Trace->StreamCount);
+    *Failed = FALSE;
+    for (Index = First; Index < Trace->BufferCount; Index++)
+    {
+        if (Trace->BufferStreams[Index] != Number)
+            continue;
+        if (EtwpReadBuffer(Trace, Stream, Index))
+            return TRUE;
+        *Failed = TRUE;
+        return FALSE;
+    }
+    return FALSE;
+}
+
+static BOOL
+EtwpParseRecord(PETWP_STREAM Stream)
 {
     ULONG Marker, Size;
     UCHAR HeaderType;
 
-    while (Trace->Offset + sizeof(ULONG) <= Trace->Used)
+    while (Stream->Offset + sizeof(ULONG) <= Stream->Used)
     {
-        Marker = *(PULONG)(Trace->Buffer + Trace->Offset);
+        Marker = *(PULONG)(Stream->Buffer + Stream->Offset);
         if (Marker == MAXULONG)
             break;
         if ((Marker & (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE)) != (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE))
@@ -126,36 +173,36 @@ EtwpParseRecord(PETWP_TRACE Trace)
         HeaderType = (UCHAR)((Marker & TRACE_HEADER_ENUM_MASK) >> 16);
         if (HeaderType == TRACE_HEADER_TYPE_SYSTEM32 || HeaderType == TRACE_HEADER_TYPE_SYSTEM64)
         {
-            PSYSTEM_TRACE_HEADER System = (PSYSTEM_TRACE_HEADER)(Trace->Buffer + Trace->Offset);
+            PSYSTEM_TRACE_HEADER System = (PSYSTEM_TRACE_HEADER)(Stream->Buffer + Stream->Offset);
 
-            if (Trace->Offset + sizeof(SYSTEM_TRACE_HEADER) > Trace->Used)
+            if (Stream->Offset + sizeof(SYSTEM_TRACE_HEADER) > Stream->Used)
                 break;
             Size = System->Packet.Size;
-            if (Size < sizeof(SYSTEM_TRACE_HEADER) || Trace->Offset + Size > Trace->Used)
+            if (Size < sizeof(SYSTEM_TRACE_HEADER) || Stream->Offset + Size > Stream->Used)
                 break;
-            Trace->RawTime = System->SystemTime.QuadPart;
+            Stream->RawTime = System->SystemTime.QuadPart;
         }
         else if (HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32 || HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER64)
         {
-            PETW_EVENT_HEADER_RECORD Event = (PETW_EVENT_HEADER_RECORD)(Trace->Buffer + Trace->Offset);
+            PETW_EVENT_HEADER_RECORD Event = (PETW_EVENT_HEADER_RECORD)(Stream->Buffer + Stream->Offset);
 
-            if (Trace->Offset + sizeof(ETW_EVENT_HEADER_RECORD) > Trace->Used)
+            if (Stream->Offset + sizeof(ETW_EVENT_HEADER_RECORD) > Stream->Used)
                 break;
             Size = Event->Size;
-            if (Size < sizeof(ETW_EVENT_HEADER_RECORD) || Trace->Offset + Size > Trace->Used)
+            if (Size < sizeof(ETW_EVENT_HEADER_RECORD) || Stream->Offset + Size > Stream->Used)
                 break;
-            Trace->RawTime = Event->TimeStamp.QuadPart;
+            Stream->RawTime = Event->TimeStamp.QuadPart;
         }
         else if (HeaderType == TRACE_HEADER_TYPE_FULL_HEADER32 || HeaderType == TRACE_HEADER_TYPE_FULL_HEADER64)
         {
-            PEVENT_TRACE_HEADER Event = (PEVENT_TRACE_HEADER)(Trace->Buffer + Trace->Offset);
+            PEVENT_TRACE_HEADER Event = (PEVENT_TRACE_HEADER)(Stream->Buffer + Stream->Offset);
 
-            if (Trace->Offset + sizeof(EVENT_TRACE_HEADER) > Trace->Used)
+            if (Stream->Offset + sizeof(EVENT_TRACE_HEADER) > Stream->Used)
                 break;
             Size = Event->Size;
-            if (Size < sizeof(EVENT_TRACE_HEADER) || Trace->Offset + Size > Trace->Used)
+            if (Size < sizeof(EVENT_TRACE_HEADER) || Stream->Offset + Size > Stream->Used)
                 break;
-            Trace->RawTime = Event->TimeStamp.QuadPart;
+            Stream->RawTime = Event->TimeStamp.QuadPart;
         }
         else
         {
@@ -163,16 +210,16 @@ EtwpParseRecord(PETWP_TRACE Trace)
             break;
         }
 
-        Trace->Record = Trace->Buffer + Trace->Offset;
-        Trace->RecordSize = Size;
-        Trace->HeaderType = HeaderType;
-        Trace->Offset += ALIGN_UP_BY(Size, sizeof(ULONG64));
-        Trace->Pending = TRUE;
+        Stream->Record = Stream->Buffer + Stream->Offset;
+        Stream->RecordSize = Size;
+        Stream->HeaderType = HeaderType;
+        Stream->Offset += ALIGN_UP_BY(Size, sizeof(ULONG64));
+        Stream->Pending = TRUE;
         return TRUE;
     }
 
-    Trace->Offset = Trace->Used;
-    Trace->Pending = FALSE;
+    Stream->Offset = Stream->Used;
+    Stream->Pending = FALSE;
     return FALSE;
 }
 
@@ -207,9 +254,10 @@ EtwpConvertTime(PETWP_TRACE Trace, LONGLONG Raw)
 static VOID
 EtwpDeliverEventRecord(PETWP_TRACE Trace)
 {
+    PETWP_STREAM Stream = Trace->Current;
     PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
-    PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Trace->Buffer;
-    PETW_EVENT_HEADER_RECORD Source = (PETW_EVENT_HEADER_RECORD)Trace->Record;
+    PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Stream->Buffer;
+    PETW_EVENT_HEADER_RECORD Source = (PETW_EVENT_HEADER_RECORD)Stream->Record;
     EVENT_HEADER_EXTENDED_DATA_ITEM Items[8];
     PETW_EVENT_EXTENDED_ITEM Item;
     EVENT_RECORD Record;
@@ -217,16 +265,16 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
     ULONG ItemCount = 0, Offset = sizeof(ETW_EVENT_HEADER_RECORD);
     LONGLONG Time;
 
-    ASSERT(Trace->RecordSize >= sizeof(ETW_EVENT_HEADER_RECORD));
-    Time = EtwpConvertTime(Trace, Trace->RawTime);
+    ASSERT(Stream->RecordSize >= sizeof(ETW_EVENT_HEADER_RECORD));
+    Time = EtwpConvertTime(Trace, Stream->RawTime);
     Logfile->CurrentTime = Time;
 
     if (Source->Flags & ETW_EVENT_FLAG_EXTENDED_INFO)
     {
-        while (Offset + sizeof(ETW_EVENT_EXTENDED_ITEM) <= Trace->RecordSize && ItemCount < ARRAYSIZE(Items))
+        while (Offset + sizeof(ETW_EVENT_EXTENDED_ITEM) <= Stream->RecordSize && ItemCount < ARRAYSIZE(Items))
         {
-            Item = (PETW_EVENT_EXTENDED_ITEM)(Trace->Record + Offset);
-            if (Item->Size < sizeof(*Item) + Item->DataSize || Offset + Item->Size > Trace->RecordSize)
+            Item = (PETW_EVENT_EXTENDED_ITEM)(Stream->Record + Offset);
+            if (Item->Size < sizeof(*Item) + Item->DataSize || Offset + Item->Size > Stream->RecordSize)
                 break;
             RtlZeroMemory(&Items[ItemCount], sizeof(Items[ItemCount]));
             Items[ItemCount].ExtType = Item->ExtType;
@@ -249,7 +297,7 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
         Record.EventHeader.Size = Source->Size;
         Record.EventHeader.HeaderType = 0;
         Record.EventHeader.Flags = Source->Flags |
-            ((Trace->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32) ? EVENT_HEADER_FLAG_32_BIT_HEADER : EVENT_HEADER_FLAG_64_BIT_HEADER);
+            ((Stream->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32) ? EVENT_HEADER_FLAG_32_BIT_HEADER : EVENT_HEADER_FLAG_64_BIT_HEADER);
         if (Buffer->BufferFlag & ETW_BUFFER_FLAG_PROC_INDEX)
             Record.EventHeader.Flags |= EVENT_HEADER_FLAG_PROCESSOR_INDEX;
         Record.EventHeader.EventProperty = Source->EventProperty;
@@ -262,16 +310,16 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
         Record.BufferContext = Buffer->ClientContext;
         Record.ExtendedDataCount = (USHORT)ItemCount;
         Record.ExtendedData = ItemCount ? Items : NULL;
-        Record.UserDataLength = (USHORT)(Trace->RecordSize - Offset);
-        Record.UserData = Record.UserDataLength ? Trace->Record + Offset : NULL;
+        Record.UserDataLength = (USHORT)(Stream->RecordSize - Offset);
+        Record.UserData = Record.UserDataLength ? Stream->Record + Offset : NULL;
         Record.UserContext = Logfile->Context;
         Logfile->EventRecordCallback(&Record);
         return;
     }
 
     RtlZeroMemory(&Event, sizeof(Event));
-    Event.Header.Size = (USHORT)Trace->RecordSize;
-    Event.Header.HeaderType = Trace->HeaderType;
+    Event.Header.Size = (USHORT)Stream->RecordSize;
+    Event.Header.HeaderType = Stream->HeaderType;
     Event.Header.MarkerFlags = (UCHAR)((TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24);
     Event.Header.Class.Type = Source->Descriptor.Opcode;
     Event.Header.Class.Level = Source->Descriptor.Level;
@@ -280,8 +328,8 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
     Event.Header.ProcessId = Source->ProcessId;
     Event.Header.TimeStamp.QuadPart = Time;
     Event.Header.Guid = Source->ProviderId;
-    Event.MofLength = Trace->RecordSize - Offset;
-    Event.MofData = Event.MofLength ? Trace->Record + Offset : NULL;
+    Event.MofLength = Stream->RecordSize - Offset;
+    Event.MofData = Event.MofLength ? Stream->Record + Offset : NULL;
     Event.BufferContext = Buffer->ClientContext;
     Logfile->CurrentEvent = Event;
     if (Logfile->EventCallback)
@@ -291,8 +339,9 @@ EtwpDeliverEventRecord(PETWP_TRACE Trace)
 static VOID
 EtwpDeliverRecord(PETWP_TRACE Trace)
 {
+    PETWP_STREAM Stream = Trace->Current;
     PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
-    PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Trace->Buffer;
+    PWMI_BUFFER_HEADER Buffer = (PWMI_BUFFER_HEADER)Stream->Buffer;
     EVENT_RECORD Record;
     EVENT_TRACE Event;
     GUID Guid;
@@ -301,15 +350,15 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
     ULONG ThreadId, ProcessId, KernelTime, UserTime, HeaderSize;
     LONGLONG Time;
 
-    if (Trace->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32 || Trace->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER64)
+    if (Stream->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER32 || Stream->HeaderType == TRACE_HEADER_TYPE_EVENT_HEADER64)
     {
         EtwpDeliverEventRecord(Trace);
         return;
     }
 
-    if (Trace->HeaderType == TRACE_HEADER_TYPE_SYSTEM32 || Trace->HeaderType == TRACE_HEADER_TYPE_SYSTEM64)
+    if (Stream->HeaderType == TRACE_HEADER_TYPE_SYSTEM32 || Stream->HeaderType == TRACE_HEADER_TYPE_SYSTEM64)
     {
-        PSYSTEM_TRACE_HEADER System = (PSYSTEM_TRACE_HEADER)Trace->Record;
+        PSYSTEM_TRACE_HEADER System = (PSYSTEM_TRACE_HEADER)Stream->Record;
 
         if (System->Packet.Group != EVENT_TRACE_GROUP_HEADER)
             return;
@@ -325,7 +374,7 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
     }
     else
     {
-        PEVENT_TRACE_HEADER Header = (PEVENT_TRACE_HEADER)Trace->Record;
+        PEVENT_TRACE_HEADER Header = (PEVENT_TRACE_HEADER)Stream->Record;
 
         Guid = Header->Guid;
         Type = Header->Class.Type;
@@ -338,7 +387,7 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
         HeaderSize = sizeof(EVENT_TRACE_HEADER);
     }
 
-    Time = EtwpConvertTime(Trace, Trace->RawTime);
+    Time = EtwpConvertTime(Trace, Stream->RawTime);
     Logfile->CurrentTime = Time;
 
     if (Logfile->ProcessTraceMode & PROCESS_TRACE_MODE_EVENT_RECORD)
@@ -348,9 +397,9 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
 
         RtlZeroMemory(&Record, sizeof(Record));
         Record.EventHeader.Size = sizeof(EVENT_HEADER);
-        Record.EventHeader.HeaderType = Trace->HeaderType;
+        Record.EventHeader.HeaderType = Stream->HeaderType;
         Record.EventHeader.Flags = EVENT_HEADER_FLAG_CLASSIC_HEADER |
-            ((Trace->HeaderType == TRACE_HEADER_TYPE_SYSTEM32 || Trace->HeaderType == TRACE_HEADER_TYPE_FULL_HEADER32) ?
+            ((Stream->HeaderType == TRACE_HEADER_TYPE_SYSTEM32 || Stream->HeaderType == TRACE_HEADER_TYPE_FULL_HEADER32) ?
              EVENT_HEADER_FLAG_32_BIT_HEADER : EVENT_HEADER_FLAG_64_BIT_HEADER);
         if (Buffer->BufferFlag & ETW_BUFFER_FLAG_PROC_INDEX)
             Record.EventHeader.Flags |= EVENT_HEADER_FLAG_PROCESSOR_INDEX;
@@ -364,16 +413,16 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
         Record.EventHeader.KernelTime = KernelTime;
         Record.EventHeader.UserTime = UserTime;
         Record.BufferContext = Buffer->ClientContext;
-        Record.UserDataLength = (USHORT)(Trace->RecordSize - HeaderSize);
-        Record.UserData = Record.UserDataLength ? Trace->Record + HeaderSize : NULL;
+        Record.UserDataLength = (USHORT)(Stream->RecordSize - HeaderSize);
+        Record.UserData = Record.UserDataLength ? Stream->Record + HeaderSize : NULL;
         Record.UserContext = Logfile->Context;
         Logfile->EventRecordCallback(&Record);
         return;
     }
 
     RtlZeroMemory(&Event, sizeof(Event));
-    Event.Header.Size = (USHORT)Trace->RecordSize;
-    Event.Header.HeaderType = Trace->HeaderType;
+    Event.Header.Size = (USHORT)Stream->RecordSize;
+    Event.Header.HeaderType = Stream->HeaderType;
     Event.Header.MarkerFlags = (UCHAR)((TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) >> 24);
     Event.Header.Class.Type = Type;
     Event.Header.Class.Level = Level;
@@ -384,8 +433,8 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
     Event.Header.Guid = Guid;
     Event.Header.KernelTime = KernelTime;
     Event.Header.UserTime = UserTime;
-    Event.MofLength = Trace->RecordSize - HeaderSize;
-    Event.MofData = Event.MofLength ? Trace->Record + HeaderSize : NULL;
+    Event.MofLength = Stream->RecordSize - HeaderSize;
+    Event.MofData = Event.MofLength ? Stream->Record + HeaderSize : NULL;
     Event.BufferContext = Buffer->ClientContext;
     Logfile->CurrentEvent = Event;
     if (Logfile->EventCallback)
@@ -393,14 +442,15 @@ EtwpDeliverRecord(PETWP_TRACE Trace)
 }
 
 static BOOL
-EtwpAdvance(PETWP_TRACE Trace, PULONG Error)
+EtwpAdvance(PETWP_TRACE Trace, PETWP_STREAM Stream, PULONG Error)
 {
     PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
+    BOOL Failed;
 
-    while (!EtwpParseRecord(Trace))
+    while (!EtwpParseRecord(Stream))
     {
         Logfile->BuffersRead++;
-        Logfile->Filled = Trace->Used;
+        Logfile->Filled = Stream->Used;
         Logfile->EventsLost = Trace->EventsLost;
         if (Logfile->BufferCallback && !Logfile->BufferCallback(Logfile))
         {
@@ -408,48 +458,77 @@ EtwpAdvance(PETWP_TRACE Trace, PULONG Error)
             return FALSE;
         }
 
-        if (++Trace->BufferIndex >= Trace->BufferCount || !EtwpReadBuffer(Trace, Trace->BufferIndex))
+        if (!EtwpNextBuffer(Trace, Stream, Stream->BufferIndex + 1, &Failed))
             return TRUE;
     }
     return TRUE;
 }
 
 static ULONG
-EtwpOpenFile(PETWP_TRACE Trace, LPCWSTR FileName)
+EtwpIndexStreams(PETWP_TRACE Trace, PUCHAR FirstBuffer)
+{
+    WMI_BUFFER_HEADER Header;
+    LARGE_INTEGER Offset;
+    ULONG Index, Count;
+    DWORD Read;
+
+    Count = Trace->Logfile->LogfileHeader.NumberOfProcessors;
+    Trace->StreamCount = Count == 0 ? 1 : min(Count, ETWP_MAX_STREAMS);
+    Trace->Streams = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Trace->StreamCount * sizeof(*Trace->Streams));
+    Trace->BufferStreams = HeapAlloc(GetProcessHeap(), 0, Trace->BufferCount * sizeof(*Trace->BufferStreams));
+    if (!Trace->Streams || !Trace->BufferStreams)
+    {
+        HeapFree(GetProcessHeap(), 0, FirstBuffer);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+
+    for (Index = 0; Index < Trace->BufferCount; Index++)
+    {
+        if (Index == 0)
+        {
+            RtlCopyMemory(&Header, FirstBuffer, sizeof(Header));
+        }
+        else
+        {
+            Offset.QuadPart = (LONGLONG)Index * Trace->BufferSize;
+            if (!SetFilePointerEx(Trace->File, Offset, NULL, FILE_BEGIN) ||
+                !ReadFile(Trace->File, &Header, sizeof(Header), &Read, NULL) || Read != sizeof(Header))
+            {
+                HeapFree(GetProcessHeap(), 0, FirstBuffer);
+                return ERROR_BAD_FORMAT;
+            }
+        }
+        Trace->BufferStreams[Index] = EtwpBufferStream(Trace, &Header);
+        ASSERT(Trace->BufferStreams[Index] < Trace->StreamCount);
+    }
+
+    Trace->Streams[Trace->BufferStreams[0]].Buffer = FirstBuffer;
+    for (Index = 0; Index < Trace->BufferCount; Index++)
+    {
+        PETWP_STREAM Stream = &Trace->Streams[Trace->BufferStreams[Index]];
+
+        if (Stream->Buffer)
+            continue;
+        Stream->Buffer = HeapAlloc(GetProcessHeap(), 0, Trace->BufferSize);
+        if (!Stream->Buffer)
+            return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    return ERROR_SUCCESS;
+}
+
+static ULONG
+EtwpParseLogfileHeader(PETWP_TRACE Trace, PETWP_STREAM First)
 {
     PEVENT_TRACE_LOGFILEW Logfile = Trace->Logfile;
     PSYSTEM_TRACE_HEADER System;
     PUCHAR Data;
-    WMI_BUFFER_HEADER Header;
-    LARGE_INTEGER FileSize;
     ULONG PointerSize, Available, Zone, Boot;
-    DWORD Read;
 
-    Trace->File = CreateFileW(FileName, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (Trace->File == INVALID_HANDLE_VALUE)
-        return GetLastError();
-
-    if (!ReadFile(Trace->File, &Header, sizeof(Header), &Read, NULL) || Read != sizeof(Header) ||
-        Header.BufferSize < sizeof(WMI_BUFFER_HEADER) + sizeof(SYSTEM_TRACE_HEADER) ||
-        !GetFileSizeEx(Trace->File, &FileSize) || FileSize.QuadPart < Header.BufferSize)
-    {
-        return ERROR_BAD_FORMAT;
-    }
-
-    Trace->BufferSize = Header.BufferSize;
-    Trace->BufferCount = (ULONG)(FileSize.QuadPart / Header.BufferSize);
-    Trace->Buffer = HeapAlloc(GetProcessHeap(), 0, Trace->BufferSize);
-    if (!Trace->Buffer)
-        return ERROR_NOT_ENOUGH_MEMORY;
-    if (!EtwpReadBuffer(Trace, 0))
-        return ERROR_BAD_FORMAT;
-
-    System = (PSYSTEM_TRACE_HEADER)(Trace->Buffer + sizeof(WMI_BUFFER_HEADER));
+    System = (PSYSTEM_TRACE_HEADER)(First->Buffer + sizeof(WMI_BUFFER_HEADER));
     if ((System->Marker & (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE)) != (TRACE_HEADER_FLAG | TRACE_HEADER_EVENT_TRACE) ||
         System->Packet.Group != EVENT_TRACE_GROUP_HEADER ||
         System->Packet.Size < sizeof(SYSTEM_TRACE_HEADER) + FIELD_OFFSET(TRACE_LOGFILE_HEADER, LoggerName) ||
-        sizeof(WMI_BUFFER_HEADER) + System->Packet.Size > Trace->Used)
+        sizeof(WMI_BUFFER_HEADER) + System->Packet.Size > First->Used)
     {
         return ERROR_BAD_FORMAT;
     }
@@ -477,6 +556,47 @@ EtwpOpenFile(PETWP_TRACE Trace, LPCWSTR FileName)
     Trace->BaseRaw = System->SystemTime.QuadPart;
     Trace->EventsLost = Logfile->LogfileHeader.EventsLost;
     return ERROR_SUCCESS;
+}
+
+static ULONG
+EtwpOpenFile(PETWP_TRACE Trace, LPCWSTR FileName)
+{
+    ETWP_STREAM First;
+    WMI_BUFFER_HEADER Header;
+    LARGE_INTEGER FileSize;
+    ULONG Error;
+    DWORD Read;
+
+    Trace->File = CreateFileW(FileName, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (Trace->File == INVALID_HANDLE_VALUE)
+        return GetLastError();
+
+    if (!ReadFile(Trace->File, &Header, sizeof(Header), &Read, NULL) || Read != sizeof(Header) ||
+        Header.BufferSize < sizeof(WMI_BUFFER_HEADER) + sizeof(SYSTEM_TRACE_HEADER) ||
+        !GetFileSizeEx(Trace->File, &FileSize) || FileSize.QuadPart < Header.BufferSize)
+    {
+        return ERROR_BAD_FORMAT;
+    }
+
+    Trace->BufferSize = Header.BufferSize;
+    Trace->BufferCount = (ULONG)(FileSize.QuadPart / Header.BufferSize);
+    RtlZeroMemory(&First, sizeof(First));
+    First.Buffer = HeapAlloc(GetProcessHeap(), 0, Trace->BufferSize);
+    if (!First.Buffer)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!EtwpReadBuffer(Trace, &First, 0))
+    {
+        HeapFree(GetProcessHeap(), 0, First.Buffer);
+        return ERROR_BAD_FORMAT;
+    }
+    Error = EtwpParseLogfileHeader(Trace, &First);
+    if (Error != ERROR_SUCCESS)
+    {
+        HeapFree(GetProcessHeap(), 0, First.Buffer);
+        return Error;
+    }
+    return EtwpIndexStreams(Trace, First.Buffer);
 }
 
 static TRACEHANDLE
@@ -730,8 +850,10 @@ ProcessTrace(IN PTRACEHANDLE HandleArray,
 {
     PETWP_TRACE Traces[ETWP_MAX_PROCESS_HANDLES];
     PETWP_TRACE Best;
+    PETWP_STREAM Stream, BestStream;
     LONGLONG Start = 0, End = MAXLONGLONG, Time, BestTime = 0;
-    ULONG Error = ERROR_SUCCESS, i, Active;
+    ULONG Error = ERROR_SUCCESS, i, s;
+    BOOL Failed;
 
     if (!HandleArray)
         return ERROR_INVALID_PARAMETER;
@@ -766,37 +888,55 @@ ProcessTrace(IN PTRACEHANDLE HandleArray,
     {
         if (Traces[i]->RealTime)
             continue;
-        Traces[i]->BufferIndex = 0;
         Traces[i]->Logfile->BuffersRead = 0;
-        if (!EtwpReadBuffer(Traces[i], 0))
-            Error = ERROR_BAD_FORMAT;
-        else if (!EtwpAdvance(Traces[i], &Error))
-            break;
+        for (s = 0; s < Traces[i]->StreamCount && Error == ERROR_SUCCESS; s++)
+        {
+            Stream = &Traces[i]->Streams[s];
+            Stream->Pending = FALSE;
+            if (!EtwpNextBuffer(Traces[i], Stream, 0, &Failed))
+            {
+                if (Failed)
+                    Error = ERROR_BAD_FORMAT;
+                continue;
+            }
+            if (!EtwpAdvance(Traces[i], Stream, &Error))
+                break;
+        }
     }
 
     while (Error == ERROR_SUCCESS)
     {
         Best = NULL;
-        for (i = 0, Active = 0; i < HandleCount; i++)
+        BestStream = NULL;
+        for (i = 0; i < HandleCount; i++)
         {
-            if (Traces[i]->RealTime || !Traces[i]->Pending)
+            if (Traces[i]->RealTime)
                 continue;
-            Active++;
-            Time = EtwpConvertTime(Traces[i], Traces[i]->RawTime);
-            if (!Best || Time < BestTime)
+            for (s = 0; s < Traces[i]->StreamCount; s++)
             {
-                Best = Traces[i];
-                BestTime = Time;
+                Stream = &Traces[i]->Streams[s];
+                if (!Stream->Pending)
+                    continue;
+                Time = EtwpConvertTime(Traces[i], Stream->RawTime);
+                if (!Best || Time < BestTime)
+                {
+                    Best = Traces[i];
+                    BestStream = Stream;
+                    BestTime = Time;
+                }
             }
         }
         if (!Best)
             break;
 
+        ASSERT(BestStream->Pending && BestStream->Record != NULL);
+        Best->Current = BestStream;
         if (BestTime >= Start && BestTime <= End)
             EtwpDeliverRecord(Best);
+        Best->Current = NULL;
 
-        Best->Pending = FALSE;
-        if (!EtwpAdvance(Best, &Error))
+        BestStream->Pending = FALSE;
+        if (!EtwpAdvance(Best, BestStream, &Error))
             break;
     }
 

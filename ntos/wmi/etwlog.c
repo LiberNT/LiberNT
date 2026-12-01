@@ -66,7 +66,8 @@ typedef struct _ETWP_LOGGER
     KSPIN_LOCK BufferSpinLock;
     KGUARDED_MUTEX BufferMutex;
     PWMI_BUFFER_HEADER HeaderBuffer;
-    PWMI_BUFFER_HEADER CurrentBuffer;
+    ULONG StreamCount;
+    PWMI_BUFFER_HEADER *CurrentBuffers;
     PWMI_BUFFER_HEADER FreeList;
     PWMI_BUFFER_HEADER FlushHead;
     PWMI_BUFFER_HEADER FlushTail;
@@ -254,7 +255,7 @@ EtwpInitializeBuffer(
     RtlZeroMemory(Buffer, sizeof(*Buffer));
     Buffer->BufferSize = Logger->BufferSize;
     Buffer->CurrentOffset = sizeof(*Buffer);
-    Buffer->ClientContext.ProcessorNumber = (UCHAR)KeGetCurrentPrcb()->Number;
+    Buffer->ClientContext.ProcessorIndex = 0;
     Buffer->ClientContext.LoggerId = Logger->LoggerId;
     Buffer->State = EtwBufferStateGeneralLogging;
     Buffer->BufferType = BufferType;
@@ -296,8 +297,17 @@ EtwpDereferenceLogger(
         ZwClose(Logger->LogFileHandle);
     if (Logger->HeaderBuffer)
         ExFreePoolWithTag(Logger->HeaderBuffer, ETWP_TAG);
-    if (Logger->CurrentBuffer)
-        ExFreePoolWithTag(Logger->CurrentBuffer, ETWP_TAG);
+    if (Logger->CurrentBuffers)
+    {
+        ULONG Stream;
+
+        for (Stream = 0; Stream < Logger->StreamCount; Stream++)
+        {
+            if (Logger->CurrentBuffers[Stream])
+                ExFreePoolWithTag(Logger->CurrentBuffers[Stream], ETWP_TAG);
+        }
+        ExFreePoolWithTag(Logger->CurrentBuffers, ETWP_TAG);
+    }
     EtwpFreeBufferList(Logger->FreeList);
     EtwpFreeBufferList(Logger->FlushHead);
     if (Logger->LoggerName.Buffer)
@@ -382,17 +392,33 @@ EtwpReferenceLoggerByName(
 }
 
 static
+ULONG
+EtwpCurrentStream(
+    _In_ PETWP_LOGGER Logger)
+{
+    ULONG Stream;
+
+    ASSERT(Logger->StreamCount != 0);
+    Stream = KeGetCurrentPrcb()->Number % Logger->StreamCount;
+    ASSERT(Stream < Logger->StreamCount);
+    return Stream;
+}
+
+static
 PWMI_BUFFER_HEADER
 EtwpTakeFreeBuffer(
-    _In_ PETWP_LOGGER Logger)
+    _In_ PETWP_LOGGER Logger,
+    _In_ ULONG Stream)
 {
     PWMI_BUFFER_HEADER Buffer = Logger->FreeList;
 
+    ASSERT(Stream < Logger->StreamCount && Stream <= MAXUSHORT);
     if (Buffer)
     {
         Logger->FreeList = Buffer->NextBuffer;
         Logger->FreeBuffers--;
         EtwpInitializeBuffer(Logger, Buffer, ETW_BUFFER_TYPE_GENERIC);
+        Buffer->ClientContext.ProcessorIndex = (USHORT)Stream;
     }
 
     return Buffer;
@@ -401,9 +427,15 @@ EtwpTakeFreeBuffer(
 static
 VOID
 EtwpQueueCurrentBuffer(
-    _In_ PETWP_LOGGER Logger)
+    _In_ PETWP_LOGGER Logger,
+    _In_ ULONG Stream)
 {
-    PWMI_BUFFER_HEADER Buffer = Logger->CurrentBuffer;
+    PWMI_BUFFER_HEADER Buffer;
+
+    ASSERT(Stream < Logger->StreamCount);
+    Buffer = Logger->CurrentBuffers[Stream];
+    ASSERT(Buffer != NULL);
+    ASSERT(Buffer->ClientContext.ProcessorIndex == Stream);
 
     Buffer->NextBuffer = NULL;
     if (Logger->FlushTail)
@@ -411,7 +443,7 @@ EtwpQueueCurrentBuffer(
     else
         Logger->FlushHead = Buffer;
     Logger->FlushTail = Buffer;
-    Logger->CurrentBuffer = NULL;
+    Logger->CurrentBuffers[Stream] = NULL;
 }
 
 /*
@@ -433,10 +465,12 @@ EtwpReserveRecord(
     BOOLEAN Done = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
     KIRQL OldIrql;
+    ULONG Stream;
 
     while (!Done)
     {
         OldIrql = EtwpLockBuffers(Logger);
+        Stream = EtwpCurrentStream(Logger);
 
         if (Spare)
         {
@@ -446,17 +480,17 @@ EtwpReserveRecord(
             Spare = NULL;
         }
 
-        Buffer = Logger->CurrentBuffer;
+        Buffer = Logger->CurrentBuffers[Stream];
         if (!Logger->StopRequested && Buffer && Buffer->CurrentOffset + Reserved > Logger->BufferSize)
         {
-            EtwpQueueCurrentBuffer(Logger);
+            EtwpQueueCurrentBuffer(Logger, Stream);
             Wake = TRUE;
             Buffer = NULL;
         }
         if (!Logger->StopRequested && !Buffer)
         {
-            Buffer = EtwpTakeFreeBuffer(Logger);
-            Logger->CurrentBuffer = Buffer;
+            Buffer = EtwpTakeFreeBuffer(Logger, Stream);
+            Logger->CurrentBuffers[Stream] = Buffer;
         }
 
         Done = TRUE;
@@ -509,15 +543,17 @@ static
 VOID
 EtwpSealBuffer(
     _In_ PETWP_LOGGER Logger,
-    _Inout_ PWMI_BUFFER_HEADER Buffer)
+    _Inout_ PWMI_BUFFER_HEADER Buffer,
+    _In_ BOOLEAN FlushMarker)
 {
     ULONG Used = Buffer->CurrentOffset;
 
+    ASSERT(Used >= sizeof(WMI_BUFFER_HEADER) && Used <= Logger->BufferSize);
     Buffer->NextBuffer = NULL;
     Buffer->SavedOffset = Used;
     Buffer->Offset = Used;
     Buffer->State = EtwBufferStateFlush;
-    Buffer->BufferFlag = ETW_BUFFER_FLAG_FLUSH_MARKER | ETW_BUFFER_FLAG_PROC_INDEX;
+    Buffer->BufferFlag = ETW_BUFFER_FLAG_PROC_INDEX | (FlushMarker ? ETW_BUFFER_FLAG_FLUSH_MARKER : 0);
     RtlFillMemory((PUCHAR)Buffer + Used, Logger->BufferSize - Used, 0xFF);
 }
 
@@ -525,7 +561,8 @@ static
 VOID
 EtwpWriteBuffer(
     _In_ PETWP_LOGGER Logger,
-    _Inout_ PWMI_BUFFER_HEADER Buffer)
+    _Inout_ PWMI_BUFFER_HEADER Buffer,
+    _In_ BOOLEAN FlushMarker)
 {
     IO_STATUS_BLOCK IoStatusBlock;
     LARGE_INTEGER Offset;
@@ -533,7 +570,7 @@ EtwpWriteBuffer(
 
     Buffer->TimeStamp.QuadPart = EtwpQueryClock(Logger);
     Buffer->SequenceNumber = ++Logger->SequenceNumber;
-    EtwpSealBuffer(Logger, Buffer);
+    EtwpSealBuffer(Logger, Buffer, FlushMarker);
 
     if (!Logger->LogFileHandle)
     {
@@ -586,7 +623,7 @@ EtwpWriteHeaderBuffer(
     IO_STATUS_BLOCK IoStatusBlock;
     LARGE_INTEGER Offset;
 
-    EtwpSealBuffer(Logger, Logger->HeaderBuffer);
+    EtwpSealBuffer(Logger, Logger->HeaderBuffer, TRUE);
     Offset.QuadPart = 0;
     return ZwWriteFile(Logger->LogFileHandle,
                        NULL,
@@ -630,7 +667,6 @@ EtwpBuildHeaderBuffer(
     }
 
     EtwpInitializeBuffer(Logger, Buffer, ETW_BUFFER_TYPE_HEADER);
-    Buffer->ClientContext.ProcessorNumber = 0;
 
     SystemHeader = (PSYSTEM_TRACE_HEADER)(Buffer + 1);
     RtlZeroMemory(SystemHeader, Size);
@@ -650,7 +686,7 @@ EtwpBuildHeaderBuffer(
     LogHeader->VersionDetail.SubVersion = 1;
     LogHeader->VersionDetail.SubMinorVersion = 5;
     LogHeader->ProviderVersion = NtBuildNumber & 0xFFFF;
-    LogHeader->NumberOfProcessors = KeProcessorCount;
+    LogHeader->NumberOfProcessors = Logger->StreamCount;
     LogHeader->TimerResolution = KeMaximumIncrement;
     LogHeader->MaximumFileSize = Logger->MaximumFileSize;
     LogHeader->LogFileMode = Logger->LogFileMode & ~EVENT_TRACE_PERSIST_ON_HYBRID_SHUTDOWN;
@@ -703,15 +739,18 @@ EtwpFlushBuffers(
 {
     PWMI_BUFFER_HEADER Buffer, List;
     KIRQL OldIrql;
+    ULONG Stream;
 
     KeWaitForSingleObject(&Logger->FileLock, Executive, KernelMode, FALSE, NULL);
 
     OldIrql = EtwpLockBuffers(Logger);
-    if (IncludeCurrent &&
-        Logger->CurrentBuffer &&
-        Logger->CurrentBuffer->CurrentOffset > sizeof(WMI_BUFFER_HEADER))
+    for (Stream = 0; IncludeCurrent && Stream < Logger->StreamCount; Stream++)
     {
-        EtwpQueueCurrentBuffer(Logger);
+        if (Logger->CurrentBuffers[Stream] &&
+            Logger->CurrentBuffers[Stream]->CurrentOffset > sizeof(WMI_BUFFER_HEADER))
+        {
+            EtwpQueueCurrentBuffer(Logger, Stream);
+        }
     }
     List = Logger->FlushHead;
     Logger->FlushHead = NULL;
@@ -723,7 +762,7 @@ EtwpFlushBuffers(
         Buffer = List;
         List = Buffer->NextBuffer;
         EtwpWaitForBufferWriters(Buffer);
-        EtwpWriteBuffer(Logger, Buffer);
+        EtwpWriteBuffer(Logger, Buffer, IncludeCurrent && List == NULL);
 
         OldIrql = EtwpLockBuffers(Logger);
         Buffer->NextBuffer = Logger->FreeList;
@@ -961,7 +1000,9 @@ EtwpStartLogger(
         Logger->BufferSizeKb = ETWP_MAX_BUFFER_SIZE;
     Logger->BufferSize = Logger->BufferSizeKb << 10;
 
-    MinimumBuffers = 2 * KeProcessorCount;
+    Logger->StreamCount = (Mode & EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING) ? 1 : KeProcessorCount;
+    ASSERT(Logger->StreamCount != 0 && Logger->StreamCount <= MAXUSHORT + 1);
+    MinimumBuffers = 2 * Logger->StreamCount;
     Logger->MinimumBuffers = max(Info->MinimumBuffers, MinimumBuffers);
     Logger->MaximumBuffers = Info->MaximumBuffers ? Info->MaximumBuffers : MinimumBuffers + ETWP_EXTRA_BUFFERS;
     if (Logger->MaximumBuffers < Logger->MinimumBuffers)
@@ -994,6 +1035,14 @@ EtwpStartLogger(
         (ULONGLONG)Logger->MinimumBuffers * Logger->BufferSize > (ULONGLONG)MmNumberOfPhysicalPages * PAGE_SIZE)
     {
         Status = STATUS_NO_MEMORY;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Logger->CurrentBuffers = ExAllocatePoolZero(NonPagedPoolNx,
+                                                    Logger->StreamCount * sizeof(*Logger->CurrentBuffers),
+                                                    ETWP_TAG);
+        if (!Logger->CurrentBuffers)
+            Status = STATUS_NO_MEMORY;
     }
 
     for (i = 0; NT_SUCCESS(Status) && i < Logger->MinimumBuffers; i++)

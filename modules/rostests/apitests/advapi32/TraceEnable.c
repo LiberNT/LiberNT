@@ -280,6 +280,214 @@ cleanup:
     CloseHandle(Record.Event);
 }
 
+static const GUID StreamProvider = { 0x1d6e3a4b, 0x9b2c, 0x4f11, { 0x8a, 0x77, 0x41, 0x62, 0x65, 0x72, 0x4e, 0x11 } };
+
+#define STREAM_EVENTS_PER_PROCESSOR 200
+#define STREAM_MAX_PROCESSORS 64
+
+typedef struct _STREAM_SUMMARY
+{
+    LONG Total;
+    LONG OutOfOrder;
+    LONG WrongProcessor;
+    LONG NoIndexFlag;
+    LONG PerProcessor[STREAM_MAX_PROCESSORS];
+    LONGLONG LastTime;
+    BOOL PerProcessorStreams;
+} STREAM_SUMMARY, *PSTREAM_SUMMARY;
+
+static REGHANDLE StreamHandle;
+
+static void WINAPI
+StreamCallback(PEVENT_RECORD Record)
+{
+    PSTREAM_SUMMARY Summary = Record->UserContext;
+    USHORT Processor = Record->BufferContext.ProcessorIndex;
+
+    if (!IsEqualGUID(&Record->EventHeader.ProviderId, &StreamProvider))
+        return;
+    Summary->Total++;
+    if (Record->EventHeader.TimeStamp.QuadPart < Summary->LastTime)
+        Summary->OutOfOrder++;
+    Summary->LastTime = Record->EventHeader.TimeStamp.QuadPart;
+    if (!(Record->EventHeader.Flags & EVENT_HEADER_FLAG_PROCESSOR_INDEX))
+        Summary->NoIndexFlag++;
+    if (Processor < STREAM_MAX_PROCESSORS)
+        Summary->PerProcessor[Processor]++;
+    if (Summary->PerProcessorStreams ? Processor != Record->EventHeader.EventDescriptor.Id : Processor != 0)
+        Summary->WrongProcessor++;
+}
+
+static DWORD WINAPI
+StreamWriter(PVOID Parameter)
+{
+    EVENT_DESCRIPTOR Descriptor = { 0, 0, 0, 4, 0, 0, 0 };
+    ULONG Processor = (ULONG)(ULONG_PTR)Parameter;
+    ULONG Index;
+
+    Descriptor.Id = (USHORT)Processor;
+    if (!SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)1 << Processor))
+        return 1;
+    if (GetCurrentProcessorNumber() != Processor)
+        return 2;
+    for (Index = 0; Index < STREAM_EVENTS_PER_PROCESSOR; Index++)
+    {
+        if (EventWrite(StreamHandle, &Descriptor, 0, NULL) != ERROR_SUCCESS)
+            return 3;
+    }
+    return 0;
+}
+
+static void
+CheckLogBuffers(PCWSTR LogFile, ULONG Processors, BOOL PerProcessorStreams)
+{
+    HANDLE File;
+    PUCHAR Data;
+    DWORD Size, Read, BufferSize, Count, Index;
+    ULONG HeaderFlag, LastFlag, MiddleFlags = 0, Stamps = 0, BadStamps = 0, Expected;
+
+    File = CreateFileW(LogFile, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "opening %ls failed: %lu\n", LogFile, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    Size = GetFileSize(File, NULL);
+    Data = HeapAlloc(GetProcessHeap(), 0, Size);
+    ok(Data && ReadFile(File, Data, Size, &Read, NULL) && Read == Size, "reading %ls failed\n", LogFile);
+    CloseHandle(File);
+    if (!Data)
+        return;
+
+    BufferSize = *(PULONG)Data;
+    Count = BufferSize ? Size / BufferSize : 0;
+    ok(BufferSize == 4096 && Count >= 3 && Count * BufferSize == Size, "%lu bytes in buffers of %lu\n", Size, BufferSize);
+    if (Count >= 3)
+    {
+        HeaderFlag = *(PUSHORT)(Data + 0x34);
+        LastFlag = *(PUSHORT)(Data + (Count - 1) * BufferSize + 0x34);
+        for (Index = 1; Index < Count; Index++)
+        {
+            PUCHAR Buffer = Data + Index * BufferSize;
+            USHORT Processor = *(PUSHORT)(Buffer + 0x28);
+
+            if (Index + 1 < Count)
+                MiddleFlags |= *(PUSHORT)(Buffer + 0x34);
+            if (Processor >= (PerProcessorStreams ? Processors : 1))
+                BadStamps++;
+            else
+                Stamps |= 1UL << Processor;
+            ok(*(PUSHORT)(Buffer + 0x36) == 0, "buffer %lu has type %u\n", Index, *(PUSHORT)(Buffer + 0x36));
+        }
+        ok(*(PUSHORT)(Data + 0x28) == 0 && *(PUSHORT)(Data + 0x36) == 4, "header buffer: processor %u type %u\n",
+           *(PUSHORT)(Data + 0x28), *(PUSHORT)(Data + 0x36));
+        ok(HeaderFlag == 0x21, "header buffer flags 0x%lx\n", HeaderFlag);
+        ok(LastFlag == 0x21, "last buffer flags 0x%lx\n", LastFlag);
+        ok(MiddleFlags == 0x20, "full buffer flags 0x%lx\n", MiddleFlags);
+        ok(BadStamps == 0, "%lu buffers stamped with a processor out of range\n", BadStamps);
+        Expected = PerProcessorStreams && Processors < 32 ? (1UL << Processors) - 1 : 1;
+        ok(Stamps == Expected, "buffers carry processors 0x%lx\n", Stamps);
+    }
+    HeapFree(GetProcessHeap(), 0, Data);
+}
+
+static void
+TestStreams(ULONG Mode, PCWSTR Name)
+{
+    typedef ULONG (WINAPI *PTRACE_QUERY_INFORMATION)(TRACEHANDLE, TRACE_QUERY_INFO_CLASS, PVOID, ULONG, PULONG);
+    PTRACE_QUERY_INFORMATION Query;
+    static SESSION_PROPERTIES Props;
+    STREAM_SUMMARY Summary;
+    EVENT_TRACE_LOGFILEW Log;
+    TRACEHANDLE Session = 0, Processing;
+    HANDLE Threads[STREAM_MAX_PROCESSORS];
+    WCHAR LogFile[MAX_PATH];
+    SYSTEM_INFO Info;
+    BOOL PerProcessor = !(Mode & EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING);
+    ULONG Processors, Index, Status, Streams = 0, Length = 0, Started = 0;
+    DWORD ExitCode;
+
+    Query = (PTRACE_QUERY_INFORMATION)GetProcAddress(GetModuleHandleW(L"advapi32.dll"), "TraceQueryInformation");
+    GetSystemInfo(&Info);
+    Processors = min(Info.dwNumberOfProcessors, STREAM_MAX_PROCESSORS);
+    GetTempPathW(MAX_PATH, LogFile);
+    lstrcatW(LogFile, Name);
+    lstrcatW(LogFile, L".etl");
+
+    InitProperties(&Props, NULL);
+    ControlTraceW(0, Name, &Props.Properties, EVENT_TRACE_CONTROL_STOP);
+    DeleteFileW(LogFile);
+    InitProperties(&Props, LogFile);
+    Props.Properties.LogFileMode |= Mode;
+    Props.Properties.BufferSize = 4;
+    Status = StartTraceW(&Session, Name, &Props.Properties);
+    ok(Status == ERROR_SUCCESS, "StartTraceW(%ls) failed: %lu\n", Name, Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    ok(Props.Properties.MinimumBuffers == (PerProcessor ? 2 * Info.dwNumberOfProcessors : 2),
+       "%lu minimum buffers for %lu processors\n", Props.Properties.MinimumBuffers, Info.dwNumberOfProcessors);
+    ok(Props.Properties.MaximumBuffers == Props.Properties.MinimumBuffers + 22,
+       "%lu maximum buffers for %lu minimum\n", Props.Properties.MaximumBuffers, Props.Properties.MinimumBuffers);
+    ok(Query != NULL, "TraceQueryInformation is missing\n");
+    if (Query)
+    {
+        Status = Query(Session, TraceStreamCount, &Streams, sizeof(Streams), &Length);
+        ok(Status == ERROR_SUCCESS && Length == sizeof(Streams), "TraceStreamCount: %lu, length %lu\n", Status, Length);
+        ok(Streams == (PerProcessor ? Info.dwNumberOfProcessors : 1), "%lu streams for %lu processors\n", Streams,
+           Info.dwNumberOfProcessors);
+    }
+
+    ok(EventRegister(&StreamProvider, NULL, NULL, &StreamHandle) == ERROR_SUCCESS, "EventRegister failed\n");
+    ok(EnableTraceEx2(Session, &StreamProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 0, NULL) == ERROR_SUCCESS,
+       "enabling the stream provider failed\n");
+    for (Index = 0; Index < Processors; Index++)
+    {
+        Threads[Index] = CreateThread(NULL, 0, StreamWriter, (PVOID)(ULONG_PTR)Index, 0, NULL);
+        if (!Threads[Index])
+            break;
+        Started++;
+    }
+    ok(Started == Processors, "%lu of %lu writers started\n", Started, Processors);
+    for (Index = 0; Index < Started; Index++)
+    {
+        WaitForSingleObject(Threads[Index], INFINITE);
+        ok(GetExitCodeThread(Threads[Index], &ExitCode) && ExitCode == 0, "writer %lu exited with %lu\n", Index, ExitCode);
+        CloseHandle(Threads[Index]);
+    }
+    EventUnregister(StreamHandle);
+    Status = ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_STOP);
+    ok(Status == ERROR_SUCCESS && Props.Properties.EventsLost == 0, "stopping: %lu, %lu events lost\n", Status,
+       Props.Properties.EventsLost);
+
+    CheckLogBuffers(LogFile, Processors, PerProcessor);
+
+    ZeroMemory(&Summary, sizeof(Summary));
+    Summary.PerProcessorStreams = PerProcessor;
+    ZeroMemory(&Log, sizeof(Log));
+    Log.LogFileName = LogFile;
+    Log.ProcessTraceMode = PROCESS_TRACE_MODE_EVENT_RECORD;
+    Log.EventRecordCallback = StreamCallback;
+    Log.Context = &Summary;
+    Processing = OpenTraceW(&Log);
+    ok(Processing != INVALID_PROCESSTRACE_HANDLE, "OpenTraceW failed: %lu\n", GetLastError());
+    if (Processing != INVALID_PROCESSTRACE_HANDLE)
+    {
+        ok(Log.LogfileHeader.NumberOfProcessors == (PerProcessor ? Info.dwNumberOfProcessors : 1),
+           "the log header names %lu processors\n", Log.LogfileHeader.NumberOfProcessors);
+        ok(ProcessTrace(&Processing, 1, NULL, NULL) == ERROR_SUCCESS, "ProcessTrace failed\n");
+        CloseTrace(Processing);
+    }
+    ok(Summary.Total == (LONG)(Started * STREAM_EVENTS_PER_PROCESSOR), "%ld events read back\n", Summary.Total);
+    ok(Summary.OutOfOrder == 0, "%ld events out of time order\n", Summary.OutOfOrder);
+    ok(Summary.NoIndexFlag == 0, "%ld events without the processor index flag\n", Summary.NoIndexFlag);
+    ok(Summary.WrongProcessor == 0, "%ld events attributed to the wrong processor\n", Summary.WrongProcessor);
+    for (Index = 0; Index < Processors; Index++)
+    {
+        LONG Expected = PerProcessor ? STREAM_EVENTS_PER_PROCESSOR : (Index == 0 ? (LONG)(Started * STREAM_EVENTS_PER_PROCESSOR) : 0);
+
+        ok(Summary.PerProcessor[Index] == Expected, "processor %lu: %ld events\n", Index, Summary.PerProcessor[Index]);
+    }
+    DeleteFileW(LogFile);
+}
+
 static void
 TestEnabled(REGHANDLE Handle)
 {
@@ -385,4 +593,6 @@ START_TEST(TraceEnable)
     CloseHandle(Record2.Event);
 
     TestSessionsAndRecords();
+    TestStreams(0, L"LiberNTTraceStreams");
+    TestStreams(EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, L"LiberNTTraceOneStream");
 }
