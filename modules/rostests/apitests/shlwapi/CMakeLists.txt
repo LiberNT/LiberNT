@@ -21,6 +21,7 @@ list(APPEND SOURCE
     PathIsUNCServerShare.c
     PathUnExpandEnvStrings.c
     PathUnExpandEnvStringsForUser.c
+    StrCmpNICA.c
     QuerySourceCreateFromKey.cpp
     SHAreIconsEqual.c
     SHGetFileDescription.c
