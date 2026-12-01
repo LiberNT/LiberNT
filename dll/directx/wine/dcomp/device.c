@@ -2068,11 +2068,30 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 #include "winternl.h"
 #include <libernt/ntdcomp.h>
 
+static HRESULT dcomp_surface_handle_status( NTSTATUS status )
+{
+    switch ((ULONG)status)
+    {
+    case 0x00000000: return S_OK;
+    case 0xc0000022: return E_ACCESSDENIED;
+    case 0xc0000001: return E_FAIL;
+    case 0xc0000002: return E_NOTIMPL;
+    case 0xc0000008:
+    case 0xc0000024: return E_HANDLE;
+    case 0xc000000d:
+    case 0xc00000bb: return E_INVALIDARG;
+    case 0xc0000017: return E_OUTOFMEMORY;
+    case 0x803e0006: return 0x88980800;
+    default: return HRESULT_FROM_NT(status);
+    }
+}
+
 HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *security, HANDLE *handle)
 {
     OBJECT_ATTRIBUTES attr;
     HANDLE result = NULL;
     NTSTATUS status;
+    HRESULT hr;
 
     TRACE("%#lx, %p, %p.\n", access, security, handle);
 
@@ -2080,12 +2099,14 @@ HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES
         return E_INVALIDARG;
     *handle = NULL;
 
-    InitializeObjectAttributes(&attr, NULL, (security && security->bInheritHandle) ? OBJ_INHERIT : 0, NULL,
-                               security ? security->lpSecurityDescriptor : NULL);
-    status = NtCreateCompositionSurfaceHandle(&attr, access, &result);
-    if (status < 0)
-        return HRESULT_FROM_NT(status);
+    if (security)
+        InitializeObjectAttributes(&attr, NULL, security->bInheritHandle ? OBJ_INHERIT : 0, NULL,
+                                   security->lpSecurityDescriptor);
+    status = NtCreateCompositionSurfaceHandle(security ? &attr : NULL, access, &result);
+    hr = dcomp_surface_handle_status(status);
+    if (FAILED(hr))
+        return hr;
     *handle = result;
-    return S_OK;
+    return hr;
 }
 #endif
