@@ -28,6 +28,7 @@ list(APPEND SOURCE
     ../crt/cos.c
     minmax.c
     erf_special.c
+    wmemmove_s.c
     ../crt/exp.c
     exp2_range.c
     hypot.c
