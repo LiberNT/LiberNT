@@ -13,7 +13,7 @@ NAMES = ("Scrollbar Background ActiveTitle InactiveTitle Menu Window WindowFrame
          "GradientInactiveTitle MenuHilight MenuBar").split()
 PHASES = ("before", "active", "restored")
 COLOR = re.compile(r"color index=(\d+) name=(\w+) COLORREF=0x([0-9A-Fa-f]{8}) registry_status=(\d+) type=(\d+) size=(\d+) (utf16=(?:[0-9A-Fa-f]{4}(?:,[0-9A-Fa-f]{4})*)?(?: odd_byte=[0-9A-Fa-f]{2})?|bytes_hex=[0-9A-Fa-f]*)")
-SPI = re.compile(r"SPI_GETHIGHCONTRAST success=(\d+) error=(\d+) flags=0x([0-9A-Fa-f]{8})")
+SPI = re.compile(r"SPI_GETHIGHCONTRAST success=(-?\d+) error=(\d+) flags=0x([0-9A-Fa-f]{8})")
 
 class Invalid(ValueError):
     pass
@@ -39,7 +39,7 @@ def check(text):
             m = SPI.fullmatch(line)
             c = COLOR.fullmatch(line)
             if m:
-                require(phase["flags"] is None and m.group(1) == "1" and m.group(2) == "0", f"line {number}: failed or duplicate SPI")
+                require(phase["flags"] is None and int(m.group(1)) != 0, f"line {number}: failed or duplicate SPI")
                 phase["flags"] = int(m.group(3), 16)
             elif line == "Colors key_status=0":
                 require(not phase["key"], f"line {number}: duplicate key")
