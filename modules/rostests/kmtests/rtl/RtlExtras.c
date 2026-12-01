@@ -140,7 +140,7 @@ TestHashTable(VOID)
     while (RtlStronglyEnumerateEntryHashTable(Table, &Enumerator) != NULL)
         Seen++;
     RtlEndStrongEnumerationHashTable(Table, &Enumerator);
-    trace("strong enumeration saw %lu of 3 entries\n", Seen);
+    ok(Seen == 2, "strong enumeration saw %lu of 3 entries, the one with signature 0 included\n", Seen);
     for (Index = 0; Index < 3; Index++)
         RtlRemoveEntryHashTable(Table, &Entries[Index], NULL);
     RtlDeleteHashTable(Table);
