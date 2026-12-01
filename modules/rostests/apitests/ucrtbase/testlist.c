@@ -28,6 +28,7 @@ extern void func_btowc(void);
 extern void func_atan(void);
 extern void func_wcscmp(void);
 extern void func_wcsncpy(void);
+extern void func_wcsncat(void);
 extern void func_expm1(void);
 extern void func_iswprint(void);
 extern void func_ceil(void);
@@ -152,6 +153,7 @@ const struct test winetest_testlist[] =
     { "atan", func_atan },
     { "wcscmp", func_wcscmp },
     { "wcsncpy", func_wcsncpy },
+    { "wcsncat", func_wcsncat },
     { "expm1", func_expm1 },
     { "iswprint", func_iswprint },
     { "ceil", func_ceil },

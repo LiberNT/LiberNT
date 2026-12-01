@@ -38,6 +38,7 @@ list(APPEND SOURCE
     ../crt/atan.c
     wcscmp.c
     wcsncpy.c
+    wcsncat.c
     expm1.c
     iswprint.c
     ../crt/ceil.c
