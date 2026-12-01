@@ -78,6 +78,7 @@ extern void func_wcstol_status(void);
 extern void func_lround_boundary(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
+extern void func_strftime_week(void);
 extern void func_scalbn(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
@@ -211,6 +212,7 @@ const struct test winetest_testlist[] =
     { "lround_boundary", func_lround_boundary },
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
+    { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
