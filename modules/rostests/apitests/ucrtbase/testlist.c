@@ -84,6 +84,7 @@ extern void func_wcsncat_s(void);
 extern void func_log10(void);
 extern void func_wcsncpy_s(void);
 extern void func_modff_split(void);
+extern void func__wcscoll_l(void);
 extern void func_mbstowcs(void);
 extern void func_log1p(void);
 extern void func_mkgmtime32(void);
@@ -246,6 +247,7 @@ const struct test winetest_testlist[] =
     { "log10", func_log10 },
     { "wcsncpy_s", func_wcsncpy_s },
     { "modff_split", func_modff_split },
+    { "_wcscoll_l", func__wcscoll_l },
     { "mbstowcs", func_mbstowcs },
     { "log1p", func_log1p },
     { "mkgmtime32", func_mkgmtime32 },
