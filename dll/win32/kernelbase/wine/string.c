@@ -289,6 +289,26 @@ WCHAR * WINAPI StrChrNW(const WCHAR *str, WCHAR ch, UINT max_len)
     return NULL;
 }
 
+#ifdef __REACTOS__
+WCHAR * WINAPI StrChrNIW(const WCHAR *str, WCHAR ch, UINT max_len)
+{
+    TRACE("%s, %#x, %u\n", wine_dbgstr_wn(str, max_len), ch, max_len);
+
+    if (!str)
+        return NULL;
+
+    ch = towupper(ch);
+    while (*str && max_len-- > 0)
+    {
+        if (towupper(*str) == ch)
+            return (WCHAR *)str;
+        str++;
+    }
+
+    return NULL;
+}
+
+#endif
 char * WINAPI StrDupA(const char *str)
 {
     unsigned int len;

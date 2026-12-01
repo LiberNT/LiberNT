@@ -1168,3 +1168,25 @@ GetLastError(VOID)
 }
 
 /* EOF */
+
+LONG
+WINAPI
+CheckForReadOnlyResource(IN PEXCEPTION_POINTERS ExceptionInfo,
+                         IN ULONG Flags)
+{
+    PEXCEPTION_RECORD ExceptionRecord;
+
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (!ExceptionInfo || !(ExceptionRecord = ExceptionInfo->ExceptionRecord))
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    if (ExceptionRecord->ExceptionCode != STATUS_ACCESS_VIOLATION ||
+        ExceptionRecord->NumberParameters < 2 ||
+        ExceptionRecord->ExceptionInformation[0] != EXCEPTION_WRITE_FAULT)
+    {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+
+    return BasepCheckForReadOnlyResource((PVOID)ExceptionRecord->ExceptionInformation[1]);
+}

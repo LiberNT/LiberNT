@@ -73,7 +73,7 @@
 @ stdcall ChangeTimerQueueTimer(ptr ptr long long)
 @ stdcall -stub -version=0x600+ CheckElevation(ptr ptr ptr ptr ptr)
 @ stdcall -version=0x600+ CheckElevationEnabled(ptr)
-@ stub -version=0x600+ CheckForReadOnlyResource
+@ stdcall -version=0x600+ CheckForReadOnlyResource(ptr long)
 @ stdcall CheckNameLegalDOS8Dot3A(str str long long long)
 @ stdcall CheckNameLegalDOS8Dot3W(wstr str long long long)
 @ stdcall CheckRemoteDebuggerPresent(long ptr)
@@ -588,7 +588,7 @@
 @ stdcall GetModuleHandleW(wstr)
 @ stdcall -thunk GetNLSVersion(long long ptr) kernelbase.GetNLSVersion
 @ stdcall -thunk GetNLSVersionEx(long wstr ptr) kernelbase.GetNLSVersionEx
-@ stub -version=0x600+ GetNamedPipeAttribute
+@ stdcall -version=0x600+ GetNamedPipeAttribute(ptr long str ptr ptr)
 @ stdcall -version=0x600+ GetNamedPipeClientComputerNameA(ptr ptr long)
 @ stdcall -version=0x600+ GetNamedPipeClientComputerNameW(ptr ptr long)
 @ stdcall -version=0x600+ GetNamedPipeClientProcessId(ptr ptr)
@@ -915,8 +915,8 @@
 @ stdcall LoadModule(str ptr)
 @ stdcall -thunk -version=0x602+ LoadPackagedLibrary(wstr long) kernelbase.LoadPackagedLibrary
 @ stdcall LoadResource(long long)
-@ stub -version=0x600+ LoadStringBaseExW
-@ stub -version=0x600+ LoadStringBaseW
+@ stdcall -version=0x600+ LoadStringBaseExW(ptr long ptr long long)
+@ stdcall -version=0x600+ LoadStringBaseW(ptr long ptr long)
 @ stdcall LocalAlloc(long long)
 @ stdcall LocalCompact(long)
 @ stdcall LocalFileTimeToFileTime(ptr ptr)
@@ -1136,7 +1136,7 @@
 @ stdcall ReplaceFile(wstr wstr wstr long ptr ptr) ReplaceFileW
 @ stdcall ReplaceFileA(str str str long ptr ptr)
 @ stdcall ReplaceFileW(wstr wstr wstr long ptr ptr)
-@ stub -version=0x600+ ReplacePartitionUnit
+@ stdcall -version=0x600+ ReplacePartitionUnit(wstr wstr long)
 @ stdcall RequestDeviceWakeup(long)
 @ stdcall RequestWakeupLatency(long)
 @ stdcall -version=0x602+ ResolveDelayLoadedAPI(ptr ptr ptr ptr ptr long) ntdll.LdrResolveDelayLoadedAPI
@@ -1267,7 +1267,7 @@
 @ stdcall -thunk SetLocaleInfoW(long long wstr) kernelbase.SetLocaleInfoW
 @ stdcall SetMailslotInfo(long long)
 @ stdcall SetMessageWaitingIndicator(ptr long)
-@ stub -version=0x600+ SetNamedPipeAttribute
+@ stdcall -version=0x600+ SetNamedPipeAttribute(ptr long str ptr long)
 @ stdcall SetNamedPipeHandleState(long ptr ptr ptr)
 @ stdcall SetPriorityClass(long long)
 @ stdcall SetProcessAffinityMask(long long)

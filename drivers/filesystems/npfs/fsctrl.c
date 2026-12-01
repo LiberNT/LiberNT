@@ -224,66 +224,153 @@ NpQueryEvent(IN PDEVICE_OBJECT DeviceObject,
 }
 
 static
+PNP_ATTRIBUTE
+NpFindAttribute(IN PLIST_ENTRY AttributeList,
+                IN PCSTR Name,
+                IN ULONG NameLength)
+{
+    PLIST_ENTRY Entry;
+    PNP_ATTRIBUTE Attribute;
+    PAGED_CODE();
+
+    for (Entry = AttributeList->Flink; Entry != AttributeList; Entry = Entry->Flink)
+    {
+        Attribute = CONTAINING_RECORD(Entry, NP_ATTRIBUTE, Link);
+        if (Attribute->NameLength == NameLength && RtlEqualMemory(Attribute->Data, Name, NameLength))
+            return Attribute;
+    }
+    return NULL;
+}
+
+static
 NTSTATUS
-NpGetConnectionAttribute(IN PDEVICE_OBJECT DeviceObject,
-                         IN PIRP Irp)
+NpPipeAttribute(IN PDEVICE_OBJECT DeviceObject,
+                IN PIRP Irp,
+                IN ULONG FsControlCode)
 {
     static const struct
     {
         PCSTR Name;
+        BOOLEAN Connection;
         BOOLEAN Client;
         BOOLEAN Session;
-    } Attributes[] =
+    } BuiltIns[] =
     {
-        { "ClientProcessId", TRUE, FALSE },
-        { "ClientSessionId", TRUE, TRUE },
-        { "ServerProcessId", FALSE, FALSE },
-        { "ServerSessionId", FALSE, TRUE },
+        { "ClientProcessId", TRUE, TRUE, FALSE },
+        { "ClientSessionId", TRUE, TRUE, TRUE },
+        { "ServerProcessId", FALSE, FALSE, FALSE },
+        { "ServerSessionId", FALSE, FALSE, TRUE },
     };
     PIO_STACK_LOCATION IoStack;
     NODE_TYPE_CODE NodeTypeCode;
-    ULONG NamedPipeEnd, NameLength, i;
+    ULONG NamedPipeEnd, InputLength, OutputLength, NameLength, ValueLength, i;
+    BOOLEAN Set, Connection, Handle;
+    PNP_ATTRIBUTE Attribute, Old;
+    PLIST_ENTRY AttributeList;
+    SIZE_T Size;
     PNP_CCB Ccb;
-    PCSTR Name;
+    PCSTR Input;
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(DeviceObject);
+
+    Set = FsControlCode == FSCTL_PIPE_SET_PIPE_ATTRIBUTE ||
+          FsControlCode == FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE ||
+          FsControlCode == FSCTL_PIPE_SET_HANDLE_ATTRIBUTE;
+    Connection = FsControlCode == FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE ||
+                 FsControlCode == FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE;
+    Handle = FsControlCode == FSCTL_PIPE_GET_HANDLE_ATTRIBUTE ||
+             FsControlCode == FSCTL_PIPE_SET_HANDLE_ATTRIBUTE;
 
     IoStack = IoGetCurrentIrpStackLocation(Irp);
     NodeTypeCode = NpDecodeFileObject(IoStack->FileObject, NULL, &Ccb, &NamedPipeEnd);
     if (NodeTypeCode == 0) return STATUS_PIPE_DISCONNECTED;
     if (NodeTypeCode != NPFS_NTC_CCB) return STATUS_INVALID_PARAMETER;
+    ASSERT(NamedPipeEnd == FILE_PIPE_CLIENT_END || NamedPipeEnd == FILE_PIPE_SERVER_END);
 
-    Name = Irp->AssociatedIrp.SystemBuffer;
-    NameLength = IoStack->Parameters.FileSystemControl.InputBufferLength;
-    if (!Name || !NameLength || Name[NameLength - 1] != ANSI_NULL) return STATUS_INVALID_PARAMETER;
+    Input = Irp->AssociatedIrp.SystemBuffer;
+    InputLength = IoStack->Parameters.FileSystemControl.InputBufferLength;
+    OutputLength = IoStack->Parameters.FileSystemControl.OutputBufferLength;
+    if (!Input || !InputLength) return STATUS_INVALID_PARAMETER;
 
-    for (i = 0; i < RTL_NUMBER_OF(Attributes); i++)
-    {
-        if (strcmp(Name, Attributes[i].Name) == 0) break;
-    }
-    if (i == RTL_NUMBER_OF(Attributes)) return STATUS_NOT_FOUND;
+    for (NameLength = 0; NameLength < InputLength && Input[NameLength] != ANSI_NULL; NameLength++);
+    if (NameLength == 0 || NameLength == InputLength) return STATUS_INVALID_PARAMETER;
+    if (!Set && NameLength + 1 != InputLength) return STATUS_INVALID_PARAMETER;
 
-    if (NamedPipeEnd == FILE_PIPE_CLIENT_END)
-    {
-        if (Ccb->NamedPipeState == FILE_PIPE_DISCONNECTED_STATE) return STATUS_PIPE_DISCONNECTED;
-    }
-    else if (Attributes[i].Client &&
-             (Ccb->NamedPipeState == FILE_PIPE_DISCONNECTED_STATE ||
-              Ccb->NamedPipeState == FILE_PIPE_LISTENING_STATE))
-    {
-        return STATUS_NOT_FOUND;
-    }
-
-    if (IoStack->Parameters.FileSystemControl.OutputBufferLength < sizeof(ULONG))
-        return STATUS_BUFFER_TOO_SMALL;
-
-    if (Attributes[i].Client)
-        *(PULONG)Irp->AssociatedIrp.SystemBuffer = Attributes[i].Session ? Ccb->ClientSessionId : Ccb->ClientProcessId;
+    if (Handle)
+        AttributeList = &Ccb->HandleAttributes[NamedPipeEnd];
+    else if (Connection)
+        AttributeList = &Ccb->ConnectionAttributes;
     else
-        *(PULONG)Irp->AssociatedIrp.SystemBuffer = Attributes[i].Session ? Ccb->ServerSessionId : Ccb->ServerProcessId;
+        AttributeList = &Ccb->Fcb->Attributes;
 
-    Irp->IoStatus.Information = sizeof(ULONG);
+    for (i = 0; i < RTL_NUMBER_OF(BuiltIns); i++)
+    {
+        if (!Handle && BuiltIns[i].Connection == Connection && strcmp(Input, BuiltIns[i].Name) == 0) break;
+    }
+
+    if (i < RTL_NUMBER_OF(BuiltIns))
+    {
+        if (Set) return STATUS_INVALID_PARAMETER;
+
+        if (NamedPipeEnd == FILE_PIPE_CLIENT_END)
+        {
+            if (Ccb->NamedPipeState == FILE_PIPE_DISCONNECTED_STATE) return STATUS_PIPE_DISCONNECTED;
+        }
+        else if (BuiltIns[i].Client &&
+                 (Ccb->NamedPipeState == FILE_PIPE_DISCONNECTED_STATE ||
+                  Ccb->NamedPipeState == FILE_PIPE_LISTENING_STATE))
+        {
+            return STATUS_NOT_FOUND;
+        }
+
+        if (OutputLength < sizeof(ULONG)) return STATUS_BUFFER_TOO_SMALL;
+
+        if (BuiltIns[i].Client)
+            *(PULONG)Irp->AssociatedIrp.SystemBuffer = BuiltIns[i].Session ? Ccb->ClientSessionId : Ccb->ClientProcessId;
+        else
+            *(PULONG)Irp->AssociatedIrp.SystemBuffer = BuiltIns[i].Session ? Ccb->ServerSessionId : Ccb->ServerProcessId;
+
+        Irp->IoStatus.Information = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
+
+    if (!Set)
+    {
+        Attribute = NpFindAttribute(AttributeList, Input, NameLength);
+        if (!Attribute) return STATUS_NOT_FOUND;
+        if (OutputLength < Attribute->ValueLength) return STATUS_BUFFER_TOO_SMALL;
+        if (Attribute->ValueLength)
+        {
+            RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer,
+                          &Attribute->Data[Attribute->NameLength + 1],
+                          Attribute->ValueLength);
+        }
+        Irp->IoStatus.Information = Attribute->ValueLength;
+        return STATUS_SUCCESS;
+    }
+
+    ValueLength = InputLength - NameLength - 1;
+    if (InputLength > MAXULONG - FIELD_OFFSET(NP_ATTRIBUTE, Data)) return STATUS_INVALID_PARAMETER;
+    Size = (SIZE_T)FIELD_OFFSET(NP_ATTRIBUTE, Data) + InputLength;
+    Attribute = ExAllocatePoolWithTag(PagedPool, Size, NPFS_ATTRIBUTE_TAG);
+    if (!Attribute) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Attribute->NameLength = NameLength;
+    Attribute->ValueLength = ValueLength;
+    RtlCopyMemory(Attribute->Data, Input, InputLength);
+    ASSERT(Attribute->Data[NameLength] == ANSI_NULL);
+
+    Old = NpFindAttribute(AttributeList, Input, NameLength);
+    if (Old)
+    {
+        RemoveEntryList(&Old->Link);
+        ExFreePoolWithTag(Old, NPFS_ATTRIBUTE_TAG);
+    }
+    InsertTailList(AttributeList, &Attribute->Link);
+    ASSERT(NpFindAttribute(AttributeList, Input, NameLength) == Attribute);
+
+    Irp->IoStatus.Information = 0;
     return STATUS_SUCCESS;
 }
 
@@ -906,9 +993,18 @@ NpCommonFileSystemControl(IN PDEVICE_OBJECT DeviceObject,
             Status = NpSetClientProcess(DeviceObject, Irp);
             break;
 
+        case FSCTL_PIPE_GET_PIPE_ATTRIBUTE:
         case FSCTL_PIPE_GET_CONNECTION_ATTRIBUTE:
+        case FSCTL_PIPE_GET_HANDLE_ATTRIBUTE:
             NpAcquireSharedVcb();
-            Status = NpGetConnectionAttribute(DeviceObject, Irp);
+            Status = NpPipeAttribute(DeviceObject, Irp, Fsctl);
+            break;
+
+        case FSCTL_PIPE_SET_PIPE_ATTRIBUTE:
+        case FSCTL_PIPE_SET_CONNECTION_ATTRIBUTE:
+        case FSCTL_PIPE_SET_HANDLE_ATTRIBUTE:
+            NpAcquireExclusiveVcb();
+            Status = NpPipeAttribute(DeviceObject, Irp, Fsctl);
             break;
 
         default:
