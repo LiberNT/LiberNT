@@ -41,6 +41,7 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     struct smb2_write_request Request;
     struct smb2_pdu *Pdu;
     SMBC_WRITE_CB Wcb;
+    ULONGLONG End;
     NTSTATUS Status;
 
     *Written = 0;
@@ -74,6 +75,15 @@ SmbcEngineWrite(PSMB2_UPCALL_HEADER Upcall, const SMB2_WRITE_PARAMS *Params, PUL
     *Written = Wcb.Written;
     if (*Written > Params->Length)
         *Written = Params->Length;
+    /* the open's sizes follow the server, since QUERY_INFO answers from the create reply it
+     * keeps: a write past the end of file extends it (the kernel's FCB is the driver's half) */
+    End = Params->ByteOffset.QuadPart + *Written;
+    if (End > Open->Create.EndOfFile.QuadPart)
+    {
+        Open->Create.EndOfFile.QuadPart = End;
+        if (Open->Create.AllocationSize.QuadPart < End)
+            Open->Create.AllocationSize.QuadPart = (End + 0xFFF) & ~(ULONGLONG)0xFFF;
+    }
     SmbcLog("smbc: WRITE handle %I64u offset %I64d length %lu -> %lu\n", Upcall->Handle,
             Params->ByteOffset.QuadPart, Params->Length, *Written);
     LeaveCriticalSection(&Session->Lock);

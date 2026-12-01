@@ -298,6 +298,7 @@ SmbcCredAnswerDecode(const unsigned char *Buffer, size_t Size, SMBC_CRED_ANSWER 
 #include <smb2/libsmb2.h>
 #include "smbc.h"
 #include "policy.h"
+#include "servers.h"
 #endif
 
 #define SMBC_CRED_KEY          L"SOFTWARE\\LiberNT\\SmbClient\\Credentials"
@@ -1363,6 +1364,40 @@ SmbcCredLogOn(PSMBC_SESSION Session, PCSTR Utf8Server, const SMBC_CRED_RECORD *R
 
 /* ---- CONNECT: the store, the policy, the prompt, then the logon (the engine's hook) ------------- */
 
+/* the address the server was reached at (round 2, E5): the peer of the context's socket, for
+ * the known-servers cache; empty when it is not an IPv4 peer */
+static VOID
+SmbcCredPeerAddress(struct smb2_context *Ctx, WCHAR *Text, ULONG Chars)
+{
+    struct sockaddr_in Peer;
+    int Length = sizeof(Peer);
+    const UCHAR *A;
+
+    Text[0] = 0;
+    if (Ctx == NULL || smb2_get_fd(Ctx) == INVALID_SOCKET)
+        return;
+    if (getpeername(smb2_get_fd(Ctx), (struct sockaddr *)&Peer, &Length) != 0 || Peer.sin_family != AF_INET)
+        return;
+    A = (const UCHAR *)&Peer.sin_addr;
+    _snwprintf(Text, Chars - 1, L"%u.%u.%u.%u", A[0], A[1], A[2], A[3]);
+    Text[Chars - 1] = 0;
+}
+
+/* a name the known-servers cache has an address for is reached at that address, not through the
+ * system resolver (lane E's decision D3): the cache is asked first, the resolver answers only
+ * when the cache has nothing fresh */
+static PCSTR
+SmbcCredTarget(PCWSTR Server, PCSTR Utf8Server, PSTR Buffer, ULONG Size)
+{
+    WCHAR Address[SMBC_SERVER_NAME_MAX];
+
+    if (!SmbcServersAddress(Server, Address, ARRAYSIZE(Address)) || _wcsicmp(Address, Server) == 0)
+        return Utf8Server;
+    if (!SmbcCredWideToUtf8(Address, Buffer, Size))
+        return Utf8Server;
+    return Buffer;
+}
+
 PCSTR
 SmbcCredsLastReason(VOID)
 {
@@ -1406,12 +1441,13 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
                  const char *ConfigUser, const char *ConfigPassword, const char *ConfigDomain,
                  SMBC_CRED_CALLBACK Callback, PVOID Private)
 {
-    WCHAR Server[SMBC_MAX_NAME + 1];
-    CHAR Key[SMBC_CRED_MAX_SERVER + 1], Source[32] = "";
+    WCHAR Server[SMBC_MAX_NAME + 1], Address[SMBC_SERVER_NAME_MAX];
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1], Source[32] = "", Utf8Address[SMBC_MAX_NAME * 3 + 1];
     SMBC_CRED_RECORD Record;
     SMBC_POLICY_INPUT Policy;
     SMBC_POLICY_DECISION Decision;
     PSMBC_CRED_ANSWER Answer = NULL;
+    PCSTR Target;
     DWORD Budget, PromptMs, WaitMs;
     ULONG Quarantined = 0;
     int Found, Status, PromptResult, Refused;
@@ -1436,6 +1472,21 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     Budget = WaitMs < SMB2_RDR_CONNECT_BUDGET_MS ? WaitMs : SMB2_RDR_CONNECT_BUDGET_MS;
     PromptMs = Budget > SMBC_CRED_PROMPT_SLACK_MS ? Budget - SMBC_CRED_PROMPT_SLACK_MS : Budget / 2;
 
+    /* The config-file account is the explicit choice of the person who wrote the file (round 2, E6):
+     * it is used before anybody is asked; the prompt comes only when neither a record nor a
+     * file account is known for the server. */
+    if (!Policy.HaveCredentials && ConfigUser[0] != 0)
+    {
+        lstrcpynA(Record.Server, Key, sizeof(Record.Server));
+        lstrcpynA(Record.User, ConfigUser, sizeof(Record.User));
+        lstrcpynA(Record.Domain, ConfigDomain, sizeof(Record.Domain));
+        Record.PasswordLength = (ULONG)strlen(ConfigPassword);
+        if (Record.PasswordLength > SMBC_CRED_MAX_PASSWORD)
+            Record.PasswordLength = SMBC_CRED_MAX_PASSWORD;
+        memcpy(Record.Password, ConfigPassword, Record.PasswordLength);
+        lstrcpynA(Source, "the config file", sizeof(Source));
+        Policy.HaveCredentials = 1;
+    }
     if (!Policy.HaveCredentials)
     {
         PromptResult = SmbcCredPrompt(&Upcall->LogonId, Key, Server, &Answer, PromptMs);
@@ -1456,18 +1507,6 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
         free(Answer);
         Answer = NULL;
     }
-    if (!Policy.HaveCredentials && ConfigUser[0] != 0)
-    {
-        lstrcpynA(Record.Server, Key, sizeof(Record.Server));
-        lstrcpynA(Record.User, ConfigUser, sizeof(Record.User));
-        lstrcpynA(Record.Domain, ConfigDomain, sizeof(Record.Domain));
-        Record.PasswordLength = (ULONG)strlen(ConfigPassword);
-        if (Record.PasswordLength > SMBC_CRED_MAX_PASSWORD)
-            Record.PasswordLength = SMBC_CRED_MAX_PASSWORD;
-        memcpy(Record.Password, ConfigPassword, Record.PasswordLength);
-        lstrcpynA(Source, "the config file", sizeof(Source));
-        Policy.HaveCredentials = 1;
-    }
 
     if (SmbcPolicyDecide(&Policy, &Decision) != 0)
         return (int)(LONG)SMBC_STATUS_INVALID_PARAMETER;
@@ -1485,7 +1524,11 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
             Decision.UseCredentials ? " as " : "", Decision.UseCredentials ? Record.User : "",
             Decision.Sign ? "required" : "off");
 
-    Status = SmbcCredLogOn(Session, Utf8Server, &Record, Decision.UseCredentials, Decision.Sign, Callback,
+    Target = SmbcCredTarget(Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
+    if (Target != Utf8Server)
+        SmbcLog("smbc: creds: CONNECT %S: reached at %hs (the known-servers cache) instead of the resolver\n",
+                Server, Target);
+    Status = SmbcCredLogOn(Session, Target, &Record, Decision.UseCredentials, Decision.Sign, Callback,
                            Private, WaitMs);
     Refused = SmbcCredLogonRefused(Session->Ctx, Status);
     if (Status != 0)
@@ -1510,6 +1553,11 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     Session->BackOffIndex = 0;
     Session->ReconnectAt = 0;
     SmbcLinkWatch(Session);
+    /* the cache learned where the name was reached: the next connect by name goes there directly,
+     * and the server is listed (`smbc --servers`, `net view`) after the first access */
+    SmbcCredPeerAddress(Session->Ctx, Address, ARRAYSIZE(Address));
+    if (!SmbcServersRemember(Server, Address[0] ? Address : NULL, L"connect", NULL))
+        SmbcLog("smbc: creds: cannot write %S into the known-servers cache\n", Server);
     _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Decision.UseCredentials ? "logged on from " : "guest",
               Decision.UseCredentials ? Source : "", Decision.UseCredentials ? " as " : "",
               Decision.UseCredentials ? Record.User : "");
@@ -1522,10 +1570,13 @@ int
 SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK Callback, PVOID Private, DWORD WaitMs)
 {
     SMBC_CRED_RECORD Record;
+    CHAR Utf8Address[SMBC_MAX_NAME * 3 + 1];
+    PCSTR Target;
     int Status, Refused;
 
     Record = Session->Cred;
-    Status = SmbcCredLogOn(Session, Utf8Server, &Record, Session->HaveCred, Session->Sign, Callback, Private, WaitMs);
+    Target = SmbcCredTarget(Session->Server, Utf8Server, Utf8Address, sizeof(Utf8Address));
+    Status = SmbcCredLogOn(Session, Target, &Record, Session->HaveCred, Session->Sign, Callback, Private, WaitMs);
     Refused = SmbcCredLogonRefused(Session->Ctx, Status);
     if (Status == 0)
     {

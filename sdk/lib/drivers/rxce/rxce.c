@@ -8706,7 +8706,8 @@ RxTrackPagingIoResource(
     _In_ ULONG Line,
     _In_ PCSTR File)
 {
-    UNIMPLEMENTED;
+    /* The paging I/O counterpart of the FCB tracker: a debug aid that records nothing
+     * outside the tracker builds (RDBSS_TRACKER), like RxTrackerUpdateHistory above */
 }
 
 /*

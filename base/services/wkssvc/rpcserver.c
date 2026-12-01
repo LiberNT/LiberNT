@@ -186,30 +186,24 @@ NetrWkstaGetInfo(
 
     if (Level == 102)
     {
-        MSV1_0_ENUMUSERS_REQUEST EnumRequest;
-        PMSV1_0_ENUMUSERS_RESPONSE EnumResponseBuffer = NULL;
-        DWORD EnumResponseBufferSize = 0;
-        NTSTATUS ProtocolStatus;
+        PLUID Sessions = NULL;
+        ULONG SessionCount = 0;
 
-        /* enumerate all currently logged-on users */
-        /* TODO: MSV1_0 answers MsV1_0EnumerateUsers only on a trusted connection, which this service cannot open */
-        EnumRequest.MessageType = MsV1_0EnumerateUsers;
-        NtStatus = LsaCallAuthenticationPackage(LsaHandle,
-                                                LsaAuthenticationPackage,
-                                                &EnumRequest,
-                                                sizeof(EnumRequest),
-                                                (PVOID*)&EnumResponseBuffer,
-                                                &EnumResponseBufferSize,
-                                                &ProtocolStatus);
-        if (!NT_SUCCESS(NtStatus))
+        /* the count of logged-on users is the count of logon sessions; MSV1_0's enumeration
+         * answers only on a trusted connection, which this service cannot open, so a refused
+         * count never fails the query: the caller itself is one logged-on user */
+        LoggedOnUsers = 1;
+        NtStatus = LsaEnumerateLogonSessions(&SessionCount, &Sessions);
+        if (NT_SUCCESS(NtStatus))
         {
-            dwResult = RtlNtStatusToDosError(NtStatus);
-            goto done;
+            if (SessionCount != 0)
+                LoggedOnUsers = SessionCount;
+            LsaFreeReturnBuffer(Sessions);
         }
-
-        LoggedOnUsers = EnumResponseBuffer->NumberOfLoggedOnUsers;
-
-        LsaFreeReturnBuffer(EnumResponseBuffer);
+        else
+        {
+            WARN("LsaEnumerateLogonSessions() failed (Status 0x%08lx)\n", NtStatus);
+        }
     }
 
     switch (Level)
@@ -309,7 +303,6 @@ NetrWkstaGetInfo(
             break;
     }
 
-done:
     if (DomainInfo != NULL)
         LsaFreeMemory(DomainInfo);
 
@@ -962,18 +955,11 @@ static
 DWORD
 WkstaUseStatus(PCWSTR Reply)
 {
-    WCHAR Text[64], *Fields[3];
-    ULONG Count, Error;
+    DWORD Error;
 
-    wcsncpy(Text, Reply, ARRAYSIZE(Text) - 1);
-    Text[ARRAYSIZE(Text) - 1] = 0;
-    Count = SmbcCtlSplit(Text, Fields, ARRAYSIZE(Fields));
-    if (Count == 1 && wcscmp(Fields[0], SMBC_CTL_REPLY_OK) == 0)
-        return NERR_Success;
-    if (Count == 2 && wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0 &&
-        SmbcMappingGetDecimal(Fields[1], &Error))
-        return Error;
-    return ERROR_INVALID_DATA;
+    if (!SmbcCtlParseStatus(Reply, &Error))
+        return ERROR_INVALID_DATA;
+    return Error;
 }
 
 static

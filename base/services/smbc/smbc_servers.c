@@ -134,6 +134,21 @@ SmbcServersRead(const WCHAR *Name, ULONGLONG Now, PSMBC_SERVER_ENTRY Entry)
     return Entry->LastSeen == 0 || Entry->LastSeen + SMBC_SERVER_STALE_SECONDS > Now;
 }
 
+BOOL
+SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars)
+{
+    SMBC_SERVER_ENTRY Entry;
+
+    if (Chars == 0)
+        return FALSE;
+    Address[0] = 0;
+    if (!SmbcServersRead(Name, SmbcServersNow(), &Entry) || Entry.Address[0] == 0)
+        return FALSE;
+    wcsncpy(Address, Entry.Address, Chars - 1);
+    Address[Chars - 1] = 0;
+    return TRUE;
+}
+
 ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total)
 {

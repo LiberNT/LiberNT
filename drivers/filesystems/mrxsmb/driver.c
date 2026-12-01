@@ -38,6 +38,8 @@ MrxsmbUnimplemented(PRX_CONTEXT RxContext)
     return STATUS_NOT_IMPLEMENTED;
 }
 
+NTSTATUS NTAPI MrxsmbQueryVolumeInfo(PRX_CONTEXT RxContext); /* ops_query.c */
+
 static NTSTATUS NTAPI
 MrxsmbStart(PRX_CONTEXT RxContext, PRDBSS_DEVICE_OBJECT Device)
 {
@@ -406,7 +408,7 @@ MrxsmbInitDispatch(VOID)
     MrxsmbDispatch.MRxSetSdInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxQueryQuotaInfo = MrxsmbUnimplemented;
     MrxsmbDispatch.MRxSetQuotaInfo = MrxsmbUnimplemented;
-    MrxsmbDispatch.MRxQueryVolumeInfo = MrxsmbUnimplemented;
+    MrxsmbDispatch.MRxQueryVolumeInfo = MrxsmbQueryVolumeInfo;
     MrxsmbDispatch.MRxSetVolumeInfo = MrxsmbUnimplemented;
     for (i = 0; i <= LOWIO_OP_MAXIMUM; i++)
         if (MrxsmbDispatch.MRxLowIOSubmit[i] == NULL)

@@ -58,24 +58,17 @@ typedef struct _NP_ENUM {
 #endif
 } NP_ENUM, *PNP_ENUM;
 
-/* a status reply of the engine: OK, or ERR|<code> as the Win32 code (WN_BAD_VALUE for a
+/* a status reply of the engine: OK|0, or ERR|<code> as the Win32 code (WN_BAD_VALUE for a
  * request the engine rejected, WN_BAD_PROVIDER for anything else) */
 static
 DWORD
 NpReplyStatus(PCWSTR Reply)
 {
-    WCHAR Text[64], *Fields[3];
-    ULONG Count, Error;
+    DWORD Error;
 
-    wcsncpy(Text, Reply, ARRAYSIZE(Text) - 1);
-    Text[ARRAYSIZE(Text) - 1] = 0;
-    Count = SmbcCtlSplit(Text, Fields, ARRAYSIZE(Fields));
-    if (Count == 1 && wcscmp(Fields[0], SMBC_CTL_REPLY_OK) == 0)
-        return WN_SUCCESS;
-    if (Count == 2 && wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0 &&
-        SmbcMappingGetDecimal(Fields[1], &Error))
-        return Error == ERROR_INVALID_PARAMETER ? WN_BAD_VALUE : Error;
-    return WN_BAD_PROVIDER;
+    if (!SmbcCtlParseStatus(Reply, &Error))
+        return WN_BAD_PROVIDER;
+    return Error == ERROR_INVALID_PARAMETER ? WN_BAD_VALUE : Error;
 }
 
 /* one command; Reply receives the engine's text when Reply is not NULL */
