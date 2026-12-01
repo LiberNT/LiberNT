@@ -101,6 +101,7 @@ list(APPEND SOURCE
     ../crt/sqrt.c
     strtof_hex.c
     wcstoull_range.c
+    wcsrchr.c
     fdim.c
     mbsrtowcs_s_bounded.c
     ../crt/system.c
