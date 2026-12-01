@@ -40,7 +40,10 @@ LoadProvider(
     HMODULE Module;
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Key, 0, KEY_QUERY_VALUE, &Handle) != ERROR_SUCCESS)
+    {
+        trace("the network provider is not registered: %ls\n", Key);
         return NULL;
+    }
     Size = sizeof(Path);
     if (RegQueryValueExW(Handle, L"ProviderPath", NULL, &Type, (LPBYTE)Path, &Size) != ERROR_SUCCESS)
     {
@@ -72,7 +75,7 @@ START_TEST(WNetFormatNetworkName)
     FormatNetworkName = LoadProvider(Root);
     if (FormatNetworkName == NULL)
     {
-        skip("The network provider does not export NPFormatNetworkName\n");
+        skip("NPFormatNetworkName needs lane B (M1c): the network provider is not registered or does not export it\n");
         return;
     }
 

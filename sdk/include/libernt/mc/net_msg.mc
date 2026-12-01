@@ -2755,28 +2755,52 @@ SymbolicName=MSG_USE_SYNTAX
 Severity=Success
 Facility=System
 Language=English
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Polish
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Romanian
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Russian
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Spanish
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Turkish
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Chinese
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 Language=Taiwanese
-NET USE ...
+NET USE [devicename | *] [\\computername\sharename [password | *]]
+             [/USER:[domainname\]username]
+             [/PERSISTENT:{YES | NO}] [/SAVECRED] [/SMARTCARD]
+NET USE {devicename | \\computername\sharename | *} /DELETE [/Y]
 .
 
 
@@ -2786,35 +2810,83 @@ Severity=Success
 Facility=System
 Language=English
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Polish
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Romanian
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Russian
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Spanish
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Turkish
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Chinese
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 Language=Taiwanese
 USE
-...
+NET USE connects a computer to a shared resource or disconnects a computer
+from a shared resource. Without options it lists the connections of the
+computer. devicename is a drive letter; * lets the provider pick one.
+\\computername\sharename is the resource to connect to, password | * the
+password (asked for when it is *). /USER names the account to connect with.
+/PERSISTENT:YES restores the connection at the next logon. /DELETE ends the
+connection; * /DELETE ends all of them. /SAVECRED and /SMARTCARD are accepted.
 .
 
 

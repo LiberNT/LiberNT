@@ -29,6 +29,13 @@
 #include "precomp.h"
 
 #include "lmerr.h"
+#include "mapping_control.h"
+#include "mapping_client.h"
+#include "mapping_record.h"
+
+#ifndef USE_DISKDEV
+#define USE_DISKDEV 0   /* lmuse.h: the IDL header defines the USE_INFO structs already */
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wkssvc);
 
@@ -948,6 +955,70 @@ NetrWkstaTransportDel(
 }
 
 
+/* ---- NetrUse*: the use list of the SMB client's engine over its control channel --------------- */
+
+/* the reply of MAP/UNMAP as a NET_API_STATUS */
+static
+DWORD
+WkstaUseStatus(PCWSTR Reply)
+{
+    WCHAR Text[64], *Fields[3];
+    ULONG Count, Error;
+
+    wcsncpy(Text, Reply, ARRAYSIZE(Text) - 1);
+    Text[ARRAYSIZE(Text) - 1] = 0;
+    Count = SmbcCtlSplit(Text, Fields, ARRAYSIZE(Fields));
+    if (Count == 1 && wcscmp(Fields[0], SMBC_CTL_REPLY_OK) == 0)
+        return NERR_Success;
+    if (Count == 2 && wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0 &&
+        SmbcMappingGetDecimal(Fields[1], &Error))
+        return Error;
+    return ERROR_INVALID_DATA;
+}
+
+static
+DWORD
+WkstaUseCommand(PCWSTR Request, PWSTR Reply)
+{
+    DWORD Error, ReplyChars;
+
+    Error = SmbcCtlExecute(Request, Reply, SMBC_CTL_PAYLOAD_CHARS + 1, &ReplyChars);
+    if (Error != NO_ERROR)
+        return Error;
+    return WkstaUseStatus(Reply);
+}
+
+/* one string of a use record, allocated for the NDR stubs */
+static
+PWSTR
+WkstaUseString(PCWSTR Text)
+{
+    PWSTR Copy;
+
+    Copy = midl_user_allocate((wcslen(Text) + 1) * sizeof(WCHAR));
+    if (Copy != NULL)
+        wcscpy(Copy, Text);
+    return Copy;
+}
+
+/* one record line of the engine: <local>|<remote>|<user>|<flags>|<status> */
+static
+BOOL
+WkstaUseParse(PWSTR Line, WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], WCHAR Remote[SMBC_MAPPING_REMOTE_CHARS],
+               WCHAR User[SMBC_MAPPING_USER_CHARS], ULONG *Status)
+{
+    WCHAR *Fields[6];
+    ULONG Count;
+
+    Count = SmbcCtlSplit(Line, Fields, ARRAYSIZE(Fields));
+    if (Count != 5 || !SmbcMappingCopy(Local, SMBC_MAPPING_LOCAL_CHARS, Fields[0]) ||
+        !SmbcMappingCopy(Remote, SMBC_MAPPING_REMOTE_CHARS, Fields[1]) ||
+        !SmbcMappingCopy(User, SMBC_MAPPING_USER_CHARS, Fields[2]) ||
+        !SmbcMappingGetDecimal(Fields[4], Status))
+        return FALSE;
+    return TRUE;
+}
+
 /* Function 8 */
 unsigned long
 __stdcall
@@ -957,8 +1028,48 @@ NetrUseAdd(
     LPUSE_INFO InfoStruct,
     unsigned long *ErrorParameter)
 {
-    UNIMPLEMENTED;
-    return 0;
+    WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
+    WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS];
+    PCWSTR LocalIn, RemoteIn, UserIn;
+
+    UNREFERENCED_PARAMETER(ServerName);
+    if (ErrorParameter != NULL)
+        *ErrorParameter = 0;
+    if (InfoStruct == NULL)
+        return ERROR_INVALID_PARAMETER;
+    switch (Level)
+    {
+        case 0:
+            LocalIn = InfoStruct->UseInfo0->ui0_local;
+            RemoteIn = InfoStruct->UseInfo0->ui0_remote;
+            UserIn = L"";
+            break;
+        case 1:
+            LocalIn = InfoStruct->UseInfo1->ui1_local;
+            RemoteIn = InfoStruct->UseInfo1->ui1_remote;
+            UserIn = L"";   /* ui1_password: accepted, never sent (decisions D5) */
+            break;
+        case 2:
+            LocalIn = InfoStruct->UseInfo2->ui2_useinfo.ui1_local;
+            RemoteIn = InfoStruct->UseInfo2->ui2_useinfo.ui1_remote;
+            UserIn = InfoStruct->UseInfo2->ui2_username != NULL ? InfoStruct->UseInfo2->ui2_username : L"";
+            break;
+        default:
+            return ERROR_INVALID_LEVEL;
+    }
+    if (RemoteIn == NULL || !SmbcMappingIsRemoteName(RemoteIn))
+        return ERROR_BAD_NET_NAME;
+    if (LocalIn != NULL && !SmbcMappingIsLocalName(LocalIn))
+        return ERROR_BAD_DEVICE;
+    if (SmbcMappingStrLen(UserIn) >= SMBC_MAPPING_USER_CHARS)
+        return ERROR_INVALID_PARAMETER;
+
+    SmbcMappingNormalizeLocal(LocalIn != NULL ? LocalIn : L"", Local);
+    SmbcMappingNormalizeRemote(RemoteIn, Remote);
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote, UserIn,
+               (ULONG)0);
+    Request[ARRAYSIZE(Request) - 1] = 0;
+    return WkstaUseCommand(Request, Reply);
 }
 
 
@@ -971,8 +1082,70 @@ NetrUseGetInfo(
     unsigned long Level,
     LPUSE_INFO InfoStruct)
 {
-    UNIMPLEMENTED;
-    return 0;
+    WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 32], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
+    WCHAR Local[SMBC_MAPPING_LOCAL_CHARS], Remote[SMBC_MAPPING_REMOTE_CHARS], User[SMBC_MAPPING_USER_CHARS];
+    ULONG Status;
+    DWORD Error, ReplyChars;
+
+    UNREFERENCED_PARAMETER(ServerName);
+    if (UseName == NULL || InfoStruct == NULL)
+        return ERROR_INVALID_PARAMETER;
+    if (Level != 0 && Level != 1 && Level != 2)
+        return ERROR_INVALID_LEVEL;
+    if ((!SmbcMappingIsLocalName(UseName) || UseName[0] == 0) && !SmbcMappingIsRemoteName(UseName))
+        return ERROR_BAD_NET_NAME;
+
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, UseName);
+    Request[ARRAYSIZE(Request) - 1] = 0;
+    Error = SmbcCtlExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
+    if (Error != NO_ERROR)
+        return Error;
+    if (!WkstaUseParse(Reply, Local, Remote, User, &Status))
+        return WkstaUseStatus(Reply);   /* ERR|2250 when the name is not connected */
+
+    if (Level == 0)
+    {
+        PUSE_INFO_0 Info = midl_user_allocate(sizeof(USE_INFO_0));
+
+        if (Info == NULL)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        Info->ui0_local = WkstaUseString(Local);
+        Info->ui0_remote = WkstaUseString(Remote);
+        InfoStruct->UseInfo0 = Info;
+    }
+    else if (Level == 1)
+    {
+        PUSE_INFO_1 Info = midl_user_allocate(sizeof(USE_INFO_1));
+
+        if (Info == NULL)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        Info->ui1_local = WkstaUseString(Local);
+        Info->ui1_remote = WkstaUseString(Remote);
+        Info->ui1_password = WkstaUseString(L"");
+        Info->ui1_status = Status;
+        Info->ui1_asg_type = USE_DISKDEV;
+        Info->ui1_refcount = 1;
+        Info->ui1_usecount = 1;
+        InfoStruct->UseInfo1 = Info;
+    }
+    else
+    {
+        PUSE_INFO_2 Info = midl_user_allocate(sizeof(USE_INFO_2));
+
+        if (Info == NULL)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        Info->ui2_useinfo.ui1_local = WkstaUseString(Local);
+        Info->ui2_useinfo.ui1_remote = WkstaUseString(Remote);
+        Info->ui2_useinfo.ui1_password = WkstaUseString(L"");
+        Info->ui2_useinfo.ui1_status = Status;
+        Info->ui2_useinfo.ui1_asg_type = USE_DISKDEV;
+        Info->ui2_useinfo.ui1_refcount = 1;
+        Info->ui2_useinfo.ui1_usecount = 1;
+        Info->ui2_username = WkstaUseString(User);
+        Info->ui2_domainname = WkstaUseString(L"");
+        InfoStruct->UseInfo2 = Info;
+    }
+    return NERR_Success;
 }
 
 
@@ -984,12 +1157,21 @@ NetrUseDel(
     wchar_t *UseName,
     unsigned long ForceLevel)
 {
-    UNIMPLEMENTED;
-    return 0;
+    WCHAR Request[SMBC_MAPPING_REMOTE_CHARS + 32], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
+
+    UNREFERENCED_PARAMETER(ServerName);
+    if (UseName == NULL || ((!SmbcMappingIsLocalName(UseName) || UseName[0] == 0) && !SmbcMappingIsRemoteName(UseName)))
+        return ERROR_BAD_NET_NAME;
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%lu", SMBC_CTL_CMD_UNMAP, UseName,
+               (ULONG)(ForceLevel != 0));
+    Request[ARRAYSIZE(Request) - 1] = 0;
+    return WkstaUseCommand(Request, Reply);
 }
 
 
-/* Function 11 */
+
+/* Function 11: the whole table in one call, whatever PreferredMaximumLength says (the table
+ * holds at most SMBC_MAPPING_MAX_RECORDS records); the records are read in LIST chunks */
 unsigned long
 __stdcall
 NetrUseEnum(
@@ -999,8 +1181,144 @@ NetrUseEnum(
     unsigned long *TotalEntries,
     unsigned long *ResumeHandle)
 {
-    UNIMPLEMENTED;
-    return 0;
+    typedef struct _WKSTA_USE_RECORD {
+        WCHAR Local[SMBC_MAPPING_LOCAL_CHARS];
+        WCHAR Remote[SMBC_MAPPING_REMOTE_CHARS];
+        WCHAR User[SMBC_MAPPING_USER_CHARS];
+        ULONG Status;
+    } WKSTA_USE_RECORD;
+    WKSTA_USE_RECORD *Records;
+    WCHAR Request[32], Reply[SMBC_CTL_PAYLOAD_CHARS + 1];
+    WCHAR *Line, *End, *Fields[2];
+    ULONG Index, Next, Count = 0;
+    PUSE_INFO_0 Info0;
+    PUSE_INFO_1 Info1;
+    PUSE_INFO_2 Info2;
+    DWORD Error, ReplyChars;
+
+    UNREFERENCED_PARAMETER(ServerName);
+    UNREFERENCED_PARAMETER(PreferredMaximumLength);
+    UNREFERENCED_PARAMETER(ResumeHandle);
+    if (InfoStruct == NULL || TotalEntries == NULL)
+        return ERROR_INVALID_PARAMETER;
+    switch (InfoStruct->Level)
+    {
+        case 0:
+            InfoStruct->UseInfo.Level0->EntriesRead = 0;
+            InfoStruct->UseInfo.Level0->Buffer = NULL;
+            break;
+        case 1:
+            InfoStruct->UseInfo.Level1->EntriesRead = 0;
+            InfoStruct->UseInfo.Level1->Buffer = NULL;
+            break;
+        case 2:
+            InfoStruct->UseInfo.Level2->EntriesRead = 0;
+            InfoStruct->UseInfo.Level2->Buffer = NULL;
+            break;
+        default:
+            return ERROR_INVALID_LEVEL;
+    }
+
+    Records = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, SMBC_MAPPING_MAX_RECORDS * sizeof(*Records));
+    if (Records == NULL)
+        return ERROR_NOT_ENOUGH_MEMORY;
+
+    for (Index = 0; Index < SMBC_MAPPING_MAX_RECORDS; Index = Next)
+    {
+        _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%lu", SMBC_CTL_CMD_LIST, Index);
+        Request[ARRAYSIZE(Request) - 1] = 0;
+        Error = SmbcCtlExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
+        if (Error != NO_ERROR)
+        {
+            HeapFree(GetProcessHeap(), 0, Records);
+            return Error;
+        }
+        Next = Index;
+        for (Line = Reply; (End = wcsstr(Line, SMBC_CTL_LINE_END)) != NULL; Line = End + 2)
+        {
+            *End = 0;
+            if (wcsncmp(Line, SMBC_CTL_REPLY_NEXT L"|", 5) == 0)
+            {
+                if (SmbcCtlSplit(Line, Fields, ARRAYSIZE(Fields)) == 2)
+                    SmbcMappingGetDecimal(Fields[1], &Next);
+                break;
+            }
+            if (Count < SMBC_MAPPING_MAX_RECORDS &&
+                WkstaUseParse(Line, Records[Count].Local, Records[Count].Remote, Records[Count].User,
+                              &Records[Count].Status))
+                Count++;
+        }
+        if (Next <= Index)
+            break;   /* the engine is done, or a chunk gave nothing new */
+    }
+
+    *TotalEntries = Count;
+    Error = NERR_Success;
+    if (Count == 0)
+    {
+        HeapFree(GetProcessHeap(), 0, Records);
+        return NERR_Success;
+    }
+
+    switch (InfoStruct->Level)
+    {
+        case 0:
+            Info0 = midl_user_allocate(Count * sizeof(USE_INFO_0));
+            InfoStruct->UseInfo.Level0->Buffer = Info0;
+            if (Info0 == NULL)
+                Error = ERROR_NOT_ENOUGH_MEMORY;
+            else for (Index = 0; Index < Count; Index++)
+            {
+                Info0[Index].ui0_local = WkstaUseString(Records[Index].Local);
+                Info0[Index].ui0_remote = WkstaUseString(Records[Index].Remote);
+            }
+            break;
+        case 1:
+            Info1 = midl_user_allocate(Count * sizeof(USE_INFO_1));
+            InfoStruct->UseInfo.Level1->Buffer = Info1;
+            if (Info1 == NULL)
+                Error = ERROR_NOT_ENOUGH_MEMORY;
+            else for (Index = 0; Index < Count; Index++)
+            {
+                Info1[Index].ui1_local = WkstaUseString(Records[Index].Local);
+                Info1[Index].ui1_remote = WkstaUseString(Records[Index].Remote);
+                Info1[Index].ui1_password = WkstaUseString(L"");
+                Info1[Index].ui1_status = Records[Index].Status;
+                Info1[Index].ui1_asg_type = USE_DISKDEV;
+                Info1[Index].ui1_refcount = 1;
+                Info1[Index].ui1_usecount = 1;
+            }
+            break;
+        case 2:
+            Info2 = midl_user_allocate(Count * sizeof(USE_INFO_2));
+            InfoStruct->UseInfo.Level2->Buffer = Info2;
+            if (Info2 == NULL)
+                Error = ERROR_NOT_ENOUGH_MEMORY;
+            else for (Index = 0; Index < Count; Index++)
+            {
+                Info2[Index].ui2_useinfo.ui1_local = WkstaUseString(Records[Index].Local);
+                Info2[Index].ui2_useinfo.ui1_remote = WkstaUseString(Records[Index].Remote);
+                Info2[Index].ui2_useinfo.ui1_password = WkstaUseString(L"");
+                Info2[Index].ui2_useinfo.ui1_status = Records[Index].Status;
+                Info2[Index].ui2_useinfo.ui1_asg_type = USE_DISKDEV;
+                Info2[Index].ui2_useinfo.ui1_refcount = 1;
+                Info2[Index].ui2_useinfo.ui1_usecount = 1;
+                Info2[Index].ui2_username = WkstaUseString(Records[Index].User);
+                Info2[Index].ui2_domainname = WkstaUseString(L"");
+            }
+            break;
+    }
+    if (Error == NERR_Success)
+    {
+        switch (InfoStruct->Level)
+        {
+            case 0: InfoStruct->UseInfo.Level0->EntriesRead = Count; break;
+            case 1: InfoStruct->UseInfo.Level1->EntriesRead = Count; break;
+            case 2: InfoStruct->UseInfo.Level2->EntriesRead = Count; break;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, Records);
+    return Error;
 }
 
 

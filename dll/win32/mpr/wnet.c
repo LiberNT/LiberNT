@@ -38,6 +38,7 @@
 #include "wine/debug.h"
 #include "mprres.h"
 #include "wnetpriv.h"
+#include "wnetdlg.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mpr);
 
@@ -2797,10 +2798,43 @@ DWORD WINAPI WNetConnectionDialog( HWND hwnd, DWORD dwType )
  */
 DWORD WINAPI WNetConnectionDialog1A( LPCONNECTDLGSTRUCTA lpConnDlgStruct )
 {
-    FIXME( "(%p): stub\n", lpConnDlgStruct );
+    CONNECTDLGSTRUCTW conn_dlg;
+    NETRESOURCEW net_res;
+    DWORD ret;
 
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    if (!lpConnDlgStruct)
+        return WN_BAD_POINTER;
+    if (lpConnDlgStruct->cbStructure < sizeof( *lpConnDlgStruct ))
+        return WN_BAD_POINTER;
+
+    ZeroMemory( &conn_dlg, sizeof( conn_dlg ) );
+    ZeroMemory( &net_res, sizeof( net_res ) );
+    conn_dlg.cbStructure = sizeof( conn_dlg );
+    conn_dlg.hwndOwner = lpConnDlgStruct->hwndOwner;
+    conn_dlg.dwFlags = lpConnDlgStruct->dwFlags;
+    if (lpConnDlgStruct->lpConnRes)
+    {
+        conn_dlg.lpConnRes = &net_res;
+        net_res.dwScope = lpConnDlgStruct->lpConnRes->dwScope;
+        net_res.dwType = lpConnDlgStruct->lpConnRes->dwType;
+        net_res.dwDisplayType = lpConnDlgStruct->lpConnRes->dwDisplayType;
+        net_res.dwUsage = lpConnDlgStruct->lpConnRes->dwUsage;
+        net_res.lpRemoteName = strdupAtoW( lpConnDlgStruct->lpConnRes->lpRemoteName );
+        net_res.lpLocalName = strdupAtoW( lpConnDlgStruct->lpConnRes->lpLocalName );
+        net_res.lpProvider = strdupAtoW( lpConnDlgStruct->lpConnRes->lpProvider );
+    }
+
+    ret = MPR_ConnectionDialog1W( &conn_dlg );
+
+    /* the drive the connection used is reported back in the caller's buffer */
+    if (ret == NO_ERROR && net_res.lpLocalName && lpConnDlgStruct->lpConnRes &&
+        lpConnDlgStruct->lpConnRes->lpLocalName)
+        WideCharToMultiByte( CP_ACP, 0, net_res.lpLocalName, -1, lpConnDlgStruct->lpConnRes->lpLocalName,
+                             lstrlenA( lpConnDlgStruct->lpConnRes->lpLocalName ) + 1, NULL, NULL );
+    free( net_res.lpRemoteName );
+    free( net_res.lpLocalName );
+    free( net_res.lpProvider );
+    return ret;
 }
 
 /*********************************************************************
@@ -2808,10 +2842,7 @@ DWORD WINAPI WNetConnectionDialog1A( LPCONNECTDLGSTRUCTA lpConnDlgStruct )
  */
 DWORD WINAPI WNetConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
 {
-    FIXME( "(%p): stub\n", lpConnDlgStruct );
-
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    return MPR_ConnectionDialog1W( lpConnDlgStruct );
 }
 
 /*********************************************************************
@@ -2819,32 +2850,49 @@ DWORD WINAPI WNetConnectionDialog1W( LPCONNECTDLGSTRUCTW lpConnDlgStruct )
  */
 DWORD WINAPI WNetDisconnectDialog( HWND hwnd, DWORD dwType )
 {
-    FIXME( "(%p, %08lX): stub\n", hwnd, dwType );
+    DISCDLGSTRUCTW disc_dlg;
 
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    if (dwType != RESOURCETYPE_DISK)
+        return WN_NOT_SUPPORTED;
+
+    ZeroMemory( &disc_dlg, sizeof( disc_dlg ) );
+    disc_dlg.cbStructure = sizeof( disc_dlg );
+    disc_dlg.hwndOwner = hwnd;
+
+    return MPR_DisconnectDialog1W( &disc_dlg );
 }
 
 /*********************************************************************
  * WNetDisconnectDialog1A [MPR.@]
  */
-DWORD WINAPI WNetDisconnectDialog1A( LPDISCDLGSTRUCTA lpConnDlgStruct )
+DWORD WINAPI WNetDisconnectDialog1A( LPDISCDLGSTRUCTA lpDiscDlgStruct )
 {
-    FIXME( "(%p): stub\n", lpConnDlgStruct );
+    DISCDLGSTRUCTW disc_dlg;
+    DWORD ret;
 
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    if (!lpDiscDlgStruct)
+        return WN_BAD_POINTER;
+    if (lpDiscDlgStruct->cbStructure < sizeof( *lpDiscDlgStruct ))
+        return WN_BAD_POINTER;
+
+    ZeroMemory( &disc_dlg, sizeof( disc_dlg ) );
+    disc_dlg.cbStructure = sizeof( disc_dlg );
+    disc_dlg.hwndOwner = lpDiscDlgStruct->hwndOwner;
+    disc_dlg.dwFlags = lpDiscDlgStruct->dwFlags;
+    disc_dlg.lpLocalName = strdupAtoW( lpDiscDlgStruct->lpLocalName );
+    disc_dlg.lpRemoteName = strdupAtoW( lpDiscDlgStruct->lpRemoteName );
+    ret = MPR_DisconnectDialog1W( &disc_dlg );
+    free( disc_dlg.lpLocalName );
+    free( disc_dlg.lpRemoteName );
+    return ret;
 }
 
 /*********************************************************************
  * WNetDisconnectDialog1W [MPR.@]
  */
-DWORD WINAPI WNetDisconnectDialog1W( LPDISCDLGSTRUCTW lpConnDlgStruct )
+DWORD WINAPI WNetDisconnectDialog1W( LPDISCDLGSTRUCTW lpDiscDlgStruct )
 {
-    FIXME( "(%p): stub\n", lpConnDlgStruct );
-
-    SetLastError(WN_NO_NETWORK);
-    return WN_NO_NETWORK;
+    return MPR_DisconnectDialog1W( lpDiscDlgStruct );
 }
 
 /*********************************************************************

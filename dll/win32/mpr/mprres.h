@@ -32,4 +32,14 @@
 #define IDC_SAVEPASSWORD 0x405
 #define IDC_EXPLAIN      0x406
 
+/* wnetdlg.c: the Map Network Drive and Disconnect Network Drive dialogs */
+#define IDD_MAPDRIVE        0x410
+#define IDC_MAP_DRIVE       0x411
+#define IDC_MAP_PATH        0x412
+#define IDC_MAP_RECONNECT   0x413
+#define IDC_MAP_CREDENTIALS 0x414
+
+#define IDD_DISCONNECTDRIVE 0x420
+#define IDC_DISC_LIST       0x421
+
 #endif /* ndef __WINE_MPRRES_H__ */

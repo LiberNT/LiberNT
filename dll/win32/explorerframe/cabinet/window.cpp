@@ -20,6 +20,7 @@
 #include <dwmapi.h>
 #include <shellframe.h>
 #include <propsys.h>
+#include <winnetwk.h>
 
 #define IDC_CABINET_NAVBAR 103
 #define IDC_CABINET_COMMANDS 107
@@ -4937,6 +4938,13 @@ CCabinetWindow::ShowMoreMenu()
     ShellFrame::SetMenuGlyph(popup, 3, FALSE, L"arrow_swap_16_regular");
     ShellFrame::SetMenuGlyph(popup, 4, FALSE, L"wrench_16_regular");
     ShellFrame::SetMenuGlyph(popup, 5, FALSE, L"settings_16_regular");
+    AppendMenuW(popup, MF_SEPARATOR, 0, NULL);
+    LoadText(IDS_CAB_MAP_DRIVE, text, _countof(text));
+    AppendMenuW(popup, MF_STRING, 6, text);
+    LoadText(IDS_CAB_DISCONNECT_DRIVE, text, _countof(text));
+    AppendMenuW(popup, MF_STRING, 7, text);
+    ShellFrame::SetMenuGlyph(popup, 6, FALSE, L"hard_drive_16_regular");
+    ShellFrame::SetMenuGlyph(popup, 7, FALSE, L"plug_disconnected_16_regular");
     command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
                                m_hwnd, NULL);
     DestroyMenu(popup);
@@ -4980,6 +4988,12 @@ CCabinetWindow::ShowMoreMenu()
             break;
         case 5:
             ShellExecuteW(m_hwnd, NULL, L"rundll32.exe", L"shell32.dll,Options_RunDLL 0", NULL, SW_SHOWNORMAL);
+            break;
+        case 6:
+            ExecuteCommand(CabinetCommand::MapDrive);
+            break;
+        case 7:
+            ExecuteCommand(CabinetCommand::DisconnectDrive);
             break;
     }
     if (folderView)
@@ -5069,6 +5083,37 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
         case CabinetCommand::Sort: ShowSortMenu(); break;
         case CabinetCommand::View: ShowViewMenu(); break;
         case CabinetCommand::More: ShowMoreMenu(); break;
+        case CabinetCommand::MapDrive:
+        {
+            /* Map Network Drive: the share is offered the current network folder */
+            NETRESOURCEW resource;
+            CONNECTDLGSTRUCTW connect;
+            CabinetTab *tab = ActiveTab();
+            WCHAR path[MAX_PATH];
+
+            ZeroMemory(&resource, sizeof(resource));
+            resource.dwType = RESOURCETYPE_DISK;
+            resource.dwDisplayType = RESOURCEDISPLAYTYPE_SHARE;
+            resource.dwUsage = RESOURCEUSAGE_CONNECTABLE;
+            if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, path) && path[0] == L'\\' && path[1] == L'\\')
+                resource.lpRemoteName = path;
+            ZeroMemory(&connect, sizeof(connect));
+            connect.cbStructure = sizeof(connect);
+            connect.hwndOwner = m_hwnd;
+            connect.lpConnRes = &resource;
+            WNetConnectionDialog1W(&connect);
+            break;
+        }
+        case CabinetCommand::DisconnectDrive:
+        {
+            DISCDLGSTRUCTW disconnect;
+
+            ZeroMemory(&disconnect, sizeof(disconnect));
+            disconnect.cbStructure = sizeof(disconnect);
+            disconnect.hwndOwner = m_hwnd;
+            WNetDisconnectDialog1W(&disconnect);
+            break;
+        }
         case CabinetCommand::Details: SetPane(!m_DetailsPane, FALSE); break;
         case CabinetCommand::Preview: SetPane(FALSE, !m_PreviewPane); break;
         case CabinetCommand::Properties:

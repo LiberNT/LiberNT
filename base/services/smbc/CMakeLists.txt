@@ -22,7 +22,13 @@ list(APPEND SOURCE
     link.c
     readahead.c
     pipeline.c
-    smbc.h)
+    mappings.c
+    smbc.h
+    mappings.h
+    mapping_control.h
+    mapping_client.h
+    mapping_record.h
+    mapping_record_codec.h)
 
 add_executable(smbc ${SOURCE} smbc.rc)
 set_module_type(smbc win32cui)
