@@ -2103,7 +2103,7 @@ MiCreateSectionWithMode(
         }
         else if (NT_SUCCESS(Status) && Size > (ULONG64)FileSize.QuadPart)
         {
-            if (!MI_PROT_IS_WRITABLE(Protection) || ((Size - 1) >> PAGE_SHIFT) >= (1ULL << 40))
+            if (!MI_PROT_IS_WRITABLE(Protection) || ((Size - 1) >> PAGE_SHIFT) >= MI_MAXIMUM_SEGMENT_PAGES)
             {
                 Status = STATUS_SECTION_TOO_BIG;
             }
