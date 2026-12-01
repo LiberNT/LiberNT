@@ -59,6 +59,7 @@ list(APPEND SOURCE
     fdim.c
     ../crt/system.c
     ilogb.c
+    wctomb_s.c
     tanh_boundaries.c
     ../crt/tan.c
     round_mode.c
