@@ -151,6 +151,7 @@ extern void func_strnlen(void);
 extern void func_round_mode(void);
 extern void func_difftime64(void);
 extern void func_trunc(void);
+extern void func__wcreate_locale(void);
 extern void func_crt_error_state(void);
 extern void func_atanh_negative(void);
 extern void func_memmove_s(void);
@@ -324,6 +325,7 @@ const struct test winetest_testlist[] =
     { "round_mode", func_round_mode },
     { "difftime64", func_difftime64 },
     { "trunc", func_trunc },
+    { "_wcreate_locale", func__wcreate_locale },
     { "crt_error_state", func_crt_error_state },
     { "atanh_negative", func_atanh_negative },
     { "memmove_s", func_memmove_s },

@@ -158,6 +158,7 @@ list(APPEND SOURCE
     round_mode.c
     difftime64.c
     trunc.c
+    _wcreate_locale.c
     crt_error_state.c
     atanh_negative.c
     memmove_s.c
