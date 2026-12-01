@@ -27,6 +27,7 @@ extern void func_hypot(void);
 extern void func_hypotf_range(void);
 extern void func_frexp(void);
 extern void func_log2(void);
+extern void func_c32rtomb(void);
 extern void func_pow_special(void);
 extern void func_log2_special_values(void);
 extern void func_ldexp(void);
@@ -90,6 +91,7 @@ const struct test winetest_testlist[] =
     { "hypotf_range", func_hypotf_range },
     { "frexp", func_frexp },
     { "log2", func_log2 },
+    { "c32rtomb", func_c32rtomb },
     { "pow_special", func_pow_special },
     { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },

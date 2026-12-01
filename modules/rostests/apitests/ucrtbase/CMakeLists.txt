@@ -34,6 +34,7 @@ list(APPEND SOURCE
     hypotf_range.c
     ../crt/frexp.c
     ../crt/log2.c
+    c32rtomb.c
     pow_special.c
     ../crt/ldexp.c
     ldexp_status.c
