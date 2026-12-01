@@ -167,6 +167,7 @@ list(APPEND SOURCE
     _strxfrm_l.c
     strnlen.c
     round_mode.c
+    _ismbbtrail_l.c
     difftime64.c
     trunc.c
     _wcreate_locale.c

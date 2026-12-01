@@ -160,6 +160,7 @@ extern void func_tan(void);
 extern void func__strxfrm_l(void);
 extern void func_strnlen(void);
 extern void func_round_mode(void);
+extern void func__ismbbtrail_l(void);
 extern void func_difftime64(void);
 extern void func_trunc(void);
 extern void func__wcreate_locale(void);
@@ -345,6 +346,7 @@ const struct test winetest_testlist[] =
     { "_strxfrm_l", func__strxfrm_l },
     { "strnlen", func_strnlen },
     { "round_mode", func_round_mode },
+    { "_ismbbtrail_l", func__ismbbtrail_l },
     { "difftime64", func_difftime64 },
     { "trunc", func_trunc },
     { "_wcreate_locale", func__wcreate_locale },
