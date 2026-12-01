@@ -24,6 +24,11 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 
+#ifdef __REACTOS__
+/* The CRT defines environ as a call; a parameter of this file has that name */
+#undef environ
+#endif
+
 WINE_DEFAULT_DEBUG_CHANNEL(msvcp);
 
 extern unsigned int __cdecl _Thrd_hardware_concurrency(void);
