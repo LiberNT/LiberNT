@@ -107,6 +107,7 @@ list(APPEND SOURCE
     remainder.c
     wcsrtombs.c
     sinh_range.c
+    strpbrk.c
     mbtowc.c
     splitpath_s.c
     strncat_s.c
