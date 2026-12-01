@@ -114,6 +114,7 @@ extern void func_wcstof_range(void);
 extern void func_remquo(void);
 extern void func_gmtime64utc(void);
 extern void func_setjmp(void);
+extern void func__mbsdec_l(void);
 extern void func_mbsrtowcs(void);
 extern void func_rint(void);
 extern void func_strcspn(void);
@@ -293,6 +294,7 @@ const struct test winetest_testlist[] =
     { "remquo", func_remquo },
     { "gmtime64utc", func_gmtime64utc },
     { "setjmp", func_setjmp },
+    { "_mbsdec_l", func__mbsdec_l },
     { "mbsrtowcs", func_mbsrtowcs },
     { "rint", func_rint },
     { "strcspn", func_strcspn },

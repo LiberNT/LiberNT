@@ -121,6 +121,7 @@ list(APPEND SOURCE
     remquo.c
     gmtime64utc.c
     ../crt/setjmp.c
+    _mbsdec_l.c
     mbsrtowcs.c
     rint.c
     strcspn.c
