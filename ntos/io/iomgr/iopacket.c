@@ -45,12 +45,12 @@ IopAllocateIrpFromLookaside(
         Size = IoSizeOfIrp(IOP_FIXED_STACK_SIZE);
     }
 
-    Lookaside->TotalAllocates++;
+    InterlockedIncrement((PLONG)&Lookaside->TotalAllocates);
     Entry = InterlockedPopEntrySList(&Lookaside->ListHead);
 
     if (Entry == NULL)
     {
-        Lookaside->AllocateMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->AllocateMisses);
         Entry = ExAllocatePoolWithTag(Lookaside->Type, Size, TAG_IRP);
         if (Entry == NULL) return NULL;
         *AllocationFlags = IRP_ALLOCATED_FIXED_SIZE;
@@ -71,11 +71,11 @@ IopFreeIrpToLookaside(
     Lookaside = (Irp->StackCount <= 1) ? &IoSmallIrpLookaside
                                        : &IoLargeIrpLookaside;
 
-    Lookaside->TotalFrees++;
+    InterlockedIncrement((PLONG)&Lookaside->TotalFrees);
 
     if (ExQueryDepthSList(&Lookaside->ListHead) >= Lookaside->Depth)
     {
-        Lookaside->FreeMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->FreeMisses);
         ExFreePoolWithTag(Irp, TAG_IRP);
         return;
     }
@@ -452,11 +452,11 @@ IoAllocateMdl(
     if (Size <= IopMdlLookasideList.Size)
     {
         Mdl = (PMDL)InterlockedPopEntrySList(&IopMdlLookasideList.ListHead);
-        IopMdlLookasideList.TotalAllocates++;
+        InterlockedIncrement((PLONG)&IopMdlLookasideList.TotalAllocates);
 
         if (Mdl == NULL)
         {
-            IopMdlLookasideList.AllocateMisses++;
+            InterlockedIncrement((PLONG)&IopMdlLookasideList.AllocateMisses);
             Mdl = ExAllocatePoolWithTag(NonPagedPool,
                                         IopMdlLookasideList.Size,
                                         TAG_MDL);
@@ -521,7 +521,7 @@ IoFreeMdl(
 
     if (Mdl->MdlFlags & MDL_ALLOCATED_FIXED_SIZE)
     {
-        IopMdlLookasideList.TotalFrees++;
+        InterlockedIncrement((PLONG)&IopMdlLookasideList.TotalFrees);
 
         if (ExQueryDepthSList(&IopMdlLookasideList.ListHead) <
             IopMdlLookasideList.Depth)
@@ -531,7 +531,7 @@ IoFreeMdl(
             return;
         }
 
-        IopMdlLookasideList.FreeMisses++;
+        InterlockedIncrement((PLONG)&IopMdlLookasideList.FreeMisses);
     }
 
     ExFreePoolWithTag(Mdl, TAG_MDL);
