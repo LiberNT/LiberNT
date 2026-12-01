@@ -146,6 +146,10 @@ typedef struct _CDD_PRESENT_SOURCE
 #define DXGK_DESKTOP_CAPTURE_HAS_IMAGE 0x00000001u
 /* The driver has no staging surface to capture through; only the compositor can supply the image. */
 #define DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR 0x00000002u
+/* Input: only ask whether Destination, the caller's own mapping of the primary, holds the desktop image; nothing is copied or written through it. */
+#define DXGK_DESKTOP_CAPTURE_QUERY 0x00000004u
+/* Output of a query: Destination is the live primary of a display-only adapter, so it can be read directly. */
+#define DXGK_DESKTOP_CAPTURE_PRIMARY_AUTHORITATIVE 0x00000008u
 typedef struct _DXGK_DESKTOP_CAPTURE
 {
     ULONG StructSize;

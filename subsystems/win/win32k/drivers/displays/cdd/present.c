@@ -444,6 +444,20 @@ RcddEnsureCaptureSurface(PRCDD_PDEV ppdev)
 {
    SIZEL Size;
 
+#if DBG
+   {
+      UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\LiberNTCddFailCapture");
+      OBJECT_ATTRIBUTES Attributes;
+      HANDLE Event;
+
+      InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+      if (NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE, &Attributes)))
+      {
+         ZwClose(Event);
+         return FALSE;
+      }
+   }
+#endif
    if (ppdev->CaptureSurface != NULL)
       return TRUE;
    Size.cx = ppdev->ScreenWidth;
@@ -572,6 +586,24 @@ RcddAcquireScreenReadRegion(
       }
       *Source = ppdev->CaptureSurface;
       *LockedPdev = ppdev;
+      return TRUE;
+   }
+   RtlZeroMemory(&Capture, sizeof(Capture));
+   Capture.StructSize = sizeof(Capture);
+   Capture.Flags = DXGK_DESKTOP_CAPTURE_QUERY;
+   Capture.Width = ppdev->ScreenWidth;
+   Capture.Height = ppdev->ScreenHeight;
+   Capture.Destination = (ULONGLONG)(ULONG_PTR)ppdev->ScreenPtr;
+   Capture.Region = Region;
+   Error = EngDeviceIoControl(ppdev->hDriver, IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP,
+                              &Capture, sizeof(Capture), &Capture,
+                              sizeof(Capture), &Returned);
+   if (Error == (ULONG)STATUS_DELETE_PENDING)
+      goto Failure;
+   if (Error == 0 && Returned == sizeof(Capture) &&
+       Capture.Flags == DXGK_DESKTOP_CAPTURE_PRIMARY_AUTHORITATIVE)
+   {
+      KeReleaseMutex(&ppdev->CaptureMutex, FALSE);
       return TRUE;
    }
    if (!RcddEnsureCaptureSurface(ppdev))

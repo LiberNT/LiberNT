@@ -2352,6 +2352,44 @@ DxgkpCaptureScanoutBlit(
 }
 
 NTSTATUS
+DxgkpQueryDesktopReadSource(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGK_DESKTOP_CAPTURE Capture)
+{
+    DXGKRNL_SHARED_SURFACE_SNAPSHOT SharedSurface;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    if (Adapter == NULL || Capture == NULL ||
+        Capture->StructSize != sizeof(*Capture) || Capture->Flags != DXGK_DESKTOP_CAPTURE_QUERY ||
+        Capture->Pitch != 0 || Capture->BufferSize != 0 || Capture->Destination == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    Capture->Flags = 0;
+    if (!DxgkpAcquirePresentQueues(Adapter))
+        return STATUS_DELETE_PENDING;
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsDisplayOnlyDriver)
+    {
+        Status = DxgkpAcquireSharedSurfaceSnapshot(Adapter, &SharedSurface);
+        if (NT_SUCCESS(Status))
+        {
+            if (SharedSurface.ShadowFb != NULL &&
+                (ULONGLONG)(ULONG_PTR)SharedSurface.ShadowFb == Capture->Destination)
+            {
+                Capture->Flags = DXGK_DESKTOP_CAPTURE_PRIMARY_AUTHORITATIVE;
+            }
+            DxgkpReleaseSharedSurfaceSnapshot(&SharedSurface);
+        }
+        else if (Status != STATUS_DELETE_PENDING)
+        {
+            Status = STATUS_SUCCESS;
+        }
+    }
+    DxgkpReleasePresentQueues(Adapter);
+    return Status;
+}
+
+NTSTATUS
 DxgkpCaptureDesktop(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PDXGK_DESKTOP_CAPTURE Capture)

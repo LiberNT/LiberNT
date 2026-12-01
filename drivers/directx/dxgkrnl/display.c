@@ -5700,6 +5700,25 @@ DxgkpDisplayDispatch(
                 Status = STATUS_BUFFER_TOO_SMALL;
             else if (Adapter == NULL)
                 Status = STATUS_DEVICE_NOT_READY;
+            else if (Capture->Flags == DXGK_DESKTOP_CAPTURE_QUERY)
+            {
+                KIRQL OldIrql;
+                BOOLEAN Detaching;
+
+                KeAcquireSpinLock(&Bridge->DetachLock, &OldIrql);
+                Detaching = Bridge->DetachPending || Bridge->Adapter != Adapter;
+                KeReleaseSpinLock(&Bridge->DetachLock, OldIrql);
+                Status = DxgkpQueryDesktopReadSource(Adapter, Capture);
+                if (NT_SUCCESS(Status))
+                {
+                    KeAcquireSpinLock(&Bridge->DetachLock, &OldIrql);
+                    Detaching = Detaching || Bridge->DetachPending || Bridge->Adapter != Adapter;
+                    KeReleaseSpinLock(&Bridge->DetachLock, OldIrql);
+                    if (Detaching)
+                        Capture->Flags = 0;
+                    BytesReturned = sizeof(*Capture);
+                }
+            }
             else
             {
                 Status = DxgkpCaptureDesktop(Adapter, Capture);

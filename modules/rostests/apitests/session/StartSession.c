@@ -1092,6 +1092,37 @@ START_TEST(StartSession)
     if (adapter) SwDeviceClose(adapter);
 }
 
+START_TEST(StartSessionNoCapture)
+{
+    STARTED_SESSION session = { MAXULONG };
+    SESSION_CHILD_REPORT report;
+    HSWDEVICE adapter;
+    HANDLE port = NULL, fail;
+    DWORD ownSession = 0;
+    NTSTATUS status;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    fail = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTCddFailCapture");
+    ok(fail != NULL, "could not create the capture fault: %lu\n", GetLastError());
+    if (!fail) return;
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession");
+    if (!adapter) { CloseHandle(fail); return; }
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (NT_SUCCESS(status))
+    {
+        if (StartExtraSession(port, ownSession, &session))
+        {
+            ok(WaitForChildReport(&session, 0, &report), "session %lu wrote no report\n", session.Id);
+            ok(report.Drawn, "session %lu could not read back its screen while capture was unavailable\n", session.Id);
+        }
+        StopExtraSession(port, &session);
+        NtClose(port);
+    }
+    SwDeviceClose(adapter);
+    CloseHandle(fail);
+}
+
 static ULONG StartChildSession(HANDLE port, HANDLE *csrss, HANDLE *initial, int *devices, int *remote)
 {
     WCHAR commandLine[MAX_PATH], report[1024];

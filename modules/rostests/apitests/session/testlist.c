@@ -21,6 +21,7 @@ extern void func_SessionDisplayChange(void);
 extern void func_StationAttachedParse(void);
 extern void func_StationInheritCommit(void);
 extern void func_StartSession(void);
+extern void func_StartSessionNoCapture(void);
 extern void func_StationRoot(void);
 
 const struct test winetest_testlist[] =
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "StationAttachedParse", func_StationAttachedParse },
     { "StationInheritCommit", func_StationInheritCommit },
     { "StartSession", func_StartSession },
+    { "StartSessionNoCapture", func_StartSessionNoCapture },
     { "StationRoot", func_StationRoot },
     { 0, 0 }
 };

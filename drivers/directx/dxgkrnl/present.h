@@ -548,6 +548,12 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
 
 struct _DXGK_DESKTOP_CAPTURE;
 NTSTATUS
+DxgkpQueryDesktopReadSource(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGK_DESKTOP_CAPTURE *Capture);
+
+struct _DXGK_DESKTOP_CAPTURE;
+NTSTATUS
 DxgkpCaptureDesktop(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _Inout_ struct _DXGK_DESKTOP_CAPTURE *Capture);
