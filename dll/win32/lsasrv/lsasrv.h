@@ -575,4 +575,8 @@ LsapAppendRidToSid(
     PSID SrcSid,
     ULONG Rid);
 
+NTSTATUS
+LsapFindSidMapping(const UNICODE_STRING *Domain, const UNICODE_STRING *Account,
+                   PSID Sid, PULONG Size);
+
 #endif /* _LSASRV_H */

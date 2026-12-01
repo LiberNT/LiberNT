@@ -2422,7 +2422,7 @@ LsapLogonVirtualUser(
         goto done;
     }
 
-    if (!RtlValidSid(UserSid))
+    if (!RtlValidSid(UserSid) || RtlLengthSid(UserSid) != SidLength)
     {
         Status = STATUS_INVALID_SID;
         goto done;
@@ -2440,6 +2440,19 @@ LsapLogonVirtualUser(
                                   &LogonDomain);
     if (!NT_SUCCESS(Status))
         goto done;
+
+    {
+        BYTE MappedSid[SECURITY_MAX_SID_SIZE];
+        ULONG MappedLength = sizeof(MappedSid);
+
+        Status = LsapFindSidMapping(&LogonDomain, &UserName, MappedSid, &MappedLength);
+        if (!NT_SUCCESS(Status) || SidLength != MappedLength ||
+            !RtlEqualSid(UserSid, MappedSid))
+        {
+            Status = STATUS_NONE_MAPPED;
+            goto done;
+        }
+    }
 
     /* Start the logon session the token will reference */
     Status = NtAllocateLocallyUniqueId(&LogonId);
