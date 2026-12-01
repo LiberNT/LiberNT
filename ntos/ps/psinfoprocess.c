@@ -83,7 +83,7 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
     [ProcessEnableAlignmentFaultFixup] = PSP_INFO_WRONG_DIRECTION,
     [ProcessPriorityClass] = PSP_INFO_EXACT_ALIGNED(sizeof(PROCESS_PRIORITY_CLASS), sizeof(UCHAR)),
     [ProcessWx86Information] = PSP_INFO_EXACT(sizeof(ULONG)),
-    [ProcessHandleCount] = PSP_INFO_MINIMUM(sizeof(ULONG)),
+    [ProcessHandleCount] = PSP_INFO_EXACT_OR(sizeof(ULONG), sizeof(ULONG) * 2),
     [ProcessAffinityMask] = PSP_INFO_EXACT(sizeof(KAFFINITY)),
     [ProcessPriorityBoost] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDeviceMap] = PSP_INFO_EXACT_OR(RTL_FIELD_SIZE(PROCESS_DEVICEMAP_INFORMATION, Query),
@@ -943,6 +943,15 @@ NtQueryInformationProcess(
             break;
 
         case ProcessVmCounters:
+            if ((ProcessInformationLength != sizeof(VM_COUNTERS)) &&
+                (ProcessInformationLength != sizeof(VM_COUNTERS_EX)) &&
+                (ProcessInformationLength != sizeof(VM_COUNTERS_EX2)))
+            {
+                ObDereferenceObject(Process);
+                return STATUS_INFO_LENGTH_MISMATCH;
+            }
+
+            MmUpdateProcessCounters(Process);
             RtlZeroMemory(&Counters, sizeof(Counters));
 
             Counters.CountersEx.PeakVirtualSize = Process->PeakVirtualSize;
@@ -1098,6 +1107,11 @@ NtQueryInformationProcess(
                          ProcessInformation,
                          ProcessInformationLength,
                          &Length);
+            if (!NT_SUCCESS(Status) && (Status != STATUS_INFO_LENGTH_MISMATCH))
+            {
+                ObDereferenceObject(Process);
+                return Status;
+            }
             break;
 
         case ProcessCommandLineInformation:
