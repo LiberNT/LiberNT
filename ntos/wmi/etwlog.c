@@ -484,7 +484,8 @@ EtwpReserveRecord(
     _In_ PETWP_LOGGER Logger,
     _In_ ULONG Reserved,
     _Out_ PWMI_BUFFER_HEADER *OutBuffer,
-    _Out_ PUCHAR *OutRecord)
+    _Out_ PUCHAR *OutRecord,
+    _Out_ PLARGE_INTEGER TimeStamp)
 {
     PWMI_BUFFER_HEADER Buffer, Spare = NULL;
     KIRQL CallerIrql = KeGetCurrentIrql();
@@ -530,6 +531,7 @@ EtwpReserveRecord(
             *OutBuffer = Buffer;
             *OutRecord = (PUCHAR)Buffer + Buffer->CurrentOffset;
             Buffer->CurrentOffset += Reserved;
+            TimeStamp->QuadPart = EtwpQueryClock(Logger);
             InterlockedIncrement(&Buffer->ReferenceCount);
         }
         else if (Logger->NumberOfBuffers < Logger->MaximumBuffers && CallerIrql <= DISPATCH_LEVEL)
@@ -1945,6 +1947,7 @@ EtwpTraceClassicEvent(
     EVENT_TRACE_HEADER Header;
     PEVENT_TRACE_HEADER Record = NULL;
     PWMI_BUFFER_HEADER Buffer = NULL;
+    LARGE_INTEGER TimeStamp;
     PETWP_LOGGER Logger;
     PETHREAD Thread = PsGetCurrentThread();
     ULONG FieldCount = 0, Total = FieldSize, DataLength, Reserved, i;
@@ -2041,7 +2044,7 @@ EtwpTraceClassicEvent(
     }
     else
     {
-        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record);
+        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record, &TimeStamp);
     }
 
     if (NT_SUCCESS(Status))
@@ -2064,7 +2067,7 @@ EtwpTraceClassicEvent(
         Record->ThreadId = HandleToUlong(PsGetCurrentThreadId());
         Record->ProcessId = HandleToUlong(PsGetCurrentProcessId());
         /* TODO: keep the caller's time stamp when WNODE_FLAG_USE_TIMESTAMP asks for it */
-        Record->TimeStamp.QuadPart = EtwpQueryClock(Logger);
+        Record->TimeStamp = TimeStamp;
         Record->Guid = Header.Guid;
         Record->KernelTime = Thread->Tcb.KernelTime;
         Record->UserTime = Thread->Tcb.UserTime;
@@ -2095,6 +2098,7 @@ EtwpTraceEventRecord(
     PETW_EVENT_HEADER_RECORD Record = NULL;
     PETW_EVENT_EXTENDED_ITEM Item;
     PWMI_BUFFER_HEADER Buffer = NULL;
+    LARGE_INTEGER TimeStamp;
     PETWP_LOGGER Logger;
     PUCHAR Captured = NULL, Destination;
     ULONG DataLength = 0, ExtendedLength, Total, Reserved, i;
@@ -2191,7 +2195,7 @@ EtwpTraceEventRecord(
     }
     else
     {
-        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record);
+        Status = EtwpReserveRecord(Logger, Reserved, &Buffer, (PUCHAR *)&Record, &TimeStamp);
     }
 
     if (NT_SUCCESS(Status))
@@ -2205,7 +2209,7 @@ EtwpTraceEventRecord(
                         ((Header.Flags & ETW_EVENT_WRITE_STRING_ONLY) ? ETW_EVENT_FLAG_STRING_ONLY : 0);
         Record->ThreadId = HandleToUlong(PsGetCurrentThreadId());
         Record->ProcessId = HandleToUlong(PsGetCurrentProcessId());
-        Record->TimeStamp.QuadPart = EtwpQueryClock(Logger);
+        Record->TimeStamp = TimeStamp;
         Record->ProviderId = Header.ProviderId;
         Record->Descriptor = Header.Descriptor;
         Record->ActivityId = Header.ActivityId;
