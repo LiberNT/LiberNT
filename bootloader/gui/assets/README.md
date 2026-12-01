@@ -12,21 +12,6 @@ Startup choices follow the supported subset of Microsoft's [Windows startup sett
 
 The supplied media configurations contain one LiberNT entry. Startup options offers direct boot actions: normal, serial debugging, debugging (file logging and screen output together), one processor, and processor diagnostics. The single-processor action supplies `NUMPROC=1` to the existing architecture-neutral consumer in `ntos/ex/init.c`; it does not substitute a different kernel or HAL. Recovery options contains safe-mode selection, basic display, and driver-load recording. Reset appears only when session overrides exist. Settings contains firmware setup, when supported, and restart. F10 on a highlighted OS loader entry shows its current kernel load options. Enter starts that entry with the edited line for this boot only. Escape discards the line and returns to the menu. Both the graphical and text boot menus support F10.
 
-## Boot menu timeout
-
-The VHD and live media store two independent integer values on `{bootmgr}`. The regular `timeout` defaults to 30 seconds. LiberNT's `VirtTimeout` defaults to 3 seconds. Setup's `BCD-Template` and raw disk images contain only the regular `timeout`, so an installed guest uses the same countdown as physical hardware. If the boot manager cannot read a BCD store, it uses its built-in 30-second timeout. Set `BOOTLOADER_TIMEOUT` and `BOOTLOADER_VIRT_TIMEOUT` to change the defaults when building media.
-
-On x86 and AMD64 the boot manager checks the hypervisor-present bit in CPUID leaf 1. Other architectures use the virtual-machine flag in SMBIOS Type 0 when firmware supplies it. A detected guest uses `VirtTimeout` when present. Otherwise the regular timeout applies. Zero starts the default entry immediately.
-
-Windows BCDEdit addresses `VirtTimeout` by its OEM integer element ID. For example, these PowerShell commands configure an offline LiberNT store:
-
-```powershell
-bcdedit /store S:\EFI\LiberNT\Boot\BCD /set '{bootmgr}' timeout 30
-bcdedit /store S:\EFI\LiberNT\Boot\BCD /set '{bootmgr}' custom:0x55000004 3
-```
-
-The detection uses [Microsoft's hypervisor discovery interface](https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/tlfs/feature-discovery) and the [DMTF SMBIOS specification, section 7.1.2.2](https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.9.0.pdf). The setting uses the [BCD OEM class and integer format](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/bcd/bcdelementtype).
-
 ## Input
 
 Mouse motion highlights a row; releasing a click on the pressed row chooses it. Touch taps choose rows, and vertical drags move through longer menus without activating a row on release. Mouse wheel input moves the selection, right-click returns, and Back rows are touch targets. Dialogs have clickable buttons. The boot options editor has Start and Cancel buttons. Editing command text still requires a keyboard.
@@ -39,7 +24,7 @@ Firmware must expose the input device through these protocols. This does not add
 
 ## Validation
 
-From the repository root, run `python3 submodules/host-tests/bootloader/boot-menu-test.py output-Clang-amd64-release` against a build with the default timeout settings and the `bootloader` and `bootloadermediabcd` targets. The test uses Linux KVM, QEMU, OVMF and mtools to exercise both menus, the options delivered to winload, and hardware and virtual timeout selection.
+From the repository root, run `python3 submodules/host-tests/bootloader/boot-menu-test.py output-Clang-amd64-release` against a build with the default timeout settings and the `bootloader` and `bootloadermediabcd` targets. The test uses QEMU, UEFI firmware and mtools to exercise both menus, the options delivered to winload and the timeout of the BCD store. It defaults to Linux KVM with OVMF; `--accel`, `--code` and `--vars` select another accelerator and firmware.
 
 `uefildr` builds on ARM64; `uefildr`, `freeldr` and `rosload` build on amd64 and i386 with `CCACHE_DISABLE=1`. ARM64 VM checks exercise the menu tree, touch taps, relative mouse clicks, both volume directions, countdown resets, volume entry during the initial timeout, and the BGRT loading transition. The central firmware-logo pixels match before menu entry and after the tablet countdown starts loading. The single-processor action is verified to supply `NUMPROC=1` before firmware handoff. Input checks inject UEFI key/pointer responses through the debugger: the current ARM64 test firmware omits USB pointer drivers, and its USB keyboard driver does not deliver volume scan codes. These checks validate the loader response to firmware input; they do not establish physical device support.
 

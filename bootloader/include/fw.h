@@ -233,14 +233,6 @@ FwGetAcpiRootPointer(VOID);
 PVOID
 FwGetSmbiosEntryPoint(VOID);
 
-const UCHAR*
-FwFindSmbiosStructure(
-    _In_ UCHAR Type,
-    _Out_opt_ const UCHAR** RecordEnd);
-
-BOOLEAN
-FwIsVirtualMachine(VOID);
-
 struct _LOADER_FIRMWARE_RESOURCE;
 
 BOOLEAN
