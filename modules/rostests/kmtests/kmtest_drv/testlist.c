@@ -398,6 +398,7 @@ KMT_TESTFUNC Test_ZwSystemInfoKM;
 KMT_TESTFUNC Test_KePulseWaiter;
 KMT_TESTFUNC Test_KeQueue;
 KMT_TESTFUNC Test_KeSemaphore;
+KMT_TESTFUNC Test_KeServiceTrapFrame;
 KMT_TESTFUNC Test_KeProcessStackCount;
 KMT_TESTFUNC Test_KeCycleTime;
 KMT_TESTFUNC Test_KeQueryBasePriority;
@@ -905,6 +906,7 @@ const KMT_TEST TestList[] =
     { "KeQuantumBalance",                   Test_KeQuantumBalance },
     { "KeQuantumEnd",                       Test_KeQuantumEnd },
     { "KeSemaphore",                        Test_KeSemaphore },
+    { "KeServiceTrapFrame",                 Test_KeServiceTrapFrame },
     { "KeSpinLock",                         Test_KeSpinLock },
     { "KeThreadedDpc",                      Test_KeThreadedDpc },
     { "KeTime",                             Test_KeTime },
