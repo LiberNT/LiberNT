@@ -3446,20 +3446,37 @@ unsigned char* CDECL _mbsncat_l(unsigned char* dst, const unsigned char* src, si
 
     if (mbcinfo->ismbcodepage)
     {
-        unsigned char *res = dst;
-        while (*dst)
+        unsigned char *start = dst;
+
+        while (*dst++)
+            ;
+        dst--;
+
+        if (_ismbslead_l(start, dst, locale))
+            dst--;
+
+        while (len--)
         {
-            if (_ismbblead_l(*dst++, locale))
-                dst++;
-        }
-        while (*src && len--)
-        {
-            *dst++ = *src;
-            if (_ismbblead_l(*src++, locale))
+            if (_ismbblead_l(*src, locale))
+            {
                 *dst++ = *src++;
+                if ((*dst++ = *src++) == '\0')
+                {
+                    dst[-2] = '\0';
+                    break;
+                }
+            }
+            else if ((*dst++ = *src++) == '\0')
+                break;
         }
-        *dst = '\0';
-        return res;
+
+        if (dst != start &&
+            _mbsbtype_l(start, (dst - start) - 1, locale) == _MBC_LEAD)
+            dst[-1] = '\0';
+        else
+            *dst = '\0';
+
+        return start;
     }
     return u_strncat(dst, src, len); /* ASCII CP */
 }
