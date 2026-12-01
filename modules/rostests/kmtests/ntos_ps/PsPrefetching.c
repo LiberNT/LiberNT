@@ -66,6 +66,6 @@ START_TEST(PsPrefetching)
 
     MaximumSize = MmGetMaximumFileSectionSize();
     trace("maximum file section size 0x%I64x\n", MaximumSize);
-    ok(MaximumSize != 0 && (MaximumSize & (PAGE_SIZE - 1)) == 0, "maximum file section size 0x%I64x\n", MaximumSize);
+    ok(MaximumSize == 0x40000000000000ULL, "maximum file section size 0x%I64x\n", MaximumSize);
     ok(MmGetMaximumFileSectionSize() == MaximumSize, "the maximum file section size changed\n");
 }
