@@ -61,6 +61,7 @@ list(APPEND SOURCE
     ilogb.c
     tanh_boundaries.c
     ../crt/tan.c
+    strnlen.c
     round_mode.c
     trunc.c
     atanh_negative.c
