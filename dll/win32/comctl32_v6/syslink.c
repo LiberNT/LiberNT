@@ -2176,6 +2176,7 @@ static LRESULT WINAPI SysLinkWindowProc(HWND hwnd, UINT message,
                 SYSLINK_Render(infoPtr, hdc, &rcClient);
                 ReleaseDC(infoPtr->Self, hdc);
             }
+            InvalidateRect(infoPtr->Self, NULL, TRUE);
         }
         return 0;
     }
@@ -2375,7 +2376,7 @@ VOID SYSLINK_Register (void)
     WNDCLASSW wndClass;
 
     ZeroMemory (&wndClass, sizeof(wndClass));
-    wndClass.style         = CS_GLOBALCLASS | CS_VREDRAW | CS_HREDRAW;
+    wndClass.style         = CS_GLOBALCLASS;
     wndClass.lpfnWndProc   = SysLinkWindowProc;
     wndClass.cbClsExtra    = 0;
     wndClass.cbWndExtra    = sizeof (SYSLINK_INFO *);
