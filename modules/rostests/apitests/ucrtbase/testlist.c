@@ -7,6 +7,7 @@ extern void func_C99Math(void);
 extern void func_memset(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
+extern void func__wcslwr_s_l(void);
 extern void func_iswblank(void);
 extern void func__finite(void);
 extern void func__mbstowcs_l(void);
@@ -183,6 +184,7 @@ const struct test winetest_testlist[] =
     { "memset", func_memset },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
+    { "_wcslwr_s_l", func__wcslwr_s_l },
     { "iswblank", func_iswblank },
     { "_finite", func__finite },
     { "_mbstowcs_l", func__mbstowcs_l },

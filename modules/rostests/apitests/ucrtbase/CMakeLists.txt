@@ -20,6 +20,7 @@ list(APPEND SOURCE
     complex_math.c
     unexpected_handler.c
     cbrt.c
+    _wcslwr_s_l.c
     iswblank.c
     ../crt/_finite.c
     _mbstowcs_l.c
