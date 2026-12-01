@@ -4,6 +4,7 @@
 extern void func_Avc420(void);
 extern void func_BitmapUpdate(void);
 extern void func_ClearCodec(void);
+extern void func_ConsoleContention(void);
 extern void func_ConsoleMove(void);
 extern void func_ConsoleReturn(void);
 extern void func_ControllerMode(void);
@@ -30,6 +31,7 @@ const struct test winetest_testlist[] =
     { "Avc420", func_Avc420 },
     { "BitmapUpdate", func_BitmapUpdate },
     { "ClearCodec", func_ClearCodec },
+    { "ConsoleContention", func_ConsoleContention },
     { "ConsoleMove", func_ConsoleMove },
     { "ConsoleReturn", func_ConsoleReturn },
     { "ControllerMode", func_ControllerMode },

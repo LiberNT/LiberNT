@@ -460,7 +460,7 @@ HandleRemoteConsoleMessage(
 VOID
 EndConsoleSession(VOID);
 
-BOOL
+DWORD
 HandOverConsoleSignIn(
     _In_ PWLSESSION Session);
 

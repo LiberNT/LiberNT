@@ -14,8 +14,7 @@
 #include <libernt/wtssession.h>
 #include <remoteconsole.h>
 
-static HANDLE RemotePipe;
-static CRITICAL_SECTION RemotePipeLock;
+static PWLSESSION RemoteSession;
 static DWORD RemoteSessionId;
 static BOOL RemoteConnected;
 static BOOL RemoteLeftSession;
@@ -121,27 +120,101 @@ SetRemoteRecord(
 static
 BOOL
 WriteRemoteMessage(
+    _In_ HANDLE Pipe,
     _In_ PREMOTE_CONSOLE_MESSAGE Message)
 {
     OVERLAPPED Overlapped = { 0 };
     DWORD Written = 0;
-    BOOL bRet = FALSE;
+    BOOL bRet;
 
-    EnterCriticalSection(&RemotePipeLock);
-    if (RemotePipe)
-    {
-        Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-        if (Overlapped.hEvent)
-        {
-            bRet = WriteFile(RemotePipe, Message, sizeof(*Message), NULL, &Overlapped) ||
-                   GetLastError() == ERROR_IO_PENDING;
-            bRet = bRet && GetOverlappedResult(RemotePipe, &Overlapped, &Written, TRUE) &&
-                   Written == sizeof(*Message);
-            CloseHandle(Overlapped.hEvent);
-        }
-    }
-    LeaveCriticalSection(&RemotePipeLock);
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Overlapped.hEvent)
+        return FALSE;
+    bRet = WriteFile(Pipe, Message, sizeof(*Message), NULL, &Overlapped) || GetLastError() == ERROR_IO_PENDING;
+    bRet = bRet && GetOverlappedResult(Pipe, &Overlapped, &Written, TRUE) && Written == sizeof(*Message);
+    CloseHandle(Overlapped.hEvent);
     return bRet;
+}
+
+typedef struct _QUESTION
+{
+    HDESK Desktop;
+    PCWSTR Text;
+    PCWSTR Caption;
+    UINT Type;
+    DWORD Timeout;
+    INT Answer;
+} QUESTION, *PQUESTION;
+
+static
+DWORD
+WINAPI
+QuestionThread(
+    _In_ PVOID Parameter)
+{
+    PQUESTION Question = Parameter;
+
+    if (!Question->Desktop || SetThreadDesktop(Question->Desktop))
+        Question->Answer = MessageBoxTimeoutW(NULL, Question->Text, Question->Caption, Question->Type, 0,
+                                              Question->Timeout);
+    return 0;
+}
+
+static
+INT
+AskOnDesktop(
+    _In_opt_ HDESK Desktop,
+    _In_ UINT TextId,
+    _In_ UINT CaptionId,
+    _In_ PCWSTR Name,
+    _In_ UINT Type,
+    _In_ DWORD Timeout)
+{
+    WCHAR Format[512], Text[1024], Caption[128];
+    QUESTION Question = { Desktop, Text, Caption, Type, Timeout, 0 };
+    HANDLE hThread;
+
+    if (!LoadStringW(hAppInstance, TextId, Format, ARRAYSIZE(Format)) ||
+        !LoadStringW(hAppInstance, CaptionId, Caption, ARRAYSIZE(Caption)) ||
+        FAILED(StringCchPrintfW(Text, ARRAYSIZE(Text), Format, Name)))
+    {
+        return 0;
+    }
+    /* The thread whose windows are on the desktop asks itself, so activation does not wait on it */
+    if (!Desktop)
+    {
+        QuestionThread(&Question);
+        return Question.Answer;
+    }
+    hThread = CreateThread(NULL, 0, QuestionThread, &Question, 0, NULL);
+    if (!hThread)
+        return 0;
+    WaitForSingleObject(hThread, INFINITE);
+    CloseHandle(hThread);
+    return Question.Answer;
+}
+
+/* The user of this session is asked to make way for a user who signed in at the console */
+static
+DWORD
+AskToLeave(
+    _In_ PWLSESSION Session,
+    _In_ PREMOTE_CONSOLE_MESSAGE Message)
+{
+    WCHAR Name[ARRAYSIZE(Message->Domain) + ARRAYSIZE(Message->UserName) + 1];
+
+    Message->UserName[ARRAYSIZE(Message->UserName) - 1] = 0;
+    Message->Domain[ARRAYSIZE(Message->Domain) - 1] = 0;
+    if (Message->Domain[0])
+        StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s\\%s", Message->Domain, Message->UserName);
+    else
+        StringCchCopyW(Name, ARRAYSIZE(Name), Message->UserName);
+    if (AskOnDesktop(Session->ApplicationDesktop, IDS_REMOTE_CONTENTION_ASK, IDS_REMOTE_CONTENTION_TITLE, Name,
+                     MB_OKCANCEL | MB_SETFOREGROUND | MB_TOPMOST, 30000) == IDCANCEL)
+    {
+        return ERROR_CANCELLED;
+    }
+    return ERROR_SUCCESS;
 }
 
 /* A session started for a remote client has no console display to hand over or to lock */
@@ -424,43 +497,34 @@ WINAPI
 RemoteConsoleThread(
     _In_ PVOID Parameter)
 {
-    PWLSESSION Session = Parameter;
+    PWLSESSION Session = RemoteSession;
+    HANDLE Pipe = Parameter;
     REMOTE_CONSOLE_MESSAGE Message;
-    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, FALSE };
     OVERLAPPED Overlapped = { 0 };
-    WCHAR PipeName[64];
-    HANDLE Pipe;
     DWORD Bytes;
-    BOOL bConnected;
+    BOOL bConnected, bCarriesClient;
 
-    StringCchPrintfW(PipeName, ARRAYSIZE(PipeName), REMOTE_CONSOLE_PIPE_FORMAT, RemoteSessionId);
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1,
-                                                              &Attributes.lpSecurityDescriptor, NULL))
-    {
-        return GetLastError();
-    }
     Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!Overlapped.hEvent)
         return GetLastError();
 
-    Pipe = CreateNamedPipeW(PipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
-                            1, sizeof(Message), sizeof(Message), 0, &Attributes);
-    if (Pipe == INVALID_HANDLE_VALUE)
-        ERR("WL: Cannot create %S: %lu\n", PipeName, GetLastError());
-
-    while (Pipe != INVALID_HANDLE_VALUE)
+    for (;;)
     {
         ResetEvent(Overlapped.hEvent);
         bConnected = ConnectNamedPipe(Pipe, &Overlapped) || GetLastError() == ERROR_PIPE_CONNECTED ||
                      (GetLastError() == ERROR_IO_PENDING && GetOverlappedResult(Pipe, &Overlapped, &Bytes, TRUE));
         if (bConnected)
         {
-            EnterCriticalSection(&RemotePipeLock);
-            RemotePipe = Pipe;
-            LeaveCriticalSection(&RemotePipeLock);
+            bCarriesClient = FALSE;
             while (ReadRemoteMessage(Pipe, &Message))
             {
+                if (Message.Code == REMOTE_CONSOLE_ASK)
+                {
+                    Message.Status = AskToLeave(Session, &Message);
+                    if (!WriteRemoteMessage(Pipe, &Message))
+                        break;
+                    continue;
+                }
                 Message.Status = (ULONG)SendMessageW(Session->SASWindow, WLX_WM_REMOTE_CONSOLE, 0, (LPARAM)&Message);
                 if (Message.Status == ERROR_IO_PENDING)
                 {
@@ -471,27 +535,29 @@ RemoteConsoleThread(
                         Message.Status = ERROR_LOGON_FAILURE;
                 }
                 SecureZeroMemory(Message.Password, sizeof(Message.Password));
-                if (!WriteRemoteMessage(&Message))
+                if (Message.Code == REMOTE_CONSOLE_CONNECT && Message.Status == ERROR_SUCCESS)
+                    bCarriesClient = TRUE;
+                else if (Message.Code == REMOTE_CONSOLE_DISCONNECT)
+                    bCarriesClient = FALSE;
+                if (!WriteRemoteMessage(Pipe, &Message))
                     break;
             }
-            EnterCriticalSection(&RemotePipeLock);
-            RemotePipe = NULL;
-            LeaveCriticalSection(&RemotePipeLock);
-            RtlZeroMemory(&Message, sizeof(Message));
-            Message.Code = REMOTE_CONSOLE_DISCONNECT;
-            SendMessageW(Session->SASWindow, WLX_WM_REMOTE_CONSOLE, 0, (LPARAM)&Message);
+            if (bCarriesClient)
+            {
+                RtlZeroMemory(&Message, sizeof(Message));
+                Message.Code = REMOTE_CONSOLE_DISCONNECT;
+                SendMessageW(Session->SASWindow, WLX_WM_REMOTE_CONSOLE, 0, (LPARAM)&Message);
+            }
         }
         if (!DisconnectNamedPipe(Pipe) && GetLastError() != ERROR_PIPE_NOT_CONNECTED)
         {
-            ERR("WL: Cannot reset %S: %lu\n", PipeName, GetLastError());
+            ERR("WL: Cannot reset the remote console pipe: %lu\n", GetLastError());
             break;
         }
     }
 
-    if (Pipe != INVALID_HANDLE_VALUE)
-        CloseHandle(Pipe);
+    CloseHandle(Pipe);
     CloseHandle(Overlapped.hEvent);
-    LocalFree(Attributes.lpSecurityDescriptor);
     return 0;
 }
 
@@ -580,53 +646,133 @@ IsSystemService(
     return bSystem;
 }
 
-/* Signing in at the console as a user who has another session moves that session here, as on Windows */
+static
 BOOL
-HandOverConsoleSignIn(
-    _In_ PWLSESSION Session)
+CallSessionManager(
+    _Inout_ PSESSION_MANAGER_MESSAGE Message)
 {
-    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_CONSOLE_SIGNIN };
-    UCHAR Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     DWORD Length, Server = 0, Mode = PIPE_READMODE_MESSAGE;
     HANDLE Pipe;
-    BOOL bMoved;
+    BOOL bRet;
 
-    if (RemoteLogonPending || !IsConsoleSession() || !Session->UserToken ||
-        !GetTokenInformation(Session->UserToken, TokenUser, Buffer, sizeof(Buffer), &Length) ||
-        !CopySid(sizeof(Message.Sid), Message.Sid, ((PTOKEN_USER)Buffer)->User.Sid))
-    {
-        return FALSE;
-    }
     Pipe = CreateFileW(SESSION_MANAGER_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
                        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (Pipe == INVALID_HANDLE_VALUE)
         return FALSE;
-    Message.Session = RemoteSessionId;
-    bMoved = GetNamedPipeServerProcessId(Pipe, &Server) && IsSystemService(Server) &&
-             SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) &&
-             WriteFile(Pipe, &Message, sizeof(Message), &Length, NULL) &&
-             ReadFile(Pipe, &Message, sizeof(Message), &Length, NULL) && Length == sizeof(Message) &&
-             Message.Status == ERROR_SUCCESS;
+    Message->Session = RemoteSessionId;
+    bRet = GetNamedPipeServerProcessId(Pipe, &Server) && IsSystemService(Server) &&
+           SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) &&
+           WriteFile(Pipe, Message, sizeof(*Message), &Length, NULL) &&
+           ReadFile(Pipe, Message, sizeof(*Message), &Length, NULL) && Length == sizeof(*Message);
     CloseHandle(Pipe);
-    return bMoved;
+    Message->User[ARRAYSIZE(Message->User) - 1] = 0;
+    return bRet;
+}
+
+static
+BOOL
+GetSessionUserSid(
+    _In_ PWLSESSION Session,
+    _Out_ PSESSION_MANAGER_MESSAGE Message)
+{
+    UCHAR Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    DWORD Length;
+
+    return Session->UserToken &&
+           GetTokenInformation(Session->UserToken, TokenUser, Buffer, sizeof(Buffer), &Length) &&
+           CopySid(sizeof(Message->Sid), Message->Sid, ((PTOKEN_USER)Buffer)->User.Sid);
+}
+
+/* The user signed in at the console; another user's connected session has to make way first */
+static
+BOOL
+ResolveConsoleContention(
+    _In_ PWLSESSION Session,
+    _In_ PCWSTR OtherUser)
+{
+    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_CONSOLE_BUMP };
+    WCHAR Format[256], Text[256 + ARRAYSIZE(Message.User)];
+
+    RemoveStatusMessage(Session);
+    if (AskOnDesktop(NULL, IDS_CONSOLE_CONTENTION, IDS_CONSOLE_CONTENTION_TITLE, L"",
+                     MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST, INFINITE) != IDYES ||
+        !GetSessionUserSid(Session, &Message))
+    {
+        return FALSE;
+    }
+    if (Session->Gina.Initialized && Session->Gina.Version >= WLX_VERSION_1_3 &&
+        LoadStringW(hAppInstance, IDS_CONSOLE_CONTENTION_WAIT, Format, ARRAYSIZE(Format)) &&
+        SUCCEEDED(StringCchPrintfW(Text, ARRAYSIZE(Text), Format, OtherUser)))
+    {
+        Session->Gina.Functions.WlxDisplayStatusMessage(Session->Gina.Context, Session->WinlogonDesktop, 0, NULL,
+                                                        Text);
+    }
+    if (!CallSessionManager(&Message))
+        Message.Status = ERROR_BROKEN_PIPE;
+    RemoveStatusMessage(Session);
+    /* FIXME: what Windows 11 shows the console user when the other user keeps the session is unknown */
+    return Message.Status == ERROR_SUCCESS;
+}
+
+/* Signing in at the console as a user who has another session moves that session here, as on Windows */
+DWORD
+HandOverConsoleSignIn(
+    _In_ PWLSESSION Session)
+{
+    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_CONSOLE_SIGNIN };
+
+    if (RemoteLogonPending || !IsConsoleSession() || !GetSessionUserSid(Session, &Message))
+        return ERROR_NOT_FOUND;
+    if (!CallSessionManager(&Message))
+        return ERROR_NOT_FOUND;
+    if (Message.Status == ERROR_BUSY && !ResolveConsoleContention(Session, Message.User))
+        return ERROR_CANCELLED;
+    return Message.Status == ERROR_BUSY ? ERROR_NOT_FOUND : Message.Status;
 }
 
 BOOL
 StartRemoteConsole(
     _In_ PWLSESSION Session)
 {
-    HANDLE hThread;
+    SECURITY_ATTRIBUTES Attributes = { sizeof(Attributes), NULL, FALSE };
+    WCHAR PipeName[64];
+    HANDLE Pipe, hThread;
+    ULONG Instance;
 
     if (!ProcessIdToSessionId(GetCurrentProcessId(), &RemoteSessionId) || RemoteSessionId == 0)
         return FALSE;
 
-    InitializeCriticalSection(&RemotePipeLock);
+    RemoteSession = Session;
     RemoteLogonDone = CreateEventW(NULL, TRUE, FALSE, NULL);
     SetRemoteRecord(FALSE, FALSE, 0);
     AttachConsole();
-    hThread = CreateThread(NULL, 0, RemoteConsoleThread, Session, 0, NULL);
-    if (!hThread)
+
+    StringCchPrintfW(PipeName, ARRAYSIZE(PipeName), REMOTE_CONSOLE_PIPE_FORMAT, RemoteSessionId);
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)", SDDL_REVISION_1,
+                                                              &Attributes.lpSecurityDescriptor, NULL))
+    {
         return FALSE;
-    CloseHandle(hThread);
-    return TRUE;
+    }
+    /* One instance carries the client of the session, the other lets the RDP server ask while it is connected */
+    for (Instance = 0; Instance < 2; Instance++)
+    {
+        Pipe = CreateNamedPipeW(PipeName,
+                                PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | (Instance ? 0 : FILE_FLAG_FIRST_PIPE_INSTANCE),
+                                PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                                2, sizeof(REMOTE_CONSOLE_MESSAGE), sizeof(REMOTE_CONSOLE_MESSAGE), 0, &Attributes);
+        if (Pipe == INVALID_HANDLE_VALUE)
+        {
+            ERR("WL: Cannot create %S: %lu\n", PipeName, GetLastError());
+            break;
+        }
+        hThread = CreateThread(NULL, 0, RemoteConsoleThread, Pipe, 0, NULL);
+        if (!hThread)
+        {
+            CloseHandle(Pipe);
+            break;
+        }
+        CloseHandle(hThread);
+    }
+    LocalFree(Attributes.lpSecurityDescriptor);
+    return Instance != 0;
 }

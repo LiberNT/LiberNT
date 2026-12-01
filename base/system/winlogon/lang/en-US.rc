@@ -59,3 +59,12 @@ STRINGTABLE
 BEGIN
     IDS_FAILEDACTIVATEUSERSHELL "Winlogon failed to activate user shell!"
 END
+
+STRINGTABLE
+BEGIN
+    IDS_CONSOLE_CONTENTION "Other users are signed in. If you continue, they'll be disconnected. Do you want to sign in?"
+    IDS_CONSOLE_CONTENTION_TITLE "Sign in"
+    IDS_CONSOLE_CONTENTION_WAIT "Waiting for %s to respond."
+    IDS_REMOTE_CONTENTION_ASK "Do you want to allow %s to connect to this PC?\n\nClick OK to disconnect your session immediately, or click Cancel to stay connected.\n\nIf you do nothing, your session will be disconnected in 30 seconds."
+    IDS_REMOTE_CONTENTION_TITLE "Remote Desktop Connection"
+END
