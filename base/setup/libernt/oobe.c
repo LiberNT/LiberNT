@@ -38,8 +38,9 @@ static INT_PTR CALLBACK StoragePageProc(HWND, UINT, WPARAM, LPARAM);
 
 static const SETUP_PAGE_INFO ComponentPages[] =
 {
-    { IDD_APPSPAGE,     AppsPageProc,     IDS_APPSTITLE,        IDS_APPSSUBTITLE,        SETUP_PAGE_CLOSE },
-    { IDD_PROCESSPAGE,  FinishPageProc,   IDS_OOBE_FINISHTITLE, IDS_OOBE_FINISHSUBTITLE, SETUP_PAGE_CLOSE },
+    { IDD_APPSPAGE,        AppsPageProc,        IDS_APPSTITLE,         IDS_APPSSUBTITLE,         SETUP_PAGE_CLOSE },
+    { IDD_PROCESSPAGE,     FinishPageProc,      IDS_OOBE_FINISHTITLE,  IDS_OOBE_FINISHSUBTITLE,  0 },
+    { IDD_APPSHISTORYPAGE, AppsHistoryPageProc, IDS_APPS_HISTORYTITLE, IDS_APPS_HISTORYSUBTITLE, SETUP_PAGE_BACK | SETUP_PAGE_CLOSE },
 };
 
 static BOOL ComponentsOnly;
@@ -683,6 +684,8 @@ Components:
     hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     for (Index = 0; Index < OobeAppCount; Index++)
     {
+        if (IsOobeAppsCancelled())
+            break;
         if (OobeApps[Index].Selected)
             InstallOobeApp(&OobeApps[Index], &Context->Progress);
     }
@@ -739,16 +742,64 @@ FinishPageProc(
     _In_ LPARAM lParam)
 {
     static FINISH_CONTEXT Context;
+    static SIZE BaseSize;
+    static RECT RcAct, RcItem, RcProg;
+    static BOOL InstallDone;
     HANDLE hThread;
+    INT_PTR Brush;
+
+    Brush = SetupFrameHandleCtlColor(uMsg, wParam);
+    if (Brush)
+        return Brush;
 
     switch (uMsg)
     {
         case WM_INITDIALOG:
+        {
+            RECT rc;
+
             SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, L"");
             SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
+            GetClientRect(hwndDlg, &rc);
+            BaseSize.cx = rc.right - rc.left;
+            BaseSize.cy = rc.bottom - rc.top;
+            GetWindowRect(GetDlgItem(hwndDlg, IDC_ACTIVITY), &RcAct);
+            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcAct, 2);
+            GetWindowRect(GetDlgItem(hwndDlg, IDC_ITEM), &RcItem);
+            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcItem, 2);
+            GetWindowRect(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), &RcProg);
+            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcProg, 2);
             return FALSE;
+        }
+
+        case WM_SIZE:
+        {
+            INT dx, dy, yoff;
+            HWND hAct = GetDlgItem(hwndDlg, IDC_ACTIVITY);
+            HWND hItem = GetDlgItem(hwndDlg, IDC_ITEM);
+            HWND hProg = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
+
+            if (BaseSize.cx <= 0 || BaseSize.cy <= 0)
+                return TRUE;
+            dx = LOWORD(lParam) - BaseSize.cx;
+            dy = HIWORD(lParam) - BaseSize.cy;
+            yoff = dy / 2;
+            SetWindowPos(hAct, NULL, RcAct.left, RcAct.top + yoff,
+                         (RcAct.right - RcAct.left) + dx, RcAct.bottom - RcAct.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(hProg, NULL, RcProg.left, RcProg.top + yoff,
+                         (RcProg.right - RcProg.left) + dx, RcProg.bottom - RcProg.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(hItem, NULL, RcItem.left, RcItem.top + yoff,
+                         (RcItem.right - RcItem.left) + dx, RcItem.bottom - RcItem.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            RedrawWindow(hAct, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+            RedrawWindow(hItem, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+            return TRUE;
+        }
 
         case SPN_SETACTIVE:
+            InstallDone = FALSE;
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, TRUE);
             SetTimer(hwndDlg, 1, OOBE_APPLY_TIMEOUT, NULL);
             Context.hwndDlg = hwndDlg;
@@ -763,9 +814,38 @@ FinishPageProc(
             return TRUE;
 
         case SPN_WIZBACK:
-        case SPN_WIZNEXT:
+            if (ComponentsOnly && InstallDone)
+            {
+                SetupFrameGoTo(hwndDlg, COMPONENT_PAGE_APPS);
+                return TRUE;
+            }
             SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
             return TRUE;
+
+        case SPN_WIZNEXT:
+            if (ComponentsOnly && InstallDone)
+            {
+                EndDialog(GetParent(hwndDlg), IDOK);
+                return TRUE;
+            }
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+            return TRUE;
+
+        case SPN_QUERYCANCEL:
+            if (ComponentsOnly)
+            {
+                if (InstallDone)
+                {
+                    EndDialog(GetParent(hwndDlg), IDOK);
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
+                    return TRUE;
+                }
+                CancelOobeApps();
+                EnableSetupCancel(GetParent(hwndDlg), FALSE);
+                SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
+                return TRUE;
+            }
+            return FALSE;
 
         case PM_APPLY_DONE:
             KillTimer(hwndDlg, 1);
@@ -779,8 +859,21 @@ FinishPageProc(
 
         case PM_INSTALL_DONE:
             KillTimer(hwndDlg, 1);
-            ReportFinish(hwndDlg, (DWORD)wParam);
-            EndDialog(GetParent(hwndDlg), IDOK);
+            if (!IsOobeAppsCancelled())
+                ReportFinish(hwndDlg, (DWORD)wParam);
+            if (ComponentsOnly && !IsOobeAppsCancelled())
+            {
+                InstallDone = TRUE;
+                SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETRANGE32, 0, 100);
+                SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETPOS, 100, 0);
+                SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), IDS_APPS_DONE);
+                SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
+                SetupFrameShowButtons(hwndDlg, FALSE, TRUE, FALSE);
+                SetupFrameSetButtons(hwndDlg, FALSE, TRUE);
+                SetupFrameSetButtonText(hwndDlg, IDC_FRAME_NEXT, IDS_FINISHBTN);
+                return TRUE;
+            }
+            EndDialog(GetParent(hwndDlg), IsOobeAppsCancelled() ? IDCANCEL : IDOK);
             return TRUE;
     }
 
@@ -1029,6 +1122,7 @@ wWinMain(
     ULONG FirstPage;
 
     ComponentsOnly = (wcsstr(lpszCmdLine, L"/components") != NULL);
+    ShowAppsHistory = ComponentsOnly;
     UnattendedComponents = (wcsstr(lpszCmdLine, L"/unattended") != NULL);
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;

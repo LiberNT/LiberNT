@@ -9,6 +9,7 @@
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[128];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -22,6 +23,10 @@ typedef struct _OOBE_APP
     BOOL Selected;
     DWORD Result;
 } OOBE_APP, *POOBE_APP;
+
+#define COMPONENT_PAGE_APPS     0
+#define COMPONENT_PAGE_PROCESS  1
+#define COMPONENT_PAGE_HISTORY  2
 
 typedef struct _OOBE_PROGRESS
 {
@@ -48,6 +53,14 @@ AppsPageProc(
     _In_ WPARAM wParam,
     _In_ LPARAM lParam);
 
+INT_PTR
+CALLBACK
+AppsHistoryPageProc(
+    _In_ HWND hwndDlg,
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam);
+
 BOOL
 WaitForInternet(VOID);
 
@@ -55,6 +68,12 @@ DWORD
 InstallOobeApp(
     _Inout_ POOBE_APP App,
     _In_ POOBE_PROGRESS Progress);
+
+VOID
+CancelOobeApps(VOID);
+
+BOOL
+IsOobeAppsCancelled(VOID);
 
 VOID
 OobeResultText(
@@ -66,3 +85,4 @@ OobeResultText(
 
 extern POOBE_APP OobeApps;
 extern ULONG OobeAppCount;
+extern BOOL ShowAppsHistory;

@@ -3,7 +3,7 @@ LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
 /* Dialogs */
 
 IDD_SETUPFRAME DIALOGEX 0, 0, 420, 240
-STYLE DS_SHELLFONT | DS_MODALFRAME | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+STYLE DS_SHELLFONT | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN | WS_MINIMIZEBOX | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
 CAPTION "Installation de LiberNT"
 FONT 8, "MS Shell Dlg"
 BEGIN
@@ -63,6 +63,14 @@ BEGIN
     CONTROL "", IDC_APPLIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 88
     LTEXT "", IDC_APPSPACE, 0, 92, 290, 10, SS_NOPREFIX
     LTEXT "Décochez une case pour ignorer un composant. Les téléchargements utilisent votre connexion Internet, et chaque paquet est vérifié avec la signature ou la somme de contrôle de son éditeur avant d'être installé.", IDC_STATIC, 0, 106, 290, 34
+    PUSHBUTTON "&History", IDC_APPSHISTORY, 234, 146, 56, 14
+END
+
+IDD_APPSHISTORYPAGE DIALOGEX 0, 0, 290, 160
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_APPSHISTORY_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_NOSORTHEADER | WS_BORDER | WS_TABSTOP, 0, 0, 290, 156
 END
 
 IDD_STORAGEPAGE DIALOGEX 0, 0, 290, 160
@@ -266,6 +274,15 @@ BEGIN
     IDS_APPS_COL_NAME "Composant"
     IDS_APPS_COL_SOURCE "Téléchargé depuis"
     IDS_APPS_INSTALLED "%s (installé)"
+    IDS_APPS_HISTORYTITLE "Components installed on this PC"
+    IDS_APPS_HISTORYSUBTITLE "Every component installation LiberNT ran on this PC, newest first."
+    IDS_APPS_COL_DATE "Date"
+    IDS_APPS_COL_RESULT "Result"
+    IDS_APPS_RESULT_OK "Installed"
+    IDS_APPS_RESULT_FAILED "Failed (%s)"
+    IDS_APPS_CAPTION "LiberNT Components Installer"
+    IDS_APPS_DONE "Selected components are installed."
+    IDS_FINISHBTN "&Finish"
     IDS_OOBE_FINISHTITLE "Préparation de LiberNT"
     IDS_OOBE_FINISHSUBTITLE "Cela peut prendre quelques minutes. Laissez votre ordinateur allumé."
     IDS_OOBE_APPLY_REGION "Application de votre langue et de votre clavier..."

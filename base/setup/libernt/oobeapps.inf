@@ -46,6 +46,7 @@ Type = "exe"
 Space = 62
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectReg = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64"
 
 [VCRedist.x86]
 Name = "Microsoft Visual C++ Redistributable (x86)"
@@ -55,6 +56,7 @@ Type = "exe"
 Space = 20
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectReg = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86"
 
 [FFmpeg.arm64]
 Name = "FFmpeg codecs for H.264 and AAC (ARM64)"
@@ -130,6 +132,7 @@ Type = "exe"
 Space = 41
 Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
+DetectReg = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64"
 
 [WineMono.x86]
 Name = "Wine Mono 11.3.0 (.NET Framework)"
@@ -246,4 +249,4 @@ Type = "exe"
 Space = 10
 Arguments = "/S"
 Signer = "Valve Corp."
-Detect = "%16422%\Steam\steam.exe"
+Detect = "%16426%\Steam\steam.exe"

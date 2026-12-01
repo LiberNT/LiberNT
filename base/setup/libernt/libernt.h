@@ -537,6 +537,15 @@ SetupMessage(
     _In_opt_ PCWSTR MainInstruction,
     _In_opt_ PCWSTR Content);
 
+INT_PTR
+SetupFrameHandleCtlColor(
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam);
+
+VOID
+SetupFrameApplyListTheme(
+    _In_ HWND hList);
+
 #endif /* _LIBERNT_PCH_ */
 
 /* EOF */

@@ -942,6 +942,60 @@ private:
     UINT m_Job;
 };
 
+static LRESULT CALLBACK DarkListHeaderSubclass(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                               UINT_PTR id, DWORD_PTR)
+{
+    if (msg == WM_NOTIFY)
+    {
+        NMHDR *hdr = (NMHDR *)lParam;
+        if (hdr->code == NM_CUSTOMDRAW && hdr->hwndFrom == ListView_GetHeader(hwnd))
+        {
+            NMCUSTOMDRAW *nmcd = (NMCUSTOMDRAW *)lParam;
+            if (nmcd->dwDrawStage == CDDS_PREPAINT)
+                return CDRF_NOTIFYITEMDRAW;
+            if (nmcd->dwDrawStage == CDDS_ITEMPREPAINT)
+            {
+                SetTextColor(nmcd->hdc, RGB(240, 240, 240));
+                return CDRF_DODEFAULT;
+            }
+        }
+    }
+    else if (msg == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(hwnd, DarkListHeaderSubclass, id);
+    }
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+static bool EnableUxThemeDarkMode(HWND hwnd)
+{
+    typedef int (WINAPI *SET_PREFERRED_APP_MODE)(int);
+    typedef BOOLEAN (WINAPI *ALLOW_DARK_MODE_FOR_WINDOW)(HWND, BOOLEAN);
+    typedef BOOLEAN (WINAPI *SHOULD_APPS_USE_DARK_MODE)(void);
+    HMODULE uxtheme = LoadLibraryW(L"uxtheme.dll");
+    bool dark = false;
+
+    if (!uxtheme)
+        return false;
+    SET_PREFERRED_APP_MODE setMode = (SET_PREFERRED_APP_MODE)GetProcAddress(uxtheme, MAKEINTRESOURCEA(135));
+    ALLOW_DARK_MODE_FOR_WINDOW allowWin = (ALLOW_DARK_MODE_FOR_WINDOW)GetProcAddress(uxtheme, MAKEINTRESOURCEA(133));
+    SHOULD_APPS_USE_DARK_MODE shouldDark = (SHOULD_APPS_USE_DARK_MODE)GetProcAddress(uxtheme, MAKEINTRESOURCEA(132));
+    if (setMode)
+        setMode(1);
+    if (shouldDark)
+        dark = shouldDark() != FALSE;
+    if (hwnd && allowWin)
+    {
+        allowWin(hwnd, TRUE);
+        for (HWND child = GetWindow(hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        {
+            allowWin(child, TRUE);
+            SendMessageW(child, WM_THEMECHANGED, 0, 0);
+        }
+    }
+    return dark;
+}
+
 class DriversWizard
 {
 public:
@@ -1003,6 +1057,32 @@ private:
             case WM_INITDIALOG:
                 InitFrame();
                 return FALSE;
+            case WM_GETMINMAXINFO:
+                if (m_MinSize.cx > 0 && m_MinSize.cy > 0)
+                {
+                    MINMAXINFO *info = (MINMAXINFO *)lParam;
+                    info->ptMinTrackSize.x = m_MinSize.cx;
+                    info->ptMinTrackSize.y = m_MinSize.cy;
+                    return TRUE;
+                }
+                break;
+            case WM_SIZE:
+                if (wParam != SIZE_MINIMIZED)
+                    LayoutFrame(LOWORD(lParam), HIWORD(lParam));
+                return TRUE;
+            case WM_ERASEBKGND:
+                return TRUE;
+            case WM_CTLCOLORDLG:
+            case WM_CTLCOLORSTATIC:
+            case WM_CTLCOLORBTN:
+                if (m_Dark && m_DarkBrush)
+                {
+                    HDC hdc = (HDC)wParam;
+                    SetTextColor(hdc, RGB(240, 240, 240));
+                    SetBkColor(hdc, RGB(32, 32, 32));
+                    return (INT_PTR)m_DarkBrush;
+                }
+                break;
             case WM_PAINT:
                 PaintColumn();
                 return TRUE;
@@ -1156,8 +1236,11 @@ private:
                     DeleteObject(m_TitleFont);
                 if (m_Watermark)
                     DeleteObject(m_Watermark);
+                if (m_DarkBrush)
+                    DeleteObject(m_DarkBrush);
                 m_TitleFont = NULL;
                 m_Watermark = NULL;
+                m_DarkBrush = NULL;
                 break;
         }
         return FALSE;
@@ -1165,6 +1248,14 @@ private:
 
     INT_PTR OnPage(HWND page, UINT msg, WPARAM wParam, LPARAM lParam)
     {
+        if (m_Dark && m_DarkBrush &&
+            (msg == WM_CTLCOLORDLG || msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLORBTN))
+        {
+            HDC hdc = (HDC)wParam;
+            SetTextColor(hdc, RGB(240, 240, 240));
+            SetBkColor(hdc, RGB(32, 32, 32));
+            return (INT_PTR)m_DarkBrush;
+        }
         if (msg == WM_COMMAND && HIWORD(wParam) == BN_CLICKED)
         {
             switch (LOWORD(wParam))
@@ -1351,6 +1442,14 @@ private:
         RECT rc;
         HDC hdc;
 
+        m_Dark = EnableUxThemeDarkMode(m_hwnd);
+        if (m_Dark)
+        {
+            BOOL dark = TRUE;
+            m_DarkBrush = CreateSolidBrush(RGB(32, 32, 32));
+            DwmSetWindowAttribute(m_hwnd, 20, &dark, sizeof(dark));
+        }
+
         SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, (LPARAM)icon);
         SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)icon);
         if (systemMenu)
@@ -1404,7 +1503,23 @@ private:
         SetDlgItemTextW(m_hwnd, IDC_CATALOG_LINK, LoadText(IDS_CATALOG_LINK).c_str());
         InitList(GetDlgItem(m_Pages[PageDone], IDC_RESULTS), 0, resultColumns);
         InitList(GetDlgItem(m_Pages[PageHistory], IDC_HISTORY_LIST), 0, historyColumns);
+        if (m_Dark)
+        {
+            HWND lists[3] = {
+                GetDlgItem(m_Pages[PageDevices], IDC_DEVICES),
+                GetDlgItem(m_Pages[PageDone], IDC_RESULTS),
+                GetDlgItem(m_Pages[PageHistory], IDC_HISTORY_LIST)
+            };
+            for (HWND list : lists)
+            {
+                ListView_SetBkColor(list, RGB(25, 25, 25));
+                ListView_SetTextBkColor(list, RGB(25, 25, 25));
+                ListView_SetTextColor(list, RGB(240, 240, 240));
+                SetWindowSubclass(list, DarkListHeaderSubclass, 1, 0);
+            }
+        }
 
+        InitLayout();
         Center();
         if (IsUserAnAdmin())
             CleanupDownloads(DownloadsKeptDays);
@@ -1412,6 +1527,162 @@ private:
         Show(PageDevices);
         SetFocus(GetDlgItem(m_Pages[PageDevices], IDC_DEVICES));
         StartScan();
+    }
+
+    enum AnchorFlags
+    {
+        AnchorMoveX = 1,
+        AnchorMoveY = 2,
+        AnchorSizeX = 4,
+        AnchorSizeY = 8,
+    };
+
+    struct AnchorItem
+    {
+        HWND Parent;
+        HWND Control;
+        RECT Base;
+        unsigned Flags;
+    };
+
+    void TrackControl(HWND parent, HWND control, unsigned flags)
+    {
+        RECT rc;
+
+        if (!control)
+            return;
+        GetWindowRect(control, &rc);
+        MapWindowPoints(HWND_DESKTOP, parent, (LPPOINT)&rc, 2);
+        m_Anchors.push_back({ parent, control, rc, flags });
+    }
+
+    void TrackId(HWND parent, int id, unsigned flags)
+    {
+        TrackControl(parent, GetDlgItem(parent, id), flags);
+    }
+
+    static void ResizeColumns(HWND list, const int *weights, int count)
+    {
+        RECT rc;
+        int width, used = 0;
+
+        if (!list)
+            return;
+        GetClientRect(list, &rc);
+        width = (rc.right - rc.left) - GetSystemMetrics(SM_CXVSCROLL);
+        if (width < 40)
+            return;
+        for (int i = 0; i < count; i++)
+        {
+            int cx = (i == count - 1) ? (width - used) : (width * weights[i] / 100);
+            used += cx;
+            ListView_SetColumnWidth(list, i, cx);
+        }
+    }
+
+    void InitLayout()
+    {
+        RECT winRc, cliRc;
+
+        GetWindowRect(m_hwnd, &winRc);
+        m_MinSize.cx = winRc.right - winRc.left;
+        m_MinSize.cy = winRc.bottom - winRc.top;
+        GetClientRect(m_hwnd, &cliRc);
+        m_BaseClient.cx = cliRc.right - cliRc.left;
+        m_BaseClient.cy = cliRc.bottom - cliRc.top;
+
+        TrackId(m_hwnd, IDC_FRAME_TITLE, AnchorSizeX);
+        TrackId(m_hwnd, IDC_FRAME_SUBTITLE, AnchorSizeX);
+        TrackId(m_hwnd, IDC_FRAME_PAGE, AnchorSizeX | AnchorSizeY);
+        for (HWND child = GetWindow(m_hwnd, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
+        {
+            if (GetDlgCtrlID(child) == -1 && (GetWindowLongPtrW(child, GWL_STYLE) & SS_ETCHEDHORZ) == SS_ETCHEDHORZ)
+            {
+                TrackControl(m_hwnd, child, AnchorMoveY | AnchorSizeX);
+                break;
+            }
+        }
+        TrackId(m_hwnd, IDC_CATALOG_LINK, AnchorMoveY);
+        TrackId(m_hwnd, IDC_FRAME_BACK, AnchorMoveX | AnchorMoveY);
+        TrackId(m_hwnd, IDC_FRAME_NEXT, AnchorMoveX | AnchorMoveY);
+        TrackId(m_hwnd, IDCANCEL, AnchorMoveX | AnchorMoveY);
+        for (int page = 0; page < PageCount; page++)
+            TrackControl(m_hwnd, m_Pages[page], AnchorSizeX | AnchorSizeY);
+
+        TrackId(m_Pages[PageDevices], IDC_DEVICES_STATUS, AnchorSizeX);
+        TrackId(m_Pages[PageDevices], IDC_DEVICES, AnchorSizeX | AnchorSizeY);
+        TrackId(m_Pages[PageDevices], IDC_DEVICES_NOTE, AnchorMoveY | AnchorSizeX);
+        TrackId(m_Pages[PageDevices], IDC_DETAILS, AnchorMoveY);
+        TrackId(m_Pages[PageDevices], IDC_SELECT_ALL, AnchorMoveY);
+        TrackId(m_Pages[PageDevices], IDC_SELECT_NONE, AnchorMoveY);
+        TrackId(m_Pages[PageDevices], IDC_HISTORY, AnchorMoveX | AnchorMoveY);
+
+        TrackId(m_Pages[PageInstall], IDC_PROGRESS_TEXT, AnchorSizeX);
+        TrackId(m_Pages[PageInstall], IDC_PROGRESS_DETAIL, AnchorSizeX);
+        TrackId(m_Pages[PageInstall], IDC_PROGRESS_SPEED, AnchorMoveX);
+        TrackId(m_Pages[PageInstall], IDC_PROGRESS_ITEM, AnchorSizeX);
+        TrackId(m_Pages[PageInstall], IDC_PROGRESS_TOTAL, AnchorSizeX);
+        TrackId(m_Pages[PageInstall], IDC_PROGRESS_COUNT, AnchorSizeX);
+
+        TrackId(m_Pages[PageDone], IDC_RESULTS, AnchorSizeX | AnchorSizeY);
+        TrackId(m_Pages[PageDone], IDC_DONE_NOTE, AnchorMoveY | AnchorSizeX);
+
+        TrackId(m_Pages[PageHistory], IDC_HISTORY_LIST, AnchorSizeX | AnchorSizeY);
+        TrackId(m_Pages[PageHistory], IDC_ROLLBACK, AnchorMoveY);
+        TrackId(m_Pages[PageHistory], IDC_REMOVE, AnchorMoveY);
+        TrackId(m_Pages[PageHistory], IDC_HISTORY_NOTE, AnchorMoveY | AnchorSizeX);
+    }
+
+    void ApplyAnchors(HWND parent, int dx, int dy)
+    {
+        int count = 0;
+
+        for (const AnchorItem &item : m_Anchors)
+            if (item.Parent == parent)
+                count++;
+        if (count == 0)
+            return;
+        HDWP hdwp = BeginDeferWindowPos(count);
+        for (const AnchorItem &item : m_Anchors)
+        {
+            if (item.Parent != parent)
+                continue;
+            int x = item.Base.left + ((item.Flags & AnchorMoveX) ? dx : 0);
+            int y = item.Base.top + ((item.Flags & AnchorMoveY) ? dy : 0);
+            int cx = (item.Base.right - item.Base.left) + ((item.Flags & AnchorSizeX) ? dx : 0);
+            int cy = (item.Base.bottom - item.Base.top) + ((item.Flags & AnchorSizeY) ? dy : 0);
+            if (hdwp)
+                hdwp = DeferWindowPos(hdwp, item.Control, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+            else
+                SetWindowPos(item.Control, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (hdwp)
+            EndDeferWindowPos(hdwp);
+        for (const AnchorItem &item : m_Anchors)
+        {
+            if (item.Parent == parent && (item.Flags & AnchorSizeX) && !(item.Flags & AnchorSizeY))
+                RedrawWindow(item.Control, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+        }
+    }
+
+    void LayoutFrame(int width, int height)
+    {
+        static const int deviceWeights[3] = { 46, 36, 18 };
+        static const int resultWeights[3] = { 34, 34, 32 };
+        static const int historyWeights[5] = { 22, 14, 24, 24, 16 };
+        int dx, dy;
+
+        if (m_BaseClient.cx <= 0 || m_BaseClient.cy <= 0)
+            return;
+        dx = width - m_BaseClient.cx;
+        dy = height - m_BaseClient.cy;
+        ApplyAnchors(m_hwnd, dx, dy);
+        for (int page = 0; page < PageCount; page++)
+            ApplyAnchors(m_Pages[page], dx, dy);
+        ResizeColumns(GetDlgItem(m_Pages[PageDevices], IDC_DEVICES), deviceWeights, 3);
+        ResizeColumns(GetDlgItem(m_Pages[PageDone], IDC_RESULTS), resultWeights, 3);
+        ResizeColumns(GetDlgItem(m_Pages[PageHistory], IDC_HISTORY_LIST), historyWeights, 5);
+        InvalidateRect(m_hwnd, NULL, FALSE);
     }
 
     void Center()
@@ -1448,10 +1719,11 @@ private:
             }
         }
         GetClientRect(m_hwnd, &rc);
-        PaintPanelEdge(hdc, m_WatermarkSize.cx, 0, rc.right - m_WatermarkSize.cx, m_Corner, m_Corner,
-                       GetSysColor(COLOR_3DFACE));
-        PaintPanelEdge(hdc, m_WatermarkSize.cx, m_Corner, m_Corner, rc.bottom - m_Corner, 0,
-                       GetSysColor(COLOR_3DFACE));
+        COLORREF bg = m_Dark ? RGB(32, 32, 32) : GetSysColor(COLOR_3DFACE);
+        PaintPanelEdge(hdc, m_WatermarkSize.cx, 0, rc.right - m_WatermarkSize.cx, m_Corner, m_Corner, bg);
+        PaintPanelEdge(hdc, m_WatermarkSize.cx, m_Corner, m_Corner, rc.bottom - m_Corner, 0, bg);
+        RECT body = { m_WatermarkSize.cx + m_Corner, m_Corner, rc.right, rc.bottom };
+        FillRect(hdc, &body, m_Dark && m_DarkBrush ? m_DarkBrush : GetSysColorBrush(COLOR_3DFACE));
         EndPaint(m_hwnd, &ps);
     }
 
@@ -2044,7 +2316,12 @@ private:
     int m_Current = -1;
     HFONT m_TitleFont = NULL;
     HBITMAP m_Watermark = NULL;
+    bool m_Dark = false;
+    HBRUSH m_DarkBrush = NULL;
     SIZE m_WatermarkSize = { 0, 0 };
+    SIZE m_MinSize = { 0, 0 };
+    SIZE m_BaseClient = { 0, 0 };
+    std::vector<AnchorItem> m_Anchors;
     int m_Corner = 8;
     UINT m_Job = 0;
     CancelFlag *m_Cancel = new CancelFlag;
