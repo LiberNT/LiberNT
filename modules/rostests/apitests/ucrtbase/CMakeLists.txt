@@ -66,6 +66,7 @@ list(APPEND SOURCE
     atanh_negative.c
     ../crt/wctomb.c
     asinh_range.c
+    wcsicmp.c
     nextafter.c
     atan2_quadrants.c
     testlist.c
