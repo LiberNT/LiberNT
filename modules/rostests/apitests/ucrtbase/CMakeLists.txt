@@ -31,6 +31,7 @@ list(APPEND SOURCE
     wcspbrk.c
     wcsspn.c
     wcscpy_s.c
+    ../crt/wcstombs.c
     ../crt/acos.c
     wctype.c
     ../crt/asin.c
