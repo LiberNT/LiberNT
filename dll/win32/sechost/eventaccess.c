@@ -15,6 +15,8 @@
 #include "evntcons.h"
 #include "wine/debug.h"
 
+BOOLEAN NTAPI RtlValidRelativeSecurityDescriptor(PSECURITY_DESCRIPTOR, ULONG, SECURITY_INFORMATION);
+
 WINE_DEFAULT_DEBUG_CHANNEL(eventlog);
 
 static const GUID default_trace_security = { 0x0811c1af, 0x7a07, 0x4a06, { 0x82, 0xed, 0x86, 0x94, 0x55, 0xcd, 0xf7, 0x13 } };
@@ -47,35 +49,33 @@ static BYTE *read_descriptor(HKEY key, const WCHAR *name, DWORD *size)
 ULONG EVNTAPI EventAccessQuery(LPGUID Guid, PSECURITY_DESCRIPTOR Buffer, PULONG BufferSize)
 {
     WCHAR name[40];
-    BYTE *data;
     DWORD size;
     LSTATUS err;
     HKEY key;
 
     TRACE("%s %p %p\n", debugstr_guid(Guid), Buffer, BufferSize);
 
-    if (!Guid || !BufferSize) return ERROR_INVALID_PARAMETER;
-    if ((err = RegOpenKeyExW(HKEY_LOCAL_MACHINE, WMI_SECURITY_KEY, 0, KEY_QUERY_VALUE, &key))) return err;
-    guid_value_name(Guid, name, ARRAY_SIZE(name));
-    data = read_descriptor(key, name, &size);
-    if (!data)
+    if (!Guid || !BufferSize) err = ERROR_INVALID_PARAMETER;
+    else if (!(err = RegOpenKeyExW(HKEY_LOCAL_MACHINE, WMI_SECURITY_KEY, 0, KEY_QUERY_VALUE, &key)))
     {
-        guid_value_name(&default_trace_security, name, ARRAY_SIZE(name));
-        data = read_descriptor(key, name, &size);
+        size = *BufferSize;
+        guid_value_name(Guid, name, ARRAY_SIZE(name));
+        err = RegQueryValueExW(key, name, NULL, NULL, Buffer, BufferSize);
+        if (err == ERROR_FILE_NOT_FOUND && memcmp(Guid, &default_trace_security, sizeof(GUID)))
+        {
+            guid_value_name(&default_trace_security, name, ARRAY_SIZE(name));
+            *BufferSize = size;
+            err = RegQueryValueExW(key, name, NULL, NULL, Buffer, BufferSize);
+        }
+        if (!err)
+        {
+            if (!Buffer) err = ERROR_MORE_DATA;
+            else if (!RtlValidRelativeSecurityDescriptor(Buffer, *BufferSize, 0)) err = ERROR_INVALID_SECURITY_DESCR;
+        }
+        RegCloseKey(key);
     }
-    RegCloseKey(key);
-    if (!data) return ERROR_FILE_NOT_FOUND;
-
-    if (!Buffer || *BufferSize < size)
-    {
-        *BufferSize = size;
-        free(data);
-        return ERROR_MORE_DATA;
-    }
-    memcpy(Buffer, data, size);
-    *BufferSize = size;
-    free(data);
-    return ERROR_SUCCESS;
+    if (err) SetLastError(err);
+    return err;
 }
 
 ULONG EVNTAPI EventAccessRemove(LPGUID Guid)
