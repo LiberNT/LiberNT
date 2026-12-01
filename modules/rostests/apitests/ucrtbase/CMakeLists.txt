@@ -38,6 +38,7 @@ list(APPEND SOURCE
     erf_special.c
     wmemmove_s.c
     ../crt/exp.c
+    wcsrtombs_s.c
     exp2_range.c
     hypot.c
     mbrlen.c
