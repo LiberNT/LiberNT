@@ -3,7 +3,9 @@
 #include <apitest.h>
 
 extern void func_BufferedRecv(void);
+extern void func_EventSelectPending(void);
 extern void func_SocketHandleInherit(void);
+extern void func_RefusedConnectClose(void);
 extern void func_BusyLoopback(void);
 extern void func_CloseCompletion(void);
 extern void func_DuplicateSocketInherit(void);
@@ -52,7 +54,9 @@ extern void func_WSAStartup(void);
 const struct test winetest_testlist[] =
 {
     { "BufferedRecv", func_BufferedRecv },
+    { "EventSelectPending", func_EventSelectPending },
     { "SocketHandleInherit", func_SocketHandleInherit },
+    { "RefusedConnectClose", func_RefusedConnectClose },
     { "BusyLoopback", func_BusyLoopback },
     { "CloseCompletion", func_CloseCompletion },
     { "DuplicateSocketInherit", func_DuplicateSocketInherit },
