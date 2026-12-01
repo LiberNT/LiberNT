@@ -51,6 +51,9 @@
 
 #include "rpc_binding.h"
 #include "rpc_server.h"
+#ifdef __REACTOS__
+#include "rpcss_alloc.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -122,9 +125,17 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 
     switch (fdwReason) {
     case DLL_PROCESS_ATTACH:
+#ifdef __REACTOS__
+        RPCRT4_SsProcessAttach();
+        RPCRT4_EeProcessAttach();
+#endif
         break;
 
     case DLL_THREAD_DETACH:
+#ifdef __REACTOS__
+        RPCRT4_SsThreadDetach();
+        RPCRT4_EeThreadDetach();
+#endif
         tdata = NtCurrentTeb()->ReservedForNtRpc;
         if (tdata)
         {
@@ -914,6 +925,7 @@ int WINAPI RpcExceptionFilter(ULONG ExceptionCode)
     }
 }
 
+#ifndef __REACTOS__
 /******************************************************************************
  * RpcErrorStartEnumeration   (rpcrt4.@)
  */
@@ -958,6 +970,8 @@ RPC_STATUS RPC_ENTRY RpcErrorGetNextRecord(RPC_ERROR_ENUM_HANDLE *EnumHandle, BO
     FIXME("(%p %x %p): stub\n", EnumHandle, CopyStrings, ErrorInfo);
     return RPC_S_ENTRY_NOT_FOUND;
 }
+
+#endif
 
 /******************************************************************************
  * RpcMgmtSetCancelTimeout   (rpcrt4.@)

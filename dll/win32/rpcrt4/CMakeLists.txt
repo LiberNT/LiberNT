@@ -35,7 +35,9 @@ list(APPEND SOURCE
     rpc_epmap.c
     rpc_message.c
     rpcrt4_main.c
+    rpc_eeinfo.c
     rpc_server.c
+    rpc_ssalloc.c
     rpc_transport.c
     ${RPCRT4_THUNKS_SOURCE}
     unix_func.c
