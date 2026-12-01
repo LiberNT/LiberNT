@@ -22,6 +22,7 @@ extern void func_RootProgram(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
 
+extern void func_MessageKeys(void);
 const struct test winetest_testlist[] =
 {
     { "CertControlStore", func_CertControlStore },
@@ -44,5 +45,6 @@ const struct test winetest_testlist[] =
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
 
+    { "MessageKeys", func_MessageKeys },
     { 0, 0 }
 };

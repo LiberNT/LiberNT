@@ -1177,3 +1177,45 @@ SECURITY_STATUS WINAPI NCryptVerifySignature(NCRYPT_KEY_HANDLE handle, void *pad
     return map_ntstatus(BCryptVerifySignature(key_object->key.bcrypt_key, padding, hash, hash_size, signature,
                                               signature_size, flags));
 }
+
+#ifdef __REACTOS__
+static SECURITY_STATUS check_claim_keys(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_HANDLE authority)
+{
+    struct object *subject_object = (struct object *)subject;
+    struct object *authority_object = (struct object *)authority;
+
+    if (!subject_object || subject_object->type != KEY) return NTE_INVALID_HANDLE;
+    if (authority_object && authority_object->type != KEY) return NTE_INVALID_HANDLE;
+    return ERROR_SUCCESS;
+}
+
+SECURITY_STATUS WINAPI NCryptCreateClaim(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_HANDLE authority, DWORD type,
+                                         NCryptBufferDesc *parameters, BYTE *claim, DWORD claim_size,
+                                         DWORD *result, DWORD flags)
+{
+    SECURITY_STATUS status;
+
+    TRACE("(%#Ix, %#Ix, %#lx, %p, %p, %lu, %p, %#lx)\n", subject, authority, type, parameters, claim,
+          claim_size, result, flags);
+
+    if ((status = check_claim_keys(subject, authority))) return status;
+    if (!result) return NTE_INVALID_PARAMETER;
+    *result = 0;
+    return NTE_NOT_SUPPORTED;
+}
+
+SECURITY_STATUS WINAPI NCryptVerifyClaim(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_HANDLE authority, DWORD type,
+                                         NCryptBufferDesc *parameters, BYTE *claim, DWORD claim_size,
+                                         NCryptBufferDesc *output, DWORD flags)
+{
+    SECURITY_STATUS status;
+
+    TRACE("(%#Ix, %#Ix, %#lx, %p, %p, %lu, %p, %#lx)\n", subject, authority, type, parameters, claim,
+          claim_size, output, flags);
+
+    if ((status = check_claim_keys(subject, authority))) return status;
+    if (!claim || !claim_size) return NTE_INVALID_PARAMETER;
+    /* FIXME: claim blobs are not parsed; every blob is rejected as Windows 11 rejects a malformed one */
+    return HRESULT_FROM_NT(STATUS_INVALID_PARAMETER);
+}
+#endif

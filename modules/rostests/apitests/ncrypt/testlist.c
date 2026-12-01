@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_Claims(void);
 extern void func_KeyStorage(void);
 extern void func_LegacyCiphers(void);
 extern void func_KeyStorageChild(void);
@@ -8,6 +9,7 @@ extern void func_StorageProviders(void);
 
 const struct test winetest_testlist[] =
 {
+    { "Claims", func_Claims },
     { "KeyStorage", func_KeyStorage },
     { "KeyStorageChild", func_KeyStorageChild },
     { "LegacyCiphers", func_LegacyCiphers },

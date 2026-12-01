@@ -3963,3 +3963,125 @@ BOOL WINAPI CryptSetKeyIdentifierProperty(const CRYPT_HASH_BLOB *pKeyIdentifier,
         debugstr_w(pwszComputerName), pvReserved, pvData);
     return FALSE;
 }
+
+#ifdef __REACTOS__
+BOOL WINAPI CryptExportPublicKeyInfoFromBCryptKeyHandle(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwCertEncodingType,
+ LPSTR pszPublicKeyObjId, DWORD dwFlags, void *pvAuxInfo, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo)
+{
+    static const BYTE null_params[] = { ASN_NULL, 0 };
+    BYTE *blob = NULL, *key = NULL, *params = NULL, *encodedKey = NULL;
+    DWORD blobSize = 0, keySize = 0, paramsSize = 0, needed;
+    const char *oid;
+    NTSTATUS status;
+    BOOL ret = FALSE;
+
+    TRACE("(%p, %#lx, %s, %#lx, %p, %p, %p)\n", hBCryptKey, dwCertEncodingType, debugstr_a(pszPublicKeyObjId),
+          dwFlags, pvAuxInfo, pInfo, pcbInfo);
+
+    if (!hBCryptKey || !pcbInfo || pvAuxInfo)
+    {
+        SetLastError(E_INVALIDARG);
+        return FALSE;
+    }
+
+    if (!BCryptExportKey(hBCryptKey, NULL, BCRYPT_RSAPUBLIC_BLOB, NULL, 0, &blobSize, 0) &&
+        (blob = CryptMemAlloc(blobSize)) &&
+        !BCryptExportKey(hBCryptKey, NULL, BCRYPT_RSAPUBLIC_BLOB, blob, blobSize, &blobSize, 0))
+    {
+        if (!CryptEncodeObjectEx(X509_ASN_ENCODING, CNG_RSA_PUBLIC_KEY_BLOB, blob, CRYPT_ENCODE_ALLOC_FLAG, NULL,
+                                 &encodedKey, &keySize))
+            goto done;
+        key = encodedKey;
+        oid = pszPublicKeyObjId ? pszPublicKeyObjId : szOID_RSA_RSA;
+        params = (BYTE *)null_params;
+        paramsSize = sizeof(null_params);
+    }
+    else
+    {
+        BCRYPT_ECCKEY_BLOB *ecc;
+        const char *curve;
+
+        CryptMemFree(blob);
+        blob = NULL;
+        blobSize = 0;
+        status = BCryptExportKey(hBCryptKey, NULL, BCRYPT_ECCPUBLIC_BLOB, NULL, 0, &blobSize, 0);
+        if (status || !(blob = CryptMemAlloc(blobSize)) ||
+            (status = BCryptExportKey(hBCryptKey, NULL, BCRYPT_ECCPUBLIC_BLOB, blob, blobSize, &blobSize, 0)))
+        {
+            SetLastError(status ? RtlNtStatusToDosError(status) : E_OUTOFMEMORY);
+            goto done;
+        }
+        ecc = (BCRYPT_ECCKEY_BLOB *)blob;
+        switch (ecc->dwMagic)
+        {
+        case BCRYPT_ECDSA_PUBLIC_P256_MAGIC:
+        case BCRYPT_ECDH_PUBLIC_P256_MAGIC:
+            curve = szOID_ECC_CURVE_P256;
+            break;
+        case BCRYPT_ECDSA_PUBLIC_P384_MAGIC:
+        case BCRYPT_ECDH_PUBLIC_P384_MAGIC:
+            curve = szOID_ECC_CURVE_P384;
+            break;
+        case BCRYPT_ECDSA_PUBLIC_P521_MAGIC:
+        case BCRYPT_ECDH_PUBLIC_P521_MAGIC:
+            curve = szOID_ECC_CURVE_P521;
+            break;
+        default:
+            SetLastError(NTE_BAD_ALGID);
+            goto done;
+        }
+        if (!CryptEncodeObjectEx(X509_ASN_ENCODING, X509_OBJECT_IDENTIFIER, &curve, CRYPT_ENCODE_ALLOC_FLAG, NULL,
+                                 &params, &paramsSize))
+        {
+            params = NULL;
+            goto done;
+        }
+        keySize = 1 + 2 * ecc->cbKey;
+        if (!(encodedKey = LocalAlloc(LMEM_FIXED, keySize)))
+        {
+            SetLastError(E_OUTOFMEMORY);
+            goto done;
+        }
+        encodedKey[0] = 0x04;
+        memcpy(encodedKey + 1, ecc + 1, 2 * ecc->cbKey);
+        key = encodedKey;
+        oid = pszPublicKeyObjId ? pszPublicKeyObjId : szOID_ECC_PUBLIC_KEY;
+    }
+
+    needed = sizeof(CERT_PUBLIC_KEY_INFO) + strlen(oid) + 1 + paramsSize + keySize;
+    if (!pInfo)
+    {
+        *pcbInfo = needed;
+        ret = TRUE;
+    }
+    else if (*pcbInfo < needed)
+    {
+        *pcbInfo = needed;
+        SetLastError(ERROR_MORE_DATA);
+    }
+    else
+    {
+        BYTE *next = (BYTE *)(pInfo + 1);
+
+        pInfo->Algorithm.pszObjId = (LPSTR)next;
+        strcpy((char *)next, oid);
+        next += strlen(oid) + 1;
+        pInfo->Algorithm.Parameters.cbData = paramsSize;
+        pInfo->Algorithm.Parameters.pbData = next;
+        memcpy(next, params, paramsSize);
+        next += paramsSize;
+        pInfo->PublicKey.cbData = keySize;
+        pInfo->PublicKey.pbData = next;
+        pInfo->PublicKey.cUnusedBits = 0;
+        memcpy(next, key, keySize);
+        *pcbInfo = needed;
+        ret = TRUE;
+    }
+
+done:
+    CryptMemFree(blob);
+    LocalFree(encodedKey);
+    if (params && params != null_params) LocalFree(params);
+    return ret;
+}
+#endif
