@@ -240,6 +240,7 @@ static void TestBmpHeaders(void)
 
     for (i = 0; i < ARRAYSIZE(HeaderSizes); i++)
         TestHeader(HeaderSizes[i], 2, 2, 1, 24, BI_RGB, S_OK);
+    TestHeader(56, 2, 2, 1, 24, BI_RGB, S_OK);
     TestHeader(41, 2, 2, 1, 24, BI_RGB, WINCODEC_ERR_UNKNOWNIMAGEFORMAT);
     TestHeader(52, 2, 2, 1, 24, BI_RGB, WINCODEC_ERR_UNKNOWNIMAGEFORMAT);
 
@@ -278,6 +279,112 @@ static void TestBmpHeaders(void)
     TestHeader(sizeof(BITMAPCOREHEADER), 2, 2, 0, 24, BI_RGB, S_OK);
 }
 
+static void TestPixels_(int Line, DWORD HeaderSize, WORD Bits, DWORD Compression, REFGUID ExpectedFormat)
+{
+    static BYTE Data[HEADER_ROOM];
+    static const BYTE Rows[2][8] = { { 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0 }, { 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78 } };
+    BITMAPFILEHEADER *File = (BITMAPFILEHEADER *)Data;
+    BITMAPV5HEADER *Header = (BITMAPV5HEADER *)(Data + sizeof(*File));
+    BITMAPCOREHEADER *Core = (BITMAPCOREHEADER *)(Data + sizeof(*File));
+    UINT RowBytes = (2 * Bits + 7) / 8, Stride = (2 * Bits + 31) / 32 * 4;
+    IWICStream *Stream = NULL;
+    IWICBitmapDecoder *Decoder = NULL;
+    IWICBitmapFrameDecode *Frame = NULL;
+    BYTE Pixels[16];
+    GUID Format;
+    HRESULT hr;
+
+    memset(Data, 0, sizeof(Data));
+    File->bfType = 0x4d42;
+    File->bfSize = sizeof(Data);
+    File->bfOffBits = sizeof(*File) + sizeof(*Header) + 1024;
+    if (HeaderSize == sizeof(BITMAPCOREHEADER))
+    {
+        Core->bcSize = HeaderSize;
+        Core->bcWidth = 2;
+        Core->bcHeight = 2;
+        Core->bcPlanes = 1;
+        Core->bcBitCount = Bits;
+    }
+    else
+    {
+        Header->bV5Size = HeaderSize;
+        Header->bV5Width = 2;
+        Header->bV5Height = 2;
+        Header->bV5Planes = 1;
+        Header->bV5BitCount = Bits;
+        Header->bV5Compression = Compression;
+        if (Compression == BI_BITFIELDS)
+        {
+            Header->bV5RedMask = 0xf800;
+            Header->bV5GreenMask = 0x07e0;
+            Header->bV5BlueMask = 0x001f;
+        }
+    }
+    memcpy(Data + File->bfOffBits, Rows[0], Stride);
+    memcpy(Data + File->bfOffBits + Stride, Rows[1], Stride);
+
+    hr = IWICImagingFactory_CreateStream(Factory, &Stream);
+    ok_(__FILE__, Line)(hr == S_OK, "CreateStream returned 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return;
+    IWICStream_InitializeFromMemory(Stream, Data, sizeof(Data));
+    hr = CoCreateInstance(&CLSID_WICBmpDecoder, NULL, CLSCTX_INPROC_SERVER, &IID_IWICBitmapDecoder, (void **)&Decoder);
+    ok_(__FILE__, Line)(hr == S_OK, "CoCreateInstance returned 0x%08lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWICBitmapDecoder_Initialize(Decoder, (IStream *)Stream, WICDecodeMetadataCacheOnDemand);
+        ok_(__FILE__, Line)(hr == S_OK, "Header %lu, bits %u, compression %lu: Initialize returned 0x%08lx\n", HeaderSize, Bits, Compression, hr);
+        if (SUCCEEDED(hr))
+            hr = IWICBitmapDecoder_GetFrame(Decoder, 0, &Frame);
+        if (SUCCEEDED(hr))
+        {
+            memset(&Format, 0, sizeof(Format));
+            hr = IWICBitmapFrameDecode_GetPixelFormat(Frame, &Format);
+            ok_(__FILE__, Line)(hr == S_OK, "GetPixelFormat returned 0x%08lx\n", hr);
+            ok_(__FILE__, Line)(IsEqualGUID(&Format, ExpectedFormat), "Header %lu, bits %u, compression %lu: format %s, expected %s\n",
+                                HeaderSize, Bits, Compression, wine_dbgstr_guid(&Format), wine_dbgstr_guid(ExpectedFormat));
+            memset(Pixels, 0xcc, sizeof(Pixels));
+            hr = IWICBitmapFrameDecode_CopyPixels(Frame, NULL, 8, sizeof(Pixels), Pixels);
+            ok_(__FILE__, Line)(hr == S_OK, "Header %lu, bits %u, compression %lu: CopyPixels returned 0x%08lx\n", HeaderSize, Bits, Compression, hr);
+            if (SUCCEEDED(hr))
+            {
+                ok_(__FILE__, Line)(!memcmp(Pixels, Rows[1], RowBytes) && !memcmp(Pixels + 8, Rows[0], RowBytes),
+                                    "Header %lu, bits %u, compression %lu: pixels %02x %02x %02x %02x / %02x %02x %02x %02x\n",
+                                    HeaderSize, Bits, Compression, Pixels[0], Pixels[1], Pixels[2], Pixels[3],
+                                    Pixels[8], Pixels[9], Pixels[10], Pixels[11]);
+            }
+            IWICBitmapFrameDecode_Release(Frame);
+        }
+        IWICBitmapDecoder_Release(Decoder);
+    }
+    IWICStream_Release(Stream);
+}
+#define TestPixels(HeaderSize, Bits, Compression, Format) TestPixels_(__LINE__, HeaderSize, Bits, Compression, Format)
+
+static void TestBmpPixels(void)
+{
+    static const DWORD HeaderSizes[] = { sizeof(BITMAPCOREHEADER), sizeof(BITMAPINFOHEADER), 56, sizeof(BITMAPV4HEADER), sizeof(BITMAPV5HEADER) };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(HeaderSizes); i++)
+    {
+        TestPixels(HeaderSizes[i], 1, BI_RGB, &GUID_WICPixelFormat1bppIndexed);
+        TestPixels(HeaderSizes[i], 4, BI_RGB, &GUID_WICPixelFormat4bppIndexed);
+        TestPixels(HeaderSizes[i], 8, BI_RGB, &GUID_WICPixelFormat8bppIndexed);
+        TestPixels(HeaderSizes[i], 16, BI_RGB, &GUID_WICPixelFormat16bppBGR555);
+        TestPixels(HeaderSizes[i], 24, BI_RGB, &GUID_WICPixelFormat24bppBGR);
+        TestPixels(HeaderSizes[i], 32, BI_RGB, &GUID_WICPixelFormat32bppBGR);
+        if (HeaderSizes[i] == sizeof(BITMAPCOREHEADER))
+            continue;
+        TestPixels(HeaderSizes[i], 1, BI_BITFIELDS, &GUID_WICPixelFormat1bppIndexed);
+        TestPixels(HeaderSizes[i], 4, BI_BITFIELDS, &GUID_WICPixelFormat4bppIndexed);
+        TestPixels(HeaderSizes[i], 8, BI_BITFIELDS, &GUID_WICPixelFormat8bppIndexed);
+        TestPixels(HeaderSizes[i], 16, BI_BITFIELDS, &GUID_WICPixelFormat16bppBGR565);
+        TestPixels(HeaderSizes[i], 24, BI_BITFIELDS, &GUID_WICPixelFormat24bppBGR);
+    }
+}
+
 START_TEST(DecoderStream)
 {
     HRESULT hr;
@@ -294,6 +401,7 @@ START_TEST(DecoderStream)
 
     TestLookupPosition();
     TestBmpHeaders();
+    TestBmpPixels();
 
     IWICImagingFactory_Release(Factory);
     CoUninitialize();
