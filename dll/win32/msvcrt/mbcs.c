@@ -3400,52 +3400,80 @@ unsigned char* CDECL _mbslwr(unsigned char *s)
     return _mbslwr_l(s, NULL);
 }
 
+static int mbscase_s_l(unsigned char *s, size_t len, _locale_t locale, BOOL upper)
+{
+    unsigned char *cp, *dst;
+    pthreadmbcinfo mbcinfo;
+    size_t stringlen;
+
+    if (!s && !len)
+        return 0;
+    if (!MSVCRT_CHECK_PMT(s && len))
+        return EINVAL;
+
+    stringlen = strnlen((const char *)s, len);
+    if (!MSVCRT_CHECK_PMT(stringlen < len))
+    {
+        s[0] = '\0';
+        return EINVAL;
+    }
+
+    if (!locale)
+    {
+        for (cp = s; *cp; cp++)
+        {
+            if (upper)
+            {
+                if (*cp >= 'a' && *cp <= 'z')
+                    *cp -= 'a' - 'A';
+            }
+            else if (*cp >= 'A' && *cp <= 'Z')
+                *cp += 'a' - 'A';
+        }
+        return 0;
+    }
+
+    mbcinfo = locale->mbcinfo;
+
+    for (cp = s, dst = s; *cp; cp++)
+    {
+        if (_ismbblead_l(*cp, locale))
+        {
+            unsigned char ret[2];
+            int retlen;
+
+            retlen = __crtLCMapStringA(mbcinfo->mblcid,
+                    upper ? LCMAP_UPPERCASE : LCMAP_LOWERCASE,
+                    (const char *)cp, 2, (char *)ret, sizeof(ret),
+                    mbcinfo->mbcodepage, 1);
+            if (!retlen)
+            {
+                s[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+
+            *dst++ = ret[0];
+            cp++;
+            if (retlen > 1)
+                *dst++ = ret[1];
+        }
+        else if (upper)
+            *dst++ = _mbctoupper_l(*cp, locale);
+        else
+            *dst++ = _mbctolower_l(*cp, locale);
+    }
+
+    *dst = '\0';
+    return 0;
+}
+
 /*********************************************************************
  *              _mbslwr_s_l(MSVCRT.@)
  */
 int CDECL _mbslwr_s_l(unsigned char* s, size_t len, _locale_t locale)
 {
-  unsigned char *p = s;
-  pthreadmbcinfo mbcinfo;
-
-  if (!s && !len)
-    return 0;
-  if (!MSVCRT_CHECK_PMT(s && len))
-    return EINVAL;
-
-  if (locale)
-    mbcinfo = locale->mbcinfo;
-  else
-    mbcinfo = get_mbcinfo();
-
-  if (mbcinfo->ismbcodepage)
-  {
-    unsigned int c;
-    for ( ; *s && len > 0; len--)
-    {
-      c = _mbctolower_l(_mbsnextc_l(s, locale), locale);
-      /* Note that I assume that the size of the character is unchanged */
-      if (c > 255)
-      {
-          *s++=(c>>8);
-          c=c & 0xff;
-      }
-      *s++=c;
-    }
-  }
-  else
-  {
-    for ( ; *s && len > 0; s++, len--)
-      *s = _mbctolower_l(*s, locale);
-  }
-
-  if (!MSVCRT_CHECK_PMT(len))
-  {
-    *p = 0;
-    return EINVAL;
-  }
-  *s = 0;
-  return 0;
+  return mbscase_s_l(s, len, locale, FALSE);
 }
 
 /*********************************************************************
@@ -3505,41 +3533,7 @@ unsigned char* CDECL _mbsupr(unsigned char* s)
  */
 int CDECL _mbsupr_s_l(unsigned char* s, size_t len, _locale_t locale)
 {
-  unsigned char *p = s;
-
-  if (!s && !len)
-    return 0;
-  if (!MSVCRT_CHECK_PMT(s && len))
-    return EINVAL;
-
-  if (get_mbcinfo()->ismbcodepage)
-  {
-    unsigned int c;
-    for ( ; *s && len > 0; len--)
-    {
-      c = _mbctoupper_l(_mbsnextc_l(s, locale), locale);
-      /* Note that I assume that the size of the character is unchanged */
-      if (c > 255)
-      {
-          *s++=(c>>8);
-          c=c & 0xff;
-      }
-      *s++=c;
-    }
-  }
-  else
-  {
-    for ( ; *s && len > 0; s++, len--)
-      *s = _mbctoupper_l(*s, locale);
-  }
-
-  if (!MSVCRT_CHECK_PMT(len))
-  {
-    *p = 0;
-    return EINVAL;
-  }
-  *s = 0;
-  return 0;
+  return mbscase_s_l(s, len, locale, TRUE);
 }
 
 /*********************************************************************
