@@ -139,6 +139,7 @@ KMT_TESTFUNC Test_FsRtlExtrasNames;
 KMT_TESTFUNC Test_FsRtlExtrasMisc;
 KMT_TESTFUNC Test_WheaApi;
 KMT_TESTFUNC Test_PsAvailableCpus;
+KMT_TESTFUNC Test_PsPrefetching;
 KMT_TESTFUNC Test_KeDpcWatchdog;
 KMT_TESTFUNC Test_IoDevicePropertyData;
 KMT_TESTFUNC Test_KseShim;
@@ -987,6 +988,7 @@ const KMT_TEST TestList[] =
     { "FsRtlExtrasMisc",                     Test_FsRtlExtrasMisc },
     { "WheaApi",                            Test_WheaApi },
     { "PsAvailableCpus",                    Test_PsAvailableCpus },
+    { "PsPrefetching",                      Test_PsPrefetching },
     { "KeDpcWatchdog",                      Test_KeDpcWatchdog },
     { "IoDevicePropertyData",               Test_IoDevicePropertyData },
     { "KseShim",                            Test_KseShim },

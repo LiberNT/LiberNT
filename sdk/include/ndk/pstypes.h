@@ -1740,18 +1740,25 @@ typedef struct _ETHREAD
     {
         struct
         {
-           ULONG LpcReceivedMsgIdValid:1;
-           ULONG LpcExitThreadCalled:1;
-           ULONG Spare:1;
-           ULONG OwnsProcessWorkingSetExclusive:1;
-           ULONG OwnsProcessWorkingSetShared:1;
-           ULONG OwnsSystemWorkingSetExclusive:1;
-           ULONG OwnsSystemWorkingSetShared:1;
-           ULONG OwnsSessionWorkingSetExclusive:1;
-           ULONG OwnsSessionWorkingSetShared:1;
-           ULONG SuppressSymbolLoad:1;
-           ULONG Spare1:3;
-           ULONG PriorityRegionActive:4;
+           UCHAR OwnsProcessAddressSpaceExclusive:1;
+           UCHAR OwnsProcessAddressSpaceShared:1;
+           UCHAR HardFaultBehavior:1;
+           volatile UCHAR StartAddressInvalid:1;
+           UCHAR EtwCalloutActive:1;
+           UCHAR SuppressSymbolLoad:1;
+           UCHAR Prefetching:1;
+           UCHAR OwnsVadExclusive:1;
+           UCHAR SystemPagePriorityActive:1;
+           UCHAR SystemPagePriority:3;
+           UCHAR AllowUserWritesToExecutableMemory:1;
+           UCHAR AllowKernelWritesToExecutableMemory:1;
+           UCHAR OwnsVadShared:1;
+           UCHAR PasidMsrValid:1;
+           UCHAR SlabReplenishInProgress:1;
+           UCHAR Spare2:7;
+#if defined(__REACTOS__)
+           UCHAR LpcExitThreadCalled:1;
+#endif
         };
         ULONG SameThreadApcFlags;
     };
@@ -1816,6 +1823,8 @@ typedef struct _ETHREAD
 #if defined(_M_ARM64)
 C_ASSERT(FIELD_OFFSET(ETHREAD, LegacyPowerObject) == 0x550);
 C_ASSERT(FIELD_OFFSET(ETHREAD, CrossThreadFlags) == 0x580);
+C_ASSERT(FIELD_OFFSET(ETHREAD, SameThreadApcFlags) == 0x588);
+C_ASSERT(FIELD_OFFSET(ETHREAD, CacheManagerActive) == 0x58C);
 C_ASSERT(FIELD_OFFSET(ETHREAD, CacheManagerCount) == 0x5BC);
 C_ASSERT(FIELD_OFFSET(ETHREAD, WorkOnBehalfThread) == 0x630);
 C_ASSERT(FIELD_OFFSET(ETHREAD, PropertySet) == 0x638);

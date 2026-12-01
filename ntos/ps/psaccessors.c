@@ -522,6 +522,29 @@ PsGetThreadTeb(
     return Thread->Tcb.Teb;
 }
 
+BOOLEAN
+NTAPI
+PsSetCurrentThreadPrefetching(
+    _In_ BOOLEAN Prefetching)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+    BOOLEAN Previous;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    Previous = (BOOLEAN)Thread->Prefetching;
+    Thread->Prefetching = (Prefetching != FALSE);
+    ASSERT(Thread->Prefetching == (Prefetching != FALSE));
+    return Previous;
+}
+
+BOOLEAN
+NTAPI
+PsIsCurrentThreadPrefetching(VOID)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    return (BOOLEAN)PsGetCurrentThread()->Prefetching;
+}
+
 PVOID
 NTAPI
 PsGetCurrentThreadTeb(VOID)
