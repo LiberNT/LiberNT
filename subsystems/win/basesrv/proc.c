@@ -10,6 +10,7 @@
 
 #include "basesrv.h"
 #include "vdm.h"
+#include <ndk/lpcfuncs.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -64,6 +65,82 @@ CSR_API(BaseSrvGetTempFile)
     return GetTempFile->UniqueID;
 }
 
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+static
+NTSTATUS
+BasepReceiveProcessHandles(
+    _In_ HANDLE ClientPort,
+    _In_ PPORT_MESSAGE Message,
+    _In_ PCLIENT_ID ClientId,
+    _Out_ PHANDLE ProcessHandle,
+    _Out_ PHANDLE ThreadHandle,
+    _Out_ PBOOLEAN TransferPresent)
+{
+    ALPC_MESSAGE_HANDLE_INFORMATION Information = {0};
+    PROCESS_BASIC_INFORMATION ProcessInfo;
+    THREAD_BASIC_INFORMATION ThreadInfo;
+    HANDLE Process, Thread = NULL;
+    NTSTATUS Status;
+
+    *TransferPresent = FALSE;
+    Status = NtAlpcQueryInformationMessage(ClientPort, Message,
+                                           AlpcMessageHandleInformation,
+                                           &Information, sizeof(Information), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    *TransferPresent = TRUE;
+    Process = UlongToHandle(Information.Handle);
+    if (Information.ObjectType != ALPC_PORFLG_OBJECT_TYPE_PROCESS)
+    {
+        Status = STATUS_OBJECT_TYPE_MISMATCH;
+        goto Failure;
+    }
+
+    Information.Index = 1;
+    Status = NtAlpcQueryInformationMessage(ClientPort, Message,
+                                           AlpcMessageHandleInformation,
+                                           &Information, sizeof(Information), NULL);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
+
+    Thread = UlongToHandle(Information.Handle);
+    if (Information.ObjectType != ALPC_PORFLG_OBJECT_TYPE_THREAD)
+    {
+        Status = STATUS_OBJECT_TYPE_MISMATCH;
+        goto Failure;
+    }
+
+    Status = NtQueryInformationProcess(Process, ProcessBasicInformation,
+                                       &ProcessInfo, sizeof(ProcessInfo), NULL);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
+
+    Status = NtQueryInformationThread(Thread, ThreadBasicInformation,
+                                      &ThreadInfo, sizeof(ThreadInfo), NULL);
+    if (!NT_SUCCESS(Status))
+        goto Failure;
+
+    if (ProcessInfo.UniqueProcessId != (ULONG_PTR)ClientId->UniqueProcess ||
+        ThreadInfo.ClientId.UniqueProcess != ClientId->UniqueProcess ||
+        ThreadInfo.ClientId.UniqueThread != ClientId->UniqueThread)
+    {
+        Status = STATUS_INVALID_CID;
+        goto Failure;
+    }
+
+    *ProcessHandle = Process;
+    *ThreadHandle = Thread;
+    return STATUS_SUCCESS;
+
+Failure:
+    if (Thread)
+        NtClose(Thread);
+    NtClose(Process);
+    return Status;
+}
+#endif
+
 CSR_API(BaseSrvCreateProcess)
 {
     NTSTATUS Status;
@@ -72,6 +149,7 @@ CSR_API(BaseSrvCreateProcess)
     PCSR_THREAD CsrThread;
     PCSR_PROCESS Process;
     ULONG Flags = 0, DebugFlags = 0, VdmPower = 0;
+    BOOLEAN TransferPresent = FALSE;
 
     /* Get the current client thread */
     CsrThread = CsrGetClientThread();
@@ -90,33 +168,52 @@ CSR_API(BaseSrvCreateProcess)
         VdmPower = 1;
     }
 
-    /* Duplicate the process handle */
-    Status = NtDuplicateObject(Process->ProcessHandle,
-                               CreateProcessRequest->ProcessHandle,
-                               NtCurrentProcess(),
-                               &ProcessHandle,
-                               0,
-                               0,
-                               DUPLICATE_SAME_ACCESS);
-    if (!NT_SUCCESS(Status))
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    if (Process->ClientPort && ApiMessage->Header.MessageId)
     {
-        DPRINT1("Failed to duplicate process handle: %lx\n", Status);
-        return Status;
+        Status = BasepReceiveProcessHandles(Process->ClientPort,
+                                             &ApiMessage->Header,
+                                             &CreateProcessRequest->ClientId,
+                                             &ProcessHandle,
+                                             &ThreadHandle,
+                                             &TransferPresent);
+        if (!NT_SUCCESS(Status) &&
+            (TransferPresent ||
+             (Status != STATUS_INVALID_HANDLE && Status != STATUS_REQUEST_CANCELED)))
+            return Status;
     }
+#endif
 
-    /* Duplicate the thread handle */
-    Status = NtDuplicateObject(Process->ProcessHandle,
-                               CreateProcessRequest->ThreadHandle,
-                               NtCurrentProcess(),
-                               &ThreadHandle,
-                               0,
-                               0,
-                               DUPLICATE_SAME_ACCESS);
-    if (!NT_SUCCESS(Status))
+    if (!TransferPresent)
     {
-        DPRINT1("Failed to duplicate thread handle: %lx\n", Status);
-        NtClose(ProcessHandle);
-        return Status;
+        /* Duplicate the process handle */
+        Status = NtDuplicateObject(Process->ProcessHandle,
+                                   CreateProcessRequest->ProcessHandle,
+                                   NtCurrentProcess(),
+                                   &ProcessHandle,
+                                   0,
+                                   0,
+                                   DUPLICATE_SAME_ACCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("Failed to duplicate process handle: %lx\n", Status);
+            return Status;
+        }
+
+        /* Duplicate the thread handle */
+        Status = NtDuplicateObject(Process->ProcessHandle,
+                                   CreateProcessRequest->ThreadHandle,
+                                   NtCurrentProcess(),
+                                   &ThreadHandle,
+                                   0,
+                                   0,
+                                   DUPLICATE_SAME_ACCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("Failed to duplicate thread handle: %lx\n", Status);
+            NtClose(ProcessHandle);
+            return Status;
+        }
     }
 
     /* If this is a VDM process, request VDM power */
@@ -214,6 +311,55 @@ CSR_API(BaseSrvCreateProcess)
     return Status;
 }
 
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+static
+NTSTATUS
+BasepReceiveThreadHandle(
+    _In_ HANDLE ClientPort,
+    _In_ PPORT_MESSAGE Message,
+    _In_ PCLIENT_ID ClientId,
+    _Out_ PHANDLE ThreadHandle,
+    _Out_ PBOOLEAN TransferPresent)
+{
+    ALPC_MESSAGE_HANDLE_INFORMATION Information = {0};
+    THREAD_BASIC_INFORMATION ThreadInfo;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    *TransferPresent = FALSE;
+    Status = NtAlpcQueryInformationMessage(ClientPort, Message,
+                                           AlpcMessageHandleInformation,
+                                           &Information, sizeof(Information), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    *TransferPresent = TRUE;
+    Thread = UlongToHandle(Information.Handle);
+    if (Information.ObjectType != ALPC_PORFLG_OBJECT_TYPE_THREAD)
+    {
+        Status = STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    else
+    {
+        Status = NtQueryInformationThread(Thread, ThreadBasicInformation,
+                                          &ThreadInfo, sizeof(ThreadInfo), NULL);
+        if (NT_SUCCESS(Status) &&
+            (ThreadInfo.ClientId.UniqueProcess != ClientId->UniqueProcess ||
+             ThreadInfo.ClientId.UniqueThread != ClientId->UniqueThread))
+        {
+            Status = STATUS_INVALID_CID;
+        }
+    }
+
+    if (NT_SUCCESS(Status))
+        *ThreadHandle = Thread;
+    else
+        NtClose(Thread);
+
+    return Status;
+}
+#endif
+
 CSR_API(BaseSrvCreateThread)
 {
     NTSTATUS Status;
@@ -250,6 +396,23 @@ CSR_API(BaseSrvCreateThread)
         if (!NT_SUCCESS(Status)) return Status;
     }
 
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    if (CurrentThread->Process->ClientPort && ApiMessage->Header.MessageId)
+    {
+        BOOLEAN TransferPresent;
+        Status = BasepReceiveThreadHandle(CurrentThread->Process->ClientPort,
+                                          &ApiMessage->Header,
+                                          &CreateThreadRequest->ClientId,
+                                          &ThreadHandle,
+                                          &TransferPresent);
+        if (TransferPresent ||
+            (Status != STATUS_INVALID_HANDLE && Status != STATUS_REQUEST_CANCELED))
+        {
+            goto RegisterThread;
+        }
+    }
+#endif
+
     /* Duplicate the thread handle so we can own it */
     Status = NtDuplicateObject(CurrentThread->Process->ProcessHandle,
                                CreateThreadRequest->ThreadHandle,
@@ -258,6 +421,9 @@ CSR_API(BaseSrvCreateThread)
                                0,
                                0,
                                DUPLICATE_SAME_ACCESS);
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+RegisterThread:
+#endif
     if (NT_SUCCESS(Status))
     {
         /* Call CSRSRV to tell it about the new thread */

@@ -164,20 +164,18 @@ MiVerifyImageSigning(
     return STATUS_SUCCESS;
 }
 
+static
 NTSTATUS
-MiValidateImageSigningPolicy(
+MiQueryImageTrust(
     _In_ PFILE_OBJECT FileObject,
-    _Inout_ PLONG SigningState)
+    _Inout_ PLONG SigningState,
+    _Out_ PBOOLEAN Trusted)
 {
-    ULONG Policy = PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), PSP_SIGNATURE_POLICY);
     BOOLEAN Verified;
     NTSTATUS Status;
     LONG State;
 
     PAGED_CODE();
-
-    if (!(Policy & 9) || ExGetPreviousMode() != UserMode)
-        return STATUS_SUCCESS;
 
     State = InterlockedCompareExchange(SigningState, MI_IMAGE_SIGNING_UNKNOWN, MI_IMAGE_SIGNING_UNKNOWN);
     if (State == MI_IMAGE_SIGNING_UNKNOWN)
@@ -191,9 +189,44 @@ MiValidateImageSigningPolicy(
     }
 
     ASSERT(State == MI_IMAGE_SIGNING_VERIFIED || State == MI_IMAGE_SIGNING_UNVERIFIED);
+    *Trusted = (State == MI_IMAGE_SIGNING_VERIFIED);
+    return STATUS_SUCCESS;
+}
 
-    if (State == MI_IMAGE_SIGNING_VERIFIED)
+NTSTATUS
+MmVerifyProtectedProcessImage(
+    _In_ PVOID SectionObject)
+{
+    PMI_SECTION_OBJECT Section = SectionObject;
+    BOOLEAN Trusted;
+    NTSTATUS Status;
+
+    if (!Section || !Section->Control->Image || !Section->Control->FileObject)
+        return STATUS_INVALID_IMAGE_HASH;
+
+    Status = MiQueryImageTrust(Section->Control->FileObject, &Section->Control->SigningState, &Trusted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return Trusted ? STATUS_SUCCESS : STATUS_INVALID_IMAGE_HASH;
+}
+
+NTSTATUS
+MiValidateImageSigningPolicy(
+    _In_ PEPROCESS Process,
+    _In_ PFILE_OBJECT FileObject,
+    _Inout_ PLONG SigningState)
+{
+    ULONG Policy = PsGetProcessMitigationPolicyFlags(Process, PSP_SIGNATURE_POLICY);
+    BOOLEAN Trusted;
+    NTSTATUS Status;
+
+    if (!(Policy & 9))
         return STATUS_SUCCESS;
 
-    return (Policy & 1) ? STATUS_INVALID_IMAGE_HASH : STATUS_SUCCESS;
+    Status = MiQueryImageTrust(FileObject, SigningState, &Trusted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return (Trusted || !(Policy & 1)) ? STATUS_SUCCESS : STATUS_INVALID_IMAGE_HASH;
 }

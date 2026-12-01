@@ -276,8 +276,66 @@
 @ stdcall MonikerCommonPrefixWith(ptr ptr ptr)
 @ stub MonikerRelativePathTo
 # NdrOleInitializeExtension
-# NdrProxyForwardingFunction3...32
-# ObjectStublessClient3...32
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction3() rpcrt4.NdrProxyForwardingFunction3
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction4() rpcrt4.NdrProxyForwardingFunction4
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction5() rpcrt4.NdrProxyForwardingFunction5
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction6() rpcrt4.NdrProxyForwardingFunction6
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction7() rpcrt4.NdrProxyForwardingFunction7
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction8() rpcrt4.NdrProxyForwardingFunction8
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction9() rpcrt4.NdrProxyForwardingFunction9
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction10() rpcrt4.NdrProxyForwardingFunction10
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction11() rpcrt4.NdrProxyForwardingFunction11
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction12() rpcrt4.NdrProxyForwardingFunction12
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction13() rpcrt4.NdrProxyForwardingFunction13
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction14() rpcrt4.NdrProxyForwardingFunction14
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction15() rpcrt4.NdrProxyForwardingFunction15
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction16() rpcrt4.NdrProxyForwardingFunction16
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction17() rpcrt4.NdrProxyForwardingFunction17
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction18() rpcrt4.NdrProxyForwardingFunction18
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction19() rpcrt4.NdrProxyForwardingFunction19
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction20() rpcrt4.NdrProxyForwardingFunction20
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction21() rpcrt4.NdrProxyForwardingFunction21
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction22() rpcrt4.NdrProxyForwardingFunction22
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction23() rpcrt4.NdrProxyForwardingFunction23
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction24() rpcrt4.NdrProxyForwardingFunction24
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction25() rpcrt4.NdrProxyForwardingFunction25
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction26() rpcrt4.NdrProxyForwardingFunction26
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction27() rpcrt4.NdrProxyForwardingFunction27
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction28() rpcrt4.NdrProxyForwardingFunction28
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction29() rpcrt4.NdrProxyForwardingFunction29
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction30() rpcrt4.NdrProxyForwardingFunction30
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction31() rpcrt4.NdrProxyForwardingFunction31
+@ stdcall -arch=x86_64 NdrProxyForwardingFunction32() rpcrt4.NdrProxyForwardingFunction32
+@ stdcall -arch=x86_64 ObjectStublessClient3() rpcrt4.ObjectStublessClient3
+@ stdcall -arch=x86_64 ObjectStublessClient4() rpcrt4.ObjectStublessClient4
+@ stdcall -arch=x86_64 ObjectStublessClient5() rpcrt4.ObjectStublessClient5
+@ stdcall -arch=x86_64 ObjectStublessClient6() rpcrt4.ObjectStublessClient6
+@ stdcall -arch=x86_64 ObjectStublessClient7() rpcrt4.ObjectStublessClient7
+@ stdcall -arch=x86_64 ObjectStublessClient8() rpcrt4.ObjectStublessClient8
+@ stdcall -arch=x86_64 ObjectStublessClient9() rpcrt4.ObjectStublessClient9
+@ stdcall -arch=x86_64 ObjectStublessClient10() rpcrt4.ObjectStublessClient10
+@ stdcall -arch=x86_64 ObjectStublessClient11() rpcrt4.ObjectStublessClient11
+@ stdcall -arch=x86_64 ObjectStublessClient12() rpcrt4.ObjectStublessClient12
+@ stdcall -arch=x86_64 ObjectStublessClient13() rpcrt4.ObjectStublessClient13
+@ stdcall -arch=x86_64 ObjectStublessClient14() rpcrt4.ObjectStublessClient14
+@ stdcall -arch=x86_64 ObjectStublessClient15() rpcrt4.ObjectStublessClient15
+@ stdcall -arch=x86_64 ObjectStublessClient16() rpcrt4.ObjectStublessClient16
+@ stdcall -arch=x86_64 ObjectStublessClient17() rpcrt4.ObjectStublessClient17
+@ stdcall -arch=x86_64 ObjectStublessClient18() rpcrt4.ObjectStublessClient18
+@ stdcall -arch=x86_64 ObjectStublessClient19() rpcrt4.ObjectStublessClient19
+@ stdcall -arch=x86_64 ObjectStublessClient20() rpcrt4.ObjectStublessClient20
+@ stdcall -arch=x86_64 ObjectStublessClient21() rpcrt4.ObjectStublessClient21
+@ stdcall -arch=x86_64 ObjectStublessClient22() rpcrt4.ObjectStublessClient22
+@ stdcall -arch=x86_64 ObjectStublessClient23() rpcrt4.ObjectStublessClient23
+@ stdcall -arch=x86_64 ObjectStublessClient24() rpcrt4.ObjectStublessClient24
+@ stdcall -arch=x86_64 ObjectStublessClient25() rpcrt4.ObjectStublessClient25
+@ stdcall -arch=x86_64 ObjectStublessClient26() rpcrt4.ObjectStublessClient26
+@ stdcall -arch=x86_64 ObjectStublessClient27() rpcrt4.ObjectStublessClient27
+@ stdcall -arch=x86_64 ObjectStublessClient28() rpcrt4.ObjectStublessClient28
+@ stdcall -arch=x86_64 ObjectStublessClient29() rpcrt4.ObjectStublessClient29
+@ stdcall -arch=x86_64 ObjectStublessClient30() rpcrt4.ObjectStublessClient30
+@ stdcall -arch=x86_64 ObjectStublessClient31() rpcrt4.ObjectStublessClient31
+@ stdcall -arch=x86_64 ObjectStublessClient32() rpcrt4.ObjectStublessClient32
 @ stdcall Ole32DllGetClassObject(ptr ptr ptr)
 @ stdcall OleBuildVersion()
 @ stdcall OleConvertIStorageToOLESTREAM(ptr ptr)

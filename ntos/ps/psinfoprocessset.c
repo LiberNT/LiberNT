@@ -347,6 +347,55 @@ PspSetWorkingSetControl(
 
 /* SYSTEM CALLS ***************************************************************/
 
+/*
+ * Setting an already attached port to the same object is a no-op. A
+ * different port still requires PROCESS_SET_INFORMATION and a vacant slot.
+ */
+static
+NTSTATUS
+PspSetExceptionPort(
+    _In_ HANDLE ProcessHandle,
+    _In_ HANDLE PortHandle,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PEPROCESS Process;
+    PVOID Port, OldPort;
+    NTSTATUS Status;
+    BOOLEAN CanSet;
+
+    Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_SET_INFORMATION,
+                                       PsProcessType, PreviousMode, (PVOID *)&Process, NULL);
+    CanSet = NT_SUCCESS(Status);
+    if (Status == STATUS_ACCESS_DENIED)
+    {
+        Status = ObReferenceObjectByHandle(ProcessHandle, PROCESS_QUERY_LIMITED_INFORMATION,
+                                           PsProcessType, PreviousMode, (PVOID *)&Process, NULL);
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ObReferenceObjectByHandle(PortHandle, 0, LpcPortObjectType,
+                                       PreviousMode, &Port, NULL);
+    if (NT_SUCCESS(Status))
+    {
+        if (CanSet)
+            OldPort = InterlockedCompareExchangePointer(&Process->ExceptionPortData, Port, NULL);
+        else
+            OldPort = InterlockedCompareExchangePointer(&Process->ExceptionPortData, NULL, NULL);
+
+        if (!CanSet || OldPort != NULL)
+            ObDereferenceObject(Port);
+
+        if (OldPort == Port || (CanSet && OldPort == NULL))
+            Status = STATUS_SUCCESS;
+        else
+            Status = CanSet ? STATUS_PORT_ALREADY_SET : STATUS_ACCESS_DENIED;
+    }
+
+    ObDereferenceObject(Process);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 NtSetInformationProcess(
@@ -391,6 +440,16 @@ NtSetInformationProcess(
                                       ProcessInformationLength,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
+
+    if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        Status = PspCaptureSetInformation(ProcessInformation, ProcessInformationLength,
+                                          PreviousMode, &Handle, sizeof(Handle));
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        return PspSetExceptionPort(ProcessHandle, Handle, PreviousMode);
+    }
 
     /*
      * Which right the change needs depends on what is being changed: the
@@ -701,43 +760,6 @@ NtSetInformationProcess(
             if (!NT_SUCCESS(Status)) break;
 
             Status = PspSetTokenVirtualization(Process, (BOOLEAN)(Value != 0));
-            break;
-
-        case ProcessExceptionPort:
-            Status = PspCaptureSetInformation(ProcessInformation,
-                                              ProcessInformationLength,
-                                              PreviousMode,
-                                              &Handle,
-                                              sizeof(Handle));
-            if (!NT_SUCCESS(Status)) break;
-
-            /* A process keeps one exception port for its whole life */
-            if (Process->ExceptionPortData != NULL)
-            {
-                Status = STATUS_PORT_ALREADY_SET;
-                break;
-            }
-
-            {
-                PVOID Port;
-
-                Status = ObReferenceObjectByHandle(Handle,
-                                                   0,
-                                                   LpcPortObjectType,
-                                                   PreviousMode,
-                                                   &Port,
-                                                   NULL);
-                if (!NT_SUCCESS(Status)) break;
-
-                if (InterlockedCompareExchangePointer(
-                        &Process->ExceptionPortData,
-                        Port,
-                        NULL) != NULL)
-                {
-                    ObDereferenceObject(Port);
-                    Status = STATUS_PORT_ALREADY_SET;
-                }
-            }
             break;
 
         case ProcessBreakOnTermination:
@@ -1134,6 +1156,14 @@ NtSetInformationProcess(
                 Protection.Signer >= PsProtectedSignerMax)
             {
                 Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            /* Protected-light creation verifies the bootstrap images and
+             * installs signing policy before the initial thread can run. */
+            if (Protection.Type == PsProtectedTypeProtectedLight)
+            {
+                Status = STATUS_NOT_SUPPORTED;
                 break;
             }
 

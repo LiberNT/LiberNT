@@ -71,6 +71,24 @@ GENERIC_MAPPING PspThreadMapping =
 
 /* PRIVATE FUNCTIONS **********************************************************/
 
+static
+BOOLEAN
+PspRestrictProtectedHandle(
+    _In_ OB_OPEN_REASON Reason,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _In_opt_ PEPROCESS Recipient,
+    _In_ PEPROCESS Target)
+{
+    /* Inheritance runs in the kernel but gives the handle to the child. */
+    if (AccessMode == KernelMode && Reason != ObInheritHandle)
+        return FALSE;
+
+    if (Recipient == NULL)
+        Recipient = PsGetCurrentProcess();
+
+    return PsIsProtectedProcess(Target) && !PsIsProtectedProcess(Recipient);
+}
+
 NTSTATUS
 NTAPI
 PspProcessOpen(
@@ -81,10 +99,6 @@ PspProcessOpen(
     _Inout_ PACCESS_MASK GrantedAccess,
     _In_ ULONG HandleCount)
 {
-    UNREFERENCED_PARAMETER(Reason);
-    UNREFERENCED_PARAMETER(AccessMode);
-    UNREFERENCED_PARAMETER(Process);
-    UNREFERENCED_PARAMETER(ObjectBody);
     UNREFERENCED_PARAMETER(HandleCount);
 
     PAGED_CODE();
@@ -99,6 +113,9 @@ PspProcessOpen(
 
     if (*GrantedAccess & PROCESS_SET_INFORMATION)
         *GrantedAccess |= PROCESS_SET_LIMITED_INFORMATION;
+
+    if (PspRestrictProtectedHandle(Reason, AccessMode, Process, ObjectBody))
+        *GrantedAccess &= PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
 
     /* TODO: hold a reference on the process's session space while handles live */
     return STATUS_SUCCESS;
@@ -130,10 +147,6 @@ PspThreadOpen(
     _Inout_ PACCESS_MASK GrantedAccess,
     _In_ ULONG HandleCount)
 {
-    UNREFERENCED_PARAMETER(Reason);
-    UNREFERENCED_PARAMETER(AccessMode);
-    UNREFERENCED_PARAMETER(Process);
-    UNREFERENCED_PARAMETER(ObjectBody);
     UNREFERENCED_PARAMETER(HandleCount);
 
     PAGED_CODE();
@@ -147,6 +160,17 @@ PspThreadOpen(
 
     if (*GrantedAccess & THREAD_SUSPEND_RESUME)
         *GrantedAccess |= THREAD_RESUME;
+
+    if (PspRestrictProtectedHandle(Reason, AccessMode, Process, PsGetThreadProcess(ObjectBody)))
+    {
+        ACCESS_MASK Allowed = THREAD_QUERY_LIMITED_INFORMATION | SYNCHRONIZE;
+
+        /* The trusted creator may start its suspended thread after setup. A
+         * later open, duplicate, or inheritance never receives this right. */
+        if (Reason == ObCreateHandle && SeSinglePrivilegeCheck(SeTcbPrivilege, AccessMode))
+            Allowed |= THREAD_RESUME;
+        *GrantedAccess &= Allowed;
+    }
 
     return STATUS_SUCCESS;
 }

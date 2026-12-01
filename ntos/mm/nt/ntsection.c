@@ -2072,7 +2072,8 @@ MiCreateSectionWithMode(
         Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
-            Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            if (ExGetPreviousMode() == UserMode)
+                Status = MiValidateImageSigningPolicy(PsGetCurrentProcess(), File, &Control->SigningState);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
@@ -2477,6 +2478,15 @@ MmMapViewOfSection(
 
     if (MI_PROCESS_OF(Process) == NULL)
         return STATUS_PROCESS_IS_TERMINATING;
+
+    /* An existing section can also be mapped into a process with a different policy. */
+    if (Section->Control->Image)
+    {
+        Status = MiValidateImageSigningPolicy(Process, Section->Control->FileObject,
+                                              &Section->Control->SigningState);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
 
     if (CommitSize != 0 && !Section->Control->Image && Section->Control->Segment != NULL &&
         Section->Control->Segment->Reserved)

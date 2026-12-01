@@ -770,6 +770,7 @@ static
 NTSTATUS
 PspCreateProcessFromOperands(
     _Out_ PHANDLE ProcessHandle,
+    _Out_opt_ PEPROCESS *ProcessObject,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ ULONG Flags,
@@ -860,7 +861,10 @@ PspCreateProcessFromOperands(
     PspLabelWithPrimaryToken(Process, Process);
 
     *ProcessHandle = Handle;
-    ObDereferenceObject(Process);
+    if (ProcessObject)
+        *ProcessObject = Process;
+    else
+        ObDereferenceObject(Process);
     return STATUS_SUCCESS;
 }
 
@@ -921,6 +925,7 @@ PspCreateProcess(
     if (!NT_SUCCESS(Status)) return Status;
 
     return PspCreateProcessFromOperands(ProcessHandle,
+                                        NULL,
                                         DesiredAccess,
                                         ObjectAttributes,
                                         Flags,
@@ -938,6 +943,7 @@ NTSTATUS
 NTAPI
 PspCreateImageProcess(
     _Out_ PHANDLE ProcessHandle,
+    _Out_ PEPROCESS *ProcessObject,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ HANDLE ParentProcess,
@@ -970,6 +976,7 @@ PspCreateImageProcess(
     Operands.MitigationOptions = MitigationOptions;
 
     return PspCreateProcessFromOperands(ProcessHandle,
+                                        ProcessObject,
                                         DesiredAccess,
                                         ObjectAttributes,
                                         Flags,

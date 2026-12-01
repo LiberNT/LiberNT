@@ -480,6 +480,7 @@ struct task_header_t
     async_task_proc_t proc;
 #ifdef __REACTOS__
     async_task_proc_t destroy;
+    HMODULE callback_module;
 #endif
     object_header_t *hdr;
 };

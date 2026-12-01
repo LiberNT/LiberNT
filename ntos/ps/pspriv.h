@@ -82,6 +82,7 @@ NTSTATUS
 NTAPI
 PspCreateImageProcess(
     _Out_ PHANDLE ProcessHandle,
+    _Out_ PEPROCESS *ProcessObject,
     _In_ ACCESS_MASK DesiredAccess,
     _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
     _In_ HANDLE ParentProcess,

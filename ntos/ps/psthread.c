@@ -25,7 +25,7 @@ NTSTATUS
 PspInsertThread(
     _In_ PETHREAD Thread,
     _In_ PEPROCESS Process,
-    _In_ BOOLEAN FirstThread)
+    _Inout_ PBOOLEAN FirstThread)
 {
 
     PAGED_CODE();
@@ -34,7 +34,7 @@ PspInsertThread(
     ExAcquirePushLockExclusive(&Process->ProcessLock);
 
     if (Process->ProcessDelete ||
-        (!FirstThread && Process->ProcessExiting))
+        (!*FirstThread && Process->ProcessExiting))
     {
         ExReleasePushLockExclusive(&Process->ProcessLock);
         KeLeaveCriticalRegion();
@@ -43,6 +43,7 @@ PspInsertThread(
         return STATUS_PROCESS_IS_TERMINATING;
     }
 
+    *FirstThread = Process->ActiveThreads == 0;
     InsertTailList(&Process->ThreadListHead, &Thread->ThreadListEntry);
     Thread->ThreadInserted = TRUE;
 
@@ -131,7 +132,6 @@ PspUserThreadStartup(
     _In_ PVOID StartContext)
 {
     PETHREAD Thread = PsGetCurrentThread();
-    PEPROCESS Process = THREAD_TO_PROCESS(Thread);
 
     KeEnterCriticalRegion();
 
@@ -146,12 +146,6 @@ PspUserThreadStartup(
      * what lets a driver touch the new thread's user address space.
      */
     PspRunCreateThreadNotifyRoutines(Thread, TRUE);
-
-    if (!Process->CreateReported)
-    {
-        Process->CreateReported = TRUE;
-        PspRunCreateProcessNotifyRoutines(Process, TRUE);
-    }
 
     if (!Thread->HideFromDebugger)
         DbgkCreateThread(Thread, Thread->Win32StartAddress);
@@ -350,7 +344,7 @@ PspCreateThread(
     FirstThread = ((CreateFlags & THREAD_CREATE_FLAGS_INITIAL_THREAD) != 0 ||
                    Process->ActiveThreads == 0);
 
-    Status = PspInsertThread(Thread, Process, FirstThread);
+    Status = PspInsertThread(Thread, Process, &FirstThread);
     if (!NT_SUCCESS(Status))
     {
         if (Teb != NULL) MmDeleteTeb(Process, Teb);
@@ -394,6 +388,27 @@ PspCreateThread(
     }
 
     PspLabelWithPrimaryToken(Thread, Process);
+
+    /* Process callbacks run in the creator before the initial user thread
+     * can run. Thread startup still delivers the new-thread notification. */
+    if (FirstThread && StartRoutine == NULL && !Process->CreateReported)
+    {
+        Process->CreateReported = TRUE;
+        KeEnterCriticalRegion();
+        Status = PspRunCreateProcessNotifyRoutines(Process, TRUE);
+        KeLeaveCriticalRegion();
+        if (!NT_SUCCESS(Status))
+        {
+            ObCloseHandle(Handle, PreviousMode);
+            PspTerminateProcess(Process, Status);
+            PspSetCrossThreadFlag(Thread, CT_TERMINATED_BIT);
+            KeForceResumeThread(&Thread->Tcb);
+            KeStartThread(&Thread->Tcb);
+            KeReadyThread(&Thread->Tcb);
+            ObDereferenceObject(Process);
+            return Status;
+        }
+    }
 
     if (ClientId != NULL)
     {

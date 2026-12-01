@@ -108,14 +108,15 @@ BOOL fill_delegated_proxy_table(IUnknownVtbl *vtbl, DWORD num)
     const void **entry = (const void **)(vtbl + 1);
     DWORD i;
 
-    if (num > NB_THUNK_ENTRIES)
+    if (num < 3 || num > NB_THUNK_ENTRIES)
     {
         FIXME( "%lu methods not supported\n", num );
         return FALSE;
     }
-    vtbl->QueryInterface = IUnknown_QueryInterface_Proxy;
-    vtbl->AddRef = IUnknown_AddRef_Proxy;
-    vtbl->Release = IUnknown_Release_Proxy;
+    /* MIDL can provide these entries in a read-only vtable. */
+    if (!vtbl->QueryInterface) vtbl->QueryInterface = IUnknown_QueryInterface_Proxy;
+    if (!vtbl->AddRef) vtbl->AddRef = IUnknown_AddRef_Proxy;
+    if (!vtbl->Release) vtbl->Release = IUnknown_Release_Proxy;
     for (i = 0; i < num - 3; i++)
         if (!entry[i]) entry[i] = delegating_vtbl.methods[i];
     return TRUE;

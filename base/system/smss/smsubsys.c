@@ -706,11 +706,11 @@ SmpLoadSubSystemsForMuSession(IN PULONG MuSessionId,
         }
         else
         {
-            /* Load the required subsystem */
-            Status = SmpExecuteCommand(&RegEntry->Value,
-                                       *MuSessionId,
-                                       ProcessId,
-                                       SMP_SUBSYSTEM_FLAG);
+            ULONG Flags = SMP_SUBSYSTEM_FLAG;
+
+            if (_wcsicmp(RegEntry->Name.Buffer, L"Windows") == 0)
+                Flags |= SMP_PROTECTED_FLAG;
+            Status = SmpExecuteCommand(&RegEntry->Value, *MuSessionId, ProcessId, Flags);
         }
         if (!NT_SUCCESS(Status))
         {

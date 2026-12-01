@@ -49,6 +49,7 @@ extern ULONG CsrTotalPerProcessDataLength;
 extern SYSTEM_BASIC_INFORMATION CsrNtSysInfo;
 extern HANDLE CsrHeap;
 extern PVOID CsrSrvSharedSectionHeap;
+extern HANDLE CsrSrvSharedSection;
 extern PVOID *CsrSrvSharedStaticServerData;
 extern PULONG CsrSrvSharedStaticServerData32;
 extern HANDLE CsrInitializationEvent;

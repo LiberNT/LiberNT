@@ -262,8 +262,13 @@ BaseInitApphelp(VOID)
     PVOID pApphelpCheckRunAppEx = NULL, pSdbPackAppCompatData = NULL;
 
     RtlInitEmptyUnicodeString(&DllPath, Buffer, sizeof(Buffer));
-    RtlCopyUnicodeString(&DllPath, &BaseWindowsDirectory);
-    RtlAppendUnicodeToString(&DllPath, L"\\system32\\apphelp.dll");
+#ifdef _WIN64
+    RtlAppendUnicodeToString(&DllPath, SharedUserData->NtSystemRoot);
+    RtlAppendUnicodeToString(&DllPath, L"\\System32");
+#else
+    RtlCopyUnicodeString(&DllPath, &BaseWindowsSystemDirectory);
+#endif
+    RtlAppendUnicodeToString(&DllPath, L"\\apphelp.dll");
 
     if (NT_SUCCESS(LdrLoadDll(NULL, NULL, &DllPath, &ApphelpAddress)))
     {

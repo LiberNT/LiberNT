@@ -5469,6 +5469,17 @@ void *alloc_async_task(object_header_t *hdr, async_task_proc_t proc, size_t size
 
     task->hdr = WININET_AddRef(hdr);
     task->proc = proc;
+#ifdef __REACTOS__
+    if (hdr->lpfnStatusCB)
+    {
+        DWORD error = GetLastError();
+        /* The worker may send completion and handle-closing notifications
+         * after the caller has released its reference to the callback DLL. */
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                          (const WCHAR *)hdr->lpfnStatusCB, &task->callback_module);
+        SetLastError(error);
+    }
+#endif
     return task;
 }
 
@@ -5478,6 +5489,12 @@ void free_async_task(task_header_t *task)
     if (task->destroy)
         task->destroy(task);
     WININET_Release(task->hdr);
+    if (task->callback_module)
+    {
+        DWORD error = GetLastError();
+        FreeLibrary(task->callback_module);
+        SetLastError(error);
+    }
     free(task);
 }
 

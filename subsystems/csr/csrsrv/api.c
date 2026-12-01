@@ -363,6 +363,53 @@ Cleanup:
     if (hProcess) NtClose(hProcess);
 }
 
+static NTSTATUS
+CsrpMapClientCaptureSection(
+    _In_ PPORT_MESSAGE Message,
+    _Out_ PVOID *ViewBase)
+{
+    ALPC_MESSAGE_HANDLE_INFORMATION Information = {0};
+    SECTION_BASIC_INFORMATION SectionInformation;
+    SIZE_T ViewSize = CSR_CSRSS_SECTION_SIZE;
+    HANDLE Section;
+    NTSTATUS Status;
+
+    Status = NtAlpcQueryInformationMessage(CsrApiPort, Message,
+                                           AlpcMessageHandleInformation,
+                                           &Information, sizeof(Information), NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Section = UlongToHandle(Information.Handle);
+    if (Information.ObjectType != ALPC_PORFLG_OBJECT_TYPE_SECTION)
+    {
+        Status = STATUS_OBJECT_TYPE_MISMATCH;
+    }
+    else
+    {
+        Status = NtQuerySection(Section, SectionBasicInformation,
+                                &SectionInformation, sizeof(SectionInformation), NULL);
+        if (NT_SUCCESS(Status))
+        {
+            if (SectionInformation.Size.QuadPart != CSR_CSRSS_SECTION_SIZE ||
+                !(SectionInformation.Attributes & SEC_RESERVE) ||
+                (SectionInformation.Attributes & (SEC_FILE | SEC_IMAGE)))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+            }
+            else
+            {
+                Status = NtMapViewOfSection(Section, NtCurrentProcess(),
+                                            ViewBase, 0, 0, NULL, &ViewSize,
+                                            ViewUnmap, 0, PAGE_READWRITE);
+            }
+        }
+    }
+
+    NtClose(Section);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 CsrApiHandleConnectionRequest(IN PCSR_API_MESSAGE ApiMessage)
@@ -376,6 +423,15 @@ CsrApiHandleConnectionRequest(IN PCSR_API_MESSAGE ApiMessage)
     PCSR_API_CONNECTINFO32 ConnectInfo32 = NULL;
 #endif
     BOOLEAN AllowConnection = FALSE;
+    BOOLEAN UseSectionHandles = FALSE;
+    struct
+    {
+        ALPC_MESSAGE_ATTRIBUTES Header;
+        ALPC_HANDLE_ATTR HandleAttribute;
+    } SendAttributes;
+    PALPC_MESSAGE_ATTRIBUTES ReplyAttributes = NULL;
+    PALPC_HANDLE_ATTR SectionAttribute;
+    SIZE_T RequiredSize;
     PVOID ServerViewBase = NULL, ClientViewBase = NULL;
     HANDLE ServerPort;
 
@@ -415,18 +471,65 @@ CsrApiHandleConnectionRequest(IN PCSR_API_MESSAGE ApiMessage)
             /* Reference the Process */
             CsrLockedReferenceProcess(CsrProcess);
 
-            /* Attach the Shared Section */
-            Status = CsrSrvAttachSharedSection(CsrProcess, ConnectInfo);
-            if (NT_SUCCESS(Status) && !CsrProcess->ClientPort)
+            if (!CsrProcess->ClientPort &&
+                !(CsrProcess->Flags & CsrProcessIsWow64) &&
+                ApiMessage->Header.u1.s1.DataLength == sizeof(*ConnectInfo) &&
+                ConnectInfo->DebugFlags == CSR_CONNECT_SECTION_HANDLES)
             {
-                Status = CsrpMapPortView(CsrProcess, &ServerViewBase, &ClientViewBase);
+                UseSectionHandles = TRUE;
+                Status = AlpcInitializeMessageAttribute(ALPC_MESSAGE_HANDLE_ATTRIBUTE,
+                                                        &SendAttributes.Header,
+                                                        sizeof(SendAttributes), &RequiredSize);
+                if (NT_SUCCESS(Status))
+                    Status = CsrSrvAttachSharedSection(NULL, ConnectInfo);
+                if (NT_SUCCESS(Status))
+                    Status = CsrpMapClientCaptureSection(&ApiMessage->Header, &ServerViewBase);
                 if (NT_SUCCESS(Status))
                 {
-                    /* Allow the connection and return debugging flag */
-                    ConnectInfo->DebugFlags = CsrDebug;
-                    ConnectInfo->PortViewBase = ClientViewBase;
+                    SectionAttribute = AlpcGetMessageAttribute(&SendAttributes.Header,
+                                                               ALPC_MESSAGE_HANDLE_ATTRIBUTE);
+                    SectionAttribute->Flags = 0;
+                    SectionAttribute->Handle = CsrSrvSharedSection;
+                    SectionAttribute->ObjectType = ALPC_PORFLG_OBJECT_TYPE_SECTION;
+                    SectionAttribute->DesiredAccess = SECTION_MAP_READ;
+                    SendAttributes.Header.ValidAttributes = ALPC_MESSAGE_HANDLE_ATTRIBUTE;
+                    ReplyAttributes = &SendAttributes.Header;
+                    ConnectInfo->DebugFlags = CsrDebug | CSR_CONNECT_SECTION_HANDLES;
+                    ClientViewBase = ConnectInfo->PortViewBase;
                     ConnectInfo->PortViewRemoteBase = ServerViewBase;
                     AllowConnection = TRUE;
+                }
+                else
+                {
+                    DPRINT1("CSRSS: preparing section handles for %p failed: %lx\n",
+                            ApiMessage->Header.ClientId.UniqueProcess, Status);
+                }
+            }
+            else
+            {
+                /* Attach the Shared Section */
+                Status = CsrSrvAttachSharedSection(CsrProcess, ConnectInfo);
+                if (!NT_SUCCESS(Status))
+                {
+                    DPRINT1("CSRSS: attaching shared section for %p failed: %lx\n",
+                            ApiMessage->Header.ClientId.UniqueProcess, Status);
+                }
+                else if (!CsrProcess->ClientPort)
+                {
+                    Status = CsrpMapPortView(CsrProcess, &ServerViewBase, &ClientViewBase);
+                    if (NT_SUCCESS(Status))
+                    {
+                        /* Allow the connection and return debugging flag */
+                        ConnectInfo->DebugFlags = CsrDebug;
+                        ConnectInfo->PortViewBase = ClientViewBase;
+                        ConnectInfo->PortViewRemoteBase = ServerViewBase;
+                        AllowConnection = TRUE;
+                    }
+                    else
+                    {
+                        DPRINT1("CSRSS: mapping capture view for %p failed: %lx\n",
+                                ApiMessage->Header.ClientId.UniqueProcess, Status);
+                    }
                 }
             }
         }
@@ -448,14 +551,15 @@ CsrApiHandleConnectionRequest(IN PCSR_API_MESSAGE ApiMessage)
                                      NULL,
                                      AllowConnection ? UlongToPtr(CsrProcess->SequenceNumber) : 0,
                                      &ApiMessage->Header,
-                                     NULL,
+                                     ReplyAttributes,
                                      AllowConnection);
     if (!NT_SUCCESS(Status))
     {
          DPRINT1("CSRSS: NtAlpcAcceptConnectPort - failed.  Status == %X\n", Status);
          if (AllowConnection)
          {
-             NtUnmapViewOfSection(CsrProcess->ProcessHandle, ClientViewBase);
+             if (!UseSectionHandles)
+                 NtUnmapViewOfSection(CsrProcess->ProcessHandle, ClientViewBase);
              NtUnmapViewOfSection(NtCurrentProcess(), ServerViewBase);
          }
     }

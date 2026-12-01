@@ -42,7 +42,7 @@ PspRunCreateThreadNotifyRoutines(
 }
 
 FORCEINLINE
-VOID
+NTSTATUS
 PspRunCreateProcessNotifyRoutines(
     _In_ PEPROCESS Process,
     _In_ BOOLEAN Create)
@@ -52,9 +52,10 @@ PspRunCreateProcessNotifyRoutines(
     PEX_CALLBACK_ROUTINE_BLOCK Block;
     PVOID Routine;
     ULONG Slot;
+    PFILE_OBJECT FileObject = NULL;
 
     if (PspProcessNotifyRoutineCount == 0)
-        return;
+        return STATUS_SUCCESS;
 
     /* Only the extended routines get it, and only for a process being created */
     if (Create)
@@ -64,6 +65,8 @@ PspRunCreateProcessNotifyRoutines(
         CreateInfo.ParentProcessId = Process->InheritedFromUniqueProcessId;
         CreateInfo.CreatingThreadId = PsGetCurrentThread()->Cid;
         CreateInfo.CreationStatus = STATUS_SUCCESS;
+        if (NT_SUCCESS(PsReferenceProcessFilePointer(Process, &FileObject)))
+            CreateInfo.FileObject = FileObject;
         if (Process->SeAuditProcessCreationInfo.ImageFileName != NULL)
         {
             CreateInfo.ImageFileName = &Process->SeAuditProcessCreationInfo.ImageFileName->Name;
@@ -86,6 +89,10 @@ PspRunCreateProcessNotifyRoutines(
 
         ExDereferenceCallBackBlock(&PspProcessNotifyRoutine[Slot], Block);
     }
+
+    if (FileObject != NULL) ObDereferenceObject(FileObject);
+
+    return Info != NULL ? Info->CreationStatus : STATUS_SUCCESS;
 }
 
 FORCEINLINE

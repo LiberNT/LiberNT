@@ -35,6 +35,7 @@
 
 #include "rpc.h"
 #include "rpcndr.h"
+#include "rpcasync.h"
 
 #include "wine/debug.h"
 
@@ -2009,6 +2010,67 @@ RPC_STATUS WINAPI RpcBindingSetOption(RPC_BINDING_HANDLE BindingHandle, ULONG Op
         break;
     }
     return RPC_S_OK;
+}
+
+/* RPC_CALL_ATTRIBUTES_V2_A and _W have identical layout for the
+ * scalar attributes returned here. Principal-name queries are separate. */
+static RPC_STATUS inquire_local_call_attributes(RPC_BINDING_HANDLE handle, void *buffer)
+{
+    RPC_CALL_ATTRIBUTES_V2_W attrs;
+    RpcBinding *current;
+    RpcConnection *conn;
+    RPC_STATUS status;
+    ULONG pid;
+    UINT version;
+
+    if (!buffer) return RPC_S_INVALID_ARG;
+    memcpy(&version, buffer, sizeof(version));
+    if (version != 2) return RPC_S_INVALID_ARG;
+
+    C_ASSERT(sizeof(RPC_CALL_ATTRIBUTES_V2_A) == sizeof(RPC_CALL_ATTRIBUTES_V2_W));
+    memcpy(&attrs, buffer, sizeof(attrs));
+    if (attrs.Flags & ~(RPC_QUERY_CLIENT_PID | RPC_QUERY_IS_CLIENT_LOCAL))
+        return RPC_S_CANNOT_SUPPORT;
+
+    current = RPCRT4_GetThreadCurrentCallHandle();
+    if (!current) return RPC_S_NO_CALL_ACTIVE;
+    if (handle && handle != current) return RPC_S_INVALID_BINDING;
+    conn = current->FromConn;
+    if (!conn || strcmp(conn->ops->name, "ncalrpc"))
+        return RPC_S_CANNOT_SUPPORT;
+
+    if (attrs.Flags & RPC_QUERY_CLIENT_PID)
+    {
+        status = I_RpcBindingInqLocalClientPID(current, &pid);
+        if (status != RPC_S_OK) return status;
+        attrs.ClientPID = ULongToHandle(pid);
+    }
+    if (attrs.Flags & RPC_QUERY_IS_CLIENT_LOCAL)
+        attrs.IsClientLocal = rcclLocal;
+
+    status = RpcBindingInqAuthClientW(current, NULL, NULL, &attrs.AuthenticationLevel,
+                                     &attrs.AuthenticationService, NULL);
+    if (status != RPC_S_OK) return status;
+
+    attrs.NullSession = FALSE;
+    attrs.KernelModeCaller = FALSE;
+    attrs.ProtocolSequence = RPC_PROTSEQ_LRPC;
+    attrs.CallStatus = 0;
+    attrs.CallType = rctNormal;
+    attrs.OpNum = RPCRT4_GetThreadCurrentCallOperation();
+    attrs.InterfaceUuid = conn->ActiveInterface.SyntaxGUID;
+    memcpy(buffer, &attrs, sizeof(attrs));
+    return RPC_S_OK;
+}
+
+RPC_STATUS WINAPI RpcServerInqCallAttributesA(RPC_BINDING_HANDLE binding, void *attrs)
+{
+    return inquire_local_call_attributes(binding, attrs);
+}
+
+RPC_STATUS WINAPI RpcServerInqCallAttributesW(RPC_BINDING_HANDLE binding, void *attrs)
+{
+    return inquire_local_call_attributes(binding, attrs);
 }
 
 /***********************************************************************

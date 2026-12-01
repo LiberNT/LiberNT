@@ -2156,3 +2156,4 @@
 @ cdecl -arch=arm64 ChpeVsnwscanf_s(wstr long wstr ptr)
 @ stdcall -arch=arm64 ChpeVDbgPrintReturnControlC(str ptr)
 @ stdcall -version=0x602+ -ret64 RtlGetSystemTimePrecise()
+@ stdcall -arch=x86_64 CsrClientCallServerWithHandles(ptr ptr long long ptr ptr)

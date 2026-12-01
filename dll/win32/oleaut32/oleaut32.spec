@@ -417,3 +417,13 @@
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
+
+# Dual-syntax MIDL proxies resolve both user-marshalling tables at load time.
+@ stdcall -arch=x86_64 BSTR_UserSize64(ptr long ptr)
+@ stdcall -arch=x86_64 BSTR_UserMarshal64(ptr ptr ptr)
+@ stdcall -arch=x86_64 BSTR_UserUnmarshal64(ptr ptr ptr)
+@ stdcall -arch=x86_64 BSTR_UserFree64(ptr ptr)
+@ stdcall -arch=x86_64 LPSAFEARRAY_UserSize64(ptr long ptr)
+@ stdcall -arch=x86_64 LPSAFEARRAY_UserMarshal64(ptr ptr ptr)
+@ stdcall -arch=x86_64 LPSAFEARRAY_UserUnmarshal64(ptr ptr ptr)
+@ stdcall -arch=x86_64 LPSAFEARRAY_UserFree64(ptr ptr)

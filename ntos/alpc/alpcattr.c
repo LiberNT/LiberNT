@@ -788,7 +788,8 @@ AlpcpExposeReceiveAttributes(
     _In_ PKALPC_MESSAGE Message,
     _In_opt_ PALPC_MESSAGE_ATTRIBUTES Attributes,
     _Inout_opt_ PALPC_MESSAGE_ATTRIBUTES UserAttributes,
-    _In_ KPROCESSOR_MODE PreviousMode)
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_opt_ PHANDLE ConnectionSectionHandle)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Wanted, Exposed = 0;
@@ -804,6 +805,7 @@ AlpcpExposeReceiveAttributes(
     ULONG HandleIndex;
     SIZE_T ViewSize;
 
+    if (ConnectionSectionHandle) *ConnectionSectionHandle = NULL;
     if (!Attributes) return STATUS_SUCCESS;
     Wanted = Attributes->AllocatedAttributes;
 
@@ -884,10 +886,35 @@ AlpcpExposeReceiveAttributes(
                     return STATUS_OBJECT_TYPE_MISMATCH;
                 }
             }
-            HandleAttr->Flags = ALPC_HANDLEFLG_INDIRECT;
-            HandleAttr->HandleAttrArray = NULL;
-            HandleAttr->HandleCount = HandleData->Count;
-            HandleAttr->DesiredAccess = 0;
+            /*
+             * A connection reply is freed before its receiver can query a
+             * message ID. Deliver its read-only section while it is live.
+             */
+            if (ConnectionSectionHandle &&
+                HandleData->Count == 1 &&
+                HandleData->Entries[0].ObjectType == ALPC_PORFLG_OBJECT_TYPE_SECTION &&
+                HandleData->Entries[0].DesiredAccess == SECTION_MAP_READ &&
+                HandleData->Entries[0].Flags == 0)
+            {
+                Status = ObOpenObjectByPointer(HandleData->Entries[0].Object,
+                                               0, NULL, SECTION_MAP_READ,
+                                               MmSectionObjectType, KernelMode,
+                                               ConnectionSectionHandle);
+                if (!NT_SUCCESS(Status))
+                    return Status;
+
+                HandleAttr->Flags = 0;
+                HandleAttr->Handle = *ConnectionSectionHandle;
+                HandleAttr->ObjectType = ALPC_PORFLG_OBJECT_TYPE_SECTION;
+                HandleAttr->DesiredAccess = SECTION_MAP_READ;
+            }
+            else
+            {
+                HandleAttr->Flags = ALPC_HANDLEFLG_INDIRECT;
+                HandleAttr->HandleAttrArray = NULL;
+                HandleAttr->HandleCount = HandleData->Count;
+                HandleAttr->DesiredAccess = 0;
+            }
             Exposed |= ALPC_MESSAGE_HANDLE_ATTRIBUTE;
         }
     }

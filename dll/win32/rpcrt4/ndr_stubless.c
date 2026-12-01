@@ -1368,13 +1368,17 @@ static LONG_PTR *stub_do_args(MIDL_STUB_MESSAGE *pStubMsg,
  * NOTES
  *  Used by stubless MIDL-generated code.
  */
-LONG WINAPI NdrStubCall2(
+static const RPC_SYNTAX_IDENTIFIER ndr_syntax_id =
+    {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}};
+
+static LONG ndr_stub_call(
     struct IRpcStubBuffer * pThis,
     struct IRpcChannelBuffer * pChannel,
     PRPC_MESSAGE pRpcMsg,
-    DWORD * pdwStubPhase)
+    DWORD * pdwStubPhase, BOOL select_syntax)
 {
     const MIDL_SERVER_INFO *pServerInfo;
+    MIDL_STUB_DESC syntax_stub_desc;
     const MIDL_STUB_DESC *pStubDesc;
     PFORMAT_STRING pFormat;
     MIDL_STUB_MESSAGE stubMsg;
@@ -1407,7 +1411,36 @@ LONG WINAPI NdrStubCall2(
         pServerInfo = ((RPC_SERVER_INTERFACE *)pRpcMsg->RpcInterfaceInformation)->InterpreterInfo;
 
     pStubDesc = pServerInfo->pStubDesc;
-    pFormat = pServerInfo->ProcString + pServerInfo->FmtStringOffset[pRpcMsg->ProcNum];
+    if (select_syntax)
+    {
+        const MIDL_SYNTAX_INFO *syntax = NULL;
+        ULONG_PTR i;
+
+        if (pRpcMsg->TransferSyntax &&
+            memcmp(pRpcMsg->TransferSyntax, &ndr_syntax_id, sizeof(ndr_syntax_id)))
+            RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+
+        for (i = 0; pServerInfo->pSyntaxInfo && i < pServerInfo->nCount; ++i)
+        {
+            const MIDL_SYNTAX_INFO *candidate = &pServerInfo->pSyntaxInfo[i];
+            if (!memcmp(&candidate->TransferSyntax, &ndr_syntax_id, sizeof(ndr_syntax_id)))
+            {
+                syntax = candidate;
+                break;
+            }
+        }
+        if (!syntax || !syntax->ProcString || !syntax->FmtStringOffset)
+            RpcRaiseException(RPC_S_UNSUPPORTED_TRANS_SYN);
+        syntax_stub_desc = *pStubDesc;
+        if (syntax->TypeString)
+            syntax_stub_desc.pFormatTypes = syntax->TypeString;
+        if (syntax->aUserMarshalQuadruple)
+            syntax_stub_desc.aUserMarshalQuadruple = syntax->aUserMarshalQuadruple;
+        pStubDesc = &syntax_stub_desc;
+        pFormat = syntax->ProcString + syntax->FmtStringOffset[pRpcMsg->ProcNum];
+    }
+    else
+        pFormat = pServerInfo->ProcString + pServerInfo->FmtStringOffset[pRpcMsg->ProcNum];
     pProcHeader = (const NDR_PROC_HEADER *)&pFormat[0];
 
     if (pProcHeader->Oi_flags & Oi_OBJECT_PROC)
@@ -1627,6 +1660,18 @@ LONG WINAPI NdrStubCall2(
     free(args);
 
     return S_OK;
+}
+
+LONG WINAPI NdrStubCall2(struct IRpcStubBuffer *stub, struct IRpcChannelBuffer *channel,
+                         PRPC_MESSAGE message, DWORD *phase)
+{
+    return ndr_stub_call(stub, channel, message, phase, FALSE);
+}
+
+LONG WINAPI NdrStubCall3(void *stub, void *channel,
+                         PRPC_MESSAGE message, DWORD *phase)
+{
+    return ndr_stub_call(stub, channel, message, phase, TRUE);
 }
 
 /***********************************************************************
@@ -2367,9 +2412,6 @@ RPC_STATUS NdrpCompleteAsyncServerCall(RPC_ASYNC_STATE *pAsync, void *Reply)
 
     return S_OK;
 }
-
-static const RPC_SYNTAX_IDENTIFIER ndr_syntax_id =
-    {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}};
 
 LONG_PTR CDECL ndr64_client_call( MIDL_STUBLESS_PROXY_INFO *info,
         ULONG proc, void *retval, void **stack_top )
