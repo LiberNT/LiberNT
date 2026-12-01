@@ -632,6 +632,15 @@ RemoteConsoleThread(
             bCarriesClient = FALSE;
             while (ReadRemoteMessage(Pipe, &Message))
             {
+                if (Message.Code == REMOTE_CONSOLE_END)
+                {
+                    Message.Status = Session->LogonState == STATE_LOGGED_OFF ? ERROR_SUCCESS : ERROR_INVALID_STATE;
+                    if (!WriteRemoteMessage(Pipe, &Message))
+                        break;
+                    if (Message.Status == ERROR_SUCCESS)
+                        PostMessageW(Session->SASWindow, WLX_WM_REMOTE_END, 0, 0);
+                    continue;
+                }
                 if (Message.Code == REMOTE_CONSOLE_ASK)
                 {
                     Message.Status = AskToLeave(Session, &Message);

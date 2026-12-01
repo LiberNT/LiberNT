@@ -422,3 +422,133 @@ START_TEST(RemoteContention)
     NetUserDel(NULL, L"" CONTENDER);
     RdpTestEnd(&Setup);
 }
+
+typedef BOOL (WINAPI *DISCONNECT_SESSION)(HANDLE, DWORD, BOOL);
+typedef BOOL (WINAPI *CONNECT_SESSION)(ULONG, ULONG, PWSTR, BOOL);
+
+static VOID
+TraceSessions(PCSTR When)
+{
+    PWTS_SESSION_INFOW Sessions;
+    DWORD Count, Index;
+
+    if (!EnumerateSessions(WTS_CURRENT_SERVER_HANDLE, 0, 1, &Sessions, &Count))
+    {
+        trace("%s: WTSEnumerateSessionsW failed: %lu\n", When, GetLastError());
+        return;
+    }
+    for (Index = 0; Index < Count; Index++)
+        trace("%s: session %lu '%ls' state %u\n", When, Sessions[Index].SessionId, Sessions[Index].pWinStationName,
+              Sessions[Index].State);
+    FreeMemory(Sessions);
+}
+
+static BOOL
+FindListener(DWORD *Session, PWSTR Name, DWORD Count)
+{
+    PWTS_SESSION_INFOW Sessions;
+    DWORD Found, Index;
+
+    if (!EnumerateSessions(WTS_CURRENT_SERVER_HANDLE, 0, 1, &Sessions, &Found))
+        return FALSE;
+    for (Index = 0; Index < Found; Index++)
+    {
+        if (Sessions[Index].State == WTSListen && !_wcsicmp(Sessions[Index].pWinStationName, L"RDP-Tcp"))
+        {
+            *Session = Sessions[Index].SessionId;
+            lstrcpynW(Name, Sessions[Index].pWinStationName, Count);
+            FreeMemory(Sessions);
+            return TRUE;
+        }
+    }
+    FreeMemory(Sessions);
+    return FALSE;
+}
+
+/* The session of the console user is disconnected from its client and connected to the console through wtsapi32 */
+START_TEST(SessionControl)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Client;
+    DISCONNECT_SESSION DisconnectSession;
+    CONNECT_SESSION ConnectSession;
+    char Password[128], User[128];
+    WCHAR Name[128], Station[64], WidePassword[128];
+    DWORD Console, NewConsole, Listener, Wait;
+    BOOL Done;
+
+    if (!GetEnvironmentVariableA("RDPTEST_CONSOLE_PASSWORD", Password, sizeof(Password)))
+    {
+        skip("RDPTEST_CONSOLE_PASSWORD does not give the password of the console user\n");
+        return;
+    }
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    DisconnectSession = (DISCONNECT_SESSION)(void *)GetProcAddress(GetModuleHandleW(L"wtsapi32.dll"),
+                                                                    "WTSDisconnectSession");
+    ConnectSession = (CONNECT_SESSION)(void *)GetProcAddress(GetModuleHandleW(L"wtsapi32.dll"), "WTSConnectSessionW");
+    Console = ActiveConsole();
+    if (!DisconnectSession || !ConnectSession || Console == MAXDWORD ||
+        !QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) || !Name[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    WideCharToMultiByte(CP_ACP, 0, Name, -1, User, sizeof(User), NULL, NULL);
+    MultiByteToWideChar(CP_ACP, 0, Password, -1, WidePassword, ARRAYSIZE(WidePassword));
+    if (!RdpTestStart(&Setup))
+        return;
+
+    TraceSessions("at the console");
+    ok(FindListener(&Listener, Station, ARRAYSIZE(Station)), "no RDP-Tcp listener is listed\n");
+    trace("listener %lu '%ls'\n", Listener, Station);
+
+    RdpClientStartAs(&Client, User, Password);
+    ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", User, Client.Error);
+    if (Client.Alive)
+    {
+        for (Wait = 0; Wait < 300 && (!ConsoleMoved(Console) || QueryNumber(Console, WTSConnectState) != WTSActive);
+             Wait++)
+            Sleep(100);
+        NewConsole = ActiveConsole();
+        TraceSessions("connected");
+        ok(QueryNumber(NewConsole, WTSConnectState) == WTSConnected, "the console session %lu is in state %lu\n",
+           NewConsole, QueryNumber(NewConsole, WTSConnectState));
+
+        SetLastError(0xdeadbeef);
+        Done = DisconnectSession(WTS_CURRENT_SERVER_HANDLE, Console, TRUE);
+        ok(Done, "WTSDisconnectSession(%lu) failed: %lu\n", Console, GetLastError());
+        for (Wait = 0; Wait < 100 && !Client.Disconnected; Wait++)
+            Sleep(100);
+        ok(Client.Disconnected, "the client of session %lu stayed connected\n", Console);
+        ok(Client.ErrorInfo == ERRINFO_LOGOFF_BY_USER, "the client ended with error info 0x%x\n", Client.ErrorInfo);
+        for (Wait = 0; Wait < 100 && QueryNumber(Console, WTSConnectState) != WTSDisconnected; Wait++)
+            Sleep(100);
+        ok(QueryNumber(Console, WTSConnectState) == WTSDisconnected, "session %lu is in state %lu\n", Console,
+           QueryNumber(Console, WTSConnectState));
+        QueryString(Console, WTSWinStationName, Station, ARRAYSIZE(Station));
+        ok(!Station[0], "the disconnected session %lu is on station '%ls'\n", Console, Station);
+        TraceSessions("disconnected");
+
+        SetLastError(0xdeadbeef);
+        Done = ConnectSession(Console, NewConsole, WidePassword, TRUE);
+        ok(Done, "WTSConnectSessionW(%lu, %lu) failed: %lu\n", Console, NewConsole, GetLastError());
+        for (Wait = 0; Wait < 300 && ActiveConsole() != Console; Wait++)
+            Sleep(100);
+        ok(ActiveConsole() == Console, "the console is session %lu, not %lu\n", ActiveConsole(), Console);
+        ok(QueryNumber(Console, WTSConnectState) == WTSActive, "session %lu is in state %lu\n", Console,
+           QueryNumber(Console, WTSConnectState));
+        QueryString(Console, WTSWinStationName, Station, ARRAYSIZE(Station));
+        ok(!_wcsicmp(Station, L"Console"), "session %lu is on station '%ls'\n", Console, Station);
+        for (Wait = 0; Wait < 300 && QueryNumber(NewConsole, WTSConnectState) != MAXDWORD; Wait++)
+            Sleep(100);
+        ok(QueryNumber(NewConsole, WTSConnectState) == MAXDWORD, "the old console session %lu is in state %lu\n",
+           NewConsole, QueryNumber(NewConsole, WTSConnectState));
+        TraceSessions("connected to the console");
+    }
+    RdpClientStop(&Client);
+    RdpTestEnd(&Setup);
+}

@@ -2181,6 +2181,12 @@ SASWindowProc(
         {
             return HandleRemoteConsoleMessage(Session, (struct _REMOTE_CONSOLE_MESSAGE *)lParam);
         }
+        case WLX_WM_REMOTE_END:
+        {
+            if (Session->LogonState == STATE_LOGGED_OFF)
+                EndConsoleSession();
+            return TRUE;
+        }
         case WLX_WM_REMOTE_CONTENTION:
         {
             ResolveRemoteContention(Session);

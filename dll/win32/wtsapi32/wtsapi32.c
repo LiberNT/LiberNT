@@ -35,6 +35,7 @@
 #ifdef __REACTOS__
 #include <ntsecapi.h>
 #include "winreg.h"
+#include "winsvc.h"
 #include <remoteconsole.h>
 #endif
 #include "wine/debug.h"
@@ -62,6 +63,78 @@ BOOL WINAPI WTSConnectSessionA(ULONG LogonId, ULONG TargetLogonId, PSTR pPasswor
 /************************************************************
  *                WTSConnectSessionW  (WTSAPI32.@)
  */
+#ifdef __REACTOS__
+/* The RDP server, which runs in session 0, decides from the caller's identity */
+static BOOL wts_session_control(SESSION_CONTROL_MESSAGE *message)
+{
+    DWORD bytes, mode = PIPE_READMODE_MESSAGE;
+    ULONG server_session = MAXDWORD;
+    HANDLE pipe;
+    BOOL done;
+
+    pipe = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_CONTROL_PIPE, 60000))
+        pipe = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+    if (pipe == INVALID_HANDLE_VALUE)
+    {
+        SecureZeroMemory(message->Password, sizeof(message->Password));
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    done = GetNamedPipeServerSessionId(pipe, &server_session) && server_session == 0 &&
+           SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
+           WriteFile(pipe, message, sizeof(*message), &bytes, NULL) &&
+           ReadFile(pipe, message, sizeof(*message), &bytes, NULL) && bytes == sizeof(*message);
+    CloseHandle(pipe);
+    SecureZeroMemory(message->Password, sizeof(message->Password));
+    if (!done)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    if (message->Status != ERROR_SUCCESS)
+    {
+        SetLastError(message->Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL WINAPI WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPassword, BOOL bWait)
+{
+    SESSION_CONTROL_MESSAGE message = { SESSION_CONTROL_CONNECT };
+
+    TRACE("%ld %ld %d\n", LogonId, TargetLogonId, bWait);
+    message.Session = LogonId;
+    message.Target = TargetLogonId;
+    if (TargetLogonId == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &message.Target))
+        return FALSE;
+    if (pPassword)
+        lstrcpynW(message.Password, pPassword, ARRAY_SIZE(message.Password));
+    return wts_session_control(&message);
+}
+
+/************************************************************
+ *                WTSDisconnectSession  (WTSAPI32.@)
+ */
+BOOL WINAPI WTSDisconnectSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
+{
+    SESSION_CONTROL_MESSAGE message = { SESSION_CONTROL_DISCONNECT };
+
+    TRACE("%p 0x%08lx %d\n", hServer, SessionId, bWait);
+    if (hServer != WTS_CURRENT_SERVER_HANDLE)
+    {
+        SetLastError(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    message.Session = SessionId;
+    if (SessionId == WTS_CURRENT_SESSION && !ProcessIdToSessionId(GetCurrentProcessId(), &message.Session))
+        return FALSE;
+    return wts_session_control(&message);
+}
+#else
 BOOL WINAPI WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPassword, BOOL bWait)
 {
    FIXME("Stub %ld %ld (%s) %d\n", LogonId, TargetLogonId, debugstr_w(pPassword), bWait);
@@ -76,6 +149,7 @@ BOOL WINAPI WTSDisconnectSession(HANDLE hServer, DWORD SessionId, BOOL bWait)
     FIXME("Stub %p 0x%08lx %d\n", hServer, SessionId, bWait);
     return TRUE;
 }
+#endif
 
 /************************************************************
  *                WTSEnableChildSessions  (WTSAPI32.@)
@@ -657,10 +731,36 @@ static void wts_session_station(DWORD session_id, WCHAR *station, DWORD count)
         lstrcpynW(station, L"", count);
 }
 
+#define WTS_RDP_LISTENER_ID 65536
+
+/* The Remote Desktop listener is listed while the RDP server takes connections */
+static BOOL wts_rdp_listening(void)
+{
+    SERVICE_STATUS status = { 0 };
+    SC_HANDLE manager, service;
+    DWORD deny = 1, size = sizeof(deny);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server", L"fDenyTSConnections",
+                     RRF_RT_REG_DWORD, NULL, &deny, &size) || deny)
+        return FALSE;
+    manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!manager)
+        return FALSE;
+    service = OpenServiceW(manager, L"LiberNTRDPServer", SERVICE_QUERY_STATUS);
+    if (service)
+    {
+        QueryServiceStatus(service, &status);
+        CloseServiceHandle(service);
+    }
+    CloseServiceHandle(manager);
+    return status.dwCurrentState == SERVICE_RUNNING;
+}
+
 BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
         PWTS_SESSION_INFOW *session_info, DWORD *count)
 {
     ULONG sessions[64], session_count = 0, i;
+    BOOL listening;
     WTS_SESSION_USER user;
     WTS_SESSION_INFOW *info;
     WCHAR *name;
@@ -671,14 +771,15 @@ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
 
     if (!wts_get_session_ids(sessions, ARRAY_SIZE(sessions), &session_count))
         return FALSE;
+    listening = wts_rdp_listening();
 
-    if (!(info = malloc(session_count * (sizeof(*info) + (WINSTATIONNAME_LENGTH + 1) * sizeof(WCHAR)))))
+    if (!(info = malloc((session_count + listening) * (sizeof(*info) + (WINSTATIONNAME_LENGTH + 1) * sizeof(WCHAR)))))
     {
         SetLastError(ERROR_OUTOFMEMORY);
         return FALSE;
     }
 
-    name = (WCHAR *)(info + session_count);
+    name = (WCHAR *)(info + session_count + listening);
     for (i = 0; i < session_count; ++i)
     {
         info[i].SessionId = sessions[i];
@@ -687,9 +788,16 @@ BOOL WINAPI WTSEnumerateSessionsW(HANDLE server, DWORD reserved, DWORD version,
         wts_session_station(sessions[i], name, WINSTATIONNAME_LENGTH + 1);
         name += WINSTATIONNAME_LENGTH + 1;
     }
+    if (listening)
+    {
+        info[i].SessionId = WTS_RDP_LISTENER_ID;
+        info[i].State = WTSListen;
+        info[i].pWinStationName = name;
+        lstrcpynW(name, L"RDP-Tcp", WINSTATIONNAME_LENGTH + 1);
+    }
 
     *session_info = info;
-    *count = session_count;
+    *count = session_count + listening;
     return TRUE;
 }
 #else
