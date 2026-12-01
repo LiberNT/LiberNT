@@ -35,6 +35,7 @@ extern void func_wcsncat(void);
 extern void func_expm1(void);
 extern void func_iswprint(void);
 extern void func_ceil(void);
+extern void func_strstr(void);
 extern void func_iswupper(void);
 extern void func_nearbyint(void);
 extern void func_iswalpha(void);
@@ -186,6 +187,7 @@ const struct test winetest_testlist[] =
     { "expm1", func_expm1 },
     { "iswprint", func_iswprint },
     { "ceil", func_ceil },
+    { "strstr", func_strstr },
     { "iswupper", func_iswupper },
     { "nearbyint", func_nearbyint },
     { "iswalpha", func_iswalpha },

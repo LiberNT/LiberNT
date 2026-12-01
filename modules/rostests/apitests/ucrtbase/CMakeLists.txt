@@ -48,6 +48,7 @@ list(APPEND SOURCE
     expm1.c
     iswprint.c
     ../crt/ceil.c
+    strstr.c
     iswupper.c
     nearbyint.c
     iswalpha.c
