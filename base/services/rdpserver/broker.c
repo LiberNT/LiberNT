@@ -47,14 +47,15 @@ struct AGENT
     volatile LONG NoticeData;
     volatile LONG DropInfo;
     volatile LONG Ending;
+    volatile LONG Busy;
 };
 
 static BROKER_LOG Log;
 static BROKER_START_AGENT StartAgent;
 static BROKER_ALLOWED Allowed;
 static BROKER_ACCEPTED Accepted;
-static HANDLE BrokerThread, SessionManagerThread, BrokerStopEvent;
-static CRITICAL_SECTION TableLock;
+static HANDLE BrokerThread, SessionManagerThread, SessionControlThread, BrokerStopEvent;
+static CRITICAL_SECTION TableLock, StartLock;
 static AGENT *Console;
 static DWORD ConsoleSession;
 static AGENT *Agents[MAX_AGENTS];
@@ -198,13 +199,16 @@ static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user)
     ULONG session = 0;
     DWORD i, wait;
     BOOL created;
+    EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !slot; ++i)
         if (!Agents[i]) slot = &Agents[i];
+    LeaveCriticalSection(&TableLock);
     if (!slot)
     {
         Log("No room for another session");
         return NULL;
     }
+    slot = NULL;
     agent = NewAgent(0, FALSE);
     if (!agent)
     {
@@ -270,7 +274,20 @@ static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user)
     }
     CopySid(sizeof(agent->Sid), agent->Sid, (PSID)sid);
     lstrcpynW(agent->User, user, ARRAYSIZE(agent->User));
-    *slot = agent;
+    EnterCriticalSection(&TableLock);
+    for (i = 0; i < MAX_AGENTS && !slot; ++i)
+        if (!Agents[i]) slot = &Agents[i];
+    if (slot)
+    {
+        *slot = agent;
+        InterlockedIncrement(&agent->References);
+    }
+    LeaveCriticalSection(&TableLock);
+    if (!slot)
+    {
+        Log("No room for session %lu: 0x%08lx", session, StopSession(session));
+        goto failed;
+    }
     Log("Session %lu started for %ls on %ls", session, user, agent->DisplayInstance);
     return agent;
 failed:
@@ -285,18 +302,23 @@ static BOOL SessionBelongsTo(AGENT *agent, const BYTE *sid)
     return EqualSid(agent->Sid, (PSID)sid);
 }
 
-static AGENT *FindSession(const BYTE *sid, const WCHAR *user)
+static AGENT *FindSession(const BYTE *sid)
 {
     BYTE consoleUser[SECURITY_MAX_SID_SIZE];
+    AGENT *agent = NULL;
     DWORD i;
-    for (i = 0; i < MAX_AGENTS; ++i)
-        if (Agents[i] && !Agents[i]->Ending && SessionBelongsTo(Agents[i], sid)) return Agents[i];
-    if (ConsoleSession != 0 && SessionUserSid(ConsoleSession, consoleUser) && EqualSid(consoleUser, (PSID)sid))
+    EnterCriticalSection(&TableLock);
+    for (i = 0; i < MAX_AGENTS && !agent; ++i)
+        if (Agents[i] && !Agents[i]->Ending && SessionBelongsTo(Agents[i], sid)) agent = Agents[i];
+    if (!agent && ConsoleSession != 0 && SessionUserSid(ConsoleSession, consoleUser) &&
+        EqualSid(consoleUser, (PSID)sid))
     {
         if (!Console) Console = NewAgent(ConsoleSession, TRUE);
-        return Console;
+        agent = Console;
     }
-    return StartNewSession(sid, user);
+    if (agent) InterlockedIncrement(&agent->References);
+    LeaveCriticalSection(&TableLock);
+    return agent;
 }
 
 /* Any user can make a pipe, so the name of each agent's pipe cannot be guessed */
@@ -351,10 +373,14 @@ AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
 {
     AGENT *agent;
     BOOL running;
-    EnterCriticalSection(&TableLock);
-    agent = FindSession(sid, user);
-    if (agent) InterlockedIncrement(&agent->References);
-    LeaveCriticalSection(&TableLock);
+    agent = FindSession(sid);
+    if (!agent)
+    {
+        EnterCriticalSection(&StartLock);
+        agent = FindSession(sid);
+        if (!agent) agent = StartNewSession(sid, user);
+        LeaveCriticalSection(&StartLock);
+    }
     if (!agent) return NULL;
     EnterCriticalSection(&agent->Lock);
     ++agent->Connections;
@@ -415,6 +441,11 @@ BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data)
     *type = (UINT32)InterlockedExchange(&agent->NoticeType, 0);
     *data = (UINT32)InterlockedCompareExchange(&agent->NoticeData, 0, 0);
     return *type != 0;
+}
+
+BOOL AgentBusy(AGENT *agent)
+{
+    return InterlockedCompareExchange(&agent->Busy, 0, 0) != 0;
 }
 
 UINT32 AgentDropInfo(AGENT *agent)
@@ -694,6 +725,7 @@ static void RemoteSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         caller = CallerAgent(message->Session);
         if (caller)
         {
+            InterlockedExchange(&caller->Busy, TRUE);
             SetNotice(caller, message->Notice, message->NoticeData);
             ReleaseAgent(caller);
         }
@@ -735,6 +767,11 @@ static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         }
         ReleaseAgent(agent);
     }
+    if ((caller = CallerAgent(message->Session)) != NULL)
+    {
+        InterlockedExchange(&caller->Busy, FALSE);
+        ReleaseAgent(caller);
+    }
     WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
 }
 
@@ -746,6 +783,7 @@ static void DropClient(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     if (agent)
     {
         if (message->Flags & SESSION_MANAGER_SESSION_ENDS) InterlockedExchange(&agent->Ending, TRUE);
+        InterlockedExchange(&agent->Busy, FALSE);
         if (message->Notice) SetNotice(agent, message->Notice, message->NoticeData);
         TakeOver(agent, message->Status);
         WaitForClientsToLeave(agent);
@@ -789,6 +827,164 @@ static DWORD WINAPI SessionManagerMain(void *unused)
             else if (message.Code == SESSION_MANAGER_REMOTE_SIGNIN) RemoteSignIn(pipe, &message);
             else DropClient(pipe, &message);
         }
+        DisconnectNamedPipe(pipe);
+    }
+    CloseHandle(pipe);
+    return 0;
+}
+
+static BOOL CallerIdentity(HANDLE pipe, BYTE *sid, BOOL *admin, DWORD *session)
+{
+    BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE], administrators[SECURITY_MAX_SID_SIZE];
+    DWORD client = 0, length, size = sizeof(administrators);
+    HANDLE token;
+    BOOL known;
+    if (!GetNamedPipeClientProcessId(pipe, &client) || !ProcessIdToSessionId(client, session) ||
+        !ImpersonateNamedPipeClient(pipe))
+        return FALSE;
+    known = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token);
+    RevertToSelf();
+    if (!known) return FALSE;
+    known = GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &length) &&
+            CopySid(SECURITY_MAX_SID_SIZE, sid, ((TOKEN_USER *)buffer)->User.Sid) &&
+            CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, administrators, &size) &&
+            CheckTokenMembership(token, administrators, admin);
+    CloseHandle(token);
+    return known;
+}
+
+static BOOL PasswordOf(const BYTE *sid, const WCHAR *password)
+{
+    WCHAR domain[256], name[257];
+    HANDLE token;
+    if (!AccountName(sid, domain, ARRAYSIZE(domain), name, ARRAYSIZE(name)) ||
+        !LogonUserW(name, domain, password, LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT, &token))
+        return FALSE;
+    CloseHandle(token);
+    return TRUE;
+}
+
+static LONG ClientsOf(AGENT *agent)
+{
+    LONG connections;
+    EnterCriticalSection(&agent->Lock);
+    connections = agent->Connections;
+    LeaveCriticalSection(&agent->Lock);
+    return connections;
+}
+
+/* WTSDisconnectSession: the client of the session goes, or the console user leaves the console */
+static DWORD DisconnectSessionOf(DWORD session)
+{
+    REMOTE_CONSOLE_MESSAGE leave = {REMOTE_CONSOLE_LEAVE};
+    BYTE user[SECURITY_MAX_SID_SIZE];
+    AGENT *agent;
+    HANDLE winlogon;
+    DWORD status = ERROR_SUCCESS;
+    BrokerSetConsoleSession(WTSGetActiveConsoleSessionId());
+    agent = CallerAgent(session);
+    winlogon = agent ? NULL : OpenWinlogon(session);
+    if (!agent && !winlogon)
+        status = ERROR_FILE_NOT_FOUND;
+    else if (agent && ClientsOf(agent))
+    {
+        TakeOver(agent, AGENT_DROP_LOGOFF);
+        WaitForClientsToLeave(agent);
+    }
+    else if (session == WTSGetActiveConsoleSessionId() && SessionUserSid(session, user))
+    {
+        EnterCriticalSection(&TableLock);
+        if (!Console && ConsoleSession == session) Console = NewAgent(ConsoleSession, TRUE);
+        LeaveCriticalSection(&TableLock);
+        status = CallWinlogon(session, &leave);
+    }
+    if (winlogon) CloseHandle(winlogon);
+    if (agent) ReleaseAgent(agent);
+    Log("Session %lu disconnected through wtsapi32: %lu", session, status);
+    return status;
+}
+
+/* WTSConnectSession to the console: the console session nobody signed in to gives the console to the session */
+static DWORD ConnectSessionTo(DWORD session, DWORD target)
+{
+    REMOTE_CONSOLE_MESSAGE end = {REMOTE_CONSOLE_END};
+    BYTE user[SECURITY_MAX_SID_SIZE];
+    HANDLE winlogon;
+    AGENT *agent;
+    NTSTATUS status;
+    if (session == target || target != WTSGetActiveConsoleSessionId())
+        return ERROR_NOT_SUPPORTED;
+    /* TODO: ask a user signed in at the console to make way, as a console sign-in does */
+    if (SessionUserSid(target, user))
+        return ERROR_ACCESS_DENIED;
+    agent = CallerAgent(session);
+    if (agent && ClientsOf(agent))
+    {
+        TakeOver(agent, AGENT_DROP_SUPERSEDED);
+        WaitForClientsToLeave(agent);
+    }
+    if (agent) ReleaseAgent(agent);
+    winlogon = OpenWinlogon(target);
+    CallWinlogon(target, &end);
+    if (winlogon)
+    {
+        WaitForSingleObject(winlogon, 15000);
+        CloseHandle(winlogon);
+    }
+    status = StopSession(target);
+    Log("Console session %lu ended for session %lu: 0x%08lx", target, session, status);
+    return AttachSession(session);
+}
+
+static void SessionControl(HANDLE pipe, SESSION_CONTROL_MESSAGE *message)
+{
+    BYTE caller[SECURITY_MAX_SID_SIZE], owner[SECURITY_MAX_SID_SIZE];
+    DWORD session = 0, bytes;
+    BOOL admin = FALSE;
+    message->Password[ARRAYSIZE(message->Password) - 1] = 0;
+    if (!CallerIdentity(pipe, caller, &admin, &session))
+        message->Status = ERROR_ACCESS_DENIED;
+    else if (message->Code == SESSION_CONTROL_DISCONNECT)
+        message->Status = session == message->Session || admin ? DisconnectSessionOf(message->Session)
+                                                               : ERROR_ACCESS_DENIED;
+    else if (message->Code == SESSION_CONTROL_CONNECT)
+        message->Status = SessionUserSid(message->Session, owner) &&
+                                  (EqualSid(caller, owner) || (admin && PasswordOf(owner, message->Password)))
+                              ? ConnectSessionTo(message->Session, message->Target)
+                              : ERROR_ACCESS_DENIED;
+    else
+        message->Status = ERROR_INVALID_FUNCTION;
+    SecureZeroMemory(message->Password, sizeof(message->Password));
+    WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
+}
+
+/* Any user may ask; the caller's identity decides what is done */
+static DWORD WINAPI SessionControlMain(void *unused)
+{
+    SECURITY_ATTRIBUTES attributes = {sizeof(attributes), NULL, FALSE};
+    SESSION_CONTROL_MESSAGE message;
+    HANDLE pipe;
+    DWORD bytes;
+    (void)unused;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
+                                                              &attributes.lpSecurityDescriptor, NULL))
+        return GetLastError();
+    pipe = CreateNamedPipeW(SESSION_CONTROL_PIPE, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, sizeof(message),
+                            sizeof(message), 0, &attributes);
+    LocalFree(attributes.lpSecurityDescriptor);
+    if (pipe == INVALID_HANDLE_VALUE)
+    {
+        Log("Cannot create the session control pipe: %lu", GetLastError());
+        return GetLastError();
+    }
+    while (WaitForSingleObject(BrokerStopEvent, 0) == WAIT_TIMEOUT)
+    {
+        if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) break;
+        if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT) break;
+        if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message))
+            SessionControl(pipe, &message);
+        SecureZeroMemory(&message, sizeof(message));
         DisconnectNamedPipe(pipe);
     }
     CloseHandle(pipe);
@@ -876,11 +1072,13 @@ BOOL BrokerStart(BROKER_LOG log, BROKER_START_AGENT start, BROKER_ALLOWED allowe
     Allowed = allowed;
     Accepted = accepted;
     InitializeCriticalSection(&TableLock);
+    InitializeCriticalSection(&StartLock);
     BrokerStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (!BrokerStopEvent) return FALSE;
     BrokerThread = CreateThread(NULL, 0, BrokerMain, NULL, 0, NULL);
     SessionManagerThread = CreateThread(NULL, 0, SessionManagerMain, NULL, 0, NULL);
-    return BrokerThread != NULL && SessionManagerThread != NULL;
+    SessionControlThread = CreateThread(NULL, 0, SessionControlMain, NULL, 0, NULL);
+    return BrokerThread != NULL && SessionManagerThread != NULL && SessionControlThread != NULL;
 }
 
 void BrokerClose(void)
@@ -897,12 +1095,19 @@ void BrokerClose(void)
     WaitForSingleObject(SessionManagerThread, INFINITE);
     CloseHandle(SessionManagerThread);
     SessionManagerThread = NULL;
+    if (!SessionControlThread) return;
+    wake = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    if (wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
+    WaitForSingleObject(SessionControlThread, INFINITE);
+    CloseHandle(SessionControlThread);
+    SessionControlThread = NULL;
 }
 
 void BrokerStop(void)
 {
     DWORD i;
     BrokerClose();
+    EnterCriticalSection(&StartLock);
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS; ++i)
     {
@@ -917,6 +1122,7 @@ void BrokerStop(void)
     if (Console) ReleaseAgent(Console);
     Console = NULL;
     LeaveCriticalSection(&TableLock);
+    LeaveCriticalSection(&StartLock);
 }
 
 static HANDLE OpenWinlogon(DWORD session)

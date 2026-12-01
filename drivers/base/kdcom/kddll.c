@@ -88,6 +88,7 @@ KdReceivePacket(
     KDP_STATUS KdStatus;
     KD_PACKET Packet;
     ULONG Checksum;
+    ULONG PayloadLength;
 
     if (KdpScreenMode)
     {
@@ -223,11 +224,13 @@ KdReceivePacket(
 
         /* Packet smaller than expected or too big? */
         if (Packet.ByteCount < MessageHeader->Length ||
-            Packet.ByteCount > PACKET_MAX_SIZE)
+            Packet.ByteCount > PACKET_MAX_SIZE ||
+            (Packet.ByteCount > MessageHeader->Length &&
+             (!MessageData || !MessageData->Buffer ||
+              Packet.ByteCount - MessageHeader->Length > MessageData->MaximumLength)))
         {
             KDDBGPRINT("KdReceivePacket - too few data (%d) for type %d\n",
                           Packet.ByteCount, MessageHeader->Length);
-            MessageHeader->Length = Packet.ByteCount;
             KdpSendControlPacket(PACKET_TYPE_KD_RESEND, 0);
             continue;
         }
@@ -252,13 +255,15 @@ KdReceivePacket(
                                         MessageHeader->Length);
 
         /* Calculate the length of the message data */
-        *DataLength = Packet.ByteCount - MessageHeader->Length;
+        PayloadLength = Packet.ByteCount - MessageHeader->Length;
+        if (DataLength)
+            *DataLength = PayloadLength;
 
         /* Shall we receive message data? */
         if (MessageData)
         {
             /* Set the length of the message data */
-            MessageData->Length = (USHORT)*DataLength;
+            MessageData->Length = (USHORT)PayloadLength;
 
             /* Do we have data? */
             if (MessageData->Length)

@@ -237,6 +237,7 @@ ClientThread(PVOID Parameter)
           freerdp_settings_set_string(Settings, FreeRDP_Password, Client->Password ? Client->Password : RdpTestPassword()) &&
           freerdp_settings_set_bool(Settings, FreeRDP_IgnoreCertificate, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_NlaSecurity, TRUE) &&
+          freerdp_settings_set_bool(Settings, FreeRDP_ExtSecurity, TRUE) &&
           freerdp_settings_set_bool(Settings, FreeRDP_DeactivateClientDecoding, TRUE);
     if (Set && Client->RoutingUser)
     {

@@ -327,9 +327,13 @@ KdInitSystem(
     }
 
     /* Let the transport claim its hardware before anyone sends a packet */
-    Status = KdDebuggerInitialize0(LoaderBlock);
+    Status = KdpSelectDebugLink(LoaderBlock);
+    if (NT_SUCCESS(Status))
+        Status = KdpDebugLink->Initialize0(LoaderBlock);
     if (!NT_SUCCESS(Status))
     {
+        if (KdpExternalDebugger())
+            HalDisplayString("Kernel debugger transport initialization failed. Check the debug port and settings.\r\n");
         KdPitchDebugger = TRUE;
         KdDebuggerEnabled = FALSE;
         KdDebuggerNotPresent = TRUE;

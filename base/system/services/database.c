@@ -2150,11 +2150,9 @@ ScmWaitForServiceConnect(PSERVICE Service)
     DWORD dwStart = GetTickCount();
     DWORD dwRemaining;
     ULONG ClientProcessId;
-#if 0
     LPCWSTR lpLogStrings[3];
     WCHAR szBuffer1[20];
     WCHAR szBuffer2[20];
-#endif
 
     DPRINT("ScmWaitForServiceConnect()\n");
 
@@ -2199,16 +2197,6 @@ Retry:
                     DPRINT1("CancelIo() failed (Error: %lu)\n", GetLastError());
                 }
 
-#if 0
-                _ultow(PipeTimeout, szBuffer1, 10);
-                lpLogStrings[0] = Service->lpDisplayName;
-                lpLogStrings[1] = szBuffer1;
-
-                ScmLogEvent(EVENT_CONNECTION_TIMEOUT,
-                            EVENTLOG_ERROR_TYPE,
-                            2,
-                            lpLogStrings);
-#endif
                 if (dwError == WAIT_OBJECT_0 + 1)
                 {
                     DPRINT1("Service %S exited without connecting the control pipe\n",
@@ -2216,6 +2204,14 @@ Retry:
                 }
                 else
                 {
+                    /* 7009: "A timeout was reached (%1 milliseconds) while waiting for the %2 service to connect." */
+                    _ultow(PipeTimeout, szBuffer1, 10);
+                    lpLogStrings[0] = szBuffer1;
+                    lpLogStrings[1] = Service->lpDisplayName;
+                    ScmLogEvent(EVENT_CONNECTION_TIMEOUT,
+                                EVENTLOG_ERROR_TYPE,
+                                2,
+                                lpLogStrings);
                     DPRINT1("Log EVENT_CONNECTION_TIMEOUT by %S\n", Service->lpDisplayName);
                 }
 
@@ -2331,19 +2327,17 @@ Retry:
     else if (!GetNamedPipeClientProcessId(Service->lpImage->hControlPipe, &ClientProcessId) ||
              ClientProcessId != Service->lpImage->dwProcessId)
     {
-#if 0
+        /* 7039: "... connected when starting the %1 service. The Service Control Manager launched process %2 and
+         * process %3 connected instead." */
         _ultow(Service->lpImage->dwProcessId, szBuffer1, 10);
-        _ultow(dwProcessId, szBuffer2, 10);
-
+        _ultow(ClientProcessId, szBuffer2, 10);
         lpLogStrings[0] = Service->lpDisplayName;
         lpLogStrings[1] = szBuffer1;
         lpLogStrings[2] = szBuffer2;
-
         ScmLogEvent(EVENT_SERVICE_DIFFERENT_PID_CONNECTED,
                     EVENTLOG_WARNING_TYPE,
                     3,
                     lpLogStrings);
-#endif
 
         DPRINT1("Process %lu connected to the control pipe of %S instead of process %lu\n",
                 ClientProcessId, Service->lpDisplayName, Service->lpImage->dwProcessId);

@@ -263,10 +263,10 @@ KdPowerTransition(
     _In_ DEVICE_POWER_STATE NewState)
 {
     if (NewState == PowerDeviceD0)
-        return KdD0Transition();
+        return KdpDebugLink->D0();
 
     if (NewState == PowerDeviceD3)
-        return KdD3Transition();
+        return KdpDebugLink->D3();
 
     return STATUS_INVALID_PARAMETER;
 }

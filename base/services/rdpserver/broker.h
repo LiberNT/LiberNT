@@ -15,6 +15,7 @@
 #define AGENT_ATTACH_TIMEOUT 90000
 #define WINLOGON_START_TIMEOUT 60000
 #define AGENT_DROP_SUPERSEDED 0x00000001
+#define AGENT_DROP_LOGOFF 0x0000000C
 
 typedef struct AGENT AGENT;
 typedef void (*BROKER_LOG)(const char *fmt, ...);
@@ -34,6 +35,7 @@ void AgentLeave(AGENT *agent);
 LONG AgentTakeOver(AGENT *agent);
 BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data);
 UINT32 AgentDropInfo(AGENT *agent);
+BOOL AgentBusy(AGENT *agent);
 BOOL AgentOwnedBy(AGENT *agent, LONG owner);
 BOOL AgentBroken(AGENT *agent);
 DWORD AgentSession(AGENT *agent);

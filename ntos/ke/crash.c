@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include <internal/dump.h>
 #include <mm/nt/mmkernel.h>
 #include "keprivate.h"
@@ -1002,7 +1003,10 @@ KeBugCheckWithTf(
     /* The debugger's first look, before the report */
     KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_FIRST);
 #else
-    KdEnableBugCheckDebugger();
+    if (KdpExternalDebugger())
+        KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_FIRST);
+    else
+        KdEnableBugCheckDebugger();
 #endif
 
     KiReportBugCheck(BugCheckCode, TrapFrame, ContextPointer);
@@ -1013,7 +1017,7 @@ KeBugCheckWithTf(
 #ifdef _WINKD_
     KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_SECOND);
 #else
-    if (!IopAutoReboot || KdBugCheckDebuggerRequested())
+    if (KdpExternalDebugger() || !IopAutoReboot || KdBugCheckDebuggerRequested())
         KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_SECOND);
 #endif
 
