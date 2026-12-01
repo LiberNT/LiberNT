@@ -5,6 +5,7 @@ add_definitions(-D__WINESRC__)
 list(APPEND SOURCE
     batch.c
     builtins.c
+    complete.c
     directory.c
     wcmdmain.c)
 
