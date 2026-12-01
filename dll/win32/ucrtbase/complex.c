@@ -85,7 +85,7 @@ _Dcomplex __cdecl conj(_Dcomplex z) { return mk(z._Val[0], -z._Val[1]); }
 _Fcomplex __cdecl conjf(_Fcomplex z) { return mkf(z._Val[0], -z._Val[1]); }
 _Lcomplex __cdecl conjl(_Lcomplex z) { return mkl(z._Val[0], -z._Val[1]); }
 
-double __cdecl cabs(_Dcomplex z) { return hypot(z._Val[0], z._Val[1]); }
+double __cdecl cabs(_Dcomplex z) { return _hypot(z._Val[0], z._Val[1]); }
 double __cdecl carg(_Dcomplex z) { return atan2(z._Val[1], z._Val[0]); }
 double __cdecl norm(_Dcomplex z)
 {
@@ -139,7 +139,7 @@ _Dcomplex __cdecl clog(_Dcomplex z)
     else if (ax > 0.5 && ax < 2.0 && ay < 1.0)
         re = 0.5 * log1p((ax - 1.0) * (ax + 1.0) + ay * ay);
     else
-        re = log(hypot(ax, ay));
+        re = log(_hypot(ax, ay));
     return mk(re, atan2(y, x));
 }
 
@@ -186,7 +186,7 @@ _Dcomplex __cdecl csqrt(_Dcomplex z)
         y *= 0.25;
         scale = 2.0;
     }
-    t = sqrt((fabs(x) + hypot(x, y)) * 0.5);
+    t = sqrt((fabs(x) + _hypot(x, y)) * 0.5);
     if (x >= 0.0)
         return mk(t * scale, y / (2.0 * t) * scale);
     return mk(fabs(y) / (2.0 * t) * scale, copysign(t, y) * scale);
