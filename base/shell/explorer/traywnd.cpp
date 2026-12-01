@@ -1451,7 +1451,7 @@ public:
     {
         ShellExecute(hWndOwner,
                      TEXT("open"),
-                     TEXT("taskmgr.exe"),
+                     TEXT("taskmgr11.exe"),
                      NULL,
                      NULL,
                      SW_SHOWNORMAL);
