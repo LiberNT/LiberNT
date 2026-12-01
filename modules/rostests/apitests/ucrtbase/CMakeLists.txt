@@ -55,6 +55,7 @@ list(APPEND SOURCE
     ../crt/cos.c
     iswcntrl.c
     minmax.c
+    strcmp.c
     wcsset_s.c
     erf_special.c
     wmemmove_s.c
