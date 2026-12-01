@@ -23,6 +23,7 @@ list(APPEND SOURCE
     ../crt/atan.c
     expm1.c
     ../crt/ceil.c
+    iswupper.c
     nearbyint.c
     copysign_special.c
     ../crt/cos.c
