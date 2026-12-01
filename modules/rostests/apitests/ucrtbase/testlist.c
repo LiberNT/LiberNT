@@ -55,6 +55,7 @@ extern void func_copysign_special(void);
 extern void func__ismbbkalnum_l(void);
 extern void func_wctob(void);
 extern void func_cos(void);
+extern void func__ismbbalpha_l(void);
 extern void func_iswcntrl(void);
 extern void func_minmax(void);
 extern void func_strcmp(void);
@@ -247,6 +248,7 @@ const struct test winetest_testlist[] =
     { "_ismbbkalnum_l", func__ismbbkalnum_l },
     { "wctob", func_wctob },
     { "cos", func_cos },
+    { "_ismbbalpha_l", func__ismbbalpha_l },
     { "iswcntrl", func_iswcntrl },
     { "minmax", func_minmax },
     { "strcmp", func_strcmp },

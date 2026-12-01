@@ -68,6 +68,7 @@ list(APPEND SOURCE
     _ismbbkalnum_l.c
     wctob.c
     ../crt/cos.c
+    _ismbbalpha_l.c
     iswcntrl.c
     minmax.c
     strcmp.c
