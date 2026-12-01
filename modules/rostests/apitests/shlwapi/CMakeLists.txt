@@ -9,6 +9,7 @@ list(APPEND SOURCE
     AssocQueryString.c
     CharUpperNoDBCS.cpp
     IShellFolderHelpers.cpp
+    PathIsFileSpecA.c
     IsOS.c
     IsQSForward.cpp
     IStreamPidl.cpp

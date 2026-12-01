@@ -5,6 +5,7 @@ extern void func_AssocQueryKey(void);
 extern void func_AssocQueryString(void);
 extern void func_CharUpperNoDBCS(void);
 extern void func_IShellFolderHelpers(void);
+extern void func_PathIsFileSpecA(void);
 extern void func_IsOS(void);
 extern void func_IsQSForward(void);
 extern void func_IStreamPidl(void);
@@ -41,6 +42,7 @@ const struct test winetest_testlist[] =
     { "AssocQueryString", func_AssocQueryString },
     { "CharUpperNoDBCS", func_CharUpperNoDBCS },
     { "IShellFolderHelpers", func_IShellFolderHelpers },
+    { "PathIsFileSpecA", func_PathIsFileSpecA },
     { "IsOS", func_IsOS },
     { "IsQSForward", func_IsQSForward },
     { "IStreamPidl", func_IStreamPidl },
