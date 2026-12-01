@@ -41,6 +41,7 @@ extern void func_lround_boundary(void);
 extern void func_round(void);
 extern void func_scalbn(void);
 extern void func_remquo(void);
+extern void func_gmtime64utc(void);
 extern void func_setjmp(void);
 extern void func_rint(void);
 extern void func_sin(void);
@@ -104,6 +105,7 @@ const struct test winetest_testlist[] =
     { "round", func_round },
     { "scalbn", func_scalbn },
     { "remquo", func_remquo },
+    { "gmtime64utc", func_gmtime64utc },
     { "setjmp", func_setjmp },
     { "rint", func_rint },
     { "sin", func_sin },
