@@ -201,3 +201,64 @@ START_TEST(ConsoleReturn)
     RdpClientStop(&Client);
     RdpTestEnd(&Setup);
 }
+
+/* The harness signs another user in at the physical console while the test waits, and nobody answers the question */
+START_TEST(ConsoleContention)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Client;
+    char Password[128], User[128], Other[128];
+    WCHAR Name[128], OtherName[128];
+    DWORD Console, NewConsole, Wait;
+
+    if (!GetEnvironmentVariableA("RDPTEST_CONSOLE_PASSWORD", Password, sizeof(Password)) ||
+        !GetEnvironmentVariableA("RDPTEST_CONTENTION_USER", Other, sizeof(Other)))
+    {
+        skip("RDPTEST_CONSOLE_PASSWORD and RDPTEST_CONTENTION_USER are needed\n");
+        return;
+    }
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    Console = ActiveConsole();
+    if (Console == MAXDWORD || !QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) || !Name[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    WideCharToMultiByte(CP_ACP, 0, Name, -1, User, sizeof(User), NULL, NULL);
+    MultiByteToWideChar(CP_ACP, 0, Other, -1, OtherName, ARRAYSIZE(OtherName));
+    if (!RdpTestStart(&Setup))
+        return;
+
+    RdpClientStartAs(&Client, User, Password);
+    ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", User, Client.Error);
+    if (Client.Alive)
+    {
+        for (Wait = 0; Wait < 300 && !ConsoleMoved(Console); Wait++)
+            Sleep(100);
+        NewConsole = ActiveConsole();
+        ok(NewConsole != Console && NewConsole != MAXDWORD, "the console stayed in session %lu\n", NewConsole);
+        trace("sign in as %s at the console of session %lu and continue\n", Other, NewConsole);
+        for (Wait = 0; Wait < 3000 && !Client.Disconnected; Wait++)
+            Sleep(100);
+        ok(Client.Disconnected, "the client of session %lu stayed connected\n", Console);
+        ok(Client.ErrorInfo == ERRINFO_RPC_INITIATED_DISCONNECT, "the client ended with error info 0x%x\n",
+           Client.ErrorInfo);
+        for (Wait = 0; Wait < 300 && QueryNumber(Console, WTSConnectState) != WTSDisconnected; Wait++)
+            Sleep(100);
+        ok(QueryNumber(Console, WTSConnectState) == WTSDisconnected, "session %lu of %s is in state %lu\n", Console,
+           User, QueryNumber(Console, WTSConnectState));
+        for (Wait = 0; Wait < 600 && (!QueryString(NewConsole, WTSUserName, Name, ARRAYSIZE(Name)) ||
+                                      _wcsicmp(Name, OtherName)); Wait++)
+            Sleep(100);
+        ok(!_wcsicmp(Name, OtherName), "'%ls' is signed in at the console session %lu\n", Name, NewConsole);
+        ok(QueryNumber(NewConsole, WTSConnectState) == WTSActive, "the console session %lu is in state %lu\n",
+           NewConsole, QueryNumber(NewConsole, WTSConnectState));
+        ok(ActiveConsole() == NewConsole, "the console went from session %lu to %lu\n", NewConsole, ActiveConsole());
+    }
+    RdpClientStop(&Client);
+    RdpTestEnd(&Setup);
+}

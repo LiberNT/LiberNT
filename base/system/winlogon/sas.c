@@ -1740,19 +1740,24 @@ DoGenericAction(
     IN OUT PWLSESSION Session,
     IN DWORD wlxAction)
 {
+    DWORD dwSignIn;
+
     switch (wlxAction)
     {
         case WLX_SAS_ACTION_LOGON: /* 0x01 */
             if (Session->LogonState == STATE_LOGGED_OFF_SAS)
             {
-                if (HandOverConsoleSignIn(Session))
+                dwSignIn = HandOverConsoleSignIn(Session);
+                if (dwSignIn == ERROR_SUCCESS || dwSignIn == ERROR_CANCELLED)
                 {
                     CloseHandle(Session->UserToken);
                     Session->UserToken = NULL;
                     Session->LogonState = STATE_LOGGED_OFF;
-                    EndConsoleSession();
+                    if (dwSignIn == ERROR_SUCCESS)
+                        EndConsoleSession();
+                    Session->Gina.Functions.WlxDisplaySASNotice(Session->Gina.Context);
                 }
-                if (!HandleLogon(Session))
+                else if (!HandleLogon(Session))
                 {
                     Session->LogonState = STATE_LOGGED_OFF;
                     HandleRemoteLogonDone(Session);
