@@ -357,43 +357,6 @@ WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State,
              WhpVmxWrite(0x6822, 0)); /* Pending debug exceptions */
 }
 
-/* With hardware breakpoints disabled, guest MOV DR uses the private vCPU state. */
-static BOOLEAN
-WhpVmxMoveDebugRegister(WHP_VP_STATE *State, ULONG_PTR Qualification)
-{
-    WHP_REGISTER_VALUE *Reg = State->Registers;
-    ULONG DebugRegister = Qualification & 7;
-    ULONG GeneralRegister = (Qualification >> 8) & 15;
-    ULONG Slot;
-    ULONG64 Value = Reg[GeneralRegister].Scalar;
-
-    if (Reg[WhpSs].Segment.Attributes & 0x60)
-        return FALSE; /* The caller cannot emulate privileged MOV DR here. */
-
-    if (DebugRegister == 4 || DebugRegister == 5)
-    {
-        if (Reg[WhpCr4].Scalar & (1u << 3))
-            return FALSE;
-        DebugRegister += 2; /* DR4/DR5 aliases with CR4.DE clear. */
-    }
-
-    Slot = DebugRegister <= 3 ? WhpDr0 + DebugRegister : WhpDr6 + DebugRegister - 6;
-    if (Qualification & (1u << 4))
-        Reg[GeneralRegister].Scalar = Reg[Slot].Scalar;
-    else
-    {
-        if (Slot == WhpDr7)
-        {
-            if (Value & (WHP_DR7_BREAKPOINT_ENABLES | WHP_DR7_GENERAL_DETECT))
-                return FALSE;
-            Value |= WHP_DR7_RESERVED_ONE;
-        }
-        Reg[Slot].Scalar = (ULONG)Value;
-    }
-
-    return TRUE;
-}
-
 static VOID
 WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *Exit)
 {
@@ -493,7 +456,8 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *E
             break;
         case 29: /* MOV DR */
             if (!WhpVmxRead(0x6400, &Info) && !WhpVmxRead(0x440c, &Length) &&
-                Length >= 3 && Length <= 15 && WhpVmxMoveDebugRegister(State, Info))
+                Length >= 3 && Length <= 15 && WhpMoveDebugRegister(State, Info & 7, (Info >> 8) & 15,
+                                     !!(Info & (1u << 4))))
             {
                 Reg[WhpRip].Scalar += Length;
                 Exit->Reason = WhpExitNone;

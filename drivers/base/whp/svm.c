@@ -12,6 +12,9 @@
 #include "vpexit.h"
 #include "svm.h"
 
+#define WHP_SVM_CR_DECODE_VALID (1ULL << 63)
+#define WHP_SVM_INTERCEPT_RDTSCP (1u << 7)
+#define WHP_SVM_VINTR (1u << 4)
 #define WHP_SVM_V_IRQ (1u << 8)
 #define WHP_SVM_V_IGNORE_TPR (1u << 20)
 #define WHP_SVM_EXIT_INT_VALID (1ULL << 31)
@@ -61,6 +64,17 @@ WhpSvmLoadState(WHP_SVM_VMCB *Vmcb, const WHP_VP_STATE *State)
     Vmcb->Cr3 = Reg[WhpCr3].Scalar;
     Vmcb->Cr4 = Reg[WhpCr4].Scalar;
     Vmcb->Efer = Reg[WhpEfer].Scalar | WHP_SVM_EFER_SVME;
+    Vmcb->TscOffset = Reg[WhpTsc].Scalar;
+    Vmcb->InterruptState = !!(State->Interruptibility & 3);
+    Vmcb->Pat = Reg[WhpPat].Scalar;
+    Vmcb->Star = Reg[WhpStar].Scalar;
+    Vmcb->Lstar = Reg[WhpLstar].Scalar;
+    Vmcb->Cstar = Reg[WhpCstar].Scalar;
+    Vmcb->Sfmask = Reg[WhpSfmask].Scalar;
+    Vmcb->KernelGsBase = Reg[WhpKernelGsBase].Scalar;
+    Vmcb->SysenterCs = Reg[WhpSysenterCs].Scalar;
+    Vmcb->SysenterEsp = Reg[WhpSysenterEsp].Scalar;
+    Vmcb->SysenterEip = Reg[WhpSysenterEip].Scalar;
     Vmcb->InterruptControl = (Vmcb->InterruptControl & ~0xfu) | (Reg[WhpCr8].Scalar & 0xf);
 }
 
@@ -90,12 +104,22 @@ WhpSvmSaveState(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb)
     Reg[WhpCr3].Scalar = Vmcb->Cr3;
     Reg[WhpCr4].Scalar = Vmcb->Cr4;
     Reg[WhpEfer].Scalar = Vmcb->Efer & ~WHP_SVM_EFER_SVME;
+    State->Interruptibility = Vmcb->InterruptState & 1;
+    Reg[WhpPat].Scalar = Vmcb->Pat;
+    Reg[WhpStar].Scalar = Vmcb->Star;
+    Reg[WhpLstar].Scalar = Vmcb->Lstar;
+    Reg[WhpCstar].Scalar = Vmcb->Cstar;
+    Reg[WhpSfmask].Scalar = Vmcb->Sfmask;
+    Reg[WhpKernelGsBase].Scalar = Vmcb->KernelGsBase;
+    Reg[WhpSysenterCs].Scalar = Vmcb->SysenterCs;
+    Reg[WhpSysenterEsp].Scalar = Vmcb->SysenterEsp;
+    Reg[WhpSysenterEip].Scalar = Vmcb->SysenterEip;
     Reg[WhpCr8].Scalar = Vmcb->InterruptControl & 0xf;
 }
 
 VOID
 WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
-                 WHP_EXIT_CONTEXT *Exit)
+                 ULONG64 ExtendedExits, BOOLEAN DecodeAssist, WHP_EXIT_CONTEXT *Exit)
 {
     WHP_REGISTER_VALUE *Reg = State->Registers;
     ULONG64 Length = Vmcb->NextRip - Vmcb->Rip;
@@ -105,18 +129,56 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
     Exit->Vp.ExecutionState = (Vmcb->Cpl & 3) |
         ((Vmcb->Cr0 & 1) ? 4 : 0) |
         ((Vmcb->Cr0 & (1 << 18)) ? 8 : 0) |
-        ((Vmcb->Efer & (1 << 10)) ? 16 : 0);
+        ((Vmcb->Efer & (1 << 10)) ? 16 : 0) |
+        ((Vmcb->InterruptState & 1) ? (1u << 12) : 0);
     Exit->Vp.LengthCr8 = (UCHAR)((Reg[WhpCr8].Scalar & 15) << 4);
     Exit->Vp.Cs = Reg[WhpCs].Segment;
     Exit->Vp.Rip = Vmcb->Rip;
     Exit->Vp.Rflags = Vmcb->Rflags;
 
+    Exit->Reason = WhpExitUnsupported;
     switch (Vmcb->ExitCode)
     {
+        case 0x14: /* MOV to CR4 */
+            if (DecodeAssist && (Info & WHP_SVM_CR_DECODE_VALID) &&
+                !Vmcb->Cpl && Length >= 3 && Length <= 15 &&
+                !(Reg[Info & 15].Scalar & ~0x7ffULL))
+            {
+                Reg[WhpCr4].Scalar = Reg[Info & 15].Scalar;
+                Reg[WhpRip].Scalar = Vmcb->NextRip;
+                Exit->Reason = WhpExitNone;
+            }
+            break;
+        case 0x20: case 0x21: case 0x22: case 0x23:
+        case 0x24: case 0x25: case 0x26: case 0x27:
+        case 0x30: case 0x31: case 0x32: case 0x33:
+        case 0x34: case 0x35: case 0x36: case 0x37: /* MOV DR */
+            if (DecodeAssist && Length >= 3 && Length <= 15 &&
+                WhpMoveDebugRegister(State, Vmcb->ExitCode & 7, Info & 15,
+                                     Vmcb->ExitCode < 0x30))
+            {
+                Reg[WhpRip].Scalar = Vmcb->NextRip;
+                Exit->Reason = WhpExitNone;
+            }
+            break;
+        case 0x41: case 0x43: case 0x46: case 0x4d:
+            if (ExtendedExits & WHP_EXTENDED_EXIT_EXCEPTION)
+            {
+                WHP_EXIT_EXCEPTION *Exception = &Exit->Detail.Exception;
+                Exception->Vector = (UCHAR)(Vmcb->ExitCode - 0x40);
+                if (Exception->Vector == 13)
+                {
+                    Exception->ExceptionInfo = 1; /* Error code valid. */
+                    Exception->ErrorCode = (ULONG)Info;
+                }
+                Exit->Reason = WhpExitException;
+            }
+            break;
         case 0x60: /* Physical interrupt. Retry after the host handles it. */
             Exit->Reason = WhpExitNone;
             break;
         case 0x64: /* Virtual interrupt window */
+            Reg[WhpDeliverability].Scalar = 0;
             Exit->Reason = WhpExitInterruptWindow;
             break;
         case 0x72: /* CPUID */
@@ -124,8 +186,28 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
                 Length = Vmcb->InstructionLength;
             if (Length >= 2 && Length <= 15)
             {
-                WhpEmulateCpuid(State, (UCHAR)Length);
-                Exit->Reason = WhpExitNone;
+                if (ExtendedExits & WHP_EXTENDED_EXIT_CPUID)
+                {
+                    WHP_EXIT_CPUID *Cpuid = &Exit->Detail.Cpuid;
+                    INT Cpu[4];
+
+                    WhpCpuidDefaults((ULONG)Reg[WhpRax].Scalar, Cpu);
+                    Cpuid->Rax = Reg[WhpRax].Scalar;
+                    Cpuid->Rcx = Reg[WhpRcx].Scalar;
+                    Cpuid->Rdx = Reg[WhpRdx].Scalar;
+                    Cpuid->Rbx = Reg[WhpRbx].Scalar;
+                    Cpuid->DefaultRax = (ULONG)Cpu[0];
+                    Cpuid->DefaultRbx = (ULONG)Cpu[1];
+                    Cpuid->DefaultRcx = (ULONG)Cpu[2];
+                    Cpuid->DefaultRdx = (ULONG)Cpu[3];
+                    Exit->Vp.LengthCr8 |= (UCHAR)Length;
+                    Exit->Reason = WhpExitCpuid;
+                }
+                else
+                {
+                    WhpEmulateCpuid(State, (UCHAR)Length);
+                    Exit->Reason = WhpExitNone;
+                }
             }
             else
                 Exit->Reason = WhpExitUnsupported;
@@ -163,8 +245,33 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
             Io->Es = Reg[WhpEs].Segment;
             break;
         }
+        case 0x7c: /* RDMSR / WRMSR */
+            if ((ExtendedExits & WHP_EXTENDED_EXIT_MSR) && Length >= 2 && Length <= 15)
+            {
+                WHP_EXIT_MSR *Msr = &Exit->Detail.Msr;
+                Msr->AccessInfo = Info & 1;
+                Msr->Number = (ULONG)Reg[WhpRcx].Scalar;
+                Msr->Rax = Reg[WhpRax].Scalar;
+                Msr->Rdx = Reg[WhpRdx].Scalar;
+                Exit->Vp.LengthCr8 |= (UCHAR)Length;
+                Exit->Reason = WhpExitMsr;
+            }
+            break;
         case 0x7f: /* Guest shutdown */
             Exit->Reason = WhpExitUnrecoverable;
+            break;
+        case 0x87: /* RDTSCP */
+            if (Length >= 3 && Length <= 15 &&
+                (!Vmcb->Cpl || !(Vmcb->Cr4 & (1u << 2))))
+            {
+                ULONG64 Tsc = __rdtsc() + Reg[WhpTsc].Scalar;
+
+                Reg[WhpRax].Scalar = (ULONG)Tsc;
+                Reg[WhpRdx].Scalar = (ULONG)(Tsc >> 32);
+                Reg[WhpRcx].Scalar = (ULONG)Reg[WhpTscAux].Scalar;
+                Reg[WhpRip].Scalar = Vmcb->NextRip;
+                Exit->Reason = WhpExitNone;
+            }
             break;
         case 0x400: /* Nested page fault */
         {
@@ -193,8 +300,12 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
             Exit->Reason = WhpExitInvalidRegisters;
             break;
         default:
-            Exit->Reason = WhpExitUnsupported;
             break;
+    }
+    if (Exit->Reason == WhpExitUnsupported)
+    {
+        Exit->Detail.Unsupported.FeatureCode = 1;
+        Exit->Detail.Unsupported.FeatureParameter = Vmcb->ExitCode;
     }
 }
 
@@ -284,11 +395,26 @@ WhpSvmAvailable(VOID)
     return Available;
 }
 
+static ULONG
+WhpSvmFeatures(VOID)
+{
+    INT Cpu[4];
+    __cpuid(Cpu, 0x8000000a);
+    return (ULONG)Cpu[3];
+}
+
+BOOLEAN
+WhpSvmHasNextRip(VOID)
+{
+    return WhpSvmAvailable() && (WhpSvmFeatures() & (1u << 3));
+}
+
 #ifdef __clang__
 __attribute__((target("fxsr")))
 #endif
 NTSTATUS
-WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
+WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State,
+          ULONG64 ExtendedExits, ULONG ExceptionBitmap, WHP_EXIT_CONTEXT *Exit)
 {
     DECLSPEC_ALIGN(16) UCHAR HostFx[512];
     WHP_SVM_VMCB *Vmcb = &Pages->Guest;
@@ -297,17 +423,28 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
     ULONG64 SavePa = MmGetPhysicalAddress(Pages->HostSave).QuadPart;
     ULONG64 HostEfer, HostSavePa, HostFlags, HostCr2, HostDr6;
     KIRQL OldIrql;
+    BOOLEAN DecodeAssist;
+    ULONG Features;
 
     if (State->Registers[WhpCr4].Scalar & ~0x7ffULL)
         return STATUS_NOT_SUPPORTED;
 
     WhpSvmLoadState(Vmcb, State);
+    Vmcb->ExceptionIntercept = (ExtendedExits & WHP_EXTENDED_EXIT_EXCEPTION) ? ExceptionBitmap : 0;
+    Vmcb->Intercept &= ~WHP_SVM_VINTR;
     Vmcb->InterruptControl &= ~(WHP_SVM_V_IRQ | WHP_SVM_V_IGNORE_TPR | (0xfu << 16));
     if (State->InterruptPending)
     {
         Vmcb->InterruptControl |= WHP_SVM_V_IRQ | WHP_SVM_V_IGNORE_TPR |
                                   ((State->PendingVector >> 4) << 16);
         Vmcb->InterruptVector = State->PendingVector;
+    }
+    else if (State->Registers[WhpDeliverability].Scalar & WHP_NOTIFY_EXTERNAL_INTERRUPT)
+    {
+        /* Intercept delivery of this dummy vector before the guest sees it. */
+        Vmcb->Intercept |= WHP_SVM_VINTR;
+        Vmcb->InterruptControl |= WHP_SVM_V_IRQ | WHP_SVM_V_IGNORE_TPR;
+        Vmcb->InterruptVector = 0;
     }
     Vmcb->TlbControl = 1;
     Vmcb->NextRip = 0;
@@ -321,6 +458,11 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
         return STATUS_NOT_SUPPORTED;
     }
 
+    Features = WhpSvmFeatures();
+    DecodeAssist = !!(Features & (1u << 7));
+    Vmcb->InterceptExtended &= ~WHP_SVM_INTERCEPT_RDTSCP;
+    if (Features & (1u << 3))
+        Vmcb->InterceptExtended |= WHP_SVM_INTERCEPT_RDTSCP;
     HostEfer = __readmsr(WHP_MSR_EFER);
     HostSavePa = __readmsr(WHP_MSR_VM_HSAVE);
     HostCr2 = __readcr2();
@@ -350,6 +492,6 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
                 (WHP_SVM_EXIT_INT_VALID | State->PendingVector))
             State->InterruptPending = FALSE;
     }
-    WhpSvmDecodeExit(State, Vmcb, Exit);
+    WhpSvmDecodeExit(State, Vmcb, ExtendedExits, DecodeAssist, Exit);
     return STATUS_SUCCESS;
 }
