@@ -5625,7 +5625,10 @@ RegConnectRegistryExW(LPCWSTR lpMachineName,
                       ULONG Flags,
                       PHKEY phkResult)
 {
-    UNREFERENCED_PARAMETER(Flags);
+    if (lpMachineName != NULL && lpMachineName[0] != UNICODE_NULL &&
+        ((Flags & ~7UL) != 0 || (Flags & 5) == 5))
+        return ERROR_INVALID_PARAMETER;
+
     return RegConnectRegistryW(lpMachineName, hKey, phkResult);
 }
 
@@ -5636,6 +5639,9 @@ RegConnectRegistryExA(LPCSTR lpMachineName,
                       ULONG Flags,
                       PHKEY phkResult)
 {
-    UNREFERENCED_PARAMETER(Flags);
+    if (lpMachineName != NULL && lpMachineName[0] != ANSI_NULL &&
+        ((Flags & ~7UL) != 0 || (Flags & 5) == 5))
+        return ERROR_INVALID_PARAMETER;
+
     return RegConnectRegistryA(lpMachineName, hKey, phkResult);
 }

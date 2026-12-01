@@ -348,17 +348,51 @@ BOOL
 WINAPI
 IsTokenUntrusted(IN HANDLE TokenHandle)
 {
-    BYTE Buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
-    PTOKEN_MANDATORY_LABEL Label = (PTOKEN_MANDATORY_LABEL)Buffer;
-    PUCHAR Count;
-    DWORD Size;
+    GENERIC_MAPPING Mapping = { 1, 2, 0, 3 };
+    PRIVILEGE_SET Privileges = { 0 };
+    DWORD PrivilegesLength = sizeof(Privileges);
+    DWORD Size = 0, Granted = 0, AclSize;
+    BOOL AccessStatus = FALSE;
+    PTOKEN_USER User;
+    PSECURITY_DESCRIPTOR Sd;
+    PACL Acl;
+    HANDLE ThreadToken;
 
-    if (!GetTokenInformation(TokenHandle, TokenIntegrityLevel, Label, sizeof(Buffer), &Size))
-        return TRUE;
+    if (!GetTokenInformation(TokenHandle, TokenUser, NULL, 0, &Size) &&
+        (User = LocalAlloc(LPTR, Size)) != NULL)
+    {
+        if (GetTokenInformation(TokenHandle, TokenUser, User, Size, &Size) &&
+            (Sd = LocalAlloc(LPTR, SECURITY_DESCRIPTOR_MIN_LENGTH)) != NULL)
+        {
+            if (InitializeSecurityDescriptor(Sd, SECURITY_DESCRIPTOR_REVISION))
+            {
+                AclSize = sizeof(ACL) + FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + GetLengthSid(User->User.Sid);
+                Acl = LocalAlloc(LPTR, AclSize);
+                if (Acl != NULL)
+                {
+                    if (InitializeAcl(Acl, AclSize, ACL_REVISION2) &&
+                        AddAccessAllowedAce(Acl, ACL_REVISION2, 3, User->User.Sid) &&
+                        SetSecurityDescriptorDacl(Sd, TRUE, Acl, FALSE))
+                    {
+                        SetSecurityDescriptorGroup(Sd, User->User.Sid, FALSE);
+                        SetSecurityDescriptorOwner(Sd, User->User.Sid, FALSE);
+                        if (ImpersonateLoggedOnUser(TokenHandle) &&
+                            OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, FALSE, &ThreadToken))
+                        {
+                            if (!AccessCheck(Sd, ThreadToken, 1, &Mapping, &Privileges, &PrivilegesLength,
+                                             &Granted, &AccessStatus))
+                                AccessStatus = FALSE;
+                            CloseHandle(ThreadToken);
+                        }
+                    }
+                    LocalFree(Acl);
+                }
+            }
+            LocalFree(Sd);
+        }
+        LocalFree(User);
+    }
 
-    Count = GetSidSubAuthorityCount(Label->Label.Sid);
-    if (!Count || *Count == 0)
-        return TRUE;
-    /* FIXME: which token property Windows treats as untrusted is not known; an integrity label is not it */
-    return IsTokenRestricted(TokenHandle);
+    RevertToSelf();
+    return !AccessStatus;
 }
