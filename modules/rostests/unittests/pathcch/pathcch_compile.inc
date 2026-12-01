@@ -175,6 +175,19 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_ptr(pcsz, &szCanonPath[3]);
 
+    {
+        const WCHAR szDriveRoot[] = L"C:\\";
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szDriveRoot, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szDriveRoot + _countof(szDriveRoot) - 1);
+    }
+
+    pcsz = NULL;
+    hr = PathCchSkipRoot(szUNCPath, &pcsz);
+    ok_hr(hr, S_OK);
+    ok_ptr(pcsz, szUNCPath + _countof(szUNCPath) - _countof(L"freeldr.ini"));
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"\\\\?\\"); // Prefix to test its removal.
     ok_hr(hr, S_OK);
     hr = StringCchCatW(szPathOut, _countof(szPathOut), szCanonPath);
