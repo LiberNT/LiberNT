@@ -468,6 +468,29 @@ static void test_if_redirections(void)
     delete_file("ifredir.cmd");
 }
 
+static void test_redirection_before_block(void)
+{
+    write_file("preredir.cmd",
+        "@echo off\r\n"
+        ">pre.txt (\r\n"
+        "    echo a\r\n"
+        "    echo b\r\n"
+        ")\r\n"
+        "echo after\r\n");
+    check_cmd(__LINE__, "cmd /c preredir.cmd", NULL, 0, "after\r\n", TRUE);
+    check_file(__LINE__, "pre.txt", "a\r\nb\r\n");
+    check_cmd(__LINE__, "cmd /c \">pre2.txt (echo a& echo b)\"", NULL, 0, "", TRUE);
+    check_file(__LINE__, "pre2.txt", "a\r\nb\r\n");
+    write_file("preredir.cmd",
+        "> pre3.txt (\r\n"
+        "echo a\r\n"
+        "echo b\r\n"
+        ")\r\n");
+    check_cmd(__LINE__, "cmd /c preredir.cmd", NULL, 0, "", FALSE);
+    check_file(__LINE__, "pre3.txt", "a\r\nb\r\n");
+    delete_file("preredir.cmd");
+}
+
 /* FOR /F reads a file in the console code page that chcp sets (Windows 11: found under 65001, not under 437) */
 static void test_for_f_code_page(void)
 {
@@ -621,6 +644,7 @@ START_TEST(script)
     test_syntax_errors();
     test_exit_codes();
     test_if_redirections();
+    test_redirection_before_block();
     test_for_f_code_page();
     test_dir_double_backslash();
     test_dir_symlink_target();
