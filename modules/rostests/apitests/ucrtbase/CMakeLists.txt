@@ -62,6 +62,7 @@ list(APPEND SOURCE
     tanh_boundaries.c
     ../crt/tan.c
     round_mode.c
+    difftime64.c
     trunc.c
     atanh_negative.c
     ../crt/wctomb.c
