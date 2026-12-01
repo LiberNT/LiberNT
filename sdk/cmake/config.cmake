@@ -358,6 +358,10 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
+    cmake_dependent_option(ENABLE_KERNEL_ASAN "Check kernel pool accesses with outlined KASan" OFF
+                           "ARCH STREQUAL amd64" OFF)
+    cmake_dependent_option(ENABLE_KERNEL_KCSAN "Sample concurrent kernel memory accesses" OFF
+                           "ARCH STREQUAL amd64" OFF)
     cmake_dependent_option(ENABLE_KERNEL_UBSAN "Whether to report undefined behavior in kernel-mode modules at run time" ON
                            "CMAKE_BUILD_TYPE STREQUAL Debug" OFF)
     cmake_dependent_option(KERNEL_UBSAN_NULL "Whether kernel UBSan also instruments null-pointer accesses; noisy today, enable while cleaning up" OFF

@@ -62,6 +62,12 @@ KMT_TESTFUNC Test_Dxgmms2VidMm;
 #ifdef KMT_DXGK_WDDM_ABI
 KMT_TESTFUNC Test_DxgkWddmAbi;
 #endif
+#ifdef KMT_KCSAN
+KMT_TESTFUNC Test_KernelRaceSampling;
+#endif
+#ifdef KMT_KASAN
+KMT_TESTFUNC Test_KernelPoolShadow;
+#endif
 #ifdef KMT_KUBSAN
 KMT_TESTFUNC Test_KubsanHandlers;
 #endif
@@ -569,6 +575,12 @@ const KMT_TEST TestList[] =
     { "Dxgmms2VidMm",                      Test_Dxgmms2VidMm },
 #ifdef KMT_DXGK_WDDM_ABI
     { "DxgkWddmAbi",                       Test_DxgkWddmAbi },
+#endif
+#ifdef KMT_KCSAN
+    { "KernelRaceSampling",                Test_KernelRaceSampling },
+#endif
+#ifdef KMT_KASAN
+    { "KernelPoolShadow",                  Test_KernelPoolShadow },
 #endif
 #ifdef KMT_KUBSAN
     { "KubsanHandlers",                    Test_KubsanHandlers },

@@ -11,6 +11,9 @@
 #include <mm/pool/include/poolenv.h>
 #include <mm/pool/include/poolva.h>
 #include <mm/pool/include/poolback.h>
+#ifdef KERNEL_ASAN
+#include <ksan/ksanmm.h>
+#endif
 
 #define MI_BOOT_RESIDENT_POOL_BYTES  (4 * _1MB)
 #define MI_MINIMUM_PHYSICAL_PAGES    ((24 * _1MB) >> PAGE_SHIFT)
@@ -582,6 +585,14 @@ MiInitializePhase0(
     DbgPrint("Kernel address space: system mappings at %p, nonpaged pool at %p (%I64u MB), "
              "paged pool at %p (%I64u MB)\n", (PVOID)(ULONG_PTR)MiSystem.SystemPtes->Base, MmNonPagedPoolStart,
              NonPagedBytes / _1MB, MmPagedPoolStart, PagedBytes / _1MB);
+#ifdef KERNEL_ASAN
+    Status = KasanInitializePool(0, MmNonPagedPoolStart, (SIZE_T)NonPagedBytes);
+    if (NT_SUCCESS(Status))
+        Status = KasanInitializePool(1, MmPagedPoolStart, (SIZE_T)PagedBytes);
+    if (!NT_SUCCESS(Status))
+        KeBugCheckEx(PHASE0_INITIALIZATION_FAILED, Status, 0, 0, 0);
+    DbgPrint("KASAN: pool shadow initialized\n");
+#endif
     ASSERT(!MiPoolReady);
     InitializePool(NonPagedPool, 0);
     InitializePool(PagedPool, 0);

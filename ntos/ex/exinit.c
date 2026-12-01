@@ -5,6 +5,9 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#ifdef KERNEL_KCSAN
+#include <ksan/ksan.h>
+#endif
 #include <ntoskrnl.h>
 #include <ntos/inbv/logo.h>
 #include <libernt/smpdbg.h>
@@ -1136,6 +1139,9 @@ Phase1InitializationDiscard(
 
     KeStartAllProcessors();
     KiCompleteProcessorNumbering();
+#ifdef KERNEL_KCSAN
+    KcsanStart();
+#endif
 
     if (!HalAllProcessorsStarted())
     {
