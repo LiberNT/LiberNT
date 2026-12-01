@@ -8,10 +8,12 @@ list(APPEND SOURCE
     AssocQueryKey.c
     AssocQueryString.c
     CharUpperNoDBCS.cpp
+    StrCmpICA.c
     IShellFolderHelpers.cpp
     IsOS.c
     IsQSForward.cpp
     IStreamPidl.cpp
+    StrCmpICW.c
     MapWin32ErrorToSTG.c
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
@@ -21,8 +23,10 @@ list(APPEND SOURCE
     PathIsUNCServerShare.c
     PathUnExpandEnvStrings.c
     PathUnExpandEnvStringsForUser.c
+    StrCmpNICA.c
     QuerySourceCreateFromKey.cpp
     SHAreIconsEqual.c
+    StrCmpIW.c
     SHGetFileDescription.c
     SHGetRestriction.c
     SHInvokeCommandsOnContextMenu.cpp
@@ -31,8 +35,10 @@ list(APPEND SOURCE
     SHPropertyBag.cpp
     StrChrNIW.c
     StrDup.c
+    StrCmpLogicalW.c
     StrFormatByteSizeW.c
     StrToInt.c
+    StrCmpNICW.c
     testdata.rc
     testlist.c)
 
