@@ -24,6 +24,7 @@ list(APPEND SOURCE
     ../crt/_finite.c
     iswxdigit.c
     fmod_special.c
+    _wctomb_l.c
     mbstowcs_s.c
     ../crt/_isnan.c
     iswspace.c
