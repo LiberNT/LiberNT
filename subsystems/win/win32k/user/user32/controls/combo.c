@@ -1900,6 +1900,12 @@ LRESULT WINAPI ComboWndProc_common( HWND hwnd, UINT message, WPARAM wParam, LPAR
 	case WM_COMPAREITEM:
 	case WM_MEASUREITEM:
 		return COMBO_ItemOp(lphc, message, lParam);
+#ifdef __REACTOS__
+	case WM_STYLECHANGED:
+		if (wParam == GWL_STYLE)
+		    RedrawWindow( lphc->self, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ERASENOW );
+		break;
+#endif
 	case WM_ENABLE:
 		if( lphc->wState & CBF_EDIT )
 		    EnableWindow( lphc->hWndEdit, (BOOL)wParam );

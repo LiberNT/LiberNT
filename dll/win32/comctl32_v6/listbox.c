@@ -3033,6 +3033,13 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
 
+#ifdef __REACTOS__
+    case WM_STYLECHANGED:
+        if (wParam == GWL_STYLE)
+            InvalidateRect( descr->self, NULL, TRUE );
+        break;
+#endif
+
     case WM_ENABLE:
         InvalidateRect( descr->self, NULL, TRUE );
         return 0;

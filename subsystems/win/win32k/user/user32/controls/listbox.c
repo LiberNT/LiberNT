@@ -3155,6 +3155,13 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
 
+#ifdef __REACTOS__
+    case WM_STYLECHANGED:
+        if (wParam == GWL_STYLE)
+            InvalidateRect( descr->self, NULL, TRUE );
+        break;
+#endif
+
     case WM_ENABLE:
         InvalidateRect( descr->self, NULL, TRUE );
         return 0;

@@ -2732,6 +2732,9 @@ static INT MONTHCAL_StyleChanged(MONTHCAL_INFO *infoPtr, WPARAM wStyleType,
     /* make room for week numbers */
     if ((lpss->styleNew ^ lpss->styleOld) & (MCS_WEEKNUMBERS | MCS_SHORTDAYSOFWEEK))
         MONTHCAL_UpdateSize(infoPtr);
+#ifdef __REACTOS__
+    InvalidateRect(infoPtr->hwndSelf, NULL, TRUE);
+#endif
 
     return 0;
 }
