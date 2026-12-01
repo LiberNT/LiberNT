@@ -19,6 +19,7 @@ list(APPEND SOURCE
     ../crt/acos.c
     ../crt/asin.c
     logb.c
+    iswdigit.c
     acosh_boundaries.c
     ../crt/atan.c
     expm1.c

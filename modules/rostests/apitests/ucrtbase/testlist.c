@@ -12,6 +12,7 @@ extern void func__wsystem(void);
 extern void func_acos(void);
 extern void func_asin(void);
 extern void func_logb(void);
+extern void func_iswdigit(void);
 extern void func_acosh_boundaries(void);
 extern void func_atan(void);
 extern void func_expm1(void);
@@ -75,6 +76,7 @@ const struct test winetest_testlist[] =
     { "acos", func_acos },
     { "asin", func_asin },
     { "logb", func_logb },
+    { "iswdigit", func_iswdigit },
     { "acosh_boundaries", func_acosh_boundaries },
     { "atan", func_atan },
     { "expm1", func_expm1 },
