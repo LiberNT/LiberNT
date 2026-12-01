@@ -500,10 +500,10 @@ CsrCreateProcess(IN HANDLE hProcess,
                                      sizeof(CsrApiPort));
     if (!NT_SUCCESS(Status))
     {
-        /* Failed */
+        DPRINT1("CSRSS: attaching process exception port failed: %lx\n", Status);
         CsrDeallocateProcess(CsrProcess);
         CsrReleaseProcessLock();
-        return STATUS_NO_MEMORY;
+        return Status;
     }
 
     /* Check if CreateProcess got CREATE_NEW_PROCESS_GROUP */

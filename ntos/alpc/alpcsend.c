@@ -494,7 +494,7 @@ AlpcpDeliverToUser(
 
     if (ReceiveAttributes)
     {
-        Status = AlpcpExposeReceiveAttributes(Port, Message, ReceiveAttributes, UserReceiveAttributes, PreviousMode);
+        Status = AlpcpExposeReceiveAttributes(Port, Message, ReceiveAttributes, UserReceiveAttributes, PreviousMode, NULL);
         if (!NT_SUCCESS(Status)) return Status;
     }
 

@@ -3156,7 +3156,23 @@ BasepCreateUserProcess(IN HANDLE UserToken,
         !NT_SUCCESS(NtQueryInformationProcess(ProcessHandle, ProcessSessionInformation, &SessionInfo, sizeof(SessionInfo), NULL)) ||
         SessionInfo.SessionId == NtCurrentPeb()->SessionId)
     {
-        Status = CsrClientCallServer((PCSR_API_MESSAGE)&CsrMessage, NULL, CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess), sizeof(*CreateProcessMessage));
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+        if ((CreationFlags & CREATE_SUSPENDED) &&
+            ProcessAttributes && ProcessAttributes->lpSecurityDescriptor &&
+            ThreadAttributes && ThreadAttributes->lpSecurityDescriptor)
+        {
+            Status = CsrClientCallServerWithHandles((PCSR_API_MESSAGE)&CsrMessage,
+                                                    NULL,
+                                                    CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess),
+                                                    sizeof(*CreateProcessMessage),
+                                                    ProcessHandle,
+                                                    ThreadHandle);
+        }
+        else
+#endif
+        {
+            Status = CsrClientCallServer((PCSR_API_MESSAGE)&CsrMessage, NULL, CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess), sizeof(*CreateProcessMessage));
+        }
         if (NT_SUCCESS(Status)) Status = CsrMessage.Status;
         if (!NT_SUCCESS(Status)) goto Failure;
     }
@@ -4807,7 +4823,12 @@ StartScan:
         NtCurrentTeb()->WOW32Reserved ||
 #endif
 #endif
-        ExtendedAttributes.MitigationCount
+        /* Create the initial thread before returning a process handle whose
+         * access may have been limited by an object callback. */
+        ((dwCreationFlags & CREATE_SUSPENDED) &&
+         lpProcessAttributes && lpProcessAttributes->lpSecurityDescriptor &&
+         lpThreadAttributes && lpThreadAttributes->lpSecurityDescriptor)
+        || ExtendedAttributes.MitigationCount
         || ExtendedAttributes.ChildPolicyPresent
         || ExtendedAttributes.AllAppPackagesPresent
         || ExtendedAttributes.SecurityCapabilities
@@ -5376,11 +5397,25 @@ StartScan:
     }
 
     /* We are finally ready to call CSRSS to tell it about our new process! */
-    CsrClientCallServer((PCSR_API_MESSAGE)&CsrMsg[0],
-                        CaptureBuffer,
-                        CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX,
-                                              BasepCreateProcess),
-                        sizeof(*CreateProcessMsg));
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    if (!VdmBinaryType)
+    {
+        CsrMsg[0].Status = CsrClientCallServerWithHandles(
+            (PCSR_API_MESSAGE)&CsrMsg[0],
+            CaptureBuffer,
+            CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess),
+            sizeof(*CreateProcessMsg),
+            ProcessHandle,
+            ThreadHandle);
+    }
+    else
+#endif
+    {
+        CsrClientCallServer((PCSR_API_MESSAGE)&CsrMsg[0],
+                            CaptureBuffer,
+                            CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateProcess),
+                            sizeof(*CreateProcessMsg));
+    }
 
     /* CSRSS has returned, free the capture buffer now if we had one */
     if (CaptureBuffer)

@@ -44,6 +44,8 @@ typedef ULONG CSR_API_NUMBER;
     (ULONG)((ULONG)(ApiNumber) & 0xFFFF)
 
 
+#define CSR_CONNECT_SECTION_HANDLES 0x80000000UL
+
 typedef struct _CSR_API_CONNECTINFO
 {
     HANDLE ObjectDirectory; // Unused on Windows >= 2k3

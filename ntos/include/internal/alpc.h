@@ -754,7 +754,8 @@ AlpcpExposeReceiveAttributes(
     _In_ PKALPC_MESSAGE Message,
     _In_opt_ PALPC_MESSAGE_ATTRIBUTES Attributes,
     _Inout_opt_ PALPC_MESSAGE_ATTRIBUTES UserAttributes,
-    _In_ KPROCESSOR_MODE PreviousMode);
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_opt_ PHANDLE ConnectionSectionHandle);
 
 NTSTATUS
 NTAPI

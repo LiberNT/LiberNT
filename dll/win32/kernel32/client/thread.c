@@ -36,10 +36,20 @@ BasepNotifyCsrOfThread(IN HANDLE ThreadHandle,
     CreateThreadRequest->ThreadHandle = ThreadHandle;
 
     /* Call CSR */
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    ApiMessage.Status = CsrClientCallServerWithHandles(
+        (PCSR_API_MESSAGE)&ApiMessage,
+        NULL,
+        CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateThread),
+        sizeof(*CreateThreadRequest),
+        NULL,
+        ThreadHandle);
+#else
     CsrClientCallServer((PCSR_API_MESSAGE)&ApiMessage,
                         NULL,
                         CSR_CREATE_API_NUMBER(BASESRV_SERVERDLL_INDEX, BasepCreateThread),
                         sizeof(*CreateThreadRequest));
+#endif
     if (!NT_SUCCESS(ApiMessage.Status))
     {
         DPRINT1("Failed to tell CSRSS about new thread: %lx\n", ApiMessage.Status);

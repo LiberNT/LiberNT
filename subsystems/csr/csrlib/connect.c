@@ -39,6 +39,118 @@ PCSR_SERVER_API_ROUTINE CsrServerApiRoutine;
 
 /* FUNCTIONS ******************************************************************/
 
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+typedef struct _CSR_SECTION_ATTRIBUTES
+{
+    ALPC_MESSAGE_ATTRIBUTES Header;
+    ALPC_HANDLE_ATTR Handle;
+} CSR_SECTION_ATTRIBUTES;
+
+static NTSTATUS
+CsrpConnectWithSectionHandles(
+    _In_ PUNICODE_STRING PortName,
+    _In_ PALPC_PORT_ATTRIBUTES PortAttributes,
+    _In_ PSID SystemSid,
+    _Inout_ PPORT_MESSAGE Message,
+    _Inout_ PCSR_API_CONNECTINFO ConnectionInfo,
+    _Inout_ PSIZE_T BufferLength)
+{
+    CSR_SECTION_ATTRIBUTES Send, Receive;
+    LARGE_INTEGER Size;
+    SIZE_T ViewSize, RequiredSize;
+    HANDLE CaptureSection, StaticSection = NULL;
+    PALPC_HANDLE_ATTR Attribute;
+    PVOID CaptureView = NULL, StaticView = NULL;
+    NTSTATUS Status;
+
+    Status = AlpcInitializeMessageAttribute(ALPC_MESSAGE_HANDLE_ATTRIBUTE, &Send.Header,
+                                            sizeof(Send), &RequiredSize);
+    if (!NT_SUCCESS(Status)) return Status;
+    Status = AlpcInitializeMessageAttribute(ALPC_MESSAGE_HANDLE_ATTRIBUTE, &Receive.Header,
+                                            sizeof(Receive), &RequiredSize);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Size.QuadPart = CSR_CSRSS_SECTION_SIZE;
+    Status = NtCreateSection(&CaptureSection, SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE,
+                             NULL, &Size, PAGE_READWRITE, SEC_RESERVE, NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    ViewSize = CSR_CSRSS_SECTION_SIZE;
+    Status = NtMapViewOfSection(CaptureSection, NtCurrentProcess(), &CaptureView, 0,
+                                0, NULL, &ViewSize, ViewUnmap, 0, PAGE_READWRITE);
+    if (NT_SUCCESS(Status))
+    {
+        Attribute = AlpcGetMessageAttribute(&Send.Header, ALPC_MESSAGE_HANDLE_ATTRIBUTE);
+        Attribute->Flags = 0;
+        Attribute->Handle = CaptureSection;
+        Attribute->ObjectType = ALPC_PORFLG_OBJECT_TYPE_SECTION;
+        Attribute->DesiredAccess = SECTION_QUERY | SECTION_MAP_READ | SECTION_MAP_WRITE;
+        Send.Header.ValidAttributes = ALPC_MESSAGE_HANDLE_ATTRIBUTE;
+
+        ConnectionInfo->DebugFlags = CSR_CONNECT_SECTION_HANDLES;
+        ConnectionInfo->PortViewBase = CaptureView;
+        PortAttributes->Flags |= ALPC_PORFLG_ALLOW_DUP_OBJECT;
+        PortAttributes->DupObjectTypes = ALPC_PORFLG_OBJECT_TYPE_SECTION;
+        Status = NtAlpcConnectPort(&CsrApiPort, PortName, NULL, PortAttributes,
+                                   ALPC_SYNC_CONNECTION, SystemSid, Message, BufferLength,
+                                   &Receive.Header, &Send.Header, NULL);
+    }
+
+    NtClose(CaptureSection);
+    if (!NT_SUCCESS(Status)) goto Failure;
+
+    if (!(Receive.Header.ValidAttributes & ALPC_MESSAGE_HANDLE_ATTRIBUTE))
+    {
+        Status = STATUS_INVALID_PORT_HANDLE;
+        goto Failure;
+    }
+
+    Attribute = AlpcGetMessageAttribute(&Receive.Header, ALPC_MESSAGE_HANDLE_ATTRIBUTE);
+    if (Attribute->Flags != 0 ||
+        Attribute->ObjectType != ALPC_PORFLG_OBJECT_TYPE_SECTION ||
+        Attribute->DesiredAccess != SECTION_MAP_READ)
+    {
+        Status = STATUS_INVALID_PORT_HANDLE;
+        goto Failure;
+    }
+
+    StaticSection = Attribute->Handle;
+    if (!(ConnectionInfo->DebugFlags & CSR_CONNECT_SECTION_HANDLES) ||
+        ConnectionInfo->PortViewBase != CaptureView ||
+        ConnectionInfo->SharedSectionBase == NULL)
+    {
+        Status = STATUS_INVALID_PORT_HANDLE;
+        goto Failure;
+    }
+
+    StaticView = ConnectionInfo->SharedSectionBase;
+    ViewSize = 0;
+    Status = NtMapViewOfSection(StaticSection, NtCurrentProcess(), &StaticView, 0,
+                                0, NULL, &ViewSize, ViewUnmap, SEC_NO_CHANGE, PAGE_READONLY);
+    if (!NT_SUCCESS(Status)) goto Failure;
+    if (StaticView != ConnectionInfo->SharedSectionBase)
+    {
+        NtUnmapViewOfSection(NtCurrentProcess(), StaticView);
+        Status = STATUS_CONFLICTING_ADDRESSES;
+        goto Failure;
+    }
+
+    NtClose(StaticSection);
+    ConnectionInfo->DebugFlags &= ~CSR_CONNECT_SECTION_HANDLES;
+    return STATUS_SUCCESS;
+
+Failure:
+    if (StaticSection != NULL) NtClose(StaticSection);
+    if (CsrApiPort != NULL)
+    {
+        NtClose(CsrApiPort);
+        CsrApiPort = NULL;
+    }
+    if (CaptureView != NULL) NtUnmapViewOfSection(NtCurrentProcess(), CaptureView);
+    return Status;
+}
+#endif
+
 static NTSTATUS
 CsrpConnectToServer(
     _In_ PCWSTR ObjectDirectory)
@@ -87,6 +199,9 @@ CsrpConnectToServer(
 
     /* Setup the QoS */
     RtlZeroMemory(&PortAttributes, sizeof(PortAttributes));
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    PortAttributes.Flags = ALPC_PORFLG_ALLOW_MULTIHANDLE_ATTRIBUTE;
+#endif
     PortAttributes.MaxMessageLength = PAGE_SIZE;
     PortAttributes.SecurityQos.Length = sizeof(PortAttributes.SecurityQos);
     PortAttributes.SecurityQos.ImpersonationLevel = SecurityImpersonation;
@@ -118,6 +233,10 @@ CsrpConnectToServer(
     }
 
     /* Connect to the port */
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+    Status = CsrpConnectWithSectionHandles(&PortName, &PortAttributes, SystemSid,
+                                          &ConnectMsg.Header, ConnectionInfo, &BufferLength);
+#else
     Status = NtAlpcConnectPort(&CsrApiPort,
                                &PortName,
                                NULL,
@@ -129,6 +248,7 @@ CsrpConnectToServer(
                                NULL,
                                NULL,
                                NULL);
+#endif
     RtlFreeSid(SystemSid);
     if (!NT_SUCCESS(Status))
     {
@@ -364,13 +484,14 @@ C_ASSERT((sizeof(TEST) - sizeof(TEST_EMBEDDED)) != FIELD_OFFSET(TEST, Three));
 /*
  * @implemented
  */
+static
 NTSTATUS
-NTAPI
-CsrClientCallServer(
+CsrpClientCallServer(
     _Inout_ PCSR_API_MESSAGE ApiMessage,
     _Inout_opt_ PCSR_CAPTURE_BUFFER CaptureBuffer,
     _In_ CSR_API_NUMBER ApiNumber,
-    _In_ ULONG DataLength)
+    _In_ ULONG DataLength,
+    _In_opt_ PALPC_MESSAGE_ATTRIBUTES SendAttributes)
 {
     NTSTATUS Status;
     SIZE_T BufferLength;
@@ -451,7 +572,7 @@ CsrClientCallServer(
         Status = NtAlpcSendWaitReceivePort(CsrApiPort,
                                            ALPC_MSGFLG_SYNC_REQUEST,
                                            &ApiMessage->Header,
-                                           NULL,
+                                           SendAttributes,
                                            &ApiMessage->Header,
                                            &BufferLength,
                                            NULL,
@@ -516,6 +637,71 @@ CsrClientCallServer(
     DPRINT("Got back: 0x%lx\n", ApiMessage->Status);
     return ApiMessage->Status;
 }
+
+NTSTATUS
+NTAPI
+CsrClientCallServer(
+    _Inout_ PCSR_API_MESSAGE ApiMessage,
+    _Inout_opt_ PCSR_CAPTURE_BUFFER CaptureBuffer,
+    _In_ CSR_API_NUMBER ApiNumber,
+    _In_ ULONG DataLength)
+{
+    return CsrpClientCallServer(ApiMessage, CaptureBuffer, ApiNumber, DataLength, NULL);
+}
+
+#if defined(_M_AMD64) && !defined(_M_ARM64EC)
+NTSTATUS
+NTAPI
+CsrClientCallServerWithHandles(
+    _Inout_ PCSR_API_MESSAGE ApiMessage,
+    _Inout_opt_ PCSR_CAPTURE_BUFFER CaptureBuffer,
+    _In_ CSR_API_NUMBER ApiNumber,
+    _In_ ULONG DataLength,
+    _In_opt_ HANDLE ProcessHandle,
+    _In_ HANDLE ThreadHandle)
+{
+    struct
+    {
+        ALPC_MESSAGE_ATTRIBUTES Header;
+        ALPC_HANDLE_ATTR HandleAttribute;
+    } Attributes;
+    ALPC_HANDLE_ATTR32 Entries[2] =
+    {
+        {ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS, HandleToUlong(ProcessHandle), 0, 0},
+        {ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS, HandleToUlong(ThreadHandle), 0, 0}
+    };
+    PALPC_HANDLE_ATTR HandleAttribute;
+    SIZE_T RequiredSize;
+    NTSTATUS Status;
+
+    if (InsideCsrProcess)
+        return CsrClientCallServer(ApiMessage, CaptureBuffer, ApiNumber, DataLength);
+
+    Status = AlpcInitializeMessageAttribute(ALPC_MESSAGE_HANDLE_ATTRIBUTE,
+                                            &Attributes.Header,
+                                            sizeof(Attributes),
+                                            &RequiredSize);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    HandleAttribute = AlpcGetMessageAttribute(&Attributes.Header, ALPC_MESSAGE_HANDLE_ATTRIBUTE);
+    if (ProcessHandle != NULL)
+    {
+        HandleAttribute->Flags = ALPC_HANDLEFLG_INDIRECT;
+        HandleAttribute->HandleAttrArray = (PALPC_MESSAGE_HANDLE_INFORMATION)Entries;
+        HandleAttribute->HandleCount = RTL_NUMBER_OF(Entries);
+    }
+    else
+    {
+        HandleAttribute->Flags = ALPC_HANDLEFLG_DUPLICATE_SAME_ACCESS;
+        HandleAttribute->Handle = ThreadHandle;
+        HandleAttribute->ObjectType = ALPC_PORFLG_OBJECT_TYPE_THREAD;
+    }
+    HandleAttribute->DesiredAccess = 0;
+    Attributes.Header.ValidAttributes = ALPC_MESSAGE_HANDLE_ATTRIBUTE;
+    return CsrpClientCallServer(ApiMessage, CaptureBuffer, ApiNumber, DataLength, &Attributes.Header);
+}
+#endif
 
 /*
  * @implemented
