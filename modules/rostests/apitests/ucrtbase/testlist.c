@@ -4,6 +4,7 @@
 #include <wine/test.h>
 
 extern void func_C99Math(void);
+extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__finite(void);
 extern void func_fmod_special(void);
@@ -97,6 +98,7 @@ extern void func_makepath_s(void);
 const struct test winetest_testlist[] =
 {
     { "C99Math", func_C99Math },
+    { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_finite", func__finite },
     { "fmod_special", func_fmod_special },

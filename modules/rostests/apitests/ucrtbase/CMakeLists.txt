@@ -14,6 +14,7 @@ endif()
 list(APPEND SOURCE
     wcsncat_s.c
     C99Math.c
+    wcsupr_s.c
     cbrt.c
     ../crt/_finite.c
     fmod_special.c
