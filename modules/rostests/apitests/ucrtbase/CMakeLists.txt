@@ -64,6 +64,7 @@ list(APPEND SOURCE
     pow_special.c
     mkgmtime64.c
     ../crt/ldexp.c
+    gmtime32.c
     ldexp_status.c
     ../crt/fma.c
     ../crt/log.c
