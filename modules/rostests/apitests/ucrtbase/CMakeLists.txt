@@ -55,6 +55,7 @@ list(APPEND SOURCE
     sinh_range.c
     splitpath_s.c
     ../crt/sqrt.c
+    asctime_s.c
     strtof_hex.c
     fdim.c
     ../crt/system.c
