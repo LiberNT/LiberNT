@@ -69,7 +69,6 @@ typedef struct _SMBC_FILE_ATTRIBUTE_TAG_INFORMATION {
     ULONG ReparseTag;
 } SMBC_FILE_ATTRIBUTE_TAG_INFORMATION;
 
-static SMBC_CONFIG g_Config;
 static CRITICAL_SECTION g_SessionsLock;   /* the session table and the connect sequence */
 static SMBC_SESSION g_Sessions[SMBC_MAX_SESSIONS];
 static CRITICAL_SECTION g_OpensLock;      /* the open table */
@@ -458,6 +457,93 @@ SmbcLibCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD T
     return SmbcStatusFromLib(Session, Status);
 }
 
+/* a LOCK's command (round 4b, item e): queued like every command, but waited without the session's
+ * lock (SmbcLibNotifyWait), so the UNLOCK upcall of another handle runs and answers the server while
+ * this lock is pending; the caller holds Session->Lock and holds it again when this returns */
+int SmbcLibNotifyWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs);
+
+static NTSTATUS
+SmbcLibLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, PSMBC_CB Cb, DWORD TimeoutMs)
+{
+    int Status;
+
+    if (Pdu == NULL)
+    {
+        SmbcLog("smbc: command refused: %s\n", smb2_get_error(Session->Ctx));
+        return SmbcStatusFromLib(Session, -ENOMEM);
+    }
+    smb2_queue_pdu(Session->Ctx, Pdu);
+    LeaveCriticalSection(&Session->Lock);
+    Status = SmbcLibNotifyWait(Session, Cb, TimeoutMs);
+    EnterCriticalSection(&Session->Lock);
+    if (Status == WSAETIMEDOUT)
+        return SMBC_STATUS_IO_TIMEOUT;
+    if (Status == EIO)
+        return SMBC_STATUS_CONNECTION_DISCONNECTED;
+    return SmbcStatusFromLib(Session, Status);
+}
+
+/* One service tick of the session's context: its sockets polled for zero ms, what is ready serviced.
+ * The caller holds Session->Lock (the context is one thread at a time). */
+static int
+SmbcLibService(PSMBC_SESSION Session)
+{
+    const t_socket *Sockets;
+    WSAPOLLFD PollFds[8];
+    size_t Count = 0, i;
+    int Fallback = -1, Ready;
+
+    Sockets = smb2_get_fds(Session->Ctx, &Count, &Fallback);
+    if (Count == 0 || Count > ARRAYSIZE(PollFds))
+        return EIO;
+    for (i = 0; i < Count; i++)
+    {
+        PollFds[i].fd = Sockets[i];
+        PollFds[i].events = (short)smb2_which_events(Session->Ctx);
+        PollFds[i].revents = 0;
+    }
+    Ready = WSAPoll(PollFds, (ULONG)Count, 0);
+    if (Ready == SOCKET_ERROR)
+        return -WSAGetLastError();
+    if (Ready == 0)
+        return smb2_service_fd(Session->Ctx, PollFds[0].fd, 0) < 0 ? EIO : 0;   /* the timeouts advance */
+    for (i = 0; i < Count; i++)
+    {
+        if (PollFds[i].revents == 0)
+            continue;
+        if (smb2_service_fd(Session->Ctx, PollFds[i].fd, PollFds[i].revents) < 0)
+            return EIO;
+        break;
+    }
+    return 0;
+}
+
+/* The wait of a CHANGE_NOTIFY (round 4, item 5): the command is queued and the session's lock is free,
+ * so the session's other upcalls run while the server holds the notify; this thread ticks the context
+ * when nobody else does (another upcall's wait services it too, and the callback then sets Cb->Done).
+ * WSAETIMEDOUT when nothing came in TimeoutMs: the command stays with the library and the callback's
+ * memory stays valid until the caller marks it abandoned, under the lock, after this returns. */
+int
+SmbcLibNotifyWait(PSMBC_SESSION Session, PSMBC_CB Cb, DWORD TimeoutMs)
+{
+    ULONGLONG Deadline = GetTickCount64() + TimeoutMs;
+    int Serviced;
+
+    while (!Cb->Done && GetTickCount64() < Deadline)
+    {
+        if (TryEnterCriticalSection(&Session->Lock))
+        {
+            Serviced = SmbcLibService(Session);
+            LeaveCriticalSection(&Session->Lock);
+            if (Serviced < 0 && !Cb->Done)
+                return Serviced;
+        }
+        if (!Cb->Done)
+            Sleep(20);
+    }
+    return Cb->Done ? Cb->Status : WSAETIMEDOUT;
+}
+
 /* ---- CONNECT (design section 15) ---------------------------------------------------------------- */
 
 BOOL
@@ -525,17 +611,21 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
     RtlZeroMemory(Result, sizeof(SMB2_CONNECT_RESULT));
     if (!SmbcRecordString(Upcall, &Upcall->Server, Server, ARRAYSIZE(Server)) || Server[0] == 0)
         return SMBC_STATUS_INVALID_PARAMETER;
-    if (g_Config.Server[0] != 0 && _wcsicmp(g_Config.Server, Server) != 0)
-    {
-        SmbcLog("smbc: CONNECT %S: not the configured server\n", Server);
-        return SMBC_STATUS_BAD_NETWORK_PATH;
-    }
 
     /* the whole connect sequence under the table lock: one context per (server, LUID) */
     EnterCriticalSection(&g_SessionsLock);
     Session = SmbcFindSessionLocked(Server, &Upcall->LogonId);
     if (Session != NULL)
     {
+        /* a live session for this server and logon session: the same account reuses it, other
+         * credentials offered now are refused (ERROR_SESSION_CREDENTIAL_CONFLICT through the caller) */
+        if (SmbcCredsSessionConflict(Upcall, Session))
+        {
+            SmbcLog("smbc: CONNECT %S luid %08lX.%08lX: other credentials for a live session, refused\n", Server,
+                    Upcall->LogonId.HighPart, Upcall->LogonId.LowPart);
+            LeaveCriticalSection(&g_SessionsLock);
+            return SMBC_STATUS_NETWORK_CREDENTIAL_CONFLICT;
+        }
         Result->Session = Session->Id;
         Result->MaxReadSize = Session->MaxReadSize;
         LeaveCriticalSection(&g_SessionsLock);
@@ -560,12 +650,8 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
         LeaveCriticalSection(&g_SessionsLock);
         return SMBC_STATUS_INSUFFICIENT_RESOURCES;
     }
-    smb2_set_sign(Session->Ctx, g_Config.Sign ? 1 : 0);
-    smb2_set_timeout(Session->Ctx, (int)g_Config.TimeoutS);
-    smb2_set_user(Session->Ctx, g_Config.User);
-    smb2_set_password(Session->Ctx, g_Config.Password);
-    if (g_Config.Domain[0] != 0)
-        smb2_set_domain(Session->Ctx, g_Config.Domain);
+    smb2_set_sign(Session->Ctx, 1);          /* signing required (B1 policy) unless a switch of the server's says otherwise */
+    smb2_set_timeout(Session->Ctx, 30);
     smb2_set_workstation(Session->Ctx, "LiberNT");
 
     RtlZeroMemory(&Cb, sizeof(Cb));
@@ -576,7 +662,7 @@ SmbcEngineConnect(PSMB2_UPCALL_HEADER Upcall, PSMB2_CONNECT_RESULT Result)
      * smb2_connect_share_async (libsmb2.c:1442-1528), which also tree-connects a share. IPC$ is
      * the share every server has; the shares the driver names are tree connects on this session. */
     /* lane C: the store, the policy and the prompt decide who logs on; the logon and its wait run inside */
-    Length = SmbcCredsConnect(Upcall, Session, Utf8, g_Config.Sign, g_Config.User, g_Config.Password, g_Config.Domain, SmbcLibCallback, &Cb);
+    Length = SmbcCredsConnect(Upcall, Session, Utf8, SmbcLibCallback, &Cb);
     Status = Length < 0 ? SmbcStatusFromLib(Session, Length) : SMBC_STATUS_SUCCESS;
     if (Status != SMBC_STATUS_SUCCESS)
     {
@@ -1290,13 +1376,6 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
             Params->FileInformationClass, Utf8, Params->Flags, *Returned);
     LeaveCriticalSection(&Session->Lock);
     return SMBC_STATUS_SUCCESS;
-}
-
-/* the configuration, read once at START (service.c) */
-BOOL
-SmbcEngineLoadConfig(VOID)
-{
-    return SmbcConfigLoad(&g_Config);
 }
 
 /* Integration hook (the write path): the one line engine_write.c and engine_setinfo.c need

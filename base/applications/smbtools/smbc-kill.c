@@ -116,7 +116,8 @@ OpenProcessByName(PCWSTR Match, PDWORD Pid)
             *Pid = (DWORD)(ULONG_PTR)Spi->UniqueProcessId;
             printf("smbc-kill: %S pid %lu session %lu image '%S'\n", Match, *Pid, Spi->SessionId,
                    Spi->ImageName.Buffer);
-            Process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION, FALSE, *Pid);
+            /* SYNCHRONIZE: the wait for the exit is the measurement */
+            Process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, *Pid);
             break;
         }
         if (Spi->NextEntryOffset == 0)
@@ -184,7 +185,7 @@ ListProcesses(PCWSTR Match)
 int wmain(int argc, wchar_t **argv)
 {
     PCWSTR Match = L"smbc.exe";
-    DWORD Pid, ExitCode = (DWORD)-1;
+    DWORD Pid, ExitCode = (DWORD)-1, Wait, Ticks, Elapsed;
     HANDLE Process;
     int i;
 
@@ -197,9 +198,12 @@ int wmain(int argc, wchar_t **argv)
         }
         else if (wcscmp(argv[i], L"-h") == 0 || wcscmp(argv[i], L"--help") == 0)
         {
-            printf("usage: smbc-kill [--list [name]] [name]\n");
+            /* the kill is always abrupt: TerminateProcess, no stop request to the service */
+            printf("usage: smbc-kill [--list [name]] [/f] [name]   (/f: abrupt kill, the default)\n");
             return 0;
         }
+        else if (wcscmp(argv[i], L"/f") == 0 || wcscmp(argv[i], L"-f") == 0)
+            continue;
         else
             Match = argv[i];
     }
@@ -220,11 +224,15 @@ int wmain(int argc, wchar_t **argv)
         CloseHandle(Process);
         return 1;
     }
-    WaitForSingleObject(Process, 10000);
-    if (GetExitCodeProcess(Process, &ExitCode))
-        printf("smbc-kill: pid %lu terminated, exit code %lu\n", Pid, ExitCode);
+    Ticks = GetTickCount();
+    Wait = WaitForSingleObject(Process, 10000);
+    Elapsed = GetTickCount() - Ticks;
+    if (Wait != WAIT_OBJECT_0)
+        printf("smbc-kill: pid %lu still running after %lu ms (wait %lu)\n", Pid, Elapsed, Wait);
+    else if (GetExitCodeProcess(Process, &ExitCode))
+        printf("smbc-kill: pid %lu terminated, exit code %lu, %lu ms after TerminateProcess\n", Pid, ExitCode, Elapsed);
     else
-        printf("smbc-kill: pid %lu terminated (exit code not read: error %lu)\n", Pid, GetLastError());
+        printf("smbc-kill: pid %lu terminated after %lu ms (exit code not read: error %lu)\n", Pid, Elapsed, GetLastError());
     CloseHandle(Process);
     return 0;
 }

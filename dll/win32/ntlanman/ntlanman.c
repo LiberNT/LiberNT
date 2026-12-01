@@ -31,6 +31,12 @@
 #include "servers.h"
 #endif
 
+#ifdef SMB_INTEGRATE_LANE_C
+/* INTEGRATION HOOK (lane C): a typed account of WNetAddConnection goes into the engine's
+ * credential store; creds.c's store part (SMBC_CREDS_STORE_ONLY) is compiled into this module */
+#include "creds.h"
+#endif
+
 #include <wine/debug.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(ntlanman);
@@ -83,6 +89,35 @@ NpExecute(PCWSTR Request, PWSTR Reply)
     if (Error != NO_ERROR)
         TRACE("%s: %lu\n", debugstr_w(Request), Error);
     return Error == NO_ERROR ? WN_SUCCESS : (Error == ERROR_NO_NETWORK ? WN_NO_NETWORK : Error);
+}
+
+/* the share is opened once the mapping exists, as the redirector does: a share that cannot be
+ * reached (missing, wrong account) undoes the mapping and its error is the answer */
+static
+DWORD
+NpCheckShare(PCWSTR Remote, PCWSTR Local)
+{
+    WCHAR Request[SMBC_CTL_PAYLOAD_CHARS], Reply[NP_REPLY_CHARS];
+    DWORD Error;
+
+    if (GetFileAttributesW(Remote) != INVALID_FILE_ATTRIBUTES)
+        return WN_SUCCESS;
+    Error = GetLastError();
+    _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|1", SMBC_CTL_CMD_UNMAP, Local[0] != 0 ? Local : Remote);
+    Request[ARRAYSIZE(Request) - 1] = 0;
+    if (NpExecute(Request, Reply) == WN_SUCCESS)
+        NpReplyStatus(Reply);
+    switch (Error)
+    {
+        case ERROR_BAD_NET_NAME:
+        case ERROR_BAD_NETPATH:
+        case ERROR_BAD_PATHNAME:
+            return WN_BAD_NETNAME;
+        case ERROR_INVALID_PARAMETER:
+            return WN_BAD_VALUE;
+        default:
+            return Error;
+    }
 }
 
 /* one line of a reply in place: the line is NUL-terminated, *Cursor moves past it; FALSE
@@ -299,6 +334,35 @@ NPAddConnection3(HWND hwndOwner,
     SmbcMappingNormalizeRemote(lpNetResource->lpRemoteName, Remote);
     if (Remote[0] == 0)
         return WN_BAD_NETNAME;
+#ifdef SMB_INTEGRATE_LANE_C
+    /* INTEGRATION HOOK (lane C): a typed account goes into the engine's credential store so the
+     * connection the share check opens uses it; without a password the stored or configured
+     * account connects */
+    if (lpUserName != NULL && lpUserName[0] != 0 && lpPassword != NULL && lpPassword[0] != 0)
+    {
+        CHAR Server[256], User[256], Domain[256], Secret[128];
+        WCHAR ServerW[256], *Backslash;
+        LPCWSTR UserW = lpUserName, DomainW = L"";
+
+        wcsncpy(ServerW, Remote + 2, ARRAYSIZE(ServerW) - 1);
+        ServerW[ARRAYSIZE(ServerW) - 1] = 0;
+        Backslash = wcschr(ServerW, L'\\');
+        if (Backslash != NULL)
+            *Backslash = 0;
+        Backslash = wcschr(lpUserName, L'\\');
+        if (Backslash != NULL)
+        {
+            *Backslash = 0;
+            DomainW = lpUserName;
+            UserW = Backslash + 1;
+        }
+        WideCharToMultiByte(CP_UTF8, 0, ServerW, -1, Server, sizeof(Server), NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, UserW, -1, User, sizeof(User), NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, DomainW, -1, Domain, sizeof(Domain), NULL, NULL);
+        WideCharToMultiByte(CP_UTF8, 0, lpPassword, -1, Secret, sizeof(Secret), NULL, NULL);
+        SmbcCredsPut(Server, User, Domain, Secret, 0);
+    }
+#endif
     _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s|%s|%s|%lu", SMBC_CTL_CMD_MAP, Local, Remote, User,
                (ULONG)((dwFlags & CONNECT_UPDATE_PROFILE) ? SMBC_MAPPING_FLAG_PERSISTENT : 0));
     Request[ARRAYSIZE(Request) - 1] = 0;
@@ -306,7 +370,10 @@ NPAddConnection3(HWND hwndOwner,
     Error = NpExecute(Request, Reply);
     if (Error != WN_SUCCESS)
         return Error;
-    return NpReplyStatus(Reply);
+    Error = NpReplyStatus(Reply);
+    if (Error != WN_SUCCESS)
+        return Error;
+    return NpCheckShare(Remote, Local);
 }
 
 DWORD

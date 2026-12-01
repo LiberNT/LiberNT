@@ -42,7 +42,7 @@ MrxsmbLock(PRX_CONTEXT RxContext)
         Lock.Flags = SMB2_LOCK_FLAG_SHARED;
         break;
     case LOWIO_OP_EXCLUSIVELOCK:
-        Lock.Flags = 0;
+        Lock.Flags = SMB2_LOCK_FLAG_EXCLUSIVE;
         break;
     case LOWIO_OP_UNLOCK:
         Lock.Flags = SMB2_LOCK_FLAG_UNLOCK;

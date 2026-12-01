@@ -52,6 +52,13 @@ PSMBC_OPEN SmbcCoreOpenById(ULONGLONG Id);
 PSMBC_SESSION SmbcCoreSessionById(ULONGLONG Id);
 /* the engine's one library call pattern: issue, queue, wait, map */
 NTSTATUS SmbcCoreCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
+NTSTATUS SmbcCoreLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
+/* the wait of a CHANGE_NOTIFY (engine.c: SmbcLibNotifyWait): the session's lock is free while it waits;
+ * the caller queues the command under the lock first. The library's status, WSAETIMEDOUT when nothing
+ * came in time, EIO when the context failed */
+int SmbcCoreNotifyWait(PSMBC_SESSION Session, SMBC_CORE_CB *Cb, DWORD TimeoutMs);
+/* the library's errno (or NT error) of a command as the completion's status */
+NTSTATUS SmbcCoreStatusFromLib(PSMBC_SESSION Session, int Status);
 /* a UTF-16 string region of the record, copied and terminated */
 BOOL SmbcCoreRecordString(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, WCHAR *Dst, ULONG DstChars);
 

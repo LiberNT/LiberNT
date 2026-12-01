@@ -40,6 +40,26 @@ SmbcCoreCommand(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, D
     return SmbcLibCommand(Session, Pdu, (PSMBC_CB)Cb, TimeoutMs);
 }
 
+/* a LOCK's command: the caller holds Session->Lock; the wait runs without it (round 4b, item e) */
+NTSTATUS
+SmbcCoreLockWait(PSMBC_SESSION Session, struct smb2_pdu *Pdu, SMBC_CORE_CB *Cb, DWORD TimeoutMs)
+{
+    return SmbcLibLockWait(Session, Pdu, (PSMBC_CB)Cb, TimeoutMs);
+}
+
+/* the wait of a CHANGE_NOTIFY (engine.c: SmbcLibNotifyWait): the session's lock is free while it waits */
+int
+SmbcCoreNotifyWait(PSMBC_SESSION Session, SMBC_CORE_CB *Cb, DWORD TimeoutMs)
+{
+    return SmbcLibNotifyWait(Session, (PSMBC_CB)Cb, TimeoutMs);
+}
+
+NTSTATUS
+SmbcCoreStatusFromLib(PSMBC_SESSION Session, int Status)
+{
+    return SmbcStatusFromLib(Session, Status);
+}
+
 BOOL
 SmbcCoreRecordString(PSMB2_UPCALL_HEADER Upcall, const SMB2_REGION *Region, WCHAR *Dst, ULONG DstChars)
 {

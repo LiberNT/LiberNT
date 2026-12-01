@@ -221,6 +221,12 @@ VOID
 Smb2ChannelEngineGone(PSMB2_CHANNEL Channel)
 {
     Smb2ChannelDrain(Channel, STATUS_CONNECTION_DISCONNECTED);
+
+    /* nothing serves the channel until the next START: refuse new upcalls instead of letting each
+     * wait its budget */
+    ExAcquireFastMutex(&Channel->Lock);
+    Channel->Gone = TRUE;
+    ExReleaseFastMutex(&Channel->Lock);
 }
 
 /* STOP: fail everything, make READ return until the next START, wake a reader */
@@ -247,6 +253,11 @@ Smb2ChannelRead(PSMB2_CHANNEL Channel, PVOID Output, ULONG OutputLength, PULONG 
     for (;;)
     {
         ExAcquireFastMutex(&Channel->Lock);
+        if (Channel->Gone)
+        {
+            ExReleaseFastMutex(&Channel->Lock);
+            return STATUS_CANCELLED;
+        }
         if (Channel->Stopping)
         {
             ExReleaseFastMutex(&Channel->Lock);
@@ -457,11 +468,12 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
         return STATUS_INVALID_PARAMETER;
 
     ExAcquireFastMutex(&Channel->Lock);
-    if (Channel->Stopping)
+    if (Channel->Stopping || Channel->Gone)
     {
-        /* the engine left through STOP and nothing fetches records until the next
-         * START: answer as the drain answers (A5.5) instead of waiting the budget */
-        DPRINT1("mrxsmb: %lu refused: the engine left (STOP)\n", Request->Opcode);
+        /* the engine left through STOP or is gone: nothing fetches records until the next START, so
+         * answer as the drain answers (A5.5) instead of waiting the budget */
+        DPRINT1("mrxsmb: %lu refused: the engine left (%s)\n", Request->Opcode,
+                Channel->Stopping ? "STOP" : "gone");
         ExReleaseFastMutex(&Channel->Lock);
         return STATUS_CONNECTION_DISCONNECTED;
     }
@@ -524,6 +536,30 @@ Smb2ChannelUpcall(PSMB2_CHANNEL Channel, const SMB2_UPCALL_REQUEST *Request,
     *OutputLength = Copied;
     Smb2FreeEntry(Entry);
     return status;
+}
+
+/* IOCTL_SMB2_READ's cancel routine: the engine's thread is exiting (PspExitThread -> IoCancelThreadIo)
+ * or the engine cancelled its own reader. The reader is gone, so every upcall it would have served
+ * fails now instead of waiting out its budget; then the reader's own request is completed, through its
+ * context so that RDBSS releases that too. Runs with the cancel spin lock held, at DISPATCH_LEVEL */
+static VOID NTAPI
+Smb2ChannelReadCancel(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PSMB2_DEVICE_EXTENSION DevExt = (PSMB2_DEVICE_EXTENSION)((PBYTE)DeviceObject + sizeof(RDBSS_DEVICE_OBJECT));
+    PSMB2_CHANNEL Channel = &DevExt->Channel;
+    PRX_CONTEXT RxContext;
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    ExAcquireFastMutex(&Channel->Lock);
+    RxContext = Channel->ReaderContext;
+    Channel->ReaderContext = NULL;
+    ExReleaseFastMutex(&Channel->Lock);
+    KeSetEvent(&Channel->UpcallEvent, IO_NO_INCREMENT, FALSE);
+
+    /* fails every upcall and refuses new ones until the next START; then the reader's own request */
+    Smb2ChannelEngineGone(Channel);
+    RxCompleteRequest(RxContext, STATUS_CANCELLED);
 }
 
 NTSTATUS NTAPI
@@ -589,9 +625,6 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
                 return STATUS_INVALID_DEVICE_STATE;
             /* fall through */
         case SMB2_RDR_STATE_STARTING:
-            ExAcquireFastMutex(&Channel->Lock);
-            Channel->Stopping = FALSE;
-            ExReleaseFastMutex(&Channel->Lock);
             status = RxStartMinirdr(RxContext, &RxContext->PostRequest);
             if (status == STATUS_REDIRECTOR_STARTED)
                 status = STATUS_SUCCESS;
@@ -608,6 +641,11 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
         }
         if (status != STATUS_SUCCESS)
             return status;
+        /* a live engine has a reader again: lift the gone mark the dead one left */
+        ExAcquireFastMutex(&Channel->Lock);
+        Channel->Stopping = FALSE;
+        Channel->Gone = FALSE;
+        ExReleaseFastMutex(&Channel->Lock);
         DevExt->EngineFileObject = RxContext->CurrentIrpSp->FileObject;
         return STATUS_SUCCESS;
     }
@@ -626,10 +664,41 @@ MrxsmbDeviceControl(PRX_CONTEXT RxContext)
     case IOCTL_SMB2_READ:
     {
         ULONG Returned = 0;
+        PIRP Irp = RxContext->CurrentIrp;
+        PDRIVER_CANCEL CancelRoutine;
+        KIRQL CancelIrql;
 
         if (OutputLength == 0)
             return STATUS_INVALID_PARAMETER;
+
+        /* the reader waits in its own thread. RDBSS's cancel routine only completes a context queued to
+         * its file system process, so without one of ours a dying engine (thread exit -> IoCancelThreadIo)
+         * could never end this wait, never exit, and its file's IRP_MJ_CLEANUP would never come */
+        ExAcquireFastMutex(&Channel->Lock);
+        Channel->ReaderContext = RxContext;
+        ExReleaseFastMutex(&Channel->Lock);
+        IoAcquireCancelSpinLock(&CancelIrql);
+        IoSetCancelRoutine(Irp, Smb2ChannelReadCancel);
+        if (Irp->Cancel)
+        {
+            CancelRoutine = IoSetCancelRoutine(Irp, NULL);
+            if (CancelRoutine != NULL)
+            {
+                Irp->CancelIrql = CancelIrql;
+                CancelRoutine(IoGetCurrentIrpStackLocation(Irp)->DeviceObject, Irp);
+                return STATUS_PENDING;
+            }
+        }
+        IoReleaseCancelSpinLock(CancelIrql);
+
         status = Smb2ChannelRead(Channel, Output, OutputLength, &Returned);
+
+        /* cancelled meanwhile: the routine completed the request, so the IRP is not touched any more */
+        if (IoSetCancelRoutine(Irp, NULL) == NULL)
+            return STATUS_PENDING;
+        ExAcquireFastMutex(&Channel->Lock);
+        Channel->ReaderContext = NULL;
+        ExReleaseFastMutex(&Channel->Lock);
         RxContext->InformationToReturn = Returned;
         return status;
     }

@@ -91,9 +91,35 @@ Enumerate(
 }
 
 /* Finds the connected entry for Remote; the entry and its strings are copied into Buffer */
+/* the strings of an entry live in the enumeration buffer: a copied entry keeps
+ * pointing into it, so the pointers move with the copy */
+static
+VOID
+RelocateEntry(
+    _In_ LPNETRESOURCEW Entry,
+    _In_reads_bytes_(16384) const BYTE *From,
+    _In_reads_bytes_(16384) const BYTE *To)
+{
+    LPWSTR *Strings[4];
+    UINT i;
+
+    Strings[0] = &Entry->lpLocalName;
+    Strings[1] = &Entry->lpRemoteName;
+    Strings[2] = &Entry->lpComment;
+    Strings[3] = &Entry->lpProvider;
+    for (i = 0; i < 4; i++)
+    {
+        if (*Strings[i] && (const BYTE *)*Strings[i] >= From && (const BYTE *)*Strings[i] < From + 16384)
+            *Strings[i] = (LPWSTR)((const BYTE *)*Strings[i] + (To - From));
+    }
+}
+
+/* the connected entry of a local and a remote name (another connection to the same share
+ * does not count); its strings are relocated into Buffer */
 static
 BOOL
 FindConnected(
+    _In_z_ LPCWSTR Local,
     _In_z_ LPCWSTR Remote,
     _Out_writes_bytes_(16384) LPBYTE Buffer)
 {
@@ -114,9 +140,11 @@ FindConnected(
         for (i = 0; i < Entries; i++)
         {
             LPNETRESOURCEW Entry = (LPNETRESOURCEW)Temp + i;
-            if (Entry->lpRemoteName && _wcsicmp(Entry->lpRemoteName, Remote) == 0)
+            if (Entry->lpRemoteName && _wcsicmp(Entry->lpRemoteName, Remote) == 0 &&
+                Entry->lpLocalName && _wcsicmp(Entry->lpLocalName, Local) == 0)
             {
                 CopyMemory(Buffer, Temp, sizeof(Temp));
+                RelocateEntry((LPNETRESOURCEW)Buffer, Temp, Buffer);
                 WNetCloseEnum(Enum);
                 return TRUE;
             }
@@ -279,7 +307,7 @@ START_TEST(WNetEnum)
         return;
     }
 
-    Listed = FindConnected(Root, RootBuffer);
+    Listed = FindConnected(Local, Root, RootBuffer);
     ok(Listed, "RESOURCE_CONNECTED does not list %ls\n", Root);
     ConnectedEntry = (LPNETRESOURCEW)RootBuffer;
     if (Listed)
@@ -292,5 +320,5 @@ START_TEST(WNetEnum)
 
     Error = WNetCancelConnection2W(Local, 0, FALSE);
     ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls) returned %lu, expected NO_ERROR\n", Local, Error);
-    ok(!FindConnected(Root, RootBuffer), "RESOURCE_CONNECTED still lists %ls after the cancel\n", Root);
+    ok(!FindConnected(Local, Root, RootBuffer), "RESOURCE_CONNECTED still lists %ls after the cancel\n", Local);
 }

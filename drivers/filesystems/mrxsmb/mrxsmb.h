@@ -249,6 +249,9 @@ typedef struct _SMB2_CHANNEL {
     ULONG QueuedCount;
     ULONGLONG NextXid;
     BOOLEAN Stopping;       /* STOP seen: READ returns STATUS_DEVICE_NOT_READY until START */
+    /* the engine gone and its reader's IRP (IOCTL_SMB2_READ): appended, the wire structs above do not move */
+    BOOLEAN Gone;           /* the engine is gone: upcalls are refused, READ answers STATUS_CANCELLED, until START */
+    struct _RX_CONTEXT *ReaderContext;   /* the reader's context while its IRP can be cancelled */
 } SMB2_CHANNEL, *PSMB2_CHANNEL;
 
 /* the device extension RxRegisterMinirdr allocates after RDBSS_DEVICE_OBJECT */

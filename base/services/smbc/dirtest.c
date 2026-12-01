@@ -112,6 +112,107 @@ WritePastEnd(PCWSTR Share)
     DeleteFileW(Path);
 }
 
+/* CopyFileW onto an existing target: with bFailIfExists the collision is ERROR_ALREADY_EXISTS (183),
+ * as Windows reports it (round 4, item 4); the files live on the local disk */
+static VOID
+LocalCopyCollision(VOID)
+{
+    WCHAR Directory[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH];
+    HANDLE File;
+    DWORD Written;
+
+    GetWindowsDirectoryW(Directory, ARRAYSIZE(Directory));
+    _snwprintf(Source, ARRAYSIZE(Source) - 1, L"%s\\r4-src.txt", Directory);
+    _snwprintf(Target, ARRAYSIZE(Target) - 1, L"%s\\r4-dst.txt", Directory);
+    Source[ARRAYSIZE(Source) - 1] = Target[ARRAYSIZE(Target) - 1] = 0;
+    File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    Check(File != INVALID_HANDLE_VALUE, "local copy: the source is written", GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(File, "x", 1, &Written, NULL);
+    CloseHandle(File);
+    DeleteFileW(Target);
+    Check(CopyFileW(Source, Target, TRUE), "local copy: the first copy succeeds", GetLastError());
+    SetLastError(0);
+    Check(!CopyFileW(Source, Target, TRUE) && GetLastError() == ERROR_ALREADY_EXISTS,
+          "local copy: the second copy fails with ERROR_ALREADY_EXISTS (183)", GetLastError());
+    Check(CopyFileW(Source, Target, FALSE), "local copy: without the flag the copy overwrites", GetLastError());
+    DeleteFileW(Source);
+    DeleteFileW(Target);
+}
+
+typedef struct _NOTIFY_THREAD {
+    HANDLE Directory;
+    UCHAR Buffer[4096];
+    DWORD Returned;
+    DWORD Error;
+    ULONGLONG Started, Ended;
+    BOOL Result;
+} NOTIFY_THREAD;
+
+static DWORD WINAPI
+NotifyThread(PVOID Context)
+{
+    NOTIFY_THREAD *T = Context;
+
+    T->Started = GetTickCount64();
+    SetLastError(0);
+    T->Result = ReadDirectoryChangesW(T->Directory, T->Buffer, sizeof(T->Buffer), FALSE,
+                                      FILE_NOTIFY_CHANGE_FILE_NAME, &T->Returned, NULL, NULL);
+    T->Error = GetLastError();
+    T->Ended = GetTickCount64();
+    return 0;
+}
+
+/* ReadDirectoryChangesW must not sit out the channel's budget (round 4, item 5): a change answers it
+ * at once; no change within ~2 s answers "enumerate again". The timings are printed per case. */
+static VOID
+ChangeNotify(PCWSTR Share)
+{
+    NOTIFY_THREAD T;
+    WCHAR Path[MAX_PATH], File[MAX_PATH];
+    HANDLE Thread, Handle;
+    ULONGLONG Elapsed;
+    DWORD Wait;
+    int Case;
+
+    _snwprintf(Path, ARRAYSIZE(Path) - 1, L"%s\\r4-notify-dir", Share);
+    Path[ARRAYSIZE(Path) - 1] = 0;
+    _snwprintf(File, ARRAYSIZE(File) - 1, L"%s\\r4-notify.tmp", Path);
+    File[ARRAYSIZE(File) - 1] = 0;
+    DeleteFileW(File);
+    RemoveDirectoryW(Path);
+    Check(CreateDirectoryW(Path, NULL), "notify: CreateDirectoryW", GetLastError());
+    for (Case = 0; Case < 2; Case++)
+    {
+        Handle = CreateFileW(Path, FILE_LIST_DIRECTORY | SYNCHRONIZE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        Check(Handle != INVALID_HANDLE_VALUE, "notify: the directory opens", GetLastError());
+        if (Handle == INVALID_HANDLE_VALUE)
+            break;
+        ZeroMemory(&T, sizeof(T));
+        T.Directory = Handle;
+        Thread = CreateThread(NULL, 0, NotifyThread, &T, 0, NULL);
+        Sleep(600);   /* the request is on its way to the server */
+        if (Case == 0)
+            CloseHandle(CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL));
+        Wait = WaitForSingleObject(Thread, 15000);
+        Elapsed = T.Ended - T.Started;
+        if (Case == 0)
+            DeleteFileW(File);
+        printf("     notify case %s: wait %lu, result %d, %lu bytes, error %lu, %I64u ms\n",
+               Case == 0 ? "with a change" : "without a change", Wait, T.Result, T.Returned, T.Error, Elapsed);
+        Check(Wait == WAIT_OBJECT_0, Case == 0 ? "notify: a change ends the wait" : "notify: no change ends the wait",
+              GetLastError());
+        Check(Wait == WAIT_OBJECT_0 && Elapsed < 5000, "notify: the wait ends within 5 s", GetLastError());
+        if (Wait == WAIT_OBJECT_0)
+            CloseHandle(Thread);
+        CloseHandle(Handle);
+    }
+    RemoveDirectoryW(Path);
+}
+
 int main(int argc, char **argv)
 {
     WCHAR Path[MAX_PATH];
@@ -154,6 +255,8 @@ int main(int argc, char **argv)
     Check(!RemoveDirectoryW(Path) && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND),
           "RemoveDirectoryW of a missing directory fails with 2 or 3", GetLastError());
     WritePastEnd(Share);
+    ChangeNotify(Share);
+    LocalCopyCollision();
     printf("smbc-dirtest: %d failure(s)\n", Failures);
     return Failures;
 }
