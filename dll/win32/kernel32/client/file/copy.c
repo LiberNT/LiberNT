@@ -76,7 +76,7 @@ CopyLoop (
                                                       BytesCopied,
                                                       SourceFileSize,
                                                       BytesCopied,
-                                                      0,
+                                                      1,
                                                       CallbackReason,
                                                       FileHandleSource,
                                                       FileHandleDest,
