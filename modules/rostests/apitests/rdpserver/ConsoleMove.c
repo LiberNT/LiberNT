@@ -21,10 +21,12 @@
 typedef DWORD (WINAPI *ACTIVE_CONSOLE)(VOID);
 typedef BOOL (WINAPI *QUERY_SESSION)(HANDLE, DWORD, WTS_INFO_CLASS, LPWSTR *, DWORD *);
 typedef VOID (WINAPI *FREE_MEMORY)(PVOID);
+typedef BOOL (WINAPI *ENUMERATE_SESSIONS)(HANDLE, DWORD, DWORD, PWTS_SESSION_INFOW *, DWORD *);
 
 static ACTIVE_CONSOLE ActiveConsole;
 static QUERY_SESSION QuerySession;
 static FREE_MEMORY FreeMemory;
+static ENUMERATE_SESSIONS EnumerateSessions;
 
 /* winpr links WTS functions of its own, so the system's are looked up */
 static BOOL
@@ -38,8 +40,9 @@ LoadSessionFunctions(VOID)
     {
         QuerySession = (QUERY_SESSION)(void *)GetProcAddress(Wtsapi, "WTSQuerySessionInformationW");
         FreeMemory = (FREE_MEMORY)(void *)GetProcAddress(Wtsapi, "WTSFreeMemory");
+        EnumerateSessions = (ENUMERATE_SESSIONS)(void *)GetProcAddress(Wtsapi, "WTSEnumerateSessionsW");
     }
-    return ActiveConsole && QuerySession && FreeMemory;
+    return ActiveConsole && QuerySession && FreeMemory && EnumerateSessions;
 }
 
 static BOOL
@@ -93,11 +96,52 @@ CheckRemoteDisplay(VOID)
        Device.DeviceString);
 }
 
+static DWORD
+UserSession(PCWSTR User)
+{
+    PWTS_SESSION_INFOW Sessions;
+    WCHAR Name[128];
+    DWORD Count, Index, Found = MAXDWORD;
+
+    if (!EnumerateSessions(WTS_CURRENT_SERVER_HANDLE, 0, 1, &Sessions, &Count))
+        return MAXDWORD;
+    for (Index = 0; Index < Count && Found == MAXDWORD; Index++)
+    {
+        if (QueryString(Sessions[Index].SessionId, WTSUserName, Name, ARRAYSIZE(Name)) && !_wcsicmp(Name, User))
+            Found = Sessions[Index].SessionId;
+    }
+    FreeMemory(Sessions);
+    return Found;
+}
+
 static BOOL
 ConsoleMoved(DWORD Console)
 {
     DWORD Now = ActiveConsole();
     return Now != Console && Now != MAXDWORD;
+}
+
+/* A client of another user gets a session of its own; the console session nobody signed in to stays the console */
+static VOID
+SignInNextToConsole(DWORD Console)
+{
+    RDP_CLIENT Client;
+    WCHAR Name[128];
+    DWORD Session = MAXDWORD, Wait;
+
+    if (!RdpTestAddUser(L"rdpfree"))
+        return;
+    RdpClientStart(&Client, "rdpfree", NULL);
+    ok(RdpClientWaitConnected(&Client), "rdpfree could not connect: 0x%08x\n", Client.Error);
+    for (Wait = 0; Wait < 120 && Client.Alive && (Session = UserSession(L"rdpfree")) == MAXDWORD; Wait++)
+        Sleep(1000);
+    ok(Session != MAXDWORD && Session != Console, "rdpfree signed in to session %lu, the console is %lu\n", Session,
+       Console);
+    ok(ActiveConsole() == Console, "the console went from session %lu to %lu\n", Console, ActiveConsole());
+    ok(QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) && !Name[0],
+       "'%ls' is signed in at the console session %lu\n", Name, Console);
+    RdpClientStop(&Client);
+    NetUserDel(NULL, L"rdpfree");
 }
 
 START_TEST(ConsoleMove)
@@ -160,6 +204,7 @@ START_TEST(ConsoleMove)
         ok(QueryNumber(Console, WTSConnectState) == WTSDisconnected, "session %lu of %s is in state %lu\n", Console,
            User, QueryNumber(Console, WTSConnectState));
         ok(ActiveConsole() == NewConsole, "the console went from session %lu to %lu\n", NewConsole, ActiveConsole());
+        SignInNextToConsole(NewConsole);
     }
     else
     {
