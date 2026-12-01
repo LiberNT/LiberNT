@@ -187,6 +187,14 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_ptr(pcsz, &szCanonPath[10]);
 
+    {
+        const WCHAR szNoExtension[] = L"C:\\archive.v1\\notes";
+        pcsz = NULL;
+        hr = PathCchFindExtension(szNoExtension, _countof(szNoExtension), &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szNoExtension + _countof(szNoExtension) - 1);
+    }
+
     res = PathCchIsRoot(szCanonPath);
     ok_bool_false(res, "PathCchIsRoot returned");
     res = PathCchIsRoot(L"C:\\");
