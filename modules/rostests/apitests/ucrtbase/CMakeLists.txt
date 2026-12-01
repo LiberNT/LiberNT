@@ -28,6 +28,7 @@ list(APPEND SOURCE
     ../crt/acos.c
     wctype.c
     ../crt/asin.c
+    wctrans.c
     logb.c
     acosh_boundaries.c
     btowc.c
