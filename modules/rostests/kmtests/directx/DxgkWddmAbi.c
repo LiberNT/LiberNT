@@ -56,27 +56,27 @@ TestMapMemoryContractCore(VOID)
     Descriptors[2].u.Memory40.Length40 = 0x20;
 
     Address.QuadPart = 0x100000;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE), "Exact memory resource was rejected\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE, TRUE), "Exact memory resource was rejected\n");
     Address.QuadPart = 0x100800;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x800, FALSE), "Contained memory range was rejected\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x800, FALSE, TRUE), "Contained memory range was rejected\n");
     Address.QuadPart = 0x0FFFFF;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE), "Range before resource was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE, TRUE), "Range before resource was accepted\n");
     Address.QuadPart = 0x101800;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x1000, FALSE), "Range escaping resource was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x1000, FALSE, TRUE), "Range escaping resource was accepted\n");
     Address.QuadPart = 0x100000;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x100, TRUE), "Memory resource was accepted as I/O space\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x100, TRUE, TRUE), "Memory resource was accepted as I/O space\n");
 
     Address.QuadPart = 0x3C0;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x20, TRUE), "Exact I/O-port resource was rejected\n");
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x21, TRUE), "I/O-port range escape was accepted\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x20, TRUE, TRUE), "Exact I/O-port resource was rejected\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x21, TRUE, TRUE), "I/O-port range escape was accepted\n");
 
     Address.QuadPart = 0x100000000LL;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE), "Large-memory resource was decoded incorrectly\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE, TRUE), "Large-memory resource was decoded incorrectly\n");
     Address.QuadPart = -1;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE), "Negative physical address was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE, TRUE), "Negative physical address was accepted\n");
     Address.QuadPart = 0x100000;
-    ok(!DxgkAdapterMapRangeAssigned(NULL, Address, 1, FALSE), "NULL resource list was accepted\n");
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0, FALSE), "Zero-length range was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(NULL, Address, 1, FALSE, TRUE), "NULL resource list was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0, FALSE, TRUE), "Zero-length range was accepted\n");
 
     ok(DxgkAdapterMapOwnerMatches(AdapterA, NULL, AdapterA, ProcessA), "Kernel mapping rejected its adapter owner\n");
     ok(!DxgkAdapterMapOwnerMatches(AdapterA, NULL, AdapterB, ProcessA), "Kernel mapping accepted a foreign adapter\n");
