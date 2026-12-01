@@ -82,6 +82,7 @@ extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
+extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
 extern void func_remquo(void);
@@ -218,6 +219,7 @@ const struct test winetest_testlist[] =
     { "round", func_round },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
+    { "_ismbbkpunct_l", func__ismbbkpunct_l },
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
     { "remquo", func_remquo },

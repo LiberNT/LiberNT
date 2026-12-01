@@ -89,6 +89,7 @@ list(APPEND SOURCE
     ../crt/round.c
     strftime_week.c
     scalbn.c
+    _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
     gmtime64utc.c
