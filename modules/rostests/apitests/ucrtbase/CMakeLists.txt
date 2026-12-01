@@ -58,6 +58,7 @@ list(APPEND SOURCE
     strtof_hex.c
     fdim.c
     ../crt/system.c
+    wcsncmp.c
     ilogb.c
     tanh_boundaries.c
     ../crt/tan.c
