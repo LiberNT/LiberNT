@@ -26,6 +26,7 @@ extern void func_btowc(void);
 extern void func_atan(void);
 extern void func_wcscmp(void);
 extern void func_expm1(void);
+extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_nearbyint(void);
 extern void func_copysign_special(void);
@@ -126,6 +127,7 @@ const struct test winetest_testlist[] =
     { "atan", func_atan },
     { "wcscmp", func_wcscmp },
     { "expm1", func_expm1 },
+    { "iswprint", func_iswprint },
     { "ceil", func_ceil },
     { "nearbyint", func_nearbyint },
     { "copysign_special", func_copysign_special },

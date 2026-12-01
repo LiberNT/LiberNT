@@ -36,6 +36,7 @@ list(APPEND SOURCE
     ../crt/atan.c
     wcscmp.c
     expm1.c
+    iswprint.c
     ../crt/ceil.c
     nearbyint.c
     copysign_special.c
