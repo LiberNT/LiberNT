@@ -66,6 +66,7 @@ list(APPEND SOURCE
     desktop.c
     EditCompositionForm.c
     EmptyClipboard.c
+    EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterHide.c

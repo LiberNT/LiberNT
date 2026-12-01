@@ -1717,6 +1717,7 @@ static void EDIT_UpdateScrollInfo(EDITSTATE *es)
 	si.cbSize	= sizeof(SCROLLINFO);
 	si.fMask	= SIF_PAGE | SIF_POS | SIF_RANGE | SIF_DISABLENOSCROLL;
 	si.nMin		= 0;
+	/* FIXME: Windows keeps the vertical range at 0..100 and scales the position into it */
 	si.nMax		= es->line_count - 1;
 	si.nPage	= es->line_height ? (es->format_rect.bottom - es->format_rect.top) / es->line_height : 0;
 	si.nPos		= es->y_offset;
@@ -5280,6 +5281,11 @@ LRESULT WINAPI EditWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
 	case WM_NCCREATE:
 		result = EDIT_WM_NCCreate(hwnd, (LPCREATESTRUCTW)lParam, unicode);
+#ifdef __REACTOS__
+		/* The window keeps the title it was created with, whatever text the control holds later */
+		if (result)
+			result = DefWindowProcT(hwnd, msg, wParam, lParam, unicode);
+#endif
 		break;
 
 	case WM_NCDESTROY:
