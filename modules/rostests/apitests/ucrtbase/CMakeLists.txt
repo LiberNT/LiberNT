@@ -203,6 +203,7 @@ list(APPEND SOURCE
     wcschr.c
     wcscat_s.c
     testlist.c
+    _mbctohira_l.c
 )
 
 if(ARCH STREQUAL "i386")

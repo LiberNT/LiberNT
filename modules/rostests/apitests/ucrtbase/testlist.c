@@ -193,6 +193,7 @@ extern void func_nextafter(void);
 extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
 extern void func_strtok_s(void);
+extern void func__mbctohira_l(void);
 extern void func_wcschr(void);
 
 
@@ -392,6 +393,7 @@ const struct test winetest_testlist[] =
     { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
     { "strtok_s", func_strtok_s },
+    { "_mbctohira_l", func__mbctohira_l },
     { "wcschr", func_wcschr },
 
     { "makepath_s", func_makepath_s },
