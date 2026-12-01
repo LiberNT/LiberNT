@@ -923,12 +923,13 @@ SdBusHardwareAttach(
     }
 
     {
-        BUS_INTERFACE_STANDARD Bus;
+        GUID BusType;
+        ULONG Length;
 
-        if (NT_SUCCESS(SdBusQueryPciBusInterface(FdoExtension, &Bus)))
+        if (NT_SUCCESS(IoGetDeviceProperty(Pdo, DevicePropertyBusTypeGuid, sizeof(BusType), &BusType, &Length)) &&
+            IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
         {
             FdoExtension->PciDevice = TRUE;
-            Bus.InterfaceDereference(Bus.Context);
         }
     }
 
