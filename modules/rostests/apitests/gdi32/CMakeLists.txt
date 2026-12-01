@@ -74,6 +74,7 @@ list(APPEND SOURCE
     PenDelete.c
     Rectangle.c
     RealizePalette.c
+    RegionLockRace.c
     ScreenRows.c
     SelectObject.c
     SetBoundsRect.c

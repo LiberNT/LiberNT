@@ -881,7 +881,7 @@ GDIOBJ_TryLockObject(
 
     /* Check if we already own the lock */
     dwThreadId = PtrToUlong(PsGetCurrentThreadId());
-    if (pobj->dwThreadId != dwThreadId)
+    if (ReadULongNoFence(&pobj->dwThreadId) != dwThreadId)
     {
         /* Disable APCs and try acquiring the push lock */
         KeEnterCriticalRegion();
@@ -904,7 +904,7 @@ GDIOBJ_TryLockObject(
 
         /* Set us as lock owner */
         ASSERT(pobj->dwThreadId == 0);
-        pobj->dwThreadId = dwThreadId;
+        WriteULongNoFence(&pobj->dwThreadId, dwThreadId);
     }
 
     /* Increase lock count */
@@ -951,7 +951,7 @@ GDIOBJ_LockObjectWithFlags(
 
     /* Check if we already own the lock */
     dwThreadId = PtrToUlong(PsGetCurrentThreadId());
-    if (pobj->dwThreadId != dwThreadId)
+    if (ReadULongNoFence(&pobj->dwThreadId) != dwThreadId)
     {
         /* Disable APCs and acquire the push lock */
         KeEnterCriticalRegion();
@@ -971,7 +971,7 @@ GDIOBJ_LockObjectWithFlags(
 
         /* Set us as lock owner */
         ASSERT(pobj->dwThreadId == 0);
-        pobj->dwThreadId = dwThreadId;
+        WriteULongNoFence(&pobj->dwThreadId, dwThreadId);
     }
 
     /* Increase lock count */
@@ -1017,7 +1017,7 @@ GDIOBJ_vUnlockObject(POBJ pobj)
     if (pobj->cExclusiveLock == 0)
     {
         /* Reset lock owner */
-        pobj->dwThreadId = 0;
+        WriteULongNoFence(&pobj->dwThreadId, 0);
 
         /* Release the pushlock and reenable APCs */
         ExReleasePushLockExclusive(&pobj->pushlock);
@@ -1060,7 +1060,7 @@ GDIOBJ_hInsertObject(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&pobj->pushlock);
     pobj->cExclusiveLock = 1;
-    pobj->dwThreadId = PtrToUlong(PsGetCurrentThreadId());
+    WriteULongNoFence(&pobj->dwThreadId, PtrToUlong(PsGetCurrentThreadId()));
     INCREASE_THREAD_LOCK_COUNT(pobj->hHmgr);
 
     /* Get object type from the hHmgr field */
@@ -1250,14 +1250,12 @@ GDIOBJ_vDeleteObject(POBJ pobj)
         InterlockedAnd((LONG*)&gpaulRefCount[ulIndex], ~REF_MASK_VALID);
 
         /* Check if the object is exclusively locked */
-        if (pobj->cExclusiveLock != 0)
+        if (ReadULongNoFence(&pobj->dwThreadId) == PtrToUlong(PsGetCurrentThreadId()))
         {
-            DWORD dwThreadId = PtrToUlong(PsGetCurrentThreadId());
-
-            if (pobj->dwThreadId == dwThreadId)
+            if (pobj->cExclusiveLock != 0)
             {
                 /* Reset lock owner and lock count */
-                pobj->dwThreadId = 0;
+                WriteULongNoFence(&pobj->dwThreadId, 0);
                 pobj->cExclusiveLock = 0;
 
                 /* Release the pushlock and reenable APCs */

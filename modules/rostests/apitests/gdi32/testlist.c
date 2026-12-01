@@ -75,6 +75,7 @@ extern void func_PatBlt(void);
 extern void func_PenDelete(void);
 extern void func_Rectangle(void);
 extern void func_RealizePalette(void);
+extern void func_RegionLockRace(void);
 extern void func_ScreenRows(void);
 extern void func_ScriptGetFontTags(void);
 extern void func_ScriptGetLogicalWidths(void);
@@ -171,6 +172,7 @@ const struct test winetest_testlist[] =
     { "PenDelete", func_PenDelete },
     { "Rectangle", func_Rectangle },
     { "RealizePalette", func_RealizePalette },
+    { "RegionLockRace", func_RegionLockRace },
     { "ScreenRows", func_ScreenRows },
     { "ScriptGetFontTags", func_ScriptGetFontTags },
     { "ScriptGetLogicalWidths", func_ScriptGetLogicalWidths },
