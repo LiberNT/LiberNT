@@ -15,6 +15,7 @@ extern void func_asin(void);
 extern void func_logb(void);
 extern void func_acosh_boundaries(void);
 extern void func_atan(void);
+extern void func_wcscmp(void);
 extern void func_expm1(void);
 extern void func_ceil(void);
 extern void func_nearbyint(void);
@@ -87,6 +88,7 @@ const struct test winetest_testlist[] =
     { "logb", func_logb },
     { "acosh_boundaries", func_acosh_boundaries },
     { "atan", func_atan },
+    { "wcscmp", func_wcscmp },
     { "expm1", func_expm1 },
     { "ceil", func_ceil },
     { "nearbyint", func_nearbyint },
