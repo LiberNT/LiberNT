@@ -56,6 +56,7 @@ list(APPEND SOURCE
     splitpath_s.c
     ../crt/sqrt.c
     strtof_hex.c
+    wcstoull_range.c
     fdim.c
     ../crt/system.c
     ilogb.c
