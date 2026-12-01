@@ -72,7 +72,7 @@ BEGIN
         MENUITEM "&Delete", IDM_DELETE
         MENUITEM "&Rename", IDM_RENAME //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
         MENUITEM SEPARATOR
-        MENUITEM "&Properties", IDM_PROPERTIES  //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM "P&roperties", IDM_PROPERTIES
     END
 END
 

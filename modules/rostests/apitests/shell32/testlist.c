@@ -16,6 +16,7 @@ extern void func_SHGetDriveMedia(void);
 extern void func_StockIconResources(void);
 extern void func_Control_RunDLLW(void);
 extern void func_CFSFolder(void);
+extern void func_DesktopPropertiesMnemonic(void);
 extern void func_CheckEscapes(void);
 extern void func_CIDLData(void);
 extern void func_CMyComputer(void);
@@ -134,6 +135,7 @@ const struct test winetest_testlist[] =
     { "StockIconResources", func_StockIconResources },
     { "Control_RunDLLW", func_Control_RunDLLW },
     { "CFSFolder", func_CFSFolder },
+    { "DesktopPropertiesMnemonic", func_DesktopPropertiesMnemonic },
     { "CheckEscapes", func_CheckEscapes },
     { "CIDLData", func_CIDLData },
     { "CMyComputer", func_CMyComputer },
