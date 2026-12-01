@@ -2070,7 +2070,20 @@ int CDECL _ismbbkana(unsigned int c)
  */
 int CDECL _ismbcdigit_l(unsigned int ch, _locale_t locale)
 {
-    return _iswdigit_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+
+    if (ch <= 0xff)
+        return _isctype_l(ch, _DIGIT, locale);
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+        return 0;
+
+    return _iswdigit_l( msvcrt_mbc_to_wc_l(ch, locale), locale ) != 0;
 }
 
 /*********************************************************************
