@@ -630,6 +630,9 @@ struct ProcRow
     HWND     mainWnd;
     WCHAR    wndTitle[128];
     ProcExtra* x;             /* cache entry (owned by engine)    */
+    double   grpCpuPct;
+    ULONGLONG grpMemBytes;
+    double   grpDiskBps;
 };
 
 struct SvcRow
