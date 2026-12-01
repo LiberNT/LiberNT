@@ -24,6 +24,7 @@ list(APPEND SOURCE
     ../crt/asin.c
     logb.c
     acosh_boundaries.c
+    btowc.c
     ../crt/atan.c
     wcscmp.c
     expm1.c
