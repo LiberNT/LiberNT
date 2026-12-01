@@ -60,6 +60,7 @@ list(APPEND SOURCE
     ../crt/system.c
     ilogb.c
     tanh_boundaries.c
+    wcsftime.c
     ../crt/tan.c
     round_mode.c
     trunc.c
