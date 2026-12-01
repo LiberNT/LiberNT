@@ -3693,6 +3693,10 @@ unsigned char* CDECL _mbspbrk_l(const unsigned char *str,
     {
         for (p = accept; *p; p += (_ismbblead_l(*p, locale) ? 2 : 1))
         {
+            /* duplicate a bug in native implementation */
+            if (_ismbblead_l(*p, locale) && !p[1])
+                return (unsigned char*)str;
+
             if (*p == *str)
                 if (!_ismbblead_l(*p, locale) || p[1] == str[1])
                     return (unsigned char*)str;
