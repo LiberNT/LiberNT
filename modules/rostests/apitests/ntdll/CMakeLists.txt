@@ -59,6 +59,7 @@ set(ALPC_SOURCE
 
 list(APPEND SOURCE
     ThreadLastSystemCall.c
+    CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
