@@ -40,6 +40,7 @@ list(APPEND SOURCE
     ../crt/ceil.c
     iswupper.c
     nearbyint.c
+    iswalpha.c
     copysign_special.c
     wctob.c
     ../crt/cos.c

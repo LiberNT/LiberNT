@@ -30,6 +30,7 @@ extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_iswupper(void);
 extern void func_nearbyint(void);
+extern void func_iswalpha(void);
 extern void func_copysign_special(void);
 extern void func_wctob(void);
 extern void func_cos(void);
@@ -132,6 +133,7 @@ const struct test winetest_testlist[] =
     { "ceil", func_ceil },
     { "iswupper", func_iswupper },
     { "nearbyint", func_nearbyint },
+    { "iswalpha", func_iswalpha },
     { "copysign_special", func_copysign_special },
     { "wctob", func_wctob },
     { "cos", func_cos },
