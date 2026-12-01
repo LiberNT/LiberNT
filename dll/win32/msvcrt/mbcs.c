@@ -632,7 +632,10 @@ unsigned int CDECL _mbcjistojms_l(unsigned int c, _locale_t locale)
         c += 0x4000;
     }
     else
+    {
+      *_errno() = EILSEQ;
       return 0; /* Codepage is 932, but c can't be converted */
+    }
   }
 
   return c;
@@ -680,7 +683,10 @@ unsigned int CDECL _mbcjmstojis_l(unsigned int c, _locale_t locale)
         c -= 0x1f;
     }
     else
+    {
+      *_errno() = EILSEQ;
       return 0; /* Codepage is 932, but c can't be converted */
+    }
   }
 
   return c;
