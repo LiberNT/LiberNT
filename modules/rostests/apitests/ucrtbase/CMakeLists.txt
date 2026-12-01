@@ -69,6 +69,7 @@ list(APPEND SOURCE
     ../crt/frexp.c
     wmemcpy_s.c
     ../crt/log2.c
+    _ismbbkprint_l.c
     c32rtomb.c
     pow_special.c
     mkgmtime64.c
