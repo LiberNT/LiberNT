@@ -22,6 +22,7 @@ extern void func_PreAuthSession(void);
 extern void func_RemoteContention(void);
 extern void func_RemoteLogonType(void);
 extern void func_SameUser(void);
+extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
 extern void func_VideoDetect(void);
@@ -50,6 +51,7 @@ const struct test winetest_testlist[] =
     { "RemoteContention", func_RemoteContention },
     { "RemoteLogonType", func_RemoteLogonType },
     { "SameUser", func_SameUser },
+    { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },
     { "VideoDetect", func_VideoDetect },
