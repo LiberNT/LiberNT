@@ -1042,13 +1042,74 @@ int CDECL _mbsnbcpy_s(unsigned char* dst, size_t size, const unsigned char* src,
     return _mbsnbcpy_s_l(dst, size, src, n, NULL);
 }
 
+static BOOL mbscpy_orphan_lead_before(const unsigned char *start,
+        const unsigned char *boundary, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < boundary)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == boundary)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
 /*********************************************************************
  *              _mbscpy_s_l(MSVCRT.@)
  */
 int CDECL _mbscpy_s_l(unsigned char *dst, size_t size,
         const unsigned char *src, _locale_t locale)
 {
-    return _mbsnbcpy_s_l(dst, size, src, -1, locale);
+    unsigned char *p;
+    size_t available;
+
+    if(!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        dst[0] = '\0';
+        return EINVAL;
+    }
+
+    if (!locale || !locale->mbcinfo->ismbcodepage)
+        return strcpy_s((char *)dst, size, (const char *)src);
+
+    p = dst;
+    available = size;
+    while ((*p++ = *src++) != '\0' && --available > 0)
+    {
+    }
+
+    if (available == 0)
+    {
+        if (*src == '\0' && mbscpy_orphan_lead_before(dst, p, locale))
+        {
+            p[-1] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        dst[0] = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    if (mbscpy_orphan_lead_before(dst, p - 1, locale))
+    {
+        p[-2] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    return 0;
 }
 
 /*********************************************************************
