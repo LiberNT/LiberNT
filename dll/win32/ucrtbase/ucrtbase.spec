@@ -255,7 +255,7 @@
 @ cdecl _byteswap_ulong(long)
 @ cdecl _byteswap_ushort(long)
 @ cdecl _c_exit()
-@ cdecl -stub _cabs(long)
+@ cdecl _cabs(long)
 @ cdecl _callnewh(long)
 @ cdecl _calloc_base(long long)
 @ cdecl -dbg _calloc_dbg(long long long str long)
