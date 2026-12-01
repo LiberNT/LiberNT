@@ -66,6 +66,7 @@ extern void func__vsnprintf(void);
 extern void func__vsnwprintf(void);
 extern void func__wcsicmp(void);
 extern void func___wcsncnt(void);
+extern void func___wcserror_s(void);
 extern void func__wcslwr(void);
 extern void func__wcsnicmp(void);
 extern void func__wcsupr(void);
@@ -195,6 +196,7 @@ const struct test winetest_testlist[] =
     { "_vsnwprintf", func__vsnwprintf },
     { "_wcsicmp", func__wcsicmp },
     { "__wcsncnt", func___wcsncnt },
+    { "__wcserror_s", func___wcserror_s },
     { "_wcslwr", func__wcslwr },
     { "_wcsnicmp", func__wcsnicmp },
     { "_wcsupr", func__wcsupr },
