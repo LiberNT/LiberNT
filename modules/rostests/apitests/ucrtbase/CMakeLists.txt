@@ -44,6 +44,7 @@ list(APPEND SOURCE
     copysign_special.c
     wctob.c
     ../crt/cos.c
+    iswcntrl.c
     minmax.c
     wcsset_s.c
     erf_special.c
