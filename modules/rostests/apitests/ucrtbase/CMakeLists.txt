@@ -108,6 +108,7 @@ list(APPEND SOURCE
     mbsrtowcs_s_bounded.c
     ../crt/system.c
     wcsncmp.c
+    wcstok_s.c
     ilogb.c
     wctomb_s.c
     tanh_boundaries.c
