@@ -44,6 +44,7 @@ extern void func_iswcntrl(void);
 extern void func_minmax(void);
 extern void func_wcsset_s(void);
 extern void func_erf_special(void);
+extern void func_qsort(void);
 extern void func_wmemmove_s(void);
 extern void func_exp(void);
 extern void func_wcsrtombs_s(void);
@@ -180,6 +181,7 @@ const struct test winetest_testlist[] =
     { "minmax", func_minmax },
     { "wcsset_s", func_wcsset_s },
     { "erf_special", func_erf_special },
+    { "qsort", func_qsort },
     { "wmemmove_s", func_wmemmove_s },
     { "exp", func_exp },
     { "wcsrtombs_s", func_wcsrtombs_s },

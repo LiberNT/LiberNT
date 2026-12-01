@@ -57,6 +57,7 @@ list(APPEND SOURCE
     minmax.c
     wcsset_s.c
     erf_special.c
+    qsort.c
     wmemmove_s.c
     ../crt/exp.c
     wcsrtombs_s.c
