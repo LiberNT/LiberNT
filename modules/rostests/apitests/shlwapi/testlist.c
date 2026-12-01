@@ -27,6 +27,7 @@ extern void func_SHLoadRegUIString(void);
 extern void func_SHPropertyBag(void);
 extern void func_StrDup(void);
 extern void func_StrFormatByteSizeW(void);
+extern void func_StrCSpnW(void);
 extern void func_StrToInt(void);
 
 extern void func_StrChrNIW(void);
@@ -58,6 +59,7 @@ const struct test winetest_testlist[] =
     { "SHPropertyBag", func_SHPropertyBag },
     { "StrDup", func_StrDup },
     { "StrFormatByteSizeW", func_StrFormatByteSizeW },
+    { "StrCSpnW", func_StrCSpnW },
     { "StrToInt", func_StrToInt },
     { "StrChrNIW", func_StrChrNIW },
     { 0, 0 }

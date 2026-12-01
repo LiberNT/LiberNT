@@ -32,6 +32,7 @@ list(APPEND SOURCE
     StrChrNIW.c
     StrDup.c
     StrFormatByteSizeW.c
+    StrCSpnW.c
     StrToInt.c
     testdata.rc
     testlist.c)
