@@ -12,7 +12,6 @@ list(APPEND SOURCE
     engine.c
     engine_write.c
     engine_setinfo.c
-    config.c
     discovery.c
     discovery_core.h
     smbc_servers.c

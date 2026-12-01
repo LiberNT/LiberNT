@@ -15,8 +15,7 @@
  * and writes the real value, deletes the pending one) at START and before every lookup.
  *
  * The lookup order of a CONNECT (A5.2): a stored record for the server, else the prompt in the
- * caller's interactive session, else the account of smbc.conf (config.c, the fallback of last
- * resort), else guest when the policy allows it (policy.c). A record whose logon the server
+ * caller's interactive session, else guest when the policy allows it (policy.c). A record whose logon
  * refused is quarantined for 15 minutes (Failures, LastFailureTime in the record): no automatic
  * retry with it, but the user may answer the prompt with the right password.
  *
@@ -1137,9 +1136,11 @@ SmbcCredSessionOfLogon(const LUID *LogonId)
 }
 
 /* start the helper in the caller's session and read its answer within DeadlineMs; the
- * prompt's result, with *Answer filled when a record came back (the caller frees it) */
+ * prompt's result, with *Answer filled when a record came back (the caller frees it).
+ * OwnSession: the caller is a console, the helper starts in its own session (no token switch) */
 static int
-SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_ANSWER *Answer, DWORD DeadlineMs)
+SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_ANSWER *Answer, DWORD DeadlineMs,
+               int OwnSession)
 {
     WCHAR PipeName[96], CommandLine[1024], AnswerFile[MAX_PATH], SystemDirectory[MAX_PATH];
     TOKEN_STATISTICS Statistics;
@@ -1160,7 +1161,9 @@ SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_A
     SmbcCredEnablePrivilege(L"SeTcbPrivilege");
     SmbcCredEnablePrivilege(L"SeAssignPrimaryTokenPrivilege");
     SmbcCredEnablePrivilege(L"SeIncreaseQuotaPrivilege");
-    if (!WTSQueryUserToken(SessionId, &Token))
+    if (OwnSession)
+        SessionId = 0;   /* a console asking its own session: the helper just starts here */
+    else if (!WTSQueryUserToken(SessionId, &Token))
     {
         SmbcLog("smbc: creds: no token for session %lu (error %lu): nobody to ask\n", SessionId, GetLastError());
         return SMBC_PROMPT_NONE;
@@ -1200,13 +1203,14 @@ SmbcCredPrompt(const LUID *LogonId, const char *Key, PCWSTR Server, PSMBC_CRED_A
     Startup.lpDesktop = L"winsta0\\default";
     RtlZeroMemory(&Process, sizeof(Process));
     Started = GetTickCount();
-    if (CreateProcessAsUserW(Token, NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, SystemDirectory, &Startup, &Process))
+    if (Token != NULL && CreateProcessAsUserW(Token, NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, SystemDirectory, &Startup, &Process))
         Result = 1;
     else
     {
         Error = GetLastError();
-        SmbcLog("smbc: creds: CreateProcessAsUser into session %lu failed with %lu; the helper starts in this session\n",
-                SessionId, Error);
+        if (Token != NULL)
+            SmbcLog("smbc: creds: CreateProcessAsUser into session %lu failed with %lu; the helper starts in this session\n",
+                    SessionId, Error);
         Result = CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, SystemDirectory, &Startup, &Process) ? 2 : 0;
     }
     if (Result == 0)
@@ -1436,9 +1440,37 @@ SmbcCredUpcallServer(PSMB2_UPCALL_HEADER Upcall, WCHAR *Server, ULONG Chars)
     return Count != 0;
 }
 
+/* A live session exists for (server, logon session) and a CONNECT comes: TRUE when the store now
+ * holds an account for that logon session that is not the one the session logged on with (the
+ * caller typed other credentials: Windows refuses a second set for the same logon session, 1219),
+ * FALSE when nothing was offered or the same account was. Round 4, item 2 (b). */
 int
-SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server, int ConfigSign,
-                 const char *ConfigUser, const char *ConfigPassword, const char *ConfigDomain,
+SmbcCredsSessionConflict(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session)
+{
+    WCHAR Server[SMBC_MAX_NAME + 1];
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1];
+    SMBC_CRED_RECORD Record;
+    ULONG Quarantined;
+    int Found;
+
+    if (!SmbcCredUpcallServer(Upcall, Server, ARRAYSIZE(Server)) || !SmbcCredServerKey(Server, Key, sizeof(Key)))
+        return 0;
+    SmbcCredsCommitPending();   /* what `net use /user:` just left is what this CONNECT offers */
+    RtlZeroMemory(&Record, sizeof(Record));
+    Found = SmbcCredsFind(Key, &Record, &Quarantined);
+    if (Found != 1)
+        return 0;
+    if (!Session->HaveCred)
+        return 1;   /* credentials offered to a guest session */
+    Found = strcmp(Record.User, Session->Cred.User) != 0 || strcmp(Record.Domain, Session->Cred.Domain) != 0 ||
+            Record.PasswordLength != Session->Cred.PasswordLength ||
+            memcmp(Record.Password, Session->Cred.Password, Record.PasswordLength) != 0;
+    RtlZeroMemory(&Record, sizeof(Record));
+    return Found;
+}
+
+int
+SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Server,
                  SMBC_CRED_CALLBACK Callback, PVOID Private)
 {
     WCHAR Server[SMBC_MAX_NAME + 1], Address[SMBC_SERVER_NAME_MAX];
@@ -1461,7 +1493,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
      * followed by an access needs no restart (the VM proof showed the lookup missing it) */
     SmbcCredsCommitPending();
     Found = SmbcCredsFind(Key, &Record, &Quarantined);
-    SmbcPolicyLoad(Server, ConfigSign, &Policy);
+    SmbcPolicyLoad(Server, 1, &Policy);   /* signing required unless a switch of the server's or the policy says otherwise */
     Policy.HaveCredentials = Found == 1;
     Policy.PromptResult = SMBC_PROMPT_NONE;
     if (Found == 1)
@@ -1472,24 +1504,9 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     Budget = WaitMs < SMB2_RDR_CONNECT_BUDGET_MS ? WaitMs : SMB2_RDR_CONNECT_BUDGET_MS;
     PromptMs = Budget > SMBC_CRED_PROMPT_SLACK_MS ? Budget - SMBC_CRED_PROMPT_SLACK_MS : Budget / 2;
 
-    /* The config-file account is the explicit choice of the person who wrote the file (round 2, E6):
-     * it is used before anybody is asked; the prompt comes only when neither a record nor a
-     * file account is known for the server. */
-    if (!Policy.HaveCredentials && ConfigUser[0] != 0)
-    {
-        lstrcpynA(Record.Server, Key, sizeof(Record.Server));
-        lstrcpynA(Record.User, ConfigUser, sizeof(Record.User));
-        lstrcpynA(Record.Domain, ConfigDomain, sizeof(Record.Domain));
-        Record.PasswordLength = (ULONG)strlen(ConfigPassword);
-        if (Record.PasswordLength > SMBC_CRED_MAX_PASSWORD)
-            Record.PasswordLength = SMBC_CRED_MAX_PASSWORD;
-        memcpy(Record.Password, ConfigPassword, Record.PasswordLength);
-        lstrcpynA(Source, "the config file", sizeof(Source));
-        Policy.HaveCredentials = 1;
-    }
     if (!Policy.HaveCredentials)
     {
-        PromptResult = SmbcCredPrompt(&Upcall->LogonId, Key, Server, &Answer, PromptMs);
+        PromptResult = SmbcCredPrompt(&Upcall->LogonId, Key, Server, &Answer, PromptMs, 0);
         Policy.PromptResult = PromptResult;
         if (PromptResult == SMBC_PROMPT_ANSWERED)
         {
@@ -1515,7 +1532,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
         lstrcpynA(g_LastReason, Policy.PromptResult == SMBC_PROMPT_CANCELLED ? "prompt cancelled" :
                   Decision.Deny == SMBC_POLICY_STATUS_CANCELLED ? "prompt cancelled" :
                   Decision.Deny == SMBC_POLICY_STATUS_NETWORK_ACCESS_DENIED ? "guest refused by policy" :
-                  "credentials required: no record, no answer, no file account", sizeof(g_LastReason));
+                  "credentials required: no record and no answer", sizeof(g_LastReason));
         SmbcLog("smbc: creds: CONNECT %S refused %08lX: %s (%lu quarantined record(s))\n", Server,
                 Decision.Deny, g_LastReason, Quarantined);
         return (int)(LONG)Decision.Deny;
@@ -1533,7 +1550,7 @@ SmbcCredsConnect(PSMB2_UPCALL_HEADER Upcall, PSMBC_SESSION Session, PCSTR Utf8Se
     Refused = SmbcCredLogonRefused(Session->Ctx, Status);
     if (Status != 0)
     {
-        /* only a record the store keeps is quarantined: the file account and an unremembered prompt are not */
+        /* only a record the store keeps is quarantined: an unremembered prompt is not */
         if (Refused && (Found == 1 || (Record.Flags & (SMBC_CRED_FLAG_REMEMBER | SMBC_CRED_FLAG_SESSION))))
             SmbcCredsLogonFailed(&Record);
         _snprintf(g_LastReason, sizeof(g_LastReason) - 1, "%s%s%s%s", Refused ? "logon refused" :
@@ -1595,6 +1612,61 @@ SmbcCredsReconnect(PSMBC_SESSION Session, PCSTR Utf8Server, SMBC_CRED_CALLBACK C
     }
     RtlZeroMemory(&Record, sizeof(Record));
     return Status;
+}
+
+/* the server's name widened (the store and the prompt speak UTF-16 to the caller's console) */
+static PCWSTR
+SmbcCredServerWide(const char *Server, PWSTR Wide, size_t Chars)
+{
+    if (MultiByteToWideChar(CP_UTF8, 0, Server, -1, Wide, (int)Chars) == 0)
+        return NULL;
+    return Wide;
+}
+
+/* The account the engine's CONNECT would use for Server (round 4b, item b: a console mode takes
+ * it first): the stored record, found the way CONNECT finds it, the pending record of
+ * `net use /user:` committed first. 1 with *Record filled (zero it when done), 0 when there is none. */
+int
+SmbcCredsLookup(const char *Server, SMBC_CRED_RECORD *Record)
+{
+    WCHAR Wide[SMBC_MAX_NAME + 1];
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1];
+    ULONG Quarantined;
+
+    RtlZeroMemory(Record, sizeof(*Record));
+    if (SmbcCredServerWide(Server, Wide, ARRAYSIZE(Wide)) == NULL || !SmbcCredServerKey(Wide, Key, sizeof(Key)))
+        return 0;
+    SmbcCredsCommitPending();
+    return SmbcCredsFind(Key, Record, &Quarantined) == 1;
+}
+
+/* The prompt for Server in the calling process' own session (a console, not the service), bounded
+ * by PromptMs: the prompt's result (policy.h SMBC_PROMPT_*); with SMBC_PROMPT_ANSWERED *Record holds
+ * the account (zero it when done). */
+int
+SmbcCredsPromptSelf(const char *Server, unsigned long PromptMs, SMBC_CRED_RECORD *Record)
+{
+    WCHAR Wide[SMBC_MAX_NAME + 1];
+    CHAR Key[SMBC_CRED_MAX_SERVER + 1];
+    LUID LogonId = {0, 0};
+    PSMBC_CRED_ANSWER Answer;
+    int Result;
+
+    RtlZeroMemory(Record, sizeof(*Record));
+    if (SmbcCredServerWide(Server, Wide, ARRAYSIZE(Wide)) == NULL || !SmbcCredServerKey(Wide, Key, sizeof(Key)))
+        return SMBC_PROMPT_NONE;
+    Result = SmbcCredPrompt(&LogonId, Key, Wide, &Answer, (DWORD)PromptMs, 1);
+    if (Result == SMBC_PROMPT_ANSWERED)
+    {
+        lstrcpynA(Record->Server, Key, sizeof(Record->Server));
+        lstrcpynA(Record->User, Answer->User, sizeof(Record->User));
+        lstrcpynA(Record->Domain, Answer->Domain, sizeof(Record->Domain));
+        memcpy(Record->Password, Answer->Password, Answer->PasswordLength);
+        Record->PasswordLength = Answer->PasswordLength;
+        Record->Flags = Answer->Remember ? SMBC_CRED_FLAG_REMEMBER : 0;
+    }
+    free(Answer);
+    return Result;
 }
 #endif /* !SMBC_CREDS_STORE_ONLY */
 #endif /* !SMBC_CREDS_HOST_TEST && !SMBC_CREDS_CODECS_ONLY */

@@ -152,6 +152,64 @@ TestDirectory(
     CloseHandle(Directory);
 }
 
+/* the 64-bit file index (FileInternalInformation): non-zero, the same for every open of a file and
+ * different for another file. The values are traced so that a run after an engine restart can be
+ * compared with this one */
+static
+VOID
+TestFileIndex(
+    _In_z_ LPCWSTR Root)
+{
+    static const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    WCHAR Path[MAX_PATH];
+    HANDLE First, Second, Other;
+    BY_HANDLE_FILE_INFORMATION A, B, C;
+    ULONGLONG IndexA, IndexB, IndexC;
+
+    ok(UncJoin(Path, _countof(Path), L"hello.txt"), "build the path of hello.txt\n");
+    First = CreateFileW(Path, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, 0, NULL);
+    Second = CreateFileW(Path, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(First != INVALID_HANDLE_VALUE && Second != INVALID_HANDLE_VALUE,
+       "CreateFileW(hello.txt) twice failed: %lu\n", GetLastError());
+    if (First == INVALID_HANDLE_VALUE || Second == INVALID_HANDLE_VALUE)
+    {
+        if (First != INVALID_HANDLE_VALUE)
+            CloseHandle(First);
+        if (Second != INVALID_HANDLE_VALUE)
+            CloseHandle(Second);
+        return;
+    }
+    ZeroMemory(&A, sizeof(A));
+    ZeroMemory(&B, sizeof(B));
+    ok(GetFileInformationByHandle(First, &A) != FALSE, "GetFileInformationByHandle(hello.txt, first) failed: %lu\n",
+       GetLastError());
+    ok(GetFileInformationByHandle(Second, &B) != FALSE, "GetFileInformationByHandle(hello.txt, second) failed: %lu\n",
+       GetLastError());
+    IndexA = ((ULONGLONG)A.nFileIndexHigh << 32) | A.nFileIndexLow;
+    IndexB = ((ULONGLONG)B.nFileIndexHigh << 32) | B.nFileIndexLow;
+    trace("file index: hello.txt %08lx%08lx, second open %08lx%08lx\n", A.nFileIndexHigh, A.nFileIndexLow,
+          B.nFileIndexHigh, B.nFileIndexLow);
+    ok(IndexA != 0, "hello.txt: the file index is 0\n");
+    ok(IndexA == IndexB, "hello.txt: two opens report %08lx%08lx and %08lx%08lx\n", A.nFileIndexHigh,
+       A.nFileIndexLow, B.nFileIndexHigh, B.nFileIndexLow);
+    CloseHandle(First);
+    CloseHandle(Second);
+
+    ok(UncJoin(Path, _countof(Path), L"with spaces.txt"), "build the path of with spaces.txt\n");
+    Other = CreateFileW(Path, FILE_READ_ATTRIBUTES, share, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Other != INVALID_HANDLE_VALUE, "CreateFileW(with spaces.txt) failed: %lu\n", GetLastError());
+    if (Other == INVALID_HANDLE_VALUE)
+        return;
+    ZeroMemory(&C, sizeof(C));
+    ok(GetFileInformationByHandle(Other, &C) != FALSE, "GetFileInformationByHandle(with spaces.txt) failed: %lu\n",
+       GetLastError());
+    IndexC = ((ULONGLONG)C.nFileIndexHigh << 32) | C.nFileIndexLow;
+    trace("file index: with spaces.txt %08lx%08lx\n", C.nFileIndexHigh, C.nFileIndexLow);
+    ok(IndexC != 0 && IndexC != IndexA, "with spaces.txt: the file index %08lx%08lx is 0 or hello.txt's\n",
+       C.nFileIndexHigh, C.nFileIndexLow);
+    CloseHandle(Other);
+}
+
 START_TEST(UncGetFileInformationByHandle)
 {
     WCHAR Root[MAX_PATH], Path[MAX_PATH];
@@ -164,6 +222,9 @@ START_TEST(UncGetFileInformationByHandle)
     TestFile(Root, L"with spaces.txt", L"with spaces.txt", UNC_SIZE_UNKNOWN);
     TestFile(Root, L"random-1m.bin", L"random-1m.bin", UNC_RANDOM_1M_SIZE);
     TestFile(Root, L"sub\\note.txt", L"note.txt", UNC_SIZE_UNKNOWN);
+
+    /* the file index: the server's, not the FCB's */
+    TestFileIndex(Root);
 
     /* M1a: directories */
     ok(UncJoin(Path, _countof(Path), L"sub"), "build the path of sub\n");

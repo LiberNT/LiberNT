@@ -55,11 +55,12 @@ typedef struct _SMB2_LOCK_PARAMS {
     ULONG Reserved;
 } SMB2_LOCK_PARAMS, *PSMB2_LOCK_PARAMS;   /* 32 bytes */
 
-/* [MS-SMB2] 2.2.26.1 LockElement.Flags */
+/* [MS-SMB2] 2.2.26.1 LockElement.Flags: SHARED 0x01, EXCLUSIVE 0x02, UNLOCK 0x04, FAIL_IMMEDIATELY 0x10 */
 #define SMB2_LOCK_FLAG_SHARED           0x00000001
-#define SMB2_LOCK_FLAG_UNLOCK           0x00000002
-#define SMB2_LOCK_FLAG_FAIL_IMMEDIATELY 0x00000004
-#define SMB2_LOCK_FLAG_KNOWN            0x00000007
+#define SMB2_LOCK_FLAG_EXCLUSIVE        0x00000002
+#define SMB2_LOCK_FLAG_UNLOCK           0x00000004
+#define SMB2_LOCK_FLAG_FAIL_IMMEDIATELY 0x00000010
+#define SMB2_LOCK_FLAG_KNOWN            0x00000017
 
 /* the wire LockElement ([MS-SMB2] 2.2.26.1), 24 bytes: the data section of UNLOCK_MULTIPLE */
 typedef struct _SMB2_LOCK_ELEMENT {

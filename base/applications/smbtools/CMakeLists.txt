@@ -26,18 +26,21 @@ set_module_type(smbc-echo win32cui)
 target_include_directories(smbc-echo PRIVATE ${REACTOS_SOURCE_DIR}/drivers/filesystems/mrxsmb)
 add_importlibs(smbc-echo msvcrt kernel32)
 
-# Terminate the engine by image name (taskkill cannot open the SYSTEM engine from the logon user's shell); not shipped.
+# Terminate the engine by image name (taskkill cannot open the SYSTEM engine from the logon user's shell);
+# in the image so the engine-death recovery can be exercised by hand.
 add_executable(smbc-kill smbc-kill.c)
 set_module_type(smbc-kill win32cui UNICODE)
 add_importlibs(smbc-kill advapi32 msvcrt kernel32 ntdll)
+add_cd_file(TARGET smbc-kill DESTINATION reactos/system32 FOR all)
 # Transfer speed of the redirector on a UNC file (plan B4's proof); carried in the image for the test shares.
 add_executable(smb-bench smb-bench.c)
 set_module_type(smb-bench win32cui)
 target_compile_definitions(smb-bench PRIVATE _WINDOWS)
 add_importlibs(smb-bench bcrypt msvcrt kernel32)
 add_cd_file(TARGET smb-bench DESTINATION reactos/system32 FOR all)
-# Development proof of the write path (M1b) on a share; not shipped.
+# Development proof of the write path (M1b) on a share; in the image for the same reason.
 add_executable(smb-wtest smb-wtest.c)
 set_module_type(smb-wtest win32cui UNICODE)
 target_compile_definitions(smb-wtest PRIVATE _WINDOWS)
 add_importlibs(smb-wtest msvcrt kernel32)
+add_cd_file(TARGET smb-wtest DESTINATION reactos/system32 FOR all)

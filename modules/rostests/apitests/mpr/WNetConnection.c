@@ -87,6 +87,7 @@ START_TEST(WNetConnection)
 {
     static const WCHAR WrongPassword[] = L"apitest-wrong-password";
     WCHAR Root[MAX_PATH], Server[MAX_PATH], Local[3], Buffer[1024], Name[3], Path[MAX_PATH], Expected[MAX_PATH];
+    WCHAR UserName[64];
     NETRESOURCEW Resource, *Enumerated;
     UNIVERSAL_NAME_INFOW *Universal;
     REMOTE_NAME_INFOW *RemoteInfo;
@@ -95,6 +96,7 @@ START_TEST(WNetConnection)
     WCHAR Drive;
     BOOL Mapped;
 
+    UserName[0] = 0;
     if (!UncHaveShare(Root, _countof(Root)))
         return;
 
@@ -110,26 +112,9 @@ START_TEST(WNetConnection)
     }
     else
     {
-    /* lane B: a deviceless connection to the share is established and cancelled */
-    FillResource(&Resource, Root, NULL);
-    SetLastError(0xdeadbeef);
-    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
-    ok(Error == NO_ERROR, "WNetAddConnection2W(%ls, no letter) returned %lu, expected NO_ERROR\n", Root, Error);
-    SetLastError(0xdeadbeef);
-    Error = WNetCancelConnection2W(Root, 0, FALSE);
-    ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls) returned %lu, expected NO_ERROR\n", Root, Error);
-
-    /* lane B: a missing share is ERROR_BAD_NET_NAME (67) */
-    ok(UncServer(Server, _countof(Server)), "build the server part\n");
-    StringCchPrintfW(Buffer, _countof(Buffer), L"%s\\apitest-no-such-share-%lu", Server, (DWORD)GetCurrentProcessId());
-    FillResource(&Resource, Buffer, NULL);
-    SetLastError(0xdeadbeef);
-    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
-    ok(Error == ERROR_BAD_NET_NAME, "WNetAddConnection2W(missing share) returned %lu, expected ERROR_BAD_NET_NAME(67)\n", Error);
-    if (Error == NO_ERROR)
-        WNetCancelConnection2W(Buffer, 0, FALSE);
-
-    /* lane C: a wrong password for a known account is ERROR_LOGON_FAILURE (1326) */
+    /* lane C / round 4: a wrong password for a known account is ERROR_LOGON_FAILURE (1326). This runs
+     * FIRST: the engine keeps one session per (server, logon session), and with a live session a second
+     * set of credentials is ERROR_SESSION_CREDENTIAL_CONFLICT (1219) instead (checked below) */
     Size = GetEnvironmentVariableW(UNC_USER_ENV, Buffer, _countof(Buffer));
     if (Size == 0 || Size >= _countof(Buffer))
     {
@@ -137,9 +122,10 @@ START_TEST(WNetConnection)
     }
     else
     {
+        StringCchCopyW(UserName, _countof(UserName), Buffer);
         FillResource(&Resource, Root, NULL);
         SetLastError(0xdeadbeef);
-        Error = WNetAddConnection2W(&Resource, WrongPassword, Buffer, 0);
+        Error = WNetAddConnection2W(&Resource, WrongPassword, UserName, 0);
         trace("WNetAddConnection2W with a wrong password returned %lu\n", Error);
         if (Error == NO_ERROR)
         {
@@ -165,6 +151,25 @@ START_TEST(WNetConnection)
             }
         }
     }
+
+    /* lane B: a deviceless connection to the share is established and cancelled */
+    FillResource(&Resource, Root, NULL);
+    SetLastError(0xdeadbeef);
+    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    ok(Error == NO_ERROR, "WNetAddConnection2W(%ls, no letter) returned %lu, expected NO_ERROR\n", Root, Error);
+    SetLastError(0xdeadbeef);
+    Error = WNetCancelConnection2W(Root, 0, FALSE);
+    ok(Error == NO_ERROR, "WNetCancelConnection2W(%ls) returned %lu, expected NO_ERROR\n", Root, Error);
+
+    /* lane B: a missing share is ERROR_BAD_NET_NAME (67) */
+    ok(UncServer(Server, _countof(Server)), "build the server part\n");
+    StringCchPrintfW(Buffer, _countof(Buffer), L"%s\\apitest-no-such-share-%lu", Server, (DWORD)GetCurrentProcessId());
+    FillResource(&Resource, Buffer, NULL);
+    SetLastError(0xdeadbeef);
+    Error = WNetAddConnection2W(&Resource, NULL, NULL, 0);
+    ok(Error == ERROR_BAD_NET_NAME, "WNetAddConnection2W(missing share) returned %lu, expected ERROR_BAD_NET_NAME(67)\n", Error);
+    if (Error == NO_ERROR)
+        WNetCancelConnection2W(Buffer, 0, FALSE);
     }
 
     /* lane B: a connection with a drive letter */
@@ -190,6 +195,17 @@ START_TEST(WNetConnection)
 
     /* lane B: the drive shows the share's files and directories */
     ok(Mapped, "the drive does not show the share\n");
+
+    /* round 4: a live session and other credentials for the same server: ERROR_SESSION_CREDENTIAL_CONFLICT (1219) */
+    if (UserName[0] != 0)
+    {
+        FillResource(&Resource, Root, NULL);
+        SetLastError(0xdeadbeef);
+        Error = WNetAddConnection2W(&Resource, WrongPassword, UserName, 0);
+        ok(Error == ERROR_SESSION_CREDENTIAL_CONFLICT, "WNetAddConnection2W(other credentials, live session) returned %lu, expected ERROR_SESSION_CREDENTIAL_CONFLICT(1219)\n", Error);
+        if (Error == NO_ERROR)
+            WNetCancelConnection2W(Root, 0, FALSE);
+    }
 
     /* lane B: WNetGetConnectionW names the remote resource behind the letter */
     Size = _countof(Buffer);

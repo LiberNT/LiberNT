@@ -962,13 +962,30 @@ WkstaUseStatus(PCWSTR Reply)
     return Error;
 }
 
+/* one control-channel command as the RPC client: the use table is the caller's, and the
+ * control device is opened with the caller's token, not this service's own account */
+static
+DWORD
+WkstaUseExecute(PCWSTR Request, PWSTR Reply, ULONG ReplySize, PULONG ReplyChars)
+{
+    RPC_STATUS RpcStatus;
+    DWORD Error;
+
+    RpcStatus = RpcImpersonateClient(NULL);
+    if (RpcStatus != RPC_S_OK)
+        return RpcStatus;
+    Error = SmbcCtlExecute(Request, Reply, ReplySize, ReplyChars);
+    RpcRevertToSelf();
+    return Error;
+}
+
 static
 DWORD
 WkstaUseCommand(PCWSTR Request, PWSTR Reply)
 {
     DWORD Error, ReplyChars;
 
-    Error = SmbcCtlExecute(Request, Reply, SMBC_CTL_PAYLOAD_CHARS + 1, &ReplyChars);
+    Error = WkstaUseExecute(Request, Reply, SMBC_CTL_PAYLOAD_CHARS + 1, &ReplyChars);
     if (Error != NO_ERROR)
         return Error;
     return WkstaUseStatus(Reply);
@@ -1083,7 +1100,7 @@ NetrUseGetInfo(
 
     _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%s", SMBC_CTL_CMD_GET, UseName);
     Request[ARRAYSIZE(Request) - 1] = 0;
-    Error = SmbcCtlExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
+    Error = WkstaUseExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
     if (Error != NO_ERROR)
         return Error;
     if (!WkstaUseParse(Reply, Local, Remote, User, &Status))
@@ -1213,7 +1230,7 @@ NetrUseEnum(
     {
         _snwprintf(Request, ARRAYSIZE(Request) - 1, L"%s|%lu", SMBC_CTL_CMD_LIST, Index);
         Request[ARRAYSIZE(Request) - 1] = 0;
-        Error = SmbcCtlExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
+        Error = WkstaUseExecute(Request, Reply, ARRAYSIZE(Reply), &ReplyChars);
         if (Error != NO_ERROR)
         {
             HeapFree(GetProcessHeap(), 0, Records);

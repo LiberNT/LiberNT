@@ -11,9 +11,8 @@
  *   HKLM\SOFTWARE\LiberNT\SmbClient\Policy      RequireSecuritySignature, AllowInsecureGuestAuth,
  *                                                NtlmV2Only (REG_DWORD, absent = the default)
  *   HKLM\SOFTWARE\LiberNT\SmbClient\Servers\<server>   SigningRequired, AllowGuest (REG_DWORD)
- * Order of the lookup the decision ends: stored record > the prompt > the file account
- * of config.c (the fallback of last resort) > guest, and guest only when the server's
- * switch allows it or the user chose it under a policy that allows it.
+ * Order of the lookup the decision ends: stored record > the prompt > guest, and guest only when
+ * the server's switch allows it or the user chose it under a policy that allows it.
  */
 #include <stddef.h>
 #include "policy.h"
@@ -30,7 +29,7 @@ SmbcPolicyDecide(const SMBC_POLICY_INPUT *In, SMBC_POLICY_DECISION *Out)
     if (In->PromptResult == SMBC_PROMPT_GUEST && In->HaveCredentials)
         return -1;
 
-    /* signing: the server's switch, else the policy, else the configuration file (required) */
+    /* signing: the server's switch, else the policy, else required */
     if (In->ServerSign >= 0)
         Out->Sign = In->ServerSign != 0;
     else if (In->PolicySign >= 0)

@@ -204,7 +204,9 @@ SmbcEngineLock(PSMB2_UPCALL_HEADER Upcall, const SMB2_LOCK_PARAMS *Params)
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
         Pdu = smb2_cmd_lock_async(Session->Ctx, &Request, SmbcCoreCallback, &Cb);
-        Status = SmbcCoreCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+        /* the lock waits without the session's lock (round 4b, item e): the UNLOCK upcall of another
+         * handle must run and answer the server while this lock is pending */
+        Status = SmbcCoreLockWait(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
     }
     else
         Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
@@ -251,7 +253,12 @@ typedef struct _SMBC_NOTIFY_CB {
     PUCHAR Buffer;
     ULONG Capacity;
     ULONG Returned;
+    int Abandoned;               /* the engine stopped waiting: the callback frees this */
 } SMBC_NOTIFY_CB, *PSMBC_NOTIFY_CB;
+
+/* the server's CHANGE_NOTIFY has no answer until something changes: the call waits this long
+ * (ms), then answers "enumerate again" and leaves the command with the library */
+#define SMBC_NOTIFY_WAIT_MS  2000
 
 static void
 SmbcNotifyCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
@@ -269,6 +276,8 @@ SmbcNotifyCallback(struct smb2_context *Ctx, int Status, void *CommandData, void
         memcpy(Ncb->Buffer, Reply->output, Ncb->Returned);
     }
     Ncb->Core.Done = 1;
+    if (Ncb->Abandoned)
+        free(Ncb);   /* the wait is over: nobody reads this */
 }
 
 /* the server's FILE_NOTIFY_INFORMATION list lands in the driver's output buffer */
@@ -280,8 +289,9 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     PSMBC_SESSION Session = SmbcCoreSessionById(Upcall->Session);
     struct smb2_change_notify_request Request;
     struct smb2_pdu *Pdu;
-    SMBC_NOTIFY_CB Ncb;
+    PSMBC_NOTIFY_CB Ncb;
     NTSTATUS Status;
+    int LibStatus;
 
     *Returned = 0;
     if (Open == NULL || Session == NULL)
@@ -291,24 +301,57 @@ SmbcEngineNotify(PSMB2_UPCALL_HEADER Upcall, const SMB2_NOTIFY_PARAMS *Params, P
     Request.output_buffer_length = Capacity;
     Request.completion_filter = Params->CompletionFilter;
     memcpy(Request.file_id, Open->FileId, 16);
-    RtlZeroMemory(&Ncb, sizeof(Ncb));
-    Ncb.Buffer = Buffer;
-    Ncb.Capacity = Capacity;
+    Ncb = malloc(sizeof(*Ncb));
+    if (Ncb == NULL)
+        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Ncb, sizeof(*Ncb));
+    Ncb->Buffer = Buffer;
+    Ncb->Capacity = Capacity;
     EnterCriticalSection(&Session->Lock);
     if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
     {
-        Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcNotifyCallback, &Ncb);
-        Status = SmbcCoreCommand(Session, Pdu, &Ncb.Core, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+        Pdu = smb2_cmd_change_notify_async(Session->Ctx, &Request, SmbcNotifyCallback, Ncb);
+        if (Pdu != NULL)
+            smb2_queue_pdu(Session->Ctx, Pdu);
     }
     else
-        Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+        Pdu = NULL;
     LeaveCriticalSection(&Session->Lock);
-    if (Status != SMBC_STATUS_SUCCESS)
+    if (Pdu == NULL)
     {
+        SmbcLog("smbc: NOTIFY handle %I64u filter %lu: the command was refused\n", Upcall->Handle, Params->CompletionFilter);
+        free(Ncb);
+        return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+    }
+    /* the session's lock is free while the server holds the notify: the other upcalls of the session
+     * run, and a change they make answers this one */
+    LibStatus = SmbcCoreNotifyWait(Session, &Ncb->Core, SMBC_NOTIFY_WAIT_MS);
+    EnterCriticalSection(&Session->Lock);
+    if (LibStatus == WSAETIMEDOUT && !Ncb->Core.Done)
+    {
+        /* nothing changed in time: the caller is told to enumerate again. The command stays with the
+         * library until its own timeout ends it; its memory stays valid until then and its late answer
+         * has no buffer to land in (the upcall's buffer is gone), so no completion writes into a dead
+         * frame */
+        Ncb->Abandoned = 1;
+        Ncb->Buffer = NULL;
+        Ncb->Capacity = 0;
+        LeaveCriticalSection(&Session->Lock);
+        SmbcLog("smbc: NOTIFY handle %I64u filter %lu: no change in %lu ms, enumerate again\n",
+                Upcall->Handle, Params->CompletionFilter, (ULONG)SMBC_NOTIFY_WAIT_MS);
+        return SMBC_STATUS_NOTIFY_ENUM_DIR;
+    }
+    LeaveCriticalSection(&Session->Lock);
+    if (LibStatus != 0)
+    {
+        Status = LibStatus == WSAETIMEDOUT ? SMBC_STATUS_IO_TIMEOUT :
+                 LibStatus == EIO ? SMBC_STATUS_CONNECTION_DISCONNECTED : SmbcCoreStatusFromLib(Session, LibStatus);
         SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %08lX\n", Upcall->Handle, Params->CompletionFilter, (ULONG)Status);
+        free(Ncb);
         return Status;
     }
-    *Returned = Ncb.Returned;
+    *Returned = Ncb->Returned;
+    free(Ncb);
     SmbcLog("smbc: NOTIFY handle %I64u filter %lu -> %lu bytes\n", Upcall->Handle, Params->CompletionFilter, *Returned);
     return SMBC_STATUS_SUCCESS;
 }

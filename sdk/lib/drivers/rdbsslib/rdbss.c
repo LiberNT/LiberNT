@@ -3022,7 +3022,10 @@ RxCommonLockControl(
 
     Irp->IoStatus.Information = 0;
 
-    Status = RxAcquireExclusiveFcb(Context, Fcb);
+    /* The FCB is taken shared: a blocking lock waits inside the mini-redirector for
+     * its own completion (RxLowIoCompletion) and must not keep another handle's lock
+     * operation - the unlock that releases it, for one - from reaching the server */
+    Status = RxAcquireSharedFcb(Context, Fcb);
     if (Status == STATUS_LOCK_NOT_GRANTED)
     {
         return STATUS_PENDING;

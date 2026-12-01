@@ -16,7 +16,7 @@
 #define SMBC_PROMPT_GUEST       4   /* the user chose to continue as guest */
 
 typedef struct _SMBC_POLICY_INPUT {
-    int ConfigSign;              /* smbc.conf 'signing': signing required unless a server says otherwise */
+    int ConfigSign;              /* the engine's default: signing required unless a server says otherwise */
     int PolicySign;              /* HKLM policy RequireSecuritySignature: -1 unset, 0 no, 1 yes */
     int PolicyGuest;             /* HKLM policy AllowInsecureGuestAuth: 0 refused, 1 allowed */
     int ServerSign;              /* the server's switch SigningRequired: -1 unset, 0 no, 1 yes */
