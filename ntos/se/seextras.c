@@ -166,15 +166,11 @@ SeAdjustObjectSecurity(
 {
     UNREFERENCED_PARAMETER(ObjectName);
     UNREFERENCED_PARAMETER(OriginalDescriptor);
+    UNREFERENCED_PARAMETER(ProposedDescriptor);
     UNREFERENCED_PARAMETER(SubjectSecurityContext);
-
+    UNREFERENCED_PARAMETER(AdjustedDescriptor);
+    UNREFERENCED_PARAMETER(ApplyAdjustedDescriptor);
     PAGED_CODE();
-
-    if (ProposedDescriptor == NULL || AdjustedDescriptor == NULL || ApplyAdjustedDescriptor == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *AdjustedDescriptor = NULL;
-    *ApplyAdjustedDescriptor = FALSE;
-    /* FIXME: the object security adjustment policy is not modeled; Windows 11 answers STATUS_NOT_IMPLEMENTED for an unnamed object */
     return STATUS_NOT_IMPLEMENTED;
 }
 

@@ -288,11 +288,8 @@ IofGetDriverProxyWrapperFromEndpoint(
 {
     UNREFERENCED_PARAMETER(DriverProxyExtension);
     UNREFERENCED_PARAMETER(Endpoint);
-
-    if (Wrapper == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *Wrapper = NULL;
-    return STATUS_NOT_FOUND;
+    UNREFERENCED_PARAMETER(Wrapper);
+    return STATUS_NOT_IMPLEMENTED;
 }
 
 VOID
