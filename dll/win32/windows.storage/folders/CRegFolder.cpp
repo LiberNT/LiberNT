@@ -423,6 +423,13 @@ HRESULT CRegFolder::GetGuidItemAttributes (LPCITEMIDLIST pidl, LPDWORD pdwAttrib
     if (_ILIsDesktop(m_pidlRoot))
     {
         *pdwAttributes |= (dwAttributes & (SFGAO_CANLINK|SFGAO_CANRENAME|SFGAO_HASPROPSHEET));
+
+        static const GUID CLSID_ControlPanelStartupPage =
+            {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+        const GUID *clsid = _ILGetGUIDPointer(pidl);
+        if (clsid && (IsEqualCLSID(*clsid, CLSID_UsersFilesFolder) ||
+                      IsEqualCLSID(*clsid, CLSID_ControlPanelStartupPage)))
+            *pdwAttributes &= ~SFGAO_CANRENAME;
     }
 
     /* In any case, links can be created */
