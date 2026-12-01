@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CaptionGlyphs.c
+    ClassList.c
     CloseThemeData.c
     ColorPreference.c
     DrawThemeParentBackground.c

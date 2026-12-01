@@ -960,6 +960,12 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
 
     if (flags & ~OTD_NONCLIENT)
         FIXME("unhandled flags: %lx\n", flags & ~OTD_NONCLIENT);
+
+    if (!pszClassList[0])
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
 #else
     if (flags)
         FIXME("unhandled flags: %lx\n", flags);
