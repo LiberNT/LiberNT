@@ -37,6 +37,7 @@ list(APPEND SOURCE
     btowc.c
     ../crt/atan.c
     wcscmp.c
+    wcsncpy.c
     expm1.c
     iswprint.c
     ../crt/ceil.c
