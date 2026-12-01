@@ -29,7 +29,9 @@
 #define WHP_EXCEPTION_BITMAP_SUPPORTED ((1u << 1) | (1u << 3) | (1u << 6) | (1u << 13))
 #define WHP_MAX_MAPPINGS 64
 #define WHP_MAX_VPS 2
-#define WHP_PIN_LIMIT (128ULL * 1024 * 1024)
+#define WHP_PIN_LIMIT (512ULL * 1024 * 1024)
+/* Each MDL, including its PFN array, must fit in the signed MDL.Size field. */
+#define WHP_MDL_BYTES (2048 * PAGE_SIZE)
 #define WHP_GPA_LIMIT (1ULL << 32)
 
 typedef struct
@@ -72,10 +74,16 @@ static const GUID WhpClass = {0xe867731f, 0x01a4, 0x4dd5, {0xa0, 0xe5, 0x5e, 0x5
 static VOID
 WhpReleaseRange(WHP_PARTITION *Partition, WHP_GPA_RANGE *Range)
 {
-    ASSERT(Range->Mdl != NULL && Partition->Pinned >= Range->Size);
+    PMDL Mdl = Range->Mdl;
+    ASSERT(Mdl != NULL && Partition->Pinned >= Range->Size);
     WhpSlatUnmap(&Partition->Translation, Range->Address, (ULONG)(Range->Size >> PAGE_SHIFT));
-    MmUnlockPages(Range->Mdl);
-    IoFreeMdl(Range->Mdl);
+    while (Mdl)
+    {
+        PMDL Next = Mdl->Next;
+        MmUnlockPages(Mdl);
+        IoFreeMdl(Mdl);
+        Mdl = Next;
+    }
     Partition->Pinned -= Range->Size;
     RtlZeroMemory(Range, sizeof(*Range));
 }
@@ -86,7 +94,7 @@ WhpMap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
     WHP_GPA_RANGE *Slot = NULL;
     ULONG Index;
     ULONG64 End;
-    PMDL Mdl;
+    PMDL Mdl, *Tail;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG_PTR Source = (ULONG_PTR)Map->SourceAddress;
 
@@ -121,38 +129,53 @@ WhpMap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
     if (!Slot)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    Mdl = IoAllocateMdl((PVOID)Source, (ULONG)Map->Size, FALSE, FALSE, NULL);
-    if (!Mdl)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    _SEH2_TRY
-    {
-        MmProbeAndLockPages(Mdl, UserMode, (Map->Flags & WHP_GPA_WRITE) ? IoWriteAccess : IoReadAccess);
-    }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
-    if (!NT_SUCCESS(Status))
-    {
-        IoFreeMdl(Mdl);
-        return Status;
-    }
-
-    Status = WhpSlatMap(&Partition->Translation, Map->GuestAddress, Mdl, Map->Flags);
-    if (!NT_SUCCESS(Status))
-    {
-        MmUnlockPages(Mdl);
-        IoFreeMdl(Mdl);
-        return Status;
-    }
-
+    /* Track each installed chunk immediately so failure uses ordinary unmap. */
     Slot->Address = Map->GuestAddress;
-    Slot->Size = Map->Size;
     Slot->Flags = Map->Flags;
-    Slot->Mdl = Mdl;
-    Partition->Pinned += Map->Size;
+    Tail = &Slot->Mdl;
+    while (Slot->Size < Map->Size)
+    {
+        ULONG Bytes = (ULONG)min(Map->Size - Slot->Size, WHP_MDL_BYTES);
+        Mdl = IoAllocateMdl((PVOID)(Source + Slot->Size), Bytes, FALSE, FALSE, NULL);
+        if (!Mdl)
+        {
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+
+        _SEH2_TRY
+        {
+            MmProbeAndLockPages(Mdl, UserMode, (Map->Flags & WHP_GPA_WRITE) ? IoWriteAccess : IoReadAccess);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (NT_SUCCESS(Status))
+        {
+            Status = WhpSlatMap(&Partition->Translation, Slot->Address + Slot->Size, Mdl, Map->Flags);
+            if (!NT_SUCCESS(Status))
+                MmUnlockPages(Mdl);
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            IoFreeMdl(Mdl);
+            break;
+        }
+        *Tail = Mdl;
+        Tail = &Mdl->Next;
+        Slot->Size += Bytes;
+        Partition->Pinned += Bytes;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        if (Slot->Mdl)
+            WhpReleaseRange(Partition, Slot);
+        else
+            RtlZeroMemory(Slot, sizeof(*Slot));
+        return Status;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -598,7 +621,7 @@ WhpReadGpa(const WHP_PARTITION *Partition, ULONG64 Address,
     {
         const WHP_GPA_RANGE *Range = &Partition->Range[Index];
         ULONG64 Offset;
-        PUCHAR Bytes;
+        PMDL Mdl;
 
         if (!Range->Mdl || (Range->Flags & RequiredFlags) != RequiredFlags ||
             Address < Range->Address)
@@ -606,11 +629,27 @@ WhpReadGpa(const WHP_PARTITION *Partition, ULONG64 Address,
         Offset = Address - Range->Address;
         if (Offset >= Range->Size || Size > Range->Size - Offset)
             continue;
-        Bytes = MmGetSystemAddressForMdlSafe(Range->Mdl, NormalPagePriority |
-                                           MdlMappingNoWrite | MdlMappingNoExecute);
-        if (!Bytes)
-            return FALSE;
-        RtlCopyMemory(Buffer, Bytes + Offset, Size);
+        for (Mdl = Range->Mdl; Mdl && Size; Mdl = Mdl->Next)
+        {
+            ULONG Count, Length = MmGetMdlByteCount(Mdl);
+            PUCHAR Bytes;
+
+            if (Offset >= Length)
+            {
+                Offset -= Length;
+                continue;
+            }
+            Bytes = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority |
+                                                 MdlMappingNoWrite | MdlMappingNoExecute);
+            if (!Bytes)
+                return FALSE;
+            Count = min(Size, Length - (ULONG)Offset);
+            RtlCopyMemory(Buffer, Bytes + Offset, Count);
+            Buffer = (PUCHAR)Buffer + Count;
+            Size -= Count;
+            Offset = 0;
+        }
+        ASSERT(!Size);
         return TRUE;
     }
     return FALSE;
