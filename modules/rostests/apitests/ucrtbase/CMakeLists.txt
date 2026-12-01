@@ -45,6 +45,7 @@ list(APPEND SOURCE
     modf.c
     lround_boundary.c
     ../crt/round.c
+    strftime_week.c
     scalbn.c
     remquo.c
     ../crt/setjmp.c

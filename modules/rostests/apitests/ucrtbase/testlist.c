@@ -39,6 +39,7 @@ extern void func_log1p(void);
 extern void func_modf(void);
 extern void func_lround_boundary(void);
 extern void func_round(void);
+extern void func_strftime_week(void);
 extern void func_scalbn(void);
 extern void func_remquo(void);
 extern void func_setjmp(void);
@@ -102,6 +103,7 @@ const struct test winetest_testlist[] =
     { "modf", func_modf },
     { "lround_boundary", func_lround_boundary },
     { "round", func_round },
+    { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
     { "remquo", func_remquo },
     { "setjmp", func_setjmp },
