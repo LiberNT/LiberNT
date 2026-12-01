@@ -1740,6 +1740,35 @@ static ULONG WINAPI DdsEncoder_Dds_Release(IWICDdsEncoder *iface)
     return IWICBitmapEncoder_Release(&This->IWICBitmapEncoder_iface);
 }
 
+#ifdef __REACTOS__
+#define DDS_ENCODER_MAX_SIDE 16384
+#define DDS_ENCODER_MAX_DEPTH 2048
+#define DDS_ENCODER_MAX_ARRAY_SIZE 2048
+#define DDS_ENCODER_MAX_MIP_LEVELS 15
+
+static BOOL dds_encoder_parameters_supported(const WICDdsParameters *parameters)
+{
+    if (parameters->DxgiFormat != DXGI_FORMAT_BC1_UNORM &&
+        parameters->DxgiFormat != DXGI_FORMAT_BC2_UNORM &&
+        parameters->DxgiFormat != DXGI_FORMAT_BC3_UNORM)
+        return FALSE;
+    if (parameters->Dimension != WICDdsTexture2D && parameters->Dimension != WICDdsTexture3D)
+        return FALSE;
+    if (parameters->AlphaMode > WICDdsAlphaModeCustom)
+        return FALSE;
+    if (!parameters->Width || parameters->Width > DDS_ENCODER_MAX_SIDE ||
+        !parameters->Height || parameters->Height > DDS_ENCODER_MAX_SIDE)
+        return FALSE;
+    if (!parameters->Depth || parameters->Depth > DDS_ENCODER_MAX_DEPTH ||
+        !parameters->ArraySize || parameters->ArraySize > DDS_ENCODER_MAX_ARRAY_SIZE ||
+        !parameters->MipLevels || parameters->MipLevels > DDS_ENCODER_MAX_MIP_LEVELS)
+        return FALSE;
+    if (parameters->Dimension == WICDdsTexture2D)
+        return parameters->Depth == 1;
+    return parameters->ArraySize == 1;
+}
+#endif
+
 static HRESULT WINAPI DdsEncoder_Dds_SetParameters(IWICDdsEncoder *iface,
                                                    WICDdsParameters *parameters)
 {
@@ -1757,6 +1786,14 @@ static HRESULT WINAPI DdsEncoder_Dds_SetParameters(IWICDdsEncoder *iface,
         hr = WINCODEC_ERR_WRONGSTATE;
         goto end;
     }
+
+#ifdef __REACTOS__
+    if (!dds_encoder_parameters_supported(parameters))
+    {
+        hr = WINCODEC_ERR_BADHEADER;
+        goto end;
+    }
+#endif
 
     This->info.width      = parameters->Width;
     This->info.height     = parameters->Height;
