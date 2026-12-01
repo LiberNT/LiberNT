@@ -964,6 +964,30 @@ MmSetMemoryPriorityProcess(
     return Old;
 }
 
+VOID
+NTAPI
+MmSetProcessForegroundMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Foreground)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL && Native != MI_PROCESS_OF(PsInitialSystemProcess))
+        MiProcessSetForeground(Native, Foreground);
+}
+
+VOID
+NTAPI
+MmSetProcessCriticalMemory(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Critical)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL && Native != MI_PROCESS_OF(PsInitialSystemProcess))
+        MiProcessSetCritical(Native, Critical);
+}
+
 NTSTATUS
 NTAPI
 MmAdjustWorkingSetSize(

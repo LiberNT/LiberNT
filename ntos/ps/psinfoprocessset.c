@@ -755,6 +755,7 @@ NtSetInformationProcess(
             }
 
             Process->BreakOnTermination = (Value != 0) ? 1 : 0;
+            MmSetProcessCriticalMemory(Process, (BOOLEAN)(Value != 0));
             Status = STATUS_SUCCESS;
             break;
 
