@@ -863,8 +863,8 @@
 @ cdecl _mbsnlen_l(str long ptr)
 @ cdecl _mbsnset(ptr long long)
 @ cdecl _mbsnset_l(ptr long long ptr)
-@ stub _mbsnset_s
-@ stub _mbsnset_s_l
+@ cdecl _mbsnset_s(ptr long long long)
+@ cdecl _mbsnset_s_l(ptr long long long ptr)
 @ cdecl _mbspbrk(str str)
 @ cdecl _mbspbrk_l(str str ptr)
 @ cdecl _mbsrchr(str long)
