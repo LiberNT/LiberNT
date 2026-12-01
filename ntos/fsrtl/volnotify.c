@@ -149,6 +149,44 @@ FsRtlNotifyVolumeEvent(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NTAPI
+FsRtlNotifyVolumeEventEx(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG EventCode,
+    _In_ PTARGET_DEVICE_CUSTOM_NOTIFICATION Event)
+{
+    PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
+    PVPB Vpb;
+    ULONG Size;
+
+    PAGED_CODE();
+
+    if (Event == NULL)
+        return FsRtlNotifyVolumeEvent(FileObject, EventCode);
+
+    Size = Event->Size;
+    if (Size < FIELD_OFFSET(TARGET_DEVICE_CUSTOM_NOTIFICATION, CustomDataBuffer) || Size > MAXUSHORT)
+        return STATUS_INVALID_PARAMETER;
+
+    Vpb = FsRtlpVpbOf(FileObject);
+    if ((Vpb == NULL) || (Vpb->RealDevice == NULL))
+        return STATUS_INVALID_PARAMETER;
+
+    Notification = ExAllocatePoolWithTag(NonPagedPool, Size, FSRTL_VOLUME_TAG);
+    if (Notification == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlCopyMemory(Notification, Event, Size);
+    Notification->FileObject = FileObject;
+
+    IoReportTargetDeviceChangeAsynchronous(Vpb->RealDevice,
+                                           Notification,
+                                           FsRtlpVolumeEventComplete,
+                                           Notification);
+    return STATUS_SUCCESS;
+}
+
 VOID
 NTAPI
 FsRtlDismountComplete(

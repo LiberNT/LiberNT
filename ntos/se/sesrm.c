@@ -20,6 +20,8 @@ typedef struct _SEP_TERMINATION_NOTIFY
 {
     LIST_ENTRY Entry;
     PSE_LOGON_SESSION_TERMINATED_ROUTINE Routine;
+    PSE_LOGON_SESSION_TERMINATED_ROUTINE_EX RoutineEx;
+    PVOID Context;
 } SEP_TERMINATION_NOTIFY, *PSEP_TERMINATION_NOTIFY;
 
 typedef struct _SEP_LSA_NOTICE
@@ -131,7 +133,10 @@ SepNotifyLogonSessionTerminated(
          Entry = Entry->Flink)
     {
         Notify = CONTAINING_RECORD(Entry, SEP_TERMINATION_NOTIFY, Entry);
-        (VOID)Notify->Routine(LogonId);
+        if (Notify->RoutineEx != NULL)
+            (VOID)Notify->RoutineEx(LogonId, PsGetHostSilo(), Notify->Context);
+        else
+            (VOID)Notify->Routine(LogonId);
     }
 
     KeReleaseGuardedMutex(&SepTerminationNotifyLock);
@@ -777,6 +782,8 @@ SeRegisterLogonSessionTerminatedRoutine(
     if (Notify == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     Notify->Routine = CallbackRoutine;
+    Notify->RoutineEx = NULL;
+    Notify->Context = NULL;
 
     KeAcquireGuardedMutex(&SepTerminationNotifyLock);
     InsertTailList(&SepTerminationNotifyList, &Notify->Entry);
@@ -806,7 +813,7 @@ SeUnregisterLogonSessionTerminatedRoutine(
     {
         Notify = CONTAINING_RECORD(Entry, SEP_TERMINATION_NOTIFY, Entry);
 
-        if (Notify->Routine != CallbackRoutine) continue;
+        if (Notify->RoutineEx != NULL || Notify->Routine != CallbackRoutine) continue;
 
         RemoveEntryList(&Notify->Entry);
         Found = Notify;
@@ -930,3 +937,74 @@ SepRegQueryHelper(
 }
 
 /* EOF */
+
+NTSTATUS
+NTAPI
+SeMarkLogonSessionForTerminationNotificationEx(
+    _In_ PLUID LogonId,
+    _In_opt_ PESILO pServerSilo)
+{
+    PAGED_CODE();
+
+    if (pServerSilo != PsGetHostSilo())
+        return STATUS_INVALID_PARAMETER;
+    return SeMarkLogonSessionForTerminationNotification(LogonId);
+}
+
+NTSTATUS
+NTAPI
+SeRegisterLogonSessionTerminatedRoutineEx(
+    _In_ PSE_LOGON_SESSION_TERMINATED_ROUTINE_EX CallbackRoutine,
+    _In_ PVOID Context)
+{
+    PSEP_TERMINATION_NOTIFY Notify;
+
+    PAGED_CODE();
+
+    if (CallbackRoutine == NULL) return STATUS_INVALID_PARAMETER;
+
+    Notify = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Notify), TAG_SE);
+    if (Notify == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    Notify->Routine = NULL;
+    Notify->RoutineEx = CallbackRoutine;
+    Notify->Context = Context;
+
+    KeAcquireGuardedMutex(&SepTerminationNotifyLock);
+    InsertTailList(&SepTerminationNotifyList, &Notify->Entry);
+    KeReleaseGuardedMutex(&SepTerminationNotifyLock);
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+SeUnregisterLogonSessionTerminatedRoutineEx(
+    _In_ PSE_LOGON_SESSION_TERMINATED_ROUTINE_EX CallbackRoutine,
+    _In_ PVOID Context)
+{
+    PSEP_TERMINATION_NOTIFY Found = NULL;
+    PSEP_TERMINATION_NOTIFY Notify;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    if (CallbackRoutine == NULL) return STATUS_INVALID_PARAMETER;
+
+    KeAcquireGuardedMutex(&SepTerminationNotifyLock);
+    for (Entry = SepTerminationNotifyList.Flink;
+         Entry != &SepTerminationNotifyList;
+         Entry = Entry->Flink)
+    {
+        Notify = CONTAINING_RECORD(Entry, SEP_TERMINATION_NOTIFY, Entry);
+        if (Notify->RoutineEx != CallbackRoutine || Notify->Context != Context) continue;
+        RemoveEntryList(&Notify->Entry);
+        Found = Notify;
+        break;
+    }
+    KeReleaseGuardedMutex(&SepTerminationNotifyLock);
+
+    if (Found == NULL) return STATUS_NOT_FOUND;
+    ExFreePoolWithTag(Found, TAG_SE);
+    return STATUS_SUCCESS;
+}

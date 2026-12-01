@@ -1382,3 +1382,160 @@ PoFxPowerOnCrashdumpDevice(
 
     return STATUS_UNSUCCESSFUL;
 }
+
+VOID
+NTAPI
+PoFxIssueComponentPerfStateChangeMultiple(
+    _In_ POHANDLE Handle,
+    _In_ ULONG Flags,
+    _In_ ULONG Component,
+    _In_ ULONG PerfChangesCount,
+    _In_ PO_FX_PERF_STATE_CHANGE PerfChanges[],
+    _In_ PVOID Context)
+{
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
+    PROS_PO_FX_PERF Perf = NULL;
+    BOOLEAN Succeeded = TRUE;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    if (FxHandle == NULL)
+        return;
+
+    KeAcquireSpinLock(&FxHandle->StateLock, &OldIrql);
+    if ((Component < FxHandle->ComponentCount) && !FxHandle->Unregistering)
+        Perf = FxHandle->ComponentState[Component].Perf;
+    if ((Perf == NULL) || (PerfChanges == NULL) || (PerfChangesCount == 0) || Perf->ChangePending)
+    {
+        ASSERT((Perf == NULL) || !Perf->ChangePending);
+        KeReleaseSpinLock(&FxHandle->StateLock, OldIrql);
+        ExReleaseRundownProtection(&FxHandle->Rundown);
+        return;
+    }
+
+    for (Index = 0; Index < PerfChangesCount && Succeeded; Index++)
+    {
+        PPO_FX_PERF_STATE_CHANGE Change = &PerfChanges[Index];
+        PPO_FX_COMPONENT_PERF_SET Set;
+
+        if (Change->Set >= Perf->Info->PerfStateSetsCount)
+        {
+            Succeeded = FALSE;
+            break;
+        }
+        Set = &Perf->Info->PerfStateSets[Change->Set];
+        if (Set->Type == PoFxPerfStateTypeDiscrete)
+            Succeeded = Change->StateIndex < Set->Discrete.Count;
+        else
+            Succeeded = (Change->StateValue >= Set->Range.Minimum) && (Change->StateValue <= Set->Range.Maximum);
+    }
+
+    if (Succeeded)
+    {
+        for (Index = 0; Index < PerfChangesCount; Index++)
+        {
+            PPO_FX_PERF_STATE_CHANGE Change = &PerfChanges[Index];
+            PPO_FX_COMPONENT_PERF_SET Set = &Perf->Info->PerfStateSets[Change->Set];
+
+            Perf->Current[Change->Set] = (Set->Type == PoFxPerfStateTypeDiscrete) ? Change->StateIndex : Change->StateValue;
+        }
+    }
+
+    Perf->ChangePending = TRUE;
+    Perf->Succeeded = Succeeded;
+    Perf->RequestContext = Context;
+    KeReleaseSpinLock(&FxHandle->StateLock, OldIrql);
+
+    if (Flags & PO_FX_FLAG_ASYNC_ONLY)
+    {
+        ExQueueWorkItem(&Perf->WorkItem, DelayedWorkQueue);
+        return;
+    }
+
+    PopFxCompletePerfChange(FxHandle, Perf);
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+}
+
+VOID
+NTAPI
+PoFxSetComponentWake(
+    _In_ POHANDLE Handle,
+    _In_ ULONG Component,
+    _In_ BOOLEAN WakeHint)
+{
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
+
+    UNREFERENCED_PARAMETER(WakeHint);
+
+    if (FxHandle == NULL)
+        return;
+    ASSERT(Component < FxHandle->ComponentCount);
+    /* TODO: the hint does not change which idle state is picked for the component */
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+}
+
+VOID
+NTAPI
+PoFxNotifySurprisePowerOn(
+    _In_ PDEVICE_OBJECT Pdo)
+{
+    ASSERT(Pdo != NULL);
+    UNREFERENCED_PARAMETER(Pdo);
+    /* TODO: a device that powered on by itself does not move its components out of their idle states */
+}
+
+NTSTATUS
+NTAPI
+PoFxRegisterCoreDevice(
+    _In_ PCUNICODE_STRING Id,
+    _In_ PVOID Device,
+    _Out_ POHANDLE *Handle)
+{
+    PAGED_CODE();
+
+    if (Handle == NULL)
+        return STATUS_INVALID_PARAMETER;
+    *Handle = NULL;
+    if (Id == NULL || Device == NULL)
+        return STATUS_INVALID_PARAMETER;
+    /* FIXME: the power framework does not manage core system devices */
+    return STATUS_NOT_SUPPORTED;
+}
+
+VOID
+NTAPI
+PoFxRegisterDripsWatchdogCallback(
+    _In_ POHANDLE Handle,
+    _In_ PPO_FX_DRIPS_WATCHDOG_CALLBACK Callback,
+    _In_ BOOLEAN IncludeChildDevices,
+    _In_opt_ PDRIVER_OBJECT MatchingDriverObject)
+{
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
+
+    UNREFERENCED_PARAMETER(Callback);
+    UNREFERENCED_PARAMETER(IncludeChildDevices);
+    UNREFERENCED_PARAMETER(MatchingDriverObject);
+
+    if (FxHandle == NULL)
+        return;
+    /* TODO: the system never enters the deepest runtime idle platform state, so the watchdog never fires */
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+}
+
+NTSTATUS
+NTAPI
+PoFxSetTargetDripsDevicePowerState(
+    _In_ POHANDLE Handle,
+    _In_ DEVICE_POWER_STATE TargetState)
+{
+    PROS_PO_FX_HANDLE FxHandle;
+
+    if (TargetState < PowerDeviceD0 || TargetState > PowerDeviceD3)
+        return STATUS_INVALID_PARAMETER;
+    FxHandle = PopFxReferenceHandle(Handle);
+    if (FxHandle == NULL)
+        return STATUS_INVALID_HANDLE;
+    /* TODO: the target only matters when the platform enters its deepest idle state, which it never does */
+    ExReleaseRundownProtection(&FxHandle->Rundown);
+    return STATUS_SUCCESS;
+}

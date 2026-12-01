@@ -9,6 +9,21 @@
 
 #include "ccnt.h"
 
+
+static
+BOOLEAN
+CcNtAcquireForLazyWriteEx(
+    _In_ PCC_NT_MAP NtMap,
+    _In_ BOOLEAN Wait)
+{
+    ULONG OutFlags = 0;
+
+    if (NtMap->ExCallbacks.AcquireForLazyWriteEx == NULL)
+        return TRUE;
+    return NtMap->ExCallbacks.AcquireForLazyWriteEx(NtMap->LazyWriteContext, Wait ? 0 : CC_ACQUIRE_DONT_WAIT, &OutFlags);
+}
+
+
 typedef struct _CC_NT_DEFERRED_WRITE
 {
     LIST_ENTRY Link;
@@ -247,8 +262,9 @@ CcRosFlushDirtyPages(
 
         KeEnterCriticalRegion();
         KeWaitForSingleObject(&NtMap->LazyWriteGate, Executive, KernelMode, FALSE, NULL);
-        if (NtMap->Callbacks.AcquireForLazyWrite == NULL ||
-            NtMap->Callbacks.AcquireForLazyWrite(NtMap->LazyWriteContext, Wait))
+        if (NtMap->ExCallbacksValid ? CcNtAcquireForLazyWriteEx(NtMap, Wait) :
+            (NtMap->Callbacks.AcquireForLazyWrite == NULL ||
+             NtMap->Callbacks.AcquireForLazyWrite(NtMap->LazyWriteContext, Wait)))
         {
             CcNtFlushMap(NtMap, 0, (ULONG64)-1, Target - Total, &Flushed);
 
@@ -452,6 +468,7 @@ CcNtSetDirtyPageThreshold(
 
 #ifdef KDBG
 #include <kdbg/kdb.h>
+
 
 BOOLEAN
 ExpKdbgExtFileCache(

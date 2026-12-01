@@ -291,6 +291,7 @@ extern void func_RtlWnfAndSqm(void);
 extern void func_WinSqmSession(void);
 extern void func_RtlCheckPortableOperatingSystem(void);
 
+extern void func_RtlEncodableLength(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
@@ -585,5 +586,6 @@ const struct test winetest_testlist[] =
     { "RtlWnfAndSqm", func_RtlWnfAndSqm },
     { "WinSqmSession", func_WinSqmSession },
     { "RtlCheckPortableOperatingSystem", func_RtlCheckPortableOperatingSystem },
+    { "RtlEncodableLength", func_RtlEncodableLength },
     { 0, 0 }
 };

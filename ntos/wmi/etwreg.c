@@ -198,7 +198,12 @@ EtwpEnumTraceGuidList(
     ULONG ProcessId = 0;
     ULONG Flags = 0;
     ULONG Count = 0;
+    ULONG UserCount;
+    ULONG KernelCount = 0;
+    ULONG Collected;
     ULONG Index;
+    ULONG k;
+    GUID Guid;
     NTSTATUS Status;
 
     if (InBuffer)
@@ -227,15 +232,26 @@ EtwpEnumTraceGuidList(
     if (Flags & ETW_ENUM_GUIDS_CURRENT_PROCESS)
         ProcessId = HandleToUlong(PsGetCurrentProcessId());
 
+    if (!ProcessId)
+        KernelCount = EtwpCollectKernelProviderGuids(NULL, 0);
+
     KeEnterCriticalRegion();
     ExAcquirePushLockShared(&EtwpRegistrationLock);
 
     for (Entry = EtwpRegistrationList.Flink; Entry != &EtwpRegistrationList; Entry = Entry->Flink)
         Count++;
+    UserCount = Count;
 
-    if (Count)
+    if (UserCount + KernelCount < UserCount)
     {
-        Guids = ExAllocatePoolWithTag(PagedPool, Count * sizeof(GUID), ETWP_REG_TAG);
+        ExReleasePushLockShared(&EtwpRegistrationLock);
+        KeLeaveCriticalRegion();
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    if (UserCount + KernelCount)
+    {
+        Guids = ExAllocatePoolWithTag(PagedPool, (SIZE_T)(UserCount + KernelCount) * sizeof(GUID), ETWP_REG_TAG);
         if (!Guids)
         {
             ExReleasePushLockShared(&EtwpRegistrationLock);
@@ -261,6 +277,27 @@ EtwpEnumTraceGuidList(
 
     ExReleasePushLockShared(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
+
+    ASSERT(Count <= UserCount);
+    if (KernelCount)
+    {
+        Collected = EtwpCollectKernelProviderGuids(Guids + UserCount, KernelCount);
+        Collected = min(Collected, KernelCount);
+        for (k = 0; k < Collected; k++)
+        {
+            Guid = Guids[UserCount + k];
+            for (Index = 0; Index < Count; Index++)
+            {
+                if (IsEqualGUID(&Guids[Index], &Guid))
+                    break;
+            }
+            if (Index == Count)
+            {
+                ASSERT(Count <= UserCount + k);
+                Guids[Count++] = Guid;
+            }
+        }
+    }
 
     Status = EtwpReturnBuffer(Guids, Count * sizeof(GUID), OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (Guids)

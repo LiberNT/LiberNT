@@ -106,6 +106,47 @@ static CACHE_MANAGER_CALLBACKS Callbacks = {
     ReleaseFromReadAhead,
 };
 
+static
+BOOLEAN
+AcquireForLazyWriteEx(
+    _In_ PVOID Context,
+    _In_ ULONG InFlags,
+    _Inout_ PULONG OutFlags)
+{
+    UNREFERENCED_PARAMETER(Context);
+    ok((InFlags & ~CC_ACQUIRE_DONT_WAIT) == 0, "unexpected lazy write flags %lx\n", InFlags);
+    *OutFlags = 0;
+    return TRUE;
+}
+
+static CACHE_MANAGER_CALLBACKS_EX CallbacksEx = {
+    CACHE_MANAGER_CALLBACKS_EX_V1,
+    sizeof(CACHE_MANAGER_CALLBACKS_EX),
+    { AcquireForLazyWriteEx, ReleaseFromLazyWrite, AcquireForReadAhead, ReleaseFromReadAhead }
+};
+
+static LONG ExternalCalls;
+
+static
+VOID
+ExternalCacheCallback(
+    _In_ PVOID Context,
+    _In_ PCC_DIRTY_PAGES_INFO Info)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Info);
+    InterlockedIncrement(&ExternalCalls);
+}
+
+static
+BOOLEAN
+AsyncReadDone(
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    return TRUE;
+}
+
 static CC_FILE_SIZES NewFileSizes = {
     RTL_CONSTANT_LARGE_INTEGER((LONGLONG)VACB_MAPPING_GRANULARITY), // .AllocationSize
     RTL_CONSTANT_LARGE_INTEGER((LONGLONG)VACB_MAPPING_GRANULARITY), // .FileSize
@@ -198,12 +239,66 @@ PerformTest(
             }
 
             KmtStartSeh();
-            CcInitializeCacheMap(TestFileObject, &InitialFileSizes, TRUE, &Callbacks, NULL);
+            if (TestId == 10)
+                CcInitializeCacheMapEx2(TestFileObject, &InitialFileSizes, TRUE, &CallbacksEx, NULL, CC_DISABLE_READ_AHEAD);
+            else
+                CcInitializeCacheMap(TestFileObject, &InitialFileSizes, TRUE, &Callbacks, NULL);
             KmtEndSeh(STATUS_SUCCESS);
 
             if (!skip(CcIsFileCached(TestFileObject) == TRUE, "CcInitializeCacheMap failed\n"))
             {
                 trace("Starting test: %d\n", TestId);
+
+                if (TestId == 10)
+                {
+                    CC_ASYNC_READ_CONTEXT AsyncContext;
+                    CC_DIRTY_PAGES_INFO Info;
+                    PVOID External = NULL;
+                    ULONG DirtyPages = MAXULONG;
+                    BOOLEAN AnyDirty;
+                    NTSTATUS Status;
+
+                    Status = CcSetFileSizesEx(TestFileObject, &NewFileSizes);
+                    ok_eq_hex(Status, STATUS_SUCCESS);
+
+                    Buffer = ExAllocatePool(NonPagedPool, PAGE_SIZE);
+                    if (!skip(Buffer != NULL, "ExAllocatePool failed\n"))
+                    {
+                        RtlZeroMemory(&AsyncContext, sizeof(AsyncContext));
+                        AsyncContext.CompletionRoutine = AsyncReadDone;
+                        Offset.QuadPart = 0;
+                        KmtStartSeh();
+                        Ret = CcAsyncCopyRead(TestFileObject, &Offset, PAGE_SIZE, TRUE, Buffer, &IoStatus,
+                                              PsGetCurrentThread(), &AsyncContext);
+                        KmtEndSeh(STATUS_SUCCESS);
+                        ok(Ret == TRUE, "CcAsyncCopyRead with Wait failed\n");
+                        ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+                        ok_eq_ulongptr(IoStatus.Information, PAGE_SIZE);
+                        ExFreePool(Buffer);
+                    }
+
+                    Offset.QuadPart = 0;
+                    KmtStartSeh();
+                    CcScheduleReadAheadEx(TestFileObject, &Offset, PAGE_SIZE, PsGetCurrentThread());
+                    KmtEndSeh(STATUS_SUCCESS);
+
+                    AnyDirty = CcIsThereDirtyDataEx(NULL, &DirtyPages);
+                    ok((AnyDirty != FALSE) == (DirtyPages != 0), "dirty data %d with %lu dirty pages\n", AnyDirty, DirtyPages);
+
+                    Status = CcRegisterExternalCacheEx(TestFileObject, ExternalCacheCallback, &External);
+                    ok_eq_hex(Status, STATUS_SUCCESS);
+                    if (NT_SUCCESS(Status))
+                    {
+                        RtlZeroMemory(&Info, sizeof(Info));
+                        Info.CurrentDirtyPages = 4;
+                        ok_eq_hex(CcUpdateExternalCacheInfoEx(External, &Info), STATUS_SUCCESS);
+                        Info.CurrentDirtyPages = -1;
+                        ok_eq_hex(CcUpdateExternalCacheInfoEx(External, &Info), STATUS_INVALID_PARAMETER);
+                        CcUnregisterExternalCacheEx(External);
+                    }
+                    trace("CcIsCacheManagerCallbackNeeded(STATUS_INSUFFICIENT_RESOURCES) = %d\n",
+                          CcIsCacheManagerCallbackNeeded(STATUS_INSUFFICIENT_RESOURCES));
+                }
 
                 if (TestId == 0 || TestId == 2)
                 {

@@ -1491,3 +1491,32 @@ PspSetWorkingSetWatch(
     Process->WriteWatch = TRUE;
     return STATUS_SUCCESS;
 }
+
+LONGLONG
+NTAPI
+PsGetThreadCreateTime(
+    _In_ PETHREAD Thread)
+{
+    ASSERT(Thread != NULL);
+    return Thread->CreateTime.QuadPart;
+}
+
+NTSTATUS
+NTAPI
+PsGetThreadExitStatus(
+    _In_ PETHREAD Thread)
+{
+    ASSERT(Thread != NULL);
+    return Thread->ExitStatus;
+}
+
+ULONG64
+NTAPI
+PsQueryTotalCycleTimeProcess(
+    _Inout_ PEPROCESS Process,
+    _Out_ PULONG64 CycleTimeStamp)
+{
+    ASSERT(Process != NULL);
+    ASSERT(CycleTimeStamp != NULL);
+    return KeQueryTotalCycleTimeProcess(&Process->Pcb, CycleTimeStamp);
+}

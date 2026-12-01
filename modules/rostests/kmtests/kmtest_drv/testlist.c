@@ -118,6 +118,27 @@ KMT_TESTFUNC Test_PsProcessInfo;
 KMT_TESTFUNC Test_PsProtection;
 KMT_TESTFUNC Test_PsEnergy;
 KMT_TESTFUNC Test_PsTls;
+KMT_TESTFUNC Test_PsSilo;
+KMT_TESTFUNC Test_ObTagged;
+KMT_TESTFUNC Test_KeRcu;
+KMT_TESTFUNC Test_ExExtrasRundownClassic;
+KMT_TESTFUNC Test_ExExtrasFirmware;
+KMT_TESTFUNC Test_ExExtrasRcu;
+KMT_TESTFUNC Test_ExExtrasPool;
+KMT_TESTFUNC Test_PoExtras;
+KMT_TESTFUNC Test_MmExtras;
+KMT_TESTFUNC Test_SeExtras;
+KMT_TESTFUNC Test_IoExtrasFile;
+KMT_TESTFUNC Test_IoExtrasIrp;
+KMT_TESTFUNC Test_IoExtrasWork;
+KMT_TESTFUNC Test_IoExtrasKsr;
+KMT_TESTFUNC Test_RtlExtras;
+KMT_TESTFUNC Test_FsRtlExtrasMcb;
+KMT_TESTFUNC Test_FsRtlExtrasTunnel;
+KMT_TESTFUNC Test_FsRtlExtrasNames;
+KMT_TESTFUNC Test_FsRtlExtrasMisc;
+KMT_TESTFUNC Test_WheaApi;
+KMT_TESTFUNC Test_PsAvailableCpus;
 KMT_TESTFUNC Test_KeDpcWatchdog;
 KMT_TESTFUNC Test_IoDevicePropertyData;
 KMT_TESTFUNC Test_KseShim;
@@ -945,6 +966,27 @@ const KMT_TEST TestList[] =
     { "PsNotify",                           Test_PsNotify },
     { "PsEnergy",                           Test_PsEnergy },
     { "PsTls",                              Test_PsTls },
+    { "PsSilo",                             Test_PsSilo },
+    { "ObTagged",                           Test_ObTagged },
+    { "KeRcu",                              Test_KeRcu },
+    { "ExExtrasRundownClassic",             Test_ExExtrasRundownClassic },
+    { "ExExtrasFirmware",                   Test_ExExtrasFirmware },
+    { "ExExtrasRcu",                        Test_ExExtrasRcu },
+    { "ExExtrasPool",                       Test_ExExtrasPool },
+    { "PoExtras",                           Test_PoExtras },
+    { "MmExtras",                           Test_MmExtras },
+    { "SeExtras",                           Test_SeExtras },
+    { "IoExtrasFile",                       Test_IoExtrasFile },
+    { "IoExtrasIrp",                        Test_IoExtrasIrp },
+    { "IoExtrasWork",                       Test_IoExtrasWork },
+    { "IoExtrasKsr",                        Test_IoExtrasKsr },
+    { "RtlExtras",                          Test_RtlExtras },
+    { "FsRtlExtrasMcb",                      Test_FsRtlExtrasMcb },
+    { "FsRtlExtrasTunnel",                   Test_FsRtlExtrasTunnel },
+    { "FsRtlExtrasNames",                    Test_FsRtlExtrasNames },
+    { "FsRtlExtrasMisc",                     Test_FsRtlExtrasMisc },
+    { "WheaApi",                            Test_WheaApi },
+    { "PsAvailableCpus",                    Test_PsAvailableCpus },
     { "KeDpcWatchdog",                      Test_KeDpcWatchdog },
     { "IoDevicePropertyData",               Test_IoDevicePropertyData },
     { "KseShim",                            Test_KseShim },

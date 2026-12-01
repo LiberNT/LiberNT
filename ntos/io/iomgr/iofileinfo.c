@@ -2024,3 +2024,35 @@ NtQueryInformationByName(
 
     return Status;
 }
+
+NTSTATUS
+NTAPI
+IoQueryInformationByName(
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_ ULONG Options,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(DriverContext);
+
+    if (ObjectAttributes == NULL || IoStatusBlock == NULL || FileInformation == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Options & ~(ULONG)(IO_NO_PARAMETER_CHECKING | IO_IGNORE_SHARE_ACCESS_CHECK | IO_FORCE_ACCESS_CHECK))
+        return STATUS_INVALID_PARAMETER;
+    if (FileInformationClass >= FileMaximumInformation || IopQueryOperationLength[FileInformationClass] == 0)
+        return STATUS_INVALID_INFO_CLASS;
+    if (Length < IopQueryOperationLength[FileInformationClass])
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    /* TODO: the driver create context does not steer the open to a device below the top of the stack */
+    Status = IopQueryAttributesFile(ObjectAttributes, FileInformationClass, Length, FileInformation, KernelMode);
+    IoStatusBlock->Status = Status;
+    IoStatusBlock->Information = NT_SUCCESS(Status) ? Length : 0;
+    return Status;
+}
