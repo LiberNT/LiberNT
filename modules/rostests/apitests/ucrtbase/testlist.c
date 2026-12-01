@@ -38,6 +38,7 @@ extern void func_iswupper(void);
 extern void func_nearbyint(void);
 extern void func_iswalpha(void);
 extern void func_copysign_special(void);
+extern void func__ismbbkalnum_l(void);
 extern void func_wctob(void);
 extern void func_cos(void);
 extern void func_iswcntrl(void);
@@ -174,6 +175,7 @@ const struct test winetest_testlist[] =
     { "nearbyint", func_nearbyint },
     { "iswalpha", func_iswalpha },
     { "copysign_special", func_copysign_special },
+    { "_ismbbkalnum_l", func__ismbbkalnum_l },
     { "wctob", func_wctob },
     { "cos", func_cos },
     { "iswcntrl", func_iswcntrl },

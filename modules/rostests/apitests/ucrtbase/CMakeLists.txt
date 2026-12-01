@@ -51,6 +51,7 @@ list(APPEND SOURCE
     nearbyint.c
     iswalpha.c
     copysign_special.c
+    _ismbbkalnum_l.c
     wctob.c
     ../crt/cos.c
     iswcntrl.c
