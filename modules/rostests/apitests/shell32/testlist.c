@@ -19,6 +19,7 @@ extern void func_CFSFolder(void);
 extern void func_CheckEscapes(void);
 extern void func_CIDLData(void);
 extern void func_CMyComputer(void);
+extern void func_DesktopThisPCFind(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
@@ -131,6 +132,7 @@ const struct test winetest_testlist[] =
     { "CheckEscapes", func_CheckEscapes },
     { "CIDLData", func_CIDLData },
     { "CMyComputer", func_CMyComputer },
+    { "DesktopThisPCFind", func_DesktopThisPCFind },
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
