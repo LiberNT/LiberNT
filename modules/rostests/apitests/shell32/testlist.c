@@ -43,6 +43,7 @@ extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
+extern void func_FolderTileModes(void);
 extern void func_ImageAssociations(void);
 extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
@@ -170,6 +171,7 @@ const struct test winetest_testlist[] =
     { "GUIDFromString", func_GUIDFromString },
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
+    { "FolderTileModes", func_FolderTileModes },
     { "ImageAssociations", func_ImageAssociations },
     { "ILCreateFromPath", func_ILCreateFromPath },
     { "ILIsEqual", func_ILIsEqual },
