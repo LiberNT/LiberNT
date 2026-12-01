@@ -2851,13 +2851,6 @@ RPC_STATUS WINAPI RpcTestCancel( void )
   return RPC_S_CALL_IN_PROGRESS;
 }
 
-/***********************************************************************
- *             RpcServerYield (RPCRT4.@)
- */
-void WINAPI RpcServerYield( void )
-{
-  TRACE("\n");
-}
 
 static RPC_STATUS copy_principal( const WCHAR *name, BOOL unicode, ULONG *length, void *buffer )
 {

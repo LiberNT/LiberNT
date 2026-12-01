@@ -982,6 +982,24 @@ RPC_STATUS RPC_ENTRY RpcMgmtSetCancelTimeout(LONG Timeout)
     return RPC_S_OK;
 }
 
+/***********************************************************************
+ *             RpcServerYield (RPCRT4.@)
+ */
+void WINAPI RpcServerYield(void)
+{
+    LARGE_INTEGER interval;
+    NTSTATUS status;
+
+    TRACE("\n");
+
+    if (!NtCurrentTeb()->ReservedForNtRpc)
+        return;
+    interval.QuadPart = -1;
+    do
+        status = NtDelayExecution(FALSE, &interval);
+    while (status == STATUS_ALERTED);
+}
+
 static struct threaddata *get_or_create_threaddata(void)
 {
     struct threaddata *tdata = NtCurrentTeb()->ReservedForNtRpc;
