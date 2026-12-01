@@ -67,6 +67,7 @@ extern void func_wcsnset_s(void);
 extern void func_fma(void);
 extern void func_wcsdup(void);
 extern void func_log(void);
+extern void func__strcoll_l(void);
 extern void func_wcsrev(void);
 extern void func_wcsncat_s(void);
 extern void func_log10(void);
@@ -203,6 +204,7 @@ const struct test winetest_testlist[] =
     { "fma", func_fma },
     { "wcsdup", func_wcsdup },
     { "log", func_log },
+    { "_strcoll_l", func__strcoll_l },
     { "wcsrev", func_wcsrev },
     { "wcsncat_s", func_wcsncat_s },
     { "log10", func_log10 },

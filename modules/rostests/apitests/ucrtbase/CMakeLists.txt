@@ -77,6 +77,7 @@ list(APPEND SOURCE
     ldexp_status.c
     ../crt/fma.c
     ../crt/log.c
+    _strcoll_l.c
     ../crt/log10.c
     modff_split.c
     ../crt/mbstowcs.c
