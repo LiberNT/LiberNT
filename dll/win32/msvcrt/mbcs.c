@@ -2888,38 +2888,32 @@ errno_t CDECL _mbsnset_s(unsigned char* str, size_t size, unsigned int c, size_t
  */
 size_t CDECL _mbsnccnt_l(const unsigned char* str, size_t len, _locale_t locale)
 {
-    size_t ret;
-    pthreadmbcinfo mbcinfo;
+    size_t pos = 0, ret = 0;
 
     if (!len)
         return 0;
     if (!MSVCRT_CHECK_PMT(str))
         return 0;
 
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
-
-    if (mbcinfo->ismbcodepage)
+    if (!locale || !locale->mbcinfo->ismbcodepage)
     {
-        ret = 0;
-        while (*str && len-- > 0)
-        {
-            if (_ismbblead_l(*str, locale))
-            {
-                if (!len)
-                    break;
-                len--;
-                str++;
-            }
-            str++;
-            ret++;
-        }
-        return ret;
+        ret = u_strlen(str);
+        return min(ret, len);
     }
-    ret = u_strlen(str);
-    return min(ret, len); /* ASCII CP */
+
+    while (pos < len && str[pos])
+    {
+        if (_ismbblead_l(str[pos], locale))
+        {
+            if (pos + 1 >= len || !str[pos + 1])
+                break;
+            pos += 2;
+        }
+        else
+            pos++;
+        ret++;
+    }
+    return ret;
 }
 
 /*********************************************************************
@@ -2938,29 +2932,32 @@ size_t CDECL _mbsnccnt(const unsigned char* str, size_t len)
 size_t CDECL _mbsnbcnt_l(const unsigned char* str, size_t len, _locale_t locale)
 {
     size_t ret;
-    pthreadmbcinfo mbcinfo;
+    size_t pos = 0, chars = 0;
 
     if (!len)
         return 0;
     if (!MSVCRT_CHECK_PMT(str))
         return 0;
 
-    if (locale)
-        mbcinfo = locale->mbcinfo;
-    else
-        mbcinfo = get_mbcinfo();
-    if (mbcinfo->ismbcodepage)
+    if (!locale || !locale->mbcinfo->ismbcodepage)
     {
-        const unsigned char* xstr = str;
-        while (*xstr && len-- > 0)
-        {
-            if (_ismbblead_l(*xstr++, locale))
-                xstr++;
-        }
-        return xstr - str;
+        ret = u_strlen(str);
+        return min(ret, len);
     }
-    ret = u_strlen(str);
-    return min(ret, len); /* ASCII CP */
+
+    while (chars < len && str[pos])
+    {
+        if (_ismbblead_l(str[pos], locale))
+        {
+            if (!str[pos + 1])
+                break;
+            pos += 2;
+        }
+        else
+            pos++;
+        chars++;
+    }
+    return pos;
 }
 
 /*********************************************************************

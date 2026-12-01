@@ -12,6 +12,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/isascii.c
     ../crt/isctype.c
     ../crt/_isnan.c
+    ../crt/_mbsntcnt.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsncat.c
     ../crt/_mbscat_s.c
