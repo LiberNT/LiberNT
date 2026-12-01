@@ -52,6 +52,7 @@ list(APPEND SOURCE
     ../crt/sin.c
     cosh_range.c
     remainder.c
+    wcsrtombs.c
     sinh_range.c
     splitpath_s.c
     ../crt/sqrt.c

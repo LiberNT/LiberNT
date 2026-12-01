@@ -46,6 +46,7 @@ extern void func_rint(void);
 extern void func_sin(void);
 extern void func_cosh_range(void);
 extern void func_remainder(void);
+extern void func_wcsrtombs(void);
 extern void func_sinh_range(void);
 extern void func_splitpath_s(void);
 extern void func_sqrt(void);
@@ -109,6 +110,7 @@ const struct test winetest_testlist[] =
     { "sin", func_sin },
     { "cosh_range", func_cosh_range },
     { "remainder", func_remainder },
+    { "wcsrtombs", func_wcsrtombs },
     { "sinh_range", func_sinh_range },
     { "splitpath_s", func_splitpath_s },
     { "sqrt", func_sqrt },
