@@ -231,6 +231,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
     ntos_io/IoDeviceSecurity.c
