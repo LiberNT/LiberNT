@@ -517,6 +517,156 @@ void WINAPI RoFailFastWithErrorContextInternal2(HRESULT error, ULONG exception_c
     RaiseFailFastException(NULL, NULL, 0);
 }
 
+#ifdef __REACTOS__
+struct apartment_shutdown_registration
+{
+    struct list entry;
+    IApartmentShutdown *callback;
+};
+
+struct activation_factory_registration
+{
+    struct list entry;
+    UINT32 count;
+    HSTRING *classes;
+    PFNGETACTIVATIONFACTORY *callbacks;
+};
+
+static struct list activation_factory_registrations = LIST_INIT(activation_factory_registrations);
+static CRITICAL_SECTION activation_factory_cs;
+static CRITICAL_SECTION_DEBUG activation_factory_cs_debug =
+{
+    0, 0, &activation_factory_cs,
+    { &activation_factory_cs_debug.ProcessLocksList, &activation_factory_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": activation_factory_cs") }
+};
+static CRITICAL_SECTION activation_factory_cs = { &activation_factory_cs_debug, -1, 0, 0, 0, 0 };
+
+void apartment_notify_shutdown(struct apartment *apt)
+{
+    struct apartment_shutdown_registration *registration, *next;
+    struct list registrations;
+
+    list_init(&registrations);
+    EnterCriticalSection(&apt->cs);
+    list_move_tail(&registrations, &apt->shutdown_registrations);
+    LeaveCriticalSection(&apt->cs);
+
+    LIST_FOR_EACH_ENTRY_SAFE(registration, next, &registrations, struct apartment_shutdown_registration, entry)
+    {
+        list_remove(&registration->entry);
+        IApartmentShutdown_OnUninitialize(registration->callback, apt->identifier);
+        IApartmentShutdown_Release(registration->callback);
+        free(registration);
+    }
+}
+
+/***********************************************************************
+ *      RoGetApartmentIdentifier (combase.@)
+ */
+HRESULT WINAPI RoGetApartmentIdentifier(UINT64 *identifier)
+{
+    struct apartment *apt;
+
+    TRACE("(%p)\n", identifier);
+
+    if (!identifier)
+        return E_INVALIDARG;
+
+    *identifier = 0;
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+
+    *identifier = apt->identifier;
+    apartment_release(apt);
+    return S_OK;
+}
+
+/***********************************************************************
+ *      RoRegisterForApartmentShutdown (combase.@)
+ */
+HRESULT WINAPI RoRegisterForApartmentShutdown(IApartmentShutdown *callback,
+        UINT64 *identifier, APARTMENT_SHUTDOWN_REGISTRATION_COOKIE *cookie)
+{
+    struct apartment_shutdown_registration *registration;
+    struct apartment *apt;
+    IUnknown *agile;
+
+    TRACE("(%p, %p, %p)\n", callback, identifier, cookie);
+
+    if (!identifier || !cookie)
+        return E_INVALIDARG;
+
+    *cookie = NULL;
+    *identifier = 0;
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+
+    *identifier = apt->identifier;
+    if (!callback)
+    {
+        apartment_release(apt);
+        return E_INVALIDARG;
+    }
+
+    if (FAILED(IApartmentShutdown_QueryInterface(callback, &IID_IAgileObject, (void **)&agile)))
+    {
+        apartment_release(apt);
+        return RO_E_MUST_BE_AGILE;
+    }
+    IUnknown_Release(agile);
+
+    if (!(registration = malloc(sizeof(*registration))))
+    {
+        apartment_release(apt);
+        return E_OUTOFMEMORY;
+    }
+    registration->callback = callback;
+    IApartmentShutdown_AddRef(callback);
+
+    EnterCriticalSection(&apt->cs);
+    list_add_tail(&apt->shutdown_registrations, &registration->entry);
+    LeaveCriticalSection(&apt->cs);
+
+    *cookie = (APARTMENT_SHUTDOWN_REGISTRATION_COOKIE)registration;
+    apartment_release(apt);
+    return S_OK;
+}
+
+/***********************************************************************
+ *      RoUnregisterForApartmentShutdown (combase.@)
+ */
+HRESULT WINAPI RoUnregisterForApartmentShutdown(APARTMENT_SHUTDOWN_REGISTRATION_COOKIE cookie)
+{
+    struct apartment_shutdown_registration *registration, *found = NULL;
+    struct apartment *apt;
+
+    TRACE("(%p)\n", cookie);
+
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+
+    EnterCriticalSection(&apt->cs);
+    LIST_FOR_EACH_ENTRY(registration, &apt->shutdown_registrations, struct apartment_shutdown_registration, entry)
+    {
+        if (registration == (struct apartment_shutdown_registration *)cookie)
+        {
+            list_remove(&registration->entry);
+            found = registration;
+            break;
+        }
+    }
+    LeaveCriticalSection(&apt->cs);
+    apartment_release(apt);
+
+    if (!found)
+        return E_INVALIDARG;
+
+    IApartmentShutdown_Release(found->callback);
+    free(found);
+    return S_OK;
+}
+#else
 /***********************************************************************
  *      RoGetApartmentIdentifier (combase.@)
  */
@@ -550,6 +700,8 @@ HRESULT WINAPI RoRegisterForApartmentShutdown(IApartmentShutdown *callback,
     return S_OK;
 }
 
+#endif
+
 /***********************************************************************
  *      RoGetServerActivatableClasses (combase.@)
  */
@@ -562,6 +714,141 @@ HRESULT WINAPI RoGetServerActivatableClasses(HSTRING name, HSTRING **classes, DW
     return S_OK;
 }
 
+#ifdef __REACTOS__
+static HRESULT get_activatable_class_server(HSTRING class)
+{
+    static const WCHAR prefix[] = L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\";
+    WCHAR key_name[ARRAY_SIZE(prefix) + 512];
+    const WCHAR *name;
+    DWORD type, value, size;
+    UINT32 length;
+    HKEY key;
+    LSTATUS status;
+
+    name = WindowsGetStringRawBuffer(class, &length);
+    if (!length || length >= 512)
+        return E_INVALIDARG;
+
+    memcpy(key_name, prefix, sizeof(prefix) - sizeof(WCHAR));
+    memcpy(key_name + ARRAY_SIZE(prefix) - 1, name, length * sizeof(WCHAR));
+    key_name[ARRAY_SIZE(prefix) - 1 + length] = 0;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key_name, 0, KEY_READ, &key))
+        return REGDB_E_CLASSNOTREG;
+
+    size = sizeof(value);
+    status = RegQueryValueExW(key, L"ActivationType", NULL, &type, (BYTE *)&value, &size);
+    RegCloseKey(key);
+    if (status || type != REG_DWORD || value != 1)
+        return REGDB_E_INVALIDVALUE;
+    return S_OK;
+}
+
+static void free_activation_factory_registration(struct activation_factory_registration *registration)
+{
+    UINT32 i;
+
+    for (i = 0; i < registration->count; i++)
+        WindowsDeleteString(registration->classes[i]);
+    free(registration->classes);
+    free(registration->callbacks);
+    free(registration);
+}
+
+/***********************************************************************
+ *      RoRegisterActivationFactories (combase.@)
+ */
+HRESULT WINAPI RoRegisterActivationFactories(HSTRING *classes, PFNGETACTIVATIONFACTORY *callbacks,
+                                             UINT32 count, RO_REGISTRATION_COOKIE *cookie)
+{
+    struct activation_factory_registration *registration;
+    struct apartment *apt;
+    HRESULT hr;
+    UINT32 i;
+
+    TRACE("(%p, %p, %d, %p)\n", classes, callbacks, count, cookie);
+
+    if (!cookie)
+        return E_INVALIDARG;
+
+    *cookie = NULL;
+    if (!(apt = apartment_get_current_or_mta()))
+        return CO_E_NOTINITIALIZED;
+    apartment_release(apt);
+
+    if (!count || !classes)
+        return E_INVALIDARG;
+
+    for (i = 0; i < count; i++)
+    {
+        if (!classes[i])
+            return E_INVALIDARG;
+        if (FAILED(hr = get_activatable_class_server(classes[i])))
+            return hr;
+    }
+
+    if (!callbacks)
+        return E_INVALIDARG;
+    for (i = 0; i < count; i++)
+    {
+        if (!callbacks[i])
+            return E_INVALIDARG;
+    }
+
+    if (!(registration = calloc(1, sizeof(*registration))))
+        return E_OUTOFMEMORY;
+    registration->classes = calloc(count, sizeof(*registration->classes));
+    registration->callbacks = calloc(count, sizeof(*registration->callbacks));
+    if (!registration->classes || !registration->callbacks)
+    {
+        free_activation_factory_registration(registration);
+        return E_OUTOFMEMORY;
+    }
+
+    for (i = 0; i < count; i++)
+    {
+        if (FAILED(hr = WindowsDuplicateString(classes[i], &registration->classes[i])))
+        {
+            free_activation_factory_registration(registration);
+            return hr;
+        }
+        registration->callbacks[i] = callbacks[i];
+        registration->count++;
+    }
+
+    EnterCriticalSection(&activation_factory_cs);
+    list_add_tail(&activation_factory_registrations, &registration->entry);
+    LeaveCriticalSection(&activation_factory_cs);
+
+    *cookie = (RO_REGISTRATION_COOKIE)registration;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      RoRevokeActivationFactories (combase.@)
+ */
+void WINAPI RoRevokeActivationFactories(RO_REGISTRATION_COOKIE cookie)
+{
+    struct activation_factory_registration *registration, *found = NULL;
+
+    TRACE("(%p)\n", cookie);
+
+    EnterCriticalSection(&activation_factory_cs);
+    LIST_FOR_EACH_ENTRY(registration, &activation_factory_registrations, struct activation_factory_registration, entry)
+    {
+        if (registration == (struct activation_factory_registration *)cookie)
+        {
+            list_remove(&registration->entry);
+            found = registration;
+            break;
+        }
+    }
+    LeaveCriticalSection(&activation_factory_cs);
+
+    if (found)
+        free_activation_factory_registration(found);
+}
+#else
 /***********************************************************************
  *      RoRegisterActivationFactories (combase.@)
  */
@@ -572,6 +859,8 @@ HRESULT WINAPI RoRegisterActivationFactories(HSTRING *classes, PFNGETACTIVATIONF
 
     return S_OK;
 }
+
+#endif
 
 /***********************************************************************
  *      GetRestrictedErrorInfo (combase.@)
