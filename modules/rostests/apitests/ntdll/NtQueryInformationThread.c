@@ -36,7 +36,7 @@ Test_ThreadBasicInformationClass(void)
                                       NULL,
                                       0,
                                       NULL);
-    ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_INVALID_PARAMETER : STATUS_INFO_LENGTH_MISMATCH);
 
     /* Don't give a valid thread handle */
     Status = NtQueryInformationThread(NULL,
@@ -60,7 +60,7 @@ Test_ThreadBasicInformationClass(void)
                                       NULL,
                                       sizeof(THREAD_BASIC_INFORMATION),
                                       NULL);
-    ok_hex(Status, STATUS_ACCESS_VIOLATION);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_INVALID_PARAMETER : STATUS_ACCESS_VIOLATION);
 
     /* The buffer is misaligned and length information is wrong */
     Status = NtQueryInformationThread(GetCurrentThread(),
@@ -76,7 +76,7 @@ Test_ThreadBasicInformationClass(void)
                                       (PVOID)1,
                                       sizeof(THREAD_BASIC_INFORMATION),
                                       NULL);
-    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_ACCESS_VIOLATION : STATUS_DATATYPE_MISALIGNMENT);
 
     /* The buffer is misaligned, try with an alignment size of 2 */
     Status = NtQueryInformationThread(GetCurrentThread(),
@@ -84,7 +84,7 @@ Test_ThreadBasicInformationClass(void)
                                       (PVOID)2,
                                       sizeof(THREAD_BASIC_INFORMATION),
                                       NULL);
-    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_ACCESS_VIOLATION : STATUS_DATATYPE_MISALIGNMENT);
 
     /* Query the basic information we need from the thread */
     Status = NtQueryInformationThread(GetCurrentThread(),
