@@ -2099,7 +2099,43 @@ int CDECL _ismbcdigit(unsigned int ch)
  */
 int CDECL _ismbcgraph_l(unsigned int ch, _locale_t locale)
 {
-    return _iswgraph_l( msvcrt_mbc_to_wc_l(ch, locale), locale );
+    pthreadmbcinfo mbcinfo;
+    wchar_t chW;
+    char mbch[2];
+    int n_chars;
+
+    if (locale)
+        mbcinfo = locale->mbcinfo;
+    else
+        mbcinfo = get_mbcinfo();
+
+    if (!mbcinfo->ismbcodepage)
+    {
+        if (ch > 0xff)
+            return 0;
+        if (locale)
+            return _isctype_l(ch, _ALPHA | _DIGIT | _PUNCT, locale) != 0;
+    }
+
+    if (!locale)
+    {
+        if (ch <= 0xff)
+            return _isctype_l(ch, _ALPHA | _DIGIT | _PUNCT, locale) != 0;
+        return 0;
+    }
+
+    if (ch <= 0xff) {
+        mbch[0] = ch;
+        n_chars = 1;
+    } else {
+        mbch[0] = (ch >> 8) & 0xff;
+        mbch[1] = ch & 0xff;
+        n_chars = 2;
+    }
+    if (!MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS, mbch, n_chars, &chW, 1))
+        return 0;
+
+    return _iswgraph_l(chW, locale) != 0;
 }
 
 /*********************************************************************
