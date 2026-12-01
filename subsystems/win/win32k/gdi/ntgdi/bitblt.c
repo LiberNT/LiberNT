@@ -2390,6 +2390,23 @@ NtGdiSetPixel(
     return bResult ? crColor : CLR_INVALID;
 }
 
+#if DBG
+static
+BOOL
+GreTestFailPixelCopy(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\LiberNTGdiFailPixelCopy");
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE, &Attributes)))
+        return FALSE;
+    ZwClose(Event);
+    return TRUE;
+}
+#endif
+
 static
 COLORREF
 IntGdiGetPixel(
@@ -2403,6 +2420,7 @@ IntGdiGetPixel(
     POINTL ptlSrc;
     RECT rcDest;
     PSURFACE psurfSrc, psurfDest;
+    BOOL Copied;
 
     IntCompositionPrepareScreenRead(hdc);
 
@@ -2483,12 +2501,20 @@ IntGdiGetPixel(
                               CLR_INVALID);
 
         /* Call the copy bits function */
-        IntEngCopyBits(&psurfDest->SurfObj,
-                       &psurfSrc->SurfObj,
-                       NULL,
-                       &exlo.xlo,
-                       &rclDest,
-                       &ptlSrc);
+#if DBG
+        if (GreTestFailPixelCopy())
+        {
+            ulRGBColor = 0x00ABCDEF;
+            Copied = FALSE;
+        }
+        else
+#endif
+        Copied = IntEngCopyBits(&psurfDest->SurfObj,
+                                &psurfSrc->SurfObj,
+                                NULL,
+                                &exlo.xlo,
+                                &rclDest,
+                                &ptlSrc);
 
         /* Cleanup the XLATEOBJ */
         EXLATEOBJ_vCleanup(&exlo);
@@ -2497,7 +2523,10 @@ IntGdiGetPixel(
         GDIOBJ_vDeleteObject(&psurfDest->BaseObject);
 
         /* The top byte is zero */
-        ulRGBColor &= 0x00FFFFFF;
+        if (Copied)
+            ulRGBColor &= 0x00FFFFFF;
+        else
+            ulRGBColor = CLR_INVALID;
     }
 
 leave:

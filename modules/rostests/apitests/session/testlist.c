@@ -10,6 +10,8 @@ extern void func_InitFailure(void);
 extern void func_KeyboardExit(void);
 extern void func_KeyboardImeExit(void);
 extern void func_NewSessionAdapter(void);
+extern void func_PixelReadBack(void);
+extern void func_PixelReadFailure(void);
 extern void func_PowerCallout(void);
 extern void func_RetireCascade(void);
 extern void func_RetireEnabled(void);
@@ -32,6 +34,8 @@ const struct test winetest_testlist[] =
     { "KeyboardExit", func_KeyboardExit },
     { "KeyboardImeExit", func_KeyboardImeExit },
     { "NewSessionAdapter", func_NewSessionAdapter },
+    { "PixelReadBack", func_PixelReadBack },
+    { "PixelReadFailure", func_PixelReadFailure },
     { "PowerCallout", func_PowerCallout },
     { "RetireCascade", func_RetireCascade },
     { "RetireEnabled", func_RetireEnabled },

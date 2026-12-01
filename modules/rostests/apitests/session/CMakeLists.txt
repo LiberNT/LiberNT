@@ -1,9 +1,9 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
-add_executable(session_apitest FocusExit.c HookExit.c InitFailure.c KeyboardExit.c PowerCallout.c LogonEnds.c StartSession.c StationRoot.c testlist.c)
+add_executable(session_apitest FocusExit.c HookExit.c InitFailure.c KeyboardExit.c PixelRead.c PowerCallout.c LogonEnds.c StartSession.c StationRoot.c testlist.c)
 target_link_libraries(session_apitest smlib)
 set_module_type(session_apitest win32cui)
-add_importlibs(session_apitest advapi32 cfgmgr32 secur32 user32 wtsapi32 kernel32 ntdll msvcrt)
+add_importlibs(session_apitest gdi32 advapi32 cfgmgr32 secur32 user32 wtsapi32 kernel32 ntdll msvcrt)
 add_rostests_file(TARGET session_apitest)
 
 add_executable(session_child child.c)
