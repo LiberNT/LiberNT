@@ -1004,6 +1004,7 @@ GreGetDIBitsInternal(
     USHORT i;
     int bitmap_type;
     RGBQUAD* rgbQuads;
+    BOOLEAN SourceColorTable = FALSE;
 
     DPRINT("Entered GreGetDIBitsInternal()\n");
 
@@ -1160,6 +1161,7 @@ GreGetDIBitsInternal(
             if(Usage == DIB_RGB_COLORS)
             {
                 ULONG colors = min(psurf->ppal->NumColors, 256);
+                SourceColorTable = TRUE;
                 for(i = 0; i < colors; i++)
                 {
                     rgbQuads[i].rgbRed = psurf->ppal->IndexedColors[i].peRed;
@@ -1395,7 +1397,12 @@ GreGetDIBitsInternal(
             }
         }
 
-        EXLATEOBJ_vInitialize(&exlo, psurf->ppal, psurfDest->ppal, 0xffffff, 0xffffff, 0);
+        EXLATEOBJ_vInitialize(&exlo,
+                              psurf->ppal,
+                              SourceColorTable ? psurf->ppal : psurfDest->ppal,
+                              0xffffff,
+                              0xffffff,
+                              0);
 
         ret = IntEngCopyBits(&psurfDest->SurfObj,
                              &psurf->SurfObj,

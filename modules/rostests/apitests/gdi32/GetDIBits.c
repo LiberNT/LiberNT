@@ -470,6 +470,68 @@ void Test_GetDIBits_BI_BITFIELDS()
 {
 }
 
+static
+void
+Test_GetDIBits_IndexedCopy(
+    _In_ WORD Bpp,
+    _In_ BYTE Step)
+{
+    static const BYTE Pattern[8] = { 0xf0, 0x0f, 0xff, 0x01, 0x80, 0x5a, 0xa5, 0x3c };
+    struct
+    {
+        BITMAPINFOHEADER Header;
+        RGBQUAD Colors[256];
+    } Source, Target;
+    LONG Width = 32 / Bpp;
+    ULONG Count = 1 << Bpp, i;
+    BYTE Bits[sizeof(Pattern)];
+    PVOID SectionBits = NULL;
+    HBITMAP Bitmap;
+    HDC Dc;
+    INT Lines;
+
+    ZeroMemory(&Source, sizeof(Source));
+    Source.Header.biSize = sizeof(Source.Header);
+    Source.Header.biWidth = Width;
+    Source.Header.biHeight = -2;
+    Source.Header.biPlanes = 1;
+    Source.Header.biBitCount = Bpp;
+    Source.Header.biCompression = BI_RGB;
+    for (i = 0; i < Count; i++)
+    {
+        Source.Colors[i].rgbRed = (BYTE)(i * Step);
+        Source.Colors[i].rgbGreen = (BYTE)(Step ? 0x40 : 0);
+    }
+
+    Bitmap = CreateDIBSection(NULL, (PBITMAPINFO)&Source, DIB_RGB_COLORS, &SectionBits, NULL, 0);
+    ok(Bitmap != NULL, "%u bpp, step %u: no DIB section: %lu\n", Bpp, Step, GetLastError());
+    if (Bitmap == NULL)
+        return;
+    memcpy(SectionBits, Pattern, sizeof(Pattern));
+
+    Dc = CreateCompatibleDC(NULL);
+    ZeroMemory(&Target, sizeof(Target));
+    Target.Header.biSize = sizeof(Target.Header);
+    Lines = GetDIBits(Dc, Bitmap, 0, 0, NULL, (PBITMAPINFO)&Target, DIB_RGB_COLORS);
+    ok(Lines == 1, "%u bpp, step %u: the header query returned %d\n", Bpp, Step, Lines);
+    ok(Target.Header.biBitCount == Bpp, "%u bpp, step %u: the header reports %u bpp\n", Bpp, Step, Target.Header.biBitCount);
+
+    Target.Header.biHeight = -2;
+    memset(Bits, 0xcc, sizeof(Bits));
+    Lines = GetDIBits(Dc, Bitmap, 0, 2, Bits, (PBITMAPINFO)&Target, DIB_RGB_COLORS);
+    ok(Lines == 2, "%u bpp, step %u: %d lines copied\n", Bpp, Step, Lines);
+    for (i = 0; i < sizeof(Bits); i++)
+        ok(Bits[i] == Pattern[i], "%u bpp, step %u: byte %lu is 0x%02x, expected 0x%02x\n", Bpp, Step, i, Bits[i], Pattern[i]);
+    for (i = 0; i < Count; i++)
+        ok(Target.Colors[i].rgbRed == Source.Colors[i].rgbRed && Target.Colors[i].rgbGreen == Source.Colors[i].rgbGreen &&
+           Target.Colors[i].rgbBlue == 0,
+           "%u bpp, step %u: color %lu is %02x %02x %02x\n", Bpp, Step, i,
+           Target.Colors[i].rgbRed, Target.Colors[i].rgbGreen, Target.Colors[i].rgbBlue);
+
+    DeleteDC(Dc);
+    DeleteObject(Bitmap);
+}
+
 START_TEST(GetDIBits)
 {
     ok(GdiToolsInit(), "GdiToolsInit failed\n");
@@ -481,4 +543,10 @@ START_TEST(GetDIBits)
     Test_GetDIBits_xBpp(24);
     Test_GetDIBits_xBpp(32);
     Test_GetDIBits();
+    Test_GetDIBits_IndexedCopy(1, 0);
+    Test_GetDIBits_IndexedCopy(4, 0);
+    Test_GetDIBits_IndexedCopy(8, 0);
+    Test_GetDIBits_IndexedCopy(4, 64);
+    Test_GetDIBits_IndexedCopy(8, 16);
+    Test_GetDIBits_IndexedCopy(8, 1);
 }
