@@ -3339,7 +3339,6 @@ co_WinPosSendSizeMove(PWND Wnd, BOOL ForceRestored)
     else if (Wnd->style & WS_MINIMIZE)
     {
         wParam = SIZE_MINIMIZED;
-        lParam = 0;
     }
 
     co_IntSendSystemMessageNoWait(UserHMGetHandle(Wnd), WM_SIZE, wParam, lParam);

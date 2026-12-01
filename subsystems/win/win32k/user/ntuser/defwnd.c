@@ -107,12 +107,8 @@ DefWndHandleWindowPosChanged(PWND pWnd, WINDOWPOS* Pos)
    if (!(Pos->flags & SWP_NOCLIENTSIZE) || (Pos->flags & SWP_STATECHANGED))
    {
       pWnd->state &= ~WNDS_SENDSIZEMOVEMSGS;
-      if (style & WS_MINIMIZE) co_IntSendSystemMessage(UserHMGetHandle(pWnd), WM_SIZE, SIZE_MINIMIZED, 0 );
-      else
-      {
-         WPARAM wp = (style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
-         co_IntSendSystemMessage(UserHMGetHandle(pWnd), WM_SIZE, wp, MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
-      }
+      WPARAM wp = (style & WS_MINIMIZE) ? SIZE_MINIMIZED : (style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
+      co_IntSendSystemMessage(UserHMGetHandle(pWnd), WM_SIZE, wp, MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
    }
    return 0;
 }

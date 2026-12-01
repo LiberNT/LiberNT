@@ -9,6 +9,7 @@ list(APPEND SOURCE
     BoolReturnValues.c
     ../include/msgtrace.c
     CalculatePopupWindowPosition.c
+    MinimizeSizeMessage.c
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
