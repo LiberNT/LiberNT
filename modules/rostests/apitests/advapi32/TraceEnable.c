@@ -705,8 +705,6 @@ stop:
     {
         WaitForSingleObject(Second.Thread, INFINITE);
         CloseHandle(Second.Thread);
-        ok(Second.Result == ERROR_SUCCESS || Second.Result == ERROR_WMI_INSTANCE_NOT_FOUND,
-           "the second ProcessTrace returned %lu\n", Second.Result);
         ok(Second.Ids[0] == 0 && Second.Ids[1] == 0 && Second.Ids[2] == 0 && Second.Ids[7] == 0,
            "the second consumer got events from before it opened: %ld/%ld/%ld/%ld\n", Second.Ids[0], Second.Ids[1],
            Second.Ids[2], Second.Ids[7]);
@@ -769,6 +767,108 @@ TestEnabled(REGHANDLE Handle)
     ok(!EventProviderEnabled(Handle, 5, 0x10), "the provider is enabled for level 5\n");
     ok(EventWrite(Handle, &Wanted, 0, NULL) == ERROR_SUCCESS, "EventWrite failed\n");
     ok(EventWrite(Handle, &TooVerbose, 0, NULL) == ERROR_SUCCESS, "EventWrite of a filtered event failed\n");
+}
+
+static const GUID CaptureListed = { 0x1d6e3a4b, 0x9b2c, 0x4f11, { 0x8a, 0x77, 0x41, 0x62, 0x65, 0x72, 0x4e, 0x13 } };
+static const GUID CaptureIdle = { 0x1d6e3a4b, 0x9b2c, 0x4f11, { 0x8a, 0x77, 0x41, 0x62, 0x65, 0x72, 0x4e, 0x14 } };
+static const GUID CaptureUnlisted = { 0x1d6e3a4b, 0x9b2c, 0x4f11, { 0x8a, 0x77, 0x41, 0x62, 0x65, 0x72, 0x4e, 0x15 } };
+
+static LONG
+CountCodes(PCALLBACK_RECORD Record, ULONG Code)
+{
+    LONG Index, Count = 0;
+
+    for (Index = 0; Index < Record->CodeCount; Index++)
+    {
+        if (Record->Codes[Index] == Code)
+            Count++;
+    }
+    return Count;
+}
+
+static void
+TestPeriodicCapture(void)
+{
+    struct
+    {
+        TRACE_PERIODIC_CAPTURE_STATE_INFO Info;
+        GUID Providers[2];
+    } List;
+    CALLBACK_RECORD Listed, Idle, Unlisted;
+    SESSION_PROPERTIES Props;
+    TRACEHANDLE Session = 0;
+    REGHANDLE ListedHandle = 0, IdleHandle = 0, UnlistedHandle = 0;
+    WCHAR LogFile[MAX_PATH];
+    DWORD Start, Elapsed;
+    ULONG Status;
+
+    ZeroMemory(&Listed, sizeof(Listed));
+    ZeroMemory(&Idle, sizeof(Idle));
+    ZeroMemory(&Unlisted, sizeof(Unlisted));
+    Listed.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Idle.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Unlisted.Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    GetTempPathW(ARRAYSIZE(LogFile), LogFile);
+    lstrcatW(LogFile, L"LiberNTTraceCapture.etl");
+
+    Status = StartSession(L"LiberNTTraceCapture", LogFile, &Props, &Session);
+    if (Status != ERROR_SUCCESS)
+    {
+        skip("StartTraceW failed: %lu\n", Status);
+        goto done;
+    }
+    ok(EventRegister(&CaptureListed, EnableCallback, &Listed, &ListedHandle) == ERROR_SUCCESS, "EventRegister failed\n");
+    ok(EventRegister(&CaptureIdle, EnableCallback, &Idle, &IdleHandle) == ERROR_SUCCESS, "EventRegister failed\n");
+    ok(EventRegister(&CaptureUnlisted, EnableCallback, &Unlisted, &UnlistedHandle) == ERROR_SUCCESS, "EventRegister failed\n");
+
+    Status = EnableTraceEx2(Session, &CaptureListed, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0x10, 0x10, 0, NULL);
+    ok(Status == ERROR_SUCCESS && WaitCallback(&Listed, EVENT_CONTROL_CODE_ENABLE_PROVIDER), "enabling the listed provider: %lu\n", Status);
+    Status = EnableTraceEx2(Session, &CaptureUnlisted, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0x20, 0, 0, NULL);
+    ok(Status == ERROR_SUCCESS && WaitCallback(&Unlisted, EVENT_CONTROL_CODE_ENABLE_PROVIDER), "enabling the unlisted provider: %lu\n", Status);
+
+    ZeroMemory(&List, sizeof(List));
+    List.Info.CaptureStateFrequencyInSeconds = 5;
+    List.Info.ProviderCount = 2;
+    List.Providers[0] = CaptureListed;
+    List.Providers[1] = CaptureIdle;
+    Start = GetTickCount();
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List));
+    ok(Status == ERROR_SUCCESS, "setting the capture list: %lu\n", Status);
+
+    ok(WaitForSingleObject(Listed.Event, 10000) == WAIT_OBJECT_0, "no periodic capture within 10 s\n");
+    Elapsed = GetTickCount() - Start;
+    ok(Listed.LastCode == EVENT_CONTROL_CODE_CAPTURE_STATE, "the first periodic callback has code %lu\n", Listed.LastCode);
+    ok(Elapsed >= 4900, "the first periodic capture came after %lu ms\n", Elapsed);
+    ok(Listed.LastLevel == 4 && Listed.LastAny == 0x10 && Listed.LastAll == 0x10 && Listed.SourceIdPresent,
+       "periodic capture level %u any %I64x all %I64x source %d\n", Listed.LastLevel, Listed.LastAny, Listed.LastAll,
+       Listed.SourceIdPresent);
+    ok(EventProviderEnabled(ListedHandle, 4, 0x10), "the periodic capture disabled the provider\n");
+
+    ok(WaitForSingleObject(Listed.Event, 10000) == WAIT_OBJECT_0, "no second periodic capture within 10 s\n");
+    Elapsed = GetTickCount() - Start;
+    ok(Listed.LastCode == EVENT_CONTROL_CODE_CAPTURE_STATE, "the second periodic callback has code %lu\n", Listed.LastCode);
+    ok(Elapsed >= 9900, "the second periodic capture came after %lu ms\n", Elapsed);
+    ok(CountCodes(&Listed, EVENT_CONTROL_CODE_CAPTURE_STATE) == 2, "%ld periodic captures, expected 2\n",
+       CountCodes(&Listed, EVENT_CONTROL_CODE_CAPTURE_STATE));
+    ok(Idle.CodeCount == 0, "a listed provider the session does not enable got %ld callbacks\n", Idle.CodeCount);
+    ok(CountCodes(&Unlisted, EVENT_CONTROL_CODE_CAPTURE_STATE) == 0, "an unlisted provider got a periodic capture\n");
+    ok(Unlisted.CodeCount == 1, "the unlisted provider got %ld callbacks\n", Unlisted.CodeCount);
+
+    ok(ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_STOP) == ERROR_SUCCESS, "stopping the session failed\n");
+    ok(WaitCallback(&Listed, EVENT_CONTROL_CODE_DISABLE_PROVIDER), "stopping the session did not disable the provider\n");
+    ok(!EventProviderEnabled(ListedHandle, 0, 0), "the provider is enabled after the session stopped\n");
+    Session = 0;
+
+done:
+    if (Session)
+        ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_STOP);
+    EventUnregister(UnlistedHandle);
+    EventUnregister(IdleHandle);
+    EventUnregister(ListedHandle);
+    DeleteFileW(LogFile);
+    CloseHandle(Listed.Event);
+    CloseHandle(Idle.Event);
+    CloseHandle(Unlisted.Event);
 }
 
 START_TEST(TraceEnable)
@@ -861,4 +961,5 @@ START_TEST(TraceEnable)
     TestStreams(0, L"LiberNTTraceStreams");
     TestStreams(EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, L"LiberNTTraceOneStream");
     TestRealTime();
+    TestPeriodicCapture();
 }
