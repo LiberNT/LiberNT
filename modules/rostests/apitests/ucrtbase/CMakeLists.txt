@@ -79,6 +79,7 @@ list(APPEND SOURCE
     ../crt/log.c
     ../crt/log10.c
     modff_split.c
+    _wcscoll_l.c
     ../crt/mbstowcs.c
     log1p.c
     mkgmtime32.c
