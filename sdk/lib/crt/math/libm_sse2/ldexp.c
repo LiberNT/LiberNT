@@ -42,6 +42,7 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
     UT64 val,val_x;
     unsigned int sign;
     int exponent;
+    int shift;
     val.f64 = x;
 	val_x.f64 = x;
     sign = val.u32[1] & 0x80000000;
@@ -65,10 +66,11 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
     if((val.u64 == 0x0000000000000000) || (n==0))
         return x; /* x= +-0 or n= 0*/
 
-    if(n > 4096)
-        n = 4096;
-    else if(n < -4096)
-        n = -4096;
+    shift = n;
+    if(shift > 4096)
+        shift = 4096;
+    else if(shift < -4096)
+        shift = -4096;
 
     exponent = val.u32[1] >> 20; /* get the exponent */
 
@@ -76,7 +78,7 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
     {
 		val.f64 = val.f64 * VAL_2PMULTIPLIER_DP;/*multiply by 2^53 to bring it to the normal range*/
         exponent = val.u32[1] >> 20; /* get the exponent */
-		exponent = exponent + n - MULTIPLIER_DP;
+		exponent = exponent + shift - MULTIPLIER_DP;
 		if(exponent < -MULTIPLIER_DP)/*underflow*/
 		{
 			val.u32[1] = sign | 0x00000000;
@@ -100,7 +102,7 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
         return val.f64;
     }
 
-    exponent += n;
+    exponent += shift;
 
     if(exponent < -MULTIPLIER_DP)/*underflow*/
 	{
