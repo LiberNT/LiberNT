@@ -451,7 +451,10 @@ int CDECL _getmbcp(void)
  */
 unsigned int CDECL _mbsnextc_l(const unsigned char* str, _locale_t locale)
 {
-  if(_ismbblead_l(*str, locale))
+  if (!MSVCRT_CHECK_PMT(str))
+    return 0;
+
+  if (_ismbblead_l(*str, locale) && str[1] != '\0')
     return *str << 8 | str[1];
   return *str;
 }
