@@ -196,6 +196,16 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = PathCchStripPrefix(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, szCanonPath);
+
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), szUNCPath);
+    ok_hr(hr, S_OK);
+    hr = PathCchStripPrefix(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\ReactOS_Server\\Root\\freeldr.ini");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szTestPath);
     ok_hr(hr, S_OK);
     hr = PathCchStripToRoot(szPathOut, _countof(szPathOut));
