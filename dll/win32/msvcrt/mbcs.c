@@ -225,6 +225,30 @@ int CDECL ___mb_cur_max_l_func(_locale_t locale)
 }
 #endif
 
+struct mbcinfo_cp_search {
+  UINT codepage;
+  LCID lcid;
+};
+
+static BOOL CALLBACK mbcinfo_cp_locale_proc(LPWSTR name, DWORD flags, LPARAM param)
+{
+  struct mbcinfo_cp_search *search = (struct mbcinfo_cp_search*)param;
+  DWORD codepage = 0;
+
+  if(!(flags & LOCALE_SPECIFICDATA))
+    return TRUE;
+
+  if(!GetLocaleInfoEx(name, LOCALE_IDEFAULTANSICODEPAGE | LOCALE_RETURN_NUMBER,
+          (WCHAR*)&codepage, sizeof(codepage)/sizeof(WCHAR)))
+    return TRUE;
+
+  if(codepage != search->codepage)
+    return TRUE;
+
+  search->lcid = LocaleNameToLCID(name, 0);
+  return FALSE;
+}
+
 threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
 {
   threadmbcinfo *mbcinfo;
@@ -270,10 +294,28 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
       break;
   }
 
+  if (!GetCPInfo(newcp, &cpi))
+  {
+    WARN("Codepage %d not found\n", newcp);
+    free(mbcinfo);
+    return NULL;
+  }
+
   if(lcid == -1) {
     WCHAR wbuf[LOCALE_NAME_MAX_LENGTH];
     sprintf(bufA, ".%d", newcp);
-    mbcinfo->mblcid = locale_to_sname(bufA, NULL, NULL, wbuf) ? LocaleNameToLCID(wbuf, LOCALE_ALLOW_NEUTRAL_NAMES) : -1;
+    mbcinfo->mblcid = -1;
+    if(cpi.MaxCharSize > 1)
+    {
+      struct mbcinfo_cp_search search;
+
+      search.codepage = newcp;
+      search.lcid = -1;
+      EnumSystemLocalesEx(mbcinfo_cp_locale_proc, LOCALE_WINDOWS, (LPARAM)&search, NULL);
+      mbcinfo->mblcid = search.lcid;
+    }
+    if(mbcinfo->mblcid == -1)
+      mbcinfo->mblcid = locale_to_sname(bufA, NULL, NULL, wbuf) ? LocaleNameToLCID(wbuf, LOCALE_ALLOW_NEUTRAL_NAMES) : -1;
   } else {
     mbcinfo->mblcid = lcid;
   }
@@ -282,13 +324,6 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
   {
     WARN("Can't assign LCID to codepage (%d)\n", mbcinfo->mblcid);
     mbcinfo->mblcid = 0;
-  }
-
-  if (!GetCPInfo(newcp, &cpi))
-  {
-    WARN("Codepage %d not found\n", newcp);
-    free(mbcinfo);
-    return NULL;
   }
 
   /* setup the _mbctype */

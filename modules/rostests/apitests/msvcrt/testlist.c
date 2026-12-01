@@ -37,6 +37,7 @@ extern void func__ismbcprint(void);
 extern void func__ismbcgraph(void);
 extern void func__ismbcpunct(void);
 extern void func__mbsnbcpy_s(void);
+extern void func__mbsncoll(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsnbset(void);
 extern void func__mbsnbcpy(void);
@@ -187,6 +188,7 @@ const struct test winetest_testlist[] =
     { "_ismbcgraph", func__ismbcgraph },
     { "_ismbcpunct", func__ismbcpunct },
     { "_mbsnbcpy_s", func__mbsnbcpy_s },
+    { "_mbsncoll", func__mbsncoll },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsnbset", func__mbsnbset },
     { "_mbsnbcpy", func__mbsnbcpy },
