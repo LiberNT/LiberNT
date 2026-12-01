@@ -399,10 +399,7 @@ void RPC_ENTRY NdrRpcSsDisableAllocate(PMIDL_STUB_MESSAGE pMessage)
 {
     struct ss_thread *thread = ss_get_thread(FALSE);
 
-    if (pMessage->StubDesc)
-    {
-        pMessage->pfnAllocate = pMessage->StubDesc->pfnAllocate;
-        pMessage->pfnFree = pMessage->StubDesc->pfnFree;
-    }
+    pMessage->pfnAllocate = NdrRpcSsDefaultAllocate;
+    pMessage->pfnFree = NdrRpcSsDefaultFree;
     if (thread && thread->env && thread->stub_owned) ss_disable();
 }

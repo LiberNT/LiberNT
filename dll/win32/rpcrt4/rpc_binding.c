@@ -1537,23 +1537,10 @@ RPC_STATUS WINAPI RpcMgmtInqComTimeout(RPC_BINDING_HANDLE BindingHandle, unsigne
 RPC_STATUS WINAPI RpcMgmtInqDefaultProtectLevel(ULONG AuthnSvc, ULONG *AuthnLevel)
 {
     TRACE("(%lu, %p)\n", AuthnSvc, AuthnLevel);
+
     if (!AuthnLevel) return RPC_S_INVALID_ARG;
-    switch (AuthnSvc)
-    {
-    case RPC_C_AUTHN_NONE:
-        *AuthnLevel = RPC_C_PROTECT_LEVEL_NONE;
-        return RPC_S_OK;
-    case RPC_C_AUTHN_WINNT:
-    case RPC_C_AUTHN_GSS_NEGOTIATE:
-    case RPC_C_AUTHN_GSS_KERBEROS:
-    case RPC_C_AUTHN_GSS_SCHANNEL:
-    case RPC_C_AUTHN_DEFAULT:
-        *AuthnLevel = RPC_C_PROTECT_LEVEL_CONNECT;
-        return RPC_S_OK;
-    default:
-        *AuthnLevel = RPC_C_PROTECT_LEVEL_CONNECT;
-        return RPC_S_OK;
-    }
+    *AuthnLevel = AuthnSvc == RPC_C_AUTHN_DCE_PRIVATE ? RPC_C_PROTECT_LEVEL_PKT_INTEGRITY : RPC_C_PROTECT_LEVEL_CONNECT;
+    return RPC_S_OK;
 }
 
 /***********************************************************************
