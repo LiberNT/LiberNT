@@ -736,6 +736,31 @@ CDefaultContextMenu::AddShellExtensionsToMenu(HMENU hMenu, UINT* pIndexMenu, UIN
     return cIds;
 }
 
+static const GUID CLSID_ControlPanelStartupPage =
+    {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+
+static BOOL GetDesktopNamespaceClsid(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
+                                     PCUITEMID_CHILD_ARRAY apidl, GUID *clsid)
+{
+    if (!pidlFolder || !_ILIsDesktop(pidlFolder) || cidl != 1 || !apidl || !apidl[0] ||
+        apidl[0]->mkid.cb < FIELD_OFFSET(SHITEMID, abID) + FIELD_OFFSET(PIDLDATA, u.guid.guid) + sizeof(GUID) ||
+        !_ILIsPidlSimple(apidl[0]))
+        return FALSE;
+
+    const PIDLDATA *data = _ILGetDataPointer(apidl[0]);
+    if (!data || (data->type != PT_SHELLEXT && data->type != PT_GUID && data->type != PT_YAGUID))
+        return FALSE;
+    *clsid = data->u.guid.guid;
+    return TRUE;
+}
+
+static bool IsBuiltInDesktopNamespaceIcon(REFCLSID clsid)
+{
+    return IsEqualCLSID(clsid, CLSID_MyComputer) || IsEqualCLSID(clsid, CLSID_NetworkPlaces) ||
+           IsEqualCLSID(clsid, CLSID_UsersFilesFolder) || IsEqualCLSID(clsid, CLSID_ControlPanel) ||
+           IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage) || IsEqualCLSID(clsid, CLSID_RecycleBin);
+}
+
 UINT
 CDefaultContextMenu::AddStaticContextMenusToMenu(
     HMENU hMenu,
@@ -750,6 +775,10 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
     UINT fState, idVerbRes = 0;
     UINT cIds = 0, indexFirst = *pIndexMenu, indexDefault = indexFirst;
     int iDefVerbIndex = -1;
+    GUID desktopClsid;
+    const bool hideDesktopVerbs = !(uFlags & CMF_OPTIMIZEFORINVOKE) &&
+                                  GetDesktopNamespaceClsid(m_pidlFolder, m_cidl, m_apidl, &desktopClsid) &&
+                                  IsBuiltInDesktopNamespaceIcon(desktopClsid);
 
     mii.fMask = MIIM_ID | MIIM_TYPE | MIIM_STATE | MIIM_DATA;
     mii.fType = MFT_STRING;
@@ -759,6 +788,14 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
     while (it != NULL)
     {
         StaticShellEntry& info = m_StaticEntries.GetNext(it);
+        if (hideDesktopVerbs && (!info.Verb.CompareNoCase(L"explore") ||
+                                 !info.Verb.CompareNoCase(L"find") ||
+                                 !info.Verb.CompareNoCase(L"search")))
+        {
+            ++cIds;
+            continue;
+        }
+
         BOOL forceFirstPos = FALSE;
         bool hide = false;
 
@@ -998,17 +1035,9 @@ CDefaultContextMenu::TryPickDefault(HMENU hMenu, UINT idCmdFirst, UINT DfltOffse
 static BOOL IsDesktopItemWithoutProperties(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
                                            PCUITEMID_CHILD_ARRAY apidl)
 {
-    if (!pidlFolder || !_ILIsDesktop(pidlFolder) || cidl != 1 || !apidl || !apidl[0] ||
-        apidl[0]->mkid.cb < FIELD_OFFSET(SHITEMID, abID) + FIELD_OFFSET(PIDLDATA, u.guid.guid) + sizeof(GUID) ||
-        !_ILIsPidlSimple(apidl[0]))
-        return FALSE;
-
-    static const GUID CLSID_ControlPanelStartupPage =
-        {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
-    LPPIDLDATA data = _ILGetDataPointer(apidl[0]);
-    return data && (data->type == PT_SHELLEXT || data->type == PT_GUID || data->type == PT_YAGUID) &&
-           (IsEqualCLSID(data->u.guid.guid, CLSID_UsersFilesFolder) ||
-            IsEqualCLSID(data->u.guid.guid, CLSID_ControlPanelStartupPage));
+    GUID clsid;
+    return GetDesktopNamespaceClsid(pidlFolder, cidl, apidl, &clsid) &&
+           (IsEqualCLSID(clsid, CLSID_UsersFilesFolder) || IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage));
 }
 
 HRESULT

@@ -367,3 +367,87 @@ START_TEST(CShellDesktop)
     TestCompareIDList(psf);
     TestInitialize(psf);
 }
+
+static void TestDesktopNamespaceMenu(IShellFolder *Desktop, PCWSTR Path, UINT Kind)
+{
+    CComHeapPtr<ITEMIDLIST> Child;
+    WCHAR ParsingName[MAX_PATH];
+    lstrcpynW(ParsingName, Path, _countof(ParsingName));
+    HRESULT Result = Desktop->ParseDisplayName(NULL, NULL, ParsingName, NULL, &Child, NULL);
+    ok(SUCCEEDED(Result) && Child && Child->mkid.cb && !ILGetNext(Child)->mkid.cb,
+       "desktop namespace child %u, result %#lx\n", Kind, Result);
+    if (FAILED(Result) || !Child || !Child->mkid.cb || ILGetNext(Child)->mkid.cb)
+        return;
+
+    CComPtr<IContextMenu> Menu;
+    PCUITEMID_CHILD Pidl = Child;
+    Result = Desktop->GetUIObjectOf(NULL, 1, &Pidl, IID_IContextMenu, NULL, reinterpret_cast<void **>(&Menu));
+    ok(SUCCEEDED(Result) && Menu, "desktop context menu %u, result %#lx\n", Kind, Result);
+    if (FAILED(Result) || !Menu)
+        return;
+
+    HMENU Popup = CreatePopupMenu();
+    ok(Popup != NULL, "could not allocate menu %u\n", Kind);
+    if (!Popup)
+        return;
+
+    const UINT First = 1, Last = 0x7fff;
+    Result = Menu->QueryContextMenu(Popup, 0, First, Last, CMF_NORMAL);
+    ok(SUCCEEDED(Result), "could not query menu %u, result %#lx\n", Kind, Result);
+
+    UINT Open = 0, Explore = 0, Search = 0, Resolved = 0;
+    const INT Count = GetMenuItemCount(Popup);
+    for (INT Index = 0; Index < Count; ++Index)
+    {
+        WCHAR Caption[256] = {}, Text[256], Verb[256] = {};
+        MENUITEMINFOW Entry = {sizeof(Entry)};
+        Entry.fMask = MIIM_FTYPE | MIIM_ID | MIIM_STRING | MIIM_SUBMENU;
+        Entry.dwTypeData = Caption;
+        Entry.cch = _countof(Caption);
+        if (!GetMenuItemInfoW(Popup, Index, TRUE, &Entry) || Entry.fType & MFT_SEPARATOR ||
+            Entry.hSubMenu || Entry.wID < First || Entry.wID > Last)
+            continue;
+
+        WCHAR *Out = Text;
+        for (const WCHAR *In = Caption; *In && Out < Text + _countof(Text) - 1; ++In)
+            if (*In != L'&') *Out++ = *In;
+        *Out = 0;
+        Result = Menu->GetCommandString(Entry.wID - First, GCS_VERBW, NULL,
+                                        reinterpret_cast<LPSTR>(Verb), _countof(Verb));
+        Resolved += SUCCEEDED(Result) && Verb[0];
+        Open += !_wcsicmp(Verb, L"open") || !_wcsicmp(Text, L"Open");
+        Explore += !_wcsicmp(Verb, L"explore") || !_wcsicmp(Text, L"Explore") || !_wcsicmp(Text, L"Explorer");
+        Search += !_wcsicmp(Verb, L"find") || !_wcsicmp(Verb, L"search") ||
+                  !_wcsicmp(Text, L"Find") || !_wcsicmp(Text, L"Find...") ||
+                  !_wcsicmp(Text, L"Search") || !_wcsicmp(Text, L"Search...");
+    }
+    ok(Resolved != 0, "no canonical verbs for desktop menu %u\n", Kind);
+    ok(Open != 0, "default Open is missing for desktop menu %u\n", Kind);
+    ok(Explore == 0, "desktop menu %u includes Explore\n", Kind);
+    ok(Search == 0, "desktop menu %u includes Search\n", Kind);
+    DestroyMenu(Popup);
+}
+
+START_TEST(DesktopNamespaceMenu)
+{
+    static const PCWSTR paths[] = {
+        L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+        L"::{208D2C60-3AEA-1069-A2D7-08002B30309D}",
+        L"::{59031A47-3F72-44A7-89C5-5595FE6B30EE}",
+        L"::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}",
+        L"::{645FF040-5081-101B-9F08-00AA002F954E}"
+    };
+    HRESULT Result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(Result), "could not initialize COM: %#lx\n", Result);
+    if (FAILED(Result))
+        return;
+    {
+        CComPtr<IShellFolder> Desktop;
+        Result = SHGetDesktopFolder(&Desktop);
+        ok(SUCCEEDED(Result) && Desktop, "could not open desktop folder: %#lx\n", Result);
+        if (SUCCEEDED(Result) && Desktop)
+            for (UINT Index = 0; Index < _countof(paths); ++Index)
+                TestDesktopNamespaceMenu(Desktop, paths[Index], Index);
+    }
+    CoUninitialize();
+}
