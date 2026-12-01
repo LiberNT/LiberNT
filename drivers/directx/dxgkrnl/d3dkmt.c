@@ -335,7 +335,10 @@ DxgkpInitializeSharedObjectTypes(VOID)
 
     if (!NT_SUCCESS(Status))
         return Status;
-    return DxgkSwapChainInitialize();
+    Status = DxgkSwapChainInitialize();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkCompositionSurfaceInitialize();
 }
 
 NTSTATUS
@@ -688,6 +691,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_OUTPUTDUPL:
         case IOCTL_RXGK_SWAPCHAIN:
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
         case IOCTL_DXGKRNL_GET_DOD_INIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_1_2;
 
@@ -14040,6 +14044,25 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
+        {
+            if (!KmtRequest->Internal ||
+                KmtRequest->RequestorMode != KernelMode)
+            {
+                return STATUS_ACCESS_DENIED;
+            }
+            if (InputLength < RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE ||
+                OutputLength < RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE ||
+                SystemBuffer == NULL)
+            {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            Status = DxgkCompositionSurfaceCreate((PRXGK_COMPOSITIONSURFACE_PACKET)SystemBuffer);
+            if (NT_SUCCESS(Status))
+                KmtRequest->Information = RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE;
+            return Status;
+        }
+
         case IOCTL_RXGK_OUTPUTDUPL:
         {
             if (!KmtRequest->Internal ||
@@ -15461,6 +15484,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_SHAREOBJECTS:
         case IOCTL_RXGK_OUTPUTDUPL:
         case IOCTL_RXGK_SWAPCHAIN:
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:

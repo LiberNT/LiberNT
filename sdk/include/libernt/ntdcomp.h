@@ -17,6 +17,8 @@ LONG NTAPI NtDCompositionCreateChannel(UINT *Channel, UINT *SectionSize, PVOID *
 LONG NTAPI NtDCompositionDestroyChannel(UINT Channel);
 LONG NTAPI NtDCompositionProcessChannelBatchBuffer(UINT Channel, UINT ByteCount, UINT *CommandCount, BOOLEAN *State);
 LONG NTAPI NtDCompositionCommitChannel(UINT Channel, UINT *CommitId, BOOLEAN *State, ULONG Flags, HANDLE Synchronization, const VOID *Commands, const UINT *Resources, UINT ResourceCount);
+struct _OBJECT_ATTRIBUTES;
+LONG NTAPI NtCreateCompositionSurfaceHandle(struct _OBJECT_ATTRIBUTES *ObjectAttributes, ACCESS_MASK DesiredAccess, HANDLE *Handle);
 
 /* Producer protocol values observed on Windows 11 build 26100. The external
  * buffer address occupies 64 bits in the command stream. */
