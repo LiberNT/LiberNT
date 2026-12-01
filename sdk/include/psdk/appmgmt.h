@@ -152,7 +152,6 @@ typedef enum APPSTATE {
 extern "C" {
 #endif
 
-/* TODO: LiberNT does not implement the functions below yet */
 void WINAPI GetLocalManagedApplicationData(LPWSTR ProductCode, LPWSTR *DisplayName, LPWSTR *SupportUrl);
 
 #ifdef __cplusplus

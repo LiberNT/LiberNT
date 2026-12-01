@@ -343,3 +343,22 @@ GetSiteSidFromToken(IN HANDLE TokenHandle)
     RtlFreeHeap(RtlGetProcessHeap(), 0, RestrictedSids);
     return PSiteSid;
 }
+
+BOOL
+WINAPI
+IsTokenUntrusted(IN HANDLE TokenHandle)
+{
+    BYTE Buffer[sizeof(TOKEN_MANDATORY_LABEL) + SECURITY_MAX_SID_SIZE];
+    PTOKEN_MANDATORY_LABEL Label = (PTOKEN_MANDATORY_LABEL)Buffer;
+    PUCHAR Count;
+    DWORD Size;
+
+    if (!GetTokenInformation(TokenHandle, TokenIntegrityLevel, Label, sizeof(Buffer), &Size))
+        return TRUE;
+
+    Count = GetSidSubAuthorityCount(Label->Label.Sid);
+    if (!Count || *Count == 0)
+        return TRUE;
+    /* FIXME: which token property Windows treats as untrusted is not known; an integrity label is not it */
+    return IsTokenRestricted(TokenHandle);
+}
