@@ -942,7 +942,12 @@ AhciAtaFlush(
     AhciStartSrbCommand(Adapter, Port, Srb, AhciOperationData, 0);
 }
 
-/* The flush that completes a forced-unit-access write keeps the request's transfer length */
+/*
+ * The flush that completes a forced-unit-access write keeps the request's transfer length.
+ * It continues the write's command chain: the port never passes through the idle state,
+ * so no concurrent start-I/O can acquire the port while the flush takes over the command
+ * slot. ActiveKind and ActiveSrb are already correct and only the operation changes.
+ */
 static
 VOID
 AhciIssueSrbFlush(
@@ -950,13 +955,14 @@ AhciIssueSrbFlush(
     _In_ PAHCI_PORT Port,
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
-    PAHCI_FIS_H2D Fis = AhciPrepareFis(Port, Port->FlushExt ? ATA_CMD_FLUSH_CACHE_EXT : ATA_CMD_FLUSH_CACHE);
+    PAHCI_FIS_H2D Fis;
 
+    ASSERT(Port->ActiveKind == AhciCommandSrb);
+    ASSERT(Port->ActiveSrb == Srb);
+    ASSERT(Port->ActiveOperation == AhciOperationWriteThenFlush);
+
+    Fis = AhciPrepareFis(Port, Port->FlushExt ? ATA_CMD_FLUSH_CACHE_EXT : ATA_CMD_FLUSH_CACHE);
     Fis->Device = ATA_DEVICE_LBA;
-    ASSERT(Port->ActiveKind == AhciCommandIdle);
-    ASSERT(Port->ActiveSrb == NULL);
-    Port->ActiveKind = AhciCommandSrb;
-    Port->ActiveSrb = Srb;
     Port->ActiveOperation = AhciOperationData;
     AhciIssueCommand(Adapter, Port, 0, 0);
 }
@@ -1139,6 +1145,19 @@ AhciCommandDone(
     AHCI_OPERATION Operation = Port->ActiveOperation;
 
     ASSERT(Srb != NULL);
+    ASSERT(Port->ActiveKind != AhciCommandIdle);
+
+    if (Operation == AhciOperationWriteThenFlush)
+    {
+        /*
+         * The write is done but the request chain continues with the cache flush:
+         * the port stays owned by the same request through the flush issue, so the
+         * idle state is never published in the middle of the chain.
+         */
+        AhciIssueSrbFlush(Adapter, Port, Srb);
+        return;
+    }
+
     Port->ActiveKind = AhciCommandIdle;
     Port->ActiveSrb = NULL;
 
@@ -1149,7 +1168,8 @@ AhciCommandDone(
             break;
 
         case AhciOperationWriteThenFlush:
-            AhciIssueSrbFlush(Adapter, Port, Srb);
+            /* Handled above without publishing the idle state */
+            ASSERT(FALSE);
             break;
 
         case AhciOperationPassThrough:
@@ -1397,6 +1417,17 @@ AhciHwStartIo(
 {
     PAHCI_ADAPTER Adapter = DeviceExtension;
     PAHCI_PORT Port;
+    STOR_LOCK_HANDLE LockHandle;
+
+    /*
+     * The port driver serializes start-I/O requests against each other, but not
+     * against the interrupt service routine: the two run under different locks
+     * and can execute concurrently on different processors. The busy check, the
+     * command table preparation and the command issue must form a single atomic
+     * transition with respect to the completion path, so the whole shared state
+     * machine runs under the interrupt lock, which the ISR already runs with.
+     */
+    StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
 
     switch (Srb->Function)
     {
@@ -1441,6 +1472,7 @@ AhciHwStartIo(
             break;
     }
 
+    StorPortReleaseSpinLock(Adapter, &LockHandle);
     return TRUE;
 }
 
