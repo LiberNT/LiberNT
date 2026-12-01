@@ -767,10 +767,10 @@ ExAcquireResourceExclusiveLite(
     KIRQL OldIrql;
 
     ExpVerifyResource(Resource);
-    ASSERT(!(Resource->Flag & ResourceNeverExclusive));
     ExpCheckForApcsDisabled(Wait, Resource, KeGetCurrentThread());
 
     KeAcquireSpinLock(&Resource->SpinLock, &OldIrql);
+    ASSERT(!(Resource->Flag & ResourceNeverExclusive));
 
     for (;;)
     {
