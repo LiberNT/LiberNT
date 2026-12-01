@@ -2062,3 +2062,30 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
         DisableThreadLibraryCalls(instance);
     return TRUE;
 }
+
+#ifdef __REACTOS__
+#include "dcomptypes.h"
+#include "winternl.h"
+#include <libernt/ntdcomp.h>
+
+HRESULT WINAPI DCompositionCreateSurfaceHandle(DWORD access, SECURITY_ATTRIBUTES *security, HANDLE *handle)
+{
+    OBJECT_ATTRIBUTES attr;
+    HANDLE result = NULL;
+    NTSTATUS status;
+
+    TRACE("%#lx, %p, %p.\n", access, security, handle);
+
+    if (!handle)
+        return E_INVALIDARG;
+    *handle = NULL;
+
+    InitializeObjectAttributes(&attr, NULL, (security && security->bInheritHandle) ? OBJ_INHERIT : 0, NULL,
+                               security ? security->lpSecurityDescriptor : NULL);
+    status = NtCreateCompositionSurfaceHandle(&attr, access, &result);
+    if (status < 0)
+        return HRESULT_FROM_NT(status);
+    *handle = result;
+    return S_OK;
+}
+#endif
