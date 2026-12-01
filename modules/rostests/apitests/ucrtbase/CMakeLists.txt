@@ -119,6 +119,7 @@ list(APPEND SOURCE
     wcstoll_range.c
     ../crt/wctomb.c
     wcstod_subject.c
+    wcscspn.c
     asinh_range.c
     wcsicmp.c
     nextafter.c
