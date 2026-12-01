@@ -934,6 +934,7 @@ static NTSTATUS create_child_pdo( DEVICE_OBJECT *device, struct hid_device_desc 
 
     if (winetest_debug > 1) trace( "Created Bus PDO %p for Bus FDO %p\n", child, device );
 
+    child->Flags &= ~DO_DEVICE_INITIALIZING;
     append_child_device( fdo, child );
     IoInvalidateDeviceRelations( fdo->pdo, BusRelations );
     return STATUS_SUCCESS;
