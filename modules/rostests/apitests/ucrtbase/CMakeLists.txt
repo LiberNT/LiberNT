@@ -17,6 +17,7 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    memset.c
     wcsupr_s.c
     cbrt.c
     iswblank.c

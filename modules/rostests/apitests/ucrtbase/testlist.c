@@ -4,6 +4,7 @@
 #include <wine/test.h>
 
 extern void func_C99Math(void);
+extern void func_memset(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func_iswblank(void);
@@ -140,6 +141,7 @@ extern void func_makepath_s(void);
 const struct test winetest_testlist[] =
 {
     { "C99Math", func_C99Math },
+    { "memset", func_memset },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "iswblank", func_iswblank },
