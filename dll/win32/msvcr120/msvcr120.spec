@@ -2303,9 +2303,9 @@
 @ cdecl nextafter(double double)
 @ cdecl nextafterf(float float)
 @ cdecl nextafterl(double double) nextafter
-@ cdecl nexttoward(double double) ucrtbase.nexttoward
+@ cdecl nexttoward(double double) MSVCRT_nexttoward
 @ cdecl nexttowardf(float double) ucrtbase.nexttowardf
-@ cdecl nexttowardl(double double) ucrtbase.nexttowardl
+@ cdecl nexttowardl(double double) MSVCRT_nexttoward
 @ stub norm
 @ stub normf
 @ stub norml

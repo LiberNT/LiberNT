@@ -3055,19 +3055,41 @@ float CDECL _scalbf(float num, __msvcrt_long power)
  */
 double CDECL MSVCRT_remainder(double x, double y)
 {
+#ifdef __REACTOS__
+    if (sizeof(void *) == 8 && (isnan(x) || isnan(y) || isinf(x) || y == 0.0)) *_errno() = EDOM;
+#else
 #ifdef __x86_64__
     if (isnan(x) || isnan(y)) *_errno() = EDOM;
 #endif
+#endif
     return remainder(x, y);
 }
+
+#ifdef __REACTOS__
+/*********************************************************************
+ *      nexttoward (MSVCR120.@)
+ */
+double CDECL MSVCRT_nexttoward(double x, double y)
+{
+    double ret = nextafter(x, y);
+
+    if (!isnan(x) && !isnan(y) && !isinf(x) && !isnormal(ret))
+        *_errno() = ERANGE;
+    return ret;
+}
+#endif
 
 /*********************************************************************
  *      remainderf (MSVCR120.@)
  */
 float CDECL MSVCRT_remainderf(float x, float y)
 {
+#ifdef __REACTOS__
+    if (sizeof(void *) == 8 && (isnan(x) || isnan(y) || isinf(x) || y == 0.0f)) *_errno() = EDOM;
+#else
 #ifdef __x86_64__
     if (isnan(x) || isnan(y)) *_errno() = EDOM;
+#endif
 #endif
     return remainderf(x, y);
 }
