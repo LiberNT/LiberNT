@@ -60,7 +60,7 @@ int Test_recv()
     /* Connect to "www.reactos.org" */
     if (!ConnectToReactOSWebsite(sck))
     {
-        ok(0, "ConnectToReactOSWebsite failed. Aborting test.\n");
+        skip("ConnectToReactOSWebsite failed. Aborting test.\n");
         return 0;
     }
 
