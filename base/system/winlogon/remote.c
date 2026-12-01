@@ -46,6 +46,17 @@ NotifyWindows(
     NtUserCallTwoParam(Event, RemoteSessionId, ROS_WTS_NOTIFY);
 }
 
+/* FIXME: Windows 11 sends the windows of a session that connects WM_TIMECHANGE twice; where the second comes from is unknown */
+static
+VOID
+NotifyTimeChange(VOID)
+{
+    DWORD Recipients = BSM_APPLICATIONS | BSM_ALLDESKTOPS;
+
+    if (BroadcastSystemMessageW(BSF_POSTMESSAGE | BSF_FORCEIFHUNG, &Recipients, WM_TIMECHANGE, 0, 0) < 0)
+        ERR("WL: Cannot tell session %lu that the time may have changed: %lu\n", RemoteSessionId, GetLastError());
+}
+
 static
 VOID
 NotifyServices(
@@ -349,6 +360,7 @@ ConnectRemote(
         NotifyWindows(WTS_SESSION_LOCK);
     SetRemoteRecord(TRUE, TRUE, Message->Connection);
     NotifyWindows(WTS_REMOTE_CONNECT);
+    NotifyTimeChange();
     NotifyServices(WTS_REMOTE_CONNECT, RemoteSessionId);
     if (!bLocked)
         NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
@@ -581,6 +593,7 @@ HandleConsoleSignIn(
         RemoteLeftSession = FALSE;
         SetRemoteRecord(FALSE, FALSE, 0);
         NotifyWindows(WTS_CONSOLE_CONNECT);
+        NotifyTimeChange();
         NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
         NotifyServices(WTS_SESSION_UNLOCK, RemoteSessionId);
     }
@@ -704,6 +717,7 @@ TakeConsole(VOID)
         return lRet;
     }
     NotifyWindows(WTS_CONSOLE_CONNECT);
+    NotifyTimeChange();
     NotifyServices(WTS_CONSOLE_CONNECT, RemoteSessionId);
     return ERROR_SUCCESS;
 }
