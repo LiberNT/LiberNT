@@ -43,6 +43,10 @@ struct AGENT
     BYTE Sid[SECURITY_MAX_SID_SIZE];
     WCHAR User[257];
     HANDLE Winlogon;
+    volatile LONG NoticeType;
+    volatile LONG NoticeData;
+    volatile LONG DropInfo;
+    volatile LONG Ending;
 };
 
 static BROKER_LOG Log;
@@ -286,7 +290,7 @@ static AGENT *FindSession(const BYTE *sid, const WCHAR *user)
     BYTE consoleUser[SECURITY_MAX_SID_SIZE];
     DWORD i;
     for (i = 0; i < MAX_AGENTS; ++i)
-        if (Agents[i] && SessionBelongsTo(Agents[i], sid)) return Agents[i];
+        if (Agents[i] && !Agents[i]->Ending && SessionBelongsTo(Agents[i], sid)) return Agents[i];
     if (ConsoleSession != 0 &&
         (!SessionUserSid(ConsoleSession, consoleUser) || EqualSid(consoleUser, (PSID)sid)))
     {
@@ -388,11 +392,35 @@ void AgentLeave(AGENT *agent)
     LeaveCriticalSection(&agent->Lock);
 }
 
-LONG AgentTakeOver(AGENT *agent)
+static LONG TakeOver(AGENT *agent, UINT32 info)
 {
     LONG owner = InterlockedIncrement(&NextOwner);
+    InterlockedExchange(&agent->DropInfo, (LONG)info);
     InterlockedExchange(&agent->Owner, owner);
     return owner;
+}
+
+LONG AgentTakeOver(AGENT *agent)
+{
+    return TakeOver(agent, AGENT_DROP_SUPERSEDED);
+}
+
+static void SetNotice(AGENT *agent, UINT32 type, UINT32 data)
+{
+    InterlockedExchange(&agent->NoticeData, (LONG)data);
+    InterlockedExchange(&agent->NoticeType, (LONG)type);
+}
+
+BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data)
+{
+    *type = (UINT32)InterlockedExchange(&agent->NoticeType, 0);
+    *data = (UINT32)InterlockedCompareExchange(&agent->NoticeData, 0, 0);
+    return *type != 0;
+}
+
+UINT32 AgentDropInfo(AGENT *agent)
+{
+    return (UINT32)InterlockedCompareExchange(&agent->DropInfo, 0, 0);
 }
 
 BOOL AgentOwnedBy(AGENT *agent, LONG owner)
@@ -546,21 +574,42 @@ static BOOL AccountName(const BYTE *sid, WCHAR *domain, DWORD domainCount, WCHAR
     return LookupAccountSidW(NULL, (PSID)sid, name, &nameCount, domain, &domainCount, &use);
 }
 
-/* Another user whose client is connected has to let go of the session before a user signs in at the console */
-static AGENT *ContendingAgent(DWORD console, const BYTE *sid)
+/* Another user who is active, at the console or through a client, has to let go before a user signs in */
+static AGENT *ContendingAgent(DWORD session, const BYTE *sid)
 {
+    BYTE user[SECURITY_MAX_SID_SIZE];
     AGENT *agent = NULL;
     LONG connections;
     DWORD i;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
     {
-        if (!Agents[i] || Agents[i]->Session == console || SessionBelongsTo(Agents[i], sid)) continue;
+        if (!Agents[i] || Agents[i]->Ending || Agents[i]->Session == session || SessionBelongsTo(Agents[i], sid))
+            continue;
         EnterCriticalSection(&Agents[i]->Lock);
         connections = Agents[i]->Connections;
         LeaveCriticalSection(&Agents[i]->Lock);
         if (connections) agent = Agents[i];
     }
+    if (!agent && ConsoleSession != 0 && ConsoleSession != session && SessionUserSid(ConsoleSession, user) &&
+        !EqualSid(user, (PSID)sid))
+    {
+        if (!Console) Console = NewAgent(ConsoleSession, TRUE);
+        agent = Console;
+    }
+    if (agent) InterlockedIncrement(&agent->References);
+    LeaveCriticalSection(&TableLock);
+    return agent;
+}
+
+static AGENT *CallerAgent(DWORD session)
+{
+    AGENT *agent = NULL;
+    DWORD i;
+    EnterCriticalSection(&TableLock);
+    for (i = 0; i < MAX_AGENTS && !agent; ++i)
+        if (Agents[i] && Agents[i]->Session == session) agent = Agents[i];
+    if (!agent && Console && Console->Session == session) agent = Console;
     if (agent) InterlockedIncrement(&agent->References);
     LeaveCriticalSection(&TableLock);
     return agent;
@@ -631,27 +680,79 @@ static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     ReleaseAgent(agent);
 }
 
-/* The user of the connected session is asked to let the user who signed in at the console have the computer */
+/* A client of another user's session asks to sign in while this user is active */
+static void RemoteSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
+{
+    AGENT *other, *caller;
+    DWORD bytes;
+    BrokerSetConsoleSession(WTSGetActiveConsoleSessionId());
+    other = ContendingAgent(message->Session, message->Sid);
+    message->Status = other ? ERROR_BUSY : ERROR_NOT_FOUND;
+    if (other)
+    {
+        AgentUserName(other, message->User, ARRAYSIZE(message->User));
+        ReleaseAgent(other);
+        caller = CallerAgent(message->Session);
+        if (caller)
+        {
+            SetNotice(caller, message->Notice, message->NoticeData);
+            ReleaseAgent(caller);
+        }
+    }
+    WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
+}
+
+/* The active user is asked to let the user who signs in have the computer */
 static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
 {
     REMOTE_CONSOLE_MESSAGE ask = {REMOTE_CONSOLE_ASK};
-    AGENT *agent = ContendingAgent(message->Session, message->Sid);
-    DWORD bytes;
+    AGENT *agent, *caller;
+    DWORD bytes, status;
+    BrokerSetConsoleSession(WTSGetActiveConsoleSessionId());
+    agent = ContendingAgent(message->Session, message->Sid);
     message->Status = ERROR_SUCCESS;
     if (agent)
     {
         if (!AccountName(message->Sid, ask.Domain, ARRAYSIZE(ask.Domain), ask.UserName, ARRAYSIZE(ask.UserName)))
             ask.UserName[0] = ask.Domain[0] = 0;
         message->Status = CallWinlogon(agent->Session, &ask) == ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_SUCCESS;
-        Log("The user of session %lu %ls console session %lu", agent->Session,
-            message->Status == ERROR_SUCCESS ? L"leaves for" : L"stays against", message->Session);
-        if (message->Status == ERROR_SUCCESS)
+        Log("The user of session %lu %ls session %lu", agent->Session,
+            message->Status == ERROR_SUCCESS ? L"makes way for" : L"stays against", message->Session);
+        if (message->Status == ERROR_SUCCESS && agent->Console)
+        {
+            REMOTE_CONSOLE_MESSAGE leave = {REMOTE_CONSOLE_LEAVE};
+            status = CallWinlogon(agent->Session, &leave);
+            if (status != ERROR_SUCCESS) Log("Session %lu cannot leave the console: %lu", agent->Session, status);
+        }
+        else if (message->Status == ERROR_SUCCESS)
         {
             AgentTakeOver(agent);
             WaitForClientsToLeave(agent);
         }
+        else if ((caller = CallerAgent(message->Session)) != NULL)
+        {
+            SetNotice(caller, message->Notice, message->NoticeData);
+            ReleaseAgent(caller);
+        }
         ReleaseAgent(agent);
     }
+    WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
+}
+
+/* Winlogon of a session ends the client that was not let in */
+static void DropClient(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
+{
+    AGENT *agent = CallerAgent(message->Session);
+    DWORD bytes;
+    if (agent)
+    {
+        if (message->Flags & SESSION_MANAGER_SESSION_ENDS) InterlockedExchange(&agent->Ending, TRUE);
+        if (message->Notice) SetNotice(agent, message->Notice, message->NoticeData);
+        TakeOver(agent, message->Status);
+        WaitForClientsToLeave(agent);
+        ReleaseAgent(agent);
+    }
+    message->Status = agent ? ERROR_SUCCESS : ERROR_NOT_FOUND;
     WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
 }
 
@@ -679,12 +780,15 @@ static DWORD WINAPI SessionManagerMain(void *unused)
         if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) break;
         if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT) break;
         if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message) &&
-            (message.Code == SESSION_MANAGER_CONSOLE_SIGNIN || message.Code == SESSION_MANAGER_CONSOLE_BUMP) &&
+            message.Code >= SESSION_MANAGER_CONSOLE_SIGNIN && message.Code <= SESSION_MANAGER_DROP_CLIENT &&
             GetNamedPipeClientProcessId(pipe, &client) && ProcessIsSystem(client, message.Session, L"winlogon.exe") &&
-            IsValidSid(message.Sid) && GetLengthSid(message.Sid) <= sizeof(message.Sid))
+            (message.Code == SESSION_MANAGER_DROP_CLIENT ||
+             (IsValidSid(message.Sid) && GetLengthSid(message.Sid) <= sizeof(message.Sid))))
         {
             if (message.Code == SESSION_MANAGER_CONSOLE_SIGNIN) ConsoleSignIn(pipe, &message);
-            else ConsoleBump(pipe, &message);
+            else if (message.Code == SESSION_MANAGER_CONSOLE_BUMP) ConsoleBump(pipe, &message);
+            else if (message.Code == SESSION_MANAGER_REMOTE_SIGNIN) RemoteSignIn(pipe, &message);
+            else DropClient(pipe, &message);
         }
         DisconnectNamedPipe(pipe);
     }

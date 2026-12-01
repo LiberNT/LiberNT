@@ -19,6 +19,7 @@ extern void func_OtherUser(void);
 extern void func_PasswordMemory(void);
 extern void func_PipeSquat(void);
 extern void func_PreAuthSession(void);
+extern void func_RemoteContention(void);
 extern void func_RemoteLogonType(void);
 extern void func_SameUser(void);
 extern void func_ServiceStop(void);
@@ -46,6 +47,7 @@ const struct test winetest_testlist[] =
     { "PasswordMemory", func_PasswordMemory },
     { "PipeSquat", func_PipeSquat },
     { "PreAuthSession", func_PreAuthSession },
+    { "RemoteContention", func_RemoteContention },
     { "RemoteLogonType", func_RemoteLogonType },
     { "SameUser", func_SameUser },
     { "ServiceStop", func_ServiceStop },

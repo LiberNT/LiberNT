@@ -21,6 +21,11 @@ typedef struct _RDP_CLIENT
     volatile LONG Disconnected;
     UINT32 Error;
     UINT32 ErrorInfo;
+    volatile LONG NotifyCount;
+    UINT32 NotifyType[8];
+    UINT32 NotifyData[8];
+    DWORD NotifyTime[8];
+    volatile LONG Key;
 } RDP_CLIENT, *PRDP_CLIENT;
 
 typedef struct _RDP_TEST_SETUP
@@ -40,3 +45,6 @@ BOOL RdpClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUse
 BOOL RdpClientStartAs(PRDP_CLIENT Client, const char *User, const char *Password);
 BOOL RdpClientWaitConnected(PRDP_CLIENT Client);
 VOID RdpClientStop(PRDP_CLIENT Client);
+VOID RdpClientPressKey(PRDP_CLIENT Client, UINT16 Scancode);
+BOOL RdpClientWaitNotify(PRDP_CLIENT Client, UINT32 Type, DWORD Timeout);
+BOOL RdpClientAcceptBump(PRDP_CLIENT Client);

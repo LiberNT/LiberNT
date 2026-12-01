@@ -68,6 +68,7 @@ START_TEST(SameUser)
         ok(RdpClientWaitConnected(&First), "the first connection could not connect: 0x%08x\n", First.Error);
         if (First.Alive)
         {
+            RdpClientAcceptBump(&First);
             for (Wait = 0; Wait < 180 && !DesktopStarted(); Wait++)
                 Sleep(1000);
             ok(DesktopStarted(), "the desktop of the first connection did not start\n");

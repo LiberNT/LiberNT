@@ -1680,25 +1680,36 @@ UserDetachConsole(VOID)
     PDEVMODEW pdm;
 
     ASSERT(UserIsEnteredExclusive());
-    if (!gbConsoleSession || gulRemoteSessionId != SessionId)
+    if (!gbConsoleSession)
         return ERROR_INVALID_STATE;
     ppdevDetached = EngpGetDetachedPDEV();
-    if (!ppdevDetached)
+    if (ppdevDetached)
+        PDEVOBJ_vRelease(ppdevDetached);
+    if (ppdevDetached ? gulRemoteSessionId != SessionId : gulRemoteSessionId != MAXULONG)
         return ERROR_INVALID_STATE;
-    PDEVOBJ_vRelease(ppdevDetached);
 
     gbConsoleSession = FALSE;
     UserChangeConsoleInput();
-    PDEVOBJ_vReleaseDetachedDisplay();
+    if (ppdevDetached)
+        PDEVOBJ_vReleaseDetachedDisplay();
     if (RtlGetActiveConsoleId() == SessionId)
         RtlSetActiveConsoleId(MAXULONG);
-    EngpReleaseUnusedGraphicsDevices();
+    if (ppdevDetached)
+        EngpReleaseUnusedGraphicsDevices();
 
     /* A disconnected session draws to the disconnected display, which the desktop returns to when the client leaves */
     ppdev = EngpGetPDEV(NULL);
     pGraphicsDevice = EngpGetDisconnectedGraphicsDevice();
     pdm = ppdev && pGraphicsDevice ? UserSelectExternalDisplayMode(pGraphicsDevice, ppdev) : NULL;
-    if (!pdm || !PDEVOBJ_bParkDetachedDisplay(pGraphicsDevice, pdm))
+    if (!ppdevDetached)
+    {
+        /* Without a client the desktop itself leaves the console for the disconnected display */
+        if (!pdm || !UserMoveDesktopDisplay(ppdev, pGraphicsDevice, pdm))
+            ERR("Session %lu cannot move its desktop to the disconnected display\n", SessionId);
+        PDEVOBJ_vReleaseDetachedDisplay();
+        EngpReleaseUnusedGraphicsDevices();
+    }
+    else if (!pdm || !PDEVOBJ_bParkDetachedDisplay(pGraphicsDevice, pdm))
         ERR("Session %lu has no disconnected display to return to\n", SessionId);
     if (pdm)
         ExFreePoolWithTag(pdm, GDITAG_DEVMODE);

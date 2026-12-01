@@ -11,6 +11,8 @@
 #include <stdio.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/settings.h>
+#include <freerdp/input.h>
+#include <freerdp/session.h>
 #include <winsvc.h>
 #include <lm.h>
 #include "rdpclient.h"
@@ -182,6 +184,42 @@ RdpTestAddUser(PCWSTR Name)
     return Status == NERR_Success;
 }
 
+typedef struct _CLIENT_CONTEXT
+{
+    rdpContext Context;
+    PRDP_CLIENT Client;
+} CLIENT_CONTEXT, *PCLIENT_CONTEXT;
+
+static BOOL
+SaveSessionInfo(rdpContext *Context, UINT32 Type, const void *Data)
+{
+    PRDP_CLIENT Client = ((PCLIENT_CONTEXT)Context)->Client;
+    const logon_info_ex *Info = Data;
+    LONG Index;
+
+    if (Type != INFO_TYPE_LOGON_EXTENDED_INF || !Info || !Info->haveErrorInfo)
+        return TRUE;
+    Index = Client->NotifyCount;
+    if (Index >= (LONG)ARRAYSIZE(Client->NotifyType))
+        return TRUE;
+    Client->NotifyType[Index] = Info->ErrorNotificationType;
+    Client->NotifyData[Index] = Info->ErrorNotificationData;
+    Client->NotifyTime[Index] = GetTickCount();
+    InterlockedExchange(&Client->NotifyCount, Index + 1);
+    return TRUE;
+}
+
+static VOID
+SendPendingKey(PRDP_CLIENT Client, rdpContext *Context)
+{
+    UINT16 Scancode = (UINT16)InterlockedExchange(&Client->Key, 0);
+
+    if (!Scancode)
+        return;
+    freerdp_input_send_keyboard_event(Context->input, KBD_FLAGS_DOWN, Scancode);
+    freerdp_input_send_keyboard_event(Context->input, KBD_FLAGS_RELEASE, Scancode);
+}
+
 static DWORD WINAPI
 ClientThread(PVOID Parameter)
 {
@@ -216,6 +254,7 @@ ClientThread(PVOID Parameter)
             if (!Count)
                 break;
             Events[Count++] = Client->Stop;
+            SendPendingKey(Client, Instance->context);
             if (WaitForMultipleObjects(Count, Events, FALSE, 100) == WAIT_FAILED ||
                 !freerdp_check_event_handles(Instance->context) || freerdp_shall_disconnect_context(Instance->context))
             {
@@ -248,10 +287,17 @@ ClientStart(PRDP_CLIENT Client, const char *User, const char *RoutingUser, const
     Client->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
     Client->Connected = CreateEventW(NULL, TRUE, FALSE, NULL);
     Instance = freerdp_new();
+    if (Instance)
+        Instance->ContextSize = sizeof(CLIENT_CONTEXT);
     if (Instance && !freerdp_context_new(Instance))
     {
         freerdp_free(Instance);
         Instance = NULL;
+    }
+    if (Instance)
+    {
+        ((PCLIENT_CONTEXT)Instance->context)->Client = Client;
+        Instance->context->update->SaveSessionInfo = SaveSessionInfo;
     }
     ok(Instance != NULL, "Cannot make a client for %s\n", User);
     Client->Instance = Instance;
@@ -304,4 +350,43 @@ RdpClientStop(PRDP_CLIENT Client)
     }
     CloseHandle(Client->Stop);
     CloseHandle(Client->Connected);
+}
+
+VOID
+RdpClientPressKey(PRDP_CLIENT Client, UINT16 Scancode)
+{
+    InterlockedExchange(&Client->Key, Scancode);
+}
+
+BOOL
+RdpClientWaitNotify(PRDP_CLIENT Client, UINT32 Type, DWORD Timeout)
+{
+    DWORD Start = GetTickCount();
+    LONG Index;
+
+    for (;;)
+    {
+        for (Index = 0; Index < Client->NotifyCount; Index++)
+        {
+            if (Client->NotifyType[Index] == Type)
+                return TRUE;
+        }
+        if (GetTickCount() - Start >= Timeout || Client->Disconnected)
+            return FALSE;
+        Sleep(100);
+    }
+}
+
+/* A user who is active at the console makes the server ask the client first; Tab moves to Yes, as on Windows 11 */
+BOOL
+RdpClientAcceptBump(PRDP_CLIENT Client)
+{
+    if (!RdpClientWaitNotify(Client, LOGON_MSG_BUMP_OPTIONS, 15000))
+        return FALSE;
+    trace("%s answers the question to bump the active user\n", Client->User);
+    Sleep(3000);
+    RdpClientPressKey(Client, 0x0F);
+    Sleep(1000);
+    RdpClientPressKey(Client, 0x1C);
+    return TRUE;
 }

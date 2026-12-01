@@ -8,9 +8,13 @@
 #include <apitest.h>
 #include <winnls.h>
 #include <wtsapi32.h>
+#include <lm.h>
 #include "rdpclient.h"
 
 #define ERRINFO_RPC_INITIATED_DISCONNECT 0x00000001
+#define ERRINFO_LOGOFF_BY_USER           0x0000000C
+#define LOGON_MSG_BUMP_OPTIONS           0xFFFFFFFB
+#define LOGON_MSG_SESSION_TERMINATE      0xFFFFFFFD
 
 typedef DWORD (WINAPI *ACTIVE_CONSOLE)(VOID);
 typedef BOOL (WINAPI *QUERY_SESSION)(HANDLE, DWORD, WTS_INFO_CLASS, LPWSTR *, DWORD *);
@@ -260,5 +264,90 @@ START_TEST(ConsoleContention)
         ok(ActiveConsole() == NewConsole, "the console went from session %lu to %lu\n", NewConsole, ActiveConsole());
     }
     RdpClientStop(&Client);
+    RdpTestEnd(&Setup);
+}
+
+#define CONTENDER "rdpbump"
+#define SCANCODE_ENTER 0x1C
+
+static VOID
+CheckConsoleKept(DWORD Console, PCWSTR User)
+{
+    WCHAR Name[128];
+
+    ok(ActiveConsole() == Console, "the console went from session %lu to %lu\n", Console, ActiveConsole());
+    ok(QueryString(Console, WTSUserName, Name, ARRAYSIZE(Name)) && !_wcsicmp(Name, User),
+       "'%ls' is signed in at the console session %lu, not '%ls'\n", Name, Console, User);
+    ok(QueryNumber(Console, WTSConnectState) == WTSActive, "the console session %lu is in state %lu\n", Console,
+       QueryNumber(Console, WTSConnectState));
+}
+
+static VOID
+TraceNotifications(PRDP_CLIENT Client)
+{
+    LONG Index;
+
+    for (Index = 0; Index < Client->NotifyCount; Index++)
+        trace("notification %ld: 0x%08x data %u\n", Index, Client->NotifyType[Index], Client->NotifyData[Index]);
+}
+
+/* Another user connects while the console user is active; the client is asked first */
+START_TEST(RemoteContention)
+{
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Client;
+    WCHAR User[128];
+    DWORD Console, Asked, Wait;
+
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    Console = ActiveConsole();
+    if (Console == MAXDWORD || !QueryString(Console, WTSUserName, User, ARRAYSIZE(User)) || !User[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    if (!RdpTestStart(&Setup))
+        return;
+    if (RdpTestAddUser(L"" CONTENDER))
+    {
+        RdpClientStart(&Client, CONTENDER, NULL);
+        ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", CONTENDER, Client.Error);
+        ok(RdpClientWaitNotify(&Client, LOGON_MSG_BUMP_OPTIONS, 60000), "%s was not offered to bump the console user\n",
+           CONTENDER);
+        trace("%ld notifications, first 0x%08x data %u\n", Client.NotifyCount, Client.NotifyType[0],
+              Client.NotifyData[0]);
+        Sleep(3000);
+        ok(!Client.Disconnected, "%s was disconnected while asked: 0x%x\n", CONTENDER, Client.ErrorInfo);
+        CheckConsoleKept(Console, User);
+        RdpClientPressKey(&Client, SCANCODE_ENTER);
+        for (Wait = 0; Wait < 200 && !Client.Disconnected; Wait++)
+            Sleep(100);
+        ok(Client.Disconnected, "%s stayed connected after declining\n", CONTENDER);
+        ok(RdpClientWaitNotify(&Client, LOGON_MSG_SESSION_TERMINATE, 0), "%s was not told the session ends\n",
+           CONTENDER);
+        trace("declined: error info 0x%x\n", Client.ErrorInfo);
+        TraceNotifications(&Client);
+        RdpClientStop(&Client);
+        CheckConsoleKept(Console, User);
+
+        RdpClientStart(&Client, CONTENDER, NULL);
+        ok(RdpClientWaitConnected(&Client), "%s could not connect again: 0x%08x\n", CONTENDER, Client.Error);
+        ok(RdpClientWaitNotify(&Client, LOGON_MSG_BUMP_OPTIONS, 60000),
+           "%s was not offered to bump the console user again\n", CONTENDER);
+        Asked = GetTickCount();
+        for (Wait = 0; Wait < 900 && !Client.Disconnected; Wait++)
+            Sleep(100);
+        ok(Client.Disconnected, "%s stayed connected without an answer\n", CONTENDER);
+        ok(Client.ErrorInfo == ERRINFO_LOGOFF_BY_USER, "unanswered: error info 0x%x\n", Client.ErrorInfo);
+        trace("unanswered: ended after %lu ms\n", GetTickCount() - Asked);
+        ok(GetTickCount() - Asked >= 20000, "%s was dropped after only %lu ms\n", CONTENDER, GetTickCount() - Asked);
+        RdpClientStop(&Client);
+        CheckConsoleKept(Console, User);
+    }
+    NetUserDel(NULL, L"" CONTENDER);
     RdpTestEnd(&Setup);
 }
