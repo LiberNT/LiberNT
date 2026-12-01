@@ -35,6 +35,7 @@ list(APPEND SOURCE
     ../crt/acos.c
     wctype.c
     ../crt/asin.c
+    _strncoll_l.c
     wctrans.c
     logb.c
     iswdigit.c

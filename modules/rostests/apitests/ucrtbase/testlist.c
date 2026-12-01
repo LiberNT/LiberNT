@@ -22,6 +22,7 @@ extern void func_wcstombs(void);
 extern void func_acos(void);
 extern void func_wctype(void);
 extern void func_asin(void);
+extern void func__strncoll_l(void);
 extern void func_wctrans(void);
 extern void func_logb(void);
 extern void func_iswdigit(void);
@@ -158,6 +159,7 @@ const struct test winetest_testlist[] =
     { "acos", func_acos },
     { "wctype", func_wctype },
     { "asin", func_asin },
+    { "_strncoll_l", func__strncoll_l },
     { "wctrans", func_wctrans },
     { "logb", func_logb },
     { "iswdigit", func_iswdigit },
