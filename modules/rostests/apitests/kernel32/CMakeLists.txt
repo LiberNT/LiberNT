@@ -188,6 +188,7 @@ list(APPEND SOURCE
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleVtInput.c
+    PseudoConsoleVtOutput.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c

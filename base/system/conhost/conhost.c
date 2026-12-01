@@ -370,9 +370,8 @@ static void scroll_to_cursor( struct screen_buffer *screen_buffer )
 static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 {
     int x, y, size, trailing_spaces;
-    char_info_t *ch;
+    const char_info_t *ch;
     char buf[8];
-    WCHAR wch;
     const unsigned int mask = (1u << '\0') | (1u << '\b') | (1u << '\t') | (1u << '\n') | (1u << '\a') | (1u << '\r');
 
     if (!is_active( screen_buffer ) || rect->top > rect->bottom || rect->right < rect->left)
@@ -391,16 +390,28 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 
     for (y = rect->top; y <= rect->bottom; y++)
     {
+        const char_info_t *row = screen_buffer->data + y * screen_buffer->width;
+        int left = rect->left;
+
+#ifdef __REACTOS__
+        if (left > 0 && (row[left].attr & COMMON_LVB_TRAILING_BYTE) &&
+            (row[left - 1].attr & COMMON_LVB_LEADING_BYTE))
+            left--;
+#endif
+
         for (trailing_spaces = 0; trailing_spaces < screen_buffer->width; trailing_spaces++)
         {
-            ch = &screen_buffer->data[(y + 1) * screen_buffer->width - trailing_spaces - 1];
+            ch = &row[screen_buffer->width - trailing_spaces - 1];
             if (ch->ch != ' ' || ch->attr != 7) break;
         }
         if (trailing_spaces < 4) trailing_spaces = 0;
 
-        for (x = rect->left; x <= rect->right; x++)
+        for (x = left; x <= rect->right; x++)
         {
-            ch = &screen_buffer->data[y * screen_buffer->width + x];
+            WCHAR text[2];
+            int count = 1, width = 1;
+
+            ch = &row[x];
             set_tty_attr( screen_buffer->console, ch->attr );
             set_tty_cursor( screen_buffer->console, x, y );
 
@@ -409,13 +420,25 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
                 tty_write( screen_buffer->console, "\x1b[K", 3 );
                 break;
             }
-            wch = ch->ch;
-            if (screen_buffer->console->is_unix && wch < L' ' && mask & (1u << wch))
-                wch = L'?';
+            text[0] = ch->ch;
+#ifdef __REACTOS__
+            if ((ch->attr & COMMON_LVB_LEADING_BYTE) && x + 1 < screen_buffer->width &&
+                (row[x + 1].attr & COMMON_LVB_TRAILING_BYTE))
+            {
+                width = 2;
+                if (IS_HIGH_SURROGATE( text[0] ) && IS_LOW_SURROGATE( row[x + 1].ch ))
+                    text[count++] = row[x + 1].ch;
+            }
+            else if (ch->attr & CELL_WIDE_FLAGS)
+                text[0] = ' ';
+#endif
+            if (screen_buffer->console->is_unix && text[0] < L' ' && mask & (1u << text[0]))
+                text[0] = L'?';
             size = WideCharToMultiByte( get_tty_cp( screen_buffer->console ), 0,
-                                        &wch, 1, buf, sizeof(buf), NULL, NULL );
+                                        text, count, buf, sizeof(buf), NULL, NULL );
             tty_write( screen_buffer->console, buf, size );
-            screen_buffer->console->tty_cursor_x++;
+            screen_buffer->console->tty_cursor_x += width;
+            x += width - 1;
         }
     }
 
