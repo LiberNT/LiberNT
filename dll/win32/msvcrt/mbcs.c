@@ -1280,6 +1280,13 @@ int CDECL _mbsicoll(const unsigned char* str, const unsigned char* cmp)
 int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, size_t len, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
+    size_t len1, len2;
+    int ret;
+
+    if(!len)
+        return 0;
+    if(!MSVCRT_CHECK_PMT(str1 && str2 && len <= INT_MAX))
+        return _NLSCMPERROR;
 
     if(!locale)
         mbcinfo = get_mbcinfo();
@@ -1288,9 +1295,34 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
 
     if(!mbcinfo->ismbcodepage)
         return _strncoll_l((const char*)str1, (const char*)str2, len, locale);
-    return CompareStringA(mbcinfo->mblcid, 0,
-            (const char*)str1, strnlen((const char*)str1, len),
-            (const char*)str2, strnlen((const char*)str2, len)) - CSTR_EQUAL;
+
+    len1 = strnlen((const char*)str1, len);
+    len2 = strnlen((const char*)str2, len);
+    if(len1 != len2)
+    {
+        if(!len1 && len2 == 1 && _ismbblead_l(str2[0], locale))
+            return 0;
+        if(!len2 && len1 == 1 && _ismbblead_l(str1[0], locale))
+            return 0;
+    }
+
+    if((len1 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+            (const char*)str1, len1, NULL, 0)) ||
+       (len2 && !MultiByteToWideChar(mbcinfo->mbcodepage, MB_ERR_INVALID_CHARS,
+            (const char*)str2, len2, NULL, 0)))
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+
+    ret = CompareStringA(mbcinfo->mblcid, SORT_STRINGSORT,
+            (const char*)str1, len1, (const char*)str2, len2);
+    if(!ret)
+    {
+        *_errno() = EINVAL;
+        return _NLSCMPERROR;
+    }
+    return ret - CSTR_EQUAL;
 }
 
 /*********************************************************************
@@ -1298,6 +1330,8 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbscoll_l(const unsigned char *str1, const unsigned char *str2, _locale_t locale)
 {
+    if(!MSVCRT_CHECK_PMT(str1 && str2))
+        return _NLSCMPERROR;
     return _mbsnbcoll_l(str1, str2, INT_MAX, locale);
 }
 
