@@ -998,31 +998,9 @@ void CDefView::RefreshExplorerContentAppearance()
 
 COLORREF CDefView::ComputerViewBackgroundColor() const
 {
-    COLORREF color = GetViewColor(m_viewinfo_data.clrTextBack, COLOR_WINDOW);
     if (m_ExplorerMaterialActive)
         return m_ExplorerMaterialBack;
-    if (!IsComputerTileView())
-        return color;
-
-    HIGHCONTRASTW highContrast = { sizeof(highContrast) };
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(highContrast), &highContrast, 0) &&
-        (highContrast.dwFlags & HCF_HIGHCONTRASTON))
-    {
-        return color;
-    }
-
-    const INT brightness = GetRValue(color) + GetGValue(color) + GetBValue(color);
-    if (brightness < 128 * 3)
-    {
-        COLORREF workspace = GetSysColor(COLOR_APPWORKSPACE);
-        const INT workspaceBrightness = GetRValue(workspace) + GetGValue(workspace) + GetBValue(workspace);
-        if (workspaceBrightness < brightness)
-            return workspace;
-
-        return RGB(max(0, GetRValue(color) - 8), max(0, GetGValue(color) - 8), max(0, GetBValue(color) - 8));
-    }
-
-    return color;
+    return GetViewColor(m_viewinfo_data.clrTextBack, COLOR_WINDOW);
 }
 
 COLORREF CDefView::ExplorerContentTextColor() const
