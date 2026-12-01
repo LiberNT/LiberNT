@@ -42,6 +42,7 @@ list(APPEND SOURCE
     ../crt/log10.c
     modff_split.c
     log1p.c
+    mkgmtime32.c
     modf.c
     lround_boundary.c
     ../crt/round.c
