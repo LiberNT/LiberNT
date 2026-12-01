@@ -88,6 +88,7 @@ list(APPEND SOURCE
     SetWindowExtEx.c
     SetWorldTransform.c
     StretchBlt.c
+    StretchDIBitsLimits.c
     TextTransform.c
     TypoMetrics.c)
 
