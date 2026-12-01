@@ -247,6 +247,7 @@ extern void func_WaitForMultipleObjects(void);
 extern void func_WakeIdleProcessor(void);
 extern void func_WerRegisterFile(void);
 extern void func_WerRegistration(void);
+extern void func_WerCrashPrompt(void);
 extern void func_WerCrashReport(void);
 extern void func_WerHangReport(void);
 extern void func_WerReport(void);
@@ -507,6 +508,7 @@ const struct test winetest_testlist[] =
     { "WakeIdleProcessor",           func_WakeIdleProcessor },
     { "WerRegisterFile",             func_WerRegisterFile },
     { "WerRegistration",             func_WerRegistration },
+    { "WerCrashPrompt",              func_WerCrashPrompt },
     { "WerCrashReport",              func_WerCrashReport },
     { "WerHangReport",               func_WerHangReport },
     { "WerReport",                   func_WerReport },
