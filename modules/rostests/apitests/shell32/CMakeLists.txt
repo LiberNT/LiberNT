@@ -13,6 +13,7 @@ list(APPEND SOURCE
     LocalizedName.cpp
     SHAssocEnumHandlers.cpp
     SHGetDriveMedia.cpp
+    DriveBackupAvailability.cpp
     StockIconResources.c
     CFSFolder.cpp
     CheckEscapes.cpp
