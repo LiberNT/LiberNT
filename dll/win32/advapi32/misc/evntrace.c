@@ -11,6 +11,7 @@
 #include <evntrace.h>
 #include <evntcons.h>
 #include <ntwmi.h>
+#include <ndk/exfuncs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(advapi);
 
@@ -757,6 +758,10 @@ EnableTraceEx2(IN TRACEHANDLE TraceHandle,
                IN ULONG Timeout,
                IN PENABLE_TRACE_PARAMETERS EnableParameters OPTIONAL)
 {
+    ETW_ENABLE_GUID_INFO Info;
+    ULONG ReturnSize;
+    NTSTATUS Status;
+
     if (!TraceHandle || !ProviderId)
         return ERROR_INVALID_PARAMETER;
 
@@ -773,7 +778,16 @@ EnableTraceEx2(IN TRACEHANDLE TraceHandle,
         return ERROR_INVALID_PARAMETER;
     }
 
-    return ERROR_SUCCESS;
+    UNREFERENCED_PARAMETER(Timeout);
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.ProviderId = *ProviderId;
+    Info.TraceHandle = TraceHandle;
+    Info.ControlCode = ControlCode;
+    Info.Level = Level;
+    Info.MatchAnyKeyword = MatchAnyKeyword;
+    Info.MatchAllKeyword = MatchAllKeyword;
+    Status = NtTraceControl(EtwEnableGuidCode, &Info, sizeof(Info), NULL, 0, &ReturnSize);
+    return RtlNtStatusToDosError(Status);
 }
 
 ULONG

@@ -54,6 +54,105 @@ Query(PFN_QUERY Function, TRACEHANDLE Id, TRACE_INFO_CLASS Class, PVOID Buffer, 
 }
 
 static void
+TestProfileSources(PFN_QUERY Function)
+{
+    UCHAR Buffer[1024];
+    PPROFILE_SOURCE_INFO Source;
+    ULONG Length, Status, Total, Offset;
+    BOOLEAN Timer = FALSE;
+
+    Status = Query(Function, 0, TraceProfileSourceListInfo, NULL, 0, &Length);
+    ok(Status == ERROR_BAD_LENGTH && Length != POISON && Length >= FIELD_OFFSET(PROFILE_SOURCE_INFO, Description),
+       "profile sources, no buffer: %lu, length %lu\n", Status, Length);
+    Total = Length;
+    Status = Query(Function, 0, TraceProfileSourceListInfo, Buffer, 16, &Length);
+    ok(Status == ERROR_BAD_LENGTH && Length == 0, "profile sources, 16 bytes: %lu, length %lu\n", Status, Length);
+    Status = Query(Function, 0, TraceProfileSourceListInfo, Buffer, FIELD_OFFSET(PROFILE_SOURCE_INFO, Description), &Length);
+    ok(Status == ERROR_BAD_LENGTH && Length == 0, "profile sources, a header's room: %lu, length %lu\n", Status, Length);
+    Status = Query(Function, 0, TraceProfileSourceListInfo, Buffer, sizeof(PROFILE_SOURCE_INFO), &Length);
+    ok(Status == ERROR_BAD_LENGTH && Length == Total, "profile sources, one entry's room: %lu, length %lu\n", Status, Length);
+    Status = Query(Function, 0, TraceProfileSourceListInfo, Buffer, sizeof(Buffer), &Length);
+    ok(Status == ERROR_SUCCESS && Length == Total, "profile sources: %lu, length %lu\n", Status, Length);
+    if (Status != ERROR_SUCCESS || Total > sizeof(Buffer))
+        return;
+
+    for (Offset = 0; Offset < Total; Offset += Source->NextEntryOffset)
+    {
+        Source = (PPROFILE_SOURCE_INFO)(Buffer + Offset);
+        ok(Source->Reserved == 0, "source %lu reserved %I64x\n", Source->Source, Source->Reserved);
+        ok(Source->MinInterval <= Source->MaxInterval, "source %lu interval %lu..%lu\n", Source->Source,
+           Source->MinInterval, Source->MaxInterval);
+        ok(Source->NextEntryOffset % 8 == 0, "source %lu next %lu\n", Source->Source, Source->NextEntryOffset);
+        if (Source->Source == ProfileTime)
+        {
+            Timer = TRUE;
+            ok(!lstrcmpW(Source->Description, L"Timer"), "timer source named %ls\n", Source->Description);
+            ok(Source->MinInterval != 0 && Source->MaxInterval >= 1000000, "timer interval %lu..%lu\n",
+               Source->MinInterval, Source->MaxInterval);
+        }
+        if (Source->NextEntryOffset == 0)
+            break;
+    }
+    ok(Timer, "the timer is not a profile source\n");
+}
+
+static void
+TestCaptureLimits(PFN_QUERY Function, TRACEHANDLE Session)
+{
+    TRACE_PERIODIC_CAPTURE_STATE_INFO Limits[2];
+    ULONG Length, Status;
+
+    Status = Query(Function, Session, TracePeriodicCaptureStateInfo, NULL, 0, &Length);
+    ok(Status == ERROR_INVALID_PARAMETER && Length == POISON, "capture limits, no buffer: %lu, length %lu\n", Status, Length);
+    Status = Query(Function, Session, TracePeriodicCaptureStateInfo, Limits, 4, &Length);
+    ok(Status == ERROR_INCORRECT_SIZE && Length == POISON, "capture limits, 4 bytes: %lu, length %lu\n", Status, Length);
+    Status = Query(Function, Session, TracePeriodicCaptureStateInfo, Limits, sizeof(Limits), &Length);
+    ok(Status == ERROR_SUCCESS && Length == sizeof(Limits[0]), "capture limits: %lu, length %lu\n", Status, Length);
+    ok(Limits[0].CaptureStateFrequencyInSeconds == 5 && Limits[0].ProviderCount == 16 && Limits[0].Reserved == 0,
+       "capture limits %lu s, %u providers, reserved %u\n", Limits[0].CaptureStateFrequencyInSeconds,
+       Limits[0].ProviderCount, Limits[0].Reserved);
+}
+
+static void
+TestCaptureList(TRACEHANDLE Session)
+{
+    struct
+    {
+        TRACE_PERIODIC_CAPTURE_STATE_INFO Info;
+        GUID Providers[17];
+    } List;
+    ULONG Status, Index;
+
+    ZeroMemory(&List, sizeof(List));
+    for (Index = 0; Index < ARRAYSIZE(List.Providers); Index++)
+    {
+        List.Providers[Index] = TestProvider;
+        List.Providers[Index].Data1 += Index;
+    }
+
+    List.Info.CaptureStateFrequencyInSeconds = 5;
+    List.Info.ProviderCount = 1;
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List.Info) + sizeof(GUID));
+    ok(Status == ERROR_SUCCESS, "a capture list: %lu\n", Status);
+    List.Info.ProviderCount = 16;
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List.Info) + 16 * sizeof(GUID));
+    ok(Status == ERROR_SUCCESS, "16 captured providers: %lu\n", Status);
+    List.Info.ProviderCount = 17;
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List.Info) + 17 * sizeof(GUID));
+    ok(Status == ERROR_INVALID_PARAMETER, "17 captured providers: %lu\n", Status);
+    List.Info.ProviderCount = 1;
+    List.Info.CaptureStateFrequencyInSeconds = 4;
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List.Info) + sizeof(GUID));
+    ok(Status == ERROR_INVALID_PARAMETER, "a 4 s capture frequency: %lu\n", Status);
+    List.Info.CaptureStateFrequencyInSeconds = 5;
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List.Info) + 2 * sizeof(GUID));
+    ok(Status == ERROR_INCORRECT_SIZE, "a length that disagrees with the count: %lu\n", Status);
+    List.Info.ProviderCount = 0;
+    Status = TraceSetInformation(Session, TracePeriodicCaptureStateListInfo, &List, sizeof(List.Info));
+    ok(Status == ERROR_INVALID_PARAMETER, "an empty capture list: %lu\n", Status);
+}
+
+static void
 TestWithoutSession(PFN_QUERY Function)
 {
     static const TRACE_INFO_CLASS Unsupported[] =
@@ -134,8 +233,8 @@ TestWithoutSession(PFN_QUERY Function)
     Status = Query(Function, 0, TracePmcSessionInformation, Buffer, sizeof(Buffer), &Length);
     ok(Status == ERROR_SUCCESS && Length == 0, "PMC sessions: %lu, length %lu\n", Status, Length);
 
-    Status = Query(Function, 0, TraceProfileSourceListInfo, Buffer, sizeof(Buffer), &Length);
-    trace("profile sources: %lu, length %lu\n", Status, Length);
+    TestProfileSources(Function);
+    TestCaptureLimits(Function, 0);
     Status = Function(0, TraceVersionInfo, &Version, sizeof(Version), NULL);
     ok(Status == ERROR_SUCCESS, "version without a length: %lu\n", Status);
 }
@@ -304,6 +403,8 @@ START_TEST(TraceQueryInformation)
         return;
     }
     TestSession(Function, Session);
+    TestCaptureLimits(Function, Session);
+    TestCaptureList(Session);
     ok(EventRegister(&TestProvider, NULL, NULL, &Provider) == ERROR_SUCCESS, "EventRegister failed\n");
     EnableTraceEx2(Session, &TestProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_VERBOSE, 0, 0, 0, NULL);
     EventWrite(Provider, &Descriptor, 0, NULL);

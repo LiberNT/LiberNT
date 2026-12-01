@@ -22,7 +22,24 @@ typedef struct _ETW_USER_PROVIDER
     ULONG ProviderTraitsLength;
     BOOLEAN TrackBinary;
     BOOLEAN UseDescriptorType;
+    HANDLE WaitHandle;
+    RTL_SRWLOCK RefreshLock;
+    ULONG Sequence;
+    ULONG CaptureSequence;
+    BOOLEAN Enabled;
+    UCHAR Level;
+    ULONG LoggerId;
+    ULONGLONG MatchAnyKeyword;
+    ULONGLONG MatchAllKeyword;
 } ETW_USER_PROVIDER, *PETW_USER_PROVIDER;
+
+typedef struct _ETW_USER_EVENT
+{
+    EVENT_TRACE_HEADER Header;
+    MOF_FIELD Fields[MAX_MOF_FIELDS];
+} ETW_USER_EVENT, *PETW_USER_EVENT;
+
+static const GUID EtwpNullSourceId;
 
 static RTL_SRWLOCK EtwpProviderLock = RTL_SRWLOCK_INIT;
 static LIST_ENTRY EtwpProviderList = {&EtwpProviderList, &EtwpProviderList};
@@ -45,22 +62,150 @@ EtwpFindProvider(
 }
 
 static
+BOOLEAN
+EtwpProviderWants(
+    _In_ PETW_USER_PROVIDER Provider,
+    _In_ UCHAR Level,
+    _In_ ULONGLONG Keyword)
+{
+    if (!Provider->Enabled) return FALSE;
+    if (Provider->Level != 0 && Level != 0 && Level > Provider->Level) return FALSE;
+    if (Keyword == 0) return TRUE;
+    if (Provider->MatchAnyKeyword != 0 && (Keyword & Provider->MatchAnyKeyword) == 0) return FALSE;
+    if ((Keyword & Provider->MatchAllKeyword) != Provider->MatchAllKeyword) return FALSE;
+    return TRUE;
+}
+
+static
+VOID
+EtwpRefreshProvider(
+    _In_ PETW_USER_PROVIDER Provider)
+{
+    ETW_REGISTRATION_STATE State;
+    PENABLECALLBACK Callback;
+    ULONG64 Handle = (ULONG64)(ULONG_PTR)Provider->RegistrationHandle;
+    ULONG Controls[2];
+    ULONG Count = 0, Index, ReturnSize;
+    PVOID Context;
+    NTSTATUS Status;
+
+    RtlAcquireSRWLockExclusive(&Provider->RefreshLock);
+    Status = NtTraceControl(EtwQueryRegistrationStateCode, &Handle, sizeof(Handle), &State, sizeof(State), &ReturnSize);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlReleaseSRWLockExclusive(&Provider->RefreshLock);
+        return;
+    }
+
+    RtlAcquireSRWLockExclusive(&EtwpProviderLock);
+    if (State.Sequence != Provider->Sequence)
+    {
+        Provider->Sequence = State.Sequence;
+        Provider->Enabled = State.Enabled != 0;
+        Provider->Level = State.Level;
+        Provider->LoggerId = State.LoggerId;
+        Provider->MatchAnyKeyword = State.MatchAnyKeyword;
+        Provider->MatchAllKeyword = State.MatchAllKeyword;
+        Controls[Count++] = State.Enabled ? EVENT_CONTROL_CODE_ENABLE_PROVIDER : EVENT_CONTROL_CODE_DISABLE_PROVIDER;
+    }
+    if (State.CaptureSequence != Provider->CaptureSequence)
+    {
+        Provider->CaptureSequence = State.CaptureSequence;
+        if (State.Enabled)
+            Controls[Count++] = EVENT_CONTROL_CODE_CAPTURE_STATE;
+    }
+    Callback = Provider->EnableCallback;
+    Context = Provider->CallbackContext;
+    RtlReleaseSRWLockExclusive(&EtwpProviderLock);
+
+    for (Index = 0; Index < Count && Callback; Index++)
+        Callback(&EtwpNullSourceId, Controls[Index], State.Level, State.MatchAnyKeyword, State.MatchAllKeyword, NULL, Context);
+    RtlReleaseSRWLockExclusive(&Provider->RefreshLock);
+}
+
+static
+VOID
+NTAPI
+EtwpProviderWaitCallback(
+    _In_ PVOID Context,
+    _In_ BOOLEAN TimerOrWaitFired)
+{
+    UNREFERENCED_PARAMETER(TimerOrWaitFired);
+    EtwpRefreshProvider(Context);
+}
+
+static
 ULONG
-EtwpValidateWrite(
+EtwpWriteEvent(
     _In_ REGHANDLE RegHandle,
     _In_opt_ PCEVENT_DESCRIPTOR EventDescriptor,
     _In_ ULONG UserDataCount,
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
     PETW_USER_PROVIDER Provider;
+    ETW_USER_EVENT Event;
+    PUCHAR Joined = NULL;
+    ULONG LoggerId = 0, FieldCount = 0, Index;
+    ULONG64 Total = 0;
+    BOOLEAN Wanted = FALSE;
+    GUID ProviderId;
+    NTSTATUS Status;
+
     RtlAcquireSRWLockShared(&EtwpProviderLock);
     Provider = EtwpFindProvider(RegHandle);
+    if (Provider && EventDescriptor)
+    {
+        Wanted = EtwpProviderWants(Provider, EventDescriptor->Level, EventDescriptor->Keyword);
+        LoggerId = Provider->LoggerId;
+        ProviderId = Provider->ProviderId;
+    }
     RtlReleaseSRWLockShared(&EtwpProviderLock);
     if (!Provider) return ERROR_INVALID_HANDLE;
     if (!EventDescriptor) return ERROR_INVALID_PARAMETER;
-    UNREFERENCED_PARAMETER(UserDataCount);
-    UNREFERENCED_PARAMETER(UserData);
-    return ERROR_SUCCESS;
+    if (UserDataCount && !UserData) return ERROR_INVALID_PARAMETER;
+    if (!Wanted) return ERROR_SUCCESS;
+
+    for (Index = 0; Index < UserDataCount; Index++)
+        Total += UserData[Index].Size;
+    if (Total > MAXUSHORT - sizeof(Event)) return ERROR_ARITHMETIC_OVERFLOW;
+
+    RtlZeroMemory(&Event.Header, sizeof(Event.Header));
+    if (UserDataCount > MAX_MOF_FIELDS)
+    {
+        Joined = RtlAllocateHeap(RtlGetProcessHeap(), 0, (SIZE_T)Total);
+        if (!Joined && Total) return ERROR_NOT_ENOUGH_MEMORY;
+        for (Index = 0, Total = 0; Index < UserDataCount; Index++)
+        {
+            RtlCopyMemory(Joined + Total, (PVOID)(ULONG_PTR)UserData[Index].Ptr, UserData[Index].Size);
+            Total += UserData[Index].Size;
+        }
+        Event.Fields[0].DataPtr = (ULONG64)(ULONG_PTR)Joined;
+        Event.Fields[0].Length = (ULONG)Total;
+        Event.Fields[0].DataType = 0;
+        FieldCount = Total ? 1 : 0;
+    }
+    else
+    {
+        for (Index = 0; Index < UserDataCount; Index++)
+        {
+            if (UserData[Index].Size == 0) continue;
+            Event.Fields[FieldCount].DataPtr = UserData[Index].Ptr;
+            Event.Fields[FieldCount].Length = UserData[Index].Size;
+            Event.Fields[FieldCount].DataType = 0;
+            FieldCount++;
+        }
+    }
+
+    Event.Header.Size = (USHORT)(sizeof(Event.Header) + FieldCount * sizeof(MOF_FIELD));
+    Event.Header.Flags = WNODE_FLAG_TRACED_GUID | WNODE_FLAG_USE_MOF_PTR;
+    Event.Header.Guid = ProviderId;
+    /* FIXME: the classic record keeps the opcode, level and version but not the event identifier, channel or activity */
+    Event.Header.Class.Type = EventDescriptor->Opcode;
+    Event.Header.Class.Level = EventDescriptor->Level;
+    Event.Header.Class.Version = (USHORT)EventDescriptor->Id;
+    Status = NtTraceEvent((HANDLE)(ULONG_PTR)LoggerId, ETW_NT_FLAGS_TRACE_HEADER, Event.Header.Size, &Event.Header);
+    if (Joined) RtlFreeHeap(RtlGetProcessHeap(), 0, Joined);
+    return NT_SUCCESS(Status) ? ERROR_SUCCESS : RtlNtStatusToDosError(Status);
 }
 
 static
@@ -132,26 +277,30 @@ EtwEventActivityIdControl(
 
 BOOLEAN
 WINAPI
-EtwEventEnabled(
-    _In_ REGHANDLE RegHandle,
-    _In_ PCEVENT_DESCRIPTOR EventDescriptor)
-{
-    UNREFERENCED_PARAMETER(RegHandle);
-    UNREFERENCED_PARAMETER(EventDescriptor);
-    return FALSE;
-}
-
-BOOLEAN
-WINAPI
 EtwEventProviderEnabled(
     _In_ REGHANDLE RegHandle,
     _In_ UCHAR Level,
     _In_ ULONGLONG Keyword)
 {
-    UNREFERENCED_PARAMETER(RegHandle);
-    UNREFERENCED_PARAMETER(Level);
-    UNREFERENCED_PARAMETER(Keyword);
-    return FALSE;
+    PETW_USER_PROVIDER Provider;
+    BOOLEAN Wanted = FALSE;
+
+    RtlAcquireSRWLockShared(&EtwpProviderLock);
+    Provider = EtwpFindProvider(RegHandle);
+    if (Provider)
+        Wanted = EtwpProviderWants(Provider, Level, Keyword);
+    RtlReleaseSRWLockShared(&EtwpProviderLock);
+    return Wanted;
+}
+
+BOOLEAN
+WINAPI
+EtwEventEnabled(
+    _In_ REGHANDLE RegHandle,
+    _In_ PCEVENT_DESCRIPTOR EventDescriptor)
+{
+    if (!EventDescriptor) return FALSE;
+    return EtwEventProviderEnabled(RegHandle, EventDescriptor->Level, EventDescriptor->Keyword);
 }
 
 ULONG
@@ -186,10 +335,25 @@ EtwEventRegister(
     Provider->ProviderId = *ProviderId;
     Provider->EnableCallback = EnableCallback;
     Provider->CallbackContext = CallbackContext;
+    RtlInitializeSRWLock(&Provider->RefreshLock);
     RtlAcquireSRWLockExclusive(&EtwpProviderLock);
     InsertTailList(&EtwpProviderList, &Provider->Entry);
     RtlReleaseSRWLockExclusive(&EtwpProviderLock);
+
+    Status = RtlRegisterWait(&Provider->WaitHandle, Provider->RegistrationHandle, EtwpProviderWaitCallback,
+                             Provider, INFINITE, WT_EXECUTEDEFAULT);
+    if (!NT_SUCCESS(Status))
+    {
+        RtlAcquireSRWLockExclusive(&EtwpProviderLock);
+        RemoveEntryList(&Provider->Entry);
+        RtlReleaseSRWLockExclusive(&EtwpProviderLock);
+        NtClose(Provider->RegistrationHandle);
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Provider);
+        return RtlNtStatusToDosError(Status);
+    }
+
     *RegHandle = (REGHANDLE)(ULONG_PTR)Provider;
+    EtwpRefreshProvider(Provider);
     return ERROR_SUCCESS;
 }
 
@@ -278,6 +442,7 @@ EtwEventUnregister(
 
     RemoveEntryList(&Provider->Entry);
     RtlReleaseSRWLockExclusive(&EtwpProviderLock);
+    RtlDeregisterWaitEx(Provider->WaitHandle, INVALID_HANDLE_VALUE);
     NtClose(Provider->RegistrationHandle);
     if (Provider->ProviderTraits) RtlFreeHeap(RtlGetProcessHeap(), 0, Provider->ProviderTraits);
     RtlFreeHeap(RtlGetProcessHeap(), 0, Provider);
@@ -292,7 +457,7 @@ EtwEventWrite(
     _In_ ULONG UserDataCount,
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
-    return EtwpValidateWrite(RegHandle, EventDescriptor, UserDataCount, UserData);
+    return EtwpWriteEvent(RegHandle, EventDescriptor, UserDataCount, UserData);
 }
 
 ULONG
@@ -311,7 +476,7 @@ EtwEventWriteEx(
     UNREFERENCED_PARAMETER(Flags);
     UNREFERENCED_PARAMETER(ActivityId);
     UNREFERENCED_PARAMETER(RelatedActivityId);
-    return EtwpValidateWrite(RegHandle, EventDescriptor, UserDataCount, UserData);
+    return EtwpWriteEvent(RegHandle, EventDescriptor, UserDataCount, UserData);
 }
 
 ULONG
@@ -322,16 +487,25 @@ EtwEventWriteString(
     _In_ ULONGLONG Keyword,
     _In_ PCWSTR String)
 {
-    PETW_USER_PROVIDER Provider;
+    EVENT_DESCRIPTOR Descriptor;
+    EVENT_DATA_DESCRIPTOR Data;
 
-    UNREFERENCED_PARAMETER(Level);
-    UNREFERENCED_PARAMETER(Keyword);
-    RtlAcquireSRWLockShared(&EtwpProviderLock);
-    Provider = EtwpFindProvider(RegHandle);
-    RtlReleaseSRWLockShared(&EtwpProviderLock);
-    if (!Provider) return ERROR_INVALID_HANDLE;
-    if (!String) return ERROR_INVALID_PARAMETER;
-    return ERROR_SUCCESS;
+    if (!String)
+    {
+        PETW_USER_PROVIDER Provider;
+
+        RtlAcquireSRWLockShared(&EtwpProviderLock);
+        Provider = EtwpFindProvider(RegHandle);
+        RtlReleaseSRWLockShared(&EtwpProviderLock);
+        return Provider ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE;
+    }
+    RtlZeroMemory(&Descriptor, sizeof(Descriptor));
+    Descriptor.Level = Level;
+    Descriptor.Keyword = Keyword;
+    Data.Ptr = (ULONG64)(ULONG_PTR)String;
+    Data.Size = (ULONG)((wcslen(String) + 1) * sizeof(WCHAR));
+    Data.Reserved = 0;
+    return EtwpWriteEvent(RegHandle, &Descriptor, 1, &Data);
 }
 
 ULONG
@@ -346,7 +520,7 @@ EtwEventWriteTransfer(
 {
     UNREFERENCED_PARAMETER(ActivityId);
     UNREFERENCED_PARAMETER(RelatedActivityId);
-    return EtwpValidateWrite(RegHandle, EventDescriptor, UserDataCount, UserData);
+    return EtwpWriteEvent(RegHandle, EventDescriptor, UserDataCount, UserData);
 }
 
 BOOLEAN

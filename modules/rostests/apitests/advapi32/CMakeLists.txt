@@ -25,6 +25,7 @@ list(APPEND SOURCE
     SechostExports.c
     ServiceDynamic.c
     ServiceWait.c
+    TraceEnable.c
     TraceQueryInformation.c
     TraceCallback.c
     eventlog.c

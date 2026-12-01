@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <ntwmi.h>
+
 extern POBJECT_TYPE WmipGuidObjectType;
 
 extern GENERIC_MAPPING WmipGenericMapping;
@@ -207,6 +209,52 @@ EtwpGetTraceGuidInfo(
     _In_ ULONG OutBufferLen,
     _Out_opt_ PULONG ReturnSize,
     _In_ KPROCESSOR_MODE PreviousMode);
+
+VOID
+EtwpInitializeEnable(VOID);
+
+BOOLEAN
+EtwpLookupEnable(
+    _In_ LPCGUID ProviderId,
+    _Out_ PETW_REGISTRATION_STATE State);
+
+VOID
+EtwpNotifyRegistrations(
+    _In_ LPCGUID Guid,
+    _In_ ULONG ControlCode,
+    _In_ const ETW_REGISTRATION_STATE *Enable);
+
+NTSTATUS
+EtwpQueryRegistrationState(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpEnableGuid(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpSetPeriodicCapture(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpQueryProfileSources(
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+VOID
+EtwpLoggerStopped(
+    _In_ ULONG LoggerId);
 
 NTSTATUS
 EtwpRegisterGuid(

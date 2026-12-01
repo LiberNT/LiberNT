@@ -64,7 +64,12 @@ typedef enum _ETWTRACECONTROLCODE
     EtwFlushLoggerCode = 5,
     EtwRegisterGuidsCode = 15,
     EtwEnumTraceGuidListCode = 21,
-    EtwGetTraceGuidInfoCode = 22
+    EtwGetTraceGuidInfoCode = 22,
+    /* LiberNT-private codes between ntdll, sechost, advapi32 and the kernel */
+    EtwEnableGuidCode = 0x100,
+    EtwQueryRegistrationStateCode = 0x101,
+    EtwSetPeriodicCaptureCode = 0x102,
+    EtwQueryProfileSourcesCode = 0x103
 } ETWTRACECONTROLCODE;
 
 #define ETW_REGISTRATION_FLAG_LEGACY        0x00000001
@@ -77,6 +82,48 @@ typedef struct _ETW_REGISTER_GUID_INFO
     ULONG Flags;
     ULONG Reserved;
 } ETW_REGISTER_GUID_INFO, *PETW_REGISTER_GUID_INFO;
+
+typedef struct _ETW_ENABLE_GUID_INFO
+{
+    GUID ProviderId;
+    ULONG64 TraceHandle;
+    ULONG ControlCode;
+    UCHAR Level;
+    UCHAR Reserved[3];
+    ULONG64 MatchAnyKeyword;
+    ULONG64 MatchAllKeyword;
+} ETW_ENABLE_GUID_INFO, *PETW_ENABLE_GUID_INFO;
+
+typedef struct _ETW_REGISTRATION_STATE
+{
+    ULONG Sequence;
+    ULONG CaptureSequence;
+    ULONG Enabled;
+    ULONG LoggerId;
+    UCHAR Level;
+    UCHAR Reserved[7];
+    ULONG64 MatchAnyKeyword;
+    ULONG64 MatchAllKeyword;
+} ETW_REGISTRATION_STATE, *PETW_REGISTRATION_STATE;
+
+#define ETW_PERIODIC_CAPTURE_MINIMUM_SECONDS 5
+#define ETW_PERIODIC_CAPTURE_MAXIMUM_PROVIDERS 16
+
+typedef struct _ETW_PERIODIC_CAPTURE_INFO
+{
+    ULONG64 TraceHandle;
+    ULONG FrequencyInSeconds;
+    ULONG ProviderCount;
+    GUID Providers[ANYSIZE_ARRAY];
+} ETW_PERIODIC_CAPTURE_INFO, *PETW_PERIODIC_CAPTURE_INFO;
+
+typedef struct _ETW_PROFILE_SOURCE_ENTRY
+{
+    ULONG Source;
+    ULONG MinInterval;
+    ULONG MaxInterval;
+    ULONG Interval;
+} ETW_PROFILE_SOURCE_ENTRY, *PETW_PROFILE_SOURCE_ENTRY;
 
 typedef struct _WMI_TRACE_PACKET
 {
