@@ -70,7 +70,7 @@ BEGIN
         MENUITEM SEPARATOR
         MENUITEM "Create &shortcut", IDM_CREATELINK
         MENUITEM "&Delete", IDM_DELETE
-        MENUITEM "&Rename", IDM_RENAME //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM "Rena&me", IDM_RENAME
         MENUITEM SEPARATOR
         MENUITEM "P&roperties", IDM_PROPERTIES
     END
