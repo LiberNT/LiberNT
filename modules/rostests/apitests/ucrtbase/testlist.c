@@ -28,6 +28,7 @@ extern void func_hypotf_range(void);
 extern void func_frexp(void);
 extern void func_log2(void);
 extern void func_pow_special(void);
+extern void func_mkgmtime64(void);
 extern void func_log2_special_values(void);
 extern void func_ldexp(void);
 extern void func_ldexp_status(void);
@@ -91,6 +92,7 @@ const struct test winetest_testlist[] =
     { "frexp", func_frexp },
     { "log2", func_log2 },
     { "pow_special", func_pow_special },
+    { "mkgmtime64", func_mkgmtime64 },
     { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },
     { "ldexp_status", func_ldexp_status },

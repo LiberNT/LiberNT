@@ -35,6 +35,7 @@ list(APPEND SOURCE
     ../crt/frexp.c
     ../crt/log2.c
     pow_special.c
+    mkgmtime64.c
     ../crt/ldexp.c
     ldexp_status.c
     ../crt/fma.c
