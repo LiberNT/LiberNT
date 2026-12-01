@@ -53,6 +53,7 @@ list(APPEND SOURCE
     copysign_special.c
     wctob.c
     ../crt/cos.c
+    _ismbbalpha_l.c
     iswcntrl.c
     minmax.c
     wcsset_s.c

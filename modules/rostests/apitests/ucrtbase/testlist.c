@@ -40,6 +40,7 @@ extern void func_iswalpha(void);
 extern void func_copysign_special(void);
 extern void func_wctob(void);
 extern void func_cos(void);
+extern void func__ismbbalpha_l(void);
 extern void func_iswcntrl(void);
 extern void func_minmax(void);
 extern void func_wcsset_s(void);
@@ -176,6 +177,7 @@ const struct test winetest_testlist[] =
     { "copysign_special", func_copysign_special },
     { "wctob", func_wctob },
     { "cos", func_cos },
+    { "_ismbbalpha_l", func__ismbbalpha_l },
     { "iswcntrl", func_iswcntrl },
     { "minmax", func_minmax },
     { "wcsset_s", func_wcsset_s },
