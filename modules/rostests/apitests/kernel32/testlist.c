@@ -341,6 +341,18 @@ extern void func_Wow64SuspendThread(void);
 extern void func_WriteFileBadBuffer(void);
 extern void func_WriteFileSeekBack(void);
 extern void func_XState(void);
+extern void func_UncCopyFileW(void);
+extern void func_UncCreateFileW(void);
+extern void func_UncDeleteFileW(void);
+extern void func_UncFindFirstFileW(void);
+extern void func_UncGetFileAttributesW(void);
+extern void func_UncGetFileInformationByHandle(void);
+extern void func_UncLockFileEx(void);
+extern void func_UncMoveFileExW(void);
+extern void func_UncReadDirectoryChangesW(void);
+extern void func_UncReadFile(void);
+extern void func_UncSetFilePointerEx(void);
+extern void func_UncWriteFile(void);
 
 extern void func_FileSecurityCache(void);
 extern void func_FragmentedFileGrowth(void);
@@ -710,5 +722,17 @@ const struct test winetest_testlist[] =
     { "ObjectCreation", func_ObjectCreation },
     { "ReplacePartitionUnit", func_ReplacePartitionUnit },
     { "LoadStringByReference", func_LoadStringByReference },
+    { "UncCopyFileW", func_UncCopyFileW },
+    { "UncCreateFileW", func_UncCreateFileW },
+    { "UncDeleteFileW", func_UncDeleteFileW },
+    { "UncFindFirstFileW", func_UncFindFirstFileW },
+    { "UncGetFileAttributesW", func_UncGetFileAttributesW },
+    { "UncGetFileInformationByHandle", func_UncGetFileInformationByHandle },
+    { "UncLockFileEx", func_UncLockFileEx },
+    { "UncMoveFileExW", func_UncMoveFileExW },
+    { "UncReadDirectoryChangesW", func_UncReadDirectoryChangesW },
+    { "UncReadFile", func_UncReadFile },
+    { "UncSetFilePointerEx", func_UncSetFilePointerEx },
+    { "UncWriteFile", func_UncWriteFile },
     { 0, 0 }
 };

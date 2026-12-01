@@ -1,0 +1,258 @@
+/*
+ * PROJECT:     LiberNT API Tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     LockFileEx and UnlockFileEx on a network share
+ */
+
+/*
+ * Runs unchanged on Windows 11 and on LiberNT. Lane needed for each check:
+ *   lane A (M1b, byte range locks) - every check in this file. A scratch
+ *   file is created in the share root, locked through two handles, and
+ *   deleted. The test skips when the share is read-only.
+ */
+
+#include "precomp.h"
+#include <uncshare.h>
+
+#define FILE_SIZE 4096
+#define LOCK_LENGTH 16
+
+static
+BOOL
+LockRange(
+    _In_ HANDLE File,
+    _In_ DWORD Flags,
+    _In_ DWORD Offset,
+    _In_ DWORD Length)
+{
+    OVERLAPPED Overlapped;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.Offset = Offset;
+    return LockFileEx(File, Flags, 0, Length, 0, &Overlapped);
+}
+
+static
+BOOL
+UnlockRange(
+    _In_ HANDLE File,
+    _In_ DWORD Offset,
+    _In_ DWORD Length)
+{
+    OVERLAPPED Overlapped;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.Offset = Offset;
+    return UnlockFileEx(File, 0, Length, 0, &Overlapped);
+}
+
+static
+BOOL
+ReadAt(
+    _In_ HANDLE File,
+    _In_ DWORD Offset,
+    _In_ DWORD Length,
+    _In_ LPDWORD Error)
+{
+    OVERLAPPED Overlapped;
+    BYTE Buffer[LOCK_LENGTH];
+    DWORD Read = 0;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.Offset = Offset;
+    SetLastError(0xdeadbeef);
+    *Error = 0;
+    if (!ReadFile(File, Buffer, Length, &Read, &Overlapped))
+    {
+        *Error = GetLastError();
+        return FALSE;
+    }
+    return Read == Length;
+}
+
+static
+BOOL
+WriteAt(
+    _In_ HANDLE File,
+    _In_ DWORD Offset,
+    _In_ DWORD Length,
+    _In_ LPDWORD Error)
+{
+    OVERLAPPED Overlapped;
+    BYTE Buffer[LOCK_LENGTH];
+    DWORD Written = 0;
+
+    ZeroMemory(Buffer, sizeof(Buffer));
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.Offset = Offset;
+    SetLastError(0xdeadbeef);
+    *Error = 0;
+    if (!WriteFile(File, Buffer, Length, &Written, &Overlapped))
+    {
+        *Error = GetLastError();
+        return FALSE;
+    }
+    return Written == Length;
+}
+
+typedef struct _BLOCKED_LOCK
+{
+    HANDLE File;
+    HANDLE Started;
+    HANDLE Done;
+    BOOL Result;
+} BLOCKED_LOCK, *PBLOCKED_LOCK;
+
+static
+DWORD WINAPI
+BlockingLockThread(
+    _In_ LPVOID Context)
+{
+    PBLOCKED_LOCK Lock = Context;
+
+    SetEvent(Lock->Started);
+    Lock->Result = LockRange(Lock->File, LOCKFILE_EXCLUSIVE_LOCK, 0, LOCK_LENGTH);
+    SetEvent(Lock->Done);
+    return 0;
+}
+
+START_TEST(UncLockFileEx)
+{
+    WCHAR Root[MAX_PATH], Path[MAX_PATH];
+    BLOCKED_LOCK Blocked;
+    HANDLE First, Second, Thread;
+    BYTE Buffer[FILE_SIZE];
+    DWORD Error, Wait, i, Written;
+    BOOL Result;
+
+    if (!UncHaveShare(Root, _countof(Root)))
+        return;
+
+    if (!UncShareIsWritable(Root))
+    {
+        skip("The share is read-only for this account\n");
+        return;
+    }
+
+    ok(UncScratchPath(Path, _countof(Path), L"lock"), "build the scratch path\n");
+    for (i = 0; i < FILE_SIZE; i++)
+        Buffer[i] = (BYTE)i;
+
+    First = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(First != INVALID_HANDLE_VALUE, "CreateFileW(scratch) failed: %lu\n", GetLastError());
+    if (First == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(First, Buffer, FILE_SIZE, &Written, NULL);
+
+    Second = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(Second != INVALID_HANDLE_VALUE, "second CreateFileW(scratch) failed: %lu\n", GetLastError());
+    if (Second == INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(First);
+        DeleteFileW(Path);
+        return;
+    }
+
+    /* lane A: an exclusive, non-blocking lock on the first handle */
+    SetLastError(0xdeadbeef);
+    Result = LockRange(First, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH);
+    Error = GetLastError();
+    ok(Result != FALSE, "LockFileEx(exclusive) failed: %lu\n", Error);
+
+    /* lane A: the same range cannot be locked again through the second handle */
+    SetLastError(0xdeadbeef);
+    Result = LockRange(Second, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH);
+    Error = GetLastError();
+    ok(Result == FALSE, "LockFileEx(exclusive) on a locked range succeeded\n");
+    ok(Error == ERROR_LOCK_VIOLATION, "LockFileEx(exclusive) on a locked range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", Error);
+
+    /* lane A: the locked range cannot be read or written through the second handle */
+    Result = ReadAt(Second, 0, LOCK_LENGTH, &Error);
+    ok(Result == FALSE, "ReadFile of a locked range succeeded\n");
+    ok(Error == ERROR_LOCK_VIOLATION, "ReadFile of a locked range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", Error);
+    Result = ReadAt(Second, 8, LOCK_LENGTH, &Error);
+    ok(Result == FALSE, "ReadFile overlapping a locked range succeeded\n");
+    ok(Error == ERROR_LOCK_VIOLATION, "ReadFile overlapping a locked range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", Error);
+    Result = WriteAt(Second, 0, LOCK_LENGTH, &Error);
+    ok(Result == FALSE, "WriteFile to a locked range succeeded\n");
+    ok(Error == ERROR_LOCK_VIOLATION, "WriteFile to a locked range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", Error);
+
+    /* lane A: the range outside the lock is unaffected */
+    Result = ReadAt(Second, LOCK_LENGTH, LOCK_LENGTH, &Error);
+    ok(Result != FALSE, "ReadFile outside the locked range failed: %lu\n", Error);
+    Result = WriteAt(Second, LOCK_LENGTH, LOCK_LENGTH, &Error);
+    ok(Result != FALSE, "WriteFile outside the locked range failed: %lu\n", Error);
+
+    /* lane A: the owning handle reads its own locked range */
+    Result = ReadAt(First, 0, LOCK_LENGTH, &Error);
+    ok(Result != FALSE, "ReadFile of its own locked range failed: %lu\n", Error);
+
+    /* lane A: a shared lock on the same range is refused too */
+    Result = LockRange(Second, LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH);
+    ok(Result == FALSE, "shared LockFileEx on an exclusively locked range succeeded\n");
+    ok(GetLastError() == ERROR_LOCK_VIOLATION, "shared LockFileEx on an exclusively locked range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", GetLastError());
+
+    /* lane A: a blocking lock waits for the unlock */
+    Blocked.File = Second;
+    Blocked.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Blocked.Done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Blocked.Result = FALSE;
+    Thread = CreateThread(NULL, 0, BlockingLockThread, &Blocked, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (Thread != NULL)
+    {
+        Wait = WaitForSingleObject(Blocked.Started, 10000);
+        ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject(started) returned %lu\n", Wait);
+        Wait = WaitForSingleObject(Blocked.Done, 500);
+        ok(Wait == WAIT_TIMEOUT, "the blocking lock completed while the range was locked: %lu\n", Wait);
+    }
+
+    /* lane A: a range that is not locked is ERROR_NOT_LOCKED */
+    SetLastError(0xdeadbeef);
+    Result = UnlockRange(First, 100, LOCK_LENGTH);
+    Error = GetLastError();
+    ok(Result == FALSE, "UnlockFileEx of an unlocked range succeeded\n");
+    ok(Error == ERROR_NOT_LOCKED, "UnlockFileEx of an unlocked range returned error %lu, expected ERROR_NOT_LOCKED(158)\n", Error);
+
+    /* lane A: the unlock releases the range and completes the blocked lock */
+    SetLastError(0xdeadbeef);
+    Result = UnlockRange(First, 0, LOCK_LENGTH);
+    Error = GetLastError();
+    ok(Result != FALSE, "UnlockFileEx failed: %lu\n", Error);
+    if (Thread != NULL)
+    {
+        Wait = WaitForSingleObject(Blocked.Done, 15000);
+        ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject(done) returned %lu\n", Wait);
+        ok(Blocked.Result != FALSE, "the blocked LockFileEx failed\n");
+        /* lane A: the range is the second handle's now */
+        Result = LockRange(First, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, LOCK_LENGTH);
+        ok(Result == FALSE, "LockFileEx on the range the second handle locked succeeded\n");
+        ok(GetLastError() == ERROR_LOCK_VIOLATION, "LockFileEx on the range the second handle locked returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", GetLastError());
+        Result = UnlockRange(Second, 0, LOCK_LENGTH);
+        ok(Result != FALSE, "UnlockFileEx(second handle) failed: %lu\n", GetLastError());
+        CloseHandle(Thread);
+    }
+    if (Blocked.Started)
+        CloseHandle(Blocked.Started);
+    if (Blocked.Done)
+        CloseHandle(Blocked.Done);
+
+    /* lane A: two shared locks on the same range coexist, an exclusive one does not */
+    Result = LockRange(First, LOCKFILE_FAIL_IMMEDIATELY, 32, LOCK_LENGTH);
+    ok(Result != FALSE, "shared LockFileEx(first handle) failed: %lu\n", GetLastError());
+    Result = LockRange(Second, LOCKFILE_FAIL_IMMEDIATELY, 32, LOCK_LENGTH);
+    ok(Result != FALSE, "shared LockFileEx(second handle) on the same range failed: %lu\n", GetLastError());
+    Result = LockRange(Second, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 32, LOCK_LENGTH);
+    ok(Result == FALSE, "exclusive LockFileEx on a shared range succeeded\n");
+    ok(GetLastError() == ERROR_LOCK_VIOLATION, "exclusive LockFileEx on a shared range returned error %lu, expected ERROR_LOCK_VIOLATION(33)\n", GetLastError());
+    Result = UnlockRange(First, 32, LOCK_LENGTH);
+    ok(Result != FALSE, "UnlockFileEx(first shared) failed: %lu\n", GetLastError());
+    Result = UnlockRange(Second, 32, LOCK_LENGTH);
+    ok(Result != FALSE, "UnlockFileEx(second shared) failed: %lu\n", GetLastError());
+
+    CloseHandle(Second);
+    CloseHandle(First);
+    DeleteFileW(Path);
+}

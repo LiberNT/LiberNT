@@ -346,6 +346,18 @@ list(APPEND SOURCE
     WriteFileBadBuffer.c
     WriteFileSeekBack.c
     XState.c
+    UncCopyFileW.c
+    UncCreateFileW.c
+    UncDeleteFileW.c
+    UncFindFirstFileW.c
+    UncGetFileAttributesW.c
+    UncGetFileInformationByHandle.c
+    UncLockFileEx.c
+    UncMoveFileExW.c
+    UncReadDirectoryChangesW.c
+    UncReadFile.c
+    UncSetFilePointerEx.c
+    UncWriteFile.c
 )
 
 list(APPEND PCH_SKIP_SOURCE
