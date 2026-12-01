@@ -823,6 +823,11 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
                 forceFirstPos++;
             }
         }
+        else if (info.Verb.CompareNoCase(L"opennewwindow") == 0)
+        {
+            idVerbRes = IDS_OPEN_NEW_WINDOW_VERB;
+            hide = !m_site && !(uFlags & CMF_OPTIMIZEFORINVOKE);
+        }
         else if (info.Verb.CompareNoCase(L"printto") == 0)
             hide = true;
         else
