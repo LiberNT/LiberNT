@@ -10,6 +10,8 @@
 #include <shlguid.h>
 #include <shellutils.h>
 #include <strsafe.h>
+#include <versionhelpers.h>
+#include "../../../../dll/win32/explorerframe/cabinet/cabinet_res.h"
 
 #define DESKTOP_ITEM L"IconPositions.txt"
 #define WAIT_MS 5000
@@ -741,4 +743,57 @@ START_TEST(IconPositions)
 
     if (SUCCEEDED(hr))
         CoUninitialize();
+}
+
+struct ExplorerLabelLanguages
+{
+    bool English;
+    bool Neutral;
+    bool SimplifiedChinese;
+};
+
+static BOOL CALLBACK RecordExplorerLabelLanguage(HMODULE, LPCWSTR, LPCWSTR, WORD language, LONG_PTR context)
+{
+    ExplorerLabelLanguages &languages = *reinterpret_cast<ExplorerLabelLanguages *>(context);
+    languages.English |= language == MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    languages.Neutral |= language == MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL);
+    languages.SimplifiedChinese |= language == MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+    return TRUE;
+}
+
+START_TEST(ExplorerLabelLanguage)
+{
+    if (!IsReactOS())
+    {
+        win_skip("This test checks the installed LiberNT Explorer labels\n");
+        return;
+    }
+
+    HMODULE frame = LoadLibraryExW(L"explorerframe.dll", NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    ok(frame != NULL, "Could not open Explorer resources, error %lu\n", GetLastError());
+    if (!frame)
+        return;
+
+    ExplorerLabelLanguages languages = {};
+    BOOL enumerated = EnumResourceLanguagesW(frame, RT_STRING, MAKEINTRESOURCEW(IDS_CAB_NEW / 16 + 1),
+                                             RecordExplorerLabelLanguage, reinterpret_cast<LONG_PTR>(&languages));
+    ok(enumerated, "Could not enumerate Explorer toolbar labels, error %lu\n", GetLastError());
+    ok(languages.English, "The Explorer toolbar has no en-US fallback\n");
+    ok(!languages.Neutral, "A neutral toolbar string table overrides translations\n");
+    if (languages.SimplifiedChinese)
+    {
+        LANGID original = GetThreadUILanguage();
+        LANGID chinese = MAKELANGID(LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED);
+        LANGID selected = SetThreadUILanguage(chinese);
+        ok(selected == chinese, "Setting the thread UI language returned %#x\n", selected);
+        if (selected == chinese)
+        {
+            WCHAR label[32] = {};
+            int length = LoadStringW(frame, IDS_CAB_NEW, label, _countof(label));
+            ok(length == 2 && !wcscmp(label, L"\x65b0\x5efa"), "Could not load the translated New label: %s\n",
+               wine_dbgstr_w(label));
+        }
+        ok(SetThreadUILanguage(original) == original, "Could not restore the thread UI language\n");
+    }
+    FreeLibrary(frame);
 }
