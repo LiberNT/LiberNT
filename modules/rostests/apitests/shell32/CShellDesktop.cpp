@@ -218,6 +218,240 @@ VOID TestInitialize(_In_ IShellFolder *psf)
     ok(pidl->mkid.cb == 0, "expected empty pidl got cb = %x\n", pidl->mkid.cb);
 }
 
+struct DesktopLinkEntry
+{
+    DesktopLinkEntry *next;
+    WCHAR name[MAX_PATH];
+};
+
+class DesktopLinkSnapshot
+{
+    DesktopLinkEntry *first = NULL;
+
+public:
+    DesktopLinkSnapshot() = default;
+    DesktopLinkSnapshot(const DesktopLinkSnapshot &) = delete;
+    DesktopLinkSnapshot &operator=(const DesktopLinkSnapshot &) = delete;
+
+    ~DesktopLinkSnapshot()
+    {
+        while (first)
+        {
+            DesktopLinkEntry *entry = first;
+            first = entry->next;
+            CoTaskMemFree(entry);
+        }
+    }
+
+    BOOL Add(PCWSTR name)
+    {
+        DesktopLinkEntry *entry = static_cast<DesktopLinkEntry *>(CoTaskMemAlloc(sizeof(DesktopLinkEntry)));
+        if (!entry)
+            return FALSE;
+        lstrcpynW(entry->name, name, _countof(entry->name));
+        entry->next = first;
+        first = entry;
+        return TRUE;
+    }
+
+    BOOL Contains(PCWSTR name) const
+    {
+        for (const DesktopLinkEntry *entry = first; entry; entry = entry->next)
+            if (!lstrcmpiW(entry->name, name))
+                return TRUE;
+        return FALSE;
+    }
+
+    const DesktopLinkEntry *Items() const { return first; }
+};
+
+static BOOL SnapshotDesktopLinks(PCWSTR desktopPath, DesktopLinkSnapshot &names)
+{
+    WCHAR pattern[MAX_PATH];
+    if (!PathCombineW(pattern, desktopPath, L"*.lnk"))
+        return FALSE;
+
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW(pattern, &data);
+    if (find == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND;
+
+    do
+    {
+        if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !names.Add(data.cFileName))
+        {
+            FindClose(find);
+            return FALSE;
+        }
+    } while (FindNextFileW(find, &data));
+
+    DWORD error = GetLastError();
+    FindClose(find);
+    return error == ERROR_NO_MORE_FILES;
+}
+
+static BOOL IsLinkTo(IShellFolder *desktop, PCIDLIST_ABSOLUTE expected, PCWSTR path)
+{
+    CComPtr<IShellLinkW> link;
+    HRESULT hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &link));
+    if (FAILED(hr))
+        return FALSE;
+
+    CComPtr<IPersistFile> file;
+    hr = link->QueryInterface(IID_PPV_ARG(IPersistFile, &file));
+    if (FAILED(hr) || !file || FAILED(file->Load(path, STGM_READ)))
+        return FALSE;
+
+    CComHeapPtr<ITEMIDLIST> target;
+    hr = link->GetIDList(&target);
+    return SUCCEEDED(hr) && target && desktop->CompareIDs(SHCIDS_CANONICALONLY, expected, target) == S_OK;
+}
+
+static UINT FindDesktopLinkVerb(IContextMenu *menu, HMENU popup, UINT first, UINT count)
+{
+    int items = GetMenuItemCount(popup);
+    for (int index = 0; index < items; ++index)
+    {
+        UINT id = GetMenuItemID(popup, index);
+        if (id < first || id - first >= count || (GetMenuState(popup, index, MF_BYPOSITION) & (MF_DISABLED | MF_GRAYED)))
+            continue;
+
+        WCHAR verb[64] = L"";
+        HRESULT hr = menu->GetCommandString(id - first, GCS_VERBW, NULL,
+                                             reinterpret_cast<LPSTR>(verb), _countof(verb));
+        if (SUCCEEDED(hr) && !lstrcmpiW(verb, L"link"))
+            return id - first;
+    }
+    return UINT_MAX;
+}
+
+static void WaitForDesktopLink()
+{
+    ULONGLONG end = GetTickCount64() + 4000;
+    ULONGLONG now;
+    while ((now = GetTickCount64()) < end)
+    {
+        if (MsgWaitForMultipleObjects(0, NULL, FALSE, static_cast<DWORD>(end - now), QS_ALLINPUT) == WAIT_FAILED)
+            break;
+
+        MSG message;
+        while (GetTickCount64() < end && PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+        {
+            if (message.message == WM_QUIT)
+            {
+                PostQuitMessage(static_cast<int>(message.wParam));
+                return;
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+static void TestDesktopLink(IShellFolder *desktop)
+{
+    WCHAR desktopPath[MAX_PATH];
+    HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, desktopPath);
+    ok(hr == S_OK, "SHGetFolderPathW returned %#lx\n", hr);
+    if (hr != S_OK)
+        return;
+
+    DesktopLinkSnapshot before;
+    BOOL snapshot = SnapshotDesktopLinks(desktopPath, before);
+    ok(snapshot, "Could not enumerate desktop links before invoking the command\n");
+    if (!snapshot)
+        return;
+
+    CComHeapPtr<ITEMIDLIST> computer;
+    hr = SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &computer);
+    ok(hr == S_OK && computer, "CSIDL_DRIVES returned %#lx\n", hr);
+    if (FAILED(hr) || !computer)
+        return;
+
+    PCUITEMID_CHILD child = computer;
+    CComPtr<IContextMenu> menu;
+    hr = desktop->GetUIObjectOf(GetConsoleWindow(), 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&menu));
+    ok(SUCCEEDED(hr) && menu, "GetUIObjectOf returned %#lx\n", hr);
+    if (FAILED(hr) || !menu)
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "CreatePopupMenu failed: %lu\n", GetLastError());
+    if (!popup)
+        return;
+
+    const UINT first = 1;
+    hr = menu->QueryContextMenu(popup, 0, first, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu returned %#lx\n", hr);
+    UINT command = SUCCEEDED(hr) ? FindDesktopLinkVerb(menu, popup, first, HRESULT_CODE(hr)) : UINT_MAX;
+    DestroyMenu(popup);
+    ok(command != UINT_MAX, "No Create shortcut command for This PC\n");
+    if (command == UINT_MAX)
+        return;
+
+    CMINVOKECOMMANDINFO invoke = { sizeof(invoke) };
+    invoke.hwnd = GetConsoleWindow();
+    invoke.lpVerb = MAKEINTRESOURCEA(command);
+    invoke.nShow = SW_SHOWNORMAL;
+    trace("Invoking Create shortcut for This PC (offset %u)\n", command);
+    fflush(stdout);
+    hr = menu->InvokeCommand(&invoke);
+    ok(SUCCEEDED(hr), "InvokeCommand returned %#lx\n", hr);
+
+    if (SUCCEEDED(hr))
+        WaitForDesktopLink();
+
+    DesktopLinkSnapshot after;
+    snapshot = SnapshotDesktopLinks(desktopPath, after);
+    ok(snapshot, "Could not enumerate desktop links after invoking the command\n");
+    if (!snapshot)
+        return;
+
+    UINT matchingLinks = 0;
+    for (const DesktopLinkEntry *entry = after.Items(); entry; entry = entry->next)
+    {
+        if (before.Contains(entry->name))
+            continue;
+
+        WCHAR path[MAX_PATH];
+        if (!PathCombineW(path, desktopPath, entry->name))
+            continue;
+
+        BOOL matches = IsLinkTo(desktop, computer, path);
+        trace("New desktop link %ls, matches=%u\n", entry->name, matches);
+        if (matches)
+        {
+            ++matchingLinks;
+            ok(DeleteFileW(path), "Could not remove test link: %lu\n", GetLastError());
+        }
+    }
+    ok(matchingLinks == 1, "Expected one new link to This PC, found %u\n", matchingLinks);
+}
+
+START_TEST(DesktopLink)
+{
+    if (!winetest_interactive)
+    {
+        skip("Run on an isolated interactive desktop to confirm shortcut creation\n");
+        return;
+    }
+
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    {
+        CComPtr<IShellFolder> desktop;
+        hr = SHGetDesktopFolder(&desktop);
+        ok(SUCCEEDED(hr) && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
+        if (SUCCEEDED(hr) && desktop)
+            TestDesktopLink(desktop);
+    }
+
+    OleUninitialize();
+}
+
 static void CountPropertiesVerbs(IContextMenu *menu, HMENU popup, PCWSTR name,
                                  UINT *properties, UINT *resolved, UINT *unresolved)
 {

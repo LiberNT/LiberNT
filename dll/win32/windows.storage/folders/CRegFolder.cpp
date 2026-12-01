@@ -633,6 +633,15 @@ HRESULT WINAPI CRegFolder::CompareIDs(LPARAM lParam, PCUIDLIST_RELATIVE pidl1, P
 
 HRESULT WINAPI CRegFolder::CreateViewObject(HWND hwndOwner, REFIID riid, LPVOID *ppvOut)
 {
+    if (_ILIsDesktop(m_pidlRoot) && IsEqualIID(riid, IID_IDropTarget))
+    {
+        CComPtr<IShellFolder> desktop;
+        HRESULT hr = SHGetDesktopFolder(&desktop);
+        if (FAILED(hr))
+            return hr;
+        return desktop->CreateViewObject(hwndOwner, riid, ppvOut);
+    }
+
     return E_NOTIMPL;
 }
 
