@@ -5617,3 +5617,25 @@ cleanup:
 }
 
 /* EOF */
+
+LONG
+WINAPI
+RegConnectRegistryExW(LPCWSTR lpMachineName,
+                      HKEY hKey,
+                      ULONG Flags,
+                      PHKEY phkResult)
+{
+    UNREFERENCED_PARAMETER(Flags);
+    return RegConnectRegistryW(lpMachineName, hKey, phkResult);
+}
+
+LONG
+WINAPI
+RegConnectRegistryExA(LPCSTR lpMachineName,
+                      HKEY hKey,
+                      ULONG Flags,
+                      PHKEY phkResult)
+{
+    UNREFERENCED_PARAMETER(Flags);
+    return RegConnectRegistryA(lpMachineName, hKey, phkResult);
+}

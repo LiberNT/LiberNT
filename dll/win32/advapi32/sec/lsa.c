@@ -2256,3 +2256,21 @@ done:
 }
 
 /* EOF */
+
+#ifndef LSA_LOOKUP_PREFER_INTERNET_NAMES
+#define LSA_LOOKUP_DISALLOW_CONNECTED_ACCOUNT_INTERNET_SID 0x80000000
+#define LSA_LOOKUP_PREFER_INTERNET_NAMES 0x40000000
+#endif
+
+NTSTATUS
+WINAPI
+LsaLookupSids2(IN LSA_HANDLE PolicyHandle,
+               IN ULONG LookupOptions,
+               IN ULONG Count,
+               IN PSID *Sids,
+               OUT PLSA_REFERENCED_DOMAIN_LIST *ReferencedDomains,
+               OUT PLSA_TRANSLATED_NAME *Names)
+{
+
+    return LsaLookupSids(PolicyHandle, Count, Sids, ReferencedDomains, Names);
+}
