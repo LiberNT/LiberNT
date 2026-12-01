@@ -31,6 +31,7 @@ extern void func_pow_special(void);
 extern void func_log2_special_values(void);
 extern void func_ldexp(void);
 extern void func_ldexp_status(void);
+extern void func_wcsnset_s(void);
 extern void func_fma(void);
 extern void func_log(void);
 extern void func_log10(void);
@@ -94,6 +95,7 @@ const struct test winetest_testlist[] =
     { "log2_special_values", func_log2_special_values },
     { "ldexp", func_ldexp },
     { "ldexp_status", func_ldexp_status },
+    { "wcsnset_s", func_wcsnset_s },
     { "fma", func_fma },
     { "log", func_log },
     { "log10", func_log10 },
