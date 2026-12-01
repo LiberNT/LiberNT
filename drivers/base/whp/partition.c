@@ -5,6 +5,7 @@
  */
 
 #include <ntifs.h>
+#include <immintrin.h>
 #include <wdmsec.h>
 #include <pseh/pseh2.h>
 #include <libernt/whpdevice.h>
@@ -19,8 +20,15 @@
 #define WHP_RUN_CANCELLED 2
 
 #define WHP_POOL_TAG 'PhWL'
+#define WHP_EXTENDED_EXITS 1
+#define WHP_EXCEPTION_BITMAP 2
+#define WHP_PROCESSOR_VENDOR 0x1000
+#define WHP_PROCESSOR_FEATURES 0x1001
+#define WHP_PROCESSOR_CLFLUSH 0x1002
 #define WHP_PROCESSOR_COUNT 0x1fff
+#define WHP_VMX_EXCEPTION_BITMAP ((1u << 1) | (1u << 3) | (1u << 6) | (1u << 13))
 #define WHP_MAX_MAPPINGS 64
+#define WHP_MAX_VPS 2
 #define WHP_PIN_LIMIT (128ULL * 1024 * 1024)
 #define WHP_GPA_LIMIT (1ULL << 32)
 
@@ -34,16 +42,24 @@ typedef struct
 
 typedef struct
 {
-    FAST_MUTEX Lock;
-    volatile LONG RunState;
-    PEPROCESS Owner;
-    BOOLEAN Configured;
-    BOOLEAN Ready;
-    volatile LONG Closing;
-    BOOLEAN VpCreated;
-    WHP_VP_STATE Vp;
+    WHP_VP_STATE State;
     WHP_SVM_PAGES *Svm;
     WHP_VMX_PAGES *Vmx;
+    volatile LONG RunState;
+    BOOLEAN Created;
+} WHP_VP;
+
+typedef struct
+{
+    FAST_MUTEX Lock;
+    volatile LONG ProcessorCount;
+    PEPROCESS Owner;
+    BOOLEAN Ready;
+    volatile LONG Closing;
+    BOOLEAN ReportedUnsupportedRegister;
+    ULONG64 ExtendedExits;
+    ULONG ExceptionBitmap;
+    WHP_VP Vp[WHP_MAX_VPS];
     ULONG64 Pinned;
     WHP_SLAT Translation;
     WHP_GPA_RANGE Range[WHP_MAX_MAPPINGS];
@@ -161,11 +177,9 @@ WhpUnmap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
 }
 
 VOID
-WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length)
+WhpCpuidDefaults(ULONG Leaf, INT Cpu[4])
 {
-    WHP_REGISTER_VALUE *Reg = State->Registers;
-    ULONG Leaf = (ULONG)Reg[WhpRax].Scalar;
-    INT Cpu[4] = {0};
+    RtlZeroMemory(Cpu, 4 * sizeof(*Cpu));
 
     switch (Leaf)
     {
@@ -185,7 +199,15 @@ WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length)
             Cpu[0] = (INT)0x80000000;
             break;
     }
+}
 
+VOID
+WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    INT Cpu[4];
+
+    WhpCpuidDefaults((ULONG)Reg[WhpRax].Scalar, Cpu);
     Reg[WhpRax].Scalar = (ULONG)Cpu[0];
     Reg[WhpRbx].Scalar = (ULONG)Cpu[1];
     Reg[WhpRcx].Scalar = (ULONG)Cpu[2];
@@ -217,6 +239,85 @@ WhpResetVp(WHP_VP_STATE *State)
     Reg[WhpRip].Scalar = 0xfff0;
     Reg[WhpRflags].Scalar = 2;
     Reg[WhpCr0].Scalar = 0x60000010;
+    Reg[WhpDr6].Scalar = 0xffff0ff0;
+    Reg[WhpDr7].Scalar = WHP_DR7_RESERVED_ONE;
+    Reg[WhpPat].Scalar = WHP_RESET_PAT;
+}
+
+/* 64-bit FXSAVE has two 16-byte headers followed by ST/MM and XMM slots. */
+#define WHP_FX_HEADER_SIZE 16
+#define WHP_FX_MXCSR 24
+#define WHP_FX_MXCSR_MASK 28
+#define WHP_FX_ST0 32
+#define WHP_FX_XMM0 160
+#define WHP_REGISTER_XMM0 0x1000
+#define WHP_REGISTER_FPMMX0 0x1010
+#define WHP_REGISTER_FP_CONTROL 0x1018
+#define WHP_REGISTER_XMM_CONTROL 0x1019
+#define WHP_FX_REGISTER_SLOT_BASE WhpRegisterCount
+
+static ULONG
+WhpFxOffset(UCHAR Slot)
+{
+    ULONG Name = WHP_REGISTER_XMM0 + Slot - WHP_FX_REGISTER_SLOT_BASE;
+
+    if (Name < WHP_REGISTER_FPMMX0)
+        return WHP_FX_XMM0 + (Name - WHP_REGISTER_XMM0) * LNT_WHP_REGISTER_VALUE_SIZE;
+    if (Name < WHP_REGISTER_FP_CONTROL)
+        return WHP_FX_ST0 + (Name - WHP_REGISTER_FPMMX0) * LNT_WHP_REGISTER_VALUE_SIZE;
+    return Name == WHP_REGISTER_FP_CONTROL ? 0 : WHP_FX_HEADER_SIZE;
+}
+
+static VOID
+WhpInitializeFxMask(UCHAR *GuestFx)
+{
+    DECLSPEC_ALIGN(16) UCHAR HostFx[512];
+    ULONG Mask;
+
+    _fxsave64(HostFx);
+    RtlCopyMemory(&Mask, HostFx + WHP_FX_MXCSR_MASK, sizeof(Mask));
+    if (Mask == 0)
+        Mask = 0xffbf; /* Architectural fallback when FXSAVE reports no mask. */
+    RtlCopyMemory(GuestFx + WHP_FX_MXCSR_MASK, &Mask, sizeof(Mask));
+}
+
+static VOID
+WhpSetFxRegister(UCHAR *GuestFx, UCHAR Slot, const UCHAR *Source)
+{
+    ULONG Offset = WhpFxOffset(Slot);
+    ULONG Used = LNT_WHP_REGISTER_VALUE_SIZE;
+
+    if (Offset == WHP_FX_HEADER_SIZE)
+        Used = WHP_FX_MXCSR_MASK - WHP_FX_HEADER_SIZE; /* Keep the hardware mask. */
+    else if (Offset >= WHP_FX_ST0 && Offset < WHP_FX_XMM0)
+        Used = 10; /* The other six bytes of an x87 slot are reserved. */
+
+    RtlCopyMemory(GuestFx + Offset, Source, Used);
+    if (Offset == 0)
+    {
+        GuestFx[5] = 0; /* Reserved following FTW. */
+        GuestFx[7] &= 7; /* Only 11 bits make up the x87 opcode. */
+    }
+}
+
+static BOOLEAN
+WhpValidMemoryTypes(ULONG64 Value, ULONG MaximumType)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < 8; Index++, Value >>= 8)
+    {
+        ULONG Type = (UCHAR)Value;
+        if (Type > MaximumType || Type == 2 || Type == 3)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOLEAN
+WhpCanonicalAddress(ULONG64 Value)
+{
+    return Value >> 47 == 0 || Value >> 47 == 0x1ffff;
 }
 
 static NTSTATUS
@@ -225,15 +326,25 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
 {
     const LNT_WHP_REGISTERS *Request = Buffer;
     const UCHAR *Payload;
+    WHP_VP *Vp;
     UCHAR Slots[LNT_WHP_MAX_REGISTERS];
+    UCHAR *GuestFx;
+    ULONG MxcsrMask;
     ULONG NamesSize, ValuesSize, Count, Index;
     BOOLEAN Set = Code == IOCTL_WHP_SET_REGS;
 
-    if (!Partition->VpCreated)
-        return STATUS_INVALID_DEVICE_STATE;
-    if (InputSize < sizeof(*Request) || Request->Index != 0 ||
+    if (InputSize < sizeof(*Request) || Request->Index >= (ULONG)Partition->ProcessorCount ||
         !Request->Count || Request->Count > LNT_WHP_MAX_REGISTERS)
         return STATUS_INVALID_PARAMETER;
+
+    Vp = &Partition->Vp[Request->Index];
+    if (!Vp->Created)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    GuestFx = Vp->Vmx ? Vp->Vmx->GuestFx : Vp->Svm->GuestFx;
+    RtlCopyMemory(&MxcsrMask, GuestFx + WHP_FX_MXCSR_MASK, sizeof(MxcsrMask));
+    if (MxcsrMask == 0)
+        MxcsrMask = 0xffbf;
 
     Payload = (const UCHAR *)(Request + 1);
     Count = Request->Count;
@@ -250,28 +361,174 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
     {
         ULONG Name;
         RtlCopyMemory(&Name, Payload + Index * sizeof(Name), sizeof(Name));
-        if (Name <= WhpCr8)
+        if (Name <= WhpCr8 ||
+            (Vp->Vmx && Name >= WhpDr0 && Name <= WhpDr7))
             Slots[Index] = (UCHAR)Name;
+        else if (Name >= WHP_REGISTER_XMM0 && Name <= WHP_REGISTER_XMM_CONTROL)
+            Slots[Index] = (UCHAR)(WHP_FX_REGISTER_SLOT_BASE + Name - WHP_REGISTER_XMM0);
         else if (Name == WHP_REGISTER_EFER)
             Slots[Index] = WhpEfer;
         else if (Name == WHP_REGISTER_APIC_BASE)
             Slots[Index] = WhpApicBase;
+        else if (Name == WHP_REGISTER_TSC && Vp->Vmx)
+            Slots[Index] = WhpTsc;
+        else if (Name == WHP_REGISTER_TSC_AUX && Vp->Vmx)
+            Slots[Index] = WhpTscAux;
+        else if (Name == WHP_REGISTER_KERNEL_GS_BASE && Vp->Vmx)
+            Slots[Index] = WhpKernelGsBase;
+        else if (Name >= WHP_REGISTER_PAT && Name <= WHP_REGISTER_SFMASK && Vp->Vmx)
+            Slots[Index] = (UCHAR)(WhpPat + Name - WHP_REGISTER_PAT);
+        /* Preserve VMM-managed MTRR state. EPT retains its host RAM policy. */
+        else if (Name == WHP_REGISTER_MTRR_DEF_TYPE && Vp->Vmx)
+            Slots[Index] = WhpMtrrDefType;
+        else if (Name >= WHP_REGISTER_MTRR_FIXED_FIRST &&
+                 Name <= WHP_REGISTER_MTRR_FIXED_LAST && Vp->Vmx)
+            Slots[Index] = (UCHAR)(WhpMtrrFixedFirst + Name - WHP_REGISTER_MTRR_FIXED_FIRST);
+        else if (Name == WHP_REGISTER_PENDING_INTERRUPTION && Vp->Vmx)
+            Slots[Index] = WhpPendingInterruption;
+        else if (Name == WHP_REGISTER_INTERRUPT_STATE && Vp->Vmx)
+            Slots[Index] = WhpInterruptState;
+        /* Queued event injection is separate from RequestInterrupt and is not implemented. */
+        else if (Name == WHP_REGISTER_PENDING_EVENT && Vp->Vmx && !Set)
+            Slots[Index] = WhpPendingEvent;
+        else if (Name == WHP_REGISTER_DELIVERABILITY && Vp->Vmx)
+            Slots[Index] = WhpDeliverability;
         else
+        {
+            if (!Partition->ReportedUnsupportedRegister)
+            {
+                DbgPrint("lntwhp: unsupported VP register %#lx in %s request (%lu registers)\n",
+                         Name, Set ? "set" : "get", Count);
+                Partition->ReportedUnsupportedRegister = TRUE;
+            }
             return STATUS_NOT_SUPPORTED;
+        }
+
+        if (Set && Name == WHP_REGISTER_XMM_CONTROL)
+        {
+            ULONG Mxcsr;
+            const UCHAR *Source = Payload + NamesSize + Index * LNT_WHP_REGISTER_VALUE_SIZE;
+
+            RtlCopyMemory(&Mxcsr, Source + WHP_FX_MXCSR - WHP_FX_HEADER_SIZE, sizeof(Mxcsr));
+            if (Mxcsr & ~MxcsrMask)
+                return STATUS_INVALID_PARAMETER;
+        }
+
+        if (Set)
+        {
+            const UCHAR *Source = Payload + NamesSize + Index * LNT_WHP_REGISTER_VALUE_SIZE;
+            ULONG64 Value;
+
+            RtlCopyMemory(&Value, Source, sizeof(Value));
+            if (Slots[Index] >= WhpMtrrFixedFirst && Slots[Index] <= WhpMtrrFixedLast &&
+                !WhpValidMemoryTypes(Value, 6))
+                return STATUS_INVALID_PARAMETER;
+
+            switch (Slots[Index])
+            {
+                case WhpPendingInterruption:
+                    if (Value)
+                        return STATUS_NOT_SUPPORTED;
+                    break;
+                case WhpInterruptState:
+                    if (Value > 1)
+                        return STATUS_NOT_SUPPORTED;
+                    break;
+                case WhpDeliverability:
+                    if (Value & ~(ULONG64)WHP_NOTIFY_EXTERNAL_INTERRUPT)
+                        return STATUS_NOT_SUPPORTED;
+                    break;
+                case WhpDr7:
+                    if (Value & (WHP_DR7_BREAKPOINT_ENABLES | WHP_DR7_GENERAL_DETECT))
+                        return STATUS_NOT_SUPPORTED;
+                    break;
+                case WhpPat:
+                    if (!WhpValidMemoryTypes(Value, 7))
+                        return STATUS_INVALID_PARAMETER;
+                    break;
+                case WhpMtrrDefType:
+                    if ((Value & ~0xcffULL) || !WhpValidMemoryTypes(Value & 0xff, 6))
+                        return STATUS_INVALID_PARAMETER;
+                    break;
+                case WhpSysenterCs:
+                case WhpSfmask:
+                    if (Value > MAXULONG)
+                        return STATUS_INVALID_PARAMETER;
+                    break;
+                case WhpKernelGsBase:
+                case WhpSysenterEip:
+                case WhpSysenterEsp:
+                case WhpLstar:
+                case WhpCstar:
+                    if (!WhpCanonicalAddress(Value))
+                        return STATUS_INVALID_PARAMETER;
+                    break;
+            }
+        }
     }
 
     if (Set)
     {
         for (Index = 0; Index < Count; Index++)
-            RtlCopyMemory(&Partition->Vp.Registers[Slots[Index]],
-                          Payload + NamesSize + Index * LNT_WHP_REGISTER_VALUE_SIZE,
-                          LNT_WHP_REGISTER_VALUE_SIZE);
+        {
+            const UCHAR *Source = Payload + NamesSize + Index * LNT_WHP_REGISTER_VALUE_SIZE;
+            WHP_REGISTER_VALUE *Value;
+
+            if (Slots[Index] >= WHP_FX_REGISTER_SLOT_BASE)
+            {
+                WhpSetFxRegister(GuestFx, Slots[Index], Source);
+                continue;
+            }
+
+            Value = &Vp->State.Registers[Slots[Index]];
+            RtlCopyMemory(Value, Source, sizeof(*Value));
+            if (Slots[Index] == WhpPendingInterruption)
+                Vp->State.InterruptPending = FALSE;
+            else if (Slots[Index] == WhpInterruptState)
+            {
+                /* WHP combines VMX's STI and MOV SS inhibition bits. */
+                if (!Value->Scalar)
+                    Vp->State.Interruptibility &= ~3u;
+                else if (!(Vp->State.Interruptibility & 3))
+                    Vp->State.Interruptibility |= 2;
+            }
+            else if (Slots[Index] == WhpTsc)
+                Value->Scalar -= __rdtsc(); /* Store the guest-to-host TSC offset. */
+            else if (Slots[Index] == WhpTscAux)
+                Value->Scalar = (ULONG)Value->Scalar;
+            else if (Slots[Index] == WhpDr7)
+                Value->Scalar = (ULONG)Value->Scalar | WHP_DR7_RESERVED_ONE;
+        }
     }
     else
     {
         for (Index = 0; Index < Count; Index++)
-            RtlCopyMemory((PUCHAR)Buffer + Index * LNT_WHP_REGISTER_VALUE_SIZE,
-                          &Partition->Vp.Registers[Slots[Index]], LNT_WHP_REGISTER_VALUE_SIZE);
+        {
+            PUCHAR Destination = (PUCHAR)Buffer + Index * LNT_WHP_REGISTER_VALUE_SIZE;
+            WHP_REGISTER_VALUE Value;
+
+            if (Slots[Index] >= WHP_FX_REGISTER_SLOT_BASE)
+            {
+                ULONG Offset = WhpFxOffset(Slots[Index]);
+                RtlZeroMemory(&Value, sizeof(Value));
+                RtlCopyMemory(&Value, GuestFx + Offset,
+                              Offset >= WHP_FX_ST0 && Offset < WHP_FX_XMM0 ? 10 : sizeof(Value));
+            }
+            else
+            {
+                Value = Vp->State.Registers[Slots[Index]];
+                if (Slots[Index] == WhpPendingInterruption)
+                {
+                    Value.Scalar = Vp->State.InterruptPending ?
+                        1 | ((ULONG64)Vp->State.PendingVector << 16) : 0;
+                }
+                else if (Slots[Index] == WhpInterruptState)
+                    Value.Scalar = !!(Vp->State.Interruptibility & 3);
+                else if (Slots[Index] == WhpTsc)
+                    Value.Scalar += __rdtsc();
+            }
+            RtlCopyMemory(Destination, &Value, sizeof(Value));
+        }
         *Written = ValuesSize;
     }
     return STATUS_SUCCESS;
@@ -308,9 +565,10 @@ WhpReadGpa(const WHP_PARTITION *Partition, ULONG64 Address,
 }
 
 static BOOLEAN
-WhpInstructionGpa(const WHP_PARTITION *Partition, ULONG Linear, PULONG64 Address)
+WhpInstructionGpa(const WHP_PARTITION *Partition, const WHP_VP_STATE *State,
+                  ULONG Linear, PULONG64 Address)
 {
-    const WHP_REGISTER_VALUE *Reg = Partition->Vp.Registers;
+    const WHP_REGISTER_VALUE *Reg = State->Registers;
     const ULONG64 Mask = 0x000ffffffffff000ULL;
     ULONG64 Table = Reg[WhpCr3].Scalar;
     ULONG64 Entry;
@@ -365,9 +623,10 @@ WhpInstructionGpa(const WHP_PARTITION *Partition, ULONG Linear, PULONG64 Address
 /* Return the WHV_TRANSLATE_GVA_RESULT_CODE. This walk does not modify
  * guest page table entries. */
 static ULONG
-WhpTranslateAddress(const WHP_PARTITION *Partition, ULONG64 Address, PULONG64 Physical)
+WhpTranslateAddress(const WHP_PARTITION *Partition, const WHP_VP_STATE *State,
+                    ULONG64 Address, PULONG64 Physical)
 {
-    const WHP_REGISTER_VALUE *Reg = Partition->Vp.Registers;
+    const WHP_REGISTER_VALUE *Reg = State->Registers;
     ULONG64 Translated;
     ULONG Index;
 
@@ -405,7 +664,7 @@ WhpTranslateAddress(const WHP_PARTITION *Partition, ULONG64 Address, PULONG64 Ph
     {
         if (Address > MAXULONG)
             return 3;
-        if (!WhpInstructionGpa(Partition, (ULONG)Address, &Translated))
+        if (!WhpInstructionGpa(Partition, State, (ULONG)Address, &Translated))
             return 1;
     }
 
@@ -421,7 +680,8 @@ WhpTranslateAddress(const WHP_PARTITION *Partition, ULONG64 Address, PULONG64 Ph
 }
 
 static VOID
-WhpCompleteMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
+WhpCompleteMemoryExit(const WHP_PARTITION *Partition, const WHP_VP_STATE *State,
+                      WHP_EXIT_CONTEXT *Exit)
 {
     WHP_EXIT_MEMORY *Memory = &Exit->Detail.Memory;
     BOOLEAN Default32 = (Exit->Vp.Cs.Attributes & 0x4000) != 0;
@@ -434,7 +694,7 @@ WhpCompleteMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
         ULONG64 Offset = Exit->Vp.Rip + Count;
 
         if (Offset > Exit->Vp.Cs.Limit ||
-            !WhpInstructionGpa(Partition, (ULONG)(Exit->Vp.Cs.Base + Offset), &Address) ||
+            !WhpInstructionGpa(Partition, State, (ULONG)(Exit->Vp.Cs.Base + Offset), &Address) ||
             !WhpReadGpa(Partition, Address, &Memory->Bytes[Count], 1, WHP_GPA_EXECUTE))
             break;
     }
@@ -449,6 +709,39 @@ WhpCompleteMemoryExit(const WHP_PARTITION *Partition, WHP_EXIT_CONTEXT *Exit)
     Memory->ByteCount = Length;
     RtlZeroMemory(Memory->Bytes + Length, sizeof(Memory->Bytes) - Length);
     Exit->Vp.LengthCr8 |= Length;
+}
+
+static NTSTATUS
+WhpProcessorVendor(PULONG Vendor)
+{
+    INT Cpu[4];
+
+    __cpuid(Cpu, 0);
+    if (Cpu[1] == 0x756e6547 && Cpu[3] == 0x49656e69 && Cpu[2] == 0x6c65746e)
+        *Vendor = 1; /* Intel */
+    else if (Cpu[1] == 0x68747541 && Cpu[3] == 0x69746e65 && Cpu[2] == 0x444d4163)
+        *Vendor = 0; /* AMD */
+    else
+        return STATUS_NOT_SUPPORTED;
+    return STATUS_SUCCESS;
+}
+
+static UCHAR
+WhpClFlushShift(VOID)
+{
+    INT Cpu[4];
+    ULONG Line;
+    UCHAR Shift;
+
+    __cpuid(Cpu, 1);
+    if (!(Cpu[3] & (1u << 19)))
+        return 0;
+    Line = ((ULONG)Cpu[1] >> 8) & 0xff;
+    if (!Line || (Line & (Line - 1)))
+        return 0;
+    for (Shift = 3; Line > 1; Line >>= 1)
+        Shift++;
+    return Shift;
 }
 
 static NTSTATUS
@@ -467,7 +760,7 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             /* Capability codes and payload sizes follow WinHvPlatformDefs.h. */
             ULONG64 Value = 0;
             ULONG Size;
-            INT Cpu[4];
+            ULONG Vendor;
 
             if (InputSize != sizeof(ULONG))
                 return STATUS_INVALID_PARAMETER;
@@ -477,32 +770,29 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                     Size = sizeof(ULONG);
                     Value = WhpSvmAvailable() || WhpVmxAvailable();
                     break;
-                case 1: /* Features */
                 case 2: /* ExtendedVmExits */
+                    Size = sizeof(ULONG64);
+                    if (WhpVmxAvailable())
+                        Value = WHP_VMX_EXTENDED_EXITS;
+                    break;
                 case 3: /* ExceptionExitBitmap */
-                case 0x1001: /* ProcessorFeatures */
+                    Size = sizeof(ULONG64);
+                    if (WhpVmxAvailable())
+                        Value = WHP_VMX_EXCEPTION_BITMAP;
+                    break;
+                case 1: /* Features */
+                case WHP_PROCESSOR_FEATURES: /* ProcessorFeatures */
                     Size = sizeof(ULONG64);
                     break;
-                case 0x1000: /* ProcessorVendor */
-                    Size = sizeof(ULONG);
-                    __cpuid(Cpu, 0);
-                    if (Cpu[1] == 0x756e6547 && Cpu[3] == 0x49656e69 && Cpu[2] == 0x6c65746e)
-                        Value = 1; /* Intel */
-                    else if (Cpu[1] != 0x68747541 || Cpu[3] != 0x69746e65 || Cpu[2] != 0x444d4163)
+                case WHP_PROCESSOR_VENDOR:
+                    if (!NT_SUCCESS(WhpProcessorVendor(&Vendor)))
                         return STATUS_NOT_SUPPORTED;
+                    Size = sizeof(ULONG);
+                    Value = Vendor;
                     break;
-                case 0x1002: /* ProcessorClFlushSize, log2(bytes) */
+                case WHP_PROCESSOR_CLFLUSH:
                     Size = sizeof(UCHAR);
-                    __cpuid(Cpu, 1);
-                    if (Cpu[3] & (1u << 19))
-                    {
-                        ULONG Line = ((ULONG)Cpu[1] >> 8) & 0xff;
-                        if (Line && !(Line & (Line - 1)))
-                        {
-                            for (Value = 3; Line > 1; Line >>= 1)
-                                Value++;
-                        }
-                    }
+                    Value = WhpClFlushShift();
                     break;
                 default:
                     return STATUS_NOT_SUPPORTED;
@@ -519,15 +809,16 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             const LNT_WHP_TRANSLATE *Request = Buffer;
             LNT_WHP_TRANSLATION Result = {0};
 
-            if (InputSize != sizeof(*Request) || Request->Index)
+            if (InputSize != sizeof(*Request) || Request->Index >= (ULONG)Partition->ProcessorCount)
                 return STATUS_INVALID_PARAMETER;
             if (Request->Flags)
                 return STATUS_NOT_SUPPORTED;
-            if (!Partition->VpCreated)
+            if (!Partition->Vp[Request->Index].Created)
                 return STATUS_INVALID_DEVICE_STATE;
             if (OutputSize < sizeof(Result))
                 return STATUS_BUFFER_TOO_SMALL;
-            Result.Code = WhpTranslateAddress(Partition, Request->GuestVirtualAddress,
+            Result.Code = WhpTranslateAddress(Partition, &Partition->Vp[Request->Index].State,
+                                              Request->GuestVirtualAddress,
                                               &Result.GuestPhysicalAddress);
             RtlCopyMemory(Buffer, &Result, sizeof(Result));
             *Written = sizeof(Result);
@@ -539,33 +830,86 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                 return STATUS_INVALID_PARAMETER;
             if (*(PULONG)Buffer != WHP_PROCESSOR_COUNT)
                 return STATUS_NOT_SUPPORTED;
-            if (!Partition->Configured)
+            if (!Partition->ProcessorCount)
                 return STATUS_INVALID_DEVICE_STATE;
             if (OutputSize < sizeof(ULONG))
                 return STATUS_BUFFER_TOO_SMALL;
-            *(PULONG)Buffer = 1;
+            *(PULONG)Buffer = Partition->ProcessorCount;
             *Written = sizeof(ULONG);
             return STATUS_SUCCESS;
 
         case IOCTL_WHP_PROPERTY:
         {
-            LNT_WHP_PROPERTY *Property = Buffer;
-            /* KvikDOS supplies a zero-extended 64-bit processor count. The
-             * documented value occupies its low 32 bits. */
-            if (Partition->Ready || InputSize < sizeof(*Property) + sizeof(ULONG) ||
+            const LNT_WHP_PROPERTY *Property = Buffer;
+            ULONG64 Value;
+            ULONG ProcessorCount;
+
+            if (Partition->Ready || InputSize <= sizeof(*Property) ||
                 InputSize > sizeof(*Property) + LNT_WHP_MAX_PROPERTY ||
-                Property->Code != WHP_PROCESSOR_COUNT ||
-                Property->Size != InputSize - sizeof(*Property) ||
-                *(PULONG)(Property + 1) != 1)
+                Property->Size != InputSize - sizeof(*Property))
                 return STATUS_INVALID_PARAMETER;
-            Partition->Configured = TRUE;
+
+            if (Property->Code == WHP_EXTENDED_EXITS || Property->Code == WHP_EXCEPTION_BITMAP)
+            {
+                if (Property->Size < sizeof(Value))
+                    return STATUS_INVALID_PARAMETER;
+                if (!WhpVmxAvailable())
+                    return STATUS_NOT_SUPPORTED;
+
+                RtlCopyMemory(&Value, Property + 1, sizeof(Value));
+                if (Property->Code == WHP_EXTENDED_EXITS)
+                {
+                    if (Value & ~WHP_VMX_EXTENDED_EXITS)
+                        return STATUS_NOT_SUPPORTED;
+                    Partition->ExtendedExits = Value;
+                }
+                else
+                {
+                    if (Value & ~(ULONG64)WHP_VMX_EXCEPTION_BITMAP)
+                        return STATUS_NOT_SUPPORTED;
+                    Partition->ExceptionBitmap = (ULONG)Value;
+                }
+                return STATUS_SUCCESS;
+            }
+
+            if (Property->Code == WHP_PROCESSOR_VENDOR)
+            {
+                ULONG Vendor;
+                if (Property->Size < sizeof(Vendor))
+                    return STATUS_INVALID_PARAMETER;
+                if (!NT_SUCCESS(WhpProcessorVendor(&Vendor)) ||
+                    *(const ULONG *)(Property + 1) != Vendor)
+                    return STATUS_NOT_SUPPORTED;
+                return STATUS_SUCCESS;
+            }
+            if (Property->Code == WHP_PROCESSOR_CLFLUSH)
+                return *(const UCHAR *)(Property + 1) == WhpClFlushShift() ?
+                       STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+            if (Property->Code == WHP_PROCESSOR_FEATURES)
+            {
+                if (Property->Size < sizeof(Value))
+                    return STATUS_INVALID_PARAMETER;
+                RtlCopyMemory(&Value, Property + 1, sizeof(Value));
+                return Value == 0 ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+            }
+
+            /* WHP clients can supply the full property union. */
+            if (Property->Code != WHP_PROCESSOR_COUNT ||
+                Property->Size < sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            RtlCopyMemory(&ProcessorCount, Property + 1, sizeof(ProcessorCount));
+            if (ProcessorCount < 1 || ProcessorCount > WHP_MAX_VPS)
+                return STATUS_INVALID_PARAMETER;
+            if (ProcessorCount > 1 && !WhpVmxAvailable())
+                return STATUS_NOT_SUPPORTED;
+            InterlockedExchange(&Partition->ProcessorCount, ProcessorCount);
             return STATUS_SUCCESS;
         }
 
         case IOCTL_WHP_SETUP:
         {
             NTSTATUS Status;
-            if (InputSize || Partition->Ready || !Partition->Configured)
+            if (InputSize || Partition->Ready || !Partition->ProcessorCount)
                 return STATUS_INVALID_DEVICE_STATE;
             Status = WhpSlatInitialize(&Partition->Translation);
             if (NT_SUCCESS(Status))
@@ -584,70 +928,98 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
         case IOCTL_WHP_CREATE_VP:
         case IOCTL_WHP_DELETE_VP:
         {
-            const LNT_WHP_VP *Vp = Buffer;
+            const LNT_WHP_VP *Request = Buffer;
+            WHP_VP *Vp;
             BOOLEAN Create = Code == IOCTL_WHP_CREATE_VP;
-            if (!Partition->Ready || Partition->VpCreated == Create)
-                return STATUS_INVALID_DEVICE_STATE;
-            if (InputSize != sizeof(*Vp) || Vp->Index || Vp->Flags)
+            if (InputSize != sizeof(*Request) || Request->Flags ||
+                Request->Index >= (ULONG)Partition->ProcessorCount)
                 return STATUS_INVALID_PARAMETER;
+            Vp = &Partition->Vp[Request->Index];
+            if (!Partition->Ready || Vp->Created == Create)
+                return STATUS_INVALID_DEVICE_STATE;
+            if (Vp->RunState != WHP_RUN_IDLE)
+                return STATUS_DEVICE_BUSY;
             if (Create && Partition->Translation.Intel)
             {
-                Partition->Vmx = WhpVmxAllocate();
-                if (!Partition->Vmx)
+                Vp->Vmx = WhpVmxAllocate();
+                if (!Vp->Vmx)
                     return STATUS_INSUFFICIENT_RESOURCES;
             }
             if (Create && !Partition->Translation.Intel)
             {
-                Partition->Svm = WhpSvmAllocate(Partition->Translation.RootPhysical);
-                if (!Partition->Svm)
+                Vp->Svm = WhpSvmAllocate(Partition->Translation.RootPhysical);
+                if (!Vp->Svm)
                     return STATUS_INSUFFICIENT_RESOURCES;
             }
-            if (!Create && Partition->Vmx)
+            if (!Create && Vp->Vmx)
             {
-                MmFreeContiguousMemory(Partition->Vmx);
-                Partition->Vmx = NULL;
+                MmFreeContiguousMemory(Vp->Vmx);
+                Vp->Vmx = NULL;
             }
-            if (!Create && Partition->Svm)
+            if (!Create && Vp->Svm)
             {
-                MmFreeContiguousMemory(Partition->Svm);
-                Partition->Svm = NULL;
+                MmFreeContiguousMemory(Vp->Svm);
+                Vp->Svm = NULL;
             }
             if (Create)
-                WhpResetVp(&Partition->Vp);
-            Partition->VpCreated = Create;
+            {
+                WhpResetVp(&Vp->State);
+                WhpInitializeFxMask(Vp->Vmx ? Vp->Vmx->GuestFx : Vp->Svm->GuestFx);
+            }
+            Vp->Created = Create;
             return STATUS_SUCCESS;
         }
 
         case IOCTL_WHP_RUN_VP:
         {
             NTSTATUS Status;
+            ULONG Index;
+            WHP_VP *Vp;
+            WHP_EXIT_CONTEXT *Exit = Buffer;
 
-            if (InputSize != sizeof(ULONG) || *(PULONG)Buffer != 0)
+            if (InputSize != sizeof(Index))
                 return STATUS_INVALID_PARAMETER;
-            if (!Partition->VpCreated)
+            Index = *(PULONG)Buffer;
+            if (Index >= (ULONG)Partition->ProcessorCount)
+                return STATUS_INVALID_PARAMETER;
+            Vp = &Partition->Vp[Index];
+            if (!Vp->Created)
                 return STATUS_INVALID_DEVICE_STATE;
-            if (OutputSize < sizeof(WHP_EXIT_CONTEXT))
+            if (OutputSize < sizeof(*Exit))
                 return STATUS_BUFFER_TOO_SMALL;
-            InterlockedExchange(&Partition->RunState, WHP_RUN_ACTIVE);
-            do
+            if (InterlockedCompareExchange(&Vp->RunState, WHP_RUN_ACTIVE,
+                                           WHP_RUN_IDLE) != WHP_RUN_IDLE)
+                return STATUS_DEVICE_BUSY;
+
+            for (;;)
             {
-                if (Partition->Vmx)
-                    Status = WhpVmxRun(Partition->Vmx, Partition->Translation.RootPhysical,
-                                       &Partition->Vp, Buffer);
+                if (Vp->Vmx)
+                    Status = WhpVmxRun(Vp->Vmx, Partition->Translation.RootPhysical,
+                                       &Vp->State, Partition->ExtendedExits,
+                                       Partition->ExceptionBitmap, Exit);
                 else
-                    Status = WhpSvmRun(Partition->Svm, &Partition->Vp, Buffer);
-            } while (NT_SUCCESS(Status) &&
-                     ((WHP_EXIT_CONTEXT *)Buffer)->Reason == WhpExitNone &&
-                     !InterlockedCompareExchange(&Partition->Closing, 0, 0) &&
-                     InterlockedCompareExchange(&Partition->RunState, 0, 0) == WHP_RUN_ACTIVE);
-            InterlockedExchange(&Partition->RunState, WHP_RUN_IDLE);
+                    Status = WhpSvmRun(Vp->Svm, &Vp->State, Exit);
+                if (!NT_SUCCESS(Status) || Exit->Reason != WhpExitNone)
+                    break;
+
+                /* A VMX slice has ended and the VMCS is clear. Let the other
+                 * VP and mapping requests take the partition lock. */
+                if (Partition->ProcessorCount > 1)
+                {
+                    ExReleaseFastMutex(&Partition->Lock);
+                    ExAcquireFastMutex(&Partition->Lock);
+                }
+                if (Partition->Closing || Vp->RunState != WHP_RUN_ACTIVE)
+                    break;
+            }
+
+            InterlockedExchange(&Vp->RunState, WHP_RUN_IDLE);
             if (NT_SUCCESS(Status))
             {
-                WHP_EXIT_CONTEXT *Exit = Buffer;
                 if (Exit->Reason == WhpExitNone)
                     Exit->Reason = WhpExitCancelled;
                 if (Exit->Reason == WhpExitMemory && !Exit->Detail.Memory.ByteCount)
-                    WhpCompleteMemoryExit(Partition, Exit);
+                    WhpCompleteMemoryExit(Partition, &Vp->State, Exit);
                 *Written = sizeof(*Exit);
             }
             return Status;
@@ -657,17 +1029,20 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
         {
             const LNT_WHP_INTERRUPT *Request = Buffer;
 
+            WHP_VP *Vp;
+
             /* Real-mode PIC interrupts use vectors below 0x10. */
             if (InputSize != sizeof(*Request) || Request->Flags ||
-                Request->Destination || Request->Vector > 0xff)
+                Request->Destination >= (ULONG)Partition->ProcessorCount || Request->Vector > 0xff)
                 return STATUS_INVALID_PARAMETER;
-            if (!Partition->VpCreated)
+            Vp = &Partition->Vp[Request->Destination];
+            if (!Vp->Created)
                 return STATUS_INVALID_DEVICE_STATE;
-            if (Partition->Vp.InterruptPending &&
-                Partition->Vp.PendingVector != Request->Vector)
+            if (Vp->State.InterruptPending &&
+                Vp->State.PendingVector != Request->Vector)
                 return STATUS_DEVICE_BUSY;
-            Partition->Vp.PendingVector = (UCHAR)Request->Vector;
-            Partition->Vp.InterruptPending = TRUE;
+            Vp->State.PendingVector = (UCHAR)Request->Vector;
+            Vp->State.InterruptPending = TRUE;
             return STATUS_SUCCESS;
         }
 
@@ -693,15 +1068,16 @@ WhpCleanup(WHP_PARTITION *Partition)
             WhpReleaseRange(Partition, &Partition->Range[Index]);
     }
     ASSERT(Partition->Pinned == 0);
-    if (Partition->Svm)
+    for (Index = 0; Index < RTL_NUMBER_OF(Partition->Vp); Index++)
     {
-        MmFreeContiguousMemory(Partition->Svm);
-        Partition->Svm = NULL;
-    }
-    if (Partition->Vmx)
-    {
-        MmFreeContiguousMemory(Partition->Vmx);
-        Partition->Vmx = NULL;
+        WHP_VP *Vp = &Partition->Vp[Index];
+        if (Vp->Svm)
+            MmFreeContiguousMemory(Vp->Svm);
+        if (Vp->Vmx)
+            MmFreeContiguousMemory(Vp->Vmx);
+        Vp->Svm = NULL;
+        Vp->Vmx = NULL;
+        Vp->Created = FALSE;
     }
     WhpSlatDestroy(&Partition->Translation);
     ExReleaseFastMutex(&Partition->Lock);
@@ -763,10 +1139,10 @@ WhpDispatch(PDEVICE_OBJECT Device, PIRP Irp)
                 if (PsGetCurrentProcess() != Partition->Owner)
                     Status = STATUS_ACCESS_DENIED;
                 else if (Stack->Parameters.DeviceIoControl.InputBufferLength != sizeof(*Vp) ||
-                         Vp->Index || Vp->Flags)
+                         Vp->Index >= (ULONG)Partition->ProcessorCount || Vp->Flags)
                     Status = STATUS_INVALID_PARAMETER;
                 else
-                    InterlockedCompareExchange(&Partition->RunState, WHP_RUN_CANCELLED, WHP_RUN_ACTIVE);
+                    InterlockedCompareExchange(&Partition->Vp[Vp->Index].RunState, WHP_RUN_CANCELLED, WHP_RUN_ACTIVE);
                 break;
             }
             ExAcquireFastMutex(&Partition->Lock);
