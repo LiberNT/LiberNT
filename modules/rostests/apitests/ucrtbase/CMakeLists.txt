@@ -119,6 +119,7 @@ list(APPEND SOURCE
     ilogb.c
     wctomb_s.c
     tanh_boundaries.c
+    strncmp.c
     wcsftime.c
     ../crt/tan.c
     strnlen.c
