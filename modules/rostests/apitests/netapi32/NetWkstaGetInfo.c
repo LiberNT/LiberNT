@@ -16,6 +16,8 @@
 #include <ntsecapi.h>
 #include <lmcons.h>
 #include <lmapibuf.h>
+#include <winerror.h>
+#include <strsafe.h>
 #include <lmerr.h>
 #include <lmwksta.h>
 #include <lmjoin.h>
@@ -72,8 +74,79 @@ static void CheckNames(PCSTR Context, PCUNICODE_STRING Expected, BOOL CheckLevel
     }
 }
 
+/*
+ * The level-dependent fields and the error levels (LiberNT SMB client branch):
+ * levels 100, 101 and 102, ERROR_INVALID_LEVEL, and the legacy level 1. The
+ * checks skip with a logged reason when the workstation service does not answer.
+ */
+static void CheckLevels(void)
+{
+    LPWKSTA_INFO_100 Info100;
+    LPWKSTA_INFO_101 Info101;
+    LPWKSTA_INFO_102 Info102;
+    DWORD Error;
+
+    Info100 = NULL;
+    SetLastError(0xdeadbeef);
+    Error = NetWkstaGetInfo(NULL, 100, (LPBYTE *)&Info100);
+    trace("NetWkstaGetInfo(level 100) returned %lu\n", Error);
+    if (Error != NERR_Success)
+    {
+        skip("NetWkstaGetInfo needs the workstation service (lane B): it returned %lu\n", Error);
+        return;
+    }
+    ok(Info100->wki100_computername != NULL && Info100->wki100_computername[0] != 0, "level 100 has no computer name\n");
+    ok(Info100->wki100_langroup != NULL, "level 100 has no LAN group\n");
+    ok(Info100->wki100_ver_major > 0, "level 100 major version %lu\n", Info100->wki100_ver_major);
+    ok(Info100->wki100_platform_id == PLATFORM_ID_NT, "level 100 platform id %lu, expected PLATFORM_ID_NT\n", Info100->wki100_platform_id);
+    NetApiBufferFree(Info100);
+
+    /* level 101 adds the LAN root directory */
+    Info101 = NULL;
+    Error = NetWkstaGetInfo(NULL, 101, (LPBYTE *)&Info101);
+    ok(Error == NERR_Success, "NetWkstaGetInfo(level 101) returned %lu, expected NERR_Success\n", Error);
+    if (Error == NERR_Success)
+    {
+        ok(Info101->wki101_computername != NULL && Info101->wki101_computername[0] != 0, "level 101 has no computer name\n");
+        ok(Info101->wki101_langroup != NULL, "level 101 has no LAN group\n");
+        ok(Info101->wki101_ver_major > 0, "level 101 major version %lu\n", Info101->wki101_ver_major);
+        ok(Info101->wki101_platform_id == PLATFORM_ID_NT, "level 101 platform id %lu, expected PLATFORM_ID_NT\n", Info101->wki101_platform_id);
+        NetApiBufferFree(Info101);
+    }
+
+    /* level 102 adds the count of logged-on users */
+    Info102 = NULL;
+    Error = NetWkstaGetInfo(NULL, 102, (LPBYTE *)&Info102);
+    ok(Error == NERR_Success, "NetWkstaGetInfo(level 102) returned %lu, expected NERR_Success\n", Error);
+    if (Error == NERR_Success)
+    {
+        ok(Info102->wki102_computername != NULL && Info102->wki102_computername[0] != 0, "level 102 has no computer name\n");
+        ok(Info102->wki102_langroup != NULL, "level 102 has no LAN group\n");
+        NetApiBufferFree(Info102);
+    }
+
+    /* a level that does not exist is ERROR_INVALID_LEVEL (124) */
+    Info100 = NULL;
+    Error = NetWkstaGetInfo(NULL, 999, (LPBYTE *)&Info100);
+    ok(Error == ERROR_INVALID_LEVEL, "NetWkstaGetInfo(level 999) returned %lu, expected ERROR_INVALID_LEVEL(124)\n", Error);
+    if (Error == NERR_Success)
+        NetApiBufferFree(Info100);
+
+    /* level 1 (the legacy structure) is valid on Windows */
+    {
+        LPVOID Info1 = NULL;
+        Error = NetWkstaGetInfo(NULL, 1, (LPBYTE *)&Info1);
+        trace("NetWkstaGetInfo(level 1) returned %lu\n", Error);
+        ok(Error == NERR_Success || Error == ERROR_INVALID_LEVEL, "NetWkstaGetInfo(level 1) returned %lu, expected NERR_Success or ERROR_INVALID_LEVEL\n", Error);
+        if (Error == NERR_Success)
+            NetApiBufferFree(Info1);
+    }
+}
+
 START_TEST(NetWkstaGetInfo)
 {
+    CheckLevels();
+
     static WCHAR CountedName[] = { L'L', L'N', L'T', L'G', L'R', L'O', L'U', L'P' };
     LSA_OBJECT_ATTRIBUTES Attributes;
     LSA_HANDLE Policy;

@@ -389,6 +389,18 @@ extern void func_TimerResolutionSleep(void);
 extern void func_ThreadContextInCallback(void);
 extern void func_UEFIBootOption(void);
 extern void func_UEFIFirmware(void);
+extern void func_UncCopyFileW(void);
+extern void func_UncCreateFileW(void);
+extern void func_UncDeleteFileW(void);
+extern void func_UncFindFirstFileW(void);
+extern void func_UncGetFileAttributesW(void);
+extern void func_UncGetFileInformationByHandle(void);
+extern void func_UncLockFileEx(void);
+extern void func_UncMoveFileExW(void);
+extern void func_UncReadDirectoryChangesW(void);
+extern void func_UncReadFile(void);
+extern void func_UncSetFilePointerEx(void);
+extern void func_UncWriteFile(void);
 extern void func_VolumeMountPoints(void);
 extern void func_WaitFileHandle(void);
 extern void func_WaitForMultipleObjects(void);
@@ -813,6 +825,18 @@ const struct test winetest_testlist[] =
     { "ThreadContextInCallback",     func_ThreadContextInCallback },
     { "UEFIBootOption",              func_UEFIBootOption },
     { "UEFIFirmware",                func_UEFIFirmware },
+    { "UncCopyFileW", func_UncCopyFileW },
+    { "UncCreateFileW", func_UncCreateFileW },
+    { "UncDeleteFileW", func_UncDeleteFileW },
+    { "UncFindFirstFileW", func_UncFindFirstFileW },
+    { "UncGetFileAttributesW", func_UncGetFileAttributesW },
+    { "UncGetFileInformationByHandle", func_UncGetFileInformationByHandle },
+    { "UncLockFileEx", func_UncLockFileEx },
+    { "UncMoveFileExW", func_UncMoveFileExW },
+    { "UncReadDirectoryChangesW", func_UncReadDirectoryChangesW },
+    { "UncReadFile", func_UncReadFile },
+    { "UncSetFilePointerEx", func_UncSetFilePointerEx },
+    { "UncWriteFile", func_UncWriteFile },
     { "VolumeMountPoints",           func_VolumeMountPoints },
     { "WaitFileHandle",              func_WaitFileHandle },
     { "WaitForMultipleObjects",      func_WaitForMultipleObjects },

@@ -13,6 +13,9 @@ list(APPEND SOURCE
     NetUserEnum.c
     NetUserGetLocalGroups.c
     RemoteComputerSupports.c
+    NetShareEnum.c
+    NetUse.c
+    NetWkstaGetInfo.c
     testlist.c)
 
 add_executable(netapi32_apitest ${SOURCE})

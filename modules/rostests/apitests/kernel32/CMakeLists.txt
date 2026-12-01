@@ -393,6 +393,18 @@ list(APPEND SOURCE
     TunnelCache.c
     UEFIBootOption.c
     UEFIFirmware.c
+    UncCopyFileW.c
+    UncCreateFileW.c
+    UncDeleteFileW.c
+    UncFindFirstFileW.c
+    UncGetFileAttributesW.c
+    UncGetFileInformationByHandle.c
+    UncLockFileEx.c
+    UncMoveFileExW.c
+    UncReadDirectoryChangesW.c
+    UncReadFile.c
+    UncSetFilePointerEx.c
+    UncWriteFile.c
     VolumeMountPoints.c
     WaitFileHandle.c
     WaitForMultipleObjects.c
