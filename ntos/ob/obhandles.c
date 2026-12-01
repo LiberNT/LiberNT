@@ -1714,36 +1714,67 @@ ObpCloseHandleCallback(
 }
 
 #if DBG
+static PKEVENT
+ObpTestInheritPauseEvent(
+    _In_ PCWSTR Suffix,
+    _In_ ACCESS_MASK Access)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING Name;
+    PKEVENT Event;
+    PSECURITY_DESCRIPTOR Descriptor;
+    SECURITY_SUBJECT_CONTEXT Subject;
+    BOOLEAN Allocated, Allowed;
+    ACCESS_MASK Granted;
+    NTSTATUS Status;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTObInheritPause%ls-%Iu",
+                                       Suffix, (ULONG_PTR)PsGetCurrentProcessId())))
+        return NULL;
+    RtlInitUnicodeString(&Name, Buffer);
+    if (!NT_SUCCESS(ObReferenceObjectByName(&Name, OBJ_CASE_INSENSITIVE, NULL, 0, ExEventObjectType,
+                                            KernelMode, NULL, (PVOID *)&Event)))
+        return NULL;
+
+    /* Only events the creating process could open itself are honoured */
+    Allowed = FALSE;
+    if (NT_SUCCESS(ObGetObjectSecurity(Event, &Descriptor, &Allocated)))
+    {
+        SeCaptureSubjectContext(&Subject);
+        SeLockSubjectContext(&Subject);
+        Allowed = SeAccessCheck(Descriptor, &Subject, TRUE, Access, 0, NULL,
+                                &ExEventObjectType->TypeInfo.GenericMapping, UserMode, &Granted, &Status);
+        SeUnlockSubjectContext(&Subject);
+        SeReleaseSubjectContext(&Subject);
+        ObReleaseObjectSecurity(Descriptor, Allocated);
+    }
+    if (!Allowed)
+    {
+        ObDereferenceObject(Event);
+        return NULL;
+    }
+    return Event;
+}
+
 /* Holds an inherited desktop's reserved copy before its source handle is unlocked, for the process that creates the child */
 static VOID
 ObpTestPauseInheritReservation(VOID)
 {
-    WCHAR Buffer[96];
-    UNICODE_STRING Name;
-    OBJECT_ATTRIBUTES Attributes;
-    HANDLE Arrived, Release;
+    PKEVENT Arrived, Release;
     LARGE_INTEGER Timeout;
 
-    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTObInheritPauseRelease-%Iu",
-                                       (ULONG_PTR)PsGetCurrentProcessId())))
+    Release = ObpTestInheritPauseEvent(L"Release", SYNCHRONIZE);
+    if (Release == NULL)
         return;
-    RtlInitUnicodeString(&Name, Buffer);
-    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(ZwOpenEvent(&Release, SYNCHRONIZE, &Attributes)))
-        return;
-    if (NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\LiberNTObInheritPauseArrived-%Iu",
-                                      (ULONG_PTR)PsGetCurrentProcessId())))
+    Arrived = ObpTestInheritPauseEvent(L"Arrived", EVENT_MODIFY_STATE);
+    if (Arrived != NULL)
     {
-        RtlInitUnicodeString(&Name, Buffer);
-        if (NT_SUCCESS(ZwOpenEvent(&Arrived, EVENT_MODIFY_STATE, &Attributes)))
-        {
-            ZwSetEvent(Arrived, NULL);
-            Timeout.QuadPart = -100000000LL;
-            ZwWaitForSingleObject(Release, FALSE, &Timeout);
-            ZwClose(Arrived);
-        }
+        KeSetEvent(Arrived, IO_NO_INCREMENT, FALSE);
+        Timeout.QuadPart = -100000000LL;
+        KeWaitForSingleObject(Release, Executive, KernelMode, FALSE, &Timeout);
+        ObDereferenceObject(Arrived);
     }
-    ZwClose(Release);
+    ObDereferenceObject(Release);
 }
 #endif
 

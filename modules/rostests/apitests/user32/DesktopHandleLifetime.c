@@ -575,10 +575,17 @@ TestMenuPinsDesktop(void)
 
 typedef struct _OVERLAP_CREATE
 {
-    PCSTR Arguments;
+    char Arguments[128];
     PROCESS_INFORMATION Info;
     DWORD Error;
 } OVERLAP_CREATE;
+
+typedef struct _OVERLAP_CLOSE
+{
+    HDESK Desktop;
+    HANDLE Reached;
+    DWORD Error;
+} OVERLAP_CLOSE;
 
 static DWORD WINAPI
 OverlapCreateThread(LPVOID Param)
@@ -592,19 +599,31 @@ OverlapCreateThread(LPVOID Param)
 static DWORD WINAPI
 OverlapCloseThread(LPVOID Param)
 {
-    return CloseDesktop((HDESK)Param) ? ERROR_SUCCESS : GetLastError();
+    OVERLAP_CLOSE *Close = Param;
+
+    SetEvent(Close->Reached);
+    Close->Error = CloseDesktop(Close->Desktop) ? ERROR_SUCCESS : GetLastError();
+    return 0;
 }
 
 static void
 TestInheritOverlapsParentClose(void)
 {
+    /* The workers own these until they are joined, so they outlive a failed wait */
     static OVERLAP_CREATE Create;
-    char Arguments[128];
+    static OVERLAP_CLOSE Close;
     WCHAR Name[80];
-    HANDLE Arrived, Release, Creator = NULL, Closer = NULL;
+    HANDLE Arrived = NULL, Release = NULL, Creator = NULL, Closer = NULL;
     HDESK Desktop;
-    DWORD Code = ~0u;
+    DWORD Session = 0;
+    BOOL CreatorJoined = FALSE, CloserJoined = FALSE;
 
+    ProcessIdToSessionId(GetCurrentProcessId(), &Session);
+    if (!HasDeleteHook(Session))
+    {
+        skip("This build has no DBG hooks\n");
+        return;
+    }
     Desktop = CreateTestDesktop(L"LntDeskLifeOverlap", TRUE);
     if (!Desktop)
         return;
@@ -612,51 +631,51 @@ TestInheritOverlapsParentClose(void)
     Arrived = CreateEventW(NULL, TRUE, FALSE, Name);
     wsprintfW(Name, L"Global\\LiberNTObInheritPauseRelease-%lu", GetCurrentProcessId());
     Release = CreateEventW(NULL, TRUE, FALSE, Name);
-    ok(Arrived && Release, "creating the pause events failed: %lu\n", GetLastError());
-    if (!Arrived || !Release)
+    ZeroMemory(&Close, sizeof(Close));
+    Close.Desktop = Desktop;
+    Close.Error = ~0u;
+    Close.Reached = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Arrived && Release && Close.Reached, "creating the events failed: %lu\n", GetLastError());
+    if (!Arrived || !Release || !Close.Reached)
         goto cleanup;
 
-    wsprintfA(Arguments, "use %p LntDeskLifeOverlap", Desktop);
     ZeroMemory(&Create, sizeof(Create));
-    Create.Arguments = Arguments;
+    wsprintfA(Create.Arguments, "use %p LntDeskLifeOverlap", Desktop);
     Create.Error = ~0u;
     Creator = CreateThread(NULL, 0, OverlapCreateThread, &Create, 0, NULL);
     ok(Creator != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (!Creator)
         goto cleanup;
-    if (WaitForSingleObject(Arrived, 10000) != WAIT_OBJECT_0)
-    {
-        SetEvent(Release);
-        skip("This build has no inheritance reservation pause\n");
-        ok(WaitForSingleObject(Creator, 30000) == WAIT_OBJECT_0, "the child creation did not finish\n");
-        if (Create.Error == ERROR_SUCCESS)
-        {
-            TerminateProcess(Create.Info.hProcess, 0);
-            WaitChild(&Create.Info);
-        }
+    ok(WaitForSingleObject(Arrived, 10000) == WAIT_OBJECT_0,
+       "the child's inherited desktop copy did not reach the reservation pause\n");
+    if (WaitForSingleObject(Arrived, 0) != WAIT_OBJECT_0)
         goto cleanup;
-    }
 
-    /* The parent's last close overlaps the copy, which already holds its reserved charge */
-    Closer = CreateThread(NULL, 0, OverlapCloseThread, Desktop, 0, NULL);
+    Closer = CreateThread(NULL, 0, OverlapCloseThread, &Close, 0, NULL);
     ok(Closer != NULL, "CreateThread failed: %lu\n", GetLastError());
     if (Closer)
-        WaitForSingleObject(Closer, 500);
+        ok(WaitForSingleObject(Close.Reached, 10000) == WAIT_OBJECT_0, "the parent's close was not reached\n");
     SetEvent(Release);
-    ok(WaitForSingleObject(Creator, 30000) == WAIT_OBJECT_0, "the child creation did not finish\n");
+
+    CreatorJoined = WaitForSingleObject(Creator, 30000) == WAIT_OBJECT_0;
+    ok(CreatorJoined, "the child creation did not finish\n");
     if (Closer)
     {
-        ok(WaitForSingleObject(Closer, 30000) == WAIT_OBJECT_0, "the parent's close did not finish\n");
-        GetExitCodeThread(Closer, &Code);
-        ok(Code == ERROR_SUCCESS, "the parent's CloseDesktop failed: %lu\n", Code);
-        Desktop = NULL;
+        CloserJoined = WaitForSingleObject(Closer, 30000) == WAIT_OBJECT_0;
+        ok(CloserJoined, "the parent's close did not finish\n");
     }
+    if (!CreatorJoined || !CloserJoined)
+        goto cleanup;
+    ok(Close.Error == ERROR_SUCCESS, "the parent's CloseDesktop failed: %lu\n", Close.Error);
+    if (Close.Error == ERROR_SUCCESS)
+        Desktop = NULL;
     ok(Create.Error == ERROR_SUCCESS, "CreateProcess failed: %lu\n", Create.Error);
     if (Create.Error == ERROR_SUCCESS)
     {
         ok(DesktopListed(L"LntDeskLifeOverlap"), "the desktop was retired while its inherited copy held a charge\n");
         ResumeThread(Create.Info.hThread);
         ok(WaitChild(&Create.Info) == 0, "the child could not use the desktop inherited across the parent's close\n");
+        Create.Info.hProcess = Create.Info.hThread = NULL;
         ok(OpenDesktopW(L"LntDeskLifeOverlap", 0, FALSE, GENERIC_READ) == NULL,
            "the desktop outlived both of its handles\n");
     }
@@ -664,21 +683,27 @@ TestInheritOverlapsParentClose(void)
 cleanup:
     if (Release)
         SetEvent(Release);
-    if (Closer)
+    if (Creator && !CreatorJoined)
+        CreatorJoined = WaitForSingleObject(Creator, 30000) == WAIT_OBJECT_0;
+    if (Closer && !CloserJoined)
+        CloserJoined = WaitForSingleObject(Closer, 30000) == WAIT_OBJECT_0;
+    if (Creator && CreatorJoined && Create.Error == ERROR_SUCCESS && Create.Info.hProcess &&
+        WaitForSingleObject(Create.Info.hProcess, 0) == WAIT_TIMEOUT)
     {
-        WaitForSingleObject(Closer, 30000);
-        CloseHandle(Closer);
+        TerminateProcess(Create.Info.hProcess, 0);
+        WaitChild(&Create.Info);
     }
-    if (Creator)
-    {
-        WaitForSingleObject(Creator, 30000);
+    if (Creator && CreatorJoined)
         CloseHandle(Creator);
-    }
-    if (Desktop)
+    if (Closer && CloserJoined)
+        CloseHandle(Closer);
+    if (Desktop && (!Closer || (CloserJoined && Close.Error != ERROR_SUCCESS)))
         CloseDesktop(Desktop);
+    if (Close.Reached && (!Closer || CloserJoined))
+        CloseHandle(Close.Reached);
     if (Arrived)
         CloseHandle(Arrived);
-    if (Release)
+    if (Release && (!Creator || CreatorJoined))
         CloseHandle(Release);
 }
 
