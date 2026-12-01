@@ -5631,6 +5631,9 @@ static enum fill_status fill_physicalmemory( struct table *table, const struct e
         rec = (struct record_physicalmemory *)(table->data + row * sizeof(*rec));
         rec->attributes           = MEMDEV_FIELD( dev, attributes ) & 0x0f;
         rec->banklabel            = get_smbios_string_by_id( MEMDEV_FIELD( dev, bank_locator ), buf, offset, len );
+#ifdef __REACTOS__
+        if (!rec->banklabel) rec->banklabel = wcsdup( L"" );
+#endif
         rec->capacity             = get_memdevice_capacity( dev );
         rec->caption              = L"Physical Memory";
         rec->configuredclockspeed = MEMDEV_FIELD( dev, configured_speed );
