@@ -78,6 +78,10 @@ EtwpInitializeRegistrations(VOID);
 
 NTSTATUS
 NTAPI
+EtwpInitializeConsumers(VOID);
+
+NTSTATUS
+NTAPI
 WmipInitializeGuidObjectType(VOID);
 
 NTSTATUS

@@ -171,6 +171,9 @@ WmiInitialize(VOID)
     Status = EtwpInitializeRegistrations();
     if (!NT_SUCCESS(Status)) return FALSE;
 
+    Status = EtwpInitializeConsumers();
+    if (!NT_SUCCESS(Status)) return FALSE;
+
     WmipCaptureSMBiosFromLoader(KeLoaderBlock);
 
     Status = IoCreateDriver(&DriverName, WmipDriverEntry);

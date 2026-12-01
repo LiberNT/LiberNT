@@ -71,8 +71,27 @@ typedef enum _ETWTRACECONTROLCODE
     EtwEnableGuidCode = 0x100,
     EtwQueryRegistrationStateCode = 0x101,
     EtwSetPeriodicCaptureCode = 0x102,
-    EtwQueryProfileSourcesCode = 0x103
+    EtwQueryProfileSourcesCode = 0x103,
+    EtwRealtimeConnectCode = 0x104,
+    EtwRealtimeReceiveCode = 0x105,
+    EtwRealtimeCancelCode = 0x106
 } ETWTRACECONTROLCODE;
+
+typedef struct _ETW_REALTIME_CONNECTION
+{
+    ULONG64 ConsumerHandle;
+    ULONG BufferSize;
+    ULONG StreamCount;
+    ULONG ClockType;
+    ULONG CpuSpeedInMHz;
+    ULONG LogFileMode;
+    ULONG Reserved;
+    LARGE_INTEGER StartTime;
+    LARGE_INTEGER StartClock;
+    LARGE_INTEGER PerfFreq;
+} ETW_REALTIME_CONNECTION, *PETW_REALTIME_CONNECTION;
+
+C_ASSERT(sizeof(ETW_REALTIME_CONNECTION) == 56);
 
 #define ETW_REGISTRATION_FLAG_LEGACY        0x00000001
 
