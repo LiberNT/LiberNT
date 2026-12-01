@@ -896,3 +896,142 @@ START_TEST(ExplorerLabelLanguage)
     }
     FreeLibrary(frame);
 }
+
+static void TestFolderTileModes(IShellFolder *folder)
+{
+    SFV_CREATE parameters = {sizeof(parameters), folder};
+    CComPtr<IShellView> shellView;
+    CIconPositionsBrowser browser;
+    FOLDERSETTINGS settings = {FVM_DETAILS, FWF_AUTOARRANGE};
+    RECT bounds = {0, 0, 400, 300};
+    HWND viewWindow = NULL;
+
+    HRESULT hr = SHCreateShellFolderView(&parameters, &shellView);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    hr = shellView->CreateViewWindow(NULL, &settings, &browser, &bounds, &viewWindow);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    CComPtr<IFolderView2> folderView;
+    hr = shellView->QueryInterface(IID_PPV_ARG(IFolderView2, &folderView));
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        ShowWindow(browser.m_hwnd, SW_SHOWNOACTIVATE);
+        const DWORD start = GetTickCount();
+        INT count = 0;
+        do
+        {
+            MSG message;
+            while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+            {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+            folderView->ItemCount(SVGIO_ALLVIEW, &count);
+            if (count == 4)
+                break;
+            Sleep(25);
+        } while (GetTickCount() - start < 5000);
+        ok_int(count, 4);
+
+        static const struct { UINT mode; DWORD controlMode; } cases[] = {
+            {FVM_LIST, LV_VIEW_LIST}, {FVM_TILE, LV_VIEW_TILE}, {FVM_DETAILS, LV_VIEW_DETAILS}
+        };
+        for (const auto &entry : cases)
+        {
+            UINT mode = 0;
+            ok_hex(folderView->SetCurrentViewMode(entry.mode), S_OK);
+            ok_hex(folderView->GetCurrentViewMode(&mode), S_OK);
+            ok_long(mode, entry.mode);
+            HWND control = FindWindowExW(viewWindow, NULL, WC_LISTVIEWW, NULL);
+            ok(control != NULL, "folder view list control is missing\n");
+            if (control)
+                ok_long(SendMessageW(control, LVM_GETVIEW, 0, 0), entry.controlMode);
+        }
+    }
+    shellView->UIActivate(SVUIA_DEACTIVATE);
+    shellView->DestroyViewWindow();
+}
+
+static void ExerciseFolderTileModes(void)
+{
+    WCHAR temp[MAX_PATH], path[MAX_PATH], guidString[40];
+    GUID identity;
+    DWORD length = GetTempPathW(_countof(temp), temp);
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "could not initialize COM: %lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    BOOL named = length && length < _countof(temp) && SUCCEEDED(CoCreateGuid(&identity)) &&
+                 StringFromGUID2(identity, guidString, _countof(guidString)) &&
+                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%sFolderTileModes-%s", temp, guidString));
+    BOOL created = named && CreateDirectoryW(path, NULL);
+    ok(created, "could not create a local test folder\n");
+    if (created)
+    {
+        WCHAR files[4][MAX_PATH] = {};
+        for (UINT index = 0; index < _countof(files); ++index)
+        {
+            WCHAR name[32];
+            StringCchPrintfW(name, _countof(name), L"Entry-%u.txt", index);
+            ok(CreateTestFile(path, name, files[index], _countof(files[index])), "could not create entry %u\n", index);
+        }
+
+        CComHeapPtr<ITEMIDLIST> absolute;
+        CComPtr<IShellFolder> desktop, folder;
+        hr = SHParseDisplayName(path, NULL, &absolute, 0, NULL);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr) && SUCCEEDED(SHGetDesktopFolder(&desktop)))
+        {
+            hr = desktop->BindToObject(absolute, NULL, IID_PPV_ARG(IShellFolder, &folder));
+            ok_hex(hr, S_OK);
+            if (SUCCEEDED(hr))
+                TestFolderTileModes(folder);
+        }
+        for (UINT index = 0; index < _countof(files); ++index)
+            if (files[index][0]) DeleteTestFile(files[index]);
+        ok(RemoveDirectoryW(path), "could not remove the test folder\n");
+    }
+    CoUninitialize();
+}
+
+START_TEST(FolderTileModes)
+{
+    ACTCTXW activation = {sizeof(activation)};
+    activation.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID | ACTCTX_FLAG_HMODULE_VALID;
+    activation.hModule = GetModuleHandleW(NULL);
+    activation.lpResourceName = ISOLATIONAWARE_MANIFEST_RESOURCE_ID;
+    HANDLE context = CreateActCtxW(&activation);
+    const bool haveContext = context != INVALID_HANDLE_VALUE;
+    ok(haveContext, "could not create the common-controls context\n");
+    if (!haveContext)
+        return;
+
+    ULONG_PTR cookie;
+    BOOL active = ActivateActCtx(context, &cookie);
+    ok(active, "could not activate the common-controls context\n");
+    if (active)
+    {
+        HMODULE controls = LoadLibraryW(L"comctl32.dll");
+        ok(controls != NULL, "could not load common controls\n");
+        if (controls)
+        {
+            typedef BOOL (WINAPI *InitControls)(const INITCOMMONCONTROLSEX *);
+            auto init = reinterpret_cast<InitControls>(GetProcAddress(controls, "InitCommonControlsEx"));
+            INITCOMMONCONTROLSEX classes = {sizeof(classes), ICC_LISTVIEW_CLASSES};
+            BOOL initialized = init && init(&classes);
+            ok(initialized, "could not initialize the list-view class\n");
+            if (initialized)
+                ExerciseFolderTileModes();
+            FreeLibrary(controls);
+        }
+        DeactivateActCtx(0, cookie);
+    }
+    ReleaseActCtx(context);
+}

@@ -778,3 +778,258 @@ START_TEST(ListViewTileColumns)
     ok_int(actualFormats[1], LVCFMT_FILL);
     DestroyWindow(window);
 }
+
+static LVTILEVIEWINFO
+GetTileViewSettings(HWND hWnd, DWORD Mask)
+{
+    LVTILEVIEWINFO Info = {
+        sizeof(Info), Mask, 0x1234, {101, 102}, 103, {104, 105, 106, 107}
+    };
+
+    ok_long(SendMessageW(hWnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&Info), TRUE);
+    return Info;
+}
+
+START_TEST(ListViewTileViewSettings)
+{
+    static const RECT Margins = {3, 4, 5, 6};
+    LVTILEVIEWINFO Info, Request = {sizeof(Request)};
+    HWND hWnd, Other;
+    SIZE Automatic;
+
+    InitCommonControls();
+    hWnd = CreateList(LVS_REPORT);
+    ok(hWnd != NULL, "could not create a list view\n");
+    if (!hWnd)
+        return;
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.sizeTile.cx, 0);
+    ok_long(Info.sizeTile.cy, 0);
+    ok_long(Info.cLines, 1);
+    ok(IsRectEmpty(&Info.rcLabelMargin), "default margins are not empty\n");
+
+    Request.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN;
+    Request.dwFlags = LVTVIF_FIXEDSIZE;
+    Request.sizeTile.cx = 120;
+    Request.sizeTile.cy = 48;
+    Request.cLines = 2;
+    Request.rcLabelMargin = Margins;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Info.sizeTile.cx, 120);
+    ok_long(Info.sizeTile.cy, 48);
+    ok_long(Info.cLines, 103);
+    ok_long(Info.rcLabelMargin.left, 104);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.cLines, 2);
+    ok(EqualRect(&Info.rcLabelMargin, &Margins), "label margins changed\n");
+    ok_long(Info.dwFlags, 0x1234);
+    ok_long(Info.sizeTile.cx, 101);
+    ok_long(Info.sizeTile.cy, 102);
+
+    Request.dwMask = 0;
+    Request.dwFlags = LVTVIF_AUTOSIZE;
+    Request.sizeTile.cx = 0;
+    Request.sizeTile.cy = 0;
+    Request.cLines = 0;
+    SetRectEmpty(&Request.rcLabelMargin);
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Info.sizeTile.cx, 120);
+    ok_long(Info.sizeTile.cy, 48);
+    ok_long(Info.cLines, 2);
+    ok(EqualRect(&Info.rcLabelMargin, &Margins), "unmasked margins changed\n");
+
+    Request.dwMask = LVTVIM_TILESIZE;
+    Request.dwFlags = LVTVIF_FIXEDWIDTH;
+    Request.sizeTile.cx = 100;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDWIDTH);
+    ok_long(Info.sizeTile.cx, 100);
+    Automatic.cy = Info.sizeTile.cy;
+    ok(Automatic.cy > Margins.top + Margins.bottom, "invalid automatic height %ld\n", Automatic.cy);
+
+    Request.dwFlags = LVTVIF_FIXEDHEIGHT;
+    Request.sizeTile.cy = 52;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_FIXEDHEIGHT);
+    ok_long(Info.sizeTile.cy, 52);
+    Automatic.cx = Info.sizeTile.cx;
+    ok(Automatic.cx > Margins.left + Margins.right, "invalid automatic width %ld\n", Automatic.cx);
+
+    Request.dwFlags = LVTVIF_AUTOSIZE;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, Request.dwMask);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.sizeTile.cx, Automatic.cx);
+    ok_long(Info.sizeTile.cy, Automatic.cy);
+
+    Request.dwMask = LVTVIM_LABELMARGIN;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN);
+    ok_long(Info.sizeTile.cx, Automatic.cx - Margins.left - Margins.right);
+    ok_long(Info.sizeTile.cy, Automatic.cy - Margins.top - Margins.bottom);
+    ok_long(Info.cLines, 2);
+    ok(IsRectEmpty(&Info.rcLabelMargin), "margins were not cleared\n");
+
+    Request.cbSize = FIELD_OFFSET(LVTILEVIEWINFO, rcLabelMargin);
+    Request.dwMask = LVTVIM_TILESIZE | LVTVIM_COLUMNS;
+    Request.dwFlags = LVTVIF_FIXEDSIZE;
+    Request.sizeTile.cx = 99;
+    Request.sizeTile.cy = 111;
+    Request.cLines = 17;
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Request), FALSE);
+    ok_long(SendMessageW(hWnd, LVM_GETTILEVIEWINFO, 0, (LPARAM)&Request), TRUE);
+    ok_long(Request.dwFlags, LVTVIF_FIXEDSIZE);
+    ok_long(Request.sizeTile.cx, 99);
+    ok_long(Request.sizeTile.cy, 111);
+    ok_long(Request.cLines, 17);
+    Info = GetTileViewSettings(hWnd, LVTVIM_TILESIZE | LVTVIM_COLUMNS);
+    ok_long(Info.dwFlags, LVTVIF_AUTOSIZE);
+    ok_long(Info.cLines, 2);
+
+    Other = CreateList(LVS_REPORT);
+    ok(Other != NULL, "could not create a second list view\n");
+    if (Other)
+    {
+        Info = GetTileViewSettings(Other, LVTVIM_TILESIZE | LVTVIM_COLUMNS);
+        ok_long(Info.sizeTile.cx, 0);
+        ok_long(Info.sizeTile.cy, 0);
+        ok_long(Info.cLines, 1);
+        DestroyWindow(Other);
+    }
+    DestroyWindow(hWnd);
+}
+
+
+static RECT
+GetTileBounds(HWND hWnd, INT Index, LONG Kind)
+{
+    RECT Rect = {Kind};
+
+    ok_long(SendMessageW(hWnd, LVM_GETITEMRECT, Index, (LPARAM)&Rect), TRUE);
+    return Rect;
+}
+
+static void
+CheckTileHit(HWND hWnd, LONG X, LONG Y, INT Index, UINT Flags)
+{
+    LVHITTESTINFO Hit = {{X, Y}, 0, -1, -1};
+
+    ok_long(SendMessageW(hWnd, LVM_HITTEST, 0, (LPARAM)&Hit), Index);
+    ok_long(Hit.iItem, Index);
+    ok_hex(Hit.flags, Flags);
+}
+
+START_TEST(ListViewFixedTileLayout)
+{
+    static const COLORREF Color = RGB(231, 38, 141);
+    LVTILEVIEWINFO Tile = {sizeof(Tile), LVTVIM_TILESIZE | LVTVIM_COLUMNS | LVTVIM_LABELMARGIN,
+                           LVTVIF_FIXEDSIZE, {120, 48}, 2, {3, 4, 5, 6}};
+    RECT ImageBox = {0, 0, 32, 32}, First, Second, Third, Icon, Label, Select, Distant, Client;
+    SCROLLINFO Scroll = {sizeof(Scroll), SIF_POS};
+    HWND hWnd;
+    HDC Compatible, Surface;
+    HBITMAP Pixels, Image;
+    HGDIOBJ Previous;
+    HBRUSH Brush;
+    HIMAGELIST Images;
+    LVITEMW Item = {0};
+    LRESULT View;
+    INT Index;
+
+    InitCommonControls();
+    hWnd = CreateList(LVS_REPORT);
+    ok(hWnd != NULL, "could not create the list view\n");
+    if (!hWnd)
+        return;
+
+    Compatible = GetDC(hWnd);
+    Surface = CreateCompatibleDC(Compatible);
+    Pixels = CreateCompatibleBitmap(Compatible, 420, 200);
+    Image = CreateCompatibleBitmap(Compatible, 32, 32);
+    Brush = CreateSolidBrush(Color);
+    Images = ImageList_Create(32, 32, ILC_COLOR24, 1, 1);
+    ok(Surface && Pixels && Image && Brush && Images, "could not allocate paint surfaces\n");
+    if (!Surface || !Pixels || !Image || !Brush || !Images)
+        goto Cleanup;
+
+    Previous = SelectObject(Surface, Image);
+    FillRect(Surface, &ImageBox, Brush);
+    SelectObject(Surface, Pixels);
+    ok_long(ImageList_Add(Images, Image, NULL), 0);
+    SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_NORMAL, (LPARAM)Images);
+    Item.mask = LVIF_TEXT | LVIF_IMAGE;
+    Item.pszText = L"Tile title";
+    for (Index = 0; Index < 12; ++Index)
+    {
+        Item.iItem = Index;
+        ok_long(SendMessageW(hWnd, LVM_INSERTITEMW, 0, (LPARAM)&Item), Index);
+    }
+
+    ok(SetWindowPos(hWnd, NULL, 0, 0, 300, 134, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "could not size the list view\n");
+    ok_long(SendMessageW(hWnd, LVM_SETTILEVIEWINFO, 0, (LPARAM)&Tile), TRUE);
+    View = SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_TILE, 0);
+    ok_long(View, 1);
+    if (View == 1)
+    {
+        ok_long(SendMessageW(hWnd, LVM_GETVIEW, 0, 0), LV_VIEW_TILE);
+        First = GetTileBounds(hWnd, 0, LVIR_BOUNDS);
+        Second = GetTileBounds(hWnd, 1, LVIR_BOUNDS);
+        Third = GetTileBounds(hWnd, 2, LVIR_BOUNDS);
+        ok_long(First.right - First.left, 116);
+        ok_long(First.bottom - First.top, 46);
+        ok_long(Second.left - First.left, 120);
+        ok_long(Second.top, First.top);
+        ok_long(Third.left, First.left);
+        ok_long(Third.top - First.top, 48);
+
+        Icon = GetTileBounds(hWnd, 0, LVIR_ICON);
+        Label = GetTileBounds(hWnd, 0, LVIR_LABEL);
+        Select = GetTileBounds(hWnd, 0, LVIR_SELECTBOUNDS);
+        ok_long(Icon.left, First.left);
+        ok_long(Icon.right - Icon.left, 38);
+        ok_long(Label.left, Icon.right);
+        ok_long(Label.right, First.right);
+        ok(EqualRect(&Select, &First), "selection bounds differ from the tile\n");
+
+        CheckTileHit(hWnd, Icon.left + 2, Icon.top + 3, 0, LVHT_ONITEMICON);
+        CheckTileHit(hWnd, (Label.left + Label.right) / 2, (Label.top + Label.bottom) / 2, 0, LVHT_ONITEMLABEL);
+        CheckTileHit(hWnd, First.right + 1, (First.top + First.bottom) / 2, -1, LVHT_NOWHERE);
+        SendMessageW(hWnd, WM_PRINTCLIENT, (WPARAM)Surface, PRF_CLIENT);
+        ok_hex(GetPixel(Surface, (Icon.left + Icon.right) / 2, (Icon.top + Icon.bottom) / 2), Color);
+
+        GetClientRect(hWnd, &Client);
+        Distant = GetTileBounds(hWnd, 8, LVIR_BOUNDS);
+        ok(Distant.top >= Client.bottom, "distant tile initially visible\n");
+        ok_long(SendMessageW(hWnd, LVM_ENSUREVISIBLE, 8, FALSE), TRUE);
+        Distant = GetTileBounds(hWnd, 8, LVIR_BOUNDS);
+        GetClientRect(hWnd, &Client);
+        ok(Distant.top >= Client.top && Distant.bottom <= Client.bottom, "distant tile was not brought into view\n");
+        ok(GetScrollInfo(hWnd, SB_VERT, &Scroll) && Scroll.nPos > 0, "vertical scrolling did not move\n");
+        ok_long(SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_DETAILS, 0), 1);
+        ok_long(SendMessageW(hWnd, LVM_GETVIEW, 0, 0), LV_VIEW_DETAILS);
+        ok_long(SendMessageW(hWnd, LVM_GETITEMCOUNT, 0, 0), 12);
+    }
+
+    SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_NORMAL, 0);
+    SelectObject(Surface, Previous);
+Cleanup:
+    if (Images) ImageList_Destroy(Images);
+    if (Brush) DeleteObject(Brush);
+    if (Image) DeleteObject(Image);
+    if (Pixels) DeleteObject(Pixels);
+    if (Surface) DeleteDC(Surface);
+    ReleaseDC(hWnd, Compatible);
+    DestroyWindow(hWnd);
+}

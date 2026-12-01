@@ -5043,6 +5043,7 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
         case FVM_SMALLICON: dwView = LV_VIEW_SMALLICON; break;
         case FVM_LIST:      dwView = LV_VIEW_LIST;      break;
         case FVM_DETAILS:   dwView = LV_VIEW_DETAILS;   break;
+        case FVM_TILE:      dwView = LV_VIEW_TILE;      break;
         default:
             FIXME("ViewMode %d not implemented\n", ViewMode);
             dwView = LV_VIEW_LIST;
@@ -5055,7 +5056,8 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
        This mimics the behavior of Windows XP. */
     m_FolderSettings.ViewMode = ViewMode;
     m_ListView.SendMessage(WM_SETREDRAW, FALSE, 0);
-    CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0);
+    if (CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0) == -1 && ViewMode == FVM_TILE)
+        CallListViewProc(m_ListView, LVM_SETVIEW, LV_VIEW_LIST, 0);
     if (IsComputerTileView())
     {
         HIMAGELIST icons = SIC_GetImageList(SHIL_LARGE);

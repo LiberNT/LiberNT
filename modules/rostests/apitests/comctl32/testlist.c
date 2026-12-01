@@ -20,6 +20,8 @@ extern void func_ListViewListMode(void);
 extern void func_ListViewRedrawHeader(void);
 extern void func_ListViewSnapToGrid(void);
 extern void func_ListViewTileColumns(void);
+extern void func_ListViewTileViewSettings(void);
+extern void func_ListViewFixedTileLayout(void);
 extern void func_ListViewWorkAreas(void);
 extern void func_LoadIconWithScaleDown(void);
 extern void func_OwnerDrawButtonCues(void);
@@ -59,6 +61,8 @@ const struct test winetest_testlist[] =
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
     { "ListViewSnapToGrid", func_ListViewSnapToGrid },
     { "ListViewTileColumns", func_ListViewTileColumns },
+    { "ListViewTileViewSettings", func_ListViewTileViewSettings },
+    { "ListViewFixedTileLayout", func_ListViewFixedTileLayout },
     { "ListViewWorkAreas", func_ListViewWorkAreas },
     { "LoadIconWithScaleDown", func_LoadIconWithScaleDown },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
