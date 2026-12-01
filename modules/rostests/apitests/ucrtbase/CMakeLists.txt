@@ -62,6 +62,7 @@ list(APPEND SOURCE
     rint.c
     ../crt/sin.c
     cosh_range.c
+    wcrtomb.c
     remainder.c
     wcsrtombs.c
     sinh_range.c
