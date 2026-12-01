@@ -14,6 +14,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_isnan.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsncat.c
+    ../crt/_mbscat_s.c
     ../crt/_mbsncmp.c
     ../crt/_mbsstr.c
     ../crt/_mbslwrupr.c

@@ -1523,46 +1523,101 @@ unsigned char * CDECL _mbscat( unsigned char *dst, const unsigned char *src )
     return dst;
 }
 
+static BOOL mbscat_orphan_lead_before(const unsigned char *start,
+        const unsigned char *boundary, _locale_t locale)
+{
+    const unsigned char *p = start;
+
+    while (p < boundary)
+    {
+        if (_ismbblead_l(*p, locale))
+        {
+            if (p + 1 == boundary)
+                return TRUE;
+            p += 2;
+        }
+        else
+            p++;
+    }
+
+    return FALSE;
+}
+
 /*********************************************************************
  *		_mbscat_s_l (MSVCRT.@)
  */
 int CDECL _mbscat_s_l( unsigned char *dst, size_t size,
         const unsigned char *src, _locale_t locale )
 {
-    size_t i, j;
-    int ret = 0;
+    unsigned char *p;
+    size_t available;
+    BOOL invalid_mbc = FALSE;
 
     if(!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
-    if(!MSVCRT_CHECK_PMT(src != NULL)) return EINVAL;
-
-    for(i=0; i<size; i++)
-        if(!dst[i]) break;
-    if(i == size) {
-        MSVCRT_INVALID_PMT("dst is not NULL-terminated", EINVAL);
-        if(size) dst[0] = 0;
+    if(!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = '\0';
         return EINVAL;
     }
 
-    if(i && _ismbblead_l(dst[i-1], locale)) {
-        ret = EILSEQ;
-        i--;
+    p = dst;
+    available = size;
+    while (available > 0 && *p != '\0')
+    {
+        p++;
+        available--;
     }
 
-    for(j=0; src[j] && i+j<size; j++)
-        dst[i+j] = src[j];
-    if(i+j == size) {
-        MSVCRT_INVALID_PMT("dst buffer is too small", ERANGE);
-        dst[0] = 0;
+    if (available == 0)
+    {
+        *dst = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (!locale || !locale->mbcinfo->ismbcodepage)
+        return strcat_s((char *)dst, size, (const char *)src);
+
+    if (p != dst && mbscat_orphan_lead_before(dst, p, locale))
+    {
+        p--;
+        *p = '\0';
+        available++;
+        invalid_mbc = TRUE;
+    }
+
+    while ((*p++ = *src++) != '\0' && --available > 0)
+    {
+    }
+
+    if (available == 0)
+    {
+        if (*src == '\0' && mbscat_orphan_lead_before(dst, p, locale))
+        {
+            p[-1] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+
+        *dst = '\0';
+        *_errno() = ERANGE;
         return ERANGE;
     }
 
-    if(j && _ismbblead_l(src[j-1], locale)) {
-        ret = EILSEQ;
-        j--;
+    if (mbscat_orphan_lead_before(dst, p - 1, locale))
+    {
+        p[-2] = '\0';
+        invalid_mbc = TRUE;
     }
 
-    dst[i+j] = 0;
-    return ret;
+    if (invalid_mbc)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    return 0;
 }
 
 /*********************************************************************
