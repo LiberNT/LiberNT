@@ -867,6 +867,7 @@ struct _CLASS_PRIVATE_FDO_DATA {
         /*
          *  Logging fields for ForceUnitAccess and Flush
          */
+        KSPIN_LOCK DbgFlushLock;
         BOOLEAN DbgInitFlushLogging;         // must reset this to 1 for each logging session
         ULONG DbgNumIORequests;
         ULONG DbgNumFUAs;       // num I/O requests with ForceUnitAccess bit set

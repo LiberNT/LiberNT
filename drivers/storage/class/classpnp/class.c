@@ -1986,6 +1986,9 @@ NTSTATUS ClassPnpStartDevice(IN PDEVICE_OBJECT DeviceObject)
             InitializeListHead(&fdoExtension->PrivateFdoData->DeferredClientIrpList);
 
             KeInitializeSpinLock(&fdoExtension->PrivateFdoData->SpinLock);
+#if DBG
+            KeInitializeSpinLock(&fdoExtension->PrivateFdoData->DbgFlushLock);
+#endif
 
             //
             // keep a pointer to the senseinfo2 stuff locally also (used in every read/write).
