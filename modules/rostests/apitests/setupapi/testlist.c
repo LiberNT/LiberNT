@@ -56,6 +56,7 @@ extern void func_UsbHubInformation(void);
 extern void func_SwDevice(void);
 extern void func_UsbInterfaceIds(void);
 
+extern void func_ClassPropertyAndLog(void);
 const struct test winetest_testlist[] =
 {
     { "ClassAddProperty", func_ClassAddProperty },
@@ -111,5 +112,6 @@ const struct test winetest_testlist[] =
     { "UsbHubInformation", func_UsbHubInformation },
     { "SwDevice", func_SwDevice },
     { "UsbInterfaceIds", func_UsbInterfaceIds },
+    { "ClassPropertyAndLog", func_ClassPropertyAndLog },
     { 0, 0 }
 };
