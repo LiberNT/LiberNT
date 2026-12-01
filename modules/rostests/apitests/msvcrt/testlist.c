@@ -37,6 +37,7 @@ extern void func__wcsupr(void);
 extern void func__wsystem(void);
 extern void func__mbstrnlen(void);
 extern void func__mbsstr_l(void);
+extern void func__mbsset_s(void);
 extern void func_acos(void);
 extern void func_asin(void);
 extern void func_atan(void);
@@ -180,6 +181,7 @@ const struct test winetest_testlist[] =
     { "splitpath", func_splitpath },
     { "_mbstrnlen", func__mbstrnlen },
     { "_mbsstr_l", func__mbsstr_l },
+    { "_mbsset_s", func__mbsset_s },
 
     { "legacy_exports", func_legacy_exports },
     { 0, 0 }

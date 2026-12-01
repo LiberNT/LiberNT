@@ -2317,6 +2317,40 @@ unsigned char* CDECL _mbsset(unsigned char* str, unsigned int c)
 }
 
 /*********************************************************************
+ *		_mbsset_s_l(MSVCRT.@)
+ */
+errno_t CDECL _mbsset_s_l(unsigned char* str, size_t size, unsigned int c, _locale_t locale)
+{
+    unsigned char* p = str;
+    size_t available = size;
+
+    if (!str || !size)
+    {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    while (*p && --available > 0)
+        *p++ = (unsigned char)c;
+
+    if (!available)
+    {
+        str[0] = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    return 0;
+}
+
+/*********************************************************************
+ *		_mbsset_s(MSVCRT.@)
+ */
+errno_t CDECL _mbsset_s(unsigned char* str, size_t size, unsigned int c)
+{
+    return _mbsset_s_l(str, size, c, NULL);
+}
+
+/*********************************************************************
  *		_mbsnbset_l(MSVCRT.@)
  */
 unsigned char* CDECL _mbsnbset_l(unsigned char *str, unsigned int c, size_t len, _locale_t locale)
