@@ -35,7 +35,7 @@ BOOL WINAPI CryptExportPKCS8(HCRYPTPROV hCryptProv, DWORD dwKeySpec, LPSTR pszPr
     }
     if (strcmp(pszPrivateKeyObjId, szOID_RSA_RSA))
     {
-        SetLastError(NTE_BAD_ALGID);
+        SetLastError(ERROR_UNSUPPORTED_TYPE);
         return FALSE;
     }
 
@@ -45,12 +45,24 @@ BOOL WINAPI CryptExportPKCS8(HCRYPTPROV hCryptProv, DWORD dwKeySpec, LPSTR pszPr
         CryptExportKey(key, 0, PRIVATEKEYBLOB, 0, blob, &blobSize) &&
         CryptEncodeObjectEx(X509_ASN_ENCODING, PKCS_RSA_PRIVATE_KEY, blob, CRYPT_ENCODE_ALLOC_FLAG, NULL, &rsa, &rsaSize))
     {
-        memset(&info, 0, sizeof(info));
-        info.Version = 0;
-        info.Algorithm.pszObjId = szOID_RSA_RSA;
-        info.PrivateKey.cbData = rsaSize;
-        info.PrivateKey.pbData = rsa;
-        ret = CryptEncodeObject(X509_ASN_ENCODING, PKCS_PRIVATE_KEY_INFO, &info, pbPrivateKeyBlob, pcbPrivateKeyBlob);
+        BYTE usageBits = dwKeySpec == AT_SIGNATURE ? CERT_DIGITAL_SIGNATURE_KEY_USAGE : CERT_DATA_ENCIPHERMENT_KEY_USAGE;
+        CRYPT_BIT_BLOB usage = { 1, &usageBits, 0 };
+        CRYPT_ATTR_BLOB usageValue = { 0, NULL };
+        CRYPT_ATTRIBUTE attribute = { (LPSTR)szOID_KEY_USAGE, 1, &usageValue };
+        CRYPT_ATTRIBUTES attributes = { 1, &attribute };
+
+        if (CryptEncodeObjectEx(X509_ASN_ENCODING, X509_BITS, &usage, CRYPT_ENCODE_ALLOC_FLAG, NULL,
+                                &usageValue.pbData, &usageValue.cbData))
+        {
+            memset(&info, 0, sizeof(info));
+            info.Version = 0;
+            info.Algorithm.pszObjId = szOID_RSA_RSA;
+            info.PrivateKey.cbData = rsaSize;
+            info.PrivateKey.pbData = rsa;
+            info.pAttributes = &attributes;
+            ret = CryptEncodeObject(X509_ASN_ENCODING, PKCS_PRIVATE_KEY_INFO, &info, pbPrivateKeyBlob, pcbPrivateKeyBlob);
+            LocalFree(usageValue.pbData);
+        }
         LocalFree(rsa);
     }
     if (blob)

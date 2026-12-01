@@ -51,14 +51,17 @@ TestPkcs8(HCRYPTPROV Prov)
         ok(Info->Version == 0, "version %lu\n", Info->Version);
         ok(Info->Algorithm.pszObjId && !strcmp(Info->Algorithm.pszObjId, szOID_RSA_RSA), "algorithm %s\n", Info->Algorithm.pszObjId);
         ok(Info->PrivateKey.cbData > 100 && Info->PrivateKey.pbData[0] == 0x30, "private key %lu bytes\n", Info->PrivateKey.cbData);
-        trace("attributes %p, %lu\n", Info->pAttributes, Info->pAttributes ? Info->pAttributes->cAttr : 0);
+        ok(Info->pAttributes && Info->pAttributes->cAttr == 1 && !strcmp(Info->pAttributes->rgAttr[0].pszObjId, szOID_KEY_USAGE) &&
+           Info->pAttributes->rgAttr[0].cValue == 1 && Info->pAttributes->rgAttr[0].rgValue[0].cbData == 4 &&
+           !memcmp(Info->pAttributes->rgAttr[0].rgValue[0].pbData, "\x03\x02\x00\x10", 4),
+           "attributes %p, %lu\n", Info->pAttributes, Info->pAttributes ? Info->pAttributes->cAttr : 0);
         LocalFree(Info);
     }
 
     SetLastError(0xdeadbeef);
     Ret = CryptExportPKCS8(Prov, AT_KEYEXCHANGE, (LPSTR)szOID_ECC_PUBLIC_KEY, 0, NULL, NULL, &InfoSize);
     ok(!Ret, "exporting as an EC key succeeded\n");
-    trace("EC export error %#lx\n", GetLastError());
+    ok(GetLastError() == ERROR_UNSUPPORTED_TYPE, "EC export error %#lx\n", GetLastError());
 
     ZeroMemory(&Params, sizeof(Params));
     Params.PrivateKey.cbData = Size;
@@ -217,7 +220,8 @@ TestMessages(PCCERT_CONTEXT Cert)
         MsgType = InnerType = 0;
         Ret = CryptDecodeMessage(CMSG_ENVELOPED_FLAG, &DecryptPara, NULL, 0, Both, BothSize, 0, &MsgType, &InnerType, Out, &OutSize, NULL, NULL);
         ok(InnerType == CMSG_DATA, "the inner content of a signed and enveloped message: %d, %lu\n", Ret, InnerType);
-        trace("decoding the signed and enveloped message: %d, %#lx, %lu\n", Ret, GetLastError(), OutSize);
+        ok(!Ret && GetLastError() == ERROR_MORE_DATA && OutSize > sizeof(Out),
+           "decoding the signed and enveloped message: %d, %#lx, %lu\n", Ret, GetLastError(), OutSize);
     }
     OutSize = sizeof(Out);
     SetLastError(0xdeadbeef);
