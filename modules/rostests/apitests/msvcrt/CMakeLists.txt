@@ -41,6 +41,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbscase_s.c
     ../crt/_mbsnset.c
     ../crt/_mbsset.c
+    ../crt/_mbscmp.c
     ../crt/_mbsncmp.c
     ../crt/_mbsncoll_l.c
     ../crt/_mbsrchr.c

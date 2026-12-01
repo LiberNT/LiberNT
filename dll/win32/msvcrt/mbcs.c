@@ -1201,14 +1201,17 @@ int CDECL _mbscmp_l(const unsigned char* str, const unsigned char* cmp, _locale_
 
   if(mbcinfo->ismbcodepage)
   {
-    unsigned int strc, cmpc;
     do {
-      if(!*str)
-        return *cmp ? -1 : 0;
-      if(!*cmp)
+      unsigned int strc = _mbsnextc_l(str, locale);
+      unsigned int cmpc = _mbsnextc_l(cmp, locale);
+      if (strc > 255 && !(strc & 0xff))
+        strc = 0;
+      if (cmpc > 255 && !(cmpc & 0xff))
+        cmpc = 0;
+      if (!strc)
+        return cmpc ? -1 : 0;
+      if (!cmpc)
         return 1;
-      strc = _mbsnextc_l(str, locale);
-      cmpc = _mbsnextc_l(cmp, locale);
       if(strc != cmpc)
         return strc < cmpc ? -1 : 1;
       str +=(strc > 255) ? 2 : 1;
