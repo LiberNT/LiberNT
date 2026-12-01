@@ -36,3 +36,8 @@ set_module_type(smb-bench win32cui)
 target_compile_definitions(smb-bench PRIVATE _WINDOWS)
 add_importlibs(smb-bench bcrypt msvcrt kernel32)
 add_cd_file(TARGET smb-bench DESTINATION reactos/system32 FOR all)
+# Development proof of the write path (M1b) on a share; not shipped.
+add_executable(smb-wtest smb-wtest.c)
+set_module_type(smb-wtest win32cui UNICODE)
+target_compile_definitions(smb-wtest PRIVATE _WINDOWS)
+add_importlibs(smb-wtest msvcrt kernel32)

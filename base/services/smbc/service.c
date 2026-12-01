@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "smbc.h"
+#include "mappings.h" /* INTEGRATION HOOK (lane B): the drive mapping table */
 #include "servers.h"
 
 #define SMBC_SERVICE_NAME "smbc"
@@ -238,7 +239,10 @@ SmbcHandleUpcall(PUCHAR Record, ULONG RecordSize)
                   Params->QueryDirectory.FileInformationClass, Params->QueryDirectory.Flags);
         break;
     default:
-        Status = SMBC_STATUS_NOT_IMPLEMENTED;
+        /* Integration hook (the write path): WRITE, SET_INFO, LOCK, FLUSH and NOTIFY, the
+         * opcodes this switch does not know (engine_setinfo.c) */
+        Status = SmbcEngineWritePath(Upcall, Params, Buffer, Capacity, &DataLength, &Information,
+                                     Text, sizeof(Text));
         break;
     }
 
@@ -338,6 +342,8 @@ EngineLoop(VOID)
                 SmbcWriteCompletion(Upcall->Xid, SMBC_STATUS_SUCCESS, Length, UpcallBuffer + Upcall->Data.Offset, Length);
                 SmbcEngineRingAdd(Upcall->Xid, Upcall->Opcode, SMBC_STATUS_SUCCESS, Length, "status");
             }
+            else if (SmbcMappingsControl(Upcall, UpcallBuffer + Upcall->Data.Offset)) /* INTEGRATION HOOK (lane B): MAP/UNMAP/GET/LIST answered as ECHO text */
+                continue;
             else
             {
                 /* the channel test (design section 9): the payload back */
@@ -442,6 +448,7 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
 
     if (!ReportStatus(SERVICE_RUNNING, NO_ERROR, 0))
         goto out;
+    SmbcMappingsRestore(); /* INTEGRATION HOOK (lane B): re-create the persistent drive links */
     g_Status.dwWin32ExitCode = EngineLoop();
 
 out:
@@ -451,6 +458,7 @@ out:
     SmbcStopRedirector();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
+    SmbcMappingsSuspend(); /* INTEGRATION HOOK (lane B): the links come back at the next start */
     SmbcDiscoveryStop();
     SmbcPowerStop();   /* lane C: before the contexts go */
     SmbcLinkStop();

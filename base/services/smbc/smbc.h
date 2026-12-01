@@ -176,5 +176,10 @@ VOID SmbcLinkStop(VOID);
 VOID SmbcPowerStart(VOID);
 VOID SmbcPowerStop(VOID);
 VOID SmbcPowerEventHandler(DWORD EventType, PVOID EventData);
+/* Integration hook (the write path): engine_setinfo.c's dispatcher for the opcodes service.c's
+ * switch does not know; SMBC_STATUS_NOT_IMPLEMENTED for one it does not know either. WRITE's
+ * data is the bytes the server took (a ULONG); NOTIFY's data is the server's notify list */
+NTSTATUS SmbcEngineWritePath(PSMB2_UPCALL_HEADER Upcall, PSMB2_UPCALL_PARAMS Params, PUCHAR Buffer,
+                             ULONG Capacity, PULONG DataLength, PULONG Information, PCHAR Text, ULONG TextSize);
 
 #endif /* _SMBC_H_ */

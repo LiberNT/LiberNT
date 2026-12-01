@@ -428,3 +428,7 @@ MrxsmbQueryDirectory(PRX_CONTEXT RxContext)
         RxContext->InformationToReturn = Returned;
     return status;
 }
+
+/* Integration hook (the write path): the one line the write path's callbacks need to reach
+ * this file's static helpers (ops_core.inc holds the wrappers) */
+#include "ops_core.inc"
