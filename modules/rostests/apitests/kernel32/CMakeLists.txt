@@ -8,14 +8,20 @@ add_subdirectory(werhandler)
 add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
+    CheckForReadOnlyResource.c
     HeapGrowInPlace.c
     ApiSetHosts.c
     ExportForwarders.c
+    IsValidRelativeSecurityDescriptor.c
+    LoadStringBase.c
+    NamedPipeAttribute.c
+    ObjectCreation.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
+    ReplacePartitionUnit.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c

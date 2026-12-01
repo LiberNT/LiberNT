@@ -263,6 +263,12 @@ extern void func_XState(void);
 
 extern void func_FileSecurityCache(void);
 
+extern void func_CheckForReadOnlyResource(void);
+extern void func_IsValidRelativeSecurityDescriptor(void);
+extern void func_LoadStringBase(void);
+extern void func_NamedPipeAttribute(void);
+extern void func_ObjectCreation(void);
+extern void func_ReplacePartitionUnit(void);
 const struct test winetest_testlist[] =
 {
     { "HeapGrowInPlace", func_HeapGrowInPlace },
@@ -524,5 +530,11 @@ const struct test winetest_testlist[] =
     { "XState",                      func_XState },
     { "MapViewOfFile3", func_MapViewOfFile3 },
     { "TokenExports", func_TokenExports },
+    { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
+    { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
+    { "LoadStringBase", func_LoadStringBase },
+    { "NamedPipeAttribute", func_NamedPipeAttribute },
+    { "ObjectCreation", func_ObjectCreation },
+    { "ReplacePartitionUnit", func_ReplacePartitionUnit },
     { 0, 0 }
 };
