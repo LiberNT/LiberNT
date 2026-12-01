@@ -699,7 +699,14 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         RtlZeroMemory(FCB->ConnectedSource6, sizeof(FCB->ConnectedSource6));
         FCB->ConnectedSourceScope = 0;
 
-        if (AfdIsUnspecifiedIpAddress(&ConnectReq->RemoteAddress))
+        /* A connect with an unspecified address disconnects a datagram
+         * socket: documented Winsock behavior is that connecting to a
+         * zero-filled address dissolves the association. Winsock passes
+         * the family through verbatim, and the zero-filled sockaddr that
+         * applications use to disconnect carries family AF_UNSPEC. */
+        if (AfdIsUnspecifiedIpAddress(&ConnectReq->RemoteAddress) ||
+            (ConnectReq->RemoteAddress.TAAddressCount != 0 &&
+             ConnectReq->RemoteAddress.Address[0].AddressType == AF_UNSPEC))
             return UnlockAndMaybeComplete( FCB, STATUS_SUCCESS, Irp, 0 );
 
         FCB->RemoteAddress =
