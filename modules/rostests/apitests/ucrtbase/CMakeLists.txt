@@ -65,6 +65,7 @@ list(APPEND SOURCE
     ../crt/setjmp.c
     mbsrtowcs.c
     rint.c
+    mblen.c
     ../crt/sin.c
     mbrtowc.c
     cosh_range.c
