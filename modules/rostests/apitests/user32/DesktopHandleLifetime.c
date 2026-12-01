@@ -707,6 +707,57 @@ cleanup:
         CloseHandle(Release);
 }
 
+static void
+TestHeldRootPinsDesktop(void)
+{
+    WCHAR Name[128];
+    HANDLE Arrived = NULL, Release = NULL, Done = NULL;
+    HDESK Desktop;
+    HWND Root;
+    DWORD Session = 0;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &Session);
+    if (!HasDeleteHook(Session))
+    {
+        skip("This build has no DBG hooks\n");
+        return;
+    }
+    wsprintfW(Name, L"Global\\LiberNTDesktopRootHoldArrived-%lu", Session);
+    Arrived = CreateEventW(NULL, TRUE, FALSE, Name);
+    wsprintfW(Name, L"Global\\LiberNTDesktopRootHoldRelease-%lu", Session);
+    Release = CreateEventW(NULL, TRUE, FALSE, Name);
+    wsprintfW(Name, L"Global\\LiberNTDesktopDeleteDone-%lu-LntRetirePauseHold", Session);
+    Done = CreateEventW(NULL, TRUE, FALSE, Name);
+    ok(Arrived && Release && Done, "creating the events failed: %lu\n", GetLastError());
+    if (!Arrived || !Release || !Done)
+        goto cleanup;
+
+    Desktop = CreateTestDesktop(L"LntRetirePauseHold", FALSE);
+    if (!Desktop)
+        goto cleanup;
+    Root = GetDesktopRoot(Desktop);
+    ok(Root != NULL, "the desktop has no desktop window\n");
+    ok(CloseDesktop(Desktop), "CloseDesktop failed: %lu\n", GetLastError());
+    ok(WaitForSingleObject(Arrived, 10000) == WAIT_OBJECT_0, "the drain did not take the held reference to the root\n");
+    if (WaitForSingleObject(Arrived, 0) != WAIT_OBJECT_0)
+        goto cleanup;
+    ok(Root == NULL || WaitWindowGone(Root), "the held root was not destroyed\n");
+    ok(WaitForSingleObject(Done, 1000) == WAIT_TIMEOUT, "the desktop was deleted while a reference to its root lived\n");
+    SetEvent(Release);
+    ok(WaitForSingleObject(Done, 10000) == WAIT_OBJECT_0, "the desktop was not deleted after the root's reference was dropped\n");
+
+cleanup:
+    if (Release)
+    {
+        SetEvent(Release);
+        CloseHandle(Release);
+    }
+    if (Arrived)
+        CloseHandle(Arrived);
+    if (Done)
+        CloseHandle(Done);
+}
+
 START_TEST(DesktopHandleLifetime)
 {
     char **argv;
@@ -726,4 +777,5 @@ START_TEST(DesktopHandleLifetime)
     TestRefusedCreateRetired();
     TestPartialCreationHandedOff();
     TestMenuPinsDesktop();
+    TestHeldRootPinsDesktop();
 }

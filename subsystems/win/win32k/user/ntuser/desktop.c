@@ -308,6 +308,63 @@ IntDesktopRootFreed(_In_ PWND pwnd)
     }
 }
 
+#if DBG
+typedef struct _DESKTOP_ROOT_HOLD
+{
+    PWND Window;
+    USER_TEST_PAUSE Pause;
+} DESKTOP_ROOT_HOLD, *PDESKTOP_ROOT_HOLD;
+
+static VOID NTAPI
+IntTestDesktopRootHoldThread(_In_ PVOID Context)
+{
+    PDESKTOP_ROOT_HOLD Hold = Context;
+    LARGE_INTEGER Timeout;
+
+    Timeout.QuadPart = -300000000LL;
+    KeWaitForSingleObject(Hold->Pause.Release, Executive, KernelMode, FALSE, &Timeout);
+    UserEnterExclusive();
+    UserDereferenceObject(Hold->Window);
+    UserLeave();
+    UserTestStationPauseClose(&Hold->Pause);
+    ExFreePoolWithTag(Hold, USERTAG_TRACKDESKTOP);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* Keeps a reference to a test desktop's root across its destroy, on a thread of the desktop thread's process */
+static VOID
+IntTestHoldDesktopRoot(_In_ PDESKTOP pdesk, _In_ PWND pwnd)
+{
+    static const WCHAR Prefix[] = L"LntRetirePauseHold";
+    PDESKTOP_ROOT_HOLD Hold;
+    HANDLE Thread;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (pdesk->pDeskInfo == NULL || _wcsnicmp(pdesk->pDeskInfo->szDesktopName, Prefix, ARRAYSIZE(Prefix) - 1) != 0)
+        return;
+    Hold = ExAllocatePoolZero(NonPagedPool, sizeof(*Hold), USERTAG_TRACKDESKTOP);
+    if (Hold == NULL)
+        return;
+    if (!UserTestStationPausePrepare(L"LiberNTDesktopRootHold", pdesk->dwSessionId, &Hold->Pause))
+    {
+        ExFreePoolWithTag(Hold, USERTAG_TRACKDESKTOP);
+        return;
+    }
+    UserReferenceObject(pwnd);
+    Hold->Window = pwnd;
+    if (!NT_SUCCESS(PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(), NULL,
+                                         IntTestDesktopRootHoldThread, Hold)))
+    {
+        UserDereferenceObject(pwnd);
+        UserTestStationPauseClose(&Hold->Pause);
+        ExFreePoolWithTag(Hold, USERTAG_TRACKDESKTOP);
+        return;
+    }
+    ZwClose(Thread);
+    KeSetEvent(Hold->Pause.Arrived, IO_NO_INCREMENT, FALSE);
+}
+#endif
+
 /* Runs a root's destroy when this thread may; its completion is the slot being cleared by IntDesktopRootFreed */
 static BOOLEAN
 co_IntReleaseDesktopRoot(_In_ PDESKTOP pdesk, _Inout_ PWND *Slot)
@@ -328,6 +385,9 @@ co_IntReleaseDesktopRoot(_In_ PDESKTOP pdesk, _Inout_ PWND *Slot)
         return FALSE;
 
     UserReferenceObject(pwnd);
+#if DBG
+    IntTestHoldDesktopRoot(pdesk, pwnd);
+#endif
     co_UserFreeWindow(pwnd, pti->ppi, pti, FALSE);
     UserDereferenceObject(pwnd);
     return *Slot != pwnd;
