@@ -14,6 +14,7 @@ add_compile_definitions(
 )
 
 add_library(ucrtbase SHARED
+    complex.c
     fmod.c
     printf.c
     stubs.c
@@ -48,6 +49,8 @@ add_library(ucrtbase SHARED
     ucrtbase.def
     ucrtbase.rc
 )
+
+set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 
 if(NOT ARCH STREQUAL "amd64" AND NOT ARCH STREQUAL "i386")
     target_sources(ucrtbase PRIVATE fma3_unavailable.c)

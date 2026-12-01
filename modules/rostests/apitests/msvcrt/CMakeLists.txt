@@ -100,6 +100,7 @@ list(APPEND SOURCE
     CommandLine.c
     ExitFlush.c
     ieee.c
+    legacy_exports.c
     onexit_export.c
     popen.c
     splitpath.c
