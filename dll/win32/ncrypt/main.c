@@ -1198,7 +1198,9 @@ SECURITY_STATUS WINAPI NCryptCreateClaim(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_H
     TRACE("(%#Ix, %#Ix, %#lx, %p, %p, %lu, %p, %#lx)\n", subject, authority, type, parameters, claim,
           claim_size, result, flags);
 
-    if ((status = check_claim_keys(subject, authority))) return status;
+    if (!subject && !authority) return NTE_INVALID_HANDLE;
+    if (subject && (status = check_claim_keys(subject, authority))) return status;
+    if (!subject && ((struct object *)authority)->type != KEY) return NTE_INVALID_HANDLE;
     if (!result) return NTE_INVALID_PARAMETER;
     *result = 0;
     return NTE_NOT_SUPPORTED;
@@ -1214,6 +1216,7 @@ SECURITY_STATUS WINAPI NCryptVerifyClaim(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_H
           claim_size, output, flags);
 
     if ((status = check_claim_keys(subject, authority))) return status;
+    if (!output) return NTE_INVALID_PARAMETER;
     if (!claim || !claim_size) return NTE_INVALID_PARAMETER;
     /* FIXME: claim blobs are not parsed; every blob is rejected as Windows 11 rejects a malformed one */
     return HRESULT_FROM_NT(STATUS_INVALID_PARAMETER);
