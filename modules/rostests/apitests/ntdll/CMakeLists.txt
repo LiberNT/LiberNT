@@ -203,6 +203,7 @@ list(APPEND SOURCE
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
+    ObjectAceInheritance.c
     ObjectTypeIndex.c
     ObHandleRace.c
     LinkReparseLimit.c
