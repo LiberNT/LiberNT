@@ -76,6 +76,7 @@ list(APPEND SOURCE
     qsort.c
     wmemmove_s.c
     ../crt/exp.c
+    _ismbbkana_l.c
     wcsrtombs_s.c
     exp2_range.c
     strspn.c
