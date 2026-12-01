@@ -126,6 +126,7 @@ extern void func_wcsnicmp(void);
 extern void func_wcscat_s(void);
 extern void func_wcsstr(void);
 extern void func_wctomb(void);
+extern void func_strncpy_s(void);
 extern void func_wcstod_subject(void);
 extern void func_wcscspn(void);
 extern void func_asinh_range(void);
@@ -262,6 +263,7 @@ const struct test winetest_testlist[] =
     { "wcscat_s", func_wcscat_s },
     { "wcsstr", func_wcsstr },
     { "wctomb", func_wctomb },
+    { "strncpy_s", func_strncpy_s },
     { "wcstod_subject", func_wcstod_subject },
     { "wcscspn", func_wcscspn },
     { "asinh_range", func_asinh_range },
