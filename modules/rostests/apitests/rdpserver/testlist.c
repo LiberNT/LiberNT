@@ -15,6 +15,7 @@ extern void func_GfxBatch(void);
 extern void func_GfxCaps(void);
 extern void func_GfxStartup(void);
 extern void func_OpenH264(void);
+extern void func_NativeNla(void);
 extern void func_OtherUser(void);
 extern void func_PasswordMemory(void);
 extern void func_PipeSquat(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "GfxCaps", func_GfxCaps },
     { "GfxStartup", func_GfxStartup },
     { "OpenH264", func_OpenH264 },
+    { "NativeNla", func_NativeNla },
     { "OtherUser", func_OtherUser },
     { "PasswordMemory", func_PasswordMemory },
     { "PipeSquat", func_PipeSquat },
