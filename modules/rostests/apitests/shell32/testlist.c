@@ -24,6 +24,7 @@ extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopProperties(void);
 extern void func_DesktopRename(void);
+extern void func_DesktopFolderNotifications(void);
 extern void func_CShellDispatch(void);
 extern void func_CShellLink(void);
 extern void func_CUserNotification(void);
@@ -138,6 +139,7 @@ const struct test winetest_testlist[] =
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopProperties", func_DesktopProperties },
     { "DesktopRename", func_DesktopRename },
+    { "DesktopFolderNotifications", func_DesktopFolderNotifications },
     { "CShellDispatch", func_CShellDispatch },
     { "CShellLink", func_CShellLink },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003

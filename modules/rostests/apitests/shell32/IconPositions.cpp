@@ -592,18 +592,16 @@ static void RemoveOwnedDesktopFile(LPCWSTR path, const BY_HANDLE_FILE_INFORMATIO
     CloseHandle(file);
 }
 
-static void TestDesktopRename(void)
+static BOOL OpenOrdinaryDesktop(CComPtr<IFolderView2> &view, CComPtr<IShellFolder> &desktop, WCHAR (&dir)[MAX_PATH])
 {
     CComPtr<IShellWindows> windows;
     CComPtr<IDispatch> dispatch;
-    CComPtr<IFolderView2> view;
-    CComPtr<IShellFolder> desktop;
     HRESULT hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
                                   IID_PPV_ARG(IShellWindows, &windows));
     if (FAILED(hr) || !windows)
     {
         skip("No shell windows (0x%lx)\n", hr);
-        return;
+        return FALSE;
     }
     VARIANT location, root;
     V_VT(&location) = VT_I4;
@@ -616,27 +614,37 @@ static void TestDesktopRename(void)
     if (hr != S_OK || !view || FAILED(SHGetDesktopFolder(&desktop)) || !desktop)
     {
         skip("No desktop folder view (0x%lx)\n", hr);
-        return;
+        return FALSE;
     }
 
-    WCHAR dir[MAX_PATH], expected[MAX_PATH], oldName[80], newName[80], oldPath[MAX_PATH], newPath[MAX_PATH];
+    WCHAR expected[MAX_PATH];
     DWORD length = GetEnvironmentVariableW(L"USERPROFILE", expected, _countof(expected));
     if (!length || length >= _countof(expected) || FAILED(StringCchCatW(expected, _countof(expected), L"\\Desktop")) ||
         FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dir)) ||
         lstrcmpiW(expected, dir) || PathIsUNCW(dir) || dir[1] != L':' || dir[2] != L'\\')
     {
         skip("Desktop is not the ordinary local user profile Desktop\n");
-        return;
+        return FALSE;
     }
     WCHAR rootPath[] = {dir[0], L':', L'\\', 0};
     if (GetDriveTypeW(rootPath) != DRIVE_FIXED)
     {
         skip("Desktop is not on a fixed local drive\n");
-        return;
+        return FALSE;
     }
+    return TRUE;
+}
+
+static void TestDesktopRename(void)
+{
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    WCHAR dir[MAX_PATH], oldName[80], newName[80], oldPath[MAX_PATH], newPath[MAX_PATH];
+    if (!OpenOrdinaryDesktop(view, desktop, dir))
+        return;
     GUID id;
     WCHAR guid[40];
-    hr = CoCreateGuid(&id);
+    HRESULT hr = CoCreateGuid(&id);
     if (FAILED(hr) || !StringFromGUID2(id, guid, _countof(guid)) ||
         FAILED(StringCchPrintfW(oldName, _countof(oldName), L"rename-%s-old.txt", guid)) ||
         FAILED(StringCchPrintfW(newName, _countof(newName), L"rename-%s-new.txt", guid)) ||
@@ -728,6 +736,78 @@ START_TEST(DesktopRename)
     if (SUCCEEDED(hr))
     {
         TestDesktopRename();
+        CoUninitialize();
+    }
+}
+
+static BOOL WaitDesktopFolder(IFolderView *view, IShellFolder *desktop, LPCWSTR name, BOOL visible)
+{
+    DWORD start = GetTickCount();
+    do
+    {
+        CComHeapPtr<ITEMID_CHILD> pidl;
+        BOOL valid;
+        BOOL found = FindViewItem(view, desktop, name, &pidl, &valid);
+        if (valid && found == visible)
+            return TRUE;
+        Sleep(100);
+    } while (GetTickCount() - start < 10000);
+    return FALSE;
+}
+
+static void TestDesktopFolderNotifications(void)
+{
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    WCHAR path[MAX_PATH], dir[MAX_PATH], name[80], guid[40];
+    if (!OpenOrdinaryDesktop(view, desktop, dir))
+        return;
+
+    GUID id;
+    HRESULT hr = CoCreateGuid(&id);
+    BOOL named = SUCCEEDED(hr) && StringFromGUID2(id, guid, _countof(guid)) &&
+                 SUCCEEDED(StringCchPrintfW(name, _countof(name), L"notify-%s", guid)) &&
+                 SUCCEEDED(StringCchPrintfW(path, _countof(path), L"%s\\%s", dir, name));
+    ok(named, "Could not construct a unique Desktop folder path\n");
+    if (!named)
+        return;
+
+    BOOL created = CreateDirectoryW(path, NULL);
+    ok(created, "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!created)
+        return;
+
+    HANDLE folder = CreateFileW(path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(folder != INVALID_HANDLE_VALUE, "Could not open the new empty folder: %lu\n", GetLastError());
+    if (folder == INVALID_HANDLE_VALUE)
+    {
+        ok(RemoveDirectoryW(path), "Could not remove the new empty folder: %lu\n", GetLastError());
+        return;
+    }
+
+    ok(WaitDesktopFolder(view, desktop, name, TRUE), "New folder did not appear in the live Desktop view\n");
+    FILE_DISPOSITION_INFO disposition = { TRUE };
+    BOOL removed = SetFileInformationByHandle(folder, FileDispositionInfo, &disposition, sizeof(disposition));
+    ok(removed, "Could not mark the new folder for deletion: %lu\n", GetLastError());
+    CloseHandle(folder);
+    if (removed)
+    {
+        DWORD attributes = GetFileAttributesW(path);
+        DWORD error = GetLastError();
+        ok(attributes == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+           "Deleted folder remains on disk or attribute check failed: %lu, error %lu\n", attributes, error);
+        ok(WaitDesktopFolder(view, desktop, name, FALSE), "Deleted folder remains in the live Desktop view\n");
+    }
+}
+
+START_TEST(DesktopFolderNotifications)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        TestDesktopFolderNotifications();
         CoUninitialize();
     }
 }
