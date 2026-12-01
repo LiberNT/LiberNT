@@ -99,6 +99,7 @@ KMT_TESTFUNC Test_ExCallbackExtra;
 KMT_TESTFUNC Test_ExFastMutexExtra;
 KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
+KMT_TESTFUNC Test_ExProbeForWrite;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -613,6 +614,7 @@ const KMT_TEST TestList[] =
     { "ExCallbackExtra",                    Test_ExCallbackExtra },
     { "ExFastMutexExtra",                   Test_ExFastMutexExtra },
     { "ExPoolExtra",                        Test_ExPoolExtra },
+    { "ExProbeForWrite",                    Test_ExProbeForWrite },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
