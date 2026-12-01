@@ -98,7 +98,7 @@ WhpSvmSaveState(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb)
     Reg[WhpRax].Scalar = Vmcb->Rax;
     Reg[WhpRsp].Scalar = Vmcb->Rsp;
     Reg[WhpRip].Scalar = Vmcb->Rip;
-    Reg[WhpRflags].Scalar = Vmcb->Rflags;
+    Reg[WhpRflags].Scalar = (ULONG)Vmcb->Rflags;
     Reg[WhpCr0].Scalar = Vmcb->Cr0;
     Reg[WhpCr2].Scalar = Vmcb->Cr2;
     Reg[WhpCr3].Scalar = Vmcb->Cr3;
@@ -134,7 +134,7 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
     Exit->Vp.LengthCr8 = (UCHAR)((Reg[WhpCr8].Scalar & 15) << 4);
     Exit->Vp.Cs = Reg[WhpCs].Segment;
     Exit->Vp.Rip = Vmcb->Rip;
-    Exit->Vp.Rflags = Vmcb->Rflags;
+    Exit->Vp.Rflags = (ULONG)Vmcb->Rflags;
 
     Exit->Reason = WhpExitUnsupported;
     switch (Vmcb->ExitCode)
@@ -142,7 +142,7 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
         case 0x14: /* MOV to CR4 */
             if (DecodeAssist && (Info & WHP_SVM_CR_DECODE_VALID) &&
                 !Vmcb->Cpl && Length >= 3 && Length <= 15 &&
-                !(Reg[Info & 15].Scalar & ~0x7ffULL))
+                !(Reg[Info & 15].Scalar & ~WhpGuestCr4Mask()))
             {
                 Reg[WhpCr4].Scalar = Reg[Info & 15].Scalar;
                 Reg[WhpRip].Scalar = Vmcb->NextRip;
@@ -218,6 +218,8 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
             Exit->Reason = WhpExitHalt;
             Exit->Vp.LengthCr8 |= (UCHAR)Length;
             Reg[WhpRip].Scalar = Vmcb->Rip + Length;
+            /* HLT retires before the VP resumes on a virtual interrupt. */
+            Exit->Vp.Rip = Reg[WhpRip].Scalar;
             break;
         case 0x7b: /* I/O instruction */
         {
@@ -269,6 +271,15 @@ WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
                 Reg[WhpRax].Scalar = (ULONG)Tsc;
                 Reg[WhpRdx].Scalar = (ULONG)(Tsc >> 32);
                 Reg[WhpRcx].Scalar = (ULONG)Reg[WhpTscAux].Scalar;
+                Reg[WhpRip].Scalar = Vmcb->NextRip;
+                Exit->Reason = WhpExitNone;
+            }
+            break;
+        case 0x89: /* WBINVD */
+            if (!Vmcb->Cpl && Length >= 2 && Length <= 15)
+            {
+                /* Guest memory is coherent RAM. No physical devices are assigned. */
+                KeMemoryBarrier();
                 Reg[WhpRip].Scalar = Vmcb->NextRip;
                 Exit->Reason = WhpExitNone;
             }
@@ -426,7 +437,7 @@ WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State,
     BOOLEAN DecodeAssist;
     ULONG Features;
 
-    if (State->Registers[WhpCr4].Scalar & ~0x7ffULL)
+    if (State->Registers[WhpCr4].Scalar & ~WhpGuestCr4Mask())
         return STATUS_NOT_SUPPORTED;
 
     WhpSvmLoadState(Vmcb, State);

@@ -176,6 +176,21 @@ WhpUnmap(WHP_PARTITION *Partition, const LNT_WHP_MAP *Map)
     return STATUS_NOT_FOUND;
 }
 
+ULONG64
+WhpGuestCr4Mask(VOID)
+{
+    const ULONG64 LegacyControls = 0x7ff;
+    const ULONG64 Fsgsbase = 1ULL << 16;
+    INT Cpu[4];
+
+    __cpuid(Cpu, 0);
+    if ((ULONG)Cpu[0] < 7)
+        return LegacyControls;
+    __cpuidex(Cpu, 7, 0);
+    /* Both hardware backends save and restore the guest FS/GS bases. */
+    return LegacyControls | ((Cpu[1] & 1) ? Fsgsbase : 0);
+}
+
 VOID
 WhpCpuidDefaults(ULONG Leaf, INT Cpu[4])
 {
@@ -778,7 +793,7 @@ WhpCompleteSvmRegisterExit(const WHP_PARTITION *Partition, WHP_VP *Vp,
     if (Reason == 0x14)
     {
         ULONG64 Value = State->Registers[GeneralRegister].Scalar;
-        if (Operation != 0x22 || Register != 4 || (Value & ~0x7ffULL))
+        if (Operation != 0x22 || Register != 4 || (Value & ~WhpGuestCr4Mask()))
             return;
         State->Registers[WhpCr4].Scalar = Value;
     }

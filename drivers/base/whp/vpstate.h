@@ -126,6 +126,7 @@ C_ASSERT(WhpDr0 == 0x21 && WhpDr7 == 0x26);
 VOID WhpSvmEnter(WHP_VP_STATE *State, ULONG64 GuestVmcb, ULONG64 HostVmload);
 ULONG WhpVmxLaunch(WHP_VP_STATE *State);
 
+ULONG64 WhpGuestCr4Mask(VOID);
 VOID WhpCpuidDefaults(ULONG Leaf, INT Cpu[4]);
 VOID WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length);
 BOOLEAN WhpMoveDebugRegister(WHP_VP_STATE *State, ULONG DebugRegister,

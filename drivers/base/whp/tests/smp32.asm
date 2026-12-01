@@ -64,6 +64,11 @@ ipi:
     jnz .wait
     ret
 page_on:
+    ; Exercise the CR0 transition and cache instruction used by Linux startup.
+    mov eax,cr0
+    or eax,0x50022
+    mov cr0,eax
+    wbinvd
     mov eax,cr4
     or eax,0x10
     mov cr4,eax
