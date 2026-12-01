@@ -102,6 +102,7 @@ extern void func_fdim(void);
 extern void func_mbsrtowcs_s_bounded(void);
 extern void func_system(void);
 extern void func_wcsncmp(void);
+extern void func_wcstok_s(void);
 extern void func_ilogb(void);
 extern void func_wctomb_s(void);
 extern void func_tanh_boundaries(void);
@@ -228,6 +229,7 @@ const struct test winetest_testlist[] =
     { "mbsrtowcs_s_bounded", func_mbsrtowcs_s_bounded },
     { "system", func_system },
     { "wcsncmp", func_wcsncmp },
+    { "wcstok_s", func_wcstok_s },
     { "ilogb", func_ilogb },
     { "wctomb_s", func_wctomb_s },
     { "tanh_boundaries", func_tanh_boundaries },
