@@ -68,6 +68,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(winlogon);
 #define WL_WM_DWM_EXITED (WM_USER + 0x0101)
 #define WLX_WM_REMOTE_CONSOLE (WM_USER + 0x0102)
 #define WLX_WM_REMOTE_LOCKED (WM_USER + 0x0103)
+#define WLX_WM_REMOTE_CONTENTION (WM_USER + 0x0104)
 
 typedef BOOL (WINAPI * PFWLXNEGOTIATE)  (DWORD, DWORD *);
 typedef BOOL (WINAPI * PFWLXINITIALIZE) (LPWSTR, HANDLE, PVOID, PVOID, PVOID *);
@@ -462,6 +463,10 @@ EndConsoleSession(VOID);
 
 DWORD
 HandOverConsoleSignIn(
+    _In_ PWLSESSION Session);
+
+VOID
+ResolveRemoteContention(
     _In_ PWLSESSION Session);
 
 VOID

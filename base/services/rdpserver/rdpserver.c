@@ -39,6 +39,7 @@
 #include <freerdp/channels/channels.h>
 #include <freerdp/channels/drdynvc.h>
 #include <freerdp/server/disp.h>
+#include <freerdp/session.h>
 #include <ntsecapi.h>
 #include <cfgmgr32.h>
 #include "transfer.h"
@@ -967,10 +968,23 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     free(ctx->PointerReply);
 }
 
+/* Logon notifications tell the client about the question shown in its session (MS-RDPBCGR 2.2.10.1.1.4) */
+static void SendLogonNotice(DESKTOP_CONTEXT *ctx)
+{
+    logon_info_ex info = {0};
+    if (!ctx->Agent || !ctx->rdp.peer->activated ||
+        !AgentTakeNotice(ctx->Agent, &info.ErrorNotificationType, &info.ErrorNotificationData))
+        return;
+    info.haveErrorInfo = TRUE;
+    if (!ctx->rdp.update->SaveSessionInfo(&ctx->rdp, INFO_TYPE_LOGON_EXTENDED_INF, &info))
+        Log("Cannot notify peer %s of logon event 0x%08x", ctx->rdp.peer->hostname, info.ErrorNotificationType);
+}
+
 static BOOL Disconnected(DESKTOP_CONTEXT *ctx, const char *reason)
 {
     Log("Peer %s %s", ctx->rdp.peer->hostname, reason);
-    freerdp_set_error_info(ctx->rdp.rdp, ERRINFO_RPC_INITIATED_DISCONNECT);
+    SendLogonNotice(ctx);
+    freerdp_set_error_info(ctx->rdp.rdp, ctx->Agent ? AgentDropInfo(ctx->Agent) : ERRINFO_RPC_INITIATED_DISCONNECT);
     if (!freerdp_send_error_info(ctx->rdp.rdp)) Log("Cannot tell peer %s why it is disconnected", ctx->rdp.peer->hostname);
     return TRUE;
 }
@@ -1053,6 +1067,7 @@ static DWORD WINAPI ClientThread(void *arg)
             lastStatus = Milliseconds();
             if (!CaptureAgent(ctx, capture && !ctx->Suppressed)) break;
         }
+        SendLogonNotice(ctx);
         if (Superseded(ctx) && Disconnected(ctx, "replaced by a newer connection")) break;
         if (capture && ControllerMode && ctx->Authorized && !ctx->Suppressed && !CaptureConsole(ctx)) break;
     }

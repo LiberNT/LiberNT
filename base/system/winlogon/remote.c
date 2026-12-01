@@ -14,6 +14,15 @@
 #include <libernt/wtssession.h>
 #include <remoteconsole.h>
 
+/* MS-RDPBCGR 2.2.1.11.1.1.1 and 2.2.10.1.1.4 */
+#define ERRINFO_RPC_INITIATED_DISCONNECT 0x00000001
+#define ERRINFO_LOGOFF_BY_USER           0x0000000C
+#define LOGON_MSG_DISCONNECT_REFUSED     0xFFFFFFF9
+#define LOGON_MSG_BUMP_OPTIONS           0xFFFFFFFB
+#define LOGON_MSG_SESSION_TERMINATE      0xFFFFFFFD
+#define LOGON_FAILED_OTHER               0x00000002
+#define LOGON_WARNING                    0x00000003
+
 static PWLSESSION RemoteSession;
 static DWORD RemoteSessionId;
 static BOOL RemoteConnected;
@@ -23,6 +32,11 @@ static BOOL RemoteLogonPending;
 static WCHAR RemoteLogonUser[257];
 static WCHAR RemoteLogonDomain[256];
 static WCHAR RemoteLogonPassword[256];
+static BOOL RemoteContention;
+static BOOL RemoteContentionLogon;
+static ULONG RemoteContentionConnection;
+static UCHAR RemoteContentionSid[SECURITY_MAX_SID_SIZE];
+static WCHAR RemoteContentionUser[514];
 
 static
 VOID
@@ -248,6 +262,39 @@ IsConsoleSession(VOID)
 }
 
 static
+BOOL
+AskRemoteContention(
+    _In_ PSID Sid,
+    _In_ ULONG NoticeData);
+
+static
+BOOL
+GetSessionUserSid(
+    _In_ PWLSESSION Session,
+    _Out_writes_bytes_(Size) PUCHAR Sid,
+    _In_ DWORD Size);
+
+static
+VOID
+DropRemoteClient(
+    _In_ ULONG ErrorInfo,
+    _In_ ULONG Notice,
+    _In_ ULONG NoticeData);
+
+static
+BOOL
+AccountSid(
+    _In_ PCWSTR User,
+    _In_ PCWSTR Domain,
+    _Out_writes_bytes_(SECURITY_MAX_SID_SIZE) PUCHAR Sid);
+
+static
+VOID
+UnlockForClient(
+    _In_ PWLSESSION Session,
+    _In_ BOOL bLocked);
+
+static
 DWORD
 ConnectRemote(
     _In_ PWLSESSION Session,
@@ -263,6 +310,15 @@ ConnectRemote(
         StringCchCopyW(RemoteLogonUser, ARRAYSIZE(RemoteLogonUser), Message->UserName);
         StringCchCopyW(RemoteLogonDomain, ARRAYSIZE(RemoteLogonDomain), Message->Domain);
         StringCchCopyW(RemoteLogonPassword, ARRAYSIZE(RemoteLogonPassword), Message->Password);
+        if (!RemoteContention && AccountSid(RemoteLogonUser, RemoteLogonDomain, RemoteContentionSid) &&
+            AskRemoteContention(RemoteContentionSid, LOGON_FAILED_OTHER))
+        {
+            /* The client sees the question in this session before anyone is signed in */
+            RemoteContentionLogon = TRUE;
+            RemoteContentionConnection = Message->Connection;
+            PostMessageW(Session->SASWindow, WLX_WM_REMOTE_CONTENTION, 0, 0);
+            return ERROR_SUCCESS;
+        }
         RemoteLogonPending = TRUE;
         ResetEvent(RemoteLogonDone);
         PostMessageW(Session->SASWindow, WLX_WM_SAS, WLX_SAS_TYPE_AUTHENTICATED, 0);
@@ -316,6 +372,23 @@ ConnectRemote(
 
     RemoteConnected = TRUE;
 
+    if (bLocked && !RemoteContention && GetSessionUserSid(Session, RemoteContentionSid, sizeof(RemoteContentionSid)) &&
+        AskRemoteContention(RemoteContentionSid, LOGON_WARNING))
+    {
+        /* The session stays locked until the active user lets this user in */
+        PostMessageW(Session->SASWindow, WLX_WM_REMOTE_CONTENTION, 0, 0);
+        return lRet;
+    }
+    UnlockForClient(Session, bLocked);
+    return lRet;
+}
+
+static
+VOID
+UnlockForClient(
+    _In_ PWLSESSION Session,
+    _In_ BOOL bLocked)
+{
     if (bLocked)
     {
         CloseAllDialogWindows();
@@ -328,7 +401,6 @@ ConnectRemote(
         NotifyWindows(WTS_SESSION_UNLOCK);
     }
     NotifyServices(WTS_SESSION_UNLOCK, RemoteSessionId);
-    return lRet;
 }
 
 static
@@ -363,6 +435,35 @@ DisconnectRemote(
             ERR("WL: Cannot move the desktop back to the console display: %ld\n", lRet);
     }
 
+    RemoteLeftSession = TRUE;
+    PostMessageW(Session->SASWindow, WLX_WM_REMOTE_LOCKED, 0, 0);
+    return lRet;
+}
+
+/* The console user made way for another user and keeps the session, locked and without the console */
+static
+DWORD
+LeaveConsole(
+    _In_ PWLSESSION Session)
+{
+    LONG lRet;
+
+    if (RemoteConnected || !IsConsoleSession())
+        return ERROR_INVALID_STATE;
+    NotifyWindows(WTS_CONSOLE_DISCONNECT);
+    NotifyServices(WTS_CONSOLE_DISCONNECT, RemoteSessionId);
+    if (Session->LogonState == STATE_LOGGED_ON || Session->LogonState == STATE_LOGGED_ON_SAS)
+    {
+        Session->LogonState = STATE_LOCKED;
+        SwitchDesktop(Session->WinlogonDesktop);
+        CloseAllDialogWindows();
+        CallNotificationDlls(Session, LockHandler);
+        NotifyServices(WTS_SESSION_LOCK, RemoteSessionId);
+    }
+    SetRemoteRecord(TRUE, FALSE, 0);
+    lRet = (LONG)NtUserCallTwoParam(RemoteSessionId, 0, ROS_CONSOLE_DETACH);
+    if (lRet != ERROR_SUCCESS)
+        ERR("WL: Session %lu cannot leave the console: %ld\n", RemoteSessionId, lRet);
     RemoteLeftSession = TRUE;
     PostMessageW(Session->SASWindow, WLX_WM_REMOTE_LOCKED, 0, 0);
     return lRet;
@@ -431,13 +532,24 @@ VOID
 HandleRemoteLogonDone(
     _In_ PWLSESSION Session)
 {
-    UNREFERENCED_PARAMETER(Session);
+    REMOTE_CONSOLE_MESSAGE Message = { REMOTE_CONSOLE_CONNECT };
 
     if (!RemoteLogonPending)
         return;
     RemoteLogonPending = FALSE;
     SecureZeroMemory(RemoteLogonPassword, sizeof(RemoteLogonPassword));
     SetEvent(RemoteLogonDone);
+    if (RemoteContentionLogon)
+    {
+        RemoteContentionLogon = FALSE;
+        Message.Connection = RemoteContentionConnection;
+        StringCchCopyW(Message.UserName, ARRAYSIZE(Message.UserName), RemoteLogonUser);
+        StringCchCopyW(Message.Domain, ARRAYSIZE(Message.Domain), RemoteLogonDomain);
+        if (Session->LogonState == STATE_LOGGED_ON)
+            ConnectRemote(Session, &Message);
+        else
+            DropRemoteClient(ERRINFO_LOGOFF_BY_USER, 0, 0);
+    }
 }
 
 LRESULT
@@ -453,6 +565,8 @@ HandleRemoteConsoleMessage(
             return DisconnectRemote(Session);
         case REMOTE_CONSOLE_ATTACH:
             return AttachUserSession(Session);
+        case REMOTE_CONSOLE_LEAVE:
+            return LeaveConsole(Session);
         default:
             return ERROR_INVALID_FUNCTION;
     }
@@ -655,10 +769,16 @@ CallSessionManager(
     HANDLE Pipe;
     BOOL bRet;
 
-    Pipe = CreateFileW(SESSION_MANAGER_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
-    if (Pipe == INVALID_HANDLE_VALUE)
-        return FALSE;
+    for (;;)
+    {
+        Pipe = CreateFileW(SESSION_MANAGER_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (Pipe != INVALID_HANDLE_VALUE)
+            break;
+        /* The RDP server serves one request at a time; asking another user can take its 30 seconds */
+        if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(SESSION_MANAGER_PIPE, 60000))
+            return FALSE;
+    }
     Message->Session = RemoteSessionId;
     bRet = GetNamedPipeServerProcessId(Pipe, &Server) && IsSystemService(Server) &&
            SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) &&
@@ -673,14 +793,33 @@ static
 BOOL
 GetSessionUserSid(
     _In_ PWLSESSION Session,
-    _Out_ PSESSION_MANAGER_MESSAGE Message)
+    _Out_writes_bytes_(Size) PUCHAR Sid,
+    _In_ DWORD Size)
 {
     UCHAR Buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     DWORD Length;
 
     return Session->UserToken &&
            GetTokenInformation(Session->UserToken, TokenUser, Buffer, sizeof(Buffer), &Length) &&
-           CopySid(sizeof(Message->Sid), Message->Sid, ((PTOKEN_USER)Buffer)->User.Sid);
+           CopySid(Size, Sid, ((PTOKEN_USER)Buffer)->User.Sid);
+}
+
+static
+BOOL
+AccountSid(
+    _In_ PCWSTR User,
+    _In_ PCWSTR Domain,
+    _Out_writes_bytes_(SECURITY_MAX_SID_SIZE) PUCHAR Sid)
+{
+    WCHAR Name[ARRAYSIZE(RemoteLogonDomain) + ARRAYSIZE(RemoteLogonUser) + 1], Referenced[256];
+    DWORD SidSize = SECURITY_MAX_SID_SIZE, ReferencedSize = ARRAYSIZE(Referenced);
+    SID_NAME_USE Use;
+
+    if (Domain[0] && wcscmp(Domain, L"."))
+        StringCchPrintfW(Name, ARRAYSIZE(Name), L"%s\\%s", Domain, User);
+    else
+        StringCchCopyW(Name, ARRAYSIZE(Name), User);
+    return LookupAccountNameW(NULL, Name, Sid, &SidSize, Referenced, &ReferencedSize, &Use);
 }
 
 /* The user signed in at the console; another user's connected session has to make way first */
@@ -696,7 +835,7 @@ ResolveConsoleContention(
     RemoveStatusMessage(Session);
     if (AskOnDesktop(NULL, IDS_CONSOLE_CONTENTION, IDS_CONSOLE_CONTENTION_TITLE, L"",
                      MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST, INFINITE) != IDYES ||
-        !GetSessionUserSid(Session, &Message))
+        !GetSessionUserSid(Session, Message.Sid, sizeof(Message.Sid)))
     {
         return FALSE;
     }
@@ -710,8 +849,114 @@ ResolveConsoleContention(
     if (!CallSessionManager(&Message))
         Message.Status = ERROR_BROKEN_PIPE;
     RemoveStatusMessage(Session);
-    /* FIXME: what Windows 11 shows the console user when the other user keeps the session is unknown */
+    if (Message.Status == ERROR_CANCELLED)
+        AskOnDesktop(NULL, IDS_CONTENTION_REFUSED, IDS_CONSOLE_CONTENTION_TITLE, OtherUser,
+                     MB_OK | MB_SETFOREGROUND | MB_TOPMOST, INFINITE);
     return Message.Status == ERROR_SUCCESS;
+}
+
+/* The client of this session is told about the active user it would bump, as Windows 11 does */
+static
+BOOL
+AskRemoteContention(
+    _In_ PSID Sid,
+    _In_ ULONG NoticeData)
+{
+    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_REMOTE_SIGNIN };
+
+    if (!CopySid(sizeof(Message.Sid), Message.Sid, Sid))
+        return FALSE;
+    Message.Notice = LOGON_MSG_BUMP_OPTIONS;
+    Message.NoticeData = NoticeData;
+    if (!CallSessionManager(&Message) || Message.Status != ERROR_BUSY)
+        return FALSE;
+    StringCchCopyW(RemoteContentionUser, ARRAYSIZE(RemoteContentionUser), Message.User);
+    RemoteContention = TRUE;
+    return TRUE;
+}
+
+static
+VOID
+DropRemoteClient(
+    _In_ ULONG ErrorInfo,
+    _In_ ULONG Notice,
+    _In_ ULONG NoticeData)
+{
+    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_DROP_CLIENT };
+
+    if (RemoteContentionLogon && RemoteOnlySession())
+        Message.Flags = SESSION_MANAGER_SESSION_ENDS;
+    Message.Status = ErrorInfo;
+    Message.Notice = Notice;
+    Message.NoticeData = NoticeData;
+    if (!CallSessionManager(&Message) || Message.Status != ERROR_SUCCESS)
+        ERR("WL: Cannot end the client of session %lu\n", RemoteSessionId);
+}
+
+/* The client of this session asked to bump the active user; it signs in or unlocks only if that user lets it */
+VOID
+ResolveRemoteContention(
+    _In_ PWLSESSION Session)
+{
+    SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_CONSOLE_BUMP };
+    WCHAR Format[256], Text[256 + ARRAYSIZE(RemoteContentionUser)];
+    INT Answer;
+
+    if (!RemoteContention)
+        return;
+    RemoveStatusMessage(Session);
+    Answer = AskOnDesktop(NULL, IDS_CONSOLE_CONTENTION, IDS_CONSOLE_CONTENTION_TITLE, L"",
+                          MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST, 30000);
+    if (Answer == IDYES)
+    {
+        CopySid(sizeof(Message.Sid), Message.Sid, RemoteContentionSid);
+        Message.Notice = LOGON_MSG_DISCONNECT_REFUSED;
+        Message.NoticeData = LOGON_WARNING;
+        if (Session->Gina.Initialized && Session->Gina.Version >= WLX_VERSION_1_3 &&
+            LoadStringW(hAppInstance, IDS_CONSOLE_CONTENTION_WAIT, Format, ARRAYSIZE(Format)) &&
+            SUCCEEDED(StringCchPrintfW(Text, ARRAYSIZE(Text), Format, RemoteContentionUser)))
+        {
+            Session->Gina.Functions.WlxDisplayStatusMessage(Session->Gina.Context, Session->WinlogonDesktop, 0, NULL,
+                                                            Text);
+        }
+        if (!CallSessionManager(&Message))
+            Message.Status = ERROR_BROKEN_PIPE;
+        RemoveStatusMessage(Session);
+        if (Message.Status == ERROR_SUCCESS)
+        {
+            RemoteContention = FALSE;
+            if (RemoteContentionLogon)
+            {
+                RemoteLogonPending = TRUE;
+                ResetEvent(RemoteLogonDone);
+                PostMessageW(Session->SASWindow, WLX_WM_SAS, WLX_SAS_TYPE_AUTHENTICATED, 0);
+            }
+            else
+            {
+                UnlockForClient(Session, TRUE);
+            }
+            return;
+        }
+        if (Message.Status == ERROR_CANCELLED)
+            AskOnDesktop(NULL, IDS_CONTENTION_REFUSED, IDS_CONSOLE_CONTENTION_TITLE, RemoteContentionUser,
+                         MB_OK | MB_SETFOREGROUND | MB_TOPMOST, INFINITE);
+        DropRemoteClient(ERRINFO_RPC_INITIATED_DISCONNECT, 0, 0);
+    }
+    else if (Answer == IDNO)
+    {
+        DropRemoteClient(ERRINFO_LOGOFF_BY_USER, LOGON_MSG_SESSION_TERMINATE, LOGON_WARNING);
+    }
+    else
+    {
+        DropRemoteClient(ERRINFO_LOGOFF_BY_USER, 0, 0);
+    }
+    RemoteContention = FALSE;
+    SecureZeroMemory(RemoteLogonPassword, sizeof(RemoteLogonPassword));
+    if (RemoteContentionLogon)
+    {
+        RemoteContentionLogon = FALSE;
+        EndRemoteOnlySession();
+    }
 }
 
 /* Signing in at the console as a user who has another session moves that session here, as on Windows */
@@ -721,7 +966,7 @@ HandOverConsoleSignIn(
 {
     SESSION_MANAGER_MESSAGE Message = { SESSION_MANAGER_CONSOLE_SIGNIN };
 
-    if (RemoteLogonPending || !IsConsoleSession() || !GetSessionUserSid(Session, &Message))
+    if (RemoteLogonPending || !IsConsoleSession() || !GetSessionUserSid(Session, Message.Sid, sizeof(Message.Sid)))
         return ERROR_NOT_FOUND;
     if (!CallSessionManager(&Message))
         return ERROR_NOT_FOUND;
