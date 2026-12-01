@@ -1024,8 +1024,7 @@ static DWORD WINAPI ClientThread(void *arg)
     if (!freerdp_settings_set_bool(settings, FreeRDP_RdpSecurity, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_TlsSecurity, ControllerMode) ||
         !freerdp_settings_set_bool(settings, FreeRDP_NlaSecurity, !ControllerMode) ||
-        /* TODO: HYBRID_EX, which needs the Early User Authorization Result PDU from the FreeRDP server */
-        !freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, FALSE) ||
+        !freerdp_settings_set_bool(settings, FreeRDP_ExtSecurity, !ControllerMode) ||
         !freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_NSCodec, FALSE) ||
         !freerdp_settings_set_bool(settings, FreeRDP_RefreshRect, TRUE) ||
