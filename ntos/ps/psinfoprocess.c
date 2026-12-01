@@ -944,14 +944,14 @@ NtQueryInformationProcess(
                 (SIZE_T)Process->Vm.Instance.PeakWorkingSetSize << PAGE_SHIFT;
             Counters.CountersEx.WorkingSetSize =
                 (SIZE_T)Process->Vm.Instance.WorkingSetSize << PAGE_SHIFT;
-            Counters.CountersEx.QuotaPeakPagedPoolUsage =
-                Process->ProcessQuotaPeak[1];
             Counters.CountersEx.QuotaPagedPoolUsage =
-                Process->ProcessQuotaUsage[1];
-            Counters.CountersEx.QuotaPeakNonPagedPoolUsage =
-                Process->ProcessQuotaPeak[0];
+                ReadULongPtrAcquire(&Process->ProcessQuotaUsage[1]);
+            Counters.CountersEx.QuotaPeakPagedPoolUsage =
+                max(Counters.CountersEx.QuotaPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[1]));
             Counters.CountersEx.QuotaNonPagedPoolUsage =
-                Process->ProcessQuotaUsage[0];
+                ReadULongPtrAcquire(&Process->ProcessQuotaUsage[0]);
+            Counters.CountersEx.QuotaPeakNonPagedPoolUsage =
+                max(Counters.CountersEx.QuotaNonPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[0]));
             Counters.CountersEx.PagefileUsage =
                 Process->CommitCharge << PAGE_SHIFT;
             Counters.CountersEx.PeakPagefileUsage =

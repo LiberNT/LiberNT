@@ -49,14 +49,13 @@ PspExchangeQuotaValue(
 
 static
 NTSTATUS
-PspChargeQuotaBlock(
-    _Inout_ PEPROCESS_QUOTA_BLOCK Block,
-    _In_ PS_QUOTA_TYPE QuotaType,
+PspChargeQuotaUsage(
+    _Inout_ PSIZE_T CurrentUsage,
+    _Inout_ PSIZE_T PeakUsage,
+    _In_ SIZE_T Limit,
     _In_ SIZE_T Amount)
 {
-    PEPROCESS_QUOTA_ENTRY Entry = &Block->QuotaEntry[QuotaType];
-    SIZE_T Limit = PspReadQuotaValue(&Entry->Limit);
-    SIZE_T Usage = PspReadQuotaValue(&Entry->Usage);
+    SIZE_T Usage = PspReadQuotaValue(CurrentUsage);
     SIZE_T Peak;
     SIZE_T Seen;
     SIZE_T New;
@@ -68,15 +67,15 @@ PspChargeQuotaBlock(
         /* An account that would wrap is as good as one that would overrun */
         if (New < Usage || (Limit != 0 && New > Limit))
             return STATUS_QUOTA_EXCEEDED;
-        if (PspExchangeQuotaValue(&Entry->Usage, Usage, New, &Seen))
+        if (PspExchangeQuotaValue(CurrentUsage, Usage, New, &Seen))
             break;
         Usage = Seen;
     }
 
-    Peak = PspReadQuotaValue(&Entry->Peak);
+    Peak = PspReadQuotaValue(PeakUsage);
     while (New > Peak)
     {
-        if (PspExchangeQuotaValue(&Entry->Peak, Peak, New, &Seen))
+        if (PspExchangeQuotaValue(PeakUsage, Peak, New, &Seen))
             break;
         Peak = Seen;
     }
@@ -84,14 +83,24 @@ PspChargeQuotaBlock(
 }
 
 static
-VOID
-PspReturnQuotaBlock(
+NTSTATUS
+PspChargeQuotaBlock(
     _Inout_ PEPROCESS_QUOTA_BLOCK Block,
     _In_ PS_QUOTA_TYPE QuotaType,
     _In_ SIZE_T Amount)
 {
     PEPROCESS_QUOTA_ENTRY Entry = &Block->QuotaEntry[QuotaType];
-    SIZE_T Usage = PspReadQuotaValue(&Entry->Usage);
+
+    return PspChargeQuotaUsage(&Entry->Usage, &Entry->Peak, PspReadQuotaValue(&Entry->Limit), Amount);
+}
+
+static
+SIZE_T
+PspReturnQuotaUsage(
+    _Inout_ PSIZE_T CurrentUsage,
+    _In_ SIZE_T Amount)
+{
+    SIZE_T Usage = PspReadQuotaValue(CurrentUsage);
     SIZE_T Seen;
     SIZE_T New;
 
@@ -102,10 +111,20 @@ PspReturnQuotaBlock(
          * make every later charge succeed, so the account is emptied instead.
          */
         New = (Amount > Usage) ? 0 : Usage - Amount;
-        if (PspExchangeQuotaValue(&Entry->Usage, Usage, New, &Seen))
-            return;
+        if (PspExchangeQuotaValue(CurrentUsage, Usage, New, &Seen))
+            return Usage - New;
         Usage = Seen;
     }
+}
+
+static
+VOID
+PspReturnQuotaBlock(
+    _Inout_ PEPROCESS_QUOTA_BLOCK Block,
+    _In_ PS_QUOTA_TYPE QuotaType,
+    _In_ SIZE_T Amount)
+{
+    PspReturnQuotaUsage(&Block->QuotaEntry[QuotaType].Usage, Amount);
 }
 
 /* A block's references are taken only by holders of one, so a count that reached zero stays there. */
@@ -299,15 +318,12 @@ PspChargeProcessQuotaSpecifiedPool(
     Status = PspChargeQuotaBlock(Block, (PS_QUOTA_TYPE)PoolIndex, Amount);
     if (!NT_SUCCESS(Status)) return Status;
 
-    Process->ProcessQuotaUsage[PoolIndex] += Amount;
-    if (Process->ProcessQuotaUsage[PoolIndex] >
-        Process->ProcessQuotaPeak[PoolIndex])
-    {
-        Process->ProcessQuotaPeak[PoolIndex] =
-            Process->ProcessQuotaUsage[PoolIndex];
-    }
+    Status = PspChargeQuotaUsage(&Process->ProcessQuotaUsage[PoolIndex],
+                                &Process->ProcessQuotaPeak[PoolIndex], 0, Amount);
+    if (!NT_SUCCESS(Status))
+        PspReturnQuotaBlock(Block, (PS_QUOTA_TYPE)PoolIndex, Amount);
 
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 VOID
@@ -321,10 +337,7 @@ PspReturnProcessQuotaSpecifiedPool(
 
     if (Block == NULL) return;
 
-    if (Amount > Process->ProcessQuotaUsage[PoolIndex])
-        Amount = Process->ProcessQuotaUsage[PoolIndex];
-
-    Process->ProcessQuotaUsage[PoolIndex] -= Amount;
+    Amount = PspReturnQuotaUsage(&Process->ProcessQuotaUsage[PoolIndex], Amount);
     PspReturnQuotaBlock(Block, (PS_QUOTA_TYPE)PoolIndex, Amount);
 }
 
