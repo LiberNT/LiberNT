@@ -11,6 +11,9 @@
 #include <winuser.h>
 #include <wtsapi32.h>
 #include <lm.h>
+#include <dbt.h>
+#include <initguid.h>
+#include <ntddvdeo.h>
 #include "rdpclient.h"
 
 #define ERRINFO_RPC_INITIATED_DISCONNECT 0x00000001
@@ -144,6 +147,93 @@ SignInNextToConsole(DWORD Console)
     NetUserDel(NULL, L"rdpfree");
 }
 
+/* What a top-level window of the session hears while the session moves: T time change, D display change,
+   A and R arrival and removal of a monitor interface */
+typedef struct _SESSION_WATCH
+{
+    HANDLE Thread, Ready;
+    DWORD ThreadId;
+    HWND Window;
+    volatile LONG Count;
+    char Events[64];
+} SESSION_WATCH;
+
+static SESSION_WATCH Watch;
+
+static VOID
+WatchEvent(char Event)
+{
+    LONG Index = InterlockedIncrement(&Watch.Count) - 1;
+    if (Index < (LONG)sizeof(Watch.Events) - 1)
+        Watch.Events[Index] = Event;
+}
+
+static LRESULT CALLBACK
+WatchProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
+{
+    const DEV_BROADCAST_HDR *Header = (const DEV_BROADCAST_HDR *)LParam;
+
+    if (Message == WM_TIMECHANGE)
+        WatchEvent('T');
+    else if (Message == WM_DISPLAYCHANGE)
+        WatchEvent('D');
+    else if (Message == WM_DEVICECHANGE && Header && Header->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE &&
+             (WParam == DBT_DEVICEARRIVAL || WParam == DBT_DEVICEREMOVECOMPLETE))
+        WatchEvent(WParam == DBT_DEVICEARRIVAL ? 'A' : 'R');
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static DWORD WINAPI
+WatchThread(PVOID Parameter)
+{
+    DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
+    WNDCLASSW Class = { 0 };
+    HDEVNOTIFY Notify;
+    MSG Message;
+
+    Class.lpfnWndProc = WatchProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"RdpSessionWatch";
+    RegisterClassW(&Class);
+    Watch.Window = CreateWindowExW(0, Class.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 10, 10, NULL, NULL,
+                                   Class.hInstance, NULL);
+    Filter.dbcc_classguid = GUID_DEVINTERFACE_MONITOR;
+    Notify = Watch.Window ? RegisterDeviceNotificationW(Watch.Window, &Filter, DEVICE_NOTIFY_WINDOW_HANDLE) : NULL;
+    ok(Notify != NULL, "the monitor interfaces cannot be watched: %lu\n", GetLastError());
+    SetEvent(Watch.Ready);
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    if (Notify)
+        UnregisterDeviceNotification(Notify);
+    if (Watch.Window)
+        DestroyWindow(Watch.Window);
+    return 0;
+}
+
+static VOID
+StartWatch(VOID)
+{
+    ZeroMemory(&Watch, sizeof(Watch));
+    Watch.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Watch.Thread = CreateThread(NULL, 0, WatchThread, NULL, 0, &Watch.ThreadId);
+    ok(Watch.Thread != NULL, "the watch thread did not start: %lu\n", GetLastError());
+    if (Watch.Thread)
+        WaitForSingleObject(Watch.Ready, 10000);
+    CloseHandle(Watch.Ready);
+}
+
+static const char *
+StopWatch(VOID)
+{
+    if (!Watch.Thread)
+        return "";
+    PostThreadMessageW(Watch.ThreadId, WM_QUIT, 0, 0);
+    WaitForSingleObject(Watch.Thread, 10000);
+    CloseHandle(Watch.Thread);
+    Watch.Thread = NULL;
+    return Watch.Events;
+}
+
 START_TEST(ConsoleMove)
 {
     RDP_TEST_SETUP Setup;
@@ -151,6 +241,7 @@ START_TEST(ConsoleMove)
     char Password[128], User[128];
     WCHAR Name[128], Station[64];
     DWORD Console, NewConsole, Wait;
+    const char *Events;
 
     if (!GetEnvironmentVariableA("RDPTEST_CONSOLE_PASSWORD", Password, sizeof(Password)))
     {
@@ -172,12 +263,18 @@ START_TEST(ConsoleMove)
     if (!RdpTestStart(&Setup))
         return;
 
+    StartWatch();
     RdpClientStartAs(&Client, User, Password);
     ok(RdpClientWaitConnected(&Client), "%s could not connect: 0x%08x\n", User, Client.Error);
     if (Client.Alive)
     {
         for (Wait = 0; Wait < 300 && !ConsoleMoved(Console); Wait++)
             Sleep(100);
+        Sleep(5000);
+        Events = StopWatch();
+        trace("messages while the session moved to the client: '%s'\n", Events);
+        ok(strchr(Events, 'T') && (!strchr(Events, 'D') || strchr(Events, 'T') < strchr(Events, 'D')),
+           "the session was not told that the time may have changed before its display moved: '%s'\n", Events);
         NewConsole = ActiveConsole();
         ok(NewConsole != Console && NewConsole != MAXDWORD, "the console stayed in session %lu\n", NewConsole);
         for (Wait = 0; Wait < 300 && QueryNumber(Console, WTSConnectState) != WTSActive; Wait++)
@@ -208,6 +305,7 @@ START_TEST(ConsoleMove)
     }
     else
     {
+        StopWatch();
         RdpClientStop(&Client);
     }
     RdpTestEnd(&Setup);
