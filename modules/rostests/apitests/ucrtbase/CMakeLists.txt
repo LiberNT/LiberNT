@@ -193,6 +193,7 @@ list(APPEND SOURCE
     _ismbbgraph_l.c
     wcsicmp.c
     nextafter.c
+    strerror_s.c
     atan2_quadrants.c
     strtok_s.c
     makepath_s.c
