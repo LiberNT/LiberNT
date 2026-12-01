@@ -17,6 +17,7 @@ extern void func_atan(void);
 extern void func_expm1(void);
 extern void func_ceil(void);
 extern void func_nearbyint(void);
+extern void func_iswalpha(void);
 extern void func_copysign_special(void);
 extern void func_cos(void);
 extern void func_minmax(void);
@@ -80,6 +81,7 @@ const struct test winetest_testlist[] =
     { "expm1", func_expm1 },
     { "ceil", func_ceil },
     { "nearbyint", func_nearbyint },
+    { "iswalpha", func_iswalpha },
     { "copysign_special", func_copysign_special },
     { "cos", func_cos },
     { "minmax", func_minmax },

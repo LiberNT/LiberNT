@@ -24,6 +24,7 @@ list(APPEND SOURCE
     expm1.c
     ../crt/ceil.c
     nearbyint.c
+    iswalpha.c
     copysign_special.c
     ../crt/cos.c
     minmax.c
