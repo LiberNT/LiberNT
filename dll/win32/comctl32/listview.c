@@ -5914,6 +5914,16 @@ static DWORD LISTVIEW_ApproximateViewRect(const LISTVIEW_INFO *infoPtr, INT nIte
   }
   else if (infoPtr->uView == LV_VIEW_DETAILS)
   {
+#ifdef __REACTOS__
+    INT nColumnCount = DPA_GetPtrCount(infoPtr->hdpaColumns);
+    RECT rcHeader = { 0 };
+
+    if (infoPtr->hwndHeader && !(infoPtr->dwStyle & LVS_NOCOLUMNHEADER))
+        GetWindowRect(infoPtr->hwndHeader, &rcHeader);
+
+    wWidth = nColumnCount > 0 ? LISTVIEW_GetColumnInfo(infoPtr, nColumnCount - 1)->rcHeader.right : 0;
+    wHeight = rcHeader.bottom - rcHeader.top + (nItemCount + 1) * infoPtr->nItemHeight;
+#else
     RECT rcBox;
 
     if (infoPtr->nItemCount > 0)
@@ -5930,6 +5940,7 @@ static DWORD LISTVIEW_ApproximateViewRect(const LISTVIEW_INFO *infoPtr, INT nIte
       if (wWidth == 0xffff)
           wWidth = infoPtr->rcList.right - infoPtr->rcList.left;
     }
+#endif
 
     dwViewRect = MAKELONG(wWidth, wHeight);
   }
