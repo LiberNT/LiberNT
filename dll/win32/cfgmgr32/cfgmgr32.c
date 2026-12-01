@@ -2269,15 +2269,17 @@ CONFIGRET WINAPI CM_Open_Device_Interface_Key_ExW( const WCHAR *name, REGSAM acc
 
     TRACE( "name %s, access %#lx, disposition %#lx, hkey %p, flags %#lx\n", debugstr_w(name), access, disposition, hkey, flags );
 #ifdef __REACTOS__
-    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
 #else
     if (machine) FIXME( "machine %p not implemented!\n", machine );
 #endif
 
-    if (!name) return CR_INVALID_POINTER;
-    if (init_device_interface( &iface, name )) return CR_INVALID_DATA;
     if (!hkey) return CR_INVALID_POINTER;
+    *hkey = NULL;
+    if (!name) return CR_INVALID_POINTER;
     if (flags) return CR_INVALID_FLAG;
+    if (disposition & ~1UL) return CR_INVALID_DATA;
+    if (init_device_interface( &iface, name )) return CR_INVALID_DATA;
 
     if (open_device_interface_key( &iface, KEY_ALL_ACCESS, TRUE, &iface_key )) return CR_NO_SUCH_DEVICE_INTERFACE;
     swprintf( path, ARRAY_SIZE(path), L"%s\\Device Parameters", iface.refstr );
@@ -3144,8 +3146,8 @@ static LSTATUS set_property( HKEY base, const WCHAR *prefix, const DEVPROPKEY *k
 
 static CONFIGRET check_set_property( const DEVPROPKEY *key, DEVPROPTYPE type, const BYTE *buffer, ULONG size )
 {
-    if (!key) return CR_INVALID_POINTER;
     if (size && !buffer) return CR_INVALID_POINTER;
+    if (!key) return CR_FAILURE;
     if ((type == DEVPROP_TYPE_EMPTY || type == DEVPROP_TYPE_NULL) && size) return CR_INVALID_DATA;
     if (type != DEVPROP_TYPE_EMPTY && type != DEVPROP_TYPE_NULL && !size) return CR_INVALID_DATA;
     return CR_SUCCESS;
@@ -3176,8 +3178,9 @@ CONFIGRET WINAPI CM_Set_DevNode_Property_ExW( DEVINST node, const DEVPROPKEY *ke
 
     TRACE( "node %#lx, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", node, debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
 
-    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
-    if (flags) return CR_INVALID_FLAG;
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (flags & 0x7fffffff) return CR_INVALID_FLAG;
+    if (!node) return CR_INVALID_DEVNODE;
     if ((cr = check_set_property( key, type, buffer, size ))) return cr;
     if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
     if (is_read_only_device_property( key )) return CR_ACCESS_DENIED;
@@ -3208,13 +3211,13 @@ CONFIGRET WINAPI CM_Set_Class_Property_ExW( const GUID *class, const DEVPROPKEY 
 
     TRACE( "class %s, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", debugstr_guid(class), debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
 
-    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
-    if (flags & ~CM_CLASS_PROPERTY_BITS) return CR_INVALID_FLAG;
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (flags & 0x7ffffffe) return CR_INVALID_FLAG;
     if (!class) return CR_INVALID_POINTER;
     if ((cr = check_set_property( key, type, buffer, size ))) return cr;
 
     guid_string( class, path, ARRAY_SIZE(path) );
-    if (flags == CM_CLASS_PROPERTY_INTERFACE)
+    if (flags & CM_CLASS_PROPERTY_INTERFACE)
         err = open_device_classes_key( HKEY_LOCAL_MACHINE, path, KEY_ALL_ACCESS, TRUE, &hkey );
     else
         err = open_class_key( HKEY_LOCAL_MACHINE, path, KEY_ALL_ACCESS, TRUE, &hkey );
@@ -3246,9 +3249,9 @@ CONFIGRET WINAPI CM_Set_Device_Interface_Property_ExW( const WCHAR *name, const 
 
     TRACE( "name %s, key %s, type %#lx, buffer %p, size %lu, flags %#lx, machine %p\n", debugstr_w(name), debugstr_DEVPROPKEY(key), type, buffer, size, flags, machine );
 
-    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
+    if (flags & 0x7fffffff) return CR_INVALID_FLAG;
     if (!name) return CR_INVALID_POINTER;
-    if (flags) return CR_INVALID_FLAG;
     if ((cr = check_set_property( key, type, buffer, size ))) return cr;
     if (init_device_interface( &iface, name )) return CR_NO_SUCH_DEVICE_INTERFACE;
     if (!memcmp( &DEVPKEY_DeviceInterface_Enabled, key, sizeof(*key) ) ||
@@ -3283,7 +3286,7 @@ CONFIGRET WINAPI CM_Delete_Device_Interface_Key_ExW( const WCHAR *name, ULONG fl
 
     TRACE( "name %s, flags %#lx, machine %p\n", debugstr_w(name), flags, machine );
 
-    if (!CfgmgrIsValidMachine( machine )) return CR_FAILURE;
+    if (!CfgmgrIsValidMachine( machine )) return CR_INVALID_POINTER;
     if (!name) return CR_INVALID_POINTER;
     if (flags) return CR_INVALID_FLAG;
     if (init_device_interface( &iface, name )) return CR_NO_SUCH_DEVICE_INTERFACE;
