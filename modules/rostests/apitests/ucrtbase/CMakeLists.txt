@@ -37,6 +37,7 @@ list(APPEND SOURCE
     ../crt/asin.c
     wctrans.c
     logb.c
+    strchr.c
     iswdigit.c
     acosh_boundaries.c
     btowc.c
