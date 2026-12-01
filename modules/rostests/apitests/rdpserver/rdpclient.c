@@ -124,8 +124,6 @@ RdpTestStart(PRDP_TEST_SETUP Setup)
     RegSetValueExW(Setup->Key, L"fDenyTSConnections", 0, REG_DWORD, (BYTE *)&Value, sizeof(Value));
     WSAStartup(MAKEWORD(2, 2), &Data);
     Setup->Started = TRUE;
-    /* TODO: the clients use FreeRDP's own NTLM; LiberNT's Negotiate client fails CredSSP with SEC_E_INVALID_TOKEN */
-    SetEnvironmentVariableA("WINPR_NATIVE_SSPI", "0");
     ok(WaitForListener(), "Port 3389 does not listen with Remote Desktop on\n");
     Sleep(2000);
     return TRUE;

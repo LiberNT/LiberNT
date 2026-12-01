@@ -591,9 +591,10 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
     if (!bin)
         return SEC_E_INSUFFICIENT_MEMORY;
 
-    if((phContext == NULL) && (pInput == NULL))
+    if(phContext == NULL)
     {
         TRACE("First time in ISC()\n");
+        /* TODO: send the hash of SECBUFFER_CHANNEL_BINDINGS from pInput as MsvAvChannelBindings */
 
         if(!phCredential)
         {

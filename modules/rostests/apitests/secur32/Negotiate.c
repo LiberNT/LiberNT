@@ -609,6 +609,47 @@ TestNegotiateClientToken(void)
     FreePeer(&Client);
 }
 
+/* The first call may carry channel bindings and no token */
+static void
+TestFirstCallBindings(const char *Label, PCWSTR Package)
+{
+    struct
+    {
+        SEC_CHANNEL_BINDINGS Header;
+        BYTE Data[32];
+    } Bindings;
+    SecBuffer InBuf, OutBuf;
+    SecBufferDesc InDesc, OutDesc;
+    TimeStamp Expiry;
+    PEER Client;
+
+    ZeroMemory(&Bindings, sizeof(Bindings));
+    Bindings.Header.cbApplicationDataLength = sizeof(Bindings.Data);
+    Bindings.Header.dwApplicationDataOffset = sizeof(Bindings.Header);
+    memcpy(Bindings.Data, "tls-server-end-point:0123456789a", sizeof(Bindings.Data));
+    ok(AcquireClient(Package, TEST_PASSWORD, &Client) == SEC_E_OK, "%s: client credentials\n", Label);
+    InBuf.cbBuffer = sizeof(Bindings);
+    InBuf.BufferType = SECBUFFER_CHANNEL_BINDINGS;
+    InBuf.pvBuffer = &Bindings;
+    OutBuf.cbBuffer = MAX_TOKEN;
+    OutBuf.BufferType = SECBUFFER_TOKEN;
+    OutBuf.pvBuffer = Client.Out;
+    InDesc.ulVersion = OutDesc.ulVersion = SECBUFFER_VERSION;
+    InDesc.cBuffers = OutDesc.cBuffers = 1;
+    InDesc.pBuffers = &InBuf;
+    OutDesc.pBuffers = &OutBuf;
+    Client.Status = InitializeSecurityContextW(&Client.Cred, NULL, (PWSTR)L"TERMSRV/localhost", ISC_FLAGS, 0,
+                                               SECURITY_NATIVE_DREP, &InDesc, 0, &Client.Ctxt, &OutDesc,
+                                               &Client.Attr, &Expiry);
+    ok(Client.Status == SEC_I_CONTINUE_NEEDED, "%s: first InitializeSecurityContext 0x%08lx\n", Label,
+       Client.Status);
+    if (Client.Status == SEC_I_CONTINUE_NEEDED)
+        Client.HaveCtxt = TRUE;
+    ok(OutBuf.cbBuffer >= 12 && !memcmp(Client.Out, "NTLMSSP", 8) && Client.Out[8] == 1,
+       "%s: the first token is not an NTLM NEGOTIATE message (%lu bytes)\n", Label, OutBuf.cbBuffer);
+    FreePeer(&Client);
+}
+
 static void
 TestWrongPassword(void)
 {
@@ -887,6 +928,8 @@ START_TEST(Negotiate)
     TestPlainExchange("NTLM client", L"NTLM", L"Negotiate", NULL);
     TestPlainExchange("NTLM server", L"Negotiate", L"NTLM", NULL);
     TestNegotiateClientToken();
+    TestFirstCallBindings("Negotiate with channel bindings", L"Negotiate");
+    TestFirstCallBindings("NTLM with channel bindings", L"NTLM");
     TestWrongPassword();
     TestInvalidTokens();
     TestNegTokenInit();
