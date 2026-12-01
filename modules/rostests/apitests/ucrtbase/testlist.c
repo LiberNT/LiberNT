@@ -95,6 +95,7 @@ extern void func_mbrtowc(void);
 extern void func_cosh_range(void);
 extern void func_wcrtomb(void);
 extern void func_remainder(void);
+extern void func__ismbblead_l(void);
 extern void func_wcsrtombs(void);
 extern void func_sinh_range(void);
 extern void func_mbtowc(void);
@@ -231,6 +232,7 @@ const struct test winetest_testlist[] =
     { "cosh_range", func_cosh_range },
     { "wcrtomb", func_wcrtomb },
     { "remainder", func_remainder },
+    { "_ismbblead_l", func__ismbblead_l },
     { "wcsrtombs", func_wcsrtombs },
     { "sinh_range", func_sinh_range },
     { "mbtowc", func_mbtowc },

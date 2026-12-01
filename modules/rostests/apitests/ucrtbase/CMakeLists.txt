@@ -101,6 +101,7 @@ list(APPEND SOURCE
     cosh_range.c
     wcrtomb.c
     remainder.c
+    _ismbblead_l.c
     wcsrtombs.c
     sinh_range.c
     mbtowc.c
