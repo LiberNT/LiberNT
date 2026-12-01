@@ -15,6 +15,7 @@ list(APPEND SOURCE
     wcsncat_s.c
     wcsncpy_s.c
     wcsdup.c
+    wcsrev.c
     C99Math.c
     wcsupr_s.c
     cbrt.c
