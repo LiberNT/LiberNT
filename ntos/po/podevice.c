@@ -677,8 +677,7 @@ PoRegisterForEffectivePowerModeNotifications(
     InsertTailList(&PopEpmRegistrations, &Registration->Links);
     KeReleaseGuardedMutex(&PopEpmLock);
 
-    /* FIXME: no power policy changes the mode, so every registrant sees the balanced mode once */
-    Callback(PoEffectivePowerModeBalanced, Context);
+    /* TODO: notify the registrations when the effective power mode is published */
     *RegistrationHandle = (PO_EPM_HANDLE)Registration;
     return STATUS_SUCCESS;
 }

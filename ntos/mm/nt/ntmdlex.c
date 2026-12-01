@@ -321,13 +321,12 @@ MmProtectDriverSection(
     _In_ SIZE_T Size,
     _In_ ULONG Flags)
 {
+    UNREFERENCED_PARAMETER(AddressWithinSection);
     UNREFERENCED_PARAMETER(Size);
     UNREFERENCED_PARAMETER(Flags);
 
-    if (AddressWithinSection == NULL)
-        return STATUS_INVALID_PARAMETER;
-    /* FIXME: driver image sections cannot be made read-only after initialization yet */
-    return STATUS_NOT_SUPPORTED;
+    /* TODO: protect the section once kernel data protection exists; without it Windows 11 answers this */
+    return STATUS_INVALID_DEVICE_STATE;
 }
 
 ULONGLONG

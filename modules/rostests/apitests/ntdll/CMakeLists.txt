@@ -102,6 +102,7 @@ list(APPEND SOURCE
     NtAllocateVirtualMemory.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
+    NtCopyFileChunk.c
     NtCreateFile.c
     NtCreateKey.c
     NtCreateKeyCached.c

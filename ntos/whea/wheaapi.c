@@ -494,7 +494,14 @@ WheaHwErrorReportSetSectionNameDeviceDriver(
         return STATUS_INVALID_PARAMETER_3;
     ASSERT(BufferSet->SectionFriendlyName != NULL);
     RtlZeroMemory(BufferSet->SectionFriendlyName, WHEA_GENERIC_ENTRY_TEXT_LEN);
-    RtlCopyMemory(BufferSet->SectionFriendlyName, Name, NameLength);
+    if (NameLength != 0)
+    {
+        ULONG Copy = 0;
+
+        while (Copy < NameLength - 1 && Name[Copy] != ANSI_NULL)
+            Copy++;
+        RtlCopyMemory(BufferSet->SectionFriendlyName, Name, Copy);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -661,7 +668,7 @@ BOOLEAN
 NTAPI
 WheaGetNotifyAllOfflinesPolicy(VOID)
 {
-    return FALSE;
+    return TRUE;
 }
 
 VOID

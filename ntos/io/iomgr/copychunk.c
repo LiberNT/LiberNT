@@ -57,6 +57,69 @@ IopTransferChunk(
     return Status;
 }
 
+static
+NTSTATUS
+IopDuplicateExtents(
+    _In_ HANDLE SourceHandle,
+    _In_ HANDLE DestHandle,
+    _In_opt_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG Length,
+    _In_ PLARGE_INTEGER SourceOffset,
+    _In_ PLARGE_INTEGER DestOffset,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    DUPLICATE_EXTENTS_DATA Data;
+    PFILE_OBJECT Dest;
+    PKEVENT EventObject = NULL;
+    ULONG Returned = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = ObReferenceObjectByHandle(DestHandle, FILE_WRITE_DATA, IoFileObjectType, PreviousMode,
+                                       (PVOID *)&Dest, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Event != NULL)
+    {
+        Status = ObReferenceObjectByHandle(Event, EVENT_MODIFY_STATE, ExEventObjectType, PreviousMode,
+                                           (PVOID *)&EventObject, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Dest);
+            return Status;
+        }
+        KeClearEvent(EventObject);
+    }
+
+    Data.FileHandle = SourceHandle;
+    Data.SourceFileOffset = *SourceOffset;
+    Data.TargetFileOffset = *DestOffset;
+    Data.ByteCount.QuadPart = Length;
+    Status = FsRtlKernelFsControlFile(Dest, FSCTL_DUPLICATE_EXTENTS_TO_FILE, &Data, sizeof(Data), NULL, 0, &Returned);
+
+    if (!NT_ERROR(Status))
+    {
+        _SEH2_TRY
+        {
+            IoStatusBlock->Status = Status;
+            IoStatusBlock->Information = Returned;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+        if (EventObject != NULL)
+            KeSetEvent(EventObject, IO_NO_INCREMENT, FALSE);
+    }
+    if (EventObject != NULL)
+        ObDereferenceObject(EventObject);
+    ObDereferenceObject(Dest);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 NtCopyFileChunk(
@@ -102,11 +165,15 @@ NtCopyFileChunk(
     }
     _SEH2_END;
 
-    if (Flags != 0)
+    if (Flags & ~1UL)
         return STATUS_INVALID_PARAMETER;
     if (ReadOffset.QuadPart < 0 || WriteOffset.QuadPart < 0 ||
         ReadOffset.QuadPart > MAXLONGLONG - Length || WriteOffset.QuadPart > MAXLONGLONG - Length)
         return STATUS_INVALID_PARAMETER;
+
+    if (Flags & 1)
+        return IopDuplicateExtents(SourceHandle, DestHandle, Event, IoStatusBlock, Length, &ReadOffset, &WriteOffset,
+                                   PreviousMode);
 
     Status = ObReferenceObjectByHandle(SourceHandle, FILE_READ_DATA, IoFileObjectType, PreviousMode,
                                        (PVOID *)&Source, NULL);

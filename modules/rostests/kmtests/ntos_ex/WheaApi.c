@@ -137,7 +137,7 @@ TestDeviceDriverSource(
         ok_eq_hex(WheaHwErrorReportSetSectionNameDeviceDriver(&Set1, WHEA_GENERIC_ENTRY_TEXT_LEN + 1, (PUCHAR)"x"),
                   STATUS_INVALID_PARAMETER_2);
         ok_eq_hex(WheaHwErrorReportSetSectionNameDeviceDriver(&Set1, 4, (PUCHAR)"Test"), STATUS_SUCCESS);
-        trace("section name after setting it: %.4s\n", Set1.SectionFriendlyName);
+        ok(!strncmp((PCSTR)Set1.SectionFriendlyName, "Tes", 4), "section name after setting it: %.4s\n", Set1.SectionFriendlyName);
         ok_eq_hex(WheaHwErrorReportSetSeverityDeviceDriver(Handle, (WHEA_ERROR_SEVERITY)9), STATUS_SUCCESS);
         ok_eq_hex(WheaHwErrorReportSetSeverityDeviceDriver(Handle, WheaErrSevCorrected), STATUS_SUCCESS);
         ok_eq_hex(WheaHwErrorReportSubmitDeviceDriver(Handle), STATUS_SUCCESS);
@@ -208,7 +208,7 @@ TestRegistrations(VOID)
 
     ok(!WheaIsCriticalState(), "the system is in a critical WHEA state\n");
     ok(!WheaSignalHandlerOverride(WheaErrSrcTypeGeneric, 0), "an unregistered override handled the signal\n");
-    trace("WheaGetNotifyAllOfflinesPolicy: %d\n", WheaGetNotifyAllOfflinesPolicy());
+    ok(WheaGetNotifyAllOfflinesPolicy(), "the notify-all-offlines policy is off\n");
 }
 
 static

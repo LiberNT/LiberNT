@@ -35,7 +35,7 @@ START_TEST(PoExtras)
     Status = PoRegisterForEffectivePowerModeNotifications(1, TestModeCallback, (PVOID)0x1234, &Handle, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok(Handle != NULL, "no registration handle\n");
-    trace("the callback ran %ld times on registration, context %p\n", ModeCalls, LastContext);
+    ok(ModeCalls == 0, "the callback ran %ld times on registration, context %p\n", ModeCalls, LastContext);
     trace("effective power mode %d\n", LastMode);
     if (NT_SUCCESS(Status))
     {
