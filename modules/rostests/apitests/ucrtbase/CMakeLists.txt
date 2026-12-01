@@ -126,6 +126,7 @@ list(APPEND SOURCE
     nextafter.c
     atan2_quadrants.c
     makepath_s.c
+    wcschr.c
     testlist.c
 )
 
