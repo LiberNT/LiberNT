@@ -154,6 +154,13 @@ shared_mutex* __stdcall __std_acquire_shared_mutex_for_instance(void *ptr)
     }
 
     sme = malloc(sizeof(*sme));
+#ifdef __REACTOS__
+    if (!sme)
+    {
+        LeaveCriticalSection(&shared_mutex_cs);
+        RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
+    }
+#endif
     sme->ref = 1;
     sme->ptr = ptr;
     InitializeSRWLock(&sme->mutex.srwlock);
@@ -227,6 +234,10 @@ struct tzdb_leap_second
     uint16_t reserved;
 };
 
+#ifdef __REACTOS__
+void __stdcall __std_tzdb_delete_time_zones(struct tzdb_time_zones *z);
+#endif
+
 struct tzdb_time_zones * __stdcall __std_tzdb_get_time_zones(void)
 {
     DYNAMIC_TIME_ZONE_INFORMATION tzd;
@@ -237,18 +248,39 @@ struct tzdb_time_zones * __stdcall __std_tzdb_get_time_zones(void)
     FIXME("returning Windows time zone names.\n");
 
     z = calloc(1, sizeof(*z));
+#ifdef __REACTOS__
+    if (!z)
+        return NULL;
+#endif
     while (!EnumDynamicTimeZoneInformation(z->count, &tzd))
         ++z->count;
 
     z->ver = ver;
     z->names = calloc(z->count, sizeof(*z->names));
     z->links = calloc(z->count, sizeof(*z->links));
+#ifdef __REACTOS__
+    if (!z->names || !z->links)
+    {
+        free(z->names);
+        free(z->links);
+        free(z);
+        return NULL;
+    }
+#endif
 
     for (i = 0; i < z->count; ++i)
     {
         if (EnumDynamicTimeZoneInformation(i, &tzd))
             break;
         z->names[i] = malloc(wcslen(tzd.StandardName) + 1);
+#ifdef __REACTOS__
+        if (!z->names[i])
+        {
+            z->count = i;
+            __std_tzdb_delete_time_zones(z);
+            return NULL;
+        }
+#endif
         j = 0;
         while ((z->names[i][j] = tzd.StandardName[j]))
             ++j;
@@ -282,6 +314,10 @@ struct tzdb_current_zone * __stdcall __std_tzdb_get_current_zone(void)
     FIXME("returning Windows time zone name.\n");
 
     c = calloc(1, sizeof(*c));
+#ifdef __REACTOS__
+    if (!c)
+        return NULL;
+#endif
 
     if (GetDynamicTimeZoneInformation(&tzd) == TIME_ZONE_ID_INVALID)
     {
@@ -290,6 +326,13 @@ struct tzdb_current_zone * __stdcall __std_tzdb_get_current_zone(void)
     }
 
     c->name = malloc(wcslen(tzd.StandardName) + 1);
+#ifdef __REACTOS__
+    if (!c->name)
+    {
+        free(c);
+        return NULL;
+    }
+#endif
     i = 0;
     while ((c->name[i] = tzd.StandardName[i]))
         ++i;
