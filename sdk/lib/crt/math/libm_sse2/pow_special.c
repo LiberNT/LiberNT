@@ -63,7 +63,14 @@ float _powf_special(float x, float y, float z, U32 code)
 
     case POW_X_NAN:
     case POW_Y_NAN:
-    case POW_X_NAN_Y_NAN:   
+    case POW_X_NAN_Y_NAN:
+        {
+            UT64 zm; zm.u64 = 0; zm.f32[0] = z;
+            if (!(zm.u32[0] & QNAN_MASK_32))
+                zm.u32[0] |= QNAN_MASK_32;
+            return zm.f32[0];
+        }
+
     case POW_X_NEG_Y_NOTINT:
         {
             UT64 zm; zm.u64 = 0; zm.f32[0] = z;
@@ -103,6 +110,14 @@ double _pow_special(double x, double y, double z, U32 code)
     case POW_X_NAN:
     case POW_Y_NAN:
     case POW_X_NAN_Y_NAN:
+        {
+            UT64 zm; zm.f64 = z;
+            if (zm.u64 & QNAN_MASK_64)
+                return z;
+            zm.u64 |= QNAN_MASK_64;
+            return _handle_error("pow", _FpCodePow, zm.u64, 0, AMD_F_INVALID, 0, x, y, 2);
+        }
+
     case POW_X_NEG_Y_NOTINT:
         {
             UT64 zm; zm.f64 = z;
