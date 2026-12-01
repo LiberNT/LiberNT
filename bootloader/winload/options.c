@@ -50,12 +50,31 @@ OslAppend(
 }
 
 BOOLEAN
+OslNarrow(
+    _Out_writes_z_(Chars) PSTR Buffer,
+    _In_ ULONG Chars,
+    _In_ PCWSTR Text)
+{
+    ULONG i;
+
+    for (i = 0; Text[i] != UNICODE_NULL; i++)
+    {
+        if (i >= Chars - 1 || Text[i] > 0x7F)
+            return FALSE;
+        Buffer[i] = (CHAR)Text[i];
+    }
+
+    Buffer[i] = ANSI_NULL;
+    return TRUE;
+}
+
+BOOLEAN
 OslGetParameters(
     _In_ PBM_ENTRY Entry,
     _Out_ POSL_PARAMETERS Parameters)
 {
     PBCD_OBJECT Object = &Entry->Object;
-    WCHAR Text[BM_PATH_CHARS];
+    WCHAR Text[BM_LOAD_OPTIONS_CHARS];
     ULONGLONG Integer;
     BOOLEAN Enabled;
     ULONG i;
@@ -86,6 +105,10 @@ OslGetParameters(
     {
         RtlStringCchCopyW(Parameters->HalFile, RTL_NUMBER_OF(Parameters->HalFile), L"hal.dll");
     }
+
+    if (Entry->EditedOptions)
+        return NT_SUCCESS(RtlStringCchCopyW(Parameters->LoadOptions, RTL_NUMBER_OF(Parameters->LoadOptions),
+                                            Entry->EditedOptions));
 
     for (i = 0; i < RTL_NUMBER_OF(OslBooleanOptions); i++)
     {

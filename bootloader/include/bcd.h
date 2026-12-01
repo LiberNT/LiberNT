@@ -48,7 +48,8 @@ typedef enum _BCD_ELEMENT
     BcdBootMgrObject_DefaultObject           = 0x23000003,
     BcdBootMgrInteger_Timeout                = 0x25000004,
     BcdBootMgrObjectList_ToolsDisplayOrder   = 0x24000010,
-    BcdBootMgrBoolean_DisplayBootMenu        = 0x26000020
+    BcdBootMgrBoolean_DisplayBootMenu        = 0x26000020,
+    BcdBootMgrInteger_VirtTimeout            = 0x55000004
 } BCD_ELEMENT;
 
 typedef struct _BCD_OBJECT

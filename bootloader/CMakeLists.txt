@@ -84,6 +84,7 @@ function(bootloader_efi_application _target _entry)
 endfunction()
 
 list(APPEND BOOTLIB_COMMON_SOURCE
+    arch/hypervisor.c
     lib/bcd.c
     lib/cdfs.c
     lib/disk.c
@@ -93,7 +94,9 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/gpt.c
     lib/libsupp.c
     lib/ntfs.c
-    lib/sha256.c)
+    lib/sha256.c
+    lib/smbios.c
+    winload/options.c)
 list(APPEND BOOTLIB_SOURCE ${BOOTLIB_COMMON_SOURCE})
 
 if(ARCH STREQUAL "ppc")
@@ -324,7 +327,6 @@ list(APPEND WINLOAD_COMMON_SOURCE
     winload/memory.c
     ramdisk/fatformat.c
     ramdisk/fatwrite.c
-    winload/options.c
     winload/ramdisk.c
     winload/registry.c
     winload/resume.c

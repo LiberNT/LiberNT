@@ -13,7 +13,8 @@
 #define BM_NAME_CHARS      64
 #define BM_STORE_NAME      L"BCD"
 #define BM_DEFAULT_TITLE   L"Boot Manager"
-#define BM_BOOT_TIMEOUT    3
+#define BM_BOOT_TIMEOUT    30
+#define BM_VIRT_TIMEOUT    3
 #define BM_WINDOWS_TITLE   L"Windows Boot Manager"
 #define BM_LIBERNT_TITLE   L"LiberNT"
 #define BM_LIBERNT_ENTRY   L"{354fa6e5-5e45-49af-91bf-1fd2754e470a}"
@@ -723,6 +724,10 @@ BmMenuKeyFilter(
     IN ULONG SelectedMenuItem,
     IN PVOID Context OPTIONAL)
 {
+    BM_STARTUP Startup = {0};
+    BM_ENTRY Entry;
+    WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+
     UNREFERENCED_PARAMETER(Context);
 
     if (SelectedMenuItem < BmCount)
@@ -730,6 +735,14 @@ BmMenuKeyFilter(
 
     switch (KeyPress)
     {
+        case KEY_F10:
+            if (SelectedMenuItem >= BmStoreCount)
+                return FALSE;
+            Entry = BmEntries[SelectedMenuItem];
+            if (BmEditBootOptions(TRUE, &Entry, EditedOptions))
+                BmStartEntry(&Entry, &Startup);
+            return TRUE;
+
         case KEY_F2:
             BmSettingsMenu();
             return TRUE;
@@ -751,7 +764,7 @@ BmRunGuiMenu(
     for (;;)
     {
         if (!FbGuiVtbl.DisplayMenu("Choose boot option",
-                                   NULL,
+                                   BmStoreCount ? "F10  Edit boot options for the selected OS" : NULL,
                                    BmMenuNames,
                                    BmCount + BM_EXTRA_ITEMS,
                                    Item,
@@ -800,12 +813,15 @@ BmRunTextMenu(
 {
     BM_STARTUP Startup;
     PBM_ENTRY Entry;
+    BM_ENTRY EditedEntry;
+    WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+    BOOLEAN EditRequested = FALSE;
     ULONG i;
 
     for (i = 0; i < BmCount; i++)
         BmTextNames[i] = BmEntries[i].Description;
 
-    if (Timeout >= 0 && !BmUiWaitForKey(Timeout))
+    if (Timeout >= 0 && !BmUiWaitForKey(Timeout, &EditRequested))
     {
         RtlZeroMemory(&Startup, sizeof(Startup));
         BmStartSelectedApplication(&BmEntries[BmSelected], &Startup);
@@ -820,8 +836,20 @@ BmRunTextMenu(
 
         RtlZeroMemory(&Startup, sizeof(Startup));
 
-        switch (BmUiChooseEntry(BmTitle, BmTextNames, BmCount, &BmSelected, Timeout))
+        switch (EditRequested ? BmUiActionEditOptions :
+                BmUiChooseEntry(BmTitle, BmTextNames, BmCount, &BmSelected, Timeout))
         {
+            case BmUiActionEditOptions:
+                EditRequested = FALSE;
+                EditedEntry = BmEntries[BmSelected];
+                if (!BmEditBootOptions(FALSE, &EditedEntry, EditedOptions))
+                {
+                    BmUiShutdown();
+                    continue;
+                }
+                Entry = &EditedEntry;
+                break;
+
             case BmUiActionExit:
                 BmUiShutdown();
                 return;
@@ -877,13 +905,16 @@ BmGetTimeout(VOID)
     ULONGLONG Seconds;
 
     if (!BmStore)
-        return BM_BOOT_TIMEOUT;
+        return FwIsVirtualMachine() ? BM_VIRT_TIMEOUT : BM_BOOT_TIMEOUT;
 
-    if (!BcdOpenObject(BCD_ID_BOOTMGR, &BootMgr) ||
-        !BcdGetInteger(&BootMgr, BcdBootMgrInteger_Timeout, &Seconds))
-    {
+    if (!BcdOpenObject(BCD_ID_BOOTMGR, &BootMgr))
         return -1;
-    }
+
+    if (FwIsVirtualMachine() && BcdGetInteger(&BootMgr, BcdBootMgrInteger_VirtTimeout, &Seconds))
+        return (LONG)min(Seconds, (ULONGLONG)MAXLONG);
+
+    if (!BcdGetInteger(&BootMgr, BcdBootMgrInteger_Timeout, &Seconds))
+        return -1;
 
     return (LONG)min(Seconds, (ULONGLONG)MAXLONG);
 }

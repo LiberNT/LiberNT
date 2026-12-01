@@ -7,15 +7,7 @@
 
 #include "winload.h"
 
-#define SMBIOS_ANCHOR_64            "_SM3_"
-#define SMBIOS_ANCHOR_32            "_SM_"
-#define SMBIOS_64_TABLE_SIZE_OFFSET 0x0C
-#define SMBIOS_64_TABLE_OFFSET      0x10
-#define SMBIOS_32_TABLE_SIZE_OFFSET 0x16
-#define SMBIOS_32_TABLE_OFFSET      0x18
-#define SMBIOS_HEADER_SIZE          4
 #define SMBIOS_TYPE_SYSTEM          1
-#define SMBIOS_TYPE_END             127
 #define SMBIOS_SYSTEM_MANUFACTURER  4
 #define SMBIOS_SYSTEM_PRODUCT       5
 #define SMBIOS_SYSTEM_VERSION       6
@@ -83,54 +75,17 @@ SmbiosGetSystemStrings(
     _Out_ PCSTR* Product,
     _Out_ PCSTR* Version)
 {
-    const UCHAR* Entry = FwGetSmbiosEntryPoint();
-    const UCHAR* Structure;
     const UCHAR* End;
-    const UCHAR* Next;
+    const UCHAR* Structure = FwFindSmbiosStructure(SMBIOS_TYPE_SYSTEM, &End);
 
-    if (!Entry)
+    if (!Structure || Structure[1] < SMBIOS_SYSTEM_MIN_LENGTH)
         return FALSE;
 
-    if (RtlEqualMemory(Entry, SMBIOS_ANCHOR_64, sizeof(SMBIOS_ANCHOR_64) - 1))
-    {
-        Structure = (const UCHAR*)(ULONG_PTR)LeUlonglong(Entry + SMBIOS_64_TABLE_OFFSET);
-        End = Structure + LeUlong(Entry + SMBIOS_64_TABLE_SIZE_OFFSET);
-    }
-    else if (RtlEqualMemory(Entry, SMBIOS_ANCHOR_32, sizeof(SMBIOS_ANCHOR_32) - 1))
-    {
-        Structure = (const UCHAR*)(ULONG_PTR)LeUlong(Entry + SMBIOS_32_TABLE_OFFSET);
-        End = Structure + (Entry[SMBIOS_32_TABLE_SIZE_OFFSET] | (Entry[SMBIOS_32_TABLE_SIZE_OFFSET + 1] << 8));
-    }
-    else
-    {
-        return FALSE;
-    }
-
-    while (Structure &&
-           Structure + SMBIOS_HEADER_SIZE <= End &&
-           Structure[1] >= SMBIOS_HEADER_SIZE &&
-           Structure + Structure[1] < End &&
-           Structure[0] != SMBIOS_TYPE_END)
-    {
-        if (Structure[0] == SMBIOS_TYPE_SYSTEM)
-        {
-            if (Structure[1] < SMBIOS_SYSTEM_MIN_LENGTH)
-                return FALSE;
-
-            *Manufacturer = SmbiosGetString(Structure, End, Structure[SMBIOS_SYSTEM_MANUFACTURER]);
-            *Product = SmbiosGetString(Structure, End, Structure[SMBIOS_SYSTEM_PRODUCT]);
-            *Version = (Structure[1] > SMBIOS_SYSTEM_VERSION) ?
-                       SmbiosGetString(Structure, End, Structure[SMBIOS_SYSTEM_VERSION]) : NULL;
-            return TRUE;
-        }
-
-        for (Next = Structure + Structure[1]; Next + 1 < End && (Next[0] || Next[1]); Next++)
-            ;
-
-        Structure = Next + 2;
-    }
-
-    return FALSE;
+    *Manufacturer = SmbiosGetString(Structure, End, Structure[SMBIOS_SYSTEM_MANUFACTURER]);
+    *Product = SmbiosGetString(Structure, End, Structure[SMBIOS_SYSTEM_PRODUCT]);
+    *Version = (Structure[1] > SMBIOS_SYSTEM_VERSION) ?
+               SmbiosGetString(Structure, End, Structure[SMBIOS_SYSTEM_VERSION]) : NULL;
+    return TRUE;
 }
 
 BOOLEAN

@@ -5,7 +5,8 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-set(BOOTLOADER_TIMEOUT 3 CACHE STRING "Seconds the boot menu waits before starting the default entry")
+set(BOOTLOADER_TIMEOUT 30 CACHE STRING "Seconds the boot menu waits before starting the default entry")
+set(BOOTLOADER_VIRT_TIMEOUT 3 CACHE STRING "Seconds the boot menu waits in a detected virtual machine")
 option(BOOTLOADER_DISPLAY_MENU "Show the boot menu even with a single entry" ON)
 option(BOOTLOADER_KERNEL_DEBUG "Start the boot manager, the OS loader and the kernel with debug output on serial, screen and log file, and verbose loading; debug builds always keep the serial port" ${DBG})
 set(BOOTLOADER_LOAD_OPTIONS "KDWATCHDOG=0" CACHE STRING "Extra kernel load options of the default entry")
@@ -96,6 +97,7 @@ set(BCD_HAL "${BOOTLOADER_HAL}")
 set(BCD_LOAD_OPTIONS "${BOOTLOADER_LOAD_OPTIONS}")
 set(BCD_WINPE_ELEMENT "")
 bootloader_integer(BCD_TIMEOUT ${BOOTLOADER_TIMEOUT})
+bootloader_integer(BCD_VIRT_TIMEOUT ${BOOTLOADER_VIRT_TIMEOUT})
 
 if(BOOTLOADER_DISPLAY_MENU)
     set(BCD_DISPLAY_MENU 01)

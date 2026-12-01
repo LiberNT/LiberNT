@@ -84,26 +84,6 @@ UiMessageBox(
 }
 
 static
-BOOLEAN
-OslNarrow(
-    _Out_writes_z_(Chars) PSTR Buffer,
-    _In_ ULONG Chars,
-    _In_ PCWSTR Text)
-{
-    ULONG i;
-
-    for (i = 0; Text[i] != UNICODE_NULL; i++)
-    {
-        if (i >= Chars - 1 || Text[i] > 0x7F)
-            return FALSE;
-        Buffer[i] = (CHAR)Text[i];
-    }
-
-    Buffer[i] = ANSI_NULL;
-    return TRUE;
-}
-
-static
 VOID
 OslParseStartup(
     _In_reads_(Chars) PCWSTR Text,
@@ -121,6 +101,9 @@ static
 PBM_ENTRY
 OslSelectEntry(VOID)
 {
+    static WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
+    const ULONG PrefixChars = RTL_NUMBER_OF(BM_LOAD_OPTIONS_PREFIX) - 1;
+    PCWSTR Override = NULL;
     WCHAR StorePath[OSL_PATH_CHARS] = L"";
     WCHAR Id[BCD_ID_CHARS] = L"";
     PCWSTR Options;
@@ -135,6 +118,19 @@ OslSelectEntry(VOID)
 
         for (Start = i; i < Chars && Options[i] != UNICODE_NULL && Options[i] != L' '; i++)
             ;
+
+        if (i - Start >= PrefixChars && _wcsnicmp(&Options[Start], BM_LOAD_OPTIONS_PREFIX, PrefixChars) == 0)
+        {
+            Start += PrefixChars;
+            if (!NT_SUCCESS(RtlStringCchCopyNW(EditedOptions, RTL_NUMBER_OF(EditedOptions),
+                                               Options + Start, Chars - Start)))
+            {
+                FwPrint(L"The boot options are too long.\r\n");
+                return NULL;
+            }
+            Override = EditedOptions;
+            break;
+        }
 
         if (Options[Start] == L'{')
             RtlStringCchCopyNW(Id, RTL_NUMBER_OF(Id), &Options[Start], i - Start);
@@ -165,6 +161,7 @@ OslSelectEntry(VOID)
         if (BcdOpenObject(Id, &OslEntries[0].Object) &&
             OslEntries[0].Object.Type == BCD_OBJECT_OSLOADER)
         {
+            OslEntries[0].EditedOptions = Override;
             return &OslEntries[0];
         }
 
@@ -179,6 +176,7 @@ OslSelectEntry(VOID)
         return NULL;
     }
 
+    OslEntries[Default].EditedOptions = Override;
     return &OslEntries[Default];
 }
 
