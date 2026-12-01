@@ -7,6 +7,7 @@ add_rpc_files(server embedded.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE
+    CertPrincipal.c
     EmbeddedPointers.c
     ErrorRecords.c
     InterfaceGroup.c
