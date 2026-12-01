@@ -35,6 +35,7 @@
 #include <smb2/smb2-errors.h>
 
 #include "smbc.h"
+#include "pipeline.h" /* INTEGRATION HOOK (lane F): the read-ahead window */
 
 /* NT layouts the QUERY_INFO conversions fill (the class values are the SMB2 ones) */
 typedef struct _SMBC_FILE_BASIC_INFORMATION {
@@ -868,6 +869,8 @@ SmbcEngineRead(PSMB2_UPCALL_HEADER Upcall, const SMB2_READ_PARAMS *Params,
         return Status;
     if (Params->Length > Capacity)
         return SMBC_STATUS_INVALID_PARAMETER;
+    if (SmbcReadAheadServe(Upcall, Open, Session, Params, Buffer, Capacity, Returned)) /* INTEGRATION HOOK (lane F): TRUE = served from the window */
+        return SMBC_STATUS_SUCCESS;
     EnterCriticalSection(&Session->Lock);
     RtlZeroMemory(&Request, sizeof(Request));
     Request.length = Params->Length;
@@ -1171,3 +1174,7 @@ SmbcEngineLoadConfig(VOID)
 {
     return SmbcConfigLoad(&g_Config);
 }
+
+/* Integration hook (the write path): the one line engine_write.c and engine_setinfo.c need
+ * to reach this file's static helpers (engine_core.inc holds the wrappers) */
+#include "engine_core.inc"

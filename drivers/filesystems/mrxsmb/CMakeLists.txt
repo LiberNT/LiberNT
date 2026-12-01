@@ -9,7 +9,13 @@ list(APPEND SOURCE
     driver.c
     channel.c
     ops.c
-    mrxsmb.h)
+    ops_write.c
+    ops_setinfo.c
+    ops_lock.c
+    ops_flush.c
+    ops_notify.c
+    mrxsmb.h
+    mrxsmb_write.h)
 
 add_definitions(-DRDBSS_TRACKER)
 

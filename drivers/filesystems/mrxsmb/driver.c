@@ -19,6 +19,7 @@
 
 #define MRXSMB_KERNEL
 #include "mrxsmb.h"
+#include "mrxsmb_write.h" /* Integration hook: the write path's opcodes and callbacks */
 
 #define NTC_SMB2_DEVICE_EXTENSION ((NODE_TYPE_CODE)0xFC10)
 
@@ -410,6 +411,7 @@ MrxsmbInitDispatch(VOID)
     for (i = 0; i <= LOWIO_OP_MAXIMUM; i++)
         if (MrxsmbDispatch.MRxLowIOSubmit[i] == NULL)
             MrxsmbDispatch.MRxLowIOSubmit[i] = MrxsmbUnimplemented;
+    MrxsmbInitWritePathDispatch(); /* Integration hook: the write path (the tail of this file) */
 
     /* the rest stays NULL: every caller is a guarded MINIRDR_CALL (rxcontx.h:389-395) */
 }
@@ -509,4 +511,27 @@ MrxsmbUnload(IN PDRIVER_OBJECT DriverObject)
     RtlInitUnicodeString(&ShadowName, SMB2_RDR_SHADOW_DEVICE_NAME);
     IoDeleteSymbolicLink(&ShadowName);
     RxUnload(DriverObject);
+}
+
+/*
+ * The write path's entries of the dispatch table (ops_write.c, ops_setinfo.c, ops_lock.c,
+ * ops_flush.c, ops_notify.c): WRITE and the lock and notify operations, FLUSH, the set-file
+ * callbacks. Called from MrxsmbInitDispatch after the read path's entries and the defaults
+ * (Integration hook: the call is the one line this adds there).
+ */
+VOID
+MrxsmbInitWritePathDispatch(VOID)
+{
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_WRITE] = MrxsmbWrite;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_SHAREDLOCK] = MrxsmbLock;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_EXCLUSIVELOCK] = MrxsmbLock;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_UNLOCK] = MrxsmbLock;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_UNLOCK_MULTIPLE] = MrxsmbLock;
+    MrxsmbDispatch.MRxLowIOSubmit[LOWIO_OP_NOTIFY_CHANGE_DIRECTORY] = MrxsmbNotifyChangeDirectory;
+    MrxsmbDispatch.MRxExtendForNonCache = MrxsmbExtendForNonCache;
+    MrxsmbDispatch.MRxFlush = MrxsmbFlush;
+    MrxsmbDispatch.MRxSetFileInfo = MrxsmbSetFileInfo;
+    MrxsmbDispatch.MRxSetFileInfoAtCleanup = MrxsmbSetFileInfoAtCleanup;
+    MrxsmbDispatch.MRxTruncate = MrxsmbTruncate;
+    MrxsmbDispatch.MRxZeroExtend = MrxsmbZeroExtend;
 }

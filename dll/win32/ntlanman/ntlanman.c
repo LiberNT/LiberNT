@@ -53,7 +53,7 @@ typedef struct _NP_ENUM {
     WCHAR *Cursor;                   /* the next line of Reply, NULL when the chunk is spent */
     WCHAR Reply[NP_REPLY_CHARS];
 #ifdef SMB_INTEGRATE_LANE_E
-    SMBC_SERVER_ENTRY Servers[NP_SERVER_LIMIT];
+    SMBC_SERVER_ENTRY ServerList[NP_SERVER_LIMIT]; /* INTEGRATION (lane E): the snapshot; `Servers` is the scope flag */
     ULONG ServerCount, ServerIndex;
 #endif
 } NP_ENUM, *PNP_ENUM;
@@ -137,9 +137,9 @@ NpEnumFetch(PNP_ENUM Enum)
             return WN_NO_MORE_ENTRIES;
         Enum->Local[0] = 0;
         Enum->User[0] = 0;
-        _snwprintf(Enum->Remote, SMBC_MAPPING_REMOTE_CHARS - 1, L"\\\\%s", Enum->Servers[Enum->ServerIndex].Name);
+        _snwprintf(Enum->Remote, SMBC_MAPPING_REMOTE_CHARS - 1, L"\\\\%s", Enum->ServerList[Enum->ServerIndex].Name);
         Enum->Remote[SMBC_MAPPING_REMOTE_CHARS - 1] = 0;
-        SmbcMappingCopy(Enum->Comment, NP_COMMENT_CHARS, Enum->Servers[Enum->ServerIndex].Comment);
+        SmbcMappingCopy(Enum->Comment, NP_COMMENT_CHARS, Enum->ServerList[Enum->ServerIndex].Comment);
         Enum->ServerIndex++;
         Enum->HaveCurrent = TRUE;
         return WN_SUCCESS;
@@ -436,7 +436,7 @@ NPOpenEnum(DWORD dwScope,
     Enum->Servers = Servers;
 #ifdef SMB_INTEGRATE_LANE_E
     if (Servers)
-        Enum->ServerCount = SmbcServersSnapshot(Enum->Servers, NP_SERVER_LIMIT, &Enum->ServerCount);
+        Enum->ServerCount = SmbcServersSnapshot(Enum->ServerList, NP_SERVER_LIMIT, &Enum->ServerCount);
 #endif
     *lphEnum = (HANDLE)Enum;
     return WN_SUCCESS;

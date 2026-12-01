@@ -118,6 +118,7 @@ smb2_encode_set_info_request(struct smb2_context *smb2,
         struct smb2_file_rename_info *rni;
         struct smb2_file_link_info *lni;
         struct smb2_security_descriptor *sd;
+        struct smb2_iovec *fixed;
 
         len = SMB2_SET_INFO_REQUEST_SIZE & 0xfffffffe;
         buf = calloc(len, sizeof(uint8_t));
@@ -138,6 +139,7 @@ smb2_encode_set_info_request(struct smb2_context *smb2,
         smb2_set_uint16(iov,8, SMB2_HEADER_SIZE + 32); /* buffer offset */
         smb2_set_uint32(iov,12, req->additional_information);
         memcpy(iov->buf + 16, req->file_id, SMB2_FD_SIZE);
+        fixed = iov;
 
         if (smb2->passthrough) {
                 if (req->buffer_length) {
@@ -154,8 +156,11 @@ smb2_encode_set_info_request(struct smb2_context *smb2,
                                 return -1;
                         }
                 }
-                smb2_set_uint32(iov, 4, req->buffer_length);
-                smb2_set_uint16(iov, 8, req->buffer_offset);
+                /* the buffer length and offset are fields of the fixed part, not of the data
+                 * buffer that iov now points at: writing them there left InputBufferLength 0
+                 * on the wire and overwrote the caller's bytes 4..11 */
+                smb2_set_uint32(fixed, 4, req->buffer_length);
+                smb2_set_uint16(fixed, 8, req->buffer_offset);
                 return 0;
         }
 
