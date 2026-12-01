@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Cover resuming multibyte conversion with mbsrtowcs
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
 #include <apitest.h>
 #include <string.h>
 #include <wchar.h>

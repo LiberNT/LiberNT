@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Cover wide alphabetic and alphanumeric characters
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
 #include <apitest.h>
 #include <wctype.h>
 

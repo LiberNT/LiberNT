@@ -1,3 +1,10 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Cover bounded wide string copying with wcsncpy_s
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
 #include <apitest.h>
 #include <errno.h>
 #include <string.h>
