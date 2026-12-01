@@ -1411,9 +1411,6 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
     if (!len)
         return 0;
 
-    if (!MSVCRT_CHECK_PMT(str && cmp))
-        return _NLSCMPERROR;
-
     if (locale)
         mbcinfo = locale->mbcinfo;
     else
@@ -1431,7 +1428,7 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
                 return 1;
             if (_ismbblead_l(*str, locale))
             {
-                strc = (len >= 2) ? _mbsnextc_l(str, locale) : 0;
+                strc = (len >= 2 && str[1]) ? _mbsnextc_l(str, locale) : 0;
                 clen = 2;
             }
             else
@@ -1440,11 +1437,13 @@ int CDECL _mbsnbcmp_l(const unsigned char* str, const unsigned char* cmp, size_t
                 clen = 1;
             }
             if (_ismbblead_l(*cmp, locale))
-                cmpc = (len >= 2) ? _mbsnextc_l(cmp, locale) : 0;
+                cmpc = (len >= 2 && cmp[1]) ? _mbsnextc_l(cmp, locale) : 0;
             else
                 cmpc = *cmp;
             if(strc != cmpc)
                 return strc < cmpc ? -1 : 1;
+            if (len < clen)
+                return 0;
             len -= clen;
             str += clen;
             cmp += clen;
@@ -1542,7 +1541,7 @@ int CDECL _mbsnbicmp_l(const unsigned char* str, const unsigned char* cmp, size_
                 return 1;
             if (_ismbblead_l(*str, locale))
             {
-                strc = (len >= 2) ? _mbsnextc_l(str, locale) : 0;
+                strc = (len >= 2 && str[1]) ? _mbsnextc_l(str, locale) : 0;
                 clen = 2;
             }
             else
@@ -1551,13 +1550,15 @@ int CDECL _mbsnbicmp_l(const unsigned char* str, const unsigned char* cmp, size_
                 clen = 1;
             }
             if (_ismbblead_l(*cmp, locale))
-                cmpc = (len >= 2) ? _mbsnextc_l(cmp, locale) : 0;
+                cmpc = (len >= 2 && cmp[1]) ? _mbsnextc_l(cmp, locale) : 0;
             else
                 cmpc = *cmp;
             strc = _mbctolower_l(strc, locale);
             cmpc = _mbctolower_l(cmpc, locale);
             if (strc != cmpc)
                 return strc < cmpc ? -1 : 1;
+            if (len < clen)
+                return 0;
             len -= clen;
             str += clen;
             cmp += clen;
