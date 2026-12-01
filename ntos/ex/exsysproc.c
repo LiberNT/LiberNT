@@ -209,8 +209,7 @@ ExpWriteProcessInformation(
     Info->UniqueProcessId = Process->UniqueProcessId;
     Info->InheritedFromUniqueProcessId =
         Process->InheritedFromUniqueProcessId;
-    Info->HandleCount = (Process->ObjectTable != NULL) ?
-        (ULONG)ExpGetHandleCount(Process->ObjectTable) : 0;
+    Info->HandleCount = ObGetProcessHandleCount(Process);
     Info->SessionId = PsGetProcessSessionId(Process);
     Info->BasePriority = Process->Pcb.BasePriority;
     Info->PageDirectoryBase = Process->Pcb.DirectoryTableBase;

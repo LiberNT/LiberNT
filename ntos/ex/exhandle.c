@@ -1120,7 +1120,11 @@ ExpGetHandleCount(
 
     for (Index = 0; Index < ExpFreeListCount; Index++)
     {
-        Count += ExpFreeList(HandleTable, Index)->HandleCount;
+        PHANDLE_TABLE_FREE_LIST FreeList = ExpFreeList(HandleTable, Index);
+
+        ExAcquirePushLockShared(&FreeList->FreeListLock);
+        Count += FreeList->HandleCount;
+        ExReleasePushLockShared(&FreeList->FreeListLock);
     }
 
     return Count;
