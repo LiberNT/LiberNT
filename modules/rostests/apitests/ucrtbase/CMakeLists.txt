@@ -121,6 +121,7 @@ list(APPEND SOURCE
     strrchr.c
     wcstol_status.c
     lround_boundary.c
+    _ismbbpunct_l.c
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c

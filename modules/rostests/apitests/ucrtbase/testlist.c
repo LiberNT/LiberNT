@@ -113,6 +113,7 @@ extern void func_modf(void);
 extern void func_strrchr(void);
 extern void func_wcstol_status(void);
 extern void func_lround_boundary(void);
+extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_memcmp(void);
@@ -310,6 +311,7 @@ const struct test winetest_testlist[] =
     { "strrchr", func_strrchr },
     { "wcstol_status", func_wcstol_status },
     { "lround_boundary", func_lround_boundary },
+    { "_ismbbpunct_l", func__ismbbpunct_l },
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
     { "memcmp", func_memcmp },
