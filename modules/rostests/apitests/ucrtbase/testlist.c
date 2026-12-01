@@ -8,6 +8,7 @@ extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func_iswblank(void);
 extern void func__finite(void);
+extern void func_iswxdigit(void);
 extern void func_fmod_special(void);
 extern void func_mbstowcs_s(void);
 extern void func__isnan(void);
@@ -103,6 +104,7 @@ const struct test winetest_testlist[] =
     { "cbrt", func_cbrt },
     { "iswblank", func_iswblank },
     { "_finite", func__finite },
+    { "iswxdigit", func_iswxdigit },
     { "fmod_special", func_fmod_special },
     { "mbstowcs_s", func_mbstowcs_s },
     { "_isnan", func__isnan },
