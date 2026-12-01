@@ -471,6 +471,10 @@ AddDriverToList(
     }
     *pId = UNICODE_NULL;
 
+    /* An explicitly selected class driver uses its INF model's hardware ID. */
+    if (!MatchingId && *InfIds)
+        MatchingId = InfIds;
+
     /* Read SectionName */
     SectionName = MyMalloc(LINE_LEN);
     if (!SectionName)
