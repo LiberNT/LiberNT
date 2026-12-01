@@ -22,7 +22,7 @@ IopFreeMiniPacket(
         return;
     }
 
-    IoCompletionPacketLookaside.TotalFrees++;
+    InterlockedIncrement((PLONG)&IoCompletionPacketLookaside.TotalFrees);
 
     if (ExQueryDepthSList(&IoCompletionPacketLookaside.ListHead) <
         IoCompletionPacketLookaside.Depth)
@@ -32,7 +32,7 @@ IopFreeMiniPacket(
         return;
     }
 
-    IoCompletionPacketLookaside.FreeMisses++;
+    InterlockedIncrement((PLONG)&IoCompletionPacketLookaside.FreeMisses);
     ExFreePoolWithTag(Packet, TAG_IO);
 }
 
@@ -55,13 +55,13 @@ IopAllocateMiniPacket(
         return Packet;
     }
 
-    IoCompletionPacketLookaside.TotalAllocates++;
+    InterlockedIncrement((PLONG)&IoCompletionPacketLookaside.TotalAllocates);
 
     Packet = (PIOP_MINI_COMPLETION_PACKET)
         InterlockedPopEntrySList(&IoCompletionPacketLookaside.ListHead);
     if (Packet == NULL)
     {
-        IoCompletionPacketLookaside.AllocateMisses++;
+        InterlockedIncrement((PLONG)&IoCompletionPacketLookaside.AllocateMisses);
         Packet = ExAllocatePoolWithTag(NonPagedPool,
                                        sizeof(IOP_MINI_COMPLETION_PACKET),
                                        TAG_IO);
