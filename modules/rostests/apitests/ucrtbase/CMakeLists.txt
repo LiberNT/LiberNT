@@ -63,6 +63,7 @@ list(APPEND SOURCE
     exp2_range.c
     mbrtoc16.c
     hypot.c
+    _mbsinc_l.c
     mbrlen.c
     hypotf_range.c
     c16rtomb.c
