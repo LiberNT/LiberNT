@@ -41,8 +41,7 @@ START_TEST(EventAccess)
 
     Size = sizeof(Sd);
     Status = EventAccessQuery(&TestProvider, Sd, &Size);
-    trace("query before any change: %lu, %lu bytes\n", Status, Size);
-    ok(Status == ERROR_SUCCESS || Status == ERROR_FILE_NOT_FOUND, "query before any change: %lu\n", Status);
+    ok(Status == ERROR_SUCCESS && Size == 292, "query before any change: %lu, %lu bytes\n", Status, Size);
 
     Status = EventAccessControl(&TestProvider, EventSecuritySetDACL, SidBuffer, TRACELOG_GUID_ENABLE, TRUE);
     if (Status == ERROR_ACCESS_DENIED)
