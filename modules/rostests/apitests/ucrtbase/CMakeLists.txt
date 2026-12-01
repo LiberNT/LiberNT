@@ -61,6 +61,7 @@ list(APPEND SOURCE
     mbsrtowcs.c
     rint.c
     ../crt/sin.c
+    mbrtowc.c
     cosh_range.c
     wcrtomb.c
     remainder.c
