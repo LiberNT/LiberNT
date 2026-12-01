@@ -76,6 +76,7 @@ list(APPEND SOURCE
     modf.c
     wcstol_status.c
     lround_boundary.c
+    mbrtoc32split.c
     ../crt/round.c
     scalbn.c
     remquo.c

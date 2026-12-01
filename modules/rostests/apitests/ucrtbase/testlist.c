@@ -69,6 +69,7 @@ extern void func_mkgmtime32(void);
 extern void func_modf(void);
 extern void func_wcstol_status(void);
 extern void func_lround_boundary(void);
+extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_scalbn(void);
 extern void func_scalbln(void);
@@ -180,6 +181,7 @@ const struct test winetest_testlist[] =
     { "modf", func_modf },
     { "wcstol_status", func_wcstol_status },
     { "lround_boundary", func_lround_boundary },
+    { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
     { "scalbn", func_scalbn },
     { "scalbln", func_scalbln },
