@@ -34,7 +34,7 @@ START_TEST(PanningFeedback)
     SetLastError(0xdeadbeef);
     Ret = UpdatePanningFeedback(Window, 10, 10, FALSE);
     ok(!Ret, "an update without a begin succeeded\n");
-    trace("UpdatePanningFeedback without a begin: error %lu\n", GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "UpdatePanningFeedback without a begin set error %lu\n", GetLastError());
     Ret = EndPanningFeedback(Window, FALSE);
     ok(!Ret, "an end without a begin succeeded\n");
 
