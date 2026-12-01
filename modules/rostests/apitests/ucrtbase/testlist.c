@@ -8,6 +8,7 @@ extern void func_cbrt(void);
 extern void func__finite(void);
 extern void func_fmod_special(void);
 extern void func__isnan(void);
+extern void func_iswspace(void);
 extern void func__wsystem(void);
 extern void func_acos(void);
 extern void func_asin(void);
@@ -71,6 +72,7 @@ const struct test winetest_testlist[] =
     { "_finite", func__finite },
     { "fmod_special", func_fmod_special },
     { "_isnan", func__isnan },
+    { "iswspace", func_iswspace },
     { "_wsystem", func__wsystem },
     { "acos", func_acos },
     { "asin", func_asin },

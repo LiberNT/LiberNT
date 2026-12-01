@@ -15,6 +15,7 @@ list(APPEND SOURCE
     ../crt/_finite.c
     fmod_special.c
     ../crt/_isnan.c
+    iswspace.c
     ../crt/_wsystem.c
     ../crt/acos.c
     ../crt/asin.c
