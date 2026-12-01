@@ -228,6 +228,12 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"C:\\freeldr");
 
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\archive.v1\\notes");
+    ok_hr(hr, S_OK);
+    hr = PathCchRemoveExtension(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, L"C:\\archive.v1\\notes");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szCanonPath);
     ok_hr(hr, S_OK);
     hr = PathCchRemoveFileSpec(szPathOut, _countof(szPathOut));
