@@ -87,7 +87,6 @@ UpdatePanningFeedback(HWND hwnd, LONG lTotalOverpanOffsetX, LONG lTotalOverpanOf
     if (!link)
     {
         LeaveCriticalSection(&PanningLock);
-        SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
     (*link)->OffsetX = lTotalOverpanOffsetX;
