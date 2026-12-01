@@ -518,6 +518,9 @@ HRESULT WmpEncoder_CreateInstance(REFIID iid, void **result);
 HRESULT WmpDecoder_CreateInstance(REFIID iid, void **result);
 
 #ifdef __REACTOS__
+HRESULT decoder_info_matches_pattern(IWICBitmapDecoderInfo *iface, IStream *stream,
+    BOOL from_current, BOOL *matches);
+
 /* Windows 11 takes no cache option but WICBitmapEncoderNoCache, and an encoder that refused one stays unusable */
 static inline HRESULT encoder_check_initialize(BOOL initialized, BOOL *refused, IStream *stream,
     WICBitmapEncoderCacheOption option)
