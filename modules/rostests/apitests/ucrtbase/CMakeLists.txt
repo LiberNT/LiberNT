@@ -26,6 +26,7 @@ list(APPEND SOURCE
     nearbyint.c
     copysign_special.c
     ../crt/cos.c
+    iswcntrl.c
     minmax.c
     erf_special.c
     ../crt/exp.c

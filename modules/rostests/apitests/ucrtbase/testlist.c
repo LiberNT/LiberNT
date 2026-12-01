@@ -19,6 +19,7 @@ extern void func_ceil(void);
 extern void func_nearbyint(void);
 extern void func_copysign_special(void);
 extern void func_cos(void);
+extern void func_iswcntrl(void);
 extern void func_minmax(void);
 extern void func_erf_special(void);
 extern void func_exp(void);
@@ -82,6 +83,7 @@ const struct test winetest_testlist[] =
     { "nearbyint", func_nearbyint },
     { "copysign_special", func_copysign_special },
     { "cos", func_cos },
+    { "iswcntrl", func_iswcntrl },
     { "minmax", func_minmax },
     { "erf_special", func_erf_special },
     { "exp", func_exp },
