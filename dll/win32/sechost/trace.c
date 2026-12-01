@@ -58,6 +58,7 @@ ULONG WINAPI ControlTraceW( TRACEHANDLE handle, const WCHAR *session,
 
 #endif
 
+#ifndef __REACTOS__
 /******************************************************************************
  *     EnableTraceEx2   (sechost.@)
  */
@@ -71,6 +72,7 @@ ULONG WINAPI EnableTraceEx2( TRACEHANDLE handle, const GUID *provider, ULONG con
 
     return ERROR_SUCCESS;
 }
+#endif
 
 #ifndef __REACTOS__
 /******************************************************************************
@@ -159,11 +161,46 @@ ULONG WINAPI CloseTrace( TRACEHANDLE handle )
 /******************************************************************************
  *     TraceSetInformation   (sechost.@)
  */
+#ifndef __REACTOS__
 ULONG WINAPI TraceSetInformation( TRACEHANDLE handle, TRACE_INFO_CLASS class, void *info, ULONG len )
 {
     FIXME("%s %d %p %ld: stub\n", wine_dbgstr_longlong(handle), class, info, len);
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
+#else
+ULONG WINAPI TraceSetInformation( TRACEHANDLE handle, TRACE_INFO_CLASS class, void *info, ULONG len )
+{
+    TRACE_PERIODIC_CAPTURE_STATE_INFO *state = info;
+    ETW_PERIODIC_CAPTURE_INFO *capture;
+    ULONG size, ret_size;
+    NTSTATUS status;
+
+    TRACE("%s %d %p %lu\n", wine_dbgstr_longlong(handle), class, info, len);
+
+    if (class != TracePeriodicCaptureStateListInfo)
+    {
+        FIXME("%s %d %p %ld: stub\n", wine_dbgstr_longlong(handle), class, info, len);
+        return ERROR_CALL_NOT_IMPLEMENTED;
+    }
+
+    if (!state || len < sizeof(*state) || state->ProviderCount == 0 ||
+        state->ProviderCount > ETW_PERIODIC_CAPTURE_MAXIMUM_PROVIDERS)
+        return ERROR_INVALID_PARAMETER;
+    if (len != sizeof(*state) + state->ProviderCount * sizeof(GUID))
+        return ERROR_INCORRECT_SIZE;
+
+    size = FIELD_OFFSET(ETW_PERIODIC_CAPTURE_INFO, Providers) + state->ProviderCount * sizeof(GUID);
+    capture = RtlAllocateHeap( GetProcessHeap(), 0, max( size, sizeof(*capture) ) );
+    if (!capture) return ERROR_NOT_ENOUGH_MEMORY;
+    capture->TraceHandle = handle;
+    capture->FrequencyInSeconds = state->CaptureStateFrequencyInSeconds;
+    capture->ProviderCount = state->ProviderCount;
+    memcpy( capture->Providers, state + 1, state->ProviderCount * sizeof(GUID) );
+    status = NtTraceControl( EtwSetPeriodicCaptureCode, capture, size, NULL, 0, &ret_size );
+    RtlFreeHeap( GetProcessHeap(), 0, capture );
+    return RtlNtStatusToDosError( status );
+}
+#endif
 
 #ifdef __REACTOS__
 /******************************************************************************
@@ -226,6 +263,70 @@ static void set_return_length( ULONG *ret_len, ULONG value )
     if (ret_len) *ret_len = value;
 }
 
+static const WCHAR *profile_source_name( ULONG source )
+{
+    static const WCHAR *const names[] =
+    {
+        L"Timer", L"AlignmentFixup", L"TotalIssues", L"PipelineDry", L"LoadInstructions", L"PipelineFrozen",
+        L"BranchInstructions", L"TotalNonissues", L"DcacheMisses", L"IcacheMisses", L"CacheMisses",
+        L"BranchMispredictions", L"StoreInstructions", L"FpInstructions", L"IntegerInstructions", L"Fp2Instructions",
+        L"Fp3Instructions", L"Fp4Instructions", L"SpecialInstructions", L"TotalCycles", L"IcacheIssues",
+        L"DcacheAccesses", L"MemoryBarrierCycles", L"LoadLinkedIssues",
+    };
+
+    return source < ARRAY_SIZE(names) ? names[source] : L"";
+}
+
+static ULONG profile_source_entry_size( ULONG source )
+{
+    ULONG size = FIELD_OFFSET(PROFILE_SOURCE_INFO, Description) + (wcslen( profile_source_name( source ) ) + 1) * sizeof(WCHAR);
+
+    return (size + 7) & ~7u;
+}
+
+static ULONG query_profile_sources( void *info, ULONG len, ULONG *ret_len )
+{
+    ETW_PROFILE_SOURCE_ENTRY entries[64];
+    PROFILE_SOURCE_INFO *source;
+    ULONG size = 0, count, total = 0, i, offset;
+    NTSTATUS status;
+
+    status = NtTraceControl( EtwQueryProfileSourcesCode, NULL, 0, entries, sizeof(entries), &size );
+    if (!NT_SUCCESS(status)) return RtlNtStatusToDosError( status );
+    count = size / sizeof(entries[0]);
+    for (i = 0; i < count; i++) total += profile_source_entry_size( entries[i].Source );
+
+    if (!info || !len)
+    {
+        set_return_length( ret_len, total );
+        return ERROR_BAD_LENGTH;
+    }
+    if (len < sizeof(PROFILE_SOURCE_INFO))
+    {
+        set_return_length( ret_len, 0 );
+        return ERROR_BAD_LENGTH;
+    }
+    if (len < total)
+    {
+        set_return_length( ret_len, total );
+        return ERROR_BAD_LENGTH;
+    }
+
+    for (i = 0, offset = 0; i < count; i++)
+    {
+        source = (PROFILE_SOURCE_INFO *)((BYTE *)info + offset);
+        source->NextEntryOffset = (i + 1 < count) ? profile_source_entry_size( entries[i].Source ) : 0;
+        source->Source = entries[i].Source;
+        source->MinInterval = entries[i].MinInterval;
+        source->MaxInterval = entries[i].MaxInterval;
+        source->Reserved = 0;
+        wcscpy( source->Description, profile_source_name( entries[i].Source ) );
+        offset += profile_source_entry_size( entries[i].Source );
+    }
+    set_return_length( ret_len, total );
+    return ERROR_SUCCESS;
+}
+
 /******************************************************************************
  *     TraceQueryInformation   (sechost.@)
  */
@@ -264,8 +365,7 @@ ULONG WINAPI TraceQueryInformation( TRACEHANDLE id, TRACE_INFO_CLASS class, void
 
     case TraceProfileSourceListInfo:
         if (id) return ERROR_INVALID_PARAMETER;
-        /* TODO: the HAL's profile source interval limits are not exposed to user mode */
-        return ERROR_NOT_SUPPORTED;
+        return query_profile_sources( info, len, ret_len );
 
     case TraceVersionInfo:
         if (id) return ERROR_INVALID_PARAMETER;
@@ -285,8 +385,17 @@ ULONG WINAPI TraceQueryInformation( TRACEHANDLE id, TRACE_INFO_CLASS class, void
         return ERROR_SUCCESS;
 
     case TracePeriodicCaptureStateInfo:
-        /* TODO: the kernel logger has no periodic capture state */
-        return ERROR_NOT_SUPPORTED;
+    {
+        TRACE_PERIODIC_CAPTURE_STATE_INFO *limits = info;
+
+        if (!limits || !len) return ERROR_INVALID_PARAMETER;
+        if (len < sizeof(*limits)) return ERROR_INCORRECT_SIZE;
+        limits->CaptureStateFrequencyInSeconds = ETW_PERIODIC_CAPTURE_MINIMUM_SECONDS;
+        limits->ProviderCount = ETW_PERIODIC_CAPTURE_MAXIMUM_PROVIDERS;
+        limits->Reserved = 0;
+        set_return_length( ret_len, sizeof(*limits) );
+        return ERROR_SUCCESS;
+    }
 
     case TraceMaxPmcCounterQuery:
         if (len != sizeof(ULONG) || !info) return ERROR_INVALID_PARAMETER;

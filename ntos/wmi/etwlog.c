@@ -1106,6 +1106,7 @@ EtwpStopLogger(
 
     if (!EtwpUnlinkLogger(Logger))
         return STATUS_WMI_INSTANCE_NOT_FOUND;
+    EtwpLoggerStopped(Logger->LoggerId);
 
     OldIrql = EtwpLockBuffers(Logger);
     Logger->StopRequested = TRUE;
@@ -1636,6 +1637,18 @@ NtTraceControl(
         return EtwpEnumTraceGuidList(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwGetTraceGuidInfoCode)
         return EtwpGetTraceGuidInfo(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwQueryRegistrationStateCode)
+        return EtwpQueryRegistrationState(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwQueryProfileSourcesCode)
+        return EtwpQueryProfileSources(OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwEnableGuidCode || FunctionCode == EtwSetPeriodicCaptureCode)
+    {
+        Status = EtwpCheckControlAccess(PreviousMode);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        return (FunctionCode == EtwEnableGuidCode) ? EtwpEnableGuid(InBuffer, InBufferLen, PreviousMode) :
+                                                     EtwpSetPeriodicCapture(InBuffer, InBufferLen, PreviousMode);
+    }
 
     if (FunctionCode < EtwStartLoggerCode || FunctionCode > EtwFlushLoggerCode)
     {

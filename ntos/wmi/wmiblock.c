@@ -166,6 +166,7 @@ WmiInitialize(VOID)
 
     WmipInitializeProviders();
     EtwpInitializeProviders();
+    EtwpInitializeEnable();
 
     Status = EtwpInitializeRegistrations();
     if (!NT_SUCCESS(Status)) return FALSE;

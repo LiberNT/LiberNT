@@ -405,6 +405,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/tm/tm.c
     ${REACTOS_SOURCE_DIR}/ntos/tm/tx.c
     ${REACTOS_SOURCE_DIR}/ntos/vf/vfddi.c
+    ${REACTOS_SOURCE_DIR}/ntos/wmi/etwenable.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwlog.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/etwreg.c
     ${REACTOS_SOURCE_DIR}/ntos/wmi/pcw.c

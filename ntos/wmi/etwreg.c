@@ -17,11 +17,15 @@
 
 typedef struct _ETWP_REGISTRATION
 {
+    KEVENT Event;
     LIST_ENTRY Link;
     GUID Guid;
     ULONG ProcessId;
     ULONG Flags;
+    ETW_REGISTRATION_STATE State;
 } ETWP_REGISTRATION, *PETWP_REGISTRATION;
+
+C_ASSERT(FIELD_OFFSET(ETWP_REGISTRATION, Event) == 0);
 
 static POBJECT_TYPE EtwpRegistrationObjectType;
 static EX_PUSH_LOCK EtwpRegistrationLock;
@@ -64,6 +68,67 @@ EtwpInitializeRegistrations(VOID)
     return ObCreateObjectType(&Name, &Initializer, NULL, &EtwpRegistrationObjectType);
 }
 
+static
+VOID
+EtwpApplyRegistrationState(
+    _Inout_ PETWP_REGISTRATION Registration,
+    _In_ ULONG ControlCode,
+    _In_ const ETW_REGISTRATION_STATE *Enable)
+{
+    PETW_REGISTRATION_STATE State = &Registration->State;
+
+    if (ControlCode == EVENT_CONTROL_CODE_ENABLE_PROVIDER)
+    {
+        State->Enabled = TRUE;
+        State->LoggerId = Enable->LoggerId;
+        State->Level = Enable->Level;
+        State->MatchAnyKeyword = Enable->MatchAnyKeyword;
+        State->MatchAllKeyword = Enable->MatchAllKeyword;
+        State->Sequence++;
+    }
+    else if (ControlCode == EVENT_CONTROL_CODE_DISABLE_PROVIDER)
+    {
+        if (!State->Enabled || State->LoggerId != Enable->LoggerId)
+            return;
+        State->Enabled = FALSE;
+        State->Level = 0;
+        State->MatchAnyKeyword = 0;
+        State->MatchAllKeyword = 0;
+        State->Sequence++;
+    }
+    else
+    {
+        ASSERT(ControlCode == EVENT_CONTROL_CODE_CAPTURE_STATE);
+        if (!State->Enabled || State->LoggerId != Enable->LoggerId)
+            return;
+        State->CaptureSequence++;
+    }
+    KeSetEvent(&Registration->Event, IO_NO_INCREMENT, FALSE);
+}
+
+VOID
+EtwpNotifyRegistrations(
+    _In_ LPCGUID Guid,
+    _In_ ULONG ControlCode,
+    _In_ const ETW_REGISTRATION_STATE *Enable)
+{
+    PETWP_REGISTRATION Registration;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+    for (Entry = EtwpRegistrationList.Flink; Entry != &EtwpRegistrationList; Entry = Entry->Flink)
+    {
+        Registration = CONTAINING_RECORD(Entry, ETWP_REGISTRATION, Link);
+        if (IsEqualGUID(&Registration->Guid, Guid))
+            EtwpApplyRegistrationState(Registration, ControlCode, Enable);
+    }
+    ExReleasePushLockExclusive(&EtwpRegistrationLock);
+    KeLeaveCriticalRegion();
+}
+
 NTSTATUS
 EtwpRegisterGuid(
     _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
@@ -74,6 +139,7 @@ EtwpRegisterGuid(
     _In_ KPROCESSOR_MODE PreviousMode)
 {
     ETW_REGISTER_GUID_INFO Info;
+    ETW_REGISTRATION_STATE Enable;
     PETWP_REGISTRATION Registration;
     HANDLE Handle;
     NTSTATUS Status;
@@ -113,15 +179,26 @@ EtwpRegisterGuid(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    KeInitializeEvent(&Registration->Event, SynchronizationEvent, FALSE);
     Registration->Guid = Info.Guid;
     Registration->ProcessId = HandleToUlong(PsGetCurrentProcessId());
     Registration->Flags = Info.Flags;
+    RtlZeroMemory(&Registration->State, sizeof(Registration->State));
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&EtwpRegistrationLock);
     InsertTailList(&EtwpRegistrationList, &Registration->Link);
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
+
+    if (EtwpLookupEnable(&Info.Guid, &Enable))
+    {
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+        EtwpApplyRegistrationState(Registration, EVENT_CONTROL_CODE_ENABLE_PROVIDER, &Enable);
+        ExReleasePushLockExclusive(&EtwpRegistrationLock);
+        KeLeaveCriticalRegion();
+    }
 
     Status = ObInsertObject(Registration, NULL, WMIGUID_ALL_ACCESS, 0, NULL, &Handle);
     if (!NT_SUCCESS(Status))
@@ -181,6 +258,54 @@ EtwpReturnBuffer(
     _SEH2_END;
 
     return Status;
+}
+
+NTSTATUS
+EtwpQueryRegistrationState(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _Out_writes_bytes_opt_(OutBufferLen) PVOID OutBuffer,
+    _In_ ULONG OutBufferLen,
+    _Out_opt_ PULONG ReturnSize,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    ETW_REGISTRATION_STATE State;
+    PETWP_REGISTRATION Registration;
+    ULONG64 Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!InBuffer || InBufferLen != sizeof(ULONG64) || !OutBuffer || OutBufferLen < sizeof(State))
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(InBuffer, sizeof(ULONG64), sizeof(ULONG));
+        Handle = *(PULONG64)InBuffer;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Handle > (ULONG64)(ULONG_PTR)-1)
+        return STATUS_INVALID_HANDLE;
+    Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Handle, 0, EtwpRegistrationObjectType, PreviousMode,
+                                       (PVOID *)&Registration, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&EtwpRegistrationLock);
+    State = Registration->State;
+    ExReleasePushLockShared(&EtwpRegistrationLock);
+    KeLeaveCriticalRegion();
+    ObDereferenceObject(Registration);
+
+    return EtwpReturnBuffer(&State, sizeof(State), OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
 }
 
 NTSTATUS
