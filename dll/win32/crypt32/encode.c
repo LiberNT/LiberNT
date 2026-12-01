@@ -3593,6 +3593,41 @@ static BOOL WINAPI CRYPT_AsnEncodeUnsignedInteger(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __REACTOS__
+static BOOL WINAPI CRYPT_AsnEncodeObjectIdentifier(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    LPCSTR oid;
+    DWORD bytesNeeded;
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        oid = *(const LPCSTR *)pvStructInfo;
+        ret = CRYPT_AsnEncodeOid(dwCertEncodingType, NULL, oid, 0, NULL, NULL, &bytesNeeded);
+        if (ret)
+        {
+            if (!pbEncoded)
+                *pcbEncoded = bytesNeeded;
+            else if ((ret = CRYPT_EncodeEnsureSpace(dwFlags, pEncodePara, pbEncoded, pcbEncoded, bytesNeeded)))
+            {
+                if (dwFlags & CRYPT_ENCODE_ALLOC_FLAG)
+                    pbEncoded = *(BYTE **)pbEncoded;
+                ret = CRYPT_AsnEncodeOid(dwCertEncodingType, NULL, oid, 0, NULL, pbEncoded, &bytesNeeded);
+            }
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
+
 static BOOL WINAPI CRYPT_AsnEncodeEnumerated(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
  PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
@@ -5041,6 +5076,9 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
             encodeFunc = CRYPT_AsnEncodeRsaPubKey_Bcrypt;
             break;
 #ifdef __REACTOS__
+        case LOWORD(X509_OBJECT_IDENTIFIER):
+            encodeFunc = CRYPT_AsnEncodeObjectIdentifier;
+            break;
         case LOWORD(PKCS_RSA_PRIVATE_KEY):
             encodeFunc = CRYPT_AsnEncodeRsaPrivKey;
             break;
