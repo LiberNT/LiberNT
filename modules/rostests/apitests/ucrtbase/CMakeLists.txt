@@ -85,6 +85,7 @@ list(APPEND SOURCE
     _wcsxfrm_l.c
     mkgmtime64.c
     ../crt/ldexp.c
+    _wcsnicoll_l.c
     gmtime32.c
     ldexp_status.c
     bsearch.c
