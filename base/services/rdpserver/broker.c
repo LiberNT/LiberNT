@@ -291,8 +291,7 @@ static AGENT *FindSession(const BYTE *sid, const WCHAR *user)
     DWORD i;
     for (i = 0; i < MAX_AGENTS; ++i)
         if (Agents[i] && !Agents[i]->Ending && SessionBelongsTo(Agents[i], sid)) return Agents[i];
-    if (ConsoleSession != 0 &&
-        (!SessionUserSid(ConsoleSession, consoleUser) || EqualSid(consoleUser, (PSID)sid)))
+    if (ConsoleSession != 0 && SessionUserSid(ConsoleSession, consoleUser) && EqualSid(consoleUser, (PSID)sid))
     {
         if (!Console) Console = NewAgent(ConsoleSession, TRUE);
         return Console;
