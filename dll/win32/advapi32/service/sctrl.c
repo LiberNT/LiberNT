@@ -248,17 +248,29 @@ ScConnectControlPipe(HANDLE *hPipe)
     _swprintf(NtControlPipeName, L"\\\\.\\pipe\\net\\NtControlPipe%u", dwServiceCurrent);
     TRACE("PipeName: %S\n", NtControlPipeName);
 
-    *hPipe = CreateFileW(NtControlPipeName,
-                         GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         NULL,
-                         OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL,
-                         NULL);
-    if (*hPipe == INVALID_HANDLE_VALUE)
+    /* FIXME: the pipe is found through ServiceCurrent, so a process the service manager did not start can connect
+     * to it while a service starts (the manager drops it, event 7039); Windows 11 registers the dispatcher with the
+     * manager over RPC instead and has no such pipe. */
+    for (;;)
     {
-        ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());
-        return ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        *hPipe = CreateFileW(NtControlPipeName,
+                             GENERIC_READ | GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL,
+                             OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL,
+                             NULL);
+        if (*hPipe != INVALID_HANDLE_VALUE)
+            break;
+
+        /* Busy: another process holds the pipe for a moment, until the manager sees that it is not the process it
+         * started and drops it. Wait for the pipe (the manager's connect timeout bounds the wait) and try again,
+         * rather than failing the start of the service that does own the pipe. */
+        if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(NtControlPipeName, NMPWAIT_USE_DEFAULT_WAIT))
+        {
+            ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());
+            return ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        }
     }
 
     dwState = PIPE_READMODE_MESSAGE;
