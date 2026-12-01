@@ -105,6 +105,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkDmaRing.c
     directx/DxgkVidPnTopology.c
     directx/DxgkVidPnModeSet.c
+    directx/DxgkDisplayModeList.c
     directx/DxgkFlipQueue.c
     directx/DxgkPointerShape.c
     directx/DxgkHandleTable.c

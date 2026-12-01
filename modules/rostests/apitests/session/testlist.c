@@ -16,6 +16,7 @@ extern void func_RetireEnabled(void);
 extern void func_RetireRetained(void);
 extern void func_RetireSwitchOn(void);
 extern void func_SessionDisplayChange(void);
+extern void func_SessionDisplayHotPlug(void);
 extern void func_StationAttachedParse(void);
 extern void func_StationInheritCommit(void);
 extern void func_StartSession(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "RetireRetained", func_RetireRetained },
     { "RetireSwitchOn", func_RetireSwitchOn },
     { "SessionDisplayChange", func_SessionDisplayChange },
+    { "SessionDisplayHotPlug", func_SessionDisplayHotPlug },
     { "StationAttachedParse", func_StationAttachedParse },
     { "StationInheritCommit", func_StationInheritCommit },
     { "StartSession", func_StartSession },

@@ -1741,6 +1741,84 @@ done:
     SwDeviceClose(adapter);
 }
 
+START_TEST(SessionDisplayHotPlug)
+{
+    static const WCHAR instance[] = L"SWD\\RemoteDisplayEnum\\RdpVdd_RemoteDisplay&NewSession_H";
+    STARTED_SESSION session = { MAXULONG };
+    PFN_OPEN_FROM_DEVICE_NAME openFromDeviceName;
+    PFN_CLOSE_ADAPTER closeAdapter;
+    D3DKMT_CLOSEADAPTER close;
+    D3DKMT_HANDLE remote = 0;
+    DISPLAY_REPORT report = { 0 };
+    HSWDEVICE adapter;
+    HANDLE port = NULL, step = NULL, hotPlug = NULL;
+    HMODULE gdi;
+    WCHAR name[64];
+    DWORD ownSession = 0;
+    NTSTATUS status;
+
+    gdi = LoadLibraryW(L"gdi32.dll");
+    openFromDeviceName = (PFN_OPEN_FROM_DEVICE_NAME)GetProcAddress(gdi, "D3DKMTOpenAdapterFromDeviceName");
+    pEscape = (PFN_ESCAPE)GetProcAddress(gdi, "D3DKMTEscape");
+    closeAdapter = (PFN_CLOSE_ADAPTER)GetProcAddress(gdi, "D3DKMTCloseAdapter");
+    ok(openFromDeviceName && pEscape && closeAdapter, "gdi32 has no D3DKMT open, escape or close\n");
+    if (!openFromDeviceName || !pEscape || !closeAdapter) return;
+
+    ProcessIdToSessionId(GetCurrentProcessId(), &ownSession);
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_H");
+    if (!adapter) return;
+    status = SmConnectToSm(NULL, NULL, 0, &port);
+    ok(status == STATUS_SUCCESS, "SmConnectToSm returned 0x%lx\n", status);
+    if (!NT_SUCCESS(status)) goto done;
+    if (!StartExtraSessionImage(port, ownSession, &session, L"session_display.exe")) goto stop;
+    DisplayStepEventName(name, session.Id);
+    step = CreateEventW(NULL, FALSE, FALSE, name);
+    ok(step != NULL, "could not create the display step event: %lu\n", GetLastError());
+    if (!step) goto stop;
+    if (!WaitForDisplayReport(&session, 1, &report))
+    {
+        ok(0, "the display child of session %lu did not set up (stage %lu, error %lu)\n",
+           session.Id, report.Stage, report.Error);
+        goto stop;
+    }
+    ok(report.RemoteCount == 1, "session %lu sees %lu remote displays\n", session.Id, report.RemoteCount);
+    if (report.RemoteCount != 1) goto stop;
+
+    remote = OpenRemoteAdapter(instance, openFromDeviceName);
+    ok(remote != 0, "session %lu could not open the remote adapter of session %lu\n", ownSession, session.Id);
+    if (!remote) goto stop;
+
+    _snwprintf(name, 64, L"Global\\LiberNTDxgkHotPlugBeforeModeSet%lu", session.Id);
+    hotPlug = CreateEventW(NULL, FALSE, TRUE, name);
+    ok(hotPlug != NULL, "could not create the hot-plug fault: %lu\n", GetLastError());
+    if (!hotPlug) goto stop;
+    ok_hex(ResizeRemoteDisplay(remote, 800, 600), STATUS_SUCCESS);
+    SetEvent(step);
+    if (!WaitForDisplayReport(&session, 2, &report))
+    {
+        ok(0, "no report after the resize\n");
+        goto stop;
+    }
+    ok(report.ModeWidth == 800 && report.ModeHeight == 600,
+       "session %lu is at %lux%lu after a resize that saw a hot-plug before its mode set\n",
+       session.Id, report.ModeWidth, report.ModeHeight);
+    CheckDisplayDesktop(&report, DISPLAY_INPUT, "hot-plug resize", 1, 800, 600);
+    ok(WaitForSingleObject(hotPlug, 0) == WAIT_TIMEOUT, "the resize of session %lu never reached a mode set\n", session.Id);
+
+stop:
+    if (hotPlug) CloseHandle(hotPlug);
+    if (remote)
+    {
+        close.hAdapter = remote;
+        ok_hex(closeAdapter(&close), STATUS_SUCCESS);
+    }
+    StopExtraSession(port, &session);
+    if (step) CloseHandle(step);
+    NtClose(port);
+done:
+    SwDeviceClose(adapter);
+}
+
 static HANDLE CreateSessionSignal(PCWSTR prefix, ULONG sessionId)
 {
     WCHAR name[96];

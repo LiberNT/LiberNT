@@ -13,6 +13,7 @@
 
 #include <ntddk.h>
 #include <dispmprt.h>
+#include <d3dkmthk.h>
 
 /* --- VidPN topology --------------------------------------------------- */
 
@@ -68,6 +69,22 @@ NTSTATUS DxgkVidPnCoreAddMode(_Inout_ PDXGK_VIDPN_MODESET ModeSet, _In_ const DX
 NTSTATUS DxgkVidPnCorePinMode(_Inout_ PDXGK_VIDPN_MODESET ModeSet, _In_ ULONG ModeIndex);
 NTSTATUS DxgkVidPnCoreUnpinMode(_Inout_ PDXGK_VIDPN_MODESET ModeSet);
 BOOLEAN DxgkVidPnCoreGetPinnedMode(_In_ const DXGK_VIDPN_MODESET *ModeSet, _Out_ PDXGK_VIDPN_MODE Mode);
+
+/* --- display mode lists ---------------------------------------------- */
+
+typedef struct _DXGK_DISPLAY_MODE_LIST_VIEW
+{
+    ULONG SourceId;
+    ULONG TargetId;
+    ULONG Count;
+    const UCHAR *FirstMode;
+    SIZE_T Stride;
+} DXGK_DISPLAY_MODE_LIST_VIEW, *PDXGK_DISPLAY_MODE_LIST_VIEW;
+
+BOOLEAN DxgkDisplayCoreModesEqual(_In_ const D3DKMT_DISPLAYMODE *Left, _In_ const D3DKMT_DISPLAYMODE *Right);
+/* A mode index stays valid while its list names the same modes, in the same order, for the same source and target. */
+BOOLEAN DxgkDisplayCoreModeListsEqual(_In_ const DXGK_DISPLAY_MODE_LIST_VIEW *Left,
+                                      _In_ const DXGK_DISPLAY_MODE_LIST_VIEW *Right);
 
 /* --- flip queue ------------------------------------------------------- */
 

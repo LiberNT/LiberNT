@@ -42,6 +42,7 @@
 #include "hotplug_work_core.h"
 #include "child_core.h"
 #include <ntddvdeo.h>
+#include <ndk/psfuncs.h>
 #include <libernt/dwmframe.h>
 #include <libernt/rddm/rxgkioctl.h>
 
@@ -8583,10 +8584,27 @@ DxgkpDisplayModesEqual(
     _In_ CONST D3DKMT_DISPLAYMODE *Left,
     _In_ CONST D3DKMT_DISPLAYMODE *Right)
 {
-    return Left->Width == Right->Width && Left->Height == Right->Height &&
-           Left->Format == Right->Format && Left->ScanLineOrdering == Right->ScanLineOrdering &&
-           (ULONGLONG)Left->RefreshRate.Numerator * Right->RefreshRate.Denominator ==
-               (ULONGLONG)Right->RefreshRate.Numerator * Left->RefreshRate.Denominator;
+    return DxgkDisplayCoreModesEqual(Left, Right);
+}
+
+static BOOLEAN
+DxgkpDisplayModeCachesEqual(
+    _In_ CONST DXGKP_DISPLAY_MODE_CACHE *Left,
+    _In_ CONST DXGKP_DISPLAY_MODE_CACHE *Right)
+{
+    DXGK_DISPLAY_MODE_LIST_VIEW LeftView, RightView;
+
+    LeftView.SourceId = Left->SourceId;
+    LeftView.TargetId = Left->TargetId;
+    LeftView.Count = Left->Count;
+    LeftView.FirstMode = Left->Count != 0 ? (const UCHAR *)&Left->Entries[0].Mode : NULL;
+    LeftView.Stride = sizeof(*Left->Entries);
+    RightView.SourceId = Right->SourceId;
+    RightView.TargetId = Right->TargetId;
+    RightView.Count = Right->Count;
+    RightView.FirstMode = Right->Count != 0 ? (const UCHAR *)&Right->Entries[0].Mode : NULL;
+    RightView.Stride = sizeof(*Right->Entries);
+    return DxgkDisplayCoreModeListsEqual(&LeftView, &RightView);
 }
 
 static BOOLEAN
@@ -8855,9 +8873,12 @@ PublishCache:
         Status = STATUS_RETRY;
         goto Cleanup;
     }
-    Adapter->DisplayModeGeneration = (Adapter->DisplayModeGeneration + 1) & DXGKP_DISPLAY_MODE_GENERATION_MASK;
-    if (Adapter->DisplayModeGeneration == 0)
-        Adapter->DisplayModeGeneration = 1;
+    if (Adapter->DisplayModeCache == NULL || !DxgkpDisplayModeCachesEqual(Adapter->DisplayModeCache, Cache))
+    {
+        Adapter->DisplayModeGeneration = (Adapter->DisplayModeGeneration + 1) & DXGKP_DISPLAY_MODE_GENERATION_MASK;
+        if (Adapter->DisplayModeGeneration == 0)
+            Adapter->DisplayModeGeneration = 1;
+    }
     Cache->Generation = Adapter->DisplayModeGeneration;
     DxgkpFreeDisplayModeCache(Adapter->DisplayModeCache);
     Adapter->DisplayModeCache = Cache;
@@ -9115,6 +9136,34 @@ Cleanup:
     return Status;
 }
 
+#if DBG
+static BOOLEAN
+DxgkpTestHotPlugBeforeModeSet(VOID)
+{
+    WCHAR Buffer[80];
+    UNICODE_STRING Name, Session;
+    WCHAR SessionBuffer[12];
+    OBJECT_ATTRIBUTES Attributes;
+    LARGE_INTEGER Timeout;
+    HANDLE Event;
+    NTSTATUS Status;
+
+    RtlInitEmptyUnicodeString(&Name, Buffer, sizeof(Buffer));
+    RtlInitEmptyUnicodeString(&Session, SessionBuffer, sizeof(SessionBuffer));
+    if (!NT_SUCCESS(RtlAppendUnicodeToString(&Name, L"\\BaseNamedObjects\\LiberNTDxgkHotPlugBeforeModeSet")) ||
+        !NT_SUCCESS(RtlIntegerToUnicodeString(PsGetCurrentProcessSessionId(), 10, &Session)) ||
+        !NT_SUCCESS(RtlAppendUnicodeStringToString(&Name, &Session)))
+        return FALSE;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE, &Attributes)))
+        return FALSE;
+    Timeout.QuadPart = 0;
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ZwClose(Event);
+    return Status == STATUS_SUCCESS;
+}
+#endif
+
 NTSTATUS
 DxgkVidPnSetVideoMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -9149,6 +9198,14 @@ DxgkVidPnSetVideoMode(
                      STATUS_SUCCESS : DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(Adapter);
         goto Cleanup;
     }
+#if DBG
+    if (DxgkpTestHotPlugBeforeModeSet())
+    {
+        KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
+        (VOID)DxgkHotPlugWorkCorePublishLocked(&Adapter->HotPlugGeneration);
+        KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
+    }
+#endif
     Status = DxgkpEnsureDisplayModeCacheLocked(Adapter);
     if (!NT_SUCCESS(Status))
         goto Cleanup;

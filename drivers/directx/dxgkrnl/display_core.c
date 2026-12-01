@@ -342,3 +342,35 @@ DxgkFlipCoreCompositorOccluded(
 {
     return !OwnerIsPresenter && OwnerExclusive;
 }
+
+BOOLEAN
+DxgkDisplayCoreModesEqual(
+    _In_ const D3DKMT_DISPLAYMODE *Left,
+    _In_ const D3DKMT_DISPLAYMODE *Right)
+{
+    return Left->Width == Right->Width && Left->Height == Right->Height &&
+           Left->Format == Right->Format && Left->ScanLineOrdering == Right->ScanLineOrdering &&
+           (ULONGLONG)Left->RefreshRate.Numerator * Right->RefreshRate.Denominator ==
+               (ULONGLONG)Right->RefreshRate.Numerator * Left->RefreshRate.Denominator;
+}
+
+BOOLEAN
+DxgkDisplayCoreModeListsEqual(
+    _In_ const DXGK_DISPLAY_MODE_LIST_VIEW *Left,
+    _In_ const DXGK_DISPLAY_MODE_LIST_VIEW *Right)
+{
+    ULONG Index;
+
+    ASSERT(Left->Count == 0 || (Left->FirstMode != NULL && Left->Stride >= sizeof(D3DKMT_DISPLAYMODE)));
+    ASSERT(Right->Count == 0 || (Right->FirstMode != NULL && Right->Stride >= sizeof(D3DKMT_DISPLAYMODE)));
+
+    if (Left->SourceId != Right->SourceId || Left->TargetId != Right->TargetId || Left->Count != Right->Count)
+        return FALSE;
+    for (Index = 0; Index < Left->Count; ++Index)
+    {
+        if (!DxgkDisplayCoreModesEqual((const D3DKMT_DISPLAYMODE *)(Left->FirstMode + Index * Left->Stride),
+                                       (const D3DKMT_DISPLAYMODE *)(Right->FirstMode + Index * Right->Stride)))
+            return FALSE;
+    }
+    return TRUE;
+}

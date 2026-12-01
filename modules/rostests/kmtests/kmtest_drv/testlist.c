@@ -13,6 +13,7 @@ KMT_TESTFUNC Test_DxgkHotPlugWork;
 KMT_TESTFUNC Test_DxgkChildConnectionRecord;
 KMT_TESTFUNC Test_DxgkChildDescriptor;
 KMT_TESTFUNC Test_DxgkDisplayDetectControl;
+KMT_TESTFUNC Test_DxgkDisplayModeList;
 KMT_TESTFUNC Test_DxgkPostDisplayHandoff;
 KMT_TESTFUNC Test_DxgkStopScreen;
 KMT_TESTFUNC Test_WdSessionManager;
@@ -570,6 +571,7 @@ const KMT_TEST TestList[] =
     { "DxgkChildConnectionRecord",         Test_DxgkChildConnectionRecord },
     { "DxgkChildDescriptor",               Test_DxgkChildDescriptor },
     { "DxgkDisplayDetectControl",          Test_DxgkDisplayDetectControl },
+    { "DxgkDisplayModeList",               Test_DxgkDisplayModeList },
     { "DxgkPostDisplayHandoff",            Test_DxgkPostDisplayHandoff },
     { "DxgkStopScreen",                    Test_DxgkStopScreen },
     { "WdSessionManager",                   Test_WdSessionManager },
