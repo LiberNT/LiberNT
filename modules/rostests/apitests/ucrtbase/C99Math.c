@@ -264,6 +264,67 @@ static void CheckLegacyCabs(HMODULE Module)
     }
 }
 
+static float FloatFromBits(unsigned int Bits)
+{
+    union
+    {
+        unsigned int Bits;
+        float Value;
+    } Convert;
+
+    Convert.Bits = Bits;
+    return Convert.Value;
+}
+
+static unsigned int FloatBits(float Value)
+{
+    union
+    {
+        unsigned int Bits;
+        float Value;
+    } Convert;
+
+    Convert.Value = Value;
+    return Convert.Bits;
+}
+
+static void CheckFloatExpSpecials(HMODULE Module)
+{
+    PUNARY_FLOAT Exp = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "expf");
+    PUNARY_FLOAT Exp2 = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "exp2f");
+    float Input;
+    float Result;
+
+    if (Exp)
+    {
+        Input = FloatFromBits(0xff800000u);
+        errno = -1;
+        Result = Exp(Input);
+        ok(Result == 0.0f, "expf(-inf) returned %.9g instead of zero\n", Result);
+        ok(!_fdsign(Result), "expf(-inf) returned negative zero\n");
+        ok_long(errno, -1);
+    }
+
+    if (Exp2)
+    {
+        Input = FloatFromBits(0x7fc00000u);
+        _clearfp();
+        errno = -1;
+        Result = Exp2(Input);
+        ok_hex(FloatBits(Result), 0x7fc00000u);
+        ok_long(errno, -1);
+        ok_long(_statusfp(), 0);
+
+        Input = FloatFromBits(0x7f800001u);
+        _clearfp();
+        errno = -1;
+        Result = Exp2(Input);
+        ok_hex(FloatBits(Result), 0x7fc00001u);
+        ok_long(errno, -1);
+        ok((_statusfp() & _SW_INVALID) != 0, "exp2f(sNaN) did not raise invalid\n");
+    }
+}
+
 START_TEST(C99Math)
 {
     static const char *const AcoshNames[] = {"acosh", "acoshl"};
@@ -313,4 +374,5 @@ START_TEST(C99Math)
     CheckDomainErrors(Module);
     CheckExpm1Matherr(Module);
     CheckLegacyCabs(Module);
+    CheckFloatExpSpecials(Module);
 }

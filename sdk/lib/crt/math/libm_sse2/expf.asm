@@ -105,6 +105,8 @@ fname PROC FRAME
     ; Do this to avoid possible exceptions from a NaN argument.
     movd        edx, xmm0
     mov         ecx, edx
+    cmp         edx, DWORD PTR __real_ninf
+    je          Lexpf_process_zero
     btr         edx,31
     cmp         edx, DWORD PTR __real_inf
     jge         Lexpf_x_is_inf_or_nan
@@ -195,9 +197,6 @@ Lexpf_x_is_inf_or_nan:
 
     cmp         edx, DWORD PTR __real_inf
     je          Lexpf_finish
-
-    cmp         edx, DWORD PTR __real_ninf
-    je          Lexpf_process_zero
 
     or          ecx, DWORD PTR __real_qnanbit
     movd        xmm1, ecx

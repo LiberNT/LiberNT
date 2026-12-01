@@ -12,6 +12,9 @@ exp2f(
     static const volatile float TWO = 2.0f;
     static const volatile float FLOAT_MAX = 3.4028234663852886e+38f;
 
+    if (_isnan(x))
+        return x + x;
+
     if (isfinite(x))
     {
         if (x >= 128.0f)
