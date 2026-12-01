@@ -98,6 +98,7 @@ list(APPEND PCH_SKIP_SOURCE
     FontLinkCjk.c
     ScriptGetFontTags.c
     ScriptGetLogicalWidths.c
+    ScriptIsComplex.c
     ScriptShapeCache.c
     testlist.c)
 
