@@ -22,6 +22,7 @@ list(APPEND SOURCE
     cbrt.c
     iswblank.c
     ../crt/_finite.c
+    _mbstowcs_l.c
     iswxdigit.c
     fmod_special.c
     _wctomb_l.c
