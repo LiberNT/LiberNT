@@ -105,6 +105,7 @@ list(APPEND SOURCE
     ilogb.c
     wctomb_s.c
     tanh_boundaries.c
+    wcsftime.c
     ../crt/tan.c
     round_mode.c
     trunc.c
