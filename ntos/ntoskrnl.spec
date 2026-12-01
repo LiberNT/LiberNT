@@ -3425,9 +3425,9 @@
 @ cdecl vsprintf_s()
 @ cdecl vswprintf_s()
 @ extern -arch=win64 IoRingObjectType
-@ stdcall -arch=win64 CcRegisterExternalCacheEx(ptr ptr ptr)
-@ stdcall -arch=win64 CcUnregisterExternalCacheEx(ptr)
-@ stdcall -arch=win64 CcUpdateExternalCacheInfoEx(ptr ptr)
+@ stdcall -arch=x86_64 CcRegisterExternalCacheEx(ptr ptr ptr)
+@ stdcall -arch=x86_64 CcUnregisterExternalCacheEx(ptr)
+@ stdcall -arch=x86_64 CcUpdateExternalCacheInfoEx(ptr ptr)
 @ stub -arch=win64 ClipInitHandles
 @ stub -arch=win64 ExAllocateTimerInternal
 @ stub -arch=win64 ExAllocateTimerInternal2

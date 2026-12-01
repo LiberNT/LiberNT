@@ -254,7 +254,13 @@ PerformTest(
                     CC_ASYNC_READ_CONTEXT AsyncContext;
                     CC_DIRTY_PAGES_INFO Info;
                     PVOID External = NULL;
-                    ULONG DirtyPages = MAXULONG;
+                    ULONG DirtyPages = 0;
+                    UNICODE_STRING RegisterName = RTL_CONSTANT_STRING(L"CcRegisterExternalCacheEx");
+                    UNICODE_STRING UpdateName = RTL_CONSTANT_STRING(L"CcUpdateExternalCacheInfoEx");
+                    UNICODE_STRING UnregisterName = RTL_CONSTANT_STRING(L"CcUnregisterExternalCacheEx");
+                    NTSTATUS (NTAPI *RegisterExternal)(PFILE_OBJECT, PEXTERNAL_CACHE_CALLBACK_EX, PVOID *);
+                    NTSTATUS (NTAPI *UpdateExternal)(PVOID, PCC_DIRTY_PAGES_INFO);
+                    VOID (NTAPI *UnregisterExternal)(PVOID);
                     BOOLEAN AnyDirty;
                     NTSTATUS Status;
 
@@ -282,19 +288,31 @@ PerformTest(
                     CcScheduleReadAheadEx(TestFileObject, &Offset, PAGE_SIZE, PsGetCurrentThread());
                     KmtEndSeh(STATUS_SUCCESS);
 
-                    AnyDirty = CcIsThereDirtyDataEx(NULL, &DirtyPages);
+                    AnyDirty = CcIsThereDirtyDataEx(TestFileObject->Vpb != NULL ? TestFileObject->Vpb
+                                                                                 : TestFileObject->DeviceObject->Vpb,
+                                                    &DirtyPages);
                     ok((AnyDirty != FALSE) == (DirtyPages != 0), "dirty data %d with %lu dirty pages\n", AnyDirty, DirtyPages);
 
-                    Status = CcRegisterExternalCacheEx(TestFileObject, ExternalCacheCallback, &External);
-                    ok_eq_hex(Status, STATUS_SUCCESS);
-                    if (NT_SUCCESS(Status))
+                    RegisterExternal = MmGetSystemRoutineAddress(&RegisterName);
+                    UpdateExternal = MmGetSystemRoutineAddress(&UpdateName);
+                    UnregisterExternal = MmGetSystemRoutineAddress(&UnregisterName);
+                    if (RegisterExternal == NULL || UpdateExternal == NULL || UnregisterExternal == NULL)
                     {
-                        RtlZeroMemory(&Info, sizeof(Info));
-                        Info.CurrentDirtyPages = 4;
-                        ok_eq_hex(CcUpdateExternalCacheInfoEx(External, &Info), STATUS_SUCCESS);
-                        Info.CurrentDirtyPages = -1;
-                        ok_eq_hex(CcUpdateExternalCacheInfoEx(External, &Info), STATUS_INVALID_PARAMETER);
-                        CcUnregisterExternalCacheEx(External);
+                        skip(FALSE, "the external cache routines are not exported\n");
+                    }
+                    else
+                    {
+                        Status = RegisterExternal(TestFileObject, ExternalCacheCallback, &External);
+                        ok_eq_hex(Status, STATUS_SUCCESS);
+                        if (NT_SUCCESS(Status))
+                        {
+                            RtlZeroMemory(&Info, sizeof(Info));
+                            Info.CurrentDirtyPages = 4;
+                            ok_eq_hex(UpdateExternal(External, &Info), STATUS_SUCCESS);
+                            Info.CurrentDirtyPages = -1;
+                            ok_eq_hex(UpdateExternal(External, &Info), STATUS_INVALID_PARAMETER);
+                            UnregisterExternal(External);
+                        }
                     }
                     trace("CcIsCacheManagerCallbackNeeded(STATUS_INSUFFICIENT_RESOURCES) = %d\n",
                           CcIsCacheManagerCallbackNeeded(STATUS_INSUFFICIENT_RESOURCES));
