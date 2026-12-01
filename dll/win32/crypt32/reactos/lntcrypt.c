@@ -11,12 +11,10 @@
 #include <winreg.h>
 #include <wincrypt.h>
 #include <wine/debug.h>
-#include <wine/list.h>
 #include <crypt32_private.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(crypt);
 
-#define ASYNC_SIGNATURE 0x43535941
 
 BOOL WINAPI CryptExportPKCS8(HCRYPTPROV hCryptProv, DWORD dwKeySpec, LPSTR pszPrivateKeyObjId, DWORD dwFlags,
                              void *pvAuxInfo, BYTE *pbPrivateKeyBlob, DWORD *pcbPrivateKeyBlob)
@@ -130,45 +128,9 @@ done:
     return ret;
 }
 
-struct async_param
-{
-    struct list entry;
-    LPSTR oid;
-    LPVOID value;
-    PFN_CRYPT_ASYNC_PARAM_FREE_FUNC free_func;
-};
-
-struct async_handle
-{
-    DWORD signature;
-    CRITICAL_SECTION cs;
-    struct list params;
-};
-
-static struct async_handle *get_async(HCRYPTASYNC handle)
-{
-    struct async_handle *async = handle;
-
-    if (!async || async->signature != ASYNC_SIGNATURE)
-    {
-        SetLastError(E_INVALIDARG);
-        return NULL;
-    }
-    return async;
-}
-
-static struct async_param *find_param(struct async_handle *async, LPCSTR oid)
-{
-    struct async_param *param;
-
-    LIST_FOR_EACH_ENTRY(param, &async->params, struct async_param, entry)
-        if (!strcmp(param->oid, oid)) return param;
-    return NULL;
-}
-
 BOOL WINAPI CryptCreateAsyncHandle(DWORD dwFlags, PHCRYPTASYNC phAsync)
 {
-    TRACE("%#lx %p\n", dwFlags, phAsync);
+    TRACE("(%#lx, %p)\n", dwFlags, phAsync);
 
     if (!phAsync)
     {
@@ -183,98 +145,29 @@ BOOL WINAPI CryptCreateAsyncHandle(DWORD dwFlags, PHCRYPTASYNC phAsync)
 BOOL WINAPI CryptSetAsyncParam(HCRYPTASYNC hAsync, LPSTR pszParamOid, LPVOID pvParam,
                                PFN_CRYPT_ASYNC_PARAM_FREE_FUNC pfnFree)
 {
-    struct async_handle *async = get_async(hAsync);
-    struct async_param *param;
-    PFN_CRYPT_ASYNC_PARAM_FREE_FUNC old_free = NULL;
-    LPVOID old_value = NULL;
-    LPSTR old_oid = NULL;
+    TRACE("(%p, %s, %p, %p)\n", hAsync, debugstr_a(pszParamOid), pvParam, pfnFree);
 
-    TRACE("%p %s %p %p\n", hAsync, debugstr_a(pszParamOid), pvParam, pfnFree);
-
-    if (!async) return FALSE;
-    if (!pszParamOid)
-    {
-        SetLastError(E_INVALIDARG);
-        return FALSE;
-    }
-
-    EnterCriticalSection(&async->cs);
-    if ((param = find_param(async, pszParamOid)))
-    {
-        old_free = param->free_func;
-        old_value = param->value;
-        old_oid = param->oid;
-        param->value = pvParam;
-        param->free_func = pfnFree;
-    }
-    else
-    {
-        if (!(param = CryptMemAlloc(sizeof(*param))) || !(param->oid = CryptMemAlloc(strlen(pszParamOid) + 1)))
-        {
-            CryptMemFree(param);
-            LeaveCriticalSection(&async->cs);
-            SetLastError(E_OUTOFMEMORY);
-            return FALSE;
-        }
-        strcpy(param->oid, pszParamOid);
-        param->value = pvParam;
-        param->free_func = pfnFree;
-        list_add_tail(&async->params, &param->entry);
-    }
-    LeaveCriticalSection(&async->cs);
-    if (old_free && old_value != pvParam) old_free(old_oid, old_value);
-    return TRUE;
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
 }
 
 BOOL WINAPI CryptGetAsyncParam(HCRYPTASYNC hAsync, LPSTR pszParamOid, LPVOID *ppvParam,
                                PFN_CRYPT_ASYNC_PARAM_FREE_FUNC *ppfnFree)
 {
-    struct async_handle *async = get_async(hAsync);
-    struct async_param *param;
+    TRACE("(%p, %s, %p, %p)\n", hAsync, debugstr_a(pszParamOid), ppvParam, ppfnFree);
 
-    TRACE("%p %s %p %p\n", hAsync, debugstr_a(pszParamOid), ppvParam, ppfnFree);
-
-    if (!async) return FALSE;
-    if (!pszParamOid || !ppvParam)
-    {
-        SetLastError(E_INVALIDARG);
-        return FALSE;
-    }
-    EnterCriticalSection(&async->cs);
-    param = find_param(async, pszParamOid);
-    if (param)
-    {
-        *ppvParam = param->value;
-        if (ppfnFree) *ppfnFree = param->free_func;
-    }
-    LeaveCriticalSection(&async->cs);
-    if (!param)
-    {
-        SetLastError(CRYPT_E_NOT_FOUND);
-        return FALSE;
-    }
-    return TRUE;
+    if (ppvParam) *ppvParam = NULL;
+    if (ppfnFree) *ppfnFree = NULL;
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
 }
 
 BOOL WINAPI CryptCloseAsyncHandle(HCRYPTASYNC hAsync)
 {
-    struct async_handle *async = get_async(hAsync);
-    struct async_param *param, *next;
+    TRACE("(%p)\n", hAsync);
 
-    TRACE("%p\n", hAsync);
-
-    if (!async) return FALSE;
-    async->signature = 0;
-    LIST_FOR_EACH_ENTRY_SAFE(param, next, &async->params, struct async_param, entry)
-    {
-        list_remove(&param->entry);
-        if (param->free_func) param->free_func(param->oid, param->value);
-        CryptMemFree(param->oid);
-        CryptMemFree(param);
-    }
-    DeleteCriticalSection(&async->cs);
-    CryptMemFree(async);
-    return TRUE;
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
 }
 
 PCTL_ENTRY WINAPI CertFindSubjectInCTL(DWORD dwEncodingType, DWORD dwSubjectType, void *pvSubject,
@@ -308,15 +201,22 @@ PCTL_ENTRY WINAPI CertFindSubjectInCTL(DWORD dwEncodingType, DWORD dwSubjectType
     {
         PCCERT_CONTEXT cert = pvSubject;
         const char *ctlAlg = pCtlContext->pCtlInfo->SubjectAlgorithm.pszObjId;
-        DWORD prop = CERT_SHA1_HASH_PROP_ID, size = sizeof(hash);
+        DWORD prop, size = sizeof(hash);
 
-        if (ctlAlg && !strcmp(ctlAlg, szOID_RSA_MD5)) prop = CERT_MD5_HASH_PROP_ID;
-        else if (ctlAlg && strcmp(ctlAlg, szOID_OIWSEC_sha1))
+        if (!ctlAlg)
         {
             SetLastError(CRYPT_E_NOT_FOUND);
             return NULL;
         }
-        if (!CertGetCertificateContextProperty(cert, prop, hash, &size)) return NULL;
+        switch (CertOIDToAlgId(ctlAlg))
+        {
+        case CALG_MD5: prop = CERT_MD5_HASH_PROP_ID; break;
+        case CALG_SHA1: prop = CERT_SHA1_HASH_PROP_ID; break;
+        default:
+            SetLastError(NTE_BAD_ALGID);
+            return NULL;
+        }
+        if (!CertGetCertificateContextProperty(cert, prop, hash, &size) || !size) return NULL;
         identifier.cbData = size;
         identifier.pbData = hash;
     }

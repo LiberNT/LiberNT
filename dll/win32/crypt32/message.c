@@ -1005,33 +1005,38 @@ BOOL WINAPI CryptDecodeMessage(DWORD dwMsgTypeFlags, PCRYPT_DECRYPT_MESSAGE_PARA
             SetLastError(CRYPT_E_UNEXPECTED_MSG_TYPE);
         else
         {
+            BOOL opened = FALSE;
+
             switch (type)
             {
             case CMSG_DATA:
-                ret = CRYPT_GetContent(msg, pbDecoded, pcbDecoded);
+                opened = TRUE;
                 break;
             case CMSG_SIGNED:
                 if (!pVerifyPara)
                     SetLastError(E_INVALIDARG);
-                else if (CRYPT_VerifySignedMsg(msg, pVerifyPara, dwSignerIndex, ppSignerCert))
-                    ret = CRYPT_GetContent(msg, pbDecoded, pcbDecoded);
+                else
+                    opened = CRYPT_VerifySignedMsg(msg, pVerifyPara, dwSignerIndex, ppSignerCert);
                 break;
             case CMSG_ENVELOPED:
                 if (!pDecryptPara)
                     SetLastError(E_INVALIDARG);
-                else if (CRYPT_DecryptMsg(msg, pDecryptPara, ppXchgCert))
-                    ret = CRYPT_GetContent(msg, pbDecoded, pcbDecoded);
+                else
+                    opened = CRYPT_DecryptMsg(msg, pDecryptPara, ppXchgCert);
                 break;
             case CMSG_HASHED:
-                if (CryptMsgControl(msg, 0, CMSG_CTRL_VERIFY_HASH, NULL))
-                    ret = CRYPT_GetContent(msg, pbDecoded, pcbDecoded);
+                opened = CryptMsgControl(msg, 0, CMSG_CTRL_VERIFY_HASH, NULL);
                 break;
             default:
                 FIXME("message type %ld is not supported\n", type);
                 SetLastError(CRYPT_E_INVALID_MSG_TYPE);
                 break;
             }
-            if (ret && pdwInnerContentType) *pdwInnerContentType = CRYPT_GetInnerType(msg);
+            if (opened)
+            {
+                if (pdwInnerContentType) *pdwInnerContentType = CRYPT_GetInnerType(msg);
+                ret = CRYPT_GetContent(msg, pbDecoded, pcbDecoded);
+            }
         }
     }
     CryptMsgClose(msg);
@@ -1079,12 +1084,17 @@ typedef struct
 BOOL WINAPI CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, const BYTE *pbToBeSigned,
  DWORD cbToBeSigned, BYTE *pbSignedBlob, DWORD *pcbSignedBlob)
 {
+    static const BYTE serial[4] = { 0x78, 0x56, 0x34, 0x12 };
+    static char issuerName[] = "NO CERT SIGNATURE";
+    CERT_RDN_ATTR attr = { (LPSTR)szOID_COMMON_NAME, CERT_RDN_PRINTABLE_STRING,
+                           { sizeof(issuerName) - 1, (BYTE *)issuerName } };
+    CERT_RDN rdn = { 1, &attr };
+    CERT_NAME_INFO name = { 1, &rdn };
     CMSG_SIGNED_ENCODE_INFO signedInfo;
     KEY_SIGNER_ENCODE_INFO signer;
-    CERT_PUBLIC_KEY_INFO *pubKey = NULL;
     CERT_INFO certInfo;
-    BYTE keyId[20];
-    DWORD size = 0, keyIdSize = sizeof(keyId);
+    BYTE *issuer = NULL;
+    DWORD issuerSize = 0;
     HCRYPTMSG msg;
     BOOL ret = FALSE;
 
@@ -1095,7 +1105,7 @@ BOOL WINAPI CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, cons
         SetLastError(E_INVALIDARG);
         return FALSE;
     }
-    if (!pSignPara || pSignPara->cbSize != sizeof(CRYPT_KEY_SIGN_MESSAGE_PARA) ||
+    if (!pSignPara || pSignPara->cbSize < FIELD_OFFSET(CRYPT_KEY_SIGN_MESSAGE_PARA, PubKeyAlgorithm) ||
         GET_CMSG_ENCODING_TYPE(pSignPara->dwMsgAndCertEncodingType) != PKCS_7_ASN_ENCODING ||
         !pSignPara->HashAlgorithm.pszObjId)
     {
@@ -1111,14 +1121,20 @@ BOOL WINAPI CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, cons
         return FALSE;
     }
 
-    if (!CryptExportPublicKeyInfo(pSignPara->hCryptProv, pSignPara->dwKeySpec, X509_ASN_ENCODING, NULL, &size) ||
-        !(pubKey = CryptMemAlloc(size)) ||
-        !CryptExportPublicKeyInfo(pSignPara->hCryptProv, pSignPara->dwKeySpec, X509_ASN_ENCODING, pubKey, &size) ||
-        !CryptHashPublicKeyInfo(0, CALG_SHA1, 0, X509_ASN_ENCODING, pubKey, keyId, &keyIdSize))
+    if (!CryptEncodeObjectEx(X509_ASN_ENCODING, X509_NAME, &name, CRYPT_ENCODE_ALLOC_FLAG, NULL, &issuer, &issuerSize))
         goto done;
 
     memset(&certInfo, 0, sizeof(certInfo));
-    certInfo.SubjectPublicKeyInfo = *pubKey;
+    certInfo.SerialNumber.cbData = sizeof(serial);
+    certInfo.SerialNumber.pbData = (BYTE *)serial;
+    certInfo.Issuer.cbData = issuerSize;
+    certInfo.Issuer.pbData = issuer;
+    if (pSignPara->cbSize >= sizeof(CRYPT_KEY_SIGN_MESSAGE_PARA) &&
+        pSignPara->PubKeyAlgorithm.pszObjId && pSignPara->PubKeyAlgorithm.pszObjId[0])
+        certInfo.SubjectPublicKeyInfo.Algorithm = pSignPara->PubKeyAlgorithm;
+    else
+        certInfo.SubjectPublicKeyInfo.Algorithm.pszObjId = (LPSTR)szOID_RSA_RSA;
+
     memset(&signer, 0, sizeof(signer));
     signer.cbSize = sizeof(signer);
     signer.pCertInfo = &certInfo;
@@ -1126,16 +1142,10 @@ BOOL WINAPI CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, cons
     signer.dwKeySpec = pSignPara->dwKeySpec;
     signer.HashAlgorithm = pSignPara->HashAlgorithm;
     signer.pvHashAuxInfo = pSignPara->pvHashAuxInfo;
-    signer.SignerId.dwIdChoice = CERT_ID_KEY_IDENTIFIER;
-    signer.SignerId.KeyId.cbData = keyIdSize;
-    signer.SignerId.KeyId.pbData = keyId;
-    signer.HashEncryptionAlgorithm = pSignPara->PubKeyAlgorithm.pszObjId ? pSignPara->PubKeyAlgorithm : pubKey->Algorithm;
-
     memset(&signedInfo, 0, sizeof(signedInfo));
     signedInfo.cbSize = sizeof(signedInfo);
     signedInfo.cSigners = 1;
     signedInfo.rgSigners = (PCMSG_SIGNER_ENCODE_INFO)&signer;
-
     msg = CryptMsgOpenToEncode(pSignPara->dwMsgAndCertEncodingType, 0, CMSG_SIGNED, &signedInfo, NULL, NULL);
     if (msg)
     {
@@ -1145,7 +1155,7 @@ BOOL WINAPI CryptSignMessageWithKey(PCRYPT_KEY_SIGN_MESSAGE_PARA pSignPara, cons
     }
 
 done:
-    CryptMemFree(pubKey);
+    LocalFree(issuer);
     if (!ret) *pcbSignedBlob = 0;
     return ret;
 }
