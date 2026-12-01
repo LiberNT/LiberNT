@@ -131,6 +131,7 @@ list(APPEND SOURCE
     atan2_quadrants.c
     makepath_s.c
     wcschr.c
+    wcscat_s.c
     testlist.c
 )
 
