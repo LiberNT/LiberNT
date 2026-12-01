@@ -31,6 +31,7 @@ extern void func_logb(void);
 extern void func_strchr(void);
 extern void func_iswdigit(void);
 extern void func_acosh_boundaries(void);
+extern void func__mbstowcs_s_l(void);
 extern void func_btowc(void);
 extern void func_atan(void);
 extern void func__strrev(void);
@@ -203,6 +204,7 @@ const struct test winetest_testlist[] =
     { "strchr", func_strchr },
     { "iswdigit", func_iswdigit },
     { "acosh_boundaries", func_acosh_boundaries },
+    { "_mbstowcs_s_l", func__mbstowcs_s_l },
     { "btowc", func_btowc },
     { "atan", func_atan },
     { "_strrev", func__strrev },

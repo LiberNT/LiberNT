@@ -44,6 +44,7 @@ list(APPEND SOURCE
     strchr.c
     iswdigit.c
     acosh_boundaries.c
+    _mbstowcs_s_l.c
     btowc.c
     ../crt/atan.c
     _strrev.c
