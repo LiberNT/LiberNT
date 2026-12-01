@@ -61,6 +61,7 @@ list(APPEND SOURCE
     wcstoull_range.c
     fdim.c
     ../crt/system.c
+    wcsncmp.c
     ilogb.c
     tanh_boundaries.c
     ../crt/tan.c

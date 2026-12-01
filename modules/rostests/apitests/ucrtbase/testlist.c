@@ -56,6 +56,7 @@ extern void func_strtof_hex(void);
 extern void func_wcstoull_range(void);
 extern void func_fdim(void);
 extern void func_system(void);
+extern void func_wcsncmp(void);
 extern void func_ilogb(void);
 extern void func_tanh_boundaries(void);
 extern void func_tan(void);
@@ -127,6 +128,7 @@ const struct test winetest_testlist[] =
     { "wcstoull_range", func_wcstoull_range },
     { "fdim", func_fdim },
     { "system", func_system },
+    { "wcsncmp", func_wcsncmp },
     { "ilogb", func_ilogb },
     { "tanh_boundaries", func_tanh_boundaries },
     { "tan", func_tan },
