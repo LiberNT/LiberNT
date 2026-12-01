@@ -107,6 +107,7 @@ list(APPEND SOURCE
     tanh_boundaries.c
     wcsftime.c
     ../crt/tan.c
+    strnlen.c
     round_mode.c
     difftime64.c
     trunc.c
