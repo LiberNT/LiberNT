@@ -83,6 +83,7 @@ list(APPEND SOURCE
     ../crt/ldexp.c
     gmtime32.c
     ldexp_status.c
+    bsearch.c
     ../crt/fma.c
     _memccpy.c
     ../crt/log.c
