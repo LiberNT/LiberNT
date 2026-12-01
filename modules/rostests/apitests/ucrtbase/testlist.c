@@ -54,6 +54,7 @@ extern void func_mbrlen(void);
 extern void func_hypotf_range(void);
 extern void func_c16rtomb(void);
 extern void func_frexp(void);
+extern void func_memchr(void);
 extern void func_wmemcpy_s(void);
 extern void func_log2(void);
 extern void func_c32rtomb(void);
@@ -197,6 +198,7 @@ const struct test winetest_testlist[] =
     { "hypotf_range", func_hypotf_range },
     { "c16rtomb", func_c16rtomb },
     { "frexp", func_frexp },
+    { "memchr", func_memchr },
     { "wmemcpy_s", func_wmemcpy_s },
     { "log2", func_log2 },
     { "c32rtomb", func_c32rtomb },

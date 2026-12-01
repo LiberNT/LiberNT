@@ -68,6 +68,7 @@ list(APPEND SOURCE
     hypotf_range.c
     c16rtomb.c
     ../crt/frexp.c
+    memchr.c
     wmemcpy_s.c
     ../crt/log2.c
     c32rtomb.c
