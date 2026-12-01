@@ -7,6 +7,7 @@ extern void func_CharUpperNoDBCS(void);
 extern void func_IShellFolderHelpers(void);
 extern void func_IsOS(void);
 extern void func_IsQSForward(void);
+extern void func_StrSpnA(void);
 extern void func_IStreamPidl(void);
 extern void func_MapWin32ErrorToSTG(void);
 extern void func_NextPath(void);
@@ -41,6 +42,7 @@ const struct test winetest_testlist[] =
     { "IShellFolderHelpers", func_IShellFolderHelpers },
     { "IsOS", func_IsOS },
     { "IsQSForward", func_IsQSForward },
+    { "StrSpnA", func_StrSpnA },
     { "IStreamPidl", func_IStreamPidl },
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
     { "NextPath", func_NextPath },

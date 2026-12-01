@@ -11,6 +11,7 @@ list(APPEND SOURCE
     IShellFolderHelpers.cpp
     IsOS.c
     IsQSForward.cpp
+    StrSpnA.c
     IStreamPidl.cpp
     MapWin32ErrorToSTG.c
     NextPath.c
