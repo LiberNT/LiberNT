@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <pepfx.h>
 #include <debug.h>
 
 struct _ROS_PO_FX_HANDLE;
@@ -1488,7 +1489,7 @@ NTSTATUS
 NTAPI
 PoFxRegisterCoreDevice(
     _In_ PCUNICODE_STRING Id,
-    _In_ PVOID Device,
+    _In_ PPO_FX_CORE_DEVICE Device,
     _Out_ POHANDLE *Handle)
 {
     PAGED_CODE();
@@ -1496,7 +1497,8 @@ PoFxRegisterCoreDevice(
     if (Handle == NULL)
         return STATUS_INVALID_PARAMETER;
     *Handle = NULL;
-    if (Id == NULL || Device == NULL)
+    if (Id == NULL || Device == NULL || Device->Version != PO_FX_VERSION_V1 ||
+        Device->ComponentCriticalTransitionCallback == NULL)
         return STATUS_INVALID_PARAMETER;
     /* FIXME: the power framework does not manage core system devices */
     return STATUS_NOT_SUPPORTED;

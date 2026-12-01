@@ -13,6 +13,7 @@
 ULONG NTAPI RtlNumberOfSetBitsInRange(_In_ PRTL_BITMAP BitMapHeader, _In_ ULONG StartingIndex, _In_ ULONG Length);
 BOOLEAN NTAPI RtlCreateHashTable(_Inout_ PRTL_DYNAMIC_HASH_TABLE *HashTable, _In_ ULONG Shift, _In_ ULONG Flags);
 BOOLEAN NTAPI RtlExpandHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable);
+VOID NTAPI RtlDeleteHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable);
 BOOLEAN NTAPI RtlInitEnumerationHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Out_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 PRTL_DYNAMIC_HASH_TABLE_ENTRY NTAPI RtlEnumerateEntryHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Inout_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 VOID NTAPI RtlEndEnumerationHashTable(_In_ PRTL_DYNAMIC_HASH_TABLE HashTable, _Inout_ PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
@@ -51,13 +52,14 @@ RtlUnicodeStringToUTF8String(
     _In_ PCUNICODE_STRING SourceString,
     _In_ BOOLEAN AllocateDestinationString)
 {
-    ULONG Length = 0, Written = 0;
+    ULONG Length = 0, Written = 0, Capacity;
+    BOOLEAN Truncated = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE_RTL();
 
     Status = RtlUnicodeToUTF8N(NULL, 0, &Length, SourceString->Buffer, SourceString->Length);
-    if (!NT_SUCCESS(Status) && Status != STATUS_SOME_NOT_MAPPED)
+    if (!NT_SUCCESS(Status))
         return Status;
     if (Length + 1 > MAXUSHORT)
         return STATUS_INVALID_PARAMETER_2;
@@ -68,25 +70,102 @@ RtlUnicodeStringToUTF8String(
         if (DestinationString->Buffer == NULL)
             return STATUS_NO_MEMORY;
         DestinationString->MaximumLength = (USHORT)(Length + 1);
+        Capacity = Length + 1;
     }
-    else if (Length >= DestinationString->MaximumLength)
+    else
     {
-        return STATUS_BUFFER_TOO_SMALL;
+        Capacity = DestinationString->MaximumLength;
+        if (Capacity < Length + 1)
+        {
+            if (Capacity == 0)
+                return STATUS_BUFFER_OVERFLOW;
+            Truncated = TRUE;
+        }
     }
 
-    Status = RtlUnicodeToUTF8N(DestinationString->Buffer, Length, &Written, SourceString->Buffer, SourceString->Length);
-    if (!NT_SUCCESS(Status) && Status != STATUS_SOME_NOT_MAPPED)
+    Status = RtlUnicodeToUTF8N(DestinationString->Buffer, Capacity - 1, &Written, SourceString->Buffer,
+                               SourceString->Length);
+    if (!NT_SUCCESS(Status))
     {
         if (AllocateDestinationString)
         {
             RtlpFreeStringMemory(DestinationString->Buffer, TAG_ASTR);
             DestinationString->Buffer = NULL;
+            DestinationString->MaximumLength = 0;
         }
         return Status;
     }
-    DestinationString->Length = (USHORT)Written;
     DestinationString->Buffer[Written] = ANSI_NULL;
-    return Status;
+    DestinationString->Length = (USHORT)Written;
+    return Truncated ? STATUS_BUFFER_OVERFLOW : Status;
+}
+
+static
+ULONG
+RtlpWcharDigit(
+    _In_ WCHAR Char)
+{
+    if (Char >= L'0' && Char <= L'9')
+        return Char - L'0';
+    if (Char >= L'a' && Char <= L'z')
+        return Char - L'a' + 10;
+    if (Char >= L'A' && Char <= L'Z')
+        return Char - L'A' + 10;
+    return MAXULONG;
+}
+
+static
+LONG64
+RtlpWcsToI64(
+    _In_z_ PCWSTR String,
+    _Out_ PCWSTR *End,
+    _In_ ULONG Base,
+    _Out_ PBOOLEAN Overflow)
+{
+    PCWSTR Char = String;
+    ULONG64 Value = 0, Limit;
+    BOOLEAN Negative = FALSE, Digits = FALSE;
+    ULONG Digit;
+
+    *Overflow = FALSE;
+    *End = String;
+    if (Base != 0 && (Base < 2 || Base > 36))
+        return 0;
+    while (*Char == L' ' || (*Char >= L'\t' && *Char <= L'\r'))
+        Char++;
+    if (*Char == L'-' || *Char == L'+')
+        Negative = (*Char++ == L'-');
+    if (Base == 0)
+    {
+        if (*Char != L'0')
+            Base = 10;
+        else if (Char[1] == L'x' || Char[1] == L'X')
+            Base = 16;
+        else
+            Base = 8;
+    }
+    if (Base == 16 && Char[0] == L'0' && (Char[1] == L'x' || Char[1] == L'X'))
+        Char += 2;
+
+    Limit = Negative ? (ULONG64)MAXLONGLONG + 1 : (ULONG64)MAXLONGLONG;
+    for (; (Digit = RtlpWcharDigit(*Char)) < Base; Char++)
+    {
+        Digits = TRUE;
+        if (*Overflow)
+            continue;
+        if (Value > (Limit - Digit) / Base)
+        {
+            *Overflow = TRUE;
+            continue;
+        }
+        Value = Value * Base + Digit;
+    }
+    if (!Digits)
+        return 0;
+    *End = Char;
+    if (*Overflow)
+        return Negative ? MINLONGLONG : MAXLONGLONG;
+    return Negative ? (LONG64)(0 - Value) : (LONG64)Value;
 }
 
 NTSTATUS
@@ -97,52 +176,27 @@ RtlUnicodeStringToInt64(
     _Out_ PLONG64 Number,
     _Out_opt_ PWSTR *EndPointer)
 {
-    PCWSTR Char = String->Buffer;
-    PCWSTR End = String->Buffer + String->Length / sizeof(WCHAR);
-    ULONG64 Value = 0, Limit;
-    BOOLEAN Negative = FALSE;
+    WCHAR Local[65];
+    PCWSTR Parse, End;
+    BOOLEAN Overflow;
+    USHORT Count;
 
-    if (Base == 1 || Base > 36)
-        return STATUS_INVALID_PARAMETER;
-
-    while (Char < End && (*Char == L' ' || *Char == L'\t'))
-        Char++;
-    if (Char < End && (*Char == L'+' || *Char == L'-'))
+    if (String->Length + sizeof(WCHAR) <= String->MaximumLength &&
+        String->Buffer[String->MaximumLength / sizeof(WCHAR) - 1] == UNICODE_NULL)
     {
-        Negative = (*Char == L'-');
-        Char++;
+        Parse = String->Buffer;
     }
-    if (Base == 0)
+    else
     {
-        Base = 10;
-        if (Char + 1 < End && Char[0] == L'0')
-        {
-            if (Char[1] == L'x' || Char[1] == L'X') { Base = 16; Char += 2; }
-            else if (Char[1] == L'o' || Char[1] == L'O') { Base = 8; Char += 2; }
-            else if (Char[1] == L'b' || Char[1] == L'B') { Base = 2; Char += 2; }
-        }
+        Count = min(String->Length / sizeof(WCHAR), 64);
+        RtlCopyMemory(Local, String->Buffer, Count * sizeof(WCHAR));
+        Local[Count] = UNICODE_NULL;
+        Parse = Local;
     }
-
-    Limit = Negative ? (ULONG64)MAXLONGLONG + 1 : (ULONG64)MAXLONGLONG;
-    for (; Char < End; Char++)
-    {
-        ULONG Digit;
-
-        if (*Char >= L'0' && *Char <= L'9') Digit = *Char - L'0';
-        else if (*Char >= L'a' && *Char <= L'z') Digit = *Char - L'a' + 10;
-        else if (*Char >= L'A' && *Char <= L'Z') Digit = *Char - L'A' + 10;
-        else break;
-        if (Digit >= Base)
-            break;
-        if (Value > (Limit - Digit) / Base)
-            return STATUS_INTEGER_OVERFLOW;
-        Value = Value * Base + Digit;
-    }
-
+    *Number = RtlpWcsToI64(Parse, &End, Base, &Overflow);
     if (EndPointer != NULL)
-        *EndPointer = (PWSTR)Char;
-    *Number = Negative ? -(LONG64)Value : (LONG64)Value;
-    return STATUS_SUCCESS;
+        *EndPointer = String->Buffer + (End - Parse);
+    return Overflow ? STATUS_INTEGER_OVERFLOW : STATUS_SUCCESS;
 }
 
 ULONG
@@ -152,7 +206,11 @@ RtlNumberOfClearBitsInRange(
     _In_ ULONG StartingIndex,
     _In_ ULONG Length)
 {
-    return Length - RtlNumberOfSetBitsInRange(BitMapHeader, StartingIndex, Length);
+    ULONG Set = RtlNumberOfSetBitsInRange(BitMapHeader, StartingIndex, Length);
+
+    if (Set == MAXULONG)
+        return MAXULONG;
+    return Length - Set;
 }
 
 VOID
@@ -165,8 +223,11 @@ RtlExtractBitMap(
 {
     ULONG Index;
 
-    ASSERT(TargetBit <= Source->SizeOfBitMap && NumberOfBits <= Source->SizeOfBitMap - TargetBit);
-    ASSERT(NumberOfBits <= Destination->SizeOfBitMap);
+    ASSERT(TargetBit <= Source->SizeOfBitMap);
+    if (NumberOfBits > Source->SizeOfBitMap - TargetBit)
+        NumberOfBits = Source->SizeOfBitMap - TargetBit;
+    if (NumberOfBits > Destination->SizeOfBitMap)
+        NumberOfBits = Destination->SizeOfBitMap;
 
     for (Index = 0; Index < NumberOfBits; Index++)
     {
@@ -185,12 +246,17 @@ RtlCreateHashTableEx(
     _In_ ULONG Shift,
     _Reserved_ ULONG Flags)
 {
+    if ((InitialSize & (InitialSize - 1)) != 0 || InitialSize < 0x80 || InitialSize > 0x7FFF80)
+        return FALSE;
     if (!RtlCreateHashTable(HashTable, Shift, Flags))
         return FALSE;
     while ((*HashTable)->TableSize < InitialSize)
     {
         if (!RtlExpandHashTable(*HashTable))
-            break;
+        {
+            RtlDeleteHashTable(*HashTable);
+            return FALSE;
+        }
     }
     return TRUE;
 }
@@ -248,6 +314,10 @@ RtlDecompressBufferEx(
     _In_opt_ PVOID WorkSpace)
 {
     UNREFERENCED_PARAMETER(WorkSpace);
+    if (LOBYTE(CompressionFormat) < COMPRESSION_FORMAT_LZNT1)
+        return STATUS_INVALID_PARAMETER;
+    if (LOBYTE(CompressionFormat) > 8)
+        return STATUS_UNSUPPORTED_COMPRESSION;
     return RtlDecompressBuffer(CompressionFormat, UncompressedBuffer, UncompressedBufferSize, CompressedBuffer,
                                CompressedBufferSize, FinalUncompressedSize);
 }
@@ -265,6 +335,10 @@ RtlDecompressBufferEx2(
     _In_opt_ PVOID WorkSpace)
 {
     UNREFERENCED_PARAMETER(UncompressedChunkSize);
+    if (LOBYTE(CompressionFormat) < COMPRESSION_FORMAT_LZNT1)
+        return STATUS_INVALID_PARAMETER;
+    if (LOBYTE(CompressionFormat) > 8)
+        return STATUS_UNSUPPORTED_COMPRESSION;
     /* TODO: chunk sizes other than the 4096 bytes the decoders assume are not honored */
     return RtlDecompressBufferEx(CompressionFormat, UncompressedBuffer, UncompressedBufferSize, CompressedBuffer,
                                  CompressedBufferSize, FinalUncompressedSize, WorkSpace);
@@ -284,6 +358,10 @@ RtlDecompressFragmentEx(
     _In_ PVOID WorkSpace)
 {
     UNREFERENCED_PARAMETER(UncompressedChunkSize);
+    if (LOBYTE(CompressionFormat) < COMPRESSION_FORMAT_LZNT1)
+        return STATUS_INVALID_PARAMETER;
+    if (LOBYTE(CompressionFormat) > 8)
+        return STATUS_UNSUPPORTED_COMPRESSION;
     return RtlDecompressFragment(CompressionFormat, UncompressedFragment, UncompressedFragmentSize, CompressedBuffer,
                                  CompressedBufferSize, FragmentOffset, FinalUncompressedSize, WorkSpace);
 }
@@ -297,33 +375,48 @@ RtlIsNonEmptyDirectoryReparsePointAllowed(
 }
 
 static
-ULONG
-RtlpReplaceSidsInAcl(
-    _In_opt_ PACL Acl,
-    _In_ PSID OldSid,
-    _In_ PSID NewSid)
+BOOLEAN
+RtlpReplaceSidPrefix(
+    _Inout_ PISID Sid,
+    _In_ const SID *OldSid,
+    _In_ const SID *NewSid)
 {
-    ULONG Index, Changes = 0, Length = RtlLengthSid(OldSid);
-    PACE_HEADER Ace;
+    ULONG Count = OldSid->SubAuthorityCount;
 
-    if (Acl == NULL)
-        return 0;
+    if (Sid->Revision != OldSid->Revision ||
+        (Sid->SubAuthorityCount != Count && Sid->SubAuthorityCount != Count + 1) ||
+        RtlCompareMemory(&Sid->IdentifierAuthority, &OldSid->IdentifierAuthority, sizeof(SID_IDENTIFIER_AUTHORITY)) !=
+            sizeof(SID_IDENTIFIER_AUTHORITY) ||
+        RtlCompareMemory(Sid->SubAuthority, OldSid->SubAuthority, Count * sizeof(ULONG)) != Count * sizeof(ULONG))
+        return FALSE;
+    RtlCopyMemory(Sid->SubAuthority, NewSid->SubAuthority, Count * sizeof(ULONG));
+    return TRUE;
+}
+
+static
+VOID
+RtlpReplaceSidsInAcl(
+    _Inout_ PACL Acl,
+    _In_ const SID *OldSid,
+    _In_ const SID *NewSid,
+    _Inout_ PULONG Changes)
+{
+    PACE_HEADER Ace = (PACE_HEADER)(Acl + 1);
+    PISID Sid;
+    ULONG Index;
+
     for (Index = 0; Index < Acl->AceCount; Index++)
     {
-        PSID AceSid;
-
-        if (!NT_SUCCESS(RtlGetAce(Acl, Index, (PVOID *)&Ace)))
-            continue;
-        if (Ace->AceType > ACCESS_MAX_MS_V2_ACE_TYPE && Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
-            continue;
-        AceSid = (PSID)&((PACCESS_ALLOWED_ACE)Ace)->SidStart;
-        if (RtlEqualSid(AceSid, OldSid))
-        {
-            RtlCopyMemory(AceSid, NewSid, Length);
-            Changes++;
-        }
+        if (Ace->AceType <= SYSTEM_ALARM_ACE_TYPE)
+            Sid = (PISID)((PUCHAR)Ace + 8);
+        else if (Ace->AceType == ACCESS_ALLOWED_COMPOUND_ACE_TYPE)
+            Sid = (PISID)((PUCHAR)Ace + 0xC + RtlLengthSid((PSID)((PUCHAR)Ace + 0xC)));
+        else
+            Sid = NULL;
+        if (Sid != NULL && RtlpReplaceSidPrefix(Sid, OldSid, NewSid))
+            (*Changes)++;
+        Ace = (PACE_HEADER)((PUCHAR)Ace + Ace->AceSize);
     }
-    return Changes;
 }
 
 NTSTATUS
@@ -336,54 +429,27 @@ RtlReplaceSidInSd(
 {
     PSID Owner = NULL, Group = NULL;
     PACL Dacl = NULL, Sacl = NULL;
-    BOOLEAN Present, Defaulted, SameLength, SelfRelative;
-    SECURITY_DESCRIPTOR_CONTROL Control = 0;
-    ULONG Revision, Changes = 0;
+    BOOLEAN Present = FALSE, Defaulted;
+    NTSTATUS Status;
 
-    if (NumChanges == NULL || SecurityDescriptor == NULL || !RtlValidSid(OldSid) || !RtlValidSid(NewSid) ||
-        !RtlValidSecurityDescriptor(SecurityDescriptor))
-        return STATUS_INVALID_PARAMETER;
     *NumChanges = 0;
-    SameLength = (BOOLEAN)(RtlLengthSid(OldSid) == RtlLengthSid(NewSid));
-    RtlGetControlSecurityDescriptor(SecurityDescriptor, &Control, &Revision);
-    SelfRelative = (BOOLEAN)((Control & SE_SELF_RELATIVE) != 0);
-
-    RtlGetOwnerSecurityDescriptor(SecurityDescriptor, &Owner, &Defaulted);
-    if (Owner != NULL && RtlEqualSid(Owner, OldSid))
-    {
-        if (!SelfRelative)
-        {
-            RtlSetOwnerSecurityDescriptor(SecurityDescriptor, NewSid, Defaulted);
-            Changes++;
-        }
-        else if (SameLength)
-        {
-            RtlCopyMemory(Owner, NewSid, RtlLengthSid(NewSid));
-            Changes++;
-        }
-    }
-    RtlGetGroupSecurityDescriptor(SecurityDescriptor, &Group, &Defaulted);
-    if (Group != NULL && RtlEqualSid(Group, OldSid))
-    {
-        if (!SelfRelative)
-        {
-            RtlSetGroupSecurityDescriptor(SecurityDescriptor, NewSid, Defaulted);
-            Changes++;
-        }
-        else if (SameLength)
-        {
-            RtlCopyMemory(Group, NewSid, RtlLengthSid(NewSid));
-            Changes++;
-        }
-    }
-    if (SameLength)
-    {
-        if (NT_SUCCESS(RtlGetDaclSecurityDescriptor(SecurityDescriptor, &Present, &Dacl, &Defaulted)) && Present)
-            Changes += RtlpReplaceSidsInAcl(Dacl, OldSid, NewSid);
-        if (NT_SUCCESS(RtlGetSaclSecurityDescriptor(SecurityDescriptor, &Present, &Sacl, &Defaulted)) && Present)
-            Changes += RtlpReplaceSidsInAcl(Sacl, OldSid, NewSid);
-    }
-
-    *NumChanges = Changes;
-    return STATUS_SUCCESS;
+    Status = RtlGetOwnerSecurityDescriptor(SecurityDescriptor, &Owner, &Defaulted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Owner != NULL && RtlpReplaceSidPrefix(Owner, OldSid, NewSid))
+        (*NumChanges)++;
+    Status = RtlGetGroupSecurityDescriptor(SecurityDescriptor, &Group, &Defaulted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Group != NULL && RtlpReplaceSidPrefix(Group, OldSid, NewSid))
+        (*NumChanges)++;
+    Status = RtlGetDaclSecurityDescriptor(SecurityDescriptor, &Present, &Dacl, &Defaulted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Present && Dacl != NULL)
+        RtlpReplaceSidsInAcl(Dacl, OldSid, NewSid, NumChanges);
+    Status = RtlGetSaclSecurityDescriptor(SecurityDescriptor, &Present, &Sacl, &Defaulted);
+    if (NT_SUCCESS(Status) && Present && Sacl != NULL)
+        RtlpReplaceSidsInAcl(Sacl, OldSid, NewSid, NumChanges);
+    return Status;
 }

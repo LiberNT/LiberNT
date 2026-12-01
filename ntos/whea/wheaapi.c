@@ -228,9 +228,9 @@ WheaAddErrorSourceDeviceDriver(
 {
     UNREFERENCED_PARAMETER(NumberPreallocatedErrorReports);
 
-    if (Configuration == NULL)
+    if (Configuration == NULL || Configuration->Initialize == NULL || Configuration->Uninitialize == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (Configuration->Version != WHEA_DEVICE_DRIVER_CONFIG_V2 || Configuration->MaxSectionsPerReport == 0)
+    if (Configuration->Version != WHEA_DEVICE_DRIVER_CONFIG_V2)
         return STATUS_INVALID_PARAMETER_2;
     return WheapAddDeviceDriverSource(Context, Configuration, Configuration->MaxSectionDataLength,
                                       Configuration->MaxSectionsPerReport);
@@ -283,6 +283,8 @@ WheaErrorSourceGetState(
     if (Source != NULL)
         State = Source->State;
     KeReleaseSpinLock(&WheapLock, OldIrql);
+    if (State == WheaErrSrcStateRemovePending)
+        State = WheaErrSrcStateRemoved;
     return State;
 }
 
@@ -338,11 +340,10 @@ WheaGetErrorSourceInfo(
         Count = Index;
     }
 
-    if (Index == 0)
+    if (Index == 0 && Info != NULL)
     {
-        if (Info != NULL)
-            ExFreePoolWithTag(Info, PoolTag);
-        return STATUS_NOT_FOUND;
+        ExFreePoolWithTag(Info, PoolTag);
+        Info = NULL;
     }
     *ErrorCount = Index;
     *SourceInfo = Info;
@@ -357,8 +358,9 @@ WheaConfigureErrorSource(
 {
     if (SourceType >= WheaErrSrcTypeMax || SourceType >= 32 || Configuration == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (InterlockedOr((volatile LONG *)&WheapConfiguredTypes, 1UL << SourceType) & (1UL << SourceType))
+        return STATUS_UNSUCCESSFUL;
     /* TODO: no platform error source exists to hand the configuration callbacks to */
-    InterlockedOr((volatile LONG *)&WheapConfiguredTypes, 1UL << SourceType);
     return STATUS_SUCCESS;
 }
 
@@ -441,7 +443,9 @@ WheaAddHwErrorReportSectionDeviceDriver(
     ULONG MaxLength = 0, MaxSections = 0;
     KIRQL OldIrql;
 
-    if (Report == NULL || BufferSet == NULL)
+    if (Report == NULL)
+        return STATUS_INVALID_HANDLE;
+    if (BufferSet == NULL)
         return STATUS_INVALID_PARAMETER;
     KeAcquireSpinLock(&WheapLock, &OldIrql);
     Source = WheapFindSource(Report->ErrorSourceId);
@@ -452,7 +456,7 @@ WheaAddHwErrorReportSectionDeviceDriver(
     }
     KeReleaseSpinLock(&WheapLock, OldIrql);
     if (Source == NULL)
-        return STATUS_NOT_FOUND;
+        return STATUS_DEVICE_REMOVED;
     if (SectionDataLength > MaxLength)
         return STATUS_INSUFFICIENT_RESOURCES;
     if (Report->SectionCount >= MaxSections)
@@ -482,10 +486,13 @@ WheaHwErrorReportSetSectionNameDeviceDriver(
     _In_ ULONG NameLength,
     _In_reads_bytes_(NameLength) PUCHAR Name)
 {
-    if (BufferSet == NULL || BufferSet->SectionFriendlyName == NULL || (Name == NULL && NameLength != 0))
-        return STATUS_INVALID_PARAMETER;
+    if (BufferSet == NULL)
+        return STATUS_INVALID_PARAMETER_1;
     if (NameLength > WHEA_GENERIC_ENTRY_TEXT_LEN)
         return STATUS_INVALID_PARAMETER_2;
+    if (Name == NULL)
+        return STATUS_INVALID_PARAMETER_3;
+    ASSERT(BufferSet->SectionFriendlyName != NULL);
     RtlZeroMemory(BufferSet->SectionFriendlyName, WHEA_GENERIC_ENTRY_TEXT_LEN);
     RtlCopyMemory(BufferSet->SectionFriendlyName, Name, NameLength);
     return STATUS_SUCCESS;
@@ -500,7 +507,7 @@ WheaHwErrorReportSetSeverityDeviceDriver(
     PWHEAP_REPORT Report = WheapReportFromHandle(ErrorHandle);
 
     if (Report == NULL)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_HANDLE;
     Report->Severity = ErrorSeverity;
     return STATUS_SUCCESS;
 }
@@ -528,7 +535,9 @@ WheaHwErrorReportSubmitDeviceDriver(
     PWHEAP_REPORT Report = WheapReportFromHandle(ErrorHandle);
 
     if (Report == NULL)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_HANDLE;
+    if (WheaErrorSourceGetState(Report->ErrorSourceId) == WheaErrSrcStateRemoved)
+        return STATUS_DEVICE_REMOVED;
     WheapCountError(Report->ErrorSourceId);
     DPRINT1("WHEA: device driver error source %lu reported %lu section(s), severity %d\n",
             Report->ErrorSourceId, Report->SectionCount, Report->Severity);
@@ -545,7 +554,7 @@ WheaHwErrorReportAbandonDeviceDriver(
     PWHEAP_REPORT Report = WheapReportFromHandle(ErrorHandle);
 
     if (Report == NULL)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_HANDLE;
     WheapFreeReport(Report);
     return STATUS_SUCCESS;
 }
@@ -606,6 +615,9 @@ WheaReportHwError(
     return STATUS_SUCCESS;
 }
 
+static const GUID WheapRecordCreatorGuid =
+    {0xcf07c4bd, 0xb789, 0x4e18, {0xb3, 0xc4, 0x1f, 0x73, 0x2c, 0xb5, 0x71, 0x31}};
+
 NTSTATUS
 NTAPI
 WheaInitializeRecordHeader(
@@ -623,6 +635,7 @@ WheaInitializeRecordHeader(
     Header->SignatureEnd = WHEA_ERROR_RECORD_SIGNATURE_END;
     Header->Severity = WheaErrSevInformational;
     Header->RecordId = (ULONGLONG)InterlockedIncrement64(&WheapNextRecordId);
+    Header->CreatorId = WheapRecordCreatorGuid;
 
     KeQuerySystemTime(&SystemTime);
     RtlTimeToTimeFields(&SystemTime, &Fields);
@@ -709,10 +722,13 @@ WheaRegisterErrorSourceOverride(
 {
     WHEA_ERROR_SOURCE_TYPE Type = OverrideSettings.Type;
 
-    if (Type >= WheaErrSrcTypeMax || OverrideConfig == NULL || OverrideCallback == NULL)
-        return STATUS_INVALID_PARAMETER;
+    if (Type >= WheaErrSrcTypeMax || Type == WheaErrSrcTypeDeviceDriver)
+        return STATUS_INVALID_PARAMETER_1;
+    if (OverrideConfig == NULL || OverrideConfig->Correct == NULL || OverrideConfig->Initialize == NULL ||
+        OverrideConfig->CreateRecord == NULL || OverrideConfig->Recover == NULL || OverrideConfig->Uninitialize == NULL)
+        return STATUS_INVALID_PARAMETER_2;
     if (InterlockedCompareExchangePointer((PVOID *)&WheapOverrides[Type].Callback, (PVOID)OverrideCallback, NULL) != NULL)
-        return STATUS_OBJECT_NAME_COLLISION;
+        return STATUS_ALREADY_REGISTERED;
     WheapOverrides[Type].Type = Type;
     WheapOverrides[Type].ErrorSourceId = WHEAP_FIRST_DRIVER_SOURCE_ID - 1 - Type;
     return STATUS_SUCCESS;
@@ -801,8 +817,7 @@ NTAPI
 HvlRegisterWheaErrorNotification(
     _In_ PHVL_WHEA_ERROR_NOTIFICATION Callback)
 {
-    if (Callback == NULL)
-        return STATUS_INVALID_PARAMETER;
+    UNREFERENCED_PARAMETER(Callback);
     /* FIXME: LiberNT does not run as a hypervisor root partition, so no hypervisor error is ever delivered */
     return STATUS_NOT_SUPPORTED;
 }
@@ -812,9 +827,8 @@ NTAPI
 HvlUnregisterWheaErrorNotification(
     _In_ PHVL_WHEA_ERROR_NOTIFICATION Callback)
 {
-    if (Callback == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_NOT_SUPPORTED;
+    UNREFERENCED_PARAMETER(Callback);
+    return STATUS_UNSUCCESSFUL;
 }
 
 NTSTATUS

@@ -7,6 +7,7 @@
 
 #include <ntoskrnl.h>
 #include "oplockp.h"
+#include <mountdev.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -63,8 +64,11 @@ FsRtlOplockBreakH2(
 {
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(GrantedAccess);
-    UNREFERENCED_PARAMETER(ShareAccess);
+    if (*Oplock == NULL)
+        return STATUS_SUCCESS;
+    if (IoGetCurrentIrpStackLocation(Irp)->MajorFunction == IRP_MJ_CREATE &&
+        (GrantedAccess == NULL) != (ShareAccess == NULL))
+        return STATUS_INVALID_PARAMETER;
     /* TODO: the access and sharing of the open being checked do not narrow which handle caching is broken */
     return FsRtlOplockBreakH(Oplock, Irp, Flags, Context, CompletionRoutine, PostIrpRoutine);
 }
@@ -128,13 +132,13 @@ NTAPI
 FsRtlOplockGetAnyBreakOwnerProcess(
     _In_ POPLOCK Oplock)
 {
-    PFSRTL_OPLOCK_STATE State = (PFSRTL_OPLOCK_STATE)*Oplock;
+    PFSRTL_OPLOCK_STATE State;
     PEPROCESS Process = NULL;
     PLIST_ENTRY Entry;
 
     PAGED_CODE();
 
-    if (State == NULL)
+    if (Oplock == NULL || (State = (PFSRTL_OPLOCK_STATE)*Oplock) == NULL)
         return NULL;
     ExAcquireFastMutex(&State->Mutex);
     for (Entry = State->BreakingGrants.Flink; Entry != &State->BreakingGrants; Entry = Entry->Flink)
@@ -145,7 +149,10 @@ FsRtlOplockGetAnyBreakOwnerProcess(
         {
             Process = IoGetRequestorProcess(Grant->Irp);
             if (Process != NULL)
+            {
+                ObReferenceObject(Process);
                 break;
+            }
         }
     }
     ExReleaseFastMutex(&State->Mutex);
@@ -164,12 +171,15 @@ FsRtlOplockKeysEqual(
 
     if (Fo1 == NULL || Fo2 == NULL)
         return FALSE;
+    if (Fo1 == Fo2)
+        return TRUE;
     Key1 = IoGetOplockKeyContextEx(Fo1);
     Key2 = IoGetOplockKeyContextEx(Fo2);
     if (Key1 == NULL || Key2 == NULL)
-        return (BOOLEAN)(Fo1 == Fo2);
-    return (BOOLEAN)(IsEqualGUID(&Key1->ParentOplockKey, &Key2->ParentOplockKey) &&
-                     IsEqualGUID(&Key1->TargetOplockKey, &Key2->TargetOplockKey));
+        return FALSE;
+    if (!(Key1->Flags & OPLOCK_KEY_FLAG_TARGET_KEY) || !(Key2->Flags & OPLOCK_KEY_FLAG_TARGET_KEY))
+        return FALSE;
+    return (BOOLEAN)IsEqualGUID(&Key1->TargetOplockKey, &Key2->TargetOplockKey);
 }
 
 NTSTATUS
@@ -275,6 +285,16 @@ FsRtlFindInTunnelCacheEx(
     return (BOOLEAN)(RtlEqualUnicodeString(Name, ShortName, FALSE) || RtlEqualUnicodeString(Name, LongName, FALSE));
 }
 
+BOOLEAN
+NTAPI
+FsRtlMdlRead(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG LockKey,
+    _Outptr_ PMDL *MdlChain,
+    _Out_ PIO_STATUS_BLOCK IoStatus);
+
 NTSTATUS
 NTAPI
 FsRtlMdlReadEx(
@@ -285,13 +305,49 @@ FsRtlMdlReadEx(
     _Outptr_ PMDL *MdlChain,
     _Out_ PIO_STATUS_BLOCK IoStatus)
 {
+    PDEVICE_OBJECT DeviceObject;
+    PIO_STACK_LOCATION Stack;
+    NTSTATUS Status;
+    PIRP Irp;
+
     PAGED_CODE();
 
-    *MdlChain = NULL;
-    if (!FsRtlMdlReadDev(FileObject, FileOffset, Length, LockKey, MdlChain, IoStatus, NULL))
-        return STATUS_UNSUCCESSFUL;
-    return IoStatus->Status;
+    if (FsRtlMdlRead(FileObject, FileOffset, Length, LockKey, MdlChain, IoStatus))
+        return STATUS_SUCCESS;
+
+    DeviceObject = IoGetRelatedDeviceObject(FileObject);
+    Irp = IoBuildAsynchronousFsdRequest(IRP_MJ_READ, DeviceObject, NULL, Length, FileOffset, NULL);
+    if (Irp == NULL)
+    {
+        IoStatus->Status = STATUS_INSUFFICIENT_RESOURCES;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MinorFunction = IRP_MN_MDL;
+    Stack->FileObject = FileObject;
+    Stack->Parameters.Read.Key = LockKey;
+    Irp->Flags |= IRP_SYNCHRONOUS_API;
+
+    Status = IoSynchronousCallDriver(DeviceObject, Irp);
+    *IoStatus = Irp->IoStatus;
+    if (NT_SUCCESS(Status))
+    {
+        *MdlChain = Irp->MdlAddress;
+        Irp->MdlAddress = NULL;
+    }
+    IoFreeIrp(Irp);
+    return Status;
 }
+
+BOOLEAN
+NTAPI
+FsRtlPrepareMdlWrite(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG LockKey,
+    _Outptr_ PMDL *MdlChain,
+    _Out_ PIO_STATUS_BLOCK IoStatus);
 
 NTSTATUS
 NTAPI
@@ -303,12 +359,38 @@ FsRtlPrepareMdlWriteEx(
     _Outptr_ PMDL *MdlChain,
     _Out_ PIO_STATUS_BLOCK IoStatus)
 {
+    PDEVICE_OBJECT DeviceObject;
+    PIO_STACK_LOCATION Stack;
+    NTSTATUS Status;
+    PIRP Irp;
+
     PAGED_CODE();
 
-    *MdlChain = NULL;
-    if (!FsRtlPrepareMdlWriteDev(FileObject, FileOffset, Length, LockKey, MdlChain, IoStatus, NULL))
-        return STATUS_UNSUCCESSFUL;
-    return IoStatus->Status;
+    if (FsRtlPrepareMdlWrite(FileObject, FileOffset, Length, LockKey, MdlChain, IoStatus))
+        return STATUS_SUCCESS;
+
+    DeviceObject = IoGetRelatedDeviceObject(FileObject);
+    Irp = IoBuildAsynchronousFsdRequest(IRP_MJ_WRITE, DeviceObject, NULL, Length, FileOffset, IoStatus);
+    if (Irp == NULL)
+    {
+        IoStatus->Status = STATUS_INSUFFICIENT_RESOURCES;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MinorFunction = IRP_MN_MDL;
+    Stack->FileObject = FileObject;
+    Stack->Parameters.Write.Key = LockKey;
+    Irp->Flags |= IRP_SYNCHRONOUS_API;
+
+    Status = IoSynchronousCallDriver(DeviceObject, Irp);
+    if (NT_SUCCESS(Status))
+    {
+        *MdlChain = Irp->MdlAddress;
+        Irp->MdlAddress = NULL;
+        *IoStatus = Irp->IoStatus;
+    }
+    IoFreeIrp(Irp);
+    return Status;
 }
 
 PVOID
@@ -422,6 +504,17 @@ FsRtlGetVirtualDiskNestingLevel(
 
     if (DeviceObject == NULL || NestingLevel == NULL)
         return STATUS_INVALID_PARAMETER;
+    switch (DeviceObject->DeviceType)
+    {
+        case FILE_DEVICE_CD_ROM:
+        case FILE_DEVICE_CD_ROM_FILE_SYSTEM:
+        case FILE_DEVICE_DISK:
+        case FILE_DEVICE_DISK_FILE_SYSTEM:
+        case FILE_DEVICE_VIRTUAL_DISK:
+            break;
+        default:
+            return STATUS_INVALID_DEVICE_REQUEST;
+    }
     /* TODO: the disk image miniport does not report how deeply a mounted image is nested */
     *NestingLevel = 0;
     if (NestingFlags != NULL)
@@ -449,8 +542,11 @@ NTAPI
 FsRtlIsDaxVolume(
     _In_ PFILE_OBJECT FileObject)
 {
-    UNREFERENCED_PARAMETER(FileObject);
-    return FALSE;
+    PVPB Vpb = FileObject->Vpb;
+
+    if (Vpb == NULL || Vpb->DeviceObject == NULL)
+        return FALSE;
+    return (Vpb->DeviceObject->Flags & DO_DAX_VOLUME) != 0;
 }
 
 PFN_NUMBER
@@ -537,8 +633,6 @@ FsRtlIssueDeviceIoControl(
 
     PAGED_CODE();
 
-    if (IosbInformation != NULL)
-        *IosbInformation = 0;
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     Irp = IoBuildDeviceIoControlRequest(IoCtl, DeviceObject, InputBuffer, InputBufferLength, OutputBuffer,
                                         OutputBufferLength, FALSE, &Event, &IoStatus);
@@ -552,7 +646,7 @@ FsRtlIssueDeviceIoControl(
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
     }
-    if (IosbInformation != NULL)
+    if (NT_SUCCESS(Status) && IosbInformation != NULL)
         *IosbInformation = IoStatus.Information;
     return Status;
 }
@@ -579,6 +673,8 @@ FsRtlKernelFsControlFile(
 
     if (FileObject == NULL || RetOutputBufferSize == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (FileObject->Flags & FO_DIRECT_DEVICE_OPEN)
+        return STATUS_INVALID_DEVICE_REQUEST;
     *RetOutputBufferSize = 0;
 
     DeviceObject = IoGetRelatedDeviceObject(FileObject);
@@ -619,6 +715,8 @@ FsRtlQueryInformationFile(
 
     if (FileObject == NULL || RetFileInformationSize == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (FileObject->Flags & FO_DIRECT_DEVICE_OPEN)
+        return STATUS_INVALID_DEVICE_REQUEST;
     *RetFileInformationSize = 0;
     return IoQueryFileInformation(FileObject, FileInformationClass, Length, FileInformation, RetFileInformationSize);
 }
@@ -780,10 +878,9 @@ FsRtlSetDriverBacking(
     _In_ PDRIVER_OBJECT DriverObj,
     _In_ ULONG Flags)
 {
-    PAGED_CODE();
-
-    if (DriverObj == NULL || (Flags & ~FSRTL_DRIVER_BACKING_FLAG_USE_PAGE_FILE))
-        return STATUS_INVALID_PARAMETER;
+    if (!(Flags & FSRTL_DRIVER_BACKING_FLAG_USE_PAGE_FILE))
+        return STATUS_SUCCESS;
+    ASSERT(DriverObj != NULL);
     /* TODO: driver images stay backed by their image file; page file backing is not set up */
     return STATUS_SUCCESS;
 }
@@ -794,11 +891,19 @@ FsRtlVolumeDeviceToCorrelationId(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
     _Out_ GUID *Guid)
 {
-    PAGED_CODE();
+    GUID Stable;
+    NTSTATUS Status;
 
-    if (VolumeDeviceObject == NULL || Guid == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return IoVolumeDeviceToGuid(VolumeDeviceObject, Guid);
+    PAGED_CODE();
+    ASSERT(VolumeDeviceObject != NULL && Guid != NULL);
+
+    RtlZeroMemory(&Stable, sizeof(Stable));
+    Status = FsRtlIssueDeviceIoControl(VolumeDeviceObject, IOCTL_MOUNTDEV_QUERY_STABLE_GUID, 0, NULL, 0,
+                                       &Stable, sizeof(Stable), NULL);
+    if (!NT_SUCCESS(Status))
+        return IoVolumeDeviceToGuid(VolumeDeviceObject, Guid);
+    *Guid = Stable;
+    return Status;
 }
 
 /* EOF */

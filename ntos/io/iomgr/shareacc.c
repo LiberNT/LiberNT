@@ -10,6 +10,8 @@
 #define NDEBUG
 #include <debug.h>
 
+#define IOP_SHARE_ACCESS_SKIP_LINK_DELETERS 0x00000080
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -340,13 +342,46 @@ IoSetLinkShareAccess(
     _Out_opt_ PLINK_SHARE_ACCESS LinkShareAccess,
     _In_ ULONG IoShareAccessFlags)
 {
+    BOOLEAN Ignoring;
+
     PAGED_CODE();
 
-    RtlZeroMemory(ShareAccess, sizeof(*ShareAccess));
-    IoCheckLinkShareAccess(DesiredAccess, DesiredShareAccess, FileObject, ShareAccess, LinkShareAccess,
-                           (IoShareAccessFlags | IO_CHECK_SHARE_ACCESS_UPDATE_SHARE_ACCESS) &
-                           ~(IO_CHECK_SHARE_ACCESS_DONT_CHECK_READ | IO_CHECK_SHARE_ACCESS_DONT_CHECK_WRITE |
-                             IO_CHECK_SHARE_ACCESS_DONT_CHECK_DELETE));
+    FileObject->ReadAccess = (DesiredAccess & (FILE_READ_DATA | FILE_EXECUTE)) != 0;
+    FileObject->WriteAccess = (DesiredAccess & (FILE_WRITE_DATA | FILE_APPEND_DATA)) != 0;
+    FileObject->DeleteAccess = (DesiredAccess & DELETE) != 0;
+    Ignoring = IoIsFileObjectIgnoringSharing(FileObject);
+
+    if (!FileObject->ReadAccess && !FileObject->WriteAccess && !FileObject->DeleteAccess)
+    {
+        RtlZeroMemory(ShareAccess, sizeof(*ShareAccess));
+        return;
+    }
+
+    FileObject->SharedRead = (DesiredShareAccess & FILE_SHARE_READ) != 0;
+    FileObject->SharedWrite = (DesiredShareAccess & FILE_SHARE_WRITE) != 0;
+    FileObject->SharedDelete = (DesiredShareAccess & FILE_SHARE_DELETE) != 0;
+    if ((LONG)IoShareAccessFlags < 0 && !FileObject->SharedRead)
+        FileObject->SharedRead = TRUE;
+
+    if (Ignoring)
+    {
+        RtlZeroMemory(ShareAccess, sizeof(*ShareAccess));
+        return;
+    }
+    ShareAccess->OpenCount = 1;
+    ShareAccess->Readers = FileObject->ReadAccess;
+    ShareAccess->Writers = FileObject->WriteAccess;
+    ShareAccess->Deleters = FileObject->DeleteAccess;
+    ShareAccess->SharedRead = FileObject->SharedRead;
+    ShareAccess->SharedWrite = FileObject->SharedWrite;
+    ShareAccess->SharedDelete = FileObject->SharedDelete;
+    if (LinkShareAccess != NULL)
+    {
+        LinkShareAccess->OpenCount++;
+        if (!(IoShareAccessFlags & IOP_SHARE_ACCESS_SKIP_LINK_DELETERS))
+            LinkShareAccess->Deleters += FileObject->DeleteAccess;
+        LinkShareAccess->SharedDelete += FileObject->SharedDelete;
+    }
 }
 
 static
@@ -355,8 +390,11 @@ IopAdjustLinkShareAccess(
     _In_ PFILE_OBJECT FileObject,
     _Inout_ PSHARE_ACCESS ShareAccess,
     _Inout_opt_ PLINK_SHARE_ACCESS LinkShareAccess,
+    _In_ ULONG Flags,
     _In_ LONG Delta)
 {
+    if (IoIsFileObjectIgnoringSharing(FileObject))
+        return;
     if (!FileObject->ReadAccess && !FileObject->WriteAccess && !FileObject->DeleteAccess)
         return;
 
@@ -372,7 +410,8 @@ IopAdjustLinkShareAccess(
     {
         ASSERT(Delta > 0 || LinkShareAccess->OpenCount > 0);
         LinkShareAccess->OpenCount += Delta;
-        if (FileObject->DeleteAccess) LinkShareAccess->Deleters += Delta;
+        if (FileObject->DeleteAccess && !(Flags & IOP_SHARE_ACCESS_SKIP_LINK_DELETERS))
+            LinkShareAccess->Deleters += Delta;
         if (FileObject->SharedDelete) LinkShareAccess->SharedDelete += Delta;
     }
 }
@@ -385,7 +424,7 @@ IoUpdateLinkShareAccess(
     _Inout_opt_ PLINK_SHARE_ACCESS LinkShareAccess)
 {
     PAGED_CODE();
-    IopAdjustLinkShareAccess(FileObject, ShareAccess, LinkShareAccess, 1);
+    IopAdjustLinkShareAccess(FileObject, ShareAccess, LinkShareAccess, 0, 1);
 }
 
 VOID
@@ -397,8 +436,7 @@ IoUpdateLinkShareAccessEx(
     _In_ ULONG IoShareAccessFlags)
 {
     PAGED_CODE();
-    IopAdjustLinkShareAccess(FileObject, ShareAccess,
-                             (IoShareAccessFlags & IO_CHECK_SHARE_ACCESS_FORCE_USING_SCB) ? NULL : LinkShareAccess, 1);
+    IopAdjustLinkShareAccess(FileObject, ShareAccess, LinkShareAccess, IoShareAccessFlags, 1);
 }
 
 VOID
@@ -409,7 +447,7 @@ IoRemoveLinkShareAccess(
     _Inout_opt_ PLINK_SHARE_ACCESS LinkShareAccess)
 {
     PAGED_CODE();
-    IopAdjustLinkShareAccess(FileObject, ShareAccess, LinkShareAccess, -1);
+    IopAdjustLinkShareAccess(FileObject, ShareAccess, LinkShareAccess, 0, -1);
 }
 
 VOID
@@ -421,6 +459,5 @@ IoRemoveLinkShareAccessEx(
     _In_ ULONG IoShareAccessFlags)
 {
     PAGED_CODE();
-    IopAdjustLinkShareAccess(FileObject, ShareAccess,
-                             (IoShareAccessFlags & IO_CHECK_SHARE_ACCESS_FORCE_USING_SCB) ? NULL : LinkShareAccess, -1);
+    IopAdjustLinkShareAccess(FileObject, ShareAccess, LinkShareAccess, IoShareAccessFlags, -1);
 }

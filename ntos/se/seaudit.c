@@ -1003,6 +1003,10 @@ SeAuditFipsCryptoSelftests(
     /* TODO: nothing is written down, the authority keeping no log */
 }
 
+#define SEP_EVENTLOG_AUDIT_SUCCESS 0x0008
+#define SEP_EVENTLOG_AUDIT_FAILURE 0x0010
+#define SEP_MAX_REPORTED_AUDIT_PARAMETERS 28
+
 NTSTATUS
 NTAPI
 SeReportSecurityEventWithSubCategory(
@@ -1012,7 +1016,11 @@ SeReportSecurityEventWithSubCategory(
     _In_ PSE_ADT_PARAMETER_ARRAY AuditParameters,
     _In_ ULONG AuditSubcategoryId)
 {
-    UNREFERENCED_PARAMETER(AuditSubcategoryId);
+    if (Flags != 0 || SourceName == NULL || SourceName->Buffer == NULL || SourceName->Length == 0 ||
+        AuditParameters == NULL || AuditSubcategoryId < 100 || AuditSubcategoryId - 100 > 0x3A ||
+        AuditParameters->ParameterCount > SEP_MAX_REPORTED_AUDIT_PARAMETERS ||
+        !(AuditParameters->Type & (SEP_EVENTLOG_AUDIT_SUCCESS | SEP_EVENTLOG_AUDIT_FAILURE)))
+        return STATUS_INVALID_PARAMETER;
     return SeReportSecurityEvent(Flags, SourceName, UserSid, AuditParameters);
 }
 

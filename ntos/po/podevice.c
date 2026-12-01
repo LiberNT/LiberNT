@@ -573,8 +573,11 @@ NTAPI
 PoSetDeviceBusyEx(
     _Inout_ PULONG IdlePointer)
 {
+    PDEVICE_OBJECT_POWER_EXTENSION Dope;
+
     ASSERT(IdlePointer != NULL);
-    InterlockedExchange((PLONG)IdlePointer, 0);
+    Dope = CONTAINING_RECORD(IdlePointer, DEVICE_OBJECT_POWER_EXTENSION, IdleCount);
+    InterlockedIncrement((PLONG)&Dope->BusyCount);
 }
 
 VOID
@@ -582,8 +585,12 @@ NTAPI
 PoStartDeviceBusy(
     _Inout_ PULONG IdlePointer)
 {
+    PDEVICE_OBJECT_POWER_EXTENSION Dope;
+
     ASSERT(IdlePointer != NULL);
-    InterlockedExchange((PLONG)IdlePointer, 0);
+    Dope = CONTAINING_RECORD(IdlePointer, DEVICE_OBJECT_POWER_EXTENSION, IdleCount);
+    InterlockedIncrement((PLONG)&Dope->BusyCount);
+    InterlockedIncrement((PLONG)&Dope->BusyReference);
 }
 
 VOID
@@ -591,8 +598,13 @@ NTAPI
 PoEndDeviceBusy(
     _Inout_ PULONG IdlePointer)
 {
+    PDEVICE_OBJECT_POWER_EXTENSION Dope;
+    LONG Reference;
+
     ASSERT(IdlePointer != NULL);
-    InterlockedExchange((PLONG)IdlePointer, 0);
+    Dope = CONTAINING_RECORD(IdlePointer, DEVICE_OBJECT_POWER_EXTENSION, IdleCount);
+    Reference = InterlockedDecrement((PLONG)&Dope->BusyReference);
+    ASSERT(Reference >= 0);
 }
 
 static PDEVICE_OBJECT PopWakeDevice;

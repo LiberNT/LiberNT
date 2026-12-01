@@ -1259,15 +1259,12 @@ IoSetShadowFileInformation(
     PFILE_OBJECT_EXTENSION Extension;
     NTSTATUS Status;
 
-    if (FileObject == NULL || BackingFileObject == NULL)
-        return STATUS_INVALID_PARAMETER;
+    ASSERT(FileObject != NULL);
     Status = IopAllocateFileObjectExtension(FileObject);
     if (!NT_SUCCESS(Status))
         return Status;
     Extension = IopFileObjectExtension(FileObject);
     ASSERT(Extension != NULL);
-    if (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_SHADOW_FILE)
-        return STATUS_INVALID_PARAMETER;
     Extension->ShadowFile.BackingFileObject = BackingFileObject;
     Extension->ShadowFile.BackingFltInstance = BackingFltInstance;
     InterlockedOr((PLONG)&Extension->FoExtFlags, IOP_FILE_OBJECT_EXT_SHADOW_FILE);

@@ -178,27 +178,6 @@ SeAdjustObjectSecurity(
     return STATUS_NOT_IMPLEMENTED;
 }
 
-static
-BOOLEAN
-SepDaclHasCriticalAce(
-    _In_ PACL Dacl,
-    _In_ PACE_HEADER Wanted)
-{
-    PACE_HEADER Ace;
-    ULONG Index;
-
-    if (Dacl == NULL)
-        return FALSE;
-    for (Index = 0; Index < Dacl->AceCount; Index++)
-    {
-        if (!NT_SUCCESS(RtlGetAce(Dacl, Index, (PVOID *)&Ace)))
-            continue;
-        if (Ace->AceSize == Wanted->AceSize && RtlCompareMemory(Ace, Wanted, Wanted->AceSize) == Wanted->AceSize)
-            return TRUE;
-    }
-    return FALSE;
-}
-
 VOID
 NTAPI
 SeCheckForCriticalAceRemoval(
@@ -207,43 +186,10 @@ SeCheckForCriticalAceRemoval(
     _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
     _Out_ PBOOLEAN AceRemoved)
 {
-    PACL Current = NULL, New = NULL;
-    BOOLEAN Present = FALSE, Defaulted;
-    PACE_HEADER Ace;
-    ULONG Index;
-
-    PAGED_CODE();
-
+    UNREFERENCED_PARAMETER(CurrentDescriptor);
+    UNREFERENCED_PARAMETER(NewDescriptor);
+    UNREFERENCED_PARAMETER(SubjectSecurityContext);
     *AceRemoved = FALSE;
-    if (SubjectSecurityContext != NULL)
-    {
-        PRIVILEGE_SET Privileges;
-
-        Privileges.PrivilegeCount = 1;
-        Privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
-        Privileges.Privilege[0].Luid = SeTcbPrivilege;
-        Privileges.Privilege[0].Attributes = 0;
-        if (SePrivilegeCheck(&Privileges, SubjectSecurityContext, UserMode))
-            return;
-    }
-    if (CurrentDescriptor == NULL ||
-        !NT_SUCCESS(RtlGetDaclSecurityDescriptor(CurrentDescriptor, &Present, &Current, &Defaulted)) ||
-        !Present || Current == NULL)
-        return;
-    if (NewDescriptor != NULL &&
-        (!NT_SUCCESS(RtlGetDaclSecurityDescriptor(NewDescriptor, &Present, &New, &Defaulted)) || !Present))
-        New = NULL;
-
-    for (Index = 0; Index < Current->AceCount; Index++)
-    {
-        if (!NT_SUCCESS(RtlGetAce(Current, Index, (PVOID *)&Ace)) || !(Ace->AceFlags & CRITICAL_ACE_FLAG))
-            continue;
-        if (!SepDaclHasCriticalAce(New, Ace))
-        {
-            *AceRemoved = TRUE;
-            return;
-        }
-    }
 }
 
 ULONG
@@ -253,28 +199,53 @@ SeComputeAutoInheritByObjectType(
     _In_opt_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _In_opt_ PSECURITY_DESCRIPTOR ParentSecurityDescriptor)
 {
-    SECURITY_DESCRIPTOR_CONTROL Control = 0;
+    POBJECT_TYPE Type = ObjectType;
+    SECURITY_DESCRIPTOR_CONTROL Control = 0, ParentControl = 0;
+    BOOLEAN SaclPresent = FALSE, SaclDefaulted;
+    PACL Sacl = NULL;
+    PACE_HEADER Ace;
     ULONG Revision;
     ULONG Flags = 0;
+    ULONG Index;
 
     PAGED_CODE();
+    ASSERT(Type != NULL);
 
-    if (ObjectType == NULL)
-        return 0;
-    if (ParentSecurityDescriptor != NULL &&
-        NT_SUCCESS(RtlGetControlSecurityDescriptor(ParentSecurityDescriptor, &Control, &Revision)))
+    if (Type->SeMandatoryLabelMask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP)
+        Flags |= SEF_MACL_NO_WRITE_UP;
+    if (Type->SeMandatoryLabelMask & SYSTEM_MANDATORY_LABEL_NO_READ_UP)
+        Flags |= SEF_MACL_NO_READ_UP;
+    if (Type->SeMandatoryLabelMask & SYSTEM_MANDATORY_LABEL_NO_EXECUTE_UP)
+        Flags |= SEF_MACL_NO_EXECUTE_UP;
+    /* FIXME: Windows 11 also applies the type's SeTrustConstraintMask for the types that ask for it */
+
+    if (SecurityDescriptor != NULL)
     {
-        if (Control & SE_DACL_AUTO_INHERITED)
-            Flags |= SEF_DACL_AUTO_INHERIT;
-        if (Control & SE_SACL_AUTO_INHERITED)
-            Flags |= SEF_SACL_AUTO_INHERIT;
+        if (!NT_SUCCESS(RtlGetControlSecurityDescriptor(SecurityDescriptor, &Control, &Revision)))
+            Control = 0;
+        if (Flags != 0 && (Control & SE_SACL_PRESENT) &&
+            NT_SUCCESS(RtlGetSaclSecurityDescriptor(SecurityDescriptor, &SaclPresent, &Sacl, &SaclDefaulted)) &&
+            SaclPresent && Sacl != NULL)
+        {
+            for (Index = 0; Index < Sacl->AceCount; Index++)
+            {
+                if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)))
+                    break;
+                if (Ace->AceType == SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+                {
+                    Flags = 0;
+                    break;
+                }
+            }
+        }
     }
-    else if (SecurityDescriptor != NULL &&
-             NT_SUCCESS(RtlGetControlSecurityDescriptor(SecurityDescriptor, &Control, &Revision)))
+
+    if (ParentSecurityDescriptor != NULL &&
+        NT_SUCCESS(RtlGetControlSecurityDescriptor(ParentSecurityDescriptor, &ParentControl, &Revision)))
     {
-        if (Control & (SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ))
+        if (!(Control & SE_DACL_PRESENT) && (ParentControl & SE_DACL_AUTO_INHERITED))
             Flags |= SEF_DACL_AUTO_INHERIT;
-        if (Control & (SE_SACL_AUTO_INHERITED | SE_SACL_AUTO_INHERIT_REQ))
+        if (!(Control & SE_SACL_PRESENT) && (ParentControl & SE_SACL_AUTO_INHERITED))
             Flags |= SEF_SACL_AUTO_INHERIT;
     }
     return Flags;
@@ -329,15 +300,27 @@ SeRegisterImageVerificationCallback(
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Token);
 
-    if (CallbackHandle == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *CallbackHandle = NULL;
-    if (CallbackFunction == NULL || ImageType >= SeImageTypeMax)
-        return STATUS_INVALID_PARAMETER;
+    if (ImageType == SeImageTypeDriver)
+    {
+        if (CallbackType != SeImageVerificationCallbackInformational)
+            return STATUS_INVALID_PARAMETER_2;
+    }
+    else if (ImageType == SeImageTypeAll)
+    {
+        if (CallbackType != SeImageVerificationCallbackBlock)
+            return STATUS_INVALID_PARAMETER_2;
+    }
+    else
+    {
+        return STATUS_INVALID_PARAMETER_1;
+    }
+    if (Token != NULL)
+        return STATUS_INVALID_PARAMETER_5;
+    ASSERT(CallbackFunction != NULL && CallbackHandle != NULL);
 
     Callback = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Callback), SEP_IMAGE_CALLBACK_TAG);
     if (Callback == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return STATUS_NO_MEMORY;
     Callback->ImageType = ImageType;
     Callback->CallbackType = CallbackType;
     Callback->Function = CallbackFunction;

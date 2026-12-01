@@ -34,8 +34,12 @@ FsRtlpVolumeEventGuid(
         case FSRTL_VOLUME_PREPARING_EJECT:
             return &GUID_IO_VOLUME_PREPARING_EJECT;
         case FSRTL_VOLUME_CHANGE_SIZE: return &GUID_IO_VOLUME_CHANGE_SIZE;
-
-        /* TODO: the published ioevent.h carries no GUID for NEEDS_CHKDSK, WORM_NEAR_FULL, WEARING_OUT, FORCED_CLOSED, INFO_MAKE_COMPAT or BACKGROUND_FORMAT */
+        case FSRTL_VOLUME_NEEDS_CHKDSK: return &GUID_IO_VOLUME_NEED_CHKDSK;
+        case FSRTL_VOLUME_WORM_NEAR_FULL: return &GUID_IO_VOLUME_WORM_NEAR_FULL;
+        case FSRTL_VOLUME_WEARING_OUT: return &GUID_IO_VOLUME_WEARING_OUT;
+        case FSRTL_VOLUME_FORCED_CLOSED: return &GUID_IO_VOLUME_FORCE_CLOSED;
+        case FSRTL_VOLUME_INFO_MAKE_COMPAT: return &GUID_IO_VOLUME_INFO_MAKE_COMPAT;
+        case FSRTL_VOLUME_BACKGROUND_FORMAT: return &GUID_IO_VOLUME_BACKGROUND_FORMAT;
         default: return NULL;
     }
 }
@@ -156,34 +160,30 @@ FsRtlNotifyVolumeEventEx(
     _In_ ULONG EventCode,
     _In_ PTARGET_DEVICE_CUSTOM_NOTIFICATION Event)
 {
-    PTARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
-    PVPB Vpb;
-    ULONG Size;
+    PDEVICE_OBJECT Target;
+    const GUID *Guid;
+    NTSTATUS Status;
 
     PAGED_CODE();
 
     if (Event == NULL)
         return FsRtlNotifyVolumeEvent(FileObject, EventCode);
 
-    Size = Event->Size;
-    if (Size < FIELD_OFFSET(TARGET_DEVICE_CUSTOM_NOTIFICATION, CustomDataBuffer) || Size > MAXUSHORT)
+    Status = IoGetRelatedTargetDevice(FileObject, &Target);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Guid = FsRtlpVolumeEventGuid(EventCode);
+    if (Guid == NULL)
+    {
+        ObDereferenceObject(Target);
         return STATUS_INVALID_PARAMETER;
-
-    Vpb = FsRtlpVpbOf(FileObject);
-    if ((Vpb == NULL) || (Vpb->RealDevice == NULL))
-        return STATUS_INVALID_PARAMETER;
-
-    Notification = ExAllocatePoolWithTag(NonPagedPool, Size, FSRTL_VOLUME_TAG);
-    if (Notification == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-
-    RtlCopyMemory(Notification, Event, Size);
-    Notification->FileObject = FileObject;
-
-    IoReportTargetDeviceChangeAsynchronous(Vpb->RealDevice,
-                                           Notification,
-                                           FsRtlpVolumeEventComplete,
-                                           Notification);
+    }
+    Event->Event = *Guid;
+    if (EventCode >= FSRTL_VOLUME_DISMOUNT && EventCode <= FSRTL_VOLUME_UNLOCK)
+        IoReportTargetDeviceChange(Target, Event);
+    else
+        IoReportTargetDeviceChangeAsynchronous(Target, Event, NULL, NULL);
+    ObDereferenceObject(Target);
     return STATUS_SUCCESS;
 }
 

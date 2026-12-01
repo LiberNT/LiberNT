@@ -26,15 +26,38 @@ ExCreatePool(
     _In_opt_ POOL_CREATE_EXTENDED_PARAMS *Params,
     _Out_ HANDLE *PoolHandle)
 {
-    UNREFERENCED_PARAMETER(Flags);
+    PPOOL_CREATE_EXTENDED_PARAMETER Name = NULL;
+    ULONG Index;
+
     UNREFERENCED_PARAMETER(Tag);
-    UNREFERENCED_PARAMETER(Params);
 
     PAGED_CODE();
 
-    if (PoolHandle == NULL)
-        return STATUS_INVALID_PARAMETER;
-    /* FIXME: secure pools need virtualization-based security, which this system does not run */
+    if (Params != NULL)
+    {
+        for (Index = 0; Index < Params->ParameterCount; Index++)
+        {
+            if (Params->Parameters[Index].Type != PoolCreateExtendedParameterName || Name != NULL)
+                return STATUS_INVALID_PARAMETER_3;
+            Name = &Params->Parameters[Index];
+        }
+    }
+    switch (Flags & POOL_CREATE_FLG_POOL_TYPES)
+    {
+        case POOL_CREATE_FLG_SECURE_POOL:
+            if (Name != NULL)
+                return STATUS_INVALID_PARAMETER_3;
+            break;
+        case POOL_CREATE_FLG_PAGED_POOL:
+        case POOL_CREATE_FLG_NONPAGED_POOL:
+            if (Name == NULL)
+                return STATUS_INVALID_PARAMETER_3;
+            break;
+        default:
+            return STATUS_INVALID_PARAMETER_1;
+    }
+    ASSERT(PoolHandle != NULL);
+    /* FIXME: no secure or named private pool can be created */
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -43,9 +66,10 @@ NTAPI
 ExDestroyPool(
     _In_ HANDLE PoolHandle)
 {
-    PAGED_CODE();
-    ASSERT(PoolHandle == NULL);
     UNREFERENCED_PARAMETER(PoolHandle);
+
+    /* FIXME: no secure pool can be created, so every handle passed here is unknown */
+    KeBugCheckEx(BAD_POOL_CALLER, 0x9E, 0, 0, 0);
 }
 
 NTSTATUS

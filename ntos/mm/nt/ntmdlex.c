@@ -23,13 +23,14 @@ MmAllocateContiguousMemoryEx(
 {
     PVOID Va;
 
-    UNREFERENCED_PARAMETER(Tag);
 
     if (BaseAddress == NULL || NumberOfBytes == NULL)
         return STATUS_INVALID_PARAMETER;
     *BaseAddress = NULL;
-    if (*NumberOfBytes == 0 || PartitionObject != NULL ||
-        (Flags & ~(ULONG)MM_ALLOCATE_CONTIGUOUS_MEMORY_FAST_ONLY) != 0)
+    if ((Flags & ~(ULONG)MM_ALLOCATE_CONTIGUOUS_MEMORY_FAST_ONLY) != 0 ||
+        Tag == 0 || Tag == 'tnoC' || Tag == 'TnoC')
+        return STATUS_INVALID_PARAMETER;
+    if (*NumberOfBytes == 0 || PartitionObject != NULL)
         return STATUS_INVALID_PARAMETER;
 
     Va = MmAllocateContiguousNodeMemory(*NumberOfBytes, LowestAcceptableAddress, HighestAcceptableAddress,
@@ -49,8 +50,15 @@ MmAllocateMappingAddressEx(
     _In_ ULONG PoolTag,
     _In_ ULONG Flags)
 {
+    SIZE_T Pages = BYTES_TO_PAGES(NumberOfBytes);
+
+    if (Flags & ~MM_MAPPING_ADDRESS_DIVISIBLE)
+        return NULL;
+    if (Pages == 0)
+        KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x100, 0, PoolTag, 0);
+    if (PoolTag == 0 || (ULONG64)Pages > MAXULONG)
+        return NULL;
     /* TODO: MM_MAPPING_ADDRESS_DIVISIBLE does not let parts of the range be mapped independently */
-    UNREFERENCED_PARAMETER(Flags);
     return MmAllocateMappingAddress(NumberOfBytes, PoolTag);
 }
 
@@ -77,8 +85,12 @@ MmFreePagesFromMdlEx(
     _Inout_ PMDL MemoryDescriptorList,
     _In_ ULONG Flags)
 {
-    /* TODO: MM_DONT_ZERO_ALLOCATION-style free flags do not skip the zeroing of freed pages */
-    UNREFERENCED_PARAMETER(Flags);
+    if ((Flags & ~MM_FREE_MDL_PAGES_ZERO) != 0 || BYTE_OFFSET(MemoryDescriptorList->ByteCount) != 0)
+    {
+        KeBugCheckEx(MEMORY_MANAGEMENT, 0x122E, (ULONG_PTR)MemoryDescriptorList, Flags,
+                     MemoryDescriptorList->ByteCount);
+    }
+    /* TODO: MM_FREE_MDL_PAGES_ZERO does not zero the pages before they are freed */
     MmFreePagesFromMdl(MemoryDescriptorList);
 }
 
@@ -91,7 +103,7 @@ MiCacheTypeOfFrame(
     LONG Flags;
 
     if (!MiPfnTracked(&MiSystem.Pfn, Frame))
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_ADDRESS;
 
     Flags = MI_ATOMIC_READ32(&MiSystem.Pfn.Pfn[Frame].CacheFlags);
     if (Flags == MI_PFN_CACHE_UNASSIGNED || (Flags & MI_LEAF_CACHE_MASK) == 0)
@@ -121,8 +133,10 @@ MmGetCacheAttributeEx(
     _In_ ULONG Flags,
     _Out_ MEMORY_CACHING_TYPE *CacheType)
 {
-    if (CacheType == NULL || Flags != 0)
-        return STATUS_INVALID_PARAMETER;
+    if (Flags & ~MM_GET_CACHE_ATTRIBUTE_IO_SPACE)
+        return STATUS_INVALID_PARAMETER_2;
+    ASSERT(CacheType != NULL);
+    /* FIXME: no attribute table describes I/O space outside the PFN database, so MM_GET_CACHE_ATTRIBUTE_IO_SPACE finds nothing more */
     return MiCacheTypeOfFrame((ULONG64)PhysicalAddress.QuadPart >> PAGE_SHIFT, CacheType);
 }
 
@@ -132,7 +146,8 @@ MmGetPhysicalMemoryRangesEx2(
     _In_opt_ PVOID PartitionObject,
     _In_ ULONG Flags)
 {
-    if (Flags != 0)
+    if ((Flags & ~(MM_GET_PHYSICAL_MEMORY_RANGES_INCLUDE_FILE_ONLY | MM_GET_PHYSICAL_MEMORY_RANGES_INCLUDE_ALL_PARTITIONS)) ||
+        ((Flags & MM_GET_PHYSICAL_MEMORY_RANGES_INCLUDE_ALL_PARTITIONS) && PartitionObject != NULL))
         return NULL;
     return MmGetPhysicalMemoryRangesEx(PartitionObject);
 }
@@ -198,7 +213,8 @@ MmMapMemoryDumpMdlEx(
     UNREFERENCED_PARAMETER(Va);
     UNREFERENCED_PARAMETER(PageTotal);
     UNREFERENCED_PARAMETER(MemoryDumpMdl);
-    UNREFERENCED_PARAMETER(Flags);
+    if (Flags & ~MM_DUMP_MAP_INVALIDATE)
+        return STATUS_INVALID_PARAMETER_4;
     /* FIXME: the dump stack maps its pages itself and has no reserved dump mapping to hand out */
     return STATUS_NOT_SUPPORTED;
 }
@@ -211,12 +227,16 @@ MmMdlPageContentsState(
 {
     ASSERT(MemoryDescriptorList != NULL);
 
+    if (State == MmMdlPageContentsQuery)
+    {
+        return (MemoryDescriptorList->MdlFlags & MDL_PAGE_CONTENTS_INVARIANT) ?
+               MmMdlPageContentsInvariant : MmMdlPageContentsDynamic;
+    }
     if (State == MmMdlPageContentsInvariant)
         MemoryDescriptorList->MdlFlags |= MDL_PAGE_CONTENTS_INVARIANT;
-    else if (State == MmMdlPageContentsDynamic)
+    else
         MemoryDescriptorList->MdlFlags &= ~MDL_PAGE_CONTENTS_INVARIANT;
-    return (MemoryDescriptorList->MdlFlags & MDL_PAGE_CONTENTS_INVARIANT) ?
-           MmMdlPageContentsInvariant : MmMdlPageContentsDynamic;
+    return State;
 }
 
 LOGICAL
@@ -224,30 +244,13 @@ NTAPI
 MmMdlPagesAreZero(
     _In_ PMDL Mdl)
 {
-    PUCHAR Va;
-    ULONG Length, Index;
-    BOOLEAN Mapped;
-    LOGICAL Zero = TRUE;
-
     ASSERT(Mdl != NULL);
 
-    Mapped = (Mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)) == 0;
-    Va = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority | MdlMappingNoExecute);
-    if (Va == NULL)
+    if ((Mdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_PAGE_CONTENTS_INVARIANT)) !=
+        (MDL_PAGES_LOCKED | MDL_PAGE_CONTENTS_INVARIANT))
         return FALSE;
-    Length = MmGetMdlByteCount(Mdl);
-    for (Index = 0; Index < Length; Index++)
-    {
-        if (Va[Index] != 0)
-        {
-            Zero = FALSE;
-            break;
-        }
-    }
-    if (Mapped)
-        MmUnmapLockedPages(Va, Mdl);
-    ASSERT(!Mapped || !(Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
-    return Zero;
+    /* TODO: no frame is the shared zero page, the only page Windows 11 reports as zero here */
+    return FALSE;
 }
 
 LOGICAL
@@ -296,11 +299,17 @@ MmSetPermanentCacheAttribute(
     _In_ MEMORY_CACHING_TYPE CacheType,
     _In_ ULONG Flags)
 {
-    UNREFERENCED_PARAMETER(StartAddress);
-    UNREFERENCED_PARAMETER(Flags);
-
-    if (NumberOfBytes.QuadPart <= 0 || CacheType < MmNonCached || CacheType >= MmMaximumCacheType)
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
         return STATUS_INVALID_PARAMETER;
+    if (Flags & ~1UL)
+        return STATUS_INVALID_PARAMETER_4;
+    if (BYTE_OFFSET(StartAddress.QuadPart) != 0)
+        return STATUS_INVALID_PARAMETER_1;
+    if (BYTE_OFFSET(NumberOfBytes.QuadPart) != 0)
+        return STATUS_INVALID_PARAMETER_2;
+    if ((NumberOfBytes.QuadPart >> PAGE_SHIFT) == 0 ||
+        (CacheType != MmCached && CacheType != MmHardwareCoherentCached))
+        return STATUS_INVALID_PARAMETER_3;
     /* FIXME: physical ranges outside the PFN database have no attribute table to make permanent */
     return STATUS_NOT_SUPPORTED;
 }
@@ -342,13 +351,11 @@ MmIsFileSectionActive(
 
     PAGED_CODE();
 
-    if (FsSectionPointer == NULL || SectionIsActive == NULL || Flags == 0 ||
-        (Flags & ~(MM_IS_FILE_SECTION_ACTIVE_IMAGE | MM_IS_FILE_SECTION_ACTIVE_DATA | MM_IS_FILE_SECTION_ACTIVE_USER)))
+    if ((Flags & ~(MM_IS_FILE_SECTION_ACTIVE_IMAGE | MM_IS_FILE_SECTION_ACTIVE_DATA | MM_IS_FILE_SECTION_ACTIVE_USER)) ||
+        !(Flags & (MM_IS_FILE_SECTION_ACTIVE_IMAGE | MM_IS_FILE_SECTION_ACTIVE_DATA)) ||
+        !(Flags & MM_IS_FILE_SECTION_ACTIVE_USER))
         return STATUS_INVALID_PARAMETER;
-    if (!(Flags & (MM_IS_FILE_SECTION_ACTIVE_IMAGE | MM_IS_FILE_SECTION_ACTIVE_DATA)) ||
-        (Flags & (MM_IS_FILE_SECTION_ACTIVE_IMAGE | MM_IS_FILE_SECTION_ACTIVE_DATA)) ==
-        (MM_IS_FILE_SECTION_ACTIVE_IMAGE | MM_IS_FILE_SECTION_ACTIVE_DATA))
-        return STATUS_INVALID_PARAMETER;
+    ASSERT(FsSectionPointer != NULL && SectionIsActive != NULL);
 
     if ((Flags & MM_IS_FILE_SECTION_ACTIVE_IMAGE) && FsSectionPointer->ImageSectionObject != NULL)
     {
