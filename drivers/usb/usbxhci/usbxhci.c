@@ -4666,11 +4666,8 @@ XHCI_SgListBouncedByHal(
 
         Physical = MmGetPhysicalAddress((PUCHAR)SgList->MappedSystemVa +
                                         SgList->SgElement[Index].SgOffset);
-        if ((Physical.QuadPart >> 32) != 0 &&
-            (SgList->SgElement[Index].SgPhysicalAddress.QuadPart >> 32) == 0)
-        {
+        if (Physical.QuadPart != SgList->SgElement[Index].SgPhysicalAddress.QuadPart)
             return TRUE;
-        }
     }
 
     return FALSE;
@@ -4685,7 +4682,7 @@ XHCI_UsesNonCoherentBounce(
     if (!(Extension->Quirks & XHCI_QUIRK_NON_COHERENT_DMA))
         return FALSE;
 
-    return !(XHCI_Requires32BitDma(Extension) && XHCI_SgListBouncedByHal(SgList));
+    return !XHCI_SgListBouncedByHal(SgList);
 }
 
 static
