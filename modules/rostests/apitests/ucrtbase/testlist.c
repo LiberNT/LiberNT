@@ -89,6 +89,7 @@ extern void func_gmtime64utc(void);
 extern void func_setjmp(void);
 extern void func_mbsrtowcs(void);
 extern void func_rint(void);
+extern void func_strcspn(void);
 extern void func_mblen(void);
 extern void func_sin(void);
 extern void func_mbrtowc(void);
@@ -225,6 +226,7 @@ const struct test winetest_testlist[] =
     { "setjmp", func_setjmp },
     { "mbsrtowcs", func_mbsrtowcs },
     { "rint", func_rint },
+    { "strcspn", func_strcspn },
     { "mblen", func_mblen },
     { "sin", func_sin },
     { "mbrtowc", func_mbrtowc },
