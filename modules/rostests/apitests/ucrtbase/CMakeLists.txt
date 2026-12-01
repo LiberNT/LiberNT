@@ -10,6 +10,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 list(APPEND SOURCE
+    wcsncat_s.c
     C99Math.c
     cbrt.c
     ../crt/_finite.c
