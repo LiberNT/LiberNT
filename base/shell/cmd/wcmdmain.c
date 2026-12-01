@@ -3529,7 +3529,7 @@ static void lexer_push_command(struct node_builder *builder,
                 unsigned fd = 1;
                 unsigned op = REDIR_WRITE_TO;
 
-                if (p > redirs && p[-1] >= L'2' && p[-1] <= L'9') fd = p[-1] - L'0';
+                if (p > redirs && p[-1] >= L'0' && p[-1] <= L'9') fd = p[-1] - L'0';
                 if (*++p == L'>') {p++; op = REDIR_WRITE_APPEND;}
                 if (*p == L'&' && (p[1] >= L'0' && p[1] <= L'9'))
                 {
@@ -3556,6 +3556,29 @@ static void lexer_push_command(struct node_builder *builder,
     *redirLen     = 0;
     *copyToLen    = commandLen;
     *copyTo       = command;
+}
+
+static BOOL lexer_is_redirection_handle_digit(const WCHAR *line_start, const WCHAR *redir_pos,
+                                              const WCHAR *command, int command_len)
+{
+    const WCHAR *digit;
+    const WCHAR *before;
+
+    if (!command_len || redir_pos <= line_start)
+        return FALSE;
+
+    digit = redir_pos - 1;
+    if (*digit < L'0' || *digit > L'9' || command[command_len - 1] != *digit)
+        return FALSE;
+
+    if (digit == line_start)
+        return command_len == 1;
+
+    if (command_len == 1)
+        return digit[-1] != L'^';
+
+    before = digit - 1;
+    return iswspace(*before) || wcschr(L",;=()\"&|", *before) != NULL;
 }
 
 static WCHAR *fetch_next_line(BOOL first_line, WCHAR* buffer)
@@ -4316,14 +4339,10 @@ enum read_parse_line WCMD_ReadAndParseLine(CMD_NODE **output)
           curLen = &curRedirsLen;
 
 #ifdef __REACTOS__
-          redirStart = (curStringLen && curPos[-1] >= L'1' && curPos[-1] <= L'9' &&
-                        (curStringLen == 1 || iswspace(curPos[-2]))) ? curPos - 1 : curPos;
+          redirStart = lexer_is_redirection_handle_digit(extraSpace, curPos, curString, curStringLen) ? curPos - 1 : curPos;
 #endif
-          /* See if 1>, 2> etc, in which case we have some patching up
-             to do (provided there's a preceding whitespace, and enough
-             chars read so far) */
-          if (curStringLen && curPos[-1] >= L'1' && curPos[-1] <= L'9' &&
-              (curStringLen == 1 || iswspace(curPos[-2])))
+          /* A single-digit parameter before the operator is a handle number. */
+          if (lexer_is_redirection_handle_digit(extraSpace, curPos, curString, curStringLen))
           {
               curStringLen--;
               curString[curStringLen] = L'\0';
