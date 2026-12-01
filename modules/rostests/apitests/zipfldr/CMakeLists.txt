@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ContextMenu.cpp
     EnumObjects.cpp
     EnumParentDir.cpp
     IDataObject.cpp)
