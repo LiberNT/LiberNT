@@ -26,6 +26,7 @@ extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopNamespaceMenu(void);
+extern void func_DesktopRenameMnemonic(void);
 extern void func_DesktopProperties(void);
 extern void func_DesktopRename(void);
 extern void func_DesktopFolderNotifications(void);
@@ -154,6 +155,7 @@ const struct test winetest_testlist[] =
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopNamespaceMenu", func_DesktopNamespaceMenu },
+    { "DesktopRenameMnemonic", func_DesktopRenameMnemonic },
     { "DesktopProperties", func_DesktopProperties },
     { "DesktopRename", func_DesktopRename },
     { "DesktopFolderNotifications", func_DesktopFolderNotifications },

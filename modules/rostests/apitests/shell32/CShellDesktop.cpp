@@ -685,3 +685,83 @@ START_TEST(DesktopNamespaceMenu)
     }
     CoUninitialize();
 }
+
+static void CheckRenameMnemonic(IShellFolder *folder, PCUITEMID_CHILD child)
+{
+    CComPtr<IContextMenu> menu;
+    HRESULT result = folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL,
+                                           reinterpret_cast<void **>(&menu));
+    ok(SUCCEEDED(result) && menu, "Could not obtain context menu: %#lx\n", result);
+    if (FAILED(result) || !menu)
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "Could not create popup menu\n");
+    if (!popup)
+        return;
+
+    result = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_CANRENAME);
+    ok(SUCCEEDED(result), "QueryContextMenu failed: %#lx\n", result);
+    if (SUCCEEDED(result))
+    {
+        UINT matches = 0;
+        const INT count = GetMenuItemCount(popup);
+        for (INT index = 0; index < count; ++index)
+        {
+            WCHAR caption[64];
+            INT length = GetMenuStringW(popup, index, caption, _countof(caption), MF_BYPOSITION);
+            if (!length)
+                continue;
+
+            WCHAR *marker = wcschr(caption, L'&');
+            WCHAR mnemonic = marker ? marker[1] : 0;
+            if (marker)
+                memmove(marker, marker + 1, (caption + length - marker) * sizeof(*marker));
+
+            if (!_wcsicmp(caption, L"Rename"))
+            {
+                ++matches;
+                ok(mnemonic == L'm' || mnemonic == L'M', "Expected M for Rename, got %#x\n", mnemonic);
+            }
+        }
+        ok(matches == 1, "Expected one Rename entry, got %u\n", matches);
+    }
+    DestroyMenu(popup);
+}
+
+START_TEST(DesktopRenameMnemonic)
+{
+    if (GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    {
+        skip("Rename menu text requires US English\n");
+        return;
+    }
+
+    HRESULT result = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(result), "Could not initialize COM: %#lx\n", result);
+    if (FAILED(result))
+        return;
+
+    WCHAR directory[MAX_PATH], file[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(directory), directory);
+    BOOL created = length && length < _countof(directory) && GetTempFileNameW(directory, L"ren", 0, file);
+    ok(created, "Could not create a temporary file\n");
+    if (created)
+    {
+        CComHeapPtr<ITEMIDLIST> absolute;
+        result = SHParseDisplayName(file, NULL, &absolute, 0, NULL);
+        ok(SUCCEEDED(result) && absolute, "Could not parse the temporary file path: %#lx\n", result);
+        if (SUCCEEDED(result) && absolute)
+        {
+            CComPtr<IShellFolder> parent;
+            PCUITEMID_CHILD child;
+            result = SHBindToParent(absolute, IID_PPV_ARG(IShellFolder, &parent), &child);
+            ok(SUCCEEDED(result) && parent, "Could not bind to the temporary folder: %#lx\n", result);
+            if (SUCCEEDED(result) && parent)
+                CheckRenameMnemonic(parent, child);
+        }
+        ok(DeleteFileW(file), "Could not remove the temporary file\n");
+    }
+
+    CoUninitialize();
+}
