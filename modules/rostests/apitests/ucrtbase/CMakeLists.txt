@@ -40,6 +40,7 @@ list(APPEND SOURCE
     ../crt/exp.c
     exp2_range.c
     hypot.c
+    mbrlen.c
     hypotf_range.c
     ../crt/frexp.c
     wmemcpy_s.c

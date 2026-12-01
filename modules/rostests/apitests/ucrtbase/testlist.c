@@ -30,6 +30,7 @@ extern void func_wmemmove_s(void);
 extern void func_exp(void);
 extern void func_exp2_range(void);
 extern void func_hypot(void);
+extern void func_mbrlen(void);
 extern void func_hypotf_range(void);
 extern void func_frexp(void);
 extern void func_wmemcpy_s(void);
@@ -115,6 +116,7 @@ const struct test winetest_testlist[] =
     { "exp", func_exp },
     { "exp2_range", func_exp2_range },
     { "hypot", func_hypot },
+    { "mbrlen", func_mbrlen },
     { "hypotf_range", func_hypotf_range },
     { "frexp", func_frexp },
     { "wmemcpy_s", func_wmemcpy_s },
