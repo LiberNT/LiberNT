@@ -17,6 +17,12 @@
 #include <windbgkd.h>
 #include <kddll.h>
 #include <kdterm.h>
+#include <kdlink.h>
+
+const KD_LINK *NTAPI KdQueryDebugLink(VOID)
+{
+    return NULL;
+}
 
 #define NDEBUG
 #include <debug.h>

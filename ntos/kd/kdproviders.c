@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include "kd.h"
 #include "kdterminal.h"
 #ifdef KDBG
@@ -215,6 +216,9 @@ KdpInitializeProviders(
     _In_ ULONG BootPhase)
 {
     ULONG Index;
+
+    if (KdpExternalDebugger())
+        return STATUS_SUCCESS;
 
     for (Index = 0; Index < KdMax; Index++)
     {

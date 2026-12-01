@@ -9,6 +9,14 @@ if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
     return()
 endif()
 
+if(KDBG AND NOT _WINKD_)
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
+endif()
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64") AND
+   NOT KD_DEBUGGER STREQUAL "NONE")
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
+endif()
+
 include_directories(BEFORE include)
 include_directories(
     ${REACTOS_SOURCE_DIR}/ntos/include
