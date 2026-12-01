@@ -129,6 +129,7 @@ list(APPEND SOURCE
     trunc.c
     crt_error_state.c
     atanh_negative.c
+    memmove_s.c
     wcstoll_range.c
     ../crt/wcsstr.c
     ../crt/wctomb.c
