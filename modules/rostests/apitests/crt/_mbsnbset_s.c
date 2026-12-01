@@ -57,7 +57,11 @@ START_TEST(_mbsnbset_s)
     ok(ret == EINVAL && err == EINVAL, "null size zero ret %d errno %d\n", ret, err);
     *_errno()=0; ret=pfn_l(NULL,4,'x',1,NULL); err=*_errno();
     ok(ret == EINVAL && err == EINVAL, "null ret %d errno %d\n", ret, err);
+    *_errno()=0; ret=pfn_l(NULL,4,'x',0,NULL); err=*_errno();
+    ok(ret == EINVAL && err == EINVAL, "null count zero nonzero size ret %d errno %d\n", ret, err);
 
+    memcpy(expected,allA,16); expected[0]=0;
+    checkit("unterminated-count0",allA,4,'x',0,NULL,0,EINVAL,EINVAL,expected);
     checkit("abc-count0",abc,4,'x',0,NULL,0,0,0,abc);
     bytes(expected,abc,'x',1); checkit("abc-count1",abc,4,'x',1,NULL,0,0,0,expected);
     bytes(expected,abc,'x',2); checkit("abc-count2",abc,4,'x',2,NULL,0,0,0,expected);
