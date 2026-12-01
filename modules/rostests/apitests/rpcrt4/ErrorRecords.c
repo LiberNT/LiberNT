@@ -18,7 +18,7 @@ FillRecord(RPC_EXTENDED_ERROR_INFO *Info, ULONG Status, USHORT Location)
 {
     ZeroMemory(Info, sizeof(*Info));
     Info->Version = RPC_EEINFO_VERSION;
-    Info->GeneratingComponent = 2;
+    Info->GeneratingComponent = 0x80000002;
     Info->Status = Status;
     Info->DetectionLocation = Location;
     Info->NumberOfParameters = 4;
@@ -40,7 +40,7 @@ CheckRecord(const RPC_EXTENDED_ERROR_INFO *Info, ULONG Status, USHORT Location, 
 {
     ok(Info->Status == Status, "%s: status %lu\n", Context, Info->Status);
     ok(Info->DetectionLocation == Location, "%s: location %u\n", Context, Info->DetectionLocation);
-    ok(Info->GeneratingComponent == 2, "%s: component %lu\n", Context, Info->GeneratingComponent);
+    ok(Info->GeneratingComponent == 0x80000002, "%s: component %lx\n", Context, Info->GeneratingComponent);
     ok(Info->NumberOfParameters == ExpectedParameters, "%s: %d parameters\n", Context, Info->NumberOfParameters);
     if (Info->NumberOfParameters != ExpectedParameters) return;
     ok(Info->Parameters[0].ParameterType == eeptAnsiString && !strcmp(Info->Parameters[0].u.AnsiString, "LiberNT"), "%s: ANSI parameter\n", Context);
@@ -71,19 +71,35 @@ START_TEST(ErrorRecords)
     int Count = -1;
     SHORT Parameters;
 
+    /* RpcErrorAddRecord does not initialize the RPC runtime whose heap it allocates from */
+    RpcNetworkIsProtseqValidA((RPC_CSTR)"ncalrpc");
     RpcErrorClearInformation();
     Status = RpcErrorStartEnumeration(&Handle);
     ok(Status == RPC_S_ENTRY_NOT_FOUND, "empty chain: %ld\n", Status);
 
     FillRecord(&Info, ERROR_ACCESS_DENIED, 10);
+    Info.GeneratingComponent = 2;
+    ok(RpcErrorAddRecord(&Info) == ERROR_INVALID_PARAMETER, "a reserved component was accepted\n");
+    Info.GeneratingComponent = 0x7fffffff;
+    ok(RpcErrorAddRecord(&Info) == ERROR_INVALID_PARAMETER, "component 0x7fffffff was accepted\n");
+    FillRecord(&Info, ERROR_ACCESS_DENIED, 10);
+    Info.ProcessID = GetCurrentProcessId();
+    ok(RpcErrorAddRecord(&Info) == ERROR_INVALID_PARAMETER, "a process ID was accepted\n");
+    FillRecord(&Info, ERROR_ACCESS_DENIED, 10);
+    Info.ComputerName = L"LIBERNT";
+    ok(RpcErrorAddRecord(&Info) == ERROR_INVALID_PARAMETER, "a computer name was accepted\n");
+    FillRecord(&Info, ERROR_ACCESS_DENIED, 10);
+    Info.Flags = EEInfoPreviousRecordsMissing;
+    ok(RpcErrorAddRecord(&Info) == ERROR_INVALID_PARAMETER, "flags were accepted\n");
+
+    FillRecord(&Info, ERROR_ACCESS_DENIED, 10);
     Status = RpcErrorAddRecord(&Info);
-    trace("adding a record with a binary parameter: %ld\n", Status);
-    if (Status != RPC_S_OK)
-    {
-        Info.NumberOfParameters = 3;
-        Status = RpcErrorAddRecord(&Info);
-        trace("adding a record without a binary parameter: %ld\n", Status);
-    }
+    ok(Status == RPC_S_OK, "a record with a binary parameter: %ld\n", Status);
+    RpcErrorClearInformation();
+    FillRecord(&Info, ERROR_ACCESS_DENIED, 10);
+    Info.NumberOfParameters = 3;
+    Status = RpcErrorAddRecord(&Info);
+    ok(Status == RPC_S_OK, "adding a record: %ld\n", Status);
     if (Status != RPC_S_OK)
     {
         /* TODO: which records RpcErrorAddRecord accepts is not known; Windows 11 rejects this one with ERROR_INVALID_PARAMETER */
@@ -118,7 +134,16 @@ START_TEST(ErrorRecords)
 
     ZeroMemory(&Out, sizeof(Out));
     Out.Version = RPC_EEINFO_VERSION;
-    ok(RpcErrorGetNextRecord(&Handle, FALSE, &Out) == RPC_S_OK, "first record\n");
+    Out.NumberOfParameters = MaxNumberOfEEInfoParams;
+    Out.NumberOfParameters = 0;
+    Status = RpcErrorGetNextRecord(&Handle, FALSE, &Out);
+    ok(Status == ERROR_INSUFFICIENT_BUFFER, "next record without room for parameters: %ld\n", Status);
+    RpcErrorResetEnumeration(&Handle);
+    ZeroMemory(&Out, sizeof(Out));
+    Out.Version = RPC_EEINFO_VERSION;
+    Out.NumberOfParameters = MaxNumberOfEEInfoParams;
+    Status = RpcErrorGetNextRecord(&Handle, FALSE, &Out);
+    ok(Status == RPC_S_OK, "first record: %ld\n", Status);
     trace("first record status %lu, process %lu\n", Out.Status, Out.ProcessID);
     ok(Out.Status == ERROR_FILE_NOT_FOUND || Out.Status == ERROR_ACCESS_DENIED, "first record status %lu\n", Out.Status);
     CheckRecord(&Out, Out.Status, Out.Status == ERROR_ACCESS_DENIED ? 10 : 20, "first");
@@ -128,6 +153,7 @@ START_TEST(ErrorRecords)
 
         ZeroMemory(&Out, sizeof(Out));
         Out.Version = RPC_EEINFO_VERSION;
+        Out.NumberOfParameters = MaxNumberOfEEInfoParams;
         ok(RpcErrorGetNextRecord(&Handle, TRUE, &Out) == RPC_S_OK, "second record\n");
         ok(Out.Status != FirstStatus, "the second record repeats the first\n");
         CheckRecord(&Out, Out.Status, Out.Status == ERROR_ACCESS_DENIED ? 10 : 20, "second");
@@ -135,11 +161,13 @@ START_TEST(ErrorRecords)
            "CopyStrings returned the caller's string\n");
 
         Out.Version = RPC_EEINFO_VERSION;
+        Out.NumberOfParameters = MaxNumberOfEEInfoParams;
         Status = RpcErrorGetNextRecord(&Handle, FALSE, &Out);
         ok(Status == RPC_S_ENTRY_NOT_FOUND, "past the end: %ld\n", Status);
 
         ok(RpcErrorResetEnumeration(&Handle) == RPC_S_OK, "RpcErrorResetEnumeration failed\n");
         Out.Version = RPC_EEINFO_VERSION;
+        Out.NumberOfParameters = MaxNumberOfEEInfoParams;
         ok(RpcErrorGetNextRecord(&Handle, FALSE, &Out) == RPC_S_OK && Out.Status == FirstStatus, "after a reset: %lu\n", Out.Status);
     }
 
@@ -156,6 +184,7 @@ START_TEST(ErrorRecords)
             Count = -1;
             ok(RpcErrorGetNumberOfRecords(&Loaded, &Count) == RPC_S_OK && Count == 2, "loaded %d records\n", Count);
             Out.Version = RPC_EEINFO_VERSION;
+            Out.NumberOfParameters = MaxNumberOfEEInfoParams;
             ok(RpcErrorGetNextRecord(&Loaded, FALSE, &Out) == RPC_S_OK, "loaded first record\n");
             CheckRecord(&Out, Out.Status, Out.Status == ERROR_ACCESS_DENIED ? 10 : 20, "loaded");
             ok(RpcErrorEndEnumeration(&Loaded) == RPC_S_OK, "ending the loaded enumeration failed\n");

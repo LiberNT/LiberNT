@@ -125,8 +125,10 @@ static RPC_STATUS ee_validate(const RPC_EXTENDED_ERROR_INFO *info)
 {
     int i;
 
-    if (info->Version != RPC_EEINFO_VERSION) return RPC_S_INVALID_LEVEL;
-    if (info->NumberOfParameters < 0 || info->NumberOfParameters > MaxNumberOfEEInfoParams) return RPC_S_INVALID_ARG;
+    if (info->Version != RPC_EEINFO_VERSION || info->ComputerName || info->ProcessID || info->Flags)
+        return RPC_S_INVALID_ARG;
+    if ((ULONG)info->NumberOfParameters > MaxNumberOfEEInfoParams) return RPC_S_INVALID_ARG;
+    if (info->GeneratingComponent != 0 && info->GeneratingComponent < 0x80000000) return RPC_S_INVALID_ARG;
     for (i = 0; i < info->NumberOfParameters; i++)
     {
         const RPC_EE_INFO_PARAM *param = &info->Parameters[i];
@@ -233,6 +235,7 @@ RPC_STATUS RPC_ENTRY RpcErrorGetNextRecord(RPC_ERROR_ENUM_HANDLE *EnumHandle, BO
     if (!ee_enum_valid(EnumHandle) || !ErrorInfo) return RPC_S_INVALID_ARG;
     if (ErrorInfo->Version != RPC_EEINFO_VERSION) return RPC_S_INVALID_LEVEL;
     if (!(record = EnumHandle->CurrentPos)) return RPC_S_ENTRY_NOT_FOUND;
+    if (ErrorInfo->NumberOfParameters < record->info.NumberOfParameters) return ERROR_INSUFFICIENT_BUFFER;
 
     if (CopyStrings)
     {
