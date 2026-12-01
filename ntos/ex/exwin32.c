@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -29,6 +30,8 @@ PKWIN32_SESSION_CALLOUT ExpWindowStationObjectOkToClose = NULL;
 PKWIN32_SESSION_CALLOUT ExpWindowStationObjectClose = NULL;
 PKWIN32_SESSION_CALLOUT ExpWindowStationObjectDelete = NULL;
 PKWIN32_SESSION_CALLOUT ExpWindowStationObjectParse = NULL;
+
+BOOLEAN ExpWin32RetireSwitch = FALSE;
 
 GENERIC_MAPPING ExpWindowStationMapping =
 {
@@ -93,6 +96,57 @@ ExpWin32SessionCallout(
     }
     MmQuitNextSession(Session);
     return Status;
+}
+
+static
+BOOLEAN
+NTAPI
+ExpWin32ObRetireHook(
+    _In_ PVOID Object)
+{
+    return ExQueueWin32Retirement(Object);
+}
+
+static
+VOID
+NTAPI
+ExpWin32RetireDeleteBody(
+    _In_ PVOID Body,
+    _In_ BOOLEAN Draining)
+{
+    POBJECT_TYPE ObjectType = ObpGetObjectTypeFromHeader(OBJECT_TO_OBJECT_HEADER(Body));
+    WIN32_DELETEMETHOD_PARAMETERS Parameters;
+
+    UNREFERENCED_PARAMETER(Draining);
+    ASSERT(ObjectType == ExDesktopObjectType || ObjectType == ExWindowStationObjectType);
+    ASSERT(ExQueryWin32RetireState(Body) == ExWin32RetireClaimed);
+    Parameters.Object = Body;
+    ExpWin32SessionCallout(Body,
+                           ObjectType == ExDesktopObjectType ? ExpDesktopObjectDelete : ExpWindowStationObjectDelete,
+                           &Parameters);
+}
+
+static
+VOID
+NTAPI
+ExpWin32RetireFreeBody(
+    _In_ PVOID Body,
+    _In_ BOOLEAN Draining)
+{
+    UNREFERENCED_PARAMETER(Draining);
+    ObpFreeRetiredObject(Body);
+}
+
+static
+VOID
+ExpEnableWin32Retirement(VOID)
+{
+    static const EX_WIN32_RETIRE_CALLBACKS Callbacks = { ExpWin32RetireDeleteBody, ExpWin32RetireFreeBody };
+
+    PAGED_CODE();
+    ExRegisterWin32RetireCallbacks(&Callbacks);
+    ObpSetRetireHook(ExDesktopObjectType, ExpWin32ObRetireHook);
+    ObpSetRetireHook(ExWindowStationObjectType, ExpWin32ObRetireHook);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -166,7 +220,13 @@ ExpWinStaObjectDelete(
 
     Parameters.Object = Object;
 
+    if (ExQueryWin32RetireState(Object) == ExWin32RetireBodyOnly)
+    {
+        ExRetireWin32BodyOnly(Object);
+        return;
+    }
     ExpWin32SessionCallout(Object, ExpWindowStationObjectDelete, &Parameters);
+    ExUnbindWin32Record(Object);
 }
 
 NTSTATUS
@@ -292,7 +352,13 @@ ExpDesktopDelete(
 
     Parameters.Object = Object;
 
+    if (ExQueryWin32RetireState(Object) == ExWin32RetireBodyOnly)
+    {
+        ExRetireWin32BodyOnly(Object);
+        return;
+    }
     ExpWin32SessionCallout(Object, ExpDesktopObjectDelete, &Parameters);
+    ExUnbindWin32Record(Object);
 }
 
 CODE_SEG("INIT")
@@ -357,6 +423,8 @@ ExpWin32kInit(VOID)
         return FALSE;
     }
 
+    if (ExpWin32RetireSwitch)
+        ExpEnableWin32Retirement();
     return TRUE;
 }
 

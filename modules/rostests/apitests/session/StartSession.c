@@ -107,6 +107,7 @@ static void CheckChildReport(const SESSION_CHILD_REPORT *report, ULONG console)
     ok(report->DesktopReady, "session %lu could not select its desktop, error %lu\n",
        report->SessionId, report->DesktopError);
     ok(report->ScreenReady, "session %lu could not obtain a screen DC\n", report->SessionId);
+    ok(report->Drawn, "session %lu could not draw to its screen\n", report->SessionId);
     ok(report->ModeWidth > 0 && report->Width == (int)report->ModeWidth && report->Height == (int)report->ModeHeight,
        "session %lu has screen %dx%d and display mode %lux%lu\n", report->SessionId,
        report->Width, report->Height, report->ModeWidth, report->ModeHeight);
@@ -546,6 +547,7 @@ static void RunConcurrentSessions(HANDLE port, ULONG ownSession, HSWDEVICE *firs
     STARTED_SESSION first = { MAXULONG }, second = { MAXULONG };
     SESSION_CHILD_REPORT firstReport, secondReport, survivingReport;
     HSWDEVICE secondAdapter = NULL;
+    HANDLE refused;
     BOOL ready;
 
     if (!StartExtraSession(port, ownSession, &first)) goto cleanup;
@@ -554,8 +556,23 @@ static void RunConcurrentSessions(HANDLE port, ULONG ownSession, HSWDEVICE *firs
     if (!ready) goto cleanup;
     CheckChildReport(&firstReport, ownSession);
 
+    refused = CreateEventW(NULL, TRUE, FALSE, L"Global\\LiberNTDisplayClaimRefused");
+    ok(refused != NULL, "the claim acknowledgement event could not be created: %lu\n", GetLastError());
     secondAdapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_2");
-    if (!secondAdapter || !StartExtraSession(port, ownSession, &second)) goto cleanup;
+    if (refused)
+    {
+        ok(WaitForSingleObject(refused, 30000) == WAIT_OBJECT_0,
+           "session %lu never had its claim on the second adapter refused\n", first.Id);
+        CloseHandle(refused);
+    }
+    if (!secondAdapter) goto cleanup;
+    ready = WaitForChildReport(&first, firstReport.Sequence, &survivingReport) &&
+            WaitForChildReport(&first, survivingReport.Sequence, &survivingReport);
+    ok(ready, "session %lu did not enumerate its displays after the second adapter arrived\n", first.Id);
+    if (!ready) goto cleanup;
+    ok(survivingReport.RemoteCount == 1, "session %lu holds %lu remote adapters after a second one arrived\n",
+       first.Id, survivingReport.RemoteCount);
+    if (!StartExtraSession(port, ownSession, &second)) goto cleanup;
     ok(first.Id != second.Id && first.CsrssPid != second.CsrssPid && first.ChildPid != second.ChildPid,
        "sessions %lu and %lu did not have distinct process sets\n", first.Id, second.Id);
     if (first.Id == second.Id)
@@ -577,6 +594,9 @@ static void RunConcurrentSessions(HANDLE port, ULONG ownSession, HSWDEVICE *firs
        "session %lu changed displays from %ls to %ls\n", first.Id, firstReport.DeviceKey, survivingReport.DeviceKey);
     ok(lstrcmpiW(survivingReport.DeviceKey, secondReport.DeviceKey) != 0,
        "sessions %lu and %lu share display %ls\n", first.Id, second.Id, survivingReport.DeviceKey);
+    ok(survivingReport.RemoteCount == 1 && secondReport.RemoteCount == 1,
+       "sessions %lu and %lu hold %lu and %lu remote adapters\n", first.Id, second.Id, survivingReport.RemoteCount,
+       secondReport.RemoteCount);
 
     if (!StopExtraSession(port, &first)) goto cleanup;
     SwDeviceClose(*firstAdapter);
@@ -596,6 +616,308 @@ cleanup:
     StopExtraSession(port, &second);
     StopExtraSession(port, &first);
     if (secondAdapter) SwDeviceClose(secondAdapter);
+}
+
+static BOOL DistinctKeys(const SESSION_CHILD_REPORT *a, const SESSION_CHILD_REPORT *b)
+{
+    return lstrcmpiW(a->DeviceKey, b->DeviceKey) != 0;
+}
+
+static HANDLE ArmFault(PCWSTR name)
+{
+    WCHAR path[64];
+    HANDLE fault;
+
+    wsprintfW(path, L"Global\\%ls", name);
+    fault = CreateEventW(NULL, TRUE, FALSE, path);
+    ok(fault != NULL, "the %ls fault event could not be created: %lu\n", name, GetLastError());
+    return fault;
+}
+
+static BOOL StartReporting(HANDLE port, ULONG ownSession, STARTED_SESSION *session, SESSION_CHILD_REPORT *report)
+{
+    BOOL ready;
+
+    if (!StartExtraSession(port, ownSession, session)) return FALSE;
+    ready = WaitForChildReport(session, 0, report);
+    ok(ready, "session %lu wrote no report\n", session->Id);
+    if (ready) CheckChildReport(report, ownSession);
+    return ready;
+}
+
+static void RunAdapterPool(HANDLE port, ULONG ownSession)
+{
+    STARTED_SESSION holder = { MAXULONG }, faulted = { MAXULONG }, freed = { MAXULONG }, reuse = { MAXULONG };
+    STARTED_SESSION early = { MAXULONG };
+    SESSION_CHILD_REPORT holderReport, faultedReport, freedReport, reuseReport, earlyReport, explicitReport;
+    HSWDEVICE adapters[3] = { NULL, NULL, NULL }, explicitAdapter = NULL;
+    HANDLE fault = NULL, abandoned = NULL;
+    WCHAR instance[64];
+    ULONG i;
+    BOOL ready;
+
+    adapters[0] = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_P1");
+    adapters[1] = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_P2");
+    if (!adapters[0] || !adapters[1]) goto cleanup;
+    if (!StartReporting(port, ownSession, &holder, &holderReport)) goto cleanup;
+    adapters[2] = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_P3");
+    if (!adapters[2]) goto cleanup;
+
+    abandoned = ArmFault(L"LiberNTDisplayClaimAbandoned");
+    fault = ArmFault(L"LiberNTDisplayCallbackFail");
+    if (!fault || !abandoned) goto cleanup;
+    if (!StartReporting(port, ownSession, &faulted, &faultedReport)) goto cleanup;
+    ok(WaitForSingleObject(fault, 0) == WAIT_OBJECT_0, "the callback registration fault never fired\n");
+    ok(WaitForSingleObject(abandoned, 0) == WAIT_OBJECT_0,
+       "session %lu did not give back the claim of its failed registration\n", faulted.Id);
+    CloseHandle(fault);
+    fault = NULL;
+    if (!StartReporting(port, ownSession, &freed, &freedReport)) goto cleanup;
+    ok(DistinctKeys(&holderReport, &faultedReport) && DistinctKeys(&holderReport, &freedReport) &&
+       DistinctKeys(&faultedReport, &freedReport),
+       "sessions %lu, %lu and %lu do not each own a distinct adapter (%ls, %ls, %ls)\n", holder.Id, faulted.Id,
+       freed.Id, holderReport.DeviceKey, faultedReport.DeviceKey, freedReport.DeviceKey);
+
+    if (!StopExtraSession(port, &holder)) goto cleanup;
+    if (!StartReporting(port, ownSession, &reuse, &reuseReport)) goto cleanup;
+    ok(lstrcmpiW(reuseReport.DeviceKey, holderReport.DeviceKey) == 0,
+       "session %lu took %ls, not %ls freed by stopping session %lu\n", reuse.Id, reuseReport.DeviceKey,
+       holderReport.DeviceKey, holder.Id);
+
+    wsprintfW(instance, L"RdpVdd_RemoteDisplay&SessionId_%lu", reuse.Id);
+    explicitAdapter = CreateNewSessionAdapter(instance);
+    if (explicitAdapter)
+    {
+        explicitReport = reuseReport;
+        for (i = 0, ready = FALSE; i < 10 && !ready; i++)
+        {
+            if (!WaitForChildReport(&reuse, explicitReport.Sequence, &explicitReport)) break;
+            ready = explicitReport.RemoteCount == 2;
+        }
+        ok(ready, "session %lu holds %lu remote adapters after its own explicit adapter arrived\n", reuse.Id,
+           explicitReport.RemoteCount);
+        ok(explicitReport.Drawn, "session %lu could not draw after its explicit adapter arrived\n", reuse.Id);
+    }
+
+    StopExtraSession(port, &faulted);
+    StopExtraSession(port, &freed);
+    fault = ArmFault(L"LiberNTDisplayStringFail");
+    if (!fault) goto cleanup;
+    if (!StartReporting(port, ownSession, &early, &earlyReport)) goto cleanup;
+    ok(WaitForSingleObject(fault, 0) == WAIT_OBJECT_0, "the registration allocation fault never fired\n");
+    ok(DistinctKeys(&earlyReport, &reuseReport), "sessions %lu and %lu share %ls\n", early.Id, reuse.Id,
+       earlyReport.DeviceKey);
+
+cleanup:
+    if (fault) CloseHandle(fault);
+    if (abandoned) CloseHandle(abandoned);
+    StopExtraSession(port, &early);
+    StopExtraSession(port, &reuse);
+    StopExtraSession(port, &freed);
+    StopExtraSession(port, &faulted);
+    StopExtraSession(port, &holder);
+    if (explicitAdapter) SwDeviceClose(explicitAdapter);
+    for (i = 0; i < ARRAYSIZE(adapters); i++)
+        if (adapters[i]) SwDeviceClose(adapters[i]);
+}
+
+typedef struct _LOADER_START
+{
+    HANDLE Port;
+    ULONG OwnSession;
+    STARTED_SESSION *Session;
+    BOOL Raw;
+    NTSTATUS Status;
+    BOOL Started;
+} LOADER_START;
+
+static DWORD WINAPI LoaderStartThread(PVOID parameter)
+{
+    LOADER_START *start = parameter;
+    UNICODE_STRING command;
+    HANDLE csrss = NULL, initial = NULL;
+    ULONG id = MAXULONG;
+
+    if (!start->Raw)
+    {
+        start->Started = StartExtraSession(start->Port, start->OwnSession, start->Session);
+        return 0;
+    }
+    RtlInitUnicodeString(&command, L"\\SystemRoot\\System32\\LntNoSuchProgram.exe");
+    start->Status = SmStartCsr(start->Port, &id, &command, &csrss, &initial);
+    if (NT_SUCCESS(start->Status)) start->Session->Id = id;
+    return 0;
+}
+
+static HANDLE StartLoaderThread(LOADER_START *start)
+{
+    HANDLE thread = CreateThread(NULL, 0, LoaderStartThread, start, 0, NULL);
+
+    ok(thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    return thread;
+}
+
+static BOOL JoinLoaderThread(HANDLE thread)
+{
+    BOOL joined;
+
+    if (!thread) return TRUE;
+    joined = WaitForSingleObject(thread, 180000) == WAIT_OBJECT_0;
+    ok(joined, "the session start did not return\n");
+    if (joined) CloseHandle(thread);
+    return joined;
+}
+
+#define LOADER_PAUSE_IDS 64
+
+static void ArmPausedLoadNames(HANDLE names[LOADER_PAUSE_IDS], ULONG first)
+{
+    WCHAR name[64];
+    ULONG i;
+
+    for (i = 0; i < LOADER_PAUSE_IDS; i++)
+    {
+        wsprintfW(name, L"Global\\LiberNTWin32kLoadPaused-%lu", first + i);
+        names[i] = CreateEventW(NULL, TRUE, FALSE, name);
+    }
+}
+
+static ULONG PausedLoadSession(HANDLE names[LOADER_PAUSE_IDS], ULONG first)
+{
+    ULONG i, id = MAXULONG;
+
+    for (i = 0; i < LOADER_PAUSE_IDS; i++)
+    {
+        if (names[i] && id == MAXULONG && WaitForSingleObject(names[i], 0) == WAIT_OBJECT_0)
+            id = first + i;
+        if (names[i]) CloseHandle(names[i]);
+        names[i] = NULL;
+    }
+    return id;
+}
+
+static void RunLoaderCases(HANDLE port, ULONG ownSession)
+{
+    STARTED_SESSION detached = { MAXULONG }, ending = { MAXULONG }, after = { MAXULONG }, retried = { MAXULONG };
+    LOADER_START detachStart = { port, ownSession, &detached, FALSE }, endingStart = { port, ownSession, &ending, TRUE };
+    SESSION_CHILD_REPORT report;
+    HSWDEVICE adapter;
+    HANDLE arrived = NULL, release = NULL, detach = NULL, refused = NULL, missing = NULL, failed = NULL, thread;
+    HANDLE member = NULL, left = NULL, raise = NULL, unloaded = NULL;
+    STARTED_SESSION raised = { MAXULONG }, survivor = { MAXULONG }, entered = { MAXULONG }, afterEntry = { MAXULONG };
+    LOADER_START raiseStart = { port, ownSession, &raised, TRUE }, enteredStart = { port, ownSession, &entered, TRUE };
+    HANDLE names[LOADER_PAUSE_IDS];
+    ULONG id, lastId = ownSession;
+
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_L");
+    if (!adapter) return;
+
+    arrived = ArmFault(L"LiberNTWin32kLoadPauseArrived");
+    release = ArmFault(L"LiberNTWin32kLoadPauseRelease");
+    detach = ArmFault(L"LiberNTSmssDetachDuringLoad");
+    refused = ArmFault(L"LiberNTSmssDetachRefused");
+    if (!arrived || !release || !detach || !refused) goto cleanup;
+    thread = StartLoaderThread(&detachStart);
+    if (!thread) goto cleanup;
+    ok(WaitForSingleObject(arrived, 60000) == WAIT_OBJECT_0, "no window manager load paused before publication\n");
+    ok(WaitForSingleObject(refused, 30000) == WAIT_OBJECT_0,
+       "a second thread of the loading leader was not refused its detach while the load held the session\n");
+    ok(WaitForSingleObject(detach, 0) == WAIT_OBJECT_0, "the leader never ran its detach during the load\n");
+    SetEvent(release);
+    if (!JoinLoaderThread(thread)) goto cleanup;
+    ok(detachStart.Started, "the session whose leader was refused a detach during the load did not start\n");
+    if (detachStart.Started) lastId = detached.Id;
+    if (detachStart.Started && WaitForChildReport(&detached, 0, &report))
+        CheckChildReport(&report, ownSession);
+    else
+        ok(0, "session %lu wrote no report after the refused detach\n", detached.Id);
+    StopExtraSession(port, &detached);
+    CloseHandle(arrived); CloseHandle(release); CloseHandle(detach); CloseHandle(refused);
+    arrived = release = detach = refused = NULL;
+
+    arrived = ArmFault(L"LiberNTWin32kLoadPauseArrived");
+    release = ArmFault(L"LiberNTWin32kLoadPauseRelease");
+    member = ArmFault(L"LiberNTSmssMemberDuringLoad");
+    left = ArmFault(L"LiberNTSmssMemberLeft");
+    if (!arrived || !release || !member || !left) goto cleanup;
+    ArmPausedLoadNames(names, lastId + 1);
+    thread = StartLoaderThread(&endingStart);
+    if (!thread) goto cleanup;
+    ok(WaitForSingleObject(arrived, 60000) == WAIT_OBJECT_0, "no window manager load paused before publication\n");
+    id = PausedLoadSession(names, lastId + 1);
+    ok(id != MAXULONG, "the paused load did not name its session\n");
+    ok(WaitForSingleObject(left, 60000) == WAIT_OBJECT_0,
+       "no member joined and left session %lu while its window manager loaded\n", id);
+    ok(WaitForSingleObject(member, 0) == WAIT_OBJECT_0, "the leader never started the member\n");
+    SetEvent(release);
+    if (!JoinLoaderThread(thread)) goto cleanup;
+    ok(endingStart.Status == STATUS_PROCESS_IS_TERMINATING,
+       "the session that ended during its window manager load started with 0x%lx\n", endingStart.Status);
+    if (NT_SUCCESS(endingStart.Status)) SmStopCsr(port, ending.Id);
+    CloseHandle(arrived); CloseHandle(release); CloseHandle(member); CloseHandle(left);
+    arrived = release = member = left = NULL;
+    if (StartReporting(port, ownSession, &after, &report))
+        StopExtraSession(port, &after);
+
+    raise = ArmFault(L"LiberNTWin32kLoadRaise");
+    if (!raise) goto cleanup;
+    thread = StartLoaderThread(&raiseStart);
+    if (!thread || !JoinLoaderThread(thread)) goto cleanup;
+    ok(WaitForSingleObject(raise, 0) == WAIT_OBJECT_0, "the window manager load never raised\n");
+    ok(raiseStart.Status == STATUS_DATA_ERROR,
+       "a window manager load that raised after its claim returned 0x%lx\n", raiseStart.Status);
+    if (NT_SUCCESS(raiseStart.Status)) SmStopCsr(port, raised.Id);
+    CloseHandle(raise);
+    raise = NULL;
+    if (StartReporting(port, ownSession, &survivor, &report))
+        StopExtraSession(port, &survivor);
+
+    raise = ArmFault(L"LiberNTWin32kLoadRaiseAfterEntry");
+    unloaded = ArmFault(L"LiberNTWin32kUnloaded");
+    if (!raise || !unloaded) goto cleanup;
+    thread = StartLoaderThread(&enteredStart);
+    if (!thread || !JoinLoaderThread(thread)) goto cleanup;
+    ok(WaitForSingleObject(raise, 0) == WAIT_OBJECT_0, "the window manager load never raised after DriverEntry\n");
+    ok(enteredStart.Status == STATUS_DATA_ERROR,
+       "a window manager load that raised after DriverEntry returned 0x%lx\n", enteredStart.Status);
+    ok(WaitForSingleObject(unloaded, 0) == WAIT_OBJECT_0,
+       "the window manager that raised after DriverEntry was never unloaded\n");
+    if (NT_SUCCESS(enteredStart.Status)) SmStopCsr(port, entered.Id);
+    CloseHandle(raise);
+    CloseHandle(unloaded);
+    raise = unloaded = NULL;
+    if (StartReporting(port, ownSession, &afterEntry, &report))
+        StopExtraSession(port, &afterEntry);
+
+    missing = ArmFault(L"LiberNTSmssLoadMissingFirst");
+    failed = ArmFault(L"LiberNTSmssLoadMissingFailed");
+    if (!missing || !failed) goto cleanup;
+    if (StartReporting(port, ownSession, &retried, &report))
+    {
+        ok(WaitForSingleObject(missing, 0) == WAIT_OBJECT_0, "the leader never tried the missing window manager\n");
+        ok(WaitForSingleObject(failed, 0) == WAIT_OBJECT_0,
+           "loading a missing window manager did not fail after its claim\n");
+        StopExtraSession(port, &retried);
+    }
+
+cleanup:
+    if (release) SetEvent(release);
+    if (arrived) CloseHandle(arrived);
+    if (release) CloseHandle(release);
+    if (detach) CloseHandle(detach);
+    if (refused) CloseHandle(refused);
+    if (missing) CloseHandle(missing);
+    if (failed) CloseHandle(failed);
+    if (member) CloseHandle(member);
+    if (left) CloseHandle(left);
+    if (raise) CloseHandle(raise);
+    if (unloaded) CloseHandle(unloaded);
+    StopExtraSession(port, &afterEntry);
+    StopExtraSession(port, &survivor);
+    StopExtraSession(port, &retried);
+    StopExtraSession(port, &after);
+    StopExtraSession(port, &detached);
+    SwDeviceClose(adapter);
 }
 
 START_TEST(StartSession)
@@ -666,6 +988,8 @@ START_TEST(StartSession)
         HeapFree(GetProcessHeap(), 0, between);
         HeapFree(GetProcessHeap(), 0, after);
         RunConcurrentSessions(port, ownSession, &adapter);
+        RunAdapterPool(port, ownSession);
+        RunLoaderCases(port, ownSession);
         NtClose(port);
     }
     ok(WTSGetActiveConsoleSessionId() == console, "the console moved to session %lu\n", WTSGetActiveConsoleSessionId());

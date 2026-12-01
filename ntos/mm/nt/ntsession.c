@@ -11,6 +11,7 @@
 #include <mmcc/nvs/core/ntsessionshim.h>
 #else
 #include <mm/nt/mint.h>
+#include <internal/exwin32reg.h>
 #endif
 
 typedef struct _MI_SESSION
@@ -28,6 +29,9 @@ typedef struct _MI_SESSION
     LONG LiveProcessCount;
     ULONG TargetGeneration;
     LIST_ENTRY TargetWaiters;
+    PEX_WIN32_REGISTRY Win32Registry;
+    PEPROCESS LoaderHoldProcess;
+    ULONG LoaderHolds;
     BOOLEAN Ending;
     BOOLEAN HasSpace;
     MI_ADDRESS_SPACE Space;
@@ -92,6 +96,7 @@ MiSessionFree(
     ASSERT(!Session->HasSpace || MmSessionSize != 0);
     ASSERT(!Session->HasSpace || (Session->Space.IsSession && Session->Space.RootFrame != 0));
     ASSERT(IsListEmpty(&Session->Drivers) && Session->LiveProcessCount == 0);
+    ASSERT(Session->Win32Registry == NULL && Session->LoaderHolds == 0);
 
 
     while (!IsListEmpty(&Session->Images))
@@ -246,8 +251,12 @@ VOID
 MiSessionRetireLocked(
     _Inout_ PMI_SESSION Session,
     _Inout_ PMI_PROCESS Native,
-    _Inout_ PLIST_ENTRY Drivers)
+    _Inout_ PLIST_ENTRY Drivers,
+    _Out_ PEX_WIN32_REGISTRY *Registry,
+    _Out_ PBOOLEAN Published)
 {
+    *Registry = NULL;
+    *Published = FALSE;
     MiSessionAssertLocked(Session);
     if (Native->SessionLive)
     {
@@ -263,6 +272,13 @@ MiSessionRetireLocked(
         return;
     Session->Ending = TRUE;
     MiSessionWakeTargetsLocked(Session);
+    if (Session->Win32Registry != NULL)
+    {
+        *Registry = Session->Win32Registry;
+        Session->Win32Registry = NULL;
+        *Published = (ExQueryWin32RegistryState(*Registry) == ExWin32RegistryPublished);
+        ExCloseWin32Registry(*Registry);
+    }
     if (IsListEmpty(&Session->Drivers))
         return;
     Drivers->Flink = Session->Drivers.Flink;
@@ -276,14 +292,22 @@ static
 VOID
 MiSessionUnloadDrivers(
     _In_ PEPROCESS Process,
-    _Inout_ PLIST_ENTRY Drivers)
+    _Inout_ PLIST_ENTRY Drivers,
+    _In_opt_ PEX_WIN32_REGISTRY Registry,
+    _In_ BOOLEAN Published)
 {
     KAPC_STATE ApcState;
     BOOLEAN Attached = FALSE;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Registry != NULL || !Published);
+    if (Published)
+    {
+        ExWaitWin32RegistryRundown(Registry);
+        ExBeginWin32Retirement(Registry);
+    }
     if (IsListEmpty(Drivers))
-        return;
+        goto Registry;
     if (PsGetCurrentProcess() != Process)
     {
         KeStackAttachProcess(&Process->Pcb, &ApcState);
@@ -298,6 +322,15 @@ MiSessionUnloadDrivers(
     }
     if (Attached)
         KeUnstackDetachProcess(&ApcState);
+Registry:
+    if (Registry == NULL)
+        return;
+    if (Published)
+    {
+        ExEndWin32Retirement(Registry);
+        ExDetachWin32Registry(Registry);
+    }
+    ExDereferenceWin32Registry(Registry);
 }
 
 static
@@ -307,14 +340,16 @@ MiSessionRetire(
 {
     LIST_ENTRY Drivers;
     PMI_SESSION Session;
+    PEX_WIN32_REGISTRY Registry = NULL;
+    BOOLEAN Published = FALSE;
 
     InitializeListHead(&Drivers);
     MiSessionLockAcquire();
     Session = MiSessionOfProcess(Process);
     if (Session != NULL && MI_PROCESS_OF(Process) != NULL)
-        MiSessionRetireLocked(Session, MI_PROCESS_OF(Process), &Drivers);
+        MiSessionRetireLocked(Session, MI_PROCESS_OF(Process), &Drivers, &Registry, &Published);
     KeReleaseGuardedMutex(&MiSessionLock);
-    MiSessionUnloadDrivers(Process, &Drivers);
+    MiSessionUnloadDrivers(Process, &Drivers, Registry, Published);
 }
 
 VOID
@@ -377,6 +412,181 @@ MiSessionDereference(
 
     if (Free)
         MiSessionFree(Session);
+}
+
+NTSTATUS
+NTAPI
+MmClaimSessionWin32(
+    _Inout_ PEX_WIN32_REGISTRY Registry,
+    _Out_ PMM_WIN32_LOAD Load)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    PMI_SESSION Session;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Registry != NULL);
+    RtlZeroMemory(Load, sizeof(*Load));
+    MiSessionLockAcquire();
+    Session = MiSessionOfProcess(Process);
+    if (Session == NULL)
+        Status = STATUS_NOT_FOUND;
+    else if (Session->Ending || MI_PROCESS_OF(Process)->SessionDeparting)
+        Status = STATUS_PROCESS_IS_TERMINATING;
+    else if (Session->Win32Registry != NULL || Session->LoaderHolds != 0)
+        Status = STATUS_IMAGE_ALREADY_LOADED;
+    else
+    {
+        MiSessionAssertLocked(Session);
+        ASSERT(Session->LoaderHoldProcess == NULL);
+        Status = ExClaimWin32Registry(Registry, Session, Session->SessionId);
+        if (NT_SUCCESS(Status))
+        {
+            ExReferenceWin32Registry(Registry);
+            Session->Win32Registry = Registry;
+            ASSERT(Session->ReferenceCount < 0x7fffffffL);
+            InterlockedIncrement(&Session->ReferenceCount);
+            Session->LoaderHoldProcess = Process;
+            Session->LoaderHolds = 1;
+            Load->Session = Session;
+            Load->Registry = Registry;
+            Load->Loader = Process;
+        }
+    }
+    KeReleaseGuardedMutex(&MiSessionLock);
+    return Status;
+}
+
+VOID
+NTAPI
+MmRollbackSessionWin32(
+    _Inout_ PMM_WIN32_LOAD Load)
+{
+    PMI_SESSION Session = Load->Session;
+    PEX_WIN32_REGISTRY Registry = Load->Registry;
+    BOOLEAN Installed;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Session != NULL && Registry != NULL && PsGetCurrentProcess() == Load->Loader);
+    MiSessionLockAcquire();
+    MiSessionAssertLocked(Session);
+    ASSERT(Session->LoaderHolds != 0 && Session->LoaderHoldProcess == Load->Loader);
+    Installed = (Session->Win32Registry == Registry);
+    if (Installed)
+        Session->Win32Registry = NULL;
+    if (ExQueryWin32RegistryState(Registry) == ExWin32RegistryClaimed)
+        ExCloseWin32Registry(Registry);
+    KeReleaseGuardedMutex(&MiSessionLock);
+
+    if (ExConsumeWin32Claim(Registry))
+        ExDetachWin32Registry(Registry);
+    if (Installed)
+        ExDereferenceWin32Registry(Registry);
+    Load->Registry = NULL;
+}
+
+VOID
+NTAPI
+MmReleaseSessionWin32Load(
+    _Inout_ PMM_WIN32_LOAD Load)
+{
+    PMI_SESSION Session = Load->Session;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Session != NULL && PsGetCurrentProcess() == Load->Loader);
+    MiSessionLockAcquire();
+    MiSessionAssertLocked(Session);
+    ASSERT(Session->LoaderHolds == 1 && Session->LoaderHoldProcess == Load->Loader);
+    Session->LoaderHolds = 0;
+    Session->LoaderHoldProcess = NULL;
+    KeReleaseGuardedMutex(&MiSessionLock);
+    MiSessionDereference(Session);
+    RtlZeroMemory(Load, sizeof(*Load));
+}
+
+NTSTATUS
+NTAPI
+MmSessionAddWin32Driver(
+    _In_ PVOID DriverObject,
+    _Inout_ PMM_WIN32_LOAD Load)
+{
+    PMI_SESSION Session = Load->Session;
+    PEX_WIN32_REGISTRY Registry = Load->Registry;
+    PMI_SESSION_DRIVER Driver;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Consumed;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(DriverObject != NULL && Session != NULL && Registry != NULL);
+    ASSERT(PsGetCurrentProcess() == Load->Loader);
+    Driver = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Driver), 'dSmM');
+    if (Driver == NULL)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    else
+    {
+        Driver->DriverObject = DriverObject;
+        MiSessionLockAcquire();
+        MiSessionAssertLocked(Session);
+        ASSERT(MiSessionOfProcess(Load->Loader) == Session);
+        ASSERT(Session->LoaderHolds != 0 && Session->LoaderHoldProcess == Load->Loader);
+        if (Session->Ending || Session->Win32Registry != Registry)
+            Status = STATUS_PROCESS_IS_TERMINATING;
+        else
+        {
+            InsertTailList(&Session->Drivers, &Driver->Link);
+            Consumed = ExConsumeWin32Claim(Registry);
+            ASSERT(Consumed);
+            ExPublishWin32Registry(Registry);
+        }
+        KeReleaseGuardedMutex(&MiSessionLock);
+        if (!NT_SUCCESS(Status))
+            ExFreePoolWithTag(Driver, 'dSmM');
+    }
+    if (!NT_SUCCESS(Status))
+        MmRollbackSessionWin32(Load);
+    else
+        Load->Registry = NULL;
+    ASSERT(Load->Registry == NULL);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+MmReferenceProcessWin32Registry(
+    _In_ PEPROCESS Process,
+    _Out_ PEX_WIN32_REGISTRY *Registry,
+    _Out_ PBOOLEAN Managed)
+{
+    PMI_SESSION Session;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    *Registry = NULL;
+    MiSessionLockAcquire();
+    Session = MiSessionOfProcess(Process);
+    *Managed = (Session != NULL);
+    if (Session != NULL)
+    {
+        PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+        MiSessionAssertLocked(Session);
+        ASSERT(Native == NULL || !Native->SessionAttachable || (Native->SessionLive && !Native->SessionLeader));
+        if (Native == NULL || !Native->SessionAttachable || Native->SessionDeparting)
+        {
+            Status = STATUS_PROCESS_IS_TERMINATING;
+        }
+        else if (Session->Win32Registry != NULL)
+        {
+            ExReferenceWin32Registry(Session->Win32Registry);
+            *Registry = Session->Win32Registry;
+        }
+        else
+        {
+            Status = Session->Ending ? STATUS_PROCESS_IS_TERMINATING : STATUS_RETRY;
+        }
+    }
+    KeReleaseGuardedMutex(&MiSessionLock);
+    return Status;
 }
 
 VOID
@@ -658,6 +868,8 @@ MmSessionDelete(
     PEPROCESS Process = PsGetCurrentProcess();
     PMI_SESSION Session;
     LIST_ENTRY Drivers;
+    PEX_WIN32_REGISTRY Registry = NULL;
+    BOOLEAN Published = FALSE;
     BOOLEAN Free = FALSE;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -666,19 +878,28 @@ MmSessionDelete(
     Session = MiSessionOfProcess(Process);
     if (!(Process->Flags & PSF_PROCESS_IN_SESSION_BIT) || !MiIsSessionLeader(Process) || Session == NULL)
         Status = STATUS_UNABLE_TO_FREE_VM;
+    else if (MI_PROCESS_OF(Process)->SessionDeparting)
+        Status = STATUS_DEVICE_BUSY;
     else if (Session->SessionId != SessionId)
         Status = STATUS_INVALID_PARAMETER;
+    else if (Session->LoaderHolds != 0 && Session->LoaderHoldProcess == Process)
+        Status = STATUS_DEVICE_BUSY;
     else
-        MiSessionRetireLocked(Session, MI_PROCESS_OF(Process), &Drivers);
+    {
+        MI_PROCESS_OF(Process)->SessionDeparting = TRUE;
+        MiSessionRetireLocked(Session, MI_PROCESS_OF(Process), &Drivers, &Registry, &Published);
+    }
     KeReleaseGuardedMutex(&MiSessionLock);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    MiSessionUnloadDrivers(Process, &Drivers);
+    MiSessionUnloadDrivers(Process, &Drivers, Registry, Published);
 
     MiSessionLockAcquire();
     ASSERT(MiSessionOfProcess(Process) == Session);
+    ASSERT(MI_PROCESS_OF(Process)->SessionDeparting);
     Free = MiSessionLeaveLocked(Process);
+    MI_PROCESS_OF(Process)->SessionDeparting = FALSE;
     KeReleaseGuardedMutex(&MiSessionLock);
     if (Free)
         MiSessionFree(Session);
@@ -808,6 +1029,8 @@ MmMoveProcessToSession(
     PMI_SESSION Current, Target = NULL;
     PLIST_ENTRY Entry;
     LIST_ENTRY Drivers;
+    PEX_WIN32_REGISTRY Registry = NULL;
+    BOOLEAN Published = FALSE;
     BOOLEAN Free = FALSE;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
@@ -843,10 +1066,10 @@ MmMoveProcessToSession(
     InterlockedIncrement(&Target->ReferenceCount);
     Target->LiveProcessCount++;
     if (Current != NULL)
-        MiSessionRetireLocked(Current, MI_PROCESS_OF(Process), &Drivers);
+        MiSessionRetireLocked(Current, MI_PROCESS_OF(Process), &Drivers, &Registry, &Published);
     KeReleaseGuardedMutex(&MiSessionLock);
 
-    MiSessionUnloadDrivers(Process, &Drivers);
+    MiSessionUnloadDrivers(Process, &Drivers, Registry, Published);
 
     MiSessionLockAcquire();
     ASSERT(Target->LiveProcessCount > 0 && !Target->Ending);
@@ -946,6 +1169,20 @@ MmParkSessionTarget(
     }
     KeReleaseGuardedMutex(&MiSessionLock);
     return Status;
+}
+
+/* Returns once every target wait routine of the session that was running has finished: they all run under MiSessionLock */
+VOID
+NTAPI
+MmJoinSessionTargets(
+    _In_ PVOID SessionEntry)
+{
+    PMI_SESSION Session = SessionEntry;
+
+    ASSERT(Session != NULL);
+    MiSessionLockAcquire();
+    MiSessionAssertLocked(Session);
+    KeReleaseGuardedMutex(&MiSessionLock);
 }
 
 BOOLEAN

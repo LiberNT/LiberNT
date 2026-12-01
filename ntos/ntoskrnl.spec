@@ -76,6 +76,9 @@
 @ stdcall ExAllocatePoolWithQuotaTag(long long long)
 @ stdcall ExAllocatePoolWithTag(long long long)
 @ stdcall ExAllocatePoolWithTagPriority(long long long long)
+@ stdcall ExBindWin32Record(ptr ptr)
+@ stdcall ExClearWin32Resource(ptr long)
+@ stdcall ExConsumeWin32CreatorOpen(ptr)
 @ stdcall ExConvertExclusiveToSharedLite(ptr)
 @ stdcall ExCreateCallback(ptr ptr long long)
 @ stdcall ExDeleteLookasideListEx(ptr)
@@ -131,9 +134,15 @@
 @ stdcall ExIsResourceAcquiredExclusiveLite(ptr)
 @ stdcall ExIsResourceAcquiredSharedLite(ptr)
 @ stdcall ExLocalTimeToSystemTime(ptr ptr)
+@ stdcall ExCompleteWin32Retirement(ptr)
+@ stdcall ExMarkWin32Resource(ptr long)
 @ stdcall ExNotifyCallback(ptr ptr ptr)
+@ stdcall ExPrepareWin32Record(ptr long ptr)
+@ stdcall ExPrepareWin32SessionRecord(long ptr ptr)
 @ stdcall -arch=!i386 ExQueryDepthSList(ptr) RtlQueryDepthSList
 @ stdcall ExQueryPoolBlockSize(ptr ptr)
+@ stdcall ExQueryWin32ObjectLife(ptr)
+@ stdcall ExQueryWin32Resources(ptr)
 @ stdcall ExQueueWorkItem(ptr long)
 @ stdcall ExRaiseAccessViolation()
 @ stdcall ExRaiseDatatypeMisalignment()
@@ -147,6 +156,7 @@
 @ stdcall -arch=win64,ppc ExReleaseFastMutex(ptr)
 @ fastcall ExReleaseFastMutexUnsafe(ptr)
 @ fastcall ExReleaseFastMutexUnsafeAndLeaveCriticalRegion(ptr)
+@ stdcall ExReleasePreparedWin32Record(ptr)
 @ fastcall ExReleaseResourceAndLeaveCriticalRegion(ptr)
 @ stdcall ExReleaseResourceForThreadLite(ptr long)
 @ fastcall ExReleaseResourceLite(ptr)
@@ -154,11 +164,13 @@
 @ fastcall ExReleaseRundownProtectionCacheAware(ptr) ExfReleaseRundownProtectionCacheAware
 @ fastcall ExReleaseRundownProtectionCacheAwareEx(ptr long) ExfReleaseRundownProtectionCacheAwareEx
 @ fastcall ExReleaseRundownProtectionEx(ptr long) ExfReleaseRundownProtectionEx
+@ stdcall ExReleaseWin32Pin(ptr)
 @ fastcall ExRundownCompleted(ptr) ExfRundownCompleted
 @ fastcall ExRundownCompletedCacheAware(ptr) ExfRundownCompletedCacheAware
 @ extern ExSemaphoreObjectType
 @ stdcall ExSetResourceOwnerPointer(ptr ptr)
 @ stdcall ExSetTimerResolution(long long)
+@ stdcall ExSetWin32ObjectLife(ptr long)
 @ stdcall ExSizeOfRundownProtectionCacheAware()
 @ stdcall ExSystemExceptionFilter()
 @ stdcall ExSystemTimeToLocalTime(ptr ptr)

@@ -42,6 +42,8 @@
 #include "pnp.h"
 #include "d3dkmt.h"
 #include <ntddvdeo.h>
+#include "displayclaim.h"
+#include <drivers/videosession.h>
 #include <ndk/inbvfuncs.h>
 #include <ndk/psfuncs.h>
 #include <devpkey.h>
@@ -86,7 +88,7 @@ typedef struct _DXGKP_DISPLAY_BRIDGE
     PVIDEO_WIN32K_CALLOUT       Win32kCallout;
     ULONG                       Win32kSessionId;
     ULONG64                     Win32kGeneration;
-    ULONG                       UseSessionId;
+    DXGKP_DISPLAY_CLAIM         Claim;
     KSPIN_LOCK                  DetachLock;
     PVOID                       DetachedFb;
     ULONG                       DetachedFbSize;
@@ -96,6 +98,8 @@ typedef struct _DXGKP_DISPLAY_BRIDGE
 } DXGKP_DISPLAY_BRIDGE, *PDXGKP_DISPLAY_BRIDGE;
 
 static KSPIN_LOCK g_DisplayBridgeLock;
+static DXGKP_CLAIM_TABLE g_DisplayClaims;
+static const DXGKP_CLAIM_OPS DxgkpWin32kClaimOps;
 static PDXGKP_DISPLAY_BRIDGE g_DisplayDetachBridge;
 static PDXGKP_DISPLAY_BRIDGE g_DisplayParkedBridge;
 
@@ -149,9 +153,11 @@ DxgkDisplayBeginRemove(
     if (Bridge == NULL)
         return TRUE;
     InterlockedExchange(&Bridge->RemovePending, 1);
+    DxgkpClaimSetRemoving(&g_DisplayClaims, &Bridge->Claim, TRUE);
     if (Bridge->DeviceObject->ReferenceCount != 0)
     {
         InterlockedExchange(&Bridge->RemovePending, 0);
+        DxgkpClaimSetRemoving(&g_DisplayClaims, &Bridge->Claim, FALSE);
         Removable = FALSE;
     }
     ExReleaseRundownProtection(&Bridge->Rundown);
@@ -169,6 +175,7 @@ DxgkDisplaySetRemovePending(
     if (Bridge == NULL)
         return;
     InterlockedExchange(&Bridge->RemovePending, RemovePending);
+    DxgkpClaimSetRemoving(&g_DisplayClaims, &Bridge->Claim, RemovePending);
     ExReleaseRundownProtection(&Bridge->Rundown);
 }
 
@@ -374,6 +381,7 @@ DxgkpBindWin32kSession(
 {
     PDXGKP_WIN32K_SESSION Session, Bound, NewSession;
     PEPROCESS Previous = NULL;
+    PVOID Attempt = NULL;
     ULONG SessionId = PsGetProcessSessionId(Process);
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Shared = FALSE;
@@ -396,6 +404,8 @@ DxgkpBindWin32kSession(
         Bound = DxgkpFindWin32kSession(Bridge->Win32kSessionId);
         Shared = Bound != NULL && PsGetProcessExitStatus(Bound->Process) == STATUS_PENDING;
     }
+    if (SessionId != 0 && !DxgkpClaimCommitLocked(&Bridge->Claim, SessionId, PsGetCurrentThread(), &Attempt))
+        Status = STATUS_DEVICE_BUSY;
     if (NT_SUCCESS(Status) && !Shared)
     {
         Session = DxgkpFindWin32kSession(SessionId);
@@ -427,6 +437,8 @@ DxgkpBindWin32kSession(
     }
     if (Previous != NULL)
         ObDereferenceObject(Previous);
+    if (Attempt != NULL)
+        ObDereferenceObject(Attempt);
     return Status;
 }
 
@@ -436,11 +448,11 @@ BOOLEAN
 DxgkpSessionMayUseAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG SessionId,
-    _Out_ PBOOLEAN ForNewSession)
+    _Out_ PBOOLEAN NewSession)
 {
     static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
     static const WCHAR SessionPrefix[] = L"SessionId_";
-    static const WCHAR NewSession[] = L"NewSession";
+    static const WCHAR NewSessionTag[] = L"NewSession";
     ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
     ULONG Required = 0, Length, Index, Owner;
     PWSTR InstanceId = NULL;
@@ -453,7 +465,7 @@ DxgkpSessionMayUseAdapter(
     PAGED_CODE();
     ASSERT(SessionId != 0);
 
-    *ForNewSession = FALSE;
+    *NewSession = FALSE;
     if (Adapter->PhysicalDeviceObject == NULL)
         return Console == 0 || Console == SessionId;
     Status = IoGetDevicePropertyData(Adapter->PhysicalDeviceObject, &DEVPKEY_Device_InstanceId, LOCALE_NEUTRAL, 0, 0,
@@ -484,11 +496,11 @@ DxgkpSessionMayUseAdapter(
     }
     if (Tail == NULL)
         May = Console == 0 || Console == SessionId;
-    else if (_wcsnicmp(Tail, NewSession, RTL_NUMBER_OF(NewSession) - 1) == 0 &&
-             (Tail[RTL_NUMBER_OF(NewSession) - 1] == UNICODE_NULL || Tail[RTL_NUMBER_OF(NewSession) - 1] == L'_'))
+    else if (_wcsnicmp(Tail, NewSessionTag, RTL_NUMBER_OF(NewSessionTag) - 1) == 0 &&
+             (Tail[RTL_NUMBER_OF(NewSessionTag) - 1] == UNICODE_NULL || Tail[RTL_NUMBER_OF(NewSessionTag) - 1] == L'_'))
     {
-        *ForNewSession = TRUE;
         May = Console != 0 && Console != SessionId;
+        *NewSession = TRUE;
     }
     else if (_wcsnicmp(Tail, SessionPrefix, RTL_NUMBER_OF(SessionPrefix) - 1) != 0)
         May = FALSE;
@@ -501,6 +513,82 @@ DxgkpSessionMayUseAdapter(
     return May;
 }
 
+
+static
+ULONG_PTR
+DxgkpClaimLockWin32k(
+    _In_opt_ PVOID Context)
+{
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(Context);
+    KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
+    return OldIrql;
+}
+
+static
+VOID
+DxgkpClaimUnlockWin32k(
+    _In_opt_ PVOID Context,
+    _In_ ULONG_PTR Token)
+{
+    UNREFERENCED_PARAMETER(Context);
+    KeReleaseSpinLock(&g_DisplayWin32kProcessLock, (KIRQL)Token);
+}
+
+static
+BOOLEAN
+DxgkpClaimOwnerLive(
+    _In_opt_ PVOID Context,
+    _In_ PVOID Owner)
+{
+    UNREFERENCED_PARAMETER(Context);
+    return PsGetProcessExitStatus((PEPROCESS)Owner) == STATUS_PENDING;
+}
+
+static
+BOOLEAN
+DxgkpClaimSessionLive(
+    _In_opt_ PVOID Context,
+    _In_ ULONG SessionId)
+{
+    PDXGKP_WIN32K_SESSION Session;
+
+    UNREFERENCED_PARAMETER(Context);
+    Session = DxgkpFindWin32kSession(SessionId);
+    return Session != NULL && PsGetProcessExitStatus(Session->Process) == STATUS_PENDING;
+}
+
+static
+VOID
+DxgkpClaimReferenceAttempt(
+    _In_opt_ PVOID Context,
+    _In_ PVOID Attempt)
+{
+    UNREFERENCED_PARAMETER(Context);
+    ObReferenceObject(Attempt);
+}
+
+static
+VOID
+DxgkpClaimDereferenceAttempt(
+    _In_opt_ PVOID Context,
+    _In_ PVOID Attempt)
+{
+    UNREFERENCED_PARAMETER(Context);
+    ObDereferenceObject(Attempt);
+}
+
+static const DXGKP_CLAIM_OPS DxgkpWin32kClaimOps =
+{
+    DxgkpClaimLockWin32k,
+    DxgkpClaimUnlockWin32k,
+    DxgkpClaimOwnerLive,
+    DxgkpClaimSessionLive,
+    DxgkpClaimReferenceAttempt,
+    DxgkpClaimDereferenceAttempt
+};
+
 static
 NTSTATUS
 DxgkpUseAdapterInSession(
@@ -508,43 +596,27 @@ DxgkpUseAdapterInSession(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ PVIDEO_DEVICE_SESSION_STATUS SessionStatus)
 {
-    PDXGKP_WIN32K_SESSION Owner;
     ULONG SessionId = PsGetCurrentProcessSessionId();
-    BOOLEAN May, ForNewSession;
-    KIRQL OldIrql;
+    BOOLEAN May, NewSession;
 
     PAGED_CODE();
 
     SessionStatus->bSuccess = FALSE;
     if (!SessionStatus->bEnable)
     {
-        KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
-        if (Bridge->UseSessionId == SessionId)
-        {
-            Bridge->UseSessionId = MAXULONG;
-            SessionStatus->bSuccess = TRUE;
-        }
-        KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
+        SessionStatus->bSuccess = DxgkpClaimDisable(&g_DisplayClaims, &Bridge->Claim, SessionId);
         return STATUS_SUCCESS;
     }
 
     if (SessionId == 0)
         return STATUS_SUCCESS;
-    May = DxgkpSessionMayUseAdapter(Adapter, SessionId, &ForNewSession);
-
-    KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
-    if (May && ForNewSession && Bridge->UseSessionId != SessionId && DxgkpFindWin32kSession(SessionId) != NULL)
-        May = FALSE;
-    if (May && Bridge->UseSessionId != MAXULONG && Bridge->UseSessionId != SessionId)
-    {
-        Owner = DxgkpFindWin32kSession(Bridge->UseSessionId);
-        if (Owner != NULL && PsGetProcessExitStatus(Owner->Process) == STATUS_PENDING)
-            May = FALSE;
-    }
+    May = DxgkpSessionMayUseAdapter(Adapter, SessionId, &NewSession);
     if (May)
-        Bridge->UseSessionId = SessionId;
+    {
+        May = DxgkpClaimAcquire(&g_DisplayClaims, &Bridge->Claim, SessionId, PsGetCurrentThread(),
+                                PsGetCurrentProcess(), NewSession) != DxgkpClaimRefused;
+    }
     SessionStatus->bSuccess = May;
-    KeReleaseSpinLock(&g_DisplayWin32kProcessLock, OldIrql);
     return STATUS_SUCCESS;
 }
 
@@ -558,6 +630,7 @@ DxgkDisplayWin32kProcessCleanup(
 
     PAGED_CODE();
 
+    DxgkpClaimOwnerExit(&g_DisplayClaims, Process);
     KeAcquireSpinLock(&g_DisplayWin32kProcessLock, &OldIrql);
     for (Entry = g_DisplayWin32kSessions.Flink; Entry != &g_DisplayWin32kSessions; Entry = Entry->Flink)
     {
@@ -5011,6 +5084,30 @@ DxgkpDisplayDispatch(
             break;
         }
 
+        case IOCTL_VIDEO_LIBERNT_ABANDON_SESSION_CLAIM:
+        {
+            PVIDEO_DEVICE_SESSION_STATUS SessionStatus =
+                (PVIDEO_DEVICE_SESSION_STATUS)Irp->AssociatedIrp.SystemBuffer;
+
+            if (Irp->RequestorMode != KernelMode)
+            {
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+            }
+            else if (SessionStatus == NULL ||
+                     Stack->Parameters.DeviceIoControl.InputBufferLength < sizeof(VIDEO_DEVICE_SESSION_STATUS) ||
+                     Stack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(VIDEO_DEVICE_SESSION_STATUS))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+            }
+            else
+            {
+                SessionStatus->bSuccess = DxgkpClaimRollback(&g_DisplayClaims, &Bridge->Claim, PsGetCurrentThread());
+                Status = STATUS_SUCCESS;
+                BytesReturned = sizeof(VIDEO_DEVICE_SESSION_STATUS);
+            }
+            break;
+        }
+
         case IOCTL_VIDEO_USE_DEVICE_IN_SESSION:
         {
             PVIDEO_DEVICE_SESSION_STATUS SessionStatus =
@@ -6034,6 +6131,7 @@ DxgkDisplayInitializeGlobals(VOID)
 {
     KeInitializeSpinLock(&g_DisplayBridgeLock);
     KeInitializeMutex(&g_SourceDisplayTableMutex, 0);
+    DxgkpClaimTableInitialize(&g_DisplayClaims, &DxgkpWin32kClaimOps, NULL);
 }
 
 static PDXGKP_SOURCE_DISPLAY
@@ -6980,7 +7078,7 @@ DxgkDisplayRegister(
     }
 
     InterlockedExchangePointer((PVOID *)&Bridge->Adapter, Adapter);
-    Bridge->UseSessionId = MAXULONG;
+    DxgkpClaimLink(&g_DisplayClaims, &Bridge->Claim, Adapter->MiniportContext);
     Bridge->InitialModePending = TRUE;
     (VOID)RtlStringCchCopyW(Adapter->DisplayDeviceName, RTL_NUMBER_OF(Adapter->DisplayDeviceName), DeviceBuffer);
 
@@ -7271,6 +7369,7 @@ DxgkDisplayUnregister(
     }
 
     Adapter->DisplayDeviceName[0] = L'\0';
+    DxgkpClaimUnlink(&g_DisplayClaims, &Bridge->Claim);
     if (DxgkpDisplayBridgeDetached(Bridge))
     {
         DxgkpDisplayParkBridge(Bridge);

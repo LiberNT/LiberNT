@@ -84,6 +84,7 @@ typedef struct _USER_TEST_PAUSE
 } USER_TEST_PAUSE, *PUSER_TEST_PAUSE;
 BOOLEAN FASTCALL UserTestStationHook(PCWSTR Prefix, ULONG SessionId);
 BOOLEAN FASTCALL UserTestStationSignal(PCWSTR Prefix, ULONG SessionId, BOOLEAN Signal);
+VOID FASTCALL UserTestSignalGlobal(PCWSTR Name);
 BOOLEAN FASTCALL UserTestStationPausePrepare(PCWSTR Prefix, ULONG SessionId, PUSER_TEST_PAUSE Pause);
 VOID FASTCALL UserTestStationPauseWait(PUSER_TEST_PAUSE Pause);
 VOID FASTCALL UserTestStationPauseClose(PUSER_TEST_PAUSE Pause);

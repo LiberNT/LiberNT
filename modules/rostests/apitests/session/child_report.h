@@ -24,6 +24,7 @@ typedef struct _SESSION_CHILD_REPORT
     BOOL DesktopReady;
     DWORD DesktopError;
     BOOL ScreenReady;
+    BOOL Drawn;
     WCHAR DeviceKey[128];
 } SESSION_CHILD_REPORT;
 

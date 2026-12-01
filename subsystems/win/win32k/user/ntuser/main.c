@@ -7,6 +7,7 @@
  */
 
 #include <win32k.h>
+#include <internal/exwin32reg.h>
 #include <napi.h>
 #include <winbase_undoc.h>
 #include "dcomposition.h"
@@ -1285,6 +1286,15 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
     DceEmptyCache();
     UserLeave();
 
+    {
+        static const EX_WIN32_RETIRE_CUTOFF Cutoff =
+        {
+            { NULL, IntRetireStationResources, IntRetireDesktopResources }
+        };
+
+        ExCompleteWin32Retirement(&Cutoff);
+    }
+
     GDIOBJ_vDeleteSessionObjects(GDIObjType_DC_TYPE);
     if (gpmdev != NULL)
     {
@@ -1316,6 +1326,9 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
     FreeSessionImpl();
     gpsi = NULL;
     UserDestroyGlobalHeap();
+#if DBG
+    UserTestSignalGlobal(L"LiberNTWin32kUnloaded");
+#endif
 }
 
 // Return on failure

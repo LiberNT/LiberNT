@@ -14,6 +14,7 @@ typedef struct _W32HEAP_USER_MAPPING
 */
 
 /* User heap */
+VOID UserForgetHeapSection(_In_ PVOID Base);
 extern HANDLE GlobalUserHeap;
 extern PVOID GlobalUserHeapSection;
 

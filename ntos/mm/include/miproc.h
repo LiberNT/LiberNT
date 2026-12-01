@@ -30,6 +30,7 @@ typedef struct _MI_PROCESS
     BOOLEAN SessionLeader;
     BOOLEAN SessionLive;
     BOOLEAN SessionAttachable;
+    BOOLEAN SessionDeparting;
     volatile BOOLEAN Interactive;
     volatile BOOLEAN Foreground;
     volatile BOOLEAN Critical;

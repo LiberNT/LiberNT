@@ -35,6 +35,12 @@ typedef ULONG LCID;
 typedef LONG *PLONG;
 typedef MI_MUTEX KGUARDED_MUTEX;
 typedef struct _SESSION_TEST_RUNDOWN { volatile LONG State; } SESSION_TEST_RUNDOWN;
+typedef LONG KSPIN_LOCK;
+typedef SESSION_TEST_RUNDOWN EX_RUNDOWN_REF;
+typedef PVOID PKTHREAD;
+#include <include/internal/exwin32reg.h>
+#define STATUS_IMAGE_ALREADY_LOADED ((NTSTATUS)0xC000010E)
+#define STATUS_DEVICE_BUSY ((NTSTATUS)0x80000011)
 typedef struct _SESSION_TEST_KPROCESS { PEPROCESS Owner; } SESSION_TEST_KPROCESS;
 typedef struct _SESSION_TEST_APC_STATE { PEPROCESS Process; } KAPC_STATE, *PKAPC_STATE;
 struct _EPROCESS_HOST
@@ -58,6 +64,8 @@ typedef struct _SESSION_TEST_UNLOAD
     PVOID LastDriver;
     PEPROCESS LastProcess;
     VOID (*Hook)(VOID);
+    volatile LONG Gate;
+    volatile LONG Waiting;
 } SESSION_TEST_UNLOAD;
 
 extern PMI_SYSTEM MiSessionTestSystem;
@@ -117,6 +125,12 @@ static inline VOID KeStackAttachProcess(SESSION_TEST_KPROCESS *Process, PKAPC_ST
 static inline VOID KeUnstackDetachProcess(PKAPC_STATE State) { MiSessionTestCurrent = State->Process; }
 static inline VOID NTAPI IoUnloadSessionDriver(PVOID Driver)
 {
+    if (MI_ATOMIC_READ32(&MiSessionTestUnload.Gate))
+    {
+        __atomic_store_n(&MiSessionTestUnload.Waiting, 1, __ATOMIC_SEQ_CST);
+        while (MI_ATOMIC_READ32(&MiSessionTestUnload.Gate))
+            sched_yield();
+    }
     InterlockedIncrement(&MiSessionTestUnload.Count);
     MiSessionTestUnload.LastDriver = Driver;
     MiSessionTestUnload.LastProcess = MiSessionTestCurrent;
@@ -125,6 +139,12 @@ static inline VOID NTAPI IoUnloadSessionDriver(PVOID Driver)
 }
 
 NTSTATUS NTAPI MmSessionCreate(PULONG SessionId);
+typedef struct _MM_WIN32_LOAD { PVOID Session; PEX_WIN32_REGISTRY Registry; PEPROCESS Loader; } MM_WIN32_LOAD, *PMM_WIN32_LOAD;
+NTSTATUS NTAPI MmClaimSessionWin32(PEX_WIN32_REGISTRY Registry, PMM_WIN32_LOAD Load);
+VOID NTAPI MmRollbackSessionWin32(PMM_WIN32_LOAD Load);
+VOID NTAPI MmReleaseSessionWin32Load(PMM_WIN32_LOAD Load);
+NTSTATUS NTAPI MmSessionAddWin32Driver(PVOID DriverObject, PMM_WIN32_LOAD Load);
+NTSTATUS NTAPI MmReferenceProcessWin32Registry(PEPROCESS Process, PEX_WIN32_REGISTRY *Registry, PBOOLEAN Managed);
 NTSTATUS NTAPI MmSessionDelete(ULONG SessionId);
 ULONG NTAPI MmGetSessionId(PEPROCESS Process);
 ULONG NTAPI MmGetSessionIdEx(PEPROCESS Process);
@@ -145,6 +165,7 @@ typedef struct _MM_SESSION_TARGET_WAIT
 NTSTATUS NTAPI MmAttachSessionTarget(PVOID SessionEntry, PKAPC_STATE State, PULONG Generation);
 NTSTATUS NTAPI MmParkSessionTarget(PVOID SessionEntry, ULONG Generation, PMM_SESSION_TARGET_WAIT Wait);
 BOOLEAN NTAPI MmCancelSessionTarget(PVOID SessionEntry, PMM_SESSION_TARGET_WAIT Wait);
+VOID NTAPI MmJoinSessionTargets(PVOID SessionEntry);
 VOID MiSessionPublishProcess(PEPROCESS Process);
 VOID NTAPI MmPublishSessionProcess(PEPROCESS Process);
 VOID NTAPI MmDetachSession(PVOID SessionEntry, PKAPC_STATE State);

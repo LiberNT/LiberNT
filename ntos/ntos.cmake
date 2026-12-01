@@ -133,6 +133,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/exprofile.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exretire.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exsecpool.c
     ${REACTOS_SOURCE_DIR}/ntos/whea/wheaapi.c
@@ -147,6 +148,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/extimer.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exuuid.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exwin32.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exwin32reg.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exworker.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exxip.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exzone.c

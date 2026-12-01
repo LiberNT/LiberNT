@@ -58,6 +58,7 @@ list(APPEND SOURCE
     d3dkmt.c
     blocklist.c
     display.c
+    displayclaim.c
     debug.c)
 
 if(REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 3200)

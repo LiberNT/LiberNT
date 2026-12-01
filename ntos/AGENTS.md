@@ -28,3 +28,6 @@ any token-session move. `MmMoveProcessToSession` refuses a process that is alrea
   `MmCancelSessionTarget` has returned.
 - `MmCancelSessionTarget` returning `FALSE` means the routine already ran, or was running under the lock and has
   finished by the time the call returns.
+- `MmJoinSessionTargets` returns once every wait routine of the session that was running has finished. A consumer that
+  has stopped registering new waits uses it to prove that no routine is still in flight before it frees what the
+  routines touch.

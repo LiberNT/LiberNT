@@ -715,6 +715,12 @@ MmCancelSessionTarget(
 _IRQL_requires_max_(APC_LEVEL)
 VOID
 NTAPI
+MmJoinSessionTargets(
+    _In_ PVOID SessionEntry);
+
+_IRQL_requires_max_(APC_LEVEL)
+VOID
+NTAPI
 MmDetachSession(
     _Inout_ PVOID SessionEntry,
     _Out_ PKAPC_STATE ApcState);
@@ -753,6 +759,44 @@ VOID
 NTAPI
 MmPublishSessionProcess(
     _Inout_ PEPROCESS Process);
+
+struct _EX_WIN32_REGISTRY;
+
+typedef struct _MM_WIN32_LOAD
+{
+    PVOID Session;
+    struct _EX_WIN32_REGISTRY *Registry;
+    PEPROCESS Loader;
+} MM_WIN32_LOAD, *PMM_WIN32_LOAD;
+
+NTSTATUS
+NTAPI
+MmClaimSessionWin32(
+    _Inout_ struct _EX_WIN32_REGISTRY *Registry,
+    _Out_ PMM_WIN32_LOAD Load);
+
+VOID
+NTAPI
+MmRollbackSessionWin32(
+    _Inout_ PMM_WIN32_LOAD Load);
+
+VOID
+NTAPI
+MmReleaseSessionWin32Load(
+    _Inout_ PMM_WIN32_LOAD Load);
+
+NTSTATUS
+NTAPI
+MmSessionAddWin32Driver(
+    _In_ PVOID DriverObject,
+    _Inout_ PMM_WIN32_LOAD Load);
+
+NTSTATUS
+NTAPI
+MmReferenceProcessWin32Registry(
+    _In_ PEPROCESS Process,
+    _Out_ struct _EX_WIN32_REGISTRY **Registry,
+    _Out_ PBOOLEAN Managed);
 
 PVOID
 NTAPI

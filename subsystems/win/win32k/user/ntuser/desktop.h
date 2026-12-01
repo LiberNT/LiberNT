@@ -89,6 +89,11 @@ IntDesktopObjectParse(IN PVOID ParseObject,
                       IN PSECURITY_QUALITY_OF_SERVICE SecurityQos OPTIONAL,
                       OUT PVOID *Object);
 
+VOID
+NTAPI
+IntRetireDesktopResources(
+    _In_ PVOID Body);
+
 NTSTATUS
 NTAPI
 IntDesktopObjectDelete(
@@ -129,6 +134,13 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue);
 
 PDESKTOP FASTCALL
 IntGetActiveDesktop(VOID);
+
+#define DESKTOP_RESOURCE_PARENT  0x01
+#define DESKTOP_RESOURCE_HEAP    0x02
+#define DESKTOP_RESOURCE_INFO    0x04
+#define DESKTOP_RESOURCE_LINK    0x08
+#define DESKTOP_RESOURCE_WINDOW  0x10
+#define DESKTOP_RESOURCE_MESSAGE 0x20
 
 NTSTATUS
 FASTCALL

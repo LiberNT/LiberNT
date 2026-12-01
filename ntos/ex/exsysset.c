@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -371,6 +372,79 @@ ExpSetObjectSecurityMode(
  * own service table in place as it starts, by calling the kernel back, so
  * nothing more is done with the table here.
  */
+#if DBG
+static
+HANDLE
+ExpTestOpenEvent(
+    _In_ PCWSTR Name)
+{
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    RtlInitUnicodeString(&String, Name);
+    InitializeObjectAttributes(&Attributes, &String, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE | EVENT_MODIFY_STATE, &Attributes)))
+        return NULL;
+    return Event;
+}
+
+static
+VOID
+ExpTestPauseWin32Load(
+    _In_ ULONG SessionId)
+{
+    WCHAR Path[80];
+    LARGE_INTEGER Zero = { { 0 } };
+    HANDLE Arrived, Release, Paused;
+
+    Arrived = ExpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32kLoadPauseArrived");
+    if (Arrived == NULL)
+        return;
+    Release = ExpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32kLoadPauseRelease");
+    if (Release != NULL && ZwWaitForSingleObject(Arrived, FALSE, &Zero) == STATUS_TIMEOUT)
+    {
+        if (NT_SUCCESS(RtlStringCbPrintfW(Path, sizeof(Path), L"\\BaseNamedObjects\\LiberNTWin32kLoadPaused-%lu",
+                                          SessionId)) &&
+            (Paused = ExpTestOpenEvent(Path)) != NULL)
+        {
+            ZwSetEvent(Paused, NULL);
+            ZwClose(Paused);
+        }
+        ZwSetEvent(Arrived, NULL);
+        ZwWaitForSingleObject(Release, FALSE, NULL);
+    }
+    if (Release != NULL)
+        ZwClose(Release);
+    ZwClose(Arrived);
+}
+static
+VOID
+ExpTestRaiseWin32Load(
+    _In_opt_ PEX_WIN32_REGISTRY Registry,
+    _In_ PCWSTR Name)
+{
+    LARGE_INTEGER Zero = { { 0 } };
+    HANDLE Raise;
+
+    if (Registry == NULL)
+        return;
+    Raise = ExpTestOpenEvent(Name);
+    if (Raise == NULL)
+        return;
+    if (ZwWaitForSingleObject(Raise, FALSE, &Zero) == STATUS_TIMEOUT)
+    {
+        ZwSetEvent(Raise, NULL);
+        ZwClose(Raise);
+        ExRaiseStatus(STATUS_DATA_ERROR);
+    }
+    ZwClose(Raise);
+}
+#else
+#define ExpTestPauseWin32Load(SessionId) ((VOID)0)
+#define ExpTestRaiseWin32Load(Registry, Name) ((VOID)0)
+#endif
+
 NTSTATUS
 NTAPI
 ExpExtendServiceTable(
@@ -384,9 +458,16 @@ ExpExtendServiceTable(
     PVOID ModuleObject = NULL;
     PVOID ImageBase = NULL;
     UNICODE_STRING Name;
+    PEX_WIN32_REGISTRY Registry = NULL;
+    MM_WIN32_LOAD Load;
+    BOOLEAN NameCaptured = TRUE;
+    BOOLEAN DriverOwned = FALSE;
+    BOOLEAN Published = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
+
+    RtlZeroMemory(&Load, sizeof(Load));
 
     if (Length != sizeof(UNICODE_STRING))
     {
@@ -404,48 +485,110 @@ ExpExtendServiceTable(
         return Status;
     }
 
-    /* TODO: load it into the session's own space, once per session */
-    Status = MmLoadSystemImage(&Name,
-                               NULL,
-                               NULL,
-                               EXP_LOAD_IMAGE_IN_SESSION,
-                               &ModuleObject,
-                               &ImageBase);
-
-    ExpFreeCapturedUnicodeString(&Name);
-
+    Status = ExCreateWin32Registry(PsGetCurrentProcessSessionId(), &Registry);
+    if (NT_SUCCESS(Status))
+    {
+        Status = MmClaimSessionWin32(Registry, &Load);
+        if (!NT_SUCCESS(Status))
+        {
+            ExDereferenceWin32Registry(Registry);
+            Registry = NULL;
+            if (Status == STATUS_NOT_FOUND)
+                Status = STATUS_SUCCESS;
+        }
+    }
     if (!NT_SUCCESS(Status))
     {
+        ExpFreeCapturedUnicodeString(&Name);
         return Status;
     }
 
-    Entry = ModuleObject;
-    ASSERT(Entry->DllBase == ImageBase);
-    ASSERT(MmIsSessionAddress(ImageBase));
-
-    /* A driver starts as a call from the kernel, though the session's process asked for it */
     CallerMode = Thread->PreviousMode;
-    Thread->PreviousMode = KernelMode;
-    Status = IopCreateDriver(NULL, (PDRIVER_INITIALIZE)Entry->EntryPoint, &DriverObject);
-    Thread->PreviousMode = CallerMode;
+    _SEH2_TRY
+    {
+        ExpTestRaiseWin32Load(Registry, L"\\BaseNamedObjects\\LiberNTWin32kLoadRaise");
 
-    if (!NT_SUCCESS(Status))
-    {
-        MmUnloadSystemImage(ModuleObject);
-        return Status;
-    }
+        /* TODO: load it into the session's own space, once per session */
+        Status = MmLoadSystemImage(&Name,
+                                   NULL,
+                                   NULL,
+                                   EXP_LOAD_IMAGE_IN_SESSION,
+                                   &ModuleObject,
+                                   &ImageBase);
+        ExpFreeCapturedUnicodeString(&Name);
+        NameCaptured = FALSE;
+        if (!NT_SUCCESS(Status))
+            _SEH2_LEAVE;
 
-    Status = MmSessionAddDriver(DriverObject);
-    if (Status == STATUS_NOT_FOUND)
-    {
-        ObDereferenceObject(DriverObject);
-        return STATUS_SUCCESS;
+        Entry = ModuleObject;
+        ASSERT(Entry->DllBase == ImageBase);
+        ASSERT(MmIsSessionAddress(ImageBase));
+
+        /* A driver starts as a call from the kernel, though the session's process asked for it */
+        Thread->PreviousMode = KernelMode;
+        Status = IopCreateDriver(NULL, (PDRIVER_INITIALIZE)Entry->EntryPoint, &DriverObject);
+        Thread->PreviousMode = CallerMode;
+        if (!NT_SUCCESS(Status))
+        {
+            MmUnloadSystemImage(ModuleObject);
+            _SEH2_LEAVE;
+        }
+        DriverOwned = TRUE;
+
+        if (Registry != NULL)
+        {
+            ExpTestRaiseWin32Load(Registry, L"\\BaseNamedObjects\\LiberNTWin32kLoadRaiseAfterEntry");
+            ExpTestPauseWin32Load(Registry->SessionId);
+            Status = MmSessionAddWin32Driver(DriverObject, &Load);
+            Published = NT_SUCCESS(Status);
+            if (Published)
+                DriverOwned = FALSE;
+            ASSERT(Load.Registry == NULL);
+            DPRINT1("Window manager of session %lu published: 0x%lx\n", Registry->SessionId, Status);
+            if (!Published)
+            {
+                DriverOwned = FALSE;
+                Thread->PreviousMode = KernelMode;
+                IoUnloadSessionDriver(DriverObject);
+                Thread->PreviousMode = CallerMode;
+            }
+            _SEH2_LEAVE;
+        }
+
+        Status = MmSessionAddDriver(DriverObject);
+        DriverOwned = FALSE;
+        if (Status == STATUS_NOT_FOUND)
+        {
+            ObDereferenceObject(DriverObject);
+            Status = STATUS_SUCCESS;
+        }
+        else if (!NT_SUCCESS(Status))
+        {
+            Thread->PreviousMode = KernelMode;
+            IoUnloadSessionDriver(DriverObject);
+            Thread->PreviousMode = CallerMode;
+        }
     }
-    if (!NT_SUCCESS(Status))
+    _SEH2_FINALLY
     {
-        IoUnloadSessionDriver(DriverObject);
-        MmUnloadSystemImage(ModuleObject);
+        ASSERT(!Published || (!DriverOwned && Load.Registry == NULL));
+        if (DriverOwned)
+        {
+            Thread->PreviousMode = KernelMode;
+            IoUnloadSessionDriver(DriverObject);
+        }
+        Thread->PreviousMode = CallerMode;
+        if (NameCaptured)
+            ExpFreeCapturedUnicodeString(&Name);
+        if (Registry != NULL)
+        {
+            if (Load.Registry != NULL)
+                MmRollbackSessionWin32(&Load);
+            MmReleaseSessionWin32Load(&Load);
+            ExDereferenceWin32Registry(Registry);
+        }
     }
+    _SEH2_END;
 
     return Status;
 }

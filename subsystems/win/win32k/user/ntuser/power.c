@@ -777,6 +777,8 @@ IntInitWin32PowerManagement(
     {
         ERR("Failed to reference the power callout event handle (Status 0x%08lx)\n", Status);
         ExFreePoolWithTag(gpPowerCalloutMutexLock, USERTAG_POWER);
+        gpPowerCalloutMutexLock = NULL;
+        gpPowerRequestCalloutEvent = NULL;
         return Status;
     }
 
@@ -793,6 +795,12 @@ NTAPI
 IntWin32PowerManagementCleanup(VOID)
 {
     PWIN32POWERCALLOUT pWin32PwrCallout;
+
+    if (gpPowerCalloutMutexLock == NULL)
+    {
+        ASSERT(gpPowerRequestCalloutEvent == NULL);
+        return STATUS_SUCCESS;
+    }
 
     /* Dereference the power request event */
     ObDereferenceObject(gpPowerRequestCalloutEvent);

@@ -53,6 +53,8 @@ list(APPEND SOURCE
     DestroyActiveWindow.c
     DestroyWindow.c
     DesktopHeapCreateFailure.c
+    DesktopConstruction.c
+    DesktopPartialCreation.c
     DesktopRetireVisibility.c
     DialogAccelerator.c
     DialogDpiChangeBehavior.c

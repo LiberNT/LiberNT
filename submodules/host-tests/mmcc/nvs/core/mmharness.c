@@ -347,6 +347,7 @@ static const TEST_ENTRY Tests[] =
     { "awe", TestAwe, 0 },
     { "clone", TestClone, 0 },
     { "session", TestSession, 0 },
+    { "retire", TestRetire, 0 },
     { "fault", TestFault, 0 },
     { "fault_smp", TestFaultSmp, 0 },
     { "paging", TestPaging, 0 },

@@ -15,6 +15,161 @@
 
 /* GLOBALS ********************************************************************/
 
+#if DBG
+static
+HANDLE
+SmpTestOpenEvent(
+    _In_ PCWSTR Name)
+{
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    RtlInitUnicodeString(&String, Name);
+    InitializeObjectAttributes(&Attributes, &String, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(NtOpenEvent(&Event, SYNCHRONIZE | EVENT_MODIFY_STATE, &Attributes)))
+        return NULL;
+    return Event;
+}
+
+static
+BOOLEAN
+SmpTestConsume(
+    _In_ PCWSTR Name)
+{
+    LARGE_INTEGER Zero = { { 0 } };
+    HANDLE Event = SmpTestOpenEvent(Name);
+    BOOLEAN Armed = FALSE;
+
+    if (Event == NULL)
+        return FALSE;
+    if (NtWaitForSingleObject(Event, FALSE, &Zero) == STATUS_TIMEOUT)
+    {
+        NtSetEvent(Event, NULL);
+        Armed = TRUE;
+    }
+    NtClose(Event);
+    return Armed;
+}
+
+static
+VOID
+SmpTestSignal(
+    _In_ PCWSTR Name)
+{
+    HANDLE Event = SmpTestOpenEvent(Name);
+
+    if (Event != NULL)
+    {
+        NtSetEvent(Event, NULL);
+        NtClose(Event);
+    }
+}
+
+static
+ULONG
+NTAPI
+SmpTestDetachDuringLoad(
+    _In_ PVOID Parameter)
+{
+    ULONG SessionId = PtrToUlong(Parameter);
+    LARGE_INTEGER Timeout;
+    HANDLE Arrived;
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+
+    Arrived = SmpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32kLoadPauseArrived");
+    if (Arrived != NULL)
+    {
+        Timeout.QuadPart = -600000000LL;
+        if (NtWaitForSingleObject(Arrived, FALSE, &Timeout) == STATUS_SUCCESS)
+        {
+            Status = NtSetSystemInformation(SystemSessionDetach, &SessionId, sizeof(SessionId));
+            DPRINT1("SMSS: detaching from session %lu during its window manager load returned 0x%lx\n",
+                    SessionId, Status);
+            if (Status == STATUS_DEVICE_BUSY)
+                SmpTestSignal(L"\\BaseNamedObjects\\LiberNTSmssDetachRefused");
+        }
+        NtClose(Arrived);
+    }
+    RtlExitUserThread(Status);
+    return (ULONG)Status;
+}
+
+static
+ULONG
+NTAPI
+SmpTestMemberDuringLoad(
+    _In_ PVOID Parameter)
+{
+    UNICODE_STRING Image = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\smss.exe");
+    ULONG SessionId = PtrToUlong(Parameter);
+    RTL_USER_PROCESS_INFORMATION Info;
+    PROCESS_SESSION_INFORMATION Joined = { MAXULONG };
+    LARGE_INTEGER Timeout;
+    HANDLE Arrived;
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+
+    Arrived = SmpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32kLoadPauseArrived");
+    if (Arrived != NULL)
+    {
+        Timeout.QuadPart = -600000000LL;
+        if (NtWaitForSingleObject(Arrived, FALSE, &Timeout) == STATUS_SUCCESS)
+        {
+            Status = SmpExecuteImage(&Image, NULL, &Image, SessionId, SMP_DEFERRED_FLAG, &Info);
+            if (NT_SUCCESS(Status))
+            {
+                NtQueryInformationProcess(Info.ProcessHandle, ProcessSessionInformation, &Joined, sizeof(Joined), NULL);
+                NtTerminateProcess(Info.ProcessHandle, STATUS_SUCCESS);
+                NtWaitForSingleObject(Info.ProcessHandle, FALSE, NULL);
+                NtClose(Info.ThreadHandle);
+                NtClose(Info.ProcessHandle);
+            }
+            DPRINT1("SMSS: a member of session %lu came and left during its window manager load: 0x%lx, joined %lu\n",
+                    SessionId, Status, Joined.SessionId);
+            if (NT_SUCCESS(Status) && Joined.SessionId == SessionId)
+                SmpTestSignal(L"\\BaseNamedObjects\\LiberNTSmssMemberLeft");
+        }
+        NtClose(Arrived);
+    }
+    RtlExitUserThread(Status);
+    return (ULONG)Status;
+}
+
+static
+VOID
+SmpTestBeforeWin32kLoad(
+    _In_ ULONG SessionId)
+{
+    UNICODE_STRING Missing = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\LiberNTNotAnImage.sys");
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    if (SmpTestConsume(L"\\BaseNamedObjects\\LiberNTSmssDetachDuringLoad"))
+    {
+        Status = RtlCreateUserThread(NtCurrentProcess(), NULL, FALSE, 0, 0, 0, SmpTestDetachDuringLoad,
+                                     ULongToPtr(SessionId), &Thread, NULL);
+        if (NT_SUCCESS(Status))
+            NtClose(Thread);
+    }
+    if (SmpTestConsume(L"\\BaseNamedObjects\\LiberNTSmssMemberDuringLoad"))
+    {
+        Status = RtlCreateUserThread(NtCurrentProcess(), NULL, FALSE, 0, 0, 0, SmpTestMemberDuringLoad,
+                                     ULongToPtr(SessionId), &Thread, NULL);
+        if (NT_SUCCESS(Status))
+            NtClose(Thread);
+    }
+    if (SmpTestConsume(L"\\BaseNamedObjects\\LiberNTSmssLoadMissingFirst"))
+    {
+        Status = NtSetSystemInformation(SystemExtendServiceTableInformation, &Missing, sizeof(Missing));
+        DPRINT1("SMSS: loading a missing window manager in session %lu returned 0x%lx\n", SessionId, Status);
+        if (!NT_SUCCESS(Status) && Status != STATUS_IMAGE_ALREADY_LOADED && Status != STATUS_PROCESS_IS_TERMINATING)
+            SmpTestSignal(L"\\BaseNamedObjects\\LiberNTSmssLoadMissingFailed");
+    }
+}
+#else
+#define SmpTestBeforeWin32kLoad(SessionId) ((VOID)0)
+#endif
+
 RTL_CRITICAL_SECTION SmpKnownSubSysLock;
 RTL_CRITICAL_SECTION SmpMuSessionLock;
 LIST_ENTRY SmpKnownSubSysHead;
@@ -671,6 +826,7 @@ SmpLoadSubSystemsForMuSession(IN PULONG MuSessionId,
                      */
                     RtlInitUnicodeString(&DestinationString,
                                          L"\\SystemRoot\\System32\\win32k.sys");
+                    SmpTestBeforeWin32kLoad(*MuSessionId);
                     Status = NtSetSystemInformation(SystemExtendServiceTableInformation,
                                                     &DestinationString,
                                                     sizeof(DestinationString));
@@ -790,6 +946,8 @@ SmpLeaveMuSession(VOID)
     Status = NtSetSystemInformation(SystemSessionDetach,
                                     &AttachedSessionId,
                                     sizeof(AttachedSessionId));
+    if (!NT_SUCCESS(Status))
+        DPRINT1("SMSS: Detaching from session %lu failed: %lx\n", AttachedSessionId, Status);
     ASSERT(NT_SUCCESS(Status));
     if (NT_SUCCESS(Status))
         AttachedSessionId = -1;

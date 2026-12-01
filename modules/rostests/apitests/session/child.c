@@ -19,6 +19,8 @@ static void ObserveDisplay(SESSION_CHILD_REPORT *report)
     DWORD index;
 
     report->ScreenReady = screen != NULL;
+    report->Drawn = screen != NULL && SetPixel(screen, 1, 1, RGB(1, 2, 3)) != CLR_INVALID &&
+                    GetPixel(screen, 1, 1) == RGB(1, 2, 3);
     report->DeviceCount = 0;
     report->RemoteCount = 0;
     report->DeviceKey[0] = 0;

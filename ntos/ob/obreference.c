@@ -46,6 +46,14 @@ ObpRetireObject(
     _In_ BOOLEAN Defer)
 {
     POBJECT_HEADER ObjectHeader = OBJECT_TO_OBJECT_HEADER(Object);
+    POB_RETIRE_HOOK Hook;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    Hook = (POB_RETIRE_HOOK)ReadPointerAcquire(
+        (PVOID *)&ObpRetireHooks[ObpGetObjectTypeFromHeader(ObjectHeader)->Index]);
+    if (Hook != NULL && Hook(Object))
+        return;
 
     if (Defer || KeGetCurrentIrql() > PASSIVE_LEVEL)
         ObpDeferObjectDeletion(ObjectHeader);

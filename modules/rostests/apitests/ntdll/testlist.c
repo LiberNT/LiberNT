@@ -291,6 +291,7 @@ extern void func_ProcessPoolQuota(void);
 extern void func_ProcessUserModeIopl(void);
 extern void func_LinkReparseLimit(void);
 extern void func_ObjectQuotaLimit(void);
+extern void func_ExtendServiceTable(void);
 extern void func_ObHandleRace(void);
 extern void func_ObjectAceInheritance(void);
 extern void func_RtlWnfAndSqm(void);
@@ -593,6 +594,7 @@ const struct test winetest_testlist[] =
     { "ProcessUserModeIopl",            func_ProcessUserModeIopl },
     { "LinkReparseLimit",               func_LinkReparseLimit },
     { "ObjectQuotaLimit",               func_ObjectQuotaLimit },
+    { "ExtendServiceTable",             func_ExtendServiceTable },
     { "ObHandleRace",                   func_ObHandleRace },
     { "ObjectAceInheritance",           func_ObjectAceInheritance },
     { "RtlWnfAndSqm", func_RtlWnfAndSqm },

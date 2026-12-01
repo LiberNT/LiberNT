@@ -11,6 +11,8 @@
 #define WSS_DYING         (16)
 #define WSS_REALSHUTDOWN  (32)
 
+#define WINSTATION_RESOURCE_ATOMS 0x01
+
 // See also: https://reactos.org/wiki/Techwiki:Win32k/WINDOWSTATION
 typedef struct _WINSTATION_OBJECT
 {
@@ -76,6 +78,11 @@ InitWindowStationImpl(VOID);
 NTSTATUS
 NTAPI
 UserCreateWinstaDirectory(VOID);
+
+VOID
+NTAPI
+IntRetireStationResources(
+    _In_ PVOID Body);
 
 NTSTATUS
 NTAPI

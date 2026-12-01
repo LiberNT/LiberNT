@@ -63,7 +63,15 @@ typedef PVOID HANDLE;
 static int Failures;
 #define ASSERT(x) do { if (!(x)) { printf("assertion failed: %s\n", #x); Failures++; } } while (0)
 typedef struct { LONG left, top, right, bottom; } RECT, RECTL;
-typedef struct { BOOLEAN UseDodLayout; } MINIPORT_CONTEXT;
+typedef struct { LONG x, y; } POINT, POINTL;
+#define _In_reads_opt_(x)
+#define _Out_
+#define FORCEINLINE static inline
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define max(a, b) ((a) > (b) ? (a) : (b))
+typedef struct { POINT SourcePoint; RECT DestRect; } D3DKMT_MOVE_RECT;
+@DWM_MOVE@
+typedef struct { BOOLEAN UseDodLayout; BOOLEAN IsDisplayOnlyDriver; } MINIPORT_CONTEXT;
 typedef struct { MINIPORT_CONTEXT *MiniportContext; } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 typedef struct
 {
@@ -145,7 +153,7 @@ static void Present(BOOLEAN Committed, BOOLEAN Headless, NTSTATUS Expected, int 
     Current.VidPnCommitted = Committed;
     Current.HeadlessDesktop = Headless;
     MiniportPresents = SharedPrimaryPresents = GopBlits = 0;
-    Status = DxgkpPresentSourceRects(&Adapter, NULL, 0, 0, &Rect, 1, "test");
+    Status = DxgkpPresentSourceRects(&Adapter, NULL, 0, 0, &Rect, 1, NULL, 0, "test");
     if (Status != Expected || MiniportPresents != ExpectedPresents || SharedPrimaryPresents != ExpectedPresents)
     {
         printf("FAIL present committed=%d headless=%d: status 0x%08x miniport %d shared-primary %d gop %d\n",
@@ -190,7 +198,19 @@ int main(void)
 }
 '''
 
-program = fixture
+def extract_inline(path, name):
+    source = (root / path).read_text()
+    match = re.search(r'(?ms)^FORCEINLINE\n\w+\n' + name + r'\(.*?^\}\n', source)
+    if not match:
+        raise RuntimeError(name + ' not found in ' + path)
+    return match.group(0) + '\n'
+
+
+dwmframe = (pathlib.Path(args.root) / 'sdk/include/reactos/dwmframe.h').read_text()
+dwm_move = re.search(r'(?ms)^#define DWM_PRESENT_MAX_MOVES .*?^\} DWM_MOVE_RECT;\n', dwmframe).group(0)
+program = fixture.replace('@DWM_MOVE@', dwm_move)
+program += extract_inline('postdisplay_core.h', 'DxgkPostDisplayCoreFirmwareScanout')
+program += extract('display.c', 'DxgkpClipMove')
 program += extract('display.c', 'DxgkpPresentSourceRects')
 program += extract('present.c', 'DxgkpPrepareDetachedDesktopPresent')
 program += harness

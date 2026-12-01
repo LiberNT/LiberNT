@@ -152,6 +152,13 @@ extern WORK_QUEUE_ITEM ObpReaperWorkItem;
 
 extern volatile PVOID ObpReaperList;
 
+typedef
+BOOLEAN
+(NTAPI *POB_RETIRE_HOOK)(
+    _In_ PVOID Object);
+
+extern POB_RETIRE_HOOK ObpRetireHooks[256];
+
 extern GENERAL_LOOKASIDE ObpNameBufferLookasideList, ObpCreateInfoLookasideList;
 
 extern BOOLEAN IoCountOperations;
@@ -628,5 +635,16 @@ PVOID
 ObpGetObjectWaitObject(
     POBJECT_TYPE ObjectType,
     PVOID Object);
+
+VOID
+NTAPI
+ObpSetRetireHook(
+    _In_ POBJECT_TYPE ObjectType,
+    _In_opt_ POB_RETIRE_HOOK Hook);
+
+VOID
+NTAPI
+ObpFreeRetiredObject(
+    _In_ PVOID Object);
 
 #include "ob_x.h"

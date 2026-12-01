@@ -8,7 +8,7 @@ add_rostests_file(TARGET session_apitest)
 
 add_executable(session_child child.c)
 set_module_type(session_child win32gui UNICODE)
-add_importlibs(session_child user32 kernel32 msvcrt)
+add_importlibs(session_child user32 gdi32 kernel32 msvcrt)
 add_rostests_file(TARGET session_child)
 
 add_executable(session_hookchild hookchild.c)

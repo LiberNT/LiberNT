@@ -213,6 +213,7 @@ list(APPEND SOURCE
     ObjectQuotaLimit.c
     ObjectAceInheritance.c
     ObjectTypeIndex.c
+    ExtendServiceTable.c
     ObHandleRace.c
     LinkReparseLimit.c
     RtlWnfAndSqm.c

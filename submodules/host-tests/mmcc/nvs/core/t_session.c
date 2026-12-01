@@ -9,6 +9,7 @@
 
 #include "mmharness.h"
 #include "ntsessionshim.h"
+#include <unistd.h>
 
 extern PVOID MmSessionBase;
 extern SIZE_T MmSessionSize;
@@ -947,6 +948,293 @@ SessionMoveWhileTargetEnds(void)
     MiSessionTestCurrent = NULL;
 }
 
+static volatile LONG SessionTestRegistryFrees;
+
+NTSTATUS NTAPI
+ExClaimWin32Registry(PEX_WIN32_REGISTRY Registry, PVOID MmSession, ULONG SessionId)
+{
+    Registry->SessionId = SessionId;
+    CHECK(MmSession != NULL);
+    if (Registry->State != ExWin32RegistryNew)
+        return STATUS_IMAGE_ALREADY_LOADED;
+    Registry->State = ExWin32RegistryClaimed;
+    Registry->MmSession = MmSession;
+    InterlockedIncrement(&Registry->References);
+    return STATUS_SUCCESS;
+}
+
+VOID NTAPI ExReferenceWin32Registry(PEX_WIN32_REGISTRY Registry) { CHECK(InterlockedIncrement(&Registry->References) > 1); }
+
+VOID NTAPI
+ExDereferenceWin32Registry(PEX_WIN32_REGISTRY Registry)
+{
+    LONG References = InterlockedDecrement(&Registry->References);
+    CHECK(References >= 0);
+    if (References == 0)
+    {
+        CHECK(Registry->State == ExWin32RegistryNew || Registry->State == ExWin32RegistryDetached);
+        InterlockedIncrement(&SessionTestRegistryFrees);
+    }
+}
+
+VOID NTAPI
+ExPublishWin32Registry(PEX_WIN32_REGISTRY Registry)
+{
+    CHECK(Registry->State == ExWin32RegistryClaimed && Registry->ClaimConsumed);
+    Registry->State = ExWin32RegistryPublished;
+}
+
+EX_WIN32_REGISTRY_STATE NTAPI ExQueryWin32RegistryState(PEX_WIN32_REGISTRY Registry) { return Registry->State; }
+BOOLEAN NTAPI ExConsumeWin32Claim(PEX_WIN32_REGISTRY Registry) { return InterlockedExchange(&Registry->ClaimConsumed, 1) == 0; }
+
+VOID NTAPI
+ExCloseWin32Registry(PEX_WIN32_REGISTRY Registry)
+{
+    CHECK(Registry->State == ExWin32RegistryClaimed || Registry->State == ExWin32RegistryPublished);
+    Registry->State = ExWin32RegistryClosing;
+}
+
+static volatile LONG SessionTestRetiring;
+
+VOID NTAPI
+ExBeginWin32Retirement(PEX_WIN32_REGISTRY Registry)
+{
+    CHECK(Registry->State == ExWin32RegistryClosing);
+    CHECK(__atomic_add_fetch(&SessionTestRetiring, 1, __ATOMIC_SEQ_CST) > 0);
+}
+
+VOID NTAPI
+ExEndWin32Retirement(PEX_WIN32_REGISTRY Registry)
+{
+    CHECK(Registry->State == ExWin32RegistryClosing);
+    CHECK(__atomic_sub_fetch(&SessionTestRetiring, 1, __ATOMIC_SEQ_CST) >= 0);
+}
+
+static volatile LONG SessionTestDetachGate, SessionTestDetachWaiting;
+
+VOID NTAPI
+ExDetachWin32Registry(PEX_WIN32_REGISTRY Registry)
+{
+    if (MI_ATOMIC_READ32(&SessionTestDetachGate))
+    {
+        __atomic_store_n(&SessionTestDetachWaiting, 1, __ATOMIC_SEQ_CST);
+        while (MI_ATOMIC_READ32(&SessionTestDetachGate))
+            sched_yield();
+    }
+    CHECK(Registry->State == ExWin32RegistryClosing && Registry->ClaimConsumed && Registry->MmSession != NULL);
+    CHECK(MI_ATOMIC_READ32(&SessionTestRetiring) == 0);
+    Registry->State = ExWin32RegistryDetached;
+    Registry->MmSession = NULL;
+    ExDereferenceWin32Registry(Registry);
+}
+
+static volatile LONG SessionTestPins, SessionTestWaitEntered, SessionTestWaitLockFree;
+static volatile LONG SessionTestUnloadsAtWait;
+static PEPROCESS volatile SessionTestWaitCurrent;
+
+static void *
+SessionLockProbeThread(void *Parameter)
+{
+    (void)Parameter;
+    CHECK(MmGetSessionById(0xfffffff0) == NULL);
+    __atomic_store_n(&SessionTestWaitLockFree, 1, __ATOMIC_SEQ_CST);
+    return NULL;
+}
+
+VOID NTAPI
+ExWaitWin32RegistryRundown(PEX_WIN32_REGISTRY Registry)
+{
+    pthread_t Probe;
+    int Wait;
+
+    CHECK(Registry->State == ExWin32RegistryClosing);
+    SessionTestWaitCurrent = MiSessionTestCurrent;
+    __atomic_store_n(&SessionTestUnloadsAtWait, MI_ATOMIC_READ32(&MiSessionTestUnload.Count), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&SessionTestWaitLockFree, 0, __ATOMIC_SEQ_CST);
+    CHECK(pthread_create(&Probe, NULL, SessionLockProbeThread, NULL) == 0);
+    for (Wait = 0; Wait < 2000 && !MI_ATOMIC_READ32(&SessionTestWaitLockFree); Wait++)
+        usleep(1000);
+    CHECK(MI_ATOMIC_READ32(&SessionTestWaitLockFree));
+    pthread_join(Probe, NULL);
+    __atomic_store_n(&SessionTestWaitEntered, 1, __ATOMIC_SEQ_CST);
+    while (MI_ATOMIC_READ32(&SessionTestPins) != 0)
+        sched_yield();
+}
+
+static void
+SessionRegistryInit(PEX_WIN32_REGISTRY Registry)
+{
+    RtlZeroMemory(Registry, sizeof(*Registry));
+    Registry->References = 1;
+    Registry->State = ExWin32RegistryNew;
+}
+
+typedef struct _SESSION_LOOKUP_RACE
+{
+    struct _EPROCESS_HOST *Member;
+    PEX_WIN32_REGISTRY Expected;
+    volatile LONG Stop;
+    volatile LONG Hits, Misses;
+} SESSION_LOOKUP_RACE;
+
+static void *
+SessionLookupRaceThread(void *Parameter)
+{
+    SESSION_LOOKUP_RACE *Race = Parameter;
+    PEX_WIN32_REGISTRY Found;
+    BOOLEAN Managed;
+    NTSTATUS Status;
+
+    while (!MI_ATOMIC_READ32(&Race->Stop))
+    {
+        Status = MmReferenceProcessWin32Registry(Race->Member, &Found, &Managed);
+        CHECK(Managed);
+        if (Found != NULL)
+        {
+            CHECK(Status == STATUS_SUCCESS && Found == Race->Expected);
+            ExDereferenceWin32Registry(Found);
+            InterlockedIncrement(&Race->Hits);
+        }
+        else
+        {
+            CHECK(Status == STATUS_RETRY);
+            InterlockedIncrement(&Race->Misses);
+        }
+    }
+    return NULL;
+}
+
+typedef struct _SESSION_DETACH_THREAD
+{
+    PEPROCESS Process;
+    ULONG Id;
+    NTSTATUS Status;
+} SESSION_DETACH_THREAD;
+
+static void *
+SessionDetachThread(void *Parameter)
+{
+    SESSION_DETACH_THREAD *Detach = Parameter;
+
+    MiSessionTestCurrent = Detach->Process;
+    Detach->Status = MmSessionDelete(Detach->Id);
+    MiSessionTestCurrent = NULL;
+    return NULL;
+}
+
+static void
+SessionWin32RegistryMembership(void)
+{
+    struct _EPROCESS_HOST Leader, Member, Outsider, MemberB;
+    MI_PROCESS Native[4];
+    EX_WIN32_REGISTRY RegistryA, RegistryB, RegistryC;
+    MM_WIN32_LOAD LoadA, LoadB, Unused;
+    PEX_WIN32_REGISTRY Found;
+    SESSION_LOOKUP_RACE Race;
+    SESSION_DETACH_THREAD Detach;
+    pthread_t Thread;
+    ULONG IdA, IdB;
+    BOOLEAN Managed;
+    PVOID SessionA, SessionB;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionProcessInitialize(&Outsider, &Native[2]);
+    SessionProcessInitialize(&MemberB, &Native[3]);
+    SessionRegistryInit(&RegistryA);
+    SessionRegistryInit(&RegistryB);
+    SessionRegistryInit(&RegistryC);
+    SessionTestRegistryFrees = 0;
+
+    MiSessionTestCurrent = &Outsider;
+    CHECK(MmClaimSessionWin32(&RegistryA, &LoadA) == STATUS_NOT_FOUND && RegistryA.State == ExWin32RegistryNew);
+    CHECK(LoadA.Session == NULL);
+
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&IdA) == STATUS_SUCCESS);
+    MiSessionAddProcess(&Member);
+    MiSessionPublishProcess(&Member);
+    SessionA = Leader.Session;
+    CHECK(MmClaimSessionWin32(&RegistryA, &LoadA) == STATUS_SUCCESS);
+    CHECK(LoadA.Session == SessionA && LoadA.Registry == &RegistryA && LoadA.Loader == &Leader);
+    CHECK(RegistryA.State == ExWin32RegistryClaimed && RegistryA.MmSession == SessionA && RegistryA.References == 3);
+    CHECK(MmClaimSessionWin32(&RegistryC, &Unused) == STATUS_IMAGE_ALREADY_LOADED && RegistryC.State == ExWin32RegistryNew);
+    CHECK(MmSessionDelete(IdA) == STATUS_DEVICE_BUSY && Leader.Session == SessionA);
+    RegistryA.State = ExWin32RegistryPublished;
+    RegistryA.ClaimConsumed = 1;
+    MmReleaseSessionWin32Load(&LoadA);
+    CHECK(MmReferenceProcessWin32Registry(&Leader, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Managed && Found == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&Member, &Found, &Managed) == STATUS_SUCCESS && Managed && Found == &RegistryA);
+    ExDereferenceWin32Registry(Found);
+
+    CHECK(MmSessionDelete(IdA) == STATUS_SUCCESS);
+    CHECK(Leader.Session == NULL && Member.Session == SessionA);
+    CHECK(MmSessionCreate(&IdB) == STATUS_SUCCESS && IdB != IdA && Leader.Session != SessionA);
+    SessionB = Leader.Session;
+    MiSessionAddProcess(&MemberB);
+    MiSessionPublishProcess(&MemberB);
+
+    CHECK(MmReferenceProcessWin32Registry(&Member, &Found, &Managed) == STATUS_SUCCESS);
+    CHECK(Managed && Found == &RegistryA && RegistryA.References == 4);
+    ExDereferenceWin32Registry(Found);
+    CHECK(MmReferenceProcessWin32Registry(&MemberB, &Found, &Managed) == STATUS_RETRY);
+    CHECK(Managed && Found == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&Leader, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Managed && Found == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&Outsider, &Found, &Managed) == STATUS_SUCCESS);
+    CHECK(!Managed && Found == NULL);
+
+    CHECK(MmClaimSessionWin32(&RegistryB, &LoadB) == STATUS_SUCCESS && RegistryB.MmSession == SessionB);
+    CHECK(MmSessionDelete(IdB) == STATUS_DEVICE_BUSY && Leader.Session == SessionB);
+    Detach.Process = &Leader;
+    Detach.Id = IdB;
+    Detach.Status = STATUS_SUCCESS;
+    CHECK(pthread_create(&Thread, NULL, SessionDetachThread, &Detach) == 0);
+    pthread_join(Thread, NULL);
+    CHECK(Detach.Status == STATUS_DEVICE_BUSY && Leader.Session == SessionB);
+
+    RtlZeroMemory(&Race, sizeof(Race));
+    Race.Member = &MemberB;
+    Race.Expected = &RegistryB;
+    CHECK(pthread_create(&Thread, NULL, SessionLookupRaceThread, &Race) == 0);
+    while (MI_ATOMIC_READ32(&Race.Hits) < 100)
+        sched_yield();
+    MmRollbackSessionWin32(&LoadB);
+    while (MI_ATOMIC_READ32(&Race.Misses) < 100)
+        sched_yield();
+    __atomic_store_n(&Race.Stop, 1, __ATOMIC_SEQ_CST);
+    pthread_join(Thread, NULL);
+    CHECK(RegistryB.State == ExWin32RegistryDetached && RegistryB.MmSession == NULL && RegistryB.References == 1);
+    CHECK(LoadB.Registry == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&MemberB, &Found, &Managed) == STATUS_RETRY && Managed && Found == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&Leader, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING && Found == NULL);
+    CHECK(MmSessionDelete(IdB) == STATUS_DEVICE_BUSY && Leader.Session == SessionB);
+    CHECK(MmClaimSessionWin32(&RegistryC, &Unused) == STATUS_IMAGE_ALREADY_LOADED);
+    CHECK(Unused.Session == NULL && Unused.Registry == NULL && RegistryC.State == ExWin32RegistryNew);
+    CHECK(MmSessionDelete(IdB) == STATUS_DEVICE_BUSY && Leader.Session == SessionB);
+    MmReleaseSessionWin32Load(&LoadB);
+    CHECK(LoadB.Session == NULL);
+    CHECK(MmClaimSessionWin32(&RegistryC, &Unused) == STATUS_SUCCESS && Unused.Registry == &RegistryC);
+    MmRollbackSessionWin32(&Unused);
+    MmReleaseSessionWin32Load(&Unused);
+    CHECK(RegistryC.State == ExWin32RegistryDetached && RegistryC.References == 1);
+
+    MiSessionRemoveProcess(&Member);
+    CHECK(RegistryA.State == ExWin32RegistryDetached && RegistryA.MmSession == NULL && RegistryA.References == 1);
+
+    ExDereferenceWin32Registry(&RegistryA);
+    ExDereferenceWin32Registry(&RegistryB);
+    ExDereferenceWin32Registry(&RegistryC);
+    CHECK(SessionTestRegistryFrees == 3);
+
+    CHECK(MmSessionDelete(IdB) == STATUS_SUCCESS);
+    MiSessionRemoveProcess(&MemberB);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
 static void
 SessionJoinWhileEnding(void)
 {
@@ -985,6 +1273,330 @@ SessionJoinWhileEnding(void)
     MiSessionTestCurrent = NULL;
 }
 
+static void
+SessionWin32Admission(void)
+{
+    struct _EPROCESS_HOST Leader, Member, Unpublished, Retired, Outsider;
+    MI_PROCESS Native[5];
+    EX_WIN32_REGISTRY Registry;
+    MM_WIN32_LOAD Load;
+    PEX_WIN32_REGISTRY Found;
+    BOOLEAN Managed;
+    ULONG Id;
+    int Driver;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionProcessInitialize(&Unpublished, &Native[2]);
+    SessionProcessInitialize(&Retired, &Native[3]);
+    SessionProcessInitialize(&Outsider, &Native[4]);
+    SessionRegistryInit(&Registry);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+    CHECK(MmSessionAddWin32Driver(&Driver, &Load) == STATUS_SUCCESS);
+    MmReleaseSessionWin32Load(&Load);
+    MiSessionAddProcess(&Member);
+    MiSessionPublishProcess(&Member);
+    MiSessionAddProcess(&Unpublished);
+    MiSessionAddProcess(&Retired);
+    MiSessionPublishProcess(&Retired);
+
+    CHECK(MmReferenceProcessWin32Registry(&Member, &Found, &Managed) == STATUS_SUCCESS && Managed && Found == &Registry);
+    ExDereferenceWin32Registry(Found);
+    CHECK(MmReferenceProcessWin32Registry(&Leader, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Managed && Found == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&Unpublished, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Managed && Found == NULL);
+    Native[0].SessionDeparting = TRUE;
+    CHECK(MmReferenceProcessWin32Registry(&Leader, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING && Found == NULL);
+    Native[0].SessionDeparting = FALSE;
+    MiSessionTestCurrent = &Outsider;
+    MiSessionProcessCleaned(&Retired);
+    CHECK(MmReferenceProcessWin32Registry(&Retired, &Found, &Managed) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Managed && Found == NULL);
+    CHECK(MmReferenceProcessWin32Registry(&Member, &Found, &Managed) == STATUS_SUCCESS && Found == &Registry);
+    ExDereferenceWin32Registry(Found);
+    CHECK(MmReferenceProcessWin32Registry(&Outsider, &Found, &Managed) == STATUS_SUCCESS && !Managed && Found == NULL);
+
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS);
+    MiSessionTestCurrent = &Outsider;
+    MiSessionRemoveProcess(&Retired);
+    MiSessionRemoveProcess(&Unpublished);
+    MiSessionRemoveProcess(&Member);
+    CHECK(Registry.State == ExWin32RegistryDetached && Registry.References == 1);
+    MiSessionRemoveProcess(&Leader);
+    MiSessionRemoveProcess(&Outsider);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
+typedef struct _SESSION_DEPART_THREAD
+{
+    PEPROCESS Process;
+    ULONG Id;
+    volatile LONG Done;
+    NTSTATUS Status;
+} SESSION_DEPART_THREAD;
+
+static void *
+SessionDepartThread(void *Parameter)
+{
+    SESSION_DEPART_THREAD *Depart = Parameter;
+
+    MiSessionTestCurrent = Depart->Process;
+    Depart->Status = MmSessionDelete(Depart->Id);
+    __atomic_store_n(&Depart->Done, 1, __ATOMIC_SEQ_CST);
+    MiSessionTestCurrent = NULL;
+    return NULL;
+}
+
+static void
+SessionDepartureSecondCaller(BOOLEAN RegistryInterval)
+{
+    struct _EPROCESS_HOST Leader;
+    MI_PROCESS Native;
+    EX_WIN32_REGISTRY Registry;
+    MM_WIN32_LOAD Load;
+    SESSION_DEPART_THREAD Winner, Second;
+    pthread_t Thread;
+    ULONG Id;
+    PVOID Session;
+    int Driver;
+
+    SessionProcessInitialize(&Leader, &Native);
+    SessionRegistryInit(&Registry);
+    SessionTestRegistryFrees = 0;
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    Session = Leader.Session;
+    if (RegistryInterval)
+    {
+        CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+        Registry.State = ExWin32RegistryPublished;
+        Registry.ClaimConsumed = 1;
+        MmReleaseSessionWin32Load(&Load);
+        __atomic_store_n(&SessionTestDetachGate, 1, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&SessionTestDetachWaiting, 0, __ATOMIC_SEQ_CST);
+    }
+    else
+    {
+        CHECK(MmSessionAddDriver(&Driver) == STATUS_SUCCESS);
+        MiSessionTestUnload.Count = 0;
+        __atomic_store_n(&MiSessionTestUnload.Gate, 1, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&MiSessionTestUnload.Waiting, 0, __ATOMIC_SEQ_CST);
+    }
+
+    RtlZeroMemory(&Winner, sizeof(Winner));
+    Winner.Process = &Leader;
+    Winner.Id = Id;
+    CHECK(pthread_create(&Thread, NULL, SessionDepartThread, &Winner) == 0);
+    if (RegistryInterval)
+        while (!MI_ATOMIC_READ32(&SessionTestDetachWaiting))
+            sched_yield();
+    else
+        while (!MI_ATOMIC_READ32(&MiSessionTestUnload.Waiting))
+            sched_yield();
+    CHECK(!MI_ATOMIC_READ32(&Winner.Done) && Native.SessionDeparting);
+
+    RtlZeroMemory(&Second, sizeof(Second));
+    Second.Process = &Leader;
+    Second.Id = Id;
+    {
+        EX_WIN32_REGISTRY Late;
+        MM_WIN32_LOAD LateLoad;
+
+        SessionRegistryInit(&Late);
+        MiSessionTestCurrent = &Leader;
+        CHECK(MmClaimSessionWin32(&Late, &LateLoad) == STATUS_PROCESS_IS_TERMINATING);
+        CHECK(LateLoad.Session == NULL && Late.State == ExWin32RegistryNew && Late.References == 1);
+        MiSessionTestCurrent = NULL;
+    }
+    SessionDepartThread(&Second);
+    CHECK(Second.Status == STATUS_DEVICE_BUSY);
+    CHECK(Leader.Session == Session && (Leader.Flags & PSF_PROCESS_IN_SESSION_BIT));
+    CHECK(Native.SessionProcess == (PEPROCESS)&Leader && Native.SessionDeparting);
+
+    if (RegistryInterval)
+        __atomic_store_n(&SessionTestDetachGate, 0, __ATOMIC_SEQ_CST);
+    else
+        __atomic_store_n(&MiSessionTestUnload.Gate, 0, __ATOMIC_SEQ_CST);
+    pthread_join(Thread, NULL);
+    CHECK(Winner.Status == STATUS_SUCCESS && !Native.SessionDeparting);
+    CHECK(Leader.Session == NULL && !(Leader.Flags & PSF_PROCESS_IN_SESSION_BIT));
+    if (RegistryInterval)
+        CHECK(Registry.State == ExWin32RegistryDetached && Registry.References == 1);
+    else
+        CHECK(MiSessionTestUnload.Count == 1 && MiSessionTestUnload.LastDriver == &Driver);
+
+    SessionDepartThread(&Second);
+    CHECK(Second.Status == STATUS_UNABLE_TO_FREE_VM);
+    ExDereferenceWin32Registry(&Registry);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
+static void
+SessionClaimWhileDeparting(void)
+{
+    struct _EPROCESS_HOST Leader, Member;
+    MI_PROCESS Native[2];
+    EX_WIN32_REGISTRY Registry;
+    MM_WIN32_LOAD Load;
+    ULONG Id;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionRegistryInit(&Registry);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    MiSessionAddProcess(&Member);
+    MiSessionPublishProcess(&Member);
+
+    Native[0].SessionDeparting = TRUE;
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Load.Session == NULL && Registry.State == ExWin32RegistryNew && Registry.References == 1);
+    Native[0].SessionDeparting = FALSE;
+
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+    CHECK(MmSessionDelete(Id) == STATUS_DEVICE_BUSY && !Native[0].SessionDeparting);
+    MmRollbackSessionWin32(&Load);
+    MmReleaseSessionWin32Load(&Load);
+    CHECK(Registry.State == ExWin32RegistryDetached && Registry.References == 1);
+
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS && Leader.Session == NULL && Member.Session != NULL);
+    MiSessionRemoveProcess(&Member);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
+static void
+SessionWin32Publication(void)
+{
+    struct _EPROCESS_HOST Leader, Member;
+    MI_PROCESS Native[2];
+    EX_WIN32_REGISTRY Registry;
+    MM_WIN32_LOAD Load;
+    ULONG Id;
+    int Driver;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionRegistryInit(&Registry);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+    MiSessionTestUnload.Count = 0;
+    CHECK(MmSessionAddWin32Driver(&Driver, &Load) == STATUS_SUCCESS);
+    CHECK(Registry.State == ExWin32RegistryPublished && Registry.ClaimConsumed);
+    CHECK(MmSessionDelete(Id) == STATUS_DEVICE_BUSY);
+    MmReleaseSessionWin32Load(&Load);
+    MiSessionAddProcess(&Member);
+    MiSessionPublishProcess(&Member);
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS && MiSessionTestUnload.Count == 0);
+    MiSessionRemoveProcess(&Member);
+    CHECK(MiSessionTestUnload.Count == 1 && MiSessionTestUnload.LastDriver == &Driver);
+    CHECK(MiSessionTestUnload.LastProcess == (PEPROCESS)&Member);
+    CHECK(Registry.State == ExWin32RegistryDetached && Registry.MmSession == NULL && Registry.References == 1);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionRegistryInit(&Registry);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    MiSessionAddProcess(&Member);
+    MiSessionPublishProcess(&Member);
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+    MiSessionRemoveProcess(&Member);
+    CHECK(Registry.State == ExWin32RegistryClosing && !Registry.ClaimConsumed && Registry.MmSession != NULL);
+    MiSessionTestUnload.Count = 0;
+    CHECK(MmSessionAddWin32Driver(&Driver, &Load) == STATUS_PROCESS_IS_TERMINATING);
+    CHECK(Registry.State == ExWin32RegistryDetached && Registry.ClaimConsumed && Registry.MmSession == NULL);
+    CHECK(MiSessionTestUnload.Count == 0 && Leader.Session != NULL);
+    CHECK(MmSessionDelete(Id) == STATUS_DEVICE_BUSY && Leader.Session != NULL);
+    MmReleaseSessionWin32Load(&Load);
+    CHECK(Registry.References == 1);
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS && Leader.Session == NULL);
+    MiSessionRemoveProcess(&Leader);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
+typedef struct _SESSION_RETIRE_THREAD
+{
+    PEPROCESS Retiring;
+    PEPROCESS Current;
+    PEPROCESS After;
+} SESSION_RETIRE_THREAD;
+
+static void *
+SessionRetireMemberThread(void *Parameter)
+{
+    SESSION_RETIRE_THREAD *Retire = Parameter;
+
+    MiSessionTestCurrent = Retire->Current;
+    MiSessionProcessCleaned(Retire->Retiring);
+    Retire->After = MiSessionTestCurrent;
+    return NULL;
+}
+
+static void
+SessionCreationPinWait(void)
+{
+    struct _EPROCESS_HOST Leader, Member, Outsider;
+    MI_PROCESS Native[3];
+    EX_WIN32_REGISTRY Registry;
+    MM_WIN32_LOAD Load;
+    SESSION_RETIRE_THREAD RetireArgs;
+    pthread_t Retire;
+    ULONG Id;
+    int Driver, Wait;
+
+    SessionProcessInitialize(&Leader, &Native[0]);
+    SessionProcessInitialize(&Member, &Native[1]);
+    SessionProcessInitialize(&Outsider, &Native[2]);
+    SessionRegistryInit(&Registry);
+    MiSessionTestCurrent = &Leader;
+    CHECK(MmSessionCreate(&Id) == STATUS_SUCCESS);
+    CHECK(MmClaimSessionWin32(&Registry, &Load) == STATUS_SUCCESS);
+    CHECK(MmSessionAddWin32Driver(&Driver, &Load) == STATUS_SUCCESS);
+    MmReleaseSessionWin32Load(&Load);
+    MiSessionAddProcess(&Member);
+    MiSessionPublishProcess(&Member);
+    CHECK(MmSessionDelete(Id) == STATUS_SUCCESS && Leader.Session == NULL);
+
+    RtlZeroMemory(&MiSessionTestUnload, sizeof(MiSessionTestUnload));
+    __atomic_store_n(&SessionTestWaitEntered, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&SessionTestPins, 1, __ATOMIC_SEQ_CST);
+    MiSessionTestCurrent = &Outsider;
+    RetireArgs.Retiring = &Member;
+    RetireArgs.Current = &Outsider;
+    RetireArgs.After = NULL;
+    CHECK(pthread_create(&Retire, NULL, SessionRetireMemberThread, &RetireArgs) == 0);
+    for (Wait = 0; Wait < 5000 && !MI_ATOMIC_READ32(&SessionTestWaitEntered); Wait++)
+        usleep(1000);
+    CHECK(MI_ATOMIC_READ32(&SessionTestWaitEntered));
+    usleep(50000);
+    CHECK(MI_ATOMIC_READ32(&MiSessionTestUnload.Count) == 0 && SessionTestUnloadsAtWait == 0);
+    CHECK(Registry.State == ExWin32RegistryClosing && Registry.MmSession != NULL);
+    CHECK(SessionTestWaitCurrent == (PEPROCESS)&Outsider);
+    __atomic_store_n(&SessionTestPins, 0, __ATOMIC_SEQ_CST);
+    pthread_join(Retire, NULL);
+    CHECK(MiSessionTestUnload.Count == 1 && MiSessionTestUnload.LastDriver == &Driver);
+    CHECK(MiSessionTestUnload.LastProcess == (PEPROCESS)&Member && RetireArgs.After == (PEPROCESS)&Outsider);
+    CHECK(Registry.State == ExWin32RegistryDetached && Registry.MmSession == NULL && Registry.References == 1);
+    MiSessionRemoveProcess(&Member);
+    MiSessionRemoveProcess(&Leader);
+    MiSessionRemoveProcess(&Outsider);
+    CHECK(MiSessionTestAllocations == 0);
+    MiSessionTestCurrent = NULL;
+}
+
 void
 TestSession(void)
 {
@@ -997,6 +1609,13 @@ TestSession(void)
     SessionMultipleMembers();
     SessionCreateRace();
     SessionLifecycle();
+    SessionWin32RegistryMembership();
+    SessionWin32Admission();
+    SessionDepartureSecondCaller(FALSE);
+    SessionDepartureSecondCaller(TRUE);
+    SessionClaimWhileDeparting();
+    SessionWin32Publication();
+    SessionCreationPinWait();
     SessionAttachRundown();
     SessionTargetWake();
     SessionTargetWakeRace();

@@ -1313,3 +1313,193 @@ _ExReleaseFastMutexUnsafeAndLeaveCriticalRegion(IN OUT PFAST_MUTEX FastMutex)
 
     KeLeaveCriticalRegion();
 }
+
+typedef struct _EX_RETIRE_QUEUE *PEX_RETIRE_QUEUE;
+
+typedef enum _EX_RETIRE_ENTRY_STATE
+{
+    ExRetireEntryIdle = 0,
+    ExRetireEntryRunnable,
+    ExRetireEntryRunning,
+    ExRetireEntryParked,
+    ExRetireEntryDrainOwned
+} EX_RETIRE_ENTRY_STATE;
+
+typedef enum _EX_RETIRE_WAKE_STATE
+{
+    ExRetireWakeIdle = 0,
+    ExRetireWakeQueued,
+    ExRetireWakeRunning,
+    ExRetireWakeRerun
+} EX_RETIRE_WAKE_STATE;
+
+typedef struct _EX_RETIRE_ENTRY
+{
+    LIST_ENTRY Link;
+    EX_RETIRE_ENTRY_STATE State;
+    volatile LONG WakeFired;
+} EX_RETIRE_ENTRY, *PEX_RETIRE_ENTRY;
+
+typedef
+VOID
+(NTAPI *PEX_RETIRE_ROUTINE)(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _In_ PEX_RETIRE_ENTRY Entry,
+    _In_ BOOLEAN Draining);
+
+typedef
+BOOLEAN
+(NTAPI *PEX_RETIRE_CANCEL_PARK)(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _In_ PEX_RETIRE_ENTRY Entry);
+
+typedef
+VOID
+(NTAPI *PEX_RETIRE_JOIN)(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+typedef
+VOID
+(NTAPI *PEX_RETIRE_COMPLETE)(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _In_ PEX_RETIRE_ENTRY Entry);
+
+typedef
+VOID
+(NTAPI *PEX_RETIRE_QUEUE_FREE)(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+typedef
+VOID
+(NTAPI *PEX_RETIRE_QUEUE_OWNER)(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _In_ BOOLEAN Reference);
+
+typedef struct _EX_RETIRE_QUEUE
+{
+    PKSPIN_LOCK Lock;
+    KSPIN_LOCK OwnLock;
+    PEX_RETIRE_QUEUE_OWNER Owner;
+    LIST_ENTRY List;
+    LIST_ENTRY Parked;
+    LIST_ENTRY DrainOwned;
+    volatile LONG References;
+    ULONG Outstanding;
+    BOOLEAN Scheduled;
+    BOOLEAN Running;
+    BOOLEAN TransferRequested;
+    BOOLEAN Draining;
+    BOOLEAN Sealed;
+    volatile LONG WakeQueued;
+    ULONG FenceGeneration;
+    ULONG InsertGeneration;
+    KEVENT FenceEvent;
+    KEVENT InsertEvent;
+    WORK_QUEUE_ITEM WorkItem;
+    WORK_QUEUE_ITEM WakeItem;
+    PEX_RETIRE_ROUTINE Routine;
+    PEX_RETIRE_CANCEL_PARK CancelPark;
+    PEX_RETIRE_JOIN Join;
+    PEX_RETIRE_COMPLETE Complete;
+    PEX_RETIRE_QUEUE_FREE Free;
+} EX_RETIRE_QUEUE;
+
+VOID
+NTAPI
+ExInitializeRetireQueue(
+    _Out_ PEX_RETIRE_QUEUE Queue,
+    _In_ PEX_RETIRE_ROUTINE Routine,
+    _In_ PEX_RETIRE_CANCEL_PARK CancelPark,
+    _In_ PEX_RETIRE_JOIN Join,
+    _In_ PEX_RETIRE_COMPLETE Complete,
+    _In_ PEX_RETIRE_QUEUE_FREE Free);
+
+VOID
+NTAPI
+ExShareRetireQueueLock(
+    _Inout_ PEX_RETIRE_QUEUE Queue,
+    _In_ PKSPIN_LOCK Lock,
+    _In_ PEX_RETIRE_QUEUE_OWNER Owner);
+
+BOOLEAN
+NTAPI
+ExInsertRetireQueueLocked(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _Inout_ PEX_RETIRE_ENTRY Entry,
+    _Out_ PBOOLEAN Schedule);
+
+VOID
+NTAPI
+ExScheduleRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+VOID
+NTAPI
+ExReferenceRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+VOID
+NTAPI
+ExDereferenceRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+BOOLEAN
+NTAPI
+ExInsertRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _Inout_ PEX_RETIRE_ENTRY Entry);
+
+VOID
+NTAPI
+ExParkRetireEntry(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _Inout_ PEX_RETIRE_ENTRY Entry);
+
+VOID
+NTAPI
+ExResumeRetireEntry(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _Inout_ PEX_RETIRE_ENTRY Entry);
+
+VOID
+NTAPI
+ExGiveRetireEntryToDrain(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _Inout_ PEX_RETIRE_ENTRY Entry);
+
+VOID
+NTAPI
+ExSignalRetireWake(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _Inout_ PEX_RETIRE_ENTRY Entry);
+
+ULONG
+NTAPI
+ExQueryRetireQueueGeneration(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+VOID
+NTAPI
+ExWaitRetireQueueGeneration(
+    _In_ PEX_RETIRE_QUEUE Queue,
+    _In_ ULONG Seen);
+
+VOID
+NTAPI
+ExFenceRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+ULONG
+NTAPI
+ExDrainRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+BOOLEAN
+NTAPI
+ExSealRetireQueueLocked(
+    _In_ PEX_RETIRE_QUEUE Queue);
+
+BOOLEAN
+NTAPI
+ExSealRetireQueue(
+    _In_ PEX_RETIRE_QUEUE Queue);

@@ -96,6 +96,7 @@ void TestLarge(void);
 void TestAwe(void);
 void TestClone(void);
 void TestSession(void);
+void TestRetire(void);
 void TestFault(void);
 void TestFaultSmp(void);
 void TestPaging(void);

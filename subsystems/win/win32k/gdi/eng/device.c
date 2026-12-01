@@ -10,6 +10,7 @@
 #include <win32k.h>
 #include <ntddvdeo.h>
 #include "drivers/wddm/wddm_bridge.h"
+#include <drivers/videosession.h>
 
 DBG_DEFAULT_CHANNEL(EngDev);
 
@@ -1299,6 +1300,110 @@ EngpUseGraphicsDeviceInSession(
     return Error == ERROR_SUCCESS && ulReturn >= sizeof(SessionStatus) && SessionStatus.bSuccess;
 }
 
+#if DBG
+static
+HANDLE
+EngpTestOpenEvent(
+    _In_ PCWSTR Name)
+{
+    WCHAR Path[96];
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Path, sizeof(Path), L"\\BaseNamedObjects\\%ls", Name)))
+        return NULL;
+    RtlInitUnicodeString(&String, Path);
+    InitializeObjectAttributes(&Attributes, &String, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, SYNCHRONIZE | EVENT_MODIFY_STATE, &Attributes)))
+        return NULL;
+    return Event;
+}
+
+static
+BOOLEAN
+EngpTestFault(
+    _In_ PCWSTR Name)
+{
+    LARGE_INTEGER Zero = { { 0 } };
+    HANDLE Event;
+    BOOLEAN Fault = FALSE;
+
+    if (ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) == NULL)
+        return FALSE;
+    Event = EngpTestOpenEvent(Name);
+    if (Event == NULL)
+        return FALSE;
+    if (ZwWaitForSingleObject(Event, FALSE, &Zero) == STATUS_TIMEOUT)
+    {
+        ZwSetEvent(Event, NULL);
+        Fault = TRUE;
+    }
+    ZwClose(Event);
+    return Fault;
+}
+
+static
+VOID
+EngpTestSignal(
+    _In_ PCWSTR Name)
+{
+    HANDLE Event = EngpTestOpenEvent(Name);
+
+    if (Event != NULL)
+    {
+        ZwSetEvent(Event, NULL);
+        ZwClose(Event);
+    }
+}
+#else
+#define EngpTestFault(Name) FALSE
+#define EngpTestSignal(Name) ((VOID)0)
+#endif
+
+/* Only a device that does not know the private abandon request (videoprt answers ERROR_INVALID_FUNCTION) is disabled instead; videoprt grants no repeat claim, so that gives back the same claim */
+static
+VOID
+EngpAbandonGraphicsDeviceInSession(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    VIDEO_DEVICE_SESSION_STATUS SessionStatus;
+    ULONG ulReturn = 0;
+    DWORD Error;
+
+    SessionStatus.bEnable = FALSE;
+    SessionStatus.bSuccess = FALSE;
+    Error = EngDeviceIoControl((HANDLE)DeviceObject,
+                               IOCTL_VIDEO_LIBERNT_ABANDON_SESSION_CLAIM,
+                               &SessionStatus,
+                               sizeof(SessionStatus),
+                               &SessionStatus,
+                               sizeof(SessionStatus),
+                               &ulReturn);
+    if (Error == ERROR_SUCCESS)
+    {
+        if (ulReturn >= sizeof(SessionStatus) && SessionStatus.bSuccess)
+            EngpTestSignal(L"LiberNTDisplayClaimAbandoned");
+        return;
+    }
+    if (Error != ERROR_INVALID_FUNCTION)
+    {
+        /* FIXME: an undelivered abandon leaves the claim provisional until the window manager of the session exits */
+        ERR("Could not give back the session claim of %p, error %lu\n", DeviceObject, Error);
+        return;
+    }
+
+    SessionStatus.bEnable = FALSE;
+    SessionStatus.bSuccess = FALSE;
+    EngDeviceIoControl((HANDLE)DeviceObject,
+                       IOCTL_VIDEO_USE_DEVICE_IN_SESSION,
+                       &SessionStatus,
+                       sizeof(SessionStatus),
+                       &SessionStatus,
+                       sizeof(SessionStatus),
+                       &ulReturn);
+}
+
 PGRAPHICS_DEVICE
 NTAPI
 EngpRegisterGraphicsDevice(
@@ -1342,9 +1447,22 @@ EngpRegisterGraphicsDevice(
         return NULL;
     }
 
+    cj = pustrDiplayDrivers->Length + pustrDescription->Length + sizeof(WCHAR);
+    pwsz = EngpTestFault(L"LiberNTDisplayStringFail") ? NULL : ExAllocatePoolWithTag(PagedPool, cj, GDITAG_DRVSUP);
+    if (!pwsz)
+    {
+        ERR("Could not allocate string buffer\n");
+        ObDereferenceObject(pFileObject);
+        ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
+        return NULL;
+    }
+
     if (!EngpUseGraphicsDeviceInSession(pDeviceObject, TRUE))
     {
         TRACE("%wZ belongs to another session\n", pustrDeviceName);
+        if (ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL)
+            EngpTestSignal(L"LiberNTDisplayClaimRefused");
+        ExFreePoolWithTag(pwsz, GDITAG_DRVSUP);
         ObDereferenceObject(pFileObject);
         ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
         return NULL;
@@ -1377,7 +1495,9 @@ EngpRegisterGraphicsDevice(
             KeStackAttachProcess(&CsrProcess->Pcb, &ApcState);
         }
     }
-    if (WddmHandOverIsActive())
+    if (EngpTestFault(L"LiberNTDisplayCallbackFail"))
+        Status = ERROR_NOT_ENOUGH_MEMORY;
+    else if (WddmHandOverIsActive())
         Status = NT_SUCCESS(WddmHandOverInitGdiDevice(pDeviceObject, &Win32kCallbacks)) ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED;
     else
         Status = (NTSTATUS)EngDeviceIoControl((HANDLE)pDeviceObject,
@@ -1396,6 +1516,14 @@ EngpRegisterGraphicsDevice(
     {
         ERR("EngDeviceIoControl(0x%p, IOCTL_VIDEO_INIT_WIN32K_CALLBACKS) failed, Status 0x%lx\n",
             pDeviceObject, Status);
+        if (ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL)
+        {
+            EngpAbandonGraphicsDeviceInSession(pDeviceObject);
+            ExFreePoolWithTag(pwsz, GDITAG_DRVSUP);
+            ObDereferenceObject(pFileObject);
+            ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
+            return NULL;
+        }
     }
     // TODO: Set flags according to the results.
     // if (Win32kCallbacks.bACPI)
@@ -1415,19 +1543,6 @@ EngpRegisterGraphicsDevice(
                        sizeof(pGraphicsDevice->szWinDeviceName),
                        L"\\\\.\\DISPLAY%d",
                        (int)giDevNum);
-
-    /* Allocate a buffer for the strings */
-    cj = pustrDiplayDrivers->Length + pustrDescription->Length + sizeof(WCHAR);
-    pwsz = ExAllocatePoolWithTag(PagedPool, cj, GDITAG_DRVSUP);
-    if (!pwsz)
-    {
-        ERR("Could not allocate string buffer\n");
-        ASSERT(FALSE); // FIXME
-        if (pGraphicsDevice->PhysDeviceHandle)
-            ObDereferenceObject(pGraphicsDevice->PhysDeviceHandle);
-        ExFreePoolWithTag(pGraphicsDevice, GDITAG_GDEVICE);
-        return NULL;
-    }
 
     /* Copy the display driver names */
     pGraphicsDevice->pDiplayDrivers = pwsz;

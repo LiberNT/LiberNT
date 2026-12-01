@@ -9,6 +9,7 @@
 #include <ksan/ksan.h>
 #endif
 #include <ntoskrnl.h>
+#include <internal/exwin32reg.h>
 #include <internal/kdlink.h>
 #include <ntos/inbv/logo.h>
 #include <libernt/smpdbg.h>
@@ -803,6 +804,7 @@ NTAPI
 ExpInitSystemPhase0(VOID)
 {
     ExpInitializeTime();
+    ExpInitializeWin32Index();
     ExpInitializeSystemInformation();
 
     if (!ExpInitializeEventImplementation())

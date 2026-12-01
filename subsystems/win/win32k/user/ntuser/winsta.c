@@ -10,6 +10,7 @@
  */
 
 #include <win32k.h>
+#include <internal/exwin32reg.h>
 DBG_DEFAULT_CHANNEL(UserWinsta);
 
 /* GLOBALS *******************************************************************/
@@ -389,6 +390,25 @@ UserTestStationSignal(
     return TRUE;
 }
 
+VOID FASTCALL
+UserTestSignalGlobal(
+    _In_ PCWSTR Name)
+{
+    WCHAR Buffer[96];
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Event;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfW(Buffer, sizeof(Buffer), L"\\BaseNamedObjects\\%ls", Name)))
+        return;
+    RtlInitUnicodeString(&String, Buffer);
+    InitializeObjectAttributes(&Attributes, &String, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenEvent(&Event, EVENT_MODIFY_STATE, &Attributes)))
+        return;
+    ZwSetEvent(Event, NULL);
+    ZwClose(Event);
+}
+
 static PKEVENT
 UserTestStationEvent(
     _In_ PCWSTR Prefix,
@@ -569,6 +589,29 @@ UserTestStationEntryPause(
 }
 #endif
 
+VOID
+NTAPI
+IntRetireStationResources(
+    _In_ PVOID Body)
+{
+    PWINSTATION_OBJECT WinSta = Body;
+
+    ASSERT(WinSta->Flags & WSS_NOIO);
+    WinSta->Flags |= WSS_DYING;
+
+    UserEmptyClipboardData(WinSta);
+
+    if (ExQueryWin32Resources(WinSta) & WINSTATION_RESOURCE_ATOMS)
+    {
+        RtlDestroyAtomTable(WinSta->AtomTable);
+        WinSta->AtomTable = NULL;
+        ExClearWin32Resource(WinSta, WINSTATION_RESOURCE_ATOMS);
+    }
+
+    UserAssignmentUnlock((PVOID*)&WinSta->spklList);
+    ASSERT(ExQueryWin32Resources(WinSta) == 0);
+}
+
 NTSTATUS
 NTAPI
 IntWinStaObjectDelete(
@@ -579,15 +622,7 @@ IntWinStaObjectDelete(
 
     TRACE("Deleting window station 0x%p\n", WinSta);
 
-    ASSERT(WinSta->Flags & WSS_NOIO);
-    WinSta->Flags |= WSS_DYING;
-
-    UserEmptyClipboardData(WinSta);
-
-    RtlDestroyAtomTable(WinSta->AtomTable);
-
-    UserAssignmentUnlock((PVOID*)&WinSta->spklList);
-
+    IntRetireStationResources(WinSta);
     return STATUS_SUCCESS;
 }
 
@@ -1361,20 +1396,17 @@ IntPublishInteractiveWindowStation(
     return Status;
 }
 
+static
 NTSTATUS
 FASTCALL
-IntCreateWindowStation(
+IntCreateRecordedWindowStation(
     OUT HWINSTA* phWinSta,
     IN POBJECT_ATTRIBUTES ObjectAttributes,
     IN KPROCESSOR_MODE AccessMode,
     IN KPROCESSOR_MODE OwnerMode,
     IN ACCESS_MASK dwDesiredAccess,
-    DWORD Unknown2,
-    DWORD Unknown3,
-    DWORD Unknown4,
-    DWORD Unknown5,
-    DWORD Unknown6,
-    PUSER_INTERACTIVE_RELEASE Release)
+    PUSER_INTERACTIVE_RELEASE Release,
+    IN OUT PEX_WIN32_RECORD *Record)
 {
     NTSTATUS Status;
     HWINSTA hWinSta;
@@ -1445,15 +1477,30 @@ IntCreateWindowStation(
 
     /* Initialize the window station */
     InitializeListHead(&WindowStation->DesktopListHead);
-    Status = RtlCreateAtomTable(37, &WindowStation->AtomTable);
+    Status = ExBindWin32Record(*Record, WindowStation);
+    ASSERT(Status == STATUS_SUCCESS);
+    *Record = NULL;
     if (!NT_SUCCESS(Status))
     {
-        ERR("RtlCreateAtomTable failed for window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ExSetWin32ObjectLife(WindowStation, ExWin32LifeFailed);
         ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
     }
+    if (UserTestStationHook(L"LiberNTStationAtomFail", WindowStation->dwSessionId))
+        Status = STATUS_NO_MEMORY;
+    else
+        Status = RtlCreateAtomTable(37, &WindowStation->AtomTable);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("RtlCreateAtomTable failed for window station '%wZ', Status 0x%08lx\n",
+            ObjectAttributes->ObjectName, Status);
+        ExSetWin32ObjectLife(WindowStation, ExWin32LifeFailed);
+        ObDereferenceObject(WindowStation);
+        SetLastNtError(Status);
+        return Status;
+    }
+    ExMarkWin32Resource(WindowStation, WINSTATION_RESOURCE_ATOMS);
 
     ObReferenceObject(WindowStation);
     if (Session != NULL)
@@ -1481,6 +1528,7 @@ IntCreateWindowStation(
             }
             KeReleaseGuardedMutex(&Session->StationAdmissionLock);
         }
+        ExSetWin32ObjectLife(WindowStation, ExWin32LifeFailed);
         ObDereferenceObject(WindowStation);
         if (!NT_SUCCESS(Status))
         {
@@ -1530,6 +1578,7 @@ IntCreateWindowStation(
     }
     if (!NT_SUCCESS(Status))
     {
+        ExSetWin32ObjectLife(WindowStation, ExWin32LifeFailed);
         ObDereferenceObject(WindowStation);
         SetLastNtError(Status);
         return Status;
@@ -1538,10 +1587,46 @@ IntCreateWindowStation(
     TRACE("IntCreateWindowStation created window station '%wZ' object 0x%p handle 0x%p\n",
           ObjectAttributes->ObjectName, WindowStation, hWinSta);
 
+    ExSetWin32ObjectLife(WindowStation, ExWin32LifeReady);
     ObDereferenceObject(WindowStation);
     *phWinSta = hWinSta;
     SetLastNtError(STATUS_SUCCESS);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FASTCALL
+IntCreateWindowStation(
+    OUT HWINSTA* phWinSta,
+    IN POBJECT_ATTRIBUTES ObjectAttributes,
+    IN KPROCESSOR_MODE AccessMode,
+    IN KPROCESSOR_MODE OwnerMode,
+    IN ACCESS_MASK dwDesiredAccess,
+    DWORD Unknown2,
+    DWORD Unknown3,
+    DWORD Unknown4,
+    DWORD Unknown5,
+    DWORD Unknown6,
+    PUSER_INTERACTIVE_RELEASE Release)
+{
+    PEX_WIN32_RECORD Record;
+    EX_WIN32_PIN Pin;
+    NTSTATUS Status;
+
+    ASSERT(phWinSta);
+    *phWinSta = NULL;
+    Status = ExPrepareWin32SessionRecord(ExWin32WindowStation, &Record, &Pin);
+    if (!NT_SUCCESS(Status))
+    {
+        SetLastNtError(Status);
+        return Status;
+    }
+    Status = IntCreateRecordedWindowStation(phWinSta, ObjectAttributes, AccessMode, OwnerMode, dwDesiredAccess,
+                                            Release, &Record);
+    if (Record != NULL)
+        ExReleasePreparedWin32Record(Record);
+    ExReleaseWin32Pin(&Pin);
+    return Status;
 }
 
 static VOID

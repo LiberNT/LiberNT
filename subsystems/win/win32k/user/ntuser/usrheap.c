@@ -25,6 +25,83 @@
 HANDLE GlobalUserHeap = NULL;
 PVOID GlobalUserHeapSection = NULL;
 
+typedef struct _USER_HEAP_SECTION
+{
+    struct _USER_HEAP_SECTION *Next;
+    PVOID Base;
+    PVOID Section;
+} USER_HEAP_SECTION, *PUSER_HEAP_SECTION;
+
+static PUSER_HEAP_SECTION UserHeapSections;
+static EX_PUSH_LOCK UserHeapSectionLock;
+
+static
+PVOID
+UserReferenceHeapSection(
+    _In_ PVOID Base)
+{
+    PUSER_HEAP_SECTION Entry;
+    PVOID Section = NULL;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&UserHeapSectionLock);
+    for (Entry = UserHeapSections; Entry != NULL; Entry = Entry->Next)
+    {
+        if (Entry->Base == Base)
+        {
+            Section = Entry->Section;
+            ObReferenceObject(Section);
+            break;
+        }
+    }
+    ExReleasePushLockExclusive(&UserHeapSectionLock);
+    KeLeaveCriticalRegion();
+    return Section;
+}
+
+static
+BOOLEAN
+UserRememberHeapSection(
+    _In_ PVOID Base,
+    _In_ PVOID Section)
+{
+    PUSER_HEAP_SECTION Entry = ExAllocatePoolWithTag(PagedPool, sizeof(*Entry), USERTAG_SECTION);
+
+    if (Entry == NULL)
+        return FALSE;
+    Entry->Base = Base;
+    Entry->Section = Section;
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&UserHeapSectionLock);
+    Entry->Next = UserHeapSections;
+    UserHeapSections = Entry;
+    ExReleasePushLockExclusive(&UserHeapSectionLock);
+    KeLeaveCriticalRegion();
+    return TRUE;
+}
+
+VOID
+UserForgetHeapSection(
+    _In_ PVOID Base)
+{
+    PUSER_HEAP_SECTION Entry, *Link;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&UserHeapSectionLock);
+    for (Link = &UserHeapSections; (Entry = *Link) != NULL; Link = &Entry->Next)
+    {
+        if (Entry->Base == Base)
+        {
+            *Link = Entry->Next;
+            break;
+        }
+    }
+    ExReleasePushLockExclusive(&UserHeapSectionLock);
+    KeLeaveCriticalRegion();
+    if (Entry != NULL)
+        ExFreePoolWithTag(Entry, USERTAG_SECTION);
+}
+
 
 _Function_class_(RTL_HEAP_COMMIT_ROUTINE)
 _IRQL_requires_same_
@@ -39,6 +116,7 @@ IntUserHeapCommitRoutine(
     PPROCESSINFO W32Process;
     PW32HEAP_USER_MAPPING Mapping;
     PVOID UserBase = NULL;
+    PVOID Section = NULL;
     NTSTATUS Status;
     SIZE_T Delta;
     PVOID UserCommitAddress;
@@ -59,20 +137,23 @@ IntUserHeapCommitRoutine(
 
             Mapping = Mapping->Next;
         }
-
-        ASSERT(UserBase != NULL);
     }
-    else
+
+    if (UserBase == NULL)
     {
         SIZE_T ViewSize = 0;
         LARGE_INTEGER Offset;
 
-        /* HACK: This needs to be handled during startup only... */
-        ASSERT(Base == (PVOID)GlobalUserHeap);
+        Section = UserReferenceHeapSection(Base);
+        if (Section == NULL)
+        {
+            ASSERT(Section != NULL);
+            return STATUS_NOT_MAPPED_VIEW;
+        }
 
         /* Temporarily map it into user space */
         Offset.QuadPart = 0;
-        Status = MmMapViewOfSection(GlobalUserHeapSection,
+        Status = MmMapViewOfSection(Section,
                                     PsGetCurrentProcess(),
                                     &UserBase,
                                     0,
@@ -84,7 +165,10 @@ IntUserHeapCommitRoutine(
                                     PAGE_READONLY);
 
         if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(Section);
             return Status;
+        }
     }
 
     /* Apply the commit address offset to the user base address */
@@ -106,10 +190,11 @@ IntUserHeapCommitRoutine(
         *CommitAddress = (PVOID)((ULONG_PTR)Base + Delta);
     }
 
-    if (W32Process == NULL)
+    if (Section != NULL)
     {
         MmUnmapViewOfSection(PsGetCurrentProcess(),
                              UserBase);
+        ObDereferenceObject(Section);
     }
 
     return Status;
@@ -244,11 +329,13 @@ UserCreateHeap(OUT PVOID *SectionObject,
     }
 
     /* Create the heap */
-    if (!UserTestFailHeapCreate())
+    if (!UserTestFailHeapCreate() && UserRememberHeapSection(*SystemBase, *SectionObject))
     {
         pHeap = IntUserHeapCreate(*SectionObject,
                                   SystemBase,
                                   HeapSize);
+        if (pHeap == NULL)
+            UserForgetHeapSection(*SystemBase);
     }
 
     if (pHeap == NULL)
@@ -269,6 +356,7 @@ UserDestroyGlobalHeap(VOID)
 {
     if (GlobalUserHeap != NULL)
     {
+        UserForgetHeapSection(GlobalUserHeap);
         MmUnmapViewInSessionSpace(GlobalUserHeap);
         GlobalUserHeap = NULL;
     }

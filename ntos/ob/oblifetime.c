@@ -28,6 +28,7 @@ KGUARDED_MUTEX ObpDeviceMapLock;
 
 volatile PVOID ObpReaperList;
 WORK_QUEUE_ITEM ObpReaperWorkItem;
+POB_RETIRE_HOOK ObpRetireHooks[256];
 
 ULONG ObpObjectsCreated;
 ULONG ObpObjectsWithName;
@@ -492,6 +493,34 @@ ObpDeallocateObject(
     InterlockedDecrement((PLONG)&ObjectType->TotalNumberOfObjects);
 
     ExFreePool((PUCHAR)Header - ObpInfoMaskToOffset[Header->InfoMask]);
+}
+
+VOID
+NTAPI
+ObpSetRetireHook(
+    _In_ POBJECT_TYPE ObjectType,
+    _In_opt_ POB_RETIRE_HOOK Hook)
+{
+    PAGED_CODE();
+    ASSERT(ObjectType->Index != 0);
+    ASSERT(ObTypeIndexTable[ObjectType->Index] == ObjectType);
+    ASSERT(Hook == NULL || ObpRetireHooks[ObjectType->Index] == NULL);
+
+    InterlockedExchangePointer((PVOID *)&ObpRetireHooks[ObjectType->Index], (PVOID)Hook);
+}
+
+VOID
+NTAPI
+ObpFreeRetiredObject(
+    _In_ PVOID Object)
+{
+    POBJECT_HEADER Header = OBJECT_TO_OBJECT_HEADER(Object);
+
+    PAGED_CODE();
+    ASSERT(Header->PointerCount == 0);
+    ASSERT(ObpRetireHooks[ObpGetObjectTypeFromHeader(Header)->Index] != NULL);
+
+    ObpDeallocateObject(Object);
 }
 
 VOID

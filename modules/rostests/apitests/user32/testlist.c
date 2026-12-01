@@ -50,6 +50,8 @@ extern void func_DestroyCursorIcon(void);
 extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
 extern void func_DesktopHeapCreateFailure(void);
+extern void func_DesktopConstruction(void);
+extern void func_DesktopPartialCreation(void);
 extern void func_DesktopRetireVisibility(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
@@ -253,6 +255,8 @@ const struct test winetest_testlist[] =
     { "DestroyActiveWindow", func_DestroyActiveWindow },
     { "DestroyWindow", func_DestroyWindow },
     { "DesktopHeapCreateFailure", func_DesktopHeapCreateFailure },
+    { "DesktopConstruction", func_DesktopConstruction },
+    { "DesktopPartialCreation", func_DesktopPartialCreation },
     { "DesktopRetireVisibility", func_DesktopRetireVisibility },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },

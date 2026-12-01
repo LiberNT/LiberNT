@@ -48,6 +48,24 @@ set(CC_ENGINE
 
 set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_stress.c t_ccmm.c t_ntfile.c t_writeback.c t_ntpaging.c t_vad.c t_sys.c t_proc.c ../machine/machine.c ${CC_ENGINE} ${CC_ROOT}/api/ccclose.c ${CC_ROOT}/backing/mmbacking.c ${NVS_ROOT}/nt/ntfileio.c ${NVS_ROOT}/nt/ntpagingio.c)
 list(APPEND MM_TESTS t_async.c t_large.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
+
+set(EXRETIRE_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ex/exretire.c)
+set(EXRETIRE_HEADER ${REACTOS_HOST_SOURCE_ROOT}/ntos/include/internal/ex.h)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${EXRETIRE_SOURCE} ${EXRETIRE_HEADER})
+file(READ ${EXRETIRE_HEADER} EXRETIRE_HEADER_TEXT)
+string(FIND "${EXRETIRE_HEADER_TEXT}" "typedef struct _EX_RETIRE_QUEUE *PEX_RETIRE_QUEUE;" EXRETIRE_START)
+string(FIND "${EXRETIRE_HEADER_TEXT}" "ExSealRetireQueue(" EXRETIRE_LAST)
+string(SUBSTRING "${EXRETIRE_HEADER_TEXT}" ${EXRETIRE_LAST} -1 EXRETIRE_TAIL)
+string(FIND "${EXRETIRE_TAIL}" ";" EXRETIRE_END)
+math(EXPR EXRETIRE_LENGTH "${EXRETIRE_LAST} - ${EXRETIRE_START} + ${EXRETIRE_END} + 1")
+string(SUBSTRING "${EXRETIRE_HEADER_TEXT}" ${EXRETIRE_START} ${EXRETIRE_LENGTH} EXRETIRE_DECLARATIONS)
+file(READ ${EXRETIRE_SOURCE} EXRETIRE_SOURCE_TEXT)
+string(FIND "${EXRETIRE_SOURCE_TEXT}" "#include <debug.h>" EXRETIRE_BODY_START)
+math(EXPR EXRETIRE_BODY_START "${EXRETIRE_BODY_START} + 18")
+string(SUBSTRING "${EXRETIRE_SOURCE_TEXT}" ${EXRETIRE_BODY_START} -1 EXRETIRE_BODY)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/exretire_host.inc "${EXRETIRE_DECLARATIONS}\n${EXRETIRE_BODY}")
+set_source_files_properties(t_retire.c PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_BINARY_DIR})
+list(APPEND MM_TESTS t_retire.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
 list(APPEND MM_TESTS t_highmem.c)
@@ -67,7 +85,7 @@ set_source_files_properties(${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PRO
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../rtl/include")
 list(APPEND MM_TESTS ${LXCORE_TESTS} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
 
-set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
+set(MM_AREAS pfn pagetable vad vm large awe clone session retire fault fault_smp paging section image stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
 
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})

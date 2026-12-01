@@ -9,6 +9,7 @@
 /* INCLUDES ******************************************************************/
 
 #include <win32k.h>
+#include <internal/exwin32reg.h>
 #include <libernt/buildstamp.h>
 #include <ndk/inbvfuncs.h>
 DBG_DEFAULT_CHANNEL(UserDesktop);
@@ -56,16 +57,84 @@ HCURSOR gDesktopCursor = NULL;
 
 /* OBJECT CALLBACKS **********************************************************/
 
-static PDESKTOP
+#if DBG
+static PDESKTOP IntTestRetainedDesktop;
+
+static
+VOID
+IntTestDesktopConstructPause(
+    _In_ PDESKTOP Desktop)
+{
+    USER_TEST_PAUSE Pause;
+
+    if (!UserTestStationPausePrepare(L"LiberNTDesktopConstructPause", Desktop->dwSessionId, &Pause))
+        return;
+    UserLeave();
+    UserTestStationPauseWait(&Pause);
+    UserEnterExclusive();
+    UserTestStationPauseClose(&Pause);
+}
+
+static
+VOID
+IntTestRetainFailedDesktop(
+    _In_ PDESKTOP Desktop)
+{
+    if (IntTestRetainedDesktop == NULL && UserTestStationHook(L"LiberNTDesktopRetainFailed", Desktop->dwSessionId))
+    {
+        ObReferenceObject(Desktop);
+        IntTestRetainedDesktop = Desktop;
+    }
+}
+
+static
+VOID
+IntTestReleaseRetainedDesktop(VOID)
+{
+    PDESKTOP Desktop = IntTestRetainedDesktop;
+
+    if (Desktop != NULL && UserTestStationHook(L"LiberNTDesktopReleaseRetained", Desktop->dwSessionId))
+    {
+        IntTestRetainedDesktop = NULL;
+        ObDereferenceObject(Desktop);
+    }
+}
+#else
+#define IntTestDesktopConstructPause(Desktop) ((VOID)0)
+#define IntTestRetainFailedDesktop(Desktop) ((VOID)0)
+#define IntTestReleaseRetainedDesktop() ((VOID)0)
+#endif
+
+typedef struct _DESKTOP_CREATE_CONTEXT
+{
+    BOOLEAN Created;
+    PDESKTOP Desktop;
+    EX_WIN32_PIN Pin;
+} DESKTOP_CREATE_CONTEXT, *PDESKTOP_CREATE_CONTEXT;
+
+static
+NTSTATUS
+IntPrepareDesktopRecord(
+    _Out_ PEX_WIN32_RECORD *Record,
+    _Out_ PEX_WIN32_PIN Pin)
+{
+    return ExPrepareWin32SessionRecord(ExWin32Desktop, Record, Pin);
+}
+
+static NTSTATUS
 IntReferenceDesktopByName(
     _In_ PWINSTATION_OBJECT WinStaObject,
     _In_ PCUNICODE_STRING Name,
-    _In_ BOOLEAN CaseInsensitive)
+    _In_ BOOLEAN CaseInsensitive,
+    _In_ BOOLEAN Create,
+    _Out_ PDESKTOP *Found)
 {
     PLIST_ENTRY NextEntry;
-    PDESKTOP Desktop, Found = NULL;
+    PDESKTOP Desktop;
     UNICODE_STRING DesktopName;
+    NTSTATUS Status = STATUS_SUCCESS;
 
+    *Found = NULL;
     UserEnterExclusive();
     for (NextEntry = WinStaObject->DesktopListHead.Flink;
          NextEntry != &WinStaObject->DesktopListHead;
@@ -75,16 +144,26 @@ IntReferenceDesktopByName(
         ASSERT(Desktop->pDeskInfo != NULL);
         ASSERT(!(Desktop->dwDTFlags & DF_DYING));
         RtlInitUnicodeString(&DesktopName, Desktop->pDeskInfo->szDesktopName);
-        if (RtlEqualUnicodeString(Name, &DesktopName, CaseInsensitive) &&
-            ObReferenceObjectSafe(Desktop))
+        if (!RtlEqualUnicodeString(Name, &DesktopName, CaseInsensitive))
+            continue;
+        if (ExQueryWin32ObjectLife(Desktop) != ExWin32LifeReady)
+        {
+            if (Create)
+            {
+                Status = STATUS_OBJECT_NAME_COLLISION;
+                break;
+            }
+            continue;
+        }
+        if (ObReferenceObjectSafe(Desktop))
         {
             ASSERT(Desktop->rpwinstaParent == WinStaObject);
-            Found = Desktop;
+            *Found = Desktop;
             break;
         }
     }
     UserLeave();
-    return Found;
+    return Status;
 }
 
 NTSTATUS
@@ -104,12 +183,19 @@ IntDesktopObjectParse(IN PVOID ParseObject,
     PDESKTOP Desktop;
     OBJECT_ATTRIBUTES ObjectAttributes;
     PWINSTATION_OBJECT WinStaObject = (PWINSTATION_OBJECT)ParseObject;
-    PBOOLEAN pContext = (PBOOLEAN) Context;
+    PDESKTOP_CREATE_CONTEXT CreateContext = Context;
+    PEX_WIN32_RECORD Record;
 
-    if (pContext)
-        *pContext = FALSE;
+    if (CreateContext)
+    {
+        CreateContext->Created = FALSE;
+        CreateContext->Desktop = NULL;
+    }
 
-    Desktop = IntReferenceDesktopByName(WinStaObject, RemainingName, (Attributes & OBJ_CASE_INSENSITIVE) != 0);
+    Status = IntReferenceDesktopByName(WinStaObject, RemainingName, (Attributes & OBJ_CASE_INSENSITIVE) != 0,
+                                       Context != NULL, &Desktop);
+    if (!NT_SUCCESS(Status))
+        return Status;
     if (Desktop)
     {
         /* We found a match. Did this come from a create? */
@@ -148,6 +234,10 @@ IntDesktopObjectParse(IN PVOID ParseObject,
     /* If we got here but this isn't a create, just fail */
     if (!Context) return STATUS_OBJECT_NAME_NOT_FOUND;
 
+    Status = IntPrepareDesktopRecord(&Record, &CreateContext->Pin);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     /* Create the desktop object */
     InitializeObjectAttributes(&ObjectAttributes, RemainingName, 0, NULL, NULL);
     Status = ObCreateObject(KernelMode,
@@ -160,15 +250,29 @@ IntDesktopObjectParse(IN PVOID ParseObject,
                             0,
                             (PVOID*)&Desktop);
     if (!NT_SUCCESS(Status))
+    {
+        ExReleasePreparedWin32Record(Record);
         return Status;
+    }
     RtlZeroMemory(Desktop, sizeof(DESKTOP));
+    Status = ExBindWin32Record(Record, Desktop);
+    ASSERT(Status == STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ExSetWin32ObjectLife(Desktop, ExWin32LifeFailed);
+        ObDereferenceObject(Desktop);
+        return Status;
+    }
 
     /* Assign the session ID to the desktop */
     Desktop->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
     ASSERT(Desktop->dwSessionId == WinStaObject->dwSessionId);
 
     /* Assign security to the desktop we have created */
-    Status = IntAssignDesktopSecurityOnParse(WinStaObject, Desktop, AccessState);
+    if (UserTestStationHook(L"LiberNTDesktopSecurityFail", Desktop->dwSessionId))
+        Status = STATUS_ACCESS_DENIED;
+    else
+        Status = IntAssignDesktopSecurityOnParse(WinStaObject, Desktop, AccessState);
     if (!NT_SUCCESS(Status))
     {
         ObDereferenceObject(Desktop);
@@ -184,8 +288,11 @@ IntDesktopObjectParse(IN PVOID ParseObject,
     }
 
     /* Set the desktop object and return success */
+    IntTestRetainFailedDesktop(Desktop);
+    ObReferenceObject(Desktop);
+    CreateContext->Desktop = Desktop;
+    CreateContext->Created = TRUE;
     *Object = Desktop;
-    *pContext = TRUE;
     return STATUS_SUCCESS;
 }
 
@@ -238,7 +345,13 @@ IntRetireDesktopLocked(_Inout_ PDESKTOP pdesk)
     ASSERT(UserIsEnteredExclusive());
     ASSERT(!(pdesk->dwDTFlags & DF_DYING));
     pdesk->dwDTFlags |= DF_DYING;
-    IntUnlinkDesktop(pdesk);
+    /* DESKTOP_RESOURCE_LINK is station membership only; the destroy queue reuses ListEntry without it */
+    if (ExQueryWin32Resources(pdesk) & DESKTOP_RESOURCE_LINK)
+    {
+        IntUnlinkDesktop(pdesk);
+        ExClearWin32Resource(pdesk, DESKTOP_RESOURCE_LINK);
+    }
+    ASSERT(pdesk->ListEntry.Flink == NULL);
     if (!IntDesktopHasRoots(pdesk))
     {
 #if DBG
@@ -296,6 +409,15 @@ IntDesktopRootFreed(_In_ PWND pwnd)
         return;
 
     *Slot = NULL;
+    if (Slot == &pdesk->spwndMessage)
+    {
+        if (ExQueryWin32Resources(pdesk) & DESKTOP_RESOURCE_MESSAGE)
+            ExClearWin32Resource(pdesk, DESKTOP_RESOURCE_MESSAGE);
+    }
+    else if (ExQueryWin32Resources(pdesk) & DESKTOP_RESOURCE_WINDOW)
+    {
+        ExClearWin32Resource(pdesk, DESKTOP_RESOURCE_WINDOW);
+    }
     if (pdesk->DesktopWindow == UserHMGetHandle(pwnd))
         pdesk->DesktopWindow = NULL;
     UserDereferenceObject(pwnd);
@@ -303,6 +425,7 @@ IntDesktopRootFreed(_In_ PWND pwnd)
     /* The last root of a queued desktop ends its queue entry, wherever that root's destroy completed */
     if ((pdesk->dwDTFlags & DF_DYING) && pdesk->ListEntry.Flink != NULL && !IntDesktopHasRoots(pdesk))
     {
+        ASSERT(!(ExQueryWin32Resources(pdesk) & DESKTOP_RESOURCE_LINK));
         IntUnlinkDesktop(pdesk);
         ObDereferenceObjectDeferDelete(pdesk);
     }
@@ -632,7 +755,7 @@ IntReferenceStationDesktops(
     {
         Desktop = CONTAINING_RECORD(Entry, DESKTOP, ListEntry);
         ASSERT(Desktop->rpwinstaParent == WinSta);
-        if (ObReferenceObjectSafe(Desktop))
+        if (ExQueryWin32ObjectLife(Desktop) == ExWin32LifeReady && ObReferenceObjectSafe(Desktop))
             Array[Referenced++] = Desktop;
     }
     UserLeave();
@@ -755,6 +878,79 @@ IntTestDesktopDeleteDone(
 }
 #endif
 
+static
+VOID
+IntClearDesktopResource(
+    _In_ PDESKTOP pdesk,
+    _In_ ULONG Resource)
+{
+    if (ExQueryWin32Resources(pdesk) & Resource)
+        ExClearWin32Resource(pdesk, Resource);
+}
+
+static
+PWINSTATION_OBJECT
+IntReleaseDesktopResources(
+    _Inout_ PDESKTOP pdesk)
+{
+    PWINSTATION_OBJECT Parent;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pdesk != gpdeskInputDesktop);
+#if DBG
+    {
+        ULONG Resources = ExQueryWin32Resources(pdesk);
+
+        ASSERT(!(Resources & (DESKTOP_RESOURCE_WINDOW | DESKTOP_RESOURCE_MESSAGE)));
+        ASSERT(!!(Resources & DESKTOP_RESOURCE_LINK) ==
+               (pdesk->ListEntry.Flink != NULL && !(pdesk->dwDTFlags & DF_DYING)));
+        ASSERT(!!(Resources & DESKTOP_RESOURCE_PARENT) == (pdesk->rpwinstaParent != NULL));
+        ASSERT(!!(Resources & DESKTOP_RESOURCE_INFO) == (pdesk->pDeskInfo != NULL));
+    }
+#endif
+
+    /* Every desktop-heap object pins its desktop and the destroy queue owns the roots, so no window work is left */
+    ASSERT(pdesk->spwndMessage == NULL);
+    ASSERT(pdesk->pDeskInfo == NULL || pdesk->pDeskInfo->spwnd == NULL);
+    ASSERT(pdesk->ListEntry.Flink == NULL || !(pdesk->dwDTFlags & DF_DYING));
+
+    /* Remove the desktop from the window station's list of associated desktops */
+    if (ExQueryWin32Resources(pdesk) & DESKTOP_RESOURCE_LINK)
+    {
+        RemoveEntryList(&pdesk->ListEntry);
+        pdesk->ListEntry.Flink = pdesk->ListEntry.Blink = NULL;
+        ExClearWin32Resource(pdesk, DESKTOP_RESOURCE_LINK);
+    }
+    ASSERT(pdesk->ListEntry.Flink == NULL);
+    if (pdesk->rpwinstaParent != NULL && pdesk->rpwinstaParent->ActiveDesktop == pdesk)
+        pdesk->rpwinstaParent->ActiveDesktop = NULL;
+
+    /* Free the heap */
+    IntFreeDesktopHeap(pdesk);
+    IntClearDesktopResource(pdesk, DESKTOP_RESOURCE_INFO);
+    IntClearDesktopResource(pdesk, DESKTOP_RESOURCE_HEAP);
+
+    Parent = pdesk->rpwinstaParent;
+    pdesk->rpwinstaParent = NULL;
+    IntClearDesktopResource(pdesk, DESKTOP_RESOURCE_PARENT);
+    ASSERT(ExQueryWin32Resources(pdesk) == 0);
+    return Parent;
+}
+
+VOID
+NTAPI
+IntRetireDesktopResources(
+    _In_ PVOID Body)
+{
+    PWINSTATION_OBJECT Parent;
+
+    UserEnterExclusive();
+    Parent = IntReleaseDesktopResources((PDESKTOP)Body);
+    UserLeave();
+    if (Parent != NULL)
+        ObDereferenceObject(Parent);
+}
+
 NTSTATUS
 NTAPI
 IntDesktopObjectDelete(
@@ -773,27 +969,7 @@ IntDesktopObjectDelete(
     IntTestPauseDesktopDelete(pdesk, TestName);
     TestSessionId = pdesk->dwSessionId;
 #endif
-
-    UserEnterExclusive();
-    ASSERT(pdesk != gpdeskInputDesktop);
-
-    /* Every desktop-heap object pins its desktop, so no window can outlive this */
-    ASSERT(pdesk->spwndMessage == NULL);
-    ASSERT(pdesk->pDeskInfo == NULL || pdesk->pDeskInfo->spwnd == NULL);
-    ASSERT(pdesk->ListEntry.Flink == NULL || !(pdesk->dwDTFlags & DF_DYING));
-
-    /* Remove the desktop from the window station's list of associated desktops */
-    if (!(pdesk->dwDTFlags & DF_DYING))
-        RemoveEntryList(&pdesk->ListEntry);
-    if (pdesk->rpwinstaParent->ActiveDesktop == pdesk)
-        pdesk->rpwinstaParent->ActiveDesktop = NULL;
-    UserLeave();
-
-    /* Free the heap */
-    IntFreeDesktopHeap(pdesk);
-
-    ObDereferenceObject(pdesk->rpwinstaParent);
-
+    IntRetireDesktopResources(pdesk);
 #if DBG
     IntTestDesktopDeleteDone(TestSessionId, TestName);
 #endif
@@ -849,6 +1025,18 @@ IntDesktopObjectOpen(
     UserEnterExclusive();
     /* Every charge is admitted here, whether or not the process has window manager state */
     if (pdesk->dwDTFlags & DF_DYING)
+    {
+        UserLeave();
+        return STATUS_ACCESS_DENIED;
+    }
+    if (ExQueryWin32ObjectLife(pdesk) != ExWin32LifeReady &&
+        UserTestStationHook(L"LiberNTDesktopHandleFail", pdesk->dwSessionId))
+    {
+        UserLeave();
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (ExQueryWin32ObjectLife(pdesk) != ExWin32LifeReady &&
+        !(OpenParameters->OpenReason == ObOpenHandle && ExConsumeWin32CreatorOpen(pdesk)))
     {
         UserLeave();
         return STATUS_ACCESS_DENIED;
@@ -1803,6 +1991,13 @@ IntValidateDesktopHandle(
                                        (PVOID*)Object,
                                        NULL);
 
+    if (NT_SUCCESS(Status) && ExQueryWin32ObjectLife(*Object) != ExWin32LifeReady)
+    {
+        ObDereferenceObject(*Object);
+        *Object = NULL;
+        Status = STATUS_ACCESS_DENIED;
+    }
+
     TRACE("IntValidateDesktopHandle: handle:0x%p obj:0x%p access:0x%x Status:0x%lx\n",
           Desktop, *Object, DesiredAccess, Status);
 
@@ -2469,6 +2664,7 @@ IntFreeDesktopHeap(IN OUT PDESKTOP Desktop)
 {
     if (Desktop->pheapDesktop != NULL)
     {
+        UserForgetHeapSection(Desktop->pheapDesktop);
         MmUnmapViewInSessionSpace(Desktop->pheapDesktop);
         Desktop->pheapDesktop = NULL;
     }
@@ -3159,11 +3355,9 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
         HeapSize = gdwNOIOSectionSize * 1024;
     }
 
-    /* Link the desktop with the parent window station */
     ObReferenceObject(pwinsta);
     pdesk->rpwinstaParent = pwinsta;
-    ASSERT(UserIsEnteredExclusive());
-    InsertTailList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
+    ExMarkWin32Resource(pdesk, DESKTOP_RESOURCE_PARENT);
 
     /* Create the desktop heap */
     pdesk->hsectionDesktop = NULL;
@@ -3175,17 +3369,23 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
         ERR("Failed to create desktop heap!\n");
         return STATUS_NO_MEMORY;
     }
+    pdesk->ulHeapSize = HeapSize;
+    ExMarkWin32Resource(pdesk, DESKTOP_RESOURCE_HEAP);
 
     /* Create DESKTOPINFO */
     DesktopInfoSize = sizeof(DESKTOPINFO) + DesktopName->Length + sizeof(WCHAR);
-    pdesk->pDeskInfo = RtlAllocateHeap(pdesk->pheapDesktop,
-                                       HEAP_NO_SERIALIZE | HEAP_ZERO_MEMORY,
-                                       DesktopInfoSize);
+    if (!UserTestStationHook(L"LiberNTDesktopInfoFail", pdesk->dwSessionId))
+    {
+        pdesk->pDeskInfo = RtlAllocateHeap(pdesk->pheapDesktop,
+                                           HEAP_NO_SERIALIZE | HEAP_ZERO_MEMORY,
+                                           DesktopInfoSize);
+    }
     if (pdesk->pDeskInfo == NULL)
     {
         ERR("Failed to create the DESKTOP structure!\n");
         return STATUS_NO_MEMORY;
     }
+    ExMarkWin32Resource(pdesk, DESKTOP_RESOURCE_INFO);
 
     /* Initialize the DESKTOPINFO */
     pdesk->pDeskInfo->pvDesktopBase = DesktopHeapSystemBase;
@@ -3200,6 +3400,11 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
 
     InitializeListHead(&pdesk->ShellHookWindows);
     InitializeListHead(&pdesk->PtiList);
+
+    /* A desktop is linked only once it is complete: the name lookup reads every linked desktop's info */
+    ASSERT(UserIsEnteredExclusive());
+    InsertTailList(&pwinsta->DesktopListHead, &pdesk->ListEntry);
+    ExMarkWin32Resource(pdesk, DESKTOP_RESOURCE_LINK);
 
     return STATUS_SUCCESS;
 }
@@ -3239,6 +3444,19 @@ UserInitializeDesktop(PDESKTOP pdesk, PUNICODE_STRING DesktopName, PWINSTATION_O
  *    @implemented
  */
 
+
+static
+VOID
+IntRollbackDesktopConstruction(
+    _Inout_ PDESKTOP Desktop)
+{
+    ASSERT(UserIsEnteredExclusive());
+    /* The partly built desktop leaves the station and hands its roots to the destroy queue before it is marked failed */
+    if (!(Desktop->dwDTFlags & DF_DYING))
+        IntRetireDesktopLocked(Desktop);
+    ExSetWin32ObjectLife(Desktop, ExWin32LifeFailed);
+}
+
 NTSTATUS
 FASTCALL
 IntCreateDesktop(
@@ -3253,7 +3471,7 @@ IntCreateDesktop(
     NTSTATUS Status;
     PDESKTOP pdesk = NULL;
     HDESK hDesk = NULL;
-    BOOLEAN Context = FALSE;
+    DESKTOP_CREATE_CONTEXT Context;
     UNICODE_STRING ClassName;
     LARGE_STRING WindowName;
     BOOL NoHooks = FALSE;
@@ -3263,6 +3481,8 @@ IntCreateDesktop(
     PCLS pcls;
 
     TRACE("Enter IntCreateDesktop\n");
+
+    RtlZeroMemory(&Context, sizeof(Context));
 
     ASSERT(UserIsEnteredExclusive());
 
@@ -3276,6 +3496,8 @@ IntCreateDesktop(
     NoHooks = (ptiCurrent->TIF_flags & TIF_DISABLEHOOKS);
     ptiCurrent->TIF_flags |= TIF_DISABLEHOOKS;
     ptiCurrent->pClientInfo->dwTIFlags = ptiCurrent->TIF_flags;
+
+    IntTestReleaseRetainedDesktop();
 
     /* The desktop and message windows belong to the session's desktop thread, which starts with WinSta0 */
     if (UserGetDesktopThread() == NULL)
@@ -3294,32 +3516,23 @@ IntCreateDesktop(
                                 dwDesiredAccess,
                                 (PVOID)&Context,
                                 (PHANDLE)&hDesk);
+    pdesk = Context.Desktop;
+    ASSERT((pdesk != NULL) == Context.Created);
     if (!NT_SUCCESS(Status))
     {
         ERR("ObOpenObjectByName failed to open/create desktop\n");
+        hDesk = NULL;
         goto Quit;
     }
 
     /* In case the object was not created (eg if it existed), return now */
-    if (Context == FALSE)
+    if (!Context.Created)
     {
         TRACE("IntCreateDesktop opened desktop %p\n", ObjectAttributes->ObjectName);
         Status = STATUS_SUCCESS;
         goto Quit;
     }
-
-    /* Reference the desktop */
-    Status = ObReferenceObjectByHandle(hDesk,
-                                       0,
-                                       ExDesktopObjectType,
-                                       KernelMode,
-                                       (PVOID*)&pdesk,
-                                       NULL);
-    if (!NT_SUCCESS(Status))
-    {
-        ERR("Failed to reference desktop object\n");
-        goto Quit;
-    }
+    IntTestDesktopConstructPause(pdesk);
 
     if (UserGetDesktopThread() == NULL ||
         UserFindSession(pdesk->dwSessionId) == NULL ||
@@ -3371,6 +3584,7 @@ IntCreateDesktop(
     ASSERT(UserIsEnteredExclusive());
     pdesk->DesktopWindow = UserHMGetHandle(pWnd);
     pdesk->pDeskInfo->spwnd = pWnd;
+    ExMarkWin32Resource(pdesk, DESKTOP_RESOURCE_WINDOW);
 
 #if DBG
     if (_wcsnicmp(pdesk->pDeskInfo->szDesktopName, L"LntDeskLife", 11) == 0 &&
@@ -3398,7 +3612,10 @@ IntCreateDesktop(
     Cs.hInstance = hModClient; // hModuleWin; // Server side winproc!
     Cs.lpszName = (LPCWSTR)&WindowName;
     Cs.lpszClass = (LPCWSTR)&ClassName;
-    pWnd = IntCreateWindow(&Cs, &WindowName, pcls, NULL, NULL, NULL, pdesk, WINVER);
+    if (UserTestStationHook(L"LiberNTDesktopMessageFail", pdesk->dwSessionId))
+        pWnd = NULL;
+    else
+        pWnd = IntCreateWindow(&Cs, &WindowName, pcls, NULL, NULL, NULL, pdesk, WINVER);
     if (pWnd == NULL)
     {
         ERR("Failed to create message window for the new desktop\n");
@@ -3412,6 +3629,7 @@ IntCreateDesktop(
     /* Assign the message window to the desktop */
     ASSERT(UserIsEnteredExclusive());
     pdesk->spwndMessage = pWnd;
+    ExMarkWin32Resource(pdesk, DESKTOP_RESOURCE_MESSAGE);
 
     /* Now...
        if !(WinStaObject->Flags & WSF_NOIO) is (not set) for desktop input output mode (see wiki)
@@ -3421,24 +3639,33 @@ IntCreateDesktop(
        The rest is same as message window.
        https://learn.microsoft.com/en-us/windows/win32/controls/tooltip-controls
     */
+    ExSetWin32ObjectLife(pdesk, ExWin32LifeReady);
     Status = STATUS_SUCCESS;
 
 Quit:
-    /* A partly built desktop goes to the destroy queue while USER is still held from its creation */
-    if (!NT_SUCCESS(Status) && pdesk != NULL && !(pdesk->dwDTFlags & DF_DYING) && IntDesktopHasRoots(pdesk))
-    {
-        ASSERT(UserIsEnteredExclusive());
-        IntRetireDesktopLocked(pdesk);
-    }
-    if (pdesk != NULL)
-    {
-        ObDereferenceObject(pdesk);
-    }
+    if (pdesk != NULL && !NT_SUCCESS(Status))
+        IntRollbackDesktopConstruction(pdesk);
     if (!NT_SUCCESS(Status) && hDesk != NULL)
     {
         ObCloseHandle(hDesk, AccessMode);
         hDesk = NULL;
     }
+    if (pdesk != NULL)
+    {
+        ObDereferenceObject(pdesk);
+    }
+#if DBG
+    if (Context.Pin.Registry != NULL)
+    {
+        ULONG PinSession = Context.Pin.Registry->SessionId;
+
+        UserTestStationSignal(L"LiberNTDesktopPinAdmitted", PinSession, TRUE);
+        ExReleaseWin32Pin(&Context.Pin);
+        if (Context.Pin.Registry == NULL)
+            UserTestStationSignal(L"LiberNTDesktopPinReleased", PinSession, TRUE);
+    }
+#endif
+    ExReleaseWin32Pin(&Context.Pin);
     if (!NoHooks)
     {
         ptiCurrent->TIF_flags &= ~TIF_DISABLEHOOKS;
