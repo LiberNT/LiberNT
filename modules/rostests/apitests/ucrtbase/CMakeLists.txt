@@ -44,6 +44,7 @@ list(APPEND SOURCE
     log1p.c
     modf.c
     lround_boundary.c
+    mbrtoc32split.c
     ../crt/round.c
     scalbn.c
     remquo.c
