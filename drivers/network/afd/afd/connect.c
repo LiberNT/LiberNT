@@ -673,6 +673,14 @@ AfdStreamSocketConnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY, Irp,
                                        0 );
 
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) ||
+        !TaIsValidTransportAddress(&ConnectReq->RemoteAddress,
+                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
+                                   FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress)))
+    {
+        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
+    }
+
     AFD_DbgPrint(MID_TRACE,("Connect request:\n"));
 #if 0
     OskitDumpBuffer
@@ -833,6 +841,14 @@ AfdStreamSocketSuperConnect(
     ConnectReq = LockRequest(Irp, IrpSp, FALSE, &LockMode);
     if (!ConnectReq)
         return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
+
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) ||
+        !TaIsValidTransportAddress(&ConnectReq->RemoteAddress,
+                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
+                                   FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress)))
+    {
+        return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
+    }
 
     AFD_DbgPrint(MID_TRACE,("Connect request:\n"));
 #if DBG
