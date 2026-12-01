@@ -15,6 +15,7 @@ list(APPEND SOURCE
     MapWin32ErrorToSTG.c
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
+    PathIsPrefixW.c
     PathFindOnPath.c
     PathParseIconLocationA.c
     PathIsUNC.c

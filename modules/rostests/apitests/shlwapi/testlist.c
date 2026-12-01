@@ -11,6 +11,7 @@ extern void func_IStreamPidl(void);
 extern void func_MapWin32ErrorToSTG(void);
 extern void func_NextPath(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
+extern void func_PathIsPrefixW(void);
 extern void func_PathFindOnPath(void);
 extern void func_PathParseIconLocationA(void);
 extern void func_PathIsUNC(void);
@@ -44,6 +45,7 @@ const struct test winetest_testlist[] =
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
     { "NextPath", func_NextPath },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },
+    { "PathIsPrefixW", func_PathIsPrefixW },
     { "PathFindOnPath", func_PathFindOnPath },
     { "PathParseIconLocationA", func_PathParseIconLocationA },
     { "PathIsUNC", func_PathIsUNC },
