@@ -55,6 +55,8 @@ if(ARCH STREQUAL "i386")
         math/log10.c
         math/pow.c
         math/trig.c
+        math/trunc.c
+        math/truncf.c
     )
     set_source_files_properties(math/libm_sse2/acos.c PROPERTIES COMPILE_DEFINITIONS acos=__libm_sse2_core_acos)
     set_source_files_properties(math/libm_sse2/asin.c PROPERTIES COMPILE_DEFINITIONS asin=__libm_sse2_core_asin)
@@ -119,11 +121,10 @@ if(ARCH STREQUAL "i386")
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
 elseif(ARCH STREQUAL "amd64")
-    list(REMOVE_ITEM LIBCNTPR_MATH_SOURCE math/round.c math/roundf.c)
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/amd64/_set_statfp.c
-        math/amd64/round.c
-        math/amd64/roundf.c
+        math/amd64/trunc.c
+        math/amd64/truncf.c
         # math/libm_sse2/_chgsign.c
         # math/libm_sse2/_chgsignf.c
         # math/libm_sse2/_copysign.c
@@ -225,6 +226,8 @@ else()
         math/libm_sse2/remainder_piby2.c
         math/sqrt.c
         math/trig.c
+        math/trunc.c
+        math/truncf.c
         math/cosf.c
         math/powf.c
         math/sinf.c
@@ -296,8 +299,6 @@ list(APPEND CRT_MATH_SOURCE
     math/ldiv.c
     math/logf.c
     math/powf.c
-    math/trunc.c
-    math/truncf.c
 )
 list(REMOVE_DUPLICATES CRT_MATH_SOURCE)
 
