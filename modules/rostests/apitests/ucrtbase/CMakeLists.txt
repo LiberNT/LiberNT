@@ -81,6 +81,7 @@ list(APPEND SOURCE
     modff_split.c
     ../crt/mbstowcs.c
     log1p.c
+    _mbsnbcnt_l.c
     mkgmtime32.c
     modf.c
     wcstol_status.c
