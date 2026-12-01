@@ -39,6 +39,7 @@ list(APPEND SOURCE
     logb.c
     iswdigit.c
     acosh_boundaries.c
+    _mbstowcs_s_l.c
     btowc.c
     ../crt/atan.c
     wcscmp.c
