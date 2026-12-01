@@ -151,6 +151,7 @@ START_TEST(SettingsSidebarReselect)
         {
             trace("SETTINGS_HOME_READY\n");
             fflush(stdout);
+            FlushFileBuffers(GetStdHandle(STD_OUTPUT_HANDLE));
             const ULONGLONG until = GetTickCount64() + 65000;
             while (GetTickCount64() < until && IsWindow(window))
             {
@@ -176,6 +177,7 @@ START_TEST(SettingsSidebarReselect)
         {
             trace("SETTINGS_CATEGORY_READY\n");
             fflush(stdout);
+            FlushFileBuffers(GetStdHandle(STD_OUTPUT_HANDLE));
             const ULONGLONG until = GetTickCount64() + 65000;
             while (GetTickCount64() < until && IsWindow(window))
             {
@@ -197,6 +199,7 @@ START_TEST(SettingsSidebarReselect)
         {
             trace("SETTINGS_SIDEBAR_READY\n");
             fflush(stdout);
+            FlushFileBuffers(GetStdHandle(STD_OUTPUT_HANDLE));
             bool returned = false;
             const ULONGLONG until = GetTickCount64() + 65000;
             while (GetTickCount64() < until && IsWindow(window))
