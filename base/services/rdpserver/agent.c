@@ -380,7 +380,6 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
     SW_DEVICE_CREATE_INFO info = {0};
     WCHAR instance[64];
     DWORD session = 0;
-    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
     UINT32 error = ERRINFO_SUCCESS;
     HRESULT hr;
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
@@ -412,11 +411,10 @@ static UINT32 ShowRemoteDisplay(AGENT_ATTACH_REQUEST *request, ULONG *consoleSta
         RemoteDisplay = NULL;
         error = ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE;
     }
-    else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 && WaitForRemoteDisplay(0, 0))
+    else if (WaitForSingleObject(RemoteDisplayReady, 15000) == WAIT_OBJECT_0 &&
+             SetRemoteDisplayMode(request->ClientWidth, request->ClientHeight) &&
+             WaitForRemoteDisplay(request->ClientWidth, request->ClientHeight))
     {
-        if (!RemoteDisplayListsMode(width, height) && SetRemoteDisplayMode(width, height) &&
-            !WaitForRemoteDisplay(width, height))
-            Log("The remote display does not list %dx%d", width, height);
         RemoteDisplayShown = ConnectRemoteConsole(request, consoleStatus);
         if (RemoteDisplayShown)
             CopySid(sizeof(RemoteDisplaySid), RemoteDisplaySid, request->Sid);
