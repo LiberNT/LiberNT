@@ -32,6 +32,7 @@ extern void func_SHGetRestriction(void);
 extern void func_SHInvokeCommandsOnContextMenu(void);
 extern void func_PathSkipRootW(void);
 extern void func_SHLoadIndirectString(void);
+extern void func_PathSkipRootA(void);
 extern void func_SHLoadRegUIString(void);
 extern void func_SHPropertyBag(void);
 extern void func_StrDup(void);
@@ -72,6 +73,7 @@ const struct test winetest_testlist[] =
     { "SHInvokeCommandsOnContextMenu", func_SHInvokeCommandsOnContextMenu },
     { "PathSkipRootW", func_PathSkipRootW },
     { "SHLoadIndirectString", func_SHLoadIndirectString },
+    { "PathSkipRootA", func_PathSkipRootA },
     { "SHLoadRegUIString", func_SHLoadRegUIString },
     { "SHPropertyBag", func_SHPropertyBag },
     { "StrDup", func_StrDup },

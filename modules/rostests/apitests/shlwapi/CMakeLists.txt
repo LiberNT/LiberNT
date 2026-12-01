@@ -36,6 +36,7 @@ list(APPEND SOURCE
     SHInvokeCommandsOnContextMenu.cpp
     PathSkipRootW.c
     SHLoadIndirectString.c
+    PathSkipRootA.c
     SHLoadRegUIString.c
     SHPropertyBag.cpp
     StrChrNIW.c
