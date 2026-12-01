@@ -22,6 +22,7 @@ list(APPEND SOURCE
     fmod_special.c
     mbstowcs_s.c
     ../crt/_isnan.c
+    iswspace.c
     ../crt/_wsystem.c
     wcsnlen.c
     ../crt/acos.c

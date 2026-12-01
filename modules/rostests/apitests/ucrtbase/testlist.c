@@ -12,6 +12,7 @@ extern void func_iswxdigit(void);
 extern void func_fmod_special(void);
 extern void func_mbstowcs_s(void);
 extern void func__isnan(void);
+extern void func_iswspace(void);
 extern void func__wsystem(void);
 extern void func_wcsnlen(void);
 extern void func_acos(void);
@@ -108,6 +109,7 @@ const struct test winetest_testlist[] =
     { "fmod_special", func_fmod_special },
     { "mbstowcs_s", func_mbstowcs_s },
     { "_isnan", func__isnan },
+    { "iswspace", func_iswspace },
     { "_wsystem", func__wsystem },
     { "wcsnlen", func_wcsnlen },
     { "acos", func_acos },
