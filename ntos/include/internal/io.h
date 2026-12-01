@@ -1633,7 +1633,7 @@ IopIs32BitFileIo(PFILE_OBJECT FileObject, KPROCESSOR_MODE RequestorMode)
 #ifdef _WIN64
     return RequestorMode != KernelMode &&
            FileObject != NULL &&
-           !(FileObject->Flags & FO_SYNCHRONOUS_IO) &&
+           !(ReadULongNoFence(&FileObject->Flags) & FO_SYNCHRONOUS_IO) &&
            PsGetCurrentProcessWow64Process() != NULL;
 #else
     UNREFERENCED_PARAMETER(FileObject);

@@ -891,7 +891,7 @@ Done:
         NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
         if (*Overwritten)
             NtfsPurgeStreamCache(FileCB, FileObject, NULL, 0);
-        FileObject->Flags |= FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
     }
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
@@ -2251,7 +2251,7 @@ NtfsOpenVolume(
         InterlockedIncrement(&VolCB->OpenHandleCount);
         FileObject->FsContext = FileCB;
         FileObject->Vpb = IrpSp->DeviceObject->Vpb;
-        FileObject->Flags |= FO_NO_INTERMEDIATE_BUFFERING;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_NO_INTERMEDIATE_BUFFERING);
     }
     ExReleaseFastMutex(&VolCB->VolumeStateMutex);
 
@@ -3823,16 +3823,14 @@ LookupName:
             FileCB->StreamCB->SizePending = FALSE;
         NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
         NtfsPurgeStreamCache(FileCB, FileObject, NULL, 0);
-        FileObject->Flags |= FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         Overwritten = TRUE;
     }
 
     // Open file.
     if (ExternalBackingDeleted)
     {
-        FileObject->Flags |=
-            FO_FILE_MODIFIED |
-            FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
     }
     if (OpenTargetDirectory)
     {

@@ -180,7 +180,7 @@ NtfsUpdateReparsePoint(
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
     if (NT_SUCCESS(Status))
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
 
     if (ResourceAcquired)
     {
@@ -249,9 +249,7 @@ NtfsDeleteExternalBacking(
         NtfsRefreshFileSizes(VolCB,
                              FileCB,
                              FileObject);
-        FileObject->Flags |=
-            FO_FILE_MODIFIED |
-            FO_FILE_SIZE_CHANGED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
     }
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
@@ -513,7 +511,7 @@ NtfsSetSparse(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         NtfsRefreshFileSizes(VolCB,
                              FileCB,
                              FileObject);
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
     }
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
@@ -648,7 +646,7 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         if (!IsDirectory)
             NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
     }
 
 Done:
@@ -764,7 +762,7 @@ NtfsSetZeroData(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         NtfsRefreshFileSizes(VolCB,
                              FileCB,
                              FileObject);
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED);
     }
 
 Done:

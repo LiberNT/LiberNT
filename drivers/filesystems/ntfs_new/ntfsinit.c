@@ -894,7 +894,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             FsRtlNotifyVolumeEvent(IrpSp->FileObject,
                                    FSRTL_VOLUME_UNLOCK);
         }
-        IrpSp->FileObject->Flags |= FO_CLEANUP_COMPLETE;
+        InterlockedOr((volatile LONG *)&IrpSp->FileObject->Flags, FO_CLEANUP_COMPLETE);
     }
 
     // Do not free the FCB/stream structures here. Cleanup is called when the
