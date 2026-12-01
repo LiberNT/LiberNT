@@ -20,6 +20,7 @@ list(APPEND SOURCE
     PathParseIconLocationA.c
     PathIsUNC.c
     PathIsUNCServer.c
+    PathIsSameRootW.c
     PathIsUNCServerShare.c
     PathParseIconLocationW.c
     PathUnExpandEnvStrings.c
