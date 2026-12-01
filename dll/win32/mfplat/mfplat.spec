@@ -58,7 +58,7 @@
 @ stdcall MFCreateMFByteStreamWrapper(ptr ptr)
 @ stdcall MFCreateMFVideoFormatFromMFMediaType(ptr ptr ptr)
 @ stdcall MFCreateMediaBufferFromMediaType(ptr int64 long long ptr)
-@ stub MFCreateMediaBufferWrapper
+@ stdcall MFCreateMediaBufferWrapper(ptr long long ptr)
 @ stdcall MFCreateMediaEvent(long ptr long ptr ptr)
 @ stdcall MFCreateMediaType(ptr)
 @ stdcall MFCreateMediaTypeFromRepresentation(int128 ptr ptr)
