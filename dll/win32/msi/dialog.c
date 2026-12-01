@@ -66,6 +66,7 @@ struct control
     float progress_max;
     BOOL  progress_backwards;
     DWORD attributes;
+    BOOL uses_default_font;
     WCHAR name[1];
 };
 
@@ -88,6 +89,7 @@ struct msi_dialog_tag
     SIZE size;
     HWND hwnd;
     LPWSTR default_font;
+    BOOL has_authored_default_font;
     struct list fonts;
     struct list controls;
     HWND hWndFocus;
@@ -446,6 +448,7 @@ static struct control *dialog_create_window( msi_dialog *dialog, MSIRECORD *rec,
     TRACE("Dialog %s control %s hwnd %p\n",
            debugstr_w(dialog->name), debugstr_w(text), control->hwnd );
 
+    control->uses_default_font = !font;
     dialog_set_font( dialog, control->hwnd, font ? font : dialog->default_font );
 
     free( title_font );
@@ -816,6 +819,7 @@ static UINT dialog_text_control( msi_dialog *dialog, MSIRECORD *rec )
 {
     struct control *control;
     struct msi_text_info *info;
+    struct font *default_font;
     LPCWSTR text, ptr, prop, control_name;
     LPWSTR font_name;
 
@@ -837,6 +841,12 @@ static UINT dialog_text_control( msi_dialog *dialog, MSIRECORD *rec )
     text = MSI_RecordGetString( rec, 10 );
     font_name = dialog_get_style( text, &ptr );
     info->font = ( font_name ) ? dialog_find_font( dialog, font_name ) : NULL;
+    if( !font_name && control->uses_default_font && dialog->has_authored_default_font )
+    {
+        default_font = dialog_find_font( dialog, dialog->default_font );
+        if( default_font && default_font->color != MSI_NULL_INTEGER )
+            info->font = default_font;
+    }
     free( font_name );
 
     info->attributes = MSI_RecordGetInteger( rec, 8 );
@@ -3830,6 +3840,7 @@ static LRESULT dialog_oncreate( HWND hwnd, CREATESTRUCTW *cs )
     dialog->attributes = MSI_RecordGetInteger( rec, 6 );
 
     dialog->default_font = msi_dup_property( dialog->package->db, L"DefaultUIFont" );
+    dialog->has_authored_default_font = dialog->default_font != NULL;
     if (!dialog->default_font)
     {
         dialog->default_font = wcsdup( L"MS Shell Dlg" );
