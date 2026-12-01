@@ -9,6 +9,7 @@ extern void func_IShellFolderHelpers(void);
 extern void func_IsOS(void);
 extern void func_IsQSForward(void);
 extern void func_IStreamPidl(void);
+extern void func_StrCmpICW(void);
 extern void func_MapWin32ErrorToSTG(void);
 extern void func_NextPath(void);
 extern void func_PathFileExistsDefExtAndAttributesW(void);
@@ -44,6 +45,7 @@ const struct test winetest_testlist[] =
     { "IsOS", func_IsOS },
     { "IsQSForward", func_IsQSForward },
     { "IStreamPidl", func_IStreamPidl },
+    { "StrCmpICW", func_StrCmpICW },
     { "MapWin32ErrorToSTG", func_MapWin32ErrorToSTG },
     { "NextPath", func_NextPath },
     { "PathFileExistsDefExtAndAttributesW", func_PathFileExistsDefExtAndAttributesW },

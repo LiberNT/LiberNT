@@ -13,6 +13,7 @@ list(APPEND SOURCE
     IsOS.c
     IsQSForward.cpp
     IStreamPidl.cpp
+    StrCmpICW.c
     MapWin32ErrorToSTG.c
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
