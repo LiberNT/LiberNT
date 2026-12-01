@@ -28,6 +28,7 @@ extern void func_wcscmp(void);
 extern void func_expm1(void);
 extern void func_iswprint(void);
 extern void func_ceil(void);
+extern void func_iswupper(void);
 extern void func_nearbyint(void);
 extern void func_copysign_special(void);
 extern void func_wctob(void);
@@ -129,6 +130,7 @@ const struct test winetest_testlist[] =
     { "expm1", func_expm1 },
     { "iswprint", func_iswprint },
     { "ceil", func_ceil },
+    { "iswupper", func_iswupper },
     { "nearbyint", func_nearbyint },
     { "copysign_special", func_copysign_special },
     { "wctob", func_wctob },

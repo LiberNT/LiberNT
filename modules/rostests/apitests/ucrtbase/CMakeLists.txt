@@ -38,6 +38,7 @@ list(APPEND SOURCE
     expm1.c
     iswprint.c
     ../crt/ceil.c
+    iswupper.c
     nearbyint.c
     copysign_special.c
     wctob.c
