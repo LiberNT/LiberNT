@@ -109,6 +109,7 @@ list(APPEND SOURCE
     _wcscoll_l.c
     ../crt/mbstowcs.c
     log1p.c
+    _mbsnbcnt_l.c
     mkgmtime32.c
     modf.c
     strrchr.c
