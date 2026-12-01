@@ -72,6 +72,7 @@ list(APPEND SOURCE
     remainder.c
     wcsrtombs.c
     sinh_range.c
+    mbtowc.c
     splitpath_s.c
     wcstombs_s.c
     ../crt/sqrt.c

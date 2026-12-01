@@ -66,6 +66,7 @@ extern void func_wcrtomb(void);
 extern void func_remainder(void);
 extern void func_wcsrtombs(void);
 extern void func_sinh_range(void);
+extern void func_mbtowc(void);
 extern void func_splitpath_s(void);
 extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
@@ -156,6 +157,7 @@ const struct test winetest_testlist[] =
     { "remainder", func_remainder },
     { "wcsrtombs", func_wcsrtombs },
     { "sinh_range", func_sinh_range },
+    { "mbtowc", func_mbtowc },
     { "splitpath_s", func_splitpath_s },
     { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
