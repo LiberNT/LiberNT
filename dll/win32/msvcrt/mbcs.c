@@ -2462,6 +2462,148 @@ unsigned char* CDECL _mbsnbset(unsigned char *str, unsigned int c, size_t len)
 }
 
 /*********************************************************************
+ *		_mbsnbset_s_l(MSVCRT.@)
+ */
+static errno_t mbsnbset_s_common(unsigned char* str, size_t size, unsigned int c,
+                                 size_t count, _locale_t locale, BOOL use_locale,
+                                 BOOL validate_sbcs)
+{
+    unsigned char *p;
+    unsigned char lead, trail, byte;
+    size_t available;
+    BOOL dbcs = FALSE, mbcs_error = FALSE, mblead = FALSE;
+
+    if (!count && !str && !size)
+        return 0;
+
+    if (!str || !size)
+    {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    lead = (unsigned char)(c >> 8);
+    trail = (unsigned char)c;
+    byte = trail;
+
+    if (use_locale)
+    {
+        if (lead)
+        {
+            if (!locale->mbcinfo->ismbcodepage ||
+                !_ismbblead_l(lead, locale) || !trail)
+            {
+                str[0] = '\0';
+                *_errno() = EILSEQ;
+                return EILSEQ;
+            }
+            dbcs = TRUE;
+        }
+        else if (locale->mbcinfo->ismbcodepage && _ismbblead_l(trail, locale))
+        {
+            str[0] = '\0';
+            *_errno() = EILSEQ;
+            return EILSEQ;
+        }
+    }
+    else if (validate_sbcs && lead)
+    {
+        str[0] = '\0';
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+
+    p = str;
+    available = size;
+
+    if (dbcs)
+    {
+        if (count & 1)
+        {
+            count--;
+            mbcs_error = TRUE;
+        }
+        count /= 2;
+
+        while (*p && count && --available > 0)
+        {
+            if (!p[1])
+            {
+                *p = '\0';
+                available++;
+                mbcs_error = TRUE;
+                break;
+            }
+
+            *p++ = lead;
+            if (--available == 0)
+                break;
+            *p++ = trail;
+            count--;
+        }
+    }
+    else
+    {
+        while (*p && count && --available > 0)
+        {
+            if (use_locale && locale->mbcinfo->ismbcodepage)
+                mblead = mblead ? FALSE : (_ismbblead_l(*p, locale) != 0);
+            *p++ = byte;
+            count--;
+        }
+
+        if (!count && mblead && *p && --available > 0)
+        {
+            mbcs_error = TRUE;
+            if (!p[1])
+            {
+                *p = '\0';
+                available++;
+            }
+            else
+            {
+                *p++ = ' ';
+            }
+        }
+    }
+
+    while (*p && available)
+    {
+        if (--available == 0)
+            break;
+        p++;
+    }
+
+    if (*p || !available)
+    {
+        str[0] = '\0';
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+
+    if (mbcs_error)
+    {
+        *_errno() = EILSEQ;
+        return EILSEQ;
+    }
+    return 0;
+}
+
+errno_t CDECL _mbsnbset_s_l(unsigned char* str, size_t size, unsigned int c,
+                            size_t count, _locale_t locale)
+{
+    return mbsnbset_s_common(str, size, c, count, locale, locale != NULL, FALSE);
+}
+
+/*********************************************************************
+ *		_mbsnbset_s(MSVCRT.@)
+ */
+errno_t CDECL _mbsnbset_s(unsigned char* str, size_t size, unsigned int c, size_t count)
+{
+    return mbsnbset_s_common(str, size, c, count, NULL, FALSE, TRUE);
+}
+
+/*********************************************************************
  *		_mbsnset(MSVCRT.@)
  */
 unsigned char* CDECL _mbsnset_l(unsigned char* str, unsigned int c, size_t len, _locale_t locale)

@@ -1314,8 +1314,8 @@
 @ cdecl _mbsnbicoll_l(str str long ptr)
 @ cdecl _mbsnbset(ptr long long)
 @ cdecl _mbsnbset_l(str long long ptr)
-@ stub _mbsnbset_s
-@ stub _mbsnbset_s_l
+@ cdecl _mbsnbset_s(ptr long long long)
+@ cdecl _mbsnbset_s_l(ptr long long long ptr)
 @ cdecl _mbsncat(str str long)
 @ cdecl _mbsncat_l(str str long ptr)
 @ stub _mbsncat_s
