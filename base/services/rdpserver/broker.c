@@ -54,6 +54,7 @@ static BROKER_LOG Log;
 static BROKER_START_AGENT StartAgent;
 static BROKER_ALLOWED Allowed;
 static BROKER_ACCEPTED Accepted;
+static BOOL AllowConcurrentUsers;
 static HANDLE BrokerThread, SessionManagerThread, SessionControlThread, BrokerStopEvent;
 static CRITICAL_SECTION TableLock, StartLock;
 static AGENT *Console;
@@ -611,6 +612,7 @@ static AGENT *ContendingAgent(DWORD session, const BYTE *sid)
     AGENT *agent = NULL;
     LONG connections;
     DWORD i;
+    if (AllowConcurrentUsers) return NULL;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
     {
@@ -1065,12 +1067,14 @@ static DWORD WINAPI BrokerMain(void *unused)
     return 0;
 }
 
-BOOL BrokerStart(BROKER_LOG log, BROKER_START_AGENT start, BROKER_ALLOWED allowed, BROKER_ACCEPTED accepted)
+BOOL BrokerStart(BROKER_LOG log, BROKER_START_AGENT start, BROKER_ALLOWED allowed, BROKER_ACCEPTED accepted,
+                 BOOL allowConcurrentUsers)
 {
     Log = log;
     StartAgent = start;
     Allowed = allowed;
     Accepted = accepted;
+    AllowConcurrentUsers = allowConcurrentUsers;
     InitializeCriticalSection(&TableLock);
     InitializeCriticalSection(&StartLock);
     BrokerStopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
