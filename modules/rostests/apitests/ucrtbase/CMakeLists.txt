@@ -34,6 +34,7 @@ list(APPEND SOURCE
     wcscpy_s.c
     ../crt/wcstombs.c
     ../crt/acos.c
+    bsearch_s.c
     wctype.c
     ../crt/asin.c
     wctrans.c

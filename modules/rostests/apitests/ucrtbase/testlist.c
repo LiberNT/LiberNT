@@ -21,6 +21,7 @@ extern void func_wcsspn(void);
 extern void func_wcscpy_s(void);
 extern void func_wcstombs(void);
 extern void func_acos(void);
+extern void func_bsearch_s(void);
 extern void func_wctype(void);
 extern void func_asin(void);
 extern void func_wctrans(void);
@@ -179,6 +180,7 @@ const struct test winetest_testlist[] =
     { "wcscpy_s", func_wcscpy_s },
     { "wcstombs", func_wcstombs },
     { "acos", func_acos },
+    { "bsearch_s", func_bsearch_s },
     { "wctype", func_wctype },
     { "asin", func_asin },
     { "wctrans", func_wctrans },
