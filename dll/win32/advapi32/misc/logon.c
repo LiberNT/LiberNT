@@ -1562,6 +1562,10 @@ LogonUserExExW(
         {
             ERR("Virtual account %wZ\\%wZ has no registered sid mapping (Status 0x%08lx)\n",
                 &DomainName, &UserName, VirtStatus);
+            if (VirtStatus == STATUS_PRIVILEGE_NOT_HELD)
+                VirtStatus = STATUS_ACCESS_DENIED;
+            else if (VirtStatus == STATUS_OBJECT_NAME_NOT_FOUND)
+                VirtStatus = STATUS_NONE_MAPPED;
             SetLastError(RtlNtStatusToDosError(VirtStatus));
             return FALSE;
         }
