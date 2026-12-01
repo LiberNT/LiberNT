@@ -188,6 +188,17 @@ typedef struct tagGROUP_INFO
 } GROUP_INFO;
 #endif
 
+#if __WINE_COMCTL32_VERSION == 6
+#define MAX_TILE_COLUMNS 20
+
+typedef struct tagTILE_COLUMNS
+{
+    UINT count;
+    UINT columns[MAX_TILE_COLUMNS];
+    INT formats[MAX_TILE_COLUMNS];
+} TILE_COLUMNS;
+#endif
+
 typedef struct tagITEM_INFO
 {
   ITEMHDR hdr;
@@ -195,6 +206,9 @@ typedef struct tagITEM_INFO
   LPARAM lParam;
   INT iIndent;
   ITEM_ID *id;
+#if __WINE_COMCTL32_VERSION == 6
+  TILE_COLUMNS *tileColumns;
+#endif
 #ifdef __REACTOS__
   GROUP_INFO *group;
 #endif
@@ -4807,6 +4821,9 @@ static BOOL set_main_item(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem, BOOL 
     /* stateMask is ignored for LVM_INSERTITEM */
     UINT stateMask = isNew ? ~0 : lpLVItem->stateMask;
     BOOL send_change_notification;
+#if __WINE_COMCTL32_VERSION == 6
+    TILE_COLUMNS tileColumns = {0};
+#endif
 
     TRACE("()\n");
 
@@ -4827,6 +4844,29 @@ static BOOL set_main_item(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem, BOOL 
         lpItem = DPA_GetPtr(hdpaSubItems, 0);
 	assert (lpItem);
     }
+
+#if __WINE_COMCTL32_VERSION == 6
+    if (lpItem && (lpLVItem->mask & LVIF_COLUMNS))
+    {
+        tileColumns.count = lpLVItem->cColumns;
+        if (tileColumns.count && tileColumns.count != I_COLUMNSCALLBACK)
+        {
+            if (tileColumns.count > MAX_TILE_COLUMNS || !lpLVItem->puColumns)
+                return FALSE;
+
+            memcpy(tileColumns.columns, lpLVItem->puColumns, tileColumns.count * sizeof(UINT));
+            if ((lpLVItem->mask & LVIF_COLFMT) && lpLVItem->piColFmt)
+            {
+                UINT i;
+                for (i = 0; i < tileColumns.count; ++i)
+                    tileColumns.formats[i] = lpLVItem->piColFmt[i] & (LVCFMT_LINE_BREAK | LVCFMT_FILL);
+            }
+        }
+        if (lpItem->tileColumns ? memcmp(lpItem->tileColumns, &tileColumns, sizeof(tileColumns)) != 0
+                                : tileColumns.count != 0)
+            uChanged |= LVIF_COLUMNS;
+    }
+#endif
 
     /* we need to get the lParam and state of the item */
     item.iItem = lpLVItem->iItem;
@@ -4876,6 +4916,10 @@ static BOOL set_main_item(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem, BOOL 
 #endif
     }
     nmlv.uChanged = isNew ? LVIF_STATE : (uChanged ? uChanged : lpLVItem->mask);
+#if __WINE_COMCTL32_VERSION == 6
+    if (!isNew && (uChanged & LVIF_COLUMNS))
+        nmlv.uChanged |= lpLVItem->mask & LVIF_COLFMT;
+#endif
     nmlv.lParam = item.lParam;
 
     /* Send change notification if the item is not being inserted, or inserted (selected|focused),
@@ -4896,6 +4940,31 @@ static BOOL set_main_item(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem, BOOL 
       if (!IsWindow(hwndSelf))
 	return FALSE;
     }
+
+#if __WINE_COMCTL32_VERSION == 6
+    if (uChanged & LVIF_COLUMNS)
+    {
+        HDPA subItems = DPA_GetPtr(infoPtr->hdpaItems, lpLVItem->iItem);
+        if (!subItems || DPA_GetPtr(subItems, 0) != lpItem)
+            return FALSE;
+
+        if (!tileColumns.count)
+        {
+            Free(lpItem->tileColumns);
+            lpItem->tileColumns = NULL;
+        }
+        else
+        {
+            if (!lpItem->tileColumns)
+            {
+                lpItem->tileColumns = Alloc(sizeof(*lpItem->tileColumns));
+                if (!lpItem->tileColumns)
+                    return FALSE;
+            }
+            *lpItem->tileColumns = tileColumns;
+        }
+    }
+#endif
 
     /* When item is inserted we need to shift existing focus index if new item has lower index. */
     if (isNew && (stateMask & ~infoPtr->uCallbackMask & LVIS_FOCUSED) &&
@@ -5002,6 +5071,10 @@ static BOOL set_main_item(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem, BOOL 
     if (send_change_notification)
     {
         if (lpLVItem->mask & LVIF_PARAM) nmlv.lParam = lpLVItem->lParam;
+#if __WINE_COMCTL32_VERSION == 6
+        if (uChanged & LVIF_COLUMNS)
+            nmlv.uChanged &= ~LVIF_COLFMT;
+#endif
         notify_listview(infoPtr, LVN_ITEMCHANGED, &nmlv);
     }
 
@@ -6304,6 +6377,9 @@ static BOOL LISTVIEW_DeleteAllItems(LISTVIEW_INFO *infoPtr, BOOL destroy)
 	    lpID = DPA_GetPtr(infoPtr->hdpaItemIds, j);
 	    DPA_DeletePtr(infoPtr->hdpaItemIds, j);
 	    Free(lpID);
+#if __WINE_COMCTL32_VERSION == 6
+            Free(lpItem->tileColumns);
+#endif
 	    /* both item and subitem start with ITEMHDR header */
 	    for (j = 0; j < DPA_GetPtrCount(hdpaSubItems); j++)
 	    {
@@ -6609,6 +6685,9 @@ static BOOL LISTVIEW_DeleteItem(LISTVIEW_INFO *infoPtr, INT nItem)
 	lpID = DPA_GetPtr(infoPtr->hdpaItemIds, i);
 	DPA_DeletePtr(infoPtr->hdpaItemIds, i);
 	Free(lpID);
+#if __WINE_COMCTL32_VERSION == 6
+        Free(lpItem->tileColumns);
+#endif
 	for (i = 0; i < DPA_GetPtrCount(hdpaSubItems); i++)
     	{
             hdrItem = DPA_GetPtr(hdpaSubItems, i);
@@ -7434,6 +7513,12 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
     ITEM_INFO *lpItem;
     ITEMHDR* pItemHdr;
     HDPA hdpaSubItems;
+#if __WINE_COMCTL32_VERSION == 6
+    TILE_COLUMNS tileData;
+    HWND hwndSelf = infoPtr->hwndSelf;
+    UINT tileCapacity = 0;
+    UINT tileRequest = 0;
+#endif
 
     TRACE("(item=%s, isW=%d)\n", debuglvitem_t(lpLVItem, isW), isW);
 
@@ -7601,6 +7686,27 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
 	    *dispInfo.item.pszText = '\0';
     }
 
+#if __WINE_COMCTL32_VERSION == 6
+    if (!lpLVItem->iSubItem && !(lpLVItem->mask & LVIF_NORECOMPUTE) &&
+        lpItem->tileColumns && lpItem->tileColumns->count == I_COLUMNSCALLBACK)
+    {
+        tileRequest = lpLVItem->mask & (LVIF_COLUMNS | LVIF_COLFMT);
+        dispInfo.item.mask |= tileRequest;
+        if (tileRequest & LVIF_COLUMNS)
+        {
+            tileCapacity = min(lpLVItem->cColumns, MAX_TILE_COLUMNS);
+            ZeroMemory(&tileData, sizeof(tileData));
+            if (lpLVItem->puColumns)
+                memcpy(tileData.columns, lpLVItem->puColumns, tileCapacity * sizeof(UINT));
+            if ((tileRequest & LVIF_COLFMT) && lpLVItem->piColFmt)
+                memcpy(tileData.formats, lpLVItem->piColFmt, tileCapacity * sizeof(INT));
+            dispInfo.item.cColumns = tileCapacity;
+            dispInfo.item.puColumns = tileData.columns;
+            dispInfo.item.piColFmt = tileData.formats;
+        }
+    }
+#endif
+
     /* If we don't have all the requested info, query the application */
     if (dispInfo.item.mask)
     {
@@ -7608,6 +7714,15 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
 	dispInfo.item.iSubItem = lpLVItem->iSubItem;
 	dispInfo.item.lParam = lpItem->lParam;
 	notify_dispinfoT(infoPtr, LVN_GETDISPINFOW, &dispInfo, isW);
+#if __WINE_COMCTL32_VERSION == 6
+        if (tileRequest && ((LISTVIEW_INFO *)GetWindowLongPtrW(hwndSelf, 0) != infoPtr ||
+            DPA_GetPtr(infoPtr->hdpaItems, lpLVItem->iItem) != hdpaSubItems ||
+            DPA_GetPtr(hdpaSubItems, 0) != lpItem))
+            return FALSE;
+
+        if ((tileRequest & LVIF_COLUMNS) && dispInfo.item.cColumns > tileCapacity)
+            return FALSE;
+#endif
 	TRACE("   getdispinfo(2):item=%s\n", debuglvitem_t(&dispInfo.item, isW));
     }
 
@@ -7662,6 +7777,29 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
     }
 #else
     if (lpLVItem->iSubItem) return TRUE;
+#endif
+
+#if __WINE_COMCTL32_VERSION == 6
+    if (lpLVItem->mask & LVIF_COLUMNS)
+    {
+        const TILE_COLUMNS *columns = lpItem->tileColumns;
+        UINT count = columns ? columns->count : 0;
+
+        if (tileRequest & LVIF_COLUMNS)
+        {
+            columns = &tileData;
+            count = dispInfo.item.cColumns;
+        }
+
+        if (count && lpLVItem->cColumns >= count && count != I_COLUMNSCALLBACK)
+        {
+            if (lpLVItem->puColumns)
+                memcpy(lpLVItem->puColumns, columns->columns, count * sizeof(UINT));
+            if ((lpLVItem->mask & LVIF_COLFMT) && lpLVItem->piColFmt)
+                memcpy(lpLVItem->piColFmt, columns->formats, count * sizeof(INT));
+        }
+        lpLVItem->cColumns = count == I_COLUMNSCALLBACK ? count : min(lpLVItem->cColumns, count);
+    }
 #endif
 
     /* ... the state field (this one is different due to uCallbackmask) */
@@ -8824,6 +8962,9 @@ undo:
 fail:
     DPA_DeletePtr(hdpaSubItems, 0);
     DPA_Destroy (hdpaSubItems);
+#if __WINE_COMCTL32_VERSION == 6
+    Free(lpItem->tileColumns);
+#endif
     Free (lpItem);
     return -1;
 }
@@ -10353,6 +10494,50 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
 
   return 1;
 }
+
+#if __WINE_COMCTL32_VERSION == 6
+static BOOL LISTVIEW_GetTileInfo(const LISTVIEW_INFO *infoPtr, LVTILEINFO *tile)
+{
+    LVITEMW item = {0};
+
+    if (!tile || (tile->cbSize != sizeof(*tile) && tile->cbSize != LVTILEINFO_V5_SIZE) ||
+        (infoPtr->dwStyle & LVS_OWNERDATA))
+        return TRUE;
+
+    item.mask = LVIF_COLUMNS;
+    item.iItem = tile->iItem;
+    item.cColumns = tile->cColumns;
+    item.puColumns = tile->puColumns;
+    if (tile->cbSize == sizeof(*tile))
+    {
+        item.mask |= LVIF_COLFMT;
+        item.piColFmt = tile->piColFmt;
+    }
+    if (LISTVIEW_GetItemT(infoPtr, &item, TRUE))
+        tile->cColumns = item.cColumns;
+    return TRUE;
+}
+
+static BOOL LISTVIEW_SetTileInfo(LISTVIEW_INFO *infoPtr, const LVTILEINFO *tile)
+{
+    LVITEMW item = {0};
+
+    if (!tile || (tile->cbSize != sizeof(*tile) && tile->cbSize != LVTILEINFO_V5_SIZE) ||
+        (infoPtr->dwStyle & LVS_OWNERDATA))
+        return FALSE;
+
+    item.mask = LVIF_COLUMNS;
+    item.iItem = tile->iItem;
+    item.cColumns = tile->cColumns;
+    item.puColumns = tile->puColumns;
+    if (tile->cbSize == sizeof(*tile))
+    {
+        item.mask |= LVIF_COLFMT;
+        item.piColFmt = tile->piColFmt;
+    }
+    return LISTVIEW_SetItemT(infoPtr, &item, TRUE);
+}
+#endif
 
 /* LISTVIEW_SetWorkAreas */
 
@@ -13404,7 +13589,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case LVM_GETTEXTCOLOR:
     return infoPtr->clrText;
 
-  /* case LVM_GETTILEINFO: */
+#if __WINE_COMCTL32_VERSION == 6
+  case LVM_GETTILEINFO:
+    return LISTVIEW_GetTileInfo(infoPtr, (LVTILEINFO *)lParam);
+#endif
 
   /* case LVM_GETTILEVIEWINFO: */
 
@@ -13636,7 +13824,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case LVM_SETTEXTCOLOR:
     return LISTVIEW_SetTextColor(infoPtr, (COLORREF)lParam);
 
-  /* case LVM_SETTILEINFO: */
+#if __WINE_COMCTL32_VERSION == 6
+  case LVM_SETTILEINFO:
+    return LISTVIEW_SetTileInfo(infoPtr, (const LVTILEINFO *)lParam);
+#endif
 
   /* case LVM_SETTILEVIEWINFO: */
 
