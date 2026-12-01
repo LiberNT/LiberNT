@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "smbc.h"
+#include "servers.h"
 
 #define SMBC_SERVICE_NAME "smbc"
 #define SMBC_DISPLAY_NAME "LiberNT SMB Client Engine"
@@ -422,6 +423,7 @@ ServiceMain(DWORD Argc, LPTSTR *Argv)
     SmbcEngineLoadConfig();
     if (!SmbcEngineStart())
         goto out;
+    SmbcDiscoveryStart();
 
     SmbcLog("smbc: starting the redirector, protocol version %lu\n", Version);
     if (!SmbcIoControl(IOCTL_SMB2_START, &Version, sizeof(Version), NULL, 0, &Returned))
@@ -441,6 +443,7 @@ out:
     SmbcStopRedirector();
     while (InterlockedCompareExchange(&g_Workers, 0, 0) != 0)
         Sleep(100); /* the workers finish their upcall on the drained channel */
+    SmbcDiscoveryStop();
     SmbcEngineStop();
     if (g_Device != INVALID_HANDLE_VALUE)
     {
@@ -507,9 +510,12 @@ int main(int argc, char **argv)
         { SMBC_SERVICE_NAME, (LPSERVICE_MAIN_FUNCTION)ServiceMain },
         { NULL, NULL }
     };
+    int Result;
 
     if (argc > 1 && strcmp(argv[1], "--status") == 0)
         return SmbcStatus();
+    if (argc > 1 && SmbcServersConsole(argc, argv, &Result))
+        return Result;
 
     if (!StartServiceCtrlDispatcher(DispatchTable))
     {
