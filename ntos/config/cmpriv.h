@@ -95,7 +95,6 @@ VOID NTAPI InitializeKCBKeyBodyList(_Inout_ PCM_KEY_CONTROL_BLOCK Kcb);
 
 /* cmdelayclose.c */
 extern LIST_ENTRY CmpDelayedCloseListHead;
-extern ULONG CmpDelayedCloseElements;
 extern ULONG CmpDelayCloseIntervalInSeconds;
 extern KTIMER CmpDelayCloseTimer;
 extern KDPC CmpDelayCloseDpc;
