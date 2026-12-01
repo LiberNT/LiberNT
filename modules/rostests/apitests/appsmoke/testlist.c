@@ -30,8 +30,11 @@ extern void func_thread_start(void);
 extern void func_window_dc(void);
 extern void func_yield_fairness(void);
 
+extern void func_SettingsSidebarReselect(void);
+
 const struct test winetest_testlist[] =
 {
+    { "SettingsSidebarReselect", func_SettingsSidebarReselect },
     { "alert_wait", func_alert_wait },
     { "child_start", func_child_start },
     { "d3d12_device", func_d3d12_device },
