@@ -21,6 +21,7 @@ extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
 extern void func_StrToName(void);
 extern void func_SystemStoreCa(void);
+extern void func_SystemStoreService(void);
 
 const struct test winetest_testlist[] =
 {
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
     { "RootProgram", func_RootProgram },
     { "StrToName", func_StrToName },
     { "SystemStoreCa", func_SystemStoreCa },
+    { "SystemStoreService", func_SystemStoreService },
 
     { 0, 0 }
 };

@@ -19,6 +19,7 @@ list(APPEND SOURCE
     RootProgram.c
     StrToName.c
     SystemStoreCa.c
+    SystemStoreService.c
     testlist.c)
 
 add_executable(crypt32_apitest ${SOURCE})
