@@ -870,6 +870,58 @@ START_TEST(GregorianUtcConversion)
     ok(!FileTimeToSystemTime(&SignBit, &Output), "FILETIME 0x8000000000000000 was accepted\n");
 }
 
+START_TEST(FatDateTimeConversion)
+{
+    static const struct
+    {
+        SYSTEMTIME Time;
+        WORD Date;
+        WORD PackedTime;
+    } Cases[] =
+    {
+        {{1980,  1, 0,  1,  0,  0,  0, 0}, 0x0021, 0x0000},
+        {{2000,  2, 0, 29, 12, 34, 56, 0}, 0x285d, 0x645c},
+        {{2100,  3, 0,  1, 14,  0,  2, 0}, 0xf061, 0x7001},
+        {{2107, 12, 0, 31, 23, 59, 58, 0}, 0xff9f, 0xbf7d},
+    };
+    static const SYSTEMTIME OutOfRange[] =
+    {
+        {1979, 12, 0, 31, 23, 59, 58, 0},
+        {2108,  1, 0,  1,  0,  0,  0, 0},
+    };
+
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        FILETIME Expected, Converted;
+        WORD Date = 0, Time = 0;
+        BOOL Valid = SystemTimeToFileTime(&Cases[i].Time, &Expected);
+        ok(Valid, "Case %u: could not prepare a FILETIME\n", i);
+        if (!Valid)
+            continue;
+
+        Valid = DosDateTimeToFileTime(Cases[i].Date, Cases[i].PackedTime, &Converted);
+        ok(Valid, "Case %u: could not unpack the FAT timestamp\n", i);
+        if (Valid)
+            ok(CompareFileTime(&Expected, &Converted) == 0, "Case %u: unpacked the wrong time\n", i);
+
+        Valid = FileTimeToDosDateTime(&Expected, &Date, &Time);
+        ok(Valid, "Case %u: could not pack the FILETIME\n", i);
+        if (Valid)
+            ok(Date == Cases[i].Date && Time == Cases[i].PackedTime,
+               "Case %u: packed timestamp %#x:%#x does not match %#x:%#x\n", i, Date, Time, Cases[i].Date, Cases[i].PackedTime);
+    }
+
+    for (UINT i = 0; i < _countof(OutOfRange); ++i)
+    {
+        FILETIME File;
+        WORD Date, Time;
+        BOOL Valid = SystemTimeToFileTime(&OutOfRange[i], &File);
+        ok(Valid, "Boundary %u: could not prepare a FILETIME\n", i);
+        if (Valid)
+            ok(!FileTimeToDosDateTime(&File, &Date, &Time), "Boundary %u: accepted an out-of-range FAT timestamp\n", i);
+    }
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");

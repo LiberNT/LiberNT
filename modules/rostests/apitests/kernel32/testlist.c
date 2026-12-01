@@ -26,6 +26,7 @@ extern void func_BaseSetLastNTError(void);
 extern void func_BaseThreadInitThunk(void);
 extern void func_BackupReadWrite(void);
 extern void func_CalendarDateTime(void);
+extern void func_FatDateTimeConversion(void);
 extern void func_GregorianUtcConversion(void);
 extern void func_CallbackCallingConventions(void);
 extern void func_CallbackMayRunLong(void);
@@ -298,6 +299,7 @@ const struct test winetest_testlist[] =
     { "BaseThreadInitThunk",         func_BaseThreadInitThunk },
     { "BackupReadWrite",             func_BackupReadWrite },
     { "CalendarDateTime",            func_CalendarDateTime },
+    { "FatDateTimeConversion",       func_FatDateTimeConversion },
     { "GregorianUtcConversion",     func_GregorianUtcConversion },
     { "CallbackCallingConventions", func_CallbackCallingConventions },
     { "CallbackMayRunLong",          func_CallbackMayRunLong },
