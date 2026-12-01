@@ -210,3 +210,197 @@ START_TEST(SHParseDisplayName)
 
     CoUninitialize();
 }
+
+static void ObserveFolderOpenMenu(PCWSTR path, UINT kind)
+{
+    CComHeapPtr<ITEMIDLIST> absolute;
+    HRESULT hr = SHParseDisplayName(path, NULL, &absolute, 0, NULL);
+    ok(SUCCEEDED(hr) && absolute, "Could not parse menu item %u: %#lx\n", kind, hr);
+    if (FAILED(hr) || !absolute)
+        return;
+
+    CComPtr<IShellFolder> parent;
+    PCUITEMID_CHILD child;
+    hr = SHBindToParent(absolute, IID_IShellFolder, reinterpret_cast<void **>(&parent), &child);
+    ok(SUCCEEDED(hr) && parent, "Could not bind parent %u: %#lx\n", kind, hr);
+    if (FAILED(hr) || !parent)
+        return;
+
+    CComPtr<IContextMenu> menu;
+    hr = parent->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL, reinterpret_cast<void **>(&menu));
+    ok(SUCCEEDED(hr) && menu, "Could not obtain menu %u: %#lx\n", kind, hr);
+    if (FAILED(hr) || !menu)
+        return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "Could not create a popup menu\n");
+    if (!popup)
+        return;
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "Could not query menu %u: %#lx\n", kind, hr);
+    if (SUCCEEDED(hr))
+    {
+        UINT open = 0, explore = 0, newWindow = 0, mnemonic = 0;
+        const INT count = GetMenuItemCount(popup);
+        for (INT index = 0; index < count; ++index)
+        {
+            WCHAR caption[128];
+            INT length = GetMenuStringW(popup, index, caption, _countof(caption), MF_BYPOSITION);
+            if (!length)
+                continue;
+            WCHAR *marker = wcschr(caption, L'&');
+            WCHAR key = marker ? marker[1] : 0;
+            if (marker)
+                memmove(marker, marker + 1, (caption + length - marker) * sizeof(*marker));
+
+            if (!_wcsicmp(caption, L"Open"))
+                ++open;
+            else if (!_wcsicmp(caption, L"Explore"))
+                ++explore;
+            else if (!_wcsicmp(caption, L"Open in new window"))
+            {
+                ++newWindow;
+                mnemonic = key;
+            }
+        }
+        ok(open == 1, "Expected one Open entry for item %u, got %u\n", kind, open);
+        ok(explore == 0, "Unexpected Explore entry for item %u\n", kind);
+        ok(newWindow == 0, "Unexpected Open in new window entry without a site for item %u: %u (key %#x)\n",
+           kind, newWindow, mnemonic);
+    }
+    DestroyMenu(popup);
+}
+
+struct FolderWindowQuery
+{
+    PCWSTR name;
+    BOOL closeWindows;
+    UINT count;
+};
+
+static BOOL CALLBACK FindFolderWindow(HWND hwnd, LPARAM parameter)
+{
+    auto &query = *reinterpret_cast<FolderWindowQuery *>(parameter);
+    WCHAR className[32], title[MAX_PATH];
+    if (!IsWindowVisible(hwnd) || !GetClassNameW(hwnd, className, _countof(className)) ||
+        wcscmp(className, L"CabinetWClass") || !GetWindowTextW(hwnd, title, _countof(title)))
+        return TRUE;
+
+    const size_t length = wcslen(query.name);
+    if (!_wcsnicmp(title, query.name, length) &&
+        (!title[length] || !_wcsicmp(title + length, L" - File Explorer")))
+    {
+        ++query.count;
+        if (query.closeWindows)
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
+    }
+    return TRUE;
+}
+
+static UINT CountFolderWindows(PCWSTR name, BOOL closeWindows)
+{
+    FolderWindowQuery query = {name, closeWindows, 0};
+    EnumWindows(FindFolderWindow, reinterpret_cast<LPARAM>(&query));
+    return query.count;
+}
+
+static UINT WaitForFolderWindows(PCWSTR name, UINT expected)
+{
+    for (UINT attempt = 0; attempt < 120; ++attempt)
+    {
+        UINT count = CountFolderWindows(name, FALSE);
+        if (count == expected)
+            return count;
+        Sleep(100);
+    }
+    return CountFolderWindows(name, FALSE);
+}
+
+static void ExerciseOpenInNewWindow(PCWSTR path)
+{
+    WCHAR canonical[MAX_PATH];
+    DWORD length = GetLongPathNameW(path, canonical, _countof(canonical));
+    ok(length && length < _countof(canonical), "Could not obtain the full test folder path\n");
+    if (!length || length >= _countof(canonical))
+        return;
+
+    PCWSTR name = PathFindFileNameW(canonical);
+    ok(name && *name, "Could not identify the test folder name\n");
+    if (!name || !*name)
+        return;
+
+    UINT count = CountFolderWindows(name, FALSE);
+    ok(count == 0, "Expected a fresh folder with no open windows\n");
+    if (count != 0)
+        return;
+
+    SHELLEXECUTEINFOW launch = {sizeof(launch)};
+    launch.fMask = SEE_MASK_FLAG_NO_UI;
+    launch.lpVerb = L"opennewwindow";
+    launch.lpFile = canonical;
+    launch.nShow = SW_SHOWNORMAL;
+    for (UINT expected = 1; expected <= 2; ++expected)
+    {
+        BOOL opened = ShellExecuteExW(&launch);
+        ok(opened, "Open in new window request %u failed with %lu\n", expected, GetLastError());
+        if (!opened)
+            break;
+
+        count = WaitForFolderWindows(name, expected);
+        ok(count == expected, "Expected %u distinct folder windows, found %u\n", expected, count);
+        if (count != expected)
+            break;
+    }
+
+    CountFolderWindows(name, TRUE);
+    count = WaitForFolderWindows(name, 0);
+    ok(count == 0, "Could not close the test folder windows\n");
+}
+
+START_TEST(FolderOpenNewWindow)
+{
+    if (GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    {
+        skip("Folder menu text requires US English\n");
+        return;
+    }
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "Could not initialize COM: %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    WCHAR directory[MAX_PATH], windows[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(directory), directory);
+    ok(length && length < _countof(directory), "Could not get the temporary directory\n");
+    if (length && length < _countof(directory))
+    {
+        WCHAR unique[MAX_PATH];
+        UINT created = GetTempFileNameW(directory, L"ctx", 0, unique);
+        ok(created != 0, "Could not create the temporary file\n");
+        if (created)
+        {
+            BOOL deleted = DeleteFileW(unique);
+            ok(deleted, "Could not remove the temporary file\n");
+            if (deleted)
+            {
+                BOOL made = CreateDirectoryW(unique, NULL);
+                ok(made, "Could not create the temporary folder\n");
+                if (made)
+                {
+                    ObserveFolderOpenMenu(unique, 0);
+                    ExerciseOpenInNewWindow(unique);
+                    ok(RemoveDirectoryW(unique), "Could not remove the temporary folder\n");
+                }
+            }
+        }
+    }
+
+    length = GetWindowsDirectoryW(windows, _countof(windows));
+    ok(length >= 3 && length < _countof(windows) && windows[1] == L':', "Could not identify the system drive\n");
+    if (length >= 3 && length < _countof(windows) && windows[1] == L':')
+    {
+        windows[3] = 0;
+        ObserveFolderOpenMenu(windows, 1);
+    }
+    CoUninitialize();
+}
