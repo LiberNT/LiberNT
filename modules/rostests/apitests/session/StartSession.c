@@ -920,6 +920,79 @@ cleanup:
     SwDeviceClose(adapter);
 }
 
+static ULONG_PTR Win32kImageBase(void)
+{
+    PRTL_PROCESS_MODULES modules;
+    ULONG size = 1 << 20, length = 0, i;
+    ULONG_PTR base = 0;
+
+    modules = HeapAlloc(GetProcessHeap(), 0, size);
+    if (modules && NT_SUCCESS(NtQuerySystemInformation(SystemModuleInformation, modules, size, &length)))
+    {
+        for (i = 0; i < modules->NumberOfModules; i++)
+        {
+            PRTL_PROCESS_MODULE_INFORMATION module = &modules->Modules[i];
+
+            if (!lstrcmpiA((PCSTR)module->FullPathName + module->OffsetToFileName, "win32k.sys"))
+            {
+                base = (ULONG_PTR)module->ImageBase;
+                break;
+            }
+        }
+    }
+    if (modules) HeapFree(GetProcessHeap(), 0, modules);
+    return base;
+}
+
+static void RunFailedEntryKeepsImage(HANDLE port, ULONG ownSession)
+{
+    STARTED_SESSION healthy = { MAXULONG }, failed = { MAXULONG }, later = { MAXULONG };
+    LOADER_START failedStart = { port, ownSession, &failed, TRUE };
+    SESSION_CHILD_REPORT report, again;
+    HSWDEVICE adapter, laterAdapter = NULL;
+    HANDLE fail = NULL, published = NULL, thread;
+    ULONG_PTR before, after;
+    BOOL ready;
+
+    adapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_E");
+    if (!adapter) return;
+    if (!StartReporting(port, ownSession, &healthy, &report)) goto cleanup;
+    before = Win32kImageBase();
+    ok(before != 0, "win32k.sys is not in the module list\n");
+
+    published = ArmFault(L"LiberNTWin32kPublishSeen");
+    fail = ArmFault(L"LiberNTWin32kEntryFail");
+    if (!published || !fail) goto cleanup;
+    thread = StartLoaderThread(&failedStart);
+    if (!thread || !JoinLoaderThread(thread)) goto cleanup;
+    ok(WaitForSingleObject(fail, 0) == WAIT_OBJECT_0, "the window manager load never reached its DriverEntry fault\n");
+    ok(failedStart.Status == STATUS_UNSUCCESSFUL,
+       "a window manager load whose DriverEntry failed returned 0x%lx\n", failedStart.Status);
+    if (NT_SUCCESS(failedStart.Status)) SmStopCsr(port, failed.Id);
+    ok(WaitForSingleObject(published, 0) == WAIT_TIMEOUT, "the session whose DriverEntry failed published a window manager\n");
+
+    ready = WaitForChildReport(&healthy, report.Sequence, &again);
+    ok(ready, "session %lu stopped reporting after another session's window manager failed to start\n", healthy.Id);
+    if (ready) CheckChildReport(&again, ownSession);
+    ok(Win32kImageBase() == before, "win32k.sys moved or left the module list after a failed DriverEntry\n");
+
+    laterAdapter = CreateNewSessionAdapter(L"RdpVdd_RemoteDisplay&NewSession_E2");
+    if (laterAdapter && StartReporting(port, ownSession, &later, &report))
+    {
+        ok(WaitForSingleObject(published, 0) == WAIT_OBJECT_0, "the next session did not publish its window manager\n");
+        after = Win32kImageBase();
+        ok(after == before, "the next session loaded win32k.sys at %p instead of %p\n", (PVOID)after, (PVOID)before);
+    }
+
+cleanup:
+    if (fail) CloseHandle(fail);
+    if (published) CloseHandle(published);
+    StopExtraSession(port, &later);
+    StopExtraSession(port, &healthy);
+    if (laterAdapter) SwDeviceClose(laterAdapter);
+    SwDeviceClose(adapter);
+}
+
 START_TEST(StartSession)
 {
     HSWDEVICE adapter = NULL;
@@ -990,6 +1063,7 @@ START_TEST(StartSession)
         RunConcurrentSessions(port, ownSession, &adapter);
         RunAdapterPool(port, ownSession);
         RunLoaderCases(port, ownSession);
+        RunFailedEntryKeepsImage(port, ownSession);
         NtClose(port);
     }
     ok(WTSGetActiveConsoleSessionId() == console, "the console moved to session %lu\n", WTSGetActiveConsoleSessionId());

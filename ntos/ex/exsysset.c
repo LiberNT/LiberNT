@@ -440,9 +440,45 @@ ExpTestRaiseWin32Load(
     }
     ZwClose(Raise);
 }
+static
+BOOLEAN
+ExpTestFailWin32Entry(
+    _In_opt_ PEX_WIN32_REGISTRY Registry)
+{
+    LARGE_INTEGER Zero = { { 0 } };
+    BOOLEAN Fail = FALSE;
+    HANDLE Event;
+
+    if (Registry == NULL)
+        return FALSE;
+    Event = ExpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32kEntryFail");
+    if (Event == NULL)
+        return FALSE;
+    if (ZwWaitForSingleObject(Event, FALSE, &Zero) == STATUS_TIMEOUT)
+    {
+        ZwSetEvent(Event, NULL);
+        Fail = TRUE;
+    }
+    ZwClose(Event);
+    return Fail;
+}
+
+static
+VOID
+ExpTestSignalWin32Published(VOID)
+{
+    HANDLE Event = ExpTestOpenEvent(L"\\BaseNamedObjects\\LiberNTWin32kPublishSeen");
+
+    if (Event == NULL)
+        return;
+    ZwSetEvent(Event, NULL);
+    ZwClose(Event);
+}
 #else
 #define ExpTestPauseWin32Load(SessionId) ((VOID)0)
 #define ExpTestRaiseWin32Load(Registry, Name) ((VOID)0)
+#define ExpTestFailWin32Entry(Registry) FALSE
+#define ExpTestSignalWin32Published() ((VOID)0)
 #endif
 
 NTSTATUS
@@ -525,14 +561,19 @@ ExpExtendServiceTable(
         ASSERT(MmIsSessionAddress(ImageBase));
 
         /* A driver starts as a call from the kernel, though the session's process asked for it */
-        Thread->PreviousMode = KernelMode;
-        Status = IopCreateDriver(NULL, (PDRIVER_INITIALIZE)Entry->EntryPoint, &DriverObject);
-        Thread->PreviousMode = CallerMode;
-        if (!NT_SUCCESS(Status))
+        if (ExpTestFailWin32Entry(Registry))
         {
-            MmUnloadSystemImage(ModuleObject);
-            _SEH2_LEAVE;
+            Status = STATUS_UNSUCCESSFUL;
         }
+        else
+        {
+            Thread->PreviousMode = KernelMode;
+            Status = IopCreateDriver(NULL, (PDRIVER_INITIALIZE)Entry->EntryPoint, &DriverObject);
+            Thread->PreviousMode = CallerMode;
+        }
+        /* The loader entry stays: a session load after the first takes no reference, and teardown owns this session's mapping */
+        if (!NT_SUCCESS(Status))
+            _SEH2_LEAVE;
         DriverOwned = TRUE;
 
         if (Registry != NULL)
@@ -542,7 +583,10 @@ ExpExtendServiceTable(
             Status = MmSessionAddWin32Driver(DriverObject, &Load);
             Published = NT_SUCCESS(Status);
             if (Published)
+            {
                 DriverOwned = FALSE;
+                ExpTestSignalWin32Published();
+            }
             ASSERT(Load.Registry == NULL);
             DPRINT1("Window manager of session %lu published: 0x%lx\n", Registry->SessionId, Status);
             if (!Published)
