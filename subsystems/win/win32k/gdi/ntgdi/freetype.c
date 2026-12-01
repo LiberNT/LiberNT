@@ -677,7 +677,7 @@ static __inline void FTVectorToPOINTFX(FT_Vector *vec, POINTFX *pt)
 */
 static __inline FT_Fixed FT_FixedFromFIXED(FIXED f)
 {
-    return (FT_Fixed)((long)f.value << 16 | (unsigned long)f.fract);
+    return (FT_Fixed)((unsigned long)f.value << 16 | (unsigned long)f.fract);
 }
 
 #if DBG
@@ -6955,6 +6955,12 @@ ftGdiGetCharWidthInfo(
 
 #define GOT_PENALTY(name, value) Penalty += (value)
 
+static __inline ULONG
+IntAbsDifference(LONG Left, LONG Right)
+{
+    return (Left > Right) ? (ULONG)Left - (ULONG)Right : (ULONG)Right - (ULONG)Left;
+}
+
 // NOTE: See Table 1. of https://learn.microsoft.com/en-us/previous-versions/ms969909(v=msdn.10)
 static UINT
 GetFontPenalty(const LOGFONTW *               LogFont,
@@ -7118,7 +7124,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
         /* Is lfHeight specified? */
         if (LogFont->lfHeight != 0)
         {
-            if (labs(LogFont->lfHeight) < TM->tmHeight)
+            if (labs(max(LogFont->lfHeight, -LONG_MAX)) < TM->tmHeight)
             {
                 /* HeightBigger Penalty 600 */
                 /* The candidate is a nonvector font and is bigger than the
@@ -7127,16 +7133,16 @@ GetFontPenalty(const LOGFONTW *               LogFont,
                 /* HeightBiggerDifference Penalty 150 */
                 /* The candidate is a raster font and is larger than the
                    requested height. Penalty * height difference */
-                GOT_PENALTY("HeightBiggerDifference", 150 * labs(TM->tmHeight - labs(LogFont->lfHeight)));
+                GOT_PENALTY("HeightBiggerDifference", 150 * IntAbsDifference(TM->tmHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
 
                 fNeedScaling = TRUE;
             }
-            if (TM->tmHeight < labs(LogFont->lfHeight))
+            if (TM->tmHeight < labs(max(LogFont->lfHeight, -LONG_MAX)))
             {
                 /* HeightSmaller Penalty 150 */
                 /* The candidate is a raster font and is smaller than the
                    requested height. Penalty * height difference */
-                GOT_PENALTY("HeightSmaller", 150 * labs(TM->tmHeight - labs(LogFont->lfHeight)));
+                GOT_PENALTY("HeightSmaller", 150 * IntAbsDifference(TM->tmHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
 
                 fNeedScaling = TRUE;
             }
@@ -7181,7 +7187,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
             /* Width Penalty 50 */
             /* Requested a nonzero width, but the candidate's width
                doesn't match. Penalty * width difference */
-            GOT_PENALTY("Width", 50 * labs(LogFont->lfWidth - TM->tmAveCharWidth));
+            GOT_PENALTY("Width", 50 * IntAbsDifference(LogFont->lfWidth, TM->tmAveCharWidth));
 
             if (!(TM->tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)))
                 fNeedScaling = TRUE;
@@ -7230,7 +7236,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
         /* Weight Penalty 3 */
         /* The candidate's weight does not match the requested weight.
            Penalty * (weight difference/10) */
-        GOT_PENALTY("Weight", 3 * (labs(Long - TM->tmWeight) / 10));
+        GOT_PENALTY("Weight", 3 * (IntAbsDifference(Long, TM->tmWeight) / 10));
     }
 
     if (!LogFont->lfUnderline && TM->tmUnderlined)
@@ -7257,14 +7263,14 @@ GetFontPenalty(const LOGFONTW *               LogFont,
             /* VectorHeightSmaller Penalty 2 */
             /* Candidate is a vector font that is smaller than the
                requested height. Penalty * height difference */
-            GOT_PENALTY("VectorHeightSmaller", 2 * labs(TM->tmHeight - LogFont->lfHeight));
+            GOT_PENALTY("VectorHeightSmaller", 2 * IntAbsDifference(TM->tmHeight, LogFont->lfHeight));
         }
         if (LogFont->lfHeight != 0 && TM->tmHeight > LogFont->lfHeight)
         {
             /* VectorHeightBigger Penalty 1 */
             /* Candidate is a vector font that is bigger than the
                requested height. Penalty * height difference */
-            GOT_PENALTY("VectorHeightBigger", 1 * labs(TM->tmHeight - LogFont->lfHeight));
+            GOT_PENALTY("VectorHeightBigger", 1 * IntAbsDifference(TM->tmHeight, LogFont->lfHeight));
         }
     }
 
@@ -8411,8 +8417,8 @@ IntGetTextDisposition(
         }
         else if (fuOptions & ETO_PDY)
         {
-            vec.x = (Dx[2 * i + 0] << 6);
-            vec.y = (Dx[2 * i + 1] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[2 * i + 0] << 6);
+            vec.y = (FT_Pos)((ULONG)Dx[2 * i + 1] << 6);
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache->Hashed.matTransform);
             X64 += vec.x;
@@ -8420,7 +8426,7 @@ IntGetTextDisposition(
         }
         else
         {
-            vec.x = (Dx[i] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[i] << 6);
             vec.y = 0;
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache->Hashed.matTransform);
@@ -8892,8 +8898,8 @@ IntExtTextOutW(
         }
         else if (fuOptions & ETO_PDY)
         {
-            vec.x = (Dx[2 * i + 0] << 6);
-            vec.y = (Dx[2 * i + 1] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[2 * i + 0] << 6);
+            vec.y = (FT_Pos)((ULONG)Dx[2 * i + 1] << 6);
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache.Hashed.matTransform);
             X64 += vec.x;
@@ -8901,7 +8907,7 @@ IntExtTextOutW(
         }
         else
         {
-            vec.x = (Dx[i] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[i] << 6);
             vec.y = 0;
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache.Hashed.matTransform);
