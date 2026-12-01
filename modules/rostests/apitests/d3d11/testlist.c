@@ -10,6 +10,7 @@ extern void func_null_swapchain_desc(void);
 extern void func_warp_device(void);
 extern void func_winrt_interop(void);
 
+extern void func_kmt_forwards(void);
 const struct test winetest_testlist[] =
 {
     { "cb_offset", func_cb_offset },
@@ -21,5 +22,6 @@ const struct test winetest_testlist[] =
     { "warp_device", func_warp_device },
     { "winrt_interop", func_winrt_interop },
 
+    { "kmt_forwards", func_kmt_forwards },
     { 0, 0 }
 };
