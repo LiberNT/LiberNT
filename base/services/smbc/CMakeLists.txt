@@ -45,3 +45,8 @@ add_registry_inf(smbc_reg.inf)
 add_executable(smbc-readahead-test readahead-test.c readahead.c)
 set_module_type(smbc-readahead-test win32cui)
 add_importlibs(smbc-readahead-test msvcrt kernel32)
+
+# Directory create / list / remove probe on a UNC share (round 2, E3). Not shipped; travels in the proof pouch.
+add_executable(smbc-dirtest dirtest.c)
+set_module_type(smbc-dirtest win32cui)
+add_importlibs(smbc-dirtest shell32 msvcrt kernel32)

@@ -12,6 +12,9 @@
  */
 #include "engine_core.h"
 
+/* the cookie handed to SmbcLibCommand must be SMBC_CB field for field (engine_core.h) */
+typedef char SMBC_CORE_CB_IS_SMBC_CB[sizeof(SMBC_CORE_CB) == sizeof(SMBC_CB) ? 1 : -1];
+
 void
 SmbcCoreCallback(struct smb2_context *Ctx, int Status, void *CommandData, void *PrivateData)
 {

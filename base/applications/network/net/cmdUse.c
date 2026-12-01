@@ -376,9 +376,8 @@ cmdUse(
             PrintMessageStringV(3919, Remote, Access);
         else if (Status != NO_ERROR)
             PrintErrorMessage(Status);
-        else if (Remote && !Local)
-            ConPuts(StdOut, L"The command completed successfully.\n");
-
+        else
+            PrintErrorMessage(ERROR_SUCCESS);   /* "The command completed successfully." */
         return Status;
     }
 }

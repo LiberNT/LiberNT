@@ -49,6 +49,9 @@ ObpDriveTypeOfDevice(
 
         case FILE_DEVICE_NETWORK:
         case FILE_DEVICE_NETWORK_FILE_SYSTEM:
+        case FILE_DEVICE_MULTI_UNC_PROVIDER:
+            /* a letter mapped by a network provider resolves to the MUP device (\??\UNC\...):
+             * Windows reports it as a remote drive (GetDriveType = DRIVE_REMOTE) */
             return DOSDEVICE_DRIVE_REMOTE;
 
         case FILE_DEVICE_VIRTUAL_DISK:

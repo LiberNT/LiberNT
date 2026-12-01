@@ -2919,24 +2919,171 @@ RxCommonFileSystemControl(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/*
+ * IRP_MJ_FLUSH_BUFFERS: the file's cached data (if any) goes out first, then the
+ * mini-redirector's MRxFlush tells the server to write back what it holds for the
+ * handle - FlushFileBuffers on a remote file. A file object without a name is the
+ * volume: nothing is cached for it here, so there is nothing to flush. The FCB is
+ * held across the flush so that it does not race a write.
+ */
 NTSTATUS
 NTAPI
 RxCommonFlushBuffers(
     PRX_CONTEXT Context,
     PIRP Irp)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PFCB Fcb;
+    PFILE_OBJECT FileObject;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    ASSERT(Irp == Context->CurrentIrp);
+    Fcb = (PFCB)Context->pFcb;
+    FileObject = Context->CurrentIrpSp->FileObject;
+    DPRINT("RxCommonFlushBuffers(%p) FCB: %p\n", Context, Fcb);
+
+    if (FileObject == NULL || FileObject->FileName.Length == 0)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Irp->IoStatus.Information = 0;
+
+    Status = RxAcquireExclusiveFcb(Context, Fcb);
+    if (Status == STATUS_LOCK_NOT_GRANTED)
+    {
+        return STATUS_PENDING;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    if (CcIsFileCached(FileObject))
+    {
+        RxAcquirePagingIoResource(Context, Fcb);
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
+        RxReleasePagingIoResource(Context, Fcb);
+
+        if (!NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            Status = Irp->IoStatus.Status;
+            RxReleaseFcb(Context, Fcb);
+            return Status;
+        }
+    }
+
+    MINIRDR_CALL(Status, Context, Fcb->MRxDispatch, MRxFlush, (Context));
+
+    /* What was written is on the server now: a flush that follows asks nothing more */
+    if (NT_SUCCESS(Status) && BooleanFlagOn(FileObject->Flags, FO_FILE_MODIFIED))
+    {
+        ClearFlag(FileObject->Flags, FO_FILE_MODIFIED);
+    }
+
+    RxReleaseFcb(Context, Fcb);
+
+    DPRINT("RxCommonFlushBuffers(%p), Status: %lx\n", Context, Status);
+    return Status;
 }
 
+/*
+ * IRP_MJ_LOCK_CONTROL: a lock request is one LOWIO operation for the mini-redirector
+ * (MRxLowIOSubmit[SHAREDLOCK / EXCLUSIVELOCK / UNLOCK / UNLOCK_MULTIPLE]) built from
+ * the IRP's stack location, as the reads and the writes are. The server keeps the
+ * locks: nothing is recorded in the FCB, so the ranges a handle holds are the
+ * server's to release when the handle closes. The FCB is held across the request
+ * so that it does not race a write or another lock of the same file.
+ */
 NTSTATUS
 NTAPI
 RxCommonLockControl(
     PRX_CONTEXT Context,
     PIRP Irp)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PIO_STACK_LOCATION Stack;
+    PFCB Fcb;
+    PLOWIO_CONTEXT LowIoContext;
+    NTSTATUS Status;
+    BOOLEAN Locked, Exclusive;
+
+    PAGED_CODE();
+
+    ASSERT(Irp == Context->CurrentIrp);
+    Stack = Context->CurrentIrpSp;
+    Fcb = (PFCB)Context->pFcb;
+    DPRINT("RxCommonLockControl(%p) FCB: %p, %d\n", Context, Fcb, Stack->MinorFunction);
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE)
+    {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    Irp->IoStatus.Information = 0;
+
+    Status = RxAcquireExclusiveFcb(Context, Fcb);
+    if (Status == STATUS_LOCK_NOT_GRANTED)
+    {
+        return STATUS_PENDING;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+
+    Locked = TRUE;
+    LowIoContext = &Context->LowIoContext;
+    /* the FCB is this operation's resource: an operation the mini-redirector leaves
+     * pending is released by the completion, a finished one by the epilogue below */
+    LowIoContext->Resource = Fcb->Header.Resource;
+
+    _SEH2_TRY
+    {
+        Exclusive = BooleanFlagOn(Stack->Flags, SL_EXCLUSIVE_LOCK);
+
+        switch (Stack->MinorFunction)
+        {
+            case IRP_MN_LOCK:
+                RxInitializeLowIoContext(Context,
+                                         (Exclusive ? LOWIO_OP_EXCLUSIVELOCK : LOWIO_OP_SHAREDLOCK),
+                                         LowIoContext);
+                break;
+
+            case IRP_MN_UNLOCK_SINGLE:
+                RxInitializeLowIoContext(Context, LOWIO_OP_UNLOCK, LowIoContext);
+                break;
+
+            case IRP_MN_UNLOCK_ALL:
+                /* the ranges this file object holds: none are kept here (see above) */
+                Status = STATUS_SUCCESS;
+                _SEH2_LEAVE;
+
+            default:
+                Status = STATUS_INVALID_DEVICE_REQUEST;
+                _SEH2_LEAVE;
+        }
+
+        LowIoContext->ParamsFor.Locks.Flags = (Exclusive ? LOWIO_LOCKSFLAG_EXCLUSIVELOCK : 0) |
+                                             (BooleanFlagOn(Stack->Flags, SL_FAIL_IMMEDIATELY) ? LOWIO_LOCKSFLAG_FAIL_IMMEDIATELY : 0);
+        LowIoContext->ParamsFor.Locks.ByteOffset = Stack->Parameters.LockControl.ByteOffset.QuadPart;
+        LowIoContext->ParamsFor.Locks.Length = Stack->Parameters.LockControl.Length->QuadPart;
+        LowIoContext->ParamsFor.Locks.Key = Stack->Parameters.LockControl.Key;
+
+        Status = RxLowIoLockControlShell(Context, Irp, Fcb);
+    }
+    _SEH2_FINALLY
+    {
+        if (Locked && Status != STATUS_PENDING)
+        {
+            LowIoContext->Resource = NULL;
+            RxReleaseFcb(Context, Fcb);
+        }
+    }
+    _SEH2_END;
+
+    DPRINT("RxCommonLockControl(%p), Status: %lx\n", Context, Status);
+    return Status;
 }
 
 NTSTATUS
@@ -3455,15 +3602,18 @@ RxCommonRead(
             }
         }
 
-        /* Validate byteoffset vs length */
+        /* Validate byteoffset vs length. A read at or beyond the known end of file
+         * ends there whether or not the data is cached: an asynchronous handle needs
+         * STATUS_END_OF_FILE now, not a pending request the mini-redirector never sees.
+         * The size is the server's as of the open and of this client's own writes. */
+        if (!IsPipe && ByteOffset.QuadPart >= FileSize)
+        {
+            Status = STATUS_END_OF_FILE;
+            _SEH2_LEAVE;
+        }
+
         if (BooleanFlagOn(Fcb->FcbState, FCB_STATE_READCACHING_ENABLED))
         {
-            if (ByteOffset.QuadPart >= FileSize)
-            {
-                Status = STATUS_END_OF_FILE;
-                _SEH2_LEAVE;
-            }
-
             if (ReadLength > FileSize - ByteOffset.QuadPart)
             {
                 ReadLength = FileSize - ByteOffset.QuadPart;
@@ -6145,12 +6295,11 @@ RxFirstCanonicalize(
         }
         else
         {
-            UNIMPLEMENTED;
-            DPRINT1("WARNING: Assuming not special + disk!\n");
+            /* IPC$, pipe, print and mailslot names are not told apart here: every name
+             * is a disk share, and the server answers for the rest */
+            DPRINT("RxFirstCanonicalize: assuming not special + disk\n");
             Type = NET_ROOT_DISK;
             Status = STATUS_SUCCESS;
-            //Status = STATUS_NOT_IMPLEMENTED;
-            /* Should be check against IPC, mailslot, and so on */
         }
     }
 
@@ -7196,6 +7345,40 @@ RxLockOperationCompletion(
 }
 
 /*
+ * The completion of a lock operation: the mini-redirector's status is the IRP's. An
+ * operation it left pending (SYNCCALL clear) finds the FCB its submitter acquired
+ * (LowIoContext.Resource, RxCommonLockControl): release it for that thread.
+ */
+NTSTATUS
+NTAPI
+RxLowIoLockControlShellCompletion(
+    IN PRX_CONTEXT RxContext)
+{
+    PIRP Irp;
+    PLOWIO_CONTEXT LowIoContext;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = RxContext->IoStatusBlock.Status;
+    DPRINT("RxLowIoLockControlShellCompletion(%p), Status: %lx\n", RxContext, Status);
+
+    Irp = RxContext->CurrentIrp;
+    Irp->IoStatus.Information = 0;
+    Irp->IoStatus.Status = Status;
+
+    LowIoContext = &RxContext->LowIoContext;
+    if (!BooleanFlagOn(LowIoContext->Flags, LOWIO_CONTEXT_FLAG_SYNCCALL) &&
+        LowIoContext->Resource != NULL)
+    {
+        LowIoContext->Resource = NULL;
+        RxReleaseFcbForThread(RxContext, (PFCB)RxContext->pFcb, LowIoContext->ResourceThreadId);
+    }
+
+    return Status;
+}
+
+/*
  * @implemented
  */
 VOID
@@ -7317,14 +7500,19 @@ RxLowIoIoCtlShellCompletion(
     return Status;
 }
 
+/* Give a lock operation the mini-redirector's MRxLowIOSubmit entry of its kind; the
+ * LOWIO context (operation, range, key, flags) is the caller's to build */
 NTSTATUS
 RxLowIoLockControlShell(
     IN PRX_CONTEXT RxContext,
     IN PIRP Irp,
     IN PFCB Fcb)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PAGED_CODE();
+
+    DPRINT("RxLowIoLockControlShell(%p, %p)\n", RxContext, Irp);
+
+    return RxLowIoSubmit(RxContext, Irp, Fcb, RxLowIoLockControlShellCompletion);
 }
 
 /*
@@ -8373,22 +8561,64 @@ RxQueryDirectory(
     return Status;
 }
 
+/*
+ * FileEaInformation: the redirector keeps no extended attributes of its own and the
+ * mini-redirector offers none, so the size of a file's EAs is 0. Part of
+ * FileAllInformation.
+ */
 NTSTATUS
 RxQueryEaInfo(
     PRX_CONTEXT RxContext,
     PFILE_EA_INFORMATION EaInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PAGED_CODE();
+
+    DPRINT("RxQueryEaInfo(%p, %p)\n", RxContext, EaInfo);
+
+    EaInfo->EaSize = 0;
+    RxContext->Info.Length -= sizeof(FILE_EA_INFORMATION);
+
+    return STATUS_SUCCESS;
 }
 
+/*
+ * FileInternalInformation: the index number tells a file apart on its volume. A
+ * redirector has no numbering of its own: the server's file identifier is the
+ * mini-redirector's to give (MRxQueryFileInfo, FileInternalInformation). A
+ * mini-redirector that does not answer the class leaves the redirector with the
+ * one value it has: the FCB, which is one per name for as long as it is open, so
+ * two handles to one file report one index and two files two. GetFileInformationByHandle
+ * asks the class for every file (kernel32 fileinfo.c:463), and it is part of
+ * FileAllInformation.
+ */
 NTSTATUS
 RxQueryInternalInfo(
     PRX_CONTEXT RxContext,
     PFILE_INTERNAL_INFORMATION InternalInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    NTSTATUS Status;
+    LONG Remaining;
+
+    PAGED_CODE();
+
+    DPRINT("RxQueryInternalInfo(%p, %p)\n", RxContext, InternalInfo);
+
+    /* the mini-redirector takes the buffer's size from Info.Length: here, one record */
+    Remaining = RxContext->Info.Length;
+    RxContext->Info.Length = sizeof(FILE_INTERNAL_INFORMATION);
+    Status = RxpQueryInfoMiniRdr(RxContext, FileInternalInformation, InternalInfo);
+    if (Status == STATUS_NOT_SUPPORTED || Status == STATUS_NOT_IMPLEMENTED ||
+        Status == STATUS_INVALID_DEVICE_REQUEST || Status == STATUS_INVALID_INFO_CLASS ||
+        Status == STATUS_INVALID_PARAMETER)
+    {
+        InternalInfo->IndexNumber.QuadPart = (LONGLONG)(ULONG_PTR)RxContext->pFcb;
+        Status = STATUS_SUCCESS;
+    }
+
+    /* what is left, as the composite of FileAllInformation counts it */
+    RxContext->Info.Length = (NT_SUCCESS(Status) ? Remaining - (LONG)sizeof(FILE_INTERNAL_INFORMATION) : Remaining);
+
+    return Status;
 }
 
 /*
@@ -8441,6 +8671,36 @@ RxQueryNameInfo(
     }
 #endif
 
+    /* The name is the path below the share: the \server\share prefix and the
+     * separator that follows it are not part of it (a file in the share's root
+     * reports its leaf); the share's root itself stays "\" */
+    {
+        PUNICODE_STRING Share = &((PNET_ROOT)Fcb->pNetRoot)->PrefixEntry.Prefix;
+        UNICODE_STRING Given;
+        ULONG Skip;
+
+        Given.Buffer = &NameInfo->FileName[0];
+        Given.Length = Given.MaximumLength = (USHORT)min(NameInfo->FileNameLength, Share->Length);
+        if (Share->Length != 0 && NameInfo->FileNameLength >= Share->Length &&
+            RtlEqualUnicodeString(&Given, Share, TRUE))
+        {
+            Skip = Share->Length;
+            if (NameInfo->FileNameLength > Skip + sizeof(WCHAR) &&
+                NameInfo->FileName[Skip / sizeof(WCHAR)] == L'\\')
+            {
+                Skip += sizeof(WCHAR);
+            }
+
+            if (NameInfo->FileNameLength > Skip)
+            {
+                RtlMoveMemory(&NameInfo->FileName[0], &NameInfo->FileName[Skip / sizeof(WCHAR)],
+                              NameInfo->FileNameLength - Skip);
+                NameInfo->FileNameLength -= Skip;
+                RxContext->Info.LengthRemaining += Skip;
+            }
+        }
+    }
+
     /* All correct */
     return STATUS_SUCCESS;
 }
@@ -8454,13 +8714,24 @@ RxQueryPipeInfo(
     return STATUS_NOT_IMPLEMENTED;
 }
 
+/*
+ * FilePositionInformation: the current byte offset is the file object's, kept by the
+ * I/O manager for a synchronous handle. SetEndOfFile asks it first (kernel32
+ * fileinfo.c), and it is part of FileAllInformation.
+ */
 NTSTATUS
 RxQueryPositionInfo(
     PRX_CONTEXT RxContext,
     PFILE_POSITION_INFORMATION PositionInfo)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PAGED_CODE();
+
+    DPRINT("RxQueryPositionInfo(%p, %p)\n", RxContext, PositionInfo);
+
+    PositionInfo->CurrentByteOffset = RxContext->CurrentIrpSp->FileObject->CurrentByteOffset;
+    RxContext->Info.Length -= sizeof(FILE_POSITION_INFORMATION);
+
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -8514,7 +8785,8 @@ RxQueryStandardInfo(
     }
     else
     {
-        RxContext->IoStatusBlock.Information -= sizeof(FILE_STANDARD_INFORMATION);
+        /* answered here: the caller's Information is Length - Info.Length */
+        RxContext->Info.Length -= sizeof(FILE_STANDARD_INFORMATION);
     }
 
     return Status;
@@ -8972,12 +9244,60 @@ TryAgain:
     return Status;
 }
 
+/*
+ * FileAllocationInformation: as FileEndOfFileInformation, the server's to set
+ * (MRxSetFileInfo; the mini-redirector makes the FCB's sizes follow, an allocation
+ * below the end of the file truncates it). SetEndOfFile sends it right after the end
+ * of file (kernel32 fileinfo.c).
+ */
 NTSTATUS
 RxSetAllocationInfo(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PIRP Irp;
+    PFCB Fcb;
+    PFILE_OBJECT FileObject;
+    PFILE_ALLOCATION_INFORMATION AllocationInfo;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Fcb = (PFCB)RxContext->pFcb;
+    Irp = RxContext->CurrentIrp;
+    FileObject = RxContext->CurrentIrpSp->FileObject;
+    AllocationInfo = Irp->AssociatedIrp.SystemBuffer;
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE ||
+        RxContext->CurrentIrpSp->Parameters.SetFile.Length < sizeof(FILE_ALLOCATION_INFORMATION) ||
+        AllocationInfo->AllocationSize.QuadPart < 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RxAcquirePagingIoResource(RxContext, Fcb);
+
+    /* Cached data goes out before the sizes change under it */
+    if (CcIsFileCached(FileObject))
+    {
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
+        if (!NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            Status = Irp->IoStatus.Status;
+            RxReleasePagingIoResource(RxContext, Fcb);
+            return Status;
+        }
+    }
+
+    Status = RxpSetInfoMiniRdr(RxContext, FileAllocationInformation);
+    if (NT_SUCCESS(Status) && CcIsFileCached(FileObject))
+    {
+        CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+    }
+
+    RxReleasePagingIoResource(RxContext, Fcb);
+
+    DPRINT("RxSetAllocationInfo(%p), Status: %lx, allocation: %I64x\n", RxContext, Status, Fcb->Header.AllocationSize.QuadPart);
+    return Status;
 }
 
 /*
@@ -9126,12 +9446,68 @@ RxSetDispositionInfo(
     return Status;
 }
 
+/*
+ * FileEndOfFileInformation: the server sets the end of the file (MRxSetFileInfo sends
+ * it, and the mini-redirector makes the FCB's sizes follow - the sizes are the
+ * server's on a redirector). The cache manager is told of the new sizes afterwards:
+ * a truncation drops the pages beyond the end, an extension makes room. The caller
+ * holds the FCB exclusively; the sizes change under the paging I/O resource, as the
+ * writes and the cleanup do.
+ */
 NTSTATUS
 RxSetEndOfFileInfo(
     PRX_CONTEXT RxContext)
 {
-    UNIMPLEMENTED;
-    return STATUS_NOT_IMPLEMENTED;
+    PIRP Irp;
+    PFCB Fcb;
+    PFILE_OBJECT FileObject;
+    PFILE_END_OF_FILE_INFORMATION EndInfo;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Fcb = (PFCB)RxContext->pFcb;
+    Irp = RxContext->CurrentIrp;
+    FileObject = RxContext->CurrentIrpSp->FileObject;
+    EndInfo = Irp->AssociatedIrp.SystemBuffer;
+
+    if (NodeType(Fcb) != RDBSS_NTC_STORAGE_TYPE_FILE ||
+        RxContext->CurrentIrpSp->Parameters.SetFile.Length < sizeof(FILE_END_OF_FILE_INFORMATION) ||
+        EndInfo->EndOfFile.QuadPart < 0)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    RxAcquirePagingIoResource(RxContext, Fcb);
+
+    /* Cached data goes out before the sizes change under it */
+    if (CcIsFileCached(FileObject))
+    {
+        CcFlushCache(&Fcb->NonPaged->SectionObjectPointers, NULL, 0, &Irp->IoStatus);
+        if (!NT_SUCCESS(Irp->IoStatus.Status))
+        {
+            Status = Irp->IoStatus.Status;
+            RxReleasePagingIoResource(RxContext, Fcb);
+            return Status;
+        }
+    }
+
+    Status = RxpSetInfoMiniRdr(RxContext, FileEndOfFileInformation);
+    if (NT_SUCCESS(Status))
+    {
+        if (CcIsFileCached(FileObject))
+        {
+            CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+        }
+
+        /* The end was set explicitly: nothing is left to truncate at close */
+        ClearFlag(Fcb->FcbState, FCB_STATE_TRUNCATE_ON_CLOSE);
+    }
+
+    RxReleasePagingIoResource(RxContext, Fcb);
+
+    DPRINT("RxSetEndOfFileInfo(%p), Status: %lx, size: %I64x\n", RxContext, Status, Fcb->Header.FileSize.QuadPart);
+    return Status;
 }
 
 NTSTATUS

@@ -30,11 +30,20 @@
 #include "mrxsmb_write.h"
 
 /* The cookie of the engine's libsmb2 loop: the layout of engine.c's private SMBC_CB, which
- * engine_core.inc hands to its SmbcLibCommand as such. */
+ * engine_core.inc hands to its SmbcLibCommand as such. Field for field, including the reply-copy
+ * fields the callback reads (engine.c, SmbcLibCallback): a shorter copy here left the callback
+ * reading Copy/CopySize past the end of the struct, and a FAILED command -- the only case whose
+ * reply carries an error payload -- copied to a garbage address (the engine's death on a refused
+ * SET_INFO, round 2). engine_core.inc checks the two sizes at compile time. */
 typedef struct _SMBC_CORE_CB {
     int Done;
     int Status;
     void *Data;
+    PVOID Copy;        /* NULL: this caller takes no copy of the reply */
+    ULONG CopySize;
+    PUCHAR CopyBuffer;
+    ULONG CopyBufferCapacity;
+    ULONG CopyBufferLength;
 } SMBC_CORE_CB, *PSMBC_CORE_CB;
 
 /* engine_core.inc (the tail of engine.c) */

@@ -736,8 +736,12 @@ SmbcEngineCreate(PSMB2_UPCALL_HEADER Upcall, const SMB2_CREATE_PARAMS *Params,
     if (Status != SMBC_STATUS_SUCCESS)
     {
         SmbcLinkCommandFailed(Session, Status); /* lane C: a timeout or a disconnect marks the server down */
-        SmbcLog("smbc: CREATE \\%S\\%S access %08lX disposition %lu failed %08lX: %s\n",
-                Session->Server, Path, Params->DesiredAccess, Params->CreateDisposition, (ULONG)Status,
+        /* the NT create parameters in full: a refused create is told apart by them (a directory
+         * create that arrives as FILE_OPEN is a follow-up open, design note 28.4) */
+        SmbcLog("smbc: CREATE \\%S\\%S access %08lX disposition %lu options %08lX share %lu attrs %08lX "
+                "impersonation %lu failed %08lX: %s\n",
+                Session->Server, Path, Params->DesiredAccess, Params->CreateDisposition, Params->CreateOptions,
+                Params->ShareAccess, Params->FileAttributes, Params->ImpersonationLevel, (ULONG)Status,
                 smb2_get_error(Session->Ctx));
         goto out;
     }
@@ -809,6 +813,82 @@ SmbcDirQueueFree(PSMBC_OPEN Open)
         Open->DirQueue = NULL;
     }
     Open->DirQueueLength = 0;
+}
+
+/* the fixed part of a directory entry for the classes the driver asks for (MS-FSCC 2.4);
+ * the file name follows it. 0 for a class this does not know (the buffer is left as it came) */
+static ULONG
+SmbcDirEntryFixed(ULONG Class)
+{
+    switch (Class)
+    {
+    case SMB2_FILE_DIRECTORY_INFORMATION:
+        return 64;
+    case SMB2_FILE_FULL_DIRECTORY_INFORMATION:
+        return 68;
+    case SMB2_FILE_BOTH_DIRECTORY_INFORMATION:
+        return 94;  /* kernel32's FindFirstFileW asks for this one (find.c) */
+    case SMB2_FILE_ID_FULL_DIRECTORY_INFORMATION:
+        return 80;  /* SMB2FILEID_FULL_DIRECTORY_INFORMATION_SIZE (libsmb2 smb2.h), server-only there */
+    case SMB2_FILE_ID_BOTH_DIRECTORY_INFORMATION:
+        return 104; /* SMB2FILEID_BOTH_DIRECTORY_INFORMATION_SIZE */
+    default:
+        return 0;
+    }
+}
+
+/* "." and ".." are not reported: a Windows redirector never shows them, and Samba sends them.
+ * The chain (validated by SmbcDirChain) is compacted in place, each kept entry's NextEntryOffset
+ * pointing at the next kept one and the last one's being 0; the new length comes back, 0 when
+ * the chain held nothing but dots. FileNameLength is at offset 60 in all four classes; an entry
+ * whose name does not fit in its size is kept as it is. */
+static ULONG
+SmbcDirDropDots(PUCHAR Buffer, ULONG Length, ULONG Class, PULONG Dropped)
+{
+    ULONG Fixed = SmbcDirEntryFixed(Class), Offset = 0, Write = 0, PrevKept = 0, Size, NameLength, Next;
+    PUCHAR Entry;
+    PWCHAR Name;
+    BOOL Dot, HaveKept = FALSE;
+
+    *Dropped = 0;
+    if (Fixed == 0 || Fixed > Length)
+        return Length;
+    while (Length - Offset >= Fixed)
+    {
+        Next = *(ULONG *)(Buffer + Offset);
+        Entry = Buffer + Offset;
+        Size = Next != 0 ? Next : Length - Offset;
+        NameLength = *(ULONG *)(Entry + 60);
+        Dot = FALSE;
+        if (Fixed + NameLength <= Size && (NameLength & 1) == 0)
+        {
+            Name = (PWCHAR)(Entry + Fixed);
+            if (NameLength == sizeof(WCHAR) && Name[0] == L'.')
+                Dot = TRUE;
+            else if (NameLength == 2 * sizeof(WCHAR) && Name[0] == L'.' && Name[1] == L'.')
+                Dot = TRUE;
+        }
+        if (Dot)
+        {
+            (*Dropped)++;
+        }
+        else
+        {
+            /* compaction only moves an entry toward the start, never over a later entry */
+            if (Write != Offset)
+                memmove(Buffer + Write, Entry, Size);
+            if (HaveKept)
+                *(ULONG *)(Buffer + PrevKept) = Write - PrevKept;
+            *(ULONG *)(Buffer + Write) = 0;
+            PrevKept = Write;
+            HaveKept = TRUE;
+            Write += Size;
+        }
+        if (Next == 0)
+            break;
+        Offset += Next;
+    }
+    return Write;
 }
 
 NTSTATUS
@@ -922,6 +1002,8 @@ SmbcEngineQueryInfo(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_INFO_PARAMS *Pa
         return SMBC_STATUS_FILE_CLOSED;
     Info = &Open->Create;
     RtlZeroMemory(Buffer, Capacity);
+    SmbcLog("smbc: QUERY_INFO handle %I64u class %lu (from the create reply: size %I64d)\n", Upcall->Handle,
+            Params->FileInformationClass, Info->EndOfFile.QuadPart);
 
     /* The create reply carries the attributes, the times and the sizes, so the four classes
      * RDBSS forwards are answered from it without a round trip: the library's QUERY_INFO
@@ -1056,6 +1138,7 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
     PUCHAR ReplyBuffer;
     WCHAR Filter[256];
     CHAR Utf8[768];
+    ULONG Attempt, Dropped;
     NTSTATUS Status;
 
     *Returned = 0;
@@ -1095,47 +1178,88 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
     memcpy(Request.file_id, Open->FileId, 16);
     Request.output_buffer_length = Capacity;
     Request.name = Utf8[0] != 0 ? Utf8 : NULL;
-    RtlZeroMemory(&Cb, sizeof(Cb));
-    ReplyBuffer = malloc(Capacity);
-    if (ReplyBuffer == NULL)
+    /* The server may answer with "." and ".." alone (Samba does): they are dropped and the
+     * question is asked again, the server's cursor being past them, without the restart flag,
+     * until an entry or the end of the listing comes. */
+    for (Attempt = 0; ; Attempt++)
     {
-        LeaveCriticalSection(&Session->Lock);
-        return SMBC_STATUS_INSUFFICIENT_RESOURCES;
-    }
-    Cb.Copy = &ReplyStorage;
-    Cb.CopySize = sizeof(ReplyStorage);
-    Cb.CopyBuffer = ReplyBuffer;
-    Cb.CopyBufferCapacity = Capacity;
-    if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
-    {
-        Pdu = smb2_cmd_query_directory_async(Session->Ctx, &Request, SmbcLibCallback, &Cb);
-        Status = SmbcLibCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
-    }
-    else
-        Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
-    if (Status != SMBC_STATUS_SUCCESS)
-    {
-        SmbcLinkCommandFailed(Session, Status); /* lane C: a timeout or a disconnect marks the server down */
-        if (Status != SMBC_STATUS_NO_MORE_FILES && Status != SMB2_STATUS_OBJECT_NAME_NOT_FOUND)
-            SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' failed %08lX\n",
-                    Upcall->Handle, Params->FileInformationClass, Utf8, (ULONG)Status);
+        RtlZeroMemory(&Cb, sizeof(Cb));
+        ReplyBuffer = malloc(Capacity);
+        if (ReplyBuffer == NULL)
+        {
+            LeaveCriticalSection(&Session->Lock);
+            return SMBC_STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Cb.Copy = &ReplyStorage;
+        Cb.CopySize = sizeof(ReplyStorage);
+        Cb.CopyBuffer = ReplyBuffer;
+        Cb.CopyBufferCapacity = Capacity;
+        if (smb2_select_tree_id(Session->Ctx, Open->TreeId) == 0)
+        {
+            Pdu = smb2_cmd_query_directory_async(Session->Ctx, &Request, SmbcLibCallback, &Cb);
+            Status = SmbcLibCommand(Session, Pdu, &Cb, Upcall->TimeoutMs ? Upcall->TimeoutMs : SMB2_RDR_BUDGET_MS);
+        }
+        else
+            Status = SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+        if (Status != SMBC_STATUS_SUCCESS)
+        {
+            SmbcLinkCommandFailed(Session, Status); /* lane C: a timeout or a disconnect marks the server down */
+            if (Status == SMBC_STATUS_NO_MORE_FILES && (Params->Flags & SL_RESTART_SCAN))
+            {
+                /* the first question of a listing that has no entry is "no such file" to the caller, as a
+                 * Windows server's redirector answers an empty directory; a later one is "no more files" */
+                LeaveCriticalSection(&Session->Lock);
+                return SMBC_STATUS_OBJECT_NAME_NOT_FOUND;
+            }
+            if (Status != SMBC_STATUS_NO_MORE_FILES && Status != SMB2_STATUS_OBJECT_NAME_NOT_FOUND)
+                SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' failed %08lX\n",
+                        Upcall->Handle, Params->FileInformationClass, Utf8, (ULONG)Status);
+            free(ReplyBuffer);
+            LeaveCriticalSection(&Session->Lock);
+            return Status;
+        }
+        *Returned = Cb.CopyBufferLength;
+        if (*Returned != 0)
+            memcpy(Buffer, ReplyBuffer, *Returned);
         free(ReplyBuffer);
-        LeaveCriticalSection(&Session->Lock);
-        return Status;
+        /* the chain is checked before it is handed out: the kernel walks NextEntryOffset */
+        if (*Returned == 0)
+            break;
+        {
+            ULONG FirstSize, Entries;
+
+            if (!SmbcDirChain(Buffer, *Returned, &FirstSize, &Entries))
+            {
+                SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s': malformed chain of %lu bytes\n",
+                        Upcall->Handle, Params->FileInformationClass, Utf8, *Returned);
+                LeaveCriticalSection(&Session->Lock);
+                return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
+            }
+            *Returned = SmbcDirDropDots(Buffer, *Returned, Params->FileInformationClass, &Dropped);
+            if (Dropped != 0)
+                SmbcLog("smbc: QUERY_DIRECTORY handle %I64u: %lu dot entr%s dropped, %lu bytes left\n",
+                        Upcall->Handle, Dropped, Dropped == 1 ? "y" : "ies", *Returned);
+        }
+        if (*Returned != 0 || Attempt >= 32)
+            break;
+        Request.flags &= ~(uint32_t)SMB2_RESTART_SCANS;
     }
-    *Returned = Cb.CopyBufferLength;
-    if (*Returned != 0)
-        memcpy(Buffer, ReplyBuffer, *Returned);
-    free(ReplyBuffer);
-    /* the chain is checked before it is handed out: the kernel walks NextEntryOffset */
+    if (*Returned == 0)
+    {
+        /* nothing (but dots) was left: the listing is at its end. The first question of a listing
+         * (the restart flag) of an empty directory is "no such file" to the caller, as a
+         * Windows server's redirector answers it; a later one is "no more files" */
+        SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s': only dots, no more files\n",
+                Upcall->Handle, Params->FileInformationClass, Utf8);
+        LeaveCriticalSection(&Session->Lock);
+        return (Params->Flags & SL_RESTART_SCAN) ? SMBC_STATUS_OBJECT_NAME_NOT_FOUND : SMBC_STATUS_NO_MORE_FILES;
+    }
     if (*Returned != 0)
     {
         ULONG FirstSize, Entries;
 
         if (!SmbcDirChain(Buffer, *Returned, &FirstSize, &Entries))
         {
-            SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s': malformed chain of %lu bytes\n",
-                    Upcall->Handle, Params->FileInformationClass, Utf8, *Returned);
             LeaveCriticalSection(&Session->Lock);
             return SMBC_STATUS_INVALID_NETWORK_RESPONSE;
         }
@@ -1162,8 +1286,8 @@ SmbcEngineQueryDirectory(PSMB2_UPCALL_HEADER Upcall, const SMB2_QUERY_DIRECTORY_
             *Returned = FirstSize;
         }
     }
-    SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' -> %lu bytes\n", Upcall->Handle,
-            Params->FileInformationClass, Utf8, *Returned);
+    SmbcLog("smbc: QUERY_DIRECTORY handle %I64u class %lu filter '%s' flags %02lX -> %lu bytes\n", Upcall->Handle,
+            Params->FileInformationClass, Utf8, Params->Flags, *Returned);
     LeaveCriticalSection(&Session->Lock);
     return SMBC_STATUS_SUCCESS;
 }

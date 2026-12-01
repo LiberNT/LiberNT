@@ -14,6 +14,7 @@ list(APPEND SOURCE
     ops_lock.c
     ops_flush.c
     ops_notify.c
+    ops_query.c
     mrxsmb.h
     mrxsmb_write.h)
 

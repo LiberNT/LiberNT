@@ -104,4 +104,50 @@ SmbcCtlSplit(WCHAR *Text, WCHAR **Fields, ULONG MaxFields)
     return Count;
 }
 
+/* a status reply (MAP, UNMAP, a failed GET): the engine writes "OK|0" or "ERR|<win32>"; an
+ * older engine may write a bare "OK". TRUE when the text is a status reply, *Error is its code */
+static inline
+BOOL
+SmbcCtlParseStatus(PCWSTR Reply, DWORD *Error)
+{
+    WCHAR Text[64], *Fields[3];
+    ULONG Count, Code = 0, Index;
+    BOOL Digits;
+    wcsncpy(Text, Reply, sizeof(Text) / sizeof(Text[0]) - 1);
+    Text[sizeof(Text) / sizeof(Text[0]) - 1] = 0;
+    Count = SmbcCtlSplit(Text, Fields, 3);
+    if (Count == 1 && wcscmp(Fields[0], SMBC_CTL_REPLY_OK) == 0)
+    {
+        *Error = ERROR_SUCCESS;
+        return TRUE;
+    }
+    if (Count != 2)
+        return FALSE;
+    Digits = Fields[1][0] != 0;
+    for (Index = 0; Fields[1][Index] != 0; Index++)
+    {
+        if (Fields[1][Index] < L'0' || Fields[1][Index] > L'9' ||
+            Code > 0xFFFFFFFFu / 10 ||
+            (Code == 0xFFFFFFFFu / 10 && (ULONG)(Fields[1][Index] - L'0') > 0xFFFFFFFFu % 10))
+        {
+            Digits = FALSE;
+            break;
+        }
+        Code = Code * 10 + (ULONG)(Fields[1][Index] - L'0');
+    }
+    if (!Digits)
+        return FALSE;
+    if (wcscmp(Fields[0], SMBC_CTL_REPLY_OK) == 0 && Code == 0)
+    {
+        *Error = ERROR_SUCCESS;
+        return TRUE;
+    }
+    if (wcscmp(Fields[0], SMBC_CTL_REPLY_ERR) == 0)
+    {
+        *Error = Code;
+        return TRUE;
+    }
+    return FALSE;
+}
+
 #endif /* _MAPPING_CONTROL_H_ */

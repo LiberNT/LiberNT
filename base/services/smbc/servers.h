@@ -53,6 +53,12 @@ SmbcServersRemember(const WCHAR *Name, const WCHAR *Address, const WCHAR *Learne
 ULONG
 SmbcServersSnapshot(PSMBC_SERVER_ENTRY Entries, ULONG Count, PULONG Total);
 
+/* the address the cache knows for a name (round 2, E5: the cache is the name resolver before
+ * the system resolver): TRUE with the address text in Address when a fresh entry has one,
+ * FALSE when the name is unknown, stale or has no address (the resolver is asked then) */
+BOOL
+SmbcServersAddress(const WCHAR *Name, WCHAR *Address, ULONG Chars);
+
 /* ---- the console modes (smbc_console.c) --------------------------------------------------------- */
 
 /* `smbc --servers` (one "name<TAB>comment" per line), `smbc --shares \\server` (one
