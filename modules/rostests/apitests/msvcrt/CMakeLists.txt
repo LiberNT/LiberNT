@@ -53,6 +53,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
+    ../crt/_strerror_s.c
     ../crt/underscore_case.c
     ../crt/_strlwr.c
     ../crt/_strnicmp.c

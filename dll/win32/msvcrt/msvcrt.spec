@@ -971,7 +971,7 @@
 @ cdecl _strdup(str)
 # stub -version=0x600+ _strdup_dbg(str long str long)
 @ cdecl _strerror(long)
-# stub -version=0x600+ _strerror_s(ptr long long)
+@ cdecl -version=0x600+ _strerror_s(ptr long str)
 @ cdecl _stricmp(str str)
 @ cdecl -version=0x600+ _stricmp_l(str str ptr)
 @ cdecl _stricoll(str str)

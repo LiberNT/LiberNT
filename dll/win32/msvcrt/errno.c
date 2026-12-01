@@ -66,7 +66,7 @@ static char str_EROFS[]         = "Read-only file system";
 static char str_EMLINK[]        = "Too many links";
 static char str_EPIPE[]         = "Broken pipe";
 static char str_EDOM[]          = "Numerical argument out of domain";
-static char str_ERANGE[]        = "Numerical result out of range";
+static char str_ERANGE[]        = "Result too large";
 static char str_EDEADLK[]       = "Resource deadlock avoided";
 static char str_ENAMETOOLONG[]  = "File name too long";
 static char str_ENOLCK[]        = "No locks available";
@@ -306,6 +306,27 @@ int CDECL strerror_s(char *buffer, size_t numberOfElements, int errnum)
 
     *buffer = '\0';
     return 0;
+}
+
+/**********************************************************************
+ *		_strerror_s	(MSVCRT.@)
+ */
+int CDECL _strerror_s(char *buffer, size_t numberOfElements, const char *message)
+{
+    size_t len;
+
+    if (!MSVCRT_CHECK_PMT(buffer != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(numberOfElements != 0)) return EINVAL;
+
+    buffer[0] = '\0';
+    if (message && *message && strlen(message) < numberOfElements - 2 - 5)
+    {
+        strcpy_s(buffer, numberOfElements, message);
+        strcat_s(buffer, numberOfElements, ": ");
+    }
+
+    len = strlen(buffer);
+    return strerror_s(buffer + len, numberOfElements - len, *_errno());
 }
 
 /**********************************************************************
