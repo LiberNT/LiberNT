@@ -40,68 +40,70 @@ static const struct
     BYTE id;
     BYTE category;
     const WCHAR *name;
+    BYTE defaults;
 }
 subcategories[] =
 {
-    { 0x00, 0, L"Security State Change" },
-    { 0x01, 0, L"Security System Extension" },
-    { 0x02, 0, L"System Integrity" },
-    { 0x03, 0, L"IPsec Driver" },
-    { 0x04, 0, L"Other System Events" },
-    { 0x05, 1, L"Logon" },
-    { 0x06, 1, L"Logoff" },
-    { 0x07, 1, L"Account Lockout" },
-    { 0x08, 1, L"IPsec Main Mode" },
-    { 0x09, 1, L"IPsec Quick Mode" },
-    { 0x0a, 1, L"IPsec Extended Mode" },
-    { 0x0b, 1, L"Special Logon" },
-    { 0x0c, 1, L"Other Logon/Logoff Events" },
-    { 0x33, 1, L"Network Policy Server" },
-    { 0x37, 1, L"User / Device Claims" },
-    { 0x39, 1, L"Group Membership" },
-    { 0x0d, 2, L"File System" },
-    { 0x0e, 2, L"Registry" },
-    { 0x0f, 2, L"Kernel Object" },
-    { 0x10, 2, L"SAM" },
-    { 0x11, 2, L"Certification Services" },
-    { 0x12, 2, L"Application Generated" },
-    { 0x13, 2, L"Handle Manipulation" },
-    { 0x14, 2, L"File Share" },
-    { 0x15, 2, L"Filtering Platform Packet Drop" },
-    { 0x16, 2, L"Filtering Platform Connection" },
-    { 0x17, 2, L"Other Object Access Events" },
-    { 0x34, 2, L"Detailed File Share" },
-    { 0x35, 2, L"Removable Storage" },
-    { 0x36, 2, L"Central Policy Staging" },
-    { 0x18, 3, L"Sensitive Privilege Use" },
-    { 0x19, 3, L"Non Sensitive Privilege Use" },
-    { 0x1a, 3, L"Other Privilege Use Events" },
-    { 0x1b, 4, L"Process Creation" },
-    { 0x1c, 4, L"Process Termination" },
-    { 0x1d, 4, L"DPAPI Activity" },
-    { 0x1e, 4, L"RPC Events" },
-    { 0x38, 4, L"Plug and Play Events" },
-    { 0x3a, 4, L"Token Right Adjusted Events" },
-    { 0x1f, 5, L"Audit Policy Change" },
-    { 0x20, 5, L"Authentication Policy Change" },
-    { 0x21, 5, L"Authorization Policy Change" },
-    { 0x22, 5, L"MPSSVC Rule-Level Policy Change" },
-    { 0x23, 5, L"Filtering Platform Policy Change" },
-    { 0x24, 5, L"Other Policy Change Events" },
-    { 0x25, 6, L"User Account Management" },
-    { 0x26, 6, L"Computer Account Management" },
-    { 0x27, 6, L"Security Group Management" },
-    { 0x28, 6, L"Distribution Group Management" },
-    { 0x29, 6, L"Application Group Management" },
-    { 0x2a, 6, L"Other Account Management Events" },
-    { 0x2b, 7, L"Directory Service Access" },
-    { 0x2c, 7, L"Directory Service Changes" },
-    { 0x2d, 7, L"Directory Service Replication" },
-    { 0x2e, 7, L"Detailed Directory Service Replication" },
-    { 0x2f, 8, L"Credential Validation" },
-    { 0x30, 8, L"Kerberos Service Ticket Operations" },
-    { 0x31, 8, L"Other Account Logon Events" },
-    { 0x32, 8, L"Kerberos Authentication Service" },
+    { 0x00, 0, L"Security State Change", 1 },
+    { 0x01, 0, L"Security System Extension", 0 },
+    { 0x02, 0, L"System Integrity", 3 },
+    { 0x03, 0, L"IPsec Driver", 0 },
+    { 0x04, 0, L"Other System Events", 3 },
+    { 0x05, 1, L"Logon", 3 },
+    { 0x06, 1, L"Logoff", 1 },
+    { 0x07, 1, L"Account Lockout", 1 },
+    { 0x08, 1, L"IPsec Main Mode", 0 },
+    { 0x09, 1, L"IPsec Quick Mode", 0 },
+    { 0x0a, 1, L"IPsec Extended Mode", 0 },
+    { 0x0b, 1, L"Special Logon", 1 },
+    { 0x0c, 1, L"Other Logon/Logoff Events", 0 },
+    { 0x33, 1, L"Network Policy Server", 3 },
+    { 0x37, 1, L"User / Device Claims", 0 },
+    { 0x39, 1, L"Group Membership", 0 },
+    { 0x3b, 1, L"Access Rights", 0 },
+    { 0x0d, 2, L"File System", 0 },
+    { 0x0e, 2, L"Registry", 0 },
+    { 0x0f, 2, L"Kernel Object", 0 },
+    { 0x10, 2, L"SAM", 0 },
+    { 0x11, 2, L"Certification Services", 0 },
+    { 0x12, 2, L"Application Generated", 0 },
+    { 0x13, 2, L"Handle Manipulation", 0 },
+    { 0x14, 2, L"File Share", 0 },
+    { 0x15, 2, L"Filtering Platform Packet Drop", 0 },
+    { 0x16, 2, L"Filtering Platform Connection", 0 },
+    { 0x17, 2, L"Other Object Access Events", 0 },
+    { 0x34, 2, L"Detailed File Share", 0 },
+    { 0x35, 2, L"Removable Storage", 0 },
+    { 0x36, 2, L"Central Policy Staging", 0 },
+    { 0x18, 3, L"Sensitive Privilege Use", 0 },
+    { 0x19, 3, L"Non Sensitive Privilege Use", 0 },
+    { 0x1a, 3, L"Other Privilege Use Events", 0 },
+    { 0x1b, 4, L"Process Creation", 0 },
+    { 0x1c, 4, L"Process Termination", 0 },
+    { 0x1d, 4, L"DPAPI Activity", 0 },
+    { 0x1e, 4, L"RPC Events", 0 },
+    { 0x38, 4, L"Plug and Play Events", 0 },
+    { 0x3a, 4, L"Token Right Adjusted Events", 0 },
+    { 0x1f, 5, L"Audit Policy Change", 1 },
+    { 0x20, 5, L"Authentication Policy Change", 1 },
+    { 0x21, 5, L"Authorization Policy Change", 0 },
+    { 0x22, 5, L"MPSSVC Rule-Level Policy Change", 0 },
+    { 0x23, 5, L"Filtering Platform Policy Change", 0 },
+    { 0x24, 5, L"Other Policy Change Events", 0 },
+    { 0x25, 6, L"User Account Management", 1 },
+    { 0x26, 6, L"Computer Account Management", 0 },
+    { 0x27, 6, L"Security Group Management", 1 },
+    { 0x28, 6, L"Distribution Group Management", 0 },
+    { 0x29, 6, L"Application Group Management", 0 },
+    { 0x2a, 6, L"Other Account Management Events", 0 },
+    { 0x2b, 7, L"Directory Service Access", 0 },
+    { 0x2c, 7, L"Directory Service Changes", 0 },
+    { 0x2d, 7, L"Directory Service Replication", 0 },
+    { 0x2e, 7, L"Detailed Directory Service Replication", 0 },
+    { 0x2f, 8, L"Credential Validation", 0 },
+    { 0x30, 8, L"Kerberos Service Ticket Operations", 0 },
+    { 0x31, 8, L"Other Account Logon Events", 0 },
+    { 0x32, 8, L"Kerberos Authentication Service", 0 },
 };
 
 static void make_guid(GUID *guid, DWORD data1, WORD data2)
@@ -142,6 +144,25 @@ static int find_subcategory(const GUID *guid)
     for (i = 0; i < ARRAY_SIZE(subcategories); i++)
         if (guid->Data1 == AUDIT_SUBCATEGORY_BASE + subcategories[i].id) return i;
     return -1;
+}
+
+static BOOL security_privilege_enabled(void)
+{
+    PRIVILEGE_SET privileges;
+    HANDLE token;
+    BOOL result = FALSE;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token) &&
+        !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return FALSE;
+    privileges.PrivilegeCount = 1;
+    privileges.Control = PRIVILEGE_SET_ALL_NECESSARY;
+    privileges.Privilege[0].Attributes = 0;
+    if (!LookupPrivilegeValueW(NULL, L"SeSecurityPrivilege", &privileges.Privilege[0].Luid) ||
+        !PrivilegeCheck(token, &privileges, &result))
+        result = FALSE;
+    CloseHandle(token);
+    return result;
 }
 
 static BOOLEAN fail(DWORD error)
@@ -226,6 +247,8 @@ void NTAPI AuditFree(PVOID Buffer)
     LocalFree(Buffer);
 }
 
+#define AUDIT_SYSTEM_DEFAULTS 0xffffffff
+
 static BOOLEAN query_policy(const GUID *guids, ULONG count, ULONG value, PAUDIT_POLICY_INFORMATION *out)
 {
     LNT_AUDIT_POLICY_INFORMATION *info;
@@ -240,7 +263,7 @@ static BOOLEAN query_policy(const GUID *guids, ULONG count, ULONG value, PAUDIT_
         int sub = find_subcategory(&guids[i]);
 
         info[i].AuditSubCategoryGuid = guids[i];
-        info[i].AuditingInformation = value;
+        info[i].AuditingInformation = value == AUDIT_SYSTEM_DEFAULTS ? subcategories[sub].defaults : value;
         category_guid(&info[i].AuditCategoryGuid, subcategories[sub].category);
     }
     *out = (PAUDIT_POLICY_INFORMATION)info;
@@ -254,8 +277,8 @@ BOOLEAN WINAPI AuditQuerySystemPolicy(const GUID *pSubCategoryGuids, ULONG dwPol
     if (!ppAuditPolicy) return fail(ERROR_INVALID_PARAMETER);
     *ppAuditPolicy = NULL;
 
-    /* FIXME: the local security authority keeps no audit policy and generates no audit events */
-    return query_policy(pSubCategoryGuids, dwPolicyCount, POLICY_AUDIT_EVENT_NONE, ppAuditPolicy);
+    /* FIXME: the local security authority keeps no audit policy and generates no audit events; this is the Windows 11 default */
+    return query_policy(pSubCategoryGuids, dwPolicyCount, AUDIT_SYSTEM_DEFAULTS, ppAuditPolicy);
 }
 
 BOOLEAN WINAPI AuditSetSystemPolicy(PAUDIT_POLICY_INFORMATION pAuditPolicy, ULONG dwPolicyCount)
@@ -270,8 +293,9 @@ BOOLEAN WINAPI AuditComputeEffectivePolicyBySid(const PSID pSid, const GUID *pSu
 {
     TRACE("%p %p %lu %p\n", pSid, pSubCategoryGuids, dwPolicyCount, ppAuditPolicy);
 
-    if (!pSid || !IsValidSid(pSid)) return fail(ERROR_INVALID_PARAMETER);
-    return query_policy(pSubCategoryGuids, dwPolicyCount, POLICY_AUDIT_EVENT_NONE, ppAuditPolicy);
+    if (!pSid || !ppAuditPolicy) return fail(ERROR_INVALID_PARAMETER);
+    *ppAuditPolicy = NULL;
+    return fail(ERROR_NOT_SUPPORTED);
 }
 
 BOOLEAN WINAPI AuditQueryPerUserPolicy(const PSID pSid, const GUID *pSubCategoryGuids, ULONG dwPolicyCount,
@@ -324,6 +348,7 @@ BOOLEAN WINAPI AuditQueryGlobalSaclW(PCWSTR ObjectTypeName, PACL *Acl)
     TRACE("%s %p\n", debugstr_w(ObjectTypeName), Acl);
 
     if (!ObjectTypeName || !Acl) return fail(ERROR_INVALID_PARAMETER);
+    if (!security_privilege_enabled()) return fail(ERROR_PRIVILEGE_NOT_HELD);
     if (wcscmp(ObjectTypeName, L"File") && wcscmp(ObjectTypeName, L"Key")) return fail(ERROR_INVALID_PARAMETER);
     *Acl = NULL;
     return TRUE;

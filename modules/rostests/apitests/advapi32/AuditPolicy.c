@@ -77,7 +77,8 @@ START_TEST(AuditPolicy)
             ok(IsEqualGUID(&Policy[0].AuditCategoryGuid, &TestAuditLogon), "the category of Logon is wrong\n");
             ok(!(Policy[1].AuditingInformation & ~(POLICY_AUDIT_EVENT_SUCCESS | POLICY_AUDIT_EVENT_FAILURE | POLICY_AUDIT_EVENT_NONE)),
                "auditing information %#lx\n", Policy[1].AuditingInformation);
-            trace("Logon auditing %#lx, process creation auditing %#lx\n", Policy[0].AuditingInformation, Policy[1].AuditingInformation);
+            ok(Policy[0].AuditingInformation == (POLICY_AUDIT_EVENT_SUCCESS | POLICY_AUDIT_EVENT_FAILURE) && Policy[1].AuditingInformation == 0,
+               "Logon auditing %#lx, process creation auditing %#lx\n", Policy[0].AuditingInformation, Policy[1].AuditingInformation);
             AuditFree(Policy);
         }
     }
@@ -90,7 +91,7 @@ START_TEST(AuditPolicy)
     if (CreateWellKnownSid(WinBuiltinUsersSid, NULL, SidBuffer, &SidSize))
     {
         Ret = AuditComputeEffectivePolicyBySid(SidBuffer, Query, 2, (PAUDIT_POLICY_INFORMATION *)&Policy);
-        trace("AuditComputeEffectivePolicyBySid: %d, %lu\n", Ret, Ret ? 0 : GetLastError());
+        ok(!Ret && GetLastError() == ERROR_NOT_SUPPORTED, "AuditComputeEffectivePolicyBySid: %d, %lu\n", Ret, Ret ? 0 : GetLastError());
         if (Ret && Policy) AuditFree(Policy);
     }
     Ret = AuditEnumeratePerUserPolicy(&SidArray);
