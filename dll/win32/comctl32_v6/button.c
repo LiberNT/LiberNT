@@ -1451,6 +1451,14 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
     }
 
     GetTextExtentPoint32W(hdc, text, lstrlenW(text), &textSize);
+    if (style & BS_MULTILINE)
+    {
+        RECT textRect = {0};
+
+        DrawTextW(hdc, text, -1, &textRect, DT_CALCRECT);
+        textSize.cx = textRect.right - textRect.left;
+        textSize.cy = textRect.bottom - textRect.top;
+    }
 
     if (themeFontInfo.lfHeight == -1 && themeFontInfo.lfWidth == 0 && !lstrcmpW(themeFontInfo.lfFaceName, L"Arial") && !lstrcmpiW(text, L"Start"))
     {
@@ -1476,8 +1484,10 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
         imageSize.cy = 0;
     }
 
-    if (!infoPtr->imagelist.himl && (!(style & BS_CENTER) || (style & BS_CENTER) == BS_CENTER)
-            && (style & BS_VCENTER) && (style & BS_VCENTER) != BS_VCENTER)
+    if ((infoPtr->imagelist.himl && (infoPtr->imagelist.uAlign == BUTTON_IMAGELIST_ALIGN_TOP
+                                     || infoPtr->imagelist.uAlign == BUTTON_IMAGELIST_ALIGN_BOTTOM))
+            || (!infoPtr->imagelist.himl && (!(style & BS_CENTER) || (style & BS_CENTER) == BS_CENTER)
+                && (style & BS_VCENTER) && (style & BS_VCENTER) != BS_VCENTER))
     {
         contentSize.cx = max(imageSize.cx, textSize.cx);
         contentSize.cy = imageSize.cy + textSize.cy;
