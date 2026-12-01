@@ -23,6 +23,7 @@ extern void func_minmax(void);
 extern void func_erf_special(void);
 extern void func_exp(void);
 extern void func_exp2_range(void);
+extern void func_mbrtoc16(void);
 extern void func_hypot(void);
 extern void func_hypotf_range(void);
 extern void func_frexp(void);
@@ -86,6 +87,7 @@ const struct test winetest_testlist[] =
     { "erf_special", func_erf_special },
     { "exp", func_exp },
     { "exp2_range", func_exp2_range },
+    { "mbrtoc16", func_mbrtoc16 },
     { "hypot", func_hypot },
     { "hypotf_range", func_hypotf_range },
     { "frexp", func_frexp },

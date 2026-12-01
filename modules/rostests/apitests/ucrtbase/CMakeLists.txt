@@ -30,6 +30,7 @@ list(APPEND SOURCE
     erf_special.c
     ../crt/exp.c
     exp2_range.c
+    mbrtoc16.c
     hypot.c
     hypotf_range.c
     ../crt/frexp.c
