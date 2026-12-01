@@ -388,8 +388,8 @@
 @ stdcall RpcCancelAsyncCall(ptr long) RpcAsyncCancelCall
 @ stdcall RpcCancelThread(ptr)
 @ stdcall RpcCancelThreadEx(ptr long)
-@ stub RpcCertGeneratePrincipalNameA
-@ stub RpcCertGeneratePrincipalNameW
+@ stdcall RpcCertGeneratePrincipalNameA(ptr long ptr)
+@ stdcall RpcCertGeneratePrincipalNameW(ptr long ptr)
 @ stdcall RpcCompleteAsyncCall(ptr ptr) RpcAsyncCompleteCall
 @ stdcall RpcEpRegisterA(ptr ptr ptr str)
 @ stdcall RpcEpRegisterNoReplaceA(ptr ptr ptr str)
