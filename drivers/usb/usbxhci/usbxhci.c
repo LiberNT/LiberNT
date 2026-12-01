@@ -14686,7 +14686,6 @@ XHCI_StartController(PVOID MiniPortExtension,
         return Status;
 
     XHCI_ProgramInterrupterState(Extension);
-    XHCI_EnableInterrupts(Extension);
 
     Status = XHCI_RunController(Extension);
     if (Status != MP_STATUS_SUCCESS)
@@ -14717,7 +14716,6 @@ XHCI_StartController(PVOID MiniPortExtension,
             return Status;
 
         XHCI_ProgramInterrupterState(Extension);
-        XHCI_EnableInterrupts(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
@@ -14760,7 +14758,6 @@ XHCI_StartController(PVOID MiniPortExtension,
             return Status;
 
         XHCI_ProgramInterrupterState(Extension);
-        XHCI_EnableInterrupts(Extension);
 
         Status = XHCI_RunController(Extension);
         if (Status != MP_STATUS_SUCCESS)
