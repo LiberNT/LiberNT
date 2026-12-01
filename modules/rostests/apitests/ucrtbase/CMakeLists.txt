@@ -34,6 +34,7 @@ list(APPEND SOURCE
     minmax.c
     wcsset_s.c
     erf_special.c
+    wmemmove_s.c
     ../crt/exp.c
     exp2_range.c
     hypot.c
