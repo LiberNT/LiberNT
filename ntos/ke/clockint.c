@@ -950,7 +950,8 @@ KiChargeRunTime(
     if (Thread == NULL)
         return;
 
-    Process = Thread->ApcState.Process;
+    Process = (Thread == Prcb->IdleThread) ? Thread->Process : Thread->ApcState.Process;
+    ASSERT((Thread != Prcb->IdleThread) || (Process != NULL));
 
     if (Irql > DISPATCH_LEVEL)
     {
@@ -969,14 +970,14 @@ KiChargeRunTime(
         Thread->UserTime += Ticks;
         Prcb->UserTime += Ticks;
         if (Process != NULL)
-            Process->UserTime += Ticks;
+            InterlockedExchangeAdd((PLONG)&Process->UserTime, (LONG)Ticks);
     }
     else
     {
         Thread->KernelTime += Ticks;
         Prcb->KernelTime += Ticks;
         if (Process != NULL)
-            Process->KernelTime += Ticks;
+            InterlockedExchangeAdd((PLONG)&Process->KernelTime, (LONG)Ticks);
     }
 
     /* DPCs queued here without an interrupt of their own are drained on the tick */

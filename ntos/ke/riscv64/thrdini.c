@@ -346,7 +346,7 @@ KiRiscvRefreshProcessorRunTime(
         Ticks = HalpRiscvQuerySuspendedClockTicks(Prcb->Number);
         if (Ticks != 0)
         {
-            PKPROCESS Process = Prcb->IdleThread->ApcState.Process;
+            PKPROCESS Process = Prcb->IdleThread->Process;
 
             ASSERT(Prcb->CurrentThread == Prcb->IdleThread);
             Prcb->KernelTime += Ticks;
