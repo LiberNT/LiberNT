@@ -255,18 +255,20 @@ IntDesktopObjectParse(IN PVOID ParseObject,
         return Status;
     }
     RtlZeroMemory(Desktop, sizeof(DESKTOP));
+
+    /* Assign the session ID to the desktop; a body whose bind fails is still deleted in its session */
+    Desktop->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
+    ASSERT(Desktop->dwSessionId == WinStaObject->dwSessionId);
+
+    /* A registry that closed since the record was prepared refuses the bind */
     Status = ExBindWin32Record(Record, Desktop);
-    ASSERT(Status == STATUS_SUCCESS);
+    ASSERT(Status == STATUS_SUCCESS || Status == STATUS_PROCESS_IS_TERMINATING);
     if (!NT_SUCCESS(Status))
     {
         ExSetWin32ObjectLife(Desktop, ExWin32LifeFailed);
         ObDereferenceObject(Desktop);
         return Status;
     }
-
-    /* Assign the session ID to the desktop */
-    Desktop->dwSessionId = PsGetCurrentProcessSessionId(); // gSessionId
-    ASSERT(Desktop->dwSessionId == WinStaObject->dwSessionId);
 
     /* Assign security to the desktop we have created */
     if (UserTestStationHook(L"LiberNTDesktopSecurityFail", Desktop->dwSessionId))
@@ -925,8 +927,9 @@ IntReleaseDesktopResources(
     if (pdesk->rpwinstaParent != NULL && pdesk->rpwinstaParent->ActiveDesktop == pdesk)
         pdesk->rpwinstaParent->ActiveDesktop = NULL;
 
-    /* Free the heap */
+    /* Free the heap; the cutoff sweep and a later Delete may both release the same body */
     IntFreeDesktopHeap(pdesk);
+    pdesk->pDeskInfo = NULL;
     IntClearDesktopResource(pdesk, DESKTOP_RESOURCE_INFO);
     IntClearDesktopResource(pdesk, DESKTOP_RESOURCE_HEAP);
 

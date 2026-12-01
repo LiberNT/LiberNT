@@ -1477,8 +1477,9 @@ IntCreateRecordedWindowStation(
 
     /* Initialize the window station */
     InitializeListHead(&WindowStation->DesktopListHead);
+    /* A registry that closed since the record was prepared refuses the bind */
     Status = ExBindWin32Record(*Record, WindowStation);
-    ASSERT(Status == STATUS_SUCCESS);
+    ASSERT(Status == STATUS_SUCCESS || Status == STATUS_PROCESS_IS_TERMINATING);
     *Record = NULL;
     if (!NT_SUCCESS(Status))
     {
