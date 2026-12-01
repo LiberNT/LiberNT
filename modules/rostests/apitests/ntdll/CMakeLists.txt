@@ -145,6 +145,7 @@ list(APPEND SOURCE
     NtQueryAttributesFile.c
     NtQueryInformationFile.c
     NtQueryDirectoryFile.c
+    InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
     NtQueryInformationToken.c

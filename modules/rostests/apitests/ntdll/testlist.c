@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_LdrSystemDllRelocation(void);
+extern void func_InformationClassWin11(void);
 extern void func_CurrentDirectoryBlock(void);
 extern void func_ThreadLastSystemCall(void);
 extern void func_NtNotifyChangeKey(void);
@@ -292,6 +293,7 @@ extern void func_RtlCheckPortableOperatingSystem(void);
 const struct test winetest_testlist[] =
 {
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
+    { "InformationClassWin11", func_InformationClassWin11 },
     { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
     { "ThreadLastSystemCall", func_ThreadLastSystemCall },
     { "NtNotifyChangeKey", func_NtNotifyChangeKey },
