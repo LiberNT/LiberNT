@@ -138,6 +138,7 @@ list(APPEND SOURCE
     wcsicmp.c
     nextafter.c
     atan2_quadrants.c
+    strtok_s.c
     makepath_s.c
     wcschr.c
     wcscat_s.c
