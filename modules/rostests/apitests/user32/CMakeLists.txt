@@ -15,6 +15,7 @@ list(APPEND SOURCE
     CallWindowProc.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
+    CaptionMetrics.c
     CharFuncs.c
     CloseWindow.c
     ClipboardAccess.c
