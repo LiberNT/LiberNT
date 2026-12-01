@@ -44,6 +44,7 @@ extern void func_remquo(void);
 extern void func_setjmp(void);
 extern void func_rint(void);
 extern void func_sin(void);
+extern void func_mbrtowc(void);
 extern void func_cosh_range(void);
 extern void func_remainder(void);
 extern void func_sinh_range(void);
@@ -107,6 +108,7 @@ const struct test winetest_testlist[] =
     { "setjmp", func_setjmp },
     { "rint", func_rint },
     { "sin", func_sin },
+    { "mbrtowc", func_mbrtowc },
     { "cosh_range", func_cosh_range },
     { "remainder", func_remainder },
     { "sinh_range", func_sinh_range },

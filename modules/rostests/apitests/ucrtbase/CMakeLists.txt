@@ -50,6 +50,7 @@ list(APPEND SOURCE
     ../crt/setjmp.c
     rint.c
     ../crt/sin.c
+    mbrtowc.c
     cosh_range.c
     remainder.c
     sinh_range.c
