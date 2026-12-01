@@ -69,6 +69,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_vsnprintf.c
     ../crt/_vsnwprintf.c
     ../crt/_wcsicmp.c
+    ../crt/__wcsncnt.c
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c

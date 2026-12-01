@@ -984,7 +984,7 @@
 @ extern __wargv msvcr120.__wargv
 @ cdecl __wcserror(wstr) msvcr120.__wcserror
 @ cdecl __wcserror_s(ptr long wstr) msvcr120.__wcserror_s
-@ stub __wcsncnt
+@ cdecl __wcsncnt(wstr long)
 @ cdecl __wgetmainargs(ptr ptr ptr long ptr) msvcr120.__wgetmainargs
 @ extern __winitenv msvcr120.__winitenv
 @ cdecl _abnormal_termination() msvcr120._abnormal_termination

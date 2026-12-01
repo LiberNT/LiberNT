@@ -296,7 +296,7 @@
 @ extern __wargv MSVCRT___wargv
 @ cdecl __wcserror(wstr)
 @ cdecl -version=0x600+ __wcserror_s(ptr long wstr)
-# stub -version=0x600+ __wcsncnt(wstr long)
+@ cdecl -version=0x600+ __wcsncnt(wstr long)
 @ cdecl __wgetmainargs(ptr ptr ptr long ptr)
 @ extern __winitenv MSVCRT___winitenv
 @ cdecl -arch=i386 _abnormal_termination() __intrinsic_abnormal_termination
