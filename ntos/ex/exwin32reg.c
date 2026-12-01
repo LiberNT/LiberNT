@@ -64,12 +64,18 @@ ExpAssertWin32RetireDetachableLocked(
     _In_ PEX_WIN32_REGISTRY Registry);
 
 static
+BOOLEAN
+ExpWin32RetireUnprovedLocked(
+    _In_ PEX_WIN32_REGISTRY Registry);
+
+static
 VOID
 ExpWin32RetireRun(
     _In_ PEX_WIN32_REGISTRY Registry,
     _Inout_ PEX_WIN32_RECORD_PRIVATE Private,
     _In_ BOOLEAN Draining)
 {
+    BOOLEAN Swept;
     PVOID Body;
     KIRQL OldIrql;
 
@@ -82,10 +88,12 @@ ExpWin32RetireRun(
     ASSERT(Private->Sweep != ExpWin32SweepRunning);
     ASSERT(Private->Entry.State == ExRetireEntryRunning);
     Private->Retire = ExWin32RetireClaimed;
+    Swept = (Private->Sweep == ExpWin32SweepDone);
     Body = Private->Public.Body;
     KeReleaseSpinLock(&Registry->Lock, OldIrql);
 
-    ExpWin32RetireCallbacks.Delete(Body, Draining);
+    if (!Swept)
+        ExpWin32RetireCallbacks.Delete(Body, Draining);
     ExpUnbindWin32RecordDirect(&Private->Public);
     ExpWin32RetireCallbacks.Free(Body, Draining);
 }
@@ -455,7 +463,7 @@ NTAPI
 ExDetachWin32Registry(
     _Inout_ PEX_WIN32_REGISTRY Registry)
 {
-    BOOLEAN Release;
+    PVOID Session;
     KIRQL OldIrql;
 
     KeAcquireSpinLock(&Registry->Lock, &OldIrql);
@@ -464,11 +472,13 @@ ExDetachWin32Registry(
     ASSERT(ReadAcquire(&Registry->ClaimConsumed));
     ASSERT(IsListEmpty(&Registry->Admitted));
     ExpAssertWin32RetireDetachableLocked(Registry);
-    Release = (Registry->MmSession != NULL);
+    Session = Registry->MmSession;
     Registry->State = ExWin32RegistryDetached;
     Registry->MmSession = NULL;
     KeReleaseSpinLock(&Registry->Lock, OldIrql);
-    ASSERT(Release);
+    ASSERT(Session != NULL);
+    if (Session != NULL)
+        MmDereferenceSessionOfRegistry(Session);
     ExDereferenceWin32Registry(Registry);
 }
 
@@ -1041,6 +1051,26 @@ ExQueueWin32Retirement(
     return Inserted;
 }
 
+/* A Live record that still holds resources, or whose sweep has not returned, has no proved cleanup */
+static
+BOOLEAN
+ExpWin32RetireUnprovedLocked(
+    _In_ PEX_WIN32_REGISTRY Registry)
+{
+    PLIST_ENTRY Link;
+
+    for (Link = Registry->Records.Flink; Link != &Registry->Records; Link = Link->Flink)
+    {
+        PEX_WIN32_RECORD_PRIVATE Private =
+            EXP_WIN32_RECORD_PRIVATE(CONTAINING_RECORD(Link, EX_WIN32_RECORD, RegistryLink));
+
+        if (Private->Retire == ExWin32RetireLive &&
+            (Private->Sweep == ExpWin32SweepRunning || ReadAcquire(&Private->Public.Resources) != 0))
+            return TRUE;
+    }
+    return FALSE;
+}
+
 BOOLEAN
 NTAPI
 ExSealWin32Retirement(
@@ -1054,6 +1084,11 @@ ExSealWin32Retirement(
     KeAcquireSpinLock(&Registry->Lock, &OldIrql);
     ExpAssertWin32RegistryLocked(Registry);
     ASSERT(Registry->State == ExWin32RegistryClosing);
+    if (ExpWin32RetireUnprovedLocked(Registry))
+    {
+        KeReleaseSpinLock(&Registry->Lock, OldIrql);
+        return FALSE;
+    }
     Sealed = ExSealRetireQueueLocked(&EXP_WIN32_REGISTRY_PRIVATE(Registry)->Queue);
     for (Link = Registry->Records.Flink; Sealed && Link != &Registry->Records; Link = Link->Flink)
     {
@@ -1130,12 +1165,11 @@ ExpSweepWin32Records(
                 break;
             }
         }
-        if (Private == NULL)
+        if (Private == NULL || Release == NULL)
         {
             KeReleaseSpinLock(&Registry->Lock, OldIrql);
             return Progress;
         }
-        ASSERT(Release != NULL);
         Private->Sweep = ExpWin32SweepRunning;
         InterlockedIncrement(&Private->Public.References);
         Body = Private->Public.Body;
@@ -1143,7 +1177,6 @@ ExpSweepWin32Records(
         KeReleaseSpinLock(&Registry->Lock, OldIrql);
 
         Release(Body);
-        ASSERT(ReadAcquire(&Private->Public.Resources) == 0);
 
         KeAcquireSpinLock(&Registry->Lock, &OldIrql);
         ASSERT(Private->Sweep == ExpWin32SweepRunning);
@@ -1157,13 +1190,13 @@ ExpSweepWin32Records(
 }
 
 static
-VOID
+NTSTATUS
 ExpCompleteWin32Retirement(
     _Inout_ PEX_WIN32_REGISTRY Registry,
-    _In_opt_ const EX_WIN32_RETIRE_CUTOFF *Cutoff)
+    _In_ const EX_WIN32_RETIRE_CUTOFF *Cutoff)
 {
     PEX_WIN32_REGISTRY_PRIVATE RegistryPrivate = EXP_WIN32_REGISTRY_PRIVATE(Registry);
-    BOOLEAN Fenced, Progress;
+    BOOLEAN Fenced, Progress, Unproved;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -1178,14 +1211,21 @@ ExpCompleteWin32Retirement(
     for (;;)
     {
         ExDrainRetireQueue(&RegistryPrivate->Queue);
-        Progress = ExpSweepWin32Records(Registry, ExWin32Desktop, Cutoff != NULL ? Cutoff->Release[ExWin32Desktop] : NULL);
+        Progress = ExpSweepWin32Records(Registry, ExWin32Desktop, Cutoff->Release[ExWin32Desktop]);
         ExDrainRetireQueue(&RegistryPrivate->Queue);
-        Progress |= ExpSweepWin32Records(Registry, ExWin32WindowStation,
-                                         Cutoff != NULL ? Cutoff->Release[ExWin32WindowStation] : NULL);
-        if (!Progress && ExSealWin32Retirement(Registry))
+        Progress |= ExpSweepWin32Records(Registry, ExWin32WindowStation, Cutoff->Release[ExWin32WindowStation]);
+        if (Progress)
+            continue;
+        if (ExSealWin32Retirement(Registry))
             break;
+        KeAcquireSpinLock(&Registry->Lock, &OldIrql);
+        Unproved = ExpWin32RetireUnprovedLocked(Registry);
+        KeReleaseSpinLock(&Registry->Lock, OldIrql);
+        if (Unproved)
+            return STATUS_UNSUCCESSFUL;
     }
     RegistryPrivate->Completed = TRUE;
+    return STATUS_SUCCESS;
 }
 
 static
@@ -1244,16 +1284,16 @@ ExCompleteWin32Retirement(
     Registry = ExpFindRetiringWin32Registry(KeGetCurrentThread());
     if (Registry == NULL)
         return STATUS_NOT_FOUND;
-    ExpCompleteWin32Retirement(Registry, Cutoff);
-    return STATUS_SUCCESS;
+    return ExpCompleteWin32Retirement(Registry, Cutoff);
 }
 
-VOID
+BOOLEAN
 NTAPI
 ExEndWin32Retirement(
     _Inout_ PEX_WIN32_REGISTRY Registry)
 {
     PEX_WIN32_REGISTRY_PRIVATE Private = EXP_WIN32_REGISTRY_PRIVATE(Registry);
+    BOOLEAN Idle, Fenced;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -1263,9 +1303,27 @@ ExEndWin32Retirement(
     InitializeListHead(&Private->RetiringLink);
     Private->RetiringThread = NULL;
     KeReleaseSpinLock(&ExpWin32RetiringLock, OldIrql);
-    if (ExIsWin32RetirementEnabled() && !Private->Completed)
-        ExpCompleteWin32Retirement(Registry, NULL);
-    ASSERT(!ExIsWin32RetirementEnabled() || Private->Queue.Sealed);
+    if (!ExIsWin32RetirementEnabled())
+        return TRUE;
+    if (Private->Completed)
+    {
+        ASSERT(Private->Queue.Sealed);
+        return TRUE;
+    }
+
+    KeAcquireSpinLock(&Registry->Lock, &OldIrql);
+    Fenced = Private->Queue.TransferRequested;
+    KeReleaseSpinLock(&Registry->Lock, OldIrql);
+    if (!Fenced)
+        ExFenceRetireQueue(&Private->Queue);
+    KeAcquireSpinLock(&Registry->Lock, &OldIrql);
+    Idle = IsListEmpty(&Registry->Records) && IsListEmpty(&Private->Queue.List) &&
+           IsListEmpty(&Private->Queue.DrainOwned) && Private->Queue.Outstanding == 0;
+    KeReleaseSpinLock(&Registry->Lock, OldIrql);
+    if (!Idle || !ExSealWin32Retirement(Registry))
+        return FALSE;
+    Private->Completed = TRUE;
+    return TRUE;
 }
 
 VOID

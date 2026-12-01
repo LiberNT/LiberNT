@@ -1291,8 +1291,14 @@ DriverUnload(IN PDRIVER_OBJECT DriverObject)
         {
             { NULL, IntRetireStationResources, IntRetireDesktopResources }
         };
+        NTSTATUS Status = ExCompleteWin32Retirement(&Cutoff);
 
-        ExCompleteWin32Retirement(&Cutoff);
+        if (!NT_SUCCESS(Status) && Status != STATUS_NOT_SUPPORTED && Status != STATUS_NOT_FOUND)
+        {
+            /* Objects still hold session resources: tearing USER and GDI down under them would free what they use */
+            DPRINT1("Session retirement did not complete (0x%08lx); keeping the window manager's state\n", Status);
+            return;
+        }
     }
 
     GDIOBJ_vDeleteSessionObjects(GDIObjType_DC_TYPE);

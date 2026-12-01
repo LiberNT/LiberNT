@@ -166,6 +166,7 @@ NTSTATUS NTAPI MmAttachSessionTarget(PVOID SessionEntry, PKAPC_STATE State, PULO
 NTSTATUS NTAPI MmParkSessionTarget(PVOID SessionEntry, ULONG Generation, PMM_SESSION_TARGET_WAIT Wait);
 BOOLEAN NTAPI MmCancelSessionTarget(PVOID SessionEntry, PMM_SESSION_TARGET_WAIT Wait);
 VOID NTAPI MmJoinSessionTargets(PVOID SessionEntry);
+VOID NTAPI MmDereferenceSessionOfRegistry(PVOID SessionEntry);
 VOID MiSessionPublishProcess(PEPROCESS Process);
 VOID NTAPI MmPublishSessionProcess(PEPROCESS Process);
 VOID NTAPI MmDetachSession(PVOID SessionEntry, PKAPC_STATE State);

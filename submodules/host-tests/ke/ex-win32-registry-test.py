@@ -141,6 +141,7 @@ static void ExQueueWorkItem(WORK_QUEUE_ITEM *I, WORK_QUEUE_TYPE T) { (void)I; (v
 #define STATUS_PENDING ((NTSTATUS)0x00000103L)
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
 #define STATUS_NOT_FOUND ((NTSTATUS)0xC0000225L)
+#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
 #define ReadPointerAcquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 typedef void (NTAPI *PMM_SESSION_TARGET_ROUTINE)(PVOID Context);
 typedef struct _MM_SESSION_TARGET_WAIT { LIST_ENTRY Link; PMM_SESSION_TARGET_ROUTINE Routine; PVOID Context; BOOLEAN Parked; } MM_SESSION_TARGET_WAIT, *PMM_SESSION_TARGET_WAIT;
@@ -148,9 +149,11 @@ typedef struct { int Attached; } KAPC_STATE, *PKAPC_STATE;
 static NTSTATUS FakeAttachStatus = STATUS_SUCCESS, FakeParkStatus = STATUS_PENDING;
 static int FakeAttaches, FakeDetaches, FakeParks, FakeCancels, FakeJoins, FakeAttachedNow;
 static PMM_SESSION_TARGET_WAIT FakeParkedWait;
+static volatile LONG FakeSessionRefs;
+static void MmDereferenceSessionOfRegistry(PVOID S) { CHECK(S != NULL && __atomic_sub_fetch(&FakeSessionRefs, 1, __ATOMIC_SEQ_CST) >= 0); }
 static NTSTATUS MmAttachSessionTarget(PVOID S, PKAPC_STATE A, ULONG *G)
 {
-    CHECK(S != NULL && Irql == PASSIVE_LEVEL);
+    CHECK(S != NULL && Irql == PASSIVE_LEVEL && FakeSessionRefs > 0);
     *G = 7;
     if (!NT_SUCCESS(FakeAttachStatus)) return FakeAttachStatus;
     CHECK(!FakeAttachedNow);
@@ -160,19 +163,19 @@ static NTSTATUS MmAttachSessionTarget(PVOID S, PKAPC_STATE A, ULONG *G)
 static void MmDetachSession(PVOID S, PKAPC_STATE A) { CHECK(S != NULL && A->Attached && FakeAttachedNow); FakeDetaches++; FakeAttachedNow = 0; A->Attached = 0; }
 static NTSTATUS MmParkSessionTarget(PVOID S, ULONG G, PMM_SESSION_TARGET_WAIT W)
 {
-    CHECK(S != NULL && G == 7 && W->Routine != NULL);
+    CHECK(S != NULL && G == 7 && W->Routine != NULL && FakeSessionRefs > 0);
     if (FakeParkStatus == STATUS_PENDING) { CHECK(FakeParkedWait == NULL); FakeParkedWait = W; W->Parked = TRUE; FakeParks++; }
     return FakeParkStatus;
 }
 static BOOLEAN MmCancelSessionTarget(PVOID S, PMM_SESSION_TARGET_WAIT W)
 {
-    CHECK(S != NULL);
+    CHECK(S != NULL && FakeSessionRefs > 0);
     FakeCancels++;
     if (FakeParkedWait != W) return FALSE;
     FakeParkedWait = NULL; W->Parked = FALSE;
     return TRUE;
 }
-static void MmJoinSessionTargets(PVOID S) { CHECK(S != NULL); FakeJoins++; }
+static void MmJoinSessionTargets(PVOID S) { CHECK(S != NULL && FakeSessionRefs > 0); FakeJoins++; }
 static void FakeFireParkedWait(void) { PMM_SESSION_TARGET_WAIT W = FakeParkedWait; CHECK(W != NULL); FakeParkedWait = NULL; W->Parked = FALSE; W->Routine(W->Context); }
 static LONG ObCounts[4096];
 extern int Bodies[4096];
@@ -227,11 +230,18 @@ static int SessionToken;
 
 static void Reset(const char *Name) { Scenario = Name; PoolFailAfter = -1; CHECK(PoolLive == 0); }
 
+static NTSTATUS FakeClaimWin32Registry(PEX_WIN32_REGISTRY R, PVOID S, ULONG Id)
+{
+    NTSTATUS Status = ExClaimWin32Registry(R, S, Id);
+    if (NT_SUCCESS(Status)) __atomic_add_fetch(&FakeSessionRefs, 1, __ATOMIC_SEQ_CST);
+    return Status;
+}
+
 static PEX_WIN32_REGISTRY Published(void)
 {
     PEX_WIN32_REGISTRY R;
     CHECK(ExCreateWin32Registry(3, &R) == STATUS_SUCCESS);
-    CHECK(ExClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
+    CHECK(FakeClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
     CHECK(ExConsumeWin32Claim(R));
     ExPublishWin32Registry(R);
     return R;
@@ -264,6 +274,7 @@ static void Expect(void (*Body)(void), const char *Name)
 }
 
 static int RetireDeletes, RetireFrees, RetireDraining;
+static PVOID RetirePendingFree, RetireLastFree;
 static PVOID RetireLastBody;
 static void NTAPI NestedRetireDelete(PVOID Body, BOOLEAN Draining);
 static int NestedMode;
@@ -272,8 +283,9 @@ static void NTAPI DispatchRetireDelete(PVOID Body, BOOLEAN Draining) { if (Neste
 static void NTAPI FakeRetireDelete(PVOID Body, BOOLEAN Draining)
 {
     CHECK(ExQueryWin32RetireState(Body) == ExWin32RetireClaimed);
-    CHECK(RetireDeletes == RetireFrees);
+    CHECK(RetirePendingFree == NULL);
     CHECK(Draining || FakeAttachedNow);
+    RetirePendingFree = Body;
     if (ExQueryWin32Resources(Body) != 0)
         ExClearWin32Resource(Body, ExQueryWin32Resources(Body));
     RetireDeletes++;
@@ -282,8 +294,10 @@ static void NTAPI FakeRetireDelete(PVOID Body, BOOLEAN Draining)
 }
 static void NTAPI FakeRetireFree(PVOID Body, BOOLEAN Draining)
 {
-    CHECK(Body == RetireLastBody && Draining == RetireDraining);
+    CHECK(RetirePendingFree == NULL || (Body == RetirePendingFree && Draining == RetireDraining));
     CHECK(ExQueryWin32RetireState(Body) == ExWin32RetireLive);
+    RetirePendingFree = NULL;
+    RetireLastFree = Body;
     RetireFrees++;
 }
 static void RegisterRetire(void)
@@ -311,10 +325,17 @@ static void FakeObZero(PVOID Body)
 static PEX_RETIRE_QUEUE QueueOf(PEX_WIN32_REGISTRY R);
 static PVOID CutoffParent[4096];
 static int CutoffReleases;
+static PVOID DropDuringRelease;
 static void NTAPI FakeReleaseResources(PVOID Body)
 {
     ULONG Resources = ExQueryWin32Resources(Body);
     PVOID Parent = CutoffParent[(int *)Body - Bodies];
+    if (Body == DropDuringRelease)
+    {
+        DropDuringRelease = NULL;
+        CHECK(ObCounts[(int *)Body - Bodies] == 2);
+        ObDereferenceObject(Body);
+    }
     CHECK(Irql == PASSIVE_LEVEL && !FakeAttachedNow && Resources != 0);
     CutoffReleases++;
     ExClearWin32Resource(Body, Resources);
@@ -342,13 +363,72 @@ static PVOID CreateCounted(PEX_WIN32_REGISTRY R, int Index, EX_WIN32_OBJECT_TYPE
     ExSetWin32ObjectLife(B, ExWin32LifeReady);
     return B;
 }
-static void CutoffWithoutReleaser(void)
+static void ExpectOk(void (*Body)(void), const char *Name)
+{
+    pid_t Child;
+    int Status;
+    fflush(stdout);
+    Child = fork();
+    if (Child == 0) { Scenario = Name; Body(); _exit(0); }
+    waitpid(Child, &Status, 0);
+    if (!WIFEXITED(Status) || WEXITSTATUS(Status) != 0) { printf("%s: failed in its child\n", Name); exit(1); }
+}
+static void EndWithoutCutoffRefuses(void)
 {
     PEX_WIN32_REGISTRY R = Published();
+    PVOID B;
     RegisterRetire();
-    CreateCounted(R, 70, ExWin32Desktop, 1, 4);
+    B = CreateCounted(R, 70, ExWin32Desktop, 1, 4);
+    CutoffReleases = 0;
+    CHECK(ExCompleteWin32Retirement(&FakeCutoff) == STATUS_NOT_FOUND);
     BeginRetire(R);
-    ExEndWin32Retirement(R);
+    CHECK(!ExEndWin32Retirement(R));
+    CHECK(!QueueOf(R)->Sealed && ExQueryWin32RetireState(B) == ExWin32RetireLive && ExQueryWin32Resources(B) == 4);
+    CHECK(CutoffReleases == 0 && RetireDeletes == 0);
+}
+static void EndWithoutCutoffRefusesResourceFree(void)
+{
+    PEX_WIN32_REGISTRY R = Published();
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 76, ExWin32Desktop, 1, 0);
+    BeginRetire(R);
+    CHECK(!ExEndWin32Retirement(R));
+    CHECK(!QueueOf(R)->Sealed && ExQueryWin32RetireState(B) == ExWin32RetireLive);
+}
+static void NTAPI LeakyRelease(PVOID Body)
+{
+    CutoffReleases++;
+    ExClearWin32Resource(Body, ExQueryWin32Resources(Body) & ~0x4u);
+}
+static void IncompleteCutoffRefusesSeal(void)
+{
+    static const EX_WIN32_RETIRE_CUTOFF Leaky = { { NULL, FakeReleaseResources, LeakyRelease } };
+    PEX_WIN32_REGISTRY R = Published();
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 73, ExWin32Desktop, 1, 0x4 | 0x2);
+    CutoffReleases = SyncBodyOnlyFrees = SyncWin32Deletes = 0;
+    BeginRetire(R);
+    CHECK(ExCompleteWin32Retirement(&Leaky) == STATUS_UNSUCCESSFUL);
+    CHECK(CutoffReleases == 1 && !QueueOf(R)->Sealed && ExQueryWin32Resources(B) == 0x4);
+    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireLive);
+    CHECK(!ExSealWin32Retirement(R));
+    CHECK(!ExEndWin32Retirement(R));
+    ObDereferenceObject(B);
+    CHECK(ExQueryWin32RetireState(B) == ExWin32RetireQueued && SyncBodyOnlyFrees == 0 && SyncWin32Deletes == 0);
+    CHECK(RetireDeletes == 0 && RetireFrees == 0);
+}
+static void MissingReleaserFails(void)
+{
+    static const EX_WIN32_RETIRE_CUTOFF NoDesktop = { { NULL, FakeReleaseResources, NULL } };
+    PEX_WIN32_REGISTRY R = Published();
+    PVOID B;
+    RegisterRetire();
+    B = CreateCounted(R, 74, ExWin32Desktop, 1, 0x1);
+    BeginRetire(R);
+    CHECK(ExCompleteWin32Retirement(&NoDesktop) == STATUS_UNSUCCESSFUL);
+    CHECK(!QueueOf(R)->Sealed && ExQueryWin32Resources(B) == 0x1 && ExQueryWin32RetireState(B) == ExWin32RetireLive);
 }
 static void ResourcesAtBodyOnly(void)
 {
@@ -426,9 +506,9 @@ static void FreeWithRecord(void) { PEX_WIN32_REGISTRY R = Published(); Create(R,
 static void WaitWhileAdmitted(void) { EX_WIN32_PIN P; PEX_WIN32_REGISTRY R = Published(); CHECK(ExAdmitWin32Registry(R, &P) == STATUS_SUCCESS); ExCloseWin32Registry(R); ExWaitWin32RegistryRundown(R); }
 static void AttachedPrepare(void) { PEX_WIN32_RECORD Rec; EX_WIN32_PIN P; FakeAttached = 1; ExPrepareWin32SessionRecord(ExWin32Desktop, &Rec, &P); }
 static void SecondClose(void) { PEX_WIN32_REGISTRY R = Published(); ExCloseWin32Registry(R); ExCloseWin32Registry(R); }
-static void PublishUnconsumed(void) { PEX_WIN32_REGISTRY R; ExCreateWin32Registry(1, &R); ExClaimWin32Registry(R, &SessionToken, 7); ExPublishWin32Registry(R); }
+static void PublishUnconsumed(void) { PEX_WIN32_REGISTRY R; ExCreateWin32Registry(1, &R); FakeClaimWin32Registry(R, &SessionToken, 7); ExPublishWin32Registry(R); }
 
-static void DetachUnconsumed(void) { PEX_WIN32_REGISTRY R; ExCreateWin32Registry(1, &R); ExClaimWin32Registry(R, &SessionToken, 7); ExCloseWin32Registry(R); ExDetachWin32Registry(R); }
+static void DetachUnconsumed(void) { PEX_WIN32_REGISTRY R; ExCreateWin32Registry(1, &R); FakeClaimWin32Registry(R, &SessionToken, 7); ExCloseWin32Registry(R); ExDetachWin32Registry(R); }
 static void DetachPublished(void) { PEX_WIN32_REGISTRY R = Published(); ExDetachWin32Registry(R); }
 static void LifeTwice(void) { PEX_WIN32_REGISTRY R = Published(); PVOID B = Create(R, 5, ExWin32Desktop); ExSetWin32ObjectLife(B, ExWin32LifeReady); ExSetWin32ObjectLife(B, ExWin32LifeFailed); }
 static PEX_WIN32_REGISTRY Shared;
@@ -585,8 +665,8 @@ int main(void)
     Reset("claim-outcomes");
     CHECK(ExCreateWin32Registry(5, &R) == STATUS_SUCCESS);
     CHECK(ExPrepareWin32Record(R, ExWin32Desktop, &Record) == STATUS_PROCESS_IS_TERMINATING);
-    CHECK(ExClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
-    CHECK(ExClaimWin32Registry(R, &SessionToken, 7) == STATUS_IMAGE_ALREADY_LOADED);
+    CHECK(FakeClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
+    CHECK(FakeClaimWin32Registry(R, &SessionToken, 7) == STATUS_IMAGE_ALREADY_LOADED);
     CHECK(ExPrepareWin32Record(R, ExWin32Desktop, &Record) == STATUS_RETRY);
     CHECK(ExAdmitWin32Registry(R, &Pin) == STATUS_RETRY);
     CHECK(ExConsumeWin32Claim(R) && !ExConsumeWin32Claim(R));
@@ -601,7 +681,7 @@ int main(void)
         pthread_t C[4];
         int j;
         CHECK(ExCreateWin32Registry(6, &Shared) == STATUS_SUCCESS);
-        CHECK(ExClaimWin32Registry(Shared, &SessionToken, 7) == STATUS_SUCCESS);
+        CHECK(FakeClaimWin32Registry(Shared, &SessionToken, 7) == STATUS_SUCCESS);
         __atomic_store_n(&Go, 0, __ATOMIC_SEQ_CST); __atomic_store_n(&ConsumeWins, 0, __ATOMIC_SEQ_CST);
         for (j = 0; j < 4; j++) pthread_create(&C[j], NULL, ConsumeThread, NULL);
         __atomic_store_n(&Go, 1, __ATOMIC_SEQ_CST);
@@ -665,7 +745,7 @@ int main(void)
 
     Reset("ending-wins-before-publish");
     CHECK(ExCreateWin32Registry(8, &R) == STATUS_SUCCESS);
-    CHECK(ExClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
+    CHECK(FakeClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
     ExCloseWin32Registry(R);
     CHECK(ExPrepareWin32Record(R, ExWin32Desktop, &Record) == STATUS_PROCESS_IS_TERMINATING);
     CHECK(ExAdmitWin32Registry(R, &Pin) == STATUS_PROCESS_IS_TERMINATING);
@@ -1170,22 +1250,39 @@ int main(void)
     ExDereferenceWin32Registry(R);
     CHECK(PoolLive == 0);
 
-    Reset("retire-cutoff-not-found-and-fallback");
+    Reset("retire-end-without-cutoff-seals-only-an-empty-registry");
     R = Published();
     {
-        PVOID B = CreateCounted(R, 69, ExWin32Desktop, 1, 0);
         RegisterRetire();
         CHECK(ExCompleteWin32Retirement(&FakeCutoff) == STATUS_NOT_FOUND);
         BeginRetire(R);
         EndRetire(R);
-        CHECK(ExQueryWin32RetireState(B) == ExWin32RetireBodyOnly);
-        ObDereferenceObject(B);
-        CHECK(ExLookupWin32Record(B) == NULL);
     }
     ExDereferenceWin32Registry(R);
     CHECK(PoolLive == 0);
 
-    Expect(CutoffWithoutReleaser, "retire-fallback-with-resources-asserts");
+    Reset("retire-sweep-holder-drops-last-reference-during-release");
+    R = Published();
+    {
+        PVOID B = CreateCounted(R, 75, ExWin32Desktop, 1, 0x4);
+        RegisterRetire();
+        CutoffReleases = SyncBodyOnlyFrees = SyncWin32Deletes = 0;
+        DropDuringRelease = B;
+        BeginRetire(R);
+        CHECK(ExCompleteWin32Retirement(&FakeCutoff) == STATUS_SUCCESS);
+        CHECK(DropDuringRelease == NULL && CutoffReleases == 1);
+        CHECK(RetireDeletes == 0 && RetireFrees == 1 && RetireLastFree == B && ObCounts[75] == 0);
+        CHECK(SyncBodyOnlyFrees == 0 && SyncWin32Deletes == 0 && ExLookupWin32Record(B) == NULL);
+        EndRetire(R);
+    }
+    ExDereferenceWin32Registry(R);
+    CHECK(PoolLive == 0);
+
+    ExpectOk(EndWithoutCutoffRefuses, "retire-end-without-cutoff-refuses-a-bound-registry");
+    ExpectOk(EndWithoutCutoffRefusesResourceFree, "retire-end-without-cutoff-refuses-a-resource-free-bound-record");
+    ExpectOk(IncompleteCutoffRefusesSeal, "retire-incomplete-cutoff-refuses-seal");
+    ExpectOk(MissingReleaserFails, "retire-missing-releaser-fails");
+
     Expect(ResourcesAtBodyOnly, "retire-body-only-with-resources-asserts");
     Expect(DoubleQueue, "retire-double-queue-asserts");
     Expect(UnbindQueued, "retire-unbind-of-queued-record-asserts");
@@ -1210,7 +1307,7 @@ int main(void)
 
     Reset("session-record-claimed-is-retry");
     CHECK(ExCreateWin32Registry(9, &R) == STATUS_SUCCESS);
-    CHECK(ExClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
+    CHECK(FakeClaimWin32Registry(R, &SessionToken, 7) == STATUS_SUCCESS);
     FakeCurrentRegistry = R;
     CHECK(ExPrepareWin32SessionRecord(ExWin32Desktop, &Record, &Pin) == STATUS_RETRY && Record == NULL && Pin.Registry == NULL);
     FakeCurrentRegistry = NULL;
@@ -1234,6 +1331,8 @@ int main(void)
     Expect(AttachedPrepare, "prepare-while-attached");
     Expect(PublishUnconsumed, "publish-without-consumed-claim");
 
+    Scenario = "session-references-balanced";
+    CHECK(FakeSessionRefs == 0 && PoolLive == 0);
     printf("ex.win32_registry: all scenarios passed\n");
     return 0;
 }

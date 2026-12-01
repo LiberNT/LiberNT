@@ -1003,11 +1003,12 @@ ExBeginWin32Retirement(PEX_WIN32_REGISTRY Registry)
     CHECK(__atomic_add_fetch(&SessionTestRetiring, 1, __ATOMIC_SEQ_CST) > 0);
 }
 
-VOID NTAPI
+BOOLEAN NTAPI
 ExEndWin32Retirement(PEX_WIN32_REGISTRY Registry)
 {
     CHECK(Registry->State == ExWin32RegistryClosing);
     CHECK(__atomic_sub_fetch(&SessionTestRetiring, 1, __ATOMIC_SEQ_CST) >= 0);
+    return TRUE;
 }
 
 static volatile LONG SessionTestDetachGate, SessionTestDetachWaiting;
@@ -1015,6 +1016,8 @@ static volatile LONG SessionTestDetachGate, SessionTestDetachWaiting;
 VOID NTAPI
 ExDetachWin32Registry(PEX_WIN32_REGISTRY Registry)
 {
+    PVOID Session;
+
     if (MI_ATOMIC_READ32(&SessionTestDetachGate))
     {
         __atomic_store_n(&SessionTestDetachWaiting, 1, __ATOMIC_SEQ_CST);
@@ -1023,8 +1026,10 @@ ExDetachWin32Registry(PEX_WIN32_REGISTRY Registry)
     }
     CHECK(Registry->State == ExWin32RegistryClosing && Registry->ClaimConsumed && Registry->MmSession != NULL);
     CHECK(MI_ATOMIC_READ32(&SessionTestRetiring) == 0);
+    Session = Registry->MmSession;
     Registry->State = ExWin32RegistryDetached;
     Registry->MmSession = NULL;
+    MmDereferenceSessionOfRegistry(Session);
     ExDereferenceWin32Registry(Registry);
 }
 
@@ -1496,6 +1501,15 @@ SessionWin32Publication(void)
     MmReleaseSessionWin32Load(&Load);
     MiSessionAddProcess(&Member);
     MiSessionPublishProcess(&Member);
+    {
+        KAPC_STATE State;
+        ULONG Generation;
+
+        CHECK(MmAttachSessionTarget(Registry.MmSession, &State, &Generation) == STATUS_SUCCESS);
+        CHECK(MiSessionTestCurrent == (PEPROCESS)&Member);
+        MmDetachSession(Registry.MmSession, &State);
+        CHECK(MiSessionTestCurrent == (PEPROCESS)&Leader);
+    }
     CHECK(MmSessionDelete(Id) == STATUS_SUCCESS && MiSessionTestUnload.Count == 0);
     MiSessionRemoveProcess(&Member);
     CHECK(MiSessionTestUnload.Count == 1 && MiSessionTestUnload.LastDriver == &Driver);

@@ -140,7 +140,7 @@ NTAPI
 ExCompleteWin32Retirement(
     _In_ const EX_WIN32_RETIRE_CUTOFF *Cutoff);
 
-VOID
+BOOLEAN
 NTAPI
 ExEndWin32Retirement(
     _Inout_ PEX_WIN32_REGISTRY Registry);

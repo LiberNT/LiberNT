@@ -327,7 +327,9 @@ Registry:
         return;
     if (Published)
     {
-        ExEndWin32Retirement(Registry);
+        /* An incomplete retirement keeps the registry and its session so nothing is freed under live resources */
+        if (!ExEndWin32Retirement(Registry))
+            return;
         ExDetachWin32Registry(Registry);
     }
     ExDereferenceWin32Registry(Registry);
@@ -439,12 +441,15 @@ MmClaimSessionWin32(
     {
         MiSessionAssertLocked(Session);
         ASSERT(Session->LoaderHoldProcess == NULL);
+        ASSERT(Session->ReferenceCount < 0x7ffffffeL);
+        InterlockedIncrement(&Session->ReferenceCount);
         Status = ExClaimWin32Registry(Registry, Session, Session->SessionId);
+        if (!NT_SUCCESS(Status))
+            InterlockedDecrement(&Session->ReferenceCount);
         if (NT_SUCCESS(Status))
         {
             ExReferenceWin32Registry(Registry);
             Session->Win32Registry = Registry;
-            ASSERT(Session->ReferenceCount < 0x7fffffffL);
             InterlockedIncrement(&Session->ReferenceCount);
             Session->LoaderHoldProcess = Process;
             Session->LoaderHolds = 1;
@@ -455,6 +460,18 @@ MmClaimSessionWin32(
     }
     KeReleaseGuardedMutex(&MiSessionLock);
     return Status;
+}
+
+/* Drops the session reference MmClaimSessionWin32 gave the registry; its detach calls this exactly once */
+VOID
+NTAPI
+MmDereferenceSessionOfRegistry(
+    _In_ PVOID SessionEntry)
+{
+    PMI_SESSION Session = SessionEntry;
+
+    ASSERT(Session != NULL && Session->Win32Registry == NULL);
+    MiSessionDereference(Session);
 }
 
 VOID

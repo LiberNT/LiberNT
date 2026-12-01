@@ -715,6 +715,12 @@ MmCancelSessionTarget(
 _IRQL_requires_max_(APC_LEVEL)
 VOID
 NTAPI
+MmDereferenceSessionOfRegistry(
+    _In_ PVOID SessionEntry);
+
+_IRQL_requires_max_(APC_LEVEL)
+VOID
+NTAPI
 MmJoinSessionTargets(
     _In_ PVOID SessionEntry);
 
