@@ -707,14 +707,23 @@ macro(libernt_standard_disk_ids)
     set_property(GLOBAL PROPERTY LIBERNT_STANDARD_OPTIONS "${BOOTLOADER_PREINSTALL_OPTIONS}")
 endmacro()
 
+macro(preinstall_boot_store _suffix _destination)
+    list(APPEND _preinstall_boot_partition_files
+        -add ${REACTOS_BINARY_DIR}/bootloader/image/standard${_suffix}/BCD ${_destination})
+    list(APPEND _preinstall_partition_deps bootloaderstandard${_suffix}bcd)
+    list(APPEND _vhd_bcd_files
+        -add ${REACTOS_BINARY_DIR}/bootloader/image/vhd${_suffix}/BCD ${_destination})
+    list(APPEND _vhd_bcd_deps bootloadervhd${_suffix}bcd)
+endmacro()
+
 if(BOOTLOADER_OFW)
     # The firmware boot partition is advertised as FAT32 LBA (0x0c).
     set(_preinstall_boot_partition_fs fat32)
     list(APPEND _preinstall_boot_partition_files
         -mkdir Boot
-        -add ${REACTOS_BINARY_DIR}/bootloader/bootmgr.bin bootmgr.bin
-        -add ${REACTOS_BINARY_DIR}/bootloader/image/standard/BCD Boot/BCD)
-    list(APPEND _preinstall_partition_deps bootmgrppc bootloaderstandardbcd)
+        -add ${REACTOS_BINARY_DIR}/bootloader/bootmgr.bin bootmgr.bin)
+    preinstall_boot_store("" Boot/BCD)
+    list(APPEND _preinstall_partition_deps bootmgrppc)
     libernt_standard_disk_ids()
     # TODO: boot the PowerPC boot CD; bootmgr reads no ISO 9660 and LiberNT.iso carries no BCD
 endif()
@@ -723,9 +732,9 @@ if((ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
     list(APPEND _preinstall_boot_partition_options -boot ${REACTOS_BINARY_DIR}/bootloader/fat32.bin)
     list(APPEND _preinstall_boot_partition_files
         -add ${REACTOS_BINARY_DIR}/bootloader/bootmgr bootmgr
-        -mkdir Boot
-        -add ${REACTOS_BINARY_DIR}/bootloader/image/standardpcat/BCD Boot/BCD)
-    list(APPEND _preinstall_partition_deps bootmgrbios bootloaderstandardpcatbcd)
+        -mkdir Boot)
+    preinstall_boot_store(pcat Boot/BCD)
+    list(APPEND _preinstall_partition_deps bootmgrbios)
     list(APPEND _liberntimg_mbr_args -mbr ${REACTOS_BINARY_DIR}/bootloader/mbr.bin)
     list(APPEND _liberntimg_deps bootmgrbios)
 endif()
@@ -739,9 +748,8 @@ if(DEFINED EFI_PLATFORM_ID)
         list(APPEND _preinstall_boot_partition_files
             -mkdir EFI/LiberNT
             -mkdir EFI/LiberNT/Boot
-            -add $<TARGET_FILE:bootmgfw> EFI/LiberNT/Boot/bootmgfw.efi
-            -add ${REACTOS_BINARY_DIR}/bootloader/image/standard/BCD EFI/LiberNT/Boot/BCD)
-        list(APPEND _preinstall_partition_deps bootloaderstandardbcd)
+            -add $<TARGET_FILE:bootmgfw> EFI/LiberNT/Boot/bootmgfw.efi)
+        preinstall_boot_store("" EFI/LiberNT/Boot/BCD)
         if((BOOTLOADER_HTTP_BOOT AND BOOTLOADER_HTTP_BOOT_URL) OR BOOTLOADER_HTTP_IMAGE_URL)
             list(APPEND _preinstall_boot_partition_files
                 -add $<TARGET_FILE:winload> EFI/LiberNT/Boot/winload.efi)
@@ -946,10 +954,19 @@ if(NINTENDO_SWITCH_SUPPORT)
     add_dependencies(switchsdimg bootloaderwimcd)
 endif()
 
+set(_vhd_boot_partition ${_preinstall_boot_partition_file})
+if(_vhd_bcd_files)
+    set(_vhd_boot_partition ${CMAKE_CURRENT_BINARY_DIR}/partition.vhd.boot.fat)
+    set(_vhd_boot_commands
+        COMMAND ${CMAKE_COMMAND} -E copy ${_preinstall_boot_partition_file} ${_vhd_boot_partition}
+        COMMAND native-fatten ${_vhd_boot_partition} ${_vhd_bcd_files})
+    set(_vhd_boot_cleanup ${_vhd_boot_partition})
+endif()
+
 set(_liberntvhd_layout_args
     ${_liberntimg_mbr_args}
     ${_liberntimg_leading_args}
-    -partition ${_preinstall_boot_partition_file}
+    -partition ${_vhd_boot_partition}
     -start ${_preinstall_boot_partition_start}
     -type ${_preinstall_boot_partition_type}
     ${_liberntimg_boot_partition_args}
@@ -974,10 +991,11 @@ add_custom_target(liberntvhd
         --apply-security
         ${_preinstall_vhd_partition_file}
         ${REACTOS_SOURCE_DIR}/image/data/filesecurity.txt
+    ${_vhd_boot_commands}
     COMMAND native-mkdiskimg -o ${_preinstall_vhd_file} ${_liberntvhd_layout_args} -vhd
     COMMAND native-mkdiskimg -o ${_preinstall_vhdx_file} ${_liberntvhd_layout_args} -vhdx
-    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file}
-    DEPENDS ${_liberntimg_deps} native-ntfsimg
+    COMMAND ${CMAKE_COMMAND} -E rm -f ${_preinstall_vhd_partition_file} ${_vhd_boot_cleanup}
+    DEPENDS ${_liberntimg_deps} native-ntfsimg ${_vhd_bcd_deps}
     VERBATIM)
 add_dependencies(liberntvhd preinstall_partition)
 

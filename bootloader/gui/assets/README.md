@@ -14,7 +14,7 @@ The supplied media configurations contain one LiberNT entry. Startup options off
 
 ## Boot menu timeout
 
-The VHD and live media store two independent integer values on `{bootmgr}`. The regular `timeout` defaults to 30 seconds. LiberNT's `VirtTimeout` defaults to 3 seconds. Set `BOOTLOADER_TIMEOUT` and `BOOTLOADER_VIRT_TIMEOUT` to change the defaults when building media.
+The VHD and live media store two independent integer values on `{bootmgr}`. The regular `timeout` defaults to 30 seconds. LiberNT's `VirtTimeout` defaults to 3 seconds. Setup's `BCD-Template` and raw disk images contain only the regular `timeout`, so an installed guest uses the same countdown as physical hardware. If the boot manager cannot read a BCD store, it uses its built-in 30-second timeout. Set `BOOTLOADER_TIMEOUT` and `BOOTLOADER_VIRT_TIMEOUT` to change the defaults when building media.
 
 On x86 and AMD64 the boot manager checks the hypervisor-present bit in CPUID leaf 1. Other architectures use the virtual-machine flag in SMBIOS Type 0 when firmware supplies it. A detected guest uses `VirtTimeout` when present. Otherwise the regular timeout applies. Zero starts the default entry immediately.
 

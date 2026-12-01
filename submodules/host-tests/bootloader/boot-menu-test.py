@@ -29,9 +29,9 @@ def element(source, number, value):
     return updated
 
 
-def make_disk(work, virtual_timeout):
+def make_disk(work, virtual_timeout, source):
     (work / "BCD").unlink(missing_ok=True)
-    source = element(media, "16000010", "01")
+    source = element(source, "16000010", "01")
     source = element(source, "260000a0", "01")
     if virtual_timeout != "default":
         source = element(source, "55000004", virtual_timeout)
@@ -42,17 +42,19 @@ def make_disk(work, virtual_timeout):
     with disk.open("wb") as stream:
         stream.truncate(32 * 1024 * 1024)
     subprocess.run(["mformat", "-i", disk, "::"], check=True)
-    subprocess.run(["mmd", "-i", disk, "::/EFI", "::/EFI/BOOT", "::/EFI/LiberNT", "::/EFI/LiberNT/Boot"],
+    subprocess.run(["mmd", "-i", disk, "::/EFI", "::/EFI/BOOT", "::/EFI/LiberNT", "::/EFI/LiberNT/Boot",
+                    "::/Windows", "::/Windows/system32"],
                    check=True)
     for source, target in [(loader / "bootmgfw.efi", "EFI/BOOT/BOOTX64.EFI"),
                            (loader / "winload.efi", "EFI/LiberNT/Boot/winload.efi"),
+                           (loader / "winload.efi", "Windows/system32/winload.efi"),
                            (work / "BCD", "EFI/LiberNT/Boot/BCD")]:
         subprocess.run(["mcopy", "-i", disk, source, "::/" + target], check=True)
     return disk
 
 
-def boot(work, guest, virtual_timeout, timeout, edit=False, text=False, autostart=False):
-    disk = make_disk(work, virtual_timeout)
+def boot(work, guest, virtual_timeout, timeout, edit=False, text=False, autostart=False, source=media):
+    disk = make_disk(work, virtual_timeout, source)
     log = work / "serial"
     monitor = work / "monitor"
     log.unlink(missing_ok=True)
@@ -109,8 +111,22 @@ def boot(work, guest, virtual_timeout, timeout, edit=False, text=False, autostar
             vm.terminate()
 
 
+def check_store_defaults():
+    stores = [("template", False), ("", False), ("standard", False), ("vhd", True), ("media", True), ("mediawim", True)]
+    if (loader / "image/media/pcat/bcd.inf").exists():
+        stores.extend([("standardpcat", False), ("vhdpcat", True), ("media/pcat", True), ("mediawim/pcat", True)])
+    for directory, virtual in stores:
+        path = loader / "image" / directory / "bcd.inf"
+        source = path.read_text()
+        assert r"\Elements\25000004" in source, f"{path} lacks the regular timeout"
+        assert (r"\Elements\55000004" in source) == virtual, f"{path} VirtTimeout expected={virtual}"
+
+
+check_store_defaults()
 with tempfile.TemporaryDirectory(prefix="libernt-boot-menu-") as directory:
     work = pathlib.Path(directory)
+    installed = (loader / "image/template/bcd.inf").read_text()
+    boot(work, True, "default", 13, source=element(installed, "25000004", "0d"))
     edited = boot(work, True, "default", 3, edit=True)
     regular = boot(work, False, "default", 30)
     assert edited == regular + " numproc=1", (edited, regular)

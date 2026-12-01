@@ -6,7 +6,7 @@
 ##
 
 set(BOOTLOADER_TIMEOUT 30 CACHE STRING "Seconds the boot menu waits before starting the default entry")
-set(BOOTLOADER_VIRT_TIMEOUT 3 CACHE STRING "Seconds the boot menu waits in a detected virtual machine")
+set(BOOTLOADER_VIRT_TIMEOUT 3 CACHE STRING "Seconds the live media and VHD boot menus wait in a detected virtual machine")
 option(BOOTLOADER_DISPLAY_MENU "Show the boot menu even with a single entry" ON)
 option(BOOTLOADER_KERNEL_DEBUG "Start the boot manager, the OS loader and the kernel with debug output on serial, screen and log file, and verbose loading; debug builds always keep the serial port" ${DBG})
 set(BOOTLOADER_LOAD_OPTIONS "KDWATCHDOG=0" CACHE STRING "Extra kernel load options of the default entry")
@@ -75,6 +75,13 @@ function(bootloader_integer _out _value)
 endfunction()
 
 function(bootloader_bcd_store _directory)
+    cmake_parse_arguments(STORE "VIRT_TIMEOUT" "" "" ${ARGN})
+    set(BCD_VIRT_TIMEOUT_ELEMENT "")
+    if(STORE_VIRT_TIMEOUT)
+        bootloader_integer(_seconds ${BOOTLOADER_VIRT_TIMEOUT})
+        set(BCD_VIRT_TIMEOUT_ELEMENT
+            "BCD,\"BCD00000000\\Objects\\{9dea862c-5cdd-4e70-acc1-f32b344d4795}\\Elements\\55000004\",\"Element\",0x1,${_seconds}")
+    endif()
     configure_file(bcd.inf.in ${_directory}/bcd.inf @ONLY)
 
     add_custom_command(
@@ -97,7 +104,6 @@ set(BCD_HAL "${BOOTLOADER_HAL}")
 set(BCD_LOAD_OPTIONS "${BOOTLOADER_LOAD_OPTIONS}")
 set(BCD_WINPE_ELEMENT "")
 bootloader_integer(BCD_TIMEOUT ${BOOTLOADER_TIMEOUT})
-bootloader_integer(BCD_VIRT_TIMEOUT ${BOOTLOADER_VIRT_TIMEOUT})
 
 if(BOOTLOADER_DISPLAY_MENU)
     set(BCD_DISPLAY_MENU 01)
@@ -185,7 +191,7 @@ set(BCD_WINPE_ELEMENT
     "BCD,\"BCD00000000\\Objects\\${BCD_OS_ENTRY}\\Elements\\26000022\",\"Element\",0x1,01")
 
 function(bootloader_media _target _directory _image)
-    bootloader_bcd_store(${_directory})
+    bootloader_bcd_store(${_directory} VIRT_TIMEOUT)
     string(UUID _disk NAMESPACE ${BOOTLOADER_ID_NAMESPACE} NAME "LiberNT ${_target}" TYPE SHA1)
     string(SUBSTRING "${_disk}" 0 8 _signature)
 
@@ -196,7 +202,7 @@ function(bootloader_media _target _directory _image)
         set(BCD_BOOTMGR_PATH_ELEMENT "")
         set(BCD_HTTP_ENTRY "")
         set(BCD_LOADER_PATH "\\boot\\winload.exe")
-        bootloader_bcd_store(${_directory}/pcat)
+        bootloader_bcd_store(${_directory}/pcat VIRT_TIMEOUT)
         set(_bios_boot_options
             -eltorito-platform x86 -eltorito-boot boot/etfsboot.com -no-emul-boot -boot-load-size 4
             -eltorito-alt-boot)
@@ -408,6 +414,8 @@ ${_object}\\Elements\\12000030\",\"Element\",,\"${_image_options}\"")
 
     bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/standard)
     add_custom_target(bootloaderstandardbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/standard/BCD)
+    bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/vhd VIRT_TIMEOUT)
+    add_custom_target(bootloadervhdbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/vhd/BCD)
 
     if(TARGET winloadpcat)
         set(_efi_bootmgr_path_element "${BCD_BOOTMGR_PATH_ELEMENT}")
@@ -421,6 +429,8 @@ ${_object}\\Elements\\12000030\",\"Element\",,\"${_image_options}\"")
         set(BCD_LOADER_PATH "\\Windows\\system32\\winload.exe")
         bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/standardpcat)
         add_custom_target(bootloaderstandardpcatbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/standardpcat/BCD)
+        bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/vhdpcat VIRT_TIMEOUT)
+        add_custom_target(bootloadervhdpcatbcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/vhdpcat/BCD)
         set(BCD_BOOTMGR_PATH_ELEMENT "${_efi_bootmgr_path_element}")
         set(BCD_HTTP_ENTRY "${_efi_http_entry}")
         set(BCD_DISPLAY_ORDER "${_efi_display_order}")
