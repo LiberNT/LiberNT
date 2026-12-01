@@ -26,6 +26,7 @@ extern void func_acos(void);
 extern void func_bsearch_s(void);
 extern void func_wctype(void);
 extern void func_asin(void);
+extern void func__strncoll_l(void);
 extern void func_wctrans(void);
 extern void func_logb(void);
 extern void func_strchr(void);
@@ -200,6 +201,7 @@ const struct test winetest_testlist[] =
     { "bsearch_s", func_bsearch_s },
     { "wctype", func_wctype },
     { "asin", func_asin },
+    { "_strncoll_l", func__strncoll_l },
     { "wctrans", func_wctrans },
     { "logb", func_logb },
     { "strchr", func_strchr },

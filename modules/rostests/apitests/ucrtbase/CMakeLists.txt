@@ -39,6 +39,7 @@ list(APPEND SOURCE
     bsearch_s.c
     wctype.c
     ../crt/asin.c
+    _strncoll_l.c
     wctrans.c
     logb.c
     strchr.c
