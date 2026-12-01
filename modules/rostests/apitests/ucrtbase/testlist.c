@@ -67,6 +67,7 @@ extern void func_fma(void);
 extern void func_log(void);
 extern void func_wcsncat_s(void);
 extern void func_log10(void);
+extern void func_wcsncpy_s(void);
 extern void func_modff_split(void);
 extern void func_mbstowcs(void);
 extern void func_log1p(void);
@@ -197,6 +198,7 @@ const struct test winetest_testlist[] =
     { "log", func_log },
     { "wcsncat_s", func_wcsncat_s },
     { "log10", func_log10 },
+    { "wcsncpy_s", func_wcsncpy_s },
     { "modff_split", func_modff_split },
     { "mbstowcs", func_mbstowcs },
     { "log1p", func_log1p },
