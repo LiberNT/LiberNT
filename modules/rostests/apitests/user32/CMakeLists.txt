@@ -106,6 +106,7 @@ list(APPEND SOURCE
     KbdLayout.c
     LargeMessageBuffers.c
     keybd_event.c
+    ListBoxSort.c
     LoadImage.c
     LoadImageGCC.c
     LookupIconIdFromDirectoryEx.c
