@@ -20,6 +20,7 @@ extern void func_wctype(void);
 extern void func_asin(void);
 extern void func_wctrans(void);
 extern void func_logb(void);
+extern void func_iswdigit(void);
 extern void func_acosh_boundaries(void);
 extern void func_btowc(void);
 extern void func_atan(void);
@@ -119,6 +120,7 @@ const struct test winetest_testlist[] =
     { "asin", func_asin },
     { "wctrans", func_wctrans },
     { "logb", func_logb },
+    { "iswdigit", func_iswdigit },
     { "acosh_boundaries", func_acosh_boundaries },
     { "btowc", func_btowc },
     { "atan", func_atan },
