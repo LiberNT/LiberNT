@@ -114,6 +114,7 @@ list(APPEND SOURCE
     fdim.c
     mbsrtowcs_s_bounded.c
     ../crt/system.c
+    _wcstombs_l.c
     wcsncmp.c
     wcstok_s.c
     ilogb.c
