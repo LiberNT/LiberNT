@@ -181,6 +181,10 @@ INT WINAPI KERNELBASE_lstrlenW( LPCWSTR str )
 
 DWORD WINAPI StrCmpCA(const char *str, const char *cmp)
 {
+#ifdef __REACTOS__
+    if (str && cmp)
+        return strcmp(str, cmp);
+#endif
     return lstrcmpA(str, cmp);
 }
 
