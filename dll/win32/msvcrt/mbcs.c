@@ -2313,7 +2313,20 @@ unsigned char* CDECL _mbsdec_l(const unsigned char *start,
         mbcinfo = locale->mbcinfo;
 
     if (mbcinfo->ismbcodepage)
-        return (unsigned char *)(_ismbstrail_l(start, cur - 1, locale) ? cur - 2 : cur - 1);
+    {
+        const unsigned char *scan = cur - 1;
+        size_t lead_bytes = 0;
+
+        while (scan > start)
+        {
+            scan--;
+            if (!_ismbblead_l(*scan, locale))
+                break;
+            lead_bytes++;
+        }
+
+        return (unsigned char *)(cur - 1 - (lead_bytes & 1));
+    }
 
     return (unsigned char *)cur - 1; /* ASCII CP or SB char */
 }
