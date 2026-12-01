@@ -2636,7 +2636,7 @@ ClassReadWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
                             ClasspMarkIrpAsIdle(Irp, FALSE);
                             status = ServiceTransferRequest(DeviceObject, Irp, FALSE);
                             if (fdoData->IdlePrioritySupported == TRUE) {
-                                fdoData->LastNonIdleIoTime = ClasspGetCurrentTime();
+                                ClasspRecordIoTime(&fdoData->LastNonIdleIoTime, ClasspGetCurrentTime());
                             }
 
                             ClassReleaseRemoveLock(DeviceObject, (PVOID)&uniqueAddr);

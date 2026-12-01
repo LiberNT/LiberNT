@@ -1304,6 +1304,26 @@ ClasspGetCurrentTime(
     return currentTime;
 }
 
+C_ASSERT(FIELD_OFFSET(CLASS_PRIVATE_FDO_DATA, LastNonIdleIoTime) % sizeof(LONG64) == 0);
+C_ASSERT(FIELD_OFFSET(CLASS_PRIVATE_FDO_DATA, LastIoCompletionTime) % sizeof(LONG64) == 0);
+
+FORCEINLINE
+LONGLONG
+ClasspRecordIoTime(
+    _Inout_ PLARGE_INTEGER Timestamp,
+    _In_ LARGE_INTEGER CurrentTime)
+{
+    LONGLONG Previous = InterlockedCompareExchange64(&Timestamp->QuadPart, 0, 0);
+    while (Previous < CurrentTime.QuadPart)
+    {
+        LONGLONG Observed = InterlockedCompareExchange64(&Timestamp->QuadPart, CurrentTime.QuadPart, Previous);
+        if (Observed == Previous)
+            break;
+        Previous = Observed;
+    }
+    return Previous;
+}
+
 FORCEINLINE
 ULONGLONG
 ClasspTimeDiffToMs(
