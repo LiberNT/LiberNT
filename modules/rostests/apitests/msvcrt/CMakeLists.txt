@@ -39,6 +39,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ismbcupper.c
     ../crt/_ismbcprint.c
     ../crt/_ismbcgraph.c
+    ../crt/_ismbcpunct.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsnbset.c
     ../crt/_mbsnbcpy.c
