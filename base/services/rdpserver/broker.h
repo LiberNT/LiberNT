@@ -35,6 +35,7 @@ void AgentLeave(AGENT *agent);
 LONG AgentTakeOver(AGENT *agent);
 BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data);
 UINT32 AgentDropInfo(AGENT *agent);
+BOOL AgentBusy(AGENT *agent);
 BOOL AgentOwnedBy(AGENT *agent, LONG owner);
 BOOL AgentBroken(AGENT *agent);
 DWORD AgentSession(AGENT *agent);

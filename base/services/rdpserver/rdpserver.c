@@ -412,6 +412,13 @@ static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx)
         return ERRINFO_SERVER_DENIED_CONNECTION;
     ctx->Agent = BrokerConnect(ctx->NlaSid, user);
     if (!ctx->Agent) return ERRINFO_SERVER_DENIED_CONNECTION;
+    if (AgentBusy(ctx->Agent))
+    {
+        /* FIXME: Windows 11 asks this client a "session busy" question (LOGON_MSG_SESSION_BUSY_OPTIONS); nothing is shown */
+        Log("Session %lu is busy for %s", AgentSession(ctx->Agent), ctx->NlaUser);
+        Sleep(30000);
+        return ERRINFO_LOGOFF_BY_USER;
+    }
     request = calloc(1, sizeof(*request));
     if (!request) return ERRINFO_OUT_OF_MEMORY;
     request->Code = AGENT_ATTACH;
