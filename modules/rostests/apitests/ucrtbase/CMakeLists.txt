@@ -27,6 +27,7 @@ list(APPEND SOURCE
     ../crt/_isnan.c
     iswspace.c
     ../crt/_wsystem.c
+    _mbsnccnt_l.c
     wcsnlen.c
     wcspbrk.c
     wcsspn.c
