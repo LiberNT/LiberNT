@@ -83,6 +83,7 @@ list(APPEND SOURCE
     log1p.c
     mkgmtime32.c
     modf.c
+    strrchr.c
     wcstol_status.c
     lround_boundary.c
     mbrtoc32split.c
