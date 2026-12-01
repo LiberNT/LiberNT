@@ -29,6 +29,7 @@ list(APPEND SOURCE
     PathUnExpandEnvStrings.c
     PathUnExpandEnvStringsForUser.c
     QuerySourceCreateFromKey.cpp
+    PathIsSameRootA.c
     SHAreIconsEqual.c
     SHGetFileDescription.c
     SHGetRestriction.c
