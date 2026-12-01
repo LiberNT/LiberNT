@@ -18,6 +18,7 @@ list(APPEND SOURCE
     cmdStatistics.c
     cmdStop.c
     cmdUse.c
+    cmdView.c
     cmdUser.c
     net.h
     startwait.h)
