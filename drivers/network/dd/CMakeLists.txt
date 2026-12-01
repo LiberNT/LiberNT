@@ -8,6 +8,7 @@
 #
 
 add_subdirectory(dc21x4)
+add_subdirectory(iwlax)
 math(EXPR _E1000E_NT_NUM "${REACTOS_TARGET_NT} + 0")
 if(_E1000E_NT_NUM GREATER_EQUAL 1536)
     add_subdirectory(e1000e)
