@@ -2503,6 +2503,8 @@ int CDECL _mbsbtype(const unsigned char *str, size_t count)
 unsigned char* CDECL _mbsset_l(unsigned char* str, unsigned int c, _locale_t locale)
 {
     unsigned char* ret = str;
+    unsigned char highval;
+    unsigned char lowval;
     pthreadmbcinfo mbcinfo;
 
     if (!MSVCRT_CHECK_PMT(str))
@@ -2516,15 +2518,23 @@ unsigned char* CDECL _mbsset_l(unsigned char* str, unsigned int c, _locale_t loc
     if (!mbcinfo->ismbcodepage || c < 256)
         return u__strset(str, c); /* ASCII CP or SB char */
 
-    c &= 0xffff; /* Strip high bits */
-
-    while (str[0] && str[1])
+    highval = c >> 8;
+    lowval = c & 0xff;
+    if (!lowval)
     {
-        *str++ = c >> 8;
-        *str++ = c & 0xff;
+        errno = EINVAL;
+        highval = ' ';
+        lowval = ' ';
     }
-    if (str[0])
-        str[0] = '\0'; /* FIXME: OK to shorten? */
+
+    while (str[0])
+    {
+        *str++ = highval;
+        if (str[0])
+            *str++ = lowval;
+        else
+            str[-1] = ' ';
+    }
 
     return ret;
 }
