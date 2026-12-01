@@ -247,5 +247,6 @@ RtlFindClosestEncodableLength(
         return STATUS_SUCCESS;
     }
 
+    *TargetLength = 0;
     return STATUS_UNSUCCESSFUL;
 }

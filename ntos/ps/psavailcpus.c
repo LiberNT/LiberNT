@@ -221,6 +221,8 @@ PsSetSystemMultipleGroupAffinityThread(
     PGROUP_AFFINITY Chosen = NULL;
     USHORT Index;
 
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL || GroupCount > KeQueryActiveGroupCount())
+        return STATUS_INVALID_PARAMETER;
     if (GroupAffinities == NULL || GroupCount == 0 || AffinityToken == NULL ||
         AffinityToken->Signature != PSP_AFFINITY_TOKEN_SIGNATURE)
         return STATUS_INVALID_PARAMETER;
@@ -228,17 +230,11 @@ PsSetSystemMultipleGroupAffinityThread(
     for (Index = 0; Index < GroupCount; Index++)
     {
         PGROUP_AFFINITY Entry = &GroupAffinities[Index];
-        USHORT Other;
 
         if (Entry->Group >= KeQueryActiveGroupCount() || Entry->Mask == 0 ||
             (Entry->Mask & ~KeQueryGroupAffinity(Entry->Group)) != 0 ||
             Entry->Reserved[0] != 0 || Entry->Reserved[1] != 0 || Entry->Reserved[2] != 0)
             return STATUS_INVALID_PARAMETER;
-        for (Other = 0; Other < Index; Other++)
-        {
-            if (GroupAffinities[Other].Group == Entry->Group)
-                return STATUS_INVALID_PARAMETER;
-        }
     }
 
     KeGetCurrentProcessorNumberEx(&Current);

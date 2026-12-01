@@ -767,20 +767,15 @@ IoGetIoPriorityHint(
 
     if (Irp == NULL) return IoPriorityNormal;
 
+    if (Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK)
+        return (IO_PRIORITY_HINT)(((Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK) >> IOP_IRP_PRIORITY_HINT_SHIFT) - 1);
+
     if (Irp->Flags & IRP_PAGING_IO)
     {
         return (Irp->Flags & IRP_SYNCHRONOUS_PAGING_IO) ? IoPriorityHigh
                                                         : IoPriorityNormal;
     }
 
-    {
-        PIOP_IRP_EXTENSION IrpExtension = IopGetIrpExtension(Irp, FALSE);
-
-        if (IrpExtension != NULL && (IrpExtension->TypesAllocated & IOP_IRP_EXTENSION_PRIORITY_HINT))
-            return (IO_PRIORITY_HINT)IrpExtension->GenericExtension[0];
-    }
-
-    /* TODO: Windows 11 keeps a per-request hint whose IRP field is not published */
     FileObject = Irp->Tail.Overlay.OriginalFileObject;
     if (FileObject == NULL) return IoPriorityNormal;
     if (!(FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION))
@@ -844,15 +839,10 @@ IoSetIoPriorityHint(
     _In_ PIRP Irp,
     _In_ IO_PRIORITY_HINT PriorityHint)
 {
-    PIOP_IRP_EXTENSION Extension;
-
-    if (Irp == NULL || PriorityHint < IoPriorityVeryLow || PriorityHint >= MaxIoPriorityTypes)
+    if (Irp == NULL || (ULONG)PriorityHint >= MaxIoPriorityTypes)
         return STATUS_INVALID_PARAMETER;
-    Extension = IopGetIrpExtension(Irp, TRUE);
-    if (Extension == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
-    Extension->GenericExtension[0] = (UCHAR)PriorityHint;
-    Extension->TypesAllocated |= IOP_IRP_EXTENSION_PRIORITY_HINT;
+    Irp->Flags = (Irp->Flags & ~IOP_IRP_PRIORITY_HINT_MASK) |
+                 (((ULONG)PriorityHint + 1) << IOP_IRP_PRIORITY_HINT_SHIFT);
     return STATUS_SUCCESS;
 }
 
@@ -861,12 +851,16 @@ NTAPI
 IoSetFsZeroingOffsetRequired(
     _Inout_ PIRP Irp)
 {
-    PIOP_IRP_EXTENSION Extension = IopGetIrpExtension(Irp, TRUE);
+    PIOP_IRP_EXTENSION Extension = IopGetIrpExtension(Irp, FALSE);
 
+    if (Extension != NULL && (Extension->TypesAllocated & IOP_IRP_EXTENSION_ZEROING_REQUIRED))
+        return STATUS_ALREADY_COMMITTED;
+    if (Extension != NULL && (Extension->TypesAllocated & IOP_IRP_EXTENSION_TRACK_OFFSET))
+        return STATUS_NOT_SUPPORTED;
+    Extension = IopGetIrpExtension(Irp, TRUE);
     if (Extension == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    if (Extension->TypesAllocated & IOP_IRP_EXTENSION_TRACK_OFFSET)
-        return STATUS_INVALID_PARAMETER;
+    Extension->ZeroingOffset = 0;
     Extension->TypesAllocated |= IOP_IRP_EXTENSION_ZEROING_REQUIRED;
     return STATUS_SUCCESS;
 }
@@ -911,13 +905,13 @@ IoSetFsTrackOffsetState(
 {
     PIOP_IRP_EXTENSION Extension;
 
-    if (FsTrackOffsetBlob == NULL)
-        return STATUS_INVALID_PARAMETER;
+    Extension = IopGetIrpExtension(Irp, FALSE);
+    if (Extension != NULL &&
+        (Extension->TypesAllocated & (IOP_IRP_EXTENSION_ZEROING_REQUIRED | IOP_IRP_EXTENSION_ZEROING_OFFSET)))
+        return STATUS_NOT_SUPPORTED;
     Extension = IopGetIrpExtension(Irp, TRUE);
     if (Extension == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    if (Extension->TypesAllocated & (IOP_IRP_EXTENSION_ZEROING_REQUIRED | IOP_IRP_EXTENSION_ZEROING_OFFSET))
-        return STATUS_INVALID_PARAMETER;
     Extension->FsTrackOffsetBlob = FsTrackOffsetBlob;
     Extension->FsTrackedOffset = TrackedOffset;
     Extension->TypesAllocated |= IOP_IRP_EXTENSION_TRACK_OFFSET;
@@ -1004,11 +998,12 @@ IoRecordIoAttribution(
     _Inout_ PVOID OpaqueHandle,
     _In_ PIO_ATTRIBUTION_INFORMATION AttributionInformation)
 {
-    if (OpaqueHandle == NULL || AttributionInformation == NULL ||
-        AttributionInformation->Version != IO_ATTRIBUTION_INFO_V1)
-        return STATUS_INVALID_PARAMETER;
-    /* TODO: per-process disk I/O counters are not charged from the attribution */
-    return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(OpaqueHandle);
+    ASSERT(AttributionInformation != NULL);
+    if (AttributionInformation->Version != IO_ATTRIBUTION_INFO_V1)
+        return STATUS_REVISION_MISMATCH;
+    /* TODO: no I/O attribution context exists, so no handle is ever valid to charge */
+    return STATUS_INVALID_HANDLE;
 }
 
 NTSTATUS
@@ -1065,11 +1060,25 @@ NTAPI
 IoIsValidIrpStatus(
     _In_ NTSTATUS Status)
 {
-    ULONG Facility = ((ULONG)Status >> 16) & 0xFFF;
+    ULONG Value = (ULONG)Status;
+    ULONG Code = Value & 0xFFFF;
+    ULONG Facility = Value & 0x0FFF0000;
 
-    if (((ULONG)Status & 0x20000000) != 0)
+    if (Value & 0x20000000)
         return TRUE;
-    return Facility <= FACILITY_MAXIMUM_VALUE;
+    if (Facility > 0x00EF0000)
+        return FALSE;
+    switch (Value >> 30)
+    {
+        case STATUS_SEVERITY_SUCCESS:
+            return Code <= 0x24F;
+        case STATUS_SEVERITY_INFORMATIONAL:
+            return Code <= 0x3FF;
+        case STATUS_SEVERITY_WARNING:
+            return Facility == 0x00070000 || Code <= 0x3FF;
+        default:
+            return TRUE;
+    }
 }
 
 BOOLEAN
@@ -1091,6 +1100,12 @@ IoTransferActivityId(
     /* TODO: no I/O trace provider records the activity transfer */
 }
 
+LONG
+NTAPI
+KeSetActualBasePriorityThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ LONG Priority);
+
 NTSTATUS
 NTAPI
 IoApplyPriorityInfoThread(
@@ -1098,19 +1113,41 @@ IoApplyPriorityInfoThread(
     _Out_opt_ PIO_PRIORITY_INFO OutputPriorityInfo,
     _In_ PETHREAD Thread)
 {
-    NTSTATUS Status;
+    ULONG Old, New, OldIo, OldPage;
+    LONG OldThread = -1;
 
-    if (InputPriorityInfo == NULL || Thread == NULL || InputPriorityInfo->Size < sizeof(IO_PRIORITY_INFO))
-        return STATUS_INVALID_PARAMETER;
+    ASSERT(InputPriorityInfo != NULL && Thread != NULL);
+
+    if (InputPriorityInfo->ThreadPriority == 0xFFFF)
+        return STATUS_INVALID_PARAMETER_1;
+
+    do
+    {
+        Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
+        New = (Old & ~0x00000E00UL) | (((ULONG)InputPriorityInfo->IoPriority & 7) << 9);
+    } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
+    OldIo = (Old >> 9) & 7;
+    OldPage = (Old >> 12) & 7;
+
+    if (InputPriorityInfo->PagePriority != MAXULONG)
+    {
+        do
+        {
+            Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
+            New = (Old & ~0x00007000UL) | ((InputPriorityInfo->PagePriority & 7) << 12);
+        } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
+        OldPage = (Old >> 12) & 7;
+    }
+
+    if (InputPriorityInfo->ThreadPriority != MAXULONG)
+        OldThread = KeSetActualBasePriorityThread(&Thread->Tcb, (LONG)InputPriorityInfo->ThreadPriority);
+
     if (OutputPriorityInfo != NULL)
     {
         OutputPriorityInfo->Size = sizeof(IO_PRIORITY_INFO);
-        Status = IoRetrievePriorityInfo(NULL, NULL, Thread, OutputPriorityInfo);
-        if (!NT_SUCCESS(Status))
-            return Status;
+        OutputPriorityInfo->ThreadPriority = (ULONG)OldThread;
+        OutputPriorityInfo->PagePriority = OldPage;
+        OutputPriorityInfo->IoPriority = (IO_PRIORITY_HINT)OldIo;
     }
-    if (InputPriorityInfo->ThreadPriority != 0xFFFF)
-        KeSetPriorityThread(&Thread->Tcb, (KPRIORITY)InputPriorityInfo->ThreadPriority);
-    /* TODO: the thread's I/O and page priority are not changed */
     return STATUS_SUCCESS;
 }

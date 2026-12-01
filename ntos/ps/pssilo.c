@@ -163,7 +163,7 @@ PsCreateSiloContext(
         return STATUS_INVALID_PARAMETER;
     *ReturnedSiloContext = NULL;
     if (!NT_SUCCESS(PspCheckHostSilo(Silo)) ||
-        (PoolType != NonPagedPool && PoolType != PagedPool && PoolType != NonPagedPoolNx) ||
+        (PoolType != PagedPool && PoolType != NonPagedPoolNx) ||
         Size > MAXULONG - sizeof(PSP_SILO_CONTEXT_HEADER))
         return STATUS_INVALID_PARAMETER;
 
@@ -470,8 +470,9 @@ PsRegisterSiloMonitor(
     if (ReturnedMonitor == NULL)
         return STATUS_INVALID_PARAMETER;
     *ReturnedMonitor = NULL;
-    if (Registration == NULL || Registration->Version < SILO_MONITOR_REGISTRATION_VERSION ||
-        Registration->DriverObjectName == NULL)
+    if (Registration == NULL || Registration->Version == 0 || Registration->DriverObjectName == NULL ||
+        Registration->DriverObjectName->Length == 0 ||
+        (Registration->CreateCallback == NULL && Registration->TerminateCallback == NULL))
         return STATUS_INVALID_PARAMETER;
 
     Monitor = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Monitor), PSP_SILO_MONITOR_TAG);
@@ -539,6 +540,8 @@ PsUnregisterSiloMonitor(
     if (Monitor == NULL)
         return;
 
+    if (Monitor->Started && Monitor->Registration.MonitorHost && Monitor->Registration.TerminateCallback != NULL)
+        Monitor->Registration.TerminateCallback(PsGetHostSilo());
     OldIrql = PspAcquireSiloLock();
     RemoveEntryList(&Monitor->Links);
     PspReleaseSiloLock(OldIrql);
@@ -597,10 +600,10 @@ PsGetJobSilo(
     _In_ PEJOB Job,
     _Outptr_ PESILO *Silo)
 {
-    if (Job == NULL || Silo == NULL)
+    UNREFERENCED_PARAMETER(Silo);
+    if (Job == NULL)
         return STATUS_INVALID_PARAMETER;
-    *Silo = PsGetHostSilo();
-    return STATUS_SUCCESS;
+    return STATUS_JOB_NO_CONTAINER;
 }
 
 NTSTATUS
@@ -609,9 +612,14 @@ PsGetJobServerSilo(
     _In_opt_ PEJOB Job,
     _Outptr_ PESILO *ServerSilo)
 {
-    if (Job == NULL || ServerSilo == NULL)
+    if (ServerSilo == NULL)
         return STATUS_INVALID_PARAMETER;
-    *ServerSilo = PsGetHostSilo();
+    if (Job == NULL)
+    {
+        *ServerSilo = NULL;
+        return STATUS_INVALID_PARAMETER;
+    }
+    *ServerSilo = PsGetEffectiveServerSilo(NULL);
     return STATUS_SUCCESS;
 }
 
@@ -643,11 +651,13 @@ PsGetThreadServerSilo(
     return PsGetHostSilo();
 }
 
+static UNICODE_STRING PspEmptySiloName = RTL_CONSTANT_STRING(L"");
+
 PUNICODE_STRING
 NTAPI
 PsGetCurrentServerSiloName(VOID)
 {
-    return NULL;
+    return &PspEmptySiloName;
 }
 
 NTSTATUS

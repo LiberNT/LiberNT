@@ -10,7 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-#define TAG_RTL_NV 'vNtR'
 #define TAG_RTL_REG 'gRtR'
 
 NTSTATUS
@@ -130,32 +129,32 @@ NTAPI
 RtlIncrementCorrelationVector(
     _Inout_ PCORRELATION_VECTOR CorrelationVector)
 {
-    CHAR Digits[16];
+    CHAR Digits[12];
     ULONG Length, Start, Count = 0, Index;
-    ULONG64 Value = 0;
+    ULONG Magnitude;
+    LONG Value = 0;
     NTSTATUS Status = RtlValidateCorrelationVector(CorrelationVector);
 
     if (!NT_SUCCESS(Status))
         return Status;
-
     Length = (ULONG)strlen(CorrelationVector->Vector);
     Start = Length;
     while (Start > 0 && CorrelationVector->Vector[Start - 1] != '.')
         Start--;
+    if (Start == 0)
+        return STATUS_BUFFER_OVERFLOW;
     for (Index = Start; Index < Length; Index++)
-    {
-        Value = Value * 10 + (CorrelationVector->Vector[Index] - '0');
-        if (Value > MAXULONG)
-            return STATUS_INTEGER_OVERFLOW;
-    }
-    Value++;
-    if (Value > MAXULONG)
-        return STATUS_INTEGER_OVERFLOW;
+        Value = (LONG)((ULONG)Value * 10 + (ULONG)(CorrelationVector->Vector[Index] - '0'));
+    Value = (LONG)((ULONG)Value + 1);
+
+    Magnitude = (Value < 0) ? (ULONG)0 - (ULONG)Value : (ULONG)Value;
     do
     {
-        Digits[Count++] = (CHAR)('0' + Value % 10);
-        Value /= 10;
-    } while (Value != 0);
+        Digits[Count++] = (CHAR)('0' + Magnitude % 10);
+        Magnitude /= 10;
+    } while (Magnitude != 0);
+    if (Value < 0)
+        Digits[Count++] = '-';
     if (Start + Count > RtlpCorrelationMaxLength(CorrelationVector->Version))
         return STATUS_BUFFER_OVERFLOW;
     for (Index = 0; Index < Count; Index++)
@@ -200,8 +199,8 @@ RtlIsPartialPlaceholder(
     _In_ ULONG FileAttributes,
     _In_ ULONG ReparseTag)
 {
-    return RtlIsCloudFilesPlaceholder(FileAttributes, ReparseTag) &&
-           (FileAttributes & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0;
+    UNREFERENCED_PARAMETER(ReparseTag);
+    return (FileAttributes & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0;
 }
 
 NTSTATUS
@@ -211,38 +210,30 @@ RtlIsPartialPlaceholderFileInfo(
     _In_ FILE_INFORMATION_CLASS InfoClass,
     _Out_ PBOOLEAN IsPartialPlaceholder)
 {
-    ULONG Attributes, Tag;
+    ULONG Attributes;
 
-    if (InfoBuffer == NULL || IsPartialPlaceholder == NULL)
-        return STATUS_INVALID_PARAMETER;
-
+    ASSERT(InfoBuffer != NULL && IsPartialPlaceholder != NULL);
     switch (InfoClass)
     {
         case FileAttributeTagInformation:
             Attributes = ((PFILE_ATTRIBUTE_TAG_INFORMATION)InfoBuffer)->FileAttributes;
-            Tag = ((PFILE_ATTRIBUTE_TAG_INFORMATION)InfoBuffer)->ReparseTag;
             break;
         case FileFullDirectoryInformation:
-            Attributes = ((PFILE_FULL_DIR_INFORMATION)InfoBuffer)->FileAttributes;
-            Tag = ((PFILE_FULL_DIR_INFORMATION)InfoBuffer)->EaSize;
-            break;
         case FileBothDirectoryInformation:
-            Attributes = ((PFILE_BOTH_DIR_INFORMATION)InfoBuffer)->FileAttributes;
-            Tag = ((PFILE_BOTH_DIR_INFORMATION)InfoBuffer)->EaSize;
-            break;
         case FileIdBothDirectoryInformation:
-            Attributes = ((PFILE_ID_BOTH_DIR_INFORMATION)InfoBuffer)->FileAttributes;
-            Tag = ((PFILE_ID_BOTH_DIR_INFORMATION)InfoBuffer)->EaSize;
-            break;
         case FileIdFullDirectoryInformation:
-            Attributes = ((PFILE_ID_FULL_DIR_INFORMATION)InfoBuffer)->FileAttributes;
-            Tag = ((PFILE_ID_FULL_DIR_INFORMATION)InfoBuffer)->EaSize;
+        case FileIdExtdDirectoryInformation:
+        case FileIdExtdBothDirectoryInformation:
+        case FileId64ExtdDirectoryInformation:
+        case FileId64ExtdBothDirectoryInformation:
+        case FileIdAllExtdDirectoryInformation:
+        case FileIdAllExtdBothDirectoryInformation:
+            Attributes = ((PFILE_FULL_DIR_INFORMATION)InfoBuffer)->FileAttributes;
             break;
         default:
-            return STATUS_NOT_SUPPORTED;
+            return (InfoClass >= FileMaximumInformation) ? STATUS_INVALID_INFO_CLASS : STATUS_NOT_SUPPORTED;
     }
-
-    *IsPartialPlaceholder = RtlIsPartialPlaceholder(Attributes, Tag);
+    *IsPartialPlaceholder = (Attributes & (FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)) != 0;
     return STATUS_SUCCESS;
 }
 
@@ -256,9 +247,13 @@ RtlIsPartialPlaceholderFileHandle(
     IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
 
-    if (IsPartialPlaceholder == NULL)
-        return STATUS_INVALID_PARAMETER;
+    ASSERT(IsPartialPlaceholder != NULL);
     Status = ZwQueryInformationFile(FileHandle, &IoStatus, &Info, sizeof(Info), FileAttributeTagInformation);
+    if (Status == STATUS_INVALID_PARAMETER)
+    {
+        *IsPartialPlaceholder = FALSE;
+        return STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
         return Status;
     *IsPartialPlaceholder = RtlIsPartialPlaceholder(Info.FileAttributes, Info.ReparseTag);
@@ -275,29 +270,25 @@ RtlFillMemoryNonTemporal(
     RtlFillMemory(Destination, Length, Value);
 }
 
-typedef struct _RTLP_NV_TOKEN
-{
-    ULONG Signature;
-    PVOID Base;
-    SIZE_T Size;
-} RTLP_NV_TOKEN, *PRTLP_NV_TOKEN;
-
-#define RTLP_NV_SIGNATURE 0x4B54564E
+#define RTLP_NV_TOKEN_VALID 0x1
+#define RTLP_NV_TOKEN_FLUSH_CACHES 0x2
 
 static
-BOOLEAN
-RtlpNvTokenCovers(
-    _In_ PVOID NvToken,
+VOID
+RtlpNvWriteBack(
     _In_ PVOID Address,
     _In_ SIZE_T Size)
 {
-    PRTLP_NV_TOKEN Token = NvToken;
+    PUCHAR Base = Address;
+    ULONG Chunk;
 
-    UNREFERENCED_PARAMETER(Address);
-    UNREFERENCED_PARAMETER(Size);
-    if ((ULONG_PTR)NvToken == FLUSH_NV_MEMORY_DEFAULT_TOKEN)
-        return TRUE;
-    return Token != NULL && Token->Signature == RTLP_NV_SIGNATURE;
+    while (Size != 0)
+    {
+        Chunk = (Size > MAXULONG) ? MAXULONG : (ULONG)Size;
+        KeInvalidateRangeAllCaches(Base, Chunk);
+        Base += Chunk;
+        Size -= Chunk;
+    }
 }
 
 NTSTATUS
@@ -307,18 +298,11 @@ RtlGetNonVolatileToken(
     _In_ SIZE_T Size,
     _Outptr_ PVOID *NvToken)
 {
-    PRTLP_NV_TOKEN Token;
+    UNREFERENCED_PARAMETER(NvBuffer);
+    UNREFERENCED_PARAMETER(Size);
+    ASSERT(NvToken != NULL);
 
-    if (NvToken == NULL)
-        return STATUS_INVALID_PARAMETER;
-    *NvToken = NULL;
-    Token = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Token), TAG_RTL_NV);
-    if (Token == NULL)
-        return STATUS_NO_MEMORY;
-    Token->Signature = RTLP_NV_SIGNATURE;
-    Token->Base = NvBuffer;
-    Token->Size = Size;
-    *NvToken = Token;
+    *NvToken = (PVOID)(ULONG_PTR)(RTLP_NV_TOKEN_VALID | RTLP_NV_TOKEN_FLUSH_CACHES);
     return STATUS_SUCCESS;
 }
 
@@ -327,12 +311,20 @@ NTAPI
 RtlFreeNonVolatileToken(
     _In_ PVOID NvToken)
 {
-    PRTLP_NV_TOKEN Token = NvToken;
-
-    if (Token == NULL || Token->Signature != RTLP_NV_SIGNATURE)
+    if (!((ULONG_PTR)NvToken & RTLP_NV_TOKEN_VALID))
         return STATUS_INVALID_PARAMETER;
-    Token->Signature = 0;
-    ExFreePoolWithTag(Token, TAG_RTL_NV);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlDrainNonVolatileFlush(
+    _In_ PVOID NvToken)
+{
+    if (!((ULONG_PTR)NvToken & RTLP_NV_TOKEN_VALID))
+        return STATUS_INVALID_PARAMETER;
+    if ((ULONG_PTR)NvToken & RTLP_NV_TOKEN_FLUSH_CACHES)
+        MemoryBarrier();
     return STATUS_SUCCESS;
 }
 
@@ -344,11 +336,14 @@ RtlFlushNonVolatileMemory(
     _In_ SIZE_T Size,
     _In_ ULONG Flags)
 {
-    UNREFERENCED_PARAMETER(Flags);
-    if (!RtlpNvTokenCovers(NvToken, NvBuffer, Size))
+    if (!((ULONG_PTR)NvToken & RTLP_NV_TOKEN_VALID))
         return STATUS_INVALID_PARAMETER;
-    /* TODO: no persistent-memory cache write-back is issued; the range is ordinary memory here */
-    MemoryBarrier();
+    if ((ULONG_PTR)NvToken & RTLP_NV_TOKEN_FLUSH_CACHES)
+    {
+        RtlpNvWriteBack(NvBuffer, Size);
+        if (!(Flags & FLUSH_NV_MEMORY_IN_FLAG_NO_DRAIN))
+            RtlDrainNonVolatileFlush(NvToken);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -362,26 +357,18 @@ RtlFlushNonVolatileMemoryRanges(
 {
     SIZE_T Index;
 
-    if (NvRanges == NULL || NumRanges == 0)
+    if (!((ULONG_PTR)NvToken & RTLP_NV_TOKEN_VALID))
         return STATUS_INVALID_PARAMETER;
-    for (Index = 0; Index < NumRanges; Index++)
+    if ((ULONG_PTR)NvToken & RTLP_NV_TOKEN_FLUSH_CACHES)
     {
-        if (!RtlpNvTokenCovers(NvToken, NvRanges[Index].BaseAddress, NvRanges[Index].Length))
-            return STATUS_INVALID_PARAMETER;
+        for (Index = 0; Index < NumRanges; Index++)
+        {
+            RtlFlushNonVolatileMemory(NvToken, NvRanges[Index].BaseAddress, NvRanges[Index].Length,
+                                      Flags | FLUSH_NV_MEMORY_IN_FLAG_NO_DRAIN);
+        }
+        if (!(Flags & FLUSH_NV_MEMORY_IN_FLAG_NO_DRAIN))
+            RtlDrainNonVolatileFlush(NvToken);
     }
-    return RtlFlushNonVolatileMemory(NvToken, NvRanges[0].BaseAddress, NvRanges[0].Length, Flags);
-}
-
-NTSTATUS
-NTAPI
-RtlDrainNonVolatileFlush(
-    _In_ PVOID NvToken)
-{
-    PRTLP_NV_TOKEN Token = NvToken;
-
-    if ((ULONG_PTR)NvToken != FLUSH_NV_MEMORY_DEFAULT_TOKEN && (Token == NULL || Token->Signature != RTLP_NV_SIGNATURE))
-        return STATUS_INVALID_PARAMETER;
-    MemoryBarrier();
     return STATUS_SUCCESS;
 }
 
@@ -394,12 +381,27 @@ RtlFillNonVolatileMemory(
     _In_ CONST UCHAR Value,
     _In_ ULONG Flags)
 {
-    if (!RtlpNvTokenCovers(NvToken, NvDestination, Size))
+    ULONG Mode = Flags & (FILL_NV_MEMORY_FLAG_FLUSH | FILL_NV_MEMORY_FLAG_NON_TEMPORAL);
+
+    if (!((ULONG_PTR)NvToken & RTLP_NV_TOKEN_VALID))
         return STATUS_INVALID_PARAMETER;
+    if (Mode != FILL_NV_MEMORY_FLAG_FLUSH)
+    {
+        if (!(Mode & FILL_NV_MEMORY_FLAG_NON_TEMPORAL))
+        {
+            RtlFillMemory(NvDestination, Size, Value);
+            return STATUS_SUCCESS;
+        }
+        if (Size >= sizeof(ULONG64))
+        {
+            RtlFillMemoryNonTemporal(NvDestination, Size, Value);
+            return STATUS_SUCCESS;
+        }
+    }
     RtlFillMemory(NvDestination, Size, Value);
-    if (!(Flags & FILL_NV_MEMORY_FLAG_NO_DRAIN))
-        MemoryBarrier();
-    return STATUS_SUCCESS;
+    return RtlFlushNonVolatileMemory(NvToken, NvDestination, Size,
+                                     (Mode == FILL_NV_MEMORY_FLAG_FLUSH && (Flags & FILL_NV_MEMORY_FLAG_NO_DRAIN)) ?
+                                     FLUSH_NV_MEMORY_IN_FLAG_NO_DRAIN : 0);
 }
 
 NTSTATUS
@@ -411,12 +413,27 @@ RtlWriteNonVolatileMemory(
     _In_ SIZE_T Size,
     _In_ ULONG Flags)
 {
-    UNREFERENCED_PARAMETER(Flags);
-    if (!RtlpNvTokenCovers(NvToken, NvDestination, Size) || Source == NULL)
+    ULONG Mode = Flags & (WRITE_NV_MEMORY_FLAG_FLUSH | WRITE_NV_MEMORY_FLAG_NON_TEMPORAL);
+
+    if (!((ULONG_PTR)NvToken & RTLP_NV_TOKEN_VALID))
         return STATUS_INVALID_PARAMETER;
+    if (Mode != WRITE_NV_MEMORY_FLAG_FLUSH)
+    {
+        if (!(Mode & WRITE_NV_MEMORY_FLAG_NON_TEMPORAL))
+        {
+            RtlCopyMemory(NvDestination, Source, Size);
+            return STATUS_SUCCESS;
+        }
+        if (Size >= sizeof(ULONG64))
+        {
+            RtlCopyMemory(NvDestination, Source, Size);
+            return STATUS_SUCCESS;
+        }
+    }
     RtlCopyMemory(NvDestination, Source, Size);
-    MemoryBarrier();
-    return STATUS_SUCCESS;
+    return RtlFlushNonVolatileMemory(NvToken, NvDestination, Size,
+                                     (Mode == WRITE_NV_MEMORY_FLAG_FLUSH && (Flags & WRITE_NV_MEMORY_FLAG_NO_DRAIN)) ?
+                                     FLUSH_NV_MEMORY_IN_FLAG_NO_DRAIN : 0);
 }
 
 NTSTATUS
@@ -459,8 +476,28 @@ NTAPI
 RtlOsDeploymentState(
     _In_ ULONG Flags)
 {
+    static UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\Setup");
+    static UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"Compact");
+    OBJECT_ATTRIBUTES Attributes;
+    UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    OS_DEPLOYEMENT_STATE_VALUES State = OS_DEPLOYMENT_STANDARD;
+    HANDLE Key;
+    ULONG Length;
+
     UNREFERENCED_PARAMETER(Flags);
-    return OS_DEPLOYMENT_STANDARD;
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&Key, KEY_READ, &Attributes)))
+        return State;
+    if (NT_SUCCESS(ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Info, sizeof(Buffer), &Length)) &&
+        Info->Type == REG_DWORD && Info->DataLength == sizeof(ULONG) && *(PULONG)Info->Data != 0)
+    {
+        State = OS_DEPLOYMENT_COMPACT;
+    }
+    ZwClose(Key);
+    return State;
 }
 
 ULONG
@@ -468,8 +505,30 @@ NTAPI
 RtlQueryValidationRunlevel(
     _In_opt_ PCUNICODE_STRING ComponentName)
 {
-    UNREFERENCED_PARAMETER(ComponentName);
-    return 0;
+    static UNICODE_STRING KeyName =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\ValidationRunlevels");
+    OBJECT_ATTRIBUTES Attributes;
+    UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+    ULONG Global = SharedUserData->GlobalValidationRunlevel;
+    ULONG Value = 0, Length;
+    HANDLE Key;
+
+    PAGED_CODE();
+
+    if (ComponentName == NULL || Global == MAXULONG)
+        return Global;
+    InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&Key, KEY_QUERY_VALUE, &Attributes)))
+        return Global;
+    if (NT_SUCCESS(ZwQueryValueKey(Key, (PUNICODE_STRING)ComponentName, KeyValuePartialInformation, Info,
+                                   sizeof(Buffer), &Length)) &&
+        Info->Type == REG_DWORD && Info->DataLength == sizeof(ULONG))
+    {
+        Value = *(PULONG)Info->Data;
+    }
+    ZwClose(Key);
+    return Global | Value;
 }
 
 static
@@ -508,7 +567,8 @@ RtlNormalizeString(
 {
     LONG Length;
 
-    if (SourceString == NULL || DestinationStringLength == NULL || *DestinationStringLength < 0)
+    if (SourceString == NULL || SourceStringLength < -1 || NormForm == 0 ||
+        DestinationStringLength == NULL || *DestinationStringLength < 0)
         return STATUS_INVALID_PARAMETER;
     if (NormForm != 1 && NormForm != 2 && NormForm != 5 && NormForm != 6 && NormForm != 13)
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -519,11 +579,13 @@ RtlNormalizeString(
         /* FIXME: the kernel has no normalization tables; only ASCII text in the C, D, KC and KD forms is handled */
         return STATUS_NOT_IMPLEMENTED;
     }
-    if (*DestinationStringLength == 0)
+    if (*DestinationStringLength == 0 || DestinationString == NULL)
     {
         *DestinationStringLength = Length * 3;
         return STATUS_SUCCESS;
     }
+    if (!(SourceString + Length <= DestinationString || DestinationString + *DestinationStringLength <= SourceString))
+        return STATUS_INVALID_PARAMETER;
     if (*DestinationStringLength < Length)
     {
         *DestinationStringLength = Length;
@@ -544,7 +606,7 @@ RtlIsNormalizedString(
 {
     LONG Length;
 
-    if (SourceString == NULL || Normalized == NULL)
+    if (SourceString == NULL || Normalized == NULL || SourceStringLength < -1 || NormForm == 0)
         return STATUS_INVALID_PARAMETER;
     if (NormForm != 1 && NormForm != 2 && NormForm != 5 && NormForm != 6 && NormForm != 13)
         return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -655,12 +717,10 @@ RtlIsUntrustedObject(
     ULONG Index;
     NTSTATUS Status;
 
-    PAGED_CODE();
-
-    if (UntrustedObject == NULL || (Handle == NULL && Object == NULL))
+    ASSERT(UntrustedObject != NULL);
+    *UntrustedObject = TRUE;
+    if ((Handle == NULL) == (Object == NULL))
         return STATUS_INVALID_PARAMETER;
-    *UntrustedObject = FALSE;
-
     if (Object == NULL)
     {
         Status = ObReferenceObjectByHandle(Handle, 0, NULL, KernelMode, &Referenced, NULL);
@@ -668,30 +728,35 @@ RtlIsUntrustedObject(
             return Status;
         Object = Referenced;
     }
-
     Status = ObGetObjectSecurity(Object, &Descriptor, &MemoryAllocated);
-    if (NT_SUCCESS(Status) && Descriptor != NULL &&
-        NT_SUCCESS(RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Sacl, &Defaulted)) && Present && Sacl != NULL)
+    if (NT_SUCCESS(Status))
     {
-        for (Index = 0; Index < Sacl->AceCount; Index++)
-        {
-            PSYSTEM_MANDATORY_LABEL_ACE Ace;
-            PSID Sid;
+        BOOLEAN Untrusted = FALSE;
 
-            if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)) ||
-                Ace->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
-                continue;
-            Sid = (PSID)&Ace->SidStart;
-            if (*RtlSubAuthorityCountSid(Sid) > 0)
-                *UntrustedObject = *RtlSubAuthoritySid(Sid, *RtlSubAuthorityCountSid(Sid) - 1) < SECURITY_MANDATORY_MEDIUM_RID;
-            break;
+        if (Descriptor != NULL &&
+            NT_SUCCESS(RtlGetSaclSecurityDescriptor(Descriptor, &Present, &Sacl, &Defaulted)) && Present && Sacl != NULL)
+        {
+            for (Index = 0; Index < Sacl->AceCount; Index++)
+            {
+                PSYSTEM_MANDATORY_LABEL_ACE Ace;
+                PSID Sid;
+
+                if (!NT_SUCCESS(RtlGetAce(Sacl, Index, (PVOID *)&Ace)) ||
+                    Ace->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE || (Ace->Header.AceFlags & INHERIT_ONLY_ACE))
+                    continue;
+                Sid = (PSID)&Ace->SidStart;
+                Untrusted = *RtlSubAuthorityCountSid(Sid) == 0 ||
+                            *RtlSubAuthoritySid(Sid, *RtlSubAuthorityCountSid(Sid) - 1) < SECURITY_MANDATORY_MEDIUM_RID;
+                break;
+            }
         }
+        *UntrustedObject = Untrusted;
     }
     if (Descriptor != NULL)
         ObReleaseObjectSecurity(Descriptor, MemoryAllocated);
     if (Referenced != NULL)
         ObDereferenceObject(Referenced);
-    return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
+    return Status;
 }
 
 static
@@ -792,6 +857,17 @@ RtlNormalizeSecurityDescriptor(
 
 NTSTATUS
 NTAPI
+RtlQueryPackageClaims(
+    _In_opt_ PVOID TokenObject,
+    _Out_writes_bytes_to_opt_(*PackageSize, *PackageSize) PWSTR PackageFullName,
+    _Inout_opt_ PSIZE_T PackageSize,
+    _Out_writes_bytes_to_opt_(*AppIdSize, *AppIdSize) PWSTR AppId,
+    _Inout_opt_ PSIZE_T AppIdSize,
+    _Out_opt_ PGUID DynamicId,
+    _Out_opt_ PVOID PackageClaim);
+
+NTSTATUS
+NTAPI
 RtlQueryPackageIdentityEx(
     _In_ PVOID TokenObject,
     _Out_writes_bytes_to_(*PackageSize, *PackageSize) PWSTR PackageFullName,
@@ -801,11 +877,12 @@ RtlQueryPackageIdentityEx(
     _Out_opt_ LPGUID DynamicId,
     _Out_opt_ PULONG64 Flags)
 {
-    if (DynamicId != NULL)
-        RtlZeroMemory(DynamicId, sizeof(*DynamicId));
-    if (Flags != NULL)
+    NTSTATUS Status;
+
+    Status = RtlQueryPackageClaims(TokenObject, PackageFullName, PackageSize, AppId, AppIdSize, DynamicId, NULL);
+    if (NT_SUCCESS(Status) && Flags != NULL)
         *Flags = 0;
-    return RtlQueryPackageIdentity(TokenObject, PackageFullName, PackageSize, AppId, AppIdSize, NULL);
+    return Status;
 }
 
 static
@@ -823,10 +900,10 @@ RtlpQueryRegistryValue(
     NTSTATUS Status;
 
     if (Size < ValueLength)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INTEGER_OVERFLOW;
     Info = ExAllocatePoolWithTag(PagedPool, Size, TAG_RTL_REG);
     if (Info == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
+        return STATUS_NO_MEMORY;
     Status = ZwQueryValueKey(KeyHandle, ValueName, KeyValuePartialInformation, Info, Size, &Needed);
     if (NT_SUCCESS(Status))
     {
@@ -838,6 +915,8 @@ RtlpQueryRegistryValue(
     else if (Status == STATUS_BUFFER_OVERFLOW || Status == STATUS_BUFFER_TOO_SMALL)
     {
         *ResultLength = Needed - FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data);
+        if (ValueType != NULL)
+            *ValueType = Info->Type;
         Status = STATUS_BUFFER_OVERFLOW;
     }
     ExFreePoolWithTag(Info, TAG_RTL_REG);
@@ -891,19 +970,70 @@ RtlSetSystemGlobalData(
     _In_ PVOID Buffer,
     _In_ ULONG Size)
 {
-    if (Buffer == NULL || DataId <= GlobalDataIdUnknown || DataId > GlobalDataIdQpcBias)
+    volatile KUSER_SHARED_DATA *Shared = MmWriteableSharedUserData;
+    ULONG Bit;
+
+    if (Buffer == NULL)
         return STATUS_INVALID_PARAMETER;
 
+#define RTLP_REQUIRE_SIZE(Wanted) if (Size != (Wanted)) return STATUS_INVALID_BUFFER_SIZE
     switch (DataId)
     {
+        case GlobalDataIdRngSeedVersion:
+            RTLP_REQUIRE_SIZE(sizeof(ULONGLONG));
+            Shared->RNGSeedVersion = *(PULONGLONG)Buffer;
+            break;
+        case GlobalDataIdImageNumberLow:
+            RTLP_REQUIRE_SIZE(sizeof(USHORT));
+            Shared->ImageNumberLow = *(PUSHORT)Buffer;
+            break;
+        case GlobalDataIdImageNumberHigh:
+            RTLP_REQUIRE_SIZE(sizeof(USHORT));
+            Shared->ImageNumberHigh = *(PUSHORT)Buffer;
+            break;
+        case GlobalDataIdTimeZoneId:
+            RTLP_REQUIRE_SIZE(sizeof(ULONG));
+            InterlockedExchange((volatile LONG *)&Shared->TimeZoneId, *(PLONG)Buffer);
+            break;
+        case GlobalDataIdKdDebuggerEnabled:
+            RTLP_REQUIRE_SIZE(sizeof(UCHAR));
+            Shared->KdDebuggerEnabled = *(PUCHAR)Buffer;
+            break;
         case GlobalDataIdLastSystemRITEventTickCount:
-            if (Size != sizeof(ULONG))
-                return STATUS_INVALID_BUFFER_SIZE;
-            InterlockedExchange((volatile LONG *)&MmWriteableSharedUserData->LastSystemRITEventTickCount, *(PLONG)Buffer);
-            return STATUS_SUCCESS;
+            RTLP_REQUIRE_SIZE(sizeof(ULONG));
+            InterlockedExchange((volatile LONG *)&Shared->LastSystemRITEventTickCount, *(PLONG)Buffer);
+            break;
+        case GlobalDataIdConsoleSharedDataFlags:
+            RTLP_REQUIRE_SIZE(sizeof(ULONG));
+            Bit = *(PULONG)Buffer & ~0x40000000UL;
+            if (Bit >= 32)
+                return STATUS_INVALID_PARAMETER;
+            if (*(PULONG)Buffer & 0x40000000UL)
+                InterlockedOr((volatile LONG *)&Shared->SharedDataFlags, (LONG)(1UL << Bit));
+            else
+                InterlockedAnd((volatile LONG *)&Shared->SharedDataFlags, (LONG)~(1UL << Bit));
+            break;
+        case GlobalDataIdNtSystemRootDrive:
+            RTLP_REQUIRE_SIZE(sizeof(WCHAR));
+            Shared->NtSystemRoot[0] = *(PWCHAR)Buffer;
+            break;
+        case GlobalDataIdQpcBypassEnabled:
+            RTLP_REQUIRE_SIZE(sizeof(UCHAR));
+            Shared->QpcBypassEnabled = *(PUCHAR)Buffer;
+            break;
+        case GlobalDataIdQpcData:
+            RTLP_REQUIRE_SIZE(sizeof(USHORT));
+            Shared->QpcData = *(PUSHORT)Buffer;
+            break;
+        case GlobalDataIdQpcBias:
+            RTLP_REQUIRE_SIZE(sizeof(ULONGLONG));
+            Shared->QpcBias = *(PULONGLONG)Buffer;
+            break;
         default:
-            return STATUS_NOT_SUPPORTED;
+            return STATUS_INVALID_PARAMETER;
     }
+#undef RTLP_REQUIRE_SIZE
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN

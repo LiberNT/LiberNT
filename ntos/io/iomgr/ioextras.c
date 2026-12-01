@@ -76,11 +76,14 @@ IoWriteKsrPersistentMemory(
     _In_reads_bytes_(Size) PVOID Buffer,
     _In_ SIZE_T Size)
 {
+    UNREFERENCED_PARAMETER(DataHandle);
+    UNREFERENCED_PARAMETER(Buffer);
     UNREFERENCED_PARAMETER(Size);
 
-    if (DataHandle == NULL || Buffer == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_NOT_SUPPORTED;
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
+    /* FIXME: no persistent memory is reserved across soft restarts, so no handle is ever valid */
+    return STATUS_INVALID_PARAMETER_1;
 }
 
 NTSTATUS
@@ -111,6 +114,8 @@ IoQueryKsrPersistentMemorySizeEx(
     UNREFERENCED_PARAMETER(PhysicalDeviceId);
     UNREFERENCED_PARAMETER(DataTag);
 
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
     if (DataVersion != NULL)
         *DataVersion = 0;
     return IoQueryKsrPersistentMemorySize(DriverObject, PhysicalDeviceObject, BufferSize);
@@ -142,6 +147,8 @@ IoAcquireKsrPersistentMemoryEx(
     _Out_writes_bytes_(*Size) PVOID Buffer,
     _Inout_ PSIZE_T Size)
 {
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
     UNREFERENCED_PARAMETER(PhysicalDeviceId);
     UNREFERENCED_PARAMETER(DataTag);
 
@@ -164,6 +171,8 @@ IoMapKsrPersistentMemoryEx(
     UNREFERENCED_PARAMETER(PhysicalDeviceId);
     UNREFERENCED_PARAMETER(DataTag);
 
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
     if (DataVersion != NULL)
         *DataVersion = 0;
     if (DataHandle == NULL)
@@ -181,13 +190,14 @@ IoGetKsrPersistentMemoryBuffer(
     _Out_ PVOID *BufferPtr,
     _Out_ PSIZE_T BufferSize)
 {
-    if (BufferPtr != NULL)
-        *BufferPtr = NULL;
-    if (BufferSize != NULL)
-        *BufferSize = 0;
-    if (DataHandle == NULL || BufferPtr == NULL || BufferSize == NULL)
-        return STATUS_INVALID_PARAMETER;
-    return STATUS_INVALID_PARAMETER;
+    UNREFERENCED_PARAMETER(DataHandle);
+    UNREFERENCED_PARAMETER(BufferPtr);
+    UNREFERENCED_PARAMETER(BufferSize);
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
+    /* FIXME: no persistent memory is reserved across soft restarts, so no handle is ever valid */
+    return STATUS_INVALID_PARAMETER_1;
 }
 
 NTSTATUS
@@ -196,6 +206,10 @@ IoFreeKsrPersistentMemory(
     _In_ PVOID DataHandle)
 {
     UNREFERENCED_PARAMETER(DataHandle);
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
+    /* FIXME: no persistent memory is reserved across soft restarts, so no handle is ever valid */
     return STATUS_INVALID_PARAMETER;
 }
 
@@ -212,6 +226,8 @@ IoEnumerateKsrPersistentMemoryEx(
     UNREFERENCED_PARAMETER(PhysicalDeviceId);
     UNREFERENCED_PARAMETER(CallbackContext);
 
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
     if (DriverObject == NULL || Callback == NULL)
         return STATUS_INVALID_PARAMETER;
     return STATUS_SUCCESS;
@@ -230,9 +246,8 @@ IoCreateDriverProxyExtension(
 
     if (DriverProxyExtension == NULL)
         return STATUS_INVALID_PARAMETER;
+    UNREFERENCED_PARAMETER(Flags);
     *DriverProxyExtension = NULL;
-    if (Flags.AsUlong != 0)
-        return STATUS_INVALID_PARAMETER;
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -324,11 +339,15 @@ IoAllocateSfioStreamIdentifier(
     _In_ PVOID Signature,
     _Out_ PVOID *StreamIdentifier)
 {
-    if (StreamIdentifier == NULL)
-        return STATUS_INVALID_PARAMETER;
+    if (FileObject == NULL)
+        return STATUS_INVALID_PARAMETER_1;
+    if (Length == 0 || Length > 0xFFFFFFDF)
+        return STATUS_INVALID_PARAMETER_2;
+    if (Signature == NULL)
+        return STATUS_INVALID_PARAMETER_3;
+    ASSERT(StreamIdentifier != NULL);
     *StreamIdentifier = NULL;
-    if (FileObject == NULL || Length == 0 || Signature == NULL)
-        return STATUS_INVALID_PARAMETER;
+    /* FIXME: stream identifiers are not kept in the file object extension */
     return STATUS_NOT_SUPPORTED;
 }
 
@@ -372,10 +391,13 @@ IoRegisterContainerNotification(
     if (CallbackRegistration == NULL)
         return STATUS_INVALID_PARAMETER;
     *(PVOID *)CallbackRegistration = NULL;
-    if (NotificationClass != IoSessionStateNotification || CallbackFunction == NULL ||
-        Notification == NULL || NotificationInformationLength < sizeof(IO_SESSION_STATE_NOTIFICATION) ||
-        Notification->Size < sizeof(IO_SESSION_STATE_NOTIFICATION) || Notification->Flags != 0 ||
-        Notification->IoObject == NULL || (Notification->EventMask & ~IO_SESSION_STATE_VALID_EVENT_MASK))
+    if (NotificationClass != IoSessionStateNotification)
+        return STATUS_INVALID_PARAMETER_1;
+    if (Notification == NULL || NotificationInformationLength != sizeof(IO_SESSION_STATE_NOTIFICATION) ||
+        Notification->Size != sizeof(IO_SESSION_STATE_NOTIFICATION))
+        return STATUS_INVALID_PARAMETER_4;
+    if (CallbackFunction == NULL || Notification->Flags != 0 || Notification->IoObject == NULL ||
+        (Notification->EventMask & ~IO_SESSION_STATE_VALID_EVENT_MASK))
         return STATUS_INVALID_PARAMETER;
 
     Registration = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Registration), IOP_CONTAINER_TAG);
@@ -436,13 +458,15 @@ IoGetContainerInformation(
     _In_ ULONG BufferLength)
 {
     PAGED_CODE();
+    UNREFERENCED_PARAMETER(ContainerObject);
+    UNREFERENCED_PARAMETER(Buffer);
 
     if (InformationClass != IoSessionStateInformation)
-        return STATUS_INVALID_PARAMETER;
-    if (Buffer == NULL || BufferLength < sizeof(IO_SESSION_STATE_INFORMATION))
-        return STATUS_BUFFER_TOO_SMALL;
-    UNREFERENCED_PARAMETER(ContainerObject);
-    return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_PARAMETER_1;
+    if (BufferLength < sizeof(IO_SESSION_STATE_INFORMATION))
+        return STATUS_INVALID_PARAMETER_4;
+    /* FIXME: no session object keeps its IO_SESSION_STATE, so no session can be described */
+    return STATUS_INVALID_PARAMETER_2;
 }
 
 NTSTATUS

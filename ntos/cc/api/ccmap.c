@@ -570,7 +570,7 @@ CcIsThereDirtyDataEx(
         KeReleaseSpinLock(&Bucket->Lock, OldIrql);
     }
 
-    if (NumberOfDirtyPages != NULL)
+    if (Dirty != 0 && NumberOfDirtyPages != NULL)
         *NumberOfDirtyPages = (Dirty > MAXULONG) ? MAXULONG : (ULONG)Dirty;
     return Dirty != 0;
 }
@@ -592,8 +592,7 @@ NTAPI
 CcIsCacheManagerCallbackNeeded(
     _In_ NTSTATUS Status)
 {
-    UNREFERENCED_PARAMETER(Status);
-    return FALSE;
+    return Status == STATUS_CC_NEEDS_CALLBACK_SECTION_DRAIN;
 }
 
 NTSTATUS
@@ -601,7 +600,8 @@ NTAPI
 CcErrorCallbackRoutine(
     _In_ PCC_ERROR_CALLBACK_CONTEXT Context)
 {
-    if (Context == NULL || Context->NodeByteSize < (CSHORT)sizeof(CC_ERROR_CALLBACK_CONTEXT))
-        return STATUS_INVALID_PARAMETER;
-    return Context->ErrorCode;
+    ASSERT(Context != NULL);
+    UNREFERENCED_PARAMETER(Context);
+    /* TODO: STATUS_CC_NEEDS_CALLBACK_SECTION_DRAIN waits for the lazy writer's section drain on Windows; ours has none to wait for */
+    return STATUS_SUCCESS;
 }

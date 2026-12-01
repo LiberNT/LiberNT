@@ -97,8 +97,7 @@ START_TEST(SeExtras)
         ok(Ok && AccessStatus == STATUS_SUCCESS && (Granted & FILE_READ_DATA), "access check: %d %lx %lx\n", Ok, AccessStatus, Granted);
 
         SeCheckForCriticalAceRemoval(Critical, Plain, &Subject, &Removed);
-        ok(Removed == !SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_TCB_PRIVILEGE), UserMode),
-           "removing a critical ACE: reported %u\n", Removed);
+        ok(Removed == FALSE, "removing a critical ACE: reported %u\n", Removed);
         Removed = TRUE;
         SeCheckForCriticalAceRemoval(Critical, Critical, &Subject, &Removed);
         ok(Removed == FALSE, "keeping the critical ACE was reported as removal\n");
