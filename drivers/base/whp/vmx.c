@@ -16,10 +16,13 @@
 enum
 {
     WhpVmcsEsSelector = 0x0800,
+    WhpVmcsTscOffset = 0x2010,
+    WhpVmcsPat = 0x2804,
     WhpVmcsEfer = 0x2806,
     WhpVmcsEsLimit = 0x4800,
     WhpVmcsGdtrLimit = 0x4810,
     WhpVmcsIdtrLimit = 0x4812,
+    WhpVmcsSysenterCs = 0x482a,
     WhpVmcsEsAccess = 0x4814,
     WhpVmcsCr0Mask = 0x6000,
     WhpVmcsCr4Mask = 0x6002,
@@ -33,7 +36,9 @@ enum
     WhpVmcsIdtrBase = 0x6818,
     WhpVmcsRsp = 0x681c,
     WhpVmcsRip = 0x681e,
-    WhpVmcsRflags = 0x6820
+    WhpVmcsRflags = 0x6820,
+    WhpVmcsSysenterEsp = 0x6824,
+    WhpVmcsSysenterEip = 0x6826
 };
 
 typedef struct
@@ -48,7 +53,11 @@ static const WHP_VMX_REGISTER WhpVmxScalar[] =
     {WhpRip, WhpVmcsRip},
     {WhpRflags, WhpVmcsRflags},
     {WhpCr3, WhpVmcsCr3},
-    {WhpEfer, WhpVmcsEfer}
+    {WhpEfer, WhpVmcsEfer},
+    {WhpPat, WhpVmcsPat},
+    {WhpSysenterCs, WhpVmcsSysenterCs},
+    {WhpSysenterEsp, WhpVmcsSysenterEsp},
+    {WhpSysenterEip, WhpVmcsSysenterEip}
 };
 
 static ULONG
@@ -180,7 +189,7 @@ WhpVmxSaveState(WHP_VP_STATE *State)
 
 /* Require timer exits so a guest cannot hold the host CPU indefinitely. */
 #define WHP_VMX_PIN ((1u << 0) | (1u << 3) | (1u << 6))
-#define WHP_VMX_PRIMARY ((1u << 7) | (1u << 11) | (1u << 19) | (1u << 20) | \
+#define WHP_VMX_PRIMARY ((1u << 3) | (1u << 7) | (1u << 11) | (1u << 19) | (1u << 20) | \
                          (1u << 23) | (1u << 24) | (1u << 29) | (1u << 31))
 #define WHP_VMX_SECONDARY ((1u << 1) | (1u << 7))
 #define WHP_VMX_EXIT ((1u << 9) | (1u << 19) | (1u << 21))
@@ -228,6 +237,7 @@ WhpVmxAvailable(VOID)
                     (__readmsr(WHP_MSR_FEATURE_CONTROL) & 5) == 5 &&
                     WhpVmxControl(WHP_MSR_VMX_TRUE_PIN, WHP_VMX_PIN, &Value) &&
                     WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 1, WHP_VMX_PRIMARY, &Value) &&
+                    !(Value & (1u << 28)) &&
                     WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 2, WHP_VMX_EXIT, &Value) &&
                     WhpVmxControl(WHP_MSR_VMX_TRUE_PIN + 3, WHP_VMX_ENTRY, &Value) &&
                     WhpVmxControl(WHP_MSR_VMX_SECONDARY, WHP_VMX_SECONDARY, &Value) &&
@@ -302,7 +312,8 @@ WhpVmxLoadHost(VOID)
 }
 
 static BOOLEAN
-WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State, PBOOLEAN Injected)
+WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State,
+                   ULONG ExceptionBitmap, PBOOLEAN Injected)
 {
     ULONG Pin, Primary, Secondary, Exit, Entry;
 
@@ -313,15 +324,20 @@ WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State, PBOOLEAN Injected)
         !WhpVmxControl(WHP_MSR_VMX_SECONDARY, WHP_VMX_SECONDARY, &Secondary))
         return FALSE;
 
+    /* Without MSR bitmaps VMX always intercepts guest RDMSR and WRMSR. */
+    if (Primary & (1u << 28))
+        return FALSE;
+
     *Injected = State->InterruptPending &&
                 (State->Registers[WhpRflags].Scalar & (1u << 9)) &&
                 !(State->Interruptibility & 3);
-    if (State->InterruptPending && !*Injected)
+    if (!*Injected && (State->InterruptPending ||
+                      (State->Registers[WhpDeliverability].Scalar & WHP_NOTIFY_EXTERNAL_INTERRUPT)))
         Primary |= 1u << 2; /* Interrupt-window exiting. */
 
     return !(WhpVmxWrite(0x4000, Pin) ||
              WhpVmxWrite(0x4002, Primary) ||
-             WhpVmxWrite(0x4004, 0) || /* Deliver ordinary guest exceptions. */
+             WhpVmxWrite(0x4004, ExceptionBitmap) ||
              WhpVmxWrite(0x400a, 0) || /* CR3 targets */
              WhpVmxWrite(0x400c, Exit) ||
              WhpVmxWrite(0x400e, 0) ||
@@ -330,22 +346,56 @@ WhpVmxLoadControls(ULONG64 Eptp, const WHP_VP_STATE *State, PBOOLEAN Injected)
              WhpVmxWrite(0x4014, 0) ||
              WhpVmxWrite(0x4016, *Injected ? (1u << 31) | State->PendingVector : 0) ||
              WhpVmxWrite(0x401e, Secondary) ||
+             WhpVmxWrite(WhpVmcsTscOffset, State->Registers[WhpTsc].Scalar) ||
              WhpVmxWrite(0x201a, Eptp) ||
              WhpVmxWrite(0x482e, 0x10000) || /* VMX preemption timer */
              WhpVmxWrite(0x2800, MAXULONG64) || /* No linked VMCS. */
              WhpVmxWrite(0x2802, 0) || /* Guest DEBUGCTL */
-             WhpVmxWrite(0x2804, 0x0007040600070406ULL) ||
              WhpVmxWrite(0x4824, State->Interruptibility) ||
              WhpVmxWrite(0x4826, 0) || /* Active */
-             WhpVmxWrite(0x482a, 0) || /* SYSENTER_CS */
              WhpVmxWrite(0x681a, 0x400) || /* DR7 */
-             WhpVmxWrite(0x6822, 0) || /* Pending debug exceptions */
-             WhpVmxWrite(0x6824, 0) ||
-             WhpVmxWrite(0x6826, 0));
+             WhpVmxWrite(0x6822, 0)); /* Pending debug exceptions */
+}
+
+/* With hardware breakpoints disabled, guest MOV DR uses the private vCPU state. */
+static BOOLEAN
+WhpVmxMoveDebugRegister(WHP_VP_STATE *State, ULONG_PTR Qualification)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    ULONG DebugRegister = Qualification & 7;
+    ULONG GeneralRegister = (Qualification >> 8) & 15;
+    ULONG Slot;
+    ULONG64 Value = Reg[GeneralRegister].Scalar;
+
+    if (Reg[WhpSs].Segment.Attributes & 0x60)
+        return FALSE; /* The caller cannot emulate privileged MOV DR here. */
+
+    if (DebugRegister == 4 || DebugRegister == 5)
+    {
+        if (Reg[WhpCr4].Scalar & (1u << 3))
+            return FALSE;
+        DebugRegister += 2; /* DR4/DR5 aliases with CR4.DE clear. */
+    }
+
+    Slot = DebugRegister <= 3 ? WhpDr0 + DebugRegister : WhpDr6 + DebugRegister - 6;
+    if (Qualification & (1u << 4))
+        Reg[GeneralRegister].Scalar = Reg[Slot].Scalar;
+    else
+    {
+        if (Slot == WhpDr7)
+        {
+            if (Value & (WHP_DR7_BREAKPOINT_ENABLES | WHP_DR7_GENERAL_DETECT))
+                return FALSE;
+            Value |= WHP_DR7_RESERVED_ONE;
+        }
+        Reg[Slot].Scalar = (ULONG)Value;
+    }
+
+    return TRUE;
 }
 
 static VOID
-WhpVmxDecodeExit(WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
+WhpVmxDecodeExit(WHP_VP_STATE *State, ULONG64 ExtendedExits, WHP_EXIT_CONTEXT *Exit)
 {
     WHP_REGISTER_VALUE *Reg = State->Registers;
     ULONG_PTR Reason, Length = 0, Info = 0;
@@ -377,16 +427,91 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
             Exit->Reason = WhpExitNone;
             break;
         case 7: /* Interrupt window */
+            State->Registers[WhpDeliverability].Scalar = 0;
             Exit->Reason = WhpExitInterruptWindow;
             break;
         case 2: /* Triple fault */
             Exit->Reason = WhpExitUnrecoverable;
             break;
+        case 0: /* Exception or NMI */
+            if ((ExtendedExits & WHP_EXTENDED_EXIT_EXCEPTION) &&
+                !WhpVmxRead(0x4404, &Info) && (Info & (1u << 31)))
+            {
+                WHP_EXIT_EXCEPTION *Exception = &Exit->Detail.Exception;
+                ULONG Type = (Info >> 8) & 7;
+
+                if (Type != 3 && Type != 5 && Type != 6)
+                    break;
+                Exception->Vector = (UCHAR)Info;
+                if (Type == 5 || Type == 6)
+                {
+                    if (WhpVmxRead(0x440c, &Length) || Length > 15)
+                        break;
+                    Exception->ExceptionInfo |= 2; /* Software exception. */
+                    Exit->Vp.LengthCr8 |= (UCHAR)Length;
+                }
+                if (Info & (1u << 11))
+                {
+                    ULONG_PTR ErrorCode;
+                    if (WhpVmxRead(0x4406, &ErrorCode))
+                        break;
+                    Exception->ExceptionInfo |= 1;
+                    Exception->ErrorCode = (ULONG)ErrorCode;
+                }
+                if ((Exception->Vector == 1 || Exception->Vector == 14) &&
+                    WhpVmxRead(0x6400, &Exception->Parameter))
+                    break;
+                Exit->Reason = WhpExitException;
+            }
+            break;
         case 10: /* CPUID */
             if (!WhpVmxRead(0x440c, &Length) && Length >= 2 && Length <= 15)
             {
-                WhpEmulateCpuid(State, (UCHAR)Length);
+                if (ExtendedExits & WHP_EXTENDED_EXIT_CPUID)
+                {
+                    WHP_EXIT_CPUID *Cpuid = &Exit->Detail.Cpuid;
+                    INT Defaults[4];
+
+                    Cpuid->Rax = Reg[WhpRax].Scalar;
+                    Cpuid->Rbx = Reg[WhpRbx].Scalar;
+                    Cpuid->Rcx = Reg[WhpRcx].Scalar;
+                    Cpuid->Rdx = Reg[WhpRdx].Scalar;
+                    WhpCpuidDefaults((ULONG)Cpuid->Rax, Defaults);
+                    Cpuid->DefaultRax = (ULONG)Defaults[0];
+                    Cpuid->DefaultRbx = (ULONG)Defaults[1];
+                    Cpuid->DefaultRcx = (ULONG)Defaults[2];
+                    Cpuid->DefaultRdx = (ULONG)Defaults[3];
+                    Exit->Vp.LengthCr8 |= (UCHAR)Length;
+                    Exit->Reason = WhpExitCpuid;
+                }
+                else
+                {
+                    WhpEmulateCpuid(State, (UCHAR)Length);
+                    Exit->Reason = WhpExitNone;
+                }
+            }
+            break;
+        case 29: /* MOV DR */
+            if (!WhpVmxRead(0x6400, &Info) && !WhpVmxRead(0x440c, &Length) &&
+                Length >= 3 && Length <= 15 && WhpVmxMoveDebugRegister(State, Info))
+            {
+                Reg[WhpRip].Scalar += Length;
                 Exit->Reason = WhpExitNone;
+            }
+            break;
+        case 31: /* RDMSR */
+        case 32: /* WRMSR */
+            if ((ExtendedExits & WHP_EXTENDED_EXIT_MSR) &&
+                !WhpVmxRead(0x440c, &Length) && Length >= 2 && Length <= 15)
+            {
+                WHP_EXIT_MSR *Msr = &Exit->Detail.Msr;
+
+                Msr->AccessInfo = (Reason & 0xffff) == 32;
+                Msr->Number = (ULONG)Reg[WhpRcx].Scalar;
+                Msr->Rax = Reg[WhpRax].Scalar;
+                Msr->Rdx = Reg[WhpRdx].Scalar;
+                Exit->Vp.LengthCr8 |= (UCHAR)Length;
+                Exit->Reason = WhpExitMsr;
             }
             break;
         case 12: /* HLT */
@@ -432,6 +557,14 @@ WhpVmxDecodeExit(WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
             Io->Es = Reg[WhpEs].Segment;
             break;
     }
+
+    if (Exit->Reason == WhpExitUnsupported)
+    {
+        Exit->Detail.Unsupported.FeatureCode = 1; /* Unsupported intercept. */
+        Exit->Detail.Unsupported.FeatureParameter = Reason & 0xffff;
+        if ((Reason & 0xffff) == 48)
+            Exit->Detail.Unsupported.FeatureParameter |= (Info & 0xffff) << 16;
+    }
 }
 
 #ifdef __clang__
@@ -439,7 +572,8 @@ __attribute__((target("fxsr")))
 #endif
 NTSTATUS
 WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
-          WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit)
+          WHP_VP_STATE *State, ULONG64 ExtendedExits, ULONG ExceptionBitmap,
+          WHP_EXIT_CONTEXT *Exit)
 {
     DECLSPEC_ALIGN(16) UCHAR HostFx[512];
     ULONG64 OnPa = MmGetPhysicalAddress(Pages->On).QuadPart;
@@ -490,7 +624,9 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
     if (!WhpVmxLoadHost())
         goto ClearVmcs;
     Failure = "VM execution controls";
-    if (!WhpVmxLoadControls(Ept[0], State, &Injected))
+    if (!WhpVmxLoadControls(Ept[0], State,
+                           (ExtendedExits & WHP_EXTENDED_EXIT_EXCEPTION) ? ExceptionBitmap : 0,
+                           &Injected))
         goto ClearVmcs;
     Failure = "guest VMCS fields";
     if (!WhpVmxLoadState(State, &Fixed))
@@ -519,7 +655,7 @@ WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
             !WhpVmxRead(0x4408, &Vectoring))
         {
             State->Interruptibility = (ULONG)Interruptibility;
-            WhpVmxDecodeExit(State, Exit);
+            WhpVmxDecodeExit(State, ExtendedExits, Exit);
             if (Exit->Reason == WhpExitInvalidRegisters)
             {
                 Failure = "guest state rejected at VM entry";

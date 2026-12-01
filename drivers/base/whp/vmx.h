@@ -30,4 +30,5 @@ C_ASSERT(FIELD_OFFSET(WHP_VMX_PAGES, GuestFx) == 2 * PAGE_SIZE);
 BOOLEAN WhpVmxAvailable(VOID);
 WHP_VMX_PAGES *WhpVmxAllocate(VOID);
 NTSTATUS WhpVmxRun(WHP_VMX_PAGES *Pages, ULONG64 NestedRoot,
-                   WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit);
+                   WHP_VP_STATE *State, ULONG64 ExtendedExits, ULONG ExceptionBitmap,
+                   WHP_EXIT_CONTEXT *Exit);
