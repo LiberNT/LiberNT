@@ -97,6 +97,7 @@ list(APPEND SOURCE
     ../crt/log.c
     _strcoll_l.c
     ../crt/log10.c
+    _wcstombs_s_l.c
     modff_split.c
     _wcscoll_l.c
     ../crt/mbstowcs.c

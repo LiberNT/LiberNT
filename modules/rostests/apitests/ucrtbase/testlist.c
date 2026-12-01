@@ -88,6 +88,7 @@ extern void func__strcoll_l(void);
 extern void func_wcsrev(void);
 extern void func_wcsncat_s(void);
 extern void func_log10(void);
+extern void func__wcstombs_s_l(void);
 extern void func_wcsncpy_s(void);
 extern void func_modff_split(void);
 extern void func__wcscoll_l(void);
@@ -259,6 +260,7 @@ const struct test winetest_testlist[] =
     { "wcsrev", func_wcsrev },
     { "wcsncat_s", func_wcsncat_s },
     { "log10", func_log10 },
+    { "_wcstombs_s_l", func__wcstombs_s_l },
     { "wcsncpy_s", func_wcsncpy_s },
     { "modff_split", func_modff_split },
     { "_wcscoll_l", func__wcscoll_l },
