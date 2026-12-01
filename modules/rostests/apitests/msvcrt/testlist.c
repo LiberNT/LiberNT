@@ -62,6 +62,8 @@ extern void func__mbsbtype(void);
 extern void func__mbbtype(void);
 extern void func__mbsdup(void);
 extern void func__makepath(void);
+extern void func__mbsinc(void);
+extern void func__mbsnbcnt(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsnbset(void);
 extern void func__mbsnbcpy(void);
@@ -80,6 +82,7 @@ extern void func__mbscmp(void);
 extern void func__mbccpy(void);
 extern void func__ismbcalpha(void);
 extern void func__mbsnbcoll(void);
+extern void func__mbsninc(void);
 extern void func__mbsncmp(void);
 extern void func__mbsncoll_l(void);
 extern void func__mbsrchr(void);
@@ -268,6 +271,8 @@ const struct test winetest_testlist[] =
     { "_mbbtype", func__mbbtype },
     { "_mbsdup", func__mbsdup },
     { "_makepath", func__makepath },
+    { "_mbsinc", func__mbsinc },
+    { "_mbsnbcnt", func__mbsnbcnt },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsnbset", func__mbsnbset },
     { "_mbsnbcpy", func__mbsnbcpy },
@@ -286,6 +291,7 @@ const struct test winetest_testlist[] =
     { "_mbccpy", func__mbccpy },
     { "_ismbcalpha", func__ismbcalpha },
     { "_mbsnbcoll", func__mbsnbcoll },
+    { "_mbsninc", func__mbsninc },
     { "_mbsncmp", func__mbsncmp },
     { "_mbsncoll_l", func__mbsncoll_l },
     { "_mbsrchr", func__mbsrchr },

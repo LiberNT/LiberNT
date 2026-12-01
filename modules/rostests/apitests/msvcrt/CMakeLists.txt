@@ -67,6 +67,8 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbbtype.c
     ../crt/_mbsdup.c
     ../crt/_makepath.c
+    ../crt/_mbsinc.c
+    ../crt/_mbsnbcnt.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsnbset.c
     ../crt/_mbsnbcpy.c
@@ -81,6 +83,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbscmp.c
     ../crt/_mbccpy.c
     ../crt/_ismbcalpha.c
+    ../crt/_mbsninc.c
     ../crt/_mbsncmp.c
     ../crt/_mbsncoll_l.c
     ../crt/_mbsrchr.c
