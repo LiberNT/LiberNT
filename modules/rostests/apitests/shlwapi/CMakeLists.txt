@@ -25,6 +25,7 @@ list(APPEND SOURCE
     SHAreIconsEqual.c
     SHGetFileDescription.c
     SHGetRestriction.c
+    StrSpnW.c
     SHInvokeCommandsOnContextMenu.cpp
     SHLoadIndirectString.c
     SHLoadRegUIString.c

@@ -1,0 +1,32 @@
+#include <apitest.h>
+#include <shlwapi.h>
+
+START_TEST(StrSpnW)
+{
+    static const struct
+    {
+        PCWSTR Text;
+        PCWSTR Set;
+        int Expected;
+    } Cases[] =
+    {
+        {L"abc", L"abc", 3},
+        {L"cbaX", L"abc", 3},
+        {L"aaaX", L"a", 3},
+        {L"abac", L"ab", 3},
+        {L"abc", L"A", 0},
+        {L"abc", L"", 0},
+        {L"", L"a", 0},
+        {L"", L"", 0},
+        {L"978.txt", L"0123456789", 3},
+        {L"\x03a9" L"x", L"\x03a9", 1},
+    };
+
+    for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
+    {
+        int Result = StrSpnW(Cases[Index].Text, Cases[Index].Set);
+
+        ok(Result == Cases[Index].Expected,
+           "Case %u: expected length %d, got %d\n", Index, Cases[Index].Expected, Result);
+    }
+}
