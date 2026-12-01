@@ -26,7 +26,7 @@
 #define WHP_PROCESSOR_FEATURES 0x1001
 #define WHP_PROCESSOR_CLFLUSH 0x1002
 #define WHP_PROCESSOR_COUNT 0x1fff
-#define WHP_VMX_EXCEPTION_BITMAP ((1u << 1) | (1u << 3) | (1u << 6) | (1u << 13))
+#define WHP_EXCEPTION_BITMAP_SUPPORTED ((1u << 1) | (1u << 3) | (1u << 6) | (1u << 13))
 #define WHP_MAX_MAPPINGS 64
 #define WHP_MAX_VPS 2
 #define WHP_PIN_LIMIT (128ULL * 1024 * 1024)
@@ -215,6 +215,42 @@ WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length)
     Reg[WhpRip].Scalar += Length;
 }
 
+/* With hardware breakpoints disabled, guest MOV DR uses the private vCPU state. */
+BOOLEAN
+WhpMoveDebugRegister(WHP_VP_STATE *State, ULONG DebugRegister,
+                     ULONG GeneralRegister, BOOLEAN Read)
+{
+    WHP_REGISTER_VALUE *Reg = State->Registers;
+    ULONG Slot;
+    ULONG64 Value = Reg[GeneralRegister].Scalar;
+
+    if (Reg[WhpSs].Segment.Attributes & 0x60)
+        return FALSE; /* The caller cannot emulate privileged MOV DR here. */
+
+    if (DebugRegister == 4 || DebugRegister == 5)
+    {
+        if (Reg[WhpCr4].Scalar & (1u << 3))
+            return FALSE;
+        DebugRegister += 2; /* DR4/DR5 aliases with CR4.DE clear. */
+    }
+
+    Slot = DebugRegister <= 3 ? WhpDr0 + DebugRegister : WhpDr6 + DebugRegister - 6;
+    if (Read)
+        Reg[GeneralRegister].Scalar = Reg[Slot].Scalar;
+    else
+    {
+        if (Slot == WhpDr7)
+        {
+            if (Value & (WHP_DR7_BREAKPOINT_ENABLES | WHP_DR7_GENERAL_DETECT))
+                return FALSE;
+            Value |= WHP_DR7_RESERVED_ONE;
+        }
+        Reg[Slot].Scalar = (ULONG)Value;
+    }
+
+    return TRUE;
+}
+
 static VOID
 WhpResetVp(WHP_VP_STATE *State)
 {
@@ -362,7 +398,7 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
         ULONG Name;
         RtlCopyMemory(&Name, Payload + Index * sizeof(Name), sizeof(Name));
         if (Name <= WhpCr8 ||
-            (Vp->Vmx && Name >= WhpDr0 && Name <= WhpDr7))
+            (Name >= WhpDr0 && Name <= WhpDr7))
             Slots[Index] = (UCHAR)Name;
         else if (Name >= WHP_REGISTER_XMM0 && Name <= WHP_REGISTER_XMM_CONTROL)
             Slots[Index] = (UCHAR)(WHP_FX_REGISTER_SLOT_BASE + Name - WHP_REGISTER_XMM0);
@@ -370,28 +406,28 @@ WhpRegisters(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             Slots[Index] = WhpEfer;
         else if (Name == WHP_REGISTER_APIC_BASE)
             Slots[Index] = WhpApicBase;
-        else if (Name == WHP_REGISTER_TSC && Vp->Vmx)
+        else if (Name == WHP_REGISTER_TSC)
             Slots[Index] = WhpTsc;
-        else if (Name == WHP_REGISTER_TSC_AUX && Vp->Vmx)
+        else if (Name == WHP_REGISTER_TSC_AUX && (Vp->Vmx || WhpSvmHasNextRip()))
             Slots[Index] = WhpTscAux;
-        else if (Name == WHP_REGISTER_KERNEL_GS_BASE && Vp->Vmx)
+        else if (Name == WHP_REGISTER_KERNEL_GS_BASE)
             Slots[Index] = WhpKernelGsBase;
-        else if (Name >= WHP_REGISTER_PAT && Name <= WHP_REGISTER_SFMASK && Vp->Vmx)
+        else if (Name >= WHP_REGISTER_PAT && Name <= WHP_REGISTER_SFMASK)
             Slots[Index] = (UCHAR)(WhpPat + Name - WHP_REGISTER_PAT);
-        /* Preserve VMM-managed MTRR state. EPT retains its host RAM policy. */
-        else if (Name == WHP_REGISTER_MTRR_DEF_TYPE && Vp->Vmx)
+        /* Preserve VMM-managed MTRR state. SLAT retains its host RAM policy. */
+        else if (Name == WHP_REGISTER_MTRR_DEF_TYPE)
             Slots[Index] = WhpMtrrDefType;
         else if (Name >= WHP_REGISTER_MTRR_FIXED_FIRST &&
-                 Name <= WHP_REGISTER_MTRR_FIXED_LAST && Vp->Vmx)
+                 Name <= WHP_REGISTER_MTRR_FIXED_LAST)
             Slots[Index] = (UCHAR)(WhpMtrrFixedFirst + Name - WHP_REGISTER_MTRR_FIXED_FIRST);
-        else if (Name == WHP_REGISTER_PENDING_INTERRUPTION && Vp->Vmx)
+        else if (Name == WHP_REGISTER_PENDING_INTERRUPTION)
             Slots[Index] = WhpPendingInterruption;
-        else if (Name == WHP_REGISTER_INTERRUPT_STATE && Vp->Vmx)
+        else if (Name == WHP_REGISTER_INTERRUPT_STATE)
             Slots[Index] = WhpInterruptState;
         /* Queued event injection is separate from RequestInterrupt and is not implemented. */
-        else if (Name == WHP_REGISTER_PENDING_EVENT && Vp->Vmx && !Set)
+        else if (Name == WHP_REGISTER_PENDING_EVENT && !Set)
             Slots[Index] = WhpPendingEvent;
-        else if (Name == WHP_REGISTER_DELIVERABILITY && Vp->Vmx)
+        else if (Name == WHP_REGISTER_DELIVERABILITY)
             Slots[Index] = WhpDeliverability;
         else
         {
@@ -679,25 +715,92 @@ WhpTranslateAddress(const WHP_PARTITION *Partition, const WHP_VP_STATE *State,
     return 4;
 }
 
+static ULONG
+WhpReadInstruction(const WHP_PARTITION *Partition, const WHP_VP_STATE *State,
+                   const WHP_EXIT_VP *Vp, UCHAR Bytes[15])
+{
+    ULONG Count;
+
+    for (Count = 0; Count < 15; Count++)
+    {
+        ULONG64 Address;
+        ULONG64 Offset = Vp->Rip + Count;
+
+        if (Offset > Vp->Cs.Limit ||
+            !WhpInstructionGpa(Partition, State, (ULONG)(Vp->Cs.Base + Offset), &Address) ||
+            !WhpReadGpa(Partition, Address, &Bytes[Count], 1, WHP_GPA_EXECUTE))
+            break;
+    }
+
+    return Count;
+}
+
+static VOID
+WhpCompleteSvmRegisterExit(const WHP_PARTITION *Partition, WHP_VP *Vp,
+                          WHP_EXIT_CONTEXT *Exit)
+{
+    WHP_VP_STATE *State = &Vp->State;
+    ULONG64 Reason = Exit->Detail.Unsupported.FeatureParameter;
+    ULONG64 Length = Vp->Svm->Guest.NextRip - Exit->Vp.Rip;
+    UCHAR Bytes[15];
+    ULONG Index = 0, Operation, ModRm, GeneralRegister, Register;
+    BOOLEAN Read;
+
+    if (Reason != 0x14 && !(Reason >= 0x20 && Reason <= 0x27) &&
+        !(Reason >= 0x30 && Reason <= 0x37))
+        return;
+    if (Vp->Svm->Guest.Cpl || Length < 3 || Length > sizeof(Bytes) ||
+        WhpReadInstruction(Partition, State, &Exit->Vp, Bytes) < Length)
+        return;
+
+    /* Only decode the legacy MOV form when hardware identified the
+     * same register and direction. Guests using REX require Decode Assist. */
+    while (Index < Length - 3)
+    {
+        switch (Bytes[Index++])
+        {
+            case 0x26: case 0x2e: case 0x36: case 0x3e:
+            case 0x64: case 0x65: case 0x66: case 0x67:
+                break;
+            default:
+                return;
+        }
+    }
+    if (Bytes[Index++] != 0x0f)
+        return;
+    Operation = Bytes[Index++];
+    ModRm = Bytes[Index];
+    if ((ModRm & 0xc0) != 0xc0)
+        return;
+    GeneralRegister = ModRm & 7;
+    Register = (ModRm >> 3) & 7;
+
+    if (Reason == 0x14)
+    {
+        ULONG64 Value = State->Registers[GeneralRegister].Scalar;
+        if (Operation != 0x22 || Register != 4 || (Value & ~0x7ffULL))
+            return;
+        State->Registers[WhpCr4].Scalar = Value;
+    }
+    else
+    {
+        Read = Reason < 0x30;
+        if (Operation != (Read ? 0x21 : 0x23) || Register != (Reason & 7) ||
+            !WhpMoveDebugRegister(State, Register, GeneralRegister, Read))
+            return;
+    }
+    State->Registers[WhpRip].Scalar = Vp->Svm->Guest.NextRip;
+    Exit->Reason = WhpExitNone;
+}
+
 static VOID
 WhpCompleteMemoryExit(const WHP_PARTITION *Partition, const WHP_VP_STATE *State,
                       WHP_EXIT_CONTEXT *Exit)
 {
     WHP_EXIT_MEMORY *Memory = &Exit->Detail.Memory;
     BOOLEAN Default32 = (Exit->Vp.Cs.Attributes & 0x4000) != 0;
-    ULONG Count;
+    ULONG Count = WhpReadInstruction(Partition, State, &Exit->Vp, Memory->Bytes);
     UCHAR Length;
-
-    for (Count = 0; Count < 15; Count++)
-    {
-        ULONG64 Address;
-        ULONG64 Offset = Exit->Vp.Rip + Count;
-
-        if (Offset > Exit->Vp.Cs.Limit ||
-            !WhpInstructionGpa(Partition, State, (ULONG)(Exit->Vp.Cs.Base + Offset), &Address) ||
-            !WhpReadGpa(Partition, Address, &Memory->Bytes[Count], 1, WHP_GPA_EXECUTE))
-            break;
-    }
 
     Length = WhpMmioInstructionLength(Memory->Bytes, Count, Default32);
     if (!Length)
@@ -744,6 +847,16 @@ WhpClFlushShift(VOID)
     return Shift;
 }
 
+static ULONG64
+WhpExtendedExitCapabilities(VOID)
+{
+    if (WhpVmxAvailable())
+        return WHP_VMX_EXTENDED_EXITS;
+    if (WhpSvmHasNextRip())
+        return WHP_EXTENDED_EXIT_CPUID | WHP_EXTENDED_EXIT_MSR | WHP_EXTENDED_EXIT_EXCEPTION;
+    return 0;
+}
+
 static NTSTATUS
 WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                    ULONG InputSize, ULONG OutputSize, PULONG_PTR Written)
@@ -772,13 +885,12 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                     break;
                 case 2: /* ExtendedVmExits */
                     Size = sizeof(ULONG64);
-                    if (WhpVmxAvailable())
-                        Value = WHP_VMX_EXTENDED_EXITS;
+                    Value = WhpExtendedExitCapabilities();
                     break;
                 case 3: /* ExceptionExitBitmap */
                     Size = sizeof(ULONG64);
-                    if (WhpVmxAvailable())
-                        Value = WHP_VMX_EXCEPTION_BITMAP;
+                    if (WhpExtendedExitCapabilities() & WHP_EXTENDED_EXIT_EXCEPTION)
+                        Value = WHP_EXCEPTION_BITMAP_SUPPORTED;
                     break;
                 case 1: /* Features */
                 case WHP_PROCESSOR_FEATURES: /* ProcessorFeatures */
@@ -853,19 +965,18 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             {
                 if (Property->Size < sizeof(Value))
                     return STATUS_INVALID_PARAMETER;
-                if (!WhpVmxAvailable())
-                    return STATUS_NOT_SUPPORTED;
 
                 RtlCopyMemory(&Value, Property + 1, sizeof(Value));
                 if (Property->Code == WHP_EXTENDED_EXITS)
                 {
-                    if (Value & ~WHP_VMX_EXTENDED_EXITS)
+                    if (Value & ~WhpExtendedExitCapabilities())
                         return STATUS_NOT_SUPPORTED;
                     Partition->ExtendedExits = Value;
                 }
                 else
                 {
-                    if (Value & ~(ULONG64)WHP_VMX_EXCEPTION_BITMAP)
+                    if (Value & ~(ULONG64)WHP_EXCEPTION_BITMAP_SUPPORTED ||
+                        (Value && !(WhpExtendedExitCapabilities() & WHP_EXTENDED_EXIT_EXCEPTION)))
                         return STATUS_NOT_SUPPORTED;
                     Partition->ExceptionBitmap = (ULONG)Value;
                 }
@@ -900,7 +1011,8 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
             RtlCopyMemory(&ProcessorCount, Property + 1, sizeof(ProcessorCount));
             if (ProcessorCount < 1 || ProcessorCount > WHP_MAX_VPS)
                 return STATUS_INVALID_PARAMETER;
-            if (ProcessorCount > 1 && !WhpVmxAvailable())
+            if (ProcessorCount > 1 && !WhpVmxAvailable() &&
+                !WhpSvmHasNextRip())
                 return STATUS_NOT_SUPPORTED;
             InterlockedExchange(&Partition->ProcessorCount, ProcessorCount);
             return STATUS_SUCCESS;
@@ -998,11 +1110,28 @@ WhpDispatchRequest(WHP_PARTITION *Partition, ULONG Code, PVOID Buffer,
                                        &Vp->State, Partition->ExtendedExits,
                                        Partition->ExceptionBitmap, Exit);
                 else
-                    Status = WhpSvmRun(Vp->Svm, &Vp->State, Exit);
+                {
+                    Status = WhpSvmRun(Vp->Svm, &Vp->State, Partition->ExtendedExits,
+                                       Partition->ExceptionBitmap, Exit);
+                    if (NT_SUCCESS(Status) && Exit->Reason == WhpExitUnsupported)
+                        WhpCompleteSvmRegisterExit(Partition, Vp, Exit);
+                    if (NT_SUCCESS(Status) && Exit->Reason == WhpExitException)
+                    {
+                        WHP_EXIT_EXCEPTION *Exception = &Exit->Detail.Exception;
+                        Exception->ByteCount = WhpReadInstruction(Partition, &Vp->State, &Exit->Vp,
+                                                                   Exception->Bytes);
+                        if (Exception->Vector == 3 && Exception->ByteCount &&
+                            Exception->Bytes[0] == 0xcc)
+                        {
+                            Exception->ExceptionInfo |= 2; /* INT3 software exception. */
+                            Exit->Vp.LengthCr8 |= 1;
+                        }
+                    }
+                }
                 if (!NT_SUCCESS(Status) || Exit->Reason != WhpExitNone)
                     break;
 
-                /* A VMX slice has ended and the VMCS is clear. Let the other
+                /* A hardware slice has ended. Let the other
                  * VP and mapping requests take the partition lock. */
                 if (Partition->ProcessorCount > 1)
                 {

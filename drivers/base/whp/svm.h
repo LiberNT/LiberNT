@@ -27,7 +27,7 @@ typedef struct
     UCHAR Reserved014[0x2c];
     ULONG64 IoPermissions;
     ULONG64 MsrPermissions;
-    UCHAR Reserved050[0x8];
+    ULONG64 TscOffset;
     ULONG Asid;
     UCHAR TlbControl;
     UCHAR Reserved05D[0x3];
@@ -74,7 +74,14 @@ typedef struct
     ULONG64 Rsp;
     UCHAR Reserved5E0[0x18];
     ULONG64 Rax;
-    UCHAR Reserved600[0x40];
+    ULONG64 Star;
+    ULONG64 Lstar;
+    ULONG64 Cstar;
+    ULONG64 Sfmask;
+    ULONG64 KernelGsBase;
+    ULONG64 SysenterCs;
+    ULONG64 SysenterEsp;
+    ULONG64 SysenterEip;
     ULONG64 Cr2;
     UCHAR Reserved648[0x20];
     ULONG64 Pat;
@@ -88,6 +95,7 @@ C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Intercept) == 0xc);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, InterceptExtended) == 0x10);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, IoPermissions) == 0x40);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, MsrPermissions) == 0x48);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, TscOffset) == 0x50);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Asid) == 0x58);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, TlbControl) == 0x5c);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, InterruptControl) == 0x60);
@@ -124,6 +132,9 @@ C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Rflags) == 0x570);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Rip) == 0x578);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Rsp) == 0x5d8);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Rax) == 0x5f8);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Star) == 0x600);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, KernelGsBase) == 0x620);
+C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, SysenterEip) == 0x638);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Cr2) == 0x640);
 C_ASSERT(FIELD_OFFSET(WHP_SVM_VMCB, Pat) == 0x668);
 C_ASSERT(sizeof(WHP_SVM_VMCB) == PAGE_SIZE);
@@ -132,6 +143,7 @@ VOID WhpSvmLoadState(WHP_SVM_VMCB *Vmcb, const WHP_VP_STATE *State);
 VOID WhpSvmSaveState(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb);
 
 VOID WhpSvmDecodeExit(WHP_VP_STATE *State, const WHP_SVM_VMCB *Vmcb,
+                      ULONG64 ExtendedExits, BOOLEAN DecodeAssist,
                       WHP_EXIT_CONTEXT *Exit);
 
 typedef struct
@@ -155,4 +167,6 @@ WHP_SVM_PAGES *WhpSvmAllocate(ULONG64 NestedRoot);
 
 
 BOOLEAN WhpSvmAvailable(VOID);
-NTSTATUS WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State, WHP_EXIT_CONTEXT *Exit);
+BOOLEAN WhpSvmHasNextRip(VOID);
+NTSTATUS WhpSvmRun(WHP_SVM_PAGES *Pages, WHP_VP_STATE *State,
+                   ULONG64 ExtendedExits, ULONG ExceptionBitmap, WHP_EXIT_CONTEXT *Exit);

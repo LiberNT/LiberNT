@@ -128,3 +128,5 @@ ULONG WhpVmxLaunch(WHP_VP_STATE *State);
 
 VOID WhpCpuidDefaults(ULONG Leaf, INT Cpu[4]);
 VOID WhpEmulateCpuid(WHP_VP_STATE *State, UCHAR Length);
+BOOLEAN WhpMoveDebugRegister(WHP_VP_STATE *State, ULONG DebugRegister,
+                             ULONG GeneralRegister, BOOLEAN Read);
