@@ -533,6 +533,10 @@ BmUiEditKey(
 {
     ULONG Length = (ULONG)strlen(Text);
 
+    ASSERT(Length < Capacity);
+    if (*Cursor > Length)
+        *Cursor = Length;
+
     if (Extended)
     {
         if (Key == KEY_LEFT && *Cursor > 0)
@@ -569,6 +573,10 @@ BmUiEditOptions(
     ULONG Width = BmUiColumns - 2 * BMUI_COLUMN_ENTRY;
     BOOLEAN Extended;
     int Key;
+
+    ASSERT(BmUiColumns > 2 * BMUI_COLUMN_ENTRY);
+    if (Width > RTL_NUMBER_OF(Line) - 1)
+        Width = RTL_NUMBER_OF(Line) - 1;
 
     BmUiDrawFrame(Title, L"Edit boot options for this boot:", L"ESC=Cancel");
     BmUiPutRow(BMUI_ROW_HINT, L"Use Left and Right to move the cursor. Press Enter to start.", BMUI_ATTR_NORMAL);

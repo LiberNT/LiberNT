@@ -229,6 +229,49 @@ OslGetOption(
 
 static
 BOOLEAN
+OslEditedOptionsAllowed(
+    _In_ PBM_ENTRY Entry,
+    _In_ PCSTR Edited)
+{
+    static const struct
+    {
+        PCSTR Name;
+        SIZE_T Size;
+    } Provisioning[] =
+    {
+        { OSL_DOWNLOAD_URL_OPTION, OSL_PATH_CHARS },
+        { OSL_DOWNLOAD_ADDRESS_OPTION, OSL_ADDRESS_CHARS },
+        { OSL_SYNC_URL_OPTION, OSL_PATH_CHARS },
+        { OSL_INSTALL_IMAGE_OPTION, OSL_PATH_CHARS },
+        { OSL_INSTALL_HASH_OPTION, OSL_HASH_CHARS }
+    };
+    static OSL_PARAMETERS StoredParameters;
+    CHAR Stored[OSL_OPTIONS_CHARS], EditedValue[OSL_PATH_CHARS], StoredValue[OSL_PATH_CHARS];
+    BM_ENTRY StoredEntry = *Entry;
+    BOOLEAN InEdited, InStored;
+    ULONG i;
+
+    StoredEntry.EditedOptions = NULL;
+    if (!OslGetParameters(&StoredEntry, &StoredParameters) ||
+        !OslNarrow(Stored, sizeof(Stored), StoredParameters.LoadOptions))
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < RTL_NUMBER_OF(Provisioning); i++)
+    {
+        ASSERT(Provisioning[i].Size <= sizeof(EditedValue));
+        InEdited = OslGetOption(Edited, Provisioning[i].Name, EditedValue, Provisioning[i].Size);
+        InStored = OslGetOption(Stored, Provisioning[i].Name, StoredValue, Provisioning[i].Size);
+        if (InEdited != InStored || (InEdited && strcmp(EditedValue, StoredValue) != 0))
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
+static
+BOOLEAN
 OslHasDebugPort(
     _In_ PCSTR Options,
     _In_ PCSTR Port)
@@ -387,6 +430,13 @@ OslMain(VOID)
         !OslNarrow(Options, sizeof(Options), OslParameters.LoadOptions))
     {
         FwPrint(L"The boot entry has no usable OS device, system root or load options.\r\n");
+        return;
+    }
+
+    if (Entry->EditedOptions && !OslEditedOptionsAllowed(Entry, Options))
+    {
+        OslTrace("OS loader: refused the edited boot options");
+        FwPrint(L"Edited boot options may not change where the system is downloaded, synchronized or installed from.\r\n");
         return;
     }
 

@@ -78,6 +78,9 @@ OslNarrow(
 {
     ULONG i;
 
+    if (Chars == 0)
+        return FALSE;
+
     for (i = 0; Text[i] != UNICODE_NULL; i++)
     {
         if (i >= Chars - 1 || Text[i] > 0x7F)

@@ -840,6 +840,11 @@ BmRunTextMenu(
         {
             case BmUiActionEditOptions:
                 EditRequested = FALSE;
+                if (BmSelected >= BmStoreCount)
+                {
+                    BmUiShutdown();
+                    continue;
+                }
                 EditedEntry = BmEntries[BmSelected];
                 if (!BmEditBootOptions(FALSE, &EditedEntry, EditedOptions))
                 {
