@@ -1851,10 +1851,12 @@ unsigned char* CDECL _mbstok_s_l(unsigned char *str, const unsigned char *delim,
         unsigned char **ctx, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
-    unsigned int c;
+    unsigned char *token;
+    const unsigned char *ctl;
+    int dbc;
 
-    if(!MSVCRT_CHECK_PMT(delim != NULL)) return NULL;
     if(!MSVCRT_CHECK_PMT(ctx != NULL)) return NULL;
+    if(!MSVCRT_CHECK_PMT(delim != NULL)) return NULL;
     if(!MSVCRT_CHECK_PMT(str || *ctx)) return NULL;
 
     if(locale)
@@ -1868,24 +1870,81 @@ unsigned char* CDECL _mbstok_s_l(unsigned char *str, const unsigned char *delim,
     if(!str)
         str = *ctx;
 
-    while((c=_mbsnextc(str)) && _mbschr(delim, c))
-        str += c>255 ? 2 : 1;
-    if(!*str)
+    for(; *str; str++)
     {
-        *ctx = str;
-        return NULL;
+        for(ctl = delim; *ctl; ctl++)
+        {
+            if(_ismbblead_l(*ctl, locale))
+            {
+                if(!ctl[1])
+                {
+                    ctl++;
+                    *_errno() = EILSEQ;
+                    break;
+                }
+                if(ctl[0] == str[0] && ctl[1] == str[1])
+                    break;
+                ctl++;
+            }
+            else if(*ctl == *str)
+                break;
+        }
+        if(!*ctl)
+            break;
+        if(_ismbblead_l(*str, locale))
+        {
+            str++;
+            if(!*str)
+            {
+                *_errno() = EILSEQ;
+                break;
+            }
+        }
     }
 
-    *ctx = str + (c>255 ? 2 : 1);
-    while((c=_mbsnextc(*ctx)) && !_mbschr(delim, c))
-        *ctx += c>255 ? 2 : 1;
-    if (**ctx) {
-        *(*ctx)++ = 0;
-        if(c > 255)
-            *(*ctx)++ = 0;
+    token = str;
+    for(; *str; str++)
+    {
+        dbc = 0;
+        for(ctl = delim; *ctl; ctl++)
+        {
+            if(_ismbblead_l(*ctl, locale))
+            {
+                if(!ctl[1])
+                {
+                    ctl++;
+                    break;
+                }
+                if(ctl[0] == str[0] && ctl[1] == str[1])
+                {
+                    dbc = 1;
+                    break;
+                }
+                ctl++;
+            }
+            else if(*ctl == *str)
+                break;
+        }
+        if(*ctl)
+        {
+            *str++ = 0;
+            if(dbc)
+                *str++ = 0;
+            break;
+        }
+        if(_ismbblead_l(str[0], locale))
+        {
+            if(!str[1])
+            {
+                *str = 0;
+                break;
+            }
+            str++;
+        }
     }
 
-    return str;
+    *ctx = str;
+    return token == str ? NULL : token;
 }
 
 
@@ -1913,11 +1972,6 @@ unsigned char* CDECL _mbstok_l(unsigned char *str,
 unsigned char* CDECL _mbstok(unsigned char *str, const unsigned char *delim)
 {
     thread_data_t *data = msvcrt_get_thread_data();
-
-#if _MSVCR_VER == 0
-    if(!str && !data->mbstok_next)
-        return NULL;
-#endif
 
     return _mbstok_s_l(str, delim, &data->mbstok_next, NULL);
 }
