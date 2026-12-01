@@ -1,4 +1,5 @@
 
+add_subdirectory(cmd)
 add_subdirectory(dxdiag)
 add_subdirectory(interop)
 add_subdirectory(newdev)
