@@ -3655,6 +3655,7 @@ unsigned char* CDECL _mbsrev_l(unsigned char* str, _locale_t locale)
             {
                 /* drop trailing lead char */
                 p[0] = 0;
+                *_errno() = EINVAL;
             }
         }
     }

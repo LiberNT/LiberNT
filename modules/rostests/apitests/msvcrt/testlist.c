@@ -11,6 +11,7 @@ extern void func__mbsntcnt(void);
 extern void func__mbctocase(void);
 extern void func__mbsspn(void);
 extern void func__mbscspn(void);
+extern void func__mbsrev(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsncat(void);
 extern void func__mbscat_s(void);
@@ -118,6 +119,7 @@ const struct test winetest_testlist[] =
     { "_mbctocase", func__mbctocase },
     { "_mbsspn", func__mbsspn },
     { "_mbscspn", func__mbscspn },
+    { "_mbsrev", func__mbsrev },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsncat", func__mbsncat },
     { "_mbscat_s", func__mbscat_s },
