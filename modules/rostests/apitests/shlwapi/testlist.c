@@ -24,6 +24,7 @@ extern void func_SHGetRestriction(void);
 extern void func_SHInvokeCommandsOnContextMenu(void);
 extern void func_SHLoadIndirectString(void);
 extern void func_SHLoadRegUIString(void);
+extern void func_StrCSpnIW(void);
 extern void func_SHPropertyBag(void);
 extern void func_StrDup(void);
 extern void func_StrFormatByteSizeW(void);
@@ -56,6 +57,7 @@ const struct test winetest_testlist[] =
     { "SHInvokeCommandsOnContextMenu", func_SHInvokeCommandsOnContextMenu },
     { "SHLoadIndirectString", func_SHLoadIndirectString },
     { "SHLoadRegUIString", func_SHLoadRegUIString },
+    { "StrCSpnIW", func_StrCSpnIW },
     { "SHPropertyBag", func_SHPropertyBag },
     { "StrDup", func_StrDup },
     { "StrFormatByteSizeW", func_StrFormatByteSizeW },

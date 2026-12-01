@@ -28,6 +28,7 @@ list(APPEND SOURCE
     SHInvokeCommandsOnContextMenu.cpp
     SHLoadIndirectString.c
     SHLoadRegUIString.c
+    StrCSpnIW.c
     SHPropertyBag.cpp
     StrChrNIW.c
     StrDup.c
