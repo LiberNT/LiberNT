@@ -126,6 +126,7 @@ list(APPEND SOURCE
     _ismbbkpunct_l.c
     wcstof_range.c
     remquo.c
+    _ismbbprint_l.c
     gmtime64utc.c
     ../crt/setjmp.c
     _mbsdec_l.c

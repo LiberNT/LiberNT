@@ -119,6 +119,7 @@ extern void func__ismbbkpunct_l(void);
 extern void func_scalbln(void);
 extern void func_wcstof_range(void);
 extern void func_remquo(void);
+extern void func__ismbbprint_l(void);
 extern void func_gmtime64utc(void);
 extern void func_setjmp(void);
 extern void func__mbsdec_l(void);
@@ -309,6 +310,7 @@ const struct test winetest_testlist[] =
     { "scalbln", func_scalbln },
     { "wcstof_range", func_wcstof_range },
     { "remquo", func_remquo },
+    { "_ismbbprint_l", func__ismbbprint_l },
     { "gmtime64utc", func_gmtime64utc },
     { "setjmp", func_setjmp },
     { "_mbsdec_l", func__mbsdec_l },
