@@ -29,6 +29,7 @@ list(APPEND SOURCE
     minmax.c
     erf_special.c
     ../crt/exp.c
+    wcsrtombs_s.c
     exp2_range.c
     hypot.c
     hypotf_range.c
