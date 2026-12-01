@@ -15,6 +15,7 @@ extern void func_logb(void);
 extern void func_acosh_boundaries(void);
 extern void func_atan(void);
 extern void func_expm1(void);
+extern void func_iswprint(void);
 extern void func_ceil(void);
 extern void func_nearbyint(void);
 extern void func_copysign_special(void);
@@ -78,6 +79,7 @@ const struct test winetest_testlist[] =
     { "acosh_boundaries", func_acosh_boundaries },
     { "atan", func_atan },
     { "expm1", func_expm1 },
+    { "iswprint", func_iswprint },
     { "ceil", func_ceil },
     { "nearbyint", func_nearbyint },
     { "copysign_special", func_copysign_special },

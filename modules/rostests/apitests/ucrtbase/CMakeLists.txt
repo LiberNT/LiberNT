@@ -22,6 +22,7 @@ list(APPEND SOURCE
     acosh_boundaries.c
     ../crt/atan.c
     expm1.c
+    iswprint.c
     ../crt/ceil.c
     nearbyint.c
     copysign_special.c
