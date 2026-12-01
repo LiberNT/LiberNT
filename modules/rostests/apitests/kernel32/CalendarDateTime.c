@@ -602,6 +602,32 @@ static void TestOwnCalendarAdjust(void)
     ok_error(pAdjustCalendarDate(&Cal, EraUnit, 1), ERROR_INVALID_PARAMETER);
 }
 
+START_TEST(FileTimeOrdering)
+{
+    static const struct
+    {
+        FILETIME Earlier;
+        FILETIME Later;
+    } Cases[] =
+    {
+        {{0x7fffffff, 0x01d00000}, {0x80000000, 0x01d00000}},
+        {{0xffffffff, 0x01d00000}, {0x00000000, 0x01d00001}},
+        {{0x12345678, 0x01d00000}, {0x12345678, 0x01d00001}},
+        {{0x00000001, 0x01cfffff}, {0x00000002, 0x01d00001}},
+    };
+
+    for (UINT i = 0; i < _countof(Cases); ++i)
+    {
+        FILETIME Copy = Cases[i].Earlier;
+        LONG Order = CompareFileTime(&Cases[i].Earlier, &Cases[i].Later);
+        ok(Order == -1, "Case %u: earlier vs later returned %ld\n", i, Order);
+        Order = CompareFileTime(&Cases[i].Later, &Cases[i].Earlier);
+        ok(Order == 1, "Case %u: later vs earlier returned %ld\n", i, Order);
+        Order = CompareFileTime(&Cases[i].Earlier, &Copy);
+        ok(Order == 0, "Case %u: equal times returned %ld\n", i, Order);
+    }
+}
+
 static void TestOwnCalendarRanges(void)
 {
     static const struct
