@@ -2835,6 +2835,29 @@ static NTSTATUS export_symmetric_key( const struct key *key, const struct key *e
     return STATUS_NOT_IMPLEMENTED;
 }
 
+static BOOL key_is_rsa( const struct key *key )
+{
+    return key->alg_id == ALG_ID_RSA || key->alg_id == ALG_ID_RSA_SIGN;
+}
+
+static BOOL key_is_ecc( const struct key *key )
+{
+    switch (key->alg_id)
+    {
+    case ALG_ID_ECDH:
+    case ALG_ID_ECDH_P256:
+    case ALG_ID_ECDH_P384:
+    case ALG_ID_ECDH_P521:
+    case ALG_ID_ECDSA:
+    case ALG_ID_ECDSA_P256:
+    case ALG_ID_ECDSA_P384:
+    case ALG_ID_ECDSA_P521:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 static NTSTATUS export_rsa_key( const struct key *key, UCHAR *output, ULONG output_len, ULONG flags, ULONG *ret_len )
 {
     BCRYPT_RSAKEY_BLOB *blob = (BCRYPT_RSAKEY_BLOB *)output;
@@ -2842,6 +2865,8 @@ static NTSTATUS export_rsa_key( const struct key *key, UCHAR *output, ULONG outp
     UINT64 pubexp;
     SIZE_T mod_size, pubexp_size = sizeof(pubexp), primes_sizes[2] = {};
     ULONG size, magic, num_primes = 0;
+
+    if (!key_is_rsa( key )) return STATUS_NOT_SUPPORTED;
 
     pubexp_size = SymCryptRsakeySizeofPublicExponent( key->a.rsa.handle, 0 );
     mod_size = SymCryptRsakeySizeofModulus( key->a.rsa.handle );
@@ -2922,9 +2947,12 @@ static DWORD get_ecc_magic( enum alg_id alg, BOOL private )
 static NTSTATUS export_ecc_key( const struct key *key, UCHAR *output, ULONG output_len, ULONG flags, ULONG *ret_len )
 {
     BCRYPT_ECCKEY_BLOB *blob = (BCRYPT_ECCKEY_BLOB *)output;
-    UINT32 pub_size = SymCryptEckeySizeofPublicKey( key->a.ecc.handle, SYMCRYPT_ECPOINT_FORMAT_XY ), priv_size = 0;
+    UINT32 pub_size, priv_size = 0;
     UCHAR *pub = (UCHAR *)(blob + 1), *priv = NULL;
     ULONG size, key_size = len_from_bitlen( key->a.bitlen );
+
+    if (!key_is_ecc( key )) return STATUS_NOT_SUPPORTED;
+    pub_size = SymCryptEckeySizeofPublicKey( key->a.ecc.handle, SYMCRYPT_ECPOINT_FORMAT_XY );
 
     size = sizeof(*blob) + key_size * 2;
     if (flags & KEY_EXPORT_FLAG_PRIVATE)
@@ -2956,6 +2984,8 @@ static NTSTATUS export_dsa_key( const struct key *key, UCHAR *output, ULONG outp
     UINT32 key_size = len_from_bitlen( key->a.bitlen ), priv_size = 0;
     UCHAR *prime, *generator, *pub, *priv = NULL;
     ULONG size;
+
+    if (key->alg_id != ALG_ID_DSA) return STATUS_NOT_SUPPORTED;
 
     size = sizeof(*blob) + key_size * 3;
     if (flags & KEY_EXPORT_FLAG_PRIVATE)
@@ -2997,6 +3027,8 @@ static NTSTATUS export_legacy_dsa_key( const struct key *key, UCHAR *output, ULO
     UINT32 key_size = len_from_bitlen( key->a.bitlen ), pub_size = 0, priv_size = 0;
     UCHAR *prime_p, *prime_q, *generator, *pub = NULL, *priv = NULL, *seed, *count;
     ULONG size;
+
+    if (key->alg_id != ALG_ID_DSA) return STATUS_NOT_SUPPORTED;
 
     if ((flags & KEY_EXPORT_FLAG_PRIVATE) && !(key->flags & KEY_FLAG_PRIVATE)) return STATUS_INVALID_PARAMETER;
 
@@ -3048,6 +3080,8 @@ static NTSTATUS export_dh_key( const struct key *key, UCHAR *output, ULONG outpu
     BCRYPT_DH_KEY_BLOB *blob = (BCRYPT_DH_KEY_BLOB *)output;
     UCHAR *modulus, *generator, *pub, *priv = NULL;
     ULONG size, priv_size = 0, key_size = len_from_bitlen( key->a.bitlen );
+
+    if (key->alg_id != ALG_ID_DH) return STATUS_NOT_SUPPORTED;
 
     size = sizeof(*blob) + key_size * 3;
     if (flags & KEY_EXPORT_FLAG_PRIVATE)
@@ -5235,7 +5269,10 @@ NTSTATUS WINAPI BCryptEnumProviders( const WCHAR *alg, ULONG *buflen, BCRYPT_PRO
 
     TRACE( "%s, %p, %p, %#lx\n", debugstr_w(alg), buflen, buffer, flags );
 
-    if (!alg || !buflen || !buffer) return STATUS_INVALID_PARAMETER;
+    if (!alg || !*alg || !buflen || !buffer || flags) return STATUS_INVALID_PARAMETER;
+    *buflen = 0;
+    *buffer = NULL;
+    /* TODO: list every provider registered for the algorithm, as BCryptResolveProviders does */
     if ((status = BCryptOpenAlgorithmProvider( &handle, alg, NULL, 0 ))) return STATUS_NOT_FOUND;
     BCryptCloseAlgorithmProvider( handle, 0 );
 
