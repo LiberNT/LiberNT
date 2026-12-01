@@ -224,6 +224,7 @@ list(APPEND SOURCE
     SecureBootFlag.c
     TerminateProcess.c
     TerminateThread.c
+    ThreadpoolPriority.c
     TlsFree.c
     ExitedClientId.c
     ExitedProcessImage.c
