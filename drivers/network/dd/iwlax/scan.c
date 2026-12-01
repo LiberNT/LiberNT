@@ -538,6 +538,23 @@ IwlChannelToFrequency(
     return 2407 + Channel * 5;
 }
 
+USHORT
+IwlChannelFlags(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ ULONG Channel,
+    _In_ BOOLEAN FiveGhz)
+{
+    ULONG Index = FiveGhz ? IWL_NVM_NUM_CHANNELS_24GHZ : 0;
+    ULONG Limit = FiveGhz ? IWL_NVM_NUM_CHANNELS_EXT : IWL_NVM_NUM_CHANNELS_24GHZ;
+
+    for (; Index < Limit; Index++)
+    {
+        if (IwlNvmChannels[Index] == Channel)
+            return Adapter->ChannelFlags[Index];
+    }
+    return 0;
+}
+
 ULONG
 IwlBuildBssList(
     _In_ PIWL_ADAPTER Adapter,

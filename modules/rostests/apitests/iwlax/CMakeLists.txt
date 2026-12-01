@@ -6,6 +6,8 @@ list(APPEND SOURCE
     MlmeTest.c
     FwTest.c
     CtxtTest.c
+    HtTest.c
+    RxBaTest.c
     TxTest.c
     MvmTest.c
     OidTest.c

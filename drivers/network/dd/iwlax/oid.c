@@ -354,7 +354,7 @@ IwlOidQuery(
 
         case OID_GEN_LINK_SPEED:
             return IwlQueryUlong(Request,
-                                 Adapter->LinkState == IwlLinkAssociated ? (ULONG)(IWL_LINK_SPEED_BPS / 100) : 0);
+                                 Adapter->LinkState == IwlLinkAssociated ? (ULONG)(IwlLinkSpeed(Adapter) / 100) : 0);
 
         case OID_GEN_MEDIA_CONNECT_STATUS:
             return IwlQueryUlong(Request,

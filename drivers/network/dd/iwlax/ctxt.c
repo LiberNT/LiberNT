@@ -14,6 +14,12 @@
 #define IWL_SESSION_DURATION_TU         900
 #define IWL_LISTEN_INTERVAL             10
 #define IWL_TLC_MAX_MPDU_LENGTH         2500
+#define IWL_TLC_MAX_MPDU_LENGTH_HT      3839
+#define IWL_TLC_MAX_MPDU_LENGTH_VHT     3895
+#define IWL_HT_OP_PROTECTION_NONMEMBER  1
+#define IWL_HT_OP_PROTECTION_20MHZ      2
+#define IWL_HT_OP_PROTECTION_NONHT_MIXED 3
+#define IWL_HT_AMPDU_DENSITY_2US        4
 #define IWL_EID_ERP                     42
 #define IWL_ERP_USE_PROTECTION          0x02
 #define IWL_CAP_SHORT_PREAMBLE          0x0020
@@ -141,41 +147,57 @@ IwlCtxtLmac(
 }
 
 static
+ULONG
+IwlCtxtRxChainInfo(
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_LINK *Link)
+{
+    ASSERT(Link->RxChains >= 1 && Link->RxChains <= IWL_TLC_NSS_MAX);
+
+    return ((ULONG)IwlMvmValidRxAntennas(Adapter) << IWL_PHY_RX_CHAIN_VALID_POS) |
+           ((ULONG)Link->RxChains << IWL_PHY_RX_CHAIN_CNT_POS) |
+           ((ULONG)Link->RxChains << IWL_PHY_RX_CHAIN_MIMO_CNT_POS);
+}
+
+static
 NTSTATUS
 IwlCtxtPhy(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PIWL_BSS Bss,
+    _In_ const IWL_LINK *Link,
     _In_ ULONG Action)
 {
     IWL_PHY_CONTEXT_CMD_UHB Command;
+
+    ASSERT(Link->Width <= IWL_PHY_VHT_CHANNEL_MODE80);
 
     RtlZeroMemory(&Command, sizeof(Command));
     Command.IdAndColor = IWL_FW_CMD_ID_AND_COLOR(IWL_PHY_ID, 0);
     Command.Action = Action;
     Command.Channel.Channel = Bss->Channel;
     Command.Channel.Band = Bss->FiveGhz ? IWL_PHY_BAND_5 : IWL_PHY_BAND_24;
-    Command.Channel.Width = IWL_PHY_VHT_CHANNEL_MODE20;
-    Command.Channel.ControlPosition = IWL_PHY_VHT_CTRL_POS_1_BELOW;
+    Command.Channel.Width = Link->Width;
+    Command.Channel.ControlPosition = Link->ControlPosition;
     Command.LmacId = IwlCtxtLmac(Adapter, Bss);
     if (IwlFirmwareCommandVersion(Adapter, IWL_DATA_PATH_GROUP, IWL_RLC_CONFIG_CMD, FALSE, 0) != 2)
-    {
-        Command.RxChainInfo = ((ULONG)IwlMvmValidRxAntennas(Adapter) << IWL_PHY_RX_CHAIN_VALID_POS) |
-                              (1 << IWL_PHY_RX_CHAIN_CNT_POS) | (1 << IWL_PHY_RX_CHAIN_MIMO_CNT_POS);
-    }
+        Command.RxChainInfo = IwlCtxtRxChainInfo(Adapter, Link);
     return IwlCtxtSend(Adapter, IWL_LONG_GROUP, IWL_PHY_CONTEXT_CMD, &Command, sizeof(Command), "PHY_CONTEXT");
 }
 
 static
 NTSTATUS
 IwlCtxtRlc(
-    _In_ PIWL_ADAPTER Adapter)
+    _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_LINK *Link)
 {
     IWL_RLC_CONFIG Command;
 
+    if (IwlFirmwareCommandVersion(Adapter, IWL_DATA_PATH_GROUP, IWL_RLC_CONFIG_CMD, FALSE, 0) != 2)
+        return STATUS_SUCCESS;
+
     RtlZeroMemory(&Command, sizeof(Command));
     Command.PhyId = IWL_PHY_ID;
-    Command.RxChainInfo = ((ULONG)IwlMvmValidRxAntennas(Adapter) << IWL_PHY_RX_CHAIN_VALID_POS) |
-                          (1 << IWL_PHY_RX_CHAIN_CNT_POS) | (1 << IWL_PHY_RX_CHAIN_MIMO_CNT_POS);
+    Command.RxChainInfo = IwlCtxtRxChainInfo(Adapter, Link);
     return IwlCtxtSend(Adapter, IWL_DATA_PATH_GROUP, IWL_RLC_CONFIG_CMD, &Command, sizeof(Command), "RLC_CONFIG");
 }
 
@@ -295,6 +317,7 @@ NTSTATUS
 IwlCtxtMac(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PIWL_BSS Bss,
+    _In_ const IWL_LINK *Link,
     _In_ ULONG Action,
     _In_ BOOLEAN Associated)
 {
@@ -335,8 +358,18 @@ IwlCtxtMac(
     Erp = IwlFindIe(Bss->Ies, Bss->IeLength, IWL_EID_ERP);
     if (Erp != NULL && Erp[1] >= 1 && (Erp[2] & IWL_ERP_USE_PROTECTION))
         Command.ProtectionFlags = IWL_MAC_PROT_FLG_TGG_PROTECT;
+    if (Link->Ht &&
+        (Link->HtProtection == IWL_HT_OP_PROTECTION_NONMEMBER ||
+         Link->HtProtection == IWL_HT_OP_PROTECTION_NONHT_MIXED ||
+         (Link->HtProtection == IWL_HT_OP_PROTECTION_20MHZ && Link->Width != IWL_PHY_VHT_CHANNEL_MODE20)))
+    {
+        Command.ProtectionFlags |= IWL_MAC_PROT_FLG_HT_PROT | IWL_MAC_PROT_FLG_FAT_PROT;
+    }
 
     Command.QosFlags = IWL_MAC_QOS_FLG_UPDATE_EDCA;
+    if (Link->Ht)
+        Command.QosFlags |= IWL_MAC_QOS_FLG_TGN;
+    /* TODO: take the EDCA parameters from the AP's WMM parameter element */
     for (Index = 0; Index < IWL_AC_NUM; Index++)
     {
         PIWL_AC_QOS Ac = &Command.Ac[Index];
@@ -391,10 +424,33 @@ IwlCtxtBinding(
 }
 
 static
+ULONG
+IwlCtxtStationFlags(
+    _In_ const IWL_LINK *Link)
+{
+    ULONG Flags = 0;
+
+    if (!Link->Ht)
+        return 0;
+
+    if (Link->Streams >= 2)
+        Flags |= IWL_STA_FLG_MIMO_EN_MIMO2;
+    if (Link->Width == IWL_PHY_VHT_CHANNEL_MODE80)
+        Flags |= IWL_STA_FLG_FAT_EN_80MHZ;
+    else if (Link->Width == IWL_PHY_VHT_CHANNEL_MODE40)
+        Flags |= IWL_STA_FLG_FAT_EN_40MHZ;
+    Flags |= ((ULONG)Link->AmpduFactor << IWL_STA_FLG_MAX_AGG_SIZE_SHIFT) & IWL_STA_FLG_MAX_AGG_SIZE_MSK;
+    if (Link->AmpduDensity >= IWL_HT_AMPDU_DENSITY_2US)
+        Flags |= ((ULONG)Link->AmpduDensity << IWL_STA_FLG_AGG_MPDU_DENS_SHIFT) & IWL_STA_FLG_AGG_MPDU_DENS_MSK;
+    return Flags;
+}
+
+static
 NTSTATUS
 IwlCtxtStation(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PIWL_BSS Bss,
+    _In_ const IWL_LINK *Link,
     _In_ BOOLEAN Update,
     _In_ BOOLEAN Drain)
 {
@@ -415,6 +471,10 @@ IwlCtxtStation(
     else
     {
         Command.StationFlagsMask = IWL_STA_FLG_FAT_EN_MSK | IWL_STA_FLG_MIMO_EN_MSK;
+        if (Link->Ht)
+            Command.StationFlagsMask |= IWL_STA_FLG_MAX_AGG_SIZE_MSK | IWL_STA_FLG_AGG_MPDU_DENS_MSK;
+        Command.StationFlags = IwlCtxtStationFlags(Link);
+        ASSERT((Command.StationFlags & ~Command.StationFlagsMask) == 0);
         Command.AssocId = Adapter->AssociationId & 0x3FFF;
     }
     return IwlCtxtSendStatus(Adapter, IWL_LONG_GROUP, IWL_ADD_STA, &Command, sizeof(Command),
@@ -617,17 +677,41 @@ static
 NTSTATUS
 IwlCtxtRateScaling(
     _In_ PIWL_ADAPTER Adapter,
+    _In_ const IWL_LINK *Link,
     _In_ ULONG NonHtRates)
 {
     IWL_TLC_CONFIG_CMD_V4 Command;
+    ULONG Stream;
 
     RtlZeroMemory(&Command, sizeof(Command));
     Command.StaId = IWL_STATION_ID;
-    Command.MaxChannelWidth = IWL_TLC_MNG_CH_WIDTH_20MHZ;
-    Command.Mode = IWL_TLC_MNG_MODE_NON_HT;
-    Command.Chains = IWL_TLC_MNG_CHAIN_A_MSK;
     Command.NonHtRates = (USHORT)NonHtRates;
-    Command.MaxMpduLength = IWL_TLC_MAX_MPDU_LENGTH;
+    Command.Chains = IWL_TLC_MNG_CHAIN_A_MSK;
+    if (!Link->Ht)
+    {
+        Command.Mode = IWL_TLC_MNG_MODE_NON_HT;
+        Command.MaxChannelWidth = IWL_TLC_MNG_CH_WIDTH_20MHZ;
+        Command.MaxMpduLength = IWL_TLC_MAX_MPDU_LENGTH;
+        return IwlCtxtSend(Adapter, IWL_DATA_PATH_GROUP, IWL_TLC_MNG_CONFIG_CMD, &Command, sizeof(Command),
+                           "TLC_MNG_CONFIG");
+    }
+
+    Command.Mode = Link->Vht ? IWL_TLC_MNG_MODE_VHT : IWL_TLC_MNG_MODE_HT;
+    Command.MaxChannelWidth = Link->Width == IWL_PHY_VHT_CHANNEL_MODE80 ? IWL_TLC_MNG_CH_WIDTH_80MHZ :
+                              Link->Width == IWL_PHY_VHT_CHANNEL_MODE40 ? IWL_TLC_MNG_CH_WIDTH_40MHZ :
+                                                                          IWL_TLC_MNG_CH_WIDTH_20MHZ;
+    if (Link->Streams >= 2)
+        Command.Chains |= IWL_TLC_MNG_CHAIN_B_MSK;
+    for (Stream = 0; Stream < Link->Streams; Stream++)
+        Command.HtRates[Stream][IWL_TLC_MCS_PER_BW_80] = Link->McsMask[Stream];
+    Command.SgiChannelWidthSupport = Link->SgiWidths;
+    if (Link->Stbc)
+        Command.Flags |= IWL_TLC_MNG_CFG_FLAGS_STBC_MSK;
+    if (Link->Ldpc)
+        Command.Flags |= IWL_TLC_MNG_CFG_FLAGS_LDPC_MSK;
+    Command.MaxMpduLength = Link->Vht ? IWL_TLC_MAX_MPDU_LENGTH_VHT : IWL_TLC_MAX_MPDU_LENGTH_HT;
+
+    ASSERT(Command.HtRates[IWL_TLC_NSS_1][IWL_TLC_MCS_PER_BW_80] != 0);
     return IwlCtxtSend(Adapter, IWL_DATA_PATH_GROUP, IWL_TLC_MNG_CONFIG_CMD, &Command, sizeof(Command), "TLC_MNG_CONFIG");
 }
 
@@ -669,19 +753,16 @@ IwlCtxtJoin(
     Adapter->ValidTxAntenna = Antennas != 0 ? (UCHAR)(Antennas & (~Antennas + 1)) : 1;
     Adapter->MgmtRate = IwlCtxtMgmtRate(Adapter, Bss);
 
-    Status = IwlCtxtPhy(Adapter, Bss, IWL_FW_CTXT_ACTION_ADD);
+    Status = IwlCtxtPhy(Adapter, Bss, &Adapter->Link, IWL_FW_CTXT_ACTION_ADD);
     if (!NT_SUCCESS(Status))
         return Status;
     Adapter->FwContexts |= IWL_CTXT_PHY;
 
-    if (IwlFirmwareCommandVersion(Adapter, IWL_DATA_PATH_GROUP, IWL_RLC_CONFIG_CMD, FALSE, 0) == 2)
-    {
-        Status = IwlCtxtRlc(Adapter);
-        if (!NT_SUCCESS(Status))
-            return Status;
-    }
+    Status = IwlCtxtRlc(Adapter, &Adapter->Link);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    Status = IwlCtxtMac(Adapter, Bss, IWL_FW_CTXT_ACTION_ADD, FALSE);
+    Status = IwlCtxtMac(Adapter, Bss, &Adapter->Link, IWL_FW_CTXT_ACTION_ADD, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
     Adapter->FwContexts |= IWL_CTXT_MAC;
@@ -691,7 +772,7 @@ IwlCtxtJoin(
         return Status;
     Adapter->FwContexts |= IWL_CTXT_BINDING;
 
-    Status = IwlCtxtStation(Adapter, Bss, FALSE, FALSE);
+    Status = IwlCtxtStation(Adapter, Bss, &Adapter->Link, FALSE, FALSE);
     if (!NT_SUCCESS(Status))
         return Status;
     Adapter->FwContexts |= IWL_CTXT_STA;
@@ -710,7 +791,8 @@ IwlCtxtJoin(
     if (NT_SUCCESS(Status))
         Adapter->FwContexts |= IWL_CTXT_SESSION;
 
-    DPRINT1("IWLAX: firmware joined channel %u, management rate 0x%lx\n", Bss->Channel, Adapter->MgmtRate);
+    DPRINT1("IWLAX: firmware joined channel %u width %u position %u, management rate 0x%lx\n",
+            Bss->Channel, Adapter->Link.Width, Adapter->Link.ControlPosition, Adapter->MgmtRate);
     return Status;
 }
 
@@ -718,17 +800,33 @@ NTSTATUS
 IwlCtxtRun(
     _In_ PIWL_ADAPTER Adapter,
     _In_ PIWL_BSS Bss,
+    _In_ const IWL_LINK *Link,
     _In_ ULONG NonHtRates)
 {
-    NTSTATUS Status;
+    NTSTATUS Status = STATUS_SUCCESS;
+    KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT((Adapter->FwContexts & (IWL_CTXT_MAC | IWL_CTXT_STA | IWL_CTXT_QUEUE)) ==
-           (IWL_CTXT_MAC | IWL_CTXT_STA | IWL_CTXT_QUEUE));
+    ASSERT((Adapter->FwContexts & (IWL_CTXT_PHY | IWL_CTXT_MAC | IWL_CTXT_STA | IWL_CTXT_QUEUE)) ==
+           (IWL_CTXT_PHY | IWL_CTXT_MAC | IWL_CTXT_STA | IWL_CTXT_QUEUE));
 
-    Status = IwlCtxtStation(Adapter, Bss, TRUE, FALSE);
+    if (Link->Width != Adapter->Link.Width || Link->ControlPosition != Adapter->Link.ControlPosition ||
+        Link->RxChains != Adapter->Link.RxChains)
+    {
+        Status = IwlCtxtPhy(Adapter, Bss, Link, IWL_FW_CTXT_ACTION_MODIFY);
+        if (NT_SUCCESS(Status))
+            Status = IwlCtxtRlc(Adapter, Link);
+    }
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    KeAcquireSpinLock(&Adapter->StateLock, &OldIrql);
+    Adapter->Link = *Link;
+    KeReleaseSpinLock(&Adapter->StateLock, OldIrql);
+
+    Status = IwlCtxtStation(Adapter, Bss, Link, TRUE, FALSE);
     if (NT_SUCCESS(Status))
-        Status = IwlCtxtMac(Adapter, Bss, IWL_FW_CTXT_ACTION_MODIFY, TRUE);
+        Status = IwlCtxtMac(Adapter, Bss, Link, IWL_FW_CTXT_ACTION_MODIFY, TRUE);
     if (NT_SUCCESS(Status))
         Status = IwlCtxtSendSmartFifo(Adapter, IWL_SF_FULL_ON);
     if (NT_SUCCESS(Status))
@@ -736,11 +834,12 @@ IwlCtxtRun(
     if (NT_SUCCESS(Status))
         Status = IwlCtxtPower(Adapter, Bss);
     if (NT_SUCCESS(Status))
-        Status = IwlCtxtRateScaling(Adapter, NonHtRates);
+        Status = IwlCtxtRateScaling(Adapter, Link, NonHtRates);
     if (NT_SUCCESS(Status))
     {
-        DPRINT1("IWLAX: association id %u, DTIM period %u, rates 0x%03lx\n",
-                Adapter->AssociationId & 0x3FFF, Bss->DtimPeriod, NonHtRates);
+        DPRINT1("IWLAX: association id %u, DTIM period %u, rates 0x%03lx, wmm %u ht %u vht %u width %u streams %u mcs 0x%x/0x%x sgi 0x%x, %I64u bps\n",
+                Adapter->AssociationId & 0x3FFF, Bss->DtimPeriod, NonHtRates, Link->Wmm, Link->Ht, Link->Vht,
+                Link->Width, Link->Streams, Link->McsMask[0], Link->McsMask[1], Link->SgiWidths, Link->Speed);
     }
     return Status;
 }
@@ -880,18 +979,19 @@ IwlCtxtLeave(
     }
     if (Adapter->FwContexts & IWL_CTXT_MAC)
     {
-        IwlCtxtMac(Adapter, &Adapter->Target, IWL_FW_CTXT_ACTION_REMOVE, FALSE);
+        IwlCtxtMac(Adapter, &Adapter->Target, &Adapter->Link, IWL_FW_CTXT_ACTION_REMOVE, FALSE);
         Adapter->FwContexts &= ~IWL_CTXT_MAC;
     }
     if (Adapter->FwContexts & IWL_CTXT_PHY)
     {
-        IwlCtxtPhy(Adapter, &Adapter->Target, IWL_FW_CTXT_ACTION_REMOVE);
+        IwlCtxtPhy(Adapter, &Adapter->Target, &Adapter->Link, IWL_FW_CTXT_ACTION_REMOVE);
         Adapter->FwContexts &= ~IWL_CTXT_PHY;
     }
 
     KeAcquireSpinLock(&Adapter->StateLock, &OldIrql);
     Adapter->PairwiseKeyValid = FALSE;
     Adapter->GroupKeyMask = 0;
+    RtlZeroMemory(&Adapter->Link, sizeof(Adapter->Link));
     KeReleaseSpinLock(&Adapter->StateLock, OldIrql);
 
     ASSERT(Adapter->FwContexts == 0);
