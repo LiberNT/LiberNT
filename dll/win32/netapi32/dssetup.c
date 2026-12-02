@@ -125,7 +125,7 @@ DsRoleGetPrimaryDomainInformation(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
