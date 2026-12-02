@@ -45,11 +45,11 @@ VOID
 KiArmThreadSuspension(
     _Inout_ PKTHREAD Thread)
 {
-    if (Thread->SuspendApc.Inserted)
+    if (Thread->SchedulerApc.Inserted)
         return;
 
     KeClearEvent(&Thread->SuspendEvent);
-    KiInsertQueueApc(&Thread->SuspendApc, KI_RESUME_BOOST);
+    KiInsertQueueApc(&Thread->SchedulerApc, KI_RESUME_BOOST);
 }
 
 /*
@@ -214,7 +214,7 @@ KeInitThread(
      * The suspend APC lives in the thread, so there is nothing to allocate
      * and nothing for its rundown to free.
      */
-    KeInitializeApc(&Thread->SuspendApc,
+    KeInitializeApc(&Thread->SchedulerApc,
                     Thread,
                     OriginalApcEnvironment,
                     KiSuspendNop,

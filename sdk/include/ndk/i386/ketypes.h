@@ -841,7 +841,7 @@ typedef struct _KPRCB
     ULONG MinimumDpcRate; // 0x0221C
     ULONG DpcLastCount; // 0x02220
     ULONG PrcbLock; // 0x02224
-    UCHAR DpcGate[16]; // 0x02228 _KGATE
+    KEVENT DpcGate;
     UCHAR IdleState; // 0x02238
     volatile BOOLEAN QuantumEnd; // 0x02239
     volatile UCHAR DpcRoutineActive; // 0x0223A
@@ -1067,8 +1067,6 @@ typedef struct _KPRCB
         ULONG PrcbPadRemainingPage[499];
         struct // [LiberNT] state Windows does not keep in the KPRCB
         {
-            KEVENT DpcEvent;
-            LONG DpcSetEventRequest;
             LONG DpcWatchDogCount;
             ULONG FeatureBitsHigh;
             ULONG MultiThreadProcessorSet;

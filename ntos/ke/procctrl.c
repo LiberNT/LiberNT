@@ -251,7 +251,6 @@ KeInitializeProcess(
     Process->QuantumReset = 6;
     KiProcessThreadSeed(Process) = 0;
     KiProcessIdealNode(Process) = 0;
-    Process->State = ProcessInMemory;
     Process->StackCount = 0;
     Process->ProcessFlags = 0;
     Process->AutoAlignment = Enable;
