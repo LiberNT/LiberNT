@@ -292,6 +292,7 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
                 "${CMAKE_CURRENT_LIST_DIR}/tests/fragmented_allocation_smoke.sh"
                 "$<TARGET_FILE:ntfslib_fuse>"
                 "${MKNTFS_EXECUTABLE}"
+                "$<TARGET_FILE:ntfslib_resident_promotion_test>"
         )
         set_tests_properties(
             ntfslib_linux_fragmented_allocation
