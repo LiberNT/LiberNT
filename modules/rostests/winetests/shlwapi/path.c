@@ -76,6 +76,38 @@ static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
 static HRESULT (WINAPI *pPathCreateFromUrlW)(LPCWSTR, LPWSTR, LPDWORD, DWORD);
 static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
+#ifdef __REACTOS__
+static void test_PathMakePrettyW(void)
+{
+    static const struct
+    {
+        const WCHAR *input;
+        const WCHAR *output;
+        BOOL expected;
+    } cases[] =
+    {
+        {L"C:\\DOCS\\WEEKLY.TXT", L"C:\\docs\\weekly.txt", TRUE},
+        {L"C:\\Docs\\Mixed.txt", L"C:\\Docs\\Mixed.txt", FALSE},
+        {L"README", L"Readme", TRUE},
+        {L"D:\\ARCHIVES\\R\u00c9SUM\u00c9.TXT", L"D:\\archives\\r\u00e9sum\u00e9.txt", TRUE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        BOOL result;
+
+        lstrcpyW(path, cases[i].input);
+        result = PathMakePrettyW(path);
+        ok(!!result == cases[i].expected, "%s: got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].input), result, cases[i].expected);
+        ok(!lstrcmpW(path, cases[i].output), "%s: got %s, expected %s\n",
+           wine_dbgstr_w(cases[i].input), wine_dbgstr_w(path), wine_dbgstr_w(cases[i].output));
+    }
+}
+#endif
+
 static BOOL    (WINAPI *pPathAppendA)(LPSTR, LPCSTR);
 static BOOL    (WINAPI *pPathUnExpandEnvStringsA)(LPCSTR, LPSTR, UINT);
 static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
@@ -478,6 +510,9 @@ static void test_PathMakePretty(void)
 {
    char buff[MAX_PATH];
 
+#ifdef __REACTOS__
+    test_PathMakePrettyW();
+#endif
    ok (PathMakePrettyA(NULL) == FALSE, "PathMakePretty: NULL path succeeded\n");
    buff[0] = '\0';
    ok (PathMakePrettyA(buff) == TRUE, "PathMakePretty: Empty path failed\n");

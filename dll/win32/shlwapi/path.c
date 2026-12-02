@@ -939,7 +939,11 @@ BOOL WINAPI PathMakePrettyW(LPWSTR lpszPath)
     pszIter = lpszPath + 1;
     while (*pszIter)
     {
+#ifdef __REACTOS__
+      *pszIter = RtlDowncaseUnicodeChar(*pszIter);
+#else
       *pszIter = towlower(*pszIter);
+#endif
       pszIter++;
     }
   }
