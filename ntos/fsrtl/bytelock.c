@@ -183,8 +183,7 @@ FsRtlpGetLockState(
 
 static
 VOID
-FsRtlpInsertGrantedLock(
-    _In_ PFILE_LOCK FileLock,
+FsRtlpLinkGrantedLock(
     _In_ PFSRTL_LOCK_STATE State,
     _In_ PFSRTL_GRANTED_LOCK Lock)
 {
@@ -199,6 +198,16 @@ FsRtlpInsertGrantedLock(
     }
     InsertTailList(Entry, &Lock->Links);
     State->GrantedCount++;
+}
+
+static
+VOID
+FsRtlpInsertGrantedLock(
+    _In_ PFILE_LOCK FileLock,
+    _In_ PFSRTL_LOCK_STATE State,
+    _In_ PFSRTL_GRANTED_LOCK Lock)
+{
+    FsRtlpLinkGrantedLock(State, Lock);
     FileLock->FastIoIsQuestionable = TRUE;
 }
 
@@ -282,6 +291,7 @@ FsRtlpGrantWaiters(
     _Inout_ PLIST_ENTRY Completed)
 {
     PLIST_ENTRY Entry, Next;
+    BOOLEAN Granted = FALSE;
     KIRQL Irql;
 
     if (ReadPointerNoFence((PVOID const volatile *)&State->Waiting.Flink) == &State->Waiting)
@@ -299,10 +309,14 @@ FsRtlpGrantWaiters(
 
         (VOID)IoSetCancelRoutine(Irp, NULL);
         RemoveEntryList(Entry);
-        FsRtlpInsertGrantedLock(FileLock, State, Lock);
+        FsRtlpLinkGrantedLock(State, Lock);
         InsertTailList(Completed, Entry);
+        Granted = TRUE;
     }
     IoReleaseCancelSpinLock(Irql);
+
+    if (Granted)
+        FileLock->FastIoIsQuestionable = TRUE;
 }
 
 static
