@@ -499,6 +499,16 @@ static CStringW SH32AppendFileOpPath(LPCWSTR pszDir, LPCWSTR pszName)
     if (cchResult > 0 && strResult[cchResult - 1] != L'\\' && strResult[cchResult - 1] != L'/')
         strResult += L'\\';
     strResult += pszName;
+
+    if (strResult.GetLength() < MAX_PATH || !StrCmpNW(strResult, L"\\\\?\\", 4) || !StrCmpNW(strResult, L"\\\\.\\", 4))
+        return strResult;
+    if (strResult[0] == L'\\' && strResult[1] == L'\\')
+        strResult = CStringW(L"\\\\?\\UNC\\") + strResult.Mid(2);
+    else if (iswalpha(strResult[0]) && strResult[1] == L':' && (strResult[2] == L'\\' || strResult[2] == L'/'))
+        strResult = CStringW(L"\\\\?\\") + strResult;
+    else
+        return strResult;
+    strResult.Replace(L'/', L'\\');
     return strResult;
 }
 
