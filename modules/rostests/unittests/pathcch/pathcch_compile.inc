@@ -70,6 +70,10 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szExtraPath1);
 
+    hr = PathCchAddBackslash(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, szExtraPath1);
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath0);
     ok_hr(hr, S_OK);
     pszEnd = NULL;
