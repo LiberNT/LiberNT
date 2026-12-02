@@ -116,7 +116,6 @@ fex_discard_stale_build(fex-wow64-build "${FEX_WOW64_BINARY_DIR}")
 file(REMOVE_RECURSE "${CMAKE_CURRENT_BINARY_DIR}/fex-arm64ec-src")
 
 ExternalProject_Add(fex-arm64ec-build
-    EXCLUDE_FROM_ALL TRUE
     SOURCE_DIR "${FEX_SOURCE_DIR}"
     BINARY_DIR "${FEX_BINARY_DIR}"
     DOWNLOAD_COMMAND ""
@@ -173,7 +172,6 @@ ExternalProject_Add(fex-arm64ec-build
 # The i386 emulator uses a separate build directory and output from ARM64EC,
 # so the two nested builds can run concurrently.
 ExternalProject_Add(fex-wow64-build
-    EXCLUDE_FROM_ALL TRUE
     SOURCE_DIR "${FEX_SOURCE_DIR}"
     BINARY_DIR "${FEX_WOW64_BINARY_DIR}"
     DOWNLOAD_COMMAND ""
@@ -225,7 +223,6 @@ add_cd_file(
     DESTINATION reactos/system32
     NAME_ON_CD arm64ecfex.dll
     NO_CAB
-    OPTIONAL
     FOR all)
 
 add_cd_file(
@@ -234,7 +231,6 @@ add_cd_file(
     DESTINATION reactos/system32
     NAME_ON_CD wow64fex.dll
     NO_CAB
-    OPTIONAL
     FOR all)
 add_dependencies(submodules fex-arm64ec-build fex-wow64-build)
 
