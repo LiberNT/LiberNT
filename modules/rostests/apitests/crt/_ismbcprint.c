@@ -103,6 +103,7 @@ START_TEST(_ismbcprint)
 {
     _locale_t JapaneseLocale;
     _locale_t CLocale;
+    int Codepage;
 
     p_ismbcprint_l = (PFN_ismbcprint_l)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_ismbcprint_l");
     ok(p_ismbcprint_l != NULL, "_ismbcprint_l is not exported\n");
@@ -123,6 +124,10 @@ START_TEST(_ismbcprint)
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");
     RunCases(CommonCases, ARRAY_SIZE(CommonCases), NULL, 1);
     RunCases(NullCByteCases, ARRAY_SIZE(NullCByteCases), NULL, 0);
+    Codepage = _getmbcp();
+    ok(_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    RunCases(JapaneseCases, ARRAY_SIZE(JapaneseCases), NULL, 0);
+    _setmbcp(Codepage);
     ok(_ismbcprint('A') != 0, "_ismbcprint wrapper letter failed\n");
     ok(_ismbcprint('\t') != 0, "_ismbcprint wrapper tab failed\n");
 
