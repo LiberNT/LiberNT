@@ -5078,6 +5078,25 @@ TREEVIEW_EnsureVisible(TREEVIEW_INFO *infoPtr, HTREEITEM item, BOOL bHScroll)
 					       scroll + 1);
     }
 
+#ifdef __REACTOS__
+    if (bHScroll)
+    {
+        /* The window scrolls only as far as the label needs, and never moves the start of the label out */
+        INT pos = 0, right;
+
+        if (!item->textWidth)
+            TREEVIEW_ComputeTextWidth(infoPtr, item, 0);
+        right = item->textOffset + item->textWidth + 4;
+
+        if (item->textOffset < 0)
+            pos = item->textOffset;
+        else if (right > infoPtr->clientWidth)
+            pos = min(right - infoPtr->clientWidth, item->textOffset);
+
+        if (pos)
+            TREEVIEW_HScroll(infoPtr, MAKEWPARAM(SB_THUMBPOSITION, infoPtr->scrollX + pos));
+    }
+#else
     if (bHScroll)
     {
         /* Scroll window so item's text is visible as much as possible */
@@ -5108,6 +5127,7 @@ TREEVIEW_EnsureVisible(TREEVIEW_INFO *infoPtr, HTREEITEM item, BOOL bHScroll)
 
 	TREEVIEW_HScroll(infoPtr, MAKEWPARAM(SB_THUMBPOSITION, infoPtr->scrollX + pos));
     }
+#endif
 
     if (newFirstVisible != NULL && newFirstVisible != infoPtr->firstVisible)
     {
@@ -5287,6 +5307,14 @@ TREEVIEW_HScroll(TREEVIEW_INFO *infoPtr, WPARAM wParam)
     case SB_PAGERIGHT:
 	scrollX += infoPtr->clientWidth;
 	break;
+#ifdef __REACTOS__
+    case SB_LEFT:
+        scrollX = 0;
+        break;
+    case SB_RIGHT:
+        scrollX = maxWidth;
+        break;
+#endif
 
     case SB_THUMBTRACK:
     case SB_THUMBPOSITION:
