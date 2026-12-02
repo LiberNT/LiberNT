@@ -4,6 +4,7 @@ list(APPEND SOURCE
     IsOSDomainMember.c
     RegistryHelpers.c
     StreamWinRtContract.c
+    StringStreamsThreads.c
     Win81ExportSurface.c
     testlist.c)
 

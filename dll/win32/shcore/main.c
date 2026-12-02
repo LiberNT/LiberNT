@@ -273,6 +273,42 @@ HRESULT WINAPI _IStream_Write(IStream *stream, const void *src, ULONG size)
     return hr;
 }
 
+HRESULT WINAPI IStream_ReadStr(IStream *stream, WCHAR **str)
+{
+    USHORT length;
+    WCHAR *buffer;
+    HRESULT hr;
+
+    TRACE("%p, %p.\n", stream, str);
+
+    *str = NULL;
+    if (FAILED(hr = _IStream_Read(stream, &length, sizeof(length))))
+        return hr;
+    if (!(buffer = CoTaskMemAlloc((length + 1) * sizeof(WCHAR))))
+        return E_OUTOFMEMORY;
+    if (length && FAILED(hr = _IStream_Read(stream, buffer, length * sizeof(WCHAR))))
+    {
+        CoTaskMemFree(buffer);
+        return hr;
+    }
+    buffer[length] = 0;
+    *str = buffer;
+    return S_OK;
+}
+
+HRESULT WINAPI IStream_WriteStr(IStream *stream, const WCHAR *str)
+{
+    USHORT length = str ? (USHORT)lstrlenW(str) : 0;
+    HRESULT hr;
+
+    TRACE("%p, %s.\n", stream, debugstr_w(str));
+
+    hr = _IStream_Write(stream, &length, sizeof(length));
+    if (SUCCEEDED(hr) && length)
+        hr = _IStream_Write(stream, str, length * sizeof(WCHAR));
+    return hr;
+}
+
 void WINAPI IUnknown_AtomicRelease(IUnknown **obj)
 {
     TRACE("(%p)\n", obj);
@@ -1799,15 +1835,11 @@ static DWORD WINAPI shcore_thread_wrapper(void *data)
     return retval;
 }
 
-/*************************************************************************
- *      SHCreateThread        [SHCORE.@]
- */
-BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback)
+static BOOL create_thread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback,
+                          HANDLE *thread_handle)
 {
     struct thread_data thread_data;
     BOOL called = FALSE;
-
-    TRACE("%p, %p, %#lx, %p.\n", thread_proc, data, flags, callback);
 
     thread_data.thread_proc = thread_proc;
     thread_data.callback = callback;
@@ -1836,7 +1868,10 @@ BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD
         {
             /* Wait for the thread to signal us to continue */
             WaitForSingleObject(thread_data.hEvent, INFINITE);
-            CloseHandle(hThread);
+            if (thread_handle)
+                *thread_handle = hThread;
+            else
+                CloseHandle(hThread);
             called = TRUE;
         }
         CloseHandle(thread_data.hEvent);
@@ -1861,6 +1896,30 @@ BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD
     }
 
     return called;
+}
+
+/*************************************************************************
+ *      SHCreateThread        [SHCORE.@]
+ */
+BOOL WINAPI SHCreateThread(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags, LPTHREAD_START_ROUTINE callback)
+{
+    TRACE("%p, %p, %#lx, %p.\n", thread_proc, data, flags, callback);
+
+    return create_thread(thread_proc, data, flags, callback, NULL);
+}
+
+/*************************************************************************
+ *      SHCreateThreadWithHandle        [SHCORE.@]
+ */
+BOOL WINAPI SHCreateThreadWithHandle(LPTHREAD_START_ROUTINE thread_proc, void *data, DWORD flags,
+                                     LPTHREAD_START_ROUTINE callback, HANDLE *thread_handle)
+{
+    TRACE("%p, %p, %#lx, %p, %p.\n", thread_proc, data, flags, callback, thread_handle);
+
+    if (!thread_handle)
+        return FALSE;
+    *thread_handle = NULL;
+    return create_thread(thread_proc, data, flags, callback, thread_handle);
 }
 
 /*************************************************************************
