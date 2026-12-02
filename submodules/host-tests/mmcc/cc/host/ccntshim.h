@@ -80,6 +80,13 @@ typedef struct _CACHE_MANAGER_CALLBACKS
     BOOLEAN (*AcquireForReadAhead)(PVOID, BOOLEAN);
     VOID (*ReleaseFromReadAhead)(PVOID);
 } CACHE_MANAGER_CALLBACKS;
+typedef struct _CACHE_MANAGER_CALLBACK_FUNCTIONS
+{
+    BOOLEAN (*AcquireForLazyWriteEx)(PVOID, ULONG, PULONG);
+    VOID (*ReleaseFromLazyWrite)(PVOID);
+    BOOLEAN (*AcquireForReadAhead)(PVOID, BOOLEAN);
+    VOID (*ReleaseFromReadAhead)(PVOID);
+} CACHE_MANAGER_CALLBACK_FUNCTIONS, *PCACHE_MANAGER_CALLBACK_FUNCTIONS;
 typedef struct _PUBLIC_BCB
 {
     USHORT NodeTypeCode;
