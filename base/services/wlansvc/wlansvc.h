@@ -319,6 +319,7 @@ typedef struct _WLANSVC_INTERFACE
     DOT11_AUTH_ALGORITHM  ConnectedAuth;
     DOT11_CIPHER_ALGORITHM ConnectedCipher;
     WCHAR                 ConnectedProfile[WLAN_MAX_NAME_LENGTH];
+    BOOL                  ConnectPending;
     LONG                  Rssi;
     ULONG                 LinkQuality;
     ULONG                 LinkSpeedKbps;
