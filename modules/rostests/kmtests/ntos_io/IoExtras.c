@@ -247,3 +247,15 @@ START_TEST(IoExtrasKsr)
     Status = IoAcquireKsrPersistentMemory(KmtDriverObject, NULL, &Buffer, &Size);
     ok(!NT_SUCCESS(Status), "persistent memory was acquired without being reserved\n");
 }
+
+START_TEST(IoExtrasBootDisk)
+{
+    PBOOTDISK_INFORMATION_LITE Lite = (PBOOTDISK_INFORMATION_LITE)1;
+    BOOTDISK_INFORMATION Info;
+
+    ok_eq_hex(IoGetBootDiskInformationLite(&Lite), STATUS_TOO_LATE);
+    ok_eq_pointer(Lite, (PBOOTDISK_INFORMATION_LITE)1);
+    RtlFillMemory(&Info, sizeof(Info), 0xA5);
+    ok_eq_hex(IoGetBootDiskInformation(&Info, sizeof(Info)), STATUS_TOO_LATE);
+    ok_eq_ulong(Info.BootDeviceSignature, 0xA5A5A5A5UL);
+}
