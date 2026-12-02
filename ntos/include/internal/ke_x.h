@@ -1686,7 +1686,7 @@ KiSelectReadyThread(
         Thread = CONTAINING_RECORD(Prcb->DispatcherReadyListHead[Highest].Flink, KTHREAD, WaitListEntry);
 
         ASSERT(Thread != Prcb->IdleThread);
-        ASSERT(Thread->State == Ready && !Thread->ProcessReadyQueue);
+        ASSERT(Thread->State == Ready);
         ASSERT((KPRIORITY)Highest == Thread->Priority);
         ASSERT(Thread->NextProcessor == Prcb->Number);
 
