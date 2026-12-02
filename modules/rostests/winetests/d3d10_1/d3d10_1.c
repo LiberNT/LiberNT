@@ -682,9 +682,12 @@ static void test_getdc(void)
     ID3D10Texture2D *texture;
     IDXGISurface1 *surface1;
     ID3D10Device1 *device;
+    const COLORREF first = 0x00956331, second = 0x00815729;
+    RECT dirty = {8, 8, 24, 24};
+    HDC dc, nested_dc;
+    COLORREF color;
     ULONG refcount;
     HRESULT hr;
-    HDC dc;
 
     device_desc.feature_level = D3D10_FEATURE_LEVEL_10_1;
     device_desc.flags = D3D10_CREATE_DEVICE_BGRA_SUPPORT;
@@ -726,28 +729,120 @@ static void test_getdc(void)
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
 
     hr = IDXGISurface1_ReleaseDC(surface1, NULL);
-    todo_wine ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
+    ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
 
     hr = IDXGISurface1_GetDC(surface1, FALSE, &dc);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
 
-    /* One more time. */
-    dc = (HDC)0xdeadbeef;
-    hr = IDXGISurface1_GetDC(surface1, FALSE, &dc);
+    nested_dc = (HDC)0xdeadbeef;
+    hr = IDXGISurface1_GetDC(surface1, FALSE, &nested_dc);
     todo_wine ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
-    ok(dc == (HDC)0xdeadbeef, "Got unexpected dc %p.\n", dc);
+    ok(nested_dc == (HDC)0xdeadbeef, "Got unexpected dc %p.\n", nested_dc);
+
+    color = SetPixel(dc, 12, 12, first);
+    ok(color == first, "Got unexpected color %#lx.\n", color);
+    color = SetPixel(dc, 20, 20, second);
+    ok(color == second, "Got unexpected color %#lx.\n", color);
+
+    hr = IDXGISurface1_ReleaseDC(surface1, &dirty);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IDXGISurface1_GetDC(surface1, FALSE, &dc);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    color = GetPixel(dc, 12, 12);
+    ok(color == first, "Got unexpected color %#lx.\n", color);
+    color = GetPixel(dc, 20, 20);
+    ok(color == second, "Got unexpected color %#lx.\n", color);
 
     hr = IDXGISurface1_ReleaseDC(surface1, NULL);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
 
     hr = IDXGISurface1_ReleaseDC(surface1, NULL);
-    todo_wine ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
+    ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
 
+done:
     IDXGISurface1_Release(surface1);
     ID3D10Texture2D_Release(texture);
 
     refcount = ID3D10Device1_Release(device);
     ok(!refcount, "Device has %lu references left.\n", refcount);
+}
+
+static void test_swapchain_getdc(void)
+{
+    const COLORREF expected = RGB(0x34, 0x68, 0x9c);
+    DXGI_SWAP_CHAIN_DESC desc = {0};
+    RECT dirty = {8, 8, 24, 24};
+    IDXGISwapChain *swapchain;
+    ID3D10Device1 *device;
+    IDXGISurface1 *surface;
+    COLORREF color;
+    HWND window;
+    HDC dc = NULL;
+    HRESULT hr;
+
+    window = CreateWindowA("static", "d3d10_1 GDI swap chain", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            32, 32, 200, 160, NULL, NULL, NULL, NULL);
+    ok(!!window, "Failed to create a test window.\n");
+    if (!window)
+        return;
+
+    desc.BufferDesc.Width = 64;
+    desc.BufferDesc.Height = 64;
+    desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount = 1;
+    desc.OutputWindow = window;
+    desc.Windowed = TRUE;
+    desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+    desc.Flags = DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE;
+
+    hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, D3D10_CREATE_DEVICE_BGRA_SUPPORT,
+            D3D10_FEATURE_LEVEL_10_1, D3D10_1_SDK_VERSION, &desc, &swapchain, &device);
+    ok(hr == S_OK, "Failed to create a GDI swap chain, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto destroy_window;
+
+    hr = IDXGISwapChain_GetBuffer(swapchain, 0, &IID_IDXGISurface1, (void **)&surface);
+    ok(hr == S_OK, "Failed to get the GDI back buffer, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto release_swapchain;
+
+    hr = IDXGISurface1_GetDC(surface, FALSE, &dc);
+    ok(hr == S_OK && dc, "Failed to acquire the back buffer DC, hr %#lx, dc %p.\n", hr, dc);
+    if (FAILED(hr))
+        goto release_surface;
+    if (dc)
+    {
+        color = SetPixel(dc, 12, 12, expected);
+        ok(color == expected, "Got unexpected back buffer pixel %#lx.\n", color);
+    }
+
+    hr = IDXGISurface1_ReleaseDC(surface, &dirty);
+    ok(hr == S_OK, "Failed to release the back buffer DC, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto release_surface;
+
+    hr = IDXGISurface1_ReleaseDC(surface, NULL);
+    ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected second back buffer release hr %#lx.\n", hr);
+
+    hr = IDXGISwapChain_Present(swapchain, 0, 0);
+    ok(hr == S_OK, "Failed to present after releasing the back buffer DC, hr %#lx.\n", hr);
+
+release_surface:
+    IDXGISurface1_Release(surface);
+release_swapchain:
+    IDXGISwapChain_Release(swapchain);
+    ID3D10Device1_Release(device);
+destroy_window:
+    DestroyWindow(window);
 }
 
 static inline HRESULT create_effect(DWORD *data, UINT flags, ID3D10Device1 *device,
@@ -1125,6 +1220,7 @@ START_TEST(d3d10_1)
     test_create_shader_resource_view();
     test_create_blend_state();
     test_getdc();
+    test_swapchain_getdc();
     test_fx_4_1_blend_state();
     test_shader_profiles();
     test_compile_effect();
