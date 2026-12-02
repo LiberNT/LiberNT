@@ -69,6 +69,7 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    BatchShellPath.c
     JobCloseAssign.c
     ProcessImageRename.c
     PipeRelisten.c
