@@ -25,6 +25,7 @@ extern void func_wcspbrk(void);
 extern void func__dpcomp(void);
 extern void func_wcsspn(void);
 extern void func_wcscpy_s(void);
+extern void func_rounding_status(void);
 extern void func_wcstombs(void);
 extern void func_acos(void);
 extern void func_bsearch_s(void);
@@ -219,6 +220,7 @@ const struct test winetest_testlist[] =
     { "_dpcomp", func__dpcomp },
     { "wcsspn", func_wcsspn },
     { "wcscpy_s", func_wcscpy_s },
+    { "rounding_status", func_rounding_status },
     { "wcstombs", func_wcstombs },
     { "acos", func_acos },
     { "bsearch_s", func_bsearch_s },

@@ -38,6 +38,7 @@ list(APPEND SOURCE
     _dpcomp.c
     wcsspn.c
     wcscpy_s.c
+    rounding_status.c
     ../crt/wcstombs.c
     ../crt/acos.c
     bsearch_s.c
