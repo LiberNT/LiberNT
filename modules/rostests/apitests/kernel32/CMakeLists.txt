@@ -63,6 +63,7 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    ZeroFillExtend.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
