@@ -1472,11 +1472,13 @@ AhciHwResetBus(
 {
     PAHCI_ADAPTER Adapter = DeviceExtension;
     PAHCI_PORT Port;
+    STOR_LOCK_HANDLE LockHandle;
 
     if (PathId >= AHCI_MAX_PORTS || !(Adapter->PortsImplemented & (1u << PathId)))
         return TRUE;
 
     Port = &Adapter->Ports[PathId];
+    StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
     Port->ActiveKind = AhciCommandIdle;
     Port->ActiveSrb = NULL;
 
@@ -1485,6 +1487,7 @@ AhciHwResetBus(
         AhciResetLink(Adapter, Port);
         AhciRecoverPort(Adapter, Port, TRUE);
     }
+    StorPortReleaseSpinLock(Adapter, &LockHandle);
 
     StorPortCompleteRequest(Adapter, (UCHAR)PathId, SP_UNTAGGED, SP_UNTAGGED, SRB_STATUS_BUS_RESET);
     return TRUE;
