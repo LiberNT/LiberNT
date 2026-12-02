@@ -659,6 +659,10 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
                 break;
             }
             ReleaseCapture();
+#ifdef __REACTOS__
+            /* A click is announced to accessibility clients before the parent hears of it, as on Windows 11 */
+            NotifyWinEvent( EVENT_OBJECT_INVOKED, hWnd, OBJID_CLIENT, 0 );
+#endif
             BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
         }
         else
