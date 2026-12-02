@@ -27,6 +27,49 @@
 #include "shlwapi.h"
 #include "wininet.h"
 
+static void test_PathBuildRootBounds(void)
+{
+    static const struct
+    {
+        int drive;
+        char expected[4];
+    } cases[] =
+    {
+        {-1, {0, 'Y', 'Z', 0}},
+        { 0, {'A', ':', '\\', 0}},
+        {25, {'Z', ':', '\\', 0}},
+        {26, {0, 'Y', 'Z', 0}},
+    };
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        char ansi[4] = {'X', 'Y', 'Z', 0};
+        WCHAR wide[4] = {'X', 'Y', 'Z', 0}, expected_w[4];
+        char *result_a;
+        WCHAR *result_w;
+        DWORD error_a, error_w;
+
+        for (j = 0; j < ARRAY_SIZE(expected_w); ++j)
+            expected_w[j] = cases[i].expected[j];
+        SetLastError(0x12345678);
+        result_a = PathBuildRootA(ansi, cases[i].drive);
+        error_a = GetLastError();
+        SetLastError(0x12345678);
+        result_w = PathBuildRootW(wide, cases[i].drive);
+        error_w = GetLastError();
+
+        ok(result_a == ansi, "Drive %d: unexpected ANSI result pointer %p.\n", cases[i].drive, result_a);
+        ok(!memcmp(ansi, cases[i].expected, sizeof(ansi)), "Drive %d: unexpected ANSI root bytes %02x %02x %02x %02x.\n",
+           cases[i].drive, (BYTE)ansi[0], (BYTE)ansi[1], (BYTE)ansi[2], (BYTE)ansi[3]);
+        ok(error_a == 0x12345678, "Drive %d: unexpected ANSI last error %#lx.\n", cases[i].drive, error_a);
+        ok(result_w == wide, "Drive %d: unexpected Unicode result pointer %p.\n", cases[i].drive, result_w);
+        ok(!memcmp(wide, expected_w, sizeof(wide)), "Drive %d: unexpected Unicode root units %04x %04x %04x %04x.\n",
+           cases[i].drive, wide[0], wide[1], wide[2], wide[3]);
+        ok(error_w == 0x12345678, "Drive %d: unexpected Unicode last error %#lx.\n", cases[i].drive, error_w);
+    }
+}
+
 static BOOL (WINAPI *pPathIsValidCharA)(char,DWORD);
 static BOOL (WINAPI *pPathIsValidCharW)(WCHAR,DWORD);
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
@@ -1882,6 +1925,7 @@ START_TEST(path)
     test_PathAddBackslash();
     test_PathMakePretty();
     test_PathMatchSpec();
+    test_PathBuildRootBounds();
 
     test_PathIsValidCharA();
     test_PathIsValidCharW();
