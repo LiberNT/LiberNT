@@ -219,6 +219,43 @@ SysReservedMapping(void)
     MmUnmapReservedMapping(Address, Tag, &Buffer.Mdl);
     CHECK(Buffer.Mdl.MappedSystemVa == NULL);
     CHECK(!(Buffer.Mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
+    {
+        PUCHAR Interior = (PUCHAR)Address + 5 * PAGE_SIZE;
+
+        if (setjmp(MiMappingTestBugCheck) == 0)
+        {
+            MmMapLockedPagesWithReservedMapping(Interior, Tag + 1, &Buffer.Mdl, MmCached);
+            CHECK(FALSE);
+        }
+        CHECK(MiMappingTestBugCheckCode == 0x104);
+        CHECK(MmMapLockedPagesWithReservedMapping(Interior, Tag, &Buffer.Mdl, MmCached) == Interior + 31);
+        for (i = 0; i < 2; i++)
+        {
+            CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Interior + i * PAGE_SIZE, &Physical, NULL));
+            CHECK((Physical >> PAGE_SHIFT) == Buffer.Frames[i]);
+        }
+        CHECK(!MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Address, &Physical, NULL));
+        MmUnmapReservedMapping(Interior, Tag, &Buffer.Mdl);
+        CHECK(Buffer.Mdl.MappedSystemVa == NULL);
+        CHECK(!(Buffer.Mdl.MdlFlags & MDL_MAPPED_TO_SYSTEM_VA));
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Address + 255 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached) == NULL);
+    }
+    {
+        PVOID Small = MmAllocateMappingAddress(3 * PAGE_SIZE, Tag);
+        struct { MDL Mdl; PFN_NUMBER Frames[1]; } OnePage = {0};
+
+        CHECK(Small != NULL);
+        MmInitializeMdl(&OnePage.Mdl, NULL, PAGE_SIZE);
+        OnePage.Frames[0] = Buffer.Frames[0];
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &OnePage.Mdl, MmCached) ==
+              (PUCHAR)Small + 2 * PAGE_SIZE);
+        CHECK(MiPtTranslate(&World.System.SystemSpace, (ULONG_PTR)Small + 2 * PAGE_SIZE, &Physical, NULL));
+        CHECK((Physical >> PAGE_SHIFT) == OnePage.Frames[0]);
+        MmUnmapReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &OnePage.Mdl);
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 3 * PAGE_SIZE, Tag, &OnePage.Mdl, MmCached) == NULL);
+        CHECK(MmMapLockedPagesWithReservedMapping((PUCHAR)Small + 2 * PAGE_SIZE, Tag, &Buffer.Mdl, MmCached) == NULL);
+        MmFreeMappingAddress(Small, Tag);
+    }
     Buffer.Mdl.ByteCount = 257 * PAGE_SIZE;
     CHECK(MmMapLockedPagesWithReservedMapping(Address, Tag, &Buffer.Mdl, MmCached) == NULL);
     if (setjmp(MiMappingTestBugCheck) == 0)
