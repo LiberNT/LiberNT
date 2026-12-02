@@ -123,6 +123,13 @@ void test_C_PathCch(void)
 
     res = PathCchIsRoot(szCanonPath);
     ok_bool_false(res, "PathCchIsRoot returned");
+    res = PathCchIsRoot(L"C:");
+    ok_bool_false(res, "Drive prefix");
+    res = PathCchIsRoot(L"\\\\?\\C:");
+    ok_bool_false(res, "Extended drive prefix");
+    res = PathCchIsRoot(L"\\\\?\\C:\\");
+    ok_bool_true(res, "Extended drive root");
+
     res = PathCchIsRoot(L"C:\\");
     ok_bool_true(res, "PathCchIsRoot returned");
 
