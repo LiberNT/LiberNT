@@ -2182,6 +2182,33 @@ static void test_PathRemoveBlanks(void)
     }
 }
 
+static void test_PathCommonPrefixW(void)
+{
+    static const struct
+    {
+        LPCWSTR first, second, prefix;
+        int length;
+    } cases[] =
+    {
+        {L"C:\\Projects\\a.txt", L"C:\\Projects\\b.txt", L"C:\\Projects", 11},
+        {L"C:\\Project\\a.txt", L"C:\\Projects\\b.txt", L"C:\\", 3},
+        {L"C:\\Donn\u00e9es\\a.txt", L"c:\\donn\u00e9es\\b.txt", L"C:\\Donn\u00e9es", 10},
+        {L"C:\\Projects\\a.txt", L"D:\\Projects\\b.txt", L"", 0},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        WCHAR prefix[MAX_PATH] = {0};
+        int length = PathCommonPrefixW(cases[i].first, cases[i].second, prefix);
+
+        ok(length == cases[i].length, "Case %u, got prefix length %d, expected %d.\n",
+           i, length, cases[i].length);
+        ok(!lstrcmpW(prefix, cases[i].prefix), "Case %u, got prefix %s, expected %s.\n",
+           i, wine_dbgstr_w(prefix), wine_dbgstr_w(cases[i].prefix));
+    }
+}
+
 START_TEST(path)
 {
     HMODULE hShlwapi = GetModuleHandleA("shlwapi.dll");
@@ -2243,4 +2270,5 @@ START_TEST(path)
     test_PathStripPathA();
     test_PathUndecorate();
     test_PathRemoveBlanks();
+    test_PathCommonPrefixW();
 }
