@@ -45,6 +45,16 @@ builds a payload from the vendored Mesa source and static Windows LLVM
 installations; publish a new release name and update the pinned hashes when
 Mesa or LLVM changes.
 
+### Installed systems
+
+On an installed AMD64 system with a basic display adapter, select
+**LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)** in LiberNT Setup
+or install the matching AMD64 MSI from the Mesa payload release. Restart
+after installing it so applications see the new graphics driver registration.
+
+In a QEMU standard VGA test, the package restored Direct3D 10 and 11 device
+creation. Both tested Direct3D 12 creation paths still returned `E_FAIL`.
+
 ### From source
 
 `MESA_LLVMPIPE_FROM_SOURCE=ON` keeps the previous integration described below:
