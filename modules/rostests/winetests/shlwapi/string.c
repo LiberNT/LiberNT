@@ -1268,6 +1268,34 @@ if (0)
         win_skip("wnsprintfW() is not available\n");
 }
 
+#ifdef __REACTOS__
+static void test_StrPBrkA(void)
+{
+    static const struct
+    {
+        const char *source;
+        const char *set;
+        int offset;
+    } cases[] =
+    {
+        {"alpha:beta/gamma", "/:", 5},
+        {"ABC", "a", -1},
+        {"abc", "", -1},
+        {"feed", "e", 1},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const char *source = cases[i].source;
+        const char *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const char *result = StrPBrkA(source, cases[i].set);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 static void test_StrStrA(void)
 {
     static const char *deadbeefA = "DeAdBeEf";
@@ -2053,6 +2081,9 @@ START_TEST(string)
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
   test_StrXXX_overflows();
+#ifdef __REACTOS__
+  test_StrPBrkA();
+#endif
   test_StrStrA();
   test_StrStrW();
   test_StrStrIA();
