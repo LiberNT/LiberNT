@@ -31,6 +31,7 @@ typedef struct _ACPI_THERMAL_PROCESSOR_REQUEST
 
 typedef struct _ACPI_THERMAL_ZONE
 {
+    LIST_ENTRY Link;
     struct acpi_device *Device;
     ACPI_HANDLE Handle;
     EX_RUNDOWN_REF Rundown;
@@ -62,6 +63,13 @@ typedef struct _ACPI_THERMAL_WORK
 
 static int acpi_thermal_add(struct acpi_device *device);
 static int acpi_thermal_remove(struct acpi_device *device, int type);
+
+static const GUID acpi_thermal_cooling_policy_setting =
+    {0x94D3A615, 0xA899, 0x4AC5, {0xAE, 0x2B, 0xE4, 0xD8, 0xF6, 0x34, 0x36, 0x7F}};
+static FAST_MUTEX acpi_thermal_zone_lock;
+static LIST_ENTRY acpi_thermal_zones;
+static volatile LONG acpi_thermal_cooling_mode = ACPI_THERMAL_MODE_ACTIVE;
+static PVOID acpi_thermal_cooling_policy_handle;
 
 static struct acpi_driver acpi_thermal_driver = {
     {0, 0},
@@ -129,9 +137,11 @@ acpi_thermal_fraction(
     return (ULONG)(fraction < 0 ? -fraction : fraction);
 }
 
+/* _SCP takes the system cooling policy as its mode: 0 active, 1 passive */
 static VOID
-acpi_thermal_set_active_cooling_policy(
-    PACPI_THERMAL_ZONE zone)
+acpi_thermal_set_cooling_policy(
+    PACPI_THERMAL_ZONE zone,
+    ULONG mode)
 {
     ACPI_OBJECT arguments[3];
     ACPI_OBJECT_LIST argument_list;
@@ -139,7 +149,8 @@ acpi_thermal_set_active_cooling_policy(
 
     RtlZeroMemory(arguments, sizeof(arguments));
     arguments[0].Type = ACPI_TYPE_INTEGER;
-    arguments[0].Integer.Value = ACPI_THERMAL_MODE_ACTIVE;
+    ASSERT(mode == ACPI_THERMAL_MODE_ACTIVE || mode == ACPI_THERMAL_MODE_PASSIVE);
+    arguments[0].Integer.Value = mode;
     arguments[1].Type = ACPI_TYPE_INTEGER;
     arguments[1].Integer.Value = 5;
     arguments[2].Type = ACPI_TYPE_INTEGER;
@@ -150,11 +161,11 @@ acpi_thermal_set_active_cooling_policy(
     if (status == AE_NOT_FOUND)
         return;
     if (ACPI_FAILURE(status)) {
-        DPRINT1("ACPI: Thermal [%s] could not select active cooling policy: %s\n",
-                acpi_device_bid(zone->Device), AcpiFormatException(status));
+        DPRINT1("ACPI: Thermal [%s] could not select cooling policy %lu: %s\n",
+                acpi_device_bid(zone->Device), mode, AcpiFormatException(status));
         return;
     }
-    DPRINT("ACPI: Thermal [%s] selected active cooling policy\n", acpi_device_bid(zone->Device));
+    DPRINT("ACPI: Thermal [%s] selected cooling policy %lu\n", acpi_device_bid(zone->Device), mode);
 }
 
 static VOID
@@ -773,12 +784,20 @@ acpi_thermal_add(
     ExInitializeRundownProtection(&zone->Rundown);
     ExInitializeFastMutex(&zone->PolicyLock);
     KeInitializeEvent(&zone->WorkIdleEvent, NotificationEvent, TRUE);
-    acpi_thermal_set_active_cooling_policy(zone);
+    ExAcquireFastMutex(&acpi_thermal_zone_lock);
+    ExAcquireFastMutex(&zone->PolicyLock);
+    InsertTailList(&acpi_thermal_zones, &zone->Link);
+    acpi_thermal_set_cooling_policy(zone, (ULONG)InterlockedCompareExchange(&acpi_thermal_cooling_mode, 0, 0));
     acpi_thermal_refresh_trips(zone);
+    ExReleaseFastMutex(&zone->PolicyLock);
+    ExReleaseFastMutex(&acpi_thermal_zone_lock);
 
     status = AcpiInstallNotifyHandler(zone->Handle, ACPI_DEVICE_NOTIFY, acpi_thermal_notify, zone);
     if (ACPI_FAILURE(status))
     {
+        ExAcquireFastMutex(&acpi_thermal_zone_lock);
+        RemoveEntryList(&zone->Link);
+        ExReleaseFastMutex(&acpi_thermal_zone_lock);
         device->driver_data = NULL;
         ExFreePoolWithTag(zone, ACPI_THERMAL_TAG);
         DPRINT1("ACPI: Thermal [%s] notify registration failed: %s\n", acpi_device_bid(device), AcpiFormatException(status));
@@ -800,6 +819,9 @@ acpi_thermal_remove(
     if (!device || !device->driver_data)
         return_VALUE(-1);
     zone = device->driver_data;
+    ExAcquireFastMutex(&acpi_thermal_zone_lock);
+    RemoveEntryList(&zone->Link);
+    ExReleaseFastMutex(&acpi_thermal_zone_lock);
     InterlockedExchange(&zone->Removing, 1);
     AcpiRemoveNotifyHandler(zone->Handle, ACPI_DEVICE_NOTIFY, acpi_thermal_notify);
     ExWaitForRundownProtectionRelease(&zone->Rundown);
@@ -818,16 +840,68 @@ acpi_thermal_remove(
     return_VALUE(0);
 }
 
+/* The system cooling policy setting applies to every zone, now and when it changes */
+static NTSTATUS NTAPI
+acpi_thermal_cooling_policy_changed(
+    LPCGUID setting,
+    PVOID value,
+    ULONG length,
+    PVOID context)
+{
+    PLIST_ENTRY entry;
+    PACPI_THERMAL_ZONE zone;
+    ULONG mode;
+
+    UNREFERENCED_PARAMETER(setting);
+    UNREFERENCED_PARAMETER(context);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (length != sizeof(ULONG) || !value)
+        return STATUS_INVALID_PARAMETER;
+    mode = *(PULONG)value;
+    if (mode != ACPI_THERMAL_MODE_ACTIVE && mode != ACPI_THERMAL_MODE_PASSIVE)
+        return STATUS_INVALID_PARAMETER;
+
+    ExAcquireFastMutex(&acpi_thermal_zone_lock);
+    InterlockedExchange(&acpi_thermal_cooling_mode, (LONG)mode);
+    for (entry = acpi_thermal_zones.Flink; entry != &acpi_thermal_zones; entry = entry->Flink)
+    {
+        zone = CONTAINING_RECORD(entry, ACPI_THERMAL_ZONE, Link);
+        ExAcquireFastMutex(&zone->PolicyLock);
+        acpi_thermal_set_cooling_policy(zone, mode);
+        ExReleaseFastMutex(&zone->PolicyLock);
+    }
+    ExReleaseFastMutex(&acpi_thermal_zone_lock);
+    return STATUS_SUCCESS;
+}
+
 int
 acpi_thermal_init(void)
 {
-    int result = acpi_bus_register_driver(&acpi_thermal_driver);
+    NTSTATUS status;
+    int result;
 
-    return_VALUE(result < 0 ? -15 : 0);
+    InitializeListHead(&acpi_thermal_zones);
+    ExInitializeFastMutex(&acpi_thermal_zone_lock);
+    result = acpi_bus_register_driver(&acpi_thermal_driver);
+    if (result < 0)
+        return_VALUE(-15);
+
+    status = PoRegisterPowerSettingCallback(NULL, &acpi_thermal_cooling_policy_setting,
+                                            acpi_thermal_cooling_policy_changed, NULL,
+                                            &acpi_thermal_cooling_policy_handle);
+    if (!NT_SUCCESS(status))
+        DPRINT1("ACPI: Thermal zones do not follow the cooling policy setting: 0x%08lx\n", status);
+    return_VALUE(0);
 }
 
 void
 acpi_thermal_exit(void)
 {
+    if (acpi_thermal_cooling_policy_handle)
+    {
+        PoUnregisterPowerSettingCallback(acpi_thermal_cooling_policy_handle);
+        acpi_thermal_cooling_policy_handle = NULL;
+    }
     acpi_bus_unregister_driver(&acpi_thermal_driver);
 }

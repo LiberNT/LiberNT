@@ -163,7 +163,8 @@ static const POWRPROF_PROCESSOR_DEFAULT PowrProfProcessorDefaults[] =
     {&GUID_PROCESSOR_CORE_PARKING_DECREASE_POLICY, {{0, 0}, {0, 0}, {0, 0}}},
     {&GUID_PROCESSOR_PARKING_CONCURRENCY_THRESHOLD, {{97, 97}, {97, 97}, {97, 97}}},
     {&GUID_PROCESSOR_PARKING_HEADROOM_THRESHOLD, {{20, 20}, {20, 20}, {20, 20}}},
-    {&GUID_PROCESSOR_CORE_PARKING_OVER_UTILIZATION_THRESHOLD, {{85, 85}, {90, 90}, {60, 60}}}
+    {&GUID_PROCESSOR_CORE_PARKING_OVER_UTILIZATION_THRESHOLD, {{85, 85}, {90, 90}, {60, 60}}},
+    {&GUID_SYSTEM_COOLING_POLICY, {{1, 0}, {0, 0}, {1, 1}}}
 };
 
 C_ASSERT(_countof(PowrProfSchemes) == _countof(PowrProfProcessorDefaults[0].Values));
@@ -684,6 +685,17 @@ POWRPROF_ReadProcessorPolicyValues(
     return Values->Minimum <= Values->Maximum ? ERROR_SUCCESS : ERROR_INVALID_DATA;
 }
 
+/* The system cooling policy index 0 is passive and 1 active; the kernel takes the cooling mode itself */
+static DWORD
+POWRPROF_SettingValueFromIndex(
+    const GUID *Setting,
+    DWORD Index)
+{
+    if (IsEqualGUID(Setting, &GUID_SYSTEM_COOLING_POLICY))
+        return (Index == 0) ? 1 : 0;
+    return Index;
+}
+
 static DWORD
 POWRPROF_ApplyProcessorPolicyValues(
     const GUID *Scheme,
@@ -706,7 +718,8 @@ POWRPROF_ApplyProcessorPolicyValues(
         Error = POWRPROF_ReadValueIndex(Scheme, &GUID_PROCESSOR_SETTINGS_SUBGROUP, PowrProfProcessorDefaults[Index].Setting,
                                         PowerCondition == PoAc, &Value);
         if (Error == ERROR_SUCCESS)
-            Error = POWRPROF_ApplyPowerSetting(PowrProfProcessorDefaults[Index].Setting, PowerCondition, Value);
+            Error = POWRPROF_ApplyPowerSetting(PowrProfProcessorDefaults[Index].Setting, PowerCondition,
+                                               POWRPROF_SettingValueFromIndex(PowrProfProcessorDefaults[Index].Setting, Value));
     }
     if (Error == ERROR_SUCCESS)
         Error = POWRPROF_ApplyGuidPowerSetting(&GUID_POWERSCHEME_PERSONALITY, PowerCondition, Scheme);

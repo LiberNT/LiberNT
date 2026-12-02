@@ -466,6 +466,8 @@ KMT_TESTFUNC Test_PoFxState;
 KMT_TESTFUNC Test_PoPowerLimit;
 KMT_TESTFUNC Test_TmTransactions;
 KMT_TESTFUNC Test_PoPowerSettings;
+KMT_TESTFUNC Test_PoThermalZone;
+KMT_TESTFUNC Test_PoThermalZonePolicy;
 KMT_TESTFUNC Test_PoLockConsoleOnWake;
 KMT_TESTFUNC Test_PoPpmProcessor;
 KMT_TESTFUNC Test_PoKernelPowerRequest;
@@ -967,6 +969,8 @@ const KMT_TEST TestList[] =
     { "PoPowerLimit",                       Test_PoPowerLimit },
     { "TmTransactions",                     Test_TmTransactions },
     { "PoPowerSettings",                    Test_PoPowerSettings },
+    { "PoThermalZone",                      Test_PoThermalZone },
+    { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },
     { "PoLockConsoleOnWake",                Test_PoLockConsoleOnWake },
     { "PoPpmProcessor",                     Test_PoPpmProcessor },
     { "PoKernelPowerRequest",               Test_PoKernelPowerRequest },
