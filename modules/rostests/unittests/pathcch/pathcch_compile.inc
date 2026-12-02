@@ -52,6 +52,14 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = PathCchCanonicalize(szPathOut, _countof(szPathOut), L"C:");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\");
+
+    hr = PathCchCanonicalize(szPathOut, _countof(szPathOut), L"");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\");
+
     *szPathOut = UNICODE_NULL;
     hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), szTestPath, PATHCCH_NONE);
     ok_hr(hr, S_OK);
