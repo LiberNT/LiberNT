@@ -41,6 +41,34 @@ static BOOL    (WINAPI *pPathIsRelativeW)(LPCWSTR);
 
 /* ################ */
 
+static void test_PathFindExtensionW(void)
+{
+    static const struct
+    {
+        LPCWSTR path;
+        unsigned int offset;
+        WCHAR first;
+    } cases[] =
+    {
+        {L"C:\\Donn\u00e9es\\notes.txt", 16, L'.'},
+        {L"C:\\Docs.v2\\notes", 16, 0},
+        {L"photo.raw.png", 9, L'.'},
+        {L"README", 6, 0},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        LPCWSTR extension = PathFindExtensionW(cases[i].path);
+        LPCWSTR expected = cases[i].path + cases[i].offset;
+
+        ok(extension == expected, "Case %u, got extension pointer %p, expected %p.\n",
+           i, extension, expected);
+        ok(extension == expected && *extension == cases[i].first,
+           "Case %u, expected %04x at the extension pointer.\n", i, cases[i].first);
+    }
+}
+
 static const struct {
     const char *url;
     const char *path;
@@ -2255,6 +2283,7 @@ START_TEST(path)
     test_PathAppendA();
     test_PathMatchSpecEx();
     test_PathCanonicalizeA();
+    test_PathFindExtensionW();
     test_PathFindExtensionA();
     test_PathBuildRootA();
     test_PathRelativePathTo();
