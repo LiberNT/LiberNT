@@ -1255,6 +1255,23 @@ Exit:
     return Status;
 }
 
+static
+VOID
+PopFxCheckPerfStateRequest(
+    _In_ POHANDLE Handle,
+    _In_ PROS_PO_FX_HANDLE FxHandle,
+    _In_ ULONG Flags,
+    _In_ ULONG Component)
+{
+    if (((Flags & PO_FX_FLAG_BLOCKING) && KeGetCurrentIrql() >= DISPATCH_LEVEL) ||
+        (Flags & (PO_FX_FLAG_BLOCKING | PO_FX_FLAG_ASYNC_ONLY)) == (PO_FX_FLAG_BLOCKING | PO_FX_FLAG_ASYNC_ONLY))
+    {
+        KeBugCheckEx(INTERNAL_POWER_ERROR, 0x614, (ULONG_PTR)Handle, Component, 1);
+    }
+    if (Component >= FxHandle->ComponentCount)
+        KeBugCheckEx(INTERNAL_POWER_ERROR, 0x614, (ULONG_PTR)Handle, Component, 2);
+}
+
 VOID
 NTAPI
 PoFxIssueComponentPerfStateChange(
@@ -1271,6 +1288,7 @@ PoFxIssueComponentPerfStateChange(
 
     if (FxHandle == NULL)
         return;
+    PopFxCheckPerfStateRequest(Handle, FxHandle, Flags, Component);
 
     KeAcquireSpinLock(&FxHandle->StateLock, &OldIrql);
     if ((Component < FxHandle->ComponentCount) && !FxHandle->Unregistering)
@@ -1402,6 +1420,7 @@ PoFxIssueComponentPerfStateChangeMultiple(
 
     if (FxHandle == NULL)
         return;
+    PopFxCheckPerfStateRequest(Handle, FxHandle, Flags, Component);
 
     KeAcquireSpinLock(&FxHandle->StateLock, &OldIrql);
     if ((Component < FxHandle->ComponentCount) && !FxHandle->Unregistering)
