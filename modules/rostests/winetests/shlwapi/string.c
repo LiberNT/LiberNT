@@ -961,6 +961,44 @@ static void test_StrCpyNXW(void)
        dest + 5, lpszRes, dest[0], dest[1], dest[2], dest[3], dest[4], dest[5], dest[6], dest[7]);
 }
 
+static void test_StrNCatA(void)
+{
+    static const struct
+    {
+        LPCSTR start;
+        LPCSTR suffix;
+        INT count;
+        LPCSTR expected;
+    } cases[] =
+    {
+        {"base", "file", 2, "basef"},
+        {"base", "file", 0, "base"},
+        {"base", "!", 4, "base!"},
+        {"", "abc", 2, "a"},
+    };
+    LPSTR (WINAPI *append)(LPSTR, LPCSTR, INT);
+    unsigned int i;
+
+    append = (void *)GetProcAddress(GetModuleHandleA("shlwapi.dll"), "StrNCatA");
+    if (!append)
+    {
+        win_skip("StrNCatA is not available\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        char buffer[16];
+        LPSTR result;
+
+        lstrcpyA(buffer, cases[i].start);
+        result = append(buffer, cases[i].suffix, cases[i].count);
+        ok(result == buffer, "Case %u returned %p, expected %p.\n", i, result, buffer);
+        ok(!lstrcmpA(buffer, cases[i].expected), "Case %u got %s, expected %s.\n",
+           i, debugstr_a(buffer), debugstr_a(cases[i].expected));
+    }
+}
+
 #define check_strrstri(type, str, pos, needle, exp) \
     ret##type = StrRStrI##type(str, str+pos, needle); \
     ok(ret##type == (exp), "Type " #type ", expected %p but got %p (string base %p)\n", \
@@ -1986,6 +2024,7 @@ START_TEST(string)
   test_StrRetToBSTR();
   test_StrCpyNXA();
   test_StrCpyNXW();
+  test_StrNCatA();
   test_StrRStrI();
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
