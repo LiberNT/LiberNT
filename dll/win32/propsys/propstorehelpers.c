@@ -45,6 +45,85 @@ HRESULT WINAPI PSGetPropertyFromPropertyStorage(PCUSERIALIZEDPROPSTORAGE Storage
     return hr;
 }
 
+static const FMTID FmtidNamedProperties =
+    { 0xd5cdd505, 0x2e9c, 0x101b, { 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae } };
+
+#define STORAGE_VERSION 0x53505331
+#define STORAGE_HEADER_SIZE (2 * sizeof(DWORD) + sizeof(FMTID))
+#define VALUE_HEADER_SIZE (2 * sizeof(DWORD) + sizeof(BYTE))
+
+/* Validates the storage list and returns the value stored under Name, if any */
+static BOOL FindNamedValue(const BYTE *Data, DWORD Size, LPCWSTR Name, const BYTE **Found, DWORD *FoundSize)
+{
+    const BYTE *End = Data + Size, *Value, *StorageEnd;
+    DWORD StorageSize, Version, ValueSize, NameSize;
+    FMTID Fmtid;
+    BOOL Named;
+
+    *Found = NULL;
+    for (;;)
+    {
+        if (End - Data < (LONG_PTR)sizeof(DWORD))
+            return FALSE;
+        memcpy(&StorageSize, Data, sizeof(StorageSize));
+        if (!StorageSize)
+            return TRUE;
+        if (StorageSize < STORAGE_HEADER_SIZE + sizeof(DWORD) || StorageSize > (DWORD)(End - Data))
+            return FALSE;
+        memcpy(&Version, Data + sizeof(DWORD), sizeof(Version));
+        memcpy(&Fmtid, Data + 2 * sizeof(DWORD), sizeof(Fmtid));
+        if (Version != STORAGE_VERSION)
+            return FALSE;
+        Named = IsEqualGUID(&Fmtid, &FmtidNamedProperties);
+        StorageEnd = Data + StorageSize;
+        for (Value = Data + STORAGE_HEADER_SIZE;; Value += ValueSize)
+        {
+            if (StorageEnd - Value < (LONG_PTR)sizeof(DWORD))
+                return FALSE;
+            memcpy(&ValueSize, Value, sizeof(ValueSize));
+            if (!ValueSize)
+                break;
+            if (ValueSize <= VALUE_HEADER_SIZE || ValueSize > (DWORD)(StorageEnd - Value))
+                return FALSE;
+            if (!Named)
+                continue;
+            memcpy(&NameSize, Value + sizeof(DWORD), sizeof(NameSize));
+            if (NameSize < sizeof(WCHAR) || (NameSize & 1) || NameSize >= ValueSize - VALUE_HEADER_SIZE ||
+                *(const WCHAR UNALIGNED *)(Value + VALUE_HEADER_SIZE + NameSize - sizeof(WCHAR)))
+                return FALSE;
+            if (!*Found && !lstrcmpiW((LPCWSTR)(Value + VALUE_HEADER_SIZE), Name))
+            {
+                *Found = Value + VALUE_HEADER_SIZE + NameSize;
+                *FoundSize = ValueSize - VALUE_HEADER_SIZE - NameSize;
+            }
+        }
+        Data = StorageEnd;
+    }
+}
+
+HRESULT WINAPI PSGetNamedPropertyFromPropertyStorage(PCUSERIALIZEDPROPSTORAGE Storage, DWORD Size, LPCWSTR Name,
+                                                     PROPVARIANT *Value)
+{
+    const BYTE *Found;
+    DWORD FoundSize = 0;
+    HRESULT hr;
+
+    if (!Name)
+        return E_POINTER;
+    PropVariantInit(Value);
+    if (!Storage)
+        return E_POINTER;
+    if (!*Name)
+        return E_INVALIDARG;
+    if (!FindNamedValue((const BYTE *)Storage, Size, Name, &Found, &FoundSize))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (!Found)
+        return S_OK;
+    if (FAILED(hr = StgDeserializePropVariant((const SERIALIZEDPROPERTYVALUE *)Found, FoundSize, Value)))
+        PropVariantInit(Value);
+    return hr;
+}
+
 HRESULT WINAPI PSFormatPropertyValue(IPropertyStore *Store, IPropertyDescription *Description,
                                      PROPDESC_FORMAT_FLAGS Flags, LPWSTR *Display)
 {
