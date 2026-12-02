@@ -701,7 +701,7 @@ NtSetInformationThread(
                 break;
             }
 
-            Thread->ThreadIoPriority = Value;
+            PspSetThreadIoPriority(Thread, Value);
             Status = STATUS_SUCCESS;
             break;
 
@@ -719,7 +719,7 @@ NtSetInformationThread(
                 break;
             }
 
-            Thread->ThreadPagePriority = Value;
+            PspSetThreadPagePriority(Thread, Value);
             Status = STATUS_SUCCESS;
             break;
 
