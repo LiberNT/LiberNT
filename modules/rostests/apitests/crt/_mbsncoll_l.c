@@ -112,11 +112,30 @@ TestJapanese(_locale_t Locale)
     CheckBoth(FullUpper, FullLower, 1, Locale, 1, 0, 0);
 }
 
+static void
+TestCurrentCodePage(void)
+{
+    static const unsigned char ABC[] = "abc";
+    static const unsigned char ABD[] = "abd";
+    static const unsigned char A[] = "a";
+    static const unsigned char PairX[] = { 0x82, 0xa0, 'x', 0x00 };
+    static const unsigned char PairY[] = { 0x82, 0xa0, 'y', 0x00 };
+    static const unsigned char Invalid[] = { 0x82, 'A', 0x00 };
+    static const unsigned char Dangling[] = { 'a', 0x82, 0x00 };
+
+    CheckBoth(ABC, ABD, 3, NULL, -1, -1, 0);
+    CheckBoth(PairX, PairY, 1, NULL, 0, 0, 0);
+    CheckBoth(PairX, PairY, 2, NULL, -1, -1, 0);
+    CheckBoth(Invalid, A, 1, NULL, _NLSCMPERROR, _NLSCMPERROR, EINVAL);
+    CheckBoth(Dangling, A, 2, NULL, 0, 0, 0);
+}
+
 START_TEST(_mbsncoll_l)
 {
     HMODULE Module;
     _locale_t JapaneseLocale;
     _locale_t CLocale;
+    int Codepage;
 
     Module = GetModuleHandleA("msvcrt.dll");
     p_mbsncoll_l = (PFN_mbsncoll_l)GetProcAddress(Module, "_mbsncoll_l");
@@ -141,6 +160,10 @@ START_TEST(_mbsncoll_l)
     TestC(NULL);
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");
     TestC(NULL);
+    Codepage = _getmbcp();
+    ok(_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    TestCurrentCodePage();
+    _setmbcp(Codepage);
 
     _free_locale(CLocale);
     _free_locale(JapaneseLocale);

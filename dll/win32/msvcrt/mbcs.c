@@ -4667,7 +4667,7 @@ static size_t mbsncoll_byte_count(const unsigned char *str, size_t count, _local
     return p - str;
 }
 
-static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, size_t count, DWORD flags, _locale_t locale, BOOL use_current_locale)
+static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, size_t count, DWORD flags, _locale_t locale)
 {
     pthreadmbcinfo mbcinfo;
     size_t len1, len2;
@@ -4677,10 +4677,6 @@ static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, 
     if (!MSVCRT_CHECK_PMT(str1 != NULL)) return _NLSCMPERROR;
     if (!MSVCRT_CHECK_PMT(str2 != NULL)) return _NLSCMPERROR;
     if (!MSVCRT_CHECK_PMT(count <= INT_MAX)) return _NLSCMPERROR;
-
-    if (!locale && !use_current_locale)
-        return flags ? _strnicmp((const char *)str1, (const char *)str2, count)
-                     : strncmp((const char *)str1, (const char *)str2, count);
 
     mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
     if (!mbcinfo->ismbcodepage)
@@ -4712,7 +4708,7 @@ static int mbsncoll_flags(const unsigned char *str1, const unsigned char *str2, 
  */
 int CDECL _mbsncoll_l(const unsigned char *str1, const unsigned char *str2, size_t count, _locale_t locale)
 {
-    return mbsncoll_flags(str1, str2, count, 0, locale, FALSE);
+    return mbsncoll_flags(str1, str2, count, 0, locale);
 }
 
 /*********************************************************************
@@ -4720,7 +4716,7 @@ int CDECL _mbsncoll_l(const unsigned char *str1, const unsigned char *str2, size
  */
 int CDECL _mbsncoll(const unsigned char *str1, const unsigned char *str2, size_t count)
 {
-    return mbsncoll_flags(str1, str2, count, 0, NULL, TRUE);
+    return mbsncoll_flags(str1, str2, count, 0, NULL);
 }
 
 /*********************************************************************
@@ -4728,7 +4724,7 @@ int CDECL _mbsncoll(const unsigned char *str1, const unsigned char *str2, size_t
  */
 int CDECL _mbsnicoll_l(const unsigned char *str1, const unsigned char *str2, size_t count, _locale_t locale)
 {
-    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, locale, FALSE);
+    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, locale);
 }
 
 /*********************************************************************
@@ -4736,6 +4732,6 @@ int CDECL _mbsnicoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbsnicoll(const unsigned char *str1, const unsigned char *str2, size_t count)
 {
-    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, NULL, TRUE);
+    return mbsncoll_flags(str1, str2, count, NORM_IGNORECASE, NULL);
 }
 #endif
