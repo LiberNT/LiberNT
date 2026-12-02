@@ -255,6 +255,7 @@ typedef struct tagLISTVIEW_INFO
 #ifdef __REACTOS__
   UINT uCallbackMaskSet;
   BOOL bEraseDeferred;
+  BOOL bScrollBatch;
 #endif
 
   /* tooltips */
@@ -896,6 +897,40 @@ static LRESULT notify_hdr(const LISTVIEW_INFO *infoPtr, INT code, LPNMHDR pnmh)
 
     return result;
 }
+
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+/* Version 6 tells the parent of every scroll, in the scroll units of the view */
+static void notify_scroll(const LISTVIEW_INFO *infoPtr, INT code, INT dx, INT dy)
+{
+    NMLVSCROLL nmlv;
+
+    if (infoPtr->bScrollBatch) return;
+
+    ZeroMemory(&nmlv, sizeof(nmlv));
+    nmlv.dx = dx;
+    nmlv.dy = dy;
+    notify_hdr(infoPtr, code, &nmlv.hdr);
+}
+
+static INT scroll_room(const LISTVIEW_INFO *infoPtr, INT bar, INT diff)
+{
+    SCROLLINFO si;
+    LONGLONG pos;
+    INT limit;
+
+    si.cbSize = sizeof(si);
+    si.fMask = SIF_PAGE | SIF_POS | SIF_RANGE;
+    if (!diff || !GetScrollInfo(infoPtr->hwndSelf, bar, &si)) return diff;
+
+    /* A direction that cannot scroll at all is reported as it was asked for */
+    limit = si.nMax - max((INT)si.nPage - 1, 0);
+    if (limit <= si.nMin) return diff;
+    pos = (LONGLONG)si.nPos + diff;
+    if (pos < si.nMin) pos = si.nMin;
+    if (pos > limit) pos = limit;
+    return (INT)pos - si.nPos;
+}
+#endif
 
 static inline BOOL notify(const LISTVIEW_INFO *infoPtr, INT code)
 {
@@ -6812,6 +6847,10 @@ static BOOL LISTVIEW_EnsureVisible(LISTVIEW_INFO *infoPtr, INT nItem, BOOL bPart
 
     if (!nScrollPosWidth && !nScrollPosHeight) return TRUE;
 
+#ifdef __REACTOS__
+    /* Windows 11 sends no scroll notification when a report view brings an item into view */
+    if (infoPtr->uView == LV_VIEW_DETAILS) infoPtr->bScrollBatch = TRUE;
+#endif
     if (nScrollPosWidth)
     {
 	INT diff = nHorzDiff / nScrollPosWidth;
@@ -6825,6 +6864,13 @@ static BOOL LISTVIEW_EnsureVisible(LISTVIEW_INFO *infoPtr, INT nItem, BOOL bPart
 	if (nVertDiff % nScrollPosHeight) diff += nVertAdjust;
 	LISTVIEW_VScroll(infoPtr, SB_INTERNAL, diff);
     }
+#ifdef __REACTOS__
+    if (infoPtr->uView == LV_VIEW_DETAILS)
+    {
+        infoPtr->bScrollBatch = FALSE;
+        UpdateWindow(infoPtr->hwndSelf);
+    }
+#endif
 
     return TRUE;
 }
@@ -8682,8 +8728,22 @@ static BOOL LISTVIEW_Scroll(LISTVIEW_INFO *infoPtr, INT dx, INT dy)
 	break;
     }	
 
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    {
+        INT room_x = scroll_room(infoPtr, SB_HORZ, dx), room_y = scroll_room(infoPtr, SB_VERT, dy);
+
+        /* One pair of notifications covers both directions, and nothing is painted in between */
+        notify_scroll(infoPtr, LVN_BEGINSCROLL, room_x, room_y);
+        infoPtr->bScrollBatch = TRUE;
+        if (dx != 0) LISTVIEW_HScroll(infoPtr, SB_INTERNAL, dx);
+        if (dy != 0) LISTVIEW_VScroll(infoPtr, SB_INTERNAL, dy);
+        infoPtr->bScrollBatch = FALSE;
+        notify_scroll(infoPtr, LVN_ENDSCROLL, room_x, room_y);
+    }
+#else
     if (dx != 0) LISTVIEW_HScroll(infoPtr, SB_INTERNAL, dx);
     if (dy != 0) LISTVIEW_VScroll(infoPtr, SB_INTERNAL, dy);
+#endif
   
     return TRUE;
 }
@@ -10536,6 +10596,9 @@ static void scroll_list(LISTVIEW_INFO *infoPtr, INT dx, INT dy)
 		   &infoPtr->rcList, 0, 0, SW_ERASE | SW_INVALIDATE);
     /* if we have focus, adjust rect */
     OffsetRect(&infoPtr->rcFocus, dx, dy);
+#ifdef __REACTOS__
+    if (!infoPtr->bScrollBatch)
+#endif
     UpdateWindow(infoPtr->hwndSelf);
 }
 
@@ -10644,8 +10707,14 @@ static LRESULT LISTVIEW_VScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     nScrollDiff = nOldScrollPos - nNewScrollPos;
     if (infoPtr->uView == LV_VIEW_DETAILS) nScrollDiff *= infoPtr->nItemHeight;
    
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    notify_scroll(infoPtr, LVN_BEGINSCROLL, 0, nNewScrollPos - nOldScrollPos);
+#endif
     /* and scroll the window */ 
     scroll_list(infoPtr, 0, nScrollDiff);
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    notify_scroll(infoPtr, LVN_ENDSCROLL, 0, nNewScrollPos - nOldScrollPos);
+#endif
 
     return 0;
 }
@@ -10751,8 +10820,14 @@ static LRESULT LISTVIEW_HScroll(LISTVIEW_INFO *infoPtr, INT nScrollCode,
     nScrollDiff = nOldScrollPos - nNewScrollPos;
     if (infoPtr->uView == LV_VIEW_LIST) nScrollDiff *= infoPtr->nItemWidth;
 
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    notify_scroll(infoPtr, LVN_BEGINSCROLL, nNewScrollPos - nOldScrollPos, 0);
+#endif
     /* and scroll the window */
     scroll_list(infoPtr, nScrollDiff, 0);
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    notify_scroll(infoPtr, LVN_ENDSCROLL, nNewScrollPos - nOldScrollPos, 0);
+#endif
 
     return 0;
 }
