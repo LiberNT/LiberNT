@@ -455,6 +455,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlGuidKM.c
     rtl/RtlImageKM.c
     rtl/CrtSecureKM.c
+    rtl/CrtSecureKMNarrow.c
     rtl/RtlQueryRegistryKM.c
     rtl/RtlHashTableKM.c
     rtl/RtlTimeKM.c

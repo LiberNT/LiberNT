@@ -392,6 +392,7 @@ KMT_TESTFUNC Test_KePcr;
 KMT_TESTFUNC Test_KePerformanceCounter;
 KMT_TESTFUNC Test_RtlImageKM;
 KMT_TESTFUNC Test_CrtSecureKM;
+KMT_TESTFUNC Test_CrtSecureKMNarrow;
 KMT_TESTFUNC Test_RtlQueryRegistryKM;
 KMT_TESTFUNC Test_RtlRandomKM;
 KMT_TESTFUNC Test_ZwSystemInfoKM;
@@ -1058,6 +1059,7 @@ const KMT_TEST TestList[] =
     { "RtlGuidKM",                          Test_RtlGuidKM },
     { "RtlImageKM",                         Test_RtlImageKM },
     { "CrtSecureKM",                        Test_CrtSecureKM },
+    { "CrtSecureKMNarrow",                  Test_CrtSecureKMNarrow },
     { "RtlQueryRegistryKM",                 Test_RtlQueryRegistryKM },
     { "RtlRandomKM",                        Test_RtlRandomKM },
     { "ZwDuplicateKM",                      Test_ZwDuplicateKM },
