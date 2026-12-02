@@ -956,14 +956,54 @@ EmitInterface(INF_SET *Set, const char *ConfigurationKey, PINFCONTEXT AddInterfa
 }
 
 static void
+EmitServices(INF_SET *Set, HINF Inf, const char *Section, const char *Key, int *Associated)
+{
+    PINFCONTEXT Context;
+    char *Service, *ServiceSection, *Prefix;
+    int Found;
+    long Flags;
+
+    if (Inf ? !FindFirst(Inf, Section, "AddService", &Context) : !SetFindFirst(Set, Section, "AddService", &Context))
+        return;
+
+    for (Found = 1; Found; Found = FindNextMatch(Context, "AddService"))
+    {
+        Service = Field(Context, 1);
+        if (!Service || !*Service)
+        {
+            free(Service);
+            continue;
+        }
+
+        if (!*Associated && IntField(Context, 2, &Flags) && (Flags & SPSVCINST_ASSOCSERVICE))
+        {
+            PutSz(Key, "Service", Service);
+            *Associated = 1;
+        }
+
+        ServiceSection = Field(Context, 3);
+        if (ServiceSection && *ServiceSection)
+        {
+            EmitServiceDefinition(Set, Service, ServiceSection);
+            Prefix = Format("%s\\Services\\%s", Key, Service);
+            EmitRelativeRegistry(Set, ServiceSection, Prefix);
+            free(Prefix);
+        }
+        free(ServiceSection);
+        free(Service);
+    }
+    InfHostFreeContext(Context);
+}
+
+static void
 EmitConfiguration(INF_FILE *File, const char *PackageKey, const char *Section)
 {
     STRING_LIST Included = { NULL, 0 };
     INF_SET Set = { { File->Inf }, 1 };
     PINFCONTEXT Context;
-    char *Key, *Path, *Service, *ServiceSection, *Prefix, *ClassGuid;
+    char *Key, *Path, *Needed, *Prefix, *ClassGuid;
     int Found, Associated = 0;
-    long Flags;
+    long Count, Index;
 
     Key = Format("%s\\Configurations\\%s", PackageKey, Section);
     PutDword(Key, "ConfigScope", 0xF7F);
@@ -984,33 +1024,20 @@ EmitConfiguration(INF_FILE *File, const char *PackageKey, const char *Section)
     ListFree(&Included);
 
     Path = Format("%s.Services", Section);
-    if (FindFirst(File->Inf, Path, "AddService", &Context))
+    AddIncludes(&Set, File->Inf, Path, NULL);
+    EmitServices(&Set, File->Inf, Path, Key, &Associated);
+    if (FindFirst(File->Inf, Path, "Needs", &Context))
     {
-        for (Found = 1; Found; Found = FindNextMatch(Context, "AddService"))
+        for (Found = 1; Found; Found = FindNextMatch(Context, "Needs"))
         {
-            Service = Field(Context, 1);
-            if (!Service || !*Service)
+            Count = InfHostGetFieldCount(Context);
+            for (Index = 1; Index <= Count; Index++)
             {
-                free(Service);
-                continue;
+                Needed = Field(Context, (ULONG)Index);
+                if (Needed && *Needed)
+                    EmitServices(&Set, NULL, Needed, Key, &Associated);
+                free(Needed);
             }
-
-            if (!Associated && IntField(Context, 2, &Flags) && (Flags & SPSVCINST_ASSOCSERVICE))
-            {
-                PutSz(Key, "Service", Service);
-                Associated = 1;
-            }
-
-            ServiceSection = Field(Context, 3);
-            if (ServiceSection && *ServiceSection)
-            {
-                EmitServiceDefinition(&Set, Service, ServiceSection);
-                Prefix = Format("%s\\Services\\%s", Key, Service);
-                EmitRelativeRegistry(&Set, ServiceSection, Prefix);
-                free(Prefix);
-            }
-            free(ServiceSection);
-            free(Service);
         }
         InfHostFreeContext(Context);
     }
