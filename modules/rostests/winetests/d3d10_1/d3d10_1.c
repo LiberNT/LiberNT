@@ -675,6 +675,118 @@ static void test_create_blend_state(void)
     ok(!refcount, "Device has %lu references left.\n", refcount);
 }
 
+static void test_blend_factors_by_feature_level(void)
+{
+    static const D3D10_RENDER_TARGET_BLEND_DESC1 target =
+    {
+        TRUE, D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD,
+        D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD, D3D10_COLOR_WRITE_ENABLE_ALL,
+    };
+    D3D10_BLEND_DESC legacy =
+    {
+        FALSE, {TRUE}, D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD,
+        D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD, {0},
+    };
+    struct device_desc device_desc;
+    D3D10_BLEND_DESC1 desc = {0};
+    ID3D10BlendState1 *state;
+    ID3D10BlendState *legacy_state;
+    ID3D10Device1 *device;
+    unsigned int i, j;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(desc.RenderTarget); ++i)
+    {
+        desc.RenderTarget[i] = target;
+        legacy.RenderTargetWriteMask[i] = D3D10_COLOR_WRITE_ENABLE_ALL;
+    }
+
+    device_desc.flags = 0;
+    for (i = 0; i < ARRAY_SIZE(d3d10_feature_levels); ++i)
+    {
+        HRESULT expected, mixed_expected;
+
+        device_desc.feature_level = d3d10_feature_levels[i];
+        if (!(device = create_device(&device_desc)))
+        {
+            skip("Feature level %#x is unavailable.\n", device_desc.feature_level);
+            continue;
+        }
+
+        desc.IndependentBlendEnable = TRUE;
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ONE;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == S_OK, "Feature level %#x got unexpected hr %#lx for uniform factors.\n",
+                device_desc.feature_level, hr);
+        if (SUCCEEDED(hr))
+            ID3D10BlendState1_Release(state);
+
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ZERO;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        expected = device_desc.feature_level >= D3D10_FEATURE_LEVEL_10_1 ? S_OK : E_INVALIDARG;
+        ok(hr == expected, "Feature level %#x got hr %#lx for different factors, expected %#lx.\n",
+                device_desc.feature_level, hr, expected);
+        if (SUCCEEDED(hr))
+            ID3D10BlendState1_Release(state);
+
+        desc.IndependentBlendEnable = FALSE;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == S_OK, "Feature level %#x got unexpected hr %#lx for shared blending.\n",
+                device_desc.feature_level, hr);
+        if (SUCCEEDED(hr))
+            ID3D10BlendState1_Release(state);
+
+        desc.IndependentBlendEnable = TRUE;
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ONE;
+        for (j = 2; j < ARRAY_SIZE(desc.RenderTarget); ++j)
+            desc.RenderTarget[j].BlendEnable = FALSE;
+
+        mixed_expected = device_desc.feature_level < D3D10_FEATURE_LEVEL_10_0 ? E_OUTOFMEMORY : S_OK;
+        state = NULL;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == mixed_expected, "Feature level %#x got hr %#lx for mixed enables, expected %#lx.\n",
+                device_desc.feature_level, hr, mixed_expected);
+        ok(!!state == (mixed_expected == S_OK), "Feature level %#x got state %p.\n",
+                device_desc.feature_level, state);
+        if (state)
+            ID3D10BlendState1_Release(state);
+
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_SRC_COLOR;
+        state = NULL;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == expected, "Feature level %#x got hr %#lx for mixed enables and factors, expected %#lx.\n",
+                device_desc.feature_level, hr, expected);
+        ok(!!state == (expected == S_OK), "Feature level %#x got state %p.\n",
+                device_desc.feature_level, state);
+        if (state)
+            ID3D10BlendState1_Release(state);
+
+        desc.IndependentBlendEnable = FALSE;
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ONE;
+        desc.RenderTarget[1].BlendEnable = FALSE;
+        state = NULL;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == S_OK, "Feature level %#x got hr %#lx for shared enables.\n", device_desc.feature_level, hr);
+        ok(!!state, "Feature level %#x did not create a shared blend state.\n", device_desc.feature_level);
+        if (state)
+            ID3D10BlendState1_Release(state);
+
+        legacy_state = NULL;
+        hr = ID3D10Device1_CreateBlendState(device, &legacy, &legacy_state);
+        ok(hr == mixed_expected, "Feature level %#x got hr %#lx for legacy mixed enables, expected %#lx.\n",
+                device_desc.feature_level, hr, mixed_expected);
+        ok(!!legacy_state == (mixed_expected == S_OK), "Feature level %#x got legacy state %p.\n",
+                device_desc.feature_level, legacy_state);
+        if (legacy_state)
+            ID3D10BlendState_Release(legacy_state);
+
+        for (j = 1; j < ARRAY_SIZE(desc.RenderTarget); ++j)
+            desc.RenderTarget[j].BlendEnable = TRUE;
+
+        ID3D10Device1_Release(device);
+    }
+}
+
 static void test_getdc(void)
 {
     struct device_desc device_desc;
@@ -919,6 +1031,8 @@ static DWORD fx_4_1_test_blend_state[] =
 
 static void test_fx_4_1_blend_state(void)
 {
+    HRESULT (WINAPI *create_d3d10_effect)(void *, SIZE_T, UINT, ID3D10Device *, ID3D10EffectPool *,
+            ID3D10Effect **);
     ID3D10EffectBlendVariable *blend;
     struct device_desc device_desc;
     ID3D10EffectVariable *v;
@@ -928,6 +1042,7 @@ static void test_fx_4_1_blend_state(void)
     D3D10_BLEND_DESC desc;
     ID3D10Effect *effect;
     ID3D10BlendState *bs;
+    HMODULE d3d10;
     ULONG refcount;
     unsigned int i;
     HRESULT hr;
@@ -938,8 +1053,24 @@ static void test_fx_4_1_blend_state(void)
         return;
     }
 
+    if ((d3d10 = LoadLibraryA("d3d10.dll")))
+    {
+        create_d3d10_effect = (void *)GetProcAddress(d3d10, "D3D10CreateEffectFromMemory");
+        ok(!!create_d3d10_effect, "D3D10CreateEffectFromMemory is missing.\n");
+        if (create_d3d10_effect)
+        {
+            hr = create_d3d10_effect(fx_4_1_test_blend_state, fx_4_1_test_blend_state[6], 0,
+                    (ID3D10Device *)device, NULL, &effect);
+            ok(hr == E_FAIL, "Got unexpected hr %#lx from d3d10.dll.\n", hr);
+            if (SUCCEEDED(hr))
+                effect->lpVtbl->Release(effect);
+        }
+        FreeLibrary(d3d10);
+    }
+    else
+        win_skip("d3d10.dll is not available.\n");
+
     hr = create_effect(fx_4_1_test_blend_state, 0, device, NULL, &effect);
-    todo_wine
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
     if (FAILED(hr))
     {
@@ -1134,6 +1265,104 @@ static void test_fx_4_1_blend_state(void)
     ok(!refcount, "Device has %lu references left.\n", refcount);
 }
 
+static void test_fx_4_1_blend_variables(void)
+{
+    static const struct
+    {
+        const char *name;
+        D3D10_FEATURE_LEVEL1 min_level;
+        D3D10_BLEND src;
+    }
+    states[] =
+    {
+        {"blend_state", D3D10_FEATURE_LEVEL_10_1, D3D10_BLEND_ZERO},
+        {"blend_state2", D3D10_FEATURE_LEVEL_10_0, D3D10_BLEND_SRC_COLOR},
+        {"default_blend_state", D3D10_FEATURE_LEVEL_9_3, D3D10_BLEND_ONE},
+    };
+    D3D10_EFFECT_VARIABLE_DESC variable_desc;
+    ID3D10EffectBlendVariable *blend;
+    struct device_desc device_desc;
+    ID3D10EffectVariable *variable;
+    D3D10_EFFECT_DESC effect_desc;
+    ID3D10EffectPool *pool;
+    ID3D10BlendState *state;
+    ID3D10Device1 *device;
+    D3D10_BLEND_DESC desc;
+    ID3D10Effect *effect;
+    unsigned int i, j;
+    BOOL available;
+    ULONG refcount;
+    HRESULT hr;
+
+    device_desc.flags = 0;
+    for (i = 0; i < 3; ++i)
+    {
+        device_desc.feature_level = d3d10_feature_levels[i];
+        winetest_push_context("Feature level %#x", device_desc.feature_level);
+        if (!(device = create_device(&device_desc)))
+        {
+            skip("Failed to create device.\n");
+            winetest_pop_context();
+            continue;
+        }
+
+        pool = NULL;
+        hr = D3D10CreateEffectPoolFromMemory(fx_4_1_test_blend_state, fx_4_1_test_blend_state[6],
+                0, (ID3D10Device *)device, &pool);
+        ok(hr == S_OK, "Failed to create an effect pool, hr %#lx.\n", hr);
+        ok(!!pool, "Expected an effect pool.\n");
+        if (pool)
+        {
+            refcount = pool->lpVtbl->Release(pool);
+            ok(!refcount, "Unexpected pool refcount %lu.\n", refcount);
+        }
+
+        hr = create_effect(fx_4_1_test_blend_state, 0, device, NULL, &effect);
+        ok(hr == S_OK, "Failed to create an effect, hr %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = effect->lpVtbl->GetDesc(effect, &effect_desc);
+            ok(hr == S_OK, "Failed to describe the effect, hr %#lx.\n", hr);
+            if (SUCCEEDED(hr))
+                ok(effect_desc.GlobalVariables == ARRAY_SIZE(states), "Got %u variables.\n",
+                        effect_desc.GlobalVariables);
+
+            for (j = 0; j < ARRAY_SIZE(states); ++j)
+            {
+                winetest_push_context("%s", states[j].name);
+                available = device_desc.feature_level >= states[j].min_level;
+                variable = effect->lpVtbl->GetVariableByIndex(effect, j);
+                ok(!!variable->lpVtbl->IsValid(variable) == available, "Unexpected variable validity.\n");
+                hr = variable->lpVtbl->GetDesc(variable, &variable_desc);
+                ok(hr == S_OK, "Failed to describe the variable, hr %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(!strcmp(variable_desc.Name, states[j].name), "Got variable name %s.\n", variable_desc.Name);
+
+                blend = variable->lpVtbl->AsBlend(variable);
+                ok(!!blend->lpVtbl->IsValid(blend) == available, "Unexpected blend variable validity.\n");
+                hr = blend->lpVtbl->GetBackingStore(blend, 0, &desc);
+                ok(hr == S_OK, "Failed to get the backing store, hr %#lx.\n", hr);
+                if (SUCCEEDED(hr))
+                    ok(desc.SrcBlend == states[j].src, "Got source blend %u.\n", desc.SrcBlend);
+
+                state = NULL;
+                hr = blend->lpVtbl->GetBlendState(blend, 0, &state);
+                ok(hr == S_OK, "Failed to get the blend state, hr %#lx.\n", hr);
+                ok(!!state == available, "Got blend state %p.\n", state);
+                if (state)
+                    ID3D10BlendState_Release(state);
+                winetest_pop_context();
+            }
+
+            refcount = effect->lpVtbl->Release(effect);
+            ok(!refcount, "Unexpected effect refcount %lu.\n", refcount);
+        }
+        refcount = ID3D10Device1_Release(device);
+        ok(!refcount, "Device has %lu references left.\n", refcount);
+        winetest_pop_context();
+    }
+}
+
 static void test_shader_profiles(void)
 {
     const char *profile;
@@ -1219,9 +1448,11 @@ START_TEST(d3d10_1)
     test_device_interfaces();
     test_create_shader_resource_view();
     test_create_blend_state();
+    test_blend_factors_by_feature_level();
     test_getdc();
     test_swapchain_getdc();
     test_fx_4_1_blend_state();
+    test_fx_4_1_blend_variables();
     test_shader_profiles();
     test_compile_effect();
 }

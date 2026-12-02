@@ -28,3 +28,5 @@
 @ stdcall D3D10StateBlockMaskGetSetting(ptr long long)
 @ stdcall D3D10StateBlockMaskIntersect(ptr ptr ptr)
 @ stdcall D3D10StateBlockMaskUnion(ptr ptr ptr)
+@ stdcall -private RosD3D10CreateEffectFromMemory1(ptr long long ptr ptr ptr)
+@ stdcall -private RosD3D10CreateEffectPoolFromMemory1(ptr long long ptr ptr)
