@@ -4,6 +4,7 @@
  * PURPOSE:     Commit NTFS file ranges and dispatch flush requests
  * COPYRIGHT:   Copyright 2024 Carl Bialorucki <carl.bialorucki@reactos.org>
  *              Copyright 2024 Justin Miller <justin.miller@reactos.org>
+ *              Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
  */
 
 #include "ntfspch.h"
