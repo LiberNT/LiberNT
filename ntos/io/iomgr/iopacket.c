@@ -620,34 +620,33 @@ IoRetrievePriorityInfo(
         return STATUS_INFO_LENGTH_MISMATCH;
     }
 
-    PriorityInfo->ThreadPriority = 0xFFFF;
+    PriorityInfo->ThreadPriority = MAXULONG;
+    PriorityInfo->PagePriority = MAXULONG;
     PriorityInfo->IoPriority = IoPriorityNormal;
-    /* TODO: no Mm page-priority query; report the normal band */
-    PriorityInfo->PagePriority = 0;
 
     if (Thread != NULL)
     {
-        PriorityInfo->ThreadPriority = KeQueryPriorityThread(&Thread->Tcb);
+        PriorityInfo->ThreadPriority = (ULONG)Thread->Tcb.BasePriority;
+        PriorityInfo->PagePriority = Thread->ThreadPagePriority;
+        PriorityInfo->IoPriority = (IO_PRIORITY_HINT)Thread->ThreadIoPriority;
     }
 
-    if (FileObject != NULL)
+    if (FileObject != NULL && (FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION))
     {
-        PFILE_OBJECT_EXTENSION Extension;
+        PFILE_OBJECT_EXTENSION Extension = FileObject->FileObjectExtension;
 
-        if (FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION)
-        {
-            Extension = FileObject->FileObjectExtension;
-            if (Extension != NULL &&
-                (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_PRIORITY_HINT))
-            {
-                PriorityInfo->IoPriority = Extension->PriorityHint;
-            }
-        }
+        if (Extension != NULL && (Extension->FoExtFlags & IOP_FILE_OBJECT_EXT_PRIORITY_HINT))
+            PriorityInfo->IoPriority = Extension->PriorityHint;
     }
 
     if (Irp != NULL)
     {
-        if (Irp->Flags & IRP_PAGING_IO)
+        if (Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK)
+        {
+            PriorityInfo->IoPriority =
+                (IO_PRIORITY_HINT)(((Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK) >> IOP_IRP_PRIORITY_HINT_SHIFT) - 1);
+        }
+        else if (Irp->Flags & IRP_PAGING_IO)
         {
             PriorityInfo->IoPriority =
                 (Irp->Flags & IRP_SYNCHRONOUS_PAGING_IO) ? IoPriorityHigh
@@ -655,6 +654,7 @@ IoRetrievePriorityInfo(
         }
     }
 
+    ASSERT((ULONG)PriorityInfo->IoPriority < MaxIoPriorityTypes);
     return STATUS_SUCCESS;
 }
 
@@ -843,6 +843,41 @@ IoSetIoPriorityHint(
         return STATUS_INVALID_PARAMETER;
     Irp->Flags = (Irp->Flags & ~IOP_IRP_PRIORITY_HINT_MASK) |
                  (((ULONG)PriorityHint + 1) << IOP_IRP_PRIORITY_HINT_SHIFT);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    if ((ULONG)PriorityHint >= MaxIoPriorityTypes)
+        return STATUS_INVALID_PARAMETER;
+    PspSetThreadIoPriority(Thread, PriorityHint);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    PFILE_OBJECT_EXTENSION Extension;
+    NTSTATUS Status;
+
+    if ((ULONG)PriorityHint >= MaxIoPriorityTypes)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = IopAllocateFileObjectExtension(FileObject);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Extension = FileObject->FileObjectExtension;
+    ASSERT(Extension != NULL);
+    Extension->PriorityHint = PriorityHint;
+    Extension->FoExtFlags |= IOP_FILE_OBJECT_EXT_PRIORITY_HINT;
     return STATUS_SUCCESS;
 }
 

@@ -2479,8 +2479,8 @@
 @ stub -arch=win64 IoSetIoCompletionEx
 @ stub -arch=win64 IoSetIoCompletionEx3
 @ stdcall -arch=win64 IoSetIoPriorityHint(ptr long)
-@ stub -arch=win64 IoSetIoPriorityHintIntoFileObject
-@ stub -arch=win64 IoSetIoPriorityHintIntoThread
+@ stdcall -arch=win64 IoSetIoPriorityHintIntoFileObject(ptr long)
+@ stdcall -arch=win64 IoSetIoPriorityHintIntoThread(ptr long)
 @ stdcall IoSetIrpExtraCreateParameter(ptr ptr)
 @ stdcall -arch=win64 IoSetLinkShareAccess(long long ptr ptr ptr long)
 @ stdcall -arch=win64 IoSetShadowFileInformation(ptr ptr ptr)

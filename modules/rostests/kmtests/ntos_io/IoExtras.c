@@ -259,3 +259,111 @@ START_TEST(IoExtrasBootDisk)
     ok_eq_hex(IoGetBootDiskInformation(&Info, sizeof(Info)), STATUS_TOO_LATE);
     ok_eq_ulong(Info.BootDeviceSignature, 0xA5A5A5A5UL);
 }
+
+NTKERNELAPI NTSTATUS NTAPI IoSetIoPriorityHintIntoThread(PETHREAD Thread, IO_PRIORITY_HINT PriorityHint);
+NTKERNELAPI NTSTATUS NTAPI IoSetIoPriorityHintIntoFileObject(PFILE_OBJECT FileObject, IO_PRIORITY_HINT PriorityHint);
+
+static
+VOID
+CheckPriority(
+    _In_ ULONG Line,
+    _In_opt_ PIRP Irp,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT ExpectedIo)
+{
+    IO_PRIORITY_INFO Info;
+    ULONG PagePriority = 0xFF;
+
+    IoInitializePriorityInfo(&Info);
+    KmtOk(IoRetrievePriorityInfo(Irp, FileObject, Thread, &Info) == STATUS_SUCCESS, __FILE__,
+          "line %lu: IoRetrievePriorityInfo failed\n", Line);
+    KmtOk(Info.IoPriority == ExpectedIo, __FILE__, "line %lu: I/O priority %d, expected %d\n", Line, Info.IoPriority,
+          ExpectedIo);
+    if (Thread != NULL)
+    {
+        ZwQueryInformationThread(NtCurrentThread(), ThreadPagePriority, &PagePriority, sizeof(PagePriority), NULL);
+        {
+            THREAD_BASIC_INFORMATION Basic;
+            PROCESS_BASIC_INFORMATION Process;
+
+            ZwQueryInformationThread(NtCurrentThread(), ThreadBasicInformation, &Basic, sizeof(Basic), NULL);
+            ZwQueryInformationProcess(NtCurrentProcess(), ProcessBasicInformation, &Process, sizeof(Process), NULL);
+            KmtOk(Info.ThreadPriority == (ULONG)(Process.BasePriority + Basic.BasePriority), __FILE__,
+                  "line %lu: thread priority %lu, process base %ld, thread increment %ld\n", Line, Info.ThreadPriority,
+                  (LONG)Process.BasePriority, Basic.BasePriority);
+        }
+        KmtOk(Info.PagePriority == PagePriority, __FILE__, "line %lu: page priority %lu, expected %lu\n", Line,
+              Info.PagePriority, PagePriority);
+    }
+    else
+    {
+        KmtOk(Info.ThreadPriority == MAXULONG, __FILE__, "line %lu: thread priority %lu\n", Line, Info.ThreadPriority);
+        KmtOk(Info.PagePriority == MAXULONG, __FILE__, "line %lu: page priority %lu\n", Line, Info.PagePriority);
+    }
+}
+
+START_TEST(IoExtrasPriority)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\drivers\\null.sys");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    PETHREAD Thread = PsGetCurrentThread();
+    HANDLE File;
+    ULONG Value, Read, Original = IoPriorityNormal;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    ok_eq_hex(ZwQueryInformationThread(NtCurrentThread(), ThreadIoPriority, &Original, sizeof(Original), NULL),
+              STATUS_SUCCESS);
+    ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)0x100), STATUS_INVALID_PARAMETER);
+    for (Value = 0; Value < MaxIoPriorityTypes; Value++)
+    {
+        Read = 0xFF;
+        ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)Value), STATUS_SUCCESS);
+        ZwQueryInformationThread(NtCurrentThread(), ThreadIoPriority, &Read, sizeof(Read), NULL);
+        ok_eq_ulong(Read, Value);
+        CheckPriority(__LINE__, NULL, NULL, Thread, (IO_PRIORITY_HINT)Value);
+    }
+    IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)Original);
+    CheckPriority(__LINE__, NULL, NULL, NULL, IoPriorityNormal);
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwOpenFile(&File, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &IoStatus, FILE_SHARE_READ,
+                        FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        CheckPriority(__LINE__, NULL, FileObject, NULL, IoPriorityNormal);
+        ok_eq_hex(IoSetIoPriorityHintIntoFileObject(FileObject, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
+        for (Value = 0; Value < MaxIoPriorityTypes; Value++)
+        {
+            ok_eq_hex(IoSetIoPriorityHintIntoFileObject(FileObject, (IO_PRIORITY_HINT)Value), STATUS_SUCCESS);
+            CheckPriority(__LINE__, NULL, FileObject, NULL, (IO_PRIORITY_HINT)Value);
+            CheckPriority(__LINE__, NULL, FileObject, Thread, (IO_PRIORITY_HINT)Value);
+        }
+        IoSetIoPriorityHintIntoThread(Thread, IoPriorityLow);
+        CheckPriority(__LINE__, NULL, FileObject, Thread, IoPriorityCritical);
+        IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)Original);
+
+        Irp = IoAllocateIrp(FileObject->DeviceObject->StackSize, FALSE);
+        ok(Irp != NULL, "IoAllocateIrp failed\n");
+        if (Irp)
+        {
+            CheckPriority(__LINE__, Irp, NULL, NULL, IoPriorityNormal);
+            ok_eq_hex(IoSetIoPriorityHint(Irp, IoPriorityVeryLow), STATUS_SUCCESS);
+            CheckPriority(__LINE__, Irp, NULL, NULL, IoPriorityVeryLow);
+            CheckPriority(__LINE__, Irp, FileObject, NULL, IoPriorityVeryLow);
+            ok_eq_int(IoGetIoPriorityHint(Irp), IoPriorityVeryLow);
+            IoFreeIrp(Irp);
+        }
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(File);
+}
