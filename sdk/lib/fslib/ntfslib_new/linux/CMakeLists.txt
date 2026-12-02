@@ -285,6 +285,19 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
             "${CMAKE_CURRENT_LIST_DIR}/tests/mft_zone_smoke.sh"
             "$<TARGET_FILE:ntfslib_fuse>"
     )
+    if(MKNTFS_EXECUTABLE)
+        add_test(
+            NAME ntfslib_linux_fragmented_allocation
+            COMMAND /bin/sh
+                "${CMAKE_CURRENT_LIST_DIR}/tests/fragmented_allocation_smoke.sh"
+                "$<TARGET_FILE:ntfslib_fuse>"
+                "${MKNTFS_EXECUTABLE}"
+        )
+        set_tests_properties(
+            ntfslib_linux_fragmented_allocation
+            PROPERTIES TIMEOUT 120
+        )
+    endif()
     if(WIM_LIBRARY)
         add_executable(ntfslib_wof_fixture
             tests/wof_fixture.cpp
