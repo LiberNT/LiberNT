@@ -230,6 +230,139 @@ static VOID TestMultiplex(IPropertyStore *First, IPropertyStore *Second)
     IPropertyStore_Release(Empty);
 }
 
+static const GUID FmtidTest = { 0x11112222, 0x3333, 0x4444, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+static const GUID FmtidNamed = { 0xd5cdd505, 0x2e9c, 0x101b, { 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae } };
+static BYTE Blob[1024];
+static ULONG BlobSize;
+
+static VOID Append(const void *Data, ULONG Size)
+{
+    memcpy(Blob + BlobSize, Data, Size);
+    BlobSize += Size;
+}
+
+static VOID AppendDword(DWORD Value)
+{
+    Append(&Value, sizeof(Value));
+}
+
+static ULONG BeginStorage(const GUID *Fmtid)
+{
+    ULONG Start = BlobSize;
+
+    AppendDword(0);
+    AppendDword(0x53505331);
+    Append(Fmtid, sizeof(*Fmtid));
+    return Start;
+}
+
+static VOID EndStorage(ULONG Start)
+{
+    AppendDword(0);
+    *(DWORD UNALIGNED *)(Blob + Start) = BlobSize - Start;
+}
+
+static VOID AppendValue(const PROPVARIANT *Value, DWORD Id, PCWSTR Name)
+{
+    SERIALIZEDPROPERTYVALUE *Serialized;
+    ULONG Size, Start = BlobSize;
+    BYTE Zero = 0;
+
+    StgSerializePropVariant(Value, &Serialized, &Size);
+    AppendDword(0);
+    if (Name)
+    {
+        AppendDword((DWORD)(wcslen(Name) + 1) * sizeof(WCHAR));
+        Append(&Zero, 1);
+        Append(Name, (ULONG)(wcslen(Name) + 1) * sizeof(WCHAR));
+    }
+    else
+    {
+        AppendDword(Id);
+        Append(&Zero, 1);
+    }
+    Append(Serialized, Size);
+    CoTaskMemFree(Serialized);
+    *(DWORD UNALIGNED *)(Blob + Start) = BlobSize - Start;
+}
+
+static VOID TestNamedStorage(VOID)
+{
+    static const struct { PCWSTR Name; HRESULT Result; VARTYPE Type; } Lookups[] =
+    {
+        { L"Alpha", S_OK, VT_I4 }, { L"alpha", S_OK, VT_I4 }, { L"beta", S_OK, VT_LPWSTR }, { L"missing", S_OK, VT_EMPTY },
+        { L"", E_INVALIDARG, VT_EMPTY },
+    };
+    PROPERTYKEY Key = { FmtidTest, 2 };
+    IPersistSerializedPropStorage *Serialized;
+    SERIALIZEDPROPSTORAGE *Copy = NULL;
+    PROPVARIANT Number, Text, Value;
+    IPropertyStore *Store;
+    DWORD Count, Size = 0;
+    ULONG Start;
+    HRESULT hr;
+    UINT i;
+
+    PropVariantInit(&Number);
+    Number.vt = VT_I4;
+    Number.lVal = 7;
+    PropVariantInit(&Text);
+    Text.vt = VT_LPWSTR;
+    Text.pwszVal = (LPWSTR)L"b";
+    BlobSize = 0;
+    Start = BeginStorage(&FmtidTest);
+    AppendValue(&Text, 2, NULL);
+    EndStorage(Start);
+    Start = BeginStorage(&FmtidNamed);
+    AppendValue(&Number, 0, L"Alpha");
+    AppendValue(&Text, 0, L"beta");
+    EndStorage(Start);
+    AppendDword(0);
+
+    for (i = 0; i < ARRAYSIZE(Lookups); i++)
+    {
+        Value.vt = 0x77;
+        hr = PSGetNamedPropertyFromPropertyStorage((PCUSERIALIZEDPROPSTORAGE)Blob, BlobSize, Lookups[i].Name, &Value);
+        ok(hr == Lookups[i].Result && Value.vt == Lookups[i].Type, "name %u: %lx %x\n", i, hr, Value.vt);
+        if (Value.vt == VT_I4)
+            ok(Value.lVal == 7, "name %u: %ld\n", i, Value.lVal);
+        if (Value.vt == VT_LPWSTR)
+            ok(!wcscmp(Value.pwszVal, L"b"), "name %u: %ls\n", i, Value.pwszVal);
+        PropVariantClear(&Value);
+    }
+    Value.vt = 0x77;
+    hr = PSGetNamedPropertyFromPropertyStorage((PCUSERIALIZEDPROPSTORAGE)Blob, BlobSize, NULL, &Value);
+    ok(hr == E_POINTER && Value.vt == 0x77, "NULL name: %lx %x\n", hr, Value.vt);
+    Value.vt = 0x77;
+    hr = PSGetNamedPropertyFromPropertyStorage(NULL, 0, L"Alpha", &Value);
+    ok(hr == E_POINTER && Value.vt == VT_EMPTY, "NULL storage: %lx %x\n", hr, Value.vt);
+    Value.vt = 0x77;
+    hr = PSGetNamedPropertyFromPropertyStorage((PCUSERIALIZEDPROPSTORAGE)Blob, BlobSize - 4, L"Alpha", &Value);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && Value.vt == VT_EMPTY, "no terminator: %lx %x\n", hr, Value.vt);
+    Value.vt = 0x77;
+    hr = PSGetNamedPropertyFromPropertyStorage((PCUSERIALIZEDPROPSTORAGE)Blob, 40, L"Alpha", &Value);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && Value.vt == VT_EMPTY, "40 bytes: %lx %x\n", hr, Value.vt);
+    Value.vt = 0x77;
+    hr = PSGetNamedPropertyFromPropertyStorage((PCUSERIALIZEDPROPSTORAGE)Blob, 0, L"Alpha", &Value);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_DATA) && Value.vt == VT_EMPTY, "no bytes: %lx %x\n", hr, Value.vt);
+
+    hr = PSGetPropertyFromPropertyStorage((PCUSERIALIZEDPROPSTORAGE)Blob, BlobSize, &Key, &Value);
+    ok(hr == S_OK && IsString(&Value, L"b"), "keyed value next to named ones: %lx %x\n", hr, Value.vt);
+    PropVariantClear(&Value);
+
+    PSCreateMemoryPropertyStore(&IID_IPropertyStore, (void **)&Store);
+    IPropertyStore_QueryInterface(Store, &IID_IPersistSerializedPropStorage, (void **)&Serialized);
+    hr = IPersistSerializedPropStorage_SetPropertyStorage(Serialized, (PCUSERIALIZEDPROPSTORAGE)Blob, BlobSize);
+    ok(hr == S_OK, "load: %lx\n", hr);
+    ok(IPropertyStore_GetCount(Store, &Count) == S_OK && Count == 1, "keys: %lu\n", Count);
+    hr = IPersistSerializedPropStorage_GetPropertyStorage(Serialized, &Copy, &Size);
+    ok(hr == S_OK && Size == BlobSize && Copy && !memcmp(Copy, Blob, Size), "round trip: %lx %lu of %lu\n", hr, Size,
+       BlobSize);
+    CoTaskMemFree(Copy);
+    IPersistSerializedPropStorage_Release(Serialized);
+    IPropertyStore_Release(Store);
+}
+
 START_TEST(StoreHelpers)
 {
     IPropertyStore *First, *Second;
@@ -250,6 +383,7 @@ START_TEST(StoreHelpers)
     TestStorage(First);
     TestFormat(First);
     TestMultiplex(First, Second);
+    TestNamedStorage();
     IPropertyStore_Release(First);
     IPropertyStore_Release(Second);
     CoUninitialize();

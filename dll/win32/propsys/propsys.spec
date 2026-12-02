@@ -78,7 +78,7 @@
 @ stub PSGetItemPropertyHandler
 @ stub PSGetItemPropertyHandlerWithCreateObject
 @ stdcall PSGetNameFromPropertyKey(ptr ptr)
-@ stub PSGetNamedPropertyFromPropertyStorage
+@ stdcall PSGetNamedPropertyFromPropertyStorage(ptr long wstr ptr)
 @ stdcall PSGetPropertyDescription(ptr ptr ptr)
 @ stdcall PSGetPropertyDescriptionByName(wstr ptr ptr)
 @ stdcall PSGetPropertyDescriptionListFromString(wstr ptr ptr)
