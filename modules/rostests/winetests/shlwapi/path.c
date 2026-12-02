@@ -1875,6 +1875,13 @@ static void test_PathGetDriveNumber(void)
     ok(ret == -1, "got %d\n", ret);
     ret = PathGetDriveNumberW(L"1:notes.txt");
     ok(ret == -1, "got %d\n", ret);
+
+    ret = PathGetDriveNumberA("\\\\?\\b:\\notes.txt");
+    ok(ret == -1, "Expected no ANSI drive number, got %d\n", ret);
+    ret = PathGetDriveNumberW(L"\\\\?\\b:\\notes.txt");
+    ok(ret == 1, "Expected wide drive number 1, got %d\n", ret);
+    ret = PathGetDriveNumberW(L"\\\\?\\1:\\notes.txt");
+    ok(ret == -1, "Expected no wide drive number for a numeric prefix, got %d\n", ret);
 }
 
 static void test_PathIsRoot(void)
