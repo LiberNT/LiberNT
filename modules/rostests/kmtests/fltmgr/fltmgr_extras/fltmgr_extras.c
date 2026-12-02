@@ -2306,6 +2306,25 @@ TestRun(VOID)
                 TestFastIoMdl(OwnInstance);
                 TestTagFile(OwnInstance);
                 TestQueryByName(OwnInstance);
+                {
+                    UCHAR Info[256];
+                    ULONG Size;
+
+                    Size = sizeof(Info);
+                    RtlFillMemory(Info, sizeof(Info), 0x55);
+                    Status = FltMupGetProviderInfoFromFileObject(OwnInstance, FileObject, 1, Info, &Size);
+                    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+                    ok_eq_ulong(Size, (ULONG)sizeof(Info));
+                    ok(Info[0] == 0x55, "the buffer was written\n");
+                    Size = sizeof(Info);
+                    Status = FltMupGetProviderInfoFromFileObject(OwnInstance, FileObject, 2, Info, &Size);
+                    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+                    ok_eq_ulong(Size, (ULONG)sizeof(Info));
+                    Size = 0;
+                    Status = FltMupGetProviderInfoFromFileObject(OwnInstance, FileObject, 1, Info, &Size);
+                    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+                    ok_eq_ulong(Size, 0UL);
+                }
                 FltObjectDereference(OwnInstance);
                 OwnInstance = NULL;
             }
