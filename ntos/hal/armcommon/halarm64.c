@@ -3095,6 +3095,88 @@ HalpArm64AllocateMapRegisterBase(
     return MapRegisterBase;
 }
 
+static KSPIN_LOCK HalpCrashDumpRegisterLock;
+static PHAL_ARM64_MAP_REGISTER_BASE HalpCrashDumpRegisters[HalDmaCrashDumpRegisterSetMax];
+
+NTSTATUS
+NTAPI
+HalDmaAllocateCrashDumpRegistersEx(
+    _In_ PADAPTER_OBJECT Adapter,
+    _In_ ULONG NumberOfMapRegisters,
+    _In_ HAL_DMA_CRASH_DUMP_REGISTER_TYPE Type,
+    _Out_ PVOID *MapRegisterBase,
+    _Out_ PULONG MapRegistersAvailable)
+{
+    PHAL_ARM64_MAP_REGISTER_BASE Current, Replaced;
+    KIRQL OldIrql;
+
+    if ((ULONG)Type >= HalDmaCrashDumpRegisterSetMax || Adapter == NULL || NumberOfMapRegisters == 0 ||
+        NumberOfMapRegisters > Adapter->MapRegistersPerChannel)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    KeAcquireSpinLock(&HalpCrashDumpRegisterLock, &OldIrql);
+    Current = HalpCrashDumpRegisters[Type];
+    if (Current != NULL && Current->AdapterObject == Adapter && Current->NumberOfMapRegisters >= NumberOfMapRegisters)
+    {
+        KeReleaseSpinLock(&HalpCrashDumpRegisterLock, OldIrql);
+        *MapRegisterBase = Current;
+        *MapRegistersAvailable = NumberOfMapRegisters;
+        return STATUS_SUCCESS;
+    }
+    KeReleaseSpinLock(&HalpCrashDumpRegisterLock, OldIrql);
+
+    Current = HalpArm64AllocateMapRegisterBase(Adapter, NumberOfMapRegisters);
+    if (Current == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    ASSERT(Current->Signature == HAL_ARM64_MAP_REG_SIGNATURE);
+
+    KeAcquireSpinLock(&HalpCrashDumpRegisterLock, &OldIrql);
+    Replaced = HalpCrashDumpRegisters[Type];
+    HalpCrashDumpRegisters[Type] = Current;
+    KeReleaseSpinLock(&HalpCrashDumpRegisterLock, OldIrql);
+
+    if (Replaced != NULL)
+    {
+        ASSERT(Replaced->Signature == HAL_ARM64_MAP_REG_SIGNATURE);
+        Replaced->Signature = 0;
+        ExFreePoolWithTag(Replaced, TAG_DMA_MAP);
+    }
+
+    *MapRegisterBase = Current;
+    *MapRegistersAvailable = NumberOfMapRegisters;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+HalDmaFreeCrashDumpRegistersEx(
+    _In_ PADAPTER_OBJECT Adapter,
+    _In_ HAL_DMA_CRASH_DUMP_REGISTER_TYPE Type)
+{
+    PHAL_ARM64_MAP_REGISTER_BASE Freed;
+    KIRQL OldIrql;
+
+    UNREFERENCED_PARAMETER(Adapter);
+
+    if ((ULONG)Type >= HalDmaCrashDumpRegisterSetMax)
+        return STATUS_INVALID_PARAMETER;
+
+    KeAcquireSpinLock(&HalpCrashDumpRegisterLock, &OldIrql);
+    Freed = HalpCrashDumpRegisters[Type];
+    HalpCrashDumpRegisters[Type] = NULL;
+    KeReleaseSpinLock(&HalpCrashDumpRegisterLock, OldIrql);
+
+    if (Freed != NULL)
+    {
+        ASSERT(Freed->Signature == HAL_ARM64_MAP_REG_SIGNATURE);
+        Freed->Signature = 0;
+        ExFreePoolWithTag(Freed, TAG_DMA_MAP);
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 HalAllocateAdapterChannel(
