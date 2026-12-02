@@ -1909,6 +1909,36 @@ static void test_printf_format(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrRStrIW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        const WCHAR *search;
+        unsigned int limit;
+        int offset;
+    } cases[] =
+    {
+        {L"red RED", L"ReD", 0, 4},
+        {L"red RED", L"RED", 4, 0},
+        {L"red RED", L"blue", 0, -1},
+        {L"r\u00e9sum\u00e9 R\u00c9SUM\u00c9", L"R\u00e9sum\u00e9", 0, 7},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *source = cases[i].source;
+        const WCHAR *end = cases[i].limit ? source + cases[i].limit : NULL;
+        const WCHAR *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const WCHAR *result = StrRStrIW(source, end, cases[i].search);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 START_TEST(string)
 {
   HMODULE hShlwapi;
@@ -1921,6 +1951,9 @@ START_TEST(string)
 
   hShlwapi = GetModuleHandleA("shlwapi");
   pChrCmpIA = (void *)GetProcAddress(hShlwapi, "ChrCmpIA");
+#ifdef __REACTOS__
+  test_StrRStrIW();
+#endif
   pChrCmpIW = (void *)GetProcAddress(hShlwapi, "ChrCmpIW");
   pIntlStrEqWorkerA = (void *)GetProcAddress(hShlwapi, "IntlStrEqWorkerA");
   pIntlStrEqWorkerW = (void *)GetProcAddress(hShlwapi, "IntlStrEqWorkerW");
