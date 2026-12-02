@@ -30,7 +30,7 @@
  @ stdcall FltAcquireResourceExclusive(ptr)
  @ stdcall FltAcquireResourceShared(ptr)
  @ stub FltAddOpenReparseEntry
- @ stub FltAdjustDeviceStackSizeForIoRedirection
+ @ stdcall FltAdjustDeviceStackSizeForIoRedirection(ptr ptr ptr)
  @ stdcall FltAllocateCallbackData(ptr ptr ptr)
  @ stdcall FltAllocateCallbackDataEx(ptr ptr long ptr)
  @ stdcall FltAllocateContext(ptr long ptr long ptr)
@@ -170,8 +170,8 @@
  @ stdcall FltIsEcpFromUserMode(ptr ptr)
  @ stdcall FltIsFltMgrVolumeDeviceObject(ptr)
  @ stdcall FltIsIoCanceled(ptr)
- @ stub FltIsIoRedirectionAllowed
- @ stub FltIsIoRedirectionAllowedForOperation
+ @ stdcall FltIsIoRedirectionAllowed(ptr ptr ptr)
+ @ stdcall FltIsIoRedirectionAllowedForOperation(ptr ptr ptr ptr)
  @ stdcall FltIsOperationSynchronous(ptr)
  @ stdcall FltIsVolumeSnapshot(ptr ptr)
  @ stdcall FltIsVolumeWritable(ptr ptr)
@@ -269,4 +269,4 @@
  @ stub FltVetoBypassIo
  @ stdcall FltWriteFile(ptr ptr ptr long ptr long ptr ptr ptr)
  @ stdcall FltWriteFileEx(ptr ptr ptr long ptr long ptr ptr ptr ptr ptr)
- @ stub FltpTraceRedirectedFileIo
+ @ stdcall FltpTraceRedirectedFileIo(ptr ptr)

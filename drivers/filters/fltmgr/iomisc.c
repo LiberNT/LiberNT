@@ -1064,3 +1064,95 @@ FltPropagateIrpExtension(
         return STATUS_INVALID_PARAMETER;
     return IoPropagateIrpExtension(Source, Target, MAXULONG);
 }
+
+static
+BOOLEAN
+FltpIsRedirectionPair(
+    _In_ PFLT_INSTANCE SourceInstance,
+    _In_ PFLT_INSTANCE TargetInstance)
+{
+    return SourceInstance->Filter == TargetInstance->Filter && SourceInstance->Volume != TargetInstance->Volume;
+}
+
+NTSTATUS
+FLTAPI
+FltIsIoRedirectionAllowed(
+    _In_ PFLT_INSTANCE SourceInstance,
+    _In_ PFLT_INSTANCE TargetInstance,
+    _Out_ PBOOLEAN RedirectionAllowed)
+{
+    if (!FltpIsRedirectionPair(SourceInstance, TargetInstance))
+        return STATUS_NOT_SUPPORTED;
+
+    *RedirectionAllowed = SourceInstance->Volume->DeviceObject->StackSize >=
+                          TargetInstance->Volume->DeviceObject->StackSize;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltIsIoRedirectionAllowedForOperation(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ PFLT_INSTANCE TargetInstance,
+    _Out_ PBOOLEAN RedirectionAllowedThisIo,
+    _Out_opt_ PBOOLEAN RedirectionAllowedAllIo)
+{
+    PFLT_INSTANCE SourceInstance = Data->Iopb->TargetInstance;
+    PDEVICE_OBJECT Lower;
+
+    if (!FltpIsRedirectionPair(SourceInstance, TargetInstance))
+        return STATUS_NOT_SUPPORTED;
+
+    if (Data->Flags & FLTFL_CALLBACK_DATA_POST_OPERATION)
+    {
+        *RedirectionAllowedThisIo = FALSE;
+    }
+    else if (Data->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION)
+    {
+        Lower = TargetInstance->Volume->AttachedToDeviceObject;
+        ASSERT(Lower != NULL);
+        *RedirectionAllowedThisIo = FLTP_DATA_TO_IRP_CTRL(Data)->Irp->CurrentLocation > Lower->StackSize;
+    }
+    else
+    {
+        *RedirectionAllowedThisIo = TRUE;
+    }
+
+    if (RedirectionAllowedAllIo == NULL)
+        return STATUS_SUCCESS;
+    return FltIsIoRedirectionAllowed(SourceInstance, TargetInstance, RedirectionAllowedAllIo);
+}
+
+NTSTATUS
+FLTAPI
+FltAdjustDeviceStackSizeForIoRedirection(
+    _In_ PFLT_INSTANCE SourceInstance,
+    _In_ PFLT_INSTANCE TargetInstance,
+    _Out_opt_ PBOOLEAN SourceDeviceStackSizeModified)
+{
+    CHAR Increment = 0;
+    NTSTATUS Status;
+
+    if (!FltpIsRedirectionPair(SourceInstance, TargetInstance))
+        return STATUS_NOT_SUPPORTED;
+
+    Status = IoAdjustStackSizeForRedirection(SourceInstance->Volume->DeviceObject,
+                                             TargetInstance->Volume->DeviceObject,
+                                             &Increment);
+    if (NT_SUCCESS(Status) && SourceDeviceStackSizeModified != NULL)
+        *SourceDeviceStackSizeModified = Increment != 0;
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltpTraceRedirectedFileIo(
+    _In_ PFILE_OBJECT OriginatingFileObject,
+    _Inout_ PFLT_CALLBACK_DATA ChildCallbackData)
+{
+    UNREFERENCED_PARAMETER(OriginatingFileObject);
+    UNREFERENCED_PARAMETER(ChildCallbackData);
+
+    /* TODO: no trace provider records redirected file I/O, which Windows 11 answers with success */
+    return STATUS_SUCCESS;
+}

@@ -2362,7 +2362,7 @@
 @ stdcall -arch=win64 IoAcquireKsrPersistentMemory(ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoAcquireKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 IoAddBugcheckTriageThread
-@ stub -arch=win64 IoAdjustStackSizeForRedirection
+@ stdcall IoAdjustStackSizeForRedirection(ptr ptr ptr)
 @ stdcall IoAllocateIrpEx(ptr long long)
 @ stub -arch=win64 IoAllocateMiniCompletionPacket
 @ stdcall -arch=win64 IoAllocateSfioStreamIdentifier(ptr long ptr ptr)

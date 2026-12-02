@@ -99,6 +99,15 @@ IoSetIoPriorityHintIntoFileObject(
 NTKERNELAPI
 NTSTATUS
 NTAPI
+IoAdjustStackSizeForRedirection(
+    _In_ PDEVICE_OBJECT SourceDevice,
+    _In_ PDEVICE_OBJECT TargetDevice,
+    _Out_opt_ PCHAR SourceDeviceStackSizeIncrement
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
 IoPropagateIrpExtension(
     _In_ PIRP SourceIrp,
     _Inout_ PIRP TargetIrp,
