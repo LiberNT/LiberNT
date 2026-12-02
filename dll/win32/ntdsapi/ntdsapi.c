@@ -25,6 +25,7 @@
 #include "winuser.h"
 #include "ntdsapi.h"
 #ifdef __REACTOS__
+#include "dsparse.h"
 #include "rpc.h"
 #define SECURITY_WIN32
 #include "sspi.h"
@@ -184,6 +185,171 @@ DWORD WINAPI DsMakeSpnW(LPCWSTR svc_class, LPCWSTR svc_name,
 
     return ERROR_SUCCESS;
 }
+
+#ifdef __REACTOS__
+struct spn_parts
+{
+    DWORD start[3];
+    DWORD len[3];
+    BOOL has_port;
+    USHORT port;
+};
+
+enum { SPN_CLASS, SPN_NAME, SPN_INSTANCE };
+
+static DWORD parse_spn(const WCHAR *spn, DWORD len, struct spn_parts *parts)
+{
+    DWORD first, second, end, i;
+    ULONG port = 0;
+
+    for (first = 0; first < len && spn[first] != '/'; first++)
+        ;
+    if (first == len)
+        return ERROR_INVALID_PARAMETER;
+    for (second = first + 1; second < len && spn[second] != '/'; second++)
+        ;
+    for (i = second + 1; i < len; i++)
+    {
+        if (spn[i] == '/')
+            return ERROR_INVALID_PARAMETER;
+    }
+    parts->start[SPN_CLASS] = 0;
+    parts->len[SPN_CLASS] = first;
+    parts->start[SPN_INSTANCE] = first + 1;
+    for (end = first + 1; end < second && spn[end] != ':'; end++)
+        ;
+    parts->len[SPN_INSTANCE] = end - parts->start[SPN_INSTANCE];
+    parts->has_port = end < second;
+    for (i = end + 1; parts->has_port && i < second && spn[i] >= '0' && spn[i] <= '9'; i++)
+        port = port * 10 + (spn[i] - '0');
+    parts->port = (USHORT)port;
+    if (second < len)
+    {
+        parts->start[SPN_NAME] = second + 1;
+        parts->len[SPN_NAME] = len - parts->start[SPN_NAME];
+    }
+    else
+    {
+        parts->start[SPN_NAME] = parts->start[SPN_INSTANCE];
+        parts->len[SPN_NAME] = parts->len[SPN_INSTANCE];
+    }
+    return ERROR_SUCCESS;
+}
+
+/* The counted forms report one more character for the piece that ends the string */
+static DWORD spn_part_size(const struct spn_parts *parts, int part, DWORD total, BOOL counted)
+{
+    DWORD size = parts->len[part] + 1;
+
+    if (counted && parts->start[part] + parts->len[part] == total)
+        size++;
+    return size;
+}
+
+static DWORD crack_spn(const void *spn, BOOL ansi, DWORD total, BOOL counted, DWORD **sizes, void **outs,
+                       USHORT *port)
+{
+    struct spn_parts parts;
+    BOOL overflow = FALSE;
+    WCHAR *wide = NULL;
+    DWORD ret, i, need;
+    int part;
+
+    if (ansi)
+    {
+        if (!(wide = malloc(total * sizeof(WCHAR))))
+            return ERROR_NOT_ENOUGH_MEMORY;
+        for (i = 0; i < total; i++)
+            wide[i] = (unsigned char)((const char *)spn)[i];
+    }
+    ret = parse_spn(ansi ? wide : spn, total, &parts);
+    free(wide);
+    if (ret)
+        return ret;
+    for (part = SPN_CLASS; part <= SPN_INSTANCE; part++)
+    {
+        if (!sizes[part] || !outs[part])
+            continue;
+        need = spn_part_size(&parts, part, total, counted);
+        if (*sizes[part] < need)
+        {
+            *sizes[part] = need;
+            overflow = TRUE;
+            continue;
+        }
+        if (ansi)
+        {
+            memcpy(outs[part], (const char *)spn + parts.start[part], parts.len[part]);
+            ((char *)outs[part])[parts.len[part]] = 0;
+        }
+        else
+        {
+            memcpy(outs[part], (const WCHAR *)spn + parts.start[part], parts.len[part] * sizeof(WCHAR));
+            ((WCHAR *)outs[part])[parts.len[part]] = 0;
+        }
+        *sizes[part] = need;
+    }
+    if (port && (!counted || parts.has_port))
+        *port = parts.port;
+    return overflow && !counted ? ERROR_BUFFER_OVERFLOW : ERROR_SUCCESS;
+}
+
+DWORD WINAPI DsCrackSpn2W(LPCWSTR spn, DWORD len, DWORD *class_size, LPWSTR class_name, DWORD *name_size,
+                          LPWSTR name, DWORD *instance_size, LPWSTR instance, USHORT *port)
+{
+    DWORD *sizes[3] = { class_size, name_size, instance_size };
+    void *outs[3] = { class_name, name, instance };
+
+    TRACE("(%s, %lu, %p, %p, %p, %p, %p, %p, %p)\n", debugstr_wn(spn, len), len, class_size, class_name, name_size,
+          name, instance_size, instance, port);
+
+    if (!spn || !len)
+        return ERROR_INVALID_PARAMETER;
+    return crack_spn(spn, FALSE, len, TRUE, sizes, outs, port);
+}
+
+DWORD WINAPI DsCrackSpnW(LPCWSTR spn, DWORD *class_size, LPWSTR class_name, DWORD *name_size, LPWSTR name,
+                         DWORD *instance_size, LPWSTR instance, USHORT *port)
+{
+    DWORD *sizes[3] = { class_size, name_size, instance_size };
+    void *outs[3] = { class_name, name, instance };
+
+    TRACE("(%s, %p, %p, %p, %p, %p, %p, %p)\n", debugstr_w(spn), class_size, class_name, name_size, name,
+          instance_size, instance, port);
+
+    if (!spn || !*spn)
+        return ERROR_INVALID_PARAMETER;
+    return crack_spn(spn, FALSE, lstrlenW(spn), FALSE, sizes, outs, port);
+}
+
+DWORD WINAPI DsCrackSpn2A(LPCSTR spn, DWORD len, DWORD *class_size, LPSTR class_name, DWORD *name_size, LPSTR name,
+                          DWORD *instance_size, LPSTR instance, USHORT *port)
+{
+    DWORD *sizes[3] = { class_size, name_size, instance_size };
+    void *outs[3] = { class_name, name, instance };
+
+    TRACE("(%s, %lu, %p, %p, %p, %p, %p, %p, %p)\n", debugstr_an(spn, len), len, class_size, class_name, name_size,
+          name, instance_size, instance, port);
+
+    if (!spn || !len)
+        return ERROR_INVALID_PARAMETER;
+    return crack_spn(spn, TRUE, len, TRUE, sizes, outs, port);
+}
+
+DWORD WINAPI DsCrackSpnA(LPCSTR spn, DWORD *class_size, LPSTR class_name, DWORD *name_size, LPSTR name,
+                         DWORD *instance_size, LPSTR instance, USHORT *port)
+{
+    DWORD *sizes[3] = { class_size, name_size, instance_size };
+    void *outs[3] = { class_name, name, instance };
+
+    TRACE("(%s, %p, %p, %p, %p, %p, %p, %p)\n", debugstr_a(spn), class_size, class_name, name_size, name,
+          instance_size, instance, port);
+
+    if (!spn || !*spn)
+        return ERROR_INVALID_PARAMETER;
+    return crack_spn(spn, TRUE, lstrlenA(spn), FALSE, sizes, outs, port);
+}
+#endif
 
 /***********************************************************************
  *             DsMakeSpnA (NTDSAPI.@)

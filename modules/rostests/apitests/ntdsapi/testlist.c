@@ -8,11 +8,13 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_CrackSpn(void);
 extern void func_DsBind(void);
 extern void func_PasswordCredentials(void);
 
 const struct test winetest_testlist[] =
 {
+    { "CrackSpn", func_CrackSpn },
     { "DsBind", func_DsBind },
     { "PasswordCredentials", func_PasswordCredentials },
     { 0, 0 }

@@ -1,5 +1,5 @@
 
-add_definitions(-D_NTDSAPI_)
+add_definitions(-D_NTDSAPI_ -D_DSPARSE_)
 spec2def(ntdsapi.dll ntdsapi.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
