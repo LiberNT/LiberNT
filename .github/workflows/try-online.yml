@@ -1,9 +1,5 @@
 name: Try online
 on:
-  workflow_run:
-    workflows: [Build]
-    types: [completed]
-    branches: [master]
   pull_request:
     paths:
       - .github/workflows/try-online.yml
@@ -11,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: Build run id (empty for the newest successful master build)
+        description: Build run id; the website passes the run of each release it publishes (empty for the newest successful master build)
         required: false
 
 permissions:
@@ -25,13 +21,11 @@ concurrency:
 
 jobs:
   desktop:
-    if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
       run: ${{ steps.build.outputs.run }}
     steps:
-    # Always the newest master build: an older build that finishes last must not replace a newer desktop
     - name: Find the build
       id: build
       env:
