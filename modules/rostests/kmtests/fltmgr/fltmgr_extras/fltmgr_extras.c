@@ -461,6 +461,41 @@ PreWrite(
     return NoPostCallback(LastWriteResult);
 }
 
+static volatile LONG QocMode;
+static NTSTATUS QocRequest[4], QocRetrieve[6], QocReadRequest;
+static ULONG QocSize[6];
+static PVOID QocPlain;
+static ULONG QocPlainSize;
+
+static
+FLT_POSTOP_CALLBACK_STATUS
+FLTAPI
+PostCreate(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_opt_ PVOID CompletionContext,
+    _In_ FLT_POST_OPERATION_FLAGS Flags)
+{
+    static const ULONG Classes[6] = { QoCFileStatInformation, QoCFileLxInformation, QoCFileEaInformation,
+                                      QoCFileUsnInformation, QoCFileSecurityInformation, 0x20 };
+    ULONG Index;
+    PVOID Info;
+
+    UNREFERENCED_PARAMETER(FltObjects);
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (CompletionContext == NULL)
+        return FLT_POSTOP_FINISHED_PROCESSING;
+    for (Index = 0; Index < RTL_NUMBER_OF(Classes); Index++)
+    {
+        Info = NULL;
+        QocRetrieve[Index] = FltRetrieveFileInfoOnCreateCompletionEx(Filter, Data, Classes[Index], &QocSize[Index],
+                                                                     &Info);
+    }
+    QocPlain = FltRetrieveFileInfoOnCreateCompletion(Filter, Data, QoCFileStatInformation, &QocPlainSize);
+    return FLT_POSTOP_FINISHED_PROCESSING;
+}
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -470,6 +505,17 @@ PreCreate(
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
     *CompletionContext = NULL;
+    if (QocMode && IsTestFile(Data))
+    {
+        QocRequest[0] = FltRequestFileInfoOnCreateCompletion(Filter, Data, QoCFileSecurityInformation);
+        QocRequest[1] = FltRequestFileInfoOnCreateCompletion(Filter, Data, QoCFileStatInformation | QoCFileLxInformation |
+                                                                               QoCFileEaInformation | QoCFileUsnInformation);
+        QocRequest[2] = FltRequestSecurityInfoOnCreateCompletion(Filter, Data, OWNER_SECURITY_INFORMATION |
+                                                                                   DACL_SECURITY_INFORMATION);
+        QocRequest[3] = FltRequestFileInfoOnCreateCompletion(Filter, Data, QoCFileStatInformation);
+        *CompletionContext = (PVOID)1;
+        return FLT_PREOP_SYNCHRONIZE;
+    }
     if (QueryMode && IsTestFile(Data))
         InterlockedIncrement(&QueryCreates);
     if (OplockMode == OPLOCK_MODE_ATOMIC && IsTestFile(Data) &&
@@ -532,6 +578,15 @@ PreRead(
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
     *CompletionContext = NULL;
+    if (QocMode && IsTestFile(Data))
+    {
+        ULONG Size;
+        PVOID Info;
+
+        QocReadRequest = FltRequestFileInfoOnCreateCompletion(Filter, Data, QoCFileStatInformation);
+        QocRetrieve[5] = FltRetrieveFileInfoOnCreateCompletionEx(Filter, Data, QoCFileStatInformation, &Size, &Info);
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
     if (ReissueMode && IsTestFile(Data))
     {
         InterlockedIncrement(&ReissuePreReads);
@@ -611,7 +666,7 @@ InstanceQueryTeardown(
 
 static CONST FLT_OPERATION_REGISTRATION Operations[] =
 {
-    { IRP_MJ_CREATE, 0, PreCreate, NULL },
+    { IRP_MJ_CREATE, 0, PreCreate, PostCreate },
     { IRP_MJ_READ, 0, PreRead, PostRead },
     { IRP_MJ_LOCK_CONTROL, 0, PreLockControl, NULL },
     { IRP_MJ_FILE_SYSTEM_CONTROL, 0, PreFsControl, NULL },
@@ -2241,6 +2296,65 @@ TestNotifyChange(VOID)
 
 static
 VOID
+TestQueryOnCreate(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\QocFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Offset;
+    UCHAR Data[100] = { 0 };
+    HANDLE File, Second;
+    NTSTATUS Status;
+    ULONG Index;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Offset.QuadPart = 0;
+    Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Data, sizeof(Data), &Offset, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    for (Index = 0; Index < 6; Index++)
+    {
+        QocRetrieve[Index] = 0x5555;
+        QocSize[Index] = 0x5555;
+    }
+    QocMode = 1;
+    Status = ZwCreateFile(&Second, GENERIC_READ | SYNCHRONIZE, &Attributes, &IoStatus, NULL, 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(QocRequest[0], STATUS_INVALID_PARAMETER_3);
+    ok_eq_hex(QocRequest[1], STATUS_SUCCESS);
+    ok_eq_hex(QocRequest[2], STATUS_SUCCESS);
+    ok_eq_hex(QocRequest[3], STATUS_SUCCESS);
+    for (Index = 0; Index < 6; Index++)
+    {
+        ok(QocRetrieve[Index] == STATUS_NOT_SUPPORTED, "class %lu: %lx\n", Index, QocRetrieve[Index]);
+        ok(QocSize[Index] == 0, "class %lu: size %lu\n", Index, QocSize[Index]);
+    }
+    ok(QocPlain == NULL, "information without a file system answer: %p\n", QocPlain);
+    ok_eq_ulong(QocPlainSize, 0UL);
+    if (NT_SUCCESS(Status))
+    {
+        QocRetrieve[5] = 0x5555;
+        Status = ZwReadFile(Second, NULL, NULL, NULL, &IoStatus, Data, 16, &Offset, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_hex(QocReadRequest, STATUS_INVALID_PARAMETER_2);
+        ok_eq_hex(QocRetrieve[5], STATUS_NOT_SUPPORTED);
+        ZwClose(Second);
+    }
+    QocMode = 0;
+    ZwClose(File);
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -2339,6 +2453,7 @@ TestRun(VOID)
     TestBypassIoVeto();
     TestReissue();
     TestNotifyChange();
+    TestQueryOnCreate();
     ok_eq_long(CreateChecked, 1L);
     ok_eq_long(ReadChecked, 1L);
 
