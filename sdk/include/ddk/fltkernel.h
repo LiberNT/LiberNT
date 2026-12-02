@@ -3932,7 +3932,6 @@ FltPropagateActivityIdToThread(
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
 NTSTATUS
-NTAPI
 FltGetFsZeroingOffset(
     _In_ PFLT_CALLBACK_DATA Data,
     _Out_ PULONG ZeroingOffset
@@ -3940,14 +3939,12 @@ FltGetFsZeroingOffset(
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
 NTSTATUS
-NTAPI
 FltSetFsZeroingOffsetRequired(
     _In_ PFLT_CALLBACK_DATA Data
     );
 
 _IRQL_requires_max_(DISPATCH_LEVEL)
 NTSTATUS
-NTAPI
 FltSetFsZeroingOffset(
     _In_ PFLT_CALLBACK_DATA Data,
     _In_ ULONG ZeroingOffset

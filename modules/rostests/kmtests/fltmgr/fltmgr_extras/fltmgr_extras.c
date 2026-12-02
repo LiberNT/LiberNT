@@ -1,0 +1,406 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Filter Manager callback data extension routine test driver
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <kmt_test.h>
+#include <fltkernel.h>
+
+#define NDEBUG
+#include <debug.h>
+
+#include "fltmgr_extras.h"
+
+static KMT_MESSAGE_HANDLER TestMessageHandler;
+
+static WCHAR ServicePath[260];
+static PDRIVER_OBJECT TestDriverObject;
+static PFLT_FILTER Filter;
+static LONG CreateChecked, ReadChecked;
+
+static const GUID TestActivity = { 0x5a6b7c8d, 0x1234, 0x4321, { 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 } };
+
+static
+BOOLEAN
+IsTestFile(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    static const WCHAR Suffix[] = L"FltMgrExtras.tmp";
+    PFILE_OBJECT FileObject = Data->Iopb->TargetFileObject;
+    USHORT SuffixLength = sizeof(Suffix) - sizeof(WCHAR);
+    UNICODE_STRING Tail;
+
+    if (FileObject == NULL || FileObject->FileName.Length < SuffixLength)
+        return FALSE;
+    Tail.Buffer = (PWCHAR)((PUCHAR)FileObject->FileName.Buffer + FileObject->FileName.Length - SuffixLength);
+    Tail.Length = Tail.MaximumLength = SuffixLength;
+    return RtlCompareUnicodeString(&Tail, &(UNICODE_STRING){ SuffixLength, SuffixLength, (PWCHAR)Suffix }, TRUE) == 0;
+}
+
+static
+VOID
+CheckIrpData(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects)
+{
+    IO_PRIORITY_INFO Info;
+    COPY_INFORMATION Copy;
+    PFLT_CALLBACK_DATA Other = NULL;
+    GUID Guid;
+    ULONG Offset;
+    NTSTATUS Status;
+
+    ok(Data->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION, "not an IRP operation\n");
+
+    ok_eq_hex(FltGetActivityIdCallbackData(Data, &Guid), STATUS_NOT_FOUND);
+    ok_eq_hex(FltSetActivityIdCallbackData(Data, &TestActivity), STATUS_SUCCESS);
+    RtlZeroMemory(&Guid, sizeof(Guid));
+    ok_eq_hex(FltGetActivityIdCallbackData(Data, &Guid), STATUS_SUCCESS);
+    ok(IsEqualGUID(&Guid, &TestActivity), "another activity identifier\n");
+
+    ok_eq_int(FltGetIoPriorityHintFromCallbackData(Data), IoPriorityNormal);
+    ok_eq_int(FltGetIoPriorityHint(Data), IoPriorityNormal);
+    ok_eq_hex(FltSetIoPriorityHintIntoCallbackData(Data, IoPriorityVeryLow), STATUS_SUCCESS);
+    ok_eq_int(FltGetIoPriorityHintFromCallbackData(Data), IoPriorityVeryLow);
+    ok_eq_int(FltGetIoPriorityHint(Data), IoPriorityVeryLow);
+    IoInitializePriorityInfo(&Info);
+    ok_eq_hex(FltRetrieveIoPriorityInfo(Data, NULL, NULL, &Info), STATUS_SUCCESS);
+    ok_eq_int(Info.IoPriority, IoPriorityVeryLow);
+    ok_eq_hex(FltSetIoPriorityHintIntoCallbackData(Data, IoPriorityNormal), STATUS_SUCCESS);
+
+    Offset = 0x5555;
+    ok_eq_hex(FltGetFsZeroingOffset(Data, &Offset), STATUS_NOT_FOUND);
+    ok_eq_ulong(Offset, 0x5555UL);
+    ok_eq_hex(FltSetFsZeroingOffset(Data, 0x200), STATUS_NOT_FOUND);
+
+    RtlFillMemory(&Copy, sizeof(Copy), 0x55);
+    ok_eq_hex(FltGetCopyInformationFromCallbackData(Data, &Copy), STATUS_NOT_FOUND);
+    ok(FltGetIoAttributionHandleFromCallbackData(Data) == NULL, "an attribution handle\n");
+
+    Status = FltAllocateCallbackData(FltObjects->Instance, FltObjects->FileObject, &Other);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_eq_hex(Other->Flags, FLTFL_CALLBACK_DATA_IRP_OPERATION | FLTFL_CALLBACK_DATA_GENERATED_IO);
+        ok_eq_hex(FltPropagateIrpExtension(Data, Other, 0), STATUS_INVALID_PARAMETER);
+        FltFreeCallbackData(Other);
+    }
+    ok_eq_hex(FltPropagateIrpExtension(Data, Data, 0), STATUS_SUCCESS);
+}
+
+static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+PreCreate(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
+{
+    *CompletionContext = NULL;
+    if (IsTestFile(Data) && InterlockedCompareExchange(&CreateChecked, 1, 0) == 0)
+        CheckIrpData(Data, FltObjects);
+    return FLT_PREOP_SUCCESS_NO_CALLBACK;
+}
+
+static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+PreRead(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
+{
+    *CompletionContext = NULL;
+    if (IsTestFile(Data) && InterlockedCompareExchange(&ReadChecked, 1, 0) == 0)
+        CheckIrpData(Data, FltObjects);
+    return FLT_PREOP_SUCCESS_NO_CALLBACK;
+}
+
+static
+NTSTATUS
+FLTAPI
+InstanceSetup(
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ FLT_INSTANCE_SETUP_FLAGS Flags,
+    _In_ DEVICE_TYPE VolumeDeviceType,
+    _In_ FLT_FILESYSTEM_TYPE VolumeFilesystemType)
+{
+    UNREFERENCED_PARAMETER(FltObjects);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(VolumeFilesystemType);
+
+    return VolumeDeviceType == FILE_DEVICE_DISK_FILE_SYSTEM ? STATUS_SUCCESS : STATUS_FLT_DO_NOT_ATTACH;
+}
+
+static
+NTSTATUS
+FLTAPI
+InstanceQueryTeardown(
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ FLT_INSTANCE_QUERY_TEARDOWN_FLAGS Flags)
+{
+    UNREFERENCED_PARAMETER(FltObjects);
+    UNREFERENCED_PARAMETER(Flags);
+
+    return STATUS_SUCCESS;
+}
+
+static CONST FLT_OPERATION_REGISTRATION Operations[] =
+{
+    { IRP_MJ_CREATE, 0, PreCreate, NULL },
+    { IRP_MJ_READ, 0, PreRead, NULL },
+    { IRP_MJ_OPERATION_END }
+};
+
+static CONST FLT_REGISTRATION Registration =
+{
+    sizeof(FLT_REGISTRATION),
+    FLT_REGISTRATION_VERSION,
+    0,
+    NULL,
+    Operations,
+    NULL,
+    InstanceSetup,
+    InstanceQueryTeardown,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL,
+    NULL
+};
+
+static
+NTSTATUS
+WriteInstanceRegistry(VOID)
+{
+    static WCHAR InstanceName[] = L"FltMgrExtras Instance";
+    static WCHAR Altitude[] = L"370129";
+    WCHAR Path[320];
+    ULONG Flags = 0;
+    NTSTATUS Status;
+
+    RtlStringCbPrintfW(Path, sizeof(Path), L"%ls\\Instances", ServicePath);
+    Status = RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, Path);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Path, L"DefaultInstance", REG_SZ, InstanceName,
+                                   sizeof(InstanceName));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlStringCbPrintfW(Path, sizeof(Path), L"%ls\\Instances\\%ls", ServicePath, InstanceName);
+    Status = RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, Path);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Path, L"Altitude", REG_SZ, Altitude, sizeof(Altitude));
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, Path, L"Flags", REG_DWORD, &Flags, sizeof(Flags));
+}
+
+static
+VOID
+TestNonIrpData(VOID)
+{
+    ULONG64 Storage[(sizeof(FLT_CALLBACK_DATA) + sizeof(ULONG64) - 1) / sizeof(ULONG64)];
+    PFLT_CALLBACK_DATA Data = (PFLT_CALLBACK_DATA)Storage;
+    FLT_IO_PARAMETER_BLOCK Iopb;
+    IO_PRIORITY_INFO Info;
+    COPY_INFORMATION Copy;
+    GUID Guid = TestActivity;
+    LPCGUID Original = NULL;
+    ULONG Offset = 0x5555;
+
+    RtlZeroMemory(Storage, sizeof(Storage));
+    RtlZeroMemory(&Iopb, sizeof(Iopb));
+    Data->Flags = FLTFL_CALLBACK_DATA_FAST_IO_OPERATION;
+    *(PFLT_IO_PARAMETER_BLOCK *)&Data->Iopb = &Iopb;
+
+    ok_eq_hex(FltGetActivityIdCallbackData(Data, &Guid), STATUS_NOT_SUPPORTED);
+    ok_eq_hex(FltSetActivityIdCallbackData(Data, &TestActivity), STATUS_NOT_SUPPORTED);
+    ok_eq_hex(FltPropagateActivityIdToThread(Data, &Guid, &Original), STATUS_NOT_SUPPORTED);
+    ok(Original == NULL, "the original identifier was written\n");
+    ok_eq_hex(FltGetFsZeroingOffset(Data, &Offset), STATUS_INVALID_PARAMETER);
+    ok_eq_ulong(Offset, 0x5555UL);
+    ok_eq_hex(FltSetFsZeroingOffset(Data, 0x200), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(FltSetFsZeroingOffsetRequired(Data), STATUS_INVALID_PARAMETER);
+    RtlFillMemory(&Copy, sizeof(Copy), 0x55);
+    ok_eq_hex(FltGetCopyInformationFromCallbackData(Data, &Copy), STATUS_INVALID_PARAMETER);
+    ok(FltGetIoAttributionHandleFromCallbackData(Data) == NULL, "an attribution handle\n");
+    ok_eq_hex(FltSetIoPriorityHintIntoCallbackData(Data, IoPriorityLow), STATUS_SUCCESS);
+    ok_eq_int(FltGetIoPriorityHintFromCallbackData(Data), IoPriorityNormal);
+    IoInitializePriorityInfo(&Info);
+    ok_eq_hex(FltRetrieveIoPriorityInfo(Data, NULL, NULL, &Info), STATUS_SUCCESS);
+    ok_eq_int(Info.IoPriority, IoPriorityNormal);
+    IoInitializePriorityInfo(&Info);
+    ok_eq_hex(FltRetrieveIoPriorityInfo(NULL, NULL, PsGetCurrentThread(), &Info), STATUS_SUCCESS);
+    ok_eq_int(Info.IoPriority, IoPriorityNormal);
+    ok_eq_hex(FltPropagateIrpExtension(Data, Data, 0), STATUS_INVALID_PARAMETER);
+}
+
+static
+VOID
+TestThreadAndFile(
+    _In_ PFILE_OBJECT FileObject)
+{
+    PETHREAD Thread = PsGetCurrentThread();
+    IO_PRIORITY_INFO Input, Output, Current;
+    ULONG Read;
+
+    ok_eq_int(FltGetIoPriorityHintFromThread(Thread), IoPriorityNormal);
+    ok_eq_hex(FltSetIoPriorityHintIntoThread(Thread, IoPriorityLow), STATUS_SUCCESS);
+    ok_eq_int(FltGetIoPriorityHintFromThread(Thread), IoPriorityLow);
+    ok_eq_hex(FltSetIoPriorityHintIntoThread(Thread, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(FltSetIoPriorityHintIntoThread(Thread, IoPriorityNormal), STATUS_SUCCESS);
+
+    ok_eq_int(FltGetIoPriorityHintFromFileObject(FileObject), IoPriorityNormal);
+    ok_eq_hex(FltSetIoPriorityHintIntoFileObject(FileObject, IoPriorityHigh), STATUS_SUCCESS);
+    ok_eq_int(FltGetIoPriorityHintFromFileObject(FileObject), IoPriorityHigh);
+    ok_eq_hex(FltSetIoPriorityHintIntoFileObject(FileObject, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(FltSetIoPriorityHintIntoFileObject(FileObject, IoPriorityNormal), STATUS_SUCCESS);
+
+    IoInitializePriorityInfo(&Current);
+    ok_eq_hex(FltRetrieveIoPriorityInfo(NULL, NULL, Thread, &Current), STATUS_SUCCESS);
+    Input = Current;
+    Input.IoPriority = IoPriorityLow;
+    RtlFillMemory(&Output, sizeof(Output), 0x55);
+    Output.Size = sizeof(Output);
+    ok_eq_hex(FltApplyPriorityInfoThread(&Input, &Output, Thread), STATUS_SUCCESS);
+    ok_eq_ulong(Output.Size, (ULONG)sizeof(Output));
+    ok_eq_ulong(Output.ThreadPriority, Current.ThreadPriority);
+    ok_eq_int(Output.IoPriority, IoPriorityNormal);
+    ok_eq_ulong(Output.PagePriority, Current.PagePriority);
+    ok_eq_int(FltGetIoPriorityHintFromThread(Thread), IoPriorityLow);
+    Read = 0xFF;
+    ZwQueryInformationThread(NtCurrentThread(), ThreadIoPriority, &Read, sizeof(Read), NULL);
+    ok_eq_ulong(Read, (ULONG)IoPriorityLow);
+    ok_eq_hex(FltApplyPriorityInfoThread(&Output, NULL, Thread), STATUS_SUCCESS);
+    ok_eq_int(FltGetIoPriorityHintFromThread(Thread), IoPriorityNormal);
+}
+
+static
+VOID
+TestRun(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    LARGE_INTEGER ByteOffset;
+    PUCHAR Buffer;
+    HANDLE File;
+    NTSTATUS Status;
+
+    Status = WriteInstanceRegistry();
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = FltRegisterFilter(TestDriverObject, &Registration, &Filter);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        Filter = NULL;
+        return;
+    }
+    Status = FltStartFiltering(Filter);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    TestNonIrpData();
+
+    Buffer = ExAllocatePoolZero(NonPagedPoolNx, PAGE_SIZE, 'xEtF');
+    ok(Buffer != NULL, "no buffer\n");
+    if (Buffer == NULL)
+    {
+        FltUnregisterFilter(Filter);
+        Filter = NULL;
+        return;
+    }
+
+    CreateChecked = ReadChecked = 0;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_NO_INTERMEDIATE_BUFFERING | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ByteOffset.QuadPart = 0;
+        Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 512, &ByteOffset, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 512, &ByteOffset, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            TestThreadAndFile(FileObject);
+            ObDereferenceObject(FileObject);
+        }
+        ZwClose(File);
+    }
+    ExFreePoolWithTag(Buffer, 'xEtF');
+    ok_eq_long(CreateChecked, 1L);
+    ok_eq_long(ReadChecked, 1L);
+
+    FltUnregisterFilter(Filter);
+    Filter = NULL;
+}
+
+NTSTATUS
+TestEntry(
+    IN PDRIVER_OBJECT DriverObject,
+    IN PCUNICODE_STRING RegistryPath,
+    OUT PCWSTR *DeviceName,
+    IN OUT INT *Flags)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Flags);
+
+    TestDriverObject = DriverObject;
+    if (RegistryPath->Length >= sizeof(ServicePath))
+        return STATUS_NAME_TOO_LONG;
+    RtlCopyMemory(ServicePath, RegistryPath->Buffer, RegistryPath->Length);
+    ServicePath[RegistryPath->Length / sizeof(WCHAR)] = UNICODE_NULL;
+
+    *DeviceName = L"FltMgrExtras";
+    KmtRegisterMessageHandler(0, NULL, TestMessageHandler);
+    return STATUS_SUCCESS;
+}
+
+VOID
+TestUnload(
+    IN PDRIVER_OBJECT DriverObject)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(DriverObject);
+
+    if (Filter != NULL)
+    {
+        FltUnregisterFilter(Filter);
+        Filter = NULL;
+    }
+}
+
+static
+NTSTATUS
+TestMessageHandler(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN ULONG ControlCode,
+    IN PVOID Buffer OPTIONAL,
+    IN SIZE_T InLength,
+    IN OUT PSIZE_T OutLength)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(InLength);
+    UNREFERENCED_PARAMETER(OutLength);
+
+    if (ControlCode != IOCTL_FLTEXTRAS_RUN)
+        return STATUS_NOT_SUPPORTED;
+
+    TestRun();
+    return STATUS_SUCCESS;
+}

@@ -41,7 +41,7 @@
  @ stub FltAllocateFileLock
  @ stdcall FltAllocateGenericWorkItem()
  @ stdcall FltAllocatePoolAlignedWithTag(ptr long ptr long)
- @ stub FltApplyPriorityInfoThread
+ @ stdcall FltApplyPriorityInfoThread(ptr ptr ptr)
  @ stdcall FltAttachVolumeAtAltitude(ptr ptr ptr ptr ptr)
  @ stdcall FltCancelFileOpen(ptr ptr)
  @ stdcall FltCancelIo(ptr)
@@ -112,11 +112,11 @@
  @ stub FltFreeOpenReparseList
  @ stdcall FltFreePoolAlignedWithTag(ptr ptr long)
  @ stdcall FltFsControlFile(ptr ptr long ptr long ptr long ptr)
- @ stub FltGetActivityIdCallbackData
+ @ stdcall FltGetActivityIdCallbackData(ptr ptr)
  @ stdcall FltGetBottomInstance(ptr ptr)
  @ stdcall FltGetContexts(ptr long ptr)
  @ stdcall FltGetContextsEx(ptr long ptr ptr)
- @ stub FltGetCopyInformationFromCallbackData
+ @ stdcall FltGetCopyInformationFromCallbackData(ptr ptr)
  @ stdcall FltGetDeviceObject(ptr ptr)
  @ stdcall FltGetEcpListFromCallbackData(ptr ptr ptr)
  @ stdcall FltGetFileContext(ptr ptr ptr)
@@ -124,15 +124,15 @@
  @ stdcall FltGetFilterFromInstance(ptr ptr)
  @ stdcall FltGetFilterFromName(ptr ptr)
  @ stdcall FltGetFilterInformation(ptr long ptr long ptr)
- @ stub FltGetFsZeroingOffset
+ @ cdecl FltGetFsZeroingOffset(ptr ptr)
  @ stdcall FltGetInstanceContext(ptr ptr)
  @ stdcall FltGetInstanceInformation(ptr long ptr long ptr)
- @ stub FltGetIoAttributionHandleFromCallbackData
+ @ stdcall FltGetIoAttributionHandleFromCallbackData(ptr)
  @ stub FltGetIoCacheIntention
- @ stub FltGetIoPriorityHint
- @ stub FltGetIoPriorityHintFromCallbackData
- @ stub FltGetIoPriorityHintFromFileObject
- @ stub FltGetIoPriorityHintFromThread
+ @ stdcall FltGetIoPriorityHint(ptr)
+ @ stdcall FltGetIoPriorityHintFromCallbackData(ptr)
+ @ stdcall FltGetIoPriorityHintFromFileObject(ptr)
+ @ stdcall FltGetIoPriorityHintFromThread(ptr)
  @ stdcall FltGetIrpName(long)
  @ stdcall FltGetLowerInstance(ptr ptr)
  @ stdcall FltGetNewSystemBufferAddress(ptr)
@@ -197,8 +197,8 @@
  @ stdcall FltPrepareComplete(ptr ptr ptr)
  @ stdcall FltPrepareToReuseEcp(ptr ptr)
  @ stub FltProcessFileLock
- @ stub FltPropagateActivityIdToThread
- @ stub FltPropagateIrpExtension
+ @ stdcall FltPropagateActivityIdToThread(ptr ptr ptr)
+ @ stdcall FltPropagateIrpExtension(ptr ptr long)
  @ stdcall FltPurgeFileNameInformationCache(ptr ptr)
  @ stdcall FltQueryDirectoryFile(ptr ptr ptr long long long ptr long ptr)
  @ stdcall FltQueryDirectoryFileEx(ptr ptr ptr long long long ptr ptr)
@@ -231,24 +231,24 @@
  @ fastcall FltRetainSwappedBufferMdlAddress(ptr)
  @ stub FltRetrieveFileInfoOnCreateCompletion
  @ stub FltRetrieveFileInfoOnCreateCompletionEx
- @ stub FltRetrieveIoPriorityInfo
+ @ stdcall FltRetrieveIoPriorityInfo(ptr ptr ptr ptr)
  @ stdcall FltReuseCallbackData(ptr)
  @ stdcall FltRollbackComplete(ptr ptr ptr)
  @ stdcall FltRollbackEnlistment(ptr ptr ptr)
- @ stub FltSetActivityIdCallbackData
+ @ stdcall FltSetActivityIdCallbackData(ptr ptr)
  @ stdcall FltSetCallbackDataDirty(ptr)
  @ stdcall FltSetCancelCompletion(ptr ptr)
  @ stdcall FltSetEaFile(ptr ptr ptr long)
  @ stdcall FltSetEcpListIntoCallbackData(ptr ptr ptr)
  @ stdcall FltSetFileContext(ptr ptr long ptr ptr)
- @ stub FltSetFsZeroingOffset
- @ stub FltSetFsZeroingOffsetRequired
+ @ cdecl FltSetFsZeroingOffset(ptr long)
+ @ cdecl FltSetFsZeroingOffsetRequired(ptr)
  @ stdcall FltSetInformationFile(ptr ptr ptr long long)
  @ stdcall FltSetInstanceContext(ptr long ptr ptr)
  @ stub FltSetIoCacheIntention
- @ stub FltSetIoPriorityHintIntoCallbackData
- @ stub FltSetIoPriorityHintIntoFileObject
- @ stub FltSetIoPriorityHintIntoThread
+ @ stdcall FltSetIoPriorityHintIntoCallbackData(ptr long)
+ @ stdcall FltSetIoPriorityHintIntoFileObject(ptr long)
+ @ stdcall FltSetIoPriorityHintIntoThread(ptr long)
  @ stub FltSetQuotaInformationFile
  @ stdcall FltSetSecurityObject(ptr ptr long ptr)
  @ stdcall FltSetStreamContext(ptr ptr long ptr ptr)
