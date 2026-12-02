@@ -845,10 +845,10 @@ AfdStreamSocketSuperConnect(
     if (!ConnectReq)
         return UnlockAndMaybeComplete(FCB, STATUS_NO_MEMORY, Irp, 0);
 
-    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress) ||
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress) ||
         !TaIsValidTransportAddress(&ConnectReq->RemoteAddress,
                                    IrpSp->Parameters.DeviceIoControl.InputBufferLength -
-                                   FIELD_OFFSET(AFD_CONNECT_INFO, RemoteAddress)))
+                                   FIELD_OFFSET(AFD_SUPER_CONNECT_INFO, RemoteAddress)))
     {
         return UnlockAndMaybeComplete(FCB, STATUS_INVALID_PARAMETER, Irp, 0);
     }
