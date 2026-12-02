@@ -2928,7 +2928,7 @@ NtfsFsdQueryInformation(_In_    PDEVICE_OBJECT VolumeDeviceObject,
             break;
         }
         default:
-            Status = STATUS_INVALID_DEVICE_REQUEST;
+            Status = STATUS_INVALID_PARAMETER;
             break;
     }
 
