@@ -575,6 +575,7 @@ MiInitializePhase0(
             MiReleaseSystemPtes(&MiSystem, Window, PAGE_SIZE / sizeof(PMI_PTE));
     }
 
+    MiDbgInitializeMapping();
     MiSystem.SystemPtes->DefaultStackPages = KERNEL_STACK_SIZE >> PAGE_SHIFT;
     MmNumberOfSystemPtes = (ULONG)(SystemPteBytes >> PAGE_SHIFT);
 
