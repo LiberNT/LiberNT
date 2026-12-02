@@ -74,6 +74,8 @@ list(APPEND SOURCE
     _ismbbalpha_l.c
     iswcntrl.c
     minmax.c
+    fabs_special.c
+    remainder_special.c
     strcmp.c
     wcsset_s.c
     wcsnset_s.c
