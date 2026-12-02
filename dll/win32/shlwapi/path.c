@@ -136,14 +136,10 @@ void WINAPI PathRemoveArgsA(LPSTR lpszPath)
   if(lpszPath)
   {
     LPSTR lpszArgs = PathGetArgsA(lpszPath);
-    if (*lpszArgs)
-      lpszArgs[-1] = '\0';
-    else
-    {
-      LPSTR lpszLastChar = CharPrevA(lpszPath, lpszArgs);
-      if(*lpszLastChar == ' ')
-        *lpszLastChar = '\0';
-    }
+    while (lpszArgs > lpszPath && lpszArgs[-1] == ' ')
+      lpszArgs--;
+    if (*lpszArgs == ' ')
+      *lpszArgs = '\0';
   }
 }
 
@@ -159,8 +155,10 @@ void WINAPI PathRemoveArgsW(LPWSTR lpszPath)
   if(lpszPath)
   {
     LPWSTR lpszArgs = PathGetArgsW(lpszPath);
-    if (*lpszArgs || (lpszArgs > lpszPath && lpszArgs[-1] == ' '))
-      lpszArgs[-1] = '\0';
+    while (lpszArgs > lpszPath && lpszArgs[-1] == ' ')
+      lpszArgs--;
+    if (*lpszArgs == ' ')
+      *lpszArgs = '\0';
   }
 }
 

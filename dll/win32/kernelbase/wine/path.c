@@ -1735,7 +1735,12 @@ char * WINAPI PathGetArgsA(const char *path)
     while (*path)
     {
         if (*path == ' ' && !seen_quote)
-            return (char *)path + 1;
+        {
+            do
+                path++;
+            while (*path == ' ');
+            break;
+        }
 
         if (*path == '"')
             seen_quote = !seen_quote;
@@ -1757,7 +1762,12 @@ WCHAR * WINAPI PathGetArgsW(const WCHAR *path)
     while (*path)
     {
         if (*path == ' ' && !seen_quote)
-            return (WCHAR *)path + 1;
+        {
+            do
+                path++;
+            while (*path == ' ');
+            break;
+        }
 
         if (*path == '"')
             seen_quote = !seen_quote;
