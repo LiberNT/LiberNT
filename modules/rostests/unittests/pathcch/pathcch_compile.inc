@@ -94,6 +94,16 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\work");
+    ok_hr(hr, S_OK);
+    hr = PathCchAppendEx(szPathOut, _countof(szPathOut), L"logs", PATHCCH_NONE);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\logs");
+
+    hr = PathCchAppendEx(szPathOut, _countof(szPathOut), L"\\\\node\\team\\notes.txt", PATHCCH_NONE);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\node\\team\\notes.txt");
+
 #ifdef __cplusplus // Won't compile in C; is OK in C++
     psz = NULL;
     hr = PathCchFindExtension(const_cast<PWSTR>(szCanonPath), _countof(szCanonPath), &psz);
