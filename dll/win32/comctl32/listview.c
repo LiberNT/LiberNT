@@ -286,6 +286,7 @@ typedef struct tagLISTVIEW_INFO
   INT nExplicitListWidth;
   BOOL bListWidthFitted;
   INT nHoverItem;
+  INT nLabelCharWidth;
 #endif
   INT nItemHeight;
   INT nItemWidth;
@@ -441,6 +442,7 @@ typedef struct tagLISTVIEW_INFO
 #define DEFAULT_COLUMN_WIDTH 128
 #ifdef __REACTOS__
 #define EMPTY_FITTED_COLUMN_WIDTH 8
+#define LIST_COLUMN_DEFAULT_CHARS 16
 #endif
 
 /* Size of "line" scroll for V & H scrolls */
@@ -3396,11 +3398,16 @@ static INT LISTVIEW_CalculateItemWidth(const LISTVIEW_INFO *infoPtr)
             nItemWidth = infoPtr->nItemCount ? nItemWidth + WIDTH_PADDING : EMPTY_FITTED_COLUMN_WIDTH;
             if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx;
             if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
-            return nItemWidth;
+            return min(nItemWidth, GetSystemMetrics(SM_CXSCREEN));
         }
-        /* In list view the images come on top of the width the labels need, the default width included */
+        /* In list view the default width is a number of characters, and the images come on top of it */
         if (infoPtr->uView == LV_VIEW_LIST)
-            nItemWidth = max(DEFAULT_COLUMN_WIDTH, nItemWidth + WIDTH_PADDING) - WIDTH_PADDING;
+        {
+            nItemWidth = max(LIST_COLUMN_DEFAULT_CHARS * infoPtr->nLabelCharWidth, nItemWidth + WIDTH_PADDING);
+            if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx;
+            if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
+            return min(nItemWidth, GetSystemMetrics(SM_CXSCREEN));
+        }
 #endif
         if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx; 
         if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
@@ -3440,11 +3447,12 @@ static void LISTVIEW_UpdateListWidthForItem(LISTVIEW_INFO *infoPtr,
             item->mask & LVIF_TEXT ? item->pszText : NULL, isW);
     width += WIDTH_PADDING;
     if (!infoPtr->bListWidthFitted)
-        width = max(DEFAULT_COLUMN_WIDTH, width);
+        width = max(LIST_COLUMN_DEFAULT_CHARS * infoPtr->nLabelCharWidth, width);
     if (infoPtr->himlSmall)
         width += infoPtr->iconSize.cx;
     if (infoPtr->himlState)
         width += infoPtr->iconStateSize.cx;
+    width = min(width, GetSystemMetrics(SM_CXSCREEN));
 
     if (width > infoPtr->nItemWidth)
         infoPtr->nItemWidth = width;
@@ -3524,7 +3532,15 @@ static void LISTVIEW_SaveTextMetrics(LISTVIEW_INFO *infoPtr)
     {
 	infoPtr->ntmHeight = tm.tmHeight;
 	infoPtr->ntmMaxCharWidth = tm.tmMaxCharWidth;
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        infoPtr->nLabelCharWidth = tm.tmAveCharWidth;
+#endif
     }
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+    /* Version 5 takes the width of a digit as the width of a character */
+    if (GetTextExtentPoint32A(hdc, "0", 1, &sz))
+        infoPtr->nLabelCharWidth = sz.cx;
+#endif
 
     if (GetTextExtentPoint32A(hdc, "...", 3, &sz))
 	infoPtr->nEllipsisWidth = sz.cx;
