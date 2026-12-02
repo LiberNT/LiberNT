@@ -1672,6 +1672,37 @@ static void test_StrStrNW(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrTrimW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        const WCHAR *trim;
+        BOOL removed;
+        const WCHAR *result;
+    } cases[] =
+    {
+        {L"  alpha  ", L" ", TRUE, L"alpha"},
+        {L"._alpha_.", L"._", TRUE, L"alpha"},
+        {L"alpha beta", L" ", FALSE, L"alpha beta"},
+        {L"\u00b7caf\u00e9\u00b7", L"\u00b7", TRUE, L"caf\u00e9"},
+    };
+    WCHAR buffer[32];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL ret;
+
+        lstrcpyW(buffer, cases[i].source);
+        ret = StrTrimW(buffer, cases[i].trim);
+        ok(ret == cases[i].removed && !lstrcmpW(buffer, cases[i].result),
+           "Case %u: got %d, %s\n", i, ret, wine_dbgstr_w(buffer));
+    }
+}
+#endif
+
 static void test_StrStrNIW(void)
 {
     static const WCHAR emptyW[] = {0};
@@ -2187,6 +2218,9 @@ START_TEST(string)
   test_StrTrimA();
 #endif
   test_StrStrNW();
+#ifdef __REACTOS__
+  test_StrTrimW();
+#endif
   test_StrStrNIW();
   test_StrCatChainW();
   test_printf_format();
