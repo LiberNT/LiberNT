@@ -8,6 +8,7 @@
  */
 
 #include "precomp.h"
+#include <psapi.h>
 
 typedef BOOL (WINAPI *ISWOW64PROC) (HANDLE, PBOOL);
 
@@ -131,8 +132,8 @@ InitializeSystemPage(HWND hwndDlg)
     WCHAR szTime[200];
     WCHAR szOSName[50];
     DWORD Length;
-    DWORDLONG AvailableBytes, UsedBytes;
     MEMORYSTATUSEX mem;
+    PERFORMANCE_INFORMATION Performance;
     WCHAR szFormat[50];
     WCHAR szDesc[50];
     SYSTEM_INFO SysInfo;
@@ -303,17 +304,19 @@ InitializeSystemPage(HWND hwndDlg)
             wsprintfW(szTime, szFormat, (mem.ullTotalPhys/1048576));
             SendDlgItemMessageW(hwndDlg, IDC_STATIC_MEM, WM_SETTEXT, 0, (LPARAM)szTime);
         }
+    }
 
-        if (LoadStringW(hInst, IDS_FORMAT_SWAP, szFormat, _countof(szFormat)))
-        {
-            /* set swap string */
-            AvailableBytes = (mem.ullTotalPageFile-mem.ullTotalPhys)/1048576;
-            UsedBytes = (mem.ullTotalPageFile-mem.ullAvailPageFile)/1048576;
+    if (GetPerformanceInfo(&Performance, sizeof(Performance)) &&
+        LoadStringW(hInst, IDS_FORMAT_SWAP, szFormat, _countof(szFormat)))
+    {
+        SIZE_T AvailablePages = Performance.CommitLimit > Performance.CommitTotal ?
+                                Performance.CommitLimit - Performance.CommitTotal : 0;
+        ULONGLONG UsedMegabytes = (ULONGLONG)Performance.CommitTotal * Performance.PageSize / 1048576;
+        ULONGLONG AvailableMegabytes = (ULONGLONG)AvailablePages * Performance.PageSize / 1048576;
 
-            szFormat[_countof(szFormat)-1] = L'\0';
-            wsprintfW(szTime, szFormat, (UsedBytes), (AvailableBytes));
-            SendDlgItemMessageW(hwndDlg, IDC_STATIC_SWAP, WM_SETTEXT, 0, (LPARAM)szTime);
-        }
+        szFormat[_countof(szFormat)-1] = L'\0';
+        wsprintfW(szTime, szFormat, UsedMegabytes, AvailableMegabytes);
+        SendDlgItemMessageW(hwndDlg, IDC_STATIC_SWAP, WM_SETTEXT, 0, (LPARAM)szTime);
     }
     SendDlgItemMessageW(hwndDlg, IDC_STATIC_VERSION, WM_SETTEXT, 0, (LPARAM)L"LiberX 12");
 }
