@@ -14,6 +14,7 @@ extern void func__ltoa(void);
 extern void func__ltoa_s(void);
 extern void func__i64toa_s(void);
 extern void func__ultoa_s(void);
+extern void func__ui64toa_s(void);
 extern void func_isascii(void);
 extern void func_isctype(void);
 extern void func__ismbcsymbol(void);
@@ -175,6 +176,7 @@ const struct test winetest_testlist[] =
     { "_ltoa_s", func__ltoa_s },
     { "_i64toa_s", func__i64toa_s },
     { "_ultoa_s", func__ultoa_s },
+    { "_ui64toa_s", func__ui64toa_s },
     { "isascii", func_isascii },
     { "isctype", func_isctype },
     { "_ismbcsymbol", func__ismbcsymbol },

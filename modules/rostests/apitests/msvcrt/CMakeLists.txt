@@ -19,6 +19,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ltoa_s.c
     ../crt/_i64toa_s.c
     ../crt/_ultoa_s.c
+    ../crt/_ui64toa_s.c
     ../crt/isascii.c
     ../crt/isctype.c
     ../crt/_ismbcsymbol.c
