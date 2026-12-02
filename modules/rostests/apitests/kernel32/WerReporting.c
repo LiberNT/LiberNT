@@ -429,7 +429,7 @@ TestReportHandles(VOID)
     Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
     hr = pWerReportCreate(NULL, WerReportCritical, NULL, &Report);
     ok_hex(hr, E_INVALIDARG);
-    ok(Report == NULL, "Report %p\n", Report);
+    ok(Report == (HREPORT)(ULONG_PTR)0xdeadbeef, "Report %p\n", Report);
     Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
     hr = pWerReportCreate(L"", WerReportCritical, NULL, &Report);
     ok_hex(hr, E_INVALIDARG);
@@ -460,15 +460,23 @@ TestReportHandles(VOID)
 
     for (Index = 0; Index < WER_MAX_EVENT_NAME_LENGTH; Index++)
         LongName[Index] = L'a' + (WCHAR)(Index % 26);
-    LongName[WER_MAX_EVENT_NAME_LENGTH] = UNICODE_NULL;
+    LongName[WER_MAX_EVENT_NAME_LENGTH - 1] = UNICODE_NULL;
     hr = pWerReportCreate(LongName, WerReportNonCritical, NULL, &Report);
     ok_hex(hr, S_OK);
     if (SUCCEEDED(hr))
         pWerReportCloseHandle(Report);
+    LongName[WER_MAX_EVENT_NAME_LENGTH - 1] = L'y';
+    LongName[WER_MAX_EVENT_NAME_LENGTH] = UNICODE_NULL;
+    Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
+    hr = pWerReportCreate(LongName, WerReportNonCritical, NULL, &Report);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+    ok(Report == NULL, "Report %p\n", Report);
     LongName[WER_MAX_EVENT_NAME_LENGTH] = L'z';
     LongName[WER_MAX_EVENT_NAME_LENGTH + 1] = UNICODE_NULL;
+    Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
     hr = pWerReportCreate(LongName, WerReportNonCritical, NULL, &Report);
-    ok_hex(hr, WER_E_LENGTH_EXCEEDED);
+    ok_hex(hr, E_INVALIDARG);
+    ok(Report == NULL, "Report %p\n", Report);
 }
 
 static
@@ -487,7 +495,7 @@ TestReportArguments(
         return;
 
     hr = pWerReportSetParameter(NULL, WER_P0, L"Name", L"Value");
-    ok_hex(hr, E_HANDLE);
+    ok_hex(hr, E_INVALIDARG);
     hr = pWerReportSetParameter(Report, WER_P0, L"Name", L"Value");
     ok_hex(hr, S_OK);
     hr = pWerReportSetParameter(Report, WER_P9, NULL, L"Value");
@@ -495,7 +503,9 @@ TestReportArguments(
     hr = pWerReportSetParameter(Report, WER_MAX_PARAM_COUNT, L"Name", L"Value");
     ok_hex(hr, E_INVALIDARG);
     hr = pWerReportSetParameter(Report, WER_P1, L"Name", NULL);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, S_OK);
+    hr = pWerReportSetParameter(Report, WER_P1, NULL, NULL);
+    ok_hex(hr, S_OK);
 
     for (Index = 0; Index < ARRAYSIZE(Text) - 1; Index++)
         Text[Index] = L'n';
@@ -505,7 +515,7 @@ TestReportArguments(
     Text[WER_MAX_SIGNATURE_NAME_LENGTH] = L'n';
     Text[WER_MAX_SIGNATURE_NAME_LENGTH + 1] = UNICODE_NULL;
     hr = pWerReportSetParameter(Report, WER_P1, Text, L"Value");
-    ok_hex(hr, WER_E_LENGTH_EXCEEDED);
+    ok_hex(hr, S_OK);
     Text[WER_MAX_SIGNATURE_NAME_LENGTH + 1] = L'n';
     Text[WER_MAX_PARAM_LENGTH - 1] = UNICODE_NULL;
     hr = pWerReportSetParameter(Report, WER_P2, L"Name", Text);
@@ -527,9 +537,11 @@ TestReportArguments(
     hr = pWerReportAddFile(Report, L"C:\\LntWerMissing\\missing.txt", WerFileTypeOther, 0);
     ok_hex(hr, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
     hr = pWerReportAddFile(Report, TempFile, 0, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, S_OK);
     hr = pWerReportAddFile(Report, TempFile, WerFileTypeMax, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, S_OK);
+    hr = pWerReportAddFile(Report, L"", WerFileTypeOther, 0);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_NAME));
     hr = pWerReportAddFile(NULL, TempFile, WerFileTypeOther, 0);
     ok_hex(hr, E_INVALIDARG);
     hr = pWerReportAddFile(Report, L"%SystemRoot%\\system32\\kernel32.dll", WerFileTypeOther, 0);
@@ -540,9 +552,9 @@ TestReportArguments(
     hr = pWerReportAddDump(Report, GetCurrentProcess(), NULL, WerDumpTypeMicroDump, NULL, NULL, 0);
     ok_hex(hr, E_INVALIDARG);
     hr = pWerReportAddDump(Report, GetCurrentProcess(), NULL, 0, NULL, NULL, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, E_FAIL);
     hr = pWerReportAddDump(Report, GetCurrentProcess(), NULL, WerDumpTypeMax, NULL, NULL, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, E_FAIL);
     hr = pWerReportAddDump(Report, GetCurrentProcess(), GetCurrentThread(), WerDumpTypeMicroDump, NULL, NULL, 0);
     ok_hex(hr, S_OK);
 
@@ -668,7 +680,7 @@ TestSubmit(
     {
         ok_wstr(Found.Metadata.Signature.Parameters[0].Name, L"TestName");
         ok_wstr(Found.Metadata.Signature.Parameters[0].Value, L"TestValue");
-        ok_wstr(Found.Metadata.Signature.Parameters[1].Name, L"P1");
+        ok_wstr(Found.Metadata.Signature.Parameters[1].Name, L"Problem Signature 02");
         ok_wstr(Found.Metadata.Signature.Parameters[1].Value, L"Second");
         ok_wstr(Found.Metadata.Signature.Parameters[2].Value, L"");
         ok_long(Found.Metadata.NumberOfFiles, 2);
@@ -723,7 +735,7 @@ TestSubmit(
 
     if (FindReport(EventName, NULL, &Start, &Found))
     {
-        ok_wstr(Found.Metadata.Signature.Parameters[0].Name, L"P0");
+        ok_wstr(Found.Metadata.Signature.Parameters[0].Name, L"Problem Signature 01");
         ok_long(Found.Metadata.NumberOfFiles, 1);
         ok(HasName(Found.Names, wcsrchr(RegisteredFile, L'\\') + 1), "registered file missing from the report\n");
         ok(ReportFileEquals(&Found, wcsrchr(RegisteredFile, L'\\') + 1, "registered file"), "registered file content differs\n");

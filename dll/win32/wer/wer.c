@@ -1044,14 +1044,15 @@ HRESULT WINAPI WerReportCreate(PCWSTR pwzEventType, WER_REPORT_TYPE repType,
     HANDLE Process = NULL;
     PWER_REPORT Report;
 
-    if (phReportHandle)
-        *phReportHandle = NULL;
-
-    if (!pwzEventType || !pwzEventType[0] || !phReportHandle || (ULONG)repType >= WerReportInvalid)
+    if (!pwzEventType || !phReportHandle)
         return E_INVALIDARG;
 
-    if (wcslen(pwzEventType) > WER_MAX_EVENT_NAME_LENGTH)
-        return WER_E_LENGTH_EXCEEDED;
+    *phReportHandle = NULL;
+    if (!pwzEventType[0] || (ULONG)repType >= WerReportInvalid || wcslen(pwzEventType) > WER_MAX_EVENT_NAME_LENGTH)
+        return E_INVALIDARG;
+
+    if (wcslen(pwzEventType) == WER_MAX_EVENT_NAME_LENGTH)
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
 
     if (pReportInformation && pReportInformation->dwSize < sizeof(*pReportInformation))
         return E_INVALIDARG;
@@ -1120,13 +1121,12 @@ HRESULT WINAPI WerReportSetParameter(HREPORT hReportHandle, DWORD dwparamID, PCW
     AcquireSRWLockExclusive(&WerReportLock);
     Report = WerpFindReport(hReportHandle);
     ReleaseSRWLockExclusive(&WerReportLock);
-    if (!Report)
-        return E_HANDLE;
-
-    if (dwparamID >= WER_MAX_PARAM_COUNT || !pwzValue)
+    if (!Report || dwparamID >= WER_MAX_PARAM_COUNT)
         return E_INVALIDARG;
 
-    if ((pwzName && wcslen(pwzName) > WER_MAX_SIGNATURE_NAME_LENGTH) || wcslen(pwzValue) >= WER_MAX_PARAM_LENGTH)
+    if (!pwzValue)
+        pwzValue = L"";
+    if (wcslen(pwzValue) >= WER_MAX_PARAM_LENGTH)
         return WER_E_LENGTH_EXCEEDED;
 
     AcquireSRWLockExclusive(&WerReportLock);
@@ -1134,14 +1134,15 @@ HRESULT WINAPI WerReportSetParameter(HREPORT hReportHandle, DWORD dwparamID, PCW
     if (!Report)
     {
         ReleaseSRWLockExclusive(&WerReportLock);
-        return E_HANDLE;
+        return E_INVALIDARG;
     }
 
     Parameter = &Report->Parameters[dwparamID];
+    /* FIXME: a name longer than WER_MAX_SIGNATURE_NAME_LENGTH is accepted; what is kept of it is not known, it is cut here */
     if (pwzName)
         StringCchCopyW(Parameter->Name, ARRAYSIZE(Parameter->Name), pwzName);
     else
-        StringCchPrintfW(Parameter->Name, ARRAYSIZE(Parameter->Name), L"P%lu", dwparamID);
+        StringCchPrintfW(Parameter->Name, ARRAYSIZE(Parameter->Name), L"Problem Signature %02lu", dwparamID + 1);
     StringCchCopyW(Parameter->Value, ARRAYSIZE(Parameter->Value), pwzValue);
     Parameter->Set = TRUE;
     ReleaseSRWLockExclusive(&WerReportLock);
@@ -1185,8 +1186,11 @@ HRESULT WINAPI WerReportAddFile(HREPORT hReportHandle, PCWSTR pwzPath, WER_FILE_
     DWORD Length, Attributes;
     WCHAR Path[MAX_PATH];
 
-    if (!pwzPath || !pwzPath[0] || (ULONG)repFileType < WerFileTypeMicrodump || (ULONG)repFileType >= WerFileTypeMax)
+    if (!pwzPath)
         return E_INVALIDARG;
+
+    if (!pwzPath[0])
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
 
     Length = ExpandEnvironmentStringsW(pwzPath, Path, ARRAYSIZE(Path));
     if (!Length || Length > ARRAYSIZE(Path))
@@ -1230,8 +1234,13 @@ HRESULT WINAPI WerReportAddDump(HREPORT hReportHandle, HANDLE hProcess, HANDLE h
     PWER_REPORT Report;
     HRESULT Result;
 
-    if (!hProcess || (ULONG)dumpType < WerDumpTypeMicroDump || (ULONG)dumpType >= WerDumpTypeMax ||
-        (dumpType == WerDumpTypeMicroDump && !hThread) ||
+    if (!hProcess)
+        return E_INVALIDARG;
+
+    if ((ULONG)dumpType < WerDumpTypeMicroDump || (ULONG)dumpType >= WerDumpTypeMax)
+        return E_FAIL;
+
+    if ((dumpType == WerDumpTypeMicroDump && !hThread) ||
         (pDumpCustomOptions && pDumpCustomOptions->dwSize < sizeof(*pDumpCustomOptions)))
     {
         return E_INVALIDARG;
