@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_BatteriesPresent(void);
+extern void func_EnergySaver(void);
 extern void func_PlatformRole(void);
 extern void func_power(void);
 extern void func_power_profile(void);
@@ -20,6 +21,7 @@ extern void func_ThermalEvent(void);
 const struct test winetest_testlist[] =
 {
     { "BatteriesPresent", func_BatteriesPresent },
+    { "EnergySaver", func_EnergySaver },
     { "PlatformRole", func_PlatformRole },
     { "power", func_power },
     { "power_profile", func_power_profile },

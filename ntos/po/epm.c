@@ -35,6 +35,7 @@ static WORK_QUEUE_ITEM PopEpmDeliveryWorkItem;
 static volatile LONG PopEpmDeliveryQueued;
 static PVOID PopEpmPersonalityWatch;
 static PVOID PopEpmSourceWatch;
+static PVOID PopEpmSaverWatch;
 
 /* The power mode kept for the source in use, as powrprof stores it: a GUID without braces */
 static
@@ -82,10 +83,14 @@ PO_EFFECTIVE_POWER_MODE
 PopEpmCurrentMode(VOID)
 {
     GUID Personality;
-    ULONG Source = PoAc;
+    ULONG Source = PoAc, Saver = ENERGY_SAVER_OFF;
 
     PAGED_CODE();
 
+    if (PopReadPowerSetting(&GUID_ENERGY_SAVER_STATUS, &Saver, sizeof(Saver)) && Saver == ENERGY_SAVER_HIGH_SAVINGS)
+        return PoEffectivePowerModeEnergySaverHighSavings;
+    if (PopReadPowerSetting(&GUID_ENERGY_SAVER_STATUS, &Saver, sizeof(Saver)) && Saver == ENERGY_SAVER_STANDARD)
+        return PoEffectivePowerModeEnergySaverStandard;
     if (!PopReadPowerSetting(&GUID_POWERSCHEME_PERSONALITY, &Personality, sizeof(Personality)))
         return PoEffectivePowerModeBalanced;
     if (IsEqualGUID(&Personality, &GUID_MAX_POWER_SAVINGS))
@@ -213,6 +218,7 @@ PopEpmStartWatching(VOID)
 
     (VOID)PoRegisterPowerSettingCallback(NULL, &GUID_POWERSCHEME_PERSONALITY, PopEpmSettingChanged, NULL, &PopEpmPersonalityWatch);
     (VOID)PoRegisterPowerSettingCallback(NULL, &GUID_ACDC_POWER_SOURCE, PopEpmSettingChanged, NULL, &PopEpmSourceWatch);
+    (VOID)PoRegisterPowerSettingCallback(NULL, &GUID_ENERGY_SAVER_STATUS, PopEpmSettingChanged, NULL, &PopEpmSaverWatch);
 }
 
 NTSTATUS

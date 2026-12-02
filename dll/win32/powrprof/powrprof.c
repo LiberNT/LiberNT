@@ -169,6 +169,14 @@ static const POWRPROF_PROCESSOR_DEFAULT PowrProfProcessorDefaults[] =
 
 C_ASSERT(_countof(PowrProfSchemes) == _countof(PowrProfProcessorDefaults[0].Values));
 
+/* Energy saver: the charge it engages at, its policy and the brightness it keeps, in the order of PowrProfSchemes */
+static const POWRPROF_PROCESSOR_DEFAULT PowrProfEnergySaverDefaults[] =
+{
+    {&GUID_ENERGY_SAVER_BATTERY_THRESHOLD, {{0, 30}, {0, 0}, {0, 0}}},
+    {&GUID_ENERGY_SAVER_POLICY, {{0, 1}, {0, 0}, {0, 0}}},
+    {&GUID_ENERGY_SAVER_BRIGHTNESS, {{70, 70}, {100, 100}, {100, 100}}}
+};
+
 static const POWRPROF_SETTING_INFO PowrProfSubgroups[] =
 {
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, NULL, L"Processor power management", L"Settings that control the power management of the processor."},
@@ -501,6 +509,20 @@ POWRPROF_GetBuiltinSettingDefaults(
         *Value = 3;
         return ERROR_SUCCESS;
     }
+    if (IsEqualGUID(Subgroup, &GUID_ENERGY_SAVER_SUBGROUP))
+    {
+        UINT Index;
+
+        for (Index = 0; Index < _countof(PowrProfEnergySaverDefaults); Index++)
+        {
+            if (IsEqualGUID(PowrProfEnergySaverDefaults[Index].Setting, Setting))
+            {
+                *Value = PowrProfEnergySaverDefaults[Index].Values[Defaults - PowrProfSchemes][AcValue ? PoAc : PoDc];
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
     if (!IsEqualGUID(Subgroup, &GUID_PROCESSOR_SETTINGS_SUBGROUP))
         return ERROR_FILE_NOT_FOUND;
     if (IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MINIMUM))
@@ -760,6 +782,13 @@ POWRPROF_ApplyProcessorPolicyValues(
         if (Error == ERROR_SUCCESS)
             Error = POWRPROF_ApplyPowerSetting(PowrProfProcessorDefaults[Index].Setting, PowerCondition,
                                                POWRPROF_SettingValueFromIndex(PowrProfProcessorDefaults[Index].Setting, Value));
+    }
+    for (Index = 0; Index < _countof(PowrProfEnergySaverDefaults) && Error == ERROR_SUCCESS; Index++)
+    {
+        Error = POWRPROF_ReadValueIndex(Scheme, &GUID_ENERGY_SAVER_SUBGROUP, PowrProfEnergySaverDefaults[Index].Setting,
+                                        PowerCondition == PoAc, &Value);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ApplyPowerSetting(PowrProfEnergySaverDefaults[Index].Setting, PowerCondition, Value);
     }
     if (Error == ERROR_SUCCESS)
         Error = POWRPROF_ApplyGuidPowerSetting(&GUID_POWERSCHEME_PERSONALITY, PowerCondition, Scheme);
