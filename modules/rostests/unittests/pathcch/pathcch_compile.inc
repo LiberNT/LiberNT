@@ -192,6 +192,15 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_ptr(psz, &szCanonPath[10]);
 #endif
+    {
+        const WCHAR szDoubleExtension[] = L"C:\\pkg\\archive.tar.gz";
+
+        pcsz = NULL;
+        hr = PathCchFindExtension(szDoubleExtension, _countof(szDoubleExtension), &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szDoubleExtension + _countof(szDoubleExtension) - _countof(L".gz"));
+    }
+
     pcsz = NULL;
     hr = PathCchFindExtension(szCanonPath, _countof(szCanonPath), &pcsz);
     ok_hr(hr, S_OK);
