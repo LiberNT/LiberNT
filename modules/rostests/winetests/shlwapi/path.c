@@ -224,26 +224,31 @@ static void test_PathIsContentTypeA(void)
 
 static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
 #ifdef __REACTOS__
-static void test_PathIsNetworkPathW(void)
+static void test_PathIsNetworkPath(void)
 {
     static const struct
     {
-        const WCHAR *input;
+        const char *ansi;
+        const WCHAR *wide;
         BOOL expected;
     } cases[] =
     {
-        {L"\\\\server\\documents\\report.txt", TRUE},
-        {L"\\\\server\\documents\\r\u00e9sum\u00e9.txt", TRUE},
-        {L"notes\\report.txt", FALSE},
-        {L"\\Docs\\report.txt", FALSE},
+        {"\\\\server\\documents\\report.txt", L"\\\\server\\documents\\report.txt", TRUE},
+        {"\\\\server\\documents\\resume.txt", L"\\\\server\\documents\\r\u00e9sum\u00e9.txt", TRUE},
+        {"notes\\report.txt", L"notes\\report.txt", FALSE},
+        {"\\Docs\\report.txt", L"\\Docs\\report.txt", FALSE},
     };
     size_t i;
 
     for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
-        BOOL result = PathIsNetworkPathW(cases[i].input);
-        ok(!!result == cases[i].expected, "%s: got %d, expected %d\n",
-           wine_dbgstr_w(cases[i].input), result, cases[i].expected);
+        BOOL result = PathIsNetworkPathA(cases[i].ansi);
+        ok(!!result == cases[i].expected, "PathIsNetworkPathA(%s): got %d, expected %d\n",
+           cases[i].ansi, result, cases[i].expected);
+
+        result = PathIsNetworkPathW(cases[i].wide);
+        ok(!!result == cases[i].expected, "PathIsNetworkPathW(%s): got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].wide), result, cases[i].expected);
     }
 }
 #endif
@@ -2320,7 +2325,7 @@ START_TEST(path)
 #endif
     pPathUnExpandEnvStringsA = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsA");
 #ifdef __REACTOS__
-    test_PathIsNetworkPathW();
+    test_PathIsNetworkPath();
 #endif
     pPathUnExpandEnvStringsW = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsW");
     pPathIsRelativeA = (void*)GetProcAddress(hShlwapi, "PathIsRelativeA");
