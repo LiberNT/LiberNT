@@ -269,7 +269,7 @@ NTSTATUS IopOpenLinkOrRenameTarget(_Out_ PHANDLE Handle,
 
 /* ioparse.c */
 
-NTSTATUS IopCheckTopDeviceHint(_In_ PEXTENDED_DEVOBJ_EXTENSION DeviceExtension,
+NTSTATUS IopCheckTopDeviceHint(_In_ PDEVICE_OBJECT StackBase,
                                _Inout_ PDEVICE_OBJECT *DeviceObject,
                                _In_ POPEN_PACKET OpenPacket);
 
