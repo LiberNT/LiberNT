@@ -725,6 +725,9 @@ TREEVIEW_SendCustomDrawItemNotify(const TREEVIEW_INFO *infoPtr, HDC hdc,
     nmcd->dwDrawStage = dwDrawStage;
     nmcd->hdc = hdc;
     nmcd->rc = item->rect;
+#ifdef __REACTOS__
+    nmcd->rc.bottom++;
+#endif
     nmcd->dwItemSpec = dwItemSpec;
     nmcd->uItemState = uItemState;
     nmcd->lItemlParam = item->lParam;
@@ -2142,6 +2145,10 @@ TREEVIEW_GetItemRect(const TREEVIEW_INFO *infoPtr, BOOL fTextRect, LPRECT lpRect
     {
 	*lpRect = item->rect;
     }
+#ifdef __REACTOS__
+    /* The stored rectangle ends on the item's last line; the one given out ends below it, as on Windows 11 */
+    lpRect->bottom++;
+#endif
 
     TRACE("%s [%s]\n", fTextRect ? "text" : "item", wine_dbgstr_rect(lpRect));
 
@@ -3967,7 +3974,12 @@ TREEVIEW_HitTest(const TREEVIEW_INFO *infoPtr, LPTVHITTESTINFO lpht)
     if (!item->textWidth)
         TREEVIEW_ComputeTextWidth(infoPtr, item, 0);
 
+#ifdef __REACTOS__
+    /* The label is hit over the rectangle TVM_GETITEMRECT reports, its right edge included */
+    if (x > item->textOffset + item->textWidth + 4)
+#else
     if (x >= item->textOffset + item->textWidth)
+#endif
     {
 	lpht->flags = TVHT_ONITEMRIGHT;
     }
