@@ -613,6 +613,124 @@ static HRESULT string_alloc_from_vector(const PROPVARIANT *var, WCHAR **ret)
 }
 #endif
 
+#ifdef __REACTOS__
+static HRESULT copy_string_vector(const WCHAR * const *src, ULONG count, WCHAR **dst)
+{
+    ULONG i;
+
+    for (i = 0; i < count; i++)
+    {
+        SIZE_T size = (lstrlenW(src[i]) + 1) * sizeof(WCHAR);
+
+        if (!(dst[i] = CoTaskMemAlloc(size)))
+        {
+            while (i--)
+            {
+                CoTaskMemFree(dst[i]);
+                dst[i] = NULL;
+            }
+            return E_OUTOFMEMORY;
+        }
+        memcpy(dst[i], src[i], size);
+    }
+    return S_OK;
+}
+
+static BOOL get_string_vector(REFPROPVARIANT propvar, BOOL scalars, const WCHAR * const **strings, ULONG *count)
+{
+    switch (propvar->vt)
+    {
+    case VT_VECTOR | VT_LPWSTR:
+        *strings = (const WCHAR * const *)propvar->calpwstr.pElems;
+        *count = propvar->calpwstr.cElems;
+        return TRUE;
+    case VT_VECTOR | VT_BSTR:
+        *strings = (const WCHAR * const *)propvar->cabstr.pElems;
+        *count = propvar->cabstr.cElems;
+        return TRUE;
+    case VT_LPWSTR:
+        if (!scalars) return FALSE;
+        *strings = (const WCHAR * const *)&propvar->pwszVal;
+        *count = 1;
+        return TRUE;
+    case VT_BSTR:
+        if (!scalars) return FALSE;
+        *strings = (const WCHAR * const *)&propvar->bstrVal;
+        *count = 1;
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+HRESULT WINAPI PropVariantToStringVectorAlloc(REFPROPVARIANT propvar, WCHAR ***ret, ULONG *count)
+{
+    const WCHAR * const *strings;
+    ULONG elems;
+    WCHAR **array;
+    HRESULT hr;
+
+    TRACE("(%p, %p, %p)\n", propvar, ret, count);
+
+    *ret = NULL;
+    *count = 0;
+    if (!get_string_vector(propvar, TRUE, &strings, &elems))
+        return E_INVALIDARG;
+    if (!(array = CoTaskMemAlloc(elems * sizeof(*array))))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = copy_string_vector(strings, elems, array)))
+    {
+        CoTaskMemFree(array);
+        return hr;
+    }
+    *ret = array;
+    *count = elems;
+    return S_OK;
+}
+
+HRESULT WINAPI PropVariantToStringVector(REFPROPVARIANT propvar, WCHAR **ret, ULONG capacity, ULONG *count)
+{
+    const WCHAR * const *strings;
+    ULONG elems;
+    HRESULT hr;
+
+    TRACE("(%p, %p, %lu, %p)\n", propvar, ret, capacity, count);
+
+    memset(ret, 0, capacity * sizeof(*ret));
+    *count = 0;
+    if (!get_string_vector(propvar, FALSE, &strings, &elems))
+        return E_INVALIDARG;
+    if (elems > capacity)
+        return TYPE_E_BUFFERTOOSMALL;
+    if (FAILED(hr = copy_string_vector(strings, elems, ret)))
+        return hr;
+    *count = elems;
+    return S_OK;
+}
+
+HRESULT WINAPI VariantToBuffer(const VARIANT *var, void *ret, UINT cb)
+{
+    void *data;
+    HRESULT hr;
+
+    TRACE("(%p, %p, %u)\n", var, ret, cb);
+
+    if (V_VT(var) != (VT_ARRAY | VT_UI1))
+        return E_INVALIDARG;
+    if (SafeArrayGetDim(V_ARRAY(var)) != 1)
+        return TYPE_E_TYPEMISMATCH;
+    if (cb > V_ARRAY(var)->rgsabound[0].cElements)
+        return E_FAIL;
+    if (!cb)
+        return S_OK;
+    if (FAILED(hr = SafeArrayAccessData(V_ARRAY(var), &data)))
+        return hr;
+    memcpy(ret, data, cb);
+    SafeArrayUnaccessData(V_ARRAY(var));
+    return S_OK;
+}
+#endif
+
 HRESULT WINAPI PropVariantToStringAlloc(REFPROPVARIANT propvarIn, WCHAR **ret)
 {
     WCHAR *res = NULL;

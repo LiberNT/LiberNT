@@ -2,6 +2,7 @@ list(APPEND SOURCE
     PropertyDescriptionList.c
     PropertySchemaDump.c
     PSPropertyBag.c
+    StringVectorBuffer.c
     testlist.c)
 
 add_executable(propsys_apitest ${SOURCE})
