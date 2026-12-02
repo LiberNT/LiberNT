@@ -682,9 +682,12 @@ static void test_getdc(void)
     ID3D10Texture2D *texture;
     IDXGISurface1 *surface1;
     ID3D10Device1 *device;
+    const COLORREF first = 0x00956331, second = 0x00815729;
+    RECT dirty = {8, 8, 24, 24};
+    HDC dc, nested_dc;
+    COLORREF color;
     ULONG refcount;
     HRESULT hr;
-    HDC dc;
 
     device_desc.feature_level = D3D10_FEATURE_LEVEL_10_1;
     device_desc.flags = D3D10_CREATE_DEVICE_BGRA_SUPPORT;
@@ -730,12 +733,32 @@ static void test_getdc(void)
 
     hr = IDXGISurface1_GetDC(surface1, FALSE, &dc);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
 
-    /* One more time. */
-    dc = (HDC)0xdeadbeef;
-    hr = IDXGISurface1_GetDC(surface1, FALSE, &dc);
+    nested_dc = (HDC)0xdeadbeef;
+    hr = IDXGISurface1_GetDC(surface1, FALSE, &nested_dc);
     todo_wine ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
-    ok(dc == (HDC)0xdeadbeef, "Got unexpected dc %p.\n", dc);
+    ok(nested_dc == (HDC)0xdeadbeef, "Got unexpected dc %p.\n", nested_dc);
+
+    color = SetPixel(dc, 12, 12, first);
+    ok(color == first, "Got unexpected color %#lx.\n", color);
+    color = SetPixel(dc, 20, 20, second);
+    ok(color == second, "Got unexpected color %#lx.\n", color);
+
+    hr = IDXGISurface1_ReleaseDC(surface1, &dirty);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+
+    hr = IDXGISurface1_GetDC(surface1, FALSE, &dc);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        goto done;
+    color = GetPixel(dc, 12, 12);
+    ok(color == first, "Got unexpected color %#lx.\n", color);
+    color = GetPixel(dc, 20, 20);
+    ok(color == second, "Got unexpected color %#lx.\n", color);
 
     hr = IDXGISurface1_ReleaseDC(surface1, NULL);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
@@ -743,6 +766,7 @@ static void test_getdc(void)
     hr = IDXGISurface1_ReleaseDC(surface1, NULL);
     ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected hr %#lx.\n", hr);
 
+done:
     IDXGISurface1_Release(surface1);
     ID3D10Texture2D_Release(texture);
 
