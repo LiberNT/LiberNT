@@ -680,36 +680,21 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreA(HCRYPTPROV hCryptProv,
 }
 
 #ifdef __REACTOS__
-/* Logical system stores are collections of physical stores, see
- * https://learn.microsoft.com/en-us/windows/win32/seccrypto/system-store-locations
- * The .Default physical store is the logical store's own registry key and is
- * always the first collection member, so it is not in this table.  The current
- * user .LocalMachine physical store is the local machine store of the same
- * name, which CRYPT_SysOpenStoreW already merges into the collection, and the
- * .SmartCard physical store is not registry backed, so neither of them is in
- * this table.
- */
+/* Registry physical stores of a logical system store other than .Default and .LocalMachine */
 static const struct
 {
-    LPCWSTR logical_name; /* logical store the physical store belongs to */
-    DWORD location;       /* location the logical store is opened at */
-    DWORD phys_location;  /* location of the physical store, 0 for the logical store's own location */
-    LPCWSTR phys_name;    /* system store name of the physical store, NULL for the logical store's name */
+    LPCWSTR logical_name;
+    DWORD location;
+    DWORD phys_location;
+    LPCWSTR phys_name;
 } physical_store_table[] =
 {
-    /* CERT_SYSTEM_STORE_LOCAL_MACHINE Root: .Default .AuthRoot .GroupPolicy .Enterprise .SmartCard */
-    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, 0, L"AuthRoot" },                                     /* .AuthRoot */
-    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, NULL }, /* .GroupPolicy */
-    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, NULL },   /* .Enterprise */
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, 0, L"AuthRoot" },
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_GROUP_POLICY, NULL },
+    { L"Root", CERT_SYSTEM_STORE_LOCAL_MACHINE, CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE, NULL },
 };
 
-/* Adds the predefined physical stores of a logical system store to its
- * collection.  Physical stores missing from the registry are empty stores
- * rather than an error, so they are opened only when they exist and are never
- * created.  New certificates written to a logical store still go to its
- * .Default physical store, the only collection member added with
- * CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG.
- */
+/* A physical store missing from the registry is empty, so it is never created */
 static void CRYPT_AddPhysicalStoresToCollection(HCERTSTORE collection,
  DWORD dwFlags, LPCWSTR storeName)
 {
@@ -801,10 +786,6 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
              CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0);
             CertCloseStore(regStore, 0);
 #ifdef __REACTOS__
-            /* The store opened above is only the .Default physical store.
-             * Add the remaining predefined physical stores of the logical
-             * store to the collection.
-             */
             CRYPT_AddPhysicalStoresToCollection(store, dwFlags, pvPara);
 #endif
             /* CERT_SYSTEM_STORE_CURRENT_USER returns both the HKCU and HKLM
@@ -816,11 +797,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
                 dwFlags &= ~CERT_SYSTEM_STORE_CURRENT_USER;
                 dwFlags |= CERT_SYSTEM_STORE_LOCAL_MACHINE;
 #ifdef __REACTOS__
-                /* The .LocalMachine physical store is the logical local
-                 * machine store of the same name, not only its .Default
-                 * physical store: the machine AuthRoot physical store of the
-                 * logical Root store is visible through it.
-                 */
+                /* .LocalMachine is the whole logical machine store, AuthRoot included */
                 regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0,
                  0, dwFlags, pvPara);
 #else
