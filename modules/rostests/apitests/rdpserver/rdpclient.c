@@ -226,10 +226,14 @@ ClientThread(PVOID Parameter)
     char Routing[64];
     freerdp *Instance = Client->Instance;
     rdpSettings *Settings = Instance->context->settings;
-    DWORD Count;
+    char Computer[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Count, Size = sizeof(Computer);
     BOOL Set;
 
-    Set = freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
+    /* Windows 11 refuses explicit NTLM credentials without a domain to SYSTEM on a loopback connection */
+    Set = GetComputerNameA(Computer, &Size) &&
+          freerdp_settings_set_string(Settings, FreeRDP_Domain, Computer) &&
+          freerdp_settings_set_string(Settings, FreeRDP_ServerHostname, "127.0.0.1") &&
           freerdp_settings_set_uint32(Settings, FreeRDP_ServerPort, 3389) &&
           freerdp_settings_set_string(Settings, FreeRDP_Username, Client->User) &&
           freerdp_settings_set_string(Settings, FreeRDP_Password, Client->Password ? Client->Password : RdpTestPassword()) &&
