@@ -1081,6 +1081,79 @@ SysBootAdoption(void)
     WorldDestroy(&World);
 }
 
+static
+void
+SysRetiredMappings(void)
+{
+    static TEST_WORLD World;
+    MI_FRAME_NUMBER Frame;
+    ULONG64 Allocation, Physical, First, Va, Seen[MI_SYSPTE_CACHE_DEPTH];
+    PMI_SYSPTE_CPU_CACHE Cache;
+    LONG64 Invalidations, Free;
+    NTSTATUS Status;
+    MI_PTE Pte;
+    ULONG i, j;
+
+    SysWorldCreate(&World, 1024, 2);
+    Cache = &World.System.SystemPtes->Cache[0];
+    CHECK(NT_SUCCESS(MiAllocateContiguousMemory(&World.System, PAGE_SIZE, 0, ~0ULL, 0,
+                                                MiCacheFull, MI_PROT_READWRITE, &Allocation)));
+    CHECK(MiPtTranslate(&World.System.SystemSpace, Allocation, &Physical, &Pte));
+    Frame = Physical >> PAGE_SHIFT;
+
+    CHECK(NT_SUCCESS(MiMapFrames(&World.System, &Frame, 1, MiCacheFull, MI_PROT_READWRITE, &First)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 1, First, 0x1111)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 0, First, 0x2222)));
+    Invalidations = World.Machine.TlbInvalidations;
+    MiUnmapFrames(&World.System, First, 1);
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(MiGetPhysicalAddress(&World.System.SystemSpace, First) == 0);
+    KernelRead64(&World, 0, First, &Status);
+    CHECK(!NT_SUCCESS(Status));
+
+    Seen[0] = First;
+    for (i = 1; i < MI_SYSPTE_CACHE_DEPTH; i++)
+    {
+        CHECK(Cache->RetiredDepth[0] == i);
+        CHECK(NT_SUCCESS(MiMapFrames(&World.System, &Frame, 1, MiCacheFull, MI_PROT_READWRITE, &Va)));
+        for (j = 0; j < i; j++)
+            CHECK(Va != Seen[j]);
+        Seen[i] = Va;
+        MiUnmapFrames(&World.System, Va, 1);
+    }
+
+    CHECK(Cache->RetiredDepth[0] == 0);
+    CHECK(World.Machine.TlbInvalidations == Invalidations + MI_SYSPTE_CACHE_DEPTH + 1);
+    KernelRead64(&World, 1, First, &Status);
+    CHECK(!NT_SUCCESS(Status));
+    KernelRead64(&World, 0, First, &Status);
+    CHECK(!NT_SUCCESS(Status));
+    CHECK(World.Machine.StaleTlbUses == 0);
+
+    CHECK(NT_SUCCESS(MiMapFrames(&World.System, &Frame, 1, MiCacheFull, MI_PROT_READWRITE, &Va)));
+    for (j = 0; j < MI_SYSPTE_CACHE_DEPTH && Va != Seen[j]; j++)
+        ;
+    CHECK(j < MI_SYSPTE_CACHE_DEPTH);
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 1, Va, 0x3333)));
+    CHECK(NT_SUCCESS(KernelWrite64(&World, 0, Va, 0x4444)));
+    MiUnmapFrames(&World.System, Va, 1);
+    CHECK(Cache->RetiredDepth[0] == 1);
+    KernelRead64(&World, 0, Va, &Status);
+    CHECK(!NT_SUCCESS(Status));
+
+    Invalidations = World.Machine.TlbInvalidations;
+    Free = MI_ATOMIC_READ64(&World.System.SystemPtes->FreePages);
+    CHECK(MiReserveSystemPtes(&World.System, SYSPTE_PAGES) == 0);
+    CHECK(Cache->RetiredDepth[0] == 0 && World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(MI_ATOMIC_READ64(&World.System.SystemPtes->FreePages) == Free + 1);
+    CHECK(MiReserveSystemPtes(&World.System, SYSPTE_PAGES) == 0);
+    CHECK(World.Machine.TlbInvalidations == Invalidations + 1);
+    CHECK(MI_ATOMIC_READ64(&World.System.SystemPtes->FreePages) == Free + 1);
+
+    MiFreeContiguousMemory(&World.System, Allocation);
+    SysWorldDestroy(&World, 1024);
+}
+
 /* The host models PTE attributes explicitly: checking just shared contents
  * would miss the incoherent cached/uncached aliases seen on real hardware. */
 static
@@ -1317,6 +1390,7 @@ TestSys(void)
     SysIoAndContiguous();
     SysMdl();
     SysMdlCacheAttributes();
+    SysRetiredMappings();
     SysDumpUserFrames();
     SysSmp();
 }

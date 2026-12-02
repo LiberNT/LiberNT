@@ -313,6 +313,14 @@ MiSystemPtesUninitialize(
                 MiSysPteRangeRelease(Ptes, Va, 1ULL << Class);
                 MI_ATOMIC_ADD64(&Ptes->FreePages, (LONG64)(1ULL << Class));
             }
+
+            while (Cache->RetiredDepth[Class] != 0)
+            {
+                ULONG64 Va = Cache->Retired[Class][--Cache->RetiredDepth[Class]];
+
+                MiSysPteRangeRelease(Ptes, Va, 1ULL << Class);
+                MI_ATOMIC_ADD64(&Ptes->FreePages, (LONG64)(1ULL << Class));
+            }
         }
     }
 
@@ -347,6 +355,45 @@ MiSystemPteCacheHits(
     }
 
     return Total;
+}
+
+static
+BOOLEAN
+MiSysPteDrainRetired(
+    _Inout_ PMI_SYSTEM_PTES Ptes)
+{
+    ULONG64 Batch[MI_SYSPTE_CACHE_DEPTH];
+    BOOLEAN Drained = FALSE;
+    ULONG Cpu, Class, Count, i;
+    KIRQL OldIrql;
+
+    for (Cpu = 0; Cpu < Ptes->CacheCount; Cpu++)
+    {
+        PMI_SYSPTE_CPU_CACHE Cache = &Ptes->Cache[Cpu];
+
+        for (Class = 0; Class < MI_SYSPTE_CLASSES; Class++)
+        {
+            MI_SPIN_ACQUIRE(&Cache->Lock, &OldIrql);
+            Count = Cache->RetiredDepth[Class];
+            MI_ASSERT(Count < MI_SYSPTE_CACHE_DEPTH);
+            RtlCopyMemory(Batch, Cache->Retired[Class], Count * sizeof(Batch[0]));
+            Cache->RetiredDepth[Class] = 0;
+            MI_SPIN_RELEASE(&Cache->Lock, OldIrql);
+
+            if (Count == 0)
+                continue;
+
+            MiArchTlbInvalidateAll(TRUE);
+            for (i = 0; i < Count; i++)
+            {
+                MiSysPteRangeRelease(Ptes, Batch[i], 1ULL << Class);
+                MI_ATOMIC_ADD64(&Ptes->FreePages, (LONG64)(1ULL << Class));
+            }
+            Drained = TRUE;
+        }
+    }
+
+    return Drained;
 }
 
 NTSTATUS
@@ -398,7 +445,9 @@ MiReserveSystemPtesEx(
                                   &FailureStatus);
         if (Va != 0)
             break;
-        if (FailureStatus != STATUS_INSUFFICIENT_RESOURCES || !MiSysPteGrow(Ptes, Pages, SeenChunks))
+        if (FailureStatus != STATUS_INSUFFICIENT_RESOURCES)
+            return FailureStatus;
+        if (!MiSysPteGrow(Ptes, Pages, SeenChunks) && !MiSysPteDrainRetired(Ptes))
             return FailureStatus;
     }
 
@@ -516,4 +565,48 @@ MiReleaseSystemPtes(
 
     MiSysPteRangeRelease(Ptes, VirtualAddress, Pages);
     MI_ATOMIC_ADD64(&Ptes->FreePages, (LONG64)Pages);
+}
+
+VOID
+MiRetireSystemPtes(
+    _Inout_ PMI_SYSTEM System,
+    _In_ ULONG64 VirtualAddress,
+    _In_ ULONG PageCount)
+{
+    PMI_SYSTEM_PTES Ptes = System->SystemPtes;
+    PMI_SYSPTE_CPU_CACHE Cache;
+    ULONG64 Batch[MI_SYSPTE_CACHE_DEPTH];
+    ULONG Class, Count = 0, i;
+    KIRQL OldIrql;
+
+    MI_ASSERT((VirtualAddress & (PAGE_SIZE - 1)) == 0);
+    MI_ASSERT(MiSystemPtesContain(System, VirtualAddress, PageCount));
+
+    if (PageCount > MI_SYSPTE_CLASS_MAX_PAGES)
+    {
+        MiArchTlbInvalidate(VirtualAddress, PageCount, TRUE);
+        MiReleaseSystemPtes(System, VirtualAddress, PageCount);
+        return;
+    }
+
+    Cache = &Ptes->Cache[MI_CURRENT_CPU() % Ptes->CacheCount];
+    Class = MiSysPteClass(PageCount);
+
+    MI_SPIN_ACQUIRE(&Cache->Lock, &OldIrql);
+    MI_ASSERT(Cache->RetiredDepth[Class] < MI_SYSPTE_CACHE_DEPTH);
+    Cache->Retired[Class][Cache->RetiredDepth[Class]++] = VirtualAddress;
+    if (Cache->RetiredDepth[Class] == MI_SYSPTE_CACHE_DEPTH)
+    {
+        Count = Cache->RetiredDepth[Class];
+        RtlCopyMemory(Batch, Cache->Retired[Class], Count * sizeof(Batch[0]));
+        Cache->RetiredDepth[Class] = 0;
+    }
+    MI_SPIN_RELEASE(&Cache->Lock, OldIrql);
+
+    if (Count == 0)
+        return;
+
+    MiArchTlbInvalidateAll(TRUE);
+    for (i = 0; i < Count; i++)
+        MiReleaseSystemPtes(System, Batch[i], 1u << Class);
 }
