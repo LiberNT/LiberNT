@@ -1,0 +1,143 @@
+/*
+ * PROJECT:     LiberNT powrprof API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     powercfg lists and changes the plans and settings that powrprof reports
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <powrprof.h>
+#include <stdio.h>
+
+static const GUID Processor = {0x54533251, 0x82be, 0x4824, {0x96, 0xc1, 0x47, 0xb6, 0x0b, 0x74, 0x0d, 0x00}};
+static const GUID Cooling = {0x94d3a615, 0xa899, 0x4ac5, {0xae, 0x2b, 0xe4, 0xd8, 0xf6, 0x34, 0x36, 0x7f}};
+static const GUID Video = {0x7516b95f, 0xf776, 0x4464, {0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99}};
+static const GUID VideoIdle = {0x3c0bc021, 0xc8a8, 0x4e07, {0xa9, 0x73, 0x6b, 0x14, 0xcb, 0xcb, 0x2b, 0x7e}};
+static const GUID HighPerformance = {0x8c5e7fda, 0xe8bf, 0x4a96, {0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c}};
+
+static CHAR Output[16384];
+
+static DWORD RunPowerCfg(PCSTR Arguments)
+{
+    SECURITY_ATTRIBUTES Security = {sizeof(Security), NULL, TRUE};
+    STARTUPINFOA Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    CHAR CommandLine[512], System[MAX_PATH];
+    HANDLE Read, Write;
+    DWORD Exit = MAXDWORD, Got, Total = 0;
+
+    Output[0] = '\0';
+    GetSystemDirectoryA(System, MAX_PATH);
+    sprintf(CommandLine, "\"%s\\powercfg.exe\" %s", System, Arguments);
+    if (!CreatePipe(&Read, &Write, &Security, 0))
+        return MAXDWORD;
+    SetHandleInformation(Read, HANDLE_FLAG_INHERIT, 0);
+    Startup.dwFlags = STARTF_USESTDHANDLES;
+    Startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    Startup.hStdOutput = Write;
+    Startup.hStdError = Write;
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &Startup, &Process))
+    {
+        CloseHandle(Read);
+        CloseHandle(Write);
+        return MAXDWORD;
+    }
+    CloseHandle(Write);
+    while (Total + 1 < sizeof(Output) && ReadFile(Read, Output + Total, sizeof(Output) - 1 - Total, &Got, NULL) && Got)
+        Total += Got;
+    Output[Total] = '\0';
+    CloseHandle(Read);
+    WaitForSingleObject(Process.hProcess, 10000);
+    GetExitCodeProcess(Process.hProcess, &Exit);
+    CloseHandle(Process.hProcess);
+    CloseHandle(Process.hThread);
+    return Exit;
+}
+
+static void FormatGuid(const GUID *Guid, CHAR Text[37])
+{
+    sprintf(Text, "%08lx-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", Guid->Data1, Guid->Data2, Guid->Data3,
+            Guid->Data4[0], Guid->Data4[1], Guid->Data4[2], Guid->Data4[3], Guid->Data4[4], Guid->Data4[5],
+            Guid->Data4[6], Guid->Data4[7]);
+}
+
+static GUID ActiveScheme(void)
+{
+    GUID *Scheme = NULL, Copy = {0};
+
+    if (PowerGetActiveScheme(NULL, &Scheme) == ERROR_SUCCESS && Scheme)
+    {
+        Copy = *Scheme;
+        LocalFree(Scheme);
+    }
+    return Copy;
+}
+
+START_TEST(PowerCfgTool)
+{
+    CHAR Text[37], Expected[128], Line[128];
+    GUID Original, Active, Scheme;
+    DWORD Value, OriginalCooling = 0, OriginalVideo = 0, Size;
+    ULONG Index, Marks = 0;
+    PCSTR Mark;
+
+    Original = ActiveScheme();
+    FormatGuid(&Original, Text);
+
+    ok_long(RunPowerCfg("/getactivescheme"), 0);
+    sprintf(Expected, "Power Scheme GUID: %s  (", Text);
+    ok(!strncmp(Output, Expected, strlen(Expected)), "/getactivescheme printed \"%s\"\n", Output);
+
+    ok_long(RunPowerCfg("/list"), 0);
+    ok(strstr(Output, "Existing Power Schemes (* Active)") != NULL, "/list has no header: \"%s\"\n", Output);
+    for (Index = 0; ; Index++)
+    {
+        Size = sizeof(Scheme);
+        if (PowerEnumerate(NULL, NULL, NULL, ACCESS_SCHEME, Index, (UCHAR *)&Scheme, &Size) != ERROR_SUCCESS)
+            break;
+        FormatGuid(&Scheme, Line);
+        sprintf(Expected, "Power Scheme GUID: %s  (", Line);
+        ok(strstr(Output, Expected) != NULL, "/list misses %s\n", Line);
+    }
+    for (Mark = Output; (Mark = strstr(Mark, ") *")) != NULL; Mark++)
+        Marks++;
+    ok_long(Marks, 1);
+    sprintf(Expected, "Power Scheme GUID: %s  (", Text);
+    Mark = strstr(Output, Expected);
+    ok(Mark && strchr(Mark, '\n') && strstr(Mark, ") *") && strstr(Mark, ") *") < strchr(Mark, '\n'),
+       "The active plan is not marked\n");
+
+    ok_long(RunPowerCfg("/setactive SCHEME_MIN"), 0);
+    Active = ActiveScheme();
+    ok(IsEqualGUID(&Active, &HighPerformance), "/setactive SCHEME_MIN left another plan active\n");
+    sprintf(Line, "/setactive %s", Text);
+    ok_long(RunPowerCfg(Line), 0);
+    Active = ActiveScheme();
+    ok(IsEqualGUID(&Active, &Original), "/setactive did not bring the plan back\n");
+
+    PowerReadACValueIndex(NULL, &Original, &Processor, &Cooling, &OriginalCooling);
+    ok_long(RunPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SYSCOOLPOL 0"), 0);
+    Value = MAXDWORD;
+    ok_long(PowerReadACValueIndex(NULL, &Original, &Processor, &Cooling, &Value), ERROR_SUCCESS);
+    ok_long(Value, 0);
+    PowerWriteACValueIndex(NULL, &Original, &Processor, &Cooling, OriginalCooling);
+
+    PowerReadACValueIndex(NULL, &Original, &Video, &VideoIdle, &OriginalVideo);
+    ok_long(RunPowerCfg("/change monitor-timeout-ac 7"), 0);
+    Value = MAXDWORD;
+    ok_long(PowerReadACValueIndex(NULL, &Original, &Video, &VideoIdle, &Value), ERROR_SUCCESS);
+    ok_long(Value, 420);
+    PowerWriteACValueIndex(NULL, &Original, &Video, &VideoIdle, OriginalVideo);
+    PowerSetActiveScheme(NULL, &Original);
+
+    ok_long(RunPowerCfg("/bogus"), 1);
+    ok(strstr(Output, "Invalid Parameters -- try \"/?\" for help") != NULL, "/bogus printed \"%s\"\n", Output);
+    ok_long(RunPowerCfg("/setactive 11111111-2222-3333-4444-555555555555"), 1);
+    ok(strstr(Output, "Invalid Parameters -- try \"/?\" for help") != NULL, "An unknown plan printed \"%s\"\n", Output);
+
+    ok_long(RunPowerCfg("/aliases"), 0);
+    ok(strstr(Output, "a1841308-3541-4fab-bc81-f71556f20b4a  SCHEME_MAX") != NULL, "/aliases printed \"%s\"\n", Output);
+    ok(strstr(Output, "54533251-82be-4824-96c1-47b60b740d00  SUB_PROCESSOR") != NULL, "/aliases has no SUB_PROCESSOR\n");
+    ok(strstr(Output, "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e    VIDEOIDLE") != NULL, "/aliases has no VIDEOIDLE\n");
+}
