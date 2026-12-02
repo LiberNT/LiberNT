@@ -930,9 +930,18 @@ TREEVIEW_ComputeItemInternalMetrics(const TREEVIEW_INFO *infoPtr, TREEVIEW_ITEM 
     item->linesOffset = infoPtr->uIndent * (lar ? item->iLevel : item->iLevel - 1)
 	- infoPtr->scrollX;
     item->stateOffset = item->linesOffset + infoPtr->uIndent;
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    /* Version 6 on Windows 11 leaves 3 pixels before the images and the text */
+    item->stateOffset += 3;
+#endif
     item->imageOffset = item->stateOffset
 	+ (STATEIMAGEINDEX(item->state) ? infoPtr->stateImageWidth : 0);
     item->textOffset  = item->imageOffset + infoPtr->normalImageWidth;
+#ifdef __REACTOS__
+    /* Windows 11 leaves 3 pixels between the image and the text */
+    if (infoPtr->normalImageWidth)
+        item->textOffset += 3;
+#endif
 }
 
 static VOID
@@ -5122,6 +5131,8 @@ TREEVIEW_EnsureVisible(TREEVIEW_INFO *infoPtr, HTREEITEM item, BOOL bHScroll)
         if (!item->textWidth)
             TREEVIEW_ComputeTextWidth(infoPtr, item, 0);
         right = item->textOffset + item->textWidth + 4;
+        /* Windows 11 counts the image widths once more when it looks for the right edge */
+        right += infoPtr->stateImageWidth + item->textOffset - item->imageOffset;
 
         if (item->textOffset < 0)
             pos = item->textOffset;

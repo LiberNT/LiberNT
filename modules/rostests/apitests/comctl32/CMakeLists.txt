@@ -26,6 +26,7 @@ list(APPEND SOURCE
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogTitle.c
+    TreeViewItemOffset.c
     TreeViewItemRect.c
     TreeViewLabelEdit.c
     testlist.c
