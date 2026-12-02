@@ -1595,6 +1595,41 @@ static void test_PathUnquoteSpaces(void)
     }
 }
 
+static void test_PathRenameExtension(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL success;
+    } cases[] =
+    {
+        {"note", L"note", "note.log", L"note.log", TRUE},
+        {"note.txt", L"note.txt", "note.log", L"note.log", TRUE},
+        {"d.x\\n", L"d.x\\n", "d.x\\n.log", L"d.x\\n.log", TRUE},
+        {"a.b.c", L"a.b.c", "a.b.log", L"a.b.log", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL result_a, result_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        result_a = PathRenameExtensionA(ansi, ".log");
+        result_w = PathRenameExtensionW(wide, L".log");
+        ok(!!result_a == cases[i].success && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathRenameExtensionA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathRenameExtensionW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathGetDriveNumber(void)
 {
     static const CHAR test1A[] = "a:\\test.file";
@@ -2032,6 +2067,7 @@ START_TEST(path)
     test_PathBuildRootA();
     test_PathCommonPrefixA();
     test_PathUnquoteSpaces();
+    test_PathRenameExtension();
     test_PathGetDriveNumber();
     test_PathUnExpandEnvStrings();
     test_PathQuoteSpaces();
