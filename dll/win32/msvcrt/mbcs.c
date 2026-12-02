@@ -3018,9 +3018,7 @@ int CDECL _mbsncat_s_l(unsigned char *dst, size_t size, const unsigned char *src
         return EINVAL;
     }
 
-    /* The legacy CRT entry point treats a null locale as the single-byte
-     * conversion path, even when the process locale is multibyte. */
-    if (!locale || !locale->mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
         return strncat_s((char *)dst, size, (const char *)src, count);
 
     p = dst;

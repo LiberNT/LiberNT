@@ -8,11 +8,15 @@ typedef int (CDECL *PFN_MBSNCAT_S)(unsigned char *, size_t, const unsigned char 
 typedef int (CDECL *PFN_MBSNCAT_S_L)(unsigned char *, size_t, const unsigned char *, size_t, void *);
 typedef char *(CDECL *PFN_SETLOCALE)(int, const char *);
 typedef void *(CDECL *PFN_CREATE_LOCALE)(int, const char *);
+typedef int (CDECL *PFN_SETMBCP)(int);
+typedef int (CDECL *PFN_GETMBCP)(void);
 
 static PFN_MBSNCAT_S pfn_mbsncat_s;
 static PFN_MBSNCAT_S_L pfn_mbsncat_s_l;
 static PFN_SETLOCALE pfn_setlocale;
 static PFN_CREATE_LOCALE pfn_create_locale;
+static PFN_SETMBCP pfn_setmbcp;
+static PFN_GETMBCP pfn_getmbcp;
 
 static void init_dst(unsigned char *dst, const void *bytes, size_t len)
 {
@@ -59,6 +63,7 @@ START_TEST(_mbsncat_s)
     HMODULE module;
     unsigned char dst[16];
     void *locale;
+    int codepage;
     static const unsigned char db_dst[] = {0x82, 0xa0, 0};
     static const unsigned char db_src[] = {0x82, 0xa1, 0x82, 0xa2, 0};
     static const unsigned char orphan_src[] = {0x82, 0};
@@ -83,9 +88,12 @@ START_TEST(_mbsncat_s)
     pfn_mbsncat_s_l = (PFN_MBSNCAT_S_L)GetProcAddress(module, "_mbsncat_s_l");
     pfn_setlocale = (PFN_SETLOCALE)GetProcAddress(module, "setlocale");
     pfn_create_locale = (PFN_CREATE_LOCALE)GetProcAddress(module, "_create_locale");
+    pfn_setmbcp = (PFN_SETMBCP)GetProcAddress(module, "_setmbcp");
+    pfn_getmbcp = (PFN_GETMBCP)GetProcAddress(module, "_getmbcp");
     ok(pfn_mbsncat_s != NULL, "_mbsncat_s export missing\n");
     ok(pfn_mbsncat_s_l != NULL, "_mbsncat_s_l export missing\n");
-    if (!pfn_mbsncat_s || !pfn_mbsncat_s_l || !pfn_setlocale || !pfn_create_locale)
+    if (!pfn_mbsncat_s || !pfn_mbsncat_s_l || !pfn_setlocale || !pfn_create_locale ||
+        !pfn_setmbcp || !pfn_getmbcp)
         return;
 
     run_case("null-c0", NULL, 0, (const unsigned char *)"x", 0, NULL, FALSE,
@@ -141,4 +149,17 @@ START_TEST(_mbsncat_s)
         EILSEQ, EILSEQ, db_dstlead, sizeof(db_dstlead));
 
     pfn_setlocale(LC_CTYPE, "C");
+
+    codepage = pfn_getmbcp();
+    ok(pfn_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    init_dst(dst, db_dst, sizeof(db_dst)); memset(dst + 3, 0, 13);
+    run_case("mbcp-null-db-c1", dst, 16, db_src, 1, NULL, FALSE,
+        0, 0, db_exp_c1, sizeof(db_exp_c1));
+    init_dst(dst, db_dst, sizeof(db_dst)); memset(dst + 3, 0, 13);
+    run_case("mbcp-plain-db-c1", dst, 16, db_src, 1, NULL, TRUE,
+        0, 0, db_exp_c1, sizeof(db_exp_c1));
+    init_dst(dst, db_dst, sizeof(db_dst)); memset(dst + 3, 0, 13);
+    run_case("mbcp-null-srclead", dst, 16, orphan_src, 2, NULL, FALSE,
+        EILSEQ, EILSEQ, db_srclead, sizeof(db_srclead));
+    pfn_setmbcp(codepage);
 }
