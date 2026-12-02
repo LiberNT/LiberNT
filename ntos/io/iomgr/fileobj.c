@@ -1183,7 +1183,8 @@ IoFastQueryNetworkAttributes(
                                     FileNetworkOpenInformation,
                                     sizeof(FILE_NETWORK_OPEN_INFORMATION),
                                     Buffer,
-                                    KernelMode);
+                                    KernelMode,
+                                    NULL);
 
     IoStatus->Status = Status;
     IoStatus->Information = NT_SUCCESS(Status)
