@@ -81,6 +81,11 @@ extern void func__chvalidator(void);
 extern void func__mbsncpy_s(void);
 extern void func__mbsninc_l(void);
 extern void func__strnset(void);
+extern void func__strrev(void);
+extern void func__strset(void);
+extern void func__wcsrev(void);
+extern void func__wcsset(void);
+extern void func__wcsnset(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -234,6 +239,11 @@ const struct test winetest_testlist[] =
     { "_mbsncpy_s", func__mbsncpy_s },
     { "_mbsninc_l", func__mbsninc_l },
     { "_strnset", func__strnset },
+    { "_strrev", func__strrev },
+    { "_strset", func__strset },
+    { "_wcsrev", func__wcsrev },
+    { "_wcsset", func__wcsset },
+    { "_wcsnset", func__wcsnset },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
