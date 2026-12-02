@@ -271,8 +271,6 @@ FsRtlpWaitOnIrp(
     else
     {
         if (PostIrpRoutine != NULL) PostIrpRoutine(Context, Irp);
-
-        IoMarkIrpPending(Irp);
     }
 
     Irp->Tail.Overlay.DriverContext[0] = Wait;
@@ -291,6 +289,8 @@ FsRtlpWaitOnIrp(
 
         return STATUS_CANCELLED;
     }
+
+    if (Mode != FSRTL_WAIT_SYNC) IoMarkIrpPending(Irp);
 
     ExReleaseFastMutex(&State->Mutex);
 
@@ -576,8 +576,6 @@ FsRtlpPendGrant(
 {
     PIRP Irp = Grant->Irp;
 
-    IoMarkIrpPending(Irp);
-
     if (Exclusive) State->ExclusiveGrant = Grant;
     else InsertTailList(&State->SharedGrants, &Grant->Links);
 
@@ -595,6 +593,7 @@ FsRtlpPendGrant(
         return STATUS_CANCELLED;
     }
 
+    IoMarkIrpPending(Irp);
     return STATUS_PENDING;
 }
 
