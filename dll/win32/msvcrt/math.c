@@ -1858,6 +1858,8 @@ float CDECL nearbyintf(float x)
 
 #endif /* _MSVCR_VER>=120 */
 
+enum { ECVT_MAX_DIGITS = 347 };
+
 /*********************************************************************
  *		_ecvt (MSVCRT.@)
  */
@@ -1865,12 +1867,10 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
 {
     int prec, len;
     thread_data_t *data = msvcrt_get_thread_data();
-    /* FIXME: check better for overflow (native supports over 300 chars) */
-    ndigits = min( ndigits, 80 - 8); /* 8 : space for sign, dec point, "e",
-                                      * 4 for exponent and one for
-                                      * terminating '\0' */
+
+    ndigits = min(ndigits, ECVT_MAX_DIGITS);
     if (!data->efcvt_buffer)
-        data->efcvt_buffer = malloc( 80 ); /* ought to be enough */
+        data->efcvt_buffer = malloc(ECVT_MAX_DIGITS + 8);
 #ifdef __REACTOS__
     if (!data->efcvt_buffer)
         return NULL;
@@ -1879,7 +1879,7 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
     /* handle cases with zero ndigits or less */
     prec = ndigits;
     if( prec < 1) prec = 2;
-    len = _snprintf(data->efcvt_buffer, 80, "%.*le", prec - 1, number);
+    len = _snprintf(data->efcvt_buffer, ECVT_MAX_DIGITS + 8, "%.*le", prec - 1, number);
 
     if (data->efcvt_buffer[0] == '-') {
         memmove( data->efcvt_buffer, data->efcvt_buffer + 1, len-- );

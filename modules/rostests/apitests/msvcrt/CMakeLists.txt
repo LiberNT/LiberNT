@@ -7,6 +7,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 list(APPEND SOURCE_CRT_TESTS
+    ../crt/_ecvt.c
     ../crt/_finite.c
     ../crt/_gcvt.c
     ../crt/_i64toa.c

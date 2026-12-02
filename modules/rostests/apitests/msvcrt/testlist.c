@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func__ecvt(void);
 extern void func__finite(void);
 extern void func__gcvt(void);
 extern void func__i64toa(void);
@@ -151,6 +152,7 @@ extern void func_splitpath(void);
 extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
 {
+    { "_ecvt", func__ecvt },
     { "_finite", func__finite },
     { "_gcvt", func__gcvt },
     { "_i64toa", func__i64toa },
