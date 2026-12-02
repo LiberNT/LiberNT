@@ -47,6 +47,7 @@ typedef struct _FSRTL_OPLOCK_GRANT
     BOOLEAN HasKey;
     BOOLEAN AckRequired;
     BOOLEAN CompleteOnClose;
+    WORK_QUEUE_ITEM CancelWork;
 } FSRTL_OPLOCK_GRANT, *PFSRTL_OPLOCK_GRANT;
 
 typedef struct _FSRTL_OPLOCK_RESERVATION
@@ -64,6 +65,8 @@ typedef struct _FSRTL_OPLOCK_STATE
     LIST_ENTRY Reservations;
     PFSRTL_OPLOCK_GRANT ExclusiveGrant;
     ULONG Flags;
+    KEVENT DrainEvent;
+    BOOLEAN Draining;
 } FSRTL_OPLOCK_STATE, *PFSRTL_OPLOCK_STATE;
 
 typedef struct _FSRTL_OPLOCK_WAIT
@@ -75,6 +78,7 @@ typedef struct _FSRTL_OPLOCK_WAIT
     KEVENT Event;
     NTSTATUS Status;
     ULONG Mode;
+    WORK_QUEUE_ITEM CancelWork;
 } FSRTL_OPLOCK_WAIT, *PFSRTL_OPLOCK_WAIT;
 
 PFSRTL_OPLOCK_STATE
