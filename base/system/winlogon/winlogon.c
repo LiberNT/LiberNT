@@ -513,6 +513,7 @@ WinMain(
     }
 
     SetupType = GetSetupType();
+    WLSession->LiveSystem = IsLiveSystem();
     DisplayStatusMessage(WLSession,
                          SetupType ? WLSession->ApplicationDesktop
                                    : WLSession->WinlogonDesktop,

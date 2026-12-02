@@ -311,6 +311,7 @@ WlxInitialize(
         return FALSE;
     }
     pgContext->bRefreshSettings = IsSetupPending();
+    pgContext->bLiveSystem = IsLiveSystem();
 
     /* Return the context to winlogon */
     *pWlxContext = (PVOID)pgContext;
