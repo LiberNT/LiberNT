@@ -19,8 +19,8 @@
 @ stub DsCrackUnquotedMangledRdnW
 @ stub DsFreeDomainControllerInfoA
 @ stub DsFreeDomainControllerInfoW
-@ stub DsFreeNameResultA
-@ stub DsFreeNameResultW
+@ stdcall DsFreeNameResultA(ptr)
+@ stdcall DsFreeNameResultW(ptr)
 @ stub DsFreePasswordCredentials
 @ stub DsFreeSchemaGuidMapA
 @ stub DsFreeSchemaGuidMapW
@@ -82,8 +82,8 @@
 @ stub DsReplicaVerifyObjectsW
 @ stdcall DsServerRegisterSpnA(long str str)
 @ stdcall DsServerRegisterSpnW(long wstr wstr)
-@ stub DsUnBindA
-@ stub DsUnBindW
+@ stdcall DsUnBindA(ptr)
+@ stdcall DsUnBindW(ptr)
 @ stub DsUnquoteRdnValueA
 @ stub DsUnquoteRdnValueW
 @ stub DsWriteAccountSpnA

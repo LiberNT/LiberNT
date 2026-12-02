@@ -24,6 +24,12 @@
 #include "winerror.h"
 #include "winuser.h"
 #include "ntdsapi.h"
+#ifdef __REACTOS__
+#include "rpc.h"
+#include "dsgetdc.h"
+#include "lmcons.h"
+#include "lmapibuf.h"
+#endif
 #include "winternl.h"
 #include "inaddr.h"
 #include "in6addr.h"
@@ -49,6 +55,7 @@ static inline LPWSTR strdupAtoW(LPCSTR str)
 /***********************************************************************
  *             DsBindA (NTDSAPI.@)
  */
+#ifndef __REACTOS__
 DWORD WINAPI DsBindA(LPCSTR controller, LPCSTR domain, HANDLE *handle)
  {
     FIXME("(%s,%s, %p): stub!\n", debugstr_a(controller), debugstr_a(domain), handle);
@@ -63,6 +70,7 @@ DWORD WINAPI DsBindW(LPCWSTR controller, LPCWSTR domain, HANDLE *handle)
     FIXME("(%s,%s, %p): stub!\n", debugstr_w(controller), debugstr_w(domain), handle);
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *             DsMakeSpnW (NTDSAPI.@)
@@ -281,6 +289,7 @@ DWORD WINAPI DsClientMakeSpnForTargetServerW(LPCWSTR class, LPCWSTR name, DWORD 
 /***********************************************************************
  *             DsCrackNamesA (NTDSAPI.@)
  */
+#ifndef __REACTOS__
 DWORD WINAPI DsCrackNamesA(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT offered, DS_NAME_FORMAT desired,
                    DWORD num, const CHAR **names, PDS_NAME_RESULTA *result)
 {
@@ -297,6 +306,7 @@ DWORD WINAPI DsCrackNamesW(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT of
     FIXME("(%p %u %u %u %lu %p %p stub\n", handle, flags, offered, desired, num, names, result);
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
+#endif
 #ifdef __REACTOS__
 
 static BOOL is_rdn_space(WCHAR c)
@@ -378,5 +388,463 @@ DWORD WINAPI DsGetRdnW(LPCWCH *dn, DWORD *dn_len, LPCWCH *key, DWORD *key_len, L
     *dn_len = (DWORD)(end - p);
     *dn = p;
     return ERROR_SUCCESS;
+}
+
+static const RPC_CLIENT_INTERFACE drsuapi_interface =
+{
+    sizeof(RPC_CLIENT_INTERFACE),
+    {{0xe3514235, 0x4b06, 0x11d1, {0xab, 0x04, 0x00, 0xc0, 0x4f, 0xc2, 0xdc, 0xd2}}, {4, 0}},
+    {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 0x08, 0x00, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}},
+    0, 0, 0, 0, 0, 0
+};
+
+DWORD WINAPI DsBindW(LPCWSTR controller, LPCWSTR domain, HANDLE *handle)
+{
+    PDOMAIN_CONTROLLER_INFOW info = NULL;
+    RPC_WSTR string_binding = NULL;
+    RPC_BINDING_HANDLE binding = NULL;
+    DWORD error;
+
+    TRACE("(%s, %s, %p)\n", debugstr_w(controller), debugstr_w(domain), handle);
+
+    if (!handle)
+        return ERROR_INVALID_PARAMETER;
+    *handle = NULL;
+
+    if (!controller)
+    {
+        error = DsGetDcNameW(NULL, domain, NULL, NULL, DS_DIRECTORY_SERVICE_REQUIRED | DS_RETURN_DNS_NAME, &info);
+        if (error != ERROR_SUCCESS)
+            return error;
+        controller = info->DomainControllerName;
+    }
+    while (*controller == '\\')
+        controller++;
+
+    error = RpcStringBindingComposeW(NULL, (RPC_WSTR)L"ncacn_ip_tcp", (RPC_WSTR)controller, NULL, NULL,
+                                     &string_binding);
+    if (error == RPC_S_OK)
+        error = RpcBindingFromStringBindingW(string_binding, &binding);
+    if (error == RPC_S_OK)
+        error = RpcEpResolveBinding(binding, (RPC_IF_HANDLE)&drsuapi_interface);
+    if (error == RPC_S_OK)
+    {
+        FIXME("binding to the directory service of %s is not implemented\n", debugstr_w(controller));
+        error = ERROR_CALL_NOT_IMPLEMENTED;
+    }
+
+    if (binding)
+        RpcBindingFree(&binding);
+    if (string_binding)
+        RpcStringFreeW(&string_binding);
+    if (info)
+        NetApiBufferFree(info);
+    return error;
+}
+
+DWORD WINAPI DsBindA(LPCSTR controller, LPCSTR domain, HANDLE *handle)
+{
+    LPWSTR controllerW = NULL, domainW = NULL;
+    DWORD error = ERROR_NOT_ENOUGH_MEMORY;
+
+    TRACE("(%s, %s, %p)\n", debugstr_a(controller), debugstr_a(domain), handle);
+
+    if (controller && !(controllerW = strdupAtoW(controller)))
+        goto done;
+    if (domain && !(domainW = strdupAtoW(domain)))
+        goto done;
+    error = DsBindW(controllerW, domainW, handle);
+
+done:
+    free(controllerW);
+    free(domainW);
+    return error;
+}
+
+DWORD WINAPI DsUnBindW(HANDLE *handle)
+{
+    TRACE("(%p)\n", handle);
+
+    if (!handle || !*handle)
+        return ERROR_SUCCESS;
+    /* TODO: release the directory service binding once DsBindW creates one */
+    return ERROR_INVALID_HANDLE;
+}
+
+DWORD WINAPI DsUnBindA(HANDLE *handle)
+{
+    return DsUnBindW(handle);
+}
+
+static void free_name_result_items(DWORD count, DS_NAME_RESULT_ITEMW *items)
+{
+    DWORD i;
+
+    for (i = 0; i < count; i++)
+    {
+        free(items[i].pDomain);
+        free(items[i].pName);
+    }
+    free(items);
+}
+
+void WINAPI DsFreeNameResultW(DS_NAME_RESULTW *result)
+{
+    TRACE("(%p)\n", result);
+
+    if (!result)
+        return;
+    free_name_result_items(result->cItems, result->rItems);
+    free(result);
+}
+
+void WINAPI DsFreeNameResultA(DS_NAME_RESULTA *result)
+{
+    TRACE("(%p)\n", result);
+
+    if (!result)
+        return;
+    free_name_result_items(result->cItems, (DS_NAME_RESULT_ITEMW *)result->rItems);
+    free(result);
+}
+
+static int hex_digit(WCHAR c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static BOOL is_rdn_special(WCHAR c)
+{
+    return c == ',' || c == '=' || c == '+' || c == '<' || c == '>' || c == '#' || c == ';' || c == '"' ||
+           c == '\\' || c == ' ';
+}
+
+static WCHAR *unescape_rdn_value(LPCWCH val, DWORD len)
+{
+    WCHAR *out, *o;
+    DWORD i = 0;
+    BOOL quoted = FALSE;
+
+    if (!len || val[0] == '#')
+        return NULL;
+    if (val[0] == '"')
+    {
+        if (len < 2 || val[len - 1] != '"')
+            return NULL;
+        quoted = TRUE;
+        i = 1;
+        len--;
+    }
+    if (!(out = malloc((len + 1) * sizeof(WCHAR))))
+        return NULL;
+    o = out;
+    while (i < len)
+    {
+        if (val[i] == '\\' && i + 2 < len && hex_digit(val[i + 1]) >= 0 && hex_digit(val[i + 2]) >= 0)
+        {
+            *o++ = (WCHAR)(hex_digit(val[i + 1]) * 16 + hex_digit(val[i + 2]));
+            i += 3;
+            continue;
+        }
+        if (val[i] == '\\')
+        {
+            if (i + 1 >= len || (!quoted && !is_rdn_special(val[i + 1])))
+                goto fail;
+            *o++ = val[i + 1];
+            i += 2;
+            continue;
+        }
+        if (!quoted && (val[i] == '+' || val[i] == '"'))
+            goto fail;
+        *o++ = val[i++];
+    }
+    if (o == out)
+        goto fail;
+    *o = 0;
+    return out;
+
+fail:
+    free(out);
+    return NULL;
+}
+
+static DWORD split_dn(LPCWSTR dn, LPCWCH **starts, DWORD **lens, DWORD *count)
+{
+    DWORD len = lstrlenW(dn), i, n = 0, start = 0;
+    BOOL quoted = FALSE;
+
+    *starts = malloc((len + 1) * sizeof(**starts));
+    *lens = malloc((len + 1) * sizeof(**lens));
+    if (!*starts || !*lens)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    for (i = 0; i <= len; i++)
+    {
+        if (i < len && dn[i] == '\\')
+        {
+            if (++i == len)
+                return ERROR_DS_NAME_UNPARSEABLE;
+            continue;
+        }
+        if (i < len && dn[i] == '"')
+        {
+            quoted = !quoted;
+            continue;
+        }
+        if (i == len || (!quoted && (dn[i] == ',' || dn[i] == ';')))
+        {
+            DWORD b = start, e = i;
+
+            while (b < e && is_rdn_space(dn[b])) b++;
+            while (e > b && is_rdn_space(dn[e - 1])) e--;
+            if (b == e)
+                return ERROR_DS_NAME_UNPARSEABLE;
+            (*starts)[n] = dn + start;
+            (*lens)[n] = i - start;
+            n++;
+            start = i + 1;
+        }
+    }
+    if (quoted)
+        return ERROR_DS_NAME_UNPARSEABLE;
+    *count = n;
+    return ERROR_SUCCESS;
+}
+
+static WCHAR *append_canonical(WCHAR *out, const WCHAR *value)
+{
+    for (; *value; value++)
+    {
+        if (*value == '/' || *value == '\\')
+            *out++ = '\\';
+        *out++ = *value;
+    }
+    return out;
+}
+
+static DWORD crack_fqdn_to_canonical(LPCWSTR dn, BOOL ex, WCHAR **domain_out, WCHAR **name_out)
+{
+    LPCWCH *starts = NULL, key, val, cur;
+    DWORD *lens = NULL, count = 0, i, first_dc, total = 0, key_len, val_len, cur_len, error;
+    WCHAR **values = NULL, *domain = NULL, *name = NULL, *p;
+    BOOL *is_dc = NULL;
+
+    *domain_out = NULL;
+    *name_out = NULL;
+
+    error = split_dn(dn, &starts, &lens, &count);
+    if (error == ERROR_NOT_ENOUGH_MEMORY)
+        goto done;
+    if (error != ERROR_SUCCESS)
+    {
+        error = DS_NAME_ERROR_NO_SYNTACTICAL_MAPPING;
+        goto done;
+    }
+
+    values = calloc(count, sizeof(*values));
+    is_dc = calloc(count, sizeof(*is_dc));
+    if (!values || !is_dc)
+    {
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    error = DS_NAME_ERROR_NO_SYNTACTICAL_MAPPING;
+    for (i = 0; i < count; i++)
+    {
+        cur = starts[i];
+        cur_len = lens[i];
+        if (DsGetRdnW(&cur, &cur_len, &key, &key_len, &val, &val_len) != ERROR_SUCCESS || !key_len || cur_len)
+            goto empty;
+        if (!(values[i] = unescape_rdn_value(val, val_len)))
+            goto empty;
+        is_dc[i] = key_len == 2 && !wcsnicmp(key, L"DC", 2);
+        total += lstrlenW(values[i]) * 2 + 2;
+    }
+    for (first_dc = count; first_dc > 0 && is_dc[first_dc - 1]; first_dc--);
+    if (first_dc == count)
+        goto empty;
+
+    domain = malloc((total + 1) * sizeof(WCHAR));
+    name = malloc((total + 2) * sizeof(WCHAR));
+    if (!domain || !name)
+    {
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    for (p = domain, i = first_dc; i < count; i++)
+    {
+        if (i != first_dc)
+            *p++ = '.';
+        lstrcpyW(p, values[i]);
+        p += lstrlenW(values[i]);
+    }
+    *p = 0;
+    lstrcpyW(name, domain);
+    p = name + lstrlenW(name);
+    if (!first_dc)
+        *p++ = ex ? '\n' : '/';
+    for (i = first_dc; i-- > 0;)
+    {
+        *p++ = (ex && i == 0) ? '\n' : '/';
+        p = append_canonical(p, values[i]);
+    }
+    *p = 0;
+    *domain_out = domain;
+    *name_out = name;
+    domain = name = NULL;
+    error = DS_NAME_NO_ERROR;
+    goto done;
+
+empty:
+    if (!(*domain_out = calloc(1, sizeof(WCHAR))) || !(*name_out = calloc(1, sizeof(WCHAR))))
+    {
+        free(*domain_out);
+        *domain_out = NULL;
+        error = ERROR_NOT_ENOUGH_MEMORY;
+    }
+
+done:
+    if (values)
+        for (i = 0; i < count; i++)
+            free(values[i]);
+    free(values);
+    free(is_dc);
+    free(starts);
+    free(lens);
+    free(domain);
+    free(name);
+    return error;
+}
+
+DWORD WINAPI DsCrackNamesW(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT offered, DS_NAME_FORMAT desired,
+                           DWORD num, const WCHAR **names, PDS_NAME_RESULTW *result)
+{
+    DS_NAME_RESULTW *res;
+    DWORD i, error;
+
+    TRACE("(%p %u %u %u %lu %p %p)\n", handle, flags, offered, desired, num, names, result);
+
+    if (!num || !names || !result)
+        return ERROR_INVALID_PARAMETER;
+    if (!(flags & DS_NAME_FLAG_SYNTACTICAL_ONLY))
+    {
+        if (!handle)
+            return ERROR_INVALID_PARAMETER;
+        /* TODO: crack names through the directory service binding */
+        return ERROR_CALL_NOT_IMPLEMENTED;
+    }
+    if (flags & (DS_NAME_FLAG_EVAL_AT_DC | DS_NAME_FLAG_GCVERIFY))
+        return ERROR_INVALID_PARAMETER;
+
+    *result = NULL;
+    for (i = 0; i < num; i++)
+    {
+        if (!names[i] || !names[i][0])
+            return ERROR_INVALID_PARAMETER;
+    }
+
+    if (!(res = malloc(sizeof(*res))))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!(res->rItems = calloc(num, sizeof(*res->rItems))))
+    {
+        free(res);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    res->cItems = num;
+    for (i = 0; i < num; i++)
+    {
+        if (desired != DS_CANONICAL_NAME && desired != DS_CANONICAL_NAME_EX)
+        {
+            res->rItems[i].status = DS_NAME_ERROR_NO_SYNTACTICAL_MAPPING;
+            continue;
+        }
+        error = crack_fqdn_to_canonical(names[i], desired == DS_CANONICAL_NAME_EX, &res->rItems[i].pDomain,
+                                        &res->rItems[i].pName);
+        if (error == ERROR_NOT_ENOUGH_MEMORY)
+        {
+            DsFreeNameResultW(res);
+            return error;
+        }
+        res->rItems[i].status = error;
+    }
+    *result = res;
+    return ERROR_SUCCESS;
+}
+
+static char *strdupWtoA(const WCHAR *str)
+{
+    char *ret;
+    int len;
+
+    if (!str)
+        return NULL;
+    len = WideCharToMultiByte(CP_ACP, 0, str, -1, NULL, 0, NULL, NULL);
+    if ((ret = malloc(len)))
+        WideCharToMultiByte(CP_ACP, 0, str, -1, ret, len, NULL, NULL);
+    return ret;
+}
+
+DWORD WINAPI DsCrackNamesA(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT offered, DS_NAME_FORMAT desired,
+                           DWORD num, const CHAR **names, PDS_NAME_RESULTA *result)
+{
+    DS_NAME_RESULTW unset, *resW = &unset;
+    DS_NAME_RESULTA *resA;
+    WCHAR **namesW;
+    DWORD i, error;
+
+    TRACE("(%p %u %u %u %lu %p %p)\n", handle, flags, offered, desired, num, names, result);
+
+    if (!num || !names || !result)
+        return ERROR_INVALID_PARAMETER;
+    if (!(namesW = calloc(num, sizeof(*namesW))))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    for (i = 0; i < num; i++)
+    {
+        if (names[i] && !(namesW[i] = strdupAtoW(names[i])))
+        {
+            error = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
+    }
+
+    error = DsCrackNamesW(handle, flags, offered, desired, num, (const WCHAR **)namesW, &resW);
+    if (error != ERROR_SUCCESS)
+    {
+        if (!resW)
+            *result = NULL;
+        resW = NULL;
+        goto done;
+    }
+
+    *result = NULL;
+    if (!(resA = malloc(sizeof(*resA))) || !(resA->rItems = calloc(num, sizeof(*resA->rItems))))
+    {
+        free(resA);
+        error = ERROR_NOT_ENOUGH_MEMORY;
+        goto done;
+    }
+    resA->cItems = num;
+    for (i = 0; i < num; i++)
+    {
+        resA->rItems[i].status = resW->rItems[i].status;
+        resA->rItems[i].pDomain = strdupWtoA(resW->rItems[i].pDomain);
+        resA->rItems[i].pName = strdupWtoA(resW->rItems[i].pName);
+        if ((resW->rItems[i].pDomain && !resA->rItems[i].pDomain) || (resW->rItems[i].pName && !resA->rItems[i].pName))
+        {
+            DsFreeNameResultA(resA);
+            error = ERROR_NOT_ENOUGH_MEMORY;
+            goto done;
+        }
+    }
+    *result = resA;
+
+done:
+    DsFreeNameResultW(resW);
+    for (i = 0; i < num; i++)
+        free(namesW[i]);
+    free(namesW);
+    return error;
 }
 #endif
