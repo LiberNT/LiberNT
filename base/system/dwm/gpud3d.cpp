@@ -175,6 +175,7 @@ struct Compositor
     LONG Width, Height;
     char Renderer[160];
     LUID AdapterLuid;
+    LUID OutputAdapterLuid;
     ID3D11Device *Device;
     ID3D11DeviceContext *Context;
     IDXGISwapChain1 *SwapChain;
@@ -858,7 +859,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
         return FALSE;
     const HMONITOR Monitor = MonitorFromWindow(State.Window, MONITOR_DEFAULTTOPRIMARY);
     BOOL Success = FALSE;
-    for (ULONG Pass = 0; Pass < 2 && !Success; ++Pass)
+    for (ULONG Pass = 0; Pass < 3 && !Success; ++Pass)
     {
         for (ULONG Index = 0; !Success; ++Index)
         {
@@ -870,10 +871,10 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                 break;
             DXGI_ADAPTER_DESC1 Desc = {};
             Status = Adapter->GetDesc1(&Desc);
-            BOOL IsSoftware = (Desc.VendorId == 0x1414) || ((Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0);
+            BOOL IsSoftware = (Desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0;
             BOOL OwnsOutput = FALSE;
             if (SUCCEEDED(Status) && Desc.VendorId != 0 &&
-                (Pass == 0 ? !IsSoftware : IsSoftware) &&
+                (Pass < 2 ? !IsSoftware : IsSoftware) &&
                 HasNativeDriver(Desc.AdapterLuid))
             {
                 for (ULONG OutputIndex = 0; ; ++OutputIndex)
@@ -883,7 +884,7 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                         break;
                     DXGI_OUTPUT_DESC OutputDesc = {};
                     if (SUCCEEDED(Output->GetDesc(&OutputDesc)) && OutputDesc.AttachedToDesktop && OutputDesc.Monitor == Monitor &&
-                        ScansOutOutput(OutputDesc.DeviceName, Desc.AdapterLuid))
+                        (Pass != 0 || ScansOutOutput(OutputDesc.DeviceName, Desc.AdapterLuid)))
                         OwnsOutput = TRUE;
                     Release(Output);
                     if (OwnsOutput)
@@ -925,6 +926,8 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
                     WideCharToMultiByte(CP_UTF8, 0, Desc.Description, -1, State.Renderer, sizeof(State.Renderer), NULL, NULL);
                     State.Renderer[sizeof(State.Renderer) - 1] = 0;
                     State.AdapterLuid = Desc.AdapterLuid;
+                    if (!QueryPrimaryOutputAdapter(&State.OutputAdapterLuid))
+                        State.OutputAdapterLuid = Desc.AdapterLuid;
                     IDXGIDevice1 *DxgiDevice = NULL;
                     if (SUCCEEDED(State.Device->QueryInterface(IID_IDXGIDevice1, (void **)&DxgiDevice)))
                     {
@@ -1099,7 +1102,8 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
     for (ULONG Monitor = 1; Monitor < Layout.Count && State.ExtraCount < ARRAYSIZE(State.Extras); ++Monitor)
     {
         /* TODO: a monitor on another adapter needs a device of that adapter */
-        if (!ScansOutOutput(Layout.Device[Monitor], State.AdapterLuid))
+        if (!ScansOutOutput(Layout.Device[Monitor], State.AdapterLuid) &&
+            !ScansOutOutput(Layout.Device[Monitor], State.OutputAdapterLuid))
         {
             char Message[160];
             _snprintf(Message, sizeof(Message), "DWM: %ls is scanned out by another adapter\n", Layout.Device[Monitor]);
@@ -1880,7 +1884,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     if (Width <= 0 || Height <= 0)
         return FALSE;
     LUID PrimaryAdapter;
-    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter) || !HasNativeDriver(PrimaryAdapter))
+    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter))
         return FALSE;
     State.Width = Width;
     State.Height = Height;
@@ -1936,7 +1940,10 @@ DwmD3dInitialize(LONG Width, LONG Height)
     {
         SetNativeTraceProvider(Adapter);
         /* Without the interface every client is composed. */
-        if (FAILED(State.SwapChain->QueryInterface(IID_IDwmOverlaySwapChain, (void **)&State.OverlayChain)))
+        if (State.Software ||
+            State.AdapterLuid.LowPart != State.OutputAdapterLuid.LowPart ||
+            State.AdapterLuid.HighPart != State.OutputAdapterLuid.HighPart ||
+            FAILED(State.SwapChain->QueryInterface(IID_IDwmOverlaySwapChain, (void **)&State.OverlayChain)))
             State.OverlayChain = NULL;
         CreateExtraOutputs(Adapter, Layout);
         Success = BindOutput();
@@ -2034,7 +2041,7 @@ DwmD3dShutdown(void)
 BOOL
 DwmD3dResize(LONG Width, LONG Height)
 {
-    if (!State.Active || Width <= 0 || Height <= 0 || !ScansOutPrimaryOutput(State.AdapterLuid))
+    if (!State.Active || Width <= 0 || Height <= 0 || !ScansOutPrimaryOutput(State.OutputAdapterLuid))
         return FALSE;
     if (Width == State.Width && Height == State.Height)
         return TRUE;
@@ -2065,6 +2072,7 @@ DwmD3dResize(LONG Width, LONG Height)
         HWND Window;
         char Renderer[sizeof(State.Renderer)];
         LUID AdapterLuid;
+        LUID OutputAdapterLuid;
         ID3D11Device *Device;
         ID3D11DeviceContext *Context;
         IDXGISwapChain1 *SwapChain;
@@ -2085,6 +2093,7 @@ DwmD3dResize(LONG Width, LONG Height)
     Kept.Window = State.Window;
     CopyMemory(Kept.Renderer, State.Renderer, sizeof(Kept.Renderer));
     Kept.AdapterLuid = State.AdapterLuid;
+    Kept.OutputAdapterLuid = State.OutputAdapterLuid;
     Kept.Device = State.Device;
     Kept.Context = State.Context;
     Kept.SwapChain = State.SwapChain;
@@ -2109,6 +2118,7 @@ DwmD3dResize(LONG Width, LONG Height)
     State.Window = Kept.Window;
     CopyMemory(State.Renderer, Kept.Renderer, sizeof(State.Renderer));
     State.AdapterLuid = Kept.AdapterLuid;
+    State.OutputAdapterLuid = Kept.OutputAdapterLuid;
     State.Device = Kept.Device;
     State.Context = Kept.Context;
     State.SwapChain = Kept.SwapChain;
@@ -3122,7 +3132,11 @@ DwmD3dRetry(void)
 BOOL
 DwmD3dOutputMoved(void)
 {
-    return State.Active && !ScansOutPrimaryOutput(State.AdapterLuid);
+    if (!State.Active)
+        return FALSE;
+    if (!ScansOutPrimaryOutput(State.OutputAdapterLuid))
+        return TRUE;
+    return State.Software && HasNativeDriver(State.OutputAdapterLuid);
 }
 
 DWM_GPU_RESULT

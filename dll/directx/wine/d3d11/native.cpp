@@ -7059,6 +7059,8 @@ public:
     HRESULT PublishForeign(NativeTexture2D *);
     void DumpTrace();
     bool primary = false;
+    bool cross_adapter_primary = false;
+    LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
     bool composition = false;
     bool exclusive = false;
@@ -7913,11 +7915,34 @@ bool NativeSwapChain::ForeignAdapter()
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
     lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
     if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
+    D3DKMT_ADAPTERTYPE display_type = {};
+    D3DKMT_QUERYADAPTERINFO query = {};
+    query.hAdapter = open.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &display_type;
+    query.PrivateDriverDataSize = sizeof(display_type);
+    bool display_renders = D3DKMTQueryAdapterInfo(&query) >= 0 && display_type.RenderSupported != 0;
     D3DKMT_CLOSEADAPTER close = {};
     close.hAdapter = open.hAdapter;
     D3DKMTCloseAdapter(&close);
-    foreign = open.AdapterLuid.LowPart != adapter_desc.AdapterLuid.LowPart
-            || open.AdapterLuid.HighPart != adapter_desc.AdapterLuid.HighPart;
+    if (open.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
+            && open.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart)
+        return false;
+    if (!display_renders && factory)
+    {
+        IDXGIAdapter *first_adapter = NULL;
+        DXGI_ADAPTER_DESC first_desc = {};
+        if (SUCCEEDED(factory->EnumAdapters(0, &first_adapter)))
+        {
+            bool same = SUCCEEDED(first_adapter->GetDesc(&first_desc))
+                    && first_desc.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
+                    && first_desc.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart;
+            first_adapter->Release();
+            if (same)
+                return false;
+        }
+    }
+    foreign = true;
     return foreign;
 }
 
@@ -8141,8 +8166,9 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
                 reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
         EnterCriticalSection(&publish_lock);
         if (status >= 0) publication = exchange;
+        else SetEvent(release);
         LeaveCriticalSection(&publish_lock);
-        hr = StatusToHresult(status);
+        hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
     }
     else
     {
@@ -8272,6 +8298,7 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     present.hWindow = swapchain->window;
     present.hSource = callback->hSrcAllocation;
     present.hDestination = callback->hDstAllocation;
+    present.VidPnSourceId = swapchain->primary_source;
     present.SrcRect.right = swapchain->desc.Width;
     present.SrcRect.bottom = swapchain->desc.Height;
     if (!GetClientRect(swapchain->window, &present.DstRect)) return DXGI_ERROR_INVALID_CALL;
@@ -8280,6 +8307,8 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     OffsetRect(&present.DstRect, origin.x, origin.y);
     present.Flags.Blt = 1;
     present.Flags.SrcRectValid = present.Flags.DstRectValid = 1;
+    if (swapchain->cross_adapter_primary)
+        present.Flags.RestrictVidPnSource = 1;
     present.Flags.FlipDoNotWait = !!(context->flags & DXGI_PRESENT_DO_NOT_WAIT);
     present.Flags.FlipRestart = !!(context->flags & DXGI_PRESENT_RESTART);
     present.FlipInterval = static_cast<D3DDDI_FLIPINTERVAL_TYPE>(context->interval);
@@ -8292,7 +8321,7 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
      * Later WDDM fields are not present in every driver's stack object. */
     /* The registered compositor's complete output is promoted to a flip by
      * win32k. Its damage describes rendering work, not a partial scanout. */
-    if (!swapchain->primary && context->parameters && context->parameters->DirtyRectsCount)
+    if ((!swapchain->primary || swapchain->cross_adapter_primary) && context->parameters && context->parameters->DirtyRectsCount)
     {
         present.SubRectCnt = context->parameters->DirtyRectsCount;
         present.pSrcSubRects = context->parameters->pDirtyRects;
@@ -8302,13 +8331,17 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
      * before the kernel may select this private compositor primary. */
     D3DKMT_WAITFORIDLE ready = {};
     ready.hDevice = device->km_device;
-    NTSTATUS status = D3DKMTWaitForIdle(&ready);
-    if (status != STATUS_SUCCESS)
+    NTSTATUS status = STATUS_SUCCESS;
+    if (!swapchain->cross_adapter_primary || !device->software_render)
     {
-        context->result = StatusToHresult(status);
-        return context->result;
+        status = D3DKMTWaitForIdle(&ready);
+        if (status != STATUS_SUCCESS)
+        {
+            context->result = StatusToHresult(status);
+            return context->result;
+        }
     }
-    if (swapchain->overlay_count)
+    if (swapchain->overlay_count && !swapchain->cross_adapter_primary)
     {
         /* The same flip with the overlay planes above the output. */
         D3DKMT_MULTIPLANE_OVERLAY planes[1 + DWM_MAX_OVERLAY_PLANES] = {};
@@ -8339,7 +8372,7 @@ static HRESULT APIENTRY NativePresent(HANDLE runtime_device, DXGIDDICB_PRESENT *
     else
         status = D3DKMTPresent(&present);
     context->submitted = status == STATUS_SUCCESS;
-    if (context->submitted)
+    if (context->submitted && (!swapchain->cross_adapter_primary || !device->software_render))
     {
         /* This private compositor chain reuses two primary buffers. Its GPU
          * EVENT query only covers rendering: the accepted present still owns
@@ -8422,7 +8455,8 @@ HRESULT NativeSwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requested)
     for (UINT i = 0; i < requested.BufferCount; ++i)
     {
         ID3D11Texture2D *texture = NULL;
-        hr = device->CreateTexture(&texture_desc, NULL, &texture, !multisampled, primary ? &primary_desc : NULL);
+        hr = device->CreateTexture(&texture_desc, NULL, &texture, !multisampled,
+                (primary && !cross_adapter_primary) ? &primary_desc : NULL);
         if (FAILED(hr)) break;
         new_buffers[i] = static_cast<NativeTexture2D *>(texture);
         new_buffers[i]->read_only = i && !primary;
@@ -8929,18 +8963,20 @@ HRESULT NativeSwapChain::FillScanout(NativeTexture2D *source, NativeTexture2D *t
 }
 
 /* A compositor output scans out on the source of the display holding its window. */
-static D3DDDI_VIDEO_PRESENT_SOURCE_ID NativeWindowSource(HWND window)
+static bool NativeWindowDisplay(HWND window, LUID *adapter_luid, D3DDDI_VIDEO_PRESENT_SOURCE_ID *source_id)
 {
     MONITORINFOEXW monitor = {};
     monitor.cbSize = sizeof(monitor);
-    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), reinterpret_cast<MONITORINFO *>(&monitor))) return 0;
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), reinterpret_cast<MONITORINFO *>(&monitor))) return false;
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
     lstrcpynW(open.DeviceName, monitor.szDevice, ARRAYSIZE(open.DeviceName));
-    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return 0;
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
     D3DKMT_CLOSEADAPTER close = {};
     close.hAdapter = open.hAdapter;
     D3DKMTCloseAdapter(&close);
-    return open.VidPnSourceId;
+    *adapter_luid = open.AdapterLuid;
+    *source_id = open.VidPnSourceId;
+    return true;
 }
 
 HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, HWND window,
@@ -8973,7 +9009,12 @@ HRESULT STDMETHODCALLTYPE NativeDevice::create_swapchain(IDXGIFactory *factory, 
         if (window) GetWindowRect(window, &swapchain->windowed_rect);
         swapchain->composition = !window;
         swapchain->primary = window && GetPropW(window, DWM_PROP_GPU_OUTPUT) != NULL;
-        if (swapchain->primary) swapchain->primary_source = NativeWindowSource(window);
+        if (swapchain->primary && NativeWindowDisplay(window, &swapchain->primary_adapter_luid, &swapchain->primary_source))
+        {
+            swapchain->cross_adapter_primary =
+                    swapchain->primary_adapter_luid.LowPart != adapter_luid.LowPart
+                    || swapchain->primary_adapter_luid.HighPart != adapter_luid.HighPart;
+        }
         DXGI_SWAP_CHAIN_DESC1 desc = *requested;
         RECT client = {};
         hr = !window || GetClientRect(window, &client) ? S_OK : DXGI_ERROR_INVALID_CALL;
@@ -9154,9 +9195,26 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     {
         if (!primary) return S_OK;
         D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP check = {};
-        check.hAdapter = device->km_adapter;
+        D3DKMT_HANDLE close_handle = 0;
+        if (cross_adapter_primary)
+        {
+            D3DKMT_OPENADAPTERFROMLUID open = {};
+            open.AdapterLuid = primary_adapter_luid;
+            NTSTATUS open_status = D3DKMTOpenAdapterFromLuid(&open);
+            if (open_status < 0) return StatusToHresult(open_status);
+            check.hAdapter = open.hAdapter;
+            close_handle = open.hAdapter;
+        }
+        else
+            check.hAdapter = device->km_adapter;
         check.VidPnSourceId = primary_source;
         NTSTATUS status = D3DKMTCheckVidPnExclusiveOwnership(&check);
+        if (close_handle)
+        {
+            D3DKMT_CLOSEADAPTER close = {};
+            close.hAdapter = close_handle;
+            D3DKMTCloseAdapter(&close);
+        }
         if (status == STATUS_GRAPHICS_PRESENT_OCCLUDED) return DXGI_STATUS_OCCLUDED;
         if (status == STATUS_SUCCESS) return S_OK;
         return status < 0 ? StatusToHresult(status) : E_UNEXPECTED;

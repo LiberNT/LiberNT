@@ -194,7 +194,6 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     };
     IDXGIFactory *factory;
     ID3D11Device *device;
-    BOOL caller_adapter = adapter != NULL;
     HRESULT hr;
 
     TRACE("adapter %p, driver_type %s, swrast %p, flags %#x, feature_levels %p, levels %u, sdk_version %u, "
@@ -218,6 +217,11 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
     if (!adapter && driver_type == D3D_DRIVER_TYPE_UNKNOWN)
     {
         WARN("No adapter for D3D_DRIVER_TYPE_UNKNOWN.\n");
+        return E_INVALIDARG;
+    }
+    if (adapter && driver_type != D3D_DRIVER_TYPE_UNKNOWN)
+    {
+        WARN("Non-NULL adapter requires D3D_DRIVER_TYPE_UNKNOWN.\n");
         return E_INVALIDARG;
     }
 #endif
@@ -362,21 +366,6 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
             hr = DXGI_ERROR_UNSUPPORTED;
         else
             hr = d3d11_native_create_device(adapter, flags, feature_levels, levels, &device);
-        if (hr == DXGI_ERROR_UNSUPPORTED && !caller_adapter && driver_type == D3D_DRIVER_TYPE_HARDWARE)
-        {
-            IDXGIFactory4 *factory4;
-            IDXGIAdapter *warp_adapter = NULL;
-
-            if (SUCCEEDED(IDXGIFactory_QueryInterface(factory, &IID_IDXGIFactory4, (void **)&factory4)))
-            {
-                if (SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory4, &IID_IDXGIAdapter, (void **)&warp_adapter)))
-                {
-                    hr = d3d11_native_create_device(warp_adapter, flags, feature_levels, levels, &device);
-                    IDXGIAdapter_Release(warp_adapter);
-                }
-                IDXGIFactory4_Release(factory4);
-            }
-        }
     }
     else
         hr = DXGI_ERROR_UNSUPPORTED;
