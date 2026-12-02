@@ -160,7 +160,6 @@ void acpi_fan_exit(void);
 int acpi_fan_force_maximum(ACPI_HANDLE handle);
 void acpi_fan_force_all_maximum(void);
 int acpi_fan_set_thermal_level(ACPI_HANDLE handle, PVOID source, LONG level);
-void acpi_fan_set_all_thermal_levels(PVOID source, LONG level);
 void acpi_fan_device_powered(ACPI_HANDLE handle);
 
 #define ACPI_FAN_THERMAL_LEVEL_OFF      (-1)
@@ -294,8 +293,6 @@ void acpi_power_exit (void);
 #define ACPI_PROCESSOR_FILE_LIMIT	"limit"
 #define ACPI_PROCESSOR_NOTIFY_PERFORMANCE 0x80
 #define ACPI_PROCESSOR_NOTIFY_POWER	0x81
-#define ACPI_PROCESSOR_LIMIT_NONE	0x00
-#define ACPI_PROCESSOR_LIMIT_DECREMENT	0x02
 
 
 /* --------------------------------------------------------------------------
@@ -343,8 +340,6 @@ void acpi_system_exit (void);
 #define ACPI_THERMAL_MODE_PASSIVE	0x01
 #define ACPI_THERMAL_PATH_POWEROFF	"/sbin/poweroff"
 
-int acpi_thermal_init(void);
-void acpi_thermal_exit(void);
 
 /* Motherboard devices */
 int acpi_motherboard_init(void);

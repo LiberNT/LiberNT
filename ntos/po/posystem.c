@@ -836,6 +836,7 @@ PoInitSystem(
 
         PopInitializeButtons();
         PopInitializePowerSource();
+        PopInitializeThermalZones();
         return TRUE;
     }
 

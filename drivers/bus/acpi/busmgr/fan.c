@@ -509,22 +509,6 @@ acpi_fan_device_powered(
     acpi_fan_release_context(context);
 }
 
-void
-acpi_fan_set_all_thermal_levels(
-    PVOID source,
-    LONG level)
-{
-    ULONG i;
-
-    ExAcquireFastMutex(&acpi_fan_list_lock);
-    for (i = 0; i < acpi_fan_context_count; i++) {
-        ExAcquireFastMutex(&acpi_fan_contexts[i]->PolicyLock);
-        acpi_fan_update_request_locked(acpi_fan_contexts[i], source, level);
-        ExReleaseFastMutex(&acpi_fan_contexts[i]->PolicyLock);
-    }
-    ExReleaseFastMutex(&acpi_fan_list_lock);
-}
-
 static int
 acpi_fan_add(
     struct acpi_device *device)
