@@ -3,6 +3,7 @@ list(APPEND SOURCE
     BufferedRecv.c
     EventSelectPending.c
     SocketHandleInherit.c
+    OverlappedResultApc.c
     RefusedConnectClose.c
     BusyLoopback.c
     CloseCompletion.c
