@@ -4,6 +4,7 @@ list(APPEND SOURCE
     NetLocalGroupAddMembers.c
     NetQueryDisplayInformation.c
     NetStatisticsGet.c
+    NetWkstaGetInfo.c
     NetUserEnum.c
     NetUserGetLocalGroups.c
     testlist.c)
