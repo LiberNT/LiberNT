@@ -675,6 +675,62 @@ static void test_create_blend_state(void)
     ok(!refcount, "Device has %lu references left.\n", refcount);
 }
 
+static void test_blend_factors_by_feature_level(void)
+{
+    static const D3D10_RENDER_TARGET_BLEND_DESC1 target =
+    {
+        TRUE, D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD,
+        D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD, D3D10_COLOR_WRITE_ENABLE_ALL,
+    };
+    struct device_desc device_desc;
+    D3D10_BLEND_DESC1 desc = {0};
+    ID3D10BlendState1 *state;
+    ID3D10Device1 *device;
+    unsigned int i;
+    HRESULT hr;
+
+    for (i = 0; i < ARRAY_SIZE(desc.RenderTarget); ++i)
+        desc.RenderTarget[i] = target;
+
+    device_desc.flags = 0;
+    for (i = 0; i < ARRAY_SIZE(d3d10_feature_levels); ++i)
+    {
+        HRESULT expected;
+
+        device_desc.feature_level = d3d10_feature_levels[i];
+        if (!(device = create_device(&device_desc)))
+        {
+            skip("Feature level %#x is unavailable.\n", device_desc.feature_level);
+            continue;
+        }
+
+        desc.IndependentBlendEnable = TRUE;
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ONE;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == S_OK, "Feature level %#x got unexpected hr %#lx for uniform factors.\n",
+                device_desc.feature_level, hr);
+        if (SUCCEEDED(hr))
+            ID3D10BlendState1_Release(state);
+
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ZERO;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        expected = device_desc.feature_level >= D3D10_FEATURE_LEVEL_10_1 ? S_OK : E_INVALIDARG;
+        ok(hr == expected, "Feature level %#x got hr %#lx for different factors, expected %#lx.\n",
+                device_desc.feature_level, hr, expected);
+        if (SUCCEEDED(hr))
+            ID3D10BlendState1_Release(state);
+
+        desc.IndependentBlendEnable = FALSE;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == S_OK, "Feature level %#x got unexpected hr %#lx for shared blending.\n",
+                device_desc.feature_level, hr);
+        if (SUCCEEDED(hr))
+            ID3D10BlendState1_Release(state);
+
+        ID3D10Device1_Release(device);
+    }
+}
+
 static void test_getdc(void)
 {
     struct device_desc device_desc;
@@ -1144,6 +1200,7 @@ START_TEST(d3d10_1)
     test_device_interfaces();
     test_create_shader_resource_view();
     test_create_blend_state();
+    test_blend_factors_by_feature_level();
     test_getdc();
     test_fx_4_1_blend_state();
     test_shader_profiles();
