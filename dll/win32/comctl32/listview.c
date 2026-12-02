@@ -161,6 +161,9 @@ typedef struct tagSUBITEM_INFO
 {
   ITEMHDR hdr;
   INT iSubItem;
+#ifdef __REACTOS__
+  UINT state;
+#endif
 } SUBITEM_INFO;
 
 typedef struct tagITEM_ID ITEM_ID;
@@ -4970,6 +4973,20 @@ static BOOL set_sub_item(const LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem, 
         *bChanged = TRUE;
     }
 
+#ifdef __REACTOS__
+    /* A subitem keeps the state it is given, as Windows 11 reads it back */
+    if (lpLVItem->mask & LVIF_STATE)
+    {
+        UINT state = (lpSubItem->state & ~lpLVItem->stateMask) | (lpLVItem->state & lpLVItem->stateMask);
+
+        if (state != lpSubItem->state)
+        {
+            lpSubItem->state = state;
+            *bChanged = TRUE;
+        }
+    }
+
+#endif
     return TRUE;
 }
 
@@ -7478,7 +7495,16 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
 	lpLVItem->lParam = lpItem->lParam;
 
     /* if this is a subitem, we're done */
+#ifdef __REACTOS__
+    if (lpLVItem->iSubItem)
+    {
+        if ((lpLVItem->mask & LVIF_STATE) && !is_subitem_invalid)
+            lpLVItem->state = ((const SUBITEM_INFO *)pItemHdr)->state & lpLVItem->stateMask;
+        return TRUE;
+    }
+#else
     if (lpLVItem->iSubItem) return TRUE;
+#endif
 
     /* ... the state field (this one is different due to uCallbackmask) */
     if (lpLVItem->mask & LVIF_STATE)
