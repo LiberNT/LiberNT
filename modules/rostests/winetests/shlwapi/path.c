@@ -407,6 +407,33 @@ static void test_PathIsValidCharA(void)
     }
 }
 
+static void test_PathGetCharType(void)
+{
+    static const struct
+    {
+        UCHAR ch;
+        UINT expect;
+    } cases[] =
+    {
+        {'a', GCT_LFNCHAR | GCT_SHORTCHAR},
+        {'.', GCT_LFNCHAR | GCT_SHORTCHAR},
+        {'?', GCT_WILD},
+        {'*', GCT_WILD},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        UINT ret = PathGetCharTypeA(cases[i].ch);
+
+        ok(ret == cases[i].expect, "PathGetCharTypeA('%c') returned %#x, expected %#x.\n",
+           cases[i].ch, ret, cases[i].expect);
+        ret = PathGetCharTypeW(cases[i].ch);
+        ok(ret == cases[i].expect, "PathGetCharTypeW('%c') returned %#x, expected %#x.\n",
+           cases[i].ch, ret, cases[i].expect);
+    }
+}
+
 static void test_PathIsValidCharW(void)
 {
     BOOL ret;
@@ -1808,6 +1835,7 @@ START_TEST(path)
 
     test_PathIsValidCharA();
     test_PathIsValidCharW();
+    test_PathGetCharType();
 
     test_PathCombineW();
     test_PathCombineA();
