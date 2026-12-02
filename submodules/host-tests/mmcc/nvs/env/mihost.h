@@ -43,6 +43,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  4096u
 
+#define NTAPI
 #define NT_HOST_BASE_ENVIRONMENT
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)

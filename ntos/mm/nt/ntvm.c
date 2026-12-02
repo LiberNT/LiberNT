@@ -352,7 +352,7 @@ MiAllocateVirtualMemoryNt(
     PVOID BaseAddress;
     SIZE_T RegionSize;
     BOOLEAN DenyDynamicCode;
-    BOOLEAN Relieved = FALSE;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -553,9 +553,8 @@ MiAllocateVirtualMemoryNt(
 
         if (Type & MI_MEM_LARGE_PAGES)
         {
-            if (Relieved || MiRelieveFragmentation(&MiSystem, &MiProcessManager) == 0)
+            if (!MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
                 break;
-            Relieved = TRUE;
         }
         else if (!NT_SUCCESS(MiWaitForMemory(Status, &Attempts)))
         {

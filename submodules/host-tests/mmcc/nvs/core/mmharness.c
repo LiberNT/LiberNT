@@ -360,6 +360,7 @@ static const TEST_ENTRY Tests[] =
     { "async", TestAsync, 0 },
     { "sys", TestSys, 0 },
     { "process", TestProcess, 0 },
+    { "reclaim", TestReclaim, 0 },
     { "highmem", TestHighMem, 0 },
     { "lxmm", TestLxMm, 0 },
     { "benchsys", TestBenchSys, 1 },

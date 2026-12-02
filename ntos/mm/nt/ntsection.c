@@ -1930,6 +1930,7 @@ MiCreateSectionWithMode(
     BOOLEAN FileReferenced = FALSE;
     ULONG64 Size = 0;
     ULONG Protection;
+    ULONG FragmentationPass = 0;
     NTSTATUS Status;
 
     if (!(AllocationAttributes & (SEC_COMMIT | SEC_RESERVE | SEC_IMAGE)))
@@ -2052,8 +2053,8 @@ MiCreateSectionWithMode(
                                       &Control->Segment)
             : MiSegmentCreate(&MiSystem, MiSegmentPageFileBacked, Size, SegmentProtection,
                                &MiControlAnonymousOps, Control, NULL, 0, &Control->Segment);
-        if (Status == STATUS_NO_MEMORY && (AllocationAttributes & SEC_LARGE_PAGES) &&
-            MiRelieveFragmentation(&MiSystem, &MiProcessManager) != 0)
+        while (Status == STATUS_NO_MEMORY && (AllocationAttributes & SEC_LARGE_PAGES) &&
+               MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
         {
             Status = MiSegmentCreateLarge(&MiSystem, Size, Protection, &MiControlAnonymousOps, Control,
                                           &Control->Segment);

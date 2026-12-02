@@ -397,10 +397,10 @@ static const MI_TRIM_STEP MiTrimSteps[] =
     { MiTrimClassBackground, TRUE, FALSE },
     { MiTrimClassForeground, FALSE, TRUE },
     { MiTrimClassForeground, TRUE, TRUE },
-    { MiTrimClassCritical, FALSE, TRUE },
-    { MiTrimClassCritical, TRUE, TRUE },
     { MiTrimClassSystem, TRUE, FALSE },
     { MiTrimClassForeground, TRUE, FALSE },
+    { MiTrimClassCritical, FALSE, TRUE },
+    { MiTrimClassCritical, TRUE, TRUE },
     { MiTrimClassCritical, TRUE, FALSE },
 };
 
@@ -482,10 +482,12 @@ MiBalanceMemory(
     return Trimmed;
 }
 
+static
 ULONG
-MiRelieveFragmentation(
+MiTrimForContiguousAllocation(
     _Inout_ PMI_SYSTEM System,
-    _Inout_ PMI_PROCESS_MANAGER Manager)
+    _Inout_ PMI_PROCESS_MANAGER Manager,
+    _In_ BOOLEAN Critical)
 {
     PLIST_ENTRY Link;
     ULONG Relieved = 0;
@@ -494,11 +496,17 @@ MiRelieveFragmentation(
     MI_MUTEX_ACQUIRE(&Manager->Lock);
     MiAssertProcessList(Manager, NULL, NULL);
     for (Link = Manager->ProcessList.Flink; Link != &Manager->ProcessList; Link = Link->Flink)
-        Relieved += MiProcessEmptyWorkingSet(CONTAINING_RECORD(Link, MI_PROCESS, SystemLink));
+    {
+        PMI_PROCESS Process = CONTAINING_RECORD(Link, MI_PROCESS, SystemLink);
+
+        if ((MiProcessTrimClass(Process) == MiTrimClassCritical) == Critical)
+            Relieved += MiProcessEmptyWorkingSet(Process);
+    }
     MiAssertProcessList(Manager, NULL, NULL);
     MI_MUTEX_RELEASE(&Manager->Lock);
 
-    Relieved += MiTrimAddressSpace(&System->SystemSpace, ~0u, TRUE);
+    if (!Critical)
+        Relieved += MiTrimAddressSpace(&System->SystemSpace, ~0u, TRUE);
     MI_ATOMIC_ADD64(&Manager->PagesTrimmed, Relieved);
 
     for (Round = 0; Round < 64; Round++)
@@ -511,6 +519,24 @@ MiRelieveFragmentation(
     }
 
     return Relieved;
+}
+
+BOOLEAN
+MiRelieveFragmentation(
+    _Inout_ PMI_SYSTEM System,
+    _Inout_ PMI_PROCESS_MANAGER Manager,
+    _Inout_ PULONG Pass)
+{
+    MI_ASSERT(*Pass <= 2);
+    while (*Pass < 2)
+    {
+        BOOLEAN Critical = (BOOLEAN)(*Pass != 0);
+
+        ++*Pass;
+        if (MiTrimForContiguousAllocation(System, Manager, Critical) != 0)
+            return TRUE;
+    }
+    return FALSE;
 }
 
 NTSTATUS
