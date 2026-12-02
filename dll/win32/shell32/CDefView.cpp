@@ -6445,12 +6445,56 @@ HRESULT WINAPI CDefView::Drop(IDataObject* pDataObject, DWORD grfKeyState, POINT
         {
             POINT ptItem;
             INT iItem = -1;
+            LONG dx = m_ptLastMousePos.x - m_ptFirstMousePos.x;
+            LONG dy = m_ptLastMousePos.y - m_ptFirstMousePos.y;
+
+            /* A view without scroll bars (the desktop) cannot show items
+             * dropped outside it, so keep the whole selection in the client area. */
+            if (m_ListView.GetStyle() & LVS_NOSCROLL)
+            {
+                RECT rcClient, rcItem, rcBounds;
+                BOOL Valid = FALSE;
+
+                for (iItem = m_ListView.GetNextItem(-1, LVNI_SELECTED); iItem >= 0;
+                     iItem = m_ListView.GetNextItem(iItem, LVNI_SELECTED))
+                {
+                    if (!ListView_GetItemRect(m_ListView, iItem, &rcItem, LVIR_BOUNDS))
+                        continue;
+                    OffsetRect(&rcItem, dx, dy);
+                    if (!Valid)
+                    {
+                        rcBounds = rcItem;
+                        Valid = TRUE;
+                    }
+                    else
+                        UnionRect(&rcBounds, &rcBounds, &rcItem);
+                }
+
+                if (Valid && m_ListView.GetClientRect(&rcClient))
+                {
+                    LONG MinDx = rcClient.left - (rcBounds.left - dx);
+                    LONG MaxDx = rcClient.right - (rcBounds.right - dx);
+                    LONG MinDy = rcClient.top - (rcBounds.top - dy);
+                    LONG MaxDy = rcClient.bottom - (rcBounds.bottom - dy);
+
+                    if (MinDx <= MaxDx)
+                        dx = max(MinDx, min(MaxDx, dx));
+                    else
+                        dx = MinDx;
+                    if (MinDy <= MaxDy)
+                        dy = max(MinDy, min(MaxDy, dy));
+                    else
+                        dy = MinDy;
+                }
+            }
+
+            iItem = -1;
             while ((iItem = m_ListView.GetNextItem(iItem, LVNI_SELECTED)) >= 0)
             {
                 if (m_ListView.GetItemPosition(iItem, &ptItem))
                 {
-                    ptItem.x += m_ptLastMousePos.x - m_ptFirstMousePos.x;
-                    ptItem.y += m_ptLastMousePos.y - m_ptFirstMousePos.y;
+                    ptItem.x += dx;
+                    ptItem.y += dy;
                     m_ListView.SetItemPosition(iItem, &ptItem);
                 }
             }
