@@ -57,6 +57,7 @@ typedef struct UConverter UConverter;
 
 static UConverter *(__cdecl *pucnv_open)(const char *, int32_t *);
 static void (__cdecl *pucnv_close)(UConverter *);
+static void (__cdecl *pucnv_reset)(UConverter *);
 static const char *(__cdecl *pucnv_getName)(const UConverter *, int32_t *);
 static void (__cdecl *pucnv_toUnicode)(UConverter *, WCHAR **, const WCHAR *,
                                       const char **, const char *, int32_t *, int8_t, int32_t *);
@@ -163,6 +164,52 @@ static void TestEncode(void)
     pucnv_close(Converter);
 }
 
+static void TestReset(void)
+{
+    static const char Utf8Prefix[] = "\xf0\x9f";
+    static const WCHAR Utf16Prefix[] = {0xd83d};
+    static const char Byte[] = "Z";
+    static const WCHAR Unit[] = {L'Z'};
+    WCHAR WideBuffer[4] = {0};
+    char ByteBuffer[4] = {0};
+    WCHAR *WideTarget = WideBuffer;
+    char *ByteTarget = ByteBuffer;
+    const char *ByteSource = Utf8Prefix;
+    const WCHAR *WideSource = Utf16Prefix;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open("UTF-8", &Status);
+
+    ok(Converter && Status <= 0, "Could not open UTF-8, status %d\n", Status);
+    if (!Converter)
+        return;
+
+    pucnv_toUnicode(Converter, &WideTarget, WideBuffer + ARRAYSIZE(WideBuffer),
+                    &ByteSource, Utf8Prefix + sizeof(Utf8Prefix) - 1, NULL, 0, &Status);
+    pucnv_fromUnicode(Converter, &ByteTarget, ByteBuffer + ARRAYSIZE(ByteBuffer),
+                      &WideSource, Utf16Prefix + ARRAYSIZE(Utf16Prefix), NULL, 0, &Status);
+    ok(Status <= 0, "Could not queue the partial input, status %d\n", Status);
+    ok_int(pucnv_toUCountPending(Converter, &Status), 2);
+    ok_int(pucnv_fromUCountPending(Converter, &Status), 1);
+
+    pucnv_reset(Converter);
+    ok_int(pucnv_toUCountPending(Converter, &Status), 0);
+    ok_int(pucnv_fromUCountPending(Converter, &Status), 0);
+
+    ByteSource = Byte;
+    WideSource = Unit;
+    pucnv_toUnicode(Converter, &WideTarget, WideBuffer + ARRAYSIZE(WideBuffer),
+                    &ByteSource, Byte + 1, NULL, 1, &Status);
+    pucnv_fromUnicode(Converter, &ByteTarget, ByteBuffer + ARRAYSIZE(ByteBuffer),
+                      &WideSource, Unit + 1, NULL, 1, &Status);
+    ok(Status <= 0, "Conversion after reset failed, status %d\n", Status);
+    ok_ptr(WideTarget, WideBuffer + 1);
+    ok_ptr(ByteTarget, ByteBuffer + 1);
+    ok_int(WideBuffer[0], L'Z');
+    ok_int(ByteBuffer[0], 'Z');
+
+    pucnv_close(Converter);
+}
+
 START_TEST(converter)
 {
     HMODULE Icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -189,6 +236,12 @@ START_TEST(converter)
     ok(pucnv_fromUnicode && pucnv_fromUCountPending, "Missing UTF-16 encoding exports\n");
     if (pucnv_open && pucnv_close && pucnv_fromUnicode && pucnv_fromUCountPending)
         TestEncode();
+
+    pucnv_reset = (void *)GetProcAddress(Icu, "ucnv_reset");
+    ok(pucnv_reset != NULL, "Missing converter reset export\n");
+    if (pucnv_open && pucnv_close && pucnv_toUnicode && pucnv_fromUnicode &&
+        pucnv_toUCountPending && pucnv_fromUCountPending && pucnv_reset)
+        TestReset();
 
     FreeLibrary(Icu);
 }
