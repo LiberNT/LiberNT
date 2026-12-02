@@ -99,6 +99,213 @@ static HRESULT WINAPI package_manager_GetTrustLevel( IPackageManager *iface, Tru
     return E_NOTIMPL;
 }
 
+#ifdef __REACTOS__
+struct package_iterator
+{
+    IIterator_Package IIterator_Package_iface;
+    LONG ref;
+};
+
+static inline struct package_iterator *impl_from_IIterator_Package( IIterator_Package *iface )
+{
+    return CONTAINING_RECORD( iface, struct package_iterator, IIterator_Package_iface );
+}
+
+static HRESULT WINAPI package_iterator_QueryInterface( IIterator_Package *iface, REFIID iid, void **out )
+{
+    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
+        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IIterator_Package ))
+    {
+        *out = iface;
+        IIterator_Package_AddRef( iface );
+        return S_OK;
+    }
+
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI package_iterator_AddRef( IIterator_Package *iface )
+{
+    return InterlockedIncrement( &impl_from_IIterator_Package( iface )->ref );
+}
+
+static ULONG WINAPI package_iterator_Release( IIterator_Package *iface )
+{
+    struct package_iterator *impl = impl_from_IIterator_Package( iface );
+    ULONG ref = InterlockedDecrement( &impl->ref );
+
+    if (!ref) free( impl );
+    return ref;
+}
+
+static HRESULT WINAPI package_iterator_GetIids( IIterator_Package *iface, ULONG *iid_count, IID **iids )
+{
+    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_iterator_GetRuntimeClassName( IIterator_Package *iface, HSTRING *class_name )
+{
+    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_iterator_GetTrustLevel( IIterator_Package *iface, TrustLevel *trust_level )
+{
+    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_iterator_get_Current( IIterator_Package *iface, IPackage **value )
+{
+    if (!value) return E_POINTER;
+    *value = NULL;
+    return E_BOUNDS;
+}
+
+static HRESULT WINAPI package_iterator_get_HasCurrent( IIterator_Package *iface, boolean *value )
+{
+    if (!value) return E_POINTER;
+    *value = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI package_iterator_MoveNext( IIterator_Package *iface, boolean *value )
+{
+    if (!value) return E_POINTER;
+    *value = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI package_iterator_GetMany( IIterator_Package *iface, UINT32 items_size, IPackage **items, UINT32 *count )
+{
+    if (!count) return E_POINTER;
+    *count = 0;
+    return S_OK;
+}
+
+static const struct IIterator_PackageVtbl package_iterator_vtbl =
+{
+    package_iterator_QueryInterface,
+    package_iterator_AddRef,
+    package_iterator_Release,
+    package_iterator_GetIids,
+    package_iterator_GetRuntimeClassName,
+    package_iterator_GetTrustLevel,
+    package_iterator_get_Current,
+    package_iterator_get_HasCurrent,
+    package_iterator_MoveNext,
+    package_iterator_GetMany,
+};
+
+struct package_list
+{
+    IIterable_Package IIterable_Package_iface;
+    LONG ref;
+};
+
+static inline struct package_list *impl_from_IIterable_Package( IIterable_Package *iface )
+{
+    return CONTAINING_RECORD( iface, struct package_list, IIterable_Package_iface );
+}
+
+static HRESULT WINAPI package_list_QueryInterface( IIterable_Package *iface, REFIID iid, void **out )
+{
+    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) ||
+        IsEqualGUID( iid, &IID_IAgileObject ) || IsEqualGUID( iid, &IID_IIterable_Package ))
+    {
+        *out = iface;
+        IIterable_Package_AddRef( iface );
+        return S_OK;
+    }
+
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI package_list_AddRef( IIterable_Package *iface )
+{
+    return InterlockedIncrement( &impl_from_IIterable_Package( iface )->ref );
+}
+
+static ULONG WINAPI package_list_Release( IIterable_Package *iface )
+{
+    struct package_list *impl = impl_from_IIterable_Package( iface );
+    ULONG ref = InterlockedDecrement( &impl->ref );
+
+    if (!ref) free( impl );
+    return ref;
+}
+
+static HRESULT WINAPI package_list_GetIids( IIterable_Package *iface, ULONG *iid_count, IID **iids )
+{
+    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_list_GetRuntimeClassName( IIterable_Package *iface, HSTRING *class_name )
+{
+    FIXME( "iface %p, class_name %p stub!\n", iface, class_name );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_list_GetTrustLevel( IIterable_Package *iface, TrustLevel *trust_level )
+{
+    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_list_First( IIterable_Package *iface, IIterator_Package **value )
+{
+    struct package_iterator *impl;
+
+    if (!value) return E_POINTER;
+    *value = NULL;
+    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+    impl->IIterator_Package_iface.lpVtbl = &package_iterator_vtbl;
+    impl->ref = 1;
+    *value = &impl->IIterator_Package_iface;
+    return S_OK;
+}
+
+static const struct IIterable_PackageVtbl package_list_vtbl =
+{
+    package_list_QueryInterface,
+    package_list_AddRef,
+    package_list_Release,
+    package_list_GetIids,
+    package_list_GetRuntimeClassName,
+    package_list_GetTrustLevel,
+    package_list_First,
+};
+
+/* Listing the packages of every user needs an administrator. TODO: there is no package repository yet, so the list is empty. */
+static HRESULT find_packages_of_all_users( IIterable_Package **packages )
+{
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    struct package_list *impl;
+    BOOL member = FALSE;
+    PSID admins;
+
+    if (!packages) return E_POINTER;
+    *packages = NULL;
+
+    if (!AllocateAndInitializeSid( &authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS,
+                                   0, 0, 0, 0, 0, 0, &admins ))
+        return HRESULT_FROM_WIN32( GetLastError() );
+    if (!CheckTokenMembership( NULL, admins, &member )) member = FALSE;
+    FreeSid( admins );
+    if (!member) return E_ACCESSDENIED;
+
+    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+    impl->IIterable_Package_iface.lpVtbl = &package_list_vtbl;
+    impl->ref = 1;
+    *packages = &impl->IIterable_Package_iface;
+    return S_OK;
+}
+#endif
+
 static HRESULT WINAPI package_manager_AddPackageAsync( IPackageManager *iface, IUriRuntimeClass *uri,
     IIterable_Uri *dependencies, DeploymentOptions options, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
 {
@@ -136,8 +343,13 @@ static HRESULT WINAPI package_manager_RegisterPackageAsync( IPackageManager *ifa
 
 static HRESULT WINAPI package_manager_FindPackages( IPackageManager *iface, IIterable_Package **packages )
 {
+#ifdef __REACTOS__
+    TRACE( "iface %p, packages %p.\n", iface, packages );
+    return find_packages_of_all_users( packages );
+#else
     FIXME( "iface %p, packages %p stub!\n", iface, packages );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByUserSecurityId( IPackageManager *iface, HSTRING sid, IIterable_Package **packages )
@@ -151,7 +363,11 @@ static HRESULT WINAPI package_manager_FindPackagesByNamePublisher( IPackageManag
     FIXME( "iface %p, name %s, publisher %s, packages %p stub!\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), packages );
 
     if (!name || !publisher) return E_INVALIDARG;
+#ifdef __REACTOS__
+    return find_packages_of_all_users( packages );
+#else
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI package_manager_FindPackagesByUserSecurityIdNamePublisher( IPackageManager *iface, HSTRING sid,
@@ -259,8 +475,13 @@ static HRESULT WINAPI package_manager2_RegisterPackageByFullNameAsync( IPackageM
 
 static HRESULT WINAPI package_manager2_FindPackagesWithPackageTypes( IPackageManager2 *iface, PackageTypes types, IIterable_Package **packages )
 {
+#ifdef __REACTOS__
+    TRACE( "iface %p, types %d, packages %p.\n", iface, types, packages );
+    return find_packages_of_all_users( packages );
+#else
     FIXME( "iface %p, types %d, packages %p stub!\n", iface, types, packages );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI package_manager2_FindPackagesByUserSecurityIdWithPackageTypes( IPackageManager2 *iface, HSTRING sid,
