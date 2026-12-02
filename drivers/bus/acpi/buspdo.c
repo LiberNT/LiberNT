@@ -3282,6 +3282,9 @@ Bus_PDO_PnP (
             break;
         }
 
+        if (device && device->flags.hardware_id && strstr(device->pnp.hardware_id, ACPI_FAN_HID))
+            acpi_fan_device_powered(DeviceData->AcpiHandle);
+
         DeviceData->InterfaceName.Length = 0;
         RtlInitUnicodeString(&DeviceData->InterfaceName, NULL);
         status = STATUS_SUCCESS;
