@@ -124,6 +124,28 @@ FltpPerformIo(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    if (IrpCtrl->PropagateFrom != NULL)
+    {
+        Status = IoPropagateIrpExtension(IrpCtrl->PropagateFrom, Irp, MAXULONG);
+        IrpCtrl->PropagateFrom = NULL;
+        if (!NT_SUCCESS(Status))
+        {
+            IoFreeIrp(Irp);
+            IrpCtrl->Data.IoStatus.Status = Status;
+            IrpCtrl->Data.IoStatus.Information = 0;
+            if (Callback != NULL)
+            {
+                IrpCtrl->AsyncCallback = NULL;
+                Callback(&IrpCtrl->Data, CallbackContext);
+            }
+            else
+            {
+                KeSetEvent(&IrpCtrl->GeneratedEvent, IO_NO_INCREMENT, FALSE);
+            }
+            return Status;
+        }
+    }
+
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
     Irp->Tail.Overlay.OriginalFileObject = Iopb->TargetFileObject;
     Irp->RequestorMode = IrpCtrl->Data.RequestorMode;
@@ -1370,6 +1392,157 @@ FltFlushBuffers(
 
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     return FltpGeneratedIo(Instance, FileObject, IRP_MJ_FLUSH_BUFFERS, 0, 0, 0, &Parameters, NULL);
+}
+
+NTSTATUS
+FLTAPI
+FltFlushBuffers2(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FlushType,
+    _In_opt_ PFLT_CALLBACK_DATA CallbackData)
+{
+    PFLT_CALLBACK_DATA Data;
+    PIRP Source = NULL;
+    NTSTATUS Status;
+
+    if (CallbackData != NULL)
+    {
+        if (CallbackData->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION)
+            Source = FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+        if (Source == NULL)
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    Status = FltAllocateCallbackData(Instance, FileObject, &Data);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Data->Iopb->MajorFunction = IRP_MJ_FLUSH_BUFFERS;
+    if (FlushType & FLT_FLUSH_TYPE_FLUSH_AND_PURGE)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_AND_PURGE;
+    else if (FlushType & FLT_FLUSH_TYPE_FILE_DATA_ONLY)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_DATA_ONLY;
+    else if (FlushType & FLT_FLUSH_TYPE_NO_SYNC)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_NO_SYNC;
+    else if (FlushType & FLT_FLUSH_TYPE_DATA_SYNC_ONLY)
+        Data->Iopb->MinorFunction = IRP_MN_FLUSH_DATA_SYNC_ONLY;
+    else
+        Data->Iopb->MinorFunction = 0;
+    Data->Iopb->IrpFlags = IRP_SYNCHRONOUS_API;
+    FLTP_DATA_TO_IRP_CTRL(Data)->PropagateFrom = Source;
+
+    FltPerformSynchronousIo(Data);
+    Status = Data->IoStatus.Status;
+    FltFreeCallbackData(Data);
+    return Status;
+}
+
+static
+NTSTATUS
+FltpCheckGetQuotaList(
+    _In_reads_bytes_(Length) PVOID SidList,
+    _In_ ULONG Length,
+    _Out_ PULONG_PTR ErrorOffset)
+{
+    PFILE_GET_QUOTA_INFORMATION Entry = SidList;
+    LONG Remaining = (LONG)Length;
+    ULONG Needed;
+
+    for (;;)
+    {
+        if (Remaining < (LONG)FIELD_OFFSET(FILE_GET_QUOTA_INFORMATION, Sid) + (LONG)sizeof(SID) ||
+            !RtlValidSid(&Entry->Sid))
+        {
+            break;
+        }
+        Needed = RtlLengthSid(&Entry->Sid) + FIELD_OFFSET(FILE_GET_QUOTA_INFORMATION, Sid);
+        if (Entry->NextEntryOffset == 0)
+        {
+            if (Remaining < (LONG)Needed)
+                break;
+            return STATUS_SUCCESS;
+        }
+        if (Needed > Entry->NextEntryOffset || (Entry->NextEntryOffset & 3) != 0)
+            break;
+        Remaining -= (LONG)Entry->NextEntryOffset;
+        if (Remaining < 0)
+            break;
+        Entry = (PFILE_GET_QUOTA_INFORMATION)((PUCHAR)Entry + Entry->NextEntryOffset);
+    }
+
+    *ErrorOffset = (ULONG_PTR)((PUCHAR)Entry - (PUCHAR)SidList);
+    return STATUS_QUOTA_LIST_INCONSISTENT;
+}
+
+NTSTATUS
+FLTAPI
+FltQueryQuotaInformationFile(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ BOOLEAN ReturnSingleEntry,
+    _In_reads_bytes_opt_(SidListLength) PVOID SidList,
+    _In_ ULONG SidListLength,
+    _In_reads_bytes_opt_((8 + (4 * ((SID *)StartSid)->SubAuthorityCount))) PULONG StartSid,
+    _In_ BOOLEAN RestartScan,
+    _Out_opt_ PULONG LengthReturned)
+{
+    FLT_PARAMETERS Parameters;
+    ULONG_PTR Information = 0;
+    UCHAR OperationFlags = 0;
+    NTSTATUS Status;
+
+    if (SidListLength == 0)
+        SidList = NULL;
+    if (SidList != NULL)
+    {
+        Status = FltpCheckGetQuotaList(SidList, SidListLength, &Information);
+        if (!NT_SUCCESS(Status))
+        {
+            IoStatusBlock->Information = Information;
+            return Status;
+        }
+    }
+    if (StartSid != NULL && !RtlValidSid(StartSid))
+        return STATUS_INVALID_SID;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.QueryQuota.Length = Length;
+    Parameters.QueryQuota.StartSid = StartSid;
+    Parameters.QueryQuota.SidList = SidList;
+    Parameters.QueryQuota.SidListLength = SidListLength;
+    Parameters.QueryQuota.QuotaBuffer = Buffer;
+    if (RestartScan)
+        OperationFlags |= SL_RESTART_SCAN;
+    if (ReturnSingleEntry)
+        OperationFlags |= SL_RETURN_SINGLE_ENTRY;
+    if (StartSid != NULL)
+        OperationFlags |= SL_INDEX_SPECIFIED;
+
+    Status = FltpGeneratedIo(Instance, FileObject, IRP_MJ_QUERY_QUOTA, 0, 0, OperationFlags, &Parameters,
+                             &Information);
+    if (LengthReturned != NULL && NT_SUCCESS(Status))
+        *LengthReturned = (ULONG)Information;
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltSetQuotaInformationFile(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    FLT_PARAMETERS Parameters;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.SetQuota.Length = Length;
+    Parameters.SetQuota.QuotaBuffer = Buffer;
+    return FltpGeneratedIo(Instance, FileObject, IRP_MJ_SET_QUOTA, 0, 0, 0, &Parameters, NULL);
 }
 
 NTSTATUS

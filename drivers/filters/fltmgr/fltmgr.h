@@ -223,6 +223,7 @@ typedef struct _FLTP_IRP_CTRL
     PMDL CallerMdl;
     PFLT_COMPLETE_CANCELED_CALLBACK CanceledCallback;
     PFLTP_COMPLETION_NODE Nodes;
+    PIRP PropagateFrom;
 } FLTP_IRP_CTRL, *PFLTP_IRP_CTRL;
 
 #define FLTP_IRP_CTRL_SIGNATURE 'CIlF'

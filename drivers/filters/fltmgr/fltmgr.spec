@@ -102,7 +102,7 @@
  @ stub FltFastIoPrepareMdlWrite
  @ stdcall FltFindExtraCreateParameter(ptr ptr ptr ptr ptr)
  @ stdcall FltFlushBuffers(ptr ptr)
- @ stub FltFlushBuffers2
+ @ stdcall FltFlushBuffers2(ptr ptr long ptr)
  @ stdcall FltFreeCallbackData(ptr)
  @ stdcall FltFreeDeferredIoWorkItem(ptr)
  @ stdcall FltFreeExtraCreateParameter(ptr ptr)
@@ -205,7 +205,7 @@
  @ stdcall FltQueryEaFile(ptr ptr ptr long long ptr long ptr long ptr)
  @ stub FltQueryInformationByName
  @ stdcall FltQueryInformationFile(ptr ptr ptr long long ptr)
- @ stub FltQueryQuotaInformationFile
+ @ stdcall FltQueryQuotaInformationFile(ptr ptr ptr ptr long long ptr long ptr long ptr)
  @ stdcall FltQuerySecurityObject(ptr ptr long ptr long ptr)
  @ stdcall FltQueryVolumeInformation(ptr ptr ptr long long)
  @ stdcall FltQueryVolumeInformationFile(ptr ptr ptr long long ptr)
@@ -249,7 +249,7 @@
  @ stdcall FltSetIoPriorityHintIntoCallbackData(ptr long)
  @ stdcall FltSetIoPriorityHintIntoFileObject(ptr long)
  @ stdcall FltSetIoPriorityHintIntoThread(ptr long)
- @ stub FltSetQuotaInformationFile
+ @ stdcall FltSetQuotaInformationFile(ptr ptr ptr long)
  @ stdcall FltSetSecurityObject(ptr ptr long ptr)
  @ stdcall FltSetStreamContext(ptr ptr long ptr ptr)
  @ stdcall FltSetStreamHandleContext(ptr ptr long ptr ptr)
