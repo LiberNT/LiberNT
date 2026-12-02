@@ -1784,6 +1784,31 @@ static void test_PathUndecorate(void)
     PathUndecorateW(NULL);
 }
 
+static void test_PathIsUNCServer(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        BOOL expect;
+    } cases[] =
+    {
+        {"\\\\server", L"\\\\server", TRUE},
+        {"\\\\server\\share", L"\\\\server\\share", FALSE},
+        {"\\\\server\\", L"\\\\server\\", FALSE},
+        {"C:\\notes.txt", L"C:\\notes.txt", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathIsUNCServerA(cases[i].ansi) == cases[i].expect,
+           "Unexpected PathIsUNCServerA result for %s.\n", cases[i].ansi);
+        ok(PathIsUNCServerW(cases[i].wide) == cases[i].expect,
+           "Unexpected PathIsUNCServerW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathRemoveBlanks(void)
 {
     struct remove_blanks_test {
@@ -1877,5 +1902,6 @@ START_TEST(path)
     test_PathIsRelativeW();
     test_PathStripPathA();
     test_PathUndecorate();
+    test_PathIsUNCServer();
     test_PathRemoveBlanks();
 }

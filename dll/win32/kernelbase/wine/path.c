@@ -1891,6 +1891,7 @@ BOOL WINAPI PathIsUNCServerA(const char *path)
         return FALSE;
 #endif
 
+    path += 2;
     while (*path)
     {
         if (*path == '\\')
