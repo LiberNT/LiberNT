@@ -2427,6 +2427,13 @@ typedef struct _POWRPROF_NOTIFY_REGISTRATION
     PDEVICE_NOTIFY_CALLBACK_ROUTINE Callback;
     PVOID Context;
     PTP_WORK Work;
+    HPOWERNOTIFY UserNotify;
+    DWORD LastLength;
+    BYTE Last[sizeof(GUID)];
+    BOOL HasLast;
+    DWORD PendingLength;
+    BYTE Pending[sizeof(GUID)];
+    BOOL HasPending;
 } POWRPROF_NOTIFY_REGISTRATION, *PPOWRPROF_NOTIFY_REGISTRATION;
 
 static SRWLOCK PowrProfNotifyLock = SRWLOCK_INIT;
@@ -2485,6 +2492,132 @@ POWRPROF_CurrentSettingValue(
     return FALSE;
 }
 
+/* Later changes come through a message window registered with user32, which hears them from the kernel */
+static INIT_ONCE PowrProfWindowOnce = INIT_ONCE_STATIC_INIT;
+static HWND PowrProfWindow;
+
+/* The last value the window heard for each setting: a later registration of the same setting starts from it */
+typedef struct _POWRPROF_HEARD_SETTING
+{
+    GUID Setting;
+    DWORD Length;
+    BYTE Value[sizeof(GUID)];
+} POWRPROF_HEARD_SETTING;
+
+static POWRPROF_HEARD_SETTING PowrProfHeard[32];
+static ULONG PowrProfHeardCount;
+
+static POWRPROF_HEARD_SETTING *
+POWRPROF_FindHeardLocked(
+    const GUID *Setting,
+    BOOL Add)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < PowrProfHeardCount; Index++)
+    {
+        if (IsEqualGUID(&PowrProfHeard[Index].Setting, Setting))
+            return &PowrProfHeard[Index];
+    }
+    if (!Add || PowrProfHeardCount == _countof(PowrProfHeard))
+        return NULL;
+    PowrProfHeard[PowrProfHeardCount].Setting = *Setting;
+    return &PowrProfHeard[PowrProfHeardCount++];
+}
+
+static LRESULT CALLBACK
+POWRPROF_NotifyWindowProc(
+    HWND Window,
+    UINT Message,
+    WPARAM WParam,
+    LPARAM LParam)
+{
+    const POWERBROADCAST_SETTING *Setting = (const POWERBROADCAST_SETTING *)LParam;
+    PPOWRPROF_NOTIFY_REGISTRATION Registration;
+    PLIST_ENTRY Entry;
+
+    if (Message == WM_POWERBROADCAST && WParam == PBT_POWERSETTINGCHANGE && Setting &&
+        Setting->DataLength <= sizeof(Registration->Pending))
+    {
+        POWRPROF_HEARD_SETTING *Heard;
+
+        /* Each registration's own work delivers the change, so unregistering waits for it */
+        AcquireSRWLockExclusive(&PowrProfNotifyLock);
+        Heard = POWRPROF_FindHeardLocked(&Setting->PowerSetting, TRUE);
+        if (Heard)
+        {
+            Heard->Length = Setting->DataLength;
+            memcpy(Heard->Value, Setting->Data, Setting->DataLength);
+        }
+        for (Entry = PowrProfNotifyList.Flink; Entry != &PowrProfNotifyList; Entry = Entry->Flink)
+        {
+            Registration = CONTAINING_RECORD(Entry, POWRPROF_NOTIFY_REGISTRATION, Entry);
+            if (Registration->SuspendResume || !Registration->Work || !IsEqualGUID(&Registration->Setting, &Setting->PowerSetting))
+                continue;
+            Registration->HasPending = TRUE;
+            Registration->PendingLength = Setting->DataLength;
+            memcpy(Registration->Pending, Setting->Data, Setting->DataLength);
+            SubmitThreadpoolWork(Registration->Work);
+        }
+        ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+        return TRUE;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static DWORD WINAPI
+POWRPROF_NotifyWindowThread(
+    LPVOID Context)
+{
+    WNDCLASSW Class = {0};
+    HANDLE Ready = Context;
+    MSG Message;
+
+    Class.lpfnWndProc = POWRPROF_NotifyWindowProc;
+    Class.hInstance = GetModuleHandleW(L"powrprof.dll");
+    Class.lpszClassName = L"PowrProfSettingNotify";
+    RegisterClassW(&Class);
+    PowrProfWindow = CreateWindowExW(0, Class.lpszClassName, NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, Class.hInstance, NULL);
+    SetEvent(Ready);
+    if (!PowrProfWindow)
+        return 0;
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        DispatchMessageW(&Message);
+    return 0;
+}
+
+static BOOL CALLBACK
+POWRPROF_StartNotifyWindow(
+    PINIT_ONCE InitOnce,
+    PVOID Parameter,
+    PVOID *Context)
+{
+    HMODULE Module;
+    HANDLE Ready, Thread;
+
+    UNREFERENCED_PARAMETER(InitOnce);
+    UNREFERENCED_PARAMETER(Parameter);
+    UNREFERENCED_PARAMETER(Context);
+
+    /* The window's thread runs this module's code for as long as the process lives */
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                            (LPCWSTR)POWRPROF_NotifyWindowProc, &Module))
+    {
+        return TRUE;
+    }
+    Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!Ready)
+        return TRUE;
+    Thread = CreateThread(NULL, 0, POWRPROF_NotifyWindowThread, Ready, 0, NULL);
+    if (Thread)
+    {
+        WaitForSingleObject(Ready, 5000);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Ready);
+    return TRUE;
+}
+
 static VOID CALLBACK
 POWRPROF_SettingNotifyWork(
     PTP_CALLBACK_INSTANCE Instance,
@@ -2503,8 +2636,37 @@ POWRPROF_SettingNotifyWork(
 
     UNREFERENCED_PARAMETER(Work);
 
-    if (!Callback || !POWRPROF_CurrentSettingValue(&Registration->Setting, Broadcast.Setting.Data, &Length))
+    BOOL Pending, Repeat;
+
+    if (!Callback)
         return;
+    AcquireSRWLockExclusive(&PowrProfNotifyLock);
+    Pending = Registration->HasPending;
+    if (Pending)
+    {
+        Length = Registration->PendingLength;
+        memcpy(Broadcast.Setting.Data, Registration->Pending, Length);
+        Registration->HasPending = FALSE;
+    }
+    ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+    if (!Pending && !POWRPROF_CurrentSettingValue(&Registration->Setting, Broadcast.Setting.Data, &Length))
+        return;
+    if (Length > sizeof(Registration->Last))
+        return;
+
+    /* A registration is told a value once: the first report and each change reach its callback, a repeat does not */
+    AcquireSRWLockExclusive(&PowrProfNotifyLock);
+    Repeat = Registration->HasLast && Registration->LastLength == Length && !memcmp(Registration->Last, Broadcast.Setting.Data, Length);
+    if (!Repeat)
+    {
+        Registration->HasLast = TRUE;
+        Registration->LastLength = Length;
+        memcpy(Registration->Last, Broadcast.Setting.Data, Length);
+    }
+    ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+    if (Repeat)
+        return;
+
     Broadcast.Setting.PowerSetting = Registration->Setting;
     Broadcast.Setting.DataLength = Length;
     /* The callback may unregister this registration, which waits for the callbacks of its work */
@@ -2550,6 +2712,22 @@ POWRPROF_RegisterNotification(
     InsertTailList(&PowrProfNotifyList, &Registration->Entry);
     ReleaseSRWLockExclusive(&PowrProfNotifyLock);
 
+    if (!SuspendResume && InitOnceExecuteOnce(&PowrProfWindowOnce, POWRPROF_StartNotifyWindow, NULL, NULL) && PowrProfWindow)
+    {
+        POWRPROF_HEARD_SETTING *Heard;
+
+        AcquireSRWLockExclusive(&PowrProfNotifyLock);
+        Heard = POWRPROF_FindHeardLocked(&Registration->Setting, FALSE);
+        if (Heard && Heard->Length <= sizeof(Registration->Pending))
+        {
+            Registration->HasPending = TRUE;
+            Registration->PendingLength = Heard->Length;
+            memcpy(Registration->Pending, Heard->Value, Heard->Length);
+        }
+        ReleaseSRWLockExclusive(&PowrProfNotifyLock);
+        Registration->UserNotify = RegisterPowerSettingNotification(PowrProfWindow, &Registration->Setting, DEVICE_NOTIFY_WINDOW_HANDLE);
+    }
+
     *RegistrationHandle = Registration;
     if (Registration->Work)
         SubmitThreadpoolWork(Registration->Work);
@@ -2580,6 +2758,8 @@ POWRPROF_UnregisterNotification(
 
     if (!Registration)
         return ERROR_INVALID_PARAMETER;
+    if (Registration->UserNotify)
+        UnregisterPowerSettingNotification(Registration->UserNotify);
     if (Registration->Work)
     {
         WaitForThreadpoolWorkCallbacks(Registration->Work, TRUE);
@@ -2608,7 +2788,6 @@ DWORD WINAPI PowerSettingRegisterNotification(const GUID *setting, DWORD flags, 
 {
     TRACE("(%s,0x%08lx,%p,%p)\n", debugstr_guid(setting), flags, recipient, handle);
 
-    /* TODO: later changes, and the console display and monitor states, need a notification from the kernel; only the current power source, scheme personality and scheme settings are delivered */
     return POWRPROF_RegisterNotification(setting, FALSE, flags, recipient, handle);
 }
 
@@ -2745,15 +2924,23 @@ typedef struct _POWRPROF_EFFECTIVE_MODE_REGISTRATION
     PVOID Context;
     HANDLE Thread;
     HANDLE Stop;
+    HANDLE Wake;
+    volatile LONG Saver;
     volatile LONG FreeOnExit;
 } POWRPROF_EFFECTIVE_MODE_REGISTRATION;
 
+/* While energy saver is on, its level is the effective power mode */
 static EFFECTIVE_POWER_MODE
-POWRPROF_GetEffectivePowerMode(VOID)
+POWRPROF_GetEffectivePowerMode(
+    LONG Saver)
 {
     EFFECTIVE_POWER_MODE Mode = EffectivePowerModeBalanced;
     GUID *Scheme, Overlay;
 
+    if (Saver == ENERGY_SAVER_HIGH_SAVINGS)
+        return EffectivePowerModeEnergySaverHighSavings;
+    if (Saver == ENERGY_SAVER_STANDARD)
+        return EffectivePowerModeEnergySaverStandard;
     if (PowerGetActiveScheme(NULL, &Scheme) == ERROR_SUCCESS)
     {
         if (IsEqualGUID(Scheme, &GUID_MAX_POWER_SAVINGS))
@@ -2777,22 +2964,43 @@ POWRPROF_GetEffectivePowerMode(VOID)
 }
 
 /* Each registration is told the mode at once, then again whenever the plan or the power mode changes it */
+static ULONG CALLBACK
+POWRPROF_EnergySaverChanged(
+    PVOID Context,
+    ULONG Type,
+    PVOID Setting)
+{
+    POWRPROF_EFFECTIVE_MODE_REGISTRATION *Registration = Context;
+    const POWERBROADCAST_SETTING *Value = Setting;
+
+    if (Type == PBT_POWERSETTINGCHANGE && Value && Value->DataLength == sizeof(DWORD))
+    {
+        InterlockedExchange(&Registration->Saver, *(const LONG *)Value->Data);
+        SetEvent(Registration->Wake);
+    }
+    return 0;
+}
+
 static DWORD WINAPI
 POWRPROF_EffectivePowerModeThread(
     LPVOID Context)
 {
     POWRPROF_EFFECTIVE_MODE_REGISTRATION *Registration = Context;
     EFFECTIVE_POWER_MODE Mode, Last;
+    DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS Saver = { POWRPROF_EnergySaverChanged, Registration };
+    HPOWERNOTIFY SaverNotify = NULL;
     HKEY Keys[2] = { NULL, NULL };
     HANDLE Events[2];
     DWORD Index;
 
     Events[0] = Registration->Stop;
-    Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Events[1] = Registration->Wake;
+    if (Events[1])
+        PowerSettingRegisterNotification(&GUID_ENERGY_SAVER_STATUS, DEVICE_NOTIFY_CALLBACK, &Saver, &SaverNotify);
     RegCreateKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, NULL, 0, KEY_NOTIFY, NULL, &Keys[0], NULL);
     RegCreateKeyExW(HKEY_CURRENT_USER, szUserPowerConfigSubKey, 0, NULL, 0, KEY_NOTIFY, NULL, &Keys[1], NULL);
 
-    Last = POWRPROF_GetEffectivePowerMode();
+    Last = POWRPROF_GetEffectivePowerMode(Registration->Saver);
     Registration->Callback(Last, Registration->Context);
     while (Events[1])
     {
@@ -2803,7 +3011,7 @@ POWRPROF_EffectivePowerModeThread(
         }
         if (WaitForMultipleObjects(_countof(Events), Events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
             break;
-        Mode = POWRPROF_GetEffectivePowerMode();
+        Mode = POWRPROF_GetEffectivePowerMode(Registration->Saver);
         if (Mode != Last)
         {
             Last = Mode;
@@ -2811,17 +3019,18 @@ POWRPROF_EffectivePowerModeThread(
         }
     }
 
+    if (SaverNotify)
+        PowerSettingUnregisterNotification(SaverNotify);
     for (Index = 0; Index < _countof(Keys); Index++)
     {
         if (Keys[Index])
             RegCloseKey(Keys[Index]);
     }
-    if (Events[1])
-        CloseHandle(Events[1]);
     if (Registration->FreeOnExit)
     {
         CloseHandle(Registration->Thread);
         CloseHandle(Registration->Stop);
+        CloseHandle(Registration->Wake);
         HeapFree(GetProcessHeap(), 0, Registration);
     }
     return 0;
@@ -2842,14 +3051,18 @@ HRESULT WINAPI PowerRegisterForEffectivePowerModeNotifications(ULONG version, EF
         return E_OUTOFMEMORY;
     Registration->Callback = callback;
     Registration->Context = context;
+    Registration->Saver = ENERGY_SAVER_OFF;
     Registration->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (Registration->Stop)
+    Registration->Wake = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (Registration->Stop && Registration->Wake)
         Registration->Thread = CreateThread(NULL, 0, POWRPROF_EffectivePowerModeThread, Registration, 0, NULL);
     if (!Registration->Thread)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
         if (Registration->Stop)
             CloseHandle(Registration->Stop);
+        if (Registration->Wake)
+            CloseHandle(Registration->Wake);
         HeapFree(GetProcessHeap(), 0, Registration);
         return hr;
     }
@@ -2876,6 +3089,7 @@ HRESULT WINAPI PowerUnregisterFromEffectivePowerModeNotifications(void *handle)
     WaitForSingleObject(Registration->Thread, INFINITE);
     CloseHandle(Registration->Thread);
     CloseHandle(Registration->Stop);
+    CloseHandle(Registration->Wake);
     HeapFree(GetProcessHeap(), 0, Registration);
     return S_OK;
 }
