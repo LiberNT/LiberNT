@@ -318,8 +318,7 @@ WlanSvcApplyBssCache(PWLANSVC_INTERFACE Iface,
 
     if (Results == NULL || Results->Size < sizeof(*Results) ||
         Results->FirstEntryOffset < sizeof(*Results) ||
-        Results->FirstEntryOffset > Results->Size ||
-        Results->NumberOfItems > NWIFI_MAX_BSS_ENTRIES)
+        Results->FirstEntryOffset > Results->Size)
     {
         return ERROR_INVALID_DATA;
     }
@@ -327,7 +326,7 @@ WlanSvcApplyBssCache(PWLANSVC_INTERFACE Iface,
     InitializeListHead(&pending);
 
     off = Results->FirstEntryOffset;
-    for (i = 0; i < Results->NumberOfItems; i++)
+    for (i = 0; i < Results->NumberOfItems && i < NWIFI_MAX_BSS_ENTRIES; i++)
     {
         PWLANSVC_BSS_ENTRY bss;
 
