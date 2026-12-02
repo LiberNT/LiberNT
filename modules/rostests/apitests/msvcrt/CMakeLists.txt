@@ -104,6 +104,7 @@ list(APPEND SOURCE
     legacy_exports.c
     onexit_export.c
     popen.c
+    ProcessHeap.c
     splitpath.c
     testlist.c)
 

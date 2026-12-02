@@ -190,7 +190,8 @@ if(ARCH STREQUAL "arm64" AND NOT ARM64EC_RUNTIME)
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strchr.S
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/arm64/strrchr.S
     )
-    set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_STRLEN MSVCRT_ARCH_STRCPY MSVCRT_ARCH_STRCHR MSVCRT_ARCH_STRRCHR)
+    # msvcrt.dll of Windows on ARM64 allocates from the process heap; its x64 and x86 ones keep a heap of their own
+    set(MSVCRT_ARCH_ROUTINES MSVCRT_ARCH_STRLEN MSVCRT_ARCH_STRCPY MSVCRT_ARCH_STRCHR MSVCRT_ARCH_STRRCHR MSVCRT_ARCH_PROCESS_HEAP)
 elseif(ARCH STREQUAL "riscv64")
     list(APPEND MSVCRT_SOURCE
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/string/riscv64/rvdispatch.c

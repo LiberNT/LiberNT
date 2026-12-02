@@ -78,6 +78,7 @@ extern void func_ExitFlush(void);
 extern void func_Msvcr120Errno(void);
 extern void func_ieee(void);
 extern void func_popen(void);
+extern void func_ProcessHeap(void);
 extern void func_splitpath(void);
 
 extern void func_legacy_exports(void);
@@ -161,6 +162,7 @@ const struct test winetest_testlist[] =
     { "Msvcr120Errno", func_Msvcr120Errno },
     { "ieee", func_ieee },
     { "popen", func_popen },
+    { "ProcessHeap", func_ProcessHeap },
     { "splitpath", func_splitpath },
 
     { "legacy_exports", func_legacy_exports },

@@ -509,7 +509,12 @@ static void test_calloc(void)
 
 static void test__get_heap_handle(void)
 {
+#if defined(__REACTOS__) && defined(_M_ARM64)
+    /* msvcrt.dll of Windows on ARM64 allocates from the process heap and has no _get_heap_handle */
+    ok((HANDLE)_get_heap_handle() == GetProcessHeap(), "Expected _get_heap_handle() to return GetProcessHeap()\n");
+#else
     ok((HANDLE)_get_heap_handle() != GetProcessHeap(), "Expected _get_heap_handle() not to return GetProcessHeap()\n");
+#endif
 }
 
 START_TEST(heap)
