@@ -9,6 +9,7 @@ set -eu
 
 driver=$1
 mkntfs=$2
+rollback_test=$3
 
 workdir=$(mktemp -d "${TMPDIR:-/tmp}/ntfslib-fragalloc.XXXXXX")
 trap 'rm -rf -- "$workdir"' EXIT HUP INT TERM
@@ -38,8 +39,31 @@ while test "$i" -lt "$count"; do
     i=$((i + 2))
 done
 
+printf seed >"$workdir/seed"
+for initial in 0 4096; do
+    for failure in --fragmented --fragmented-initial; do
+        "$driver" --create-file "$image" /rollback.bin >/dev/null
+        "$driver" --write "$image" /rollback.bin 0 "$workdir/seed" >/dev/null
+        if test "$initial" -ne 0; then
+            "$driver" --allocate "$image" /rollback.bin "$initial" >/dev/null
+        fi
+        "$rollback_test" "$failure" "$image"
+        "$driver" --cat "$image" /rollback.bin | cmp - "$workdir/seed"
+        "$driver" --streams "$image" /rollback.bin | grep -Fqx '::$DATA 4 23068672'
+        "$driver" --check "$image" | grep -q ' errors=0$'
+        "$driver" --remove "$image" /rollback.bin >/dev/null
+    done
+done
+
 "$driver" --create-file "$image" /large.bin >/dev/null
+printf side >"$workdir/side"
+"$driver" --write "$image" /large.bin 0 "$workdir/seed" >/dev/null
+"$driver" --write "$image" /large.bin:side 0 "$workdir/side" >/dev/null
 "$driver" --allocate "$image" /large.bin 23068672 >/dev/null
+"$driver" --cat "$image" /large.bin | cmp - "$workdir/seed"
+"$driver" --cat "$image" /large.bin:side | cmp - "$workdir/side"
+"$driver" --streams "$image" /large.bin | grep -Fqx '::$DATA 4 23068672'
+"$driver" --streams "$image" /large.bin | grep -Fqx ':side:$DATA 4 0'
 
 extents=$("$driver" --retrieval-pointers "$image" /large.bin 0 | grep -c .)
 if test "$extents" -lt 342; then

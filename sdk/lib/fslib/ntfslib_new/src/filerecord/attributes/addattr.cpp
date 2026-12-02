@@ -2882,9 +2882,9 @@ FileRecord::ReplaceNonResidentMappingPairs(
         : GetAttributeOwner(Attribute);
     if (!AttributeOwner)
         return STATUS_FILE_CORRUPT_ERROR;
-    if ((!Attribute->IsNonResident || StagedOwner) &&
-        (Attribute->AttributeType != TypeSecurityDescriptor ||
-         Attribute->NameLength != 0 || Attribute->Flags != 0))
+    if ((!Attribute->IsNonResident && Attribute->Flags != 0) ||
+        (StagedOwner && (Attribute->AttributeType != TypeSecurityDescriptor ||
+                         Attribute->NameLength != 0 || Attribute->Flags != 0)))
     {
         return STATUS_NOT_IMPLEMENTED;
     }
@@ -3087,12 +3087,15 @@ FileRecord::ReplaceNonResidentMappingPairs(
              (((ULONGLONG)
                    Header->SequenceNumber << 48) |
               RecordNumber)) ||
-        !ListAttribute->IsNonResident ||
         ListAttribute->Flags != 0 ||
-        ListAttribute->NonResident.FirstVCN != 0)
+        (ListAttribute->IsNonResident &&
+         ListAttribute->NonResident.FirstVCN != 0))
     {
         return STATUS_NOT_IMPLEMENTED;
     }
+
+    if (!ListAttribute->IsNonResident)
+        return STATUS_BUFFER_TOO_SMALL;
 
     Status = LoadAttributeList();
     if (!NT_SUCCESS(Status) ||
