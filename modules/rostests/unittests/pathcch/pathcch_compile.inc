@@ -76,6 +76,12 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szExtraPath1);
 
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\work\\archive.tar.tmp");
+    ok_hr(hr, S_OK);
+    hr = PathCchRenameExtension(szPathOut, _countof(szPathOut), L".gz");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\archive.tar.gz");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\freeldr");
     ok_hr(hr, S_OK);
     hr = PathCchAddExtension(szPathOut, _countof(szPathOut), L"ini"); // The extension period is added if needed.

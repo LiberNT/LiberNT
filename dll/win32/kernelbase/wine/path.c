@@ -520,14 +520,12 @@ HRESULT WINAPI PathCchAddBackslashEx(WCHAR *path, SIZE_T size, WCHAR **endptr, S
     return S_OK;
 }
 
-HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
+static HRESULT add_extension(WCHAR *path, SIZE_T size, const WCHAR *extension, BOOL allow_existing)
 {
     const WCHAR *existing_extension, *next;
     SIZE_T path_length, extension_length, dot_length;
     BOOL has_dot;
     HRESULT hr;
-
-    TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
 
     if (!path || !size || size > PATHCCH_MAX_CCH || !extension) return E_INVALIDARG;
 
@@ -542,7 +540,7 @@ HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extens
 
     hr = PathCchFindExtension(path, size, &existing_extension);
     if (FAILED(hr)) return hr;
-    if (*existing_extension) return S_FALSE;
+    if (!allow_existing && *existing_extension) return S_FALSE;
 
     path_length = wcsnlen(path, size);
     dot_length = has_dot ? 0 : 1;
@@ -561,6 +559,13 @@ HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extens
 
     lstrcpyW(path + path_length, extension);
     return S_OK;
+}
+
+HRESULT WINAPI PathCchAddExtension(WCHAR *path, SIZE_T size, const WCHAR *extension)
+{
+    TRACE("%s %Iu %s\n", wine_dbgstr_w(path), size, wine_dbgstr_w(extension));
+
+    return add_extension(path, size, extension, FALSE);
 }
 
 HRESULT WINAPI PathCchAppend(WCHAR *path1, SIZE_T size, const WCHAR *path2)
@@ -855,7 +860,7 @@ HRESULT WINAPI PathCchRenameExtension(WCHAR *path, SIZE_T size, const WCHAR *ext
     hr = PathCchRemoveExtension(path, size);
     if (FAILED(hr)) return hr;
 
-    hr = PathCchAddExtension(path, size, extension);
+    hr = add_extension(path, size, extension, TRUE);
     return FAILED(hr) ? hr : S_OK;
 }
 
