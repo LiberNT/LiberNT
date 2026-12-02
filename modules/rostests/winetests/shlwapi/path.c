@@ -130,6 +130,31 @@ static const struct {
 };
 
 
+#ifdef __REACTOS__
+static void test_PathIsURLW(void)
+{
+    static const struct
+    {
+        const WCHAR *input;
+        BOOL expected;
+    } cases[] =
+    {
+        {L"https://example.test/docs", TRUE},
+        {L"file:///C:/Notes/report.txt", TRUE},
+        {L"C:\\Notes\\report.txt", FALSE},
+        {L"report.txt", FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result = PathIsURLW(cases[i].input);
+        ok(!!result == cases[i].expected, "%s: got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].input), result, cases[i].expected);
+    }
+}
+#endif
+
 static struct {
     const char *path;
     BOOL expect;
@@ -2047,6 +2072,9 @@ START_TEST(path)
     test_PathCreateFromUrl();
     test_PathIsFileSpec();
     test_PathIsUrl();
+#ifdef __REACTOS__
+    test_PathIsURLW();
+#endif
 
     test_PathIsSameRoot();
     test_PathAddBackslash();
