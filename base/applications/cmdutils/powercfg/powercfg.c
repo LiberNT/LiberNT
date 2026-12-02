@@ -14,6 +14,8 @@
 #include "aliases.h"
 
 #define POWERCFG_GUID_LENGTH 36
+
+ULONG NTAPI RtlNtStatusToDosError(LONG Status);
 #define POWERCFG_MAX_ITEMS 64
 #define POWERCFG_NAME_LENGTH 256
 
@@ -482,6 +484,86 @@ Query(
     return 0;
 }
 
+/* The sleep states in the order they are listed, each with whether this machine has it */
+static int
+AvailableSleepStates(VOID)
+{
+    SYSTEM_POWER_CAPABILITIES Caps;
+    PCWSTR Names[7] = {L"Standby (S1)", L"Standby (S2)", L"Standby (S3)", L"Hibernate", L"Standby (S0 Low Power Idle)",
+                       L"Hybrid Sleep", L"Fast Startup"};
+    BOOL Available[7];
+    BOOL Hibernate, Any = FALSE, Pass;
+    UINT Index;
+
+    if (!GetPwrCapabilities(&Caps))
+        return InvalidParameters();
+    Hibernate = Caps.SystemS4 && Caps.HiberFilePresent;
+    Available[0] = Caps.SystemS1 && !Caps.AoAc;
+    Available[1] = Caps.SystemS2 && !Caps.AoAc;
+    Available[2] = Caps.SystemS3 && !Caps.AoAc;
+    Available[3] = Hibernate;
+    Available[4] = Caps.AoAc;
+    Available[5] = Available[2] && Hibernate;
+    Available[6] = Hibernate;
+
+    for (Pass = TRUE; ; Pass = FALSE)
+    {
+        for (Index = 0, Any = FALSE; Index < _countof(Names); Index++)
+            Any |= (Available[Index] == Pass);
+        if (Any)
+        {
+            wprintf(Pass ? L"The following sleep states are available on this system:\n"
+                         : L"The following sleep states are not available on this system:\n");
+            for (Index = 0; Index < _countof(Names); Index++)
+            {
+                if (Available[Index] != Pass)
+                    continue;
+                /* TODO: the reasons a state is not available need the power state disable reasons, not provided */
+                wprintf(Pass ? L"    %s\n" : L"    %s\n\n", Names[Index]);
+            }
+            if (Pass)
+                wprintf(L"\n");
+        }
+        if (!Pass)
+            break;
+    }
+    wprintf(L"\n");
+    return 0;
+}
+
+/* /HIBERNATE ON reserves the hibernation file, OFF removes it */
+static int
+SetHibernation(
+    PCWSTR State)
+{
+    WCHAR Message[512];
+    BOOLEAN Reserve;
+    LONG Status;
+
+    if (!_wcsicmp(State, L"on"))
+        Reserve = TRUE;
+    else if (!_wcsicmp(State, L"off"))
+        Reserve = FALSE;
+    else
+    {
+        wprintf(L"Hibernation state must be \"on\" or \"off\"\n");
+        return 1;
+    }
+
+    Status = CallNtPowerInformation(SystemReserveHiberFile, &Reserve, sizeof(Reserve), NULL, 0);
+    if (Status >= 0)
+        return 0;
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, RtlNtStatusToDosError(Status), 0,
+                        Message, _countof(Message), NULL))
+    {
+        _snwprintf(Message, _countof(Message), L"0x%08lx", Status);
+        Message[_countof(Message) - 1] = UNICODE_NULL;
+    }
+    /* FIXME: the items that prevent hibernation are not listed after the error */
+    wprintf(L"Hibernation failed with the following error: %s\n", Message);
+    return 1;
+}
+
 static int
 Usage(VOID)
 {
@@ -497,7 +579,9 @@ Usage(VOID)
             L"                            Set a setting of a plan for battery power.\n"
             L"  /QUERY, /Q [<plan> [<subgroup> [<setting>]]]\n"
             L"                            Show the settings of a plan; /QH shows the hidden ones as well.\n"
-            L"  /ALIASES                  Show the names that stand for plan, subgroup and setting GUIDs.\n");
+            L"  /ALIASES                  Show the names that stand for plan, subgroup and setting GUIDs.\n"
+            L"  /AVAILABLESLEEPSTATES, /A Show which sleep states this computer has.\n"
+            L"  /HIBERNATE, /H on|off     Turn hibernation on or off.\n");
     return 0;
 }
 
@@ -532,6 +616,10 @@ wmain(
         return Query(FALSE, argc - 2, argv + 2);
     if (!_wcsicmp(Command, L"qh"))
         return Query(TRUE, argc - 2, argv + 2);
-    /* TODO: /A, /HIBERNATE, /REQUESTS, /DEVICEQUERY and the report commands are not provided */
+    if ((!_wcsicmp(Command, L"availablesleepstates") || !_wcsicmp(Command, L"a")) && argc == 2)
+        return AvailableSleepStates();
+    if ((!_wcsicmp(Command, L"hibernate") || !_wcsicmp(Command, L"h")) && argc == 3)
+        return SetHibernation(argv[2]);
+    /* TODO: /HIBERNATE SIZE and TYPE, /REQUESTS, /DEVICEQUERY and the report commands are not provided */
     return InvalidParameters();
 }

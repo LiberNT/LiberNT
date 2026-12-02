@@ -17,6 +17,7 @@ static const GUID VideoIdle = {0x3c0bc021, 0xc8a8, 0x4e07, {0xa9, 0x73, 0x6b, 0x
 static const GUID HighPerformance = {0x8c5e7fda, 0xe8bf, 0x4a96, {0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c}};
 
 static CHAR Output[16384];
+static const CHAR HibernateFailed[] = "Hibernation failed with the following error: ";
 static const CHAR ListHeader[] = "\nExisting Power Schemes (* Active)\n-----------------------------------\n";
 
 static DWORD RunPowerCfg(PCSTR Arguments)
@@ -193,5 +194,27 @@ START_TEST(PowerCfgTool)
 
     ok_long(RunPowerCfg("/qh SCHEME_CURRENT SUB_PROCESSOR 11111111-2222-3333-4444-555555555555"), 1);
     ok(!strcmp(Output, "The power scheme, subgroup or setting specified does not exist.\n"), "An unknown setting printed \"%s\"\n", Output);
-}
 
+    ok_long(RunPowerCfg("/hibernate bogus"), 1);
+    ok(!strcmp(Output, "Hibernation state must be \"on\" or \"off\"\n"), "/hibernate bogus printed \"%s\"\n", Output);
+    ok_long(RunPowerCfg("/hibernate"), 1);
+    ok(strstr(Output, "Invalid Parameters -- try \"/?\" for help") != NULL, "/hibernate printed \"%s\"\n", Output);
+    Value = RunPowerCfg("/hibernate on");
+    ok((Value == 0 && Output[0] == '\0') ||
+       (Value == 1 && !strncmp(Output, HibernateFailed, sizeof(HibernateFailed) - 1)),
+       "/hibernate on returned %lu and printed \"%s\"\n", Value, Output);
+
+    ok_long(RunPowerCfg("/a"), 0);
+    ok(strstr(Output, "The following sleep states are ") == Output, "/a printed \"%s\"\n", Output);
+    {
+        static const char *States[] = {"    Standby (S1)\n", "    Standby (S2)\n", "    Standby (S3)\n", "    Hibernate\n",
+                                       "    Standby (S0 Low Power Idle)\n", "    Hybrid Sleep\n", "    Fast Startup\n"};
+        ULONG State;
+
+        for (State = 0; State < _countof(States); State++)
+        {
+            Mark = strstr(Output, States[State]);
+            ok(Mark != NULL && strstr(Mark + 1, States[State]) == NULL, "/a lists %s", States[State]);
+        }
+    }
+}
