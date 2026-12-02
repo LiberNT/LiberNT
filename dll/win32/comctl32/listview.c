@@ -7389,7 +7389,12 @@ static BOOL LISTVIEW_GetItemT(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpLVItem, 
 	pItemHdr = &lpItem->hdr;
 
     /* Do we need to query the state from the app? */
+#ifdef __REACTOS__
+    /* Only for a state the caller asked about */
+    if ((lpLVItem->mask & LVIF_STATE) && (infoPtr->uCallbackMask & lpLVItem->stateMask) && (!lpLVItem->iSubItem || is_subitem_invalid))
+#else
     if ((lpLVItem->mask & LVIF_STATE) && infoPtr->uCallbackMask && (!lpLVItem->iSubItem || is_subitem_invalid))
+#endif
     {
 	dispInfo.item.mask |= LVIF_STATE;
 	dispInfo.item.stateMask = infoPtr->uCallbackMask;
