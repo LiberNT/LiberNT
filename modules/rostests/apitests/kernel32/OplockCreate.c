@@ -1,176 +1,172 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Test oplock break and concurrent-create completion semantics
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test an open that breaks the batch oplock another handle holds
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "precomp.h"
+#include <winioctl.h>
+#include <ndk/iofuncs.h>
+#include <ndk/obfuncs.h>
 
 #ifndef FSCTL_REQUEST_BATCH_OPLOCK
-#define FSCTL_REQUEST_BATCH_OPLOCK 0x00090008
-#endif
-#ifndef ERROR_OPLOCK_GRANTED
-#define ERROR_OPLOCK_GRANTED 654
+/* TODO: winioctl.h lacks FSCTL_REQUEST_BATCH_OPLOCK */
+#define FSCTL_REQUEST_BATCH_OPLOCK CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 2, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #endif
 
-#define OPLOCK_TIMEOUT_MS 10000
+static
+NTSTATUS
+OpenTestFile(
+    _In_ PCWSTR Path,
+    _In_ ULONG Options,
+    _Out_ PHANDLE Handle,
+    _Out_ PIO_STATUS_BLOCK IoStatus)
+{
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    NTSTATUS Status;
+
+    *Handle = NULL;
+    IoStatus->Status = STATUS_PENDING;
+    IoStatus->Information = 0;
+    if (!RtlDosPathNameToNtPathName_U(Path, &Name, NULL, NULL))
+        return STATUS_OBJECT_PATH_INVALID;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(Handle,
+                          GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE,
+                          &Attributes,
+                          IoStatus,
+                          NULL,
+                          0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          FILE_OPEN,
+                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT | Options,
+                          NULL,
+                          0);
+    RtlFreeUnicodeString(&Name);
+    return Status;
+}
 
 typedef struct _OPENER
 {
-    WCHAR Path[MAX_PATH];
+    PCWSTR Path;
     HANDLE Handle;
-    HANDLE Thread;
-    DWORD Error;
-    volatile LONG Done;
-    BOOL CompleteIfOplocked;
-} OPENER;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+} OPENER, *POPENER;
 
-static DWORD WINAPI
-OpenProc(
-    _In_ LPVOID Parameter)
+static
+DWORD
+WINAPI
+OpenerThread(
+    _In_ PVOID Parameter)
 {
-    OPENER *Opener = Parameter;
-    DWORD Flags = FILE_ATTRIBUTE_NORMAL;
+    POPENER Opener = Parameter;
 
-    if (Opener->CompleteIfOplocked)
-        Flags |= FILE_FLAG_OPEN_REPARSE_POINT;
-
-    Opener->Handle = CreateFileW(Opener->Path,
-                                 GENERIC_READ | GENERIC_WRITE,
-                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                                 NULL,
-                                 OPEN_EXISTING,
-                                 Flags,
-                                 NULL);
-    Opener->Error = Opener->Handle == INVALID_HANDLE_VALUE ? GetLastError() : 0;
-    InterlockedExchange(&Opener->Done, 1);
+    Opener->Status = OpenTestFile(Opener->Path, 0, &Opener->Handle, &Opener->IoStatus);
     return 0;
 }
 
-/*
- * A write open that conflicts with a held batch oplock must not fail or
- * produce garbage: on Windows 11 it blocks until the break is acknowledged
- * and then returns a valid, usable handle. The break notification itself is
- * delivered through the oplock FSCTL of the holder.
- */
 START_TEST(OplockCreate)
 {
     WCHAR TempPath[MAX_PATH];
     WCHAR Path[MAX_PATH];
     HANDLE Holder;
-    OVERLAPPED Ovl;
+    HANDLE Opener;
+    HANDLE Second;
+    HANDLE Thread;
+    OPENER Waiter;
+    OVERLAPPED Overlapped;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
     DWORD Length;
-    DWORD Got;
+    DWORD Count;
     DWORD Error;
-    OPENER Opener;
-    DWORD Wait;
+    BOOL Success;
     BYTE Byte = 0x5f;
-    BOOL Broke;
 
-    Length = GetTempPathW(MAX_PATH, TempPath);
-    if (Length == 0 || Length >= MAX_PATH)
+    Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
+    if (Length == 0 || Length >= ARRAYSIZE(TempPath))
     {
         skip("no temporary path\n");
         return;
     }
-    swprintf(Path, MAX_PATH, L"%lsoplock%lu.bin", TempPath, GetCurrentProcessId());
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%lsoplock%lu.bin", TempPath, GetCurrentProcessId());
 
     Holder = CreateFileW(Path,
                          GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                          NULL,
                          CREATE_ALWAYS,
-                         FILE_ATTRIBUTE_NORMAL,
+                         FILE_FLAG_OVERLAPPED,
                          NULL);
     ok(Holder != INVALID_HANDLE_VALUE, "create failed with %lu\n", GetLastError());
     if (Holder == INVALID_HANDLE_VALUE)
         return;
 
-    /* request a batch oplock, overlapped so the break notification pends */
-    ZeroMemory(&Ovl, sizeof(Ovl));
-    Ovl.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Ovl.hEvent != NULL, "event creation failed\n");
-
-    Error = ERROR_SUCCESS;
-    if (!DeviceIoControl(Holder, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &Got, &Ovl))
-        Error = GetLastError();
-    ok(Error == ERROR_IO_PENDING || Error == ERROR_OPLOCK_GRANTED || Error == ERROR_SUCCESS,
-       "batch oplock request failed with %lu\n", Error);
-
-    /* the conflicting open in a second thread must be blocked by the oplock */
-    ZeroMemory(&Opener, sizeof(Opener));
-    wcscpy(Opener.Path, Path);
-    Opener.Thread = CreateThread(NULL, 0, OpenProc, &Opener, 0, NULL);
-    ok(Opener.Thread != NULL, "opener thread failed with %lu\n", GetLastError());
-    if (Opener.Thread == NULL)
-        goto Cleanup;
-
-    Wait = WaitForSingleObject(Opener.Thread, 500);
-    ok(Wait == WAIT_TIMEOUT, "conflicting open did not block on the batch oplock\n");
-
-    /* closing the holder acknowledges the break; the open must then complete */
-    CloseHandle(Holder);
-    Holder = INVALID_HANDLE_VALUE;
-
-    Wait = WaitForSingleObject(Opener.Thread, OPLOCK_TIMEOUT_MS);
-    ok(Wait == WAIT_OBJECT_0, "conflicting open did not complete after the holder closed\n");
-    ok(Opener.Done == 1, "opener thread finished without reporting\n");
-    ok(Opener.Handle != NULL && Opener.Handle != INVALID_HANDLE_VALUE,
-       "conflicting open failed with %lu, expected a valid handle\n", Opener.Error);
-
-    /* the resulting handle must be fully usable, not a shell */
-    if (Opener.Handle != NULL && Opener.Handle != INVALID_HANDLE_VALUE)
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Overlapped.hEvent != NULL, "CreateEventW failed with %lu\n", GetLastError());
+    if (Overlapped.hEvent == NULL)
     {
-        ok(WriteFile(Opener.Handle, &Byte, 1, &Got, NULL) && Got == 1,
-           "write through the conflicting handle failed with %lu\n", GetLastError());
-        CloseHandle(Opener.Handle);
+        CloseHandle(Holder);
+        DeleteFileW(Path);
+        return;
     }
-    CloseHandle(Opener.Thread);
 
-    /* fresh file, batch oplock again: the break notification must arrive on conflict */
-    Holder = CreateFileW(Path,
-                         GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         NULL,
-                         CREATE_ALWAYS,
-                         FILE_ATTRIBUTE_NORMAL,
-                         NULL);
-    ok(Holder != INVALID_HANDLE_VALUE, "recreate failed with %lu\n", GetLastError());
-    if (Holder == INVALID_HANDLE_VALUE)
-        goto Cleanup;
+    Success = DeviceIoControl(Holder, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &Count, &Overlapped);
+    Error = GetLastError();
+    ok(!Success && Error == ERROR_IO_PENDING, "batch oplock request returned %d, error %lu\n", Success, Error);
+    if (Success || Error != ERROR_IO_PENDING)
+    {
+        CloseHandle(Holder);
+        CloseHandle(Overlapped.hEvent);
+        DeleteFileW(Path);
+        return;
+    }
+    ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_TIMEOUT, "the oplock was broken before any other open\n");
 
-    ResetEvent(Ovl.hEvent);
-    ZeroMemory(&Ovl, sizeof(Ovl));
-    Ovl.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    Error = ERROR_SUCCESS;
-    if (!DeviceIoControl(Holder, FSCTL_REQUEST_BATCH_OPLOCK, NULL, 0, NULL, 0, &Got, &Ovl))
-        Error = GetLastError();
-    ok(Error == ERROR_IO_PENDING || Error == ERROR_OPLOCK_GRANTED || Error == ERROR_SUCCESS,
-       "second batch oplock request failed with %lu\n", Error);
+    Status = OpenTestFile(Path, FILE_COMPLETE_IF_OPLOCKED, &Opener, &IoStatus);
+    ok(Status == STATUS_OPLOCK_BREAK_IN_PROGRESS, "the breaking open returned %#lx\n", Status);
+    ok(IoStatus.Status == Status, "the breaking open reported %#lx in its I/O status\n", IoStatus.Status);
+    ok(IoStatus.Information == FILE_OPENED, "the breaking open reported %Iu\n", IoStatus.Information);
 
-    ZeroMemory(&Opener, sizeof(Opener));
-    wcscpy(Opener.Path, Path);
-    Opener.Thread = CreateThread(NULL, 0, OpenProc, &Opener, 0, NULL);
-    ok(Opener.Thread != NULL, "opener thread failed with %lu\n", GetLastError());
+    ok(WaitForSingleObject(Overlapped.hEvent, 1000) == WAIT_OBJECT_0, "the holder was not told about the break\n");
+    ok(GetOverlappedResult(Holder, &Overlapped, &Count, FALSE), "the oplock request failed with %lu\n", GetLastError());
 
-    /* the oplock break must be signalled to the holder */
-    Broke = WaitForSingleObject(Ovl.hEvent, OPLOCK_TIMEOUT_MS) == WAIT_OBJECT_0;
-    ok(Broke, "batch oplock break notification never completed\n");
+    Status = OpenTestFile(Path, FILE_COMPLETE_IF_OPLOCKED, &Second, &IoStatus);
+    ok(Status == STATUS_OPLOCK_BREAK_IN_PROGRESS, "an open during the break returned %#lx\n", Status);
+    if (NT_SUCCESS(Status))
+        NtClose(Second);
+
+    ZeroMemory(&Waiter, sizeof(Waiter));
+    Waiter.Path = Path;
+    Thread = CreateThread(NULL, 0, OpenerThread, &Waiter, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (Thread != NULL)
+        ok(WaitForSingleObject(Thread, 200) == WAIT_TIMEOUT, "an open during the break did not wait, status %#lx\n", Waiter.Status);
 
     CloseHandle(Holder);
-    Holder = INVALID_HANDLE_VALUE;
-    WaitForSingleObject(Opener.Thread, OPLOCK_TIMEOUT_MS);
-    ok(Opener.Handle != NULL && Opener.Handle != INVALID_HANDLE_VALUE,
-       "second conflicting open failed with %lu, expected a valid handle\n", Opener.Error);
-    if (Opener.Handle != NULL && Opener.Handle != INVALID_HANDLE_VALUE)
-        CloseHandle(Opener.Handle);
-    CloseHandle(Opener.Thread);
 
-Cleanup:
-    if (Holder != INVALID_HANDLE_VALUE)
-        CloseHandle(Holder);
-    if (Ovl.hEvent)
-        CloseHandle(Ovl.hEvent);
-    DeleteFileW(Path);
+    if (Thread != NULL)
+    {
+        ok(WaitForSingleObject(Thread, 1000) == WAIT_OBJECT_0, "the waiting open did not complete after the close\n");
+        ok(Waiter.Status == STATUS_SUCCESS, "the waiting open returned %#lx\n", Waiter.Status);
+        if (NT_SUCCESS(Waiter.Status))
+            NtClose(Waiter.Handle);
+        CloseHandle(Thread);
+    }
+
+    if (NT_SUCCESS(Status) && Opener != NULL)
+    {
+        ok(WriteFile(Opener, &Byte, 1, &Count, NULL) && Count == 1,
+           "write through the breaking handle failed with %lu\n", GetLastError());
+        ok(GetFileSize(Opener, NULL) == 1, "the file has %lu bytes after the write\n", GetFileSize(Opener, NULL));
+        NtClose(Opener);
+    }
+
+    CloseHandle(Overlapped.hEvent);
+    ok(DeleteFileW(Path), "DeleteFileW failed with %lu\n", GetLastError());
 }
