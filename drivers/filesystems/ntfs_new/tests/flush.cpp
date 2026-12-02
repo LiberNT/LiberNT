@@ -78,17 +78,23 @@ static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
     return Record("unexpected-range");
 }
 
-UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return 8; }
-ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return 1; }
-PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType, PWSTR) { return &Stream; }
-NTSTATUS NtfsFileRecordGetDiskRange(PNtfsFileRecord, PULONGLONG Offset, PULONG Length)
+#define NtfsVolumeGetSectorsPerCluster TestVolumeGetSectorsPerCluster
+#define NtfsFileRecordGetAllocationSignature TestFileRecordGetAllocationSignature
+#define NtfsFileRecordGetAttribute TestFileRecordGetAttribute
+#define NtfsFileRecordGetDiskRange TestFileRecordGetDiskRange
+#define NtfsFileRecordQueryRetrievalPointers TestFileRecordQueryRetrievalPointers
+
+static UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return 8; }
+static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return 1; }
+static PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType, PWSTR) { return &Stream; }
+static NTSTATUS NtfsFileRecordGetDiskRange(PNtfsFileRecord, PULONGLONG Offset, PULONG Length)
 {
     *Offset = 4096;
     *Length = 1024;
     return STATUS_SUCCESS;
 }
-NTSTATUS NtfsFileRecordQueryRetrievalPointers(PNtfsFileRecord, AttributeType, PWSTR, ULONGLONG Vcn,
-                                              PULONGLONG ReturnedStart, PNtfsRetrievalExtent Extent, PULONG ReturnedCount)
+static NTSTATUS NtfsFileRecordQueryRetrievalPointers(PNtfsFileRecord, AttributeType, PWSTR, ULONGLONG Vcn,
+                                                     PULONGLONG ReturnedStart, PNtfsRetrievalExtent Extent, PULONG ReturnedCount)
 {
     Record("map");
     *ReturnedStart = Start;
