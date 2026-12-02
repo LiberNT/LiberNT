@@ -1493,7 +1493,7 @@ FailurePath:
 
                     /* Dynamic lookups use a synthetic import-name buffer.
                      * Use the exporting image to select its forwarder's ABI. */
-                    if (NT_SUCCESS(Status) && ChpeShouldRedirectImport(Static ? ImportBase : ExportBase, ChpeCandidateName))
+                    if (NT_SUCCESS(Status) && ChpeShouldRedirectForwarder(Static ? ImportBase : ExportBase, ChpeCandidateName, DotPosition + 1))
                     {
                         Status = LdrpBuildArm64EcImportName(ChpeCandidateName, &ChpeImportName);
                         if (NT_SUCCESS(Status) && RtlDoesFileExists_UStr(&ChpeImportName))
