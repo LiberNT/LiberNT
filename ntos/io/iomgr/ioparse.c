@@ -697,8 +697,7 @@ IopSendCreateIrp(
     Irp->Tail.Overlay.Thread = PsGetCurrentThread();
     Irp->Tail.Overlay.OriginalFileObject = FileObject;
 
-    /* The parameter list travels in this cell for as long as the create runs */
-    Irp->UserBuffer = &OpenPacket->DriverCreateContext.ExtraCreateParameter;
+    Irp->UserBuffer = OpenPacket->DriverCreateContext.ExtraCreateParameter;
 
     StackPtr = IoGetNextIrpStackLocation(Irp);
     StackPtr->FileObject = FileObject;

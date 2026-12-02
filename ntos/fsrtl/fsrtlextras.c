@@ -556,10 +556,9 @@ FsRtlIsExtentDangling(
     _In_ PFN_NUMBER NumberOfPages,
     _In_ ULONG Flags)
 {
-    UNREFERENCED_PARAMETER(StartPage);
     UNREFERENCED_PARAMETER(Flags);
-    /* FIXME: what the returned page count means is not documented; Windows 11 returns the whole extent for pages it does not track */
-    return NumberOfPages;
+    /* TODO: no page tracks a dangling mapping, so the first dangling page is always past the extent */
+    return StartPage + NumberOfPages;
 }
 
 BOOLEAN
@@ -727,17 +726,62 @@ FsRtlQueryCachedVdl(
     _In_ PFILE_OBJECT FileObject,
     _Out_ PLONGLONG Vdl)
 {
-    PFSRTL_COMMON_FCB_HEADER Header;
+    union
+    {
+        FILE_REGION_INPUT Input;
+        struct
+        {
+            FILE_REGION_OUTPUT Output;
+            FILE_REGION_INFO MoreRegions[1];
+        };
+    } Buffer;
+    PDEVICE_OBJECT DeviceObject;
+    PFILE_REGION_INFO Region;
+    PIO_STACK_LOCATION Stack;
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+    KEVENT Event;
+    ULONG Index;
+    PIRP Irp;
 
-    if (FileObject == NULL || Vdl == NULL)
-        return STATUS_INVALID_PARAMETER;
-    Header = FileObject->FsContext;
-    if (Header == NULL || FileObject->SectionObjectPointer == NULL ||
-        FileObject->SectionObjectPointer->SharedCacheMap == NULL)
-        return STATUS_INVALID_PARAMETER;
-    /* TODO: the cache manager does not track a valid data goal apart from the file system's header */
-    *Vdl = Header->ValidDataLength.QuadPart;
-    return STATUS_SUCCESS;
+    C_ASSERT(sizeof(FILE_REGION_INPUT) == 0x18 && sizeof(Buffer) == 0x40);
+
+    PAGED_CODE();
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    DeviceObject = IoGetRelatedDeviceObject(FileObject);
+    Irp = IoBuildDeviceIoControlRequest(FSCTL_QUERY_FILE_REGIONS, DeviceObject, NULL, 0, NULL, 0, FALSE, &Event, &IoStatus);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlZeroMemory(&Buffer, sizeof(Buffer));
+    Buffer.Input.FileOffset = 0;
+    Buffer.Input.Length = MAXLONGLONG;
+    Buffer.Input.DesiredUsage = FILE_REGION_USAGE_VALID_CACHED_DATA;
+    Irp->AssociatedIrp.SystemBuffer = &Buffer;
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_FILE_SYSTEM_CONTROL;
+    Stack->FileObject = FileObject;
+    Stack->Parameters.FileSystemControl.InputBufferLength = sizeof(Buffer.Input);
+    Stack->Parameters.FileSystemControl.OutputBufferLength = sizeof(Buffer);
+
+    Status = IoCallDriver(DeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    if (NT_ERROR(Status))
+        return Status;
+
+    *Vdl = 0;
+    Region = Buffer.Output.Region;
+    for (Index = 0; Index < Buffer.Output.RegionEntryCount && Index < 2; Index++, Region++)
+    {
+        if (Region->Usage & FILE_REGION_USAGE_VALID_CACHED_DATA)
+            *Vdl = Region->FileOffset + Region->Length;
+    }
+    return Status;
 }
 
 NTSTATUS
