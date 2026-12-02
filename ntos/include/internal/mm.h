@@ -597,6 +597,16 @@ NTAPI
 MmQueryProcessCommitCharge(
     _In_ PEPROCESS Process);
 
+VOID
+NTAPI
+MmLockProcessCommit(
+    _In_ PEPROCESS Process);
+
+VOID
+NTAPI
+MmUnlockProcessCommit(
+    _In_ PEPROCESS Process);
+
 NTSTATUS
 NTAPI
 MmSetMemoryPriorityProcess(
