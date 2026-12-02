@@ -134,6 +134,7 @@ KMT_TESTFUNC Test_IoExtrasFile;
 KMT_TESTFUNC Test_IoExtrasIrp;
 KMT_TESTFUNC Test_IoExtrasWork;
 KMT_TESTFUNC Test_IoExtrasBootDisk;
+KMT_TESTFUNC Test_IoExtrasPriority;
 KMT_TESTFUNC Test_IoExtrasKsr;
 KMT_TESTFUNC Test_RtlExtras;
 KMT_TESTFUNC Test_FsRtlExtrasMcb;
@@ -1009,6 +1010,7 @@ const KMT_TEST TestList[] =
     { "IoExtrasIrp",                        Test_IoExtrasIrp },
     { "IoExtrasWork",                       Test_IoExtrasWork },
     { "IoExtrasBootDisk",                   Test_IoExtrasBootDisk },
+    { "IoExtrasPriority",                   Test_IoExtrasPriority },
     { "IoExtrasKsr",                        Test_IoExtrasKsr },
     { "RtlExtras",                          Test_RtlExtras },
     { "FsRtlExtrasMcb",                      Test_FsRtlExtrasMcb },

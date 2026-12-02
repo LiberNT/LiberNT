@@ -81,6 +81,22 @@ IoReportHalResourceUsage(
 );
 
 NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint
+);
+
+NTKERNELAPI
 ULONG
 NTAPI
 IoPnPDeliverServicePowerNotification(
