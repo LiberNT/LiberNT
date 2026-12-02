@@ -283,7 +283,7 @@ static const struct IIterable_PackageVtbl package_list_vtbl =
 /* Listing the packages of every user needs an administrator. TODO: there is no package repository yet, so the list is empty. */
 static HRESULT find_packages_of_all_users( IIterable_Package **packages )
 {
-    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY authority = {SECURITY_NT_AUTHORITY};
     struct package_list *impl;
     BOOL member = FALSE;
     PSID admins;
