@@ -35,6 +35,7 @@ list(APPEND SOURCE
     _mbsnccnt_l.c
     wcsnlen.c
     wcspbrk.c
+    _dpcomp.c
     wcsspn.c
     wcscpy_s.c
     ../crt/wcstombs.c

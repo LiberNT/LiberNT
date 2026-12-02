@@ -22,6 +22,7 @@ extern void func__wsystem(void);
 extern void func__mbsnccnt_l(void);
 extern void func_wcsnlen(void);
 extern void func_wcspbrk(void);
+extern void func__dpcomp(void);
 extern void func_wcsspn(void);
 extern void func_wcscpy_s(void);
 extern void func_wcstombs(void);
@@ -215,6 +216,7 @@ const struct test winetest_testlist[] =
     { "_mbsnccnt_l", func__mbsnccnt_l },
     { "wcsnlen", func_wcsnlen },
     { "wcspbrk", func_wcspbrk },
+    { "_dpcomp", func__dpcomp },
     { "wcsspn", func_wcsspn },
     { "wcscpy_s", func_wcscpy_s },
     { "wcstombs", func_wcstombs },
