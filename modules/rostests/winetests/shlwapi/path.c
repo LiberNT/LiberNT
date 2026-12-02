@@ -192,6 +192,35 @@ static struct {
     {NULL, FALSE}
 };
 
+static void test_PathAddBackslashW(void)
+{
+    static const struct
+    {
+        LPCWSTR path, expected;
+        unsigned int offset;
+    } cases[] =
+    {
+        {L"C:\\Docs", L"C:\\Docs\\", 8},
+        {L"C:\\Docs\\", L"C:\\Docs\\", 8},
+        {L"C:\\Donn\u00e9es", L"C:\\Donn\u00e9es\\", 11},
+        {L"C:\\", L"C:\\", 3},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        WCHAR *end;
+
+        lstrcpyW(path, cases[i].path);
+        end = PathAddBackslashW(path);
+        ok(end == path + cases[i].offset, "Case %u, got %p, expected %p.\n",
+           i, end, path + cases[i].offset);
+        ok(!lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 static const struct {
     const char *path;
     const char *result;
@@ -1088,6 +1117,8 @@ static void test_PathAddBackslash(void)
     str = PathAddBackslashA(too_long);
     ok(str == NULL, "Expected str == NULL, got %p\n", str);
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
+
+    test_PathAddBackslashW();
 }
 
 static void test_PathRemoveFileSpec(void)
