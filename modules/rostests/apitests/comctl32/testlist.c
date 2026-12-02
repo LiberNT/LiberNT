@@ -26,6 +26,7 @@ extern void func_TabControlKeys(void);
 extern void func_StatusBarResize(void);
 extern void func_SysLinkIdealSize(void);
 extern void func_TaskDialogTitle(void);
+extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
 extern void func_themestate(void);
@@ -60,6 +61,7 @@ const struct test winetest_testlist[] =
     { "StatusBarResize", func_StatusBarResize },
     { "SysLinkIdealSize", func_SysLinkIdealSize },
     { "TaskDialogTitle", func_TaskDialogTitle },
+    { "TreeViewItemOffset", func_TreeViewItemOffset },
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },
     { "themestate", func_themestate },
