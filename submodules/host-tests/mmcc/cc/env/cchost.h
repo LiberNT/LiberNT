@@ -157,8 +157,7 @@ static inline void CcHostResourceReuse(CC_RESOURCE *Resource)
     if (pthread_rwlock_unlock(Resource->Native) != 0)
         abort();
 
-    /* A reclaimed view can next represent a different file offset. Give that
-     * lifetime its own lock identity after checking that the old one is idle. */
+    /* A reclaimed view can cover another file offset, so its lock gets a new identity. */
     if (pthread_rwlock_destroy(Resource->Native) != 0 ||
         pthread_rwlock_init(Resource->Native, NULL) != 0)
         abort();
