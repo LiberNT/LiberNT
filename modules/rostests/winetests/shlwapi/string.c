@@ -1473,6 +1473,36 @@ static void test_StrStrIA(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrRChrIW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        WCHAR match;
+        unsigned int limit;
+        int offset;
+    } cases[] =
+    {
+        {L"aAaA", L'a', 0, 3},
+        {L"aAaA", L'a', 2, 1},
+        {L"aAaA", L'z', 0, -1},
+        {L"a\u00e9\u00c9", L'\u00e9', 0, 2},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *source = cases[i].source;
+        const WCHAR *end = cases[i].limit ? source + cases[i].limit : NULL;
+        const WCHAR *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const WCHAR *result = StrRChrIW(source, end, cases[i].match);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 static void test_StrStrIW(void)
 {
     static const WCHAR emptyW[] = {0};
@@ -2118,6 +2148,9 @@ START_TEST(string)
 #endif
   test_StrStrW();
   test_StrStrIA();
+#ifdef __REACTOS__
+  test_StrRChrIW();
+#endif
   test_StrStrIW();
   test_StrStrNW();
   test_StrStrNIW();
