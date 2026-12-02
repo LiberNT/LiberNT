@@ -1131,6 +1131,10 @@ BYTE * __RPC_USER HSTRING_UserMarshal(ULONG *flags, BYTE *buf, HSTRING *str)
         const WCHAR *str_buf;
         UINT32 len;
 
+#ifdef __REACTOS__
+        memset(buf, 0, (BYTE *)wire - buf);
+#endif
+
         wire->context = context;
         str_buf = WindowsGetStringRawBuffer(*str, &len);
         wire->size = len * sizeof(WCHAR);
@@ -1182,3 +1186,25 @@ void __RPC_USER HSTRING_UserFree(ULONG *flags, HSTRING *str)
     if (LOWORD(*flags) == MSHCTX_INPROC)
         WindowsDeleteString(*str);
 }
+
+#ifdef __REACTOS__
+ULONG __RPC_USER HSTRING_UserSize64(ULONG *flags, ULONG size, HSTRING *str)
+{
+    return HSTRING_UserSize(flags, size, str);
+}
+
+BYTE * __RPC_USER HSTRING_UserMarshal64(ULONG *flags, BYTE *buf, HSTRING *str)
+{
+    return HSTRING_UserMarshal(flags, buf, str);
+}
+
+BYTE * __RPC_USER HSTRING_UserUnmarshal64(ULONG *flags, BYTE *buf, HSTRING *str)
+{
+    return HSTRING_UserUnmarshal(flags, buf, str);
+}
+
+void __RPC_USER HSTRING_UserFree64(ULONG *flags, HSTRING *str)
+{
+    HSTRING_UserFree(flags, str);
+}
+#endif
