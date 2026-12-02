@@ -58,10 +58,10 @@
 @ stub GetKeyStorageInterface
 @ stub GetSChannelInterface
 @ stub NCryptCloseKeyProtector
-@ stub NCryptCloseProtectionDescriptor
+@ stdcall NCryptCloseProtectionDescriptor(ptr)
 @ stdcall NCryptCreateClaim(ptr ptr long ptr ptr long ptr long)
 @ stdcall NCryptCreatePersistedKey(long ptr wstr wstr long long)
-@ stub NCryptCreateProtectionDescriptor
+@ stdcall NCryptCreateProtectionDescriptor(wstr long ptr)
 @ stdcall NCryptDecrypt(long ptr long ptr ptr long ptr long)
 @ stdcall NCryptDeleteKey(long long)
 @ stdcall NCryptDeriveKey(ptr wstr ptr ptr long ptr long)
@@ -75,7 +75,7 @@
 @ stdcall NCryptFreeBuffer(ptr)
 @ stdcall NCryptFreeObject(long)
 @ stdcall NCryptGetProperty(ptr wstr ptr long ptr long)
-@ stub NCryptGetProtectionDescriptorInfo
+@ stdcall NCryptGetProtectionDescriptorInfo(ptr ptr long ptr)
 @ stdcall NCryptImportKey(long long wstr ptr ptr ptr long long)
 @ stdcall NCryptIsAlgSupported(long wstr long)
 @ stdcall NCryptIsKeyHandle(long)
@@ -85,7 +85,7 @@
 @ stub NCryptOpenKeyProtector
 @ stdcall NCryptOpenStorageProvider(ptr wstr long)
 @ stub NCryptProtectKey
-@ stub NCryptProtectSecret
+@ stdcall NCryptProtectSecret(ptr long ptr long ptr ptr ptr ptr)
 @ stub NCryptQueryProtectionDescriptorName
 @ stub NCryptRegisterProtectionDescriptorName
 @ stdcall NCryptSecretAgreement(ptr ptr ptr long)
@@ -99,7 +99,7 @@
 @ stub NCryptStreamUpdate
 @ stub NCryptTranslateHandle
 @ stub NCryptUnprotectKey
-@ stub NCryptUnprotectSecret
+@ stdcall NCryptUnprotectSecret(ptr long ptr long ptr ptr ptr ptr)
 @ stdcall NCryptVerifyClaim(ptr ptr long ptr ptr long ptr long)
 @ stdcall NCryptVerifySignature(ptr ptr ptr long ptr long long)
 @ stub SslChangeNotify
