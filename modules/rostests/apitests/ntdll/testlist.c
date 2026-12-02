@@ -75,6 +75,7 @@ extern void func_NtCompareTokens(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_NtContinue(void);
 #endif
+extern void func_NtConvertAuxiliaryCounter(void);
 extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
 extern void func_LdrScp(void);
@@ -367,6 +368,7 @@ const struct test winetest_testlist[] =
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "NtContinue",                     func_NtContinue },
 #endif
+    { "NtConvertAuxiliaryCounter",      func_NtConvertAuxiliaryCounter },
     { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
     { "LdrScp",                         func_LdrScp },

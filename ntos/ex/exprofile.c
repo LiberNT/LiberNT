@@ -464,13 +464,54 @@ NtConvertBetweenAuxiliaryCounterAndPerformanceCounter(
     _Out_opt_ PULONGLONG ToValue,
     _Out_opt_ PULONGLONG ConversionError)
 {
-    UNREFERENCED_PARAMETER(ConversionType);
-    UNREFERENCED_PARAMETER(FromValue);
-    UNREFERENCED_PARAMETER(ToValue);
-    UNREFERENCED_PARAMETER(ConversionError);
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    BOOLEAN AuxiliaryToPerformance = (UCHAR)ConversionType != 0;
+    ULONG64 From, To = 0, Error = 0;
+    NTSTATUS Status;
 
-    /* TODO: no auxiliary counter is exposed by the kernel to convert against. */
-    return STATUS_NOT_SUPPORTED;
+    PAGED_CODE();
+
+    if (PreviousMode == KernelMode)
+    {
+        if (AuxiliaryToPerformance)
+            return KeConvertAuxiliaryCounterToPerformanceCounter(*FromValue, ToValue, ConversionError);
+        return KeConvertPerformanceCounterToAuxiliaryCounter(*FromValue, ToValue, ConversionError);
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead(FromValue, sizeof(*FromValue), sizeof(ULONG));
+        From = *FromValue;
+        ProbeForWrite(ToValue, sizeof(*ToValue), sizeof(ULONG));
+        if (ConversionError != NULL)
+            ProbeForWrite(ConversionError, sizeof(*ConversionError), sizeof(ULONG));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (AuxiliaryToPerformance)
+        Status = KeConvertAuxiliaryCounterToPerformanceCounter(From, &To, &Error);
+    else
+        Status = KeConvertPerformanceCounterToAuxiliaryCounter(From, &To, &Error);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    _SEH2_TRY
+    {
+        *ToValue = To;
+        if (ConversionError != NULL)
+            *ConversionError = Error;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    return Status;
 }
 
 /* EOF */
