@@ -240,7 +240,7 @@ NetAddAlternateComputerName(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -304,7 +304,7 @@ NetEnumerateComputerNames(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -336,7 +336,7 @@ NetGetJoinInformation(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -387,7 +387,7 @@ NetGetJoinableOUs(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -439,7 +439,7 @@ NetJoinDomain(
     {
         RPC_STATUS rpcStatus = RpcExceptionCode();
         FIXME("Exception 0x%lx\n", rpcStatus);
-        status = I_RpcMapWin32Status(rpcStatus);
+        status = rpcStatus;
     }
     RpcEndExcept;
 
@@ -487,7 +487,7 @@ NetRemoveAlternateComputerName(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -535,7 +535,7 @@ NetRenameMachineInDomain(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -583,7 +583,7 @@ NetSetPrimaryComputerName(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -629,7 +629,7 @@ NetUnjoinDomain(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -661,7 +661,7 @@ NetUseAdd(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -689,7 +689,7 @@ NetUseDel(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -772,7 +772,7 @@ NetUseEnum(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -804,7 +804,7 @@ NetUseGetInfo(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -850,7 +850,7 @@ NetValidateName(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -885,7 +885,7 @@ NetWkstaGetInfo(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -915,7 +915,7 @@ NetWkstaSetInfo(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -945,7 +945,7 @@ NetWkstaTransportAdd(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -973,7 +973,7 @@ NetWkstaTransportDel(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1113,7 +1113,7 @@ NetWkstaUserEnum(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1146,7 +1146,7 @@ NetWkstaUserGetInfo(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1219,7 +1219,7 @@ NetWkstaUserSetInfo(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 

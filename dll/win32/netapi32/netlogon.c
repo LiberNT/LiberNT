@@ -271,7 +271,7 @@ DsAddressToSiteNamesW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -530,7 +530,7 @@ DsAddressToSiteNamesExW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -627,7 +627,7 @@ DsDeregisterDnsHostRecordsW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -808,7 +808,7 @@ DsEnumerateDomainTrustsW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1161,7 +1161,7 @@ DsGetDcNameWithAccountW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1319,7 +1319,7 @@ DsGetDcSiteCoverageW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1350,7 +1350,7 @@ DsGetForestTrustInformationW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1421,7 +1421,7 @@ DsGetSiteNameW(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        status = I_RpcMapWin32Status(RpcExceptionCode());
+        status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1518,7 +1518,7 @@ NetGetAnyDCName(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = I_RpcMapWin32Status(RpcExceptionCode());
+        Status = RpcExceptionCode();
     }
     RpcEndExcept;
 
@@ -1594,7 +1594,7 @@ NetLogonGetTimeServiceParentDomain(
     }
     RpcExcept(EXCEPTION_EXECUTE_HANDLER)
     {
-        Status = I_RpcMapWin32Status(RpcExceptionCode());
+        Status = RpcExceptionCode();
     }
     RpcEndExcept;
 
