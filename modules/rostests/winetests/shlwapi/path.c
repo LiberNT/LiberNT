@@ -632,6 +632,41 @@ static void test_PathCombineW(void)
 #define LONG_LEN (MAX_PATH * 2)
 #define HALF_LEN (MAX_PATH / 2 + 1)
 
+static void test_PathAddExtension(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL added;
+    } cases[] =
+    {
+        {"note", L"note", "note.txt", L"note.txt", TRUE},
+        {"note.txt", L"note.txt", "note.txt", L"note.txt", FALSE},
+        {"dir.x\\n", L"dir.x\\n", "dir.x\\n.txt", L"dir.x\\n.txt", TRUE},
+        {"a.b.c", L"a.b.c", "a.b.c", L"a.b.c", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL added_a, added_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        added_a = PathAddExtensionA(ansi, ".txt");
+        added_w = PathAddExtensionW(wide, L".txt");
+        ok(!!added_a == cases[i].added && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathAddExtensionA result for %s.\n", cases[i].ansi);
+        ok(!!added_w == cases[i].added && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathAddExtensionW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathCombineA(void)
 {
     LPSTR str;
@@ -1953,6 +1988,7 @@ START_TEST(path)
 
     test_PathRemoveExtension();
     test_PathCombineW();
+    test_PathAddExtension();
     test_PathCombineA();
     test_PathAppendA();
     test_PathCanonicalizeA();
