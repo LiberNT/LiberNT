@@ -10,11 +10,11 @@
 @ stdcall DsClientMakeSpnForTargetServerW(wstr wstr ptr ptr)
 @ stdcall DsCrackNamesA(ptr long long long long ptr ptr)
 @ stdcall DsCrackNamesW(ptr long long long long ptr ptr)
-@ stub DsCrackSpn2A
-@ stub DsCrackSpn2W
+@ stdcall DsCrackSpn2A(ptr long ptr ptr ptr ptr ptr ptr ptr)
+@ stdcall DsCrackSpn2W(ptr long ptr ptr ptr ptr ptr ptr ptr)
 @ stub DsCrackSpn3W
-@ stub DsCrackSpnA
-@ stub DsCrackSpnW
+@ stdcall DsCrackSpnA(str ptr ptr ptr ptr ptr ptr ptr)
+@ stdcall DsCrackSpnW(wstr ptr ptr ptr ptr ptr ptr ptr)
 @ stub DsCrackUnquotedMangledRdnA
 @ stub DsCrackUnquotedMangledRdnW
 @ stub DsFreeDomainControllerInfoA

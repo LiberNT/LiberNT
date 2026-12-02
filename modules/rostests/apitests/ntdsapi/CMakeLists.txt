@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    CrackSpn.c
     DsBind.c
     PasswordCredentials.c
     testlist.c)
