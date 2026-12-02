@@ -2004,6 +2004,7 @@ PortFdoResetBus(
     KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
     ExAcquireSpinLockExclusiveAtDpcLevel(&DeviceExtension->ChannelLock);
     PortAcquireSpinLock(DeviceExtension, StartIoLock, NULL, &LockHandle);
+    /* FIXME: a half-duplex miniport's HwResetBus must also run under the interrupt lock */
     Result = DeviceExtension->Miniport.InitData->HwResetBus(
         &DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, DeviceExtension->ResetPathId);
     PortReleaseSpinLock(DeviceExtension, &LockHandle);
