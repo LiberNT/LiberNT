@@ -22,6 +22,9 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef __REACTOS__
+#include <math.h>
+#endif
 
 #include "windef.h"
 #include "winbase.h"
@@ -84,6 +87,17 @@ static HRESULT PROPVAR_ConvertFILETIME(const FILETIME *ft, PROPVARIANT *ppropvar
     return E_FAIL;
 }
 
+#ifdef __REACTOS__
+static double round_half_even(double value)
+{
+    double result = floor(value), fraction = value - result;
+
+    if (fraction > 0.5 || (fraction == 0.5 && fmod(result, 2.0) != 0.0))
+        result += 1.0;
+    return result;
+}
+#endif
+
 static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
                                      BOOL dest_signed, LONGLONG *res)
 {
@@ -137,11 +151,12 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     {
         char *end;
         *res = strtoll(pv->pszVal, &end, 0);
-        if (pv->pszVal == end)
 #ifdef __REACTOS__
+        if (pv->pszVal == end || *end)
             return TYPE_E_TYPEMISMATCH;
         is_string = TRUE;
 #else
+        if (pv->pszVal == end)
             return DISP_E_TYPEMISMATCH;
 #endif
         src_signed = *res < 0;
@@ -152,11 +167,12 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     {
         WCHAR *end;
         *res = wcstol(pv->pwszVal, &end, 0);
-        if (pv->pwszVal == end)
 #ifdef __REACTOS__
+        if (pv->pwszVal == end || *end)
             return TYPE_E_TYPEMISMATCH;
         is_string = TRUE;
 #else
+        if (pv->pwszVal == end)
             return DISP_E_TYPEMISMATCH;
 #endif
         src_signed = *res < 0;
@@ -164,8 +180,18 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     }
     case VT_R8:
     {
+#ifdef __REACTOS__
+        double value = round_half_even(pv->dblVal);
+        double limit = ldexp(1.0, dest_signed ? dest_bits - 1 : dest_bits);
+
+        if (!(value < limit && value >= (dest_signed ? -limit : 0.0)))
+            return DISP_E_OVERFLOW;
+        *res = dest_signed ? (LONGLONG)value : (LONGLONG)(ULONGLONG)value;
+        src_signed = dest_signed;
+#else
         src_signed = TRUE;
         *res = pv->dblVal;
+#endif
         break;
     }
     default:
@@ -213,11 +239,37 @@ HRESULT WINAPI PropVariantToDouble(REFPROPVARIANT propvarIn, double *ret)
         case VT_R4:
             *ret = propvarIn->fltVal;
             break;
+#ifdef __REACTOS__
+        case VT_LPWSTR:
+        case VT_BSTR:
+        {
+            WCHAR *end;
+
+            hr = PROPVAR_ConvertNumber(propvarIn, 64, TRUE, &res);
+            if (SUCCEEDED(hr))
+                *ret = (double)res;
+            else if (hr == TYPE_E_TYPEMISMATCH)
+            {
+                double value = wcstod(propvarIn->pwszVal, &end);
+
+                if (end != propvarIn->pwszVal && !*end)
+                {
+                    *ret = value;
+                    hr = S_OK;
+                }
+            }
+            break;
+        }
+#endif
         default:
             hr = PROPVAR_ConvertNumber(propvarIn, 64, TRUE, &res);
             if (SUCCEEDED(hr)) *ret = (double)res;
     }
 
+#ifdef __REACTOS__
+    if (FAILED(hr))
+        *ret = 0;
+#endif
     return hr;
 }
 
@@ -230,6 +282,9 @@ HRESULT WINAPI PropVariantToInt16(REFPROPVARIANT propvarIn, SHORT *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 16, TRUE, &res);
     if (SUCCEEDED(hr)) *ret = (SHORT)res;
+#ifdef __REACTOS__
+    else *ret = 0;
+#endif
     return hr;
 }
 
@@ -242,6 +297,9 @@ HRESULT WINAPI PropVariantToInt32(REFPROPVARIANT propvarIn, LONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 32, TRUE, &res);
     if (SUCCEEDED(hr)) *ret = (LONG)res;
+#ifdef __REACTOS__
+    else *ret = 0;
+#endif
     return hr;
 }
 
@@ -254,6 +312,9 @@ HRESULT WINAPI PropVariantToInt64(REFPROPVARIANT propvarIn, LONGLONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 64, TRUE, &res);
     if (SUCCEEDED(hr)) *ret = res;
+#ifdef __REACTOS__
+    else *ret = 0;
+#endif
     return hr;
 }
 
@@ -266,6 +327,9 @@ HRESULT WINAPI PropVariantToUInt16(REFPROPVARIANT propvarIn, USHORT *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 16, FALSE, &res);
     if (SUCCEEDED(hr)) *ret = (USHORT)res;
+#ifdef __REACTOS__
+    else *ret = 0;
+#endif
     return hr;
 }
 
@@ -278,6 +342,9 @@ HRESULT WINAPI PropVariantToUInt32(REFPROPVARIANT propvarIn, ULONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 32, FALSE, &res);
     if (SUCCEEDED(hr)) *ret = (ULONG)res;
+#ifdef __REACTOS__
+    else *ret = 0;
+#endif
     return hr;
 }
 
@@ -304,6 +371,9 @@ HRESULT WINAPI PropVariantToUInt64(REFPROPVARIANT propvarIn, ULONGLONG *ret)
 
     hr = PROPVAR_ConvertNumber(propvarIn, 64, FALSE, &res);
     if (SUCCEEDED(hr)) *ret = (ULONGLONG)res;
+#ifdef __REACTOS__
+    else *ret = 0;
+#endif
     return hr;
 }
 
@@ -946,6 +1016,113 @@ HRESULT WINAPI VariantToString(REFVARIANT var, PWSTR ret, UINT cch)
  */
 #ifdef __REACTOS__
 static HRESULT propvar_change_type(PROPVARIANT *ppropvarDest, REFPROPVARIANT propvarSrc,
+                                   PROPVAR_CHANGE_FLAGS flags, VARTYPE vt);
+
+static ULONG vector_element_size(VARTYPE vt)
+{
+    switch (vt)
+    {
+    case VT_I1: case VT_UI1: return 1;
+    case VT_I2: case VT_UI2: case VT_BOOL: return 2;
+    case VT_I4: case VT_UI4: case VT_R4: return 4;
+    case VT_I8: case VT_UI8: case VT_R8: return 8;
+    case VT_LPWSTR: return sizeof(WCHAR *);
+    default: return 0;
+    }
+}
+
+static void free_vector_elements(VARTYPE vt, BYTE *elems, ULONG count)
+{
+    while (vt == VT_LPWSTR && count--)
+        CoTaskMemFree(((WCHAR **)elems)[count]);
+    CoTaskMemFree(elems);
+}
+
+static HRESULT change_type_to_vector(PROPVARIANT *dest, REFPROPVARIANT src, PROPVAR_CHANGE_FLAGS flags, VARTYPE vt)
+{
+    VARTYPE elem_vt = vt & ~VT_VECTOR, src_vt = src->vt & ~VT_VECTOR;
+    ULONG size = vector_element_size(elem_vt), src_size = 0, count, i;
+    const BYTE *src_elems = NULL;
+    PROPVARIANT element, converted;
+    BYTE *elems = NULL;
+    HRESULT hr = S_OK;
+
+    if (src->vt == VT_EMPTY)
+        count = 0;
+    else if (src->vt & VT_VECTOR)
+    {
+        src_size = vector_element_size(src_vt);
+        count = src->cac.cElems;
+        src_elems = (const BYTE *)src->cac.pElems;
+    }
+    else
+        count = 1;
+    if (!size || ((src->vt & VT_VECTOR) && !src_size))
+    {
+        FIXME("Unhandled vector conversion: %d -> %d\n", src->vt, vt);
+        return E_FAIL;
+    }
+    if (count && !(elems = CoTaskMemAlloc(count * size)))
+        return E_OUTOFMEMORY;
+    for (i = 0; i < count; i++)
+    {
+        PropVariantInit(&converted);
+        if (src->vt & VT_VECTOR)
+        {
+            PropVariantInit(&element);
+            element.vt = src_vt;
+            memcpy(&element.cVal, src_elems + i * src_size, src_size);
+            hr = propvar_change_type(&converted, &element, flags, elem_vt);
+        }
+        else
+            hr = propvar_change_type(&converted, src, flags, elem_vt);
+        if (FAILED(hr))
+        {
+            free_vector_elements(elem_vt, elems, i);
+            return hr;
+        }
+        memcpy(elems + i * size, &converted.cVal, size);
+    }
+    dest->vt = vt;
+    dest->cac.cElems = count;
+    dest->cac.pElems = (CHAR *)elems;
+    return S_OK;
+}
+
+static BOOL parse_digits(const WCHAR *text, UINT count, WORD *value)
+{
+    *value = 0;
+    while (count--)
+    {
+        if (*text < '0' || *text > '9')
+            return FALSE;
+        *value = *value * 10 + (*text++ - '0');
+    }
+    return TRUE;
+}
+
+static HRESULT change_type_to_filetime(PROPVARIANT *dest, REFPROPVARIANT src)
+{
+    const WCHAR *text = src->pwszVal;
+    SYSTEMTIME time = { 0 };
+    FILETIME filetime;
+
+    if (src->vt != VT_LPWSTR && src->vt != VT_BSTR)
+        return TYPE_E_TYPEMISMATCH;
+    /* FIXME: only the YYYY-MM-DDTHH:MM:SSZ form of ISO 8601 is parsed */
+    if (!text || lstrlenW(text) != 20 || text[4] != '-' || text[7] != '-' || text[10] != 'T' ||
+        text[13] != ':' || text[16] != ':' || text[19] != 'Z' ||
+        !parse_digits(text, 4, &time.wYear) || !parse_digits(text + 5, 2, &time.wMonth) ||
+        !parse_digits(text + 8, 2, &time.wDay) || !parse_digits(text + 11, 2, &time.wHour) ||
+        !parse_digits(text + 14, 2, &time.wMinute) || !parse_digits(text + 17, 2, &time.wSecond) ||
+        !SystemTimeToFileTime(&time, &filetime))
+        return TYPE_E_TYPEMISMATCH;
+    dest->vt = VT_FILETIME;
+    dest->filetime = filetime;
+    return S_OK;
+}
+
+static HRESULT propvar_change_type(PROPVARIANT *ppropvarDest, REFPROPVARIANT propvarSrc,
                                    PROPVAR_CHANGE_FLAGS flags, VARTYPE vt)
 #else
 HRESULT WINAPI PropVariantChangeType(PROPVARIANT *ppropvarDest, REFPROPVARIANT propvarSrc,
@@ -958,6 +1135,15 @@ HRESULT WINAPI PropVariantChangeType(PROPVARIANT *ppropvarDest, REFPROPVARIANT p
 
     if (vt == propvarSrc->vt)
         return PropVariantCopy(ppropvarDest, propvarSrc);
+
+#ifdef __REACTOS__
+    if (vt & VT_VECTOR)
+        return change_type_to_vector(ppropvarDest, propvarSrc, flags, vt);
+    if (propvarSrc->vt & VT_VECTOR)
+        return TYPE_E_TYPEMISMATCH;
+    if (vt == VT_FILETIME)
+        return change_type_to_filetime(ppropvarDest, propvarSrc);
+#endif
 
     if (propvarSrc->vt == VT_FILETIME)
         return PROPVAR_ConvertFILETIME(&propvarSrc->filetime, ppropvarDest, vt);
