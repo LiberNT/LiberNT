@@ -162,7 +162,7 @@ MouseSafetyOnDrawEnd(
         pgp->psoSafetyBatch = NULL;
         if (Changed)
             GDIDEVFUNCS(psoSafetyBatch).SynchronizeSurface(
-                psoSafetyBatch, &rcl, DSS_RESERVED | DSS_FLUSH_EVENT);
+                psoSafetyBatch, &rcl, DSS_FLUSH_EVENT);
     }
 
     ppdev->SafetyRemoveLevel = 0;
@@ -276,7 +276,7 @@ IntEndMousePointerBatch(
 {
     ppdev->Pointer.psoCursorBatch = NULL;
     if (ppdev->Pointer.psoSafetyBatch != pso)
-        IntSynchronizeMousePointerRects(pso, prclOld, bOld, prclNew, bNew, DSS_RESERVED | DSS_FLUSH_EVENT);
+        IntSynchronizeMousePointerRects(pso, prclOld, bOld, prclNew, bNew, DSS_FLUSH_EVENT);
 }
 
 static BOOL
