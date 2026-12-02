@@ -76,6 +76,52 @@ static void test_PathIsContentTypeW(void)
 #endif
 
 static HRESULT (WINAPI *pPathCreateFromUrlW)(LPCWSTR, LPWSTR, LPDWORD, DWORD);
+#ifdef __REACTOS__
+static void test_PathIsDirectoryW(void)
+{
+    static const BOOL expected[] = { FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_DIRECTORY, FALSE, FALSE };
+    static const WCHAR file[] = L"\\ntdll.dll";
+    static const WCHAR missing[] = L"\\libernt-folder-probe-missing-1416";
+    WCHAR paths[ARRAY_SIZE(expected)][MAX_PATH];
+    UINT length;
+    size_t i;
+
+    length = GetWindowsDirectoryW(paths[0], MAX_PATH);
+    if (!length || length >= MAX_PATH)
+    {
+        skip("Cannot obtain the Windows directory\n");
+        return;
+    }
+    length = GetSystemDirectoryW(paths[1], MAX_PATH);
+    if (!length || length + ARRAY_SIZE(missing) > MAX_PATH || length + ARRAY_SIZE(file) > MAX_PATH)
+    {
+        skip("Cannot obtain a sufficiently short system directory\n");
+        return;
+    }
+    lstrcpyW(paths[2], paths[1]);
+    lstrcpyW(paths[3], paths[1]);
+    lstrcatW(paths[2], file);
+    lstrcatW(paths[3], missing);
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        DWORD attributes = GetFileAttributesW(paths[i]);
+        BOOL result;
+
+        if ((i < 3 && (attributes == INVALID_FILE_ATTRIBUTES ||
+                       !!(attributes & FILE_ATTRIBUTE_DIRECTORY) != (i < 2))) ||
+            (i == 3 && attributes != INVALID_FILE_ATTRIBUTES))
+        {
+            skip("Unexpected fixture attributes for %s\n", wine_dbgstr_w(paths[i]));
+            continue;
+        }
+        result = PathIsDirectoryW(paths[i]);
+        ok(result == expected[i], "%s: got %d, expected %d\n",
+           wine_dbgstr_w(paths[i]), result, expected[i]);
+    }
+}
+#endif
+
 static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
 static BOOL    (WINAPI *pPathAppendA)(LPSTR, LPCSTR);
 static BOOL    (WINAPI *pPathUnExpandEnvStringsA)(LPCSTR, LPSTR, UINT);
@@ -2129,6 +2175,9 @@ START_TEST(path)
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
     pPathCombineW = (void*)GetProcAddress(hShlwapi, "PathCombineW");
+#ifdef __REACTOS__
+    test_PathIsDirectoryW();
+#endif
     pPathIsValidCharA = (void*)GetProcAddress(hShlwapi, (LPSTR)455);
 #ifdef __REACTOS__
     test_PathIsContentTypeW();
