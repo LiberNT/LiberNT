@@ -34,45 +34,89 @@
 WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
 
 /* error strings generated with glibc strerror */
+#ifdef __REACTOS__
+static char str_success[]       = "No error";
+#else
 static char str_success[]       = "Success";
+#endif
 static char str_EPERM[]         = "Operation not permitted";
 static char str_ENOENT[]        = "No such file or directory";
 static char str_ESRCH[]         = "No such process";
+#ifdef __REACTOS__
+static char str_EINTR[]         = "Interrupted function call";
+#else
 static char str_EINTR[]         = "Interrupted system call";
+#endif
 static char str_EIO[]           = "Input/output error";
 static char str_ENXIO[]         = "No such device or address";
+#ifdef __REACTOS__
+static char str_E2BIG[]         = "Arg list too long";
+#else
 static char str_E2BIG[]         = "Argument list too long";
+#endif
 static char str_ENOEXEC[]       = "Exec format error";
 static char str_EBADF[]         = "Bad file descriptor";
 static char str_ECHILD[]        = "No child processes";
 static char str_EAGAIN[]        = "Resource temporarily unavailable";
+#ifdef __REACTOS__
+static char str_ENOMEM[]        = "Not enough space";
+#else
 static char str_ENOMEM[]        = "Cannot allocate memory";
+#endif
 static char str_EACCES[]        = "Permission denied";
 static char str_EFAULT[]        = "Bad address";
+#ifdef __REACTOS__
+static char str_EBUSY[]         = "Resource device";
+#else
 static char str_EBUSY[]         = "Device or resource busy";
+#endif
 static char str_EEXIST[]        = "File exists";
+#ifdef __REACTOS__
+static char str_EXDEV[]         = "Improper link";
+#else
 static char str_EXDEV[]         = "Invalid cross-device link";
+#endif
 static char str_ENODEV[]        = "No such device";
 static char str_ENOTDIR[]       = "Not a directory";
 static char str_EISDIR[]        = "Is a directory";
 static char str_EINVAL[]        = "Invalid argument";
 static char str_ENFILE[]        = "Too many open files in system";
 static char str_EMFILE[]        = "Too many open files";
+#ifdef __REACTOS__
+static char str_ENOTTY[]        = "Inappropriate I/O control operation";
+#else
 static char str_ENOTTY[]        = "Inappropriate ioctl for device";
+#endif
 static char str_EFBIG[]         = "File too large";
 static char str_ENOSPC[]        = "No space left on device";
+#ifdef __REACTOS__
+static char str_ESPIPE[]        = "Invalid seek";
+#else
 static char str_ESPIPE[]        = "Illegal seek";
+#endif
 static char str_EROFS[]         = "Read-only file system";
 static char str_EMLINK[]        = "Too many links";
 static char str_EPIPE[]         = "Broken pipe";
+#ifdef __REACTOS__
+static char str_EDOM[]          = "Domain error";
+#else
 static char str_EDOM[]          = "Numerical argument out of domain";
+#endif
 static char str_ERANGE[]        = "Result too large";
 static char str_EDEADLK[]       = "Resource deadlock avoided";
+#ifdef __REACTOS__
+static char str_ENAMETOOLONG[]  = "Filename too long";
+#else
 static char str_ENAMETOOLONG[]  = "File name too long";
+#endif
 static char str_ENOLCK[]        = "No locks available";
 static char str_ENOSYS[]        = "Function not implemented";
 static char str_ENOTEMPTY[]     = "Directory not empty";
+#ifdef __REACTOS__
+static char str_EILSEQ[]        = "Illegal byte sequence";
+#else
 static char str_EILSEQ[]        = "Invalid or incomplete multibyte or wide character";
+#endif
 static char str_generic_error[] = "Unknown error";
 
 char *MSVCRT__sys_errlist[] =
@@ -402,7 +446,11 @@ int CDECL _wcserror_s(wchar_t* buffer, size_t nc, int err)
     if (!MSVCRT_CHECK_PMT(nc > 0)) return EINVAL;
 
     if (err < 0 || err > MSVCRT__sys_nerr) err = MSVCRT__sys_nerr;
+#ifdef __REACTOS__
+    _mbstowcs_s_l(NULL, buffer, nc, MSVCRT__sys_errlist[err], _TRUNCATE, NULL);
+#else
     MultiByteToWideChar(CP_ACP, 0, MSVCRT__sys_errlist[err], -1, buffer, nc);
+#endif
     return 0;
 }
 
