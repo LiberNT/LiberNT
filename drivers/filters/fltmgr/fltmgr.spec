@@ -225,12 +225,12 @@
  @ stdcall FltReleaseResource(ptr)
  @ stdcall FltRemoveExtraCreateParameter(ptr ptr ptr ptr ptr)
  @ stdcall FltRemoveOpenReparseEntry(ptr ptr ptr)
- @ stub FltRequestFileInfoOnCreateCompletion
+ @ stdcall FltRequestFileInfoOnCreateCompletion(ptr ptr long)
  @ stdcall FltRequestOperationStatusCallback(ptr ptr ptr)
- @ stub FltRequestSecurityInfoOnCreateCompletion
+ @ stdcall FltRequestSecurityInfoOnCreateCompletion(ptr ptr long)
  @ fastcall FltRetainSwappedBufferMdlAddress(ptr)
- @ stub FltRetrieveFileInfoOnCreateCompletion
- @ stub FltRetrieveFileInfoOnCreateCompletionEx
+ @ stdcall FltRetrieveFileInfoOnCreateCompletion(ptr ptr long ptr)
+ @ stdcall FltRetrieveFileInfoOnCreateCompletionEx(ptr ptr long ptr ptr)
  @ stdcall FltRetrieveIoPriorityInfo(ptr ptr ptr ptr)
  @ stdcall FltReuseCallbackData(ptr)
  @ stdcall FltRollbackComplete(ptr ptr ptr)

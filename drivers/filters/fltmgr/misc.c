@@ -487,6 +487,214 @@ FltFreeOpenReparseList(
     }
 }
 
+static const GUID FltpQueryOnCreateEcpType =
+    { 0x1aca62e9, 0xabb4, 0x4ff2, { 0xbb, 0x5c, 0x1c, 0x79, 0x02, 0x5e, 0x41, 0x7f } };
+
+static
+BOOLEAN
+FltpInCommonBuffer(
+    _In_ PQUERY_ON_CREATE_ECP_CONTEXT Context,
+    _In_ PVOID Pointer)
+{
+    PUCHAR Common = Context->CommonBuffer;
+
+    return (Common != NULL && (PUCHAR)Pointer >= Common && (PUCHAR)Pointer < Common + Context->CommonBufferSize) ?
+               TRUE : FALSE;
+}
+
+static
+VOID
+NTAPI
+FltpQueryOnCreateCleanup(
+    _Inout_ PVOID EcpContext,
+    _In_ LPCGUID EcpType)
+{
+    PQUERY_ON_CREATE_ECP_CONTEXT Context = EcpContext;
+
+    UNREFERENCED_PARAMETER(EcpType);
+
+    if (Context->EaInformation.EaBuffer != NULL && !FltpInCommonBuffer(Context, Context->EaInformation.EaBuffer))
+        ExFreePool(Context->EaInformation.EaBuffer);
+    Context->EaInformation.EaBuffer = NULL;
+    if (Context->SecurityInformation.SecurityDescriptor != NULL &&
+        !FltpInCommonBuffer(Context, Context->SecurityInformation.SecurityDescriptor))
+    {
+        ExFreePool(Context->SecurityInformation.SecurityDescriptor);
+    }
+    Context->SecurityInformation.SecurityDescriptor = NULL;
+    if (Context->CommonBuffer != NULL)
+        ExFreePool(Context->CommonBuffer);
+    Context->CommonBuffer = NULL;
+}
+
+static
+NTSTATUS
+FltpGetQueryOnCreateContext(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Out_ PQUERY_ON_CREATE_ECP_CONTEXT *Result)
+{
+    PECP_LIST EcpList = NULL;
+    PVOID Context = NULL;
+    NTSTATUS Status;
+
+    *Result = NULL;
+    if (!FltpIsOpenOperation(Data))
+        return STATUS_INVALID_PARAMETER_2;
+
+    (VOID)FltGetEcpListFromCallbackData(Filter, Data, &EcpList);
+    if (EcpList == NULL)
+    {
+        Status = FltAllocateExtraCreateParameterList(Filter, 0, &EcpList);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Status = FltSetEcpListIntoCallbackData(Filter, Data, EcpList);
+        if (!NT_SUCCESS(Status))
+        {
+            FltFreeExtraCreateParameterList(Filter, EcpList);
+            return Status;
+        }
+    }
+
+    if (!NT_SUCCESS(FltFindExtraCreateParameter(Filter, EcpList, &FltpQueryOnCreateEcpType, &Context, NULL)))
+    {
+        Status = FsRtlAllocateExtraCreateParameter(&FltpQueryOnCreateEcpType, sizeof(QUERY_ON_CREATE_ECP_CONTEXT), 0,
+                                                   FltpQueryOnCreateCleanup, FLT_TAG_GENERAL, &Context);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        RtlZeroMemory(Context, sizeof(QUERY_ON_CREATE_ECP_CONTEXT));
+        Status = FsRtlInsertExtraCreateParameter(EcpList, Context);
+        if (!NT_SUCCESS(Status))
+        {
+            FsRtlFreeExtraCreateParameter(Context);
+            return Status;
+        }
+    }
+    *Result = Context;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltRequestFileInfoOnCreateCompletion(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ ULONG InfoClassFlags)
+{
+    PQUERY_ON_CREATE_ECP_CONTEXT Context;
+    NTSTATUS Status;
+
+    if (InfoClassFlags & QoCFileSecurityInformation)
+        return STATUS_INVALID_PARAMETER_3;
+    Status = FltpGetQueryOnCreateContext(Filter, Data, &Context);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Context->RequestedClasses |= InfoClassFlags;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltRequestSecurityInfoOnCreateCompletion(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ SECURITY_INFORMATION SecurityInformation)
+{
+    PQUERY_ON_CREATE_ECP_CONTEXT Context;
+    NTSTATUS Status;
+
+    Status = FltpGetQueryOnCreateContext(Filter, Data, &Context);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Context->RequestedClasses |= QoCFileSecurityInformation;
+    Context->SecurityInformationRequested |= SecurityInformation;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltRetrieveFileInfoOnCreateCompletionEx(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ ULONG InfoClass,
+    _Out_ PULONG RetInfoSize,
+    _Out_ PVOID *RetInfoBuffer)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb = Data->Iopb;
+    PQUERY_ON_CREATE_ECP_CONTEXT Context = NULL;
+    PECP_LIST EcpList = NULL;
+    PIRP Irp;
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    *RetInfoSize = 0;
+    *RetInfoBuffer = NULL;
+
+    if (Iopb->MajorFunction == IRP_MJ_NETWORK_QUERY_OPEN)
+        Irp = Iopb->Parameters.NetworkQueryOpen.Irp;
+    else if (Iopb->MajorFunction == IRP_MJ_QUERY_OPEN)
+        Irp = Iopb->Parameters.QueryOpen.Irp;
+    else if (FLT_IS_IRP_OPERATION(Data))
+        Irp = FLTP_DATA_TO_IRP_CTRL(Data)->Irp;
+    else
+        return STATUS_INVALID_PARAMETER;
+
+    if (Irp == NULL || !NT_SUCCESS(FsRtlGetEcpListFromIrp(Irp, &EcpList)) || EcpList == NULL ||
+        !NT_SUCCESS(FsRtlFindExtraCreateParameter(EcpList, &FltpQueryOnCreateEcpType, (PVOID *)&Context, NULL)) ||
+        Context == NULL || !FsRtlIsEcpAcknowledged(Context) || !(Context->ClassesProcessed & InfoClass))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (Context->ClassesWithErrors & InfoClass)
+        return STATUS_UNSUCCESSFUL;
+    if (Context->ClassesWithNoData & InfoClass)
+        return STATUS_NOT_FOUND;
+
+    switch (InfoClass)
+    {
+        case QoCFileStatInformation:
+            *RetInfoSize = sizeof(Context->StatInformation);
+            *RetInfoBuffer = &Context->StatInformation;
+            return STATUS_SUCCESS;
+
+        case QoCFileLxInformation:
+            *RetInfoSize = sizeof(Context->LxInformation);
+            *RetInfoBuffer = &Context->LxInformation;
+            return STATUS_SUCCESS;
+
+        case QoCFileEaInformation:
+            *RetInfoSize = sizeof(Context->EaInformation);
+            *RetInfoBuffer = &Context->EaInformation;
+            return STATUS_SUCCESS;
+
+        case QoCFileUsnInformation:
+            *RetInfoSize = sizeof(Context->UsnInformation);
+            *RetInfoBuffer = &Context->UsnInformation;
+            return STATUS_SUCCESS;
+
+        case QoCFileSecurityInformation:
+            *RetInfoSize = sizeof(Context->SecurityInformation);
+            *RetInfoBuffer = &Context->SecurityInformation;
+            return STATUS_SUCCESS;
+
+        default:
+            return STATUS_NOT_FOUND;
+    }
+}
+
+PVOID
+FLTAPI
+FltRetrieveFileInfoOnCreateCompletion(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ ULONG InfoClass,
+    _Out_ PULONG Size)
+{
+    PVOID Info;
+
+    return NT_SUCCESS(FltRetrieveFileInfoOnCreateCompletionEx(Filter, Data, InfoClass, Size, &Info)) ? Info : NULL;
+}
+
 NTSTATUS
 FLTAPI
 FltCancellableWaitForMultipleObjects(
