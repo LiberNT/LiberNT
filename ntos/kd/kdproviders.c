@@ -423,7 +423,7 @@ KdBugCheckBreakInPending(VOID)
     if (KdpKeyboardChordHeld() || KdpUsbKeyboardChordHeld())
         return TRUE;
 
-    if (KdTermSerial && (KdbpTryGetCharSerial(1) == 0x03))
+    if (KdTermSerial && (KdbpTryGetCharSerial(0) == 0x03))
         return TRUE;
 
     return (BOOLEAN)(KdpDebugMode.Net && KdpNetPollBreakIn());
