@@ -124,6 +124,52 @@ static void test_PathIsDirectoryW(void)
 
 static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
 static BOOL    (WINAPI *pPathAppendA)(LPSTR, LPCSTR);
+#ifdef __REACTOS__
+static void test_PathIsDirectoryA(void)
+{
+    static const BOOL expected[] = { FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_DIRECTORY, FALSE, FALSE };
+    static const char file[] = "\\ntdll.dll";
+    static const char missing[] = "\\libernt-ansi-folder-probe-missing";
+    char paths[ARRAY_SIZE(expected)][MAX_PATH];
+    UINT length;
+    size_t i;
+
+    length = GetWindowsDirectoryA(paths[0], MAX_PATH);
+    if (!length || length >= MAX_PATH)
+    {
+        skip("Cannot obtain the Windows directory\n");
+        return;
+    }
+    length = GetSystemDirectoryA(paths[1], MAX_PATH);
+    if (!length || length + ARRAY_SIZE(missing) > MAX_PATH || length + ARRAY_SIZE(file) > MAX_PATH)
+    {
+        skip("Cannot obtain a sufficiently short system directory\n");
+        return;
+    }
+    lstrcpyA(paths[2], paths[1]);
+    lstrcpyA(paths[3], paths[1]);
+    lstrcatA(paths[2], file);
+    lstrcatA(paths[3], missing);
+
+    for (i = 0; i < ARRAY_SIZE(expected); ++i)
+    {
+        DWORD attributes = GetFileAttributesA(paths[i]);
+        BOOL result;
+
+        if ((i < 3 && (attributes == INVALID_FILE_ATTRIBUTES ||
+                       !!(attributes & FILE_ATTRIBUTE_DIRECTORY) != (i < 2))) ||
+            (i == 3 && attributes != INVALID_FILE_ATTRIBUTES))
+        {
+            skip("Unexpected fixture attributes for %s\n", wine_dbgstr_a(paths[i]));
+            continue;
+        }
+        result = PathIsDirectoryA(paths[i]);
+        ok(result == expected[i], "%s: got %d, expected %d\n",
+           wine_dbgstr_a(paths[i]), result, expected[i]);
+    }
+}
+#endif
+
 static BOOL    (WINAPI *pPathUnExpandEnvStringsA)(LPCSTR, LPSTR, UINT);
 static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
 #ifdef __REACTOS__
@@ -2208,6 +2254,9 @@ START_TEST(path)
     test_PathIsContentTypeW();
 #endif
     pPathIsValidCharW = (void*)GetProcAddress(hShlwapi, (LPSTR)456);
+#ifdef __REACTOS__
+    test_PathIsDirectoryA();
+#endif
     pPathAppendA = (void*)GetProcAddress(hShlwapi, "PathAppendA");
 #ifdef __REACTOS__
     test_PathIsSystemFolderW();
