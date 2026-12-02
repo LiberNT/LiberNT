@@ -19,6 +19,7 @@ static WCHAR ServicePath[260];
 static PDRIVER_OBJECT TestDriverObject;
 static PFLT_FILTER Filter;
 static LONG CreateChecked, ReadChecked;
+static PFLT_INSTANCE OtherInstance;
 
 static const GUID TestActivity = { 0x5a6b7c8d, 0x1234, 0x4321, { 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 } };
 
@@ -91,6 +92,30 @@ CheckIrpData(
 }
 
 static
+VOID
+CheckRedirectionForOperation(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects)
+{
+    BOOLEAN ThisIo = 0x55, AllIo = 0x55, Expected = 0x55;
+    NTSTATUS Status;
+
+    ok_eq_hex(FltpTraceRedirectedFileIo(FltObjects->FileObject, Data), STATUS_SUCCESS);
+    ok_eq_hex(FltIsIoRedirectionAllowedForOperation(Data, FltObjects->Instance, &ThisIo, &AllIo), STATUS_NOT_SUPPORTED);
+    ok(ThisIo == 0x55 && AllIo == 0x55, "the outputs were written for the same volume\n");
+    if (OtherInstance == NULL)
+        return;
+    Status = FltIsIoRedirectionAllowedForOperation(Data, OtherInstance, &ThisIo, &AllIo);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(ThisIo == TRUE || ThisIo == FALSE, "this I/O: %u\n", ThisIo);
+    ok_eq_hex(FltIsIoRedirectionAllowed(FltObjects->Instance, OtherInstance, &Expected), STATUS_SUCCESS);
+    ok_eq_uint(AllIo, Expected);
+    ThisIo = 0x55;
+    ok_eq_hex(FltIsIoRedirectionAllowedForOperation(Data, OtherInstance, &ThisIo, NULL), STATUS_SUCCESS);
+    ok(ThisIo == TRUE || ThisIo == FALSE, "this I/O without all: %u\n", ThisIo);
+}
+
+static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
 PreCreate(
@@ -114,7 +139,10 @@ PreRead(
 {
     *CompletionContext = NULL;
     if (IsTestFile(Data) && InterlockedCompareExchange(&ReadChecked, 1, 0) == 0)
+    {
         CheckIrpData(Data, FltObjects);
+        CheckRedirectionForOperation(Data, FltObjects);
+    }
     return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }
 
@@ -282,6 +310,119 @@ TestThreadAndFile(
 }
 
 static
+UCHAR
+InstanceStackSize(
+    _In_ PFLT_INSTANCE Instance)
+{
+    PFLT_VOLUME Volume = NULL;
+    PDEVICE_OBJECT Device = NULL;
+    UCHAR StackSize = 0;
+
+    if (NT_SUCCESS(FltGetVolumeFromInstance(Instance, &Volume)))
+    {
+        if (NT_SUCCESS(FltGetDeviceObject(Volume, &Device)))
+        {
+            StackSize = (UCHAR)Device->StackSize;
+            ObDereferenceObject(Device);
+        }
+        FltObjectDereference(Volume);
+    }
+    return StackSize;
+}
+
+static
+VOID
+TestRedirection(
+    _In_ PFLT_INSTANCE First,
+    _In_ PFLT_INSTANCE Second)
+{
+    BOOLEAN Allowed = 0x55, Modified = 0x55;
+    UCHAR FirstSize = InstanceStackSize(First), SecondSize = InstanceStackSize(Second);
+
+    ok(FirstSize != 0 && SecondSize != 0, "stack sizes %u %u\n", FirstSize, SecondSize);
+    ok_eq_hex(FltIsIoRedirectionAllowed(First, First, &Allowed), STATUS_NOT_SUPPORTED);
+    ok_eq_uint(Allowed, 0x55);
+    ok_eq_hex(FltAdjustDeviceStackSizeForIoRedirection(First, First, &Modified), STATUS_NOT_SUPPORTED);
+    ok_eq_uint(Modified, 0x55);
+
+    ok_eq_hex(FltIsIoRedirectionAllowed(First, Second, &Allowed), STATUS_SUCCESS);
+    ok_eq_uint(Allowed, FirstSize >= SecondSize);
+    ok_eq_hex(FltIsIoRedirectionAllowed(Second, First, &Allowed), STATUS_SUCCESS);
+    ok_eq_uint(Allowed, SecondSize >= FirstSize);
+
+    ok_eq_hex(FltAdjustDeviceStackSizeForIoRedirection(First, Second, &Modified), STATUS_SUCCESS);
+    ok_eq_uint(Modified, FirstSize < SecondSize);
+    ok_eq_uint(InstanceStackSize(First), FirstSize < SecondSize ? SecondSize : FirstSize);
+    ok_eq_hex(FltIsIoRedirectionAllowed(First, Second, &Allowed), STATUS_SUCCESS);
+    ok_eq_uint(Allowed, TRUE);
+    ok_eq_hex(FltAdjustDeviceStackSizeForIoRedirection(First, Second, NULL), STATUS_SUCCESS);
+}
+
+static
+VOID
+TestInstances(VOID)
+{
+    PFLT_INSTANCE Instances[16];
+    PFLT_VOLUME Volumes[16];
+    ULONG Count = 0, Index, Other;
+    NTSTATUS Status;
+
+    OtherInstance = NULL;
+    Status = FltEnumerateInstances(NULL, Filter, Instances, RTL_NUMBER_OF(Instances), &Count);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    for (Index = 0; Index < Count; Index++)
+    {
+        Volumes[Index] = NULL;
+        if (NT_SUCCESS(FltGetVolumeFromInstance(Instances[Index], &Volumes[Index])))
+            FltObjectDereference(Volumes[Index]);
+    }
+    ok(Count >= 2, "%lu instances\n", Count);
+    for (Other = 1; Other < Count; Other++)
+    {
+        if (Volumes[Other] != Volumes[0])
+        {
+            TestRedirection(Instances[0], Instances[Other]);
+            break;
+        }
+    }
+    for (Index = 0; Index < Count; Index++)
+        FltObjectDereference(Instances[Index]);
+}
+
+static
+VOID
+PickOtherInstance(
+    _In_ PFILE_OBJECT FileObject)
+{
+    PFLT_INSTANCE Instances[16];
+    PFLT_VOLUME Own = NULL, Volume;
+    ULONG Count = 0, Index;
+
+    OtherInstance = NULL;
+    if (!NT_SUCCESS(FltGetVolumeFromFileObject(Filter, FileObject, &Own)))
+        return;
+    if (NT_SUCCESS(FltEnumerateInstances(NULL, Filter, Instances, RTL_NUMBER_OF(Instances), &Count)))
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            if (OtherInstance == NULL && NT_SUCCESS(FltGetVolumeFromInstance(Instances[Index], &Volume)))
+            {
+                if (Volume != Own)
+                    OtherInstance = Instances[Index];
+                FltObjectDereference(Volume);
+                if (OtherInstance == Instances[Index])
+                    continue;
+            }
+            FltObjectDereference(Instances[Index]);
+        }
+    }
+    FltObjectDereference(Own);
+    ok(OtherInstance != NULL, "no instance on another volume\n");
+}
+
+static
 VOID
 TestRun(VOID)
 {
@@ -307,6 +448,7 @@ TestRun(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
 
     TestNonIrpData();
+    TestInstances();
 
     Buffer = ExAllocatePoolZero(NonPagedPoolNx, PAGE_SIZE, 'xEtF');
     ok(Buffer != NULL, "no buffer\n");
@@ -325,15 +467,21 @@ TestRun(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
     {
-        ByteOffset.QuadPart = 0;
-        Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 512, &ByteOffset, NULL);
-        ok_eq_hex(Status, STATUS_SUCCESS);
-        Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 512, &ByteOffset, NULL);
-        ok_eq_hex(Status, STATUS_SUCCESS);
         Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
         ok_eq_hex(Status, STATUS_SUCCESS);
         if (NT_SUCCESS(Status))
         {
+            PickOtherInstance(FileObject);
+            ByteOffset.QuadPart = 0;
+            Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 512, &ByteOffset, NULL);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 512, &ByteOffset, NULL);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            if (OtherInstance != NULL)
+            {
+                FltObjectDereference(OtherInstance);
+                OtherInstance = NULL;
+            }
             TestThreadAndFile(FileObject);
             ObDereferenceObject(FileObject);
         }

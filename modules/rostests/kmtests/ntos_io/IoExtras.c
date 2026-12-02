@@ -508,3 +508,71 @@ START_TEST(IoExtrasPropagate)
         IoFreeIrp(Target);
     IoFreeIrp(Source);
 }
+
+NTKERNELAPI NTSTATUS NTAPI IoAdjustStackSizeForRedirection(PDEVICE_OBJECT SourceDevice, PDEVICE_OBJECT TargetDevice,
+                                                           PCHAR SourceDeviceStackSizeIncrement);
+
+START_TEST(IoExtrasRedirection)
+{
+    PDEVICE_OBJECT Source = NULL, Target = NULL, Top = NULL, Lower = NULL;
+    CHAR Increment;
+    NTSTATUS Status;
+
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Source);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Target);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Top);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (Source == NULL || Target == NULL || Top == NULL)
+        goto Cleanup;
+
+    Source->StackSize = 1;
+    Target->StackSize = 3;
+    Source->Flags &= ~DO_DEVICE_INITIALIZING;
+    Target->Flags &= ~DO_DEVICE_INITIALIZING;
+    Top->Flags &= ~DO_DEVICE_INITIALIZING;
+    Status = IoAttachDeviceToDeviceStackSafe(Top, Source, &Lower);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Lower == Source, "attached to %p\n", Lower);
+    ok_eq_int(Top->StackSize, 2);
+
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, &Increment), STATUS_SUCCESS);
+    ok_eq_int(Increment, 2);
+    ok_eq_int(Source->StackSize, 3);
+    ok_eq_int(Top->StackSize, 4);
+    ok_eq_int(Target->StackSize, 3);
+
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, &Increment), STATUS_SUCCESS);
+    ok_eq_int(Increment, 0);
+    ok_eq_int(Source->StackSize, 3);
+
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Target, Source, &Increment), STATUS_SUCCESS);
+    ok_eq_int(Increment, 0);
+    ok_eq_int(Target->StackSize, 3);
+
+    Target->StackSize = 124;
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, &Increment), STATUS_INVALID_PARAMETER);
+    ok_eq_int(Increment, 0x55);
+    ok_eq_int(Source->StackSize, 3);
+    ok_eq_int(Top->StackSize, 4);
+
+    Target->StackSize = 123;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, NULL), STATUS_SUCCESS);
+    ok_eq_int(Source->StackSize, 123);
+    ok_eq_int(Top->StackSize, 124);
+
+Cleanup:
+    if (Lower != NULL)
+        IoDetachDevice(Lower);
+    if (Top != NULL)
+        IoDeleteDevice(Top);
+    if (Target != NULL)
+        IoDeleteDevice(Target);
+    if (Source != NULL)
+        IoDeleteDevice(Source);
+}
