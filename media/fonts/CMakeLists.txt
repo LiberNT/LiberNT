@@ -5,6 +5,14 @@ list(APPEND FONT_FILES
     arialbi.ttf
     ariali.ttf
     ariblk.ttf
+    CascadiaCode-Bold.ttf
+    CascadiaCode-BoldItalic.ttf
+    CascadiaCode-Italic.ttf
+    CascadiaCode-Regular.ttf
+    CascadiaMono-Bold.ttf
+    CascadiaMono-BoldItalic.ttf
+    CascadiaMono-Italic.ttf
+    CascadiaMono-Regular.ttf
     comic.ttf
     comicbd.ttf
     cour.ttf
@@ -83,3 +91,6 @@ add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansSC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansSC-LICENSE.txt NO_CAB FOR all)
 add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/NotoSansTC/LICENSE.txt"
     DESTINATION reactos NAME_ON_CD NotoSansTC-LICENSE.txt NO_CAB FOR all)
+
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/doc/Cascadia/OFL.txt"
+    DESTINATION reactos NAME_ON_CD Cascadia-OFL.txt NO_CAB FOR all)
