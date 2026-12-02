@@ -1,0 +1,89 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+
+typedef unsigned ULONG, *PULONG;
+typedef unsigned long long ULONG64;
+typedef int BOOLEAN, NTSTATUS;
+typedef struct {
+    int LazyWriteGate, ExCallbacksValid;
+    void *LazyWriteContext;
+    struct {
+        int (*AcquireForLazyWrite)(void *, int);
+        void (*ReleaseFromLazyWrite)(void *);
+    } Callbacks;
+    unsigned References, Dirty, Attempts;
+    NTSTATUS Error;
+} Map, *PCC_NT_MAP;
+
+static Map maps[2];
+static unsigned next, refusals;
+
+static int refuse_write(void *context, int wait)
+{
+    ++refusals;
+    return 0;
+}
+static PCC_NT_MAP CcNtNextDirtyMap(void)
+{
+    for (unsigned i = 0; i < 2; ++i) {
+        Map *map = &maps[next++ % 2];
+        if (map->Dirty) {
+            ++map->References;
+            return map;
+        }
+    }
+    return NULL;
+}
+
+static NTSTATUS CcNtFlushMap(Map *map, ULONG64 offset, ULONG64 length, ULONG target, PULONG flushed)
+{
+    ++map->Attempts;
+    if (!map->Error) {
+        *flushed = map->Dirty < target ? map->Dirty : target;
+        map->Dirty -= *flushed;
+    }
+    return map->Error;
+}
+#define CcNtDereferenceMap(m) (assert((m)->References), --(m)->References)
+#define UNREFERENCED_PARAMETER(x) ((void)(x))
+#define KeEnterCriticalRegion() ((void)0)
+#define KeLeaveCriticalRegion() ((void)0)
+#define KeWaitForSingleObject(...) ((void)0)
+#define KeSetEvent(...) ((void)0)
+#define CcNtAcquireForLazyWriteEx(...) 1
+#define InterlockedIncrement(...) ((void)0)
+#define InterlockedExchangeAdd(...) ((void)0)
+#define STATUS_SUCCESS 0
+#define NT_SUCCESS(s) ((s) >= 0)
+@implementation@
+int main(void)
+{
+    ULONG written;
+    maps[0].Dirty = 1;
+    maps[0].Error = -1;
+    maps[1].Dirty = 3;
+    NTSTATUS status = CcRosFlushDirtyPages(~0u, &written, 1, 0);
+    assert(status == -1 && written == 3);
+    assert(maps[0].Attempts == 1 && maps[0].Dirty == 1 && !maps[1].Dirty);
+    assert(!maps[0].References && !maps[1].References);
+    maps[0].Error = 0;
+    status = CcRosFlushDirtyPages(~0u, &written, 1, 0);
+    assert(status == 0 && written == 1 && !maps[0].Dirty && !maps[0].References);
+    maps[0].Dirty = 1;
+    maps[0].Callbacks.AcquireForLazyWrite = refuse_write;
+    maps[1].Dirty = 4;
+    status = CcRosFlushDirtyPages(2, &written, 0, 0);
+    assert(status == 0 && written == 2 && maps[1].Dirty == 2);
+    assert(!maps[0].References && !maps[1].References);
+    status = CcRosFlushDirtyPages(~0u, &written, 0, 0);
+    assert(status == 0 && written == 2 && maps[0].Dirty == 1 && !maps[1].Dirty);
+    assert(refusals > 0 && refusals <= 2);
+    assert(!maps[0].References && !maps[1].References);
+    return 0;
+}
