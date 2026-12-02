@@ -285,6 +285,7 @@ typedef struct tagLISTVIEW_INFO
   BOOL bListWidthExplicit;
   INT nExplicitListWidth;
   BOOL bListWidthFitted;
+  INT nHoverItem;
 #endif
   INT nItemHeight;
   INT nItemWidth;
@@ -4276,6 +4277,14 @@ static inline BOOL LISTVIEW_IsHotTracking(const LISTVIEW_INFO *infoPtr)
 static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
 {
     NMHDR hdr;
+#ifdef __REACTOS__
+    HWND hwndFocus = GetFocus();
+
+    /* Windows 11 ignores a hover while a control that selects text, such as an edit, has the focus */
+    if (hwndFocus && hwndFocus != infoPtr->hwndSelf &&
+        (SendMessageW(hwndFocus, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL))
+        return 0;
+#endif
 
     if (notify_hdr(infoPtr, NM_HOVER, &hdr)) return 0;
 
@@ -4287,10 +4296,28 @@ static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
         pt.x = x;
         pt.y = y;
 
+#ifdef __REACTOS__
+        /* Windows 11 acts once, until the mouse moves to another item or leaves; version 5 also acts on another item */
+        if (LISTVIEW_GetItemAtPt(infoPtr, &item, pt) &&
+#if __WINE_COMCTL32_VERSION == 6
+            infoPtr->nHoverItem == -1)
+#else
+            item.iItem != infoPtr->nHoverItem)
+#endif
+        {
+            infoPtr->nHoverItem = item.iItem;
+            if (LISTVIEW_GetItemState(infoPtr, item.iItem, LVIS_SELECTED))
+                LISTVIEW_SetItemFocus(infoPtr, item.iItem);
+            else
+                LISTVIEW_SetSelection(infoPtr, item.iItem);
+            SetFocus(infoPtr->hwndSelf);
+        }
+#else
         if (LISTVIEW_GetItemAtPt(infoPtr, &item, pt))
             LISTVIEW_SetSelection(infoPtr, item.iItem);
 
         SetFocus(infoPtr->hwndSelf);
+#endif
     }
 
     return 0;
@@ -4678,6 +4705,10 @@ static LRESULT LISTVIEW_MouseMove(LISTVIEW_INFO *infoPtr, WORD fwKeys, INT x, IN
 
         ht.pt = pt;
         LISTVIEW_HitTest(infoPtr, &ht, TRUE, TRUE);
+#ifdef __REACTOS__
+        if (ht.iItem != infoPtr->nHoverItem)
+            infoPtr->nHoverItem = -1;
+#endif
 
         nmlv.iItem = ht.iItem;
         nmlv.iSubItem = ht.iSubItem;
@@ -4695,6 +4726,10 @@ static LRESULT LISTVIEW_MouseLeave(LISTVIEW_INFO *infoPtr)
 {
     HTHEME theme = GetWindowTheme(infoPtr->hwndSelf);
 
+#ifdef __REACTOS__
+    /* FIXME: Windows 11 keeps it when no mouse move over an item came before the leave */
+    infoPtr->nHoverItem = -1;
+#endif
     if (theme && IsThemePartDefined(theme, LVP_LISTITEM, 0) && infoPtr->nHotItem != -1)
     {
         INT nOldHot = infoPtr->nHotItem;
@@ -10520,6 +10555,9 @@ static LRESULT LISTVIEW_NCCreate(HWND hwnd, WPARAM wParam, const CREATESTRUCTW *
   infoPtr->nFocusedItem = -1;
   infoPtr->nSelectionMark = -1;
   infoPtr->nHotItem = -1;
+#ifdef __REACTOS__
+  infoPtr->nHoverItem = -1;
+#endif
   infoPtr->redraw = TRUE;
   infoPtr->bNoItemMetrics = TRUE;
 #ifdef __REACTOS__
@@ -13674,6 +13712,10 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 #if __WINE_COMCTL32_VERSION == 6
   case WM_MOUSELEAVE:
     return LISTVIEW_MouseLeave(infoPtr);
+#elif defined(__REACTOS__)
+  case WM_MOUSELEAVE:
+    infoPtr->nHoverItem = -1;
+    return DefWindowProcW(hwnd, uMsg, wParam, lParam);
 #endif
 
   case WM_NCDESTROY:

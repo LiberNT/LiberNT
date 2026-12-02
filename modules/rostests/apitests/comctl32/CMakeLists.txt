@@ -10,6 +10,7 @@ list(APPEND SOURCE
     imagelist.c
     ListViewActivate.c
     ListViewGroups.c
+    ListViewHover.c
     ListViewIconLabel.c
     ListViewLabelEdit.c
     ListViewListMode.c
