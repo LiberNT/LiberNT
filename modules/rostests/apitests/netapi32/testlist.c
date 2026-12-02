@@ -17,6 +17,7 @@ extern void func_NetStatisticsGet(void);
 extern void func_NetWkstaGetInfo(void);
 extern void func_NetUserEnum(void);
 extern void func_NetUserGetLocalGroups(void);
+extern void func_RemoteComputerSupports(void);
 
 const struct test winetest_testlist[] =
 {
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "NetWkstaGetInfo", func_NetWkstaGetInfo },
     { "NetUserEnum", func_NetUserEnum },
     { "NetUserGetLocalGroups", func_NetUserGetLocalGroups },
+    { "RemoteComputerSupports", func_RemoteComputerSupports },
 
     { 0, 0 }
 };
