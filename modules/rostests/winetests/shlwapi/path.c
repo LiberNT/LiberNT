@@ -199,6 +199,41 @@ static LPWSTR GetWideString(const char *src)
 
 /* ################ */
 
+static void test_PathStripToRoot(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL success;
+    } cases[] =
+    {
+        {"C:\\d", L"C:\\d", "C:\\", L"C:\\", TRUE},
+        {"D:\\", L"D:\\", "D:\\", L"D:\\", TRUE},
+        {"\\\\s\\shr\\f", L"\\\\s\\shr\\f", "\\\\s\\shr", L"\\\\s\\shr", TRUE},
+        {"folder", L"folder", "", L"", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL result_a, result_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        result_a = PathStripToRootA(ansi);
+        result_w = PathStripToRootW(wide);
+        ok(!!result_a == cases[i].success && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathStripToRootA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathStripToRootW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathSearchAndQualify(void)
 {
     WCHAR path1[] = {'c',':','\\','f','o','o',0};
@@ -2043,6 +2078,7 @@ START_TEST(path)
     pPathIsRelativeA = (void*)GetProcAddress(hShlwapi, "PathIsRelativeA");
     pPathIsRelativeW = (void*)GetProcAddress(hShlwapi, "PathIsRelativeW");
 
+    test_PathStripToRoot();
     test_PathSearchAndQualify();
     test_PathCreateFromUrl();
     test_PathIsUrl();
