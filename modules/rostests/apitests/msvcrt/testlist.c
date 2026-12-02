@@ -5,6 +5,9 @@
 extern void func__ecvt(void);
 extern void func__finite(void);
 extern void func__gcvt(void);
+extern void func__fpclass(void);
+extern void func___iscsym(void);
+extern void func__abs64(void);
 extern void func__i64toa(void);
 extern void func__itoa(void);
 extern void func__fcvt(void);
@@ -23,6 +26,7 @@ extern void func__itoa_s(void);
 extern void func_isascii(void);
 extern void func_isctype(void);
 extern void func__ismbcsymbol(void);
+extern void func__ismbcl012(void);
 extern void func__isnan(void);
 extern void func__mbsntcnt(void);
 extern void func__mbctocase(void);
@@ -54,9 +58,15 @@ extern void func__ismbcgraph(void);
 extern void func__ismbcpunct(void);
 extern void func__mbsnbcpy_s(void);
 extern void func__mbsncoll(void);
+extern void func__mbsbtype(void);
+extern void func__mbbtype(void);
+extern void func__mbsdup(void);
+extern void func__makepath(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsnbset(void);
 extern void func__mbsnbcpy(void);
+extern void func__rotl(void);
+extern void func__swab(void);
 extern void func__mbsncat(void);
 extern void func__mbscat_s(void);
 extern void func__mbscpy_s(void);
@@ -83,12 +93,14 @@ extern void func__mbsicmp(void);
 extern void func__read(void);
 extern void func__mbsnbcat_s(void);
 extern void func__ismbbclass(void);
+extern void func__searchenv(void);
 extern void func__snprintf(void);
 extern void func__snwprintf(void);
 extern void func__stricmp(void);
 extern void func__strerror_s(void);
 extern void func_underscore_case(void);
 extern void func__strlwr(void);
+extern void func__strlwrupr_s(void);
 extern void func__strnicmp(void);
 extern void func__strset_s(void);
 extern void func__umask_s(void);
@@ -126,6 +138,7 @@ extern void func__vsnwprintf(void);
 extern void func__wcsicmp(void);
 extern void func___wcsncnt(void);
 extern void func___wcserror_s(void);
+extern void func__wcsset_s(void);
 extern void func__wcslwr(void);
 extern void func__wcsnicmp(void);
 extern void func__wcsupr(void);
@@ -198,6 +211,9 @@ const struct test winetest_testlist[] =
     { "_ecvt", func__ecvt },
     { "_finite", func__finite },
     { "_gcvt", func__gcvt },
+    { "_fpclass", func__fpclass },
+    { "__iscsym", func___iscsym },
+    { "_abs64", func__abs64 },
     { "_i64toa", func__i64toa },
     { "_itoa", func__itoa },
     { "_fcvt", func__fcvt },
@@ -216,6 +232,7 @@ const struct test winetest_testlist[] =
     { "isascii", func_isascii },
     { "isctype", func_isctype },
     { "_ismbcsymbol", func__ismbcsymbol },
+    { "_ismbcl012", func__ismbcl012 },
     { "_isnan", func__isnan },
     { "_mbsntcnt", func__mbsntcnt },
     { "_mbctocase", func__mbctocase },
@@ -247,9 +264,15 @@ const struct test winetest_testlist[] =
     { "_ismbcpunct", func__ismbcpunct },
     { "_mbsnbcpy_s", func__mbsnbcpy_s },
     { "_mbsncoll", func__mbsncoll },
+    { "_mbsbtype", func__mbsbtype },
+    { "_mbbtype", func__mbbtype },
+    { "_mbsdup", func__mbsdup },
+    { "_makepath", func__makepath },
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsnbset", func__mbsnbset },
     { "_mbsnbcpy", func__mbsnbcpy },
+    { "_rotl", func__rotl },
+    { "_swab", func__swab },
     { "_mbsncat", func__mbsncat },
     { "_mbscat_s", func__mbscat_s },
     { "_mbscpy_s", func__mbscpy_s },
@@ -276,12 +299,14 @@ const struct test winetest_testlist[] =
     { "_read", func__read },
     { "_mbsnbcat_s", func__mbsnbcat_s },
     { "_ismbbclass", func__ismbbclass },
+    { "_searchenv", func__searchenv },
     { "_snprintf", func__snprintf },
     { "_snwprintf", func__snwprintf },
     { "_stricmp", func__stricmp },
     { "_strerror_s", func__strerror_s },
     { "underscore_case", func_underscore_case },
     { "_strlwr", func__strlwr },
+    { "_strlwrupr_s", func__strlwrupr_s },
     { "_strnicmp", func__strnicmp },
     { "_strset_s", func__strset_s },
     { "_umask_s", func__umask_s },
@@ -319,6 +344,7 @@ const struct test winetest_testlist[] =
     { "_wcsicmp", func__wcsicmp },
     { "__wcsncnt", func___wcsncnt },
     { "__wcserror_s", func___wcserror_s },
+    { "_wcsset_s", func__wcsset_s },
     { "_wcslwr", func__wcslwr },
     { "_wcsnicmp", func__wcsnicmp },
     { "_wcsupr", func__wcsupr },

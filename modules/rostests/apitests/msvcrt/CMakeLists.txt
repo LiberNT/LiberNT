@@ -10,6 +10,9 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ecvt.c
     ../crt/_finite.c
     ../crt/_gcvt.c
+    ../crt/_fpclass.c
+    ../crt/__iscsym.c
+    ../crt/_abs64.c
     ../crt/_i64toa.c
     ../crt/_itoa.c
     ../crt/_fcvt.c
@@ -28,6 +31,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/isascii.c
     ../crt/isctype.c
     ../crt/_ismbcsymbol.c
+    ../crt/_ismbcl012.c
     ../crt/_isnan.c
     ../crt/_mbsntcnt.c
     ../crt/_mbctocase.c
@@ -59,9 +63,15 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_ismbcpunct.c
     ../crt/_mbsnbcpy_s.c
     ../crt/_mbsncoll.c
+    ../crt/_mbsbtype.c
+    ../crt/_mbbtype.c
+    ../crt/_mbsdup.c
+    ../crt/_makepath.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsnbset.c
     ../crt/_mbsnbcpy.c
+    ../crt/_rotl.c
+    ../crt/_swab.c
     ../crt/_mbsncat.c
     ../crt/_mbscat_s.c
     ../crt/_mbscpy_s.c
@@ -88,12 +98,14 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_read.c
     ../crt/_mbsnbcat_s.c
     ../crt/_ismbbclass.c
+    ../crt/_searchenv.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
     ../crt/_strerror_s.c
     ../crt/underscore_case.c
     ../crt/_strlwr.c
+    ../crt/_strlwrupr_s.c
     ../crt/_strnicmp.c
     ../crt/_strset_s.c
     ../crt/_umask_s.c
@@ -131,6 +143,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcsicmp.c
     ../crt/__wcsncnt.c
     ../crt/__wcserror_s.c
+    ../crt/_wcsset_s.c
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c

@@ -2679,7 +2679,7 @@ int CDECL _mbbtype_l(unsigned char c, int type, _locale_t locale)
         return _ismbbtrail_l(c, locale) ? _MBC_TRAIL : _MBC_ILLEGAL;
     else
         return _ismbblead_l(c, locale) ? _MBC_LEAD
-                : _isprint_l(c, locale) ? _MBC_SINGLE : _MBC_ILLEGAL;
+                : (_isprint_l(c, locale) || _ismbbkana_l(c, locale)) ? _MBC_SINGLE : _MBC_ILLEGAL;
 }
 
 /*********************************************************************
@@ -2708,7 +2708,6 @@ int CDECL _mbsbtype_l(const unsigned char *str, size_t count, _locale_t locale)
 
     if (!mbcinfo->ismbcodepage)
         return _MBC_SINGLE;
-
     do
     {
         if (!count && !*str)
