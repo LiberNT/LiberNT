@@ -263,6 +263,32 @@ static const struct {
     { "\"",                        ""               }
 };
 
+#ifdef __REACTOS__
+static void test_PathMatchSpecW(void)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        const WCHAR *pattern;
+        BOOL expected;
+    } cases[] =
+    {
+        {L"report.txt", L"*.txt", TRUE},
+        {L"report.TXT", L"*.txt", TRUE},
+        {L"r\u00e9sum\u00e9.txt", L"r?sum?.txt", TRUE},
+        {L"report.bin", L"*.txt", FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result = PathMatchSpecW(cases[i].name, cases[i].pattern);
+        ok(!!result == cases[i].expected, "%s against %s: got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].name), wine_dbgstr_w(cases[i].pattern), result, cases[i].expected);
+    }
+}
+#endif
+
 /* ################ */
 
 static void test_PathStripPathW(void)
@@ -2371,6 +2397,9 @@ START_TEST(path)
     pPathCreateFromUrlA = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlA");
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
+#ifdef __REACTOS__
+    test_PathMatchSpecW();
+#endif
     pPathCombineW = (void*)GetProcAddress(hShlwapi, "PathCombineW");
     pPathIsValidCharA = (void*)GetProcAddress(hShlwapi, (LPSTR)455);
     pPathIsValidCharW = (void*)GetProcAddress(hShlwapi, (LPSTR)456);
