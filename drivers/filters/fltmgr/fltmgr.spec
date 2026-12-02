@@ -177,7 +177,7 @@
  @ stdcall FltIsVolumeWritable(ptr ptr)
  @ stdcall FltLoadFilter(ptr)
  @ stdcall FltLockUserBuffer(ptr)
- @ stub FltMupGetProviderInfoFromFileObject
+ @ stdcall FltMupGetProviderInfoFromFileObject(ptr ptr long ptr ptr)
  @ stdcall FltNotifyFilterChangeDirectory(ptr ptr ptr ptr long long long ptr ptr ptr ptr)
  @ stdcall FltObjectReference(ptr)
  @ stdcall FltOpenVolume(ptr ptr ptr)

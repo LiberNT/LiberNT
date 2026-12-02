@@ -2103,3 +2103,43 @@ FltReissueSynchronousIo(
     CallbackData->IoStatus = Data->IoStatus;
     FltFreeCallbackData(Data);
 }
+
+typedef struct _FLTP_MUP_PROVIDER_INFO_QUERY
+{
+    ULONG Level;
+    PVOID Buffer;
+    PULONG BufferSize;
+} FLTP_MUP_PROVIDER_INFO_QUERY;
+
+C_ASSERT(FileMupProviderInfo == 83);
+
+NTSTATUS
+FLTAPI
+FltMupGetProviderInfoFromFileObject(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG Level,
+    _Out_writes_(*BufferSize) PVOID Buffer,
+    _Inout_ PULONG BufferSize)
+{
+    FLTP_MUP_PROVIDER_INFO_QUERY Query;
+    PFLT_CALLBACK_DATA Data;
+    NTSTATUS Status;
+
+    Query.Level = Level;
+    Query.Buffer = Buffer;
+    Query.BufferSize = BufferSize;
+
+    Status = FltAllocateCallbackData(Instance, FileObject, &Data);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Data->Iopb->MajorFunction = IRP_MJ_QUERY_INFORMATION;
+    Data->Iopb->Parameters.QueryFileInformation.FileInformationClass = FileMupProviderInfo;
+    Data->Iopb->Parameters.QueryFileInformation.Length = sizeof(Query);
+    Data->Iopb->Parameters.QueryFileInformation.InfoBuffer = &Query;
+    FltPerformSynchronousIo(Data);
+    Status = Data->IoStatus.Status;
+    FltFreeCallbackData(Data);
+    return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
+}
