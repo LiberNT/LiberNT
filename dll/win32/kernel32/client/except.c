@@ -503,9 +503,6 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
             return RetValue;
     }
 
-    if (BasepReportFault(ExceptionInfo) == frrvLaunchDebugger)
-        return EXCEPTION_CONTINUE_SEARCH;
-
     /*
      * Now pop up an error if needed. Check both the process-wide (Win32)
      * and per-thread error-mode flags (NT).
@@ -514,9 +511,11 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
         (RtlGetThreadErrorMode() & RTL_SEM_NOGPFAULTERRORBOX))
     {
         /* Do not display the pop-up error box, just transfer control to the exception handler */
-        BasepRunApplicationRecovery(ExceptionRecord->ExceptionCode);
         return EXCEPTION_EXECUTE_HANDLER;
     }
+
+    if (BasepReportFault(ExceptionInfo) == frrvLaunchDebugger)
+        return EXCEPTION_CONTINUE_SEARCH;
 
     /* Save exception code and address */
     ErrorParameters[0] = (ULONG_PTR)ExceptionRecord->ExceptionCode;
@@ -829,7 +828,7 @@ UnhandledExceptionFilter(IN PEXCEPTION_POINTERS ExceptionInfo)
 
 
 Quit:
-    BasepRunApplicationRecovery(ExceptionRecord->ExceptionCode);
+    BasepRunApplicationRecovery();
 
     /* If this is a second chance exception, kill the process */
     if (IsSecondChance)

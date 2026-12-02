@@ -802,7 +802,7 @@ CrashChild(
 
     if (Mode == WER_HANDLER_MODE_CLAIM)
     {
-        Shared->SetFlags = pWerSetFlags(WER_FAULT_REPORTING_FLAG_QUEUE);
+        Shared->SetFlags = pWerSetFlags(WER_FAULT_REPORTING_FLAG_QUEUE | WER_FAULT_REPORTING_NO_UI);
         StringCchPrintfW(File, ARRAYSIZE(File), L"%slntwer_%lu_keep.txt", Temp, ParentId);
         Shared->RegisterKeep = pWerRegisterFile(File, WerRegFileTypeOther, 0);
         StringCchPrintfW(File, ARRAYSIZE(File), L"%slntwer_%lu_delete.txt", Temp, ParentId);
@@ -818,6 +818,10 @@ CrashChild(
             Shared->RegisterBlock = pWerRegisterMemoryBlock(Block, BLOCK_SIZE);
         }
     }
+    else
+    {
+        pWerSetFlags(WER_FAULT_REPORTING_NO_UI);
+    }
 
     StringCchPrintfW(File, ARRAYSIZE(File), L"%slntwer_%lu_unlisted.dll", Temp, ParentId);
     Shared->RegisterUnlisted = pWerRegisterRuntimeExceptionModule(File, &HandlerContext);
@@ -825,7 +829,8 @@ CrashChild(
     StringCchCatW(Path, ARRAYSIZE(Path), L"\\kernel32_werhandler.dll");
     Shared->RegisterHandler = pWerRegisterRuntimeExceptionModule(Path, &HandlerContext);
 
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    SetErrorMode(0);
+    SetUnhandledExceptionFilter(NULL);
     Thread = CreateThread(NULL, 0, CrashThread, Shared, 0, NULL);
     if (Thread)
         WaitForSingleObject(Thread, CHILD_SAFETY_MS);
@@ -1644,6 +1649,7 @@ START_TEST(WerCrashPrompt)
     if (ArgumentCount >= 3 && !strcmp(Arguments[2], "child"))
     {
         SetErrorMode(0);
+        SetUnhandledExceptionFilter(NULL);
         *CrashPointer = 1;
         ExitProcess(CHILD_EXIT_RETURNED);
     }

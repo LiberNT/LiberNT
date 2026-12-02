@@ -190,8 +190,7 @@ BasepRecoveryThread(
 
 VOID
 WINAPI
-BasepRunApplicationRecovery(
-    _In_ NTSTATUS ExitStatus)
+BasepRunApplicationRecovery(VOID)
 {
     PBASE_WER_REGISTRATION Registration = BaseWerGetRegistration(FALSE);
     LARGE_INTEGER Timeout;
@@ -221,7 +220,7 @@ BasepRunApplicationRecovery(
     Run.Parameter = (PVOID)(ULONG_PTR)Registration->RecoveryParameter;
     Timeout.QuadPart = -(LONGLONG)Registration->RecoveryPingInterval * BASE_RECOVERY_UNITS_PER_MS;
     Registration->RecoveryPingEvent = Handles[0];
-    Registration->RecoveryExitStatus = ExitStatus;
+    Registration->RecoveryExitStatus = BASE_WER_RECOVERY_EXIT_STATUS;
     Registration->RecoveryCancelled = FALSE;
     InterlockedOr(&Registration->State, BASE_WER_RECOVERY_IN_PROGRESS);
     RtlReleaseSRWLockExclusive(&Registration->Lock);
@@ -236,5 +235,5 @@ BasepRunApplicationRecovery(
         } while (Status == STATUS_WAIT_0);
     }
 
-    NtTerminateProcess(NtCurrentProcess(), ExitStatus);
+    NtTerminateProcess(NtCurrentProcess(), BASE_WER_RECOVERY_EXIT_STATUS);
 }
