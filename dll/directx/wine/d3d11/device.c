@@ -7720,6 +7720,7 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CreateBlendState1(ID3D10Device1 *i
     struct d3d_device *device = impl_from_ID3D10Device(iface);
     const D3D10_RENDER_TARGET_BLEND_DESC1 *first_target = NULL;
     ID3D11BlendState *object;
+    BOOL mixed_enables = FALSE;
     unsigned int i;
     HRESULT hr;
 
@@ -7727,10 +7728,13 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CreateBlendState1(ID3D10Device1 *i
 
     if (desc && desc->IndependentBlendEnable && device->state->feature_level < D3D_FEATURE_LEVEL_10_1)
     {
+        BOOL first_enable = !!desc->RenderTarget[0].BlendEnable;
+
         for (i = 0; i < ARRAY_SIZE(desc->RenderTarget); ++i)
         {
             const D3D10_RENDER_TARGET_BLEND_DESC1 *target = &desc->RenderTarget[i];
 
+            mixed_enables |= !!target->BlendEnable != first_enable;
             if (!target->BlendEnable)
                 continue;
             if (!first_target)
@@ -7741,6 +7745,8 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CreateBlendState1(ID3D10Device1 *i
                     || target->BlendOpAlpha != first_target->BlendOpAlpha)
                 return E_INVALIDARG;
         }
+        if (mixed_enables && device->state->feature_level < D3D_FEATURE_LEVEL_10_0)
+            return E_OUTOFMEMORY;
     }
 
     if (FAILED(hr = d3d11_device_CreateBlendState(&device->ID3D11Device5_iface, (const D3D11_BLEND_DESC *)desc, &object)))

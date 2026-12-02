@@ -682,20 +682,29 @@ static void test_blend_factors_by_feature_level(void)
         TRUE, D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD,
         D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD, D3D10_COLOR_WRITE_ENABLE_ALL,
     };
+    D3D10_BLEND_DESC legacy =
+    {
+        FALSE, {TRUE}, D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD,
+        D3D10_BLEND_ONE, D3D10_BLEND_ZERO, D3D10_BLEND_OP_ADD, {0},
+    };
     struct device_desc device_desc;
     D3D10_BLEND_DESC1 desc = {0};
     ID3D10BlendState1 *state;
+    ID3D10BlendState *legacy_state;
     ID3D10Device1 *device;
-    unsigned int i;
+    unsigned int i, j;
     HRESULT hr;
 
     for (i = 0; i < ARRAY_SIZE(desc.RenderTarget); ++i)
+    {
         desc.RenderTarget[i] = target;
+        legacy.RenderTargetWriteMask[i] = D3D10_COLOR_WRITE_ENABLE_ALL;
+    }
 
     device_desc.flags = 0;
     for (i = 0; i < ARRAY_SIZE(d3d10_feature_levels); ++i)
     {
-        HRESULT expected;
+        HRESULT expected, mixed_expected;
 
         device_desc.feature_level = d3d10_feature_levels[i];
         if (!(device = create_device(&device_desc)))
@@ -726,6 +735,53 @@ static void test_blend_factors_by_feature_level(void)
                 device_desc.feature_level, hr);
         if (SUCCEEDED(hr))
             ID3D10BlendState1_Release(state);
+
+        desc.IndependentBlendEnable = TRUE;
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ONE;
+        for (j = 2; j < ARRAY_SIZE(desc.RenderTarget); ++j)
+            desc.RenderTarget[j].BlendEnable = FALSE;
+
+        mixed_expected = device_desc.feature_level < D3D10_FEATURE_LEVEL_10_0 ? E_OUTOFMEMORY : S_OK;
+        state = NULL;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == mixed_expected, "Feature level %#x got hr %#lx for mixed enables, expected %#lx.\n",
+                device_desc.feature_level, hr, mixed_expected);
+        ok(!!state == (mixed_expected == S_OK), "Feature level %#x got state %p.\n",
+                device_desc.feature_level, state);
+        if (state)
+            ID3D10BlendState1_Release(state);
+
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_SRC_COLOR;
+        state = NULL;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == expected, "Feature level %#x got hr %#lx for mixed enables and factors, expected %#lx.\n",
+                device_desc.feature_level, hr, expected);
+        ok(!!state == (expected == S_OK), "Feature level %#x got state %p.\n",
+                device_desc.feature_level, state);
+        if (state)
+            ID3D10BlendState1_Release(state);
+
+        desc.IndependentBlendEnable = FALSE;
+        desc.RenderTarget[0].SrcBlend = D3D10_BLEND_ONE;
+        desc.RenderTarget[1].BlendEnable = FALSE;
+        state = NULL;
+        hr = ID3D10Device1_CreateBlendState1(device, &desc, &state);
+        ok(hr == S_OK, "Feature level %#x got hr %#lx for shared enables.\n", device_desc.feature_level, hr);
+        ok(!!state, "Feature level %#x did not create a shared blend state.\n", device_desc.feature_level);
+        if (state)
+            ID3D10BlendState1_Release(state);
+
+        legacy_state = NULL;
+        hr = ID3D10Device1_CreateBlendState(device, &legacy, &legacy_state);
+        ok(hr == mixed_expected, "Feature level %#x got hr %#lx for legacy mixed enables, expected %#lx.\n",
+                device_desc.feature_level, hr, mixed_expected);
+        ok(!!legacy_state == (mixed_expected == S_OK), "Feature level %#x got legacy state %p.\n",
+                device_desc.feature_level, legacy_state);
+        if (legacy_state)
+            ID3D10BlendState_Release(legacy_state);
+
+        for (j = 1; j < ARRAY_SIZE(desc.RenderTarget); ++j)
+            desc.RenderTarget[j].BlendEnable = TRUE;
 
         ID3D10Device1_Release(device);
     }
