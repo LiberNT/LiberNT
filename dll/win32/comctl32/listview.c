@@ -11563,9 +11563,22 @@ static LRESULT LISTVIEW_Notify(LISTVIEW_INFO *infoPtr, NMHDR *lpnmhdr)
 		    LISTVIEW_InvalidateRect(infoPtr, &rcCol);
 		}
 	    }
+#ifdef __REACTOS__
+            /* The parent hears of a width change once the list has followed it; other changes stay inside */
+            if (lpnmh->pitem && (lpnmh->pitem->mask & HDI_WIDTH))
+                return notify_forward_header(infoPtr, lpnmh);
+#endif
 	    break;
         }
 
+#ifdef __REACTOS__
+        case HDN_ITEMCHANGINGW:
+        case HDN_ITEMCHANGINGA:
+            if (lpnmh->pitem && (lpnmh->pitem->mask & HDI_WIDTH))
+                return notify_forward_header(infoPtr, lpnmh);
+            break;
+
+#endif
 	case HDN_ITEMCLICKW:
 	case HDN_ITEMCLICKA:
 	{
