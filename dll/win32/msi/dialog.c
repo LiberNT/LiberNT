@@ -62,6 +62,7 @@ struct control
     LPWSTR tabnext;
     LPWSTR type;
     HMODULE hDll;
+    BOOL formatted_font_uses_system_color;
     float progress_current;
     float progress_max;
     BOOL  progress_backwards;
@@ -345,7 +346,7 @@ static struct font *dialog_find_font( msi_dialog *dialog, const WCHAR *name )
 #endif
 }
 
-static UINT dialog_set_font( msi_dialog *dialog, HWND hwnd, const WCHAR *name )
+static struct font *dialog_set_font( msi_dialog *dialog, HWND hwnd, const WCHAR *name )
 {
     struct font *font;
 
@@ -354,7 +355,7 @@ static UINT dialog_set_font( msi_dialog *dialog, HWND hwnd, const WCHAR *name )
         SendMessageW( hwnd, WM_SETFONT, (WPARAM) font->hfont, TRUE );
     else
         ERR("No font entry for %s\n", debugstr_w(name));
-    return ERROR_SUCCESS;
+    return font;
 }
 
 static UINT dialog_build_font_list( msi_dialog *dialog )
@@ -400,6 +401,7 @@ static struct control *dialog_create_window( msi_dialog *dialog, MSIRECORD *rec,
     LPWSTR font = NULL, title_font = NULL;
     LPCWSTR title = NULL;
     struct control *control;
+    struct font *applied_font;
 
     style |= WS_CHILD;
 
@@ -449,7 +451,8 @@ static struct control *dialog_create_window( msi_dialog *dialog, MSIRECORD *rec,
            debugstr_w(dialog->name), debugstr_w(text), control->hwnd );
 
     control->uses_default_font = !font;
-    dialog_set_font( dialog, control->hwnd, font ? font : dialog->default_font );
+    applied_font = dialog_set_font( dialog, control->hwnd, font ? font : dialog->default_font );
+    control->formatted_font_uses_system_color = applied_font ? applied_font->color == MSI_NULL_INTEGER : !font;
 
     free( title_font );
     free( font );
@@ -764,6 +767,7 @@ struct msi_text_info
     struct font *font;
     WNDPROC oldproc;
     DWORD attributes;
+    BOOL use_system_foreground;
 };
 
 /*
@@ -781,6 +785,17 @@ static void text_on_settext( HWND hWnd )
     InvalidateRect( hParent, &rc, TRUE );
 }
 
+static BOOL msi_high_contrast_enabled( void )
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    BOOL enabled;
+
+    enabled = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0 ) &&
+              (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    LocalFree( contrast.lpszDefaultScheme );
+    return enabled;
+}
+
 static LRESULT WINAPI MSIText_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     struct msi_text_info *info;
@@ -793,6 +808,8 @@ static LRESULT WINAPI MSIText_WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM
     if( msg == WM_CTLCOLORSTATIC &&
        ( info->attributes & msidbControlAttributesTransparent ) )
     {
+        if( info->use_system_foreground && msi_high_contrast_enabled() )
+            SetTextColor( (HDC)wParam, GetSysColor( COLOR_WINDOWTEXT ) );
         SetBkMode( (HDC)wParam, TRANSPARENT );
         return (LRESULT) GetStockObject(NULL_BRUSH);
     }
@@ -847,6 +864,8 @@ static UINT dialog_text_control( msi_dialog *dialog, MSIRECORD *rec )
         if( default_font && default_font->color != MSI_NULL_INTEGER )
             info->font = default_font;
     }
+    info->use_system_foreground = control->formatted_font_uses_system_color &&
+                                  (!font_name || (info->font && info->font->color == MSI_NULL_INTEGER));
     free( font_name );
 
     info->attributes = MSI_RecordGetInteger( rec, 8 );
