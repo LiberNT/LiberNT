@@ -1,0 +1,25 @@
+/*
+ * PROJECT:     LiberNT accessibility hotkey helper
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     English (United States of America) resource file
+ * COPYRIGHT:   Copyright 2026 Prashanth Kamath <prashanth_kamath_2001@hotmail.com>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_STICKY_TITLE    "Sticky Keys"
+    IDS_STICKY_QUESTION "Turn on Sticky Keys?"
+    IDS_STICKY_TEXT     "Sticky Keys lets you use keyboard shortcuts one key at a time: Shift, Ctrl, Alt and the Windows key stay pressed until you press the next key.\n\nYou pressed Shift five times, which is the shortcut for Sticky Keys."
+    IDS_MOUSE_TITLE     "Mouse Keys"
+    IDS_MOUSE_QUESTION  "Turn on Mouse Keys?"
+    IDS_MOUSE_TEXT      "Mouse Keys lets you move the pointer and click with the numeric keypad.\n\nYou pressed Left Alt + Left Shift + Num Lock, which is the shortcut for Mouse Keys."
+    IDS_FILTER_TITLE    "Filter Keys"
+    IDS_FILTER_QUESTION "Turn on Filter Keys?"
+    IDS_FILTER_TEXT     "Filter Keys ignores brief or repeated keystrokes and can slow down the keyboard repeat rate.\n\nYou held Right Shift for eight seconds, which is the shortcut for Filter Keys."
+    IDS_TOGGLE_TITLE    "Toggle Keys"
+    IDS_TOGGLE_QUESTION "Turn on Toggle Keys?"
+    IDS_TOGGLE_TEXT     "Toggle Keys plays a tone when you press Caps Lock, Num Lock or Scroll Lock.\n\nYou held Num Lock for eight seconds, which is the shortcut for Toggle Keys."
+    IDS_SETTINGS_LINK   "<a href=""settings"">Turn off this keyboard shortcut in accessibility settings</a>"
+END

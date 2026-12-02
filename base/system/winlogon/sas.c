@@ -17,6 +17,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <aclapi.h>
 #include <mmsystem.h>
+#include <math.h>
 #include <userenv.h>
 #include <ndk/setypes.h>
 #include <ndk/sefuncs.h>
@@ -80,6 +81,112 @@ StartTaskManager(
         L"Default",
         lpEnvironment,
         L"taskmgr.exe");
+
+    DestroyEnvironmentBlock(lpEnvironment);
+    return ret;
+}
+
+static BOOL
+StartSecureAccessibilityHelper(
+    IN UINT SpiAction)
+{
+    WCHAR Path[MAX_PATH], CommandLine[MAX_PATH + 32], Directory[MAX_PATH];
+    STARTUPINFOW StartupInfo;
+    PROCESS_INFORMATION ProcessInformation;
+    HANDLE hToken, hRestricted;
+    UINT Length;
+    BOOL ret;
+
+    /* Full system path only: this runs on the Winlogon desktop */
+    Length = GetSystemDirectoryW(Directory, ARRAYSIZE(Directory));
+    if (Length == 0 || Length >= ARRAYSIZE(Directory) ||
+        FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\sethc.exe", Directory)) ||
+        FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" secure %u", Path, SpiAction)))
+    {
+        return FALSE;
+    }
+
+    /* FIXME: SYSTEM without privileges; the identity Windows 11 gives sethc.exe here is unverified */
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &hToken))
+        return FALSE;
+    ret = CreateRestrictedToken(hToken, DISABLE_MAX_PRIVILEGE, 0, NULL, 0, NULL, 0, NULL, &hRestricted);
+    CloseHandle(hToken);
+    if (!ret)
+    {
+        ERR("WL: CreateRestrictedToken() failed with error %lu\n", GetLastError());
+        return FALSE;
+    }
+
+    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.lpDesktop = L"WinSta0\\Winlogon";
+    ret = CreateProcessAsUserW(hRestricted, Path, CommandLine, NULL, NULL, FALSE, 0, NULL, Directory, &StartupInfo,
+                               &ProcessInformation);
+    CloseHandle(hRestricted);
+    if (!ret)
+    {
+        ERR("WL: Could not start %s on the Winlogon desktop (error %lu)\n", debugstr_w(Path), GetLastError());
+        return FALSE;
+    }
+    CloseHandle(ProcessInformation.hThread);
+    CloseHandle(ProcessInformation.hProcess);
+    return TRUE;
+}
+
+static BOOL
+StartAccessibilityHelper(
+    IN OUT PWLSESSION Session,
+    IN LPARAM lParam)
+{
+    UINT SpiAction = LOWORD(lParam);
+    UINT Request = HIWORD(lParam);
+    WCHAR CommandLine[64];
+    LPVOID lpEnvironment;
+    BOOL ret;
+
+    /* Anyone can post to the SAS window: accept only what win32k sends */
+    if ((SpiAction != SPI_SETSTICKYKEYS && SpiAction != SPI_SETMOUSEKEYS &&
+         SpiAction != SPI_SETFILTERKEYS && SpiAction != SPI_SETTOGGLEKEYS) ||
+        (Request != LN_ACCESS_CONFIRM && Request != LN_ACCESS_SAVE))
+    {
+        WARN("WL: Ignoring LN_ACCESSIBILITY(0x%lx)\n", (ULONG)lParam);
+        return FALSE;
+    }
+    switch (Session->LogonState)
+    {
+        case STATE_LOGGED_ON:
+            if (Session->UserToken)
+                break;
+            return FALSE;
+
+        case STATE_LOGGED_OFF:
+        case STATE_LOGGED_OFF_SAS:
+        case STATE_LOGGED_ON_SAS:
+        case STATE_LOCKED:
+        case STATE_LOCKED_SAS:
+            if (Request == LN_ACCESS_CONFIRM)
+                return StartSecureAccessibilityHelper(SpiAction);
+            TRACE("WL: LN_ACCESSIBILITY(0x%lx) save dropped on the Winlogon desktop\n", (ULONG)lParam);
+            return FALSE;
+
+        default:
+            TRACE("WL: LN_ACCESSIBILITY(0x%lx) dropped in state %d\n", (ULONG)lParam, Session->LogonState);
+            return FALSE;
+    }
+    if (!Session->Gina.Functions.WlxStartApplication)
+        return FALSE;
+
+    if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"sethc.exe %s %u",
+                                Request == LN_ACCESS_CONFIRM ? L"confirm" : L"save", SpiAction)))
+    {
+        return FALSE;
+    }
+    if (!CreateEnvironmentBlock(&lpEnvironment, Session->UserToken, TRUE))
+        return FALSE;
+
+    ret = Session->Gina.Functions.WlxStartApplication(Session->Gina.Context, L"Default", lpEnvironment, CommandLine);
+    if (!ret)
+        ERR("WL: Could not start %s\n", debugstr_w(CommandLine));
 
     DestroyEnvironmentBlock(lpEnvironment);
     return ret;
@@ -2073,6 +2180,82 @@ UnregisterHotKeys(
     return TRUE;
 }
 
+/* FIXME: Placeholder ToggleKeys tones; the Windows 11 frequencies and duration are unmeasured */
+#define TOGGLE_TONE_ON_HZ      880
+#define TOGGLE_TONE_OFF_HZ     440
+#define TOGGLE_TONE_MS         100
+#define TOGGLE_TONE_RATE       22050
+#define TOGGLE_TONE_FADE_MS    5
+
+typedef struct _TONE_WAVE
+{
+    DWORD Riff;
+    DWORD RiffSize;
+    DWORD Wave;
+    DWORD Fmt;
+    DWORD FmtSize;
+    PCMWAVEFORMAT Format;
+    DWORD Data;
+    DWORD DataSize;
+    SHORT Samples[TOGGLE_TONE_RATE * TOGGLE_TONE_MS / 1000];
+} TONE_WAVE;
+
+C_ASSERT(FIELD_OFFSET(TONE_WAVE, Samples) == 44);
+
+static TONE_WAVE ToneOn, ToneOff;
+static BOOL TonesBuilt;
+
+static VOID
+BuildTone(
+    _Out_ TONE_WAVE *Tone,
+    _In_ UINT Frequency)
+{
+    const double Pi = 3.14159265358979323846;
+    const UINT Count = ARRAYSIZE(Tone->Samples);
+    const UINT Fade = TOGGLE_TONE_RATE * TOGGLE_TONE_FADE_MS / 1000;
+    UINT i;
+
+    Tone->Riff = 0x46464952;
+    Tone->RiffSize = FIELD_OFFSET(TONE_WAVE, Samples) + sizeof(Tone->Samples) - 8;
+    Tone->Wave = 0x45564157;
+    Tone->Fmt = 0x20746D66;
+    Tone->FmtSize = sizeof(PCMWAVEFORMAT);
+    Tone->Format.wf.wFormatTag = WAVE_FORMAT_PCM;
+    Tone->Format.wf.nChannels = 1;
+    Tone->Format.wf.nSamplesPerSec = TOGGLE_TONE_RATE;
+    Tone->Format.wf.nAvgBytesPerSec = TOGGLE_TONE_RATE * sizeof(SHORT);
+    Tone->Format.wf.nBlockAlign = sizeof(SHORT);
+    Tone->Format.wBitsPerSample = 16;
+    Tone->Data = 0x61746164;
+    Tone->DataSize = sizeof(Tone->Samples);
+
+    for (i = 0; i < Count; i++)
+    {
+        double Gain = 0.4;
+
+        if (i < Fade)
+            Gain *= (double)i / Fade;
+        else if (i >= Count - Fade)
+            Gain *= (double)(Count - 1 - i) / Fade;
+        Tone->Samples[i] = (SHORT)(Gain * 32767.0 * sin(2.0 * Pi * Frequency * i / TOGGLE_TONE_RATE));
+    }
+}
+
+static VOID
+PlayToggleTone(
+    _In_ BOOL bOn)
+{
+    if (!TonesBuilt)
+    {
+        BuildTone(&ToneOn, TOGGLE_TONE_ON_HZ);
+        BuildTone(&ToneOff, TOGGLE_TONE_OFF_HZ);
+        TonesBuilt = TRUE;
+    }
+
+    if (!PlaySoundRoutine((LPCWSTR)(bOn ? &ToneOn : &ToneOff), TRUE, SND_MEMORY | SND_ASYNC | SND_NODEFAULT))
+        Beep(bOn ? TOGGLE_TONE_ON_HZ : TOGGLE_TONE_OFF_HZ, TOGGLE_TONE_MS);
+}
+
 static
 BOOL
 HandleMessageBeep(
@@ -2222,13 +2405,19 @@ SASWindowProc(
                     DispatchSAS(Session, WLX_SAS_TYPE_SCRNSVR_TIMEOUT);
                     break;
                 }
-#if 0
                 case LN_ACCESSIBILITY:
                 {
-                    ERR("LN_ACCESSIBILITY(lParam = %lu)\n", lParam);
+                    if (LOWORD(lParam) == SPI_SETTOGGLEKEYS &&
+                        (HIWORD(lParam) == LN_ACCESS_TONE_ON || HIWORD(lParam) == LN_ACCESS_TONE_OFF))
+                    {
+                        PlayToggleTone(HIWORD(lParam) == LN_ACCESS_TONE_ON);
+                    }
+                    else
+                    {
+                        StartAccessibilityHelper(Session, lParam);
+                    }
                     break;
                 }
-#endif
                 case LN_LOCK_WORKSTATION:
                 {
                     DoGenericAction(Session, WLX_SAS_ACTION_LOCK_WKSTA);

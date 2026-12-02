@@ -128,6 +128,15 @@ extern "C" {
 #define LN_LOGOFF_CANCELED    0xB
 
 //
+// LiberNT-private WM_LOGONNOTIFY code: only win32k posts it and only winlogon reads it
+//
+#define LN_ACCESSIBILITY      0x100
+#define LN_ACCESS_CONFIRM     1
+#define LN_ACCESS_SAVE        2
+#define LN_ACCESS_TONE_ON     3
+#define LN_ACCESS_TONE_OFF    4
+
+//
 // Undocumented flags for ExitWindowsEx
 //
 #define EWX_SHUTDOWN_CANCELED       0x0080
