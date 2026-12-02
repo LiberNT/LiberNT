@@ -431,6 +431,39 @@ static void test_PathIsValidCharW(void)
     }
 }
 
+static void test_PathRemoveBackslash(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+    } cases[] =
+    {
+        {"C:\\", L"C:\\", "C:\\", L"C:\\"},
+        {"C:\\dir\\", L"C:\\dir\\", "C:\\dir", L"C:\\dir"},
+        {"folder\\", L"folder\\", "folder", L"folder"},
+        {"folder", L"folder", "folder", L"folder"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathRemoveBackslashA(ansi);
+        PathRemoveBackslashW(wide);
+        ok(!lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathRemoveBackslashA result for %s.\n", cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathRemoveBackslashW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathMakePretty(void)
 {
    char buff[MAX_PATH];
@@ -1910,6 +1943,7 @@ START_TEST(path)
     test_PathIsUrl();
 
     test_PathAddBackslash();
+    test_PathRemoveBackslash();
     test_PathMakePretty();
     test_PathFindFileName();
     test_PathMatchSpec();
