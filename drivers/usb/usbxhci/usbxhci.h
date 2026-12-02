@@ -271,6 +271,11 @@ typedef struct _XHCI_EXTENSION {
   /* PnP/synchronization */
   volatile LONG Ep0WorkerCount;
   volatile LONG SwEnumWorkerCount;
+  KSPIN_LOCK SwEnumWorkLock;
+  LIST_ENTRY SwEnumWorkList;
+  KEVENT SwEnumWorkEvent;
+  PKTHREAD SwEnumWorkThread;
+  BOOLEAN SwEnumWorkStop;
   volatile LONG WorkerRundownCount;
   KEVENT WorkerRundownEvent;
   KSPIN_LOCK WorkerRundownLock;
@@ -353,6 +358,7 @@ typedef struct _XHCI_TRANSFER {
     LIST_ENTRY ListEntry;
     LIST_ENTRY EndpointListEntry;
     PXHCI_ENDPOINT Endpoint;
+    struct _XHCI_SWENUM_WORK *SwEnumWork;
     PUSBPORT_TRANSFER_PARAMETERS TransferParameters;
     PUSBPORT_SCATTER_GATHER_LIST SgList;
     PVOID TransferHandle;
