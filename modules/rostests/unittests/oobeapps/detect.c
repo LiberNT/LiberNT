@@ -197,6 +197,98 @@ static void TestRegistryDetection(void)
     DeleteTestKeys();
 }
 
+static void TestFormatFailedApps(void)
+{
+    OOBE_APP Apps[4];
+    WCHAR Message1[256], Code1[16];
+    WCHAR Message2[256], Code2[16];
+    WCHAR Expected[1024], Actual[1024], Small[24];
+    SIZE_T Len;
+    ULONG Count;
+
+    FormatOobeResultText(ERROR_INSTALL_FAILURE, L"Unknown error",
+                         Message1, ARRAYSIZE(Message1), Code1, ARRAYSIZE(Code1));
+    ok(wcscmp(Code1, L"1603") == 0, "1603 code: %ls\n", Code1);
+    Len = wcslen(Message1);
+    ok(Len > 0, "1603 message is empty\n");
+    if (Len > 0)
+        ok(Message1[Len - 1] != L' ' && Message1[Len - 1] != L'\r' && Message1[Len - 1] != L'\n',
+           "1603 message has trailing whitespace\n");
+
+    FormatOobeResultText(0x12345678, L"Fallback text  \r\n",
+                         Message2, ARRAYSIZE(Message2), Code2, ARRAYSIZE(Code2));
+    ok(wcscmp(Message2, L"Fallback text") == 0, "fallback message: %ls\n", Message2);
+    ok(wcscmp(Code2, L"305419896") == 0, "decimal code: %ls\n", Code2);
+
+    FormatOobeResultText(STATUS_DLL_NOT_FOUND, L"Unknown error",
+                         Message2, ARRAYSIZE(Message2), Code2, ARRAYSIZE(Code2));
+    ok(wcscmp(Code2, L"0xc0000135") == 0, "hex code: %ls\n", Code2);
+    ok(Message2[0] != UNICODE_NULL && wcscmp(Message2, L"Unknown error") != 0,
+       "NTSTATUS message fell back: %ls\n", Message2);
+
+    ZeroMemory(Apps, sizeof(Apps));
+    StringCchCopyW(Apps[0].Name, ARRAYSIZE(Apps[0].Name), L"Succeeded App");
+    Apps[0].Selected = TRUE;
+    Apps[0].Result = ERROR_SUCCESS;
+
+    StringCchCopyW(Apps[1].Name, ARRAYSIZE(Apps[1].Name), L"Unselected Failed App");
+    Apps[1].Selected = FALSE;
+    Apps[1].Result = ERROR_INSTALL_FAILURE;
+
+    StringCchCopyW(Apps[2].Name, ARRAYSIZE(Apps[2].Name), L"Wine Mono 11.3.0 (.NET Framework, ARM64)");
+    Apps[2].Selected = TRUE;
+    Apps[2].Result = ERROR_INSTALL_FAILURE;
+
+    StringCchCopyW(Apps[3].Name, ARRAYSIZE(Apps[3].Name), L"Missing DLL App");
+    Apps[3].Selected = TRUE;
+    Apps[3].Result = STATUS_DLL_NOT_FOUND;
+
+    StringCchCopyW(Actual, ARRAYSIZE(Actual), L"sentinel");
+    Count = FormatOobeFailedApps(Apps, 2, L"%s: %s (%s)", L"Unknown error", L"\r\n",
+                                 Actual, ARRAYSIZE(Actual));
+    ok(Count == 0, "no failures count: %lu\n", Count);
+    ok(Actual[0] == UNICODE_NULL, "no failures text: %ls\n", Actual);
+
+    Count = FormatOobeFailedApps(NULL, 4, L"%s: %s (%s)", L"Unknown error", L"\r\n",
+                                 Actual, ARRAYSIZE(Actual));
+    ok(Count == 0, "NULL apps count: %lu\n", Count);
+    ok(Actual[0] == UNICODE_NULL, "NULL apps text: %ls\n", Actual);
+
+    Count = FormatOobeFailedApps(Apps, 3, L"%s: %s (%s)", L"Unknown error", L"\r\n",
+                                 Actual, ARRAYSIZE(Actual));
+    StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"%s: %s (%s)",
+                     Apps[2].Name, Message1, Code1);
+    ok(Count == 1, "single failure count: %lu\n", Count);
+    ok(wcscmp(Actual, Expected) == 0, "single failure mismatch:\n  got:  %ls\n  want: %ls\n",
+       Actual, Expected);
+
+    Count = FormatOobeFailedApps(Apps, ARRAYSIZE(Apps), L"%s: %s (%s)", L"Unknown error", L"\r\n",
+                                 Actual, ARRAYSIZE(Actual));
+    StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"%s: %s (%s)\r\n%s: %s (%s)",
+                     Apps[2].Name, Message1, Code1, Apps[3].Name, Message2, Code2);
+    ok(Count == 2, "two failures (CRLF) count: %lu\n", Count);
+    ok(wcscmp(Actual, Expected) == 0, "two failures (CRLF) mismatch:\n  got:  %ls\n  want: %ls\n",
+       Actual, Expected);
+
+    Count = FormatOobeFailedApps(Apps, ARRAYSIZE(Apps), L"%s: %s (%s)", L"Unknown error", L"\n",
+                                 Actual, ARRAYSIZE(Actual));
+    StringCchPrintfW(Expected, ARRAYSIZE(Expected), L"%s: %s (%s)\n%s: %s (%s)",
+                     Apps[2].Name, Message1, Code1, Apps[3].Name, Message2, Code2);
+    ok(Count == 2, "two failures (LF) count: %lu\n", Count);
+    ok(wcscmp(Actual, Expected) == 0, "two failures (LF) mismatch:\n  got:  %ls\n  want: %ls\n",
+       Actual, Expected);
+
+    Count = FormatOobeFailedApps(Apps, ARRAYSIZE(Apps), L"%s: %s (%s)", L"Unknown error", L"\r\n",
+                                 Small, ARRAYSIZE(Small));
+    ok(Count == 2, "truncated count: %lu\n", Count);
+    ok(wcsncmp(Small, Apps[2].Name, ARRAYSIZE(Small) - 1) == 0, "truncated text: %ls\n", Small);
+    ok(Small[ARRAYSIZE(Small) - 1] == UNICODE_NULL, "truncated buffer not NUL-terminated\n");
+
+    Count = FormatOobeFailedApps(Apps, ARRAYSIZE(Apps), L"%s: %s (%s)", L"Unknown error", L"\r\n",
+                                 Small, 0);
+    ok(Count == 0, "zero-capacity count: %lu\n", Count);
+}
+
 START_TEST(detect)
 {
     if (!CreateFiles())
@@ -208,6 +300,7 @@ START_TEST(detect)
     TestFailurePassesThrough();
     TestFileDetection();
     TestRegistryDetection();
+    TestFormatFailedApps();
 
     DeleteFileW(PresentFile);
 }

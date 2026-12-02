@@ -696,14 +696,28 @@ Components:
     return ERROR_SUCCESS;
 }
 
+static ULONG
+FormatFailedApps(
+    _In_ PCWSTR Separator,
+    _Out_writes_(cchText) PWSTR Text,
+    _In_ SIZE_T cchText)
+{
+    WCHAR Format[64];
+    WCHAR Unknown[128];
+
+    if (!LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_APP_FAILED, Format, ARRAYSIZE(Format)))
+        StringCchCopyW(Format, ARRAYSIZE(Format), L"%s: %s (%s)");
+    Unknown[0] = UNICODE_NULL;
+    LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Unknown, ARRAYSIZE(Unknown));
+    return FormatOobeFailedApps(OobeApps, OobeAppCount, Format, Unknown, Separator, Text, cchText);
+}
+
 static BOOL
 ReportFinish(
     _In_ HWND hwndDlg,
     _In_ DWORD AccountError)
 {
-    WCHAR Text[2048];
-    WCHAR Line[512];
-    ULONG Index;
+    WCHAR Text[4096];
 
     if (AccountError != NERR_Success)
     {
@@ -712,21 +726,7 @@ ReportFinish(
         return FALSE;
     }
 
-    Text[0] = UNICODE_NULL;
-    for (Index = 0; Index < OobeAppCount; Index++)
-    {
-        if (!OobeApps[Index].Selected || OobeApps[Index].Result == ERROR_SUCCESS)
-            continue;
-        {
-            WCHAR Message[256], Code[16];
-            OobeResultText(OobeApps[Index].Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
-            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_FAILED, OobeApps[Index].Name, Message, Code);
-        }
-        StringCchCatW(Text, ARRAYSIZE(Text), Line);
-        StringCchCatW(Text, ARRAYSIZE(Text), L"\n");
-    }
-
-    if (Text[0])
+    if (FormatFailedApps(L"\n", Text, ARRAYSIZE(Text)) != 0)
     {
         SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON, IDOK,
                      MAKEINTRESOURCEW(IDS_OOBE_APPS_FAILED), Text);
@@ -744,8 +744,7 @@ FinishPageProc(
     _In_ LPARAM lParam)
 {
     static FINISH_CONTEXT Context;
-    static SIZE BaseSize;
-    static RECT RcAct, RcItem, RcProg;
+    static PROCESS_PAGE_LAYOUT Layout;
     static BOOL InstallDone;
     HANDLE hThread;
     INT_PTR Brush;
@@ -757,51 +756,20 @@ FinishPageProc(
     switch (uMsg)
     {
         case WM_INITDIALOG:
-        {
-            RECT rc;
-
             SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, L"");
             SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
-            GetClientRect(hwndDlg, &rc);
-            BaseSize.cx = rc.right - rc.left;
-            BaseSize.cy = rc.bottom - rc.top;
-            GetWindowRect(GetDlgItem(hwndDlg, IDC_ACTIVITY), &RcAct);
-            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcAct, 2);
-            GetWindowRect(GetDlgItem(hwndDlg, IDC_ITEM), &RcItem);
-            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcItem, 2);
-            GetWindowRect(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), &RcProg);
-            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcProg, 2);
+            SetupInitProcessPageLayout(hwndDlg, &Layout);
             return FALSE;
-        }
 
         case WM_SIZE:
-        {
-            INT dx, dy, yoff;
-            HWND hAct = GetDlgItem(hwndDlg, IDC_ACTIVITY);
-            HWND hItem = GetDlgItem(hwndDlg, IDC_ITEM);
-            HWND hProg = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
-
-            if (BaseSize.cx <= 0 || BaseSize.cy <= 0)
-                return TRUE;
-            dx = LOWORD(lParam) - BaseSize.cx;
-            dy = HIWORD(lParam) - BaseSize.cy;
-            yoff = dy / 2;
-            SetWindowPos(hAct, NULL, RcAct.left, RcAct.top + yoff,
-                         (RcAct.right - RcAct.left) + dx, RcAct.bottom - RcAct.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-            SetWindowPos(hProg, NULL, RcProg.left, RcProg.top + yoff,
-                         (RcProg.right - RcProg.left) + dx, RcProg.bottom - RcProg.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-            SetWindowPos(hItem, NULL, RcItem.left, RcItem.top + yoff,
-                         (RcItem.right - RcItem.left) + dx, RcItem.bottom - RcItem.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-            RedrawWindow(hAct, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
-            RedrawWindow(hItem, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+            SetupResizeProcessPage(hwndDlg, &Layout, LOWORD(lParam), HIWORD(lParam));
             return TRUE;
-        }
 
         case SPN_SETACTIVE:
             InstallDone = FALSE;
+            SetDlgItemTextW(hwndDlg, IDC_PROCESS_FAILURES, L"");
+            ShowDlgItem(hwndDlg, IDC_PROCESS_FAILURES, SW_HIDE);
+            ShowDlgItem(hwndDlg, IDC_ITEM, SW_SHOW);
             SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETSTATE, PBST_NORMAL, 0);
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, TRUE);
             SetTimer(hwndDlg, 1, OOBE_APPLY_TIMEOUT, NULL);
@@ -862,25 +830,21 @@ FinishPageProc(
 
         case PM_INSTALL_DONE:
         {
-            BOOL AllInstalled = FALSE;
-
             KillTimer(hwndDlg, 1);
-            if (!IsOobeAppsCancelled())
-                AllInstalled = ReportFinish(hwndDlg, (DWORD)wParam);
             if (ComponentsOnly && !IsOobeAppsCancelled())
             {
+                WCHAR Text[4096];
+                ULONG Failed = FormatFailedApps(L"\r\n", Text, ARRAYSIZE(Text));
+                BOOL AllInstalled = ((DWORD)wParam == ERROR_SUCCESS && Failed == 0);
+
                 InstallDone = TRUE;
-                SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETRANGE32, 0, 100);
-                SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETPOS, 100, 0);
-                SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETSTATE,
-                             AllInstalled ? PBST_NORMAL : PBST_ERROR, 0);
-                SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), AllInstalled ? IDS_APPS_DONE : IDS_OOBE_APPS_FAILED);
-                SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
-                SetupFrameShowButtons(hwndDlg, FALSE, TRUE, FALSE);
-                SetupFrameSetButtons(hwndDlg, FALSE, TRUE);
-                SetupFrameSetButtonText(hwndDlg, IDC_FRAME_NEXT, IDS_FINISHBTN);
+                SetupFinishProcessPage(hwndDlg, AllInstalled,
+                                       AllInstalled ? IDS_APPS_DONE : IDS_OOBE_APPS_FAILED,
+                                       Failed != 0 ? Text : NULL, IDS_FINISHBTN);
                 return TRUE;
             }
+            if (!IsOobeAppsCancelled())
+                ReportFinish(hwndDlg, (DWORD)wParam);
             EndDialog(GetParent(hwndDlg), IsOobeAppsCancelled() ? IDCANCEL : IDOK);
             return TRUE;
         }

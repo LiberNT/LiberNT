@@ -95,6 +95,25 @@ BOOL
 IsOobeAppsCancelled(VOID);
 
 VOID
+FormatOobeResultText(
+    _In_ DWORD Result,
+    _In_opt_ PCWSTR FallbackMessage,
+    _Out_writes_(cchMessage) PWSTR Message,
+    _In_ SIZE_T cchMessage,
+    _Out_writes_(cchCode) PWSTR Code,
+    _In_ SIZE_T cchCode);
+
+ULONG
+FormatOobeFailedApps(
+    _In_reads_opt_(AppCount) const OOBE_APP* Apps,
+    _In_ ULONG AppCount,
+    _In_ PCWSTR LineFormat,
+    _In_opt_ PCWSTR FallbackMessage,
+    _In_ PCWSTR Separator,
+    _Out_writes_(cchText) PWSTR Text,
+    _In_ SIZE_T cchText);
+
+VOID
 OobeResultText(
     _In_ DWORD Result,
     _Out_writes_(cchMessage) PWSTR Message,

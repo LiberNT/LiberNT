@@ -333,7 +333,7 @@ FillAppList(
     ULONG Index;
     RECT rc;
 
-    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     GetClientRect(hList, &rc);
 
     ZeroMemory(&Column, sizeof(Column));
@@ -491,6 +491,7 @@ AppsPageProc(
                 ListView_SetColumnWidth(hList, 0, Col0);
                 ListView_SetColumnWidth(hList, 1, Width - Col0);
             }
+            InvalidateRect(hList, NULL, FALSE);
             return TRUE;
         }
 
@@ -674,7 +675,7 @@ AppsHistoryPageProc(
             RECT rc;
             INT Width, Used = 0, i;
 
-            ListView_SetExtendedListViewStyle(hList, LVS_EX_FULLROWSELECT);
+            ListView_SetExtendedListViewStyle(hList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
             SetupFrameApplyListTheme(hList);
             GetClientRect(hList, &rc);
             Width = (rc.right - rc.left) - GetSystemMetrics(SM_CXVSCROLL);
@@ -709,6 +710,7 @@ AppsHistoryPageProc(
                         ListView_SetColumnWidth(hList, i, ColW);
                     }
                 }
+                InvalidateRect(hList, NULL, FALSE);
             }
             return TRUE;
         }
@@ -1063,19 +1065,11 @@ OobeResultText(
     _Out_writes_(cchCode) PWSTR Code,
     _In_ SIZE_T cchCode)
 {
-    SIZE_T Length;
+    WCHAR Fallback[128];
 
-    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
-                        NULL, Result, 0, Message, (DWORD)cchMessage, NULL) &&
-        !LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Message, (INT)cchMessage))
-        Message[0] = UNICODE_NULL;
-    Length = wcslen(Message);
-    while (Length && (Message[Length - 1] == L' ' || Message[Length - 1] == L'\r' || Message[Length - 1] == L'\n'))
-        Message[--Length] = UNICODE_NULL;
-    if (Result & 0x80000000)
-        StringCchPrintfW(Code, cchCode, L"0x%08lx", Result);
-    else
-        StringCchPrintfW(Code, cchCode, L"%lu", Result);
+    Fallback[0] = UNICODE_NULL;
+    LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Fallback, ARRAYSIZE(Fallback));
+    FormatOobeResultText(Result, Fallback, Message, cchMessage, Code, cchCode);
 }
 
 DWORD
