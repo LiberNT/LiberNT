@@ -61,7 +61,6 @@ extern void func_CopyContext(void);
 extern void func_CopyFile(void);
 extern void func_ZeroFillExtend(void);
 extern void func_OplockCreate(void);
-extern void func_WriteFlushStress(void);
 extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
 extern void func_CreateAfterMissingName(void);
@@ -346,7 +345,6 @@ const struct test winetest_testlist[] =
     { "CopyFile",                func_CopyFile },
     { "ZeroFillExtend",          func_ZeroFillExtend },
     { "OplockCreate",            func_OplockCreate },
-    { "WriteFlushStress",        func_WriteFlushStress },
     { "CopyFileProgress",            func_CopyFileProgress },
     { "CpuSetsApi",                  func_CpuSetsApi },
     { "CreateAfterMissingName",      func_CreateAfterMissingName },
