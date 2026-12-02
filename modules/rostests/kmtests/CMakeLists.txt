@@ -359,6 +359,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeWaitMultiple.c
     ntos_mm/MmAllocateContiguousNode.c
     ntos_mm/MmExtras.c
+    ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
     ntos_mm/MmDriverMemory.c
     ntos_mm/MmMemoryNotification.c
