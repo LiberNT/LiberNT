@@ -2707,7 +2707,11 @@ static void LISTVIEW_GetItemMetrics(const LISTVIEW_INFO *infoPtr, const LVITEMW 
 	    rcText.right = infoPtr->nItemWidth - TRAILING_LABEL_PADDING;
 	    rcText.bottom = infoPtr->nItemHeight;
 	    if (infoPtr->uView == LV_VIEW_ICON)
+#ifdef __REACTOS__
+		rcText.bottom -= ICON_TOP_PADDING + (infoPtr->himlNormal ? infoPtr->iconSize.cy : 0) + ICON_BOTTOM_PADDING;
+#else
 		rcText.bottom -= ICON_TOP_PADDING + infoPtr->iconSize.cy + ICON_BOTTOM_PADDING;
+#endif
 
 	    /* now figure out the flags */
 	    if (infoPtr->uView == LV_VIEW_ICON)
@@ -2730,8 +2734,14 @@ calc_label:
 	if (infoPtr->uView == LV_VIEW_ICON)
 	{
 	    Label.left = Box.left + (infoPtr->nItemWidth - labelSize.cx) / 2;
+#ifdef __REACTOS__
+	    /* Without an image list the label comes right under the top padding, as on Windows 11 */
+	    Label.top  = Box.top + ICON_TOP_PADDING_HITABLE +
+		         (infoPtr->himlNormal ? infoPtr->iconSize.cy : 0) + ICON_BOTTOM_PADDING;
+#else
 	    Label.top  = Box.top + ICON_TOP_PADDING_HITABLE +
 		         infoPtr->iconSize.cy + ICON_BOTTOM_PADDING;
+#endif
 	    Label.right = Label.left + labelSize.cx;
 	    Label.bottom = Label.top + infoPtr->nItemHeight;
 	    if (!oversizedBox && labelSize.cy > infoPtr->ntmHeight)
