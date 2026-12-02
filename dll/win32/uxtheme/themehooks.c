@@ -976,6 +976,7 @@ INT WINAPI ThemeSetScrollInfo(HWND hWnd, int fnBar, LPCSCROLLINFO lpsi, BOOL bRe
     SCROLLINFO siout;
     LPSCROLLINFO lpsiout = &siout;
     BOOL IsThemed = FALSE;
+    INT ret;
 
     pwndData = ThemeGetWndData(hWnd);
 
@@ -989,8 +990,22 @@ INT WINAPI ThemeSetScrollInfo(HWND hWnd, int fnBar, LPCSCROLLINFO lpsi, BOOL bRe
     if (IsThemed)
         siout.fMask |= SIF_THEMED;
 
+    ret = g_user32ApiHook.SetScrollInfo(hWnd, fnBar, lpsiout, bRedraw);
+
+    /* The bar is drawn at once and the window is sent no paint message, as on Windows 11 */
+    if (IsThemed && bRedraw && (fnBar == SB_HORZ || fnBar == SB_VERT) && IsWindowVisible(hWnd))
+    {
+        DRAW_CONTEXT context;
+
+        ThemeInitDrawContext(&context, hWnd, 0);
+        ThemeDrawScrollBar(&context, fnBar, NULL);
+        ThemeCleanupDrawContext(&context);
+    }
+
+    return ret;
+
 dodefault:
-    return g_user32ApiHook.SetScrollInfo(hWnd, fnBar, lpsiout, bRedraw);
+    return g_user32ApiHook.SetScrollInfo(hWnd, fnBar, lpsi, bRedraw);
 }
 
 /**********************************************************************

@@ -684,7 +684,9 @@ co_IntSetScrollInfo(PWND Window, INT nBar, LPCSCROLLINFO lpsi, BOOL bRedraw)
             UpdateRect.right -= Window->rcClient.left - Window->rcWindow.left;
             UpdateRect.top -= Window->rcClient.top - Window->rcWindow.top;
             UpdateRect.bottom -= Window->rcClient.top - Window->rcWindow.top;
-            if (bChangeParams || (OldPos != pSBData->pos))
+            /* A caller that says it is the theme engine draws the window's bar itself, at once */
+            if ((nBar == SB_CTL || !(lpsi->fMask & SIF_THEMED)) &&
+                (bChangeParams || (OldPos != pSBData->pos)))
                co_UserRedrawWindow(Window, &UpdateRect, 0, RDW_INVALIDATE | RDW_FRAME);
          }
       }
