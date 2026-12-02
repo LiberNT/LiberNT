@@ -10,6 +10,7 @@ extern void func__itoa(void);
 extern void func__fcvt(void);
 extern void func__atoi(void);
 extern void func__atof(void);
+extern void func__ltoa(void);
 extern void func_isascii(void);
 extern void func_isctype(void);
 extern void func__ismbcsymbol(void);
@@ -167,6 +168,7 @@ const struct test winetest_testlist[] =
     { "_fcvt", func__fcvt },
     { "_atoi", func__atoi },
     { "_atof", func__atof },
+    { "_ltoa", func__ltoa },
     { "isascii", func_isascii },
     { "isctype", func_isctype },
     { "_ismbcsymbol", func__ismbcsymbol },
