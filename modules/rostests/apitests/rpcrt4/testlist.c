@@ -18,6 +18,7 @@ extern void func_Ndr64Exports(void);
 extern void func_RpcMisc(void);
 extern void func_RpcSsAllocate(void);
 extern void func_ServerRestart(void);
+extern void func_TypePickling(void);
 
 const struct test winetest_testlist[] =
 {
@@ -31,5 +32,6 @@ const struct test winetest_testlist[] =
     { "RpcMisc", func_RpcMisc },
     { "RpcSsAllocate", func_RpcSsAllocate },
     { "ServerRestart", func_ServerRestart },
+    { "TypePickling", func_TypePickling },
     { 0, 0 }
 };
