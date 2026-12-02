@@ -1171,6 +1171,31 @@ static void test_PathFindExtensionA(void)
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
 }
 
+static void test_PathIsUNCServerShare(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        BOOL expect;
+    } cases[] =
+    {
+        {"\\\\server\\share", L"\\\\server\\share", TRUE},
+        {"\\\\server\\share\\folder", L"\\\\server\\share\\folder", FALSE},
+        {"\\\\server\\share\\", L"\\\\server\\share\\", FALSE},
+        {"\\\\server", L"\\\\server", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathIsUNCServerShareA(cases[i].ansi) == cases[i].expect,
+           "Unexpected PathIsUNCServerShareA result for %s.\n", cases[i].ansi);
+        ok(PathIsUNCServerShareW(cases[i].wide) == cases[i].expect,
+           "Unexpected PathIsUNCServerShareW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathBuildRootA(void)
 {
     LPSTR root;
@@ -1842,6 +1867,7 @@ START_TEST(path)
     test_PathAppendA();
     test_PathCanonicalizeA();
     test_PathFindExtensionA();
+    test_PathIsUNCServerShare();
     test_PathBuildRootA();
     test_PathCommonPrefixA();
     test_PathUnquoteSpaces();
