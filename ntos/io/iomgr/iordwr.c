@@ -1203,6 +1203,7 @@ NtLockFile(
 {
     LARGE_INTEGER CapturedOffset;
     LARGE_INTEGER CapturedLength;
+    PLARGE_INTEGER PooledLength;
     IOP_REQUEST Request;
     NTSTATUS Status;
 
@@ -1245,6 +1246,15 @@ NtLockFile(
         CapturedLength = *Length;
     }
 
+    PooledLength = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*PooledLength), TAG_IO);
+    if (PooledLength == NULL)
+    {
+        IopAbortRequest(&Request);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    *PooledLength = CapturedLength;
+    Request.Irp->Tail.Overlay.AuxiliaryBuffer = (PVOID)PooledLength;
+
     Request.Irp->Flags = 0;
     Request.StackPtr->MinorFunction = IRP_MN_LOCK;
     Request.StackPtr->Flags = 0;
@@ -1252,7 +1262,7 @@ NtLockFile(
     if (FailImmediately) Request.StackPtr->Flags |= SL_FAIL_IMMEDIATELY;
     if (ExclusiveLock) Request.StackPtr->Flags |= SL_EXCLUSIVE_LOCK;
 
-    Request.StackPtr->Parameters.LockControl.Length = &CapturedLength;
+    Request.StackPtr->Parameters.LockControl.Length = PooledLength;
     Request.StackPtr->Parameters.LockControl.ByteOffset = CapturedOffset;
     Request.StackPtr->Parameters.LockControl.Key = Key;
 
