@@ -839,3 +839,228 @@ FltIsIoCanceled(
            IrpCtrl->Irp != NULL &&
            IrpCtrl->Irp->Cancel;
 }
+
+static
+PIRP
+FltpIrpOfCallbackData(
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    if (!(CallbackData->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION))
+        return NULL;
+    return FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+}
+
+static
+IO_PRIORITY_HINT
+FltpRetrievePriorityHint(
+    _In_opt_ PIRP Irp,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PETHREAD Thread)
+{
+    IO_PRIORITY_INFO Info;
+
+    IoInitializePriorityInfo(&Info);
+    if (!NT_SUCCESS(IoRetrievePriorityInfo(Irp, FileObject, Thread, &Info)))
+        return IoPriorityNormal;
+    return Info.IoPriority;
+}
+
+NTSTATUS
+FLTAPI
+FltGetActivityIdCallbackData(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _Out_ LPGUID Guid)
+{
+    PIRP Irp = FltpIrpOfCallbackData(CallbackData);
+
+    if (Irp == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return IoGetActivityIdIrp(Irp, Guid);
+}
+
+NTSTATUS
+FLTAPI
+FltSetActivityIdCallbackData(
+    _Inout_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ LPCGUID Guid)
+{
+    PIRP Irp = FltpIrpOfCallbackData(CallbackData);
+
+    if (Irp == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return IoSetActivityIdIrp(Irp, Guid);
+}
+
+NTSTATUS
+FLTAPI
+FltPropagateActivityIdToThread(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _Inout_ LPGUID PropagateId,
+    _Outptr_ LPCGUID *OriginalId)
+{
+    PIRP Irp = FltpIrpOfCallbackData(CallbackData);
+
+    if (Irp == NULL)
+        return STATUS_NOT_SUPPORTED;
+    return IoPropagateActivityIdToThread(Irp, PropagateId, OriginalId);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHint(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    return FltpRetrievePriorityHint(FltpIrpOfCallbackData(Data), Data->Iopb->TargetFileObject, Data->Thread);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHintFromCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    return FltpRetrievePriorityHint(FltpIrpOfCallbackData(Data), NULL, NULL);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHintFromFileObject(
+    _In_ PFILE_OBJECT FileObject)
+{
+    return FltpRetrievePriorityHint(NULL, FileObject, NULL);
+}
+
+IO_PRIORITY_HINT
+FLTAPI
+FltGetIoPriorityHintFromThread(
+    _In_ PETHREAD Thread)
+{
+    return FltpRetrievePriorityHint(NULL, NULL, Thread);
+}
+
+NTSTATUS
+FLTAPI
+FltSetIoPriorityHintIntoCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    if (!(Data->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION))
+        return STATUS_SUCCESS;
+    return IoSetIoPriorityHint(FLTP_DATA_TO_IRP_CTRL(Data)->Irp, PriorityHint);
+}
+
+NTSTATUS
+FLTAPI
+FltSetIoPriorityHintIntoFileObject(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    return IoSetIoPriorityHintIntoFileObject(FileObject, PriorityHint);
+}
+
+NTSTATUS
+FLTAPI
+FltSetIoPriorityHintIntoThread(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    return IoSetIoPriorityHintIntoThread(Thread, PriorityHint);
+}
+
+NTSTATUS
+FLTAPI
+FltApplyPriorityInfoThread(
+    _In_ PIO_PRIORITY_INFO InputPriorityInfo,
+    _Out_opt_ PIO_PRIORITY_INFO OutputPriorityInfo,
+    _In_ PETHREAD Thread)
+{
+    return IoApplyPriorityInfoThread(InputPriorityInfo, OutputPriorityInfo, Thread);
+}
+
+NTSTATUS
+FLTAPI
+FltRetrieveIoPriorityInfo(
+    _In_opt_ PFLT_CALLBACK_DATA Data,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PETHREAD Thread,
+    _Inout_ PIO_PRIORITY_INFO PriorityInfo)
+{
+    return IoRetrievePriorityInfo(Data != NULL ? FltpIrpOfCallbackData(Data) : NULL, FileObject, Thread, PriorityInfo);
+}
+
+NTSTATUS
+FltGetFsZeroingOffset(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Out_ PULONG ZeroingOffset)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoGetFsZeroingOffset(Irp, ZeroingOffset);
+}
+
+NTSTATUS
+FltSetFsZeroingOffset(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ ULONG ZeroingOffset)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoSetFsZeroingOffset(Irp, ZeroingOffset);
+}
+
+NTSTATUS
+FltSetFsZeroingOffsetRequired(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoSetFsZeroingOffsetRequired(Irp);
+}
+
+NTSTATUS
+FLTAPI
+FltGetCopyInformationFromCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Out_ PCOPY_INFORMATION CopyInformation)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+
+    if (Irp == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoGetCopyInformationExtension(Irp, CopyInformation);
+}
+
+PVOID
+FLTAPI
+FltGetIoAttributionHandleFromCallbackData(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    PIRP Irp = FltpIrpOfCallbackData(Data);
+    PVOID Handle = NULL;
+
+    if (Irp != NULL)
+        IoGetIoAttributionHandle(Irp, &Handle);
+    return Handle;
+}
+
+NTSTATUS
+FLTAPI
+FltPropagateIrpExtension(
+    _In_ PFLT_CALLBACK_DATA SourceData,
+    _Inout_ PFLT_CALLBACK_DATA TargetData,
+    _In_ ULONG Flags)
+{
+    PIRP Source = FltpIrpOfCallbackData(SourceData);
+    PIRP Target = FltpIrpOfCallbackData(TargetData);
+
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (Source == NULL || Target == NULL)
+        return STATUS_INVALID_PARAMETER;
+    return IoPropagateIrpExtension(Source, Target, MAXULONG);
+}
