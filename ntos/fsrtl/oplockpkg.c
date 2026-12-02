@@ -306,43 +306,80 @@ FsRtlpWaitOnIrp(
     return Status;
 }
 
+static
+POPLOCK_KEY_CONTEXT
+FsRtlpFileOplockKey(
+    _In_opt_ PFILE_OBJECT FileObject)
+{
+    PFILE_OBJECT_EXTENSION Extension;
+
+    if (FileObject == NULL) return NULL;
+
+    Extension = ReadPointerAcquire(&FileObject->FileObjectExtension);
+    if (Extension == NULL) return NULL;
+    return ReadPointerAcquire(&Extension->FoExtPerTypeExtension[FoExtTypeOplockKey]);
+}
+
+static
+NTSTATUS
+FsRtlpAttachOplockKey(
+    _In_ PIRP Irp,
+    _In_ PFILE_OBJECT FileObject)
+{
+    PECP_LIST EcpList;
+    POPLOCK_KEY_ECP_CONTEXT Context;
+    POPLOCK_KEY_CONTEXT Key;
+    PFILE_OBJECT_EXTENSION Extension;
+    ULONG Size;
+    NTSTATUS Status;
+
+    if (!NT_SUCCESS(FsRtlGetEcpListFromIrp(Irp, &EcpList)) || EcpList == NULL)
+        return STATUS_SUCCESS;
+
+    Status = FsRtlFindExtraCreateParameter(EcpList, &FsRtlpOplockKeyEcpType,
+                                           (PVOID *)&Context, &Size);
+    if (Status == STATUS_NOT_FOUND) return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status)) return Status;
+    if (FileObject == NULL || Size < sizeof(*Context) || Context->Reserved != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if (FsRtlpFileOplockKey(FileObject) != NULL) return STATUS_SUCCESS;
+
+    Status = IopAllocateFileObjectExtension(FileObject);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Key = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Key), TAG_IO);
+    if (Key == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    Key->Version = OPLOCK_KEY_VERSION_WIN7;
+    Key->Flags = OPLOCK_KEY_FLAG_TARGET_KEY;
+    Key->TargetOplockKey = Context->OplockKey;
+
+    Extension = FileObject->FileObjectExtension;
+    if (InterlockedCompareExchangePointer(&Extension->FoExtPerTypeExtension[FoExtTypeOplockKey],
+                                          Key, NULL) != NULL)
+    {
+        ExFreePoolWithTag(Key, TAG_IO);
+    }
+
+    return STATUS_SUCCESS;
+}
+
 BOOLEAN
 NTAPI
 FsRtlpOplockKeyFromIrp(
     _In_ PIRP Irp,
     _Out_ LPGUID Key)
 {
-    PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
-    POPLOCK_KEY_ECP_CONTEXT Context;
-    PECP_LIST EcpList = NULL;
-    ULONG Size = 0;
+    POPLOCK_KEY_CONTEXT Context;
 
-    RtlZeroMemory(Key, sizeof(*Key));
-
-    /* TODO: only a create carries the key; an operation on an open file object has nowhere to read it from until the file object extension holds one */
-    if (Stack->MajorFunction != IRP_MJ_CREATE) return FALSE;
-
-    if (!NT_SUCCESS(FsRtlGetEcpListFromIrp(Irp, &EcpList)) ||
-        (EcpList == NULL))
+    Context = FsRtlpFileOplockKey(IoGetCurrentIrpStackLocation(Irp)->FileObject);
+    if (Context == NULL)
     {
+        RtlZeroMemory(Key, sizeof(*Key));
         return FALSE;
     }
 
-    if (!NT_SUCCESS(FsRtlFindExtraCreateParameter(EcpList,
-                                                  &FsRtlpOplockKeyEcpType,
-                                                  (PVOID *)&Context,
-                                                  &Size)))
-    {
-        return FALSE;
-    }
-
-    if ((Context == NULL) || (Size < sizeof(OPLOCK_KEY_ECP_CONTEXT)))
-    {
-        return FALSE;
-    }
-
-    *Key = Context->OplockKey;
-
+    *Key = Context->TargetOplockKey;
     return TRUE;
 }
 
@@ -1334,6 +1371,12 @@ FsRtlpOplockFsctrlInternal(
 {
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
 
+    if (Stack->MajorFunction == IRP_MJ_CREATE)
+    {
+        NTSTATUS Status = FsRtlpAttachOplockKey(Irp, Stack->FileObject);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
     ExAcquireFastMutex(&State->Mutex);
 
     if (Stack->MajorFunction == IRP_MJ_CREATE)
@@ -1532,12 +1575,15 @@ FsRtlpCheckOplockInternal(
     GUID Key;
     ULONG Lost;
 
-    if (State == NULL) return STATUS_SUCCESS;
-
-    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
-        return STATUS_SUCCESS;
-
     Stack = IoGetCurrentIrpStackLocation(Irp);
+    if (Stack->MajorFunction == IRP_MJ_CREATE)
+    {
+        NTSTATUS Status = FsRtlpAttachOplockKey(Irp, Stack->FileObject);
+        if (!NT_SUCCESS(Status)) return Status;
+    }
+
+    if (State == NULL || FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
+        return STATUS_SUCCESS;
 
     if (Stack->MajorFunction == IRP_MJ_CLEANUP)
     {
@@ -1547,7 +1593,7 @@ FsRtlpCheckOplockInternal(
 
     InitializeListHead(&Collected);
 
-    IgnoreKeys = FlagOn(Flags, OPLOCK_FLAG_IGNORE_OPLOCK_KEYS) ? TRUE : FALSE;
+    IgnoreKeys = BooleanFlagOn(Flags, OPLOCK_FLAG_IGNORE_OPLOCK_KEYS | OPLOCK_FLAG_PARENT_OBJECT);
 
     CompleteIfOplocked = (FlagOn(Flags, OPLOCK_FLAG_COMPLETE_IF_OPLOCKED) ||
                           ((Stack->MajorFunction == IRP_MJ_CREATE) &&

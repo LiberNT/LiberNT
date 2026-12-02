@@ -1179,7 +1179,7 @@ IopDetachLocalFileObjectExtension(
     TxnParameters = IoGetTransactionParameterBlock(FileObject);
     if (TxnParameters != NULL) ObDereferenceObject(TxnParameters->TransactionObject);
 
-    ExFreePoolWithTag(FileObject->FileObjectExtension, TAG_IO);
+    IopFreeFileObjectExtension(FileObject->FileObjectExtension);
     FileObject->FileObjectExtension = NULL;
     FileObject->Flags &= ~FO_FILE_OBJECT_HAS_EXTENSION;
 }
