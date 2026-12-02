@@ -1400,6 +1400,14 @@ HRESULT WINAPI SHCreateStreamOnFileEx(const WCHAR *path, DWORD mode, DWORD attri
 
     len = lstrlenW(path);
     stream->u.file.path = malloc((len + 1) * sizeof(WCHAR));
+#ifdef __REACTOS__
+    if (!stream->u.file.path)
+    {
+        CloseHandle(hFile);
+        free(stream);
+        return E_OUTOFMEMORY;
+    }
+#endif
     memcpy(stream->u.file.path, path, (len + 1) * sizeof(WCHAR));
 
     *ret = &stream->IStream_iface;
