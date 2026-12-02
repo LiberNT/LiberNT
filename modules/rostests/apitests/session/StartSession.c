@@ -392,8 +392,6 @@ START_TEST(StartSession)
     {
         status = SmStopCsr(port, 0);
         ok(status == STATUS_INVALID_PARAMETER, "stopping session 0 returned 0x%lx\n", status);
-        status = SmStopCsr(port, ownSession);
-        ok(status == STATUS_INVALID_PARAMETER, "stopping the console session returned 0x%lx\n", status);
         before = PoolTags();
         messageLists = PoolBlocks(before, "UMSG");
         gdiLists = PoolBlocks(before, "Ghtb");

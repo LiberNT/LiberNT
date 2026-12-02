@@ -7,6 +7,7 @@ extern void func_ClearCodec(void);
 extern void func_ConsoleContention(void);
 extern void func_ConsoleMove(void);
 extern void func_ConsoleReturn(void);
+extern void func_ConsoleTakeover(void);
 extern void func_ControllerMode(void);
 extern void func_ControllerSecret(void);
 extern void func_Experience(void);
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "ConsoleContention", func_ConsoleContention },
     { "ConsoleMove", func_ConsoleMove },
     { "ConsoleReturn", func_ConsoleReturn },
+    { "ConsoleTakeover", func_ConsoleTakeover },
     { "ControllerMode", func_ControllerMode },
     { "ControllerSecret", func_ControllerSecret },
     { "Experience", func_Experience },
