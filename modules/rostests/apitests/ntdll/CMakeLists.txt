@@ -86,6 +86,7 @@ list(APPEND SOURCE
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
     Breakpoint.c
+    BusyProcessorInterrupts.c
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c

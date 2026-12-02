@@ -60,6 +60,7 @@ extern void func_load_notifications(void);
 extern void func_memmove(void);
 extern void func_memset(void);
 extern void func_Breakpoint(void);
+extern void func_BusyProcessorInterrupts(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_FastFail(void);
 extern void func_IoCounters(void);
@@ -356,6 +357,7 @@ const struct test winetest_testlist[] =
     { "memset",                         func_memset },
     { "ApiSetMap",                      func_ApiSetMap },
     { "Breakpoint",                     func_Breakpoint },
+    { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "FastFail",                       func_FastFail },
     { "IoCounters",                     func_IoCounters },
