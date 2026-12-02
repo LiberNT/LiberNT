@@ -98,6 +98,7 @@ FsRtlpAllocateOplock(
     InitializeListHead(&State->WaitingIrps);
     InitializeListHead(&State->SharedGrants);
     InitializeListHead(&State->BreakingGrants);
+    InitializeListHead(&State->Reservations);
 
     Raced = InterlockedCompareExchangePointer(Oplock, State, NULL);
 
@@ -1182,6 +1183,27 @@ FsRtlpOpBatchBreakClosePending(
 }
 
 static
+VOID
+FsRtlpDropReservation(
+    _Inout_ PFSRTL_OPLOCK_STATE State,
+    _In_ PFILE_OBJECT FileObject)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = State->Reservations.Flink; Entry != &State->Reservations; Entry = Entry->Flink)
+    {
+        PFSRTL_OPLOCK_RESERVATION Reservation = CONTAINING_RECORD(Entry, FSRTL_OPLOCK_RESERVATION, Links);
+
+        if (Reservation->FileObject == FileObject)
+        {
+            RemoveEntryList(&Reservation->Links);
+            ExFreePoolWithTag(Reservation, FSRTL_OPLOCK_TAG);
+            return;
+        }
+    }
+}
+
+static
 NTSTATUS
 FsRtlpOplockCleanup(
     _Inout_ PFSRTL_OPLOCK_STATE State,
@@ -1250,6 +1272,8 @@ FsRtlpOplockCleanup(
         RemoveEntryList(&Grant->Links);
         ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
     }
+
+    FsRtlpDropReservation(State, Stack->FileObject);
 
     if (IsListEmpty(&State->BreakingGrants) &&
         FlagOn(State->Flags, FSRTL_OPLOCK_STATE_BREAK_PENDING))
@@ -1331,6 +1355,36 @@ FsRtlpRequestCacheOplock(
                                   CompleteOnClose);
 }
 
+static
+NTSTATUS
+FsRtlpReserveOplock(
+    _Inout_ PFSRTL_OPLOCK_STATE State,
+    _In_ PIO_STACK_LOCATION Stack)
+{
+    PFSRTL_OPLOCK_RESERVATION Reservation;
+
+    if (!FlagOn(Stack->Parameters.Create.Options, FILE_OPEN_REQUIRING_OPLOCK))
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        return FlagOn(Stack->Parameters.Create.Options, FILE_RESERVE_OPFILTER) ? STATUS_OPLOCK_NOT_GRANTED
+                                                                                 : STATUS_SUCCESS;
+    }
+
+    Reservation = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Reservation), FSRTL_OPLOCK_TAG);
+    if (Reservation == NULL)
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    FsRtlpDropReservation(State, Stack->FileObject);
+    Reservation->FileObject = Stack->FileObject;
+    InsertTailList(&State->Reservations, &Reservation->Links);
+    ExReleaseFastMutex(&State->Mutex);
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 FsRtlpOplockFsctrlInternal(
@@ -1345,17 +1399,27 @@ FsRtlpOplockFsctrlInternal(
 
     if (Stack->MajorFunction == IRP_MJ_CREATE)
     {
-        return FsRtlpGrantLegacyExclusive(State,
-                                          Irp,
-                                          Stack,
-                                          FSRTL_OPLOCK_FILTER,
-                                          OpenCount);
+        return FsRtlpReserveOplock(State, Stack);
     }
 
     if (Stack->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL)
     {
         ExReleaseFastMutex(&State->Mutex);
         return STATUS_INVALID_PARAMETER;
+    }
+
+    switch (Stack->Parameters.FileSystemControl.FsControlCode)
+    {
+        case FSCTL_REQUEST_OPLOCK_LEVEL_1:
+        case FSCTL_REQUEST_BATCH_OPLOCK:
+        case FSCTL_REQUEST_FILTER_OPLOCK:
+        case FSCTL_REQUEST_OPLOCK_LEVEL_2:
+        case FSCTL_REQUEST_OPLOCK:
+            FsRtlpDropReservation(State, Stack->FileObject);
+            break;
+
+        default:
+            break;
     }
 
     switch (Stack->Parameters.FileSystemControl.FsControlCode)
@@ -1818,6 +1882,12 @@ FsRtlUninitializeOplock(
                               Links);
 
         ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
+    }
+
+    while (!IsListEmpty(&State->Reservations))
+    {
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&State->Reservations), FSRTL_OPLOCK_RESERVATION, Links),
+                          FSRTL_OPLOCK_TAG);
     }
 
     FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
