@@ -408,6 +408,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_po/PoBatteryState.c
     ntos_po/PoFxState.c
     ntos_po/PoFxState_pnp.c
+    ntos_po/PoRequestPowerIrp.c
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c

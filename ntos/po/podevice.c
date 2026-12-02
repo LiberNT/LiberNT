@@ -24,15 +24,40 @@ typedef struct _POP_KEEP_ON
     PETHREAD Thread;
 } POP_KEEP_ON, *PPOP_KEEP_ON;
 
+typedef enum _POP_POWER_TURN_STATE
+{
+    PopPowerTurnWaiting,
+    PopPowerTurnQueued,
+    PopPowerTurnDelivering,
+    PopPowerTurnDone
+} POP_POWER_TURN_STATE;
+
+typedef struct _POP_POWER_TURN
+{
+    LIST_ENTRY Entry;
+    PDEVICE_OBJECT DeviceObject;
+    ULONGLONG Sequence;
+    POP_POWER_TURN_STATE State;
+} POP_POWER_TURN, *PPOP_POWER_TURN;
+
 /* What is riding on one power request made for a driver */
 typedef struct _POP_ASKED_POWER
 {
     PDEVICE_OBJECT DeviceObject;
+    PDEVICE_OBJECT RequestedDevice;
     PREQUEST_POWER_COMPLETE CompletionFunction;
     PVOID Context;
     UCHAR MinorFunction;
     POWER_STATE PowerState;
+    PIRP Irp;
+    volatile LONG References;
+    POP_POWER_TURN Turn;
+    WORK_QUEUE_ITEM WorkItem;
 } POP_ASKED_POWER, *PPOP_ASKED_POWER;
+
+static LIST_ENTRY PopPowerTurns;
+static KSPIN_LOCK PopPowerTurnLock;
+static ULONGLONG PopPowerTurnSequence;
 
 static LIST_ENTRY PopKeepOnList;
 static KSPIN_LOCK PopKeepOnLock;
@@ -115,6 +140,29 @@ PopRecountKeepOn(VOID)
 }
 
 static
+VOID
+PopReleaseAskedPower(
+    _In_ PPOP_ASKED_POWER Asked)
+{
+    LONG References;
+
+    ASSERT(Asked != NULL);
+    ASSERT(Asked->References == 1 || Asked->References == 2);
+
+    References = InterlockedDecrement(&Asked->References);
+    ASSERT(References >= 0);
+    if (References != 0) return;
+
+    ASSERT(Asked->Turn.State == PopPowerTurnDone);
+    ASSERT(Asked->RequestedDevice != NULL);
+    ASSERT(Asked->DeviceObject != NULL);
+
+    ObDereferenceObject(Asked->RequestedDevice);
+    ObDereferenceObject(Asked->DeviceObject);
+    ExFreePoolWithTag(Asked, 'rPoP');
+}
+
+static
 IO_COMPLETION_ROUTINE PopAskedPowerComplete;
 
 static
@@ -129,22 +177,119 @@ PopAskedPowerComplete(
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(Asked != NULL);
+    ASSERT(Asked->Irp == Irp);
+    ASSERT(Asked->DeviceObject != NULL);
+    ASSERT(Asked->RequestedDevice != NULL);
+    ASSERT(Asked->Turn.State == PopPowerTurnDelivering ||
+           Asked->Turn.State == PopPowerTurnDone);
+
     if (Asked->CompletionFunction != NULL)
     {
-        Asked->CompletionFunction(Asked->DeviceObject,
+        Asked->CompletionFunction(Asked->RequestedDevice,
                                   Asked->MinorFunction,
                                   Asked->PowerState,
                                   Asked->Context,
                                   &Irp->IoStatus);
     }
 
-    ObDereferenceObject(Asked->DeviceObject);
-    ExFreePoolWithTag(Asked, 'rPoP');
-
     IoFreeIrp(Irp);
+
+    PopReleaseAskedPower(Asked);
 
     /* The request was made by the system, so nobody is waiting on the irp */
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+PPOP_POWER_TURN
+PopFindPowerTurn(
+    _In_ PLIST_ENTRY After,
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    PPOP_POWER_TURN Turn;
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    for (Entry = After->Flink; Entry != &PopPowerTurns; Entry = Entry->Flink)
+    {
+        Turn = CONTAINING_RECORD(Entry, POP_POWER_TURN, Entry);
+        ASSERT(Turn->DeviceObject != NULL);
+        if (Turn->DeviceObject == DeviceObject) return Turn;
+    }
+
+    return NULL;
+}
+
+static
+VOID
+NTAPI
+PopDeliverAskedPower(
+    _In_ PVOID Parameter)
+{
+    PPOP_ASKED_POWER Asked = Parameter;
+    PPOP_ASKED_POWER NextAsked = NULL;
+    PPOP_POWER_TURN Next;
+    PIO_STACK_LOCATION Stack;
+    PDEVICE_OBJECT Top;
+    KIRQL OldIrql;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Asked != NULL);
+
+    Top = Asked->DeviceObject;
+    Irp = Asked->Irp;
+
+    ASSERT(Top != NULL);
+    ASSERT(Irp != NULL);
+
+    Stack = IoGetNextIrpStackLocation(Irp);
+    ASSERT(Stack->MajorFunction == IRP_MJ_POWER);
+    ASSERT(Stack->MinorFunction == Asked->MinorFunction);
+    ASSERT(Stack->MinorFunction == IRP_MN_QUERY_POWER ||
+           Stack->MinorFunction == IRP_MN_SET_POWER ||
+           Stack->MinorFunction == IRP_MN_WAIT_WAKE);
+
+    KeAcquireSpinLock(&PopPowerTurnLock, &OldIrql);
+
+    ASSERT(Asked->Turn.State == PopPowerTurnQueued);
+    ASSERT(Asked->Turn.DeviceObject == Top);
+    ASSERT(Asked->References == 2);
+    ASSERT(PopFindPowerTurn(&PopPowerTurns, Top) == &Asked->Turn);
+
+    Asked->Turn.State = PopPowerTurnDelivering;
+
+    KeReleaseSpinLock(&PopPowerTurnLock, OldIrql);
+
+    IoCallDriver(Top, Irp);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeAcquireSpinLock(&PopPowerTurnLock, &OldIrql);
+
+    ASSERT(Asked->Turn.State == PopPowerTurnDelivering);
+    ASSERT(PopFindPowerTurn(&PopPowerTurns, Top) == &Asked->Turn);
+
+    Next = PopFindPowerTurn(&Asked->Turn.Entry, Top);
+    RemoveEntryList(&Asked->Turn.Entry);
+    Asked->Turn.State = PopPowerTurnDone;
+
+    if (Next != NULL)
+    {
+        ASSERT(Next->State == PopPowerTurnWaiting);
+        ASSERT(Next->Sequence > Asked->Turn.Sequence);
+        Next->State = PopPowerTurnQueued;
+        NextAsked = CONTAINING_RECORD(Next, POP_ASKED_POWER, Turn);
+    }
+
+    KeReleaseSpinLock(&PopPowerTurnLock, OldIrql);
+
+    if (NextAsked != NULL) ExQueueWorkItem(&NextAsked->WorkItem, CriticalWorkQueue);
+
+    PopReleaseAskedPower(Asked);
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -158,6 +303,8 @@ PopInitializeDevicePower(VOID)
 
     KeInitializeSpinLock(&PopDopeGlobalLock);
     KeInitializeSpinLock(&PopKeepOnLock);
+    KeInitializeSpinLock(&PopPowerTurnLock);
+    InitializeListHead(&PopPowerTurns);
     InitializeListHead(&PopKeepOnList);
 }
 
@@ -212,6 +359,8 @@ PoRequestPowerIrp(
     PDEVICE_OBJECT Top;
     PPOP_ASKED_POWER Asked;
     PIO_STACK_LOCATION Stack;
+    BOOLEAN Deliver;
+    KIRQL OldIrql;
     PIRP Irp;
 
     if (MinorFunction != IRP_MN_QUERY_POWER &&
@@ -221,7 +370,11 @@ PoRequestPowerIrp(
         return STATUS_INVALID_PARAMETER_2;
     }
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(DeviceObject != NULL);
+
     Top = IoGetAttachedDeviceReference(DeviceObject);
+    ASSERT(Top != NULL);
 
     Irp = IoAllocateIrp(Top->StackSize + 1, FALSE);
     if (Irp == NULL)
@@ -238,11 +391,16 @@ PoRequestPowerIrp(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
+    ObReferenceObject(DeviceObject);
+
     Asked->DeviceObject = Top;
+    Asked->RequestedDevice = DeviceObject;
     Asked->CompletionFunction = CompletionFunction;
     Asked->Context = Context;
     Asked->MinorFunction = MinorFunction;
     Asked->PowerState = PowerState;
+    Asked->Irp = Irp;
+    Asked->References = 2;
 
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
     Irp->IoStatus.Information = 0;
@@ -270,7 +428,22 @@ PoRequestPowerIrp(
 
     if (IrpOut != NULL) *IrpOut = Irp;
 
-    IoCallDriver(Top, Irp);
+    ExInitializeWorkItem(&Asked->WorkItem, PopDeliverAskedPower, Asked);
+    Asked->Turn.DeviceObject = Top;
+
+    KeAcquireSpinLock(&PopPowerTurnLock, &OldIrql);
+
+    Asked->Turn.Sequence = ++PopPowerTurnSequence;
+    ASSERT(IsListEmpty(&PopPowerTurns) ||
+           CONTAINING_RECORD(PopPowerTurns.Blink, POP_POWER_TURN, Entry)->Sequence < Asked->Turn.Sequence);
+
+    Deliver = (PopFindPowerTurn(&PopPowerTurns, Top) == NULL);
+    Asked->Turn.State = Deliver ? PopPowerTurnQueued : PopPowerTurnWaiting;
+    InsertTailList(&PopPowerTurns, &Asked->Turn.Entry);
+
+    KeReleaseSpinLock(&PopPowerTurnLock, OldIrql);
+
+    if (Deliver) ExQueueWorkItem(&Asked->WorkItem, CriticalWorkQueue);
 
     return STATUS_PENDING;
 }
