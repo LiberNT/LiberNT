@@ -3226,8 +3226,7 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
       WCHAR *env;
       WCHAR *end;
 
-      /* Whitespace left in the command tail (eg before a redirection)
-         is not part of the variable name prefix */
+      /* Whitespace before a redirection is not part of the name prefix */
       end = s + lstrlenW(s);
       while (end > s && (end[-1] == L' ' || end[-1] == L'\t'))
         *--end = L'\0';
