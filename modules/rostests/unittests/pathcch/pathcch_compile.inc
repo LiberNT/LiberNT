@@ -208,6 +208,21 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_ptr(psz, &szCanonPath[3]);
 #endif
+    {
+        const WCHAR szExtendedDriveRoot[] = L"\\\\?\\C:\\";
+        const WCHAR szExtendedDrivePath[] = L"\\\\?\\C:\\data";
+
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szExtendedDriveRoot, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szExtendedDriveRoot + _countof(szExtendedDriveRoot) - 1);
+
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szExtendedDrivePath, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szExtendedDrivePath + _countof(szExtendedDriveRoot) - 1);
+    }
+
     pcsz = NULL;
     hr = PathCchSkipRoot(szCanonPath, &pcsz);
     ok_hr(hr, S_OK);
