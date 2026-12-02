@@ -122,6 +122,13 @@ void test_C_PathCch(void)
     res = PathCchIsRoot(L"C:\\");
     ok_bool_true(res, "PathCchIsRoot returned");
 
+    res = PathCchIsRoot(L"\\\\node\\team");
+    ok_bool_true(res, "UNC share root");
+    res = PathCchIsRoot(L"\\\\node\\team\\docs");
+    ok_bool_false(res, "Subdirectory of UNC share root");
+    res = PathCchIsRoot(L"\\\\?\\UNC\\node\\team");
+    ok_bool_true(res, "Extended UNC share root");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath1);
     ok_hr(hr, S_OK);
     hr = PathCchRemoveBackslash(szPathOut, _countof(szPathOut));
