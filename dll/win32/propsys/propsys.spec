@@ -37,31 +37,31 @@
 @ stub InitPropVariantFromInt16Vector
 @ stub InitPropVariantFromInt32Vector
 @ stub InitPropVariantFromInt64Vector
-@ stub InitPropVariantFromPropVariantVectorElem
+@ stdcall InitPropVariantFromPropVariantVectorElem(ptr long ptr)
 @ stub InitPropVariantFromResource
 @ stub InitPropVariantFromStrRet
-@ stub InitPropVariantFromStringAsVector
+@ stdcall InitPropVariantFromStringAsVector(wstr ptr)
 @ stdcall InitPropVariantFromStringVector(ptr long ptr)
 @ stub InitPropVariantFromUInt16Vector
 @ stub InitPropVariantFromUInt32Vector
 @ stub InitPropVariantFromUInt64Vector
-@ stub InitPropVariantVectorFromPropVariant
-@ stub InitVariantFromBooleanArray
+@ stdcall InitPropVariantVectorFromPropVariant(ptr ptr)
+@ stdcall InitVariantFromBooleanArray(ptr long ptr)
 @ stdcall InitVariantFromBuffer(ptr long ptr)
-@ stub InitVariantFromDoubleArray
+@ stdcall InitVariantFromDoubleArray(ptr long ptr)
 @ stdcall InitVariantFromFileTime(ptr ptr)
-@ stub InitVariantFromFileTimeArray
+@ stdcall InitVariantFromFileTimeArray(ptr long ptr)
 @ stdcall InitVariantFromGUIDAsString(ptr ptr)
-@ stub InitVariantFromInt16Array
-@ stub InitVariantFromInt32Array
-@ stub InitVariantFromInt64Array
+@ stdcall InitVariantFromInt16Array(ptr long ptr)
+@ stdcall InitVariantFromInt32Array(ptr long ptr)
+@ stdcall InitVariantFromInt64Array(ptr long ptr)
 @ stdcall InitVariantFromResource(ptr long ptr)
 @ stub InitVariantFromStrRet
-@ stub InitVariantFromStringArray
-@ stub InitVariantFromUInt16Array
-@ stub InitVariantFromUInt32Array
-@ stub InitVariantFromUInt64Array
-@ stub InitVariantFromVariantArrayElem
+@ stdcall InitVariantFromStringArray(ptr long ptr)
+@ stdcall InitVariantFromUInt16Array(ptr long ptr)
+@ stdcall InitVariantFromUInt32Array(ptr long ptr)
+@ stdcall InitVariantFromUInt64Array(ptr long ptr)
+@ stdcall InitVariantFromVariantArrayElem(ptr long ptr)
 @ stdcall PSCoerceToCanonicalValue(ptr ptr)
 @ stub PSCreateAdapterFromPropertyStore
 @ stub PSCreateDelayedMultiplexPropertyStore
@@ -96,27 +96,27 @@
 @ stdcall PSUnregisterPropertySchema(wstr)
 @ stdcall PropVariantChangeType(ptr ptr long long)
 @ stdcall PropVariantCompareEx(ptr ptr long long)
-@ stub PropVariantGetBooleanElem
-@ stub PropVariantGetDoubleElem
-@ stub PropVariantGetElementCount
-@ stub PropVariantGetFileTimeElem
-@ stub PropVariantGetInt16Elem
-@ stub PropVariantGetInt32Elem
-@ stub PropVariantGetInt64Elem
+@ stdcall PropVariantGetBooleanElem(ptr long ptr)
+@ stdcall PropVariantGetDoubleElem(ptr long ptr)
+@ stdcall PropVariantGetElementCount(ptr)
+@ stdcall PropVariantGetFileTimeElem(ptr long ptr)
+@ stdcall PropVariantGetInt16Elem(ptr long ptr)
+@ stdcall PropVariantGetInt32Elem(ptr long ptr)
+@ stdcall PropVariantGetInt64Elem(ptr long ptr)
 @ stdcall PropVariantGetStringElem(ptr long ptr)
-@ stub PropVariantGetUInt16Elem
-@ stub PropVariantGetUInt32Elem
-@ stub PropVariantGetUInt64Elem
+@ stdcall PropVariantGetUInt16Elem(ptr long ptr)
+@ stdcall PropVariantGetUInt32Elem(ptr long ptr)
+@ stdcall PropVariantGetUInt64Elem(ptr long ptr)
 @ stdcall PropVariantToBSTR(ptr ptr)
 @ stdcall PropVariantToBoolean(ptr ptr)
 @ stub PropVariantToBooleanVector
 @ stub PropVariantToBooleanVectorAlloc
-@ stub PropVariantToBooleanWithDefault
+@ stdcall PropVariantToBooleanWithDefault(ptr long)
 @ stdcall PropVariantToBuffer(ptr ptr long)
 @ stdcall PropVariantToDouble(ptr ptr)
 @ stub PropVariantToDoubleVector
 @ stub PropVariantToDoubleVectorAlloc
-@ stub PropVariantToDoubleWithDefault
+@ stdcall PropVariantToDoubleWithDefault(ptr double)
 @ stdcall PropVariantToFileTime(ptr long ptr)
 @ stub PropVariantToFileTimeVector
 @ stub PropVariantToFileTimeVectorAlloc
@@ -124,15 +124,15 @@
 @ stdcall PropVariantToInt16(ptr ptr)
 @ stub PropVariantToInt16Vector
 @ stub PropVariantToInt16VectorAlloc
-@ stub PropVariantToInt16WithDefault
+@ stdcall PropVariantToInt16WithDefault(ptr long)
 @ stdcall PropVariantToInt32(ptr ptr)
 @ stub PropVariantToInt32Vector
 @ stub PropVariantToInt32VectorAlloc
-@ stub PropVariantToInt32WithDefault
+@ stdcall PropVariantToInt32WithDefault(ptr long)
 @ stdcall PropVariantToInt64(ptr ptr)
 @ stub PropVariantToInt64Vector
 @ stub PropVariantToInt64VectorAlloc
-@ stub PropVariantToInt64WithDefault
+@ stdcall PropVariantToInt64WithDefault(ptr int64)
 @ stub PropVariantToStrRet
 @ stdcall PropVariantToString(ptr ptr long)
 @ stdcall PropVariantToStringAlloc(ptr ptr)
@@ -142,7 +142,7 @@
 @ stdcall PropVariantToUInt16(ptr ptr)
 @ stub PropVariantToUInt16Vector
 @ stub PropVariantToUInt16VectorAlloc
-@ stub PropVariantToUInt16WithDefault
+@ stdcall PropVariantToUInt16WithDefault(ptr long)
 @ stdcall PropVariantToUInt32(ptr ptr)
 @ stdcall PropVariantToUInt32Vector(ptr ptr long ptr)
 @ stub PropVariantToUInt32VectorAlloc
@@ -150,7 +150,7 @@
 @ stdcall PropVariantToUInt64(ptr ptr)
 @ stub PropVariantToUInt64Vector
 @ stub PropVariantToUInt64VectorAlloc
-@ stub PropVariantToUInt64WithDefault
+@ stdcall PropVariantToUInt64WithDefault(ptr int64)
 @ stdcall PropVariantToVariant(ptr ptr)
 @ stdcall StgDeserializePropVariant(ptr long ptr)
 @ stdcall StgSerializePropVariant(ptr ptr ptr)
@@ -165,30 +165,30 @@
 @ stub VariantGetUInt16Elem
 @ stub VariantGetUInt32Elem
 @ stub VariantGetUInt64Elem
-@ stub VariantToBoolean
+@ stdcall VariantToBoolean(ptr ptr)
 @ stub VariantToBooleanArray
 @ stub VariantToBooleanArrayAlloc
-@ stub VariantToBooleanWithDefault
+@ stdcall VariantToBooleanWithDefault(ptr long)
 @ stdcall VariantToBuffer(ptr ptr long)
 @ stub VariantToDosDateTime
-@ stub VariantToDouble
+@ stdcall VariantToDouble(ptr ptr)
 @ stub VariantToDoubleArray
 @ stub VariantToDoubleArrayAlloc
-@ stub VariantToDoubleWithDefault
+@ stdcall VariantToDoubleWithDefault(ptr double)
 @ stub VariantToFileTime
 @ stdcall VariantToGUID(ptr ptr)
-@ stub VariantToInt16
+@ stdcall VariantToInt16(ptr ptr)
 @ stub VariantToInt16Array
 @ stub VariantToInt16ArrayAlloc
-@ stub VariantToInt16WithDefault
-@ stub VariantToInt32
+@ stdcall VariantToInt16WithDefault(ptr long)
+@ stdcall VariantToInt32(ptr ptr)
 @ stub VariantToInt32Array
 @ stub VariantToInt32ArrayAlloc
-@ stub VariantToInt32WithDefault
-@ stub VariantToInt64
+@ stdcall VariantToInt32WithDefault(ptr long)
+@ stdcall VariantToInt64(ptr ptr)
 @ stub VariantToInt64Array
 @ stub VariantToInt64ArrayAlloc
-@ stub VariantToInt64WithDefault
+@ stdcall VariantToInt64WithDefault(ptr int64)
 @ stdcall VariantToPropVariant(ptr ptr)
 @ stub VariantToStrRet
 @ stdcall VariantToString(ptr ptr long)
@@ -196,15 +196,15 @@
 @ stub VariantToStringArray
 @ stub VariantToStringArrayAlloc
 @ stdcall VariantToStringWithDefault(ptr wstr)
-@ stub VariantToUInt16
+@ stdcall VariantToUInt16(ptr ptr)
 @ stub VariantToUInt16Array
 @ stub VariantToUInt16ArrayAlloc
-@ stub VariantToUInt16WithDefault
-@ stub VariantToUInt32
+@ stdcall VariantToUInt16WithDefault(ptr long)
+@ stdcall VariantToUInt32(ptr ptr)
 @ stub VariantToUInt32Array
 @ stub VariantToUInt32ArrayAlloc
-@ stub VariantToUInt32WithDefault
-@ stub VariantToUInt64
+@ stdcall VariantToUInt32WithDefault(ptr long)
+@ stdcall VariantToUInt64(ptr ptr)
 @ stub VariantToUInt64Array
 @ stub VariantToUInt64ArrayAlloc
-@ stub VariantToUInt64WithDefault
+@ stdcall VariantToUInt64WithDefault(ptr int64)
