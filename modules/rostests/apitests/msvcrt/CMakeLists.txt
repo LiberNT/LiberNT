@@ -86,6 +86,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsncpy_s.c
     ../crt/_mbsninc_l.c
     ../crt/_strnset.c
+    ../crt/secure_string.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
