@@ -96,10 +96,10 @@
  @ stdcall FltEnumerateInstanceInformationByVolumeName(ptr long long ptr long ptr)
  @ stdcall FltEnumerateInstances(ptr ptr ptr long ptr)
  @ stdcall FltEnumerateVolumeInformation(ptr long long ptr long ptr)
- @ stub FltFastIoMdlRead
- @ stub FltFastIoMdlReadComplete
- @ stub FltFastIoMdlWriteComplete
- @ stub FltFastIoPrepareMdlWrite
+ @ stdcall FltFastIoMdlRead(ptr ptr ptr long long ptr ptr)
+ @ stdcall FltFastIoMdlReadComplete(ptr ptr ptr)
+ @ stdcall FltFastIoMdlWriteComplete(ptr ptr ptr ptr)
+ @ stdcall FltFastIoPrepareMdlWrite(ptr ptr ptr long long ptr ptr)
  @ stdcall FltFindExtraCreateParameter(ptr ptr ptr ptr ptr)
  @ stdcall FltFlushBuffers(ptr ptr)
  @ stdcall FltFlushBuffers2(ptr ptr long ptr)

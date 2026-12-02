@@ -1681,6 +1681,79 @@ TestOplocks(VOID)
 
 static
 VOID
+TestFastIoMdl(
+    _In_ PFLT_INSTANCE Instance)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\MdlFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Offset;
+    PFILE_OBJECT FileObject;
+    PUCHAR Buffer;
+    PMDL Mdl;
+    HANDLE File;
+    BOOLEAN Result;
+    ULONG Index;
+    NTSTATUS Status;
+
+    Buffer = ExAllocatePoolZero(NonPagedPoolNx, PAGE_SIZE, 'xEtF');
+    ok(Buffer != NULL, "no buffer\n");
+    if (Buffer == NULL)
+        return;
+    for (Index = 0; Index < PAGE_SIZE; Index++)
+        Buffer[Index] = (UCHAR)(Index * 7);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, 'xEtF');
+        return;
+    }
+    Offset.QuadPart = 0;
+    Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Buffer, PAGE_SIZE, &Offset, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 16, &Offset, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        IoStatus.Status = 0x5555;
+        IoStatus.Information = 0x5555;
+        Mdl = (PMDL)(ULONG_PTR)1;
+        Result = FltFastIoMdlRead(Instance, FileObject, NULL, 512, 0, &Mdl, &IoStatus);
+        ok_eq_uint(Result, FALSE);
+        ok_eq_hex(IoStatus.Status, STATUS_INVALID_PARAMETER);
+        ok_eq_ulongptr(IoStatus.Information, 0);
+        ok(Mdl == (PMDL)(ULONG_PTR)1, "the MDL chain was written: %p\n", Mdl);
+
+        Mdl = NULL;
+        Offset.QuadPart = 512;
+        IoStatus.Status = 0x5555;
+        Result = FltFastIoMdlRead(Instance, FileObject, &Offset, 512, 0, &Mdl, &IoStatus);
+        ok_eq_uint(Result, FALSE);
+        ok_eq_hex(IoStatus.Status, STATUS_FLT_DISALLOW_FAST_IO);
+        ok_eq_ulongptr(IoStatus.Information, 0);
+        ok(Mdl == NULL, "the MDL chain is %p\n", Mdl);
+
+        Offset.QuadPart = 1024;
+        IoStatus.Status = 0x5555;
+        Result = FltFastIoPrepareMdlWrite(Instance, FileObject, &Offset, 256, 0, &Mdl, &IoStatus);
+        ok_eq_uint(Result, FALSE);
+        ok_eq_hex(IoStatus.Status, STATUS_FLT_DISALLOW_FAST_IO);
+        ok_eq_ulongptr(IoStatus.Information, 0);
+        ok(Mdl == NULL, "the MDL chain is %p\n", Mdl);
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(File);
+    ExFreePoolWithTag(Buffer, 'xEtF');
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -1743,6 +1816,7 @@ TestRun(VOID)
             if (OwnInstance != NULL)
             {
                 TestFlushAndQuota(OwnInstance, FileObject, File);
+                TestFastIoMdl(OwnInstance);
                 FltObjectDereference(OwnInstance);
                 OwnInstance = NULL;
             }
