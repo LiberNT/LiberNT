@@ -797,7 +797,7 @@
 @ stdcall -thunk LoadResource(long long) kernel32.LoadResource
 @ stdcall LoadStringA(long long ptr long)
 @ stdcall -thunk -version=0x600+ LoadStringBaseExW(ptr long ptr long long) kernel32.LoadStringBaseExW
-@ stub LoadStringByReference
+@ stdcall LoadStringByReference(long wstr wstr ptr long wstr ptr)
 @ stdcall LoadStringW(long long ptr long)
 @ stdcall -thunk LocalAlloc(long long) kernel32.LocalAlloc
 @ stdcall -thunk LocalFileTimeToFileTime(ptr ptr) kernel32.LocalFileTimeToFileTime

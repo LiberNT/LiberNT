@@ -288,6 +288,7 @@ extern void func_LoadStringBase(void);
 extern void func_NamedPipeAttribute(void);
 extern void func_ObjectCreation(void);
 extern void func_ReplacePartitionUnit(void);
+extern void func_LoadStringByReference(void);
 const struct test winetest_testlist[] =
 {
     { "HeapGrowInPlace", func_HeapGrowInPlace },
@@ -574,5 +575,6 @@ const struct test winetest_testlist[] =
     { "NamedPipeAttribute", func_NamedPipeAttribute },
     { "ObjectCreation", func_ObjectCreation },
     { "ReplacePartitionUnit", func_ReplacePartitionUnit },
+    { "LoadStringByReference", func_LoadStringByReference },
     { 0, 0 }
 };
