@@ -92,6 +92,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/secure_intcvt.c
     ../crt/secure_env.c
     ../crt/secure_error.c
+    ../crt/secure_token.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
