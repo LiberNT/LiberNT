@@ -47,6 +47,14 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), szExtraPath0, PATHCCH_ENSURE_TRAILING_SLASH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, szExtraPath1);
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), szExtraPath1, PATHCCH_ENSURE_TRAILING_SLASH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, szExtraPath1);
+
     pszPathOut = NULL;
     hr = PathAllocCombine(szExtraPath1, szExtraPath2, PATHCCH_NONE, &pszPathOut);
     ok_hr(hr, S_OK);
