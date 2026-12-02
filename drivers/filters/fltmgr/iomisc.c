@@ -1162,3 +1162,57 @@ FltpTraceRedirectedFileIo(
     /* TODO: no trace provider records redirected file I/O, which Windows 11 answers with success */
     return STATUS_SUCCESS;
 }
+
+NTSTATUS
+FLTAPI
+FltVetoBypassIo(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_ NTSTATUS OperationStatus,
+    _In_ PCUNICODE_STRING FailureReason)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb = CallbackData->Iopb;
+    FS_BPIO_OUTPUT Output;
+    FS_BPIO_OPERATIONS Operation;
+    PFLT_FILTER Filter;
+    USHORT Count;
+
+    PAGED_CODE();
+
+    if (Iopb->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL ||
+        Iopb->Parameters.FileSystemControl.Buffered.FsControlCode != FSCTL_MANAGE_BYPASS_IO)
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (Iopb->Parameters.FileSystemControl.Buffered.InputBufferLength < sizeof(FS_BPIO_INPUT))
+        return STATUS_INVALID_BUFFER_SIZE;
+
+    Operation = ((PFS_BPIO_INPUT)Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer)->Operation;
+    if ((Operation != FS_BPIO_OP_ENABLE && Operation != FS_BPIO_OP_QUERY && Operation != FS_BPIO_OP_STREAM_RESUME) ||
+        (CallbackData->Flags & (FLTFL_CALLBACK_DATA_DRAINING_IO | FLTFL_CALLBACK_DATA_POST_OPERATION)))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+    if (NT_SUCCESS(OperationStatus))
+        return STATUS_INVALID_PARAMETER_3;
+    if (FailureReason->Buffer == NULL || FailureReason->Length == 0)
+        return STATUS_INVALID_PARAMETER_4;
+
+    RtlZeroMemory(&Output, sizeof(Output));
+    Output.Operation = Operation;
+    Output.Enable.OpStatus = OperationStatus;
+    Filter = FltObjects->Filter;
+    Count = (USHORT)min(Filter->Name.Length / sizeof(WCHAR), RTL_NUMBER_OF(Output.Enable.FailingDriverName));
+    Output.Enable.FailingDriverNameLen = Count;
+    RtlCopyMemory(Output.Enable.FailingDriverName, Filter->Name.Buffer, Count * sizeof(WCHAR));
+    Count = (USHORT)min(FailureReason->Length / sizeof(WCHAR), RTL_NUMBER_OF(Output.Enable.FailureReason));
+    Output.Enable.FailureReasonLen = Count;
+    RtlCopyMemory(Output.Enable.FailureReason, FailureReason->Buffer, Count * sizeof(WCHAR));
+
+    RtlZeroMemory(Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer,
+                  Iopb->Parameters.FileSystemControl.Buffered.OutputBufferLength);
+    RtlCopyMemory(Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer, &Output,
+                  min(Iopb->Parameters.FileSystemControl.Buffered.OutputBufferLength, sizeof(Output)));
+    /* TODO: the veto is not reported to the BypassIO event provider, and BypassIO requests are neither size checked nor vetoed on behalf of filters without SUPPORTED_FS_FEATURES_BYPASS_IO before they reach the filters */
+    return STATUS_SUCCESS;
+}

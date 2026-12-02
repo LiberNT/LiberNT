@@ -339,6 +339,9 @@ NoPostCallback(
     return Status == FLT_PREOP_SUCCESS_WITH_CALLBACK ? FLT_PREOP_SUCCESS_NO_CALLBACK : Status;
 }
 
+static volatile LONG BypassMode;
+static NTSTATUS BypassResults[4];
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -349,9 +352,24 @@ PreFsControl(
 {
     ULONG Code;
 
-    UNREFERENCED_PARAMETER(FltObjects);
-
     *CompletionContext = NULL;
+    if (BypassMode && IsTestFile(Data) && Data->Iopb->MinorFunction == IRP_MN_USER_FS_REQUEST &&
+        Data->Iopb->Parameters.FileSystemControl.Common.FsControlCode == FSCTL_MANAGE_BYPASS_IO)
+    {
+        UNICODE_STRING Reason = RTL_CONSTANT_STRING(L"FltMgrExtras veto");
+        UNICODE_STRING Empty = { 0, 0, NULL };
+
+        PFS_BPIO_INPUT Input = Data->Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer;
+
+        BypassResults[0] = FltVetoBypassIo(Data, FltObjects, STATUS_NOT_SUPPORTED, &Reason);
+        Input->Operation = FS_BPIO_OP_ENABLE;
+        BypassResults[1] = FltVetoBypassIo(Data, FltObjects, STATUS_SUCCESS, &Reason);
+        BypassResults[2] = FltVetoBypassIo(Data, FltObjects, STATUS_NOT_SUPPORTED, &Empty);
+        BypassResults[3] = FltVetoBypassIo(Data, FltObjects, STATUS_NOT_SUPPORTED, &Reason);
+        Data->IoStatus.Status = STATUS_SUCCESS;
+        Data->IoStatus.Information = Data->Iopb->Parameters.FileSystemControl.Buffered.OutputBufferLength;
+        return FLT_PREOP_COMPLETE;
+    }
     if (OplockMode == OPLOCK_MODE_OFF || !IsTestFile(Data) || Data->Iopb->MinorFunction != IRP_MN_USER_FS_REQUEST)
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
     Code = Data->Iopb->Parameters.FileSystemControl.Common.FsControlCode;
@@ -549,7 +567,13 @@ WriteInstanceRegistry(VOID)
     static WCHAR Altitude[] = L"370129";
     WCHAR Path[320];
     ULONG Flags = 0;
+    ULONG Features = SUPPORTED_FS_FEATURES_BYPASS_IO;
     NTSTATUS Status;
+
+    Status = RtlWriteRegistryValue(RTL_REGISTRY_ABSOLUTE, ServicePath, L"SupportedFeatures", REG_DWORD, &Features,
+                                   sizeof(Features));
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     RtlStringCbPrintfW(Path, sizeof(Path), L"%ls\\Instances", ServicePath);
     Status = RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, Path);
@@ -1754,6 +1778,64 @@ TestFastIoMdl(
 
 static
 VOID
+TestBypassIoVeto(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\BypassFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    FS_BPIO_INPUT Input;
+    PFS_BPIO_OUTPUT Output;
+    HANDLE File;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Output = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Output), 'xEtF');
+    ok(Output != NULL, "no buffer\n");
+    if (Output == NULL)
+        return;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Output, 'xEtF');
+        return;
+    }
+
+    BypassMode = 1;
+    RtlZeroMemory(&Input, sizeof(Input));
+    Input.Operation = FS_BPIO_OP_DISABLE;
+    RtlFillMemory(Output, sizeof(*Output), 0x55);
+    for (Index = 0; Index < RTL_NUMBER_OF(BypassResults); Index++)
+        BypassResults[Index] = 0x5555;
+    Status = ZwFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_MANAGE_BYPASS_IO, &Input, sizeof(Input), Output,
+                             sizeof(*Output));
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(IoStatus.Information, sizeof(*Output));
+    ok_eq_hex(BypassResults[0], STATUS_NOT_SUPPORTED);
+    ok_eq_hex(BypassResults[1], STATUS_INVALID_PARAMETER_3);
+    ok_eq_hex(BypassResults[2], STATUS_INVALID_PARAMETER_4);
+    ok_eq_hex(BypassResults[3], STATUS_SUCCESS);
+    ok_eq_ulong((ULONG)Output->Operation, (ULONG)FS_BPIO_OP_ENABLE);
+    ok_eq_ulong((ULONG)Output->OutFlags, 0UL);
+    ok_eq_ulonglong(Output->Reserved1, 0ULL);
+    ok_eq_ulonglong(Output->Reserved2, 0ULL);
+    ok_eq_hex(Output->Enable.OpStatus, STATUS_NOT_SUPPORTED);
+    ok_eq_uint(Output->Enable.FailingDriverNameLen, 19);
+    ok(RtlEqualMemory(Output->Enable.FailingDriverName, L"Kmtest-FltMgrExtras", 19 * sizeof(WCHAR)),
+       "the failing driver is %.19ls\n", Output->Enable.FailingDriverName);
+    ok_eq_uint(Output->Enable.FailureReasonLen, 17);
+    ok(RtlEqualMemory(Output->Enable.FailureReason, L"FltMgrExtras veto", 17 * sizeof(WCHAR)),
+       "the failure reason is %.17ls\n", Output->Enable.FailureReason);
+    BypassMode = 0;
+    ZwClose(File);
+    ExFreePoolWithTag(Output, 'xEtF');
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -1828,6 +1910,7 @@ TestRun(VOID)
     ExFreePoolWithTag(Buffer, 'xEtF');
     TestFileLocks();
     TestOplocks();
+    TestBypassIoVeto();
     ok_eq_long(CreateChecked, 1L);
     ok_eq_long(ReadChecked, 1L);
 
