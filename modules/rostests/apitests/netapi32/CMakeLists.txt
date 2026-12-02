@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    DcLocator.c
     DsRoleGetPrimaryDomainInformation.c
     NetLocalGroupAddMembers.c
     NetQueryDisplayInformation.c

@@ -795,6 +795,9 @@ DsEnumerateDomainTrustsW(
     TRACE("DsEnumerateDomainTrustsW(%s, %x, %p, %p)\n",
           debugstr_w(ServerName), Flags, Domains, DomainCount);
 
+    *Domains = NULL;
+    *DomainCount = 0;
+
     RpcTryExcept
     {
         status = DsrEnumerateDomainTrusts(ServerName,
@@ -1148,6 +1151,8 @@ DsGetDcNameWithAccountW(
           debugstr_w(DomainName), debugstr_guid(DomainGuid),
           debugstr_w(SiteName), Flags, DomainControllerInfo);
 
+    *DomainControllerInfo = NULL;
+
     RpcTryExcept
     {
         status = DsrGetDcNameEx2((PWSTR)ComputerName,
@@ -1164,6 +1169,10 @@ DsGetDcNameWithAccountW(
         status = RpcExceptionCode();
     }
     RpcEndExcept;
+
+    /* FIXME: no domain controller locator runs outside the netlogon service: every domain is reported missing */
+    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
+        status = ERROR_NO_SUCH_DOMAIN;
 
     return status;
 }
@@ -1274,7 +1283,6 @@ DsGetDcSiteCoverageW(
     TRACE("DsGetDcSiteCoverageW(%s, %p, %p)\n",
           debugstr_w(ServerName), EntryCount, SiteNames);
 
-    *EntryCount = 0;
     *SiteNames = NULL;
 
     RpcTryExcept
@@ -1414,6 +1422,8 @@ DsGetSiteNameW(
     TRACE("DsGetSiteNameW(%s, %p)\n",
           debugstr_w(ComputerName), SiteName);
 
+    *SiteName = NULL;
+
     RpcTryExcept
     {
         status = DsrGetSiteName((PWSTR)ComputerName,
@@ -1424,6 +1434,9 @@ DsGetSiteNameW(
         status = RpcExceptionCode();
     }
     RpcEndExcept;
+
+    if (status == RPC_S_SERVER_UNAVAILABLE && ComputerName == NULL)
+        status = ERROR_NO_SITENAME;
 
     return status;
 }

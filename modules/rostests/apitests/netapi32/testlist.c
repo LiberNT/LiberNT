@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_DcLocator(void);
 extern void func_DsRoleGetPrimaryDomainInformation(void);
 extern void func_NetLocalGroupAddMembers(void);
 extern void func_NetQueryDisplayInformation(void);
@@ -18,6 +19,7 @@ extern void func_NetUserGetLocalGroups(void);
 
 const struct test winetest_testlist[] =
 {
+    { "DcLocator", func_DcLocator },
     { "DsRoleGetPrimaryDomainInformation", func_DsRoleGetPrimaryDomainInformation },
     { "NetLocalGroupAddMembers", func_NetLocalGroupAddMembers },
     { "NetQueryDisplayInformation", func_NetQueryDisplayInformation },
