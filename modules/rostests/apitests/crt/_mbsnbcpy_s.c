@@ -12,11 +12,15 @@ typedef int (CDECL *PFN_MBSNBCPY_S)(unsigned char *, size_t, const unsigned char
 typedef int (CDECL *PFN_MBSNBCPY_S_L)(unsigned char *, size_t, const unsigned char *, size_t, void *);
 typedef char *(CDECL *PFN_SETLOCALE)(int, const char *);
 typedef void *(CDECL *PFN_CREATE_LOCALE)(int, const char *);
+typedef int (CDECL *PFN_SETMBCP)(int);
+typedef int (CDECL *PFN_GETMBCP)(void);
 
 static PFN_MBSNBCPY_S pfn;
 static PFN_MBSNBCPY_S_L pfn_l;
 static PFN_SETLOCALE pfn_setlocale;
 static PFN_CREATE_LOCALE pfn_create_locale;
+static PFN_SETMBCP pfn_setmbcp;
+static PFN_GETMBCP pfn_getmbcp;
 
 static void expect_buf(const char *name, const unsigned char *buf,
         unsigned char b0, unsigned char b1, unsigned char b2, unsigned char b3,
@@ -65,6 +69,7 @@ START_TEST(_mbsnbcpy_s)
 {
     HMODULE module;
     void *japanese, *clocale;
+    int codepage;
     static const unsigned char empty[] = "";
     static const unsigned char abc[] = "abc";
     static const unsigned char abcdef[] = "abcdef";
@@ -82,9 +87,11 @@ START_TEST(_mbsnbcpy_s)
     pfn_l = (PFN_MBSNBCPY_S_L)GetProcAddress(module, "_mbsnbcpy_s_l");
     pfn_setlocale = (PFN_SETLOCALE)GetProcAddress(module, "setlocale");
     pfn_create_locale = (PFN_CREATE_LOCALE)GetProcAddress(module, "_create_locale");
+    pfn_setmbcp = (PFN_SETMBCP)GetProcAddress(module, "_setmbcp");
+    pfn_getmbcp = (PFN_GETMBCP)GetProcAddress(module, "_getmbcp");
     ok(pfn != NULL, "_mbsnbcpy_s export missing\n");
     ok(pfn_l != NULL, "_mbsnbcpy_s_l export missing\n");
-    if (!pfn || !pfn_l || !pfn_setlocale || !pfn_create_locale)
+    if (!pfn || !pfn_l || !pfn_setlocale || !pfn_create_locale || !pfn_setmbcp || !pfn_getmbcp)
         return;
 
     run_null_dst("nd-s0-sn-c0", 0, NULL, 0, 0);
@@ -164,4 +171,12 @@ START_TEST(_mbsnbcpy_s)
     pfn_setlocale(LC_CTYPE, "C");
     run_case("creset-two-c1", 8, two, 1, NULL, TRUE, 0, 0, 0x82,0x00,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa);
     run_case("creset-two-c2", 8, two, 2, NULL, TRUE, 0, 0, 0x82,0xa0,0x00,0xaa,0xaa,0xaa,0xaa,0xaa);
+
+    codepage = pfn_getmbcp();
+    ok(pfn_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    run_case("mbcp-null-two-c1", 8, two, 1, NULL, FALSE, EILSEQ, EILSEQ, 0x00,0x00,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa);
+    run_case("mbcp-plain-two-c1", 8, two, 1, NULL, TRUE, EILSEQ, EILSEQ, 0x00,0x00,0xaa,0xaa,0xaa,0xaa,0xaa,0xaa);
+    run_case("mbcp-null-two-c3", 8, two, 3, NULL, FALSE, EILSEQ, EILSEQ, 0x82,0xa0,0x00,0x00,0xaa,0xaa,0xaa,0xaa);
+    run_case("mbcp-null-trunc-s4", 4, two, (size_t)-1, NULL, FALSE, STRUNCATE, 0, 0x82,0xa0,0x00,0xa1,0xaa,0xaa,0xaa,0xaa);
+    pfn_setmbcp(codepage);
 }

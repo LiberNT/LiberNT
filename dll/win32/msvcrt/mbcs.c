@@ -1011,7 +1011,7 @@ int CDECL _mbsnbcpy_s_l(unsigned char* dst, size_t size,
         return EINVAL;
     }
 
-    if (!locale || !locale->mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
     {
         int ret = strncpy_s((char *)dst, size, (const char *)src, n);
 
