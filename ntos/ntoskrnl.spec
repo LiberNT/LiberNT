@@ -339,6 +339,7 @@
 @ stdcall InbvEnableDisplayString(long)
 @ stdcall InbvGetGopFrameBufferInfo(ptr)
 @ stdcall InbvGetGopFrameBufferTransform(ptr)
+@ stdcall InbvGetGopPciLocation(ptr ptr ptr)
 @ stdcall InbvHasValidGopFrameBuffer()
 @ stdcall InbvInstallDisplayStringFilter(ptr)
 @ stdcall InbvIsBootDriverInstalled()
