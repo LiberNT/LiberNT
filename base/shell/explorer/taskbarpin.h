@@ -26,6 +26,7 @@ BOOL TaskbarPin_ResolveTarget(PCWSTR pszSource, CStringW &Target);
 HRESULT TaskbarPin_Find(PCWSTR pszTarget, CStringW *pShortcut = NULL, PCWSTR pszAppId = NULL);
 HRESULT TaskbarPin_Enum(TASKBAR_PIN_ENUM_PROC pfnCallback, LPARAM lParam);
 HRESULT TaskbarPin_Create(PCWSTR pszSource, CStringW *pShortcut = NULL, HICON hIcon = NULL);
+HRESULT TaskbarPin_InitializeDefaults();
 HRESULT TaskbarPin_Remove(PCWSTR pszTarget, PCWSTR pszAppId = NULL);
 HRESULT TaskbarPin_Launch(PCWSTR pszSource, HANDLE *phProcess);
 BOOL TaskbarPin_GetRelaunch(HWND hWnd, CStringW &Command, CStringW &Name, BOOL *pbPrevented = NULL);

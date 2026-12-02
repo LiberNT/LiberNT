@@ -3236,6 +3236,7 @@ public:
         CoCreateInstance(CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER,
                          IID_PPV_ARG(IDropTargetHelper, &m_DropTargetHelper));
 
+        TaskbarPin_InitializeDefaults();
         SyncTaskbarPins();
         RefreshWindowList();
 

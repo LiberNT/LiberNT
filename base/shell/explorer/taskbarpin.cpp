@@ -278,7 +278,10 @@ TaskbarPin_IsPinnable(PCWSTR pszSource, CStringW *pTarget)
 
     WCHAR szKey[MAX_PATH];
     StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(Target));
-    if (SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
+    /* NoStartPage hides Explorer from Start, not its file-browser windows
+     * from taskbar pinning. Keep the remaining validation unchanged. */
+    if (lstrcmpiW(PathFindFileNameW(Target), L"explorer.exe") != 0 &&
+        SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
         return FALSE;
 
     if (pTarget)
@@ -884,6 +887,64 @@ TaskbarPin_CreateRelaunch(PCWSTR pszCommand, PCWSTR pszName, PCWSTR pszAppId, CS
     if (pShortcut)
         *pShortcut = Destination;
     return S_OK;
+}
+
+/* Seed Explorer once per user. Do not recreate the pin after user removal. */
+static BOOL CALLBACK
+CountDefaultTaskbarPins(PCWSTR, PCWSTR, PCWSTR, const FILETIME *, LPARAM lParam)
+{
+    ++*reinterpret_cast<ULONG *>(lParam);
+    return TRUE;
+}
+
+HRESULT
+TaskbarPin_InitializeDefaults()
+{
+    static const WCHAR Key[] = L"Software\\LiberNT\\Explorer\\Taskbar";
+    static const WCHAR Value[] = L"DefaultPinsInitialized";
+    DWORD State = 0, Type = 0, Size = sizeof(State);
+    if (SHGetValueW(HKEY_CURRENT_USER, Key, Value, &Type, &State, &Size) == ERROR_SUCCESS &&
+        Type == REG_DWORD && State != 0)
+        return S_OK;
+
+    if (TaskbarPin_IsDisabled())
+        return S_FALSE;
+
+    ULONG Count = 0;
+    HRESULT hr = TaskbarPin_Enum(CountDefaultTaskbarPins, (LPARAM)&Count);
+    if (FAILED(hr))
+        return hr;
+
+    /* Do not overwrite an existing taskbar layout. */
+    if (!Count)
+    {
+        WCHAR Path[MAX_PATH];
+        UINT Length = GetWindowsDirectoryW(Path, _countof(Path));
+        if (!Length || Length >= _countof(Path) || !PathAppendW(Path, L"explorer.exe"))
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+
+                           SHFILEINFOW sfi = {};
+        if (SHGetFileInfoW(L"folder",
+                           FILE_ATTRIBUTE_DIRECTORY,
+                           &sfi,
+                           sizeof(sfi),
+                           SHGFI_ICON | SHGFI_USEFILEATTRIBUTES | SHGFI_LARGEICON) &&
+                           sfi.hIcon)
+        {
+            hr = TaskbarPin_Create(Path, NULL, sfi.hIcon);
+            DestroyIcon(sfi.hIcon);
+        }
+        else
+        {
+            hr = TaskbarPin_Create(Path);
+        }
+        if (FAILED(hr))
+            return hr;
+    }
+
+    State = 1;
+    LONG Error = SHSetValueW(HKEY_CURRENT_USER, Key, Value, REG_DWORD, &State, sizeof(State));
+    return Error == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(Error);
 }
 
 #define TASKBAR_PIN_ORDER_KEY   L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband"

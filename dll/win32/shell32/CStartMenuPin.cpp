@@ -94,7 +94,8 @@ IsTaskbarPinnable(PCWSTR pszSource, CStringW *pTarget)
 
     WCHAR szKey[MAX_PATH];
     StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(Target));
-    if (SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
+    if (lstrcmpiW(PathFindFileNameW(Target), L"explorer.exe") != 0 &&
+        SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
         return FALSE;
 
     if (pTarget)
