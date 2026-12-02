@@ -2715,6 +2715,37 @@ HalpArm64GetDmaAdapter(
     _Out_ PULONG NumberOfMapRegisters);
 
 CODE_SEG("INIT")
+static
+NTSTATUS
+NTAPI
+HalpArm64QueryAuxiliaryCounterFrequency(
+    _Out_opt_ PULONG64 AuxiliaryCounterFrequency)
+{
+    if (AuxiliaryCounterFrequency != NULL)
+        *AuxiliaryCounterFrequency = HalpReadCntfrq();
+    return STATUS_SUCCESS;
+}
+
+/* The performance counter is the architectural counter itself, so both sides of a conversion are the same count */
+static
+NTSTATUS
+NTAPI
+HalpArm64ConvertCounter(
+    _In_ ULONG64 Value,
+    _Out_ PULONG64 Converted,
+    _Out_opt_ PULONG64 ConversionError)
+{
+    if (ConversionError != NULL)
+        *ConversionError = 0;
+    if (Value == 0)
+    {
+        *Converted = 0;
+        return STATUS_INVALID_PARAMETER;
+    }
+    *Converted = Value;
+    return STATUS_SUCCESS;
+}
+
 BOOLEAN
 NTAPI
 HalInitSystem(
@@ -2729,6 +2760,9 @@ HalInitSystem(
         return TRUE;
     }
     HalpSecondaryInitializeDispatch();
+    HalTimerQueryAuxiliaryCounterFrequency = HalpArm64QueryAuxiliaryCounterFrequency;
+    HalTimerConvertPerformanceCounterToAuxiliaryCounter = HalpArm64ConvertCounter;
+    HalTimerConvertAuxiliaryCounterToPerformanceCounter = HalpArm64ConvertCounter;
 
     if (BootPhase != 0)
     {

@@ -133,18 +133,73 @@ TestBound(VOID)
 }
 #endif
 
-START_TEST(KeRcu)
+static
+BOOLEAN
+WithinError(
+    _In_ ULONG64 Value,
+    _In_ ULONG64 Expected,
+    _In_ ULONG64 Error)
 {
-    ULONG64 Aux = 0xdead, Error = 0xdead;
+    return Value <= Expected + Error && Expected <= Value + Error;
+}
+
+static
+VOID
+TestAuxiliaryCounter(VOID)
+{
+    ULONG64 Frequency = 0xdead, Aux = 0xdead, Later = 0xdead, Back = 0xdead, Error = 0xdead, Error2 = 0xdead, Slack;
+    LARGE_INTEGER PerformanceFrequency, Qpc;
     NTSTATUS Status;
 
+    Status = KeQueryAuxiliaryCounterFrequency(&Frequency);
+#if defined(_M_ARM64)
+    ok_eq_hex(Status, STATUS_SUCCESS);
+#endif
+    if (Status == STATUS_NOT_SUPPORTED)
+    {
+        Status = KeConvertPerformanceCounterToAuxiliaryCounter(KeQueryPerformanceCounter(NULL).QuadPart, &Aux, &Error);
+        ok_eq_hex(Status, STATUS_NOT_SUPPORTED);
+        skip(0, "no auxiliary counter\n");
+        return;
+    }
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Frequency != 0, "auxiliary counter frequency 0\n");
+#if defined(_M_ARM64)
+    {
+        ULONG64 CounterFrequency;
+
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(CounterFrequency));
+        ok(Frequency == CounterFrequency, "auxiliary counter frequency %I64u, counter %I64u\n", Frequency, CounterFrequency);
+    }
+#endif
+    Qpc = KeQueryPerformanceCounter(&PerformanceFrequency);
+    Slack = Frequency / 1000;
+
+    Status = KeConvertPerformanceCounterToAuxiliaryCounter(Qpc.QuadPart, &Aux, &Error);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Error < Frequency / 100, "conversion error %I64u\n", Error);
+    Status = KeConvertPerformanceCounterToAuxiliaryCounter(Qpc.QuadPart + PerformanceFrequency.QuadPart, &Later, &Error2);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(WithinError(Later - Aux, Frequency, Error + Error2 + Slack), "one second is %I64u auxiliary ticks\n", Later - Aux);
+    Status = KeConvertAuxiliaryCounterToPerformanceCounter(Aux, &Back, &Error2);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(WithinError(Back, Qpc.QuadPart, Error + Error2 + Slack), "round trip %I64d -> %I64u -> %I64u\n", Qpc.QuadPart, Aux, Back);
+    Status = KeConvertPerformanceCounterToAuxiliaryCounter(Qpc.QuadPart, &Aux, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Aux = Error = 0xdead;
+    ok_eq_hex(KeConvertPerformanceCounterToAuxiliaryCounter(0, &Aux, &Error), STATUS_INVALID_PARAMETER);
+    ok(Aux == 0 && Error == 0, "outputs %I64u %I64u\n", Aux, Error);
+    Back = Error = 0xdead;
+    ok_eq_hex(KeConvertAuxiliaryCounterToPerformanceCounter(0, &Back, &Error), STATUS_INVALID_PARAMETER);
+    ok(Back == 0 && Error == 0, "outputs %I64u %I64u\n", Back, Error);
+}
+
+START_TEST(KeRcu)
+{
     TestRcu();
     TestSrcu();
-
-    Status = KeConvertPerformanceCounterToAuxiliaryCounter(KeQueryPerformanceCounter(NULL).QuadPart, &Aux, &Error);
-    trace("KeConvertPerformanceCounterToAuxiliaryCounter: %lx, %I64u, %I64u\n", Status, Aux, Error);
-    if (!NT_SUCCESS(Status))
-        ok(Status == STATUS_NOT_SUPPORTED, "conversion failed with %lx\n", Status);
+    TestAuxiliaryCounter();
 
 #if defined(_M_AMD64)
     {
