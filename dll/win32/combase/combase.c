@@ -1119,6 +1119,8 @@ HRESULT WINAPI CoCreateGuid(GUID *guid)
 #ifdef __REACTOS__
 DWORD com_default_imp_level = RPC_C_IMP_LEVEL_IDENTIFY;
 static LONG com_security_initialized;
+static SOLE_AUTHENTICATION_SERVICE *com_auth_services;
+static DWORD com_auth_service_count;
 
 #endif
 /******************************************************************************
@@ -1267,6 +1269,34 @@ HRESULT WINAPI CoInitializeSecurity(PSECURITY_DESCRIPTOR sd, LONG cAuthSvc,
 
     if (InterlockedCompareExchange(&com_security_initialized, TRUE, FALSE))
         return RPC_E_TOO_LATE;
+
+    if (cAuthSvc > 0 && asAuthSvc)
+    {
+        SOLE_AUTHENTICATION_SERVICE *services;
+        LONG i;
+
+        services = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cAuthSvc * sizeof(*services));
+        if (!services)
+        {
+            com_security_initialized = FALSE;
+            return E_OUTOFMEMORY;
+        }
+        for (i = 0; i < cAuthSvc; i++)
+        {
+            const WCHAR *name = asAuthSvc[i].pPrincipalName ? asAuthSvc[i].pPrincipalName : L"";
+            SIZE_T size = (lstrlenW(name) + 1) * sizeof(WCHAR);
+
+            services[i].dwAuthnSvc = asAuthSvc[i].dwAuthnSvc;
+            services[i].dwAuthzSvc = asAuthSvc[i].dwAuthzSvc == RPC_C_AUTHZ_DEFAULT ? RPC_C_AUTHZ_NONE : asAuthSvc[i].dwAuthzSvc;
+            services[i].pPrincipalName = HeapAlloc(GetProcessHeap(), 0, size);
+            if (services[i].pPrincipalName)
+                memcpy(services[i].pPrincipalName, name, size);
+            asAuthSvc[i].hr = S_OK;
+        }
+        com_auth_services = services;
+        com_auth_service_count = cAuthSvc;
+    }
+    /* TODO: cAuthSvc -1 lets COM pick the services to register, and none is reported */
 
     if (sd || authn_level > RPC_C_AUTHN_LEVEL_NONE || capabilities != EOAC_NONE)
         FIXME("security descriptor %p, authentication level %ld and capabilities %#lx are not enforced\n",
@@ -4278,12 +4308,41 @@ HRESULT WINAPI CoQueryAuthenticationServices(DWORD *count, SOLE_AUTHENTICATION_S
 {
     TRACE("%p, %p\n", count, services);
 
+    SOLE_AUTHENTICATION_SERVICE *list;
+    SIZE_T size;
+    WCHAR *names;
+    DWORD i;
+
     if (!count || !services)
         return E_INVALIDARG;
 
-    /* TODO: report the services CoInitializeSecurity registered once it keeps them */
-    *count = 0;
-    *services = NULL;
+    *count = com_auth_service_count;
+    if (!com_auth_service_count)
+    {
+        *services = NULL;
+        return S_OK;
+    }
+
+    size = com_auth_service_count * sizeof(*list);
+    for (i = 0; i < com_auth_service_count; i++)
+        size += (lstrlenW(com_auth_services[i].pPrincipalName ? com_auth_services[i].pPrincipalName : L"") + 1) * sizeof(WCHAR);
+    list = CoTaskMemAlloc(size);
+    *services = list;
+    if (!list)
+        return E_OUTOFMEMORY;
+
+    names = (WCHAR *)(list + com_auth_service_count);
+    for (i = 0; i < com_auth_service_count; i++)
+    {
+        const WCHAR *name = com_auth_services[i].pPrincipalName ? com_auth_services[i].pPrincipalName : L"";
+
+        list[i].dwAuthnSvc = com_auth_services[i].dwAuthnSvc;
+        list[i].dwAuthzSvc = com_auth_services[i].dwAuthzSvc;
+        list[i].hr = S_OK;
+        list[i].pPrincipalName = names;
+        lstrcpyW(names, name);
+        names += lstrlenW(name) + 1;
+    }
     return S_OK;
 }
 
