@@ -15,7 +15,7 @@
 @ stdcall GetProcessReference(ptr)
 @ stdcall GetScaleFactorForDevice(long)
 @ stdcall GetScaleFactorForMonitor(long ptr)
-@ stub IStream_Copy
+@ stdcall IStream_Copy(ptr ptr long)
 @ stdcall IStream_Read(ptr ptr long) _IStream_Read
 @ stdcall IStream_ReadStr(ptr ptr)
 @ stdcall IStream_Reset(ptr)
@@ -93,7 +93,7 @@
 @ stdcall SetProcessDpiAwareness(long)
 @ stdcall SetProcessReference(ptr)
 @ stdcall SubscribeFeatureStateChangeNotification(ptr ptr ptr)
-@ stub UnregisterScaleChangeEvent
+@ stdcall UnregisterScaleChangeEvent(long)
 @ stdcall UnsubscribeFeatureStateChangeNotification(ptr)
 
 100 stub -noname SHManagedCreateStreamOnFile

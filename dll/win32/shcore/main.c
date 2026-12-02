@@ -37,6 +37,9 @@
 #endif
 
 #include "wine/debug.h"
+#ifdef __REACTOS__
+#include "wine/list.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(shcore);
 
@@ -233,6 +236,23 @@ HRESULT WINAPI _IStream_Read(IStream *stream, void *dest, ULONG size)
         hr = E_FAIL;
     return hr;
 }
+
+#ifdef __REACTOS__
+HRESULT WINAPI IStream_Copy(IStream *src, IStream *dst, DWORD size)
+{
+    ULARGE_INTEGER count, read, written;
+    HRESULT hr;
+
+    TRACE("(%p, %p, %lu)\n", src, dst, size);
+
+    count.QuadPart = size;
+    read.QuadPart = written.QuadPart = 0;
+    hr = IStream_CopyTo(src, dst, count, &read, &written);
+    if (SUCCEEDED(hr) && (read.QuadPart != size || written.QuadPart != size))
+        hr = E_FAIL;
+    return hr;
+}
+#endif
 
 HRESULT WINAPI IStream_Reset(IStream *stream)
 {
@@ -2869,11 +2889,80 @@ void WINAPI RecordFeatureUsage(UINT32 feature, UINT32 kind, UINT32 addend, const
 /*************************************************************************
  * RegisterScaleChangeEvent        [SHCORE.@]
  */
+#ifdef __REACTOS__
+struct scale_change_event
+{
+    struct list entry;
+    HANDLE event;
+    DWORD_PTR cookie;
+};
+
+static struct list scale_change_events = LIST_INIT(scale_change_events);
+static DWORD_PTR scale_change_cookie;
+static CRITICAL_SECTION scale_change_cs;
+static CRITICAL_SECTION_DEBUG scale_change_cs_debug =
+{
+    0, 0, &scale_change_cs,
+    { &scale_change_cs_debug.ProcessLocksList, &scale_change_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": scale_change_cs") }
+};
+static CRITICAL_SECTION scale_change_cs = { &scale_change_cs_debug, -1, 0, 0, 0, 0 };
+
+HRESULT WINAPI RegisterScaleChangeEvent(HANDLE handle, DWORD_PTR *cookie)
+{
+    struct scale_change_event *entry;
+
+    TRACE("(%p, %p)\n", handle, cookie);
+
+    if (!handle)
+        return E_HANDLE;
+    if (!(entry = calloc(1, sizeof(*entry))))
+        return E_OUTOFMEMORY;
+    if (!DuplicateHandle(GetCurrentProcess(), handle, GetCurrentProcess(), &entry->event, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS))
+    {
+        free(entry);
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    /* FIXME: registered events are not signaled when the scale changes */
+    EnterCriticalSection(&scale_change_cs);
+    entry->cookie = ++scale_change_cookie;
+    list_add_tail(&scale_change_events, &entry->entry);
+    *cookie = entry->cookie;
+    LeaveCriticalSection(&scale_change_cs);
+    return S_OK;
+}
+
+HRESULT WINAPI UnregisterScaleChangeEvent(DWORD_PTR cookie)
+{
+    struct scale_change_event *entry, *found = NULL;
+
+    TRACE("(%Ix)\n", cookie);
+
+    EnterCriticalSection(&scale_change_cs);
+    LIST_FOR_EACH_ENTRY(entry, &scale_change_events, struct scale_change_event, entry)
+    {
+        if (entry->cookie == cookie)
+        {
+            list_remove(&entry->entry);
+            found = entry;
+            break;
+        }
+    }
+    LeaveCriticalSection(&scale_change_cs);
+    if (!found)
+        return E_INVALIDARG;
+    CloseHandle(found->event);
+    free(found);
+    return S_OK;
+}
+#else
 HRESULT WINAPI RegisterScaleChangeEvent(HANDLE handle, DWORD_PTR *cookie)
 {
     FIXME("(%p, %p) stub\n", handle, cookie);
     return E_NOTIMPL;
 }
+#endif
 
 /*************************************************************************
  * RegisterScaleChangeNotifications        [SHCORE.@]
