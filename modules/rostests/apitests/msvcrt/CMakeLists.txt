@@ -83,6 +83,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_strnset.c
     ../crt/_strrev.c
     ../crt/_strset.c
+    ../crt/_wcsrev.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
