@@ -84,6 +84,7 @@ list(APPEND SOURCE
     _ismbbkana_l.c
     wcsrtombs_s.c
     exp2_range.c
+    exp_pow_status.c
     strspn.c
     mbrtoc16.c
     hypot.c
