@@ -254,6 +254,7 @@ typedef struct tagLISTVIEW_INFO
   UINT uCallbackMask;
 #ifdef __REACTOS__
   UINT uCallbackMaskSet;
+  BOOL bEraseDeferred;
 #endif
 
   /* tooltips */
@@ -10481,7 +10482,11 @@ static BOOL LISTVIEW_Enable(const LISTVIEW_INFO *infoPtr)
  *   SUCCESS : TRUE
  *   FAILURE : FALSE
  */
+#ifdef __REACTOS__
+static inline BOOL LISTVIEW_EraseBkgnd(LISTVIEW_INFO *infoPtr, HDC hdc)
+#else
 static inline BOOL LISTVIEW_EraseBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc)
+#endif
 {
     RECT rc;
 
@@ -10500,7 +10505,15 @@ static inline BOOL LISTVIEW_EraseBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc)
     }
 
     /* for double buffered controls we need to do this during refresh */
+#ifdef __REACTOS__
+    if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER)
+    {
+        infoPtr->bEraseDeferred = TRUE;
+        return TRUE;
+    }
+#else
     if (infoPtr->dwLvExStyle & LVS_EX_DOUBLEBUFFER) return FALSE;
+#endif
 
     return LISTVIEW_FillBkgnd(infoPtr, hdc, &rc);
 }
@@ -11596,7 +11609,12 @@ static LRESULT LISTVIEW_Paint(LISTVIEW_INFO *infoPtr, HDC hdc)
 
 	hdc = BeginPaint(infoPtr->hwndSelf, &ps);
 	if (!hdc) return 1;
+#ifdef __REACTOS__
+	LISTVIEW_Refresh(infoPtr, hdc, (ps.fErase || infoPtr->bEraseDeferred) ? &ps.rcPaint : NULL);
+	infoPtr->bEraseDeferred = FALSE;
+#else
 	LISTVIEW_Refresh(infoPtr, hdc, ps.fErase ? &ps.rcPaint : NULL);
+#endif
 	EndPaint(infoPtr->hwndSelf, &ps);
     }
 
