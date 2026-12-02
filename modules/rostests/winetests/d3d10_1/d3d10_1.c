@@ -824,6 +824,8 @@ static DWORD fx_4_1_test_blend_state[] =
 
 static void test_fx_4_1_blend_state(void)
 {
+    HRESULT (WINAPI *create_d3d10_effect)(void *, SIZE_T, UINT, ID3D10Device *, ID3D10EffectPool *,
+            ID3D10Effect **);
     ID3D10EffectBlendVariable *blend;
     struct device_desc device_desc;
     ID3D10EffectVariable *v;
@@ -833,6 +835,7 @@ static void test_fx_4_1_blend_state(void)
     D3D10_BLEND_DESC desc;
     ID3D10Effect *effect;
     ID3D10BlendState *bs;
+    HMODULE d3d10;
     ULONG refcount;
     unsigned int i;
     HRESULT hr;
@@ -842,6 +845,23 @@ static void test_fx_4_1_blend_state(void)
         skip("Failed to create device, skipping tests.\n");
         return;
     }
+
+    if ((d3d10 = LoadLibraryA("d3d10.dll")))
+    {
+        create_d3d10_effect = (void *)GetProcAddress(d3d10, "D3D10CreateEffectFromMemory");
+        ok(!!create_d3d10_effect, "D3D10CreateEffectFromMemory is missing.\n");
+        if (create_d3d10_effect)
+        {
+            hr = create_d3d10_effect(fx_4_1_test_blend_state, fx_4_1_test_blend_state[6], 0,
+                    (ID3D10Device *)device, NULL, &effect);
+            ok(hr == E_FAIL, "Got unexpected hr %#lx from d3d10.dll.\n", hr);
+            if (SUCCEEDED(hr))
+                effect->lpVtbl->Release(effect);
+        }
+        FreeLibrary(d3d10);
+    }
+    else
+        win_skip("d3d10.dll is not available.\n");
 
     hr = create_effect(fx_4_1_test_blend_state, 0, device, NULL, &effect);
     todo_wine
