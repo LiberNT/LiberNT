@@ -31,6 +31,50 @@ static BOOL (WINAPI *pPathIsValidCharA)(char,DWORD);
 static BOOL (WINAPI *pPathIsValidCharW)(WCHAR,DWORD);
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
+#ifdef __REACTOS__
+static void test_PathIsContentTypeW(void)
+{
+    static const WCHAR html[] = L"text/html";
+    static const struct
+    {
+        const WCHAR *name;
+        const WCHAR *extension;
+        BOOL expected;
+    } cases[] =
+    {
+        {L"notes.htm", L".htm", TRUE},
+        {L"notes.HTML", L".HTML", TRUE},
+        {L"notes.txt", L".txt", FALSE},
+        {L"notes", NULL, FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result;
+
+        if (cases[i].extension)
+        {
+            WCHAR content_type[64];
+            DWORD size = sizeof(content_type);
+            LONG status = RegGetValueW(HKEY_CLASSES_ROOT, cases[i].extension, L"Content Type",
+                                       RRF_RT_REG_SZ, NULL, content_type, &size);
+            BOOL registered_html = status == ERROR_SUCCESS && !lstrcmpiW(content_type, html);
+
+            if (registered_html != cases[i].expected)
+            {
+                skip("Unexpected content type registration for %s\n", wine_dbgstr_w(cases[i].extension));
+                continue;
+            }
+        }
+
+        result = PathIsContentTypeW(cases[i].name, html);
+        ok(!!result == cases[i].expected, "%s: got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].name), result, cases[i].expected);
+    }
+}
+#endif
+
 static HRESULT (WINAPI *pPathCreateFromUrlW)(LPCWSTR, LPWSTR, LPDWORD, DWORD);
 static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
 static BOOL    (WINAPI *pPathAppendA)(LPSTR, LPCSTR);
@@ -2086,6 +2130,9 @@ START_TEST(path)
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
     pPathCombineW = (void*)GetProcAddress(hShlwapi, "PathCombineW");
     pPathIsValidCharA = (void*)GetProcAddress(hShlwapi, (LPSTR)455);
+#ifdef __REACTOS__
+    test_PathIsContentTypeW();
+#endif
     pPathIsValidCharW = (void*)GetProcAddress(hShlwapi, (LPSTR)456);
     pPathAppendA = (void*)GetProcAddress(hShlwapi, "PathAppendA");
     pPathUnExpandEnvStringsA = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsA");
