@@ -86,6 +86,7 @@ extern void func_ProcessorAffinity(void);
 extern void func_ProcessorGroups(void);
 extern void func_EmulatedProcess(void);
 extern void func_dosdev(void);
+extern void func_DateTimeBufferSizes(void);
 extern void func_DateTimeFormatFlags(void);
 extern void func_EnumDateTimeFormats(void);
 extern void func_EnumSystemCodePages(void);
@@ -371,6 +372,7 @@ const struct test winetest_testlist[] =
     { "ProcessorGroups",             func_ProcessorGroups },
     { "EmulatedProcess",             func_EmulatedProcess },
     { "dosdev",                      func_dosdev },
+    { "DateTimeBufferSizes",          func_DateTimeBufferSizes },
     { "DateTimeFormatFlags",         func_DateTimeFormatFlags },
     { "EnumDateTimeFormats",         func_EnumDateTimeFormats },
     { "EnumSystemCodePages",         func_EnumSystemCodePages },
