@@ -219,6 +219,7 @@ extern void func_RtlGetProcessHeaps(void);
 extern void func_RtlHeapApis(void);
 extern void func_RtlGetProductInfo(void);
 extern void func_RtlGetThreadErrorMode(void);
+extern void func_RtlSetLastWin32Error(void);
 extern void func_RtlNtStatusToDosErrorNoTeb(void);
 extern void func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus(void);
 extern void func_RtlPlaceholderCompatibilityMode(void);
@@ -519,6 +520,7 @@ const struct test winetest_testlist[] =
     { "RtlHeapApis",                    func_RtlHeapApis },
     { "RtlGetProductInfo",              func_RtlGetProductInfo },
     { "RtlGetThreadErrorMode",          func_RtlGetThreadErrorMode },
+    { "RtlSetLastWin32Error", func_RtlSetLastWin32Error },
     { "RtlNtStatusToDosErrorNoTeb", func_RtlNtStatusToDosErrorNoTeb },
     { "RtlSetLastWin32ErrorAndNtStatusFromNtStatus", func_RtlSetLastWin32ErrorAndNtStatusFromNtStatus },
     { "RtlPlaceholderCompatibilityMode", func_RtlPlaceholderCompatibilityMode },
