@@ -100,6 +100,13 @@ void test_C_PathCch(void)
     }
 
     *szPathOut = UNICODE_NULL;
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"logs");
+    ok_hr(hr, S_OK);
+    hr = PathCchCombine(szPathOut, _countof(szPathOut), L"C:\\work", szPathOut);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\logs");
+
+    *szPathOut = UNICODE_NULL;
     hr = PathCchCombine(szPathOut, _countof(szPathOut), szExtraPath1, szExtraPath2);
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
