@@ -5,6 +5,7 @@ list(APPEND SOURCE
     LogonTypes.c
     Negotiate.c
     S4ULogon.c
+    TargetInfo.c
     testlist.c)
 
 add_executable(secur32_apitest ${SOURCE})
