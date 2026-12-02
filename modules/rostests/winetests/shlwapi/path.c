@@ -331,6 +331,31 @@ static void test_PathCreateFromUrl(void)
 }
 
 
+static void test_PathIsFileSpec(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        BOOL expect;
+    } cases[] =
+    {
+        {"report.txt", L"report.txt", TRUE},
+        {"work\\report.txt", L"work\\report.txt", FALSE},
+        {"C:\\report.txt", L"C:\\report.txt", FALSE},
+        {"report", L"report", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathIsFileSpecA(cases[i].ansi) == cases[i].expect,
+           "Unexpected PathIsFileSpecA result for %s.\n", cases[i].ansi);
+        ok(PathIsFileSpecW(cases[i].wide) == cases[i].expect,
+           "Unexpected PathIsFileSpecW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathIsUrl(void)
 {
     size_t i;
@@ -1902,6 +1927,7 @@ START_TEST(path)
 
     test_PathSearchAndQualify();
     test_PathCreateFromUrl();
+    test_PathIsFileSpec();
     test_PathIsUrl();
 
     test_PathAddBackslash();
