@@ -39,6 +39,7 @@ typedef BOOLEAN *PBOOLEAN;
 
 #define TRUE 1
 #define FALSE 0
+#define MAXULONG UINT32_MAX
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
 #define STATUS_END_OF_FILE               ((NTSTATUS)0xC0000011)
