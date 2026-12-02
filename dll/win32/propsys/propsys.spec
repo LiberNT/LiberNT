@@ -62,7 +62,7 @@
 @ stub InitVariantFromUInt32Array
 @ stub InitVariantFromUInt64Array
 @ stub InitVariantFromVariantArrayElem
-@ stub PSCoerceToCanonicalValue
+@ stdcall PSCoerceToCanonicalValue(ptr ptr)
 @ stub PSCreateAdapterFromPropertyStore
 @ stub PSCreateDelayedMultiplexPropertyStore
 @ stdcall PSCreateMemoryPropertyStore(ptr ptr)
