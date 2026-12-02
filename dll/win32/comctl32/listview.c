@@ -333,6 +333,9 @@ typedef struct tagLISTVIEW_INFO
   COLORREF clrBk;
   COLORREF clrText;
   COLORREF clrTextBk;
+#ifdef __REACTOS__
+  COLORREF clrPaintBk;          /* background color the parent selected at CDDS_PREPAINT, or CLR_DEFAULT */
+#endif
   HBITMAP hBkBitmap;
 
   /* font */
@@ -1248,8 +1251,14 @@ static void prepaint_setup (const LISTVIEW_INFO *infoPtr, HDC hdc, const NMLVCUS
         }
     }
 
+#ifdef __REACTOS__
+    /* A background color the parent selected at CDDS_PREPAINT stays the default one of the paint */
+    if (backcolor == CLR_DEFAULT)
+        backcolor = infoPtr->clrPaintBk != CLR_DEFAULT ? infoPtr->clrPaintBk : comctl32_color.clrWindow;
+#else
     if (backcolor == CLR_DEFAULT)
         backcolor = comctl32_color.clrWindow;
+#endif
     if (textcolor == CLR_DEFAULT)
         textcolor = comctl32_color.clrWindowText;
 
@@ -5840,7 +5849,16 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
     SetBkMode(hdc, TRANSPARENT);
     GetClientRect(infoPtr->hwndSelf, &rcClient);
     customdraw_fill(&nmlvcd, infoPtr, hdc, &rcClient, 0);
+#ifdef __REACTOS__
+    {
+        COLORREF clrBefore = GetBkColor(hdc);
+
+        cdmode = notify_customdraw(infoPtr, CDDS_PREPAINT, &nmlvcd);
+        infoPtr->clrPaintBk = GetBkColor(hdc) != clrBefore ? GetBkColor(hdc) : CLR_DEFAULT;
+    }
+#else
     cdmode = notify_customdraw(infoPtr, CDDS_PREPAINT, &nmlvcd);
+#endif
     if (cdmode & CDRF_SKIPDEFAULT) goto enddraw;
 
     /* nothing to draw */
@@ -5892,6 +5910,9 @@ enddraw:
 
     if (cdmode & CDRF_NOTIFYPOSTPAINT)
 	notify_postpaint(infoPtr, &nmlvcd);
+#ifdef __REACTOS__
+    infoPtr->clrPaintBk = CLR_DEFAULT;
+#endif
 
     if(hbmp) {
         BitBlt(hdcOrig, infoPtr->rcList.left, infoPtr->rcList.top,
@@ -10392,6 +10413,9 @@ static LRESULT LISTVIEW_NCCreate(HWND hwnd, WPARAM wParam, const CREATESTRUCTW *
   infoPtr->clrBk = CLR_NONE;
   infoPtr->clrText = CLR_DEFAULT;
   infoPtr->clrTextBk = CLR_DEFAULT;
+#ifdef __REACTOS__
+  infoPtr->clrPaintBk = CLR_DEFAULT;
+#endif
   LISTVIEW_SetBkColor(infoPtr, comctl32_color.clrWindow);
 
   /* set default values */
