@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test per-process memory accounting in SystemProcessInformation
- * COPYRIGHT:   Copyright 2026 xor <xor@example.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
  */
 
 #include "precomp.h"
