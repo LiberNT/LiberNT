@@ -2543,6 +2543,7 @@ INT CDECL wcsncpy_s( wchar_t *dst, size_t elem, const wchar_t *src, size_t count
     }
     else if (!elem)
     {
+        MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
         *dst = 0;
         return ERANGE;
     }
@@ -2572,6 +2573,7 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
         if ((*ptr++ = *src++) == '\0') return 0;
     }
     /* not enough space */
+    MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
     dst[0] = '\0';
     return ERANGE;
 }

@@ -1342,6 +1342,7 @@ int __cdecl strncpy_s( char *dst, size_t elem, const char *src, size_t count )
     }
     else if (!elem)
     {
+        MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
         *dst = 0;
         return ERANGE;
     }
