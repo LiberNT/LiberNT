@@ -127,6 +127,7 @@ static void TestEncode(void)
     static const WCHAR Input[] = {L'A', 0x00e9, 0xd83d, 0xde00, L'Z'};
     static const char Expected[] = "A\xc3\xa9\xf0\x9f\x98\x80Z";
     char Buffer[16] = {0};
+    int32_t Offsets[ARRAYSIZE(Buffer)] = {0};
     char *Target = Buffer;
     const WCHAR *Source = Input;
     int32_t Status = 0;
@@ -137,19 +138,26 @@ static void TestEncode(void)
     if (!Converter)
         return;
 
-    pucnv_fromUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 3, NULL, 0, &Status);
+    pucnv_fromUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 3, Offsets, 0, &Status);
     Pending = pucnv_fromUCountPending(Converter, &Status);
     ok(Status <= 0, "Encoding the first chunk failed, status %d\n", Status);
     ok_ptr(Source, Input + 3);
     ok_ptr(Target, Buffer + 3);
     ok_int(Pending, 1);
+    ok_int(Offsets[0], 0);
+    ok_int(Offsets[1], 1);
+    ok_int(Offsets[2], 1);
 
-    pucnv_fromUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + ARRAYSIZE(Input), NULL, 1, &Status);
+    pucnv_fromUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + ARRAYSIZE(Input),
+                      Offsets + (Target - Buffer), 1, &Status);
     Pending = pucnv_fromUCountPending(Converter, &Status);
     ok(Status <= 0, "Encoding the final chunk failed, status %d\n", Status);
     ok_ptr(Source, Input + ARRAYSIZE(Input));
     ok_ptr(Target, Buffer + sizeof(Expected) - 1);
     ok_int(Pending, 0);
+    for (UINT i = 3; i < 7; ++i)
+        ok_int(Offsets[i], -1);
+    ok_int(Offsets[7], 1);
     ok(!memcmp(Buffer, Expected, sizeof(Expected) - 1), "Incorrect UTF-8 output\n");
 
     pucnv_close(Converter);
