@@ -1834,6 +1834,98 @@ TestBypassIoVeto(VOID)
     ExFreePoolWithTag(Output, 'xEtF');
 }
 
+static const GUID TagGuid = { 0x1b2c3d4e, 0x5f60, 0x4718, { 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x09 } };
+static const GUID OtherTagGuid = { 0x2b2c3d4e, 0x5f60, 0x4718, { 0x92, 0xa3, 0xb4, 0xc5, 0xd6, 0xe7, 0xf8, 0x09 } };
+#define TEST_REPARSE_TAG 0x0000BEEF
+
+static
+NTSTATUS
+QueryReparse(
+    _In_ HANDLE File,
+    _Out_writes_bytes_(512) PREPARSE_GUID_DATA_BUFFER Buffer,
+    _Out_ PULONG_PTR Information)
+{
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    RtlFillMemory(Buffer, 512, 0x55);
+    IoStatus.Information = 0x5555;
+    Status = ZwFsControlFile(File, NULL, NULL, NULL, &IoStatus, FSCTL_GET_REPARSE_POINT, NULL, 0, Buffer, 512);
+    *Information = IoStatus.Information;
+    return Status;
+}
+
+static
+VOID
+TestTagFile(
+    _In_ PFLT_INSTANCE Instance)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\TagFltMgrExtras.tmp");
+    static const GUID NullGuid = { 0 };
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PREPARSE_GUID_DATA_BUFFER Buffer;
+    PFILE_OBJECT FileObject;
+    ULONG_PTR Information;
+    UCHAR Data[6] = "hello";
+    HANDLE File;
+    NTSTATUS Status;
+
+    Buffer = ExAllocatePoolZero(NonPagedPoolNx, 512, 'xEtF');
+    ok(Buffer != NULL, "no buffer\n");
+    if (Buffer == NULL)
+        return;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, 'xEtF');
+        return;
+    }
+    Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_eq_hex(FltTagFile(Instance, FileObject, TEST_REPARSE_TAG, NULL, Data, 6), STATUS_INVALID_PARAMETER);
+        ok_eq_hex(FltTagFile(Instance, FileObject, TEST_REPARSE_TAG, (GUID *)&NullGuid, Data, 6),
+                  STATUS_INVALID_PARAMETER);
+        ok_eq_hex(FltUntagFile(Instance, FileObject, TEST_REPARSE_TAG, NULL), STATUS_INVALID_PARAMETER);
+        ok_eq_hex(FltTagFileEx(Instance, FileObject, TEST_REPARSE_TAG, NULL, Data, 6, 0, NULL, 0),
+                  STATUS_INVALID_PARAMETER);
+        ok_eq_hex(FltTagFileEx(Instance, FileObject, TEST_REPARSE_TAG, (GUID *)&TagGuid, Data, 6, TEST_REPARSE_TAG,
+                               NULL, 0), STATUS_INVALID_PARAMETER);
+        Status = QueryReparse(File, Buffer, &Information);
+        ok(!NT_SUCCESS(Status), "an untagged file has a reparse point: %lx\n", Status);
+
+        Status = FltTagFile(Instance, FileObject, TEST_REPARSE_TAG, (GUID *)&TagGuid, Data, 6);
+        if (NT_SUCCESS(Status))
+        {
+            ok_eq_hex(QueryReparse(File, Buffer, &Information), STATUS_SUCCESS);
+            ok_eq_ulongptr(Information, REPARSE_GUID_DATA_BUFFER_HEADER_SIZE + 6);
+            ok_eq_ulong(Buffer->ReparseTag, (ULONG)TEST_REPARSE_TAG);
+            ok_eq_uint(Buffer->ReparseDataLength, 6);
+            ok_eq_uint(Buffer->Reserved, 0);
+            ok(IsEqualGUID(&Buffer->ReparseGuid, &TagGuid), "the reparse GUID differs\n");
+            ok(RtlEqualMemory(Buffer->GenericReparseBuffer.DataBuffer, Data, 6), "the reparse data differs\n");
+            ok(!NT_SUCCESS(FltUntagFile(Instance, FileObject, TEST_REPARSE_TAG, (GUID *)&OtherTagGuid)),
+               "a tag with another GUID was removed\n");
+            ok_eq_hex(FltUntagFile(Instance, FileObject, TEST_REPARSE_TAG, (GUID *)&TagGuid), STATUS_SUCCESS);
+            ok_eq_hex(QueryReparse(File, Buffer, &Information), STATUS_NOT_A_REPARSE_POINT);
+        }
+        else
+        {
+            Status = QueryReparse(File, Buffer, &Information);
+            ok(!NT_SUCCESS(Status), "a refused tag left a reparse point: %lx\n", Status);
+        }
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(File);
+    ExFreePoolWithTag(Buffer, 'xEtF');
+}
+
 static
 VOID
 TestRun(VOID)
@@ -1899,6 +1991,7 @@ TestRun(VOID)
             {
                 TestFlushAndQuota(OwnInstance, FileObject, File);
                 TestFastIoMdl(OwnInstance);
+                TestTagFile(OwnInstance);
                 FltObjectDereference(OwnInstance);
                 OwnInstance = NULL;
             }

@@ -260,12 +260,12 @@
  @ stdcall FltSupportsFileContextsEx(ptr ptr)
  @ stdcall FltSupportsStreamContexts(ptr)
  @ stdcall FltSupportsStreamHandleContexts(ptr)
- @ stub FltTagFile
- @ stub FltTagFileEx
+ @ stdcall FltTagFile(ptr ptr long ptr ptr long)
+ @ stdcall FltTagFileEx(ptr ptr long ptr ptr long long ptr long)
  @ stdcall FltUninitializeFileLock(ptr)
  @ stdcall FltUninitializeOplock(ptr)
  @ stdcall FltUnloadFilter(ptr)
- @ stub FltUntagFile
+ @ stdcall FltUntagFile(ptr ptr long ptr)
  @ stdcall FltVetoBypassIo(ptr ptr long ptr)
  @ stdcall FltWriteFile(ptr ptr ptr long ptr long ptr ptr ptr)
  @ stdcall FltWriteFileEx(ptr ptr ptr long ptr long ptr ptr ptr ptr ptr)

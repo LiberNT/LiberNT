@@ -1861,3 +1861,159 @@ FltCreateSystemVolumeInformationFolder(
     ExFreePoolWithTag(Root.Buffer, FLT_TAG_NAME);
     return Status;
 }
+
+static
+BOOLEAN
+FltpReparseGuidValid(
+    _In_ ULONG Tag,
+    _In_opt_ CONST GUID *Guid)
+{
+    static CONST GUID NullGuid = { 0 };
+
+    if (IsReparseTagMicrosoft(Tag))
+        return TRUE;
+    return (Guid != NULL && !IsEqualGUID(Guid, &NullGuid)) ? TRUE : FALSE;
+}
+
+static
+NTSTATUS
+FltpReparseFsctl(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FsControlCode,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    PFLT_CALLBACK_DATA Data;
+    NTSTATUS Status;
+
+    Status = FltAllocateCallbackData(Instance, FileObject, &Data);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Data->Iopb->MajorFunction = IRP_MJ_FILE_SYSTEM_CONTROL;
+    Data->Iopb->MinorFunction = IRP_MN_USER_FS_REQUEST;
+    Data->Iopb->Parameters.FileSystemControl.Buffered.FsControlCode = FsControlCode;
+    Data->Iopb->Parameters.FileSystemControl.Buffered.SystemBuffer = Buffer;
+    Data->Iopb->Parameters.FileSystemControl.Buffered.InputBufferLength = Length;
+    Data->Iopb->IrpFlags |= IRP_NOCACHE;
+    FltPerformSynchronousIo(Data);
+    Status = Data->IoStatus.Status;
+    FltFreeCallbackData(Data);
+    return Status;
+}
+
+static
+ULONG
+FltpBuildReparseBuffer(
+    _Out_writes_bytes_(8 + 16 + DataBufferLength) PUCHAR Buffer,
+    _In_ ULONG FileTag,
+    _In_opt_ CONST GUID *Guid,
+    _In_reads_bytes_opt_(DataBufferLength) CONST VOID *DataBuffer,
+    _In_ USHORT DataBufferLength)
+{
+    ULONG Header = (Guid != NULL) ? REPARSE_GUID_DATA_BUFFER_HEADER_SIZE : REPARSE_DATA_BUFFER_HEADER_SIZE;
+
+    *(PULONG)Buffer = FileTag;
+    *(PUSHORT)(Buffer + 4) = DataBufferLength;
+    *(PUSHORT)(Buffer + 6) = 0;
+    if (Guid != NULL)
+        RtlCopyMemory(Buffer + 8, Guid, sizeof(GUID));
+    if (DataBufferLength != 0)
+        RtlCopyMemory(Buffer + Header, DataBuffer, DataBufferLength);
+    return Header + DataBufferLength;
+}
+
+NTSTATUS
+FLTAPI
+FltTagFile(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FileTag,
+    _In_opt_ GUID *Guid,
+    _In_reads_bytes_(DataBufferLength) PVOID DataBuffer,
+    _In_ USHORT DataBufferLength)
+{
+    PUCHAR Buffer;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!FltpReparseGuidValid(FileTag, Guid))
+        return STATUS_INVALID_PARAMETER;
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, REPARSE_GUID_DATA_BUFFER_HEADER_SIZE + DataBufferLength,
+                                   FLT_TAG_GENERAL);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Length = FltpBuildReparseBuffer(Buffer, FileTag, Guid, DataBuffer, DataBufferLength);
+    Status = FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_SET_REPARSE_POINT, Buffer, Length);
+    ExFreePoolWithTag(Buffer, FLT_TAG_GENERAL);
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltTagFileEx(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FileTag,
+    _In_opt_ GUID *Guid,
+    _In_reads_bytes_(DataBufferLength) PVOID DataBuffer,
+    _In_ USHORT DataBufferLength,
+    _In_ ULONG ExistingFileTag,
+    _In_opt_ GUID *ExistingGuid,
+    _In_ ULONG Flags)
+{
+    PREPARSE_DATA_BUFFER_EX Header;
+    PUCHAR Buffer;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!FltpReparseGuidValid(FileTag, Guid) ||
+        (ExistingFileTag != 0 && !FltpReparseGuidValid(ExistingFileTag, ExistingGuid)))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer) +
+                                       REPARSE_GUID_DATA_BUFFER_HEADER_SIZE + DataBufferLength,
+                                   FLT_TAG_GENERAL);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Header = (PREPARSE_DATA_BUFFER_EX)Buffer;
+    RtlZeroMemory(Header, FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer));
+    Header->Flags = Flags;
+    Header->ExistingReparseTag = ExistingFileTag;
+    if (ExistingGuid != NULL)
+        Header->ExistingReparseGuid = *ExistingGuid;
+    Length = FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer) +
+             FltpBuildReparseBuffer(Buffer + FIELD_OFFSET(REPARSE_DATA_BUFFER_EX, ReparseDataBuffer), FileTag, Guid,
+                                    DataBuffer, DataBufferLength);
+    Status = FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_SET_REPARSE_POINT_EX, Buffer, Length);
+    ExFreePoolWithTag(Buffer, FLT_TAG_GENERAL);
+    return Status;
+}
+
+NTSTATUS
+FLTAPI
+FltUntagFile(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG FileTag,
+    _In_opt_ GUID *Guid)
+{
+    UCHAR Buffer[REPARSE_GUID_DATA_BUFFER_HEADER_SIZE];
+    ULONG Length;
+
+    PAGED_CODE();
+
+    if (!FltpReparseGuidValid(FileTag, Guid))
+        return STATUS_INVALID_PARAMETER;
+
+    Length = FltpBuildReparseBuffer(Buffer, FileTag, Guid, NULL, 0);
+    return FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_DELETE_REPARSE_POINT, Buffer, Length);
+}
