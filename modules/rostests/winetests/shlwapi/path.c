@@ -1411,6 +1411,67 @@ static void test_PathCommonPrefixA(void)
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
 }
 
+static void test_PathGetArgs(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        unsigned int offset;
+    } cases[] =
+    {
+        {"tool.exe", L"tool.exe", 8},
+        {"tool.exe /s", L"tool.exe /s", 9},
+        {"\"C:\\Program Files\\tool.exe\" /quiet", L"\"C:\\Program Files\\tool.exe\" /quiet", 28},
+        {"tool.exe   /s", L"tool.exe   /s", 11},
+        {"tool.exe   ", L"tool.exe   ", 11},
+        {"tool.exe\t/s", L"tool.exe\t/s", 11},
+        {"tool.exe \t /s", L"tool.exe \t /s", 9},
+        {"\"C:\\Program Files\\tool.exe\"   /quiet", L"\"C:\\Program Files\\tool.exe\"   /quiet", 30},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathGetArgsA(cases[i].ansi) == cases[i].ansi + cases[i].offset,
+           "PathGetArgsA returned an unexpected position for %s.\n", cases[i].ansi);
+        ok(PathGetArgsW(cases[i].wide) == cases[i].wide + cases[i].offset,
+           "PathGetArgsW returned an unexpected position for %s.\n", cases[i].ansi);
+    }
+}
+
+static void test_PathRemoveArgs(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expectedW;
+    } cases[] =
+    {
+        {"tool.exe   /s", L"tool.exe   /s", "tool.exe", L"tool.exe"},
+        {"tool.exe   ", L"tool.exe   ", "tool.exe", L"tool.exe"},
+        {"\"C:\\Program Files\\tool.exe\"   /quiet", L"\"C:\\Program Files\\tool.exe\"   /quiet", "\"C:\\Program Files\\tool.exe\"", L"\"C:\\Program Files\\tool.exe\""},
+        {"tool.exe /s", L"tool.exe /s", "tool.exe", L"tool.exe"},
+    };
+    unsigned int i;
+    char ansi[MAX_PATH];
+    WCHAR wide[MAX_PATH];
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathRemoveArgsA(ansi);
+        PathRemoveArgsW(wide);
+        ok(!strcmp(ansi, cases[i].expected), "PathRemoveArgsA returned %s for %s.\n",
+           ansi, cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].expectedW), "PathRemoveArgsW returned %s for %s.\n",
+           wine_dbgstr_w(wide), cases[i].ansi);
+    }
+}
+
 static void test_PathUnquoteSpaces(void)
 {
     int i;
@@ -1807,6 +1868,8 @@ START_TEST(path)
     test_PathFindExtensionA();
     test_PathBuildRootA();
     test_PathCommonPrefixA();
+    test_PathGetArgs();
+    test_PathRemoveArgs();
     test_PathUnquoteSpaces();
     test_PathGetDriveNumber();
     test_PathUnExpandEnvStrings();
