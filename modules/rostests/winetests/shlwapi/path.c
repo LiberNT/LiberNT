@@ -36,6 +36,31 @@ static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
 static BOOL    (WINAPI *pPathAppendA)(LPSTR, LPCSTR);
 static BOOL    (WINAPI *pPathUnExpandEnvStringsA)(LPCSTR, LPSTR, UINT);
 static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
+#ifdef __REACTOS__
+static void test_PathIsNetworkPathW(void)
+{
+    static const struct
+    {
+        const WCHAR *input;
+        BOOL expected;
+    } cases[] =
+    {
+        {L"\\\\server\\documents\\report.txt", TRUE},
+        {L"\\\\server\\documents\\r\u00e9sum\u00e9.txt", TRUE},
+        {L"notes\\report.txt", FALSE},
+        {L"\\Docs\\report.txt", FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result = PathIsNetworkPathW(cases[i].input);
+        ok(!!result == cases[i].expected, "%s: got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].input), result, cases[i].expected);
+    }
+}
+#endif
+
 static BOOL    (WINAPI *pPathIsRelativeA)(LPCSTR);
 static BOOL    (WINAPI *pPathIsRelativeW)(LPCWSTR);
 
@@ -2064,6 +2089,9 @@ START_TEST(path)
     pPathIsValidCharW = (void*)GetProcAddress(hShlwapi, (LPSTR)456);
     pPathAppendA = (void*)GetProcAddress(hShlwapi, "PathAppendA");
     pPathUnExpandEnvStringsA = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsA");
+#ifdef __REACTOS__
+    test_PathIsNetworkPathW();
+#endif
     pPathUnExpandEnvStringsW = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsW");
     pPathIsRelativeA = (void*)GetProcAddress(hShlwapi, "PathIsRelativeA");
     pPathIsRelativeW = (void*)GetProcAddress(hShlwapi, "PathIsRelativeW");
