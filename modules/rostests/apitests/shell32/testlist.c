@@ -25,6 +25,10 @@ extern void func_DriveDesktopShortcut(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
+extern void func_DesktopHideThisPC(void);
+extern void func_DesktopHideNetwork(void);
+extern void func_DesktopHideUsersFiles(void);
+extern void func_DesktopHideControlPanel(void);
 extern void func_DesktopNamespaceMenu(void);
 extern void func_DesktopRenameMnemonic(void);
 extern void func_DesktopProperties(void);
@@ -155,6 +159,10 @@ const struct test winetest_testlist[] =
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
+    { "DesktopHideThisPC", func_DesktopHideThisPC },
+    { "DesktopHideNetwork", func_DesktopHideNetwork },
+    { "DesktopHideUsersFiles", func_DesktopHideUsersFiles },
+    { "DesktopHideControlPanel", func_DesktopHideControlPanel },
     { "DesktopNamespaceMenu", func_DesktopNamespaceMenu },
     { "DesktopRenameMnemonic", func_DesktopRenameMnemonic },
     { "DesktopProperties", func_DesktopProperties },

@@ -11,6 +11,7 @@
 #include <ndk/rtlfuncs.h>
 #include <stdio.h>
 #include <shellutils.h>
+#include <shlguid_undoc.h>
 
 // We would normally use S_LESSTHAN and S_GREATERTHAN, but w2k3 returns numbers like 3 and -3...
 // So instead we check on the sign bit (compare result is the low word of the hresult).
@@ -764,4 +765,216 @@ START_TEST(DesktopRenameMnemonic)
     }
 
     CoUninitialize();
+}
+
+static const PCWSTR HideDesktopIconKeys[] =
+{
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu",
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel"
+};
+
+static LONG ReadDesktopHideValue(PCWSTR key, PCWSTR name, DWORD *value)
+{
+    DWORD size = sizeof(*value);
+    LONG status = RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, NULL, value, &size);
+    return status == ERROR_PATH_NOT_FOUND ? ERROR_FILE_NOT_FOUND : status;
+}
+
+static BOOL WaitForDesktopDeleteMarker()
+{
+    ULONGLONG start = GetTickCount64();
+    BOOL released = FALSE;
+    while (GetTickCount64() - start < 120000)
+    {
+        if (!(GetAsyncKeyState(VK_F8) & 0x8000))
+            released = TRUE;
+        else if (released)
+            return TRUE;
+        Sleep(25);
+    }
+    return FALSE;
+}
+
+static HRESULT BindDesktopNamespace(IShellFolder *desktop, PCWSTR parsingName, int namespaceCsidl)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    HRESULT hr = namespaceCsidl < 0 ? SHParseDisplayName(parsingName, NULL, &pidl, 0, NULL) :
+                                    SHGetSpecialFolderLocation(NULL, namespaceCsidl, &pidl);
+    if (FAILED(hr))
+        return hr;
+    CComPtr<IShellFolder> folder;
+    return desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &folder));
+}
+
+static void CheckDesktopIconDelete(IShellFolder *desktop, REFCLSID clsid, PCSTR name, int namespaceCsidl)
+{
+    WCHAR parsingName[41] = L"::";
+    PWSTR valueName = parsingName + 2;
+    int length = StringFromGUID2(clsid, valueName, _countof(parsingName) - 2);
+    ok(length == 39, "StringFromGUID2 returned %d\n", length);
+    if (length != 39)
+        return;
+
+    DWORD original[_countof(HideDesktopIconKeys)] = {};
+    LONG originalStatus[_countof(HideDesktopIconKeys)];
+    for (UINT i = 0; i < _countof(HideDesktopIconKeys); ++i)
+    {
+        originalStatus[i] = ReadDesktopHideValue(HideDesktopIconKeys[i], valueName, &original[i]);
+        BOOL readable = originalStatus[i] == ERROR_SUCCESS || originalStatus[i] == ERROR_FILE_NOT_FOUND;
+        ok(readable, "Reading the original desktop preference %u returned %ld\n", i, originalStatus[i]);
+        if (!readable)
+            return;
+    }
+
+    HRESULT hr = BindDesktopNamespace(desktop, parsingName, namespaceCsidl);
+    ok(hr == S_OK, "Binding the %s namespace before Delete returned %#lx\n", name, hr);
+    if (hr != S_OK)
+        return;
+
+    trace("On the desktop open the %s icon's classic context menu, choose Delete if present, then press F8.\n", name);
+    fflush(stdout);
+    BOOL marked = WaitForDesktopDeleteMarker();
+    ok(marked, "Timed out waiting for the desktop action\n");
+
+    UINT changed = 0, hiddenCount = 0;
+    BOOL changedKeys[_countof(HideDesktopIconKeys)] = {};
+    for (UINT i = 0; i < _countof(HideDesktopIconKeys); ++i)
+    {
+        DWORD hidden = 0;
+        LONG status = ReadDesktopHideValue(HideDesktopIconKeys[i], valueName, &hidden);
+        if (status == ERROR_SUCCESS && hidden == 1)
+            ++hiddenCount;
+        if (status == originalStatus[i] && (status != ERROR_SUCCESS || hidden == original[i]))
+            continue;
+
+        changedKeys[i] = TRUE;
+        ++changed;
+        ok(status == ERROR_SUCCESS && hidden == 1, "Changed hide preference %u is %lu (status %ld)\n", i, hidden, status);
+        trace("Changed desktop preference %u (0 classic, 1 modern)\n", i);
+    }
+
+    if (marked)
+    {
+        ok(changed && hiddenCount == _countof(HideDesktopIconKeys),
+           "Expected both desktop preferences to hide %s, got %u hidden and %u changed\n", name, hiddenCount, changed);
+        hr = BindDesktopNamespace(desktop, parsingName, namespaceCsidl);
+        ok(hr == S_OK, "Binding the %s namespace after Delete returned %#lx\n", name, hr);
+    }
+
+    for (UINT i = 0; i < _countof(HideDesktopIconKeys); ++i)
+    {
+        if (!changedKeys[i])
+            continue;
+
+        HKEY key;
+        LONG restored = RegOpenKeyExW(HKEY_CURRENT_USER, HideDesktopIconKeys[i], 0, KEY_SET_VALUE, &key);
+        if (restored == ERROR_SUCCESS)
+        {
+            if (originalStatus[i] == ERROR_SUCCESS)
+                restored = RegSetValueExW(key, valueName, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&original[i]), sizeof(original[i]));
+            else
+                restored = RegDeleteValueW(key, valueName);
+            RegCloseKey(key);
+        }
+        ok(restored == ERROR_SUCCESS, "Restoring the desktop preference %u returned %ld\n", i, restored);
+    }
+
+    if (changed)
+    {
+        CComHeapPtr<ITEMIDLIST> desktopPidl;
+        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &desktopPidl)))
+            SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, desktopPidl, NULL);
+    }
+}
+
+static HRESULT GetNetworkDesktopClass(IShellFolder *desktop, CLSID &clsid)
+{
+    static const CLSID modernNetwork =
+        {0xf02c1a0d, 0xbe21, 0x4350, {0x88, 0xb0, 0x73, 0x67, 0xfc, 0x96, 0xef, 0x3c}};
+    CComPtr<IEnumIDList> entries;
+    HRESULT hr = desktop->EnumObjects(NULL, SHCONTF_FOLDERS, &entries);
+    if (hr != S_OK)
+        return hr;
+
+    BOOL found = FALSE;
+    for (;;)
+    {
+        CComHeapPtr<ITEMIDLIST> item;
+        hr = entries->Next(1, &item, NULL);
+        if (hr != S_OK)
+            break;
+
+        STRRET str;
+        WCHAR name[MAX_PATH];
+        if (FAILED(desktop->GetDisplayNameOf(item, SHGDN_FORPARSING, &str)) ||
+            FAILED(StrRetToBufW(&str, item, name, _countof(name))))
+            continue;
+
+        CLSID guid;
+        PCWSTR value = wcsrchr(name, L'{');
+        if (!value || FAILED(CLSIDFromString(value, &guid)) ||
+            (!IsEqualCLSID(guid, CLSID_NetworkPlaces) && !IsEqualCLSID(guid, modernNetwork)))
+            continue;
+
+        if (found && !IsEqualCLSID(clsid, guid))
+            return E_UNEXPECTED;
+        clsid = guid;
+        found = TRUE;
+    }
+
+    if (FAILED(hr))
+        return hr;
+    return found ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+}
+
+static void RunDesktopIconDelete(PCSTR name, REFCLSID defaultClass, BOOL resolveNetwork = FALSE, int namespaceCsidl = -1)
+{
+    if (!winetest_interactive)
+    {
+        skip("Run on an isolated interactive desktop with %s visible\n", name);
+        return;
+    }
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    {
+        CComPtr<IShellFolder> desktop;
+        hr = SHGetDesktopFolder(&desktop);
+        ok(hr == S_OK && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
+        if (hr == S_OK && desktop)
+        {
+            CLSID clsid = defaultClass;
+            if (resolveNetwork)
+            {
+                hr = GetNetworkDesktopClass(desktop, clsid);
+                ok(hr == S_OK, "Finding the desktop Network class returned %#lx\n", hr);
+            }
+            if (hr == S_OK)
+                CheckDesktopIconDelete(desktop, clsid, name, namespaceCsidl);
+        }
+    }
+    OleUninitialize();
+}
+
+START_TEST(DesktopHideThisPC)
+{
+    RunDesktopIconDelete("This PC", CLSID_MyComputer);
+}
+
+START_TEST(DesktopHideNetwork)
+{
+    RunDesktopIconDelete("Network", CLSID_NetworkPlaces, TRUE);
+}
+
+START_TEST(DesktopHideUsersFiles)
+{
+    RunDesktopIconDelete("User's Files", CLSID_UsersFilesFolder);
+}
+
+START_TEST(DesktopHideControlPanel)
+{
+    static const CLSID CLSID_ControlPanelStartupPage =
+        {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+    RunDesktopIconDelete("Control Panel", CLSID_ControlPanelStartupPage, FALSE, CSIDL_CONTROLS);
 }
