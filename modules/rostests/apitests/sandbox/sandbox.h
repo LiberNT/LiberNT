@@ -278,4 +278,9 @@ SbxChildFail(DWORD *Failures, DWORD Bit, const char *What, DWORD Error)
     }
 }
 
+DWORD
+SbxNetworkSummary(
+    _Out_writes_(Count) PSTR Buffer,
+    _In_ SIZE_T Count);
+
 #endif
