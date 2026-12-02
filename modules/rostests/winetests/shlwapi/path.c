@@ -39,6 +39,31 @@ static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
 static BOOL    (WINAPI *pPathIsRelativeA)(LPCSTR);
 static BOOL    (WINAPI *pPathIsRelativeW)(LPCWSTR);
 
+static void test_PathCanonicalizeW(void)
+{
+    static const struct
+    {
+        LPCWSTR input, expected;
+    } cases[] =
+    {
+        {L"C:\\Docs\\.\\report.txt", L"C:\\Docs\\report.txt"},
+        {L"D:\\Projects\\.\\Notes", L"D:\\Projects\\Notes"},
+        {L"C:\\Donn\u00e9es\\.\\photo.png", L"C:\\Donn\u00e9es\\photo.png"},
+        {L"archive\\.\\index.txt", L"archive\\index.txt"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH] = {0};
+        BOOL result = PathCanonicalizeW(path, cases[i].input);
+
+        ok(result, "Case %u, expected success.\n", i);
+        ok(result && !lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 /* ################ */
 
 static void test_PathFindExtensionW(void)
@@ -1484,6 +1509,8 @@ static void test_PathCanonicalizeA(void)
         "Expected 0xdeadbeef or ERROR_FILENAME_EXCED_RANGE, got %ld\n", GetLastError());
     }
     ok(lstrlenA(too_long) == LONG_LEN - 1, "Expected length LONG_LEN - 1, got %i\n", lstrlenA(too_long));
+
+    test_PathCanonicalizeW();
 }
 
 static void test_PathFindExtensionA(void)
