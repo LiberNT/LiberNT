@@ -1396,6 +1396,40 @@ static void test_PathBuildRootA(void)
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
 }
 
+static void test_PathRelativePathTo(void)
+{
+    static const struct
+    {
+        const char *from_a, *to_a;
+        const WCHAR *from_w, *to_w;
+        DWORD from_attributes;
+        BOOL success_a, success_w;
+        const char *expected_a;
+        const WCHAR *expected_w;
+    } cases[] =
+    {
+        {"C:\\a", "C:\\a\\file.txt", L"C:\\a", L"C:\\a\\file.txt", FILE_ATTRIBUTE_DIRECTORY, TRUE, TRUE, ".\\file.txt", L".\\file.txt"},
+        {"C:\\a", "C:\\b\\file.txt", L"C:\\a", L"C:\\b\\file.txt", FILE_ATTRIBUTE_DIRECTORY, TRUE, TRUE, "..\\b\\file.txt", L"..\\b\\file.txt"},
+        {"C:\\a\\old.txt", "C:\\a\\file.txt", L"C:\\a\\old.txt", L"C:\\a\\file.txt", FILE_ATTRIBUTE_NORMAL, TRUE, TRUE, ".\\file.txt", L".\\file.txt"},
+        {"C:\\a", "D:\\b\\file.txt", L"C:\\a", L"D:\\b\\file.txt", FILE_ATTRIBUTE_DIRECTORY, FALSE, FALSE, "", L""},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH] = {0};
+        WCHAR wide[MAX_PATH] = {0};
+        BOOL result_a, result_w;
+
+        result_a = PathRelativePathToA(ansi, cases[i].from_a, cases[i].from_attributes, cases[i].to_a, FILE_ATTRIBUTE_NORMAL);
+        result_w = PathRelativePathToW(wide, cases[i].from_w, cases[i].from_attributes, cases[i].to_w, FILE_ATTRIBUTE_NORMAL);
+        ok(!!result_a == cases[i].success_a && (!result_a || !lstrcmpA(ansi, cases[i].expected_a)),
+           "Unexpected PathRelativePathToA result for %s to %s.\n", cases[i].from_a, cases[i].to_a);
+        ok(!!result_w == cases[i].success_w && (!result_w || !lstrcmpW(wide, cases[i].expected_w)),
+           "Unexpected PathRelativePathToW result for %s to %s.\n", cases[i].from_a, cases[i].to_a);
+    }
+}
+
 static void test_PathCommonPrefixA(void)
 {
     char path1[MAX_PATH], path2[MAX_PATH];
@@ -2101,6 +2135,7 @@ START_TEST(path)
     test_PathCanonicalizeA();
     test_PathFindExtensionA();
     test_PathBuildRootA();
+    test_PathRelativePathTo();
     test_PathCommonPrefixA();
     test_PathUnquoteSpaces();
     test_PathRenameExtension();
