@@ -17,6 +17,7 @@ on:
 permissions:
   contents: read
   actions: read
+  pages: read
 
 concurrency:
   group: try-online-${{ github.event.pull_request.number || 'master' }}
@@ -27,28 +28,37 @@ jobs:
     if: ${{ github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    outputs:
+      run: ${{ steps.build.outputs.run }}
     steps:
-    # A pull request checks its own tools against the newest master build
+    # Always the newest master build: an older build that finishes last must not replace a newer desktop
     - name: Find the build
       id: build
       env:
         GH_TOKEN: ${{ github.token }}
-        RUN: ${{ github.event.workflow_run.id || inputs.run }}
+        RUN: ${{ inputs.run }}
       run: |
         [ -n "$RUN" ] || RUN=$(gh run list -R "$GITHUB_REPOSITORY" -w Build -b master -e push -s success -L 1 --json databaseId -q '.[0].databaseId')
         case "$RUN" in ''|*[!0-9]*) echo "::error::no usable Build run: '$RUN'"; exit 1 ;; esac
         SHA=$(gh run view "$RUN" -R "$GITHUB_REPOSITORY" --json headSha -q .headSha)
+        if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          PAGES=$(gh api "repos/$GITHUB_REPOSITORY/pages" -q .html_url)
+          LIVE=$(curl -fsSL "${PAGES%/}/try/manifest.json" | jq -r '.commit // empty')
+          [ "$LIVE" != "${SHA::11}" ] || { echo "::notice::the desktop of ${SHA::11} is already published"; exit 0; }
+        fi
         echo "run=$RUN" >> "$GITHUB_OUTPUT"
         echo "sha=$SHA" >> "$GITHUB_OUTPUT"
         echo "short=${SHA::11}" >> "$GITHUB_OUTPUT"
 
     - uses: actions/checkout@v5
+      if: ${{ steps.build.outputs.run != '' }}
       with:
         fetch-depth: 0
         filter: blob:none
         sparse-checkout: sdk/tools/tryonline
 
     - name: Download the i386 disk image
+      if: ${{ steps.build.outputs.run != '' }}
       id: image
       env:
         GH_TOKEN: ${{ github.token }}
@@ -68,6 +78,7 @@ jobs:
 
     # The first boot in the browser goes straight to the desktop: v86 cannot restart the guest, so setup must not need a restart
     - name: Skip the first-boot setup pages
+      if: ${{ steps.build.outputs.run != '' }}
       run: |
         sudo apt-get install -y --no-install-recommends ntfs-3g
         START=$(sfdisk -J image/LiberNT.img | jq -e '[.partitiontable.partitions[] | select(.type == "7")][0].start')
@@ -78,10 +89,12 @@ jobs:
         sudo umount /mnt/libernt
 
     - uses: actions/setup-node@v5
+      if: ${{ steps.build.outputs.run != '' }}
       with:
         node-version: 22
 
     - name: Install v86 and Chromium
+      if: ${{ steps.build.outputs.run != '' }}
       working-directory: sdk/tools/tryonline
       run: |
         npm ci --no-audit --no-fund
@@ -98,6 +111,7 @@ jobs:
         EOF
 
     - name: Boot the image and save its desktop
+      if: ${{ steps.build.outputs.run != '' }}
       env:
         TRY_LOGS: try-logs
         TAG: ${{ steps.image.outputs.tag }}
@@ -106,7 +120,7 @@ jobs:
       run: node sdk/tools/tryonline/build.mjs image/LiberNT.img site/try "$TAG" "$SHORT" "$CONFIGURATION"
 
     - name: Keep the logs and screenshots
-      if: ${{ always() }}
+      if: ${{ always() && steps.build.outputs.run != '' }}
       uses: actions/upload-artifact@v7
       with:
         name: try-online-logs-${{ steps.build.outputs.short }}
@@ -114,7 +128,7 @@ jobs:
         if-no-files-found: ignore
 
     - name: Keep the desktop for publishing
-      if: ${{ github.event_name != 'pull_request' }}
+      if: ${{ github.event_name != 'pull_request' && steps.build.outputs.run != '' }}
       uses: actions/upload-artifact@v7
       with:
         name: try-online-site
@@ -123,7 +137,7 @@ jobs:
 
   publish:
     needs: desktop
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ github.event_name != 'pull_request' && needs.desktop.outputs.run != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
