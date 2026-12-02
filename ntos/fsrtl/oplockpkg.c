@@ -1534,6 +1534,9 @@ FsRtlpCheckOplockInternal(
 
     if (State == NULL) return STATUS_SUCCESS;
 
+    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
+        return STATUS_SUCCESS;
+
     Stack = IoGetCurrentIrpStackLocation(Irp);
 
     if (Stack->MajorFunction == IRP_MJ_CLEANUP)
@@ -1561,12 +1564,6 @@ FsRtlpCheckOplockInternal(
     {
         ExReleaseFastMutex(&State->Mutex);
         return STATUS_SUCCESS;
-    }
-
-    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
-    {
-        ExReleaseFastMutex(&State->Mutex);
-        return STATUS_OPLOCK_BREAK_IN_PROGRESS;
     }
 
     if ((FlagOn(Flags, OPLOCK_FLAG_BACK_OUT_ATOMIC_OPLOCK)) ||
