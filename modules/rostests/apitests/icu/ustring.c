@@ -89,6 +89,7 @@ static void TestDecode(void)
     static const char Input[] = "A\xc3\xa9\xf0\x9f\x98\x80Z";
     static const WCHAR Expected[] = {L'A', 0x00e9, 0xd83d, 0xde00, L'Z'};
     WCHAR Buffer[8] = {0};
+    int32_t Offsets[ARRAYSIZE(Buffer)] = {-2, -2, -2, -2, -2, -2, -2, -2};
     WCHAR *Target = Buffer;
     const char *Source = Input;
     int32_t Status = 0;
@@ -99,14 +100,18 @@ static void TestDecode(void)
     if (!Converter)
         return;
 
-    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 5, NULL, 0, &Status);
+    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 5, Offsets, 0, &Status);
     Pending = pucnv_toUCountPending(Converter, &Status);
     ok(Status <= 0, "Decoding the first chunk failed, status %d\n", Status);
     ok_ptr(Source, Input + 5);
     ok_ptr(Target, Buffer + 2);
     ok_int(Pending, 2);
+    ok_int(Offsets[0], 0);
+    ok_int(Offsets[1], 1);
+    ok_int(Offsets[2], -2);
 
-    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + sizeof(Input) - 1, NULL, 1, &Status);
+    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + sizeof(Input) - 1,
+                    NULL, 1, &Status);
     Pending = pucnv_toUCountPending(Converter, &Status);
     ok(Status <= 0, "Decoding the final chunk failed, status %d\n", Status);
     ok_ptr(Source, Input + sizeof(Input) - 1);
