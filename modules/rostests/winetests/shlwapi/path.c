@@ -1782,6 +1782,71 @@ static void test_PathIsRelativeA(void)
     }
 }
 
+static void test_PathIsDirectoryEmpty(void)
+{
+    static const BOOL expected[] = {TRUE, FALSE, FALSE, FALSE};
+    CHAR temp[MAX_PATH], dir[MAX_PATH], present[MAX_PATH], missing[MAX_PATH];
+    WCHAR wide_dir[MAX_PATH], wide_present[MAX_PATH], wide_missing[MAX_PATH];
+    const char *paths[] = {dir, dir, present, missing};
+    const WCHAR *wide_paths[] = {wide_dir, wide_dir, wide_present, wide_missing};
+    BOOL created = FALSE;
+    DWORD length;
+    unsigned int i;
+
+    length = GetTempPathA(ARRAY_SIZE(temp), temp);
+    if (!length || length >= ARRAY_SIZE(temp) || !GetTempFileNameA(temp, "lde", 0, dir))
+    {
+        win_skip("Could not reserve a temporary directory name.\n");
+        return;
+    }
+    if (!DeleteFileA(dir))
+    {
+        win_skip("Could not release the temporary filename.\n");
+        return;
+    }
+    if (lstrlenA(dir) + sizeof("\\missing.txt") > ARRAY_SIZE(present) || !CreateDirectoryA(dir, NULL))
+    {
+        win_skip("Could not create the temporary directory.\n");
+        return;
+    }
+    lstrcpyA(missing, dir);
+    lstrcatA(missing, "\\missing.txt");
+    if (!MultiByteToWideChar(CP_ACP, 0, dir, -1, wide_dir, ARRAY_SIZE(wide_dir)) ||
+        !MultiByteToWideChar(CP_ACP, 0, missing, -1, wide_missing, ARRAY_SIZE(wide_missing)))
+    {
+        win_skip("Could not convert the temporary paths.\n");
+        goto cleanup;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(expected); i++)
+    {
+        if (i == 1)
+        {
+            if (!GetTempFileNameA(dir, "lde", 0, present))
+            {
+                win_skip("Could not populate the temporary directory.\n");
+                break;
+            }
+            created = TRUE;
+            if (!MultiByteToWideChar(CP_ACP, 0, present, -1, wide_present, ARRAY_SIZE(wide_present)))
+            {
+                win_skip("Could not convert the temporary filename.\n");
+                break;
+            }
+        }
+        ok(!!PathIsDirectoryEmptyA(paths[i]) == expected[i],
+           "Unexpected PathIsDirectoryEmptyA result for case %u.\n", i);
+        ok(!!PathIsDirectoryEmptyW(wide_paths[i]) == expected[i],
+           "Unexpected PathIsDirectoryEmptyW result for case %u.\n", i);
+    }
+
+cleanup:
+    if (created && !DeleteFileA(present))
+        trace("Could not delete the temporary file.\n");
+    if (!RemoveDirectoryA(dir))
+        trace("Could not remove the temporary directory.\n");
+}
+
 static void test_PathIsRelativeW(void)
 {
     BOOL ret;
@@ -1977,6 +2042,7 @@ START_TEST(path)
     test_PathIsRoot();
     test_PathUnExpandEnvStrings();
     test_PathIsRelativeA();
+    test_PathIsDirectoryEmpty();
     test_PathIsRelativeW();
     test_PathStripPathA();
     test_PathIsUNC();
