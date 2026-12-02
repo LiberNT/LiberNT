@@ -86,12 +86,14 @@ PopThermalRelease(VOID)
     KeReleaseMutex(&PopThermalLock, FALSE);
 }
 
+#if DBG
 static
 BOOLEAN
 PopThermalLockHeld(VOID)
 {
     return PopThermalLock.OwnerThread == KeGetCurrentThread();
 }
+#endif
 
 static
 NTSTATUS
@@ -430,6 +432,7 @@ PopThermalSampleWorker(
 
     Queued = InterlockedExchange(&Zone->SampleQueued, FALSE);
     ASSERT(Queued == TRUE);
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Queued);
 
     PopThermalAcquire();
     if (!Zone->Removing)
