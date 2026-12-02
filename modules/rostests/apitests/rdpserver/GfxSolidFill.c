@@ -1,0 +1,180 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     Test the color the graphics pipeline sends for a tile of one color
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ */
+
+#include <apitest.h>
+#include <stdlib.h>
+#include <winpr/wtsapi.h>
+#include <freerdp/server/rdpgfx.h>
+#include <freerdp/codec/zgfx.h>
+#include "gfx.h"
+
+#define CAPS_ADVERTISE_BYTES 22
+#define TILE 64
+
+static BYTE ChannelObject[4096];
+static HANDLE ChannelEvent;
+static BYTE Incoming[64];
+static UINT32 IncomingSize;
+static ZGFX_CONTEXT *Decompressor;
+static BYTE FillPixel[4];
+static UINT32 Fills;
+
+static BOOL WINAPI FakeQuerySessionInformationA(HANDLE server, DWORD session, WTS_INFO_CLASS infoClass, LPSTR *buffer,
+                                                DWORD *returned)
+{
+    ULONG *id = malloc(sizeof(*id));
+    if (!id) return FALSE;
+    *id = 1;
+    *buffer = (LPSTR)id;
+    *returned = sizeof(*id);
+    return TRUE;
+}
+
+static HANDLE WINAPI FakeVirtualChannelOpenEx(DWORD session, LPSTR name, DWORD flags)
+{
+    return ChannelObject;
+}
+
+static BOOL WINAPI FakeVirtualChannelClose(HANDLE channel)
+{
+    return channel == ChannelObject;
+}
+
+static BOOL WINAPI FakeVirtualChannelQuery(HANDLE channel, WTS_VIRTUAL_CLASS virtualClass, PVOID *buffer, DWORD *returned)
+{
+    if (channel != ChannelObject) return FALSE;
+    if (virtualClass == WTSVirtualEventHandle)
+    {
+        HANDLE *event = malloc(sizeof(*event));
+        if (!event) return FALSE;
+        *event = ChannelEvent;
+        *buffer = event;
+        *returned = sizeof(*event);
+        return TRUE;
+    }
+    if (virtualClass == WTSVirtualChannelReady)
+    {
+        BOOL *ready = malloc(sizeof(*ready));
+        if (!ready) return FALSE;
+        *ready = TRUE;
+        *buffer = ready;
+        *returned = sizeof(*ready);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL WINAPI FakeVirtualChannelRead(HANDLE channel, ULONG timeout, PCHAR buffer, ULONG length, PULONG read)
+{
+    if (channel != ChannelObject) return FALSE;
+    if (!buffer)
+    {
+        *read = IncomingSize;
+        return TRUE;
+    }
+    if (length < IncomingSize) return FALSE;
+    memcpy(buffer, Incoming, IncomingSize);
+    *read = IncomingSize;
+    IncomingSize = 0;
+    return TRUE;
+}
+
+static BOOL WINAPI FakeVirtualChannelWrite(HANDLE channel, PCHAR buffer, ULONG length, PULONG written)
+{
+    BYTE *data = NULL;
+    UINT32 size = 0, offset = 0, pduLength;
+    if (channel != ChannelObject) return FALSE;
+    if (zgfx_decompress(Decompressor, (const BYTE *)buffer, length, &data, &size, 0) < 0) return FALSE;
+    while (offset + 8 <= size)
+    {
+        pduLength = data[offset + 4] | data[offset + 5] << 8 | data[offset + 6] << 16 | (UINT32)data[offset + 7] << 24;
+        if (pduLength < 8 || pduLength > size - offset) break;
+        if ((data[offset] | data[offset + 1] << 8) == RDPGFX_CMDID_SOLIDFILL && pduLength >= 14)
+        {
+            memcpy(FillPixel, data + offset + 10, sizeof(FillPixel));
+            ++Fills;
+        }
+        offset += pduLength;
+    }
+    free(data);
+    *written = length;
+    return TRUE;
+}
+
+static VOID WINAPI FakeFreeMemory(PVOID memory)
+{
+    free(memory);
+}
+
+static void Log(const char *format, ...)
+{
+}
+
+static void PutUInt16(BYTE *p, UINT16 value)
+{
+    p[0] = (BYTE)value;
+    p[1] = (BYTE)(value >> 8);
+}
+
+static void PutUInt32(BYTE *p, UINT32 value)
+{
+    PutUInt16(p, (UINT16)value);
+    PutUInt16(p + 2, (UINT16)(value >> 16));
+}
+
+/* A client that blends the fill color, as mstsc does, draws a fill with a zero XA byte black */
+START_TEST(GfxSolidFill)
+{
+    static WtsApiFunctionTable table;
+    static UINT32 Pixels[TILE * TILE];
+    GFX_TILE tile = { 0, 0, TILE, TILE };
+    RDP_GFX *gfx;
+    RECT refresh;
+    UINT32 i;
+
+    table.pQuerySessionInformationA = FakeQuerySessionInformationA;
+    table.pVirtualChannelOpenEx = FakeVirtualChannelOpenEx;
+    table.pVirtualChannelClose = FakeVirtualChannelClose;
+    table.pVirtualChannelQuery = FakeVirtualChannelQuery;
+    table.pVirtualChannelRead = FakeVirtualChannelRead;
+    table.pVirtualChannelWrite = FakeVirtualChannelWrite;
+    table.pFreeMemory = FakeFreeMemory;
+    ChannelEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Decompressor = zgfx_context_new(FALSE);
+    ok(ChannelEvent && Decompressor, "setup failed\n");
+    ok(WTSRegisterWtsApiFunctionTable(&table), "WTSRegisterWtsApiFunctionTable failed\n");
+    if (!ChannelEvent || !Decompressor) return;
+
+    gfx = GfxCreate((HANDLE)ChannelObject, NULL, Log, FALSE);
+    ok(gfx != NULL, "GfxCreate failed\n");
+    if (!gfx) return;
+    ok(GfxOpen(gfx), "GfxOpen failed\n");
+    PutUInt16(Incoming, RDPGFX_CMDID_CAPSADVERTISE);
+    PutUInt16(Incoming + 2, 0);
+    PutUInt32(Incoming + 4, CAPS_ADVERTISE_BYTES);
+    PutUInt16(Incoming + 8, 1);
+    PutUInt32(Incoming + 10, RDPGFX_CAPVERSION_107);
+    PutUInt32(Incoming + 14, 4);
+    PutUInt32(Incoming + 18, 0);
+    IncomingSize = CAPS_ADVERTISE_BYTES;
+    ok(GfxHandleMessages(gfx), "GfxHandleMessages failed\n");
+    ok(GfxActive(gfx), "the pipeline is not active\n");
+    ok(GfxResetSurface(gfx, TILE, TILE), "GfxResetSurface failed\n");
+
+    for (i = 0; i < ARRAYSIZE(Pixels); ++i)
+        Pixels[i] = 0x00123456;
+    Fills = 0;
+    ok(GfxSendFrame(gfx, (const BYTE *)Pixels, TILE * 4, NULL, 0, &tile, 1, &refresh), "GfxSendFrame failed\n");
+    ok(Fills == 1, "%lu solid fills for a tile of one color\n", (ULONG)Fills);
+    ok(FillPixel[0] == 0x56 && FillPixel[1] == 0x34 && FillPixel[2] == 0x12, "fill color %02x %02x %02x\n",
+       FillPixel[2], FillPixel[1], FillPixel[0]);
+    ok(FillPixel[3] == 0xFF, "the XA byte of the fill color is 0x%02x\n", FillPixel[3]);
+
+    GfxFree(gfx);
+    zgfx_context_free(Decompressor);
+    CloseHandle(ChannelEvent);
+}
