@@ -20,6 +20,8 @@ const SETTLE_MS = 60_000;
 const LIMIT_MS = +(process.env.TRY_LIMIT_MINUTES || 30) * 60_000;
 const WINDOW_MS = 5_000;
 const IDLE_WINDOWS = 4;
+// Measured: under 10 % halted while the desktop is drawn, 68-85 % once idle, and lower on slower hosts
+const IDLE_SHARE = 0.5;
 const STILL_WINDOWS = 3;
 const MIN_COLORS = 256;
 
@@ -126,7 +128,7 @@ for (;;) {
   const elapsed = Date.now() - started;
   console.log(`${Math.round(elapsed / 1000)} s: idle ${Math.round(found.idle * 100)} %, ${found.graphical ? `${found.width}x${found.height}, ${found.colors} colors` : "text mode"}`);
   const last = recent.slice(-Math.max(IDLE_WINDOWS, STILL_WINDOWS));
-  const idle = recent.length >= IDLE_WINDOWS && recent.slice(-IDLE_WINDOWS).every(item => item.idle >= 0.8);
+  const idle = recent.length >= IDLE_WINDOWS && recent.slice(-IDLE_WINDOWS).every(item => item.idle >= IDLE_SHARE);
   const still = recent.length >= STILL_WINDOWS && recent.slice(-STILL_WINDOWS).every(item => item.graphical && item.hash === found.hash);
   if (elapsed >= SETTLE_MS && idle && still && found.colors >= MIN_COLORS) break;
   if (elapsed > LIMIT_MS) {
@@ -195,6 +197,6 @@ await check.close();
 await browser.close();
 server.close();
 const final = restored.at(-1);
-if (!final.graphical || final.colors < MIN_COLORS || final.idle < 0.5)
+if (!final.graphical || final.colors < MIN_COLORS || final.idle < IDLE_SHARE)
   throw new Error(`the saved desktop does not come back: ${JSON.stringify(final)}`);
 console.log(`restored desktop: idle ${Math.round(final.idle * 100)} %, ${final.colors} colors; manifest ${JSON.stringify(manifest)}`);
