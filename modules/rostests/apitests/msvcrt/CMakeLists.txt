@@ -89,6 +89,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_strerror_s.c
     ../crt/underscore_case.c
     ../crt/_strlwr.c
+    ../crt/_strlwrupr_s.c
     ../crt/_strnicmp.c
     ../crt/_strset_s.c
     ../crt/_umask_s.c

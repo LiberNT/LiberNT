@@ -74,8 +74,14 @@ int CDECL _strlwr_s_l(char *str, size_t len, _locale_t locale)
     pthreadlocinfo locinfo;
     char *ptr = str;
 
-    if (!str || !len)
+    if (!str)
     {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    if (!len)
+    {
+        str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -153,8 +159,14 @@ int CDECL _strupr_s_l(char *str, size_t len, _locale_t locale)
     pthreadlocinfo locinfo;
     char *ptr = str;
 
-    if (!str || !len)
+    if (!str)
     {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    if (!len)
+    {
+        str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
