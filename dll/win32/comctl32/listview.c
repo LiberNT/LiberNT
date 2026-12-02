@@ -11091,8 +11091,10 @@ static LRESULT LISTVIEW_KillFocus(LISTVIEW_INFO *infoPtr)
     /* if we did not have the focus, there's nothing more to do */
     if (!infoPtr->bFocus) return 0;
    
+#if !defined(__REACTOS__) || __WINE_COMCTL32_VERSION == 6
     /* send NM_KILLFOCUS notification */
     if (!notify(infoPtr, NM_KILLFOCUS)) return 0;
+#endif
 
     /* if we have a focus rectangle, get rid of it */
     LISTVIEW_ShowFocusRect(infoPtr, FALSE);
@@ -11117,6 +11119,11 @@ static LRESULT LISTVIEW_KillFocus(LISTVIEW_INFO *infoPtr)
     /* invalidate the selected items before resetting focus flag */
     LISTVIEW_InvalidateSelectedItems(infoPtr);
     
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+    /* The version 5 control paints its new look at once and tells its parent after that */
+    UpdateWindow(infoPtr->hwndSelf);
+    notify(infoPtr, NM_KILLFOCUS);
+#endif
     return 0;
 }
 
@@ -11961,8 +11968,10 @@ static LRESULT LISTVIEW_SetFocus(LISTVIEW_INFO *infoPtr, HWND hwndLoseFocus)
     /* if we have the focus already, there's nothing to do */
     if (infoPtr->bFocus) return 0;
    
+#if !defined(__REACTOS__) || __WINE_COMCTL32_VERSION == 6
     /* send NM_SETFOCUS notification */
     if (!notify(infoPtr, NM_SETFOCUS)) return 0;
+#endif
 
     /* set window focus flag */
     infoPtr->bFocus = TRUE;
@@ -11973,6 +11982,11 @@ static LRESULT LISTVIEW_SetFocus(LISTVIEW_INFO *infoPtr, HWND hwndLoseFocus)
     /* redraw all visible selected items */
     LISTVIEW_InvalidateSelectedItems(infoPtr);
 
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+    /* The version 5 control paints its new look at once and tells its parent after that */
+    UpdateWindow(infoPtr->hwndSelf);
+    notify(infoPtr, NM_SETFOCUS);
+#endif
     return 0;
 }
 
