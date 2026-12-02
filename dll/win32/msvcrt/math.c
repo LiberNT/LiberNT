@@ -1349,7 +1349,11 @@ double CDECL ldexp(double num, int exp)
  */
 double CDECL _cabs(struct _complex num)
 {
+#ifdef __REACTOS__
   return _hypot(num.x, num.y);
+#else
+  return sqrt(num.x * num.x + num.y * num.y);
+#endif
 }
 
 /*********************************************************************
@@ -1858,7 +1862,9 @@ float CDECL nearbyintf(float x)
 
 #endif /* _MSVCR_VER>=120 */
 
+#ifdef __REACTOS__
 enum { ECVT_MAX_DIGITS = 347, FCVT_MAX_DIGITS = 347, EFCVT_BUFFER_SIZE = 355, FCVT_SIGNIFICANT_DIGITS = 17 };
+#endif
 
 /*********************************************************************
  *		_ecvt (MSVCRT.@)
@@ -1868,9 +1874,18 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
     int prec, len;
     thread_data_t *data = msvcrt_get_thread_data();
 
+#ifdef __REACTOS__
     ndigits = min(ndigits, ECVT_MAX_DIGITS);
     if (!data->efcvt_buffer)
         data->efcvt_buffer = malloc(EFCVT_BUFFER_SIZE);
+#else
+    /* FIXME: check better for overflow (native supports over 300 chars) */
+    ndigits = min( ndigits, 80 - 8); /* 8 : space for sign, dec point, "e",
+                                      * 4 for exponent and one for
+                                      * terminating '\0' */
+    if (!data->efcvt_buffer)
+        data->efcvt_buffer = malloc( 80 ); /* ought to be enough */
+#endif
 #ifdef __REACTOS__
     if (!data->efcvt_buffer)
         return NULL;
@@ -1879,7 +1894,11 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
     /* handle cases with zero ndigits or less */
     prec = ndigits;
     if( prec < 1) prec = 2;
+#ifdef __REACTOS__
     len = _snprintf(data->efcvt_buffer, ECVT_MAX_DIGITS + 8, "%.*le", prec - 1, number);
+#else
+    len = _snprintf(data->efcvt_buffer, 80, "%.*le", prec - 1, number);
+#endif
 
     if (data->efcvt_buffer[0] == '-') {
         memmove( data->efcvt_buffer, data->efcvt_buffer + 1, len-- );
@@ -1916,13 +1935,20 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
     char *result;
 
     if (!MSVCRT_CHECK_PMT(buffer != NULL)) return EINVAL;
+#ifdef __REACTOS__
     if (!MSVCRT_CHECK_PMT(length != 0)) return EINVAL;
 
     buffer[0] = '\0';
+#endif
     if (!MSVCRT_CHECK_PMT(decpt != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(sign != NULL)) return EINVAL;
+#ifdef __REACTOS__
     if (!MSVCRT_CHECK_PMT_ERR((size_t)(ndigits > 0 ? ndigits : 0) + 2 <= length, ERANGE))
         return ERANGE;
+#else
+    if (!MSVCRT_CHECK_PMT_ERR( length > 2, ERANGE )) return ERANGE;
+    if (!MSVCRT_CHECK_PMT_ERR(ndigits < (int)length - 1, ERANGE )) return ERANGE;
+#endif
 
     /* handle cases with zero ndigits or less */
     prec = ndigits;
@@ -1974,7 +2000,9 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
         result[ 0] = '\0';
     }
     memcpy( buffer, result, max(ndigits + 1, 1) );
+#ifdef __REACTOS__
     buffer[(ndigits > 0 ? (size_t)ndigits : 0) + 1] = '\0';
+#endif
     free( result );
     return 0;
 }
@@ -1982,6 +2010,7 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
 /***********************************************************************
  *		_fcvt  (MSVCRT.@)
  */
+#ifdef __REACTOS__
 static int fcvt_mantissa(double number, char mantissa[FCVT_SIGNIFICANT_DIGITS + 1], int *decpt)
 {
     char scientific[80];
@@ -2028,10 +2057,8 @@ char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
 
     if (!data->efcvt_buffer)
         data->efcvt_buffer = malloc(EFCVT_BUFFER_SIZE);
-#ifdef __REACTOS__
     if (!data->efcvt_buffer)
         return NULL;
-#endif
 
     *sign = signbit(number) ? 1 : 0;
 
@@ -2085,6 +2112,89 @@ char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
     TRACE("out=\"%s\"\n",data->efcvt_buffer);
     return data->efcvt_buffer;
 }
+#else
+char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
+{
+    thread_data_t *data = msvcrt_get_thread_data();
+    int stop, dec1, dec2;
+    char *ptr1, *ptr2, *first;
+    char buf[80]; /* ought to be enough */
+    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
+
+    if (!data->efcvt_buffer)
+        data->efcvt_buffer = malloc( 80 ); /* ought to be enough */
+#ifdef __REACTOS__
+    if (!data->efcvt_buffer)
+        return NULL;
+#endif
+
+    stop = _snprintf(buf, 80, "%.*f", ndigits < 0 ? 0 : ndigits, number);
+    ptr1 = buf;
+    ptr2 = data->efcvt_buffer;
+    first = NULL;
+    dec1 = 0;
+    dec2 = 0;
+
+    if (*ptr1 == '-') {
+        *sign = 1;
+        ptr1++;
+    } else *sign = 0;
+
+    /* For numbers below the requested resolution, work out where
+       the decimal point will be rather than finding it in the string */
+    if (number < 1.0 && number > 0.0) {
+	dec2 = log10(number + 1e-10);
+	if (-dec2 <= ndigits) dec2 = 0;
+    }
+
+    /* If requested digits is zero or less, we will need to truncate
+     * the returned string */
+    if (ndigits < 1) {
+	stop += ndigits;
+    }
+
+    while (*ptr1 == '0') ptr1++; /* Skip leading zeroes */
+    while (*ptr1 != '\0' && *ptr1 != decimal_separator) {
+	if (!first) first = ptr2;
+	if ((ptr1 - buf) < stop) {
+	    *ptr2++ = *ptr1++;
+	} else {
+	    ptr1++;
+	}
+	dec1++;
+    }
+
+    if (ndigits > 0) {
+	ptr1++;
+	if (!first) {
+	    while (*ptr1 == '0') { /* Process leading zeroes */
+		*ptr2++ = *ptr1++;
+		dec1--;
+	    }
+	}
+	while (*ptr1 != '\0') {
+	    if (!first) first = ptr2;
+	    *ptr2++ = *ptr1++;
+	}
+    }
+
+    *ptr2 = '\0';
+
+    /* We never found a non-zero digit, then our number is either
+     * smaller than the requested precision, or 0.0 */
+    if (!first) {
+	if (number > 0.0) {
+	    first = ptr2;
+	} else {
+	    first = data->efcvt_buffer;
+	    dec1 = 0;
+	}
+    }
+
+    *decpt = dec2 ? dec2 : dec1;
+    return first;
+}
+#endif
 
 /***********************************************************************
  *		_fcvt_s  (MSVCRT.@)
@@ -2173,6 +2283,7 @@ int CDECL _fcvt_s(char* outbuffer, size_t size, double number, int ndigits, int 
     return 0;
 }
 
+#ifdef __REACTOS__
 static int gcvt_decpt(double number)
 {
     double value = fabs(number), scale;
@@ -2278,6 +2389,23 @@ char * CDECL _gcvt( double number, int ndigit, char *buff )
     strcpy(buff, result);
     return buff;
 }
+#else
+char * CDECL _gcvt( double number, int ndigit, char *buff )
+{
+    if(!buff) {
+        *_errno() = EINVAL;
+        return NULL;
+    }
+
+    if(ndigit < 0) {
+        *_errno() = ERANGE;
+        return NULL;
+    }
+
+    sprintf(buff, "%.*g", ndigit, number);
+    return buff;
+}
+#endif
 
 /***********************************************************************
  *              _gcvt_s  (MSVCRT.@)
