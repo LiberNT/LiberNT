@@ -797,6 +797,31 @@ static void test_PathCombineA(void)
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
 }
 
+static void test_PathIsSameRoot(void)
+{
+    static const struct
+    {
+        const char *ansi[2];
+        const WCHAR *wide[2];
+        BOOL expect;
+    } cases[] =
+    {
+        {{"C:\\one", "C:\\two"}, {L"C:\\one", L"C:\\two"}, TRUE},
+        {{"C:\\one", "D:\\one"}, {L"C:\\one", L"D:\\one"}, FALSE},
+        {{"\\\\srv\\share\\one", "\\\\srv\\share\\two"}, {L"\\\\srv\\share\\one", L"\\\\srv\\share\\two"}, TRUE},
+        {{"\\\\srv\\share\\one", "\\\\srv\\other\\one"}, {L"\\\\srv\\share\\one", L"\\\\srv\\other\\one"}, FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathIsSameRootA(cases[i].ansi[0], cases[i].ansi[1]) == cases[i].expect,
+           "Unexpected PathIsSameRootA result for %s and %s.\n", cases[i].ansi[0], cases[i].ansi[1]);
+        ok(PathIsSameRootW(cases[i].wide[0], cases[i].wide[1]) == cases[i].expect,
+           "Unexpected PathIsSameRootW result for %s and %s.\n", cases[i].ansi[0], cases[i].ansi[1]);
+    }
+}
+
 static void test_PathAddBackslash(void)
 {
     LPSTR str;
@@ -1930,6 +1955,7 @@ START_TEST(path)
     test_PathIsFileSpec();
     test_PathIsUrl();
 
+    test_PathIsSameRoot();
     test_PathAddBackslash();
     test_PathMakePretty();
     test_PathMatchSpec();
