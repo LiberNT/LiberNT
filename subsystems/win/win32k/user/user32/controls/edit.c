@@ -4058,9 +4058,30 @@ static void EDIT_WM_Paint(EDITSTATE *es, HDC hdc)
  *	WM_SETFOCUS
  *
  */
+#ifdef __REACTOS__
+static void EDIT_ImmSetCompositionFont(EDITSTATE *es)
+{
+    LOGFONTW lf;
+    HFONT font = es->font;
+    HIMC hIMC = ImmGetContext(es->hwndSelf);
+
+    if (!hIMC)
+        return;
+
+    if (font == NULL)
+        font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    GetObjectW(font, sizeof(lf), &lf);
+    ImmSetCompositionFontW(hIMC, &lf);
+    ImmReleaseContext(es->hwndSelf, hIMC);
+}
+#endif
+
 static void EDIT_WM_SetFocus(EDITSTATE *es)
 {
 	es->flags |= EF_FOCUSED;
+#ifdef __REACTOS__
+	EDIT_ImmSetCompositionFont(es);
+#endif
 
         if (!(es->style & ES_NOHIDESEL))
             EDIT_InvalidateText(es, es->selection_start, es->selection_end);
@@ -4173,18 +4194,9 @@ static void EDIT_WM_SetFont(EDITSTATE *es, HFONT font, BOOL redraw)
 		ShowCaret(es->hwndSelf);
 	}
 #ifdef __REACTOS__
-    {
-        LOGFONTW lf;
-        HIMC hIMC = ImmGetContext(es->hwndSelf);
-        if (hIMC)
-        {
-            if (font == NULL)
-                font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-            GetObjectW(font, sizeof(lf), &lf);
-            ImmSetCompositionFontW(hIMC, &lf);
-            ImmReleaseContext(es->hwndSelf, hIMC);
-        }
-    }
+    /* The input context takes the font of the control that has the focus only */
+    if (es->flags & EF_FOCUSED)
+        EDIT_ImmSetCompositionFont(es);
 #endif
 }
 
