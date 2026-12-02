@@ -80,6 +80,7 @@ extern void func__strrev(void);
 extern void func__strset(void);
 extern void func__wcsrev(void);
 extern void func__wcsset(void);
+extern void func__wcsnset(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -232,6 +233,7 @@ const struct test winetest_testlist[] =
     { "_strset", func__strset },
     { "_wcsrev", func__wcsrev },
     { "_wcsset", func__wcsset },
+    { "_wcsnset", func__wcsnset },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
