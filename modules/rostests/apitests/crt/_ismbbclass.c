@@ -6,12 +6,15 @@
  */
 
 #include <apitest.h>
+#include <ctype.h>
 #include <locale.h>
 
 typedef int (CDECL *PFN_CLASS)(unsigned int);
 typedef int (CDECL *PFN_CLASS_L)(unsigned int, void *);
 typedef char *(CDECL *PFN_SETLOCALE)(int, const char *);
 typedef void *(CDECL *PFN_CREATE_LOCALE)(int, const char *);
+typedef int (CDECL *PFN_ISCTYPE_L)(int, int, void *);
+typedef const unsigned short *(CDECL *PFN_PCTYPE_FUNC)(void);
 
 typedef struct
 {
@@ -37,8 +40,11 @@ static const CLASS_ROW rows[] =
     { 0x41, 0x47, 0x47, 0x47 },
     { 0x5f, 0xc4, 0xc4, 0xc4 },
     { 0x81, 0x00, 0x00, 0x00 },
+    { 0x9f, 0x00, 0x00, 0x00 },
     { 0xa1, 0x00, 0xc4, 0xf4 },
     { 0xdf, 0x00, 0x47, 0x5f },
+    { 0xe0, 0x00, 0x00, 0x00 },
+    { 0xfc, 0x00, 0x00, 0x00 },
     { 0x141, 0x47, 0x47, 0x47 },
     { 0xffffffff, 0x00, 0x00, 0x00 }
 };
@@ -46,6 +52,8 @@ static const CLASS_ROW rows[] =
 static CLASS_ENTRY entries[8];
 static PFN_SETLOCALE pfn_setlocale;
 static PFN_CREATE_LOCALE pfn_create_locale;
+static PFN_ISCTYPE_L pfn_isctype_l;
+static PFN_PCTYPE_FUNC pfn_pctype_func;
 
 static unsigned int class_mask(void *locale, int plain, unsigned int ch)
 {
@@ -75,6 +83,20 @@ static void check_rows(const char *context, void *locale, int plain, int column)
     }
 }
 
+static void check_lead_ctype(void *locale)
+{
+    static const unsigned int leads[] = { 0x81, 0x9f, 0xe0, 0xfc };
+    const unsigned short *pctype = pfn_pctype_func();
+    size_t i;
+
+    for (i = 0; i < sizeof(leads) / sizeof(leads[0]); i++)
+    {
+        ok(pctype[leads[i]] == _LEADBYTE, "j-pctype ch=%x type=%x\n", leads[i], pctype[leads[i]]);
+        ok(pfn_isctype_l(leads[i], 0x1ff, locale) == 0, "j-expl ch=%x has a character class\n", leads[i]);
+        ok(pfn_isctype_l(leads[i], _LEADBYTE, locale) != 0, "j-expl ch=%x is not a lead byte\n", leads[i]);
+    }
+}
+
 START_TEST(_ismbbclass)
 {
     static const char *names[] =
@@ -93,8 +115,12 @@ START_TEST(_ismbbclass)
         return;
     pfn_setlocale = (PFN_SETLOCALE)GetProcAddress(module, "setlocale");
     pfn_create_locale = (PFN_CREATE_LOCALE)GetProcAddress(module, "_create_locale");
+    pfn_isctype_l = (PFN_ISCTYPE_L)GetProcAddress(module, "_isctype_l");
+    pfn_pctype_func = (PFN_PCTYPE_FUNC)GetProcAddress(module, "__pctype_func");
     ok(pfn_setlocale != NULL, "setlocale missing\n");
     ok(pfn_create_locale != NULL, "_create_locale missing\n");
+    ok(pfn_isctype_l != NULL, "_isctype_l missing\n");
+    ok(pfn_pctype_func != NULL, "__pctype_func missing\n");
     for (i = 0; i < 8; i++)
     {
         char name_l[64];
@@ -108,7 +134,7 @@ START_TEST(_ismbbclass)
         if (!entries[i].pfn || !entries[i].pfn_l)
             missing = 1;
     }
-    if (missing || !pfn_setlocale || !pfn_create_locale)
+    if (missing || !pfn_setlocale || !pfn_create_locale || !pfn_isctype_l || !pfn_pctype_func)
         return;
 
     check_rows("c-null", NULL, 0, 0);
@@ -121,5 +147,6 @@ START_TEST(_ismbbclass)
     check_rows("j-null", NULL, 0, 1);
     check_rows("j-expl", locale, 0, 2);
     check_rows("j-plain", NULL, 1, 1);
+    check_lead_ctype(locale);
     pfn_setlocale(LC_CTYPE, "C");
 }
