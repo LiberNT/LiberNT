@@ -2895,7 +2895,7 @@ size_t CDECL _mbsnccnt_l(const unsigned char* str, size_t len, _locale_t locale)
     if (!MSVCRT_CHECK_PMT(str))
         return 0;
 
-    if (!locale || !locale->mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
     {
         ret = u_strlen(str);
         return min(ret, len);
@@ -2939,7 +2939,7 @@ size_t CDECL _mbsnbcnt_l(const unsigned char* str, size_t len, _locale_t locale)
     if (!MSVCRT_CHECK_PMT(str))
         return 0;
 
-    if (!locale || !locale->mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
     {
         ret = u_strlen(str);
         return min(ret, len);

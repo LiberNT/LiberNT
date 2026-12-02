@@ -5,6 +5,8 @@ typedef size_t (CDECL *PFN_CNT)(const unsigned char *, size_t);
 typedef size_t (CDECL *PFN_CNT_L)(const unsigned char *, size_t, void *);
 typedef char *(CDECL *PFN_SETLOCALE)(int, const char *);
 typedef void *(CDECL *PFN_CREATE_LOCALE)(int, const char *);
+typedef int (CDECL *PFN_SETMBCP)(int);
+typedef int (CDECL *PFN_GETMBCP)(void);
 
 static PFN_CNT pfn_mbsnbcnt;
 static PFN_CNT pfn_mbsnccnt;
@@ -12,6 +14,8 @@ static PFN_CNT_L pfn_mbsnbcnt_l;
 static PFN_CNT_L pfn_mbsnccnt_l;
 static PFN_SETLOCALE pfn_setlocale;
 static PFN_CREATE_LOCALE pfn_create_locale;
+static PFN_SETMBCP pfn_setmbcp;
+static PFN_GETMBCP pfn_getmbcp;
 
 static void test_count(BOOL chars, const char *name, const unsigned char *str, size_t count,
         void *locale, BOOL plain, size_t expected, int expected_errno)
@@ -34,6 +38,7 @@ START_TEST(_mbsntcnt)
     HMODULE module = LoadLibraryA(TEST_DLL_NAME);
     void *japanese;
     void *clocale;
+    int codepage;
     static const unsigned char ascii[] = "abc";
     static const unsigned char pairs[] = {0x82, 0xa0, 0x82, 0xa1, 0};
     static const unsigned char orphan[] = {0x82, 0};
@@ -46,10 +51,12 @@ START_TEST(_mbsntcnt)
     pfn_mbsnccnt_l = (PFN_CNT_L)GetProcAddress(module, "_mbsnccnt_l");
     pfn_setlocale = (PFN_SETLOCALE)GetProcAddress(module, "setlocale");
     pfn_create_locale = (PFN_CREATE_LOCALE)GetProcAddress(module, "_create_locale");
+    pfn_setmbcp = (PFN_SETMBCP)GetProcAddress(module, "_setmbcp");
+    pfn_getmbcp = (PFN_GETMBCP)GetProcAddress(module, "_getmbcp");
     ok(pfn_mbsnbcnt && pfn_mbsnbcnt_l && pfn_mbsnccnt && pfn_mbsnccnt_l && pfn_setlocale && pfn_create_locale,
        "exports missing\n");
     if (!pfn_mbsnbcnt || !pfn_mbsnbcnt_l || !pfn_mbsnccnt || !pfn_mbsnccnt_l || !pfn_setlocale ||
-        !pfn_create_locale)
+        !pfn_create_locale || !pfn_setmbcp || !pfn_getmbcp)
         return;
 
     test_count(0, "null-nb0", NULL, 0, NULL, 0, 0, 0);
@@ -95,4 +102,14 @@ START_TEST(_mbsntcnt)
     test_count(0, "jj-le-nb2", lead_end, 2, japanese, 0, 1, 0);
     test_count(1, "jj-le-nc2", lead_end, 2, japanese, 0, 1, 0);
     test_count(1, "jj-le-nc3", lead_end, 3, japanese, 0, 1, 0);
+
+    codepage = pfn_getmbcp();
+    ok(pfn_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    test_count(0, "mbcp-null-nb1", pairs, 1, NULL, 0, 2, 0);
+    test_count(1, "mbcp-null-nc2", pairs, 2, NULL, 0, 1, 0);
+    test_count(1, "mbcp-null-nc4", pairs, 4, NULL, 0, 2, 0);
+    test_count(0, "mbcp-plain-nb2", pairs, 2, NULL, 1, 4, 0);
+    test_count(1, "mbcp-plain-nc4", pairs, 4, NULL, 1, 2, 0);
+    test_count(1, "mbcp-null-orph-nc1", orphan, 1, NULL, 0, 0, 0);
+    pfn_setmbcp(codepage);
 }
