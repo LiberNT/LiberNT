@@ -1,0 +1,31 @@
+<!doctype html>
+<!--
+PROJECT:     LiberNT browser demo
+LICENSE:     See COPYING in the top-level directory
+PURPOSE:     Host page that runs v86 for build.mjs
+COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+-->
+<meta charset="utf-8"><title>LiberNT in v86</title>
+<div id="screen"><div style="white-space: pre; font: 14px monospace; line-height: 14px"></div><canvas></canvas></div>
+<script src="/v86/libv86.js"></script>
+<script>
+window.serial = [];
+window.started = false;
+window.start = config => {
+  window.emulator = new V86({
+    wasm_path: "/v86/v86.wasm",
+    memory_size: config.memory,
+    vga_memory_size: config.vga,
+    screen_container: document.getElementById("screen"),
+    bios: { url: "/bios/seabios.bin" },
+    vga_bios: { url: "/bios/vgabios.bin" },
+    hda: config.disk,
+    initial_state: config.state ? { buffer: config.state } : undefined,
+    acpi: true,
+    disable_speaker: true,
+    autostart: true,
+  });
+  window.emulator.add_listener("serial0-output-byte", byte => window.serial.push(String.fromCharCode(byte)));
+  window.emulator.add_listener("emulator-started", () => { window.started = true; });
+};
+</script>
