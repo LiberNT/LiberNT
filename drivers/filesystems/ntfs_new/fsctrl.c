@@ -31,10 +31,6 @@
 
 /* GLOBALS *****************************************************************/
 
-#ifdef ALLOC_PRAGMA
-#pragma alloc_text(PAGE, NtfsFsdFlushBuffers)
-#endif
-
 /* FUNCTIONS ****************************************************************/
 
 static
@@ -2586,106 +2582,5 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (TopLevel) { IoSetTopLevelIrp(NULL); }
     FsRtlExitFileSystem();
 
-    return Status;
-}
-
-_Function_class_(IRP_MJ_FLUSH_BUFFERS)
-_Function_class_(DRIVER_DISPATCH)
-static
-NTSTATUS
-NtfsFlushFileMetadata(_In_ PVolumeContextBlock VolCB,
-                      _Inout_ PFileContextBlock FileCB)
-{
-    ULONGLONG Allocation = 0;
-    ULONGLONG Offset = 0;
-    ULONG Length = 0;
-    NTSTATUS Status;
-
-    if (FileCB->FileRec)
-    {
-        NtfsAcquireMetadata(VolCB);
-        Allocation = NtfsFileRecordGetAllocationSignature(FileCB->FileRec);
-        if (!Allocation ||
-            !FileCB->RecordFlushArmed ||
-            Allocation != FileCB->FlushedAllocation ||
-            !NT_SUCCESS(NtfsFileRecordGetDiskRange(FileCB->FileRec, &Offset, &Length)))
-        {
-            Length = 0;
-        }
-        NtfsReleaseMetadata(VolCB);
-    }
-
-    if (Length)
-    {
-        Status = NtfsCommitFileRange(VolCB,
-                                     FileCB,
-                                     0,
-                                     (ULONGLONG)NtfsGetCommonFcbHeader(FileCB)->AllocationSize.QuadPart);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        return NtfsDiskFlushRangeKm(VolCB->StorageDevice, Offset, Length);
-    }
-
-    Status = NtfsDiskFlushVolumeKm(VolCB->StorageDevice);
-    if (NT_SUCCESS(Status) && Allocation)
-    {
-        FileCB->RecordFlushArmed = TRUE;
-        FileCB->FlushedAllocation = Allocation;
-    }
-    return Status;
-}
-
-NTSTATUS
-NTAPI
-NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
-                    _Inout_ PIRP Irp)
-{
-    /* Overview:
-     * Write all changes from buffer to disk.
-     * See: https://learn.microsoft.com/en-us/windows-hardware/drivers/ifs/irp-mj-flush-buffers
-     */
-    PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
-    PFILE_OBJECT FileObject = IrpSp->FileObject;
-    PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
-    IO_STATUS_BLOCK IoStatus;
-    NTSTATUS Status = STATUS_SUCCESS;
-
-    if (!FileCB)
-    {
-        Status = STATUS_INVALID_PARAMETER;
-        goto Complete;
-    }
-
-    if (FileCB->IsVolumeOpen)
-    {
-        KeEnterCriticalRegion();
-        Status = NtfsFlushVolume((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FALSE);
-        KeLeaveCriticalRegion();
-        goto Complete;
-    }
-
-    /* Hold the file still so no new data lands while its pages are written. */
-    KeEnterCriticalRegion();
-    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
-
-    if (FileObject->SectionObjectPointer)
-    {
-        CcFlushCache(FileObject->SectionObjectPointer, NULL, 0, &IoStatus);
-        Status = IoStatus.Status;
-    }
-    if (NT_SUCCESS(Status))
-        Status = NtfsPersistPendingSize((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FileCB, FALSE);
-
-    /* Metadata the library is holding back has to reach the disk too. */
-    if (NT_SUCCESS(Status))
-        Status = NtfsFlushFileMetadata((PVolumeContextBlock)VolumeDeviceObject->DeviceExtension, FileCB);
-
-    ExReleaseResourceLite(NtfsGetMainResource(FileCB));
-    KeLeaveCriticalRegion();
-
-Complete:
-    Irp->IoStatus.Status = Status;
-    Irp->IoStatus.Information = 0;
-    IoCompleteRequest(Irp, IO_DISK_INCREMENT);
     return Status;
 }

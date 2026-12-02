@@ -119,6 +119,13 @@ if(NTFSLIB_BUILD_FUSE)
 endif()
 
 if(BUILD_TESTING)
+    set(NTFS_DRIVER_DIR "${NTFSLIB_ROOT}/../../../../drivers/filesystems/ntfs_new")
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/flush.cpp")
+        add_executable(ntfs_flush_test "${NTFS_DRIVER_DIR}/tests/flush.cpp")
+        target_link_libraries(ntfs_flush_test PRIVATE ntfslib_linux)
+        add_test(NAME ntfs_driver_flush COMMAND ntfs_flush_test)
+    endif()
+
     add_executable(ntfslib_disk_cache_test tests/disk_cache.cpp)
     target_include_directories(ntfslib_disk_cache_test PRIVATE "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_disk_cache_test PRIVATE ntfslib_linux)
