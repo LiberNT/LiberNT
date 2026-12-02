@@ -436,7 +436,7 @@ TestStreams(ULONG Mode, PCWSTR Name)
     }
 
     ok(EventRegister(&StreamProvider, NULL, NULL, &StreamHandle) == ERROR_SUCCESS, "EventRegister failed\n");
-    ok(EnableTraceEx2(Session, &StreamProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 0, NULL) == ERROR_SUCCESS,
+    ok(EnableTraceEx2(Session, &StreamProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 10000, NULL) == ERROR_SUCCESS,
        "enabling the stream provider failed\n");
     for (Index = 0; Index < Processors; Index++)
     {
@@ -597,7 +597,7 @@ RealTimeStart(PCWSTR Name, ULONG Mode, PCWSTR LogFile, SESSION_PROPERTIES *Props
     Status = StartTraceW(Session, Name, &Props->Properties);
     ok(Status == ERROR_SUCCESS, "StartTraceW(%ls) failed: %lu\n", Name, Status);
     if (Status == ERROR_SUCCESS)
-        ok(EnableTraceEx2(*Session, &RealTimeProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 0, NULL) == ERROR_SUCCESS,
+        ok(EnableTraceEx2(*Session, &RealTimeProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 10000, NULL) == ERROR_SUCCESS,
            "enabling the real-time provider failed\n");
     return Status;
 }
@@ -694,8 +694,8 @@ stop:
         WaitForSingleObject(First.Thread, INFINITE);
         CloseHandle(First.Thread);
         ok(First.Result == ERROR_SUCCESS, "ProcessTrace returned %lu after the stop\n", First.Result);
-        ok(First.Ids[0] == 0 && First.Ids[1] == 7 && First.Ids[2] == 11 && First.Ids[3] == 13 && First.Ids[7] == 1 &&
-           First.Count == 32, "first consumer: %ld events, %ld/%ld/%ld/%ld/%ld\n", First.Count, First.Ids[0], First.Ids[1],
+        ok(First.Ids[0] == 5 && First.Ids[1] == 7 && First.Ids[2] == 11 && First.Ids[3] == 13 && First.Ids[7] == 1 &&
+           First.Count == 37, "first consumer: %ld events, %ld/%ld/%ld/%ld/%ld\n", First.Count, First.Ids[0], First.Ids[1],
            First.Ids[2], First.Ids[3], First.Ids[7]);
         ok(First.BadRecords == 0, "%ld records with wrong fields\n", First.BadRecords);
         ok(First.Buffers != 0 && First.Log.BuffersRead == 0, "%ld buffer callbacks, %lu buffers read\n", First.Buffers,
@@ -871,6 +871,55 @@ done:
     CloseHandle(Unlisted.Event);
 }
 
+static const GUID SlowProvider = { 0x1d6e3a4b, 0x9b2c, 0x4f11, { 0x8a, 0x77, 0x41, 0x62, 0x65, 0x72, 0x4e, 0x16 } };
+static HANDLE SlowRelease;
+static volatile LONG SlowCallbacks;
+
+static void NTAPI
+SlowEnableCallback(LPCGUID SourceId, ULONG IsEnabled, UCHAR Level, ULONGLONG MatchAny, ULONGLONG MatchAll,
+                   PEVENT_FILTER_DESCRIPTOR Filter, PVOID Context)
+{
+    WaitForSingleObject(SlowRelease, 10000);
+    InterlockedIncrement(&SlowCallbacks);
+}
+
+static void
+TestEnableTimeout(void)
+{
+    static SESSION_PROPERTIES Props;
+    TRACEHANDLE Session = 0;
+    REGHANDLE Handle = 0;
+    ULONG Status;
+
+    SlowRelease = CreateEventW(NULL, TRUE, FALSE, NULL);
+    InitProperties(&Props, NULL);
+    ControlTraceW(0, L"LiberNTTraceTimeout", &Props.Properties, EVENT_TRACE_CONTROL_STOP);
+    InitProperties(&Props, NULL);
+    Props.Properties.LogFileMode = EVENT_TRACE_REAL_TIME_MODE;
+    Status = StartTraceW(&Session, L"LiberNTTraceTimeout", &Props.Properties);
+    ok(Status == ERROR_SUCCESS, "StartTraceW failed: %lu\n", Status);
+    if (Status != ERROR_SUCCESS)
+    {
+        CloseHandle(SlowRelease);
+        return;
+    }
+    ok(EventRegister(&SlowProvider, SlowEnableCallback, NULL, &Handle) == ERROR_SUCCESS, "EventRegister failed\n");
+
+    Status = EnableTraceEx2(Session, &SlowProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 4, 0, 0, 200, NULL);
+    ok(Status == ERROR_TIMEOUT, "enabling with a blocked callback: %lu\n", Status);
+    ok(SlowCallbacks == 0, "%ld callbacks returned while blocked\n", SlowCallbacks);
+
+    SetEvent(SlowRelease);
+    Status = EnableTraceEx2(Session, &SlowProvider, EVENT_CONTROL_CODE_ENABLE_PROVIDER, 5, 0, 0, 10000, NULL);
+    ok(Status == ERROR_SUCCESS, "enabling with a timeout: %lu\n", Status);
+    ok(SlowCallbacks == 2, "%ld callbacks returned before EnableTraceEx2 returned\n", SlowCallbacks);
+    ok(EventProviderEnabled(Handle, 5, 0), "the provider is not enabled at level 5\n");
+
+    ok(ControlTraceW(Session, NULL, &Props.Properties, EVENT_TRACE_CONTROL_STOP) == ERROR_SUCCESS, "stopping the session failed\n");
+    EventUnregister(Handle);
+    CloseHandle(SlowRelease);
+}
+
 START_TEST(TraceEnable)
 {
     CALLBACK_RECORD Record1, Record2;
@@ -962,4 +1011,5 @@ START_TEST(TraceEnable)
     TestStreams(EVENT_TRACE_NO_PER_PROCESSOR_BUFFERING, L"LiberNTTraceOneStream");
     TestRealTime();
     TestPeriodicCapture();
+    TestEnableTimeout();
 }

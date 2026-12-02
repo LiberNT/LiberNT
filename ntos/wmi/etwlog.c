@@ -74,6 +74,8 @@ typedef struct _ETWP_LOGGER
     LARGE_INTEGER StartClock;
     KGUARDED_MUTEX ConsumerLock;
     LIST_ENTRY Consumers;
+    LIST_ENTRY Backlog;
+    ULONG BacklogBuffers;
     BOOLEAN RealTimeEnded;
 } ETWP_LOGGER, *PETWP_LOGGER;
 
@@ -570,6 +572,23 @@ EtwpReserveRecord(
 
 static
 VOID
+EtwpFreeBacklog(
+    _Inout_ PETWP_LOGGER Logger)
+{
+    PETWP_REALTIME_BUFFER Copy;
+
+    while (!IsListEmpty(&Logger->Backlog))
+    {
+        Copy = CONTAINING_RECORD(RemoveHeadList(&Logger->Backlog), ETWP_REALTIME_BUFFER, Link);
+        ASSERT(Logger->BacklogBuffers != 0);
+        Logger->BacklogBuffers--;
+        ExFreePoolWithTag(Copy, ETWP_TAG);
+    }
+    ASSERT(Logger->BacklogBuffers == 0);
+}
+
+static
+VOID
 EtwpFreeConsumerQueue(
     _Inout_ PETWP_CONSUMER Consumer)
 {
@@ -651,6 +670,23 @@ EtwpDeliverRealTime(
     ASSERT(Size >= sizeof(WMI_BUFFER_HEADER) && Size <= Logger->BufferSize);
 
     KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    if (IsListEmpty(&Logger->Consumers) && !Logger->RealTimeEnded)
+    {
+        Copy = NULL;
+        if (Logger->BacklogBuffers < Logger->MaximumBuffers)
+            Copy = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(ETWP_REALTIME_BUFFER, Data) + Size, ETWP_TAG);
+        if (Copy)
+        {
+            Copy->Size = Size;
+            RtlCopyMemory(Copy->Data, Buffer, Size);
+            InsertTailList(&Logger->Backlog, &Copy->Link);
+            Logger->BacklogBuffers++;
+        }
+        else
+        {
+            Logger->RealTimeBuffersLost++;
+        }
+    }
     for (Entry = Logger->Consumers.Flink; Entry != &Logger->Consumers; Entry = Entry->Flink)
     {
         Consumer = CONTAINING_RECORD(Entry, ETWP_CONSUMER, Link);
@@ -692,6 +728,7 @@ EtwpEndRealTime(
     KeAcquireGuardedMutex(&Logger->ConsumerLock);
     ASSERT(!Logger->RealTimeEnded);
     Logger->RealTimeEnded = TRUE;
+    EtwpFreeBacklog(Logger);
     while (!IsListEmpty(&Logger->Consumers))
     {
         Consumer = CONTAINING_RECORD(RemoveHeadList(&Logger->Consumers), ETWP_CONSUMER, Link);
@@ -803,18 +840,7 @@ EtwpRealtimeConnect(
     InitializeListHead(&Consumer->Queue);
     InitializeListHead(&Consumer->Link);
 
-    KeAcquireGuardedMutex(&Logger->ConsumerLock);
-    if (Logger->RealTimeEnded)
-    {
-        KeReleaseGuardedMutex(&Logger->ConsumerLock);
-        ObDereferenceObject(Consumer);
-        EtwpDereferenceLogger(Logger);
-        return STATUS_WMI_INSTANCE_NOT_FOUND;
-    }
     Consumer->Logger = Logger;
-    Consumer->Connected = TRUE;
-    InsertTailList(&Logger->Consumers, &Consumer->Link);
-    KeReleaseGuardedMutex(&Logger->ConsumerLock);
 
     RtlZeroMemory(&Connection, sizeof(Connection));
     Connection.BufferSize = Logger->BufferSize;
@@ -826,9 +852,35 @@ EtwpRealtimeConnect(
     Connection.StartClock = Logger->StartClock;
     KeQueryPerformanceCounter(&Connection.PerfFreq);
 
-    Status = ObInsertObject(Consumer, NULL, WMIGUID_ALL_ACCESS, 0, NULL, &Handle);
+    Status = ObInsertObject(Consumer, NULL, WMIGUID_ALL_ACCESS, 1, (PVOID *)&Consumer, &Handle);
     if (!NT_SUCCESS(Status))
         return Status;
+
+    KeAcquireGuardedMutex(&Logger->ConsumerLock);
+    if (Logger->RealTimeEnded)
+    {
+        KeReleaseGuardedMutex(&Logger->ConsumerLock);
+        ObDereferenceObject(Consumer);
+        ObCloseHandle(Handle, PreviousMode);
+        return STATUS_WMI_INSTANCE_NOT_FOUND;
+    }
+    ASSERT(!Consumer->Connected && IsListEmpty(&Consumer->Queue));
+    Consumer->Connected = TRUE;
+    InsertTailList(&Logger->Consumers, &Consumer->Link);
+    while (!IsListEmpty(&Logger->Backlog))
+    {
+        ASSERT(Logger->BacklogBuffers != 0);
+        InsertTailList(&Consumer->Queue, RemoveHeadList(&Logger->Backlog));
+        Logger->BacklogBuffers--;
+        Consumer->QueuedBuffers++;
+        if (!Logger->LogFileHandle && !Logger->LogFileName.Length)
+            Logger->BuffersWritten++;
+    }
+    ASSERT(Logger->BacklogBuffers == 0);
+    if (Consumer->QueuedBuffers != 0)
+        KeSetEvent(&Consumer->Event, IO_NO_INCREMENT, FALSE);
+    KeReleaseGuardedMutex(&Logger->ConsumerLock);
+    ObDereferenceObject(Consumer);
 
     Connection.ConsumerHandle = (ULONG64)(ULONG_PTR)Handle;
     _SEH2_TRY
@@ -1425,6 +1477,7 @@ EtwpStartLogger(
     KeInitializeGuardedMutex(&Logger->BufferMutex);
     KeInitializeGuardedMutex(&Logger->ConsumerLock);
     InitializeListHead(&Logger->Consumers);
+    InitializeListHead(&Logger->Backlog);
 
     Mode &= ETWP_LOGGER_MODE_MASK;
     if (!(Mode & EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN))
@@ -2280,6 +2333,8 @@ NtTraceControl(
         return EtwpGetTraceGuidInfo(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwQueryRegistrationStateCode)
         return EtwpQueryRegistrationState(InBuffer, InBufferLen, OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+    if (FunctionCode == EtwAckRegistrationStateCode)
+        return EtwpAckRegistrationState(InBuffer, InBufferLen, PreviousMode);
     if (FunctionCode == EtwQueryProfileSourcesCode)
         return EtwpQueryProfileSources(OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
     if (FunctionCode == EtwEnableGuidCode || FunctionCode == EtwSetPeriodicCaptureCode)

@@ -1171,7 +1171,6 @@ EnableTraceEx2(IN TRACEHANDLE TraceHandle,
         return ERROR_INVALID_PARAMETER;
     }
 
-    UNREFERENCED_PARAMETER(Timeout);
     RtlZeroMemory(&Info, sizeof(Info));
     Info.ProviderId = *ProviderId;
     Info.TraceHandle = TraceHandle;
@@ -1179,7 +1178,10 @@ EnableTraceEx2(IN TRACEHANDLE TraceHandle,
     Info.Level = Level;
     Info.MatchAnyKeyword = MatchAnyKeyword;
     Info.MatchAllKeyword = MatchAllKeyword;
+    Info.Timeout = Timeout;
     Status = NtTraceControl(EtwEnableGuidCode, &Info, sizeof(Info), NULL, 0, &ReturnSize);
+    if (Status == STATUS_TIMEOUT)
+        return ERROR_TIMEOUT;
     return RtlNtStatusToDosError(Status);
 }
 

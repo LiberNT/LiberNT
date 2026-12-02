@@ -229,6 +229,8 @@ EtwpEnableGuid(
         return STATUS_SUCCESS;
 
     EtwpDeliverControl(&Info.ProviderId, Info.ControlCode, &Session);
+    if (Info.Timeout != 0)
+        return EtwpWaitForRegistrations(&Info.ProviderId, Info.Timeout, PreviousMode);
     return STATUS_SUCCESS;
 }
 
