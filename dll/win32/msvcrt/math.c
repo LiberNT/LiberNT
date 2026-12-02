@@ -1349,7 +1349,7 @@ double CDECL ldexp(double num, int exp)
  */
 double CDECL _cabs(struct _complex num)
 {
-  return sqrt(num.x * num.x + num.y * num.y);
+  return _hypot(num.x, num.y);
 }
 
 /*********************************************************************

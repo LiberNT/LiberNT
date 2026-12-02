@@ -116,6 +116,7 @@ extern void func__wtoi(void);
 extern void func_acos(void);
 extern void func_asin(void);
 extern void func_atan(void);
+extern void func__cabs(void);
 extern void func_atexit(void);
 extern void func_caseconv_input(void);
 extern void func_ceil(void);
@@ -277,6 +278,7 @@ const struct test winetest_testlist[] =
     { "acos", func_acos },
     { "asin", func_asin },
     { "atan", func_atan },
+    { "_cabs", func__cabs },
     { "atexit", func_atexit },
     { "caseconv_input", func_caseconv_input },
     { "ceil", func_ceil },

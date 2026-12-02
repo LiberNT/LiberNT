@@ -115,6 +115,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/acos.c
     ../crt/asin.c
     ../crt/atan.c
+    ../crt/_cabs.c
     ../crt/atexit.c
     ../crt/caseconv_input.c
     ../crt/ceil.c
