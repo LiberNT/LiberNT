@@ -267,6 +267,45 @@ void test_C_PathCch(void)
     res = PathIsUNCEx(szUNCPath, &pcsz);
     ok_bool_true(res, "PathIsUNCEx returned");
     ok_ptr(pcsz, &szUNCPath[8]);
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"\\\\server\\share\\folder\\readme.txt",
+                               PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\?\\UNC\\server\\share\\folder\\readme.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"\\\\?\\UNC\\server\\share\\folder\\readme.txt",
+                               PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\?\\UNC\\server\\share\\folder\\readme.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"\\\\server\\share\\folder",
+                               PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH | PATHCCH_ENSURE_TRAILING_SLASH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\?\\UNC\\server\\share\\folder\\");
+
+    hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"\\\\server\\share\\folder", L"readme.txt",
+                          PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\?\\UNC\\server\\share\\folder\\readme.txt");
+
+    pszPathOut = NULL;
+    hr = PathAllocCanonicalize(L"\\\\server\\share\\folder\\readme.txt", PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH, &pszPathOut);
+    ok_hr(hr, S_OK);
+    ok(pszPathOut != NULL, "pszPathOut is NULL\n");
+    if (pszPathOut)
+    {
+        ok_wstr(pszPathOut, L"\\\\?\\UNC\\server\\share\\folder\\readme.txt");
+        LocalFree(pszPathOut);
+    }
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"C:\\folder\\readme.txt",
+                               PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\?\\C:\\folder\\readme.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"\\\\server\\share\\folder\\readme.txt", PATHCCH_NONE);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\server\\share\\folder\\readme.txt");
 }
 
 /* EOF */

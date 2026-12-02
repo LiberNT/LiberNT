@@ -239,8 +239,10 @@ static const WCHAR *get_root_end(const WCHAR *path)
 
 HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **path_out)
 {
+    static const WCHAR unc_prefix[] = L"\\\\?\\UNC\\";
+    const SIZE_T unc_prefix_length = ARRAY_SIZE(unc_prefix) - 1;
     WCHAR *buffer, *dst;
-    const WCHAR *src;
+    const WCHAR *src, *unc_server;
     const WCHAR *root_end;
     SIZE_T buffer_size, length;
 
@@ -269,6 +271,8 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
 
     /* path length + possible \\?\ addition + possible \ addition + NUL */
     buffer_size = (length + 6) * sizeof(WCHAR);
+    if (flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)
+        buffer_size = (length + unc_prefix_length) * sizeof(WCHAR);
     buffer = LocalAlloc(LMEM_ZEROINIT, buffer_size);
     if (!buffer)
     {
@@ -415,10 +419,16 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
         buffer[2] = '?';
         buffer[3] = '\\';
     }
+    else if ((flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) && PathIsUNCEx(buffer, &unc_server)
+             && unc_server == buffer + 2 && *unc_server && !(unc_server[0] == '.' && unc_server[1] == '\\'))
+    {
+        memmove(buffer + unc_prefix_length, unc_server, (length - 1) * sizeof(WCHAR));
+        memcpy(buffer, unc_prefix, unc_prefix_length * sizeof(WCHAR));
+    }
 
     /* Add a trailing backslash to the path if needed */
     if (flags & PATHCCH_ENSURE_TRAILING_SLASH)
-        PathCchAddBackslash(buffer, buffer_size);
+        PathCchAddBackslash(buffer, buffer_size / sizeof(WCHAR));
 
     *path_out = buffer;
     return S_OK;
