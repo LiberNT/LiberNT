@@ -1912,7 +1912,7 @@
 @ stdcall ZwLockFile(ptr ptr ptr ptr ptr ptr ptr long long long)
 @ stdcall -arch=win64 ZwLockProductActivationKeys()
 @ stdcall -arch=win64 ZwLockVirtualMemory()
-@ stdcall -arch=win64 ZwNotifyChangeDirectoryFile()
+@ stdcall ZwNotifyChangeDirectoryFile(ptr ptr ptr ptr ptr ptr long long long)
 @ stdcall ZwProtectVirtualMemory(ptr ptr ptr long ptr)
 @ stdcall -arch=arm64 ZwQueryIntervalProfile()
 @ stdcall -arch=win64 ZwQueryQuotaInformationFile()
