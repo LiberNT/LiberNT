@@ -58,6 +58,9 @@ typedef struct UConverter UConverter;
 static UConverter *(__cdecl *pucnv_open)(const char *, int32_t *);
 static void (__cdecl *pucnv_close)(UConverter *);
 static const char *(__cdecl *pucnv_getName)(const UConverter *, int32_t *);
+static void (__cdecl *pucnv_toUnicode)(UConverter *, WCHAR **, const WCHAR *,
+                                      const char **, const char *, int32_t *, int8_t, int32_t *);
+static int32_t (__cdecl *pucnv_toUCountPending)(const UConverter *, int32_t *);
 
 static void TestUtf8Names(void)
 {
@@ -78,6 +81,39 @@ static void TestUtf8Names(void)
     }
 }
 
+static void TestDecode(void)
+{
+    static const char Input[] = "A\xc3\xa9\xf0\x9f\x98\x80Z";
+    static const WCHAR Expected[] = {L'A', 0x00e9, 0xd83d, 0xde00, L'Z'};
+    WCHAR Buffer[8];
+    WCHAR *Target = Buffer;
+    const char *Source = Input;
+    int32_t Status = 0;
+    UConverter *Converter = pucnv_open("UTF-8", &Status);
+    int32_t Pending;
+
+    ok(Converter && Status <= 0, "Could not open UTF-8, status %d\n", Status);
+    if (!Converter)
+        return;
+
+    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + 5, NULL, 0, &Status);
+    Pending = pucnv_toUCountPending(Converter, &Status);
+    ok(Status <= 0, "Decoding the first chunk failed, status %d\n", Status);
+    ok_ptr(Source, Input + 5);
+    ok_ptr(Target, Buffer + 2);
+    ok_int(Pending, 2);
+
+    pucnv_toUnicode(Converter, &Target, Buffer + ARRAYSIZE(Buffer), &Source, Input + sizeof(Input) - 1, NULL, 1, &Status);
+    Pending = pucnv_toUCountPending(Converter, &Status);
+    ok(Status <= 0, "Decoding the final chunk failed, status %d\n", Status);
+    ok_ptr(Source, Input + sizeof(Input) - 1);
+    ok_ptr(Target, Buffer + ARRAYSIZE(Expected));
+    ok_int(Pending, 0);
+    ok(!memcmp(Buffer, Expected, sizeof(Expected)), "Incorrect UTF-16 output\n");
+
+    pucnv_close(Converter);
+}
+
 START_TEST(converter)
 {
     HMODULE Icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -92,6 +128,12 @@ START_TEST(converter)
     ok(pucnv_open && pucnv_close && pucnv_getName, "Missing converter exports\n");
     if (pucnv_open && pucnv_close && pucnv_getName)
         TestUtf8Names();
+
+    pucnv_toUnicode = (void *)GetProcAddress(Icu, "ucnv_toUnicode");
+    pucnv_toUCountPending = (void *)GetProcAddress(Icu, "ucnv_toUCountPending");
+    ok(pucnv_toUnicode && pucnv_toUCountPending, "Missing UTF-8 decoding exports\n");
+    if (pucnv_open && pucnv_close && pucnv_toUnicode && pucnv_toUCountPending)
+        TestDecode();
 
     FreeLibrary(Icu);
 }
