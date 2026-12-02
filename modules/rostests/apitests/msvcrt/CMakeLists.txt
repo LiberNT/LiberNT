@@ -106,6 +106,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcsicmp.c
     ../crt/__wcsncnt.c
     ../crt/__wcserror_s.c
+    ../crt/_wcsset_s.c
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c
