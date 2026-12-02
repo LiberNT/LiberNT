@@ -4,6 +4,7 @@
 
 extern void func__finite(void);
 extern void func__fpclass(void);
+extern void func___iscsym(void);
 extern void func__i64toa(void);
 extern void func_isascii(void);
 extern void func_isctype(void);
@@ -164,6 +165,7 @@ const struct test winetest_testlist[] =
 {
     { "_finite", func__finite },
     { "_fpclass", func__fpclass },
+    { "__iscsym", func___iscsym },
     { "_i64toa", func__i64toa },
     { "isascii", func_isascii },
     { "isctype", func_isctype },
