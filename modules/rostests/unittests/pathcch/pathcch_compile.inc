@@ -64,6 +64,14 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"C:\\work", L"\\logs", PATHCCH_NONE);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\logs");
+
+    hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"C:\\work", L"D:\\logs", PATHCCH_NONE);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"D:\\logs");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath0);
     ok_hr(hr, S_OK);
     hr = PathCchAddBackslash(szPathOut, _countof(szPathOut));
