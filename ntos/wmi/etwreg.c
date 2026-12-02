@@ -77,7 +77,9 @@ EtwpCloseRegistration(
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+    ASSERT(!Registration->Closed);
     Registration->Closed = TRUE;
+    RemoveEntryList(&Registration->Link);
     EtwpUpdateRegistrationIdle(Registration);
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
@@ -93,7 +95,8 @@ EtwpDeleteRegistration(
 
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&EtwpRegistrationLock);
-    RemoveEntryList(&Registration->Link);
+    if (!Registration->Closed)
+        RemoveEntryList(&Registration->Link);
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
 }

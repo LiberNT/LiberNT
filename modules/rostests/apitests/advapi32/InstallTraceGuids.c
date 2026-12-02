@@ -58,7 +58,7 @@ TestEnumerateTraceGuids(void)
     static TRACE_GUID_PROPERTIES Storage[2048];
     static PTRACE_GUID_PROPERTIES Array[2048];
     REGHANDLE Handle = 0;
-    ULONG Count = 0, Status, i;
+    ULONG Count = 0, Status, i, Round, Listed;
     BOOL Found;
 
     for (i = 0; i < ARRAYSIZE(Array); i++) Array[i] = &Storage[i];
@@ -106,6 +106,27 @@ TestEnumerateTraceGuids(void)
     for (i = 0; i < Count && i < ARRAYSIZE(Array); i++)
         Found |= IsEqualGUID(&Storage[i].Guid, &TestProvider);
     ok(!Found, "an unregistered provider is still listed\n");
+
+    Listed = 0;
+    for (Round = 0; Round < 200; Round++)
+    {
+        if (EventRegister(&TestProvider, NULL, NULL, &Handle) != ERROR_SUCCESS)
+            break;
+        EventUnregister(Handle);
+        Count = 0;
+        if (EnumerateTraceGuids(Array, ARRAYSIZE(Array), &Count) != ERROR_SUCCESS)
+            break;
+        for (i = 0; i < Count && i < ARRAYSIZE(Array); i++)
+        {
+            if (IsEqualGUID(&Storage[i].Guid, &TestProvider))
+            {
+                Listed++;
+                break;
+            }
+        }
+    }
+    ok(Round == 200, "the register and unregister rounds stopped at %lu\n", Round);
+    ok(Listed == 0, "an unregistered provider was listed in %lu of %lu rounds\n", Listed, Round);
 }
 
 START_TEST(InstallTraceGuids)
