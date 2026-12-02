@@ -696,7 +696,7 @@ Components:
     return ERROR_SUCCESS;
 }
 
-static VOID
+static BOOL
 ReportFinish(
     _In_ HWND hwndDlg,
     _In_ DWORD AccountError)
@@ -709,7 +709,7 @@ ReportFinish(
     {
         LoadPrintfW(Text, ARRAYSIZE(Text), IDS_OOBE_ACCOUNT_FAILED, AccountError);
         SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL, Text);
-        return;
+        return FALSE;
     }
 
     Text[0] = UNICODE_NULL;
@@ -730,7 +730,9 @@ ReportFinish(
     {
         SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON, IDOK,
                      MAKEINTRESOURCEW(IDS_OOBE_APPS_FAILED), Text);
+        return FALSE;
     }
+    return TRUE;
 }
 
 static INT_PTR
@@ -800,6 +802,7 @@ FinishPageProc(
 
         case SPN_SETACTIVE:
             InstallDone = FALSE;
+            SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETSTATE, PBST_NORMAL, 0);
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, TRUE);
             SetTimer(hwndDlg, 1, OOBE_APPLY_TIMEOUT, NULL);
             Context.hwndDlg = hwndDlg;
@@ -858,15 +861,20 @@ FinishPageProc(
             return TRUE;
 
         case PM_INSTALL_DONE:
+        {
+            BOOL AllInstalled = FALSE;
+
             KillTimer(hwndDlg, 1);
             if (!IsOobeAppsCancelled())
-                ReportFinish(hwndDlg, (DWORD)wParam);
+                AllInstalled = ReportFinish(hwndDlg, (DWORD)wParam);
             if (ComponentsOnly && !IsOobeAppsCancelled())
             {
                 InstallDone = TRUE;
                 SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETRANGE32, 0, 100);
                 SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETPOS, 100, 0);
-                SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), IDS_APPS_DONE);
+                SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETSTATE,
+                             AllInstalled ? PBST_NORMAL : PBST_ERROR, 0);
+                SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), AllInstalled ? IDS_APPS_DONE : IDS_OOBE_APPS_FAILED);
                 SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
                 SetupFrameShowButtons(hwndDlg, FALSE, TRUE, FALSE);
                 SetupFrameSetButtons(hwndDlg, FALSE, TRUE);
@@ -875,6 +883,7 @@ FinishPageProc(
             }
             EndDialog(GetParent(hwndDlg), IsOobeAppsCancelled() ? IDCANCEL : IDOK);
             return TRUE;
+        }
     }
 
     return FALSE;
