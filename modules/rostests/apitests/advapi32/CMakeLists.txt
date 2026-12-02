@@ -22,6 +22,7 @@ list(APPEND SOURCE
     DuplicateTokenEx.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
+    LsaLookupPolicy.c
     SechostExports.c
     ServiceDynamic.c
     ServiceWait.c
