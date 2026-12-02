@@ -9,6 +9,7 @@ list(APPEND SOURCE
     prophandler.c
     propschema.c
     propstore.c
+    propstorehelpers.c
     propsys_main.c
     propvar.c
     propvarext.c

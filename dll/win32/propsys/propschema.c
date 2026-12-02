@@ -1093,7 +1093,11 @@ FormatValue(const PROPSCHEMA_ENTRY *Entry, const PROPVARIANT *propvar, PROPDESC_
     WCHAR Buffer[64];
 
     if (propvar->vt == VT_EMPTY)
-        return DupString(L"", display);
+    {
+        HRESULT hr = DupString(L"", display);
+
+        return FAILED(hr) ? hr : S_FALSE;
+    }
     if (Entry->DisplayType == PDDT_ENUMERATED && Entry->EnumCount)
         return FormatEnumerated(Entry, propvar, display);
     if (propvar->vt == VT_FILETIME)
@@ -1101,7 +1105,9 @@ FormatValue(const PROPSCHEMA_ENTRY *Entry, const PROPVARIANT *propvar, PROPDESC_
     if (!wcscmp(Entry->CanonicalName, L"System.Size"))
     {
         ULONGLONG Size;
-        if (SUCCEEDED(PropVariantToUInt64(propvar, &Size)) && StrFormatByteSizeW((LONGLONG)Size, Buffer, ARRAY_SIZE(Buffer)))
+        if (SUCCEEDED(PropVariantToUInt64(propvar, &Size)) &&
+            ((flags & PDFF_ALWAYSKB) ? StrFormatKBSizeW((LONGLONG)Size, Buffer, ARRAY_SIZE(Buffer))
+                                     : StrFormatByteSizeW((LONGLONG)Size, Buffer, ARRAY_SIZE(Buffer))))
             return DupString(Buffer, display);
     }
     if (!wcscmp(Entry->CanonicalName, L"System.FileAttributes"))
