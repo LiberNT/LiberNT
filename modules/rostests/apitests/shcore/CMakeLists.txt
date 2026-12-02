@@ -1,4 +1,5 @@
 list(APPEND SOURCE
+    CopyScaleEvents.c
     FeatureStaging.c
     ForwardedOrdinals.c
     IsOSDomainMember.c
