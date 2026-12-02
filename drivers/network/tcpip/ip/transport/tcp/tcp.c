@@ -503,6 +503,35 @@ NTSTATUS TCPConnect
     return Status;
 }
 
+static
+VOID
+TCPDisconnectDeliveredWorker(PVOID Context)
+{
+    PCONNECTION_ENDPOINT Connection = Context;
+
+    LockObject(Connection);
+    CompleteShutdownRequestsInState(Connection, STATUS_SUCCESS);
+    UnlockObject(Connection);
+
+    DereferenceObject(Connection);
+}
+
+static
+VOID
+TCPDisconnectDeliveredCallback(PVOID Context)
+{
+    if (!ChewCreateHighPriority(TCPDisconnectDeliveredWorker, Context))
+        TCPDisconnectDeliveredWorker(Context);
+}
+
+static
+VOID
+TCPDisconnectSentWorker(PVOID Context)
+{
+    if (tcpip_callback(TCPDisconnectDeliveredCallback, Context) != ERR_OK)
+        TCPDisconnectDeliveredWorker(Context);
+}
+
 NTSTATUS TCPDisconnect
 ( PCONNECTION_ENDPOINT Connection,
   UINT Flags,
@@ -532,9 +561,26 @@ NTSTATUS TCPDisconnect
                 LockObject(Connection);
                 DereferenceObject(Connection);
 
-                /* The disconnect is complete once the FIN has been emitted;
-                 * completing it asynchronously would race with the connection
-                 * teardown when the peer closes at the same time. */
+                if (Status == STATUS_SUCCESS &&
+                    (Bucket = ExAllocateFromNPagedLookasideList(&TdiBucketLookasideList)))
+                {
+                    Bucket->Request.RequestNotifyObject = (PVOID)Complete;
+                    Bucket->Request.RequestContext = Context;
+                    Bucket->Status = STATUS_SUCCESS;
+                    InsertTailList(&Connection->ShutdownRequest, &Bucket->Entry);
+
+                    ReferenceObject(Connection);
+                    if (ChewCreate(TCPDisconnectSentWorker, Connection))
+                    {
+                        Status = STATUS_PENDING;
+                    }
+                    else
+                    {
+                        RemoveEntryList(&Bucket->Entry);
+                        ExFreeToNPagedLookasideList(&TdiBucketLookasideList, Bucket);
+                        DereferenceObject(Connection);
+                    }
+                }
             }
             else if (Timeout && Timeout->QuadPart == 0)
             {
@@ -568,6 +614,7 @@ NTSTATUS TCPDisconnect
 
                 Bucket->Request.RequestNotifyObject = (PVOID)Complete;
                 Bucket->Request.RequestContext = Context;
+                Bucket->Status = STATUS_PENDING;
 
                 InsertTailList(&Connection->ShutdownRequest, &Bucket->Entry);
 

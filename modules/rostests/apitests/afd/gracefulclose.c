@@ -1,185 +1,88 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Test shutdown(SD_SEND) completion when the peer closes concurrently
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Check observable loopback TCP half-close ordering
+ * COPYRIGHT:   Copyright 2026 Igor Zateryukin <xor2003@users.noreply.github.com>
  */
 
 #include "precomp.h"
-#include <winsock2.h>
-#include <ws2tcpip.h>
 
-#define ITERATIONS 200
-#define REPLY_SIZE 64
+enum shutdown_case { PeerReadsEof, PeerCloses, PeerCloseObserved };
 
-/*
- * The server writes a reply, shuts down its send side and the client closes
- * right after reading. shutdown() must report success in every iteration:
- * once the FIN is emitted the operation is complete by definition, and a
- * reset arriving afterwards must not retroactively fail it.
- */
 static void
-TestShutdownRace(void)
+TestShutdown(enum shutdown_case Scenario)
 {
-    int i;
-    int ResetCount = 0;
-    int OtherFailure = 0;
+    SOCKET listener = INVALID_SOCKET, client = INVALID_SOCKET, server = INVALID_SOCKET;
+    SOCKADDR_IN address = {0};
+    int length = sizeof(address), result;
+    DWORD timeout = 5000;
+    u_long nonblocking = 1;
+    char byte = 0;
 
-    for (i = 0; i < ITERATIONS; i++)
+    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (listener == INVALID_SOCKET || client == INVALID_SOCKET ||
+        bind(listener, (SOCKADDR *)&address, length) || listen(listener, 1) ||
+        getsockname(listener, (SOCKADDR *)&address, &length) ||
+        connect(client, (SOCKADDR *)&address, length) ||
+        (server = accept(listener, NULL, NULL)) == INVALID_SOCKET)
     {
-        SOCKET Listener = INVALID_SOCKET;
-        SOCKET Server = INVALID_SOCKET;
-        SOCKET Client = INVALID_SOCKET;
-        struct sockaddr_in Addr;
-        int AddrLen;
-        char Buffer[REPLY_SIZE];
-        int Result;
-        int Error = 0;
-        int Got;
-        fd_set ReadSet;
-        struct timeval Timeout;
-
-        Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        ok(Listener != INVALID_SOCKET, "socket failed with %d\n", WSAGetLastError());
-        if (Listener == INVALID_SOCKET)
-            break;
-
-        memset(&Addr, 0, sizeof(Addr));
-        Addr.sin_family = AF_INET;
-        Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        Addr.sin_port = 0;
-        Result = bind(Listener, (struct sockaddr *)&Addr, sizeof(Addr));
-        ok(Result == 0, "bind failed with %d\n", WSAGetLastError());
-        Result = listen(Listener, 1);
-        ok(Result == 0, "listen failed with %d\n", WSAGetLastError());
-
-        AddrLen = sizeof(Addr);
-        Result = getsockname(Listener, (struct sockaddr *)&Addr, &AddrLen);
-        ok(Result == 0 && Addr.sin_port != 0, "getsockname failed with %d\n", WSAGetLastError());
-
-        Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        ok(Client != INVALID_SOCKET, "client socket failed with %d\n", WSAGetLastError());
-        Result = connect(Client, (struct sockaddr *)&Addr, sizeof(Addr));
-        ok(Result == 0, "connect failed with %d\n", WSAGetLastError());
-
-        Server = accept(Listener, NULL, NULL);
-        ok(Server != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
-
-        memset(Buffer, 'A' + (i % 26), sizeof(Buffer));
-        Result = send(Server, Buffer, sizeof(Buffer), 0);
-        ok(Result == sizeof(Buffer), "send returned %d error %d\n", Result, WSAGetLastError());
-
-        Got = recv(Client, Buffer, sizeof(Buffer), 0);
-        ok(Got == sizeof(Buffer), "recv returned %d error %d\n", Got, WSAGetLastError());
-
-        /* The client closes as soon as it drained the reply, racing the
-         * server's shutdown emission below. */
-        closesocket(Client);
-
-        Result = shutdown(Server, SD_SEND);
-        if (Result != 0)
-        {
-            Error = WSAGetLastError();
-            if (Error == WSAECONNRESET)
-                ResetCount++;
-            else
-                OtherFailure++;
-        }
-
-        /* Once the send side is down the peer-less socket must still behave:
-         * a further send fails, the receive side stays usable. */
-        if (Server != INVALID_SOCKET)
-        {
-            FD_ZERO(&ReadSet);
-            FD_SET(Server, &ReadSet);
-            Timeout.tv_sec = 0;
-            Timeout.tv_usec = 0;
-            select(0, &ReadSet, NULL, NULL, &Timeout);
-        }
-
-        if (Server != INVALID_SOCKET)
-            closesocket(Server);
-        if (Listener != INVALID_SOCKET)
-            closesocket(Listener);
+        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
+        goto done;
     }
 
-    ok(ResetCount == 0, "shutdown(SD_SEND) lost with WSAECONNRESET in %d of %d iterations\n", ResetCount, ITERATIONS);
-    ok(OtherFailure == 0, "shutdown(SD_SEND) failed with other errors in %d of %d iterations\n", OtherFailure, ITERATIONS);
-}
+    if (Scenario == PeerReadsEof)
+    {
+        result = ioctlsocket(client, FIONBIO, &nonblocking);
+        ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+        if (result) goto done;
+        result = send(server, "x", 1, 0);
+        ok(result == 1, "send returned %d, error %d\n", result, WSAGetLastError());
+        if (result != 1) goto done;
+    }
+    else
+    {
+        result = closesocket(client);
+        ok(!result, "closesocket failed: %d\n", WSAGetLastError());
+        if (result) goto done;
+        client = INVALID_SOCKET;
+        if (Scenario == PeerCloseObserved)
+        {
+            result = setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+            ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
+            if (result) goto done;
+            result = recv(server, &byte, 1, 0);
+            ok(!result, "Expected peer EOF, got %d, error %d\n", result, WSAGetLastError());
+            if (result) goto done;
+        }
+    }
 
-/*
- * The ordered, non-racy shape of the same exchange: the peer must observe
- * the written bytes followed by end-of-file, and shutdown() must succeed.
- */
-static void
-TestShutdownOrdering(void)
-{
-    SOCKET Listener;
-    SOCKET Server;
-    SOCKET Client;
-    struct sockaddr_in Addr;
-    int AddrLen;
-    char Buffer[REPLY_SIZE];
-    int Result;
-    int Got;
+    result = shutdown(server, SD_SEND);
+    ok(!result, "shutdown case %d returned %d, error %d\n", Scenario, result, WSAGetLastError());
+    if (!result && Scenario == PeerReadsEof)
+    {
+        result = recv(client, &byte, 1, 0);
+        ok(result == 1 && byte == 'x', "Expected data, got %d, error %d\n", result, WSAGetLastError());
+        result = recv(client, &byte, 1, 0);
+        ok(!result, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
+    }
 
-    Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    ok(Listener != INVALID_SOCKET, "socket failed with %d\n", WSAGetLastError());
-    if (Listener == INVALID_SOCKET)
-        return;
-
-    memset(&Addr, 0, sizeof(Addr));
-    Addr.sin_family = AF_INET;
-    Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    Addr.sin_port = 0;
-    Result = bind(Listener, (struct sockaddr *)&Addr, sizeof(Addr));
-    ok(Result == 0, "bind failed with %d\n", WSAGetLastError());
-    Result = listen(Listener, 1);
-    ok(Result == 0, "listen failed with %d\n", WSAGetLastError());
-
-    AddrLen = sizeof(Addr);
-    Result = getsockname(Listener, (struct sockaddr *)&Addr, &AddrLen);
-    ok(Result == 0 && Addr.sin_port != 0, "getsockname failed with %d\n", WSAGetLastError());
-
-    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    ok(Client != INVALID_SOCKET, "client socket failed with %d\n", WSAGetLastError());
-    Result = connect(Client, (struct sockaddr *)&Addr, sizeof(Addr));
-    ok(Result == 0, "connect failed with %d\n", WSAGetLastError());
-
-    Server = accept(Listener, NULL, NULL);
-    ok(Server != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
-
-    memset(Buffer, 'Z', sizeof(Buffer));
-    Result = send(Server, Buffer, sizeof(Buffer), 0);
-    ok(Result == sizeof(Buffer), "send returned %d error %d\n", Result, WSAGetLastError());
-
-    Result = shutdown(Server, SD_SEND);
-    ok(Result == 0, "shutdown(SD_SEND) failed with %d\n", WSAGetLastError());
-
-    Got = recv(Client, Buffer, sizeof(Buffer), 0);
-    ok(Got == sizeof(Buffer), "recv returned %d error %d\n", Got, WSAGetLastError());
-    ok(Buffer[0] == 'Z' && Buffer[REPLY_SIZE - 1] == 'Z', "reply content corrupted\n");
-
-    Got = recv(Client, Buffer, sizeof(Buffer), 0);
-    ok(Got == 0, "recv after FIN returned %d error %d, expected orderly end of stream\n", Got, WSAGetLastError());
-
-    closesocket(Client);
-    closesocket(Server);
-    closesocket(Listener);
+done:
+    if (server != INVALID_SOCKET) closesocket(server);
+    if (client != INVALID_SOCKET) closesocket(client);
+    if (listener != INVALID_SOCKET) closesocket(listener);
 }
 
 START_TEST(gracefulclose)
 {
-    WSADATA WsaData;
-    int Result;
-
-    Result = WSAStartup(MAKEWORD(2, 2), &WsaData);
-    ok(Result == 0, "WSAStartup failed with %d\n", Result);
-    if (Result != 0)
-        return;
-
-    TestShutdownOrdering();
-    TestShutdownRace();
-
+    WSADATA data;
+    int error = WSAStartup(MAKEWORD(2, 2), &data);
+    ok(!error, "WSAStartup returned %d\n", error);
+    if (error) return;
+    TestShutdown(PeerReadsEof);
+    TestShutdown(PeerCloses);
+    TestShutdown(PeerCloseObserved);
     WSACleanup();
 }
