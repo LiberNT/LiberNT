@@ -4079,6 +4079,10 @@ TREEVIEW_Command(TREEVIEW_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
     switch (HIWORD(wParam))
     {
     case EN_UPDATE:
+#ifdef __REACTOS__
+	/* The control tells of the text it is created with before the tree view has its handle */
+	if (!infoPtr->hwndEdit) return FALSE;
+#endif
 	{
 	    /*
 	     * Adjust the edit window size
@@ -4208,7 +4212,12 @@ TREEVIEW_EditLabel(TREEVIEW_INFO *infoPtr, HTREEITEM hItem)
 
     hwndEdit = CreateWindowExW(WS_EX_LEFT,
 			       WC_EDITW,
+#ifdef __REACTOS__
+			       /* Created with the label: the parent hears of the text before the control is complete */
+			       hItem->pszText,
+#else
 			       0,
+#endif
 			       WS_CHILD | WS_BORDER | ES_AUTOHSCROLL |
 			       WS_CLIPSIBLINGS | ES_WANTRETURN |
 			       ES_LEFT, hItem->textOffset - 2,
@@ -4232,8 +4241,10 @@ TREEVIEW_EditLabel(TREEVIEW_INFO *infoPtr, HTREEITEM hItem)
 						  (DWORD_PTR)
 						  TREEVIEW_Edit_SubclassProc);
     SendMessageW(hwndEdit, EM_SETLIMITTEXT, MAX_PATH - 1, 0);
+#ifndef __REACTOS__
     if (hItem->pszText)
         SetWindowTextW(hwndEdit, hItem->pszText);
+#endif
 
     if (TREEVIEW_BeginLabelEditNotify(infoPtr, hItem))
     {
@@ -4322,10 +4333,22 @@ TREEVIEW_EndEditLabelNow(TREEVIEW_INFO *infoPtr, BOOL bCancel)
         if (newText != tmpText) Free(newText);
     }
 
+#ifdef __REACTOS__
+    {
+        /* The control loses the focus as it goes away; that must not end the edit a second time */
+        HWND hwndEdit = infoPtr->hwndEdit;
+
+        infoPtr->hwndEdit = 0;
+        infoPtr->editItem = NULL;
+        ShowWindow(hwndEdit, SW_HIDE);
+        DestroyWindow(hwndEdit);
+    }
+#else
     ShowWindow(infoPtr->hwndEdit, SW_HIDE);
     DestroyWindow(infoPtr->hwndEdit);
     infoPtr->hwndEdit = 0;
     infoPtr->editItem = NULL;
+#endif
     return TRUE;
 }
 
@@ -6008,7 +6031,12 @@ TREEVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	return (LRESULT)TREEVIEW_EditLabel(infoPtr, (HTREEITEM)lParam);
 
     case TVM_ENDEDITLABELNOW:
+#ifdef __REACTOS__
+	/* A label nobody touched ends as a cancelled edit */
+	return TREEVIEW_EndEditLabelNow(infoPtr, wParam || !infoPtr->bLabelChanged);
+#else
 	return TREEVIEW_EndEditLabelNow(infoPtr, (BOOL)wParam);
+#endif
 
     case TVM_ENSUREVISIBLE:
 	return TREEVIEW_EnsureVisible(infoPtr, (HTREEITEM)lParam, TRUE);
