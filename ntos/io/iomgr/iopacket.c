@@ -1192,7 +1192,7 @@ IoApplyPriorityInfoThread(
     _Out_opt_ PIO_PRIORITY_INFO OutputPriorityInfo,
     _In_ PETHREAD Thread)
 {
-    ULONG Old, New, OldIo, OldPage;
+    ULONG OldIo, OldPage;
     LONG OldThread = -1;
 
     ASSERT(InputPriorityInfo != NULL && Thread != NULL);
@@ -1200,23 +1200,11 @@ IoApplyPriorityInfoThread(
     if (InputPriorityInfo->ThreadPriority == 0xFFFF)
         return STATUS_INVALID_PARAMETER_1;
 
-    do
-    {
-        Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
-        New = (Old & ~0x00000E00UL) | (((ULONG)InputPriorityInfo->IoPriority & 7) << 9);
-    } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
-    OldIo = (Old >> 9) & 7;
-    OldPage = (Old >> 12) & 7;
-
+    OldIo = PspSetCrossThreadField(Thread, CT_THREAD_IO_PRIORITY_SHIFT, (ULONG)InputPriorityInfo->IoPriority & 7);
+    OldPage = Thread->ThreadPagePriority;
     if (InputPriorityInfo->PagePriority != MAXULONG)
-    {
-        do
-        {
-            Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
-            New = (Old & ~0x00007000UL) | ((InputPriorityInfo->PagePriority & 7) << 12);
-        } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
-        OldPage = (Old >> 12) & 7;
-    }
+        OldPage = PspSetCrossThreadField(Thread, CT_THREAD_PAGE_PRIORITY_SHIFT, InputPriorityInfo->PagePriority & 7);
+    ASSERT(Thread->ThreadIoPriority == ((ULONG)InputPriorityInfo->IoPriority & 7));
 
     if (InputPriorityInfo->ThreadPriority != MAXULONG)
         OldThread = KeSetActualBasePriorityThread(&Thread->Tcb, (LONG)InputPriorityInfo->ThreadPriority);

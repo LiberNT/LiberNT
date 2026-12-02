@@ -183,6 +183,7 @@ PspAllocateProcess(
     Process->ExitStatus = STATUS_PENDING;
     Process->Machine = IMAGE_FILE_MACHINE_NATIVE;
     Process->DefaultPagePriority = PSP_PAGE_PRIORITY_NORMAL;
+    Process->DefaultIoPriority = IoPriorityNormal;
 
     if (Parent != NULL)
     {

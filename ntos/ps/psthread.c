@@ -265,6 +265,8 @@ PspCreateThread(
     KeQuerySystemTime(&Thread->CreateTime);
     Thread->Cid.UniqueProcess = Process->UniqueProcessId;
     Thread->ReadClusterSize = MmReadClusterSize;
+    PspSetThreadIoPriority(Thread, IoPriorityNormal);
+    PspSetThreadPagePriority(Thread, Process->DefaultPagePriority);
     Thread->ExitStatus = STATUS_PENDING;
 
     /* The identifier is part of the thread's user block, so it exists first */
