@@ -1858,7 +1858,7 @@ float CDECL nearbyintf(float x)
 
 #endif /* _MSVCR_VER>=120 */
 
-enum { ECVT_MAX_DIGITS = 347 };
+enum { ECVT_MAX_DIGITS = 347, FCVT_MAX_DIGITS = 347, EFCVT_BUFFER_SIZE = 355, FCVT_SIGNIFICANT_DIGITS = 17 };
 
 /*********************************************************************
  *		_ecvt (MSVCRT.@)
@@ -1870,7 +1870,7 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
 
     ndigits = min(ndigits, ECVT_MAX_DIGITS);
     if (!data->efcvt_buffer)
-        data->efcvt_buffer = malloc(ECVT_MAX_DIGITS + 8);
+        data->efcvt_buffer = malloc(EFCVT_BUFFER_SIZE);
 #ifdef __REACTOS__
     if (!data->efcvt_buffer)
         return NULL;
@@ -1982,86 +1982,108 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
 /***********************************************************************
  *		_fcvt  (MSVCRT.@)
  */
+static int fcvt_mantissa(double number, char mantissa[FCVT_SIGNIFICANT_DIGITS + 1], int *decpt)
+{
+    char scientific[80];
+    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
+    char *exponent_pos, *p;
+    int len, digits = 0;
+
+    len = _snprintf(scientific, sizeof(scientific), "%.16e", fabs(number));
+    if (len < 0 || len >= (int)sizeof(scientific))
+        return -1;
+
+    exponent_pos = strchr(scientific, 'e');
+    if (!exponent_pos)
+        return -1;
+
+    p = scientific;
+    if (*p < '0' || *p > '9')
+        return -1;
+    mantissa[digits++] = *p++;
+    if (*p == decimal_separator)
+        p++;
+
+    while (p < exponent_pos && digits < FCVT_SIGNIFICANT_DIGITS)
+    {
+        if (*p < '0' || *p > '9')
+            return -1;
+        mantissa[digits++] = *p++;
+    }
+    while (digits < FCVT_SIGNIFICANT_DIGITS)
+        mantissa[digits++] = '0';
+    mantissa[FCVT_SIGNIFICANT_DIGITS] = '\0';
+
+    *decpt = (int)strtol(exponent_pos + 1, NULL, 10) + 1;
+    return 0;
+}
+
 char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
 {
     thread_data_t *data = msvcrt_get_thread_data();
-    int stop, dec1, dec2;
-    char *ptr1, *ptr2, *first;
-    char buf[80]; /* ought to be enough */
-    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
+    char mantissa[FCVT_SIGNIFICANT_DIGITS + 1];
+    char converted[EFCVT_BUFFER_SIZE + 1];
+    long long digit_count;
+    int copy_digits, i;
 
     if (!data->efcvt_buffer)
-        data->efcvt_buffer = malloc( 80 ); /* ought to be enough */
+        data->efcvt_buffer = malloc(EFCVT_BUFFER_SIZE);
 #ifdef __REACTOS__
     if (!data->efcvt_buffer)
         return NULL;
 #endif
 
-    stop = _snprintf(buf, 80, "%.*f", ndigits < 0 ? 0 : ndigits, number);
-    ptr1 = buf;
-    ptr2 = data->efcvt_buffer;
-    first = NULL;
-    dec1 = 0;
-    dec2 = 0;
+    *sign = signbit(number) ? 1 : 0;
 
-    if (*ptr1 == '-') {
-        *sign = 1;
-        ptr1++;
-    } else *sign = 0;
-
-    /* For numbers below the requested resolution, work out where
-       the decimal point will be rather than finding it in the string */
-    if (number < 1.0 && number > 0.0) {
-	dec2 = log10(number + 1e-10);
-	if (-dec2 <= ndigits) dec2 = 0;
+    if (number == 0.0) {
+        int count = ndigits > 0 ? min(ndigits, FCVT_MAX_DIGITS) : 0;
+        memset(data->efcvt_buffer, '0', count);
+        data->efcvt_buffer[count] = '\0';
+        *decpt = 0;
+        return data->efcvt_buffer;
     }
 
-    /* If requested digits is zero or less, we will need to truncate
-     * the returned string */
-    if (ndigits < 1) {
-	stop += ndigits;
+    if (isnan(number) || isinf(number)) {
+        const char *digits = isnan(number) ? "1#QNAN" : "1#INF";
+        size_t digit_len = strlen(digits);
+        for (i = 0; i < FCVT_SIGNIFICANT_DIGITS; i++)
+            mantissa[i] = i < (int)digit_len ? digits[i] : '0';
+        mantissa[FCVT_SIGNIFICANT_DIGITS] = '\0';
+        *decpt = 1;
+    } else if (fcvt_mantissa(number, mantissa, decpt) < 0) {
+        data->efcvt_buffer[0] = '\0';
+        *decpt = 0;
+        return data->efcvt_buffer;
     }
 
-    while (*ptr1 == '0') ptr1++; /* Skip leading zeroes */
-    while (*ptr1 != '\0' && *ptr1 != decimal_separator) {
-	if (!first) first = ptr2;
-	if ((ptr1 - buf) < stop) {
-	    *ptr2++ = *ptr1++;
-	} else {
-	    ptr1++;
-	}
-	dec1++;
+    ndigits = min(ndigits, FCVT_MAX_DIGITS - *decpt);
+    digit_count = (long long)*decpt + ndigits;
+    if (digit_count > FCVT_MAX_DIGITS)
+        digit_count = FCVT_MAX_DIGITS;
+    copy_digits = digit_count > 0 ? (int)digit_count : 0;
+
+    converted[0] = '0';
+    for (i = 0; i < copy_digits; i++)
+        converted[i + 1] = i < FCVT_SIGNIFICANT_DIGITS ? mantissa[i] : '0';
+    converted[copy_digits + 1] = '\0';
+
+    if (digit_count >= 0 && digit_count < FCVT_SIGNIFICANT_DIGITS &&
+        mantissa[(int)digit_count] >= '5') {
+        char *p = converted + copy_digits;
+        while (*p == '9')
+            *p-- = '0';
+        (*p)++;
     }
 
-    if (ndigits > 0) {
-	ptr1++;
-	if (!first) {
-	    while (*ptr1 == '0') { /* Process leading zeroes */
-		*ptr2++ = *ptr1++;
-		dec1--;
-	    }
-	}
-	while (*ptr1 != '\0') {
-	    if (!first) first = ptr2;
-	    *ptr2++ = *ptr1++;
-	}
+    if (converted[0] == '1') {
+        (*decpt)++;
+        strcpy(data->efcvt_buffer, converted);
+    } else {
+        strcpy(data->efcvt_buffer, converted + 1);
     }
 
-    *ptr2 = '\0';
-
-    /* We never found a non-zero digit, then our number is either
-     * smaller than the requested precision, or 0.0 */
-    if (!first) {
-	if (number > 0.0) {
-	    first = ptr2;
-	} else {
-	    first = data->efcvt_buffer;
-	    dec1 = 0;
-	}
-    }
-
-    *decpt = dec2 ? dec2 : dec1;
-    return first;
+    TRACE("out=\"%s\"\n",data->efcvt_buffer);
+    return data->efcvt_buffer;
 }
 
 /***********************************************************************
