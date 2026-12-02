@@ -23,7 +23,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #ifdef __REACTOS__
+#include <ctype.h>
 #include <math.h>
+#include <wctype.h>
 #endif
 
 #include "windef.h"
@@ -88,6 +90,69 @@ static HRESULT PROPVAR_ConvertFILETIME(const FILETIME *ft, PROPVARIANT *ppropvar
 }
 
 #ifdef __REACTOS__
+static ULONG container_element_size(VARTYPE vt)
+{
+    switch (vt)
+    {
+    case VT_I1: case VT_UI1: return 1;
+    case VT_I2: case VT_UI2: case VT_BOOL: return 2;
+    case VT_I4: case VT_UI4: case VT_R4: case VT_INT: case VT_UINT: case VT_ERROR: return 4;
+    case VT_I8: case VT_UI8: case VT_R8: case VT_CY: case VT_DATE: case VT_FILETIME: return 8;
+    case VT_LPWSTR: case VT_LPSTR: case VT_BSTR: case VT_CLSID: return sizeof(void *);
+    default: return 0;
+    }
+}
+
+static BOOL is_container(REFPROPVARIANT pv)
+{
+    return (pv->vt & VT_VECTOR) || (pv->vt & VT_ARRAY);
+}
+
+/* S_OK with the only element, S_FALSE when empty, TYPE_E_TYPEMISMATCH for several elements */
+static HRESULT single_element(REFPROPVARIANT pv, PROPVARIANT *elem)
+{
+    VARTYPE vt = pv->vt & VT_TYPEMASK;
+    ULONG count, size;
+    const void *data;
+    void *element = NULL;
+    LONG index[16];
+    UINT dim, dims;
+
+    PropVariantInit(elem);
+    if (pv->vt & VT_VECTOR)
+    {
+        count = pv->cac.cElems;
+        data = pv->cac.pElems;
+    }
+    else
+    {
+        if (!pv->parray || !(dims = SafeArrayGetDim(pv->parray)) || dims > ARRAY_SIZE(index))
+            return TYPE_E_TYPEMISMATCH;
+        for (count = 1, dim = 0; dim < dims; dim++)
+        {
+            count *= pv->parray->rgsabound[dim].cElements;
+            index[dims - 1 - dim] = pv->parray->rgsabound[dim].lLbound;
+        }
+        if (count == 1 && FAILED(SafeArrayPtrOfIndex(pv->parray, index, &element)))
+            return TYPE_E_TYPEMISMATCH;
+        data = element;
+    }
+    if (!count)
+        return S_FALSE;
+    if (count > 1)
+        return TYPE_E_TYPEMISMATCH;
+    if (vt == VT_VARIANT)
+    {
+        memcpy(elem, data, sizeof(*elem));
+        return S_OK;
+    }
+    if (!(size = container_element_size(vt)))
+        return TYPE_E_TYPEMISMATCH;
+    elem->vt = vt;
+    memcpy(&elem->cVal, data, size);
+    return S_OK;
+}
+
 static double round_half_even(double value)
 {
     double result = floor(value), fraction = value - result;
@@ -104,6 +169,18 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
     BOOL src_signed;
 #ifdef __REACTOS__
     BOOL is_string = FALSE;
+    PROPVARIANT elem;
+    HRESULT hr;
+
+    if (is_container(pv))
+    {
+        if ((hr = single_element(pv, &elem)) == S_FALSE)
+        {
+            *res = 0;
+            return S_OK;
+        }
+        return FAILED(hr) ? hr : PROPVAR_ConvertNumber(&elem, dest_bits, dest_signed, res);
+    }
 #endif
 
     switch (pv->vt)
@@ -147,6 +224,13 @@ static HRESULT PROPVAR_ConvertNumber(REFPROPVARIANT pv, int dest_bits,
         src_signed = FALSE;
         *res = 0;
         break;
+#ifdef __REACTOS__
+    case VT_BOOL:
+        *res = pv->boolVal;
+        if (!dest_signed && dest_bits < 64)
+            *res &= ((LONGLONG)1 << dest_bits) - 1;
+        return S_OK;
+#endif
     case VT_LPSTR:
     {
         char *end;
@@ -231,6 +315,25 @@ HRESULT WINAPI PropVariantToDouble(REFPROPVARIANT propvarIn, double *ret)
 
     TRACE("(%p, %p)\n", propvarIn, ret);
 
+#ifdef __REACTOS__
+    if (is_container(propvarIn))
+    {
+        PROPVARIANT elem;
+
+        if ((hr = single_element(propvarIn, &elem)) == S_FALSE)
+        {
+            *ret = 0;
+            return S_OK;
+        }
+        if (FAILED(hr))
+        {
+            *ret = 0;
+            return hr;
+        }
+        return PropVariantToDouble(&elem, ret);
+    }
+#endif
+
     switch (propvarIn->vt)
     {
         case VT_R8:
@@ -252,7 +355,7 @@ HRESULT WINAPI PropVariantToDouble(REFPROPVARIANT propvarIn, double *ret)
             {
                 double value = wcstod(propvarIn->pwszVal, &end);
 
-                if (end != propvarIn->pwszVal && !*end)
+                if ((end != propvarIn->pwszVal || !*propvarIn->pwszVal) && !*end)
                 {
                     *ret = value;
                     hr = S_OK;
@@ -386,6 +489,17 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
 
     *ret = FALSE;
 
+#ifdef __REACTOS__
+    if (is_container(propvarIn))
+    {
+        PROPVARIANT elem;
+
+        if ((hr = single_element(propvarIn, &elem)) == S_FALSE)
+            return S_OK;
+        return FAILED(hr) ? hr : PropVariantToBoolean(&elem, ret);
+    }
+#endif
+
     switch (propvarIn->vt)
     {
         case VT_BOOL:
@@ -408,7 +522,23 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
                 *ret = FALSE;
                 return S_OK;
             }
+#ifdef __REACTOS__
+            {
+                WCHAR *end;
+                double value = wcstod(propvarIn->pwszVal, &end);
+
+                if (end == propvarIn->pwszVal)
+                    return DISP_E_TYPEMISMATCH;
+                while (iswspace(*end))
+                    end++;
+                if (*end)
+                    return DISP_E_TYPEMISMATCH;
+                *ret = value != 0.0;
+                return S_OK;
+            }
+#else
             break;
+#endif
 
          case VT_LPSTR:
             if (!propvarIn->pszVal)
@@ -425,12 +555,28 @@ HRESULT WINAPI PropVariantToBoolean(REFPROPVARIANT propvarIn, BOOL *ret)
                 *ret = FALSE;
                 return S_OK;
             }
+#ifdef __REACTOS__
+            {
+                char *end;
+                double value = strtod(propvarIn->pszVal, &end);
+
+                if (end == propvarIn->pszVal)
+                    return DISP_E_TYPEMISMATCH;
+                while (isspace((unsigned char)*end))
+                    end++;
+                if (*end)
+                    return DISP_E_TYPEMISMATCH;
+                *ret = value != 0.0;
+                return S_OK;
+            }
+#else
             break;
+#endif
     }
 
     hr = PROPVAR_ConvertNumber(propvarIn, 64, TRUE, &res);
     *ret = !!res;
-#ifdef __REACTOS__
+#ifndef __REACTOS__
     if (hr == TYPE_E_TYPEMISMATCH)
         hr = DISP_E_TYPEMISMATCH;
 #endif
@@ -630,6 +776,7 @@ static HRESULT string_alloc_from_vector(const PROPVARIANT *var, WCHAR **ret)
         case VT_R4:
         case VT_R8:
         case VT_BOOL:
+        case VT_FILETIME:
             break;
         default:
             return TYPE_E_TYPEMISMATCH;
@@ -656,6 +803,7 @@ static HRESULT string_alloc_from_vector(const PROPVARIANT *var, WCHAR **ret)
             case VT_R4: elem.fltVal = var->caflt.pElems[i]; break;
             case VT_R8: elem.dblVal = var->cadbl.pElems[i]; break;
             case VT_BOOL: elem.boolVal = var->cabool.pElems[i]; break;
+            case VT_FILETIME: elem.filetime = var->cafiletime.pElems[i]; break;
         }
 
         if (FAILED(hr = PropVariantToStringAlloc(&elem, &str)))
@@ -1025,7 +1173,7 @@ static ULONG vector_element_size(VARTYPE vt)
     case VT_I1: case VT_UI1: return 1;
     case VT_I2: case VT_UI2: case VT_BOOL: return 2;
     case VT_I4: case VT_UI4: case VT_R4: return 4;
-    case VT_I8: case VT_UI8: case VT_R8: return 8;
+    case VT_I8: case VT_UI8: case VT_R8: case VT_FILETIME: return 8;
     case VT_LPWSTR: return sizeof(WCHAR *);
     default: return 0;
     }
@@ -1139,8 +1287,16 @@ HRESULT WINAPI PropVariantChangeType(PROPVARIANT *ppropvarDest, REFPROPVARIANT p
 #ifdef __REACTOS__
     if (vt & VT_VECTOR)
         return change_type_to_vector(ppropvarDest, propvarSrc, flags, vt);
-    if (propvarSrc->vt & VT_VECTOR)
-        return TYPE_E_TYPEMISMATCH;
+    if (is_container(propvarSrc) && vt != VT_CLSID)
+    {
+        PROPVARIANT elem;
+
+        if ((hr = single_element(propvarSrc, &elem)) == S_FALSE)
+            PropVariantInit(&elem);
+        else if (FAILED(hr))
+            return hr;
+        return propvar_change_type(ppropvarDest, &elem, flags, vt);
+    }
     if (vt == VT_FILETIME)
         return change_type_to_filetime(ppropvarDest, propvarSrc);
 #endif

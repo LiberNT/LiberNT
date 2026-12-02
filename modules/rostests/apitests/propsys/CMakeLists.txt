@@ -2,6 +2,7 @@ list(APPEND SOURCE
     PropertyDescriptionList.c
     PropertySchemaDump.c
     CanonicalValue.c
+    ElementHelpers.c
     PropertyChange.c
     PSPropertyBag.c
     StringVectorBuffer.c
