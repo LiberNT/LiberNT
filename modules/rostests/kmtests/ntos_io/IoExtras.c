@@ -367,3 +367,133 @@ START_TEST(IoExtrasPriority)
     }
     ZwClose(File);
 }
+
+NTKERNELAPI NTSTATUS NTAPI IoPropagateIrpExtension(PIRP SourceIrp, PIRP TargetIrp, ULONG Flags);
+NTKERNELAPI NTSTATUS NTAPI IoPropagateIrpExtensionEx(PIRP SourceIrp, PIRP TargetIrp, LONGLONG Offset, ULONG Flags);
+
+static LONG TrackCalls;
+static PVOID TrackSource, TrackTarget;
+static LONGLONG TrackOffset;
+
+static
+VOID
+PropagateTrackedOffset(
+    _In_ PIO_IRP_EXT_TRACK_OFFSET_HEADER SourceContext,
+    _Inout_ PIO_IRP_EXT_TRACK_OFFSET_HEADER TargetContext,
+    _In_ LONGLONG RelativeOffset)
+{
+    TrackCalls++;
+    TrackSource = SourceContext;
+    TrackTarget = TargetContext;
+    TrackOffset = RelativeOffset;
+}
+
+START_TEST(IoExtrasPropagate)
+{
+    static const GUID Activity = { 0xa1b2c3d4, 0x1111, 0x2222, { 3, 4, 5, 6, 7, 8, 9, 10 } };
+    static IO_IRP_EXT_TRACK_OFFSET_HEADER Header;
+    PIO_IRP_EXT_TRACK_OFFSET_HEADER Blob;
+    PIRP Source, Target, Empty;
+    GUID Guid;
+    ULONG Offset, Bit, Flags;
+    PVOID Handle;
+    LONGLONG Tracked;
+
+    Header.Validation = ('T' << 8) | 'O';
+    Header.Flags = 0x4000;
+    Header.TrackedOffsetCallback = PropagateTrackedOffset;
+    Source = IoAllocateIrp(4, FALSE);
+    ok(Source != NULL, "IoAllocateIrp failed\n");
+    if (!Source)
+        return;
+    ok_eq_hex(IoSetActivityIdIrp(Source, &Activity), STATUS_SUCCESS);
+    ok_eq_hex(IoSetFsTrackOffsetState(Source, &Header, 4096), STATUS_SUCCESS);
+    ok_eq_hex(IoSetIoPriorityHint(Source, IoPriorityLow), STATUS_SUCCESS);
+    for (Bit = 0; Bit <= 9; Bit++)
+    {
+        Flags = Bit == 8 ? 0 : Bit == 9 ? MAXULONG : (1UL << Bit);
+        Target = IoAllocateIrp(4, FALSE);
+        ok(Target != NULL, "IoAllocateIrp failed\n");
+        if (!Target)
+            break;
+        TrackCalls = 0;
+        TrackSource = TrackTarget = NULL;
+        TrackOffset = -1;
+        ok_eq_hex(IoPropagateIrpExtensionEx(Source, Target, 512, Flags), STATUS_SUCCESS);
+
+        RtlZeroMemory(&Guid, sizeof(Guid));
+        if (Flags & 2)
+        {
+            ok_eq_hex(IoGetActivityIdIrp(Target, &Guid), STATUS_SUCCESS);
+            ok(IsEqualGUID(&Guid, &Activity), "flags %lx: another activity identifier\n", Flags);
+        }
+        else
+        {
+            ok_eq_hex(IoGetActivityIdIrp(Target, &Guid), STATUS_NOT_FOUND);
+        }
+
+        Blob = (PVOID)1;
+        Tracked = -1;
+        if (Flags & 4)
+        {
+            ok_eq_hex(IoGetFsTrackOffsetState(Target, &Blob, &Tracked), STATUS_SUCCESS);
+            ok(Blob == &Header, "flags %lx: track offset header %p\n", Flags, Blob);
+            ok_eq_longlong(Tracked, 4608LL);
+            ok_eq_long(TrackCalls, 1L);
+            ok(TrackSource == &Header && TrackTarget == &Header, "flags %lx: callback %p %p\n", Flags, TrackSource,
+               TrackTarget);
+            ok_eq_longlong(TrackOffset, 512LL);
+        }
+        else
+        {
+            ok_eq_hex(IoGetFsTrackOffsetState(Target, &Blob, &Tracked), STATUS_NOT_FOUND);
+            ok_eq_long(TrackCalls, 0L);
+        }
+
+        Offset = 0x5555;
+        ok_eq_hex(IoGetFsZeroingOffset(Target, &Offset), STATUS_NOT_FOUND);
+        ok_eq_ulong(Offset, 0x5555UL);
+        ok_eq_int(IoGetIoPriorityHint(Target), IoPriorityNormal);
+        Handle = (PVOID)1;
+        ok_eq_hex(IoGetIoAttributionHandle(Target, &Handle), STATUS_NOT_FOUND);
+        ok(Handle == (PVOID)1, "flags %lx: the attribution output was written: %p\n", Flags, Handle);
+        IoFreeIrp(Target);
+    }
+
+    Target = IoAllocateIrp(4, FALSE);
+    if (Target)
+    {
+        TrackCalls = 0;
+        TrackOffset = -1;
+        ok_eq_hex(IoPropagateIrpExtension(Source, Target, MAXULONG), STATUS_SUCCESS);
+        ok_eq_long(TrackCalls, 1L);
+        ok_eq_longlong(TrackOffset, 0LL);
+        IoFreeIrp(Target);
+    }
+
+    IoClearFsTrackOffsetState(Source);
+    ok_eq_hex(IoSetFsZeroingOffsetRequired(Source), STATUS_SUCCESS);
+    ok_eq_hex(IoSetFsZeroingOffset(Source, 0x40), STATUS_SUCCESS);
+    Target = IoAllocateIrp(4, FALSE);
+    if (Target)
+    {
+        Offset = 0x5555;
+        ok_eq_hex(IoPropagateIrpExtension(Source, Target, MAXULONG), STATUS_SUCCESS);
+        ok_eq_hex(IoGetFsZeroingOffset(Target, &Offset), STATUS_NOT_FOUND);
+        ok_eq_ulong(Offset, 0x5555UL);
+        IoFreeIrp(Target);
+    }
+
+    Target = IoAllocateIrp(4, FALSE);
+    Empty = IoAllocateIrp(4, FALSE);
+    if (Target && Empty)
+    {
+        ok_eq_hex(IoPropagateIrpExtension(Empty, Target, MAXULONG), STATUS_SUCCESS);
+        ok(Target->Tail.Overlay.IrpExtension == NULL, "an extension was created from an empty source\n");
+    }
+    if (Empty)
+        IoFreeIrp(Empty);
+    if (Target)
+        IoFreeIrp(Target);
+    IoFreeIrp(Source);
+}

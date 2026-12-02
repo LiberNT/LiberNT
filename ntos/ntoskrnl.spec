@@ -2437,8 +2437,8 @@
 @ stdcall -arch=win64 IoMapKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr)
 @ stdcall IoOpenDriverRegistryKey(ptr long long long ptr)
 @ stdcall IoPropagateActivityIdToThread(ptr ptr ptr)
-@ stub -arch=win64 IoPropagateIrpExtension
-@ stub -arch=win64 IoPropagateIrpExtensionEx
+@ stdcall -arch=win64 IoPropagateIrpExtension(ptr ptr long)
+@ stdcall -arch=win64 IoPropagateIrpExtensionEx(ptr ptr int64 long)
 @ stdcall IoQueryFullDriverPath(ptr ptr)
 @ stdcall -arch=win64 IoQueryInformationByName(ptr ptr ptr long long long ptr)
 @ stub -arch=arm64 IoQueryInterface
