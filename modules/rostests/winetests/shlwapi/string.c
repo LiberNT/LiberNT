@@ -1559,6 +1559,37 @@ static void test_StrStrIW(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrTrimA(void)
+{
+    static const struct
+    {
+        const char *source;
+        const char *trim;
+        BOOL removed;
+        const char *result;
+    } cases[] =
+    {
+        {"  alpha  ", " ", TRUE, "alpha"},
+        {"._alpha_.", "._", TRUE, "alpha"},
+        {"alpha beta", " ", FALSE, "alpha beta"},
+        {"..report..", ".", TRUE, "report"},
+    };
+    char buffer[32];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL ret;
+
+        lstrcpyA(buffer, cases[i].source);
+        ret = StrTrimA(buffer, cases[i].trim);
+        ok(ret == cases[i].removed && !lstrcmpA(buffer, cases[i].result),
+           "Case %u: got %d, %s\n", i, ret, buffer);
+    }
+}
+#endif
+
 static void test_StrStrNW(void)
 {
     static const WCHAR emptyW[] = {0};
@@ -2152,6 +2183,9 @@ START_TEST(string)
   test_StrRChrIW();
 #endif
   test_StrStrIW();
+#ifdef __REACTOS__
+  test_StrTrimA();
+#endif
   test_StrStrNW();
   test_StrStrNIW();
   test_StrCatChainW();
