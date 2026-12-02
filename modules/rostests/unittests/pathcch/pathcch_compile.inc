@@ -138,6 +138,12 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\work");
+    ok_hr(hr, S_OK);
+    hr = PathCchAppend(szPathOut, _countof(szPathOut), L"logs");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\logs");
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath1);
     ok_hr(hr, S_OK);
     hr = PathCchAppendEx(szPathOut, _countof(szPathOut), szExtraPath2, PATHCCH_NONE);
