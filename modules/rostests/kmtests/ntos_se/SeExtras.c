@@ -158,7 +158,7 @@ static
 VOID
 TestTrustAndFilter(VOID)
 {
-    static SID_IDENTIFIER_AUTHORITY TrustAuthority = SECURITY_PROCESS_TRUST_AUTHORITY;
+    static SID_IDENTIFIER_AUTHORITY TrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
     UCHAR ProtectedBuffer[SECURITY_MAX_SID_SIZE], NoneBuffer[SECURITY_MAX_SID_SIZE];
     PSID ProtectedSid = (PSID)ProtectedBuffer, NoneSid = (PSID)NoneBuffer;
     PSECURITY_DESCRIPTOR Trust, TrustNone, Filter, FilterProtected, Empty;

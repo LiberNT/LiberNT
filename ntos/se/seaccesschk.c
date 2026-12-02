@@ -640,7 +640,7 @@ BOOLEAN
 SepIsValidTrustSid(
     _In_ PSID Sid)
 {
-    static const SID_IDENTIFIER_AUTHORITY TrustAuthority = SECURITY_PROCESS_TRUST_AUTHORITY;
+    static const SID_IDENTIFIER_AUTHORITY TrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
     PISID TrustSid = Sid;
 
     if (TrustSid->SubAuthorityCount != SECURITY_PROCESS_TRUST_AUTHORITY_RID_COUNT ||
