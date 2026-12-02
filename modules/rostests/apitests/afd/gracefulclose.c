@@ -9,67 +9,86 @@
 
 enum shutdown_case { PeerReadsEof, PeerCloses, PeerCloseObserved };
 
-static void
-TestShutdown(enum shutdown_case Scenario)
+static BOOL
+ConnectLoopback(SOCKET *Listener, SOCKET *Client, SOCKET *Server)
 {
-    SOCKET listener = INVALID_SOCKET, client = INVALID_SOCKET, server = INVALID_SOCKET;
     SOCKADDR_IN address = {0};
-    int length = sizeof(address), result;
+    int length = sizeof(address);
+
+    *Server = INVALID_SOCKET;
+    *Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    *Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (*Listener == INVALID_SOCKET || *Client == INVALID_SOCKET ||
+        bind(*Listener, (SOCKADDR *)&address, length) || listen(*Listener, 1) ||
+        getsockname(*Listener, (SOCKADDR *)&address, &length) ||
+        connect(*Client, (SOCKADDR *)&address, length))
+        return FALSE;
+    *Server = accept(*Listener, NULL, NULL);
+    return *Server != INVALID_SOCKET;
+}
+
+static BOOL
+PreparePeer(enum shutdown_case Scenario, SOCKET *Client, SOCKET Server)
+{
     DWORD timeout = 5000;
     u_long nonblocking = 1;
     char byte = 0;
-
-    listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (listener == INVALID_SOCKET || client == INVALID_SOCKET ||
-        bind(listener, (SOCKADDR *)&address, length) || listen(listener, 1) ||
-        getsockname(listener, (SOCKADDR *)&address, &length) ||
-        connect(client, (SOCKADDR *)&address, length) ||
-        (server = accept(listener, NULL, NULL)) == INVALID_SOCKET)
-    {
-        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
-        goto done;
-    }
+    int result;
 
     if (Scenario == PeerReadsEof)
     {
-        result = ioctlsocket(client, FIONBIO, &nonblocking);
+        result = ioctlsocket(*Client, FIONBIO, &nonblocking);
         ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
-        if (result) goto done;
-        result = send(server, "x", 1, 0);
+        if (result)
+            return FALSE;
+        result = send(Server, "x", 1, 0);
         ok(result == 1, "send returned %d, error %d\n", result, WSAGetLastError());
-        if (result != 1) goto done;
+        return result == 1;
     }
-    else
+
+    result = closesocket(*Client);
+    ok(!result, "closesocket failed: %d\n", WSAGetLastError());
+    if (result)
+        return FALSE;
+    *Client = INVALID_SOCKET;
+    if (Scenario != PeerCloseObserved)
+        return TRUE;
+
+    result = setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+    ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
+    if (result)
+        return FALSE;
+    result = recv(Server, &byte, 1, 0);
+    ok(!result, "Expected peer EOF, got %d, error %d\n", result, WSAGetLastError());
+    return !result;
+}
+
+static void
+TestShutdown(enum shutdown_case Scenario)
+{
+    SOCKET listener, client, server;
+    char byte = 0;
+    int result;
+
+    if (!ConnectLoopback(&listener, &client, &server))
     {
-        result = closesocket(client);
-        ok(!result, "closesocket failed: %d\n", WSAGetLastError());
-        if (result) goto done;
-        client = INVALID_SOCKET;
-        if (Scenario == PeerCloseObserved)
+        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
+    }
+    else if (PreparePeer(Scenario, &client, server))
+    {
+        result = shutdown(server, SD_SEND);
+        ok(!result, "shutdown case %d returned %d, error %d\n", Scenario, result, WSAGetLastError());
+        if (!result && Scenario == PeerReadsEof)
         {
-            result = setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
-            ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
-            if (result) goto done;
-            result = recv(server, &byte, 1, 0);
-            ok(!result, "Expected peer EOF, got %d, error %d\n", result, WSAGetLastError());
-            if (result) goto done;
+            result = recv(client, &byte, 1, 0);
+            ok(result == 1 && byte == 'x', "Expected data, got %d, error %d\n", result, WSAGetLastError());
+            result = recv(client, &byte, 1, 0);
+            ok(!result, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
         }
     }
 
-    result = shutdown(server, SD_SEND);
-    ok(!result, "shutdown case %d returned %d, error %d\n", Scenario, result, WSAGetLastError());
-    if (!result && Scenario == PeerReadsEof)
-    {
-        result = recv(client, &byte, 1, 0);
-        ok(result == 1 && byte == 'x', "Expected data, got %d, error %d\n", result, WSAGetLastError());
-        result = recv(client, &byte, 1, 0);
-        ok(!result, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
-    }
-
-done:
     if (server != INVALID_SOCKET) closesocket(server);
     if (client != INVALID_SOCKET) closesocket(client);
     if (listener != INVALID_SOCKET) closesocket(listener);
