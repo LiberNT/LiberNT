@@ -10,6 +10,7 @@ add_message_headers(ANSI FormatMessage.mc)
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
     HeapGrowInPlace.c
+    LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
     IsValidRelativeSecurityDescriptor.c
