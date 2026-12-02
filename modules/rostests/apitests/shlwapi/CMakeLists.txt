@@ -34,6 +34,7 @@ list(APPEND SOURCE
     StrCmpLogicalW.c
     StrFormatByteSizeW.c
     StrToInt.c
+    StrCmpNICW.c
     testdata.rc
     testlist.c)
 
