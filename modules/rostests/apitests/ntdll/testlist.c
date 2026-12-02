@@ -204,6 +204,7 @@ extern void func_RtlDosSearchPath_Ustr(void);
 extern void func_RtlExitUserProcess(void);
 extern void func_RtlFirstFreeAce(void);
 extern void func_RtlGenerate8dot3Name(void);
+extern void func_RtlGUIDFromString(void);
 extern void func_RtlGetCurrentProcessorNumber(void);
 extern void func_RtlGetFullPathName_U(void);
 extern void func_RtlGetFullPathName_UEx(void);
@@ -502,6 +503,7 @@ const struct test winetest_testlist[] =
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
     { "RtlFirstFreeAce",                func_RtlFirstFreeAce },
     { "RtlGenerate8dot3Name",           func_RtlGenerate8dot3Name },
+    { "RtlGUIDFromString", func_RtlGUIDFromString },
     { "RtlGetCurrentProcessorNumber",   func_RtlGetCurrentProcessorNumber },
     { "RtlGetFullPathName_U",           func_RtlGetFullPathName_U },
     { "RtlGetFullPathName_UEx",         func_RtlGetFullPathName_UEx },
