@@ -1519,52 +1519,21 @@ OpenNetworkDatabase(_In_ LPCWSTR Name)
     return ret;
 }
 
+static
 INT
-NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
-                               _In_ DWORD dwControlFlags,
-                               _Out_ PWSHOSTINFOINTERN hostinfo)
+NSP_ReadServiceEntry(_In_ HANDLE ServicesFile,
+                     _In_ PCHAR nameA,
+                     _In_ PCHAR nameProtoA,
+                     _Out_ PWSHOSTINFOINTERN hostinfo)
 {
     BOOL Found = FALSE;
-    HANDLE ServicesFile = INVALID_HANDLE_VALUE;
     CHAR ServiceDBData[BUFSIZ * sizeof(WCHAR)] = {0};
     PCHAR ThisLine = 0, NextLine = 0, ServiceName = 0, PortNumberStr = 0,
     ProtocolStr = 0, Comment = 0, EndValid;
     PCHAR Aliases[WS2_INTERNAL_MAX_ALIAS] = {0};
     PCHAR* AliasPtr;
     DWORD ReadSize = 0;
-    HANDLE hHeap;
-    PCHAR nameA = NULL;
-    PCHAR nameProtoA = NULL;
-    INT res = WSANO_RECOVERY;
-
-    if (!data->hostnameW)
-    {
-        res = WSANO_RECOVERY;
-        goto End;
-    }
-
-    hHeap = GetProcessHeap();
-    nameA = StrW2AHeapAlloc(hHeap, data->hostnameW);
-
-    if (!nameA)
-        return WSA_NOT_ENOUGH_MEMORY;
-
-    /* nameA has the form <service-name>/<protocol>
-       we split these now */
-    nameProtoA = strchr(nameA, '/');
-    if (nameProtoA == NULL)
-    {
-        res = WSANO_RECOVERY;
-        goto End;
-    }
-
-    *nameProtoA++ = '\0';
-
-    ServicesFile = OpenNetworkDatabase(L"services");
-    if (ServicesFile == INVALID_HANDLE_VALUE)
-    {
-        goto End;
-    }
+    HANDLE hHeap = GetProcessHeap();
 
     /* Scan the services file ...
     *
@@ -1595,7 +1564,7 @@ NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
                 if (ThisLine == ServiceDBData)
                 {
                     //WS_DbgPrint(MIN_TRACE,("Line too long"));
-                    goto End;
+                    return WSANO_RECOVERY;
                 }
 
                 memmove(ServiceDBData, ThisLine, LineLen);
@@ -1643,10 +1612,7 @@ NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
     }
 
     if (!Found)
-    {
-        res = WSANO_DATA;
-        goto End;
-    }
+        return WSANO_DATA;
 
     hostinfo->addr4 = 0;
     hostinfo->servnameW = StrA2WHeapAlloc(hHeap, ServiceName);
@@ -1654,15 +1620,50 @@ NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
     hostinfo->servaliasesA = StrAryCpyHeapAllocA(hHeap, (char**)&Aliases);
     hostinfo->servport = atoi(PortNumberStr);
 
-    res = hostinfo->servnameW && hostinfo->servprotoW && hostinfo->servaliasesA ?
-          NO_ERROR : WSA_NOT_ENOUGH_MEMORY;
+    return hostinfo->servnameW && hostinfo->servprotoW && hostinfo->servaliasesA ?
+           NO_ERROR : WSA_NOT_ENOUGH_MEMORY;
+}
 
-End:
-    if (ServicesFile != INVALID_HANDLE_VALUE)
-        CloseHandle(ServicesFile);
-    if (nameA != NULL)
+INT
+NSP_GetServiceByNameHeapAllocW(_In_ PWSHANDLEINTERN data,
+                               _In_ DWORD dwControlFlags,
+                               _Out_ PWSHOSTINFOINTERN hostinfo)
+{
+    HANDLE ServicesFile;
+    HANDLE hHeap;
+    PCHAR nameA;
+    PCHAR nameProtoA;
+    INT res;
+
+    if (!data->hostnameW)
+        return WSANO_RECOVERY;
+
+    hHeap = GetProcessHeap();
+    nameA = StrW2AHeapAlloc(hHeap, data->hostnameW);
+    if (!nameA)
+        return WSA_NOT_ENOUGH_MEMORY;
+
+    /* nameA has the form <service-name>/<protocol>
+       we split these now */
+    nameProtoA = strchr(nameA, '/');
+    if (nameProtoA == NULL)
+    {
         HeapFree(hHeap, 0, nameA);
+        return WSANO_RECOVERY;
+    }
 
+    *nameProtoA++ = '\0';
+
+    ServicesFile = OpenNetworkDatabase(L"services");
+    if (ServicesFile == INVALID_HANDLE_VALUE)
+    {
+        HeapFree(hHeap, 0, nameA);
+        return WSANO_RECOVERY;
+    }
+
+    res = NSP_ReadServiceEntry(ServicesFile, nameA, nameProtoA, hostinfo);
+    CloseHandle(ServicesFile);
+    HeapFree(hHeap, 0, nameA);
     return res;
 }
 
