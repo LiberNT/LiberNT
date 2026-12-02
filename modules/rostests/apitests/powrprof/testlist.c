@@ -6,6 +6,7 @@ extern void func_BatteriesPresent(void);
 extern void func_PlatformRole(void);
 extern void func_power(void);
 extern void func_power_profile(void);
+extern void func_PowerCfgTool(void);
 extern void func_PowerNotification(void);
 extern void func_PowerOverlay(void);
 extern void func_PowerRequest(void);
@@ -21,6 +22,7 @@ const struct test winetest_testlist[] =
     { "PlatformRole", func_PlatformRole },
     { "power", func_power },
     { "power_profile", func_power_profile },
+    { "PowerCfgTool", func_PowerCfgTool },
     { "PowerNotification", func_PowerNotification },
     { "PowerOverlay", func_PowerOverlay },
     { "PowerRequest", func_PowerRequest },
