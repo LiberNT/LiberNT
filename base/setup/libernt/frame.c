@@ -735,7 +735,10 @@ SetupFrameProc(
             Frame.SetupData = pSetupData;
             Frame.hwnd = hwnd;
             Frame.Current = -1;
-            Frame.Dark = !pSetupData->bWindowsHost && FrameEnableUxThemeDarkMode(hwnd);
+            Frame.Dark = !pSetupData->bWindowsHost;
+            for (Page = 0; Page < Frame.PageCount && Frame.Dark; Page++)
+                Frame.Dark = (Frame.PageInfo[Page].Flags & SETUP_PAGE_DARK) != 0;
+            Frame.Dark = Frame.Dark && FrameEnableUxThemeDarkMode(hwnd);
             if (Frame.Dark)
             {
                 BOOL Dark = TRUE;

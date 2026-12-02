@@ -188,6 +188,7 @@ typedef enum _SETUP_PAGE
 #define SETUP_PAGE_CLOSE            0x8
 #define SETUP_PAGE_OPTIONAL         0x10
 #define SETUP_PAGE_SKIP_UPGRADE     0x20
+#define SETUP_PAGE_DARK             0x40
 
 typedef struct _SETUP_PAGE_INFO
 {
