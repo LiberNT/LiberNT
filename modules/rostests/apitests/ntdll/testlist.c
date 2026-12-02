@@ -74,8 +74,8 @@ extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_NtContinue(void);
-extern void func_NtCopyFileChunk(void);
 #endif
+extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
@@ -366,8 +366,8 @@ const struct test winetest_testlist[] =
     { "NtCompareTokens",                func_NtCompareTokens },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "NtContinue",                     func_NtContinue },
-    { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #endif
+    { "NtCopyFileChunk",                func_NtCopyFileChunk },
 #ifdef _M_AMD64
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
