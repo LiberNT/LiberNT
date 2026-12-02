@@ -1037,6 +1037,43 @@ static void test_StrNCatW(void)
     }
 }
 
+static void test_StrCatW(void)
+{
+    static const struct
+    {
+        LPCWSTR start;
+        LPCWSTR suffix;
+        LPCWSTR expected;
+    } cases[] =
+    {
+        {L"base", L"file", L"basefile"},
+        {L"base", L"", L"base"},
+        {L"", L"file", L"file"},
+        {L"x", L"\x03a9\x03b2", L"x\x03a9\x03b2"},
+    };
+    LPWSTR (WINAPI *append)(LPWSTR, LPCWSTR);
+    unsigned int i;
+
+    append = (void *)GetProcAddress(GetModuleHandleA("shlwapi.dll"), "StrCatW");
+    if (!append)
+    {
+        win_skip("StrCatW is not available\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR buffer[16];
+        LPWSTR result;
+
+        lstrcpyW(buffer, cases[i].start);
+        result = append(buffer, cases[i].suffix);
+        ok(result == buffer, "Case %u returned %p, expected %p.\n", i, result, buffer);
+        ok(!lstrcmpW(buffer, cases[i].expected), "Case %u got %s, expected %s.\n",
+           i, debugstr_w(buffer), debugstr_w(cases[i].expected));
+    }
+}
+
 #define check_strrstri(type, str, pos, needle, exp) \
     ret##type = StrRStrI##type(str, str+pos, needle); \
     ok(ret##type == (exp), "Type " #type ", expected %p but got %p (string base %p)\n", \
@@ -2064,6 +2101,7 @@ START_TEST(string)
   test_StrCpyNXW();
   test_StrNCatA();
   test_StrNCatW();
+  test_StrCatW();
   test_StrRStrI();
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
