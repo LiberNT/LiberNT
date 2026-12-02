@@ -31,6 +31,22 @@ if test "$listed" -ne 2; then
     echo "listed $listed of 2 entries" >&2
     exit 1
 fi
+long_ea=$(printf '%0255d' 2)
+head -c 600 /dev/zero | tr '\0' e > "$workdir/ea"
+"$frontend" --create-dir "$image" "/$long_ea" >/dev/null
+if ! "$frontend" --set-ea "$image" "/$long_ea" 0 USER.BIG "$workdir/ea" >/dev/null; then
+    echo "setting a non-resident EA on the 255-character directory failed" >&2
+    exit 1
+fi
+if ! "$frontend" --create-file "$image" "/$long_ea/$(printf '%060d' 0)" >/dev/null; then
+    echo "creating a child in the 255-character directory with an EA failed" >&2
+    exit 1
+fi
+listed=$("$frontend" --list "$image" "/$long_ea" | wc -l)
+if test "$listed" -ne 1; then
+    echo "listed $listed of 1 entry" >&2
+    exit 1
+fi
 summary=$("$frontend" --check "$image" | tail -n 1)
 case "$summary" in
     *" errors=0") ;;
