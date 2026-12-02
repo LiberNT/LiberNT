@@ -81,9 +81,6 @@ HRESULT WINAPI SHGetWebFolderFilePathW(LPCWSTR,LPWSTR,DWORD);
  *
  * RETURNS
  *  lpszPath
- *
- * NOTES
- *  If lpszPath is NULL or drive is invalid, nothing is written to lpszPath.
  */
 LPSTR WINAPI PathBuildRootA(LPSTR lpszPath, int drive)
 {
@@ -96,6 +93,10 @@ LPSTR WINAPI PathBuildRootA(LPSTR lpszPath, int drive)
     lpszPath[2] = '\\';
     lpszPath[3] = '\0';
   }
+#ifdef __REACTOS__
+  else if (lpszPath)
+    lpszPath[0] = '\0';
+#endif
   return lpszPath;
 }
 
@@ -115,6 +116,10 @@ LPWSTR WINAPI PathBuildRootW(LPWSTR lpszPath, int drive)
     lpszPath[2] = '\\';
     lpszPath[3] = '\0';
   }
+#ifdef __REACTOS__
+  else if (lpszPath)
+    lpszPath[0] = '\0';
+#endif
   return lpszPath;
 }
 
