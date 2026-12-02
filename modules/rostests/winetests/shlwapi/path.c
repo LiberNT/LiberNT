@@ -441,6 +441,35 @@ static void test_PathIsUrl(void)
     }
 }
 
+static void test_PathAppendW(void)
+{
+    static const struct
+    {
+        LPCWSTR path, more, expected;
+        BOOL succeeds;
+    } cases[] =
+    {
+        {L"C:\\Docs", L"notes.txt", L"C:\\Docs\\notes.txt", TRUE},
+        {L"C:\\Docs\\", L"notes.txt", L"C:\\Docs\\notes.txt", TRUE},
+        {L"C:\\Donn\u00e9es", L"photo.png", L"C:\\Donn\u00e9es\\photo.png", TRUE},
+        {L"C:\\", L"Archive", L"C:\\Archive", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        BOOL result;
+
+        lstrcpyW(path, cases[i].path);
+        result = PathAppendW(path, cases[i].more);
+        ok(!!result == cases[i].succeeds, "Case %u, got %d, expected %d.\n",
+           i, result, cases[i].succeeds);
+        ok(!lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 static const DWORD SHELL_charclass[] =
 {
     0x00000000, 0x00000000, 0x00000000, 0x00000000,
@@ -1221,6 +1250,8 @@ static void test_PathAppendA(void)
     ok(!path[0] || broken(lstrlenA(path) == (HALF_LEN - 1)), /* Win95 and some W2K */
        "Expected length of path to be zero, got %i\n", lstrlenA(path));
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
+
+    test_PathAppendW();
 }
 
 static void test_PathMatchSpecEx(void)
