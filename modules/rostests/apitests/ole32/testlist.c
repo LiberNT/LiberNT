@@ -12,6 +12,7 @@ extern void func_uninitquit(void);
 extern void func_CancelObject(void);
 extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
+extern void func_HandleMarshal(void);
 const struct test winetest_testlist[] =
 {
     { "globaloptions", func_globaloptions },
@@ -24,5 +25,6 @@ const struct test winetest_testlist[] =
     { "CancelObject", func_CancelObject },
     { "CoMisc", func_CoMisc },
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
+    { "HandleMarshal", func_HandleMarshal },
     { 0, 0 }
 };

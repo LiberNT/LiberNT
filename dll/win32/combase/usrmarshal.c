@@ -84,7 +84,12 @@ static unsigned char * handle_UserMarshal(ULONG *pFlags, unsigned char *pBuffer,
         return pBuffer;
     }
 
+#ifdef __REACTOS__
+    while ((ULONG_PTR)pBuffer & 3)
+        *pBuffer++ = 0;
+#else
     ALIGN_POINTER(pBuffer, 3);
+#endif
     remhandle = (RemotableHandle *)pBuffer;
     remhandle->fContext = WDT_INPROC_CALL;
     remhandle->u.hInproc = (LONG_PTR)*handle;
@@ -98,7 +103,11 @@ static unsigned char * handle_UserUnmarshal(ULONG *pFlags, unsigned char *pBuffe
     ALIGN_POINTER(pBuffer, 3);
     remhandle = (RemotableHandle *)pBuffer;
     if (remhandle->fContext != WDT_INPROC_CALL)
+#ifdef __REACTOS__
+        RaiseException(RPC_S_INVALID_TAG, 0, 0, NULL);
+#else
         RaiseException(RPC_X_BAD_STUB_DATA, 0, 0, NULL);
+#endif
     *handle = (HANDLE)(LONG_PTR)remhandle->u.hInproc;
     return pBuffer + sizeof(RemotableHandle);
 }
@@ -139,6 +148,40 @@ IMPL_WIREM_HANDLE(HDC)
 IMPL_WIREM_HANDLE(HICON)
 IMPL_WIREM_HANDLE(HMENU)
 IMPL_WIREM_HANDLE(HWND)
+
+#ifdef __REACTOS__
+#define IMPL_WIREM_HANDLE64(type) \
+    ULONG __RPC_USER type##_UserSize64(ULONG *pFlags, ULONG StartingSize, type *handle) \
+    { \
+        TRACE("%s, %lu, %p.\n", debugstr_user_flags(pFlags), StartingSize, handle); \
+        return handle_UserSize(pFlags, StartingSize, (HANDLE *)handle); \
+    } \
+    \
+    unsigned char * __RPC_USER type##_UserMarshal64(ULONG *pFlags, unsigned char *pBuffer, type *handle) \
+    { \
+        TRACE("%s, %p, &%p.\n", debugstr_user_flags(pFlags), pBuffer, *handle); \
+        return handle_UserMarshal(pFlags, pBuffer, (HANDLE *)handle); \
+    } \
+    \
+    unsigned char * __RPC_USER type##_UserUnmarshal64(ULONG *pFlags, unsigned char *pBuffer, type *handle) \
+    { \
+        TRACE("%s, %p, %p.\n", debugstr_user_flags(pFlags), pBuffer, handle); \
+        return handle_UserUnmarshal(pFlags, pBuffer, (HANDLE *)handle); \
+    } \
+    \
+    void __RPC_USER type##_UserFree64(ULONG *pFlags, type *handle) \
+    { \
+        TRACE("%s, &%p.\n", debugstr_user_flags(pFlags), *handle); \
+        handle_UserFree(pFlags, (HANDLE *)handle); \
+    }
+
+IMPL_WIREM_HANDLE64(HACCEL)
+IMPL_WIREM_HANDLE64(HBRUSH)
+IMPL_WIREM_HANDLE64(HDC)
+IMPL_WIREM_HANDLE64(HICON)
+IMPL_WIREM_HANDLE64(HMENU)
+IMPL_WIREM_HANDLE64(HWND)
+#endif
 
 /******************************************************************************
  *           CLIPFORMAT_UserSize (combase.@)
