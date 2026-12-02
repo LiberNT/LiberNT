@@ -1,19 +1,62 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test that extending writes zero-fill the gap beyond the old end of file
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
  */
 
 #include "precomp.h"
 
-/*
- * Exercises the zero-fill MDL path of the file system drivers: write at the
- * end of file, then write far beyond it in unaligned chunks and verify the
- * intervening bytes read back as zero. On unfixed builds the same trigger
- * fires the fastfat deviosup UBSan report on the zero-fill path; the content
- * check pins the externally visible contract.
- */
+#define COLD_SIZE 20001
+#define COLD_WRITTEN 20480
+
+static void TestColdReadOfPartialSector(PCWSTR TempPath)
+{
+    WCHAR Path[MAX_PATH];
+    HANDLE File;
+    PBYTE Written;
+    PBYTE Read;
+    DWORD Count;
+    FILE_END_OF_FILE_INFO EndOfFile;
+    ULONG Index;
+
+    swprintf(Path, MAX_PATH, L"%lszfcold.bin", TempPath);
+    Written = VirtualAlloc(NULL, COLD_WRITTEN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    Read = VirtualAlloc(NULL, COLD_WRITTEN, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    ok(Written && Read, "buffer allocation failed\n");
+    if (!Written || !Read)
+        return;
+    for (Index = 0; Index < COLD_WRITTEN; Index++)
+        Written[Index] = (BYTE)(Index * 13 + 7);
+
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "cold: create failed with %lu\n", GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        ok(WriteFile(File, Written, COLD_WRITTEN, &Count, NULL) && Count == COLD_WRITTEN,
+           "cold: unbuffered write failed with %lu\n", GetLastError());
+        EndOfFile.EndOfFile.QuadPart = COLD_SIZE;
+        ok(SetFileInformationByHandle(File, FileEndOfFileInfo, &EndOfFile, sizeof(EndOfFile)),
+           "cold: truncation failed with %lu\n", GetLastError());
+        CloseHandle(File);
+
+        File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        ok(File != INVALID_HANDLE_VALUE, "cold: open failed with %lu\n", GetLastError());
+        if (File != INVALID_HANDLE_VALUE)
+        {
+            ok(ReadFile(File, Read, COLD_WRITTEN, &Count, NULL) && Count == COLD_SIZE,
+               "cold: cached read returned %lu bytes, error %lu\n", Count, GetLastError());
+            ok(memcmp(Read, Written, COLD_SIZE) == 0, "cold: content mismatch\n");
+            CloseHandle(File);
+        }
+        DeleteFileW(Path);
+    }
+
+    VirtualFree(Written, 0, MEM_RELEASE);
+    VirtualFree(Read, 0, MEM_RELEASE);
+}
+
 START_TEST(ZeroFillExtend)
 {
     static const struct
@@ -124,4 +167,6 @@ START_TEST(ZeroFillExtend)
         CloseHandle(File);
         DeleteFileW(Path);
     }
+
+    TestColdReadOfPartialSector(TempPath);
 }
