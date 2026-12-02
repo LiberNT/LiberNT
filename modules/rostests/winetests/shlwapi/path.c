@@ -1155,6 +1155,34 @@ static void test_PathCanonicalizeA(void)
     ok(lstrlenA(too_long) == LONG_LEN - 1, "Expected length LONG_LEN - 1, got %i\n", lstrlenA(too_long));
 }
 
+static void test_PathIsLFNFileSpec(void)
+{
+    static const struct
+    {
+        LPCSTR name_a;
+        LPCWSTR name_w;
+        BOOL expect_a, expect_w;
+    } cases[] =
+    {
+        {"abcdefgh.txt", L"abcdefgh.txt", FALSE, FALSE},
+        {"abcdefghi.txt", L"abcdefghi.txt", TRUE, TRUE},
+        {"notes.text", L"notes.text", TRUE, TRUE},
+        {"notes", L"notes", FALSE, FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        BOOL result_a = PathIsLFNFileSpecA(cases[i].name_a);
+        BOOL result_w = PathIsLFNFileSpecW(cases[i].name_w);
+
+        ok(!!result_a == cases[i].expect_a, "Case %u, got ANSI result %d, expected %d.\n",
+           i, result_a, cases[i].expect_a);
+        ok(!!result_w == cases[i].expect_w, "Case %u, got Unicode result %d, expected %d.\n",
+           i, result_w, cases[i].expect_w);
+    }
+}
+
 static void test_PathFindExtensionA(void)
 {
     LPSTR ext;
@@ -2026,6 +2054,7 @@ START_TEST(path)
     test_PathMatchSpec();
 
     test_PathIsValidCharA();
+    test_PathIsLFNFileSpec();
     test_PathIsValidCharW();
     test_PathGetCharType();
 
