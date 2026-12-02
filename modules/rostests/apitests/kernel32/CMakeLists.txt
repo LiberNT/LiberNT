@@ -62,6 +62,7 @@ list(APPEND SOURCE
     ConsoleReadSharedInput.c
     ConsoleVirtualTerminal.c
     CopyContext.c
+    CopyFile.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
