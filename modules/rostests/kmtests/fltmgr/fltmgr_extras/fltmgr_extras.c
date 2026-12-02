@@ -196,6 +196,72 @@ CheckOpenReparse(
 }
 
 static
+NTSTATUS
+FLTAPI
+TestCompleteLock(
+    _In_opt_ PVOID Context,
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(CallbackData);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+CheckLocksAndOplocks(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    PFILE_OBJECT FileObject = Data->Iopb->TargetFileObject;
+    OPLOCK Oplock;
+    FILE_LOCK StackLock;
+    PFILE_LOCK Lock;
+    LARGE_INTEGER Offset, Length;
+    IO_STATUS_BLOCK IoStatus;
+
+    Oplock = (OPLOCK)(ULONG_PTR)1;
+    FltInitializeOplock(&Oplock);
+    ok(Oplock == (OPLOCK)(ULONG_PTR)1, "the oplock was written: %p\n", Oplock);
+    Oplock = NULL;
+    FltInitializeOplock(&Oplock);
+    ok(Oplock == NULL, "the oplock is %p\n", Oplock);
+    ok_eq_uint(FltCurrentOplock(&Oplock), FALSE);
+    ok_eq_uint(FltCurrentOplockH(&Oplock), FALSE);
+    ok_eq_uint(FltCurrentBatchOplock(&Oplock), FALSE);
+    ok_eq_uint(FltOplockIsFastIoPossible(&Oplock), TRUE);
+    ok_eq_uint(FltOplockKeysEqual(FileObject, FileObject), TRUE);
+    FltUninitializeOplock(&Oplock);
+    ok(Oplock == NULL, "the oplock is %p after uninitializing\n", Oplock);
+
+    FltInitializeFileLock(&StackLock);
+    ok_eq_uint(FltCheckLockForReadAccess(&StackLock, Data), TRUE);
+    FltUninitializeFileLock(&StackLock);
+
+    Lock = FltAllocateFileLock(TestCompleteLock, NULL);
+    ok(Lock != NULL, "no file lock with a completion routine\n");
+    if (Lock != NULL)
+    {
+        ok_eq_uint(FltCheckLockForWriteAccess(Lock, Data), TRUE);
+        FltFreeFileLock(Lock);
+    }
+
+    Lock = FltAllocateFileLock(NULL, NULL);
+    ok(Lock != NULL, "no file lock\n");
+    if (Lock == NULL)
+        return;
+    ok_eq_uint(FltCheckLockForReadAccess(Lock, Data), TRUE);
+    ok_eq_uint(FltCheckLockForWriteAccess(Lock, Data), TRUE);
+    Offset.QuadPart = Data->Iopb->Parameters.Read.ByteOffset.QuadPart;
+    Length.QuadPart = Data->Iopb->Parameters.Read.Length;
+    ok_eq_uint(FsRtlFastLock(Lock, FileObject, &Offset, &Length, PsInitialSystemProcess, 0, TRUE, TRUE, &IoStatus, NULL,
+                             FALSE), TRUE);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+    ok_eq_uint(FltCheckLockForReadAccess(Lock, Data), FltGetRequestorProcess(Data) == PsInitialSystemProcess);
+    ok_eq_uint(FltCheckLockForWriteAccess(Lock, Data), FltGetRequestorProcess(Data) == PsInitialSystemProcess);
+    FltFreeFileLock(Lock);
+}
+
+static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
 PreCreate(
@@ -226,6 +292,7 @@ PreRead(
         CheckIrpData(Data, FltObjects);
         CheckRedirectionForOperation(Data, FltObjects);
         CheckOpenReparse(Data);
+        CheckLocksAndOplocks(Data);
     }
     return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }

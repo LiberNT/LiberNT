@@ -2238,7 +2238,7 @@
 @ stdcall -arch=win64 FsRtlCheckOplockEx2(ptr ptr long long ptr ptr ptr int64 ptr ptr)
 @ stdcall -arch=win64 FsRtlCheckOplockForFsFilterCallback(ptr ptr long)
 @ stdcall -arch=win64 FsRtlCheckUpperOplock(ptr long ptr ptr ptr long)
-@ stdcall -arch=win64 FsRtlCurrentOplock(ptr)
+@ stdcall FsRtlCurrentOplock(ptr)
 @ stub -arch=win64 FsRtlDedupChangeInit
 @ stub -arch=win64 FsRtlDedupChangeLogOverwriteOrFree
 @ stub -arch=win64 FsRtlDedupChangeLogWrite
@@ -2296,7 +2296,7 @@
 @ stdcall -arch=win64 FsRtlOplockBreakToNoneEx(ptr ptr long ptr ptr ptr)
 @ stdcall -arch=win64 FsRtlOplockFsctrlEx(ptr ptr long long)
 @ stdcall -arch=win64 FsRtlOplockGetAnyBreakOwnerProcess(ptr)
-@ stdcall -arch=win64 FsRtlOplockKeysEqual(ptr ptr)
+@ stdcall FsRtlOplockKeysEqual(ptr ptr)
 @ stdcall -arch=win64 FsRtlPrepareMdlWriteEx(ptr ptr long long ptr ptr)
 @ stdcall FsRtlPrepareToReuseEcp(ptr)
 @ stdcall -arch=win64 FsRtlQueryCachedVdl(ptr ptr)

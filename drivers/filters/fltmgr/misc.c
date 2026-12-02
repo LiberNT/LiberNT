@@ -516,3 +516,177 @@ FltCancellableWaitForSingleObject(
 {
     return FltCancellableWaitForMultipleObjects(1, &Object, WaitAny, Timeout, NULL, CallbackData);
 }
+
+typedef struct _FLTP_FILE_LOCK
+{
+    FILE_LOCK Lock;
+    PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE CompleteRoutine;
+} FLTP_FILE_LOCK, *PFLTP_FILE_LOCK;
+
+typedef struct _FLTP_LOCK_COMPLETION
+{
+    PVOID Context;
+    PFLT_CALLBACK_DATA Data;
+    PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE CompleteRoutine;
+} FLTP_LOCK_COMPLETION, *PFLTP_LOCK_COMPLETION;
+
+static
+NTSTATUS
+NTAPI
+FltpCompleteLockIrp(
+    _In_ PVOID Context,
+    _In_ PIRP Irp)
+{
+    PFLTP_LOCK_COMPLETION Completion = Context;
+    PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE Routine = Completion->CompleteRoutine;
+    PVOID RoutineContext = Completion->Context;
+    PFLT_CALLBACK_DATA Data = Completion->Data;
+
+    UNREFERENCED_PARAMETER(Irp);
+
+    ExFreePoolWithTag(Completion, FLT_TAG_GENERAL);
+    return Routine(RoutineContext, Data);
+}
+
+VOID
+FLTAPI
+FltInitializeOplock(
+    _Out_ POPLOCK Oplock)
+{
+    FsRtlInitializeOplock(Oplock);
+}
+
+VOID
+FLTAPI
+FltUninitializeOplock(
+    _In_ POPLOCK Oplock)
+{
+    FsRtlUninitializeOplock(Oplock);
+}
+
+BOOLEAN
+FLTAPI
+FltCurrentOplock(
+    _In_ POPLOCK Oplock)
+{
+    return FsRtlCurrentOplock(Oplock);
+}
+
+BOOLEAN
+FLTAPI
+FltCurrentOplockH(
+    _In_ POPLOCK Oplock)
+{
+    return FsRtlCurrentOplockH(Oplock);
+}
+
+BOOLEAN
+FLTAPI
+FltCurrentBatchOplock(
+    _In_ POPLOCK Oplock)
+{
+    return FsRtlCurrentBatchOplock(Oplock);
+}
+
+BOOLEAN
+FLTAPI
+FltOplockIsFastIoPossible(
+    _In_ POPLOCK Oplock)
+{
+    return FsRtlOplockIsFastIoPossible(Oplock);
+}
+
+BOOLEAN
+FLTAPI
+FltOplockKeysEqual(
+    _In_opt_ PFILE_OBJECT Fo1,
+    _In_opt_ PFILE_OBJECT Fo2)
+{
+    return FsRtlOplockKeysEqual(Fo1, Fo2);
+}
+
+VOID
+FLTAPI
+FltInitializeFileLock(
+    _Out_ PFILE_LOCK FileLock)
+{
+    FsRtlInitializeFileLock(FileLock, NULL, NULL);
+}
+
+VOID
+FLTAPI
+FltUninitializeFileLock(
+    _In_ PFILE_LOCK FileLock)
+{
+    FsRtlUninitializeFileLock(FileLock);
+}
+
+PFILE_LOCK
+FLTAPI
+FltAllocateFileLock(
+    _In_opt_ PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE CompleteLockCallbackDataRoutine,
+    _In_opt_ PUNLOCK_ROUTINE UnlockRoutine)
+{
+    PFLTP_FILE_LOCK Lock;
+
+    if (CompleteLockCallbackDataRoutine == NULL)
+        return FsRtlAllocateFileLock(NULL, UnlockRoutine);
+
+    Lock = ExAllocatePoolWithTag(PagedPool, sizeof(*Lock), FLT_TAG_GENERAL);
+    if (Lock == NULL)
+        return NULL;
+    FsRtlInitializeFileLock(&Lock->Lock, FltpCompleteLockIrp, UnlockRoutine);
+    Lock->CompleteRoutine = CompleteLockCallbackDataRoutine;
+    return &Lock->Lock;
+}
+
+VOID
+FLTAPI
+FltFreeFileLock(
+    _In_ PFILE_LOCK FileLock)
+{
+    if (FileLock->CompleteLockIrpRoutine == FltpCompleteLockIrp)
+    {
+        FsRtlUninitializeFileLock(FileLock);
+        ExFreePoolWithTag(CONTAINING_RECORD(FileLock, FLTP_FILE_LOCK, Lock), FLT_TAG_GENERAL);
+        return;
+    }
+    FsRtlFreeFileLock(FileLock);
+}
+
+static
+BOOLEAN
+FltpCheckLock(
+    _In_ PFILE_LOCK FileLock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ BOOLEAN Write)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb = CallbackData->Iopb;
+    LARGE_INTEGER Offset = Iopb->Parameters.Read.ByteOffset;
+    LARGE_INTEGER Length;
+
+    Length.QuadPart = Iopb->Parameters.Read.Length;
+    if (Write)
+        return FsRtlFastCheckLockForWrite(FileLock, &Offset, &Length, Iopb->Parameters.Read.Key,
+                                          Iopb->TargetFileObject, FltGetRequestorProcess(CallbackData));
+    return FsRtlFastCheckLockForRead(FileLock, &Offset, &Length, Iopb->Parameters.Read.Key, Iopb->TargetFileObject,
+                                     FltGetRequestorProcess(CallbackData));
+}
+
+BOOLEAN
+FLTAPI
+FltCheckLockForReadAccess(
+    _In_ PFILE_LOCK FileLock,
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    return FltpCheckLock(FileLock, CallbackData, FALSE);
+}
+
+BOOLEAN
+FLTAPI
+FltCheckLockForWriteAccess(
+    _In_ PFILE_LOCK FileLock,
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    return FltpCheckLock(FileLock, CallbackData, TRUE);
+}
