@@ -124,6 +124,81 @@ ParseRows(const char *Output, ROWS *Rows)
     }
 }
 
+/* Each display option has its own layout, as measured on Windows 11 */
+typedef struct _LAYOUT
+{
+    const char *Arguments;
+    DWORD RowWidth;
+    DWORD StateColumn;
+    const char *Value;
+    DWORD ValueColumn;
+    DWORD ExtraLines;
+    BOOL Marked;
+} LAYOUT;
+
+static const LAYOUT Layouts[] =
+{
+    { "/mode", 86, 27, "none", 68, 0, TRUE },
+    { "/flow", 87, 27, NULL, 0, 0, TRUE },
+    { "/connect", 82, 27, "cts", 60, 0, TRUE },
+    { "/flow /connect", 86, 0, "cts", 64, 0, TRUE },
+    { "/mode /flow /connect", 86, 27, "none", 68, 2, TRUE },
+    { "/vm", 81, 62, NULL, 0, 0, FALSE },
+    { "/vm /mode", 81, 62, NULL, 0, 0, FALSE },
+};
+
+static VOID
+CheckLayout(const LAYOUT *Layout, DWORD Sessions, DWORD Current)
+{
+    static char Output[16384];
+    char *Line, *Next;
+    DWORD Code, Rows = 0, Extra = 0, Marked = 0, Length, Id;
+    BOOL Header = TRUE;
+
+    Code = RunQwinsta(Layout->Arguments, Output, sizeof(Output));
+    ok(Code == 0, "qwinsta %s exited with %lu\n", Layout->Arguments, Code);
+    for (Line = Output; *Line; Line = Next)
+    {
+        Next = strchr(Line, '\n');
+        Next = Next ? Next + 1 : Line + strlen(Line);
+        Length = (DWORD)(Next - Line);
+        while (Length && (Line[Length - 1] == '\n' || Line[Length - 1] == '\r'))
+            Length--;
+        if (Header)
+        {
+            Header = FALSE;
+            continue;
+        }
+        if (Length >= 34 && Line[33] != ' ' && !strncmp(Line, "                                 ", 33))
+        {
+            Extra++;
+            continue;
+        }
+        Rows++;
+        ok(Length == Layout->RowWidth, "qwinsta %s: a row is %lu characters wide\n", Layout->Arguments, Length);
+        if (Line[0] == '>')
+            Marked++;
+        if (Layout->StateColumn)
+            ok(Length > Layout->StateColumn && Line[Layout->StateColumn] != ' ' && Line[Layout->StateColumn - 1] == ' ',
+               "qwinsta %s: no state at column %lu\n", Layout->Arguments, Layout->StateColumn);
+        if (Layout->Value)
+            ok(Length > Layout->ValueColumn &&
+               !strncmp(Line + Layout->ValueColumn, Layout->Value, strlen(Layout->Value)),
+               "qwinsta %s: no '%s' at column %lu\n", Layout->Arguments, Layout->Value, Layout->ValueColumn);
+        if (!Layout->Marked && Length > 58)
+        {
+            Id = strtoul(Line + 52, NULL, 10);
+            ok(Line[58] >= '0' && Line[58] <= '9' && Line[59] == ' ', "qwinsta %s: no session ID ending at column 58\n",
+               Layout->Arguments);
+            trace("qwinsta %s: session %lu\n", Layout->Arguments, Id);
+        }
+    }
+    ok(Rows == Sessions, "qwinsta %s shows %lu sessions, WTSEnumerateSessionsA %lu\n", Layout->Arguments, Rows, Sessions);
+    ok(Extra == Rows * Layout->ExtraLines, "qwinsta %s shows %lu extra lines\n", Layout->Arguments, Extra);
+    ok(Marked == (Layout->Marked && Current != MAXDWORD ? 1u : 0u), "qwinsta %s marks %lu rows\n", Layout->Arguments,
+       Marked);
+}
+
 START_TEST(Qwinsta)
 {
     static char Output[16384];
@@ -187,6 +262,9 @@ START_TEST(Qwinsta)
     ok(Code == 0, "qwinsta /server:localhost exited with %lu\n", Code);
     ok(Rows.Count != 0 && Rows.CurrentCount == 0, "qwinsta /server:localhost shows %lu rows, %lu marked\n",
        Rows.Count, Rows.CurrentCount);
+
+    for (Index = 0; Index < ARRAYSIZE(Layouts); Index++)
+        CheckLayout(&Layouts[Index], Count, Current);
 
     Code = RunQwinsta("/x", Output, sizeof(Output));
     ParseRows(Output, &Rows);
