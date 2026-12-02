@@ -35,11 +35,11 @@
 extern "C" {
 #endif /* defined(__cplusplus) */
 
-/* Except for specific structs, this header is byte packed */
-#pragma pack(push, 1)
-
 #include <shtypes.h>
 #include <shobjidl.h>
+
+/* Except for specific structs, this header is byte packed */
+#pragma pack(push, 1)
 
 #pragma pack(push, 8)
 
