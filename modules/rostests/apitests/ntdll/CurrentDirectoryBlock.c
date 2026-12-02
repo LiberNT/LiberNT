@@ -37,6 +37,9 @@ CheckCurrentDirectory(
        "%s: current directory buffer %p inside the parameter block %p..%p\n", When, Buffer, Block,
        Block + Params->MaximumLength);
 
+    ok(Params->CurrentDirectory.DosPath.MaximumLength == MAX_PATH * sizeof(WCHAR), "%s: current directory string has room for %u bytes\n",
+       When, Params->CurrentDirectory.DosPath.MaximumLength);
+
     Stored = *(HANDLE *)(Buffer - CWD_HANDLE_BEFORE_BUFFER);
     ok(Stored == Params->CurrentDirectory.Handle, "%s: handle before the buffer %p, current directory handle %p\n",
        When, Stored, Params->CurrentDirectory.Handle);
