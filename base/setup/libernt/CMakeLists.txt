@@ -48,6 +48,7 @@ add_cd_file(TARGET libernt DESTINATION root NO_CAB NAME_ON_CD setup.exe FOR boot
 list(APPEND OOBE_SOURCE
     account.c
     apps.c
+    appsdetect.c
     frame.c
     langpage.c
     oobe.c

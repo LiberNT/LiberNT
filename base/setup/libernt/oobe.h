@@ -16,6 +16,8 @@ typedef struct _OOBE_APP
     WCHAR Arguments[256];
     WCHAR Signer[128];
     WCHAR Sha256[65];
+    WCHAR Detect[MAX_PATH];
+    WCHAR DetectReg[MAX_PATH];
     ULONG SpaceMb;
     BOOL Msi;
     BOOL Present;
@@ -39,6 +41,23 @@ ULONG
 LoadOobeApps(
     _Out_ POOBE_APP* Apps,
     _In_ BOOL IncludePresent);
+
+BOOL
+HasOobeAppDetection(
+    _In_ const OOBE_APP* App);
+
+BOOL
+IsOobeAppDetected(
+    _In_ const OOBE_APP* App);
+
+BOOL
+IsOobeInstallSuccess(
+    _In_ DWORD Code);
+
+DWORD
+ConfirmOobeInstall(
+    _In_ const OOBE_APP* App,
+    _In_ DWORD Code);
 
 BOOL
 GetSystemDriveSpace(

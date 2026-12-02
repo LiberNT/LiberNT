@@ -107,28 +107,6 @@ ReadRegString(
 }
 
 static BOOL
-CheckRegInstalledView(
-    _In_ PCWSTR SubKey,
-    _In_ REGSAM WowFlags)
-{
-    HKEY hKey;
-    DWORD Installed = 0, Type = 0, Size = sizeof(Installed);
-    LONG Error;
-    BOOL Present;
-
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, SubKey, 0, KEY_READ | WowFlags, &hKey) != ERROR_SUCCESS)
-        return FALSE;
-
-    Error = RegQueryValueExW(hKey, L"Installed", NULL, &Type, (LPBYTE)&Installed, &Size);
-    if (Error == ERROR_SUCCESS && Type == REG_DWORD)
-        Present = (Installed != 0);
-    else
-        Present = (Error == ERROR_FILE_NOT_FOUND);
-    RegCloseKey(hKey);
-    return Present;
-}
-
-static BOOL
 HasSuccessfulHistory(
     _In_ PCWSTR Section)
 {
@@ -206,16 +184,11 @@ SaveComponentHistory(
 
 static BOOL
 IsOobeAppPresent(
-    _In_ HINF hInf,
-    _In_ PCWSTR Section)
+    _In_ const OOBE_APP* App)
 {
-    WCHAR Path[MAX_PATH];
-
-    if (GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)))
-        return GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
-    if (GetInfString(hInf, Section, L"DetectReg", Path, ARRAYSIZE(Path)))
-        return CheckRegInstalledView(Path, KEY_WOW64_64KEY) || CheckRegInstalledView(Path, KEY_WOW64_32KEY);
-    return HasSuccessfulHistory(Section);
+    if (HasOobeAppDetection(App))
+        return IsOobeAppDetected(App);
+    return HasSuccessfulHistory(App->Section);
 }
 
 ULONG
@@ -287,7 +260,11 @@ LoadOobeApps(
                 DPRINT1("Component %S has neither a signer nor a hash\n", AppSection);
                 continue;
             }
-            App->Present = IsOobeAppPresent(hInf, AppSection);
+            if (!GetInfString(hInf, AppSection, L"Detect", App->Detect, ARRAYSIZE(App->Detect)))
+                App->Detect[0] = UNICODE_NULL;
+            if (!GetInfString(hInf, AppSection, L"DetectReg", App->DetectReg, ARRAYSIZE(App->DetectReg)))
+                App->DetectReg[0] = UNICODE_NULL;
+            App->Present = IsOobeAppPresent(App);
             if (App->Present && !IncludePresent)
             {
                 DPRINT("Component %S is already present\n", App->Name);
@@ -1045,16 +1022,6 @@ FileSignedBy(
     return Match;
 }
 
-static BOOL
-IsInstallSuccess(
-    _In_ DWORD Code)
-{
-    return Code == ERROR_SUCCESS ||
-           Code == ERROR_SUCCESS_REBOOT_REQUIRED ||
-           Code == ERROR_SUCCESS_REBOOT_INITIATED ||
-           Code == ERROR_PRODUCT_VERSION;
-}
-
 static DWORD
 RunPackage(
     _In_ POOBE_APP App,
@@ -1121,6 +1088,7 @@ InstallOobeApp(
     ULONGLONG FreeMb;
     HRESULT hr;
     BOOL Trusted;
+    DWORD ExitCode;
 
     if (GetSystemDriveSpace(NULL, &FreeMb) && App->SpaceMb > FreeMb)
     {
@@ -1171,20 +1139,23 @@ InstallOobeApp(
     SetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE,
                       GetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE) | PBS_MARQUEE);
     SendMessageW(Progress->hwndProgress, PBM_SETMARQUEE, TRUE, 0);
-    App->Result = RunPackage(App, Path);
+    ExitCode = RunPackage(App, Path);
     SendMessageW(Progress->hwndProgress, PBM_SETMARQUEE, FALSE, 0);
     SetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE,
                       GetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE) & ~PBS_MARQUEE);
     DeleteFileW(Path);
 
-    if (IsInstallSuccess(App->Result))
+    App->Result = ConfirmOobeInstall(App, ExitCode);
+    if (App->Result == ERROR_SUCCESS)
     {
         DPRINT1("Component %S installed\n", App->Name);
-        App->Result = ERROR_SUCCESS;
     }
     else
     {
         WCHAR Message[256], Code[16];
+        if (IsOobeInstallSuccess(ExitCode))
+            DPRINT1("Component %S returned %lu but %S is not there\n", App->Name, ExitCode,
+                    App->Detect[0] ? App->Detect : App->DetectReg);
         OobeResultText(App->Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
         DPRINT1("Component %S was not installed: %S (%S)\n", App->Name, Message, Code);
     }
