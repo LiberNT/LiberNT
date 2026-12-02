@@ -449,6 +449,37 @@ static const DWORD SHELL_charclass[] =
     0x00000000, 0x00000100, 0x00000100
 };
 
+static void test_PathFindSuffixArray(void)
+{
+    static const struct
+    {
+        LPCSTR ansi;
+        LPCWSTR wide;
+        LPCSTR expect_a;
+        LPCWSTR expect_w;
+    } cases[] =
+    {
+        {"note.txt", L"note.txt", ".txt", L".txt"},
+        {"config.cfg", L"config.cfg", ".cfg", L".cfg"},
+        {"note.TXT", L"note.TXT", NULL, NULL},
+        {"photo.png", L"photo.png", NULL, NULL},
+    };
+    LPCSTR suffix_a[] = {".txt", ".log", ".cfg"};
+    LPCWSTR suffix_w[] = {L".txt", L".log", L".cfg"};
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        LPCSTR result_a = PathFindSuffixArrayA(cases[i].ansi, suffix_a, ARRAY_SIZE(suffix_a));
+        LPCWSTR result_w = PathFindSuffixArrayW(cases[i].wide, suffix_w, ARRAY_SIZE(suffix_w));
+
+        ok(result_a ? cases[i].expect_a && !lstrcmpA(result_a, cases[i].expect_a) : !cases[i].expect_a,
+           "Unexpected PathFindSuffixArrayA result for %s.\n", cases[i].ansi);
+        ok(result_w ? cases[i].expect_w && !lstrcmpW(result_w, cases[i].expect_w) : !cases[i].expect_w,
+           "Unexpected PathFindSuffixArrayW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathIsValidCharA(void)
 {
     BOOL ret;
@@ -2158,6 +2189,7 @@ START_TEST(path)
     test_PathFindFileName();
     test_PathMatchSpec();
 
+    test_PathFindSuffixArray();
     test_PathIsValidCharA();
     test_PathIsValidCharW();
 
