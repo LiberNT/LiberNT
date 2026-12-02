@@ -25,6 +25,7 @@ extern void func_connect_select(void);
 extern void func_dualstack(void);
 extern void func_dualstack_mapped(void);
 extern void func_getaddrinfo(void);
+extern void func_gethostbyaddr(void);
 extern void func_gethostname(void);
 extern void func_getnameinfo(void);
 extern void func_getservbyname(void);
@@ -77,6 +78,7 @@ const struct test winetest_testlist[] =
     { "dualstack", func_dualstack },
     { "dualstack_mapped", func_dualstack_mapped },
     { "getaddrinfo", func_getaddrinfo },
+    { "gethostbyaddr", func_gethostbyaddr },
     { "gethostname", func_gethostname },
     { "getnameinfo", func_getnameinfo },
     { "getservbyname", func_getservbyname },
