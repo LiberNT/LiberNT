@@ -82,6 +82,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_read.c
     ../crt/_mbsnbcat_s.c
     ../crt/_ismbbclass.c
+    ../crt/_searchenv.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
