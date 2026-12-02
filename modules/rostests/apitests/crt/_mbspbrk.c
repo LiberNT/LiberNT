@@ -176,6 +176,7 @@ START_TEST(_mbspbrk)
 {
     _locale_t JapaneseLocale;
     _locale_t CLocale;
+    int CodePage;
 
     p_mbspbrk_l = (PFN_mbspbrk_l)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_mbspbrk_l");
     ok(p_mbspbrk_l != NULL, "_mbspbrk_l is not exported\n");
@@ -198,6 +199,11 @@ START_TEST(_mbspbrk)
     TestC(NULL);
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");
     TestJapaneseNullLocale();
+
+    CodePage = _getmbcp();
+    ok(_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    TestJapanese(NULL);
+    _setmbcp(CodePage);
 
     _free_locale(CLocale);
     _free_locale(JapaneseLocale);
