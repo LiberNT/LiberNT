@@ -507,7 +507,7 @@
 @ stdcall RpcSsDontSerializeContext()
 @ stdcall RpcSsEnableAllocate()
 @ stdcall RpcSsFree(ptr)
-@ stub RpcSsGetContextBinding
+@ stdcall RpcSsGetContextBinding(ptr ptr)
 @ stdcall RpcSsGetThreadHandle()
 @ stdcall RpcSsSetClientAllocFree(ptr ptr)
 @ stdcall RpcSsSetThreadHandle(ptr)
