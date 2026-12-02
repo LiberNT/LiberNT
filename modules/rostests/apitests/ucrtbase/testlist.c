@@ -62,6 +62,7 @@ extern void func__ismbbalpha_l(void);
 extern void func_iswcntrl(void);
 extern void func_minmax(void);
 extern void func_fabs_special(void);
+extern void func_remainder_special(void);
 extern void func_strcmp(void);
 extern void func_wcsset_s(void);
 extern void func_erf_special(void);
@@ -265,6 +266,7 @@ const struct test winetest_testlist[] =
     { "iswcntrl", func_iswcntrl },
     { "minmax", func_minmax },
     { "fabs_special", func_fabs_special },
+    { "remainder_special", func_remainder_special },
     { "strcmp", func_strcmp },
     { "wcsset_s", func_wcsset_s },
     { "erf_special", func_erf_special },
