@@ -144,7 +144,10 @@ PopSourceForget(
     PAGED_CODE();
 
     KeAcquireGuardedMutex(&PopSourceLock);
+    ASSERT(PopCapabilities.SystemBatteriesPresent);
     RemoveEntryList(&Battery->Link);
+    if (IsListEmpty(&PopSourceBatteries))
+        PopCapabilities.SystemBatteriesPresent = FALSE;
     KeReleaseGuardedMutex(&PopSourceLock);
 
     ObDereferenceObject(Battery->FileObject);
@@ -353,8 +356,10 @@ PopSourceWatch(
     Battery->Wait = PopSourceWaitTag;
     ExInitializeWorkItem(&Battery->WorkItem, PopSourceWorker, Battery);
 
+    /* A battery device counts as a system battery while its bay is empty */
     KeAcquireGuardedMutex(&PopSourceLock);
     InsertTailList(&PopSourceBatteries, &Battery->Link);
+    PopCapabilities.SystemBatteriesPresent = TRUE;
     KeReleaseGuardedMutex(&PopSourceLock);
 
     DPRINT1("Battery watched on %wZ\n", SymbolicLinkName);
