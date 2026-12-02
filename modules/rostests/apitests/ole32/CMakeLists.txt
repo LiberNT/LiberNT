@@ -1,5 +1,5 @@
 
-add_executable(ole32_apitest CancelObject.c CoMisc.c CoWaitForMultipleObjects.c globaloptions.c HandleMarshal.c initializespy.cpp localserver.c revokeforeign.c storagestat.c testlist.c uninitquit.c)
+add_executable(ole32_apitest CancelObject.c CoMisc.c CoWaitForMultipleObjects.c globaloptions.c HandleMarshal.c HStringMarshal.c initializespy.cpp localserver.c revokeforeign.c storagestat.c testlist.c uninitquit.c)
 target_link_libraries(ole32_apitest wine uuid cpprt ${PSEH_LIB})
 set_module_type(ole32_apitest win32cui)
 add_importlibs(ole32_apitest user32 gdi32 shell32 ole32 shlwapi msvcrt kernel32)
