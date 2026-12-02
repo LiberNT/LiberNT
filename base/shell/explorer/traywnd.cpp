@@ -307,9 +307,19 @@ public:
     VOID UpdateSize()
     {
         SIZE Size = { 0, 0 };
+        BUTTON_IMAGELIST bil = { 0 };
+        INT cxImage, cyImage;
 
-        if (m_ImageList == NULL ||
-            !SendMessageW(BCM_GETIDEALSIZE, 0, (LPARAM) &Size))
+        /* A push button without a caption reports its current size as its ideal size */
+        if (m_ImageList != NULL && GetWindowTextLength() == 0 &&
+            SendMessageW(BCM_GETIMAGELIST, 0, (LPARAM)&bil) && bil.himl != NULL &&
+            ImageList_GetIconSize(bil.himl, &cxImage, &cyImage))
+        {
+            Size.cx = cxImage + bil.margin.left + bil.margin.right + 2 * GetSystemMetrics(SM_CXEDGE);
+            Size.cy = cyImage + bil.margin.top + bil.margin.bottom + 2 * GetSystemMetrics(SM_CYEDGE);
+        }
+        else if (m_ImageList == NULL ||
+                 !SendMessageW(BCM_GETIDEALSIZE, 0, (LPARAM) &Size))
         {
             Size.cx = 2 * GetSystemMetrics(SM_CXEDGE) + GetSystemMetrics(SM_CYCAPTION) * 3;
         }
