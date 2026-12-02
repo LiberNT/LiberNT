@@ -332,3 +332,51 @@ START_TEST(PoThermalZoneCritical)
 {
     TripPoint('TRC_', TZ_ABOVE_CRT, "_CRT");
 }
+
+static
+ULONG
+ReadCount(
+    _In_ PDEVICE_OBJECT Zone)
+{
+    ULONG Counts = 0;
+
+    ok_eq_hex(EvaluateInteger(Zone, 'TNCG', &Counts), STATUS_SUCCESS);
+    return Counts & 0xFF;
+}
+
+/* Above _PSV the zone is sampled every _TSP until it has cooled and the processors run at full speed again */
+START_TEST(PoThermalZonePassive)
+{
+    PDEVICE_OBJECT Zone;
+    ULONG Trip, Period, Before, Hot, Cooled, After;
+
+    Zone = FindZone();
+    if (!Zone)
+    {
+        skip(FALSE, "No test thermal zone\n");
+        return;
+    }
+    if (!NT_SUCCESS(EvaluateInteger(Zone, 'VSP_', &Trip)) || !NT_SUCCESS(EvaluateInteger(Zone, 'PST_', &Period)) ||
+        (Period == 0))
+    {
+        skip(FALSE, "The test zone has no passive trip point\n");
+        ObDereferenceObject(Zone);
+        return;
+    }
+
+    Before = ReadCount(Zone);
+    ok_eq_hex(SetTemperature(Zone, Trip + 100), STATUS_SUCCESS);
+    Sleep(2000);
+    Hot = ReadCount(Zone);
+    ok_eq_hex(SetTemperature(Zone, TZ_COLD), STATUS_SUCCESS);
+    Sleep(3000);
+    Cooled = ReadCount(Zone);
+    Sleep(2000);
+    After = ReadCount(Zone);
+
+    trace("_PSV %lu, _TSP %lu: _TMP reads %lu in 2 s above _PSV, %lu in 3 s cooling, %lu in the next 2 s\n", Trip, Period,
+          (Hot - Before) & 0xFF, (Cooled - Hot) & 0xFF, (After - Cooled) & 0xFF);
+    ok(((Hot - Before) & 0xFF) >= 2000 / (Period * 100) - 1, "The zone was not sampled every _TSP above _PSV\n");
+    ok(((After - Cooled) & 0xFF) <= 1, "The zone was still sampled after it cooled down\n");
+    ObDereferenceObject(Zone);
+}
