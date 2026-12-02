@@ -717,7 +717,11 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
 
     TRACE( "%IX, %08x, %08lx, %p\n", hprov, algid, flags, ret_key );
 
+#ifdef __REACTOS__
+    if (!container || container->magic != MAGIC_CONTAINER || !ret_key)
+#else
     if (!container || container->magic != MAGIC_CONTAINER || bitlen % 2 || !ret_key)
+#endif
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
@@ -728,6 +732,15 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
         SetLastError( NTE_BAD_ALGID );
         return FALSE;
     }
+
+#ifdef __REACTOS__
+    /* Windows 11 reports an odd length of a signature key with a status code, and of any other key as a bad flag below */
+    if ((bitlen % 2) && (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN))
+    {
+        SetLastError( STATUS_INVALID_PARAMETER );
+        return FALSE;
+    }
+#endif
 
     for (i = 0; i < ARRAY_SIZE(supported_key_lengths); i++)
     {
