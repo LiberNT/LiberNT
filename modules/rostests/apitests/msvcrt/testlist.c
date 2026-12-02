@@ -86,6 +86,7 @@ extern void func_secure_memory(void);
 extern void func_secure_case(void);
 extern void func_secure_intcvt(void);
 extern void func_secure_env(void);
+extern void func_secure_error(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -244,6 +245,7 @@ const struct test winetest_testlist[] =
     { "secure_case", func_secure_case },
     { "secure_intcvt", func_secure_intcvt },
     { "secure_env", func_secure_env },
+    { "secure_error", func_secure_error },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
