@@ -180,6 +180,7 @@ list(APPEND SOURCE
     ProcessAffinityUpdateMode.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PssSnapshot.c
     PssWalk.c
