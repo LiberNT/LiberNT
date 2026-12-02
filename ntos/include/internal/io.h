@@ -34,27 +34,17 @@
 
 #define IOP_USE_TOP_LEVEL_DEVICE_HINT       0x01
 
-enum
-{
-    FoExtTypeOplockKey = 6,
-    MaxFoExtTypes = 10
-};
-
 typedef struct _FILE_OBJECT_EXTENSION
 {
-    ULONG FoExtFlags;
-    PVOID FoExtPerTypeExtension[MaxFoExtTypes];
-    IO_PRIORITY_HINT PriorityHint;
     TXN_PARAMETER_BLOCK TxnParameters;
     PDEVICE_OBJECT TopDeviceObjectHint;
     PVOID FilterContext;
+    ULONG FoExtFlags;
+    IO_PRIORITY_HINT PriorityHint;
     PMDL IoStatusBlockRange;
     IO_FOEXT_SHADOW_FILE ShadowFile;
 
 } FILE_OBJECT_EXTENSION, *PFILE_OBJECT_EXTENSION;
-
-C_ASSERT(FIELD_OFFSET(FILE_OBJECT_EXTENSION, FoExtPerTypeExtension[FoExtTypeOplockKey]) ==
-         7 * sizeof(PVOID));
 
 #define IsIrpSynchronous(Irp, FileObject)               \
     (((Irp)->Flags & IRP_SYNCHRONOUS_API) ||            \
@@ -712,11 +702,6 @@ NTSTATUS
 NTAPI
 IopAllocateFileObjectExtension(
     _In_ PFILE_OBJECT FileObject);
-
-VOID
-NTAPI
-IopFreeFileObjectExtension(
-    _In_ PFILE_OBJECT_EXTENSION Extension);
 
 VOID
 NTAPI
