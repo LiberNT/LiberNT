@@ -240,6 +240,16 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"C:\\");
 
+    hr = PathCchRemoveFileSpec(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_FALSE);
+    ok_wstr(szPathOut, L"C:\\");
+
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), szExtraPath1);
+    ok_hr(hr, S_OK);
+    hr = PathCchRemoveFileSpec(szPathOut, _countof(szPathOut));
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, szExtraPath0);
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), szCanonPath);
     ok_hr(hr, S_OK);
     hr = PathCchRenameExtension(szPathOut, _countof(szPathOut), L"txt"); // The extension period is added if needed.
