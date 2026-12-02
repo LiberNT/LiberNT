@@ -768,6 +768,14 @@ public:
         DWORD Value;
         BOOL Lock = TRUE, SignOut = TRUE, Password = TRUE, TaskManager = TRUE;
 
+        /* The live system's shell runs without an account: nothing to lock, sign out of or change the password of */
+        if (Context->bLiveSystem)
+        {
+            Options[OptionCount++] = OptionTaskManager;
+            CanPowerOff = TRUE;
+            return;
+        }
+
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon", 0,
                           KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
         {

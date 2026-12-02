@@ -233,6 +233,8 @@ typedef struct _WLSESSION
     BOOL SuppressStatus;
     BOOL TaskManHotkey;
     BOOL LockWkStaHotkey;
+    BOOL LiveSystem;
+    BOOL LiveSas;
     HWND SASWindow;
     HWINSTA InteractiveWindowStation;
     PWSTR InteractiveWindowStationName;
@@ -406,6 +408,9 @@ UpdateNamedObjectAccess(
 /* setup.c */
 DWORD
 GetSetupType(VOID);
+
+BOOL
+IsLiveSystem(VOID);
 
 BOOL
 RunSetup(VOID);
