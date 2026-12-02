@@ -515,6 +515,56 @@ IopFinishFastIo(
     return Status;
 }
 
+static
+BOOLEAN
+IopTryFastLock(
+    _In_ PIOP_REQUEST Request,
+    _In_opt_ PIO_APC_ROUTINE ApcRoutine,
+    _In_ BOOLEAN Lock,
+    _In_ PLARGE_INTEGER ByteOffset,
+    _In_ PLARGE_INTEGER Length,
+    _In_ ULONG Key,
+    _In_ BOOLEAN FailImmediately,
+    _In_ BOOLEAN ExclusiveLock,
+    _Out_ PIO_STATUS_BLOCK IoStatus)
+{
+    PFILE_OBJECT FileObject = Request->FileObject;
+    PFAST_IO_DISPATCH FastIo;
+    BOOLEAN Done;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Request->DeviceObject != NULL);
+    ASSERT(!Request->SynchIo || Request->Locked);
+
+    /* TODO: a request with an APC routine, or on a file bound to a completion port, always gets a packet */
+    if (ApcRoutine != NULL || FileObject->CompletionContext != NULL) return FALSE;
+
+    FastIo = Request->DeviceObject->DriverObject->FastIoDispatch;
+    if (FastIo == NULL ||
+        FastIo->SizeOfFastIoDispatch < RTL_SIZEOF_THROUGH_FIELD(FAST_IO_DISPATCH, FastIoUnlockSingle))
+    {
+        return FALSE;
+    }
+
+    if (Lock)
+    {
+        if (FastIo->FastIoLock == NULL) return FALSE;
+        Done = FastIo->FastIoLock(FileObject, ByteOffset, Length, PsGetCurrentProcess(), Key, FailImmediately,
+                                  ExclusiveLock, IoStatus, Request->DeviceObject);
+    }
+    else
+    {
+        if (FastIo->FastIoUnlockSingle == NULL) return FALSE;
+        Done = FastIo->FastIoUnlockSingle(FileObject, ByteOffset, Length, PsGetCurrentProcess(), Key, IoStatus,
+                                          Request->DeviceObject);
+    }
+
+    ASSERT(!Done || IoStatus->Status != STATUS_PENDING);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    return Done;
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 NTSTATUS
@@ -1204,6 +1254,7 @@ NtLockFile(
     LARGE_INTEGER CapturedOffset;
     LARGE_INTEGER CapturedLength;
     PLARGE_INTEGER PooledLength;
+    IO_STATUS_BLOCK FastIoStatus;
     IOP_REQUEST Request;
     NTSTATUS Status;
 
@@ -1246,6 +1297,14 @@ NtLockFile(
         CapturedLength = *Length;
     }
 
+    Request.FileObject->LockOperation = TRUE;
+
+    if (IopTryFastLock(&Request, ApcRoutine, TRUE, &CapturedOffset, &CapturedLength, Key, FailImmediately,
+                       ExclusiveLock, &FastIoStatus))
+    {
+        return IopFinishFastIo(&Request, &FastIoStatus, IoStatusBlock, IopOtherTransfer);
+    }
+
     PooledLength = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*PooledLength), TAG_IO);
     if (PooledLength == NULL)
     {
@@ -1266,8 +1325,6 @@ NtLockFile(
     Request.StackPtr->Parameters.LockControl.ByteOffset = CapturedOffset;
     Request.StackPtr->Parameters.LockControl.Key = Key;
 
-    Request.FileObject->LockOperation = TRUE;
-
     return IopIssueRequest(&Request, IopOtherTransfer);
 }
 
@@ -1282,6 +1339,7 @@ NtUnlockFile(
 {
     LARGE_INTEGER CapturedOffset;
     LARGE_INTEGER CapturedLength;
+    IO_STATUS_BLOCK FastIoStatus;
     IOP_REQUEST Request;
     NTSTATUS Status;
 
@@ -1319,6 +1377,11 @@ NtUnlockFile(
     {
         CapturedOffset = *ByteOffset;
         CapturedLength = *Length;
+    }
+
+    if (IopTryFastLock(&Request, NULL, FALSE, &CapturedOffset, &CapturedLength, Key, FALSE, FALSE, &FastIoStatus))
+    {
+        return IopFinishFastIo(&Request, &FastIoStatus, IoStatusBlock, IopOtherTransfer);
     }
 
     Request.Irp->Flags = IRP_SYNCHRONOUS_API;
