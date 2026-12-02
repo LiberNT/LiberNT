@@ -261,3 +261,23 @@ START_TEST(RtlUTF8StringToUnicodeString)
         }
     }
 }
+
+START_TEST(RtlPrefixUnicodeString)
+{
+    WCHAR Text[] = {L'a', 0, L'b', L'c'};
+    WCHAR Match[] = {L'a', 0, L'b'};
+    WCHAR Different[] = {L'a', 0, L'c'};
+    WCHAR Upper[] = {L'A', 0, L'B'};
+    UNICODE_STRING String = {sizeof(Text), sizeof(Text), Text};
+    UNICODE_STRING Prefix = {sizeof(Match), sizeof(Match), Match};
+
+    ok(RtlPrefixUnicodeString(&Prefix, &String, FALSE), "Matching counted prefix was rejected\n");
+
+    Prefix.Buffer = Different;
+    ok(!RtlPrefixUnicodeString(&Prefix, &String, FALSE), "Difference after the embedded null was ignored\n");
+
+    Prefix.Buffer = Upper;
+    ok(!RtlPrefixUnicodeString(&Prefix, &String, FALSE), "Case-sensitive prefix comparison matched\n");
+    ok(RtlPrefixUnicodeString(&Prefix, &String, TRUE), "Case-insensitive counted prefix was rejected\n");
+    ok(!RtlPrefixUnicodeString(&String, &Prefix, TRUE), "A longer string matched a shorter prefix target\n");
+}
