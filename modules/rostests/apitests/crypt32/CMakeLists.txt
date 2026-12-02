@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     CertControlStore.c
     CertEnumSystemStoreLocation.c
+    CertSystemStores.c
     CertUpdateStore.c
     ChainNotBefore.c
     ChainRevocation.c
