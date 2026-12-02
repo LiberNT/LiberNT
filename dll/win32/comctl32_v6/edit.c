@@ -3904,6 +3904,10 @@ static void EDIT_WM_SetFont(EDITSTATE *es, HFONT font, BOOL redraw)
 		ShowCaret(es->hwndSelf);
 	}
 
+#ifdef __REACTOS__
+	/* The input context takes the font of the control that has the focus only */
+	if (es->flags & EF_FOCUSED)
+#endif
 	EDIT_UpdateImmCompositionFont(es);
 }
 
