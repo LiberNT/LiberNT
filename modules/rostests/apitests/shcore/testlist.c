@@ -8,6 +8,7 @@ extern void func_IsOSDomainMember(void);
 
 extern void func_RegistryHelpers(void);
 extern void func_StreamWinRtContract(void);
+extern void func_StringStreamsThreads(void);
 
 extern void func_Win81ExportSurface(void);
 
@@ -18,6 +19,7 @@ const struct test winetest_testlist[] =
     { "IsOSDomainMember", func_IsOSDomainMember },
     { "RegistryHelpers", func_RegistryHelpers },
     { "StreamWinRtContract", func_StreamWinRtContract },
+    { "StringStreamsThreads", func_StringStreamsThreads },
     { "Win81ExportSurface", func_Win81ExportSurface },
     { 0, 0 }
 };
