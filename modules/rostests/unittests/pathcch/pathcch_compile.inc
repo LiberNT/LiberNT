@@ -72,6 +72,16 @@ void test_C_PathCch(void)
     ok_wstr(pszPathOut, szCanonPath);
     LocalFree(pszPathOut);
 
+    pszPathOut = NULL;
+    hr = PathAllocCombine(L"C:\\work", L"D:\\notes.txt", PATHCCH_NONE, &pszPathOut);
+    ok_hr(hr, S_OK);
+    ok(pszPathOut != NULL, "pszPathOut is NULL\n");
+    if (pszPathOut)
+    {
+        ok_wstr(pszPathOut, L"D:\\notes.txt");
+        LocalFree(pszPathOut);
+    }
+
     *szPathOut = UNICODE_NULL;
     hr = PathCchCombine(szPathOut, _countof(szPathOut), szExtraPath1, szExtraPath2);
     ok_hr(hr, S_OK);
