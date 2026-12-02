@@ -2310,18 +2310,122 @@ DWORD WINAPI PowerWriteACValueIndex(HKEY key, const GUID *scheme, const GUID *su
 #endif
 }
 
+static const WCHAR szPowerSchemesKey[] = L"SYSTEM\\CurrentControlSet\\Control\\Power\\User\\PowerSchemes";
+static const WCHAR szActiveOverlayAc[] = L"ActiveOverlayAcPowerScheme";
+static const WCHAR szActiveOverlayDc[] = L"ActiveOverlayDcPowerScheme";
+
+static BOOL
+POWRPROF_IsPowerMode(
+    const GUID *Overlay)
+{
+    return IsEqualGUID(Overlay, &GUID_POWER_MODE_NONE) ||
+           IsEqualGUID(Overlay, &GUID_POWER_MODE_BEST_EFFICIENCY) ||
+           IsEqualGUID(Overlay, &GUID_POWER_MODE_PERFORMANCE) ||
+           IsEqualGUID(Overlay, &GUID_POWER_MODE_BEST_PERFORMANCE);
+}
+
+/* The power mode is kept for each power source; the one in use is the source the machine runs on now */
+static BOOL
+POWRPROF_OnAcPower(VOID)
+{
+    SYSTEM_BATTERY_STATE State;
+
+    return !NT_SUCCESS(CallNtPowerInformation(SystemBatteryState, NULL, 0, &State, sizeof(State))) || State.AcOnLine;
+}
+
+static DWORD
+POWRPROF_ReadPowerMode(
+    BOOL AcValue,
+    GUID *Overlay)
+{
+    WCHAR Text[40];
+    DWORD Type, Size = sizeof(Text) - sizeof(WCHAR);
+    HKEY Key;
+    LONG Error;
+
+    *Overlay = GUID_POWER_MODE_NONE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return ERROR_SUCCESS;
+    Error = RegQueryValueExW(Key, AcValue ? szActiveOverlayAc : szActiveOverlayDc, NULL, &Type, (BYTE *)Text, &Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS || Type != REG_SZ)
+        return ERROR_SUCCESS;
+    Text[Size / sizeof(WCHAR)] = UNICODE_NULL;
+    if (UuidFromStringW(Text, Overlay) != RPC_S_OK || !POWRPROF_IsPowerMode(Overlay))
+        *Overlay = GUID_POWER_MODE_NONE;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+POWRPROF_WritePowerMode(
+    BOOL AcValue,
+    const GUID *Overlay)
+{
+    WCHAR Text[37];
+    HKEY Key;
+    LONG Error;
+
+    POWRPROF_FormatKeyGuid(Text, Overlay);
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = RegSetValueExW(Key, AcValue ? szActiveOverlayAc : szActiveOverlayDc, 0, REG_SZ, (const BYTE *)Text,
+                           (DWORD)(wcslen(Text) + 1) * sizeof(WCHAR));
+    RegCloseKey(Key);
+    return Error;
+}
+
+DWORD WINAPI PowerGetActualOverlayScheme(GUID *ActualOverlayGuid)
+{
+    TRACE("(%p)\n", ActualOverlayGuid);
+
+    if (!ActualOverlayGuid)
+        return ERROR_INVALID_PARAMETER;
+    return POWRPROF_ReadPowerMode(POWRPROF_OnAcPower(), ActualOverlayGuid);
+}
+
+DWORD WINAPI PowerGetEffectiveOverlayScheme(GUID *EffectiveOverlayGuid)
+{
+    TRACE("(%p)\n", EffectiveOverlayGuid);
+
+    if (!EffectiveOverlayGuid)
+        return ERROR_INVALID_PARAMETER;
+    /* TODO: energy saver does not make best efficiency the effective power mode */
+    return POWRPROF_ReadPowerMode(POWRPROF_OnAcPower(), EffectiveOverlayGuid);
+}
+
+DWORD WINAPI PowerSetActiveOverlayScheme(GUID OverlaySchemeGuid)
+{
+    DWORD Error;
+
+    TRACE("(%s)\n", debugstr_guid(&OverlaySchemeGuid));
+
+    if (!POWRPROF_IsPowerMode(&OverlaySchemeGuid))
+        return ERROR_INVALID_PARAMETER;
+    Error = AcquirePwrProfSemaphoreError();
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    Error = POWRPROF_WritePowerMode(POWRPROF_OnAcPower(), &OverlaySchemeGuid);
+    ReleaseSemaphore(PPRegSemaphore, 1, NULL);
+    return Error;
+}
+
+/* TODO: PowerGetOverlaySchemes and PowerGet/SetUserConfiguredOverlayScheme are not provided */
+
 typedef struct _POWRPROF_EFFECTIVE_MODE_REGISTRATION
 {
     EFFECTIVE_POWER_MODE_CALLBACK *Callback;
     PVOID Context;
-    PTP_WORK Work;
+    HANDLE Thread;
+    HANDLE Stop;
+    volatile LONG FreeOnExit;
 } POWRPROF_EFFECTIVE_MODE_REGISTRATION;
 
 static EFFECTIVE_POWER_MODE
 POWRPROF_GetEffectivePowerMode(VOID)
 {
     EFFECTIVE_POWER_MODE Mode = EffectivePowerModeBalanced;
-    GUID *Scheme;
+    GUID *Scheme, Overlay;
 
     if (PowerGetActiveScheme(NULL, &Scheme) == ERROR_SUCCESS)
     {
@@ -2329,20 +2433,71 @@ POWRPROF_GetEffectivePowerMode(VOID)
             Mode = EffectivePowerModeBetterBattery;
         else if (IsEqualGUID(Scheme, &GUID_MIN_POWER_SAVINGS))
             Mode = EffectivePowerModeHighPerformance;
+        else if (IsEqualGUID(Scheme, &GUID_TYPICAL_POWER_SAVINGS) &&
+                 POWRPROF_ReadPowerMode(POWRPROF_OnAcPower(), &Overlay) == ERROR_SUCCESS)
+        {
+            if (IsEqualGUID(&Overlay, &GUID_POWER_MODE_BEST_EFFICIENCY))
+                Mode = EffectivePowerModeBetterBattery;
+            else if (IsEqualGUID(&Overlay, &GUID_POWER_MODE_PERFORMANCE))
+                Mode = EffectivePowerModeHighPerformance;
+            else if (IsEqualGUID(&Overlay, &GUID_POWER_MODE_BEST_PERFORMANCE))
+                Mode = EffectivePowerModeMaxPerformance;
+        }
+        /* TODO: a power mode chosen while a plan other than Balanced is active is not reported */
         LocalFree(Scheme);
     }
     return Mode;
 }
 
-static VOID CALLBACK
-POWRPROF_EffectivePowerModeWork(
-    PTP_CALLBACK_INSTANCE Instance,
-    PVOID Context,
-    PTP_WORK Work)
+/* Each registration is told the mode at once, then again whenever the plan or the power mode changes it */
+static DWORD WINAPI
+POWRPROF_EffectivePowerModeThread(
+    LPVOID Context)
 {
     POWRPROF_EFFECTIVE_MODE_REGISTRATION *Registration = Context;
+    EFFECTIVE_POWER_MODE Mode, Last;
+    HKEY Keys[2] = { NULL, NULL };
+    HANDLE Events[2];
+    DWORD Index;
 
-    Registration->Callback(POWRPROF_GetEffectivePowerMode(), Registration->Context);
+    Events[0] = Registration->Stop;
+    Events[1] = CreateEventW(NULL, FALSE, FALSE, NULL);
+    RegCreateKeyExW(HKEY_LOCAL_MACHINE, szPowerSchemesKey, 0, NULL, 0, KEY_NOTIFY, NULL, &Keys[0], NULL);
+    RegCreateKeyExW(HKEY_CURRENT_USER, szUserPowerConfigSubKey, 0, NULL, 0, KEY_NOTIFY, NULL, &Keys[1], NULL);
+
+    Last = POWRPROF_GetEffectivePowerMode();
+    Registration->Callback(Last, Registration->Context);
+    while (Events[1])
+    {
+        for (Index = 0; Index < _countof(Keys); Index++)
+        {
+            if (Keys[Index])
+                RegNotifyChangeKeyValue(Keys[Index], FALSE, REG_NOTIFY_CHANGE_LAST_SET, Events[1], TRUE);
+        }
+        if (WaitForMultipleObjects(_countof(Events), Events, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
+            break;
+        Mode = POWRPROF_GetEffectivePowerMode();
+        if (Mode != Last)
+        {
+            Last = Mode;
+            Registration->Callback(Mode, Registration->Context);
+        }
+    }
+
+    for (Index = 0; Index < _countof(Keys); Index++)
+    {
+        if (Keys[Index])
+            RegCloseKey(Keys[Index]);
+    }
+    if (Events[1])
+        CloseHandle(Events[1]);
+    if (Registration->FreeOnExit)
+    {
+        CloseHandle(Registration->Thread);
+        CloseHandle(Registration->Stop);
+        HeapFree(GetProcessHeap(), 0, Registration);
+    }
+    return 0;
 }
 
 HRESULT WINAPI PowerRegisterForEffectivePowerModeNotifications(ULONG version, EFFECTIVE_POWER_MODE_CALLBACK *callback, void *context, void **handle)
@@ -2355,19 +2510,22 @@ HRESULT WINAPI PowerRegisterForEffectivePowerModeNotifications(ULONG version, EF
     if ((version != EFFECTIVE_POWER_MODE_V1 && version != EFFECTIVE_POWER_MODE_V2) || !callback || !handle)
         return E_INVALIDARG;
 
-    Registration = HeapAlloc(GetProcessHeap(), 0, sizeof(*Registration));
+    Registration = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Registration));
     if (!Registration)
         return E_OUTOFMEMORY;
     Registration->Callback = callback;
     Registration->Context = context;
-    Registration->Work = CreateThreadpoolWork(POWRPROF_EffectivePowerModeWork, Registration, NULL);
-    if (!Registration->Work)
+    Registration->Stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Registration->Stop)
+        Registration->Thread = CreateThread(NULL, 0, POWRPROF_EffectivePowerModeThread, Registration, 0, NULL);
+    if (!Registration->Thread)
     {
         hr = HRESULT_FROM_WIN32(GetLastError());
+        if (Registration->Stop)
+            CloseHandle(Registration->Stop);
         HeapFree(GetProcessHeap(), 0, Registration);
         return hr;
     }
-    SubmitThreadpoolWork(Registration->Work);
     *handle = Registration;
     return S_OK;
 }
@@ -2380,8 +2538,17 @@ HRESULT WINAPI PowerUnregisterFromEffectivePowerModeNotifications(void *handle)
 
     if (!Registration)
         return E_INVALIDARG;
-    WaitForThreadpoolWorkCallbacks(Registration->Work, FALSE);
-    CloseThreadpoolWork(Registration->Work);
+    /* A callback that unregisters itself leaves the freeing to its own thread */
+    if (GetThreadId(Registration->Thread) == GetCurrentThreadId())
+    {
+        InterlockedExchange(&Registration->FreeOnExit, TRUE);
+        SetEvent(Registration->Stop);
+        return S_OK;
+    }
+    SetEvent(Registration->Stop);
+    WaitForSingleObject(Registration->Thread, INFINITE);
+    CloseHandle(Registration->Thread);
+    CloseHandle(Registration->Stop);
     HeapFree(GetProcessHeap(), 0, Registration);
     return S_OK;
 }
