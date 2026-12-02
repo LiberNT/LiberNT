@@ -961,6 +961,33 @@ static void test_StrCpyNXW(void)
        dest + 5, lpszRes, dest[0], dest[1], dest[2], dest[3], dest[4], dest[5], dest[6], dest[7]);
 }
 
+#ifdef __REACTOS__
+static void test_StrRStrIA(void)
+{
+    static const struct
+    {
+        const char *source;
+        const char *search;
+        int offset;
+    } cases[] =
+    {
+        {"red RED", "ReD", 4},
+        {"red RED", "blue", -1},
+        {"", "red", -1},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const char *source = cases[i].source;
+        const char *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const char *result = StrRStrIA(source, NULL, cases[i].search);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 #define check_strrstri(type, str, pos, needle, exp) \
     ret##type = StrRStrI##type(str, str+pos, needle); \
     ok(ret##type == (exp), "Type " #type ", expected %p but got %p (string base %p)\n", \
@@ -2019,6 +2046,9 @@ START_TEST(string)
   test_StrRetToBSTR();
   test_StrCpyNXA();
   test_StrCpyNXW();
+#ifdef __REACTOS__
+  test_StrRStrIA();
+#endif
   test_StrRStrI();
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
