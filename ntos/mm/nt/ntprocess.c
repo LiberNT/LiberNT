@@ -134,6 +134,28 @@ MmQueryProcessCommitCharge(
     return (SIZE_T)MI_ATOMIC_READ64(&Native->Space.CommittedPages);
 }
 
+VOID
+NTAPI
+MmLockProcessCommit(
+    _In_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL)
+        MI_RW_ACQUIRE_EXCLUSIVE(&Native->Space.Lock);
+}
+
+VOID
+NTAPI
+MmUnlockProcessCommit(
+    _In_ PEPROCESS Process)
+{
+    PMI_PROCESS Native = MI_PROCESS_OF(Process);
+
+    if (Native != NULL)
+        MI_RW_RELEASE_EXCLUSIVE(&Native->Space.Lock);
+}
+
 BOOLEAN
 MiChargeProcessCommit(
     _In_ PVOID Owner,
