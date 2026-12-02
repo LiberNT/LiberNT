@@ -9,6 +9,7 @@ extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ListViewActivate(void);
 extern void func_ListViewGroups(void);
+extern void func_ListViewLabelEdit(void);
 extern void func_ListViewRedrawHeader(void);
 extern void func_ListViewSnapToGrid(void);
 extern void func_ListViewWorkAreas(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "ImageListApi", func_ImageListApi },
     { "ListViewActivate", func_ListViewActivate },
     { "ListViewGroups", func_ListViewGroups },
+    { "ListViewLabelEdit", func_ListViewLabelEdit },
     { "ListViewRedrawHeader", func_ListViewRedrawHeader },
     { "ListViewSnapToGrid", func_ListViewSnapToGrid },
     { "ListViewWorkAreas", func_ListViewWorkAreas },
