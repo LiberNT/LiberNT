@@ -848,6 +848,7 @@ AhciAtaReadWriteVerify(
 {
     PUCHAR Cdb = Srb->Cdb;
     ULONGLONG Lba;
+    ULONGLONG Limit;
     ULONG Count;
     BOOLEAN Verify = Cdb[0] == SCSIOP_VERIFY || Cdb[0] == SCSIOP_VERIFY16;
     BOOLEAN Write;
@@ -899,7 +900,9 @@ AhciAtaReadWriteVerify(
         return;
     }
 
-    if (Lba >= Port->SectorCount || Count > Port->SectorCount - Lba)
+    /* The device checks a verified range against its capacity; only the command's address width is checked here */
+    Limit = Verify ? (Port->Lba48 ? 1ULL << 48 : 1ULL << 28) : Port->SectorCount;
+    if (Lba >= Limit || Count > Limit - Lba)
     {
         AhciCompleteWithSense(Adapter, Srb, SCSI_SENSE_ILLEGAL_REQUEST, SCSI_ADSENSE_ILLEGAL_BLOCK, 0);
         return;
