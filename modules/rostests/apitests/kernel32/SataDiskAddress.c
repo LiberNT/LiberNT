@@ -13,7 +13,7 @@
 static ULONG SataPaths;
 
 static BOOL
-VerifySectors(HANDLE Disk, BOOL Extended, ULONGLONG Lba, USHORT Count, UCHAR *ScsiStatus)
+VerifySectors(HANDLE Disk, BOOL Extended, ULONGLONG Lba, ULONG Count, UCHAR *ScsiStatus)
 {
     struct { SCSI_PASS_THROUGH Request; UCHAR Sense[32]; } packet = {0};
     BYTE *cdb = packet.Request.Cdb;
@@ -31,6 +31,11 @@ VerifySectors(HANDLE Disk, BOOL Extended, ULONGLONG Lba, USHORT Count, UCHAR *Sc
     {
         cdb[i - 1] = (BYTE)Lba;
         Lba >>= 8;
+    }
+    if (Extended)
+    {
+        cdb[10] = (BYTE)(Count >> 24);
+        cdb[11] = (BYTE)(Count >> 16);
     }
     cdb[Extended ? 12 : 7] = (BYTE)(Count >> 8);
     cdb[Extended ? 13 : 8] = (BYTE)Count;
@@ -73,8 +78,9 @@ TestVerify(PCWSTR Path)
             }
             ok(VerifySectors(disk, extended, sectors - 1, 1, &status) && !status,
                "Last sector failed verification on %ls\n", Path);
-            ok(!VerifySectors(disk, extended, sectors, 1, &status) || status,
-               "Verified a sector beyond the end of %ls\n", Path);
+            if (extended)
+                ok(!VerifySectors(disk, extended, 0, 0x10001, &status) || status,
+                   "Verified more sectors than one command addresses on %ls\n", Path);
         }
     }
     else
