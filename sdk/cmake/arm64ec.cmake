@@ -114,15 +114,9 @@ set(_arm64ec_cmake_args
     ${_fex_common_cmake_args})
 
 if(TARGET mesa_gallium)
-    set(_arm64ec_llvmpipe_from_source OFF)
-    if(ENABLE_MESA_LLVMPIPE AND
-       (MESA_LLVMPIPE_FROM_SOURCE OR MESA_ARM64EC_LLVM_ROOT OR
-        EXISTS "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install/lib/cmake/llvm/LLVMConfig.cmake"))
-        set(_arm64ec_llvmpipe_from_source ON)
-    endif()
     list(APPEND _arm64ec_cmake_args
-        -DENABLE_MESA_LLVMPIPE:BOOL=${ENABLE_MESA_LLVMPIPE}
-        -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=${_arm64ec_llvmpipe_from_source}
+        -DENABLE_MESA_LLVMPIPE:BOOL=ON
+        -DMESA_LLVMPIPE_FROM_SOURCE:BOOL=ON
         -DMESA_GALLIUM_FROM_SOURCE:BOOL=ON
         -DMESA_LLVM_ROOT:PATH=${MESA_ARM64EC_LLVM_ROOT}
         -DMESA_LLVM_LICENSE_FILE:FILEPATH=${MESA_ARM64EC_LLVM_LICENSE_FILE}

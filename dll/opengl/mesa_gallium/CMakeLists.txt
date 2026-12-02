@@ -62,43 +62,29 @@ else()
 endif()
 string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
 
-set(_mesa_llvmpipe_from_source OFF)
-if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
-    set(_mesa_llvmpipe_from_source ON)
-endif()
+set(_mesa_llvmpipe_from_source ON)
 set(_mesa_lavapipe_enabled OFF)
-if(_mesa_llvmpipe_from_source AND NOT ARM64EC_RUNTIME)
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME)
     set(_mesa_lavapipe_enabled ON)
 endif()
-if(_mesa_llvmpipe_from_source)
-    set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
-    if(MESA_LLVM_ROOT)
-        get_filename_component(MESA_LLVM_PREFIX "${MESA_LLVM_ROOT}" ABSOLUTE)
-    else()
-        set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
-    endif()
-    list(APPEND _mesa_features
-        -DMESA_LLVMPIPE:BOOL=ON
-        -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
-        -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX}
-        -DMESA_DIRECTX_HEADERS_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-install)
-    if(_mesa_lavapipe_enabled)
-        find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
-        if(NOT MESA_GLSLANG_VALIDATOR)
-            message(FATAL_ERROR "Lavapipe needs glslangValidator to compile its shaders: install glslang-tools (Debian/Ubuntu), glslang (Homebrew) or the Vulkan SDK (Windows), or set MESA_GLSLANG_VALIDATOR to its path.")
-        endif()
-        list(APPEND _mesa_features -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
-    endif()
-elseif(NOT ARCH STREQUAL "i386" AND
-       EXISTS "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install/lib/cmake/llvm/LLVMConfig.cmake")
-    list(APPEND _mesa_features
-        -DMESA_LLVMPIPE:BOOL=ON
-        -DMESA_LAVAPIPE:BOOL=OFF
-        -DMESA_LLVM_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install)
+set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
+if(MESA_LLVM_ROOT)
+    get_filename_component(MESA_LLVM_PREFIX "${MESA_LLVM_ROOT}" ABSOLUTE)
 else()
+    set(MESA_LLVM_PREFIX "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/llvm-install")
+endif()
+list(APPEND _mesa_features
+    -DMESA_LLVMPIPE:BOOL=ON
+    -DMESA_LAVAPIPE:BOOL=${_mesa_lavapipe_enabled}
+    -DMESA_LLVM_ROOT:PATH=${MESA_LLVM_PREFIX})
+if(_mesa_lavapipe_enabled)
     list(APPEND _mesa_features
-        -DMESA_LLVMPIPE:BOOL=OFF
-        -DMESA_LAVAPIPE:BOOL=OFF)
+        -DMESA_DIRECTX_HEADERS_ROOT:PATH=${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe/directx-headers-install)
+    find_program(MESA_GLSLANG_VALIDATOR NAMES glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+    if(NOT MESA_GLSLANG_VALIDATOR)
+        message(FATAL_ERROR "Lavapipe needs glslangValidator to compile its shaders: install glslang-tools (Debian/Ubuntu), glslang (Homebrew) or the Vulkan SDK (Windows), or set MESA_GLSLANG_VALIDATOR to its path.")
+    endif()
+    list(APPEND _mesa_features -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
 endif()
 
 include("${REACTOS_SOURCE_DIR}/submodules/mesa-cmake.cmake")
@@ -277,12 +263,8 @@ function(mesa_stage_dll _target _dll _stage_dir)
     set(_mesa_stage "${_stage}" PARENT_SCOPE)
 endfunction()
 
-if(ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE)
-    mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
-else()
-    mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd")
-endif()
-if(NOT (ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE))
+mesa_stage_dll(mesa_gallium "${MESA_WGL_DLL}" "${CMAKE_CURRENT_BINARY_DIR}/mesa-icd" REQUIRED)
+if(NOT _mesa_lavapipe_enabled)
     add_optional_registry_inf(INF mesa-gallium.inf REQUIRES "${_mesa_stage}")
 endif()
 if(_mesa_softgpu_d3d)
