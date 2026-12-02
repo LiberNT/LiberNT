@@ -21,7 +21,7 @@
 @ stub DsFreeDomainControllerInfoW
 @ stdcall DsFreeNameResultA(ptr)
 @ stdcall DsFreeNameResultW(ptr)
-@ stub DsFreePasswordCredentials
+@ stdcall DsFreePasswordCredentials(ptr)
 @ stub DsFreeSchemaGuidMapA
 @ stub DsFreeSchemaGuidMapW
 @ stub DsFreeSpnArrayA
@@ -50,8 +50,8 @@
 @ stub DsListSitesA
 @ stub DsListSitesW
 @ stub DsLogEntry
-@ stub DsMakePasswordCredentialsA
-@ stub DsMakePasswordCredentialsW
+@ stdcall DsMakePasswordCredentialsA(str str str ptr)
+@ stdcall DsMakePasswordCredentialsW(wstr wstr wstr ptr)
 @ stdcall DsMakeSpnA(str str str long str ptr ptr)
 @ stdcall DsMakeSpnW(wstr wstr wstr long wstr ptr ptr)
 @ stub DsMapSchemaGuidsA
