@@ -66,7 +66,7 @@ static PWLANSVC_BSS_ENTRY WlanSvcImportBss(PNWIFI_BSS_ENTRY entry) {
 test = """
 int main(void) {
     WLANSVC_INTERFACE iface = {0};
-    struct scan_results { NWIFI_BSS_LIST list; NWIFI_BSS_ENTRY entries[2]; } results = {
+    struct scan_results { NWIFI_BSS_LIST list; NWIFI_BSS_ENTRY entries[NWIFI_MAX_BSS_ENTRIES + 1]; } results = {
         {sizeof(results), offsetof(struct scan_results, entries), 2},
         {{sizeof(NWIFI_BSS_ENTRY), 0, sizeof(NWIFI_BSS_ENTRY)},
          {sizeof(NWIFI_BSS_ENTRY), 0, sizeof(NWIFI_BSS_ENTRY)}}
@@ -87,8 +87,11 @@ int main(void) {
     assert(WlanSvcApplyBssCache(&iface, &results.list) == ERROR_INVALID_DATA);
     assert(iface.BssCount == 2 && live == 2);
     results.list.NumberOfItems = NWIFI_MAX_BSS_ENTRIES + 1;
-    assert(WlanSvcApplyBssCache(&iface, &results.list) == ERROR_INVALID_DATA);
-    assert(iface.BssCount == 2 && live == 2);
+    for (unsigned i = 1; i < results.list.NumberOfItems; i++)
+        results.entries[i] = results.entries[0];
+    budget = NWIFI_MAX_BSS_ENTRIES;
+    assert(WlanSvcApplyBssCache(&iface, &results.list) == ERROR_SUCCESS);
+    assert(iface.BssCount == NWIFI_MAX_BSS_ENTRIES && live == NWIFI_MAX_BSS_ENTRIES);
     results.list.NumberOfItems = 0;
     assert(WlanSvcApplyBssCache(&iface, &results.list) == ERROR_SUCCESS);
     assert(iface.BssCount == 0 && IsListEmpty(&iface.BssListHead) && live == 0);
