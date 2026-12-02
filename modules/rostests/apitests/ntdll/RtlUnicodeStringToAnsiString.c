@@ -281,3 +281,33 @@ START_TEST(RtlPrefixUnicodeString)
     ok(RtlPrefixUnicodeString(&Prefix, &String, TRUE), "Case-insensitive counted prefix was rejected\n");
     ok(!RtlPrefixUnicodeString(&String, &Prefix, TRUE), "A longer string matched a shorter prefix target\n");
 }
+
+START_TEST(RtlInitUTF8String)
+{
+    static const CHAR Encoded[] = "\xc3\xa9\xf0\x9f\x98\x80";
+    static const CHAR Embedded[] = "\xc3\xa9\0x";
+    UTF8_STRING String;
+    VOID (NTAPI *Init)(PUTF8_STRING, PCSZ);
+
+    Init = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlInitUTF8String");
+    if (!Init)
+    {
+        skip("RtlInitUTF8String is unavailable\n");
+        return;
+    }
+
+    Init(&String, Encoded);
+    ok_int(String.Length, sizeof(Encoded) - 1);
+    ok_int(String.MaximumLength, sizeof(Encoded));
+    ok_ptr(String.Buffer, Encoded);
+
+    Init(&String, Embedded);
+    ok_int(String.Length, 2);
+    ok_int(String.MaximumLength, 3);
+    ok_ptr(String.Buffer, Embedded);
+
+    Init(&String, NULL);
+    ok_int(String.Length, 0);
+    ok_int(String.MaximumLength, 0);
+    ok_ptr(String.Buffer, NULL);
+}
