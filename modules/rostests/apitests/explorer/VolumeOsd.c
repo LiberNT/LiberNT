@@ -355,7 +355,9 @@ START_TEST(VolumeOsd)
     OSD_CAPTURE Capture;
     float fLevel = 0.0f;
     BOOL bMute = FALSE;
-    HWND hwndTray, hwnd;
+    HWND hwndTray, hwnd, hwndBackdrop;
+    HBRUSH hbrBackdrop;
+    LONG xCenter;
     RECT rcTray;
     HDC hdc;
 
@@ -396,6 +398,20 @@ START_TEST(VolumeOsd)
                            mi.rcMonitor.left + 40, mi.rcMonitor.top + 40, 320, 160, NULL, NULL, wc.hInstance, NULL);
     ok(hwnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     SetForegroundWindow(hwnd);
+
+    /* A backdrop of one color no indicator uses, so that the capture does not depend on the wallpaper */
+    hbrBackdrop = CreateSolidBrush(RGB(255, 0, 255));
+    wc.hbrBackground = hbrBackdrop;
+    wc.lpszClassName = L"VolumeOsdBackdrop";
+    RegisterClassW(&wc);
+    xCenter = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+    hwndBackdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, NULL, WS_POPUP,
+                                   xCenter - Scale(CAPTURE_HALF), rcTray.top - Scale(CAPTURE_HEIGHT),
+                                   2 * Scale(CAPTURE_HALF), Scale(CAPTURE_HEIGHT), NULL, NULL, wc.hInstance, NULL);
+    ok(hwndBackdrop != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    ShowWindow(hwndBackdrop, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwndBackdrop);
+
     SetCursorPos(mi.rcMonitor.left + 8, mi.rcMonitor.top + 8);
     PumpMessages(500);
 
@@ -414,8 +430,11 @@ START_TEST(VolumeOsd)
     }
     CaptureFree(&Capture);
 
+    DestroyWindow(hwndBackdrop);
+    UnregisterClassW(L"VolumeOsdBackdrop", wc.hInstance);
+    DeleteObject(hbrBackdrop);
     DestroyWindow(hwnd);
-    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    UnregisterClassW(L"VolumeOsdTest", wc.hInstance);
     IAudioEndpointVolume_SetMasterVolumeLevelScalar(pVolume, fLevel, NULL);
     IAudioEndpointVolume_SetMute(pVolume, bMute, NULL);
     IAudioEndpointVolume_Release(pVolume);
