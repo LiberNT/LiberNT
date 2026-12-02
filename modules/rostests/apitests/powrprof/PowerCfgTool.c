@@ -17,6 +17,7 @@ static const GUID VideoIdle = {0x3c0bc021, 0xc8a8, 0x4e07, {0xa9, 0x73, 0x6b, 0x
 static const GUID HighPerformance = {0x8c5e7fda, 0xe8bf, 0x4a96, {0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c}};
 
 static CHAR Output[16384];
+static const CHAR ListHeader[] = "\nExisting Power Schemes (* Active)\n-----------------------------------\n";
 
 static DWORD RunPowerCfg(PCSTR Arguments)
 {
@@ -48,6 +49,12 @@ static DWORD RunPowerCfg(PCSTR Arguments)
         Total += Got;
     Output[Total] = '\0';
     CloseHandle(Read);
+    for (Got = 0, Total = 0; Output[Got]; Got++)
+    {
+        if (Output[Got] != '\r')
+            Output[Total++] = Output[Got];
+    }
+    Output[Total] = '\0';
     WaitForSingleObject(Process.hProcess, 10000);
     GetExitCodeProcess(Process.hProcess, &Exit);
     CloseHandle(Process.hProcess);
@@ -76,9 +83,9 @@ static GUID ActiveScheme(void)
 
 START_TEST(PowerCfgTool)
 {
-    CHAR Text[37], Expected[128], Line[128];
+    CHAR Text[37], Expected[1024], Line[128];
     GUID Original, Active, Scheme;
-    DWORD Value, OriginalCooling = 0, OriginalVideo = 0, Size;
+    DWORD Value, OriginalCooling = 0, OriginalVideo = 0, Size, Ac = 0, Dc = 0;
     ULONG Index, Marks = 0;
     PCSTR Mark;
 
@@ -88,9 +95,12 @@ START_TEST(PowerCfgTool)
     ok_long(RunPowerCfg("/getactivescheme"), 0);
     sprintf(Expected, "Power Scheme GUID: %s  (", Text);
     ok(!strncmp(Output, Expected, strlen(Expected)), "/getactivescheme printed \"%s\"\n", Output);
+    ok(Output[0] && Output[strlen(Output) - 1] == ')', "/getactivescheme ends its line: \"%s\"\n", Output);
 
     ok_long(RunPowerCfg("/list"), 0);
-    ok(strstr(Output, "Existing Power Schemes (* Active)") != NULL, "/list has no header: \"%s\"\n", Output);
+    ok(!strncmp(Output, ListHeader, sizeof(ListHeader) - 1), "/list header: \"%s\"\n", Output);
+    Size = (DWORD)strlen(Output);
+    ok(Size > 2 && Output[Size - 1] == '\n' && Output[Size - 2] != '\n', "/list ends with a blank line: \"%s\"\n", Output);
     for (Index = 0; ; Index++)
     {
         Size = sizeof(Scheme);
@@ -118,6 +128,7 @@ START_TEST(PowerCfgTool)
 
     PowerReadACValueIndex(NULL, &Original, &Processor, &Cooling, &OriginalCooling);
     ok_long(RunPowerCfg("/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SYSCOOLPOL 0"), 0);
+    ok(Output[0] == '\0', "/setacvalueindex printed \"%s\"\n", Output);
     Value = MAXDWORD;
     ok_long(PowerReadACValueIndex(NULL, &Original, &Processor, &Cooling, &Value), ERROR_SUCCESS);
     ok_long(Value, 0);
@@ -138,6 +149,49 @@ START_TEST(PowerCfgTool)
 
     ok_long(RunPowerCfg("/aliases"), 0);
     ok(strstr(Output, "a1841308-3541-4fab-bc81-f71556f20b4a  SCHEME_MAX") != NULL, "/aliases printed \"%s\"\n", Output);
+    Size = (DWORD)strlen(Output);
+    ok(Output[0] == '\n' && Size > 3 && !strcmp(Output + Size - 4, "LE\n\n"), "/aliases ends with one blank line\n");
     ok(strstr(Output, "54533251-82be-4824-96c1-47b60b740d00  SUB_PROCESSOR") != NULL, "/aliases has no SUB_PROCESSOR\n");
     ok(strstr(Output, "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e    VIDEOIDLE") != NULL, "/aliases has no VIDEOIDLE\n");
+
+    PowerReadACValueIndex(NULL, &Original, &Video, &VideoIdle, &Ac);
+    PowerReadDCValueIndex(NULL, &Original, &Video, &VideoIdle, &Dc);
+    ok_long(RunPowerCfg("/qh SCHEME_CURRENT SUB_VIDEO VIDEOIDLE"), 0);
+    sprintf(Expected, "  Subgroup GUID: 7516b95f-f776-4464-8c53-06167f40cc99  (Display)\n"
+                      "    GUID Alias: SUB_VIDEO\n"
+                      "    Power Setting GUID: 3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e  (Turn off display after)\n"
+                      "      GUID Alias: VIDEOIDLE\n"
+                      "      Minimum Possible Setting: 0x00000000\n"
+                      "      Maximum Possible Setting: 0xffffffff\n"
+                      "      Possible Settings increment: 0x00000001\n"
+                      "      Possible Settings units: Seconds\n"
+                      "    Current AC Power Setting Index: 0x%08lx\n"
+                      "    Current DC Power Setting Index: 0x%08lx\n\n", Ac, Dc);
+    Mark = strstr(Output, "  Subgroup GUID:");
+    ok(Mark && !strcmp(Mark, Expected), "/qh VIDEOIDLE printed \"%s\"\n", Output);
+
+    PowerReadACValueIndex(NULL, &Original, &Processor, &Cooling, &Ac);
+    PowerReadDCValueIndex(NULL, &Original, &Processor, &Cooling, &Dc);
+    ok_long(RunPowerCfg("/qh SCHEME_CURRENT SUB_PROCESSOR SYSCOOLPOL"), 0);
+    sprintf(Expected, "  Subgroup GUID: 54533251-82be-4824-96c1-47b60b740d00  (Processor power management)\n"
+                      "    GUID Alias: SUB_PROCESSOR\n"
+                      "    Power Setting GUID: 94d3a615-a899-4ac5-ae2b-e4d8f634367f  (System cooling policy)\n"
+                      "      GUID Alias: SYSCOOLPOL\n"
+                      "      Possible Setting Index: 000\n"
+                      "      Possible Setting Friendly Name: Passive\n"
+                      "      Possible Setting Index: 001\n"
+                      "      Possible Setting Friendly Name: Active\n"
+                      "    Current AC Power Setting Index: 0x%08lx\n"
+                      "    Current DC Power Setting Index: 0x%08lx\n\n", Ac, Dc);
+    Mark = strstr(Output, "  Subgroup GUID:");
+    ok(Mark && !strcmp(Mark, Expected), "/qh SYSCOOLPOL printed \"%s\"\n", Output);
+
+    ok_long(RunPowerCfg("/q SCHEME_CURRENT SUB_PROCESSOR"), 0);
+    ok(strstr(Output, "893dee8e-2bef-41e0-89c6-b55d0929964c  (Minimum processor state)") != NULL, "/q has no minimum state\n");
+    ok(strstr(Output, "bc5038f7-23e0-4960-96da-33abaf5935ec  (Maximum processor state)") != NULL, "/q has no maximum state\n");
+    ok(strstr(Output, "94d3a615") == NULL, "/q shows the hidden cooling policy\n");
+
+    ok_long(RunPowerCfg("/qh SCHEME_CURRENT SUB_PROCESSOR 11111111-2222-3333-4444-555555555555"), 1);
+    ok(!strcmp(Output, "The power scheme, subgroup or setting specified does not exist.\n"), "An unknown setting printed \"%s\"\n", Output);
 }
+
