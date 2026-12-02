@@ -11,6 +11,7 @@ list(APPEND SOURCE
     ListViewActivate.c
     ListViewGroups.c
     ListViewLabelEdit.c
+    ListViewListMode.c
     ListViewRedrawHeader.c
     ListViewSnapToGrid.c
     ListViewWorkAreas.c

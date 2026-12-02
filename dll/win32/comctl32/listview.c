@@ -3370,6 +3370,11 @@ static INT LISTVIEW_CalculateItemWidth(const LISTVIEW_INFO *infoPtr)
 				 nItemWidth);
 	}
 
+#ifdef __REACTOS__
+        /* In list view the images come on top of the width the labels need, the default width included */
+        if (infoPtr->uView == LV_VIEW_LIST)
+            nItemWidth = max(DEFAULT_COLUMN_WIDTH, nItemWidth + WIDTH_PADDING) - WIDTH_PADDING;
+#endif
         if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx; 
         if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
 
@@ -3406,11 +3411,11 @@ static void LISTVIEW_UpdateListWidthForItem(LISTVIEW_INFO *infoPtr,
 
     width = LISTVIEW_GetStringWidthT(infoPtr,
             item->mask & LVIF_TEXT ? item->pszText : NULL, isW);
+    width = max(DEFAULT_COLUMN_WIDTH, width + WIDTH_PADDING);
     if (infoPtr->himlSmall)
         width += infoPtr->iconSize.cx;
     if (infoPtr->himlState)
         width += infoPtr->iconStateSize.cx;
-    width = max(DEFAULT_COLUMN_WIDTH, width + WIDTH_PADDING);
 
     if (width > infoPtr->nItemWidth)
         infoPtr->nItemWidth = width;
@@ -6223,6 +6228,12 @@ static BOOL LISTVIEW_DeleteAllItems(LISTVIEW_INFO *infoPtr, BOOL destroy)
 	infoPtr->nItemCount --;
     }
     
+#ifdef __REACTOS__
+    /* An emptied list goes back to its default column width, as on Windows 11 */
+    if (!destroy && infoPtr->uView == LV_VIEW_LIST && !infoPtr->bListWidthExplicit)
+        LISTVIEW_UpdateItemSize(infoPtr);
+
+#endif
     if (!destroy)
     {
         LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
@@ -7817,6 +7828,12 @@ static BOOL LISTVIEW_GetItemRect(const LISTVIEW_INFO *infoPtr, INT nItem, LPRECT
         return FALSE;
     }
 
+#ifdef __REACTOS__
+    /* In list view the label is given the rest of its column, as on Windows 11 */
+    if (infoPtr->uView == LV_VIEW_LIST && mode == LVIR_LABEL)
+        lprc->right = infoPtr->nItemWidth;
+
+#endif
     if (infoPtr->uView == LV_VIEW_DETAILS)
     {
 	if (mode != LVIR_BOUNDS)
@@ -9667,6 +9684,10 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
 {
     INT oldHeight = infoPtr->nItemHeight;
     HIMAGELIST himlOld = 0;
+#ifdef __REACTOS__
+    INT oldImages = (infoPtr->himlSmall ? infoPtr->iconSize.cx : 0) +
+                    (infoPtr->himlState ? infoPtr->iconStateSize.cx : 0);
+#endif
 
     TRACE("(nType=%d, himl=%p)\n", nType, himl);
 
@@ -9700,6 +9721,13 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
 	return NULL;
     }
 
+#ifdef __REACTOS__
+    /* In list view the column makes room for the images at once, as on Windows 11 */
+    if (infoPtr->uView == LV_VIEW_LIST && !infoPtr->bListWidthExplicit)
+        infoPtr->nItemWidth += (infoPtr->himlSmall ? infoPtr->iconSize.cx : 0) +
+                               (infoPtr->himlState ? infoPtr->iconStateSize.cx : 0) - oldImages;
+
+#endif
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
     if (infoPtr->nItemHeight != oldHeight)
         LISTVIEW_UpdateScroll(infoPtr);
