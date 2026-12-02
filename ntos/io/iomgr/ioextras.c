@@ -473,10 +473,12 @@ IoGetBootDiskInformationLite(
 {
     PAGED_CODE();
 
+    if (ExpInitializationPhase >= 2)
+        return STATUS_TOO_LATE;
     if (BootDiskInformation == NULL)
         return STATUS_INVALID_PARAMETER;
     *BootDiskInformation = NULL;
-    /* FIXME: the boot and system disk signatures are not kept once the loader block is freed */
+    /* FIXME: boot-start drivers get no boot and system disk list from the loader block yet */
     return STATUS_NOT_SUPPORTED;
 }
 
