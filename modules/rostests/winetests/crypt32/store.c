@@ -1528,22 +1528,6 @@ static void testFileStore(void)
     ok(!store && GetLastError() == E_INVALIDARG,
      "Expected E_INVALIDARG, got %08lx\n", GetLastError());
 
-    {
-        DWORD written;
-        ok(WriteFile(file, "ordinary text", 13, &written, NULL) && written == 13,
-           "WriteFile failed: %lu\n", GetLastError());
-        SetFilePointer(file, 0, NULL, FILE_BEGIN);
-        store = CertOpenStore(CERT_STORE_PROV_FILE, 0, 0, 0, file);
-        ok(!store, "Unexpected store %p\n", store);
-        CertCloseStore(store, 0);
-        CloseHandle(file);
-        file = CreateFileW(filename, GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-        ok(file != INVALID_HANDLE_VALUE, "Reopening exclusive file failed: %lu\n", GetLastError());
-        if (file == INVALID_HANDLE_VALUE)
-            return;
-    }
-
     /* A "read-only" file store.. */
     store = CertOpenStore(CERT_STORE_PROV_FILE, 0, 0,
      CERT_STORE_OPEN_EXISTING_FLAG | CERT_STORE_READONLY_FLAG, file);

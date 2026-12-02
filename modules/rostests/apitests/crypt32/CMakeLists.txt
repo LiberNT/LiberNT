@@ -12,6 +12,7 @@ list(APPEND SOURCE
     CryptStringToBinary.c
     CryptStringToBinaryHex.c
     CryptStringToBinaryHexDump.c
+    FileStoreOpen.c
     FindOIDInfo.c
     GeneralizedTime.c
     MessageKeys.c

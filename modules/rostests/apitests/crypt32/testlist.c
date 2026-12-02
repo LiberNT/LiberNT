@@ -14,6 +14,7 @@ extern void func_CryptProtectMemory(void);
 extern void func_CryptStringToBinary(void);
 extern void func_CryptStringToBinaryHex(void);
 extern void func_CryptStringToBinaryHexDump(void);
+extern void func_FileStoreOpen(void);
 extern void func_FindOIDInfo(void);
 extern void func_GeneralizedTime(void);
 extern void func_NameToStr(void);
@@ -39,6 +40,7 @@ const struct test winetest_testlist[] =
     { "CryptStringToBinary", func_CryptStringToBinary },
     { "CryptStringToBinaryHex", func_CryptStringToBinaryHex },
     { "CryptStringToBinaryHexDump", func_CryptStringToBinaryHexDump },
+    { "FileStoreOpen", func_FileStoreOpen },
     { "FindOIDInfo", func_FindOIDInfo },
     { "GeneralizedTime", func_GeneralizedTime },
     { "NameToStr", func_NameToStr },
