@@ -17,6 +17,8 @@
 #define DWM_COLOR_SCHEME_LIGHT 0u
 #define DWM_COLOR_SCHEME_DARK  1u
 
+#define UXTHEME_PROP_STABLE_DARK_FRAME L"LiberNT.Settings.StableDarkFrame"
+
 #define DWM_SHELL_MATERIAL_APP(Scheme) \
     ((Scheme) == DWM_COLOR_SCHEME_LIGHT ? L"TaskbarLight" : L"Taskbar")
 #define DWM_SHELL_MATERIAL(Scheme) \

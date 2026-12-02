@@ -250,6 +250,8 @@ protected:
     {
         WCHAR cue[64];
 
+        SetPropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME, (HANDLE)1);
+
         m_SmallIcon = CreateGlyphIcon(L"settings_20_regular", GetSystemMetricsForDpi(SM_CXSMICON, m_Theme.Dpi()),
                                       m_Theme.Colors().Accent);
         m_BigIcon = CreateGlyphIcon(L"settings_24_regular", GetSystemMetricsForDpi(SM_CXICON, m_Theme.Dpi()),
@@ -692,6 +694,7 @@ protected:
                 return result;
             }
             case WM_DESTROY:
+                RemovePropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
                 if (m_AddressNotify)
                     CancelMibChangeNotify2(m_AddressNotify);
                 if (m_InterfaceNotify)

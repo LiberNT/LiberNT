@@ -8,6 +8,7 @@
 
 #include "uxthemep.h"
 #include <libernt/dwmframe.h>
+#include <libernt/colorscheme.h>
 #include <math.h>
 
 #define NC_PREVIEW_MSGBOX_HALF_WIDTH 75
@@ -1493,7 +1494,9 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     RECT rcPart;
     BOOL active = pcontext->Active ||
                   (GetPropW(pcontext->hWnd, immersive_dark_mode_propW) &&
-                   GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP));
+                   GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP)) ||
+                  (GetPropW(pcontext->hWnd, UXTHEME_PROP_STABLE_DARK_FRAME) &&
+                   DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK);
     int iState = active ? FS_ACTIVE : FS_INACTIVE;
     COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
 

@@ -12,6 +12,7 @@ list(APPEND SOURCE
     NonClientHitTest.c
     PanningFeedback.c
     PreferredAppMode.c
+    SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
     TextScaling.c
