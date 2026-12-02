@@ -249,8 +249,8 @@ CcRosFlushDirtyPages(
 {
     ULONG Total = 0;
     ULONG Visited = 0;
-
-    UNREFERENCED_PARAMETER(Wait);
+    PCC_NT_MAP FirstBlocked = NULL;
+    NTSTATUS FirstError = STATUS_SUCCESS;
 
     while (Total < Target && Visited++ < 256)
     {
@@ -260,13 +260,21 @@ CcRosFlushDirtyPages(
         if (NtMap == NULL)
             break;
 
+        if (NtMap == FirstBlocked)
+        {
+            CcNtDereferenceMap(NtMap);
+            break;
+        }
+
         KeEnterCriticalRegion();
         KeWaitForSingleObject(&NtMap->LazyWriteGate, Executive, KernelMode, FALSE, NULL);
         if (NtMap->ExCallbacksValid ? CcNtAcquireForLazyWriteEx(NtMap, Wait) :
             (NtMap->Callbacks.AcquireForLazyWrite == NULL ||
              NtMap->Callbacks.AcquireForLazyWrite(NtMap->LazyWriteContext, Wait)))
         {
-            CcNtFlushMap(NtMap, 0, (ULONG64)-1, Target - Total, &Flushed);
+            NTSTATUS Status = CcNtFlushMap(NtMap, 0, (ULONG64)-1, Target - Total, &Flushed);
+            if (!NT_SUCCESS(Status) && NT_SUCCESS(FirstError))
+                FirstError = Status;
 
             if (NtMap->Callbacks.ReleaseFromLazyWrite != NULL)
                 NtMap->Callbacks.ReleaseFromLazyWrite(NtMap->LazyWriteContext);
@@ -281,13 +289,19 @@ CcRosFlushDirtyPages(
         }
 
         Total += Flushed;
-        CcNtDereferenceMap(NtMap);
+        if (Flushed == 0 && FirstBlocked == NULL)
+            FirstBlocked = NtMap;
+        else
+            CcNtDereferenceMap(NtMap);
     }
+
+    if (FirstBlocked != NULL)
+        CcNtDereferenceMap(FirstBlocked);
 
     if (Count != NULL)
         *Count = Total;
 
-    return STATUS_SUCCESS;
+    return FirstError;
 }
 
 static
@@ -417,8 +431,9 @@ CcShutdownSystem(VOID)
     for (Round = 0; Round < 64; Round++)
     {
         ULONG Flushed = 0;
-
-        CcRosFlushDirtyPages(~0u, &Flushed, TRUE, FALSE);
+        NTSTATUS Status = CcRosFlushDirtyPages(~0u, &Flushed, TRUE, FALSE);
+        if (!NT_SUCCESS(Status))
+            DbgPrint("CC: shutdown writeback returned 0x%08lx after flushing %lu pages\n", Status, Flushed);
         if (Flushed == 0)
             break;
     }
