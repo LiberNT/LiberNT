@@ -1385,12 +1385,8 @@ int CDECL _mbsncmp_l(const unsigned char* str, const unsigned char* cmp,
             return *cmp ? -1 : 0;
         if (!*cmp)
             return 1;
-        strc = _mbsnextc_l(str, locale);
-        cmpc = _mbsnextc_l(cmp, locale);
-        if (strc > 255 && !(strc & 0xff))
-            strc = 0;
-        if (cmpc > 255 && !(cmpc & 0xff))
-            cmpc = 0;
+        strc = (_ismbblead_l(*str, locale) && !str[1]) ? 0 : _mbsnextc_l(str, locale);
+        cmpc = (_ismbblead_l(*cmp, locale) && !cmp[1]) ? 0 : _mbsnextc_l(cmp, locale);
         if (strc != cmpc)
             return strc < cmpc ? -1 : 1;
         inc = (strc > 255) ? 2 : 1; /* Equal, use same increment */
@@ -1498,12 +1494,8 @@ int CDECL _mbsnicmp_l(const unsigned char* str, const unsigned char* cmp, size_t
                 return *cmp ? -1 : 0;
             if (!*cmp)
                 return 1;
-            strc = _mbsnextc_l(str, locale);
-            cmpc = _mbsnextc_l(cmp, locale);
-            if (strc > 255 && !(strc & 0xff))
-                strc = 0;
-            if (cmpc > 255 && !(cmpc & 0xff))
-                cmpc = 0;
+            strc = (_ismbblead_l(*str, locale) && !str[1]) ? 0 : _mbsnextc_l(str, locale);
+            cmpc = (_ismbblead_l(*cmp, locale) && !cmp[1]) ? 0 : _mbsnextc_l(cmp, locale);
             strc = _mbctolower_l(strc, locale);
             cmpc = _mbctolower_l(cmpc, locale);
             if (strc != cmpc)
