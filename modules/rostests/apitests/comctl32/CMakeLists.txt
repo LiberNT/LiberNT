@@ -4,6 +4,7 @@ list(APPEND SOURCE
     button.c
     ClassModule.c
     DllGetVersion.c
+    EditCreateNotify.c
     EditImeContext.c
     imagelist.c
     ListViewActivate.c
