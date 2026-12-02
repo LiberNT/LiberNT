@@ -26,6 +26,9 @@ extern void func_EarlyAuthorization(void);
 extern void func_SameUser(void);
 extern void func_SessionStart(void);
 extern void func_SameUserEarly(void);
+extern void func_SessionBusy(void);
+extern void func_SessionBusyNo(void);
+extern void func_SessionBusyYes(void);
 extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
@@ -59,6 +62,9 @@ const struct test winetest_testlist[] =
     { "SameUser", func_SameUser },
     { "SessionStart", func_SessionStart },
     { "SameUserEarly", func_SameUserEarly },
+    { "SessionBusy", func_SessionBusy },
+    { "SessionBusyNo", func_SessionBusyNo },
+    { "SessionBusyYes", func_SessionBusyYes },
     { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },

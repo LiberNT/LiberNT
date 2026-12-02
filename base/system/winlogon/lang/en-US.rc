@@ -68,4 +68,5 @@ BEGIN
     IDS_REMOTE_CONTENTION_ASK "Do you want to allow %s to connect to this PC?\n\nClick OK to disconnect your session immediately, or click Cancel to stay connected.\n\nIf you do nothing, your session will be disconnected in 30 seconds."
     IDS_REMOTE_CONTENTION_TITLE "Remote Desktop Connection"
     IDS_CONTENTION_REFUSED "%s refused the request to disconnect."
+    IDS_SESSION_BUSY "You can't sign in because you're already signed in to another session that is blocked.\nSession blocked by: Local Session Manager\nMinutes blocked: %s\n\nDo you want to sign out of this session so you can continue?"
 END
