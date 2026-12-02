@@ -240,6 +240,36 @@ static const struct {
 
 /* ################ */
 
+static void test_PathStripPathW(void)
+{
+    static const struct
+    {
+        LPCWSTR input, expected;
+        int length;
+    } cases[] =
+    {
+        {L"C:\\Docs\\report.txt", L"report.txt", 10},
+        {L"C:\\Docs\\r\u00e9sum\u00e9.txt", L"r\u00e9sum\u00e9.txt", 10},
+        {L"C:\\Pictures\\archive.raw.png", L"archive.raw.png", 15},
+        {L"D:\\Files\\README", L"README", 6},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        int length;
+
+        lstrcpyW(path, cases[i].input);
+        PathStripPathW(path);
+        length = lstrlenW(path);
+        ok(length == cases[i].length, "Case %u, got length %d, expected %d.\n",
+           i, length, cases[i].length);
+        ok(!lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 static LPWSTR GetWideString(const char *src)
 {
   WCHAR *ret;
@@ -2186,6 +2216,8 @@ static void test_PathStripPathA(void)
     /* following test should not crash */
     /* LavView 2013 depends on that behaviour */
     PathStripPathA((char*)const_path);
+
+    test_PathStripPathW();
 }
 
 static void test_PathUndecorate(void)
