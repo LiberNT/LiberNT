@@ -83,6 +83,7 @@ extern void func__mbsninc_l(void);
 extern void func__strnset(void);
 extern void func_secure_string(void);
 extern void func_secure_memory(void);
+extern void func_secure_case(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -238,6 +239,7 @@ const struct test winetest_testlist[] =
     { "_strnset", func__strnset },
     { "secure_string", func_secure_string },
     { "secure_memory", func_secure_memory },
+    { "secure_case", func_secure_case },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
