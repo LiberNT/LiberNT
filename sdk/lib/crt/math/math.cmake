@@ -234,22 +234,28 @@ else()
         math/sqrtf.c
     )
     list(APPEND CRT_MATH_SOURCE
-        math/_hypotf.c
         math/acosf.c
         math/asinf.c
         math/atan2f.c
         math/atanf.c
         math/ceilf.c
-        math/coshf.c
+        math/libm_sse2/cosh.c
+        math/libm_sse2/coshf.c
         math/expf.c
         math/fabsf.c
         math/floorf.c
         math/fmodf.c
+        math/libm_sse2/hypot.c
+        math/libm_sse2/hypotf.c
         math/ldexp.c
         math/modff.c
-        math/sinhf.c
+        math/libm_sse2/sinh.c
+        math/libm_sse2/sinhf.c
         math/tanf.c
-        math/tanhf.c
+        math/libm_sse2/tanh.c
+        math/libm_sse2/tanhf.c
+        math/libm_sse2/two_to_jby64_head_tail_table.c
+        math/libm_sse2/two_to_jby64_table.c
     )
 endif()
 
@@ -270,12 +276,17 @@ if(NOT ARCH STREQUAL "amd64")
     list(APPEND CRT_MATH_SOURCE
         math/acos.c
         math/asin.c
-        math/cosh.c
         math/cosf.c
         math/exp2.c
-        math/hypot.c
         math/modf.c
         math/s_modf.c
+    )
+endif()
+
+if(ARCH STREQUAL "i386")
+    list(APPEND CRT_MATH_SOURCE
+        math/cosh.c
+        math/hypot.c
         math/sinh.c
         math/tanh.c
     )
