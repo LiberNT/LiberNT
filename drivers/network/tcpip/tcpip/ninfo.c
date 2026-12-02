@@ -276,8 +276,7 @@ TDI_STATUS InfoTdiQueryGetConnectionTcpTable(PADDRESS_FILE AddrFile,
 
     if (ConnectionCount)
     {
-        /* Count list members under the address-file lock. Socket state can
-         * change independently and is sampled only when filling the snapshot. */
+        /* SocketContext can change once the lock is dropped, so each row checks it again. */
         if (ConnectionCount <= MAXULONG / Size - HasListener)
             Connections = ExAllocatePoolWithTag(NonPagedPool, ConnectionCount * sizeof(*Connections),
                                                 QUERY_CONTEXT_TAG);
@@ -287,6 +286,7 @@ TDI_STATUS InfoTdiQueryGetConnectionTcpTable(PADDRESS_FILE AddrFile,
             {
                 if (Connection->SocketContext)
                 {
+                    ASSERT(i < ConnectionCount);
                     ReferenceObject(Connection);
                     Connections[i++] = Connection;
                 }
