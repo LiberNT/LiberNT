@@ -122,7 +122,7 @@ FsRtlCurrentOplock(
         return FALSE;
     ExAcquireFastMutex(&State->Mutex);
     Held = (BOOLEAN)(State->ExclusiveGrant != NULL || !IsListEmpty(&State->SharedGrants) ||
-                     !IsListEmpty(&State->BreakingGrants));
+                     !IsListEmpty(&State->BreakingGrants) || !IsListEmpty(&State->Reservations));
     ExReleaseFastMutex(&State->Mutex);
     return Held;
 }

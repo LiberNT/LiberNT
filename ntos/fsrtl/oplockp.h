@@ -49,12 +49,19 @@ typedef struct _FSRTL_OPLOCK_GRANT
     BOOLEAN CompleteOnClose;
 } FSRTL_OPLOCK_GRANT, *PFSRTL_OPLOCK_GRANT;
 
+typedef struct _FSRTL_OPLOCK_RESERVATION
+{
+    LIST_ENTRY Links;
+    PFILE_OBJECT FileObject;
+} FSRTL_OPLOCK_RESERVATION, *PFSRTL_OPLOCK_RESERVATION;
+
 typedef struct _FSRTL_OPLOCK_STATE
 {
     FAST_MUTEX Mutex;
     LIST_ENTRY WaitingIrps;
     LIST_ENTRY SharedGrants;
     LIST_ENTRY BreakingGrants;
+    LIST_ENTRY Reservations;
     PFSRTL_OPLOCK_GRANT ExclusiveGrant;
     ULONG Flags;
 } FSRTL_OPLOCK_STATE, *PFSRTL_OPLOCK_STATE;
