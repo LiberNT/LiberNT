@@ -1,8 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Test CopyFileW behaviour with byte-range locks beyond the end of file
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
  */
 
 #include "precomp.h"
@@ -134,10 +134,9 @@ VerifyContent(
 
 /*
  * Copy a file whose size is Size while a byte-range lock of one byte is held
- * at LockOffset on a separate handle to the same file. ExpectSuccess is the
- * Windows 11 behaviour: CopyFileW never reads past the end of the source, so
- * locks entirely beyond EOF must not disturb the copy; locks covering real
- * content must fail it.
+ * at LockOffset on a separate handle to the same file. CopyFileW never reads
+ * past the end of the source, so locks entirely beyond EOF must not disturb
+ * the copy; locks covering real content must fail it.
  */
 static void
 TestCopyWithLock(
@@ -200,17 +199,38 @@ TestCopyWithLock(
 }
 
 /*
- * Pin the contrast the fix relies on: a direct read whose range overlaps a
- * beyond-EOF lock fails with ERROR_LOCK_VIOLATION on Windows 11 too, while
+ * Pin the contrast the fix relies on: a read through another handle whose
+ * range overlaps a beyond-EOF lock fails with ERROR_LOCK_VIOLATION, while
  * CopyFileW of the same file succeeds.
  */
+static BOOL
+ReadAt(
+    _In_ HANDLE File,
+    _In_ DWORD Offset,
+    _In_ DWORD Length,
+    _Out_ PDWORD Got,
+    _Out_ PDWORD Error)
+{
+    BYTE Buffer[8192];
+    OVERLAPPED Overlapped;
+    BOOL Success;
+
+    ZeroMemory(&Overlapped, sizeof(Overlapped));
+    Overlapped.Offset = Offset;
+    *Got = 0xdeadbeef;
+    SetLastError(0);
+    Success = ReadFile(File, Buffer, min(Length, sizeof(Buffer)), Got, &Overlapped);
+    *Error = GetLastError();
+    return Success;
+}
+
 static void
 TestDirectReadLockedBeyondEnd(
     _In_ PCSTR What)
 {
     WCHAR Source[MAX_PATH];
     HANDLE File;
-    BYTE BigBuffer[8192];
+    HANDLE Reader;
     DWORD Got;
     BOOL Success;
     DWORD Error;
@@ -229,11 +249,28 @@ TestDirectReadLockedBeyondEnd(
 
     ok(LockBytes(File, 4096, 0, 1), "%s: lock failed with %lu\n", What, GetLastError());
 
-    SetLastError(0);
-    Success = ReadFile(File, BigBuffer, sizeof(BigBuffer), &Got, NULL);
-    Error = GetLastError();
-    ok(!Success && Error == ERROR_LOCK_VIOLATION,
-       "%s: direct read over the lock returned %d error %lu\n", What, Success, Error);
+    Success = ReadAt(File, 0, 8192, &Got, &Error);
+    ok(Success && Got == 100, "%s: read through the locking handle returned %d, %lu bytes, error %lu\n", What, Success, Got, Error);
+
+    Reader = OpenShared(Source);
+    ok(Reader != INVALID_HANDLE_VALUE, "%s: second open failed with %lu\n", What, GetLastError());
+    if (Reader != INVALID_HANDLE_VALUE)
+    {
+        Success = ReadAt(Reader, 0, 8192, &Got, &Error);
+        ok(!Success && Error == ERROR_LOCK_VIOLATION, "%s: read across the lock returned %d, %lu bytes, error %lu\n", What, Success, Got, Error);
+
+        Success = ReadAt(Reader, 4000, 200, &Got, &Error);
+        ok(!Success && Error == ERROR_LOCK_VIOLATION, "%s: read of the lock past the end returned %d, %lu bytes, error %lu\n", What, Success, Got, Error);
+
+        Success = ReadAt(Reader, 200, 100, &Got, &Error);
+        ok(!Success && Error == ERROR_HANDLE_EOF, "%s: read past the end returned %d, %lu bytes, error %lu\n", What, Success, Got, Error);
+
+        ok(LockBytes(File, 50, 0, 1), "%s: second lock failed with %lu\n", What, GetLastError());
+        Success = ReadAt(Reader, 0, 8192, &Got, &Error);
+        ok(!Success && Error == ERROR_LOCK_VIOLATION, "%s: read across a lock inside the file returned %d, %lu bytes, error %lu\n", What, Success, Got, Error);
+        UnlockBytes(File, 50, 0, 1);
+        CloseHandle(Reader);
+    }
 
     UnlockBytes(File, 4096, 0, 1);
     CloseHandle(File);
@@ -270,11 +307,11 @@ START_TEST(CopyFile)
     /* lock far beyond EOF in the SQLite pending-byte style */
     TestCopyWithLock(100, 0x40000000, TRUE, "small file, pending-byte lock");
 
-    /* negative control: a lock covering real content fails the copy everywhere */
-    TestCopyWithLock(100, 50, FALSE, "content lock");
-
     /* direct reads still fail over the same beyond-EOF lock */
     TestDirectReadLockedBeyondEnd("direct read");
+
+    /* negative control: a lock covering real content fails the copy everywhere */
+    TestCopyWithLock(100, 50, FALSE, "content lock");
 
     RemoveDirectoryW(TestDir);
 }
