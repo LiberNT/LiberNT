@@ -13,6 +13,7 @@ extern void func_PowerScheme(void);
 extern void func_SettingAttributes(void);
 extern void func_SystemPowerInformation(void);
 extern void func_ThermalControl(void);
+extern void func_ThermalEvent(void);
 
 const struct test winetest_testlist[] =
 {
@@ -27,5 +28,6 @@ const struct test winetest_testlist[] =
     { "SettingAttributes", func_SettingAttributes },
     { "SystemPowerInformation", func_SystemPowerInformation },
     { "ThermalControl", func_ThermalControl },
+    { "ThermalEvent", func_ThermalEvent },
     { 0, 0 }
 };

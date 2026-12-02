@@ -31,6 +31,7 @@
 @ stdcall PowerReadSettingAttributes(ptr ptr)
 @ stdcall PowerRegisterForEffectivePowerModeNotifications(long ptr ptr ptr)
 @ stdcall PowerRegisterSuspendResumeNotification(long ptr ptr)
+@ stdcall PowerReportThermalEvent(ptr)
 @ stdcall PowerUnregisterSuspendResumeNotification(ptr)
 @ stdcall PowerSettingAccessCheck(long ptr)
 @ stdcall PowerSettingAccessCheckEx(long ptr long)
