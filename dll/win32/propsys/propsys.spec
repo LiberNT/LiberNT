@@ -66,7 +66,7 @@
 @ stub PSCreateAdapterFromPropertyStore
 @ stub PSCreateDelayedMultiplexPropertyStore
 @ stdcall PSCreateMemoryPropertyStore(ptr ptr)
-@ stub PSCreateMultiplexPropertyStore
+@ stdcall PSCreateMultiplexPropertyStore(ptr long ptr ptr)
 @ stdcall PSCreatePropertyChangeArray(ptr ptr ptr long ptr ptr)
 @ stdcall PSCreatePropertyStoreFromObject(ptr long ptr ptr)
 @ stub PSCreatePropertyStoreFromPropertySetStorage
@@ -74,7 +74,7 @@
 @ stdcall PSEnumeratePropertyDescriptions(long ptr ptr)
 @ stdcall PSFormatForDisplay(ptr ptr long ptr long)
 @ stdcall PSFormatForDisplayAlloc(ptr ptr long ptr)
-@ stub PSFormatPropertyValue
+@ stdcall PSFormatPropertyValue(ptr ptr long ptr)
 @ stub PSGetItemPropertyHandler
 @ stub PSGetItemPropertyHandlerWithCreateObject
 @ stdcall PSGetNameFromPropertyKey(ptr ptr)
@@ -82,7 +82,7 @@
 @ stdcall PSGetPropertyDescription(ptr ptr ptr)
 @ stdcall PSGetPropertyDescriptionByName(wstr ptr ptr)
 @ stdcall PSGetPropertyDescriptionListFromString(wstr ptr ptr)
-@ stub PSGetPropertyFromPropertyStorage
+@ stdcall PSGetPropertyFromPropertyStorage(ptr long ptr ptr)
 @ stdcall PSGetPropertyKeyFromName(wstr ptr)
 @ stdcall PSGetPropertySystem(ptr ptr)
 @ stub PSGetPropertyValue
