@@ -55,6 +55,11 @@ after installing it so applications see the new graphics driver registration.
 In a QEMU standard VGA test, the package restored Direct3D 10 and 11 device
 creation. Both tested Direct3D 12 creation paths still returned `E_FAIL`.
 
+For a source-built image, run `scripts/feeds update mesa` before configuring
+the build to include `vulkan-1.dll`. If CMake prints that the Mesa feed is
+missing, fetch the feed, reconfigure and rebuild the image. The optional
+MSI supplies the Vulkan driver and manifest. The image supplies the loader.
+
 ### From source
 
 `MESA_LLVMPIPE_FROM_SOURCE=ON` keeps the previous integration described below:
