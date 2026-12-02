@@ -4,6 +4,7 @@ list(APPEND SOURCE
     DsRoleGetPrimaryDomainInformation.c
     NetLocalGroupAddMembers.c
     NetQueryDisplayInformation.c
+    NetScheduleJobEnum.c
     NetStatisticsGet.c
     NetWkstaGetInfo.c
     NetUserEnum.c
