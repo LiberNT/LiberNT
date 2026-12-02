@@ -1561,6 +1561,21 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
             continue;
         }
 
+#ifdef __REACTOS__
+        if (ai_cur->ai_family == AF_INET6)
+        {
+            int v6only = 0;
+
+            if (setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, (char *)&v6only, sizeof(v6only)) < 0)
+            {
+                WARN("couldn't make the socket dual-stack: %u\n", WSAGetLastError());
+                closesocket(sock);
+                status = RPC_S_CANT_CREATE_ENDPOINT;
+                continue;
+            }
+        }
+#endif
+
         ret = bind(sock, ai_cur->ai_addr, ai_cur->ai_addrlen);
         if (ret < 0)
         {
