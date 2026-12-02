@@ -14,6 +14,8 @@
 #include "aliases.h"
 
 #define POWERCFG_GUID_LENGTH 36
+#define POWERCFG_MAX_ITEMS 64
+#define POWERCFG_NAME_LENGTH 256
 
 typedef struct _POWERCFG_TIMEOUT
 {
@@ -131,10 +133,12 @@ ParseValue(
     return TRUE;
 }
 
+/* /GETACTIVESCHEME ends its one line without a line break */
 static VOID
 PrintScheme(
     const GUID *Scheme,
-    BOOL Active)
+    BOOL Active,
+    BOOL LineBreak)
 {
     WCHAR Text[POWERCFG_GUID_LENGTH + 1];
     WCHAR Name[256];
@@ -143,7 +147,7 @@ PrintScheme(
     FormatGuid(Scheme, Text);
     if (PowerReadFriendlyName(NULL, Scheme, NULL, NULL, (UCHAR *)Name, &Size) != ERROR_SUCCESS)
         Name[0] = UNICODE_NULL;
-    wprintf(L"Power Scheme GUID: %s  (%s)%s\n", Text, Name, Active ? L" *" : L"");
+    wprintf(L"Power Scheme GUID: %s  (%s)%s%s", Text, Name, Active ? L" *" : L"", LineBreak ? L"\n" : L"");
 }
 
 static int
@@ -162,9 +166,8 @@ ListSchemes(VOID)
         Size = sizeof(Scheme);
         if (PowerEnumerate(NULL, NULL, NULL, ACCESS_SCHEME, Index, (UCHAR *)&Scheme, &Size) != ERROR_SUCCESS)
             break;
-        PrintScheme(&Scheme, Active && IsEqualGUID(&Scheme, Active));
+        PrintScheme(&Scheme, Active && IsEqualGUID(&Scheme, Active), TRUE);
     }
-    wprintf(L"\n");
     if (Active)
         LocalFree(Active);
     return 0;
@@ -177,7 +180,7 @@ ShowActiveScheme(VOID)
 
     if (PowerGetActiveScheme(NULL, &Active) != ERROR_SUCCESS)
         return InvalidParameters();
-    PrintScheme(Active, FALSE);
+    PrintScheme(Active, FALSE, FALSE);
     LocalFree(Active);
     return 0;
 }
@@ -251,7 +254,231 @@ ListAliases(VOID)
     wprintf(L"\n");
     for (Index = 0; Index < _countof(PowerCfgAliasListing); Index++)
         wprintf(L"%s\n", PowerCfgAliasListing[Index]);
-    wprintf(L"\n\n");
+    wprintf(L"\n");
+    return 0;
+}
+
+static PCWSTR
+FindAlias(
+    const GUID *Guid)
+{
+    WCHAR Text[POWERCFG_GUID_LENGTH + 1];
+    UINT Index;
+
+    FormatGuid(Guid, Text);
+    for (Index = 0; Index < _countof(PowerCfgAliases); Index++)
+    {
+        if (!_wcsicmp(Text, PowerCfgAliases[Index].Guid))
+            return PowerCfgAliases[Index].Alias;
+    }
+    return NULL;
+}
+
+/* A plan, subgroup or setting line names the item when it has a name, then its alias one level deeper */
+static VOID
+PrintItem(
+    PCWSTR Indent,
+    PCWSTR Label,
+    const GUID *Guid,
+    PCWSTR Name)
+{
+    WCHAR Text[POWERCFG_GUID_LENGTH + 1];
+    PCWSTR Alias;
+
+    FormatGuid(Guid, Text);
+    if (Name[0])
+        wprintf(L"%s%s GUID: %s  (%s)\n", Indent, Label, Text, Name);
+    else
+        wprintf(L"%s%s GUID: %s  \n", Indent, Label, Text);
+    Alias = FindAlias(Guid);
+    if (Alias)
+        wprintf(L"%s  GUID Alias: %s\n", Indent, Alias);
+}
+
+static VOID
+ReadName(
+    const GUID *Scheme,
+    const GUID *Subgroup,
+    const GUID *Setting,
+    WCHAR Name[POWERCFG_NAME_LENGTH])
+{
+    DWORD Size = POWERCFG_NAME_LENGTH * sizeof(WCHAR);
+
+    if (PowerReadFriendlyName(NULL, Scheme, Subgroup, Setting, (UCHAR *)Name, &Size) != ERROR_SUCCESS)
+        Name[0] = UNICODE_NULL;
+    Name[POWERCFG_NAME_LENGTH - 1] = UNICODE_NULL;
+}
+
+static int
+CompareGuids(
+    const void *First,
+    const void *Second)
+{
+    WCHAR FirstText[POWERCFG_GUID_LENGTH + 1], SecondText[POWERCFG_GUID_LENGTH + 1];
+
+    FormatGuid(First, FirstText);
+    FormatGuid(Second, SecondText);
+    return wcscmp(FirstText, SecondText);
+}
+
+/* Subgroups and settings come in the order of their GUIDs */
+static ULONG
+Enumerate(
+    const GUID *Scheme,
+    const GUID *Subgroup,
+    POWER_DATA_ACCESSOR Access,
+    GUID Items[POWERCFG_MAX_ITEMS])
+{
+    DWORD Size;
+    ULONG Count;
+
+    for (Count = 0; Count < POWERCFG_MAX_ITEMS; Count++)
+    {
+        Size = sizeof(GUID);
+        if (PowerEnumerate(NULL, Scheme, Subgroup, Access, Count, (UCHAR *)&Items[Count], &Size) != ERROR_SUCCESS)
+            break;
+    }
+    qsort(Items, Count, sizeof(GUID), CompareGuids);
+    return Count;
+}
+
+static BOOL
+Listed(
+    const GUID *Guid,
+    const GUID *Items,
+    ULONG Count)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (IsEqualGUID(Guid, &Items[Index]))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL
+Visible(
+    const GUID *Subgroup,
+    const GUID *Setting)
+{
+    return !(PowerReadSettingAttributes(Subgroup, Setting) & POWER_ATTRIBUTE_HIDE);
+}
+
+/* A setting shows its range when it has one, otherwise the names of its possible values */
+static VOID
+PrintSetting(
+    const GUID *Scheme,
+    const GUID *Subgroup,
+    const GUID *Setting)
+{
+    WCHAR Name[POWERCFG_NAME_LENGTH];
+    DWORD Minimum, Maximum, Increment, Ac = 0, Dc = 0, Size;
+    ULONG Index;
+
+    ReadName(Scheme, Subgroup, Setting, Name);
+    PrintItem(L"    ", L"Power Setting", Setting, Name);
+    if (PowerReadValueMin(NULL, Subgroup, Setting, &Minimum) == ERROR_SUCCESS)
+    {
+        if (PowerReadValueMax(NULL, Subgroup, Setting, &Maximum) != ERROR_SUCCESS)
+            Maximum = 0;
+        if (PowerReadValueIncrement(NULL, Subgroup, Setting, &Increment) != ERROR_SUCCESS)
+            Increment = 0;
+        Size = sizeof(Name);
+        if (PowerReadValueUnitsSpecifier(NULL, Subgroup, Setting, (UCHAR *)Name, &Size) != ERROR_SUCCESS)
+            Name[0] = UNICODE_NULL;
+        Name[POWERCFG_NAME_LENGTH - 1] = UNICODE_NULL;
+        wprintf(L"      Minimum Possible Setting: 0x%08lx\n", Minimum);
+        wprintf(L"      Maximum Possible Setting: 0x%08lx\n", Maximum);
+        wprintf(L"      Possible Settings increment: 0x%08lx\n", Increment);
+        wprintf(L"      Possible Settings units: %s\n", Name);
+    }
+    else
+    {
+        for (Index = 0; ; Index++)
+        {
+            Size = sizeof(Name);
+            if (PowerReadPossibleFriendlyName(NULL, Subgroup, Setting, Index, (UCHAR *)Name, &Size) != ERROR_SUCCESS)
+                break;
+            Name[POWERCFG_NAME_LENGTH - 1] = UNICODE_NULL;
+            wprintf(L"      Possible Setting Index: %03lu\n", Index);
+            wprintf(L"      Possible Setting Friendly Name: %s\n", Name);
+        }
+    }
+    PowerReadACValueIndex(NULL, Scheme, Subgroup, Setting, &Ac);
+    PowerReadDCValueIndex(NULL, Scheme, Subgroup, Setting, &Dc);
+    wprintf(L"    Current AC Power Setting Index: 0x%08lx\n", Ac);
+    wprintf(L"    Current DC Power Setting Index: 0x%08lx\n\n", Dc);
+}
+
+static int
+NotFound(VOID)
+{
+    wprintf(L"The power scheme, subgroup or setting specified does not exist.\n");
+    return 1;
+}
+
+/* /Q leaves out the hidden settings and the subgroups left empty; /QH shows them */
+static int
+Query(
+    BOOL Hidden,
+    int argc,
+    WCHAR **argv)
+{
+    GUID Scheme, Subgroup, Setting;
+    GUID Subgroups[POWERCFG_MAX_ITEMS], Settings[POWERCFG_MAX_ITEMS];
+    WCHAR Name[POWERCFG_NAME_LENGTH];
+    ULONG SubgroupCount, SettingCount, SubgroupIndex, SettingIndex, Shown;
+
+    if (argc > 3)
+        return InvalidParameters();
+    if (!ResolveGuid(argc >= 1 ? argv[0] : L"SCHEME_CURRENT", &Scheme) ||
+        (argc >= 2 && !ResolveGuid(argv[1], &Subgroup)) || (argc == 3 && !ResolveGuid(argv[2], &Setting)))
+    {
+        return NotFound();
+    }
+
+    SubgroupCount = Enumerate(&Scheme, NULL, ACCESS_SUBGROUP, Subgroups);
+    if (argc >= 2)
+    {
+        if (!Listed(&Subgroup, Subgroups, SubgroupCount))
+            return NotFound();
+        Subgroups[0] = Subgroup;
+        SubgroupCount = 1;
+    }
+    if (argc == 3)
+    {
+        SettingCount = Enumerate(&Scheme, &Subgroup, ACCESS_INDIVIDUAL_SETTING, Settings);
+        if (!Listed(&Setting, Settings, SettingCount))
+            return NotFound();
+    }
+
+    ReadName(&Scheme, NULL, NULL, Name);
+    PrintItem(L"", L"Power Scheme", &Scheme, Name);
+    for (SubgroupIndex = 0; SubgroupIndex < SubgroupCount; SubgroupIndex++)
+    {
+        if (argc == 3)
+        {
+            Settings[0] = Setting;
+            SettingCount = 1;
+        }
+        else
+        {
+            SettingCount = Enumerate(&Scheme, &Subgroups[SubgroupIndex], ACCESS_INDIVIDUAL_SETTING, Settings);
+        }
+        for (SettingIndex = 0, Shown = 0; SettingIndex < SettingCount; SettingIndex++)
+        {
+            if (argc != 3 && !Hidden && !Visible(&Subgroups[SubgroupIndex], &Settings[SettingIndex]))
+                continue;
+            if (Shown++ == 0)
+            {
+                ReadName(&Scheme, &Subgroups[SubgroupIndex], NULL, Name);
+                PrintItem(L"  ", L"Subgroup", &Subgroups[SubgroupIndex], Name);
+            }
+            PrintSetting(&Scheme, &Subgroups[SubgroupIndex], &Settings[SettingIndex]);
+        }
+    }
     return 0;
 }
 
@@ -268,6 +495,8 @@ Usage(VOID)
             L"                            Set a setting of a plan for mains power.\n"
             L"  /SETDCVALUEINDEX <plan> <subgroup> <setting> <value>\n"
             L"                            Set a setting of a plan for battery power.\n"
+            L"  /QUERY, /Q [<plan> [<subgroup> [<setting>]]]\n"
+            L"                            Show the settings of a plan; /QH shows the hidden ones as well.\n"
             L"  /ALIASES                  Show the names that stand for plan, subgroup and setting GUIDs.\n");
     return 0;
 }
@@ -299,7 +528,10 @@ wmain(
         return ChangeTimeout(argv[2], argv[3]);
     if (!_wcsicmp(Command, L"aliases") && argc == 2)
         return ListAliases();
-    /* TODO: /QUERY, /Q and /QH need the possible-value reads powrprof does not provide yet */
+    if (!_wcsicmp(Command, L"query") || !_wcsicmp(Command, L"q"))
+        return Query(FALSE, argc - 2, argv + 2);
+    if (!_wcsicmp(Command, L"qh"))
+        return Query(TRUE, argc - 2, argv + 2);
     /* TODO: /A, /HIBERNATE, /REQUESTS, /DEVICEQUERY and the report commands are not provided */
     return InvalidParameters();
 }
