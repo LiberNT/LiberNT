@@ -323,6 +323,170 @@ FltSetEcpListIntoCallbackData(
     return FsRtlSetEcpListIntoIrp(Irp, EcpList);
 }
 
+static const GUID FltpOpenReparseEcpType =
+    { 0x323eb6a8, 0xaffd, 0x4d95, { 0x82, 0x30, 0x86, 0x3b, 0xce, 0x09, 0xd3, 0x7a } };
+
+static
+BOOLEAN
+FltpIsOpenOperation(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    UCHAR MajorFunction = Data->Iopb->MajorFunction;
+
+    return MajorFunction == IRP_MJ_CREATE || MajorFunction == IRP_MJ_NETWORK_QUERY_OPEN ||
+           MajorFunction == IRP_MJ_QUERY_OPEN;
+}
+
+static
+NTSTATUS
+FltpGetOpenReparseList(
+    _In_ PFLT_FILTER Filter,
+    _In_ PECP_LIST EcpList,
+    _Out_ PLIST_ENTRY *Head)
+{
+    PVOID Context = NULL;
+    NTSTATUS Status;
+
+    *Head = NULL;
+    if (NT_SUCCESS(FltFindExtraCreateParameter(Filter, EcpList, &FltpOpenReparseEcpType, &Context, NULL)))
+    {
+        *Head = Context;
+        return STATUS_SUCCESS;
+    }
+
+    Status = FsRtlAllocateExtraCreateParameter(&FltpOpenReparseEcpType, sizeof(OPEN_REPARSE_LIST), 0, NULL,
+                                               FLT_TAG_GENERAL, &Context);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InitializeListHead((PLIST_ENTRY)Context);
+    Status = FsRtlInsertExtraCreateParameter(EcpList, Context);
+    if (!NT_SUCCESS(Status))
+    {
+        FsRtlFreeExtraCreateParameter(Context);
+        return Status;
+    }
+    *Head = Context;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltAddOpenReparseEntry(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ POPEN_REPARSE_LIST_ENTRY OpenReparseEntry)
+{
+    PECP_LIST EcpList = NULL;
+    PLIST_ENTRY Head;
+    NTSTATUS Status;
+
+    if (!FltpIsOpenOperation(Data))
+        return STATUS_INVALID_PARAMETER_2;
+
+    Status = FltGetEcpListFromCallbackData(Filter, Data, &EcpList);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (EcpList == NULL)
+    {
+        Status = FsRtlAllocateExtraCreateParameterList(0, &EcpList);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Status = FltSetEcpListIntoCallbackData(Filter, Data, EcpList);
+        if (!NT_SUCCESS(Status))
+        {
+            FsRtlFreeExtraCreateParameterList(EcpList);
+            return Status;
+        }
+    }
+
+    Status = FltpGetOpenReparseList(Filter, EcpList, &Head);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = FltObjectReference(Filter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InsertTailList(Head, &OpenReparseEntry->OpenReparseListEntry);
+    return STATUS_SUCCESS;
+}
+
+VOID
+FLTAPI
+FltRemoveOpenReparseEntry(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _In_ POPEN_REPARSE_LIST_ENTRY OpenReparseEntry)
+{
+    UNREFERENCED_PARAMETER(Data);
+
+    RemoveEntryList(&OpenReparseEntry->OpenReparseListEntry);
+    FltObjectDereference(Filter);
+}
+
+NTSTATUS
+FLTAPI
+FltCopyOpenReparseList(
+    _In_ PFLT_FILTER Filter,
+    _In_ PFLT_CALLBACK_DATA Data,
+    _Inout_ PECP_LIST EcpList)
+{
+    PECP_LIST Source = NULL;
+    PVOID Context = NULL;
+    PLIST_ENTRY SourceHead, Head, Entry;
+    POPEN_REPARSE_LIST_ENTRY From, Copy;
+    NTSTATUS Status;
+
+    if (!FltpIsOpenOperation(Data))
+        return STATUS_INVALID_PARAMETER_2;
+
+    Status = FltGetEcpListFromCallbackData(Filter, Data, &Source);
+    if (!NT_SUCCESS(Status) || Source == NULL)
+        return Status;
+    if (!NT_SUCCESS(FltFindExtraCreateParameter(Filter, Source, &FltpOpenReparseEcpType, &Context, NULL)))
+        return STATUS_SUCCESS;
+    SourceHead = Context;
+
+    Status = FltpGetOpenReparseList(Filter, EcpList, &Head);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    for (Entry = SourceHead->Flink; Entry != SourceHead; Entry = Entry->Flink)
+    {
+        From = CONTAINING_RECORD(Entry, OPEN_REPARSE_LIST_ENTRY, OpenReparseListEntry);
+        Copy = ExAllocatePoolZero(PagedPool, sizeof(*Copy), FLT_TAG_GENERAL);
+        if (Copy == NULL)
+            return STATUS_INSUFFICIENT_RESOURCES;
+        Copy->ReparseTag = From->ReparseTag;
+        Copy->Flags = From->Flags & ~OPEN_REPARSE_POINT_TAG_ENCOUNTERED;
+        Copy->ReparseGuid = From->ReparseGuid;
+        if (From->Flags & OPEN_REPARSE_POINT_VERSION_EX)
+        {
+            Copy->Size = min(From->Size, (USHORT)sizeof(OPEN_REPARSE_LIST_ENTRY));
+            Copy->RemainingLength = From->RemainingLength;
+        }
+        InsertTailList(Head, &Copy->OpenReparseListEntry);
+    }
+    return STATUS_SUCCESS;
+}
+
+VOID
+FLTAPI
+FltFreeOpenReparseList(
+    _In_ PFLT_FILTER Filter,
+    _In_ PECP_LIST EcpList)
+{
+    PVOID Context = NULL;
+    PLIST_ENTRY Head, Entry;
+
+    if (!NT_SUCCESS(FltFindExtraCreateParameter(Filter, EcpList, &FltpOpenReparseEcpType, &Context, NULL)))
+        return;
+    Head = Context;
+    while (!IsListEmpty(Head))
+    {
+        Entry = RemoveHeadList(Head);
+        ExFreePoolWithTag(CONTAINING_RECORD(Entry, OPEN_REPARSE_LIST_ENTRY, OpenReparseListEntry), FLT_TAG_GENERAL);
+    }
+}
+
 NTSTATUS
 FLTAPI
 FltCancellableWaitForMultipleObjects(

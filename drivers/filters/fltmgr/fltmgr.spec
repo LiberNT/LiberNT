@@ -29,7 +29,7 @@
  @ stdcall FltAcquirePushLockSharedEx(ptr long)
  @ stdcall FltAcquireResourceExclusive(ptr)
  @ stdcall FltAcquireResourceShared(ptr)
- @ stub FltAddOpenReparseEntry
+ @ stdcall FltAddOpenReparseEntry(ptr ptr ptr)
  @ stdcall FltAdjustDeviceStackSizeForIoRedirection(ptr ptr ptr)
  @ stdcall FltAllocateCallbackData(ptr ptr ptr)
  @ stdcall FltAllocateCallbackDataEx(ptr ptr long ptr)
@@ -66,7 +66,7 @@
  @ stdcall FltCompareInstanceAltitudes(ptr ptr)
  @ stdcall FltCompletePendedPostOperation(ptr)
  @ stdcall FltCompletePendedPreOperation(ptr long ptr)
- @ stub FltCopyOpenReparseList
+ @ stdcall FltCopyOpenReparseList(ptr ptr ptr)
  @ stdcall FltCreateFileEx2(ptr ptr ptr ptr long ptr ptr ptr long long long long ptr long long ptr)
  @ stub FltCreateMailslotFile
  @ stub FltCreateNamedPipeFile
@@ -109,7 +109,7 @@
  @ stdcall FltFreeExtraCreateParameterList(ptr ptr)
  @ stub FltFreeFileLock
  @ stdcall FltFreeGenericWorkItem(ptr)
- @ stub FltFreeOpenReparseList
+ @ stdcall FltFreeOpenReparseList(ptr ptr)
  @ stdcall FltFreePoolAlignedWithTag(ptr ptr long)
  @ stdcall FltFsControlFile(ptr ptr long ptr long ptr long ptr)
  @ stdcall FltGetActivityIdCallbackData(ptr ptr)
@@ -224,7 +224,7 @@
  @ stdcall FltReleasePushLockEx(ptr long)
  @ stdcall FltReleaseResource(ptr)
  @ stdcall FltRemoveExtraCreateParameter(ptr ptr ptr ptr ptr)
- @ stub FltRemoveOpenReparseEntry
+ @ stdcall FltRemoveOpenReparseEntry(ptr ptr ptr)
  @ stub FltRequestFileInfoOnCreateCompletion
  @ stdcall FltRequestOperationStatusCallback(ptr ptr ptr)
  @ stub FltRequestSecurityInfoOnCreateCompletion

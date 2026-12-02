@@ -1997,6 +1997,13 @@ typedef struct _OPEN_REPARSE_LIST {
     LIST_ENTRY OpenReparseList;
 } OPEN_REPARSE_LIST, *POPEN_REPARSE_LIST;
 
+DEFINE_GUID( /* 323eb6a8-affd-4d95-8230-863bce09d37a */
+    ECP_TYPE_OPEN_REPARSE_GUID,
+    0x323eb6a8,
+    0xaffd,
+    0x4d95,
+    0x82, 0x30, 0x86, 0x3b, 0xce, 0x09, 0xd3, 0x7a);
+
 #ifdef __cplusplus
 }
 #endif
