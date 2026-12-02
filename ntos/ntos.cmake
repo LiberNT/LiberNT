@@ -326,6 +326,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/po/pep.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pobutton.c
     ${REACTOS_SOURCE_DIR}/ntos/po/pofx.c
+    ${REACTOS_SOURCE_DIR}/ntos/po/epm.c
     ${REACTOS_SOURCE_DIR}/ntos/po/powerlimit.c
     ${REACTOS_SOURCE_DIR}/ntos/po/hiber.c
     ${REACTOS_SOURCE_DIR}/ntos/po/sleep.c

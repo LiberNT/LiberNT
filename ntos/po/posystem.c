@@ -810,6 +810,7 @@ PoInitSystem(
         PopInitializeVolumes();
         PopInitializeEventSupport();
         PopInitializeThermalRequests();
+        PopInitializeEffectivePowerMode();
         if (!PopInitializePowerRequests()) return FALSE;
         PopInitShutdownList();
 
