@@ -2144,7 +2144,7 @@
 @ stdcall ExGetFirmwareEnvironmentVariable(ptr ptr ptr ptr ptr)
 @ stdcall ExGetFirmwareType()
 @ stub -arch=win64 ExGetLicenseTamperState
-@ stub -arch=win64 ExGetPrmInterface
+@ cdecl -arch=win64 ExGetPrmInterface(long ptr)
 @ stdcall -arch=win64 ExGetSystemFirmwareTable(long long ptr long ptr)
 @ stub -arch=win64 ExInitializeAutoExpandPushLock
 @ stdcall ExInitializeFastOwnerEntry(ptr) ExpInitializeFastOwnerEntry
