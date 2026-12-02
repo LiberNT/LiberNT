@@ -12,6 +12,7 @@ extern void func_PowerOverlay(void);
 extern void func_PowerRequest(void);
 extern void func_PowerScheme(void);
 extern void func_SettingAttributes(void);
+extern void func_SettingDefinition(void);
 extern void func_SystemPowerInformation(void);
 extern void func_ThermalControl(void);
 extern void func_ThermalEvent(void);
@@ -28,6 +29,7 @@ const struct test winetest_testlist[] =
     { "PowerRequest", func_PowerRequest },
     { "PowerScheme", func_PowerScheme },
     { "SettingAttributes", func_SettingAttributes },
+    { "SettingDefinition", func_SettingDefinition },
     { "SystemPowerInformation", func_SystemPowerInformation },
     { "ThermalControl", func_ThermalControl },
     { "ThermalEvent", func_ThermalEvent },

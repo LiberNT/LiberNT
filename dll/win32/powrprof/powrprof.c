@@ -173,7 +173,8 @@ static const POWRPROF_SETTING_INFO PowrProfSubgroups[] =
 {
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, NULL, L"Processor power management", L"Settings that control the power management of the processor."},
     {&PowrProfVideoSubgroup, NULL, L"Display", L"Display settings."},
-    {&PowrProfSleepSubgroup, NULL, L"Sleep", L"Sleep settings."}
+    {&PowrProfSleepSubgroup, NULL, L"Sleep", L"Sleep settings."},
+    {&PowrProfDiskSubgroup, NULL, L"Hard disk", L"Hard disk settings."}
 };
 
 static const POWRPROF_SETTING_INFO PowrProfSettings[] =
@@ -184,7 +185,46 @@ static const POWRPROF_SETTING_INFO PowrProfSettings[] =
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, L"Processor energy performance preference policy", L"Specify how much processor performance to trade for energy savings.", POWER_ATTRIBUTE_HIDE},
     {&PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout, L"Turn off display after", L"Specify how long the computer is inactive before the display turns off.", POWER_ATTRIBUTE_SHOW_AOAC},
     {&PowrProfSleepSubgroup, &PowrProfStandbyTimeout, L"Sleep after", L"Specify how long the computer is inactive before it sleeps.", POWER_ATTRIBUTE_SHOW_AOAC},
-    {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."}
+    {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."},
+    {&PowrProfDiskSubgroup, &PowrProfDiskPowerdownTimeout, L"Turn off hard disk after", L"Specify how long the computer is inactive before the hard disk turns off."},
+    {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_SYSTEM_COOLING_POLICY, L"System cooling policy", L"Specify whether the processor slows down before the fans speed up.", POWER_ATTRIBUTE_HIDE}
+};
+
+typedef struct _POWRPROF_SETTING_RANGE
+{
+    const GUID *Setting;
+    DWORD Minimum;
+    DWORD Maximum;
+    DWORD Increment;
+    LPCWSTR Units;
+} POWRPROF_SETTING_RANGE;
+
+static const POWRPROF_SETTING_RANGE PowrProfRanges[] =
+{
+    {&GUID_PROCESSOR_THROTTLE_MINIMUM, 0, 100, 1, L"%"},
+    {&GUID_PROCESSOR_THROTTLE_MAXIMUM, 0, 100, 1, L"%"},
+    {&GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, 0, 100, 1, L"%"},
+    {&PowrProfVideoPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&PowrProfStandbyTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&PowrProfHibernateTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&PowrProfDiskPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"}
+};
+
+typedef struct _POWRPROF_SETTING_CHOICE
+{
+    const GUID *Setting;
+    ULONG Index;
+    DWORD Value;
+    LPCWSTR Name;
+    LPCWSTR Description;
+} POWRPROF_SETTING_CHOICE;
+
+static const POWRPROF_SETTING_CHOICE PowrProfChoices[] =
+{
+    {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 0, 0, L"Disabled", L"The operating system chooses the processor performance state."},
+    {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 1, 1, L"Enabled", L"The processor chooses its own performance state."},
+    {&GUID_SYSTEM_COOLING_POLICY, 0, 1, L"Passive", L"Slow the processor down before speeding the fans up."},
+    {&GUID_SYSTEM_COOLING_POLICY, 1, 0, L"Active", L"Speed the fans up before slowing the processor down."}
 };
 
 static BOOL
@@ -2025,6 +2065,221 @@ DWORD WINAPI PowerReportThermalEvent(PTHERMAL_EVENT Event)
     return ERROR_SUCCESS;
 }
 
+static BOOL
+POWRPROF_IsBuiltinDefinition(
+    const GUID *Subgroup,
+    const GUID *Setting);
+
+static VOID
+POWRPROF_FormatPossibleKey(
+    WCHAR SubKey[32],
+    ULONG PossibleSettingIndex);
+
+/* A definition in the registry wins over the built-in one */
+static DWORD
+POWRPROF_ReadDefinitionValue(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    LPCWSTR SubKey,
+    LPCWSTR ValueName,
+    DWORD *Type,
+    BYTE *Buffer,
+    DWORD *Size)
+{
+    HKEY Key;
+    DWORD Error;
+
+    if (POWRPROF_OpenDefinitionKey(Subgroup, Setting, SubKey, KEY_QUERY_VALUE, FALSE, &Key) != ERROR_SUCCESS)
+        return ERROR_FILE_NOT_FOUND;
+    Error = RegQueryValueExW(Key, ValueName, NULL, Type, Buffer, Size);
+    RegCloseKey(Key);
+    return Error;
+}
+
+static const POWRPROF_SETTING_RANGE *
+POWRPROF_FindRange(
+    const GUID *Subgroup,
+    const GUID *Setting)
+{
+    UINT Index;
+
+    if (!POWRPROF_IsBuiltinDefinition(Subgroup, Setting))
+        return NULL;
+    for (Index = 0; Index < _countof(PowrProfRanges); Index++)
+    {
+        if (IsEqualGUID(PowrProfRanges[Index].Setting, Setting))
+            return &PowrProfRanges[Index];
+    }
+    return NULL;
+}
+
+static const POWRPROF_SETTING_CHOICE *
+POWRPROF_FindChoice(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    ULONG PossibleSettingIndex)
+{
+    UINT Index;
+
+    if (!POWRPROF_IsBuiltinDefinition(Subgroup, Setting))
+        return NULL;
+    for (Index = 0; Index < _countof(PowrProfChoices); Index++)
+    {
+        if (IsEqualGUID(PowrProfChoices[Index].Setting, Setting) && PowrProfChoices[Index].Index == PossibleSettingIndex)
+            return &PowrProfChoices[Index];
+    }
+    return NULL;
+}
+
+static DWORD
+POWRPROF_ReadRange(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    LPCWSTR ValueName,
+    LPDWORD Value)
+{
+    const POWRPROF_SETTING_RANGE *Range;
+    DWORD Type, Size = sizeof(DWORD), Stored;
+
+    if (!Value)
+        return ERROR_INVALID_PARAMETER;
+    if (!Setting)
+        return ERROR_FILE_NOT_FOUND;
+    if (POWRPROF_ReadDefinitionValue(Subgroup, Setting, NULL, ValueName, &Type, (BYTE *)&Stored, &Size) == ERROR_SUCCESS &&
+        Type == REG_DWORD && Size == sizeof(DWORD))
+    {
+        *Value = Stored;
+        return ERROR_SUCCESS;
+    }
+    Range = POWRPROF_FindRange(Subgroup, Setting);
+    if (!Range)
+        return ERROR_FILE_NOT_FOUND;
+    if (!wcscmp(ValueName, L"ValueMin"))
+        *Value = Range->Minimum;
+    else if (!wcscmp(ValueName, L"ValueMax"))
+        *Value = Range->Maximum;
+    else
+        *Value = Range->Increment;
+    return ERROR_SUCCESS;
+}
+
+/* A text the registry holds is returned as stored; a built-in one is copied in */
+static DWORD
+POWRPROF_ReadDefinitionText(
+    const GUID *Subgroup,
+    const GUID *Setting,
+    LPCWSTR SubKey,
+    LPCWSTR ValueName,
+    LPCWSTR Builtin,
+    UCHAR *Buffer,
+    DWORD *BufferSize)
+{
+    DWORD Type, Size, Error;
+
+    if (!BufferSize)
+        return ERROR_INVALID_PARAMETER;
+    if (!Setting)
+        return ERROR_FILE_NOT_FOUND;
+    Size = Buffer ? *BufferSize : 0;
+    Error = POWRPROF_ReadDefinitionValue(Subgroup, Setting, SubKey, ValueName, &Type, Buffer, &Size);
+    if ((Error == ERROR_SUCCESS || Error == ERROR_MORE_DATA) && (Type == REG_SZ || Type == REG_EXPAND_SZ))
+    {
+        *BufferSize = Size;
+        return (Error == ERROR_MORE_DATA && Buffer) ? ERROR_MORE_DATA : ERROR_SUCCESS;
+    }
+    if (!Builtin)
+        return ERROR_FILE_NOT_FOUND;
+    return POWRPROF_ReturnString(Builtin, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadValueMin(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, LPDWORD ValueMinimum)
+{
+    TRACE("(%p,%s,%s,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), ValueMinimum);
+    return POWRPROF_ReadRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid, L"ValueMin", ValueMinimum);
+}
+
+DWORD WINAPI PowerReadValueMax(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, LPDWORD ValueMaximum)
+{
+    TRACE("(%p,%s,%s,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), ValueMaximum);
+    return POWRPROF_ReadRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid, L"ValueMax", ValueMaximum);
+}
+
+DWORD WINAPI PowerReadValueIncrement(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, LPDWORD ValueIncrement)
+{
+    TRACE("(%p,%s,%s,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), ValueIncrement);
+    return POWRPROF_ReadRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid, L"ValueIncrement", ValueIncrement);
+}
+
+DWORD WINAPI PowerReadValueUnitsSpecifier(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, UCHAR *Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_RANGE *Range = PowerSettingGuid ? POWRPROF_FindRange(SubGroupOfPowerSettingsGuid, PowerSettingGuid) : NULL;
+
+    TRACE("(%p,%s,%s,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), Buffer, BufferSize);
+    return POWRPROF_ReadDefinitionText(SubGroupOfPowerSettingsGuid, PowerSettingGuid, NULL, L"ValueUnits",
+                                       Range ? Range->Units : NULL, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadPossibleFriendlyName(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, ULONG PossibleSettingIndex, PUCHAR Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_CHOICE *Choice = PowerSettingGuid ? POWRPROF_FindChoice(SubGroupOfPowerSettingsGuid, PowerSettingGuid, PossibleSettingIndex) : NULL;
+    WCHAR SubKey[32];
+
+    TRACE("(%p,%s,%s,%lu,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), PossibleSettingIndex, Buffer, BufferSize);
+    POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
+    return POWRPROF_ReadDefinitionText(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, szFriendlyName,
+                                       Choice ? Choice->Name : NULL, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadPossibleDescription(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, ULONG PossibleSettingIndex, PUCHAR Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_CHOICE *Choice = PowerSettingGuid ? POWRPROF_FindChoice(SubGroupOfPowerSettingsGuid, PowerSettingGuid, PossibleSettingIndex) : NULL;
+    WCHAR SubKey[32];
+
+    TRACE("(%p,%s,%s,%lu,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), PossibleSettingIndex, Buffer, BufferSize);
+    POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
+    return POWRPROF_ReadDefinitionText(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, szSettingDescription,
+                                       Choice ? Choice->Description : NULL, Buffer, BufferSize);
+}
+
+DWORD WINAPI PowerReadPossibleValue(HKEY RootPowerKey, const GUID *SubGroupOfPowerSettingsGuid, const GUID *PowerSettingGuid, PULONG Type, ULONG PossibleSettingIndex, PUCHAR Buffer, LPDWORD BufferSize)
+{
+    const POWRPROF_SETTING_CHOICE *Choice;
+    WCHAR SubKey[32];
+    DWORD StoredType, Size, Error;
+
+    TRACE("(%p,%s,%s,%p,%lu,%p,%p)\n", RootPowerKey, debugstr_guid(SubGroupOfPowerSettingsGuid), debugstr_guid(PowerSettingGuid), Type, PossibleSettingIndex, Buffer, BufferSize);
+
+    if (!BufferSize)
+        return ERROR_INVALID_PARAMETER;
+    if (!PowerSettingGuid)
+        return ERROR_FILE_NOT_FOUND;
+    POWRPROF_FormatPossibleKey(SubKey, PossibleSettingIndex);
+    Size = Buffer ? *BufferSize : 0;
+    Error = POWRPROF_ReadDefinitionValue(SubGroupOfPowerSettingsGuid, PowerSettingGuid, SubKey, L"SettingValue", &StoredType, Buffer, &Size);
+    if (Error == ERROR_SUCCESS || Error == ERROR_MORE_DATA)
+    {
+        if (Type)
+            *Type = StoredType;
+        *BufferSize = Size;
+        return (Error == ERROR_MORE_DATA && Buffer) ? ERROR_MORE_DATA : ERROR_SUCCESS;
+    }
+
+    Choice = POWRPROF_FindChoice(SubGroupOfPowerSettingsGuid, PowerSettingGuid, PossibleSettingIndex);
+    if (!Choice)
+        return ERROR_FILE_NOT_FOUND;
+    if (Type)
+        *Type = REG_DWORD;
+    if (Buffer && *BufferSize < sizeof(DWORD))
+    {
+        *BufferSize = sizeof(DWORD);
+        return ERROR_MORE_DATA;
+    }
+    if (Buffer)
+        memcpy(Buffer, &Choice->Value, sizeof(DWORD));
+    *BufferSize = sizeof(DWORD);
+    return ERROR_SUCCESS;
+}
+
 POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
 {
     TRACE("()\n");
@@ -2192,6 +2447,7 @@ POWRPROF_CurrentSettingValue(
         ReleaseSemaphore(PPRegSemaphore, 1, NULL);
         if (Error != ERROR_SUCCESS)
             return FALSE;
+        Value = POWRPROF_SettingValueFromIndex(Setting, Value);
         RtlCopyMemory(Data, &Value, sizeof(Value));
         *Length = sizeof(Value);
         return TRUE;
