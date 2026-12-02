@@ -23,6 +23,7 @@ extern "C" {
 
 #include <minwinbase.h>
 #include <synchapi.h>
+#include <fileapi.h>
 #include <ioapiset.h>
 #include <processthreadsapi.h>
 #include <sysinfoapi.h>
@@ -2122,6 +2123,13 @@ WINAPI
 GetNamedPipeClientProcessId(
     _In_ HANDLE Pipe,
     _Out_ PULONG ClientProcessId);
+
+WINBASEAPI
+BOOL
+WINAPI
+GetNamedPipeServerProcessId(
+    _In_ HANDLE Pipe,
+    _Out_ PULONG ServerProcessId);
 
 BOOL
 WINAPI

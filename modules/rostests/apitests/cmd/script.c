@@ -260,6 +260,35 @@ static void test_echo_on_redirections_and_keywords(void)
     delete_file("echoon2.cmd");
 }
 
+static void test_echo_on_noecho_chains(void)
+{
+    write_file("echoon3.cmd",
+        "@prompt X$G\r\n"
+        "@echo on\r\n"
+        "for %%i in (zz_absent.exe) do @echo | set /p x=%%~$PATH:i\r\n"
+        "for %%i in (1) do @echo A && echo B\r\n"
+        "for %%i in (1) do @echo C | find \"C\"\r\n"
+        "for %%i in (1) do @(echo H) || echo I\r\n"
+        "@echo F & echo G\r\n"
+        "@echo off\r\n");
+    check_cmd(__LINE__, "cmd /c echoon3.cmd", NULL, 0,
+        "\r\n"
+        "X>for %i in (zz_absent.exe) do @echo   | set /p x=%~$PATH:i \r\n"
+        "\r\n"
+        "X>for %i in (1) do @echo A   && echo B \r\n"
+        "A \r\n"
+        "B\r\n"
+        "\r\n"
+        "X>for %i in (1) do @echo C   | find \"C\" \r\n"
+        "C \r\n"
+        "\r\n"
+        "X>for %i in (1) do @(echo H )  || echo I \r\n"
+        "H\r\n"
+        "F \r\n"
+        "G\r\n", TRUE);
+    delete_file("echoon3.cmd");
+}
+
 static void test_all_arguments(void)
 {
     write_file("bar.bat", "@echo [%*]\r\n");
@@ -506,6 +535,7 @@ START_TEST(script)
 
     test_echo_on_display();
     test_echo_on_redirections_and_keywords();
+    test_echo_on_noecho_chains();
     test_all_arguments();
     test_syntax_errors();
     test_exit_codes();

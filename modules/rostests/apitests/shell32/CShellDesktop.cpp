@@ -218,6 +218,118 @@ VOID TestInitialize(_In_ IShellFolder *psf)
     ok(pidl->mkid.cb == 0, "expected empty pidl got cb = %x\n", pidl->mkid.cb);
 }
 
+static void CountPropertiesVerbs(IContextMenu *menu, HMENU popup, PCWSTR name,
+                                 UINT *properties, UINT *resolved, UINT *unresolved)
+{
+    int count = GetMenuItemCount(popup);
+    if (count < 0)
+    {
+        ++*unresolved;
+        return;
+    }
+
+    for (int i = 0; i < count; ++i)
+    {
+        WCHAR caption[256] = L"";
+        MENUITEMINFOW item = { sizeof(item) };
+        item.fMask = MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU | MIIM_STATE | MIIM_STRING;
+        item.dwTypeData = caption;
+        item.cch = _countof(caption);
+        if (!GetMenuItemInfoW(popup, i, TRUE, &item))
+        {
+            ++*unresolved;
+            continue;
+        }
+        if (item.hSubMenu)
+            CountPropertiesVerbs(menu, item.hSubMenu, name, properties, resolved, unresolved);
+        if (item.fType & MFT_SEPARATOR)
+            continue;
+        if (item.hSubMenu && (item.wID < 1 || item.wID > 0x7fff))
+            continue;
+        if (item.wID < 1 || item.wID > 0x7fff)
+        {
+            ++*unresolved;
+            continue;
+        }
+
+        WCHAR verb[256] = L"";
+        HRESULT hr = menu->GetCommandString(item.wID - 1, GCS_VERBW, NULL,
+                                             reinterpret_cast<LPSTR>(verb), _countof(verb));
+        if (FAILED(hr) || !verb[0])
+        {
+            ++*unresolved;
+            trace("%ls: command ID %u verb unavailable, hr 0x%lx\n", name, item.wID, hr);
+        }
+        else
+        {
+            ++*resolved;
+            if (!_wcsicmp(verb, L"properties"))
+                ++*properties;
+        }
+    }
+}
+
+static void TestDesktopProperties(IShellFolder *desktop, PCWSTR parsingName,
+                                  PCWSTR name, UINT expected)
+{
+    CComHeapPtr<ITEMIDLIST> child;
+    WCHAR buffer[MAX_PATH];
+    lstrcpynW(buffer, parsingName, _countof(buffer));
+    HRESULT hr = desktop->ParseDisplayName(NULL, NULL, buffer, NULL, &child, NULL);
+    ok(SUCCEEDED(hr), "%ls: ParseDisplayName hr 0x%lx\n", name, hr);
+    if (FAILED(hr))
+        return;
+    BOOL simple = child && child->mkid.cb && ILGetNext(child)->mkid.cb == 0;
+    ok(simple, "%ls: expected a single desktop child\n", name);
+    if (!simple)
+        return;
+
+    PCUITEMID_CHILD pidl = child;
+    CComPtr<IContextMenu> menu;
+    hr = desktop->GetUIObjectOf(NULL, 1, &pidl, IID_IContextMenu, NULL,
+                                 reinterpret_cast<void **>(&menu));
+    ok(SUCCEEDED(hr) && menu, "%ls: GetUIObjectOf hr 0x%lx, menu %p\n", name, hr, menu.p);
+    if (FAILED(hr) || !menu)
+        return;
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "%ls: CreatePopupMenu failed: %lu\n", name, GetLastError());
+    if (!popup)
+        return;
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "%ls: QueryContextMenu hr 0x%lx\n", name, hr);
+    if (SUCCEEDED(hr))
+    {
+        UINT properties = 0, resolved = 0, unresolved = 0;
+        CountPropertiesVerbs(menu, popup, name, &properties, &resolved, &unresolved);
+        trace("%ls: properties=%u resolved=%u unresolved=%u\n", name, properties, resolved, unresolved);
+        ok(resolved > 0, "%ls: no canonical verbs resolved\n", name);
+        ok(properties == expected, "%ls: expected %u Properties verbs, got %u\n", name, expected, properties);
+    }
+    DestroyMenu(popup);
+}
+
+START_TEST(DesktopProperties)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "CoInitializeEx returned 0x%lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    {
+        CComPtr<IShellFolder> desktop;
+        hr = SHGetDesktopFolder(&desktop);
+        ok(SUCCEEDED(hr) && desktop, "SHGetDesktopFolder returned 0x%lx, desktop %p\n", hr, desktop.p);
+        if (SUCCEEDED(hr) && desktop)
+        {
+            TestDesktopProperties(desktop, L"::{59031A47-3F72-44A7-89C5-5595FE6B30EE}", L"UsersFiles", 0);
+            TestDesktopProperties(desktop, L"::{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", L"Control Panel", 0);
+            TestDesktopProperties(desktop, L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", L"Computer", 1);
+        }
+    }
+
+    CoUninitialize();
+}
+
 START_TEST(CShellDesktop)
 {
     HRESULT hr;

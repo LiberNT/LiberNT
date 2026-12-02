@@ -59,3 +59,14 @@ STRINGTABLE
 BEGIN
     IDS_FAILEDACTIVATEUSERSHELL "Winlogon はユーザー シェルを実行できませんでした!"
 END
+
+STRINGTABLE
+BEGIN
+    IDS_CONSOLE_CONTENTION "別のユーザーがサインインしています。続行すると、それらのユーザーは切断されます。サインインしますか?"
+    IDS_CONSOLE_CONTENTION_TITLE "サインイン"
+    IDS_CONSOLE_CONTENTION_WAIT "%s が応答するまでお待ちください。"
+    IDS_REMOTE_CONTENTION_ASK "この PC への接続を %s に許可しますか?\n\n[OK] をクリックしてセッションを今すぐ切断するか、[キャンセル] をクリックしてセッションの接続を維持してください。\n\n操作をしない場合は、30 秒後に切断されます。"
+    IDS_REMOTE_CONTENTION_TITLE "リモート デスクトップ接続"
+    IDS_CONTENTION_REFUSED "%s により切断要求が拒否されました。"
+    IDS_SESSION_BUSY "ブロックされている別のセッションに既にサインインしているため、サインインできません。\nセッションのブロック元: ローカル セッション マネージャー\nブロックされた時間 (分): %s\n\n続行できるように、このセッションからサインアウトしますか?"
+END

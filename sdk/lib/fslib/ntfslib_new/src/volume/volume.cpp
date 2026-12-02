@@ -207,6 +207,13 @@ NtfsProbePartitionAndOpenVolumeEx(
         goto Done;
     }
 
+    Status = VolumeObject->LoadWimDataSources();
+    if (!NT_SUCCESS(Status))
+    {
+        delete VolumeObject;
+        goto Done;
+    }
+
     *VolumeOut = reinterpret_cast<PNtfsVolume>(VolumeObject);
 
 Done:
@@ -244,6 +251,15 @@ Volume::~Volume()
         ASSERT(!LookupSlots[Index].Busy);
         delete[] LookupSlots[Index].Buffer;
         LookupSlots[Index].Buffer = NULL;
+    }
+
+    while (WimSources)
+    {
+        PNtfsWimDataSource Next = WimSources->Next;
+
+        delete[] WimSources->Extents;
+        delete WimSources;
+        WimSources = Next;
     }
 
     delete LFS;
@@ -533,6 +549,8 @@ Volume::Initialize(_In_ PUCHAR BootSectorData,
                                                   PartitionBootSector->ClustersPerFileRecord);
     if (!MFT)
         return STATUS_INSUFFICIENT_RESOURCES;
+    if (!MFT->IsInitialized())
+        return STATUS_DISK_CORRUPT_ERROR;
 
     // Get the NTFS Major and Minor versions from $Volume.
     Status = MFT->GetFileAttributeFromFileRecordNumber(TypeVolumeInformation,
@@ -543,6 +561,13 @@ Volume::Initialize(_In_ PUCHAR BootSectorData,
 
     if (!NT_SUCCESS(Status))
         return Status;
+
+    if (VolumeInfoAttribute->IsNonResident ||
+        VolumeInfoAttribute->Resident.DataLength < FIELD_OFFSET(VolumeInformationEx, Reserved2))
+    {
+        delete VolumeFile;
+        return STATUS_DISK_CORRUPT_ERROR;
+    }
 
     VolumeInfo = (PVolumeInformationEx)GetResidentDataPointer(VolumeInfoAttribute);
 
@@ -601,6 +626,8 @@ Volume::Initialize(_In_ PUCHAR BootSectorData,
                                                       PartitionBootSector->ClustersPerFileRecord);
         if (!MFT)
             return STATUS_INSUFFICIENT_RESOURCES;
+        if (!MFT->IsInitialized())
+            return STATUS_DISK_CORRUPT_ERROR;
     }
 
     return Status;

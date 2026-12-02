@@ -290,8 +290,8 @@ SoftGpuAllocateFrameBuffer(
     }
     if (NewFrameBuffer == NULL)
     {
-        DPRINT1("SOFTGPU: failed to allocate %Iu-byte framebuffer\n",
-                AllocationSize);
+        DPRINT("SOFTGPU: failed to allocate %Iu-byte framebuffer\n",
+               AllocationSize);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -402,6 +402,8 @@ DriverEntry(
     InitData.DxgkDdiStopDevice                      = SoftGpuDdiStopDevice;
     InitData.DxgkDdiRemoveDevice                    = SoftGpuDdiRemoveDevice;
     InitData.DxgkDdiResetDevice                     = SoftGpuDdiResetDevice;
+    InitData.DxgkDdiDispatchIoRequest               = SoftGpuDdiDispatchIoRequest;
+    InitData.DxgkDdiUnload                          = SoftGpuDdiUnload;
     InitData.DxgkDdiSetPowerState                   = SoftGpuDdiSetPowerState;
     InitData.DxgkDdiQueryInterface                  =
         SoftGpuDdiQueryInterface;
@@ -416,8 +418,10 @@ DriverEntry(
 #endif
 
     /* --- Interrupt / DPC ------------------------------------------------- */
-#if defined(SOFTGPU_PLATFORM_HARDWARE_3D)
+#if defined(SOFTGPU_PLATFORM_HARDWARE_3D) || !defined(SOFTGPU_PLATFORM_DRIVER_ENTRY)
     InitData.DxgkDdiInterruptRoutine                = SoftGpuDdiInterruptRoutine;
+#else
+    /* FIXME: the platform connects the device interrupt itself, so the DxgkDdiInterruptRoutine Windows requires is left out */
 #endif
     InitData.DxgkDdiDpcRoutine                      = SoftGpuDdiDpcRoutine;
 
@@ -1241,7 +1245,10 @@ SoftGpuStartDevice(
     RequiredFrameBufferSize = max(
         RequiredFrameBufferSize,
         PlatformConfig.MinimumAllocationSlabSize);
-    PreferredFrameBufferSize = RequiredFrameBufferSize;
+    PreferredFrameBufferSize = max(
+        RequiredFrameBufferSize,
+        min(PlatformConfig.PreferredAllocationSlabSize,
+            SOFTGPU_MAX_ALLOCATION_SLAB_SIZE));
     for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
     {
         PreferredFrameBufferSize = max(
@@ -1272,16 +1279,34 @@ SoftGpuStartDevice(
                  Device,
                  PreferredFrameBufferSize,
                  PlatformConfig.HighestFrameBufferAddress);
-    if (Status == STATUS_INSUFFICIENT_RESOURCES &&
-        PreferredFrameBufferSize > RequiredFrameBufferSize)
+    while (Status == STATUS_INSUFFICIENT_RESOURCES &&
+           PreferredFrameBufferSize > RequiredFrameBufferSize)
     {
+        SIZE_T NextFrameBufferSize = max(
+            RequiredFrameBufferSize,
+            (PreferredFrameBufferSize - PreferredFrameBufferSize / 4) &
+                ~((SIZE_T)PAGE_SIZE - 1));
+
+        for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
+        {
+            SIZE_T SlabSize = PlatformConfig.Modes[Index].AllocationSlabSize;
+
+            if (SlabSize < PreferredFrameBufferSize && SlabSize > NextFrameBufferSize)
+                NextFrameBufferSize = SlabSize;
+        }
+        ASSERT(NextFrameBufferSize < PreferredFrameBufferSize);
+        PreferredFrameBufferSize = NextFrameBufferSize;
         Status = SoftGpuAllocateFrameBuffer(
                      Device,
-                     RequiredFrameBufferSize,
+                     PreferredFrameBufferSize,
                      PlatformConfig.HighestFrameBufferAddress);
     }
     if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("SOFTGPU: no framebuffer of %Iu bytes or more could be allocated (0x%08lX)\n",
+                RequiredFrameBufferSize, Status);
         goto CleanupStart;
+    }
     SoftGpuDropUnbackedModes(Device);
 
     Status = SoftGpuPlatformStartScanout(Device);
@@ -1881,6 +1906,19 @@ SoftGpuDdiQueryAdapterInfo(
         Caps->Flags.GpuMmuSupported = SOFTGPU_GPUMMU_END_TO_END;
         return STATUS_SUCCESS;
     }
+#endif
+
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2600)
+    case DXGKQAITYPE_WDDMDEVICECAPS:
+        if (pQueryAdapterInfo->pOutputData == NULL)
+            return STATUS_INVALID_PARAMETER;
+        if (pQueryAdapterInfo->OutputDataSize < sizeof(DXGK_WDDMDEVICECAPS))
+            return STATUS_BUFFER_TOO_SMALL;
+
+        /* Asked between AddDevice and StartDevice, so only the static caps are known */
+        RtlZeroMemory(pQueryAdapterInfo->pOutputData, sizeof(DXGK_WDDMDEVICECAPS));
+        ((DXGK_WDDMDEVICECAPS *)pQueryAdapterInfo->pOutputData)->WDDMVersion = SOFTGPU_DRIVER_CAPS.WDDMVersion;
+        return STATUS_SUCCESS;
 #endif
 
     case DXGKQAITYPE_DRIVERCAPS:
@@ -2865,6 +2903,33 @@ SoftGpuRollbackOpenedAllocations(
     }
 }
 
+/* A compact or empty private record carries no size: use the allocation this adapter created */
+static
+SIZE_T
+SoftGpuCreatedAllocationSize(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ D3DKMT_HANDLE hAllocation)
+{
+    DXGKARGCB_GETHANDLEDATA HandleData;
+    PSOFTGPU_ALLOC Alloc;
+
+    PAGED_CODE();
+
+    if (Device->DxgkInterface.DxgkCbGetHandleData == NULL)
+        return 0;
+
+    RtlZeroMemory(&HandleData, sizeof(HandleData));
+    HandleData.hObject = hAllocation;
+    HandleData.Type = DXGK_HANDLE_ALLOCATION;
+    Alloc = (PSOFTGPU_ALLOC)Device->DxgkInterface.DxgkCbGetHandleData(&HandleData);
+    if (Alloc == NULL || Alloc->Magic != SOFTGPU_ALLOC_MAGIC)
+        return 0;
+
+    ASSERT(Alloc->Size != 0);
+    ASSERT(Alloc->Size <= Device->FrameBufferSize);
+    return Alloc->Size;
+}
+
 NTSTATUS
 APIENTRY
 SoftGpuDdiOpenAllocation(
@@ -2993,6 +3058,8 @@ SoftGpuDdiOpenAllocation(
              * for BLT/FILL until a surface geometry record is supplied. */
             Open->Size = PAGE_SIZE;
         }
+        if (Open->Size == 0)
+            Open->Size = SoftGpuCreatedAllocationSize(Device, pInfo->hAllocation);
 #if defined(SOFTGPU_PLATFORM_HARDWARE_3D)
         Status = SoftGpuPlatformOpenAllocation(Open);
         if (!NT_SUCCESS(Status))
@@ -3227,6 +3294,33 @@ SoftGpuDdiResetDevice(
     _In_ PVOID MiniportDeviceContext)
 {
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
+}
+
+NTSTATUS
+APIENTRY
+SoftGpuDdiDispatchIoRequest(
+    _In_ PVOID MiniportDeviceContext,
+    _In_ ULONG VidPnSourceId,
+    _In_ PVIDEO_REQUEST_PACKET VideoRequestPacket)
+{
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(MiniportDeviceContext);
+    UNREFERENCED_PARAMETER(VidPnSourceId);
+
+    ASSERT(VideoRequestPacket != NULL);
+    if (VideoRequestPacket->StatusBlock != NULL)
+    {
+        VideoRequestPacket->StatusBlock->Status = STATUS_NOT_SUPPORTED;
+        VideoRequestPacket->StatusBlock->Information = 0;
+    }
+    return STATUS_NOT_SUPPORTED;
+}
+
+VOID
+APIENTRY
+SoftGpuDdiUnload(VOID)
+{
+    PAGED_CODE();
 }
 
 

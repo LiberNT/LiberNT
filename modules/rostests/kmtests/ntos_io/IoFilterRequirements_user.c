@@ -527,7 +527,7 @@ static VOID CheckEarlySecurity(DEVINST Bus)
 /* The security descriptor a device's registry holds covers its stack once its drivers are added (SPDRP_SECURITY) */
 static VOID CheckDeviceSecurity(DEVINST Bus)
 {
-    ok_once(SecureChild(Bus, L"D:(D;;FA;;;SY)(A;;FA;;;WD)"), (ULONG)ERROR_ACCESS_DENIED);
+    ok_once(SecureChild(Bus, L"D:(D;;FA;;;SY)(D;;FA;;;BA)(A;;FA;;;WD)"), (ULONG)ERROR_ACCESS_DENIED);
     ok_once(SecureChild(Bus, L"D:(A;;FA;;;WD)"), (ULONG)ERROR_SUCCESS);
 }
 

@@ -15,6 +15,7 @@ static VOID NwifiAggregateBssList(_In_ PNWIFI_MSM Msm);
 static NDIS_STATUS NwifiMsmDisconnectLower(_In_ PNWIFI_MSM Msm,
                                            _In_ NWIFI_NOTIFICATION_CODE Code,
                                            _In_ NDIS_STATUS Status);
+static VOID NwifiMsmReturnLowerToInit(_In_ PNWIFI_MSM Msm);
 static KDEFERRED_ROUTINE NwifiMsmHandshakeDpc;
 
 /* ===========================================================================
@@ -249,6 +250,88 @@ NwifiMsmHandshakeWorker(
                                 Started ? NWIFI_STATUS_KEY_SUCCESS_TIMEOUT : NWIFI_STATUS_KEY_START_TIMEOUT);
     }
     NwifiMsmCompleteWorkItem(Msm, NdisIoWorkItemHandle);
+}
+
+typedef struct _NWIFI_KEY_FAILURE_CONTEXT
+{
+    PNWIFI_MSM Msm;
+    NWIFI_NOTIFICATION_CODE Code;
+} NWIFI_KEY_FAILURE_CONTEXT, *PNWIFI_KEY_FAILURE_CONTEXT;
+
+static
+VOID
+NTAPI
+NwifiMsmKeyFailureWorker(
+    _In_opt_ PVOID WorkItemContext,
+    _In_     NDIS_HANDLE NdisIoWorkItemHandle)
+{
+    PNWIFI_KEY_FAILURE_CONTEXT Context = (PNWIFI_KEY_FAILURE_CONTEXT)WorkItemContext;
+    PNWIFI_MSM Msm;
+    NWIFI_NOTIFICATION_CODE Code;
+
+    ASSERT(Context != NULL);
+    ASSERT(Context->Msm != NULL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Msm = Context->Msm;
+    Code = Context->Code;
+    NwifiFree(Context);
+
+    NwifiMsmDisconnectLower(Msm, Code, NWIFI_STATUS_PSK_MISMATCH);
+    NwifiMsmCompleteWorkItem(Msm, NdisIoWorkItemHandle);
+}
+
+static
+VOID
+NTAPI
+NwifiMsmRefuseAssociationWorker(
+    _In_opt_ PVOID WorkItemContext,
+    _In_     NDIS_HANDLE NdisIoWorkItemHandle)
+{
+    PNWIFI_MSM Msm = (PNWIFI_MSM)WorkItemContext;
+    NDIS_STATUS Status;
+
+    ASSERT(Msm != NULL);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    Status = NwifiDoRequest(Msm->Adapter, NdisRequestSetInformation,
+                            OID_DOT11_DISCONNECT_REQUEST, NULL, 0, NULL);
+    if (Status == NDIS_STATUS_SUCCESS)
+    {
+        NdisAcquireSpinLock(&Msm->Lock);
+        Msm->LowerOperating = FALSE;
+        NdisReleaseSpinLock(&Msm->Lock);
+    }
+    else
+    {
+        DPRINT1("NWIFI: DISCONNECT_REQUEST for an unrequested association failed 0x%08X\n", Status);
+    }
+    NwifiMsmCompleteWorkItem(Msm, NdisIoWorkItemHandle);
+}
+
+static
+VOID
+NwifiMsmQueueKeyFailure(
+    _In_ PNWIFI_MSM Msm,
+    _In_ NWIFI_NOTIFICATION_CODE Code)
+{
+    PNWIFI_KEY_FAILURE_CONTEXT Context;
+
+    ASSERT(Code == NwifiNotifyConnectComplete || Code == NwifiNotifyDisconnected);
+    Context = (PNWIFI_KEY_FAILURE_CONTEXT)NwifiAllocate(sizeof(*Context));
+    if (Context != NULL)
+    {
+        Context->Msm = Msm;
+        Context->Code = Code;
+        if (NwifiMsmQueueWorkItem(Msm, NwifiMsmKeyFailureWorker, Context))
+            return;
+        NwifiFree(Context);
+    }
+
+    DPRINT1("NWIFI: cannot defer the disconnect after a PSK mismatch\n");
+    NdisAcquireSpinLock(&Msm->Lock);
+    Msm->State = NwifiMsmIdle;
+    NdisReleaseSpinLock(&Msm->Lock);
+    NwifiQueueNotification(Msm->Adapter->InterfaceIndex, Code, NWIFI_STATUS_PSK_MISMATCH);
 }
 
 static
@@ -718,6 +801,7 @@ NwifiMsmConnect(
         NwifiSupplicantResetSession(Msm);
         NwifiMsmDisconnectLower(Msm, NwifiNotifyDisconnected, NDIS_STATUS_SUCCESS);
     }
+    NwifiMsmReturnLowerToInit(Msm);
 
     NdisAcquireSpinLock(&Msm->Lock);
     if (Msm->State != NwifiMsmIdle && Msm->State != NwifiMsmScanning)
@@ -848,6 +932,9 @@ NwifiMsmConnect(
         return Status;
     }
 
+    NdisAcquireSpinLock(&Msm->Lock);
+    Msm->LowerOperating = TRUE;
+    NdisReleaseSpinLock(&Msm->Lock);
     return NDIS_STATUS_SUCCESS;
 
 ConnectFailed:
@@ -866,8 +953,12 @@ NDIS_STATUS
 NwifiMsmDisconnect(
     _In_ PNWIFI_MSM Msm)
 {
+    NDIS_STATUS Status;
+
     NwifiSupplicantStop(Msm);
-    return NwifiMsmDisconnectLower(Msm, NwifiNotifyDisconnected, NDIS_STATUS_SUCCESS);
+    Status = NwifiMsmDisconnectLower(Msm, NwifiNotifyDisconnected, NDIS_STATUS_SUCCESS);
+    /* A miniport that is not connected fails OID_DOT11_DISCONNECT_REQUEST with NDIS_STATUS_INVALID_STATE. */
+    return (Status == NDIS_STATUS_INVALID_STATE) ? NDIS_STATUS_SUCCESS : Status;
 }
 
 static
@@ -890,9 +981,65 @@ NwifiMsmDisconnectLower(
     NwifiIndicateLinkState(Adapter, FALSE);
     NwifiQueueNotification(Adapter->InterfaceIndex, Code, Status);
 
-    return NwifiDoRequest(Adapter, NdisRequestSetInformation,
-                                  OID_DOT11_DISCONNECT_REQUEST,
-                                  NULL, 0, NULL);
+    Status = NwifiDoRequest(Adapter, NdisRequestSetInformation,
+                            OID_DOT11_DISCONNECT_REQUEST,
+                            NULL, 0, NULL);
+    if (Status == NDIS_STATUS_SUCCESS)
+    {
+        NdisAcquireSpinLock(&Msm->Lock);
+        Msm->LowerOperating = FALSE;
+        NdisReleaseSpinLock(&Msm->Lock);
+    }
+    return Status;
+}
+
+static
+VOID
+NwifiMsmReturnLowerToInit(
+    _In_ PNWIFI_MSM Msm)
+{
+    PNWIFI_ADAPTER Adapter = Msm->Adapter;
+    union
+    {
+        DOT11_RESET_REQUEST Request;
+        DOT11_STATUS_INDICATION Confirm;
+    } Reset;
+    ULONG Written = 0;
+    ULONG Needed = 0;
+    BOOLEAN Operating;
+    NDIS_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    NdisAcquireSpinLock(&Msm->Lock);
+    Operating = Msm->LowerOperating;
+    NdisReleaseSpinLock(&Msm->Lock);
+    if (!Operating)
+        return;
+
+    /* A station that lost its BSS fails the disconnect with NDIS_STATUS_INVALID_STATE but is still in OP. */
+    Status = NwifiDoRequest(Adapter, NdisRequestSetInformation, OID_DOT11_DISCONNECT_REQUEST, NULL, 0, NULL);
+    if (Status == NDIS_STATUS_INVALID_STATE)
+    {
+        RtlZeroMemory(&Reset, sizeof(Reset));
+        Reset.Request.dot11ResetType = dot11_reset_type_phy_and_mac;
+        RtlCopyMemory(Reset.Request.dot11MacAddress, Adapter->MacAddress, sizeof(Reset.Request.dot11MacAddress));
+        Reset.Request.bSetDefaultMIB = FALSE;
+        Status = NwifiDoMethodRequest(Adapter, OID_DOT11_RESET_REQUEST, &Reset, sizeof(Reset.Request),
+                                      sizeof(Reset), &Written, &Needed);
+        if (Status == NDIS_STATUS_SUCCESS && Reset.Confirm.uStatusType == DOT11_STATUS_RESET_CONFIRM)
+            Status = Reset.Confirm.ndisStatus;
+    }
+
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        DPRINT1("NWIFI: cannot return the adapter to its INIT state, status 0x%08X\n", Status);
+        return;
+    }
+
+    NdisAcquireSpinLock(&Msm->Lock);
+    Msm->LowerOperating = FALSE;
+    NdisReleaseSpinLock(&Msm->Lock);
 }
 
 /* ===========================================================================
@@ -1001,11 +1148,15 @@ NwifiMsmIndicateStatus(
                 PDOT11_ASSOCIATION_START_PARAMETERS P =
                     (PDOT11_ASSOCIATION_START_PARAMETERS)Buffer;
                 NdisAcquireSpinLock(&Msm->Lock);
+                if (Msm->State == NwifiMsmIdle)
+                {
+                    NdisReleaseSpinLock(&Msm->Lock);
+                    DPRINT1("NWIFI: association start without a connect request\n");
+                    break;
+                }
                 RtlCopyMemory(Msm->CurrentBssid, P->MacAddr, IEEE80211_ADDR_LEN);
                 if (P->SSID.uSSIDLength != 0)
                     Msm->CurrentSsid = P->SSID;
-                if (Msm->State == NwifiMsmIdle)
-                    Msm->State = NwifiMsmAssociating;
                 NdisReleaseSpinLock(&Msm->Lock);
                 NwifiQueueNotification(Adapter->InterfaceIndex, NwifiNotifyAssociating, NDIS_STATUS_SUCCESS);
                 DPRINT("NWIFI: assoc start with %02x:%02x:%02x:%02x:%02x:%02x\n",
@@ -1028,6 +1179,15 @@ NwifiMsmIndicateStatus(
                     BOOLEAN Secure;
 
                     NdisAcquireSpinLock(&Msm->Lock);
+                    Msm->LowerOperating = TRUE;
+                    if (Msm->State == NwifiMsmIdle)
+                    {
+                        NdisReleaseSpinLock(&Msm->Lock);
+                        DPRINT1("NWIFI: refusing an association without a connect request\n");
+                        if (!NwifiMsmQueueWorkItem(Msm, NwifiMsmRefuseAssociationWorker, Msm))
+                            DPRINT1("NWIFI: cannot queue the disconnect of an unrequested association\n");
+                        break;
+                    }
                     RtlCopyMemory(Msm->CurrentBssid, P->MacAddr, IEEE80211_ADDR_LEN);
                     Msm->CurrentPhyType = NwifiPhyTypeFromId(0);
                     Secure = Msm->Connect.Secure;
@@ -1079,7 +1239,7 @@ NwifiMsmIndicateStatus(
                         NwifiMsmStartHandshake(Msm);
                         NwifiSupplicantReplayEapol(Msm);
                         NwifiQueueNotification(Adapter->InterfaceIndex, NwifiNotifyAuthenticating, NDIS_STATUS_SUCCESS);
-                        DPRINT1("NWIFI: associated, awaiting 4-way handshake\n");
+                        DPRINT("NWIFI: associated, awaiting 4-way handshake\n");
                     }
                 }
                 else
@@ -1128,12 +1288,38 @@ NwifiMsmIndicateStatus(
         case NDIS_STATUS_DOT11_DISASSOCIATION:
         {
             DOT11_ASSOC_STATUS Reason = DOT11_ASSOC_STATUS_UNREACHABLE;
+            BOOLEAN KeyStarted;
+            BOOLEAN PskMismatch;
+            BOOLEAN Reassociated = FALSE;
             if (Buffer != NULL &&
                 BufferSize >= sizeof(DOT11_DISASSOCIATION_PARAMETERS))
             {
                 Reason = ((PDOT11_DISASSOCIATION_PARAMETERS)Buffer)->uReason;
             }
             DPRINT1("NWIFI: disassociation reason 0x%08X\n", Reason);
+
+            KeyStarted = NwifiSupplicantKeyExchangeStarted(Msm);
+            NdisAcquireSpinLock(&Msm->Lock);
+            PskMismatch = KeyStarted && Msm->State == NwifiMsmHandshaking &&
+                          (Msm->Connect.AuthAlgorithm == DOT11_AUTH_ALGO_RSNA_PSK ||
+                           Msm->Connect.AuthAlgorithm == DOT11_AUTH_ALGO_WPA_PSK);
+            if (PskMismatch)
+            {
+                Msm->HandshakeDeadline = 0;
+                Msm->Roaming = FALSE;
+                Reassociated = Msm->Reassociating;
+                Msm->Reassociating = FALSE;
+            }
+            NdisReleaseSpinLock(&Msm->Lock);
+
+            if (PskMismatch)
+            {
+                KeCancelTimer(&Msm->HandshakeTimer);
+                DPRINT1("NWIFI: AP dropped the station during the 4-way handshake, PSK mismatch suspected\n");
+                NwifiSupplicantStop(Msm);
+                NwifiMsmQueueKeyFailure(Msm, Reassociated ? NwifiNotifyDisconnected : NwifiNotifyConnectComplete);
+                break;
+            }
 
             NwifiSupplicantResetSession(Msm);
             NdisAcquireSpinLock(&Msm->Lock);

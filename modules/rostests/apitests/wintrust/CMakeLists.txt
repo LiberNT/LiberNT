@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     Asn1Codecs.c
+    CatalogFromHash.c
     CatalogV2.c
     FindCerts.c
     Internals.c
@@ -11,6 +12,7 @@ list(APPEND SOURCE
     SipCaps.c
     TrustHelpers.c
     TrustSteps.c
+    TrustedRoot.c
     testlist.c)
 
 add_executable(wintrust_apitest ${SOURCE})

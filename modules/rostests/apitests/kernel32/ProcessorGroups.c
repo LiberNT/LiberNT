@@ -142,8 +142,8 @@ ReportStarvation(_In_opt_ PSYSTEM_PROCESS_INFORMATION Before, _In_ DWORD Count)
             }
             else if (RanMs >= BUSY_MS && Reported < MAX_REPORTED)
             {
-                trace("PROCESSOR_GROUPS busy %wZ pid=%lu tid=%lu: state=%lu priority=%ld base=%ld ran_ms=%lu\n",
-                      &Process->ImageName, HandleToUlong(Process->UniqueProcessId),
+                trace("PROCESSOR_GROUPS busy %.*ls pid=%lu tid=%lu: state=%lu priority=%ld base=%ld ran_ms=%lu\n",
+                      (int)(Process->ImageName.Length / sizeof(WCHAR)), Process->ImageName.Buffer, HandleToUlong(Process->UniqueProcessId),
                       HandleToUlong(Thread->ClientId.UniqueThread), Thread->ThreadState,
                       Thread->Priority, Thread->BasePriority, RanMs);
                 Reported++;

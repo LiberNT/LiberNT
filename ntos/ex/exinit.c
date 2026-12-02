@@ -5,7 +5,11 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#ifdef KERNEL_KCSAN
+#include <ksan/ksan.h>
+#endif
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include <ntos/inbv/logo.h>
 #include <libernt/smpdbg.h>
 #define NDEBUG
@@ -1136,6 +1140,9 @@ Phase1InitializationDiscard(
 
     KeStartAllProcessors();
     KiCompleteProcessorNumbering();
+#ifdef KERNEL_KCSAN
+    KcsanStart();
+#endif
 
     if (!HalAllProcessorsStarted())
     {
@@ -1237,7 +1244,8 @@ Phase1InitializationDiscard(
 
     /* What the HAL holds for itself is on record before any driver asks for resources */
     HalReportResourceUsage();
-    KdDebuggerInitialize1(LoaderBlock);
+    if (!KdPitchDebugger || !KdpExternalDebugger())
+        KdpDebugLink->Initialize1(LoaderBlock);
     KdStartPrintWriter();
 
     if (ExpFindLoadOption(LoaderBlock->LoadOptions, "SMPDIAG") != NULL)

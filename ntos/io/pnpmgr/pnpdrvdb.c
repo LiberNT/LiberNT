@@ -963,6 +963,30 @@ IopApplyDriverDatabaseInterfaces(
 }
 
 
+/* The database carries only a service's relative registry: the service itself comes from a full device install */
+static
+BOOLEAN
+IopDriverDatabaseServiceInstalled(
+    _In_ PCWSTR Service)
+{
+    HANDLE Key;
+
+    PAGED_CODE();
+    ASSERT(Service[0] != UNICODE_NULL);
+
+    if (!NT_SUCCESS(IopOpenDriverDatabaseKey(&Key,
+                                             NULL,
+                                             L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\%s",
+                                             Service,
+                                             KEY_READ)))
+    {
+        return FALSE;
+    }
+
+    ZwClose(Key);
+    return TRUE;
+}
+
 static
 BOOLEAN
 IopApplyDriverDatabaseMatch(
@@ -991,7 +1015,8 @@ IopApplyDriverDatabaseMatch(
         !NT_SUCCESS(IopOpenDriverDatabaseKey(&Descriptor, Package, L"Descriptors\\%s", Match->DeviceId, KEY_READ)) ||
         !IopGetDriverDatabaseString(Descriptor, L"Configuration", Config->Configuration, RTL_NUMBER_OF(Config->Configuration)) ||
         !NT_SUCCESS(IopOpenDriverDatabaseKey(&Configuration, Package, L"Configurations\\%s", Config->Configuration, KEY_READ)) ||
-        !IopGetDriverDatabaseString(Configuration, L"Service", Config->Service, RTL_NUMBER_OF(Config->Service)))
+        !IopGetDriverDatabaseString(Configuration, L"Service", Config->Service, RTL_NUMBER_OF(Config->Service)) ||
+        !IopDriverDatabaseServiceInstalled(Config->Service))
     {
         goto Cleanup;
     }

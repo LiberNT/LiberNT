@@ -48,6 +48,8 @@ TestWait(
         KeWaitForSingleObject(Event, Executive, KernelMode, FALSE, NULL);
         Status = Irp->IoStatus.Status;
     }
+    ok(KeReadStateEvent(Event) != 0, "WSK returned without invoking the completion routine\n");
+    ok_eq_hex(Irp->IoStatus.Status, Status);
     return Status;
 }
 

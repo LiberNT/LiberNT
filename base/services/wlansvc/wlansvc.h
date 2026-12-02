@@ -51,6 +51,17 @@
 #define WLAN_REASON_CODE_MSMSEC_KEY_START_TIMEOUT   0x00048004
 #define WLAN_REASON_CODE_MSMSEC_KEY_SUCCESS_TIMEOUT 0x00048005
 #endif
+#ifndef WLAN_REASON_CODE_MSMSEC_PSK_MISMATCH_SUSPECTED
+#define WLAN_REASON_CODE_MSMSEC_PSK_MISMATCH_SUSPECTED 0x00048014
+#endif
+#ifndef WLAN_REASON_CODE_MSMSEC_PROFILE_PSK_LENGTH
+#define WLAN_REASON_CODE_MSMSEC_PROFILE_PSK_LENGTH        0x00040004
+#define WLAN_REASON_CODE_MSMSEC_PROFILE_PASSPHRASE_CHAR   0x00040016
+#define WLAN_REASON_CODE_MSMSEC_PROFILE_KEYMATERIAL_CHAR  0x00040017
+#endif
+#ifndef WLAN_REASON_CODE_INVALID_PROFILE_SCHEMA
+#define WLAN_REASON_CODE_INVALID_PROFILE_SCHEMA           0x00080001
+#endif
 #ifndef NDIS_STATUS_DOT11_ASSOCIATION_COMPLETION
 #define NDIS_STATUS_DOT11_ASSOCIATION_COMPLETION ((NDIS_STATUS)0x40030003L)
 #define NDIS_STATUS_DOT11_CONNECTION_COMPLETION  ((NDIS_STATUS)0x40030005L)
@@ -268,6 +279,7 @@ typedef struct _WLANSVC_PROFILE
     ULONG                   KeyLength;          /* bytes, 0 for open */
     UCHAR                   Key[NWIFI_MAX_PSK_BYTES];
     DWORD                   Flags;              /* WLAN_PROFILE_* */
+    BOOL                    KeyRejected;
     /* The original XML, returned verbatim by WlanGetProfile. */
     LPWSTR                  Xml;
     WCHAR                   FileName[48];
@@ -380,7 +392,7 @@ DWORD WlanSvcQueryInterface(PWLANSVC_INTERFACE Iface,
                             PDWORD pValueType);
 
 /* profile.c */
-DWORD WlanSvcParseProfileXml(LPCWSTR Xml, PWLANSVC_PROFILE *ppProfile);
+DWORD WlanSvcParseProfileXml(LPCWSTR Xml, PWLANSVC_PROFILE *ppProfile, PDWORD pdwReasonCode);
 PWLANSVC_PROFILE WlanSvcFindProfile(PWLANSVC_INTERFACE Iface, LPCWSTR Name);
 DWORD WlanSvcSetProfile(PWLANSVC_INTERFACE Iface, DWORD dwFlags, LPCWSTR Xml,
                         BOOL bOverwrite, PDWORD pdwReasonCode);
@@ -402,6 +414,7 @@ DWORD WlanSvcTryAutoConnect(PWLANSVC_INTERFACE Iface);
 DWORD WlanSvcScanInterface(const GUID *pInterfaceGuid, PDOT11_SSID pDot11Ssid);
 VOID WlanSvcStartAutoConfig(VOID);
 VOID WlanSvcStopAutoConfig(VOID);
+VOID WlanSvcKickAutoConfig(VOID);
 VOID WlanSvcIndicateConnection(PWLANSVC_INTERFACE Iface, DWORD NotificationCode,
                                WLAN_CONNECTION_MODE Mode, LPCWSTR ProfileName,
                                WLAN_REASON_CODE Reason);
@@ -422,6 +435,9 @@ DWORD NwifiDisconnect(ULONG InterfaceIndex, ULONG64 UpperLuid,
                       const DOT11_MAC_ADDRESS *pMac);
 DWORD NwifiGetAuthCipherPairs(ULONG InterfaceIndex, ULONG64 UpperLuid,
                               PNWIFI_AUTH_CIPHER_PAIRS *ppPairs);
+DWORD NwifiQueryCapability(ULONG InterfaceIndex, ULONG64 UpperLuid,
+                           const DOT11_MAC_ADDRESS *pMac,
+                           PNWIFI_INTERFACE_CAPABILITY pCapability);
 DWORD NwifiQueryState(ULONG InterfaceIndex, ULONG64 UpperLuid,
                       const DOT11_MAC_ADDRESS *pMac, PNWIFI_LINK_STATE pState);
 VOID  NwifiStartNotifyWorker(VOID);

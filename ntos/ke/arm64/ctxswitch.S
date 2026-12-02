@@ -162,9 +162,10 @@ KiThreadStartup:
 	     *
 	     * For system threads, returning is a fatal error.
 	     */
-	    mrs     x16, tpidr_el1
-	    cbz     x16, .Lthreadstart_bad_return
-	    ldr     x16, [x16, #PcCurrentThread]
+	    /* Only x18 is reloaded for the processor a preempted thread resumes on */
+	    mrs     x18, tpidr_el1
+	    cbz     x18, .Lthreadstart_bad_return
+	    ldr     x16, [x18, #PcCurrentThread]
 	    cbz     x16, .Lthreadstart_bad_return
 	    ldr     x0, [x16, #ThTrapFrame]     /* x0 = TrapFrame */
 	    cbz     x0, .Lthreadstart_bad_return
@@ -371,6 +372,8 @@ KiSwapContextInternal:
     bl      KiRestoreVfpState
     ldr     w0, [sp, #8]
     ldr     x30, [sp], #16       /* Restore return address to LR */
+    ldr     x9, [sp, #SwTpidr]
+    msr     tpidr_el0, x9
 
     ret                          /* Return (new threads: to KiThreadStartup) */
 

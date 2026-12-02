@@ -1,0 +1,102 @@
+/*
+ * PROJECT:     ReactOS Zip Shell Extension
+ * LICENSE:     GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * PURPOSE:     English (United States) resource translation
+ * COPYRIGHT:   Copyright 2017-2019 Mark Jansen (mark.jansen@reactos.org)
+ */
+
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+IDD_PROPPAGEDESTINATION DIALOGEX 0, 0, 260, 156
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "تحديد وجهة"
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "حدد مجلد الوجهة",IDC_STATIC,86,12,189,8
+    EDITTEXT        IDC_DIRECTORY,86,24,157,12,ES_AUTOHSCROLL
+    PUSHBUTTON      "استعراض...",IDC_BROWSE,189,42,54,14
+    PUSHBUTTON      "كلمة المرور",IDC_PASSWORD,189,66,54,14
+    LTEXT           "انقر فوق 'التالي' للاستخراج",IDC_STATUSTEXT,86,114,80,8
+    CONTROL         "",IDC_PROGRESS,"msctls_progress32",WS_BORDER,86,126,157,6
+    CONTROL         IDB_ZIPFLDR,-1,"STATIC",SS_BITMAP | WS_CHILD | WS_VISIBLE,0,0,78,138
+END
+
+IDD_PROPPAGECOMPLETE DIALOGEX 0, 0, 260, 156
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "اكتمل الاستخراج"
+FONT 8, "MS Shell Dlg", 400, 0, 0x0
+BEGIN
+    LTEXT           "تم استخراج الملفات إلى المجلد التالي:",IDC_STATIC,86,12,157,18
+    LTEXT           "%s",IDC_DESTDIR,86,36,157,8
+    CONTROL         "إظهار الملفات المستخرجة",IDC_SHOW_EXTRACTED,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,86,66,81,10
+    LTEXT           "اضغط على إنهاء للمتابعة.",IDC_STATIC,86,84,89,8
+    CONTROL         IDB_ZIPFLDR,-1,"STATIC",SS_BITMAP | WS_CHILD | WS_VISIBLE,0,0,78,138
+END
+
+IDD_CONFIRM_FILE_REPLACE DIALOGEX 0, 0, 273, 56
+STYLE DS_MODALFRAME | DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "تأكيد استبدال الملف"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    DEFPUSHBUTTON   "&نعم",IDYES,6,36,62,14
+    PUSHBUTTON      "نعم لل&كل",IDYESALL,72,36,62,14
+    PUSHBUTTON      "&لا",IDNO,138,36,62,14
+    PUSHBUTTON      "إلغاء الأمر",IDCANCEL,204,36,62,14
+    ICON            "",IDC_EXCLAMATION_ICON,6,6,24,22
+    LTEXT           "",IDC_MESSAGE,36,6,228,24
+END
+
+IDD_PASSWORD DIALOGEX 0, 0, 243, 62
+STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "كلمة المرور مطلوبة"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    EDITTEXT        IDC_PASSWORD,72,42,108,13,ES_PASSWORD | ES_AUTOHSCROLL
+    DEFPUSHBUTTON   "موافق",IDOK,186,6,50,14
+    PUSHBUTTON      "تخطي الملف",IDSKIP,186,24,50,14
+    PUSHBUTTON      "إلغاء الأمر",IDCANCEL,186,42,50,14
+    LTEXT           "Static",IDC_MESSAGE,24,6,156,30
+    LTEXT           "كلمة المرور:",IDC_STATIC,24,44,44,8
+END
+
+STRINGTABLE
+BEGIN
+    IDS_COL_NAME "الاسم"
+    IDS_COL_TYPE "النوع"
+    IDS_COL_COMPRSIZE "الحجم المضغوط"
+    IDS_COL_PASSWORD "كلمة المرور"
+    IDS_COL_SIZE "الحجم"
+    IDS_COL_RATIO "النسبة"
+    IDS_COL_DATE_MOD "تاريخ التعديل"
+    IDS_YES "نعم"
+    IDS_NO "لا"
+    IDS_ERRORTITLE "خطأ في المجلدات المضغوطة"
+    IDS_CANTSTARTTHREAD "لا يمكن بدء مؤشر الترابط لضغط الملفات."
+    IDS_NOFILES "المجلد المحدد '%s' فارغ، لذا لا تستطيع المجلدات المضغوطة إضافته إلى الأرشيف."
+    IDS_CANTCREATEZIP "تعذّر إنشاء المجلد المضغوط '%s' (رمز الخطأ: %d)."
+    IDS_CANTREADFILE "لا يمكن قراءة الملف '%s'."
+    IDS_EXTRACTING "جارٍ الاستخراج..."
+    IDS_CANTEXTRACTFILE "لا يمكن استخراج الملف '%1'."
+    IDS_DECOMPRESSERROR "أسلوب الضغط %d غير مدعوم. هل تريد المتابعة؟"
+    IDS_UNKNOWNERROR "خطأ غير معروف 0x%08x."
+    IDS_CANTDELETEFILE "تعذّر حذف الملف (الملفات)."
+    IDS_DRAGEXTRACT "ا&ستخراج..."
+
+    IDS_WIZ_TITLE "معالج الاستخراج"
+    IDS_WIZ_DEST_TITLE "تحديد وجهة"
+    IDS_WIZ_DEST_SUBTITLE "سيتم استخراج الملفات من أرشيف zip إلى الموقع المحدد."
+    IDS_WIZ_COMPL_TITLE "اكتمل الاستخراج"
+    IDS_WIZ_COMPL_SUBTITLE "تم استخراج الملفات من أرشيف zip."
+    IDS_WIZ_BROWSE_TITLE "حدد المكان الذي تريد استخراج العناصر المحددة إليه."
+
+    IDS_OVERWRITEFILE_TEXT "يحتوي هذا المجلد بالفعل على ملف باسم '%1'.\nهل تريد استبداله؟"
+    IDS_PASSWORD_FILE_TEXT "الملف '%1' محمي بكلمة مرور. أدخل كلمة المرور."
+    IDS_PASSWORD_ZIP_TEXT "حدد كلمة المرور التي سيتم استخدامها عند استخراج ملف zip هذا."
+    IDS_CONFIRMDELETE_TEXT "هل تريد حذف الملف (الملفات)؟"
+
+    IDS_MENUITEM "استخراج ال&كل..."
+    IDS_HELPTEXT "استخراج محتويات المجلد"
+    IDS_MENUITEM_HERE "الاستخراج &هنا"
+    IDS_HELPTEXT_HERE "استخراج المحتويات إلى هذا المجلد"
+    IDS_FRIENDLYNAME "مجلد مضغوط"
+END

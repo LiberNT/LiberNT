@@ -675,6 +675,11 @@ done:
 
 /* PUBLIC FUNCTIONS ********************************************************/
 
+static
+VOID
+CreateLocalLowDirectory(
+    _In_ LPCWSTR lpProfileDir);
+
 BOOL
 WINAPI
 CopySystemProfile(
@@ -810,6 +815,8 @@ CopySystemProfile(
         DPRINT1("Failed to copy the default profile directory (Error %lu)\n", GetLastError());
         goto done;
     }
+
+    CreateLocalLowDirectory(szProfilePath);
 
     cchSize = ExpandEnvironmentStringsW(L"%SystemRoot%\\SysWOW64", szProfilePath, ARRAYSIZE(szProfilePath));
     if (cchSize != 0 && cchSize <= ARRAYSIZE(szProfilePath) &&
@@ -1326,20 +1333,20 @@ DeleteProfileW(
         return FALSE;
     }
 
-    if (lpProfilePath != NULL)
+    dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                            L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
+                            0,
+                            KEY_QUERY_VALUE,
+                            &hProfilesKey);
+    if (dwError != ERROR_SUCCESS)
     {
-        dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                                L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList",
-                                0,
-                                KEY_QUERY_VALUE,
-                                &hProfilesKey);
-        if (dwError != ERROR_SUCCESS)
-        {
-            DPRINT1("Error: %lu\n", dwError);
-            goto done;
-        }
+        DPRINT1("Error: %lu\n", dwError);
+        goto done;
+    }
 
-        dwError = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+    if (lpProfilePath == NULL)
+    {
+        dwError = RegOpenKeyExW(hProfilesKey,
                                 lpSidString,
                                 0,
                                 KEY_QUERY_VALUE,
@@ -1387,6 +1394,21 @@ DeleteProfileW(
         goto done;
     }
 
+    if (hProfileKey != NULL)
+    {
+        RegCloseKey(hProfileKey);
+        hProfileKey = NULL;
+    }
+
+    dwError = RegDeleteKeyW(hProfilesKey, lpSidString);
+    if (dwError == ERROR_FILE_NOT_FOUND && lpProfilePath != NULL)
+        dwError = ERROR_SUCCESS;
+    if (dwError != ERROR_SUCCESS)
+    {
+        DPRINT1("Error: %lu\n", dwError);
+        goto done;
+    }
+
     bRet = TRUE;
 
 done:
@@ -1395,6 +1417,9 @@ done:
 
     if (hProfilesKey != NULL)
         RegCloseKey(hProfilesKey);
+
+    if (!bRet)
+        SetLastError(dwError);
 
     return bRet;
 }
@@ -2219,7 +2244,7 @@ LoadUserProfileW(
     /* Don't load a profile twice */
     if (CheckForLoadedProfile(hToken))
     {
-        DPRINT1("Profile %S already loaded\n", SidString.Buffer);
+        DPRINT("Profile %S already loaded\n", SidString.Buffer);
     }
     else
     {

@@ -581,8 +581,9 @@ static	LRESULT	ADPCM_FormatDetails(PACMFORMATDETAILSW afd, DWORD dwQuery)
                 adpcm->wfx.nSamplesPerSec = ADPCM_Formats[afd->dwFormatIndex].rate;
                 adpcm->wfx.wBitsPerSample = ADPCM_Formats[afd->dwFormatIndex].nBits;
                 init_wfx_adpcm(adpcm);
+                /* FIXME: Windows 11 writes the whole format whatever cbwfx is; only the WAVEFORMATEX part is written past it here */
                 memcpy(afd->pwfx, adpcm,
-                       min(afd->cbwfx, sizeof(ADPCMWAVEFORMAT) + 7 * sizeof(ADPCMCOEFSET)));
+                       max(sizeof(WAVEFORMATEX), min(afd->cbwfx, sizeof(ADPCMWAVEFORMAT) + 7 * sizeof(ADPCMCOEFSET))));
             }
 #else
             if (afd->cbwfx < sizeof(ADPCMWAVEFORMAT) + 7 * sizeof(ADPCMCOEFSET))

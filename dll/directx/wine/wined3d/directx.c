@@ -359,6 +359,10 @@ static const struct wined3d_gpu_description gpu_description_table[] =
      * come from GL, and DRIVER_WINE names the wrapper, not a software GPU. */
     {HW_VENDOR_BROADCOM, CARD_BROADCOM_VIDEOCORE, "Broadcom VideoCore", DRIVER_WINE, 128},
 
+#ifdef __REACTOS__
+    {HW_VENDOR_MICROSOFT, CARD_MICROSOFT_BASIC_RENDER, "Microsoft Basic Render Driver", DRIVER_WINE, 1280},
+#endif
+
     /* Nvidia cards */
     {HW_VENDOR_NVIDIA,     CARD_NVIDIA_RIVA_128,           "NVIDIA RIVA 128",                  DRIVER_NVIDIA_TNT,       4   },
     {HW_VENDOR_NVIDIA,     CARD_NVIDIA_RIVA_TNT,           "NVIDIA RIVA TNT",                  DRIVER_NVIDIA_TNT,       16  },
@@ -1859,6 +1863,11 @@ static void wined3d_adapter_apply_wddm_identifier(struct wined3d_adapter *adapte
         wined3d_get_wddm_adapter_identifier(adapter->kmt_adapter, cached);
         adapter->wddm_identifier_queried = TRUE;
     }
+
+    /* A software rasterizer on a display adapter that is not itself the software renderer (a display-only
+     * VMware SVGA) keeps its Basic Render identity: it is not that display hardware */
+    if (adapter->software_rasterizer && (cached->vendor_id != 0x1414 || cached->device_id != 0x008c))
+        return;
 
     wined3d_copy_name(identifier->driver, cached->driver, identifier->driver_size);
     wined3d_copy_name(identifier->description, cached->description, identifier->description_size);
@@ -4118,6 +4127,22 @@ static BOOL wined3d_adapter_create_output(struct wined3d_adapter *adapter, const
     return TRUE;
 }
 
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+static BOOL wined3d_display_has_wddm_owner(const WCHAR *device_name)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter_desc;
+    D3DKMT_CLOSEADAPTER close_adapter_desc;
+
+    memset(&open_adapter_desc, 0, sizeof(open_adapter_desc));
+    lstrcpynW(open_adapter_desc.DeviceName, device_name, ARRAY_SIZE(open_adapter_desc.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter_desc))
+        return FALSE;
+    close_adapter_desc.hAdapter = open_adapter_desc.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter_desc);
+    return TRUE;
+}
+#endif
+
 BOOL wined3d_adapter_init(struct wined3d_adapter *adapter, unsigned int ordinal, const LUID *luid,
         const struct wined3d_adapter_ops *adapter_ops)
 {
@@ -4163,6 +4188,11 @@ BOOL wined3d_adapter_init(struct wined3d_adapter *adapter, unsigned int ordinal,
         /* Detached outputs are not enumerated */
         if (!(display_device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP))
             continue;
+
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+        if (!wined3d_display_has_wddm_owner(display_device.DeviceName))
+            continue;
+#endif
 
         if (display_device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
             primary_idx = adapter->output_count;

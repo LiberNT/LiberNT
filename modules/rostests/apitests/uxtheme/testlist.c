@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_CaptionGlyphs(void);
+extern void func_ClassList(void);
 extern void func_CloseThemeData(void);
 extern void func_ColorPreference(void);
 extern void func_DrawThemeParentBackground(void);
@@ -17,6 +18,7 @@ extern void func_NonClientHitTest(void);
 extern void func_PreferredAppMode(void);
 extern void func_SetThemeAppProperties(void);
 extern void func_SetWindowTheme(void);
+extern void func_StatusBarTheme(void);
 extern void func_TextScaling(void);
 extern void func_ThemeChangeRedraw(void);
 extern void func_ThemeDpi(void);
@@ -27,6 +29,7 @@ extern void func_ThemeSysSize(void);
 const struct test winetest_testlist[] =
 {
     { "CaptionGlyphs", func_CaptionGlyphs },
+    { "ClassList", func_ClassList },
     { "CloseThemeData", func_CloseThemeData },
     { "ColorPreference", func_ColorPreference },
     { "DrawThemeParentBackground", func_DrawThemeParentBackground },
@@ -40,6 +43,7 @@ const struct test winetest_testlist[] =
     { "NonClientHitTest", func_NonClientHitTest },
     { "PreferredAppMode", func_PreferredAppMode },
     { "SetWindowTheme", func_SetWindowTheme },
+    { "StatusBarTheme", func_StatusBarTheme },
     { "TextScaling",    func_TextScaling },
     { "ThemeChangeRedraw", func_ThemeChangeRedraw },
     { "SetThemeAppProperties", func_SetThemeAppProperties },

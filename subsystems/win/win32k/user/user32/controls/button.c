@@ -387,7 +387,13 @@ LRESULT WINAPI ButtonWndProc_common(HWND hWnd, UINT uMsg,
         SetCapture( hWnd );
         set_button_state( hWnd, get_button_state( hWnd ) | BUTTON_BTNPRESSED );
         SetFocus( hWnd );
+#ifdef __REACTOS__
+        /* The button is pushed only when the point is on it, as on Windows 11 */
+        GetClientRect( hWnd, &rect );
+        SendMessageW( hWnd, BM_SETSTATE, PtInRect( &rect, pt ), 0 );
+#else
         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+#endif
         break;
 
     case WM_KEYUP:
@@ -410,7 +416,12 @@ LRESULT WINAPI ButtonWndProc_common(HWND hWnd, UINT uMsg,
         }
         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
         GetClientRect( hWnd, &rect );
+#ifdef __REACTOS__
+        /* A button that is still pushed is clicked wherever the mouse button goes up */
+	if (uMsg == WM_KEYUP || uMsg == WM_LBUTTONUP)
+#else
 	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+#endif
         {
             state = get_button_state( hWnd );
             switch(btn_type)
@@ -1370,6 +1381,10 @@ static void OB_Paint( HWND hwnd, HDC hDC, UINT action )
     dis.itemState  = ((state & BST_FOCUS) ? ODS_FOCUS : 0) |
                      ((state & BST_PUSHED) ? ODS_SELECTED : 0) |
                      (IsWindowEnabled(hwnd) ? 0: ODS_DISABLED);
+#ifdef __REACTOS__
+    if (get_ui_state( hwnd ) & UISF_HIDEFOCUS) dis.itemState |= ODS_NOFOCUSRECT;
+    if (get_ui_state( hwnd ) & UISF_HIDEACCEL) dis.itemState |= ODS_NOACCEL;
+#endif
     dis.hwndItem   = hwnd;
     dis.hDC        = hDC;
     dis.itemData   = 0;

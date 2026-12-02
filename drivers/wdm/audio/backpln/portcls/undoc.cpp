@@ -1488,7 +1488,7 @@ PcCreateSubdeviceDescriptor(
     PPCPROPERTY_ITEM PropertyItem;
 
     if (!OutSubdeviceDescriptor || !FilterDescription ||
-        (EventSetCount && !EventSet))
+        (EventSetCount && !EventSet) || (IdentifierCount && !Identifier))
         return STATUS_INVALID_PARAMETER;
 
     *OutSubdeviceDescriptor = NULL;
@@ -1503,17 +1503,21 @@ PcCreateSubdeviceDescriptor(
     InitializeListHead(&Descriptor->PhysicalConnectionList);
 
     // Add driver category guids
-    Descriptor->Interfaces = (GUID*)AllocateItem(NonPagedPool, sizeof(GUID) * (InterfaceCount + FilterDescription->CategoryCount), TAG_PORTCLASS);
+    ASSERT(!FilterDescription->CategoryCount || FilterDescription->Categories);
+    ASSERT(InterfaceCount && InterfaceGuids);
+    if (FilterDescription->CategoryCount)
+    {
+        InterfaceCount = FilterDescription->CategoryCount;
+        InterfaceGuids = (GUID *)FilterDescription->Categories;
+    }
+    Descriptor->Interfaces = (GUID*)AllocateItem(NonPagedPool, sizeof(GUID) * InterfaceCount, TAG_PORTCLASS);
     if (!Descriptor->Interfaces)
         goto cleanup;
 
     // copy interface guids
     RtlCopyMemory(Descriptor->Interfaces, InterfaceGuids, sizeof(GUID) * InterfaceCount);
-    RtlCopyMemory(
-        &Descriptor->Interfaces[InterfaceCount], FilterDescription->Categories,
-        sizeof(GUID) * FilterDescription->CategoryCount);
 
-    Descriptor->InterfaceCount = InterfaceCount + FilterDescription->CategoryCount;
+    Descriptor->InterfaceCount = InterfaceCount;
 
     Descriptor->RawEventSetCount = EventSetCount;
     Descriptor->RawEventSet = EventSet;
@@ -1629,6 +1633,13 @@ PcCreateSubdeviceDescriptor(
         {
             // copy pin descriptor
             RtlMoveMemory(&Descriptor->Factory.KsPinDescriptor[Index], &SrcDescriptor->KsPinDescriptor, sizeof(KSPIN_DESCRIPTOR));
+            if (IdentifierCount && !SrcDescriptor->KsPinDescriptor.InterfacesCount &&
+                (SrcDescriptor->KsPinDescriptor.Communication == KSPIN_COMMUNICATION_SINK ||
+                 SrcDescriptor->KsPinDescriptor.Communication == KSPIN_COMMUNICATION_BOTH))
+            {
+                Descriptor->Factory.KsPinDescriptor[Index].InterfacesCount = IdentifierCount;
+                Descriptor->Factory.KsPinDescriptor[Index].Interfaces = Identifier;
+            }
 
             // initialize pin factory instance data
             Descriptor->Factory.Instances[Index].CurrentPinInstanceCount = 0;

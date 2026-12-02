@@ -216,6 +216,26 @@ CcGetFileObjectFromSectionPtrs(
     return FileObject;
 }
 
+/* As CcGetFileObjectFromSectionPtrs, with a reference the caller releases with ObDereferenceObject. */
+PFILE_OBJECT
+NTAPI
+CcGetFileObjectFromSectionPtrsRef(
+    _In_ PSECTION_OBJECT_POINTERS SectionObjectPointer)
+{
+    PCC_NT_MAP NtMap = CcNtReferenceMap(SectionObjectPointer);
+    PFILE_OBJECT FileObject = NULL;
+
+    if (NtMap != NULL)
+    {
+        FileObject = NtMap->FileObject;
+        if (FileObject != NULL)
+            ObReferenceObject(FileObject);
+        CcNtDereferenceMap(NtMap);
+    }
+
+    return FileObject;
+}
+
 PFILE_OBJECT
 NTAPI
 CcGetFileObjectFromBcb(

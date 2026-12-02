@@ -5248,7 +5248,15 @@ HRESULT WINAPI VarRound(LPVARIANT pVarIn, int deci, LPVARIANT pVarOut)
 	break;
     case VT_CY:
 	if (deci>3)
+#ifdef __REACTOS__
+	{
+	    V_CY(pVarOut) = V_CY(pVarIn);
+	    V_VT(pVarOut) = VT_CY;
+	    break;
+	}
+#else
 	    factor=1;
+#endif
 	else
 	    factor=pow(10, 4-deci);
 

@@ -281,6 +281,8 @@ PcCreateSubdeviceDescriptor(
     IN KSEVENT_SET * EventSet,
     IN PPCFILTER_DESCRIPTOR FilterDescription);
 
+extern KSPIN_INTERFACE WaveRTStreamingInterface;
+
 extern
 "C"
 NTSTATUS

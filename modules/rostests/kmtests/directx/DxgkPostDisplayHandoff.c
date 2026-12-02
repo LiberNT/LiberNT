@@ -137,6 +137,16 @@ DxgkPostDisplayTestFirmwareScanout(VOID)
 
 static
 VOID
+DxgkPostDisplayTestDisplayOnlyCommitsAtStart(VOID)
+{
+    ok_bool_true(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(FALSE, FALSE), "no firmware mode: the display-only driver is committed");
+    ok_bool_true(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(FALSE, TRUE), "no firmware mode: a presenting display-only driver is committed");
+    ok_bool_true(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(TRUE, TRUE), "a presenting display-only driver is committed over the firmware mode");
+    ok_bool_false(DxgkPostDisplayCoreDisplayOnlyCommitsAtStart(TRUE, FALSE), "a display-only driver without PresentDisplayOnly keeps the firmware mode");
+}
+
+static
+VOID
 DxgkPostDisplayTestApertureRunTakesBootWindow(VOID)
 {
     const ULONGLONG Window = 0x70000000ULL;
@@ -259,13 +269,95 @@ DxgkPostDisplayTestFirmwareWireFormat(VOID)
     ok_bool_false(DxgkPostDisplayCoreFirmwareWireFormatUsable(Format, Supported), "no firmware wire format");
 }
 
+static
+VOID
+DxgkPostDisplayTestClaim(VOID)
+{
+    const DXGK_POST_DISPLAY_ROLE None = DxgkPostDisplayRoleNone;
+    const DXGK_POST_DISPLAY_ROLE Fallback = DxgkPostDisplayRoleFallback;
+    const DXGK_POST_DISPLAY_ROLE Basic = DxgkPostDisplayRoleBasicDisplay;
+    const DXGK_POST_DISPLAY_ROLE Miniport = DxgkPostDisplayRoleMiniport;
+
+    ok_eq_int(DxgkPostDisplayCoreRole(FALSE, FALSE, FALSE), None);
+    ok_eq_int(DxgkPostDisplayCoreRole(TRUE, FALSE, FALSE), Miniport);
+    ok_eq_int(DxgkPostDisplayCoreRole(TRUE, TRUE, FALSE), Basic);
+    ok_eq_int(DxgkPostDisplayCoreRole(TRUE, TRUE, TRUE), Fallback);
+
+    ok_bool_true(DxgkPostDisplayCoreOutranks(Miniport, Basic), "a full miniport replaces Basic Display bound to a display controller");
+    ok_bool_true(DxgkPostDisplayCoreOutranks(Miniport, Fallback), "a full miniport replaces the root fallback");
+    ok_bool_true(DxgkPostDisplayCoreOutranks(Basic, Fallback), "Basic Display bound to a display controller replaces the root fallback");
+    ok_bool_false(DxgkPostDisplayCoreOutranks(Miniport, Miniport), "a full miniport never replaces another one");
+    ok_bool_false(DxgkPostDisplayCoreOutranks(Basic, Basic), "Basic Display never replaces another Basic Display controller");
+    ok_bool_false(DxgkPostDisplayCoreOutranks(Fallback, Basic), "the root fallback never replaces a bound Basic Display");
+    ok_bool_false(DxgkPostDisplayCoreOutranks(Basic, Miniport), "Basic Display never replaces a full miniport");
+    ok_bool_false(DxgkPostDisplayCoreOutranks(Miniport, None), "an owner without a miniport is never replaced");
+    ok_bool_false(DxgkPostDisplayCoreOutranks(None, Fallback), "a claimant without a miniport replaces nothing");
+
+    ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimFramebuffer);
+    ok_eq_int(DxgkPostDisplayCoreClaim(TRUE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimFramebuffer);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Basic), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Fallback), DxgkPostDisplayClaimTakeOver);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, FALSE, Miniport), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, FALSE, FALSE, None), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Basic, TRUE, FALSE, Fallback), DxgkPostDisplayClaimEmpty);
+    ok_eq_int(DxgkPostDisplayCoreClaim(FALSE, Miniport, TRUE, TRUE, Miniport), DxgkPostDisplayClaimEmpty);
+
+    ok_bool_true(DxgkPostDisplayCoreReportsPostDevice(TRUE, Miniport), "a full adapter that owns the boot display is the POST device");
+    ok_bool_false(DxgkPostDisplayCoreReportsPostDevice(TRUE, Basic), "Basic Display is not reported as the POST device even while it owns the boot display");
+    ok_bool_false(DxgkPostDisplayCoreReportsPostDevice(TRUE, Fallback), "the root fallback is never reported as the POST device");
+    ok_bool_false(DxgkPostDisplayCoreReportsPostDevice(FALSE, Miniport), "an adapter that does not own the boot display is not the POST device");
+}
+
+static
+VOID
+DxgkPostDisplayTestHeadlessSize(VOID)
+{
+    ULONG Width, Height;
+
+    DxgkPostDisplayCoreHeadlessSize(1920, 1080, 1280, 800, 1440, 900, &Width, &Height);
+    ok_eq_ulong(Width, 1920UL);
+    ok_eq_ulong(Height, 1080UL);
+    DxgkPostDisplayCoreHeadlessSize(0, 0, 1280, 800, 1440, 900, &Width, &Height);
+    ok_eq_ulong(Width, 1280UL);
+    ok_eq_ulong(Height, 800UL);
+    DxgkPostDisplayCoreHeadlessSize(0, 0, 0, 0, 1440, 900, &Width, &Height);
+    ok_eq_ulong(Width, 1440UL);
+    ok_eq_ulong(Height, 900UL);
+    DxgkPostDisplayCoreHeadlessSize(1920, 0, 0, 0, 0, 0, &Width, &Height);
+    ok_eq_ulong(Width, 1024UL);
+    ok_eq_ulong(Height, 768UL);
+    DxgkPostDisplayCoreHeadlessSize(0, 0, 0, 800, 1440, 0, &Width, &Height);
+    ok_eq_ulong(Width, 1024UL);
+    ok_eq_ulong(Height, 768UL);
+}
+
+static
+VOID
+DxgkPostDisplayTestBootScreenAction(VOID)
+{
+    ok_eq_int(DxgkPostDisplayCoreBootScreenAction(FALSE, TRUE, TRUE), DxgkBootScreenDrawToCopy);
+    ok_eq_int(DxgkPostDisplayCoreBootScreenAction(FALSE, TRUE, FALSE), DxgkBootScreenRelease);
+    ok_eq_int(DxgkPostDisplayCoreBootScreenAction(TRUE, TRUE, TRUE), DxgkBootScreenKeep);
+    ok_eq_int(DxgkPostDisplayCoreBootScreenAction(TRUE, TRUE, FALSE), DxgkBootScreenKeep);
+    ok_eq_int(DxgkPostDisplayCoreBootScreenAction(FALSE, FALSE, TRUE), DxgkBootScreenKeep);
+    ok_eq_int(DxgkPostDisplayCoreBootScreenAction(FALSE, FALSE, FALSE), DxgkBootScreenKeep);
+    ok_bool_true(DxgkPostDisplayCoreBootLogHoldsDisplay(TRUE, FALSE), "the boot log drawing into the scanned-out frame buffer holds the screen");
+    ok_bool_false(DxgkPostDisplayCoreBootLogHoldsDisplay(TRUE, TRUE), "the boot log drawing into a copy leaves the screen to the desktop");
+    ok_bool_false(DxgkPostDisplayCoreBootLogHoldsDisplay(FALSE, FALSE), "a boot log that gave the display up does not hold it");
+    ok_bool_false(DxgkPostDisplayCoreBootLogHoldsDisplay(FALSE, TRUE), "a boot log that gave the display up does not hold it, copy or not");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
     DxgkPostDisplayTestSuccessfulClaimant();
     DxgkPostDisplayTestNonRestartableFailure();
     DxgkPostDisplayTestPostDevice();
+    DxgkPostDisplayTestClaim();
+    DxgkPostDisplayTestHeadlessSize();
+    DxgkPostDisplayTestBootScreenAction();
     DxgkPostDisplayTestFirmwareScanout();
+    DxgkPostDisplayTestDisplayOnlyCommitsAtStart();
     DxgkPostDisplayTestApertureRunTakesBootWindow();
     DxgkPostDisplayTestUefiRangeSegment();
     DxgkPostDisplayTestFirmwareRequest();

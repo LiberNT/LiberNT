@@ -698,10 +698,6 @@ static size_t packed_message_64to32( UINT message, WPARAM wparam,
             const CREATESTRUCTW *cs64 = params64;
 
             createstruct_64to32( cs64, cs32 );
-#ifdef __REACTOS__
-            cs32->lpszName -= sizeof(*cs64) - sizeof(*cs32);
-            cs32->lpszClass -= sizeof(*cs64) - sizeof(*cs32);
-#endif
             size -= sizeof(*cs64);
             if (size) memmove( cs32 + 1, cs64 + 1, size );
             return sizeof(*cs32) + size;
@@ -5230,6 +5226,17 @@ NTSTATUS WINAPI wow64_NtUserSetCursorPos( UINT *args )
     INT y = get_ulong( &args );
 
     return NtUserSetCursorPos( x, y );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDisplayConfig( UINT *args )
+{
+    UINT32 path_count = get_ulong( &args );
+    DISPLAYCONFIG_PATH_INFO *paths = get_ptr( &args );
+    UINT32 mode_count = get_ulong( &args );
+    DISPLAYCONFIG_MODE_INFO *modes = get_ptr( &args );
+    UINT32 flags = get_ulong( &args );
+
+    return NtUserSetDisplayConfig( path_count, paths, mode_count, modes, flags );
 }
 
 NTSTATUS WINAPI wow64_NtUserSetFocus( UINT *args )

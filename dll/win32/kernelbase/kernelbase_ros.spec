@@ -177,7 +177,7 @@
 @ stdcall CopySid(long ptr ptr) kernelbase.CopySid
 # #@ stub CouldMultiUserAppsBehaviorBePossibleForPackage
 #@ stdcall CreateActCtxW(ptr)
-# #@ stub CreateAppContainerToken
+@ stdcall CreateAppContainerToken(ptr ptr ptr) kernelbase.CreateAppContainerToken
 @ stdcall CreateBoundaryDescriptorW(wstr long) kernelbase.CreateBoundaryDescriptorW
 @ stdcall CreateConsoleScreenBuffer(long long ptr long ptr) kernelbase.CreateConsoleScreenBuffer
 #@ stdcall CreateDirectoryA(str ptr)
@@ -424,7 +424,7 @@
 # #@ stub GetAppModelVersion
 # #@ stub GetApplicationRecoveryCallback
 #@ stdcall GetApplicationRestartSettings(long ptr ptr ptr)
-# #@ stub GetApplicationUserModelId
+@ stdcall GetApplicationUserModelId(ptr ptr ptr) kernelbase.GetApplicationUserModelId
 @ stdcall GetApplicationUserModelIdFromToken(ptr ptr ptr) kernelbase.GetApplicationUserModelIdFromToken
 # #@ stub GetAppliedGPOListInternalA
 # #@ stub GetAppliedGPOListInternalW

@@ -504,6 +504,7 @@
 @ stdcall GetDllDirectoryW(long ptr)
 @ stdcall GetDriveTypeA(str)
 @ stdcall GetDriveTypeW(wstr)
+@ stdcall -version=0xA00+ GetEffectivePackageStatusForUserSid(ptr ptr ptr)
 @ stdcall -version=0x601+ -ret64 GetEnabledXStateFeatures()
 @ stdcall -version=0x600+ GetDurationFormat(long long ptr int64 wstr ptr long)
 @ stdcall -thunk -version=0x600+ GetDurationFormatEx(wstr long ptr int64 wstr ptr long) kernelbase.GetDurationFormatEx
@@ -560,8 +561,10 @@
 @ stdcall -thunk GetLocaleInfoW(long long ptr long) kernelbase.GetLocaleInfoW
 @ stdcall -arch=win64 GetNextUmsListItem(ptr)
 @ stdcall -version=0x602+ GetOsSafeBootMode(ptr)
+@ stdcall -version=0x603+ GetPackageApplicationIds(ptr ptr ptr ptr)
 @ stdcall -version=0x602+ GetPackageFullName(long ptr ptr) kernelbase.GetPackageFullName
 @ stdcall -version=0x602+ GetStateSettingsFolder(ptr ptr ptr)
+@ stdcall -version=0xA00+ GetSystemMetadataPathForPackage(ptr ptr ptr)
 @ stdcall -arch=win64 GetUmsCompletionListEvent(ptr ptr)
 @ stdcall -thunk -version=0x600+ IsValidLocaleName(wstr) kernelbase.IsValidLocaleName
 @ stdcall GetLogicalDriveStringsA(long ptr)
@@ -622,6 +625,7 @@
 @ stdcall -thunk -version=0x602+ GetPackageFamilyNameFromToken(ptr ptr ptr) kernelbase.GetPackageFamilyNameFromToken
 @ stdcall -thunk -version=0x602+ GetPackageFullNameFromToken(ptr ptr ptr) kernelbase.GetPackageFullNameFromToken
 @ stdcall -version=0x602+ GetPackageId(ptr ptr ptr) kernelbase.GetPackageId
+@ stdcall -thunk -version=0x602+ GetApplicationUserModelId(ptr ptr ptr) kernelbase.GetApplicationUserModelId
 @ stdcall -thunk -version=0x602+ GetApplicationUserModelIdFromToken(ptr ptr ptr) kernelbase.GetApplicationUserModelIdFromToken
 @ stdcall -version=0x602+ GetPackagePathByFullName(wstr ptr wstr)
 @ stdcall -version=0x602+ GetPackagesByPackageFamily(wstr ptr ptr ptr ptr)
@@ -982,11 +986,13 @@
 @ stdcall OpenSemaphoreW(long long wstr)
 @ stdcall -version=0x602+ OpenStateExplicit(ptr ptr)
 @ stdcall OpenThread(long long long)
+@ stdcall -version=0x602+ OpenThreadToken(long long long ptr) kernelbase.OpenThreadToken
 @ stdcall OpenWaitableTimerA(long long str)
 @ stdcall OpenWaitableTimerW(long long wstr)
 @ stdcall OutputDebugStringA(str)
 @ stdcall OutputDebugStringW(wstr)
 @ stdcall -version=0x602+ PackageFamilyNameFromFullName(wstr ptr ptr) kernelbase.PackageFamilyNameFromFullName
+@ stdcall -version=0x602+ PackageFamilyNameFromId(ptr ptr ptr) kernelbase.PackageFamilyNameFromId
 @ stdcall -version=0x602+ PackageIdFromFullName(wstr long ptr ptr) kernelbase.PackageIdFromFullName
 @ stdcall -version=0x602+ ParseApplicationUserModelId(wstr ptr ptr ptr ptr) kernelbase.ParseApplicationUserModelId
 @ stdcall -thunk PeekConsoleInputA(ptr ptr long ptr) kernelbase.PeekConsoleInputA
@@ -1300,6 +1306,7 @@
 @ stdcall SetThreadPriorityBoost(long long)
 @ stdcall -version=0xA00+ SetThreadSelectedCpuSets(ptr ptr long) kernelbase.SetThreadSelectedCpuSets
 @ stdcall SetThreadStackGuarantee(ptr)
+@ stdcall -version=0x602+ SetThreadToken(ptr ptr) kernelbase.SetThreadToken
 @ stdcall SetThreadUILanguage(long)
 @ stdcall -thunk -version=0x600+ SetThreadpoolStackInformation(ptr ptr) kernelbase.SetThreadpoolStackInformation
 @ stdcall -version=0x600+ SetThreadpoolThreadMaximum(ptr long) ntdll.TpSetPoolMaxThreads
@@ -1462,7 +1469,8 @@
 @ stdcall WriteTapemark(ptr long long long)
 @ stdcall ZombifyActCtx(ptr)
 @ stdcall -arch=win64 __C_specific_handler() ntdll.__C_specific_handler
-@ stdcall -arch=x86_64,arm64 __chkstk() ntdll.__chkstk
+@ stdcall -arch=x86_64,arm64ec __chkstk() ntdll.__chkstk
+@ cdecl -arch=arm64ec __chkstk_arm64ec() ntdll.__chkstk_arm64ec
 ;@ stdcall -arch=x86_64 __misaligned_access() ntdll.__misaligned_access
 @ stdcall _hread(long ptr long)
 @ stdcall _hwrite(long ptr long)
@@ -1508,3 +1516,19 @@
 @ stdcall QueryInterruptTimePrecise(ptr)
 @ stdcall GetThreadDescription(ptr ptr)
 @ stdcall SetThreadDescription(ptr wstr)
+@ stdcall AddResourceAttributeAce(ptr long long long ptr ptr ptr) kernelbase.AddResourceAttributeAce
+@ stdcall AddScopedPolicyIDAce(ptr long long long ptr) kernelbase.AddScopedPolicyIDAce
+@ stdcall AppPolicyGetMediaFoundationCodecLoading(ptr ptr) kernelbase.AppPolicyGetMediaFoundationCodecLoading
+@ stdcall AppPolicyGetProcessTerminationMethod(ptr ptr) kernelbase.AppPolicyGetProcessTerminationMethod
+@ stdcall AppPolicyGetShowDeveloperDiagnostic(ptr ptr) kernelbase.AppPolicyGetShowDeveloperDiagnostic
+@ stdcall AppPolicyGetThreadInitializationType(ptr ptr) kernelbase.AppPolicyGetThreadInitializationType
+@ stdcall AppPolicyGetWindowingModel(ptr ptr) kernelbase.AppPolicyGetWindowingModel
+@ stdcall CheckTokenMembershipEx(ptr ptr long ptr) kernelbase.CheckTokenMembershipEx
+@ stdcall CreateFileMappingFromApp(long ptr long int64 wstr) kernelbase.CreateFileMappingFromApp
+@ stdcall DnsHostnameToComputerNameExW(wstr ptr ptr) kernelbase.DnsHostnameToComputerNameExW
+@ stdcall GetAppContainerAce(ptr long ptr ptr) kernelbase.GetAppContainerAce
+@ stdcall MapViewOfFileFromApp(long long int64 long) kernelbase.MapViewOfFileFromApp
+@ stdcall SetCachedSigningLevel(ptr long long long) kernelbase.SetCachedSigningLevel
+@ stdcall -version=0x602+ ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
+@ stdcall -version=0x602+ GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
+@ stdcall -version=0x602+ OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName

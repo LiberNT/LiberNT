@@ -59,3 +59,8 @@ CODE_SEG("INIT")
 VOID
 NTAPI
 FsRtlInitializeTunnels(VOID);
+
+CODE_SEG("INIT")
+VOID
+NTAPI
+FsRtlInitializeUncProviders(VOID);

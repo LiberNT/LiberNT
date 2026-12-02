@@ -273,6 +273,96 @@ ProcBalanceAndCopy(void)
 
 static
 void
+ProcBalanceClasses(void)
+{
+    static TEST_WORLD World;
+    static MI_PROCESS_MANAGER Manager;
+    static MI_PROCESS Process[4];
+    ULONG64 Base[4] = { 0, 0, 0, 0 };
+    ULONG64 Size;
+    ULONG64 Available;
+    ULONG p, i;
+
+    WorldCreate(&World, 1024, 4, 1000000);
+    WorldAttachPageFile(&World, 4096);
+    CHECK(NT_SUCCESS(MiSystemPtesInitialize(&World.System, 4096, 4)));
+    CHECK(NT_SUCCESS(MiProcessManagerInitialize(&World.System, &Manager)));
+
+    for (p = 0; p < 4; p++)
+    {
+        CHECK(NT_SUCCESS(MiProcessCreate(&World.System, &Manager, &Process[p])));
+        WorldAttach(&World, p, &Process[p].Space);
+        CHECK(MiProcessTrimClass(&Process[p]) == MiTrimClassNonInteractive);
+    }
+
+    MiProcessSetCritical(&Process[0], TRUE);
+    MiProcessSetForeground(&Process[1], TRUE);
+    MiProcessSetForeground(&Process[2], TRUE);
+    MiProcessSetForeground(&Process[2], FALSE);
+    CHECK(MiProcessTrimClass(&Process[0]) == MiTrimClassCritical);
+    CHECK(MiProcessTrimClass(&Process[1]) == MiTrimClassForeground);
+    CHECK(MiProcessTrimClass(&Process[2]) == MiTrimClassBackground);
+    CHECK(MiProcessTrimClass(&Process[3]) == MiTrimClassNonInteractive);
+
+    for (p = 0; p < 4; p++)
+    {
+        Size = 100 * 4096ULL;
+        CHECK(NT_SUCCESS(MiAllocateVirtualMemory(&Process[p].Space, &Base[p], &Size,
+                                                 MI_MEM_RESERVE | MI_MEM_COMMIT, MI_PROT_READWRITE)));
+        for (i = 0; i < 100; i++)
+            CHECK(NT_SUCCESS(UserWrite64(&World, p, Base[p] + i * 4096ULL, ((ULONG64)p << 32) | i)));
+        CHECK(MI_ATOMIC_READ64(&Process[p].Space.ResidentPages) == 100);
+        CHECK(MI_ATOMIC_READ64(&Process[p].Space.ResidentPrivatePages) == 100);
+    }
+
+    Available = MiPfnAvailablePages(&World.System.Pfn);
+    Manager.AvailableLow = Available + 1;
+    Manager.AvailableHigh = Available + 80;
+    CHECK(MiBalanceMemory(&World.System, &Manager) >= 80);
+    CHECK(MI_ATOMIC_READ64(&Process[3].Space.ResidentPages) == 20);
+    CHECK(MI_ATOMIC_READ64(&Process[2].Space.ResidentPages) == 100);
+    CHECK(MI_ATOMIC_READ64(&Process[1].Space.ResidentPages) == 100);
+    CHECK(MI_ATOMIC_READ64(&Process[0].Space.ResidentPages) == 100);
+
+    for (p = 0; p < 2; p++)
+    {
+        for (i = 0; i < 100; i++)
+            CHECK(UserRead64(&World, p, Base[p] + i * 4096ULL, &(NTSTATUS){0}) == (((ULONG64)p << 32) | i));
+    }
+
+    Available = MiPfnAvailablePages(&World.System.Pfn);
+    Manager.AvailableLow = Available + 1;
+    Manager.AvailableHigh = Available + 160;
+    CHECK(MiBalanceMemory(&World.System, &Manager) >= 160);
+    CHECK(MI_ATOMIC_READ64(&Process[3].Space.ResidentPages) == 0);
+    CHECK(MI_ATOMIC_READ64(&Process[2].Space.ResidentPages) == 0);
+    CHECK(MI_ATOMIC_READ64(&Process[1].Space.ResidentPages) == 60);
+    CHECK(MI_ATOMIC_READ64(&Process[0].Space.ResidentPages) == 100);
+
+    for (p = 0; p < 4; p++)
+    {
+        CHECK(MI_ATOMIC_READ64(&Process[p].Space.ResidentPrivatePages) ==
+              MI_ATOMIC_READ64(&Process[p].Space.ResidentPages));
+        for (i = 0; i < 100; i += 7)
+            CHECK(UserRead64(&World, p, Base[p] + i * 4096ULL, &(NTSTATUS){0}) == (((ULONG64)p << 32) | i));
+        CHECK(MI_ATOMIC_READ64(&Process[p].Space.ResidentPrivatePages) ==
+              MI_ATOMIC_READ64(&Process[p].Space.ResidentPages));
+    }
+
+    for (p = 0; p < 4; p++)
+    {
+        WorldAttach(&World, p, NULL);
+        MiProcessDelete(&Manager, &Process[p]);
+    }
+
+    MiProcessManagerUninitialize(&World.System, &Manager);
+    MiSystemPtesUninitialize(&World.System);
+    WorldExpectClean(&World, 1024);
+    WorldDestroy(&World);
+}
+
+static
+void
 ProcAdoptedSharedPage(void)
 {
     static TEST_WORLD World;
@@ -870,6 +960,7 @@ TestProcess(void)
     ProcAdoptedSharedPage();
     ProcLifecycle();
     ProcBalanceAndCopy();
+    ProcBalanceClasses();
     ProcCommitOwner();
     ProcFragmentationRelief();
 }

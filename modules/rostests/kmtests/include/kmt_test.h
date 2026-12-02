@@ -295,7 +295,7 @@ VOID KmtFreeGuarded(PVOID Pointer);
 #endif /* defined KMT_KERNEL_MODE */
 #define ok_eq_print(value, expected, spec)  ({ KMT_VALUE_TYPE(value) KmtOkValue__ = (value);                            \
                                                KMT_COMPARED_TYPE(KmtOkValue__, expected) KmtOkExpected__ = (expected);  \
-                                               ok(KmtOkValue__ == KmtOkExpected__, #value " = " spec ", expected " spec "\n", \
+                                               ok((__typeof__(KmtOkExpected__))KmtOkValue__ == KmtOkExpected__, #value " = " spec ", expected " spec "\n", \
                                                   KmtOkValue__, KmtOkExpected__); })
 #else
 #ifdef KMT_KERNEL_MODE

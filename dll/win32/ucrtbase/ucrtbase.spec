@@ -1684,8 +1684,8 @@
 @ cdecl _o_fma(double double double) fma
 @ cdecl _o_fmaf(float float float) fmaf
 @ cdecl _o_fmal(double double double) fma
-@ cdecl _o_fmod(double double) fmod
-@ cdecl -arch=!i386 _o_fmodf(float float) fmodf
+@ cdecl _o_fmod(double double) ucrt_fmod
+@ cdecl -arch=!i386 _o_fmodf(float float) ucrt_fmodf
 @ cdecl _o_fopen(str str) fopen
 @ cdecl _o_fopen_s(ptr str str) fopen_s
 @ cdecl _o_fputc(long ptr) fputc
@@ -2391,8 +2391,8 @@
 @ cdecl fmin(double double)
 @ cdecl fminf(float float)
 @ cdecl fminl(double double) fmin
-@ cdecl fmod(double double)
-@ cdecl -arch=!i386 fmodf(float float)
+@ cdecl fmod(double double) ucrt_fmod
+@ cdecl -arch=!i386 fmodf(float float) ucrt_fmodf
 @ cdecl fopen(str str)
 @ cdecl fopen_s(ptr str str)
 @ cdecl fputc(long ptr)
@@ -2418,8 +2418,8 @@
 @ cdecl getwc(ptr)
 @ cdecl getwchar()
 @ cdecl hypot(double double) _hypot
-@ cdecl -stub ilogb(double)
-@ cdecl -stub ilogbf(float)
+@ cdecl ilogb(double)
+@ cdecl ilogbf(float)
 @ cdecl ilogbl(double) ilogb
 @ cdecl -ret64 imaxabs(int64)
 @ cdecl -ret64 imaxdiv(int64 int64)
@@ -2475,8 +2475,8 @@
 @ cdecl log2(double)
 @ cdecl log2f(float)
 @ cdecl log2l(double) log2
-@ cdecl logb(double) _logb
-@ cdecl logbf(float)
+@ cdecl logb(double) ucrt_logb
+@ cdecl logbf(float) ucrt_logbf
 @ cdecl logbl(double) _logb
 @ cdecl -arch=!i386 logf(float)
 @ cdecl longjmp(ptr long)
@@ -2540,8 +2540,8 @@
 @ cdecl remainderf(float float)
 @ cdecl remainderl(double double) remainder
 @ cdecl remove(str)
-@ cdecl -stub remquo(double double ptr)
-@ cdecl -stub remquof(float float ptr)
+@ cdecl remquo(double double ptr)
+@ cdecl remquof(float float ptr)
 @ cdecl remquol(double double ptr) remquo
 @ cdecl rename(str str)
 @ cdecl rewind(ptr)
@@ -2554,8 +2554,8 @@
 @ cdecl scalbln(double long) scalbn # double scalbln(double x, long exp);
 @ cdecl scalblnf(float long) scalbnf # float scalblnf(float x, long exp);
 @ cdecl scalblnl(double long) scalbn # long double scalblnl(long double x, long exp);
-@ cdecl scalbn(double long) # double scalbn(double x, int exp);
-@ cdecl scalbnf(float long) # float scalbnf(float x, int exp);
+@ cdecl scalbn(double long) ucrt_scalbn # double scalbn(double x, int exp);
+@ cdecl scalbnf(float long) ucrt_scalbnf # float scalbnf(float x, int exp);
 @ cdecl scalbnl(double long) scalbn # long double scalbnl(long double x, int exp);
 @ cdecl set_terminate(ptr)
 @ cdecl set_unexpected(ptr)

@@ -1326,7 +1326,7 @@
 @ cdecl free(ptr)
 @ cdecl freopen(str str ptr)
 @ cdecl -version=0x600+ freopen_s(ptr str str ptr)
-@ cdecl frexp(double ptr)
+@ cdecl frexp(double ptr) MSVCRT_frexp
 @ varargs fscanf(ptr str)
 @ varargs -version=0x600+ fscanf_s(ptr str)
 @ cdecl fseek(ptr long long)

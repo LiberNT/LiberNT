@@ -450,6 +450,7 @@ IopMountVolume(
     while (TRUE)
     {
         PDEVICE_OBJECT NeedsDriver = NULL;
+        NTSTATUS FailedStatus = STATUS_SUCCESS;
 
         ExAcquireResourceSharedLite(&IopDatabaseResource, TRUE);
 
@@ -469,8 +470,8 @@ IopMountVolume(
                 continue;
             }
 
-            if (DeviceObject->Vpb != NULL &&
-                (DeviceObject->Vpb->Flags & VPB_RAW_MOUNT) &&
+            if ((!NT_SUCCESS(FailedStatus) ||
+                 (DeviceObject->Vpb != NULL && (DeviceObject->Vpb->Flags & VPB_RAW_MOUNT))) &&
                 !RawFsIsRawFileSystemDeviceObject(FileSystemDeviceObject))
             {
                 continue;
@@ -508,8 +509,15 @@ IopMountVolume(
                 break;
             }
 
-            if (Status != STATUS_UNRECOGNIZED_VOLUME) break;
+            if (Status != STATUS_UNRECOGNIZED_VOLUME)
+            {
+                if (!AllowRawMount || RawFsIsRawFileSystemDeviceObject(FileSystemDeviceObject)) break;
+                ASSERT(NT_SUCCESS(FailedStatus));
+                FailedStatus = Status;
+            }
         }
+
+        if (!NT_SUCCESS(FailedStatus)) Status = FailedStatus;
 
         ExReleaseResourceLite(&IopDatabaseResource);
 

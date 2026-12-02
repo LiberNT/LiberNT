@@ -82,21 +82,6 @@ KiTrapReturn:
 
     /* User I-cache maintenance is handled on fault/map paths. */
 
-    /* Ensure x18/TPIDR_EL0 track the current TEB for user-mode ABI */
-    mrs     x16, tpidr_el1
-    cbz     x16, .Lno_teb
-    ldr     x16, [x16, #PcCurrentThread]
-    cbz     x16, .Lno_teb
-    ldrb    w17, [x16, #ThDebugActive]
-    tbnz    w17, #2, .Lno_teb
-
-    ldr     x18, [x16, #ThTeb]
-    msr     tpidr_el0, x18
-    b       .Lteb_done
-.Lno_teb:
-    ldr     x16, [x20, #TfX16]
-    b       3f
-.Lteb_done:
     ldr     x16, [x20, #TfX16]
     b       3f
 1:
@@ -256,18 +241,15 @@ KiTrapReturn:
     ands    w16, w16, #0xF
     b.ne    .Lrestore_kernel_x18
     mrs     x16, tpidr_el1
-    cbz     x16, .Lrestore_teb_x18
+    cbz     x16, .Lrestore_frame_x18
     ldr     x16, [x16, #PcCurrentThread]
-    cbz     x16, .Lrestore_teb_x18
-    ldrb    w16, [x16, #ThDebugActive]
-    tbz     w16, #2, .Lrestore_teb_x18
-    ldp     x16, x17, [x18, #TfX16]
-    ldr     x18, [x18, #TfX18]
-    b       .Lx18_restored
-.Lrestore_teb_x18:
-    ldp     x16, x17, [x18, #TfX16]
-    mrs     x18, tpidr_el0
-    b       .Lx18_restored
+    cbz     x16, .Lrestore_frame_x18
+    ldrb    w17, [x16, #ThDebugActive]
+    tbnz    w17, #2, .Lrestore_frame_x18
+    ldr     x16, [x16, #ThTeb]
+    str     x16, [x18, #TfX18]
+.Lrestore_frame_x18:
+    b       KiArm64ReturnToUserFrameX18
 .Lrestore_kernel_x18:
     ldp     x16, x17, [x18, #TfX16]
     mrs     x18, tpidr_el1

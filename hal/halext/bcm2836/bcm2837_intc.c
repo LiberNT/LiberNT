@@ -848,7 +848,7 @@ Bcm2837Phase0Initialize(
     /* Per-CPU setup for the BSP (APs get it via InitializeProcessor). */
     Bcm2837InitializeProcessor(KeGetCurrentProcessorNumber());
 
-    DPRINT1("[BCM2837] Interrupt backend initialized (local @%I64x, ARMCTRL @%I64x)\n",
+    DPRINT("[BCM2837] Interrupt backend initialized (local @%I64x, ARMCTRL @%I64x)\n",
             Bcm2837LocalBase, Bcm2837ArmctrlBase);
 
     return TRUE;
@@ -879,6 +879,7 @@ Bcm2837Phase1MapRuntimeMmio(VOID)
     }
     Bcm2837ArmctrlBase = (ULONGLONG)(ULONG_PTR)Va;
 
+    Bcm2837WdtPhase1MapRuntimeMmio();
     return TRUE;
 }
 
@@ -974,6 +975,7 @@ Bcm2837FindInDeviceTree(
 
     Bcm2837LocalBase = LocalBase;
     Bcm2837ArmctrlBase = ArmctrlBase;
+    Bcm2837WdtProbe(&Fdt);
     return TRUE;
 }
 
@@ -1029,6 +1031,10 @@ Bcm2837InterruptProbe(
     }
 
     Bcm2837Detected = TRUE;
+
+    /* The generic counter must tick at the CNTFRQ rate: 19.2 MHz crystal, step 1, prescaler 1:1 */
+    Bcm2837LocalWrite(BCM2837_LOCAL_CONTROL, 0);
+    Bcm2837LocalWrite(BCM2837_LOCAL_PRESCALER, 0x80000000);
 
     /* Until proven otherwise, logical CPU n sits on core n. */
     for (Cpu = 0; Cpu < MAXIMUM_PROCESSORS; Cpu++)

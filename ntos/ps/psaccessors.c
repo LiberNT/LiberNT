@@ -1078,6 +1078,7 @@ PspSetExtendedMitigationPolicy(
     PAGED_CODE();
 
     if (Policy >= PSP_EXTENDED_POLICY_COUNT) return STATUS_INVALID_PARAMETER;
+    if (Policy == PSP_DEP_POLICY) return STATUS_NOT_SUPPORTED;
 
     Layout = &PspMitigationLayouts[Policy];
     if (Layout->RuntimeFlags == 0 || (Flags & ~((1UL << Layout->FlagCount) - 1)) != 0)

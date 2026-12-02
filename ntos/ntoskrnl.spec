@@ -15,6 +15,7 @@
 @ stdcall CcGetDirtyPages(ptr ptr ptr ptr)
 @ stdcall CcGetFileObjectFromBcb(ptr)
 @ stdcall CcGetFileObjectFromSectionPtrs(ptr)
+@ stdcall CcGetFileObjectFromSectionPtrsRef(ptr)
 @ stdcall CcGetFlushedValidData(ptr long)
 @ stdcall CcGetLsnForFileObject(ptr ptr)
 @ stdcall CcInitializeCacheMap(ptr ptr long ptr ptr)
@@ -1859,7 +1860,7 @@
 @ stdcall -arch=win64 NtWriteFileGather()
 @ stdcall ObDereferenceObjectDeferDelete(ptr)
 @ stdcall -arch=win64 ObDuplicateObject()
-@ stdcall -arch=win64 ObIsKernelHandle()
+@ stdcall ObIsKernelHandle(ptr)
 @ stdcall -arch=win64 ObReferenceObjectSafe()
 @ stdcall -arch=win64 PsReferenceProcessFilePointer()
 @ stdcall -arch=win64 PsResumeProcess()
@@ -1876,7 +1877,7 @@
 @ stdcall -arch=win64 RtlCultureNameToLCID()
 @ stdcall RtlDowncaseUnicodeChar(long)
 @ stdcall RtlDuplicateUnicodeString(long ptr ptr)
-@ stdcall -arch=win64 RtlFindExportedRoutineByName()
+@ stdcall RtlFindExportedRoutineByName(ptr str)
 @ stdcall -arch=win64 RtlFindNextForwardRunSet()
 @ stdcall -arch=win64 RtlFirstFreeAce()
 @ stdcall -arch=win64 RtlFormatMessage()
@@ -2026,7 +2027,6 @@
 @ stub -arch=win64 CcErrorCallbackRoutine
 @ stub -arch=win64 CcFlushCacheToLsn
 @ stub -arch=win64 CcGetCachedDirtyPageCountForFile
-@ stub -arch=win64 CcGetFileObjectFromSectionPtrsRef
 @ stub -arch=win64 CcGetNumberOfMappedPages
 @ stub -arch=win64 CcInitializeCacheMapEx
 @ stub -arch=win64 CcInitializeCacheMapEx2
@@ -2195,7 +2195,7 @@
 @ stub -arch=win64 ExSetLicenseTamperState
 @ stdcall ExSetResourceOwnerPointerEx(ptr ptr long)
 @ stdcall -version=0x603+ ExSetTimer(ptr int64 int64 ptr)
-@ stdcall -version=0x603+ -arch=arm64 ExShareAddressSpaceWithDevice(ptr ptr)
+@ stdcall -version=0x603+ -arch=win64 ExShareAddressSpaceWithDevice(ptr ptr)
 @ stub -arch=arm64 ExShareSystemAddressSpaceWithDevice
 @ stub -arch=win64 ExSizeOfAutoExpandPushLock
 @ stub -arch=arm64 ExStopSharingAddressSpaceWithDevice
@@ -2305,8 +2305,8 @@
 @ stub -arch=win64 FsRtlQueryMaximumVirtualDiskNestingLevel
 @ stub -arch=win64 FsRtlRegisterFltMgrCalls
 @ stub -arch=win64 FsRtlRegisterMupCalls
-@ stub -arch=win64 FsRtlRegisterUncProviderEx
-@ stub -arch=win64 FsRtlRegisterUncProviderEx2
+@ stdcall FsRtlRegisterUncProviderEx(ptr ptr ptr long)
+@ stdcall FsRtlRegisterUncProviderEx2(ptr ptr ptr ptr)
 @ stub -arch=win64 FsRtlReleaseEofLock
 @ stub -arch=win64 FsRtlReleaseFileNameInformation
 @ stub -arch=win64 FsRtlReleaseHeaderMutex
@@ -2609,13 +2609,13 @@
 @ stub -arch=win64 KeReportCacheIncoherentDevice
 @ stdcall -arch=win64 KeRestoreExtendedProcessorState(ptr)
 @ stub -arch=arm64 KeRestoreProcessorState
-@ stdcall -arch=win64 KeRevertToUserGroupAffinityThread(ptr)
+@ stdcall KeRevertToUserGroupAffinityThread(ptr)
 @ stdcall -arch=win64 KeSaveExtendedProcessorState(int64 ptr)
 @ stdcall -arch=win64 KeSetActualBasePriorityThread(ptr long)
 @ stdcall -arch=win64 KeSetHardwareCounterConfiguration(ptr long)
 @ stdcall -arch=win64 KeSetHeteroCpuPolicyThread(ptr long long)
 @ stdcall -arch=win64 KeSetSelectedCpuSetsThread(ptr long ptr)
-@ stdcall -arch=win64,arm KeSetSystemGroupAffinityThread(ptr ptr)
+@ stdcall KeSetSystemGroupAffinityThread(ptr ptr)
 @ stdcall KeSetTargetProcessorDpcEx(ptr ptr)
 @ stdcall -version=0x603+ -arch=arm64 KeSetTimer2(ptr int64 int64 ptr)
 @ stdcall -arch=win64,arm KeShouldYieldProcessor()
@@ -2649,7 +2649,7 @@
 @ stub -arch=win64 MmAddVerifierSpecialThunks
 @ stub -arch=win64 MmAllocateContiguousMemoryEx
 @ stdcall -arch=win64 MmAllocateContiguousMemorySpecifyCacheNode(long long long long long long long long long)
-@ stdcall -arch=win64 MmAllocateContiguousNodeMemory(long long long long long long long long long)
+@ stdcall MmAllocateContiguousNodeMemory(long long long long long long long long long)
 @ stub -arch=win64 MmAllocateMappingAddressEx
 @ stdcall MmAllocateMdlForIoSpace(ptr long ptr)
 @ stub -arch=win64 MmAllocateMemoryRanges
@@ -2674,7 +2674,7 @@
 @ stdcall -arch=win64,arm MmIsDriverVerifyingByAddress(ptr)
 @ stub -arch=win64 MmIsFileSectionActive
 @ stub -arch=arm64 MmLockPreChargedPagedPool
-@ stdcall -arch=win64 MmMapIoSpaceEx(long long long long)
+@ stdcall MmMapIoSpaceEx(long long long long)
 @ stub -arch=win64 MmMapMdl
 @ stub -arch=win64 MmMapMemoryDumpMdlEx
 @ stdcall MmMapViewInSessionSpaceEx(ptr ptr ptr ptr ptr) MmpMapViewInSessionSpaceEx
@@ -2724,7 +2724,7 @@
 @ stdcall NtQueryInformationResourceManager(ptr long ptr long ptr)
 @ stdcall NtQueryInformationTransaction(ptr long ptr long ptr)
 @ stdcall NtQueryInformationTransactionManager(ptr long ptr long ptr)
-@ stub -arch=win64 NtQuerySecurityAttributesToken
+@ stdcall -arch=win64 NtQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
 @ stdcall -version=0x601+ -arch=win64 NtQuerySystemInformationEx(long ptr long ptr long ptr)
 @ stdcall NtReadOnlyEnlistment(ptr ptr)
 @ stdcall NtRecoverEnlistment(ptr ptr)
@@ -2935,7 +2935,7 @@
 @ stub -arch=arm64 ReadTimeStampCounter
 @ stub -arch=win64 RtlAddAccessFilterAce
 @ stdcall RtlAddAtomToAtomTableEx(ptr wstr ptr long)
-@ stdcall -arch=win64 RtlAddMandatoryAce(ptr long long long long ptr)
+@ stdcall RtlAddMandatoryAce(ptr long long long long ptr)
 @ stub -arch=win64 RtlAddProcessTrustLabelAce
 @ stub -arch=win64 RtlAddResourceAttributeAce
 @ stdcall -arch=win64 RtlAreBitsClearEx(ptr int64 int64) RtlAreBitsClear64
@@ -3110,7 +3110,7 @@
 @ stub -arch=win64 RtlRbReplaceNode
 @ stdcall RtlRecordFeatureUsage(long long long ptr)
 @ stdcall RtlRegisterFeatureConfigurationChangeNotification(ptr ptr ptr ptr)
-@ stdcall RtlRegisterFeatureUsageProvider(ptr ptr)
+@ stdcall RtlRegisterFeatureUsageProvider(ptr ptr ptr long)
 @ stub -arch=win64 RtlRemovePointerMapping
 @ stub -arch=win64 RtlRemovePropertyStore
 @ stub -arch=win64 RtlReplaceSidInSd
@@ -3368,7 +3368,7 @@
 @ stdcall ZwQueryInformationTransaction(ptr long ptr long ptr)
 @ stdcall ZwQueryInformationTransactionManager(ptr long ptr long ptr)
 @ stdcall ZwQueryLicenseValue(ptr ptr ptr long ptr)
-@ stub -arch=win64 ZwQuerySecurityAttributesToken
+@ stdcall -arch=win64 ZwQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
 @ stub -arch=win64 ZwQuerySecurityPolicy
 @ stdcall -version=0x601+ -arch=win64 ZwQuerySystemInformationEx(long ptr long ptr long ptr)
 @ stdcall -version=0x602+ -arch=win64 ZwQueryWnfStateData(ptr ptr ptr ptr ptr ptr)
@@ -3387,7 +3387,7 @@
 @ stdcall ZwSetInformationResourceManager(ptr long ptr long)
 @ stdcall ZwSetInformationTransaction(ptr long ptr long)
 @ stdcall -arch=win64 ZwSetInformationVirtualMemory()
-@ stub -arch=win64 ZwSetTimerEx
+@ stdcall ZwSetTimerEx(ptr long ptr long)
 @ stdcall ZwTraceControl(long ptr long ptr long ptr)
 @ stdcall -version=0x602+ -arch=win64 ZwUpdateWnfStateData(ptr ptr long ptr ptr long long)
 @ stdcall -arch=arm64 ZwWaitForAlertByThreadId(ptr ptr)

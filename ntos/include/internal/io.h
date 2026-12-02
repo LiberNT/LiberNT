@@ -542,7 +542,8 @@ IopReadyDeviceObjects(
 NTSTATUS
 NTAPI
 IopReferenceDeviceObject(
-    _In_ PDEVICE_OBJECT DeviceObject);
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ POPEN_PACKET OpenPacket);
 
 VOID
 NTAPI
@@ -606,6 +607,18 @@ VOID
 NTAPI
 IopDeleteDriver(
     _In_ PVOID ObjectBody);
+
+NTSTATUS
+NTAPI
+IopCreateDriver(
+    _In_opt_ PUNICODE_STRING DriverName,
+    _In_ PDRIVER_INITIALIZE InitializationFunction,
+    _Out_opt_ PDRIVER_OBJECT *CreatedDriver);
+
+VOID
+NTAPI
+IoUnloadSessionDriver(
+    _In_ PVOID Driver);
 
 NTSTATUS
 IopGetDriverNames(
@@ -1620,7 +1633,7 @@ IopIs32BitFileIo(PFILE_OBJECT FileObject, KPROCESSOR_MODE RequestorMode)
 #ifdef _WIN64
     return RequestorMode != KernelMode &&
            FileObject != NULL &&
-           !(FileObject->Flags & FO_SYNCHRONOUS_IO) &&
+           !(ReadULongNoFence(&FileObject->Flags) & FO_SYNCHRONOUS_IO) &&
            PsGetCurrentProcessWow64Process() != NULL;
 #else
     UNREFERENCED_PARAMETER(FileObject);

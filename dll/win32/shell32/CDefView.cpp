@@ -418,6 +418,8 @@ private:
     void CaptureItemPositions();
     void ApplySavedItemPositions();
     void MoveItemToFreeSlot(INT nItem);
+    UINT GetListWorkAreas(RECT *prcAreas);
+    void PlaceItemsInWorkAreas();
     HRESULT LoadItemPositions(IStream *pStream);
     HRESULT SaveItemPositions(IStream *pStream);
     void FireFolderViewEvent(DISPID dispid);
@@ -996,31 +998,9 @@ void CDefView::RefreshExplorerContentAppearance()
 
 COLORREF CDefView::ComputerViewBackgroundColor() const
 {
-    COLORREF color = GetViewColor(m_viewinfo_data.clrTextBack, COLOR_WINDOW);
     if (m_ExplorerMaterialActive)
         return m_ExplorerMaterialBack;
-    if (!IsComputerTileView())
-        return color;
-
-    HIGHCONTRASTW highContrast = { sizeof(highContrast) };
-    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(highContrast), &highContrast, 0) &&
-        (highContrast.dwFlags & HCF_HIGHCONTRASTON))
-    {
-        return color;
-    }
-
-    const INT brightness = GetRValue(color) + GetGValue(color) + GetBValue(color);
-    if (brightness < 128 * 3)
-    {
-        COLORREF workspace = GetSysColor(COLOR_APPWORKSPACE);
-        const INT workspaceBrightness = GetRValue(workspace) + GetGValue(workspace) + GetBValue(workspace);
-        if (workspaceBrightness < brightness)
-            return workspace;
-
-        return RGB(max(0, GetRValue(color) - 8), max(0, GetGValue(color) - 8), max(0, GetBValue(color) - 8));
-    }
-
-    return color;
+    return GetViewColor(m_viewinfo_data.clrTextBack, COLOR_WINDOW);
 }
 
 COLORREF CDefView::ExplorerContentTextColor() const
@@ -1612,8 +1592,8 @@ BOOL CDefView::CreateList()
 
     if (m_FolderSettings.fFlags & FWF_DESKTOP)
     {
-        m_FolderSettings.fFlags |= FWF_NOCLIENTEDGE | FWF_NOSCROLL;
-        dwStyle |= LVS_ALIGNLEFT;
+        m_FolderSettings.fFlags |= FWF_NOCLIENTEDGE;
+        dwStyle |= LVS_ALIGNLEFT | LVS_NOSCROLL;
         // LVS_EX_REGIONAL?
     }
     else
@@ -1662,6 +1642,9 @@ BOOL CDefView::CreateList()
 
     if (m_FolderSettings.fFlags & FWF_NOCOLUMNHEADER)
         dwStyle |= LVS_NOCOLUMNHEADER;
+
+    if (m_FolderSettings.fFlags & FWF_NOSCROLL)
+        dwStyle |= LVS_NOSCROLL;
 
 #if 0
     // FIXME: Because this is a negative, everyone gets the new flag by default unless they
@@ -2404,8 +2387,49 @@ void CDefView::ApplySavedItemPositions()
                     MoveItemToFreeSlot(i);
             }
         }
+        PlaceItemsInWorkAreas();
     }
     ClearSavedItemPositions();
+}
+
+UINT CDefView::GetListWorkAreas(RECT *prcAreas)
+{
+    UINT nAreas = 0;
+
+    if (!m_ListView)
+        return 0;
+    m_ListView.SendMessage(LVM_GETNUMBEROFWORKAREAS, 0, (LPARAM)&nAreas);
+    nAreas = min(nAreas, (UINT)LV_MAX_WORKAREAS);
+    if (nAreas)
+        m_ListView.SendMessage(LVM_GETWORKAREAS, nAreas, (LPARAM)prcAreas);
+    return nAreas;
+}
+
+static BOOL PointInWorkAreas(const RECT *prcAreas, UINT nAreas, POINT pt)
+{
+    if (!nAreas)
+        return TRUE;
+    for (UINT i = 0; i < nAreas; ++i)
+    {
+        if (PtInRect(&prcAreas[i], pt))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+void CDefView::PlaceItemsInWorkAreas()
+{
+    RECT rcAreas[LV_MAX_WORKAREAS];
+    const UINT nAreas = GetListWorkAreas(rcAreas);
+
+    if (!nAreas || GetAutoArrange() == S_OK || IsComputerTileView())
+        return;
+    for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
+    {
+        POINT pt;
+        if (m_ListView.GetItemPosition(i, &pt) && !PointInWorkAreas(rcAreas, nAreas, pt))
+            MoveItemToFreeSlot(i);
+    }
 }
 
 void CDefView::MoveItemToFreeSlot(INT nItem)
@@ -2443,7 +2467,10 @@ void CDefView::MoveItemToFreeSlot(INT nItem)
         return TRUE;
     };
 
-    if (IsFree(ptItem))
+    RECT rcAreas[LV_MAX_WORKAREAS];
+    const UINT nAreas = GetListWorkAreas(rcAreas);
+    const RECT rcLayout = nAreas ? rcAreas[0] : rcClient;
+    if (IsFree(ptItem) && PointInWorkAreas(rcAreas, nAreas, ptItem))
         return;
 
     RECT rcBounds;
@@ -2454,13 +2481,14 @@ void CDefView::MoveItemToFreeSlot(INT nItem)
         return;
 
     const BOOL bAlignLeft = (m_ListView.GetStyle() & LVS_ALIGNMASK) == LVS_ALIGNLEFT;
-    const INT nLines = max(1, bAlignLeft ? (INT)(rcClient.bottom / cy) : (INT)(rcClient.right / cx));
+    const INT nLines = max(1, bAlignLeft ? (INT)((rcLayout.bottom - rcLayout.top) / cy)
+                                         : (INT)((rcLayout.right - rcLayout.left) / cx));
     for (INT nSlot = 0; nSlot <= nCount + nLines; ++nSlot)
     {
         const INT nMajor = nSlot / nLines, nMinor = nSlot % nLines;
         POINT pt;
-        pt.x = (bAlignLeft ? nMajor : nMinor) * cx + (ptItem.x - rcBounds.left) - ptOrigin.x;
-        pt.y = (bAlignLeft ? nMinor : nMajor) * cy + (ptItem.y - rcBounds.top) - ptOrigin.y;
+        pt.x = rcLayout.left + (bAlignLeft ? nMajor : nMinor) * cx + (ptItem.x - rcBounds.left) - ptOrigin.x;
+        pt.y = rcLayout.top + (bAlignLeft ? nMinor : nMajor) * cy + (ptItem.y - rcBounds.top) - ptOrigin.y;
         if (IsFree(pt))
         {
             m_ListView.SetItemPosition(nItem, &pt);
@@ -3480,6 +3508,7 @@ LRESULT CDefView::OnSize(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled
     /* Resize the ListView to fit our window */
     ::MoveWindow(m_ListView, 0, 0, wWidth, wHeight, TRUE);
     ArrangeComputerView();
+    PlaceItemsInWorkAreas();
 
     _DoFolderViewCB(SFVM_SIZE, 0, 0);
 
@@ -4242,6 +4271,9 @@ LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL 
 {
     ClearComputerTiles();
 
+    if (wParam == SPI_SETWORKAREA)
+        PlaceItemsInWorkAreas();
+
     /* Wallpaper setting affects drop shadows effect */
     if (wParam == SPI_SETDESKWALLPAPER ||
         wParam == SPI_SETHIGHCONTRAST || wParam == 0)
@@ -4849,7 +4881,10 @@ HRESULT WINAPI CDefView::SelectItem(PCUITEMID_CHILD pidl, UINT uFlags)
         m_ListView.EnsureVisible(i, FALSE);
 
     if((uFlags & SVSI_EDIT) == SVSI_EDIT)
+    {
+        m_ListView.SetFocus();
         m_ListView.EditLabel(i);
+    }
 
     return S_OK;
 }
@@ -4978,7 +5013,7 @@ HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
     {
         if (wasComputerTileView && (m_FolderSettings.fFlags & FWF_AUTOARRANGE))
             m_ListView.ModifyStyle(0, LVS_AUTOARRANGE);
-        CallListViewProc(m_ListView, LVM_SETICONSPACING, 0, MAKELPARAM(-1, -1));
+        CallListViewProc(m_ListView, LVM_SETICONSPACING, 0, -1);
         if (GetAutoArrange() == S_OK)
             CallListViewProc(m_ListView, LVM_ARRANGE, LVA_DEFAULT, 0);
         m_ListView.InvalidateRect(NULL, TRUE);
@@ -5192,7 +5227,10 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectItem(int iItem, DWORD dwFlags)
     m_ListView.SetItemState(iItem, lvItem.state, lvItem.stateMask);
 
     if ((dwFlags & SVSI_EDIT) == SVSI_EDIT)
+    {
+        m_ListView.SetFocus();
         m_ListView.EditLabel(iItem);
+    }
 
     return S_OK;
 }
@@ -5527,6 +5565,7 @@ HRESULT STDMETHODCALLTYPE CDefView::DoRename()
         lvIndex = m_ListView.GetNextItem(-1, LVNI_SELECTED);
     if (lvIndex == -1 || !(GetItemAttributes(lvIndex, SFGAO_CANRENAME) & SFGAO_CANRENAME))
         return E_FAIL;
+    m_ListView.SetFocus();
     return m_ListView.EditLabel(lvIndex) ? S_OK : E_FAIL;
 }
 
@@ -5662,7 +5701,13 @@ HRESULT CDefView::SelectAndPositionItem(int Idx, UINT fSVSI, POINT *ppt)
     if (Idx == -1)
         return fSVSI == SVSI_DESELECTOTHERS ? SelectItem(-2, fSVSI) : E_INVALIDARG;
     if (ppt)
+    {
+        DWORD ExStyle = m_ListView.SetExtendedListViewStyle(0, LVS_EX_SNAPTOGRID);
+
         m_ListView.SetItemPosition(Idx, ppt);
+        if (ExStyle & LVS_EX_SNAPTOGRID)
+            m_ListView.SetExtendedListViewStyle(LVS_EX_SNAPTOGRID, LVS_EX_SNAPTOGRID);
+    }
     return SelectItem(Idx, fSVSI); // After SetItemPosition for SVSI_ENSUREVISIBLE
 }
 

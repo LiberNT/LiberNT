@@ -1,0 +1,421 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+IDD_PROPPAGEGENERAL DIALOGEX 0, 0, 256, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_ROSIMG, "Static", SS_OWNERDRAW, 4, 5, 248, 111
+    LTEXT "النظام:", IDC_STATIC, 4, 116, 100, 9
+    LTEXT REACTOS_STR_PRODUCT_NAME, IDC_STATIC, 10, 128, 116, 9
+    LTEXT "الإصدار", IDC_ROSVERSION, 10, 137, 116, 9
+    LTEXT KERNEL_VERSION_REVISION_RC, IDC_STATIC, 10, 146, 110, 9
+    LTEXT "الهدف: Windows 11", IDC_ROSTARGET, 10, 155, 116, 9, SS_LEFTNOWORDWRAP
+    LTEXT "الإصدار", IDC_ROSBUILD, 10, 164, 116, 9, SS_LEFTNOWORDWRAP
+    LTEXT "مدة تشغيل النظام:", IDC_STATIC, 4, 178, 100, 9
+    LTEXT "", IDC_UPTIME, 10, 189, 116, 9
+    LTEXT "الجهاز:", IDC_STATIC, 124, 116, 100, 9
+    LTEXT "", IDC_MACHINELINE1, 130, 128, 118, 9
+    LTEXT "", IDC_MACHINELINE2, 130, 137, 118, 9
+    LTEXT "", IDC_MACHINELINE3, 130, 146, 118, 9
+    LTEXT "", IDC_MACHINELINE4, 130, 155, 118, 9
+    LTEXT "", IDC_MACHINELINE5, 130, 164, 118, 9
+    LTEXT "", IDC_MACHINELINE6, 130, 173, 118, 9
+    CONTROL "زيارة <A HREF=""https://libernt.com/"">الصفحة الرئيسية لـ LiberNT</A>", IDC_ROSHOMEPAGE_LINK, "SysLink", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 10, 200, 140, 10
+    PUSHBUTTON "عرض ال&ترخيص...", IDC_LICENCE, 170, 198, 78, 15
+END
+
+IDD_PROPPAGEHARDWARE DIALOGEX 0, 0, 256, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "الأجهزة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "إدارة الأجهزة", IDC_STATIC, 6, 7, 244, 61
+    ICON IDI_DEVMGR, IDC_STATIC, 12, 18, 23, 21, SS_ICON
+    LTEXT "تسرد إدارة الأجهزة كل الأجهزة المثبتة على الكمبيوتر. استخدم إدارة الأجهزة لتغيير خصائص أي جهاز.", IDC_STATIC, 42, 18, 204, 24
+    PUSHBUTTON "إدارة الأ&جهزة...", IDC_HARDWARE_DEVICE_MANAGER, 154, 48, 90, 15
+    GROUPBOX "معالج الأجهزة", IDC_STATIC, 6, 79, 244, 61
+    ICON IDI_ADDHW, IDC_STATIC, 12, 90, 23, 21, SS_ICON
+    LTEXT "يساعدك معالج الأجهزة على تثبيت الأجهزة وإلغاء تثبيتها وإصلاحها وفصلها وإخراجها وتكوينها.", IDC_STATIC, 42, 90, 204, 24
+    PUSHBUTTON "معالج الأ&جهزة...", IDC_HARDWARE_WIZARD, 154, 120, 90, 15
+    GROUPBOX "ملفات تعريف الأجهزة", IDC_STATIC, 6, 149, 244, 61
+    ICON IDI_HARDPROF, IDC_STATIC, 12, 160, 23, 21, SS_ICON
+    LTEXT "توفر ملفات تعريف الأجهزة طريقة لإعداد تكوينات أجهزة مختلفة وتخزينها.", IDC_STATIC, 42, 160, 204, 24
+    PUSHBUTTON "ملفات تعريف الأ&جهزة...", IDC_HARDWARE_PROFILE, 154, 190, 90, 15
+END
+
+IDD_PROPPAGEADVANCED DIALOGEX 0, 0, 256, 218
+STYLE DS_SHELLFONT | WS_CHILD | WS_DISABLED | WS_CAPTION
+CAPTION "خيارات متقدمة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "امتيازات المسؤول مطلوبة لمعظم هذه الإعدادات.", IDC_STATIC, 12, 5, 236, 8
+    GROUPBOX "الأداء", IDC_STATIC, 6, 18, 244, 50
+    LTEXT "تتحكم خيارات الأداء في كيفية استخدام التطبيقات للذاكرة، مما يؤثر على سرعة الكمبيوتر.", IDC_STATIC, 16, 29, 228, 17
+    PUSHBUTTON "الإ&عدادات", IDC_PERFOR, 194, 48, 50, 15
+    GROUPBOX "ملفات تعريف المستخدمين", IDC_STATIC, 6, 75, 244, 48
+    LTEXT "إعدادات سطح المكتب المتعلقة بتسجيل الدخول", IDC_STATIC, 16, 88, 228, 20
+    PUSHBUTTON "الإ&عدادات", IDC_USERPROFILE, 194, 103, 50, 15
+    GROUPBOX "بدء التشغيل والاسترداد", IDC_STATIC, 6, 131, 244, 52
+    LTEXT "تخبر خيارات بدء التشغيل والاسترداد الكمبيوتر بكيفية البدء وبما يجب فعله إذا تسبب خطأ في توقف الكمبيوتر.", IDC_STATIC, 16, 144, 228, 19
+    PUSHBUTTON "الإ&عدادات", IDC_STAREC, 194, 162, 50, 15
+    PUSHBUTTON "إعدادات ال&نظام", IDC_SYSSETTINGS, 6, 192, 80, 15
+    PUSHBUTTON "متغيرات ال&بيئة", IDC_ENVVAR, 88, 192, 80, 15
+END
+
+IDD_SYSSETTINGS DIALOGEX 0, 0, 221, 106
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "إعدادات النظام"
+FONT 8, "MS Shell Dlg", 0, 0, 0x1
+BEGIN
+    GROUPBOX "معلومات الإصدار", IDC_STATIC, 6, 3, 210, 73
+    LTEXT "تم إنشاء LiberNT كنظام تشغيل خادم ويُعرّف عن نفسه بذلك. حدد هذا المربع لتغيير ذلك للتطبيقات فقط.", IDC_STATIC, 15, 15, 183, 41
+    CONTROL "ال&تعريف كمحطة عمل", IDC_REPORTASWORKSTATION, "Button", BS_AUTOCHECKBOX | WS_TABSTOP, 16, 57, 190, 10
+    PUSHBUTTON "موافق", IDOK, 166, 83, 50, 14
+END
+
+IDD_HARDWAREPROFILES DIALOGEX 6, 18, 254, 234
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "ملفات تعريف الأجهزة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON IDI_HARDPROF, IDC_STATIC, 8, 11, 18, 20, SS_ICON
+    LTEXT "يمكنك إعداد ملفات تعريف أجهزة لتكوينات أجهزة مختلفة. عند بدء التشغيل، يمكنك اختيار ملف التعريف الذي تريد استخدامه.", IDC_STATIC, 46, 11, 188, 25
+    LTEXT "ملفات تعريف الأجهزة المتوفرة:", IDC_STATIC, 8, 41, 120, 8
+    LISTBOX IDC_HRDPROFLSTBOX, 8, 52, 215, 54, LBS_NOTIFY
+    PUSHBUTTON "", IDC_HRDPROFUP, 232, 59, 15, 14, BS_ICON | WS_DISABLED
+    PUSHBUTTON "", IDC_HRDPROFDWN, 232, 79, 15, 14, BS_ICON | WS_DISABLED
+    PUSHBUTTON "&خصائص", IDC_HRDPROFPROP, 8, 106, 50, 14, WS_DISABLED
+    PUSHBUTTON "&نسخ", IDC_HRDPROFCOPY, 63, 106, 50, 14, WS_DISABLED
+    PUSHBUTTON "إعادة ت&سمية", IDC_HRDPROFRENAME, 118, 106, 50, 14, WS_DISABLED
+    PUSHBUTTON "&حذف", IDC_HRDPROFDEL, 173, 106, 50, 14, WS_DISABLED
+    GROUPBOX "تحديد ملفات تعريف الأجهزة", IDC_STATIC, 7, 130, 240, 75
+    LTEXT "عند بدء LiberNT:", IDC_STATIC, 14, 142, 210, 8
+    AUTORADIOBUTTON "الا&نتظار حتى أحدد ملف تعريف أجهزة", IDC_HRDPROFWAIT, 14, 158, 133, 8, WS_GROUP
+    AUTORADIOBUTTON "&تحديد أول ملف تعريف في القائمة إذا لم أحدد ملف تعريف خلال", IDC_HRDPROFSELECT, 14, 173, 190, 8
+    LTEXT "ثوانٍ", IDC_STATIC, 65, 187, 35, 8
+    EDITTEXT IDC_HRDPROFEDIT, 25, 185, 35, 12
+    CONTROL "", IDC_HRDPROFUPDWN, "msctls_updown32", UDS_SETBUDDYINT | UDS_ALIGNRIGHT |
+            UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS | WS_CHILD | WS_VISIBLE, 25, 185, 7, 10
+    DEFPUSHBUTTON "موافق", IDOK, 143, 213, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 197, 213, 50, 14
+END
+
+IDD_HARDWAREPROFILE DIALOGEX 0, 0, 212, 188
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "عام"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON IDI_HARDPROF, IDC_STATIC, 10, 10, 18, 20, SS_ICON
+    LTEXT "", IDC_HWPPROP_PROFILE, 48, 16, 150, 8
+    LTEXT "معرّف الإرساء:", IDC_STATIC, 10, 42, 43, 8
+    LTEXT "", IDC_HWPPROP_DOCKID, 64, 42, 135, 8
+    LTEXT "الرقم التسلسلي:", IDC_STATIC, 10, 55, 52, 8
+    LTEXT "", IDC_HWPPROP_SERIAL, 64, 55, 135, 8
+    GROUPBOX "", IDC_STATIC, 10, 69, 192, 61
+    AUTOCHECKBOX "هذا كمبيوتر م&حمول", IDC_HWPPROP_PORTABLE, 17, 68, 115, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "حالة الإ&رساء غير معروفة", IDC_HWPPROP_UNKNOWN, 22, 85, 160, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "الكمبيوتر &مرسى", IDC_HWPPROP_DOCKED, 22, 97, 160, 10
+    AUTORADIOBUTTON "الكمبيوتر &غير مرسى", IDC_HWPPROP_UNDOCKED, 22, 109, 160, 10
+    GROUPBOX "تحديد ملفات تعريف الأجهزة", IDC_STATIC, 10, 138, 192, 42
+    AUTOCHECKBOX "ت&ضمين ملف التعريف هذا دائمًا كخيار عند بدء LiberNT", IDC_HWPPROP_INCLUDE, 17, 150, 164, 20, WS_GROUP | WS_TABSTOP | BS_MULTILINE
+END
+
+IDD_COPYPROFILE DIALOGEX 12, 26, 256, 52
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "نسخ ملف التعريف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "من:", IDC_STATIC, 5, 10, 20, 8
+    LTEXT "", IDC_COPYPROFILEFROM, 30, 10, 160, 10
+    LTEXT "إلى:", IDC_STATIC, 5, 30, 20, 8
+    EDITTEXT IDC_COPYPROFILETO, 30, 30, 160, 12
+    DEFPUSHBUTTON "موافق", IDOK, 199, 9, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 199, 30, 50, 14
+END
+
+IDD_RENAMEPROFILE DIALOGEX 12, 26, 256, 52
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "إعادة تسمية ملف التعريف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "من:", IDC_STATIC, 5, 10, 20, 8
+    LTEXT "", IDC_RENPROFEDITFROM, 30, 10, 160, 10
+    LTEXT "إلى:", IDC_STATIC, 5, 30, 20, 8
+    EDITTEXT IDC_RENPROFEDITTO, 30, 30, 160, 12
+    DEFPUSHBUTTON "موافق", IDOK, 199, 9, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 199, 30, 50, 14
+END
+
+IDD_USERPROFILE DIALOGEX 0, 0, 256, 218
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "ملفات تعريف المستخدمين"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON IDI_USERPROF, IDC_STATIC, 6, 11, 16, 16, SS_ICON
+    LTEXT "تحتوي ملفات تعريف المستخدمين على إعدادات سطح المكتب ومعلومات أخرى متعلقة بتسجيل الدخول. يمكن إنشاء ملف تعريف مختلف على كل كمبيوتر تستخدمه، أو يمكنك تحديد ملف تعريف متجول يكون هو نفسه على كل كمبيوتر تستخدمه.", IDC_STATIC, 40, 11, 211, 35
+    LTEXT "ملفات التعريف المخزنة على هذا الكمبيوتر:", IDC_STATIC, 16, 51, 204, 9
+    CONTROL "", IDC_USERPROFILE_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL |
+            LVS_SHOWSELALWAYS | LVS_SORTASCENDING | WS_BORDER | WS_TABSTOP, 6, 66, 244, 85, WS_EX_CLIENTEDGE
+    PUSHBUTTON "&تغيير النوع", IDC_USERPROFILE_CHANGE, 90, 155, 50, 15
+    PUSHBUTTON "&حذف", IDC_USERPROFILE_DELETE, 145, 155, 50, 15
+    PUSHBUTTON "النسخ إ&لى", IDC_USERPROFILE_COPY, 200, 155, 50, 15
+    CONTROL "لإنشاء حسابات مستخدمين جديدة، افتح <A>حسابات المستخدمين</A> في لوحة التحكم.",
+            IDC_USERACCOUNT_LINK, "SysLink", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 7, 175, 245, 18
+    DEFPUSHBUTTON "موافق", IDOK, 134, 198, 54, 15
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 196, 198, 54, 15
+END
+
+IDD_USERPROFILE_TYPE DIALOGEX 6, 18, 225, 103
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تغيير نوع ملف التعريف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_USERPROFILE_TYPE_TEXT, 7, 11, 206, 28
+    AUTORADIOBUTTON "ملف تعريف م&تجول", IDC_USERPROFILE_TYPE_ROAMING, 60, 49, 145, 10
+    AUTORADIOBUTTON "ملف تعريف م&حلي", IDC_USERPROFILE_TYPE_LOCAL, 60, 63, 145, 10
+    DEFPUSHBUTTON "موافق", IDOK, 60, 82, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 122, 82, 50, 14
+END
+
+IDD_USERPROFILE_COPY DIALOGEX 6, 18, 261, 133
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "النسخ إلى"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "نسخ م&لف التعريف إلى", -1, 8, 9, 185, 52
+    EDITTEXT IDC_USERPROFILE_COPY_PATH, 15, 23, 167, 12, ES_AUTOHSCROLL
+    PUSHBUTTON "ا&ستعراض", IDC_USERPROFILE_COPY_BROWSE, 15, 41, 50, 14
+    GROUPBOX "مسموح له بالاستخدام", -1, 8, 77, 185, 48
+    LTEXT "", IDC_USERPROFILE_COPY_USER, 15, 91, 167, 8
+    PUSHBUTTON "&تغيير", IDC_USERPROFILE_COPY_CHANGE, 15, 105, 50, 14
+    DEFPUSHBUTTON "موافق", IDOK, 204, 13, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 204, 30, 50, 14
+END
+
+IDD_STARTUPRECOVERY DIALOGEX 6, 18, 252, 280
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "بدء التشغيل والاسترداد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "بدء تشغيل النظام", IDC_STATIC, 7, 12, 238, 95
+    LTEXT "&نظام التشغيل الافتراضي:", IDC_STATIC, 14, 26, 100, 8
+    COMBOBOX IDC_STRECOSCOMBO, 14, 37, 224, 46, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&وقت عرض قائمة أنظمة التشغيل:", IDC_STRECLIST, 14, 56, 160, 8
+    EDITTEXT IDC_STRRECLISTEDIT, 185, 54, 30, 12, ES_NUMBER
+    CONTROL "", IDC_STRRECLISTUPDWN, "msctls_updown32", UDS_WRAP | UDS_SETBUDDYINT |
+            UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS | WS_CHILD | WS_VISIBLE, 0, 0, 8, 13
+    LTEXT "ث.", IDC_STATIC, 223, 56, 18, 8
+    AUTOCHECKBOX "وقت &عرض خيارات الاسترداد عند الحاجة:", IDC_STRRECREC, 14, 70, 170, 8
+    EDITTEXT IDC_STRRECRECEDIT, 185, 68, 30, 12, ES_NUMBER
+    CONTROL "", IDC_STRRECRECUPDWN, "msctls_updown32", UDS_WRAP | UDS_SETBUDDYINT |
+            UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS | UDS_NOTHOUSANDS | WS_CHILD | WS_VISIBLE, 0, 0, 8, 13
+    LTEXT "ث.", IDC_STATIC, 223, 70, 18, 8
+    GROUPBOX "فشل النظام", IDC_STATIC, 7, 111, 238, 140
+    AUTOCHECKBOX "&كتابة حدث في سجل النظام", IDC_STRRECWRITEEVENT, 14, 124, 148, 10
+    AUTOCHECKBOX "إ&رسال تنبيه إداري", IDC_STRRECSENDALERT, 14, 138, 148, 10
+    AUTOCHECKBOX "إعادة الت&شغيل تلقائيًا", IDC_STRRECRESTART, 14, 152, 145, 10
+    GROUPBOX "كتابة معلومات التصحيح", IDC_STATIC, 12, 167, 227, 76
+    COMBOBOX IDC_STRRECDEBUGCOMBO, 17, 182, 151, 49, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "م&لف التفريغ:", IDC_STATIC, 17, 202, 150, 8
+    EDITTEXT IDC_STRRECDUMPFILE, 17, 210, 153, 12, ES_AUTOHSCROLL
+    AUTOCHECKBOX "ال&كتابة فوق أي ملف موجود", IDC_STRRECOVERWRITE, 17, 228, 125, 10
+    DEFPUSHBUTTON "موافق", IDOK, 141, 258, 50, 15
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 195, 258, 50, 15
+END
+
+IDD_VIRTMEM DIALOGEX 6, 6, 223, 248
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "الذاكرة الظاهرية"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "محرك الأقراص  [تسمية وحدة التخزين]", IDC_STATIC, 12, 5, 96, 9
+    LTEXT "حجم ملف ترحيل الصفحات (ميغابايت)", IDC_STATIC, 115, 5, 96, 9
+    LISTBOX IDC_PAGEFILELIST, 10, 16, 204, 52, LBS_NOTIFY | LBS_USETABSTOPS
+    GROUPBOX "حجم ملف ترحيل الصفحات لمحرك الأقراص المحدد", IDC_DRIVEGROUP, 10, 70, 204, 104
+    LTEXT "محرك الأقراص:", IDC_STATIC, 20, 80, 20, 8
+    LTEXT "%s", IDC_DRIVE, 88, 80, 100, 9
+    LTEXT "المساحة المتوفرة:", IDC_STATIC, 20, 92, 56, 9
+    LTEXT "%s", IDC_SPACEAVAIL, 88, 92, 104, 9
+    LTEXT "الحجم الأ&ولي (ميغابايت):", -1, 22, 118, 75, 9
+    LTEXT "الحجم الأ&قصى (ميغابايت):", -1, 22, 131, 75, 9
+    AUTORADIOBUTTON "حجم م&خصص", IDC_CUSTOM, 20, 104, 54, 12, WS_GROUP
+    AUTORADIOBUTTON "حجم ي&ديره النظام", IDC_SYSMANSIZE, 20, 144, 88, 12
+    AUTORADIOBUTTON "&بلا ملف ترحيل صفحات", IDC_NOPAGEFILE, 20, 157, 78, 12
+    EDITTEXT IDC_INITIALSIZE, 100, 114, 44, 13, NOT WS_BORDER, WS_EX_CLIENTEDGE
+    EDITTEXT IDC_MAXSIZE, 100, 129, 44, 13, NOT WS_BORDER, WS_EX_CLIENTEDGE
+    PUSHBUTTON "تعيين", IDC_SET, 158, 154, 50, 15
+    GROUPBOX "الحجم الكلي لملف ترحيل الصفحات لكل محركات الأقراص", IDC_TOTALGROUP, 10, 177, 204, 46
+    LTEXT "الحد الأدنى المسموح به:", IDC_STATIC, 18, 188, 58, 9
+    LTEXT "%s", IDC_MINIMUM, 88, 188, 100, 9
+    LTEXT "المستحسن:", IDC_STATIC, 18, 199, 52, 9
+    LTEXT "%s", IDC_RECOMMENDED, 88, 199, 100, 9
+    LTEXT "المخصص حاليًا:", IDC_STATIC, 18, 210, 66, 9
+    LTEXT "%s", IDC_CURRENT, 88, 210, 100, 9
+    DEFPUSHBUTTON "موافق", IDOK, 114, 230, 48, 15
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 168, 230, 48, 15
+END
+
+IDD_ENVIRONMENT_VARIABLES DIALOGEX 6, 18, 252, 245
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION | WS_THICKFRAME | WS_VISIBLE
+CAPTION "متغيرات البيئة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    SCROLLBAR IDC_DIALOG_GRIP, 245, 238, 7, 7, SBS_SIZEGRIP
+    GROUPBOX "متغيرات المستخدم", IDC_USER_VARIABLE_GROUP, 7, 12, 238, 100
+    CONTROL "", IDC_USER_VARIABLE_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+            LVS_SORTASCENDING | LVS_NOSORTHEADER | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP, 14, 25, 224, 58, WS_EX_CLIENTEDGE
+    PUSHBUTTON "&جديد...", IDC_USER_VARIABLE_NEW, 80, 90, 50, 14
+    PUSHBUTTON "&تحرير...", IDC_USER_VARIABLE_EDIT, 134, 90, 50, 14
+    PUSHBUTTON "&حذف", IDC_USER_VARIABLE_DELETE, 188, 90, 50, 14
+    GROUPBOX "متغيرات النظام", IDC_SYSTEM_VARIABLE_GROUP, 7, 116, 238, 100
+    CONTROL "", IDC_SYSTEM_VARIABLE_LIST, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS |
+            LVS_SORTASCENDING | LVS_NOSORTHEADER | WS_VSCROLL | WS_HSCROLL | WS_TABSTOP, 14, 129, 224, 58, WS_EX_CLIENTEDGE
+    PUSHBUTTON "&جديد...", IDC_SYSTEM_VARIABLE_NEW, 80, 194, 50, 14
+    PUSHBUTTON "&تحرير...", IDC_SYSTEM_VARIABLE_EDIT, 134, 194, 50, 14
+    PUSHBUTTON "&حذف", IDC_SYSTEM_VARIABLE_DELETE, 188, 194, 50, 14
+    DEFPUSHBUTTON "موافق", IDOK, 141, 224, 50, 14, WS_GROUP
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 195, 224, 50, 14
+END
+
+IDD_EDIT_VARIABLE DIALOGEX 10, 15, 372, 71
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION | WS_THICKFRAME | WS_VISIBLE
+CAPTION "تحرير المتغير"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    SCROLLBAR IDC_DIALOG_GRIP, 365, 64, 7, 7, SBS_SIZEGRIP
+    LTEXT "ا&سم المتغير:", IDC_STATIC, 7, 14, 50, 8
+    EDITTEXT IDC_VARIABLE_NAME, 75, 12, 289, 12, ES_AUTOHSCROLL
+    LTEXT "&قيمة المتغير:", IDC_STATIC, 7, 32, 50, 8
+    EDITTEXT IDC_VARIABLE_VALUE, 75, 30, 289, 12, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "موافق", IDOK, 260, 50, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 314, 50, 50, 14
+    PUSHBUTTON "استعراض الم&جلد...", IDC_BUTTON_BROWSE_FOLDER, 6, 50, 75, 14
+    PUSHBUTTON "استعراض ال&ملفات...", IDC_BUTTON_BROWSE_FILE, 86, 50, 75, 14
+END
+
+IDD_EDIT_VARIABLE_FANCY DIALOGEX 10, 15, 300, 250
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_CAPTION | WS_THICKFRAME | WS_VISIBLE
+CAPTION "تحرير المتغير"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    SCROLLBAR IDC_DIALOG_GRIP, 293, 243, 7, 7, SBS_SIZEGRIP
+    CONTROL "", IDC_LIST_VARIABLE_VALUE, "SysListView32", LVS_NOCOLUMNHEADER | LVS_EDITLABELS | LVS_SHOWSELALWAYS |
+                LVS_SINGLESEL | LVS_REPORT | WS_BORDER | WS_TABSTOP, 10, 10, 224, 208, WS_EX_CLIENTEDGE
+    PUSHBUTTON "&جديد", IDC_BUTTON_NEW, 242, 10, 50, 14
+    PUSHBUTTON "&تحرير", IDC_BUTTON_EDIT, 242, 30, 50, 14
+    PUSHBUTTON "ا&ستعراض...", IDC_BUTTON_BROWSE_FOLDER, 242, 50, 50, 14
+    PUSHBUTTON "&حذف", IDC_BUTTON_DELETE, 242, 70, 50, 14
+    PUSHBUTTON "نقل لأ&على", IDC_BUTTON_MOVE_UP, 242, 100, 50, 14
+    PUSHBUTTON "نقل لأ&سفل", IDC_BUTTON_MOVE_DOWN, 242, 120, 50, 14
+    PUSHBUTTON "تحرير ال&نص...", IDC_BUTTON_EDIT_TEXT, 242, 150, 50, 14
+    DEFPUSHBUTTON "موافق", IDOK, 188, 228, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 242, 228, 50, 14
+END
+
+IDD_LICENCE DIALOGEX 6, 5, 267, 159
+CAPTION "الترخيص"
+FONT 8, "MS Shell Dlg"
+STYLE DS_SHELLFONT | WS_BORDER | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+BEGIN
+    EDITTEXT IDC_LICENCEEDIT, 6, 3, 255, 131, WS_VSCROLL | ES_READONLY | ES_MULTILINE
+    DEFPUSHBUTTON "موافق", IDOK, 106, 140, 54, 15
+END
+
+IDD_VISUALEFFECTS DIALOGEX 6, 18, 227, 204
+CAPTION "التأثيرات المرئية"
+FONT 8, "MS Shell Dlg"
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+BEGIN
+   LTEXT "حدد الإعدادات التي تريد استخدامها لمظهر LiberNT وأدائه على هذا الكمبيوتر.", IDC_STATIC, 7, 6, 208, 18
+   CONTROL "", IDC_TREE, "SysTreeView32", TVS_LINESATROOT | TVS_DISABLEDRAGDROP | WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP, 7, 32, 213, 168
+END
+
+IDD_ADVANCEDPERF DIALOGEX 6, 18, 227, 128
+CAPTION "خيارات متقدمة"
+FONT 8, "MS Shell Dlg"
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+BEGIN
+   GROUPBOX "جدولة وحدة المعالجة المركزية", IDC_STATIC, 7, 8, 213, 46
+   LTEXT "الضبط للحصول على أفضل أداء لـ:", IDC_STATIC, 14, 23, 199, 8
+   AUTORADIOBUTTON "ال&برامج", IDC_CPUCLIENT, 14, 36, 75, 12
+   AUTORADIOBUTTON "&خدمات الخلفية", IDC_CPUSERVER, 96, 36, 85, 12
+   GROUPBOX "الذاكرة الظاهرية", IDC_STATIC, 7, 60, 213, 57
+   LTEXT "ملف ترحيل الصفحات هو منطقة على القرص الثابت يستخدمها LiberNT كما لو كانت ذاكرة وصول عشوائي.", IDC_STATIC, 14, 74, 199, 16
+   PUSHBUTTON "&تغيير...", IDC_CHANGESWAP, 163, 97, 50, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_CPLSYSTEMNAME "النظام"
+    IDS_CPLSYSTEMDESCRIPTION "عرض معلومات عن الكمبيوتر وتغيير إعدادات النظام والأجهزة المختلفة."
+    IDS_PERFORMANCEOPTIONS "خيارات الأداء"
+    IDS_MEGABYTE "ميغابايت من ذاكرة الوصول العشوائي"
+    IDS_GIGABYTE "غيغابايت من ذاكرة الوصول العشوائي"
+    IDS_TERABYTE "تيرابايت من ذاكرة الوصول العشوائي"
+    IDS_PETABYTE "بيتابايت من ذاكرة الوصول العشوائي"
+    IDS_MEGAHERTZ "ميغاهرتز"
+    IDS_GIGAHERTZ "غيغاهرتز"
+    IDS_UPTIME_FORMAT "%lu أيام، %02lu:%02lu:%02lu"
+    IDS_VARIABLE "المتغير"
+    IDS_VALUE "القيمة"
+    IDS_NO_DUMP "(بلا)"
+    IDS_MINI_DUMP "تفريغ مصغّر (64 كيلوبايت)"
+    IDS_KERNEL_DUMP "تفريغ النواة"
+    IDS_FULL_DUMP "تفريغ كامل"
+    IDS_USERPROFILE_NAME "الاسم"
+    IDS_USERPROFILE_SIZE "الحجم"
+    IDS_USERPROFILE_TYPE "النوع"
+    IDS_USERPROFILE_STATUS "الحالة"
+    IDS_USERPROFILE_MODIFIED "تاريخ التعديل"
+    IDS_USERPROFILE_LOCAL "محلي"
+    IDS_USERPROFILE_ROAMING "متجول"
+    IDS_USERPROFILE_MANDATORY "إلزامي"
+    IDS_USERPROFILE_CONFIRM_DELETE "هل تريد بالتأكيد حذف ملف تعريف %s؟"
+    IDS_USERPROFILE_CONFIRM_DELETE_TITLE "تأكيد الحذف"
+    IDS_USERPROFILE_ACCOUNT_UNKNOWN "حساب غير معروف"
+    IDS_USERPROFILE_ACCOUNT_DELETED "حساب محذوف"
+    IDS_USERPROFILE_TYPE_TEXT "عندما يسجّل %s الدخول إلى هذا الكمبيوتر، هل يجب أن يستخدم نظام التشغيل ملف التعريف المتجول أم النسخة المخزنة محليًا منه فقط."
+    IDS_MESSAGEBOXTITLE "تطبيق النظام في لوحة التحكم"
+    IDS_WARNINITIALSIZE "أدخل قيمة رقمية للحجم الأولي لملف ترحيل الصفحات."
+    IDS_WARNMAXIMUMSIZE "أدخل قيمة رقمية للحجم الأقصى لملف ترحيل الصفحات."
+    IDS_WARNINITIALRANGE "يجب أن يكون الحجم الأولي لملف ترحيل الصفحات بين 2 ميغابايت و%lu ميغابايت على محرك الأقراص المحدد."
+    IDS_WARNMAXIMUMRANGE "يجب أن يكون الحجم الأقصى لملف ترحيل الصفحات أكبر من حجمه الأولي أو مساويًا له، وأقل من %lu ميغابايت على محرك الأقراص المحدد."
+    IDS_PAGEFILE_MB "%lu ميغابايت"
+    IDS_PAGEFILE_NONE "بلا"
+    IDS_PAGEFILE_SYSTEM "يديره النظام"
+    IDS_INFOREBOOT "يجب إعادة تشغيل الكمبيوتر لتطبيق التغييرات."
+    IDS_HWPROFILE_CONFIRM_DELETE_TITLE "تأكيد حذف ملف التعريف"
+    IDS_HWPROFILE_CONFIRM_DELETE "هل تريد بالتأكيد حذف ملف تعريف الأجهزة ""%s""؟"
+    IDS_HWPROFILE_ALREADY_IN_USE "اسم ملف التعريف قيد الاستخدام بالفعل."
+    IDS_HWPROFILE_PROFILE "ملف التعريف"
+    IDS_HWPROFILE_WARNING "تحذير"
+    IDS_ENVIRONMENT_WARNING "سيتم تجاهل أي تغييرات تم إجراؤها وسيتم تحرير قيمة المتغير كنص."
+    IDS_ENVIRONMENT_WARNING_TITLE "خصائص النظام"
+    IDS_FILE_BROWSE_FILTER "كل الملفات (*.*)\0*.*\0"
+END
+
+/*
+ * Couple of other strings for PageFile support that may be useful later:
+
+"ReactOS created a temporary paging file on your computer because of a problem that occurred with your paging file configuration when you started your computer. The total paging file size for all disk drives may be somewhat larger than the size you specified."
+
+"You are not logged onto ReactOS as a member of the user group that has the right to view the workstation's Virtual Memory settings."
+
+"There is not enough space on this drive for the paging file size specified. Please enter a smaller number or free some disk space."
+
+"Drive %c: is too small for the maximum paging file size specified. Please enter a smaller number."
+
+"Could not read the current virtual memory settings."
+
+"Drive %c: does not have enough free space for the maximum paging file size specified. If you continue with this setting, the paging file will only grow to the size of the available free space."
+
+"Another file exists with the filename \"%s\". Do you wish to overwrite the existing file with a page file?"
+
+"There is not enough space on this drive to create the page file size specified. At least %d MB of free disk space must be left after the page file is created. Specify a smaller page file size or free some disk space."
+
+"If the pagefile on volume %c: has an initial size of less than %d MB, then the system may not be able to create a debugging information file if a STOP error occurs. Continue anyway?"
+
+"Unable to determine the current paging file size. The value reported as the current paging file size may be incorrect."
+
+ */

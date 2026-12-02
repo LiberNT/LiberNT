@@ -94,12 +94,9 @@ el2_no_vhe:
     isb
 
 el2_common:
-    /*
-     * Allow EL1 access to the generic timer and system registers.
-     * Do NOT zero cntvoff_el2 unconditionally: firmware (especially under a
-     * hypervisor) may have programmed an offset that the kernel relies on.
-     * Only initialise it if it reads back as some absurd uninitialised value.
-     */
+    /* CNTVOFF_EL2 resets UNKNOWN; every processor's virtual counter must match the secondary processors' zero offset */
+    msr cntvoff_el2, xzr
+    /* Allow EL1 access to the generic timer and system registers. */
     mrs x1, midr_el1
     msr vpidr_el2, x1
     mrs x1, mpidr_el1
@@ -174,6 +171,11 @@ Arm64DropToEl1KeepState:
     lsr x0, x0, #2
     cmp x0, #2
     b.ne .Lloader_keep_state_done
+    /* EL1 runs uncached until it enables its MMU: write EL2's dirty lines back now, or a later set/way clean stores them over EL1's uncached writes */
+    mov x17, x30
+    mov x0, #0
+    bl __asm_dcache_all
+    mov x30, x17
     mov x3, #0x80000000
     movk x3, #0x300, lsl #32
     msr hcr_el2, x3

@@ -28,6 +28,14 @@ START_TEST(MonitorFromRect)
         { MAXLONG - 10, MINLONG, MAXLONG, MINLONG + 10 },
     };
     static const RECT Everything = { MINLONG, MINLONG, MAXLONG, MAXLONG };
+    static const POINT Points[] =
+    {
+        { MAXLONG, MAXLONG },
+        { MAXLONG, 0 },
+        { 0, MAXLONG },
+        { MINLONG, MINLONG },
+        { MAXLONG - 1, 0 },
+    };
     POINT Origin = { 0, 0 };
     HMONITOR Primary, Monitor;
     UINT Count = 0, i;
@@ -52,4 +60,14 @@ START_TEST(MonitorFromRect)
     }
     Monitor = MonitorFromRect(&Everything, MONITOR_DEFAULTTONULL);
     ok(Monitor == Primary, "whole plane: monitor %p, primary %p\n", Monitor, Primary);
+
+    for (i = 0; i < ARRAYSIZE(Points); i++)
+    {
+        Monitor = MonitorFromPoint(Points[i], MONITOR_DEFAULTTONEAREST);
+        ok(Monitor == Primary, "point %u: nearest monitor %p, primary %p\n", i, Monitor, Primary);
+        Monitor = MonitorFromPoint(Points[i], MONITOR_DEFAULTTOPRIMARY);
+        ok(Monitor == Primary, "point %u: default monitor %p, primary %p\n", i, Monitor, Primary);
+        Monitor = MonitorFromPoint(Points[i], MONITOR_DEFAULTTONULL);
+        ok(Monitor == NULL, "point %u: monitor %p without a default\n", i, Monitor);
+    }
 }

@@ -16,6 +16,8 @@
 #include <dispmprt.h>
 #include "adapter_map_core.h"
 #include "adapter_start_core.h"
+#include "present_list_core.h"
+#include "init_data_core.h"
 
 typedef struct _DXGK_TEST_RESOURCE_LIST
 {
@@ -54,27 +56,27 @@ TestMapMemoryContractCore(VOID)
     Descriptors[2].u.Memory40.Length40 = 0x20;
 
     Address.QuadPart = 0x100000;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE), "Exact memory resource was rejected\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE, TRUE), "Exact memory resource was rejected\n");
     Address.QuadPart = 0x100800;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x800, FALSE), "Contained memory range was rejected\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x800, FALSE, TRUE), "Contained memory range was rejected\n");
     Address.QuadPart = 0x0FFFFF;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE), "Range before resource was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE, TRUE), "Range before resource was accepted\n");
     Address.QuadPart = 0x101800;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x1000, FALSE), "Range escaping resource was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x1000, FALSE, TRUE), "Range escaping resource was accepted\n");
     Address.QuadPart = 0x100000;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x100, TRUE), "Memory resource was accepted as I/O space\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x100, TRUE, TRUE), "Memory resource was accepted as I/O space\n");
 
     Address.QuadPart = 0x3C0;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x20, TRUE), "Exact I/O-port resource was rejected\n");
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x21, TRUE), "I/O-port range escape was accepted\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x20, TRUE, TRUE), "Exact I/O-port resource was rejected\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x21, TRUE, TRUE), "I/O-port range escape was accepted\n");
 
     Address.QuadPart = 0x100000000LL;
-    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE), "Large-memory resource was decoded incorrectly\n");
+    ok(DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0x2000, FALSE, TRUE), "Large-memory resource was decoded incorrectly\n");
     Address.QuadPart = -1;
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE), "Negative physical address was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 1, FALSE, TRUE), "Negative physical address was accepted\n");
     Address.QuadPart = 0x100000;
-    ok(!DxgkAdapterMapRangeAssigned(NULL, Address, 1, FALSE), "NULL resource list was accepted\n");
-    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0, FALSE), "Zero-length range was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(NULL, Address, 1, FALSE, TRUE), "NULL resource list was accepted\n");
+    ok(!DxgkAdapterMapRangeAssigned(&TestList.Resources, Address, 0, FALSE, TRUE), "Zero-length range was accepted\n");
 
     ok(DxgkAdapterMapOwnerMatches(AdapterA, NULL, AdapterA, ProcessA), "Kernel mapping rejected its adapter owner\n");
     ok(!DxgkAdapterMapOwnerMatches(AdapterA, NULL, AdapterB, ProcessA), "Kernel mapping accepted a foreign adapter\n");
@@ -287,14 +289,279 @@ TestStartCapsValidation(VOID)
     ok_eq_hex(DxgkAdapterStartValidateCaps(&Caps), STATUS_INVALID_PARAMETER);
 }
 
+static VOID
+TestPresentAllocationListBinding(VOID)
+{
+    DXGK_ALLOCATIONLIST List[DXGK_PRESENT_MAX_INDEX + 1];
+
+    ok_eq_ulong(DXGK_PRESENT_SOURCE_INDEX, 1UL);
+    ok_eq_ulong(DXGK_PRESENT_DESTINATION_INDEX, 2UL);
+    ok_eq_size(sizeof(DXGK_ALLOCATIONLIST), (SIZE_T)(sizeof(PVOID) == 8 ? 24 : 16));
+    ok_eq_size(FIELD_OFFSET(DXGK_ALLOCATIONLIST, VirtualAddress), (SIZE_T)(sizeof(PVOID) == 8 ? 16 : 8));
+
+    RtlZeroMemory(List, sizeof(List));
+    List[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation = (HANDLE)(ULONG_PTR)0x1110;
+    List[DXGK_PRESENT_SOURCE_INDEX].SegmentId = 3;
+    List[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation = (HANDLE)(ULONG_PTR)0x2220;
+    List[DXGK_PRESENT_DESTINATION_INDEX].WriteOperation = 1;
+    List[DXGK_PRESENT_DESTINATION_INDEX].SegmentId = 1;
+    DxgkPresentListCoreBindVirtualAddresses(List, FALSE, TRUE, 0x100040000ULL, TRUE, 0x100830000ULL);
+    ok_eq_pointer(List[0].hDeviceSpecificAllocation, NULL);
+    ok_eq_ulonglong(List[0].VirtualAddress, 0ULL);
+    ok_eq_pointer(List[DXGK_PRESENT_SOURCE_INDEX].hDeviceSpecificAllocation, (HANDLE)(ULONG_PTR)0x1110);
+    ok_eq_ulong(List[DXGK_PRESENT_SOURCE_INDEX].SegmentId, 3UL);
+    ok_eq_ulong(List[DXGK_PRESENT_SOURCE_INDEX].WriteOperation, 0UL);
+    ok_eq_ulonglong(List[DXGK_PRESENT_SOURCE_INDEX].VirtualAddress, 0x100040000ULL);
+    ok_eq_pointer(List[DXGK_PRESENT_DESTINATION_INDEX].hDeviceSpecificAllocation, (HANDLE)(ULONG_PTR)0x2220);
+    ok_eq_ulong(List[DXGK_PRESENT_DESTINATION_INDEX].SegmentId, 1UL);
+    ok_eq_ulong(List[DXGK_PRESENT_DESTINATION_INDEX].WriteOperation, 1UL);
+    ok_eq_ulonglong(List[DXGK_PRESENT_DESTINATION_INDEX].VirtualAddress, 0x100830000ULL);
+
+    RtlZeroMemory(List, sizeof(List));
+    List[DXGK_PRESENT_SOURCE_INDEX].PhysicalAddress.QuadPart = 0x5000;
+    List[DXGK_PRESENT_DESTINATION_INDEX].PhysicalAddress.QuadPart = 0x6000;
+    DxgkPresentListCoreBindVirtualAddresses(List, TRUE, TRUE, 0x100040000ULL, TRUE, 0x100830000ULL);
+    ok_eq_longlong(List[DXGK_PRESENT_SOURCE_INDEX].PhysicalAddress.QuadPart, 0x5000LL);
+    ok_eq_longlong(List[DXGK_PRESENT_DESTINATION_INDEX].PhysicalAddress.QuadPart, 0x6000LL);
+
+    DxgkPresentListCoreBindVirtualAddresses(List, FALSE, TRUE, 0x100040000ULL, FALSE, 0x100830000ULL);
+    ok_eq_ulonglong(List[DXGK_PRESENT_SOURCE_INDEX].VirtualAddress, 0x100040000ULL);
+    ok_eq_longlong(List[DXGK_PRESENT_DESTINATION_INDEX].PhysicalAddress.QuadPart, 0x6000LL);
+}
+
+static
+VOID
+NTAPI
+InitDataDummy(VOID)
+{
+}
+
+static
+VOID
+FillInitData(
+    _Out_ PDRIVER_INITIALIZATION_DATA Data)
+{
+    PULONG_PTR Slots = (PULONG_PTR)Data;
+    ULONG Index;
+
+    for (Index = 0; Index < sizeof(*Data) / sizeof(ULONG_PTR); Index++)
+        Slots[Index] = (ULONG_PTR)InitDataDummy;
+    Data->Version = DXGKDDI_INTERFACE_VERSION_WDDM3_1;
+}
+
+static
+VOID
+TestInitDataRequiredMembers(VOID)
+{
+    static const SIZE_T Required[] =
+    {
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiAddDevice),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiStartDevice),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiStopDevice),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiRemoveDevice),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiDispatchIoRequest),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiInterruptRoutine),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiDpcRoutine),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiQueryChildRelations),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiQueryDeviceDescriptor),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiSetPowerState),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiResetDevice),
+        FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiUnload),
+    };
+    static const SIZE_T Measured64[] = { 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38, 0x40, 0x50, 0x58, 0x68, 0x70 };
+    DRIVER_INITIALIZATION_DATA Data;
+    ULONG Index;
+
+    if (sizeof(PVOID) == sizeof(ULONGLONG))
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(Required); Index++)
+            ok_eq_size(Required[Index], Measured64[Index]);
+        ok_eq_size(FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiQueryChildStatus), (SIZE_T)0x48);
+        ok_eq_size(FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiQueryConnectionChange), (SIZE_T)0x3E8);
+    }
+
+    FillInitData(&Data);
+    ok(DxgkInitDataCoreHasRequiredMembers(&Data, sizeof(Data)), "a complete table was refused\n");
+    for (Index = 0; Index < RTL_NUMBER_OF(Required); Index++)
+    {
+        FillInitData(&Data);
+        *(PULONG_PTR)((PUCHAR)&Data + Required[Index]) = 0;
+        ok(!DxgkInitDataCoreHasRequiredMembers(&Data, sizeof(Data)),
+           "a table without the member at offset 0x%Ix was accepted\n", Required[Index]);
+    }
+
+    FillInitData(&Data);
+    Data.DxgkDdiNotifyAcpiEvent = NULL;
+    ok(DxgkInitDataCoreHasRequiredMembers(&Data, sizeof(Data)), "DxgkDdiNotifyAcpiEvent was required\n");
+
+    FillInitData(&Data);
+    Data.DxgkDdiQueryChildStatus = NULL;
+    ok(DxgkInitDataCoreHasRequiredMembers(&Data, sizeof(Data)), "DxgkDdiQueryConnectionChange did not stand in for DxgkDdiQueryChildStatus\n");
+    ok(!DxgkInitDataCoreHasRequiredMembers(&Data, FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiQueryConnectionChange)),
+       "a table too short for DxgkDdiQueryConnectionChange was accepted without DxgkDdiQueryChildStatus\n");
+    Data.DxgkDdiQueryConnectionChange = NULL;
+    ok(!DxgkInitDataCoreHasRequiredMembers(&Data, sizeof(Data)), "a table without both child status members was accepted\n");
+}
+
+typedef NTSTATUS (NTAPI *PDXGK_TEST_INITIALIZE)(PDRIVER_OBJECT, PUNICODE_STRING, PDRIVER_INITIALIZATION_DATA);
+
+NTSTATUS NTAPI IoCreateDriver(_In_opt_ PUNICODE_STRING DriverName, _In_ PDRIVER_INITIALIZE InitializationFunction);
+
+typedef struct _INIT_DATA_ORACLE_CASE
+{
+    PCSTR Name;
+    ULONG Version;
+    SIZE_T Extra[2];
+} INIT_DATA_ORACLE_CASE;
+
+/* Every table passes the Windows 11 init-data checks (measured: OBJECT_NAME_COLLISION through a guard extension). */
+static const INIT_DATA_ORACLE_CASE InitDataOracleCases[] =
+{
+    { "WDDM 2.4 required", DXGKDDI_INTERFACE_VERSION_WDDM2_4, { 0, 0 } },
+    { "WDDM 2.4 CommitVidPn", DXGKDDI_INTERFACE_VERSION_WDDM2_4, { FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiCommitVidPn), 0 } },
+    { "WDDM 2.4 CommitVidPn SetTimingsFromVidPn", DXGKDDI_INTERFACE_VERSION_WDDM2_4,
+      { FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiCommitVidPn), FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiSetTimingsFromVidPn) } },
+    { "WDDM 2.4 CollectDiagnosticInfo", DXGKDDI_INTERFACE_VERSION_WDDM2_4, { FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiCollectDiagnosticInfo), 0 } },
+    { "WDDM 3.2 required", 0x11007, { 0, 0 } },
+    { "WDDM 3.2 CommitVidPn", 0x11007, { FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiCommitVidPn), 0 } },
+    { "WDDM 3.2 CommitVidPn SetTimingsFromVidPn", 0x11007,
+      { FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiCommitVidPn), FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiSetTimingsFromVidPn) } },
+    { "WDDM 3.2 CollectDiagnosticInfo", 0x11007, { FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiCollectDiagnosticInfo), 0 } },
+};
+
+static NTSTATUS InitDataOracleBaseline = STATUS_UNSUCCESSFUL;
+static NTSTATUS InitDataOracleRefused = STATUS_UNSUCCESSFUL;
+static NTSTATUS InitDataOracleResults[RTL_NUMBER_OF(InitDataOracleCases)];
+
+static
+VOID
+FillRequiredInitData(
+    _Out_ PDRIVER_INITIALIZATION_DATA Data,
+    _In_ ULONG Version)
+{
+    RtlZeroMemory(Data, sizeof(*Data));
+    Data->Version = Version;
+    Data->DxgkDdiAddDevice = (PDXGKDDI_ADD_DEVICE)InitDataDummy;
+    Data->DxgkDdiStartDevice = (PDXGKDDI_START_DEVICE)InitDataDummy;
+    Data->DxgkDdiStopDevice = (PDXGKDDI_STOP_DEVICE)InitDataDummy;
+    Data->DxgkDdiRemoveDevice = (PDXGKDDI_REMOVE_DEVICE)InitDataDummy;
+    Data->DxgkDdiDispatchIoRequest = (PDXGKDDI_DISPATCH_IO_REQUEST)InitDataDummy;
+    Data->DxgkDdiInterruptRoutine = (PDXGKDDI_INTERRUPT_ROUTINE)InitDataDummy;
+    Data->DxgkDdiDpcRoutine = (PDXGKDDI_DPC_ROUTINE)InitDataDummy;
+    Data->DxgkDdiQueryChildRelations = (PDXGKDDI_QUERY_CHILD_RELATIONS)InitDataDummy;
+    Data->DxgkDdiQueryChildStatus = (PDXGKDDI_QUERY_CHILD_STATUS)InitDataDummy;
+    Data->DxgkDdiQueryDeviceDescriptor = (PDXGKDDI_QUERY_DEVICE_DESCRIPTOR)InitDataDummy;
+    Data->DxgkDdiSetPowerState = (PDXGKDDI_SET_POWER_STATE)InitDataDummy;
+    Data->DxgkDdiResetDevice = (PDXGKDDI_RESET_DEVICE)InitDataDummy;
+    Data->DxgkDdiUnload = (PDXGKDDI_UNLOAD)InitDataDummy;
+}
+
+static
+NTSTATUS
+InitDataResolveEntry(
+    _Out_ PDXGK_TEST_INITIALIZE *Initialize)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\DxgKrnl");
+    IO_STATUS_BLOCK IoStatus;
+    PDEVICE_OBJECT Device;
+    PFILE_OBJECT File;
+    PVOID Entry = NULL;
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+
+    *Initialize = NULL;
+    Status = IoGetDeviceObjectPointer(&Name, GENERIC_READ | GENERIC_WRITE, &File, &Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(0x230047, Device, NULL, 0, &Entry, sizeof(Entry), TRUE, &Event, &IoStatus);
+    if (Irp == NULL)
+    {
+        ObDereferenceObject(File);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Status = IoCallDriver(Device, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+    ObDereferenceObject(File);
+    if (NT_SUCCESS(Status))
+        *Initialize = (PDXGK_TEST_INITIALIZE)Entry;
+    return Status;
+}
+
+static
+NTSTATUS
+NTAPI
+InitDataOracleEntry(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PUNICODE_STRING RegistryPath)
+{
+    UNICODE_STRING Service = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\Kmtest");
+    PDXGK_TEST_INITIALIZE Initialize;
+    DRIVER_INITIALIZATION_DATA Data;
+    ULONG Index;
+    ULONG Extra;
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+    InitDataOracleBaseline = InitDataResolveEntry(&Initialize);
+    if (!NT_SUCCESS(InitDataOracleBaseline))
+        return STATUS_SUCCESS;
+    FillRequiredInitData(&Data, 0x11007);
+    InitDataOracleBaseline = Initialize(DriverObject, &Service, &Data);
+    if (!NT_SUCCESS(InitDataOracleBaseline))
+        return STATUS_SUCCESS;
+    FillRequiredInitData(&Data, 0x11007);
+    Data.DxgkDdiUnload = NULL;
+    InitDataOracleRefused = Initialize(DriverObject, &Service, &Data);
+    for (Index = 0; Index < RTL_NUMBER_OF(InitDataOracleCases); Index++)
+    {
+        FillRequiredInitData(&Data, InitDataOracleCases[Index].Version);
+        for (Extra = 0; Extra < RTL_NUMBER_OF(InitDataOracleCases[Index].Extra); Extra++)
+        {
+            if (InitDataOracleCases[Index].Extra[Extra] != 0)
+                *(PULONG_PTR)((PUCHAR)&Data + InitDataOracleCases[Index].Extra[Extra]) = (ULONG_PTR)InitDataDummy;
+        }
+        InitDataOracleResults[Index] = Initialize(DriverObject, &Service, &Data);
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+TestInitDataOracle(VOID)
+{
+    UNICODE_STRING DriverName = RTL_CONSTANT_STRING(L"\\Driver\\KmtestDxgkInitData");
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = IoCreateDriver(&DriverName, InitDataOracleEntry);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    ok_eq_hex(InitDataOracleBaseline, STATUS_SUCCESS);
+    if (!NT_SUCCESS(InitDataOracleBaseline))
+        return;
+    ok_eq_hex(InitDataOracleRefused, STATUS_REVISION_MISMATCH);
+    for (Index = 0; Index < RTL_NUMBER_OF(InitDataOracleCases); Index++)
+        ok(InitDataOracleResults[Index] == STATUS_OBJECT_NAME_COLLISION, "%s: 0x%08lx, expected the registered-driver collision\n",
+           InitDataOracleCases[Index].Name, InitDataOracleResults[Index]);
+}
+
 START_TEST(DxgkWddmAbi)
 {
+    TestPresentAllocationListBinding();
     TestStartCapsValidation();
     TestMapMemoryContractCore();
     TestAdapterStartRolePolicy();
     TestVsyncControlDdiSelection();
     TestVsyncControlStatus();
     TestNativeFenceStatus();
+    TestInitDataRequiredMembers();
+    TestInitDataOracle();
 
     ok_eq_ulong(DXGKDDI_INTERFACE_VERSION_WDDM2_4, 0x9006);
     ok_eq_ulong(DXGKDDI_INTERFACE_VERSION_WDDM2_5, 0xA00B);

@@ -16,6 +16,7 @@
 
 /* Data */
 #define IDR_FILESECURITY    120
+#define IDR_COMPONENTFILES  121
 
 /* Icons */
 #define IDI_MAIN            3000
@@ -74,7 +75,6 @@
 #define IDD_APPSPAGE         2260
 #define IDC_APPLIST          2261
 #define IDC_APPSPACE         2262
-#define IDC_APPDRIVERS       2263
 
 #define IDD_STORAGEPAGE      2270
 #define IDC_STORAGEINFO      2271
@@ -331,10 +331,7 @@
 #define IDS_OOBE_APPS_SPACE         5624
 #define IDS_OOBE_APPS_NOSPACE       5625
 #define IDS_OOBE_APPS_NOSPACE_TEXT  5626
-#define IDS_OOBE_INSTALL_DRIVERS    5627
 #define IDS_APPS_INSTALLED          5628
-#define IDS_APPS_DRIVERS            5629
-#define IDS_APPS_DRIVERS_NOTE       5630
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701
@@ -459,3 +456,9 @@
 #define IDS_HOST_LOWSPACE            5949
 #define IDS_HOST_VOLUMEERRORS        5950
 #define IDS_HOST_CHECKINGSIZE        5951
+#define IDS_HOST_IMAGENOTE           5952
+#define IDS_HOST_READY_IMAGE         5953
+#define IDS_HOST_IMAGEPROCESSTITLE   5954
+#define IDS_HOST_STEP_INSTALLBOOT    5955
+#define IDS_HOST_INSTALLEDTITLE      5956
+#define IDS_HOST_INSTALLED           5957

@@ -619,8 +619,12 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
                 CoTaskMemFree(pv.pwszVal);
             }
 
-            pv.pwszVal = guidstr;
-            MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            if (FAILED(set_driver_prop_value(id, flow, &deviceinterface_key)))
+            {
+                pv.vt = VT_LPWSTR;
+                pv.pwszVal = guidstr;
+                MMDevice_SetPropValue(id, flow, &deviceinterface_key, &pv);
+            }
 
             if (FAILED(set_driver_prop_value(id, flow, &PKEY_AudioEndpoint_FormFactor)))
             {
@@ -759,13 +763,25 @@ static HRESULT set_format(MMDevice *dev)
 
     IAudioClient_Release(client);
 
+    if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+        fmt->cbSize >= sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))
+    {
+        WAVEFORMATEXTENSIBLE *fmtex = (WAVEFORMATEXTENSIBLE *)fmt;
+        if (IsEqualGUID(&fmtex->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT))
+        {
+            fmtex->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+            fmtex->Format.wBitsPerSample = 16;
+            fmtex->Samples.wValidBitsPerSample = 16;
+            fmtex->Format.nBlockAlign = fmtex->Format.nChannels * (fmtex->Format.wBitsPerSample / 8);
+            fmtex->Format.nAvgBytesPerSec = fmtex->Format.nSamplesPerSec * fmtex->Format.nBlockAlign;
+        }
+    }
+
     pv.vt = VT_BLOB;
     pv.blob.cbSize = sizeof(WAVEFORMATEX) + fmt->cbSize;
     pv.blob.pBlobData = (BYTE*)fmt;
     MMDevice_SetPropValue(&dev->devguid, dev->flow,
             &PKEY_AudioEngine_DeviceFormat, &pv);
-    MMDevice_SetPropValue(&dev->devguid, dev->flow,
-            &PKEY_AudioEngine_OEMFormat, &pv);
     CoTaskMemFree(fmt);
 
     return S_OK;
@@ -1125,8 +1141,12 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD 
     if (This->devices_count)
     {
         This->devices = malloc(This->devices_count * sizeof(IMMDevice *));
-        if (!This->devices_count)
+        if (!This->devices)
+        {
+            *ppv = NULL;
+            free(This);
             return E_OUTOFMEMORY;
+        }
 
         LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
         {

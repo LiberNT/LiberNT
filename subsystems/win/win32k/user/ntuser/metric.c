@@ -41,7 +41,8 @@ static INT gaiSysMetVirtual[SM_CMETRICS];
 
 static VOID
 IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _In_ ULONG Height,
-                    _In_ ULONG VirtualWidth, _In_ ULONG VirtualHeight, _In_ ULONG Monitors, _In_ BOOL Virtual)
+                    _In_ LONG VirtualX, _In_ LONG VirtualY, _In_ ULONG VirtualWidth, _In_ ULONG VirtualHeight,
+                    _In_ ULONG Monitors, _In_ BOOL Virtual)
 {
     PMONITOR pPrimary;
 
@@ -50,16 +51,16 @@ IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _
     /* Screen sizes */
     piSysMet[SM_CXSCREEN] = V(Width);
     piSysMet[SM_CYSCREEN] = V(Height);
-    piSysMet[SM_XVIRTUALSCREEN] = 0;
-    piSysMet[SM_YVIRTUALSCREEN] = 0;
+    piSysMet[SM_XVIRTUALSCREEN] = Virtual ? UserDpiToLogical(VirtualX) : VirtualX;
+    piSysMet[SM_YVIRTUALSCREEN] = Virtual ? UserDpiToLogical(VirtualY) : VirtualY;
     piSysMet[SM_CXVIRTUALSCREEN] = V(VirtualWidth);
     piSysMet[SM_CYVIRTUALSCREEN] = V(VirtualHeight);
 
     /* NC area sizes */
     piSysMet[SM_CYCAPTION] = V(gspv.ncm.iCaptionHeight) + 1;
     piSysMet[SM_CYSMCAPTION] = V(gspv.ncm.iSmCaptionHeight) + 1;
-    piSysMet[SM_CXSIZE] = max(V(gspv.ncm.iCaptionWidth), 8);
     piSysMet[SM_CYSIZE] = V(gspv.ncm.iCaptionHeight);              // 18;
+    piSysMet[SM_CXSIZE] = max(SPI_CAPTION_BUTTON_WIDTH(piSysMet[SM_CYSIZE]), 8);
     piSysMet[SM_CXSMSIZE] = V(gspv.ncm.iSmCaptionWidth);   // 12; XP: piSysMet(SM_CYSMCAPTION) - 1
     piSysMet[SM_CYSMSIZE] = V(gspv.ncm.iSmCaptionHeight);  // 14;
     piSysMet[SM_CXBORDER] = 1;
@@ -78,7 +79,7 @@ IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _
     TRACE("ncm.iCaptionWidth=%d,GetSystemMetrics(SM_CYSIZE)=%d,GetSystemMetrics(SM_CXFRAME)=%d,avcwCaption=%d \n",
            V(gspv.ncm.iCaptionWidth), piSysMet[SM_CYSIZE],piSysMet[SM_CXFRAME], V(gspv.tmCaptionFont.tmAveCharWidth));
 
-    piSysMet[SM_CXMIN] = 3 * piSysMet[SM_CXSIZE]
+    piSysMet[SM_CXMIN] = 3 * max(V(gspv.ncm.iCaptionWidth), 8)
                          + piSysMet[SM_CYSIZE] + 4
                          + 4 * V(gspv.tmCaptionFont.tmAveCharWidth)
                          + 2 * (piSysMet[SM_CXFRAME] + piSysMet[SM_CXPADDEDBORDER]);
@@ -193,6 +194,7 @@ InitMetrics(VOID)
 {
     INT *piSysMet = gpsi->aiSysMet;
     ULONG Width, Height, VirtualWidth, VirtualHeight, Monitors = 1;
+    LONG VirtualX = 0, VirtualY = 0;
 
     /* Note: used for the SM_CLEANBOOT metric */
     DWORD dwValue = 0;
@@ -227,9 +229,14 @@ InitMetrics(VOID)
     }
     VirtualWidth = gpmdev ? gpmdev->ppdevGlobal->gdiinfo.ulHorzRes : Width;
     VirtualHeight = gpmdev ? gpmdev->ppdevGlobal->gdiinfo.ulVertRes : Height;
+    if (gpmdev)
+    {
+        VirtualX = gpmdev->ppdevGlobal->ptlOrigion.x;
+        VirtualY = gpmdev->ppdevGlobal->ptlOrigion.y;
+    }
 
-    IntInitMetricValues(piSysMet, Width, Height, VirtualWidth, VirtualHeight, Monitors, FALSE);
-    IntInitMetricValues(gaiSysMetVirtual, Width, Height, VirtualWidth, VirtualHeight, Monitors, TRUE);
+    IntInitMetricValues(piSysMet, Width, Height, VirtualX, VirtualY, VirtualWidth, VirtualHeight, Monitors, FALSE);
+    IntInitMetricValues(gaiSysMetVirtual, Width, Height, VirtualX, VirtualY, VirtualWidth, VirtualHeight, Monitors, TRUE);
     gaiSysMetVirtual[SM_CLEANBOOT] = piSysMet[SM_CLEANBOOT];
 
     if (UserIsDBCSEnabled())
@@ -275,7 +282,7 @@ UserGetSystemMetrics(ULONG Index)
     switch (Index)
     {
         case SM_REMOTESESSION:
-            return 0; // FIXME
+            return gulRemoteSessionId == PsGetCurrentProcessSessionId();
 
         case SM_SHUTTINGDOWN:
             return 0; // FIXME

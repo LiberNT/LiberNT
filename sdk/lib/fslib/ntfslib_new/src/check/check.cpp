@@ -165,7 +165,8 @@ private:
     {
         const UCHAR* Bytes = reinterpret_cast<const UCHAR*>(Name);
         ULONG Hash = 2166136261u;
-        ULONG Length = FIELD_OFFSET(FileNameEx, Name) + Name->NameLength * sizeof(WCHAR);
+        ULONG Length = FIELD_OFFSET(FileNameEx, Name) +
+                       Bytes[FIELD_OFFSET(FileNameEx, NameLength)] * sizeof(WCHAR);
 
         for (ULONG Index = 0; Index < sizeof(Name->ParentFileReference); Index++)
             Hash = (Hash ^ Bytes[Index]) * 16777619u;
@@ -400,7 +401,8 @@ VolumeCheck::CheckAttributes(_In_ ULONGLONG Number, _In_ ULONGLONG Owner, _In_ P
         }
         else
         {
-            if ((ULONG)Attr->Resident.DataOffset + Attr->Resident.DataLength > Attr->Length)
+            if (Attr->Resident.DataOffset > Attr->Length ||
+                Attr->Resident.DataLength > Attr->Length - Attr->Resident.DataOffset)
             {
                 Event(NtfsCheckRecordCorrupt, Number, Offset);
                 return;
@@ -411,7 +413,8 @@ VolumeCheck::CheckAttributes(_In_ ULONGLONG Number, _In_ ULONGLONG Owner, _In_ P
                     reinterpret_cast<const FileNameEx*>(reinterpret_cast<PUCHAR>(Attr) + Attr->Resident.DataOffset);
 
                 if (Attr->Resident.DataLength < FIELD_OFFSET(FileNameEx, Name) ||
-                    Attr->Resident.DataLength < FIELD_OFFSET(FileNameEx, Name) + Name->NameLength * sizeof(WCHAR))
+                    Attr->Resident.DataLength < FIELD_OFFSET(FileNameEx, Name) +
+                        reinterpret_cast<const UCHAR*>(Name)[FIELD_OFFSET(FileNameEx, NameLength)] * sizeof(WCHAR))
                 {
                     Event(NtfsCheckRecordCorrupt, Number, Offset);
                     return;
@@ -993,6 +996,23 @@ VolumeCheck::KeepListEntry(_In_ void* Context, _In_ const AttributeListEx* Entry
 void
 VolumeCheck::CheckAttributeLists()
 {
+    PULONG FirstExtension = new(PagedPool, TAG_NTFS) ULONG[(ULONG)RecordCount];
+    PULONG NextExtension = new(PagedPool, TAG_NTFS) ULONG[(ULONG)RecordCount];
+
+    if (FirstExtension && NextExtension)
+    {
+        for (ULONGLONG Number = 0; Number < RecordCount; Number++)
+            FirstExtension[Number] = MAXULONG;
+        for (ULONGLONG Number = RecordCount; Number-- > 0;)
+        {
+            if (ExtensionOwner[Number] == 0)
+                continue;
+            ASSERT(ExtensionOwner[Number] - 1 < RecordCount);
+            NextExtension[Number] = FirstExtension[ExtensionOwner[Number] - 1];
+            FirstExtension[ExtensionOwner[Number] - 1] = (ULONG)Number;
+        }
+    }
+
     for (ULONGLONG Number = 0; Number < RecordCount; Number++)
     {
         ListFilterContext Filter = { this, Number };
@@ -1006,6 +1026,30 @@ VolumeCheck::CheckAttributeLists()
         if (!NT_SUCCESS(V->MFT->GetFileRecord((ULONG)Number, &File)))
             continue;
 
+        /* An extension that still names this file as its base keeps its attributes listed, even when a torn update left the list pointing elsewhere. */
+        for (ULONG Extension = FirstExtension && NextExtension ? FirstExtension[Number] : MAXULONG;
+             Extension != MAXULONG;
+             Extension = NextExtension[Extension])
+        {
+            PFileRecord ExtensionFile;
+            ULONG Missing;
+
+            ASSERT(ExtensionOwner[Extension] == (ULONG)Number + 1);
+            if (!NT_SUCCESS(V->MFT->GetFileRecord(Extension, &ExtensionFile)))
+                continue;
+            if (NT_SUCCESS(File->RestoreAttributeListEntries(ExtensionFile, KeepListEntry, &Filter, FALSE, &Missing)) && Missing)
+            {
+                Event(NtfsCheckAttributeListBad, Number, Missing);
+                if (RepairRecords &&
+                    NT_SUCCESS(File->RestoreAttributeListEntries(ExtensionFile, KeepListEntry, &Filter, TRUE, &Missing)))
+                {
+                    Out->Errors--;
+                    Out->RepairedAttributeLists++;
+                    Event(NtfsCheckAttributeListFixed, Number, Missing);
+                }
+            }
+            delete ExtensionFile;
+        }
         Status = File->FilterAttributeList(KeepListEntry, &Filter, FALSE, &Dropped, &DroppedNames, &DroppedData);
         if (NT_SUCCESS(Status) && Dropped)
         {
@@ -1020,8 +1064,12 @@ VolumeCheck::CheckAttributeLists()
                     Event(NtfsCheckDataAttributeInserted, Number, 0);
             }
         }
+
+        /* TODO: verify that the listed segments of each non-resident attribute cover it without a gap; a lost extension record still leaves a hole */
         delete File;
     }
+    delete[] FirstExtension;
+    delete[] NextExtension;
     if (RepairRecords)
         V->FlushVolume();
 }

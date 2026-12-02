@@ -817,6 +817,7 @@ static BOOL catadmin_calc_hash_from_filehandle(HCATADMIN catAdmin, HANDLE hFile,
         HCRYPTPROV prov;
         HCRYPTHASH hash;
         DWORD bytes_read;
+        DWORD error;
         BYTE *buffer;
 
         if (!(buffer = malloc(4096)))
@@ -838,8 +839,10 @@ static BOOL catadmin_calc_hash_from_filehandle(HCATADMIN catAdmin, HANDLE hFile,
             return FALSE;
         }
 
+        error = GetLastError();
         if (!(ret = pe_image_hash(hFile, hash)) && !(ret = cab_image_hash(hFile, hash)))
         {
+            SetLastError(error);
             while ((ret = ReadFile(hFile, buffer, 4096, &bytes_read, NULL)) && bytes_read)
             {
                 CryptHashData(hash, buffer, bytes_read, 0);
@@ -946,6 +949,7 @@ HCATINFO WINAPI CryptCATAdminEnumCatalogFromHash(HCATADMIN hCatAdmin, BYTE* pbHa
         if (ca->find == INVALID_HANDLE_VALUE)
         {
             CryptReleaseContext(prov, 0);
+            SetLastError(ERROR_NOT_FOUND);
             return NULL;
         }
     }
@@ -953,6 +957,7 @@ HCATINFO WINAPI CryptCATAdminEnumCatalogFromHash(HCATADMIN hCatAdmin, BYTE* pbHa
     {
         CryptCATAdminReleaseCatalogContext(hCatAdmin, prev, 0);
         CryptReleaseContext(prov, 0);
+        SetLastError(ERROR_NOT_FOUND);
         return NULL;
     }
 
@@ -1013,6 +1018,7 @@ next_catalog:
             FindClose(ca->find);
             ca->find = INVALID_HANDLE_VALUE;
             CryptReleaseContext(prov, 0);
+            SetLastError(ERROR_NOT_FOUND);
             return NULL;
         }
     }

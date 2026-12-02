@@ -9,6 +9,7 @@
 #include <ntddsd.h>
 #include <initguid.h>
 #include <libernt/drivers/cyw43455sdio.h>
+#include <acpiioct.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -293,7 +294,7 @@ Cyw43455SdioStartHardware(
         DeviceExtension->InterfaceEnabled = TRUE;
     }
 
-    DPRINT1("CYW43455SDIO: started function %u\n", FunctionNumber);
+    DPRINT("CYW43455SDIO: started function %u\n", FunctionNumber);
     return STATUS_SUCCESS;
 
 Failure:
@@ -741,6 +742,25 @@ NTSTATUS
 NTAPI
 Cyw43455SdioUnsupported(
     _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp);
+
+static
+NTSTATUS
+NTAPI
+Cyw43455SdioDeviceControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode != IOCTL_ACPI_EVAL_METHOD)
+        return Cyw43455SdioUnsupported(DeviceObject, Irp);
+    return Cyw43455SdioPassThrough(DeviceObject, Irp);
+}
+
+static
+NTSTATUS
+NTAPI
+Cyw43455SdioUnsupported(
+    _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
     UNREFERENCED_PARAMETER(DeviceObject);
@@ -835,6 +855,7 @@ DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = Cyw43455SdioCreateClose;
     DriverObject->MajorFunction[IRP_MJ_INTERNAL_DEVICE_CONTROL] =
         Cyw43455SdioInternalDeviceControl;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = Cyw43455SdioDeviceControl;
     DriverObject->MajorFunction[IRP_MJ_PNP] = Cyw43455SdioPnp;
     DriverObject->MajorFunction[IRP_MJ_POWER] = Cyw43455SdioPower;
     DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] =

@@ -974,6 +974,12 @@ typedef LONG_PTR
                             /* Seen during WM_CREATE on error exit too. */
 #define FNID_FREED   0x8000 /* Window being Freed... */
 
+#define FNID_PRIVATE_EXTRA_SIZE(fnid) \
+    ((((fnid) & ~(FNID_DDEML | FNID_DESTROY | FNID_FREED)) == FNID_MENU) ? \
+        (ULONG)(sizeof(MENUWND) - sizeof(WND)) : \
+     (((fnid) & ~(FNID_DDEML | FNID_DESTROY | FNID_FREED)) == FNID_SCROLLBAR) ? \
+        (ULONG)(sizeof(SBWND) - sizeof(WND)) : 0UL)
+
 #define ICLASS_TO_MASK(iCls) (1 << ((iCls)))
 
 #define GETPFNCLIENTA(fnid) \
@@ -2097,7 +2103,7 @@ BOOL
 NTAPI
 NtUserDestroyInputContext(_In_ HIMC hIMC);
 
-BOOLEAN
+BOOL
 NTAPI
 NtUserDestroyWindow(
     HWND Wnd);
@@ -2632,7 +2638,7 @@ NTAPI
 NtUserGetThreadState(
     DWORD Routine);
 
-BOOLEAN
+BOOL
 NTAPI
 NtUserGetTitleBarInfo(
     HWND hwnd,
@@ -2842,6 +2848,15 @@ LONG
 NTAPI
 NtUserDisplayConfigGetDeviceInfo(
     _Inout_ PVOID pPacket);
+
+LONG
+APIENTRY
+NtUserSetDisplayConfig(
+    _In_ UINT32 numPathArrayElements,
+    _In_reads_opt_(numPathArrayElements) DISPLAYCONFIG_PATH_INFO *pathArray,
+    _In_ UINT32 numModeInfoArrayElements,
+    _In_reads_opt_(numModeInfoArrayElements) DISPLAYCONFIG_MODE_INFO *modeInfoArray,
+    _In_ UINT32 flags);
 
 BOOL
 NTAPI

@@ -737,7 +737,8 @@ PopHiberReadPolicy(
 {
     RTL_QUERY_REGISTRY_TABLE Table[3];
 
-    *Enabled = 1;
+    /* TODO: default to enabled once hibernate and resume are ready */
+    *Enabled = 0;
     *Percent = POP_HIBER_DEFAULT_PERCENT;
 
     RtlZeroMemory(Table, sizeof(Table));
@@ -1076,6 +1077,8 @@ PopReserveHiberFileFromCaller(
     _In_ ULONG OutputBufferLength)
 {
     BOOLEAN Enable;
+    NTSTATUS Status;
+    ULONG Value;
 
     PAGED_CODE();
 
@@ -1092,7 +1095,14 @@ PopReserveHiberFileFromCaller(
     }
 
     Enable = *(volatile BOOLEAN *)InputBuffer;
-    return PopHiberReserve(Enable != FALSE);
+    Status = PopHiberReserve(Enable != FALSE);
+    if (NT_SUCCESS(Status))
+    {
+        Value = Enable ? 1 : 0;
+        Status = RtlWriteRegistryValue(RTL_REGISTRY_CONTROL, L"Power", L"HibernateEnabled",
+                                       REG_DWORD, &Value, sizeof(Value));
+    }
+    return Status;
 }
 
 VOID

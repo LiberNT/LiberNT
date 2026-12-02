@@ -439,7 +439,7 @@ BthHciInitialize(
         return Status;
     BthLeInitialize(Dev);
 
-    DPRINT1("BTHMINI: radio %02x:%02x:%02x:%02x:%02x:%02x \"%s\" HCI %u.%04x LMP %u.%04x manufacturer %u, ACL %u x %u, "
+    DPRINT("BTHMINI: radio %02x:%02x:%02x:%02x:%02x:%02x \"%s\" HCI %u.%04x LMP %u.%04x manufacturer %u, ACL %u x %u, "
             "LE %u (%u x %u), Secure Connections %u, host features 0x%I64x\n",
             (UCHAR)(Dev->Address >> 40), (UCHAR)(Dev->Address >> 32), (UCHAR)(Dev->Address >> 24),
             (UCHAR)(Dev->Address >> 16), (UCHAR)(Dev->Address >> 8), (UCHAR)Dev->Address, Dev->Name,

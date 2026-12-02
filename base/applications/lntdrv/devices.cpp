@@ -578,22 +578,41 @@ bool NullDriver(const DeviceInfo &device)
     return !device.Inf.empty() && device.Service.empty();
 }
 
-DWORD InstalledRank(const DeviceInfo &device)
+static DWORD IdRank(const DeviceInfo &device, const std::wstring &id)
 {
     const std::vector<std::wstring> *lists[] = { &device.HardwareIds, &device.CompatibleIds };
     const DWORD bases[] = { 0, 0x2000 };
 
-    if (device.MatchingId.empty())
+    if (id.empty())
         return MAXDWORD;
     for (size_t list = 0; list < _countof(lists); list++)
     {
         for (size_t i = 0; i < lists[list]->size(); i++)
         {
-            if (_wcsicmp((*lists[list])[i].c_str(), device.MatchingId.c_str()) == 0)
+            if (_wcsicmp((*lists[list])[i].c_str(), id.c_str()) == 0)
                 return bases[list] + (DWORD)i;
         }
     }
     return MAXDWORD;
+}
+
+DWORD InstalledRank(const DeviceInfo &device)
+{
+    return IdRank(device, device.MatchingId);
+}
+
+DWORD OfferedRank(const DeviceInfo &device, const std::vector<std::wstring> &ids)
+{
+    DWORD best = MAXDWORD;
+
+    for (const std::wstring &id : ids)
+    {
+        DWORD rank = IdRank(device, id);
+
+        if (rank < best)
+            best = rank;
+    }
+    return best;
 }
 
 bool GenericDriver(const DeviceInfo &device)
@@ -615,6 +634,40 @@ bool NeedsDriver(const DeviceInfo &device)
 bool WantsCatalogDriver(const DeviceInfo &device)
 {
     return NeedsDriver(device) || (GenericDriver(device) && !CatalogQueries(device).empty());
+}
+
+std::wstring GroupKey(const DeviceInfo &device)
+{
+    return device.HardwareIds.empty() ? device.InstanceId : device.HardwareIds.front();
+}
+
+std::vector<std::vector<DeviceInfo>> MissingGroups(const std::vector<DeviceInfo> &devices, bool searchable, bool generic)
+{
+    std::vector<std::vector<DeviceInfo>> groups;
+
+    for (const DeviceInfo &device : devices)
+    {
+        std::wstring key = GroupKey(device);
+        auto group = std::find_if(groups.begin(), groups.end(), [&key](const std::vector<DeviceInfo> &other) {
+            return _wcsicmp(GroupKey(other.front()).c_str(), key.c_str()) == 0;
+        });
+
+        if (!(generic ? WantsCatalogDriver(device) : NeedsDriver(device)) ||
+            (searchable && CatalogQueries(device).empty()))
+        {
+            continue;
+        }
+        if (group == groups.end())
+            groups.push_back(std::vector<DeviceInfo>(1, device));
+        else
+            group->push_back(device);
+    }
+    return groups;
+}
+
+std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices)
+{
+    return MissingGroups(devices, true, false);
 }
 
 std::wstring DeviceStatus(const DeviceInfo &device)
@@ -691,13 +744,19 @@ std::vector<std::wstring> CatalogQueries(const DeviceInfo &device)
     return queries;
 }
 
-DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version)
+DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
+                               const std::vector<std::wstring> &offeredIds)
 {
     DWORDLONG installed, offered;
+    DWORD installedRank, offeredRank;
 
     if (NeedsDriver(device) || device.Inf.empty() || device.DriverVersion.empty())
         return DriverOrder::Missing;
-    if (GenericDriver(device))
+    installedRank = InstalledRank(device);
+    offeredRank = OfferedRank(device, offeredIds);
+    if (installedRank != MAXDWORD && offeredRank != MAXDWORD && offeredRank != installedRank)
+        return offeredRank < installedRank ? DriverOrder::Newer : DriverOrder::Older;
+    if (offeredRank == MAXDWORD && GenericDriver(device))
         return DriverOrder::Newer;
     installed = ParseVersion(device.DriverVersion);
     offered = ParseVersion(version);
@@ -1093,6 +1152,55 @@ DWORD FindProtectedFile(const PackageDriver &driver, std::wstring &file)
     if (error)
         return error;
     return file.empty() ? ERROR_SUCCESS : ERROR_LNTDRV_PROTECTED_FILE;
+}
+
+UINT CALLBACK QueuedFileScan(PVOID context, UINT notification, UINT_PTR param1, UINT_PTR param2)
+{
+    std::vector<std::wstring> *sources = (std::vector<std::wstring> *)context;
+    const FILEPATHS_W *paths = (const FILEPATHS_W *)param1;
+
+    UNREFERENCED_PARAMETER(param2);
+    if (notification == SPFILENOTIFY_QUEUESCAN_EX && paths && paths->Source)
+        sources->push_back(paths->Source);
+    return NO_ERROR;
+}
+
+/* The source paths of the files the driver's install section copies: the files Windows checks against the package's
+ * catalog (a package can ship another file of the same name, e.g. Intel's ocl\bin\x64\IntelOpenCL64.dll) */
+DWORD QueuedFiles(const PackageDriver &driver, std::vector<std::wstring> &sources)
+{
+    WCHAR section[MAX_PATH];
+    std::wstring source = driver.Inf.substr(0, driver.Inf.find_last_of(L'\\') + 1);
+    HSPFILEQ queue;
+    HINF inf;
+    DWORD result = 0, error = ERROR_SUCCESS;
+
+    sources.clear();
+    if (driver.Section.empty())
+        return ERROR_SECTION_NOT_FOUND;
+    inf = SetupOpenInfFileW(driver.Inf.c_str(), NULL, INF_STYLE_WIN4, NULL);
+    if (inf == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    if (!SetupDiGetActualSectionToInstallW(inf, driver.Section.c_str(), section, _countof(section), NULL, NULL))
+    {
+        error = GetLastError();
+        SetupCloseInfFile(inf);
+        return error;
+    }
+    queue = SetupOpenFileQueue();
+    if (queue == INVALID_HANDLE_VALUE)
+    {
+        error = GetLastError();
+        SetupCloseInfFile(inf);
+        return error;
+    }
+    if (!SetupInstallFilesFromInfSectionW(inf, NULL, queue, section, source.c_str(), 0))
+        error = GetLastError();
+    if (!error && !SetupScanFileQueueW(queue, SPQ_SCAN_USE_CALLBACKEX, NULL, QueuedFileScan, &sources, &result))
+        error = GetLastError();
+    SetupCloseFileQueue(queue);
+    SetupCloseInfFile(inf);
+    return error;
 }
 
 DWORD InstallPackageDriver(HWND owner, const PackageDriver &driver, bool force, BOOL &reboot)

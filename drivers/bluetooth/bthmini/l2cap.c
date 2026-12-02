@@ -300,7 +300,7 @@ BthL2capConfigured(
     if (Channel->State != BthChannelConfig || !Channel->LocalConfigured || !Channel->RemoteConfigured)
         return;
     Channel->State = BthChannelOpen;
-    DPRINT1("BTHMINI: L2CAP PSM 0x%04x open, CID 0x%04x -> 0x%04x, MTU %u\n",
+    DPRINT("BTHMINI: L2CAP PSM 0x%04x open, CID 0x%04x -> 0x%04x, MTU %u\n",
             Channel->Psm, Channel->LocalCid, Channel->RemoteCid, Channel->RemoteMtu);
     if (Channel->Callbacks->Opened)
         Channel->Callbacks->Opened(Dev, Channel, STATUS_SUCCESS);

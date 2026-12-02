@@ -129,7 +129,7 @@ struct Constants
     FLOAT Rectangle[4], TargetSize[4], SourceSize[4], ClientRect[4], CaptureRect[4];
     FLOAT Brush[4], Colorization[4], ColorKey[4], Flags[4], Extra[4], Shadow[4], Filter[4];
     FLOAT SampleExtent[4], SampleOrigin[4];
-    FLOAT FrameKey[4], FrameClient[4], FrameButtons[4];
+    FLOAT FrameKey[4], FrameClient[4], FrameButtons[4], SourceOrigin[4];
     FLOAT Taps[33][4];
     FLOAT SourceScale[4];
 };
@@ -736,6 +736,29 @@ BOOL ScansOutOutput(const WCHAR *DeviceName, const LUID &Luid)
     return Open.AdapterLuid.LowPart == Luid.LowPart && Open.AdapterLuid.HighPart == Luid.HighPart;
 }
 
+BOOL QueryPrimaryOutputAdapter(LUID *Luid)
+{
+    MONITORINFOEXW Info = {};
+    Info.cbSize = sizeof(Info);
+    if (!GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), reinterpret_cast<MONITORINFO *>(&Info)))
+        return FALSE;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
+    lstrcpynW(Open.DeviceName, Info.szDevice, ARRAYSIZE(Open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
+        return FALSE;
+    D3DKMT_CLOSEADAPTER Close = {};
+    Close.hAdapter = Open.hAdapter;
+    D3DKMTCloseAdapter(&Close);
+    *Luid = Open.AdapterLuid;
+    return TRUE;
+}
+
+BOOL ScansOutPrimaryOutput(const LUID &Luid)
+{
+    LUID Primary;
+    return QueryPrimaryOutputAdapter(&Primary) && Primary.LowPart == Luid.LowPart && Primary.HighPart == Luid.HighPart;
+}
+
 void SetNativeTraceProvider(IDXGIAdapter1 *Adapter)
 {
     DXGI_ADAPTER_DESC1 Desc = {};
@@ -770,35 +793,6 @@ void SetNativeTraceProvider(IDXGIAdapter1 *Adapter)
     }
     State.TraceProvider = Provider;
     DwmPresentTraceSetIcd(Control);
-}
-
-BOOL AnyAdapterHasNativeDriver()
-{
-    D3DKMT_ENUMADAPTERS2 Enumeration = {};
-    if (D3DKMTEnumAdapters2(&Enumeration) < 0 || Enumeration.NumAdapters == 0)
-        return FALSE;
-    const ULONG Capacity = Enumeration.NumAdapters;
-    D3DKMT_ADAPTERINFO *Adapters = static_cast<D3DKMT_ADAPTERINFO *>(
-        HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Capacity * sizeof(*Adapters)));
-    if (Adapters == NULL)
-        return FALSE;
-    Enumeration.pAdapters = Adapters;
-    BOOL Found = FALSE;
-    if (D3DKMTEnumAdapters2(&Enumeration) >= 0)
-    {
-        for (ULONG Index = 0; Index < Enumeration.NumAdapters && Index < Capacity; ++Index)
-        {
-            if (Adapters[Index].hAdapter == 0)
-                continue;
-            if (!Found && HasNativeDriver(Adapters[Index].AdapterLuid))
-                Found = TRUE;
-            D3DKMT_CLOSEADAPTER Close = {};
-            Close.hAdapter = Adapters[Index].hAdapter;
-            D3DKMTCloseAdapter(&Close);
-        }
-    }
-    HeapFree(GetProcessHeap(), 0, Adapters);
-    return Found;
 }
 
 BOOL CheckSharedSurfaceSupport()
@@ -1218,18 +1212,20 @@ BOOL SurfaceCurrent(const Surface *Slot, const DWM_WIN *Window)
 {
     return Slot->Image.Resource != NULL && Slot->Share == 0 &&
            Slot->Generation == Window->Generation &&
-           Slot->Image.Width == Window->cx && Slot->Image.Height == Window->cy;
+           Slot->Image.Width == (LONG)Window->BaseWidth && Slot->Image.Height == (LONG)Window->BaseHeight;
 }
 
 Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
 {
     if (Window->Generation == 0 || Window->BaseUpdateId == 0 ||
-        Window->cx <= 0 || Window->cy <= 0 ||
-        Window->BaseWidth != (ULONG)Window->cx || Window->BaseHeight != (ULONG)Window->cy ||
+        Window->cx <= 0 || Window->cy <= 0 || Window->SourceX < 0 || Window->SourceY < 0 ||
+        Window->BaseWidth > MAXLONG || Window->BaseHeight > MAXLONG ||
+        (LONGLONG)Window->BaseWidth < (LONGLONG)Window->SourceX + Window->cx ||
+        (LONGLONG)Window->BaseHeight < (LONGLONG)Window->SourceY + Window->cy ||
         Window->BaseFormat != DWM_DX_FORMAT_B8G8R8A8_UNORM ||
         Window->Stride != Window->BasePitch || Window->Stride > MAXLONG ||
-        (ULONGLONG)Window->cx * sizeof(ULONG) > Window->Stride ||
-        (ULONGLONG)Window->Stride * Window->cy > MAXULONG_PTR)
+        (ULONGLONG)Window->BaseWidth * sizeof(ULONG) > Window->Stride ||
+        (ULONGLONG)Window->Stride * Window->BaseHeight > MAXULONG_PTR)
         return NULL;
 
     Surface *Slot = FindSurface(Window, FALSE);
@@ -1245,12 +1241,12 @@ Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
     if (!Current)
         RetainReplacedSurface(Slot, Window);
 
-    RECT Dirty = {0, 0, Window->cx, Window->cy};
+    RECT Dirty = {0, 0, (LONG)Window->BaseWidth, (LONG)Window->BaseHeight};
     if (Current && Slot->UpdateId == Window->BasePreviousUpdateId)
     {
         const RECTL *Bounds = &Window->BaseDirtyRect;
-        if (Bounds->left < 0 || Bounds->top < 0 || Bounds->right > Window->cx ||
-            Bounds->bottom > Window->cy || Bounds->left >= Bounds->right || Bounds->top >= Bounds->bottom)
+        if (Bounds->left < 0 || Bounds->top < 0 || Bounds->right > (LONG)Window->BaseWidth ||
+            Bounds->bottom > (LONG)Window->BaseHeight || Bounds->left >= Bounds->right || Bounds->top >= Bounds->bottom)
             return NULL;
         SetRect(&Dirty, Bounds->left, Bounds->top, Bounds->right, Bounds->bottom);
     }
@@ -1258,7 +1254,8 @@ Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
     BOOL Success;
     if (!Current)
     {
-        Success = CreateTexture(Slot->Image, Window->cx, Window->cy, FALSE, Pixels, Window->Stride);
+        Success = CreateTexture(Slot->Image, (LONG)Window->BaseWidth, (LONG)Window->BaseHeight, FALSE, Pixels,
+                                Window->Stride);
     }
     else
     {
@@ -1283,7 +1280,7 @@ Texture *UploadGdi(const DWM_WIN *Window, const BYTE *Pixels)
 
 ClientSource *ImportClientSource(const DWM_WIN *Window)
 {
-    if (Window->Generation == 0)
+    if (Window->DxGeneration == 0)
         return NULL;
     ClientSource *Found = NULL, *Available = NULL, *Oldest = NULL, *OwnerOldest = NULL;
     ULONG OwnerCount = 0;
@@ -1443,7 +1440,8 @@ Texture *Import(const DWM_WIN *Window, BOOL Client)
          (!Client || (Format != DWM_DX_FORMAT_R8G8B8A8_UNORM && Format != DWM_DX_FORMAT_R10G10B10A2_UNORM &&
                       Format != DWM_DX_FORMAT_R16G16B16A16_FLOAT))))
         return NULL;
-    if (!Client && (Width != (ULONG)Window->cx || Height != (ULONG)Window->cy))
+    if (!Client && ((LONGLONG)Width < (LONGLONG)Window->SourceX + Window->cx ||
+                    (LONGLONG)Height < (LONGLONG)Window->SourceY + Window->cy))
         return NULL;
     if (Client && ForeignAdapter(Window))
         return ImportForeign(Window, (DXGI_FORMAT)Format);
@@ -1742,6 +1740,13 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.SourceScale[0] = (FLOAT)Window->DxSourceWidth / Window->DxWidth;
         Data.SourceScale[1] = (FLOAT)Window->DxSourceHeight / Window->DxHeight;
     }
+    if (!Client)
+    {
+        Data.SourceOrigin[0] = (FLOAT)Window->SourceX;
+        Data.SourceOrigin[1] = (FLOAT)Window->SourceY;
+        Data.SourceOrigin[2] = (FLOAT)Window->BaseWidth;
+        Data.SourceOrigin[3] = (FLOAT)Window->BaseHeight;
+    }
     RECTL Interior;
     DwmFrameInterior(Window, &Interior);
     Data.ClientRect[0] = (FLOAT)Interior.left;
@@ -1762,10 +1767,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         ULONG Key = DwmFrameKey(Window);
         RECTL ButtonBounds;
 
-        Data.FrameKey[0] = ((Key >> 16) & 0xFFu) / 255.0f;
-        Data.FrameKey[1] = ((Key >> 8) & 0xFFu) / 255.0f;
-        Data.FrameKey[2] = (Key & 0xFFu) / 255.0f;
-        Data.FrameKey[3] = 1.0f;
+        SetColor(Data.FrameKey, RGB(Key >> 16, Key >> 8, Key));
         Buttons = FrameButtonsView(Window, Key, &ButtonBounds);
         if (Buttons != NULL)
         {
@@ -1847,7 +1849,8 @@ DwmD3dInitialize(LONG Width, LONG Height)
         return TRUE;
     if (Width <= 0 || Height <= 0)
         return FALSE;
-    if (!AnyAdapterHasNativeDriver())
+    LUID PrimaryAdapter;
+    if (!QueryPrimaryOutputAdapter(&PrimaryAdapter) || !HasNativeDriver(PrimaryAdapter))
         return FALSE;
     State.Width = Width;
     State.Height = Height;
@@ -1991,7 +1994,7 @@ DwmD3dShutdown(void)
 BOOL
 DwmD3dResize(LONG Width, LONG Height)
 {
-    if (!State.Active || Width <= 0 || Height <= 0)
+    if (!State.Active || Width <= 0 || Height <= 0 || !ScansOutPrimaryOutput(State.AdapterLuid))
         return FALSE;
     if (Width == State.Width && Height == State.Height)
         return TRUE;
@@ -2199,7 +2202,8 @@ OpaqueClientRect(const DWM_WIN *Window, RECT *Rect)
 {
     DWM_GPU_WINDOW_GEOMETRY Owner, Client;
 
-    if (Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || Window->AnimFlags != 0 ||
+    if (Window->Generation == 0 || Window->BaseUpdateId == 0 ||
+        Window->DxGlobalShare == 0 || Window->DxUpdateId == 0 || Window->AnimFlags != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
         (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA |
                                DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) ||
@@ -2495,7 +2499,6 @@ DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels, BOOL RefreshBackdro
         if (!Success)
             return FALSE;
     }
-    Data.SourceSize[2] = 1;
     return Draw(State.Canvas, Copy, State.Draw, Data, State.Backdrop.View);
 }
 
@@ -2723,7 +2726,7 @@ DwmD3dSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const ULONG *
 
 /* FIXME: the copy has no overlay plane, and it assumes the canvas origin is the device's. */
 BOOL
-DwmD3dMirrorCanvas(HDC Screen)
+DwmD3dMirrorCanvas(HDC Screen, ULONG ReadRequest)
 {
     if (!State.Active || State.Canvas.Resource == NULL)
         return FALSE;
@@ -2751,7 +2754,7 @@ DwmD3dMirrorCanvas(HDC Screen)
         Frame->Width = (ULONG)State.Width;
         Frame->Height = (ULONG)State.Height;
         Frame->Pitch = RowBytes;
-        Frame->Reserved = 0;
+        Frame->ReadRequest = ReadRequest;
         for (LONG Row = 0; Row < State.Height; ++Row)
             memcpy((BYTE *)(Frame + 1) + (ULONG)Row * RowBytes, (const BYTE *)Mapped.pData + (SIZE_T)Row * Mapped.RowPitch, RowBytes);
         Done = ExtEscape(Screen, DWM_ESCAPE_MIRROR_FRAME, (int)Bytes, (LPCSTR)Frame, 0, NULL) > 0;
@@ -2950,6 +2953,22 @@ DwmD3dEnd(void)
     State.FrameValid = TRUE;
     State.Scene.Valid = TRUE;
     return DWM_GPU_COMPLETE;
+}
+
+DWM_GPU_RESULT
+DwmD3dRetry(void)
+{
+    if (!State.Active)
+        return DWM_GPU_FAILED;
+    State.FrameValid = FALSE;
+    State.Scene.Valid = FALSE;
+    return DWM_GPU_RETRY;
+}
+
+BOOL
+DwmD3dOutputMoved(void)
+{
+    return State.Active && !ScansOutPrimaryOutput(State.AdapterLuid);
 }
 
 DWM_GPU_RESULT

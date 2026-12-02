@@ -267,7 +267,7 @@ NwifiFilterAttach(
     if (AttachParameters->MiniportMediaType != NdisMediumNative802_11)
         return NDIS_STATUS_NOT_SUPPORTED;
 
-    DPRINT1("NWIFI: attaching to '%wZ'\n", AttachParameters->BaseMiniportName);
+    DPRINT("NWIFI: attaching to '%wZ'\n", AttachParameters->BaseMiniportName);
 
     Adapter = (PNWIFI_ADAPTER)NwifiAllocate(sizeof(NWIFI_ADAPTER));
     if (Adapter == NULL)
@@ -275,6 +275,7 @@ NwifiFilterAttach(
 
     InitializeListHead(&Adapter->Link);
     NdisAllocateSpinLock(&Adapter->DataLock);
+    ExInitializeRundownProtection(&Adapter->Rundown);
     Adapter->FilterHandle = NdisFilterHandle;
     Adapter->State = NwifiStatePaused;
     Adapter->CurrentLookahead = ETH_MAX_FRAME;
@@ -326,14 +327,14 @@ NwifiFilterDetach(
     DPRINT1("NWIFI: detaching interface %u\n", Adapter->InterfaceIndex);
 
     Adapter->State = NwifiStateHalting;
-    if (Adapter->Announced)
-        NwifiMsmInterfaceRemoval(Adapter);
-    NwifiMsmDestroy(Adapter);
-
     NdisAcquireSpinLock(&gNwifi.AdapterLock);
     RemoveEntryList(&Adapter->Link);
     NdisReleaseSpinLock(&gNwifi.AdapterLock);
+    ExWaitForRundownProtectionRelease(&Adapter->Rundown);
 
+    if (Adapter->Announced)
+        NwifiMsmInterfaceRemoval(Adapter);
+    NwifiMsmDestroy(Adapter);
     NwifiDestroyAdapter(Adapter);
 }
 
@@ -372,7 +373,7 @@ NwifiPrepareLowerAdapter(
     if (Status != NDIS_STATUS_SUCCESS)
         DPRINT1("NWIFI: set lower packet filter failed 0x%08X\n", Status);
 
-    DPRINT1("NWIFI: interface %u MAC %02x:%02x:%02x:%02x:%02x:%02x ready\n",
+    DPRINT("NWIFI: interface %u MAC %02x:%02x:%02x:%02x:%02x:%02x ready\n",
             Adapter->InterfaceIndex,
             Adapter->MacAddress[0], Adapter->MacAddress[1], Adapter->MacAddress[2],
             Adapter->MacAddress[3], Adapter->MacAddress[4], Adapter->MacAddress[5]);

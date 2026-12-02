@@ -562,6 +562,48 @@ static SECURITY_STATUS ntlm_InitSessionSecurity(PNegoHelper helper)
     return SEC_E_OK;
 }
 
+static SECURITY_STATUS ntlm_HashChannelBindings(PSecBufferDesc pInput, BYTE *hash)
+{
+    const SEC_CHANNEL_BINDINGS *bindings = NULL;
+    const BYTE *base;
+    MD5_CTX ctx;
+    ULONG i, size = 0;
+
+    memset(hash, 0, 16);
+    for (i = 0; i < pInput->cBuffers; i++)
+    {
+        if ((pInput->pBuffers[i].BufferType & ~SECBUFFER_ATTRMASK) == SECBUFFER_CHANNEL_BINDINGS)
+        {
+            bindings = pInput->pBuffers[i].pvBuffer;
+            size = pInput->pBuffers[i].cbBuffer;
+            break;
+        }
+    }
+    if (!bindings)
+        return SEC_E_OK;
+    base = (const BYTE *)bindings;
+    if (size < sizeof(*bindings) ||
+        bindings->dwInitiatorOffset > size || bindings->cbInitiatorLength > size - bindings->dwInitiatorOffset ||
+        bindings->dwAcceptorOffset > size || bindings->cbAcceptorLength > size - bindings->dwAcceptorOffset ||
+        bindings->dwApplicationDataOffset > size ||
+        bindings->cbApplicationDataLength > size - bindings->dwApplicationDataOffset)
+    {
+        return SEC_E_INVALID_TOKEN;
+    }
+    MD5Init(&ctx);
+    MD5Update(&ctx, (const BYTE *)&bindings->dwInitiatorAddrType, sizeof(ULONG));
+    MD5Update(&ctx, (const BYTE *)&bindings->cbInitiatorLength, sizeof(ULONG));
+    MD5Update(&ctx, base + bindings->dwInitiatorOffset, bindings->cbInitiatorLength);
+    MD5Update(&ctx, (const BYTE *)&bindings->dwAcceptorAddrType, sizeof(ULONG));
+    MD5Update(&ctx, (const BYTE *)&bindings->cbAcceptorLength, sizeof(ULONG));
+    MD5Update(&ctx, base + bindings->dwAcceptorOffset, bindings->cbAcceptorLength);
+    MD5Update(&ctx, (const BYTE *)&bindings->cbApplicationDataLength, sizeof(ULONG));
+    MD5Update(&ctx, base + bindings->dwApplicationDataOffset, bindings->cbApplicationDataLength);
+    MD5Final(&ctx);
+    memcpy(hash, ctx.digest, 16);
+    return SEC_E_OK;
+}
+
 /***********************************************************************
  *              InitializeSecurityContextW
  */
@@ -591,7 +633,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
     if (!bin)
         return SEC_E_INSUFFICIENT_MEMORY;
 
-    if((phContext == NULL) && (pInput == NULL))
+    if(phContext == NULL)
     {
         TRACE("First time in ISC()\n");
 
@@ -706,6 +748,9 @@ SECURITY_STATUS SEC_ENTRY ntlm_InitializeSecurityContextW(
             ret = SEC_E_INVALID_TOKEN;
             goto isc_end;
         }
+
+        if((ret = ntlm_HashChannelBindings(pInput, helper->channel_bindings)) != SEC_E_OK)
+            goto isc_end;
 
         if((ret = NtlmBuildAuthenticate(helper, pInput->pBuffers[input_token_idx].pvBuffer,
                         pInput->pBuffers[input_token_idx].cbBuffer, bin, NTLM_MAX_BUF,
@@ -1152,7 +1197,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_QueryContextAttributesA(PCtxtHandle phContext,
 /***********************************************************************
  *              ImpersonateSecurityContext
  */
-static SECURITY_STATUS SEC_ENTRY ntlm_ImpersonateSecurityContext(PCtxtHandle phContext)
+SECURITY_STATUS SEC_ENTRY ntlm_ImpersonateSecurityContext(PCtxtHandle phContext)
 {
     PNegoHelper helper;
     BOOL ret;
@@ -1176,13 +1221,33 @@ static SECURITY_STATUS SEC_ENTRY ntlm_ImpersonateSecurityContext(PCtxtHandle phC
 /***********************************************************************
  *              RevertSecurityContext
  */
-static SECURITY_STATUS SEC_ENTRY ntlm_RevertSecurityContext(PCtxtHandle phContext)
+SECURITY_STATUS SEC_ENTRY ntlm_RevertSecurityContext(PCtxtHandle phContext)
 {
     TRACE("%p\n", phContext);
     if (!phContext)
         return SEC_E_INVALID_HANDLE;
 
     return RevertToSelf() ? SEC_E_OK : SEC_E_NO_IMPERSONATION;
+}
+
+SECURITY_STATUS SEC_ENTRY ntlm_QuerySecurityContextToken(PCtxtHandle phContext, HANDLE *phToken)
+{
+    PNegoHelper helper;
+
+    TRACE("%p %p\n", phContext, phToken);
+    if (!phContext || !phToken)
+        return SEC_E_INVALID_HANDLE;
+
+    helper = (PNegoHelper)phContext->dwLower;
+    if (!helper || helper->mode != NTLM_SERVER || !helper->crypt.ntlm.a4i)
+        return SEC_E_INVALID_HANDLE;
+    if (!helper->token)
+        return SEC_E_NO_IMPERSONATION;
+
+    if (!DuplicateHandle(GetCurrentProcess(), helper->token, GetCurrentProcess(), phToken, 0, FALSE,
+                         DUPLICATE_SAME_ACCESS))
+        return SEC_E_INSUFFICIENT_MEMORY;
+    return SEC_E_OK;
 }
 
 
@@ -1367,6 +1432,7 @@ SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
     SecBufferDesc local_desc;
     PSecBuffer     local_buff;
     BYTE          local_sig[16];
+    ULONG         sig_start;
 
     TRACE("%p %p %d %p\n", phContext, pMessage, MessageSeqNo, pfQOP);
     if(!phContext)
@@ -1388,6 +1454,8 @@ SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
     TRACE("Negotiated flags: 0x%08x\n", helper->neg_flags);
 
     local_buff = HeapAlloc(GetProcessHeap(), 0, pMessage->cBuffers * sizeof(SecBuffer));
+    if(!local_buff)
+        return SEC_E_INSUFFICIENT_MEMORY;
 
     local_desc.ulVersion = SECBUFFER_VERSION;
     local_desc.cBuffers = pMessage->cBuffers;
@@ -1410,10 +1478,16 @@ SECURITY_STATUS SEC_ENTRY ntlm_VerifySignature(PCtxtHandle phContext,
     }
 
     if((ret = ntlm_CreateSignature(helper, &local_desc, token_idx, NTLM_RECV, TRUE)) != SEC_E_OK)
+    {
+        HeapFree(GetProcessHeap(), 0, local_buff);
         return ret;
+    }
 
-    if(memcmp(((PBYTE)local_buff[token_idx].pvBuffer) + 8,
-                ((PBYTE)pMessage->pBuffers[token_idx].pvBuffer) + 8, 8))
+    sig_start = (helper->neg_flags & NTLMSSP_NEGOTIATE_NTLM2 && helper->neg_flags & NTLMSSP_NEGOTIATE_SIGN) ? 4 : 8;
+    if(*(const UNALIGNED ULONG *)pMessage->pBuffers[token_idx].pvBuffer != 1)
+        ret = SEC_E_INVALID_TOKEN;
+    else if(memcmp(((PBYTE)local_buff[token_idx].pvBuffer) + sig_start,
+                ((PBYTE)pMessage->pBuffers[token_idx].pvBuffer) + sig_start, 16 - sig_start))
         ret = SEC_E_MESSAGE_ALTERED;
     else
         ret = SEC_E_OK;
@@ -1606,7 +1680,7 @@ static const SecurityFunctionTableA ntlmTableA = {
     NULL,   /* ImportSecurityContextA */
     NULL,   /* AddCredentialsA */
     NULL,   /* Reserved8 */
-    NULL,   /* QuerySecurityContextToken */
+    ntlm_QuerySecurityContextToken,     /* QuerySecurityContextToken */
     ntlm_EncryptMessage,                /* EncryptMessage */
     ntlm_DecryptMessage,                /* DecryptMessage */
     NULL,   /* SetContextAttributesA */
@@ -1637,7 +1711,7 @@ static const SecurityFunctionTableW ntlmTableW = {
     NULL,   /* ImportSecurityContextW */
     NULL,   /* AddCredentialsW */
     NULL,   /* Reserved8 */
-    NULL,   /* QuerySecurityContextToken */
+    ntlm_QuerySecurityContextToken,     /* QuerySecurityContextToken */
     ntlm_EncryptMessage,                /* EncryptMessage */
     ntlm_DecryptMessage,                /* DecryptMessage */
     NULL,   /* SetContextAttributesW */

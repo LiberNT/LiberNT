@@ -253,6 +253,7 @@ MmAccessFaultEx(
     {
         Process->Vm.Instance.PageFaultCount++;
         Process->Vm.Instance.WorkingSetSize = (ULONG)MI_ATOMIC_READ64(&Space->ResidentPages);
+        Process->Vm.Instance.WorkingSetPrivateSize = (SIZE_T)MI_ATOMIC_READ64(&Space->ResidentPrivatePages);
         Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Space->PrivatePages);
 
         if (Process->Vm.Instance.WorkingSetSize > Process->Vm.Instance.PeakWorkingSetSize)
@@ -269,7 +270,7 @@ MmAccessFaultEx(
         Status = STATUS_IN_PAGE_ERROR;
 
     if (!NT_SUCCESS(Status) && Process == NULL)
-        DbgPrint("Kernel page fault at %p, access %u, not resolved: %08lx\n", Address, (ULONG)Access, Status);
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "Kernel page fault at %p, access %u, not resolved: %08lx\n", Address, (ULONG)Access, Status);
 
     return Status;
 }

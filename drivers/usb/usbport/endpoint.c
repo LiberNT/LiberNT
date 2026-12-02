@@ -952,6 +952,9 @@ USBPORT_ClosePipe(IN PUSBPORT_DEVICE_HANDLE DeviceHandle,
         }
     }
 
+    USBPORT_DetachDumpEndpoint(FdoExtension->Aux.DumpContext, Endpoint);
+    USBPORT_DetachDumpEndpoint(FdoExtension->Aux.KeyboardContext, Endpoint);
+
     KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
 
     while (TRUE)
@@ -1542,7 +1545,7 @@ USBPORT_OpenPipe(IN PDEVICE_OBJECT FdoDevice,
         {
             HeaderBuffer = USBPORT_AllocateCommonBuffer(FdoDevice,
                                                         EndpointRequirements.HeaderBufferSize);
-            DPRINT1("USBPORT_OpenPipe: AllocateCommonBuffer done=%p IRQL=%lu\n",
+            DPRINT("USBPORT_OpenPipe: AllocateCommonBuffer done=%p IRQL=%lu\n",
                     HeaderBuffer, KeGetCurrentIrql());
         }
         else

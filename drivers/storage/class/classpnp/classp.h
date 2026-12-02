@@ -867,6 +867,7 @@ struct _CLASS_PRIVATE_FDO_DATA {
         /*
          *  Logging fields for ForceUnitAccess and Flush
          */
+        KSPIN_LOCK DbgFlushLock;
         BOOLEAN DbgInitFlushLogging;         // must reset this to 1 for each logging session
         ULONG DbgNumIORequests;
         ULONG DbgNumFUAs;       // num I/O requests with ForceUnitAccess bit set
@@ -1302,6 +1303,26 @@ ClasspGetCurrentTime(
 #endif
 
     return currentTime;
+}
+
+C_ASSERT(FIELD_OFFSET(CLASS_PRIVATE_FDO_DATA, LastNonIdleIoTime) % sizeof(LONG64) == 0);
+C_ASSERT(FIELD_OFFSET(CLASS_PRIVATE_FDO_DATA, LastIoCompletionTime) % sizeof(LONG64) == 0);
+
+FORCEINLINE
+LONGLONG
+ClasspRecordIoTime(
+    _Inout_ PLARGE_INTEGER Timestamp,
+    _In_ LARGE_INTEGER CurrentTime)
+{
+    LONGLONG Previous = InterlockedCompareExchange64(&Timestamp->QuadPart, 0, 0);
+    while (Previous < CurrentTime.QuadPart)
+    {
+        LONGLONG Observed = InterlockedCompareExchange64(&Timestamp->QuadPart, CurrentTime.QuadPart, Previous);
+        if (Observed == Previous)
+            break;
+        Previous = Observed;
+    }
+    return Previous;
 }
 
 FORCEINLINE

@@ -25,6 +25,7 @@ DBG_DEFAULT_CHANNEL(UserIcon);
 SYSTEM_CURSORINFO gSysCursorInfo;
 
 PCURICON_OBJECT gcurFirst = NULL; // After all is done, this should be WINLOGO!
+static PCURICON_OBJECT gpcurSmallWindowIcon = NULL;
 
 //
 //   System Cursors
@@ -401,14 +402,19 @@ IntLoadSystenIcons(HICON hcur, DWORD id)
         ppi = PsGetCurrentProcessWin32Process();
 
         if (!(ppi->W32PF_flags & W32PF_CREATEDWINORDC))
+        {
+           UserDereferenceObject(pcur);
            return;
+        }
 
         // Set Small Window Icon and do not link.
         if ( id == OIC_INTERNAL_WINSMALL )
         {
             pcur->CURSORF_flags |= CURSORF_GLOBAL;
-            UserReferenceObject(pcur);
-            pcur->head.ppi = NULL;
+            UserClearProcMarkObjectOwner(pcur);
+            if (gpcurSmallWindowIcon)
+                UserDereferenceObject(gpcurSmallWindowIcon);
+            gpcurSmallWindowIcon = pcur;
             return;
         }
 
@@ -423,13 +429,45 @@ IntLoadSystenIcons(HICON hcur, DWORD id)
                 //  The active switch between LR shared and Global public.
                 //  This is hacked around to support this while at the initial system start up.
                 //
-                pcur->head.ppi = NULL;
+                UserClearProcMarkObjectOwner(pcur);
 
                 IntInsertCursorIntoList(pcur);
                 return;
             }
         }
+        UserDereferenceObject(pcur);
     }
+}
+
+static
+VOID
+IntReleaseSystemCurIcon(
+    _Inout_ PCURICON_OBJECT *ppcur)
+{
+    PCURICON_OBJECT pcur = *ppcur;
+
+    if (!pcur)
+        return;
+    *ppcur = NULL;
+    if (!UserObjectInDestroy(UserHMGetHandle(pcur)))
+        IntDestroyCurIconObject(pcur);
+    UserDereferenceObject(pcur);
+}
+
+VOID
+FASTCALL
+IntReleaseSessionCursors(VOID)
+{
+    UINT i;
+
+    ASSERT(UserIsEnteredExclusive());
+    IntSetCurrentCursorObject(NULL);
+    for (i = 0; i < RTL_NUMBER_OF(gasyscur); i++)
+        IntReleaseSystemCurIcon(&gasyscur[i].handle);
+    for (i = 0; i < RTL_NUMBER_OF(gasysico); i++)
+        IntReleaseSystemCurIcon(&gasysico[i].handle);
+    IntReleaseSystemCurIcon(&gpcurSmallWindowIcon);
+    ASSERT(gcurFirst == NULL);
 }
 
 PSYSTEM_CURSORINFO
@@ -743,6 +781,8 @@ NtUserGetIconInfo(
     NTSTATUS Status = STATUS_SUCCESS;
     BOOL Ret = FALSE;
     DWORD colorBpp = 0;
+    UNICODE_STRING Captured;
+    WCHAR awcModule[256];
 
     TRACE("Enter NtUserGetIconInfo\n");
 
@@ -857,17 +897,19 @@ NtUserGetIconInfo(
             _SEH2_TRY
             {
                 ProbeForWrite(lpModule, sizeof(UNICODE_STRING), 1);
+                Captured = *lpModule;
                 BufLen += sizeof(WCHAR);
-                if (BufLen > (lpModule->MaximumLength))
+                if (BufLen > Captured.MaximumLength)
                 {
                     lpModule->Length = 0;
                     lpModule->MaximumLength = BufLen;
                 }
                 else
                 {
-                    ProbeForWrite(lpModule->Buffer, lpModule->MaximumLength, 1);
-                    BufLen = lpModule->MaximumLength;
-                    RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, lpModule->Buffer, &BufLen);
+                    ProbeForWrite(Captured.Buffer, Captured.MaximumLength, 1);
+                    BufLen = min(Captured.MaximumLength, sizeof(awcModule));
+                    if (NT_SUCCESS(RtlQueryAtomInAtomTable(gAtomTable, CurIcon->atomModName, NULL, NULL, awcModule, &BufLen)))
+                        RtlCopyMemory(Captured.Buffer, awcModule, BufLen + sizeof(WCHAR));
                     lpModule->Length = BufLen;
                 }
             }
@@ -908,21 +950,22 @@ NtUserGetIconInfo(
             _SEH2_TRY
             {
                 ProbeForWrite(lpResName, sizeof(UNICODE_STRING), 1);
+                Captured = *lpResName;
                 if (IS_INTRESOURCE(CurIcon->strName.Buffer))
                 {
                     lpResName->Buffer = CurIcon->strName.Buffer;
                     lpResName->Length = 0;
                     lpResName->MaximumLength = 0;
                 }
-                else if (lpResName->MaximumLength < CurIcon->strName.MaximumLength)
+                else if (Captured.MaximumLength < CurIcon->strName.MaximumLength)
                 {
                     lpResName->Length = 0;
                     lpResName->MaximumLength = CurIcon->strName.MaximumLength;
                 }
                 else
                 {
-                    ProbeForWrite(lpResName->Buffer, lpResName->MaximumLength, 1);
-                    RtlCopyMemory(lpResName->Buffer, CurIcon->strName.Buffer, CurIcon->strName.Length);
+                    ProbeForWrite(Captured.Buffer, Captured.MaximumLength, 1);
+                    RtlCopyMemory(Captured.Buffer, CurIcon->strName.Buffer, CurIcon->strName.Length);
                     lpResName->Length = CurIcon->strName.Length;
                 }
             }
@@ -2758,7 +2801,7 @@ NtUserSetSystemCursor(
               {
                  gasyscur[i].handle = pcur;
                  pcur->CURSORF_flags |= CURSORF_GLOBAL;
-                 pcur->head.ppi = NULL;
+                 UserClearProcMarkObjectOwner(pcur);
                  IntInsertCursorIntoList(pcur);
                  /* The default server classes were registered before this
                   * cursor existed and could not resolve OCR_NORMAL then. */
@@ -2791,7 +2834,12 @@ NtUserSetSystemCursor(
            else
            {
                FIXME("Need to copy cursor data or do something! pcurOrig %p new pcur %p\n",pcurOrig,pcur);
+               UserDereferenceObject(pcur);
            }
+        }
+        else if (!Ret)
+        {
+           UserDereferenceObject(pcur);
         }
     }
 Exit:

@@ -14,6 +14,7 @@ add_compile_definitions(
 )
 
 add_library(ucrtbase SHARED
+    fmod.c
     printf.c
     stubs.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acosh.c
@@ -33,12 +34,14 @@ add_library(ucrtbase SHARED
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/erff.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/expm1f.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log2.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1p.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1pf.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainder.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remquo.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rint.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rintf.c
     ucrtbase_stubs.c
@@ -55,6 +58,10 @@ if(ARCH STREQUAL "arm64" AND ARM64EC_RUNTIME)
     set_source_files_properties(arm64ec_memory.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 elseif(ARCH STREQUAL "arm64")
     set_target_properties(ucrtbase PROPERTIES REACTOS_LSE_ATOMICS lse_atomics_um)
+    if(NOT MSVC)
+        target_link_libraries(ucrtbase loadconfig)
+        target_link_options(ucrtbase PRIVATE -Wl,-u,_load_config_used)
+    endif()
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")

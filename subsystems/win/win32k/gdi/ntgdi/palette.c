@@ -122,6 +122,23 @@ InitPaletteImpl(VOID)
     return STATUS_SUCCESS;
 }
 
+VOID
+NTAPI
+FreePaletteImpl(VOID)
+{
+    RtlZeroMemory(appalSurfaceDefault, sizeof(appalSurfaceDefault));
+    if (gppalMono)
+    {
+        PALETTE_ShareUnlockPalette(gppalMono);
+        gppalMono = NULL;
+    }
+    if (gppalDefault)
+    {
+        PALETTE_ShareUnlockPalette(gppalDefault);
+        gppalDefault = NULL;
+    }
+}
+
 
 PPALETTE
 NTAPI
@@ -1306,6 +1323,11 @@ NtGdiEngCreatePalette(
     else
     {
         pulcSafe = ExAllocatePoolWithTag(PagedPool, cColors * sizeof(ULONG), GDITAG_UMPD );
+        if (!pulcSafe)
+        {
+            EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
     }
 
         _SEH2_TRY
@@ -1334,6 +1356,9 @@ APIENTRY
 NtGdiEngDeletePalette(
     _In_ HPALETTE hPal)
 {
+    if (GreGetObjectOwner(hPal) != GDI_OBJ_HMGR_POWNED)
+        return FALSE;
+
     return EngDeletePalette(hPal);
 }
 

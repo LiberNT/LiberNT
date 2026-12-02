@@ -1684,7 +1684,7 @@ static void do_ndr_async_client_call( const MIDL_STUB_DESC *pStubDesc, PFORMAT_S
     RPC_STATUS status;
 
     /* Later NDR language versions probably won't be backwards compatible */
-    if (pStubDesc->Version > 0x60001)
+    if (pStubDesc->Version > 0x60002)
     {
         FIXME("Incompatible stub description version: 0x%lx\n", pStubDesc->Version);
         RpcRaiseException(RPC_X_WRONG_STUB_VERSION);

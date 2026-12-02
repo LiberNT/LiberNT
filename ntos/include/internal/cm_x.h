@@ -23,11 +23,19 @@
 #define CMP_ASSERT_KCB_LOCK(Kcb) ASSERT(CmpIsKcbLockedExclusive(Kcb) || CmpTestRegistryLockExclusive())
 
 FORCEINLINE
+PKTHREAD
+CmpKcbLockOwner(
+    _In_ PCM_KEY_HASH_TABLE_ENTRY Entry)
+{
+    return ReadPointerAcquire((PVOID const volatile *)&Entry->Owner);
+}
+
+FORCEINLINE
 BOOLEAN
 CmpIsKcbLockedExclusive(
     _In_ PCM_KEY_CONTROL_BLOCK Kcb)
 {
-    return (BOOLEAN)(GET_HASH_ENTRY(CmpCacheTable, Kcb->ConvKey)->Owner == KeGetCurrentThread());
+    return (BOOLEAN)(CmpKcbLockOwner(GET_HASH_ENTRY(CmpCacheTable, Kcb->ConvKey)) == KeGetCurrentThread());
 }
 
 FORCEINLINE
@@ -43,10 +51,11 @@ VOID
 CmpAcquireKcbLockExclusiveByIndex(
     _In_ ULONG Index)
 {
-    ASSERT(CmpCacheTable[Index].Owner != KeGetCurrentThread());
+    PCM_KEY_HASH_TABLE_ENTRY Entry = &CmpCacheTable[Index];
 
-    ExAcquirePushLockExclusive(&CmpCacheTable[Index].Lock);
-    CmpCacheTable[Index].Owner = KeGetCurrentThread();
+    ASSERT(CmpKcbLockOwner(Entry) != KeGetCurrentThread());
+    ExAcquirePushLockExclusive(&Entry->Lock);
+    InterlockedExchangePointer((PVOID volatile *)&Entry->Owner, KeGetCurrentThread());
 }
 
 FORCEINLINE
@@ -73,12 +82,12 @@ CmpTryToAcquireKcbLockExclusiveByKey(
     PCM_KEY_HASH_TABLE_ENTRY Entry = GET_HASH_ENTRY(CmpCacheTable, ConvKey);
 
     /* For a caller that already holds a lock ordered after the KCB locks */
-    ASSERT(Entry->Owner != KeGetCurrentThread());
+    ASSERT(CmpKcbLockOwner(Entry) != KeGetCurrentThread());
 
     if (!ExTryToAcquirePushLockExclusive(&Entry->Lock))
         return FALSE;
 
-    Entry->Owner = KeGetCurrentThread();
+    InterlockedExchangePointer((PVOID volatile *)&Entry->Owner, KeGetCurrentThread());
     return TRUE;
 }
 
@@ -87,8 +96,15 @@ VOID
 CmpReleaseKcbLockByIndex(
     _In_ ULONG Index)
 {
-    CmpCacheTable[Index].Owner = NULL;
-    ExReleasePushLock(&CmpCacheTable[Index].Lock);
+    PCM_KEY_HASH_TABLE_ENTRY Entry = &CmpCacheTable[Index];
+    PKTHREAD Owner = CmpKcbLockOwner(Entry);
+
+    if (Owner != NULL)
+    {
+        ASSERT(Owner == KeGetCurrentThread());
+        InterlockedExchangePointer((PVOID volatile *)&Entry->Owner, NULL);
+    }
+    ExReleasePushLock(&Entry->Lock);
 }
 
 FORCEINLINE

@@ -40,6 +40,8 @@ typedef struct _SEP_ACE_PLAN
     ACCESS_MASK AccessMask;
     PSID Sid;
     ULONG Size;
+    BOOLEAN Split;
+    UCHAR SplitFlags;
 } SEP_ACE_PLAN;
 
 #define SEP_ACE_INHERIT_FLAGS                                                 \
@@ -112,6 +114,7 @@ SepPlanAce(
             {
                 /* It applies to this container, and still reaches past it */
                 Plan->AceFlags &= ~INHERIT_ONLY_ACE;
+                Plan->Split = (Ace->AceFlags & (INHERIT_ONLY_ACE | NO_PROPAGATE_INHERIT_ACE)) == INHERIT_ONLY_ACE;
             }
             else
             {
@@ -145,7 +148,11 @@ SepPlanAce(
         else Plan->AceFlags &= ~INHERITED_ACE;
     }
 
-    if (!SepAceIsPlain(Ace->AceType)) return;
+    if (!SepAceIsPlain(Ace->AceType))
+    {
+        Plan->Split = FALSE;
+        return;
+    }
 
     Sid = (PSID)&((PKNOWN_ACE)Ace)->SidStart;
 
@@ -163,12 +170,20 @@ SepPlanAce(
 
     if (IsInherited)
     {
+        if (!(Plan->AceFlags & INHERIT_ONLY_ACE) && Ace->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+            Plan->AccessMask &= GenericMapping->GenericAll;
 
         /* What the creator was promised becomes the creator's */
         if (Owner != NULL && RtlEqualSid(Sid, SeCreatorOwnerSid))
             Plan->Sid = Owner;
         else if (Group != NULL && RtlEqualSid(Sid, SeCreatorGroupSid))
             Plan->Sid = Group;
+
+        if (Plan->Split)
+        {
+            Plan->SplitFlags = Plan->AceFlags | INHERIT_ONLY_ACE;
+            Plan->AceFlags &= ~SEP_ACE_INHERIT_FLAGS;
+        }
     }
 
     Plan->Size = (ULONG)(FIELD_OFFSET(KNOWN_ACE, SidStart) +
@@ -496,6 +511,11 @@ SepPropagateAcl(
 
         Required += Plan.Size;
         AceCount++;
+        if (Plan.Split)
+        {
+            Required += Ace->AceSize;
+            AceCount++;
+        }
     }
 
     if (Required > MAXUSHORT) return STATUS_ALLOTTED_SPACE_EXCEEDED;
@@ -543,6 +563,14 @@ SepPropagateAcl(
         Copy->Header.AceSize = (USHORT)Plan.Size;
 
         Offset += Plan.Size;
+
+        if (Plan.Split)
+        {
+            Copy = (PKNOWN_ACE)((PUCHAR)AclDest + Offset);
+            RtlCopyMemory(Copy, Ace, Ace->AceSize);
+            Copy->Header.AceFlags = Plan.SplitFlags;
+            Offset += Ace->AceSize;
+        }
     }
 
     AclDest->AclSize = (USHORT)Required;

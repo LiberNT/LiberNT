@@ -52,6 +52,7 @@
 #include <ntfs_linux.h>
 extern "C" {
 #include <expandcore.h>
+#include <wimboot.h>
 }
 
 struct NtfsDirectoryName
@@ -2327,8 +2328,15 @@ struct SecurityRule
 {
     bool Directory;
     bool Recursive;
+    bool Component;
     std::string Path;
     std::vector<UCHAR> Descriptor;
+};
+
+struct SecurityPolicy
+{
+    std::vector<SecurityRule> Rules;
+    std::unordered_set<std::string> Components;
 };
 
 static bool
@@ -2623,16 +2631,55 @@ SecurityRulePath(const std::string& Input)
 }
 
 static bool
-LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
+LoadComponentList(const char* PolicyPath,
+                  const std::string& Name,
+                  std::unordered_set<std::string>& Components)
+{
+    std::string ListPath = Name;
+    const char* Slash = strrchr(PolicyPath, '/');
+    FILE* List;
+    char* Line = NULL;
+    size_t Capacity = 0;
+    ssize_t Length;
+    bool Result;
+
+    if (Slash && !ListPath.empty() && ListPath.front() != '/')
+        ListPath.insert(0, PolicyPath, (size_t)(Slash - PolicyPath) + 1);
+    List = fopen(ListPath.c_str(), "rb");
+    if (!List)
+    {
+        fprintf(stderr, "%s: %s\n", ListPath.c_str(), strerror(errno));
+        return false;
+    }
+    while ((Length = getline(&Line, &Capacity, List)) >= 0)
+    {
+        while (Length > 0 &&
+               (Line[Length - 1] == '\n' ||
+                Line[Length - 1] == '\r' ||
+                Line[Length - 1] == ' '))
+        {
+            Line[--Length] = '\0';
+        }
+        if (Length != 0)
+            Components.insert(SecurityRulePath(Line));
+    }
+    Result = feof(List) != 0;
+    free(Line);
+    fclose(List);
+    return Result;
+}
+
+static bool
+LoadSecurityRules(const char* PolicyPath, SecurityPolicy& Policy)
 {
     std::unordered_map<std::string, std::string> Definitions;
-    FILE* Policy = fopen(PolicyPath, "rb");
+    FILE* PolicyFile = fopen(PolicyPath, "rb");
     char* Line = NULL;
     size_t Capacity = 0;
     unsigned long LineNumber = 0;
     bool Result = false;
 
-    if (!Policy)
+    if (!PolicyFile)
     {
         fprintf(stderr, "%s: %s\n", PolicyPath, strerror(errno));
         return false;
@@ -2649,10 +2696,10 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
         ssize_t Length;
         size_t Open;
 
-        Length = getline(&Line, &Capacity, Policy);
+        Length = getline(&Line, &Capacity, PolicyFile);
         if (Length < 0)
         {
-            Result = feof(Policy) != 0;
+            Result = feof(PolicyFile) != 0;
             break;
         }
         LineNumber++;
@@ -2665,6 +2712,12 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
         }
         if (Length == 0)
             continue;
+        if (strncmp(Line, "componentlist ", 14) == 0)
+        {
+            if (!LoadComponentList(PolicyPath, Line + 14, Policy.Components))
+                break;
+            continue;
+        }
 
         Separator = strchr(Line, '=');
         Space = strchr(Line, ' ');
@@ -2695,15 +2748,16 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
         }
         if (Kind == "dir" || Kind == "dirs")
             Rule.Directory = true;
-        else if (Kind == "file" || Kind == "files")
+        else if (Kind == "file" || Kind == "files" || Kind == "components")
             Rule.Directory = false;
         else
             break;
         Rule.Recursive = Kind.back() == 's';
+        Rule.Component = Kind == "components";
         Rule.Path = SecurityRulePath(Name);
         if (!ParseSddl(Value, Rule.Descriptor))
             break;
-        Rules.push_back(std::move(Rule));
+        Policy.Rules.push_back(std::move(Rule));
     }
 
     if (!Result)
@@ -2714,20 +2768,23 @@ LoadSecurityRules(const char* PolicyPath, std::vector<SecurityRule>& Rules)
                 LineNumber);
     }
     free(Line);
-    fclose(Policy);
+    fclose(PolicyFile);
     return Result;
 }
 
 static const SecurityRule*
-FindSecurityRule(const std::vector<SecurityRule>& Rules,
+FindSecurityRule(const SecurityPolicy& Policy,
                  const std::string& Path,
                  bool Directory)
 {
     const SecurityRule* Best = NULL;
 
-    for (const SecurityRule& Rule : Rules)
+    for (const SecurityRule& Rule : Policy.Rules)
     {
         if (Rule.Directory != Directory)
+            continue;
+        assert(!Rule.Component || (Rule.Recursive && !Rule.Directory));
+        if (Rule.Component && Policy.Components.count(Path) == 0)
             continue;
         if (!Rule.Recursive)
         {
@@ -2735,8 +2792,13 @@ FindSecurityRule(const std::vector<SecurityRule>& Rules,
                 Best = &Rule;
             continue;
         }
-        if (Best && (!Best->Recursive || Best->Path.size() > Rule.Path.size()))
+        if (Best &&
+            (!Best->Recursive ||
+             Best->Path.size() > Rule.Path.size() ||
+             (Best->Path.size() == Rule.Path.size() && Best->Component)))
+        {
             continue;
+        }
         if (Rule.Path.empty()
                 ? !Path.empty()
                 : (Path.size() > Rule.Path.size() &&
@@ -2751,7 +2813,7 @@ FindSecurityRule(const std::vector<SecurityRule>& Rules,
 
 static NTSTATUS
 ApplySecurityRules(NtfsFuseState* State,
-                   const std::vector<SecurityRule>& Rules,
+                   const SecurityPolicy& Policy,
                    const std::string& Path,
                    bool IsDirectory)
 {
@@ -2765,7 +2827,7 @@ ApplySecurityRules(NtfsFuseState* State,
     Status = Lookup(State->Volume, Path.empty() ? "/" : Path.c_str(), &File);
     if (NT_SUCCESS(Status))
     {
-        Rule = FindSecurityRule(Rules, SecurityRulePath(Path), IsDirectory);
+        Rule = FindSecurityRule(Policy, SecurityRulePath(Path), IsDirectory);
         if (Rule)
         {
             Status = NtfsFileRecordSetSecurityDescriptor(
@@ -2818,7 +2880,7 @@ ApplySecurityRules(NtfsFuseState* State,
 
     for (const auto& Child : Children)
     {
-        Status = ApplySecurityRules(State, Rules, Child.first, Child.second);
+        Status = ApplySecurityRules(State, Policy, Child.first, Child.second);
         if (!NT_SUCCESS(Status))
             return Status;
     }
@@ -2828,11 +2890,11 @@ ApplySecurityRules(NtfsFuseState* State,
 static int
 ApplySecurityFromPolicy(NtfsFuseState* State, const char* PolicyPath)
 {
-    std::vector<SecurityRule> Rules;
+    SecurityPolicy Policy;
 
-    if (!LoadSecurityRules(PolicyPath, Rules))
+    if (!LoadSecurityRules(PolicyPath, Policy))
         return 1;
-    return NT_SUCCESS(ApplySecurityRules(State, Rules, std::string(), true))
+    return NT_SUCCESS(ApplySecurityRules(State, Policy, std::string(), true))
         ? 0
         : 1;
 }
@@ -3018,6 +3080,12 @@ Done:
     return Status;
 }
 
+#ifndef FILE_ATTRIBUTE_READONLY
+#define FILE_ATTRIBUTE_READONLY 0x00000001
+#endif
+#ifndef FILE_ATTRIBUTE_HIDDEN
+#define FILE_ATTRIBUTE_HIDDEN 0x00000002
+#endif
 #ifndef FILE_ATTRIBUTE_SYSTEM
 #define FILE_ATTRIBUTE_SYSTEM 0x00000004
 #endif
@@ -3340,6 +3408,195 @@ AddLinuxTreeFromList(NtfsFuseState* State,
     fclose(List);
     fprintf(stderr, "%s: %lu entries, %lu failures\n", ListPath, LineNumber, Failures);
     return Failures ? 1 : 0;
+}
+
+struct WimPointerState
+{
+    NtfsFuseState* State;
+    const WIMBOOT_IMAGE* Image;
+    NTSTATUS Status;
+    std::string FailedPath;
+};
+
+static void*
+WimAllocate(size_t Size, void* Context)
+{
+    (void)Context;
+    return malloc(Size);
+}
+
+static void
+WimFree(void* Pointer, void* Context)
+{
+    (void)Context;
+    free(Pointer);
+}
+
+static int
+AddWimEntry(void* Context, const WIMBOOT_ENTRY* Entry)
+{
+    WimPointerState* Pointers = static_cast<WimPointerState*>(Context);
+    UCHAR Reparse[WIMBOOT_POINTER_SIZE];
+    std::vector<WCHAR> NtfsPath;
+
+    if (Entry->IsDirectory)
+    {
+        Pointers->Status = EnsureImageDirectory(Pointers->State, Entry->Path, FALSE);
+    }
+    else if (!Utf8ToNtfsPath(Entry->Path, NtfsPath) || NtfsPath.size() < 2)
+    {
+        Pointers->Status = STATUS_OBJECT_NAME_INVALID;
+    }
+    else if (Entry->Size == 0)
+    {
+        PNtfsFileRecord File = NULL;
+
+        Pointers->Status = NtfsMasterFileTableCreateFile(
+            NtfsVolumeGetMft(Pointers->State->Volume),
+            NtfsPath.data(),
+            (ULONG)(NtfsPath.size() - 1),
+            FALSE,
+            Entry->Attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM),
+            &File);
+        NtfsFileRecordDestroy(File);
+    }
+    else
+    {
+        WimBootPointer(Reparse, Pointers->Image, Entry);
+        Pointers->Status = NtfsMasterFileTableCreateWofFile(
+            NtfsVolumeGetMft(Pointers->State->Volume),
+            NtfsPath.data(),
+            (ULONG)(NtfsPath.size() - 1),
+            Entry->Attributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM),
+            Entry->Size,
+            Reparse,
+            sizeof(Reparse));
+    }
+
+    if (!NT_SUCCESS(Pointers->Status))
+    {
+        Pointers->FailedPath = Entry->Path;
+        return 1;
+    }
+    return 0;
+}
+
+static int
+AddWimImage(NtfsFuseState* State,
+            const char* WimPath,
+            const char* ImagePath,
+            uint64_t PartitionOffset,
+            uint32_t DiskSignature)
+{
+    static const char OverlayDirectory[] = "System Volume Information";
+    static const char OverlayPath[] = "System Volume Information/WimOverlay.dat";
+    WimCoreAllocator Allocator = { WimAllocate, WimFree, NULL };
+    std::vector<UCHAR> CopyBuffer(1024 * 1024);
+    std::string WimImagePath = NormalizeImagePath(ImagePath);
+    std::string Overlay(4096, '\0');
+    std::vector<WCHAR> OverlayName;
+    std::vector<char> Data;
+    WimPointerState Pointers;
+    PNtfsFileRecord File = NULL;
+    WIMBOOT_IMAGE Image = {};
+    WimCoreCtx Wim;
+    uint32_t OverlayLength = 0;
+    size_t Separator;
+    NTSTATUS Status;
+    FILE* Host;
+    long Size;
+    int Result;
+
+    Status = Lookup(State->Volume, OverlayPath, &File);
+    NtfsFileRecordDestroy(File);
+    if (Status != STATUS_NOT_FOUND)
+    {
+        /* TODO: add a WIM to a volume that already has one registered */
+        fprintf(stderr, "%s: the volume already has a WIM overlay\n", OverlayPath);
+        return 1;
+    }
+
+    Host = fopen(WimPath, "rb");
+    if (!Host || fseek(Host, 0, SEEK_END) != 0 || (Size = ftell(Host)) <= 0 || fseek(Host, 0, SEEK_SET) != 0)
+    {
+        fprintf(stderr, "%s: %s\n", WimPath, strerror(errno));
+        if (Host)
+            fclose(Host);
+        return 1;
+    }
+    Data.resize((size_t)Size);
+    Result = fread(Data.data(), 1, Data.size(), Host) == Data.size() ? WIMBOOT_OK : WIMBOOT_IO_ERROR;
+    fclose(Host);
+
+    wimcore_init(&Wim);
+    if (Result == WIMBOOT_OK)
+        Result = wimcore_open_memory(&Wim, &Allocator, Data.data(), Data.size()) == 0 ? WIMBOOT_OK : WIMBOOT_BAD_WIM;
+    if (Result == WIMBOOT_OK)
+        Result = WimBootOpen(&Wim, &Image);
+    if (Result == WIMBOOT_OK && !WimImagePath.empty() &&
+        Utf8ToNtfsString(("\\" + WimImagePath).c_str(), false, false, OverlayName))
+    {
+        for (WCHAR& Character : OverlayName)
+        {
+            if (Character == L'/')
+                Character = L'\\';
+        }
+        OverlayLength = WimBootOverlay(reinterpret_cast<uint8_t*>(&Overlay[0]),
+                                       (uint32_t)Overlay.size(),
+                                       &Image,
+                                       reinterpret_cast<const uint16_t*>(OverlayName.data()),
+                                       PartitionOffset,
+                                       DiskSignature);
+    }
+    if (Result != WIMBOOT_OK || OverlayLength == 0)
+    {
+        fprintf(stderr, "%s: the WIM image cannot be used (%d)\n", WimPath, Result);
+        wimcore_close(&Wim);
+        return 1;
+    }
+    Overlay.resize(OverlayLength);
+
+    Separator = WimImagePath.rfind('/');
+    Status = Separator == std::string::npos
+        ? STATUS_SUCCESS
+        : EnsureImageDirectory(State, WimImagePath.substr(0, Separator), FALSE);
+    if (NT_SUCCESS(Status))
+        Status = PrepareImageFile(State, WimImagePath);
+    if (NT_SUCCESS(Status))
+        Status = CopyHostFileToImage(State, WimImagePath, WimPath, CopyBuffer);
+    if (NT_SUCCESS(Status))
+        Status = EnsureImageDirectory(State, OverlayDirectory, FALSE);
+    if (NT_SUCCESS(Status))
+        Status = PrepareImageFile(State, OverlayPath);
+    if (NT_SUCCESS(Status))
+        Status = WriteImageBytes(State, OverlayPath, Overlay);
+    if (!NT_SUCCESS(Status))
+    {
+        fprintf(stderr, "%s: ntfslib status 0x%08" PRIx32 " (%s)\n",
+                WimImagePath.c_str(), (uint32_t)Status, strerror(NtStatusToErrno(Status)));
+        wimcore_close(&Wim);
+        return 1;
+    }
+
+    Pointers.State = State;
+    Pointers.Image = &Image;
+    Pointers.Status = STATUS_SUCCESS;
+    Result = WimBootWalk(&Wim, &Image, AddWimEntry, &Pointers);
+    wimcore_close(&Wim);
+    if (Result != WIMBOOT_OK)
+    {
+        if (!NT_SUCCESS(Pointers.Status))
+        {
+            fprintf(stderr, "%s: ntfslib status 0x%08" PRIx32 " (%s)\n",
+                    Pointers.FailedPath.c_str(), (uint32_t)Pointers.Status, strerror(NtStatusToErrno(Pointers.Status)));
+        }
+        else
+        {
+            fprintf(stderr, "%s: the WIM image cannot be used (%d)\n", WimPath, Result);
+        }
+        return 1;
+    }
+    return 0;
 }
 
 static int
@@ -7891,6 +8148,7 @@ PrintUsage(const char* Program)
             "  %s --link IMAGE EXISTING NEW\n"
             "  %s --write IMAGE PATH OFFSET SOURCE\n"
             "  %s --addfiles IMAGE LIST\n"
+            "  %s --addwim IMAGE WIM IMAGE_PATH PARTITION_OFFSET DISK_SIGNATURE\n"
             "  %s --add-lx IMAGE LIST\n"
             "  %s --truncate IMAGE PATH SIZE\n"
             "  %s --allocate IMAGE PATH SIZE\n"
@@ -7908,6 +8166,7 @@ PrintUsage(const char* Program)
             "  %s [--show-metadata] --streams IMAGE PATH\n"
             "  %s [--show-metadata] [--writable [--direct-io] [--writeback-cache|--write-through]]"
             " IMAGE MOUNTPOINT [FUSE options]\n",
+            Program,
             Program,
             Program,
             Program,
@@ -8718,6 +8977,39 @@ main(int Argc, char** Argv)
             return 1;
         }
         Result = AddFilesFromList(&State, Argv[First + 2]);
+        CloseImage(&State);
+        return Result;
+    }
+
+    if (strcmp(Argv[First], "--addwim") == 0)
+    {
+        ULONGLONG PartitionOffset = 0;
+        ULONGLONG DiskSignature = 0;
+
+        if (First + 6 != Argc ||
+            ShowMetadata ||
+            !ParseUnsigned(Argv[First + 4], ~(ULONGLONG)0, &PartitionOffset) ||
+            !ParseUnsigned(Argv[First + 5], MAXULONG, &DiskSignature))
+        {
+            PrintUsage(Argv[0]);
+            return 2;
+        }
+
+        Status = OpenImageWritable(Argv[First + 1], &State);
+        if (!NT_SUCCESS(Status))
+        {
+            fprintf(stderr,
+                    "%s: ntfslib status 0x%08" PRIx32 " (%s)\n",
+                    Argv[First + 1],
+                    (uint32_t)Status,
+                    strerror(NtStatusToErrno(Status)));
+            return 1;
+        }
+        Result = AddWimImage(&State,
+                             Argv[First + 2],
+                             Argv[First + 3],
+                             PartitionOffset,
+                             (uint32_t)DiskSignature);
         CloseImage(&State);
         return Result;
     }

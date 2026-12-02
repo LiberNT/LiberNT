@@ -37,7 +37,7 @@ MiI386BootAllocate(MI_I386_BOOT_ALLOCATOR *Allocator, PULONG Frame)
         Reserved->MemoryType = LoaderMemoryData;
         Reserved->BasePage = *Frame + 1;
         Reserved->PageCount = 0;
-        InsertHeadList(&Allocator->Loader->MemoryDescriptorListHead, &Reserved->ListEntry);
+        InsertHeadList(&Largest->ListEntry, &Reserved->ListEntry);
         Allocator->Last = Reserved;
     }
     Reserved->BasePage--;

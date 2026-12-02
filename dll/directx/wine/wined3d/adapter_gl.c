@@ -2225,6 +2225,14 @@ static enum wined3d_pci_device wined3d_guess_card(enum wined3d_feature_level fea
     if (*card_vendor == HW_VENDOR_BROADCOM)
         return wined3d_gpu_from_feature_level(card_vendor, feature_level);
 
+#ifdef __REACTOS__
+    if (*card_vendor == HW_VENDOR_SOFTWARE)
+    {
+        *card_vendor = HW_VENDOR_MICROSOFT;
+        return CARD_MICROSOFT_BASIC_RENDER;
+    }
+#endif
+
     for (i = 0; i < ARRAY_SIZE(card_vendor_table); ++i)
     {
         if (card_vendor_table[i].card_vendor != *card_vendor)
@@ -5409,6 +5417,10 @@ static BOOL wined3d_adapter_gl_init(struct wined3d_adapter_gl *adapter_gl,
     }
     TRACE("Reporting (fake) driver version 0x%08x-0x%08x.\n",
             driver_info->version_high, driver_info->version_low);
+#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+    adapter_gl->a.software_rasterizer = (wined3d_creation_flags & WINED3D_SOFTWARE_RASTERIZER)
+            && driver_info->vendor == HW_VENDOR_MICROSOFT && driver_info->device == CARD_MICROSOFT_BASIC_RENDER;
+#endif
 
     wined3d_adapter_init_fb_cfgs(adapter_gl, caps_gl_ctx.dc);
     /* We haven't found any suitable formats. This should only happen in

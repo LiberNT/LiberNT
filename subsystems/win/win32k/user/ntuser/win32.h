@@ -266,6 +266,7 @@ typedef struct _W32PROCESS
     RTL_AVL_TABLE GDIEngUserMemAllocTable;  /* Process AVL Table. */
     LIST_ENTRY    GDIDcAttrFreeList;
     LIST_ENTRY    GDIBrushAttrFreeList;
+    PVOID         DxgProcess;
 } W32PROCESS, *PW32PROCESS;
 
 #define CLIBS 32
@@ -337,6 +338,14 @@ typedef struct _PROCESSINFO
     UINT PrivateMemFontHandleCount;
 
     struct _DCOMP_PROCESS *CompositionData;
+
+    /* D3DKMT shared primary sources this process has sent a lock notification for */
+    struct
+    {
+        LUID AdapterLuid;
+        UINT VidPnSourceId;
+    } SharedPrimaryLocks[8];
+    UINT cSharedPrimaryLocks;
 
     FAST_MUTEX DriverObjListLock;
     LIST_ENTRY DriverObjListHead;

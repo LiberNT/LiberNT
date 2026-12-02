@@ -147,6 +147,7 @@ enum
 
 /* Per session handle table globals */
 static PVOID gpvGdiHdlTblSection = NULL;
+static PVOID gpvRefCountSection = NULL;
 PENTRY gpentHmgr;
 PULONG gpaulRefCount;
 volatile ULONG gulFirstFree;
@@ -261,7 +262,6 @@ InitGdiHandleTable(void)
 {
     NTSTATUS status;
     LARGE_INTEGER liSize;
-    PVOID pvSection;
     SIZE_T cjViewSize = 0;
 
     /* Create a section for the shared handle table */
@@ -292,14 +292,17 @@ InitGdiHandleTable(void)
     }
 
     /* Allocate memory for the reference counter table */
-    gpaulRefCount = EngAllocSectionMem(&pvSection,
+    gpaulRefCount = EngAllocSectionMem(&gpvRefCountSection,
                                      FL_ZERO_MEMORY,
                                      GDI_HANDLE_COUNT * sizeof(ULONG),
                                      'frHG');
     if (!gpaulRefCount)
     {
         DPRINT1("INITGDI: Failed to allocate reference table.\n");
+        MmUnmapViewInSessionSpace(gpentHmgr);
+        gpentHmgr = NULL;
         ObDereferenceObject(gpvGdiHdlTblSection);
+        gpvGdiHdlTblSection = NULL;
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -309,7 +312,7 @@ InitGdiHandleTable(void)
     GdiHandleTable = (PVOID)gpentHmgr;
 
     /* Initialize the lookaside lists */
-    gpaLookasideList = ExAllocatePoolWithTag(NonPagedPool,
+    gpaLookasideList = ExAllocatePoolZero(NonPagedPool,
                            GDIObjTypeTotal * sizeof(PAGED_LOOKASIDE_LIST),
                            TAG_GDIHNDTBLE);
     if(!gpaLookasideList)
@@ -326,6 +329,74 @@ InitGdiHandleTable(void)
     InitLookasideList(GDIObjType_BRUSH_TYPE, sizeof(BRUSH));
 
     return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+FreeGdiLookasideLists(VOID)
+{
+    UCHAR objt;
+
+    if (gpaLookasideList == NULL)
+        return;
+    for (objt = 0; objt < GDIObjTypeTotal; objt++)
+    {
+        if (gpaLookasideList[objt].L.Allocate != NULL)
+            ExDeletePagedLookasideList(&gpaLookasideList[objt]);
+    }
+    ExFreePoolWithTag(gpaLookasideList, TAG_GDIHNDTBLE);
+    gpaLookasideList = NULL;
+}
+
+VOID
+NTAPI
+GDIOBJ_vDeleteSessionObjects(UCHAR objt)
+{
+    ULONG ulIndex;
+    PENTRY pentry;
+    POBJ pobj;
+
+    for (ulIndex = RESERVE_ENTRIES_COUNT; ulIndex < gulFirstUnused; ulIndex++)
+    {
+        if ((gpaulRefCount[ulIndex] & REF_MASK_VALID) == 0)
+            continue;
+        pentry = &gpentHmgr[ulIndex];
+        if (objt != GDIObjType_DEF_TYPE && pentry->Objt != objt)
+            continue;
+        pobj = pentry->einfo.pobj;
+        ASSERT(pobj->cExclusiveLock == 0);
+        pentry->ObjectOwner.ulObj = GDI_OBJ_HMGR_NONE;
+        InterlockedIncrement((LONG*)&gpaulRefCount[ulIndex]);
+        GDIOBJ_vDeleteObject(pobj);
+    }
+}
+
+VOID
+NTAPI
+GDIOBJ_vFreeHandleTable(VOID)
+{
+    ULONG ulIndex;
+
+    if (gpentHmgr == NULL)
+        return;
+    for (ulIndex = RESERVE_ENTRIES_COUNT; ulIndex < gulFirstUnused; ulIndex++)
+    {
+        if (gpaulRefCount[ulIndex] & REF_MASK_INUSE)
+        {
+            DPRINT1("Leaking object. Index=%lx, type=0x%x, refcount=%lx\n",
+                    ulIndex, gpentHmgr[ulIndex].Objt, gpaulRefCount[ulIndex]);
+            ASSERT(FALSE);
+        }
+    }
+    FreeGdiLookasideLists();
+    EngFreeSectionMem(gpvRefCountSection, gpaulRefCount);
+    gpvRefCountSection = NULL;
+    gpaulRefCount = NULL;
+    GdiHandleTable = NULL;
+    MmUnmapViewInSessionSpace(gpentHmgr);
+    gpentHmgr = NULL;
+    ObDereferenceObject(gpvGdiHdlTblSection);
+    gpvGdiHdlTblSection = NULL;
 }
 
 FORCEINLINE
@@ -810,7 +881,7 @@ GDIOBJ_TryLockObject(
 
     /* Check if we already own the lock */
     dwThreadId = PtrToUlong(PsGetCurrentThreadId());
-    if (pobj->dwThreadId != dwThreadId)
+    if (ReadULongNoFence(&pobj->dwThreadId) != dwThreadId)
     {
         /* Disable APCs and try acquiring the push lock */
         KeEnterCriticalRegion();
@@ -833,7 +904,7 @@ GDIOBJ_TryLockObject(
 
         /* Set us as lock owner */
         ASSERT(pobj->dwThreadId == 0);
-        pobj->dwThreadId = dwThreadId;
+        WriteULongNoFence(&pobj->dwThreadId, dwThreadId);
     }
 
     /* Increase lock count */
@@ -880,7 +951,7 @@ GDIOBJ_LockObjectWithFlags(
 
     /* Check if we already own the lock */
     dwThreadId = PtrToUlong(PsGetCurrentThreadId());
-    if (pobj->dwThreadId != dwThreadId)
+    if (ReadULongNoFence(&pobj->dwThreadId) != dwThreadId)
     {
         /* Disable APCs and acquire the push lock */
         KeEnterCriticalRegion();
@@ -900,7 +971,7 @@ GDIOBJ_LockObjectWithFlags(
 
         /* Set us as lock owner */
         ASSERT(pobj->dwThreadId == 0);
-        pobj->dwThreadId = dwThreadId;
+        WriteULongNoFence(&pobj->dwThreadId, dwThreadId);
     }
 
     /* Increase lock count */
@@ -946,7 +1017,7 @@ GDIOBJ_vUnlockObject(POBJ pobj)
     if (pobj->cExclusiveLock == 0)
     {
         /* Reset lock owner */
-        pobj->dwThreadId = 0;
+        WriteULongNoFence(&pobj->dwThreadId, 0);
 
         /* Release the pushlock and reenable APCs */
         ExReleasePushLockExclusive(&pobj->pushlock);
@@ -989,7 +1060,7 @@ GDIOBJ_hInsertObject(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&pobj->pushlock);
     pobj->cExclusiveLock = 1;
-    pobj->dwThreadId = PtrToUlong(PsGetCurrentThreadId());
+    WriteULongNoFence(&pobj->dwThreadId, PtrToUlong(PsGetCurrentThreadId()));
     INCREASE_THREAD_LOCK_COUNT(pobj->hHmgr);
 
     /* Get object type from the hHmgr field */
@@ -1179,14 +1250,12 @@ GDIOBJ_vDeleteObject(POBJ pobj)
         InterlockedAnd((LONG*)&gpaulRefCount[ulIndex], ~REF_MASK_VALID);
 
         /* Check if the object is exclusively locked */
-        if (pobj->cExclusiveLock != 0)
+        if (ReadULongNoFence(&pobj->dwThreadId) == PtrToUlong(PsGetCurrentThreadId()))
         {
-            DWORD dwThreadId = PtrToUlong(PsGetCurrentThreadId());
-
-            if (pobj->dwThreadId == dwThreadId)
+            if (pobj->cExclusiveLock != 0)
             {
                 /* Reset lock owner and lock count */
-                pobj->dwThreadId = 0;
+                WriteULongNoFence(&pobj->dwThreadId, 0);
                 pobj->cExclusiveLock = 0;
 
                 /* Release the pushlock and reenable APCs */

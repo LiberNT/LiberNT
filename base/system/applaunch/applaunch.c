@@ -11,6 +11,9 @@
 #include <winbase.h>
 #include <strsafe.h>
 #include <wmidata.h>
+#include <dpfilter.h>
+
+ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 
 #define SMBIOS_OEM_STRINGS 11
 #define SMBIOS_END_OF_TABLE 127
@@ -90,7 +93,7 @@ Say(PCWSTR Format, ...)
     StringCchVPrintfW(Line, ARRAYSIZE(Line), Format, Args);
     va_end(Args);
     StringCchCatW(Line, ARRAYSIZE(Line), L"\n");
-    OutputDebugStringW(Line);
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%ws", Line);
 }
 
 static BOOL

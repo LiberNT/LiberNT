@@ -945,6 +945,19 @@ static inline INT LISTBOX_lstrcmpiW( LCID lcid, LPCWSTR str1, LPCWSTR str2, int 
     return -1;
 }
 
+#ifdef __REACTOS__
+/* Windows 11 sorts an entry that starts with '[' after any entry that starts with a letter or a digit */
+static INT LISTBOX_CompareSortedW( LCID lcid, LPCWSTR item, LPCWSTR str )
+{
+    if (item && str && (item[0] == '[') != (str[0] == '['))
+    {
+        if (item[0] == '[' && IsCharAlphaNumericW( str[0] )) return 1;
+        if (str[0] == '[' && IsCharAlphaNumericW( item[0] )) return -1;
+    }
+    return LISTBOX_lstrcmpiW( lcid, item, str, -1 );
+}
+#endif
+
 /***********************************************************************
  *           LISTBOX_FindStringPos
  *
@@ -963,7 +976,11 @@ static INT LISTBOX_FindStringPos( LB_DESCR *descr, LPCWSTR str, BOOL exact )
     {
         index = (min + max) / 2;
         if (HAS_STRINGS(descr))
+#ifdef __REACTOS__
+            res = LISTBOX_CompareSortedW( descr->locale, get_item_string(descr, index), str );
+#else
             res = LISTBOX_lstrcmpiW( descr->locale, get_item_string(descr, index), str, -1 );
+#endif
         else
         {
             COMPAREITEMSTRUCT cis;
@@ -1742,14 +1759,10 @@ static LRESULT LISTBOX_InsertString( LB_DESCR *descr, INT index, LPCWSTR str )
  *
  * Delete the content of an item. 'index' must be a valid index.
  */
-static void LISTBOX_DeleteItem( LB_DESCR *descr, INT index )
+static void LISTBOX_DeleteItem( LB_DESCR *descr, INT index, BOOL removing )
 {
-    /* Note: Win 3.1 only sends DELETEITEM on owner-draw items,
-     *       while Win95 sends it for all items with user data.
-     *       It's probably better to send it too often than not
-     *       often enough, so this is what we do here.
-     */
-    if (IS_OWNERDRAW(descr) || get_item_data(descr, index))
+    /* A plain list box reports the items it removes, never the ones a reset or a destroy drops */
+    if (IS_OWNERDRAW(descr) || removing)
     {
         DELETEITEMSTRUCT dis;
         UINT id = (UINT)GetWindowLongPtrW( descr->self, GWLP_ID );
@@ -1785,7 +1798,7 @@ static LRESULT LISTBOX_RemoveItem( LB_DESCR *descr, INT index )
         return LB_OKAY;
     }
     descr->nb_items--;
-    LISTBOX_DeleteItem( descr, index );
+    LISTBOX_DeleteItem( descr, index, TRUE );
     remove_item_data(descr, index);
 
     if (descr->anchor_item == descr->nb_items) descr->anchor_item--;
@@ -1829,7 +1842,7 @@ static void LISTBOX_ResetContent( LB_DESCR *descr )
     INT i;
 
     if (!(descr->style & LBS_NODATA))
-        for (i = descr->nb_items - 1; i >= 0; i--) LISTBOX_DeleteItem(descr, i);
+        for (i = descr->nb_items - 1; i >= 0; i--) LISTBOX_DeleteItem(descr, i, FALSE);
     HeapFree( GetProcessHeap(), 0, descr->u.items );
     descr->nb_items      = 0;
     descr->top_item      = 0;
@@ -2770,10 +2783,7 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             _wcslwr(textW);
         else if (msg == LB_ADDSTRING_UPPER)
             _wcsupr(textW);
-        if ((descr->style & LBS_SORT) && HAS_STRINGS(descr))
-            wParam = LISTBOX_FindFileStrPos( descr, textW ? textW : L"" );
-        else
-            wParam = LISTBOX_FindStringPos( descr, textW, FALSE );
+        wParam = LISTBOX_FindStringPos( descr, textW, FALSE );
         ret = LISTBOX_InsertString( descr, wParam, textW );
         if (!unicode && HAS_STRINGS(descr))
             HeapFree(GetProcessHeap(), 0, textW);
@@ -3144,6 +3154,13 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
+
+#ifdef __REACTOS__
+    case WM_STYLECHANGED:
+        if (wParam == GWL_STYLE)
+            InvalidateRect( descr->self, NULL, TRUE );
+        break;
+#endif
 
     case WM_ENABLE:
         InvalidateRect( descr->self, NULL, TRUE );

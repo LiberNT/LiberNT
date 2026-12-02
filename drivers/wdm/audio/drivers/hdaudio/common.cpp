@@ -419,6 +419,50 @@ CAdapterCommon::GetSubdeviceType(IN PVOID Node, IN ULONG PinNode, IN UCHAR Defau
     return DefaultDevice;
 }
 
+static
+VOID
+SetPacketSizeConstraints(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN LPWSTR Name)
+{
+    KSAUDIO_PACKETSIZE_CONSTRAINTS Constraints;
+    PDEVICE_OBJECT PhysicalDeviceObject;
+    UNICODE_STRING ReferenceString;
+    UNICODE_STRING SymbolicLink;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(DeviceObject);
+    ASSERT(Name);
+
+    Status = PcGetPhysicalDeviceObject(DeviceObject, &PhysicalDeviceObject);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: PcGetPhysicalDeviceObject failed with %x\n", Status);
+        return;
+    }
+    ASSERT(PhysicalDeviceObject);
+
+    RtlInitUnicodeString(&ReferenceString, Name);
+    Status = IoRegisterDeviceInterface(PhysicalDeviceObject, &KSCATEGORY_AUDIO, &ReferenceString, &SymbolicLink);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("HDAUDIO: IoRegisterDeviceInterface failed for Name %S with %x\n", Name, Status);
+        return;
+    }
+
+    RtlZeroMemory(&Constraints, sizeof(Constraints));
+    Constraints.MinPacketPeriodInHns = 25000;
+    Constraints.PacketSizeFileAlignment = FILE_128_BYTE_ALIGNMENT;
+    ASSERT(!Constraints.NumProcessingModeConstraints);
+
+    Status = IoSetDeviceInterfacePropertyData(&SymbolicLink, &DEVPKEY_KsAudio_PacketSize_Constraints, LOCALE_NEUTRAL, 0,
+                                              DEVPROP_TYPE_BINARY, sizeof(Constraints), &Constraints);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("HDAUDIO: IoSetDeviceInterfacePropertyData(%wZ) failed with %x\n", &SymbolicLink, Status);
+    RtlFreeUnicodeString(&SymbolicLink);
+}
+
 NTSTATUS
 NTAPI
 CAdapterCommon::InstallDevice(
@@ -453,7 +497,8 @@ CAdapterCommon::InstallDevice(
         DPRINT("Topology\n");
         // allocate new topology
         Status =
-            HDAUDIO_NewMiniportTopology(&MiniportTopology, AssociatedPinsCount, AssociatedPinIds, OutNode, this, FilterDescription);
+            HDAUDIO_NewMiniportTopology(&MiniportTopology, AssociatedPinsCount, AssociatedPinIds, OutNode, this, FilterDescription,
+                                        FilterDescription == TopoInFilterDescription);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("HDAUDIO: HDAUDIO_NewMiniportTopology failed with %x\n", Status);
@@ -500,6 +545,9 @@ CAdapterCommon::InstallDevice(
             MiniportWaveRT->Release();
         return Status;
     }
+
+    if (!bTopology)
+        SetPacketSizeConstraints(DeviceObject, Name);
 
     // query output port
     if (OutPortUnknown)

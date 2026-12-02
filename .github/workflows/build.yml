@@ -23,6 +23,10 @@ jobs:
         include:
           - compiler: gcc
             arch: i386
+            build: release
+          - compiler: gcc
+            arch: i386
+            build: debug
           - compiler: clang
             arch: amd64
             build: release
@@ -32,17 +36,29 @@ jobs:
           - compiler: clang
             arch: arm64
             profile: profile_raspberry
+            build: release
+          - compiler: clang
+            arch: arm64
+            profile: profile_raspberry
+            build: debug
           - compiler: clang
             arch: arm
           - compiler: clang
             arch: riscv64
             profile: profile_spacemit_k1
+            build: release
+          - compiler: clang
+            arch: riscv64
+            profile: profile_spacemit_k1
+            build: debug
           - compiler: clang
             arch: ppc
       fail-fast: false
     runs-on: ubuntu-24.04
+    environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
     env:
       BUILD_TYPE: ${{ matrix.build || (github.event_name == 'push' && 'release' || 'debug') }}
+      LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
       CCACHE_KEY: ccache-${{ (matrix.build || (github.event_name == 'push' && 'release' || 'debug')) == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}${{matrix.variant}}-
       CCACHE_SEED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     steps:
@@ -58,6 +74,8 @@ jobs:
 
     - name: Install host build tools
       run: |
+        # The runner image lists Microsoft's package repository, which can refuse access; the build needs nothing from it.
+        sudo grep -rlE 'packages\.microsoft\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
         # Every Ubuntu mirror can answer 503 for a minute or more; the whole install is retried after a pause.
         for attempt in 1 2 3 4; do
           if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar python3-mako python3-yaml python3-packaging glslang-tools msitools; then
@@ -68,6 +86,21 @@ jobs:
           fi
           sleep $((30 * attempt))
         done
+
+    - name: Prepare code signing
+      if: ${{ matrix.arch == 'amd64' && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+      env:
+        CODESIGN_KEY: ${{ secrets.LIBERNT_CODESIGN_KEY }}
+        CODESIGN_CERT: ${{ secrets.LIBERNT_CODESIGN_CERT }}
+      run: |
+        if [ -z "$CODESIGN_KEY" ] || [ -z "$CODESIGN_CERT" ]; then
+          echo "No code-signing secrets: images stay unsigned."
+          exit 0
+        fi
+        sudo apt-get install -y osslsigncode
+        DIR="$RUNNER_TEMP/codesign"
+        (umask 077 && mkdir -p "$DIR" && printf '%s\n' "$CODESIGN_KEY" > "$DIR/libernt-codesign.key" && printf '%s\n' "$CODESIGN_CERT" > "$DIR/libernt-codesign.crt")
+        echo "CODESIGN_FLAGS=-DLIBERNT_CODESIGN_CERT=$DIR/libernt-codesign.crt -DLIBERNT_CODESIGN_KEY=$DIR/libernt-codesign.key" >> "$GITHUB_ENV"
 
     - name: Compute RosBE bootstrap SHA
       id: rosbe_spec
@@ -134,9 +167,13 @@ jobs:
         [ "${{matrix.compiler}}" = "gcc" ] && FLAGS="$FLAGS --gcc"
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DROSCONFIG_PROFILE=${{matrix.profile}}"
         [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64|riscv64) FLAGS="$FLAGS -DENABLE_MESA_LLVMPIPE=ON" ;; esac
+        [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
+        [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
+        case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
+        [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
           -DREACTOS_TARGET_NT=0xA00 \
-          -DENABLE_CCACHE=1
+          -DENABLE_CCACHE=1 $CODESIGN_FLAGS
         ENV_NAME=$([ "${{matrix.compiler}}" = "clang" ] && echo Clang || echo GCC)
         echo "outdir=output-$ENV_NAME-${{matrix.arch}}-$BUILD_TYPE" >> "$GITHUB_OUTPUT"
 
@@ -148,25 +185,18 @@ jobs:
     - name: Build images
       run: |
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
-        TARGETS=bootcd
-        [ "$BUILD_TYPE" = "debug" ] && TARGETS="$TARGETS liberntimg liberntvhd"
+        TARGETS=liberntimg
+        [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
+        [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
         ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
 
     - name: Print ccache statistics
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
       run: ccache -s
 
-    # A cancelled build holds a partial cache: saving it would make it the newest and prune the full one
-    - name: Save ccache
-      id: ccache_save
-      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
-      uses: actions/cache/save@v5
-      with:
-        path: ccache
-        key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
-
+    # Pruning first keeps two copies of a cache from pushing the store over its limit, where eviction drops the debug caches only the nightly run saves
     - name: Prune older ccache entries
-      if: ${{ !cancelled() && steps.ccache_save.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
       continue-on-error: true
       env:
         GH_TOKEN: ${{ github.token }}
@@ -179,47 +209,46 @@ jobs:
           gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
         done
 
+    # A cancelled build holds a partial cache: saving it would make it the newest and prune the full one
+    - name: Save ccache
+      id: ccache_save
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ccache
+        key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
+
     - name: Name artifacts
       id: images
       run: |
         [ "$BUILD_TYPE" = "release" ] && TYPE=-release || TYPE=
         echo "tag=${{matrix.compiler}}-${{matrix.arch}}${{matrix.variant}}$TYPE-${GITHUB_SHA::11}" >> "$GITHUB_OUTPUT"
 
-    - name: Name bootcd.iso
-      run: |
-        ISO=${{steps.configure.outputs.outdir}}/bootcd.iso
-        if [ -f "$ISO" ]; then ln -f "$ISO" "${{steps.configure.outputs.outdir}}/bootcd-${{steps.images.outputs.tag}}.iso"; fi
+    - name: Name the CD image
+      if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' }}
+      run: ln -f ${{steps.configure.outputs.outdir}}/LiberNT.iso ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
 
-    - name: Upload bootcd.iso
-      if: ${{ env.CCACHE_SEED != 'true' }}
+    - name: Upload the CD image
+      if: ${{ env.LIVE_CD == 'true' && env.BUILD_TYPE != 'debug' && env.CCACHE_SEED != 'true' }}
       uses: actions/upload-artifact@v7
       with:
-        path: ${{steps.configure.outputs.outdir}}/bootcd-${{steps.images.outputs.tag}}.iso
+        path: ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
         archive: false
 
+    # The CI server tests the Debug disk image of every architecture; the website's browser demo runs the i386 Release one
     - name: Upload LiberNT.img
-      if: ${{ env.BUILD_TYPE == 'debug' && env.CCACHE_SEED != 'true' }}
+      if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug' || matrix.arch == 'i386') && env.CCACHE_SEED != 'true' }}
       uses: actions/upload-artifact@v7
       with:
         name: LiberNT-img-${{steps.images.outputs.tag}}
         path: ${{steps.configure.outputs.outdir}}/LiberNT.img
 
-    - name: Upload LiberNT.vhd
-      if: ${{ env.BUILD_TYPE == 'debug' && env.CCACHE_SEED != 'true' }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: LiberNT-vhd-${{steps.images.outputs.tag}}
-        path: ${{steps.configure.outputs.outdir}}/LiberNT.vhd
-
-    - name: Upload LiberNT.vhdx
-      if: ${{ env.BUILD_TYPE == 'debug' && env.CCACHE_SEED != 'true' }}
-      uses: actions/upload-artifact@v7
-      with:
-        name: LiberNT-vhdx-${{steps.images.outputs.tag}}
-        path: ${{steps.configure.outputs.outdir}}/LiberNT.vhdx
-
     - name: Check build dependencies
       run: python3 sdk/tools/depcheck.py ${{steps.configure.outputs.outdir}} --mode depfiles --nested --fail-on-gaps
+
+    - name: Remove the code-signing key
+      if: ${{ always() && matrix.arch == 'amd64' }}
+      run: rm -rf "$RUNNER_TEMP/codesign"
 
   build-msvc:
     if: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
@@ -278,3 +307,20 @@ jobs:
     - name: Build
       shell: cmd
       run: ninja -C ${{steps.configure.outputs.outdir}} -k0
+
+    # The disk image needs ntfsimg, which is not built on a Windows host
+    - name: Name the CD image
+      id: iso
+      if: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
+      shell: bash
+      run: |
+        ISO=${{steps.configure.outputs.outdir}}/LiberNT-msvc-${{matrix.arch}}-${GITHUB_SHA::11}.iso
+        mv ${{steps.configure.outputs.outdir}}/LiberNT.iso "$ISO"
+        echo "path=$ISO" >> "$GITHUB_OUTPUT"
+
+    - name: Upload the CD image
+      if: ${{ steps.iso.outcome == 'success' }}
+      uses: actions/upload-artifact@v7
+      with:
+        path: ${{steps.iso.outputs.path}}
+        archive: false

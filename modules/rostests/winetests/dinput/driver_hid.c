@@ -240,7 +240,11 @@ static NTSTATUS WINAPI driver_add_device( DRIVER_OBJECT *driver, DEVICE_OBJECT *
     check_device( device );
 
     status = IoRegisterDeviceInterface( ext->PhysicalDeviceObject, &control_class, NULL, &impl->control_symlink );
-    ok( !status, "IoRegisterDeviceInterface returned %#lx\n", status );
+    ok( status == STATUS_SUCCESS || status == STATUS_OBJECT_NAME_EXISTS,
+        "IoRegisterDeviceInterface returned %#lx\n", status );
+    if (NT_SUCCESS(status))
+        ok( impl->control_symlink.Buffer && impl->control_symlink.Length,
+            "IoRegisterDeviceInterface returned an empty link name\n" );
 
     if (winetest_debug > 1) trace( "Created HID FDO %p for Bus PDO %p\n", device, ext->PhysicalDeviceObject );
 

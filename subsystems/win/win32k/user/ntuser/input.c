@@ -952,6 +952,58 @@ InputDevicesProcess(VOID)
     }
 }
 
+typedef struct _CONSOLE_INPUT_CHANGE
+{
+    KEVENT Request;
+    KEVENT Done;
+} CONSOLE_INPUT_CHANGE, *PCONSOLE_INPUT_CHANGE;
+
+static PCONSOLE_INPUT_CHANGE gConsoleInputChange;
+static BOOLEAN gbConsoleInputStarted;
+
+/* Only the raw input thread opens and closes the physical input devices */
+static
+VOID
+ConsoleInputApply(VOID)
+{
+    if (gbConsoleSession && !gbConsoleInputStarted)
+    {
+        HidInputStart();
+        TouchInputStart();
+        InputDevicesStart();
+        gbConsoleInputStarted = TRUE;
+    }
+    else if (!gbConsoleSession && gbConsoleInputStarted)
+    {
+        InputDevicesStop();
+        HidInputStop();
+        TouchInputStop();
+        gbConsoleInputStarted = FALSE;
+    }
+    KeSetEvent(&gConsoleInputChange->Done, IO_NO_INCREMENT, FALSE);
+}
+
+BOOLEAN
+NTAPI
+UserChangeConsoleInput(VOID)
+{
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(ptiRawInput != NULL);
+
+    Timeout.QuadPart = -10 * 1000 * 10000LL;
+    KeClearEvent(&gConsoleInputChange->Done);
+    KeSetEvent(&gConsoleInputChange->Request, IO_NO_INCREMENT, FALSE);
+    UserLeave();
+    Status = KeWaitForSingleObject(&gConsoleInputChange->Done, UserRequest, KernelMode, FALSE, &Timeout);
+    UserEnterExclusive();
+    if (Status != STATUS_SUCCESS)
+        ERR("The raw input thread did not follow the console: 0x%08lx\n", Status);
+    return Status == STATUS_SUCCESS;
+}
+
 /*
  * RawInputThreadMain
  *
@@ -999,9 +1051,8 @@ RawInputThreadMain(VOID)
     StartTheTimers();
     UserLeave();
 
-    HidInputStart();
-    TouchInputStart();
-    InputDevicesStart();
+    ASSERT(ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL);
+    ConsoleInputApply();
 
     PoRequestShutdownEvent(&ShutdownEvent);
     for (;;)
@@ -1012,7 +1063,8 @@ RawInputThreadMain(VOID)
         cWaitObjects = 0;
         WaitObjects[cWaitObjects++] = ShutdownEvent;
         WaitObjects[cWaitObjects++] = MasterTimer;
-        cExpectedWaitObjects = 2 + HidInputPrepareWait(WaitObjects, &cWaitObjects);
+        WaitObjects[cWaitObjects++] = &gConsoleInputChange->Request;
+        cExpectedWaitObjects = 3 + HidInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += TouchInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += InputDevicesPrepareWait(WaitObjects, &cWaitObjects);
 
@@ -1050,12 +1102,22 @@ RawInputThreadMain(VOID)
                 {
                     break;
                 }
+                else if (pSignaledObject == &gConsoleInputChange->Request)
+                {
+                    ConsoleInputApply();
+                    continue;
+                }
                 else if (!InputDevicesSignaled(pSignaledObject) &&
                          !HidInputSignaled(pSignaledObject) &&
                          !TouchInputSignaled(pSignaledObject))
                 {
                     ASSERT(FALSE);
                 }
+            }
+            else if ((Status == STATUS_ALERTED || Status == STATUS_USER_APC) &&
+                     PsIsThreadTerminating(PsGetCurrentThread()))
+            {
+                break;
             }
         }
 
@@ -1075,6 +1137,7 @@ RawInputThreadMain(VOID)
     InputDevicesStop();
     HidInputStop();
     TouchInputStop();
+    gbConsoleInputStarted = FALSE;
 
     TRACE("Raw Input Thread Exit!\n");
 }
@@ -1099,8 +1162,34 @@ InitInputImpl(
         return STATUS_UNSUCCESSFUL;
     }
     KeInitializeTimer(MasterTimer);
+    gConsoleInputChange = ExAllocatePoolWithTag(NonPagedPool, sizeof(*gConsoleInputChange), USERTAG_SYSTEM);
+    if (!gConsoleInputChange)
+    {
+        ExFreePoolWithTag(MasterTimer, USERTAG_SYSTEM);
+        MasterTimer = NULL;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    KeInitializeEvent(&gConsoleInputChange->Request, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&gConsoleInputChange->Done, NotificationEvent, FALSE);
 
     return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+FreeInputImpl(VOID)
+{
+    if (MasterTimer)
+    {
+        KeCancelTimer(MasterTimer);
+        ExFreePoolWithTag(MasterTimer, USERTAG_SYSTEM);
+        MasterTimer = NULL;
+    }
+    if (gConsoleInputChange)
+    {
+        ExFreePoolWithTag(gConsoleInputChange, USERTAG_SYSTEM);
+        gConsoleInputChange = NULL;
+    }
 }
 
 BOOL FASTCALL

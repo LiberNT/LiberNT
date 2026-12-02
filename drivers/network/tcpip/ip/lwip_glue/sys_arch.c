@@ -364,24 +364,26 @@ sys_shutdown(void)
     ExDeleteNPagedLookasideList(&QueueEntryLookasideList);
 }
 
-static PKTHREAD LibTCPCoreOwner;
+static PVOID volatile LibTCPCoreOwner;
 
 void
 LibTCPLockCore(void)
 {
     sys_mutex_lock(&lock_tcpip_core);
-    LibTCPCoreOwner = KeGetCurrentThread();
+    ASSERT(ReadPointerAcquire(&LibTCPCoreOwner) == NULL);
+    WritePointerRelease(&LibTCPCoreOwner, KeGetCurrentThread());
 }
 
 void
 LibTCPUnlockCore(void)
 {
-    LibTCPCoreOwner = NULL;
+    ASSERT(LibTCPCoreHeld());
+    WritePointerRelease(&LibTCPCoreOwner, NULL);
     sys_mutex_unlock(&lock_tcpip_core);
 }
 
 BOOLEAN
 LibTCPCoreHeld(void)
 {
-    return LibTCPCoreOwner == KeGetCurrentThread();
+    return ReadPointerAcquire(&LibTCPCoreOwner) == KeGetCurrentThread();
 }

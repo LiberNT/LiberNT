@@ -142,18 +142,12 @@ DefWndHandleWindowPosChanged(HWND hWnd, const WINDOWPOS *Position)
     if (!(Position->flags & SWP_NOCLIENTSIZE) ||
         (Position->flags & SWP_STATECHANGED))
     {
-        if (Style & WS_MINIMIZE)
-        {
-            SendMessageW(hWnd, WM_SIZE, SIZE_MINIMIZED, 0);
-        }
-        else
-        {
-            WPARAM State = (Style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
-            SendMessageW(hWnd,
-                         WM_SIZE,
-                         State,
-                         MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
-        }
+        WPARAM State = (Style & WS_MINIMIZE) ? SIZE_MINIMIZED :
+                       (Style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED;
+        SendMessageW(hWnd,
+                     WM_SIZE,
+                     State,
+                     MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top));
     }
 
     return 0;

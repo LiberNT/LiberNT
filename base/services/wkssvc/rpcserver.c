@@ -185,6 +185,7 @@ NetrWkstaGetInfo(
         NTSTATUS ProtocolStatus;
 
         /* enumerate all currently logged-on users */
+        /* TODO: MSV1_0 answers MsV1_0EnumerateUsers only on a trusted connection, which this service cannot open */
         EnumRequest.MessageType = MsV1_0EnumerateUsers;
         NtStatus = LsaCallAuthenticationPackage(LsaHandle,
                                                 LsaAuthenticationPackage,
@@ -476,6 +477,7 @@ NetrWkstaUserEnum(
     }
 
     /* Enumerate all currently logged-on users */
+    /* TODO: MSV1_0 answers MsV1_0EnumerateUsers and MsV1_0GetUserInfo only on a trusted connection, which this service cannot open */
     EnumRequest.MessageType = MsV1_0EnumerateUsers;
     Status = LsaCallAuthenticationPackage(LsaHandle,
                                           LsaAuthenticationPackage,

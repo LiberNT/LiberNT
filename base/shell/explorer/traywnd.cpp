@@ -1127,6 +1127,8 @@ class CTrayWindow :
     CTrayShowDesktopButton* m_pShowDesktopButton;
     CComObject<CSecondaryTrayWindow> *m_SecondaryTrays[TRAY_MAX_SECONDARY];
     UINT m_SecondaryTrayCount;
+    BOOL m_SecondaryTraysUpdating;
+    BOOL m_SecondaryTraysStale;
 
     CComPtr<IMenuBand>  m_StartMenuBand;
     CComPtr<IMenuPopup> m_StartMenuPopup;
@@ -1182,6 +1184,8 @@ public:
         m_StartButton(),
         m_pShowDesktopButton(NULL),
         m_SecondaryTrayCount(0),
+        m_SecondaryTraysUpdating(FALSE),
+        m_SecondaryTraysStale(FALSE),
         m_Theme(NULL),
         m_Font(NULL),
         m_DesktopWnd(NULL),
@@ -1447,7 +1451,7 @@ public:
     {
         ShellExecute(hWndOwner,
                      TEXT("open"),
-                     TEXT("taskmgr.exe"),
+                     TEXT("taskmgr11.exe"),
                      NULL,
                      NULL,
                      SW_SHOWNORMAL);
@@ -1488,8 +1492,17 @@ public:
             break;
 
         case ID_SHELL_CMD_OPEN_TASKMGR:
-            OpenTaskManager(m_hWnd);
+        {
+            WCHAR Path[MAX_PATH];
+            const UINT Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+            if (!Length || Length >= ARRAYSIZE(Path) ||
+                !PathAppendW(Path, L"taskmgr11.exe") ||
+                reinterpret_cast<INT_PTR>(ShellExecuteW(m_hWnd, L"open", Path, NULL, NULL, SW_SHOWNORMAL)) <= 32)
+            {
+                OpenTaskManager(m_hWnd);
+            }
             break;
+        }
 
         case ID_SHELL_CMD_UNDO_ACTION:
             RestoreWindowPos();
@@ -3311,6 +3324,7 @@ ChangePos:
 #endif
         TrayVolume_StartWatch();
         TrayBrightness_StartWatch();
+        TrayNetwork_StartPortalWatch();
 
         /* Create the task band */
         hRet = CTaskBand_CreateInstance(this, m_StartButton.m_hWnd, IID_PPV_ARG(IDeskBand, &m_TaskBand));
@@ -3459,9 +3473,22 @@ ChangePos:
 
     VOID UpdateSecondaryTrays()
     {
-        DestroySecondaryTrays();
-        if (MultiMonitorTaskbarsEnabled())
-            EnumDisplayMonitors(NULL, NULL, AddSecondaryTrayProc, reinterpret_cast<LPARAM>(this));
+        /* Creating a tray broadcasts the new work area, which lets the next display change in:
+         * that change only marks the trays stale, and the running update builds them again */
+        if (m_SecondaryTraysUpdating)
+        {
+            m_SecondaryTraysStale = TRUE;
+            return;
+        }
+        m_SecondaryTraysUpdating = TRUE;
+        do
+        {
+            m_SecondaryTraysStale = FALSE;
+            DestroySecondaryTrays();
+            if (MultiMonitorTaskbarsEnabled())
+                EnumDisplayMonitors(NULL, NULL, AddSecondaryTrayProc, reinterpret_cast<LPARAM>(this));
+        } while (m_SecondaryTraysStale);
+        m_SecondaryTraysUpdating = FALSE;
     }
 
     LRESULT OnUpdateSecondaryTrays(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)

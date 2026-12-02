@@ -49,10 +49,10 @@ WlxNegotiate(
 {
     TRACE("WlxNegotiate(%lx, %p)\n", dwWinlogonVersion, pdwDllVersion);
 
-    if(!pdwDllVersion || (dwWinlogonVersion < WLX_VERSION_1_3))
+    if(!pdwDllVersion || (dwWinlogonVersion < WLX_VERSION_1_4))
         return FALSE;
 
-    *pdwDllVersion = WLX_VERSION_1_3;
+    *pdwDllVersion = WLX_VERSION_1_4;
 
     return TRUE;
 }
@@ -155,7 +155,7 @@ GetRegistrySettings(PGINA_CONTEXT pgContext)
 {
     HKEY hKey = NULL;
     DWORD dwValue, dwSize;
-    DWORD dwDisableCAD = 0;
+    DWORD dwDisableCAD = 0, dwSession = 0;
     LONG rc;
 
     rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
@@ -172,6 +172,10 @@ GetRegistrySettings(PGINA_CONTEXT pgContext)
     rc = ReadRegDwordValue(hKey, L"AutoAdminLogon", &dwValue);
     if (rc == ERROR_SUCCESS)
         pgContext->bAutoAdminLogon = !!dwValue;
+    /* A session started for a remote client signs in with that client's account */
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &dwSession) && WTSGetActiveConsoleSessionId() != 0 &&
+        dwSession != WTSGetActiveConsoleSessionId())
+        pgContext->bAutoAdminLogon = FALSE;
     TRACE("bAutoAdminLogon: %s\n", pgContext->bAutoAdminLogon ? "TRUE" : "FALSE");
 
     // TODO: What to do also depends whether we are on Terminal Services.
@@ -313,7 +317,7 @@ WlxInitialize(
     pgContext->hDllInstance = hDllInstance;
 
     /* Save pointer to dispatch table */
-    pgContext->pWlxFuncs = (PWLX_DISPATCH_VERSION_1_3)pWinlogonFunctions;
+    pgContext->pWlxFuncs = (PWLX_DISPATCH_VERSION_1_4)pWinlogonFunctions;
 
     /* Save the winlogon handle used to call the dispatch functions */
     pgContext->hWlx = hWlx;
@@ -978,6 +982,7 @@ DoLoginTasks(
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN SECURITY_LOGON_TYPE LogonType,
     OUT PNTSTATUS SubStatus)
 {
     NTSTATUS Status;
@@ -994,7 +999,7 @@ DoLoginTasks(
                          UserName,
                          Domain,
                          Password,
-                         Interactive,
+                         LogonType,
                          &pgContext->UserToken,
                          SubStatus);
     if (!NT_SUCCESS(Status))
@@ -1193,6 +1198,38 @@ WlxDisplaySASNotice(
     TRACE("WlxDisplaySASNotice() done\n");
 }
 
+static
+INT
+RemoteLogon(
+    _Inout_ PGINA_CONTEXT pgContext)
+{
+    WLX_CLIENT_CREDENTIALS_INFO_V2_0 Credentials;
+    NTSTATUS Status, SubStatus;
+    INT res = WLX_SAS_ACTION_NONE;
+
+    if (!pgContext->pWlxFuncs->WlxQueryTsLogonCredentials(&Credentials))
+        return WLX_SAS_ACTION_NONE;
+
+    Status = DoLoginTasks(pgContext, Credentials.pszUserName, Credentials.pszDomain, Credentials.pszPassword,
+                          RemoteInteractive, &SubStatus);
+    if (NT_SUCCESS(Status) &&
+        GinaCreateProfile(pgContext, Credentials.pszUserName, Credentials.pszDomain, Credentials.pszPassword))
+    {
+        res = WLX_SAS_ACTION_LOGON;
+    }
+    else
+    {
+        WARN("Remote logon of %S failed (Status 0x%08lx, SubStatus 0x%08lx)\n",
+             Credentials.pszUserName, Status, SubStatus);
+    }
+    SecureZeroMemory(pgContext->Password, sizeof(pgContext->Password));
+    SecureZeroMemory(Credentials.pszPassword, (wcslen(Credentials.pszPassword) + 1) * sizeof(WCHAR));
+    LocalFree(Credentials.pszUserName);
+    LocalFree(Credentials.pszDomain);
+    LocalFree(Credentials.pszPassword);
+    return res;
+}
+
 /*
  * @implemented
  */
@@ -1214,7 +1251,6 @@ WlxLoggedOutSAS(
 
     RefreshRegistrySettings(pgContext);
 
-    UNREFERENCED_PARAMETER(dwSasType);
     UNREFERENCED_PARAMETER(pLogonSid);
 
     pgContext->pAuthenticationId = pAuthenticationId;
@@ -1222,7 +1258,10 @@ WlxLoggedOutSAS(
     pgContext->pMprNotifyInfo = pMprNotifyInfo;
     pgContext->pProfile = pProfile;
 
-    res = pGinaUI->LoggedOutSAS(pgContext);
+    if (dwSasType == WLX_SAS_TYPE_AUTHENTICATED)
+        res = RemoteLogon(pgContext);
+    else
+        res = pGinaUI->LoggedOutSAS(pgContext);
 
     /* Return the logon information only if necessary */
     if (res == WLX_SAS_ACTION_LOGON)

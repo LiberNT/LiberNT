@@ -22,6 +22,7 @@ static PDEVICE_OBJECT TestVerifyTarget;
 static PDEVICE_OBJECT TestVerifyParameter;
 static PVPB TestVerifyVpb;
 static ULONG TestVerifyMinor;
+static const UCHAR *TestSector0;
 
 static
 NTSTATUS
@@ -62,11 +63,21 @@ TestDiskIrp(
     }
     if (IoStackLocation->MajorFunction == IRP_MJ_READ)
     {
+        ULONG Length = IoStackLocation->Parameters.Read.Length;
+
         Data = Irp->MdlAddress ? MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority) : Irp->UserBuffer;
         if (Data == NULL)
             return TestDiskComplete(Irp, STATUS_INSUFFICIENT_RESOURCES, 0);
-        RtlZeroMemory(Data, IoStackLocation->Parameters.Read.Length);
-        return TestDiskComplete(Irp, STATUS_SUCCESS, IoStackLocation->Parameters.Read.Length);
+        RtlZeroMemory(Data, Length);
+        if (TestSector0 != NULL &&
+            IoStackLocation->Parameters.Read.ByteOffset.QuadPart >= 0 &&
+            IoStackLocation->Parameters.Read.ByteOffset.QuadPart < TEST_SECTOR_BYTES)
+        {
+            ULONG Offset = (ULONG)IoStackLocation->Parameters.Read.ByteOffset.QuadPart;
+            ULONG Copy = min(Length, TEST_SECTOR_BYTES - Offset);
+            RtlCopyMemory(Data, TestSector0 + Offset, Copy);
+        }
+        return TestDiskComplete(Irp, STATUS_SUCCESS, Length);
     }
     if (IoStackLocation->MajorFunction != IRP_MJ_DEVICE_CONTROL &&
         IoStackLocation->MajorFunction != IRP_MJ_INTERNAL_DEVICE_CONTROL)
@@ -123,6 +134,71 @@ TestDiskIrp(
 static PDEVICE_OBJECT TestDisk;
 static PDEVICE_OBJECT TestVolume;
 static PDRIVER_DISPATCH TestSavedDispatch[IRP_MJ_MAXIMUM_FUNCTION + 1];
+static PDEVICE_OBJECT TestRaceFileSystem;
+static PDEVICE_OBJECT TestRaceDisk;
+static PVPB TestRaceVpb;
+static KEVENT TestRaceInMount;
+static KEVENT TestRaceProceed;
+static CSHORT TestRaceVpbType;
+static PDEVICE_OBJECT TestRaceVpbRealDevice;
+static LONG TestRaceMounts;
+static NTSTATUS TestRaceCreateStatus;
+static PDEVICE_OBJECT TestFailingFileSystem;
+static PDEVICE_OBJECT TestNextFileSystem;
+static NTSTATUS TestFailingStatus;
+static LONG TestFailingMounts;
+static LONG TestNextMounts;
+
+static
+NTSTATUS
+TestRaceFileSystemIrp(
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IoStackLocation)
+{
+    LARGE_INTEGER Timeout;
+    PVPB Vpb;
+
+    if (IoStackLocation->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL ||
+        IoStackLocation->MinorFunction != IRP_MN_MOUNT_VOLUME)
+    {
+        return TestDiskComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+    }
+    if (IoStackLocation->Parameters.MountVolume.DeviceObject != TestRaceDisk)
+        return TestDiskComplete(Irp, STATUS_UNRECOGNIZED_VOLUME, 0);
+
+    Vpb = IoStackLocation->Parameters.MountVolume.Vpb;
+    TestRaceVpb = Vpb;
+    InterlockedIncrement(&TestRaceMounts);
+    KeSetEvent(&TestRaceInMount, IO_NO_INCREMENT, FALSE);
+    Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
+    KeWaitForSingleObject(&TestRaceProceed, Executive, KernelMode, FALSE, &Timeout);
+    TestRaceVpbType = Vpb->Type;
+    TestRaceVpbRealDevice = Vpb->RealDevice;
+    return TestDiskComplete(Irp, STATUS_UNSUCCESSFUL, 0);
+}
+
+static
+NTSTATUS
+TestFileSystemIrp(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IoStackLocation)
+{
+    if (IoStackLocation->MajorFunction != IRP_MJ_FILE_SYSTEM_CONTROL ||
+        IoStackLocation->MinorFunction != IRP_MN_MOUNT_VOLUME)
+    {
+        return TestDiskComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
+    }
+    if (IoStackLocation->Parameters.MountVolume.DeviceObject != TestDisk)
+        return TestDiskComplete(Irp, STATUS_UNRECOGNIZED_VOLUME, 0);
+    if (DeviceObject == TestNextFileSystem)
+    {
+        InterlockedIncrement(&TestNextMounts);
+        return TestDiskComplete(Irp, STATUS_UNRECOGNIZED_VOLUME, 0);
+    }
+    InterlockedIncrement(&TestFailingMounts);
+    return TestDiskComplete(Irp, TestFailingStatus, 0);
+}
 
 static
 NTSTATUS
@@ -135,6 +211,10 @@ TestDiskDispatch(
 
     if (DeviceObject == TestDisk || (TestVolume != NULL && DeviceObject == TestVolume))
         return TestDiskIrp(DeviceObject, Irp, Stack);
+    if (TestRaceFileSystem != NULL && DeviceObject == TestRaceFileSystem)
+        return TestRaceFileSystemIrp(Irp, Stack);
+    if (TestFailingFileSystem != NULL && (DeviceObject == TestFailingFileSystem || DeviceObject == TestNextFileSystem))
+        return TestFileSystemIrp(DeviceObject, Irp, Stack);
     ASSERT(TestSavedDispatch[Stack->MajorFunction] != NULL);
     return TestSavedDispatch[Stack->MajorFunction](DeviceObject, Irp);
 }
@@ -205,6 +285,96 @@ TestRawMount(VOID)
 
     for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
         InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestSavedDispatch[Majors[Index]]);
+    IoDeleteDevice(Disk);
+    TestDisk = NULL;
+}
+
+static
+VOID
+TestCorruptNtfsRawMount(VOID)
+{
+    static const UCHAR Majors[] = { IRP_MJ_CREATE, IRP_MJ_CLEANUP, IRP_MJ_CLOSE, IRP_MJ_READ,
+                                    IRP_MJ_DEVICE_CONTROL, IRP_MJ_INTERNAL_DEVICE_CONTROL, IRP_MJ_FLUSH_BUFFERS };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\KmtestCorruptNtfs");
+    UCHAR BootSector[TEST_SECTOR_BYTES];
+    USHORT BytesPerSector = TEST_SECTOR_BYTES;
+    ULONGLONG SectorsInVolume = (TEST_DISK_BYTES / TEST_SECTOR_BYTES) - 1;
+    ULONGLONG MftLcn = 4;
+    ULONGLONG MftMirrLcn = 2;
+    IO_STATUS_BLOCK IoStatus;
+    PDEVICE_OBJECT Disk;
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG Index;
+
+    RtlZeroMemory(BootSector, sizeof(BootSector));
+    BootSector[0] = 0xEB;
+    BootSector[1] = 0x52;
+    BootSector[2] = 0x90;
+    RtlCopyMemory(&BootSector[3], "NTFS    ", 8);
+    RtlCopyMemory(&BootSector[0x0B], &BytesPerSector, sizeof(BytesPerSector));
+    BootSector[0x0D] = 8;
+    BootSector[0x15] = 0xF8;
+    RtlCopyMemory(&BootSector[0x28], &SectorsInVolume, sizeof(SectorsInVolume));
+    RtlCopyMemory(&BootSector[0x30], &MftLcn, sizeof(MftLcn));
+    RtlCopyMemory(&BootSector[0x38], &MftMirrLcn, sizeof(MftMirrLcn));
+    BootSector[0x40] = (UCHAR)-10;
+    BootSector[0x44] = (UCHAR)-12;
+    BootSector[0x1FE] = 0x55;
+    BootSector[0x1FF] = 0xAA;
+
+    Status = IoCreateDevice(KmtDriverObject, 0, &Name, FILE_DEVICE_DISK, 0, FALSE, &Disk);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Disk->Flags |= DO_DIRECT_IO;
+    Disk->AlignmentRequirement = FILE_WORD_ALIGNMENT;
+    TestDisk = Disk;
+    TestSector0 = BootSector;
+    for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
+    {
+        TestSavedDispatch[Majors[Index]] = KmtDriverObject->MajorFunction[Majors[Index]];
+        InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestDiskDispatch);
+    }
+    Disk->Flags &= ~DO_DEVICE_INITIALIZING;
+
+    Status = TestOpenVolume(L"\\Device\\KmtestCorruptNtfs\\file.txt", FILE_OPEN_IF, FILE_NON_DIRECTORY_FILE, &Handle);
+    ok_eq_hex(Status, STATUS_DISK_CORRUPT_ERROR);
+    if (NT_SUCCESS(Status))
+        ZwClose(Handle);
+    ok_eq_hex(Disk->Vpb->Flags & (VPB_MOUNTED | VPB_RAW_MOUNT), 0);
+
+    Status = TestOpenVolume(L"\\Device\\KmtestCorruptNtfs", FILE_OPEN, 0, &Handle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Disk->Vpb->Flags & (VPB_MOUNTED | VPB_RAW_MOUNT), VPB_MOUNTED);
+    if (NT_SUCCESS(Status))
+    {
+        struct
+        {
+            FILE_FS_ATTRIBUTE_INFORMATION Info;
+            WCHAR FsName[8];
+        } FsAttr;
+
+        Status = ZwQueryVolumeInformationFile(Handle, &IoStatus, &FsAttr, sizeof(FsAttr), FileFsAttributeInformation);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            ok_eq_ulong(FsAttr.Info.FileSystemNameLength, 3UL * sizeof(WCHAR));
+            ok(RtlCompareMemory(FsAttr.Info.FileSystemName, L"RAW", 3 * sizeof(WCHAR)) == 3 * sizeof(WCHAR),
+               "Expected RAW file system\n");
+        }
+        Status = ZwFsControlFile(Handle, NULL, NULL, NULL, &IoStatus, FSCTL_LOCK_VOLUME, NULL, 0, NULL, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = ZwFsControlFile(Handle, NULL, NULL, NULL, &IoStatus, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        Status = ZwFsControlFile(Handle, NULL, NULL, NULL, &IoStatus, FSCTL_UNLOCK_VOLUME, NULL, 0, NULL, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ZwClose(Handle);
+    }
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
+        InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestSavedDispatch[Majors[Index]]);
+    TestSector0 = NULL;
     IoDeleteDevice(Disk);
     TestDisk = NULL;
 }
@@ -309,6 +479,101 @@ TestStreamFileClose(VOID)
     TestDisk = NULL;
 }
 
+/* A file system that fails a mount ends the search: a file open gets its error, a volume open gets RAW */
+static
+VOID
+TestMountErrorRawFallback(
+    _In_ NTSTATUS FailingStatus)
+{
+    static const UCHAR Majors[] = { IRP_MJ_CREATE, IRP_MJ_CLEANUP, IRP_MJ_CLOSE, IRP_MJ_READ, IRP_MJ_DEVICE_CONTROL,
+                                    IRP_MJ_INTERNAL_DEVICE_CONTROL, IRP_MJ_FLUSH_BUFFERS, IRP_MJ_FILE_SYSTEM_CONTROL };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\KmtestMountError");
+    struct
+    {
+        FILE_FS_ATTRIBUTE_INFORMATION Info;
+        WCHAR Name[8];
+    } Attributes;
+    PDEVICE_OBJECT Disk, Failing, Next;
+    IO_STATUS_BLOCK IoStatus;
+    HANDLE Handle;
+    NTSTATUS Status;
+    ULONG Index;
+
+    Status = IoCreateDevice(KmtDriverObject, 0, &Name, FILE_DEVICE_DISK, 0, FALSE, &Disk);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_DISK_FILE_SYSTEM, 0, FALSE, &Failing);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(Disk);
+        return;
+    }
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_DISK_FILE_SYSTEM, 0, FALSE, &Next);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(Failing);
+        IoDeleteDevice(Disk);
+        return;
+    }
+    Disk->Flags |= DO_DIRECT_IO;
+    Disk->Flags &= ~DO_DEVICE_INITIALIZING;
+    TestDisk = Disk;
+    TestFailingFileSystem = Failing;
+    TestNextFileSystem = Next;
+    TestFailingStatus = FailingStatus;
+    TestFailingMounts = 0;
+    TestNextMounts = 0;
+    for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
+    {
+        TestSavedDispatch[Majors[Index]] = KmtDriverObject->MajorFunction[Majors[Index]];
+        InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestDiskDispatch);
+    }
+    IoRegisterFileSystem(Next);
+    IoRegisterFileSystem(Failing);
+
+    Status = TestOpenVolume(L"\\Device\\KmtestMountError\\file.txt", FILE_OPEN, FILE_NON_DIRECTORY_FILE, &Handle);
+    ok_eq_hex(Status, FailingStatus);
+    if (NT_SUCCESS(Status))
+        ZwClose(Handle);
+    ok_eq_long(TestFailingMounts, 1L);
+    ok_eq_long(TestNextMounts, 0L);
+    ok_eq_hex(Disk->Vpb->Flags & VPB_MOUNTED, 0);
+
+    Status = TestOpenVolume(L"\\Device\\KmtestMountError", FILE_OPEN, 0, &Handle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(TestFailingMounts, 2L);
+    ok_eq_long(TestNextMounts, 0L);
+    ok_eq_hex(Disk->Vpb->Flags & VPB_MOUNTED, VPB_MOUNTED);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ZwQueryVolumeInformationFile(Handle, &IoStatus, &Attributes, sizeof(Attributes), FileFsAttributeInformation);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            ok_eq_ulong(Attributes.Info.FileSystemNameLength, 3UL * sizeof(WCHAR));
+            ok(RtlCompareMemory(Attributes.Info.FileSystemName, L"RAW", 3 * sizeof(WCHAR)) == 3 * sizeof(WCHAR),
+               "Expected RAW file system\n");
+        }
+        Status = ZwFsControlFile(Handle, NULL, NULL, NULL, &IoStatus, FSCTL_DISMOUNT_VOLUME, NULL, 0, NULL, 0);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ZwClose(Handle);
+    }
+
+    IoUnregisterFileSystem(Failing);
+    IoUnregisterFileSystem(Next);
+    for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
+        InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestSavedDispatch[Majors[Index]]);
+    TestFailingFileSystem = NULL;
+    TestNextFileSystem = NULL;
+    TestDisk = NULL;
+    IoDeleteDevice(Next);
+    IoDeleteDevice(Failing);
+    IoDeleteDevice(Disk);
+}
+
 /* A file system registration readies the control device, so that filters may attach to it from the notification */
 static
 VOID
@@ -389,6 +654,113 @@ TestVerifyVolume(VOID)
     IoDeleteDevice(Disk);
     TestVolume = NULL;
     TestDisk = NULL;
+}
+
+static
+VOID
+NTAPI
+TestRaceOpenThread(
+    _In_ PVOID Context)
+{
+    HANDLE Handle;
+
+    UNREFERENCED_PARAMETER(Context);
+
+    TestRaceCreateStatus = TestOpenVolume(L"\\Device\\KmtestMountRace\\file.txt", FILE_OPEN, FILE_NON_DIRECTORY_FILE, &Handle);
+    if (NT_SUCCESS(TestRaceCreateStatus))
+        ZwClose(Handle);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+/* A storage device deleted while a file system mounts it keeps its VPB until the mount returns */
+static
+VOID
+TestMountDeleteRace(VOID)
+{
+    static const UCHAR Majors[] = { IRP_MJ_CREATE, IRP_MJ_CLEANUP, IRP_MJ_CLOSE, IRP_MJ_READ, IRP_MJ_DEVICE_CONTROL,
+                                    IRP_MJ_INTERNAL_DEVICE_CONTROL, IRP_MJ_FLUSH_BUFFERS, IRP_MJ_FILE_SYSTEM_CONTROL };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\KmtestMountRace");
+    PDEVICE_OBJECT Disk, FileSystem;
+    LARGE_INTEGER Timeout;
+    BOOLEAN Deleted = FALSE;
+    HANDLE Thread, Handle;
+    NTSTATUS Status;
+    ULONG Index;
+    PVPB Vpb;
+
+    Status = IoCreateDevice(KmtDriverObject, 0, &Name, FILE_DEVICE_DISK, 0, FALSE, &Disk);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_DISK_FILE_SYSTEM, 0, FALSE, &FileSystem);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(Disk);
+        return;
+    }
+    Disk->Flags |= DO_DIRECT_IO;
+    Disk->Flags &= ~DO_DEVICE_INITIALIZING;
+    Vpb = Disk->Vpb;
+    ok(Vpb != NULL, "A disk device has no VPB\n");
+
+    TestDisk = Disk;
+    TestRaceDisk = Disk;
+    TestRaceFileSystem = FileSystem;
+    TestRaceVpb = NULL;
+    TestRaceVpbType = 0;
+    TestRaceVpbRealDevice = NULL;
+    TestRaceMounts = 0;
+    TestRaceCreateStatus = STATUS_PENDING;
+    KeInitializeEvent(&TestRaceInMount, NotificationEvent, FALSE);
+    KeInitializeEvent(&TestRaceProceed, NotificationEvent, FALSE);
+    for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
+    {
+        TestSavedDispatch[Majors[Index]] = KmtDriverObject->MajorFunction[Majors[Index]];
+        InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestDiskDispatch);
+    }
+    IoRegisterFileSystem(FileSystem);
+
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, TestRaceOpenThread, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
+        Status = KeWaitForSingleObject(&TestRaceInMount, Executive, KernelMode, FALSE, &Timeout);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (Status == STATUS_SUCCESS)
+        {
+            ok_eq_pointer(TestRaceVpb, Vpb);
+            IoDeleteDevice(Disk);
+            Deleted = TRUE;
+            ok_eq_pointer(Disk->Vpb, Vpb);
+            ok_eq_hex(Vpb->Type, IO_TYPE_VPB);
+            ok_eq_pointer(Vpb->RealDevice, Disk);
+        }
+        KeSetEvent(&TestRaceProceed, IO_NO_INCREMENT, FALSE);
+        ZwWaitForSingleObject(Thread, FALSE, NULL);
+        ZwClose(Thread);
+
+        ok_eq_long(TestRaceMounts, 1L);
+        ok_eq_hex(TestRaceVpbType, IO_TYPE_VPB);
+        ok_eq_pointer(TestRaceVpbRealDevice, Disk);
+        ok_eq_hex(TestRaceCreateStatus, STATUS_UNSUCCESSFUL);
+    }
+
+    Status = TestOpenVolume(L"\\Device\\KmtestMountRace", FILE_OPEN, 0, &Handle);
+    ok_eq_hex(Status, Deleted ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+        ZwClose(Handle);
+
+    IoUnregisterFileSystem(FileSystem);
+    for (Index = 0; Index < RTL_NUMBER_OF(Majors); Index++)
+        InterlockedExchangePointer((PVOID *)&KmtDriverObject->MajorFunction[Majors[Index]], (PVOID)TestSavedDispatch[Majors[Index]]);
+    TestRaceFileSystem = NULL;
+    TestRaceDisk = NULL;
+    TestDisk = NULL;
+    IoDeleteDevice(FileSystem);
+    if (!Deleted)
+        IoDeleteDevice(Disk);
 }
 
 static
@@ -476,8 +848,12 @@ START_TEST(IoVpb)
     IoDeleteDevice(Lower);
 
     TestRawMount();
+    TestCorruptNtfsRawMount();
+    TestMountErrorRawFallback(STATUS_DISK_CORRUPT_ERROR);
+    TestMountErrorRawFallback(STATUS_NO_MEDIA_IN_DEVICE);
     TestFileSystemRegistration();
     TestStreamFileClose();
     TestVerifyVolume();
+    TestMountDeleteRace();
     TestSwappedVpb();
 }

@@ -67,6 +67,7 @@ vDbgPrintExWithPrefixInternal(IN PCCH Prefix,
 
     /* Check if we should print it or not */
     if ((ComponentId != MAXULONG) &&
+        !((ComponentId == DPFLTR_DEFAULT_ID) && RtlpCheckForActiveDebugger()) &&
         (NtQueryDebugFilterState(ComponentId, Level)) != (NTSTATUS)TRUE)
     {
         /* This message is masked */
@@ -339,8 +340,7 @@ DbgSetDebugFilterState(IN ULONG ComponentId,
                        IN ULONG Level,
                        IN BOOLEAN State)
 {
-    /* Call the Nt routine */
-    return NtSetDebugFilterState(ComponentId, Level, State);
+    return ZwSetDebugFilterState(ComponentId, Level, State);
 }
 
 /*

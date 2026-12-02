@@ -129,6 +129,10 @@
 @ stdcall NDRSContextUnmarshallEx(ptr ptr long)
 @ stub NDRcopy
 @ varargs -arch=win64 Ndr64AsyncClientCall(ptr long ptr)
+@ stub -arch=win64 Ndr64AsyncServerCall64
+@ stub -arch=win64 Ndr64AsyncServerCallAll
+@ stub -arch=win64 Ndr64DcomAsyncClientCall
+@ stub -arch=win64 Ndr64DcomAsyncStubCall
 @ stdcall NdrAllocate(ptr long)
 @ varargs NdrAsyncClientCall(ptr ptr)
 @ stdcall NdrAsyncServerCall(ptr)
@@ -291,6 +295,7 @@
 @ stdcall NdrServerCall2(ptr)
 @ stdcall NdrServerCall(ptr)
 @ stdcall -arch=win64 NdrServerCallAll(ptr)
+@ stub -arch=win64 NdrServerCallNdr64
 @ stdcall NdrServerContextMarshall(ptr ptr ptr)
 @ stdcall NdrServerContextNewMarshall(ptr ptr ptr ptr)
 @ stdcall NdrServerContextNewUnmarshall(ptr ptr)
@@ -451,6 +456,12 @@
 @ stdcall RpcServerInqDefaultPrincNameA(long ptr)
 @ stdcall RpcServerInqDefaultPrincNameW(long ptr)
 @ stub RpcServerInqIf
+@ stdcall RpcServerInterfaceGroupActivate(ptr)
+@ stdcall RpcServerInterfaceGroupClose(ptr)
+@ stdcall RpcServerInterfaceGroupCreateA(ptr long ptr long long ptr ptr ptr)
+@ stdcall RpcServerInterfaceGroupCreateW(ptr long ptr long long ptr ptr ptr)
+@ stdcall RpcServerInterfaceGroupDeactivate(ptr long)
+@ stdcall RpcServerInterfaceGroupInqBindings(ptr ptr)
 @ stdcall RpcServerListen(long long long)
 @ stdcall RpcServerRegisterAuthInfoA(str  long ptr ptr)
 @ stdcall RpcServerRegisterAuthInfoW(wstr long ptr ptr)

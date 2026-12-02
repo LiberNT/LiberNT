@@ -418,6 +418,7 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     BOOLEAN             SystemDisplayDirect;
     PHYSICAL_ADDRESS    HighestFrameBufferAddress;
     SIZE_T              MinimumAllocationSlabSize;
+    SIZE_T              PreferredAllocationSlabSize;
     ULONG               ModeCount;
     ULONG               CurrentMode;
     SOFTGPU_DISPLAY_MODE Modes[SOFTGPU_MAX_DISPLAY_MODES];
@@ -943,6 +944,17 @@ NTSTATUS
 APIENTRY
 SoftGpuDdiRestartFromTimeout(
     _In_ PVOID MiniportDeviceContext);
+
+NTSTATUS
+APIENTRY
+SoftGpuDdiDispatchIoRequest(
+    _In_ PVOID MiniportDeviceContext,
+    _In_ ULONG VidPnSourceId,
+    _In_ PVIDEO_REQUEST_PACKET VideoRequestPacket);
+
+VOID
+APIENTRY
+SoftGpuDdiUnload(VOID);
 
 VOID
 APIENTRY

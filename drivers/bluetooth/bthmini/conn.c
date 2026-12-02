@@ -247,7 +247,8 @@ BthConnFinishAuthentication(
     Remote->AuthRequest = NULL;
     if (Request)
     {
-        DPRINT1("BTHMINI: pairing with %012I64x finished 0x%08lx\n", Remote->Address, Status);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("BTHMINI: pairing with %012I64x failed 0x%08lx\n", Remote->Address, Status);
         WdfRequestComplete(Request, Status);
     }
 }
@@ -439,7 +440,7 @@ BthConnStartAuthentication(
         Remote->AuthRequest = NULL;
         return Status;
     }
-    DPRINT1("BTHMINI: pairing with %012I64x\n", Remote->Address);
+    DPRINT("BTHMINI: pairing with %012I64x\n", Remote->Address);
     return STATUS_PENDING;
 }
 
@@ -669,7 +670,7 @@ BthConnEvent(
             Remote->Encrypted = Parameters[10] != 0;
             Remote->Flags |= BDIF_CONNECTED;
             BthRadioReportInRange(Dev, Remote, Previous);
-            DPRINT1("BTHMINI: connected to %012I64x, handle 0x%03x\n", Remote->Address, Remote->Handle);
+            DPRINT("BTHMINI: connected to %012I64x, handle 0x%03x\n", Remote->Address, Remote->Handle);
             BthHciQueueCommand(Dev, HCI_READ_REMOTE_FEATURES, Parameters + 1, 2);
             BthHciQueueCommand(Dev, HCI_READ_REMOTE_VERSION, Parameters + 1, 2);
             if (!Dev->Inquiring)
@@ -692,7 +693,7 @@ BthConnEvent(
             BthRadioReportInRange(Dev, Remote, Previous);
             BthL2capLinkChanged(Dev, Remote, STATUS_REMOTE_DISCONNECT);
             BthConnFinishPrompt(Remote, FALSE);
-            DPRINT1("BTHMINI: disconnected from %012I64x, reason 0x%02x\n", Remote->Address, Parameters[3]);
+            DPRINT("BTHMINI: disconnected from %012I64x, reason 0x%02x\n", Remote->Address, Parameters[3]);
             if (Remote->Pairing)
                 BthConnFinishAuthentication(Remote, BthConnStatus(Parameters[3]));
             return TRUE;
@@ -806,7 +807,7 @@ BthConnEvent(
                 Remote->Flags |= BDIF_SSP_MITM_PROTECTED;
             BthConnSaveKey(Dev, Remote);
             BthRadioReportInRange(Dev, Remote, Previous);
-            DPRINT1("BTHMINI: paired with %012I64x, key type %u\n", Remote->Address, Remote->LinkKeyType);
+            DPRINT("BTHMINI: paired with %012I64x, key type %u\n", Remote->Address, Remote->LinkKeyType);
             if (!(Previous & BDIF_PAIRED))
                 BthEnumDiscover(Dev, Remote);
             return TRUE;

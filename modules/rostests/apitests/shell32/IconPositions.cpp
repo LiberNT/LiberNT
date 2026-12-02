@@ -245,8 +245,10 @@ static void TestFolderViews(void)
     RemoveDirectoryW(szDir);
 }
 
-static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl)
+static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, PITEMID_CHILD *ppidl, BOOL *valid = NULL)
 {
+    if (valid)
+        *valid = FALSE;
     *ppidl = NULL;
     int count = 0;
     if (FAILED(pfv->ItemCount(SVGIO_ALLVIEW, &count)))
@@ -256,18 +258,33 @@ static BOOL FindViewItem(IFolderView *pfv, IShellFolder *psf, LPCWSTR pszName, P
     {
         PITEMID_CHILD pidl = NULL;
         if (FAILED(pfv->Item(i, &pidl)) || !pidl)
+        {
+            CoTaskMemFree(pidl);
+            if (valid)
+                return FALSE;
             continue;
+        }
         STRRET sr;
         WCHAR szName[MAX_PATH];
-        if (SUCCEEDED(psf->GetDisplayNameOf(pidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr)) &&
-            SUCCEEDED(StrRetToBufW(&sr, pidl, szName, _countof(szName))) &&
-            !lstrcmpiW(szName, pszName))
+        HRESULT hr = psf->GetDisplayNameOf(pidl, SHGDN_INFOLDER | SHGDN_FORPARSING, &sr);
+        if (SUCCEEDED(hr))
+            hr = StrRetToBufW(&sr, pidl, szName, _countof(szName));
+        if (FAILED(hr) && valid)
+        {
+            CoTaskMemFree(pidl);
+            return FALSE;
+        }
+        if (SUCCEEDED(hr) && !lstrcmpiW(szName, pszName))
         {
             *ppidl = pidl;
+            if (valid)
+                *valid = TRUE;
             return TRUE;
         }
         CoTaskMemFree(pidl);
     }
+    if (valid)
+        *valid = TRUE;
     return FALSE;
 }
 
@@ -304,6 +321,7 @@ static void TestDesktop(void)
     ok(flags & FWF_DESKTOP, "Desktop folder flags 0x%lx lack FWF_DESKTOP\n", flags);
     ok(flags & FWF_SNAPTOGRID, "Desktop folder flags 0x%lx lack FWF_SNAPTOGRID\n", flags);
     ok(!(flags & FWF_AUTOARRANGE), "Desktop folder flags 0x%lx have FWF_AUTOARRANGE\n", flags);
+    ok(!(flags & FWF_NOSCROLL), "Desktop folder flags 0x%lx have FWF_NOSCROLL\n", flags);
 
     CComPtr<IShellView> psv;
     CComPtr<IShellFolder> psf;
@@ -336,9 +354,380 @@ static void TestDesktop(void)
         ok(pt.x == target.x && pt.y == target.y, "%S is at (%ld,%ld) instead of (%ld,%ld)\n",
            DESKTOP_ITEM, pt.x, pt.y, target.x, target.y);
         ok_hex(pfv->GetAutoArrange(), S_FALSE);
+
+        HWND hwndProgman = FindWindowW(L"Progman", NULL);
+        HWND hwndView = hwndProgman ? FindWindowExW(hwndProgman, NULL, L"SHELLDLL_DefView", NULL) : NULL;
+        HWND hwndList = hwndView ? FindWindowExW(hwndView, NULL, WC_LISTVIEWW, NULL) : NULL;
+        ok(hwndList != NULL, "No desktop list view\n");
+        if (hwndList)
+        {
+            LONG style = GetWindowLongW(hwndList, GWL_STYLE);
+            ok(style & LVS_NOSCROLL, "Desktop list view style 0x%lx lacks LVS_NOSCROLL\n", style);
+
+            RECT rcClient;
+            GetClientRect(hwndList, &rcClient);
+            POINT outside = { rcClient.right + spacing.x * 2, rcClient.bottom + spacing.y * 2 };
+            ok_hex(pfv->SelectAndPositionItems(1, apidl, &outside, SVSI_POSITIONITEM), S_OK);
+            UpdateWindow(hwndList);
+            pt.x = pt.y = -1;
+            pfv->GetItemPosition(pidl, &pt);
+            trace("%S put at (%ld,%ld) is at (%ld,%ld)\n", DESKTOP_ITEM, outside.x, outside.y, pt.x, pt.y);
+            style = GetWindowLongW(hwndList, GWL_STYLE);
+            ok(!(style & (WS_HSCROLL | WS_VSCROLL)),
+               "Desktop list view style 0x%lx has scroll bars with %S put at (%ld,%ld) outside %s\n",
+               style, DESKTOP_ITEM, outside.x, outside.y, wine_dbgstr_rect(&rcClient));
+        }
     }
 
     DeleteTestFile(szPath);
+}
+
+static BOOL CALLBACK FindSecondaryMonitor(HMONITOR hMonitor, HDC hdc, LPRECT prc, LPARAM lParam)
+{
+    MONITORINFO info = { sizeof(info) };
+    if (GetMonitorInfoW(hMonitor, &info) && !(info.dwFlags & MONITORINFOF_PRIMARY))
+    {
+        *(HMONITOR *)lParam = hMonitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+typedef struct _DESKTOP_AREAS
+{
+    HWND hwndList;
+    RECT rcAreas[LV_MAX_WORKAREAS];
+    UINT nAreas;
+} DESKTOP_AREAS;
+
+static BOOL ReadDesktopWorkAreas(DESKTOP_AREAS *pAreas)
+{
+    struct
+    {
+        UINT nAreas;
+        RECT rcAreas[LV_MAX_WORKAREAS];
+    } remote = {};
+    DWORD dwProcessId = 0;
+    BOOL bRead = FALSE;
+
+    GetWindowThreadProcessId(pAreas->hwndList, &dwProcessId);
+    HANDLE hProcess = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, dwProcessId);
+    if (!hProcess)
+        return FALSE;
+    BYTE *pRemote = (BYTE *)VirtualAllocEx(hProcess, NULL, sizeof(remote), MEM_COMMIT, PAGE_READWRITE);
+    if (pRemote)
+    {
+        SendMessageW(pAreas->hwndList, LVM_GETNUMBEROFWORKAREAS, 0, (LPARAM)pRemote);
+        SendMessageW(pAreas->hwndList, LVM_GETWORKAREAS, LV_MAX_WORKAREAS, (LPARAM)(pRemote + FIELD_OFFSET(decltype(remote), rcAreas)));
+        bRead = ReadProcessMemory(hProcess, pRemote, &remote, sizeof(remote), NULL);
+        VirtualFreeEx(hProcess, pRemote, 0, MEM_RELEASE);
+    }
+    CloseHandle(hProcess);
+    if (!bRead)
+        return FALSE;
+    pAreas->nAreas = min(remote.nAreas, (UINT)LV_MAX_WORKAREAS);
+    CopyMemory(pAreas->rcAreas, remote.rcAreas, sizeof(pAreas->rcAreas));
+    return TRUE;
+}
+
+static BOOL CALLBACK CheckMonitorWorkArea(HMONITOR hMonitor, HDC hdc, LPRECT prc, LPARAM lParam)
+{
+    const DESKTOP_AREAS *pAreas = (const DESKTOP_AREAS *)lParam;
+    MONITORINFO info = { sizeof(info) };
+    BOOL bFound = FALSE;
+
+    if (!GetMonitorInfoW(hMonitor, &info))
+        return TRUE;
+    MapWindowPoints(NULL, pAreas->hwndList, (POINT *)&info.rcWork, 2);
+    for (UINT i = 0; i < pAreas->nAreas && !bFound; ++i)
+        bFound = EqualRect(&pAreas->rcAreas[i], &info.rcWork);
+    ok(bFound, "The desktop has no work area %s for monitor %p\n", wine_dbgstr_rect(&info.rcWork), hMonitor);
+    return TRUE;
+}
+
+static void TestDesktopDisplays(void)
+{
+    if (GetSystemMetrics(SM_CMONITORS) < 2)
+    {
+        skip("The desktop has one display\n");
+        return;
+    }
+
+    HWND hwndProgman = FindWindowW(L"Progman", NULL);
+    HWND hwndView = hwndProgman ? FindWindowExW(hwndProgman, NULL, L"SHELLDLL_DefView", NULL) : NULL;
+    HWND hwndList = hwndView ? FindWindowExW(hwndView, NULL, WC_LISTVIEWW, NULL) : NULL;
+    if (!hwndList)
+    {
+        skip("No desktop list view\n");
+        return;
+    }
+
+    RECT rcDesktop, rcVirtual;
+    SetRect(&rcVirtual, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    GetWindowRect(hwndProgman, &rcDesktop);
+    ok(EqualRect(&rcDesktop, &rcVirtual), "The desktop window is %s, the displays cover %s\n",
+       wine_dbgstr_rect(&rcDesktop), wine_dbgstr_rect(&rcVirtual));
+    GetWindowRect(hwndList, &rcDesktop);
+    ok(EqualRect(&rcDesktop, &rcVirtual), "The desktop list view is %s, the displays cover %s\n",
+       wine_dbgstr_rect(&rcDesktop), wine_dbgstr_rect(&rcVirtual));
+
+    DESKTOP_AREAS areas = {};
+    areas.hwndList = hwndList;
+    ok(ReadDesktopWorkAreas(&areas), "Cannot read the desktop work areas (%lu)\n", GetLastError());
+    ok_int(areas.nAreas, GetSystemMetrics(SM_CMONITORS));
+    EnumDisplayMonitors(NULL, NULL, CheckMonitorWorkArea, (LPARAM)&areas);
+
+    HMONITOR hSecondary = NULL;
+    MONITORINFO info = { sizeof(info) };
+    EnumDisplayMonitors(NULL, NULL, FindSecondaryMonitor, (LPARAM)&hSecondary);
+    if (!hSecondary || !GetMonitorInfoW(hSecondary, &info))
+        return;
+
+    CComPtr<IShellWindows> pShellWindows;
+    VARIANT vLocation, vRoot;
+    long hwnd = 0;
+    CComPtr<IDispatch> pDispatch;
+    CComPtr<IFolderView2> pfv;
+    CComPtr<IShellFolder> psf;
+    V_VT(&vLocation) = VT_I4;
+    V_I4(&vLocation) = CSIDL_DESKTOP;
+    VariantInit(&vRoot);
+    HRESULT hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER, IID_PPV_ARG(IShellWindows, &pShellWindows));
+    if (SUCCEEDED(hr))
+        hr = pShellWindows->FindWindowSW(&vLocation, &vRoot, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &pDispatch);
+    if (hr == S_OK && pDispatch)
+        hr = ViewFromDispatch(pDispatch, &pfv);
+    if (hr == S_OK && pfv)
+        hr = SHGetDesktopFolder(&psf);
+    if (hr != S_OK || !pfv || !psf)
+    {
+        skip("No desktop folder view (0x%lx)\n", hr);
+        return;
+    }
+
+    WCHAR szDir[MAX_PATH], szPath[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, szDir)) ||
+        !CreateTestFile(szDir, DESKTOP_ITEM, szPath, _countof(szPath)))
+    {
+        ok(FALSE, "Creating %S on the desktop failed (%lu)\n", DESKTOP_ITEM, GetLastError());
+        return;
+    }
+    CComPtr<IShellView> psv;
+    if (SUCCEEDED(pfv->QueryInterface(IID_PPV_ARG(IShellView, &psv))))
+        psv->Refresh();
+    CComHeapPtr<ITEMID_CHILD> pidl;
+    for (DWORD start = GetTickCount(); !pidl && GetTickCount() - start < WAIT_MS; Sleep(100))
+        FindViewItem(pfv, psf, DESKTOP_ITEM, &pidl);
+    ok(pidl != NULL, "%S did not appear on the desktop\n", DESKTOP_ITEM);
+    if (pidl)
+    {
+        POINT spacing = { 0, 0 };
+        if (FAILED(pfv->GetSpacing(&spacing)) || spacing.x <= 0 || spacing.y <= 0)
+            spacing.x = spacing.y = 100;
+        RECT rcWork = info.rcWork;
+        MapWindowPoints(NULL, hwndList, (POINT *)&rcWork, 2);
+        POINT target = { rcWork.left + spacing.x * 2, rcWork.top + spacing.y }, pt = { -1, -1 };
+        PCUITEMID_CHILD apidl[1] = { pidl };
+        ok_hex(pfv->SelectAndPositionItems(1, apidl, &target, SVSI_POSITIONITEM), S_OK);
+        ok_hex(pfv->GetItemPosition(pidl, &pt), S_OK);
+        MapWindowPoints(hwndList, NULL, &pt, 1);
+        RECT rcList;
+        GetWindowRect(hwndList, &rcList);
+        ok(MonitorFromPoint(pt, MONITOR_DEFAULTTONULL) == hSecondary && PtInRect(&rcList, pt),
+           "%S was put on the secondary display at %s and is at (%ld,%ld) for a desktop list view at %s\n",
+           DESKTOP_ITEM, wine_dbgstr_point(&target), pt.x, pt.y, wine_dbgstr_rect(&rcList));
+    }
+    DeleteTestFile(szPath);
+}
+
+static BOOL WaitDesktopRename(IFolderView *view, IShellFolder *desktop, LPCWSTR oldName,
+                              LPCWSTR newName, BOOL wantOld, BOOL wantNew)
+{
+    BOOL oldFound = FALSE, newFound = FALSE, validOld = FALSE, validNew = FALSE;
+    DWORD start = GetTickCount();
+    do
+    {
+        CComHeapPtr<ITEMID_CHILD> oldPidl, newPidl;
+        oldFound = FindViewItem(view, desktop, oldName, &oldPidl, &validOld);
+        newFound = FindViewItem(view, desktop, newName, &newPidl, &validNew);
+        if (validOld && validNew && oldFound == wantOld && newFound == wantNew)
+            return TRUE;
+        Sleep(100);
+    } while (GetTickCount() - start < 10000);
+    trace("Desktop view old=%d new=%d valid=%d/%d, expected=%d/%d\n",
+          oldFound, newFound, validOld, validNew, wantOld, wantNew);
+    return FALSE;
+}
+
+static void RemoveOwnedDesktopFile(LPCWSTR path, const BY_HANDLE_FILE_INFORMATION *identity)
+{
+    HANDLE file = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        DWORD error = GetLastError();
+        ok(error == ERROR_FILE_NOT_FOUND, "Cannot open cleanup path: %lu\n", error);
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION current;
+    BOOL got = GetFileInformationByHandle(file, &current);
+    DWORD error = got ? ERROR_SUCCESS : GetLastError();
+    ok(got, "Cannot identify cleanup path: %lu\n", error);
+    BOOL same = got && current.dwVolumeSerialNumber == identity->dwVolumeSerialNumber &&
+                current.nFileIndexHigh == identity->nFileIndexHigh && current.nFileIndexLow == identity->nFileIndexLow;
+    if (got)
+        ok(same, "Cleanup path refers to a different file\n");
+    if (same)
+    {
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        BOOL removed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        error = removed ? ERROR_SUCCESS : GetLastError();
+        ok(removed, "Cannot remove own test file: %lu\n", error);
+    }
+    CloseHandle(file);
+}
+
+static void TestDesktopRename(void)
+{
+    CComPtr<IShellWindows> windows;
+    CComPtr<IDispatch> dispatch;
+    CComPtr<IFolderView2> view;
+    CComPtr<IShellFolder> desktop;
+    HRESULT hr = CoCreateInstance(CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
+                                  IID_PPV_ARG(IShellWindows, &windows));
+    if (FAILED(hr) || !windows)
+    {
+        skip("No shell windows (0x%lx)\n", hr);
+        return;
+    }
+    VARIANT location, root;
+    V_VT(&location) = VT_I4;
+    V_I4(&location) = CSIDL_DESKTOP;
+    VariantInit(&root);
+    long hwnd = 0;
+    hr = windows->FindWindowSW(&location, &root, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, &dispatch);
+    if (hr == S_OK && dispatch)
+        hr = ViewFromDispatch(dispatch, &view);
+    if (hr != S_OK || !view || FAILED(SHGetDesktopFolder(&desktop)) || !desktop)
+    {
+        skip("No desktop folder view (0x%lx)\n", hr);
+        return;
+    }
+
+    WCHAR dir[MAX_PATH], expected[MAX_PATH], oldName[80], newName[80], oldPath[MAX_PATH], newPath[MAX_PATH];
+    DWORD length = GetEnvironmentVariableW(L"USERPROFILE", expected, _countof(expected));
+    if (!length || length >= _countof(expected) || FAILED(StringCchCatW(expected, _countof(expected), L"\\Desktop")) ||
+        FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, dir)) ||
+        lstrcmpiW(expected, dir) || PathIsUNCW(dir) || dir[1] != L':' || dir[2] != L'\\')
+    {
+        skip("Desktop is not the ordinary local user profile Desktop\n");
+        return;
+    }
+    WCHAR rootPath[] = {dir[0], L':', L'\\', 0};
+    if (GetDriveTypeW(rootPath) != DRIVE_FIXED)
+    {
+        skip("Desktop is not on a fixed local drive\n");
+        return;
+    }
+    GUID id;
+    WCHAR guid[40];
+    hr = CoCreateGuid(&id);
+    if (FAILED(hr) || !StringFromGUID2(id, guid, _countof(guid)) ||
+        FAILED(StringCchPrintfW(oldName, _countof(oldName), L"rename-%s-old.txt", guid)) ||
+        FAILED(StringCchPrintfW(newName, _countof(newName), L"rename-%s-new.txt", guid)) ||
+        FAILED(StringCchPrintfW(oldPath, _countof(oldPath), L"%s\\%s", dir, oldName)) ||
+        FAILED(StringCchPrintfW(newPath, _countof(newPath), L"%s\\%s", dir, newName)))
+    {
+        ok(FALSE, "Cannot construct unique desktop paths (0x%lx)\n", hr);
+        return;
+    }
+    trace("Desktop rename %S -> %S\n", oldName, newName);
+    DWORD attrs = GetFileAttributesW(newPath);
+    if (attrs != INVALID_FILE_ATTRIBUTES || GetLastError() != ERROR_FILE_NOT_FOUND)
+    {
+        ok(FALSE, "Destination is not absent (%lu, error %lu)\n", attrs, GetLastError());
+        return;
+    }
+    HANDLE file = CreateFileW(oldPath, GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+    {
+        ok(FALSE, "Create old file failed: %lu\n", GetLastError());
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION identity;
+    if (!GetFileInformationByHandle(file, &identity))
+    {
+        ok(FALSE, "Cannot identify created file: %lu\n", GetLastError());
+        FILE_DISPOSITION_INFO disposition = { TRUE };
+        BOOL removed = SetFileInformationByHandle(file, FileDispositionInfo, &disposition, sizeof(disposition));
+        DWORD error = removed ? ERROR_SUCCESS : GetLastError();
+        ok(removed, "Cannot remove created file: %lu\n", error);
+        CloseHandle(file);
+        return;
+    }
+    CloseHandle(file);
+    BOOL observed = WaitDesktopRename(view, desktop, oldName, newName, TRUE, FALSE);
+    BOOL renamedVisible = FALSE;
+    ok(observed, "Created old file did not appear alone in the live desktop view\n");
+    if (observed)
+    {
+        BOOL moved = MoveFileW(oldPath, newPath);
+        DWORD moveError = moved ? ERROR_SUCCESS : GetLastError();
+        ok(moved, "MoveFileW failed: %lu\n", moveError);
+        if (moved)
+        {
+            DWORD oldAttrs = GetFileAttributesW(oldPath);
+            DWORD oldError = oldAttrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+            HANDLE renamed = CreateFileW(newPath, FILE_READ_ATTRIBUTES,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                         NULL, OPEN_EXISTING, 0, NULL);
+            DWORD openError = renamed == INVALID_HANDLE_VALUE ? GetLastError() : ERROR_SUCCESS;
+            ok(oldAttrs == INVALID_FILE_ATTRIBUTES && oldError == ERROR_FILE_NOT_FOUND,
+               "Old file still exists or check failed: %lu, error %lu\n", oldAttrs, oldError);
+            ok(renamed != INVALID_HANDLE_VALUE, "Cannot open renamed file: %lu\n", openError);
+            if (renamed != INVALID_HANDLE_VALUE)
+            {
+                BY_HANDLE_FILE_INFORMATION newIdentity;
+                BOOL got = GetFileInformationByHandle(renamed, &newIdentity);
+                DWORD error = got ? ERROR_SUCCESS : GetLastError();
+                ok(got, "Cannot identify renamed file: %lu\n", error);
+                if (got)
+                    ok(newIdentity.dwVolumeSerialNumber == identity.dwVolumeSerialNumber &&
+                       newIdentity.nFileIndexHigh == identity.nFileIndexHigh &&
+                       newIdentity.nFileIndexLow == identity.nFileIndexLow,
+                       "Renamed path does not refer to the created file\n");
+                CloseHandle(renamed);
+            }
+            renamedVisible = WaitDesktopRename(view, desktop, oldName, newName, FALSE, TRUE);
+            ok(renamedVisible, "Live desktop view did not update the renamed file\n");
+        }
+    }
+    RemoveOwnedDesktopFile(oldPath, &identity);
+    RemoveOwnedDesktopFile(newPath, &identity);
+    if (renamedVisible)
+    {
+        attrs = GetFileAttributesW(newPath);
+        DWORD error = attrs == INVALID_FILE_ATTRIBUTES ? GetLastError() : ERROR_SUCCESS;
+        ok(attrs == INVALID_FILE_ATTRIBUTES && error == ERROR_FILE_NOT_FOUND,
+           "Deleted file remains or check failed: %lu, error %lu\n", attrs, error);
+        ok(WaitDesktopRename(view, desktop, oldName, newName, FALSE, FALSE),
+           "Live desktop view did not remove the deleted file\n");
+    }
+}
+
+START_TEST(DesktopRename)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+    {
+        TestDesktopRename();
+        CoUninitialize();
+    }
 }
 
 START_TEST(IconPositions)
@@ -348,6 +737,7 @@ START_TEST(IconPositions)
 
     TestFolderViews();
     TestDesktop();
+    TestDesktopDisplays();
 
     if (SUCCEEDED(hr))
         CoUninitialize();

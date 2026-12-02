@@ -103,6 +103,7 @@ typedef struct _NVME_NAMESPACE
     ULONG BlockSize;
     ULONG BlockShift;
     BOOLEAN Ready;
+    UCHAR ProtectionType;
     UCHAR Eui64[8];
     UCHAR Nguid[16];
 } NVME_NAMESPACE, *PNVME_NAMESPACE;
@@ -156,6 +157,7 @@ typedef struct _NVME_DEVICE_EXTENSION
     ULONGLONG WriteWindowFirst[NVME_MAX_WRITE_WINDOWS];
     ULONGLONG WriteWindowLast[NVME_MAX_WRITE_WINDOWS];
     BOOLEAN MessageInterrupts;
+    BOOLEAN MessageRanges;
     ULONG MessageCount;
     BOOLEAN InterruptsLive;
     BOOLEAN LineMasked;
@@ -256,7 +258,7 @@ ULONG NvmeRegisterPlatformAdapters(_In_ PVOID DriverObject, _In_ PVOID RegistryP
 /* queue.c */
 ULONG NvmeQueueVector(_In_ PNVME_DEVICE_EXTENSION Device, _In_ ULONG QueueId);
 BOOLEAN NvmeCreateIoQueues(_In_ PNVME_DEVICE_EXTENSION Device);
-PNVME_QUEUE NvmeSelectQueue(_In_ PNVME_DEVICE_EXTENSION Device);
+PNVME_QUEUE NvmeSelectQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PSCSI_REQUEST_BLOCK Srb);
 BOOLEAN NvmeSubmitIoCommand(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_QUEUE Queue, _In_ PSCSI_REQUEST_BLOCK Srb, _Inout_ PNVME_COMMAND Command);
 BOOLEAN NvmeDrainIoQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_QUEUE Queue);
 VOID NvmeRetireQueue(_In_ PNVME_DEVICE_EXTENSION Device, _In_ PNVME_QUEUE Queue, _In_ UCHAR SrbStatus);

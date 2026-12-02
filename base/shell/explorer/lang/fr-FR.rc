@@ -14,7 +14,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Ajuster la date/l'heure", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Personnaliser les icônes de notification...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&Cascade", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Mosaïque Hori&zontale", ID_SHELL_CMD_TILE_WND_H

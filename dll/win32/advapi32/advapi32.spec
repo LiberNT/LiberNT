@@ -67,6 +67,7 @@
 @ stdcall CloseEncryptedFileRaw(ptr)
 @ stdcall CloseEventLog(long)
 @ stdcall CloseServiceHandle(long)
+@ stdcall CloseThreadWaitChainSession(ptr)
 @ stdcall CloseTrace(int64)
 @ stdcall CommandLineFromMsiDescriptor(wstr ptr ptr)
 @ stub ComputeAccessTokenFromCodeAuthzLevel
@@ -309,6 +310,7 @@
 @ stdcall -thunk GetSidSubAuthority(ptr long) kernelbase.GetSidSubAuthority
 @ stdcall -thunk GetSidSubAuthorityCount(ptr) kernelbase.GetSidSubAuthorityCount
 @ stdcall -thunk GetTokenInformation(long long ptr long ptr) kernelbase.GetTokenInformation
+@ stdcall GetThreadWaitChain(ptr ptr long long ptr ptr ptr)
 @ stdcall GetTraceEnableFlags(double) ntdll.EtwGetTraceEnableFlags
 @ stdcall GetTraceEnableLevel(double) ntdll.EtwGetTraceEnableLevel
 @ stdcall GetTraceLoggerHandle(ptr) ntdll.EtwGetTraceLoggerHandle
@@ -354,6 +356,7 @@
 @ stdcall LockServiceDatabase(ptr)
 @ stdcall LogonUserA(str str str long long ptr)
 @ stdcall LogonUserExA(str str str long long ptr ptr ptr ptr ptr)
+@ stdcall LogonUserExExW(wstr wstr wstr long long ptr ptr ptr ptr ptr ptr)
 @ stdcall LogonUserExW(wstr wstr wstr long long ptr ptr ptr ptr ptr)
 @ stdcall LogonUserW(wstr wstr wstr long long ptr)
 @ stdcall LookupAccountNameA(str str ptr ptr ptr ptr ptr)
@@ -472,6 +475,7 @@
 @ stdcall OpenServiceA(long str long)
 @ stdcall OpenServiceW(long wstr long)
 @ stdcall -thunk OpenThreadToken(long long long ptr) kernelbase.OpenThreadToken
+@ stdcall OpenThreadWaitChainSession(long ptr)
 @ stdcall -ret64 OpenTraceA(ptr)
 @ stdcall -ret64 OpenTraceW(ptr)
 @ stdcall -version=0x600+ PerfAddCounters(ptr ptr long)
@@ -611,7 +615,8 @@
 @ stdcall RegisterServiceCtrlHandlerW(wstr ptr)
 @ stdcall RegisterTraceGuidsA(ptr ptr ptr long ptr str str ptr) ntdll.EtwRegisterTraceGuidsA
 @ stdcall RegisterTraceGuidsW(ptr ptr ptr long ptr wstr wstr ptr) ntdll.EtwRegisterTraceGuidsW
-@ stub RemoveTraceCallback
+@ stdcall RegisterWaitChainCOMCallback(ptr ptr)
+@ stdcall RemoveTraceCallback(ptr) sechost.RemoveTraceCallback
 @ stdcall RemoveUsersFromEncryptedFile(wstr ptr)
 @ stdcall ReportEventA(long long long long ptr long long str ptr)
 @ stdcall ReportEventW(long long long long ptr long long wstr ptr)
@@ -665,7 +670,7 @@
 @ stdcall SetServiceStatus(long long)
 @ stdcall -thunk SetThreadToken(ptr ptr) kernelbase.SetThreadToken
 @ stdcall -thunk SetTokenInformation(long long ptr long) kernelbase.SetTokenInformation
-@ stub SetTraceCallback
+@ stdcall SetTraceCallback(ptr ptr) sechost.SetTraceCallback
 @ stub SetUserFileEncryptionKey
 @ stdcall StartServiceA(long long ptr)
 @ stdcall StartServiceCtrlDispatcherA(ptr)
@@ -782,3 +787,4 @@
 @ stdcall -thunk -version=0x600+ RegLoadMUIStringW(ptr wstr wstr long ptr long wstr) kernelbase.RegLoadMUIStringW
 @ stdcall -thunk -version=0x600+ RegLoadMUIStringA(ptr str str long ptr long str) kernelbase.RegLoadMUIStringA
 1000 stdcall -noname GetServiceRegistryStateKey(ptr long long ptr)
+@ stdcall TraceSetInformation(int64 long ptr long) sechost.TraceSetInformation

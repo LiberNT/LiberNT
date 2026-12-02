@@ -813,6 +813,63 @@ static void TestOtherCalendarFormat(void)
     ok_error(Ret, ERROR_INVALID_PARAMETER);
 }
 
+START_TEST(GregorianUtcConversion)
+{
+    static const struct
+    {
+        SYSTEMTIME Utc;
+        FILETIME File;
+    } Cases[] =
+    {
+        {{1900, 2, 3, 28, 23, 59, 59, 999}, {0xc43f58f0, 0x014f6598}},
+        {{1900, 3, 4, 1, 0, 0, 0, 0}, {0xc43f8000, 0x014f6598}},
+        {{2000, 2, 2, 29, 23, 59, 59, 999}, {0x163618f0, 0x01bf8311}},
+        {{2000, 3, 3, 1, 0, 0, 0, 0}, {0x16364000, 0x01bf8311}},
+    };
+    const FILETIME SignBit = {0, 0x80000000};
+    SYSTEMTIME Invalid = {1900, 2, 0, 29, 0, 0, 0, 0};
+    SYSTEMTIME Input, Output;
+    FILETIME File;
+    UINT i;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        Input = Cases[i].Utc;
+        Input.wDayOfWeek = 0xffff;
+        FillMemory(&File, sizeof(File), 0xa5);
+        Ret = SystemTimeToFileTime(&Input, &File);
+        ok(Ret, "case %u: SystemTimeToFileTime failed, error %lu\n", i, GetLastError());
+        if (Ret)
+            ok(File.dwHighDateTime == Cases[i].File.dwHighDateTime &&
+               File.dwLowDateTime == Cases[i].File.dwLowDateTime,
+               "case %u: got FILETIME %08lx%08lx, expected %08lx%08lx\n", i,
+               File.dwHighDateTime, File.dwLowDateTime,
+               Cases[i].File.dwHighDateTime, Cases[i].File.dwLowDateTime);
+
+        FillMemory(&Output, sizeof(Output), 0xa5);
+        Ret = FileTimeToSystemTime(&Cases[i].File, &Output);
+        ok(Ret, "case %u: FileTimeToSystemTime failed, error %lu\n", i, GetLastError());
+        if (Ret)
+        {
+            ok(Output.wYear == Cases[i].Utc.wYear && Output.wMonth == Cases[i].Utc.wMonth &&
+               Output.wDay == Cases[i].Utc.wDay && Output.wHour == Cases[i].Utc.wHour &&
+               Output.wMinute == Cases[i].Utc.wMinute && Output.wSecond == Cases[i].Utc.wSecond &&
+               Output.wMilliseconds == Cases[i].Utc.wMilliseconds,
+               "case %u: got %04u-%02u-%02uT%02u:%02u:%02u.%03uZ\n", i,
+               (UINT)Output.wYear, (UINT)Output.wMonth, (UINT)Output.wDay, (UINT)Output.wHour,
+               (UINT)Output.wMinute, (UINT)Output.wSecond, (UINT)Output.wMilliseconds);
+            ok(Output.wDayOfWeek == Cases[i].Utc.wDayOfWeek,
+               "case %u: got weekday %u, expected %u\n", i, (UINT)Output.wDayOfWeek, (UINT)Cases[i].Utc.wDayOfWeek);
+        }
+    }
+
+    ok(!SystemTimeToFileTime(&Invalid, &File), "1900-02-29 was accepted\n");
+    Invalid.wYear = 2023;
+    ok(!SystemTimeToFileTime(&Invalid, &File), "2023-02-29 was accepted\n");
+    ok(!FileTimeToSystemTime(&SignBit, &Output), "FILETIME 0x8000000000000000 was accepted\n");
+}
+
 START_TEST(CalendarDateTime)
 {
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");

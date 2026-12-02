@@ -1,0 +1,62 @@
+; PROJECT:     LiberNT Broadcom Bluetooth UART transport
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Broadcom H4 UART Bluetooth transport installation file
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%ProviderName%
+CatalogFile=bcmh4bt.cat
+DriverVer=11/29/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%ManufacturerName%=BroadcomMfg,NTx86,NTamd64,NTarm,NTarm64,NTRISCV64
+
+[BroadcomMfg.NTx86]
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+
+[BroadcomMfg.NTamd64]
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+
+[BroadcomMfg.NTarm]
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,FDT\brcm_bcm43438-bt
+
+[BroadcomMfg.NTarm64]
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,FDT\brcm_bcm43438-bt
+
+[BroadcomMfg.NTRISCV64]
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+
+[BCMH4BT_Inst.NT]
+CopyFiles=BCMH4BT_CopyFiles.NT
+
+[BCMH4BT_CopyFiles.NT]
+bcmh4bt.sys
+
+[BCMH4BT_Inst.NT.Services]
+AddService=bcmh4bt,0x00000002,BCMH4BT_Service_Inst
+
+[BCMH4BT_Service_Inst]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\bcmh4bt.sys
+
+[SourceDisksNames]
+1=%DiskName%,,,
+
+[SourceDisksFiles]
+bcmh4bt.sys=1
+
+[Strings]
+ProviderName="Ahmed ARIF"
+ManufacturerName="Broadcom"
+DiskName="Broadcom UART Bluetooth Driver Disk"
+BCMH4BT.DeviceDesc="Broadcom BCM4345C0 Bluetooth UART transport"

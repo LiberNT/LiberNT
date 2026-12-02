@@ -2375,8 +2375,7 @@ NtFlushProcessWriteBuffers(VOID)
 {
     PAGED_CODE();
 
-    /* TODO: no per-process write-buffer flush; the global barrier is used */
-    KeFlushWriteBuffer();
+    KeFlushProcessWriteBuffers();
 
     return STATUS_SUCCESS;
 }

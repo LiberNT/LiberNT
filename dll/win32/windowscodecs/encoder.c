@@ -55,6 +55,9 @@ typedef struct CommonEncoder {
     UINT frame_count;
     BOOL uncommitted_frame;
     BOOL committed;
+#ifdef __REACTOS__
+    BOOL initialize_refused;
+#endif
 } CommonEncoder;
 
 typedef struct CommonEncoderFrame {
@@ -390,6 +393,10 @@ static HRESULT WINAPI CommonEncoderFrame_SetPalette(IWICBitmapFrameEncode *iface
         hr = WINCODEC_ERR_NOTINITIALIZED;
     else if (This->frame_created)
         hr = WINCODEC_ERR_WRONGSTATE;
+#ifdef __REACTOS__
+    else if (palette_is_empty(palette))
+        hr = WINCODEC_ERR_NOTINITIALIZED;
+#endif
     else
         hr = IWICPalette_GetColors(palette, 256, This->encoder_frame.palette,
             &This->encoder_frame.num_colors);
@@ -709,6 +716,16 @@ static HRESULT WINAPI CommonEncoder_Initialize(IWICBitmapEncoder *iface,
 
     TRACE("(%p,%p,%u)\n", iface, pIStream, cacheOption);
 
+#ifdef __REACTOS__
+    EnterCriticalSection(&This->lock);
+
+    hr = encoder_check_initialize(This->stream != NULL, &This->initialize_refused, pIStream, cacheOption);
+    if (FAILED(hr))
+    {
+        LeaveCriticalSection(&This->lock);
+        return hr;
+    }
+#else
     if (!pIStream)
         return E_POINTER;
 
@@ -719,6 +736,7 @@ static HRESULT WINAPI CommonEncoder_Initialize(IWICBitmapEncoder *iface,
         LeaveCriticalSection(&This->lock);
         return WINCODEC_ERR_WRONGSTATE;
     }
+#endif
 
     hr = encoder_initialize(This->encoder, pIStream);
 
@@ -1158,6 +1176,9 @@ HRESULT CommonEncoder_CreateInstance(struct encoder *encoder,
     This->frame_count = 0;
     This->uncommitted_frame = FALSE;
     This->committed = FALSE;
+#ifdef __REACTOS__
+    This->initialize_refused = FALSE;
+#endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
     This->lock.DebugInfo->Spare[0] = (DWORD_PTR)(__FILE__ ": CommonEncoder.lock");
 

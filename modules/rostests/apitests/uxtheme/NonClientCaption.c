@@ -13,6 +13,8 @@
 
 #define CAPTURE_WIDTH 200
 #define TEXT_LEFT 32
+/* A glow behind the text lifts the caption by far less than this */
+#define TEXT_CONTRAST 64
 #define BUTTON_WIDTH 46
 #define BUTTON_HEIGHT 32
 #define BUTTON_KEY 0x00202020u
@@ -75,6 +77,20 @@ capture_caption(HWND Window, DWORD *Pixels, int Height)
     return Result;
 }
 
+static BOOL
+is_text_pixel(DWORD Background, DWORD Image)
+{
+    int Shift, Delta;
+
+    for (Shift = 0; Shift < 24; Shift += 8)
+    {
+        Delta = (int)((Background >> Shift) & 0xff) - (int)((Image >> Shift) & 0xff);
+        if (abs(Delta) > TEXT_CONTRAST)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static void
 text_rows(const DWORD *Background, const DWORD *Image, int Height, int *Top, int *Bottom)
 {
@@ -86,7 +102,7 @@ text_rows(const DWORD *Background, const DWORD *Image, int Height, int *Top, int
     {
         for (x = TEXT_LEFT; x < CAPTURE_WIDTH; x++)
         {
-            if ((Background[y * CAPTURE_WIDTH + x] ^ Image[y * CAPTURE_WIDTH + x]) & 0xffffff)
+            if (is_text_pixel(Background[y * CAPTURE_WIDTH + x], Image[y * CAPTURE_WIDTH + x]))
             {
                 if (*Top < 0)
                     *Top = y;

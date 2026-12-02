@@ -13,6 +13,7 @@ extern void func_KnownFolderName(void);
 extern void func_LocalizedName(void);
 extern void func_SHAssocEnumHandlers(void);
 extern void func_SHGetDriveMedia(void);
+extern void func_StockIconResources(void);
 extern void func_Control_RunDLLW(void);
 extern void func_CFSFolder(void);
 extern void func_CheckEscapes(void);
@@ -21,6 +22,8 @@ extern void func_CMyComputer(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
+extern void func_DesktopProperties(void);
+extern void func_DesktopRename(void);
 extern void func_CShellDispatch(void);
 extern void func_CShellLink(void);
 extern void func_CUserNotification(void);
@@ -28,9 +31,11 @@ extern void func_DragDrop(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
+extern void func_FolderOptionsControlPanel(void);
 extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
 extern void func_IconPositions(void);
+extern void func_ImageAssociations(void);
 extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
@@ -65,6 +70,7 @@ extern void func_ShellExecCmdLine(void);
 extern void func_ShellExecuteEx(void);
 extern void func_ShellExecuteSlash(void);
 extern void func_ShellExecuteLink(void);
+extern void func_ShellExecuteUrlExe(void);
 extern void func_ShellExecuteW(void);
 extern void func_ShellHook(void);
 extern void func_Shell_NotifyIconGetRect(void);
@@ -88,6 +94,7 @@ extern void func_StartMenuPin(void);
 
 extern void func_Win81Ordinals(void);
 
+extern void func_LargeFileSize(void);
 extern void func_ModernShell(void);
 extern void func_Thumbnails(void);
 extern void func_ShellItemProperties(void);
@@ -98,6 +105,7 @@ extern void func_PreviewHandler(void);
 
 const struct test winetest_testlist[] =
 {
+    { "LargeFileSize", func_LargeFileSize },
     { "ModernShell", func_ModernShell },
     { "Thumbnails", func_Thumbnails },
     { "ShellItemProperties", func_ShellItemProperties },
@@ -117,6 +125,7 @@ const struct test winetest_testlist[] =
     { "LocalizedName", func_LocalizedName },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
     { "SHGetDriveMedia", func_SHGetDriveMedia },
+    { "StockIconResources", func_StockIconResources },
     { "Control_RunDLLW", func_Control_RunDLLW },
     { "CFSFolder", func_CFSFolder },
     { "CheckEscapes", func_CheckEscapes },
@@ -125,6 +134,8 @@ const struct test winetest_testlist[] =
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
+    { "DesktopProperties", func_DesktopProperties },
+    { "DesktopRename", func_DesktopRename },
     { "CShellDispatch", func_CShellDispatch },
     { "CShellLink", func_CShellLink },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003
@@ -132,9 +143,11 @@ const struct test winetest_testlist[] =
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
+    { "FolderOptionsControlPanel", func_FolderOptionsControlPanel },
     { "GetDisplayNameOf", func_GetDisplayNameOf },
     { "GUIDFromString", func_GUIDFromString },
     { "IconPositions", func_IconPositions },
+    { "ImageAssociations", func_ImageAssociations },
     { "ILCreateFromPath", func_ILCreateFromPath },
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
@@ -169,6 +182,7 @@ const struct test winetest_testlist[] =
     { "ShellExecuteEx", func_ShellExecuteEx }, // Mostly broken on Windows, only simple tests enabled
     { "ShellExecuteSlash", func_ShellExecuteSlash },
     { "ShellExecuteLink", func_ShellExecuteLink },
+    { "ShellExecuteUrlExe", func_ShellExecuteUrlExe },
     //{ "ShellExecuteW", func_ShellExecuteW }, Broke on Windows
     { "ShellHook", func_ShellHook },
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },

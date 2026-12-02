@@ -10,25 +10,135 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 list(APPEND SOURCE
+    wcsncat_s.c
+    wcsncpy_s.c
+    wcsdup.c
+    wcsrev.c
     C99Math.c
+    wcsupr_s.c
+    cbrt.c
+    iswblank.c
     ../crt/_finite.c
+    iswxdigit.c
+    fmod_special.c
+    mbstowcs_s.c
     ../crt/_isnan.c
+    iswspace.c
     ../crt/_wsystem.c
+    wcsnlen.c
+    wcspbrk.c
+    wcsspn.c
+    wcscpy_s.c
+    ../crt/wcstombs.c
     ../crt/acos.c
+    wctype.c
     ../crt/asin.c
+    wctrans.c
+    logb.c
+    iswdigit.c
+    acosh_boundaries.c
+    btowc.c
     ../crt/atan.c
+    wcscmp.c
+    wcsncpy.c
+    wcsncat.c
+    expm1.c
+    iswprint.c
     ../crt/ceil.c
+    iswupper.c
+    nearbyint.c
+    iswalpha.c
+    copysign_special.c
+    wctob.c
     ../crt/cos.c
+    iswcntrl.c
+    minmax.c
+    wcsset_s.c
+    wcsnset_s.c
+    erf_special.c
+    wmemmove_s.c
     ../crt/exp.c
+    wcsrtombs_s.c
+    exp2_range.c
+    mbrtoc16.c
+    hypot.c
+    mbrlen.c
+    hypotf_range.c
+    c16rtomb.c
+    ../crt/frexp.c
+    wmemcpy_s.c
+    ../crt/log2.c
+    c32rtomb.c
+    pow_special.c
+    mkgmtime64.c
+    ../crt/ldexp.c
+    gmtime32.c
+    ldexp_status.c
+    ../crt/fma.c
     ../crt/log.c
     ../crt/log10.c
+    modff_split.c
+    ../crt/mbstowcs.c
+    log1p.c
+    mkgmtime32.c
+    modf.c
+    wcstol_status.c
+    lround_boundary.c
+    mbrtoc32split.c
     ../crt/round.c
+    strftime_week.c
+    scalbn.c
+    wcstof_range.c
+    remquo.c
+    gmtime64utc.c
     ../crt/setjmp.c
+    mbsrtowcs.c
+    rint.c
+    mblen.c
     ../crt/sin.c
+    mbrtowc.c
+    cosh_range.c
+    wcrtomb.c
+    remainder.c
+    wcsrtombs.c
+    sinh_range.c
+    mbtowc.c
+    splitpath_s.c
+    wcstombs_s.c
     ../crt/sqrt.c
+    asctime_s.c
+    strtof_hex.c
+    wcstoull_range.c
+    wcsrchr.c
+    fdim.c
+    mbsrtowcs_s_bounded.c
     ../crt/system.c
+    wcsncmp.c
+    wcstok_s.c
+    ilogb.c
+    wctomb_s.c
+    tanh_boundaries.c
+    wcsftime.c
     ../crt/tan.c
+    strnlen.c
+    round_mode.c
+    difftime64.c
+    trunc.c
+    crt_error_state.c
+    atanh_negative.c
+    wcstoll_range.c
+    ../crt/wcsstr.c
     ../crt/wctomb.c
+    wcstod_subject.c
+    wcscspn.c
+    wcsnicmp.c
+    asinh_range.c
+    wcsicmp.c
+    nextafter.c
+    atan2_quadrants.c
+    makepath_s.c
+    wcschr.c
+    wcscat_s.c
     testlist.c
 )
 

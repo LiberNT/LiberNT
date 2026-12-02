@@ -60,7 +60,11 @@ typedef struct _ACTIVE_SERVICE
 static DWORD dwActiveServiceCount = 0;
 static PACTIVE_SERVICE lpActiveServices = NULL;
 static handle_t hStatusBinding = NULL;
+static INIT_ONCE StatusBindingOnce = INIT_ONCE_STATIC_INIT;
 static BOOL bSecurityServiceProcess = FALSE;
+
+static BOOL WINAPI
+ScCreateStatusBinding(PINIT_ONCE InitOnce, PVOID Parameter, PVOID *Context);
 
 
 /* FUNCTIONS *****************************************************************/
@@ -68,6 +72,7 @@ static BOOL bSecurityServiceProcess = FALSE;
 handle_t __RPC_USER
 RPC_SERVICE_STATUS_HANDLE_bind(RPC_SERVICE_STATUS_HANDLE hServiceStatus)
 {
+    InitOnceExecuteOnce(&StatusBindingOnce, ScCreateStatusBinding, NULL, NULL);
     return hStatusBinding;
 }
 
@@ -79,10 +84,11 @@ RPC_SERVICE_STATUS_HANDLE_unbind(RPC_SERVICE_STATUS_HANDLE hServiceStatus,
 }
 
 
-static RPC_STATUS
-ScCreateStatusBinding(VOID)
+static BOOL WINAPI
+ScCreateStatusBinding(PINIT_ONCE InitOnce, PVOID Parameter, PVOID *Context)
 {
     LPWSTR pszStringBinding;
+    handle_t hBinding = NULL;
     RPC_STATUS status;
 
     TRACE("ScCreateStatusBinding()\n");
@@ -96,48 +102,23 @@ ScCreateStatusBinding(VOID)
     if (status != RPC_S_OK)
     {
         ERR("RpcStringBindingCompose returned 0x%x\n", status);
-        return status;
+        return FALSE;
     }
 
     /* Set the binding handle that will be used to bind to the server. */
     status = RpcBindingFromStringBindingW(pszStringBinding,
-                                          &hStatusBinding);
+                                          &hBinding);
     if (status != RPC_S_OK)
     {
         ERR("RpcBindingFromStringBinding returned 0x%x\n", status);
     }
 
-    status = RpcStringFreeW(&pszStringBinding);
+    RpcStringFreeW(&pszStringBinding);
     if (status != RPC_S_OK)
-    {
-        ERR("RpcStringFree returned 0x%x\n", status);
-    }
+        return FALSE;
 
-    return status;
-}
-
-
-static RPC_STATUS
-ScDestroyStatusBinding(VOID)
-{
-    RPC_STATUS status;
-
-    TRACE("ScDestroyStatusBinding()\n");
-
-    if (hStatusBinding == NULL)
-        return RPC_S_OK;
-
-    status = RpcBindingFree(&hStatusBinding);
-    if (status != RPC_S_OK)
-    {
-        ERR("RpcBindingFree returned 0x%x\n", status);
-    }
-    else
-    {
-        hStatusBinding = NULL;
-    }
-
-    return status;
+    hStatusBinding = hBinding;
+    return TRUE;
 }
 
 
@@ -267,17 +248,29 @@ ScConnectControlPipe(HANDLE *hPipe)
     _swprintf(NtControlPipeName, L"\\\\.\\pipe\\net\\NtControlPipe%u", dwServiceCurrent);
     TRACE("PipeName: %S\n", NtControlPipeName);
 
-    *hPipe = CreateFileW(NtControlPipeName,
-                         GENERIC_READ | GENERIC_WRITE,
-                         FILE_SHARE_READ | FILE_SHARE_WRITE,
-                         NULL,
-                         OPEN_EXISTING,
-                         FILE_ATTRIBUTE_NORMAL,
-                         NULL);
-    if (*hPipe == INVALID_HANDLE_VALUE)
+    /* FIXME: the pipe is found through ServiceCurrent, so a process the service manager did not start can connect
+     * to it while a service starts (the manager drops it, event 7039); Windows 11 registers the dispatcher with the
+     * manager over RPC instead and has no such pipe. */
+    for (;;)
     {
-        ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());
-        return ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        *hPipe = CreateFileW(NtControlPipeName,
+                             GENERIC_READ | GENERIC_WRITE,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE,
+                             NULL,
+                             OPEN_EXISTING,
+                             FILE_ATTRIBUTE_NORMAL,
+                             NULL);
+        if (*hPipe != INVALID_HANDLE_VALUE)
+            break;
+
+        /* Busy: another process holds the pipe for a moment, until the manager sees that it is not the process it
+         * started and drops it. Wait for the pipe (the manager's connect timeout bounds the wait) and try again,
+         * rather than failing the start of the service that does own the pipe. */
+        if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(NtControlPipeName, NMPWAIT_USE_DEFAULT_WAIT))
+        {
+            ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());
+            return ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        }
     }
 
     dwState = PIPE_READMODE_MESSAGE;
@@ -618,7 +611,8 @@ ScControlService(PACTIVE_SERVICE lpService,
 static BOOL
 ScServiceDispatcher(HANDLE hPipe,
                     PSCM_CONTROL_PACKET ControlPacket,
-                    DWORD dwBufferSize)
+                    DWORD dwBufferSize,
+                    PBOOL Accepted)
 {
     DWORD Count;
     BOOL bResult;
@@ -647,6 +641,7 @@ ScServiceDispatcher(HANDLE hPipe,
             ERR("Pipe read failed (Error: %lu)\n", GetLastError());
             return FALSE;
         }
+        *Accepted = TRUE;
 
         lpServiceName = (LPWSTR)((PBYTE)ControlPacket + ControlPacket->dwServiceNameOffset);
         TRACE("Service: %S\n", lpServiceName);
@@ -1112,6 +1107,7 @@ StartServiceCtrlDispatcherA(const SERVICE_TABLE_ENTRYA *lpServiceStartTable)
     PSCM_CONTROL_PACKET ControlPacket;
     DWORD dwBufSize;
     BOOL bRet = TRUE;
+    BOOL Accepted = FALSE;
 
     TRACE("StartServiceCtrlDispatcherA(%p)\n",
           lpServiceStartTable);
@@ -1173,13 +1169,15 @@ StartServiceCtrlDispatcherA(const SERVICE_TABLE_ENTRYA *lpServiceStartTable)
         goto done;
     }
 
-    ScCreateStatusBinding();
+    InitOnceExecuteOnce(&StatusBindingOnce, ScCreateStatusBinding, NULL, NULL);
 
     /* Call the dispatcher loop */
-    ScServiceDispatcher(hPipe, ControlPacket, dwBufSize);
-
-
-    ScDestroyStatusBinding();
+    ScServiceDispatcher(hPipe, ControlPacket, dwBufSize, &Accepted);
+    if (!Accepted)
+    {
+        dwError = ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        bRet = FALSE;
+    }
 
     /* Close the connection */
     CloseHandle(hPipe);
@@ -1218,6 +1216,7 @@ StartServiceCtrlDispatcherW(const SERVICE_TABLE_ENTRYW *lpServiceStartTable)
     PSCM_CONTROL_PACKET ControlPacket;
     DWORD dwBufSize;
     BOOL bRet = TRUE;
+    BOOL Accepted = FALSE;
 
     TRACE("StartServiceCtrlDispatcherW(%p)\n",
           lpServiceStartTable);
@@ -1279,12 +1278,15 @@ StartServiceCtrlDispatcherW(const SERVICE_TABLE_ENTRYW *lpServiceStartTable)
         goto done;
     }
 
-    ScCreateStatusBinding();
+    InitOnceExecuteOnce(&StatusBindingOnce, ScCreateStatusBinding, NULL, NULL);
 
     /* Call the dispatcher loop */
-    ScServiceDispatcher(hPipe, ControlPacket, dwBufSize);
-
-    ScDestroyStatusBinding();
+    ScServiceDispatcher(hPipe, ControlPacket, dwBufSize, &Accepted);
+    if (!Accepted)
+    {
+        dwError = ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
+        bRet = FALSE;
+    }
 
     /* Close the connection */
     CloseHandle(hPipe);

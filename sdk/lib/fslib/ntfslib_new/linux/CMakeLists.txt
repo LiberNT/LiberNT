@@ -136,6 +136,12 @@ if(BUILD_TESTING)
     target_link_libraries(ntfslib_pool_new_test PRIVATE ntfslib_linux)
     add_test(NAME ntfslib_linux_pool_new COMMAND ntfslib_pool_new_test)
 
+    add_executable(ntfslib_corrupt_mft_test tests/corrupt_mft.cpp)
+    target_include_directories(ntfslib_corrupt_mft_test PRIVATE
+        "${NTFSLIB_ROOT}/include/internal")
+    target_link_libraries(ntfslib_corrupt_mft_test PRIVATE ntfslib_linux ntfslib_format_host)
+    add_test(NAME ntfslib_linux_corrupt_mft COMMAND ntfslib_corrupt_mft_test)
+
     add_executable(ntfslib_format_image
         tests/format_image.cpp
     )
@@ -262,6 +268,12 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
     set_tests_properties(
         ntfslib_linux_index_record_full
         PROPERTIES TIMEOUT 600
+    )
+    add_test(
+        NAME ntfslib_linux_mft_zone
+        COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/mft_zone_smoke.sh"
+            "$<TARGET_FILE:ntfslib_fuse>"
     )
     if(WIM_LIBRARY)
         add_executable(ntfslib_wof_fixture
@@ -731,6 +743,14 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
                 "${MKNTFS_EXECUTABLE}"
                 "${NTFSCP_EXECUTABLE}"
                 "${NTFSCAT_EXECUTABLE}"
+        )
+        add_test(
+            NAME ntfslib_linux_attribute_list_restore
+            COMMAND /bin/sh
+                "${CMAKE_CURRENT_LIST_DIR}/tests/attribute_list_restore_smoke.sh"
+                "$<TARGET_FILE:ntfslib_fuse>"
+                "${MKNTFS_EXECUTABLE}"
+                "${NTFSCP_EXECUTABLE}"
         )
     endif()
     if(MKNTFS_EXECUTABLE AND

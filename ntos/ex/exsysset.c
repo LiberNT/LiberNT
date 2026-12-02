@@ -379,6 +379,7 @@ ExpExtendServiceTable(
 {
     PKTHREAD Thread = KeGetCurrentThread();
     KPROCESSOR_MODE CallerMode;
+    PDRIVER_OBJECT DriverObject = NULL;
     PKLDR_DATA_TABLE_ENTRY Entry;
     PVOID ModuleObject = NULL;
     PVOID ImageBase = NULL;
@@ -425,11 +426,24 @@ ExpExtendServiceTable(
     /* A driver starts as a call from the kernel, though the session's process asked for it */
     CallerMode = Thread->PreviousMode;
     Thread->PreviousMode = KernelMode;
-    Status = IoCreateDriver(NULL, (PDRIVER_INITIALIZE)Entry->EntryPoint);
+    Status = IopCreateDriver(NULL, (PDRIVER_INITIALIZE)Entry->EntryPoint, &DriverObject);
     Thread->PreviousMode = CallerMode;
 
     if (!NT_SUCCESS(Status))
     {
+        MmUnloadSystemImage(ModuleObject);
+        return Status;
+    }
+
+    Status = MmSessionAddDriver(DriverObject);
+    if (Status == STATUS_NOT_FOUND)
+    {
+        ObDereferenceObject(DriverObject);
+        return STATUS_SUCCESS;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        IoUnloadSessionDriver(DriverObject);
         MmUnloadSystemImage(ModuleObject);
     }
 
@@ -469,7 +483,8 @@ ExpSetLoadGdiDriver(
 
     PAGED_CODE();
 
-    if (Length != sizeof(SYSTEM_GDI_DRIVER_INFORMATION))
+    if ((Length != sizeof(SYSTEM_GDI_DRIVER_INFORMATION)) &&
+        (Length != FIELD_OFFSET(SYSTEM_GDI_DRIVER_INFORMATION, ImageLength)))
     {
         return STATUS_INFO_LENGTH_MISMATCH;
     }
@@ -479,7 +494,8 @@ ExpSetLoadGdiDriver(
         return STATUS_PRIVILEGE_NOT_HELD;
     }
 
-    Captured = *Information;
+    RtlZeroMemory(&Captured, sizeof(Captured));
+    RtlCopyMemory(&Captured, Information, Length);
 
     Status = ExpLoadGdiDriver(&Captured, InSessionSpace);
     if (!NT_SUCCESS(Status))
@@ -487,7 +503,7 @@ ExpSetLoadGdiDriver(
         return Status;
     }
 
-    *Information = Captured;
+    RtlCopyMemory(Information, &Captured, Length);
 
     return STATUS_SUCCESS;
 }

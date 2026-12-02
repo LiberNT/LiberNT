@@ -19,18 +19,6 @@ static LONG start_params(const WCHAR *params, HWND hwnd_parent)
     if (!params)
         return FALSE;
 
-    if (!strcmpW(params, L"install_gecko"))
-    {
-        install_addon(ADDON_GECKO, hwnd_parent);
-        return TRUE;
-    }
-
-    if (!strcmpW(params, L"install_mono"))
-    {
-        install_addon(ADDON_MONO, hwnd_parent);
-        return TRUE;
-    }
-
     WARN("unknown param %s\n", debugstr_w(params));
     return FALSE;
 }
@@ -63,8 +51,8 @@ CPlApplet(HWND hwndCPl, UINT uMsg, LPARAM lParam1, LPARAM lParam2)
         case CPL_DBLCLK:
             ShellExecuteW(NULL,
                           NULL,
-                          L"rapps.exe",
-                          L"/appwiz",
+                          L"ms-settings:appsfeatures",
+                          NULL,
                           NULL,
                           SW_SHOWNORMAL);
             break;

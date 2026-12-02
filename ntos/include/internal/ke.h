@@ -764,6 +764,10 @@ KiSwapProcess(
 
 VOID
 NTAPI
+KeFlushProcessWriteBuffers(VOID);
+
+VOID
+NTAPI
 KiInitializeContextThread(
     PKTHREAD Thread,
     PKSYSTEM_ROUTINE SystemRoutine,
@@ -995,6 +999,11 @@ KiGetNonParkedProcessorSet(
     _Out_writes_(KE_MAXIMUM_GROUPS) KAFFINITY *NonParkedSet);
 
 VOID
+NTAPI
+KiSetPowerParkedProcessors(
+    _In_reads_(KE_MAXIMUM_GROUPS) const KAFFINITY *ParkedSet);
+
+VOID
 FASTCALL
 KiHeteroPreferredProcessorSet(
     _In_ PKTHREAD Thread,
@@ -1154,6 +1163,19 @@ PKTHREAD
 FASTCALL
 KiLockCommittedWaiter(
     _Inout_ PKWAIT_BLOCK WaitBlock);
+
+VOID
+FASTCALL
+KiPulseWaitTest(
+    _In_ PVOID ObjectPointer,
+    _In_ KPRIORITY Increment);
+
+PKTHREAD
+FASTCALL
+KiLockWaiterOrSatisfy(
+    _Inout_ PKWAIT_BLOCK WaitBlock,
+    _In_ NTSTATUS WaitStatus,
+    _Out_opt_ PBOOLEAN Satisfied);
 
 VOID
 FASTCALL

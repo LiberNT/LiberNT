@@ -1408,6 +1408,45 @@ HalpRecordPciMaxGsi(
     }
 }
 
+static
+VOID
+HalpArm64AddPciIoWindow(
+    _In_ ULONG FirstBus,
+    _In_ ULONG LastBus,
+    _In_ ULONG64 BusBase,
+    _In_ ULONG64 CpuBase,
+    _In_ ULONG64 Size)
+{
+    ULONG Count = HalpArm64PciWindowCount;
+    ULONG Index;
+    PHALP_ARM64_PCI_WINDOW Window;
+
+    ASSERT(Size != 0);
+    ASSERT(FirstBus <= LastBus);
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Window = &HalpArm64PciWindows[Index];
+        if (Window->Io && Window->FirstBus == FirstBus && Window->LastBus == LastBus && Window->BusBase == BusBase)
+            return;
+    }
+    if (Count >= HALP_ARM64_MAX_PCI_WINDOWS)
+    {
+        DPRINT1("[arm64][PCI] No room for the I/O window of buses %lu-%lu\n", FirstBus, LastBus);
+        return;
+    }
+
+    Window = &HalpArm64PciWindows[Count];
+    Window->FirstBus = FirstBus;
+    Window->LastBus = LastBus;
+    Window->BusBase = BusBase;
+    Window->CpuBase = CpuBase;
+    Window->Size = Size;
+    Window->Io = TRUE;
+    WriteRelease((volatile LONG *)&HalpArm64PciWindowCount, (LONG)(Count + 1));
+    DPRINT1("[arm64][PCI]   I/O ports 0x%I64x+0x%I64x decode at CPU 0x%I64x\n", BusBase, Size, CpuBase);
+}
+
 VOID
 NTAPI
 HalpConfigurePciRootBridge(
@@ -1475,6 +1514,15 @@ HalpConfigurePciRootBridge(
         Root->BusEnd = (UCHAR)Info->BusEnd;
         Root->ConfigSpaceBasePresent = Info->ConfigSpaceBasePresent;
         Root->ConfigSpaceBase = Info->ConfigSpaceBase;
+    }
+
+    if (Info->IoWindow.Present && Info->IoWindow.HasTranslation && Info->IoWindow.Limit >= Info->IoWindow.Base)
+    {
+        HalpArm64AddPciIoWindow(Info->BusStart,
+                                Info->BusEnd,
+                                Info->IoWindow.Base,
+                                Info->IoWindow.Base + Info->IoWindow.Translation,
+                                Info->IoWindow.Limit - Info->IoWindow.Base + 1);
     }
 
     /*
@@ -1549,7 +1597,7 @@ HalpRegisterPciRouteQuery(
 
     if (Provider)
     {
-        DPRINT1("[arm64][PCI] Registered PCI routing query provider at %p\n", Provider);
+        DPRINT("[arm64][PCI] Registered PCI routing query provider at %p\n", Provider);
     }
     else
     {
@@ -2515,6 +2563,56 @@ HalpPsciCall(
     }
 }
 
+#define HALP_PSCI_VERSION                 0x84000000ULL
+#define HALP_PSCI_FEATURES                0x8400000AULL
+#define HALP_SMCCC_VERSION                0x80000000ULL
+#define HALP_SMCCC_ARCH_FEATURES          0x80000001ULL
+#define HALP_SMCCC_ARCH_WORKAROUND_1      0x80008000ULL
+#define HALP_SMCCC_ARCH_WORKAROUND_3      0x80003FFFULL
+
+static
+BOOLEAN
+HalpQuerySmcccArchWorkaround(
+    _In_ ULONGLONG FunctionId)
+{
+    LONG Status;
+
+    if (!HalpArm64PsciInfo.Present)
+        return FALSE;
+    if (HalpPsciCall(HALP_PSCI_VERSION, 0, 0, 0) < 0x10000)
+        return FALSE;
+    if (HalpPsciCall(HALP_PSCI_FEATURES, HALP_SMCCC_VERSION, 0, 0) != PSCI_SUCCESS)
+        return FALSE;
+    if (HalpPsciCall(HALP_SMCCC_VERSION, 0, 0, 0) < 0x10001)
+        return FALSE;
+    Status = HalpPsciCall(HALP_SMCCC_ARCH_FEATURES, FunctionId, 0, 0);
+    return Status == 0 || Status == 1;
+}
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchPredictorWorkaround(VOID)
+{
+    return HalpQuerySmcccArchWorkaround(HALP_SMCCC_ARCH_WORKAROUND_1);
+}
+
+BOOLEAN
+NTAPI
+HalArm64QueryBranchHistoryWorkaround(
+    _Out_ PBOOLEAN UseHvc)
+{
+    *UseHvc = HalpArm64PsciInfo.UseHvc;
+    return HalpQuerySmcccArchWorkaround(HALP_SMCCC_ARCH_WORKAROUND_3);
+}
+
+VOID
+NTAPI
+HalArm64InvokeBranchPredictorWorkaround(VOID)
+{
+    ASSERT(HalpArm64PsciInfo.Present);
+    (VOID)HalpPsciCall(HALP_SMCCC_ARCH_WORKAROUND_1, 0, 0, 0);
+}
+
 /*
  * PSCI SYSTEM_RESET - reset the entire system.
  * This function does not return on success.
@@ -3195,7 +3293,7 @@ HalpConfigureDmaAdapter(
 
     for (Index = 0; Index < WindowCount; Index++)
     {
-        DPRINT1("[arm64][DMA] window %lu device=%I64x cpu=%I64x length=%I64x\n",
+        DPRINT("[arm64][DMA] window %lu device=%I64x cpu=%I64x length=%I64x\n",
                 Index,
                 Windows[Index].DeviceBase,
                 Windows[Index].CpuBase,
@@ -4346,7 +4444,7 @@ HalpArm64GetScatterGatherRequirements(
     {
         ULONG Available = MmGetMdlByteCount(Mdl) - (ULONG)CurrentOffset;
         ULONG Chunk = min(Remaining, Available);
-        PVOID CurrentVa = (PUCHAR)MmGetMdlVirtualAddress(Mdl) + CurrentOffset;
+        PVOID CurrentVa = (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(Mdl) + CurrentOffset);
         ULONG Pages = (ULONG)ADDRESS_AND_SIZE_TO_SPAN_PAGES(CurrentVa, Chunk);
 
         if (Pages > MAXULONG - MapRegisters)
@@ -4518,7 +4616,7 @@ HalpArm64BuildScatterGatherListInternal(
     {
         ULONG Available = MmGetMdlByteCount(Mdl) - (ULONG)CurrentOffset;
         ULONG Chunk = min(Remaining, Available);
-        PUCHAR CurrentVa = (PUCHAR)MmGetMdlVirtualAddress(Mdl) + CurrentOffset;
+        PUCHAR CurrentVa = (PUCHAR)((ULONG_PTR)MmGetMdlVirtualAddress(Mdl) + CurrentOffset);
 
         while (Chunk)
         {
@@ -4541,7 +4639,7 @@ HalpArm64BuildScatterGatherListInternal(
             ScatterGatherList->Elements[ElementCount].Length = MappedLength;
             ScatterGatherList->Elements[ElementCount].Reserved = 0;
             ElementCount++;
-            CurrentVa += MappedLength;
+            CurrentVa = (PUCHAR)((ULONG_PTR)CurrentVa + MappedLength);
             Chunk -= MappedLength;
             Remaining -= MappedLength;
         }
@@ -4894,7 +4992,7 @@ HalpArm64FlushAdapterBuffersEx(
     {
         ULONG Available = MmGetMdlByteCount(Mdl) - (ULONG)CurrentOffset;
         ULONG Chunk = min(Remaining, Available);
-        PVOID CurrentVa = (PUCHAR)MmGetMdlVirtualAddress(Mdl) + CurrentOffset;
+        PVOID CurrentVa = (PVOID)((ULONG_PTR)MmGetMdlVirtualAddress(Mdl) + CurrentOffset);
 
         if (!IoFlushAdapterBuffers((PADAPTER_OBJECT)DmaAdapter,
                                    Mdl,
@@ -6470,27 +6568,36 @@ HalpTranslateBusAddress(
     _Out_ PPHYSICAL_ADDRESS TranslatedAddress)
 {
     ULONG Index;
+    ULONG WindowCount;
+    BOOLEAN Io;
 
     if (TranslatedAddress)
     {
         TranslatedAddress->QuadPart = BusAddress.QuadPart;
     }
-    if (InterfaceType != PCIBus || (AddressSpace && *AddressSpace != 0) || !TranslatedAddress)
+    if (InterfaceType != PCIBus || !TranslatedAddress)
+        return TRUE;
+    Io = (AddressSpace && *AddressSpace == 1);
+    if (AddressSpace && *AddressSpace != 0 && !Io)
         return TRUE;
 
-    for (Index = 0; Index < HalpArm64PciWindowCount; ++Index)
+    WindowCount = ReadAcquire((volatile LONG *)&HalpArm64PciWindowCount);
+    for (Index = 0; Index < WindowCount; ++Index)
     {
         PHALP_ARM64_PCI_WINDOW Window = &HalpArm64PciWindows[Index];
 
-        if (BusNumber >= Window->FirstBus && BusNumber <= Window->LastBus &&
+        if (Window->Io == Io &&
+            BusNumber >= Window->FirstBus && BusNumber <= Window->LastBus &&
             (ULONG64)BusAddress.QuadPart >= Window->BusBase &&
             (ULONG64)BusAddress.QuadPart - Window->BusBase < Window->Size)
         {
             TranslatedAddress->QuadPart = (LONGLONG)(Window->CpuBase + ((ULONG64)BusAddress.QuadPart - Window->BusBase));
-            break;
+            if (Io)
+                *AddressSpace = 0;
+            return TRUE;
         }
     }
-    return TRUE;
+    return !Io;
 }
 
 BOOLEAN
@@ -6901,19 +7008,20 @@ IoMapTransfer(
     if (!NeedsBounceBuffer && !HalpArm64DmaCoherent(AdapterObject) && TransferLength > 0)
     {
         ULONG_PTR KsegVa = (ULONG_PTR)HalpPhysicalAlias(PhysicalAddress.QuadPart);
-        ULONG_PTR Aligned = KsegVa & ~63ULL;
+        ULONG_PTR Line = HalpArm64GetCacheLineSize();
+        ULONG_PTR Aligned = KsegVa & ~(Line - 1);
         ULONG_PTR End = KsegVa + TransferLength;
 
         if (WriteToDevice)
         {
             /* Device will read from memory - clean cache */
-            for (; Aligned < End; Aligned += 64)
+            for (; Aligned < End; Aligned += Line)
                 ARM64_DC(CVAC, Aligned);
         }
         else
         {
             /* Device will write to memory - clean and invalidate cache */
-            for (; Aligned < End; Aligned += 64)
+            for (; Aligned < End; Aligned += Line)
                 ARM64_DC(CIVAC, Aligned);
         }
 

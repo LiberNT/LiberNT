@@ -27,6 +27,7 @@ typedef struct _FOLDERDATA
 static FOLDERDATA
 UserShellFolders[] =
 {
+    {L"", L"AppData", TRUE, FALSE, FALSE},
     {L"AppData", L"AppData\\Roaming", TRUE, TRUE, TRUE},
     {L"Desktop", L"Desktop", FALSE, TRUE, TRUE},
     {L"Favorites", L"Favorites", FALSE, TRUE, TRUE},

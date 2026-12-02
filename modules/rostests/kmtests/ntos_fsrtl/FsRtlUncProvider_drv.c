@@ -1,0 +1,357 @@
+/*
+ * PROJECT:     LiberNT kernel-mode tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     UNC provider registration with MUP: FsRtlRegisterUncProvider/Ex/Ex2 and the path queries MUP sends
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <kmt_test.h>
+
+#define NDEBUG
+#include <debug.h>
+
+#include "FsRtlUncProvider.h"
+
+static KMT_MESSAGE_HANDLER TestMessageHandler;
+static KMT_IRP_HANDLER TestDeviceControl;
+static KMT_IRP_HANDLER TestCreate;
+
+static PDRIVER_OBJECT TestDriverObject;
+static PDEVICE_OBJECT UncDevice;
+static UNICODE_STRING UncDeviceName = RTL_CONSTANT_STRING(L"\\Device\\KmtUncProvider");
+
+/* What the test device saw: MUP's path queries and the creates rerouted to it */
+static volatile LONG QueryCount;
+static ULONG LastControlCode;
+static BOOLEAN LastHadSecurityContext;
+static WCHAR LastQueryPathBuffer[128];
+static UNICODE_STRING LastQueryPath = { 0, sizeof(LastQueryPathBuffer), LastQueryPathBuffer };
+static WCHAR LastCreatePathBuffer[128];
+static UNICODE_STRING LastCreatePath = { 0, sizeof(LastCreatePathBuffer), LastCreatePathBuffer };
+
+/* The share the test device accepts; every other path is refused */
+static UNICODE_STRING AcceptedShare = RTL_CONSTANT_STRING(L"\\kmtuncserver\\share");
+
+NTSTATUS
+TestEntry(
+    IN PDRIVER_OBJECT DriverObject,
+    IN PCUNICODE_STRING RegistryPath,
+    OUT PCWSTR *DeviceName,
+    IN OUT INT *Flags)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(RegistryPath);
+    UNREFERENCED_PARAMETER(Flags);
+
+    TestDriverObject = DriverObject;
+    *DeviceName = L"FsRtlUncProvider";
+    KmtRegisterMessageHandler(0, NULL, TestMessageHandler);
+    return STATUS_SUCCESS;
+}
+
+VOID
+TestUnload(
+    IN PDRIVER_OBJECT DriverObject)
+{
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(DriverObject);
+}
+
+static
+NTSTATUS
+TestDeviceControl(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PIO_STACK_LOCATION IoStackLocation)
+{
+    ULONG ControlCode = IoStackLocation->Parameters.DeviceIoControl.IoControlCode;
+    PQUERY_PATH_RESPONSE Response = NULL;
+    NTSTATUS Status = STATUS_BAD_NETWORK_NAME;
+    UNICODE_STRING Path;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    RtlInitEmptyUnicodeString(&Path, NULL, 0);
+    InterlockedIncrement(&QueryCount);
+    LastControlCode = ControlCode;
+    LastHadSecurityContext = FALSE;
+
+    if (ControlCode == IOCTL_REDIR_QUERY_PATH_EX)
+    {
+        PQUERY_PATH_REQUEST_EX Request = IoStackLocation->Parameters.DeviceIoControl.Type3InputBuffer;
+
+        Path = Request->PathName;
+        LastHadSecurityContext = (Request->pSecurityContext != NULL);
+        Response = Irp->UserBuffer;
+    }
+    else if (ControlCode == IOCTL_REDIR_QUERY_PATH)
+    {
+        /* METHOD_NEITHER, as IOCTL_REDIR_QUERY_PATH_EX */
+        PQUERY_PATH_REQUEST Request = IoStackLocation->Parameters.DeviceIoControl.Type3InputBuffer;
+
+        ok(Request != NULL, "IOCTL_REDIR_QUERY_PATH without its request\n");
+        if (Request != NULL)
+        {
+            Path.Buffer = Request->FilePathName;
+            Path.Length = Path.MaximumLength = (USHORT)Request->PathNameLength;
+            LastHadSecurityContext = (Request->SecurityContext != NULL);
+        }
+        Response = Irp->UserBuffer;
+    }
+    RtlCopyUnicodeString(&LastQueryPath, &Path);
+
+    Irp->IoStatus.Information = 0;
+    if (Response != NULL && RtlPrefixUnicodeString(&AcceptedShare, &Path, TRUE))
+    {
+        Response->LengthAccepted = AcceptedShare.Length;
+        Status = STATUS_SUCCESS;
+    }
+
+    Irp->IoStatus.Status = Status;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return Status;
+}
+
+static
+NTSTATUS
+TestCreate(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN PIRP Irp,
+    IN PIO_STACK_LOCATION IoStackLocation)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    /* MUP opens the device itself (no name) to register a legacy provider; a rerouted UNC open carries the path */
+    if (IoStackLocation->FileObject != NULL && IoStackLocation->FileObject->FileName.Length != 0)
+        RtlCopyUnicodeString(&LastCreatePath, &IoStackLocation->FileObject->FileName);
+
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    Irp->IoStatus.Information = FILE_OPENED;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+OpenUncPath(
+    IN PCWSTR Path)
+{
+    UNICODE_STRING Name;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    RtlInitUnicodeString(&Name, Path);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(&Handle,
+                          FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                          &Attributes,
+                          &IoStatus,
+                          NULL,
+                          0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          FILE_OPEN,
+                          FILE_SYNCHRONOUS_IO_NONALERT,
+                          NULL,
+                          0);
+    if (NT_SUCCESS(Status))
+        ZwClose(Handle);
+    return Status;
+}
+
+static
+BOOLEAN
+PathIs(
+    IN PCUNICODE_STRING Seen,
+    IN PCWSTR Expected)
+{
+    UNICODE_STRING String;
+
+    RtlInitUnicodeString(&String, Expected);
+    return RtlEqualUnicodeString(Seen, &String, TRUE);
+}
+
+/* The argument checks of the three registration routines: a failure always leaves INVALID_HANDLE_VALUE */
+static
+VOID
+TestParameters(VOID)
+{
+    FSRTL_UNC_PROVIDER_REGISTRATION Registration;
+    UNICODE_STRING Empty = RTL_CONSTANT_STRING(L"");
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    Handle = NULL;
+    Status = FsRtlRegisterUncProviderEx(&Handle, NULL, UncDevice, 0);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    Handle = NULL;
+    Status = FsRtlRegisterUncProviderEx(&Handle, &Empty, UncDevice, 0);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    /* the Ex routine needs the provider's device */
+    Handle = NULL;
+    Status = FsRtlRegisterUncProviderEx(&Handle, &UncDeviceName, NULL, 0);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    /* Ex2 takes version 0x0200 registrations and later only */
+    RtlZeroMemory(&Registration, sizeof(Registration));
+    Registration.Size = sizeof(Registration);
+    Registration.Version = 0x0101;
+    Handle = NULL;
+    Status = FsRtlRegisterUncProviderEx2(&UncDeviceName, UncDevice, &Registration, &Handle);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    /* the legacy routine rejects an empty name too */
+    Handle = NULL;
+    Status = FsRtlRegisterUncProvider(&Handle, &Empty, FALSE);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    ok_eq_pointer(Handle, INVALID_HANDLE_VALUE);
+
+    /* deregistering what no registration returned is harmless */
+    FsRtlDeregisterUncProvider(NULL);
+    FsRtlDeregisterUncProvider(INVALID_HANDLE_VALUE);
+}
+
+/* A provider registered with its device: MUP asks it with IOCTL_REDIR_QUERY_PATH_EX and reroutes the open to it */
+static
+VOID
+TestRegisterEx(VOID)
+{
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+    LONG Before;
+
+    Status = FsRtlRegisterUncProviderEx(&Handle, &UncDeviceName, UncDevice, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Handle != NULL && Handle != INVALID_HANDLE_VALUE, "Handle = %p\n", Handle);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Before = QueryCount;
+    LastCreatePath.Length = 0;
+    Status = OpenUncPath(L"\\??\\UNC\\kmtuncserver\\share\\file.txt");
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(QueryCount > Before, "MUP did not query the provider\n");
+    ok_eq_hex(LastControlCode, IOCTL_REDIR_QUERY_PATH_EX);
+    ok(PathIs(&LastQueryPath, L"\\kmtuncserver\\share\\file.txt"), "Query path '%wZ'\n", &LastQueryPath);
+    ok(LastHadSecurityContext, "The query had no security context\n");
+    ok(PathIs(&LastCreatePath, L"\\kmtuncserver\\share\\file.txt"), "Create path '%wZ'\n", &LastCreatePath);
+
+    /* a share the provider refuses fails to open; MUP still asked it */
+    Before = QueryCount;
+    Status = OpenUncPath(L"\\??\\UNC\\kmtuncserver\\refused\\file.txt");
+    ok(!NT_SUCCESS(Status), "Status = 0x%lx\n", Status);
+    ok(QueryCount > Before, "MUP did not query the provider\n");
+    ok(PathIs(&LastQueryPath, L"\\kmtuncserver\\refused\\file.txt"), "Query path '%wZ'\n", &LastQueryPath);
+
+    /* once deregistered, the provider is not asked any more */
+    FsRtlDeregisterUncProvider(Handle);
+    Before = QueryCount;
+    Status = OpenUncPath(L"\\??\\UNC\\kmtuncserver\\after\\file.txt");
+    ok(!NT_SUCCESS(Status), "Status = 0x%lx\n", Status);
+    ok_eq_long(QueryCount, Before);
+}
+
+/* Ex2 with a 0x0200 registration behaves as Ex */
+static
+VOID
+TestRegisterEx2(VOID)
+{
+    FSRTL_UNC_PROVIDER_REGISTRATION Registration;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+    LONG Before;
+
+    RtlZeroMemory(&Registration, sizeof(Registration));
+    Registration.Size = sizeof(Registration);
+    Registration.Version = FSRTL_UNC_REGISTRATION_VERSION_0200;
+    Status = FsRtlRegisterUncProviderEx2(&UncDeviceName, UncDevice, &Registration, &Handle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Before = QueryCount;
+    Status = OpenUncPath(L"\\??\\UNC\\kmtuncserver\\ex2\\file.txt");
+    ok(QueryCount > Before, "MUP did not query the provider\n");
+    ok_eq_hex(LastControlCode, IOCTL_REDIR_QUERY_PATH_EX);
+    FsRtlDeregisterUncProvider(Handle);
+}
+
+/* The legacy routine: MUP opens the device by name and asks with IOCTL_REDIR_QUERY_PATH */
+static
+VOID
+TestRegisterLegacy(VOID)
+{
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+    LONG Before;
+
+    Status = FsRtlRegisterUncProvider(&Handle, &UncDeviceName, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Handle != NULL && Handle != INVALID_HANDLE_VALUE, "Handle = %p\n", Handle);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Before = QueryCount;
+    Status = OpenUncPath(L"\\??\\UNC\\kmtuncserver\\legacy\\file.txt");
+    ok(QueryCount > Before, "MUP did not query the provider\n");
+    ok_eq_hex(LastControlCode, IOCTL_REDIR_QUERY_PATH);
+    ok(PathIs(&LastQueryPath, L"\\kmtuncserver\\legacy\\file.txt"), "Query path '%wZ'\n", &LastQueryPath);
+    FsRtlDeregisterUncProvider(Handle);
+}
+
+static
+VOID
+TestRun(VOID)
+{
+    NTSTATUS Status;
+
+    Status = IoCreateDevice(TestDriverObject, 0, &UncDeviceName, FILE_DEVICE_NETWORK_FILE_SYSTEM, 0, FALSE,
+                            &UncDevice);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    UncDevice->Flags &= ~DO_DEVICE_INITIALIZING;
+    KmtRegisterIrpHandler(IRP_MJ_DEVICE_CONTROL, UncDevice, TestDeviceControl);
+    KmtRegisterIrpHandler(IRP_MJ_CREATE, UncDevice, TestCreate);
+
+    TestParameters();
+    TestRegisterEx();
+    TestRegisterEx2();
+    TestRegisterLegacy();
+
+    /* every registration is gone: nothing may still hold the device (it would keep the driver loaded) */
+    ok_eq_long(UncDevice->ReferenceCount, 0L);
+
+    KmtUnregisterIrpHandler(IRP_MJ_CREATE, UncDevice, TestCreate);
+    KmtUnregisterIrpHandler(IRP_MJ_DEVICE_CONTROL, UncDevice, TestDeviceControl);
+    IoDeleteDevice(UncDevice);
+    UncDevice = NULL;
+}
+
+static
+NTSTATUS
+TestMessageHandler(
+    IN PDEVICE_OBJECT DeviceObject,
+    IN ULONG ControlCode,
+    IN PVOID Buffer OPTIONAL,
+    IN SIZE_T InLength,
+    IN OUT PSIZE_T OutLength)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(InLength);
+    UNREFERENCED_PARAMETER(OutLength);
+
+    if (ControlCode == IOCTL_UNCPROVIDER_RUN)
+        TestRun();
+    return STATUS_SUCCESS;
+}

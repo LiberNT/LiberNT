@@ -29,6 +29,7 @@ ULONG ApicVersion;
 UCHAR HalpVectorToIndex[256];
 ULONG HalpIoApicMaxIrq = APIC_MAX_IRQ;
 BOOLEAN HalpApicHvMsrs;
+BOOLEAN HalpApicX2Eoi;
 BOOLEAN HalpX2ApicMode;
 
 extern PPROCESSOR_IDENTITY HalpProcessorIdentity;
@@ -316,6 +317,8 @@ ApicSendEOI(void)
 {
     if (HalpApicHvMsrs)
         __writemsr(HV_X64_MSR_EOI, 0);
+    else if (HalpApicX2Eoi)
+        __writemsr(MSR_X2APIC_EOI, 0);
     else
         ApicWrite(APIC_EOI, 0);
 }
@@ -415,30 +418,32 @@ HalpSendEOI(VOID)
     ApicSendEOI();
 }
 
+/* The Hyper-V recommendations (CPUID 0x40000004 EAX) and privileges (0x40000003 EAX), or 0 without that interface */
 static
-BOOLEAN
-ApicHvMsrsRecommended(VOID)
+ULONG
+ApicHvRecommendations(
+    _Out_ PULONG Privileges)
 {
     INT CpuInfo[4];
 
+    *Privileges = 0;
     __cpuid(CpuInfo, 1);
     if (!(CpuInfo[2] & 0x80000000))
-        return FALSE;
+        return 0;
 
     __cpuid(CpuInfo, 0x40000000);
     if ((ULONG)CpuInfo[0] < 0x40000004)
-        return FALSE;
+        return 0;
 
     __cpuid(CpuInfo, 0x40000001);
     if ((ULONG)CpuInfo[0] != HV_CPUID_INTERFACE_HV1)
-        return FALSE;
+        return 0;
 
     __cpuid(CpuInfo, 0x40000003);
-    if (!(CpuInfo[0] & HV_ACCESS_INTR_CTRL_REGS))
-        return FALSE;
+    *Privileges = (ULONG)CpuInfo[0];
 
     __cpuid(CpuInfo, 0x40000004);
-    return (CpuInfo[0] & (HV_APIC_ACCESS_RECOMMENDED | HV_X2APIC_MSRS_RECOMMENDED)) != 0;
+    return (ULONG)CpuInfo[0];
 }
 
 /*
@@ -482,8 +487,18 @@ ApicInitializeLocalApic(ULONG Cpu)
 
     if (Cpu == 0)
     {
-        HalpApicHvMsrs = ApicHvMsrsRecommended();
-        DPRINT1("APIC: Hyper-V synthetic EOI/ICR MSRs %s\n", HalpApicHvMsrs ? "enabled" : "not used");
+        ULONG HvPrivileges, HvRecommendations = ApicHvRecommendations(&HvPrivileges);
+
+        /* Windows 11 (HalpApicSetupRegisterAccess) reaches the local APIC through the x2APIC registers when the
+         * hypervisor recommends them (bit 8), with the APIC left in xAPIC mode, and takes the synthetic EOI/ICR
+         * registers (bit 3) only otherwise. VirtualBox recommends bit 8 and accepts x2APIC register accesses in
+         * xAPIC mode for exactly that (its "Hyper-V x2APIC compatibility mode"). */
+        /* TODO: the other x2APIC registers (ICR, reads) on bit 8 as Windows does; only the EOI moves for now */
+        HalpApicX2Eoi = (HvRecommendations & HV_X2APIC_MSRS_RECOMMENDED) != 0;
+        HalpApicHvMsrs = !HalpApicX2Eoi && (HvPrivileges & HV_ACCESS_INTR_CTRL_REGS) &&
+                         (HvRecommendations & HV_APIC_ACCESS_RECOMMENDED);
+        DPRINT1("APIC: Hyper-V synthetic EOI/ICR MSRs %s, x2APIC EOI register %s\n",
+                HalpApicHvMsrs ? "enabled" : "not used", HalpApicX2Eoi ? "enabled" : "not used");
         BaseRegister.LongLong = __readmsr(MSR_APIC_BASE);
         HalpX2ApicMode = BaseRegister.ExtendedMode && ApicExtendedModeUsable();
         DPRINT1("APIC: extended (x2APIC) mode %s\n", HalpX2ApicMode ? "enabled" : "not used");
@@ -1386,8 +1401,9 @@ HalBeginSystemInterrupt(
             /* Read the I/O redirection entry */
             RedirReg = ApicReadIORedirectionEntry(Index);
 
-            /* Re-request the interrupt to be handled later */
-            ApicRequestSelfInterrupt(Vector, (UCHAR)RedirReg.TriggerMode);
+            /* A level line asserts again after the EOI; a self IPI is edge and would keep its next EOI from the I/O APIC */
+            if (RedirReg.TriggerMode == APIC_TGM_Edge)
+                ApicRequestSelfInterrupt(Vector, APIC_TGM_Edge);
        }
        else
        {

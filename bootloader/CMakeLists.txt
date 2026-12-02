@@ -9,6 +9,14 @@ if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
     return()
 endif()
 
+if(KDBG AND NOT _WINKD_)
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
+endif()
+if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386" OR ARCH STREQUAL "arm64") AND
+   NOT KD_DEBUGGER STREQUAL "NONE")
+    set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_WINDBG)
+endif()
+
 include_directories(BEFORE include)
 include_directories(
     ${REACTOS_SOURCE_DIR}/ntos/include
@@ -93,7 +101,8 @@ list(APPEND BOOTLIB_COMMON_SOURCE
     lib/gpt.c
     lib/libsupp.c
     lib/ntfs.c
-    lib/sha256.c)
+    lib/sha256.c
+    winload/options.c)
 list(APPEND BOOTLIB_SOURCE ${BOOTLIB_COMMON_SOURCE})
 
 if(ARCH STREQUAL "ppc")
@@ -137,10 +146,16 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
 endif()
 add_dependencies(bootlib bugcodes asm xdk)
 
-add_library(bootntfs lib/ntfsenv.cpp $<TARGET_PROPERTY:ntfslib_new,SOURCES>)
+add_library(bootntfs lib/ntfsenv.cpp $<TARGET_PROPERTY:ntfslib_new,SOURCES>
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/bootsect.cpp
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/format.cpp
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/record.cpp
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/sysfiles.cpp
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format/tables.cpp)
 target_include_directories(bootntfs PRIVATE
     ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/public
-    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/internal)
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/include/internal
+    ${REACTOS_SOURCE_DIR}/sdk/lib/fslib/ntfslib_new/src/format)
 add_dependencies(bootntfs bugcodes xdk psdk)
 
 foreach(_asset font mono icons logo)
@@ -180,6 +195,7 @@ add_dependencies(bootgui bugcodes asm xdk)
 add_library(bootwim
     ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/lzx.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/sha1.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/wimboot.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/wimcore.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/libwim/xpress_huff.c)
 set_property(TARGET bootwim PROPERTY C_STANDARD 11)
@@ -317,8 +333,6 @@ list(APPEND WINLOAD_COMMON_SOURCE
     winload/memory.c
     ramdisk/fatformat.c
     ramdisk/fatwrite.c
-    ramdisk/wim.c
-    winload/options.c
     winload/ramdisk.c
     winload/registry.c
     winload/resume.c

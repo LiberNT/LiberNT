@@ -78,6 +78,7 @@ static ULONG64 KiParkingSampleTime;
 static ULONG KiParkingQuietIntervals;
 static KAFFINITY KiAggregatorParkedSet[KE_MAXIMUM_GROUPS];
 static KAFFINITY KiHeteroParkedSet[KE_MAXIMUM_GROUPS];
+static KAFFINITY KiPowerParkedSet[KE_MAXIMUM_GROUPS];
 static KI_PARKING_SAMPLE KiParkingSamples[KE_MAXIMUM_PROCESSORS];
 
 /* PRIVATE FUNCTIONS: NUMBERING ************************************************/
@@ -139,6 +140,11 @@ KiCompleteProcessorNumbering(VOID)
 
     KeMaximumProcessors = KeProcessorCount;
     KiProcessorSetWords = Words;
+
+    MmWriteableSharedUserData->ActiveProcessorCount = KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
+    MmWriteableSharedUserData->ActiveGroupCount = (UCHAR)KeQueryActiveGroupCount();
+    ASSERT(MmWriteableSharedUserData->ActiveProcessorCount != 0);
+    ASSERT(MmWriteableSharedUserData->ActiveGroupCount != 0);
 }
 
 /* A group is a run of KiMaximumGroupSize processor numbers, which starts inside a word when that size is below a word */
@@ -590,6 +596,7 @@ KiPublishParkedProcessors(VOID)
     ASSERT(KiIsProcessorSubset(KiHeteroParkedSet, KiHeteroPerformanceSet));
 
     KiOrProcessorSets(ParkedSet, KiAggregatorParkedSet, KiHeteroParkedSet);
+    KiOrProcessorSets(ParkedSet, ParkedSet, KiPowerParkedSet);
     KiAndProcessorSets(ParkedSet, ParkedSet, ActiveSet);
     if (KiAreProcessorSetsEqual(ParkedSet, ActiveSet))
         KiAndProcessorSets(ParkedSet, KiAggregatorParkedSet, ActiveSet);
@@ -828,7 +835,7 @@ KiInitializeProcessorEfficiency(VOID)
 
     if (LowestClass == HighestClass)
     {
-        DPRINT1("All %lu processors have efficiency class %u\n", KiCountProcessorSet(ActiveSet), LowestClass);
+        DPRINT("All %lu processors have efficiency class %u\n", KiCountProcessorSet(ActiveSet), LowestClass);
         return;
     }
 
@@ -909,6 +916,21 @@ PoSetProcessorAggregatorParking(
     *ParkedProcessors = Count;
 
     return STATUS_SUCCESS;
+}
+
+/* The processors the power manager's core parking policy leaves without work */
+VOID
+NTAPI
+KiSetPowerParkedProcessors(
+    _In_reads_(KE_MAXIMUM_GROUPS) const KAFFINITY *ParkedSet)
+{
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    ASSERT(ParkedSet != NULL);
+
+    KiAcquireParkingLock();
+    KiCopyProcessorSet(KiPowerParkedSet, ParkedSet);
+    KiPublishParkedProcessors();
+    KiReleaseParkingLock();
 }
 
 VOID

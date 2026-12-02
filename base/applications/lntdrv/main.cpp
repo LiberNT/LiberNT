@@ -199,7 +199,7 @@ std::wstring CatalogNote(const DeviceInfo &device, const std::vector<CatalogUpda
         return LoadText(IDS_NOTE_NOT_FOUND);
     if (error)
         return FormatText(IDS_NOTE_FAILED, ErrorText(error));
-    switch (CompareVersionText(device, updates.front().Version))
+    switch (CompareVersionText(device, updates.front().Version, updates.front().HardwareIds))
     {
         case DriverOrder::Missing:
             return FormatText(IDS_NOTE_AVAILABLE, updates.front().Version);
@@ -216,7 +216,7 @@ ChoiceState StateOf(const DeviceInfo &device, const CatalogUpdate &update, const
 
     if (entry && _wcsicmp(entry->UpdateId.c_str(), update.Id.c_str()) == 0)
         return ChoiceState::Same;
-    switch (CompareVersionText(device, update.Version))
+    switch (CompareVersionText(device, update.Version, update.HardwareIds))
     {
         case DriverOrder::Missing:
             return ChoiceState::Missing;
@@ -443,6 +443,7 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
     HistoryEntry entry;
     PackageDriver driver;
+    bool uncovered = false;
     DWORD error;
 
     reboot = FALSE;
@@ -493,7 +494,13 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     {
         report(LoadText(IDS_PROGRESS_VERIFY), -1);
         error = VerifyPackage(package, detail);
-        if (error && error != ERROR_LNTDRV_NOT_COVERED)
+        if (error == ERROR_LNTDRV_NOT_COVERED)
+        {
+            /* A file of another model's section may be outside the catalog; decide on this driver's files below */
+            uncovered = true;
+            error = ERROR_SUCCESS;
+        }
+        else if (error)
         {
             OutputDebugStringW((L"[LNTDRV] " + device.Name + L": " + ErrorText(error) + L"\n").c_str());
             detail = LoadText(IDS_RESULT_UNSIGNED);
@@ -504,6 +511,14 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     {
         report(LoadText(IDS_PROGRESS_CHECK), -1);
         error = FindPackageDriver(device, PackageInfs(package), driver);
+    }
+    if (!error && uncovered)
+    {
+        std::vector<std::wstring> queued;
+
+        error = QueuedFiles(driver, queued);
+        if (!error)
+            error = VerifyPackage(package, detail, &queued);
     }
     if (!error)
     {
@@ -2101,35 +2116,6 @@ public:
     }
 };
 
-std::wstring GroupKey(const DeviceInfo &device)
-{
-    return device.HardwareIds.empty() ? device.InstanceId : device.HardwareIds.front();
-}
-
-std::vector<std::vector<DeviceInfo>> MissingGroups(const std::vector<DeviceInfo> &devices, bool searchable, bool generic)
-{
-    std::vector<std::vector<DeviceInfo>> groups;
-
-    for (const DeviceInfo &device : devices)
-    {
-        std::wstring key = GroupKey(device);
-        auto group = std::find_if(groups.begin(), groups.end(), [&key](const std::vector<DeviceInfo> &other) {
-            return _wcsicmp(GroupKey(other.front()).c_str(), key.c_str()) == 0;
-        });
-
-        if (!(generic ? WantsCatalogDriver(device) : NeedsDriver(device)) ||
-            (searchable && CatalogQueries(device).empty()))
-        {
-            continue;
-        }
-        if (group == groups.end())
-            groups.push_back(std::vector<DeviceInfo>(1, device));
-        else
-            group->push_back(device);
-    }
-    return groups;
-}
-
 std::wstring GroupName(const std::vector<DeviceInfo> &group)
 {
     const DeviceInfo &first = group.front();
@@ -2278,7 +2264,7 @@ int RunCommand(int argc, LPWSTR *argv)
                 BOOL reboot = FALSE;
                 DWORD error = plan.Error;
 
-                if (!FindDevice(group.front().InstanceId, target) || !WantsCatalogDriver(target))
+                if (!FindDevice(group.front().InstanceId, target) || !NeedsDriver(target))
                 {
                     Print(FormatText(IDS_CLI_ALREADY, GroupName(group)));
                     return true;
@@ -2334,10 +2320,11 @@ int RunCommand(int argc, LPWSTR *argv)
         };
         Catalog catalog;
         PrintThrottle throttle;
-        std::vector<std::vector<DeviceInfo>> groups = MissingGroups(devices, true, true);
+        std::vector<std::vector<DeviceInfo>> groups = MissingInstallAllGroups(devices);
         std::vector<SearchPlan> plans;
         InstallSink sink(groups);
         size_t missing = 0;
+        int exitCode;
 
         catalog.SetThrottleCallback(&throttle);
         for (const std::vector<DeviceInfo> &group : groups)
@@ -2346,12 +2333,14 @@ int RunCommand(int argc, LPWSTR *argv)
             plans.push_back(DevicePlan(group.front()));
         }
         Print(FormatText(IDS_CLI_MISSING_TOTAL, NumberText(missing)));
-        ScanPlans(catalog, plans, sink);
+        error = ScanPlans(catalog, plans, sink);
+        if (InstallAllStopped(error, sink.Failed(), exitCode))
+            Print(ErrorText(error));
         Print(FormatText(IDS_CLI_SUMMARY, NumberText(sink.Installed()), NumberText(sink.Absent()),
                          NumberText(sink.Failed())) +
               (sink.Restart() ? L" " + LoadText(IDS_CLI_RESTART) : std::wstring()));
         OutputDebugStringW((L"[LNTDRV] Scan sent " + NumberText(catalog.Searches()) + L" catalog searches\n").c_str());
-        return (int)sink.Failed();
+        return exitCode;
     }
     if (_wcsicmp(command.c_str(), L"search") == 0 || install)
     {

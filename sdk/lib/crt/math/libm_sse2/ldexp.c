@@ -65,6 +65,11 @@ double FN_PROTOTYPE_REF(ldexp)(double x, int n)
     if((val.u64 == 0x0000000000000000) || (n==0))
         return x; /* x= +-0 or n= 0*/
 
+    if(n > 4096)
+        n = 4096;
+    else if(n < -4096)
+        n = -4096;
+
     exponent = val.u32[1] >> 20; /* get the exponent */
 
     if(exponent == 0)/*x is denormal*/

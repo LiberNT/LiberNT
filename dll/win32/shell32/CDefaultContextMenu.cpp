@@ -995,6 +995,22 @@ CDefaultContextMenu::TryPickDefault(HMENU hMenu, UINT idCmdFirst, UINT DfltOffse
         SetMenuDefaultItem(hMenu, idCmdFirst + m_iIdSCMFirst, MF_BYCOMMAND);
 }
 
+static BOOL IsDesktopItemWithoutProperties(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
+                                           PCUITEMID_CHILD_ARRAY apidl)
+{
+    if (!pidlFolder || !_ILIsDesktop(pidlFolder) || cidl != 1 || !apidl || !apidl[0] ||
+        apidl[0]->mkid.cb < FIELD_OFFSET(SHITEMID, abID) + FIELD_OFFSET(PIDLDATA, u.guid.guid) + sizeof(GUID) ||
+        !_ILIsPidlSimple(apidl[0]))
+        return FALSE;
+
+    static const GUID CLSID_ControlPanelStartupPage =
+        {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+    LPPIDLDATA data = _ILGetDataPointer(apidl[0]);
+    return data && (data->type == PT_SHELLEXT || data->type == PT_GUID || data->type == PT_YAGUID) &&
+           (IsEqualCLSID(data->u.guid.guid, CLSID_UsersFilesFolder) ||
+            IsEqualCLSID(data->u.guid.guid, CLSID_ControlPanelStartupPage));
+}
+
 HRESULT
 WINAPI
 CDefaultContextMenu::QueryContextMenu(
@@ -1070,7 +1086,7 @@ CDefaultContextMenu::QueryContextMenu(
             DeleteMenu(hmenuDefault, IDM_DELETE, MF_BYCOMMAND);
         if (!(rfg & SFGAO_CANRENAME) || !(uFlags & CMF_CANRENAME))
             DeleteMenu(hmenuDefault, IDM_RENAME, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_HASPROPSHEET))
+        if (!(rfg & SFGAO_HASPROPSHEET) || IsDesktopItemWithoutProperties(m_pidlFolder, m_cidl, m_apidl))
             DeleteMenu(hmenuDefault, IDM_PROPERTIES, MF_BYCOMMAND);
 
         idDefaultOffset = idCmdFirst;

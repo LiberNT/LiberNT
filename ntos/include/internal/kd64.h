@@ -211,6 +211,10 @@ BOOLEAN
 NTAPI
 KdBugCheckDebuggerRequested(VOID);
 
+BOOLEAN
+NTAPI
+KdBugCheckBreakInPending(VOID);
+
 VOID
 NTAPI
 KdEnableBugCheckDebugger(VOID);
@@ -225,6 +229,9 @@ KdShowShutdownLog(VOID);
 
 VOID
 KdpResetFileIoHost(VOID);
+
+BOOLEAN
+KdpFileRequestInProgress(VOID);
 
 NTSTATUS
 NTAPI

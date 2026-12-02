@@ -379,7 +379,7 @@ ObpAllocateObject(
         CreatorInfo = OBJECT_HEADER_TO_CREATOR_INFO(Header);
         CreatorInfo->CreatorUniqueProcess = PsGetCurrentProcessId();
         InitializeListHead(&CreatorInfo->TypeList);
-        ObpObjectsWithCreatorInfo++;
+        InterlockedIncrement((PLONG)&ObpObjectsWithCreatorInfo);
     }
 
     if (InfoMask & OBP_NAME_INFO_MASK)
@@ -388,7 +388,7 @@ ObpAllocateObject(
         NameInfo->Name = *ObjectName;
         NameInfo->Directory = NULL;
         NameInfo->QueryReferences = 1;
-        ObpObjectsWithName++;
+        InterlockedIncrement((PLONG)&ObpObjectsWithName);
     }
 
     if (InfoMask & OBP_HANDLE_INFO_MASK)
@@ -396,7 +396,7 @@ ObpAllocateObject(
         HandleInfo = OBJECT_HEADER_TO_HANDLE_INFO(Header);
         HandleInfo->SingleEntry.HandleCount = 0;
         Header->Flags |= OB_FLAG_SINGLE_PROCESS;
-        ObpObjectsWithHandleDB++;
+        InterlockedIncrement((PLONG)&ObpObjectsWithHandleDB);
     }
 
     if (InfoMask & OBP_QUOTA_INFO_MASK)
@@ -406,7 +406,7 @@ ObpAllocateObject(
         QuotaInfo->NonPagedPoolCharge = ObjectCreateInfo->NonPagedPoolCharge;
         QuotaInfo->SecurityDescriptorCharge =
             ObjectCreateInfo->SecurityDescriptorCharge;
-        ObpObjectsWithPoolQuota++;
+        InterlockedIncrement((PLONG)&ObpObjectsWithPoolQuota);
     }
 
     Header->PointerCount = 1;
@@ -431,16 +431,10 @@ ObpAllocateObject(
     {
         ObpEncodeObjectTypeIndex(Header, ObjectType);
 
-        InterlockedIncrement((PLONG)&ObjectType->TotalNumberOfObjects);
-        if (ObjectType->TotalNumberOfObjects >
-            ObjectType->HighWaterNumberOfObjects)
-        {
-            ObjectType->HighWaterNumberOfObjects =
-                ObjectType->TotalNumberOfObjects;
-        }
+        ObpIncrementTypeCount(&ObjectType->TotalNumberOfObjects, &ObjectType->HighWaterNumberOfObjects);
     }
 
-    ObpObjectsCreated++;
+    InterlockedIncrement((PLONG)&ObpObjectsCreated);
     *ObjectHeader = Header;
     return STATUS_SUCCESS;
 }
@@ -1050,6 +1044,7 @@ ObCreateObjectTypeEx(
     {
         ObpTypeObjectType = Type;
         Type->TotalNumberOfObjects = 1;
+        Type->HighWaterNumberOfObjects = 1;
         Type->Key = TAG_OBJECT_TYPE;
     }
     else
@@ -1175,12 +1170,12 @@ ObQueryTypeInfo(
     ObjectTypeInfo->TypeName.Buffer[ObjectType->Name.Length /
                                     sizeof(WCHAR)] = UNICODE_NULL;
 
-    ObjectTypeInfo->TotalNumberOfObjects = ObjectType->TotalNumberOfObjects;
-    ObjectTypeInfo->TotalNumberOfHandles = ObjectType->TotalNumberOfHandles;
+    ObjectTypeInfo->TotalNumberOfObjects = ReadULongNoFence(&ObjectType->TotalNumberOfObjects);
+    ObjectTypeInfo->TotalNumberOfHandles = ReadULongNoFence(&ObjectType->TotalNumberOfHandles);
     ObjectTypeInfo->HighWaterNumberOfObjects =
-        ObjectType->HighWaterNumberOfObjects;
+        max(ObjectTypeInfo->TotalNumberOfObjects, ReadULongNoFence(&ObjectType->HighWaterNumberOfObjects));
     ObjectTypeInfo->HighWaterNumberOfHandles =
-        ObjectType->HighWaterNumberOfHandles;
+        max(ObjectTypeInfo->TotalNumberOfHandles, ReadULongNoFence(&ObjectType->HighWaterNumberOfHandles));
     ObjectTypeInfo->InvalidAttributes = ObjectType->TypeInfo.InvalidAttributes;
     ObjectTypeInfo->GenericMapping = ObjectType->TypeInfo.GenericMapping;
     ObjectTypeInfo->ValidAccessMask = ObjectType->TypeInfo.ValidAccessMask;

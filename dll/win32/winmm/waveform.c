@@ -2328,6 +2328,7 @@ static LRESULT DRV_QueryDeviceInterface(WINMM_QueryInterfaceInfo *info)
     IMMDevice *device;
     IPropertyStore *ps;
     PROPVARIANT pv;
+    const WCHAR *path;
     DWORD len_bytes;
     HRESULT hr;
 
@@ -2387,17 +2388,28 @@ static LRESULT DRV_QueryDeviceInterface(WINMM_QueryInterfaceInfo *info)
         return MMSYSERR_ERROR;
     }
 
-    len_bytes = (lstrlenW(pv.pwszVal) + 1) * sizeof(WCHAR);
+    path = pv.pwszVal;
+    if(path[0] == '{'){
+        const WCHAR *p = path + 1;
+        while(*p >= '0' && *p <= '9')
+            ++p;
+        if(p > path + 1 && p[0] == '}' && p[1] == '.')
+            path = p + 2;
+    }
+
+    len_bytes = (lstrlenW(path) + 1) * sizeof(WCHAR);
 
     if(info->str){
         if(len_bytes > *info->len_bytes){
+            if(*info->len_bytes >= sizeof(WCHAR))
+                lstrcpynW(info->str, path, *info->len_bytes / sizeof(WCHAR));
             PropVariantClear(&pv);
             IPropertyStore_Release(ps);
             IMMDevice_Release(device);
-            return MMSYSERR_INVALPARAM;
+            return MMSYSERR_MOREDATA;
         }
 
-        memcpy(info->str, pv.pwszVal, len_bytes);
+        memcpy(info->str, path, len_bytes);
     }else
         *info->len_bytes = len_bytes;
 
@@ -2648,6 +2660,8 @@ UINT WINAPI waveOutGetDevCapsW(UINT_PTR uDeviceID, LPWAVEOUTCAPSW lpCaps,
     if (lpCaps == NULL)	return MMSYSERR_INVALPARAM;
 
     if(WINMM_IsMapper(uDeviceID)){
+        if(!g_outmmdevices_count)
+            return MMSYSERR_NODRIVER;
         mapper_caps.wMid = 0xFF;
         mapper_caps.wPid = 0xFF;
         mapper_caps.vDriverVersion = 0x00010001;
@@ -3296,6 +3310,9 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
         if(!dwParam1 || !dwParam2)
             return MMSYSERR_INVALPARAM;
 
+        if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
+            return MMSYSERR_NODRIVER;
+
         if(g_outmmdevices_count > 0)
             /* Device 0 is always the default device */
             *(DWORD *)dwParam1 = 0;
@@ -3309,6 +3326,9 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
     case DRVM_MAPPER_CONSOLEVOICECOM_GET:
         if(!dwParam1 || !dwParam2)
             return MMSYSERR_INVALPARAM;
+
+        if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
+            return MMSYSERR_NODRIVER;
 
         /* Device ID */
         *(DWORD *)dwParam1 = g_out_voicecom_id;
@@ -3352,6 +3372,8 @@ UINT WINAPI waveInGetDevCapsW(UINT_PTR uDeviceID, LPWAVEINCAPSW lpCaps, UINT uSi
         return MMSYSERR_INVALPARAM;
 
     if(WINMM_IsMapper(uDeviceID)){
+        if(!g_inmmdevices_count)
+            return MMSYSERR_NODRIVER;
         mapper_caps.wMid = 0xFF;
         mapper_caps.wPid = 0xFF;
         mapper_caps.vDriverVersion = 0x00010001;
@@ -3709,6 +3731,9 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
         if(!dwParam1 || !dwParam2)
             return MMSYSERR_INVALPARAM;
 
+        if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
+            return MMSYSERR_NODRIVER;
+
         if(g_inmmdevices_count > 0)
             /* Device 0 is always the default device */
             *(DWORD *)dwParam1 = 0;
@@ -3722,6 +3747,9 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
     case DRVM_MAPPER_CONSOLEVOICECOM_GET:
         if(!dwParam1 || !dwParam2)
             return MMSYSERR_INVALPARAM;
+
+        if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
+            return MMSYSERR_NODRIVER;
 
         /* Device ID */
         *(DWORD *)dwParam1 = g_in_voicecom_id;

@@ -11,20 +11,71 @@
 #define NDEBUG
 #include <debug.h>
 
-static
-VOID
-KiStallEmptyYield(VOID)
+#define KI_EMPTY_YIELD_FREE_NS 8000
+#define KI_EMPTY_YIELD_GAP_NS 1000
+
+typedef struct _KI_EMPTY_YIELD
 {
+    PKTHREAD Thread;
+    LONGLONG Start;
+    LONGLONG LastTime;
+} KI_EMPTY_YIELD;
+
+static KI_EMPTY_YIELD KiEmptyYields[KE_MAXIMUM_PROCESSORS];
+
+static
+ULONGLONG
+KiTrackEmptyYield(
+    _In_ PKPRCB Prcb,
+    _In_ PKTHREAD Thread)
+{
+    KI_EMPTY_YIELD *Slot;
     LARGE_INTEGER Frequency;
-    LARGE_INTEGER Start;
-    ULONGLONG Ticks;
+    LONGLONG Now;
+    LONGLONG Gap;
+    LONGLONG Free;
+    ULONGLONG Stall = 0;
+
+    ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    ASSERT(Prcb == KeGetCurrentPrcb());
+    ASSERT(Thread == KeGetCurrentThread());
+    ASSERT(Prcb->Number < KE_MAXIMUM_PROCESSORS);
 
     if (KI_EMPTY_YIELD_STALL_NS == 0)
-        return;
-    Start = KeQueryPerformanceCounter(&Frequency);
+        return 0;
+
+    Slot = &KiEmptyYields[Prcb->Number];
+    Now = KeQueryPerformanceCounter(&Frequency).QuadPart;
     ASSERT(Frequency.QuadPart > 0);
-    Ticks = ((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_STALL_NS + 999999999ULL) / 1000000000ULL;
-    while ((ULONGLONG)(KeQueryPerformanceCounter(NULL).QuadPart - Start.QuadPart) < Ticks)
+    Gap = (LONGLONG)(((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_GAP_NS + 999999999ULL) / 1000000000ULL);
+    Free = (LONGLONG)(((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_FREE_NS + 999999999ULL) / 1000000000ULL);
+    ASSERT(Gap > 0 && Free >= Gap);
+
+    if ((Slot->Thread != Thread) || (Now - Slot->LastTime > Gap))
+    {
+        Slot->Thread = Thread;
+        Slot->Start = Now;
+    }
+    ASSERT(Slot->Thread == Thread);
+
+    if (Now - Slot->Start >= Free)
+        Stall = ((ULONGLONG)Frequency.QuadPart * KI_EMPTY_YIELD_STALL_NS + 999999999ULL) / 1000000000ULL;
+
+    Slot->LastTime = Now + (LONGLONG)Stall;
+    return Stall;
+}
+
+static
+VOID
+KiStallEmptyYield(
+    _In_ ULONGLONG Ticks)
+{
+    LONGLONG Start;
+
+    if (Ticks == 0)
+        return;
+    Start = KeQueryPerformanceCounter(NULL).QuadPart;
+    while ((ULONGLONG)(KeQueryPerformanceCounter(NULL).QuadPart - Start) < Ticks)
         YieldProcessor();
 }
 
@@ -374,7 +425,7 @@ KiQueueReadyThread(
         /* It may not run here after all; let the deferred pass place it again */
         Thread->State = DeferredReady;
         KiReleasePrcbLock(Prcb);
-        KiDeferredReadyThread(Thread);
+        KiInsertDeferredReadyList(Thread);
         return;
     }
 
@@ -512,11 +563,15 @@ FASTCALL
 KiDeferredReadyThread(
     _Inout_ PKTHREAD Thread)
 {
-    ASSERT(Thread->State == DeferredReady);
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+
+    KiAcquireThreadLock(Thread);
+    ASSERT(Thread->State == DeferredReady);
 
     KiApplyThreadAdjustment(Thread);
     KiPlaceReadyThread(Thread, KiSelectTargetProcessor(Thread));
+
+    KiReleaseThreadLock(Thread);
 }
 
 /*
@@ -534,14 +589,16 @@ KiProcessDeferredReadyList(
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
-    Entry = Prcb->DeferredReadyListHead.Next;
-    Prcb->DeferredReadyListHead.Next = NULL;
-
-    while (Entry != NULL)
+    while ((Entry = Prcb->DeferredReadyListHead.Next) != NULL)
     {
-        Thread = CONTAINING_RECORD(Entry, KTHREAD, SwapListEntry);
-        Entry = Entry->Next;
-        KiDeferredReadyThread(Thread);
+        Prcb->DeferredReadyListHead.Next = NULL;
+
+        while (Entry != NULL)
+        {
+            Thread = CONTAINING_RECORD(Entry, KTHREAD, SwapListEntry);
+            Entry = Entry->Next;
+            KiDeferredReadyThread(Thread);
+        }
     }
 }
 
@@ -717,6 +774,7 @@ KiYieldDelayExecution(VOID)
     PKPRCB Prcb;
     KIRQL OldIrql;
     BOOLEAN Yielded;
+    ULONGLONG Stall = 0;
 
     OldIrql = KeRaiseIrqlToSynchLevel();
     Prcb = KeGetCurrentPrcb();
@@ -739,12 +797,13 @@ KiYieldDelayExecution(VOID)
     }
 
     Yielded = (Prcb->NextThread != NULL);
+    if (!Yielded)
+        Stall = KiTrackEmptyYield(Prcb, Thread);
 
     KiReleasePrcbLock(Prcb);
     KiExitDispatcher(OldIrql);
 
-    if (!Yielded)
-        KiStallEmptyYield();
+    KiStallEmptyYield(Stall);
 }
 
 /*
@@ -996,7 +1055,6 @@ KiSetPriorityThread(
             return;
         }
 
-        /* FIXME: a waiting thread readied concurrently can be queued at the old priority between this read and the write */
         Thread->Priority = (SCHAR)Priority;
         return;
     }
@@ -1040,6 +1098,8 @@ KiSetAffinityThread(
     if (!KiIsProcessorInSet(Affinity, Thread->IdealProcessor))
         Thread->IdealProcessor = KiFirstSetProcessor(Usable);
 
+    /* The state is read without the lock that changes it, so a thread that moved on is looked at again */
+Retry:
     switch (Thread->State)
     {
         case Ready:
@@ -1049,7 +1109,7 @@ KiSetAffinityThread(
 
             Prcb = KiAcquireReadyThreadPrcb(Thread);
             if (Prcb == NULL)
-                break;
+                goto Retry;
 
             if (KiIsProcessorInSet(Affinity, Prcb->Number))
             {
@@ -1064,7 +1124,7 @@ KiSetAffinityThread(
             Thread->State = DeferredReady;
             KiReleasePrcbLock(Prcb);
 
-            KiDeferredReadyThread(Thread);
+            KiInsertDeferredReadyList(Thread);
             break;
         }
 
@@ -1081,13 +1141,12 @@ KiSetAffinityThread(
             {
                 Prcb->NextThread = NULL;
                 KiReleasePrcbLock(Prcb);
-                Thread->State = DeferredReady;
-                KiDeferredReadyThread(Thread);
+                KiInsertDeferredReadyList(Thread);
                 break;
             }
 
             KiReleasePrcbLock(Prcb);
-            break;
+            goto Retry;
         }
 
         case Running:
@@ -1103,12 +1162,18 @@ KiSetAffinityThread(
              */
             Prcb = KiProcessorBlock[Processor];
             KiAcquirePrcbLock(Prcb);
+            if (Prcb->CurrentThread != Thread)
+            {
+                KiReleasePrcbLock(Prcb);
+                goto Retry;
+            }
             if (Prcb->NextThread == NULL)
             {
                 /* What it picks is off the ready queue from here on, so it must not still look ready */
                 Prcb->NextThread = KiSelectNextThread(Prcb);
                 Prcb->NextThread->State = Standby;
             }
+            ASSERT(Prcb->NextThread != Thread);
             KiReleasePrcbLock(Prcb);
             KiRescheduleThread(TRUE, Processor);
             break;
@@ -1500,10 +1565,14 @@ KiBalanceReadyQueues(
         Thread->State = DeferredReady;
         KiReleasePrcbLock(Source);
 
+        KiAcquireThreadLock(Thread);
         Thread->NextProcessor = Target->Number;
         Thread->AdjustReason = AdjustNone;
         KiApplyThreadAdjustment(Thread);
         KiPlaceReadyThread(Thread, Target->Number);
+        KiReleaseThreadLock(Thread);
+
+        KiCheckDeferredReadyList(KeGetCurrentPrcb());
 
         Moved = TRUE;
         break;
@@ -1528,14 +1597,16 @@ NtYieldExecution(VOID)
     PKTHREAD Next;
     KIRQL OldIrql;
     NTSTATUS Status = STATUS_NO_YIELD_PERFORMED;
+    ULONGLONG Stall = 0;
 
     OldIrql = KeRaiseIrqlToSynchLevel();
     Prcb = KeGetCurrentPrcb();
 
     if (Prcb->ReadySummary == 0)
     {
+        Stall = KiTrackEmptyYield(Prcb, Thread);
         KeLowerIrql(OldIrql);
-        KiStallEmptyYield();
+        KiStallEmptyYield(Stall);
         return Status;
     }
 
@@ -1566,13 +1637,16 @@ NtYieldExecution(VOID)
         Thread->WaitReason = WrYieldExecution;
         Status = STATUS_SUCCESS;
     }
+    else
+    {
+        Stall = KiTrackEmptyYield(Prcb, Thread);
+    }
 
     KiReleasePrcbLock(Prcb);
 
     KiExitDispatcher(OldIrql);
 
-    if (Status == STATUS_NO_YIELD_PERFORMED)
-        KiStallEmptyYield();
+    KiStallEmptyYield(Stall);
 
     return Status;
 }

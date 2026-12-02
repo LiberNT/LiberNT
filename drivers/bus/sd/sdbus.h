@@ -1041,4 +1041,9 @@ SdBusWriteReg8(
     SDHCI_WRITE8(FdoExtension->RegisterBase, Register, Value);
 }
 
+NTSTATUS
+SdBusPdoEvaluateAcpiMethod(
+    _In_ PPDO_EXTENSION PdoExtension,
+    _Inout_ PIRP Irp);
+
 #endif /* _SDBUS_H_ */

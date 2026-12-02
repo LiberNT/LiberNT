@@ -27,6 +27,7 @@
 #include <setypes.h>
 #include <sddl.h>
 #include <umpnpmgr/sysguid.h>
+#include <umpnpmgr/pnpsetup.h>
 #include <wdmguid.h>
 #include <cfgmgr32.h>
 #include <regstr.h>
@@ -34,6 +35,7 @@
 #include <shlwapi.h>
 #include <winsvc_undoc.h>
 #include <pnp_s.h>
+#include <pnpsw_s.h>
 #include <plugplay_s.h>
 #include <dll/newdevp.h>
 
@@ -146,6 +148,10 @@ RpcServerThread(
 BOOL
 IsRootDeviceInstanceID(
     _In_ PWSTR pszDeviceInstanceID);
+
+BOOL
+IsPresentDeviceInstanceID(
+    _In_ LPWSTR pszDeviceInstanceID);
 
 
 /* umpnpmgr.c */

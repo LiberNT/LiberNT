@@ -104,6 +104,25 @@ DriverEntry(
 
 static
 NTSTATUS
+IntVideoPortCreateDeviceMapKey(VOID)
+{
+    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE KeyHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    /* The HARDWARE hive holds only volatile keys, and the display driver that starts first creates this one */
+    InitializeObjectAttributes(&ObjectAttributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateKey(&KeyHandle, KEY_SET_VALUE, &ObjectAttributes, 0, NULL, REG_OPTION_VOLATILE, NULL);
+    if (NT_SUCCESS(Status))
+        ZwClose(KeyHandle);
+    return Status;
+}
+
+static
+NTSTATUS
 IntVideoPortAddDeviceMapLink(
     PVIDEO_PORT_DEVICE_EXTENSION DeviceExtension)
 {
@@ -123,6 +142,13 @@ IntVideoPortAddDeviceMapLink(
         RegistryPath = &DeviceExtension->NewRegistryPath;
     else
         RegistryPath = &DeviceExtension->RegistryPath;
+
+    Status = IntVideoPortCreateDeviceMapKey();
+    if (!NT_SUCCESS(Status))
+    {
+        ERR_(VIDEOPRT, "Failed to create the DEVICEMAP\\VIDEO key: 0x%X\n", Status);
+        return Status;
+    }
 
     /* Add entry to DEVICEMAP\VIDEO key in registry. */
     Status = RtlWriteRegistryValue(RTL_REGISTRY_DEVICEMAP,
@@ -251,15 +277,31 @@ IntVideoPortCreateAdapterDeviceObject(
     WCHAR DeviceBuffer[20];
     UNICODE_STRING DeviceName;
     PDEVICE_OBJECT DeviceObject_;
+    ULONG RegisteredMaxObjectNumber = (ULONG)-1;
+    ULONG NoValue = (ULONG)-1;
+    RTL_QUERY_REGISTRY_TABLE MaxObjectQuery[2];
 
     if (DeviceObject == NULL)
         DeviceObject = &DeviceObject_;
+
+    RtlZeroMemory(MaxObjectQuery, sizeof(MaxObjectQuery));
+    MaxObjectQuery[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
+    MaxObjectQuery[0].Name = L"MaxObjectNumber";
+    MaxObjectQuery[0].EntryContext = &RegisteredMaxObjectNumber;
+    MaxObjectQuery[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
+    MaxObjectQuery[0].DefaultData = &NoValue;
+    MaxObjectQuery[0].DefaultLength = sizeof(NoValue);
 
     /*
      * Find the first free device number that can be used for video device
      * object names and symlinks.
      */
     DeviceNumber = VideoPortMaxObjectNumber + 1;
+    if (NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_DEVICEMAP, L"VIDEO", MaxObjectQuery, NULL, NULL)) &&
+        RegisteredMaxObjectNumber != (ULONG)-1 && RegisteredMaxObjectNumber >= DeviceNumber)
+    {
+        DeviceNumber = RegisteredMaxObjectNumber + 1;
+    }
     if (DeviceNumber == (ULONG)-1)
     {
         WARN_(VIDEOPRT, "Can't find free device number\n");
@@ -487,15 +529,22 @@ IntVideoPortEnumBuses(
     // to locate any video adapter.
     // Otherwise, fall back to the usual method done below.
 
+    NTSTATUS Status;
+
     /* Find the next bus of the given type */
-    return IoQueryDeviceDescription(&AdapterInterfaceType,
-                                    BusNumber,
-                                    NULL,
-                                    NULL,
-                                    NULL,
-                                    NULL,
-                                    IntVideoPortEnumBusCallback,
-                                    NULL);
+    Status = IoQueryDeviceDescription(&AdapterInterfaceType,
+                                      BusNumber,
+                                      NULL,
+                                      NULL,
+                                      NULL,
+                                      NULL,
+                                      IntVideoPortEnumBusCallback,
+                                      NULL);
+
+    /* The HAL's internal bus 0 exists whether or not the firmware described it, as on a UEFI boot */
+    if (!NT_SUCCESS(Status) && AdapterInterfaceType == Internal && *BusNumber == 0)
+        return STATUS_SUCCESS;
+    return Status;
 }
 
 static

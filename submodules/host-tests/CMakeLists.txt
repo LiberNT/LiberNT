@@ -18,11 +18,18 @@ option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
+option(HOST_TEST_NTFSWIM "Build native WIM backed NTFS volume tests" ON)
+option(HOST_TEST_RDSCRATCH "Build native boot RAM volume write space tests" ON)
+option(HOST_TEST_WIMEXTRACT "Build native WIM image extraction tests" ON)
 option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
+option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
+option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
+option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
+option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_STORPORT "Build native Storport tests" ON)
@@ -32,6 +39,18 @@ option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_NLASVC)
+    add_subdirectory(nlasvc)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_LNTWEB)
+    add_subdirectory(lntweb)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_IEXPLORE)
+    add_subdirectory(iexplore)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXT4)
@@ -44,6 +63,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_STORPORT)
     add_subdirectory(storport)
+    add_subdirectory(stornvme)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_DXGKRNL)
@@ -69,6 +89,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALTIME)
     add_subdirectory(haltime)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CRT)
+    add_subdirectory(crt)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_I8042)
@@ -105,4 +129,16 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_FATTEN)
     add_subdirectory(fatten)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_NTFSWIM AND NOT CMAKE_HOST_WIN32)
+    add_subdirectory(ntfswim)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_RDSCRATCH AND NOT CMAKE_HOST_WIN32)
+    add_subdirectory(rdscratch)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WIMEXTRACT AND NOT CMAKE_HOST_WIN32)
+    add_subdirectory(wimextract)
 endif()

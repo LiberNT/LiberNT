@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -33,7 +34,7 @@ KdpSendFileIo(
         *FileIo = Request;
         Header.Length = sizeof(DBGKD_FILE_IO);
         Header.Buffer = (PCHAR)FileIo;
-        KdSendPacket(PACKET_TYPE_KD_FILE_IO, &Header, RequestData, &KdpContext);
+        KdpDebugLink->Send(PACKET_TYPE_KD_FILE_IO, &Header, RequestData, &KdpContext);
 
         Header.MaximumLength = sizeof(DBGKD_FILE_IO);
         if (ResponseData)
@@ -49,7 +50,7 @@ KdpSendFileIo(
 
         do
         {
-            Status = KdReceivePacket(PACKET_TYPE_KD_FILE_IO,
+            Status = KdpDebugLink->Receive(PACKET_TYPE_KD_FILE_IO,
                                      &Header,
                                      &Data,
                                      &Length,
@@ -184,6 +185,9 @@ KdPullRemoteFile(
                                      NULL,
                                      NULL);
             }
+            /* The usual next step is a reboot, which writes back nothing still in the cache */
+            if (NT_SUCCESS(Status))
+                Status = ZwFlushBuffersFile(FileHandle, &IoStatusBlock);
             ZwClose(FileHandle);
         }
     }
@@ -405,6 +409,14 @@ KdpReloadService(
     DPRINT1("KD: Reloaded %lu %wZ device(s), status 0x%lx\n", Reload->Count, Service, Status);
     ExFreePoolWithTag(Reload, TAG_KDBG);
     return Status;
+}
+
+BOOLEAN
+KdpFileRequestInProgress(VOID)
+{
+    LONG Request = InterlockedCompareExchange(&KdpFileRequest, KDP_FILE_REQUEST_NONE, KDP_FILE_REQUEST_NONE);
+
+    return Request == KD_FILE_REQUEST_PULL || Request == KD_FILE_REQUEST_RELOAD;
 }
 
 static

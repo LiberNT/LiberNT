@@ -34,6 +34,9 @@ NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType ) {
     if (!NT_SUCCESS(Status))
         return Status;
 
+    if (FCB->QosDscp != QOS_MARK_UNMARKED && !NT_SUCCESS(AfdApplyQosMarking(FCB)))
+        AFD_DbgPrint(MIN_TRACE,("QoS marking of the new address file failed\n"));
+
     if (FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS)
     {
         if (NT_SUCCESS(Status) && !FCB->Recv.Window)
@@ -90,9 +93,19 @@ AfdBindSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     AFD_DbgPrint(MID_TRACE,("Called\n"));
 
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
+    if( FCB->SuperAcceptIrp )
+        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
     if( !(BindReq = LockRequest( Irp, IrpSp, FALSE, NULL )) )
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
                                        Irp, 0 );
+
+    if (IrpSp->Parameters.DeviceIoControl.InputBufferLength < FIELD_OFFSET(AFD_BIND_DATA, Address) ||
+        !TaIsValidTransportAddress(&BindReq->Address,
+                                   IrpSp->Parameters.DeviceIoControl.InputBufferLength -
+                                   FIELD_OFFSET(AFD_BIND_DATA, Address)))
+    {
+        return UnlockAndMaybeComplete( FCB, STATUS_INVALID_PARAMETER, Irp, 0 );
+    }
 
     if (FCB->LocalAddress)
     {

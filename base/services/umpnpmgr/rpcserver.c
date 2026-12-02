@@ -94,6 +94,12 @@ RpcServerThread(LPVOID lpParameter)
         return 0;
     }
 
+    Status = RpcServerRegisterIf(pnpsw_v1_0_s_ifspec,
+                                 NULL,
+                                 NULL);
+    if (Status != RPC_S_OK)
+        DPRINT1("Software device interface not registered (Status %lx)\n", Status);
+
     Status = RpcServerUseProtseqEpW(L"ncacn_np",
                                     20,
                                     L"\\pipe\\wine_plugplay",
@@ -623,7 +629,6 @@ IsRootDeviceInstanceID(
 }
 
 
-static
 BOOL
 IsPresentDeviceInstanceID(
     _In_ LPWSTR pszDeviceInstanceID)
@@ -2908,14 +2913,18 @@ PNP_GetInterfaceDeviceAlias(
                                sizeof(PLUGPLAY_CONTROL_INTERFACE_ALIAS_DATA));
     if (NT_SUCCESS(Status))
     {
-        *pulLength = PlugPlayData.AliasSymbolicLinkNameLength;
-        *pulTransferLen = *pulLength + 1;
+        *pulLength = PlugPlayData.AliasSymbolicLinkNameLength + 1;
+        *pulTransferLen = *pulLength;
     }
     else
     {
-        *pulLength = 0;
-        *pulTransferLen = 0;
-        ret = NtStatusToCrError(Status);
+        *pulLength = (Status == STATUS_BUFFER_TOO_SMALL) ? PlugPlayData.AliasSymbolicLinkNameLength + 1 : 0;
+        if (*pulTransferLen != 0)
+        {
+            pszAliasInterfaceDevice[0] = UNICODE_NULL;
+            *pulTransferLen = 1;
+        }
+        ret = (Status == STATUS_OBJECT_NAME_NOT_FOUND) ? CR_NO_SUCH_DEVICE_INTERFACE : NtStatusToCrError(Status);
     }
 
     DPRINT("PNP_GetInterfaceDeviceAlias() done (returns %lx)\n", ret);
@@ -6508,7 +6517,7 @@ PNP_RegisterNotification(
     PNOTIFY_ENTRY pNotifyData = NULL;
     DWORD ret = CR_SUCCESS;
 
-    DPRINT1("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
+    DPRINT("PNP_RegisterNotification(%p %p '%S' %p %lu 0x%lx %p %lx %p)\n",
            hBinding, hRecipient, pszName, pNotificationFilter,
            ulNotificationFilterSize, ulFlags, pNotifyHandle, ulProcessId, pulUnknown9);
 
@@ -6530,7 +6539,7 @@ PNP_RegisterNotification(
 
     if (((PDEV_BROADCAST_HDR)pNotificationFilter)->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
     {
-        DPRINT1("DBT_DEVTYP_DEVICEINTERFACE\n");
+        DPRINT("DBT_DEVTYP_DEVICEINTERFACE\n");
         pBroadcastDeviceInterface = (PDEV_BROADCAST_DEVICEINTERFACE_W)pNotificationFilter;
 
         if ((ulNotificationFilterSize < sizeof(DEV_BROADCAST_DEVICEINTERFACE_W)) ||

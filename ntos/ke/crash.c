@@ -6,7 +6,9 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include <internal/dump.h>
+#include <mm/nt/mmkernel.h>
 #include "keprivate.h"
 #define NDEBUG
 #include <debug.h>
@@ -119,7 +121,7 @@ VOID
 KiDisplayAndLogBugCheckString(
     _In_z_ PCSTR String)
 {
-    DbgPrint("%s", String);
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", String);
 }
 
 /*
@@ -179,7 +181,7 @@ KeGetBugMessageText(
         return;
     }
 
-    DbgPrint("%.*s\n", Length, Text);
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%.*s\n", Length, Text);
 }
 
 /*
@@ -401,11 +403,11 @@ KiDumpParameterImages(
             Any = TRUE;
         }
 
-        DbgPrint("%s%s", (Index > 0) ? ", " : "", AnsiName);
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s%s", (Index > 0) ? ", " : "", AnsiName);
     }
 
     if (Any)
-        DbgPrint("\n");
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "\n");
 }
 
 /*
@@ -536,14 +538,14 @@ KeRosDumpStackFrameArray(
             KeBugCheckUnicodeToAnsi(&LdrEntry->BaseDllName,
                                     AnsiName,
                                     sizeof(AnsiName));
-            DbgPrint("    %p  %s+0x%Ix\n",
+            DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "    %p  %s+0x%Ix\n",
                      (PVOID)Frames[Index],
                      AnsiName,
                      Frames[Index] - (ULONG_PTR)Base);
         }
         else
         {
-            DbgPrint("    %p\n", (PVOID)Frames[Index]);
+            DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "    %p\n", (PVOID)Frames[Index]);
         }
     }
 }
@@ -698,7 +700,7 @@ KiReportBugCheckBackTrace(
     if (Display)
         KiDisplayAndLogBugCheckString(Title);
     else
-        DbgPrint("%s", Title);
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", Title);
 
     for (Index = 0; Index < KI_BUGCHECK_FRAMES; Index++)
     {
@@ -720,7 +722,7 @@ KiReportBugCheckBackTrace(
         if (Display)
             KiDisplayAndLogBugCheckString(Line);
         else
-            DbgPrint("%s", Line);
+            DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", Line);
     }
 }
 
@@ -767,7 +769,7 @@ KiReportBugCheck(
 
     KeGetBugMessageText(BugCheckCode, &Message);
     if (Message.Length != 0)
-        DbgPrint("%.*s\r\n", Message.Length, Message.Buffer);
+        DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%.*s\r\n", Message.Length, Message.Buffer);
 
     _snprintf(Line,
               sizeof(Line),
@@ -1001,7 +1003,10 @@ KeBugCheckWithTf(
     /* The debugger's first look, before the report */
     KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_FIRST);
 #else
-    KdEnableBugCheckDebugger();
+    if (KdpExternalDebugger())
+        KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_FIRST);
+    else
+        KdEnableBugCheckDebugger();
 #endif
 
     KiReportBugCheck(BugCheckCode, TrapFrame, ContextPointer);
@@ -1012,7 +1017,7 @@ KeBugCheckWithTf(
 #ifdef _WINKD_
     KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_SECOND);
 #else
-    if (!IopAutoReboot || KdBugCheckDebuggerRequested())
+    if (KdpExternalDebugger() || !IopAutoReboot || KdBugCheckDebuggerRequested())
         KiBugCheckDebugBreak(DBG_STATUS_BUGCHECK_SECOND);
 #endif
 
@@ -1453,6 +1458,7 @@ KeInitializeCrashDumpHeader(
     PDUMP_HEADER64 Header;
     PCONTEXT Context;
     LARGE_INTEGER SystemTime, BootTime;
+    ULONG Runs, Capacity, Run;
 
     UNREFERENCED_PARAMETER(Flags);
 
@@ -1521,11 +1527,28 @@ KeInitializeCrashDumpHeader(
 
     Header->KdDebuggerDataBlock = (ULONG64)(ULONG_PTR)&KdDebuggerDataBlock;
 
-    /*
-     * TODO: the runs of physical memory the file will hold are left empty;
-     * the memory manager here publishes no run descriptor for the dump
-     * writer to copy, and inventing one would describe memory wrongly.
-     */
+    Capacity = (DUMP_PHYSICAL_MEMORY_BLOCK_SIZE64 -
+                FIELD_OFFSET(DUMP_PHYSICAL_MEMORY_DESCRIPTOR64, Run)) / sizeof(DUMP_PHYSICAL_MEMORY_RUN64);
+    Runs = 0;
+    if (MmPhysicalMemoryBlock != NULL)
+    {
+        Runs = MmPhysicalMemoryBlock->NumberOfRuns;
+        /* FIXME: runs past the header's capacity are dropped, so a full dump misses that memory */
+        if (Runs > Capacity)
+            Runs = Capacity;
+    }
+    Header->PhysicalMemoryBlock.NumberOfRuns = Runs;
+    Header->PhysicalMemoryBlock.NumberOfPages = 0;
+    for (Run = 0; Run < Runs; Run++)
+    {
+        ASSERT(MmPhysicalMemoryBlock->Run[Run].PageCount != 0);
+        ASSERT(Run == 0 ||
+               MmPhysicalMemoryBlock->Run[Run].BasePage >=
+               MmPhysicalMemoryBlock->Run[Run - 1].BasePage + MmPhysicalMemoryBlock->Run[Run - 1].PageCount);
+        Header->PhysicalMemoryBlock.Run[Run].BasePage = MmPhysicalMemoryBlock->Run[Run].BasePage;
+        Header->PhysicalMemoryBlock.Run[Run].PageCount = MmPhysicalMemoryBlock->Run[Run].PageCount;
+        Header->PhysicalMemoryBlock.NumberOfPages += MmPhysicalMemoryBlock->Run[Run].PageCount;
+    }
 
     Context = KiPrcbContext(KeGetCurrentPrcb());
     if (Context != NULL)

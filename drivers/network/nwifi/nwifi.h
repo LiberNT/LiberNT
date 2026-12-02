@@ -24,85 +24,11 @@
 #define NWIFI_DEFAULT_LINK_SPEED    (54ULL * 1000000ULL)
 #define NWIFI_MAX_LINK_SPEED        433300000ULL
 
-/* ===========================================================================
- *  IEEE 802.11 framing
- * ===========================================================================
- */
-#define IEEE80211_ADDR_LEN          6
-#define IEEE80211_ELEMENT_RATES     1
-#define IEEE80211_ELEMENT_RSN       48
-#define IEEE80211_ELEMENT_EXT_RATES 50
-#define IEEE80211_ELEMENT_RSNXE     244
-#define IEEE80211_ELEMENT_EXTENSION 255
-#define IEEE80211_EXT_ANTI_CLOGGING_TOKEN 93
-#define IEEE80211_RSNXE_SAE_H2E     0x20
-#define IEEE80211_SELECTOR_SAE_H2E_ONLY 123
-#define IEEE80211_STATUS_SAE_ANTI_CLOGGING 76
-#define IEEE80211_STATUS_SAE_UNSUPPORTED_GROUP 77
-#define IEEE80211_STATUS_SAE_HASH_TO_ELEMENT 126
-
-/* Frame Control field (little-endian on the air). */
-#define IEEE80211_FC0_VERSION_0     0x00
-#define IEEE80211_FC0_TYPE_MASK     0x0C
-#define IEEE80211_FC0_TYPE_DATA     0x08
-#define IEEE80211_FC0_SUBTYPE_MASK  0xF0
-#define IEEE80211_FC0_SUBTYPE_DATA  0x00
-#define IEEE80211_FC0_SUBTYPE_QOS   0x80
-
-#define IEEE80211_FC1_DIR_MASK      0x03
-#define IEEE80211_FC1_DIR_NODS      0x00    /* STA <-> STA (IBSS) */
-#define IEEE80211_FC1_DIR_TODS      0x01    /* STA  -> AP  (infra uplink) */
-#define IEEE80211_FC1_DIR_FROMDS    0x02    /* AP   -> STA (infra downlink) */
-#define IEEE80211_FC1_DIR_DSTODS    0x03    /* WDS */
-#define IEEE80211_FC1_PROTECTED     0x40
-#define IEEE80211_FC1_ORDER         0x80
-#define IEEE80211_QOS_CONTROL_LEN   2
-#define IEEE80211_HT_CONTROL_LEN    4
-#define IEEE80211_ASSOC_REQ_FIXED_LEN   4
-#define IEEE80211_REASSOC_REQ_FIXED_LEN 10
-
-/* 3-address 802.11 MAC header; Addr1/2/3 are interpreted per the ToDS/FromDS
- * bits.  Only the non-QoS 3-address data form is generated/parsed. */
-#pragma pack(push, 1)
-typedef struct _IEEE80211_MAC_HEADER
-{
-    UCHAR  FrameControl[2];
-    UCHAR  DurationId[2];
-    UCHAR  Address1[IEEE80211_ADDR_LEN];
-    UCHAR  Address2[IEEE80211_ADDR_LEN];
-    UCHAR  Address3[IEEE80211_ADDR_LEN];
-    UCHAR  SequenceControl[2];
-} IEEE80211_MAC_HEADER, *PIEEE80211_MAC_HEADER;
-
-/* RFC 1042 / 802.2 SNAP header that replaces the Ethernet Type field when an
- * Ethernet II frame is carried as an 802.11 MSDU. */
-typedef struct _RFC1042_SNAP_HEADER
-{
-    UCHAR  Dsap;        /* 0xAA */
-    UCHAR  Ssap;        /* 0xAA */
-    UCHAR  Control;     /* 0x03 */
-    UCHAR  Oui[3];      /* 0x00 0x00 0x00 (or 0x00-00-F8 for bridge tunnel) */
-    UCHAR  EtherType[2];
-} RFC1042_SNAP_HEADER, *PRFC1042_SNAP_HEADER;
-#pragma pack(pop)
-
-#define IEEE80211_MAC_HEADER_LEN    sizeof(IEEE80211_MAC_HEADER)
-#define RFC1042_SNAP_HEADER_LEN     sizeof(RFC1042_SNAP_HEADER)
-
-/* 802.3 framing. */
-#define ETH_ADDR_LEN                6
-#define ETH_HEADER_LEN              14      /* dst(6)+src(6)+type(2) */
-#define ETH_TYPE_OFFSET             12
-#define ETH_MTU                     1500
-#define ETH_MAX_FRAME               (ETH_HEADER_LEN + ETH_MTU)  /* 1514 */
+#include "nwifi_frame.h"
 #define NWIFI_MAX_MULTICAST_ADDRESSES 32
 #define NWIFI_SUPPORTED_PACKET_FILTERS \
     (NDIS_PACKET_TYPE_DIRECTED | NDIS_PACKET_TYPE_MULTICAST | \
      NDIS_PACKET_TYPE_ALL_MULTICAST | NDIS_PACKET_TYPE_BROADCAST)
-
-/* Largest 802.11 MSDU we build = SNAP + payload (no Ethernet addrs/type). */
-#define NWIFI_MAX_80211_FRAME \
-    (IEEE80211_MAC_HEADER_LEN + RFC1042_SNAP_HEADER_LEN + ETH_MTU)
 
 /* EtherTypes that, per RFC 1042 / IEEE 802.1H, use the bridge-tunnel SNAP OUI
  * (00-00-F8) instead of the RFC 1042 OUI (00-00-00). */
@@ -152,6 +78,7 @@ typedef struct _NWIFI_ADAPTER
 {
     LIST_ENTRY    Link;
     ULONG         InterfaceIndex;
+    EX_RUNDOWN_REF Rundown;
 
     NDIS_HANDLE   FilterHandle;
     BOOLEAN       LowerPrepared;
@@ -199,6 +126,13 @@ typedef struct _NWIFI_ADAPTER
 
 /* Per-NBL bookkeeping for locally built NBLs, stored in the pool's per-NBL
  * context area so the free path can recover the original buffers. */
+typedef struct _NWIFI_SEND_WAIT
+{
+    KEVENT Completed;
+    volatile LONG References;
+    NDIS_STATUS Status;
+} NWIFI_SEND_WAIT, *PNWIFI_SEND_WAIT;
+
 typedef struct _NWIFI_NBL_CONTEXT
 {
     PNWIFI_ADAPTER Adapter;
@@ -206,6 +140,7 @@ typedef struct _NWIFI_NBL_CONTEXT
     PUCHAR        DataBuffer;        /* allocated frame buffer for this NBL */
     ULONG         DataLength;
     PMDL          Mdl;
+    PNWIFI_SEND_WAIT SendWait;
 } NWIFI_NBL_CONTEXT, *PNWIFI_NBL_CONTEXT;
 
 #define NWIFI_NBL_CONTEXT_SIZE \
@@ -292,7 +227,8 @@ VOID  NwifiFree(_In_ PVOID Buffer);
 
 /* Find an attached adapter by its nwifi-local interface index.  Returns NULL if no
  * such interface is bound.  Caller must hold no locks; runs at <= DISPATCH. */
-PNWIFI_ADAPTER NwifiFindAdapterByIndex(_In_ ULONG InterfaceIndex);
+PNWIFI_ADAPTER NwifiReferenceAdapterByIndex(_In_ ULONG InterfaceIndex);
+VOID NwifiDereferenceAdapter(_In_ PNWIFI_ADAPTER Adapter);
 
 /* --- control.c : \Device\Nwifi control device + IOCTL dispatch ------------- */
 NDIS_STATUS NwifiCreateControlDevice(VOID);
@@ -315,7 +251,17 @@ NDIS_STATUS NwifiInjectL2Frame(
     _In_ USHORT EtherType,
     _In_reads_bytes_(PayloadLength) PUCHAR Payload,
     _In_ ULONG PayloadLength,
-    _In_ BOOLEAN SendUnencrypted);
+    _In_ BOOLEAN SendUnencrypted,
+    _In_opt_ PNWIFI_SEND_WAIT SendWait);
+
+PNWIFI_SEND_WAIT NwifiAllocateSendWait(VOID);
+
+VOID NwifiReleaseSendWait(
+    _In_ PNWIFI_SEND_WAIT SendWait);
+
+NDIS_STATUS NwifiWaitSend(
+    _In_ PNWIFI_SEND_WAIT SendWait,
+    _In_ ULONG TimeoutMs);
 
 #include "msm.h"
 

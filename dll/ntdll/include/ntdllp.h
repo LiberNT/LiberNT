@@ -9,7 +9,6 @@
 #pragma once
 
 #define LDR_HASH_TABLE_ENTRIES 32
-#define LDR_GET_HASH_ENTRY(x) (RtlUpcaseUnicodeChar((x)) & (LDR_HASH_TABLE_ENTRIES - 1))
 
 /* Loader flags */
 #define IMAGE_LOADER_FLAGS_COMPLUS 0x00000001
@@ -636,6 +635,16 @@ ChpeCallX64DllMain(
     PVOID BaseAddress,
     ULONG Reason,
     PVOID Context);
+
+ULONG_PTR
+NTAPI
+ChpeCallArm64Routine(
+    PVOID EntryPoint,
+    ULONG_PTR Arg0,
+    ULONG_PTR Arg1,
+    ULONG_PTR Arg2,
+    ULONG_PTR Arg3,
+    ULONG_PTR Arg4);
 
 VOID
 NTAPI

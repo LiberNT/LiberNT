@@ -63,6 +63,41 @@ InitDcImpl(VOID)
     return STATUS_SUCCESS;
 }
 
+VOID
+NTAPI
+FreeDcImpl(VOID)
+{
+    if (defaultDCstate)
+    {
+        DC_vSelectFillBrush(defaultDCstate, NULL);
+        DC_vSelectLineBrush(defaultDCstate, NULL);
+        DC_vSelectPalette(defaultDCstate, NULL);
+        if (defaultDCstate->dclevel.plfnt)
+            LFONT_ShareUnlockFont(defaultDCstate->dclevel.plfnt);
+        if (defaultDCstate->dclevel.pColorSpace)
+            GDIOBJ_vDereferenceObject((POBJ)defaultDCstate->dclevel.pColorSpace);
+        ExFreePoolWithTag(defaultDCstate, TAG_DC);
+        defaultDCstate = NULL;
+    }
+    if (prgnDefault)
+    {
+        PREGION prgn = prgnDefault;
+
+        prgnDefault = NULL;
+        REGION_Delete(prgn);
+    }
+    if (pbrDefaultBrush)
+    {
+        BRUSH_ShareUnlockBrush(pbrDefaultBrush);
+        pbrDefaultBrush = NULL;
+    }
+    if (psurfDefaultBitmap)
+    {
+        SURFACE_ShareUnlockSurface(psurfDefaultBitmap);
+        psurfDefaultBitmap = NULL;
+    }
+}
+
 
 PDC
 NTAPI
@@ -758,6 +793,7 @@ NtGdiOpenDCW(
     _At_((PUMDHPDEV*)pUMdhpdev, _Out_) PVOID pUMdhpdev)
 {
     UNICODE_STRING ustrDevice;
+    UNICODE_STRING ustrCaptured;
     WCHAR awcDevice[CCHDEVICENAME];
     PVOID dhpdev;
     HDC hdc;
@@ -775,10 +811,11 @@ NtGdiOpenDCW(
         {
             /* Probe the UNICODE_STRING and the buffer */
             ProbeForRead(pustrDevice, sizeof(UNICODE_STRING), 1);
-            ProbeForRead(pustrDevice->Buffer, pustrDevice->Length, 1);
+            ustrCaptured = *pustrDevice;
+            ProbeForRead(ustrCaptured.Buffer, ustrCaptured.Length, 1);
 
             /* Copy the string */
-            RtlCopyUnicodeString(&ustrDevice, pustrDevice);
+            RtlCopyUnicodeString(&ustrDevice, &ustrCaptured);
 
             /* Allocate and store pdmAllocated if pdmInit is not NULL */
             if (pdmInit)
@@ -790,9 +827,9 @@ NtGdiOpenDCW(
                 Size = dmSize + dmDriverExtra;
                 ProbeForRead(pdmInit, Size, 1);
 
-                pdmAllocated = ExAllocatePoolWithTag(PagedPool | POOL_RAISE_IF_ALLOCATION_FAILURE,
-                                                     Size,
-                                                     TAG_DC);
+                pdmAllocated = ExAllocatePoolZero(PagedPool | POOL_RAISE_IF_ALLOCATION_FAILURE,
+                                                  max(Size, sizeof(DEVMODEW)),
+                                                  TAG_DC);
                 RtlCopyMemory(pdmAllocated, pdmInit, Size);
                 pdmAllocated->dmSize = dmSize;
                 pdmAllocated->dmDriverExtra = dmDriverExtra;

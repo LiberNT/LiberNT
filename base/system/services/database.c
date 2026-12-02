@@ -1018,6 +1018,46 @@ ScmCreateServiceEnvironment(HANDLE hToken, LPVOID *lpEnvironment)
     return bResult;
 }
 
+static VOID
+ScmApplyServiceEnvironment(PSERVICE Service, LPVOID *lpEnvironment)
+{
+    HKEY hServiceKey;
+    DWORD dwType, dwSize = 0;
+    LPWSTR lpValues, lpEntry;
+
+    if (*lpEnvironment == NULL ||
+        ScmOpenServiceKey(Service->lpServiceName, KEY_READ, &hServiceKey) != ERROR_SUCCESS)
+        return;
+
+    if (RegQueryValueExW(hServiceKey, L"Environment", NULL, &dwType, NULL, &dwSize) != ERROR_SUCCESS ||
+        dwType != REG_MULTI_SZ || dwSize < 2 * sizeof(WCHAR) ||
+        (lpValues = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, dwSize + 2 * sizeof(WCHAR))) == NULL)
+    {
+        RegCloseKey(hServiceKey);
+        return;
+    }
+
+    if (RegQueryValueExW(hServiceKey, L"Environment", NULL, &dwType, (LPBYTE)lpValues, &dwSize) == ERROR_SUCCESS)
+    {
+        for (lpEntry = lpValues; *lpEntry; lpEntry += wcslen(lpEntry) + 1)
+        {
+            LPWSTR lpEqual = wcschr(lpEntry + 1, L'=');
+            UNICODE_STRING Name, Value;
+
+            if (lpEqual == NULL)
+                continue;
+            Name.Buffer = lpEntry;
+            Name.Length = Name.MaximumLength = (USHORT)((lpEqual - lpEntry) * sizeof(WCHAR));
+            RtlInitUnicodeString(&Value, lpEqual + 1);
+            if (!NT_SUCCESS(RtlSetEnvironmentVariable((PWSTR *)lpEnvironment, &Name, &Value)))
+                DPRINT1("Service '%S': environment entry '%S' not applied\n", Service->lpServiceName, lpEntry);
+        }
+    }
+
+    HeapFree(GetProcessHeap(), 0, lpValues);
+    RegCloseKey(hServiceKey);
+}
+
 /* A recovery program runs under the account of the service, like its processes. */
 DWORD
 ScmRunServiceCommand(PSERVICE pService, LPWSTR lpCommandLine)
@@ -2106,14 +2146,24 @@ ScmWaitForServiceConnect(PSERVICE Service)
     DWORD dwProcessId = 0;
     DWORD dwError = ERROR_SUCCESS;
     BOOL bResult;
-    OVERLAPPED Overlapped = {0};
-#if 0
+    OVERLAPPED Overlapped;
+    DWORD dwStart = GetTickCount();
+    DWORD dwRemaining;
+    ULONG ClientProcessId;
     LPCWSTR lpLogStrings[3];
     WCHAR szBuffer1[20];
     WCHAR szBuffer2[20];
-#endif
 
     DPRINT("ScmWaitForServiceConnect()\n");
+
+Retry:
+    if (GetTickCount() - dwStart >= PipeTimeout)
+        return ERROR_SERVICE_REQUEST_TIMEOUT;
+    dwRemaining = PipeTimeout - (GetTickCount() - dwStart);
+    RtlZeroMemory(&Overlapped, sizeof(Overlapped));
+    dwRead = 0;
+    dwProcessId = 0;
+    ClientProcessId = 0;
 
     bResult = ConnectNamedPipe(Service->lpImage->hControlPipe,
                                &Overlapped);
@@ -2136,7 +2186,7 @@ ScmWaitForServiceConnect(PSERVICE Service)
             dwError = WaitForMultipleObjects(WaitCount,
                                              WaitHandles,
                                              FALSE,
-                                             PipeTimeout);
+                                             dwRemaining);
             DPRINT("WaitForMultipleObjects() returned %lu\n", dwError);
 
             if (dwError == WAIT_TIMEOUT || dwError == WAIT_OBJECT_0 + 1)
@@ -2147,16 +2197,6 @@ ScmWaitForServiceConnect(PSERVICE Service)
                     DPRINT1("CancelIo() failed (Error: %lu)\n", GetLastError());
                 }
 
-#if 0
-                _ultow(PipeTimeout, szBuffer1, 10);
-                lpLogStrings[0] = Service->lpDisplayName;
-                lpLogStrings[1] = szBuffer1;
-
-                ScmLogEvent(EVENT_CONNECTION_TIMEOUT,
-                            EVENTLOG_ERROR_TYPE,
-                            2,
-                            lpLogStrings);
-#endif
                 if (dwError == WAIT_OBJECT_0 + 1)
                 {
                     DPRINT1("Service %S exited without connecting the control pipe\n",
@@ -2164,6 +2204,14 @@ ScmWaitForServiceConnect(PSERVICE Service)
                 }
                 else
                 {
+                    /* 7009: "A timeout was reached (%1 milliseconds) while waiting for the %2 service to connect." */
+                    _ultow(PipeTimeout, szBuffer1, 10);
+                    lpLogStrings[0] = szBuffer1;
+                    lpLogStrings[1] = Service->lpDisplayName;
+                    ScmLogEvent(EVENT_CONNECTION_TIMEOUT,
+                                EVENTLOG_ERROR_TYPE,
+                                2,
+                                lpLogStrings);
                     DPRINT1("Log EVENT_CONNECTION_TIMEOUT by %S\n", Service->lpDisplayName);
                 }
 
@@ -2220,7 +2268,7 @@ ScmWaitForServiceConnect(PSERVICE Service)
             dwError = WaitForMultipleObjects(WaitCount,
                                              WaitHandles,
                                              FALSE,
-                                             PipeTimeout);
+                                             dwRemaining);
             if (dwError == WAIT_TIMEOUT || dwError == WAIT_OBJECT_0 + 1)
             {
                 bResult = CancelIo(Service->lpImage->hControlPipe);
@@ -2276,23 +2324,25 @@ ScmWaitForServiceConnect(PSERVICE Service)
     {
         Service->lpImage->dwProcessId = dwProcessId;
     }
-    else if (dwProcessId != Service->lpImage->dwProcessId)
+    else if (!GetNamedPipeClientProcessId(Service->lpImage->hControlPipe, &ClientProcessId) ||
+             ClientProcessId != Service->lpImage->dwProcessId)
     {
-#if 0
+        /* 7039: "... connected when starting the %1 service. The Service Control Manager launched process %2 and
+         * process %3 connected instead." */
         _ultow(Service->lpImage->dwProcessId, szBuffer1, 10);
-        _ultow(dwProcessId, szBuffer2, 10);
-
+        _ultow(ClientProcessId, szBuffer2, 10);
         lpLogStrings[0] = Service->lpDisplayName;
         lpLogStrings[1] = szBuffer1;
         lpLogStrings[2] = szBuffer2;
-
         ScmLogEvent(EVENT_SERVICE_DIFFERENT_PID_CONNECTED,
                     EVENTLOG_WARNING_TYPE,
                     3,
                     lpLogStrings);
-#endif
 
-        DPRINT1("Log EVENT_SERVICE_DIFFERENT_PID_CONNECTED by %S\n", Service->lpDisplayName);
+        DPRINT1("Process %lu connected to the control pipe of %S instead of process %lu\n",
+                ClientProcessId, Service->lpDisplayName, Service->lpImage->dwProcessId);
+        DisconnectNamedPipe(Service->lpImage->hControlPipe);
+        goto Retry;
     }
 
     DPRINT("ScmWaitForServiceConnect() done\n");
@@ -2334,6 +2384,7 @@ ScmStartUserModeService(PSERVICE Service,
                     GetLastError(), Service->lpServiceName);
             lpEnvironment = NULL;
         }
+        ScmApplyServiceEnvironment(Service, &lpEnvironment);
 
         /* Impersonate the new user */
         Result = ImpersonateLoggedOnUser(Service->lpImage->hToken);
@@ -2374,6 +2425,7 @@ ScmStartUserModeService(PSERVICE Service,
                     GetLastError(), Service->lpServiceName);
             lpEnvironment = NULL;
         }
+        ScmApplyServiceEnvironment(Service, &lpEnvironment);
 
         /* Use the interactive desktop if the service is interactive */
         if ((NoInteractiveServices == 0) &&

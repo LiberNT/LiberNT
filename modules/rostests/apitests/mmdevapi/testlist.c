@@ -10,28 +10,36 @@
 
 extern void func_capturestream(void);
 extern void func_deviceenum(void);
+extern void func_deviceremoval(void);
 extern void func_devicetopology(void);
+extern void func_endpointvolume(void);
 extern void func_exclusivestream(void);
+extern void func_renderendpoint(void);
 extern void func_renderstream(void);
 extern void func_sandboxaudio(void);
 extern void func_sessionapi(void);
 extern void func_sessioncrossproc(void);
 extern void func_sessionregistry(void);
 extern void func_sessionpublic(void);
+extern void func_sharedtiming(void);
 extern void func_wdmaudbroker(void);
 
 const struct test winetest_testlist[] =
 {
     { "capturestream", func_capturestream },
     { "deviceenum", func_deviceenum },
+    { "deviceremoval", func_deviceremoval },
     { "devicetopology", func_devicetopology },
+    { "endpointvolume", func_endpointvolume },
     { "exclusivestream", func_exclusivestream },
+    { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
     { "sandboxaudio", func_sandboxaudio },
     { "sessionapi", func_sessionapi },
     { "sessioncrossproc", func_sessioncrossproc },
     { "sessionregistry", func_sessionregistry },
     { "sessionpublic", func_sessionpublic },
+    { "sharedtiming", func_sharedtiming },
     { "wdmaudbroker", func_wdmaudbroker },
     { 0, 0 }
 };

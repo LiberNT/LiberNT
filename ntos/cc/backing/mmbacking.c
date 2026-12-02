@@ -212,8 +212,22 @@ CcMmMakeViewResident(
     return Status;
 }
 
+static
+VOID
+CcMmPrefaultView(
+    _In_ PVOID Context,
+    _In_ PVOID Base,
+    _In_ ULONG Length,
+    _In_ BOOLEAN ForWrite)
+{
+    PCC_NT_MAP NtMap = Context;
+
+    MiPrefaultCacheView(&NtMap->Control->Segment->System->SystemSpace, (ULONG64)(ULONG_PTR)Base, Length,
+                        ForWrite ? MiFaultWrite : MiFaultRead);
+}
+
 CC_BACKING_OPS CcNtBackingOps =
 {
     CcMmMapView, CcMmUnmapView, CcMmIsResident, CcMmMakeResident, CcMmMarkDirty, CcMmFlush, CcMmPurge, CcMmExtend,
-    CcMmPrefetch, CcMmMakeViewResident
+    CcMmPrefetch, CcMmMakeViewResident, CcMmPrefaultView
 };

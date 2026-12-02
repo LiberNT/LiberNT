@@ -174,12 +174,21 @@ MiSyncProcessCounters(
     MiProcessQueryCounters(Native, &Counters);
     Process->Vm.Instance.PageFaultCount = (ULONG)Counters.PageFaultCount;
     Process->Vm.Instance.WorkingSetSize = (SIZE_T)(Counters.WorkingSetSize >> PAGE_SHIFT);
+    Process->Vm.Instance.WorkingSetPrivateSize = (SIZE_T)(Counters.PrivateWorkingSetSize >> PAGE_SHIFT);
     Process->Vm.Instance.PeakWorkingSetSize = (SIZE_T)(Counters.PeakWorkingSetSize >> PAGE_SHIFT);
     Process->CommitCharge = (SIZE_T)(Counters.PagefileUsage >> PAGE_SHIFT);
     Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Native->Space.PrivatePages);
 
     if (Process->CommitCharge > Process->CommitChargePeak)
         Process->CommitChargePeak = Process->CommitCharge;
+}
+
+VOID
+NTAPI
+MmUpdateProcessCounters(
+    _Inout_ PEPROCESS Process)
+{
+    MiSyncProcessCounters(Process);
 }
 
 static
@@ -1172,9 +1181,12 @@ MiQueryImageInformation(
         else if (Vad->Type == MiVadImage)
         {
             PMI_CONTROL_AREA Control = Vad->Segment->FileContext;
+            ULONG64 MappedPages = Vad->Node.EndingVpn - Vad->Node.StartingVpn + 1 - (Vad->CfgScp ? 1 : 0);
+            ULONG64 ImagePages = (ULONG64)ROUND_TO_PAGES(Control->ImageSize) >> PAGE_SHIFT;
 
             Image.ImageBase = (PVOID)(ULONG_PTR)(Vad->Node.StartingVpn << PAGE_SHIFT);
             Image.SizeOfImage = (SIZE_T)Control->ImageSize;
+            Image.ImagePartialMap = (MappedPages < ImagePages) ? 1 : 0;
             Image.ImageNotExecutable = Vad->NoExecuteImage;
             Image.ImageExtensionPresent = Vad->CfgScp;
             /* TODO: ImageSigningLevel needs code integrity signing levels; it reports 0 */

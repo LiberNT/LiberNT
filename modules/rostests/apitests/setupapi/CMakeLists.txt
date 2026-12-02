@@ -1,11 +1,15 @@
 
 list(APPEND SOURCE
     AcpiDeviceCapabilities.c
+    ClassAddProperty.c
+    CfgMgr32EnumSubkeys.c
     ClassInstallParams.c
     devclass.c
     DeviceClassName.c
     DeviceDescription.c
     DeviceExtension.c
+    DeviceInterfaceAlias.c
+    DisabledService.c
     KmdfServiceSection.c
     PackageRootDevice.c
     DriverFeatureScore.c
@@ -14,8 +18,10 @@ list(APPEND SOURCE
     HalDeviceIds.c
     DevicePdoName.c
     DisableableParents.c
+    DeviceDisablePersist.c
     DevicePowerOnDisable.c
     DeviceRemoveVeto.c
+    GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
     InterruptAffinityPolicy.c
@@ -24,12 +30,16 @@ list(APPEND SOURCE
     NetInterfaceNames.c
     NewDeviceInstall.c
     ParentIdPrefix.c
+    PciBridgeInterrupt.c
     PciBridgeWindows.c
+    PciPortResources.c
     PciDebuggerDevice.c
     PciDeviceIds.c
     ProcessorDeviceIds.c
+    SoftwareBusRestart.c
     SetupCommitFileQueue.c
     SetupDiInstallClassExA.c
+    SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
     SetupDiGetActualModelsSection.c
     SetupInstallFile.c
@@ -41,6 +51,7 @@ list(APPEND SOURCE
     SoftwareComponent.c
     SysButtonDevices.c
     UsbHubInformation.c
+    SwDevice.c
     UsbInterfaceIds.c
     testlist.c)
 

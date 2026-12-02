@@ -992,6 +992,7 @@ int main( int argc, char **argv )
     if (GetEnvironmentVariableA( "WINETEST_REPORT_SUCCESS", p, sizeof(p) )) winetest_report_success = atoi(p);
 
     if (!winetest_interactive) SetErrorMode( SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX );
+    SetUnhandledExceptionFilter( exc_filter );
 
     if (!argv[1])
     {

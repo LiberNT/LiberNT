@@ -12,6 +12,7 @@ add_subdirectory(dxgkrnl)
 add_subdirectory(softgpu)   # basic-display fallback WDDM miniport (yields to real drivers, drives dxgkrnl)
 add_registry_inf(softgpu/softgpu_root_reg.inf)
 add_subdirectory(qemuvga)
+add_subdirectory(rdpvdd)
 if(ARCH STREQUAL "amd64")
     add_subdirectory(hypervvid)
 endif()
@@ -24,7 +25,7 @@ if((ARCH STREQUAL "arm64") AND APPLE_SILICON_SUPPORT)
 endif()
 if(REACTOS_USE_WDDM AND
    (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000) AND
-   (ARCH STREQUAL "arm64") AND RPI3_SUPPORT)
+   (ARCH STREQUAL "arm64" OR ARCH STREQUAL "arm") AND RPI3_SUPPORT)
     add_subdirectory(rpi3vc4)  # Raspberry Pi 3 VC4 HVS WDDM2 miniport
 endif()
 if(REACTOS_USE_WDDM AND

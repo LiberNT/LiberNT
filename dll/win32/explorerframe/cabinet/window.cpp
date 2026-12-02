@@ -129,7 +129,7 @@ CCabinetWindow::CCabinetWindow() :
     m_NavigationWindow(NULL),
     m_NavigationRootCount(0),
     m_PinnedCount(0),
-    m_PinIcon(NULL),
+    m_QuickAccess(TRUE),
     m_FocusSave(NULL),
     m_DetailsPane(FALSE),
     m_PreviewPane(FALSE),
@@ -167,8 +167,6 @@ CCabinetWindow::~CCabinetWindow()
         DeleteObject(m_DetailsBitmap);
     if (m_TitleFont)
         DeleteObject(m_TitleFont);
-    if (m_PinIcon)
-        DestroyIcon(m_PinIcon);
     for (UINT i = 0; i < m_NavigationRootCount; i++)
         m_NavigationRoots[i]->Release();
     for (UINT i = 0; i < _countof(m_Images); i++)
@@ -267,9 +265,6 @@ CCabinetWindow::RefreshGlyphs()
     m_Images[2] = CabinetGlyphImages(CommandGlyphs, _countof(CommandGlyphs), command, palette.Glyph);
     m_Images[3] = CabinetGlyphImages(CommandGlyphs, _countof(CommandGlyphs), command, palette.GlyphDisabled);
     m_Images[4] = CabinetGlyphImages(ViewGlyphs, _countof(ViewGlyphs), glyph, palette.Glyph);
-    if (m_PinIcon)
-        DestroyIcon(m_PinIcon);
-    m_PinIcon = ShellFrame::CreateGlyphIcon(L"pin_16_regular", glyph, palette.GlyphDisabled);
     if (m_NavBar)
     {
         SendMessageW(m_NavBar, TB_SETIMAGELIST, 0, (LPARAM)m_Images[0]);
@@ -1793,8 +1788,19 @@ CCabinetWindow::WatchFolder()
                                             SHCNE_UPDATEITEM, WM_CABINET_CHANGED, 1, &entry);
 }
 
+static BOOL
+QuickAccessEnabled()
+{
+    DWORD hubMode = 0, size = sizeof(hubMode);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer", L"HubMode",
+                     RRF_RT_REG_DWORD, NULL, &hubMode, &size) != ERROR_SUCCESS)
+        return TRUE;
+    return hubMode != 1;
+}
+
 void
-CCabinetWindow::CreateNavigationPane()
+CCabinetWindow::LoadNavigationRoots()
 {
     static const KNOWNFOLDERID *QuickAccess[] =
     {
@@ -1802,24 +1808,10 @@ CCabinetWindow::CreateNavigationPane()
         &FOLDERID_Videos
     };
     static const KNOWNFOLDERID *Locations[] = { &FOLDERID_ComputerFolder, &FOLDERID_NetworkFolder };
-    IUnknown *events = NULL;
-    DWORD cookie = 0;
-    IOleWindow *window = NULL;
-    RECT rc = { 0, 0, 0, 0 };
 
-    if (FAILED(CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARG(INameSpaceTreeControl, &m_Navigation))))
-        return;
-    if (FAILED(m_Navigation->Initialize(m_hwnd, &rc, NSTCS_HASEXPANDOS | NSTCS_ROOTHASEXPANDO |
-                                        NSTCS_SINGLECLICKEXPAND | NSTCS_FULLROWSELECT |
-                                        NSTCS_SHOWSELECTIONALWAYS | NSTCS_AUTOHSCROLL)))
-    {
-        m_Navigation->Release();
-        m_Navigation = NULL;
-        return;
-    }
-    m_Navigation->SetTheme(L"Explorer");
-    for (UINT i = 0; i < _countof(QuickAccess); i++)
+    C_ASSERT(_countof(QuickAccess) + _countof(Locations) <= _countof(m_NavigationRoots));
+    m_QuickAccess = QuickAccessEnabled();
+    for (UINT i = 0; m_QuickAccess && i < _countof(QuickAccess); i++)
     {
         IShellItem *item;
         if (SUCCEEDED(SHGetKnownFolderItem(*QuickAccess[i], KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
@@ -1842,6 +1834,43 @@ CCabinetWindow::CreateNavigationPane()
                 item->Release();
         }
     }
+}
+
+void
+CCabinetWindow::ReloadNavigationRoots()
+{
+    if (!m_Navigation || m_QuickAccess == QuickAccessEnabled())
+        return;
+    m_Navigation->RemoveAllRoots();
+    for (UINT i = 0; i < m_NavigationRootCount; i++)
+        m_NavigationRoots[i]->Release();
+    m_NavigationRootCount = 0;
+    m_PinnedCount = 0;
+    LoadNavigationRoots();
+    SyncNavigationPane();
+}
+
+void
+CCabinetWindow::CreateNavigationPane()
+{
+    IUnknown *events = NULL;
+    DWORD cookie = 0;
+    IOleWindow *window = NULL;
+    RECT rc = { 0, 0, 0, 0 };
+
+    if (FAILED(CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARG(INameSpaceTreeControl, &m_Navigation))))
+        return;
+    if (FAILED(m_Navigation->Initialize(m_hwnd, &rc, NSTCS_HASEXPANDOS | NSTCS_ROOTHASEXPANDO |
+                                        NSTCS_SINGLECLICKEXPAND | NSTCS_FULLROWSELECT |
+                                        NSTCS_SHOWSELECTIONALWAYS | NSTCS_AUTOHSCROLL)))
+    {
+        m_Navigation->Release();
+        m_Navigation = NULL;
+        return;
+    }
+    m_Navigation->SetTheme(L"Explorer");
+    LoadNavigationRoots();
     if (SUCCEEDED(CabinetNavigation_Create(this, &events)))
     {
         m_Navigation->TreeAdvise(events, &cookie);
@@ -2272,13 +2301,7 @@ CCabinetWindow::PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW
     }
     if (index >= m_NavigationRootCount)
         return;
-    if (index < m_PinnedCount)
-    {
-        if (m_PinIcon)
-            DrawIconEx(dc, rc.right - Scale(28), rc.top + (rc.bottom - rc.top - Scale(16)) / 2, m_PinIcon,
-                       Scale(16), Scale(16), 0, NULL, DI_NORMAL);
-    }
-    else if (index == m_PinnedCount && index)
+    if (index == m_PinnedCount && index)
     {
         RECT line = { rc.left + Scale(12), rc.top, rc.right - Scale(12), rc.top + 1 };
         HBRUSH brush;
@@ -2308,11 +2331,18 @@ void
 CCabinetWindow::UpdateTitle(CabinetTab *tab)
 {
     PWSTR name = NULL;
-    WCHAR title[MAX_PATH + 32];
+    WCHAR title[MAX_PATH + 32], folder[_countof(tab->Title)];
 
     if (!tab || !tab->Pidl)
         return;
     if (SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_NORMALDISPLAY, &name)))
+    {
+        StringCchCopyW(tab->Title, _countof(tab->Title), name);
+        CoTaskMemFree(name);
+    }
+    StringCchCopyW(folder, _countof(folder), tab->Title);
+    if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) &&
+        SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &name)))
     {
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
         CoTaskMemFree(name);
@@ -2325,7 +2355,7 @@ CCabinetWindow::UpdateTitle(CabinetTab *tab)
         StringCchPrintfW(title, _countof(title), format, tab->Title);
         SetWindowTextW(m_hwnd, title);
         LoadText(IDS_CAB_SEARCH_IN, format, _countof(format));
-        StringCchPrintfW(cue, _countof(cue), format, tab->Title);
+        StringCchPrintfW(cue, _countof(cue), format, folder);
         SendMessageW(m_SearchEdit, EM_SETCUEBANNER, FALSE, (LPARAM)cue);
         InvalidateRect(m_SearchEdit, NULL, TRUE);
     }
@@ -2359,6 +2389,13 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
     StrTrimW(text, L" \t");
     if (!text[0])
         return;
+    if (wcschr(text, L'%'))
+    {
+        WCHAR expanded[_countof(text)];
+        DWORD length = ExpandEnvironmentStringsW(text, expanded, _countof(expanded));
+        if (length && length <= _countof(expanded))
+            StringCchCopyW(text, _countof(text), expanded);
+    }
     if (tab && tab->Pidl && SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &current)))
     {
         BOOL same = !lstrcmpiW(current, text);
@@ -3612,6 +3649,8 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             EnumChildWindows(m_hwnd, ForwardToChild, (LPARAM)&message);
             if (msg == WM_SYSCOLORCHANGE || (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet")))
                 RefreshGlyphs();
+            if (msg == WM_SETTINGCHANGE)
+                ReloadNavigationRoots();
             break;
         }
         case WM_CLOSE:

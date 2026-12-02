@@ -11,34 +11,48 @@
 
 /* PRIVATE DATA ***************************************************************/
 
-#define FSRTL_MUP_TAG 'mRsF'
+#define FSRTL_MUP_TAG 'nuSF'
+
+/* Registrations go to MUP one at a time */
+static KSEMAPHORE FsRtlpUncSemaphore;
 
 /* PRIVATE FUNCTIONS **********************************************************/
+
+CODE_SEG("INIT")
+VOID
+NTAPI
+FsRtlInitializeUncProviders(VOID)
+{
+    KeInitializeSemaphore(&FsRtlpUncSemaphore, 1, MAXLONG);
+}
 
 static
 NTSTATUS
 FsRtlpOpenDev(
-    _Out_ PHANDLE Handle,
-    _In_ PCWSTR DeviceName)
+    _Out_ PHANDLE Handle)
 {
-    UNICODE_STRING Name;
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Mup");
     OBJECT_ATTRIBUTES Attributes;
     IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
 
-    RtlInitUnicodeString(&Name, DeviceName);
-
-    InitializeObjectAttributes(&Attributes,
-                               &Name,
-                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                               NULL,
-                               NULL);
-
-    return ZwOpenFile(Handle,
-                      FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
-                      &Attributes,
-                      &IoStatus,
-                      0,
-                      FILE_SYNCHRONOUS_IO_NONALERT);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateFile(Handle,
+                          GENERIC_WRITE,
+                          &Attributes,
+                          &IoStatus,
+                          NULL,
+                          FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE,
+                          FILE_OPEN,
+                          0,
+                          NULL,
+                          0);
+    if (NT_SUCCESS(Status))
+        Status = IoStatus.Status;
+    if (!NT_SUCCESS(Status))
+        *Handle = INVALID_HANDLE_VALUE;
+    return Status;
 }
 
 static
@@ -46,44 +60,78 @@ NTSTATUS
 FsRtlpRegisterProviderWithMUP(
     _In_ HANDLE MupHandle,
     _In_ PCUNICODE_STRING RedirectorDeviceName,
-    _In_ BOOLEAN MailslotsSupported)
+    _In_opt_ PDEVICE_OBJECT DeviceObject,
+    _In_ const FSRTL_UNC_PROVIDER_REGISTRATION *Registration)
 {
-    PMUP_PROVIDER_REGISTRATION_INFO Registration;
+    PMUP_PROVIDER_REGISTRATION Message;
     IO_STATUS_BLOCK IoStatus;
     ULONG Length;
     NTSTATUS Status;
 
-    Length = sizeof(MUP_PROVIDER_REGISTRATION_INFO) +
-             RedirectorDeviceName->Length;
+    Length = sizeof(MUP_PROVIDER_REGISTRATION) + RedirectorDeviceName->Length;
+    Message = ExAllocatePoolZero(PagedPool, Length, FSRTL_MUP_TAG);
+    if (Message == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
-    Registration = ExAllocatePoolWithTag(PagedPool, Length, FSRTL_MUP_TAG);
-    if (Registration == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    Message->RedirectorDeviceName.Buffer = (PWSTR)(Message + 1);
+    Message->RedirectorDeviceName.Length = RedirectorDeviceName->Length;
+    Message->RedirectorDeviceName.MaximumLength = RedirectorDeviceName->Length;
+    Message->DeviceObject = DeviceObject;
+    Message->Registration = Registration;
+    RtlCopyMemory(Message + 1, RedirectorDeviceName->Buffer, RedirectorDeviceName->Length);
 
-    RtlZeroMemory(Registration, Length);
+    Status = ZwFsControlFile(MupHandle, NULL, NULL, NULL, &IoStatus, FSCTL_MUP_REGISTER_PROVIDER, Message, Length,
+                             NULL, 0);
+    if (Status == STATUS_PENDING)
+    {
+        ZwWaitForSingleObject(MupHandle, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
 
-    Registration->RedirectorDeviceNameOffset =
-        sizeof(MUP_PROVIDER_REGISTRATION_INFO);
-    Registration->RedirectorDeviceNameLength = RedirectorDeviceName->Length;
-    Registration->MailslotsSupported = MailslotsSupported;
+    ExFreePoolWithTag(Message, FSRTL_MUP_TAG);
+    return Status;
+}
 
-    RtlCopyMemory((PUCHAR)Registration +
-                      sizeof(MUP_PROVIDER_REGISTRATION_INFO),
-                  RedirectorDeviceName->Buffer,
-                  RedirectorDeviceName->Length);
+/* The routine all three registration entry points share: the handle is INVALID_HANDLE_VALUE on any failure */
+static
+NTSTATUS
+FsRtlpRegisterUncProvider(
+    _In_ PCUNICODE_STRING RedirectorDeviceName,
+    _In_opt_ PDEVICE_OBJECT DeviceObject,
+    _In_ const FSRTL_UNC_PROVIDER_REGISTRATION *Registration,
+    _Out_ PHANDLE MupHandle)
+{
+    HANDLE Handle = INVALID_HANDLE_VALUE;
+    NTSTATUS Status;
 
-    Status = ZwFsControlFile(MupHandle,
-                             NULL,
-                             NULL,
-                             NULL,
-                             &IoStatus,
-                             FSCTL_MUP_REGISTER_PROVIDER,
-                             Registration,
-                             Length,
-                             NULL,
-                             0);
+    PAGED_CODE();
 
-    ExFreePoolWithTag(Registration, FSRTL_MUP_TAG);
+    if (RedirectorDeviceName == NULL || RedirectorDeviceName->Buffer == NULL ||
+        RedirectorDeviceName->Length == 0 || RedirectorDeviceName->MaximumLength == 0 ||
+        (Registration->Version >= MUP_REGISTRATION_VERSION_EX && DeviceObject == NULL))
+    {
+        *MupHandle = INVALID_HANDLE_VALUE;
+        return STATUS_INVALID_PARAMETER;
+    }
 
+    KeWaitForSingleObject(&FsRtlpUncSemaphore, Executive, KernelMode, FALSE, NULL);
+
+    Status = FsRtlpOpenDev(&Handle);
+    if (NT_SUCCESS(Status))
+        Status = FsRtlpRegisterProviderWithMUP(Handle, RedirectorDeviceName, DeviceObject, Registration);
+
+    if (NT_SUCCESS(Status))
+    {
+        *MupHandle = Handle;
+    }
+    else
+    {
+        if (Handle != NULL && Handle != INVALID_HANDLE_VALUE)
+            ZwClose(Handle);
+        *MupHandle = INVALID_HANDLE_VALUE;
+    }
+
+    KeReleaseSemaphore(&FsRtlpUncSemaphore, IO_NO_INCREMENT, 1, FALSE);
     return Status;
 }
 
@@ -96,34 +144,50 @@ FsRtlRegisterUncProvider(
     _In_ PCUNICODE_STRING RedirectorDeviceName,
     _In_ BOOLEAN MailslotsSupported)
 {
-    HANDLE Handle;
-    NTSTATUS Status;
+    FSRTL_UNC_PROVIDER_REGISTRATION Registration;
 
-    PAGED_CODE();
+    RtlZeroMemory(&Registration, sizeof(Registration));
+    Registration.Size = 8;
+    Registration.Version = MUP_REGISTRATION_VERSION_LEGACY;
+    if (MailslotsSupported)
+        Registration.ProviderFlags |= FSRTL_UNC_PROVIDER_FLAGS_MAILSLOTS_SUPPORTED;
 
-    if ((MupHandle == NULL) || (RedirectorDeviceName == NULL))
+    return FsRtlpRegisterUncProvider(RedirectorDeviceName, NULL, &Registration, MupHandle);
+}
+
+NTSTATUS
+NTAPI
+FsRtlRegisterUncProviderEx(
+    _Out_ PHANDLE MupHandle,
+    _In_ PUNICODE_STRING RedirDevName,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG Flags)
+{
+    FSRTL_UNC_PROVIDER_REGISTRATION Registration;
+
+    RtlZeroMemory(&Registration, sizeof(Registration));
+    Registration.Size = 8;
+    Registration.Version = MUP_REGISTRATION_VERSION_EX;
+    Registration.ProviderFlags = Flags;
+
+    return FsRtlpRegisterUncProvider(RedirDevName, DeviceObject, &Registration, MupHandle);
+}
+
+NTSTATUS
+NTAPI
+FsRtlRegisterUncProviderEx2(
+    _In_ PCUNICODE_STRING RedirDevName,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ const FSRTL_UNC_PROVIDER_REGISTRATION *Registration,
+    _Out_ PHANDLE MupHandle)
+{
+    if (Registration->Version < FSRTL_UNC_REGISTRATION_VERSION_0200)
     {
+        *MupHandle = INVALID_HANDLE_VALUE;
         return STATUS_INVALID_PARAMETER;
     }
 
-    *MupHandle = NULL;
-
-    Status = FsRtlpOpenDev(&Handle, L"\\Device\\Mup");
-    if (!NT_SUCCESS(Status)) return Status;
-
-    Status = FsRtlpRegisterProviderWithMUP(Handle,
-                                           RedirectorDeviceName,
-                                           MailslotsSupported);
-
-    if (!NT_SUCCESS(Status))
-    {
-        ZwClose(Handle);
-        return Status;
-    }
-
-    *MupHandle = Handle;
-
-    return STATUS_SUCCESS;
+    return FsRtlpRegisterUncProvider(RedirDevName, DeviceObject, Registration, MupHandle);
 }
 
 VOID
@@ -133,7 +197,11 @@ FsRtlDeregisterUncProvider(
 {
     PAGED_CODE();
 
-    if (Handle != NULL) ZwClose(Handle);
+    /* NULL, INVALID_HANDLE_VALUE and the current-thread pseudo handle are never a registration */
+    if ((ULONG_PTR)Handle - 1 > (ULONG_PTR)-3)
+        return;
+
+    ZwClose(Handle);
 }
 
 /* EOF */

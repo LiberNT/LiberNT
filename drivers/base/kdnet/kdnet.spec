@@ -7,3 +7,4 @@
 @ stdcall KdRestore(long)
 @ stdcall KdSave(long)
 @ stdcall KdSendPacket(long ptr ptr ptr)
+@ stdcall KdQueryDebugLink()

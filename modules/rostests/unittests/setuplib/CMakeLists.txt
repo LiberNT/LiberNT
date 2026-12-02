@@ -6,6 +6,7 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/base/setup/lib)
 
 list(APPEND SOURCE
+    BcdPartitionPresent.c
     ForeignBootManager.c
     IsValidInstallDirectory.c
     PartitionListRegions.c
@@ -19,3 +20,5 @@ set_module_type(setuplib_unittest win32cui)
 add_importlibs(setuplib_unittest setupapi msvcrt kernel32 ntdll)
 #add_pch(setuplib_unittest precomp.h SOURCE)
 add_rostests_file(TARGET setuplib_unittest)
+
+add_rostests_file(FILE ${REACTOS_BINARY_DIR}/boot/bootdata/txtsetup.$<CONFIG>.sif SUBDIR testdata RENAME setup-catalog.sif)

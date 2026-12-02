@@ -17,6 +17,123 @@
 
 NTSTATUS
 NTAPI
+NpCreateDefaultPipeSecurityDescriptor(
+    IN PSID PackageSid OPTIONAL,
+    OUT PSECURITY_DESCRIPTOR *SecurityDescriptor)
+{
+    SECURITY_DESCRIPTOR Absolute;
+    PACL Dacl;
+    ULONG DaclLength;
+    ULONG SdLength = 0;
+    PSECURITY_DESCRIPTOR SelfRelative;
+    NTSTATUS Status;
+    PAGED_CODE();
+
+    *SecurityDescriptor = NULL;
+
+    DaclLength = sizeof(ACL) +
+                 5 * FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) +
+                 RtlLengthSid(SeExports->SeLocalSystemSid) +
+                 RtlLengthSid(SeExports->SeAliasAdminsSid) +
+                 RtlLengthSid(SeExports->SeCreatorOwnerSid) +
+                 RtlLengthSid(SeExports->SeWorldSid) +
+                 RtlLengthSid(SeExports->SeAnonymousLogonSid);
+    if (PackageSid != NULL)
+    {
+        ASSERT(RtlValidSid(PackageSid));
+        DaclLength += FIELD_OFFSET(ACCESS_ALLOWED_ACE, SidStart) + RtlLengthSid(PackageSid);
+    }
+
+    Dacl = ExAllocatePoolWithTag(PagedPool, DaclLength, NPFS_CCB_TAG);
+    if (Dacl == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Status = RtlCreateAcl(Dacl, DaclLength, ACL_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION, OBJECT_INHERIT_ACE, FILE_ALL_ACCESS, SeExports->SeLocalSystemSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION, OBJECT_INHERIT_ACE, FILE_ALL_ACCESS, SeExports->SeAliasAdminsSid);
+    if (NT_SUCCESS(Status) && PackageSid != NULL)
+        Status = RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION, OBJECT_INHERIT_ACE, FILE_ALL_ACCESS, PackageSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION, OBJECT_INHERIT_ACE, FILE_ALL_ACCESS, SeExports->SeCreatorOwnerSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION, OBJECT_INHERIT_ACE, FILE_GENERIC_READ, SeExports->SeWorldSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAceEx(Dacl, ACL_REVISION, OBJECT_INHERIT_ACE, FILE_GENERIC_READ, SeExports->SeAnonymousLogonSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlCreateSecurityDescriptor(&Absolute, SECURITY_DESCRIPTOR_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlSetDaclSecurityDescriptor(&Absolute, TRUE, Dacl, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Dacl, NPFS_CCB_TAG);
+        return Status;
+    }
+
+    Status = RtlAbsoluteToSelfRelativeSD(&Absolute, NULL, &SdLength);
+    if (Status != STATUS_BUFFER_TOO_SMALL)
+    {
+        ExFreePoolWithTag(Dacl, NPFS_CCB_TAG);
+        return NT_SUCCESS(Status) ? STATUS_INTERNAL_ERROR : Status;
+    }
+
+    SelfRelative = ExAllocatePoolWithTag(PagedPool, SdLength, NPFS_CCB_TAG);
+    if (SelfRelative == NULL)
+    {
+        ExFreePoolWithTag(Dacl, NPFS_CCB_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = RtlAbsoluteToSelfRelativeSD(&Absolute, SelfRelative, &SdLength);
+    ExFreePoolWithTag(Dacl, NPFS_CCB_TAG);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(SelfRelative, NPFS_CCB_TAG);
+        return Status;
+    }
+
+    *SecurityDescriptor = SelfRelative;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+NpCreateCreatorPipeSecurityDescriptor(
+    IN PACCESS_TOKEN Token,
+    OUT PSECURITY_DESCRIPTOR *SecurityDescriptor)
+{
+    UCHAR Buffer[sizeof(TOKEN_APPCONTAINER_INFORMATION) + SECURITY_MAX_SID_SIZE];
+    PTOKEN_APPCONTAINER_INFORMATION AppContainer = (PTOKEN_APPCONTAINER_INFORMATION)Buffer;
+    ULONG IsAppContainer = 0, Length;
+    HANDLE TokenHandle;
+    NTSTATUS Status;
+    PAGED_CODE();
+
+    *SecurityDescriptor = NULL;
+
+    Status = ObOpenObjectByPointer(Token, OBJ_KERNEL_HANDLE, NULL, TOKEN_QUERY, *SeTokenObjectType, KernelMode, &TokenHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = ZwQueryInformationToken(TokenHandle, TokenIsAppContainer, &IsAppContainer, sizeof(IsAppContainer), &Length);
+    if (NT_SUCCESS(Status) && IsAppContainer)
+    {
+        Status = ZwQueryInformationToken(TokenHandle, TokenAppContainerSid, Buffer, sizeof(Buffer), &Length);
+        if (NT_SUCCESS(Status))
+        {
+            ASSERT(AppContainer->TokenAppContainer != NULL);
+            Status = NpCreateDefaultPipeSecurityDescriptor(AppContainer->TokenAppContainer, SecurityDescriptor);
+        }
+    }
+
+    ZwClose(TokenHandle);
+    ASSERT(NT_SUCCESS(Status) || *SecurityDescriptor == NULL);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 NpCommonQuerySecurityInfo(IN PDEVICE_OBJECT DeviceObject,
                           IN PIRP Irp)
 {
@@ -45,6 +162,10 @@ NpCommonQuerySecurityInfo(IN PDEVICE_OBJECT DeviceObject,
     {
         Irp->IoStatus.Information = IoStack->Parameters.QuerySecurity.Length;
         Status = STATUS_BUFFER_OVERFLOW;
+    }
+    else
+    {
+        Irp->IoStatus.Information = 0;
     }
 
     return Status;

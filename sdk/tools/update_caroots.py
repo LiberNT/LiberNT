@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
-CAROOTS_INF = REPO_ROOT / "boot" / "bootdata" / "caroots.inf"
+CAROOTS_INF = REPO_ROOT / "image" / "data" / "caroots.inf"
 DEFAULT_DOWNLOAD_URL = "https://hg.mozilla.org/mozilla-central/raw-file/default/security/nss/lib/ckfw/builtins/certdata.txt"
 DEFAULT_CODESIGN_URL = "https://ccadb.my.salesforce-sites.com/microsoft/IncludedRootsPEMTxtForMSFT?MicrosoftEKUs=Code%20Signing"
 DEFAULT_MSFT_REPORT_URL = "https://ccadb.my.salesforce-sites.com/microsoft/IncludedCACertificateReportForMSFTCSV"
@@ -47,6 +47,85 @@ REQUIRED_ROOTS = [
     ("31F9FC8BA3805986B721EA7295C65B3A44534274", "153875E1647ED1B047B4EFAF41128245"),
     ("0119E81BE9A14CD8E22F40AC118C687ECBA3F4D8", "2FD67A432293329045E953343EE27466"),
 ]
+
+# Serialized property identifiers of the registry blob format, as observed in the
+# certificate stores of a Windows 11 installation: the SHA-1 hash of the object,
+# then the object itself as a certificate, CRL or CTL.
+CERT_HASH_PROP_ID = 3
+CERT_CERT_PROP_ID = 32
+CERT_CRL_PROP_ID = 33
+
+# Certificates and CRLs Windows ships in the intermediate certification authorities
+# (CA) store of a fresh installation.  Windows 11 black-box observation of the local
+# machine store (HKLM\SOFTWARE\Microsoft\SystemCertificates\CA): the certificates are
+# the legacy VeriSign and Microsoft intermediates that have shipped in the box since
+# the NT4 era, and the CRL expired in 2004, so none of them can be a runtime download
+# and all of them are install-time state.  They are public CA certificates, static by
+# now, so there is no download source to update them from.
+WINDOWS_INBOX_CA_CERTIFICATES = {
+    "Root Agency": (
+        "MIIByjCCAXSgAwIBAgIQBjdsAKoAZIoRz7jUqlw19DANBgkqhkiG9w0BAQQFADAWMRQwEgYDVQQD"
+        "EwtSb290IEFnZW5jeTAeFw05NjA1MjgyMjAyNTlaFw0zOTEyMzEyMzU5NTlaMBYxFDASBgNVBAMT"
+        "C1Jvb3QgQWdlbmN5MFswDQYJKoZIhvcNAQEBBQADSgAwRwJAgVUiuYqkb+3W59lmD1W8183VvE5A"
+        "AiGisfeHMIVe0vJEudybdbb7Rl9Ctp0jNgveVA/NvR+ZKhBYEctAy7WnQQIDAQABo4GeMIGbMFAG"
+        "A1UEAwRJE0dGb3IgVGVzdGluZyBQdXJwb3NlcyBPbmx5IFNhbXBsZSBTb2Z0d2FyZSBQdWJsaXNo"
+        "aW5nIENyZWRlbnRpYWxzIEFnZW5jeTBHBgNVHQEEQDA+gBAS5AktBh0dTwCNYSHcFmRjoRgwFjEU"
+        "MBIGA1UEAxMLUm9vdCBBZ2VuY3mCEAY3bACqAGSKEc+41KpcNfQwDQYJKoZIhvcNAQEEBQADQQAt"
+        "Lj57iUKJP6ghF/rw9cOV22JpW8ncwbP68MRvb2SavecbJWhyg2e9VrCNAb0q98xLvYeluocgTEIR"
+        "Qa0QFzuM"
+    ),
+    "VeriSign International Server CA - Class 3": (
+        "MIIDgzCCAuygAwIBAgIQRvzrurTQLw+SYJgjP5MHjzANBgkqhkiG9w0BAQUFADBfMQswCQYDVQQG"
+        "EwJVUzEXMBUGA1UEChMOVmVyaVNpZ24sIEluYy4xNzA1BgNVBAsTLkNsYXNzIDMgUHVibGljIFBy"
+        "aW1hcnkgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNOTcwNDE3MDAwMDAwWhcNMTYxMDI0MjM1"
+        "OTU5WjCBujEfMB0GA1UEChMWVmVyaVNpZ24gVHJ1c3QgTmV0d29yazEXMBUGA1UECxMOVmVyaVNp"
+        "Z24sIEluYy4xMzAxBgNVBAsTKlZlcmlTaWduIEludGVybmF0aW9uYWwgU2VydmVyIENBIC0gQ2xh"
+        "c3MgMzFJMEcGA1UECxNAd3d3LnZlcmlzaWduLmNvbS9DUFMgSW5jb3JwLmJ5IFJlZi4gTElBQklM"
+        "SVRZIExURC4oYyk5NyBWZXJpU2lnbjCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEA2IKA6NYZ"
+        "An0fhRg5JaJlK+G/1AXTvOY2O6rwTGxbtueqPHNFVbLxveqXQu2aNAoV1Klc9UAl3dkHwTKydWzE"
+        "yruj/lYncUOqY/UwPpMo5frxCTvzt01OOfdcSVq4wR3Tsor+cDCVQsv+K1GLWjw6+SJPkLICp1Oc"
+        "TzTnqwSye28CAwEAAaOB4zCB4DAPBgNVHRMECDAGAQH/AgEAMEQGA1UdIAQ9MDswOQYLYIZIAYb4"
+        "RQEHAQEwKjAoBggrBgEFBQcCARYcaHR0cHM6Ly93d3cudmVyaXNpZ24uY29tL0NQUzA0BgNVHSUE"
+        "LTArBggrBgEFBQcDAQYIKwYBBQUHAwIGCWCGSAGG+EIEAQYKYIZIAYb4RQEIATALBgNVHQ8EBAMC"
+        "AQYwEQYJYIZIAYb4QgEBBAQDAgEGMDEGA1UdHwQqMCgwJqAkoCKGIGh0dHA6Ly9jcmwudmVyaXNp"
+        "Z24uY29tL3BjYTMuY3JsMA0GCSqGSIb3DQEBBQUAA4GBAECOSZeWinPdjk3vPmG3yqBirfQOCrt1"
+        "PeJu2CzHv/S5jDabyqLQnHJGOfamggNlEcS8vy2m9dk7CrWY+rN4uR7yK0xi1f2yeh3fM/1z+aXY"
+        "LYwq6tH8sCi26UlIE0uDihtIeyT3ON5vQVS4q1drBt/HotSp9vE2YoCI8ot11oBx"
+    ),
+    "Microsoft Windows Hardware Compatibility": (
+        "MIIEDzCCAvegAwIBAgIKGYsR0T+aj/5poDANBgkqhkiG9w0BAQQFADBwMSswKQYDVQQLEyJDb3B5"
+        "cmlnaHQgKGMpIDE5OTcgTWljcm9zb2Z0IENvcnAuMR4wHAYDVQQLExVNaWNyb3NvZnQgQ29ycG9y"
+        "YXRpb24xITAfBgNVBAMTGE1pY3Jvc29mdCBSb290IEF1dGhvcml0eTAeFw05NzEwMDEwNzAwMDBa"
+        "Fw0wMjEyMzEwNzAwMDBaMIHDMSswKQYDVQQLEyJDb3B5cmlnaHQgKGMpIDE5OTcgTWljcm9zb2Z0"
+        "IENvcnAuMUEwPwYDVQQLEzhNaWNyb3NvZnQgV2luZG93cyBIYXJkd2FyZSBDb21wYXRpYmlsaXR5"
+        "IEludGVybWVkaWF0ZSBDQTEeMBwGA1UECxMVTWljcm9zb2Z0IENvcnBvcmF0aW9uMTEwLwYDVQQD"
+        "EyhNaWNyb3NvZnQgV2luZG93cyBIYXJkd2FyZSBDb21wYXRpYmlsaXR5MIGfMA0GCSqGSIb3DQEB"
+        "AQUAA4GNADCBiQKBgQDgThAOuKfvIcpgWtyfHj6Dd1opLvlO5Qhd3uHPCcAfRLcHqEukIjA7GQaD"
+        "7vOsJ3iuytZAK855AeGdVos2crFjkF+gssBmpknFPPomomLD07XMYRVM8j+050UIQ4l/ao3VZvvX"
+        "/2QAxBH9LKMLdbD75awmZaOB5mZJPR1zeptx1wIDAQABo4HaMIHXMA8GA1UdEwEB/wQFMAMBAf8w"
+        "HwYDVR0lBBgwFgYIKwYBBQUHAwMGCisGAQQBgjcKAwUwgaIGA1UdAQSBmjCBl4AQW9Bw72lyniNR"
+        "fhSyTY7/y6FyMHAxKzApBgNVBAsTIkNvcHlyaWdodCAoYykgMTk5NyBNaWNyb3NvZnQgQ29ycC4x"
+        "HjAcBgNVBAsTFU1pY3Jvc29mdCBDb3Jwb3JhdGlvbjEhMB8GA1UEAxMYTWljcm9zb2Z0IFJvb3Qg"
+        "QXV0aG9yaXR5gg8AwQCLPDyIEdE+9mPs30AwDQYJKoZIhvcNAQEEBQADggEBABbYWHaDYIvoSVgs"
+        "BQtkTUCtLU3C/F99ljzQr7lUUigo1WVej3EOswgOFQnJ1ZLMJBFEJC1R369UREt71nHU1zo1fNGG"
+        "tAXcpwl0mLIbFm05p0RqrXnqos3/Wypj0YSEIquYxodiYhtTlhVgRzFXHuABYa0278UtCrTQGFPz"
+        "Vpy0t7cFBDOtKSeTUQcMnr6A/xW8JsdB82ziwuqvtK5eCLuoyVtQm0oIQwzO3P+7KqeBb1+svHUo"
+        "6jY+vAqURQtczbXjnyOMtQeBPVl4UUY5vKf2bRcDf+5Smjm8CfLSuqjXlQXrRlJUcY7ofs2abudK"
+        "86RJ8MrGlaVRYFW9dB7LLAE="
+    ),
+}
+WINDOWS_INBOX_CA_CRLS = {
+    "VeriSign Commercial Software Publishers CA": (
+        "MIIBsTCCARoCAQEwDQYJKoZIhvcNAQECBQAwYTERMA8GA1UEBxMISW50ZXJuZXQxFzAVBgNVBAoT"
+        "DlZlcmlTaWduLCBJbmMuMTMwMQYDVQQLEypWZXJpU2lnbiBDb21tZXJjaWFsIFNvZnR3YXJlIFB1"
+        "Ymxpc2hlcnMgQ0EXDTAxMDMyNDAwMDAwMFoXDTA0MDEwNzIzNTk1OVowaTAhAhAbUZD3NyQ5nJJU"
+        "zUJGN5lqFw0wMTAxMzAwMDAxMjRaMCECEHUOQP+X8Eft9VbHCE6xq/0XDTAxMDEzMTAwMDA0OVow"
+        "IQIQd+ZaQ1mTXV96dYAaza3CIhcNMDAwODMxMDAwMDU2WqAaMBgwCQYDVR0TBAIwADALBgNVHQ8E"
+        "BAMCBaAwDQYJKoZIhvcNAQECBQADgYEAGCzo/BZtkUo9iFRIXbgRv2S7+dpZGd0OZavADPpnfiEe"
+        "gw7Pm4mKzwxLwTmd52qsRnRqkWIiDcQIvfUKkH8GIT1+p6pezSIV5gx1jm6t8YTkIrQwb/tkj9eA"
+        "Q/UZGGYdcqPjlIIoUqAGTrHIkgyXvhUHq3rJ6ghnQ01RYzucnM0="
+    ),
+}
 CAROOTS_HEADER = """; Auto-generated caroots.inf
 ; Do not edit manually.
 ; Source: {source_url}
@@ -54,7 +133,7 @@ CAROOTS_HEADER = """; Auto-generated caroots.inf
 ; Code signing roots with a NotBefore cut-off: {notbefore_url}, properties from {authroot_url}
 ; Roots required by Windows: {required_url}
 ; Generated on: {date}
-; Number of certificates: {cert_count}
+; Number of trusted root certificates: {cert_count}
 ; Generated by sdk/tools/update_caroots.py
 
 [Version]
@@ -120,6 +199,57 @@ def format_certificate(cert: Certificate) -> str:
         cert_size_hex=cert_size_hex,
         data="\n".join(lines),
     )
+
+
+CRL_HEADER = """; "{crl_name}" CRL ({crl_size} bytes)
+HKLM,"SOFTWARE\\Microsoft\\SystemCertificates\\CA\\CRLs\\{fingerprint_sha1}","Blob",0x00000001,\\
+{properties}    0x21,0x00,0x00,0x00,\\
+    0x01,0x00,0x00,0x00,\\
+    {crl_size_hex},\\
+{data}
+"""
+
+
+def format_crl(name: str, data: bytes) -> str:
+    """Format one CRL registry blob value: the CRL's SHA-1 hash property, then the CRL."""
+    fingerprint = hashlib.sha1(data).hexdigest().upper()
+    size_hex = ",".join(f"0x{b:02X}" for b in len(data).to_bytes(4, byteorder="little"))
+    hash_header = struct.pack("<III", CERT_HASH_PROP_ID, 1, 20)
+    properties = "\n".join(hex_lines(hash_header, False) + hex_lines(hashlib.sha1(data).digest(), False)) + "\n"
+    hex_bytes = [f"0x{b:02X}" for b in data]
+    lines = []
+    for i in range(0, len(hex_bytes), 16):
+        line = ",".join(hex_bytes[i : i + 16])
+        if i + 16 < len(hex_bytes):
+            line += ",\\"
+        lines.append("    " + line)
+    return CRL_HEADER.format(
+        crl_name=name,
+        fingerprint_sha1=fingerprint,
+        properties=properties,
+        crl_size=len(data),
+        crl_size_hex=size_hex,
+        data="\n".join(lines),
+    )
+
+
+def windows_inbox_ca_entries() -> list[str]:
+    """INF entries of the certificates and CRLs Windows ships in the CA store, see
+    WINDOWS_INBOX_CA_CERTIFICATES.  Certificates carry only their certificate property,
+    like the root certificates do; CRLs also carry their SHA-1 hash property, matching
+    the blobs observed in the Windows 11 store."""
+    entries = []
+    for name, b64 in WINDOWS_INBOX_CA_CERTIFICATES.items():
+        cert = Certificate(
+            name=name,
+            fingerprint_sha1=hashlib.sha1(base64.b64decode(b64)).hexdigest().upper(),
+            data=base64.b64decode(b64),
+            store="CA",
+        )
+        entries.append(format_certificate(cert))
+    for name, b64 in WINDOWS_INBOX_CA_CRLS.items():
+        entries.append(format_crl(name, base64.b64decode(b64)))
+    return entries
 
 
 class CurrentBlock(Enum):
@@ -444,6 +574,11 @@ def main():
         )
         for cert in certificates:
             f.write(format_certificate(cert))
+            f.write("\n")
+        f.write("; Certificates and CRLs Windows ships in the intermediate certification\n")
+        f.write("; authorities (CA) store of a fresh installation, see update_caroots.py\n")
+        for entry in windows_inbox_ca_entries():
+            f.write(entry)
             f.write("\n")
 
     print("Update complete.")

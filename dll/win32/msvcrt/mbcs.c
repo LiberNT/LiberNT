@@ -2719,7 +2719,7 @@ unsigned char* CDECL _mbslwr_l(unsigned char *s, _locale_t locale)
     }
     else
     {
-        for ( ; *s; s++) *s = _tolower_l(*s, locale);
+        for ( ; *s; s++) *s = _mbctolower_l(*s, locale);
     }
     return ret;
 }
@@ -2768,7 +2768,7 @@ int CDECL _mbslwr_s_l(unsigned char* s, size_t len, _locale_t locale)
   else
   {
     for ( ; *s && len > 0; s++, len--)
-      *s = _tolower_l(*s, locale);
+      *s = _mbctolower_l(*s, locale);
   }
 
   if (!MSVCRT_CHECK_PMT(len))
@@ -2820,7 +2820,7 @@ unsigned char* CDECL _mbsupr_l(unsigned char* s, _locale_t locale)
         }
     }
     else
-        for ( ; *s; s++) *s = _toupper_l(*s, locale);
+        for ( ; *s; s++) *s = _mbctoupper_l(*s, locale);
     return ret;
 }
 
@@ -2862,7 +2862,7 @@ int CDECL _mbsupr_s_l(unsigned char* s, size_t len, _locale_t locale)
   else
   {
     for ( ; *s && len > 0; s++, len--)
-      *s = _toupper_l(*s, locale);
+      *s = _mbctoupper_l(*s, locale);
   }
 
   if (!MSVCRT_CHECK_PMT(len))

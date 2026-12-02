@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/kdlink.h>
 #include "kd.h"
 #include "kdterminal.h"
 #ifdef KDBG
@@ -216,6 +217,9 @@ KdpInitializeProviders(
 {
     ULONG Index;
 
+    if (KdpExternalDebugger())
+        return STATUS_SUCCESS;
+
     for (Index = 0; Index < KdMax; Index++)
     {
         PKD_DISPATCH_TABLE Table = &DispatchTable[Index];
@@ -394,24 +398,35 @@ KdBugCheckDebuggerRequested(VOID)
     if (KdPitchDebugger || !KdDebuggerEnabled || KdDebuggerNotPresent)
         return FALSE;
 
-    DbgPrint("\nPress Ctrl+Alt+B+K within %lu seconds to enter the debugger.\n",
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "\nPress Ctrl+Alt+B+K within %lu seconds to enter the debugger.\n",
              (ULONG)KDP_BUGCHECK_DEBUGGER_SECONDS);
 
     for (Tick = 0; Tick < KDP_BUGCHECK_DEBUGGER_SECONDS * KDP_BUGCHECK_POLLS_PER_SECOND; Tick++)
     {
-        if (KdpKeyboardChordHeld() || KdpUsbKeyboardChordHeld())
-            return TRUE;
-
-        if (KdTermSerial && (KdbpTryGetCharSerial(1) == 0x03))
-            return TRUE;
-
-        if (KdpDebugMode.Net && KdpNetPollBreakIn())
+        if (KdBugCheckBreakInPending())
             return TRUE;
 
         KeStallExecutionProcessor(1000000 / KDP_BUGCHECK_POLLS_PER_SECOND);
     }
 
     return FALSE;
+}
+
+/* One look, without waiting, for a request to enter the debugger during a bug check */
+BOOLEAN
+NTAPI
+KdBugCheckBreakInPending(VOID)
+{
+    if (KdPitchDebugger || !KdDebuggerEnabled || KdDebuggerNotPresent)
+        return FALSE;
+
+    if (KdpKeyboardChordHeld() || KdpUsbKeyboardChordHeld())
+        return TRUE;
+
+    if (KdTermSerial && (KdbpTryGetCharSerial(1) == 0x03))
+        return TRUE;
+
+    return (BOOLEAN)(KdpDebugMode.Net && KdpNetPollBreakIn());
 }
 
 /*

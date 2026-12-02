@@ -475,6 +475,21 @@ ImeToAsciiEx(
     return ((hr == S_OK) ? ret : 0);
 }
 
+static BOOL
+HasImmCompositionString(
+    _In_ HIMC hIMC)
+{
+    CicIMCLock imcLock(hIMC);
+    if (FAILED(imcLock.m_hr))
+        return FALSE;
+
+    CicIMCCLock<COMPOSITIONSTRING> compLock(imcLock.get().hCompStr);
+    if (FAILED(compLock.m_hr))
+        return FALSE;
+
+    return compLock.get().dwCompStrLen != 0;
+}
+
 /***********************************************************************
  *      NotifyIME (MSCTFIME.@)
  *
@@ -660,7 +675,14 @@ NotifyIME(
     {
         HRESULT hr = pTLS->m_pBridge->Notify(pTLS, pTLS->m_pThreadMgr, hIMC, dwAction, dwIndex, dwValue);
         if (hr == S_OK)
+        {
+            if (dwAction == NI_COMPOSITIONSTR && (dwIndex == CPS_COMPLETE || dwIndex == CPS_CANCEL) &&
+                HasImmCompositionString(hIMC))
+            {
+                FinishImmCompositionString(hIMC, dwIndex == CPS_CANCEL);
+            }
             return TRUE;
+        }
     }
 
     if (dwAction != NI_COMPOSITIONSTR)

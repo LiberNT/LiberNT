@@ -52,6 +52,7 @@ SysAudio_Shutdown(
 {
     PKSAUDIO_DEVICE_ENTRY DeviceEntry;
     PSYSAUDIODEVEXT DeviceExtension;
+    PVOID Notification;
     PLIST_ENTRY Entry;
 
     DPRINT("SysAudio_Shutdown called\n");
@@ -59,18 +60,21 @@ SysAudio_Shutdown(
     DeviceExtension = (PSYSAUDIODEVEXT)DeviceObject->DeviceExtension;
     InterlockedExchange((PLONG)&DeviceExtension->NumberOfKsAudioDevices, 0);
 
-    while(!IsListEmpty(&DeviceExtension->KsAudioDeviceList))
+    while ((Entry = ExInterlockedRemoveHeadList(&DeviceExtension->KsAudioDeviceList, &DeviceExtension->Lock)) != NULL)
     {
-        Entry = RemoveHeadList(&DeviceExtension->KsAudioDeviceList);
         DeviceEntry = (PKSAUDIO_DEVICE_ENTRY)CONTAINING_RECORD(Entry, KSAUDIO_DEVICE_ENTRY, Entry);
 
         DPRINT("Freeing item %wZ\n", &DeviceEntry->DeviceName);
 
-        /* dereference audio device file object */
-        ObDereferenceObject(DeviceEntry->FileObject);
+        KeWaitForSingleObject(&DeviceExtension->DeviceStateLock, Executive, KernelMode, FALSE, NULL);
+        DeviceEntry->Removed = TRUE;
+        CloseAudioDevice(DeviceExtension, DeviceEntry);
+        Notification = DeviceEntry->TargetNotification;
+        DeviceEntry->TargetNotification = NULL;
+        KeReleaseMutex(&DeviceExtension->DeviceStateLock, FALSE);
 
-        /* close audio device handle */
-        ZwClose(DeviceEntry->Handle);
+        if (Notification)
+            IoUnregisterPlugPlayNotificationEx(Notification);
 
         /* free device string */
         RtlFreeUnicodeString(&DeviceEntry->DeviceName);
@@ -146,7 +150,7 @@ SysAudio_AddDevice(
     SYSAUDIODEVEXT *DeviceExtension;
 
     DPRINT("SysAudio_AddDevice called\n");
-    DPRINT1("SYSAUDIO: AddDevice PDO %p\n", PhysicalDeviceObject);
+    DPRINT("SYSAUDIO: AddDevice PDO %p\n", PhysicalDeviceObject);
 
     /* Create the device */
     Status = IoCreateDevice(DriverObject,
@@ -171,6 +175,7 @@ SysAudio_AddDevice(
 
     /* Initialize the mutex */
     KeInitializeSpinLock(&DeviceExtension->Lock);
+    KeInitializeMutex(&DeviceExtension->DeviceStateLock, 0);
 
     /* Initialize the ks audio device list */
     InitializeListHead(&DeviceExtension->KsAudioDeviceList);

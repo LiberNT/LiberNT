@@ -59,7 +59,7 @@
 #define LSE_REL l
 #define LLSC_ACQ a
 #define LLSC_REL l
-#define LSE_BARRIER
+#define LSE_BARRIER dmb ish
 #elif LSE_MODEL == 5 && defined(LSE_OP_SWP)
 #define LSE_SUFFIX _sync
 #define LSE_ACQ a

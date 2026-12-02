@@ -102,7 +102,7 @@
 @ stdcall GetServiceDisplayNameW(ptr wstr ptr ptr) advapi32.GetServiceDisplayNameW
 @ stdcall GetServiceKeyNameW(long wstr ptr ptr) advapi32.GetServiceKeyNameW
 @ stdcall GetServiceRegistryStateKey(ptr long long ptr) advapi32.#1000
-@ stub I_QueryTagInformation
+@ stdcall I_QueryTagInformation(ptr long ptr) advapi32.I_QueryTagInformation
 @ stub I_RegisterSvchostNotificationCallback
 @ stub I_ScBroadcastServiceControlMessage
 @ stub I_ScIsSecurityProcess
@@ -147,7 +147,7 @@
 @ stub LsaLookupSids2
 @ stub LsaLookupTranslateNames
 @ stub LsaLookupTranslateSids
-@ stub LsaLookupUserAccountType
+#@ stub LsaLookupUserAccountType
 @ stdcall LsaOpenPolicy(long ptr long long) advapi32.LsaOpenPolicy
 @ stub LsaOpenSecret
 @ stdcall LsaQueryInformationPolicy(ptr long ptr) advapi32.LsaQueryInformationPolicy
@@ -187,13 +187,13 @@
 @ stdcall RegisterServiceCtrlHandlerW(wstr ptr) advapi32.RegisterServiceCtrlHandlerW
 @ stdcall RegisterTraceGuidsA(ptr ptr ptr long ptr str str ptr) advapi32.RegisterTraceGuidsA
 @ stub ReleaseIdentityProviderEnumContext
-@ stub RemoveTraceCallback
+@ stdcall RemoveTraceCallback(ptr)
 @ stub RpcClientCapabilityCheck
 @ stub SetLocalRpcServerInterfaceSecurity
 @ stub SetLocalRpcServerProtseqSecurity
 @ stdcall SetServiceObjectSecurity(long long ptr) advapi32.SetServiceObjectSecurity
 @ stdcall SetServiceStatus(long ptr) advapi32.SetServiceStatus
-@ stub SetTraceCallback
+@ stdcall SetTraceCallback(ptr ptr)
 @ stdcall StartServiceA(long long ptr) advapi32.StartServiceA
 @ stdcall StartServiceCtrlDispatcherA(ptr) advapi32.StartServiceCtrlDispatcherA
 @ stdcall StartServiceCtrlDispatcherW(ptr) advapi32.StartServiceCtrlDispatcherW

@@ -20,6 +20,7 @@
 #define NWIFI_CREDENTIAL_MAX 128
 #define NWIFI_RANDOM_POOL    128
 #define NWIFI_PENDING_EAPOL  512
+#define NWIFI_EAPOL_SEND_WAIT_MS 1000
 
 /* Per-interface supplicant session.  Keeps a copy of the seeded passphrase
  * so a session can be re-initialised per SSID (the PMK is SSID-dependent). */
@@ -36,6 +37,7 @@ typedef struct _NWIFI_SUPPLICANT
     ULONG     Generation;           /* invalidates queued work across sessions */
     UCHAR     RandomPool[NWIFI_RANDOM_POOL];
     ULONG     RandomAvailable;
+    BOOLEAN   RefillQueued;
     ULONG     InstalledGroupSerial;
     BOOLEAN   GroupInstallQueued;
     BOOLEAN   SaePending;
@@ -79,29 +81,58 @@ NwifiSupplicantRandom(
 
 static
 VOID
-NwifiSupplicantRefillRandom(
-    _In_ PNWIFI_MSM Msm,
-    _In_ NWIFI_SUPPLICANT *Expected,
-    _In_ ULONG Generation)
+NTAPI
+NwifiSupplicantRefillRandomWorker(
+    _In_opt_ PVOID WorkItemContext,
+    _In_     NDIS_HANDLE NdisIoWorkItemHandle)
 {
+    PNWIFI_MSM Msm = (PNWIFI_MSM)WorkItemContext;
     UCHAR Pool[NWIFI_RANDOM_POOL];
     NWIFI_SUPPLICANT *Sup;
+    NTSTATUS Status;
 
-    if (!NT_SUCCESS(BCryptGenRandom(NULL, Pool, sizeof(Pool), BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
-    {
-        DPRINT1("NWIFI: random source unavailable\n");
+    if (Msm == NULL)
         return;
-    }
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    Status = BCryptGenRandom(NULL, Pool, sizeof(Pool), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
 
     NdisAcquireSpinLock(&Msm->Lock);
     Sup = Msm->Supplicant;
-    if (Sup != NULL && Sup == Expected && Sup->Generation == Generation)
+    ASSERT(Sup != NULL);
+    if (Sup != NULL)
     {
-        RtlCopyMemory(Sup->RandomPool, Pool, sizeof(Pool));
-        Sup->RandomAvailable = sizeof(Pool);
+        ASSERT(Sup->RefillQueued);
+        if (NT_SUCCESS(Status))
+        {
+            RtlCopyMemory(Sup->RandomPool, Pool, sizeof(Pool));
+            Sup->RandomAvailable = sizeof(Pool);
+        }
+        Sup->RefillQueued = FALSE;
     }
     NdisReleaseSpinLock(&Msm->Lock);
     RtlSecureZeroMemory(Pool, sizeof(Pool));
+
+    if (!NT_SUCCESS(Status))
+        DPRINT1("NWIFI: random source unavailable 0x%08lX\n", Status);
+    NwifiMsmCompleteWorkItem(Msm, NdisIoWorkItemHandle);
+}
+
+static
+VOID
+NwifiSupplicantQueueRefill(
+    _In_ PNWIFI_MSM Msm)
+{
+    if (NwifiMsmQueueWorkItem(Msm, NwifiSupplicantRefillRandomWorker, Msm))
+        return;
+
+    NdisAcquireSpinLock(&Msm->Lock);
+    if (Msm->Supplicant != NULL)
+    {
+        ASSERT(Msm->Supplicant->RefillQueued);
+        Msm->Supplicant->RefillQueued = FALSE;
+    }
+    NdisReleaseSpinLock(&Msm->Lock);
 }
 
 static
@@ -330,8 +361,8 @@ NwifiInstallPairwiseKey(
     RtlSecureZeroMemory(ByteArray, TotalSize);
     NwifiFree(ByteArray);
     RtlSecureZeroMemory(EncodedKey, sizeof(EncodedKey));
-    DPRINT1("NWIFI: install pairwise key (cipher %u len %u) -> 0x%08X\n",
-            Algorithm, KeyLength, Status);
+    if (Status != NDIS_STATUS_SUCCESS)
+        DPRINT1("NWIFI: install pairwise key (cipher %u len %u) failed 0x%08X\n", Algorithm, KeyLength, Status);
     return Status;
 }
 
@@ -399,8 +430,8 @@ NwifiInstallGroupKey(
                                         sizeof(DefaultKeyId),
                                         NULL);
     }
-    DPRINT1("NWIFI: install group key id %u (cipher %u len %u) -> 0x%08X\n",
-            KeyId, Algorithm, KeyLength, Status);
+    if (Status != NDIS_STATUS_SUCCESS)
+        DPRINT1("NWIFI: install group key id %u (cipher %u len %u) failed 0x%08X\n", KeyId, Algorithm, KeyLength, Status);
     return Status;
 }
 
@@ -504,7 +535,7 @@ NwifiSupplicantSetPassphrase(
     {
         NwifiFree(Candidate);
     }
-    DPRINT1("NWIFI: supplicant passphrase seeded (%u bytes)\n", Length);
+    DPRINT("NWIFI: supplicant passphrase seeded (%u bytes)\n", Length);
     return NDIS_STATUS_SUCCESS;
 }
 
@@ -656,7 +687,7 @@ NwifiSupplicantStart(
     RtlSecureZeroMemory(&NewCtx, sizeof(NewCtx));
     RtlSecureZeroMemory(RandomPool, sizeof(RandomPool));
     RtlSecureZeroMemory(Credential, sizeof(Credential));
-    DPRINT1("NWIFI: supplicant started for SSID len %u\n", Ssid.uSSIDLength);
+    DPRINT("NWIFI: supplicant started for SSID len %u\n", Ssid.uSSIDLength);
     return NDIS_STATUS_SUCCESS;
 
 StartFailed:
@@ -1209,6 +1240,45 @@ NwifiSupplicantFree(
  * ===========================================================================
  */
 static
+NDIS_STATUS
+NwifiSupplicantSendMessage4(
+    _In_ PNWIFI_ADAPTER Adapter,
+    _In_ PNWIFI_INSTALL_KEYS_CONTEXT Context)
+{
+    PNWIFI_SEND_WAIT SendWait;
+    NDIS_STATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Context->EapolLength != 0);
+    ASSERT(Context->EapolLength <= sizeof(Context->Eapol));
+
+    SendWait = NwifiAllocateSendWait();
+    if (SendWait == NULL)
+    {
+        return NDIS_STATUS_RESOURCES;
+    }
+    Status = NwifiInjectL2Frame(Adapter,
+                                Context->PeerMac,
+                                EAPOL_ETHERTYPE,
+                                Context->Eapol,
+                                Context->EapolLength,
+                                TRUE,
+                                SendWait);
+    if (Status == NDIS_STATUS_SUCCESS)
+    {
+        Status = NwifiWaitSend(SendWait, NWIFI_EAPOL_SEND_WAIT_MS);
+        if (Status == NDIS_STATUS_PENDING)
+        {
+            /* FIXME: a message 4 still queued when the keys go in may leave under the new pairwise key */
+            DPRINT1("NWIFI: WPA2 message 4 not sent after %u ms\n", NWIFI_EAPOL_SEND_WAIT_MS);
+            Status = NDIS_STATUS_SUCCESS;
+        }
+    }
+    NwifiReleaseSendWait(SendWait);
+    return Status;
+}
+
+static
 VOID
 NTAPI
 NwifiSupplicantInstallKeysWorker(
@@ -1255,6 +1325,22 @@ NwifiSupplicantInstallKeysWorker(
 
     Cipher = NwifiDot11CipherFromRsna(Keys.pairwiseCipher);
 
+    /* Message 4 goes out before the keys: full-MAC firmware protects every frame sent after the pairwise key is set. */
+    Status = NwifiSupplicantSendMessage4(Adapter, Context);
+    if (Status != NDIS_STATUS_SUCCESS)
+    {
+        NdisAcquireSpinLock(&Msm->Lock);
+        Sup = Msm->Supplicant;
+        if (Sup != NULL && Sup->Generation == Context->Generation)
+            Sup->InstallQueued = 0;
+        NdisReleaseSpinLock(&Msm->Lock);
+        NwifiQueueNotification(Adapter->InterfaceIndex,
+                               NwifiNotifyConnectComplete,
+                               Status);
+        DPRINT1("NWIFI: WPA2 message 4 send failed 0x%08X\n", Status);
+        goto Exit;
+    }
+
     /* Pairwise temporal key (PTK TK) for the AP, then the group key (GTK). */
     Status = NwifiInstallPairwiseKey(Adapter, Cipher, Bssid,
                                      (PUCHAR)Keys.tk, (ULONG)Keys.tkLen);
@@ -1299,28 +1385,7 @@ NwifiSupplicantInstallKeysWorker(
     Sup->InstalledGroupSerial = Keys.groupSerial;
     NdisReleaseSpinLock(&Msm->Lock);
 
-    Status = NwifiInjectL2Frame(Adapter,
-                                Context->PeerMac,
-                                EAPOL_ETHERTYPE,
-                                Context->Eapol,
-                                Context->EapolLength,
-                                TRUE);
-    if (Status != NDIS_STATUS_SUCCESS)
-    {
-        NdisAcquireSpinLock(&Msm->Lock);
-        Sup = Msm->Supplicant;
-        if (Sup != NULL && Sup->Generation == Context->Generation)
-            Sup->KeysInstalled = FALSE;
-        NdisReleaseSpinLock(&Msm->Lock);
-        NwifiQueueNotification(Adapter->InterfaceIndex,
-                               NwifiNotifyConnectComplete,
-                               Status);
-        DPRINT1("NWIFI: WPA2 message 4 send failed 0x%08X\n", Status);
-        goto Exit;
-    }
-
     NwifiMsmLinkUp(Msm, TRUE);
-    NwifiSupplicantRefillRandom(Msm, Sup, Context->Generation);
     DPRINT1("NWIFI: WPA2 4-way handshake complete; secure link up\n");
 
 Exit:
@@ -1377,7 +1442,6 @@ NwifiSupplicantInstallGroupKeysWorker(
     }
     NdisReleaseSpinLock(&Msm->Lock);
 
-    NwifiSupplicantRefillRandom(Msm, Sup, Context->Generation);
     DPRINT1("NWIFI: group key rekey installed -> 0x%08X\n", Status);
 
 Exit:
@@ -1437,6 +1501,7 @@ NwifiSupplicantRxEapol(
     BOOLEAN QueueGroupInstall = FALSE;
     BOOLEAN DeferReply = FALSE;
     BOOLEAN ReplyUnencrypted = TRUE;
+    BOOLEAN QueueRefill = FALSE;
     NDIS_STATUS SendStatus;
 
     UNREFERENCED_PARAMETER(DstMac);
@@ -1471,6 +1536,12 @@ NwifiSupplicantRxEapol(
 
     NewState = RsnaRxEapol(&Sup->Ctx, Eapol, Length, OutFrame, &OutLen);
     Error = RsnaLastError(&Sup->Ctx);
+    ASSERT(Sup->RandomAvailable <= NWIFI_RANDOM_POOL);
+    if (Sup->RandomAvailable < NWIFI_RANDOM_POOL && !Sup->RefillQueued)
+    {
+        Sup->RefillQueued = TRUE;
+        QueueRefill = TRUE;
+    }
     if (NewState == RSNA_STATE_COMPLETED &&
         !Sup->KeysInstalled && Sup->InstallQueued == 0)
     {
@@ -1493,8 +1564,10 @@ NwifiSupplicantRxEapol(
         ReplyUnencrypted = FALSE;
     NdisReleaseSpinLock(&Msm->Lock);
 
-    DPRINT1("NWIFI: sup eapol in %lu out %lu state %d err %d\n",
+    DPRINT("NWIFI: sup eapol in %lu out %lu state %d err %d\n",
             Length, (ULONG)OutLen, NewState, Error);
+    if (QueueRefill)
+        NwifiSupplicantQueueRefill(Msm);
     if (OutLen != 0 && !DeferReply)
     {
         SendStatus = NwifiInjectL2Frame(Msm->Adapter,
@@ -1502,7 +1575,8 @@ NwifiSupplicantRxEapol(
                                         EAPOL_ETHERTYPE,
                                         OutFrame,
                                         (ULONG)OutLen,
-                                        ReplyUnencrypted);
+                                        ReplyUnencrypted,
+                                        NULL);
         if (SendStatus != NDIS_STATUS_SUCCESS)
         {
             NwifiQueueNotification(Msm->Adapter->InterfaceIndex,

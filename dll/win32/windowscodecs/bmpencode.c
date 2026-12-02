@@ -221,6 +221,11 @@ static HRESULT WINAPI BmpFrameEncode_SetPalette(IWICBitmapFrameEncode *iface,
     if (!This->initialized)
         return WINCODEC_ERR_NOTINITIALIZED;
 
+#ifdef __REACTOS__
+    if (palette_is_empty(palette))
+        return WINCODEC_ERR_NOTINITIALIZED;
+#endif
+
     hr = IWICPalette_GetColors(palette, 256, This->palette, &This->colors);
     if (hr == S_OK)
     {
@@ -428,6 +433,9 @@ typedef struct BmpEncoder {
     LONG ref;
     IStream *stream;
     BmpFrameEncode *frame;
+#ifdef __REACTOS__
+    BOOL initialize_refused;
+#endif
 } BmpEncoder;
 
 static inline BmpEncoder *impl_from_IWICBitmapEncoder(IWICBitmapEncoder *iface)
@@ -491,6 +499,13 @@ static HRESULT WINAPI BmpEncoder_Initialize(IWICBitmapEncoder *iface,
     BmpEncoder *This = impl_from_IWICBitmapEncoder(iface);
 
     TRACE("(%p,%p,%u)\n", iface, pIStream, cacheOption);
+
+#ifdef __REACTOS__
+    {
+        HRESULT hr = encoder_check_initialize(This->stream != NULL, &This->initialize_refused, pIStream, cacheOption);
+        if (FAILED(hr)) return hr;
+    }
+#endif
 
     IStream_AddRef(pIStream);
     This->stream = pIStream;
@@ -655,6 +670,9 @@ HRESULT BmpEncoder_CreateInstance(REFIID iid, void** ppv)
     This->ref = 1;
     This->stream = NULL;
     This->frame = NULL;
+#ifdef __REACTOS__
+    This->initialize_refused = FALSE;
+#endif
 
     ret = IWICBitmapEncoder_QueryInterface(&This->IWICBitmapEncoder_iface, iid, ppv);
     IWICBitmapEncoder_Release(&This->IWICBitmapEncoder_iface);

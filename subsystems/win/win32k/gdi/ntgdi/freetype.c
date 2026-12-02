@@ -677,7 +677,7 @@ static __inline void FTVectorToPOINTFX(FT_Vector *vec, POINTFX *pt)
 */
 static __inline FT_Fixed FT_FixedFromFIXED(FIXED f)
 {
-    return (FT_Fixed)((long)f.value << 16 | (unsigned long)f.fract);
+    return (FT_Fixed)((unsigned long)f.value << 16 | (unsigned long)f.fract);
 }
 
 #if DBG
@@ -1083,12 +1083,13 @@ FreeFontSupport(VOID)
     PFONTSUBST_ENTRY pSubstEntry;
     PFONT_ENTRY pFontEntry;
 
+    IntLockFreeType();
+
     // Free font cache list
     pHead = &g_FontCacheListHead;
     while (!IsListEmpty(pHead))
     {
-        pEntry = RemoveHeadList(pHead);
-        pFontCache = CONTAINING_RECORD(pEntry, FONT_CACHE_ENTRY, ListEntry);
+        pFontCache = CONTAINING_RECORD(pHead->Flink, FONT_CACHE_ENTRY, ListEntry);
         RemoveCachedEntry(pFontCache);
     }
 
@@ -1098,6 +1099,8 @@ FreeFontSupport(VOID)
     {
         pEntry = RemoveHeadList(pHead);
         pSubstEntry = CONTAINING_RECORD(pEntry, FONTSUBST_ENTRY, ListEntry);
+        RtlFreeUnicodeString(&pSubstEntry->FontNames[FONTSUBST_FROM]);
+        RtlFreeUnicodeString(&pSubstEntry->FontNames[FONTSUBST_TO]);
         ExFreePoolWithTag(pSubstEntry, TAG_FONT);
     }
 
@@ -1108,17 +1111,20 @@ FreeFontSupport(VOID)
     {
         pEntry = RemoveHeadList(pHead);
         pFontEntry = CONTAINING_RECORD(pEntry, FONT_ENTRY, ListEntry);
+        IntUnLockFreeType();
         CleanupFontEntry(pFontEntry);
+        IntLockFreeType();
     }
 
     FontLink_DeleteEntries();
 
     if (g_FreeTypeLibrary)
     {
-        FT_Done_Library(g_FreeTypeLibrary);
+        FT_Done_FreeType(g_FreeTypeLibrary);
         g_FreeTypeLibrary = NULL;
     }
 
+    IntUnLockFreeType();
     ExFreePoolWithTag(g_FreeTypeLock, TAG_INTERNAL_SYNC);
     g_FreeTypeLock = NULL;
 }
@@ -1370,22 +1376,34 @@ FontLink_Create(
 }
 
 static PFONTLINK_ENTRY
-FontLink_FindEntry(const LOGFONTW *pLogFont)
+FontLink_FindEntryByName(_In_ PCWSTR pszFaceName)
 {
     PLIST_ENTRY Entry;
     PFONTLINK_ENTRY pEntry;
-    LOGFONTW lf = *pLogFont;
-
-    SubstituteFontRecurse(&lf);
 
     for (Entry = g_FontLinkEntries.Flink; Entry != &g_FontLinkEntries; Entry = Entry->Flink)
     {
         pEntry = CONTAINING_RECORD(Entry, FONTLINK_ENTRY, ListEntry);
-        if (!_wcsicmp(pEntry->lfFaceName, lf.lfFaceName))
+        if (!_wcsicmp(pEntry->lfFaceName, pszFaceName))
             return pEntry;
     }
 
     return NULL;
+}
+
+static PFONTLINK_ENTRY
+FontLink_FindEntry(const LOGFONTW *pLogFont)
+{
+    PFONTLINK_ENTRY pEntry;
+    LOGFONTW lf = *pLogFont;
+
+    /* The requested face itself may have a FontLink entry ("Segoe UI" is substituted to "Selawik") */
+    pEntry = FontLink_FindEntryByName(lf.lfFaceName);
+    if (pEntry)
+        return pEntry;
+
+    SubstituteFontRecurse(&lf);
+    return FontLink_FindEntryByName(lf.lfFaceName);
 }
 
 static NTSTATUS
@@ -1405,6 +1423,156 @@ FontLink_Chain_FindEntry(
 
     pChain->pszzFontLink = pEntry->pszzFontLink;
     return STATUS_SUCCESS;
+}
+
+/* Windows stores the SystemLink values already ordered for the system language; LiberNT ships a single static table */
+typedef enum _FONTLINK_CJK
+{
+    FONTLINK_CJK_NONE = 0,
+    FONTLINK_CJK_JAPANESE,
+    FONTLINK_CJK_CHINESE_SIMPLIFIED,
+    FONTLINK_CJK_CHINESE_TRADITIONAL,
+    FONTLINK_CJK_KOREAN,
+    FONTLINK_CJK_MAX
+} FONTLINK_CJK;
+
+static FONTLINK_CJK
+FontLink_CjkGroup(_In_ PCWSTR pszFaceName)
+{
+    static const struct
+    {
+        PCWSTR pszFaceName;
+        FONTLINK_CJK Group;
+    } s_Faces[] =
+    {
+        { L"MS UI Gothic",            FONTLINK_CJK_JAPANESE },
+        { L"MS Gothic",               FONTLINK_CJK_JAPANESE },
+        { L"MS PGothic",              FONTLINK_CJK_JAPANESE },
+        { L"MS Mincho",               FONTLINK_CJK_JAPANESE },
+        { L"MS PMincho",              FONTLINK_CJK_JAPANESE },
+        { L"Meiryo",                  FONTLINK_CJK_JAPANESE },
+        { L"Yu Gothic",               FONTLINK_CJK_JAPANESE },
+        { L"Yu Mincho",               FONTLINK_CJK_JAPANESE },
+        { L"Noto Sans JP",            FONTLINK_CJK_JAPANESE },
+        { L"Noto Serif JP",           FONTLINK_CJK_JAPANESE },
+        { L"Noto Sans CJK JP",        FONTLINK_CJK_JAPANESE },
+        { L"Noto Serif CJK JP",       FONTLINK_CJK_JAPANESE },
+        { L"SimSun",                  FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"NSimSun",                 FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"Microsoft YaHei",         FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"DengXian",                FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"SimHei",                  FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"FangSong",                FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"KaiTi",                   FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"Noto Sans SC",            FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"Noto Serif SC",           FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"Noto Sans CJK SC",        FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"Noto Serif CJK SC",       FONTLINK_CJK_CHINESE_SIMPLIFIED },
+        { L"MingLiU",                 FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"PMingLiU",                FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Microsoft JhengHei",      FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"DFKai-SB",                FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Sans TC",            FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Serif TC",           FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Sans HK",            FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Serif HK",           FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Sans CJK TC",        FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Serif CJK TC",       FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Sans CJK HK",        FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Noto Serif CJK HK",       FONTLINK_CJK_CHINESE_TRADITIONAL },
+        { L"Gulim",                   FONTLINK_CJK_KOREAN },
+        { L"Batang",                  FONTLINK_CJK_KOREAN },
+        { L"Malgun Gothic",           FONTLINK_CJK_KOREAN },
+        { L"Dotum",                   FONTLINK_CJK_KOREAN },
+        { L"Gungsuh",                 FONTLINK_CJK_KOREAN },
+        { L"Noto Sans KR",            FONTLINK_CJK_KOREAN },
+        { L"Noto Serif KR",           FONTLINK_CJK_KOREAN },
+        { L"Noto Sans CJK KR",        FONTLINK_CJK_KOREAN },
+        { L"Noto Serif CJK KR",       FONTLINK_CJK_KOREAN },
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(s_Faces); ++i)
+    {
+        if (_wcsnicmp(pszFaceName, s_Faces[i].pszFaceName, wcslen(s_Faces[i].pszFaceName)) == 0)
+            return s_Faces[i].Group;
+    }
+
+    return FONTLINK_CJK_NONE;
+}
+
+static VOID
+FontLink_Chain_OrderCjk(
+    _Inout_ PFONTLINK_CHAIN pChain,
+    _In_ LANGID LangID)
+{
+    FONTLINK_CJK Order[FONTLINK_CJK_MAX - 1];
+    PLIST_ENTRY Head = &pChain->FontLinkList;
+    PFONTLINK Links[32], SortedCjk[ARRAYSIZE(Links)];
+    PLIST_ENTRY Entry;
+    UINT i, Rank, CjkCount = 0, Fill = 0, LinkCount = 0;
+
+    switch (PRIMARYLANGID(LangID))
+    {
+        case LANG_JAPANESE:
+            Order[0] = FONTLINK_CJK_JAPANESE;
+            Order[1] = FONTLINK_CJK_CHINESE_TRADITIONAL;
+            Order[2] = FONTLINK_CJK_CHINESE_SIMPLIFIED;
+            Order[3] = FONTLINK_CJK_KOREAN;
+            break;
+        case LANG_KOREAN:
+            Order[0] = FONTLINK_CJK_KOREAN;
+            Order[1] = FONTLINK_CJK_JAPANESE;
+            Order[2] = FONTLINK_CJK_CHINESE_TRADITIONAL;
+            Order[3] = FONTLINK_CJK_CHINESE_SIMPLIFIED;
+            break;
+        case LANG_CHINESE:
+            switch (SUBLANGID(LangID))
+            {
+                case SUBLANG_CHINESE_TRADITIONAL:
+                case SUBLANG_CHINESE_HONGKONG:
+                case SUBLANG_CHINESE_MACAU:
+                    Order[0] = FONTLINK_CJK_CHINESE_TRADITIONAL;
+                    Order[1] = FONTLINK_CJK_CHINESE_SIMPLIFIED;
+                    Order[2] = FONTLINK_CJK_JAPANESE;
+                    Order[3] = FONTLINK_CJK_KOREAN;
+                    break;
+                default:
+                    Order[0] = FONTLINK_CJK_CHINESE_SIMPLIFIED;
+                    Order[1] = FONTLINK_CJK_CHINESE_TRADITIONAL;
+                    Order[2] = FONTLINK_CJK_JAPANESE;
+                    Order[3] = FONTLINK_CJK_KOREAN;
+                    break;
+            }
+            break;
+        default:
+            return;
+    }
+
+    for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+    {
+        if (LinkCount == ARRAYSIZE(Links))
+            return;
+        Links[LinkCount++] = CONTAINING_RECORD(Entry, FONTLINK, ListEntry);
+    }
+
+    for (Rank = 0; Rank < ARRAYSIZE(Order); ++Rank)
+    {
+        for (i = 0; i < LinkCount; ++i)
+        {
+            if (FontLink_CjkGroup(Links[i]->LogFont.lfFaceName) == Order[Rank])
+                SortedCjk[CjkCount++] = Links[i];
+        }
+    }
+
+    for (i = 0; i < LinkCount; ++i)
+    {
+        PFONTLINK pLink = Links[i];
+        if (FontLink_CjkGroup(pLink->LogFont.lfFaceName) != FONTLINK_CJK_NONE)
+            pLink = SortedCjk[Fill++];
+        RemoveEntryList(&pLink->ListEntry);
+        InsertTailList(Head, &pLink->ListEntry);
+    }
 }
 
 static NTSTATUS
@@ -1461,6 +1629,8 @@ FontLink_Chain_Populate(
             InsertTailList(&pChain->FontLinkList, &pLink->ListEntry);
         pszLink += wcslen(pszLink) + 1;
     }
+
+    FontLink_Chain_OrderCjk(pChain, gusLanguageID);
 
     // Use default settings (if any)
     if (s_szDefFontLinkFileName[0] && s_szDefFontLinkFontName[0])
@@ -6785,6 +6955,12 @@ ftGdiGetCharWidthInfo(
 
 #define GOT_PENALTY(name, value) Penalty += (value)
 
+static __inline ULONG
+IntAbsDifference(LONG Left, LONG Right)
+{
+    return (Left > Right) ? (ULONG)Left - (ULONG)Right : (ULONG)Right - (ULONG)Left;
+}
+
 // NOTE: See Table 1. of https://learn.microsoft.com/en-us/previous-versions/ms969909(v=msdn.10)
 static UINT
 GetFontPenalty(const LOGFONTW *               LogFont,
@@ -6948,7 +7124,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
         /* Is lfHeight specified? */
         if (LogFont->lfHeight != 0)
         {
-            if (labs(LogFont->lfHeight) < TM->tmHeight)
+            if (labs(max(LogFont->lfHeight, -LONG_MAX)) < TM->tmHeight)
             {
                 /* HeightBigger Penalty 600 */
                 /* The candidate is a nonvector font and is bigger than the
@@ -6957,16 +7133,16 @@ GetFontPenalty(const LOGFONTW *               LogFont,
                 /* HeightBiggerDifference Penalty 150 */
                 /* The candidate is a raster font and is larger than the
                    requested height. Penalty * height difference */
-                GOT_PENALTY("HeightBiggerDifference", 150 * labs(TM->tmHeight - labs(LogFont->lfHeight)));
+                GOT_PENALTY("HeightBiggerDifference", 150 * IntAbsDifference(TM->tmHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
 
                 fNeedScaling = TRUE;
             }
-            if (TM->tmHeight < labs(LogFont->lfHeight))
+            if (TM->tmHeight < labs(max(LogFont->lfHeight, -LONG_MAX)))
             {
                 /* HeightSmaller Penalty 150 */
                 /* The candidate is a raster font and is smaller than the
                    requested height. Penalty * height difference */
-                GOT_PENALTY("HeightSmaller", 150 * labs(TM->tmHeight - labs(LogFont->lfHeight)));
+                GOT_PENALTY("HeightSmaller", 150 * IntAbsDifference(TM->tmHeight, labs(max(LogFont->lfHeight, -LONG_MAX))));
 
                 fNeedScaling = TRUE;
             }
@@ -7011,7 +7187,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
             /* Width Penalty 50 */
             /* Requested a nonzero width, but the candidate's width
                doesn't match. Penalty * width difference */
-            GOT_PENALTY("Width", 50 * labs(LogFont->lfWidth - TM->tmAveCharWidth));
+            GOT_PENALTY("Width", 50 * IntAbsDifference(LogFont->lfWidth, TM->tmAveCharWidth));
 
             if (!(TM->tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)))
                 fNeedScaling = TRUE;
@@ -7060,7 +7236,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
         /* Weight Penalty 3 */
         /* The candidate's weight does not match the requested weight.
            Penalty * (weight difference/10) */
-        GOT_PENALTY("Weight", 3 * (labs(Long - TM->tmWeight) / 10));
+        GOT_PENALTY("Weight", 3 * (IntAbsDifference(Long, TM->tmWeight) / 10));
     }
 
     if (!LogFont->lfUnderline && TM->tmUnderlined)
@@ -7087,14 +7263,14 @@ GetFontPenalty(const LOGFONTW *               LogFont,
             /* VectorHeightSmaller Penalty 2 */
             /* Candidate is a vector font that is smaller than the
                requested height. Penalty * height difference */
-            GOT_PENALTY("VectorHeightSmaller", 2 * labs(TM->tmHeight - LogFont->lfHeight));
+            GOT_PENALTY("VectorHeightSmaller", 2 * IntAbsDifference(TM->tmHeight, LogFont->lfHeight));
         }
         if (LogFont->lfHeight != 0 && TM->tmHeight > LogFont->lfHeight)
         {
             /* VectorHeightBigger Penalty 1 */
             /* Candidate is a vector font that is bigger than the
                requested height. Penalty * height difference */
-            GOT_PENALTY("VectorHeightBigger", 1 * labs(TM->tmHeight - LogFont->lfHeight));
+            GOT_PENALTY("VectorHeightBigger", 1 * IntAbsDifference(TM->tmHeight, LogFont->lfHeight));
         }
     }
 
@@ -8241,8 +8417,8 @@ IntGetTextDisposition(
         }
         else if (fuOptions & ETO_PDY)
         {
-            vec.x = (Dx[2 * i + 0] << 6);
-            vec.y = (Dx[2 * i + 1] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[2 * i + 0] << 6);
+            vec.y = (FT_Pos)((ULONG)Dx[2 * i + 1] << 6);
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache->Hashed.matTransform);
             X64 += vec.x;
@@ -8250,7 +8426,7 @@ IntGetTextDisposition(
         }
         else
         {
-            vec.x = (Dx[i] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[i] << 6);
             vec.y = 0;
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache->Hashed.matTransform);
@@ -8391,6 +8567,7 @@ IntExtTextOutW(
     if (lprc && (fuOptions & (ETO_CLIPPED | ETO_OPAQUE)))
     {
         IntLPtoDP(dc, (POINT*)lprc, 2);
+        RECTL_vMakeWellOrdered((PRECTL)lprc);
         lprc->left   += dc->ptlDCOrig.x;
         lprc->top    += dc->ptlDCOrig.y;
         lprc->right  += dc->ptlDCOrig.x;
@@ -8721,8 +8898,8 @@ IntExtTextOutW(
         }
         else if (fuOptions & ETO_PDY)
         {
-            vec.x = (Dx[2 * i + 0] << 6);
-            vec.y = (Dx[2 * i + 1] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[2 * i + 0] << 6);
+            vec.y = (FT_Pos)((ULONG)Dx[2 * i + 1] << 6);
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache.Hashed.matTransform);
             X64 += vec.x;
@@ -8730,7 +8907,7 @@ IntExtTextOutW(
         }
         else
         {
-            vec.x = (Dx[i] << 6);
+            vec.x = (FT_Pos)((ULONG)Dx[i] << 6);
             vec.y = 0;
             if (!bNoTransform)
                 FT_Vector_Transform(&vec, &Cache.Hashed.matTransform);

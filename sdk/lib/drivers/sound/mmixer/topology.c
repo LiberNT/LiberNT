@@ -47,6 +47,7 @@ MMixerAllocateTopology(
     OUT PTOPOLOGY * OutTopology)
 {
     PTOPOLOGY Topology;
+    ULONG Index;
 
     /* allocate topology */
     Topology = (PTOPOLOGY)MixerContext->Alloc(sizeof(TOPOLOGY));
@@ -84,6 +85,9 @@ MMixerAllocateTopology(
             return MM_STATUS_NO_MEMORY;
         }
     }
+
+    for (Index = 0; Index < PinCount; Index++)
+        Topology->TopologyPins[Index].PinId = Index;
 
     /* initialize topology */
     Topology->TopologyPinsCount = PinCount;
@@ -477,8 +481,7 @@ MMixerHandleNodePinConnection(
         /* get node */
         Node = &Topology->TopologyNodes[Connection->ToNode];
 
-        /* initialize pin */
-        Pin->PinId = Connection->FromNodePin;
+        ASSERT(Pin->PinId == Connection->FromNodePin);
 
         /* mark as visited */
         Pin->Visited = TRUE;
@@ -502,8 +505,7 @@ MMixerHandleNodePinConnection(
         /* get node */
         Node = &Topology->TopologyNodes[Connection->FromNode];
 
-        /* initialize pin */
-        Pin->PinId = Connection->ToNodePin;
+        ASSERT(Pin->PinId == Connection->ToNodePin);
 
         /* mark as visited */
         Pin->Visited = TRUE;

@@ -1084,6 +1084,7 @@ CywMiniportSendNetBufferLists(
 
         NET_BUFFER_LIST_NEXT_NBL(Nbl) = NULL;
 
+        /* FIXME: DOT11_EXEMPT_ALWAYS is not honoured; the firmware protects every frame once a pairwise key is set */
         Referenced = CywReferenceTxNbl(Adapter);
         if (!Referenced)
         {

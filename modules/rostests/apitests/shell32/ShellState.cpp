@@ -321,3 +321,59 @@ START_TEST(ShellState)
     DO_IT(pss->fSepProcess = -1);
     ok(pb[28] == 0x01 || dump_pss(pss), "Unexpected pss ^\n");
 }
+
+static BOOL HasAlternateRegistryView()
+{
+    if (sizeof(PVOID) > sizeof(ULONG))
+        return TRUE;
+
+    typedef BOOL (WINAPI *PFN_ISWOW64PROCESS2)(HANDLE, PUSHORT, PUSHORT);
+    PFN_ISWOW64PROCESS2 QueryProcessMachine = reinterpret_cast<PFN_ISWOW64PROCESS2>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "IsWow64Process2"));
+    if (QueryProcessMachine)
+    {
+        USHORT ProcessMachine;
+        if (QueryProcessMachine(GetCurrentProcess(), &ProcessMachine, NULL))
+            return ProcessMachine != IMAGE_FILE_MACHINE_UNKNOWN;
+    }
+    else
+    {
+        BOOL Wow64;
+        if (IsWow64Process(GetCurrentProcess(), &Wow64))
+            return Wow64;
+    }
+
+    skip("Could not determine alternate registry view support, error %lu\n", GetLastError());
+    return FALSE;
+}
+
+START_TEST(FolderOptionsControlPanel)
+{
+    static const WCHAR FolderOptions[] =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced\\Folder";
+    const BOOL HasAlternateView = HasAlternateRegistryView();
+    const REGSAM Views[] = { HasAlternateView ? KEY_WOW64_64KEY : 0UL, KEY_WOW64_32KEY };
+    const SIZE_T ViewCount = HasAlternateView ? _countof(Views) : 1;
+
+    for (SIZE_T i = 0; i < ViewCount; ++i)
+    {
+        HKEY FolderKey, OptionKey;
+        REGSAM Access = KEY_READ | Views[i];
+        LONG Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, FolderOptions, 0, Access, &FolderKey);
+        if (Error == ERROR_FILE_NOT_FOUND)
+        {
+            skip("Folder Options schema is absent in registry view 0x%lx\n", Views[i]);
+            continue;
+        }
+        ok(Error == ERROR_SUCCESS, "Opening Folder Options in view 0x%lx returned %ld\n", Views[i], Error);
+        if (Error != ERROR_SUCCESS)
+            continue;
+
+        Error = RegOpenKeyExW(FolderKey, L"ControlPanelInMyComputer", 0, Access, &OptionKey);
+        ok(Error == ERROR_FILE_NOT_FOUND, "Opening ControlPanelInMyComputer in view 0x%lx returned %ld\n",
+           Views[i], Error);
+        if (Error == ERROR_SUCCESS)
+            RegCloseKey(OptionKey);
+        RegCloseKey(FolderKey);
+    }
+}

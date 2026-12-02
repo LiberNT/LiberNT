@@ -1581,3 +1581,104 @@ START_TEST(WerHangReport)
     CloseHandle(Started);
     CloseHandle(Clicked);
 }
+
+typedef struct _PROMPT_SEARCH
+{
+    DWORD WerFaultId;
+    HWND Dialog;
+} PROMPT_SEARCH, *PPROMPT_SEARCH;
+
+static
+BOOL
+CALLBACK
+FindCrashPrompt(
+    _In_ HWND Window,
+    _In_ LPARAM Parameter)
+{
+    PPROMPT_SEARCH Search = (PPROMPT_SEARCH)Parameter;
+    WCHAR Class[16], Path[MAX_PATH], Text[512];
+    DWORD ProcessId = 0, Size = ARRAYSIZE(Path);
+    HANDLE Process;
+    HWND Child;
+    BOOL IsWerFault = FALSE;
+
+    if (!GetClassNameW(Window, Class, ARRAYSIZE(Class)) || wcscmp(Class, L"#32770") || !IsWindowVisible(Window))
+        return TRUE;
+
+    GetWindowThreadProcessId(Window, &ProcessId);
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+    if (Process)
+    {
+        IsWerFault = QueryFullProcessImageNameW(Process, 0, Path, &Size) &&
+                     !_wcsicmp(wcsrchr(Path, L'\\') ? wcsrchr(Path, L'\\') + 1 : Path, L"werfault.exe");
+        CloseHandle(Process);
+    }
+    if (!IsWerFault)
+        return TRUE;
+
+    for (Child = GetWindow(Window, GW_CHILD); Child; Child = GetWindow(Child, GW_HWNDNEXT))
+    {
+        if (GetWindowTextW(Child, Text, ARRAYSIZE(Text)) && wcsstr(Text, L"has stopped working"))
+        {
+            Search->WerFaultId = ProcessId;
+            Search->Dialog = Window;
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+START_TEST(WerCrashPrompt)
+{
+    CHAR Path[MAX_PATH], CommandLine[MAX_PATH * 2];
+    STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH];
+    PROMPT_SEARCH Search = { 0 };
+    DWORD Start, ExitCode;
+    char **Arguments;
+    int ArgumentCount;
+
+    ArgumentCount = winetest_get_mainargs(&Arguments);
+    if (ArgumentCount >= 3 && !strcmp(Arguments[2], "child"))
+    {
+        SetErrorMode(0);
+        *CrashPointer = 1;
+        ExitProcess(CHILD_EXIT_RETURNED);
+    }
+
+    if (!GetModuleFileNameA(NULL, Path, ARRAYSIZE(Path)) ||
+        !ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps, ARRAYSIZE(Dumps)))
+    {
+        skip("cannot locate the test or the dump folder\n");
+        return;
+    }
+
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
+                        &StartupInfo, &ProcessInfo))
+    {
+        ok(0, "CreateProcess failed: %lu\n", GetLastError());
+        return;
+    }
+    CloseHandle(ProcessInfo.hThread);
+
+    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_SAFETY_MS;)
+    {
+        if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
+            break;
+        EnumWindows(FindCrashPrompt, (LPARAM)&Search);
+    }
+
+    ok(Search.Dialog != NULL, "no crash prompt from werfault\n");
+    if (Search.Dialog)
+        PostMessageW(Search.Dialog, WM_COMMAND, IDYES, 0);
+
+    ExitCode = WaitChild(ProcessInfo.hProcess, NULL);
+    ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
+    StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Dumps, ProcessInfo.dwProcessId);
+    ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES, "no crash dump at %S after Yes\n", DumpPath);
+    DeleteFileW(DumpPath);
+    CloseHandle(ProcessInfo.hProcess);
+}

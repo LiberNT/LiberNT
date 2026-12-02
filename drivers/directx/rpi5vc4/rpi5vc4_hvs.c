@@ -644,6 +644,8 @@ VOID
 Rpi5HvsInstallScanout(
     _In_ PRPI5VC4_DEVICE_EXTENSION DeviceExtension)
 {
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
     KeWaitForSingleObject(&DeviceExtension->HvsMutex, Executive, KernelMode, FALSE, NULL);
     Rpi5HvsInstallScanoutLocked(DeviceExtension);
     KeReleaseMutex(&DeviceExtension->HvsMutex, FALSE);
@@ -791,18 +793,16 @@ Rpi5HvsInstallPlaneListUnlocked(
             WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_REG_CONTROL),
                                  NewControl);
         }
-        /* it-32: LOW HVS arbiter priority (Linux maxes it to protect
-         * scanout; on this arbiter that starves the V3D PTB — the
-         * remaining big-job wedge).  MAX_REQS cap stays. */
+        /* A scanout that loses the arbiter underruns and the HDMI sink drops the signal. */
         if (LptrsReg == RPI5_HVS_LPTRS_D)
         {
-            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP0_D), 0);
-            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP1_D), 0);
+            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP0_D), RPI5_HVS_PRI_MAP_SCANOUT);
+            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP1_D), RPI5_HVS_PRI_MAP_SCANOUT);
         }
         else
         {
-            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP0_C), 0);
-            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP1_C), 0);
+            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP0_C), RPI5_HVS_PRI_MAP_SCANOUT);
+            WRITE_REGISTER_ULONG((PULONG)((PUCHAR)HvsBase + RPI5_HVS_PRI_MAP1_C), RPI5_HVS_PRI_MAP_SCANOUT);
         }
     }
 
@@ -1138,6 +1138,8 @@ Rpi5HvsFlipScanout(
 {
     BOOLEAN Result;
 
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
     /* Keep flips ordered through activation, but let cursor updates acquire
      * HvsMutex while the display finishes its previous frame. An inactive
      * list can be armed immediately; no preliminary PixelValve wait is needed. */
@@ -1151,4 +1153,31 @@ Rpi5HvsFlipScanout(
         Result = Rpi5HvsWaitForScanout(DeviceExtension, FrameBufferPhysical);
     KeReleaseMutex(&DeviceExtension->HvsFlipMutex, FALSE);
     return Result;
+}
+
+BOOLEAN
+Rpi5HvsSystemDisplayScanout(
+    _In_ PRPI5VC4_DEVICE_EXTENSION DeviceExtension,
+    _In_ PHYSICAL_ADDRESS FrameBufferPhysical)
+{
+    ASSERT(DeviceExtension != NULL);
+
+    if (DeviceExtension->Headless)
+        return TRUE;
+
+    if (DeviceExtension->HvsBase == NULL)
+        return FALSE;
+
+    /* FIXME: a flip a stopped processor holds keeps its buffer on screen; the stop text is drawn but not scanned out */
+    if (KeReadStateMutex(&DeviceExtension->HvsFlipMutex) != 1 ||
+        KeReadStateMutex(&DeviceExtension->HvsMutex) != 1)
+    {
+        return FALSE;
+    }
+
+    if (!Rpi5HvsFlipScanoutUnlocked(DeviceExtension, FrameBufferPhysical))
+        return FALSE;
+
+    Rpi5HvsInstallScanoutLocked(DeviceExtension);
+    return TRUE;
 }

@@ -21,6 +21,7 @@ DBG_DEFAULT_CHANNEL(UserWinsta);
 
 /* Winlogon SAS window */
 HWND hwndSAS = NULL;
+ULONG gulRemoteSessionId = MAXULONG;
 
 /* Full path to WindowStations directory */
 
@@ -125,6 +126,21 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
         return FALSE;
     }
 
+    switch (Event)
+    {
+        case WTS_CONSOLE_CONNECT:
+            gulRemoteSessionId = MAXULONG;
+            RtlSetActiveConsoleId(SessionId);
+            break;
+        case WTS_CONSOLE_DISCONNECT:
+            if (RtlGetActiveConsoleId() == SessionId)
+                RtlSetActiveConsoleId(MAXULONG);
+            break;
+        case WTS_REMOTE_CONNECT:
+            gulRemoteSessionId = SessionId;
+            break;
+    }
+
     for (Entry = SessionNotificationList.Flink; Entry != &SessionNotificationList; Entry = Entry->Flink)
     {
         PSESSION_NOTIFICATION Notification = CONTAINING_RECORD(Entry, SESSION_NOTIFICATION, Entry);
@@ -133,7 +149,7 @@ IntNotifySessionChange(ULONG Event, ULONG SessionId)
         if ((Window->state & WNDS_DESTROYED) || (Window->head.pti->TIF_flags & TIF_INCLEANUP))
             continue;
         if (Notification->Flags || PsGetProcessSessionId(Window->head.pti->ppi->peProcess) == SessionId)
-            UserPostMessage(UserHMGetHandle(Window), WM_WTSSESSION_CHANGE, Event, SessionId);
+            UserSendNotifyMessage(UserHMGetHandle(Window), WM_WTSSESSION_CHANGE, Event, SessionId);
     }
     return TRUE;
 }
@@ -241,7 +257,7 @@ IntWinStaObjectDelete(
         ASSERT(!(WinSta->Flags & WSS_NOIO));
 
         /* Only Winlogon can close and delete the interactive window station */
-        ASSERT(Session->LogonPid == PsGetCurrentProcessId());
+        ASSERT(Session->LogonPid == PsGetCurrentProcessId() || Session->Ending);
 
         Session->InputWindowStation = NULL;
 
@@ -256,9 +272,12 @@ IntWinStaObjectDelete(
 
             /* Close the handle in the CSRSS process */
             ASSERT(Session->CsrProcess);
-            KeStackAttachProcess(&Session->CsrProcess->Pcb, &ApcState);
-            ObCloseHandle(Session->DesktopSwitchEventHandle, UserMode);
-            KeUnstackDetachProcess(&ApcState);
+            if (!Session->Ending)
+            {
+                KeStackAttachProcess(&Session->CsrProcess->Pcb, &ApcState);
+                ObCloseHandle(Session->DesktopSwitchEventHandle, UserMode);
+                KeUnstackDetachProcess(&ApcState);
+            }
             Session->DesktopSwitchEventHandle = NULL;
         }
     }
@@ -984,7 +1003,7 @@ IntCreateWindowStation(
     {
         Status = IntInheritWinstaSecurity(WindowStation, Session->WinStaDir);
         if (!NT_SUCCESS(Status))
-            ERR("Failed to give window station '%wZ' its inherited security, Status 0x%08lx\n", ObjectAttributes->ObjectName, Status);
+            ERR("Failed to give window station %p its inherited security, Status 0x%08lx\n", ObjectAttributes->ObjectName, Status);
     }
 
     // FIXME! TODO: Add this new window station to a linked list
@@ -1065,6 +1084,10 @@ BuildUserModeWindowStationName(
     LUID CallerLuid;
     PTEB Teb;
     USHORT StrSize;
+    PWCHAR NameBuffer;
+    PWCHAR Destination;
+    USHORT MaximumLength;
+    USHORT NameLength;
 
     *WindowStationName = NULL;
     *TebStaticUnicodeString = NULL;
@@ -1090,6 +1113,26 @@ BuildUserModeWindowStationName(
     }
     StrSize = (USHORT)MemSize;
 
+    NameBuffer = ExAllocatePoolWithTag(PagedPool, StrSize, TAG_STRING);
+    if (!NameBuffer)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    /* Build a valid window station name from the LUID */
+    Status = RtlStringCbPrintfW(NameBuffer,
+                                StrSize,
+                                L"%wZ\\Service-0x%x-%x$",
+                                UserGetWinStaDirName(PsGetCurrentProcess()),
+                                CallerLuid.HighPart,
+                                CallerLuid.LowPart);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Impossible to build a valid window station name, Status 0x%08lx\n", Status);
+        ExFreePoolWithTag(NameBuffer, TAG_STRING);
+        return Status;
+    }
+    NameLength = (USHORT)(wcslen(NameBuffer) * sizeof(WCHAR));
+    ASSERT(NameLength < StrSize);
+
     /*
      * Check whether it's short enough so that we can use the static buffer
      * in the TEB. Otherwise continue with virtual memory allocation.
@@ -1098,14 +1141,13 @@ BuildUserModeWindowStationName(
     if (Teb && (StrSize <= sizeof(Teb->StaticUnicodeBuffer)))
     {
         /* We can use the TEB's static unicode string */
-        ASSERT(Teb->StaticUnicodeString.Buffer == Teb->StaticUnicodeBuffer);
-        ASSERT(Teb->StaticUnicodeString.MaximumLength == sizeof(Teb->StaticUnicodeBuffer));
 
         /* Remember the TEB's static unicode string address for later */
         *TebStaticUnicodeString = &Teb->StaticUnicodeString;
 
         *WindowStationName = *TebStaticUnicodeString;
-        (*WindowStationName)->Length = 0;
+        Destination = Teb->StaticUnicodeBuffer;
+        MaximumLength = sizeof(Teb->StaticUnicodeBuffer);
     }
     else
     {
@@ -1122,28 +1164,32 @@ BuildUserModeWindowStationName(
         if (!NT_SUCCESS(Status))
         {
             ERR("ZwAllocateVirtualMemory() failed, Status 0x%08lx\n", Status);
+            ExFreePoolWithTag(NameBuffer, TAG_STRING);
             return Status;
         }
 
-        RtlInitEmptyUnicodeString(*WindowStationName,
-                                  (PWCHAR)((ULONG_PTR)*WindowStationName +
-                                      ALIGN_UP(sizeof(UNICODE_STRING), sizeof(PVOID))),
-                                  StrSize);
+        Destination = (PWCHAR)((ULONG_PTR)*WindowStationName +
+                               ALIGN_UP(sizeof(UNICODE_STRING), sizeof(PVOID)));
+        MaximumLength = StrSize;
     }
 
-    /* Build a valid window station name from the LUID */
-    Status = RtlStringCbPrintfW((*WindowStationName)->Buffer,
-                                (*WindowStationName)->MaximumLength,
-                                L"%wZ\\Service-0x%x-%x$",
-                                UserGetWinStaDirName(PsGetCurrentProcess()),
-                                CallerLuid.HighPart,
-                                CallerLuid.LowPart);
-    if (!NT_SUCCESS(Status))
+    _SEH2_TRY
     {
-        ERR("Impossible to build a valid window station name, Status 0x%08lx\n", Status);
-        goto Quit;
+        ProbeForWrite(*WindowStationName, sizeof(UNICODE_STRING), sizeof(ULONG));
+        ProbeForWrite(Destination, MaximumLength, sizeof(WCHAR));
+        RtlCopyMemory(Destination, NameBuffer, NameLength + sizeof(UNICODE_NULL));
+        (*WindowStationName)->Buffer = Destination;
+        (*WindowStationName)->MaximumLength = MaximumLength;
+        (*WindowStationName)->Length = NameLength;
     }
-    (*WindowStationName)->Length = (USHORT)(wcslen((*WindowStationName)->Buffer) * sizeof(WCHAR));
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    ExFreePoolWithTag(NameBuffer, TAG_STRING);
+    if (!NT_SUCCESS(Status))
+        goto Quit;
 
     /* Try to update the user's UserModeObjectAttributes */
     _SEH2_TRY
@@ -1188,6 +1234,7 @@ NtUserCreateWindowStation(
     NTSTATUS Status = STATUS_SUCCESS;
     HWINSTA hWinSta = NULL;
     OBJECT_ATTRIBUTES LocalObjectAttributes;
+    UNICODE_STRING CapturedName = { 0 };
     PUNICODE_STRING WindowStationName = NULL;
     PUNICODE_STRING TebStaticUnicodeString = NULL;
     KPROCESSOR_MODE OwnerMode = UserMode;
@@ -1206,6 +1253,13 @@ NtUserCreateWindowStation(
             _SEH2_LEAVE;
         }
 
+        if (LocalObjectAttributes.ObjectName)
+        {
+            CapturedName = ProbeForReadUnicodeString(LocalObjectAttributes.ObjectName);
+            if (CapturedName.Buffer && CapturedName.Length)
+                ProbeForRead(CapturedName.Buffer, CapturedName.Length, 1);
+        }
+
         /*
          * Check whether the caller provided a window station name together
          * with a RootDirectory handle.
@@ -1217,9 +1271,9 @@ NtUserCreateWindowStation(
          * can be done adequately.
          */
         if ((LocalObjectAttributes.ObjectName == NULL ||
-             LocalObjectAttributes.ObjectName->Buffer == NULL ||
-             LocalObjectAttributes.ObjectName->Length == 0 ||
-             LocalObjectAttributes.ObjectName->Buffer[0] == UNICODE_NULL)
+             CapturedName.Buffer == NULL ||
+             CapturedName.Length == 0 ||
+             CapturedName.Buffer[0] == UNICODE_NULL)
             /* &&
             LocalObjectAttributes.RootDirectory == NULL */)
         {
@@ -1266,14 +1320,14 @@ NtUserCreateWindowStation(
 
     if (NT_SUCCESS(Status))
     {
-        TRACE("NtUserCreateWindowStation created window station '%wZ' with handle 0x%p\n",
-              ObjectAttributes->ObjectName, hWinSta);
+        TRACE("NtUserCreateWindowStation created window station %p with handle 0x%p\n",
+              LocalObjectAttributes.ObjectName, hWinSta);
     }
     else
     {
         ASSERT(hWinSta == NULL);
-        ERR("NtUserCreateWindowStation failed to create window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ERR("NtUserCreateWindowStation failed to create window station %p, Status 0x%08lx\n",
+            LocalObjectAttributes.ObjectName, Status);
     }
 
     /* Try to restore the user's ObjectAttributes and release the window station name */
@@ -1324,6 +1378,7 @@ NtUserOpenWindowStation(
     NTSTATUS Status = STATUS_SUCCESS;
     HWINSTA hWinSta = NULL;
     OBJECT_ATTRIBUTES LocalObjectAttributes;
+    UNICODE_STRING CapturedName = { 0 };
     PUNICODE_STRING WindowStationName = NULL;
     PUNICODE_STRING TebStaticUnicodeString = NULL;
     KPROCESSOR_MODE OwnerMode = UserMode;
@@ -1342,6 +1397,13 @@ NtUserOpenWindowStation(
             _SEH2_LEAVE;
         }
 
+        if (LocalObjectAttributes.ObjectName)
+        {
+            CapturedName = ProbeForReadUnicodeString(LocalObjectAttributes.ObjectName);
+            if (CapturedName.Buffer && CapturedName.Length)
+                ProbeForRead(CapturedName.Buffer, CapturedName.Length, 1);
+        }
+
         /*
          * Check whether the caller did not provide a window station name,
          * or provided the special "Service-0x00000000-00000000$" name.
@@ -1351,9 +1413,9 @@ NtUserOpenWindowStation(
          * OpenWindowStation() called with an empty window station name).
          */
         if ((LocalObjectAttributes.ObjectName == NULL ||
-             LocalObjectAttributes.ObjectName->Buffer == NULL ||
-             LocalObjectAttributes.ObjectName->Length == 0 ||
-             LocalObjectAttributes.ObjectName->Buffer[0] == UNICODE_NULL)
+             CapturedName.Buffer == NULL ||
+             CapturedName.Length == 0 ||
+             CapturedName.Buffer[0] == UNICODE_NULL)
             /* &&
             LocalObjectAttributes.RootDirectory == NULL */)
         {
@@ -1361,11 +1423,11 @@ NtUserOpenWindowStation(
             LocalObjectAttributes.ObjectName = NULL;
         }
         if (LocalObjectAttributes.ObjectName &&
-            LocalObjectAttributes.ObjectName->Length ==
+            CapturedName.Length ==
                 sizeof(L"Service-0x00000000-00000000$") - sizeof(UNICODE_NULL) &&
-            _wcsnicmp(LocalObjectAttributes.ObjectName->Buffer,
+            _wcsnicmp(CapturedName.Buffer,
                       L"Service-0x00000000-00000000$",
-                      LocalObjectAttributes.ObjectName->Length / sizeof(WCHAR)) == 0)
+                      CapturedName.Length / sizeof(WCHAR)) == 0)
         {
             /* No, remember that for later */
             LocalObjectAttributes.ObjectName = NULL;
@@ -1416,14 +1478,14 @@ NtUserOpenWindowStation(
                                 (PVOID*)&hWinSta);
     if (NT_SUCCESS(Status))
     {
-        TRACE("NtUserOpenWindowStation opened window station '%wZ' with handle 0x%p\n",
-              ObjectAttributes->ObjectName, hWinSta);
+        TRACE("NtUserOpenWindowStation opened window station %p with handle 0x%p\n",
+              LocalObjectAttributes.ObjectName, hWinSta);
     }
     else
     {
         ASSERT(hWinSta == NULL);
-        ERR("NtUserOpenWindowStation failed to open window station '%wZ', Status 0x%08lx\n",
-            ObjectAttributes->ObjectName, Status);
+        ERR("NtUserOpenWindowStation failed to open window station %p, Status 0x%08lx\n",
+            LocalObjectAttributes.ObjectName, Status);
     }
 
     /* Try to restore the user's ObjectAttributes and release the window station name */
@@ -2153,6 +2215,148 @@ CopyUserNameList(
 }
 
 static NTSTATUS FASTCALL
+IntQueryWindowStationDirectory(
+    _In_ HANDLE DirectoryHandle,
+    _Out_ PVOID *DirectoryBuffer)
+{
+    NTSTATUS Status;
+    PVOID Buffer;
+    ULONG Context, QueryLength, BufferSize = PAGE_SIZE;
+
+    *DirectoryBuffer = NULL;
+    for (;;)
+    {
+        Buffer = ExAllocatePoolWithTag(PagedPool, BufferSize, TAG_WINSTA);
+        if (!Buffer)
+            return STATUS_NO_MEMORY;
+
+        RtlZeroMemory(Buffer, BufferSize);
+        Context = 0;
+        QueryLength = 0;
+        Status = ZwQueryDirectoryObject(DirectoryHandle,
+                                        Buffer,
+                                        BufferSize,
+                                        FALSE,
+                                        TRUE,
+                                        &Context,
+                                        &QueryLength);
+        if (Status == STATUS_NO_MORE_ENTRIES)
+            Status = STATUS_SUCCESS;
+        if (NT_SUCCESS(Status) &&
+            Status != STATUS_MORE_ENTRIES &&
+            Status != STATUS_BUFFER_TOO_SMALL &&
+            Status != STATUS_BUFFER_OVERFLOW)
+        {
+            *DirectoryBuffer = Buffer;
+            return STATUS_SUCCESS;
+        }
+
+        ExFreePoolWithTag(Buffer, TAG_WINSTA);
+        if (Status != STATUS_MORE_ENTRIES &&
+            Status != STATUS_BUFFER_TOO_SMALL &&
+            Status != STATUS_BUFFER_OVERFLOW)
+        {
+            return Status;
+        }
+        if (BufferSize > MAXULONG / 2)
+            return STATUS_INTEGER_OVERFLOW;
+        BufferSize *= 2;
+    }
+}
+
+VOID FASTCALL
+UserForEachSessionDesktop(
+    _In_ PUSER_SESSION Session,
+    _In_ VOID (FASTCALL *Callback)(PDESKTOP Desktop))
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    POBJECT_DIRECTORY_INFORMATION DirEntry;
+    PWINSTATION_OBJECT WindowStation;
+    PLIST_ENTRY DesktopEntry;
+    PDESKTOP *Desktops;
+    HANDLE DirectoryHandle;
+    UNICODE_STRING Path;
+    PVOID Buffer;
+    NTSTATUS Status;
+    ULONG Count, Index;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &Session->WinStaDirName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               NULL);
+    Status = ZwOpenDirectoryObject(&DirectoryHandle, DIRECTORY_QUERY, &ObjectAttributes);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Cannot open %wZ: 0x%08lx\n", &Session->WinStaDirName, Status);
+        return;
+    }
+
+    Status = IntQueryWindowStationDirectory(DirectoryHandle, &Buffer);
+    if (!NT_SUCCESS(Status))
+    {
+        ERR("Cannot list %wZ: 0x%08lx\n", &Session->WinStaDirName, Status);
+        ZwClose(DirectoryHandle);
+        return;
+    }
+
+    for (DirEntry = Buffer; DirEntry->Name.Length; ++DirEntry)
+    {
+        /* A kernel handle to a window station is closed in the System process, which has no session to run win32k's close check */
+        Path.MaximumLength = Session->WinStaDirName.Length + sizeof(WCHAR) + DirEntry->Name.Length;
+        Path.Length = 0;
+        Path.Buffer = ExAllocatePoolWithTag(PagedPool, Path.MaximumLength, TAG_WINSTA);
+        if (Path.Buffer == NULL)
+            continue;
+        RtlAppendUnicodeStringToString(&Path, &Session->WinStaDirName);
+        RtlAppendUnicodeToString(&Path, L"\\");
+        RtlAppendUnicodeStringToString(&Path, &DirEntry->Name);
+        Status = ObReferenceObjectByName(&Path,
+                                         OBJ_CASE_INSENSITIVE,
+                                         NULL,
+                                         0,
+                                         ExWindowStationObjectType,
+                                         KernelMode,
+                                         NULL,
+                                         (PVOID*)&WindowStation);
+        ExFreePoolWithTag(Path.Buffer, TAG_WINSTA);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        Count = 0;
+        for (DesktopEntry = WindowStation->DesktopListHead.Flink;
+             DesktopEntry != &WindowStation->DesktopListHead;
+             DesktopEntry = DesktopEntry->Flink)
+        {
+            Count++;
+        }
+        Desktops = Count ? ExAllocatePoolWithTag(PagedPool, Count * sizeof(PDESKTOP), TAG_WINSTA) : NULL;
+        if (Desktops)
+        {
+            Count = 0;
+            for (DesktopEntry = WindowStation->DesktopListHead.Flink;
+                 DesktopEntry != &WindowStation->DesktopListHead;
+                 DesktopEntry = DesktopEntry->Flink)
+            {
+                Desktops[Count] = CONTAINING_RECORD(DesktopEntry, DESKTOP, ListEntry);
+                ObReferenceObject(Desktops[Count]);
+                Count++;
+            }
+            for (Index = 0; Index < Count; Index++)
+            {
+                Callback(Desktops[Index]);
+                ObDereferenceObject(Desktops[Index]);
+            }
+            ExFreePoolWithTag(Desktops, TAG_WINSTA);
+        }
+        ObDereferenceObject(WindowStation);
+    }
+
+    ExFreePoolWithTag(Buffer, TAG_WINSTA);
+    ZwClose(DirectoryHandle);
+}
+
+static NTSTATUS FASTCALL
 BuildWindowStationNameList(
     ULONG dwSize,
     PUSER_NAME_LIST lpBuffer,
@@ -2162,7 +2366,6 @@ BuildWindowStationNameList(
     NTSTATUS Status;
     HANDLE DirectoryHandle;
     PVOID Buffer = NULL;
-    ULONG Context, QueryLength, BufferSize = PAGE_SIZE;
     ULONG ReturnLength, EntryCount, NameBytes;
     POBJECT_DIRECTORY_INFORMATION DirEntry;
     PUSER_NAME_LIST NameList = NULL;
@@ -2184,48 +2387,9 @@ BuildWindowStationNameList(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    for (;;)
-    {
-        Buffer = ExAllocatePoolWithTag(PagedPool, BufferSize, TAG_WINSTA);
-        if (!Buffer)
-        {
-            Status = STATUS_NO_MEMORY;
-            goto Quit;
-        }
-
-        RtlZeroMemory(Buffer, BufferSize);
-        Context = 0;
-        QueryLength = 0;
-        Status = ZwQueryDirectoryObject(DirectoryHandle,
-                                        Buffer,
-                                        BufferSize,
-                                        FALSE,
-                                        TRUE,
-                                        &Context,
-                                        &QueryLength);
-        if (Status == STATUS_NO_MORE_ENTRIES)
-        {
-            Status = STATUS_SUCCESS;
-            break;
-        }
-        if (Status != STATUS_MORE_ENTRIES &&
-            Status != STATUS_BUFFER_TOO_SMALL &&
-            Status != STATUS_BUFFER_OVERFLOW)
-        {
-            if (NT_SUCCESS(Status))
-                break;
-            goto Quit;
-        }
-
-        ExFreePoolWithTag(Buffer, TAG_WINSTA);
-        Buffer = NULL;
-        if (BufferSize > MAXULONG / 2)
-        {
-            Status = STATUS_INTEGER_OVERFLOW;
-            goto Quit;
-        }
-        BufferSize *= 2;
-    }
+    Status = IntQueryWindowStationDirectory(DirectoryHandle, &Buffer);
+    if (!NT_SUCCESS(Status))
+        goto Quit;
 
     ReturnLength = USER_NAME_LIST_HEADER_SIZE;
     EntryCount = 0;
