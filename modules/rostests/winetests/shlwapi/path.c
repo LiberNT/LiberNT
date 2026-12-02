@@ -1744,6 +1744,31 @@ static void test_PathStripPathA(void)
     PathStripPathA((char*)const_path);
 }
 
+static void test_PathIsUNC(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        BOOL expect;
+    } cases[] =
+    {
+        {"\\\\server\\share", L"\\\\server\\share", TRUE},
+        {"\\notes.txt", L"\\notes.txt", FALSE},
+        {"C:\\notes.txt", L"C:\\notes.txt", FALSE},
+        {"notes.txt", L"notes.txt", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathIsUNCA(cases[i].ansi) == cases[i].expect,
+           "Unexpected PathIsUNCA result for %s.\n", cases[i].ansi);
+        ok(PathIsUNCW(cases[i].wide) == cases[i].expect,
+           "Unexpected PathIsUNCW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathUndecorate(void)
 {
     static const struct {
@@ -1876,6 +1901,7 @@ START_TEST(path)
     test_PathIsRelativeA();
     test_PathIsRelativeW();
     test_PathStripPathA();
+    test_PathIsUNC();
     test_PathUndecorate();
     test_PathRemoveBlanks();
 }
