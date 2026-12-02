@@ -3418,22 +3418,7 @@ static int mbscase_s_l(unsigned char *s, size_t len, _locale_t locale, BOOL uppe
         return EINVAL;
     }
 
-    if (!locale)
-    {
-        for (cp = s; *cp; cp++)
-        {
-            if (upper)
-            {
-                if (*cp >= 'a' && *cp <= 'z')
-                    *cp -= 'a' - 'A';
-            }
-            else if (*cp >= 'A' && *cp <= 'Z')
-                *cp += 'a' - 'A';
-        }
-        return 0;
-    }
-
-    mbcinfo = locale->mbcinfo;
+    mbcinfo = locale ? locale->mbcinfo : get_mbcinfo();
 
     for (cp = s, dst = s; *cp; cp++)
     {
