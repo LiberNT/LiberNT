@@ -1475,6 +1475,7 @@ struct _DXGKRNL_ADAPTER
     struct _DXGKRNL_CDD_CAPTURE *CddCapture;
     BOOLEAN CddCaptureUnsupported;
     BOOLEAN                     GdiHardwareAcceleration;
+    BOOLEAN                     SupportSoftwareDeviceBitmaps;
     KMUTEX                      GdiBltTextureMutex;
     LIST_ENTRY                  GdiBltTextureList;
     /* Set by an adapter reset and by a miniport Present that rejects the

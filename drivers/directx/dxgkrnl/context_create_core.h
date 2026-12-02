@@ -16,3 +16,18 @@ DxgkContextCreateCoreRollbackDestroysMiniport(
 {
     return NT_SUCCESS(DdiCreateStatus);
 }
+
+FORCEINLINE
+BOOLEAN
+DxgkContextCreateCoreCddUsesVirtualAddressing(
+    _In_ BOOLEAN NodeSupportsGpuMmu,
+    _In_ BOOLEAN NodeSupportsIoMmu,
+    _In_ BOOLEAN GpuMmuCapsValid,
+    _In_ BOOLEAN PageTableLevelsValid,
+    _In_ BOOLEAN HasApertureSegment)
+{
+    return (NodeSupportsGpuMmu || NodeSupportsIoMmu) &&
+           GpuMmuCapsValid &&
+           PageTableLevelsValid &&
+           HasApertureSegment;
+}

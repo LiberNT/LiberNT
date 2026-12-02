@@ -1023,12 +1023,16 @@ HRESULT WINAPI RosDxgiCreateNullAdapter(REFIID iid, void **adapter)
 #ifdef __REACTOS__
 BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
 {
+    IWineDXGIAdapter *wine_adapter;
     struct dxgi_adapter *adapter;
 
     if (!iface)
         return FALSE;
-    adapter = unsafe_impl_from_IDXGIAdapter(iface);
-    return adapter && adapter->factory && adapter->factory->null_driver;
+    if (FAILED(IDXGIAdapter_QueryInterface(iface, &IID_IWineDXGIAdapter, (void **)&wine_adapter)))
+        return FALSE;
+    adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
+    IWineDXGIAdapter_Release(wine_adapter);
+    return adapter->factory && adapter->factory->null_driver;
 }
 #endif
 

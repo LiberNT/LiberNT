@@ -835,6 +835,7 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
 
     /* The compositor takes a redirected window's frames from a texture the adapter's D3D driver shares with it;
      * an OS-created surface only serves an adapter without one. */
+    if (InterlockedCompareExchange(&IcdData->PreferGpuSurface, 0, 0) != 0)
     {
         BOOL GpuSurfaceUnavailable;
         BOOL Presented = IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, &GpuSurfaceUnavailable);
@@ -875,7 +876,10 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     if (FAILED(Result))
     {
         if (Result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        {
+            InterlockedExchange(&IcdData->PreferGpuSurface, 1);
             return IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, NULL);
+        }
         IntReportDwmDxPresentFailure("get_surface", Result);
         if (Result == HRESULT_FROM_WIN32(ERROR_NOT_READY) ||
             Result == DWM_E_COMPOSITIONDISABLED)
@@ -950,8 +954,28 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     }
     if (FAILED(Result))
     {
+        BOOL GpuSurfaceUnavailable;
+        BOOL Presented;
+
+        if (AsyncPresent != NULL)
+        {
+            IntReleaseDwmDxPublishRecord(AsyncPresent);
+            AsyncPresent = NULL;
+        }
+        (void)DwmDxUpdateWindowSharedSurface(Window,
+                                             UpdateId,
+                                             DWM_DX_UPDATE_CANCEL |
+                                             (SurfaceFlags & DWM_DX_REDIRECTION_GDI_SURFACE),
+                                             NULL,
+                                             NULL);
+        Presented = IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, &GpuSurfaceUnavailable);
+        if (!GpuSurfaceUnavailable)
+        {
+            InterlockedExchange(&IcdData->PreferGpuSurface, 1);
+            return Presented;
+        }
         IntReportDwmDxPresentFailure("icd_present", E_FAIL);
-        goto Cancel;
+        return FALSE;
     }
     if (Redirected)
     {
@@ -1402,6 +1426,7 @@ custom_end:
     }
     data->ProcTable = NULL;
     data->MakeContextCurrentARB = NULL;
+    data->PreferGpuSurface = 0;
 
     /* Load the library */
     data->hModule = LoadLibraryW(DllName);

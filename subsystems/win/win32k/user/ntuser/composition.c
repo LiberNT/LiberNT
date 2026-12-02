@@ -309,8 +309,14 @@ static NTSTATUS
 IntCompositionReleaseGpuOutput(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot, _In_ BOOL Force)
 {
     NTSTATUS Status = STATUS_SUCCESS;
+    HWND OutputWindow;
 
+    ASSERT(UserIsEnteredExclusive());
     ASSERT(Slot >= &g_DwmGpuOutputs[0] && Slot < &g_DwmGpuOutputs[DWM_MAX_GPU_OUTPUTS]);
+    OutputWindow = (HWND)InterlockedCompareExchangePointer(
+        (PVOID volatile *)&Slot->Window, NULL, NULL);
+    if (OutputWindow == NULL && Slot->Owner.Window != 0)
+        OutputWindow = (HWND)(ULONG_PTR)Slot->Owner.Window;
     if (Slot->Owner.Generation != 0)
     {
 #if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
@@ -332,7 +338,22 @@ IntCompositionReleaseGpuOutput(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot, _In_ BOOL Forc
     }
 
     if (NT_SUCCESS(Status) || Force)
+    {
         IntCompositionClearGpuOutputWindow(Slot);
+        if (OutputWindow != NULL)
+        {
+            PWND Wnd = UserGetWindowObject(OutputWindow);
+
+            if (Wnd != NULL &&
+                !(Wnd->state & WNDS_DESTROYED) &&
+                !(Wnd->state2 & WNDS2_INDESTROY) &&
+                (Wnd->style & WS_VISIBLE))
+            {
+                IntSetStyle(Wnd, 0, WS_VISIBLE);
+                ASSERT(!(Wnd->style & WS_VISIBLE));
+            }
+        }
+    }
     return Status;
 }
 

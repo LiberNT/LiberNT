@@ -4986,6 +4986,8 @@ DxgkpQueryAdapterInfoCaptured(
             Caps.SupportPerEngineTDR = DriverCaps->SupportPerEngineTDR ? 1 : 0;
             Caps.SupportSurpriseRemovalInHibernation =
                 DriverCaps->SupportSurpriseRemovalInHibernation ? 1 : 0;
+            Caps.SupportSoftwareDeviceBitmaps =
+                DriverCaps->PresentationCaps.SupportSoftwareDeviceBitmaps ? 1 : 0;
             Caps.SupportGammaRamp = DriverCaps->GammaRampCaps.Gamma_Rgb256x3x16 ? 1 : 0;
             Caps.SupportHWCursor = (DriverCaps->PointerCaps.Monochrome ||
                                     DriverCaps->PointerCaps.Color ||

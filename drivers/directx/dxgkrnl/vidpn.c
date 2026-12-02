@@ -2999,6 +2999,8 @@ DxgkpQueueHotPlugWork(
 
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
+    if (Adapter->NumberOfVideoPresentSources == 0 && Adapter->NumberOfChildren == 0)
+        return STATUS_SUCCESS;
     if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         return STATUS_DELETE_PENDING;
     if (Rebuild)
@@ -6463,6 +6465,9 @@ DxgkpCreateGdiSurface(
         return STATUS_NOT_SUPPORTED;
     }
 
+    ASSERT(SurfaceType != D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE ||
+           Adapter->SupportSoftwareDeviceBitmaps);
+
     RtlZeroMemory(&SurfaceData, sizeof(SurfaceData));
     SurfaceData.Width = Create->Width;
     SurfaceData.Height = Create->Height;
@@ -6661,7 +6666,7 @@ DxgkCreateRedirectionSurface(
         if (NT_SUCCESS(Status))
             return Status;
     }
-    if (Device == NULL)
+    if (Device == NULL && Adapter->SupportSoftwareDeviceBitmaps)
     {
         Status = DxgkpCreateGdiSurface(Adapter, NULL, Create, D3DKMDT_GDISURFACE_TEXTURE_CPUVISIBLE);
         if (NT_SUCCESS(Status))

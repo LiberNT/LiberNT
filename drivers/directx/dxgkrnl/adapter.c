@@ -15116,6 +15116,7 @@ DxgkAdapterStart(
         Adapter->SupportMultiPlaneOverlay = FALSE;
         Adapter->MaxOverlayPlanes = 0;
         Adapter->GdiHardwareAcceleration = FALSE;
+        Adapter->SupportSoftwareDeviceBitmaps = FALSE;
         Adapter->DisplayableSupport = FALSE;
         Adapter->DriverCapsWddmVersion = 0;
         Caps = ExAllocatePoolWithTag(NonPagedPool, DXGKP_DRIVERCAPS_QUERY_SIZE, TAG_DXGK_ADAPTER);
@@ -15185,6 +15186,9 @@ DxgkAdapterStart(
                 Adapter->GdiHardwareAcceleration =
                     Caps->PresentationCaps.SupportKernelModeCommandBuffer &&
                     DXGK_CB_FULL(Adapter, DxgkDdiRenderKm) != NULL;
+                Adapter->SupportSoftwareDeviceBitmaps =
+                    DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_1_2) &&
+                    Caps->PresentationCaps.SupportSoftwareDeviceBitmaps != 0;
                 if (DxgkCapsCoreInterfaceVersionAtLeast(Adapter->MiniportContext->InitData.s.Version, DXGK_CAPS_CORE_LEVEL_WDDM_2_0))
                     Adapter->SupportSurpriseRemoval = Caps->SupportSurpriseRemoval;
                 Adapter->SupportPerEngineTdr =

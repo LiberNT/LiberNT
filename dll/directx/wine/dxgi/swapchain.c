@@ -1929,6 +1929,7 @@ struct d3d12_swapchain
     VkInstance vk_instance;
     VkDevice vk_device;
     VkPhysicalDevice vk_physical_device;
+    uint32_t unsupported_present_modes;
 
     HANDLE worker_thread;
     CRITICAL_SECTION worker_cs;
@@ -3190,11 +3191,27 @@ static HRESULT d3d12_swapchain_set_sync_interval(struct d3d12_swapchain *swapcha
 
     if (swapchain->present_mode == present_mode)
         return S_OK;
+    if (present_mode < 32 && (swapchain->unsupported_present_modes & (1u << present_mode)))
+        return S_OK;
 
     if (!d3d12_swapchain_is_present_mode_supported(swapchain, present_mode))
     {
-        FIXME("Vulkan present mode %#x is not supported.\n", present_mode);
-        return S_OK;
+        if (present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR &&
+            !(swapchain->unsupported_present_modes & (1u << VK_PRESENT_MODE_MAILBOX_KHR)) &&
+            d3d12_swapchain_is_present_mode_supported(swapchain, VK_PRESENT_MODE_MAILBOX_KHR))
+        {
+            swapchain->unsupported_present_modes |= (1u << VK_PRESENT_MODE_IMMEDIATE_KHR);
+            present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
+            if (swapchain->present_mode == present_mode)
+                return S_OK;
+        }
+        else
+        {
+            if (present_mode < 32)
+                swapchain->unsupported_present_modes |= (1u << present_mode);
+            WARN("Vulkan present mode %#x is not supported.\n", present_mode);
+            return S_OK;
+        }
     }
 
     d3d12_swapchain_destroy_vulkan_resources(swapchain);

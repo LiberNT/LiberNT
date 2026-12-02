@@ -1951,6 +1951,10 @@ SoftGpuDdiQueryAdapterInfo(
         RtlCopyMemory(pQueryAdapterInfo->pOutputData,
                       &SOFTGPU_DRIVER_CAPS,
                       sizeof(DXGK_DRIVERCAPS));
+#if (DXGKDDI_INTERFACE_VERSION >= DXGKDDI_INTERFACE_VERSION_WIN8) && !defined(SOFTGPU_PLATFORM_HARDWARE_3D)
+        ((PDXGK_DRIVERCAPS)pQueryAdapterInfo->pOutputData)
+            ->PresentationCaps.SupportSoftwareDeviceBitmaps = 1;
+#endif
         if (Device->HighestDmaAddress.QuadPart != 0)
         {
             ((PDXGK_DRIVERCAPS)pQueryAdapterInfo->pOutputData)
