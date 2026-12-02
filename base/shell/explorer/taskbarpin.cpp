@@ -278,8 +278,7 @@ TaskbarPin_IsPinnable(PCWSTR pszSource, CStringW *pTarget)
 
     WCHAR szKey[MAX_PATH];
     StringCchPrintfW(szKey, _countof(szKey), L"Applications\\%s", PathFindFileNameW(Target));
-    /* NoStartPage hides Explorer from Start, not its file-browser windows
-     * from taskbar pinning. Keep the remaining validation unchanged. */
+    /* NoStartPage hides Explorer from Start, not from taskbar pinning. */
     if (lstrcmpiW(PathFindFileNameW(Target), L"explorer.exe") != 0 &&
         SHGetValueW(HKEY_CLASSES_ROOT, szKey, L"NoStartPage", NULL, NULL, NULL) == ERROR_SUCCESS)
         return FALSE;
@@ -1104,7 +1103,7 @@ TaskbarPin_InitializeDefaults()
         if (!Length || Length >= _countof(Path) || !PathAppendW(Path, L"explorer.exe"))
             return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
 
-                           SHFILEINFOW sfi = {};
+        SHFILEINFOW sfi = {};
         if (SHGetFileInfoW(L"folder",
                            FILE_ATTRIBUTE_DIRECTORY,
                            &sfi,
