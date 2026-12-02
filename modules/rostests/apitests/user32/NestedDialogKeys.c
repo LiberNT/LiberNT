@@ -103,8 +103,42 @@ static void TestNested(DWORD InnerStyle, DWORD InnerExStyle, BOOL ClearControlPa
     DestroyWindow(hOuter);
 }
 
+static void TestOwned(PCSTR Name)
+{
+    HWND hOuter, hInner, hOk;
+
+    hOuter = CreateTemplateDialog(WS_POPUP | WS_CAPTION | WS_VISIBLE | WS_SYSMENU, 0, NULL, OuterProc);
+    ok(hOuter != NULL, "%s: owner dialog creation failed, error %lu\n", Name, GetLastError());
+    if (!hOuter)
+        return;
+    CreateWindowExW(0, L"BUTTON", L"&Finish", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                    10, 150, 80, 24, hOuter, (HMENU)IDOK, NULL, NULL);
+
+    hInner = CreateTemplateDialog(WS_POPUP | WS_CAPTION | WS_VISIBLE | WS_SYSMENU,
+                                  WS_EX_CONTROLPARENT, hOuter, InnerProc);
+    ok(hInner != NULL, "%s: owned dialog creation failed, error %lu\n", Name, GetLastError());
+    if (!hInner)
+    {
+        DestroyWindow(hOuter);
+        return;
+    }
+    hOk = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                          10, 10, 80, 24, hInner, (HMENU)IDOK, NULL, NULL);
+    SetForegroundWindow(hOuter);
+    SetFocus(hOk);
+
+    g_LastCommand = g_InnerCommand = 0;
+    ok_int(SendDlgKey(hInner, WM_KEYDOWN, VK_RETURN), TRUE);
+    ok(g_LastCommand == 0, "%s: return leaked to the owner dialog (0x%Ix)\n", Name, g_LastCommand);
+    ok(g_InnerCommand == IDOK, "%s: return did not reach the owned dialog (0x%Ix)\n", Name, g_InnerCommand);
+
+    DestroyWindow(hInner);
+    DestroyWindow(hOuter);
+}
+
 START_TEST(NestedDialogKeys)
 {
+    TestOwned("owned controlparent");
     TestNested(WS_CHILD | WS_VISIBLE | DS_CONTROL, WS_EX_CONTROLPARENT, FALSE, TRUE, "control+controlparent");
     TestNested(WS_CHILD | WS_VISIBLE | DS_CONTROL, 0, FALSE, TRUE, "control");
     TestNested(WS_CHILD | WS_VISIBLE | DS_CONTROL, 0, TRUE, FALSE, "control without controlparent");

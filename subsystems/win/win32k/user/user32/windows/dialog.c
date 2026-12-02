@@ -548,6 +548,10 @@ static HWND DIALOG_FindMsgDestination( HWND hwndDlg )
 #ifndef WOW64_I386_RUNTIME
         PWND pWnd;
 #endif
+        /* Only child dialogs forward their keys. For a top-level dialog,
+         * GetParent() returns its owner, which must not receive them. */
+        if (!(GetWindowLongPtrW(hwndDlg, GWL_STYLE) & WS_CHILD)) break;
+
         HWND hParent = GetParent(hwndDlg);
         if (!hParent) break;
 // ReactOS
