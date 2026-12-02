@@ -194,8 +194,8 @@ static NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_T
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TC2", &Information->ThermalConstant2);
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TSP", &Information->SamplingPeriod);
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_PSV", &Information->PassiveTripPoint);
-    if (ACPI_SUCCESS(AcpiThermalGetInteger(DeviceData->AcpiHandle, "_HOT", &Information->S4TransitionTripPoint)))
-        Information->ThermalStandbyTripPoint = Information->S4TransitionTripPoint;
+    (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_HOT", &Information->S4TransitionTripPoint);
+    (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_CR3", &Information->ThermalStandbyTripPoint);
     (void)AcpiThermalGetInteger(DeviceData->AcpiHandle, "_CRT", &Information->CriticalTripPoint);
     if (ACPI_SUCCESS(AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TZP", &Information->PollingPeriod)))
         Information->PollingPeriod *= 100;
@@ -212,6 +212,21 @@ static NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, PACPI_T
         Information->ActiveTripPointCount++;
     }
 
+    return STATUS_SUCCESS;
+}
+
+/* FIXME: a read whose temperature is inside the band given completes at once instead of waiting for it to leave */
+static NTSTATUS AcpiThermalReadTemperature(PPDO_DEVICE_DATA DeviceData, PIRP Irp)
+{
+    ULONG Temperature;
+    ACPI_STATUS Status;
+
+    Status = AcpiThermalGetInteger(DeviceData->AcpiHandle, "_TMP", &Temperature);
+    if (ACPI_FAILURE(Status))
+        return AcpiThermalStatusToNtStatus(Status);
+
+    *(PULONG)Irp->AssociatedIrp.SystemBuffer = Temperature;
+    Irp->IoStatus.Information = sizeof(ULONG);
     return STATUS_SUCCESS;
 }
 
@@ -463,12 +478,16 @@ NTSTATUS AcpiThermalSetPower(ACPI_HANDLE Handle, BOOLEAN Engaged)
     return Result ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
 
+/* An ACPI fan is driven here; another cooling device goes through its own driver's cooling interface */
 static NTSTATUS AcpiThermalApplyActive(PPDO_DEVICE_DATA ThermalData, ACPI_HANDLE Handle, BOOLEAN Engaged)
 {
 #if (NTDDI_VERSION >= NTDDI_WINTHRESHOLD)
     PACPI_THERMAL_REQUEST_ENTRY Entry;
     BOOLEAN Supported;
     NTSTATUS Status;
+
+    if (acpi_fan_set_thermal_level(Handle, Handle, Engaged ? ACPI_FAN_THERMAL_LEVEL_MAXIMUM : ACPI_FAN_THERMAL_LEVEL_OFF) == 0)
+        return STATUS_SUCCESS;
 
     Status = AcpiThermalGetRequest(ThermalData, Handle, &Entry);
     if (NT_SUCCESS(Status))
@@ -729,6 +748,11 @@ NTSTATUS AcpiThermalDeviceControl(PPDO_DEVICE_DATA DeviceData, PIRP Irp)
             IoMarkIrpPending(Irp);
             IoCsqInsertIrp(&DeviceData->ThermalCsq, Irp, NULL);
             return STATUS_PENDING;
+
+        case IOCTL_THERMAL_READ_TEMPERATURE:
+            if (InputLength < sizeof(THERMAL_WAIT_READ) || !Input || OutputLength < sizeof(ULONG))
+                return STATUS_BUFFER_TOO_SMALL;
+            return AcpiThermalReadTemperature(DeviceData, Irp);
 
         case IOCTL_THERMAL_SET_COOLING_POLICY:
             if (InputLength < sizeof(UCHAR) || !Input)

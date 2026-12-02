@@ -16,6 +16,9 @@
 #define TZ_COLD         0x0BB8
 #define TZ_ACTIVE       0x0D04
 #define TZ_HOT          0x0D7A
+#define TZ_ABOVE_HOT    0x0F40
+#define TZ_ABOVE_CRT    0x0FA0
+#define TZ_TRIP_WAIT_MS 10000
 #define TZ_WAIT_MS      3000
 #define TZ_STEP_MS      10
 
@@ -283,4 +286,49 @@ START_TEST(PoThermalZonePolicy)
     ok_eq_ulong(Scp & 0xFF, Expected);
 
     ObDereferenceObject(Zone);
+}
+
+/* Waits for the power manager to act on a trip point; returns only if the system kept running */
+static
+VOID
+TripPoint(
+    _In_ ULONG Method,
+    _In_ ULONG Temperature,
+    _In_ PCSTR Name)
+{
+    PDEVICE_OBJECT Zone;
+    ULONG Trip, Waited;
+
+    Zone = FindZone();
+    if (!Zone)
+    {
+        skip(FALSE, "No test thermal zone\n");
+        return;
+    }
+    if (!NT_SUCCESS(EvaluateInteger(Zone, Method, &Trip)) || (Trip >= Temperature))
+    {
+        skip(FALSE, "The test zone has no %s below %lu\n", Name, Temperature);
+        ObDereferenceObject(Zone);
+        return;
+    }
+
+    trace("%s %lu: temperature %lu\n", Name, Trip, Temperature);
+    ok_eq_hex(SetTemperature(Zone, Temperature), STATUS_SUCCESS);
+    for (Waited = 0; Waited < TZ_TRIP_WAIT_MS; Waited += 100)
+        Sleep(100);
+    ok(FALSE, "The system kept running %lu ms above %s\n", Waited, Name);
+    ok_eq_hex(SetTemperature(Zone, TZ_COLD), STATUS_SUCCESS);
+    ObDereferenceObject(Zone);
+}
+
+/* Above _HOT the system hibernates, and shuts down when it cannot */
+START_TEST(PoThermalZoneHot)
+{
+    TripPoint('TOH_', TZ_ABOVE_HOT, "_HOT");
+}
+
+/* Above _CRT the system shuts down at once */
+START_TEST(PoThermalZoneCritical)
+{
+    TripPoint('TRC_', TZ_ABOVE_CRT, "_CRT");
 }
