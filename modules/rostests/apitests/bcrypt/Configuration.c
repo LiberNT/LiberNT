@@ -18,6 +18,12 @@ NTSTATUS WINAPI BCryptRemoveContextFunctionProvider(ULONG dwTable, LPCWSTR pszCo
 #define FUNCTION_A L"LiberNTFuncA"
 #define FUNCTION_B L"LiberNTFuncB"
 
+static const WCHAR *ProviderAlgorithms[] =
+{
+    BCRYPT_SHA256_ALGORITHM, BCRYPT_RSA_ALGORITHM, BCRYPT_AES_ALGORITHM,
+    BCRYPT_ECDH_P256_ALGORITHM, BCRYPT_RNG_ALGORITHM, BCRYPT_MD5_ALGORITHM
+};
+
 static void
 TestProviders(void)
 {
@@ -38,6 +44,16 @@ TestProviders(void)
     ok(Status == STATUS_NOT_FOUND, "an unknown algorithm: %#lx\n", Status);
     Status = BCryptEnumProviders(NULL, &Count, &List, 0);
     ok(Status == STATUS_INVALID_PARAMETER, "a NULL algorithm: %#lx\n", Status);
+
+    for (i = 0; i < ARRAYSIZE(ProviderAlgorithms); i++)
+    {
+        List = NULL;
+        Count = 0;
+        Status = BCryptEnumProviders(ProviderAlgorithms[i], &Count, &List, 0);
+        ok(Status == STATUS_SUCCESS && Count == 1 && List && !wcscmp(List[0].pszProviderName, MS_PRIMITIVE_PROVIDER),
+           "BCryptEnumProviders(%ls): %#lx, %lu\n", ProviderAlgorithms[i], Status, Count);
+        if (List) BCryptFreeBuffer(List);
+    }
 
     Status = BCryptEnumRegisteredProviders(&Size, &Registered);
     ok(Status == STATUS_SUCCESS && Registered && Registered->cProviders >= 1, "BCryptEnumRegisteredProviders: %#lx\n", Status);
