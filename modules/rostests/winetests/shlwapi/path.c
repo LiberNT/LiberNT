@@ -196,6 +196,32 @@ static void test_PathIsDirectoryA(void)
 #endif
 
 static BOOL    (WINAPI *pPathUnExpandEnvStringsA)(LPCSTR, LPSTR, UINT);
+#ifdef __REACTOS__
+static void test_PathIsContentTypeA(void)
+{
+    static const struct
+    {
+        const char *path;
+        BOOL expected;
+    } cases[] =
+    {
+        {"notes.htm", TRUE},
+        {"notes.HTM", TRUE},
+        {"notes.txt", FALSE},
+        {"notes", FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result = PathIsContentTypeA(cases[i].path, "text/html");
+
+        ok(!!result == cases[i].expected, "Path %s: got %d, expected %d\n",
+           wine_dbgstr_a(cases[i].path), result, cases[i].expected);
+    }
+}
+#endif
+
 static BOOL    (WINAPI *pPathUnExpandEnvStringsW)(LPCWSTR, LPWSTR, UINT);
 #ifdef __REACTOS__
 static void test_PathIsNetworkPathW(void)
@@ -2272,6 +2298,9 @@ START_TEST(path)
 #endif
     pPathCreateFromUrlA = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlA");
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
+#ifdef __REACTOS__
+    test_PathIsContentTypeA();
+#endif
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
     pPathCombineW = (void*)GetProcAddress(hShlwapi, "PathCombineW");
 #ifdef __REACTOS__
