@@ -87,6 +87,12 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, szCanonPath);
 
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:\\work");
+    ok_hr(hr, S_OK);
+    hr = PathCchCombine(szPathOut, _countof(szPathOut), szPathOut, L"notes.txt");
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\notes.txt");
+
     *szPathOut = UNICODE_NULL;
     hr = PathCchCombineEx(szPathOut, _countof(szPathOut), szExtraPath1, szExtraPath2, PATHCCH_NONE);
     ok_hr(hr, S_OK);
