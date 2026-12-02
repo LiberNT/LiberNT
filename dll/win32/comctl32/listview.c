@@ -6779,6 +6779,11 @@ static HWND LISTVIEW_EditLabelT(LISTVIEW_INFO *infoPtr, INT nItem, BOOL isW)
 #endif
     infoPtr->nEditLabelItem = nItem;
 
+#ifdef __REACTOS__
+    /* The parent hears nothing when the item is the one selected and focused item already */
+    if (LISTVIEW_GetSelectedCount(infoPtr) != 1 ||
+        LISTVIEW_GetItemState(infoPtr, nItem, LVIS_SELECTED | LVIS_FOCUSED) != (LVIS_SELECTED | LVIS_FOCUSED))
+#endif
     LISTVIEW_SetSelection(infoPtr, nItem);
     LISTVIEW_SetItemFocus(infoPtr, nItem);
     LISTVIEW_InvalidateItem(infoPtr, nItem);
