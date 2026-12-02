@@ -169,6 +169,7 @@ extern void func_strlen(void);
 extern void func_strtoul(void);
 extern void func_system(void);
 extern void func_tan(void);
+extern void func_time_conversion(void);
 extern void func_wcsstr(void);
 extern void func_wcstombs(void);
 extern void func_wcstoul(void);
@@ -354,6 +355,7 @@ const struct test winetest_testlist[] =
     { "strtoul", func_strtoul },
     { "system", func_system },
     { "tan", func_tan },
+    { "time_conversion", func_time_conversion },
     { "wcsstr", func_wcsstr },
     { "wcstombs", func_wcstombs },
     { "wcstoul", func_wcstoul },
