@@ -249,6 +249,17 @@ void test_C_PathCch(void)
     res = PathIsUNCEx(szUNCPath, &pcsz);
     ok_bool_true(res, "PathIsUNCEx returned");
     ok_ptr(pcsz, &szUNCPath[8]);
+
+    {
+        const WCHAR szOrdinaryUNC[] = L"\\\\node\\team\\notes.txt";
+        pcsz = NULL;
+        res = PathIsUNCEx(szOrdinaryUNC, &pcsz);
+        ok_bool_true(res, "Ordinary UNC path");
+        ok_ptr(pcsz, &szOrdinaryUNC[2]);
+
+        res = PathIsUNCEx(szOrdinaryUNC, NULL);
+        ok_bool_true(res, "Ordinary UNC path with no server output");
+    }
 }
 
 /* EOF */
