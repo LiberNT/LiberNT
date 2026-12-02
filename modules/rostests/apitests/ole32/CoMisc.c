@@ -107,6 +107,32 @@ START_TEST(CoMisc)
             trace("service %lu: authn %lu authz %lu\n", i, Services[i].dwAuthnSvc, Services[i].dwAuthzSvc);
         CoTaskMemFree(Services);
     }
+    {
+        SOLE_AUTHENTICATION_SERVICE Asked[2] = { { RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, NULL, E_FAIL },
+                                                 { RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHZ_NONE, NULL, E_FAIL } };
+
+        hr = CoInitializeSecurity(NULL, 2, Asked, NULL, RPC_C_AUTHN_LEVEL_CONNECT, RPC_C_IMP_LEVEL_IDENTIFY, NULL, EOAC_NONE, NULL);
+        ok(hr == S_OK, "CoInitializeSecurity returned 0x%lx\n", hr);
+        ok(Asked[0].hr == S_OK && Asked[1].hr == S_OK, "service results 0x%lx 0x%lx\n", Asked[0].hr, Asked[1].hr);
+        Count = 0;
+        hr = CoQueryAuthenticationServices(&Count, &Services);
+        ok(hr == S_OK, "CoQueryAuthenticationServices after CoInitializeSecurity returned 0x%lx\n", hr);
+        ok(Count == 2, "%lu authentication services after CoInitializeSecurity\n", Count);
+        if (hr == S_OK && Count == 2)
+        {
+            for (i = 0; i < Count; i++)
+            {
+                ok(Services[i].dwAuthnSvc == Asked[i].dwAuthnSvc, "service %lu: authn %lu\n", i, Services[i].dwAuthnSvc);
+                ok(Services[i].dwAuthzSvc == RPC_C_AUTHZ_NONE, "service %lu: authz %lu\n", i, Services[i].dwAuthzSvc);
+                ok(Services[i].pPrincipalName != NULL && !Services[i].pPrincipalName[0], "service %lu: principal %p\n",
+                   i, Services[i].pPrincipalName);
+                ok(Services[i].hr == S_OK, "service %lu: hr 0x%lx\n", i, Services[i].hr);
+            }
+            CoTaskMemFree(Services);
+        }
+        hr = CoQueryAuthenticationServices(&Count, NULL);
+        ok(hr == E_INVALIDARG, "CoQueryAuthenticationServices without a list returned 0x%lx\n", hr);
+    }
     CoUninitialize();
 
     TestDisconnectContext();
