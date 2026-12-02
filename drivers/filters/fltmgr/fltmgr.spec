@@ -68,8 +68,8 @@
  @ stdcall FltCompletePendedPreOperation(ptr long ptr)
  @ stdcall FltCopyOpenReparseList(ptr ptr ptr)
  @ stdcall FltCreateFileEx2(ptr ptr ptr ptr long ptr ptr ptr long long long long ptr long long ptr)
- @ stub FltCreateMailslotFile
- @ stub FltCreateNamedPipeFile
+ @ stdcall FltCreateMailslotFile(ptr ptr ptr ptr long ptr ptr long long long ptr ptr)
+ @ stdcall FltCreateNamedPipeFile(ptr ptr ptr ptr long ptr ptr long long long long long long long long long ptr ptr)
  @ stdcall FltCreateSectionForDataScan(ptr ptr ptr long ptr ptr long long long ptr ptr ptr)
  @ stdcall FltCreateSystemVolumeInformationFolder(ptr)
  @ stdcall FltCurrentBatchOplock(ptr)
