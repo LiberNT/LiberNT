@@ -1439,10 +1439,13 @@ AhciHwStartIo(
         case SRB_FUNCTION_SHUTDOWN:
             if (Srb->PathId < AHCI_MAX_PORTS &&
                 (Adapter->PortsImplemented & (1u << Srb->PathId)) &&
-                Adapter->Ports[Srb->PathId].DeviceType == AhciDeviceAta &&
-                Adapter->Ports[Srb->PathId].ActiveKind == AhciCommandIdle)
+                Adapter->Ports[Srb->PathId].DeviceType == AhciDeviceAta)
             {
-                AhciAtaFlush(Adapter, &Adapter->Ports[Srb->PathId], Srb);
+                Port = &Adapter->Ports[Srb->PathId];
+                if (Port->ActiveKind == AhciCommandIdle)
+                    AhciAtaFlush(Adapter, Port, Srb);
+                else
+                    AhciCompleteSrb(Adapter, Srb, SRB_STATUS_BUSY);
             }
             else
             {
@@ -1727,7 +1730,7 @@ AhciHwFindAdapter(
     ConfigInfo->MaximumNumberOfTargets = 1;
     ConfigInfo->MaximumNumberOfLogicalUnits = 1;
     ConfigInfo->ResetTargetSupported = TRUE;
-    ConfigInfo->SynchronizationModel = StorSynchronizeHalfDuplex;
+    ConfigInfo->SynchronizationModel = StorSynchronizeFullDuplex;
     ConfigInfo->HwMSInterruptRoutine = AhciHwMSInterrupt;
     ConfigInfo->InterruptSynchronizationMode = InterruptSynchronizeAll;
 
