@@ -103,6 +103,7 @@ START_TEST(_ismbcgraph)
 {
     _locale_t JapaneseLocale;
     _locale_t CLocale;
+    int Codepage;
 
     p_ismbcgraph_l = (PFN_ismbcgraph_l)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_ismbcgraph_l");
     ok(p_ismbcgraph_l != NULL, "_ismbcgraph_l is not exported\n");
@@ -123,6 +124,10 @@ START_TEST(_ismbcgraph)
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");
     RunCases(CommonCases, ARRAY_SIZE(CommonCases), NULL);
     RunCases(NullCByteCases, ARRAY_SIZE(NullCByteCases), NULL);
+    Codepage = _getmbcp();
+    ok(_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    RunCases(JapaneseCases, ARRAY_SIZE(JapaneseCases), NULL);
+    _setmbcp(Codepage);
     ok(_ismbcgraph('A') != 0, "_ismbcgraph wrapper letter failed\n");
     ok(_ismbcgraph(' ') == 0, "_ismbcgraph wrapper space failed\n");
 

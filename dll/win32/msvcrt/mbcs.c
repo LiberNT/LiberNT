@@ -2113,15 +2113,7 @@ int CDECL _ismbcgraph_l(unsigned int ch, _locale_t locale)
     {
         if (ch > 0xff)
             return 0;
-        if (locale)
-            return _isctype_l(ch, _ALPHA | _DIGIT | _PUNCT, locale) != 0;
-    }
-
-    if (!locale)
-    {
-        if (ch <= 0xff)
-            return _isctype_l(ch, _ALPHA | _DIGIT | _PUNCT, locale) != 0;
-        return 0;
+        return _isctype_l(ch, _ALPHA | _DIGIT | _PUNCT, locale) != 0;
     }
 
     if (ch <= 0xff) {
