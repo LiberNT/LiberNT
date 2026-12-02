@@ -8,6 +8,7 @@ extern void func_SocketHandleInherit(void);
 extern void func_RefusedConnectClose(void);
 extern void func_BusyLoopback(void);
 extern void func_CloseCompletion(void);
+extern void func_UdpDisconnect(void);
 extern void func_DuplicateSocketInherit(void);
 extern void func_GetAddrInfoEx(void);
 extern void func_MulticastInterface(void);
@@ -59,6 +60,7 @@ const struct test winetest_testlist[] =
     { "RefusedConnectClose", func_RefusedConnectClose },
     { "BusyLoopback", func_BusyLoopback },
     { "CloseCompletion", func_CloseCompletion },
+    { "UdpDisconnect", func_UdpDisconnect },
     { "DuplicateSocketInherit", func_DuplicateSocketInherit },
     { "GetAddrInfoEx", func_GetAddrInfoEx },
     { "MulticastInterface", func_MulticastInterface },

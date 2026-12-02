@@ -6,6 +6,7 @@ list(APPEND SOURCE
     RefusedConnectClose.c
     BusyLoopback.c
     CloseCompletion.c
+    UdpDisconnect.c
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
