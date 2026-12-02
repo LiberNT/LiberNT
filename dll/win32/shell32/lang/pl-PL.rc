@@ -780,6 +780,8 @@ BEGIN
     IDS_PASTE "Włóż"
     IDS_EJECT "Wysuń"
     IDS_DISCONNECT "Odłącz"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "O&twórz lokalizację pliku"
     IDS_SENDTO_MENU "Wyślij d&o"
     IDS_COPYASPATHMENU "Kopiuj jako ścieżkę"

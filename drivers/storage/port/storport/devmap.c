@@ -211,3 +211,35 @@ PortRegisterLunMap(
     }
     ZwClose(PortKey);
 }
+
+VOID
+PortUnregisterLunMap(
+    _In_ PPDO_DEVICE_EXTENSION PdoExtension)
+{
+    WCHAR NameBuffer[64];
+    HANDLE PortKey, BusKey, TargetKey, LunKey;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!NT_SUCCESS(PortOpenAdapterMapKey(PdoExtension->FdoExtension, &PortKey)))
+        return;
+
+    _swprintf(NameBuffer, L"Scsi Bus %lu", PdoExtension->Bus);
+    if (NT_SUCCESS(PortOpenMapKey(PortKey, NameBuffer, &BusKey)))
+    {
+        _swprintf(NameBuffer, L"Target Id %lu", PdoExtension->Target);
+        if (NT_SUCCESS(PortOpenMapKey(BusKey, NameBuffer, &TargetKey)))
+        {
+            _swprintf(NameBuffer, L"Logical Unit Id %lu", PdoExtension->Lun);
+            if (NT_SUCCESS(PortOpenMapKey(TargetKey, NameBuffer, &LunKey)))
+            {
+                ZwDeleteKey(LunKey);
+                ZwClose(LunKey);
+            }
+            ZwDeleteKey(TargetKey);
+            ZwClose(TargetKey);
+        }
+        ZwClose(BusKey);
+    }
+    ZwClose(PortKey);
+}

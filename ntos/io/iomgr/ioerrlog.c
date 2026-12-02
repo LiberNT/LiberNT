@@ -198,6 +198,8 @@ IopLogWorker(
 
         Status = IopSendLogEntry(Entry);
 
+        if (Entry->DeviceObject != NULL) ObDereferenceObject(Entry->DeviceObject);
+        if (Entry->DriverObject != NULL) ObDereferenceObject(Entry->DriverObject);
         ExFreePoolWithTag(Entry, TAG_ERROR_LOG);
 
         if (NT_SUCCESS(Status)) continue;

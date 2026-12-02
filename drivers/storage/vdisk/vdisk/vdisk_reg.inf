@@ -1,0 +1,6 @@
+; Virtual disk control driver used by virtdisk.dll
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\vdisk","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\vdisk","ImagePath",0x00020000,"system32\drivers\vdisk.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\vdisk","Start",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\vdisk","Type",0x00010001,0x00000001

@@ -1088,6 +1088,38 @@ PortQueryAdapterProperty(
 
 static
 NTSTATUS
+PortProcessServiceIrp(
+    _In_ PFDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ PIRP Irp)
+{
+    PHW_INITIALIZATION_DATA InitData = DeviceExtension->Miniport.InitData;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    ASSERT(DeviceExtension->ExtensionType == FdoExtension);
+
+    if (!DeviceExtension->Miniport.PortConfig.VirtualDevice ||
+        InitData == NULL ||
+        InitData->HwProcessServiceRequest == NULL ||
+        DeviceExtension->Miniport.MiniportExtension == NULL ||
+        DeviceExtension->PnpState != dsStarted)
+    {
+        Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
+    IoMarkIrpPending(Irp);
+    InterlockedIncrement(&DeviceExtension->ServiceIrpCount);
+    InitData->HwProcessServiceRequest(&DeviceExtension->Miniport.MiniportExtension->HwDeviceExtension, Irp);
+    return STATUS_PENDING;
+}
+
+
+static
+NTSTATUS
 NTAPI
 PortDispatchDeviceControl(
     IN PDEVICE_OBJECT DeviceObject,
@@ -1111,6 +1143,9 @@ PortDispatchDeviceControl(
            DeviceObject, Irp, IoControlCode, ExtensionType);
 
     Irp->IoStatus.Information = 0;
+
+    if ((IoControlCode == IOCTL_MINIPORT_PROCESS_SERVICE_IRP) && (ExtensionType == FdoExtension))
+        return PortProcessServiceIrp(DeviceObject->DeviceExtension, Irp);
 
     switch (IoControlCode)
     {
@@ -1886,6 +1921,24 @@ StorPortExtendedFunction(
     va_start(Args, HwDeviceExtension);
     switch (FunctionCode)
     {
+        case ExtFunctionCompleteServiceIrp:
+        {
+            PIRP Irp = va_arg(Args, PIRP);
+            PFDO_DEVICE_EXTENSION DeviceExtension = PortMiniportFdo(HwDeviceExtension);
+
+            if ((DeviceExtension == NULL) || (Irp == NULL))
+            {
+                Status = STOR_STATUS_INVALID_PARAMETER;
+                break;
+            }
+
+            ASSERT(DeviceExtension->ServiceIrpCount > 0);
+            InterlockedDecrement(&DeviceExtension->ServiceIrpCount);
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            Status = STOR_STATUS_SUCCESS;
+            break;
+        }
+
         case ExtFunctionGetDeviceObjects:
         {
             PVOID *AdapterDeviceObject = va_arg(Args, PVOID *);

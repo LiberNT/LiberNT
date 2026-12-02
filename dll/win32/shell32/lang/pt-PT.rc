@@ -781,6 +781,8 @@ BEGIN
     IDS_PASTE "Inserir"
     IDS_EJECT "Ejectar"
     IDS_DISCONNECT "Desligar"
+    IDS_DISCIMAGEFILE "Disc Image File"
+    IDS_MOUNT "Mount"
     IDS_OPENFILELOCATION "Abrir localização do f&icheiro"
     IDS_SENDTO_MENU "&Enviar para"
     IDS_COPYASPATHMENU "Copiar como caminho"

@@ -224,6 +224,7 @@ typedef struct _FDO_DEVICE_EXTENSION
     PPORT_LU_ENTRY volatile LuEntries;
     BOOLEAN BusScanned;
     volatile BOOLEAN BusRescanPending;
+    volatile LONG ServiceIrpCount;
     volatile BOOLEAN DumpMode;
     BOOLEAN InFindAdapter;
     ULONG AdapterBusType;
@@ -307,6 +308,7 @@ typedef struct _PDO_DEVICE_EXTENSION
     ULONG Lun;
     ULONG QueueDepth;
     BOOLEAN DeviceClaimed;
+    BOOLEAN Missing;
     PINQUIRYDATA InquiryBuffer;
     PPORT_LU_ENTRY LuEntry;
     CHAR SerialNumber[252]; /* Cached SCSI VPD page 0x80, NUL terminated. */
@@ -431,6 +433,7 @@ VOID PortDeleteScsiPortLinks(_Inout_ PFDO_DEVICE_EXTENSION DeviceExtension);
 VOID PortRegisterAdapterMap(_In_ PFDO_DEVICE_EXTENSION DeviceExtension);
 
 VOID PortRegisterLunMap(_In_ PPDO_DEVICE_EXTENSION PdoExtension);
+VOID PortUnregisterLunMap(_In_ PPDO_DEVICE_EXTENSION PdoExtension);
 
 /* fdo.c */
 
