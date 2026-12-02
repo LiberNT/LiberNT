@@ -307,6 +307,9 @@ AddRegionRow(
     ListView_SetItemText(hList, iItem, 3, Text);
 }
 
+/* Set by the "Show external disks" checkbox; off by default. */
+static BOOL ShowExternalDisks = FALSE;
+
 static VOID
 DrawDiskList(
     _In_ HWND hList,
@@ -323,7 +326,7 @@ DrawDiskList(
         {
             PDISKENTRY DiskEntry = CONTAINING_RECORD(DiskLink, DISKENTRY, ListEntry);
 
-            if (DiskEntry->BootMedium)
+            if (!ShowExternalDisks && DiskEntry->BootMedium)
                 continue;
 
             for (PartLink = DiskEntry->PrimaryPartListHead.Flink;
@@ -411,7 +414,7 @@ FindDefaultInstallRegion(
     {
         PDISKENTRY DiskEntry = CONTAINING_RECORD(DiskLink, DISKENTRY, ListEntry);
 
-        if (DiskEntry->BootMedium)
+        if (!ShowExternalDisks && DiskEntry->BootMedium)
             continue;
 
         for (PartLink = DiskEntry->PrimaryPartListHead.Flink;
@@ -1387,6 +1390,7 @@ DiskPageProc(
                 ListView_InsertColumn(hList, Index, &Column);
             }
 
+            CheckDlgButton(hwndDlg, IDC_DISKSHOWEXT, ShowExternalDisks ? BST_CHECKED : BST_UNCHECKED);
             DiskInfoRefresh();
             return FALSE;
         }
@@ -1419,6 +1423,10 @@ DiskPageProc(
                     return TRUE;
                 case IDC_DISKREFRESH:
                     ReloadDiskList(hwndDlg, pSetupData);
+                    return TRUE;
+                case IDC_DISKSHOWEXT:
+                    ShowExternalDisks = (IsDlgButtonChecked(hwndDlg, IDC_DISKSHOWEXT) == BST_CHECKED);
+                    RedrawDiskList(hwndDlg, pSetupData, FindDefaultInstallRegion(pSetupData->PartitionList));
                     return TRUE;
             }
             break;
