@@ -2067,3 +2067,39 @@ FltQueryInformationByName(
     }
     return Status;
 }
+
+VOID
+FLTAPI
+FltReissueSynchronousIo(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb;
+    PFLT_CALLBACK_DATA Data;
+    PFLT_INSTANCE Target;
+    NTSTATUS Status;
+
+    Status = FltAllocateCallbackData(InitiatingInstance, NULL, &Data);
+    if (!NT_SUCCESS(Status))
+    {
+        CallbackData->IoStatus.Status = Status;
+        CallbackData->IoStatus.Information = 0;
+        return;
+    }
+
+    if (FltIsCallbackDataDirty(CallbackData))
+        FltClearCallbackDataDirty(CallbackData);
+
+    Iopb = Data->Iopb;
+    Target = Iopb->TargetInstance;
+    *Iopb = *CallbackData->Iopb;
+    Iopb->TargetInstance = Target;
+    Data->RequestorMode = CallbackData->RequestorMode;
+    Data->Flags |= FLTFL_CALLBACK_DATA_REISSUED_IO | (CallbackData->Flags & FLTFL_CALLBACK_DATA_REISSUE_MASK);
+    if (FLT_IS_IRP_OPERATION(CallbackData))
+        FLTP_DATA_TO_IRP_CTRL(Data)->PropagateFrom = FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+
+    FltPerformSynchronousIo(Data);
+    CallbackData->IoStatus = Data->IoStatus;
+    FltFreeCallbackData(Data);
+}

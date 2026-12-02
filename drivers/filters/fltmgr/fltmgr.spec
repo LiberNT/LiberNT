@@ -216,7 +216,7 @@
  @ stdcall FltReferenceContext(ptr)
  @ stdcall FltReferenceFileNameInformation(ptr)
  @ stdcall FltRegisterForDataScan(ptr)
- @ stub FltReissueSynchronousIo
+ @ stdcall FltReissueSynchronousIo(ptr ptr)
  @ stdcall FltReleaseContext(ptr)
  @ stdcall FltReleaseContexts(ptr)
  @ stdcall FltReleaseContextsEx(ptr ptr)

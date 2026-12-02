@@ -454,6 +454,36 @@ PreCreate(
     return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }
 
+static volatile LONG ReissueMode, ReissuePreReads, ReissueCalls, ReissueReissuedFlag;
+static NTSTATUS ReissueBefore, ReissueAfter;
+static ULONG_PTR ReissueInfoBefore, ReissueInfoAfter;
+
+static
+FLT_POSTOP_CALLBACK_STATUS
+FLTAPI
+PostRead(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _In_opt_ PVOID CompletionContext,
+    _In_ FLT_POST_OPERATION_FLAGS Flags)
+{
+    UNREFERENCED_PARAMETER(CompletionContext);
+    UNREFERENCED_PARAMETER(Flags);
+
+    if (ReissueMode && InterlockedIncrement(&ReissueCalls) == 1)
+    {
+        ReissueBefore = Data->IoStatus.Status;
+        ReissueInfoBefore = Data->IoStatus.Information;
+        Data->Iopb->Parameters.Read.ByteOffset.QuadPart = 512;
+        ReissuePreReads = 0;
+        FltReissueSynchronousIo(FltObjects->Instance, Data);
+        ReissueAfter = Data->IoStatus.Status;
+        ReissueInfoAfter = Data->IoStatus.Information;
+        ReissueReissuedFlag = FLT_IS_REISSUED_IO(Data) ? 1 : 0;
+    }
+    return FLT_POSTOP_FINISHED_PROCESSING;
+}
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -463,6 +493,11 @@ PreRead(
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
     *CompletionContext = NULL;
+    if (ReissueMode && IsTestFile(Data))
+    {
+        InterlockedIncrement(&ReissuePreReads);
+        return FLT_IS_IRP_OPERATION(Data) ? FLT_PREOP_SYNCHRONIZE : FLT_PREOP_DISALLOW_FASTIO;
+    }
     if (IsTestFile(Data) && InterlockedCompareExchange(&ReadChecked, 1, 0) == 0)
     {
         CheckIrpData(Data, FltObjects);
@@ -538,7 +573,7 @@ InstanceQueryTeardown(
 static CONST FLT_OPERATION_REGISTRATION Operations[] =
 {
     { IRP_MJ_CREATE, 0, PreCreate, NULL },
-    { IRP_MJ_READ, 0, PreRead, NULL },
+    { IRP_MJ_READ, 0, PreRead, PostRead },
     { IRP_MJ_LOCK_CONTROL, 0, PreLockControl, NULL },
     { IRP_MJ_FILE_SYSTEM_CONTROL, 0, PreFsControl, NULL },
     { IRP_MJ_WRITE, 0, PreWrite, NULL },
@@ -2045,6 +2080,59 @@ TestQueryByName(
 
 static
 VOID
+TestReissue(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\ReissueFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Offset;
+    PUCHAR Buffer;
+    HANDLE File;
+    NTSTATUS Status;
+
+    Buffer = ExAllocatePoolZero(NonPagedPoolNx, 1024, 'xEtF');
+    ok(Buffer != NULL, "no buffer\n");
+    if (Buffer == NULL)
+        return;
+    RtlFillMemory(Buffer, 512, 0xAA);
+    RtlFillMemory(Buffer + 512, 512, 0xBB);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, 0, FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffer, 'xEtF');
+        return;
+    }
+    Offset.QuadPart = 0;
+    Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 1024, &Offset, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    RtlZeroMemory(Buffer, 64);
+    ReissueCalls = 0;
+    ReissueMode = 1;
+    IoStatus.Status = 0x5555;
+    Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, 16, &Offset, NULL);
+    ReissueMode = 0;
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(IoStatus.Information, 16);
+    ok_eq_long(ReissueCalls, 1L);
+    ok_eq_hex(ReissueBefore, STATUS_SUCCESS);
+    ok_eq_ulongptr(ReissueInfoBefore, 16);
+    ok_eq_hex(ReissueAfter, STATUS_SUCCESS);
+    ok_eq_ulongptr(ReissueInfoAfter, 16);
+    ok_eq_long(ReissuePreReads, 0L);
+    ok_eq_long(ReissueReissuedFlag, 0L);
+    ok(Buffer[0] == 0xBB && Buffer[15] == 0xBB, "the reissued read returned %02x..%02x\n", Buffer[0], Buffer[15]);
+    ZwClose(File);
+    ExFreePoolWithTag(Buffer, 'xEtF');
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -2122,6 +2210,7 @@ TestRun(VOID)
     TestFileLocks();
     TestOplocks();
     TestBypassIoVeto();
+    TestReissue();
     ok_eq_long(CreateChecked, 1L);
     ok_eq_long(ReadChecked, 1L);
 

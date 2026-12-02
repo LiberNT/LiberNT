@@ -1980,6 +1980,15 @@ FltDeviceIoControlFile (
     _Out_opt_ PULONG LengthReturned
     );
 
+_When_(FlagOn(CallbackData->Iopb->IrpFlags, IRP_PAGING_IO), _IRQL_requires_max_(APC_LEVEL))
+_When_(!FlagOn(CallbackData->Iopb->IrpFlags, IRP_PAGING_IO), _IRQL_requires_max_(PASSIVE_LEVEL))
+VOID
+FLTAPI
+FltReissueSynchronousIo (
+   _In_ PFLT_INSTANCE InitiatingInstance,
+   _In_ PFLT_CALLBACK_DATA CallbackData
+   );
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 FLTAPI
@@ -3989,17 +3998,6 @@ FltGetIrpName (
     );
 
 #endif
-
-#ifdef __cplusplus
-}
-#endif
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* TODO: LiberNT does not implement the functions below yet */
-void FltReissueSynchronousIo(PFLT_INSTANCE InitiatingInstance, PFLT_CALLBACK_DATA CallbackData);
 
 #ifdef __cplusplus
 }
