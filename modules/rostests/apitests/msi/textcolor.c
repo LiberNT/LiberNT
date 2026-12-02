@@ -36,9 +36,13 @@ static const WCHAR *queries[] =
     L"INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Text`,`Control_Next`) VALUES ('Probe','ZCancel','PushButton',280,72,70,18,3,'Cancel','ZCancel')"
 };
 
-static const WCHAR *purple_queries[] =
+static const WCHAR *authored_default_queries[] =
 {
-    L"UPDATE `TextStyle` SET `Color` = 12599424 WHERE `TextStyle` = 'Default'",
+    L"UPDATE `TextStyle` SET `Color` = 12599424 WHERE `TextStyle` = 'Default'"
+};
+
+static const WCHAR *extra_queries[] =
+{
     L"INSERT INTO `TextStyle` (`TextStyle`,`FaceName`,`Size`,`Color`,`StyleBits`) VALUES ('Purple','Segoe UI',12,12599424,1)",
     L"UPDATE `Dialog` SET `Height` = 200 WHERE `Dialog` = 'Probe'",
     L"UPDATE `Control` SET `Y` = 172 WHERE `Dialog_` = 'Probe' AND `Control` = 'ZCancel'",
@@ -52,6 +56,10 @@ static const WCHAR *purple_queries[] =
 static const WCHAR *extra_texts[] = { L"MMMMMMMMMM transparent default", L"MMMMMMMMMM transparent null",
                                        L"MMMMMMMMMM transparent purple", L"MMMMMMMMMM opaque purple" };
 
+enum fixture_kind { FIXTURE_OPAQUE, FIXTURE_AUTHORED, FIXTURE_HIGH_CONTRAST };
+
+static const char *contrast_labels[] = { "Opaque default", "Opaque NULL", "Transparent default", "Transparent NULL" };
+
 typedef struct
 {
     HWND dialog, default_text, null_text, cancel;
@@ -60,10 +68,10 @@ typedef struct
     BOOL seen, ready, usable, cancelled;
     DWORD default_pixels, null_pixels;
     COLORREF foreground, default_background, null_background;
-    BOOL purple;
+    enum fixture_kind kind;
     HWND extra[ARRAYSIZE(extra_texts)];
-    DWORD purple_pixels[6], text_pixels[6];
-    COLORREF purple_background[6];
+    DWORD target_pixels[6], text_pixels[6];
+    COLORREF background[6];
 } WATCH;
 
 static UINT execute_queries(MSIHANDLE db, const WCHAR * const *list, unsigned int count)
@@ -82,7 +90,7 @@ static UINT execute_queries(MSIHANDLE db, const WCHAR * const *list, unsigned in
     return r;
 }
 
-static BOOL create_package(const WCHAR *path, BOOL purple)
+static BOOL create_package(const WCHAR *path, enum fixture_kind kind)
 {
     MSIHANDLE db = 0, summary = 0;
     UINT r;
@@ -96,7 +104,9 @@ static BOOL create_package(const WCHAR *path, BOOL purple)
     if (r == ERROR_SUCCESS) r = MsiSummaryInfoSetPropertyW(summary, 14, VT_I4, 200, NULL, NULL);
     if (r == ERROR_SUCCESS) r = MsiSummaryInfoPersist(summary);
     if (r == ERROR_SUCCESS) r = execute_queries(db, queries, ARRAYSIZE(queries));
-    if (r == ERROR_SUCCESS && purple) r = execute_queries(db, purple_queries, ARRAYSIZE(purple_queries));
+    if (r == ERROR_SUCCESS && kind == FIXTURE_AUTHORED)
+        r = execute_queries(db, authored_default_queries, ARRAYSIZE(authored_default_queries));
+    if (r == ERROR_SUCCESS && kind != FIXTURE_OPAQUE) r = execute_queries(db, extra_queries, ARRAYSIZE(extra_queries));
     if (r == ERROR_SUCCESS) r = MsiDatabaseCommit(db);
 done:
     if (summary) MsiCloseHandle(summary);
@@ -212,6 +222,17 @@ done:
     return stable && background_count > count / 2;
 }
 
+static BOOL high_contrast_enabled(void)
+{
+    HIGHCONTRASTW contrast = {sizeof(contrast)};
+    BOOL enabled;
+
+    enabled = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+              (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    LocalFree(contrast.lpszDefaultScheme);
+    return enabled;
+}
+
 static void observe(WATCH *watch)
 {
     DWORD start = GetTickCount(), pid = 0;
@@ -232,7 +253,7 @@ static void observe(WATCH *watch)
                 EnumChildWindows(dialog, find_controls, (LPARAM)watch);
                 if (watch->default_text && watch->null_text && watch->cancel)
                 {
-                    if (!watch->purple) break;
+                    if (watch->kind == FIXTURE_OPAQUE) break;
                     for (i = 0; i < ARRAYSIZE(watch->extra) && watch->extra[i]; i++) ;
                     if (i == ARRAYSIZE(watch->extra)) break;
                 }
@@ -241,14 +262,14 @@ static void observe(WATCH *watch)
         Sleep(100);
     }
     watch->ready = watch->default_text && watch->null_text && watch->cancel;
-    if (watch->purple)
+    if (watch->kind != FIXTURE_OPAQUE)
         for (i = 0; i < ARRAYSIZE(watch->extra); i++)
             if (!watch->extra[i]) watch->ready = FALSE;
     if (watch->ready)
     {
         Sleep(1000);
         watch->foreground = GetSysColor(COLOR_WINDOWTEXT);
-        if (!watch->purple)
+        if (watch->kind == FIXTURE_OPAQUE)
             watch->usable = GetForegroundWindow() == watch->dialog &&
                 screen_region(watch->default_text, watch->dialog, watch->foreground, &watch->default_pixels, &watch->default_background, NULL) &&
                 screen_region(watch->null_text, watch->dialog, watch->foreground, &watch->null_pixels, &watch->null_background, NULL);
@@ -256,12 +277,16 @@ static void observe(WATCH *watch)
         {
             HWND rows[6] = { watch->default_text, watch->null_text, watch->extra[0],
                              watch->extra[1], watch->extra[2], watch->extra[3] };
+            unsigned int count = watch->kind == FIXTURE_HIGH_CONTRAST ? ARRAYSIZE(contrast_labels) : ARRAYSIZE(rows);
+            COLORREF target = watch->kind == FIXTURE_HIGH_CONTRAST ? watch->foreground : PURPLE;
+
             watch->usable = GetForegroundWindow() == watch->dialog;
-            for (i = 0; i < ARRAYSIZE(rows) && watch->usable; i++)
-                watch->usable = screen_region(rows[i], watch->dialog, PURPLE, &watch->purple_pixels[i],
-                                              &watch->purple_background[i], &watch->text_pixels[i]);
+            for (i = 0; i < count && watch->usable; i++)
+                watch->usable = screen_region(rows[i], watch->dialog, target, &watch->target_pixels[i],
+                                              &watch->background[i], &watch->text_pixels[i]);
         }
         watch->usable = watch->usable && watch->foreground == GetSysColor(COLOR_WINDOWTEXT);
+        if (watch->kind == FIXTURE_HIGH_CONTRAST) watch->usable = watch->usable && high_contrast_enabled();
     }
     if (watch->dialog)
     {
@@ -303,7 +328,7 @@ static void run_child(void)
     ExitProcess(r);
 }
 
-static void run_fixture(BOOL purple)
+static void run_fixture(enum fixture_kind kind)
 {
     WCHAR temp[MAX_PATH], directory[MAX_PATH] = {0}, package[MAX_PATH] = {0}, executable[MAX_PATH], command[MAX_PATH * 2 + 40];
     STARTUPINFOW startup = {0};
@@ -313,7 +338,7 @@ static void run_fixture(BOOL purple)
     BOOL directory_created = FALSE, temp_file_created = FALSE;
     unsigned int i;
 
-    watch.purple = purple;
+    watch.kind = kind;
     length = GetTempPathW(ARRAYSIZE(temp), temp);
     if (!length || length >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"mct", 0, directory))
     {
@@ -339,7 +364,7 @@ static void run_fixture(BOOL purple)
         ok(FALSE, "Cannot form fixture path\n");
         goto done;
     }
-    if (!create_package(package, purple))
+    if (!create_package(package, kind))
     {
         ok(FALSE, "Cannot create MSI fixture\n");
         goto done;
@@ -385,26 +410,38 @@ static void run_fixture(BOOL purple)
     {
         if (!watch.usable)
             skip("Cannot observe a stable, unobscured desktop\n");
-        else if (purple)
+        else if (kind == FIXTURE_HIGH_CONTRAST)
+        {
+            trace("High contrast window text %#lx, foreground pixels %lu/%lu/%lu/%lu\n",
+                  watch.foreground, watch.target_pixels[0], watch.target_pixels[1],
+                  watch.target_pixels[2], watch.target_pixels[3]);
+            for (i = 0; i < ARRAYSIZE(contrast_labels) && watch.background[i] != watch.foreground; i++) ;
+            if (i != ARRAYSIZE(contrast_labels))
+                skip("Cannot distinguish high contrast text from the background\n");
+            else for (i = 0; i < ARRAYSIZE(contrast_labels); i++)
+                ok(watch.target_pixels[i] >= 16, "%s text had only %lu system foreground pixels\n",
+                   contrast_labels[i], watch.target_pixels[i]);
+        }
+        else if (kind == FIXTURE_AUTHORED)
         {
             BOOL distinguishable = watch.foreground != PURPLE;
-            for (i = 0; i < ARRAYSIZE(watch.purple_background); i++)
-                if (watch.purple_background[i] == PURPLE) distinguishable = FALSE;
+            for (i = 0; i < ARRAYSIZE(watch.background); i++)
+                if (watch.background[i] == PURPLE) distinguishable = FALSE;
             if (!distinguishable)
                 skip("Cannot distinguish the authored color from the background\n");
             else
             {
                 trace("purple pixels opaque default/null %lu/%lu, transparent default/null %lu/%lu, explicit transparent/opaque %lu/%lu, NULL text pixels %lu/%lu\n",
-                      watch.purple_pixels[0], watch.purple_pixels[1], watch.purple_pixels[2], watch.purple_pixels[3],
-                      watch.purple_pixels[4], watch.purple_pixels[5], watch.text_pixels[1], watch.text_pixels[3]);
-                ok(watch.purple_pixels[0] >= 16, "Opaque unmarked text had only %lu purple pixels\n", watch.purple_pixels[0]);
-                ok(watch.purple_pixels[2] >= 16, "Transparent unmarked text had only %lu purple pixels\n", watch.purple_pixels[2]);
-                ok(watch.purple_pixels[4] >= 16, "Transparent explicit text had only %lu purple pixels\n", watch.purple_pixels[4]);
-                ok(watch.purple_pixels[5] >= 16, "Opaque explicit text had only %lu purple pixels\n", watch.purple_pixels[5]);
-                ok(!watch.purple_pixels[1] && watch.text_pixels[1] >= 16,
-                   "Opaque NULL text had %lu authored-color and %lu total text pixels\n", watch.purple_pixels[1], watch.text_pixels[1]);
-                ok(!watch.purple_pixels[3] && watch.text_pixels[3] >= 16,
-                   "Transparent NULL text had %lu authored-color and %lu total text pixels\n", watch.purple_pixels[3], watch.text_pixels[3]);
+                      watch.target_pixels[0], watch.target_pixels[1], watch.target_pixels[2], watch.target_pixels[3],
+                      watch.target_pixels[4], watch.target_pixels[5], watch.text_pixels[1], watch.text_pixels[3]);
+                ok(watch.target_pixels[0] >= 16, "Opaque unmarked text had only %lu purple pixels\n", watch.target_pixels[0]);
+                ok(watch.target_pixels[2] >= 16, "Transparent unmarked text had only %lu purple pixels\n", watch.target_pixels[2]);
+                ok(watch.target_pixels[4] >= 16, "Transparent explicit text had only %lu purple pixels\n", watch.target_pixels[4]);
+                ok(watch.target_pixels[5] >= 16, "Opaque explicit text had only %lu purple pixels\n", watch.target_pixels[5]);
+                ok(!watch.target_pixels[1] && watch.text_pixels[1] >= 16,
+                   "Opaque NULL text had %lu authored-color and %lu total text pixels\n", watch.target_pixels[1], watch.text_pixels[1]);
+                ok(!watch.target_pixels[3] && watch.text_pixels[3] >= 16,
+                   "Transparent NULL text had %lu authored-color and %lu total text pixels\n", watch.target_pixels[3], watch.text_pixels[3]);
             }
         }
         else if (watch.foreground == watch.default_background || watch.default_pixels < 16)
@@ -430,6 +467,10 @@ START_TEST(textcolor)
     char **args;
 
     if (winetest_get_mainargs(&args) >= 3 && !strcmp(args[2], "child")) run_child();
-    run_fixture(FALSE);
-    run_fixture(TRUE);
+    if (high_contrast_enabled()) run_fixture(FIXTURE_HIGH_CONTRAST);
+    else
+    {
+        run_fixture(FIXTURE_OPAQUE);
+        run_fixture(FIXTURE_AUTHORED);
+    }
 }
