@@ -2,12 +2,13 @@
 include_directories(${CMAKE_CURRENT_BINARY_DIR})
 set(OLD_IDL_FLAGS ${IDL_FLAGS})
 set(IDL_FLAGS ${IDL_FLAGS} --prefix-server=s_ -Oicf)
-add_rpc_files(client embedded.idl)
-add_rpc_files(server embedded.idl)
+add_rpc_files(client embedded.idl clientlocal.idl)
+add_rpc_files(server embedded.idl clientlocal.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE
     CertPrincipal.c
+    ClientLocal.c
     EmbeddedPointers.c
     ErrorRecords.c
     InterfaceGroup.c
@@ -17,7 +18,9 @@ list(APPEND SOURCE
     ServerRestart.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/embedded_c.c
-    ${CMAKE_CURRENT_BINARY_DIR}/embedded_s.c)
+    ${CMAKE_CURRENT_BINARY_DIR}/embedded_s.c
+    ${CMAKE_CURRENT_BINARY_DIR}/clientlocal_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/clientlocal_s.c)
 
 add_executable(rpcrt4_apitest ${SOURCE})
 target_link_libraries(rpcrt4_apitest wine ${PSEH_LIB})
