@@ -65,6 +65,7 @@ list(APPEND SOURCE
     CopyFile.c
     ZeroFillExtend.c
     OplockCreate.c
+    WriteFlushStress.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
