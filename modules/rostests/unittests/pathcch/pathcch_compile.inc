@@ -30,6 +30,13 @@ void test_C_PathCch(void)
     size_t cchRemaining;
     WCHAR szPathOut[MAX_PATH];
 
+    res = PathCchIsRoot(L"\\\\?\\Volume{12345678-1234-1234-1234-123456789abc}\\");
+    ok_bool_true(res, "Volume GUID root");
+    res = PathCchIsRoot(L"\\\\?\\Volume{12345678-1234-1234-1234-123456789abc}");
+    ok_bool_false(res, "Volume GUID without root separator");
+    res = PathCchIsRoot(L"\\\\?\\Volume{12345678-1234-1234-1234-123456789abc}\\data");
+    ok_bool_false(res, "Volume GUID subdirectory");
+
     pszPathOut = NULL;
     hr = PathAllocCanonicalize(szTestPath, PATHCCH_NONE, &pszPathOut);
     ok_hr(hr, S_OK);
