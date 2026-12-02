@@ -4567,6 +4567,12 @@ static LRESULT EDIT_WM_Create(EDITSTATE *es, const WCHAR *name)
          * update caret
          */
         es->selection_start = es->selection_end = 0;
+#ifdef __REACTOS__
+        /* A single-line control tells its parent of the text it is created with, as Windows 11 does */
+        if (!(es->style & ES_MULTILINE) &&
+            (!notify_parent(es, EN_UPDATE) || !notify_parent(es, EN_CHANGE)))
+            return -1;
+#endif
         /* Adobe Photoshop does NOT like this. and MSDN says that EN_CHANGE
          * Messages are only to be sent when the USER does something to
          * change the contents. So I am removing this EN_CHANGE
