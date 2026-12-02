@@ -21,6 +21,7 @@ typedef struct _ETWP_REGISTRATION
     LIST_ENTRY Link;
     GUID Guid;
     ULONG ProcessId;
+    HANDLE Handle;
     ULONG Flags;
     ULONG Posted;
     ULONG Completed;
@@ -60,6 +61,23 @@ EtwpUpdateRegistrationIdle(
 
 static
 VOID
+EtwpUnlistRegistration(
+    _Inout_ PETWP_REGISTRATION Registration)
+{
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+    if (!Registration->Closed)
+    {
+        Registration->Closed = TRUE;
+        RemoveEntryList(&Registration->Link);
+        EtwpUpdateRegistrationIdle(Registration);
+    }
+    ExReleasePushLockExclusive(&EtwpRegistrationLock);
+    KeLeaveCriticalRegion();
+}
+
+static
+VOID
 NTAPI
 EtwpCloseRegistration(
     _In_opt_ PEPROCESS Process,
@@ -75,14 +93,29 @@ EtwpCloseRegistration(
     if (SystemHandleCount > 1)
         return;
 
-    KeEnterCriticalRegion();
-    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
-    ASSERT(!Registration->Closed);
-    Registration->Closed = TRUE;
-    RemoveEntryList(&Registration->Link);
-    EtwpUpdateRegistrationIdle(Registration);
-    ExReleasePushLockExclusive(&EtwpRegistrationLock);
-    KeLeaveCriticalRegion();
+    EtwpUnlistRegistration(Registration);
+}
+
+static
+BOOLEAN
+NTAPI
+EtwpOkayToCloseRegistration(
+    _In_opt_ PEPROCESS Process,
+    _In_ PVOID Object,
+    _In_ HANDLE Handle,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PETWP_REGISTRATION Registration = Object;
+
+    UNREFERENCED_PARAMETER(PreviousMode);
+
+    /* The registering process's own handle unlists the provider even while copies of it are still open */
+    if (Process != NULL && Handle == Registration->Handle &&
+        HandleToUlong(PsGetProcessId(Process)) == Registration->ProcessId)
+    {
+        EtwpUnlistRegistration(Registration);
+    }
+    return TRUE;
 }
 
 static
@@ -119,6 +152,7 @@ EtwpInitializeRegistrations(VOID)
     Initializer.PoolType = NonPagedPoolNx;
     Initializer.DefaultNonPagedPoolCharge = sizeof(ETWP_REGISTRATION);
     Initializer.CloseProcedure = EtwpCloseRegistration;
+    Initializer.OkayToCloseProcedure = EtwpOkayToCloseRegistration;
     Initializer.DeleteProcedure = EtwpDeleteRegistration;
 
     return ObCreateObjectType(&Name, &Initializer, NULL, &EtwpRegistrationObjectType);
@@ -302,6 +336,7 @@ EtwpRegisterGuid(
     ExAcquirePushLockExclusive(&EtwpRegistrationLock);
     ASSERT(!Registration->Live);
     Registration->Live = TRUE;
+    Registration->Handle = Handle;
     EtwpUpdateRegistrationIdle(Registration);
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
