@@ -9,6 +9,7 @@ set(IDL_FLAGS ${OLD_IDL_FLAGS})
 list(APPEND SOURCE
     CertPrincipal.c
     ClientLocal.c
+    ContextBinding.c
     EmbeddedPointers.c
     ErrorRecords.c
     InterfaceGroup.c

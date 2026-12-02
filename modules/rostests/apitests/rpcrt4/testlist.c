@@ -10,6 +10,7 @@
 
 extern void func_CertPrincipal(void);
 extern void func_ClientLocal(void);
+extern void func_ContextBinding(void);
 extern void func_EmbeddedPointers(void);
 extern void func_ErrorRecords(void);
 extern void func_InterfaceGroup(void);
@@ -22,6 +23,7 @@ const struct test winetest_testlist[] =
 {
     { "CertPrincipal", func_CertPrincipal },
     { "ClientLocal", func_ClientLocal },
+    { "ContextBinding", func_ContextBinding },
     { "EmbeddedPointers", func_EmbeddedPointers },
     { "ErrorRecords", func_ErrorRecords },
     { "InterfaceGroup", func_InterfaceGroup },
