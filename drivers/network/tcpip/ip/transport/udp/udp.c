@@ -8,6 +8,7 @@
  *   CSH 01/08-2000 Created
  */
 
+#include <ntifs.h>
 #include "precomp.h"
 
 #include <icmp.h>
@@ -37,7 +38,8 @@ typedef struct _UDP_DEFERRED_DELIVERY
 static LIST_ENTRY UdpDeliveryQueue;
 static KSPIN_LOCK UdpDeliveryLock;
 static KEVENT UdpDeliveryEvent;
-static PKTHREAD UdpDeliveryThread;
+static HANDLE UdpDeliveryThread;
+static BOOLEAN UdpDeliverySynchronous;
 static BOOLEAN UdpDeliveryStop;
 static ULONG UdpDeliveryQueuedBytes;
 static LONG UDPInDatagrams;
@@ -1031,6 +1033,7 @@ UdpDeliveryWorkerThread(PVOID Context)
             KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
             if (IsListEmpty(&UdpDeliveryQueue))
             {
+                Stop = UdpDeliveryStop;
                 KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
                 break;
             }
@@ -1054,9 +1057,6 @@ UdpDeliveryWorkerThread(PVOID Context)
             ExFreePoolWithTag(Delivery, DATAGRAM_QUEUE_TAG);
         }
 
-        KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
-        Stop = UdpDeliveryStop;
-        KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
         if (Stop)
             break;
     }
@@ -1069,15 +1069,15 @@ UDPStopDeliveryThread(VOID)
 {
     KIRQL OldIrql;
 
-    if (!UdpDeliveryThread)
+    if (UdpDeliverySynchronous)
         return;
 
     KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
     UdpDeliveryStop = TRUE;
     KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
     KeSetEvent(&UdpDeliveryEvent, 0, FALSE);
-    KeWaitForSingleObject(UdpDeliveryThread, Executive, KernelMode, FALSE, NULL);
-    ObDereferenceObject(UdpDeliveryThread);
+    ZwWaitForSingleObject(UdpDeliveryThread, FALSE, NULL);
+    ZwClose(UdpDeliveryThread);
     UdpDeliveryThread = NULL;
 }
 
@@ -1103,7 +1103,7 @@ UDPDeferDelivery(
     KIRQL OldIrql;
     BOOLEAN Drop = FALSE;
 
-    if (!UdpDeliveryThread)
+    if (UdpDeliverySynchronous)
         return UdpDeferUnavailable;
 
     Delivery = ExAllocatePoolWithTag(NonPagedPool,
@@ -1441,7 +1441,7 @@ NTSTATUS UDPStartup(
  */
 {
   NTSTATUS Status;
-  HANDLE ThreadHandle;
+  OBJECT_ATTRIBUTES Attributes;
 
   RtlZeroMemory(&UDPStats, sizeof(UDP_STATISTICS));
 
@@ -1452,13 +1452,10 @@ NTSTATUS UDPStartup(
   UdpDeliveryQueuedBytes = 0;
   UdpDeliveryThread = NULL;
 
-  if (PsCreateSystemThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL,
-                           UdpDeliveryWorkerThread, NULL) == STATUS_SUCCESS)
-  {
-      ObReferenceObjectByHandle(ThreadHandle, THREAD_ALL_ACCESS, NULL, KernelMode,
-                                (PVOID *)&UdpDeliveryThread, NULL);
-      ZwClose(ThreadHandle);
-  }
+  InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+  Status = PsCreateSystemThread(&UdpDeliveryThread, SYNCHRONIZE, &Attributes, NULL, NULL,
+                                UdpDeliveryWorkerThread, NULL);
+  UdpDeliverySynchronous = !NT_SUCCESS(Status);
 
   Status = PortsStartup( &UDPPorts, 1, UDP_STARTING_PORT + UDP_DYNAMIC_PORTS );
 
@@ -1489,13 +1486,13 @@ NTSTATUS UDPShutdown(
   if (!UDPInitialized)
       return STATUS_SUCCESS;
 
-  PortsShutdown( &UDPPorts );
   WfpShimRegister(NULL);
 
   /* Deregister this protocol with IP layer */
   IPRegisterProtocol(IPPROTO_UDP, NULL);
 
   UDPStopDeliveryThread();
+  PortsShutdown( &UDPPorts );
 
   UDPInitialized = FALSE;
 
