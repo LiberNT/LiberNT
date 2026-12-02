@@ -1,5 +1,6 @@
 
 #include <math.h>
+#include <stdint.h>
 
 #ifdef _MSC_VER
 #pragma function(expf)
@@ -11,5 +12,13 @@ __cdecl
 expf(
     _In_ float x)
 {
+    union { float f; uint32_t i; } u = { x };
+
+    if ((u.i & 0x7fffffffU) > 0x7f800000U)
+    {
+        u.i |= 0x00400000U;
+        return u.f;
+    }
+
     return (float)exp((double)x);
 }

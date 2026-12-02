@@ -2620,6 +2620,7 @@ struct wined3d_adapter
     char wddm_driver[512];
     char wddm_description[512];
     BOOL wddm_identifier_queried;
+    BOOL software_rasterizer;
 #endif
     UINT64 vram_bytes_used;
     GUID driver_uuid;
@@ -5164,6 +5165,7 @@ static inline bool wined3d_map_persistent(void)
 extern CRITICAL_SECTION wined3d_command_cs;
 
 #if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+BOOL wined3d_get_first_wddm_adapter_luid(LUID *luid);
 void wined3d_get_wddm_adapter_identifier(D3DKMT_HANDLE kmt_adapter,
         struct wined3d_adapter_identifier *identifier);
 #endif

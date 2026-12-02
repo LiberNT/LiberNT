@@ -58,8 +58,6 @@ PspSendJobMessageLocked(
     PAGED_CODE();
     ASSERT(ExIsResourceAcquiredSharedLite(&Job->JobLock));
 
-    UNREFERENCED_PARAMETER(Quota);
-
     if (Job->CompletionPort == NULL) return STATUS_SUCCESS;
 
     return IoSetIoCompletion(Job->CompletionPort,
@@ -67,7 +65,7 @@ PspSendJobMessageLocked(
                              CompletionValue,
                              STATUS_SUCCESS,
                              Message,
-                             TRUE);
+                             Quota);
 }
 
 /*
@@ -425,6 +423,9 @@ PspDeleteJob(
 
     PAGED_CODE();
 
+    ASSERT(IsListEmpty(&Job->ProcessListHead));
+    ASSERT(IsListEmpty(&Job->ChildJobListHead));
+
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&PspJobListLock, TRUE);
     if (Job->JobLinks.Flink != NULL) RemoveEntryList(&Job->JobLinks);
@@ -560,7 +561,7 @@ PspAssignProcessToJob(
     {
         ExAcquireResourceSharedLite(&Job->JobLock, TRUE);
 
-        if (Job->CloseDone || Job->DisallowNewProcesses)
+        if (Job->DisallowNewProcesses)
         {
             Status = STATUS_INVALID_PARAMETER;
         }

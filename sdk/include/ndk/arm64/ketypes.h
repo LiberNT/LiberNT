@@ -1081,7 +1081,7 @@ KeGetCurrentPrcb(VOID)
 #define KeGetCurrentIrql() \
     __extension__ ({ \
         ULONG _ci_irql; \
-        __asm__ __volatile__("ldrb %w0, [x18, #" ARM64_KPCR_STRINGIFY(ARM64_KPCR_CURRENT_IRQL) "]" \
+        __asm__ __volatile__("ldrb %w0, [x18, #" ARM64_KPCR_STRINGIFY(ARM64_KPCR_CURRENT_IRQL) "]\n\tnop" \
                              : "=r"(_ci_irql) :: "memory"); \
         (KIRQL)_ci_irql; \
     })
@@ -1109,7 +1109,7 @@ _KeIsExecutingDpc(VOID)
 #define _KeGetCurrentThread() \
     __extension__ ({ \
         PKTHREAD _ct_thread; \
-        __asm__ __volatile__("ldr %0, [x18, #" ARM64_KPCR_STRINGIFY(ARM64_KPCR_PRCB_CURRENT_THREAD) "]" \
+        __asm__ __volatile__("ldr %0, [x18, #" ARM64_KPCR_STRINGIFY(ARM64_KPCR_PRCB_CURRENT_THREAD) "]\n\tnop" \
                              : "=r"(_ct_thread) :: "memory"); \
         _ct_thread; \
     })

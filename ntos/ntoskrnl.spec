@@ -15,6 +15,7 @@
 @ stdcall CcGetDirtyPages(ptr ptr ptr ptr)
 @ stdcall CcGetFileObjectFromBcb(ptr)
 @ stdcall CcGetFileObjectFromSectionPtrs(ptr)
+@ stdcall CcGetFileObjectFromSectionPtrsRef(ptr)
 @ stdcall CcGetFlushedValidData(ptr long)
 @ stdcall CcGetLsnForFileObject(ptr ptr)
 @ stdcall CcInitializeCacheMap(ptr ptr long ptr ptr)
@@ -1859,7 +1860,7 @@
 @ stdcall -arch=win64 NtWriteFileGather()
 @ stdcall ObDereferenceObjectDeferDelete(ptr)
 @ stdcall -arch=win64 ObDuplicateObject()
-@ stdcall -arch=win64 ObIsKernelHandle()
+@ stdcall ObIsKernelHandle(ptr)
 @ stdcall -arch=win64 ObReferenceObjectSafe()
 @ stdcall -arch=win64 PsReferenceProcessFilePointer()
 @ stdcall -arch=win64 PsResumeProcess()
@@ -1876,7 +1877,7 @@
 @ stdcall -arch=win64 RtlCultureNameToLCID()
 @ stdcall RtlDowncaseUnicodeChar(long)
 @ stdcall RtlDuplicateUnicodeString(long ptr ptr)
-@ stdcall -arch=win64 RtlFindExportedRoutineByName()
+@ stdcall RtlFindExportedRoutineByName(ptr str)
 @ stdcall -arch=win64 RtlFindNextForwardRunSet()
 @ stdcall -arch=win64 RtlFirstFreeAce()
 @ stdcall -arch=win64 RtlFormatMessage()
@@ -2021,24 +2022,23 @@
 @ stub -arch=win64 CarSetCustomIdInRuleOverride
 @ stub -arch=win64 CarSetCustomRuleIdRange
 @ stub -arch=win64 CcAddDirtyPagesToExternalCache
-@ stub -arch=win64 CcAsyncCopyRead
+@ stdcall -arch=win64 CcAsyncCopyRead(ptr ptr long long ptr ptr ptr ptr)
 @ stub -arch=win64 CcDeductDirtyPagesFromExternalCache
-@ stub -arch=win64 CcErrorCallbackRoutine
+@ stdcall -arch=win64 CcErrorCallbackRoutine(ptr)
 @ stub -arch=win64 CcFlushCacheToLsn
 @ stub -arch=win64 CcGetCachedDirtyPageCountForFile
-@ stub -arch=win64 CcGetFileObjectFromSectionPtrsRef
 @ stub -arch=win64 CcGetNumberOfMappedPages
-@ stub -arch=win64 CcInitializeCacheMapEx
-@ stub -arch=win64 CcInitializeCacheMapEx2
-@ stub -arch=win64 CcIsCacheManagerCallbackNeeded
-@ stub -arch=win64 CcIsThereDirtyDataEx
+@ stdcall -arch=win64 CcInitializeCacheMapEx(ptr ptr long ptr ptr long)
+@ stdcall -arch=win64 CcInitializeCacheMapEx2(ptr ptr long ptr ptr long)
+@ stdcall -arch=win64 CcIsCacheManagerCallbackNeeded(long)
+@ stdcall -arch=win64 CcIsThereDirtyDataEx(ptr ptr)
 @ stub -arch=win64 CcIsThereDirtyLoggedPages
 @ stub -arch=win64 CcRegisterExternalCache
-@ stub -arch=win64 CcScheduleReadAheadEx
-@ stub -arch=win64 CcSetFileSizesEx
+@ stdcall -arch=win64 CcScheduleReadAheadEx(ptr ptr long ptr)
+@ stdcall -arch=win64 CcSetFileSizesEx(ptr ptr)
 @ stub -arch=win64 CcSetLogHandleForFileEx
 @ stub -arch=win64 CcSetLoggedDataThreshold
-@ stub -arch=win64 CcSetParallelFlushFile
+@ stdcall -arch=win64 CcSetParallelFlushFile(ptr long)
 @ stub -arch=win64 CcSetReadAheadGranularityEx
 @ stub -arch=win64 CcTestControl
 @ stub -arch=win64 CcUnmapFileOffsetFromSystemCache
@@ -2122,19 +2122,19 @@
 @ stub -arch=win64 ExCancelDpcEventWait
 @ stdcall -version=0x603+ ExCancelTimer(ptr ptr)
 @ stub -arch=win64 ExCleanupAutoExpandPushLock
-@ stub -arch=win64 ExCleanupRundownProtectionCacheAware
+@ stdcall -arch=win64 ExCleanupRundownProtectionCacheAware(ptr)
 @ stub -arch=win64 ExConvertFastResourceExclusiveToShared
 @ stub -arch=win64 ExConvertPushLockExclusiveToShared
 @ stub -arch=win64 ExCreateDpcEvent
-@ stub -arch=win64 ExCreatePool
+@ stdcall -arch=win64 ExCreatePool(long ptr ptr ptr)
 @ stub -arch=win64 ExDeleteDpcEvent
 @ stdcall ExDeleteFastResource(ptr) ExpDeleteFastResource
 @ stdcall -version=0x603+ ExDeleteTimer(ptr long long ptr)
-@ stub -arch=win64 ExDestroyPool
+@ stdcall -arch=win64 ExDestroyPool(ptr)
 @ stub -arch=win64 ExDisownFastResource
 @ stub -arch=win64 ExEnterPriorityRegionAndAcquireResourceExclusive
 @ stdcall ExEnterPriorityRegionAndAcquireResourceShared(ptr) ExpEnterPriorityRegionAndAcquireResourceShared
-@ stub -arch=win64 ExEnumerateSystemFirmwareTables
+@ stdcall -arch=win64 ExEnumerateSystemFirmwareTables(long ptr long ptr)
 @ stub -arch=win64 ExFetchLicenseData
 @ stub -arch=win64 ExFreeAutoExpandPushLock
 @ stub -arch=win64 ExFreeCacheAwarePushLock
@@ -2153,7 +2153,7 @@
 @ stub -arch=win64 ExInitializeFastResourceAcquired
 @ stdcall ExInitializePushLock(ptr)
 @ stub -arch=win64 ExInitializeResourceLite2
-@ stub -arch=win64 ExInitializeRundownProtectionCacheAwareEx
+@ stdcall -arch=win64 ExInitializeRundownProtectionCacheAwareEx(ptr long)
 @ stdcall ExIsFastResourceContended(ptr) ExpIsFastResourceContended
 @ stdcall ExIsFastResourceHeld(ptr) ExpIsFastResourceHeld
 @ stdcall ExIsFastResourceHeldExclusive(ptr) ExpIsFastResourceHeldExclusive
@@ -2165,7 +2165,7 @@
 @ stdcall -arch=win64 ExQueryTimerResolution(ptr ptr ptr)
 @ stdcall -arch=win64 ExQueryWnfStateData(ptr ptr ptr ptr)
 @ stub -arch=win64 ExQueueDpcEventWait
-@ stub -arch=win64 ExRcuFreePool
+@ stdcall -arch=win64 ExRcuFreePool(ptr ptr)
 @ stdcall -arch=arm64 ExRealTimeIsUniversal()
 @ stub -arch=win64 ExRegisterBootDevice
 @ stub -arch=win64 ExRegisterExtension
@@ -2189,8 +2189,8 @@
 @ stdcall ExReleaseSpinLockExclusiveFromDpcLevel(ptr)
 @ stdcall ExReleaseSpinLockShared(ptr long)
 @ stdcall ExReleaseSpinLockSharedFromDpcLevel(ptr)
-@ stub -arch=win64 ExSecurePoolUpdate
-@ stub -arch=win64 ExSecurePoolValidate
+@ stdcall -arch=win64 ExSecurePoolUpdate(ptr long ptr ptr ptr ptr ptr)
+@ stdcall -arch=win64 ExSecurePoolValidate(ptr long ptr ptr)
 @ stdcall ExSetFirmwareEnvironmentVariable(ptr ptr ptr long long)
 @ stub -arch=win64 ExSetLicenseTamperState
 @ stdcall ExSetResourceOwnerPointerEx(ptr ptr long)
@@ -2225,20 +2225,20 @@
 @ stdcall FsRtlAcknowledgeEcp(ptr)
 @ stub -arch=win64 FsRtlAcquireEofLock
 @ stub -arch=win64 FsRtlAcquireHeaderMutex
-@ stub -arch=win64 FsRtlAddBaseMcbEntryEx
-@ stub -arch=win64 FsRtlAddToTunnelCacheEx
-@ stub -arch=win64 FsRtlAllocateAePushLock
+@ stdcall -arch=win64 FsRtlAddBaseMcbEntryEx(ptr int64 int64 int64)
+@ stdcall -arch=win64 FsRtlAddToTunnelCacheEx(ptr int64 ptr ptr long long ptr)
+@ stdcall -arch=win64 FsRtlAllocateAePushLock(long long)
 @ stdcall FsRtlAllocateExtraCreateParameter(ptr long long ptr long ptr)
 @ stdcall FsRtlAllocateExtraCreateParameterFromLookasideList(ptr long long ptr ptr ptr)
 @ stdcall FsRtlAllocateExtraCreateParameterList(long ptr)
 @ stdcall FsRtlCancellableWaitForMultipleObjects(long ptr long ptr ptr ptr)
 @ stdcall FsRtlCancellableWaitForSingleObject(ptr ptr ptr)
-@ stub -arch=win64 FsRtlChangeBackingFileObject
-@ stub -arch=win64 FsRtlCheckFileSystemFilterCallbacksRegistered
-@ stub -arch=win64 FsRtlCheckOplockEx2
-@ stub -arch=win64 FsRtlCheckOplockForFsFilterCallback
-@ stub -arch=win64 FsRtlCheckUpperOplock
-@ stub -arch=win64 FsRtlCurrentOplock
+@ stdcall -arch=win64 FsRtlChangeBackingFileObject(ptr ptr long long)
+@ stdcall -arch=win64 FsRtlCheckFileSystemFilterCallbacksRegistered(ptr)
+@ stdcall -arch=win64 FsRtlCheckOplockEx2(ptr ptr long long ptr ptr ptr int64 ptr ptr)
+@ stdcall -arch=win64 FsRtlCheckOplockForFsFilterCallback(ptr ptr long)
+@ stdcall -arch=win64 FsRtlCheckUpperOplock(ptr long ptr ptr ptr long)
+@ stdcall -arch=win64 FsRtlCurrentOplock(ptr)
 @ stub -arch=win64 FsRtlDedupChangeInit
 @ stub -arch=win64 FsRtlDedupChangeLogOverwriteOrFree
 @ stub -arch=win64 FsRtlDedupChangeLogWrite
@@ -2246,67 +2246,67 @@
 @ stdcall FsRtlDeleteExtraCreateParameterLookasideList(ptr long)
 @ stub -arch=win64 FsRtlDisallowLegacyFilterOnDevice
 @ stdcall FsRtlFindExtraCreateParameter(ptr ptr ptr ptr)
-@ stub -arch=win64 FsRtlFindInTunnelCacheEx
-@ stub -arch=win64 FsRtlFreeAePushLock
+@ stdcall -arch=win64 FsRtlFindInTunnelCacheEx(ptr int64 ptr ptr ptr long ptr ptr)
+@ stdcall -arch=win64 FsRtlFreeAePushLock(ptr)
 @ stdcall FsRtlFreeExtraCreateParameter(ptr)
 @ stdcall FsRtlFreeExtraCreateParameterList(ptr)
-@ stub -arch=win64 FsRtlGetCurrentProcessLoaderList
+@ stdcall -arch=win64 FsRtlGetCurrentProcessLoaderList()
 @ stub -arch=win64 FsRtlGetDirectImageOriginalBase
 @ stub -arch=win64 FsRtlGetFileExtents
 @ stub -arch=win64 FsRtlGetFileNameInformation
 @ stub -arch=win64 FsRtlGetIoAtEof
-@ stub -arch=win64 FsRtlGetSupportedFeatures
-@ stub -arch=win64 FsRtlGetVirtualDiskNestingLevel
+@ stdcall -arch=win64 FsRtlGetSupportedFeatures(ptr ptr)
+@ stdcall -arch=win64 FsRtlGetVirtualDiskNestingLevel(ptr ptr ptr)
 @ stub -arch=win64 FsRtlHeatInit
 @ stub -arch=win64 FsRtlHeatLogIo
 @ stub -arch=win64 FsRtlHeatLogTierMove
 @ stub -arch=win64 FsRtlHeatUninit
-@ stub -arch=win64 FsRtlIncrementCcFastMdlReadWait
+@ stdcall -arch=win64 FsRtlIncrementCcFastMdlReadWait()
 @ stdcall FsRtlInitExtraCreateParameterLookasideList(ptr long ptr long)
-@ stub -arch=win64 FsRtlInitializeBaseMcbEx
+@ stdcall -arch=win64 FsRtlInitializeBaseMcbEx(ptr long long)
 @ stub -arch=win64 FsRtlInitializeEofLock
 @ stdcall FsRtlInitializeExtraCreateParameter(ptr long ptr long ptr ptr)
 @ stdcall FsRtlInitializeExtraCreateParameterList(ptr)
 @ stdcall FsRtlInsertExtraCreateParameter(ptr ptr)
 @ stdcall FsRtlInsertPerFileContext(ptr ptr)
 @ stub -arch=win64 FsRtlInsertPerFileContextWithReserve
-@ stub -arch=win64 FsRtlIs32BitProcess
-@ stub -arch=win64 FsRtlIsDaxVolume
+@ stdcall -arch=win64 FsRtlIs32BitProcess(ptr)
+@ stdcall -arch=win64 FsRtlIsDaxVolume(ptr)
 @ stdcall FsRtlIsEcpAcknowledged(ptr)
 @ stdcall FsRtlIsEcpFromUserMode(ptr)
-@ stub -arch=win64 FsRtlIsExtentDangling
-@ stub -arch=win64 FsRtlIsMobileOS
-@ stub -arch=win64 FsRtlIsNameInUnUpcasedExpression
-@ stub -arch=win64 FsRtlIsNonEmptyDirectoryReparsePointAllowed
-@ stub -arch=win64 FsRtlIsSystemPagingFile
-@ stub -arch=win64 FsRtlIssueDeviceIoControl
-@ stub -arch=win64 FsRtlKernelFsControlFile
-@ stub -arch=win64 FsRtlLogCcFlushError
+@ stdcall -arch=win64 FsRtlIsExtentDangling(long long long)
+@ stdcall -arch=win64 FsRtlIsMobileOS()
+@ stdcall -arch=win64 FsRtlIsNameInUnUpcasedExpression(ptr ptr long ptr)
+@ stdcall -arch=win64 FsRtlIsNonEmptyDirectoryReparsePointAllowed(long)
+@ stdcall -arch=win64 FsRtlIsSystemPagingFile(ptr)
+@ stdcall -arch=win64 FsRtlIssueDeviceIoControl(ptr long long ptr long ptr long ptr)
+@ stdcall -arch=win64 FsRtlKernelFsControlFile(ptr long ptr long ptr long ptr)
+@ stdcall -arch=win64 FsRtlLogCcFlushError(ptr ptr ptr long long)
 @ stdcall FsRtlLookupPerFileContext(ptr ptr ptr)
-@ stub -arch=win64 FsRtlMdlReadEx
-@ stub -arch=win64 FsRtlMupGetProviderIdFromName
-@ stub -arch=win64 FsRtlMupGetProviderInfoFromFileObject
-@ stub -arch=win64 FsRtlNotifyCleanupAll
+@ stdcall -arch=win64 FsRtlMdlReadEx(ptr ptr long long ptr ptr)
+@ stdcall -arch=win64 FsRtlMupGetProviderIdFromName(ptr ptr)
+@ stdcall -arch=win64 FsRtlMupGetProviderInfoFromFileObject(ptr long ptr ptr)
+@ stdcall -arch=win64 FsRtlNotifyCleanupAll(ptr ptr)
 @ stub -arch=win64 FsRtlNotifyFilterChangeDirectoryLite
 @ stub -arch=win64 FsRtlNotifyFilterReportChangeLite
 @ stub -arch=win64 FsRtlNotifyFilterReportChangeLiteEx
-@ stub -arch=win64 FsRtlNotifyVolumeEventEx
+@ stdcall -arch=win64 FsRtlNotifyVolumeEventEx(ptr long ptr)
 @ stub -arch=win64 FsRtlOpenFileSystemRegistryKeyFromFsGuid
-@ stub -arch=win64 FsRtlOplockBreakH2
-@ stub -arch=win64 FsRtlOplockBreakToNoneEx
-@ stub -arch=win64 FsRtlOplockFsctrlEx
-@ stub -arch=win64 FsRtlOplockGetAnyBreakOwnerProcess
-@ stub -arch=win64 FsRtlOplockKeysEqual
-@ stub -arch=win64 FsRtlPrepareMdlWriteEx
+@ stdcall -arch=win64 FsRtlOplockBreakH2(ptr ptr long ptr ptr ptr ptr ptr)
+@ stdcall -arch=win64 FsRtlOplockBreakToNoneEx(ptr ptr long ptr ptr ptr)
+@ stdcall -arch=win64 FsRtlOplockFsctrlEx(ptr ptr long long)
+@ stdcall -arch=win64 FsRtlOplockGetAnyBreakOwnerProcess(ptr)
+@ stdcall -arch=win64 FsRtlOplockKeysEqual(ptr ptr)
+@ stdcall -arch=win64 FsRtlPrepareMdlWriteEx(ptr ptr long long ptr ptr)
 @ stdcall FsRtlPrepareToReuseEcp(ptr)
-@ stub -arch=win64 FsRtlQueryCachedVdl
-@ stub -arch=win64 FsRtlQueryInformationFile
+@ stdcall -arch=win64 FsRtlQueryCachedVdl(ptr ptr)
+@ stdcall -arch=win64 FsRtlQueryInformationFile(ptr ptr long long ptr)
 @ cdecl FsRtlQueryKernelEaFile(ptr ptr long long ptr long ptr long ptr)
-@ stub -arch=win64 FsRtlQueryMaximumVirtualDiskNestingLevel
+@ stdcall -arch=win64 FsRtlQueryMaximumVirtualDiskNestingLevel()
 @ stub -arch=win64 FsRtlRegisterFltMgrCalls
 @ stub -arch=win64 FsRtlRegisterMupCalls
-@ stub -arch=win64 FsRtlRegisterUncProviderEx
-@ stub -arch=win64 FsRtlRegisterUncProviderEx2
+@ stdcall FsRtlRegisterUncProviderEx(ptr ptr ptr long)
+@ stdcall FsRtlRegisterUncProviderEx2(ptr ptr ptr ptr)
 @ stub -arch=win64 FsRtlReleaseEofLock
 @ stub -arch=win64 FsRtlReleaseFileNameInformation
 @ stub -arch=win64 FsRtlReleaseHeaderMutex
@@ -2314,13 +2314,13 @@
 @ stdcall FsRtlRemovePerFileContext(ptr ptr ptr)
 @ stub -arch=win64 FsRtlRemovePerFileContextWithReserve
 @ stub -arch=win64 FsRtlSendModernAppTermination
-@ stub -arch=win64 FsRtlSetDriverBacking
+@ stdcall -arch=win64 FsRtlSetDriverBacking(ptr long)
 @ stdcall FsRtlSetEcpListIntoIrp(ptr ptr)
 @ cdecl FsRtlSetKernelEaFile(ptr ptr long)
 @ stdcall FsRtlTeardownPerFileContexts(ptr)
 @ stub -arch=win64 FsRtlTryToAcquireHeaderMutex
-@ stub -arch=win64 FsRtlUpperOplockFsctrl
-@ stub -arch=win64 FsRtlVolumeDeviceToCorrelationId
+@ stdcall -arch=win64 FsRtlUpperOplockFsctrl(ptr ptr long long long)
+@ stdcall -arch=win64 FsRtlVolumeDeviceToCorrelationId(ptr ptr)
 @ stub -arch=arm64 HalFlushIoBuffers
 @ stub -arch=arm64 HviGetHardwareFeatures
 @ stub -arch=arm64 HviGetHypervisorFeatures
@@ -2346,11 +2346,11 @@
 @ stub -arch=win64 HvlQueryStartedProcessors
 @ stub -arch=win64 HvlReadPerformanceStateCounters
 @ stub -arch=win64 HvlRegisterInterruptCallback
-@ stub -arch=win64 HvlRegisterWheaErrorNotification
+@ stdcall -arch=win64 HvlRegisterWheaErrorNotification(ptr)
 @ stub -arch=win64 HvlSchedulerAssistAcknowledgeEvents
 @ stub -arch=win64 HvlUnmapDmaRanges
 @ stub -arch=win64 HvlUnregisterInterruptCallback
-@ stub -arch=win64 HvlUnregisterWheaErrorNotification
+@ stdcall -arch=win64 HvlUnregisterWheaErrorNotification(ptr)
 @ stub -arch=win64 HvlUpdatePerformanceStateCountersForLp
 @ stdcall InbvNotifyDisplayOwnershipChange(long)
 @ stdcall InbvSetVirtualFrameBuffer(ptr)
@@ -2358,153 +2358,153 @@
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)
 @ stdcall InbvDiscardBootScreen()
 @ stdcall InbvCopyBootScreen(ptr long long long)
-@ stub -arch=win64 InterlockedPushListSList
-@ stub -arch=win64 IoAcquireKsrPersistentMemory
-@ stub -arch=win64 IoAcquireKsrPersistentMemoryEx
+@ stdcall -arch=win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
+@ stdcall -arch=win64 IoAcquireKsrPersistentMemory(ptr ptr ptr ptr)
+@ stdcall -arch=win64 IoAcquireKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 IoAddBugcheckTriageThread
 @ stub -arch=win64 IoAdjustStackSizeForRedirection
 @ stdcall IoAllocateIrpEx(ptr long long)
 @ stub -arch=win64 IoAllocateMiniCompletionPacket
-@ stub -arch=win64 IoAllocateSfioStreamIdentifier
-@ stub -arch=win64 IoApplyPriorityInfoThread
+@ stdcall -arch=win64 IoAllocateSfioStreamIdentifier(ptr long ptr ptr)
+@ stdcall -arch=win64 IoApplyPriorityInfoThread(ptr ptr ptr)
 @ stub -arch=win64 IoBoostThreadIo
 @ stub -arch=win64 IoCancelMiniCompletionPacket
-@ stub -arch=win64 IoCheckFileObjectOpenedAsCopyDestination
-@ stub -arch=win64 IoCheckFileObjectOpenedAsCopySource
-@ stub -arch=win64 IoCheckLinkShareAccess
+@ stdcall -arch=win64 IoCheckFileObjectOpenedAsCopyDestination(ptr)
+@ stdcall -arch=win64 IoCheckFileObjectOpenedAsCopySource(ptr)
+@ stdcall -arch=win64 IoCheckLinkShareAccess(long long ptr ptr ptr long)
 @ stub -arch=win64 IoCheckRedirectionTrustLevel
-@ stub -arch=win64 IoCheckShareAccessEx
+@ stdcall -arch=win64 IoCheckShareAccessEx(long long ptr ptr long ptr)
 @ stdcall IoCleanupIrp(ptr)
 @ stdcall IoClearActivityIdThread(ptr)
 @ stub -arch=win64 IoClearAdapterCryptoEngineExtension
-@ stub -arch=win64 IoClearFsTrackOffsetState
+@ stdcall -arch=win64 IoClearFsTrackOffsetState(ptr)
 @ stdcall IoClearIrpExtraCreateParameter(ptr)
 @ stub -arch=win64 IoComputeRedirectionTrustLevel
 @ stub -arch=win64 IoConvertFileHandleToKernelHandle
 @ stub -arch=win64 IoCopyDeviceObjectHint
 @ stub -arch=win64 IoCreateArcName
-@ stub -arch=win64 IoCreateDriverProxyExtension
+@ stdcall -arch=win64 IoCreateDriverProxyExtension(ptr long ptr)
 @ stdcall IoCreateFileEx(ptr long ptr ptr ptr long long long long ptr long long ptr long ptr)
-@ stub -arch=win64 IoCreateStreamFileObjectEx2
+@ stdcall -arch=win64 IoCreateStreamFileObjectEx2(ptr ptr ptr ptr ptr)
 @ stub -arch=win64 IoCreateSymbolicLink2
 @ stdcall IoCreateSystemThread(ptr ptr long ptr ptr ptr ptr ptr)
-@ stub -arch=win64 IoDecrementKeepAliveCount
-@ stub -arch=win64 IoDriverProxyCreateHotSwappableWorkerThread
+@ stdcall -arch=win64 IoDecrementKeepAliveCount(ptr ptr)
+@ stdcall -arch=win64 IoDriverProxyCreateHotSwappableWorkerThread(ptr ptr long ptr ptr ptr ptr)
 @ stub -arch=win64 IoDuplicateDependency
-@ stub -arch=win64 IoEnumerateKsrPersistentMemoryEx
-@ stub -arch=win64 IoFreeKsrPersistentMemory
+@ stdcall -arch=win64 IoEnumerateKsrPersistentMemoryEx(ptr ptr ptr ptr ptr)
+@ stdcall -arch=win64 IoFreeKsrPersistentMemory(ptr)
 @ stub -arch=win64 IoFreeMiniCompletionPacket
-@ stub -arch=win64 IoFreeSfioStreamIdentifier
+@ stdcall -arch=win64 IoFreeSfioStreamIdentifier(ptr ptr)
 @ stdcall IoGetActivityIdIrp(ptr ptr)
 @ stdcall IoGetActivityIdThread()
 @ stub -arch=win64 IoGetAdapterCryptoEngineExtension
 @ stdcall -arch=win64 IoGetAffinityInterrupt(ptr ptr)
-@ stub -arch=win64 IoGetBootDiskInformationLite
-@ stub -arch=win64 IoGetContainerInformation
-@ stub -arch=win64 IoGetCopyInformationExtension
+@ stdcall -arch=win64 IoGetBootDiskInformationLite(ptr)
+@ stdcall -arch=win64 IoGetContainerInformation(long ptr ptr long)
+@ stdcall -arch=win64 IoGetCopyInformationExtension(ptr ptr)
 @ stdcall IoGetDeviceDirectory(ptr long long ptr ptr)
 @ stdcall IoGetDeviceInterfacePropertyData(ptr ptr long long long ptr ptr ptr)
 @ stdcall IoGetDeviceNumaNode(ptr ptr)
 @ stdcall IoGetDriverDirectory(ptr long long ptr)
-@ stub -arch=win64 IoGetDriverProxyEndpointWrapper
-@ stub -arch=win64 IoGetDriverProxyFeatures
-@ stub -arch=win64 IoGetFsTrackOffsetState
-@ stub -arch=win64 IoGetFsZeroingOffset
+@ stdcall -arch=win64 IoGetDriverProxyEndpointWrapper(ptr long)
+@ stdcall -arch=win64 IoGetDriverProxyFeatures(ptr ptr)
+@ stdcall -arch=win64 IoGetFsTrackOffsetState(ptr ptr ptr)
+@ stdcall -arch=win64 IoGetFsZeroingOffset(ptr ptr)
 @ stub -arch=win64 IoGetGenericIrpExtension
-@ stub -arch=win64 IoGetInitiatorProcess
-@ stub -arch=win64 IoGetIoAttributionHandle
+@ stdcall -arch=win64 IoGetInitiatorProcess(ptr)
+@ stdcall -arch=win64 IoGetIoAttributionHandle(ptr ptr)
 @ stdcall IoGetIommuInterface(long ptr)
 @ stdcall IoGetIommuInterfaceEx(long int64 ptr)
-@ stub -arch=win64 IoGetKsrPersistentMemoryBuffer
-@ stub -arch=win64 IoGetOplockKeyContext
-@ stub -arch=win64 IoGetOplockKeyContextEx
-@ stub -arch=win64 IoGetSfioStreamIdentifier
-@ stub -arch=win64 IoGetShadowFileInformation
-@ stub -arch=win64 IoGetSilo
-@ stub -arch=win64 IoGetSiloParameters
+@ stdcall -arch=win64 IoGetKsrPersistentMemoryBuffer(ptr ptr ptr)
+@ stdcall -arch=win64 IoGetOplockKeyContext(ptr)
+@ stdcall -arch=win64 IoGetOplockKeyContextEx(ptr)
+@ stdcall -arch=win64 IoGetSfioStreamIdentifier(ptr ptr)
+@ stdcall -arch=win64 IoGetShadowFileInformation(ptr)
+@ stdcall -arch=win64 IoGetSilo(ptr)
+@ stdcall -arch=win64 IoGetSiloParameters(ptr)
 @ stub -arch=win64 IoGetSymlinkSupportInformation
 @ stdcall IoGetTransactionParameterBlock(ptr)
-@ stub -arch=win64 IoIncrementKeepAliveCount
-@ stub -arch=win64 IoInitializeIrpEx
+@ stdcall -arch=win64 IoIncrementKeepAliveCount(ptr ptr)
+@ stdcall -arch=win64 IoInitializeIrpEx(ptr ptr long long)
 @ stub -arch=win64 IoInitializeMiniCompletionPacket
 @ stdcall IoInitializeWorkItem(ptr ptr)
-@ stub -arch=win64 IoIrpHasFsTrackOffsetExtensionType
+@ stdcall -arch=win64 IoIrpHasFsTrackOffsetExtensionType(ptr)
 @ stub -arch=win64 IoIsActivityTracingEnabled
-@ stub -arch=win64 IoIsFileObjectIgnoringSharing
-@ stub -arch=win64 IoIsInitiator32bitProcess
-@ stub -arch=win64 IoIsValidIrpStatus
-@ stub -arch=win64 IoMakeAssociatedIrpEx
-@ stub -arch=win64 IoMapKsrPersistentMemoryEx
+@ stdcall -arch=win64 IoIsFileObjectIgnoringSharing(ptr)
+@ stdcall -arch=win64 IoIsInitiator32bitProcess(ptr)
+@ stdcall -arch=win64 IoIsValidIrpStatus(long)
+@ stdcall -arch=win64 IoMakeAssociatedIrpEx(ptr ptr long)
+@ stdcall -arch=win64 IoMapKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr)
 @ stdcall IoOpenDriverRegistryKey(ptr long long long ptr)
 @ stdcall IoPropagateActivityIdToThread(ptr ptr ptr)
 @ stub -arch=win64 IoPropagateIrpExtension
 @ stub -arch=win64 IoPropagateIrpExtensionEx
 @ stdcall IoQueryFullDriverPath(ptr ptr)
-@ stub -arch=win64 IoQueryInformationByName
+@ stdcall -arch=win64 IoQueryInformationByName(ptr ptr ptr long long long ptr)
 @ stub -arch=arm64 IoQueryInterface
-@ stub -arch=win64 IoQueryKsrPersistentMemorySize
-@ stub -arch=win64 IoQueryKsrPersistentMemorySizeEx
+@ stdcall -arch=win64 IoQueryKsrPersistentMemorySize(ptr ptr ptr)
+@ stdcall -arch=win64 IoQueryKsrPersistentMemorySizeEx(ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 IoQueueWorkItemToNode
-@ stub -arch=win64 IoRecordIoAttribution
+@ stdcall -arch=win64 IoRecordIoAttribution(ptr ptr)
 @ stdcall IoRegisterBootDriverCallback(ptr ptr)
-@ stub -arch=win64 IoRegisterContainerNotification
-@ stub -arch=win64 IoRegisterDriverProxyEndpoints
-@ stub -arch=win64 IoRegisterFsRegistrationChangeMountAware
+@ stdcall -arch=win64 IoRegisterContainerNotification(long ptr ptr long ptr)
+@ stdcall -arch=win64 IoRegisterDriverProxyEndpoints(ptr ptr long ptr ptr)
+@ stdcall -arch=win64 IoRegisterFsRegistrationChangeMountAware(ptr ptr long)
 @ stub -arch=win64 IoRegisterIoTracking
 @ stub -arch=win64 IoRegisterPriorityCallback
 @ stub -arch=win64 IoRemoveIoCompletion
-@ stub -arch=win64 IoRemoveLinkShareAccess
-@ stub -arch=win64 IoRemoveLinkShareAccessEx
+@ stdcall -arch=win64 IoRemoveLinkShareAccess(ptr ptr ptr)
+@ stdcall -arch=win64 IoRemoveLinkShareAccessEx(ptr ptr ptr long)
 @ stdcall IoReplaceFileObjectName(ptr ptr long)
-@ stub -arch=win64 IoReplacePartitionUnit
+@ stdcall -arch=win64 IoReplacePartitionUnit(ptr ptr long)
 @ stdcall IoReportInterruptActive(ptr)
 @ stdcall IoReportInterruptInactive(ptr)
 @ stdcall IoReportRootDevice(ptr)
-@ stub -arch=win64 IoRequestDeviceEjectEx
-@ stub -arch=win64 IoRequestDeviceRemovalForReset
+@ stdcall -arch=win64 IoRequestDeviceEjectEx(ptr ptr ptr ptr)
+@ stdcall -arch=win64 IoRequestDeviceRemovalForReset(ptr long)
 @ stub -arch=win64 IoReserveDependency
-@ stub -arch=win64 IoReserveKsrPersistentMemory
-@ stub -arch=win64 IoReserveKsrPersistentMemoryEx
+@ stdcall -arch=win64 IoReserveKsrPersistentMemory(ptr ptr long long ptr)
+@ stdcall -arch=win64 IoReserveKsrPersistentMemoryEx(ptr ptr ptr ptr long long long ptr)
 @ stub -arch=win64 IoResolveDependency
 @ stdcall IoSetActivityIdIrp(ptr ptr)
 @ stdcall IoSetActivityIdThread(ptr)
 @ stub -arch=win64 IoSetAdapterCryptoEngineExtension
 @ stub -arch=win64 IoSetDependency
-@ stub -arch=win64 IoSetFileObjectIgnoreSharing
-@ stub -arch=win64 IoSetFsTrackOffsetState
-@ stub -arch=win64 IoSetFsZeroingOffset
-@ stub -arch=win64 IoSetFsZeroingOffsetRequired
+@ stdcall -arch=win64 IoSetFileObjectIgnoreSharing(ptr)
+@ stdcall -arch=win64 IoSetFsTrackOffsetState(ptr ptr int64)
+@ stdcall -arch=win64 IoSetFsZeroingOffset(ptr long)
+@ stdcall -arch=win64 IoSetFsZeroingOffsetRequired(ptr)
 @ stub -arch=win64 IoSetGenericIrpExtension
-@ stub -arch=win64 IoSetIoAttributionIrp
+@ stdcall -arch=win64 IoSetIoAttributionIrp(ptr ptr long)
 @ stub -arch=win64 IoSetIoCompletionEx
 @ stub -arch=win64 IoSetIoCompletionEx3
-@ stub -arch=win64 IoSetIoPriorityHint
+@ stdcall -arch=win64 IoSetIoPriorityHint(ptr long)
 @ stub -arch=win64 IoSetIoPriorityHintIntoFileObject
 @ stub -arch=win64 IoSetIoPriorityHintIntoThread
 @ stdcall IoSetIrpExtraCreateParameter(ptr ptr)
-@ stub -arch=win64 IoSetLinkShareAccess
-@ stub -arch=win64 IoSetShadowFileInformation
-@ stub -arch=win64 IoSetShareAccessEx
-@ stub -arch=win64 IoSizeOfIrpEx
+@ stdcall -arch=win64 IoSetLinkShareAccess(long long ptr ptr ptr long)
+@ stdcall -arch=win64 IoSetShadowFileInformation(ptr ptr ptr)
+@ stdcall -arch=win64 IoSetShareAccessEx(long long ptr ptr ptr)
+@ stdcall -arch=win64 IoSizeOfIrpEx(ptr long)
 @ stub -arch=win64 IoSizeofGenericIrpExtension
 @ stdcall IoSizeofWorkItem()
 @ stub -arch=win64 IoSteerInterrupt
 @ stub -arch=win64 IoTestDependency
-@ stub -arch=win64 IoTransferActivityId
-@ stub -arch=win64 IoTryQueueWorkItem
+@ stdcall -arch=win64 IoTransferActivityId(ptr ptr)
+@ stdcall -arch=win64 IoTryQueueWorkItem(ptr ptr long ptr)
 @ stdcall IoUninitializeWorkItem(ptr)
 @ stdcall IoUnregisterBootDriverCallback(ptr)
-@ stub -arch=win64 IoUnregisterContainerNotification
+@ stdcall -arch=win64 IoUnregisterContainerNotification(ptr)
 @ stub -arch=win64 IoUnregisterIoTracking
 @ stdcall IoUnregisterPlugPlayNotificationEx(ptr)
 @ stub -arch=win64 IoUnregisterPriorityCallback
-@ stub -arch=win64 IoUpdateLinkShareAccess
-@ stub -arch=win64 IoUpdateLinkShareAccessEx
-@ stub -arch=win64 IoVolumeDeviceNameToGuid
-@ stub -arch=win64 IoVolumeDeviceNameToGuidPath
+@ stdcall -arch=win64 IoUpdateLinkShareAccess(ptr ptr ptr)
+@ stdcall -arch=win64 IoUpdateLinkShareAccessEx(ptr ptr ptr long)
+@ stdcall -arch=win64 IoVolumeDeviceNameToGuid(ptr ptr)
+@ stdcall -arch=win64 IoVolumeDeviceNameToGuidPath(ptr ptr)
 @ stdcall IoWithinStackLimits(ptr ptr)
-@ stub -arch=win64 IoWriteKsrPersistentMemory
-@ stub -arch=win64 IofGetDriverProxyWrapperFromEndpoint
+@ stdcall -arch=win64 IoWriteKsrPersistentMemory(ptr ptr long)
+@ stdcall -arch=win64 IofGetDriverProxyWrapperFromEndpoint(ptr ptr ptr)
 @ stub -arch=arm64 KdAcquireDebuggerLock
 @ stub -arch=win64 KdDeregisterPowerHandler
 @ stub -arch=arm64 KdGetDebugDevice
@@ -2530,7 +2530,7 @@
 @ stdcall -arch=win64 KeComplementAffinityEx(ptr ptr)
 @ stdcall -arch=win64 KeComplementAffinityEx2(ptr ptr)
 @ stdcall KeConvertAuxiliaryCounterToPerformanceCounter(int64 ptr ptr)
-@ stub -arch=win64 KeConvertPerformanceCounterToAuxiliaryCounter
+@ stdcall -arch=win64 KeConvertPerformanceCounterToAuxiliaryCounter(int64 ptr ptr)
 @ stdcall -arch=win64 KeCopyAffinityEx(ptr ptr)
 @ stdcall -arch=win64 KeCopyAffinityEx2(ptr ptr)
 @ stdcall -arch=win64 KeCountSetBitsAffinityEx(ptr)
@@ -2596,9 +2596,9 @@
 @ stdcall -arch=win64 KeQueryTypeEvent(ptr)
 @ stdcall -arch=win64 KeQueryUnbiasedInterruptTime()
 @ stdcall KeQueryUnbiasedInterruptTimePrecise(ptr)
-@ stub -arch=win64 KeRcuReadLock
-@ stub -arch=win64 KeRcuReadUnlock
-@ stub -arch=win64 KeRcuSynchronize
+@ fastcall -arch=win64 KeRcuReadLock()
+@ fastcall -arch=win64 KeRcuReadUnlock()
+@ stdcall -arch=win64 KeRcuSynchronize()
 @ stdcall -arch=win64 KeRegisterProcessorChangeCallback(ptr ptr long)
 @ stdcall -arch=win64 KeReinitializeAffinityEx(ptr)
 @ stdcall -arch=win64 KeRemoveGroupAffinityEx(ptr long int64)
@@ -2620,11 +2620,11 @@
 @ stdcall -version=0x603+ -arch=arm64 KeSetTimer2(ptr int64 int64 ptr)
 @ stdcall -arch=win64,arm KeShouldYieldProcessor()
 @ stdcall -arch=win64 KeSizeOfAffinityEx(long)
-@ stub -arch=win64 KeSrcuAllocate
-@ stub -arch=win64 KeSrcuFree
-@ stub -arch=win64 KeSrcuReadLock
-@ stub -arch=win64 KeSrcuReadUnlock
-@ stub -arch=win64 KeSrcuSynchronize
+@ stdcall -arch=win64 KeSrcuAllocate(long)
+@ stdcall -arch=win64 KeSrcuFree(ptr)
+@ fastcall -arch=win64 KeSrcuReadLock(ptr ptr)
+@ fastcall -arch=win64 KeSrcuReadUnlock(ptr ptr)
+@ stdcall -arch=win64 KeSrcuSynchronize(ptr)
 @ stub -arch=arm64 KeStallWhileFrozen
 @ stub -arch=win64 KeStartDynamicProcessor
 @ stdcall -arch=win64 KeSubtractAffinityEx(ptr ptr ptr)
@@ -2646,56 +2646,56 @@
 @ stdcall -arch=win64 KseUnregisterShim(ptr ptr ptr)
 @ stub -arch=win64 LdrFindResourceEx_U
 @ stub -arch=win64 LdrResSearchResource
-@ stub -arch=win64 MmAddVerifierSpecialThunks
-@ stub -arch=win64 MmAllocateContiguousMemoryEx
+@ stdcall -arch=win64 MmAddVerifierSpecialThunks(ptr ptr long)
+@ stdcall -arch=win64 MmAllocateContiguousMemoryEx(ptr int64 int64 int64 long long ptr long long ptr)
 @ stdcall -arch=win64 MmAllocateContiguousMemorySpecifyCacheNode(long long long long long long long long long)
-@ stdcall -arch=win64 MmAllocateContiguousNodeMemory(long long long long long long long long long)
-@ stub -arch=win64 MmAllocateMappingAddressEx
+@ stdcall MmAllocateContiguousNodeMemory(long long long long long long long long long)
+@ stdcall -arch=win64 MmAllocateMappingAddressEx(long long long)
 @ stdcall MmAllocateMdlForIoSpace(ptr long ptr)
 @ stub -arch=win64 MmAllocateMemoryRanges
 @ stdcall -arch=win64 MmAllocateNodePagesForMdlEx(long long long long long long long long long long)
-@ stub -arch=win64 MmAllocatePartitionNodePagesForMdlEx
-@ stub -arch=win64 MmAreMdlPagesCached
+@ stdcall -arch=win64 MmAllocatePartitionNodePagesForMdlEx(int64 int64 int64 long long long long ptr)
+@ stdcall -arch=win64 MmAreMdlPagesCached(ptr)
 @ stub -arch=win64 MmChangeImageProtection
 @ stub -arch=win64 MmConfigureGraphicsPtes
 @ stdcall -arch=win32 MmCopyMemory(ptr int64 long long ptr)
 @ stdcall -arch=win64 MmCopyMemory(ptr int64 int64 long ptr)
 @ stdcall -arch=win64 MmForceSectionClosedEx(ptr long)
 @ stub -arch=win64 MmFreeMemoryRanges
-@ stub -arch=win64 MmFreePagesFromMdlEx
-@ stub -arch=win64 MmGetCacheAttribute
-@ stub -arch=win64 MmGetCacheAttributeEx
-@ stub -arch=win64 MmGetMaximumFileSectionSize
+@ stdcall -arch=win64 MmFreePagesFromMdlEx(ptr long)
+@ stdcall -arch=win64 MmGetCacheAttribute(int64 ptr)
+@ stdcall -arch=win64 MmGetCacheAttributeEx(int64 long ptr)
+@ stdcall MmGetMaximumFileSectionSize()
 @ stub -arch=win64 MmGetPageBadStatus
 @ stdcall MmGetPhysicalMemoryRangesEx(ptr)
-@ stub -arch=win64 MmGetPhysicalMemoryRangesEx2
+@ stdcall -arch=win64 MmGetPhysicalMemoryRangesEx2(ptr long)
 @ stub -arch=win64 MmGetSectionInformation
-@ stub -arch=win64 MmIsDriverSuspectForVerifier
+@ stdcall -arch=win64 MmIsDriverSuspectForVerifier(ptr)
 @ stdcall -arch=win64,arm MmIsDriverVerifyingByAddress(ptr)
-@ stub -arch=win64 MmIsFileSectionActive
+@ stdcall -arch=win64 MmIsFileSectionActive(ptr long ptr)
 @ stub -arch=arm64 MmLockPreChargedPagedPool
-@ stdcall -arch=win64 MmMapIoSpaceEx(long long long long)
-@ stub -arch=win64 MmMapMdl
-@ stub -arch=win64 MmMapMemoryDumpMdlEx
+@ stdcall MmMapIoSpaceEx(long long long long)
+@ stdcall -arch=win64 MmMapMdl(ptr long ptr ptr)
+@ stdcall -arch=win64 MmMapMemoryDumpMdlEx(ptr long ptr long)
 @ stdcall MmMapViewInSessionSpaceEx(ptr ptr ptr ptr ptr) MmpMapViewInSessionSpaceEx
-@ stub -arch=win64 MmMdlPageContentsState
-@ stub -arch=win64 MmMdlPagesAreZero
+@ stdcall -arch=win64 MmMdlPageContentsState(ptr long)
+@ stdcall -arch=win64 MmMdlPagesAreZero(ptr)
 @ stub -arch=arm64 MmObtainChargesToLockPagedPool
 @ stdcall -version=0x602+ MmPrefetchVirtualAddresses(ptr)
-@ stub -arch=win64 MmProtectDriverSection
+@ stdcall -arch=win64 MmProtectDriverSection(ptr long long)
 @ stub -arch=win64 MmQueryMemoryRanges
 @ stub -arch=arm64 MmReturnChargesToLockPagedPool
 @ stdcall MmRotatePhysicalView(ptr ptr ptr long ptr ptr)
-@ stub -arch=win64 MmSecureVirtualMemoryEx
+@ stdcall -arch=win64 MmSecureVirtualMemoryEx(ptr long long long)
 @ stub -arch=win64 MmSetGraphicsPtes
-@ stub -arch=win64 MmSetPermanentCacheAttribute
+@ stdcall -arch=win64 MmSetPermanentCacheAttribute(int64 int64 long long)
 @ stub -arch=arm64 MmUnlockPreChargedPagedPool
 @ stdcall -arch=arm64 NtAlertThreadByThreadId(ptr)
 @ stdcall NtCommitComplete(ptr ptr)
 @ stdcall NtCommitEnlistment(ptr ptr)
 @ stdcall NtCommitTransaction(ptr long)
 @ stub -arch=win64 NtCompareSigningLevels
-@ stub -arch=win64 NtCopyFileChunk
+@ stdcall -arch=win64 NtCopyFileChunk(ptr ptr ptr ptr long ptr ptr ptr ptr long)
 @ stub -arch=win64 NtCreateCrossVmEvent
 @ stdcall NtCreateEnlistment(ptr long ptr ptr ptr long long ptr)
 @ stdcall NtCreateResourceManager(ptr long ptr ptr ptr long ptr)
@@ -2724,7 +2724,7 @@
 @ stdcall NtQueryInformationResourceManager(ptr long ptr long ptr)
 @ stdcall NtQueryInformationTransaction(ptr long ptr long ptr)
 @ stdcall NtQueryInformationTransactionManager(ptr long ptr long ptr)
-@ stub -arch=win64 NtQuerySecurityAttributesToken
+@ stdcall -arch=win64 NtQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
 @ stdcall -version=0x601+ -arch=win64 NtQuerySystemInformationEx(long ptr long ptr long ptr)
 @ stdcall NtReadOnlyEnlistment(ptr ptr)
 @ stdcall NtRecoverEnlistment(ptr ptr)
@@ -2741,14 +2741,14 @@
 @ stub -arch=win64 NtThawTransactions
 @ stdcall NtTraceControl(long ptr long ptr long ptr)
 @ stdcall -arch=arm64 NtWaitForAlertByThreadId(ptr ptr)
-@ stub -arch=win64 ObDereferenceObjectDeferDeleteWithTag
+@ stdcall -arch=win64 ObDereferenceObjectDeferDeleteWithTag(ptr long)
 @ stdcall ObGetFilterVersion()
 @ stub -arch=win64 ObIsDosDeviceLocallyMapped
 @ stub -arch=win64 ObOpenObjectByNameEx
-@ stub -arch=win64 ObOpenObjectByPointerWithTag
+@ stdcall -arch=win64 ObOpenObjectByPointerWithTag(ptr long ptr long ptr long long ptr)
 @ stdcall ObReferenceObjectByHandleWithTag(ptr long ptr long long ptr ptr)
-@ stub -arch=win64 ObReferenceObjectByPointerWithTag
-@ stub -arch=win64 ObReferenceObjectSafeWithTag
+@ stdcall -arch=win64 ObReferenceObjectByPointerWithTag(ptr long ptr long long)
+@ fastcall -arch=win64 ObReferenceObjectSafeWithTag(ptr long)
 @ stdcall ObRegisterCallbacks(ptr ptr)
 @ stdcall ObUnRegisterCallbacks(ptr)
 @ stdcall ObWaitForMultipleObjects(long ptr long long long long ptr)
@@ -2770,26 +2770,26 @@
 @ stub -arch=arm64 PoDirectedDripsClearDeviceFlags
 @ stub -arch=arm64 PoDirectedDripsSetDeviceFlags
 @ stdcall PoDisableSleepStates(long long ptr)
-@ stub -arch=win64 PoEndDeviceBusy
+@ stdcall -arch=win64 PoEndDeviceBusy(ptr)
 @ stub -arch=win64 PoEnergyEstimationEnabled
 @ stub -arch=arm64 PoFxAddDeviceRelation
 @ stub -arch=win64 PoFxEnableDStateReporting
 @ stdcall -version=0xA00+ PoFxIssueComponentPerfStateChange(ptr long long ptr ptr)
-@ stub -arch=win64 PoFxIssueComponentPerfStateChangeMultiple
-@ stub -arch=win64 PoFxNotifySurprisePowerOn
+@ stdcall -arch=win64 PoFxIssueComponentPerfStateChangeMultiple(ptr long long long ptr ptr)
+@ stdcall -arch=win64 PoFxNotifySurprisePowerOn(ptr)
 @ stdcall -version=0x603+ PoFxPowerOnCrashdumpDevice(ptr ptr)
 @ stub -arch=win64 PoFxProcessorNotification
 @ stdcall -version=0xA00+ PoFxQueryCurrentComponentPerfState(ptr long long long ptr)
 @ stdcall -version=0xA00+ PoFxRegisterComponentPerfStates(ptr long int64 ptr ptr ptr)
-@ stub -arch=win64 PoFxRegisterCoreDevice
+@ stdcall -arch=win64 PoFxRegisterCoreDevice(ptr ptr ptr)
 @ stdcall -version=0x603+ PoFxRegisterCrashdumpDevice(ptr)
-@ stub -arch=win64 PoFxRegisterDripsWatchdogCallback
+@ stdcall -arch=win64 PoFxRegisterDripsWatchdogCallback(ptr ptr long ptr)
 @ stdcall -version=0xA00+ PoFxRegisterPlugin(ptr ptr)
 @ stdcall -version=0xA00+ PoFxRegisterPluginEx(ptr int64 ptr)
 @ stub -arch=win64 PoFxRegisterPrimaryDevice
 @ stub -arch=arm64 PoFxRemoveDeviceRelation
-@ stub -arch=win64 PoFxSetComponentWake
-@ stub -arch=win64 PoFxSetTargetDripsDevicePowerState
+@ stdcall -arch=win64 PoFxSetComponentWake(ptr long long)
+@ stdcall -arch=win64 PoFxSetTargetDripsDevicePowerState(ptr long)
 @ stub -arch=arm64 PoGetProcessorIdleAccounting
 @ stub -arch=arm64 PoInitiateProcessorWake
 @ stdcall PoLatencySensitivityHint(long)
@@ -2799,47 +2799,47 @@
 @ stdcall PoQueryPowerLimitValue(ptr long ptr)
 @ stdcall PoReenableSleepStates(ptr)
 @ stub -arch=win64 PoRegisterCoalescingCallback
-@ stub -arch=win64 PoRegisterForEffectivePowerModeNotifications
-@ stub -arch=win64 PoSetDeviceBusyEx
+@ stdcall -arch=win64 PoRegisterForEffectivePowerModeNotifications(long ptr ptr ptr ptr)
+@ stdcall -arch=win64 PoSetDeviceBusyEx(ptr)
 @ stub -arch=win64 PoSetFixedWakeSource
 @ stub -arch=win64 PoSetPowerButtonHoldState
 @ stdcall PoSetPowerLimitValue(ptr ptr long ptr)
 @ stdcall PoSetPowerRequest(ptr long)
-@ stub -arch=win64 PoSetSystemWakeDevice
+@ stdcall -arch=win64 PoSetSystemWakeDevice(ptr)
 @ stdcall PoSetUserPresent(long)
-@ stub -arch=win64 PoStartDeviceBusy
+@ stdcall -arch=win64 PoStartDeviceBusy(ptr)
 @ stub -arch=win64 PoUnregisterCoalescingCallback
-@ stub -arch=win64 PoUnregisterFromEffectivePowerModeNotifications
+@ stdcall -arch=win64 PoUnregisterFromEffectivePowerModeNotifications(ptr)
 @ stub -arch=win64 PoUserShutdownCancelled
 @ stub -arch=win64 PoUserShutdownInitiated
 @ stdcall PsAcquireProcessExitSynchronization(ptr)
-@ stub -arch=win64 PsAcquireSiloHardReference
+@ stdcall -arch=win64 PsAcquireSiloHardReference(ptr)
 @ stdcall PsAdjustWin32kPriorityFloor(ptr long)
-@ stub -arch=win64 PsAllocSiloContextSlot
-@ stub -arch=win64 PsAllocateAffinityToken
+@ stdcall -arch=win64 PsAllocSiloContextSlot(ptr ptr)
+@ stdcall -arch=win64 PsAllocateAffinityToken(ptr)
 @ stub -arch=win64 PsAssignProcessToJobObject
 @ stdcall PsAttachSiloToCurrentThread(ptr)
 @ stub -arch=win64 PsChargeProcessWakeCounter
 @ stub -arch=win64 PsCheckProcessFileSigningLevel
-@ stub -arch=win64 PsCreateSiloContext
+@ stdcall -arch=win64 PsCreateSiloContext(ptr long long ptr ptr)
 @ stub -arch=win64 PsCreateSystemThreadEx
 @ stdcall PsDereferenceKernelStack(ptr)
-@ stub -arch=win64 PsDereferenceSiloContext
+@ stdcall -arch=win64 PsDereferenceSiloContext(ptr)
 @ stdcall PsDetachSiloFromCurrentThread(ptr)
 @ stdcall PsEnterPriorityRegion()
-@ stub -arch=win64 PsFreeAffinityToken
-@ stub -arch=win64 PsFreeSiloContextSlot
+@ stdcall -arch=win64 PsFreeAffinityToken(ptr)
+@ stdcall -arch=win64 PsFreeSiloContextSlot(long)
 @ stdcall PsGetCurrentServerSilo()
-@ stub -arch=win64 PsGetCurrentServerSiloName
-@ stub -arch=win64 PsGetCurrentSilo
+@ stdcall -arch=win64 PsGetCurrentServerSiloName()
+@ stdcall -arch=win64 PsGetCurrentSilo()
 @ stub -arch=win64 PsGetEffectiveContainerId
-@ stub -arch=win64 PsGetEffectiveServerSilo
+@ stdcall -arch=win64 PsGetEffectiveServerSilo(ptr)
 @ stdcall PsGetHostSilo()
 @ stdcall PsGetJobProperty(ptr ptr)
-@ stub -arch=win64 PsGetJobServerSilo
-@ stub -arch=win64 PsGetJobSilo
-@ stub -arch=win64 PsGetParentSilo
-@ stub -arch=win64 PsGetPermanentSiloContext
+@ stdcall -arch=win64 PsGetJobServerSilo(ptr ptr)
+@ stdcall -arch=win64 PsGetJobSilo(ptr ptr)
+@ stdcall -arch=win64 PsGetParentSilo(ptr)
+@ stdcall -arch=win64 PsGetPermanentSiloContext(ptr long ptr)
 @ stub -arch=win64 PsGetProcessActiveThreadCount
 @ stdcall PsGetProcessCommonJob(ptr ptr)
 @ stdcall PsGetProcessDxgProcess(ptr)
@@ -2851,20 +2851,20 @@
 @ stub -arch=win64 PsGetProcessSilo
 @ stdcall -version=0xA00+ PsGetProcessStartKey(ptr)
 @ stdcall PsGetServerSiloServiceSessionId(ptr)
-@ stub -arch=win64 PsGetSiloContainerId
-@ stub -arch=win64 PsGetSiloContext
+@ stdcall -arch=win64 PsGetSiloContainerId(ptr)
+@ stdcall -arch=win64 PsGetSiloContext(ptr long ptr)
 @ stub -arch=win64 PsGetSiloIdentifier
-@ stub -arch=win64 PsGetSiloMonitorContextSlot
-@ stub -arch=win64 PsGetThreadCreateTime
-@ stub -arch=win64 PsGetThreadExitStatus
+@ stdcall -arch=win64 PsGetSiloMonitorContextSlot(ptr)
+@ stdcall -arch=win64 PsGetThreadCreateTime(ptr)
+@ stdcall -arch=win64 PsGetThreadExitStatus(ptr)
 @ stdcall PsGetThreadProperty(ptr ptr long)
-@ stub -arch=win64 PsGetThreadServerSilo
+@ stdcall -arch=win64 PsGetThreadServerSilo(ptr)
 @ stdcall PsGetWin32KFilterSet()
-@ stub -arch=win64 PsInsertPermanentSiloContext
-@ stub -arch=win64 PsInsertSiloContext
+@ stdcall -arch=win64 PsInsertPermanentSiloContext(ptr long ptr)
+@ stdcall -arch=win64 PsInsertSiloContext(ptr long ptr)
 @ stub -arch=win64 PsIsComponentEnabled
 @ stdcall PsIsCurrentThreadInServerSilo()
-@ stub -arch=win64 PsIsCurrentThreadPrefetching
+@ stdcall PsIsCurrentThreadPrefetching()
 @ stdcall PsIsHostSilo(ptr)
 @ stdcall PsIsProcessCommitRelinquished(ptr)
 @ stub -arch=win64 PsIsProcessInAppSilo
@@ -2875,7 +2875,7 @@
 @ stdcall PsIsWin32KFilterEnabled()
 @ stdcall PsIsWin32KFilterEnabledForProcess(ptr)
 @ stdcall PsLeavePriorityRegion()
-@ stub -arch=win64 PsMakeSiloContextPermanent
+@ stdcall -arch=win64 PsMakeSiloContextPermanent(ptr long)
 @ stdcall PsPicoCreateProcess(long ptr ptr)
 @ stdcall PsPicoCreateThread(ptr ptr ptr ptr ptr)
 @ stdcall PsPicoGetProcessContext(ptr)
@@ -2886,56 +2886,56 @@
 @ stdcall PsPicoTerminateThread(ptr long)
 @ stdcall PsQueryCurrentApiSetSchema()
 @ stdcall PsQueryProcessAttributesByToken(ptr ptr ptr)
-@ stub -arch=win64 PsQueryProcessAvailableCpus
-@ stub -arch=win64 PsQueryProcessAvailableCpusCount
+@ stdcall -arch=win64 PsQueryProcessAvailableCpus(ptr ptr ptr ptr)
+@ stdcall -arch=win64 PsQueryProcessAvailableCpusCount(ptr ptr ptr)
 @ stub -arch=win64 PsQueryProcessCommandLine
 @ stub -arch=win64 PsQueryProcessExceptionFlags
 @ stub -arch=win64 PsQuerySyscallProviderInformation
-@ stub -arch=win64 PsQuerySystemAvailableCpus
-@ stub -arch=win64 PsQuerySystemAvailableCpusCount
-@ stub -arch=win64 PsQueryTotalCycleTimeProcess
+@ stdcall -arch=win64 PsQuerySystemAvailableCpus(ptr ptr ptr)
+@ stdcall -arch=win64 PsQuerySystemAvailableCpusCount(ptr ptr)
+@ stdcall -arch=win64 PsQueryTotalCycleTimeProcess(ptr ptr)
 @ stdcall PsReferenceKernelStack(ptr)
-@ stub -arch=win64 PsReferenceSiloContext
+@ stdcall -arch=win64 PsReferenceSiloContext(ptr)
 @ stub -arch=win64 PsRegisterAltSystemCallHandler
 @ stub -arch=win64 PsRegisterPicoProvider
-@ stub -arch=win64 PsRegisterProcessAvailableCpusChangeNotification
-@ stub -arch=win64 PsRegisterSiloMonitor
+@ stdcall -arch=win64 PsRegisterProcessAvailableCpusChangeNotification(ptr ptr ptr ptr ptr)
+@ stdcall -arch=win64 PsRegisterSiloMonitor(ptr ptr)
 @ stub -arch=win64 PsRegisterSyscallProvider
-@ stub -arch=win64 PsRegisterSystemAvailableCpusChangeNotification
+@ stdcall -arch=win64 PsRegisterSystemAvailableCpusChangeNotification(ptr ptr ptr ptr)
 @ stdcall PsReleaseProcessExitSynchronization(ptr)
 @ stub -arch=win64 PsReleaseProcessWakeCounter
-@ stub -arch=win64 PsReleaseSiloHardReference
-@ stub -arch=win64 PsRemoveSiloContext
-@ stub -arch=win64 PsReplaceSiloContext
-@ stub -arch=win64 PsRevertToUserMultipleGroupAffinityThread
+@ stdcall -arch=win64 PsReleaseSiloHardReference(ptr)
+@ stdcall -arch=win64 PsRemoveSiloContext(ptr long ptr)
+@ stdcall -arch=win64 PsReplaceSiloContext(ptr long ptr ptr)
+@ stdcall -arch=win64 PsRevertToUserMultipleGroupAffinityThread(ptr)
 @ stdcall -version=0xA00+ PsSetCreateProcessNotifyRoutineEx2(long ptr long)
-@ stub -arch=win64 PsSetCreateThreadNotifyRoutineEx
-@ stub -arch=win64 PsSetCurrentThreadPrefetching
+@ stdcall -arch=win64 PsSetCreateThreadNotifyRoutineEx(long ptr)
+@ stdcall PsSetCurrentThreadPrefetching(long)
 @ stdcall PsSetJobProperty(ptr ptr ptr)
-@ stub -arch=win64 PsSetLoadImageNotifyRoutineEx
+@ stdcall -arch=win64 PsSetLoadImageNotifyRoutineEx(ptr ptr)
 @ stdcall PsSetProcessDxgProcess(ptr ptr)
 @ stdcall PsSetProcessFaultInformation(ptr ptr)
 @ stdcall PsSetProcessesWindowState(long ptr)
-@ stub -arch=win64 PsSetSystemMultipleGroupAffinityThread
+@ stdcall -arch=win64 PsSetSystemMultipleGroupAffinityThread(ptr long ptr)
 @ stdcall PsSetThreadProperty(ptr ptr ptr)
-@ stub -arch=win64 PsStartSiloMonitor
-@ stub -arch=win64 PsTerminateServerSilo
+@ stdcall -arch=win64 PsStartSiloMonitor(ptr)
+@ stdcall -arch=win64 PsTerminateServerSilo(ptr long)
 @ stdcall PsTlsAlloc(ptr long ptr)
 @ stdcall PsTlsFree(long)
 @ stdcall PsTlsGetValue(long ptr)
 @ stdcall PsTlsSetValue(long ptr)
 @ stdcall PsUnEstablishWin32Callouts()
-@ stub -arch=win64 PsUnregisterAvailableCpusChangeNotification
-@ stub -arch=win64 PsUnregisterSiloMonitor
+@ stdcall -arch=win64 PsUnregisterAvailableCpusChangeNotification(ptr)
+@ stdcall -arch=win64 PsUnregisterSiloMonitor(ptr)
 @ stub -arch=win64 PsUnregisterSyscallProvider
 @ stdcall PsUpdateComponentPower(ptr long int64)
 @ stub -arch=win64 PsUpdateNetworkCounters
 @ stdcall PsWow64GetProcessMachine(ptr)
 @ stub -arch=win64 PsWow64IsMachineSupported
-@ stub -arch=arm64 ReadTimeStampCounter
+@ stdcall -arch=arm64 ReadTimeStampCounter() KiReadTimeStampCounter
 @ stub -arch=win64 RtlAddAccessFilterAce
 @ stdcall RtlAddAtomToAtomTableEx(ptr wstr ptr long)
-@ stdcall -arch=win64 RtlAddMandatoryAce(ptr long long long long ptr)
+@ stdcall RtlAddMandatoryAce(ptr long long long long ptr)
 @ stub -arch=win64 RtlAddProcessTrustLabelAce
 @ stub -arch=win64 RtlAddResourceAttributeAce
 @ stdcall -arch=win64 RtlAreBitsClearEx(ptr int64 int64) RtlAreBitsClear64
@@ -2969,28 +2969,28 @@
 @ stdcall RtlCrc32(ptr long long)
 @ stdcall RtlCrc64(ptr long int64)
 @ stdcall RtlCreateAtomTableEx(long long ptr)
-@ stub -arch=win64 RtlCreateHashTableEx
-@ stub -arch=win64 RtlDecompressBufferEx
-@ stub -arch=win64 RtlDecompressBufferEx2
-@ stub -arch=win64 RtlDecompressFragmentEx
-@ stub -arch=win64 RtlDeleteElementGenericTableAvlEx
+@ stdcall -arch=win64 RtlCreateHashTableEx(ptr long long long)
+@ stdcall -arch=win64 RtlDecompressBufferEx(long ptr long ptr long ptr ptr)
+@ stdcall -arch=win64 RtlDecompressBufferEx2(long ptr long ptr long long ptr ptr)
+@ stdcall -arch=win64 RtlDecompressFragmentEx(long ptr long ptr long long long ptr ptr)
+@ stdcall -arch=win64 RtlDeleteElementGenericTableAvlEx(ptr ptr)
 @ stub -arch=win64 RtlDeriveCapabilitySidsFromName
-@ stub -arch=win64 RtlDrainNonVolatileFlush
-@ stub -arch=win64 RtlEndStrongEnumerationHashTable
+@ stdcall -arch=win64 RtlDrainNonVolatileFlush(ptr)
+@ stdcall -arch=win64 RtlEndStrongEnumerationHashTable(ptr ptr)
 @ stub -arch=win64 RtlEqualWnfChangeStamps
 @ stdcall RtlEthernetAddressToStringA(ptr ptr)
 @ stdcall RtlEthernetAddressToStringW(ptr ptr)
 @ stdcall RtlEthernetStringToAddressA(str ptr ptr)
 @ stdcall RtlEthernetStringToAddressW(wstr ptr ptr)
-@ stub -arch=win64 RtlExtendCorrelationVector
-@ stub -arch=win64 RtlExtractBitMap
+@ stdcall -arch=win64 RtlExtendCorrelationVector(ptr)
+@ stdcall -arch=win64 RtlExtractBitMap(ptr ptr long long)
 @ stub -arch=win64 RtlExtractBitMapEx
-@ stub -arch=win64 RtlFillMemoryNonTemporal
-@ stub -arch=win64 RtlFillNonVolatileMemory
+@ stdcall -arch=win64 RtlFillMemoryNonTemporal(ptr long long)
+@ stdcall -arch=win64 RtlFillNonVolatileMemory(ptr ptr long long long)
 @ stub -arch=win64 RtlFindAceByType
 @ stdcall -arch=win64 RtlFindClearBitsAndSetEx(ptr int64 int64) RtlFindClearBitsAndSet64
 @ stub -arch=win64 RtlFindClearBitsEx
-@ stub -arch=win64 RtlFindClosestEncodableLength
+@ stdcall -arch=win64 RtlFindClosestEncodableLength(int64 ptr)
 @ stub -arch=win64 RtlFindNextForwardRunClearCapped
 @ stub -arch=win64 RtlFindNextForwardRunClearEx
 @ stub -arch=win64 RtlFindNextForwardRunSetEx
@@ -2998,10 +2998,10 @@
 @ stdcall -arch=win64 RtlFindSetBitsEx(ptr int64 int64) RtlFindSetBits64
 @ stdcall RtlFindUnicodeSubstring(ptr ptr long)
 @ stub -arch=win64 RtlFlushFeatureUsage
-@ stub -arch=win64 RtlFlushNonVolatileMemory
-@ stub -arch=win64 RtlFlushNonVolatileMemoryRanges
-@ stub -arch=win64 RtlFreeNonVolatileToken
-@ stub -arch=win64 RtlFreeUTF8String
+@ stdcall -arch=win64 RtlFlushNonVolatileMemory(ptr ptr long long)
+@ stdcall -arch=win64 RtlFlushNonVolatileMemoryRanges(ptr ptr long long)
+@ stdcall -arch=win64 RtlFreeNonVolatileToken(ptr)
+@ stdcall -arch=win64 RtlFreeUTF8String(ptr)
 @ stdcall RtlGenerateClass5Guid(ptr ptr long ptr)
 @ stdcall RtlGetAcesBufferSize(ptr ptr)
 @ stdcall RtlGetActiveConsoleId()
@@ -3016,9 +3016,9 @@
 @ stdcall RtlGetIntegerAtom(wstr ptr)
 @ stub -arch=win64 RtlGetLastRange
 @ stdcall -version=0xA00+ RtlGetMultiTimePrecise(ptr long ptr)
-@ stub -arch=win64 RtlGetNonVolatileToken
+@ stdcall -arch=win64 RtlGetNonVolatileToken(ptr long ptr)
 @ stdcall RtlGetNtSystemRoot()
-@ stub -arch=win64 RtlGetPersistedStateLocation
+@ stdcall -arch=win64 RtlGetPersistedStateLocation(wstr wstr wstr long ptr long ptr)
 @ stdcall RtlGetProductInfo(long long long long ptr)
 @ stub -arch=win64 RtlGetSessionProperties
 @ stdcall RtlGetSuiteMask()
@@ -3027,16 +3027,16 @@
 @ stdcall RtlGetSystemGlobalData(long ptr long)
 @ stdcall RtlGetThreadLangIdByIndex(long long ptr ptr)
 @ stub -arch=win64 RtlGetTokenNamedObjectPath
-@ stub -arch=win64 RtlIdnToAscii
-@ stub -arch=win64 RtlIdnToNameprepUnicode
-@ stub -arch=win64 RtlIdnToUnicode
-@ stub -arch=win64 RtlIncrementCorrelationVector
-@ stub -arch=win64 RtlInitStringEx
-@ stub -arch=win64 RtlInitStrongEnumerationHashTable
+@ stdcall -arch=win64 RtlIdnToAscii(long wstr long ptr ptr)
+@ stdcall -arch=win64 RtlIdnToNameprepUnicode(long wstr long ptr ptr)
+@ stdcall -arch=win64 RtlIdnToUnicode(long wstr long ptr ptr)
+@ stdcall -arch=win64 RtlIncrementCorrelationVector(ptr)
+@ stdcall -arch=win64 RtlInitStringEx(ptr str)
+@ stdcall -arch=win64 RtlInitStrongEnumerationHashTable(ptr ptr)
 @ stdcall RtlInitUTF8String(ptr str)
-@ stub -arch=win64 RtlInitUTF8StringEx
+@ stdcall -arch=win64 RtlInitUTF8StringEx(ptr str)
 @ stdcall -arch=win64 RtlInitializeBitMapEx(ptr ptr int64) RtlInitializeBitMap64
-@ stub -arch=win64 RtlInitializeCorrelationVector
+@ stdcall -arch=win64 RtlInitializeCorrelationVector(ptr long ptr)
 @ stub -arch=win64 RtlInitializeExtendedContext
 @ varargs RtlInitializeSidEx(ptr ptr long)
 @ stub -arch=win64 RtlInterlockedClearBitRun
@@ -3050,39 +3050,39 @@
 @ stdcall RtlIoDecodeMemIoResource(ptr ptr ptr ptr)
 @ stdcall RtlIoEncodeMemIoResource(ptr long int64 int64 int64 int64)
 @ stdcall RtlIsApiSetImplemented(str)
-@ stub -arch=win64 RtlIsCloudFilesPlaceholder
+@ stdcall -arch=win64 RtlIsCloudFilesPlaceholder(long long)
 @ stub -arch=win64 RtlIsElevatedRid
 @ stub -arch=win64 RtlIsFunctionalityAvailable
 @ stdcall RtlIsMultiSessionSku()
-@ stub -arch=win64 RtlIsMultiUsersInSessionSku
-@ stub -arch=win64 RtlIsNonEmptyDirectoryReparsePointAllowed
-@ stub -arch=win64 RtlIsNormalizedString
+@ stdcall -arch=win64 RtlIsMultiUsersInSessionSku()
+@ stdcall -arch=win64 RtlIsNonEmptyDirectoryReparsePointAllowed(long)
+@ stdcall -arch=win64 RtlIsNormalizedString(long ptr long ptr)
 @ stdcall RtlIsNtDdiVersionAvailable(long)
-@ stub -arch=win64 RtlIsPartialPlaceholder
-@ stub -arch=win64 RtlIsPartialPlaceholderFileHandle
-@ stub -arch=win64 RtlIsPartialPlaceholderFileInfo
+@ stdcall -arch=win64 RtlIsPartialPlaceholder(long long)
+@ stdcall -arch=win64 RtlIsPartialPlaceholderFileHandle(ptr ptr)
+@ stdcall -arch=win64 RtlIsPartialPlaceholderFileInfo(ptr long ptr)
 @ stub -arch=win64 RtlIsProcessorFeaturePresent
-@ stub -arch=win64 RtlIsSandboxedToken
+@ stdcall -arch=win64 RtlIsSandboxedToken(ptr long)
 @ stdcall RtlIsServicePackVersionInstalled(long)
 @ stdcall RtlIsStateSeparationEnabled()
-@ stub -arch=win64 RtlIsUntrustedObject
+@ stdcall -arch=win64 RtlIsUntrustedObject(ptr ptr ptr)
 @ stdcall RtlIsZeroMemory(ptr ptr)
 @ stub -arch=win64 RtlLoadString
 @ stub -arch=win64 RtlLocateSupervisorFeature
 @ stdcall RtlLogUnexpectedCodepath()
 @ stub -arch=win64 RtlMergeBitMaps
 @ stub -arch=win64 RtlMergeBitMapsEx
-@ stub -arch=win64 RtlNormalizeSecurityDescriptor
-@ stub -arch=win64 RtlNormalizeString
+@ stdcall -arch=win64 RtlNormalizeSecurityDescriptor(ptr long ptr ptr long)
+@ stdcall -arch=win64 RtlNormalizeString(long ptr long ptr ptr)
 @ stdcall RtlNotifyFeatureUsage(ptr)
 @ stub -arch=win64 RtlNumberOfClearBitsEx
-@ stub -arch=win64 RtlNumberOfClearBitsInRange
+@ stdcall -arch=win64 RtlNumberOfClearBitsInRange(ptr long long)
 @ stub -arch=win64 RtlNumberOfSetBitsEx
 @ stdcall RtlNumberOfSetBitsInRange(ptr long long)
 @ stdcall -arch=win64 RtlNumberOfSetBitsInRangeEx(ptr int64 int64) RtlNumberOfSetBitsInRange64
 @ stdcall RtlNumberOfSetBitsUlongPtr(long)
 @ stub -arch=win64 RtlOpenImageFileOptionsKey
-@ stub -arch=win64 RtlOsDeploymentState
+@ stdcall -arch=win64 RtlOsDeploymentState(long)
 @ stub -arch=win64 RtlOwnerAcesPresent
 @ stub -arch=arm64 RtlPcToFileName
 @ stub -arch=arm64 RtlPcToFilePath
@@ -3096,24 +3096,24 @@
 @ stdcall RtlQueryModuleInformation(ptr long ptr)
 @ stdcall RtlQueryPackageClaims(ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall RtlQueryPackageIdentity(ptr ptr ptr ptr ptr ptr)
-@ stub -arch=win64 RtlQueryPackageIdentityEx
+@ stdcall -arch=win64 RtlQueryPackageIdentityEx(ptr ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 RtlQueryPointerMapping
-@ stub -arch=win64 RtlQueryProcessPlaceholderCompatibilityMode
+@ stdcall -arch=win64 RtlQueryProcessPlaceholderCompatibilityMode()
 @ stub -arch=win64 RtlQueryPropertyStore
-@ stub -arch=win64 RtlQueryRegistryValueWithFallback
+@ stdcall -arch=win64 RtlQueryRegistryValueWithFallback(ptr ptr ptr long ptr ptr ptr)
 @ stdcall -arch=win64 RtlQueryRegistryValuesEx(long wstr ptr ptr ptr)
-@ stub -arch=win64 RtlQueryThreadPlaceholderCompatibilityMode
-@ stub -arch=win64 RtlQueryValidationRunlevel
-@ stub -arch=win64 RtlRaiseCustomSystemEventTrigger
+@ stdcall -arch=win64 RtlQueryThreadPlaceholderCompatibilityMode()
+@ stdcall -arch=win64 RtlQueryValidationRunlevel(ptr)
+@ stdcall -arch=win64 RtlRaiseCustomSystemEventTrigger(ptr)
 @ stdcall RtlRbInsertNodeEx(ptr ptr long ptr)
 @ stdcall RtlRbRemoveNode(ptr ptr)
 @ stub -arch=win64 RtlRbReplaceNode
 @ stdcall RtlRecordFeatureUsage(long long long ptr)
 @ stdcall RtlRegisterFeatureConfigurationChangeNotification(ptr ptr ptr ptr)
-@ stdcall RtlRegisterFeatureUsageProvider(ptr ptr)
+@ stdcall RtlRegisterFeatureUsageProvider(ptr ptr ptr long)
 @ stub -arch=win64 RtlRemovePointerMapping
 @ stub -arch=win64 RtlRemovePropertyStore
-@ stub -arch=win64 RtlReplaceSidInSd
+@ stdcall -arch=win64 RtlReplaceSidInSd(ptr ptr ptr ptr)
 @ stub -arch=win64 RtlRestoreSystemBootStatusDefaults
 @ stdcall RtlRunOnceBeginInitialize(ptr long ptr)
 @ stdcall RtlRunOnceComplete(ptr long ptr)
@@ -3126,47 +3126,47 @@
 @ stdcall RtlSetConsoleSessionForegroundProcessId(int64)
 @ stub -arch=win64 RtlSetDynamicTimeZoneInformation
 @ stdcall RtlSetPortableOperatingSystem(long)
-@ stub -arch=win64 RtlSetProcessPlaceholderCompatibilityMode
+@ stdcall -arch=win64 RtlSetProcessPlaceholderCompatibilityMode(long)
 @ stub -arch=win64 RtlSetSystemBootStatus
 @ stub -arch=win64 RtlSetSystemBootStatusEx
-@ stub -arch=win64 RtlSetSystemGlobalData
-@ stub -arch=win64 RtlSetThreadPlaceholderCompatibilityMode
+@ stdcall -arch=win64 RtlSetSystemGlobalData(long ptr long)
+@ stdcall -arch=win64 RtlSetThreadPlaceholderCompatibilityMode(long)
 @ stub -arch=win64 RtlShiftLeftBitMap
 @ stub -arch=win64 RtlShiftLeftBitMapEx
 @ stub -arch=win64 RtlSidHashInitialize
 @ stub -arch=win64 RtlSidHashLookup
 @ stdcall RtlStringFromGUIDEx(ptr ptr long)
-@ stub -arch=win64 RtlStronglyEnumerateEntryHashTable
+@ stdcall -arch=win64 RtlStronglyEnumerateEntryHashTable(ptr ptr)
 @ stdcall RtlSuffixUnicodeString(ptr ptr long)
 @ stdcall -arch=win64 RtlTestBitEx(ptr int64) RtlTestBit64
 @ stdcall RtlUTF8StringToUnicodeString(ptr ptr long)
 @ stub -arch=arm64 RtlUdiv128
-@ stub -arch=win64 RtlUnicodeStringToInt64
-@ stub -arch=win64 RtlUnicodeStringToUTF8String
+@ stdcall -arch=win64 RtlUnicodeStringToInt64(ptr long ptr ptr)
+@ stdcall -arch=win64 RtlUnicodeStringToUTF8String(ptr ptr long)
 @ stdcall RtlUnregisterFeatureConfigurationChangeNotification(ptr)
 @ stdcall RtlUnregisterFeatureUsageProvider(ptr)
 @ stub -arch=arm64 RtlUnsignedMultiplyHigh
-@ stub -arch=win64 RtlValidateCorrelationVector
+@ stdcall -arch=win64 RtlValidateCorrelationVector(ptr)
 @ stdcall -arch=win64 RtlVirtualUnwind2(long int64 int64 ptr ptr ptr ptr ptr ptr ptr ptr ptr long)
-@ stub -arch=win64 RtlWriteNonVolatileMemory
+@ stdcall -arch=win64 RtlWriteNonVolatileMemory(ptr ptr ptr long long)
 @ stub -arch=win64 SeAccessCheckEx
-@ stub -arch=win64 SeAccessCheckFromState
-@ stub -arch=win64 SeAccessCheckFromStateEx
+@ stdcall -arch=win64 SeAccessCheckFromState(ptr ptr ptr long long ptr ptr long ptr ptr)
+@ stdcall -arch=win64 SeAccessCheckFromStateEx(ptr ptr ptr long long ptr ptr long ptr ptr)
 @ stub -arch=win64 SeAccessCheckWithHint
-@ stub -arch=win64 SeAdjustAccessStateForAccessConstraints
-@ stub -arch=win64 SeAdjustAccessStateForTrustLabel
-@ stub -arch=win64 SeAdjustObjectSecurity
-@ stub -arch=win64 SeAuditFipsCryptoSelftests
-@ stub -arch=win64 SeAuditHardLinkCreationWithTransaction
-@ stub -arch=win64 SeAuditTransactionStateChange
-@ stub -arch=win64 SeAuditingAnyFileEventsWithContext
-@ stub -arch=win64 SeAuditingAnyFileEventsWithContextEx
-@ stub -arch=win64 SeAuditingFileEventsWithContextEx
+@ stdcall -arch=win64 SeAdjustAccessStateForAccessConstraints(ptr ptr ptr)
+@ stdcall -arch=win64 SeAdjustAccessStateForTrustLabel(ptr ptr ptr)
+@ stdcall -arch=win64 SeAdjustObjectSecurity(ptr ptr ptr ptr ptr ptr)
+@ stdcall -arch=win64 SeAuditFipsCryptoSelftests(long long)
+@ stdcall -arch=win64 SeAuditHardLinkCreationWithTransaction(ptr ptr long ptr)
+@ stdcall -arch=win64 SeAuditTransactionStateChange(ptr ptr long)
+@ stdcall -arch=win64 SeAuditingAnyFileEventsWithContext(ptr ptr)
+@ stdcall -arch=win64 SeAuditingAnyFileEventsWithContextEx(ptr ptr ptr)
+@ stdcall -arch=win64 SeAuditingFileEventsWithContextEx(long ptr ptr ptr)
 @ stub -arch=win64 SeAuditingWithTokenForSubcategory
-@ stub -arch=win64 SeCheckForCriticalAceRemoval
+@ stdcall -arch=win64 SeCheckForCriticalAceRemoval(ptr ptr ptr ptr)
 @ stub -arch=win64 SeCloseObjectAuditAlarmForNonObObject
 @ stub -arch=win64 SeCompareSigningLevels
-@ stub -arch=win64 SeComputeAutoInheritByObjectType
+@ stdcall -arch=win64 SeComputeAutoInheritByObjectType(ptr ptr ptr)
 @ stub -arch=win64 SeConvertSecurityDescriptorToStringSecurityDescriptor
 @ stub -arch=win64 SeConvertSidToStringSid
 @ stdcall SeConvertStringSecurityDescriptorToSecurityDescriptor(wstr long ptr ptr)
@@ -3175,36 +3175,36 @@
 @ stub -arch=win64 SeCreateClientSecurityEx
 @ stub -arch=win64 SeCreateClientSecurityFromSubjectContextEx
 @ stdcall SeDeleteClientSecurity(ptr)
-@ stub -arch=win64 SeDeleteObjectAuditAlarmWithTransaction
-@ stub -arch=win64 SeEtwWriteKMCveEvent
-@ stub -arch=win64 SeExamineSacl
+@ stdcall -arch=win64 SeDeleteObjectAuditAlarmWithTransaction(ptr ptr ptr)
+@ stdcall -arch=win64 SeEtwWriteKMCveEvent(ptr ptr)
+@ stdcall -arch=win64 SeExamineSacl(ptr ptr ptr long long ptr ptr)
 @ stub -arch=win64 SeGetCachedSigningLevel
 @ stub -arch=win64 SeGetLinkedToken
 @ stub -arch=win64 SeGetLogonSessionToken
 @ stdcall SeIsParentOfChildAppContainer(ptr ptr)
-@ stub -arch=win64 SeMarkLogonSessionForTerminationNotificationEx
+@ stdcall -arch=win64 SeMarkLogonSessionForTerminationNotificationEx(ptr ptr)
 @ stub -arch=win64 SeOpenObjectAuditAlarmForNonObObject
-@ stub -arch=win64 SeOpenObjectAuditAlarmWithTransaction
-@ stub -arch=win64 SeOpenObjectForDeleteAuditAlarmWithTransaction
+@ stdcall -arch=win64 SeOpenObjectAuditAlarmWithTransaction(ptr ptr ptr ptr ptr long long long ptr ptr)
+@ stdcall -arch=win64 SeOpenObjectForDeleteAuditAlarmWithTransaction(ptr ptr ptr ptr ptr long long long ptr ptr)
 @ stub -arch=win64 SeQuerySecureBootPlatformManifest
 @ stub -arch=win64 SeQuerySecureBootPolicyValue
 @ stub -arch=win64 SeQuerySecurityAttributesToken
 @ stub -arch=win64 SeQuerySecurityAttributesTokenAccessInformation
-@ stub -arch=win64 SeQueryServerSiloToken
-@ stub -arch=win64 SeQuerySessionIdTokenEx
-@ stub -arch=win64 SeRegisterImageVerificationCallback
-@ stub -arch=win64 SeRegisterLogonSessionTerminatedRoutineEx
-@ stub -arch=win64 SeReportSecurityEventWithSubCategory
+@ stdcall -arch=win64 SeQueryServerSiloToken(ptr ptr)
+@ stdcall -arch=win64 SeQuerySessionIdTokenEx(ptr ptr ptr)
+@ stdcall -arch=win64 SeRegisterImageVerificationCallback(long long ptr ptr ptr ptr)
+@ stdcall -arch=win64 SeRegisterLogonSessionTerminatedRoutineEx(ptr ptr)
+@ stdcall -arch=win64 SeReportSecurityEventWithSubCategory(long ptr ptr ptr long)
 @ stdcall SeSecurityAttributePresent(ptr ptr long)
 @ stub -arch=win64 SeSetSecurityAttributesToken
 @ stub -arch=win64 SeSetSecurityAttributesTokenEx
 @ stub -arch=win64 SeSetSessionIdTokenWithLinked
-@ stub -arch=win64 SeShouldCheckForAccessRightsFromParent
+@ stdcall -arch=win64 SeShouldCheckForAccessRightsFromParent(ptr ptr ptr)
 @ stub -arch=win64 SeSrpAccessCheck
-@ stub -arch=win64 SeTokenFromAccessInformation
+@ stdcall -arch=win64 SeTokenFromAccessInformation(ptr ptr long ptr)
 @ stub -arch=win64 SeUnRegisterAndFreeAccessCheckDebugContext
-@ stub -arch=win64 SeUnregisterImageVerificationCallback
-@ stub -arch=win64 SeUnregisterLogonSessionTerminatedRoutineEx
+@ stdcall -arch=win64 SeUnregisterImageVerificationCallback(ptr)
+@ stdcall -arch=win64 SeUnregisterLogonSessionTerminatedRoutineEx(ptr ptr)
 @ stub -arch=win64 SkAcquirePushLockExclusive
 @ stub -arch=win64 SkAllocatePool
 @ stub -arch=win64 SkFreePool
@@ -3256,67 +3256,67 @@
 @ stub -arch=win64 VfQueryDriverContext
 @ stub -arch=win64 VfQueryIrpContext
 @ stub -arch=win64 VfRemoveContext
-@ stub -arch=win64 VslCreateSecureSection
-@ stub -arch=win64 VslDeleteSecureSection
+@ stdcall -arch=win64 VslCreateSecureSection(ptr ptr ptr long long)
+@ stdcall -arch=win64 VslDeleteSecureSection(ptr)
 @ stub -arch=win64 VslExchangeEntropy
 @ stub -arch=arm64 VslGetSecurePciDeviceAlternateFunctionNumberForVtl0Dma
 @ stub -arch=arm64 VslGetSecurePciDeviceBootConfiguration
 @ stub -arch=arm64 VslGetSecurePciEnabled
 @ stub -arch=arm64 VslQuerySecureDevice
 @ stub -arch=win64 VslRetrieveMailbox
-@ stub -arch=win64 WheaAddErrorSource
-@ stub -arch=win64 WheaAddErrorSourceDeviceDriver
-@ stub -arch=win64 WheaAddErrorSourceDeviceDriverV1
-@ stub -arch=win64 WheaAddHwErrorReportSectionDeviceDriver
+@ stdcall -arch=win64 WheaAddErrorSource(ptr ptr)
+@ stdcall -arch=win64 WheaAddErrorSourceDeviceDriver(ptr ptr long)
+@ stdcall -arch=win64 WheaAddErrorSourceDeviceDriverV1(ptr ptr long long)
+@ stdcall -arch=win64 WheaAddHwErrorReportSectionDeviceDriver(ptr long ptr)
 @ stub -arch=win64 WheaAttemptClearPoison
 @ stub -arch=win64 WheaAttemptPhysicalPageOffline
-@ stub -arch=win64 WheaAttemptRowOffline
-@ stub -arch=win64 WheaConfigureErrorSource
-@ stub -arch=win64 WheaCreateHwErrorReportDeviceDriver
+@ stdcall -arch=win64 WheaAttemptRowOffline(long ptr long ptr)
+@ stdcall -arch=win64 WheaConfigureErrorSource(long ptr)
+@ stdcall -arch=win64 WheaCreateHwErrorReportDeviceDriver(long ptr)
 @ stub -arch=win64 WheaDeferredRecoveryService
 @ stub -arch=win64 WheaEnterCriticalState
-@ stub -arch=win64 WheaErrorSourceGetState
+@ stdcall -arch=win64 WheaErrorSourceGetState(long)
 @ stub -arch=win64 WheaExitCriticalState
 @ stub -arch=win64 WheaGetCurrentProcessName
 @ stub -arch=win64 WheaGetErrorSource
-@ stub -arch=win64 WheaGetErrorSourceInfo
-@ stub -arch=win64 WheaGetNotifyAllOfflinesPolicy
-@ stub -arch=win64 WheaHighIrqlLogSelEventHandlerRegister
-@ stub -arch=win64 WheaHighIrqlLogSelEventHandlerUnregister
-@ stub -arch=win64 WheaHwErrorReportAbandonDeviceDriver
+@ stdcall -arch=win64 WheaGetErrorSourceInfo(long ptr ptr long)
+@ stdcall -arch=win64 WheaGetNotifyAllOfflinesPolicy()
+@ stdcall -arch=win64 WheaHighIrqlLogSelEventHandlerRegister(ptr ptr)
+@ stdcall -arch=win64 WheaHighIrqlLogSelEventHandlerUnregister()
+@ stdcall -arch=win64 WheaHwErrorReportAbandonDeviceDriver(ptr)
 @ stub -arch=win64 WheaHwErrorReportGetLogDataBufferDeviceDriver
 @ stub -arch=win64 WheaHwErrorReportMarkAsCriticalDeviceDriver
 @ stub -arch=win64 WheaHwErrorReportSetFatalSeverityDeviceDriver
-@ stub -arch=win64 WheaHwErrorReportSetSectionNameDeviceDriver
-@ stub -arch=win64 WheaHwErrorReportSetSeverityDeviceDriver
-@ stub -arch=win64 WheaHwErrorReportSubmitDeviceDriver
+@ stdcall -arch=win64 WheaHwErrorReportSetSectionNameDeviceDriver(ptr long ptr)
+@ stdcall -arch=win64 WheaHwErrorReportSetSeverityDeviceDriver(ptr long)
+@ stdcall -arch=win64 WheaHwErrorReportSubmitDeviceDriver(ptr)
 @ stub -arch=win64 WheaInitializeDeferredRecoveryObject
-@ stub -arch=win64 WheaInitializeRecordHeader
-@ stub -arch=win64 WheaIsCriticalState
-@ stub -arch=win64 WheaIsLogSelHandlerInitialized
-@ stub -arch=win64 WheaLogInternalEvent
-@ stub -arch=win64 WheaPrmTranslateDimmAddress
-@ stub -arch=win64 WheaPrmTranslatePhysicalAddress
+@ stdcall -arch=win64 WheaInitializeRecordHeader(ptr)
+@ stdcall -arch=win64 WheaIsCriticalState()
+@ stdcall -arch=win64 WheaIsLogSelHandlerInitialized()
+@ stdcall -arch=win64 WheaLogInternalEvent(ptr)
+@ stdcall -arch=win64 WheaPrmTranslateDimmAddress(ptr ptr)
+@ stdcall -arch=win64 WheaPrmTranslatePhysicalAddress(int64 ptr)
 @ stub -arch=win64 WheaProcessWaitingETWEvents
 @ stub -arch=win64 WheaRecoveryBugCheck
-@ stub -arch=win64 WheaRegisterErrorSourceOverride
-@ stub -arch=win64 WheaRemoveErrorSource
-@ stub -arch=win64 WheaRemoveErrorSourceDeviceDriver
+@ stdcall -arch=win64 WheaRegisterErrorSourceOverride(ptr ptr ptr)
+@ stdcall -arch=win64 WheaRemoveErrorSource(long)
+@ stdcall -arch=win64 WheaRemoveErrorSourceDeviceDriver(long)
 @ stub -arch=win64 WheaReportFatalHwErrorDeviceDriverEx
-@ stub -arch=win64 WheaReportHwError
-@ stub -arch=win64 WheaReportHwErrorDeviceDriver
+@ stdcall -arch=win64 WheaReportHwError(ptr)
+@ stdcall -arch=win64 WheaReportHwErrorDeviceDriver(long ptr ptr long ptr long str)
 @ stub -arch=win64 WheaReportHwErrorDeviceDriverEx
 @ stub -arch=win64 WheaRequestDeferredRecovery
-@ stub -arch=win64 WheaSignalHandlerOverride
+@ stdcall -arch=win64 WheaSignalHandlerOverride(long long)
 @ stub -arch=win64 WheaTerminateProcess
-@ stub -arch=win64 WheaUnconfigureErrorSource
-@ stub -arch=win64 WheaUnregisterErrorSourceOverride
+@ stdcall -arch=win64 WheaUnconfigureErrorSource(long)
+@ stdcall -arch=win64 WheaUnregisterErrorSourceOverride(long long)
 @ stdcall -arch=arm64 ZwAlertThreadByThreadId(ptr)
 @ stdcall ZwAssociateWaitCompletionPacket(ptr ptr ptr ptr ptr long ptr ptr)
 @ stdcall ZwCancelWaitCompletionPacket(ptr long)
 @ stdcall ZwCommitComplete(ptr ptr)
 @ stdcall ZwCommitEnlistment(ptr ptr)
-@ stub -arch=win64 ZwCommitRegistryTransaction
+@ stdcall -arch=win64 ZwCommitRegistryTransaction(ptr long)
 @ stdcall ZwCommitTransaction(ptr long)
 @ stub -arch=win64 ZwCreateCpuPartition
 @ stub -arch=win64 ZwCreateCrossVmEvent
@@ -3324,7 +3324,7 @@
 @ stdcall ZwCreateKeyTransacted(ptr long ptr long ptr long ptr ptr)
 @ stub -arch=win64 ZwCreatePartition
 @ stub -arch=arm64 ZwCreateProfileEx
-@ stub -arch=win64 ZwCreateRegistryTransaction
+@ stdcall -arch=win64 ZwCreateRegistryTransaction(ptr long ptr long)
 @ stdcall ZwCreateResourceManager(ptr long ptr ptr ptr long ptr)
 @ stub -arch=win64 ZwCreateSectionEx
 @ stdcall ZwCreateTransaction(ptr long ptr ptr ptr long long long ptr ptr)
@@ -3340,7 +3340,7 @@
 @ stdcall -version=0x600+ ZwGetNextThread(ptr ptr long long long ptr)
 @ stdcall ZwGetNotificationResourceManager(ptr ptr long ptr ptr long ptr)
 @ stdcall ZwManagePartition(ptr ptr long ptr long)
-@ stub -arch=win64 ZwMapViewOfSectionEx
+@ stdcall -arch=win64 ZwMapViewOfSectionEx(ptr ptr ptr ptr ptr long long ptr long)
 @ stdcall -arch=win64 ZwNotifyChangeDirectoryFileEx(ptr ptr ptr ptr ptr ptr long long long long)
 @ stub -arch=win64 ZwNotifyChangeSession
 @ stub -arch=win64 ZwOpenCpuPartition
@@ -3368,7 +3368,7 @@
 @ stdcall ZwQueryInformationTransaction(ptr long ptr long ptr)
 @ stdcall ZwQueryInformationTransactionManager(ptr long ptr long ptr)
 @ stdcall ZwQueryLicenseValue(ptr ptr ptr long ptr)
-@ stub -arch=win64 ZwQuerySecurityAttributesToken
+@ stdcall -arch=win64 ZwQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
 @ stub -arch=win64 ZwQuerySecurityPolicy
 @ stdcall -version=0x601+ -arch=win64 ZwQuerySystemInformationEx(long ptr long ptr long ptr)
 @ stdcall -version=0x602+ -arch=win64 ZwQueryWnfStateData(ptr ptr ptr ptr ptr ptr)
@@ -3387,7 +3387,7 @@
 @ stdcall ZwSetInformationResourceManager(ptr long ptr long)
 @ stdcall ZwSetInformationTransaction(ptr long ptr long)
 @ stdcall -arch=win64 ZwSetInformationVirtualMemory()
-@ stub -arch=win64 ZwSetTimerEx
+@ stdcall ZwSetTimerEx(ptr long ptr long)
 @ stdcall ZwTraceControl(long ptr long ptr long ptr)
 @ stdcall -version=0x602+ -arch=win64 ZwUpdateWnfStateData(ptr ptr long ptr ptr long long)
 @ stdcall -arch=arm64 ZwWaitForAlertByThreadId(ptr ptr)
@@ -3425,9 +3425,9 @@
 @ cdecl vsprintf_s()
 @ cdecl vswprintf_s()
 @ extern -arch=win64 IoRingObjectType
-@ stub -arch=win64 CcRegisterExternalCacheEx
-@ stub -arch=win64 CcUnregisterExternalCacheEx
-@ stub -arch=win64 CcUpdateExternalCacheInfoEx
+@ stdcall -arch=x86_64 CcRegisterExternalCacheEx(ptr ptr ptr)
+@ stdcall -arch=x86_64 CcUnregisterExternalCacheEx(ptr)
+@ stdcall -arch=x86_64 CcUpdateExternalCacheInfoEx(ptr ptr)
 @ stub -arch=win64 ClipInitHandles
 @ stub -arch=win64 ExAllocateTimerInternal
 @ stub -arch=win64 ExAllocateTimerInternal2
@@ -3466,7 +3466,7 @@
 @ stub -arch=x86_64 CsanWrite64NoCheck
 @ stub -arch=x86_64 CsanWrite8NoCheck
 @ stub -arch=x86_64 CsanWriteNoCheck
-@ stub -arch=x86_64 ExInitializeDeviceAts
+@ stdcall -arch=x86_64 ExInitializeDeviceAts(ptr long)
 @ stub -arch=x86_64 HvlLpReadMultipleMsr
 @ stub -arch=x86_64 HvlLpWriteMultipleMsr
 @ stub -arch=x86_64 HvlPerformEndOfInterrupt
@@ -3477,13 +3477,13 @@
 @ stub -arch=x86_64 KasanTrackAddress
 @ stub -arch=x86_64 KasanValidateAddress
 @ stub -arch=x86_64 KeConnectInterruptForHal
-@ stub -arch=x86_64 KeDeregisterBoundCallback
+@ stdcall -arch=x86_64 KeDeregisterBoundCallback(ptr)
 @ stub -arch=x86_64 KeFlushCurrentTbImmediately
 @ stub -arch=x86_64 KeGetXSaveFeatureFlags
-@ stub -arch=x86_64 KeRegisterBoundCallback
+@ stdcall -arch=x86_64 KeRegisterBoundCallback(ptr)
 @ stub -arch=x86_64 WheaIsAltContextAllocPossible
-@ stub -arch=x86_64 WheaRegisterInUsePageOfflineNotification
-@ stub -arch=x86_64 WheaUnregisterInUsePageOfflineNotification
+@ stdcall -arch=x86_64 WheaRegisterInUsePageOfflineNotification(ptr ptr)
+@ stdcall -arch=x86_64 WheaUnregisterInUsePageOfflineNotification(ptr)
 @ stub -arch=x86_64 __asan_alloca_poison
 @ stub -arch=x86_64 __asan_allocas_unpoison
 @ stub -arch=x86_64 __asan_load1

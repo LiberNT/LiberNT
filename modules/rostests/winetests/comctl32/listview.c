@@ -7767,6 +7767,91 @@ static void test_LVM_SETBKIMAGE(BOOL is_v6)
     CoUninitialize();
 }
 
+static void test_down_selection(void)
+{
+    static const struct
+    {
+        DWORD style;
+        const char *view;
+        int count, initial_focus, below, focus, selected;
+    } cases[] =
+    {
+        { LVS_REPORT,    "Details",    1, 0,  0, 0,  0 },
+        { LVS_REPORT,    "Details",    2, 0,  1, 1,  1 },
+        { LVS_REPORT,    "Details",    2, 1, -1, 1, -1 },
+        { LVS_LIST,      "List",       1, 0,  0, 0,  0 },
+        { LVS_ICON,      "Icon",       1, 0,  0, 0,  0 },
+        { LVS_SMALLICON, "Small icon", 1, 0,  0, 0,  0 },
+    };
+    WCHAR name[] = L"Name", text[] = L"Item";
+    LVCOLUMNW column = { LVCF_TEXT | LVCF_WIDTH };
+    BYTE keys[256], plain_keys[256];
+    HWND previous_focus = GetFocus(), hwnd;
+    unsigned int i;
+    int row;
+    BOOL ret;
+
+    ret = GetKeyboardState(keys);
+    ok(ret, "GetKeyboardState failed, error %lu\n", GetLastError());
+    if (!ret) return;
+    memcpy(plain_keys, keys, sizeof(plain_keys));
+    plain_keys[VK_SHIFT] = plain_keys[VK_CONTROL] = plain_keys[VK_MENU] = 0;
+    plain_keys[VK_LWIN] = plain_keys[VK_RWIN] = 0;
+    ret = SetKeyboardState(plain_keys);
+    ok(ret, "SetKeyboardState failed, error %lu\n", GetLastError());
+    if (!ret) return;
+
+    column.cx = 100;
+    column.pszText = name;
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        LVITEMW item = { LVIF_TEXT };
+
+        hwnd = create_listview_controlW(cases[i].style | LVS_SHOWSELALWAYS, hwndparent);
+        if (!hwnd) break;
+        winetest_push_context("%s, %d items, initial focus %d",
+                              cases[i].view, cases[i].count, cases[i].initial_focus);
+        if (cases[i].style == LVS_REPORT)
+        {
+            expect(0, SendMessageW(hwnd, LVM_INSERTCOLUMNW, 0, (LPARAM)&column));
+            SendMessageW(hwnd, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LVS_EX_FULLROWSELECT);
+        }
+        item.pszText = text;
+        for (row = 0; row < cases[i].count; ++row)
+        {
+            item.iItem = row;
+            expect(row, SendMessageW(hwnd, LVM_INSERTITEMW, 0, (LPARAM)&item));
+        }
+        if (cases[i].style == LVS_ICON || cases[i].style == LVS_SMALLICON)
+            ListView_SetItemPosition32(hwnd, 0, 10, 10);
+
+        SetFocus(hwnd);
+        ok(GetFocus() == hwnd, "The list view did not receive keyboard focus\n");
+        SendMessageW(hwnd, LVM_SETSELECTIONMARK, 0, -1);
+        item.stateMask = LVIS_FOCUSED | LVIS_SELECTED;
+        for (row = 0; row < cases[i].count; ++row)
+        {
+            item.state = row == cases[i].initial_focus ? LVIS_FOCUSED : 0;
+            expect(TRUE, SendMessageW(hwnd, LVM_SETITEMSTATE, row, (LPARAM)&item));
+        }
+        expect(cases[i].initial_focus, SendMessageW(hwnd, LVM_GETNEXTITEM, -1, LVNI_FOCUSED));
+        expect(0, SendMessageW(hwnd, LVM_GETSELECTEDCOUNT, 0, 0));
+        expect(cases[i].below, SendMessageW(hwnd, LVM_GETNEXTITEM, cases[i].initial_focus, LVNI_BELOW));
+
+        SendMessageW(hwnd, WM_KEYDOWN, VK_DOWN, 0x01500001);
+        SendMessageW(hwnd, WM_KEYUP, VK_DOWN, 0xc1500001);
+        expect(cases[i].focus, SendMessageW(hwnd, LVM_GETNEXTITEM, -1, LVNI_FOCUSED));
+        expect(cases[i].selected, SendMessageW(hwnd, LVM_GETNEXTITEM, -1, LVNI_SELECTED));
+        expect(cases[i].selected != -1, SendMessageW(hwnd, LVM_GETSELECTEDCOUNT, 0, 0));
+        winetest_pop_context();
+        DestroyWindow(hwnd);
+    }
+
+    SetFocus(previous_focus);
+    ret = SetKeyboardState(keys);
+    ok(ret, "Restoring the keyboard state failed, error %lu\n", GetLastError());
+}
+
 static void test_LVM_GETNEXTITEM(void)
 {
     HWND hwnd;
@@ -7786,6 +7871,7 @@ static void test_LVM_GETNEXTITEM(void)
     expect(-1, lr);
 
     DestroyWindow(hwnd);
+    test_down_selection();
 }
 
 static void test_LVM_GETHOTCURSOR(void)

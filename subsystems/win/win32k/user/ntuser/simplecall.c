@@ -755,6 +755,16 @@ NtUserCallTwoParam(
             Ret = IntNotifySessionChange((ULONG)Param1, (ULONG)Param2);
             break;
 
+        case ROS_CONSOLE_ATTACH:
+        case ROS_CONSOLE_DETACH:
+            if (!UserIsLogonProcess(PsGetCurrentProcessId()) || Param1 != PsGetCurrentProcessSessionId())
+            {
+                Ret = ERROR_ACCESS_DENIED;
+                break;
+            }
+            Ret = Routine == ROS_CONSOLE_ATTACH ? UserAttachConsole() : UserDetachConsole();
+            break;
+
         case ROS_TOUCH_REGISTER:
         case ROS_TOUCH_UNREGISTER:
         case ROS_TOUCH_QUERY:
@@ -1542,7 +1552,7 @@ NtUserCallHwndParam(
 
             if (Index >= 0)
             {
-                if (FNID_HAS_PRIVATE_EXTRA(Window->fnid) ||
+                if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
                     (ULONG)Index > Window->cbwndExtra || Window->cbwndExtra - (ULONG)Index < Size)
                 {
                     EngSetLastError(ERROR_INVALID_INDEX);

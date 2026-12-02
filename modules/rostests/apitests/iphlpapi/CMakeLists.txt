@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    DeleteIpForwardEntry.c
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c
@@ -7,13 +8,20 @@ list(APPEND SOURCE
     GetIpNetEntry2.c
     GetNetworkParams.c
     GetOwnerModuleFromTcpEntry.c
+    GetOwnerModuleFromUdp6Entry.c
     GetOwnerModuleFromUdpEntry.c
+    GetTcpStatistics.c
+    GetUdpStatistics.c
+    IpIcmpStatistics.c
+    IcmpEchoTimeChange.c
     icmp.c
     icmp_echo.c
     icmp6_echo.c
     InitializeIpInterfaceEntry.c
     NotifyIpInterfaceChange.c
+    PacketFilter.c
     SendARP.c
+    TcpTableAccepted.c
     UnicastIpAddressChange.c
     UnicastIpAddressTimeChange.c
     testlist.c)

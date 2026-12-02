@@ -12,31 +12,6 @@
 
 #include <icmp.h>
 
-static VOID IcmpCountMessage(PMIBICMPSTATS Stats, UCHAR Type)
-{
-    TCPIP_STATS_INC(Stats->dwMsgs);
-    switch (Type)
-    {
-        case ICMP_TYPE_ECHO_REPLY:       TCPIP_STATS_INC(Stats->dwEchoReps); break;
-        case ICMP_TYPE_DEST_UNREACH:     TCPIP_STATS_INC(Stats->dwDestUnreachs); break;
-        case ICMP_TYPE_SOURCE_QUENCH:    TCPIP_STATS_INC(Stats->dwSrcQuenchs); break;
-        case ICMP_TYPE_REDIRECT:         TCPIP_STATS_INC(Stats->dwRedirects); break;
-        case ICMP_TYPE_ECHO_REQUEST:     TCPIP_STATS_INC(Stats->dwEchos); break;
-        case ICMP_TYPE_TIME_EXCEEDED:    TCPIP_STATS_INC(Stats->dwTimeExcds); break;
-        case ICMP_TYPE_PARAMETER:        TCPIP_STATS_INC(Stats->dwParmProbs); break;
-        case ICMP_TYPE_TIMESTAMP_REQUEST: TCPIP_STATS_INC(Stats->dwTimestamps); break;
-        case ICMP_TYPE_TIMESTAMP_REPLY:  TCPIP_STATS_INC(Stats->dwTimestampReps); break;
-        case ICMP_TYPE_MASK_REQUEST:     TCPIP_STATS_INC(Stats->dwAddrMasks); break;
-        case ICMP_TYPE_MASK_REPLY:       TCPIP_STATS_INC(Stats->dwAddrMaskReps); break;
-        default: break;
-    }
-}
-
-VOID IcmpCountOut(UCHAR Type)
-{
-    IcmpCountMessage(&IcmpSnmpStats.icmpOutStats, Type);
-}
-
 NTSTATUS ICMPStartup()
 {
     RdiscStartup();
@@ -70,15 +45,7 @@ NTSTATUS ICMPSendDatagram(
  *     Status of operation
  */
 {
-    NTSTATUS Status;
-
-    TI_DbgPrint(DEBUG_ICMP, ("Sending ICMP datagram (0x%x)\n", AddrFile));
-
-    /* just forward the call to RawIP handler */
-    Status = RawIPSendDatagram(AddrFile, ConnInfo, BufferData, DataSize, DataUsed);
-    if (NT_SUCCESS(Status) && DataSize >= sizeof(ICMP_HEADER))
-        IcmpCountOut(((PICMP_HEADER)BufferData)->Type);
-    return Status;
+    return RawIPSendDatagram(AddrFile, ConnInfo, BufferData, DataSize, DataUsed);
 }
 
 
@@ -95,9 +62,6 @@ VOID ICMPReceive(
     PICMP_HEADER ICMPHeader = (PICMP_HEADER)IPPacket->Data;
     UINT32 DataSize = IPPacket->TotalSize - IPPacket->HeaderSize;
 
-    TI_DbgPrint(DEBUG_ICMP, ("ICMPReceive: Size (%d) HeaderSize (%d) Type (%d) Code (%d) Checksum (0x%x)\n",
-        IPPacket->TotalSize, IPPacket->HeaderSize, ICMPHeader->Type, ICMPHeader->Code, ICMPHeader->Checksum));
-
     TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.dwMsgs);
 
     /* Discard too short packets */
@@ -108,6 +72,9 @@ VOID ICMPReceive(
         return;
     }
 
+    TI_DbgPrint(DEBUG_ICMP, ("ICMPReceive: Size (%d) HeaderSize (%d) Type (%d) Code (%d) Checksum (0x%x)\n",
+        IPPacket->TotalSize, IPPacket->HeaderSize, ICMPHeader->Type, ICMPHeader->Code, ICMPHeader->Checksum));
+
     /* Discard packets with bad checksum */
     if (!IPv4CorrectChecksum(IPPacket->Data, DataSize))
     {
@@ -116,7 +83,7 @@ VOID ICMPReceive(
         return;
     }
 
-    IcmpCountMessage(&IcmpSnmpStats.icmpInStats, ICMPHeader->Type);
+    TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.rgdwTypeCount[ICMPHeader->Type]);
 
     RawIpReceive(Interface, IPPacket);
 
@@ -197,7 +164,6 @@ VOID ICMPReply(
     ((PICMP_HEADER)NewPacket.Data)->Checksum = 0;
     ((PICMP_HEADER)NewPacket.Data)->Checksum = (USHORT)IPv4Checksum(NewPacket.Data, DataSize, 0);
 
-    IcmpCountOut(Type);
     IPSendDatagram(&NewPacket, NCE);
     NBDereferenceNeighbor(NCE);
 }

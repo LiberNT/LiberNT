@@ -1133,8 +1133,14 @@ static void test_HeapCreate(void)
     ok( ret, "HeapQueryInformation failed, error %lu\n", GetLastError() );
     ok( compat_info == 2, "got HeapCompatibilityInformation %lu\n", compat_info );
 
+#ifdef __REACTOS__
+    /* Windows 11 serves the 17th block of a size from the LFH, so stay one block below */
+    for (i = 0; i < 0x10; i++) ptrs[i] = pHeapAlloc( heap, 0, 24 + 2 * sizeof(void *) );
+    for (i = 0; i < 0x10; i++) HeapFree( heap, 0, ptrs[i] );
+#else
     for (i = 0; i < 0x11; i++) ptrs[i] = pHeapAlloc( heap, 0, 24 + 2 * sizeof(void *) );
     for (i = 0; i < 0x11; i++) HeapFree( heap, 0, ptrs[i] );
+#endif
 
     count = 0;
     memset( &entries, 0xcd, sizeof(entries) );

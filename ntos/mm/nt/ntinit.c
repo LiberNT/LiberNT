@@ -11,6 +11,9 @@
 #include <mm/pool/include/poolenv.h>
 #include <mm/pool/include/poolva.h>
 #include <mm/pool/include/poolback.h>
+#ifdef KERNEL_ASAN
+#include <ksan/ksanmm.h>
+#endif
 
 #define MI_BOOT_RESIDENT_POOL_BYTES  (4 * _1MB)
 #define MI_MINIMUM_PHYSICAL_PAGES    ((24 * _1MB) >> PAGE_SHIFT)
@@ -171,22 +174,42 @@ MiBuildPhysicalMemoryBlock(
     {
         PMEMORY_ALLOCATION_DESCRIPTOR Descriptor = CONTAINING_RECORD(Entry, MEMORY_ALLOCATION_DESCRIPTOR,
                                                                      ListEntry);
-        PPHYSICAL_MEMORY_RUN Last = (Block->NumberOfRuns != 0) ? &Block->Run[Block->NumberOfRuns - 1] : NULL;
+        PPHYSICAL_MEMORY_RUN Run;
+        ULONG Index;
 
         if (Descriptor->PageCount == 0 || MiMemoryTypeIsInvisible(Descriptor->MemoryType))
             continue;
 
         Block->NumberOfPages += Descriptor->PageCount;
 
-        if (Last != NULL && Last->BasePage + Last->PageCount == Descriptor->BasePage)
+        for (Index = 0; Index < Block->NumberOfRuns && Block->Run[Index].BasePage < Descriptor->BasePage; Index++)
+            ;
+        ASSERT(Index == 0 ||
+               Block->Run[Index - 1].BasePage + Block->Run[Index - 1].PageCount <= Descriptor->BasePage);
+        ASSERT(Index == Block->NumberOfRuns ||
+               Descriptor->BasePage + Descriptor->PageCount <= Block->Run[Index].BasePage);
+
+        if (Index != 0 && Block->Run[Index - 1].BasePage + Block->Run[Index - 1].PageCount == Descriptor->BasePage)
         {
-            Last->PageCount += Descriptor->PageCount;
-            continue;
+            Index--;
+            Block->Run[Index].PageCount += Descriptor->PageCount;
+        }
+        else
+        {
+            RtlMoveMemory(&Block->Run[Index + 1], &Block->Run[Index],
+                          (Block->NumberOfRuns - Index) * sizeof(PHYSICAL_MEMORY_RUN));
+            Block->Run[Index].BasePage = Descriptor->BasePage;
+            Block->Run[Index].PageCount = Descriptor->PageCount;
+            Block->NumberOfRuns++;
         }
 
-        Block->Run[Block->NumberOfRuns].BasePage = Descriptor->BasePage;
-        Block->Run[Block->NumberOfRuns].PageCount = Descriptor->PageCount;
-        Block->NumberOfRuns++;
+        Run = &Block->Run[Index];
+        if (Index + 1 < Block->NumberOfRuns && Run->BasePage + Run->PageCount == Run[1].BasePage)
+        {
+            Run->PageCount += Run[1].PageCount;
+            RtlMoveMemory(&Run[1], &Run[2], (Block->NumberOfRuns - Index - 2) * sizeof(PHYSICAL_MEMORY_RUN));
+            Block->NumberOfRuns--;
+        }
     }
 
     MmPhysicalMemoryBlock = Block;
@@ -424,7 +447,7 @@ MiInitializePhase0(
     PMEMORY_ALLOCATION_DESCRIPTOR Largest;
     ULONG64 LargestEnd;
     ULONG64 PhysicalBytes;
-    ULONG64 NonPagedBytes, PagedBytes, SystemPteBytes;
+    ULONG64 NonPagedBytes, PagedBytes, SystemPteBytes, InitialPteBytes;
     ULONG64 SharedPhysical;
     PEPROCESS Process = PsGetCurrentProcess();
     ULONG FirstFrame, FrameCount, PfnPages, PfnFirst, ExecPages;
@@ -516,7 +539,9 @@ MiInitializePhase0(
         SystemPteBytes = MI_SYSPTE_64BIT_PAGES << PAGE_SHIFT;
         if (SystemPteBytes > SystemBytes / 8)
             SystemPteBytes = SystemBytes / 8;
-        NonPagedBytes = MiClampBytes(PhysicalBytes / 2, 64 * _1MB, 4ULL * _1GB);
+        InitialPteBytes = SystemPteBytes;
+        /* TODO: INFO_NEEDED: cap allocations like the MaximumNonPagedPoolThreshold derived from physical memory; this window only reserves address space */
+        NonPagedBytes = MiClampBytes(PhysicalBytes * 2, 64 * _1MB, 128ULL * _1GB);
         PagedBytes = MiClampBytes(PhysicalBytes, 128 * _1MB, 4ULL * _1GB);
     }
     else
@@ -524,16 +549,19 @@ MiInitializePhase0(
         /* System PTE demand (kernel stacks, device and display mappings,
          * driver images) does not shrink with physical memory. */
         SystemPteBytes = 512 * _1MB;
+        InitialPteBytes = MI_SYSPTE_32BIT_INITIAL_BYTES;
         NonPagedBytes = MiClampBytes(PhysicalBytes / 8, 64 * _1MB, 128 * _1MB);
         PagedBytes = MiClampBytes(PhysicalBytes / 8, 64 * _1MB, 128 * _1MB);
     }
 
     if (MiSystem.Arch->SystemPteBytes != 0)
-        SystemPteBytes = MiSystem.Arch->SystemPteBytes;
+        SystemPteBytes = InitialPteBytes = MiSystem.Arch->SystemPteBytes;
 
-    Status = MiSystemPtesInitialize(&MiSystem, SystemPteBytes >> PAGE_SHIFT, MI_SYSPTE_CPU_CACHES);
+    Status = MiSystemPtesInitialize(&MiSystem, InitialPteBytes >> PAGE_SHIFT, MI_SYSPTE_CPU_CACHES);
     if (!NT_SUCCESS(Status))
         KeBugCheckEx(MEMORY_MANAGEMENT, 0x53505445, (ULONG_PTR)Status, 0, 0);
+    if (SystemPteBytes > InitialPteBytes)
+        MiSystemPtesAllowGrowth(&MiSystem, SystemPteBytes >> PAGE_SHIFT, MI_SYSPTE_32BIT_GROW_BYTES >> PAGE_SHIFT);
 
     Status = MiPrepareDirectMap();
     if (!NT_SUCCESS(Status))
@@ -547,6 +575,7 @@ MiInitializePhase0(
             MiReleaseSystemPtes(&MiSystem, Window, PAGE_SIZE / sizeof(PMI_PTE));
     }
 
+    MiDbgInitializeMapping();
     MiSystem.SystemPtes->DefaultStackPages = KERNEL_STACK_SIZE >> PAGE_SHIFT;
     MmNumberOfSystemPtes = (ULONG)(SystemPteBytes >> PAGE_SHIFT);
 
@@ -579,8 +608,16 @@ MiInitializePhase0(
     MiPoolLayout.PagedBytes = (SIZE_T)PagedBytes;
 
     DbgPrint("Kernel address space: system mappings at %p, nonpaged pool at %p (%I64u MB), "
-             "paged pool at %p (%I64u MB)\n", (PVOID)(ULONG_PTR)MiSystem.SystemPtes->Base, MmNonPagedPoolStart,
+             "paged pool at %p (%I64u MB)\n", (PVOID)(ULONG_PTR)MiSystem.SystemPtes->Chunk[0].Base, MmNonPagedPoolStart,
              NonPagedBytes / _1MB, MmPagedPoolStart, PagedBytes / _1MB);
+#ifdef KERNEL_ASAN
+    Status = KasanInitializePool(0, MmNonPagedPoolStart, (SIZE_T)NonPagedBytes);
+    if (NT_SUCCESS(Status))
+        Status = KasanInitializePool(1, MmPagedPoolStart, (SIZE_T)PagedBytes);
+    if (!NT_SUCCESS(Status))
+        KeBugCheckEx(PHASE0_INITIALIZATION_FAILED, Status, 0, 0, 0);
+    DbgPrint("KASAN: pool shadow initialized\n");
+#endif
     ASSERT(!MiPoolReady);
     InitializePool(NonPagedPool, 0);
     InitializePool(PagedPool, 0);

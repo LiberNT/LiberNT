@@ -1197,8 +1197,8 @@ IoIsWdmVersionAvailable(
     _In_ UCHAR MajorVersion,
     _In_ UCHAR MinorVersion)
 {
-    if (MajorVersion < 1) return TRUE;
-    if (MajorVersion > 1) return FALSE;
+    if (MajorVersion < WDM_MAJORVERSION) return TRUE;
+    if (MajorVersion > WDM_MAJORVERSION) return FALSE;
 
-    return MinorVersion <= 0x30;
+    return MinorVersion <= WDM_MINORVERSION;
 }

@@ -135,8 +135,6 @@ unsigned int Random(void);
 
 #define LWIP_STATS                      1
 
-#define MIB2_STATS                      1
-
 #define LINK_STATS                      0
 
 #define IP_STATS                        0
@@ -144,6 +142,8 @@ unsigned int Random(void);
 #define IPFRAG_STATS                    0
 
 #define TCP_STATS                       0
+
+#define MIB2_STATS                      1
 
 #define SYS_STATS                       0
 

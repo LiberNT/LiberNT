@@ -6,6 +6,7 @@
  */
 
 #include <win32k.h>
+#include "drivers/wddm/wddm_bridge.h"
 DBG_DEFAULT_CHANNEL(UserMisc);
 
 BOOL FASTCALL RegisterControlAtoms(VOID);
@@ -377,6 +378,7 @@ NtUserInitialize(
 {
     NTSTATUS Status;
     PUSER_SESSION Session;
+    ULONG ConsoleId;
 
     TRACE("Enter NtUserInitialize(%lx, %p, %p)\n",
           dwWinVersion, hPowerRequestEvent, hMediaRequestEvent);
@@ -422,6 +424,12 @@ NtUserInitialize(
         gbGreInitialized = TRUE;
     }
 
+    UserLeave();
+    Status = WddmHandOverStartSession(&((PPROCESSINFO)PsGetCurrentProcessWin32Process())->DxgProcess);
+    UserEnterExclusive();
+    if (!NT_SUCCESS(Status))
+        ERR("The graphics kernel did not start the session: 0x%08lx\n", Status);
+
     /* Every session's CSRSS delivers the power callouts of the windows and services in that session */
     Status = IntInitWin32PowerManagement(hPowerRequestEvent);
     if (!NT_SUCCESS(Status))
@@ -439,12 +447,16 @@ NtUserInitialize(
 
     WritePointerRelease((PVOID volatile *)&gpDisplaySession, Session);
 
+    /* A session started while another one owns the console comes up without the physical display and input */
+    ConsoleId = RtlGetActiveConsoleId();
+    gbConsoleSession = (ConsoleId == 0 || ConsoleId == Session->SessionId);
+
 // Initialize Media Change (use hMediaRequestEvent).
 
     /* Initialize USER */
     Status = UserInitialize();
-    if (NT_SUCCESS(Status))
-        RtlSetActiveConsoleId(PsGetCurrentProcessSessionId());
+    if (NT_SUCCESS(Status) && gbConsoleSession)
+        RtlSetActiveConsoleId(Session->SessionId);
 
     /* Return */
     UserLeave();

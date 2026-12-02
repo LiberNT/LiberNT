@@ -414,6 +414,7 @@ DWORD WlanSvcTryAutoConnect(PWLANSVC_INTERFACE Iface);
 DWORD WlanSvcScanInterface(const GUID *pInterfaceGuid, PDOT11_SSID pDot11Ssid);
 VOID WlanSvcStartAutoConfig(VOID);
 VOID WlanSvcStopAutoConfig(VOID);
+VOID WlanSvcKickAutoConfig(VOID);
 VOID WlanSvcIndicateConnection(PWLANSVC_INTERFACE Iface, DWORD NotificationCode,
                                WLAN_CONNECTION_MODE Mode, LPCWSTR ProfileName,
                                WLAN_REASON_CODE Reason);
@@ -434,6 +435,9 @@ DWORD NwifiDisconnect(ULONG InterfaceIndex, ULONG64 UpperLuid,
                       const DOT11_MAC_ADDRESS *pMac);
 DWORD NwifiGetAuthCipherPairs(ULONG InterfaceIndex, ULONG64 UpperLuid,
                               PNWIFI_AUTH_CIPHER_PAIRS *ppPairs);
+DWORD NwifiQueryCapability(ULONG InterfaceIndex, ULONG64 UpperLuid,
+                           const DOT11_MAC_ADDRESS *pMac,
+                           PNWIFI_INTERFACE_CAPABILITY pCapability);
 DWORD NwifiQueryState(ULONG InterfaceIndex, ULONG64 UpperLuid,
                       const DOT11_MAC_ADDRESS *pMac, PNWIFI_LINK_STATE pState);
 VOID  NwifiStartNotifyWorker(VOID);

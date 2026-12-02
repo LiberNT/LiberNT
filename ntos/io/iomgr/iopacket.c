@@ -45,12 +45,12 @@ IopAllocateIrpFromLookaside(
         Size = IoSizeOfIrp(IOP_FIXED_STACK_SIZE);
     }
 
-    Lookaside->TotalAllocates++;
+    InterlockedIncrement((PLONG)&Lookaside->TotalAllocates);
     Entry = InterlockedPopEntrySList(&Lookaside->ListHead);
 
     if (Entry == NULL)
     {
-        Lookaside->AllocateMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->AllocateMisses);
         Entry = ExAllocatePoolWithTag(Lookaside->Type, Size, TAG_IRP);
         if (Entry == NULL) return NULL;
         *AllocationFlags = IRP_ALLOCATED_FIXED_SIZE;
@@ -71,11 +71,11 @@ IopFreeIrpToLookaside(
     Lookaside = (Irp->StackCount <= 1) ? &IoSmallIrpLookaside
                                        : &IoLargeIrpLookaside;
 
-    Lookaside->TotalFrees++;
+    InterlockedIncrement((PLONG)&Lookaside->TotalFrees);
 
     if (ExQueryDepthSList(&Lookaside->ListHead) >= Lookaside->Depth)
     {
-        Lookaside->FreeMisses++;
+        InterlockedIncrement((PLONG)&Lookaside->FreeMisses);
         ExFreePoolWithTag(Irp, TAG_IRP);
         return;
     }
@@ -452,11 +452,11 @@ IoAllocateMdl(
     if (Size <= IopMdlLookasideList.Size)
     {
         Mdl = (PMDL)InterlockedPopEntrySList(&IopMdlLookasideList.ListHead);
-        IopMdlLookasideList.TotalAllocates++;
+        InterlockedIncrement((PLONG)&IopMdlLookasideList.TotalAllocates);
 
         if (Mdl == NULL)
         {
-            IopMdlLookasideList.AllocateMisses++;
+            InterlockedIncrement((PLONG)&IopMdlLookasideList.AllocateMisses);
             Mdl = ExAllocatePoolWithTag(NonPagedPool,
                                         IopMdlLookasideList.Size,
                                         TAG_MDL);
@@ -521,7 +521,7 @@ IoFreeMdl(
 
     if (Mdl->MdlFlags & MDL_ALLOCATED_FIXED_SIZE)
     {
-        IopMdlLookasideList.TotalFrees++;
+        InterlockedIncrement((PLONG)&IopMdlLookasideList.TotalFrees);
 
         if (ExQueryDepthSList(&IopMdlLookasideList.ListHead) <
             IopMdlLookasideList.Depth)
@@ -531,7 +531,7 @@ IoFreeMdl(
             return;
         }
 
-        IopMdlLookasideList.FreeMisses++;
+        InterlockedIncrement((PLONG)&IopMdlLookasideList.FreeMisses);
     }
 
     ExFreePoolWithTag(Mdl, TAG_MDL);
@@ -767,13 +767,15 @@ IoGetIoPriorityHint(
 
     if (Irp == NULL) return IoPriorityNormal;
 
+    if (Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK)
+        return (IO_PRIORITY_HINT)(((Irp->Flags & IOP_IRP_PRIORITY_HINT_MASK) >> IOP_IRP_PRIORITY_HINT_SHIFT) - 1);
+
     if (Irp->Flags & IRP_PAGING_IO)
     {
         return (Irp->Flags & IRP_SYNCHRONOUS_PAGING_IO) ? IoPriorityHigh
                                                         : IoPriorityNormal;
     }
 
-    /* TODO: Windows 11 keeps a per-request hint whose IRP field is not published */
     FileObject = Irp->Tail.Overlay.OriginalFileObject;
     if (FileObject == NULL) return IoPriorityNormal;
     if (!(FileObject->Flags & FO_FILE_OBJECT_HAS_EXTENSION))
@@ -816,4 +818,336 @@ IoSetMasterIrpStatus(
     if (IopStatusSeverity(Status) <= IopStatusSeverity(Current)) return;
 
     MasterIrp->IoStatus.Status = Status;
+}
+
+static
+PIOP_IRP_EXTENSION
+IopIrpExtensionOfType(
+    _In_ PIRP Irp,
+    _In_ USHORT Type)
+{
+    PIOP_IRP_EXTENSION Extension = IopGetIrpExtension(Irp, FALSE);
+
+    if (Extension == NULL || !(Extension->TypesAllocated & Type))
+        return NULL;
+    return Extension;
+}
+
+NTSTATUS
+NTAPI
+IoSetIoPriorityHint(
+    _In_ PIRP Irp,
+    _In_ IO_PRIORITY_HINT PriorityHint)
+{
+    if (Irp == NULL || (ULONG)PriorityHint >= MaxIoPriorityTypes)
+        return STATUS_INVALID_PARAMETER;
+    Irp->Flags = (Irp->Flags & ~IOP_IRP_PRIORITY_HINT_MASK) |
+                 (((ULONG)PriorityHint + 1) << IOP_IRP_PRIORITY_HINT_SHIFT);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetFsZeroingOffsetRequired(
+    _Inout_ PIRP Irp)
+{
+    PIOP_IRP_EXTENSION Extension = IopGetIrpExtension(Irp, FALSE);
+
+    if (Extension != NULL && (Extension->TypesAllocated & IOP_IRP_EXTENSION_ZEROING_REQUIRED))
+        return STATUS_ALREADY_COMMITTED;
+    if (Extension != NULL && (Extension->TypesAllocated & IOP_IRP_EXTENSION_TRACK_OFFSET))
+        return STATUS_NOT_SUPPORTED;
+    Extension = IopGetIrpExtension(Irp, TRUE);
+    if (Extension == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Extension->ZeroingOffset = 0;
+    Extension->TypesAllocated |= IOP_IRP_EXTENSION_ZEROING_REQUIRED;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetFsZeroingOffset(
+    _Inout_ PIRP Irp,
+    _In_ ULONG ZeroingOffset)
+{
+    PIOP_IRP_EXTENSION Extension = IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_ZEROING_REQUIRED);
+
+    if (Extension == NULL)
+        return STATUS_NOT_FOUND;
+    Extension->ZeroingOffset = ZeroingOffset;
+    Extension->TypesAllocated |= IOP_IRP_EXTENSION_ZEROING_OFFSET;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoGetFsZeroingOffset(
+    _In_ PIRP Irp,
+    _Out_ PULONG ZeroingOffset)
+{
+    PIOP_IRP_EXTENSION Extension = IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_ZEROING_OFFSET);
+
+    if (ZeroingOffset == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Extension == NULL)
+        return STATUS_NOT_FOUND;
+    *ZeroingOffset = Extension->ZeroingOffset;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetFsTrackOffsetState(
+    _Inout_ PIRP Irp,
+    _In_ PIO_IRP_EXT_TRACK_OFFSET_HEADER FsTrackOffsetBlob,
+    _In_ LONGLONG TrackedOffset)
+{
+    PIOP_IRP_EXTENSION Extension;
+
+    Extension = IopGetIrpExtension(Irp, FALSE);
+    if (Extension != NULL &&
+        (Extension->TypesAllocated & (IOP_IRP_EXTENSION_ZEROING_REQUIRED | IOP_IRP_EXTENSION_ZEROING_OFFSET)))
+        return STATUS_NOT_SUPPORTED;
+    Extension = IopGetIrpExtension(Irp, TRUE);
+    if (Extension == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Extension->FsTrackOffsetBlob = FsTrackOffsetBlob;
+    Extension->FsTrackedOffset = TrackedOffset;
+    Extension->TypesAllocated |= IOP_IRP_EXTENSION_TRACK_OFFSET;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoGetFsTrackOffsetState(
+    _In_ PIRP Irp,
+    _Out_ PIO_IRP_EXT_TRACK_OFFSET_HEADER *RetFsTrackOffsetBlob,
+    _Out_ LONGLONG *RetTrackedOffset)
+{
+    PIOP_IRP_EXTENSION Extension = IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_TRACK_OFFSET);
+
+    if (RetFsTrackOffsetBlob == NULL || RetTrackedOffset == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Extension == NULL)
+        return STATUS_NOT_FOUND;
+    *RetFsTrackOffsetBlob = Extension->FsTrackOffsetBlob;
+    *RetTrackedOffset = Extension->FsTrackedOffset;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoClearFsTrackOffsetState(
+    _Inout_ PIRP Irp)
+{
+    PIOP_IRP_EXTENSION Extension = IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_TRACK_OFFSET);
+
+    if (Extension == NULL)
+        return STATUS_NOT_FOUND;
+    Extension->FsTrackOffsetBlob = NULL;
+    Extension->FsTrackedOffset = 0;
+    Extension->TypesAllocated &= ~IOP_IRP_EXTENSION_TRACK_OFFSET;
+    if (Extension->TypesAllocated == 0)
+        IopFreeIrpExtension(Irp);
+    return STATUS_SUCCESS;
+}
+
+BOOLEAN
+NTAPI
+IoIrpHasFsTrackOffsetExtensionType(
+    _In_ PIRP Irp)
+{
+    return IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_TRACK_OFFSET) != NULL;
+}
+
+NTSTATUS
+NTAPI
+IoSetIoAttributionIrp(
+    _Inout_ PIRP Irp,
+    _In_ PVOID AttributionSource,
+    _In_ ULONG Flags)
+{
+    if (Irp == NULL || AttributionSource == NULL ||
+        (Flags != IO_SET_IRP_IO_ATTRIBUTION_FROM_THREAD && Flags != IO_SET_IRP_IO_ATTRIBUTION_FROM_PROCESS))
+        return STATUS_INVALID_PARAMETER;
+    /* FIXME: no I/O attribution context exists for a process; Windows 11 answers STATUS_NOT_FOUND without one */
+    return STATUS_NOT_FOUND;
+}
+
+NTSTATUS
+NTAPI
+IoGetIoAttributionHandle(
+    _In_ PIRP Irp,
+    _Out_ PVOID *IoAttributionHandle)
+{
+    PIOP_IRP_EXTENSION Extension = IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_ATTRIBUTION);
+
+    if (IoAttributionHandle == NULL)
+        return STATUS_INVALID_PARAMETER;
+    *IoAttributionHandle = NULL;
+    if (Extension == NULL)
+        return STATUS_NOT_FOUND;
+    *IoAttributionHandle = (PVOID)(ULONG_PTR)Extension->DiskIoAttributionHandle;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoRecordIoAttribution(
+    _Inout_ PVOID OpaqueHandle,
+    _In_ PIO_ATTRIBUTION_INFORMATION AttributionInformation)
+{
+    UNREFERENCED_PARAMETER(OpaqueHandle);
+    ASSERT(AttributionInformation != NULL);
+    if (AttributionInformation->Version != IO_ATTRIBUTION_INFO_V1)
+        return STATUS_REVISION_MISMATCH;
+    /* TODO: no I/O attribution context exists, so no handle is ever valid to charge */
+    return STATUS_INVALID_HANDLE;
+}
+
+NTSTATUS
+NTAPI
+IoGetCopyInformationExtension(
+    _In_ PIRP Irp,
+    _Out_ PCOPY_INFORMATION CopyInformation)
+{
+    PIOP_IRP_EXTENSION Extension = IopIrpExtensionOfType(Irp, IOP_IRP_EXTENSION_COPY_INFORMATION);
+
+    if (CopyInformation == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Extension == NULL)
+        return STATUS_NOT_FOUND;
+    *CopyInformation = Extension->CopyInformation;
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+IoInitializeIrpEx(
+    _Inout_ PIRP Irp,
+    _In_opt_ PDEVICE_OBJECT DeviceObject,
+    _In_ USHORT PacketSize,
+    _In_ CCHAR StackSize)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    IoInitializeIrp(Irp, PacketSize, StackSize);
+}
+
+USHORT
+NTAPI
+IoSizeOfIrpEx(
+    _In_opt_ PDEVICE_OBJECT DeviceObject,
+    _In_ CCHAR StackSize)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    return (USHORT)(sizeof(IRP) + (ULONG)StackSize * sizeof(IO_STACK_LOCATION));
+}
+
+PIRP
+NTAPI
+IoMakeAssociatedIrpEx(
+    _In_ PIRP Irp,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ CCHAR StackSize)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    return IoMakeAssociatedIrp(Irp, StackSize);
+}
+
+LOGICAL
+NTAPI
+IoIsValidIrpStatus(
+    _In_ NTSTATUS Status)
+{
+    ULONG Value = (ULONG)Status;
+    ULONG Code = Value & 0xFFFF;
+    ULONG Facility = Value & 0x0FFF0000;
+
+    if (Value & 0x20000000)
+        return TRUE;
+    if (Facility > 0x00EF0000)
+        return FALSE;
+    switch (Value >> 30)
+    {
+        case STATUS_SEVERITY_SUCCESS:
+            return Code <= 0x24F;
+        case STATUS_SEVERITY_INFORMATIONAL:
+            return Code <= 0x3FF;
+        case STATUS_SEVERITY_WARNING:
+            return Facility == 0x00070000 || Code <= 0x3FF;
+        default:
+            return TRUE;
+    }
+}
+
+BOOLEAN
+NTAPI
+IoIsInitiator32bitProcess(
+    _In_ PIRP Irp)
+{
+    return IoIs32bitProcess(Irp);
+}
+
+VOID
+NTAPI
+IoTransferActivityId(
+    _In_ LPCGUID ActivityId,
+    _In_ LPCGUID RelatedActivityId)
+{
+    UNREFERENCED_PARAMETER(ActivityId);
+    UNREFERENCED_PARAMETER(RelatedActivityId);
+    /* TODO: no I/O trace provider records the activity transfer */
+}
+
+LONG
+NTAPI
+KeSetActualBasePriorityThread(
+    _Inout_ PKTHREAD Thread,
+    _In_ LONG Priority);
+
+NTSTATUS
+NTAPI
+IoApplyPriorityInfoThread(
+    _In_ PIO_PRIORITY_INFO InputPriorityInfo,
+    _Out_opt_ PIO_PRIORITY_INFO OutputPriorityInfo,
+    _In_ PETHREAD Thread)
+{
+    ULONG Old, New, OldIo, OldPage;
+    LONG OldThread = -1;
+
+    ASSERT(InputPriorityInfo != NULL && Thread != NULL);
+
+    if (InputPriorityInfo->ThreadPriority == 0xFFFF)
+        return STATUS_INVALID_PARAMETER_1;
+
+    do
+    {
+        Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
+        New = (Old & ~0x00000E00UL) | (((ULONG)InputPriorityInfo->IoPriority & 7) << 9);
+    } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
+    OldIo = (Old >> 9) & 7;
+    OldPage = (Old >> 12) & 7;
+
+    if (InputPriorityInfo->PagePriority != MAXULONG)
+    {
+        do
+        {
+            Old = ReadAcquire((volatile LONG *)&Thread->CrossThreadFlags);
+            New = (Old & ~0x00007000UL) | ((InputPriorityInfo->PagePriority & 7) << 12);
+        } while ((ULONG)InterlockedCompareExchange((volatile LONG *)&Thread->CrossThreadFlags, (LONG)New, (LONG)Old) != Old);
+        OldPage = (Old >> 12) & 7;
+    }
+
+    if (InputPriorityInfo->ThreadPriority != MAXULONG)
+        OldThread = KeSetActualBasePriorityThread(&Thread->Tcb, (LONG)InputPriorityInfo->ThreadPriority);
+
+    if (OutputPriorityInfo != NULL)
+    {
+        OutputPriorityInfo->Size = sizeof(IO_PRIORITY_INFO);
+        OutputPriorityInfo->ThreadPriority = (ULONG)OldThread;
+        OutputPriorityInfo->PagePriority = OldPage;
+        OutputPriorityInfo->IoPriority = (IO_PRIORITY_HINT)OldIo;
+    }
+    return STATUS_SUCCESS;
 }

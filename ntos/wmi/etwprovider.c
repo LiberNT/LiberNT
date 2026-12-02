@@ -6,6 +6,8 @@
  */
 
 #include <ntoskrnl.h>
+#include <ntwmi.h>
+#include "wmip.h"
 #include "wmipriv.h"
 #define NDEBUG
 #include <debug.h>
@@ -37,10 +39,14 @@ typedef struct _ETWP_PROVIDER
 
     /* What the sessions listening to this provider have asked for */
     volatile LONG Sessions;
-    volatile ULONG Level;
-    volatile ULONGLONG MatchAnyKeyword;
-    volatile ULONGLONG MatchAllKeyword;
-    volatile ULONG LoggerId;
+    ETW_SESSION_ENABLE Combined;
+    struct
+    {
+        volatile ULONG LoggerId;
+        volatile ULONG Level;
+        volatile ULONGLONG MatchAnyKeyword;
+        volatile ULONGLONG MatchAllKeyword;
+    } Listeners[ETW_MAX_SESSIONS_PER_PROVIDER];
 } ETWP_PROVIDER, *PETWP_PROVIDER;
 
 typedef struct _ETWP_PROVIDER_BLOCK
@@ -116,8 +122,9 @@ EtwpHandleFromProvider(
 
 static
 BOOLEAN
-EtwpIsEnabled(
+EtwpListenerWants(
     _In_ PETWP_PROVIDER Provider,
+    _In_ ULONG Index,
     _In_ UCHAR Level,
     _In_ ULONGLONG Keyword)
 {
@@ -125,23 +132,93 @@ EtwpIsEnabled(
     ULONGLONG MatchAll;
     ULONG Wanted;
 
-    if (ReadNoFence(&Provider->Sessions) == 0) return FALSE;
+    ASSERT(Index < ETW_MAX_SESSIONS_PER_PROVIDER);
+    if (ReadULongAcquire(&Provider->Listeners[Index].LoggerId) == 0) return FALSE;
 
     /* A session that named no level takes every level */
-    Wanted = ReadULongNoFence(&Provider->Level);
-
+    Wanted = ReadULongNoFence(&Provider->Listeners[Index].Level);
     if (Wanted != 0 && Level != 0 && Level > (UCHAR)Wanted) return FALSE;
 
     /* An event that names no keyword is not filtered by keyword */
     if (Keyword == 0) return TRUE;
 
-    MatchAny = ReadULong64NoFence(&Provider->MatchAnyKeyword);
-    MatchAll = ReadULong64NoFence(&Provider->MatchAllKeyword);
-
+    MatchAny = ReadULong64NoFence(&Provider->Listeners[Index].MatchAnyKeyword);
+    MatchAll = ReadULong64NoFence(&Provider->Listeners[Index].MatchAllKeyword);
     if (MatchAny != 0 && (Keyword & MatchAny) == 0) return FALSE;
     if ((Keyword & MatchAll) != MatchAll) return FALSE;
-
     return TRUE;
+}
+
+static
+VOID
+EtwpRecombine(
+    _Inout_ PETWP_PROVIDER Provider)
+{
+    ETW_SESSION_ENABLE Session;
+    ULONG Listener;
+    BOOLEAN First = TRUE;
+
+    RtlZeroMemory(&Provider->Combined, sizeof(Provider->Combined));
+    for (Listener = 0; Listener < ETW_MAX_SESSIONS_PER_PROVIDER; Listener++)
+    {
+        if (Provider->Listeners[Listener].LoggerId == 0) continue;
+        RtlZeroMemory(&Session, sizeof(Session));
+        Session.LoggerId = Provider->Listeners[Listener].LoggerId;
+        Session.Level = (UCHAR)Provider->Listeners[Listener].Level;
+        Session.MatchAnyKeyword = Provider->Listeners[Listener].MatchAnyKeyword;
+        Session.MatchAllKeyword = Provider->Listeners[Listener].MatchAllKeyword;
+        EtwCombineSessionFilter(&Provider->Combined, &Session, First);
+        First = FALSE;
+    }
+}
+
+static
+BOOLEAN
+EtwpSetListener(
+    _Inout_ PETWP_PROVIDER Provider,
+    _In_ ULONG LoggerId,
+    _In_ UCHAR Level,
+    _In_ ULONGLONG MatchAnyKeyword,
+    _In_ ULONGLONG MatchAllKeyword)
+{
+    ULONG Listener;
+    BOOLEAN NewListener;
+
+    ASSERT(LoggerId != 0);
+    for (Listener = 0; Listener < ETW_MAX_SESSIONS_PER_PROVIDER; Listener++)
+    {
+        if (Provider->Listeners[Listener].LoggerId == LoggerId) break;
+    }
+    if (Listener == ETW_MAX_SESSIONS_PER_PROVIDER)
+    {
+        for (Listener = 0; Listener < ETW_MAX_SESSIONS_PER_PROVIDER; Listener++)
+        {
+            if (Provider->Listeners[Listener].LoggerId == 0) break;
+        }
+    }
+    if (Listener == ETW_MAX_SESSIONS_PER_PROVIDER) return FALSE;
+
+    NewListener = (Provider->Listeners[Listener].LoggerId == 0);
+    WriteULongNoFence(&Provider->Listeners[Listener].Level, Level);
+    WriteULong64NoFence(&Provider->Listeners[Listener].MatchAnyKeyword, MatchAnyKeyword);
+    WriteULong64NoFence(&Provider->Listeners[Listener].MatchAllKeyword, MatchAllKeyword);
+    WriteULongRelease(&Provider->Listeners[Listener].LoggerId, LoggerId);
+    if (NewListener && InterlockedIncrement(&Provider->Sessions) == 1)
+        InterlockedIncrement(&EtwpListeningCount);
+    EtwpRecombine(Provider);
+    return NewListener;
+}
+
+static
+BOOLEAN
+EtwpIsEnabled(
+    _In_ PETWP_PROVIDER Provider,
+    _In_ UCHAR Level,
+    _In_ ULONGLONG Keyword)
+{
+    if (ReadNoFence(&Provider->Sessions) == 0) return FALSE;
+
+    return EtwSessionFilterWants(&Provider->Combined, Level, Keyword);
 }
 
 static
@@ -163,10 +240,8 @@ EtwpRetireProvider(
     Provider->ClassicType = 0;
     Provider->DescriptorTypeInUse = FALSE;
     Provider->Sessions = 0;
-    Provider->Level = 0;
-    Provider->MatchAnyKeyword = 0;
-    Provider->MatchAllKeyword = 0;
-    Provider->LoggerId = 0;
+    RtlZeroMemory(&Provider->Combined, sizeof(Provider->Combined));
+    RtlZeroMemory((PVOID)Provider->Listeners, sizeof(Provider->Listeners));
 
     Traits = Provider->Traits;
     Provider->Traits = NULL;
@@ -248,7 +323,9 @@ EtwpRegisterProvider(
     _In_opt_ PVOID CallbackContext,
     _Out_ PREGHANDLE RegHandle)
 {
+    ETW_SESSION_ENABLE Sessions[ETW_MAX_SESSIONS_PER_PROVIDER];
     PETWP_PROVIDER Provider;
+    ULONG SessionCount, Index;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -278,51 +355,35 @@ EtwpRegisterProvider(
     ExReleasePushLockExclusive(&EtwpProviderLock);
     KeLeaveCriticalRegion();
 
-    /*
-     * TODO: tell the session-control path about the new registration, so a
-     * session already collecting this provider turns it on straight away
-     */
-    return Status;
-}
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-/* Reads the pieces of data a provider handed over into trace fields */
-static
-NTSTATUS
-EtwpCollectEventFields(
-    _Out_writes_to_(MAX_MOF_FIELDS, *FieldCount) PMOF_FIELD Fields,
-    _Out_ PULONG FieldCount,
-    _In_ ULONG UserDataCount,
-    _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
-{
-    ULONG Count = 0;
-    ULONG i;
-
-    *FieldCount = 0;
-
-    if (UserDataCount == 0) return STATUS_SUCCESS;
-
-    if (UserData == NULL) return STATUS_INVALID_PARAMETER;
-
-    /*
-     * TODO: carry more than MAX_MOF_FIELDS pieces, which needs the record
-     * form a manifest event is consumed in rather than the classic one
-     */
-    if (UserDataCount > MAX_MOF_FIELDS) return STATUS_BUFFER_OVERFLOW;
-
-    for (i = 0; i < UserDataCount; i++)
+    SessionCount = EtwpLookupEnables(ProviderId, Sessions, ETW_MAX_SESSIONS_PER_PROVIDER);
+    ASSERT(SessionCount <= ETW_MAX_SESSIONS_PER_PROVIDER);
+    for (Index = 0; Index < SessionCount; Index++)
     {
-        if (UserData[i].Size == 0) continue;
-        if (UserData[i].Ptr == 0) return STATUS_INVALID_PARAMETER;
-        if (UserData[i].Size > MAXUSHORT) return STATUS_BUFFER_OVERFLOW;
+        BOOLEAN Added;
 
-        Fields[Count].DataPtr = UserData[i].Ptr;
-        Fields[Count].Length = UserData[i].Size;
-        Fields[Count].DataType = 0;
-        Count++;
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusive(&EtwpProviderLock);
+        if (EtwpProviderFromHandle(*RegHandle) != Provider)
+        {
+            ExReleasePushLockExclusive(&EtwpProviderLock);
+            KeLeaveCriticalRegion();
+            break;
+        }
+        Added = EtwpSetListener(Provider, Sessions[Index].LoggerId, Sessions[Index].Level,
+                                Sessions[Index].MatchAnyKeyword, Sessions[Index].MatchAllKeyword);
+        ExReleasePushLockExclusive(&EtwpProviderLock);
+        KeLeaveCriticalRegion();
+
+        if (Added && EnableCallback != NULL)
+        {
+            EnableCallback(&Provider->SourceId, EVENT_CONTROL_CODE_ENABLE_PROVIDER, Provider->Combined.Level,
+                           Provider->Combined.MatchAnyKeyword, Provider->Combined.MatchAllKeyword, NULL, CallbackContext);
+        }
     }
-
-    *FieldCount = Count;
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /* PUBLIC FUNCTIONS ***********************************************************/
@@ -357,9 +418,12 @@ EtwpEnableProvider(
     PETWENABLECALLBACK Callback;
     PETWP_PROVIDER *Entry;
     PETWP_PROVIDER Provider;
+    ETW_SESSION_ENABLE Combined;
     PVOID Context;
     GUID Source;
     ULONG Slot;
+    ULONG Listener;
+    BOOLEAN Notify;
 
     PAGED_CODE();
 
@@ -392,49 +456,99 @@ EtwpEnableProvider(
 
         if (SourceId != NULL) Provider->SourceId = *SourceId;
 
+        for (Listener = 0; Listener < ETW_MAX_SESSIONS_PER_PROVIDER; Listener++)
+        {
+            if (Provider->Listeners[Listener].LoggerId == LoggerId) break;
+        }
+
+        Notify = FALSE;
         if (ControlCode == EVENT_CONTROL_CODE_ENABLE_PROVIDER)
         {
-            WriteULongNoFence(&Provider->Level, Level);
-            WriteULong64NoFence(&Provider->MatchAnyKeyword, MatchAnyKeyword);
-            WriteULong64NoFence(&Provider->MatchAllKeyword, MatchAllKeyword);
-            WriteULongNoFence(&Provider->LoggerId, LoggerId);
-
-            if (InterlockedExchange(&Provider->Sessions, 1) == 0)
-            {
-                InterlockedIncrement(&EtwpListeningCount);
-            }
+            Notify = EtwpSetListener(Provider, LoggerId, Level, MatchAnyKeyword, MatchAllKeyword) ||
+                     Listener < ETW_MAX_SESSIONS_PER_PROVIDER;
         }
-        else if (ControlCode == EVENT_CONTROL_CODE_DISABLE_PROVIDER)
+        else if (ControlCode == EVENT_CONTROL_CODE_DISABLE_PROVIDER &&
+                 Listener < ETW_MAX_SESSIONS_PER_PROVIDER)
         {
-            if (InterlockedExchange(&Provider->Sessions, 0) != 0)
-            {
-                InterlockedDecrement(&EtwpListeningCount);
-            }
+            WriteULongRelease(&Provider->Listeners[Listener].LoggerId, 0);
+            WriteULongNoFence(&Provider->Listeners[Listener].Level, 0);
+            WriteULong64NoFence(&Provider->Listeners[Listener].MatchAnyKeyword, 0);
+            WriteULong64NoFence(&Provider->Listeners[Listener].MatchAllKeyword, 0);
 
-            WriteULongNoFence(&Provider->Level, 0);
-            WriteULong64NoFence(&Provider->MatchAnyKeyword, 0);
-            WriteULong64NoFence(&Provider->MatchAllKeyword, 0);
-            WriteULongNoFence(&Provider->LoggerId, 0);
+            ASSERT(ReadNoFence(&Provider->Sessions) > 0);
+            if (InterlockedDecrement(&Provider->Sessions) == 0)
+                InterlockedDecrement(&EtwpListeningCount);
+            else
+                ControlCode = EVENT_CONTROL_CODE_ENABLE_PROVIDER;
+            EtwpRecombine(Provider);
+            Notify = TRUE;
+        }
+        else if (ControlCode == EVENT_CONTROL_CODE_CAPTURE_STATE)
+        {
+            Notify = Listener < ETW_MAX_SESSIONS_PER_PROVIDER;
         }
 
         Callback = Provider->EnableCallback;
         Context = Provider->CallbackContext;
         Source = Provider->SourceId;
+        Combined = Provider->Combined;
 
         ExReleasePushLockExclusive(&EtwpProviderLock);
         KeLeaveCriticalRegion();
 
-        if (Callback != NULL)
+        if (Notify && Callback != NULL)
         {
             Callback(&Source,
                      ControlCode,
-                     Level,
-                     MatchAnyKeyword,
-                     MatchAllKeyword,
+                     Combined.Level,
+                     Combined.MatchAnyKeyword,
+                     Combined.MatchAllKeyword,
                      FilterData,
                      Context);
         }
     }
+}
+
+ULONG
+EtwpCollectKernelProviderGuids(
+    _Out_writes_opt_(Capacity) GUID *Guids,
+    _In_ ULONG Capacity)
+{
+    PETWP_PROVIDER_BLOCK Block;
+    PETWP_PROVIDER Provider;
+    ULONG Count = 0;
+    ULONG Index;
+    ULONG i;
+
+    PAGED_CODE();
+    ASSERT(Guids != NULL || Capacity == 0);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&EtwpProviderLock);
+
+    for (Block = &EtwpProviderBlock; Block != NULL; Block = ReadPointerAcquire((PVOID volatile *)&Block->Next))
+    {
+        for (i = 0; i < ETWP_PROVIDER_SLOTS; i++)
+        {
+            Provider = ReadPointerAcquire((PVOID volatile *)&Block->Slots[i]);
+            if (Provider == NULL || !ETWP_COOKIE_IS_LIVE(ReadULongNoFence(&Provider->Cookie)))
+                continue;
+            for (Index = 0; Index < Count && Index < Capacity; Index++)
+            {
+                if (IsEqualGUID(&Guids[Index], &Provider->ProviderId))
+                    break;
+            }
+            if (Index < Count && Index < Capacity)
+                continue;
+            if (Count < Capacity)
+                Guids[Count] = Provider->ProviderId;
+            Count++;
+        }
+    }
+
+    ExReleasePushLockShared(&EtwpProviderLock);
+    KeLeaveCriticalRegion();
+    return Count;
 }
 
 NTSTATUS
@@ -548,47 +662,67 @@ NTSTATUS
 EtwpLogEvent(
     _In_ PETWP_PROVIDER Provider,
     _In_ PCEVENT_DESCRIPTOR EventDescriptor,
+    _In_opt_ LPCGUID ActivityId,
+    _In_opt_ LPCGUID RelatedActivityId,
+    _In_ BOOLEAN StringOnly,
     _In_ ULONG UserDataCount,
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
     struct
     {
-        EVENT_TRACE_HEADER Header;
-        MOF_FIELD Fields[MAX_MOF_FIELDS];
+        ETW_EVENT_WRITE_INFO Info;
+        ETW_EVENT_DATA More[ETW_EVENT_WRITE_MAX_DATA - 1];
     } Event;
-    NTSTATUS Status;
-    ULONG FieldCount;
+    const GUID *Current;
+    NTSTATUS Status, Result = STATUS_SUCCESS;
     ULONG LoggerId;
-    ULONG Size;
+    ULONG Listener;
+    ULONG Index;
 
-    Status = EtwpCollectEventFields(Event.Fields,
-                                    &FieldCount,
-                                    UserDataCount,
-                                    UserData);
-    if (!NT_SUCCESS(Status)) return Status;
+    C_ASSERT(sizeof(EVENT_DESCRIPTOR) == sizeof(ETW_EVENT_DESCRIPTOR_DATA));
+    C_ASSERT(sizeof(EVENT_DATA_DESCRIPTOR) == sizeof(ETW_EVENT_DATA));
 
-    Size = sizeof(EVENT_TRACE_HEADER) + FieldCount * sizeof(MOF_FIELD);
-    LoggerId = ReadULongNoFence(&Provider->LoggerId);
+    if (UserDataCount > ETW_EVENT_WRITE_MAX_DATA) return STATUS_INVALID_PARAMETER;
+    if (UserDataCount != 0 && UserData == NULL) return STATUS_INVALID_PARAMETER;
 
-    RtlZeroMemory(&Event.Header, sizeof(Event.Header));
+    RtlZeroMemory(&Event.Info, FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data));
+    Event.Info.ProviderId = Provider->ProviderId;
+    RtlCopyMemory(&Event.Info.Descriptor, EventDescriptor, sizeof(Event.Info.Descriptor));
+    if (ActivityId != NULL)
+    {
+        Event.Info.ActivityId = *ActivityId;
+    }
+    else
+    {
+        Current = PsGetCurrentThread()->ActivityId;
+        if (Current != NULL) Event.Info.ActivityId = *Current;
+    }
+    if (RelatedActivityId != NULL)
+    {
+        Event.Info.RelatedActivityId = *RelatedActivityId;
+        Event.Info.Flags |= ETW_EVENT_WRITE_RELATED_ACTIVITY;
+    }
+    if (StringOnly) Event.Info.Flags |= ETW_EVENT_WRITE_STRING_ONLY;
+    Event.Info.DataCount = UserDataCount;
+    for (Index = 0; Index < UserDataCount; Index++)
+    {
+        Event.Info.Data[Index].Ptr = UserData[Index].Ptr;
+        Event.Info.Data[Index].Size = UserData[Index].Size;
+        Event.Info.Data[Index].Reserved = 0;
+    }
 
-    Event.Header.Size = (USHORT)Size;
-    Event.Header.Flags = WNODE_FLAG_TRACED_GUID | WNODE_FLAG_USE_MOF_PTR;
-    Event.Header.Guid = Provider->ProviderId;
-
-    /*
-     * FIXME: a manifest event is consumed in its own record form, which
-     * carries the identifier, the channel and the activity; said in the
-     * classic form only the importance, the operation and the version survive
-     */
-    Event.Header.Class.Type = EventDescriptor->Opcode;
-    Event.Header.Class.Level = EventDescriptor->Level;
-    Event.Header.Class.Version = EventDescriptor->Id;
-
-    return EtwpTraceClassicEvent((HANDLE)(ULONG_PTR)LoggerId,
-                                 Size,
-                                 &Event.Header,
-                                 KernelMode);
+    for (Listener = 0; Listener < ETW_MAX_SESSIONS_PER_PROVIDER; Listener++)
+    {
+        if (!EtwpListenerWants(Provider, Listener, EventDescriptor->Level, EventDescriptor->Keyword)) continue;
+        LoggerId = ReadULongAcquire(&Provider->Listeners[Listener].LoggerId);
+        if (LoggerId == 0) continue;
+        Status = EtwpTraceEventRecord((HANDLE)(ULONG_PTR)LoggerId,
+                                      FIELD_OFFSET(ETW_EVENT_WRITE_INFO, Data) + UserDataCount * sizeof(ETW_EVENT_DATA),
+                                      &Event.Info,
+                                      KernelMode);
+        if (!NT_SUCCESS(Status) && NT_SUCCESS(Result)) Result = Status;
+    }
+    return Result;
 }
 
 NTSTATUS
@@ -602,9 +736,6 @@ EtwWriteTransfer(
     _In_reads_opt_(UserDataCount) PEVENT_DATA_DESCRIPTOR UserData)
 {
     PETWP_PROVIDER Provider;
-
-    UNREFERENCED_PARAMETER(ActivityId);
-    UNREFERENCED_PARAMETER(RelatedActivityId);
 
     if (EventDescriptor == NULL) return STATUS_INVALID_PARAMETER;
 
@@ -623,7 +754,7 @@ EtwWriteTransfer(
         return STATUS_SUCCESS;
     }
 
-    return EtwpLogEvent(Provider, EventDescriptor, UserDataCount, UserData);
+    return EtwpLogEvent(Provider, EventDescriptor, ActivityId, RelatedActivityId, FALSE, UserDataCount, UserData);
 }
 
 /* Writes an event that belongs to no activity in particular */
@@ -682,8 +813,6 @@ EtwWriteString(
     EVENT_DATA_DESCRIPTOR Data;
     PETWP_PROVIDER Provider;
 
-    UNREFERENCED_PARAMETER(ActivityId);
-
     Provider = EtwpProviderFromHandle(RegHandle);
     if (Provider == NULL) return STATUS_INVALID_HANDLE;
 
@@ -699,7 +828,7 @@ EtwWriteString(
                         String,
                         (ULONG)((wcslen(String) + 1) * sizeof(WCHAR)));
 
-    return EtwpLogEvent(Provider, &EventDescriptor, 1, &Data);
+    return EtwpLogEvent(Provider, &EventDescriptor, ActivityId, NULL, TRUE, 1, &Data);
 }
 
 NTSTATUS

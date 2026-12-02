@@ -83,7 +83,7 @@ static const PSP_INFORMATION_CLASS PspQueryProcessClasses[MaxProcessInfoClass] =
     [ProcessEnableAlignmentFaultFixup] = PSP_INFO_WRONG_DIRECTION,
     [ProcessPriorityClass] = PSP_INFO_EXACT_ALIGNED(sizeof(PROCESS_PRIORITY_CLASS), sizeof(UCHAR)),
     [ProcessWx86Information] = PSP_INFO_EXACT(sizeof(ULONG)),
-    [ProcessHandleCount] = PSP_INFO_MINIMUM(sizeof(ULONG)),
+    [ProcessHandleCount] = PSP_INFO_EXACT_OR(sizeof(ULONG), sizeof(ULONG) * 2),
     [ProcessAffinityMask] = PSP_INFO_EXACT(sizeof(KAFFINITY)),
     [ProcessPriorityBoost] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ProcessDeviceMap] = PSP_INFO_EXACT_OR(RTL_FIELD_SIZE(PROCESS_DEVICEMAP_INFORMATION, Query),
@@ -241,7 +241,16 @@ PspReturnInformation(
 
     if (Length < DataLength) return STATUS_INFO_LENGTH_MISMATCH;
 
-    RtlCopyMemory(Buffer, Data, DataLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, Data, DataLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
     return STATUS_SUCCESS;
 }
 
@@ -330,6 +339,7 @@ PspQueryImageFileName(
     _Out_ PULONG ReturnLength)
 {
     POBJECT_NAME_INFORMATION Name;
+    POBJECT_NAME_INFORMATION Current = NULL;
     UNICODE_STRING Empty;
     UNICODE_STRING DosName;
     UNICODE_STRING Combined;
@@ -357,11 +367,21 @@ PspQueryImageFileName(
     if (!NT_SUCCESS(Status))
         return PspReturnString(&Name->Name, Buffer, Length, ReturnLength);
 
+    if (NT_SUCCESS(SeInitializeProcessAuditName(FileObject, FALSE, &Current)))
+    {
+        ASSERT(Current != NULL);
+        Name = Current;
+    }
+
     Status = IoVolumeDeviceToDosName(FileObject->DeviceObject, &DosName);
     ObDereferenceObject(FileObject);
 
     if (!NT_SUCCESS(Status))
-        return PspReturnString(&Name->Name, Buffer, Length, ReturnLength);
+    {
+        Status = PspReturnString(&Name->Name, Buffer, Length, ReturnLength);
+        if (Current != NULL) ExFreePoolWithTag(Current, TAG_SEPA);
+        return Status;
+    }
 
     /*
      * The native path begins with the device the volume is reached by, and
@@ -375,6 +395,7 @@ PspQueryImageFileName(
     if (Combined.Buffer == NULL)
     {
         ExFreePool(DosName.Buffer);
+        if (Current != NULL) ExFreePoolWithTag(Current, TAG_SEPA);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -407,6 +428,7 @@ PspQueryImageFileName(
     }
 
     ExFreePool(DosName.Buffer);
+    if (Current != NULL) ExFreePoolWithTag(Current, TAG_SEPA);
 
     Status = PspReturnString(&Combined, Buffer, Length, ReturnLength);
     ExFreePoolWithTag(Combined.Buffer, TAG_SEPA);
@@ -921,6 +943,15 @@ NtQueryInformationProcess(
             break;
 
         case ProcessVmCounters:
+            if ((ProcessInformationLength != sizeof(VM_COUNTERS)) &&
+                (ProcessInformationLength != sizeof(VM_COUNTERS_EX)) &&
+                (ProcessInformationLength != sizeof(VM_COUNTERS_EX2)))
+            {
+                ObDereferenceObject(Process);
+                return STATUS_INFO_LENGTH_MISMATCH;
+            }
+
+            MmUpdateProcessCounters(Process);
             RtlZeroMemory(&Counters, sizeof(Counters));
 
             Counters.CountersEx.PeakVirtualSize = Process->PeakVirtualSize;
@@ -931,14 +962,14 @@ NtQueryInformationProcess(
                 (SIZE_T)Process->Vm.Instance.PeakWorkingSetSize << PAGE_SHIFT;
             Counters.CountersEx.WorkingSetSize =
                 (SIZE_T)Process->Vm.Instance.WorkingSetSize << PAGE_SHIFT;
-            Counters.CountersEx.QuotaPeakPagedPoolUsage =
-                Process->ProcessQuotaPeak[1];
             Counters.CountersEx.QuotaPagedPoolUsage =
-                Process->ProcessQuotaUsage[1];
-            Counters.CountersEx.QuotaPeakNonPagedPoolUsage =
-                Process->ProcessQuotaPeak[0];
+                ReadULongPtrAcquire(&Process->ProcessQuotaUsage[1]);
+            Counters.CountersEx.QuotaPeakPagedPoolUsage =
+                max(Counters.CountersEx.QuotaPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[1]));
             Counters.CountersEx.QuotaNonPagedPoolUsage =
-                Process->ProcessQuotaUsage[0];
+                ReadULongPtrAcquire(&Process->ProcessQuotaUsage[0]);
+            Counters.CountersEx.QuotaPeakNonPagedPoolUsage =
+                max(Counters.CountersEx.QuotaNonPagedPoolUsage, ReadULongPtrAcquire(&Process->ProcessQuotaPeak[0]));
             Counters.CountersEx.PagefileUsage =
                 Process->CommitCharge << PAGE_SHIFT;
             Counters.CountersEx.PeakPagefileUsage =
@@ -946,7 +977,7 @@ NtQueryInformationProcess(
             Counters.CountersEx.PrivateUsage =
                 Counters.CountersEx.PagefileUsage;
             Counters.PrivateWorkingSetSize =
-                Process->Vm.Instance.WorkingSetPrivateSize;
+                (SIZE_T)Process->Vm.Instance.WorkingSetPrivateSize << PAGE_SHIFT;
             Counters.SharedCommitUsage = Process->SharedCommitCharge;
 
             /*
@@ -1076,6 +1107,11 @@ NtQueryInformationProcess(
                          ProcessInformation,
                          ProcessInformationLength,
                          &Length);
+            if (!NT_SUCCESS(Status) && (Status != STATUS_INFO_LENGTH_MISMATCH))
+            {
+                ObDereferenceObject(Process);
+                return Status;
+            }
             break;
 
         case ProcessCommandLineInformation:

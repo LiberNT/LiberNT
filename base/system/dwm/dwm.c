@@ -50,6 +50,12 @@ typedef struct _DWM_SURFACE
 static DWM_SURFACE g_views[DWM_VIEW_CACHE_SIZE];
 static ULONG g_frameSeq;
 
+static BOOL
+DwmWindowHasBase(const DWM_WIN *Window)
+{
+    return Window->Generation != 0 && Window->BaseUpdateId != 0;
+}
+
 static void
 DwmDropView(DWM_SURFACE *v)
 {
@@ -67,6 +73,8 @@ DwmGetSurfaceView(const DWM_WIN *w)
     DWM_OPEN_SURFACE req;
     ULONG i;
 
+    if (!DwmWindowHasBase(w))
+        return NULL;
     if (w->BaseGlobalShare != 0)
         return DwmDxGetRedirectionSnapshot(w);
 
@@ -930,6 +938,20 @@ DwmPointerLoadImage(HDC hdcScreen, HCURSOR Cursor, ULONG Step)
     return Ok;
 }
 
+static BOOL
+DwmPrimaryOutputChanged(WCHAR *LastDevice)
+{
+    MONITORINFOEXW Info;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    if (!GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) ||
+        !lstrcmpiW(Info.szDevice, LastDevice))
+        return FALSE;
+    lstrcpynW(LastDevice, Info.szDevice, CCHDEVICENAME);
+    return TRUE;
+}
+
 /* TRUE when the pointer differs from what the last frame drew. */
 static BOOL
 DwmPointerUpdate(HDC hdcScreen, const DWM_FRAME_HEADER *Frame)
@@ -1430,6 +1452,8 @@ DwmCaptureReads(const DWM_WIN *Windows, ULONG First, ULONG Last,
 static BOOL
 DwmWindowIsOpaque(const DWM_WIN *Window)
 {
+    if (!DwmWindowHasBase(Window))
+        return FALSE;
     if (Window->cx <= 0 || Window->cy <= 0)
         return FALSE;
     if (Window->AnimFlags != 0)
@@ -1447,6 +1471,204 @@ DwmWindowIsOpaque(const DWM_WIN *Window)
         Window->BackdropRegion != 0)
         return FALSE;
     return TRUE;
+}
+
+#define DWM_MOVE_PARTS    32
+#define DWM_MOVE_MIN_AREA 4096
+
+typedef struct _DWM_PLACE
+{
+    ULONG SurfaceId;
+    ULONG Generation;
+    LONG x, y, cx, cy;
+    ULONG BaseGeneration;
+    ULONG DxGeneration;
+    ULONGLONG BaseUpdateId;
+    ULONGLONG DxUpdateId;
+    RECT Reach;
+    RECT Inner;
+    BOOL Movable;
+} DWM_PLACE;
+
+static DWM_PLACE g_places[DWM_MAX_WINDOWS];
+static ULONG g_placeCount;
+static LONG g_placeW, g_placeH;
+static BOOL g_placesValid;
+
+static VOID
+DwmWindowReach(const DWM_WIN *Window, RECT *Reach)
+{
+    if (Window->AnimFlags != 0)
+    {
+        SetRect(Reach, Window->AnimX - g_originX, Window->AnimY - g_originY,
+                Window->AnimX - g_originX + Window->AnimCx, Window->AnimY - g_originY + Window->AnimCy);
+        return;
+    }
+    SetRect(Reach, Window->x - g_originX, Window->y - g_originY,
+            Window->x - g_originX + Window->cx, Window->y - g_originY + Window->cy);
+    if (Window->LayerFlags & DWM_WINDOW_NC_SHADOW)
+    {
+        Reach->left -= g_shadowMarginLeft;
+        Reach->top -= g_shadowMarginTop;
+        Reach->right += g_shadowMarginRight;
+        Reach->bottom += g_shadowMarginBottom;
+    }
+}
+
+static BOOL
+DwmWindowInner(const DWM_WIN *Window, RECT *Inner)
+{
+    RECT Rounded;
+    LONG Radius = (LONG)Window->CornerRadius;
+
+    if (Window->cx <= 0 || Window->cy <= 0 || Window->ClientWidth <= 0 || Window->ClientHeight <= 0 ||
+        Window->AnimFlags != 0 || Window->ContentBackdrop != 0 || Window->BlurRectCount != 0 ||
+        (Window->BlurFlags & DWM_BLUR_ENABLE) || Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW ||
+        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA |
+                               DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)) ||
+        ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255))
+        return FALSE;
+    SetRect(Inner, Window->ClientX + (LONG)Window->BackdropNcExtendLeft,
+            Window->ClientY + (LONG)Window->BackdropNcExtend,
+            Window->ClientX + Window->ClientWidth - (LONG)Window->BackdropNcExtendRight,
+            Window->ClientY + Window->ClientHeight - (LONG)Window->BackdropNcExtendBottom);
+    SetRect(&Rounded, Radius, Radius, Window->cx - Radius, Window->cy - Radius);
+    return IntersectRect(Inner, Inner, &Rounded);
+}
+
+static VOID
+DwmSubtractPart(RECT *Parts, ULONG *Count, const RECT *Cut)
+{
+    RECT Kept[DWM_MOVE_PARTS];
+    ULONG Index, KeptCount = 0;
+
+    for (Index = 0; Index < *Count; ++Index)
+    {
+        RECT Part = Parts[Index], Overlap, Piece[4];
+        ULONG Pieces = 0, Next;
+
+        if (!IntersectRect(&Overlap, &Part, Cut))
+        {
+            if (KeptCount < DWM_MOVE_PARTS)
+                Kept[KeptCount++] = Part;
+            continue;
+        }
+        if (Part.top < Overlap.top)
+            SetRect(&Piece[Pieces++], Part.left, Part.top, Part.right, Overlap.top);
+        if (Overlap.bottom < Part.bottom)
+            SetRect(&Piece[Pieces++], Part.left, Overlap.bottom, Part.right, Part.bottom);
+        if (Part.left < Overlap.left)
+            SetRect(&Piece[Pieces++], Part.left, Overlap.top, Overlap.left, Overlap.bottom);
+        if (Overlap.right < Part.right)
+            SetRect(&Piece[Pieces++], Overlap.right, Overlap.top, Part.right, Overlap.bottom);
+        for (Next = 0; Next < Pieces && KeptCount < DWM_MOVE_PARTS; ++Next)
+            Kept[KeptCount++] = Piece[Next];
+    }
+    memcpy(Parts, Kept, KeptCount * sizeof(Kept[0]));
+    *Count = KeptCount;
+}
+
+static VOID
+DwmRecordPlaces(const DWM_WIN *Windows, ULONG Count)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        DWM_PLACE *Place = &g_places[Index];
+        const DWM_WIN *Window = &Windows[Index];
+
+        Place->SurfaceId = Window->SurfaceId;
+        Place->Generation = Window->Generation;
+        Place->x = Window->x;
+        Place->y = Window->y;
+        Place->cx = Window->cx;
+        Place->cy = Window->cy;
+        Place->BaseGeneration = Window->BaseGeneration;
+        Place->DxGeneration = Window->DxGeneration;
+        Place->BaseUpdateId = Window->BaseUpdateId;
+        Place->DxUpdateId = Window->DxUpdateId;
+        DwmWindowReach(Window, &Place->Reach);
+        Place->Movable = DwmWindowInner(Window, &Place->Inner);
+    }
+    g_placeCount = Count;
+    g_placeW = g_W;
+    g_placeH = g_H;
+    g_placesValid = TRUE;
+}
+
+static ULONG
+DwmFindMoves(const DWM_WIN *Windows, ULONG Count, DWM_MOVE_RECT *Moves)
+{
+    RECT Screen = {0, 0, g_W, g_H};
+    ULONG Found = 0, Index;
+
+    if (!g_placesValid || g_placeW != g_W || g_placeH != g_H)
+        return 0;
+    for (Index = Count; Index-- > 0 && Found < DWM_PRESENT_MAX_MOVES;)
+    {
+        const DWM_WIN *Window = &Windows[Index];
+        const DWM_PLACE *Old = NULL;
+        RECT Inner, Source, Cut, Parts[DWM_MOVE_PARTS];
+        ULONG OldIndex, Above, PartCount = 1, Part;
+        LONG Dx, Dy;
+
+        for (OldIndex = 0; OldIndex < g_placeCount; ++OldIndex)
+            if (g_places[OldIndex].SurfaceId == Window->SurfaceId && g_places[OldIndex].Generation == Window->Generation)
+            {
+                Old = &g_places[OldIndex];
+                break;
+            }
+        if (Old == NULL || !Old->Movable || !DwmWindowInner(Window, &Inner))
+            continue;
+        Dx = Window->x - Old->x;
+        Dy = Window->y - Old->y;
+        if ((Dx == 0 && Dy == 0) || Window->cx != Old->cx || Window->cy != Old->cy ||
+            !EqualRect(&Inner, &Old->Inner) || Window->BaseGeneration != Old->BaseGeneration ||
+            Window->BaseUpdateId != Old->BaseUpdateId || Window->DxGeneration != Old->DxGeneration ||
+            Window->DxUpdateId != Old->DxUpdateId)
+            continue;
+        OffsetRect(&Inner, Window->x - g_originX, Window->y - g_originY);
+        Source = Screen;
+        OffsetRect(&Source, Dx, Dy);
+        if (!IntersectRect(&Parts[0], &Inner, &Screen) || !IntersectRect(&Parts[0], &Parts[0], &Source))
+            continue;
+        for (Above = Index + 1; Above < Count && PartCount != 0; ++Above)
+        {
+            DwmWindowReach(&Windows[Above], &Cut);
+            DwmSubtractPart(Parts, &PartCount, &Cut);
+        }
+        for (Above = OldIndex + 1; Above < g_placeCount && PartCount != 0; ++Above)
+        {
+            Cut = g_places[Above].Reach;
+            OffsetRect(&Cut, Dx, Dy);
+            DwmSubtractPart(Parts, &PartCount, &Cut);
+        }
+        if (g_pointer.Composed)
+        {
+            Cut = g_pointer.Rect;
+            OffsetRect(&Cut, -g_originX, -g_originY);
+            DwmSubtractPart(Parts, &PartCount, &Cut);
+            Cut = g_pointer.Drawn;
+            OffsetRect(&Cut, Dx - g_originX, Dy - g_originY);
+            DwmSubtractPart(Parts, &PartCount, &Cut);
+        }
+        for (Part = 0; Part < PartCount && Found < DWM_PRESENT_MAX_MOVES; ++Part)
+        {
+            const RECT *Rect = &Parts[Part];
+
+            if ((LONGLONG)(Rect->right - Rect->left) * (Rect->bottom - Rect->top) < DWM_MOVE_MIN_AREA)
+                continue;
+            Moves[Found].SourcePoint.x = Rect->left - Dx;
+            Moves[Found].SourcePoint.y = Rect->top - Dy;
+            Moves[Found].DestRect.left = Rect->left;
+            Moves[Found].DestRect.top = Rect->top;
+            Moves[Found].DestRect.right = Rect->right;
+            Moves[Found].DestRect.bottom = Rect->bottom;
+            ++Found;
+        }
+    }
+    return Found;
 }
 
 static BOOL
@@ -3219,6 +3441,8 @@ DwmFindOpaqueCover(const DWM_WIN *Windows, ULONG Count, ULONG Index,
             Cover->BackdropRegion != 0 &&
             !(Cover->BlurFlags & DWM_BLUR_DISABLE_FILTER))
             Reach += FilterReach;
+        if (!DwmWindowHasBase(Cover))
+            continue;
         if (Cover->cx <= 0 || Cover->cy <= 0 ||
             (Cover->LayerFlags & DWM_LWA_COLORKEY) ||
             ((Cover->LayerFlags & DWM_LWA_ALPHA) && Cover->Alpha < 255) ||
@@ -3807,10 +4031,13 @@ DwmBlitWindowAnimated(ULONG *comp, LONG scrW,
             return;
     }
 
-    DwmBlitScaled(comp, scrW, clipL, clipT, clipR, clipB,
-                  pix, w->cx, w->cy, w->Stride,
-                  dstX, dstY, drawCx, drawCy, alpha, w,
-                  backdropBase, w->CornerRadius);
+    if (pix != NULL)
+    {
+        DwmBlitScaled(comp, scrW, clipL, clipT, clipR, clipB,
+                      pix, w->cx, w->cy, w->Stride,
+                      dstX, dstY, drawCx, drawCy, alpha, w,
+                      backdropBase, w->CornerRadius);
+    }
 
     if (dxpix != NULL && w->DxWidth != 0 && w->DxHeight != 0)
     {
@@ -3825,11 +4052,27 @@ DwmBlitWindowAnimated(ULONG *comp, LONG scrW,
             return;
         if (cx < 1) cx = 1;
         if (cy < 1) cy = 1;
-        DwmBlitScaled(comp, scrW, clipL, clipT, clipR, clipB,
-                      dxpix, (LONG)w->DxSourceWidth, (LONG)w->DxSourceHeight, dxPitch,
-                      dstX + (LONG)((LONGLONG)w->DxClientX * drawCx / w->cx),
-                      dstY + (LONG)((LONGLONG)w->DxClientY * drawCy / w->cy),
-                      cx, cy, alpha, NULL, NULL, 0);
+        {
+            const DWM_WIN *material = NULL;
+            DWM_WIN dxWindow;
+
+            if (w->LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)
+            {
+                dxWindow = *w;
+                dxWindow.LayerFlags &= ~(DWM_WINDOW_FRAME_ALPHA | DWM_LWA_COLORKEY |
+                                         DWM_WINDOW_PREMULTIPLIED_ALPHA);
+                dxWindow.LayerFlags |= DWM_WINDOW_PREMULTIPLIED_ALPHA;
+                dxWindow.BackdropType = 0;
+                dxWindow.BackdropRegion = 0;
+                dxWindow.BlurFlags = 0;
+                material = &dxWindow;
+            }
+            DwmBlitScaled(comp, scrW, clipL, clipT, clipR, clipB,
+                          dxpix, (LONG)w->DxSourceWidth, (LONG)w->DxSourceHeight, dxPitch,
+                          dstX + (LONG)((LONGLONG)w->DxClientX * drawCx / w->cx),
+                          dstY + (LONG)((LONGLONG)w->DxClientY * drawCy / w->cy),
+                          cx, cy, alpha, material, NULL, 0);
+        }
     }
 }
 
@@ -3851,8 +4094,11 @@ DwmBlitReplaced(ULONG *comp, LONG scrW,
             g_views[i].ReplacedBy == w->Generation)
             source = &g_views[i];
     }
-    if (source == NULL || source->Window.cx <= 0 || source->Window.cy <= 0)
+    if (source == NULL || source->View == NULL ||
+        source->Window.cx <= 0 || source->Window.cy <= 0)
+    {
         return;
+    }
     source->LastSeenFrame = g_frameSeq;
     alpha = ((source->Window.LayerFlags & DWM_LWA_ALPHA) ? min(source->Window.Alpha, 255u) : 255u) *
             DwmAnimationSourceAlpha(&source->Window, w) / 255u;
@@ -4235,9 +4481,11 @@ DwmComposeLoop(HANDLE hStopEvent)
     ULONG screenCaptureProbes = 0;
     LONG screenMirrorNeeded = 0;
     BOOL gpuDeferred = FALSE;
+    BOOL occludedService = FALSE;
     DWORD gpuLastOutputCheck = 0;
     DWORD gpuRetryLast = GetTickCount();
     ULONG gpuRetryFailures = 0;
+    WCHAR primaryOutput[CCHDEVICENAME] = L"";
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
 
@@ -4347,6 +4595,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             DispatchMessageW(&message);
         }
 
+        DwmSettingsUpdateRemote(&Settings);
         if (Settings.Changed)
         {
             /* A preference change can expose pixels outside ordinary
@@ -4358,21 +4607,33 @@ DwmComposeLoop(HANDLE hStopEvent)
         if (WaitForSingleObject(hStopEvent, 0) == WAIT_OBJECT_0)
             break;
 
+        occludedService = FALSE;
         if (gpuDeferred)
         {
             DWORD Elapsed = GetTickCount() - gpuLastOutputCheck;
-            DWM_GPU_RESULT Output;
 
             /* Keep servicing this thread's windows while an exclusive owner
              * has the output. Dirty notifications must not turn suspension
-             * into a render loop; only test output availability periodically. */
+             * into a render loop; a wake only fetches the frame, which
+             * serves pending screen reads, and output availability is tested
+             * periodically. */
             if (Elapsed < 200)
             {
-                if (MsgWaitForMultipleObjects(1, &hStopEvent, FALSE,
-                                              200 - Elapsed, QS_ALLINPUT) == WAIT_OBJECT_0)
+                HANDLE WaitHandles[2] = {hStopEvent, hWake};
+                DWORD Wait = MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
+                                                       200 - Elapsed, QS_ALLINPUT);
+
+                if (Wait == WAIT_OBJECT_0)
                     break;
-                continue;
+                if (Wait != WAIT_OBJECT_0 + 1)
+                    continue;
+                occludedService = TRUE;
             }
+        }
+        if (gpuDeferred && !occludedService)
+        {
+            DWM_GPU_RESULT Output;
+
             Output = DwmGpuComposeCheckOutput();
             gpuLastOutputCheck = GetTickCount();
             if (Output == DWM_GPU_DEFERRED)
@@ -4521,8 +4782,34 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
+        if (DwmPrimaryOutputChanged(primaryOutput))
+        {
+            if (DwmGpuComposeOutputMoved())
+            {
+                DwmGpuComposeShutdown();
+                DwmLog("DWM: the desktop moved to an output the Direct3D compositor does not scan out\n");
+            }
+            gpuRetryFailures = 0;
+            gpuRetryLast = GetTickCount();
+            if (!DwmGpuComposeIsActive() && DwmGpuComposeInitialize(g_W, g_H))
+                DwmLog("DWM: native Direct3D compositor available on the new output\n");
+            g_lastFrameQpc = 0;
+            forceFull = TRUE;
+            g_pointer.GpuActive = FALSE;
+            screenCaptureProbes = 0;
+            screenMirrorNeeded = 0;
+            continue;
+        }
+
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
+        if (occludedService)
+        {
+            /* The fetched damage is redrawn in full once the output returns; an occluded output composes only for a screen read. */
+            forceFull = TRUE;
+            if (screenRead == 0)
+                continue;
+        }
         if (hdr->Dirty == 0 && !forceFull && !pointerChanged && screenRead == 0)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
@@ -4662,12 +4949,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DPT_SCOPE FrameTrace = DptBegin(&g_DwmPresentTrace, DPT_FRAME);
                     DPT_SCOPE AckTrace;
                     ULONGLONG TraceDrawStart = 0, TraceDrawEnd = 0, TracePresentEnd = 0;
-                    BOOL gpuFrame;
+                    BOOL gpuFrame, gpuStale = FALSE;
                     DWM_GPU_RESULT gpuResult;
                     RECT gpuDamage[ARRAYSIZE(damageParts)] = {{pl, pt, pr, pb}};
                     ULONG gpuDamageCount = 1;
                     RECT gpuShadowMargins = {g_shadowMarginLeft, g_shadowMarginTop,
                                               g_shadowMarginRight, g_shadowMarginBottom};
+                    g_placesValid = FALSE;
                     /* A dirty frame includes metadata/preparation before Begin.
                      * The fetch counter also exposes an unfinished metadata call. */
                     if (FrameTrace.Epoch && FrameTrace.Epoch == FetchTrace.Epoch)
@@ -4697,8 +4985,17 @@ DwmComposeLoop(HANDLE hStopEvent)
 
                         /* Submit the scene in order. Begin's scissor limits
                          * raster work to the repaired buffer region. */
-                        gpix = DwmGpuComposeNeedsSurfacePixels(&wins[i]) ?
-                                   DwmGetSurfaceView(&wins[i]) : NULL;
+                        gpix = NULL;
+                        if (DwmGpuComposeNeedsSurfacePixels(&wins[i]))
+                        {
+                            gpix = DwmGetSurfaceView(&wins[i]);
+                            if (gpix == NULL)
+                            {
+                                gpuStale = TRUE;
+                                gpuFrame = FALSE;
+                                break;
+                            }
+                        }
                         DwmGpuComposePrepareWindow(&wins[i], i);
                         if (wins[i].BlurRectBase > hdr->BlurRectCount ||
                             wins[i].BlurRectCount > hdr->BlurRectCount - wins[i].BlurRectBase)
@@ -4719,7 +5016,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
 
                     if (gpuFrame && screenRead != 0)
-                        DwmGpuComposeMirror(hdcScreen);
+                        DwmGpuComposeMirror(hdcScreen, screenRead);
                     if (gpuFrame && g_pointer.Composed && g_pointer.Valid)
                     {
                         RECT PointerRect = g_pointer.Rect;
@@ -4748,7 +5045,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                         DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                     }
 
-                    gpuResult = gpuFrame ? DwmGpuComposeEnd() : DwmGpuComposeAbort();
+                    gpuResult = gpuFrame ? DwmGpuComposeEnd() :
+                                gpuStale ? DwmGpuComposeRetry() : DwmGpuComposeAbort();
                     if (FrameTrace.Epoch) TracePresentEnd = DptNow();
                     if (gpuResult == DWM_GPU_COMPLETE ||
                         gpuResult == DWM_GPU_DEFERRED)
@@ -4764,6 +5062,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     }
                     if (gpuResult == DWM_GPU_COMPLETE)
                     {
+                        gpuDeferred = FALSE;
                         NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
                         /* A read tells CDD whether the driver can capture, before any client reads;
                          * one issued before the compositor owns the output finds nothing yet. */
@@ -4869,13 +5168,15 @@ DwmComposeLoop(HANDLE hStopEvent)
                     const RECTL *windowBlurRects = NULL;
                     RECTL Cover;
                     BOOL HaveCover;
+                    BOOL HasBase;
 
                     if (DwmWindowIsHidden(wins, hdr->Count, i, cl, ct, cr, cb))
                         continue;
                     HaveCover = DwmFindOpaqueCover(wins, hdr->Count, i,
                                                     cl, ct, cr, cb, &Cover);
-                    pix = DwmGetSurfaceView(&wins[i]);
-                    if (pix == NULL)
+                    HasBase = DwmWindowHasBase(&wins[i]);
+                    pix = HasBase ? DwmGetSurfaceView(&wins[i]) : NULL;
+                    if (HasBase && pix == NULL)
                     {
                         completeFrame = FALSE;
                         break;
@@ -4902,11 +5203,15 @@ DwmComposeLoop(HANDLE hStopEvent)
                         Animated.cx = wins[i].AnimCx;
                         Animated.cy = wins[i].AnimCy;
                         Animated.AnimFlags = 0;
-                        DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &Animated, FALSE);
-                        animatedBackdrop = DwmApplyBackdropBlur(
-                            (ULONG *)g_compBits, g_W, g_H,
-                            pl, pt, pr, pb, &Animated, wins, i);
-                        DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &Animated, TRUE);
+                        animatedBackdrop = NULL;
+                        if (HasBase)
+                        {
+                            DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &Animated, FALSE);
+                            animatedBackdrop = DwmApplyBackdropBlur(
+                                (ULONG *)g_compBits, g_W, g_H,
+                                pl, pt, pr, pb, &Animated, wins, i);
+                            DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &Animated, TRUE);
+                        }
                         DwmBlendShadow((ULONG *)g_compBits, g_W, g_H,
                                        cl, ct, cr, cb, &wins[i]);
                         DwmStatCounter(&stgA);
@@ -4921,18 +5226,25 @@ DwmComposeLoop(HANDLE hStopEvent)
                         continue;
                     }
                     DwmStatCounter(&stgA);
-                    DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], FALSE);
-                    DwmApplyBlur((const ULONG *)g_compBits,
-                                 (ULONG *)g_compBits, g_W, g_H,
-                                 pl, pt, pr, pb, &wins[i],
-                                 windowBlurRects, DwmBlurRadius());
+                    backdropBase = NULL;
+                    if (HasBase)
+                    {
+                        DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], FALSE);
+                        DwmApplyBlur((const ULONG *)g_compBits,
+                                     (ULONG *)g_compBits, g_W, g_H,
+                                     pl, pt, pr, pb, &wins[i],
+                                     windowBlurRects, DwmBlurRadius());
+                    }
                     DwmStatCounter(&stgB);
                     if (g_frameStats)
                         g_statBlurTicks += (ULONGLONG)(stgB.QuadPart - stgA.QuadPart);
-                    backdropBase = DwmApplyBackdropBlur(
-                        (ULONG *)g_compBits, g_W, g_H,
-                        pl, pt, pr, pb, &wins[i], wins, i);
-                    DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], TRUE);
+                    if (HasBase)
+                    {
+                        backdropBase = DwmApplyBackdropBlur(
+                            (ULONG *)g_compBits, g_W, g_H,
+                            pl, pt, pr, pb, &wins[i], wins, i);
+                        DwmKeepCorners((ULONG *)g_compBits, g_W, g_H, &wins[i], TRUE);
+                    }
                     DwmStatCounter(&stgA);
                     if (g_frameStats)
                         g_statBackdropBlurTicks += (ULONGLONG)(stgA.QuadPart - stgB.QuadPart);
@@ -4944,10 +5256,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DwmStatCounter(&stgB);
                     if (g_frameStats)
                         g_statShadowTicks += (ULONGLONG)(stgB.QuadPart - stgA.QuadPart);
-                    DwmBlitWindowVisible((ULONG *)g_compBits, g_W, cl, ct, cr, cb,
-                                         pix, (const ULONG *)g_backdropBits,
-                                         backdropBase, &wins[i],
-                                         HaveCover ? &Cover : NULL);
+                    if (HasBase)
+                    {
+                        DwmBlitWindowVisible((ULONG *)g_compBits, g_W, cl, ct, cr, cb,
+                                             pix, (const ULONG *)g_backdropBits,
+                                             backdropBase, &wins[i],
+                                             HaveCover ? &Cover : NULL);
+                    }
                     DwmStatCounter(&stgA);
                     if (g_frameStats)
                         g_statBlitTicks += (ULONGLONG)(stgA.QuadPart - stgB.QuadPart);
@@ -4968,6 +5283,15 @@ DwmComposeLoop(HANDLE hStopEvent)
                         client.Stride = dxPitch;
                         if (client.BackdropRegion == DWM_BACKDROP_REGION_NONCLIENT)
                             client.BackdropType = 0;
+                        if (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA)
+                        {
+                            client.LayerFlags &= ~(DWM_WINDOW_FRAME_ALPHA | DWM_LWA_COLORKEY |
+                                                   DWM_WINDOW_PREMULTIPLIED_ALPHA);
+                            client.LayerFlags |= DWM_WINDOW_PREMULTIPLIED_ALPHA;
+                            client.BackdropType = 0;
+                            client.BackdropRegion = 0;
+                            client.BlurFlags = 0;
+                        }
                         if (ClipL < ClipR && ClipT < ClipB &&
                             (wins[i].DxSourceWidth != wins[i].DxDrawWidth ||
                              wins[i].DxSourceHeight != wins[i].DxDrawHeight))
@@ -4976,7 +5300,10 @@ DwmComposeLoop(HANDLE hStopEvent)
                                           dxpix, (LONG)wins[i].DxSourceWidth, (LONG)wins[i].DxSourceHeight,
                                           dxPitch, client.x - g_originX, client.y - g_originY,
                                           (LONG)wins[i].DxDrawWidth, (LONG)wins[i].DxDrawHeight,
-                                          255, NULL, NULL, 0);
+                                          (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA) &&
+                                          (client.LayerFlags & DWM_LWA_ALPHA) ? client.Alpha : 255,
+                                          (wins[i].LayerFlags & DWM_WINDOW_DX_PREMULTIPLIED_ALPHA) ?
+                                          &client : NULL, NULL, 0);
                         }
                         else if (ClipL < ClipR && ClipT < ClipB)
                         {
@@ -5006,6 +5333,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     DWM_PRESENT_BITMAP publication;
                     publication.Bitmap = (ULONG_PTR)g_hbmComp;
                     publication.Rect = (RECTL){pl, pt, pr, pb};
+                    publication.MoveCount = DwmFindMoves(wins, hdr->Count, publication.Moves);
                     bltResult = g_originX == 0 && g_originY == 0 &&
                         ExtEscape(hdcScreen, DWM_ESCAPE_PRESENT_BITMAP,
                                   sizeof(publication), (LPCSTR)&publication,
@@ -5034,9 +5362,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                         (ULONGLONG)(statPresentEnd.QuadPart - statComposeEnd.QuadPart),
                         (ULONGLONG)((pr - pl) * (pb - pt)));
                     if (!bltResult || !flushResult)
+                    {
+                        g_placesValid = FALSE;
                         forceFull = TRUE;
+                    }
                     else
                     {
+                        DwmRecordPlaces(wins, hdr->Count);
                         g_lastFrameQpc = (ULONGLONG)statFrameStart.QuadPart;
                         DptCount(&g_DwmPresentTrace, DPT_FRAME, (ULONGLONG)(pr - pl) * (pb - pt) * 4);
                         for (i = 0; i < hdr->Count; ++i)

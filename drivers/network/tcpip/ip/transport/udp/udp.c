@@ -15,6 +15,11 @@
 BOOLEAN UDPInitialized = FALSE;
 PORT_SET UDPPorts;
 
+static LONG UDPInDatagrams;
+static LONG UDPNoPorts;
+static LONG UDPInErrors;
+static LONG UDPOutDatagrams;
+
 NTSTATUS AddUDPHeaderIPv4(
     PADDRESS_FILE AddrFile,
     PIP_ADDRESS RemoteAddress,
@@ -600,6 +605,8 @@ static NTSTATUS UDPSendToAddress(
         if (!NT_SUCCESS(Status))
         {
             UnlockObject(AddrFile);
+            if (Status == STATUS_NETWORK_UNREACHABLE)
+                TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             return Status;
         }
     }
@@ -733,9 +740,8 @@ static NTSTATUS UDPSendToAddress(
     Packet.WfpTag = *Tag;
     Status = IPSendDatagram(&Packet, NCE);
     NBDereferenceNeighbor(NCE);
-
     if (NT_SUCCESS(Status))
-        TCPIP_STATS_INC(UdpOutDatagrams);
+        InterlockedIncrement(&UDPOutDatagrams);
 
     if (LoopNCE != NULL)
     {
@@ -987,7 +993,7 @@ static NTSTATUS NTAPI UDPWfpInjectReceive(
 
 
 static
-VOID
+BOOLEAN
 UDPDeliverToAddrFile(
     _In_ PADDRESS_FILE AddrFile,
     _In_ PIP_INTERFACE Interface,
@@ -1009,7 +1015,7 @@ UDPDeliverToAddrFile(
                      DataSize,
                      &IPPacket->WfpTag))
     {
-        return;
+        return FALSE;
     }
 
     IPPacket->WfpAccepted = TRUE;
@@ -1021,6 +1027,7 @@ UDPDeliverToAddrFile(
                   IPPacket,
                   DataSize,
                   Interface);
+    return TRUE;
 }
 
 VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
@@ -1041,6 +1048,7 @@ VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
   PIP_ADDRESS DstAddress, SrcAddress;
   UINT DataSize, i;
   BOOLEAN IsMulticast, DeliverToAll, ChosenSpecific = FALSE;
+  BOOLEAN Delivered = FALSE, Refused = FALSE;
   ULONG MemberIndex;
   PIP_INTERFACE SourceInterface;
 
@@ -1074,7 +1082,7 @@ VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
   if (i != DH2N(0x0000FFFF) && UDPHeader->Checksum != 0)
   {
       TI_DbgPrint(MIN_TRACE, ("Bad checksum on packet received.\n"));
-      TCPIP_STATS_INC(UdpInErrors);
+      InterlockedIncrement(&UDPInErrors);
       return;
   }
 
@@ -1083,7 +1091,7 @@ VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
   if ((i < sizeof(UDP_HEADER)) || (i > IPPacket->TotalSize - IPPacket->Position)) {
     /* Incorrect or damaged packet received, discard it */
     TI_DbgPrint(MIN_TRACE, ("Incorrect or damaged UDP packet received.\n"));
-    TCPIP_STATS_INC(UdpInErrors);
+    InterlockedIncrement(&UDPInErrors);
     return;
   }
 
@@ -1116,8 +1124,10 @@ VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
     if (DeliverToAll) {
       if (!IsMulticast || IGMPIsMember(AddrFile, MemberIndex, DstAddress->Address.IPv4Address))
       {
-          UDPDeliverToAddrFile(AddrFile, Interface, IPPacket, IPv4Header, UDPHeader, DataSize);
-          TCPIP_STATS_INC(UdpInDatagrams);
+          if (UDPDeliverToAddrFile(AddrFile, Interface, IPPacket, IPv4Header, UDPHeader, DataSize))
+              Delivered = TRUE;
+          else
+              Refused = TRUE;
       }
       DereferenceObject(AddrFile);
     } else if (Chosen == NULL || (!ChosenSpecific && !AddrIsUnspecified(&AddrFile->Address))) {
@@ -1132,14 +1142,22 @@ VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
   }
 
   if (Chosen != NULL) {
-    UDPDeliverToAddrFile(Chosen, Interface, IPPacket, IPv4Header, UDPHeader, DataSize);
-    TCPIP_STATS_INC(UdpInDatagrams);
+    if (UDPDeliverToAddrFile(Chosen, Interface, IPPacket, IPv4Header, UDPHeader, DataSize))
+        Delivered = TRUE;
+    else
+        Refused = TRUE;
     DereferenceObject(Chosen);
   } else if (!DeliverToAll && !AddrIsUnspecified(SrcAddress) && !UDPIsBroadcastAddress(SrcAddress) &&
              ((DN2H(SrcAddress->Address.IPv4Address) & 0xf0000000) != 0xe0000000)) {
-    TCPIP_STATS_INC(UdpNoPorts);
     ICMPSendDestinationUnreachable(Interface, IPPacket, UDPHeader, ICMP_CODE_DU_PORT_UNREACH, 0);
   }
+
+  if (Delivered)
+      InterlockedIncrement(&UDPInDatagrams);
+  else if (Refused)
+      InterlockedIncrement(&UDPInErrors);
+  else
+      InterlockedIncrement(&UDPNoPorts);
   TI_DbgPrint(MAX_TRACE, ("Leaving.\n"));
 }
 
@@ -1205,6 +1223,37 @@ static const WFP_SHIM_DISPATCH UDPWfpDispatch =
     UDPWfpInjectSend,
     UDPWfpInjectReceive
 };
+
+VOID
+UDPGetStatistics(
+    PMIB_UDPSTATS Statistics)
+{
+    KIRQL OldIrql;
+    ULONG Index;
+    ULONG Addresses = 0;
+
+    ASSERT(Statistics != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    RtlZeroMemory(Statistics, sizeof(*Statistics));
+    Statistics->dwInDatagrams = (DWORD)InterlockedCompareExchange(&UDPInDatagrams, 0, 0);
+    Statistics->dwNoPorts = (DWORD)InterlockedCompareExchange(&UDPNoPorts, 0, 0);
+    Statistics->dwInErrors = (DWORD)InterlockedCompareExchange(&UDPInErrors, 0, 0);
+    Statistics->dwOutDatagrams = (DWORD)InterlockedCompareExchange(&UDPOutDatagrams, 0, 0);
+
+    TcpipAcquireSpinLock(&EntityListLock, &OldIrql);
+    for (Index = 0; Index < EntityCount; Index++)
+    {
+        if (EntityList[Index].tei_entity != CL_TL_ENTITY || EntityList[Index].flags != CL_TL_UDP)
+            continue;
+        ASSERT(EntityList[Index].context != NULL);
+        ASSERT(((PADDRESS_FILE)EntityList[Index].context)->Address.Type == IP_ADDRESS_V4);
+        Addresses++;
+    }
+    ASSERT(Addresses <= EntityCount);
+    TcpipReleaseSpinLock(&EntityListLock, OldIrql);
+    Statistics->dwNumAddrs = Addresses;
+}
 
 NTSTATUS UDPStartup(
   VOID)

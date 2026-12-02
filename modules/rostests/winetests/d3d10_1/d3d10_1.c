@@ -1075,8 +1075,51 @@ static void test_compile_effect(void)
     ok(hr == E_FAIL, "Unexpected hr %#lx.\n", hr);
 }
 
+static void test_warp_adapter(void)
+{
+    DXGI_ADAPTER_DESC1 desc;
+    IDXGIAdapter1 *adapter1;
+    IDXGIAdapter *adapter;
+    IDXGIDevice *dxgi_device;
+    ID3D10Device1 *device;
+    HRESULT hr;
+
+    hr = D3D10CreateDevice1(NULL, D3D10_DRIVER_TYPE_WARP, NULL, 0,
+            D3D10_FEATURE_LEVEL_10_1, D3D10_1_SDK_VERSION, &device);
+    if (FAILED(hr))
+    {
+        skip("WARP device unavailable, hr %#lx.\n", hr);
+        return;
+    }
+
+    hr = ID3D10Device1_QueryInterface(device, &IID_IDXGIDevice, (void **)&dxgi_device);
+    ID3D10Device1_Release(device);
+    ok(hr == S_OK, "Failed to get the DXGI device, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDXGIDevice_GetAdapter(dxgi_device, &adapter);
+    IDXGIDevice_Release(dxgi_device);
+    ok(hr == S_OK, "Failed to get the DXGI adapter, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter1, (void **)&adapter1);
+    IDXGIAdapter_Release(adapter);
+    ok(hr == S_OK, "Failed to get IDXGIAdapter1, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = IDXGIAdapter1_GetDesc1(adapter1, &desc);
+    IDXGIAdapter1_Release(adapter1);
+    ok(hr == S_OK, "Failed to describe the DXGI adapter, hr %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+        ok(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE, "Expected a software adapter, flags %#x.\n", desc.Flags);
+}
+
 START_TEST(d3d10_1)
 {
+    test_warp_adapter();
     test_create_device();
     test_device_interfaces();
     test_create_shader_resource_view();

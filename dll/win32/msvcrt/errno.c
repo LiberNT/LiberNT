@@ -66,7 +66,7 @@ static char str_EROFS[]         = "Read-only file system";
 static char str_EMLINK[]        = "Too many links";
 static char str_EPIPE[]         = "Broken pipe";
 static char str_EDOM[]          = "Numerical argument out of domain";
-static char str_ERANGE[]        = "Numerical result out of range";
+static char str_ERANGE[]        = "Result too large";
 static char str_EDEADLK[]       = "Resource deadlock avoided";
 static char str_ENAMETOOLONG[]  = "File name too long";
 static char str_ENOLCK[]        = "No locks available";
@@ -309,6 +309,27 @@ int CDECL strerror_s(char *buffer, size_t numberOfElements, int errnum)
 }
 
 /**********************************************************************
+ *		_strerror_s	(MSVCRT.@)
+ */
+int CDECL _strerror_s(char *buffer, size_t numberOfElements, const char *message)
+{
+    size_t len;
+
+    if (!MSVCRT_CHECK_PMT(buffer != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(numberOfElements != 0)) return EINVAL;
+
+    buffer[0] = '\0';
+    if (message && *message && strlen(message) < numberOfElements - 2 - 5)
+    {
+        strcpy_s(buffer, numberOfElements, message);
+        strcat_s(buffer, numberOfElements, ": ");
+    }
+
+    len = strlen(buffer);
+    return strerror_s(buffer + len, numberOfElements - len, *_errno());
+}
+
+/**********************************************************************
  *		_strerror	(MSVCRT.@)
  */
 char* CDECL _strerror(const char* str)
@@ -406,26 +427,24 @@ int CDECL __wcserror_s(wchar_t* buffer, size_t nc, const wchar_t* str)
     int err;
     size_t len;
 
+    if (!MSVCRT_CHECK_PMT(buffer != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(nc != 0)) return EINVAL;
+
+    buffer[0] = '\0';
+    if (str && *str && wcslen(str) < nc - 2 - 5)
+    {
+        errno_t copy_error = wcscpy_s(buffer, nc, str);
+        errno_t concat_error = wcscat_s(buffer, nc, L": ");
+
+        if (copy_error == ERANGE || concat_error == ERANGE)
+            *_errno() = ERANGE;
+    }
+
     err = *_errno();
     if (err < 0 || err > MSVCRT__sys_nerr) err = MSVCRT__sys_nerr;
 
-    len = MultiByteToWideChar(CP_ACP, 0, MSVCRT__sys_errlist[err], -1, NULL, 0) + 1 /* \n */;
-    if (str && *str) len += wcslen(str) + 2 /* ': ' */;
-    if (len > nc)
-    {
-        MSVCRT_INVALID_PMT("buffer[nc] is too small", ERANGE);
-        return ERANGE;
-    }
-    if (str && *str)
-    {
-        lstrcpyW(buffer, str);
-        lstrcatW(buffer, L": ");
-    }
-    else buffer[0] = '\0';
     len = wcslen(buffer);
-    MultiByteToWideChar(CP_ACP, 0, MSVCRT__sys_errlist[err], -1, buffer + len, 256 - len);
-    lstrcatW(buffer, L"\n");
-
+    _mbstowcs_s_l(NULL, buffer + len, nc - len, MSVCRT__sys_errlist[err], _TRUNCATE, NULL);
     return 0;
 }
 
@@ -442,6 +461,7 @@ wchar_t* CDECL __wcserror(const wchar_t* str)
 
     err = __wcserror_s(data->wcserror_buffer, 256, str);
     if (err) FIXME("bad wcserror call (%d)\n", err);
+    else wcscat_s(data->wcserror_buffer, 256, L"\n");
 
     return data->wcserror_buffer;
 }

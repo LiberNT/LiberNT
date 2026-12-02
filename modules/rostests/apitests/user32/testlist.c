@@ -2,6 +2,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_LayeredWindowAlpha(void);
+extern void func_CallWndProcHookThread(void);
+extern void func_MinimizeSizeMessage(void);
+extern void func_MinimizeZOrder(void);
+extern void func_TouchProximity(void);
+extern void func_DeleteItemMessage(void);
 extern void func_RegisterTouchWindow(void);
 extern void func_AltTabHook(void);
 extern void func_AnimatedCursor(void);
@@ -9,6 +15,8 @@ extern void func_AttachThreadInput(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
 extern void func_CallbackNesting(void);
+extern void func_ChangeDisplaySettingsReset(void);
+extern void func_CaptionMetrics(void);
 extern void func_CharFuncs(void);
 extern void func_CloseWindow(void);
 extern void func_ComboBox(void);
@@ -17,9 +25,23 @@ extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
 extern void func_CursorPresentation(void);
 extern void func_CreateDialog(void);
+extern void func_CreateStructHook(void);
+extern void func_DesktopCloseWindows(void);
+extern void func_DisplayChangeBroadcast(void);
+extern void func_DisplayChangeDesktops(void);
+extern void func_DisplayChangeMaximized(void);
+extern void func_DisplayDeviceAttach(void);
+extern void func_DisplayDeviceRemoval(void);
+extern void func_DisplayTopology(void);
+extern void func_ForegroundLastInput(void);
+extern void func_RemoteDisplayAdapter(void);
+extern void func_RemoteDisplayModeRemoval(void);
+extern void func_RemoteDisplayContent(void);
+extern void func_RemoteDisplayResize(void);
 extern void func_CreateIconFromResourceEx(void);
 extern void func_CoveredWindow(void);
 extern void func_CreateWindowEx(void);
+extern void func_CrossThreadChildDestroy(void);
 extern void func_CrossThreadWindowPos(void);
 extern void func_DeferWindowPos(void);
 extern void func_DefFrameProc(void);
@@ -44,6 +66,7 @@ extern void func_EmptyClipboard(void);
 extern void func_ClipboardAccess(void);
 extern void func_ClipboardData(void);
 extern void func_EnableScrollBar(void);
+extern void func_EditCreationTitle(void);
 extern void func_DisplayConfigTarget(void);
 extern void func_EnumDisplaySettings(void);
 extern void func_ForegroundAfterHide(void);
@@ -66,6 +89,7 @@ extern void func_GetPeekMessage(void);
 extern void func_GetPointerDevices(void);
 extern void func_GetSetWindowInt(void);
 extern void func_GetSystemMetrics(void);
+extern void func_GetTitleBarInfo(void);
 extern void func_GetTitleBarInfoEx(void);
 extern void func_GetUserObjectInformation(void);
 extern void func_GetWindowPlacement(void);
@@ -84,10 +108,12 @@ extern void func_JobUiWindowAccess(void);
 extern void func_KbdLayout(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
+extern void func_ListBoxSort(void);
 extern void func_LoadImage(void);
 extern void func_LoadImageGCC(void);
 extern void func_LookupIconIdFromDirectoryEx(void);
 extern void func_MaximizedCaptionClick(void);
+extern void func_MaximizedCaptionDrag(void);
 extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
 extern void func_MenuBarBackground(void);
@@ -104,10 +130,13 @@ extern void func_NestedDialogKeys(void);
 extern void func_NextDlgItem(void);
 extern void func_NonClientPaint(void);
 extern void func_NonClientUpdate(void);
+extern void func_OccludedPageSwitch(void);
 extern void func_OwnedZOrder(void);
 extern void func_OwnerDestroy(void);
 extern void func_OwnerDrawButtonCues(void);
 extern void func_PersianLayout(void);
+extern void func_ArabicText(void);
+extern void func_WindowMirroring(void);
 extern void func_PhysicalPoint(void);
 extern void func_PhysicalToLogicalPoint(void);
 extern void func_LogicalToPhysicalPoint(void);
@@ -120,6 +149,8 @@ extern void func_RegisterDeviceNotification(void);
 extern void func_ScrollBarRedraw(void);
 extern void func_ScrollBarWndExtra(void);
 extern void func_ScrollDC(void);
+extern void func_ScrollBarValueRedraw(void);
+extern void func_ScrollRangeDefault(void);
 extern void func_ScrollWindowEx(void);
 extern void func_UnhookWinEvent(void);
 extern void func_SendMessageTimeout(void);
@@ -143,13 +174,16 @@ extern void func_WindowRegionFrame(void);
 extern void func_ShellWindowQueries(void);
 extern void func_ShellWindowZOrder(void);
 extern void func_ShowWindow(void);
+extern void func_SwitchDesktopActivate(void);
 extern void func_SwitchToThisWindow(void);
 extern void func_SystemParametersInfo(void);
 extern void func_TopmostBand(void);
 extern void func_SystemMenu(void);
 extern void func_TrackMouseEvent(void);
 extern void func_TrackPopupMenuEx(void);
+extern void func_UiStateDefault(void);
 extern void func_UncoveredWindow(void);
+extern void func_UnpumpedWindow(void);
 extern void func_UpdateRegion(void);
 extern void func_UserHandleGrantAccess(void);
 extern void func_VirtualKey(void);
@@ -165,6 +199,12 @@ extern void func_wsprintfApi(void);
 
 const struct test winetest_testlist[] =
 {
+    { "LayeredWindowAlpha", func_LayeredWindowAlpha },
+    { "CallWndProcHookThread", func_CallWndProcHookThread },
+    { "MinimizeSizeMessage", func_MinimizeSizeMessage },
+    { "MinimizeZOrder", func_MinimizeZOrder },
+    { "TouchProximity", func_TouchProximity },
+    { "DeleteItemMessage", func_DeleteItemMessage },
     { "RegisterTouchWindow", func_RegisterTouchWindow },
     { "AltTabHook", func_AltTabHook },
     { "AnimatedCursor", func_AnimatedCursor },
@@ -172,6 +212,8 @@ const struct test winetest_testlist[] =
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
     { "CallbackNesting", func_CallbackNesting },
+    { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
+    { "CaptionMetrics", func_CaptionMetrics },
     { "CharFuncs", func_CharFuncs },
     { "CloseWindow", func_CloseWindow },
     { "ComboBox", func_ComboBox },
@@ -180,9 +222,23 @@ const struct test winetest_testlist[] =
     { "CopyImage_Icon", func_CopyImage_Icon },
     { "CursorPresentation", func_CursorPresentation },
     { "CreateDialog", func_CreateDialog },
+    { "CreateStructHook", func_CreateStructHook },
+    { "DesktopCloseWindows", func_DesktopCloseWindows },
+    { "DisplayChangeBroadcast", func_DisplayChangeBroadcast },
+    { "DisplayChangeDesktops", func_DisplayChangeDesktops },
+    { "DisplayChangeMaximized", func_DisplayChangeMaximized },
+    { "DisplayDeviceAttach", func_DisplayDeviceAttach },
+    { "DisplayDeviceRemoval", func_DisplayDeviceRemoval },
+    { "DisplayTopology", func_DisplayTopology },
+    { "ForegroundLastInput", func_ForegroundLastInput },
+    { "RemoteDisplayAdapter", func_RemoteDisplayAdapter },
+    { "RemoteDisplayModeRemoval", func_RemoteDisplayModeRemoval },
+    { "RemoteDisplayContent", func_RemoteDisplayContent },
+    { "RemoteDisplayResize", func_RemoteDisplayResize },
     { "CreateIconFromResourceEx", func_CreateIconFromResourceEx },
     { "CoveredWindow", func_CoveredWindow },
     { "CreateWindowEx", func_CreateWindowEx },
+    { "CrossThreadChildDestroy", func_CrossThreadChildDestroy },
     { "CrossThreadWindowPos", func_CrossThreadWindowPos },
     { "DeferWindowPos", func_DeferWindowPos },
     { "DefFrameProc", func_DefFrameProc },
@@ -207,6 +263,7 @@ const struct test winetest_testlist[] =
     { "ClipboardAccess", func_ClipboardAccess },
     { "ClipboardData", func_ClipboardData },
     { "EnableScrollBar", func_EnableScrollBar },
+    { "EditCreationTitle", func_EditCreationTitle },
     { "DisplayConfigTarget", func_DisplayConfigTarget },
     { "EnumDisplaySettings", func_EnumDisplaySettings },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
@@ -229,6 +286,7 @@ const struct test winetest_testlist[] =
     { "GetPointerDevices", func_GetPointerDevices },
     { "GetSetWindowInt", func_GetSetWindowInt },
     { "GetSystemMetrics", func_GetSystemMetrics },
+    { "GetTitleBarInfo", func_GetTitleBarInfo },
     { "GetTitleBarInfoEx", func_GetTitleBarInfoEx },
     { "GetUserObjectInformation", func_GetUserObjectInformation },
     { "GetWindowPlacement", func_GetWindowPlacement },
@@ -247,10 +305,12 @@ const struct test winetest_testlist[] =
     { "KbdLayout", func_KbdLayout },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
+    { "ListBoxSort", func_ListBoxSort },
     { "LoadImage", func_LoadImage },
     { "LoadImageGCC", func_LoadImageGCC },
     { "LookupIconIdFromDirectoryEx", func_LookupIconIdFromDirectoryEx },
     { "MaximizedCaptionClick", func_MaximizedCaptionClick },
+    { "MaximizedCaptionDrag", func_MaximizedCaptionDrag },
     { "MenuUI", func_MenuUI },
     { "MenuItemData", func_MenuItemData },
     { "MenuBarBackground", func_MenuBarBackground },
@@ -267,10 +327,13 @@ const struct test winetest_testlist[] =
     { "NextDlgItem", func_NextDlgItem },
     { "NonClientPaint", func_NonClientPaint },
     { "NonClientUpdate", func_NonClientUpdate },
+    { "OccludedPageSwitch", func_OccludedPageSwitch },
     { "OwnedZOrder", func_OwnedZOrder },
     { "OwnerDestroy", func_OwnerDestroy },
     { "OwnerDrawButtonCues", func_OwnerDrawButtonCues },
     { "PersianLayout", func_PersianLayout },
+    { "ArabicText", func_ArabicText },
+    { "WindowMirroring", func_WindowMirroring },
     { "PhysicalPoint", func_PhysicalPoint },
     { "PhysicalToLogicalPoint", func_PhysicalToLogicalPoint },
     { "LogicalToPhysicalPoint", func_LogicalToPhysicalPoint },
@@ -283,6 +346,8 @@ const struct test winetest_testlist[] =
     { "ScrollBarRedraw", func_ScrollBarRedraw },
     { "ScrollBarWndExtra", func_ScrollBarWndExtra },
     { "ScrollDC", func_ScrollDC },
+    { "ScrollBarValueRedraw", func_ScrollBarValueRedraw },
+    { "ScrollRangeDefault", func_ScrollRangeDefault },
     { "ScrollWindowEx", func_ScrollWindowEx },
     { "UnhookWinEvent", func_UnhookWinEvent },
     { "SendMessageTimeout", func_SendMessageTimeout },
@@ -306,13 +371,16 @@ const struct test winetest_testlist[] =
     { "ShellWindowQueries", func_ShellWindowQueries },
     { "ShellWindowZOrder", func_ShellWindowZOrder },
     { "ShowWindow", func_ShowWindow },
+    { "SwitchDesktopActivate", func_SwitchDesktopActivate },
     { "SwitchToThisWindow", func_SwitchToThisWindow },
     { "SystemMenu", func_SystemMenu },
     { "SystemParametersInfo", func_SystemParametersInfo },
     { "TopmostBand", func_TopmostBand },
     { "TrackMouseEvent", func_TrackMouseEvent },
     { "TrackPopupMenuEx", func_TrackPopupMenuEx },
+    { "UiStateDefault", func_UiStateDefault },
     { "UncoveredWindow", func_UncoveredWindow },
+    { "UnpumpedWindow", func_UnpumpedWindow },
     { "UpdateRegion", func_UpdateRegion },
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
     { "VirtualKey", func_VirtualKey },

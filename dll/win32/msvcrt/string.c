@@ -253,10 +253,11 @@ int CDECL _strnset_s(char *str, size_t size, int c, size_t count)
  */
 char* CDECL _strnset(char* str, int value, size_t len)
 {
+  char *ret = str;
   if (len > 0 && str)
     while (*str && len--)
       *str++ = value;
-  return str;
+  return ret;
 }
 
 /*********************************************************************
@@ -276,6 +277,26 @@ char* CDECL _strrev(char* str)
     }
 
   return str;
+}
+
+/*********************************************************************
+ *              _strset_s (MSVCRT.@)
+ */
+int CDECL _strset_s(char *str, size_t size, int value)
+{
+    char *p = str;
+
+    if(!MSVCRT_CHECK_PMT(str != NULL)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(size > 0)) return EINVAL;
+
+    while(*p && --size) *p++ = value;
+    if(!size) {
+        str[0] = 0;
+        _invalid_parameter(NULL, NULL, NULL, 0, 0);
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    return 0;
 }
 
 /*********************************************************************
@@ -1952,7 +1973,7 @@ static int ltoa_helper(__msvcrt_long value, char *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned long)value;
     }
     else
     {
@@ -2016,7 +2037,7 @@ static int ltow_helper(__msvcrt_long value, wchar_t *str, size_t size, int radix
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned long)value;
     }
     else
     {
@@ -2257,7 +2278,7 @@ char* CDECL _i64toa(__int64 value, char *str, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -2299,7 +2320,7 @@ wchar_t* CDECL _i64tow(__int64 value, wchar_t *str, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -2536,7 +2557,7 @@ int CDECL _i64toa_s(__int64 value, char *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -2611,7 +2632,7 @@ int CDECL _i64tow_s(__int64 value, wchar_t *str, size_t size, int radix)
     if (value < 0 && radix == 10)
     {
         is_negative = TRUE;
-        val = -value;
+        val = -(unsigned __int64)value;
     }
     else
     {
@@ -3561,7 +3582,7 @@ int __cdecl _memicmp_l(const void *v1, const void *v2, size_t len, _locale_t loc
 
     while (len--)
     {
-        if ((ret = _tolower_l(*s1, locale) - _tolower_l(*s2, locale)))
+        if ((ret = _tolower_l((unsigned char)*s1, locale) - _tolower_l((unsigned char)*s2, locale)))
             break;
         s1++;
         s2++;

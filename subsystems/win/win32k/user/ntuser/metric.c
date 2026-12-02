@@ -59,8 +59,8 @@ IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _
     /* NC area sizes */
     piSysMet[SM_CYCAPTION] = V(gspv.ncm.iCaptionHeight) + 1;
     piSysMet[SM_CYSMCAPTION] = V(gspv.ncm.iSmCaptionHeight) + 1;
-    piSysMet[SM_CXSIZE] = max(V(gspv.ncm.iCaptionWidth), 8);
     piSysMet[SM_CYSIZE] = V(gspv.ncm.iCaptionHeight);              // 18;
+    piSysMet[SM_CXSIZE] = max(SPI_CAPTION_BUTTON_WIDTH(piSysMet[SM_CYSIZE]), 8);
     piSysMet[SM_CXSMSIZE] = V(gspv.ncm.iSmCaptionWidth);   // 12; XP: piSysMet(SM_CYSMCAPTION) - 1
     piSysMet[SM_CYSMSIZE] = V(gspv.ncm.iSmCaptionHeight);  // 14;
     piSysMet[SM_CXBORDER] = 1;
@@ -79,7 +79,7 @@ IntInitMetricValues(_Out_writes_(SM_CMETRICS) INT *piSysMet, _In_ ULONG Width, _
     TRACE("ncm.iCaptionWidth=%d,GetSystemMetrics(SM_CYSIZE)=%d,GetSystemMetrics(SM_CXFRAME)=%d,avcwCaption=%d \n",
            V(gspv.ncm.iCaptionWidth), piSysMet[SM_CYSIZE],piSysMet[SM_CXFRAME], V(gspv.tmCaptionFont.tmAveCharWidth));
 
-    piSysMet[SM_CXMIN] = 3 * piSysMet[SM_CXSIZE]
+    piSysMet[SM_CXMIN] = 3 * max(V(gspv.ncm.iCaptionWidth), 8)
                          + piSysMet[SM_CYSIZE] + 4
                          + 4 * V(gspv.tmCaptionFont.tmAveCharWidth)
                          + 2 * (piSysMet[SM_CXFRAME] + piSysMet[SM_CXPADDEDBORDER]);
@@ -282,7 +282,7 @@ UserGetSystemMetrics(ULONG Index)
     switch (Index)
     {
         case SM_REMOTESESSION:
-            return 0; // FIXME
+            return gulRemoteSessionId == PsGetCurrentProcessSessionId();
 
         case SM_SHUTTINGDOWN:
             return 0; // FIXME

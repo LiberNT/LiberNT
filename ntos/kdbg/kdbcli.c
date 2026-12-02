@@ -23,11 +23,11 @@ BOOLEAN ExpKdbgExtPfn(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtVad(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtAddress(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtVm(ULONG Argc, PCHAR Argv[]);
-#if DBG
-BOOLEAN ExpKdbgExtHandle(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtPool(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtPoolUsed(ULONG Argc, PCHAR Argv[]);
 BOOLEAN ExpKdbgExtPoolFind(ULONG Argc, PCHAR Argv[]);
+#if DBG
+BOOLEAN ExpKdbgExtHandle(ULONG Argc, PCHAR Argv[]);
 #endif
 #endif
 
@@ -1521,6 +1521,8 @@ KdbpCmdBackTrace(
 /* What a dump shows besides the values, and where it reads them */
 #define KDB_DUMP_TEXT       0x1
 #define KDB_DUMP_PHYSICAL   0x2
+#define KDB_DUMP_UNCACHED   0x4
+#define KDB_DUMP_COMBINED   0x8
 
 static
 NTSTATUS
@@ -1532,12 +1534,13 @@ KdbpReadDumpValue(
 {
     if (Flags & KDB_DUMP_PHYSICAL)
     {
-        /* TODO: device memory is read cached, as the host debugger's physical reads are */
         return KdpCopyMemoryChunks((ULONG64)Address,
                                    Value,
                                    Width,
                                    0,
-                                   MMDBG_COPY_UNSAFE | MMDBG_COPY_PHYSICAL | MMDBG_COPY_CACHED,
+                                   MMDBG_COPY_UNSAFE | MMDBG_COPY_PHYSICAL |
+                                       ((Flags & KDB_DUMP_UNCACHED) ? MMDBG_COPY_UNCACHED :
+                                        (Flags & KDB_DUMP_COMBINED) ? MMDBG_COPY_WRITE_COMBINED : MMDBG_COPY_CACHED),
                                    NULL);
     }
 
@@ -1580,6 +1583,19 @@ KdbpDumpMemory(
     ULONG_PTR Count = (Flags & KDB_DUMP_TEXT) ? (KDB_DUMP_BYTES_PER_LINE * 8 / Width) : 8;
     ULONG_PTR Index;
     ULONG InLine = 0;
+
+    if ((Flags & KDB_DUMP_PHYSICAL) && (Argc > 1))
+    {
+        if (!_stricmp(Argv[1], "uc"))
+            Flags |= KDB_DUMP_UNCACHED;
+        else if (!_stricmp(Argv[1], "wc"))
+            Flags |= KDB_DUMP_COMBINED;
+        if (!_stricmp(Argv[1], "c") || !_stricmp(Argv[1], "uc") || !_stricmp(Argv[1], "wc"))
+        {
+            Argv++;
+            Argc--;
+        }
+    }
 
     if ((Flags & KDB_DUMP_PHYSICAL) && (Argc < 2))
     {
@@ -3244,9 +3260,9 @@ static const KDB_COMMAND KdbpCommands[] =
     {".formats", ".formats <expression>", "Shows a value as hex, decimal, octal, binary and text", KdbpCmdFormats},
     {"!list", "!list <head> [count] [command]", "Walks a list, running a command for each $entry", KdbpCmdList},
     {"!vtop", "!vtop <address>", "Says where an address is in physical memory", KdbpCmdVirtualToPhysical},
-    {"!db", "!db <physical address> [count]", "Shows physical memory as bytes", KdbpCmdDumpPhysicalBytes},
-    {"!dd", "!dd <physical address> [count]", "Shows physical memory as double words", KdbpCmdDumpPhysicalDwords},
-    {"!dq", "!dq <physical address> [count]", "Shows physical memory as quad words", KdbpCmdDumpPhysicalQwords},
+    {"!db", "!db [c|uc|wc] <physical address> [count]", "Shows physical memory as bytes", KdbpCmdDumpPhysicalBytes},
+    {"!dd", "!dd [c|uc|wc] <physical address> [count]", "Shows physical memory as double words", KdbpCmdDumpPhysicalDwords},
+    {"!dq", "!dq [c|uc|wc] <physical address> [count]", "Shows physical memory as quad words", KdbpCmdDumpPhysicalQwords},
     {"search", "search <address> <length> <byte>...", "Looks for bytes in memory", KdbpCmdSearchMemory},
     {"compare", "compare <address> <address> <length>", "Compares two ranges of memory", KdbpCmdCompareMemory},
     {"fill", "fill <address> <length> <byte>...", "Fills memory with bytes", KdbpCmdFillMemory},
@@ -3316,11 +3332,11 @@ static const KDB_COMMAND KdbpCommands[] =
     {"!vm", "!vm", "Shows what memory is being used for", ExpKdbgExtVm},
     {"!filecache", "!filecache", "Shows the file cache", ExpKdbgExtFileCache},
     {"!defwrites", "!defwrites", "Shows the writes being held back", ExpKdbgExtDefWrites},
-#if DBG
-    {"!handle", "!handle [address]", "Shows a handle table", ExpKdbgExtHandle},
     {"!pool", "!pool [address]", "Shows the pool, or one block of it", ExpKdbgExtPool},
     {"!poolused", "!poolused [tag]", "Shows what the pool is used for", ExpKdbgExtPoolUsed},
     {"!poolfind", "!poolfind <tag>", "Looks for pool blocks by tag", ExpKdbgExtPoolFind},
+#if DBG
+    {"!handle", "!handle [address]", "Shows a handle table", ExpKdbgExtHandle},
 #endif
 #endif
 

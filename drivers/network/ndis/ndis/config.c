@@ -798,7 +798,7 @@ NdisReadNetworkAddress(
     PMINIPORT_RESOURCE MiniportResource = NULL;
     PNDIS_CONFIGURATION_PARAMETER ParameterValue = NULL;
     NDIS_STRING Keyword;
-    UINT *IntArray = 0;
+    PUCHAR Address = NULL;
     UINT i,j = 0;
     WCHAR Buff[11];
     NDIS_STRING str;
@@ -840,7 +840,8 @@ NdisReadNetworkAddress(
         str = ParameterValue->ParameterData.StringData;
     }
 
-    while (j < str.Length && str.Buffer[j] != '\0') j++;
+    ASSERT((str.Length % sizeof(WCHAR)) == 0);
+    while (j < str.Length / sizeof(WCHAR) && str.Buffer[j] != '\0') j++;
 
     *NetworkAddressLength = (j+1) >> 1;
 
@@ -851,8 +852,8 @@ NdisReadNetworkAddress(
         return;
     }
 
-    IntArray = ExAllocatePool(PagedPool, (*NetworkAddressLength)*sizeof(UINT));
-    if(!IntArray)
+    Address = ExAllocatePool(PagedPool, *NetworkAddressLength);
+    if(!Address)
     {
         NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));
         *Status = NDIS_STATUS_RESOURCES;
@@ -863,24 +864,24 @@ NdisReadNetworkAddress(
     if(!MiniportResource)
     {
         NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));
-        ExFreePool(IntArray);
+        ExFreePool(Address);
         *Status = NDIS_STATUS_RESOURCES;
         return;
     }
 
     MiniportResource->ResourceType = MINIPORT_RESOURCE_TYPE_MEMORY;
-    MiniportResource->Resource = IntArray;
+    MiniportResource->Resource = Address;
     NDIS_DbgPrint(MID_TRACE,("inserting 0x%x into the resource list\n", MiniportResource->Resource));
     ExInterlockedInsertTailList(&ConfigurationContext->ResourceListHead, &MiniportResource->ListEntry, &ConfigurationContext->ResourceLock);
 
     /* convert from string to bytes */
     for(i=0; i<(*NetworkAddressLength); i++)
     {
-        IntArray[i] = (UnicodeToHexByte((str.Buffer)[2*i]) << 4) +
-                UnicodeToHexByte((str.Buffer)[2*i+1]);
+        Address[i] = (UCHAR)((UnicodeToHexByte(str.Buffer[2 * i]) << 4) |
+                             (2 * i + 1 < j ? UnicodeToHexByte(str.Buffer[2 * i + 1]) : 0));
     }
 
-    *NetworkAddress = IntArray;
+    *NetworkAddress = Address;
 
     *Status = NDIS_STATUS_SUCCESS;
 }

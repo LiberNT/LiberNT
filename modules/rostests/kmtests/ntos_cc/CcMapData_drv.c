@@ -298,6 +298,13 @@ PerformTest(
 
             if (!skip(CcIsFileCached(TestFileObject) == TRUE, "CcInitializeCacheMap failed\n"))
             {
+                PFILE_OBJECT Referenced = CcGetFileObjectFromSectionPtrsRef(&Fcb->SectionObjectPointers);
+
+                ok_eq_pointer(Referenced, TestFileObject);
+                ok_eq_pointer(CcGetFileObjectFromSectionPtrs(&Fcb->SectionObjectPointers), TestFileObject);
+                if (Referenced != NULL)
+                    ObDereferenceObject(Referenced);
+
                 if (TestId < 3)
                 {
                     Ret = FALSE;

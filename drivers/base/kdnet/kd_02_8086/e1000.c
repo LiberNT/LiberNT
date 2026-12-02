@@ -950,7 +950,7 @@ E1kInitializeController(
     for (i = 0; i < 400; i++)
     {
         E1kUpdateLink(Adapter);
-        if (*KdNet->LinkState)
+        if (*KdNet->LinkState || KdNetLocalBroadcast)
             break;
 
         E1kStall(10000);

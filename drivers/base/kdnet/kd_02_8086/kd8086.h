@@ -285,6 +285,7 @@ typedef struct _E1K_ADAPTER
 } E1K_ADAPTER, *PE1K_ADAPTER;
 
 extern PKDNET_EXTENSIBILITY_IMPORTS KdNetExtensibilityImports;
+extern BOOLEAN KdNetLocalBroadcast;
 
 E1K_CLASS
 E1kClassifyDevice(

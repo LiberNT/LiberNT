@@ -77,6 +77,7 @@ list(APPEND SOURCE
     filter.idl
     fusion.idl
     gameinput.idl
+    gameux.idl
     hlink.idl
     holographicspaceinterop.idl
     hstring.idl

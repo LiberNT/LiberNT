@@ -1954,7 +1954,7 @@ IntDefaultHeightMargin(BOOL Virtual)
 void FASTCALL
 IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
 {
-#define IS_DEFAULT(x)  ((x) == CW_USEDEFAULT || (x) == (SHORT)0x8000)
+#define IS_DEFAULT(x)  ((x) == CW_USEDEFAULT || (x) == 0x8000)
 
    /* default positioning for overlapped windows */
     if(!(Cs->style & (WS_POPUP | WS_CHILD)))
@@ -2215,8 +2215,9 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    }
    else
    {
-       pWnd->HideFocus = !SPITESTPREF(UPM_KEYBOARDCUES);
-       pWnd->HideAccel = !SPITESTPREF(UPM_KEYBOARDCUES);
+       /* A window that is no child starts with its cues shown: a dialog hides them itself */
+       pWnd->HideFocus = FALSE;
+       pWnd->HideAccel = FALSE;
    }
 
    InitializeListHead(&pWnd->ThreadListEntry);
@@ -2522,7 +2523,8 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
          EngSetLastError(ERROR_TLW_WITH_WSCHILD);
          goto cleanup;  /* WS_CHILD needs a parent, but WS_POPUP doesn't */
     }
-    else if (Cs->lpszClass != (LPCWSTR)MAKEINTATOM(gpsi->atomSysClass[ICLS_DESKTOP]) &&
+    else if (Class->fnid != FNID_DIALOG &&
+             Cs->lpszClass != (LPCWSTR)MAKEINTATOM(gpsi->atomSysClass[ICLS_DESKTOP]) &&
              (IS_INTRESOURCE(Cs->lpszClass) ||
               Cs->lpszClass != (LPCWSTR)MAKEINTATOM(gpsi->atomSysClass[ICLS_HWNDMESSAGE]) ||
               _wcsicmp(Cs->lpszClass, L"Message") != 0))
@@ -2710,10 +2712,13 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    {
       if (ParentWindow != co_GetDesktopWindow(Window))
       {
-         Position.x += ParentWindow->rcClient.left;
-         Position.y += ParentWindow->rcClient.top;
+         Position.x = (LONG)((ULONG)Position.x + (ULONG)ParentWindow->rcClient.left);
+         Position.y = (LONG)((ULONG)Position.y + (ULONG)ParentWindow->rcClient.top);
       }
    }
+
+   Position.x = max(SHRT_MIN, min(Position.x, SHRT_MAX));
+   Position.y = max(SHRT_MIN, min(Position.y, SHRT_MAX));
 
    /* Send the WM_GETMINMAXINFO message */
    Size.cx = Cs->cx;
@@ -2727,6 +2732,9 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
       if (Size.cx < MinTrack.x) Size.cx = MinTrack.x;
       if (Size.cy < MinTrack.y) Size.cy = MinTrack.y;
    }
+
+   Size.cx = max(0, min(Size.cx, MAXUSHORT));
+   Size.cy = max(0, min(Size.cy, MAXUSHORT));
 
    Window->rcWindow.left = Position.x;
    Window->rcWindow.top = Position.y;
@@ -3000,7 +3008,15 @@ ProbeAndCaptureLargeString(
     }
     _SEH2_END
 
-    if (lstrTemp.Length != 0)
+    if (lstrTemp.Length == 0 && lstrTemp.Buffer)
+    {
+        pvBuffer = ExAllocatePoolZero(PagedPool, sizeof(WCHAR), TAG_STRING);
+        if (!pvBuffer)
+        {
+            return STATUS_NO_MEMORY;
+        }
+    }
+    else if (lstrTemp.Length != 0)
     {
         /* Allocate a buffer from paged pool */
         pvBuffer = ExAllocatePoolWithTag(PagedPool, lstrTemp.Length, TAG_STRING);
@@ -3882,7 +3898,7 @@ NtUserGetComboBoxInfo(
    COMBOBOXINFO Info;
 
    TRACE("Enter NtUserGetComboBoxInfo\n");
-   UserEnterShared();
+   UserEnterExclusive();
 
    if (!(Wnd = UserGetWindowObject(hWnd)))
    {
@@ -3909,11 +3925,25 @@ NtUserGetComboBoxInfo(
       goto Exit;
    }
 
-   // Pass the user pointer, it was already probed.
+   RtlZeroMemory(&Info, sizeof(Info));
    if ((Wnd->pcls->atomClassName != gpsi->atomSysClass[ICLS_COMBOBOX]) && Wnd->fnid != FNID_COMBOBOX)
    {
-      Ret = (BOOL)co_IntSendMessage(UserHMGetHandle(Wnd), CB_GETCOMBOBOXINFO, 0, (LPARAM)pcbi);
-      goto Exit;
+      PCOMBOBOXINFO Sent = ExAllocatePoolWithTag(PagedPool, sizeof(*Sent), TAG_MSG);
+
+      if (!Sent)
+      {
+         EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+         Ret = FALSE;
+         goto Exit;
+      }
+      RtlZeroMemory(Sent, sizeof(*Sent));
+      Sent->cbSize = sizeof(*Sent);
+      ASSERT(UserIsEnteredExclusive());
+      Ret = (BOOL)co_IntSendMessage(UserHMGetHandle(Wnd), CB_GETCOMBOBOXINFO, 0, (LPARAM)Sent);
+      if (Ret)
+         Info = *Sent;
+      ExFreePoolWithTag(Sent, TAG_MSG);
+      goto Copy;
    }
 
    ppi = PsGetCurrentProcessWin32Process();
@@ -3923,7 +3953,6 @@ NtUserGetComboBoxInfo(
       KeAttachProcess(&Wnd->head.pti->ppi->peProcess->Pcb);
    }
 
-   RtlZeroMemory(&Info, sizeof(Info));
    _SEH2_TRY
    {
 #ifdef _WIN64
@@ -3972,6 +4001,7 @@ NtUserGetComboBoxInfo(
       NotSameppi = FALSE;
    }
 
+Copy:
    if (Ret)
    {
       _SEH2_TRY
@@ -4058,7 +4088,7 @@ NtUserGetListBoxInfo(
    DWORD Ret = 0;
 
    TRACE("Enter NtUserGetListBoxInfo\n");
-   UserEnterShared();
+   UserEnterExclusive();
 
    if (!(Wnd = UserGetWindowObject(hWnd)))
    {
@@ -4331,7 +4361,9 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
 
    if ((INT)Index >= 0)
    {
-      if (FNID_HAS_PRIVATE_EXTRA(Window->fnid) || (Index + Size) > Window->cbwndExtra)
+      if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
+          (ULONG)Index > Window->cbwndExtra ||
+          (Window->cbwndExtra - (ULONG)Index) < Size)
       {
          EngSetLastError(ERROR_INVALID_INDEX);
          OldValue = 0;
@@ -4395,12 +4427,21 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             Style.styleOld = OldValue;
             Style.styleNew = NewValue;
 
+            if (((ULONG)NewValue ^ Window->ExStyle) & WS_EX_NOREDIRECTIONBITMAP)
+            {
+               EngSetLastError(ERROR_INVALID_PARAMETER);
+               OldValue = 0;
+               goto Exit;
+            }
+
             co_IntSendMessage(hWnd, WM_STYLECHANGING, GWL_EXSTYLE, (LPARAM) &Style);
             if (Window->state & WNDS_DESTROYED)
             {
                OldValue = 0;
                goto Exit;
             }
+            Style.styleNew = (Style.styleNew & ~WS_EX_NOREDIRECTIONBITMAP) |
+                             (Window->ExStyle & WS_EX_NOREDIRECTIONBITMAP);
 
             /*
              * Remove extended window style bit WS_EX_TOPMOST for shell windows.
@@ -4690,7 +4731,9 @@ NtUserSetWindowWord(HWND hWnd, INT Index, WORD NewValue)
       goto Exit; // Return 0
    }
 
-   if (FNID_HAS_PRIVATE_EXTRA(Window->fnid) || (ULONG)Index > (Window->cbwndExtra - sizeof(WORD)))
+   if ((ULONG)Index < FNID_PRIVATE_EXTRA_SIZE(Window->fnid) ||
+       (ULONG)Index > Window->cbwndExtra ||
+       (Window->cbwndExtra - (ULONG)Index) < sizeof(WORD))
    {
       EngSetLastError(ERROR_INVALID_INDEX);
       goto Exit; // Return 0

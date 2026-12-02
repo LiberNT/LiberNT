@@ -149,6 +149,9 @@ well_known_sids[] =
     { {'H','I'}, WinHighLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_HIGH_RID } } },
     { {'S','I'}, WinSystemLabelSid, { SID_REVISION, 1, { SECURITY_MANDATORY_LABEL_AUTHORITY}, { SECURITY_MANDATORY_SYSTEM_RID } } },
     { {'A','C'}, WinBuiltinAnyPackageSid, { SID_REVISION, 2, { SECURITY_APP_PACKAGE_AUTHORITY }, { SECURITY_APP_PACKAGE_BASE_RID, SECURITY_BUILTIN_PACKAGE_ANY_PACKAGE } } },
+#ifdef __REACTOS__
+    { {'U','D'}, WinUserModeDriversSid, { SID_REVISION, SECURITY_USERMODEDRIVERHOST_ID_RID_COUNT, { SECURITY_NT_AUTHORITY }, { SECURITY_USERMODEDRIVERHOST_ID_BASE_RID, 0, 0, 0, 0, 0 } } },
+#endif
 };
 
 /* these SIDs must be constructed as relative to some domain - only the RID is well-known */

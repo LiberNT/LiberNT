@@ -196,6 +196,12 @@ static BOOL console_ioctl( HANDLE handle, DWORD code, void *in_buff, DWORD in_co
     case STATUS_SUCCESS:
         if (read) *read = io.Information;
         return TRUE;
+#ifdef __REACTOS__
+    case STATUS_ALERTED:
+        if (read) *read = io.Information;
+        SetLastError( ERROR_OPERATION_ABORTED );
+        return TRUE;
+#endif
     case STATUS_INVALID_PARAMETER:
         break;
     default:

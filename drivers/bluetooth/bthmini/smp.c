@@ -504,7 +504,7 @@ BthSmpAdoptIdentity(
         Dev->RemoteCount--;
         ExFreePoolWithTag(Other, BTHMINI_TAG);
     }
-    DPRINT1("BTHMINI: %012I64x resolves to identity %012I64x\n", Remote->Address, Smp->IdentityAddress);
+    DPRINT("BTHMINI: %012I64x resolves to identity %012I64x\n", Remote->Address, Smp->IdentityAddress);
     Remote->Address = Smp->IdentityAddress;
     Remote->LeAddressType = Smp->IdentityType;
     if (Remote->LeAddressType)
@@ -556,7 +556,7 @@ BthSmpFinish(
             BthLeBondsChanged(Dev);
         }
         BthRadioReportInRange(Dev, Remote, Previous);
-        DPRINT1("BTHMINI: LE paired with %012I64x (%s, key size %u, bonded %u)\n", Remote->Address,
+        DPRINT("BTHMINI: LE paired with %012I64x (%s, key size %u, bonded %u)\n", Remote->Address,
                 Smp->SecureConnections ? "Secure Connections" : "legacy", Smp->KeySize, Remote->HasLeKey);
     }
     else if (!NT_SUCCESS(Status))
@@ -691,7 +691,7 @@ BthSmpPrompt(
 {
     if (!BthConnPrompt(Dev, Remote, Method, Value))
         return FALSE;
-    DPRINT1("BTHMINI: LE pairing with %012I64x asks the user (method %lu)\n", Remote->Address, Method);
+    DPRINT("BTHMINI: LE pairing with %012I64x asks the user (method %lu)\n", Remote->Address, Method);
     return TRUE;
 }
 

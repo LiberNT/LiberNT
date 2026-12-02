@@ -335,7 +335,10 @@ DxgkpInitializeSharedObjectTypes(VOID)
 
     if (!NT_SUCCESS(Status))
         return Status;
-    return DxgkSwapChainInitialize();
+    Status = DxgkSwapChainInitialize();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return DxgkCompositionSurfaceInitialize();
 }
 
 NTSTATUS
@@ -688,6 +691,7 @@ DxgkpKmtIoctlMinimumConfiguredLevel(
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_OUTPUTDUPL:
         case IOCTL_RXGK_SWAPCHAIN:
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
         case IOCTL_DXGKRNL_GET_DOD_INIT_ENTRY:
             return DXGK_CAPS_CORE_LEVEL_WDDM_1_2;
 
@@ -4035,6 +4039,8 @@ DxgkpQueryAdapterInfoCaptured(
             AdapterType.RenderSupported = DxgkpAdapterSupportsRender(Adapter);
             AdapterType.DisplaySupported = Adapter->NumberOfVideoPresentSources != 0;
             AdapterType.SoftwareDevice = Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicDisplayFallback;
+            AdapterType.PostDevice = DxgkPostDisplayCoreReportsPostDevice(DxgkpIsPostDisplayOwner(Adapter),
+                                                                          DxgkpPostDisplayRole(Adapter));
             AdapterType.HybridDiscrete = Adapter->HybridDiscrete ? 1 : 0;
             AdapterType.HybridIntegrated = Adapter->HybridIntegrated ? 1 : 0;
             AdapterType.ACGSupported =
@@ -5281,10 +5287,11 @@ DxgkDispatchCreate(
 {
     PIO_STACK_LOCATION Stack;
     PDXGKRNL_FILE_CONTEXT Context;
+    NTSTATUS DisplayStatus;
 
     /* Route \Device\Video0 opens to the display handler */
-    if (DxgkDisplayDispatchCreate(DeviceObject, Irp))
-        return STATUS_SUCCESS;
+    if (DxgkDisplayDispatchCreate(DeviceObject, Irp, &DisplayStatus))
+        return DisplayStatus;
 
     DXGKRNL_TRACE("DxgkDispatchCreate\n");
 
@@ -5328,10 +5335,11 @@ DxgkDispatchClose(
 {
     PIO_STACK_LOCATION Stack;
     PDXGKRNL_FILE_CONTEXT Context = NULL;
+    NTSTATUS DisplayStatus;
 
     /* Route \Device\Video0 closes to the display handler */
-    if (DxgkDisplayDispatchClose(DeviceObject, Irp))
-        return STATUS_SUCCESS;
+    if (DxgkDisplayDispatchClose(DeviceObject, Irp, &DisplayStatus))
+        return DisplayStatus;
 
     DXGKRNL_TRACE("DxgkDispatchClose\n");
 
@@ -6608,6 +6616,13 @@ DxgkpQueryScanLine(
         return STATUS_NOT_SUPPORTED;
     RtlZeroMemory(&GetScanLineArgs, sizeof(GetScanLineArgs));
     Status = DxgkVidPnResolveTargetForSource(Adapter, pData->VidPnSourceId, &GetScanLineArgs.VidPnTargetId);
+    if (Status == STATUS_GRAPHICS_SOURCE_NOT_IN_TOPOLOGY)
+    {
+        /* A source that scans out to no target reports itself in vertical blank at line 0. */
+        pData->InVerticalBlank = TRUE;
+        pData->ScanLine = 0;
+        return STATUS_SUCCESS;
+    }
     if (!NT_SUCCESS(Status))
         return Status;
     if (!DxgkAcquireKmdCall(Adapter))
@@ -14029,6 +14044,25 @@ DxgkpDispatchBufferedIoctlWorker(
             return Status;
         }
 
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
+        {
+            if (!KmtRequest->Internal ||
+                KmtRequest->RequestorMode != KernelMode)
+            {
+                return STATUS_ACCESS_DENIED;
+            }
+            if (InputLength < RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE ||
+                OutputLength < RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE ||
+                SystemBuffer == NULL)
+            {
+                return STATUS_BUFFER_TOO_SMALL;
+            }
+            Status = DxgkCompositionSurfaceCreate((PRXGK_COMPOSITIONSURFACE_PACKET)SystemBuffer);
+            if (NT_SUCCESS(Status))
+                KmtRequest->Information = RXGK_COMPOSITIONSURFACE_PACKET_V1_SIZE;
+            return Status;
+        }
+
         case IOCTL_RXGK_OUTPUTDUPL:
         {
             if (!KmtRequest->Internal ||
@@ -15450,6 +15484,7 @@ DxgkpIsBufferedKmtIoctl(
         case IOCTL_D3DKMT_SHAREOBJECTS:
         case IOCTL_RXGK_OUTPUTDUPL:
         case IOCTL_RXGK_SWAPCHAIN:
+        case IOCTL_RXGK_COMPOSITIONSURFACE:
         case IOCTL_RXGK_RESOLVESHAREDRESOURCENTHANDLE:
         case IOCTL_RXGK_VALIDATESHAREDRESOURCEOWNER:
         case IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER:

@@ -10,6 +10,10 @@
 
 #pragma code_page(65001)
 
+#ifdef LANGUAGE_AR_SA
+    #include "lang/ar-SA.rc"
+#endif
+
 #include "lang/en-US.rc"
 #ifdef LANGUAGE_JA_JP
 #include "lang/ja-JP.rc"

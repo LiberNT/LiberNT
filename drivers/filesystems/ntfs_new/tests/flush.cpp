@@ -1,0 +1,186 @@
+/*
+ * PROJECT:     LiberNT NTFS tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Exercise file and volume flush dispatch with a recording storage backend
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
+ */
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <ntfs_linux.h>
+
+#define _NTFSPROCS_
+#define _Function_class_(x)
+#define NTAPI
+#define IO_DISK_INCREMENT 1
+#define min(a, b) ((a) < (b) ? (a) : (b))
+
+struct Volume { ULONG BytesPerSector; PNtfsVolume DiskVolume; void *StorageDevice; };
+using PVolumeContextBlock = Volume*;
+struct File {
+    PNtfsFileRecord FileRec;
+    BOOLEAN IsVolumeOpen, RecordFlushArmed;
+    ULONGLONG FlushedAllocation;
+    AttributeType RequestedType;
+    PWSTR RequestedStream;
+};
+using PFileContextBlock = File*;
+struct FileObject { File *Context; void *SectionObjectPointer; };
+using PFILE_OBJECT = FileObject*;
+struct Stack { PFILE_OBJECT FileObject; };
+using PIO_STACK_LOCATION = Stack*;
+struct Device { Volume *DeviceExtension; };
+using PDEVICE_OBJECT = Device*;
+struct IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; };
+struct Irp { Stack Current; IO_STATUS_BLOCK IoStatus; ULONG Completions; };
+using PIRP = Irp*;
+
+static std::string Events, FailAt;
+static int Failures;
+static Attribute Stream;
+static NtfsRetrievalExtent Mapping;
+static NTSTATUS MappingStatus;
+static bool SparsePrefix;
+static ULONG Count;
+static ULONGLONG Start;
+static constexpr NTSTATUS IoError = (NTSTATUS)0xc0000185;
+
+static NTSTATUS Record(const char *Event)
+{
+    if (!Events.empty())
+        Events += " ";
+    Events += Event;
+    return FailAt == Event ? IoError : STATUS_SUCCESS;
+}
+
+static Stack *IoGetCurrentIrpStackLocation(Irp *Request) { return &Request->Current; }
+static File *NtfsGetFileContext(PFILE_OBJECT Object) { return Object->Context; }
+static void IoCompleteRequest(Irp *Request, int) { ++Request->Completions; }
+static void KeEnterCriticalRegion() {}
+static void KeLeaveCriticalRegion() {}
+static void NtfsAcquireMetadata(Volume*) {}
+static void NtfsReleaseMetadata(Volume*) {}
+static File *NtfsGetMainResource(File *F) { return F; }
+static void ExAcquireResourceExclusiveLite(File*, BOOLEAN) {}
+static void ExReleaseResourceLite(File*) {}
+static void CcFlushCache(void*, void*, ULONG, IO_STATUS_BLOCK *Io) { Io->Status = Record("pages"); }
+static NTSTATUS NtfsPersistPendingSize(Volume*, File*, BOOLEAN) { return Record("size"); }
+static NTSTATUS NtfsFlushVolume(Volume*, BOOLEAN) { return Record("volume"); }
+static NTSTATUS NtfsDiskFlushVolumeKm(void*) { return Record("blocks"); }
+static NTSTATUS NtfsDiskFlushMediaKm(void*) { return Record("media"); }
+static NTSTATUS NtfsDiskFlushRangeKm(void*, ULONGLONG Offset, ULONG Length)
+{
+    if (Offset == 4096 && Length == 1024)
+        return Record("mft");
+    if (Offset == 200 * 4096 && Length == 4096)
+        return Record("data");
+    return Record("unexpected-range");
+}
+
+#define NtfsVolumeGetSectorsPerCluster TestVolumeGetSectorsPerCluster
+#define NtfsFileRecordGetAllocationSignature TestFileRecordGetAllocationSignature
+#define NtfsFileRecordGetAttribute TestFileRecordGetAttribute
+#define NtfsFileRecordGetDiskRange TestFileRecordGetDiskRange
+#define NtfsFileRecordQueryRetrievalPointers TestFileRecordQueryRetrievalPointers
+
+static UINT8 NtfsVolumeGetSectorsPerCluster(PNtfsVolume) { return 8; }
+static ULONGLONG NtfsFileRecordGetAllocationSignature(PNtfsFileRecord) { return 1; }
+static PAttribute NtfsFileRecordGetAttribute(PNtfsFileRecord, AttributeType, PWSTR) { return &Stream; }
+static NTSTATUS NtfsFileRecordGetDiskRange(PNtfsFileRecord, PULONGLONG Offset, PULONG Length)
+{
+    *Offset = 4096;
+    *Length = 1024;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS NtfsFileRecordQueryRetrievalPointers(PNtfsFileRecord, AttributeType, PWSTR, ULONGLONG Vcn,
+                                                     PULONGLONG ReturnedStart, PNtfsRetrievalExtent Extent, PULONG ReturnedCount)
+{
+    Record("map");
+    *ReturnedStart = Start;
+    *Extent = Mapping;
+    *ReturnedCount = Count;
+    if (SparsePrefix)
+    {
+        *ReturnedStart = Vcn;
+        Extent->NextVcn = Vcn + 1;
+        Extent->Lcn = Vcn == 0 ? -1 : 200;
+        return Vcn == 0 ? STATUS_BUFFER_OVERFLOW : STATUS_SUCCESS;
+    }
+    return MappingStatus;
+}
+
+#include "../flush.c"
+
+static void Expect(File &F, const char *Label, const char *Expected, NTSTATUS ExpectedStatus = STATUS_SUCCESS,
+                   const char *Failure = "")
+{
+    Volume V = {512, (PNtfsVolume)&F, &F};
+    Device D = {&V};
+    FileObject Object = {&F, &F};
+    Irp Request = {{&Object}, {STATUS_INVALID_PARAMETER, 123}, 0};
+    Events.clear();
+    FailAt = Failure;
+    NTSTATUS Status = NtfsFsdFlushBuffers(&D, &Request);
+    if (Status != ExpectedStatus || Request.IoStatus.Status != ExpectedStatus ||
+        Request.IoStatus.Information != 0 || Request.Completions != 1 || Events != Expected)
+    {
+        std::fprintf(stderr, "%s: status=%08x completed=%u events=[%s], expected %08x [%s]\n",
+                     Label, (unsigned)Status, (unsigned)Request.Completions, Events.c_str(),
+                     (unsigned)ExpectedStatus, Expected);
+        ++Failures;
+    }
+}
+
+int main()
+{
+    File F = {};
+    F.FileRec = (PNtfsFileRecord)&F;
+    F.RequestedType = TypeData;
+    Stream.IsNonResident = TRUE;
+    Stream.NonResident.AllocatedSize = 4096;
+    Mapping.NextVcn = 1;
+    Count = 1;
+    Mapping.Lcn = 200;
+    Expect(F, "initial software flush failure", "pages size blocks", IoError, "blocks");
+    Expect(F, "first file flush", "pages size blocks media");
+    Expect(F, "stable allocation", "pages size map data mft media");
+    Expect(F, "storage failure", "pages size map data mft media", IoError, "media");
+    Expect(F, "cache failure", "pages", IoError, "pages");
+    Expect(F, "pending size failure", "pages size", IoError, "size");
+    Expect(F, "data writeback failure", "pages size map data", IoError, "data");
+    Expect(F, "record writeback failure", "pages size map data mft", IoError, "mft");
+    MappingStatus = STATUS_FILE_CORRUPT_ERROR;
+    Expect(F, "mapping failure", "pages size map", MappingStatus);
+    MappingStatus = STATUS_END_OF_FILE;
+    Expect(F, "early end of nonresident mapping", "pages size map", STATUS_END_OF_FILE);
+    MappingStatus = STATUS_BUFFER_OVERFLOW;
+    Expect(F, "usable partial result", "pages size map data mft media");
+    MappingStatus = STATUS_SUCCESS;
+    Mapping.NextVcn = 0;
+    Expect(F, "no forward progress", "pages size map", STATUS_FILE_CORRUPT_ERROR);
+    Mapping.NextVcn = 1;
+    Count = 0;
+    Expect(F, "empty mapping result", "pages size map", STATUS_FILE_CORRUPT_ERROR);
+    Count = 1;
+    Start = 1;
+    Expect(F, "gap before extent", "pages size map", STATUS_FILE_CORRUPT_ERROR);
+    Start = 0;
+    Mapping.Lcn = -1;
+    Expect(F, "sparse hole", "pages size map mft media");
+    Mapping.Lcn = 200;
+    Stream.NonResident.AllocatedSize = 8192;
+    Stream.NonResident.CompressedDataSize = 4096;
+    Stream.Flags = ATTR_SPARSE;
+    SparsePrefix = true;
+    Expect(F, "allocated data beyond sparse prefix", "pages size map map data mft media");
+    SparsePrefix = false;
+    Stream = {};
+    Stream.IsNonResident = FALSE;
+    Expect(F, "resident stream", "pages size mft media");
+    F.IsVolumeOpen = TRUE;
+    Expect(F, "volume flush", "volume media");
+    Expect(F, "volume writeback failure", "volume", IoError, "volume");
+    Expect(F, "volume media failure", "volume media", IoError, "media");
+    return Failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

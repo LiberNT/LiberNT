@@ -15,6 +15,7 @@
 
 #define CHILD_WAIT_MS       15000
 #define CHILD_EXIT_RETURNED 0x600D
+#define CHILD_EXIT_RECOVERED 0xFF
 #define PING_INTERVAL_MS    100
 #define PING_WORK_MS        (PING_INTERVAL_MS * 2 / 5)
 #define HANG_INTERVAL_MS    PING_INTERVAL_MS
@@ -60,7 +61,6 @@ typedef struct _RECOVERY_SHARED
     HRESULT RegisterMemoryBlock;
     HRESULT RegisterRuntimeModule;
     LONG Done;
-    LONG AfterFinished;
     LONG AfterSleep;
 } RECOVERY_SHARED, *PRECOVERY_SHARED;
 
@@ -72,6 +72,7 @@ typedef enum _RECOVERY_SLOT
     SlotPing,
     SlotReturn,
     SlotUnregistered,
+    SlotQuiet,
     SlotFinished,
     SlotCount
 } RECOVERY_SLOT;
@@ -101,7 +102,6 @@ CrashCallback(
     Shared->RegisterMemoryBlock = pWerRegisterMemoryBlock(MemoryBlock, sizeof(MemoryBlock));
     Shared->RegisterRuntimeModule = pWerRegisterRuntimeExceptionModule(L"recovery_helper.dll", NULL);
     pApplicationRecoveryFinished(TRUE);
-    InterlockedExchange(&Shared->AfterFinished, 1);
     return 0;
 }
 
@@ -136,7 +136,6 @@ PingCallback(
     Sleep(PING_WORK_MS);
     InterlockedExchange(&Shared->Done, 1);
     pApplicationRecoveryFinished(FALSE);
-    InterlockedExchange(&Shared->AfterFinished, 1);
     return 0;
 }
 
@@ -168,7 +167,8 @@ VOID
 CrashChild(
     _In_ APPLICATION_RECOVERY_CALLBACK Callback,
     _In_ DWORD PingInterval,
-    _In_ BOOL Unregister)
+    _In_ BOOL Unregister,
+    _In_ BOOL Quiet)
 {
     HANDLE Thread;
 
@@ -177,7 +177,9 @@ CrashChild(
     if (Unregister)
         pUnregisterApplicationRecoveryCallback();
 
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    SetErrorMode(Quiet ? SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX : 0);
+    pWerSetFlags(WER_FAULT_REPORTING_NO_UI);
+    SetUnhandledExceptionFilter(NULL);
     Thread = CreateThread(NULL, 0, CrashThread, NULL, 0, NULL);
     if (Thread)
         WaitForSingleObject(Thread, CHILD_WAIT_MS);
@@ -190,15 +192,17 @@ RunChildMode(
     _In_ PCSTR Mode)
 {
     if (!strcmp(Mode, "crash"))
-        CrashChild(CrashCallback, 3000, FALSE);
+        CrashChild(CrashCallback, 3000, FALSE, FALSE);
     else if (!strcmp(Mode, "hang"))
-        CrashChild(HangCallback, HANG_INTERVAL_MS, FALSE);
+        CrashChild(HangCallback, HANG_INTERVAL_MS, FALSE, FALSE);
     else if (!strcmp(Mode, "ping"))
-        CrashChild(PingCallback, PING_INTERVAL_MS, FALSE);
+        CrashChild(PingCallback, PING_INTERVAL_MS, FALSE, FALSE);
     else if (!strcmp(Mode, "return"))
-        CrashChild(ReturnCallback, 3000, FALSE);
+        CrashChild(ReturnCallback, PING_INTERVAL_MS, FALSE, FALSE);
     else if (!strcmp(Mode, "unregistered"))
-        CrashChild(ReturnCallback, 3000, TRUE);
+        CrashChild(ReturnCallback, 3000, TRUE, FALSE);
+    else if (!strcmp(Mode, "quiet"))
+        CrashChild(ReturnCallback, 3000, FALSE, TRUE);
     else if (!strcmp(Mode, "finished"))
         pApplicationRecoveryFinished(TRUE);
     else if (!strcmp(Mode, "remote") || !strcmp(Mode, "none"))
@@ -278,11 +282,18 @@ TestLocalRegistration(VOID)
 
     hr = pApplicationRecoveryInProgress(&Cancelled);
     ok_hex(hr, E_FAIL);
-    ok_int(Cancelled, 7);
+    ok_int(Cancelled, FALSE);
+    Cancelled = 7;
 
     Callback = (APPLICATION_RECOVERY_CALLBACK)(ULONG_PTR)1;
-    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, NULL, NULL, NULL);
-    ok_hex(hr, S_FALSE);
+    Parameter = (PVOID)(ULONG_PTR)2;
+    PingInterval = Flags = 0xDEADBEEF;
+    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, &Parameter, &PingInterval, &Flags);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    ok(Callback == (APPLICATION_RECOVERY_CALLBACK)(ULONG_PTR)1, "Callback %p\n", Callback);
+    ok_ptr(Parameter, (PVOID)(ULONG_PTR)2);
+    ok_long(PingInterval, 0xDEADBEEF);
+    ok_long(Flags, 0xDEADBEEF);
 
     hr = pRegisterApplicationRecoveryCallback(ReturnCallback, &Cancelled, 0, 0);
     ok_hex(hr, S_OK);
@@ -294,7 +305,7 @@ TestLocalRegistration(VOID)
     ok_hex(hr, S_OK);
     ok(Callback == ReturnCallback, "Callback %p, expected %p\n", Callback, ReturnCallback);
     ok_ptr(Parameter, &Cancelled);
-    ok_long(PingInterval, RECOVERY_DEFAULT_PING_INTERVAL * 10000);
+    ok_long(PingInterval, RECOVERY_DEFAULT_PING_INTERVAL);
     ok_long(Flags, 0);
 
     hr = pRegisterApplicationRecoveryCallback(CrashCallback, NULL, RECOVERY_MAX_PING_INTERVAL, 0);
@@ -303,7 +314,7 @@ TestLocalRegistration(VOID)
     ok_hex(hr, S_OK);
     ok(Callback == CrashCallback, "Callback %p, expected %p\n", Callback, CrashCallback);
     ok_ptr(Parameter, NULL);
-    ok(PingInterval == (DWORD)RECOVERY_MAX_PING_INTERVAL * 10000, "PingInterval %lu\n", PingInterval);
+    ok_long(PingInterval, RECOVERY_MAX_PING_INTERVAL);
 
     hr = pRegisterApplicationRecoveryCallback(ReturnCallback, &Cancelled, RECOVERY_MAX_PING_INTERVAL + 1, 0);
     ok_hex(hr, E_INVALIDARG);
@@ -321,9 +332,17 @@ TestLocalRegistration(VOID)
 
     hr = pUnregisterApplicationRecoveryCallback();
     ok_hex(hr, S_OK);
-    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, NULL, NULL, NULL);
-    ok_hex(hr, S_FALSE);
+    Parameter = (PVOID)(ULONG_PTR)2;
+    PingInterval = Flags = 0xDEADBEEF;
+    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, &Parameter, &PingInterval, &Flags);
+    ok_hex(hr, S_OK);
+    ok(Callback == NULL, "Callback %p\n", Callback);
+    ok_ptr(Parameter, NULL);
+    ok_long(PingInterval, 0);
+    ok_long(Flags, 0);
     hr = pUnregisterApplicationRecoveryCallback();
+    ok_hex(hr, S_OK);
+    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, NULL, NULL, NULL);
     ok_hex(hr, S_OK);
 
     hr = pApplicationRecoveryInProgress(&Cancelled);
@@ -358,7 +377,7 @@ TestRemoteQuery(
     ok_hex(hr, S_OK);
     ok((ULONG_PTR)Callback == Shared->RegisteredCallback, "Callback %p, expected %I64x\n", Callback, Shared->RegisteredCallback);
     ok((ULONG_PTR)Parameter == Shared->RegisteredParameter, "Parameter %p, expected %I64x\n", Parameter, Shared->RegisteredParameter);
-    ok_long(PingInterval, 1234 * 10000);
+    ok_long(PingInterval, 1234);
     ok_long(Flags, 0);
 
     WerFlags = 0xDEADBEEF;
@@ -392,7 +411,7 @@ TestRemoteQuery(
     Wait = WaitForSingleObject(Shared->ReadyEvent, CHILD_WAIT_MS);
     ok(Wait == WAIT_OBJECT_0, "child not ready (%lu)\n", Wait);
     hr = pGetApplicationRecoveryCallback(Process, &Callback, NULL, NULL, NULL);
-    ok_hex(hr, S_FALSE);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
     hr = pWerGetFlags(Process, &WerFlags);
     ok_hex(hr, HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
 
@@ -422,9 +441,9 @@ TestRecovery(
         { "crash", SlotCrash, 0 },
         { "return", SlotReturn, 0 },
         { "unregistered", SlotUnregistered, 0 },
+        { "quiet", SlotQuiet, 0 },
         { "finished", SlotFinished, 0 },
     };
-    HANDLE Processes[RTL_NUMBER_OF(Children)];
     DWORD ExitCodes[SlotCount];
     PRECOVERY_SHARED Child;
     ULONG Index;
@@ -432,13 +451,13 @@ TestRecovery(
     for (Index = 0; Index < RTL_NUMBER_OF(Children); Index++)
     {
         RtlZeroMemory(&View[Children[Index].Slot], sizeof(View[Children[Index].Slot]));
-        Processes[Index] = StartChild(Children[Index].Mode, Mapping, Children[Index].Slot, Children[Index].PriorityClass);
+        ExitCodes[Children[Index].Slot] = WaitChild(Children[Index].Mode,
+                                                    StartChild(Children[Index].Mode, Mapping, Children[Index].Slot,
+                                                               Children[Index].PriorityClass));
     }
-    for (Index = 0; Index < RTL_NUMBER_OF(Children); Index++)
-        ExitCodes[Children[Index].Slot] = WaitChild(Children[Index].Mode, Processes[Index]);
 
     Child = &View[SlotCrash];
-    ok_hex(ExitCodes[SlotCrash], STATUS_ACCESS_VIOLATION);
+    ok_hex(ExitCodes[SlotCrash], CHILD_EXIT_RECOVERED);
     ok_hex(Child->Register, S_OK);
     ok_long(Child->CallbackCalls, 1);
     ok(Child->Parameter == Child->RegisteredParameter, "Parameter %I64x, expected %I64x\n", Child->Parameter, Child->RegisteredParameter);
@@ -450,27 +469,29 @@ TestRecovery(
     ok_hex(Child->RegisterFile, WER_E_INVALID_STATE);
     ok_hex(Child->RegisterMemoryBlock, WER_E_INVALID_STATE);
     ok_hex(Child->RegisterRuntimeModule, WER_E_INVALID_STATE);
-    ok_long(Child->AfterFinished, 0);
 
     Child = &View[SlotHang];
-    ok_hex(ExitCodes[SlotHang], STATUS_ACCESS_VIOLATION);
+    ok_hex(ExitCodes[SlotHang], CHILD_EXIT_RECOVERED);
     ok_long(Child->CallbackCalls, 1);
     ok_long(Child->AfterSleep, 0);
 
     Child = &View[SlotPing];
-    ok_hex(ExitCodes[SlotPing], STATUS_ACCESS_VIOLATION);
+    ok_hex(ExitCodes[SlotPing], CHILD_EXIT_RECOVERED);
     ok_long(Child->CallbackCalls, 1);
     ok_hex(Child->InProgress, S_OK);
     ok_int(Child->Cancelled, FALSE);
     ok_hex(Child->InProgressSecond, S_OK);
     ok_long(Child->Done, 1);
-    ok_long(Child->AfterFinished, 0);
 
-    ok_hex(ExitCodes[SlotReturn], STATUS_ACCESS_VIOLATION);
+    ok_hex(ExitCodes[SlotReturn], CHILD_EXIT_RECOVERED);
     ok_long(View[SlotReturn].CallbackCalls, 1);
 
     ok_hex(ExitCodes[SlotUnregistered], STATUS_ACCESS_VIOLATION);
     ok_long(View[SlotUnregistered].CallbackCalls, 0);
+
+    ok_hex(ExitCodes[SlotQuiet], STATUS_ACCESS_VIOLATION);
+    ok_hex(View[SlotQuiet].Register, S_OK);
+    ok_long(View[SlotQuiet].CallbackCalls, 0);
 
     ok_hex(ExitCodes[SlotFinished], CHILD_EXIT_RETURNED);
 }

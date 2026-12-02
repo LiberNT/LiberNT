@@ -144,6 +144,10 @@ typedef struct _RpcBinding
   RpcAuthInfo *AuthInfo;
   RpcQualityOfService *QOS;
   LPWSTR CookieAuth;
+#ifdef __REACTOS__
+  unsigned int ComTimeout;
+  ULONG_PTR Options[RPC_C_OPT_MAX_OPTIONS];
+#endif
 } RpcBinding;
 
 LPWSTR RPCRT4_strndupW(LPCWSTR src, INT len);

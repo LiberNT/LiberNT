@@ -304,18 +304,7 @@ VOID
 _KeQueryTickCount(
   OUT PLARGE_INTEGER CurrentCount)
 {
-  for (;;) {
-#ifdef NONAMELESSUNION
-    CurrentCount->s.HighPart = KeTickCount.High1Time;
-    CurrentCount->s.LowPart = KeTickCount.LowPart;
-    if (CurrentCount->s.HighPart == KeTickCount.High2Time) break;
-#else
-    CurrentCount->HighPart = KeTickCount.High1Time;
-    CurrentCount->LowPart = KeTickCount.LowPart;
-    if (CurrentCount->HighPart == KeTickCount.High2Time) break;
-#endif
-    YieldProcessor();
-  }
+  CurrentCount->QuadPart = ReadNoFence64((const volatile LONG64 *)&KeTickCount);
 }
 #define KeQueryTickCount(CurrentCount) _KeQueryTickCount(CurrentCount)
 #endif
@@ -328,17 +317,7 @@ $if (_NTDDK_)
 #define ARM64_MAX_BREAKPOINTS 8
 #define ARM64_MAX_WATCHPOINTS 2
 
-typedef union NEON128 {
-    struct {
-        ULONGLONG Low;
-        LONGLONG High;
-    } DUMMYSTRUCTNAME;
-    double D[2];
-    float  S[4];
-    USHORT H[8];
-    UCHAR  B[16];
-} NEON128, *PNEON128;
-typedef NEON128 NEON128, *PNEON128;
+typedef ARM64_NT_NEON128 NEON128, *PNEON128;
 
 typedef struct _CONTEXT {
 

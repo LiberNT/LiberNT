@@ -247,7 +247,9 @@ EHCI_InitializeQH(IN PEHCI_EXTENSION EhciExtension,
     else
     {
         QH->sqh.HwQH.EndpointCaps.HubAddr = EndpointProperties->HubAddr;
-        QH->sqh.HwQH.EndpointCaps.PortNumber = EndpointProperties->PortNumber;
+        QH->sqh.HwQH.EndpointCaps.PortNumber = EndpointProperties->TtPortNumber ?
+                                               EndpointProperties->TtPortNumber :
+                                               EndpointProperties->PortNumber;
 
         if (EndpointProperties->TransferType == USBPORT_TRANSFER_TYPE_CONTROL)
             QH->sqh.HwQH.EndpointParams.ControlEndpointFlag = 1;
@@ -1059,6 +1061,23 @@ EHCI_InitializeSchedule(IN PEHCI_EXTENSION EhciExtension,
     return MP_STATUS_SUCCESS;
 }
 
+static
+VOID
+EHCI_SetTdiHostMode(IN PEHCI_EXTENSION EhciExtension)
+{
+    PULONG UsbModeReg;
+    ULONG UsbMode;
+
+    ASSERT(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT);
+
+    UsbModeReg = (PULONG)((ULONG_PTR)EhciExtension->OperationalRegs + EHCI_TDI_USBMODE);
+    UsbMode = READ_REGISTER_ULONG(UsbModeReg);
+    UsbMode = (UsbMode & ~EHCI_TDI_USBMODE_CM_MASK) | EHCI_TDI_USBMODE_CM_HOST;
+    WRITE_REGISTER_ULONG(UsbModeReg, UsbMode);
+
+    ASSERT((READ_REGISTER_ULONG(UsbModeReg) & EHCI_TDI_USBMODE_CM_MASK) == EHCI_TDI_USBMODE_CM_HOST);
+}
+
 MPSTATUS
 NTAPI
 EHCI_InitializeHardware(IN PEHCI_EXTENSION EhciExtension)
@@ -1105,6 +1124,9 @@ EHCI_InitializeHardware(IN PEHCI_EXTENSION EhciExtension)
     }
 
     DPRINT("EHCI_InitializeHardware: Reset - OK\n");
+
+    if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
+        EHCI_SetTdiHostMode(EhciExtension);
 
     StructuralParams.AsULONG = READ_REGISTER_ULONG(&CapabilityRegisters->StructParameters.AsULONG);
     EhciExtension->StructuralParameters = StructuralParams;
@@ -1316,6 +1338,7 @@ EHCI_StartController(IN PVOID ehciExtension,
 
     CapabilityRegisters = (PEHCI_HC_CAPABILITY_REGISTERS)Resources->ResourceBase;
     EhciExtension->CapabilityRegisters = CapabilityRegisters;
+    EhciExtension->RegisterBase = MmGetPhysicalAddress(CapabilityRegisters);
 
     CapabilityRegLength = READ_REGISTER_UCHAR(&CapabilityRegisters->RegistersLength);
 
@@ -1338,6 +1361,11 @@ EHCI_StartController(IN PVOID ehciExtension,
 
     EhciExtension->FrameLengthAdjustment = Fladj;
     DPRINT_EHCI("EHCI_StartController: PCI FLADJ=0x%02x\n", Fladj);
+
+    if (Resources->Reserved & USBPORT_RES_INTEGRATED_TT)
+        EhciExtension->Flags |= EHCI_FLAGS_INTEGRATED_TT;
+    else
+        EhciExtension->Flags &= ~EHCI_FLAGS_INTEGRATED_TT;
 
     EHCI_GetRegistryParameters(EhciExtension);
 
@@ -1405,6 +1433,11 @@ EHCI_StartController(IN PVOID ehciExtension,
 
     EhciExtension->IsStarted = TRUE;
 
+    DPRINT1("USBEHCI %I64x: controller started, %u port(s)%s\n",
+            EhciExtension->RegisterBase.QuadPart,
+            EhciExtension->NumberOfPorts,
+            (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT) ? ", integrated transaction translator" : "");
+
     if (Resources->IsChirpHandled)
     {
         ULONG Port;
@@ -1418,7 +1451,7 @@ EHCI_StartController(IN PVOID ehciExtension,
 
         for (Port = 1; Port <= EhciExtension->NumberOfPorts; Port++)
         {
-            EHCI_RH_ChirpRootPort(EhciExtension, Port++);
+            EHCI_RH_ChirpRootPort(EhciExtension, Port);
         }
     }
 
@@ -4099,6 +4132,10 @@ EHCI_ResetController(IN PVOID ehciExtension)
     if (Command.Reset)
     {
         DPRINT_EHCI("EHCI_ResetController: reset timed out\n");
+    }
+    else if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
+    {
+        EHCI_SetTdiHostMode(EhciExtension);
     }
 
     DPRINT_EHCI("EHCI_ResetController: exit\n");

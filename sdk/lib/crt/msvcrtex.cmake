@@ -25,8 +25,8 @@ if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
         math/truncf.c
         )
     if(ARCH STREQUAL "amd64")
-        list(REMOVE_ITEM MSVCRTEX_SOURCE math/round.c math/roundf.c)
-        list(APPEND MSVCRTEX_SOURCE math/amd64/round.c math/amd64/roundf.c)
+        list(REMOVE_ITEM MSVCRTEX_SOURCE math/trunc.c math/truncf.c)
+        list(APPEND MSVCRTEX_SOURCE math/amd64/trunc.c math/amd64/truncf.c)
     endif()
 endif()
 
@@ -61,7 +61,7 @@ if(ARCH STREQUAL "i386")
             math/i386/aullshr_asm.s
             math/i386/ftoul2_legacy_asm.s)
     endif()
-    if (CMAKE_C_COMPILER_ID STREQUAL "Clang" AND NOT MSVC)
+    if(NOT MSVC)
         list(APPEND MSVCRTEX_ASM_SOURCE
             math/i386/ceilf.S
             math/i386/floorf.S)

@@ -1,8 +1,13 @@
 
 list(APPEND SOURCE
     BufferedRecv.c
+    EventSelectPending.c
+    SocketHandleInherit.c
+    RefusedConnectClose.c
     BusyLoopback.c
     CloseCompletion.c
+    UdpDisconnect.c
+    DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
     ReuseDelivery.c
@@ -11,6 +16,7 @@ list(APPEND SOURCE
     bind.c
     broadcast.c
     close.c
+    close_inflight.c
     connect_already.c
     connect_any.c
     connect_select.c
@@ -41,6 +47,7 @@ list(APPEND SOURCE
     WSAIoctl.c
     WSARecv.c
     WSASendMsg.c
+    WSASendMsgAutoBind.c
     WSAStartup.c)
 
 list(APPEND PCH_SKIP_SOURCE

@@ -91,6 +91,7 @@ CmpOpenOneHiveFile(
     _In_ BOOLEAN MarkAsSystemHive,
     _In_ BOOLEAN NoBuffering,
     _In_ BOOLEAN Shared,
+    _In_ ULONG FileAttributes,
     _Out_ PHANDLE Handle,
     _Out_ PULONG Disposition,
     _Out_opt_ PULONG ClusterSize)
@@ -119,7 +120,7 @@ CmpOpenOneHiveFile(
                           &ObjectAttributes,
                           &IoStatus,
                           NULL,
-                          FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_SYSTEM,
+                          FileAttributes,
                           Shared ? FILE_SHARE_READ : 0,
                           CreateAllowed ? FILE_OPEN_IF : FILE_OPEN,
                           CreateOptions,
@@ -220,6 +221,7 @@ CmpOpenHiveFiles(
                                 MarkAsSystemHive,
                                 NoBuffering,
                                 FALSE,
+                                FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_SYSTEM,
                                 Primary,
                                 PrimaryDisposition,
                                 ClusterSize);
@@ -235,6 +237,7 @@ CmpOpenHiveFiles(
                        MarkAsSystemHive,
                        NoBuffering,
                        FALSE,
+                       FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
                        Log,
                        LogDisposition,
                        NULL);

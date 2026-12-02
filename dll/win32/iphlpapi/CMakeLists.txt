@@ -34,7 +34,6 @@ list(APPEND SOURCE
 add_library(iphlpapi MODULE
     ${SOURCE}
     iphlpapi.rc
-    iphlpapi_fakestubs.c
     iphlpapi.spec
     ${CMAKE_CURRENT_BINARY_DIR}/iphlpapi.def)
 

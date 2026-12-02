@@ -197,6 +197,7 @@ DxgkpCreateCddPresentBinding(
                  Device,
                  BackingAllocation,
                  ReadOnly,
+                 TRUE,
                  &OpenBindingHandle,
                  &BindingReference);
     if (!NT_SUCCESS(Status))
@@ -621,19 +622,25 @@ DxgkpValidateVBlankSource(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
 {
     D3DKMT_CURRENTDISPLAYMODE CurrentMode;
+    D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
+    BOOLEAN VsyncInterruptEnabled;
+    BOOLEAN ModeKnown;
+    BOOLEAN ScanoutPath;
+
+    PAGED_CODE();
 
     /* A present queue also exists for display-only drivers without VSync
      * support, and for sources without an active scanout path. Neither can
      * satisfy a wait for a real VBlank. Do not synthesize a successful one. */
-    if (InterlockedCompareExchange(&Adapter->VsyncInterruptEnabled, 0, 0) == 0)
-        return STATUS_NOT_SUPPORTED;
+    VsyncInterruptEnabled = InterlockedCompareExchange(&Adapter->VsyncInterruptEnabled, 0, 0) != 0;
+    if (!VsyncInterruptEnabled)
+        return DxgkPresentVBlankSourceStatus(FALSE, FALSE, FALSE);
 
     RtlZeroMemory(&CurrentMode, sizeof(CurrentMode));
     CurrentMode.VidPnSourceId = VidPnSourceId;
-    if (!NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &CurrentMode)))
-        return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-
-    return STATUS_SUCCESS;
+    ModeKnown = NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &CurrentMode));
+    ScanoutPath = NT_SUCCESS(DxgkVidPnResolveTargetForSource(Adapter, VidPnSourceId, &TargetId));
+    return DxgkPresentVBlankSourceStatus(TRUE, ModeKnown, ScanoutPath);
 }
 
 /*
@@ -1428,6 +1435,7 @@ DxgkpProgramScanoutViaMpo(
         DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3 Args3;
         DXGK_MULTIPLANE_OVERLAY_PLANE3 Plane3, *PlanePointer = &Plane3;
         DXGK_PRIMARYCONTEXTDATA Primary, *PrimaryPointer = &Primary;
+        DXGK_MULTIPLANE_OVERLAY_POST_COMPOSITION PostComposition;
 
         RtlZeroMemory(&Primary, sizeof(Primary));
         Primary.hAllocation = Allocation->MiniportHandle;
@@ -1450,6 +1458,12 @@ DxgkpProgramScanoutViaMpo(
         Args3.VidPnSourceId = VidPnSourceId;
         Args3.PlaneCount = 1;
         Args3.ppPlanes = &PlanePointer;
+        RtlZeroMemory(&PostComposition, sizeof(PostComposition));
+        if (DxgkPresentCorePostCompositionRects(Width, Height, &PostComposition.SrcRect, &PostComposition.DstRect))
+        {
+            PostComposition.Rotation = D3DDDI_ROTATION_IDENTITY;
+            Args3.pPostComposition = &PostComposition;
+        }
 
         if (!DxgkAcquireKmdCall(Adapter))
             return STATUS_DELETE_PENDING;
@@ -4299,7 +4313,7 @@ DxgkpExecuteFullPresentMeasured(
         {
             BOOLEAN ReadOnly = Entry->hDestination == 0 || Entry->hDestination != Entry->hSource;
 
-            Status = DxgkVidMmCreatePresentBinding(Device, Entry->SourceAllocation, ReadOnly, &SourceDeviceSpecificHandle, &PresentBindingReferences[PresentBindingReferenceCount]);
+            Status = DxgkVidMmCreatePresentBinding(Device, Entry->SourceAllocation, ReadOnly, FALSE, &SourceDeviceSpecificHandle, &PresentBindingReferences[PresentBindingReferenceCount]);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("DxgkpExecuteFullPresent: invalid hSource=0x%X\n",
@@ -4338,7 +4352,7 @@ DxgkpExecuteFullPresentMeasured(
         }
         else
         {
-            Status = DxgkVidMmCreatePresentBinding(Device, Entry->DestinationAllocation, FALSE, &DestinationDeviceSpecificHandle, &PresentBindingReferences[PresentBindingReferenceCount]);
+            Status = DxgkVidMmCreatePresentBinding(Device, Entry->DestinationAllocation, FALSE, FALSE, &DestinationDeviceSpecificHandle, &PresentBindingReferences[PresentBindingReferenceCount]);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("DxgkpExecuteFullPresent: invalid hDestination=0x%X\n",
@@ -5475,6 +5489,7 @@ typedef struct _DXGKP_MMIO_MPO3_CALL
     DXGK_PRIMARYCONTEXTDATA *ContextPointers[DXGKP_MMIO_MAX_PLANES];
     DXGK_HDR_METADATA HdrMetadata;
     D3DDDI_HDR_METADATA_HDR10 Hdr10;
+    DXGK_MULTIPLANE_OVERLAY_POST_COMPOSITION PostComposition;
     LONG64 ArmSequence;
     NTSTATUS Status;
 } DXGKP_MMIO_MPO3_CALL;
@@ -5549,6 +5564,37 @@ DxgkpMmioMpo3Plane(
     Plane3->ppContextData = &Call->ContextPointers[Slot];
     DxgkMpoAttributes3(Plane, &Plane3->PlaneAttributes);
     Call->PlanePointers[Slot] = Plane3;
+}
+
+static DXGK_MULTIPLANE_OVERLAY_POST_COMPOSITION *
+DxgkpMmioPostComposition(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ ULONG64 CompositorGeneration,
+    _Out_ DXGK_MULTIPLANE_OVERLAY_POST_COMPOSITION *PostComposition)
+{
+    ULONG ModeWidth = 0;
+    ULONG ModeHeight = 0;
+
+    PAGED_CODE();
+    RtlZeroMemory(PostComposition, sizeof(*PostComposition));
+    if (VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId)
+    {
+        ModeWidth = Adapter->CommittedWidth;
+        ModeHeight = Adapter->CommittedHeight;
+    }
+    else if (CompositorGeneration == 0 ||
+             !DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &ModeWidth, &ModeHeight))
+    {
+        return NULL;
+    }
+    if (!DxgkPresentCorePostCompositionRects(ModeWidth, ModeHeight, &PostComposition->SrcRect, &PostComposition->DstRect))
+        return NULL;
+    PostComposition->Rotation = D3DDDI_ROTATION_IDENTITY;
+    ASSERT(PostComposition->Flags.Value == 0);
+    ASSERT(PostComposition->SrcRect.right == (LONG)ModeWidth);
+    ASSERT(PostComposition->SrcRect.bottom == (LONG)ModeHeight);
+    return PostComposition;
 }
 
 static BOOLEAN NTAPI
@@ -5696,7 +5742,7 @@ DxgkpBuildMmioFlip(
 
     if (Entry->SourceOpenBindingReference == NULL)
     {
-        Status = DxgkVidMmCreatePresentBinding(Entry->Device, Allocation, TRUE, &OpenHandle, &Entry->MmioFlipBinding);
+        Status = DxgkVidMmCreatePresentBinding(Entry->Device, Allocation, TRUE, FALSE, &OpenHandle, &Entry->MmioFlipBinding);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
     }
@@ -5975,6 +6021,8 @@ DxgkpExecuteMmioFlip(
         Mpo3Call.Args.VidPnSourceId = Entry->VidPnSourceId;
         Mpo3Call.Args.PlaneCount = PlaneCount;
         Mpo3Call.Args.ppPlanes = Mpo3Call.PlanePointers;
+        Mpo3Call.Args.pPostComposition =
+            DxgkpMmioPostComposition(Adapter, Entry->VidPnSourceId, Entry->CompositorGeneration, &Mpo3Call.PostComposition);
         Status = DxgkSynchronizeScanoutExecution(Adapter, DxgkpSetMmioMpo3, &Mpo3Call, &Synchronized);
         if (NT_SUCCESS(Status))
             Status = Mpo3Call.Status;

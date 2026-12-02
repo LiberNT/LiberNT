@@ -1,0 +1,23 @@
+/*
+ * PROJECT:     LiberNT qwinsta
+ * LICENSE:     See COPYING in the top-level directory
+ * PURPOSE:     English (United States) resource file
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "Shows the sessions of Remote Desktop Services.\n\nQUERY SESSION [sessionname | username | sessionid]\n              [/SERVER:servername] [/MODE] [/FLOW] [/CONNECT] [/COUNTER] [/VM]\n\n  sessionname         The name of a session.\n  username            The name of a user.\n  sessionid           The ID of a session.\n  /SERVER:servername  The server to query (the current one by default).\n  /MODE               Shows the line settings.\n  /FLOW               Shows the flow control settings.\n  /CONNECT            Shows the connection settings.\n  /COUNTER            Shows the Remote Desktop Services counters.\n  /VM                 Shows the sessions in virtual machines.\n\n"
+    IDS_INVALID "Invalid parameter(s)\n"
+    IDS_HEADER " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE \n"
+    IDS_NO_SESSION "No session exists for %s\n"
+    IDS_ENUM_ERROR "Error %lu while getting the session names\n"
+    IDS_ERROR "Error [%lu]: "
+    IDS_HEADER_MODE " SESSIONNAME               STATE   DEVICE    TYPE             BAUD  PARITY  DATA  STOP\n"
+    IDS_HEADER_FLOW " SESSIONNAME               STATE   DEVICE    TYPE           FLOW CONTROL\n"
+    IDS_HEADER_CONNECT " SESSIONNAME               STATE   DEVICE    TYPE           CONNECT\n"
+    IDS_HEADER_FLOW_CONNECT " SESSIONNAME               DEVICE    FLOW CONTROL               CONNECT\n"
+    IDS_HEADER_VM "   #  SESSIONNAME       USER NAME        SESSION ID   STATE    HOST NAME \n"
+END

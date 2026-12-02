@@ -736,6 +736,31 @@ CDefaultContextMenu::AddShellExtensionsToMenu(HMENU hMenu, UINT* pIndexMenu, UIN
     return cIds;
 }
 
+static const GUID CLSID_ControlPanelStartupPage =
+    {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+
+static BOOL GetDesktopNamespaceClsid(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
+                                     PCUITEMID_CHILD_ARRAY apidl, GUID *clsid)
+{
+    if (!pidlFolder || !_ILIsDesktop(pidlFolder) || cidl != 1 || !apidl || !apidl[0] ||
+        apidl[0]->mkid.cb < FIELD_OFFSET(SHITEMID, abID) + FIELD_OFFSET(PIDLDATA, u.guid.guid) + sizeof(GUID) ||
+        !_ILIsPidlSimple(apidl[0]))
+        return FALSE;
+
+    const PIDLDATA *data = _ILGetDataPointer(apidl[0]);
+    if (!data || (data->type != PT_SHELLEXT && data->type != PT_GUID && data->type != PT_YAGUID))
+        return FALSE;
+    *clsid = data->u.guid.guid;
+    return TRUE;
+}
+
+static bool IsBuiltInDesktopNamespaceIcon(REFCLSID clsid)
+{
+    return IsEqualCLSID(clsid, CLSID_MyComputer) || IsEqualCLSID(clsid, CLSID_NetworkPlaces) ||
+           IsEqualCLSID(clsid, CLSID_UsersFilesFolder) || IsEqualCLSID(clsid, CLSID_ControlPanel) ||
+           IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage) || IsEqualCLSID(clsid, CLSID_RecycleBin);
+}
+
 UINT
 CDefaultContextMenu::AddStaticContextMenusToMenu(
     HMENU hMenu,
@@ -750,6 +775,10 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
     UINT fState, idVerbRes = 0;
     UINT cIds = 0, indexFirst = *pIndexMenu, indexDefault = indexFirst;
     int iDefVerbIndex = -1;
+    GUID desktopClsid;
+    const bool hideDesktopVerbs = !(uFlags & CMF_OPTIMIZEFORINVOKE) &&
+                                  GetDesktopNamespaceClsid(m_pidlFolder, m_cidl, m_apidl, &desktopClsid) &&
+                                  IsBuiltInDesktopNamespaceIcon(desktopClsid);
 
     mii.fMask = MIIM_ID | MIIM_TYPE | MIIM_STATE | MIIM_DATA;
     mii.fType = MFT_STRING;
@@ -759,6 +788,14 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
     while (it != NULL)
     {
         StaticShellEntry& info = m_StaticEntries.GetNext(it);
+        if (hideDesktopVerbs && (!info.Verb.CompareNoCase(L"explore") ||
+                                 !info.Verb.CompareNoCase(L"find") ||
+                                 !info.Verb.CompareNoCase(L"search")))
+        {
+            ++cIds;
+            continue;
+        }
+
         BOOL forceFirstPos = FALSE;
         bool hide = false;
 
@@ -812,6 +849,7 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
 
                 if ((res == ERROR_SUCCESS && *wszDispVerb) ||
                     (idVerbRes && LoadStringW(shell32_hInstance, idVerbRes, wszDispVerb, _countof(wszDispVerb))) ||
+                    SUCCEEDED(SHELL_GetExplorerCommandTitle(hkVerb, m_pDataObj, m_pidlFolder, wszDispVerb, _countof(wszDispVerb))) ||
                     SUCCEEDED(GetFriendlyVerb(info.Verb, wszDispVerb, _countof(wszDispVerb))))
                 {
                     mii.dwTypeData = wszDispVerb;
@@ -995,6 +1033,14 @@ CDefaultContextMenu::TryPickDefault(HMENU hMenu, UINT idCmdFirst, UINT DfltOffse
         SetMenuDefaultItem(hMenu, idCmdFirst + m_iIdSCMFirst, MF_BYCOMMAND);
 }
 
+static BOOL IsDesktopItemWithoutProperties(PCIDLIST_ABSOLUTE pidlFolder, UINT cidl,
+                                           PCUITEMID_CHILD_ARRAY apidl)
+{
+    GUID clsid;
+    return GetDesktopNamespaceClsid(pidlFolder, cidl, apidl, &clsid) &&
+           (IsEqualCLSID(clsid, CLSID_UsersFilesFolder) || IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage));
+}
+
 HRESULT
 WINAPI
 CDefaultContextMenu::QueryContextMenu(
@@ -1070,7 +1116,7 @@ CDefaultContextMenu::QueryContextMenu(
             DeleteMenu(hmenuDefault, IDM_DELETE, MF_BYCOMMAND);
         if (!(rfg & SFGAO_CANRENAME) || !(uFlags & CMF_CANRENAME))
             DeleteMenu(hmenuDefault, IDM_RENAME, MF_BYCOMMAND);
-        if (!(rfg & SFGAO_HASPROPSHEET))
+        if (!(rfg & SFGAO_HASPROPSHEET) || IsDesktopItemWithoutProperties(m_pidlFolder, m_cidl, m_apidl))
             DeleteMenu(hmenuDefault, IDM_PROPERTIES, MF_BYCOMMAND);
 
         idDefaultOffset = idCmdFirst;
@@ -1148,6 +1194,69 @@ HRESULT CDefaultContextMenu::DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink)
     return S_OK;
 }
 
+static HRESULT CreateDriveShortcutOnDesktop(IShellFolder *folder, PCIDLIST_ABSOLUTE parent,
+                                             PCUITEMID_CHILD drive)
+{
+    WCHAR directory[MAX_PATH], name[MAX_PATH];
+    HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, directory);
+    if (FAILED(hr))
+        return hr;
+    hr = DisplayNameOfW(folder, drive, SHGDN_NORMAL | SHGDN_INFOLDER, name, _countof(name));
+    if (FAILED(hr))
+        return hr;
+    if ((PathCleanupSpec(directory, name) & PCS_FATAL) || !*name || !PathAddBackslashW(directory))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+
+    CComHeapPtr<ITEMIDLIST_ABSOLUTE> target;
+    hr = SHILCombine(parent, drive, &target);
+    if (FAILED(hr))
+        return hr;
+    CComPtr<IShellLinkW> link;
+    hr = CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &link));
+    if (FAILED(hr))
+        return hr;
+    hr = link->SetIDList(target);
+    if (FAILED(hr))
+        return hr;
+    CComPtr<IPersistStream> persist;
+    hr = link->QueryInterface(IID_PPV_ARG(IPersistStream, &persist));
+    if (FAILED(hr))
+        return hr;
+
+    WCHAR temporary[MAX_PATH];
+    if (!GetTempFileNameW(directory, L"lnk", 0, temporary))
+        return HRESULT_FROM_WIN32(GetLastError());
+    CComPtr<IStream> stream;
+    hr = SHCreateStreamOnFileW(temporary, STGM_WRITE | STGM_SHARE_EXCLUSIVE, &stream);
+    if (SUCCEEDED(hr))
+        hr = persist->Save(stream, FALSE);
+    stream.Release();
+
+    if (SUCCEEDED(hr))
+    {
+        WCHAR path[MAX_PATH];
+        for (UINT suffix = 1; suffix <= 1000; ++suffix)
+        {
+            hr = suffix == 1
+                ? StringCchPrintfW(path, _countof(path), L"%s%s.lnk", directory, name)
+                : StringCchPrintfW(path, _countof(path), L"%s%s (%u).lnk", directory, name, suffix);
+            if (FAILED(hr))
+                break;
+            if (MoveFileW(temporary, path))
+            {
+                SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, path, NULL);
+                return S_OK;
+            }
+            DWORD error = GetLastError();
+            hr = HRESULT_FROM_WIN32(error);
+            if (error != ERROR_ALREADY_EXISTS && error != ERROR_FILE_EXISTS)
+                break;
+        }
+    }
+    DeleteFileW(temporary);
+    return hr;
+}
+
 HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
 {
     HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_LINK);
@@ -1156,6 +1265,18 @@ HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
 
     if (!m_cidl || !m_pDataObj)
         return E_FAIL;
+
+    if (!(lpcmi->fMask & CMIC_MASK_FLAG_NO_UI) && m_cidl == 1 && _ILIsMyComputer(m_pidlFolder) &&
+        _ILIsPidlSimple(m_pidlFolder) && _ILIsPidlSimple(m_apidl[0]) && _ILIsDrive(m_apidl[0]))
+    {
+        HWND owner = lpcmi->hwnd ? lpcmi->hwnd : m_hwnd;
+        int choice = ShellMessageBoxW(shell32_hInstance, owner, MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_PROMPT),
+                                      MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_TITLE), MB_YESNO | MB_ICONQUESTION);
+        if (choice != IDYES)
+            return choice == IDNO ? S_OK : E_FAIL;
+
+        return CreateDriveShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
+    }
 
     CComPtr<IDropTarget> pDT;
     hr = m_psf->CreateViewObject(NULL, IID_PPV_ARG(IDropTarget, &pDT));

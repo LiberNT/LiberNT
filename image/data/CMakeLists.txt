@@ -42,6 +42,9 @@ elseif(ARCH STREQUAL "arm")
     if(RPI_SUPPORT)
         add_registry_inf(hivesys_arm_rpi.inf)
     endif()
+    if(RPI3_SUPPORT)
+        add_registry_inf(hivesys_cyw43455.inf)
+    endif()
 elseif(ARCH STREQUAL "amd64")
     add_registry_inf(hivesys_x86.inf hivesys_amd64.inf)
 elseif(ARCH STREQUAL "i386")
@@ -215,7 +218,7 @@ add_livecd_shortcut("Clipboard Viewer"
 add_livecd_shortcut("Keyboard Layout Switcher"
     "shell:system\\kbswitch.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
-add_livecd_shortcut("ReactX Diagnostic"
+add_livecd_shortcut("LiberX Diagnostic"
     "shell:system\\dxdiag.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Registry Editor"

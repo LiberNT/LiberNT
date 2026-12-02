@@ -2074,11 +2074,7 @@ NTAPI
 KeQueryAuxiliaryCounterFrequency(
     _Out_opt_ PULONG64 AuxiliaryCounterFrequency)
 {
-    /* No dedicated auxiliary counter for cross-timestamping is exposed. */
-    if (AuxiliaryCounterFrequency != NULL)
-        *AuxiliaryCounterFrequency = 0;
-
-    return STATUS_NOT_SUPPORTED;
+    return HalTimerQueryAuxiliaryCounterFrequency(AuxiliaryCounterFrequency);
 }
 
 NTSTATUS
@@ -2088,12 +2084,19 @@ KeConvertAuxiliaryCounterToPerformanceCounter(
     _Out_ PULONG64 PerformanceCounterValue,
     _Out_opt_ PULONG64 ConversionError)
 {
-    UNREFERENCED_PARAMETER(AuxiliaryCounterValue);
+    return HalTimerConvertAuxiliaryCounterToPerformanceCounter(AuxiliaryCounterValue,
+                                                               PerformanceCounterValue,
+                                                               ConversionError);
+}
 
-    if (PerformanceCounterValue != NULL)
-        *PerformanceCounterValue = 0;
-    if (ConversionError != NULL)
-        *ConversionError = 0;
-
-    return STATUS_NOT_SUPPORTED;
+NTSTATUS
+NTAPI
+KeConvertPerformanceCounterToAuxiliaryCounter(
+    _In_ ULONG64 PerformanceCounterValue,
+    _Out_ PULONG64 AuxiliaryCounterValue,
+    _Out_opt_ PULONG64 ConversionError)
+{
+    return HalTimerConvertPerformanceCounterToAuxiliaryCounter(PerformanceCounterValue,
+                                                               AuxiliaryCounterValue,
+                                                               ConversionError);
 }

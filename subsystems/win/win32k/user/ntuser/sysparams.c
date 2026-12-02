@@ -818,6 +818,42 @@ SpiGet(PVOID pvParam, PVOID pvData, ULONG cbSize, FLONG fl)
 }
 
 static
+UINT_PTR
+SpiGetWallpaper(PVOID pvParam, UINT cchBuffer, FLONG fl)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    SIZE_T cchCopy;
+
+    if (!SpiCallerMayRead(fl))
+        return 0;
+    if (cchBuffer == 0 || cchBuffer > MAXULONG / sizeof(WCHAR))
+        return 0;
+
+    ASSERT(gspv.ustrWallpaper.Length < sizeof(gspv.awcWallpaper));
+    cchCopy = min((SIZE_T)cchBuffer - 1, gspv.ustrWallpaper.Length / sizeof(WCHAR));
+    ASSERT(cchCopy < cchBuffer);
+    _SEH2_TRY
+    {
+        if (fl & SPIF_PROTECT)
+            ProbeForWrite(pvParam, cchBuffer * sizeof(WCHAR), sizeof(UCHAR));
+        RtlCopyMemory(pvParam, gspv.awcWallpaper, cchCopy * sizeof(WCHAR));
+        RtlZeroMemory((PWCHAR)pvParam + cchCopy, (cchBuffer - cchCopy) * sizeof(WCHAR));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+    {
+        SetLastNtError(Status);
+        return 0;
+    }
+    return 1;
+}
+
+static
 BOOL
 SpiIsSetAction(UINT uiAction)
 {
@@ -944,6 +980,7 @@ SpiGetNonClientMetrics(PVOID pvParam, FLONG fl)
 
     Metrics = gspv.ncm;
     Metrics.cbSize = cbSize;
+    Metrics.iCaptionWidth = max(SPI_CAPTION_BUTTON_WIDTH(Metrics.iCaptionHeight), 8);
     pti = PsGetCurrentThreadWin32Thread();
     if (pti && LOWORD(pti->dwExpWinVer) < _WIN32_WINNT_VISTA)
     {
@@ -1394,8 +1431,7 @@ SpiGetSet(UINT uiAction, UINT uiParam, PVOID pvParam, FLONG fl)
             return SpiSetInt(&gspv.uiGridGranularity, uiParam, KEY_DESKTOP, VAL_GRID, fl);
 
         case SPI_GETDESKWALLPAPER:
-            uiParam = min(uiParam, gspv.ustrWallpaper.Length + 1UL);
-            return SpiGet(pvParam, gspv.awcWallpaper, uiParam, fl);
+            return SpiGetWallpaper(pvParam, uiParam, fl);
 
         case SPI_SETDESKWALLPAPER:
             return SpiSetWallpaper(pvParam, fl, NULL);
@@ -2513,10 +2549,6 @@ SpiGetSetProbeBuffer(UINT uiAction, UINT uiParam, PVOID pvParam)
 
         case SPI_GETMOUSE:
             cbSize = 3 * sizeof(INT);
-            break;
-
-        case SPI_GETDESKWALLPAPER:
-            cbSize = min(uiParam, gspv.ustrWallpaper.Length + 1UL);
             break;
 
         case SPI_GETICONTITLELOGFONT:

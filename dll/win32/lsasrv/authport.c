@@ -144,12 +144,15 @@ LsapCheckLogonProcess(PLSA_API_MSG RequestMsg,
             break;
 
         case YES:
-            Context->TrustedCaller = TRUE;
-            break;
-
         case CHECK:
         default:
-            Context->TrustedCaller = LsapIsTrustedClient(ProcessHandle);
+            if (!LsapIsTrustedClient(ProcessHandle))
+            {
+                RtlFreeHeap(RtlGetProcessHeap(), 0, Context);
+                NtClose(ProcessHandle);
+                return STATUS_PORT_CONNECTION_REFUSED;
+            }
+            Context->TrustedCaller = TRUE;
             break;
     }
 
@@ -322,6 +325,12 @@ AuthPortThreadRoutine(PVOID Param)
                     case LSASS_REQUEST_LOGON_USER:
                         RequestMsg.Status = LsapLogonUser(&RequestMsg,
                                                           LogonContext);
+                        ReplyMsg = &RequestMsg;
+                        break;
+
+                    case LSASS_REQUEST_SSPI_NETWORK_LOGON:
+                        RequestMsg.Status = LsapSspiNetworkLogon(&RequestMsg,
+                                                                 LogonContext);
                         ReplyMsg = &RequestMsg;
                         break;
 

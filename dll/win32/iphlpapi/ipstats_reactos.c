@@ -145,7 +145,7 @@ tdiGetMibForIpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForIpEntity() => status = 0x%08lx, entry = {\n"
            "  ipsi_forwarding ............ %lu\n"
@@ -203,7 +203,7 @@ tdiGetMibForTcpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForTcpEntity() => status = 0x%08lx, entry = {\n"
            "  dwInSegs ............. %lu\n"
@@ -245,7 +245,7 @@ tdiGetMibForUdpEntity(
                              entry,
                              sizeof(*entry),
                              &returnSize,
-                             NULL);
+                             NULL) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 
     TRACE("TdiGetMibForUdpEntity() => status = 0x%08lx, entry = {\n"
            "  dwInDatagrams ....... %lu\n"
@@ -317,131 +317,25 @@ DWORD getInterfaceStatsByIndex(DWORD index, PMIB_IFROW entry)
     return ERROR_INVALID_PARAMETER;
 }
 
-DWORD getICMPStats(MIB_ICMP *stats)
+DWORD getICMPStats(MIB_ICMP_EX *stats)
 {
-  FILE *fp;
+    TCP_REQUEST_QUERY_INFORMATION_EX req = TCP_REQUEST_QUERY_INFORMATION_INIT;
+    DWORD size, error = NO_ERROR;
+    HANDLE file;
+    NTSTATUS status = openTcpFile(&file, 0);
 
-  if (!stats)
-    return ERROR_INVALID_PARAMETER;
-
-  memset(stats, 0, sizeof(MIB_ICMP));
-  /* get most of these stats from /proc/net/snmp, no error if can't */
-  fp = fopen("/proc/net/snmp", "r");
-  if (fp) {
-    const char hdr[] = "Icmp:";
-    char buf[512] = { 0 }, *ptr;
-
-    do {
-      ptr = fgets(buf, sizeof(buf), fp);
-    } while (ptr && _strnicmp(buf, hdr, sizeof(hdr) - 1));
-    if (ptr) {
-      /* last line was a header, get another */
-      ptr = fgets(buf, sizeof(buf), fp);
-      if (ptr && _strnicmp(buf, hdr, sizeof(hdr) - 1) == 0) {
-        char *endPtr;
-
-        ptr += sizeof(hdr);
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwMsgs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwErrors = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwDestUnreachs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwTimeExcds = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwParmProbs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwSrcQuenchs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwRedirects = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwEchoReps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwTimestamps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwTimestampReps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwAddrMasks = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpInStats.dwAddrMaskReps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwMsgs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwErrors = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwDestUnreachs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwTimeExcds = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwParmProbs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwSrcQuenchs = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwRedirects = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwEchoReps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwTimestamps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwTimestampReps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwAddrMasks = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-        if (ptr && *ptr) {
-          stats->stats.icmpOutStats.dwAddrMaskReps = strtoul(ptr, &endPtr, 10);
-          ptr = endPtr;
-        }
-      }
-    }
-    fclose(fp);
-  }
-  return NO_ERROR;
+    if (!NT_SUCCESS(status)) return RtlNtStatusToDosError(status);
+    req.ID.toi_entity.tei_entity = CL_NL_ENTITY;
+    req.ID.toi_class = INFO_CLASS_PROTOCOL;
+    req.ID.toi_type = INFO_TYPE_PROVIDER;
+    req.ID.toi_id = ICMP_MIB_STATS_ID;
+    if (!DeviceIoControl(file, IOCTL_TCP_QUERY_INFORMATION_EX, &req, sizeof(req),
+                         stats, sizeof(*stats), &size, NULL))
+        error = GetLastError();
+    else if (size != sizeof(*stats))
+        error = ERROR_INVALID_DATA;
+    closeTcpFile(file);
+    return error;
 }
 
 DWORD getIPStats(
@@ -992,7 +886,7 @@ PVOID getTcpTable(CLASS_TABLE Class)
     HANDLE tcpFile;
     int i, totalNumber, TmpIdx, CurrIdx = 0;
     NTSTATUS status;
-    PMIB_TCPTABLE IpTcpTable = NULL;
+    PMIB_TCPTABLE IpTcpTable = NULL, GrownTable;
     PVOID AdapterTcpTable = NULL;
 
     TRACE("called.\n");
@@ -1014,6 +908,12 @@ PVOID getTcpTable(CLASS_TABLE Class)
     }
 
     status = tdiGetEntityIDSet(tcpFile, &entitySet, &numEntities);
+    if (!NT_SUCCESS(status))
+    {
+        closeTcpFile(tcpFile);
+        HeapFree(GetProcessHeap(), 0, IpTcpTable);
+        return NULL;
+    }
 
     for (i = 0; i < numEntities; i++) {
         if (entitySet[i].tei_entity == CO_TL_ENTITY)
@@ -1030,6 +930,21 @@ PVOID getTcpTable(CLASS_TABLE Class)
                 &returnSize);
 
             if (status == STATUS_SUCCESS) {
+                if ((DWORD)CurrIdx + returnSize > (DWORD)totalNumber)
+                {
+                    GrownTable = HeapReAlloc(GetProcessHeap(), 0, IpTcpTable,
+                        UdpTcpTableCall[Class].TcpOffset + UdpTcpTableCall[Class].TcpSize * ((DWORD)CurrIdx + returnSize));
+                    if (!GrownTable)
+                    {
+                        tdiFreeThingSet(AdapterTcpTable);
+                        tdiFreeThingSet(entitySet);
+                        closeTcpFile(tcpFile);
+                        HeapFree(GetProcessHeap(), 0, IpTcpTable);
+                        return NULL;
+                    }
+                    IpTcpTable = GrownTable;
+                    totalNumber = CurrIdx + returnSize;
+                }
                 for (TmpIdx = 0; TmpIdx < returnSize; TmpIdx++, CurrIdx++)
                     CopyMemory(Add2Ptr(IpTcpTable, UdpTcpTableCall[Class].TcpOffset + UdpTcpTableCall[Class].TcpSize * CurrIdx),
                                Add2Ptr(AdapterTcpTable, UdpTcpTableCall[Class].TcpSize * TmpIdx),

@@ -43,6 +43,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define PAGE_SHIFT 12
 #define PAGE_SIZE  4096u
 
+#define NTAPI
 #define NT_HOST_BASE_ENVIRONMENT
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
@@ -154,6 +155,7 @@ VOID MiHostQueueDpc(MI_HOST_DPC_ROUTINE Routine, PVOID Context);
 
 #define MI_CACHE_ALIGNED                __attribute__((aligned(64)))
 #define MI_CURRENT_CPU()                MiHostCpu
+#define MI_CAN_WAIT()                   (MiHostIrql <= 1)
 #define MI_RAISE_TO_DISPATCH(i)         (*(i) = MiHostRaiseIrql(2))
 #define MI_RESTORE_IRQL(i)              MiHostLowerIrql(i)
 #define MI_SPIN_INIT(l)                 ((l)->Held = 0)

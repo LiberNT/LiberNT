@@ -63,6 +63,7 @@
 #define NPFS_CLIENT_SEC_CTX_TAG 'sFpN'
 #define NPFS_WAIT_BLOCK_TAG     'tFpN'
 #define NPFS_WRITE_BLOCK_TAG    'wFpN'
+#define NPFS_ATTRIBUTE_TAG      'aFpN'
 
 //
 // NPFS bugchecking support
@@ -197,6 +198,7 @@ typedef struct _NP_CB_HEADER
     ULONG CurrentInstances;
     ULONG ServerOpenCount;
     PSECURITY_DESCRIPTOR SecurityDescriptor;
+    LIST_ENTRY Attributes;
 } NP_CB_HEADER, *PNP_CB_HEADER;
 
 /* The footer that both FCB and DCB share */
@@ -276,7 +278,17 @@ typedef struct _NP_CCB
     NP_DATA_QUEUE DataQueue[2];
     PSECURITY_CLIENT_CONTEXT ClientContext;
     LIST_ENTRY IrpList;
+    LIST_ENTRY ConnectionAttributes;
+    LIST_ENTRY HandleAttributes[2];
 } NP_CCB, *PNP_CCB;
+
+typedef struct _NP_ATTRIBUTE
+{
+    LIST_ENTRY Link;
+    ULONG NameLength;
+    ULONG ValueLength;
+    CHAR Data[ANYSIZE_ARRAY];
+} NP_ATTRIBUTE, *PNP_ATTRIBUTE;
 
 /* A Volume Control Block (VCB) */
 typedef struct _NP_VCB
@@ -288,6 +300,7 @@ typedef struct _NP_VCB
     ERESOURCE Lock;
     RTL_GENERIC_TABLE EventTable;
     NP_WAIT_QUEUE WaitQueue;
+    PSECURITY_DESCRIPTOR DefaultPipeSecurityDescriptor;
 } NP_VCB, *PNP_VCB;
 
 extern PNP_VCB NpVcb;
@@ -471,6 +484,10 @@ NpDeleteCcb(IN PNP_CCB Ccb,
 
 VOID
 NTAPI
+NpFreeAttributes(IN PLIST_ENTRY AttributeList);
+
+VOID
+NTAPI
 NpDeleteFcb(IN PNP_FCB Fcb,
             IN PLIST_ENTRY ListEntry);
 
@@ -571,6 +588,18 @@ NpDecodeFileObject(IN PFILE_OBJECT FileObject,
                    OUT PVOID *PrimaryContext OPTIONAL,
                    OUT PNP_CCB *Ccb,
                    OUT PULONG NamedPipeEnd OPTIONAL);
+
+NTSTATUS
+NTAPI
+NpCreateDefaultPipeSecurityDescriptor(
+    IN PSID PackageSid OPTIONAL,
+    OUT PSECURITY_DESCRIPTOR *SecurityDescriptor);
+
+NTSTATUS
+NTAPI
+NpCreateCreatorPipeSecurityDescriptor(
+    IN PACCESS_TOKEN Token,
+    OUT PSECURITY_DESCRIPTOR *SecurityDescriptor);
 
 PNP_FCB
 NTAPI

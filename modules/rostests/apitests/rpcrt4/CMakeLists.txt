@@ -7,7 +7,13 @@ add_rpc_files(server embedded.idl)
 set(IDL_FLAGS ${OLD_IDL_FLAGS})
 
 list(APPEND SOURCE
+    CertPrincipal.c
     EmbeddedPointers.c
+    ErrorRecords.c
+    InterfaceGroup.c
+    Ndr64Exports.c
+    RpcMisc.c
+    RpcSsAllocate.c
     ServerRestart.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/embedded_c.c

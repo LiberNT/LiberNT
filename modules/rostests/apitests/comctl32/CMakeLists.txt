@@ -2,21 +2,33 @@
 list(APPEND SOURCE
     ../include/msgtrace.c
     button.c
+    ButtonClickPoint.c
     ClassModule.c
+    DllGetVersion.c
+    EditCreateNotify.c
     EditImeContext.c
     imagelist.c
     ListViewActivate.c
     ListViewGroups.c
+    ListViewHover.c
+    ListViewIconLabel.c
+    ListViewLabelEdit.c
+    ListViewListMode.c
+    ListViewRedrawHeader.c
     ListViewSnapToGrid.c
     ListViewWorkAreas.c
     LoadIconWithScaleDown.c
     OwnerDrawButtonCues.c
     propsheet.c
     PropSheetRecalc.c
+    PropSheetTitle.c
     TabControlKeys.c
     StatusBarResize.c
     SysLinkIdealSize.c
     TaskDialogTitle.c
+    TreeViewItemOffset.c
+    TreeViewItemRect.c
+    TreeViewLabelEdit.c
     testlist.c
     themestate.c
     toolbar.c

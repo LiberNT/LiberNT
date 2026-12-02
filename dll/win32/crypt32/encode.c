@@ -3593,6 +3593,41 @@ static BOOL WINAPI CRYPT_AsnEncodeUnsignedInteger(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __REACTOS__
+static BOOL WINAPI CRYPT_AsnEncodeObjectIdentifier(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    LPCSTR oid;
+    DWORD bytesNeeded;
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        oid = *(const LPCSTR *)pvStructInfo;
+        ret = CRYPT_AsnEncodeOid(dwCertEncodingType, NULL, oid, 0, NULL, NULL, &bytesNeeded);
+        if (ret)
+        {
+            if (!pbEncoded)
+                *pcbEncoded = bytesNeeded;
+            else if ((ret = CRYPT_EncodeEnsureSpace(dwFlags, pEncodePara, pbEncoded, pcbEncoded, bytesNeeded)))
+            {
+                if (dwFlags & CRYPT_ENCODE_ALLOC_FLAG)
+                    pbEncoded = *(BYTE **)pbEncoded;
+                ret = CRYPT_AsnEncodeOid(dwCertEncodingType, NULL, oid, 0, NULL, pbEncoded, &bytesNeeded);
+            }
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
+
 static BOOL WINAPI CRYPT_AsnEncodeEnumerated(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
  PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
@@ -4788,6 +4823,113 @@ static BOOL WINAPI CRYPT_AsnEncodeOCSPSignedRequest(DWORD dwCertEncodingType,
     return ret;
 }
 
+#ifdef __REACTOS__
+#ifndef RSA2_MAGIC
+#define RSA2_MAGIC 0x32415352
+#endif
+static BOOL WINAPI CRYPT_AsnEncodeRsaPrivKey(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        const BLOBHEADER *hdr = pvStructInfo;
+        const RSAPUBKEY *rsaPubKey = (const RSAPUBKEY *)(hdr + 1);
+        const BYTE *vardata = (const BYTE *)(rsaPubKey + 1);
+        DWORD version = 0, half, full;
+        CRYPT_INTEGER_BLOB modulus, privexp, prime1, prime2, exp1, exp2, coef;
+
+        if (hdr->bType != PRIVATEKEYBLOB || rsaPubKey->magic != RSA2_MAGIC || !rsaPubKey->bitlen ||
+            rsaPubKey->bitlen % 16)
+        {
+            SetLastError(E_INVALIDARG);
+            ret = FALSE;
+        }
+        else
+        {
+            struct AsnEncodeSequenceItem items[] = {
+             { &version, CRYPT_AsnEncodeInt, 0 },
+             { &modulus, CRYPT_AsnEncodeUnsignedInteger, 0 },
+             { &rsaPubKey->pubexp, CRYPT_AsnEncodeInt, 0 },
+             { &privexp, CRYPT_AsnEncodeUnsignedInteger, 0 },
+             { &prime1, CRYPT_AsnEncodeUnsignedInteger, 0 },
+             { &prime2, CRYPT_AsnEncodeUnsignedInteger, 0 },
+             { &exp1, CRYPT_AsnEncodeUnsignedInteger, 0 },
+             { &exp2, CRYPT_AsnEncodeUnsignedInteger, 0 },
+             { &coef, CRYPT_AsnEncodeUnsignedInteger, 0 },
+            };
+
+            full = rsaPubKey->bitlen / 8;
+            half = rsaPubKey->bitlen / 16;
+            modulus.cbData = full; modulus.pbData = (BYTE *)vardata;
+            prime1.cbData = half; prime1.pbData = (BYTE *)vardata + full;
+            prime2.cbData = half; prime2.pbData = prime1.pbData + half;
+            exp1.cbData = half; exp1.pbData = prime2.pbData + half;
+            exp2.cbData = half; exp2.pbData = exp1.pbData + half;
+            coef.cbData = half; coef.pbData = exp2.pbData + half;
+            privexp.cbData = full; privexp.pbData = coef.pbData + half;
+            ret = CRYPT_AsnEncodeSequence(dwCertEncodingType, items, ARRAY_SIZE(items), dwFlags, pEncodePara,
+             pbEncoded, pcbEncoded);
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+
+static BOOL WINAPI CRYPT_AsnEncodePrivateKeyInfo(DWORD dwCertEncodingType,
+ LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
+ PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
+{
+    BOOL ret = FALSE;
+
+    __TRY
+    {
+        const CRYPT_PRIVATE_KEY_INFO *info = pvStructInfo;
+        struct AsnEncodeSequenceItem items[4] = {
+         { &info->Version, CRYPT_AsnEncodeInt, 0 },
+         { &info->Algorithm, CRYPT_AsnEncodeAlgorithmIdWithNullParams, 0 },
+         { &info->PrivateKey, CRYPT_AsnEncodeOctets, 0 },
+        };
+        struct AsnEncodeTagSwappedItem swapped = { 0 };
+        DWORD cItem = 3;
+
+        if (!info->Algorithm.pszObjId)
+        {
+            SetLastError(E_INVALIDARG);
+            ret = FALSE;
+        }
+        else
+        {
+            if (info->pAttributes)
+            {
+                swapped.tag = ASN_CONTEXT | ASN_CONSTRUCTOR | 0;
+                swapped.pvStructInfo = info->pAttributes;
+                swapped.encodeFunc = CRYPT_AsnEncodePKCSAttributes;
+                items[cItem].pvStructInfo = &swapped;
+                items[cItem].encodeFunc = CRYPT_AsnEncodeSwapTag;
+                cItem++;
+            }
+            ret = CRYPT_AsnEncodeSequence(dwCertEncodingType, items, cItem, dwFlags, pEncodePara,
+             pbEncoded, pcbEncoded);
+        }
+    }
+    __EXCEPT_PAGE_FAULT
+    {
+        SetLastError(STATUS_ACCESS_VIOLATION);
+        ret = FALSE;
+    }
+    __ENDTRY
+    return ret;
+}
+#endif
+
 static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
  LPCSTR lpszStructType)
 {
@@ -4933,6 +5075,17 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         case LOWORD(CNG_RSA_PUBLIC_KEY_BLOB):
             encodeFunc = CRYPT_AsnEncodeRsaPubKey_Bcrypt;
             break;
+#ifdef __REACTOS__
+        case LOWORD(X509_OBJECT_IDENTIFIER):
+            encodeFunc = CRYPT_AsnEncodeObjectIdentifier;
+            break;
+        case LOWORD(PKCS_RSA_PRIVATE_KEY):
+            encodeFunc = CRYPT_AsnEncodeRsaPrivKey;
+            break;
+        case LOWORD(PKCS_PRIVATE_KEY_INFO):
+            encodeFunc = CRYPT_AsnEncodePrivateKeyInfo;
+            break;
+#endif
         case LOWORD(OCSP_REQUEST):
             encodeFunc = CRYPT_AsnEncodeOCSPRequest;
             break;

@@ -320,6 +320,8 @@ ExpSpinOnPushLock(
     EX_PUSH_LOCK Value;
     ULONG Spin = ExPushLockSpinCount;
 
+    if (KeNumberProcessors <= 1)
+        return;
     while (Spin-- != 0)
     {
         YieldProcessor();
@@ -345,7 +347,7 @@ VOID
 NTAPI
 ExpInitializePushLocks(VOID)
 {
-    ExPushLockSpinCount = (KeNumberProcessors > 1) ? 1024 : 0;
+    ExPushLockSpinCount = 1024;
 }
 
 VOID

@@ -29,6 +29,7 @@ extern void func_StrDup(void);
 extern void func_StrFormatByteSizeW(void);
 extern void func_StrToInt(void);
 
+extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
     { "AssocQueryKey", func_AssocQueryKey },
@@ -58,5 +59,6 @@ const struct test winetest_testlist[] =
     { "StrDup", func_StrDup },
     { "StrFormatByteSizeW", func_StrFormatByteSizeW },
     { "StrToInt", func_StrToInt },
+    { "StrChrNIW", func_StrChrNIW },
     { 0, 0 }
 };

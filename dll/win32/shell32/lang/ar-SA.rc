@@ -1,0 +1,1058 @@
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+MENU_001 MENUEX
+BEGIN
+    MENUITEM "رموز &كبيرة", FCIDM_SHVIEW_BIGICON
+    MENUITEM "رموز &صغيرة", FCIDM_SHVIEW_SMALLICON
+    MENUITEM "&قائمة", FCIDM_SHVIEW_LISTVIEW
+    MENUITEM "&تفاصيل", FCIDM_SHVIEW_REPORTVIEW
+    MENUITEM "", -1, MFT_SEPARATOR
+    POPUP "ترتيب ال&رموز حسب", FCIDM_SHVIEW_ARRANGE
+    BEGIN
+        MENUITEM "", -1, MFT_SEPARATOR
+        MENUITEM "ترتيب &تلقائي", FCIDM_SHVIEW_AUTOARRANGE
+        MENUITEM "محاذاة إلى ال&شبكة", FCIDM_SHVIEW_ALIGNTOGRID
+    END
+END
+
+/* shellview background menu */
+MENU_002 MENUEX
+BEGIN
+    POPUP ""
+    BEGIN
+        POPUP "&عرض", FCIDM_SHVIEW_VIEW
+        BEGIN
+            MENUITEM "رموز &كبيرة", FCIDM_SHVIEW_BIGICON
+            MENUITEM "رموز &صغيرة", FCIDM_SHVIEW_SMALLICON
+            MENUITEM "&قائمة", FCIDM_SHVIEW_LISTVIEW
+            MENUITEM "&تفاصيل", FCIDM_SHVIEW_REPORTVIEW
+        END
+        MENUITEM "", -1, MFT_SEPARATOR
+        POPUP "ترتيب ال&رموز حسب", FCIDM_SHVIEW_ARRANGE
+        BEGIN
+            MENUITEM "", -1, MFT_SEPARATOR
+            MENUITEM "ترتيب &تلقائي", FCIDM_SHVIEW_AUTOARRANGE
+            MENUITEM "محاذاة إلى ال&شبكة", FCIDM_SHVIEW_ALIGNTOGRID
+        END
+        MENUITEM "ت&حديث", FCIDM_SHVIEW_REFRESH
+        MENUITEM "", -1, MFT_SEPARATOR
+        MENUITEM "&لصق", FCIDM_SHVIEW_INSERT
+        MENUITEM "لصق ا&ختصار", FCIDM_SHVIEW_INSERTLINK
+    END
+END
+
+/* menubar EDIT menu */
+MENU_003 MENU
+BEGIN
+    MENUITEM "&تراجع\tCtrl+Z", FCIDM_SHVIEW_UNDO
+    MENUITEM SEPARATOR
+    MENUITEM "&قص\tCtrl+X", FCIDM_SHVIEW_CUT
+    MENUITEM "&نسخ\tCtrl+C", FCIDM_SHVIEW_COPY
+    MENUITEM "&لصق\tCtrl+V", FCIDM_SHVIEW_INSERT
+    MENUITEM "لصق ا&ختصار", FCIDM_SHVIEW_INSERTLINK
+    MENUITEM SEPARATOR
+    MENUITEM "نسخ إلى م&جلد...", FCIDM_SHVIEW_COPYTO
+    MENUITEM "ن&قل إلى مجلد...", FCIDM_SHVIEW_MOVETO
+    MENUITEM SEPARATOR
+    MENUITEM "تحديد ال&كل\tCtrl+A", FCIDM_SHVIEW_SELECTALL
+    MENUITEM "&عكس التحديد", FCIDM_SHVIEW_INVERTSELECTION
+END
+
+/* shellview item menu */
+MENU_SHV_FILE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM SEPARATOR
+        MENUITEM "&قص", IDM_CUT
+        MENUITEM "&نسخ", IDM_COPY
+        MENUITEM "لصق", IDM_INSERT //FIXME: accel is missing, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM SEPARATOR
+        MENUITEM "إنشاء ا&رتباط", IDM_CREATELINK
+        MENUITEM "&حذف", IDM_DELETE
+        MENUITEM "إعادة ت&سمية", IDM_RENAME //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+        MENUITEM SEPARATOR
+        MENUITEM "&خصائص", IDM_PROPERTIES  //FIXME: accel is wrong, check the comment in "context menus" comment-section on how to proceed
+    END
+END
+
+IDM_DRAGFILE MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "&نسخ هنا", IDM_COPYHERE
+        MENUITEM "ن&قل هنا", IDM_MOVEHERE
+        MENUITEM "إنشاء ا&ختصارات هنا", IDM_LINKHERE
+        MENUITEM SEPARATOR
+        MENUITEM "إلغاء الأمر", 0
+    END
+END
+
+IDM_DVSELECT MENU
+BEGIN
+    POPUP ""
+    BEGIN
+        MENUITEM "ت&حديد", 0
+    END
+END
+
+IDM_POPUPMENU MENUEX
+BEGIN
+    POPUP ""
+    BEGIN
+        POPUP "&عرض", IDM_VIEW_MENU
+        BEGIN
+            MENUITEM "رموز &كبيرة", IDM_LARGE_ICONS
+            MENUITEM "رموز &صغيرة", IDM_SMALL_ICONS
+        END
+        MENUITEM "&فتح المجلد", IDM_OPEN_FOLDER
+        MENUITEM "إ&ظهار النص", IDM_SHOW_TEXT
+    END
+END
+
+IDD_BROWSE_FOR_FOLDER DIALOGEX 15, 40, 188, 192
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
+CAPTION "استعراض بحثًا عن مجلد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_BROWSE_FOR_FOLDER_TITLE, 4, 4, 180, 24
+    LTEXT "", IDC_BROWSE_FOR_FOLDER_STATUS, 4, 25, 180, 12
+    CONTROL "", IDC_BROWSE_FOR_FOLDER_TREEVIEW, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | WS_BORDER | WS_TABSTOP, 4, 40, 180, 120
+    DEFPUSHBUTTON "موافق", IDOK, 60, 175, 60, 15, BS_DEFPUSHBUTTON | WS_GROUP | WS_TABSTOP
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 125, 175, 60, 15
+END
+
+IDD_BROWSE_FOR_FOLDER_NEW DIALOGEX 15, 40, 218, 196
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_CAPTION | WS_SYSMENU
+CAPTION "استعراض بحثًا عن مجلد"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_BROWSE_FOR_FOLDER_TITLE, 10, 8, 198, 24
+    LTEXT "", IDC_BROWSE_FOR_FOLDER_STATUS, 10, 25, 198, 12
+    EDITTEXT IDC_BROWSE_FOR_FOLDER_FOLDER_TEXT, 12, 38, 194, 14, ES_AUTOHSCROLL | WS_GROUP
+    CONTROL "", IDC_BROWSE_FOR_FOLDER_TREEVIEW, "SysTreeView32", TVS_SHOWSELALWAYS | TVS_EDITLABELS | TVS_LINESATROOT | TVS_HASLINES | TVS_HASBUTTONS | WS_BORDER | WS_TABSTOP, 12, 58, 194, 105
+    PUSHBUTTON "إنشاء م&جلد جديد", IDC_BROWSE_FOR_FOLDER_NEW_FOLDER, 12, 174, 77, 14, WS_GROUP | WS_TABSTOP
+    DEFPUSHBUTTON "موافق", IDOK, 102, 174, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 156, 174, 50, 14
+END
+
+IDD_YESTOALL_MSGBOX DIALOGEX 200, 100, 280, 90
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "رسالة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "&نعم", IDYES, 34, 69, 53, 14, WS_GROUP | WS_TABSTOP
+    PUSHBUTTON "نعم لل&كل", IDC_YESTOALL, 92, 69, 65, 14
+    PUSHBUTTON "&لا", IDNO, 162, 69, 53, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 220, 69, 53, 14
+    ICON "", IDC_YESTOALL_ICON, 10, 10, 16, 16
+    LTEXT "", IDC_YESTOALL_MESSAGE, 40, 10, 238, 52, 0
+END
+
+IDD_ABOUT DIALOGEX 20, 20, 275, 198
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "حول %s"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_ABOUT_ICON, 7, 55, 21, 20
+    LTEXT "", IDC_ABOUT_APPNAME, 35, 55, 200, 10, SS_NOPREFIX
+    LTEXT "", IDC_ABOUT_VERSION, 35, 65, 250, 10, SS_NOPREFIX
+    LTEXT "حقوق النشر 2026 فريق LiberNT", IDC_STATIC, 35, 75, 200, 10
+    LTEXT "", IDC_ABOUT_OTHERSTUFF, 35, 90, 180, 20, SS_NOPREFIX
+    LTEXT "إصدار LiberNT هذا مسجل باسم:", IDC_ABOUT_REG_TO, 35, 115, 180, 10
+    LTEXT "", IDC_ABOUT_REG_USERNAME, 45, 125, 180, 10, SS_NOPREFIX
+    LTEXT "", IDC_ABOUT_REG_ORGNAME, 45, 135, 180, 10, SS_NOPREFIX
+    LTEXT "", IDC_STATIC, 35, 147, 235, 1, SS_ETCHEDHORZ
+    LTEXT "الذاكرة الفعلية المثبتة:", IDC_STATIC, 35, 152, 130, 10
+    LTEXT "", IDC_ABOUT_PHYSMEM, 167, 152, 88, 10
+    DEFPUSHBUTTON "موافق", IDOK, 220, 178, 50, 14
+    PUSHBUTTON "", IDC_ABOUT_AUTHORS, 5, 178, 70, 14
+END
+
+IDD_ABOUT_AUTHORS DIALOGEX 35, 90, 235, 85
+STYLE DS_SHELLFONT | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "قدّم لك LiberNT:", IDC_STATIC, 0, 0, 180, 10
+    LISTBOX IDC_ABOUT_AUTHORS_LISTBOX, 0, 10, 165, 75
+END
+
+IDD_RUN DIALOGEX 0, 0, 227, 95
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "تشغيل"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_RUNDLG_ICON, 7, 11, 18, 20, WS_VISIBLE
+    LTEXT "اكتب اسم برنامج أو مجلد أو مستند أو مورد إنترنت، وسيفتحه LiberNT لك.", 12289, 36, 11, 185, 18
+    LTEXT "&فتح:", 12305, 7, 39, 24, 10
+    CONTROL "", IDC_RUNDLG_EDITPATH, "COMBOBOX", WS_TABSTOP | WS_GROUP | WS_VSCROLL | WS_VISIBLE | CBS_AUTOHSCROLL | CBS_DROPDOWN, 36, 37, 184, 100
+    DEFPUSHBUTTON "موافق", IDOK, 36, 70, 59, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 98, 70, 59, 14
+    PUSHBUTTON "ا&ستعراض...", 12288, 160, 70, 59, 14
+END
+
+IDD_SHORTCUT_PROPERTIES DIALOGEX 0, 0, 235, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "اختصار"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON "", IDC_SHORTCUT_ICON, 8, 8, 21, 20, WS_VISIBLE
+    EDITTEXT IDC_SHORTCUT_TEXT, 49, 10, 180, 14, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "", -1, 8, 31, 223, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "نوع الهدف:", IDC_SHORTCUT_TYPE, 8, 38, 68, 10
+    EDITTEXT IDC_SHORTCUT_TYPE_EDIT, 79, 37, 150, 12, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "موقع الهدف:", IDC_SHORTCUT_LOCATION, 8, 55, 68, 10
+    EDITTEXT IDC_SHORTCUT_LOCATION_EDIT, 79, 53, 150, 12, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "ال&هدف:", IDC_SHORTCUT_TARGET, 8, 71, 68, 10
+    EDITTEXT IDC_SHORTCUT_TARGET_TEXT, 79, 69, 150, 14, ES_AUTOHSCROLL
+    LTEXT "", -1, 8, 88, 223, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "ال&بدء في:", IDC_SHORTCUT_START_IN, 8, 98, 68, 10
+    EDITTEXT IDC_SHORTCUT_START_IN_EDIT, 79, 96, 150, 14, ES_AUTOHSCROLL
+    LTEXT "م&فتاح الاختصار:", IDC_SHORTCUT_KEY, 8, 117, 68, 10
+    CONTROL "", IDC_SHORTCUT_KEY_HOTKEY, "msctls_hotkey32", WS_VISIBLE | WS_CHILD | WS_BORDER | WS_TABSTOP, 79, 115, 150, 14
+    LTEXT "ت&شغيل:", IDC_SHORTCUT_RUN, 8, 136, 68, 10
+    COMBOBOX IDC_SHORTCUT_RUN_COMBO, 79, 134, 150, 54, CBS_DROPDOWNLIST | WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&تعليق:", IDC_SHORTCUT_COMMENT, 8, 154, 68, 10
+    EDITTEXT IDC_SHORTCUT_COMMENT_EDIT, 79, 152, 150, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "البحث عن ال&هدف...", IDC_SHORTCUT_FIND, 9, 172, 70, 14, ES_LEFT
+    PUSHBUTTON "&تغيير الرمز...", IDC_SHORTCUT_CHANGE_ICON, 84, 172, 70, 14, ES_LEFT
+    PUSHBUTTON "&خيارات متقدمة...", IDC_SHORTCUT_ADVANCED, 159, 172, 70, 14, ES_LEFT
+END
+
+IDD_SHORTCUT_EXTENDED_PROPERTIES DIALOGEX 0, 0, 230, 150
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION
+CAPTION "خصائص موسعة"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON IDI_SHELL_EXTENDED_PROPERTIES, IDI_SHELL_EXTENDED_PROPERTIES, 5, 5, 21, 20, SS_ICON
+    LTEXT "اختر الخصائص المتقدمة التي تريدها لهذا الاختصار.", -1, 5, 30, 210, 10
+    CHECKBOX "تشغيل ببيانات اعتماد مختلفة", IDC_SHORTEX_RUN_DIFFERENT, 25, 50, 150, 10
+    LTEXT "يتيح لك هذا الخيار تشغيل هذا الاختصار كمستخدم آخر، أو المتابعة باسمك مع حماية الكمبيوتر والبيانات من نشاط البرامج غير المصرح به.", -1, 50, 60, 175, 40
+    CHECKBOX "تشغيل في مساحة ذاكرة منفصلة", IDC_SHORTEX_RUN_SEPARATE, 25, 100, 150, 10, WS_DISABLED
+    PUSHBUTTON "موافق", IDOK, 63, 124, 50, 15, WS_VISIBLE
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 120, 124, 50, 15, WS_VISIBLE
+END
+
+IDD_FOLDER_PROPERTIES DIALOGEX 0, 0, 240, 205
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON "", 14000, 16, 7, 32, 32, WS_VISIBLE
+    EDITTEXT 14001, 58, 9, 170, 14, ES_LEFT
+    LTEXT "النوع:", 14004, 8, 40, 55, 10 //FIXME: Reminder to myself when overhauling that dlg: In the next line we do keep the type in the CONTROL name. Is shown! Harmonize all the left-column 55 width IDD_FOLDER_PROPERTIES (which is too large) with the all 45 width in IDD_FILE_PROPERTIES. The 170 width in right-column is non-negotiable! Increase both dlgs heights to restore vertical arrangement of the Attributes like on 2k3sp2. Make all the Attributes 70 wide each. That will also unbreak the "Advanced"-buttons.
+    CONTROL "مجلد", 14005, "edit", ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL, 58, 40, 170, 10
+    LTEXT "", -1, 8, 31, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "الموقع:", 14008, 8, 56, 55, 10
+    EDITTEXT 14009, 58, 56, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | ES_AUTOHSCROLL | NOT WS_TABSTOP
+    LTEXT "الحجم:", 14010, 8, 72, 55, 10
+    EDITTEXT 14011, 58, 72, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "الحجم على القرص:", 140101, 8, 88, 55, 10
+    EDITTEXT 14012, 58, 88, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "يحتوي على:", 14026, 8, 104, 55, 10
+    EDITTEXT 14027, 58, 104, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "", -1, 8, 120, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "تاريخ الإنشاء:", 14014, 8, 128, 55, 10
+    EDITTEXT 14015, 58, 128, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "", -1, 8, 144, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "السمات:", 14020, 8, 152, 46, 10
+    AUTOCHECKBOX "&للقراءة فقط", 14021, 58, 151, 68, 10
+    AUTOCHECKBOX "م&خفي", 14022, 126, 151, 55, 10
+    AUTOCHECKBOX "&أرشيف", 14023, 181, 151, 59, 10
+    PUSHBUTTON "&خيارات متقدمة...", 14028, 158, 170, 70, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+END
+
+IDD_FILE_PROPERTIES DIALOGEX 0, 0, 240, 205
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON "", 14000, 16, 7, 32, 32, WS_VISIBLE
+    EDITTEXT 14001, 58, 9, 170, 14, ES_LEFT | WS_TABSTOP
+    LTEXT "", -1, 8, 29, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "نوع الملف:", 14004, 8, 35, 50, 10
+    CONTROL "ملف", 14005, "edit", ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP, 58, 35, 170, 10
+    LTEXT "يُفتح باستخدام:", 14006, 8, 53, 50, 10
+    ICON "", 14025, 58, 52, 11, 10, NOT WS_VISIBLE
+    PUSHBUTTON "&تغيير...", 14024, 168, 50, 60, 14, WS_CHILD | WS_VISIBLE | WS_TABSTOP
+    EDITTEXT 14007, 58, 53, 100, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | ES_AUTOHSCROLL | NOT WS_TABSTOP
+    LTEXT "", -1, 8, 68, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "الموقع:", 14008, 8, 75, 45, 10
+    EDITTEXT 14009, 58, 75, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | ES_AUTOHSCROLL | NOT WS_TABSTOP
+    LTEXT "الحجم:", 14010, 8, 91, 45, 10
+    EDITTEXT 14011, 58, 91, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "الحجم على القرص:", 140112, 8, 107, 55, 10
+    EDITTEXT 14012, 58, 107, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "", -1, 8, 123, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "تاريخ الإنشاء:", 14014, 8, 131, 45, 10
+    EDITTEXT 14015, 58, 131, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "تاريخ التعديل:", 14016, 8, 147, 45, 10
+    EDITTEXT 14017, 58, 147, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "تاريخ الوصول:", 14018, 8, 163, 45, 10
+    EDITTEXT 14019, 58, 163, 170, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "", -1, 8, 179, 221, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "السمات:", 14020, 8, 189, 45, 10
+    AUTOCHECKBOX "&للقراءة فقط", 14021, 58, 188, 67, 10
+    AUTOCHECKBOX "م&خفي", 14022, 126, 188, 50, 10
+    AUTOCHECKBOX "&أرشيف", 14023, 181, 188, 49, 10
+    PUSHBUTTON "&خيارات متقدمة...", 14028, 180, 185, 50, 15
+END
+
+IDD_FILE_VERSION DIALOGEX 0, 0, 235, 215
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الإصدار"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT "إصدار الملف:", 14000, 10, 10, 55, 10
+    EDITTEXT 14001, 77, 10, 152, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER
+    LTEXT "الوصف:", 14002, 10, 27, 45, 10
+    EDITTEXT 14003, 77, 27, 152, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER
+    LTEXT "حقوق النشر:", 14004, 10, 46, 66, 10
+    EDITTEXT 14005, 77, 46, 152, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER
+    GROUPBOX "معلومات الإصدار الأخرى", 14006, 6, 70, 222, 115
+    LTEXT "اسم العنصر:", 14007, 13, 82, 50, 10
+    LTEXT "القيمة:", 14008, 112, 82, 45, 10
+    LISTBOX 14009, 12, 94, 94, 83, LBS_STANDARD | WS_TABSTOP | LBS_NOTIFY
+    EDITTEXT 14010, 112, 93, 109, 83, ES_LEFT | WS_BORDER | WS_VSCROLL | WS_GROUP | ES_MULTILINE | ES_READONLY
+END
+
+IDD_DRIVE_PROPERTIES DIALOGEX 0, 0, 240, 220
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON "", 14016, 10, 9, 32, 32, WS_VISIBLE
+    EDITTEXT 14000, 40, 11, 190, 14, ES_LEFT | WS_BORDER | WS_GROUP | ES_AUTOHSCROLL
+    LTEXT "", -1, 8, 32, 223, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "النوع:", -1, 8, 38, 95, 10
+    EDITTEXT 14001, 110, 38, 120, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "نظام الملفات:", -1, 8, 51, 95, 10
+    EDITTEXT 14002, 110, 51, 120, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "", -1, 8, 64, 223, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    CONTROL "", 14013, "Static", SS_SUNKEN | SS_OWNERDRAW, 8, 69, 10, 10
+    LTEXT "المساحة المستخدمة:", -1, 25, 69, 80, 10
+    EDITTEXT 14003, 110, 69, 86, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    EDITTEXT 14004, 197, 69, 33, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    CONTROL "", 14014, "Static", SS_SUNKEN | SS_OWNERDRAW, 8, 82, 10, 10
+    LTEXT "المساحة الحرة:", -1, 25, 82, 80, 10
+    EDITTEXT 14005, 110, 82, 86, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    EDITTEXT 14006, 197, 82, 33, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    LTEXT "", -1, 8, 97, 223, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    LTEXT "السعة:", -1, 25, 103, 80, 10
+    EDITTEXT 14007, 110, 103, 86, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    EDITTEXT 14008, 197, 103, 33, 10, ES_LEFT | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP | ES_AUTOHSCROLL
+    CONTROL "", 14015, "Static", SS_OWNERDRAW, 70, 116, 100, 40
+    CTEXT "محرك الأقراص %c", 14009, 95, 162, 50, 10
+    PUSHBUTTON "&تنظيف القرص", 14010, 160, 159, 70, 15
+    LTEXT "", -1, 8, 176, 223, 1, SS_ETCHEDHORZ | WS_CHILD | WS_VISIBLE
+    CHECKBOX "ضغط محرك الأقراص لتوفير مساحة القرص", 14011, 8, 190, 222, 10, WS_DISABLED
+    CHECKBOX "السماح لخدمة الفهرسة بفهرسة هذا القرص للبحث السريع عن الملفات", 14012, 8, 204, 222, 10, WS_DISABLED
+END
+
+IDD_DRIVE_TOOLS DIALOGEX 0, 0, 240, 220
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "أدوات"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    GROUPBOX "التحقق من الأخطاء", -1, 5, 5, 230, 60
+    ICON IDI_SHELL_TOOLS_CHKDSK, IDC_STATIC, 13, 25, 21, 20
+    LTEXT "سيتحقق هذا الخيار من وجود أخطاء في وحدة التخزين.", -1, 40, 25, 160, 20
+    PUSHBUTTON "التحقق الآن...", 14000, 130, 45, 90, 15
+    GROUPBOX "إلغاء التجزئة", -1, 5, 65, 230, 60
+    ICON IDI_SHELL_TOOLS_DEFRAG, IDC_STATIC, 13, 85, 21, 20
+    LTEXT "سيلغي هذا الخيار تجزئة الملفات في وحدة التخزين.", -1, 40, 85, 160, 20
+    PUSHBUTTON "إلغاء التجزئة الآن...", 14001, 130, 105, 90, 15
+    GROUPBOX "النسخ الاحتياطي", -1, 5, 130, 230, 60
+    ICON IDI_SHELL_TOOLS_BACKUP, IDC_STATIC, 13, 150, 21, 20
+    LTEXT "سينسخ هذا الخيار الملفات الموجودة في وحدة التخزين احتياطيًا.", -1, 40, 150, 160, 20
+    PUSHBUTTON "النسخ الاحتياطي الآن...", 14002, 130, 170, 90, 15
+END
+
+IDD_DRIVE_HARDWARE DIALOGEX 0, 0, 240, 220
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "الأجهزة"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+END
+
+IDD_RUN_AS DIALOGEX 0, 0, 240, 182
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "تشغيل كـ"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON IDI_SHELL_SECURITY, -1, 7, 7, 21, 20
+    LTEXT "ما حساب المستخدم الذي تريد استخدامه لتشغيل هذا البرنامج؟", -1, 32, 12, 200, 16
+    AUTORADIOBUTTON "المستخدم ال&حالي %s", IDC_RUNAS_CURRENT, 7, 35, 226, 10, WS_GROUP
+    AUTOCHECKBOX "&حماية الكمبيوتر والبيانات من نشاط البرامج غير المصرح به\n\nيمكن لهذا الخيار منع فيروسات الكمبيوتر من إلحاق الضرر بالكمبيوتر أو البيانات الشخصية، لكن تحديده قد يتسبب في عمل البرنامج بشكل غير صحيح.", IDC_RUNAS_SAFER, 18, 50, 210, 62, WS_DISABLED | WS_TABSTOP | BS_MULTILINE | BS_TOP
+    AUTORADIOBUTTON "المستخدم ال&تالي:", IDC_RUNAS_OTHER, 7, 110, 226, 10
+    LTEXT "اسم الم&ستخدم:", -1, 18, 124, 54, 10
+    COMBOBOX IDC_RUNAS_NAME, 75, 122, 134, 40, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_VISIBLE | WS_TABSTOP
+    PUSHBUTTON "...", IDC_RUNAS_BROWSE, 213, 122, 20, 14, WS_TABSTOP
+    LTEXT "&كلمة المرور:", -1, 18, 142, 53, 10
+    EDITTEXT IDC_RUNAS_PWD, 75, 140, 134, 14, ES_LEFT | ES_PASSWORD | WS_BORDER | WS_TABSTOP
+    DEFPUSHBUTTON "موافق", IDOK, 129, 161, 50, 14, WS_TABSTOP
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 183, 161, 50, 14, WS_TABSTOP
+END
+
+IDD_RECYCLE_BIN_PROPERTIES DIALOGEX 0, 0, 240, 190
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+CAPTION "خصائص سلة المحذوفات"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    CONTROL "", 14000, "SysListView32", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SHAREIMAGELISTS | WS_BORDER | WS_TABSTOP, 10, 10, 220, 50
+    GROUPBOX "إعدادات الموقع المحدد", -1, 10, 72, 220, 70
+    RADIOBUTTON "حجم م&خصص:", 14001, 20, 90, 80, 10
+    EDITTEXT 14002, 116, 103, 50, 14, WS_TABSTOP | ES_NUMBER
+    LTEXT "ال&حجم الأقصى (ميغابايت):", -1, 20, 105, 70, 10
+    RADIOBUTTON "عدم نقل الملفات إلى &سلة المحذوفات. إزالة الملفات فور حذفها.", 14003, 20, 117, 170, 20, BS_MULTILINE | WS_TABSTOP
+    AUTOCHECKBOX "&عرض مربع حوار تأكيد الحذف", 14004, 20, 155, 140, 10
+END
+
+IDD_OPEN_WITH DIALOGEX 0, 0, 264, 256
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "فتح باستخدام"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    ICON IDI_SHELL_OPEN_WITH, -1, 8, 12, 21, 20
+    LTEXT "اختر البرنامج الذي تريد استخدامه لفتح هذا الملف:", -1, 44, 12, 211, 10
+    LTEXT "الملف:", 14001, 44, 25, 188, 20
+    GROUPBOX "ال&برامج", -1, 7, 42, 249, 187
+    CONTROL "البرامج", 14002, WC_TREEVIEW, WS_BORDER | WS_TABSTOP | TVS_SHOWSELALWAYS, 16 ,57, 230, 130
+    AUTOCHECKBOX "ا&ستخدام البرنامج المحدد دائمًا لفتح هذا النوع من الملفات", 14003, 16, 193, 232, 10
+    PUSHBUTTON "ا&ستعراض...", 14004, 188, 207, 60, 14
+    DEFPUSHBUTTON "موافق", IDOK, 150, 236, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 206, 236, 50, 14
+END
+
+IDD_FOLDER_OPTIONS_GENERAL DIALOGEX 0, 0, 264, 220
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION
+CAPTION "عام"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    GROUPBOX "المهام", -1, 7, 10, 249, 40
+    CONTROL "", IDC_FOLDER_OPTIONS_TASKICON, "Static", SS_ICON | WS_CHILD | WS_VISIBLE, 14, 20, 21, 20
+    AUTORADIOBUTTON "إظهار المهام الشائعة في ال&مجلدات", IDC_FOLDER_OPTIONS_COMMONTASKS, 40, 20, 210, 10, WS_TABSTOP | WS_GROUP
+    AUTORADIOBUTTON "استخدام مجلدات LiberNT ال&كلاسيكية", IDC_FOLDER_OPTIONS_CLASSICFOLDERS, 40, 32, 210, 10
+    GROUPBOX "استعراض المجلدات", -1, 7, 60, 249, 40, WS_TABSTOP
+    CONTROL "", IDC_FOLDER_OPTIONS_FOLDERICON, "Static", SS_ICON | WS_CHILD | WS_VISIBLE, 14, 70, 21, 20
+    AUTORADIOBUTTON "فتح كل مجلد في ن&فس النافذة", IDC_FOLDER_OPTIONS_SAMEWINDOW, 40, 70, 210, 10, WS_TABSTOP | WS_GROUP
+    AUTORADIOBUTTON "فتح كل مجلد في &نافذة خاصة به", IDC_FOLDER_OPTIONS_OWNWINDOW, 40, 82, 210, 10
+    GROUPBOX "النقر فوق العناصر كما يلي", -1, 7, 110, 249, 64
+    CONTROL "", IDC_FOLDER_OPTIONS_CLICKICON, "Static", SS_ICON | WS_CHILD | WS_VISIBLE, 14, 120, 21, 20
+    AUTORADIOBUTTON "النقر &مرة واحدة لفتح عنصر (الإشارة للتحديد)", IDC_FOLDER_OPTIONS_SINGLECLICK, 40, 120, 210, 10, WS_TABSTOP | WS_GROUP
+    AUTORADIOBUTTON "النقر &مرتين لفتح عنصر (النقر مرة واحدة للتحديد)", IDC_FOLDER_OPTIONS_DOUBLECLICK, 40, 156, 210, 10
+    AUTORADIOBUTTON "تسطير عناوين الرموز بما يتوافق مع &المستعرض", IDC_FOLDER_OPTIONS_ULBROWSER, 50, 132, 200, 10, WS_TABSTOP | WS_GROUP
+    AUTORADIOBUTTON "تسطير عناوين الرموز فقط عند ال&إشارة إليها", IDC_FOLDER_OPTIONS_ULPOINT, 50, 144, 200, 10
+    PUSHBUTTON "ا&ستعادة الإعدادات الافتراضية", IDC_FOLDER_OPTIONS_RESTORE, 167, 178, 90, 14
+END
+
+IDD_FOLDER_OPTIONS_VIEW DIALOGEX 0, 0, 264, 220
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION
+CAPTION "عرض"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    GROUPBOX "طرق عرض المجلدات", -1, 7, 10, 249, 60
+    ICON IDI_SHELL_PROGRAMS_FOLDER2, IDC_STATIC, 14, 20, 21, 20
+    LTEXT "يمكنك تطبيق طريقة العرض (مثل التفاصيل أو التجانبات) التي تستخدمها لهذا المجلد على كل المجلدات.", -1, 40, 20, 213, 20
+    PUSHBUTTON "تطبيق على &كل المجلدات", IDC_VIEW_APPLY_TO_ALL, 15, 50, 115, 14
+    PUSHBUTTON "إ&عادة تعيين كل المجلدات", IDC_VIEW_RESET_ALL, 135, 50, 115, 14
+    LTEXT "إعدادات متقدمة:", -1, 7, 80, 100, 10
+    CONTROL "", IDC_VIEW_TREEVIEW, "SysTreeView32", WS_BORDER | WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | TVS_DISABLEDRAGDROP | TVS_LINESATROOT, 7, 90, 249, 111
+    PUSHBUTTON "ا&ستعادة الإعدادات الافتراضية", IDC_VIEW_RESTORE_DEFAULTS, 167, 204, 90, 14
+END
+
+IDD_FOLDER_OPTIONS_FILETYPES DIALOGEX 0, 0, 264, 220
+STYLE DS_SHELLFONT | WS_POPUP | WS_CAPTION
+CAPTION "أنواع الملفات"
+FONT 8, "MS Shell Dlg", 0, 0, 0x0
+BEGIN
+    LTEXT "أ&نواع الملفات المسجلة:", -1, 7, 10, 180, 10
+    CONTROL "", IDC_FILETYPES_LISTVIEW, "SysListView32", LVS_REPORT | LVS_SINGLESEL | LVS_SHAREIMAGELISTS | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP, 7, 20, 249, 99
+    PUSHBUTTON "&جديد", IDC_FILETYPES_NEW, 140, 123, 55, 14
+    PUSHBUTTON "&حذف", IDC_FILETYPES_DELETE, 200, 123, 55, 14
+    GROUPBOX "تفاصيل الملحق '%s'", IDC_FILETYPES_DETAILS_GROUPBOX, 7, 143, 249, 70
+    LTEXT "يُفتح باستخدام:", -1, 12, 153, 40, 10
+    CONTROL "", IDC_FILETYPES_ICON, "STATIC", SS_BITMAP | SS_REALSIZEIMAGE, 85, 153, 10, 10
+    LTEXT "", IDC_FILETYPES_APPNAME, 100, 153, 80, 10
+    PUSHBUTTON "&تغيير...", IDC_FILETYPES_CHANGE, 200, 153, 50, 14
+    LTEXT "", IDC_FILETYPES_DESCRIPTION, 12, 168, 160, 40
+    PUSHBUTTON "&خيارات متقدمة", IDC_FILETYPES_ADVANCED, 200, 188, 50, 14
+END
+
+IDD_CONFIRM_FILE_REPLACE DIALOGEX 0, 0, 282, 143
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_SETFOREGROUND | DS_CENTER | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تأكيد استبدال الملف"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "&نعم", IDYES, 20, 122, 60, 14
+    PUSHBUTTON "نعم لل&كل", 12807, 85, 122, 60, 14
+    PUSHBUTTON "&لا", IDNO, 150, 122, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 215, 122, 60, 14
+    ICON 146, -1, 11, 10, 21, 20, SS_REALSIZECONTROL
+    LTEXT "يحتوي هذا المجلد بالفعل على ملف باسم '%2'.", 12291, 44, 10, 231, 22, SS_NOPREFIX
+    LTEXT "يحتوي هذا المجلد بالفعل على ملف للقراءة فقط باسم '%2'.", 12292, 41, 10, 222, 22, SS_NOPREFIX
+    LTEXT "يحتوي هذا المجلد بالفعل على ملف نظام باسم '%2'.", 12293, 41, 10, 222, 22, SS_NOPREFIX
+    LTEXT "هل تريد استبدال الملف الموجود", -1, 44, 35, 228, 10, SS_NOPREFIX
+    LTEXT "(التاريخ والحجم غير معروفين)", 12302, 79, 51, 198, 20, SS_NOPREFIX
+    ICON "", 12300, 50, 49, 21, 20, SS_REALSIZECONTROL
+    LTEXT "بهذا الملف؟", -1, 44, 75, 228, 10, SS_NOPREFIX
+    LTEXT "(التاريخ والحجم غير معروفين)", 12303, 79, 91, 198, 20, SS_NOPREFIX
+    ICON "", 12301, 50, 89, 21, 20, SS_REALSIZECONTROL
+END
+
+IDD_AUTOPLAY1 DIALOGEX 0, 0, 227, 218
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CAPTION
+CAPTION "التشغيل التلقائي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&حدد نوع محتوى، ثم اختر إجراءً ينفّذه LiberNT تلقائيًا عند استخدام هذا النوع في هذا الجهاز:", 1000, 7, 7, 215, 20
+    CONTROL "", 1001, "COMBOBOXEX32", WS_TABSTOP | 0x00000043, 7, 27, 212, 200
+    GROUPBOX "الإجراءات", -1, 7, 45, 212, 146
+    AUTORADIOBUTTON "حدد إجراءً لت&نفيذه:", 1005, 14, 54, 202, 10, WS_GROUP
+    CONTROL "", 1002, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C04D, 22, 66, 192, 107
+    AUTORADIOBUTTON "مطالبتي في كل مرة بـ&اختيار إجراء", 1006, 14, 177, 202, 10
+    PUSHBUTTON "ا&ستعادة الإعدادات الافتراضية", 1008, 108, 197, 110, 14, WS_DISABLED
+END
+
+IDD_MIXED_CONTENT1 DIALOGEX 0, 0, 227, 207
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUPWINDOW | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CAPTION
+CAPTION "محتوى مختلط"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", 1000, 5, 7, 21, 20
+    LTEXT "يحتوي هذا القرص أو الجهاز على أكثر من نوع واحد من المحتوى.", 1001, 32, 7, 191, 20
+    LTEXT "ما الذي تريد أن يفعله LiberNT؟", 1002, 32, 31, 188, 8
+    CONTROL "", 1003, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C04D, 32, 43, 188, 139
+    DEFPUSHBUTTON "موافق", IDOK, 96, 186, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 160, 186, 60, 14
+END
+
+IDD_MIXED_CONTENT2 DIALOGEX 0, 0, 227, 206
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUPWINDOW | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CAPTION
+CAPTION "محتوى مختلط"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", 1000, 5, 7, 21, 20
+    LTEXT "يمكن لـ LiberNT تنفيذ نفس الإجراء في كل مرة تُدرج فيها قرصًا أو توصل جهازًا يحتوي على هذا النوع من الملفات:", 1001, 30, 7, 193, 20
+    ICON "", 1005, 32, 27, 11, 10, SS_REALSIZECONTROL
+    EDITTEXT 1006, 49, 28, 177, 14, ES_AUTOHSCROLL | ES_READONLY | NOT WS_BORDER | NOT WS_TABSTOP
+    LTEXT "ما الذي تريد أن يفعله LiberNT؟", 1002, 32, 41, 190, 8
+    CONTROL "", 1003, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C04D, 32, 55, 188, 112
+    AUTOCHECKBOX "تنفيذ الإجراء المحدد دائمًا.", 1004, 32, 171, 190, 10
+    DEFPUSHBUTTON "موافق", IDOK, 96, 185, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 160, 185, 60, 14
+END
+
+IDD_AUTOPLAY2 DIALOGEX 0, 0, 227, 181
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUPWINDOW | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CAPTION
+CAPTION "التشغيل التلقائي"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", 1000, 5, 7, 21, 20
+    LTEXT "يمكن لـ LiberNT تنفيذ نفس الإجراء في كل مرة توصل فيها هذا الجهاز.", 1001, 32, 7, 190, 22
+    LTEXT "&ما الذي تريد أن يفعله LiberNT؟", 1002, 32, 31, 190, 8
+    CONTROL "", 1003, "SYSLISTVIEW32", WS_BORDER | WS_TABSTOP | 0x0000C04D, 32, 43, 187, 96
+    AUTOCHECKBOX "&تنفيذ الإجراء المحدد دائمًا", 1004, 32, 143, 190, 8
+    DEFPUSHBUTTON "موافق", IDOK, 94, 160, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 159, 160, 60, 14
+END
+
+IDD_FORMAT_DRIVE DIALOGEX 50, 50, 184, 218
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تهيئة"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "&بدء", IDOK, 53, 198, 60, 14
+    PUSHBUTTON "إ&غلاق", IDCANCEL, 118, 198, 60, 14
+    LTEXT "ال&سعة:", -1, 7, 6, 169, 9
+    COMBOBOX 28673, 7, 17, 170, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&نظام الملفات", -1, 7, 35, 170, 9
+    COMBOBOX 28677, 7, 46, 170, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL "", 28678, "MSCTLS_PROGRESS32", 0, 7, 181, 170, 8
+    LTEXT "حجم وحدة ال&تخصيص", -1, 7, 64, 170, 9
+    COMBOBOX 28680, 7, 75, 170, 200, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&تسمية وحدة التخزين", -1, 7, 93, 170, 9
+    EDITTEXT 28679, 7, 103, 170, 13, ES_AUTOHSCROLL
+    GROUPBOX "&خيارات التهيئة", 4610, 7, 121, 170, 49
+    AUTOCHECKBOX "تهيئة &سريعة", 28674, 16, 135, 155, 10
+    AUTOCHECKBOX "&تمكين الضغط", 28675, 16, 152, 155, 10
+    CONTROL "", 30000, "STATIC", SS_ICON | WS_TABSTOP | SS_CENTERIMAGE | SS_NOTIFY, 7, 198, 15, 14
+END
+
+IDD_CHECK_DISK DIALOGEX 50, 50, 194, 115
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "فحص القرص"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    DEFPUSHBUTTON "بدء", IDOK, 63, 95, 60, 14
+    GROUPBOX "خيارات فحص القرص", -1, 7, 6, 179, 40
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 128, 95, 60, 14
+    AUTOCHECKBOX "إصلاح أخطاء نظام الملفات تلقائيًا", 14000, 12, 15, 155, 10
+    AUTOCHECKBOX "&فحص القطاعات التالفة ومحاولة استردادها", 14001, 12, 30, 165, 10
+    CONTROL "", 14002, "MSCTLS_PROGRESS32", 16, 7, 50, 179, 8
+    LTEXT "", 14003, 60, 80, 170, 10
+END
+
+IDD_PICK_ICON DIALOGEX 0, 0, 193, 200
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CONTEXTHELP | WS_POPUPWINDOW | WS_VISIBLE | WS_CAPTION
+CAPTION "تغيير الرمز"
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT "البحث عن رموز في هذا الملف:", -1, 7, 7, 179, 10
+    EDITTEXT IDC_EDIT_PATH, 7, 17, 123, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "استعراض...", IDC_BUTTON_PATH, 135, 17, 50, 14
+    LTEXT "حدد رمزًا من القائمة أدناه:", -1, 7, 36, 179, 10
+    LISTBOX IDC_PICKICON_LIST, 7, 47, 181, 122, LBS_OWNERDRAWFIXED | LBS_NOINTEGRALHEIGHT | LBS_MULTICOLUMN | LBS_DISABLENOSCROLL | WS_HSCROLL | WS_TABSTOP
+    DEFPUSHBUTTON "موافق", IDOK, 81, 179, 50, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 135, 179, 50, 14
+END
+
+IDD_NOOPEN DIALOGEX 0, 0, 240, 75
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "تنبيه"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON IDI_SHELL_SYSTEM_FILE, IDI_SHELL_SYSTEM_FILE, 5, 5, 21, 20
+    LTEXT "قد يستخدم نظام التشغيل أو تطبيق آخر هذا الملف.\n\
+قد يؤدي تعديل هذا الملف إلى إتلاف النظام\n\
+أو تقليل وظائفه.\n\n\
+هل تريد بالتأكيد فتح هذا الملف؟", IDC_STATIC, 35, 5, 230, 60
+    DEFPUSHBUTTON "نعم", IDYES, 125, 55, 50, 14
+    PUSHBUTTON "لا", IDNO, 180, 55, 50, 14
+END
+
+IDD_NEWEXTENSION DIALOGEX 0, 0, 260, 75
+CAPTION "إنشاء ملحق جديد"
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&ملحق الملف:", -1, 10, 10, 85, 14
+    EDITTEXT IDC_NEWEXT_EDIT, 105, 8, 60, 14
+    PUSHBUTTON "<< &خيارات متقدمة", IDC_NEWEXT_ADVANCED, 185, 8, 65, 15
+    LTEXT "نوع الملف ال&مقترن:", IDC_NEWEXT_ASSOC, 10, 34, 85, 14
+    COMBOBOX IDC_NEWEXT_COMBOBOX, 105, 32, 145, 120, CBS_AUTOHSCROLL | CBS_DROPDOWNLIST | WS_VSCROLL | WS_GROUP | WS_TABSTOP
+    DEFPUSHBUTTON "موافق", IDOK, 125, 55, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 190, 55, 60, 14
+END
+
+IDD_EDITTYPE DIALOG 0, 0, 225, 190
+CAPTION "تحرير نوع الملف"
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON "", IDC_EDITTYPE_ICON, 5, 8, 20, 20
+    EDITTEXT IDC_EDITTYPE_TEXT, 30, 10, 115, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "تغيير ال&رمز...", IDC_EDITTYPE_CHANGE_ICON, 150, 10, 70, 14
+    LTEXT "الإ&جراءات:", -1, 5, 37, 70, 10
+    LISTBOX IDC_EDITTYPE_LISTBOX, 5, 50, 140, 60, LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOTIFY | WS_VSCROLL | WS_TABSTOP
+    PUSHBUTTON "&جديد...", IDC_EDITTYPE_NEW, 150, 50, 70, 14
+    PUSHBUTTON "&تحرير...", IDC_EDITTYPE_EDIT_BUTTON, 150, 65, 70, 14
+    PUSHBUTTON "إ&زالة", IDC_EDITTYPE_REMOVE, 150, 80, 70, 14
+    PUSHBUTTON "تعيين ك&افتراضي", IDC_EDITTYPE_SET_DEFAULT, 150, 95, 70, 14
+    AUTOCHECKBOX "تأكيد ال&فتح بعد التنزيل", IDC_EDITTYPE_CONFIRM_OPEN, 5, 115, 150, 14
+    AUTOCHECKBOX "إظهار الملحق &دائمًا", IDC_EDITTYPE_SHOW_EXT, 5, 130, 150, 14
+    AUTOCHECKBOX "الا&ستعراض في نفس النافذة", IDC_EDITTYPE_SAME_WINDOW, 5, 145, 150, 14
+    DEFPUSHBUTTON "موافق", IDOK, 95, 170, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 160, 170, 60, 14
+END
+
+IDD_ACTION DIALOG 0, 0, 225, 95
+CAPTION "إجراء جديد"
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "الإ&جراء:", -1, 5, 7, 150, 10
+    EDITTEXT IDC_ACTION_ACTION, 5, 20, 150, 14, ES_AUTOHSCROLL
+    LTEXT "الت&طبيق المستخدم لتنفيذ الإجراء:", -1, 5, 42, 150, 10
+    EDITTEXT IDC_ACTION_APP, 5, 55, 150, 14, ES_AUTOHSCROLL
+    PUSHBUTTON "ا&ستعراض...", IDC_ACTION_BROWSE, 160, 60, 60, 14
+    AUTOCHECKBOX "ا&ستخدام DDE", IDC_ACTION_USE_DDE, 10, 75, 103, 14
+    DEFPUSHBUTTON "موافق", IDOK, 160, 20, 60, 14
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 160, 40, 60, 14
+END
+
+IDD_FOLDER_CUSTOMIZE DIALOGEX 0, 0, 240, 220
+CAPTION "تخصيص"
+STYLE DS_SHELLFONT | WS_CHILD | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "ما نوع المجلد الذي تريده؟", IDC_STATIC, 5, 5, 230, 65, WS_TABSTOP
+    LTEXT "استخدام نوع ال&مجلد هذا كقالب:", IDC_STATIC, 15, 20, 210, 12
+    COMBOBOX IDC_FOLDERCUST_COMBOBOX, 15, 35, 210, 300, CBS_HASSTRINGS | CBS_AUTOHSCROLL | CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "تطبيق هذا القالب أيضًا على كل المجلدات ال&فرعية", IDC_FOLDERCUST_CHECKBOX, 15, 50, 210, 15
+    GROUPBOX "صور المجلد", IDC_STATIC, 5, 75, 230, 85, WS_TABSTOP
+    LTEXT "في طريقة عرض الصور المصغرة، يمكنك وضع صورة على هذا المجلد لتذكيرك بمحتوياته.", IDC_STATIC, 15, 87, 115, 33
+    PUSHBUTTON "اختيار &صورة...", IDC_FOLDERCUST_CHOOSE_PIC, 15, 120, 115, 15
+    PUSHBUTTON "ا&ستعادة الافتراضي", IDC_FOLDERCUST_RESTORE_DEFAULTS, 15, 139, 115, 15
+    LTEXT "معاينة:", IDC_STATIC, 139, 85, 81, 11
+    CONTROL "", IDC_FOLDERCUST_PREVIEW_BITMAP, "STATIC", SS_BITMAP | WS_GROUP, 150, 100, 60, 60
+    GROUPBOX "رموز المجلد", IDC_STATIC, 5, 165, 230, 50, WS_TABSTOP
+    LTEXT "في كل طرق العرض باستثناء الصور المصغرة، يمكنك تغيير رمز ""المجلد"" القياسي إلى رمز آخر.", IDC_STATIC, 15, 175, 210, 25
+    ICON 0, IDC_FOLDERCUST_ICON, 175, 194, 32, 30
+    PUSHBUTTON "تغيير ال&رمز...", IDC_FOLDERCUST_CHANGE_ICON, 15, 195, 75, 15
+END
+
+IDD_LINK_PROBLEM DIALOGEX 0, 0, 250, 140
+CAPTION "مشكلة في الاختصار"
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+FONT 8, "MS Shell Dlg"
+BEGIN
+    ICON 0, IDC_LINK_PROBLEM_ICON, 5, 5, 0, 0
+    LTEXT "تم تغيير العنصر '%s' الذي يشير إليه هذا الاختصار أو نقله، لذا لن يعمل هذا الاختصار بشكل صحيح بعد الآن.", IDC_LINK_PROBLEM_LABEL1, 35, 5, 210, 35
+    LTEXT "أقرب تطابق حسب الاسم والنوع والحجم والتاريخ:", IDC_LINK_PROBLEM_LABEL2, 35, 45, 210, 35
+    LTEXT "هل تريد إصلاح هذا الاختصار ليشير إلى هذا الهدف أم تريد حذفه فقط؟", -1, 35, 85, 210, 30
+    DEFPUSHBUTTON "إ&صلاحه", IDOK, 55, 120, 60, 15, WS_DISABLED
+    PUSHBUTTON "&حذفه", IDYES, 120, 120, 60, 15
+    PUSHBUTTON "إلغاء الأمر", IDCANCEL, 185, 120, 60, 15
+END
+
+STRINGTABLE
+BEGIN
+    /* columns in the shellview */
+    IDS_SHV_COLUMN_NAME "الاسم"
+    IDS_SHV_COLUMN_SIZE "الحجم"
+    IDS_SHV_COLUMN_TYPE "النوع"
+    IDS_SHV_COLUMN_MODIFIED "تاريخ التعديل"
+    IDS_SHV_COLUMN_ATTRIBUTES "السمات"
+    IDS_SHV_COLUMN_DISK_CAPACITY "الحجم الكلي"
+    IDS_SHV_COLUMN_DISK_AVAILABLE "المساحة الحرة"
+    IDS_SHV_COLUMN_OWNER "المالك"
+    IDS_SHV_COLUMN_GROUP "المجموعة"
+    IDS_SHV_COLUMN_FILENAME "اسم الملف"
+    IDS_SHV_COLUMN_CATEGORY "الفئة"
+    IDS_SHV_COLUMN_DELFROM "الموقع الأصلي"
+    IDS_SHV_COLUMN_DELDATE "تاريخ الحذف"
+    IDS_SHV_COLUMN_FONTTYPE "نوع الخط"
+    IDS_SHV_COLUMN_WORKGROUP "مجموعة العمل"
+    IDS_SHV_COLUMN_NETLOCATION "موقع الشبكة"
+    IDS_FILETYPE_JPG "ملف JPG"
+    IDS_FILETYPE_PNG "ملف PNG"
+    IDS_SHV_COLUMN_DOCUMENTS "المستندات"
+    IDS_SHV_COLUMN_STATUS "الحالة"
+    IDS_SHV_COLUMN_COMMENTS "التعليقات"
+    IDS_SHV_COLUMN_LOCATION "الموقع"
+    IDS_SHV_COLUMN_MODEL "الطراز"
+
+    /* modern Computer folder view */
+    IDS_COMPUTER_DEVICES_AND_DRIVES "الأجهزة ومحركات الأقراص (%u)"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "مواقع النظام (%u)"
+    IDS_COMPUTER_FREE_SPACE "%s متوفرة من %s"
+    IDS_COMPUTER_FOLDERS "المجلدات (%u)"
+
+    /* special folders */
+    IDS_DESKTOP "سطح المكتب"
+    IDS_MYCOMPUTER "هذا الكمبيوتر"
+    IDS_RECYCLEBIN_FOLDER_NAME "سلة المحذوفات"
+    IDS_CONTROLPANEL "لوحة التحكم"
+    IDS_ADMINISTRATIVETOOLS "الأدوات الإدارية"
+
+    /* special folders descriptions */
+    IDS_ADMINISTRATIVETOOLS_DESCRIPTION "تكوين الإعدادات الإدارية للكمبيوتر."
+    IDS_FOLDER_OPTIONS_DESCRIPTION "تخصيص عرض الملفات والمجلدات وتغيير اقترانات الملفات."
+    IDS_FONTS_DESCRIPTION "إضافة الخطوط وتغييرها وإدارتها على الكمبيوتر."
+    IDS_PRINTERS_DESCRIPTION "يعرض الطابعات وطابعات الفاكس المثبتة ويساعدك على إضافة طابعات جديدة."
+
+    /* About shell dialog version string */
+    IDS_ABOUT_VERSION_STRING "الإصدار %S (%S)"
+
+    /* context menus */
+    IDS_VIEW_LARGE "رموز &كبيرة"
+    IDS_VIEW_SMALL "رموز &صغيرة"
+    IDS_VIEW_LIST "&قائمة"
+    IDS_VIEW_DETAILS "&تفاصيل"
+    IDS_SELECT "تحديد"
+    IDS_OPEN "فتح"
+    IDS_CREATELINK "إنشاء ا&رتباط"
+    IDS_COPY "&نسخ"
+    IDS_DELETE "حذف"
+    IDS_PROPERTIES "خصائص" //FIXME: 3rd: must be changed to &R for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_PROPERTIES. This will free &P for 4th step for &Paste
+    IDS_CUT "&قص" //FIXME: 1st: This must be changed FIRST to &T for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). It must match IDM_CUT and is already offsync.
+    IDS_RESTORE "استعادة"
+    IDS_FORMATDRIVE "تهيئة..."
+    IDS_RENAME "إعادة تسمية" //FIXME: 2nd: This must be changed to &M for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_RENAME. This will free &R for P&roperties.
+    IDS_PASTE "لصق" //FIXME: 4th: must be changed to &P for all en-US,en-gb,ja-JP,ko-KO,3xChinese (and yet undecided langs). In-sync with IDM_INSERT.
+    IDS_EJECT "إخراج"
+    IDS_DISCONNECT "قطع الاتصال"
+    IDS_OPENFILELOCATION "فتح موقع ال&ملف"
+    IDS_SENDTO_MENU "إر&سال إلى"
+    IDS_COPYASPATHMENU "نسخ كمسار"
+
+    IDS_MOVEERRORTITLE "خطأ في نقل الملف أو المجلد"
+    IDS_COPYERRORTITLE "خطأ في نسخ الملف أو المجلد"
+    IDS_MOVEERRORSAMEFOLDER "لا يمكن نقل '%s': المجلد الوجهة هو نفسه المجلد المصدر."
+    IDS_MOVEERRORSAME "لا يمكن نقل '%s': اسما الملف المصدر والوجهة متطابقان."
+    IDS_COPYERRORSAME "لا يمكن نسخ '%s': اسما الملف المصدر والوجهة متطابقان."
+    IDS_MOVEERRORSUBFOLDER "لا يمكن نقل '%s': المجلد الوجهة مجلد فرعي من المجلد المصدر."
+    IDS_COPYERRORSUBFOLDER "لا يمكن نسخ '%s': المجلد الوجهة مجلد فرعي من المجلد المصدر."
+    IDS_MOVEERROR "لا يمكن نقل '%s': %s"
+    IDS_COPYERROR "لا يمكن نسخ '%s': %s"
+
+    IDS_CREATEFILE_DENIED "تعذّر إنشاء الملف %1"
+    IDS_CREATEFILE_CAPTION "خطأ في إنشاء الملف"
+    IDS_CREATEFOLDER_DENIED "تعذّر إنشاء المجلد '%1'"
+    IDS_CREATEFOLDER_CAPTION "تعذّر إنشاء المجلد"
+    IDS_DELETEITEM_CAPTION "تأكيد حذف الملف"
+    IDS_DELETEFOLDER_CAPTION "تأكيد حذف المجلد"
+    IDS_DELETEITEM_TEXT "هل تريد بالتأكيد حذف '%1'؟"
+    IDS_DELETEMULTIPLE_TEXT "هل تريد بالتأكيد حذف هذه العناصر وعددها %1؟"
+    IDS_DELETESELECTED_TEXT "هل تريد بالتأكيد حذف العناصر المحددة؟"
+    IDS_TRASHITEM_TEXT "هل تريد بالتأكيد إرسال '%1' إلى سلة المحذوفات؟"
+    IDS_TRASHFOLDER_TEXT "هل تريد بالتأكيد إرسال '%1' وكل محتوياته إلى سلة المحذوفات؟"
+    IDS_TRASHMULTIPLE_TEXT "هل تريد بالتأكيد إرسال هذه العناصر وعددها %1 إلى سلة المحذوفات؟"
+    IDS_CANTTRASH_TEXT "لا يمكن إرسال العنصر '%1' إلى سلة المحذوفات. هل تريد حذفه بدلاً من ذلك؟"
+    IDS_OVERWRITEFILE_TEXT "يحتوي هذا المجلد بالفعل على ملف باسم '%1'.\n\nهل تريد استبداله؟"
+    IDS_OVERWRITEFILE_CAPTION "تأكيد الكتابة فوق الملف"
+    IDS_OVERWRITEFOLDER_TEXT "يحتوي هذا المجلد بالفعل على مجلد باسم '%1'.\n\nإذا كانت للملفات الموجودة في المجلد الوجهة نفس أسماء الملفات الموجودة في\nالمجلد المحدد فسيتم استبدالها. هل لا تزال تريد نقل المجلد\nأو نسخه؟"
+
+    IDS_FILEOOP_COPYING "جارٍ النسخ..."
+    IDS_FILEOOP_MOVING "جارٍ النقل..."
+    IDS_FILEOOP_DELETING "جارٍ الحذف..."
+    IDS_FILEOOP_FROM_TO "من %1 إلى %2"
+    IDS_FILEOOP_FROM "من %1"
+    IDS_FILEOOP_PREFLIGHT "فحص أولي"
+
+    /* message box strings */
+    IDS_RESTART_TITLE "إعادة التشغيل"
+    IDS_RESTART_PROMPT "هل تريد إعادة تشغيل النظام؟"
+    IDS_SHUTDOWN_TITLE "إيقاف التشغيل"
+    IDS_SHUTDOWN_PROMPT "هل تريد إيقاف التشغيل؟"
+
+    /* Format Dialog Strings */
+    IDS_FORMAT_TITLE "تهيئة القرص المحلي"
+    IDS_FORMAT_WARNING "تحذير: ستؤدي التهيئة إلى مسح كل البيانات الموجودة على هذا القرص.\nلتهيئة القرص، انقر فوق موافق. للإنهاء، انقر فوق إلغاء الأمر."
+    IDS_FORMAT_COMPLETE "اكتملت التهيئة."
+
+    /* Warning format system drive dialog strings */
+    IDS_NO_FORMAT_TITLE "لا يمكن تهيئة وحدة التخزين هذه"
+    IDS_NO_FORMAT "لا يمكن تهيئة وحدة التخزين هذه! فهي تحتوي على ملفات نظام مهمة لتشغيل LiberNT."
+
+    /* Run File dialog */
+    IDS_RUNDLG_ERROR "تعذّر عرض مربع الحوار تشغيل ملف (خطأ داخلي)"
+    IDS_RUNDLG_BROWSE_ERROR "تعذّر عرض مربع الحوار استعراض (خطأ داخلي)"
+    IDS_RUNDLG_BROWSE_CAPTION "استعراض"
+    IDS_RUNDLG_BROWSE_FILTER "الملفات القابلة للتنفيذ (*.exe)\0*.exe\0كل الملفات (*.*)\0*.*\0"
+
+    /* Shortcut property sheet */
+    IDS_SHORTCUT_RUN_NORMAL "نافذة عادية"
+    IDS_SHORTCUT_RUN_MIN "مصغّرة"
+    IDS_SHORTCUT_RUN_MAX "مكبّرة"
+
+    /* Shell folder path default values. See also: dll/win32/userenv/lang */
+    IDS_PROGRAMS "Start Menu\\Programs"
+    IDS_PERSONAL "Documents"
+    IDS_FAVORITES "Favorites"
+    IDS_STARTUP "Start Menu\\Programs\\Startup"
+    IDS_RECENT "Recent"
+    IDS_SENDTO "SendTo"
+    IDS_STARTMENU "Start Menu"
+    IDS_MYMUSIC "My Music"
+    IDS_MYVIDEO "My Videos"
+    IDS_DESKTOPDIRECTORY "Desktop"
+    IDS_NETHOOD "NetHood"
+    IDS_TEMPLATES "Templates"
+    IDS_APPDATA "Application Data"
+    IDS_PRINTHOOD "PrintHood"
+    IDS_LOCAL_APPDATA "Local Settings\\Application Data"
+    IDS_INTERNET_CACHE "Local Settings\\Temporary Internet Files"
+    IDS_COOKIES "Cookies"
+    IDS_HISTORY "Local Settings\\History"
+    IDS_PROGRAM_FILES "Program Files"
+    IDS_MYPICTURES "My Pictures"
+    IDS_PROGRAM_FILES_COMMON "Program Files\\Common Files"
+    IDS_COMMON_DOCUMENTS "Documents"
+    IDS_ADMINTOOLS "Start Menu\\Programs\\Administrative Tools"
+    IDS_COMMON_MUSIC "Documents\\My Music"
+    IDS_COMMON_PICTURES "Documents\\My Pictures"
+    IDS_COMMON_VIDEO "Documents\\My Videos"
+    IDS_CDBURN_AREA "Local Settings\\Application Data\\Microsoft\\CD Burning"
+    IDS_NETWORKPLACE "Network"
+
+    IDS_NEWFOLDER "مجلد جديد"
+    IDS_NEWITEMFORMAT "%s جديد"
+
+    IDS_DRIVE_FIXED "القرص المحلي"
+    IDS_DRIVE_CDROM "محرك الأقراص المضغوطة"
+    IDS_DRIVE_NETWORK "قرص الشبكة"
+    IDS_DRIVE_FLOPPY "قرص مرن 3.5"
+    IDS_DRIVE_REMOVABLE "قرص قابل للإزالة"
+    IDS_FS_UNKNOWN "غير معروف"
+    IDS_FOLDER_DOWNLOADS "التنزيلات"
+    IDS_FOLDER_MUSIC "الموسيقى"
+    IDS_FOLDER_PICTURES "الصور"
+    IDS_FOLDER_VIDEOS "مقاطع الفيديو"
+
+    /* Open With */
+    IDS_OPEN_WITH "فتح باستخدام"
+    IDS_OPEN_WITH_CHOOSE "اختيار برنامج..."
+    IDS_OPEN_WITH_RECOMMENDED "البرامج الموصى بها:"
+    IDS_OPEN_WITH_OTHER "برامج أخرى:"
+
+    IDS_SHELL_ABOUT_AUTHORS "ال&مؤلفون"
+    IDS_SHELL_ABOUT_BACK "< ال&سابق"
+    FCIDM_SHVIEW_NEW "&جديد" /* A menu item with an ampersand */
+    FCIDM_SHVIEW_NEWFOLDER "م&جلد جديد"
+    FCIDM_SHVIEW_NEWLINK "ا&رتباط جديد"
+    IDS_FOLDER_OPTIONS "خيارات المجلد"
+    IDS_TASKBAR_OPTIONS "شريط المهام وقائمة البدء"
+    IDS_TASKBAR_OPTIONS_INFOTIP "تخصيص قائمة البدء وشريط المهام، مثل أنواع العناصر التي يتم عرضها وطريقة ظهورها."
+    IDS_RECYCLEBIN_LOCATION "موقع سلة المحذوفات"
+    IDS_RECYCLEBIN_DISKSPACE "المساحة المتوفرة"
+    IDS_EMPTY_BITBUCKET "إفراغ سلة المحذوفات"
+    IDS_PICK_ICON_TITLE "اختيار رمز"
+    IDS_PICK_ICON_FILTER "ملفات الرموز (*.ico, *.icl, *.exe, *.dll)\0*.ico;*.icl;*.exe;*.dll\0كل الملفات (*.*)\0*.*\0"
+    IDS_OPEN_WITH_FILTER "الملفات القابلة للتنفيذ (*.exe)\0*.exe\0كل الملفات (*.*)\0*.*\0"
+
+    IDS_CANTLOCKVOLUME "تعذّر تأمين وحدة التخزين (رمز الخطأ: %lu)."
+    IDS_CANTDISMOUNTVOLUME "تعذّر إلغاء تحميل وحدة التخزين (رمز الخطأ: %lu)."
+    IDS_CANTEJECTMEDIA "تعذّر إخراج الوسائط (رمز الخطأ: %lu)."
+    IDS_CANTSHOWPROPERTIES "تعذّر عرض الخصائص (رمز الخطأ: %lu)."
+    IDS_CANTDISCONNECT "تعذّر قطع الاتصال (رمز الخطأ: %lu)."
+    IDS_NONE "(بلا)"
+
+    IDS_EXPAND "&توسيع"
+    IDS_COLLAPSE "&طي"
+
+    /* Friendly File Type Names */
+    IDS_DIRECTORY "مجلد"
+    IDS_BAT_FILE "ملف دفعي لـ LiberNT"
+    IDS_CMD_FILE "برنامج نصي للأوامر لـ LiberNT"
+    IDS_COM_FILE "تطبيق DOS"
+    IDS_CPL_FILE "عنصر لوحة التحكم"
+    IDS_CUR_FILE "مؤشر"
+    IDS_DB__FILE "ملف قاعدة بيانات"
+    IDS_DLL_FILE "ملحق تطبيق"
+    IDS_DRV_FILE "برنامج تشغيل جهاز"
+    IDS_EFI_FILE "ملف تنفيذي لواجهة البرامج الثابتة القابلة للتوسعة"
+    IDS_EXE_FILE "تطبيق"
+    IDS_NLS_FILE "ملف دعم اللغات الوطنية"
+    IDS_OCX_FILE "عنصر تحكم ActiveX"
+    IDS_TLB_FILE "مكتبة أنواع"
+    IDS_FON_FILE "ملف خط"
+    IDS_TTF_FILE "ملف خط TrueType"
+    IDS_OTF_FILE "ملف خط OpenType"
+    IDS_HLP_FILE "ملف تعليمات"
+    IDS_ICO_FILE "رمز"
+    IDS_INI_FILE "إعدادات التكوين"
+    IDS_LNK_FILE "اختصار"
+    IDS_NT__FILE "ملف تكوين NT DOS32"
+    IDS_PIF_FILE "ملف معلومات برنامج NT VDM"
+    IDS_SCR_FILE "شاشة توقف"
+    IDS_SYS_FILE "ملف نظام"
+    IDS_VXD_FILE "برنامج تشغيل جهاز ظاهري"
+    IDS_ANY_FILE "ملف %s"
+
+    IDS_OPEN_VERB "&فتح"
+    IDS_EXPLORE_VERB "ا&ستكشاف"
+    IDS_RUNAS_VERB "تشغيل كـ..."
+    IDS_EDIT_VERB "تحرير"
+    IDS_FIND_VERB "بحث"
+    IDS_PRINT_VERB "طباعة"
+    IDS_CMD_VERB "موجه الأوامر هنا"
+
+    IDS_MULTIPLETYPES   "أنواع متعددة"
+    IDS_VARIOUSFOLDERS  "مجلدات متنوعة"
+    IDS_FILE_FOLDER "%u ملفات، %u مجلدات"
+
+    IDS_PRINTERS "الطابعات"
+    IDS_FONTS "الخطوط"
+    IDS_INSTALLNEWFONT "تثبيت خط جديد..."
+
+    IDS_DEFAULT_CLUSTER_SIZE "حجم التخصيص الافتراضي"
+    IDS_COPY_OF "نسخة من"
+
+    IDS_SHLEXEC_NOASSOC "لا يوجد برنامج LiberNT مكوّن لفتح هذا النوع من الملفات."
+
+    IDS_FILE_DETAILS "تفاصيل الملحق '%s'"
+    IDS_FILE_DETAILSADV "الملفات ذات الملحق '%s' من النوع '%s'. لتغيير الإعدادات التي تؤثر على كل ملفات '%s'، انقر فوق خيارات متقدمة."
+    IDS_FILE_TYPES "أنواع الملفات"
+    IDS_COLUMN_EXTENSION "الملحقات"
+
+    IDS_BYTES_FORMAT "بايت"
+    IDS_UNKNOWN_APP "تطبيق غير معروف"
+    IDS_EXE_DESCRIPTION "الوصف:"
+
+    IDS_MENU_EMPTY "(فارغ)"
+    IDS_OBJECTS "%d من الكائنات"
+    IDS_OBJECTS_SELECTED "%d من الكائنات المحددة"
+
+    IDS_SEARCH_BROWSEITEM "استعراض..."
+
+    IDS_RECYCLE_CLEANER_DISPLAYNAME "سلة المحذوفات"
+    IDS_RECYCLE_CLEANER_DESCRIPTION "تحتوي سلة المحذوفات على الملفات التي حذفتها من الكمبيوتر. لا تتم إزالة هذه الملفات نهائيًا حتى تُفرغ سلة المحذوفات."
+    IDS_RECYCLE_CLEANER_BUTTON_TEXT "&عرض الملفات"
+
+    IDS_TITLE_MYCOMP "هذا الكمبيوتر"
+    IDS_TITLE_MYNET "الشبكة"
+    IDS_TITLE_BIN_1 "سلة المحذوفات (ممتلئة)"
+    IDS_TITLE_BIN_0 "سلة المحذوفات (فارغة)"
+
+    IDS_ADVANCED_FOLDER "الملفات والمجلدات"
+    IDS_ADVANCED_NET_CRAWLER "البحث تلقائيًا عن مجلدات الشبكة والطابعات"
+    IDS_ADVANCED_FOLDER_SIZE_TIP "عرض معلومات حجم الملف في تلميحات المجلد"
+    IDS_ADVANCED_FRIENDLY_TREE "عرض طريقة عرض بسيطة للمجلدات في قائمة المجلدات في المستكشف"
+    IDS_ADVANCED_WEB_VIEW_BARRICADE "عرض محتويات مجلدات النظام"
+    IDS_ADVANCED_SHOW_FULL_PATH_ADDRESS "عرض المسار الكامل في شريط العناوين"
+    IDS_ADVANCED_SHOW_FULL_PATH "عرض المسار الكامل في شريط العنوان"
+    IDS_ADVANCED_DISABLE_THUMB_CACHE "عدم تخزين الصور المصغرة مؤقتًا"
+    IDS_ADVANCED_HIDDEN "الملفات والمجلدات المخفية"
+    IDS_ADVANCED_DONT_SHOW_HIDDEN "عدم إظهار الملفات والمجلدات المخفية"
+    IDS_ADVANCED_SHOW_HIDDEN "إظهار الملفات والمجلدات المخفية"
+    IDS_ADVANCED_HIDE_FILE_EXT "إخفاء ملحقات أنواع الملفات المعروفة"
+    IDS_ADVANCED_SUPER_HIDDEN "إخفاء ملفات نظام التشغيل المحمية (مستحسن)"
+    IDS_ADVANCED_DESKTOP_PROCESS "تشغيل نوافذ المجلدات في عملية منفصلة"
+    IDS_ADVANCED_CLASSIC_VIEW_STATE "تذكر إعدادات العرض لكل مجلد"
+    IDS_ADVANCED_PERSIST_BROWSERS "استعادة نوافذ المجلدات السابقة عند تسجيل الدخول"
+    IDS_ADVANCED_CONTROL_PANEL_IN_MY_COMPUTER "إظهار لوحة التحكم في الكمبيوتر"
+    IDS_ADVANCED_SHOW_COMP_COLOR "إظهار ملفات NTFS المشفرة أو المضغوطة بالألوان"
+    IDS_ADVANCED_SHOW_INFO_TIP "إظهار وصف منبثق لعناصر المجلدات وسطح المكتب"
+    IDS_ADVANCED_DISPLAY_FAVORITES "عرض المفضلة"
+    IDS_ADVANCED_DISPLAY_LOG_OFF "عرض تسجيل الخروج"
+    IDS_ADVANCED_EXPAND_CONTROL_PANEL "توسيع لوحة التحكم"
+    IDS_ADVANCED_EXPAND_MY_DOCUMENTS "توسيع المستندات"
+    IDS_ADVANCED_EXPAND_PRINTERS "توسيع الطابعات"
+    IDS_ADVANCED_EXPAND_MY_PICTURES "توسيع الصور"
+    IDS_ADVANCED_EXPAND_NET_CONNECTIONS "توسيع اتصالات الشبكة"
+    IDS_ADVANCED_DISPLAY_RUN "عرض تشغيل"
+    IDS_ADVANCED_DISPLAY_ADMINTOOLS "عرض الأدوات الإدارية"
+    IDS_ADVANCED_SMALL_START_MENU "إظهار رموز صغيرة في قائمة البدء"
+
+    IDS_VISEFFECT_DRAGFULL "إظهار محتويات النافذة أثناء السحب"
+    IDS_VISEFFECT_FONTSMOOTHING "تنعيم حواف خطوط الشاشة"
+    IDS_VISEFFECT_LISTVIEWSHADOW "استخدام الظلال لتسميات الرموز على سطح المكتب"
+
+    IDS_NEWEXT_ADVANCED_LEFT "<< &خيارات متقدمة"
+    IDS_NEWEXT_ADVANCED_RIGHT "&خيارات متقدمة >>"
+    IDS_NEWEXT_NEW "<جديد>"
+    IDS_NEWEXT_SPECIFY_EXT "يجب تحديد ملحق."
+    IDS_NEWEXT_ALREADY_ASSOC "الملحق %s مقترن بالفعل بنوع الملف %s. هل تريد إلغاء اقتران %s بـ %s وإنشاء نوع ملف جديد له؟"
+    IDS_NEWEXT_EXT_IN_USE "الملحق قيد الاستخدام"
+
+    IDS_REMOVE_EXT "إذا أزلت ملحق اسم ملف مسجلاً، فلن تتمكن من فتح الملفات ذات هذا الملحق بالنقر المزدوج فوق رموزها.\n\nهل تريد بالتأكيد إزالة هذا الملحق؟"
+    IDS_SPECIFY_ACTION "يجب تحديد إجراء."
+    IDS_INVALID_PROGRAM "تعذّر العثور على البرنامج المحدد. تأكد من صحة اسم الملف والمسار."
+    IDS_REMOVE_ACTION "هل تريد بالتأكيد إزالة هذا الإجراء؟"
+    IDS_ACTION_EXISTS "الإجراء '%s' مسجل بالفعل لنوع الملف هذا. أدخل اسمًا مختلفًا وحاول مرة أخرى."
+    IDS_EXE_FILTER "البرامج\0*.exe\0كل الملفات\0*.*\0"
+    IDS_EDITING_ACTION "تحرير الإجراء للنوع:"
+    IDS_NO_ICONS "لا يحتوي الملف '%s' على رموز.\n\nاختر رمزًا من القائمة أو حدد ملفًا مختلفًا."
+    IDS_FILE_NOT_FOUND "تعذّر العثور على الملف '%s'."
+    IDS_LINK_INVALID "تم تغيير العنصر '%s' الذي يشير إليه هذا الاختصار أو نقله، لذا لن يعمل هذا الاختصار بشكل صحيح بعد الآن."
+    IDS_COPYTOMENU "نسخ إلى م&جلد..."
+    IDS_COPYTOTITLE "حدد المكان الذي تريد نسخ '%s' إليه. ثم انقر فوق الزر نسخ."
+    IDS_COPYITEMS "نسخ العناصر"
+    IDS_COPYBUTTON "نسخ"
+    IDS_MOVETOMENU "ن&قل إلى مجلد..."
+    IDS_MOVETOTITLE "حدد المكان الذي تريد نقل '%s' إليه. ثم انقر فوق الزر نقل."
+    IDS_MOVEITEMS "نقل العناصر"
+    IDS_MOVEBUTTON "نقل"
+
+    IDS_SYSTEMFOLDER "مجلد النظام"
+
+END
+
+STRINGTABLE
+BEGIN
+    IDS_FILE_EXPLORER "مستكشف الملفات"
+    IDS_SEARCHBAND_COMMAND "بحث"
+    IDS_FOLDERSHORTCUT_TYPE "اختصار مجلد"
+END

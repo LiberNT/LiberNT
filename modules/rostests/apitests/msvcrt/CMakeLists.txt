@@ -8,22 +8,92 @@ endif()
 
 list(APPEND SOURCE_CRT_TESTS
     ../crt/_finite.c
+    ../crt/_i64toa.c
+    ../crt/isascii.c
+    ../crt/isctype.c
+    ../crt/_ismbcsymbol.c
     ../crt/_isnan.c
+    ../crt/_mbsntcnt.c
+    ../crt/_mbctocase.c
+    ../crt/_mbsspn.c
+    ../crt/_mbscspn.c
+    ../crt/_mbsrev.c
+    ../crt/_mbschr.c
+    ../crt/_mbslen.c
+    ../crt/_mbsnlen.c
+    ../crt/_mbsnbcmp.c
+    ../crt/_mbsnextc.c
+    ../crt/_mbsnicmp.c
+    ../crt/_mbsdec.c
+    ../crt/_mbsncpy.c
+    ../crt/_mbcsjis.c
+    ../crt/_mbbconv.c
+    ../crt/_mbclen.c
+    ../crt/_mbscoll.c
+    ../crt/_mbstok.c
+    ../crt/_ismbclegal.c
+    ../crt/_ismbckana.c
+    ../crt/_ismbcdigit.c
+    ../crt/_ismbcalnum.c
+    ../crt/_ismbclower.c
+    ../crt/_ismbcspace.c
+    ../crt/_ismbcupper.c
+    ../crt/_ismbcprint.c
+    ../crt/_ismbcgraph.c
+    ../crt/_ismbcpunct.c
+    ../crt/_mbsnbcpy_s.c
+    ../crt/_mbsncoll.c
     ../crt/_mbsnbcat.c
+    ../crt/_mbsnbset.c
+    ../crt/_mbsnbcpy.c
     ../crt/_mbsncat.c
+    ../crt/_mbscat_s.c
+    ../crt/_mbscpy_s.c
+    ../crt/_mbscase_s.c
+    ../crt/_mbsnset.c
+    ../crt/_mbsset.c
+    ../crt/_mbscmp.c
+    ../crt/_mbccpy.c
+    ../crt/_ismbcalpha.c
     ../crt/_mbsncmp.c
+    ../crt/_mbsncoll_l.c
+    ../crt/_mbsrchr.c
+    ../crt/_mbscat.c
+    ../crt/_mbscpy.c
+    ../crt/_mbsnbicoll.c
+    ../crt/_mbspbrk.c
+    ../crt/_mbsnbcoll.c
     ../crt/_mbsstr.c
+    ../crt/_mbslwrupr.c
+    ../crt/_mbsnbicmp.c
+    ../crt/_strnset_s.c
+    ../crt/_memicmp.c
+    ../crt/_mbsicmp.c
+    ../crt/_read.c
+    ../crt/_mbsnbcat_s.c
+    ../crt/_ismbbclass.c
     ../crt/_snprintf.c
     ../crt/_snwprintf.c
     ../crt/_stricmp.c
+    ../crt/_strerror_s.c
+    ../crt/underscore_case.c
     ../crt/_strlwr.c
     ../crt/_strnicmp.c
+    ../crt/_strset_s.c
+    ../crt/_umask_s.c
+    ../crt/_lsearch_s.c
+    ../crt/_chvalidator.c
+    ../crt/_mbsncpy_s.c
+    ../crt/_mbsninc_l.c
+    ../crt/_strnset.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
     ../crt/_vsnprintf.c
     ../crt/_vsnwprintf.c
     ../crt/_wcsicmp.c
+    ../crt/__wcsncnt.c
+    ../crt/__wcserror_s.c
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c
@@ -32,6 +102,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/asin.c
     ../crt/atan.c
     ../crt/atexit.c
+    ../crt/caseconv_input.c
     ../crt/ceil.c
     ../crt/cos.c
     ../crt/crtdata.c
@@ -39,6 +110,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/fabs.c
     ../crt/floor.c
     ../crt/fmod.c
+    frexp.c
     ../crt/log.c
     ../crt/log10.c
     ../crt/mbstowcs.c
@@ -55,9 +127,16 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/tan.c
+    ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
     ../crt/wctomb.c
+    ../crt/_mbstrnlen.c
+    ../crt/_mbsstr_l.c
+    ../crt/_mbsset_s.c
+    ../crt/_mbsnset_s.c
+    ../crt/_mbsnbset_s.c
+    ../crt/_mbsncat_s.c
 )
 
 if(ARCH STREQUAL "i386")
@@ -88,11 +167,15 @@ add_asm_files(crt_asm ${ASM_SOURCE_CRT_TESTS})
 list(APPEND SOURCE
     ${SOURCE_CRT_TESTS}
     ${crt_asm}
+    _set_FMA3_enable.c
     CommandLine.c
     ExitFlush.c
+    Msvcr120Errno.c
     ieee.c
+    legacy_exports.c
     onexit_export.c
     popen.c
+    ProcessHeap.c
     splitpath.c
     testlist.c)
 

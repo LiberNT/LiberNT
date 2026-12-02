@@ -149,29 +149,22 @@ TDI_STATUS InfoTdiQueryGetIFInfo(PVOID Context,
                                  PNDIS_BUFFER Buffer,
                                  PUINT BufferSize);
 
+TDI_STATUS InfoTdiQueryGetTcpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize);
+TDI_STATUS InfoTdiQueryGetUdpStatistics(PNDIS_BUFFER Buffer,
+                                        PUINT BufferSize);
+
 TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
                                       PIP_INTERFACE IF,
 				      PNDIS_BUFFER Buffer,
 				      PUINT BufferSize );
 
-TDI_STATUS InfoTdiQueryGetTcpStats( PNDIS_BUFFER Buffer,
-                                    PUINT BufferSize );
-
-TDI_STATUS InfoTdiQueryGetUdpStats( PNDIS_BUFFER Buffer,
-                                    PUINT BufferSize );
-
 TDI_STATUS InfoTdiQueryGetIcmpStats( PNDIS_BUFFER Buffer,
                                      PUINT BufferSize );
 
-/* Packet counters maintained by the IP/ICMP/UDP paths; TCP counters live in
- * lwIP's lwip_stats.mib2 (MIB2_STATS). Incremented under DISPATCH_LEVEL, so
- * all updates go through the atomic macro; readers copy the fields directly. */
+/* System-wide IPv4 counters, updated on the send and receive paths. */
 extern IPSNMPInfo IPSnmpStats;
-extern MIBICMPINFO IcmpSnmpStats;
-extern ULONG UdpInDatagrams;
-extern ULONG UdpNoPorts;
-extern ULONG UdpInErrors;
-extern ULONG UdpOutDatagrams;
+extern MIB_ICMP_EX IcmpSnmpStats;
 
 #define TCPIP_STATS_INC(Field) (void)InterlockedIncrement((PLONG)&(Field))
 

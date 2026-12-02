@@ -92,7 +92,7 @@ CheckTraverse(
 
 START_TEST(ObTraverse)
 {
-    SID_IDENTIFIER_AUTHORITY WorldAuthority = SECURITY_WORLD_SID_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY WorldAuthority = { SECURITY_WORLD_SID_AUTHORITY };
     UCHAR AclBuffer[64];
     PACL Acl = (PACL)AclBuffer;
     SECURITY_DESCRIPTOR Descriptor;

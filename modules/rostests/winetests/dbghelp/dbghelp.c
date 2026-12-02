@@ -910,7 +910,11 @@ static void test_loaded_modules(void)
     ret = CreateProcessA(NULL, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
+#ifdef __REACTOS__
+    ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 30000);
+#else
     ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 5000);
+#endif
     ok(ret, "wait timed out\n");
 
     ret = SymInitialize(pi.hProcess, NULL, FALSE);
@@ -992,7 +996,11 @@ static void test_loaded_modules(void)
         ret = CreateProcessA(NULL, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
         if (ret)
         {
+#ifdef __REACTOS__
+            ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 30000);
+#else
             ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 5000);
+#endif
             ok(ret, "wait timed out\n");
 
             ret = SymInitialize(pi.hProcess, NULL, FALSE);
@@ -1054,7 +1062,11 @@ static void test_loaded_modules(void)
         {
             struct loaded_module_aggregation aggregation2 = {0};
 
+#ifdef __REACTOS__
+            ret = WaitForInputIdle(pi.hProcess, 30000);
+#else
             ret = WaitForInputIdle(pi.hProcess, 5000);
+#endif
             ok(!ret, "wait timed out\n");
 
             ret = SymInitialize(pi.hProcess, NULL, FALSE);

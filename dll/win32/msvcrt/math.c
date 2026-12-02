@@ -78,6 +78,10 @@ static MSVCRT_matherr_func MSVCRT_default_matherr_func = NULL;
 BOOL sse2_supported;
 static BOOL sse2_enabled;
 
+#if defined(__REACTOS__) && defined(CRTMATH_FMA3) && _MSVCR_VER>=120
+int __cdecl __acrt_initialize_fma3(void);
+#endif
+
 void msvcrt_init_math( void *module )
 {
     sse2_supported = IsProcessorFeaturePresent( PF_XMMI64_INSTRUCTIONS_AVAILABLE );
@@ -85,6 +89,9 @@ void msvcrt_init_math( void *module )
     sse2_enabled = FALSE;
 #else
     sse2_enabled = sse2_supported;
+#endif
+#if defined(__REACTOS__) && defined(CRTMATH_FMA3) && _MSVCR_VER>=120
+    __acrt_initialize_fma3();
 #endif
 }
 
@@ -201,7 +208,7 @@ int CDECL _get_FMA3_enable(void)
 }
 # endif
 
-# if _MSVCR_VER>=120
+# if _MSVCR_VER>=120 && !(defined(__REACTOS__) && defined(CRTMATH_FMA3))
 /*********************************************************************
  *      _set_FMA3_enable (MSVCR120.@)
  */
@@ -422,6 +429,26 @@ double CDECL MSVCRT_exp( double x )
 #endif
 
 extern short CDECL _dclass(double x);
+
+double CDECL MSVCRT_frexp( double x, int *exp )
+{
+    short classify = _dclass( x );
+
+    if (classify == FP_ZERO)
+    {
+        *exp = 0;
+        return 0.0;
+    }
+
+    if (classify == FP_INFINITE || classify == FP_NAN)
+    {
+        *exp = -1;
+        *_errno() = EDOM;
+        return classify == FP_NAN ? x : ret_nan( FALSE );
+    }
+
+    return frexp( x, exp );
+}
 
 static BOOL sqrt_validate( double *x, BOOL update_sw )
 {
@@ -3028,19 +3055,53 @@ float CDECL _scalbf(float num, __msvcrt_long power)
  */
 double CDECL MSVCRT_remainder(double x, double y)
 {
+#ifdef __REACTOS__
+    if (sizeof(void *) == 8 && (isnan(x) || isnan(y) || isinf(x) || y == 0.0)) *_errno() = EDOM;
+#else
 #ifdef __x86_64__
     if (isnan(x) || isnan(y)) *_errno() = EDOM;
 #endif
+#endif
     return remainder(x, y);
 }
+
+#ifdef __REACTOS__
+/*********************************************************************
+ *      nexttoward (MSVCR120.@)
+ */
+double CDECL MSVCRT_nexttoward(double x, double y)
+{
+    double ret = nextafter(x, y);
+
+    if (!isnan(x) && !isnan(y) && !isinf(x) && !isnormal(ret))
+        *_errno() = ERANGE;
+    return ret;
+}
+
+/*********************************************************************
+ *      nexttowardf (MSVCR120.@)
+ */
+float CDECL MSVCRT_nexttowardf(float x, double y)
+{
+    float ret = nexttowardf(x, y);
+
+    if (!isnan(x) && !isnan(y) && !isinf(x) && !isnormal(ret))
+        *_errno() = ERANGE;
+    return ret;
+}
+#endif
 
 /*********************************************************************
  *      remainderf (MSVCR120.@)
  */
 float CDECL MSVCRT_remainderf(float x, float y)
 {
+#ifdef __REACTOS__
+    if (sizeof(void *) == 8 && (isnan(x) || isnan(y) || isinf(x) || y == 0.0f)) *_errno() = EDOM;
+#else
 #ifdef __x86_64__
     if (isnan(x) || isnan(y)) *_errno() = EDOM;
+#endif
 #endif
     return remainderf(x, y);
 }

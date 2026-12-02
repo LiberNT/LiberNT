@@ -1,0 +1,17 @@
+; PROJECT:     LiberNT
+; LICENSE:     See COPYING in the top-level directory
+; PURPOSE:     Register the Raspberry Pi LAN MAC updater service the way RpiLanPropertyChange.inf does
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","DisplayName",0x00000000,"Raspberry Pi Lan MAC Updater Service"
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","Description",0x00000000,"Update Lan MAC address according to registry setting"
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k netsvcs"
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange","RequiredPrivileges",0x00010000,"SeTcbPrivilege"
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange\Parameters","ServiceDll",0x00020000,"%SystemRoot%\System32\RpiLanPropertyChange.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\RpiLanPropertyChange\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"RpiLanPropertyChange"

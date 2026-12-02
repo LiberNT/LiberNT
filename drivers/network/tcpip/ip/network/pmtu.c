@@ -445,10 +445,7 @@ VOID ICMPSendDestinationUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket
     FakeAddrFile.Protocol = IPPROTO_ICMP;
     FakeAddrFile.TTL = 128;
     if (NT_SUCCESS(BuildRawIpPacket(&FakeAddrFile, &NewPacket, &IPPacket->SrcAddr, 0, &Source, 0, (PCHAR)Message, DataSize)))
-    {
-        IcmpCountOut(ICMP_TYPE_DEST_UNREACH);
         IPSendDatagram(&NewPacket, NCE);
-    }
 
     ExFreePoolWithTag(Message, PMTU_TAG);
     NBDereferenceNeighbor(NCE);

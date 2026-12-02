@@ -39,6 +39,7 @@ struct CabinetTab
     IConnectionPoint *ViewEvents;
     DWORD ViewEventsCookie;
     PIDLIST_ABSOLUTE Pidl;
+    UINT NavigationPending;
     PIDLIST_ABSOLUTE History[CABINET_MAX_HISTORY];
     int HistoryCount;
     int HistoryIndex;
@@ -83,6 +84,10 @@ public:
     HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
     BOOL TranslateAcceleratorMessage(MSG *msg);
 
+    BOOL IsReuseState(PCIDLIST_ABSOLUTE pidl);
+    BOOL IsReuseTarget(PCIDLIST_ABSOLUTE pidl);
+    void ActivateReuse();
+    void OnNavigationPending(IExplorerBrowser *browser);
     void OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnViewCreated(IExplorerBrowser *browser, IShellView *view);
@@ -137,6 +142,7 @@ private:
     void ShowSortMenu();
     void ShowViewMenu();
     void ShowMoreMenu();
+    BOOL ChangeViewWithWheel(IShellView *view, const MSG &msg);
     RECT MenuAnchor(CabinetCommand command);
     void LoadText(UINT id, LPWSTR buffer, int length);
     void CreateBands();
@@ -222,6 +228,7 @@ private:
     HWND m_FocusSave;
     RECT m_PanelRect;
     RECT m_ViewRect;
+    int m_ViewWheelDelta;
     RECT m_PaneRect;
     BOOL m_DetailsPane;
     BOOL m_PreviewPane;

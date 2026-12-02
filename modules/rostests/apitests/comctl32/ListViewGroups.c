@@ -573,3 +573,208 @@ START_TEST(ListViewGroups)
     TestMetrics();
     TestPaint();
 }
+
+static UINT TileChanging;
+static UINT TileChanged;
+static UINT TileRequests;
+static UINT *TileColumnsOutput;
+static INT *TileFormatsOutput;
+
+static LRESULT CALLBACK TileColumnParentProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NOTIFYFORMAT)
+        return NFR_UNICODE;
+    if (message == WM_NOTIFY)
+    {
+        NMHDR *header = (NMHDR *)lParam;
+        if (header->code == LVN_ITEMCHANGING)
+            TileChanging = ((NMLISTVIEW *)header)->uChanged;
+        else if (header->code == LVN_ITEMCHANGED)
+            TileChanged = ((NMLISTVIEW *)header)->uChanged;
+        else if (header->code == LVN_GETDISPINFOW)
+        {
+            LVITEMW *item = &((NMLVDISPINFOW *)header)->item;
+            ++TileRequests;
+            if ((item->mask & LVIF_COLUMNS) && item->cColumns >= 2 && item->puColumns)
+            {
+                ok(item->puColumns != TileColumnsOutput, "The callback received the caller's column buffer\n");
+                item->puColumns[0] = 3;
+                item->puColumns[1] = 1;
+                if ((item->mask & LVIF_COLFMT) && item->piColFmt)
+                {
+                    ok(item->piColFmt != TileFormatsOutput, "The callback received the caller's format buffer\n");
+                    item->piColFmt[0] = LVCFMT_FILL;
+                    item->piColFmt[1] = LVCFMT_LINE_BREAK;
+                }
+            }
+            item->cColumns = 2;
+        }
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+static void TestTileColumnNotifications(void)
+{
+    const WCHAR name[] = L"ListViewTileColumnParent";
+    WNDCLASSW cls = {0};
+    cls.lpfnWndProc = TileColumnParentProc;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = name;
+    ATOM registered = RegisterClassW(&cls);
+    ok(registered != 0, "Could not register the tile test parent\n");
+    if (!registered)
+        return;
+
+    HWND parent = CreateWindowW(name, L"Tile columns", WS_OVERLAPPED, 0, 0, 300, 300,
+                                NULL, NULL, cls.hInstance, NULL);
+    ok(parent != NULL, "Could not create the tile test parent\n");
+    if (parent)
+    {
+        HWND window = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | LVS_REPORT, 0, 0, 300, 300,
+                                    parent, NULL, cls.hInstance, NULL);
+        ok(window != NULL, "Could not create the list view\n");
+        if (window)
+        {
+            static const struct
+            {
+                UINT mask;
+                UINT capacity;
+                BOOL success;
+                UINT count;
+                UINT notifications;
+                BOOL written;
+            } queries[] =
+            {
+                {LVIF_COLUMNS | LVIF_COLFMT, 4, TRUE, 2, 1, TRUE},
+                {LVIF_COLUMNS | LVIF_COLFMT, 1, FALSE, 1, 1, FALSE},
+                {LVIF_COLUMNS, 0, FALSE, 0, 1, FALSE},
+                {LVIF_COLFMT, 4, TRUE, 4, 1, FALSE},
+                {LVIF_COLUMNS | LVIF_NORECOMPUTE, 4, TRUE, I_COLUMNSCALLBACK, 0, FALSE},
+            };
+            UINT columns[] = {2, 1};
+            INT formats[] = {LVCFMT_FILL, LVCFMT_LINE_BREAK};
+            UINT actual[] = {101, 102, 103, 104};
+            INT actualFormats[] = {201, 202, 203, 204};
+            LVITEMW item = {0};
+            LVTILEINFO tile = {sizeof(tile), 0, ARRAYSIZE(columns), columns, formats};
+
+            item.mask = LVIF_TEXT;
+            item.pszText = L"Tile";
+            ok_int((int)SendMessageW(window, LVM_INSERTITEMW, 0, (LPARAM)&item), 0);
+
+            TileChanging = TileChanged = 0;
+            ok_int((int)SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+            ok_hex(TileChanging, LVIF_COLUMNS | LVIF_COLFMT);
+            ok_hex(TileChanged, LVIF_COLUMNS);
+
+            tile.cbSize = LVTILEINFO_V5_SIZE;
+            columns[0] = 3;
+            ok_int((int)SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+            tile.cColumns = ARRAYSIZE(actual);
+            tile.puColumns = actual;
+            tile.piColFmt = actualFormats;
+            ok_int((int)SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&tile), TRUE);
+            ok_int(tile.cColumns, 2);
+            ok_int(actual[0], 3);
+            ok_int(actual[1], 1);
+            ok_int(actualFormats[0], 201);
+
+            item.mask = LVIF_COLUMNS;
+            item.cColumns = I_COLUMNSCALLBACK;
+            TileChanging = TileChanged = 0;
+            ok_int((int)SendMessageW(window, LVM_SETITEMW, 0, (LPARAM)&item), TRUE);
+            ok_hex(TileChanging, LVIF_COLUMNS);
+            ok_hex(TileChanged, LVIF_COLUMNS);
+
+            TileColumnsOutput = actual;
+            TileFormatsOutput = actualFormats;
+            for (UINT i = 0; i < ARRAYSIZE(queries); ++i)
+            {
+                actual[0] = 101;
+                actualFormats[0] = 201;
+                TileRequests = 0;
+                item.mask = queries[i].mask;
+                item.cColumns = queries[i].capacity;
+                item.puColumns = actual;
+                item.piColFmt = actualFormats;
+                ok_int((int)SendMessageW(window, LVM_GETITEMW, 0, (LPARAM)&item), queries[i].success);
+                ok_hex(item.cColumns, queries[i].count);
+                ok_int(TileRequests, queries[i].notifications);
+                ok_int(actual[0], queries[i].written ? 3 : 101);
+                ok_int(actualFormats[0], queries[i].written ? LVCFMT_FILL : 201);
+                ok_ptr(item.puColumns, actual);
+                ok_ptr(item.piColFmt, actualFormats);
+            }
+            TileColumnsOutput = NULL;
+            TileFormatsOutput = NULL;
+        }
+        DestroyWindow(parent);
+    }
+    UnregisterClassW(name, cls.hInstance);
+}
+
+START_TEST(ListViewTileColumns)
+{
+    InitCommonControls();
+    TestTileColumnNotifications();
+    HWND window = CreateList(LVS_REPORT);
+    ok(window != NULL, "Could not create the list view\n");
+    if (!window)
+        return;
+
+    UINT columns[] = {2, 1, 3};
+    int formats[] = {LVCFMT_WRAP, LVCFMT_FILL, LVCFMT_LINE_BREAK};
+    LVITEMW item = {0};
+    item.mask = LVIF_TEXT | LVIF_COLUMNS | LVIF_COLFMT;
+    item.pszText = L"Tile";
+    item.cColumns = ARRAYSIZE(columns);
+    item.puColumns = columns;
+    item.piColFmt = formats;
+    ok_int((int)SendMessageW(window, LVM_INSERTITEMW, 0, (LPARAM)&item), 0);
+
+    UINT actual[] = {101, 102, 103, 104};
+    int actualFormats[] = {201, 202, 203, 204};
+    LVTILEINFO result = {sizeof(result), 0, 1, actual, actualFormats};
+    SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&result);
+    ok_int(result.cColumns, 1);
+    ok_int(actual[0], 101);
+    ok_int(actualFormats[0], 201);
+
+    result.cColumns = ARRAYSIZE(actual);
+    SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&result);
+    ok_int(result.cColumns, 3);
+    ok_int(actual[0], 2);
+    ok_int(actual[1], 1);
+    ok_int(actual[2], 3);
+    ok_int(actual[3], 104);
+    ok_int(actualFormats[0], 0);
+    ok_int(actualFormats[1], LVCFMT_FILL);
+    ok_int(actualFormats[2], LVCFMT_LINE_BREAK);
+    ok_int(actualFormats[3], 204);
+
+    LVTILEINFO update = {sizeof(update), 0, 2, columns, formats};
+    columns[0] = 3;
+    columns[1] = 2;
+    ok(SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&update), "Could not set tile columns\n");
+    columns[0] = 1;
+
+    item.mask = LVIF_COLUMNS | LVIF_COLFMT;
+    item.cColumns = ARRAYSIZE(actual);
+    item.puColumns = actual;
+    item.piColFmt = actualFormats;
+    ok(SendMessageW(window, LVM_GETITEMW, 0, (LPARAM)&item), "Could not get tile columns through LVITEM\n");
+    ok_int(item.cColumns, 2);
+    ok_int(actual[0], 3);
+    ok_int(actual[1], 2);
+    ok_int(actualFormats[0], 0);
+    ok_int(actualFormats[1], LVCFMT_FILL);
+
+    update.cColumns = 0;
+    ok(SendMessageW(window, LVM_SETTILEINFO, 0, (LPARAM)&update), "Could not clear tile columns\n");
+    result.cColumns = ARRAYSIZE(actual);
+    SendMessageW(window, LVM_GETTILEINFO, 0, (LPARAM)&result);
+    ok_int(result.cColumns, 0);
+    ok_int(actual[0], 3);
+    ok_int(actualFormats[1], LVCFMT_FILL);
+    DestroyWindow(window);
+}

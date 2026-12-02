@@ -1,16 +1,19 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/pnp.idl ${REACTOS_SOURCE_DIR}/sdk/include/wine/plugplay.idl)
+add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/pnp.idl ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/pnpsw.idl ${REACTOS_SOURCE_DIR}/sdk/include/wine/plugplay.idl)
 spec2def(umpnpmgr.dll umpnpmgr.spec ADD_IMPORTLIB)
 
 add_library(umpnpmgr MODULE
+    eject.c
     event.c
     install.c
     listener.c
     rpcserver.c
+    swdevice.c
     umpnpmgr.c
     umpnpmgr.rc
     ${CMAKE_CURRENT_BINARY_DIR}/pnp_s.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pnpsw_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/plugplay_s.c
     ${CMAKE_CURRENT_BINARY_DIR}/umpnpmgr_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/umpnpmgr.def)

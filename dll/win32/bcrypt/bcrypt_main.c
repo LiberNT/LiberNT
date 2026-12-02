@@ -33,6 +33,9 @@
 
 #include "symcrypt.h"
 #include "wine/debug.h"
+#ifdef __REACTOS__
+#include "wine/list.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(bcrypt);
 
@@ -308,6 +311,7 @@ static inline ULONG len_from_bitlen( ULONG bitlen )
     return (bitlen + 7) / 8;
 }
 
+#ifndef __REACTOS__
 NTSTATUS WINAPI BCryptAddContextFunction( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func, ULONG pos )
 {
     FIXME( "%#lx, %s, %#lx, %s, %lu: stub\n", table, debugstr_w(ctx), iface, debugstr_w(func), pos );
@@ -334,6 +338,8 @@ NTSTATUS WINAPI BCryptRemoveContextFunctionProvider( ULONG table, const WCHAR *c
     FIXME( "%#lx, %s, %#lx, %s, %s: stub\n", table, debugstr_w(ctx), iface, debugstr_w(func), debugstr_w(provider) );
     return STATUS_NOT_IMPLEMENTED;
 }
+
+#endif
 
 static const WCHAR *context_table_name( ULONG table )
 {
@@ -2829,6 +2835,29 @@ static NTSTATUS export_symmetric_key( const struct key *key, const struct key *e
     return STATUS_NOT_IMPLEMENTED;
 }
 
+static BOOL key_is_rsa( const struct key *key )
+{
+    return key->alg_id == ALG_ID_RSA || key->alg_id == ALG_ID_RSA_SIGN;
+}
+
+static BOOL key_is_ecc( const struct key *key )
+{
+    switch (key->alg_id)
+    {
+    case ALG_ID_ECDH:
+    case ALG_ID_ECDH_P256:
+    case ALG_ID_ECDH_P384:
+    case ALG_ID_ECDH_P521:
+    case ALG_ID_ECDSA:
+    case ALG_ID_ECDSA_P256:
+    case ALG_ID_ECDSA_P384:
+    case ALG_ID_ECDSA_P521:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
 static NTSTATUS export_rsa_key( const struct key *key, UCHAR *output, ULONG output_len, ULONG flags, ULONG *ret_len )
 {
     BCRYPT_RSAKEY_BLOB *blob = (BCRYPT_RSAKEY_BLOB *)output;
@@ -2836,6 +2865,8 @@ static NTSTATUS export_rsa_key( const struct key *key, UCHAR *output, ULONG outp
     UINT64 pubexp;
     SIZE_T mod_size, pubexp_size = sizeof(pubexp), primes_sizes[2] = {};
     ULONG size, magic, num_primes = 0;
+
+    if (!key_is_rsa( key )) return STATUS_NOT_SUPPORTED;
 
     pubexp_size = SymCryptRsakeySizeofPublicExponent( key->a.rsa.handle, 0 );
     mod_size = SymCryptRsakeySizeofModulus( key->a.rsa.handle );
@@ -2916,9 +2947,12 @@ static DWORD get_ecc_magic( enum alg_id alg, BOOL private )
 static NTSTATUS export_ecc_key( const struct key *key, UCHAR *output, ULONG output_len, ULONG flags, ULONG *ret_len )
 {
     BCRYPT_ECCKEY_BLOB *blob = (BCRYPT_ECCKEY_BLOB *)output;
-    UINT32 pub_size = SymCryptEckeySizeofPublicKey( key->a.ecc.handle, SYMCRYPT_ECPOINT_FORMAT_XY ), priv_size = 0;
+    UINT32 pub_size, priv_size = 0;
     UCHAR *pub = (UCHAR *)(blob + 1), *priv = NULL;
     ULONG size, key_size = len_from_bitlen( key->a.bitlen );
+
+    if (!key_is_ecc( key )) return STATUS_NOT_SUPPORTED;
+    pub_size = SymCryptEckeySizeofPublicKey( key->a.ecc.handle, SYMCRYPT_ECPOINT_FORMAT_XY );
 
     size = sizeof(*blob) + key_size * 2;
     if (flags & KEY_EXPORT_FLAG_PRIVATE)
@@ -2950,6 +2984,8 @@ static NTSTATUS export_dsa_key( const struct key *key, UCHAR *output, ULONG outp
     UINT32 key_size = len_from_bitlen( key->a.bitlen ), priv_size = 0;
     UCHAR *prime, *generator, *pub, *priv = NULL;
     ULONG size;
+
+    if (key->alg_id != ALG_ID_DSA) return STATUS_NOT_SUPPORTED;
 
     size = sizeof(*blob) + key_size * 3;
     if (flags & KEY_EXPORT_FLAG_PRIVATE)
@@ -2991,6 +3027,8 @@ static NTSTATUS export_legacy_dsa_key( const struct key *key, UCHAR *output, ULO
     UINT32 key_size = len_from_bitlen( key->a.bitlen ), pub_size = 0, priv_size = 0;
     UCHAR *prime_p, *prime_q, *generator, *pub = NULL, *priv = NULL, *seed, *count;
     ULONG size;
+
+    if (key->alg_id != ALG_ID_DSA) return STATUS_NOT_SUPPORTED;
 
     if ((flags & KEY_EXPORT_FLAG_PRIVATE) && !(key->flags & KEY_FLAG_PRIVATE)) return STATUS_INVALID_PARAMETER;
 
@@ -3042,6 +3080,8 @@ static NTSTATUS export_dh_key( const struct key *key, UCHAR *output, ULONG outpu
     BCRYPT_DH_KEY_BLOB *blob = (BCRYPT_DH_KEY_BLOB *)output;
     UCHAR *modulus, *generator, *pub, *priv = NULL;
     ULONG size, priv_size = 0, key_size = len_from_bitlen( key->a.bitlen );
+
+    if (key->alg_id != ALG_ID_DH) return STATUS_NOT_SUPPORTED;
 
     size = sizeof(*blob) + key_size * 3;
     if (flags & KEY_EXPORT_FLAG_PRIVATE)
@@ -4715,3 +4755,616 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
     }
     return TRUE;
 }
+
+#ifdef __REACTOS__
+#define CONFIG_ROOT L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Configuration"
+
+static CRITICAL_SECTION config_cs;
+static CRITICAL_SECTION_DEBUG config_cs_debug =
+{
+    0, 0, &config_cs,
+    { &config_cs_debug.ProcessLocksList, &config_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": config_cs") }
+};
+static CRITICAL_SECTION config_cs = { &config_cs_debug, -1, 0, 0, 0, 0 };
+
+struct config_notify
+{
+    struct list entry;
+    HANDLE event;
+};
+static struct list config_notifies = LIST_INIT( config_notifies );
+
+static NTSTATUS map_reg_error( LSTATUS err )
+{
+    switch (err)
+    {
+    case ERROR_SUCCESS:        return STATUS_SUCCESS;
+    case ERROR_FILE_NOT_FOUND:
+    case ERROR_PATH_NOT_FOUND: return STATUS_NOT_FOUND;
+    case ERROR_ACCESS_DENIED:  return STATUS_ACCESS_DENIED;
+    case ERROR_OUTOFMEMORY:
+    case ERROR_NOT_ENOUGH_MEMORY: return STATUS_NO_MEMORY;
+    default:                   return STATUS_UNSUCCESSFUL;
+    }
+}
+
+static void signal_config_change( void )
+{
+    struct config_notify *notify;
+
+    EnterCriticalSection( &config_cs );
+    LIST_FOR_EACH_ENTRY( notify, &config_notifies, struct config_notify, entry )
+        SetEvent( notify->event );
+    LeaveCriticalSection( &config_cs );
+}
+
+static BOOL valid_interface( ULONG iface )
+{
+    return (iface >= BCRYPT_CIPHER_INTERFACE && iface <= BCRYPT_KEY_DERIVATION_INTERFACE) ||
+           (iface >= NCRYPT_KEY_STORAGE_INTERFACE && iface <= NCRYPT_KEY_PROTECTION_INTERFACE);
+}
+
+static NTSTATUS check_table( ULONG table )
+{
+    if (table == CRYPT_LOCAL || table == CRYPT_DOMAIN) return STATUS_SUCCESS;
+    return STATUS_INVALID_PARAMETER;
+}
+
+static BOOL valid_name( const WCHAR *name )
+{
+    return name && *name && wcslen( name ) <= 256 && !wcschr( name, '\\' );
+}
+
+static const WCHAR *table_name( ULONG table )
+{
+    return table == CRYPT_DOMAIN ? L"Domain" : L"Local";
+}
+
+static void context_path( WCHAR *path, ULONG size, ULONG table, const WCHAR *ctx )
+{
+    swprintf( path, size, CONFIG_ROOT L"\\%s\\%s", table_name( table ), ctx );
+}
+
+static void interface_path( WCHAR *path, ULONG size, ULONG table, const WCHAR *ctx, ULONG iface )
+{
+    swprintf( path, size, CONFIG_ROOT L"\\%s\\%s\\%08lx", table_name( table ), ctx, iface );
+}
+
+static void function_path( WCHAR *path, ULONG size, ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func )
+{
+    swprintf( path, size, CONFIG_ROOT L"\\%s\\%s\\%08lx\\%s", table_name( table ), ctx, iface, func );
+}
+
+static NTSTATUS context_exists( ULONG table, const WCHAR *ctx )
+{
+    WCHAR path[512];
+    HKEY key;
+    LSTATUS err;
+
+    context_path( path, ARRAY_SIZE(path), table, ctx );
+    if ((err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key ))) return map_reg_error( err );
+    RegCloseKey( key );
+    return STATUS_SUCCESS;
+}
+
+static WCHAR *read_multi_sz( HKEY key, const WCHAR *value )
+{
+    DWORD type, size = 0;
+    WCHAR *strings;
+
+    if (RegQueryValueExW( key, value, NULL, &type, NULL, &size ) || type != REG_MULTI_SZ)
+        return calloc( 2, sizeof(WCHAR) );
+    if (!(strings = calloc( 1, size + 2 * sizeof(WCHAR) ))) return NULL;
+    if (RegQueryValueExW( key, value, NULL, &type, (BYTE *)strings, &size ))
+        strings[0] = 0;
+    return strings;
+}
+
+static ULONG multi_sz_size( const WCHAR *strings )
+{
+    const WCHAR *p = strings;
+
+    while (*p) p += wcslen( p ) + 1;
+    return (ULONG)(p - strings + 1);
+}
+
+static NTSTATUS multi_sz_insert( HKEY key, const WCHAR *value, const WCHAR *string, ULONG pos )
+{
+    WCHAR *old, *new, *dst;
+    const WCHAR *src;
+    ULONG index = 0, chars;
+    BOOL inserted = FALSE;
+    LSTATUS err;
+
+    if (!(old = read_multi_sz( key, value ))) return STATUS_NO_MEMORY;
+    for (src = old; *src; src += wcslen( src ) + 1)
+        if (!wcsicmp( src, string ))
+        {
+            free( old );
+            return STATUS_SUCCESS;
+        }
+    chars = multi_sz_size( old ) + wcslen( string ) + 1;
+    if (!(new = calloc( chars + 1, sizeof(WCHAR) )))
+    {
+        free( old );
+        return STATUS_NO_MEMORY;
+    }
+    dst = new;
+    for (src = old; ; src += wcslen( src ) + 1, index++)
+    {
+        if (!inserted && (index == pos || !*src))
+        {
+            wcscpy( dst, string );
+            dst += wcslen( string ) + 1;
+            inserted = TRUE;
+        }
+        if (!*src) break;
+        wcscpy( dst, src );
+        dst += wcslen( src ) + 1;
+    }
+    *dst++ = 0;
+    err = RegSetValueExW( key, value, 0, REG_MULTI_SZ, (BYTE *)new, (DWORD)((dst - new) * sizeof(WCHAR)) );
+    free( old );
+    free( new );
+    return map_reg_error( err );
+}
+
+static NTSTATUS multi_sz_remove( HKEY key, const WCHAR *value, const WCHAR *string )
+{
+    WCHAR *old, *new, *dst;
+    const WCHAR *src;
+    BOOL found = FALSE;
+    LSTATUS err;
+
+    if (!(old = read_multi_sz( key, value ))) return STATUS_NO_MEMORY;
+    if (!(new = calloc( multi_sz_size( old ) + 1, sizeof(WCHAR) )))
+    {
+        free( old );
+        return STATUS_NO_MEMORY;
+    }
+    dst = new;
+    for (src = old; *src; src += wcslen( src ) + 1)
+    {
+        if (!wcsicmp( src, string ))
+        {
+            found = TRUE;
+            continue;
+        }
+        wcscpy( dst, src );
+        dst += wcslen( src ) + 1;
+    }
+    *dst++ = 0;
+    err = found ? RegSetValueExW( key, value, 0, REG_MULTI_SZ, (BYTE *)new, (DWORD)((dst - new) * sizeof(WCHAR)) )
+                : ERROR_FILE_NOT_FOUND;
+    free( old );
+    free( new );
+    return map_reg_error( err );
+}
+
+static NTSTATUS return_buffer( const void *data, ULONG size, ULONG *buflen, void **buffer )
+{
+    void *out;
+
+    if (*buffer)
+    {
+        if (*buflen < size)
+        {
+            *buflen = size;
+            return STATUS_BUFFER_TOO_SMALL;
+        }
+        out = *buffer;
+    }
+    else if (!(out = malloc( size ? size : 1 ))) return STATUS_NO_MEMORY;
+    memcpy( out, data, size );
+    *buffer = out;
+    *buflen = size;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptCreateContext( ULONG table, const WCHAR *ctx, CRYPT_CONTEXT_CONFIG *config )
+{
+    WCHAR path[512];
+    DWORD disposition;
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %p\n", table, debugstr_w(ctx), config );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx )) return STATUS_INVALID_PARAMETER;
+    context_path( path, ARRAY_SIZE(path), table, ctx );
+    if ((err = RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, &disposition )))
+        return map_reg_error( err );
+    if (config) err = RegSetValueExW( key, L"Flags", 0, REG_DWORD, (BYTE *)&config->dwFlags, sizeof(DWORD) );
+    RegCloseKey( key );
+    if (err) return map_reg_error( err );
+    signal_config_change();
+    return disposition == REG_OPENED_EXISTING_KEY ? STATUS_OBJECT_NAME_COLLISION : STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptDeleteContext( ULONG table, const WCHAR *ctx )
+{
+    WCHAR path[512];
+    NTSTATUS status;
+    LSTATUS err;
+
+    TRACE( "%#lx, %s\n", table, debugstr_w(ctx) );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx )) return STATUS_INVALID_PARAMETER;
+    context_path( path, ARRAY_SIZE(path), table, ctx );
+    if ((err = RegDeleteTreeW( HKEY_LOCAL_MACHINE, path ))) return map_reg_error( err );
+    err = RegDeleteKeyW( HKEY_LOCAL_MACHINE, path );
+    if (err && err != ERROR_FILE_NOT_FOUND) return map_reg_error( err );
+    signal_config_change();
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptConfigureContext( ULONG table, const WCHAR *ctx, CRYPT_CONTEXT_CONFIG *config )
+{
+    WCHAR path[512];
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %p\n", table, debugstr_w(ctx), config );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !config) return STATUS_INVALID_PARAMETER;
+    context_path( path, ARRAY_SIZE(path), table, ctx );
+    if ((err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_SET_VALUE, &key ))) return map_reg_error( err );
+    err = RegSetValueExW( key, L"Flags", 0, REG_DWORD, (BYTE *)&config->dwFlags, sizeof(DWORD) );
+    RegCloseKey( key );
+    if (!err) signal_config_change();
+    return map_reg_error( err );
+}
+
+NTSTATUS WINAPI BCryptQueryContextConfiguration( ULONG table, const WCHAR *ctx, ULONG *buflen, CRYPT_CONTEXT_CONFIG **buffer )
+{
+    CRYPT_CONTEXT_CONFIG config = { 0, 0 };
+    DWORD size = sizeof(DWORD);
+    WCHAR path[512];
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %p, %p\n", table, debugstr_w(ctx), buflen, buffer );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !buflen || !buffer) return STATUS_INVALID_PARAMETER;
+    context_path( path, ARRAY_SIZE(path), table, ctx );
+    if ((err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key ))) return map_reg_error( err );
+    RegQueryValueExW( key, L"Flags", NULL, NULL, (BYTE *)&config.dwFlags, &size );
+    RegCloseKey( key );
+    return return_buffer( &config, sizeof(config), buflen, (void **)buffer );
+}
+
+NTSTATUS WINAPI BCryptAddContextFunction( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func, ULONG pos )
+{
+    WCHAR path[512];
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key, func_key;
+
+    TRACE( "%#lx, %s, %#lx, %s, %lu\n", table, debugstr_w(ctx), iface, debugstr_w(func), pos );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_interface( iface )) return STATUS_INVALID_PARAMETER;
+    if ((status = context_exists( table, ctx ))) return status;
+    interface_path( path, ARRAY_SIZE(path), table, ctx, iface );
+    if ((err = RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &key, NULL )))
+        return map_reg_error( err );
+    status = multi_sz_insert( key, L"Functions", func, pos );
+    if (!status && !(err = RegCreateKeyExW( key, func, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &func_key, NULL )))
+        RegCloseKey( func_key );
+    else if (!status)
+        status = map_reg_error( err );
+    RegCloseKey( key );
+    if (!status) signal_config_change();
+    return status;
+}
+
+NTSTATUS WINAPI BCryptRemoveContextFunction( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func )
+{
+    WCHAR path[512];
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %#lx, %s\n", table, debugstr_w(ctx), iface, debugstr_w(func) );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_interface( iface )) return STATUS_INVALID_PARAMETER;
+    interface_path( path, ARRAY_SIZE(path), table, ctx, iface );
+    if ((err = RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_ALL_ACCESS, &key ))) return map_reg_error( err );
+    status = multi_sz_remove( key, L"Functions", func );
+    if (!status)
+    {
+        RegDeleteTreeW( key, func );
+        RegDeleteKeyW( key, func );
+        signal_config_change();
+    }
+    RegCloseKey( key );
+    return status;
+}
+
+static NTSTATUS open_function_key( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func, REGSAM access, HKEY *key )
+{
+    WCHAR path[768];
+
+    function_path( path, ARRAY_SIZE(path), table, ctx, iface, func );
+    return map_reg_error( RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, access, key ) );
+}
+
+NTSTATUS WINAPI BCryptAddContextFunctionProvider( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                  const WCHAR *provider, ULONG pos )
+{
+    NTSTATUS status;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %#lx, %s, %s, %lu\n", table, debugstr_w(ctx), iface, debugstr_w(func), debugstr_w(provider), pos );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_name( provider ) || !valid_interface( iface ))
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_ALL_ACCESS, &key ))) return status;
+    status = multi_sz_insert( key, L"Providers", provider, pos );
+    RegCloseKey( key );
+    if (!status) signal_config_change();
+    return status;
+}
+
+NTSTATUS WINAPI BCryptRemoveContextFunctionProvider( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                     const WCHAR *provider )
+{
+    NTSTATUS status;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %#lx, %s, %s\n", table, debugstr_w(ctx), iface, debugstr_w(func), debugstr_w(provider) );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_name( provider ) || !valid_interface( iface ))
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_ALL_ACCESS, &key ))) return status;
+    status = multi_sz_remove( key, L"Providers", provider );
+    RegCloseKey( key );
+    if (!status) signal_config_change();
+    return status;
+}
+
+NTSTATUS WINAPI BCryptEnumContextFunctionProviders( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                    ULONG *buflen, CRYPT_CONTEXT_FUNCTION_PROVIDERS **buffer )
+{
+    NTSTATUS status;
+    WCHAR *strings;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %#lx, %s, %p, %p\n", table, debugstr_w(ctx), iface, debugstr_w(func), buflen, buffer );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_interface( iface ) || !buflen || !buffer)
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_READ, &key ))) return status;
+    strings = read_multi_sz( key, L"Providers" );
+    RegCloseKey( key );
+    if (!strings) return STATUS_NO_MEMORY;
+    status = return_string_list( strings, buflen, (void **)buffer );
+    free( strings );
+    return status;
+}
+
+NTSTATUS WINAPI BCryptConfigureContextFunction( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                CRYPT_CONTEXT_FUNCTION_CONFIG *config )
+{
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %#lx, %s, %p\n", table, debugstr_w(ctx), iface, debugstr_w(func), config );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_interface( iface ) || !config)
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_SET_VALUE, &key ))) return status;
+    err = RegSetValueExW( key, L"Flags", 0, REG_DWORD, (BYTE *)&config->dwFlags, sizeof(DWORD) );
+    RegCloseKey( key );
+    if (!err) signal_config_change();
+    return map_reg_error( err );
+}
+
+NTSTATUS WINAPI BCryptQueryContextFunctionConfiguration( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                         ULONG *buflen, CRYPT_CONTEXT_FUNCTION_CONFIG **buffer )
+{
+    CRYPT_CONTEXT_FUNCTION_CONFIG config = { 0, 0 };
+    DWORD size = sizeof(DWORD);
+    NTSTATUS status;
+    HKEY key;
+
+    TRACE( "%#lx, %s, %#lx, %s, %p, %p\n", table, debugstr_w(ctx), iface, debugstr_w(func), buflen, buffer );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_interface( iface ) || !buflen || !buffer)
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_READ, &key ))) return status;
+    RegQueryValueExW( key, L"Flags", NULL, NULL, (BYTE *)&config.dwFlags, &size );
+    RegCloseKey( key );
+    return return_buffer( &config, sizeof(config), buflen, (void **)buffer );
+}
+
+NTSTATUS WINAPI BCryptSetContextFunctionProperty( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                  const WCHAR *property, ULONG size, UCHAR *value )
+{
+    NTSTATUS status;
+    LSTATUS err;
+    HKEY key, props;
+
+    TRACE( "%#lx, %s, %#lx, %s, %s, %lu, %p\n", table, debugstr_w(ctx), iface, debugstr_w(func), debugstr_w(property),
+           size, value );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_name( property ) || !valid_interface( iface ) ||
+        (size && !value))
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_ALL_ACCESS, &key ))) return status;
+    if (!(err = RegCreateKeyExW( key, L"Properties", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &props, NULL )))
+    {
+        if (size) err = RegSetValueExW( props, property, 0, REG_BINARY, value, size );
+        else
+        {
+            err = RegDeleteValueW( props, property );
+            if (err == ERROR_FILE_NOT_FOUND) err = ERROR_SUCCESS;
+        }
+        RegCloseKey( props );
+    }
+    RegCloseKey( key );
+    if (!err) signal_config_change();
+    return map_reg_error( err );
+}
+
+NTSTATUS WINAPI BCryptQueryContextFunctionProperty( ULONG table, const WCHAR *ctx, ULONG iface, const WCHAR *func,
+                                                    const WCHAR *property, ULONG *buflen, UCHAR **buffer )
+{
+    NTSTATUS status;
+    DWORD type, size = 0;
+    BYTE *data;
+    LSTATUS err;
+    HKEY key, props;
+
+    TRACE( "%#lx, %s, %#lx, %s, %s, %p, %p\n", table, debugstr_w(ctx), iface, debugstr_w(func), debugstr_w(property),
+           buflen, buffer );
+
+    if ((status = check_table( table ))) return status;
+    if (!valid_name( ctx ) || !valid_name( func ) || !valid_name( property ) || !valid_interface( iface ) ||
+        !buflen || !buffer)
+        return STATUS_INVALID_PARAMETER;
+    if ((status = open_function_key( table, ctx, iface, func, KEY_READ, &key ))) return status;
+    err = RegOpenKeyExW( key, L"Properties", 0, KEY_READ, &props );
+    RegCloseKey( key );
+    if (err) return map_reg_error( err );
+    if ((err = RegQueryValueExW( props, property, NULL, &type, NULL, &size )))
+    {
+        RegCloseKey( props );
+        return map_reg_error( err );
+    }
+    if (!(data = malloc( size ? size : 1 )))
+    {
+        RegCloseKey( props );
+        return STATUS_NO_MEMORY;
+    }
+    err = RegQueryValueExW( props, property, NULL, &type, data, &size );
+    RegCloseKey( props );
+    status = err ? map_reg_error( err ) : return_buffer( data, size, buflen, (void **)buffer );
+    free( data );
+    return status;
+}
+
+NTSTATUS WINAPI BCryptEnumProviders( const WCHAR *alg, ULONG *buflen, BCRYPT_PROVIDER_NAME **buffer, ULONG flags )
+{
+    BCRYPT_ALG_HANDLE handle;
+    BCRYPT_PROVIDER_NAME *list;
+    ULONG size;
+    NTSTATUS status;
+
+    TRACE( "%s, %p, %p, %#lx\n", debugstr_w(alg), buflen, buffer, flags );
+
+    if (!alg || !*alg || !buflen || !buffer || flags) return STATUS_INVALID_PARAMETER;
+    *buflen = 0;
+    *buffer = NULL;
+    /* TODO: list every provider registered for the algorithm, as BCryptResolveProviders does */
+    if ((status = BCryptOpenAlgorithmProvider( &handle, alg, NULL, 0 ))) return STATUS_NOT_FOUND;
+    BCryptCloseAlgorithmProvider( handle, 0 );
+
+    size = sizeof(*list) + sizeof(MS_PRIMITIVE_PROVIDER);
+    if (!(list = malloc( size ))) return STATUS_NO_MEMORY;
+    list->pszProviderName = (WCHAR *)(list + 1);
+    memcpy( list->pszProviderName, MS_PRIMITIVE_PROVIDER, sizeof(MS_PRIMITIVE_PROVIDER) );
+    *buffer = list;
+    *buflen = 1;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptEnumRegisteredProviders( ULONG *buflen, CRYPT_PROVIDERS **buffer )
+{
+    WCHAR name[256], *names = NULL, *tmp;
+    ULONG used = 0, len, index;
+    NTSTATUS status;
+    HKEY key;
+
+    TRACE( "%p, %p\n", buflen, buffer );
+
+    if (!buflen || !buffer) return STATUS_INVALID_PARAMETER;
+    if (!RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Providers", 0, KEY_READ, &key ))
+    {
+        for (index = 0; ; index++)
+        {
+            len = ARRAY_SIZE(name);
+            if (RegEnumKeyExW( key, index, name, &len, NULL, NULL, NULL, NULL )) break;
+            if (!(tmp = realloc( names, (used + len + 2) * sizeof(WCHAR) )))
+            {
+                free( names );
+                RegCloseKey( key );
+                return STATUS_NO_MEMORY;
+            }
+            names = tmp;
+            wcscpy( names + used, name );
+            used += len + 1;
+            names[used] = 0;
+        }
+        RegCloseKey( key );
+    }
+    if (!names)
+    {
+        if (!(names = calloc( ARRAY_SIZE(MS_PRIMITIVE_PROVIDER) + 1, sizeof(WCHAR) ))) return STATUS_NO_MEMORY;
+        wcscpy( names, MS_PRIMITIVE_PROVIDER );
+    }
+    status = return_string_list( names, buflen, (void **)buffer );
+    free( names );
+    return status;
+}
+
+NTSTATUS WINAPI BCryptRegisterConfigChangeNotify( HANDLE *event )
+{
+    struct config_notify *notify;
+
+    TRACE( "%p\n", event );
+
+    if (!event) return STATUS_INVALID_PARAMETER;
+    if (!(notify = malloc( sizeof(*notify) ))) return STATUS_NO_MEMORY;
+    if (!(notify->event = CreateEventW( NULL, TRUE, FALSE, NULL )))
+    {
+        free( notify );
+        return STATUS_NO_MEMORY;
+    }
+    EnterCriticalSection( &config_cs );
+    list_add_tail( &config_notifies, &notify->entry );
+    LeaveCriticalSection( &config_cs );
+    /* FIXME: configuration changes made by other processes do not signal the event */
+    *event = notify->event;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS WINAPI BCryptUnregisterConfigChangeNotify( HANDLE event )
+{
+    struct config_notify *notify, *found = NULL;
+
+    TRACE( "%p\n", event );
+
+    EnterCriticalSection( &config_cs );
+    LIST_FOR_EACH_ENTRY( notify, &config_notifies, struct config_notify, entry )
+    {
+        if (notify->event == event)
+        {
+            found = notify;
+            list_remove( &notify->entry );
+            break;
+        }
+    }
+    LeaveCriticalSection( &config_cs );
+    if (!found) return STATUS_INVALID_HANDLE;
+    CloseHandle( found->event );
+    free( found );
+    return STATUS_SUCCESS;
+}
+#endif

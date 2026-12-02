@@ -63,6 +63,8 @@ list(APPEND SOURCE
     systray.cpp
     CUserNotification.cpp
     CUserAssist.cpp
+    CDiscImageMount.cpp
+    explorercommand.cpp
     COperationsProgressDialog.cpp
     CISFBand.cpp
     autocomplete/ACLCustomMRU.cpp

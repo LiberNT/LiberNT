@@ -97,6 +97,7 @@ typedef struct _LOGICAL_ADAPTER
     HARDWARE_ADDRESS            Address;                /* Hardware address of adapter */
     ULONG                       AddressLength;          /* Length of hardware address */
     PMINIPORT_BUGCHECK_CONTEXT  BugcheckContext;        /* Adapter's shutdown handler */
+    UNICODE_STRING              LanSymbolicLinkName;    /* GUID_NDIS_LAN_CLASS interface */
 
     /* dev-nt6-1 branch: NDIS 6 extension fields. The flag is FALSE for
      * legacy NDIS 5.x adapters; the void* points at a NDIS6_ADAPTER_EXT
@@ -130,6 +131,7 @@ typedef struct _LOGICAL_ADAPTER
     EX_RUNDOWN_REF              HangTimerRundown;       /* Keeps adapter alive through queued DPCs */
     BOOLEAN                     HangTimerInitialized;
     BOOLEAN                     HangTimerStopping;
+    PIO_WORKITEM                HangWorkItem;
     EX_RUNDOWN_REF              AddressingResetRundown; /* Keeps the miniport from halting under a queued addressing reset */
 
     /* Cached lookahead buffer for the legacy (NDIS_STATUS_RESOURCES) receive

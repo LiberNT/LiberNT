@@ -812,6 +812,12 @@ RtlGetFullPathName_Ustr(
      */
     SkipTrailingPathSeparators = !IS_PATH_SEPARATOR(FileNameBuffer[FileNameChars - 1]);
 
+    /* Zero-out the destination buffer. FileName must be different from Buffer */
+    ASSERT(Size == 0 ||
+           (ULONG_PTR)FileNameBuffer + FileName->Length <= (ULONG_PTR)Buffer ||
+           (ULONG_PTR)Buffer + Size <= (ULONG_PTR)FileNameBuffer);
+    RtlZeroMemory(Buffer, Size);
+
     /* Check if this is a DOS name */
     DosLength = RtlIsDosDeviceName_Ustr(FileName);
     DPRINT("DOS length for filename: %lx %wZ\n", DosLength, FileName);
@@ -856,9 +862,6 @@ RtlGetFullPathName_Ustr(
         if ((FullLength + sizeof(UNICODE_NULL)) > UNICODE_STRING_MAX_BYTES) return 0;
         return FullLength + sizeof(UNICODE_NULL);
     }
-
-    /* Zero-out the destination buffer. FileName must be different from Buffer */
-    RtlZeroMemory(Buffer, Size);
 
     /* Get the path type */
     *PathType = RtlDetermineDosPathNameType_U(FileNameBuffer);
@@ -1761,11 +1764,11 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
     RTL_PATH_TYPE PathType;
     IO_STATUS_BLOCK IoStatusBlock;
     UNICODE_STRING FullPath, NtName;
-    PRTLP_CURDIR_REF OldCurDir = NULL;
+    PRTLP_CURDIR_REF OldCurDir = NULL, NewCurDir;
     OBJECT_ATTRIBUTES ObjectAttributes;
     FILE_FS_DEVICE_INFORMATION FileFsDeviceInfo;
     ULONG SavedLength, CharLength, FullPathLength;
-    HANDLE OldHandle = NULL, CurDirHandle = NULL, OldCurDirHandle = NULL;
+    HANDLE OldHandle = NULL, CurDirHandle = NULL;
 
     DPRINT("RtlSetCurrentDirectory_U %wZ\n", Path);
 
@@ -1790,7 +1793,7 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
     }
 
     /* Allocate a buffer for full path (using max possible length */
-    FullPath.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, CurDir->DosPath.MaximumLength);
+    FullPath.Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, MAX_PATH * sizeof(WCHAR));
     if (!FullPath.Buffer)
     {
         Status = STATUS_NO_MEMORY;
@@ -1799,7 +1802,7 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
 
     /* Init string */
     FullPath.Length = 0;
-    FullPath.MaximumLength = CurDir->DosPath.MaximumLength;
+    FullPath.MaximumLength = MAX_PATH * sizeof(WCHAR);
 
     /* Get new directory full path */
     FullPathLength = RtlGetFullPathName_Ustr(Path, FullPath.MaximumLength, FullPath.Buffer, NULL, NULL, &PathType);
@@ -1891,36 +1894,33 @@ RtlSetCurrentDirectory_U(IN PUNICODE_STRING Path)
         FullPath.Length += sizeof(WCHAR);
     }
 
-    /* If we have previous current directory with only us as reference, save it */
-    if (RtlpCurDirRef != NULL && RtlpCurDirRef->RefCount == 1)
+    /* The current directory string always has room for MAX_PATH characters, as on Windows 11 */
+    NewCurDir = RtlAllocateHeap(RtlGetProcessHeap(), 0,
+                                FIELD_OFFSET(RTLP_CURDIR_REF, Buffer) +
+                                max(FullPath.Length + sizeof(WCHAR), MAX_PATH * sizeof(WCHAR)));
+    if (!NewCurDir)
     {
-        OldCurDirHandle = RtlpCurDirRef->Handle;
-    }
-    else
-    {
-        /* Allocate new current directory struct saving previous one */
-        OldCurDir = RtlpCurDirRef;
-        RtlpCurDirRef = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(RTLP_CURDIR_REF));
-        if (!RtlpCurDirRef)
-        {
-            RtlpCurDirRef = OldCurDir;
-            OldCurDir = NULL;
-            Status = STATUS_NO_MEMORY;
-            goto Leave;
-        }
-
-        /* Set reference to 1 (us) */
-        RtlpCurDirRef->RefCount = 1;
+        Status = STATUS_NO_MEMORY;
+        goto Leave;
     }
 
-    /* Save new data */
+    NewCurDir->RefCount = 1;
+    NewCurDir->Handle = CurDirHandle;
+    NewCurDir->OldDismountCount = SharedUserData->DismountCount;
+    NewCurDir->FSCharacteristics = (LONG)FileFsDeviceInfo.Characteristics;
+    RtlCopyMemory(NewCurDir->Buffer, FullPath.Buffer, FullPath.Length + sizeof(WCHAR));
+    NewCurDir->Path.Buffer = NewCurDir->Buffer;
+    NewCurDir->Path.Length = FullPath.Length;
+    NewCurDir->Path.MaximumLength = (USHORT)max(FullPath.Length + sizeof(WCHAR), MAX_PATH * sizeof(WCHAR));
+
+    OldCurDir = RtlpCurDirRef;
+    RtlpCurDirRef = NewCurDir;
     CurDir->Handle = CurDirHandle;
-    RtlpCurDirRef->Handle = CurDirHandle;
+    CurDir->DosPath = NewCurDir->Path;
     CurDirHandle = NULL;
 
-    /* Copy full path */
-    RtlCopyMemory(CurDir->DosPath.Buffer, FullPath.Buffer, FullPath.Length + sizeof(WCHAR));
-    CurDir->DosPath.Length = FullPath.Length;
+    ASSERT(CurDir->DosPath.Buffer == RtlpCurDirRef->Buffer);
+    ASSERT(CurDir->Handle == RtlpCurDirRef->Handle);
 
     Status = STATUS_SUCCESS;
 
@@ -1941,82 +1941,81 @@ Leave:
 
     if (OldHandle) NtClose(OldHandle);
 
-    if (OldCurDirHandle) NtClose(OldCurDirHandle);
-
     if (OldCurDir && InterlockedDecrement(&OldCurDir->RefCount) == 0)
     {
-        NtClose(OldCurDir->Handle);
+        if (OldCurDir->Handle != RtlpCurDirRef->Handle)
+            NtClose(OldCurDir->Handle);
         RtlFreeHeap(RtlGetProcessHeap(), 0, OldCurDir);
     }
 
     return Status;
 }
 
+static
+NTSTATUS
+RtlpGetFullPathName(
+    _In_ PCWSTR FileName,
+    _In_ ULONG Size,
+    _Out_writes_bytes_(Size) PWSTR Buffer,
+    _Out_opt_ PWSTR *ShortName,
+    _Out_ PULONG Length)
+{
+    RTL_PATH_TYPE PathType;
+    UNICODE_STRING FileNameString;
+    PWSTR FileNameCopy = NULL;
+    NTSTATUS Status;
+
+    *Length = 0;
+    Status = RtlInitUnicodeStringEx(&FileNameString, FileName);
+    if (!NT_SUCCESS(Status)) return Status;
+    ASSERT(FileNameString.Length <= FileNameString.MaximumLength);
+
+    if (Buffer && Size &&
+        (ULONG_PTR)FileName < (ULONG_PTR)Buffer + Size &&
+        (ULONG_PTR)Buffer < (ULONG_PTR)FileName + FileNameString.MaximumLength)
+    {
+        FileNameCopy = RtlpAllocateStringMemory(FileNameString.MaximumLength, TAG_USTR);
+        if (!FileNameCopy) return STATUS_NO_MEMORY;
+        RtlCopyMemory(FileNameCopy, FileName, FileNameString.MaximumLength);
+        FileNameString.Buffer = FileNameCopy;
+    }
+
+    *Length = RtlGetFullPathName_Ustr(&FileNameString,
+                                      Size,
+                                      Buffer,
+                                      (PCWSTR*)ShortName,
+                                      NULL,
+                                      &PathType);
+
+    if (FileNameCopy)
+        RtlpFreeStringMemory(FileNameCopy, TAG_USTR);
+
+    return (*Length != 0) ? STATUS_SUCCESS : STATUS_OBJECT_NAME_INVALID;
+}
+
 /*
  * @implemented
- * Note: Win7+ changed this function's return type from ULONG to NTSTATUS.
  */
-#if (NTDDI_VERSION >= NTDDI_WIN7)
 NTSTATUS
 NTAPI
 RtlGetFullPathName_UEx(
-    _In_ PWSTR FileName,
+    _In_ PCWSTR FileName,
     _In_ ULONG BufferLength,
     _Out_writes_bytes_(BufferLength) PWSTR Buffer,
     _Out_opt_ PWSTR *FilePart,
-    _Out_opt_ RTL_PATH_TYPE *InputPathType)
+    _Out_opt_ PULONG BytesRequired)
 {
-    UNICODE_STRING FileNameString;
     NTSTATUS Status;
+    ULONG Length;
 
-    if (InputPathType)
-        *InputPathType = 0;
+    if (FilePart) *FilePart = NULL;
 
-    /* Build the string */
-    Status = RtlInitUnicodeStringEx(&FileNameString, FileName);
-    if (!NT_SUCCESS(Status)) return Status;
+    Status = RtlpGetFullPathName(FileName, BufferLength, Buffer, FilePart, &Length);
+    ASSERT(NT_SUCCESS(Status) == (Length != 0));
 
-    /* Call the extended function */
-    RtlGetFullPathName_Ustr(
-        &FileNameString,
-        BufferLength,
-        Buffer,
-        (PCWSTR*)FilePart,
-        NULL,
-        InputPathType);
-
-    return STATUS_SUCCESS;
+    if (BytesRequired) *BytesRequired = Length;
+    return Status;
 }
-#else
-ULONG
-NTAPI
-RtlGetFullPathName_UEx(
-    _In_ PWSTR FileName,
-    _In_ ULONG BufferLength,
-    _Out_writes_bytes_(BufferLength) PWSTR Buffer,
-    _Out_opt_ PWSTR *FilePart,
-    _Out_opt_ RTL_PATH_TYPE *InputPathType)
-{
-    UNICODE_STRING FileNameString;
-    NTSTATUS status;
-
-    if (InputPathType)
-        *InputPathType = 0;
-
-    /* Build the string */
-    status = RtlInitUnicodeStringEx(&FileNameString, FileName);
-    if (!NT_SUCCESS(status)) return 0;
-
-    /* Call the extended function */
-    return RtlGetFullPathName_Ustr(
-        &FileNameString,
-        BufferLength,
-        Buffer,
-        (PCWSTR*)FilePart,
-        NULL,
-        InputPathType);
-}
-#endif /* NTDDI_VERSION >= NTDDI_WIN7 */
 
 /******************************************************************
  *    RtlGetFullPathName_U  (NTDLL.@)
@@ -2042,37 +2041,9 @@ RtlGetFullPathName_U(
     _Out_z_bytecap_(Size) PWSTR Buffer,
     _Out_opt_ PWSTR *ShortName)
 {
-    RTL_PATH_TYPE PathType;
-    UNICODE_STRING FileNameString;
-    PWSTR FileNameCopy = NULL;
     ULONG Length;
-    NTSTATUS Status;
 
-    Status = RtlInitUnicodeStringEx(&FileNameString, FileName);
-    if (!NT_SUCCESS(Status)) return 0;
-
-    if (Buffer && Size &&
-        (ULONG_PTR)FileName < (ULONG_PTR)Buffer + Size &&
-        (ULONG_PTR)Buffer < (ULONG_PTR)FileName + FileNameString.MaximumLength)
-    {
-        FileNameCopy = RtlpAllocateStringMemory(FileNameString.MaximumLength, TAG_USTR);
-        if (!FileNameCopy) return 0;
-        RtlCopyMemory(FileNameCopy, FileName, FileNameString.MaximumLength);
-        FileNameString.Buffer = FileNameCopy;
-    }
-
-    /* Call the internal function directly to get the ULONG result */
-    Length = RtlGetFullPathName_Ustr(
-        &FileNameString,
-        Size,
-        Buffer,
-        (PCWSTR*)ShortName,
-        NULL,
-        &PathType);
-
-    if (FileNameCopy)
-        RtlpFreeStringMemory(FileNameCopy, TAG_USTR);
-
+    RtlpGetFullPathName(FileName, Size, Buffer, ShortName, &Length);
     return Length;
 }
 

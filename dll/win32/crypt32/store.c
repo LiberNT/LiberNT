@@ -32,6 +32,9 @@
 #include "winternl.h"
 #include "winuser.h"
 #include "wincrypt.h"
+#ifdef __REACTOS__
+#include "sddl.h"
+#endif
 #include "wine/debug.h"
 #include "crypt32_private.h"
 
@@ -449,6 +452,46 @@ static WINECRYPT_CERTSTORE *CRYPT_MemOpenStore(HCRYPTPROV hCryptProv,
     return (WINECRYPT_CERTSTORE*)store;
 }
 
+#ifdef __REACTOS__
+static LPWSTR CRYPT_ServiceStoreBase(LPCWSTR service, DWORD length)
+{
+    static const WCHAR prefix[] = L"Software\\Microsoft\\Cryptography\\Services\\";
+    static const WCHAR suffix[] = L"\\SystemCertificates";
+    LPWSTR base = CryptMemAlloc(sizeof(prefix) + length * sizeof(WCHAR) + sizeof(suffix));
+
+    if (base)
+    {
+        memcpy(base, prefix, sizeof(prefix) - sizeof(WCHAR));
+        memcpy(base + ARRAY_SIZE(prefix) - 1, service, length * sizeof(WCHAR));
+        memcpy(base + ARRAY_SIZE(prefix) - 1 + length, suffix, sizeof(suffix));
+    }
+    else
+        SetLastError(ERROR_OUTOFMEMORY);
+    return base;
+}
+
+/* Outside a service, Windows 11 keeps the stores of the current service under the SID of the caller */
+static LPWSTR CRYPT_CurrentServiceStoreBase(void)
+{
+    BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+    TOKEN_USER *user = (TOKEN_USER *)buffer;
+    LPWSTR sid, base = NULL;
+    HANDLE token;
+    DWORD size;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return NULL;
+    if (GetTokenInformation(token, TokenUser, user, sizeof(buffer), &size) &&
+        ConvertSidToStringSidW(user->User.Sid, &sid))
+    {
+        base = CRYPT_ServiceStoreBase(sid, lstrlenW(sid));
+        LocalFree(sid);
+    }
+    CloseHandle(token);
+    return base;
+}
+#endif
+
 static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
  DWORD dwFlags, const void *pvPara)
 {
@@ -457,6 +500,9 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
     WINECRYPT_CERTSTORE *store = NULL;
     HKEY root;
     LPCWSTR base;
+#ifdef __REACTOS__
+    LPWSTR allocated_base = NULL;
+#endif
 
     TRACE("(%Id, %08lx, %s)\n", hCryptProv, dwFlags,
      debugstr_w(pvPara));
@@ -466,6 +512,16 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         SetLastError(E_INVALIDARG);
         return NULL;
     }
+#ifdef __REACTOS__
+    /* Windows 11 fails opening a system store with an empty name with
+     * ERROR_INVALID_PARAMETER, verified by black-box CertOpenStore().
+     */
+    if (!*storeName)
+    {
+        SetLastError(E_INVALIDARG);
+        return NULL;
+    }
+#endif
 
     switch (dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK)
     {
@@ -484,16 +540,42 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
          */
+#ifdef __REACTOS__
+        root = HKEY_LOCAL_MACHINE;
+        if (!(allocated_base = CRYPT_CurrentServiceStoreBase()))
+            return NULL;
+        base = allocated_base;
+        break;
+#else
         FIXME("CERT_SYSTEM_STORE_CURRENT_SERVICE, %s: stub\n",
          debugstr_w(storeName));
         return NULL;
+#endif
     case CERT_SYSTEM_STORE_SERVICES:
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
          */
+#ifdef __REACTOS__
+    {
+        LPCWSTR separator = wcschr(storeName, '\\');
+
+        if (!separator || separator == storeName || !separator[1])
+        {
+            SetLastError(E_INVALIDARG);
+            return NULL;
+        }
+        root = HKEY_LOCAL_MACHINE;
+        if (!(allocated_base = CRYPT_ServiceStoreBase(storeName, separator - storeName)))
+            return NULL;
+        base = allocated_base;
+        storeName = separator + 1;
+        break;
+    }
+#else
         FIXME("CERT_SYSTEM_STORE_SERVICES, %s: stub\n",
          debugstr_w(storeName));
         return NULL;
+#endif
     case CERT_SYSTEM_STORE_USERS:
         /* hku\user sid\Software\Microsoft\SystemCertificates */
         FIXME("CERT_SYSTEM_STORE_USERS, %s: stub\n",
@@ -552,11 +634,19 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         {
             store = CRYPT_RegOpenStore(hCryptProv, dwFlags, key);
             RegCloseKey(key);
+#ifdef __REACTOS__
+            /* Deleting a system store removes its own key too, not only what it holds */
+            if ((dwFlags & CERT_STORE_DELETE_FLAG) && !GetLastError())
+                SetLastError(RegDeleteTreeW(root, storePath));
+#endif
         }
         else
             SetLastError(rc);
         CryptMemFree(storePath);
     }
+#ifdef __REACTOS__
+    CryptMemFree(allocated_base);
+#endif
     return store;
 }
 
@@ -1339,6 +1429,10 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
 {
     HKEY root;
     LPCWSTR base;
+#ifdef __REACTOS__
+    LPWSTR allocated_base = NULL;
+    LONG rc;
+#endif
 
     TRACE("(%08lx, %p)\n", dwFlags, pvSystemStoreLocationPara);
 
@@ -1356,8 +1450,16 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
          */
+#ifdef __REACTOS__
+        root = HKEY_LOCAL_MACHINE;
+        if (!(allocated_base = CRYPT_CurrentServiceStoreBase()))
+            return GetLastError();
+        base = allocated_base;
+        break;
+#else
         FIXME("CERT_SYSTEM_STORE_CURRENT_SERVICE\n");
         return ERROR_FILE_NOT_FOUND;
+#endif
     case CERT_SYSTEM_STORE_SERVICES:
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
@@ -1390,7 +1492,13 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
         return ERROR_FILE_NOT_FOUND;
     }
 
+#ifdef __REACTOS__
+    rc = RegOpenKeyExW(root, base, 0, KEY_READ, key);
+    CryptMemFree(allocated_base);
+    return rc;
+#else
     return RegOpenKeyExW(root, base, 0, KEY_READ, key);
+#endif
 }
 
 #ifdef __REACTOS__
@@ -1405,6 +1513,12 @@ static const LPCWSTR CRYPT_LocalMachineSystemStores[] =
     L"My", L"Root", L"Trust", L"CA", L"TrustedPublisher", L"Disallowed",
     L"AuthRoot", L"TrustedPeople", L"ClientAuthIssuer", L"FlightRoot",
     L"TestSignRoot"
+};
+
+static const LPCWSTR CRYPT_ServiceSystemStores[] =
+{
+    L"My", L"Root", L"Trust", L"CA", L"TrustedPublisher", L"Disallowed",
+    L"AuthRoot", L"TrustedPeople", L"ClientAuthIssuer"
 };
 #endif
 
@@ -1433,6 +1547,10 @@ BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara,
     case CERT_SYSTEM_STORE_LOCAL_MACHINE:
         predefined = CRYPT_LocalMachineSystemStores;
         predefinedCount = ARRAY_SIZE(CRYPT_LocalMachineSystemStores);
+        break;
+    case CERT_SYSTEM_STORE_CURRENT_SERVICE:
+        predefined = CRYPT_ServiceSystemStores;
+        predefinedCount = ARRAY_SIZE(CRYPT_ServiceSystemStores);
         break;
     }
     ret = TRUE;
@@ -1562,6 +1680,9 @@ BOOL WINAPI CertUnregisterSystemStore(const void *pvSystemStore, DWORD dwFlags)
     hstore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0, 0, dwFlags | CERT_STORE_OPEN_EXISTING_FLAG, pvSystemStore);
     if (hstore == NULL)
         return FALSE;
+#ifdef __REACTOS__
+    CertCloseStore(hstore, 0);
+#endif
 
     hstore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0, 0, dwFlags | CERT_STORE_DELETE_FLAG, pvSystemStore);
     if (hstore == NULL && GetLastError() == 0)

@@ -1511,6 +1511,45 @@ FsRtlpLostFlagsForIrp(
     }
 }
 
+static
+BOOLEAN
+FsRtlpCreateMeetsPendingBreak(
+    _In_ PFSRTL_OPLOCK_STATE State,
+    _In_ PIO_STACK_LOCATION Stack,
+    _In_ ULONG Lost,
+    _In_ BOOLEAN IgnoreKeys,
+    _In_ BOOLEAN HasKey,
+    _In_ LPCGUID Key)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(State->Mutex.Owner == KeGetCurrentThread());
+    ASSERT(IsListEmpty(&State->BreakingGrants) ||
+           FlagOn(State->Flags, FSRTL_OPLOCK_STATE_BREAK_PENDING));
+
+    /* TODO: other operations than a create also have to wait for a pending break, except those of the breaking handle */
+    if (Stack->MajorFunction != IRP_MJ_CREATE) return FALSE;
+
+    for (Entry = State->BreakingGrants.Flink;
+         Entry != &State->BreakingGrants;
+         Entry = Entry->Flink)
+    {
+        PFSRTL_OPLOCK_GRANT Grant = CONTAINING_RECORD(Entry,
+                                                      FSRTL_OPLOCK_GRANT,
+                                                      Links);
+
+        ASSERT(Grant->AckRequired);
+
+        if (FlagOn(Grant->BrokenFrom, Lost) &&
+            (IgnoreKeys || !FsRtlpOplockKeysEqual(Grant, HasKey, Key)))
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
 NTSTATUS
 NTAPI
 FsRtlpCheckOplockInternal(
@@ -1533,6 +1572,10 @@ FsRtlpCheckOplockInternal(
     ULONG Lost;
 
     if (State == NULL) return STATUS_SUCCESS;
+
+    /* TODO: attach the oplock key the create carries to the file object */
+    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
+        return STATUS_SUCCESS;
 
     Stack = IoGetCurrentIrpStackLocation(Irp);
 
@@ -1557,16 +1600,12 @@ FsRtlpCheckOplockInternal(
 
     ExAcquireFastMutex(&State->Mutex);
 
-    if ((Lost == 0) || !FlagOn(FsRtlpHeldCacheLevel(State), Lost))
+    if ((Lost == 0) ||
+        (!FlagOn(FsRtlpHeldCacheLevel(State), Lost) &&
+         !FsRtlpCreateMeetsPendingBreak(State, Stack, Lost, IgnoreKeys, HasKey, &Key)))
     {
         ExReleaseFastMutex(&State->Mutex);
         return STATUS_SUCCESS;
-    }
-
-    if (FlagOn(Flags, OPLOCK_FLAG_OPLOCK_KEY_CHECK_ONLY))
-    {
-        ExReleaseFastMutex(&State->Mutex);
-        return STATUS_OPLOCK_BREAK_IN_PROGRESS;
     }
 
     if ((FlagOn(Flags, OPLOCK_FLAG_BACK_OUT_ATOMIC_OPLOCK)) ||

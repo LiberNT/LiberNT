@@ -37,3 +37,20 @@ ProfApiOrdinal104(PVOID Arg1, PVOID Arg2, PVOID Arg3, PVOID Arg4)
     DPRINT1("ProfApiOrdinal104: stub\n");
     return E_NOTIMPL;
 }
+
+/* Ordinal 114 (public symbols: GetAppContainerRegistryHandleFromName@20). The Windows App SDK framework
+ * (Microsoft.Internal.FrameworkUdk.dll) imports it, so without it that DLL does not load. */
+HRESULT
+WINAPI
+GetAppContainerRegistryHandleFromName(PVOID Arg1, PVOID Arg2, PVOID Arg3, PVOID Arg4, PVOID Arg5)
+{
+    UNREFERENCED_PARAMETER(Arg1);
+    UNREFERENCED_PARAMETER(Arg2);
+    UNREFERENCED_PARAMETER(Arg3);
+    UNREFERENCED_PARAMETER(Arg4);
+    UNREFERENCED_PARAMETER(Arg5);
+
+    /* TODO: open the registry of the AppContainer named by the caller; its parameters are undocumented */
+    DPRINT1("GetAppContainerRegistryHandleFromName: stub\n");
+    return E_NOTIMPL;
+}

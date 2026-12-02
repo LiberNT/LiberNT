@@ -29,7 +29,12 @@ extern "C" {
 #define MSV1_0_CLEARTEXT_PASSWORD_ALLOWED 2
 #define MSV1_0_CRED_LM_PRESENT 1
 #define MSV1_0_CRED_NT_PRESENT 2
+#define MSV1_0_CRED_REMOVED 0x0004
+#define MSV1_0_CRED_CREDKEY_PRESENT 0x0008
+#define MSV1_0_CRED_SHA_PRESENT 0x0010
 #define MSV1_0_CRED_VERSION 0
+#define MSV1_0_CRED_VERSION_REMOTE 0xffff0002
+#define MSV1_0_CREDENTIAL_KEY_LENGTH 20
 #define MSV1_0_DONT_TRY_GUEST_ACCOUNT 16
 #define MSV1_0_LANMAN_SESSION_KEY_LENGTH 8
 #define MSV1_0_MAX_NTLM3_LIFE 129600
@@ -212,7 +217,11 @@ typedef enum _MSV1_0_LOGON_SUBMIT_TYPE {
   MsV1_0Lm20Logon,
   MsV1_0NetworkLogon,
   MsV1_0SubAuthLogon,
-  MsV1_0WorkstationUnlockLogon = 7
+  MsV1_0WorkstationUnlockLogon = 7,
+  MsV1_0S4ULogon = 12,
+  MsV1_0VirtualLogon = 82,
+  MsV1_0NoElevationLogon = 83,
+  MsV1_0LuidLogon = 84
 } MSV1_0_LOGON_SUBMIT_TYPE, *PMSV1_0_LOGON_SUBMIT_TYPE;
 typedef enum _MSV1_0_PROFILE_BUFFER_TYPE {
   MsV1_0InteractiveProfile = 2,
@@ -491,6 +500,19 @@ typedef struct _MSV1_0_SUBAUTH_LOGON{ /* W2K only */
   ULONG ParameterControl;
   ULONG SubAuthPackageId;
 } MSV1_0_SUBAUTH_LOGON, * PMSV1_0_SUBAUTH_LOGON;
+
+#if (_WIN32_WINNT >= 0x0600)
+
+#define MSV1_0_S4U_LOGON_FLAG_CHECK_LOGONHOURS 0x2
+
+typedef struct _MSV1_0_S4U_LOGON {
+  MSV1_0_LOGON_SUBMIT_TYPE MessageType;
+  ULONG Flags;
+  UNICODE_STRING UserPrincipalName;
+  UNICODE_STRING DomainName;
+} MSV1_0_S4U_LOGON, *PMSV1_0_S4U_LOGON;
+
+#endif
 typedef struct _MSV1_0_LM20_LOGON_PROFILE {
   MSV1_0_PROFILE_BUFFER_TYPE MessageType;
   LARGE_INTEGER KickOffTime;
@@ -508,6 +530,26 @@ typedef struct _MSV1_0_SUPPLEMENTAL_CREDENTIAL {
   UCHAR LmPassword[MSV1_0_OWF_PASSWORD_LENGTH];
   UCHAR NtPassword[MSV1_0_OWF_PASSWORD_LENGTH];
 } MSV1_0_SUPPLEMENTAL_CREDENTIAL, *PMSV1_0_SUPPLEMENTAL_CREDENTIAL;
+typedef enum _MSV1_0_CREDENTIAL_KEY_TYPE {
+  InvalidCredKey,
+  DeprecatedIUMCredKey,
+  DomainUserCredKey,
+  LocalUserCredKey,
+  ExternallySuppliedCredKey
+} MSV1_0_CREDENTIAL_KEY_TYPE;
+typedef struct _MSV1_0_CREDENTIAL_KEY {
+  UCHAR Data[MSV1_0_CREDENTIAL_KEY_LENGTH];
+} MSV1_0_CREDENTIAL_KEY, *PMSV1_0_CREDENTIAL_KEY;
+#pragma pack(push, 1)
+typedef struct _MSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL {
+  ULONG Version;
+  ULONG Flags;
+  MSV1_0_CREDENTIAL_KEY CredentialKey;
+  MSV1_0_CREDENTIAL_KEY_TYPE CredentialKeyType;
+  ULONG EncryptedCredsSize;
+  UCHAR EncryptedCreds[ANYSIZE_ARRAY];
+} MSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL, *PMSV1_0_REMOTE_SUPPLEMENTAL_CREDENTIAL;
+#pragma pack(pop)
 typedef struct _MSV1_0_NTLM3_RESPONSE {
   UCHAR Response[MSV1_0_NTLM3_RESPONSE_LENGTH];
   UCHAR RespType;
@@ -2191,6 +2233,8 @@ typedef struct _KERB_TRANSFER_CRED_REQUEST *PKERB_TRANSFER_CRED_REQUEST;
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+BOOLEAN NTAPI AuditQuerySystemPolicy(const GUID *pSubCategoryGuids, ULONG dwPolicyCount, PAUDIT_POLICY_INFORMATION *ppAuditPolicy);
 
 /* TODO: LiberNT does not implement the functions below yet */
 BOOLEAN WINAPI AuditSetPerUserPolicy(const PSID pSid, PCAUDIT_POLICY_INFORMATION pAuditPolicy, ULONG dwPolicyCount);

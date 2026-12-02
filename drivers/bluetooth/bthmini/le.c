@@ -131,7 +131,7 @@ BthLeInitialize(
         Dev->LePrivacy = TRUE;
     }
     Dev->LeAcceptListDirty = TRUE;
-    DPRINT1("BTHMINI: LE features 0x%I64x, %s scanning\n", Dev->LeFeatures, Dev->LeExtendedScan ? "extended" : "legacy");
+    DPRINT("BTHMINI: LE features 0x%I64x, %s scanning\n", Dev->LeFeatures, Dev->LeExtendedScan ? "extended" : "legacy");
 }
 
 static
@@ -390,7 +390,7 @@ BthLeStartDirect(
         return Status;
     Dev->LeInitiator = LE_INITIATOR_DIRECT;
     Dev->LeConnectDeadline = KeQueryInterruptTime() / 10000 + LE_CONNECT_TIMEOUT_MS;
-    DPRINT1("BTHMINI: LE connecting to %012I64x (%s address)\n", Remote->Address,
+    DPRINT("BTHMINI: LE connecting to %012I64x (%s address)\n", Remote->Address,
             Remote->LeAddressType ? "random" : "public");
     return STATUS_SUCCESS;
 }
@@ -610,7 +610,7 @@ BthLeConnectionComplete(
     if (Parameters[3])
         Remote->Flags |= BDIF_CONNECTION_INBOUND;
     BthRadioReportInRange(Dev, Remote, Previous);
-    DPRINT1("BTHMINI: LE connected to %012I64x, handle 0x%03x, role %u\n",
+    DPRINT("BTHMINI: LE connected to %012I64x, handle 0x%03x, role %u\n",
             Remote->Address, Remote->LeHandle, Parameters[3]);
     BthSmpLinkUp(Dev, Remote);
     if (!Remote->Smp)
@@ -735,7 +735,7 @@ BthLeLinkEvent(
             Remote->LeEncrypted = FALSE;
             Remote->Flags &= ~(BDIF_LE_CONNECTED | BDIF_CONNECTION_INBOUND);
             BthRadioReportInRange(Dev, Remote, Previous);
-            DPRINT1("BTHMINI: LE disconnected from %012I64x, reason 0x%02x\n", Remote->Address, Parameters[3]);
+            DPRINT("BTHMINI: LE disconnected from %012I64x, reason 0x%02x\n", Remote->Address, Parameters[3]);
             BthSmpLinkDown(Dev, Remote, STATUS_REMOTE_DISCONNECT);
             BthGattLinkDown(Dev, Remote, STATUS_REMOTE_DISCONNECT);
             return TRUE;

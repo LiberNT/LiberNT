@@ -1986,6 +1986,9 @@ NTSTATUS ClassPnpStartDevice(IN PDEVICE_OBJECT DeviceObject)
             InitializeListHead(&fdoExtension->PrivateFdoData->DeferredClientIrpList);
 
             KeInitializeSpinLock(&fdoExtension->PrivateFdoData->SpinLock);
+#if DBG
+            KeInitializeSpinLock(&fdoExtension->PrivateFdoData->DbgFlushLock);
+#endif
 
             //
             // keep a pointer to the senseinfo2 stuff locally also (used in every read/write).
@@ -2636,7 +2639,7 @@ ClassReadWrite(IN PDEVICE_OBJECT DeviceObject, IN PIRP Irp)
                             ClasspMarkIrpAsIdle(Irp, FALSE);
                             status = ServiceTransferRequest(DeviceObject, Irp, FALSE);
                             if (fdoData->IdlePrioritySupported == TRUE) {
-                                fdoData->LastNonIdleIoTime = ClasspGetCurrentTime();
+                                ClasspRecordIoTime(&fdoData->LastNonIdleIoTime, ClasspGetCurrentTime());
                             }
 
                             ClassReleaseRemoveLock(DeviceObject, (PVOID)&uniqueAddr);
@@ -3645,7 +3648,11 @@ Return Value:
                 }
 
                 entireXferLen -= thisPieceLen;
+#ifdef __REACTOS__
+                bufPtr = (PUCHAR)((ULONG_PTR)bufPtr + thisPieceLen);
+#else
                 bufPtr += thisPieceLen;
+#endif
                 targetLocation.QuadPart += thisPieceLen;
             }
             NT_ASSERT(SimpleIsSlistEmpty(&pktList));
@@ -8474,6 +8481,7 @@ ClassDeviceControl(
                 status = ClassReadDriveCapacity(DeviceObject);
                 if (NT_SUCCESS(status) && fdoData->IsCachedDriveCapDataValid) {
 
+                    RtlZeroMemory(readCapacity, sizeof(STORAGE_READ_CAPACITY));
                     readCapacity->Version = sizeof(STORAGE_READ_CAPACITY);
                     readCapacity->Size = sizeof(STORAGE_READ_CAPACITY);
 

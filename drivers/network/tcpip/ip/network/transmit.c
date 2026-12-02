@@ -235,7 +235,6 @@ NTSTATUS SendFragments(
 
     while (PrepareNextFragment(IFC))
     {
-        TCPIP_STATS_INC(IPSnmpStats.ipsi_fragcreates);
         NdisStatus = IPSendFragment(IFC->NdisPacket, NCE, IFC);
         if (NT_SUCCESS(NdisStatus))
         {
@@ -249,6 +248,7 @@ NTSTATUS SendFragments(
 
         if (!NT_SUCCESS(NdisStatus))
             break;
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_fragcreates);
     }
 
     if (NT_SUCCESS(NdisStatus) && IFC->BytesLeft == 0)
@@ -277,11 +277,28 @@ NTSTATUS IPSendDatagram(PIP_PACKET IPPacket, PNEIGHBOR_CACHE_ENTRY NCE)
  *     send routine (IPSendFragment)
  */
 {
+    PIPv4_HEADER Header = IPPacket->Header;
+    NTSTATUS Status;
+    BOOLEAN Local = !(IPPacket->Flags & IP_PACKET_FLAG_FORWARDED);
+    BOOLEAN Icmp = FALSE;
+
     TI_DbgPrint(MAX_TRACE, ("Called. IPPacket (0x%X)  NCE (0x%X)\n", IPPacket, NCE));
 
     DISPLAY_IP_PACKET(IPPacket);
 
-    TCPIP_STATS_INC(IPSnmpStats.ipsi_outrequests);
+    if (Local)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outrequests);
+        if (IPPacket->Type == IP_ADDRESS_V4 && IPPacket->HeaderSize >= sizeof(*Header) &&
+            Header->Protocol == IPPROTO_ICMP && !(WN2H(Header->FlagsFragOfs) & IPv4_FRAGOFS_MASK) &&
+            IPPacket->TotalSize > IPPacket->HeaderSize)
+        {
+            UCHAR Type = *((PUCHAR)Header + IPPacket->HeaderSize);
+            TCPIP_STATS_INC(IcmpSnmpStats.icmpOutStats.dwMsgs);
+            TCPIP_STATS_INC(IcmpSnmpStats.icmpOutStats.rgdwTypeCount[Type]);
+            Icmp = TRUE;
+        }
+    }
 
     /* Fetch path MTU now, because it may change */
     TI_DbgPrint(MID_TRACE,("PathMTU: %d\n", NCE->Interface->MTU));
@@ -290,7 +307,14 @@ NTSTATUS IPSendDatagram(PIP_PACKET IPPacket, PNEIGHBOR_CACHE_ENTRY NCE)
         PathTouch(NCE->Interface, ((PIPv4_HEADER)IPPacket->Header)->SrcAddr,
                   ((PIPv4_HEADER)IPPacket->Header)->DstAddr, NCE->Address.Address.IPv4Address);
 
-    return SendFragments(IPPacket, NCE, NCE->Interface->MTU);
+    Status = SendFragments(IPPacket, NCE, NCE->Interface->MTU);
+    if (!NT_SUCCESS(Status))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outdiscards);
+        if (Icmp)
+            TCPIP_STATS_INC(IcmpSnmpStats.icmpOutStats.dwErrors);
+    }
+    return Status;
 }
 
 /* EOF */

@@ -33,6 +33,7 @@ THE SOFTWARE.
 #define USE_ZERO_WITH_FLAGS
 #define USE_INFINITY_WITH_FLAGS
 #define USE_HANDLE_ERROR
+#define USE_RAISE_FPSW_FLAGS
 
 #include "libm_inlines.h"
 #undef USE_ZERO_WITH_FLAGS
@@ -41,6 +42,7 @@ THE SOFTWARE.
 #undef USE_SCALEDOUBLE_2
 #undef USE_INFINITY_WITH_FLAGS
 #undef USE_HANDLE_ERROR
+#undef USE_RAISE_FPSW_FLAGS
 
 #include "libm_errno.h"
 
@@ -90,9 +92,18 @@ double FN_PROTOTYPE(exp2)(double x)
         {
           /* x is either NaN or infinity */
           if (ux & MANTBITS_DP64)
-            /* x is NaN */
-            return _handle_error("exp2", OP_EXP, ux|0x0008000000000000, _DOMAIN,
-                                0, EDOM, x, 0.0, 1);
+            {
+              /* Quiet NaNs propagate without errno or flags. Signalling NaNs
+                 are quieted and raise only invalid. */
+              unsigned long long input_bits = ux;
+              double z;
+              ux |= 0x0008000000000000ULL;
+              PUT_BITS_DP64(ux, z);
+              if (input_bits & 0x0008000000000000ULL)
+                return z;
+              return _handle_error("exp2", OP_EXP, ux, 0,
+                                  AMD_F_INVALID, 0, x, 0.0, 1);
+            }
           else if (ux & SIGNBIT_DP64)
             /* x is negative infinity; return 0.0 with no flags. */
             return 0.0;
@@ -100,7 +111,7 @@ double FN_PROTOTYPE(exp2)(double x)
             /* x is positive infinity */
             return x;
         }
-      if (x > max_exp2_arg)
+      if (x >= max_exp2_arg)
         /* Return +infinity with overflow flag */
 #ifdef __REACTOS__
         return _handle_error("exp2", OP_EXP, PINFBITPATT_DP64, 0,
@@ -166,5 +177,14 @@ double FN_PROTOTYPE(exp2)(double x)
       else
 	z = scaleDouble_2((z1+z2),m);
     }
+
+  /* Windows reports subnormal exp2 results as denormal, underflow and
+     inexact, including the exact 2^-1074 boundary result. */
+  {
+    unsigned long long uz;
+    GET_BITS_DP64(z, uz);
+    if ((uz & 0x7ff0000000000000ULL) == 0 && (uz & MANTBITS_DP64) != 0)
+      _set_statfp(AMD_ISW_DENORMAL | AMD_ISW_UNDERFLOW | AMD_ISW_INEXACT);
+  }
   return z;
 }

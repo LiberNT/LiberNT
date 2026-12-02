@@ -33,9 +33,14 @@ FindRoot(
     BYTE Hash[20];
     CRYPT_HASH_BLOB Blob = { sizeof(Hash), Hash };
     ULONG Index;
+    unsigned int Value;
 
     for (Index = 0; Index < sizeof(Hash); Index++)
-        sscanf(Fingerprint + 2 * Index, "%2hhx", &Hash[Index]);
+    {
+        Value = 0;
+        sscanf(Fingerprint + 2 * Index, "%2x", &Value);
+        Hash[Index] = (BYTE)Value;
+    }
     return CertFindCertificateInStore(Store, X509_ASN_ENCODING, 0, CERT_FIND_SHA1_HASH, &Blob, NULL);
 }
 

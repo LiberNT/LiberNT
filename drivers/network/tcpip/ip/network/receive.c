@@ -361,8 +361,11 @@ VOID ProcessFragment(
     /* We don't have a reassembly structure, create one */
     NewIPDR = ExAllocateFromNPagedLookasideList(&IPDRList);
     if (!NewIPDR)
+    {
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       /* We don't have the resources to process this packet, discard it */
       return;
+    }
 
     RtlZeroMemory(NewIPDR, sizeof(*NewIPDR));
 
@@ -373,6 +376,7 @@ VOID ProcessFragment(
     if (!Hole) {
       /* We don't have the resources to process this packet, discard it */
       ExFreeToNPagedLookasideList(&IPDRList, NewIPDR);
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       return;
     }
     AddrInitIPv4(&NewIPDR->SrcAddr, IPv4Header->SrcAddr);
@@ -697,9 +701,13 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     if (((PIPv4_HEADER)IPPacket->Header)->Ttl <= 1 || IPPacket->TotalSize < IPPacket->HeaderSize)
         return;
 
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_forwdatagrams);
     NCE = RouteGetRouteToDestination(&IPPacket->DstAddr);
     if (!NCE)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         return;
+    }
     if (NCE->Interface == IF || !NCE->Interface->Forwarding)
     {
         NBDereferenceNeighbor(NCE);
@@ -731,7 +739,7 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     NewPacket.Data = Buffer + IPPacket->HeaderSize;
     NewPacket.SrcAddr = IPPacket->SrcAddr;
     NewPacket.DstAddr = IPPacket->DstAddr;
-    NewPacket.Flags |= IP_PACKET_FLAG_RAW;
+    NewPacket.Flags |= IP_PACKET_FLAG_RAW | IP_PACKET_FLAG_FORWARDED;
 
     IPSendDatagram(&NewPacket, NCE);
     NBDereferenceNeighbor(NCE);
@@ -869,7 +877,6 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
                 IPPacket->Header = PacketData;
                 IPPacket->MappedHeader = TRUE;
                 IPPacket->Data = PacketData + IPPacket->HeaderSize;
-                TCPIP_STATS_INC(IPSnmpStats.ipsi_forwdatagrams);
                 IPv4Forward(IF, IPPacket);
                 return;
             }

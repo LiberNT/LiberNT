@@ -1058,19 +1058,49 @@ TCPSetQosTos(
     return STATUS_SUCCESS;
 }
 
+VOID
+TCPGetStatistics(
+    PMIB_TCPSTATS Statistics)
+{
+    LIBTCP_STATISTICS Counters;
+
+    LibTCPGetStatistics(FALSE, &Counters);
+    RtlZeroMemory(Statistics, sizeof(*Statistics));
+    Statistics->RtoAlgorithm = MIB_TCP_RTO_VANJ;
+    /* TODO: INFO_NEEDED: dwRtoMin and dwRtoMax as Windows 11 reports them */
+    Statistics->dwMaxConn = (DWORD)-1;
+    Statistics->dwActiveOpens = Counters.ActiveOpens;
+    Statistics->dwPassiveOpens = Counters.PassiveOpens;
+    Statistics->dwAttemptFails = Counters.AttemptFails;
+    Statistics->dwEstabResets = Counters.EstablishedResets;
+    Statistics->dwCurrEstab = Counters.CurrentEstablished;
+    Statistics->dwInSegs = Counters.InSegments;
+    Statistics->dwOutSegs = Counters.OutSegments;
+    Statistics->dwRetransSegs = Counters.RetransmittedSegments;
+    Statistics->dwInErrs = Counters.InErrors;
+    Statistics->dwOutRsts = Counters.OutResets;
+    Statistics->dwNumConns = Counters.Connections;
+}
+
 NTSTATUS
 TCPGetSocketStatus(
     PCONNECTION_ENDPOINT Connection,
     PULONG State)
 {
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+
     if (!Connection)
         return STATUS_UNSUCCESSFUL;
 
-    if (Connection->SocketContext == NULL)
-        return STATUS_UNSUCCESSFUL;
+    LockObject(Connection);
+    if (Connection->SocketContext != NULL)
+    {
+        LibTCPGetSocketStatus(Connection->SocketContext, State);
+        Status = STATUS_SUCCESS;
+    }
+    UnlockObject(Connection);
 
-    LibTCPGetSocketStatus(Connection->SocketContext, State);
-    return STATUS_SUCCESS;
+    return Status;
 }
 
 /* EOF */

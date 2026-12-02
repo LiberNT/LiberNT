@@ -783,9 +783,9 @@ void ThemeCalculateCaptionButtonsPos(HWND hWnd, HTHEME htheme)
 }
 
 static COLORREF
-ThemeDarkCaptionColor(PDRAW_CONTEXT pcontext)
+ThemeDarkCaptionColor(BOOL active)
 {
-    return pcontext->Active ? RGB(28, 32, 40) : RGB(39, 43, 51);
+    return active ? RGB(28, 32, 40) : RGB(39, 43, 51);
 }
 
 static COLORREF
@@ -1103,7 +1103,7 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
     if (pcontext->DarkMode)
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId],
-                                    ThemeDarkCaptionColor(pcontext), TRUE, ThemeCaptionDpi(pcontext));
+                                    ThemeDarkCaptionColor(pcontext->Active), TRUE, ThemeCaptionDpi(pcontext));
     else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background))
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId], background, FALSE,
@@ -1296,7 +1296,7 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
         if (OldContext)
             SetThreadDpiAwarenessContext(OldContext);
         ThemeDrawCaptionGlyphButton(&context, Buttons[Button], iState, prc,
-                                    ThemeDarkCaptionColor(&context), TRUE, Dpi);
+                                    ThemeDarkCaptionColor(context.Active), TRUE, Dpi);
         return TRUE;
     }
 
@@ -1441,7 +1441,7 @@ ThemeDrawCaption(PDRAW_CONTEXT pcontext, RECT* prcCurrent, DWORD htHot, DWORD ht
     rcPart.bottom = rcPart.top + pcontext->CaptionHeight;
     prcCurrent->top = rcPart.bottom;
     if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext));
+        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext->Active));
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, iPart, iState, &rcPart, NULL);
 
@@ -1491,14 +1491,18 @@ static void
 ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
 {
     RECT rcPart;
-    int iState = pcontext->Active ? FS_ACTIVE : FS_INACTIVE;
+    BOOL active = pcontext->Active ||
+                  (GetPropW(pcontext->hWnd, immersive_dark_mode_propW) &&
+                   GetPropW(pcontext->hWnd, DWM_PROP_CONTENT_BACKDROP));
+    int iState = active ? FS_ACTIVE : FS_INACTIVE;
+    COLORREF darkFrameColor = pcontext->DarkMode ? ThemeDarkCaptionColor(active) : 0;
 
     /* Draw the bottom border */
     rcPart = *prcCurrent;
     rcPart.top = rcPart.bottom - pcontext->wi.cyWindowBorders;
     prcCurrent->bottom = rcPart.top;
     if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext));
+        ThemeFillSolidRect(pcontext->hDC, &rcPart, darkFrameColor);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMEBOTTOM, iState, &rcPart, NULL);
 
@@ -1507,7 +1511,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     rcPart.right = rcPart.left + pcontext->wi.cxWindowBorders ;
     prcCurrent->left = rcPart.right;
     if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext));
+        ThemeFillSolidRect(pcontext->hDC, &rcPart, darkFrameColor);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMELEFT, iState, &rcPart, NULL);
 
@@ -1516,7 +1520,7 @@ ThemeDrawBorders(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
     rcPart.left = rcPart.right - pcontext->wi.cxWindowBorders;
     prcCurrent->right = rcPart.left;
     if (pcontext->DarkMode)
-        ThemeFillSolidRect(pcontext->hDC, &rcPart, ThemeDarkCaptionColor(pcontext));
+        ThemeFillSolidRect(pcontext->hDC, &rcPart, darkFrameColor);
     else
         DrawThemeBackground(pcontext->theme, pcontext->hDC, WP_FRAMERIGHT, iState, &rcPart, NULL);
 }

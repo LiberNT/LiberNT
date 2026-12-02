@@ -163,17 +163,6 @@ lzx_read_bits(LzxBitStream* stream, uint32_t count)
     return value;
 }
 
-static uint8_t
-lzx_read_byte(LzxBitStream* stream)
-{
-    if (stream->next >= stream->end)
-    {
-        stream->failed = 1;
-        return 0;
-    }
-    return *stream->next++;
-}
-
 static uint32_t
 lzx_read_u32(LzxBitStream* stream)
 {
@@ -530,7 +519,7 @@ lzx_undo_e8(uint8_t* buffer, uint32_t size)
     if (size <= 10)
         return;
 
-    for (index = 0; index < size - 6;)
+    for (index = 0; index < size - 10;)
     {
         int32_t absolute;
 
@@ -581,8 +570,9 @@ lzx_decompress_static(const uint8_t* in, uint32_t in_len,
                 return LZX_BAD_DATA;
             memcpy(out + out_offset, stream.next, block_size);
             stream.next += block_size;
-            if (block_size & 1)
-                (void)lzx_read_byte(&stream);
+            /* The byte realigning an odd block is absent when the block ends the chunk */
+            if ((block_size & 1) && stream.next < stream.end)
+                stream.next++;
             translate = 1;
         }
         else

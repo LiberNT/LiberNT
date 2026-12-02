@@ -1354,6 +1354,15 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
        TRACE("Alt-Tab/Esc Pressed wParam %x\n",wVk);
     }
 
+    /* Another key pressed while the toggle combination is held makes it a different shortcut */
+    if (bIsDown && wSimpleVk != VK_SHIFT)
+    {
+        if (wSimpleVk != (gdwLanguageToggleKey == 1 ? VK_MENU : VK_CONTROL))
+            gLanguageToggleKeyState = 0;
+        if (wSimpleVk != (gdwLayoutToggleKey == 1 ? VK_MENU : VK_CONTROL))
+            gLayoutToggleKeyState = 0;
+    }
+
     /*
      * Check Language/Layout Toggle by [Left Alt]+Shift or Ctrl+Shift.
      * @see https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc976564%28v=technet.10%29
@@ -1473,6 +1482,8 @@ ProcessKeyEvent(WORD wVk, WORD wScanCode, DWORD dwFlags, BOOL bInjected, DWORD d
         {
             INPUT_MESSAGE_SOURCE KbdSource = { IMDT_KEYBOARD, bInjected ? IMO_INJECTED : IMO_HARDWARE };
             MsqPostMessageEx(pti, &Msg, TRUE, QS_KEY, 0, dwExtraInfo, &KbdSource);
+            if (bIsDown)
+                gppiLastInput = pti->ppi;
         }
     }
     return TRUE;

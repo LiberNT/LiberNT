@@ -8,12 +8,22 @@ extern void func_CertUpdateStore(void);
 extern void func_ChainNotBefore(void);
 extern void func_ChainRevocation(void);
 extern void func_Countersign(void);
+extern void func_CryptBinaryToStringHex(void);
 extern void func_CryptProtectMemory(void);
+extern void func_CryptStringToBinary(void);
+extern void func_CryptStringToBinaryHex(void);
+extern void func_CryptStringToBinaryHexDump(void);
 extern void func_FindOIDInfo(void);
 extern void func_GeneralizedTime(void);
+extern void func_NameToStr(void);
+extern void func_OtherName(void);
 extern void func_RevocationTimeout(void);
 extern void func_RootProgram(void);
+extern void func_StrToName(void);
+extern void func_SystemStoreCa(void);
+extern void func_SystemStoreService(void);
 
+extern void func_MessageKeys(void);
 const struct test winetest_testlist[] =
 {
     { "CertControlStore", func_CertControlStore },
@@ -22,11 +32,21 @@ const struct test winetest_testlist[] =
     { "ChainNotBefore", func_ChainNotBefore },
     { "ChainRevocation", func_ChainRevocation },
     { "Countersign", func_Countersign },
+    { "CryptBinaryToStringHex", func_CryptBinaryToStringHex },
     { "CryptProtectMemory", func_CryptProtectMemory },
+    { "CryptStringToBinary", func_CryptStringToBinary },
+    { "CryptStringToBinaryHex", func_CryptStringToBinaryHex },
+    { "CryptStringToBinaryHexDump", func_CryptStringToBinaryHexDump },
     { "FindOIDInfo", func_FindOIDInfo },
     { "GeneralizedTime", func_GeneralizedTime },
+    { "NameToStr", func_NameToStr },
+    { "OtherName", func_OtherName },
     { "RevocationTimeout", func_RevocationTimeout },
     { "RootProgram", func_RootProgram },
+    { "StrToName", func_StrToName },
+    { "SystemStoreCa", func_SystemStoreCa },
+    { "SystemStoreService", func_SystemStoreService },
 
+    { "MessageKeys", func_MessageKeys },
     { 0, 0 }
 };

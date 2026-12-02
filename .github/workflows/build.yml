@@ -23,6 +23,10 @@ jobs:
         include:
           - compiler: gcc
             arch: i386
+            build: release
+          - compiler: gcc
+            arch: i386
+            build: debug
           - compiler: clang
             arch: amd64
             build: release
@@ -32,11 +36,26 @@ jobs:
           - compiler: clang
             arch: arm64
             profile: profile_raspberry
+            build: release
+          - compiler: clang
+            arch: arm64
+            profile: profile_raspberry
+            build: debug
           - compiler: clang
             arch: arm
           - compiler: clang
             arch: riscv64
             profile: profile_spacemit_k1
+            build: release
+          - compiler: clang
+            arch: riscv64
+            profile: profile_spacemit_k1
+            build: debug
+          - compiler: clang
+            arch: riscv64
+            profile: profile_orangepi_rv2
+            variant: -orangepi-rv2
+            build: release
           - compiler: clang
             arch: ppc
       fail-fast: false
@@ -60,6 +79,8 @@ jobs:
 
     - name: Install host build tools
       run: |
+        # The runner image lists Microsoft's package repository, which can refuse access; the build needs nothing from it.
+        sudo grep -rlE 'packages\.microsoft\.com' /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | xargs -r sudo rm -f
         # Every Ubuntu mirror can answer 503 for a minute or more; the whole install is retried after a pause.
         for attempt in 1 2 3 4; do
           if sudo apt-get update && sudo apt-get install -y cmake ninja-build flex bison ccache wget xz-utils tar python3-mako python3-yaml python3-packaging glslang-tools msitools; then
@@ -152,10 +173,11 @@ jobs:
         [ -n "${{matrix.profile}}" ] && FLAGS="$FLAGS -DROSCONFIG_PROFILE=${{matrix.profile}}"
         [ "${{matrix.compiler}}" = "clang" ] && case "${{matrix.arch}}" in amd64|arm64|riscv64) FLAGS="$FLAGS -DENABLE_MESA_LLVMPIPE=ON" ;; esac
         [ "$BUILD_TYPE" = "release" ] && case "${{matrix.arch}}" in i386|amd64) FLAGS="$FLAGS -DBOOTLOADER_WIM_RAMDISK=ON" ;; esac
+        [ "$BUILD_TYPE" = "release" ] && FLAGS="$FLAGS -DENABLE_LNTWEB=ON"
+        case "${{matrix.compiler}}-${{matrix.arch}}" in gcc-i386|clang-amd64) FLAGS="$FLAGS -DENABLE_RDPSERVER=ON -DRDPSERVER_FROM_SOURCE=ON" ;; esac
         [ "$LIVE_CD" = "true" ] || FLAGS="$FLAGS -DPREINSTALL_IMAGE_SIZE_MB=4096"
         ./configure.sh $FLAGS -a ${{matrix.arch}} \
           -DREACTOS_TARGET_NT=0xA00 \
-          -DENABLE_REMOTE_ASSISTANCE=OFF \
           -DENABLE_CCACHE=1 $CODESIGN_FLAGS
         ENV_NAME=$([ "${{matrix.compiler}}" = "clang" ] && echo Clang || echo GCC)
         echo "outdir=output-$ENV_NAME-${{matrix.arch}}-$BUILD_TYPE" >> "$GITHUB_OUTPUT"
@@ -170,23 +192,16 @@ jobs:
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         TARGETS=liberntimg
         [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
+        [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
         ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
 
     - name: Print ccache statistics
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
       run: ccache -s
 
-    # A cancelled build holds a partial cache: saving it would make it the newest and prune the full one
-    - name: Save ccache
-      id: ccache_save
-      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
-      uses: actions/cache/save@v5
-      with:
-        path: ccache
-        key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
-
+    # Pruning first keeps two copies of a cache from pushing the store over its limit, where eviction drops the debug caches only the nightly run saves
     - name: Prune older ccache entries
-      if: ${{ !cancelled() && steps.ccache_save.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
       continue-on-error: true
       env:
         GH_TOKEN: ${{ github.token }}
@@ -198,6 +213,15 @@ jobs:
         while read -r id; do
           gh cache delete "$id" --repo "$GITHUB_REPOSITORY" || true
         done
+
+    # A cancelled build holds a partial cache: saving it would make it the newest and prune the full one
+    - name: Save ccache
+      id: ccache_save
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ccache
+        key: ${{ steps.ccache_restore.outputs.cache-primary-key }}
 
     - name: Name artifacts
       id: images
@@ -216,9 +240,9 @@ jobs:
         path: ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
         archive: false
 
-    # The CI server tests the Debug disk image of every architecture
+    # The CI server tests the Debug disk image of every architecture; the website's browser demo runs the i386 Release one
     - name: Upload LiberNT.img
-      if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug') && env.CCACHE_SEED != 'true' }}
+      if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug' || matrix.arch == 'i386') && env.CCACHE_SEED != 'true' }}
       uses: actions/upload-artifact@v7
       with:
         name: LiberNT-img-${{steps.images.outputs.tag}}

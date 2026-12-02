@@ -129,6 +129,10 @@
 @ stdcall NDRSContextUnmarshallEx(ptr ptr long)
 @ stub NDRcopy
 @ varargs -arch=win64 Ndr64AsyncClientCall(ptr long ptr)
+@ stub -arch=win64 Ndr64AsyncServerCall64
+@ stub -arch=win64 Ndr64AsyncServerCallAll
+@ stub -arch=win64 Ndr64DcomAsyncClientCall
+@ stub -arch=win64 Ndr64DcomAsyncStubCall
 @ stdcall NdrAllocate(ptr long)
 @ varargs NdrAsyncClientCall(ptr ptr)
 @ stdcall NdrAsyncServerCall(ptr)
@@ -280,17 +284,18 @@
 @ stdcall NdrProxyInitialize(ptr ptr ptr ptr long)
 @ stdcall NdrProxySendReceive(ptr ptr)
 @ stdcall NdrRangeUnmarshall(ptr ptr ptr long)
-@ stub NdrRpcSmClientAllocate
-@ stub NdrRpcSmClientFree
+@ stdcall NdrRpcSmClientAllocate(long)
+@ stdcall NdrRpcSmClientFree(ptr)
 @ stdcall NdrRpcSmSetClientToOsf(ptr)
-@ stub NdrRpcSsDefaultAllocate
-@ stub NdrRpcSsDefaultFree
-@ stub NdrRpcSsDisableAllocate
-@ stub NdrRpcSsEnableAllocate
+@ stdcall NdrRpcSsDefaultAllocate(long)
+@ stdcall NdrRpcSsDefaultFree(ptr)
+@ stdcall NdrRpcSsDisableAllocate(ptr)
+@ stdcall NdrRpcSsEnableAllocate(ptr)
 @ stdcall NdrSendReceive(ptr ptr)
 @ stdcall NdrServerCall2(ptr)
 @ stdcall NdrServerCall(ptr)
 @ stdcall -arch=win64 NdrServerCallAll(ptr)
+@ stub -arch=win64 NdrServerCallNdr64
 @ stdcall NdrServerContextMarshall(ptr ptr ptr)
 @ stdcall NdrServerContextNewMarshall(ptr ptr ptr ptr)
 @ stdcall NdrServerContextNewUnmarshall(ptr ptr)
@@ -368,7 +373,7 @@
 @ stdcall RpcBindingInqAuthInfoExW(ptr ptr ptr ptr ptr ptr long ptr)
 @ stdcall RpcBindingInqAuthInfoW(ptr ptr ptr ptr ptr ptr)
 @ stdcall RpcBindingInqObject(ptr ptr)
-@ stub RpcBindingInqOption
+@ stdcall RpcBindingInqOption(ptr long ptr)
 @ stdcall RpcBindingReset(ptr)
 @ stdcall RpcBindingServerFromClient(ptr ptr)
 @ stdcall RpcBindingSetAuthInfoA(ptr str long long ptr long)
@@ -383,8 +388,8 @@
 @ stdcall RpcCancelAsyncCall(ptr long) RpcAsyncCancelCall
 @ stdcall RpcCancelThread(ptr)
 @ stdcall RpcCancelThreadEx(ptr long)
-@ stub RpcCertGeneratePrincipalNameA
-@ stub RpcCertGeneratePrincipalNameW
+@ stdcall RpcCertGeneratePrincipalNameA(ptr long ptr)
+@ stdcall RpcCertGeneratePrincipalNameW(ptr long ptr)
 @ stdcall RpcCompleteAsyncCall(ptr ptr) RpcAsyncCompleteCall
 @ stdcall RpcEpRegisterA(ptr ptr ptr str)
 @ stdcall RpcEpRegisterNoReplaceA(ptr ptr ptr str)
@@ -392,21 +397,21 @@
 @ stdcall RpcEpRegisterW(ptr ptr ptr wstr)
 @ stdcall RpcEpResolveBinding(ptr ptr)
 @ stdcall RpcEpUnregister(ptr ptr ptr)
-@ stub RpcErrorAddRecord
-@ stub RpcErrorClearInformation
+@ stdcall RpcErrorAddRecord(ptr)
+@ stdcall RpcErrorClearInformation()
 @ stdcall RpcErrorEndEnumeration(ptr)
 @ stdcall RpcErrorGetNextRecord(ptr long ptr)
-@ stub RpcErrorGetNumberOfRecords
+@ stdcall RpcErrorGetNumberOfRecords(ptr ptr)
 @ stdcall RpcErrorLoadErrorInfo(ptr long ptr)
 @ stub RpcErrorNumberOfRecords
-@ stub RpcErrorResetEnumeration
+@ stdcall RpcErrorResetEnumeration(ptr)
 @ stdcall RpcErrorSaveErrorInfo(ptr ptr ptr)
 @ stdcall RpcErrorStartEnumeration(ptr)
 @ stdcall -version=0x600+ RpcExceptionFilter(long)
 @ stub RpcFreeAuthorizationContext
 @ stdcall RpcGetAsyncCallStatus(ptr) RpcAsyncGetCallStatus
 @ stdcall RpcGetAuthorizationContextForClient(ptr long ptr ptr int64 long ptr ptr)
-@ stub RpcIfIdVectorFree
+@ stdcall RpcIfIdVectorFree(ptr)
 @ stdcall RpcIfInqId(ptr ptr)
 @ stdcall RpcImpersonateClient(ptr)
 @ stdcall RpcInitializeAsyncHandle(ptr long) RpcAsyncInitializeHandle
@@ -416,8 +421,8 @@
 @ stub RpcMgmtEpEltInqNextA
 @ stub RpcMgmtEpEltInqNextW
 @ stub RpcMgmtEpUnregister
-@ stub RpcMgmtInqComTimeout
-@ stub RpcMgmtInqDefaultProtectLevel
+@ stdcall RpcMgmtInqComTimeout(ptr ptr)
+@ stdcall RpcMgmtInqDefaultProtectLevel(long ptr)
 @ stdcall RpcMgmtInqIfIds(ptr ptr)
 @ stdcall -stub RpcMgmtInqServerPrincNameA(ptr long ptr)
 @ stdcall -stub RpcMgmtInqServerPrincNameW(ptr long ptr)
@@ -434,10 +439,10 @@
 @ stdcall RpcNetworkInqProtseqsW(ptr)
 @ stdcall RpcNetworkIsProtseqValidA(str)
 @ stdcall RpcNetworkIsProtseqValidW(wstr)
-@ stub RpcNsBindingInqEntryNameA
-@ stub RpcNsBindingInqEntryNameW
-@ stub RpcObjectInqType
-@ stub RpcObjectSetInqFn
+@ stdcall RpcNsBindingInqEntryNameA(ptr long ptr)
+@ stdcall RpcNsBindingInqEntryNameW(ptr long ptr)
+@ stdcall RpcObjectInqType(ptr ptr)
+@ stdcall RpcObjectSetInqFn(ptr)
 @ stdcall RpcObjectSetType(ptr ptr)
 @ stdcall RpcProtseqVectorFreeA(ptr)
 @ stdcall RpcProtseqVectorFreeW(ptr)
@@ -446,11 +451,17 @@
 @ stdcall RpcRevertToSelf()
 @ stdcall RpcRevertToSelfEx(ptr)
 @ stdcall RpcServerInqBindings(ptr)
-@ stub RpcServerInqCallAttributesA
-@ stub RpcServerInqCallAttributesW
+@ stdcall RpcServerInqCallAttributesA(ptr ptr)
+@ stdcall RpcServerInqCallAttributesW(ptr ptr)
 @ stdcall RpcServerInqDefaultPrincNameA(long ptr)
 @ stdcall RpcServerInqDefaultPrincNameW(long ptr)
-@ stub RpcServerInqIf
+@ stdcall RpcServerInqIf(ptr ptr ptr)
+@ stdcall RpcServerInterfaceGroupActivate(ptr)
+@ stdcall RpcServerInterfaceGroupClose(ptr)
+@ stdcall RpcServerInterfaceGroupCreateA(ptr long ptr long long ptr ptr ptr)
+@ stdcall RpcServerInterfaceGroupCreateW(ptr long ptr long long ptr ptr ptr)
+@ stdcall RpcServerInterfaceGroupDeactivate(ptr long)
+@ stdcall RpcServerInterfaceGroupInqBindings(ptr ptr)
 @ stdcall RpcServerListen(long long long)
 @ stdcall RpcServerRegisterAuthInfoA(str  long ptr ptr)
 @ stdcall RpcServerRegisterAuthInfoW(wstr long ptr ptr)
@@ -458,56 +469,56 @@
 @ stdcall RpcServerRegisterIf3(ptr ptr ptr long long long ptr ptr)
 @ stdcall RpcServerRegisterIf(ptr ptr ptr)
 @ stdcall RpcServerRegisterIfEx(ptr ptr ptr long long ptr)
-@ stub RpcServerTestCancel
+@ stdcall RpcServerTestCancel(ptr)
 @ stdcall RpcServerUnregisterIf(ptr ptr long)
 @ stdcall RpcServerUnregisterIfEx(ptr ptr long)
-@ stub RpcServerUseAllProtseqs
-@ stub RpcServerUseAllProtseqsEx
-@ stub RpcServerUseAllProtseqsIf
-@ stub RpcServerUseAllProtseqsIfEx
+@ stdcall RpcServerUseAllProtseqs(long ptr)
+@ stdcall RpcServerUseAllProtseqsEx(long ptr ptr)
+@ stdcall RpcServerUseAllProtseqsIf(long ptr ptr)
+@ stdcall RpcServerUseAllProtseqsIfEx(long ptr ptr ptr)
 @ stdcall RpcServerUseProtseqA(str long ptr)
 @ stdcall RpcServerUseProtseqEpA(str  long str  ptr)
 @ stdcall RpcServerUseProtseqEpExA(str  long str  ptr ptr)
 @ stdcall RpcServerUseProtseqEpExW(wstr long wstr ptr ptr)
 @ stdcall RpcServerUseProtseqEpW(wstr long wstr ptr)
-@ stub RpcServerUseProtseqExA
-@ stub RpcServerUseProtseqExW
-@ stub RpcServerUseProtseqIfA
-@ stub RpcServerUseProtseqIfExA
-@ stub RpcServerUseProtseqIfExW
-@ stub RpcServerUseProtseqIfW
+@ stdcall RpcServerUseProtseqExA(str long ptr ptr)
+@ stdcall RpcServerUseProtseqExW(wstr long ptr ptr)
+@ stdcall RpcServerUseProtseqIfA(str long ptr ptr)
+@ stdcall RpcServerUseProtseqIfExA(str long ptr ptr ptr)
+@ stdcall RpcServerUseProtseqIfExW(wstr long ptr ptr ptr)
+@ stdcall RpcServerUseProtseqIfW(wstr long ptr ptr)
 @ stdcall RpcServerUseProtseqW(wstr long ptr)
-@ stub RpcServerYield
-@ stub RpcSmAllocate
-@ stub RpcSmClientFree
+@ stdcall RpcServerYield()
+@ stdcall RpcSmAllocate(long ptr)
+@ stdcall RpcSmClientFree(ptr)
 @ stdcall RpcSmDestroyClientContext(ptr)
-@ stub RpcSmDisableAllocate
-@ stub RpcSmEnableAllocate
-@ stub RpcSmFree
-@ stub RpcSmGetThreadHandle
-@ stub RpcSmSetClientAllocFree
-@ stub RpcSmSetThreadHandle
-@ stub RpcSmSwapClientAllocFree
-@ stub RpcSsAllocate
+@ stdcall RpcSmDisableAllocate()
+@ stdcall RpcSmEnableAllocate()
+@ stdcall RpcSmFree(ptr)
+@ stdcall RpcSmGetThreadHandle(ptr)
+@ stdcall RpcSmSetClientAllocFree(ptr ptr)
+@ stdcall RpcSmSetThreadHandle(ptr)
+@ stdcall RpcSmSwapClientAllocFree(ptr ptr ptr ptr)
+@ stdcall RpcSsAllocate(long)
 @ stub RpcSsContextLockExclusive
 @ stub RpcSsContextLockShared
 @ stdcall RpcSsDestroyClientContext(ptr)
-@ stub RpcSsDisableAllocate
+@ stdcall RpcSsDisableAllocate()
 @ stdcall RpcSsDontSerializeContext()
-@ stub RpcSsEnableAllocate
-@ stub RpcSsFree
+@ stdcall RpcSsEnableAllocate()
+@ stdcall RpcSsFree(ptr)
 @ stub RpcSsGetContextBinding
-@ stub RpcSsGetThreadHandle
-@ stub RpcSsSetClientAllocFree
-@ stub RpcSsSetThreadHandle
-@ stub RpcSsSwapClientAllocFree
+@ stdcall RpcSsGetThreadHandle()
+@ stdcall RpcSsSetClientAllocFree(ptr ptr)
+@ stdcall RpcSsSetThreadHandle(ptr)
+@ stdcall RpcSsSwapClientAllocFree(ptr ptr ptr ptr)
 @ stdcall RpcStringBindingComposeA(str str str str str ptr)
 @ stdcall RpcStringBindingComposeW(wstr wstr wstr wstr wstr ptr)
 @ stdcall RpcStringBindingParseA(str  ptr ptr ptr ptr ptr)
 @ stdcall RpcStringBindingParseW(wstr ptr ptr ptr ptr ptr)
 @ stdcall RpcStringFreeA(ptr)
 @ stdcall RpcStringFreeW(ptr)
-@ stub RpcTestCancel
+@ stdcall RpcTestCancel()
 @ stub RpcUserFree
 @ stub SimpleTypeAlignment
 @ stub SimpleTypeBufferSize

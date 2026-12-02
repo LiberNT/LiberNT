@@ -244,7 +244,7 @@ NvmeFindAdapter(_In_ PVOID DeviceExtension,
     ConfigInfo->NumberOfBuses = 1;
     ConfigInfo->SynchronizationModel = StorSynchronizeFullDuplex;
     ConfigInfo->HwMSInterruptRoutine = NvmeHwMSInterrupt;
-    ConfigInfo->InterruptSynchronizationMode = InterruptSynchronizeAll;
+    ConfigInfo->InterruptSynchronizationMode = InterruptSynchronizePerMessage;
 
     return SP_RETURN_FOUND;
 }
@@ -284,6 +284,25 @@ NvmeHwInitialize(_In_ PVOID DeviceExtension)
         Device->InHwInitialize = FALSE;
         NvmeMaskDeviceInterrupts(Device, TRUE);
         return FALSE;
+    }
+
+    Device->MessageRanges = FALSE;
+    if (Device->MessageInterrupts && Device->MessageCount > Device->IoQueueCount)
+    {
+        PERF_CONFIGURATION_DATA Perf;
+
+        RtlZeroMemory(&Perf, sizeof(Perf));
+        Perf.Version = STOR_PERF_VERSION_2;
+        Perf.Size = sizeof(Perf);
+        if (StorPortInitializePerfOpts(Device, TRUE, &Perf) == STOR_STATUS_SUCCESS &&
+            (Perf.Flags & (STOR_PERF_DPC_REDIRECTION | STOR_PERF_INTERRUPT_MESSAGE_RANGES)) ==
+            (STOR_PERF_DPC_REDIRECTION | STOR_PERF_INTERRUPT_MESSAGE_RANGES))
+        {
+            Perf.Flags = STOR_PERF_DPC_REDIRECTION | STOR_PERF_INTERRUPT_MESSAGE_RANGES;
+            Perf.FirstRedirectionMessageNumber = 1;
+            Perf.LastRedirectionMessageNumber = Device->IoQueueCount;
+            Device->MessageRanges = StorPortInitializePerfOpts(Device, FALSE, &Perf) == STOR_STATUS_SUCCESS;
+        }
     }
 
     Device->LineMasked = FALSE;

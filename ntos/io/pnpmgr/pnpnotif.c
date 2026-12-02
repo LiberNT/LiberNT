@@ -35,6 +35,8 @@ typedef struct _IOP_ASYNC_TARGET_CHANGE
 {
     WORK_QUEUE_ITEM Item;
     PDEVICE_OBJECT DeviceObject;
+    PDEVICE_CHANGE_COMPLETE_CALLBACK Callback;
+    PVOID Context;
     TARGET_DEVICE_CUSTOM_NOTIFICATION Notification;
 } IOP_ASYNC_TARGET_CHANGE, *PIOP_ASYNC_TARGET_CHANGE;
 
@@ -440,11 +442,18 @@ IopReportTargetDeviceChangeAsyncWorker(
     PIOP_ASYNC_TARGET_CHANGE Async = Context;
 
     PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Async->DeviceObject != NULL);
+    ASSERT(Async->Notification.Version == 1);
+    ASSERT(Async->Notification.Size >= sizeof(TARGET_DEVICE_CUSTOM_NOTIFICATION));
 
     PiNotifyTargetDeviceChange(&Async->Notification.Event,
                                Async->DeviceObject,
                                &Async->Notification);
 
+    if (Async->Callback != NULL) Async->Callback(Async->Context);
+
+    ObDereferenceObject(Async->DeviceObject);
     ExFreePoolWithTag(Async, TAG_PNP_NOTIFY);
 }
 
@@ -720,8 +729,10 @@ IoReportTargetDeviceChangeAsynchronous(
     PTARGET_DEVICE_CUSTOM_NOTIFICATION Source = NotificationStructure;
     PIOP_ASYNC_TARGET_CHANGE Async;
     ULONG Size;
+    KIRQL Irql = KeGetCurrentIrql();
 
-    PAGED_CODE();
+    ASSERT(Irql <= DISPATCH_LEVEL);
+    ASSERT(PhysicalDeviceObject != NULL);
 
     if (Source->Version != 1) return STATUS_INVALID_PARAMETER;
     if (Source->Size < sizeof(TARGET_DEVICE_CUSTOM_NOTIFICATION))
@@ -736,14 +747,15 @@ IoReportTargetDeviceChangeAsynchronous(
     if (Async == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlCopyMemory(&Async->Notification, Source, Source->Size);
+    ObReferenceObject(PhysicalDeviceObject);
     Async->DeviceObject = PhysicalDeviceObject;
+    Async->Callback = Callback;
+    Async->Context = Context;
 
     ExInitializeWorkItem(&Async->Item,
                          IopReportTargetDeviceChangeAsyncWorker,
                          Async);
     ExQueueWorkItem(&Async->Item, DelayedWorkQueue);
 
-    if (Callback != NULL) Callback(Context);
-
-    return STATUS_SUCCESS;
+    return Irql == DISPATCH_LEVEL ? STATUS_PENDING : STATUS_SUCCESS;
 }

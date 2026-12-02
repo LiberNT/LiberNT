@@ -8,7 +8,6 @@
 #include "ws2_32.h"
 
 #define PINGS 20
-#define MAX_MEDIAN_MS 20.0
 
 static volatile LONG StopSpinning;
 static SOCKET Listener;
@@ -81,8 +80,8 @@ ElapsedMs(LARGE_INTEGER Start, LARGE_INTEGER End, LARGE_INTEGER Frequency)
     return (double)(End.QuadPart - Start.QuadPart) * 1000.0 / (double)Frequency.QuadPart;
 }
 
-static void
-Test_TcpRoundTrip(LARGE_INTEGER Frequency)
+static double
+TcpRoundTrip(LARGE_INTEGER Frequency)
 {
     struct sockaddr_in Address = { 0 };
     int Length = sizeof(Address);
@@ -124,15 +123,11 @@ Test_TcpRoundTrip(LARGE_INTEGER Frequency)
     closesocket(Listener);
 
     ok(Done == PINGS, "Only %lu of %u TCP round trips completed\n", Done, PINGS);
-    if (Done)
-    {
-        double Value = Median(Times, Done);
-        ok(Value < MAX_MEDIAN_MS, "TCP loopback median round trip %.3f ms\n", Value);
-    }
+    return Done ? Median(Times, Done) : 0;
 }
 
-static void
-Test_UdpRoundTrip(LARGE_INTEGER Frequency)
+static double
+UdpRoundTrip(LARGE_INTEGER Frequency)
 {
     struct sockaddr_in Address = { 0 };
     int Length = sizeof(Address);
@@ -177,16 +172,15 @@ Test_UdpRoundTrip(LARGE_INTEGER Frequency)
     closesocket(Server);
 
     ok(Done == PINGS, "Only %lu of %u UDP round trips completed\n", Done, PINGS);
-    if (Done)
-    {
-        double Value = Median(Times, Done);
-        ok(Value < MAX_MEDIAN_MS, "UDP loopback median round trip %.3f ms\n", Value);
-    }
+    return Done ? Median(Times, Done) : 0;
 }
 
 START_TEST(BusyLoopback)
 {
     HANDLE Spinners[MAXIMUM_WAIT_OBJECTS];
+    double IdleTcp, IdleUdp, BusyTcp, BusyUdp, TickMs;
+    DWORD Adjustment, Increment;
+    BOOL AdjustmentDisabled;
     LARGE_INTEGER Frequency;
     SYSTEM_INFO Info;
     ULONG Count, Index;
@@ -194,8 +188,13 @@ START_TEST(BusyLoopback)
 
     ok(!WSAStartup(MAKEWORD(2, 2), &Data), "WSAStartup failed\n");
     QueryPerformanceFrequency(&Frequency);
+    ok(GetSystemTimeAdjustment(&Adjustment, &Increment, &AdjustmentDisabled), "GetSystemTimeAdjustment failed: %lu\n", GetLastError());
+    TickMs = Increment / 10000.0;
     GetSystemInfo(&Info);
     Count = min(Info.dwNumberOfProcessors, MAXIMUM_WAIT_OBJECTS);
+
+    IdleTcp = TcpRoundTrip(Frequency);
+    IdleUdp = UdpRoundTrip(Frequency);
 
     StopSpinning = 0;
     for (Index = 0; Index < Count; Index++)
@@ -207,8 +206,8 @@ START_TEST(BusyLoopback)
     }
     Count = Index;
 
-    Test_TcpRoundTrip(Frequency);
-    Test_UdpRoundTrip(Frequency);
+    BusyTcp = TcpRoundTrip(Frequency);
+    BusyUdp = UdpRoundTrip(Frequency);
 
     InterlockedExchange(&StopSpinning, 1);
     for (Index = 0; Index < Count; Index++)
@@ -217,4 +216,8 @@ START_TEST(BusyLoopback)
         CloseHandle(Spinners[Index]);
     }
     WSACleanup();
+
+    /* A thread woken while every processor is busy runs by the next clock tick at the latest */
+    ok(BusyTcp <= IdleTcp + TickMs, "TCP median round trip %.3f ms busy, %.3f ms idle, %.3f ms tick\n", BusyTcp, IdleTcp, TickMs);
+    ok(BusyUdp <= IdleUdp + TickMs, "UDP median round trip %.3f ms busy, %.3f ms idle, %.3f ms tick\n", BusyUdp, IdleUdp, TickMs);
 }

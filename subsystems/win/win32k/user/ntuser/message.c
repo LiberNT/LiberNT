@@ -420,7 +420,7 @@ PackParam(LPARAM *lParamPacked, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL Non
         }
         RtlCopyMemory(PackedCs, UnpackedCs, sizeof(CREATESTRUCTW));
         CsData = (PCHAR) (PackedCs + 1);
-        PackedCs->lpszName = (LPCWSTR) (CsData - (PCHAR) PackedCs);
+        PackedCs->lpszName = WindowName->Buffer ? (LPCWSTR) (CsData - (PCHAR) PackedCs) : NULL;
         RtlCopyMemory(CsData, WindowName->Buffer, WindowName->Length);
         CsData += WindowName->Length;
         *((WCHAR *) CsData) = L'\0';
@@ -611,7 +611,7 @@ IntCaptureCreateStruct(MSG *KernelModeMsg, MSG *UserModeMsg, PUINT CapturedSize)
     Name->Length = (ULONG)NameBytes;
     Name->MaximumLength = (ULONG)(NameBytes + sizeof(WCHAR));
     Name->bAnsi = FALSE;
-    Name->Buffer = Chars;
+    Name->Buffer = Cs.lpszName ? Chars : NULL;
     if (NameBytes != 0)
         Status = MmCopyFromCaller(Chars, (PVOID)Cs.lpszName, NameBytes);
     Chars += NameBytes / sizeof(WCHAR) + 1;
@@ -997,7 +997,7 @@ IntMsgCreateStructW(
     {
         pCsw->lpszClass = ClassName->Buffer;
     }
-    if (WindowName->Length)
+    if (WindowName->Buffer)
     {
         UNICODE_STRING Name;
         Name.Buffer = WindowName->Buffer;
@@ -1150,6 +1150,8 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
           ExFreePoolWithTag(winpos, USERTAG_SWP);
           return lRes;
        }
+       case WM_ASYNC_UPDATEMAXIMIZED:
+          return co_WinPosUpdateMaximized(pWnd);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");
@@ -2547,6 +2549,37 @@ co_IntDoSendMessage( HWND hWnd,
 }
 
 BOOL FASTCALL
+UserSendNotifyMessageToDesktop( PWND DesktopWindow,
+                                UINT Msg,
+                                WPARAM wParam,
+                                LPARAM lParam )
+{
+    BOOL Ret = TRUE;
+    HWND *List;
+    ULONG i;
+
+    List = IntWinListChildren(DesktopWindow);
+
+    if (List != NULL)
+    {
+        UserSendNotifyMessage(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam);
+        for (i = 0; List[i]; i++)
+        {
+           PWND pwnd = UserGetWindowObject(List[i]);
+           if (!pwnd) continue;
+
+           if ( pwnd->fnid == FNID_MENU ||
+                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
+              continue;
+
+           Ret = UserSendNotifyMessage(List[i], Msg, wParam, lParam);
+        }
+        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
+    }
+    return Ret;
+}
+
+BOOL FASTCALL
 UserSendNotifyMessage( HWND hWnd,
                        UINT Msg,
                        WPARAM wParam,
@@ -2563,29 +2596,7 @@ UserSendNotifyMessage( HWND hWnd,
     // Basicly the same as IntPostOrSendMessage
     if (hWnd == HWND_BROADCAST) // Handle Broadcast
     {
-        HWND *List;
-        PWND DesktopWindow;
-        ULONG i;
-
-        DesktopWindow = UserGetDesktopWindow();
-        List = IntWinListChildren(DesktopWindow);
-
-        if (List != NULL)
-        {
-            UserSendNotifyMessage(UserHMGetHandle(DesktopWindow), Msg, wParam, lParam);
-            for (i = 0; List[i]; i++)
-            {
-               PWND pwnd = UserGetWindowObject(List[i]);
-               if (!pwnd) continue;
-
-               if ( pwnd->fnid == FNID_MENU ||
-                    pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                  continue;
-
-               Ret = UserSendNotifyMessage(List[i], Msg, wParam, lParam);
-            }
-            ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-        }
+        Ret = UserSendNotifyMessageToDesktop(UserGetDesktopWindow(), Msg, wParam, lParam);
     }
     else
     {
@@ -3724,318 +3735,7 @@ NtUserMessageCall( HWND hWnd,
         lResult = Ret;
         break;
     case FNID_BROADCASTSYSTEMMESSAGE:
-        {
-            BROADCASTPARM parm, *retparam;
-            DWORD_PTR RetVal = 0;
-
-            if (ResultInfo)
-            {
-                _SEH2_TRY
-                {
-                    ProbeForWrite((PVOID)ResultInfo, sizeof(BROADCASTPARM), 1);
-                    RtlCopyMemory(&parm, (PVOID)ResultInfo, sizeof(BROADCASTPARM));
-                }
-                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                {
-                    _SEH2_YIELD(break);
-                }
-                _SEH2_END;
-            }
-            else
-                break;
-
-            if ( parm.recipients & BSM_ALLDESKTOPS ||
-                 parm.recipients == BSM_ALLCOMPONENTS )
-            {
-               PLIST_ENTRY DesktopEntry;
-               PDESKTOP rpdesk;
-               HWND *List, hwndDenied = NULL;
-               HDESK hDesk = NULL;
-               PWND pwnd, pwndDesk;
-               ULONG i;
-               UINT fuFlags;
-
-               PWINSTATION_OBJECT InputWinSta = UserGetInputWindowStation(PsGetCurrentProcess());
-
-               for (DesktopEntry = InputWinSta->DesktopListHead.Flink;
-                    DesktopEntry != &InputWinSta->DesktopListHead;
-                    DesktopEntry = DesktopEntry->Flink)
-               {
-                  rpdesk = CONTAINING_RECORD(DesktopEntry, DESKTOP, ListEntry);
-                  pwndDesk = rpdesk->pDeskInfo->spwnd;
-                  List = IntWinListChildren(pwndDesk);
-
-                  if (parm.flags & BSF_QUERY)
-                  {
-                     if (List != NULL)
-                     {
-                        if (parm.flags & BSF_FORCEIFHUNG || parm.flags & BSF_NOHANG)
-                        {
-                           fuFlags = SMTO_ABORTIFHUNG;
-                        }
-                        else if (parm.flags & BSF_NOTIMEOUTIFNOTHUNG)
-                        {
-                           fuFlags = SMTO_NOTIMEOUTIFNOTHUNG;
-                        }
-                        else
-                        {
-                           fuFlags = SMTO_NORMAL;
-                        }
-                        co_IntSendMessageTimeout( UserHMGetHandle(pwndDesk),
-                                                  Msg,
-                                                  wParam,
-                                                  lParam,
-                                                  fuFlags,
-                                                  2000,
-                                                 &RetVal);
-                        Ret = TRUE;
-                        for (i = 0; List[i]; i++)
-                        {
-                           pwnd = UserGetWindowObject(List[i]);
-                           if (!pwnd) continue;
-
-                           if ( pwnd->fnid == FNID_MENU ||
-                                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                              continue;
-
-                           if ( parm.flags & BSF_IGNORECURRENTTASK )
-                           {
-                              if ( pwnd->head.pti == gptiCurrent )
-                                 continue;
-                           }
-                           co_IntSendMessageTimeout( List[i],
-                                                     Msg,
-                                                     wParam,
-                                                     lParam,
-                                                     fuFlags,
-                                                     2000,
-                                                    &RetVal);
-
-                           if (!RetVal && EngGetLastError() == ERROR_TIMEOUT)
-                           {
-                              if (!(parm.flags & BSF_FORCEIFHUNG))
-                                 Ret = FALSE;
-                           }
-                           if (RetVal == BROADCAST_QUERY_DENY)
-                           {
-                              hwndDenied = List[i];
-                              hDesk = UserHMGetHandle(pwndDesk);
-                              Ret = FALSE;
-                           }
-                        }
-                        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                        _SEH2_TRY
-                        {
-                           retparam = (PBROADCASTPARM) ResultInfo;
-                           retparam->hDesk = hDesk;
-                           retparam->hWnd = hwndDenied;
-                        }
-                        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                        {
-                           _SEH2_YIELD(break);
-                        }
-                        _SEH2_END;
-                        if (!Ret) break; // Have a hit! Let everyone know!
-                     }
-                  }
-                  else if (parm.flags & BSF_POSTMESSAGE)
-                  {
-                     if (List != NULL)
-                     {
-                        UserPostMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                        for (i = 0; List[i]; i++)
-                        {
-                           pwnd = UserGetWindowObject(List[i]);
-                           if (!pwnd) continue;
-
-                           if ( pwnd->fnid == FNID_MENU ||
-                                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                              continue;
-
-                           if ( parm.flags & BSF_IGNORECURRENTTASK )
-                           {
-                              if ( pwnd->head.pti == gptiCurrent )
-                                 continue;
-                           }
-                           UserPostMessage(List[i], Msg, wParam, lParam);
-                        }
-                        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                     }
-                     Ret = TRUE;
-                  }
-                  else
-                  {
-                     if (List != NULL)
-                     {
-                        UserSendNotifyMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                        for (i = 0; List[i]; i++)
-                        {
-                           pwnd = UserGetWindowObject(List[i]);
-                           if (!pwnd) continue;
-
-                           if ( pwnd->fnid == FNID_MENU ||
-                                pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                              continue;
-
-                           if ( parm.flags & BSF_IGNORECURRENTTASK )
-                           {
-                              if ( pwnd->head.pti == gptiCurrent )
-                                 continue;
-                           }
-                           UserSendNotifyMessage(List[i], Msg, wParam, lParam);
-                        }
-                        ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                     }
-                     if (lParam && !wParam && _wcsicmp((WCHAR*)lParam, L"Environment") == 0)
-                     {
-                         /* Handle Broadcast of WM_SETTINGCHAGE for Environment */
-                         co_IntDoSendMessage(HWND_BROADCAST, WM_SETTINGCHANGE,
-                                             0, (LPARAM)L"Environment", 0);
-                     }
-                     Ret = TRUE;
-                  }
-               }
-            }
-            else if (parm.recipients & BSM_APPLICATIONS)
-            {
-               HWND *List, hwndDenied = NULL;
-               HDESK hDesk = NULL;
-               PWND pwnd, pwndDesk;
-               ULONG i;
-               UINT fuFlags;
-
-               pwndDesk = UserGetDesktopWindow();
-               List = IntWinListChildren(pwndDesk);
-
-               if (parm.flags & BSF_QUERY)
-               {
-                  if (List != NULL)
-                  {
-                     if (parm.flags & BSF_FORCEIFHUNG || parm.flags & BSF_NOHANG)
-                     {
-                        fuFlags = SMTO_ABORTIFHUNG;
-                     }
-                     else if (parm.flags & BSF_NOTIMEOUTIFNOTHUNG)
-                     {
-                        fuFlags = SMTO_NOTIMEOUTIFNOTHUNG;
-                     }
-                     else
-                     {
-                        fuFlags = SMTO_NORMAL;
-                     }
-                     co_IntSendMessageTimeout( UserHMGetHandle(pwndDesk),
-                                               Msg,
-                                               wParam,
-                                               lParam,
-                                               fuFlags,
-                                               2000,
-                                              &RetVal);
-                     Ret = TRUE;
-                     for (i = 0; List[i]; i++)
-                     {
-                        pwnd = UserGetWindowObject(List[i]);
-                        if (!pwnd) continue;
-
-                        if ( pwnd->fnid == FNID_MENU ||
-                             pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                           continue;
-
-                        if ( parm.flags & BSF_IGNORECURRENTTASK )
-                        {
-                           if ( pwnd->head.pti == gptiCurrent )
-                              continue;
-                        }
-                        co_IntSendMessageTimeout( List[i],
-                                                  Msg,
-                                                  wParam,
-                                                  lParam,
-                                                  fuFlags,
-                                                  2000,
-                                                 &RetVal);
-
-                        if (!RetVal && EngGetLastError() == ERROR_TIMEOUT)
-                        {
-                           if (!(parm.flags & BSF_FORCEIFHUNG))
-                              Ret = FALSE;
-                        }
-                        if (RetVal == BROADCAST_QUERY_DENY)
-                        {
-                           hwndDenied = List[i];
-                           hDesk = UserHMGetHandle(pwndDesk);
-                           Ret = FALSE;
-                        }
-                     }
-                     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                     _SEH2_TRY
-                     {
-                        retparam = (PBROADCASTPARM) ResultInfo;
-                        retparam->hDesk = hDesk;
-                        retparam->hWnd = hwndDenied;
-                     }
-                     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-                     {
-                        _SEH2_YIELD(break);
-                     }
-                     _SEH2_END;
-                  }
-               }
-               else if (parm.flags & BSF_POSTMESSAGE)
-               {
-                  if (List != NULL)
-                  {
-                     UserPostMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                     for (i = 0; List[i]; i++)
-                     {
-                        pwnd = UserGetWindowObject(List[i]);
-                        if (!pwnd) continue;
-
-                        if ( pwnd->fnid == FNID_MENU ||
-                             pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                           continue;
-
-                        if ( parm.flags & BSF_IGNORECURRENTTASK )
-                        {
-                           if ( pwnd->head.pti == gptiCurrent )
-                              continue;
-                        }
-                        UserPostMessage(List[i], Msg, wParam, lParam);
-                     }
-                     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                  }
-                  Ret = TRUE;
-               }
-               else
-               {
-                  if (List != NULL)
-                  {
-                     UserSendNotifyMessage(UserHMGetHandle(pwndDesk), Msg, wParam, lParam);
-
-                     for (i = 0; List[i]; i++)
-                     {
-                        pwnd = UserGetWindowObject(List[i]);
-                        if (!pwnd) continue;
-
-                        if ( pwnd->fnid == FNID_MENU ||
-                             pwnd->pcls->atomClassName == gpsi->atomSysClass[ICLS_SWITCH] )
-                           continue;
-
-                        if ( parm.flags & BSF_IGNORECURRENTTASK )
-                        {
-                           if ( pwnd->head.pti == gptiCurrent )
-                              continue;
-                        }
-                        UserSendNotifyMessage(List[i], Msg, wParam, lParam);
-                     }
-                     ExFreePoolWithTag(List, USERTAG_WINDOWLIST);
-                  }
-                  Ret = TRUE;
-               }
-            }
-            lResult = Ret;
-        }
+        lResult = co_UserBroadcastSystemMessage(Msg, wParam, lParam, ResultInfo);
         break;
     case FNID_SENDMESSAGECALLBACK:
         {

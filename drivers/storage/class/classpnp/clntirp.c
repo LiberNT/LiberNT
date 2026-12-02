@@ -362,7 +362,7 @@ ClasspGetIdleTime (
     //
 
     status = RtlULongLongSub((ULONGLONG)CurrentTime.QuadPart,
-                             (ULONGLONG)FdoData->LastNonIdleIoTime.QuadPart,
+                             (ULONGLONG)InterlockedCompareExchange64(&FdoData->LastNonIdleIoTime.QuadPart, 0, 0),
                              &idleTime);
 
     if (NT_SUCCESS(status)) {
@@ -372,9 +372,9 @@ ClasspGetIdleTime (
         idleTime = ClasspTimeDiffToMs(idleTime);
     } else {
         //
-        // Failed to get time difference, assume enough time passed.
+        // Another I/O completed after the supplied time was sampled.
         //
-        idleTime = FdoData->IdleInterval;
+        idleTime = 0;
     }
 
     return idleTime;

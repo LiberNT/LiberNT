@@ -929,7 +929,7 @@ BuildTimeStampInfo(HCRYPTMSG Msg, const FILETIME *GenTime, BOOL Tamper, BYTE *In
     CMSG_SIGNER_INFO *Signer = NULL;
     DWORD Size = 0, HashSize = 32, Length = 4;
     SYSTEMTIME Time;
-    char Text[24];
+    char Text[40];
 
     if (!CryptMsgGetParam(Msg, CMSG_SIGNER_INFO_PARAM, 0, NULL, &Size) ||
         !(Signer = HeapAlloc(GetProcessHeap(), 0, Size)) ||

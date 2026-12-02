@@ -86,11 +86,14 @@ KeContextToTrapFrame(_In_ PCONTEXT Context,
         TrapFrame->Spsr = Context->Cpsr;
         if (PreviousMode != KernelMode)
         {
+            TrapFrame->Spsr &= ARM64_PSTATE_CONTEXT_USER;
             TrapFrame->Spsr |= ARM64_PSTATE_ASYNC_ABORT_MASK;
             if (Arm64CpuFeatures.SsbsSupported)
             {
                 TrapFrame->Spsr |= ARM64_PSTATE_SSBS;
             }
+            ASSERT((TrapFrame->Spsr & 0xFUL) == 0);
+            ASSERT((TrapFrame->Spsr & (ARM64_PSTATE_IRQ_MASK | ARM64_PSTATE_FIQ_MASK)) == 0);
         }
 
         TrapFrame->PreviousMode = (CHAR)PreviousMode;

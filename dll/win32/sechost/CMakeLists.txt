@@ -8,9 +8,13 @@ add_rpc_files(client svcctl.idl plugplay.idl)
 spec2def(sechost.dll sechost.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    audit.c
+    eventaccess.c
     security.c
     service.c
+    servicewait.c
     trace.c
+    tracecallback.c
     ${CMAKE_CURRENT_BINARY_DIR}/svcctl_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/plugplay_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/sechost_stubs.c

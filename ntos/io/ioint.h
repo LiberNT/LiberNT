@@ -13,6 +13,8 @@
 #define IOP_FILE_OBJECT_EXT_PRIORITY_HINT 0x0001
 #define IOP_FILE_OBJECT_EXT_TOP_HINT      0x0002
 #define IOP_FILE_OBJECT_EXT_FILTER        0x0004
+#define IOP_FILE_OBJECT_EXT_IGNORE_SHARING 0x0008
+#define IOP_FILE_OBJECT_EXT_SHADOW_FILE    0x0010
 
 #define IOP_DEVICE_LIST_MASK 0x00000003
 
@@ -230,6 +232,7 @@ NTSTATUS IopPerformSynchronousRequest(_In_ PDEVICE_OBJECT DeviceObject,
                                       _In_ BOOLEAN SynchIo,
                                       _In_ IOP_TRANSFER_TYPE TransferType);
 VOID IopFreeMiniPacket(_In_ PIOP_MINI_COMPLETION_PACKET Packet);
+BOOLEAN IopInsertPortEntry(_Inout_ PKQUEUE Port, _Inout_ PLIST_ENTRY Entry);
 
 /* iocancel.c */
 

@@ -180,7 +180,7 @@
  @ stub FltMupGetProviderInfoFromFileObject
  @ stub FltNotifyFilterChangeDirectory
  @ stdcall FltObjectReference(ptr)
- @ stub FltOpenVolume
+ @ stdcall FltOpenVolume(ptr ptr ptr)
  @ stub FltOplockBreakH
  @ stub FltOplockBreakToNone
  @ stub FltOplockBreakToNoneEx
@@ -207,7 +207,7 @@
  @ stdcall FltQueryInformationFile(ptr ptr ptr long long ptr)
  @ stub FltQueryQuotaInformationFile
  @ stdcall FltQuerySecurityObject(ptr ptr long ptr long ptr)
- @ stub FltQueryVolumeInformation
+ @ stdcall FltQueryVolumeInformation(ptr ptr ptr long long)
  @ stdcall FltQueryVolumeInformationFile(ptr ptr ptr long long ptr)
  @ stdcall FltQueueDeferredIoWorkItem(ptr ptr ptr long ptr)
  @ stdcall FltQueueGenericWorkItem(ptr ptr ptr long ptr)
@@ -255,7 +255,7 @@
  @ stdcall FltSetStreamHandleContext(ptr ptr long ptr ptr)
  @ stdcall FltSetTransactionContext(ptr ptr long ptr ptr)
  @ stdcall FltSetVolumeContext(ptr long ptr ptr)
- @ stub FltSetVolumeInformation
+ @ stdcall FltSetVolumeInformation(ptr ptr ptr long long)
  @ stdcall FltSupportsFileContexts(ptr)
  @ stdcall FltSupportsFileContextsEx(ptr ptr)
  @ stdcall FltSupportsStreamContexts(ptr)

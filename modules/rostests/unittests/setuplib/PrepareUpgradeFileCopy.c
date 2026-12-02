@@ -6,6 +6,7 @@
  */
 
 #include <apitest.h>
+#include <wchar.h>
 
 #define WIN32_NO_STATUS
 #include <windef.h>
@@ -476,4 +477,81 @@ START_TEST(PrepareUpgradeFileCopy)
     }
 
     DeleteTree(TestRoot);
+}
+
+START_TEST(KeyboardLayoutCatalog)
+{
+    static const struct
+    {
+        PCWSTR Id;
+        PCWSTR Name;
+    } Expected[] =
+    {
+        { L"0000100C", L"French (Switzerland)" },
+        { L"0000040C", L"French (France)" },
+        { L"00000807", L"German (Swiss)" }
+    };
+    WCHAR Path[MAX_PATH], DefaultLayout[KL_NAMELENGTH];
+    DWORD Length;
+    HRESULT Result;
+    PWSTR Name;
+    UINT ErrorLine = 0;
+    HINF Inf;
+    PGENERIC_LIST List;
+    PGENERIC_LIST_ENTRY Entry;
+    PGENENTRY Data;
+    ULONG Index, Counts[ARRAYSIZE(Expected)] = {0};
+
+    Length = GetEnvironmentVariableW(L"SETUP_TEST_CATALOG", Path, ARRAYSIZE(Path));
+    if (!Length)
+    {
+        Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+        ok(Length && Length < ARRAYSIZE(Path), "Cannot get test executable path\n");
+        if (!Length || Length >= ARRAYSIZE(Path))
+            return;
+        Name = wcsrchr(Path, L'\\');
+        ok(Name != NULL, "Invalid test executable path\n");
+        if (!Name)
+            return;
+        Result = StringCchCopyW(Name + 1, ARRAYSIZE(Path) - (Name + 1 - Path),
+                                L"testdata\\setup-catalog.sif");
+        ok(SUCCEEDED(Result), "Test catalog path is too long\n");
+        if (FAILED(Result))
+            return;
+    }
+    else if (Length >= ARRAYSIZE(Path))
+    {
+        ok(FALSE, "SETUP_TEST_CATALOG is too long\n");
+        return;
+    }
+
+    ProcessHeap = GetProcessHeap();
+    SpInfExports = TestInfExports;
+    Inf = SetupOpenInfFileW(Path, NULL, INF_STYLE_WIN4, &ErrorLine);
+    ok(Inf != INVALID_HANDLE_VALUE, "Cannot open %S, error %lu, line %u\n", Path, GetLastError(), ErrorLine);
+    if (Inf == INVALID_HANDLE_VALUE)
+        return;
+
+    List = CreateKeyboardLayoutList(Inf, L"00000409", DefaultLayout);
+    ok(List != NULL, "CreateKeyboardLayoutList failed\n");
+    if (List)
+    {
+        for (Entry = GetFirstListEntry(List); Entry; Entry = GetNextListEntry(Entry))
+        {
+            Data = GetListEntryData(Entry);
+            for (Index = 0; Index < ARRAYSIZE(Expected); ++Index)
+            {
+                if (!_wcsicmp(Data->Id, Expected[Index].Id))
+                {
+                    ++Counts[Index];
+                    ok(!wcscmp(Data->Value, Expected[Index].Name),
+                       "Layout %S has name %S\n", Data->Id, Data->Value);
+                }
+            }
+        }
+        for (Index = 0; Index < ARRAYSIZE(Expected); ++Index)
+            ok(Counts[Index] == 1, "Layout %S occurs %lu times\n", Expected[Index].Id, Counts[Index]);
+        DestroyGenericList(List, TRUE);
+    }
+    SetupCloseInfFile(Inf);
 }

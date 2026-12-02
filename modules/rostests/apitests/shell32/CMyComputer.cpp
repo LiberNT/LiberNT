@@ -108,3 +108,189 @@ START_TEST(CMyComputer)
     TestShellFolder(psf2);
     TestInitialize(psf2);
 }
+
+static BOOL CountDriveLinks(PCWSTR directory, IShellFolder *desktop, PCIDLIST_ABSOLUTE drive,
+                            UINT *count, PWSTR singlePath)
+{
+    WCHAR pattern[MAX_PATH];
+    *count = 0;
+    singlePath[0] = 0;
+    if (!PathCombineW(pattern, directory, L"*.lnk"))
+        return FALSE;
+
+    WIN32_FIND_DATAW data;
+    HANDLE find = FindFirstFileW(pattern, &data);
+    if (find == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_FILE_NOT_FOUND;
+
+    BOOL valid = TRUE;
+    do
+    {
+        if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        WCHAR path[MAX_PATH];
+        CComPtr<IShellLinkW> link;
+        CComPtr<IPersistFile> file;
+        CComHeapPtr<ITEMIDLIST> target;
+        HRESULT hr = PathCombineW(path, directory, data.cFileName) ?
+            CoCreateInstance(CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IShellLinkW, &link)) : E_FAIL;
+        if (SUCCEEDED(hr)) hr = link->QueryInterface(IID_PPV_ARG(IPersistFile, &file));
+        if (SUCCEEDED(hr)) hr = file->Load(path, STGM_READ);
+        if (SUCCEEDED(hr)) hr = link->GetIDList(&target);
+        if (FAILED(hr) || !target)
+        {
+            trace("Could not inspect desktop link %ls, hr %#lx\n", data.cFileName, hr);
+            valid = FALSE;
+            break;
+        }
+        hr = desktop->CompareIDs(SHCIDS_CANONICALONLY, drive, target);
+        if (FAILED(hr))
+        {
+            valid = FALSE;
+            break;
+        }
+        if (hr == S_OK)
+        {
+            ++*count;
+            lstrcpynW(singlePath, path, MAX_PATH);
+        }
+    } while (FindNextFileW(find, &data));
+    if (valid && GetLastError() != ERROR_NO_MORE_FILES)
+        valid = FALSE;
+    FindClose(find);
+    return valid;
+}
+
+static UINT FindDriveLinkVerb(IContextMenu *menu, HMENU popup, UINT count)
+{
+    int items = GetMenuItemCount(popup);
+    for (int i = 0; i < items; ++i)
+    {
+        UINT id = GetMenuItemID(popup, i);
+        if (id < 1 || id - 1 >= count ||
+            (GetMenuState(popup, i, MF_BYPOSITION) & (MF_DISABLED | MF_GRAYED)))
+            continue;
+        WCHAR verb[64] = L"";
+        HRESULT hr = menu->GetCommandString(id - 1, GCS_VERBW, NULL,
+                                             reinterpret_cast<LPSTR>(verb), _countof(verb));
+        if (SUCCEEDED(hr) && !lstrcmpiW(verb, L"link"))
+            return id - 1;
+    }
+    return UINT_MAX;
+}
+
+static void WaitForDriveLink()
+{
+    ULONGLONG end = GetTickCount64() + 4000, now;
+    while ((now = GetTickCount64()) < end)
+    {
+        if (MsgWaitForMultipleObjects(0, NULL, FALSE, static_cast<DWORD>(end - now), QS_ALLINPUT) == WAIT_FAILED)
+            break;
+        MSG message;
+        while (GetTickCount64() < end && PeekMessageW(&message, NULL, 0, 0, PM_REMOVE))
+        {
+            if (message.message == WM_QUIT)
+            {
+                PostQuitMessage(static_cast<int>(message.wParam));
+                return;
+            }
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+}
+
+static void TestDriveDesktopShortcut(IShellFolder *desktop)
+{
+    WCHAR directory[MAX_PATH], drivePath[MAX_PATH], matchPath[MAX_PATH];
+    HRESULT hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, directory);
+    ok(hr == S_OK, "SHGetFolderPathW returned %#lx\n", hr);
+    if (hr != S_OK) return;
+    UINT length = GetWindowsDirectoryW(drivePath, _countof(drivePath));
+    BOOL haveDrive = length && length < _countof(drivePath) && PathStripToRootW(drivePath);
+    ok(haveDrive, "Could not obtain system drive path\n");
+    if (!haveDrive) return;
+
+    CComHeapPtr<ITEMIDLIST> drive;
+    hr = SHParseDisplayName(drivePath, NULL, &drive, 0, NULL);
+    ok(SUCCEEDED(hr) && drive, "SHParseDisplayName returned %#lx\n", hr);
+    if (FAILED(hr) || !drive) return;
+
+    UINT count;
+    BOOL scanned = CountDriveLinks(directory, desktop, drive, &count, matchPath);
+    ok(scanned, "Could not safely inspect desktop shortcuts\n");
+    if (!scanned) return;
+    if (count)
+    {
+        skip("Desktop already has %u shortcut(s) to %ls\n", count, drivePath);
+        return;
+    }
+
+    PCUITEMID_CHILD child = NULL;
+    CComPtr<IShellFolder> computer;
+    hr = SHBindToParent(drive, IID_PPV_ARG(IShellFolder, &computer), &child);
+    ok(SUCCEEDED(hr) && computer && child, "SHBindToParent returned %#lx\n", hr);
+    if (FAILED(hr) || !computer || !child) return;
+    CComPtr<IContextMenu> menu;
+    hr = computer->GetUIObjectOf(GetConsoleWindow(), 1, &child, IID_NULL_PPV_ARG(IContextMenu, &menu));
+    ok(SUCCEEDED(hr) && menu, "GetUIObjectOf returned %#lx\n", hr);
+    if (FAILED(hr) || !menu) return;
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "CreatePopupMenu failed: %lu\n", GetLastError());
+    if (!popup) return;
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu returned %#lx\n", hr);
+    UINT command = SUCCEEDED(hr) ? FindDriveLinkVerb(menu, popup, HRESULT_CODE(hr)) : UINT_MAX;
+    DestroyMenu(popup);
+    ok(command != UINT_MAX, "No visible Create shortcut command for system drive\n");
+    if (command == UINT_MAX) return;
+
+    CMINVOKECOMMANDINFO invoke = { sizeof(invoke) };
+    invoke.hwnd = GetConsoleWindow();
+    invoke.lpVerb = MAKEINTRESOURCEA(command);
+    invoke.nShow = SW_SHOWNORMAL;
+    for (UINT pass = 0; pass < 2; ++pass)
+    {
+        trace("Invoking Create shortcut for %ls: choose %s if prompted\n", drivePath, pass ? "Yes" : "No");
+        fflush(stdout);
+        hr = menu->InvokeCommand(&invoke);
+        ok(SUCCEEDED(hr), "%s InvokeCommand returned %#lx\n", pass ? "Yes" : "No", hr);
+        WaitForDriveLink();
+        scanned = CountDriveLinks(directory, desktop, drive, &count, matchPath);
+        ok(scanned, "%s: Could not inspect desktop shortcuts\n", pass ? "Yes" : "No");
+        if (!scanned) return;
+        ok(count == pass, "%s: expected %u matching shortcut(s), found %u\n", pass ? "Yes" : "No", pass, count);
+        if (count == 1)
+        {
+            trace("Removing matching test shortcut %ls\n", matchPath);
+            BOOL removed = DeleteFileW(matchPath);
+            ok(removed, "Could not remove test shortcut: %lu\n", GetLastError());
+            if (!removed) return;
+        }
+        else if (count)
+        {
+            trace("Multiple matching shortcuts; leaving them untouched\n");
+            return;
+        }
+    }
+}
+
+START_TEST(DriveDesktopShortcut)
+{
+    if (!winetest_interactive)
+    {
+        skip("Run on an isolated interactive desktop; choose No then Yes when prompted\n");
+        return;
+    }
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr)) return;
+    {
+        CComPtr<IShellFolder> desktop;
+        hr = SHGetDesktopFolder(&desktop);
+        ok(SUCCEEDED(hr) && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
+        if (SUCCEEDED(hr) && desktop)
+            TestDriveDesktopShortcut(desktop);
+    }
+    OleUninitialize();
+}

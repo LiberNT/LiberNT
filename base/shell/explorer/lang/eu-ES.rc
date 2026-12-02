@@ -13,7 +13,6 @@ BEGIN
     BEGIN
         MENUITEM SEPARATOR
         MENUITEM "&Doitu data eta ordua", ID_SHELL_CMD_ADJUST_DAT
-        MENUITEM "&Pertsonalizatu jakinarazpenak...", ID_SHELL_CMD_CUST_NOTIF
         MENUITEM SEPARATOR
         MENUITEM "&Leihoak teilakatuta", ID_SHELL_CMD_CASCADE_WND
         MENUITEM "Leihoak lauza moduan &horizontalki", ID_SHELL_CMD_TILE_WND_H

@@ -121,6 +121,21 @@ ULONG AuthenticationPackage = 0;
 
 /* FUNCTIONS ***************************************************************/
 
+BOOL
+WINAPI
+LogonUserExExW(
+    _In_ PCWSTR lpszUsername,
+    _In_opt_ PCWSTR lpszDomain,
+    _In_opt_ PCWSTR lpszPassword,
+    _In_ DWORD dwLogonType,
+    _In_ DWORD dwLogonProvider,
+    _In_opt_ PTOKEN_GROUPS pTokenGroups,
+    _Out_opt_ PHANDLE phToken,
+    _Out_opt_ PSID *ppLogonSid,
+    _Out_opt_ PVOID *ppProfileBuffer,
+    _Out_opt_ LPDWORD pdwProfileLength,
+    _Out_opt_ PQUOTA_LIMITS pQuotaLimits);
+
 static
 NTSTATUS
 OpenLogonLsaHandle(VOID)
@@ -136,6 +151,8 @@ OpenLogonLsaHandle(VOID)
     Status = LsaRegisterLogonProcess(&LogonProcessName,
                                      &LsaHandle,
                                      &SecurityMode);
+    if (Status == STATUS_PORT_CONNECTION_REFUSED)
+        Status = LsaConnectUntrusted(&LsaHandle);
     if (!NT_SUCCESS(Status))
     {
         TRACE("LsaRegisterLogonProcess failed (Status 0x%08lx)\n", Status);
@@ -1374,6 +1391,38 @@ LogonUserExW(
     _Out_opt_ LPDWORD pdwProfileLength,
     _Out_opt_ PQUOTA_LIMITS pQuotaLimits)
 {
+    return LogonUserExExW(lpszUsername,
+                          lpszDomain,
+                          lpszPassword,
+                          dwLogonType,
+                          dwLogonProvider,
+                          NULL,
+                          phToken,
+                          ppLogonSid,
+                          ppProfileBuffer,
+                          pdwProfileLength,
+                          pQuotaLimits);
+}
+
+
+/*
+ * @implemented
+ */
+BOOL
+WINAPI
+LogonUserExExW(
+    _In_ PCWSTR lpszUsername,
+    _In_opt_ PCWSTR lpszDomain,
+    _In_opt_ PCWSTR lpszPassword,
+    _In_ DWORD dwLogonType,
+    _In_ DWORD dwLogonProvider,
+    _In_opt_ PTOKEN_GROUPS pTokenGroups,
+    _Out_opt_ PHANDLE phToken,
+    _Out_opt_ PSID *ppLogonSid,
+    _Out_opt_ PVOID *ppProfileBuffer,
+    _Out_opt_ LPDWORD pdwProfileLength,
+    _Out_opt_ PQUOTA_LIMITS pQuotaLimits)
+{
     SID_IDENTIFIER_AUTHORITY LocalAuthority = {SECURITY_LOCAL_SID_AUTHORITY};
     SID_IDENTIFIER_AUTHORITY SystemAuthority = {SECURITY_NT_AUTHORITY};
     PSID LogonSid = NULL;
@@ -1383,7 +1432,7 @@ LogonUserExW(
     UNICODE_STRING UserName;
     UNICODE_STRING Password;
     PMSV1_0_INTERACTIVE_LOGON AuthInfo = NULL;
-    ULONG AuthInfoLength;
+    ULONG AuthInfoLength = 0;
     ULONG_PTR Ptr;
     TOKEN_SOURCE TokenSource;
     PTOKEN_GROUPS TokenGroups = NULL;
@@ -1414,6 +1463,9 @@ LogonUserExW(
     if (phToken != NULL)
         *phToken = NULL;
 
+    if (ppLogonSid != NULL)
+        *ppLogonSid = NULL;
+
     switch (dwLogonType)
     {
         case LOGON32_LOGON_INTERACTIVE:
@@ -1430,6 +1482,10 @@ LogonUserExW(
 
         case LOGON32_LOGON_SERVICE:
             LogonType = Service;
+            break;
+
+        case LOGON32_LOGON_NETWORK_CLEARTEXT:
+            LogonType = NetworkCleartext;
             break;
 
        default:
@@ -1539,7 +1595,7 @@ LogonUserExW(
     /* Allocate and set the token groups */
     TokenGroups = RtlAllocateHeap(RtlGetProcessHeap(),
                                   HEAP_ZERO_MEMORY,
-                                  sizeof(TOKEN_GROUPS) + ((2 - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES)));
+                                  sizeof(TOKEN_GROUPS) + ((2 + ((pTokenGroups != NULL) ? pTokenGroups->GroupCount : 0) - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES)));
     if (TokenGroups == NULL)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -1554,6 +1610,19 @@ LogonUserExW(
     Groups[1].Sid = LocalSid;
     Groups[1].Attributes = SE_GROUP_MANDATORY | SE_GROUP_ENABLED |
                            SE_GROUP_ENABLED_BY_DEFAULT;
+
+    /* Append the caller-supplied groups, if any */
+    if (pTokenGroups != NULL)
+    {
+        ULONG GroupIndex;
+
+        for (GroupIndex = 0; GroupIndex < pTokenGroups->GroupCount; GroupIndex++)
+        {
+            Groups[2 + GroupIndex].Sid = pTokenGroups->Groups[GroupIndex].Sid;
+            Groups[2 + GroupIndex].Attributes = pTokenGroups->Groups[GroupIndex].Attributes;
+        }
+        TokenGroups->GroupCount += pTokenGroups->GroupCount;
+    }
 
     /* Set the token source */
     RtlCopyMemory(TokenSource.SourceName,
@@ -1603,7 +1672,21 @@ LogonUserExW(
     if (phToken != NULL)
         *phToken = TokenHandle;
 
-    /* FIXME: return ppLogonSid and pQuotaLimits */
+    if (ppProfileBuffer != NULL)
+    {
+        *ppProfileBuffer = ProfileBuffer;
+        *pdwProfileLength = ProfileBufferLength;
+        ProfileBuffer = NULL;
+    }
+
+    if (pQuotaLimits != NULL)
+        *pQuotaLimits = QuotaLimits;
+
+    if (ppLogonSid != NULL)
+    {
+        *ppLogonSid = LogonSid;
+        LogonSid = NULL;
+    }
 
 done:
     if (ProfileBuffer != NULL)
@@ -1625,7 +1708,10 @@ done:
         RtlFreeSid(LogonSid);
 
     if (AuthInfo != NULL)
+    {
+        RtlSecureZeroMemory(AuthInfo, AuthInfoLength);
         RtlFreeHeap(RtlGetProcessHeap(), 0, AuthInfo);
+    }
 
     if (!NT_SUCCESS(Status))
     {

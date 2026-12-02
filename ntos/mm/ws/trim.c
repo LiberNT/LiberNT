@@ -79,6 +79,8 @@ MiTrimPage(
 
     MiPfnShareDecrement(&System->Pfn, Frame, FALSE);
     MI_ATOMIC_ADD64(&Space->ResidentPages, -1);
+    MI_ATOMIC_ADD64(&Space->ResidentPrivatePages, -1);
+    MI_ASSERT(MI_ATOMIC_READ64(&Space->ResidentPrivatePages) >= 0);
     return TRUE;
 }
 

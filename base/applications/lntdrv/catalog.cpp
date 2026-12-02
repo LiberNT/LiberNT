@@ -724,6 +724,36 @@ bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wst
     return false;
 }
 
+/* How closely an update fits the device: listing one of its hardware IDs, most specific first, beats sharing only
+ * the device's vendor and device ID (a truncated list, or another OEM's subsystem of the same chip): the package of
+ * another subsystem has no driver this device can install. */
+int HardwareIdMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids)
+{
+    for (size_t i = 0; i < ids.size(); i++)
+    {
+        if (std::find(update.HardwareIds.begin(), update.HardwareIds.end(), Upper(ids[i])) != update.HardwareIds.end())
+            return (int)(ids.size() - i);
+    }
+    return 0;
+}
+
+/* Best first: the closest hardware match, then the best fit for this Windows, the newest version, the latest date */
+void RankUpdates(std::vector<CatalogUpdate> &updates)
+{
+    std::stable_sort(updates.begin(), updates.end(), [](const CatalogUpdate &left, const CatalogUpdate &right) {
+        int order;
+
+        if (left.Match != right.Match)
+            return left.Match > right.Match;
+        if (left.Fit != right.Fit)
+            return left.Fit > right.Fit;
+        order = CompareVersions(left.Version, right.Version);
+        if (order)
+            return order > 0;
+        return DateKey(left.LastUpdated) > DateKey(right.LastUpdated);
+    });
+}
+
 std::vector<std::pair<ULONGLONG, ULONGLONG>> DownloadRanges(ULONGLONG size)
 {
     std::vector<std::pair<ULONGLONG, ULONGLONG>> ranges;
@@ -1211,17 +1241,7 @@ DWORD Catalog::Finish(SearchPlan &plan) const
     plan.Complete = true;
     if (!plan.Updates.empty())
     {
-        std::stable_sort(plan.Updates.begin(), plan.Updates.end(),
-                         [](const CatalogUpdate &left, const CatalogUpdate &right) {
-                             int order;
-
-                             if (left.Fit != right.Fit)
-                                 return left.Fit > right.Fit;
-                             order = CompareVersions(left.Version, right.Version);
-                             if (order)
-                                 return order > 0;
-                             return DateKey(left.LastUpdated) > DateKey(right.LastUpdated);
-                         });
+        RankUpdates(plan.Updates);
         plan.Error = ERROR_SUCCESS;
         return plan.Error;
     }
@@ -1296,6 +1316,7 @@ DWORD Catalog::Advance(SearchPlan &plan)
         if (ArchitectureMatches(update.Architecture))
         {
             plan.Updates.push_back(update);
+            plan.Updates.back().Match = HardwareIdMatch(update, plan.Ids);
             continue;
         }
         if (plan.OtherModel.empty())

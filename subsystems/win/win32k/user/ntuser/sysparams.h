@@ -193,6 +193,9 @@ typedef union _SPIBUFFER
 } SPIBUFFER;
 
 extern SPIVALUES gspv;
+
+/* Windows 11 derives the caption button width from the caption height */
+#define SPI_CAPTION_BUTTON_WIDTH(Height) EngMulDiv((Height), 23, 14)
 extern BOOL g_PaintDesktopVersion;
 
 BOOL InitSysParams();

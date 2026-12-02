@@ -282,6 +282,8 @@ WSPSocket(int AddressFamily,
     Socket->RemoteAddress = (PSOCKADDR)&Socket->SharedData->WSRemoteAddress;
     Socket->SanData = NULL;
     RtlCopyMemory(&Socket->ProtocolInfo, lpProtocolInfo, sizeof(Socket->ProtocolInfo));
+    Socket->ProtocolInfo.dwServiceFlags3 = 0;
+    Socket->ProtocolInfo.dwServiceFlags4 = 0;
     if (SharedData)
         goto ok;
 
@@ -578,7 +580,7 @@ WSPDuplicateSocket(
                                   hProcess,
                                   (LPHANDLE)&hDuplicatedHandle,
                                   0,
-                                  FALSE,
+                                  TRUE,
                                   DUPLICATE_SAME_ACCESS);
     if( !bDuplicated )
     {
@@ -1325,6 +1327,7 @@ WSPBind(SOCKET Handle,
     /* Set up Socket Data */
     Socket->SharedData->State = SocketBound;
     Socket->TdiAddressHandle = (HANDLE)IOSB.Information;
+    CreateContext(Socket);
 
     if (Socket->HelperEvents & WSH_NOTIFY_BIND)
     {
@@ -1408,6 +1411,7 @@ WSPListen(SOCKET Handle,
 
     /* Set to Listening */
     Socket->SharedData->Listening = TRUE;
+    CreateContext(Socket);
 
     if (Socket->HelperEvents & WSH_NOTIFY_LISTEN)
     {
@@ -2212,6 +2216,8 @@ WSPAccept(
         }
     }
 
+    CreateContext(AcceptSocketInfo);
+
     if (lpErrno) *lpErrno = NO_ERROR;
 
     /* Return Socket */
@@ -2241,9 +2247,10 @@ MsafdCompleteConnect(
         if (IoStatusBlock->Status == STATUS_SUCCESS)
         {
             Socket->SharedData->SocketLastError = NO_ERROR;
-            Socket->SharedData->State = SocketConnected;
+            Socket->SharedData->State = Context->Disconnect ? SocketBound : SocketConnected;
             MsafdRefreshTdiHandles(Socket);
             Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
+            CreateContext(Socket);
         }
 
         /* Re-enable Async Event */
@@ -2287,6 +2294,26 @@ MsafdConnectWorker(
     return 0;
 }
 
+static
+BOOLEAN
+MsafdIsDisconnectAddress(
+    _In_opt_ const struct sockaddr *Address,
+    _In_ int AddressLength)
+{
+    const SOCKADDR_IN *Address4 = (const SOCKADDR_IN *)Address;
+    const SOCKADDR_IN6 *Address6 = (const SOCKADDR_IN6 *)Address;
+
+    if (!Address || AddressLength < (int)sizeof(Address->sa_family))
+        return FALSE;
+    if (Address->sa_family == AF_UNSPEC)
+        return TRUE;
+    if (Address->sa_family == AF_INET && AddressLength >= (int)sizeof(SOCKADDR_IN))
+        return Address4->sin_addr.s_addr == INADDR_ANY && Address4->sin_port == 0;
+    if (Address->sa_family == AF_INET6 && AddressLength >= (int)sizeof(SOCKADDR_IN6))
+        return IN6_IS_ADDR_UNSPECIFIED(&Address6->sin6_addr) && Address6->sin6_port == 0;
+    return FALSE;
+}
+
 int
 WSPAPI
 WSPConnect(SOCKET Handle,
@@ -2311,6 +2338,7 @@ WSPConnect(SOCKET Handle,
     PMSAFD_CONNECT_CONTEXT     ConnectContext = NULL;
     UCHAR                      Buffer[256];
     BOOLEAN                    CompletionHandled = FALSE;
+    BOOLEAN                    Disconnect;
 
     TRACE("WSPConnect(%x)\n", Handle);
 
@@ -2321,6 +2349,9 @@ WSPConnect(SOCKET Handle,
         if (lpErrno) *lpErrno = WSAENOTSOCK;
         return SOCKET_ERROR;
     }
+
+    Disconnect = Socket->SharedData->SocketType == SOCK_DGRAM &&
+                 MsafdIsDisconnectAddress(SocketAddress, SocketAddressLength);
 
     /* Bind us First */
     if (Socket->SharedData->State == SocketOpen)
@@ -2454,6 +2485,7 @@ WSPConnect(SOCKET Handle,
         }
         ConnectContext->lpSocket = Handle;
         ConnectContext->Event = SockEvent;
+        ConnectContext->Disconnect = Disconnect;
 
         IOSB = &ConnectContext->IoStatusBlock;
     }
@@ -2510,9 +2542,10 @@ WSPConnect(SOCKET Handle,
         if (Status != STATUS_SUCCESS)
             goto Leave;
 
-        Socket->SharedData->State = SocketConnected;
+        Socket->SharedData->State = Disconnect ? SocketBound : SocketConnected;
         MsafdRefreshTdiHandles(Socket);
         Socket->SharedData->ConnectTime = GetCurrentTimeInSeconds();
+        CreateContext(Socket);
     }
 
     /* Get any pending connect data */
@@ -3562,7 +3595,8 @@ WSPGetSockOpt(IN SOCKET Handle,
                     break;
 
                 case SO_CONNECT_TIME:
-                    DwordBuffer = GetCurrentTimeInSeconds() - Socket->SharedData->ConnectTime;
+                    DwordBuffer = Socket->SharedData->State == SocketConnected ?
+                                  GetCurrentTimeInSeconds() - Socket->SharedData->ConnectTime : MAXDWORD;
                     Buffer = &DwordBuffer;
                     BufferSize = sizeof(DWORD);
                     break;

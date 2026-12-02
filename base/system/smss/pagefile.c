@@ -1008,7 +1008,7 @@ SmpCreateVolumeDescriptors(VOID)
         if (DeviceInfo.Characteristics & Unsuitable)
         {
             /* It isn't, so skip it */
-            DPRINT1("SMSS:PFILE: Volume `%wZ' (%X) cannot store a paging file\n",
+            DPRINT("SMSS:PFILE: Volume `%wZ' (%X) cannot store a paging file\n",
                     &VolumePath,
                     DeviceInfo.Characteristics);
             NtClose(VolumeHandle);

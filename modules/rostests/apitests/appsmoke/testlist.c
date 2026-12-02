@@ -13,6 +13,8 @@ extern void func_file_dialog(void);
 extern void func_opencl(void);
 extern void func_opengl(void);
 extern void func_opengl_mode_change(void);
+extern void func_profile_appdata(void);
+extern void func_profile_ntuser(void);
 extern void func_program_folders(void);
 extern void func_registry_security(void);
 extern void func_saved_bitmap(void);
@@ -28,8 +30,11 @@ extern void func_thread_start(void);
 extern void func_window_dc(void);
 extern void func_yield_fairness(void);
 
+extern void func_SettingsSidebarReselect(void);
+
 const struct test winetest_testlist[] =
 {
+    { "SettingsSidebarReselect", func_SettingsSidebarReselect },
     { "alert_wait", func_alert_wait },
     { "child_start", func_child_start },
     { "d3d12_device", func_d3d12_device },
@@ -43,6 +48,8 @@ const struct test winetest_testlist[] =
     { "opengl", func_opengl },
     { "opengl_mode_change", func_opengl_mode_change },
     { "os_version", func_os_version },
+    { "profile_appdata", func_profile_appdata },
+    { "profile_ntuser", func_profile_ntuser },
     { "program_folders", func_program_folders },
     { "registry_security", func_registry_security },
     { "saved_bitmap", func_saved_bitmap },

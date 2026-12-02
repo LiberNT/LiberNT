@@ -8,12 +8,24 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_CertPrincipal(void);
 extern void func_EmbeddedPointers(void);
+extern void func_ErrorRecords(void);
+extern void func_InterfaceGroup(void);
+extern void func_Ndr64Exports(void);
+extern void func_RpcMisc(void);
+extern void func_RpcSsAllocate(void);
 extern void func_ServerRestart(void);
 
 const struct test winetest_testlist[] =
 {
+    { "CertPrincipal", func_CertPrincipal },
     { "EmbeddedPointers", func_EmbeddedPointers },
+    { "ErrorRecords", func_ErrorRecords },
+    { "InterfaceGroup", func_InterfaceGroup },
+    { "Ndr64Exports", func_Ndr64Exports },
+    { "RpcMisc", func_RpcMisc },
+    { "RpcSsAllocate", func_RpcSsAllocate },
     { "ServerRestart", func_ServerRestart },
     { 0, 0 }
 };

@@ -600,6 +600,55 @@ HalpRiscvReadDmaCounter(PDMA_ADAPTER DmaAdapter)
 }
 
 static ULONG
+HalpRiscvDmaIdentityWidth(_In_ const RISCV_DMA_ADAPTER *Adapter)
+{
+    const RISCV_DMA_TOPOLOGY *Topology = &Adapter->Topology;
+    ULONG64 Reach = 0, Span;
+    ULONG Index, Width;
+
+    ASSERT(Adapter->AddressBits > 0 && Adapter->AddressBits <= 64);
+    ASSERT(Topology->WindowCount <= RISCV_DMA_MAX_WINDOWS);
+    if (!Topology->WindowCount)
+        return Adapter->AddressBits;
+    for (Index = 0; Index < Topology->WindowCount; ++Index)
+    {
+        if (Topology->CpuBase[Index] || Topology->BusBase[Index])
+            continue;
+        Span = Topology->Size[Index];
+        if (Adapter->AddressBits < 64)
+            Span = min(Span, 1ULL << Adapter->AddressBits);
+        Reach = max(Reach, Span);
+    }
+    if (!Reach)
+        return 0;
+    for (Width = 0; Width < 63 && (2ULL << Width) <= Reach; ++Width)
+        ;
+    ASSERT(Width <= Adapter->AddressBits);
+    ASSERT((1ULL << Width) <= Reach);
+    return Width;
+}
+
+static NTSTATUS NTAPI
+HalpRiscvGetDmaAdapterInfo(PDMA_ADAPTER DmaAdapter, PDMA_ADAPTER_INFO AdapterInfo)
+{
+    RISCV_DMA_ADAPTER *Adapter = HalpRiscvAdapter(DmaAdapter);
+    ULONG Width;
+
+    if (!Adapter || !AdapterInfo || AdapterInfo->Version != DMA_ADAPTER_INFO_VERSION1)
+        return STATUS_INVALID_PARAMETER;
+    Width = HalpRiscvDmaIdentityWidth(Adapter);
+    if (!Width)
+        return STATUS_NOT_SUPPORTED;
+
+    AdapterInfo->V1.ReadDmaCounterAvailable = FALSE;
+    AdapterInfo->V1.ScatterGatherLimit = MAXULONG;
+    AdapterInfo->V1.DmaAddressWidth = Width;
+    AdapterInfo->V1.Flags = 0;
+    AdapterInfo->V1.MinimumTransferUnit = 1;
+    return STATUS_SUCCESS;
+}
+
+static ULONG
 HalpRiscvCountFragments(_In_opt_ PMDL Mdl, _In_ PVOID CurrentVa, _In_ ULONG Length)
 {
     ULONG_PTR Offset;
@@ -839,7 +888,7 @@ HalpRiscvBuildMdlFromScatterGatherList(PDMA_ADAPTER DmaAdapter, PSCATTER_GATHER_
 
 static DMA_OPERATIONS HalpRiscvDmaOperations =
 {
-    .Size = FIELD_OFFSET(DMA_OPERATIONS, GetDmaAdapterInfo),
+    .Size = FIELD_OFFSET(DMA_OPERATIONS, GetDmaTransferInfo),
     .PutDmaAdapter = HalpRiscvPutDmaAdapter,
     .AllocateCommonBuffer = HalpRiscvAllocateCommonBuffer,
     .FreeCommonBuffer = HalpRiscvFreeCommonBuffer,
@@ -854,7 +903,8 @@ static DMA_OPERATIONS HalpRiscvDmaOperations =
     .PutScatterGatherList = HalpRiscvPutScatterGatherList,
     .CalculateScatterGatherList = HalpRiscvCalculateScatterGatherList,
     .BuildScatterGatherList = HalpRiscvBuildScatterGatherList,
-    .BuildMdlFromScatterGatherList = HalpRiscvBuildMdlFromScatterGatherList
+    .BuildMdlFromScatterGatherList = HalpRiscvBuildMdlFromScatterGatherList,
+    .GetDmaAdapterInfo = HalpRiscvGetDmaAdapterInfo
 };
 
 PDMA_ADAPTER

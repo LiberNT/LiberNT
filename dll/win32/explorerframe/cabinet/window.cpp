@@ -6,6 +6,7 @@
  */
 
 #include "cabinet.h"
+#include "reuse.h"
 #include "../resource.h"
 #include <commoncontrols.h>
 #include <propvarutil.h>
@@ -14,6 +15,7 @@
 #include <shldisp.h>
 #include <wincodec.h>
 #include <windowsx.h>
+#include <limits.h>
 #include <dwmapi.h>
 #include <shellframe.h>
 #include <propsys.h>
@@ -131,6 +133,7 @@ CCabinetWindow::CCabinetWindow() :
     m_PinnedCount(0),
     m_QuickAccess(TRUE),
     m_FocusSave(NULL),
+    m_ViewWheelDelta(0),
     m_DetailsPane(FALSE),
     m_PreviewPane(FALSE),
     m_PreviewHandler(NULL),
@@ -2013,6 +2016,7 @@ CCabinetWindow::ActivateTab(int index)
     if (index < 0 || index >= m_TabCount)
         return;
     CancelSelectionSize();
+    m_ViewWheelDelta = 0;
     m_ActiveTab = index;
     SyncTabs();
     PlaceBrowsers();
@@ -2065,6 +2069,8 @@ CCabinetWindow::BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl)
 {
     HRESULT hr;
 
+    if (tab == ActiveTab())
+        m_ViewWheelDelta = 0;
     m_NavigationDepth++;
     hr = tab->Browser->BrowseToIDList(pidl, SBSP_ABSOLUTE);
     m_NavigationDepth--;
@@ -2123,6 +2129,68 @@ CCabinetWindow::Refresh()
     UpdateStatus();
 }
 
+BOOL
+CCabinetWindow::IsReuseState(PCIDLIST_ABSOLUTE pidl)
+{
+    CabinetTab *tab = ActiveTab();
+    return m_hwnd && IsWindowVisible(m_hwnd) && !m_ClosePending && !m_NavigationDepth &&
+           tab && !tab->NavigationPending && tab->Pidl && pidl && ILIsEqual(tab->Pidl, pidl);
+}
+
+BOOL
+CCabinetWindow::IsReuseTarget(PCIDLIST_ABSOLUTE pidl)
+{
+    CabinetTab *tab = ActiveTab();
+    IExplorerBrowser *browser;
+    IFolderView *view = NULL;
+    IPersistFolder2 *folder = NULL;
+    PIDLIST_ABSOLUTE current = NULL;
+    BOOL match = FALSE;
+    if (!m_hwnd || !IsWindowVisible(m_hwnd) || m_ClosePending || m_NavigationDepth ||
+        !tab || tab->NavigationPending || !tab->Pidl || !pidl || !ILIsEqual(tab->Pidl, pidl) ||
+        !tab->Browser)
+        return FALSE;
+    browser = tab->Browser;
+    browser->AddRef();
+    if (SUCCEEDED(browser->GetCurrentView(IID_PPV_ARG(IFolderView, &view))) && view &&
+        SUCCEEDED(view->GetFolder(IID_PPV_ARG(IPersistFolder2, &folder))) && folder &&
+        SUCCEEDED(folder->GetCurFolder(&current)) && current && ILIsEqual(current, pidl))
+    {
+        tab = ActiveTab();
+        match = m_hwnd && IsWindowVisible(m_hwnd) && !m_ClosePending && !m_NavigationDepth &&
+                tab && tab->Browser == browser && !tab->NavigationPending && tab->Pidl &&
+                ILIsEqual(tab->Pidl, pidl);
+    }
+    if (current) ILFree(current);
+    if (folder) folder->Release();
+    if (view) view->Release();
+    browser->Release();
+    return match;
+}
+
+void
+CCabinetWindow::ActivateReuse()
+{
+    HWND hwnd = m_hwnd;
+    if (!hwnd)
+        return;
+    if (IsIconic(hwnd))
+        ShowWindow(hwnd, SW_RESTORE);
+    if (m_hwnd == hwnd && GetForegroundWindow() != hwnd && !SetForegroundWindow(hwnd))
+    {
+        FLASHWINFO flash = { sizeof(flash), hwnd, FLASHW_TRAY, 3, 0 };
+        FlashWindowEx(&flash);
+    }
+}
+
+void
+CCabinetWindow::OnNavigationPending(IExplorerBrowser *browser)
+{
+    for (int i = 0; i < m_TabCount; i++)
+        if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending != UINT_MAX)
+            ++m_Tabs[i].NavigationPending;
+}
+
 void
 CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl)
 {
@@ -2135,6 +2203,8 @@ CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUT
     }
     if (!tab)
         return;
+    if (tab->NavigationPending)
+        --tab->NavigationPending;
     if (tab == ActiveTab())
         CancelSelectionSize();
     FreeIdList(&tab->Pidl);
@@ -2209,8 +2279,10 @@ CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUT
 void
 CCabinetWindow::OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl)
 {
-    UNREFERENCED_PARAMETER(browser);
     UNREFERENCED_PARAMETER(pidl);
+    for (int i = 0; i < m_TabCount; i++)
+        if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending)
+            --m_Tabs[i].NavigationPending;
     MessageBeep(MB_ICONWARNING);
 }
 
@@ -2331,11 +2403,18 @@ void
 CCabinetWindow::UpdateTitle(CabinetTab *tab)
 {
     PWSTR name = NULL;
-    WCHAR title[MAX_PATH + 32];
+    WCHAR title[MAX_PATH + 32], folder[_countof(tab->Title)];
 
     if (!tab || !tab->Pidl)
         return;
     if (SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_NORMALDISPLAY, &name)))
+    {
+        StringCchCopyW(tab->Title, _countof(tab->Title), name);
+        CoTaskMemFree(name);
+    }
+    StringCchCopyW(folder, _countof(folder), tab->Title);
+    if (SHRegGetBoolUSValueW(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\CabinetState", L"FullPath", FALSE, FALSE) &&
+        SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &name)))
     {
         StringCchCopyW(tab->Title, _countof(tab->Title), name);
         CoTaskMemFree(name);
@@ -2348,7 +2427,7 @@ CCabinetWindow::UpdateTitle(CabinetTab *tab)
         StringCchPrintfW(title, _countof(title), format, tab->Title);
         SetWindowTextW(m_hwnd, title);
         LoadText(IDS_CAB_SEARCH_IN, format, _countof(format));
-        StringCchPrintfW(cue, _countof(cue), format, tab->Title);
+        StringCchPrintfW(cue, _countof(cue), format, folder);
         SendMessageW(m_SearchEdit, EM_SETCUEBANNER, FALSE, (LPARAM)cue);
         InvalidateRect(m_SearchEdit, NULL, TRUE);
     }
@@ -2382,6 +2461,13 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
     StrTrimW(text, L" \t");
     if (!text[0])
         return;
+    if (wcschr(text, L'%'))
+    {
+        WCHAR expanded[_countof(text)];
+        DWORD length = ExpandEnvironmentStringsW(text, expanded, _countof(expanded));
+        if (length && length <= _countof(expanded))
+            StringCchCopyW(text, _countof(text), expanded);
+    }
     if (tab && tab->Pidl && SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_DESKTOPABSOLUTEEDITING, &current)))
     {
         BOOL same = !lstrcmpiW(current, text);
@@ -3222,6 +3308,54 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
 }
 
 BOOL
+CCabinetWindow::ChangeViewWithWheel(IShellView *view, const MSG &msg)
+{
+    static const UINT Modes[] = { FVM_DETAILS, FVM_LIST, FVM_SMALLICON };
+    HWND viewWindow;
+
+    if (!(GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL) ||
+        FAILED(view->GetWindow(&viewWindow)) || !viewWindow)
+    {
+        m_ViewWheelDelta = 0;
+        return FALSE;
+    }
+
+    POINT screen = { GET_X_LPARAM(msg.lParam), GET_Y_LPARAM(msg.lParam) };
+    HWND target = WindowFromPoint(screen);
+    IFolderView *folderView = NULL;
+    if ((target != viewWindow && !IsChild(viewWindow, target)) ||
+        FAILED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))))
+    {
+        m_ViewWheelDelta = 0;
+        return FALSE;
+    }
+
+    UINT mode;
+    BOOL handled = FALSE;
+    int delta = m_ViewWheelDelta + GET_WHEEL_DELTA_WPARAM(msg.wParam);
+    m_ViewWheelDelta = 0;
+    if (SUCCEEDED(folderView->GetCurrentViewMode(&mode)))
+    {
+        for (int index = 0; index < (int)_countof(Modes); ++index)
+        {
+            if (Modes[index] != mode)
+                continue;
+            int next = max(0, min(index + delta / WHEEL_DELTA, (int)_countof(Modes) - 1));
+            handled = next == index || SUCCEEDED(folderView->SetCurrentViewMode(Modes[next]));
+            if (handled)
+            {
+                m_ViewWheelDelta = delta % WHEEL_DELTA;
+                if (next != index)
+                    UpdateViewToggles();
+            }
+            break;
+        }
+    }
+    folderView->Release();
+    return handled;
+}
+
+BOOL
 CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
 {
     BOOL control = GetKeyState(VK_CONTROL) < 0, alt = GetKeyState(VK_MENU) < 0, shift = GetKeyState(VK_SHIFT) < 0;
@@ -3321,6 +3455,11 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
     view = CurrentView();
     if (view)
     {
+        if (msg->message == WM_MOUSEWHEEL && ChangeViewWithWheel(view, *msg))
+        {
+            view->Release();
+            return TRUE;
+        }
         HRESULT hr = view->TranslateAccelerator(msg);
         view->Release();
         if (hr == S_OK)
@@ -3425,6 +3564,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         return result;
     switch (msg)
     {
+        case WM_CABINET_REUSE:
+            Cabinet_DispatchReuse(this, m_hwnd, (ULONG_PTR)wParam);
+            return 0;
         case WM_CREATE:
             OnCreate();
             SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);

@@ -11,7 +11,6 @@ HKCR,"SystemFileAssociations",,0x00000010
 
 ; Open With List
 HKCR,"*\OpenWithList\excel.exe","",0x00000000,""
-HKCR,"*\OpenWithList\iexplore.exe","",0x00000000,""
 HKCR,"*\OpenWithList\mspaint.exe","",0x00000000,""
 HKCR,"*\OpenWithList\notepad.exe","",0x00000000,""
 HKCR,"*\OpenWithList\winword.exe","",0x00000000,""
@@ -283,7 +282,6 @@ HKCR,"htafile","",0x00000000,"HTML Application"
 HKCR,"htafile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\mshta.exe,-1"
 ; HKCR,"htafile\shell\open\command","",0x00020000,"%SystemRoot%\system32\mshta.exe ""%1"" %*"
 HKCR,"htafile\shell\edit\command","",0x00020000,"%SystemRoot%\system32\notepad.exe %1"
-HKCR,"htafile\shell\open\command","",0x00020000,"""%ProgramFiles%\Internet Explorer\iexplore.exe"" %1"
 
 ; set MIME type for .html and .htm because Tiny webserver needs it
 HKCR,".htm","",0x00000000,"htmlfile"
@@ -296,7 +294,8 @@ HKCR,"htmlfile","",0x00000000,"HTML Document"
 HKCR,"htmlfile","FriendlyTypeName",0x00020000,"@%SystemRoot%\system32\mshtml.dll,-7501"
 HKCR,"CLSID\{25336920-03F9-11CF-8FD0-00AA00686F13}\BrowseInPlace","",0x00000000,""
 HKCR,"htmlfile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\ieframe.dll,0"
-HKCR,"htmlfile\shell\open\command","",0x00020000,"""%ProgramFiles%\Internet Explorer\iexplore.exe"" ""%1"""
+HKCR,"htmlfile\shell","",0x00000000,"open"
+HKCR,"htmlfile\shell\open\command","",0x00020000,"""%ProgramFiles%\Internet Explorer\iexplore.exe"" %1"
 
 ; FIXME: Windows takes the image type icons from imageres.dll and opens images in a viewer; these use the shell32 picture icon and Paint
 ; Icons
@@ -437,6 +436,32 @@ HKCR,"txtfile","FriendlyTypeName",0x00020000,"@%SystemRoot%\system32\notepad.exe
 HKCR,"txtfile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\shell32.dll,-152"
 HKCR,"txtfile\shell\open\command","",0x00020000,"%SystemRoot%\system32\notepad.exe ""%1"""
 HKCR,"txtfile\shell\print\command","",0x00000000,"notepad.exe /p ""%1"""
+
+; Disc image files
+HKCR,".img","",0x00000000,"Windows.IsoFile"
+HKCR,".img\OpenWithProgids","Windows.IsoFile",0x00000000,""
+HKCR,".iso","",0x00000000,"Windows.IsoFile"
+HKCR,".iso\OpenWithProgids","Windows.IsoFile",0x00000000,""
+HKCR,"Windows.IsoFile","",0x00000000,"Disc Image File"
+HKCR,"Windows.IsoFile","FriendlyTypeName",0x00020000,"@%SystemRoot%\System32\shell32.dll,-30602"
+HKCR,"Windows.IsoFile\DefaultIcon","",0x00020000,"%SystemRoot%\System32\shell32.dll,-222"
+HKCR,"Windows.IsoFile\shell","",0x00000000,"mount"
+HKCR,"Windows.IsoFile\shell\mount","CommandStateSync",0x00000000,""
+HKCR,"Windows.IsoFile\shell\mount","ExplorerCommandHandler",0x00000000,"{9ab3b1c9-3225-4bb4-93b6-bfb3c0d93743}"
+HKCR,"Windows.IsoFile\shell\mount","MultiSelectModel",0x00000000,"Document"
+HKCR,"Windows.IsoFile\shell\mount\command","",0x00020000,"%SystemRoot%\Explorer.exe"
+HKCR,"Windows.IsoFile\shell\mount\command","DelegateExecute",0x00000000,"{9ab3b1c9-3225-4bb4-93b6-bfb3c0d93743}"
+HKCR,".vhd","",0x00000000,"Windows.VhdFile"
+HKCR,".vhdx","",0x00000000,"Windows.VhdFile"
+HKCR,"Windows.VhdFile","",0x00000000,"Disc Image File"
+HKCR,"Windows.VhdFile","FriendlyTypeName",0x00020000,"@%SystemRoot%\System32\shell32.dll,-30606"
+HKCR,"Windows.VhdFile\DefaultIcon","",0x00020000,"%SystemRoot%\System32\shell32.dll,-9"
+HKCR,"Windows.VhdFile\shell\mount","CommandStateSync",0x00000000,""
+HKCR,"Windows.VhdFile\shell\mount","ExplorerCommandHandler",0x00000000,"{9ab3b1c9-3225-4bb4-93b6-bfb3c0d93743}"
+HKCR,"Windows.VhdFile\shell\mount","HasLUAShield",0x00000000,"true"
+HKCR,"Windows.VhdFile\shell\mount","MultiSelectModel",0x00000000,"Document"
+HKCR,"Windows.VhdFile\shell\mount\command","",0x00020000,"%SystemRoot%\Explorer.exe"
+HKCR,"Windows.VhdFile\shell\mount\command","DelegateExecute",0x00000000,"{9ab3b1c9-3225-4bb4-93b6-bfb3c0d93743}"
 
 ; XML Documents
 HKCR,".xml","",0x00000000,"xmlfile"

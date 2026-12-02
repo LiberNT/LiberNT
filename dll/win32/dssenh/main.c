@@ -58,6 +58,9 @@ struct container
     struct key *sign_key;
     char        name[MAX_PATH];
     DWORD       alg_idx;
+#ifdef __REACTOS__
+    DWORD       max_exch_bits;
+#endif
 };
 
 #define MAGIC_HASH (('H' << 24) | ('A' << 16) | ('S' << 8) | 'H')
@@ -208,6 +211,9 @@ static struct key *create_key( ALG_ID algid, DWORD bitlen, DWORD flags )
     {
     case CALG_DSS_SIGN:
     case CALG_DH_SF:
+#ifdef __REACTOS__
+    case CALG_DH_EPHEM:
+#endif
         break;
 
     default:
@@ -425,6 +431,11 @@ BOOL WINAPI CPAcquireContext( HCRYPTPROV *ret_prov, LPSTR container, DWORD flags
     }
 
     if (!ret) return FALSE;
+#ifdef __REACTOS__
+    /* The enhanced and the Schannel providers take key exchange keys of up to 4096 bits, the base one 1024 */
+    ret->max_exch_bits = (vtable->dwProvType == PROV_DH_SCHANNEL ||
+                          (vtable->pszProvName && !strcmp( vtable->pszProvName, MS_ENH_DSS_DH_PROV_A ))) ? 4096 : 1024;
+#endif
     *ret_prov = (HCRYPTPROV)ret;
     return TRUE;
 }
@@ -665,8 +676,22 @@ static BOOL generate_key( struct container *container, ALG_ID algid, DWORD bitle
     else if (algid == AT_KEYEXCHANGE) algid = CALG_DH_SF;
 
     if (!(key = create_key( algid, bitlen, flags ))) return FALSE;
+#ifdef __REACTOS__
+    /* FIPS 186-2 stops at 1024 bits; a longer key keeps the 160-bit subgroup the key blobs of this provider hold */
+    if (bitlen > 1024)
+    {
+        if (!(key->group = SymCryptDlgroupAllocate( bitlen, 160 ))) goto error;
+        if (SymCryptDlgroupGenerate( SymCryptSha1Algorithm, SYMCRYPT_DLGROUP_FIPS_NONE, key->group )) goto error;
+    }
+    else
+    {
+        if (!(key->group = SymCryptDlgroupAllocate( bitlen, 0 ))) goto error;
+        if (SymCryptDlgroupGenerate( NULL, SYMCRYPT_DLGROUP_FIPS_186_2, key->group )) goto error;
+    }
+#else
     if (!(key->group = SymCryptDlgroupAllocate( bitlen, 0 ))) goto error;
     if (SymCryptDlgroupGenerate( NULL, SYMCRYPT_DLGROUP_FIPS_186_2, key->group )) goto error;
+#endif
     if (!(key->handle = SymCryptDlkeyAllocate( key->group ))) goto error;
     if (SymCryptDlkeyGenerate( generate_flags, key->handle )) goto error;
 
@@ -692,6 +717,13 @@ static BOOL generate_key( struct container *container, ALG_ID algid, DWORD bitle
         container->exch_key = exch_key;
         break;
 
+#ifdef __REACTOS__
+    case CALG_DH_EPHEM:
+        /* An ephemeral key is not kept in the container */
+        *ret_key = (HCRYPTKEY)key;
+        return TRUE;
+
+#endif
     default:
         FIXME( "unhandled algorithm %08x\n", algid );
         SetLastError( NTE_BAD_ALGID );
@@ -711,13 +743,19 @@ error:
 
 BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *ret_key )
 {
+#ifndef __REACTOS__
     static const unsigned int supported_key_lengths[] = { 512, 768, 1024 };
+#endif
     struct container *container = (struct container *)hprov;
     ULONG i, bitlen = HIWORD(flags) ? HIWORD(flags) : 1024;
 
     TRACE( "%IX, %08x, %08lx, %p\n", hprov, algid, flags, ret_key );
 
+#ifdef __REACTOS__
+    if (!container || container->magic != MAGIC_CONTAINER || !ret_key)
+#else
     if (!container || container->magic != MAGIC_CONTAINER || bitlen % 2 || !ret_key)
+#endif
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
@@ -729,6 +767,24 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
         return FALSE;
     }
 
+#ifdef __REACTOS__
+    /* Windows 11 reports an odd length of a signature key with a status code, and of any other key as a bad flag below */
+    if ((bitlen % 2) && (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN))
+    {
+        SetLastError( STATUS_INVALID_PARAMETER );
+        return FALSE;
+    }
+#endif
+
+#ifdef __REACTOS__
+    /* 512 bits and up in steps of 64: to 1024 for a signature key, to the provider's limit for the others */
+    i = (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN) ? 1024 : container->max_exch_bits;
+    if (bitlen < 512 || bitlen > i || bitlen % 64)
+    {
+        SetLastError( NTE_BAD_FLAGS );
+        return FALSE;
+    }
+#else
     for (i = 0; i < ARRAY_SIZE(supported_key_lengths); i++)
     {
         if (bitlen == supported_key_lengths[i]) break;
@@ -738,6 +794,7 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
         SetLastError( NTE_BAD_FLAGS );
         return FALSE;
     }
+#endif
 
     return generate_key( container, algid, bitlen, LOWORD(flags), ret_key );
 }

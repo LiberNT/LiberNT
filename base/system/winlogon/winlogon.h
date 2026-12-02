@@ -66,6 +66,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(winlogon);
 
 #define WL_WM_SETUP_DONE (WM_USER + 0x0100)
 #define WL_WM_DWM_EXITED (WM_USER + 0x0101)
+#define WLX_WM_REMOTE_CONSOLE (WM_USER + 0x0102)
+#define WLX_WM_REMOTE_LOCKED (WM_USER + 0x0103)
+#define WLX_WM_REMOTE_CONTENTION (WM_USER + 0x0104)
+#define WLX_WM_REMOTE_END (WM_USER + 0x0105)
 
 typedef BOOL (WINAPI * PFWLXNEGOTIATE)  (DWORD, DWORD *);
 typedef BOOL (WINAPI * PFWLXINITIALIZE) (LPWSTR, HANDLE, PVOID, PVOID, PVOID *);
@@ -229,6 +233,8 @@ typedef struct _WLSESSION
     BOOL SuppressStatus;
     BOOL TaskManHotkey;
     BOOL LockWkStaHotkey;
+    BOOL LiveSystem;
+    BOOL LiveSas;
     HWND SASWindow;
     HWINSTA InteractiveWindowStation;
     PWSTR InteractiveWindowStationName;
@@ -323,6 +329,10 @@ IsFirstLogon(
 BOOL
 CreateUserEnvironment(IN PWLSESSION Session);
 
+/* devnodes.c */
+VOID
+StartDeviceEventDelivery(VOID);
+
 /* notify.c */
 BOOL
 InitNotifications(VOID);
@@ -404,6 +414,9 @@ DWORD
 GetSetupType(VOID);
 
 BOOL
+IsLiveSystem(VOID);
+
+BOOL
 RunSetup(VOID);
 
 /* shutdown.h */
@@ -442,6 +455,44 @@ InitDialogListHead(VOID);
 
 VOID
 CloseAllDialogWindows(VOID);
+
+/* remote.c */
+struct _REMOTE_CONSOLE_MESSAGE;
+
+BOOL
+StartRemoteConsole(
+    _In_ PWLSESSION Session);
+
+LRESULT
+HandleRemoteConsoleMessage(
+    _In_ PWLSESSION Session,
+    _Inout_ struct _REMOTE_CONSOLE_MESSAGE *Message);
+
+VOID
+EndConsoleSession(VOID);
+
+DWORD
+HandOverConsoleSignIn(
+    _In_ PWLSESSION Session);
+
+VOID
+ResolveRemoteContention(
+    _In_ PWLSESSION Session);
+
+VOID
+HandleConsoleSignIn(
+    _In_ PWLSESSION Session);
+
+VOID
+HandleRemoteLogonDone(
+    _In_ PWLSESSION Session);
+
+VOID
+EndRemoteOnlySession(VOID);
+
+BOOL
+QueryRemoteLogonCredentials(
+    _Out_ PWLX_CLIENT_CREDENTIALS_INFO_V2_0 Credentials);
 
 BOOL
 GinaInit(IN OUT PWLSESSION Session);

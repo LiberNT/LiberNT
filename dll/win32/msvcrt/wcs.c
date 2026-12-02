@@ -2937,6 +2937,21 @@ __msvcrt_ulong __cdecl wcstoul(const wchar_t *s, wchar_t **end, int base)
 }
 
 /******************************************************************
+ *  __wcsncnt (MSVCRT.@)
+ */
+size_t CDECL __wcsncnt(const wchar_t *str, size_t count)
+{
+    const wchar_t *it = str;
+    size_t n = 0;
+
+    for (; *it && n != count; ++it, ++n)
+    {
+    }
+
+    return n;
+}
+
+/******************************************************************
  *  wcsnlen (MSVCRT.@)
  */
 size_t CDECL wcsnlen(const wchar_t *s, size_t maxlen)
@@ -3012,8 +3027,12 @@ size_t CDECL wcslen(const wchar_t *str)
 /*********************************************************************
  *              wcsstr (MSVCRT.@)
  */
+/* TODO: Use the shared CRT wcsstr (sdk/lib/crt/wstring/wcsstr.c) instead of this second copy */
 wchar_t* CDECL wcsstr(const wchar_t *str, const wchar_t *sub)
 {
+    if(!*sub)
+        return (wchar_t*)str;
+
     while(*str)
     {
         const wchar_t *p1 = str, *p2 = sub;

@@ -1,0 +1,169 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test result bits, errno and status flags of exp, exp2 and pow special cases
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <apitest.h>
+#include <errno.h>
+#include <float.h>
+#include <math.h>
+#include <string.h>
+
+#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | _SW_DENORMAL)
+#define ERRNO_KEPT (-1)
+
+#define D_QNAN    0x7ff8000000000123ULL
+#define D_NQNAN   0xfff8000000000123ULL
+#define D_SNAN    0x7ff0000000000123ULL
+#define D_TWO     0x4000000000000000ULL
+#define D_ONE     0x3ff0000000000000ULL
+#define D_ZERO    0x0000000000000000ULL
+#define D_INF     0x7ff0000000000000ULL
+#define D_NINF    0xfff0000000000000ULL
+#define D_1024    0x4090000000000000ULL
+#define D_M1074   0xc090c80000000000ULL
+#define D_TINY    0x0000000000000001ULL
+
+#define F_QNAN    0x7fc00123UL
+#define F_NQNAN   0xffc00123UL
+#define F_SNAN    0x7f800123UL
+#define F_TWO     0x40000000UL
+#define F_ONE     0x3f800000UL
+#define F_ZERO    0x00000000UL
+#define F_NINF    0xff800000UL
+#define F_INF     0x7f800000UL
+#define F_128     0x43000000UL
+#define F_M150    0xc3160000UL
+#define F_M160    0xc3200000UL
+
+typedef enum _FUNC
+{
+    Exp,
+    Exp2,
+    Pow,
+    ExpF,
+    Exp2F,
+    PowF
+} FUNC;
+
+typedef struct _ROW
+{
+    FUNC Function;
+    const char *Name;
+    ULONGLONG X;
+    ULONGLONG Y;
+    ULONGLONG Expected;
+    int Errno;
+    unsigned int Status;
+} ROW;
+
+static const ROW Rows[] =
+{
+    { Pow,   "pow(qnan, 2)",    D_QNAN,  D_TWO,   D_QNAN,  ERRNO_KEPT, 0 },
+    { Pow,   "pow(2, qnan)",    D_TWO,   D_QNAN,  D_QNAN,  ERRNO_KEPT, 0 },
+    { Pow,   "pow(snan, 2)",    D_SNAN,  D_TWO,   D_QNAN,  ERRNO_KEPT, _SW_INVALID },
+    { Pow,   "pow(qnan, 0)",    D_QNAN,  D_ZERO,  D_ONE,   ERRNO_KEPT, 0 },
+    { Pow,   "pow(1, qnan)",    D_ONE,   D_QNAN,  D_ONE,   ERRNO_KEPT, 0 },
+    { PowF,  "powf(qnan, 2)",   F_QNAN,  F_TWO,   F_QNAN,  ERRNO_KEPT, 0 },
+    { PowF,  "powf(2, qnan)",   F_TWO,   F_QNAN,  F_QNAN,  ERRNO_KEPT, 0 },
+    { PowF,  "powf(snan, 2)",   F_SNAN,  F_TWO,   F_QNAN,  ERRNO_KEPT, 0 },
+    { PowF,  "powf(snan, 0)",   F_SNAN,  F_ZERO,  F_QNAN,  ERRNO_KEPT, 0 },
+    { PowF,  "powf(qnan, 0)",   F_QNAN,  F_ZERO,  F_ONE,   ERRNO_KEPT, 0 },
+    { PowF,  "powf(1, qnan)",   F_ONE,   F_QNAN,  F_ONE,   ERRNO_KEPT, 0 },
+    { Exp,   "exp(qnan)",       D_QNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
+    { Exp,   "exp(-qnan)",      D_NQNAN, 0,       D_NQNAN, ERRNO_KEPT, 0 },
+    { Exp,   "exp(snan)",       D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
+    { ExpF,  "expf(qnan)",      F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
+    { ExpF,  "expf(-qnan)",     F_NQNAN, 0,       F_NQNAN, ERRNO_KEPT, 0 },
+    { ExpF,  "expf(snan)",      F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
+    { ExpF,  "expf(-inf)",      F_NINF,  0,       F_ZERO,  ERRNO_KEPT, 0 },
+    { Exp2,  "exp2(qnan)",      D_QNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
+    { Exp2,  "exp2(snan)",      D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, _SW_INVALID },
+    { Exp2,  "exp2(1024)",      D_1024,  0,       D_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
+    { Exp2,  "exp2(-1074)",     D_M1074, 0,       D_TINY,  ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp2F, "exp2f(qnan)",     F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
+    { Exp2F, "exp2f(snan)",     F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, _SW_INVALID },
+    { Exp2F, "exp2f(128)",      F_128,   0,       F_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
+    { Exp2F, "exp2f(-150)",     F_M150,  0,       F_ZERO,  ERRNO_KEPT, 0 },
+    { Exp2F, "exp2f(-160)",     F_M160,  0,       F_ZERO,  ERRNO_KEPT, 0 },
+};
+
+static double (__cdecl *volatile pExp)(double) = exp;
+static double (__cdecl *volatile pExp2)(double) = exp2;
+static double (__cdecl *volatile pPow)(double, double) = pow;
+static float (__cdecl *volatile pExpF)(float) = expf;
+static float (__cdecl *volatile pExp2F)(float) = exp2f;
+static float (__cdecl *volatile pPowF)(float, float) = powf;
+
+static double ToDouble(ULONGLONG Bits)
+{
+    double Value;
+
+    memcpy(&Value, &Bits, sizeof(Value));
+    return Value;
+}
+
+static float ToFloat(ULONGLONG Bits)
+{
+    ULONG Low = (ULONG)Bits;
+    float Value;
+
+    memcpy(&Value, &Low, sizeof(Value));
+    return Value;
+}
+
+static ULONGLONG FromDouble(double Value)
+{
+    ULONGLONG Bits;
+
+    memcpy(&Bits, &Value, sizeof(Bits));
+    return Bits;
+}
+
+static ULONGLONG FromFloat(float Value)
+{
+    ULONG Bits;
+
+    memcpy(&Bits, &Value, sizeof(Bits));
+    return Bits;
+}
+
+static ULONGLONG Call(const ROW *Row)
+{
+    switch (Row->Function)
+    {
+        case Exp:   return FromDouble(pExp(ToDouble(Row->X)));
+        case Exp2:  return FromDouble(pExp2(ToDouble(Row->X)));
+        case Pow:   return FromDouble(pPow(ToDouble(Row->X), ToDouble(Row->Y)));
+        case ExpF:  return FromFloat(pExpF(ToFloat(Row->X)));
+        case Exp2F: return FromFloat(pExp2F(ToFloat(Row->X)));
+        case PowF:  return FromFloat(pPowF(ToFloat(Row->X), ToFloat(Row->Y)));
+    }
+    return 0;
+}
+
+START_TEST(exp_pow_status)
+{
+    unsigned int Index;
+    unsigned int Status;
+    ULONGLONG Result;
+    int Error;
+
+    for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
+    {
+        const ROW *Row = &Rows[Index];
+
+        _clearfp();
+        errno = ERRNO_KEPT;
+        Result = Call(Row);
+        Error = errno;
+        Status = _statusfp() & STATUS_MASK;
+        _clearfp();
+
+        ok(Result == Row->Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Row->Expected);
+        ok(Error == Row->Errno, "%s set errno to %d, expected %d\n", Row->Name, Error, Row->Errno);
+        ok(Status == Row->Status, "%s raised %#x, expected %#x\n", Row->Name, Status, Row->Status);
+    }
+}

@@ -491,6 +491,27 @@ static HRESULT FileOpCallback(FILE_OPERATION *op, FILEOPCALLBACKEVENT Event, LPC
     return hr;
 }
 
+static CStringW SH32AppendFileOpPath(LPCWSTR pszDir, LPCWSTR pszName)
+{
+    CStringW strResult(pszDir);
+    INT cchResult = strResult.GetLength();
+
+    if (cchResult > 0 && strResult[cchResult - 1] != L'\\' && strResult[cchResult - 1] != L'/')
+        strResult += L'\\';
+    strResult += pszName;
+
+    if (strResult.GetLength() < MAX_PATH || !StrCmpNW(strResult, L"\\\\?\\", 4) || !StrCmpNW(strResult, L"\\\\.\\", 4))
+        return strResult;
+    if (strResult[0] == L'\\' && strResult[1] == L'\\')
+        strResult = CStringW(L"\\\\?\\UNC\\") + strResult.Mid(2);
+    else if (iswalpha(strResult[0]) && strResult[1] == L':' && (strResult[2] == L'\\' || strResult[2] == L'/'))
+        strResult = CStringW(L"\\\\?\\") + strResult;
+    else
+        return strResult;
+    strResult.Replace(L'/', L'\\');
+    return strResult;
+}
+
 /**************************************************************************
  * SHELL_DeleteDirectory()  [internal]
  *
@@ -502,11 +523,16 @@ BOOL SHELL_DeleteDirectoryW(FILE_OPERATION *op, LPCWSTR pszDir, BOOL bShowUI)
     BOOL    ret = TRUE;
     HANDLE  hFind;
     WIN32_FIND_DATAW wfd;
-    WCHAR   szTemp[MAX_PATH];
+
+    if (!pszDir || !*pszDir)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
     /* Make sure the directory exists before eventually prompting the user */
-    PathCombineW(szTemp, pszDir, L"*");
-    hFind = FindFirstFileW(szTemp, &wfd);
+    CStringW szPattern = SH32AppendFileOpPath(pszDir, L"*");
+    hFind = FindFirstFileW((LPCWSTR)szPattern, &wfd);
     if (hFind == INVALID_HANDLE_VALUE)
       return FALSE;
 
@@ -522,11 +548,11 @@ BOOL SHELL_DeleteDirectoryW(FILE_OPERATION *op, LPCWSTR pszDir, BOOL bShowUI)
         {
             if (IsDotDir(wfd.cFileName))
                 continue;
-            PathCombineW(szTemp, pszDir, wfd.cFileName);
+            CStringW szChild = SH32AppendFileOpPath(pszDir, wfd.cFileName);
             if (FILE_ATTRIBUTE_DIRECTORY & wfd.dwFileAttributes)
-                ret = SHELL_DeleteDirectoryW(op, szTemp, FALSE);
+                ret = SHELL_DeleteDirectoryW(op, (LPCWSTR)szChild, FALSE);
             else
-                ret = (SHNotifyDeleteFileW(op, szTemp) == ERROR_SUCCESS);
+                ret = (SHNotifyDeleteFileW(op, (LPCWSTR)szChild) == ERROR_SUCCESS);
 
             _OperationCancelled(op);
         } while (ret && FindNextFileW(hFind, &wfd) && !op->bCancelled);
