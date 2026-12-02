@@ -2017,3 +2017,53 @@ FltUntagFile(
     Length = FltpBuildReparseBuffer(Buffer, FileTag, Guid, NULL, 0);
     return FltpReparseFsctl(InitiatingInstance, FileObject, FSCTL_DELETE_REPARSE_POINT, Buffer, Length);
 }
+
+NTSTATUS
+FLTAPI
+FltQueryInformationByName(
+    _In_ PFLT_FILTER Filter,
+    _In_opt_ PFLT_INSTANCE Instance,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    IO_DRIVER_CREATE_CONTEXT LocalContext;
+    BOOLEAN OwnList = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    Status = FltpCaptureSpecialCreateContext(DriverContext, &LocalContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Instance != NULL)
+    {
+        if (!ExAcquireRundownProtection(&Instance->Base.RundownRef))
+            return STATUS_FLT_DELETING_OBJECT;
+
+        Status = FltpInsertTargetEcp(Instance, &LocalContext, &OwnList);
+        if (!NT_SUCCESS(Status))
+        {
+            ExReleaseRundownProtection(&Instance->Base.RundownRef);
+            return Status;
+        }
+        LocalContext.DeviceObjectHint = Instance->Volume->DeviceObject;
+    }
+
+    /* TODO: a query that reparses to another volume is not retried on the instance of that volume */
+    Status = IoQueryInformationByName(ObjectAttributes, IoStatusBlock, FileInformation, Length, FileInformationClass,
+                                      IO_NO_PARAMETER_CHECKING, &LocalContext);
+
+    if (Instance != NULL)
+    {
+        FltpRemoveTargetEcp(&LocalContext, OwnList);
+        ExReleaseRundownProtection(&Instance->Base.RundownRef);
+    }
+    return Status;
+}

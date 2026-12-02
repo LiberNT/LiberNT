@@ -2440,7 +2440,7 @@
 @ stdcall IoPropagateIrpExtension(ptr ptr long)
 @ stdcall IoPropagateIrpExtensionEx(ptr ptr int64 long)
 @ stdcall IoQueryFullDriverPath(ptr ptr)
-@ stdcall -arch=win64 IoQueryInformationByName(ptr ptr ptr long long long ptr)
+@ stdcall IoQueryInformationByName(ptr ptr ptr long long long ptr)
 @ stub -arch=arm64 IoQueryInterface
 @ stdcall -arch=win64 IoQueryKsrPersistentMemorySize(ptr ptr ptr)
 @ stdcall -arch=win64 IoQueryKsrPersistentMemorySizeEx(ptr ptr ptr ptr ptr ptr)

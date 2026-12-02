@@ -203,7 +203,7 @@
  @ stdcall FltQueryDirectoryFile(ptr ptr ptr long long long ptr long ptr)
  @ stdcall FltQueryDirectoryFileEx(ptr ptr ptr long long long ptr ptr)
  @ stdcall FltQueryEaFile(ptr ptr ptr long long ptr long ptr long ptr)
- @ stub FltQueryInformationByName
+ @ stdcall FltQueryInformationByName(ptr ptr ptr ptr ptr long long ptr)
  @ stdcall FltQueryInformationFile(ptr ptr ptr long long ptr)
  @ stdcall FltQueryQuotaInformationFile(ptr ptr ptr ptr long long ptr long ptr long ptr)
  @ stdcall FltQuerySecurityObject(ptr ptr long ptr long ptr)

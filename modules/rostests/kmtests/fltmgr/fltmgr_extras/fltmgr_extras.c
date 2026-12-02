@@ -282,6 +282,8 @@ CheckLocksAndOplocks(
     FltFreeFileLock(Lock);
 }
 
+static volatile LONG QueryMode, QueryCreates;
+
 #define OPLOCK_MODE_OFF      0
 #define OPLOCK_MODE_BREAK    1
 #define OPLOCK_MODE_NONE     2
@@ -429,6 +431,8 @@ PreCreate(
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
     *CompletionContext = NULL;
+    if (QueryMode && IsTestFile(Data))
+        InterlockedIncrement(&QueryCreates);
     if (OplockMode == OPLOCK_MODE_ATOMIC && IsTestFile(Data) &&
         (Data->Iopb->Parameters.Create.Options & (FILE_RESERVE_OPFILTER | FILE_OPEN_REQUIRING_OPLOCK | FILE_RANDOM_ACCESS)))
     {
@@ -1928,6 +1932,119 @@ TestTagFile(
 
 static
 VOID
+TestQueryByName(
+    _In_ PFLT_INSTANCE Instance)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\QueryFltMgrExtras.tmp");
+    UNICODE_STRING Missing = RTL_CONSTANT_STRING(L"\\SystemRoot\\MissingFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes, MissingAttributes;
+    IO_DRIVER_CREATE_CONTEXT Context;
+    FILE_STAT_INFORMATION Standard;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Offset;
+    UCHAR Data[100] = { 0 };
+    UCHAR Big[256];
+    HANDLE File;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    InitializeObjectAttributes(&MissingAttributes, &Missing, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          FILE_OVERWRITE_IF,
+                          FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Offset.QuadPart = 0;
+    Status = ZwWriteFile(File, NULL, NULL, NULL, &IoStatus, Data, sizeof(Data), &Offset, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    QueryMode = 1;
+    QueryCreates = 0;
+    RtlFillMemory(&Standard, sizeof(Standard), 0x55);
+    IoStatus.Information = 0x5555;
+    Status = FltQueryInformationByName(Filter, NULL, &Attributes, &IoStatus, &Standard, sizeof(Standard),
+                                       FileStatInformation, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(IoStatus.Information, sizeof(FILE_STAT_INFORMATION));
+    ok_eq_longlong(Standard.EndOfFile.QuadPart, 100LL);
+    ok_eq_ulong(Standard.NumberOfLinks, 1UL);
+    ok_eq_hex(Standard.FileAttributes, FILE_ATTRIBUTE_ARCHIVE);
+    ok_eq_long(QueryCreates, 1L);
+    QueryCreates = 0;
+    RtlFillMemory(&Standard, sizeof(Standard), 0x55);
+    IoStatus.Information = 0x5555;
+    Status = FltQueryInformationByName(Filter, Instance, &Attributes, &IoStatus, &Standard, sizeof(Standard),
+                                       FileStatInformation, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(IoStatus.Information, sizeof(FILE_STAT_INFORMATION));
+    ok_eq_longlong(Standard.EndOfFile.QuadPart, 100LL);
+    ok_eq_long(QueryCreates, 0L);
+    IoInitializeDriverCreateContext(&Context);
+    Context.DeviceObjectHint = (PDEVICE_OBJECT)TestDriverObject->DeviceObject;
+    ok_eq_hex(FltQueryInformationByName(Filter, NULL, &Attributes, &IoStatus, &Standard, sizeof(Standard),
+                                        FileStatInformation, &Context), STATUS_INVALID_PARAMETER);
+    IoStatus.Status = 0x5555;
+    Status = FltQueryInformationByName(Filter, NULL, &Attributes, &IoStatus, &Standard, sizeof(Standard) - 1,
+                                       FileStatInformation, NULL);
+    ok_eq_hex(Status, STATUS_BUFFER_OVERFLOW);
+    ok_eq_hex(IoStatus.Status, STATUS_BUFFER_OVERFLOW);
+    IoStatus.Status = 0x5555;
+    Status = FltQueryInformationByName(Filter, NULL, &MissingAttributes, &IoStatus, &Standard, sizeof(Standard),
+                                       FileStatInformation, NULL);
+    ok_eq_hex(Status, STATUS_OBJECT_NAME_NOT_FOUND);
+    ok_eq_hex(IoStatus.Status, STATUS_OBJECT_NAME_NOT_FOUND);
+    {
+        HANDLE Other = NULL;
+
+        IoInitializeDriverCreateContext(&Context);
+        Context.DeviceObjectHint = (PDEVICE_OBJECT)TestDriverObject->DeviceObject;
+        Status = IoCreateFileEx(&Other, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &Attributes, &IoStatus, NULL, 0,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,
+                                FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0, CreateFileTypeNone, NULL,
+                                IO_NO_PARAMETER_CHECKING, &Context);
+        ok_eq_hex(Status, STATUS_INVALID_DEVICE_OBJECT_PARAMETER);
+        if (NT_SUCCESS(Status))
+            ZwClose(Other);
+        IoStatus.Status = 0x5555;
+        Status = IoQueryInformationByName(&Attributes, &IoStatus, Big, sizeof(Big), FileStatInformation,
+                                          IO_NO_PARAMETER_CHECKING, &Context);
+        ok_eq_hex(Status, STATUS_INVALID_DEVICE_OBJECT_PARAMETER);
+        ok_eq_hex(IoStatus.Status, STATUS_INVALID_DEVICE_OBJECT_PARAMETER);
+        IoStatus.Status = 0x5555;
+        IoStatus.Information = 0x5555;
+        RtlFillMemory(Big, sizeof(Big), 0x55);
+        Status = IoQueryInformationByName(&Attributes, &IoStatus, Big, 16, FileStatInformation,
+                                          IO_NO_PARAMETER_CHECKING, NULL);
+        ok_eq_hex(Status, STATUS_BUFFER_OVERFLOW);
+        ok_eq_hex(IoStatus.Status, STATUS_BUFFER_OVERFLOW);
+        ok_eq_ulongptr(IoStatus.Information, 0);
+        ok(Big[0] == 0x55 && Big[15] == 0x55, "the short buffer was written: %02x %02x\n", Big[0], Big[15]);
+        IoStatus.Status = 0x5555;
+        Status = IoQueryInformationByName(&Attributes, &IoStatus, Big, sizeof(Big), FileStandardInformation,
+                                          IO_NO_PARAMETER_CHECKING, NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        ok_eq_hex(IoStatus.Status, 0x5555);
+
+
+
+        Status = IoQueryInformationByName(&Attributes, &IoStatus, Big, sizeof(Big), FileBasicInformation,
+                                          IO_NO_PARAMETER_CHECKING, NULL);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+    }
+    IoStatus.Status = 0x5555;
+    ok_eq_hex(FltQueryInformationByName(Filter, NULL, &Attributes, &IoStatus, &Standard, sizeof(Standard),
+                                        FileStandardInformation, NULL), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(IoStatus.Status, 0x5555);
+    QueryMode = 0;
+    ZwClose(File);
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -1992,6 +2109,7 @@ TestRun(VOID)
                 TestFlushAndQuota(OwnInstance, FileObject, File);
                 TestFastIoMdl(OwnInstance);
                 TestTagFile(OwnInstance);
+                TestQueryByName(OwnInstance);
                 FltObjectDereference(OwnInstance);
                 OwnInstance = NULL;
             }
