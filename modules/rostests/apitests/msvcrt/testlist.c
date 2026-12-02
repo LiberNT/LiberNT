@@ -98,6 +98,7 @@ extern void func__mbsset_s(void);
 extern void func__mbsnset_s(void);
 extern void func__mbsnbset_s(void);
 extern void func__mbsncat_s(void);
+extern void func__wtoi(void);
 extern void func_acos(void);
 extern void func_asin(void);
 extern void func_atan(void);
@@ -244,6 +245,7 @@ const struct test winetest_testlist[] =
     { "_wcsnicmp", func__wcsnicmp },
     { "_wcsupr", func__wcsupr },
     { "_wsystem", func__wsystem },
+    { "_wtoi", func__wtoi },
     { "acos", func_acos },
     { "asin", func_asin },
     { "atan", func_atan },
