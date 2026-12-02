@@ -194,6 +194,7 @@ PspCreateThread(
     _In_opt_ PINITIAL_TEB InitialTeb,
     _In_opt_ PINITIAL_TEB Wow64InitialTeb,
     _In_ ULONG CreateFlags,
+    _In_ BOOLEAN FreeStackOnTermination,
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
     _In_opt_ PVOID Win32StartAddress)
@@ -300,6 +301,7 @@ PspCreateThread(
                                                     &Thread->Cid,
                                                     InitialTeb,
                                                     Wow64InitialTeb,
+                                                    FreeStackOnTermination,
                                                     &Teb);
         if (!NT_SUCCESS(Status))
         {
@@ -474,6 +476,7 @@ PsCreateSystemThread(
                            NULL,
                            NULL,
                            0,
+                           FALSE,
                            StartRoutine,
                            StartContext,
                            NULL);
@@ -541,6 +544,7 @@ PspCreateWow64ThreadFromContext(
                                  &InitialTeb,
                                  Wow64InitialTeb,
                                  CreateFlags,
+                                 FALSE,
                                  NULL,
                                  NULL,
                                  NULL);
@@ -635,6 +639,7 @@ NtCreateThread(
                            &SafeInitialTeb,
                            NULL,
                            CreateFlags,
+                           FALSE,
                            NULL,
                            NULL,
                            NULL);
@@ -727,6 +732,7 @@ NtCreateThreadEx(
     INITIAL_TEB Wow64InitialTeb;
     BOOLEAN Wow64Thread = FALSE;
     HANDLE Handle = NULL;
+    PEPROCESS Process;
     PETHREAD Thread;
     CONTEXT Context;
     SIZE_T Reserve;
@@ -751,16 +757,43 @@ NtCreateThreadEx(
     Status = PspCaptureAttributes(AttributeList, PreviousMode, &Attributes);
     if (!NT_SUCCESS(Status)) return Status;
 
+    Status = ObReferenceObjectByHandle(ProcessHandle,
+                                       PROCESS_CREATE_THREAD,
+                                       PsProcessType,
+                                       PreviousMode,
+                                       (PVOID*)&Process,
+                                       NULL);
+    if (!NT_SUCCESS(Status)) return Status;
+
     /*
      * The two sizes are what the caller wants committed and reserved. Either
      * one left at nothing falls back to what the image asked for.
      */
     Commit = StackSize;
     Reserve = MaximumStackSize;
-    /* TODO: a zero reserve takes the system default instead of the process image's SizeOfStackReserve */
+    if ((Reserve == 0 || Commit == 0) && Process->SectionObject != NULL)
+    {
+        SECTION_IMAGE_INFORMATION ImageInformation;
+
+        if (NT_SUCCESS(MmGetSectionImageInformation(Process->SectionObject,
+                                                    &ImageInformation)))
+        {
+            if (Reserve == 0) Reserve = ImageInformation.MaximumStackSize;
+            if (Commit == 0) Commit = ImageInformation.CommittedStackSize;
+        }
+    }
     if (Reserve == 0) Reserve = PSP_DEFAULT_STACK_RESERVE;
     if (Commit == 0) Commit = PAGE_SIZE;
-    if (Commit >= Reserve) Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
+    if (Commit >= Reserve)
+    {
+        if (Commit > MAXSIZE_T - PSP_DEFAULT_STACK_RESERVE)
+        {
+            ObDereferenceObject(Process);
+            return STATUS_INVALID_PARAMETER;
+        }
+        Reserve = ROUND_UP(Commit, PSP_DEFAULT_STACK_RESERVE);
+    }
+    ASSERT(Reserve >= PAGE_SIZE && Commit >= PAGE_SIZE);
 
     Status = PspAllocateUserStack(ProcessHandle,
                                   ZeroBits,
@@ -768,7 +801,11 @@ NtCreateThreadEx(
                                   Commit,
                                   0,
                                   &InitialTeb);
-    if (!NT_SUCCESS(Status)) return Status;
+    if (!NT_SUCCESS(Status))
+    {
+        ObDereferenceObject(Process);
+        return Status;
+    }
 
 #ifdef _WIN64
     Status = PspCreateWow64ThreadState(ProcessHandle,
@@ -785,6 +822,7 @@ NtCreateThreadEx(
         SIZE_T Size = 0;
 
         ZwFreeVirtualMemory(ProcessHandle, &InitialTeb.AllocatedStackBase, &Size, MEM_RELEASE);
+        ObDereferenceObject(Process);
         return Status;
     }
 #endif
@@ -800,15 +838,17 @@ NtCreateThreadEx(
                              DesiredAccess,
                              ObjectAttributes,
                              ProcessHandle,
-                             NULL,
+                             Process,
                              Attributes.ClientId,
                              &Context,
                              &InitialTeb,
                              Wow64Thread ? &Wow64InitialTeb : NULL,
                              CreateFlags,
+                             TRUE,
                              NULL,
                              NULL,
                              StartRoutine);
+    ObDereferenceObject(Process);
     if (!NT_SUCCESS(Status))
     {
         SIZE_T Size = 0;

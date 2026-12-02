@@ -527,6 +527,7 @@ MmCreateTeb(
     _In_ PCLIENT_ID ClientId,
     _In_ PINITIAL_TEB InitialTeb,
     _In_opt_ PINITIAL_TEB Wow64InitialTeb,
+    _In_ BOOLEAN FreeStackOnTermination,
     _Out_ PTEB* BaseTeb);
 
 VOID

@@ -1696,6 +1696,7 @@ NtCreateUserProcess(
                                  Wow64Teb,
                                  ThreadFlags |
                                      THREAD_CREATE_FLAGS_INITIAL_THREAD,
+                                 TRUE,
                                  NULL,
                                  NULL,
                                  ImageInformation.TransferAddress);
