@@ -50,8 +50,8 @@ static const MI_ARCH_DESCRIPTOR MiArchDescriptor =
     TRUE,
     TRUE,
     0,
-    /* TODO: region rotation suits the BCM2712 memory controller, not ARM64 as such; let the board enable it instead. */
-    TRUE,
+    /* TODO: region rotation suits the BCM2712 memory controller; no board can ask for it yet, so it is off. */
+    FALSE,
     MI_ARM64_SESSION_TOP_ENTRIES
 };
 
