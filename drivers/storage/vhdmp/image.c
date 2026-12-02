@@ -64,6 +64,16 @@ static VOID PutLe64(PUCHAR p, ULONG64 v) { PutLe32(p, (ULONG)v); PutLe32(p + 4, 
 static ULONG64 AlignUp(ULONG64 Value, ULONG64 Alignment) { return (Value + Alignment - 1) & ~(Alignment - 1); }
 
 static
+BOOLEAN
+RangeInFile(
+    _In_ ULONG64 Offset,
+    _In_ ULONG64 Length,
+    _In_ ULONG64 FileSize)
+{
+    return Offset <= FileSize && Length <= FileSize - Offset;
+}
+
+static
 ULONG
 Crc32c(
     _In_reads_bytes_(Length) const UCHAR *Data,
@@ -450,7 +460,7 @@ VhdOpen(
     }
     Image->BitmapSize = (ULONG)AlignUp(Image->BlockSize / VHD_SECTOR / 8, VHD_SECTOR);
     BatBytes = (ULONG)AlignUp((ULONG64)Image->BatEntries * 4, VHD_SECTOR);
-    if (Image->BatOffset + BatBytes > Image->FileSize)
+    if (!RangeInFile(Image->BatOffset, BatBytes, Image->FileSize))
         return STATUS_FILE_CORRUPT_ERROR;
     Image->Bat = ExAllocatePoolWithTag(PagedPool, BatBytes, TAG_VHDMP);
     if (!Image->Bat)
@@ -480,7 +490,7 @@ VhdOpen(
         DataLength = GetBe32(Locator + 8);
         DataOffset = GetBe64(Locator + 16);
         if ((Code != 0x57327275 && Code != 0x57326B75) || !DataLength || DataLength > 65536 || DataLength & 1 ||
-            DataOffset + DataLength > Image->FileSize)
+            !RangeInFile(DataOffset, DataLength, Image->FileSize))
         {
             continue;
         }
@@ -565,7 +575,7 @@ VhdxEntryValid(
     Length = GetLe32(Entry + 8);
     Seq = GetLe64(Entry + 16);
     Count = GetLe32(Entry + 24);
-    if (!Length || Length % VHDX_LOG_SECTOR || Position + Length > LogLength || !Seq ||
+    if (!Length || Length % VHDX_LOG_SECTOR || Length > LogLength - Position || !Seq ||
         RtlCompareMemory(Entry + 32, LogGuid, 16) != 16 || GetLe32(Entry + 12) % VHDX_LOG_SECTOR)
     {
         return FALSE;
@@ -677,7 +687,7 @@ VhdxReplayLog(
     ASSERT(Image->Writable);
 
     if (!Image->LogLength || Image->LogLength % VHDMP_MB || Image->LogLength > 256 * VHDMP_MB ||
-        Image->LogOffset % VHDMP_MB || Image->LogOffset + Image->LogLength > Image->FileSize)
+        Image->LogOffset % VHDMP_MB || !RangeInFile(Image->LogOffset, Image->LogLength, Image->FileSize))
     {
         return STATUS_FILE_CORRUPT_ERROR;
     }
@@ -972,7 +982,8 @@ VhdxOpen(
         }
     }
     if (Found != 3 || Image->BatRegionOffset % VHDMP_MB || MetadataOffset % VHDMP_MB ||
-        Image->BatRegionOffset + Image->BatRegionLength > Image->FileSize || MetadataOffset + VHDX_REGION_SIZE > Image->FileSize)
+        !RangeInFile(Image->BatRegionOffset, Image->BatRegionLength, Image->FileSize) ||
+        !RangeInFile(MetadataOffset, VHDX_REGION_SIZE, Image->FileSize))
     {
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Done;
@@ -997,7 +1008,7 @@ VhdxOpen(
         Length = GetLe32(Entry + 20);
         Flags = GetLe32(Entry + 24);
         if ((Length && Offset < VHDX_REGION_SIZE) || (ULONG64)Offset + Length > MetadataLength ||
-            MetadataOffset + Offset + Length > Image->FileSize)
+            !RangeInFile(MetadataOffset + Offset, Length, Image->FileSize))
         {
             Status = STATUS_FILE_CORRUPT_ERROR;
             break;
