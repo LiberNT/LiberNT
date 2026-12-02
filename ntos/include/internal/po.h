@@ -238,6 +238,10 @@ VOID
 NTAPI
 PopInitializePowerSource(VOID);
 
+VOID
+NTAPI
+PopInitializeEffectivePowerMode(VOID);
+
 NTSTATUS
 NTAPI
 PopPpmProcessorRequest(
