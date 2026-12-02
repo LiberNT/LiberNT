@@ -1670,6 +1670,31 @@ static void test_PathIsRelativeW(void)
     }
 }
 
+static void test_PathFindNextComponent(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        unsigned int offset;
+    } cases[] =
+    {
+        {"leaf", L"leaf", 4},
+        {"one\\two", L"one\\two", 4},
+        {"\\one\\two", L"\\one\\two", 1},
+        {"one\\\\two", L"one\\\\two", 5},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathFindNextComponentA(cases[i].ansi) == cases[i].ansi + cases[i].offset,
+           "PathFindNextComponentA returned an unexpected position for %s.\n", cases[i].ansi);
+        ok(PathFindNextComponentW(cases[i].wide) == cases[i].wide + cases[i].offset,
+           "PathFindNextComponentW returned an unexpected position for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathStripPathA(void)
 {
     const char const_path[] = "test";
@@ -1812,6 +1837,7 @@ START_TEST(path)
     test_PathUnExpandEnvStrings();
     test_PathIsRelativeA();
     test_PathIsRelativeW();
+    test_PathFindNextComponent();
     test_PathStripPathA();
     test_PathUndecorate();
     test_PathRemoveBlanks();
