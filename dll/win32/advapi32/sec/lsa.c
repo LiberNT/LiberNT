@@ -707,7 +707,7 @@ WINAPI
 LsaFreeMemory(IN PVOID Buffer)
 {
     TRACE("LsaFreeMemory(%p)\n", Buffer);
-    return RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
+    return RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
 }
 
 
