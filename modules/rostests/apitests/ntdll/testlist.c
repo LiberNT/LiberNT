@@ -205,6 +205,8 @@ extern void func_RtlDosSearchPath_Ustr(void);
 extern void func_RtlExitUserProcess(void);
 extern void func_RtlFirstFreeAce(void);
 extern void func_RtlGenerate8dot3Name(void);
+extern void func_RtlGUIDFromString(void);
+extern void func_RtlStringFromGUID(void);
 extern void func_RtlGetCurrentProcessorNumber(void);
 extern void func_RtlGetFullPathName_U(void);
 extern void func_RtlGetFullPathName_UEx(void);
@@ -236,6 +238,7 @@ extern void func_RtlHeapDecommit(void);
 extern void func_RtlHeapFreeCoalesce(void);
 extern void func_RtlImageDirectoryEntryToData(void);
 extern void func_RtlImageRvaToVa(void);
+extern void func_RtlGuidStringRoundTrip(void);
 extern void func_RtlIntSafe(void);
 extern void func_RtlIsNameInExpression(void);
 extern void func_RtlIsNameLegalDOS8Dot3(void);
@@ -513,6 +516,8 @@ const struct test winetest_testlist[] =
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
     { "RtlFirstFreeAce",                func_RtlFirstFreeAce },
     { "RtlGenerate8dot3Name",           func_RtlGenerate8dot3Name },
+    { "RtlGUIDFromString", func_RtlGUIDFromString },
+    { "RtlStringFromGUID", func_RtlStringFromGUID },
     { "RtlGetCurrentProcessorNumber",   func_RtlGetCurrentProcessorNumber },
     { "RtlGetFullPathName_U",           func_RtlGetFullPathName_U },
     { "RtlGetFullPathName_UEx",         func_RtlGetFullPathName_UEx },
@@ -544,6 +549,7 @@ const struct test winetest_testlist[] =
     { "RtlHeapFreeCoalesce",            func_RtlHeapFreeCoalesce },
     { "RtlImageDirectoryEntryToData",   func_RtlImageDirectoryEntryToData },
     { "RtlImageRvaToVa",                func_RtlImageRvaToVa },
+    { "RtlGuidStringRoundTrip", func_RtlGuidStringRoundTrip },
     { "RtlIntSafe",                     func_RtlIntSafe },
     { "RtlIsNameInExpression",          func_RtlIsNameInExpression},
     { "RtlIsNameLegalDOS8Dot3",         func_RtlIsNameLegalDOS8Dot3 },
