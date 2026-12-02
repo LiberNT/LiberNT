@@ -24,7 +24,7 @@ CheckUlong(HANDLE Pipe, PSTR Name, ULONG Expected)
     Ret = pGet(Pipe, TestPipeConnectionAttribute, Name, &Value, &Length);
     ok(Ret, "%s: GetNamedPipeAttribute failed: %lu\n", Name, GetLastError());
     ok(Value == Expected, "%s: %lu, expected %lu\n", Name, Value, Expected);
-    ok(Length == sizeof(Value), "%s: length %Iu\n", Name, Length);
+    ok(Length == sizeof(Value), "%s: length %Iu\n", Name, (size_t)Length);
 }
 
 START_TEST(NamedPipeAttribute)
@@ -96,7 +96,7 @@ START_TEST(NamedPipeAttribute)
     Length = sizeof(Text);
     Ret = pGet(Server, TestPipeHandleAttribute, "LiberNTTest", Text, &Length);
     ok(Ret, "getting the handle attribute failed: %lu\n", GetLastError());
-    ok(Ret && Length == sizeof("attribute value") && !lstrcmpA(Text, "attribute value"), "handle attribute %s, length %Iu\n", Text, Length);
+    ok(Ret && Length == sizeof("attribute value") && !lstrcmpA(Text, "attribute value"), "handle attribute %s, length %Iu\n", Text, (size_t)Length);
     Length = sizeof(Text);
     SetLastError(0xdeadbeef);
     Ret = pGet(Client, TestPipeHandleAttribute, "LiberNTTest", Text, &Length);
