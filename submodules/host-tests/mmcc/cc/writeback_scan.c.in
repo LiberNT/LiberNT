@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ * PURPOSE:     Test the lazy-writer scan over maps whose writeback fails
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
  */
 #undef NDEBUG
 #include <assert.h>
@@ -9,7 +10,7 @@
 
 typedef unsigned ULONG, *PULONG;
 typedef unsigned long long ULONG64;
-typedef int BOOLEAN, NTSTATUS;
+typedef int BOOLEAN, NTSTATUS, LONG;
 typedef struct {
     int LazyWriteGate, ExCallbacksValid;
     void *LazyWriteContext;
@@ -18,16 +19,24 @@ typedef struct {
         void (*ReleaseFromLazyWrite)(void *);
     } Callbacks;
     unsigned References, Dirty, Attempts;
+    ULONG LazyScan;
     NTSTATUS Error;
 } Map, *PCC_NT_MAP;
 
 static Map maps[2];
 static unsigned next, refusals;
+static LONG CcNtLazyScans, CcLazyWriteIos;
 
 static int refuse_write(void *context, int wait)
 {
     ++refusals;
     return 0;
+}
+static int acquire_write(void *context, int wait)
+{
+    for (unsigned i = 0; i < 2; ++i)
+        assert(&maps[i] == context || !maps[i].References);
+    return 1;
 }
 static PCC_NT_MAP CcNtNextDirtyMap(void)
 {
@@ -57,7 +66,9 @@ static NTSTATUS CcNtFlushMap(Map *map, ULONG64 offset, ULONG64 length, ULONG tar
 #define KeWaitForSingleObject(...) ((void)0)
 #define KeSetEvent(...) ((void)0)
 #define CcNtAcquireForLazyWriteEx(...) 1
-#define InterlockedIncrement(...) ((void)0)
+#define InterlockedIncrement(p) (++*(p))
+#define ReadULongNoFence(p) (*(p))
+#define WriteULongNoFence(p, v) (*(p) = (v))
 #define InterlockedExchangeAdd(...) ((void)0)
 #define STATUS_SUCCESS 0
 #define NT_SUCCESS(s) ((s) >= 0)
@@ -68,6 +79,8 @@ int main(void)
     maps[0].Dirty = 1;
     maps[0].Error = -1;
     maps[1].Dirty = 3;
+    maps[1].Callbacks.AcquireForLazyWrite = acquire_write;
+    maps[1].LazyWriteContext = &maps[1];
     NTSTATUS status = CcRosFlushDirtyPages(~0u, &written, 1, 0);
     assert(status == -1 && written == 3);
     assert(maps[0].Attempts == 1 && maps[0].Dirty == 1 && !maps[1].Dirty);
