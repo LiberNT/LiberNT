@@ -67,10 +67,10 @@
 @ stub PSCreateDelayedMultiplexPropertyStore
 @ stdcall PSCreateMemoryPropertyStore(ptr ptr)
 @ stub PSCreateMultiplexPropertyStore
-@ stub PSCreatePropertyChangeArray
+@ stdcall PSCreatePropertyChangeArray(ptr ptr ptr long ptr ptr)
 @ stdcall PSCreatePropertyStoreFromObject(ptr long ptr ptr)
 @ stub PSCreatePropertyStoreFromPropertySetStorage
-@ stub PSCreateSimplePropertyChange
+@ stdcall PSCreateSimplePropertyChange(long ptr ptr ptr ptr)
 @ stdcall PSEnumeratePropertyDescriptions(long ptr ptr)
 @ stdcall PSFormatForDisplay(ptr ptr long ptr long)
 @ stdcall PSFormatForDisplayAlloc(ptr ptr long ptr)

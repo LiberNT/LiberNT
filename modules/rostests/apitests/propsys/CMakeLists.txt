@@ -1,6 +1,7 @@
 list(APPEND SOURCE
     PropertyDescriptionList.c
     PropertySchemaDump.c
+    PropertyChange.c
     PSPropertyBag.c
     StringVectorBuffer.c
     testlist.c)
