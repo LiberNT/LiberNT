@@ -136,8 +136,8 @@
 @ stub PropVariantToStrRet
 @ stdcall PropVariantToString(ptr ptr long)
 @ stdcall PropVariantToStringAlloc(ptr ptr)
-@ stub PropVariantToStringVector
-@ stub PropVariantToStringVectorAlloc
+@ stdcall PropVariantToStringVector(ptr ptr long ptr)
+@ stdcall PropVariantToStringVectorAlloc(ptr ptr ptr)
 @ stdcall PropVariantToStringWithDefault(ptr wstr)
 @ stdcall PropVariantToUInt16(ptr ptr)
 @ stub PropVariantToUInt16Vector
@@ -169,7 +169,7 @@
 @ stub VariantToBooleanArray
 @ stub VariantToBooleanArrayAlloc
 @ stub VariantToBooleanWithDefault
-@ stub VariantToBuffer
+@ stdcall VariantToBuffer(ptr ptr long)
 @ stub VariantToDosDateTime
 @ stub VariantToDouble
 @ stub VariantToDoubleArray
