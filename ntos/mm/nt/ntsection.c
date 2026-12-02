@@ -1134,7 +1134,7 @@ MiValidateImageDynamicRelocations(
 
 #ifdef _M_AMD64
 extern const UCHAR MiAmd64CfgTemplate[], MiAmd64CfgBitmapAddress[], MiAmd64CfgExportSuppression[], MiAmd64CfgTemplateEnd[];
-extern const UCHAR MiAmd64CfgDispatchBound[];
+extern const UCHAR MiAmd64CfgDispatchBound[], MiAmd64CfgCheckBound[];
 
 static VOID
 MiBuildAmd64CfgPage(PVOID Page, ULONG64 Bitmap, BOOLEAN ExportSuppression)
@@ -1165,7 +1165,8 @@ MmBindSharedCfgPage(PKTRAP_FRAME TrapFrame)
 {
     const LDRP_SCP_CFG_HEADER *Header = (const LDRP_SCP_CFG_HEADER *)MiAmd64CfgTemplate;
     ULONG Offset = (ULONG)(TrapFrame->Rip & (PAGE_SIZE - 1));
-    SIZE_T BindingSize = (ULONG_PTR)MiAmd64CfgDispatchBound - (ULONG_PTR)MiAmd64CfgTemplate - Header->CfgDispatchRva;
+    BOOLEAN Check = FALSE;
+    SIZE_T BindingSize;
     PMI_ADDRESS_SPACE Space;
     PMI_VAD Vad;
     BOOLEAN Bound = FALSE;
@@ -1173,6 +1174,9 @@ MmBindSharedCfgPage(PKTRAP_FRAME TrapFrame)
     if (Offset != Header->CfgDispatchRva && Offset != Header->CfgDispatchESRva &&
         Offset != Header->CfgCheckRva && Offset != Header->CfgCheckESRva)
         return FALSE;
+    Check = Offset == Header->CfgCheckRva || Offset == Header->CfgCheckESRva;
+    BindingSize = Check ? (ULONG_PTR)MiAmd64CfgCheckBound - (ULONG_PTR)MiAmd64CfgTemplate - Header->CfgCheckRva :
+                          (ULONG_PTR)MiAmd64CfgDispatchBound - (ULONG_PTR)MiAmd64CfgTemplate - Header->CfgDispatchRva;
     if (KeGetCurrentIrql() > APC_LEVEL || MI_PROCESS_OF(PsGetCurrentProcess()) == NULL)
         return FALSE;
     Space = MiSpaceOfProcess(PsGetCurrentProcess());
@@ -1184,6 +1188,8 @@ MmBindSharedCfgPage(PKTRAP_FRAME TrapFrame)
     {
         /* Only the kernel-generated entry in this read-only executable view traps here.
          * R10 and the continuation come exclusively from the locked address space and template. */
+        if (Check)
+            TrapFrame->Rax = TrapFrame->R10;
         TrapFrame->R10 = Space->CfgBitmap ? Space->CfgBitmap->Node.StartingVpn << PAGE_SHIFT : 0;
         if (Space->CfgExportSuppression)
         {

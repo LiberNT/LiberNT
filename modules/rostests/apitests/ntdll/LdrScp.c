@@ -383,6 +383,7 @@ CheckQueryFailure(PVOID Address, MEMORY_IMAGE_EXTENSION_TYPE Type, ULONG Flags, 
 typedef VOID (NTAPI *SCP_CHECK)(PVOID);
 typedef BOOL (WINAPI *SCP_SET_TARGETS)(HANDLE, PVOID, SIZE_T, ULONG, PCFG_CALL_TARGET_INFO);
 ULONG TestScpDispatch(ULONG A, ULONG B, ULONG C, ULONG D, ULONG E, PVOID Dispatch, PVOID Target);
+ULONG_PTR TestScpCheck(PVOID Check, PVOID Target, PVOID *Rcx);
 
 static ULONG
 ScpTestTarget(ULONG A, ULONG B, ULONG C, ULONG D, ULONG E)
@@ -518,7 +519,10 @@ CheckProcessGuard(ULONG Expected, BOOL Reject)
     {
         SCP_CHECK Check = (SCP_CHECK)(ULONG_PTR)(Index ? Block->ScpCfgCheckESFunction : Block->ScpCfgCheckFunction);
         PVOID Dispatch = (PVOID)(ULONG_PTR)(Index ? Block->ScpCfgDispatchESFunction : Block->ScpCfgDispatchFunction);
-        Check(ScpTestTarget);
+        PVOID CheckRcx = NULL;
+        ULONG_PTR CheckR10 = TestScpCheck(Check, ScpTestTarget, &CheckRcx);
+        ok_ptr((PVOID)CheckR10, (PVOID)(ULONG_PTR)0x1122334455667788ULL);
+        ok_ptr(CheckRcx, ScpTestTarget);
         ok_hex(TestScpDispatch(Args[0], Args[1], Args[2], Args[3], Args[4], Dispatch, ScpTestTarget), Result);
     }
     Allocation = VirtualAlloc(NULL, PAGE_SIZE, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READ | PAGE_TARGETS_INVALID);
