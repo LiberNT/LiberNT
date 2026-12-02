@@ -2151,11 +2151,68 @@ int CDECL _fcvt_s(char* outbuffer, size_t size, double number, int ndigits, int 
     return 0;
 }
 
+static int gcvt_decpt(double number)
+{
+    double value = fabs(number), scale;
+    int exponent;
+
+    if(value == 0.0 || !_finite(value))
+        return 0;
+
+    exponent = (int)floor(log10(value));
+    scale = pow(10.0, exponent);
+    if(scale != 0.0) {
+        if(value < scale)
+            exponent--;
+        else if(value / scale >= 10.0)
+            exponent++;
+    }
+    return exponent + 1;
+}
+
+static void gcvt_trim_zeros(char *buffer, char decimal_separator)
+{
+    char *decimal = strchr(buffer, decimal_separator);
+    char *exponent = strchr(buffer, 'e');
+    char *end, *p;
+
+    if(!decimal || (exponent && decimal > exponent))
+        return;
+
+    end = exponent ? exponent : buffer + strlen(buffer);
+    p = end;
+    while(p > decimal + 1 && p[-1] == '0')
+        p--;
+    if(p != end)
+        memmove(p, end, strlen(end) + 1);
+}
+
+static void gcvt_exponent_decimal(char *buffer, char decimal_separator)
+{
+    char *exponent = strchr(buffer, 'e');
+    char *p;
+
+    if(!exponent)
+        return;
+    for(p = buffer; p < exponent; p++) {
+        if(*p == decimal_separator)
+            return;
+    }
+
+    memmove(exponent + 1, exponent, strlen(exponent) + 1);
+    *exponent = decimal_separator;
+}
+
 /***********************************************************************
  *		_gcvt  (MSVCRT.@)
  */
 char * CDECL _gcvt( double number, int ndigit, char *buff )
 {
+    char result[512];
+    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
+    int decpt, exponent;
+    char *out;
+
     if(!buff) {
         *_errno() = EINVAL;
         return NULL;
@@ -2166,7 +2223,37 @@ char * CDECL _gcvt( double number, int ndigit, char *buff )
         return NULL;
     }
 
-    sprintf(buff, "%.*g", ndigit, number);
+    decpt = gcvt_decpt(number);
+    exponent = decpt - 1;
+
+    if(ndigit == 0) {
+        if(number == 0.0) {
+            strcpy(buff, signbit(number) ? "-0" : "0");
+            return buff;
+        }
+
+        out = buff;
+        if(signbit(number))
+            *out++ = '-';
+        *out++ = 'e';
+        *out++ = exponent < 0 ? '-' : '+';
+        if(exponent < 0)
+            exponent = -exponent;
+        *out++ = '0' + exponent / 100;
+        *out++ = '0' + exponent / 10 % 10;
+        *out++ = '0' + exponent % 10;
+        *out = '\0';
+        return buff;
+    }
+
+    if(exponent < -1 || exponent > ndigit - 1) {
+        _snprintf(result, sizeof(result), "%.*e", ndigit - 1, number);
+        gcvt_exponent_decimal(result, decimal_separator);
+    } else {
+        _snprintf(result, sizeof(result), "%.*f", ndigit - decpt, number);
+    }
+    gcvt_trim_zeros(result, decimal_separator);
+    strcpy(buff, result);
     return buff;
 }
 
