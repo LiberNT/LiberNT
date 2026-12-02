@@ -66,6 +66,7 @@ static KSPIN_LOCK CcNtDeferredLock;
 static LIST_ENTRY CcNtLazyWaiters;
 static KSPIN_LOCK CcNtLazyWaitLock;
 static BOOLEAN CcNtReady;
+static volatile LONG CcNtLazyScans;
 
 NTSTATUS
 CcNtFlushMap(
@@ -249,7 +250,7 @@ CcRosFlushDirtyPages(
 {
     ULONG Total = 0;
     ULONG Visited = 0;
-    PCC_NT_MAP FirstBlocked = NULL;
+    ULONG Scan = (ULONG)InterlockedIncrement(&CcNtLazyScans);
     NTSTATUS FirstError = STATUS_SUCCESS;
 
     while (Total < Target && Visited++ < 256)
@@ -260,7 +261,7 @@ CcRosFlushDirtyPages(
         if (NtMap == NULL)
             break;
 
-        if (NtMap == FirstBlocked)
+        if (ReadULongNoFence(&NtMap->LazyScan) == Scan)
         {
             CcNtDereferenceMap(NtMap);
             break;
@@ -289,14 +290,10 @@ CcRosFlushDirtyPages(
         }
 
         Total += Flushed;
-        if (Flushed == 0 && FirstBlocked == NULL)
-            FirstBlocked = NtMap;
-        else
-            CcNtDereferenceMap(NtMap);
+        if (Flushed == 0)
+            WriteULongNoFence(&NtMap->LazyScan, Scan);
+        CcNtDereferenceMap(NtMap);
     }
-
-    if (FirstBlocked != NULL)
-        CcNtDereferenceMap(FirstBlocked);
 
     if (Count != NULL)
         *Count = Total;
