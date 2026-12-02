@@ -837,6 +837,43 @@ FltOplockFsctrl(
     return FltOplockFsctrlEx(Oplock, CallbackData, OpenCount, 0);
 }
 
+VOID
+FLTAPI
+FltNotifyFilterChangeDirectory(
+    _Inout_ PNOTIFY_SYNC NotifySync,
+    _Inout_ PLIST_ENTRY NotifyList,
+    _In_ PVOID FsContext,
+    _In_ PSTRING FullDirectoryName,
+    _In_ BOOLEAN WatchTree,
+    _In_ BOOLEAN IgnoreBuffer,
+    _In_ ULONG CompletionFilter,
+    _In_ PFLT_CALLBACK_DATA NotifyCallbackData,
+    _In_opt_ PCHECK_FOR_TRAVERSE_ACCESS TraverseCallback,
+    _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectContext,
+    _In_opt_ PFILTER_REPORT_CHANGE FilterCallback)
+{
+    PFLTP_IRP_CTRL IrpCtrl = FLTP_DATA_TO_IRP_CTRL(NotifyCallbackData);
+    PIRP Irp = IrpCtrl->Irp;
+
+    PAGED_CODE();
+
+    ASSERT(FLT_IS_IRP_OPERATION(NotifyCallbackData));
+    ASSERT(Irp != NULL);
+    ASSERT(Irp->CurrentLocation > 1);
+
+    if (NotifyCallbackData->Flags & FLTFL_CALLBACK_DATA_DIRTY)
+        FltpParametersToIrp(IrpCtrl, Irp, IoGetCurrentIrpStackLocation(Irp));
+
+    IoCopyCurrentIrpStackLocationToNext(Irp);
+    IoSetCompletionRoutine(Irp, FltpPendedIrpCompletion, NotifyCallbackData, TRUE, TRUE, TRUE);
+    IoSetNextIrpStackLocation(Irp);
+
+    KeEnterCriticalRegion();
+    FsRtlNotifyFilterChangeDirectory(NotifySync, NotifyList, FsContext, FullDirectoryName, WatchTree, IgnoreBuffer,
+                                     CompletionFilter, Irp, TraverseCallback, SubjectContext, FilterCallback);
+    KeLeaveCriticalRegion();
+}
+
 BOOLEAN
 FLTAPI
 FltOplockIsSharedRequest(

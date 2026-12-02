@@ -344,6 +344,45 @@ NoPostCallback(
 static volatile LONG BypassMode;
 static NTSTATUS BypassResults[4];
 
+NTSYSAPI
+NTSTATUS
+NTAPI
+ZwNotifyChangeDirectoryFile(
+    _In_ HANDLE FileHandle,
+    _In_opt_ HANDLE Event,
+    _In_opt_ PIO_APC_ROUTINE ApcRoutine,
+    _In_opt_ PVOID ApcContext,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG CompletionFilter,
+    _In_ BOOLEAN WatchTree);
+
+static PNOTIFY_SYNC NotifySync;
+static LIST_ENTRY NotifyList;
+static volatile LONG NotifyMode, NotifyCalls;
+static UNICODE_STRING NotifyDirectory = RTL_CONSTANT_STRING(L"\\NotifyFltMgrExtras.tmp");
+
+static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+PreDirectoryControl(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
+{
+    UNREFERENCED_PARAMETER(FltObjects);
+
+    *CompletionContext = NULL;
+    if (!NotifyMode || !IsTestFile(Data) || Data->Iopb->MinorFunction != IRP_MN_NOTIFY_CHANGE_DIRECTORY)
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    InterlockedIncrement(&NotifyCalls);
+    FltNotifyFilterChangeDirectory(NotifySync, &NotifyList, Data->Iopb->TargetFileObject, (PSTRING)&NotifyDirectory,
+                                   FALSE, FALSE, Data->Iopb->Parameters.DirectoryControl.NotifyDirectory.CompletionFilter,
+                                   Data, NULL, NULL, NULL);
+    return FLT_PREOP_PENDING;
+}
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -576,6 +615,7 @@ static CONST FLT_OPERATION_REGISTRATION Operations[] =
     { IRP_MJ_READ, 0, PreRead, PostRead },
     { IRP_MJ_LOCK_CONTROL, 0, PreLockControl, NULL },
     { IRP_MJ_FILE_SYSTEM_CONTROL, 0, PreFsControl, NULL },
+    { IRP_MJ_DIRECTORY_CONTROL, 0, PreDirectoryControl, NULL },
     { IRP_MJ_WRITE, 0, PreWrite, NULL },
     { IRP_MJ_OPERATION_END }
 };
@@ -2133,6 +2173,74 @@ TestReissue(VOID)
 
 static
 VOID
+TestNotifyChange(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\NotifyFltMgrExtras.tmp");
+    UNICODE_STRING Target = RTL_CONSTANT_STRING(L"\\NotifyFltMgrExtras.tmp\\child.txt");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus, Notify;
+    PFILE_NOTIFY_INFORMATION Record;
+    PFILE_OBJECT FileObject;
+    LARGE_INTEGER Timeout;
+    HANDLE Directory, Event;
+    PUCHAR Buffer;
+    NTSTATUS Status;
+
+    Buffer = ExAllocatePoolZero(NonPagedPoolNx, 512, 'xEtF');
+    ok(Buffer != NULL, "no buffer\n");
+    if (Buffer == NULL)
+        return;
+    FsRtlNotifyInitializeSync(&NotifySync);
+    InitializeListHead(&NotifyList);
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&Event, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&Directory, FILE_LIST_DIRECTORY | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN_IF,
+                          FILE_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = ObReferenceObjectByHandle(Directory, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        NotifyCalls = 0;
+        NotifyMode = 1;
+        Notify.Status = 0x5555;
+        Notify.Information = 0x5555;
+        Status = ZwNotifyChangeDirectoryFile(Directory, Event, NULL, NULL, &Notify, Buffer, 512,
+                                             FILE_NOTIFY_CHANGE_FILE_NAME, FALSE);
+        ok_eq_hex(Status, STATUS_PENDING);
+        ok_eq_long(NotifyCalls, 1L);
+        ok_eq_hex(Notify.Status, 0x5555);
+        FsRtlNotifyFullReportChange(NotifySync, &NotifyList, (PSTRING)&Target, (USHORT)(NotifyDirectory.Length + sizeof(WCHAR)),
+                                    NULL, NULL, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_ACTION_ADDED, NULL);
+        Timeout.QuadPart = -50000000LL;
+        Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+        Record = (PFILE_NOTIFY_INFORMATION)Buffer;
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_hex(Notify.Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Notify.Information, FIELD_OFFSET(FILE_NOTIFY_INFORMATION, FileName) + 18);
+        ok_eq_ulong(Record->NextEntryOffset, 0UL);
+        ok_eq_ulong(Record->Action, (ULONG)FILE_ACTION_ADDED);
+        ok_eq_ulong(Record->FileNameLength, 18UL);
+        ok(RtlEqualMemory(Record->FileName, L"child.txt", 18), "the record names %.9ls\n", Record->FileName);
+        NotifyMode = 0;
+        if (NT_SUCCESS(ObReferenceObjectByHandle(Directory, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL)))
+        {
+            FsRtlNotifyCleanup(NotifySync, &NotifyList, FileObject);
+            ObDereferenceObject(FileObject);
+            ObDereferenceObject(FileObject);
+        }
+        ZwClose(Directory);
+    }
+    ZwClose(Event);
+    FsRtlNotifyUninitializeSync(&NotifySync);
+    ExFreePoolWithTag(Buffer, 'xEtF');
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -2211,6 +2319,7 @@ TestRun(VOID)
     TestOplocks();
     TestBypassIoVeto();
     TestReissue();
+    TestNotifyChange();
     ok_eq_long(CreateChecked, 1L);
     ok_eq_long(ReadChecked, 1L);
 

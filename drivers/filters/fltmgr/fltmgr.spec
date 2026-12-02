@@ -178,7 +178,7 @@
  @ stdcall FltLoadFilter(ptr)
  @ stdcall FltLockUserBuffer(ptr)
  @ stub FltMupGetProviderInfoFromFileObject
- @ stub FltNotifyFilterChangeDirectory
+ @ stdcall FltNotifyFilterChangeDirectory(ptr ptr ptr ptr long long long ptr ptr ptr ptr)
  @ stdcall FltObjectReference(ptr)
  @ stdcall FltOpenVolume(ptr ptr ptr)
  @ stdcall FltOplockBreakH(ptr ptr long ptr ptr ptr)
