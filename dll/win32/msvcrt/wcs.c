@@ -388,6 +388,26 @@ int CDECL _wcsupr_s_l( wchar_t* str, size_t n, _locale_t locale )
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
 
+#ifdef __REACTOS__
+  {
+    size_t left = n;
+    wchar_t *end = str;
+
+    while (left && *end)
+    {
+      left--;
+      end++;
+    }
+    if (!left)
+    {
+      free_locale_noalloc(&tmp);
+      *str = '\0';
+      *_errno() = EINVAL;
+      return EINVAL;
+    }
+  }
+#endif
+
   while (n--)
   {
     if (!*ptr)
@@ -451,6 +471,26 @@ int CDECL _wcslwr_s_l( wchar_t* str, size_t n, _locale_t locale )
 
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
+
+#ifdef __REACTOS__
+  {
+    size_t left = n;
+    wchar_t *end = str;
+
+    while (left && *end)
+    {
+      left--;
+      end++;
+    }
+    if (!left)
+    {
+      free_locale_noalloc(&tmp);
+      *str = '\0';
+      *_errno() = EINVAL;
+      return EINVAL;
+    }
+  }
+#endif
 
   while (n--)
   {
