@@ -91,12 +91,10 @@ START_TEST(EnergySaver)
     trace("AC %u, battery %u%%, threshold %lu: saver %u, status %ld, legacy %ld, mode %ld\n", PowerStatus.ACLineStatus,
           PowerStatus.BatteryLifePercent, Limit, PowerStatus.SystemStatusFlag, Status, Legacy, Mode);
 
-    /* The kernel decides energy saver; user mode is not yet told about it */
-    todo_ros_if(Engaged) ok_long(PowerStatus.SystemStatusFlag, Engaged ? 1 : 0);
-    todo_ros ok_long(Status, Engaged ? 2 : 0);
-    todo_ros ok_long(Legacy, Engaged ? 1 : 0);
-    todo_ros_if(Engaged) ok(Engaged ? Mode == EffectivePowerModeBatterySaver : Mode != EffectivePowerModeBatterySaver,
-                            "effective power mode %ld\n", Mode);
+    ok_long(PowerStatus.SystemStatusFlag, Engaged ? 1 : 0);
+    ok_long(Status, Engaged ? 2 : 0);
+    ok_long(Legacy, Engaged ? 1 : 0);
+    ok(Engaged ? Mode == EffectivePowerModeBatterySaver : Mode != EffectivePowerModeBatterySaver, "effective power mode %ld\n", Mode);
 
     if (ModeHandle)
         PowerUnregisterFromEffectivePowerModeNotifications(ModeHandle);
