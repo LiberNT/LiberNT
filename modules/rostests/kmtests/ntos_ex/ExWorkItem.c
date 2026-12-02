@@ -101,8 +101,87 @@ TestIoWorkItem(VOID)
     IoDeleteDevice(DeviceObject);
 }
 
+#define BLOCKER_COUNT 64
+
+static WORK_QUEUE_ITEM Blockers[BLOCKER_COUNT];
+static WORK_QUEUE_ITEM Probe;
+static KEVENT BlockerRelease;
+static KEVENT ProbeDone;
+static volatile LONG BlockersStarted;
+static volatile LONG BlockersFinished;
+
+static
+VOID
+NTAPI
+BlockerRoutine(
+    _In_ PVOID Parameter)
+{
+    LARGE_INTEGER Timeout;
+
+    UNREFERENCED_PARAMETER(Parameter);
+    InterlockedIncrement(&BlockersStarted);
+    Timeout.QuadPart = -30LL * 10 * 1000 * 1000;
+    KeWaitForSingleObject(&BlockerRelease, Executive, KernelMode, FALSE, &Timeout);
+    InterlockedIncrement(&BlockersFinished);
+}
+
+static
+VOID
+NTAPI
+ProbeRoutine(
+    _In_ PVOID Parameter)
+{
+    UNREFERENCED_PARAMETER(Parameter);
+    KeSetEvent(&ProbeDone, IO_NO_INCREMENT, FALSE);
+}
+
+static
+VOID
+TestDelayedQueueBlocked(VOID)
+{
+    LARGE_INTEGER Interval;
+    LARGE_INTEGER Start;
+    LARGE_INTEGER Now;
+    NTSTATUS Status;
+    ULONG Index;
+    ULONG Waited;
+
+    KeInitializeEvent(&BlockerRelease, NotificationEvent, FALSE);
+    KeInitializeEvent(&ProbeDone, NotificationEvent, FALSE);
+    BlockersStarted = 0;
+    BlockersFinished = 0;
+
+    KeQuerySystemTime(&Start);
+    for (Index = 0; Index < BLOCKER_COUNT; Index++)
+    {
+        ExInitializeWorkItem(&Blockers[Index], BlockerRoutine, NULL);
+        ExQueueWorkItem(&Blockers[Index], DelayedWorkQueue);
+    }
+    ExInitializeWorkItem(&Probe, ProbeRoutine, NULL);
+    ExQueueWorkItem(&Probe, DelayedWorkQueue);
+
+    Interval.QuadPart = -10LL * 1000 * 1000;
+    Status = KeWaitForSingleObject(&ProbeDone, Executive, KernelMode, FALSE, &Interval);
+    KeQuerySystemTime(&Now);
+    ok(Status == STATUS_SUCCESS,
+       "work queued behind %d blocked delayed items did not run within 1000 ms, %ld running\n",
+       BLOCKER_COUNT, BlockersStarted);
+    ok_eq_long(BlockersStarted, (LONG)BLOCKER_COUNT);
+    trace("delayed queue: probe after %I64d ms, %ld of %d blockers running\n",
+          (Now.QuadPart - Start.QuadPart) / 10000, BlockersStarted, BLOCKER_COUNT);
+
+    KeSetEvent(&BlockerRelease, IO_NO_INCREMENT, FALSE);
+    Interval.QuadPart = -10LL * 1000 * 100;
+    for (Waited = 0; BlockersFinished < BLOCKER_COUNT && Waited < 120000; Waited += 100)
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    ok_eq_long(BlockersFinished, (LONG)BLOCKER_COUNT);
+    Interval.QuadPart = -10LL * 1000 * 1000 * 120;
+    ok_eq_hex(KeWaitForSingleObject(&ProbeDone, Executive, KernelMode, FALSE, &Interval), STATUS_SUCCESS);
+}
+
 START_TEST(ExWorkItem)
 {
     TestExQueueWorkItem();
     TestIoWorkItem();
+    TestDelayedQueueBlocked();
 }
