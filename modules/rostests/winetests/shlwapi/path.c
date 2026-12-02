@@ -58,6 +58,34 @@ static void test_PathRemoveArgsW(void)
 #endif
 
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
+#ifdef __REACTOS__
+static void test_PathRemoveArgsA(void)
+{
+    static const struct
+    {
+        const char *input;
+        const char *expected;
+    } cases[] =
+    {
+        {"C:\\Tools\\viewer.exe --page 2", "C:\\Tools\\viewer.exe"},
+        {"\"C:\\Program Files\\Viewer\\viewer.exe\" --page 2", "\"C:\\Program Files\\Viewer\\viewer.exe\""},
+        {"C:\\Tools\\viewer.exe", "C:\\Tools\\viewer.exe"},
+        {"\"C:\\Tools\\report.exe\" --preview", "\"C:\\Tools\\report.exe\""},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        char path[MAX_PATH];
+
+        lstrcpyA(path, cases[i].input);
+        PathRemoveArgsA(path);
+        ok(!strcmp(path, cases[i].expected), "Input %s: got %s, expected %s\n",
+           wine_dbgstr_a(cases[i].input), wine_dbgstr_a(path), wine_dbgstr_a(cases[i].expected));
+    }
+}
+#endif
+
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
 static HRESULT (WINAPI *pPathCreateFromUrlW)(LPCWSTR, LPWSTR, LPDWORD, DWORD);
 static HRESULT (WINAPI *pPathCreateFromUrlAlloc)(LPCWSTR, LPWSTR*, DWORD);
@@ -2423,6 +2451,9 @@ START_TEST(path)
     }
 
     pPathCreateFromUrlA = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlA");
+#ifdef __REACTOS__
+    test_PathRemoveArgsA();
+#endif
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
 #ifdef __REACTOS__
