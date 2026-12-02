@@ -10,17 +10,12 @@
 
 #include <ntifs.h>
 #include "precomp.h"
+#include "udpqueue.h"
 
 #include <icmp.h>
 
 BOOLEAN UDPInitialized = FALSE;
 PORT_SET UDPPorts;
-
-/* IPv4 datagram delivery completion can enter AFD and user-visible receive
- * completion paths.  Keep that work off the single Chew receive worker so a
- * UDP receive flood cannot prevent the same worker from processing TCP input.
- * A single FIFO delivery thread preserves datagram order per queue. */
-#define UDP_DELIVERY_QUEUE_LIMIT (2 * 1024 * 1024)
 
 typedef struct _UDP_DEFERRED_DELIVERY
 {
@@ -41,7 +36,6 @@ static KEVENT UdpDeliveryEvent;
 static HANDLE UdpDeliveryThread;
 static BOOLEAN UdpDeliverySynchronous;
 static BOOLEAN UdpDeliveryStop;
-static ULONG UdpDeliveryQueuedBytes;
 static LONG UDPInDatagrams;
 static LONG UDPNoPorts;
 static LONG UDPInErrors;
@@ -1040,7 +1034,6 @@ UdpDeliveryWorkerThread(PVOID Context)
 
             Entry = RemoveHeadList(&UdpDeliveryQueue);
             Delivery = CONTAINING_RECORD(Entry, UDP_DEFERRED_DELIVERY, ListEntry);
-            UdpDeliveryQueuedBytes -= Delivery->QueueBytes;
             KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
 
             DGDeliverData(Delivery->AddrFile,
@@ -1051,6 +1044,11 @@ UdpDeliveryWorkerThread(PVOID Context)
                           &Delivery->Packet,
                           Delivery->DataSize,
                           Delivery->Interface);
+
+            KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
+            ASSERT(Delivery->AddrFile->DeferredReceiveBytes >= Delivery->QueueBytes);
+            Delivery->AddrFile->DeferredReceiveBytes -= Delivery->QueueBytes;
+            KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
 
             DereferenceObject(Delivery->AddrFile);
             IPDereferenceInterface(Delivery->Interface);
@@ -1135,13 +1133,13 @@ UDPDeferDelivery(
     }
 
     KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
-    if (UdpDeliveryStop || QueueBytes > UDP_DELIVERY_QUEUE_LIMIT - UdpDeliveryQueuedBytes)
+    if (UdpDeliveryStop || !UDPChargeReceiveQueue(&AddrFile->DeferredReceiveBytes,
+                                                ReadULongNoFence(&AddrFile->ReceiveWindow), QueueBytes))
     {
         Drop = TRUE;
     }
     else
     {
-        UdpDeliveryQueuedBytes += QueueBytes;
         InsertTailList(&UdpDeliveryQueue, &Delivery->ListEntry);
         KeSetEvent(&UdpDeliveryEvent, 0, FALSE);
     }
@@ -1449,7 +1447,6 @@ NTSTATUS UDPStartup(
   KeInitializeSpinLock(&UdpDeliveryLock);
   KeInitializeEvent(&UdpDeliveryEvent, SynchronizationEvent, FALSE);
   UdpDeliveryStop = FALSE;
-  UdpDeliveryQueuedBytes = 0;
   UdpDeliveryThread = NULL;
 
   InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);

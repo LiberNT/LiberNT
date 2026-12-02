@@ -5,7 +5,7 @@ include_directories(
 list(APPEND SOURCE
     AfdHelpers.c
     gracefulclose.c
-    udpflood.c
+    udpdelivery.c
     poll.c
     send.c
     windowsize.c)
