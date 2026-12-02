@@ -3835,6 +3835,14 @@ Return Value:
             {
                 PCCB Ccb;
 
+                //
+                //  A successful open always installed the Ccb with
+                //  FatSetFileObject above; without it this epilogue can
+                //  only mean the open was never performed.
+                //
+
+                NT_ASSERT( FileObject->FsContext2 != NULL );
+
                 Ccb = (PCCB)FileObject->FsContext2;
 
                 //
