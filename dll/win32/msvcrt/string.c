@@ -1647,6 +1647,7 @@ __int64 CDECL _strtoi64_l(const char *nptr, char **endptr, int base, _locale_t l
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+    if(endptr) *endptr = (char*)nptr;
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -1899,6 +1900,7 @@ unsigned __int64 CDECL _strtoui64_l(const char *nptr, char **endptr, int base, _
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+    if(endptr) *endptr = (char*)nptr;
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;

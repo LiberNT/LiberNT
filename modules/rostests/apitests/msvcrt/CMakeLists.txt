@@ -23,6 +23,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_atodbl.c
     ../crt/_atoldbl.c
     ../crt/_ecvt_s.c
+    ../crt/_strtoi64.c
     ../crt/isascii.c
     ../crt/isctype.c
     ../crt/_ismbcsymbol.c

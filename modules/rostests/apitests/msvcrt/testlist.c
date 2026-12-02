@@ -18,6 +18,7 @@ extern void func__ui64toa_s(void);
 extern void func__atodbl(void);
 extern void func__atoldbl(void);
 extern void func__ecvt_s(void);
+extern void func__strtoi64(void);
 extern void func_isascii(void);
 extern void func_isctype(void);
 extern void func__ismbcsymbol(void);
@@ -183,6 +184,7 @@ const struct test winetest_testlist[] =
     { "_atodbl", func__atodbl },
     { "_atoldbl", func__atoldbl },
     { "_ecvt_s", func__ecvt_s },
+    { "_strtoi64", func__strtoi64 },
     { "isascii", func_isascii },
     { "isctype", func_isctype },
     { "_ismbcsymbol", func__ismbcsymbol },
