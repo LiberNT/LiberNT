@@ -1807,20 +1807,69 @@ typedef struct _ETHREAD
         PULONG64 SelectedCpuSetsIndirect;
     };
     struct _EJOB *Silo;
-    // TODO: Missing Vista+ members
     PUNICODE_STRING ThreadName;
-    // TODO: Missing Win10+ members
-    ULONG PowerThrottlingControlMask;
-    ULONG PowerThrottlingStateMask;
-    volatile LONG ExecutableWriteAllowed;
-#if defined(__REACTOS__)
-    CHAR Win32kPriorityFloor;
-    /* TODO: unused since the opt-out moved to CrossThreadFlags.DisableDynamicCodeOptOut; remove with the next pstypes.h change */
-    volatile LONG DynamicCodeOptOut;
-#endif
+    union
+    {
+        PVOID SparePointer;
+        struct
+        {
+            ULONG PowerThrottlingControlMask;
+            ULONG PowerThrottlingStateMask;
+        };
+    };
+    PVOID EtwSupport;
+    LIST_ENTRY OwnerEntryListHead;
+    KSPIN_LOCK DisownedOwnerEntryListLock;
+    LIST_ENTRY DisownedOwnerEntryListHead;
+    PVOID SchedulerSharedDataObject;
+    PVOID CmThreadInfo;
+    PVOID FlsData;
+    ULONG LastExpectedRunTime;
+    ULONG LastSoftParkElectionRunTime;
+    ULONG64 LastSoftParkElectionGeneration;
+    GROUP_AFFINITY LastSoftParkElectionGroupAffinity;
+    ULONG64 UserIsolationDomain;
+    union
+    {
+        KAPC UpdateTebApc;
+        struct
+        {
+            UCHAR UpdateTebApcFill1[3];
+            CHAR Win32kPriorityFloor;
+        };
+        struct
+        {
+            UCHAR UpdateTebApcFill2[4];
+            UCHAR LastSoftParkElectionQos;
+            UCHAR LastSoftParkElectionWorkloadType;
+            UCHAR LastSoftParkElectionRunningType;
+            UCHAR MmSlabIdentity;
+        };
+        struct
+        {
+            UCHAR UpdateTebApcFill3[FIELD_OFFSET(KAPC, SystemArgument1)];
+            ULONG64 RngState;
+        };
+        struct
+        {
+            UCHAR UpdateTebApcFill4[FIELD_OFFSET(KAPC, SystemArgument2)];
+            PVOID UsedByRngState;
+        };
+        struct
+        {
+            UCHAR UpdateTebApcFill5[FIELD_OFFSET(KAPC, Inserted) + 1];
+            UCHAR UpdateTebSpareByte2;
+            ULONG HeapData;
+        };
+    };
+    EX_PUSH_LOCK Win32kThreadLock;
+    PVOID ThreadIndex;
+    PVOID MmFaultClusterContext;
+    EX_FAST_REF ProcessFastRef;
 } ETHREAD;
 
 #if defined(_M_ARM64)
+C_ASSERT(sizeof(ETHREAD) == 0x778);
 C_ASSERT(FIELD_OFFSET(ETHREAD, LegacyPowerObject) == 0x550);
 C_ASSERT(FIELD_OFFSET(ETHREAD, CrossThreadFlags) == 0x580);
 C_ASSERT(FIELD_OFFSET(ETHREAD, SameThreadApcFlags) == 0x588);
@@ -1831,6 +1880,14 @@ C_ASSERT(FIELD_OFFSET(ETHREAD, PropertySet) == 0x638);
 C_ASSERT(FIELD_OFFSET(ETHREAD, SelectedCpuSets) == 0x670);
 C_ASSERT(FIELD_OFFSET(ETHREAD, Silo) == 0x678);
 C_ASSERT(FIELD_OFFSET(ETHREAD, ThreadName) == 0x680);
+C_ASSERT(FIELD_OFFSET(ETHREAD, SparePointer) == 0x688);
+C_ASSERT(FIELD_OFFSET(ETHREAD, UpdateTebApc) == 0x700);
+C_ASSERT(FIELD_OFFSET(ETHREAD, Win32kPriorityFloor) == 0x703);
+C_ASSERT(FIELD_OFFSET(ETHREAD, RngState) == 0x740);
+C_ASSERT(FIELD_OFFSET(ETHREAD, UsedByRngState) == 0x748);
+C_ASSERT(FIELD_OFFSET(ETHREAD, HeapData) == 0x754);
+C_ASSERT(FIELD_OFFSET(ETHREAD, Win32kThreadLock) == 0x758);
+C_ASSERT(FIELD_OFFSET(ETHREAD, ProcessFastRef) == 0x770);
 #endif
 
 #if defined(_M_AMD64)

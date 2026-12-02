@@ -3,8 +3,77 @@
 #ifndef _ARM64_KETYPES_H
 #define _ARM64_KETYPES_H
 
-#define PROCESSOR_POWER_STATE_LEGACY_AREA_SIZE 0x1A8
+#define _PROCESSOR_POWER_STATE_DEFINED
 #include <potypes.h>
+#if !defined(NTOS_MODE_USER) && !defined(__ASSEMBLER__)
+typedef struct _PROCESSOR_POWER_STATE
+{
+    union
+    {
+        struct
+        {
+            struct _PPM_IDLE_STATES *IdleStates;                    // 0x000
+            struct _PROC_IDLE_ACCOUNTING *IdleAccounting;           // 0x008
+            ULONGLONG IdleTimeLast;                                 // 0x010
+            ULONGLONG IdleTimeTotal;                                // 0x018
+            volatile ULONGLONG IdleSequenceNumber;                  // 0x020
+            ULONGLONG IdleTimeEntry;                                // 0x028
+            union
+            {
+                ULONGLONG IdleTimeExpiration;                       // 0x030
+                volatile LONGLONG IdleWakeTime;                     // 0x030
+            };
+            ULONG IdleWakeLatencyLimit;                             // 0x038
+            UCHAR NonInterruptibleTransition;                       // 0x03C
+            UCHAR PepWokenTransition;                               // 0x03D
+            UCHAR HvTargetState;                                    // 0x03E
+            ULONG TargetIdleState;                                  // 0x040
+            UCHAR IdlePolicy[6];                                    // 0x044 _PROC_IDLE_POLICY
+            volatile ULONG Synchronization;                         // 0x04C _PPM_IDLE_SYNCHRONIZATION_STATE
+            ULONGLONG PerfFeedback[16];                             // 0x050 _PROC_FEEDBACK
+            ULONG Hypervisor;                                       // 0x0D0 _PROC_HYPERVISOR_STATE
+            ULONG LastSysTime;                                      // 0x0D4
+            ULONGLONG WmiDispatchPtr;                               // 0x0D8
+            LONG WmiInterfaceEnabled;                               // 0x0E0
+            ULONGLONG FFHThrottleStateInfo[4];                      // 0x0E8 _PPM_FFH_THROTTLE_STATE_INFO
+            KDPC PerfActionDpc;                                     // 0x108
+            volatile LONG PerfActionMask;                           // 0x148
+            ULONGLONG CheckContext[9];                              // 0x150 _PROC_PERF_CHECK_CONTEXT
+            struct _PPM_CONCURRENCY_ACCOUNTING *Concurrency;        // 0x198
+            struct _PPM_CONCURRENCY_ACCOUNTING *ClassConcurrency;   // 0x1A0
+        };
+        struct
+        {
+            PROCESSOR_POWER_STATE_LEGACY_MEMBERS
+        };
+    };
+    UCHAR ArchitecturalEfficiencyClass;                             // 0x1A8
+    volatile UCHAR PerformanceSchedulingClass;                      // 0x1A9
+    volatile UCHAR EfficiencySchedulingClass;                       // 0x1AA
+    UCHAR Reserved;                                                 // 0x1AB
+    UCHAR Parked;                                                   // 0x1AC
+    UCHAR SoftParked;                                               // 0x1AD
+    UCHAR LongPriorQosPeriod;                                       // 0x1AE
+    union
+    {
+        ULONGLONG SnapTimeLast;                                     // 0x1B0
+        ULONGLONG EnergyConsumed;                                   // 0x1B0
+    };
+    ULONGLONG ActiveTime;                                           // 0x1B8
+    ULONGLONG TotalTime;                                            // 0x1C0
+    struct _POP_FX_DEVICE *FxDevice;                                // 0x1C8
+    ULONGLONG LastQosTransitionTime;                                // 0x1D0
+    ULONGLONG QosTransitionHysteresis;                              // 0x1D8
+    ULONG RequestedQosClass;                                        // 0x1E0 _KHETERO_CPU_QOS
+    ULONG ResolvedQosClass;                                         // 0x1E4 _KHETERO_CPU_QOS
+    USHORT QosEquivalencyMask;                                      // 0x1E8
+    USHORT FrequencyBucketThresholds[4];                            // 0x1EA
+} PROCESSOR_POWER_STATE, *PPROCESSOR_POWER_STATE;
+C_ASSERT(FIELD_OFFSET(PROCESSOR_POWER_STATE, ClassConcurrency) == 0x1A0);
+C_ASSERT(FIELD_OFFSET(PROCESSOR_POWER_STATE, ArchitecturalEfficiencyClass) == 0x1A8);
+C_ASSERT(FIELD_OFFSET(PROCESSOR_POWER_STATE, FrequencyBucketThresholds) == 0x1EA);
+C_ASSERT(sizeof(PROCESSOR_POWER_STATE) == 0x1F8);
+#endif
 
 #define KSEG0_BASE 0xFFFF800000000000ULL
 
@@ -369,8 +438,10 @@ typedef struct _TRAPFRAME_LOG_ENTRY
 //
 // Processor Region Control Block (stubbed for ARM64 bring-up)
 //
+#ifdef NTOS_MODE_USER
 struct _PROCESSOR_POWER_STATE;
 typedef struct _PROCESSOR_POWER_STATE PROCESSOR_POWER_STATE, *PPROCESSOR_POWER_STATE;
+#endif
 
 typedef struct _KPROCESSOR_STATE KPROCESSOR_STATE, *PKPROCESSOR_STATE;
 
@@ -699,11 +770,7 @@ typedef struct _KPRCB
     volatile LONG MmCacheReadCount;                      // 0x13EC
     volatile LONG MmCacheIoCount;                        // 0x13F0
     ULONG PrcbPad13F4[3];                                // 0x13F4
-    union
-    {
-        PROCESSOR_POWER_STATE PowerState;                // 0x1400
-        UCHAR PowerStateBlob[504];                       // Win11 PROCESSOR_POWER_STATE size
-    };
+    PROCESSOR_POWER_STATE PowerState;                    // 0x1400
     KDPC ForceIdleDpc;                                   // 0x15F8
     PVOID DpcRuntimeHistoryHashTable;                    // 0x1638 PRTL_HASH_TABLE
     PVOID DpcRuntimeHistoryHashTableCleanupDpc;          // 0x1640 PKDPC
@@ -987,7 +1054,7 @@ C_ASSERT(FIELD_OFFSET(KPRCB, DieProcessorSet) == 0x9D08);
 C_ASSERT(FIELD_OFFSET(KPRCB, LocalCoreControlBlock) == 0x9E10);
 C_ASSERT(FIELD_OFFSET(KPRCB, IpiFrame) == 0x9F00);
 C_ASSERT(FIELD_OFFSET(KPRCB, RequestMailbox) == 0x9F80);
-C_ASSERT(sizeof(PROCESSOR_POWER_STATE) <= 504);
+C_ASSERT(sizeof(PROCESSOR_POWER_STATE) == 0x1F8);
 C_ASSERT(FIELD_OFFSET(PROCESSOR_POWER_STATE, ArchitecturalEfficiencyClass) == 0x1A8);
 C_ASSERT(FIELD_OFFSET(PROCESSOR_POWER_STATE, PerformanceSchedulingClass) == 0x1A9);
 C_ASSERT(FIELD_OFFSET(PROCESSOR_POWER_STATE, EfficiencySchedulingClass) == 0x1AA);

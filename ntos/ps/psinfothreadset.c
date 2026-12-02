@@ -919,8 +919,7 @@ NtSetInformationThread(
                 break;
             }
 
-            InterlockedExchange(&Thread->ExecutableWriteAllowed,
-                                Writes.ThreadAllowWrites ? 1 : 0);
+            Thread->AllowUserWritesToExecutableMemory = Writes.ThreadAllowWrites ? 1 : 0;
             Status = STATUS_SUCCESS;
             break;
         }
