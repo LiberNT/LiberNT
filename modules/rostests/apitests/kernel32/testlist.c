@@ -33,6 +33,7 @@ extern void func_CallbackMayRunLong(void);
 extern void func_CheckElevationEnabled(void);
 extern void func_CdfsVolume(void);
 extern void func_CreateSymbolicLink(void);
+extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
 extern void func_ExportStubs(void);
 extern void func_DirectoryEntryUpdates(void);
@@ -317,6 +318,7 @@ const struct test winetest_testlist[] =
     { "CheckElevationEnabled",       func_CheckElevationEnabled },
     { "CdfsVolume", func_CdfsVolume },
     { "CreateSymbolicLink", func_CreateSymbolicLink },
+    { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
     { "Mailslot", func_Mailslot },
     { "DirectoryEntryUpdates", func_DirectoryEntryUpdates },

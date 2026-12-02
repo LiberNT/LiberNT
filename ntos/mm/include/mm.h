@@ -802,6 +802,7 @@ BOOLEAN MiLockRangeLocked(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 VirtualAddr
 ULONG64 MiLockRangePages(_In_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 NTSTATUS MiLockRangeAdd(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 NTSTATUS MiLockRangeRemove(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
+NTSTATUS MiUnlockVirtualRange(_Inout_ PMI_ADDRESS_SPACE Space, _In_ ULONG64 Start, _In_ ULONG64 End);
 VOID MiLockRangeReset(_Inout_ PMI_ADDRESS_SPACE Space);
 ULONG MiWriteModifiedPages(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumPages);
 

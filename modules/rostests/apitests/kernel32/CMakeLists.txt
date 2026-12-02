@@ -156,6 +156,7 @@ list(APPEND SOURCE
     ProcessMitigationPolicy.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
+    VirtualUnlock.c
     SataDiskAddress.c
     SandboxLaunch.c
     SecurityBaseApis.c

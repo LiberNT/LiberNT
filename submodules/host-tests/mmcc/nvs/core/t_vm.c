@@ -1113,7 +1113,10 @@ VmLockRanges(void)
     CHECK(MI_ATOMIC_READ64(&Space.ResidentPages) == Resident - 11);
     for (i = 0; i < 16; i++)
         CHECK(UserRead64(&World, 0, Base + i * PAGE_SIZE, &Status) == i && NT_SUCCESS(Status));
-    CHECK(MiTrimRange(&Space, Base, Base + 4 * PAGE_SIZE) == 2);
+    CHECK(MiUnlockVirtualRange(&Space, Base, Base + 4 * PAGE_SIZE) == STATUS_NOT_LOCKED);
+    CHECK(MiLockRangePages(&Space, Base, Base + 4 * PAGE_SIZE) == 2);
+    CHECK(NT_SUCCESS(MiQueryWorkingSetEx(&Space, Base, &Ws)) && !Ws.Valid);
+    CHECK(NT_SUCCESS(MiQueryWorkingSetEx(&Space, Base + 2 * PAGE_SIZE, &Ws)) && Ws.Valid && Ws.Locked);
     CHECK(MiTrimRange(&Space, Base, Base + 4 * PAGE_SIZE) == 0);
     CHECK(MiTrimAddressSpace(&Space, 64, TRUE) == 9);
 
