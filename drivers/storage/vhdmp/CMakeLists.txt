@@ -7,7 +7,7 @@
 
 add_library(vhdmp MODULE vhdmp.c image.c scsi.c vhdmp.rc)
 set_module_type(vhdmp kernelmodedriver)
-target_link_libraries(vhdmp wdmsec)
+target_link_libraries(vhdmp wdmsec ${PSEH_LIB})
 add_importlibs(vhdmp ntoskrnl hal)
 add_cd_file(TARGET vhdmp DESTINATION reactos/system32/drivers NO_CAB FOR all)
 add_registry_inf(vhdmp_reg.inf)
