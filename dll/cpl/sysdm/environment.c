@@ -741,6 +741,7 @@ OnNotifyEditVariableDlg(HWND hwndDlg, PEDIT_DIALOG_DATA DlgData, NMHDR *phdr)
                     }
                     else
                     {
+                        SetFocus(GetDlgItem(hwndDlg, IDC_LIST_VARIABLE_VALUE));
                         ListView_EditLabel(GetDlgItem(hwndDlg, IDC_LIST_VARIABLE_VALUE), DlgData->dwSelectedValueIndex);
                     }
                     break;
@@ -998,12 +999,14 @@ EditVariableDlgProc(HWND hwndDlg,
                 {
                     DlgData->dwSelectedValueIndex = ListView_GetItemCount(hwndListView);
                     AddEmptyItem(hwndListView, DlgData->dwSelectedValueIndex);
+                    SetFocus(hwndListView);
                     ListView_EditLabel(hwndListView, DlgData->dwSelectedValueIndex);
                     break;
                 }
 
                 case IDC_BUTTON_EDIT:
                 {
+                    SetFocus(hwndListView);
                     ListView_EditLabel(hwndListView, DlgData->dwSelectedValueIndex);
                     break;
                 }

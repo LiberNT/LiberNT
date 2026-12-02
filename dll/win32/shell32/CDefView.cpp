@@ -4881,7 +4881,10 @@ HRESULT WINAPI CDefView::SelectItem(PCUITEMID_CHILD pidl, UINT uFlags)
         m_ListView.EnsureVisible(i, FALSE);
 
     if((uFlags & SVSI_EDIT) == SVSI_EDIT)
+    {
+        m_ListView.SetFocus();
         m_ListView.EditLabel(i);
+    }
 
     return S_OK;
 }
@@ -5224,7 +5227,10 @@ HRESULT STDMETHODCALLTYPE CDefView::SelectItem(int iItem, DWORD dwFlags)
     m_ListView.SetItemState(iItem, lvItem.state, lvItem.stateMask);
 
     if ((dwFlags & SVSI_EDIT) == SVSI_EDIT)
+    {
+        m_ListView.SetFocus();
         m_ListView.EditLabel(iItem);
+    }
 
     return S_OK;
 }
@@ -5559,6 +5565,7 @@ HRESULT STDMETHODCALLTYPE CDefView::DoRename()
         lvIndex = m_ListView.GetNextItem(-1, LVNI_SELECTED);
     if (lvIndex == -1 || !(GetItemAttributes(lvIndex, SFGAO_CANRENAME) & SFGAO_CANRENAME))
         return E_FAIL;
+    m_ListView.SetFocus();
     return m_ListView.EditLabel(lvIndex) ? S_OK : E_FAIL;
 }
 

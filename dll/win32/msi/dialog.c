@@ -3059,6 +3059,10 @@ static UINT dialog_directorylist_new( msi_dialog *dialog )
 
     index = SendMessageW( control->hwnd, LVM_INSERTITEMW, 0, (LPARAM)&item );
     SendMessageW( control->hwnd, LVM_ENSUREVISIBLE, index, 0 );
+#ifdef __REACTOS__
+    /* LVM_EDITLABEL needs the focus on the list, which the button that leads here has taken */
+    SetFocus( control->hwnd );
+#endif
     SendMessageW( control->hwnd, LVM_EDITLABELW, index, -1 );
 
     free( path );
