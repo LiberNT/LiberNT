@@ -671,7 +671,7 @@ int CDECL _fpclass(double num)
 unsigned int CDECL MSVCRT__rotl(unsigned int num, int shift)
 {
   shift &= 31;
-  return (num << shift) | (num >> (32-shift));
+  return shift ? (num << shift) | (num >> (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -680,7 +680,7 @@ unsigned int CDECL MSVCRT__rotl(unsigned int num, int shift)
 __msvcrt_ulong CDECL MSVCRT__lrotl(__msvcrt_ulong num, int shift)
 {
   shift &= 0x1f;
-  return (num << shift) | (num >> (32-shift));
+  return shift ? (num << shift) | (num >> (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -689,7 +689,7 @@ __msvcrt_ulong CDECL MSVCRT__lrotl(__msvcrt_ulong num, int shift)
 __msvcrt_ulong CDECL MSVCRT__lrotr(__msvcrt_ulong num, int shift)
 {
   shift &= 0x1f;
-  return (num >> shift) | (num << (32-shift));
+  return shift ? (num >> shift) | (num << (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -698,7 +698,7 @@ __msvcrt_ulong CDECL MSVCRT__lrotr(__msvcrt_ulong num, int shift)
 unsigned int CDECL MSVCRT__rotr(unsigned int num, int shift)
 {
     shift &= 0x1f;
-    return (num >> shift) | (num << (32-shift));
+    return shift ? (num >> shift) | (num << (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -707,7 +707,7 @@ unsigned int CDECL MSVCRT__rotr(unsigned int num, int shift)
 unsigned __int64 CDECL MSVCRT__rotl64(unsigned __int64 num, int shift)
 {
   shift &= 63;
-  return (num << shift) | (num >> (64-shift));
+  return shift ? (num << shift) | (num >> (64-shift)) : num;
 }
 
 /*********************************************************************
@@ -716,7 +716,7 @@ unsigned __int64 CDECL MSVCRT__rotl64(unsigned __int64 num, int shift)
 unsigned __int64 CDECL MSVCRT__rotr64(unsigned __int64 num, int shift)
 {
     shift &= 63;
-    return (num >> shift) | (num << (64-shift));
+    return shift ? (num >> shift) | (num << (64-shift)) : num;
 }
 
 /*********************************************************************

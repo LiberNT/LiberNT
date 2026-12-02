@@ -45,6 +45,7 @@ extern void func__mbsdup(void);
 extern void func__mbsnbcat(void);
 extern void func__mbsnbset(void);
 extern void func__mbsnbcpy(void);
+extern void func__rotl(void);
 extern void func__mbsncat(void);
 extern void func__mbscat_s(void);
 extern void func__mbscpy_s(void);
@@ -202,6 +203,7 @@ const struct test winetest_testlist[] =
     { "_mbsnbcat", func__mbsnbcat },
     { "_mbsnbset", func__mbsnbset },
     { "_mbsnbcpy", func__mbsnbcpy },
+    { "_rotl", func__rotl },
     { "_mbsncat", func__mbsncat },
     { "_mbscat_s", func__mbscat_s },
     { "_mbscpy_s", func__mbscpy_s },
