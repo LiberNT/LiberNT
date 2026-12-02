@@ -117,30 +117,70 @@ static void CheckDomainErrors(HMODULE Module)
     }
 }
 
-static void CheckMatherrIsolation(HMODULE Module)
+static void CheckExpm1Matherr(HMODULE Module)
 {
     PSET_USER_MATHERR SetUserMatherr = (PSET_USER_MATHERR)(PVOID)RequireExport(Module, "__setusermatherr");
     PUNARY_DOUBLE Expm1 = (PUNARY_DOUBLE)(PVOID)RequireExport(Module, "expm1");
     double Result;
 
     if (!SetUserMatherr || !Expm1) return;
+    SetUserMatherr(MatherrCallback);
+
     ZeroMemory(&LastException, sizeof(LastException));
     MatherrCalls = 0;
     MatherrReturn = 0;
-    SetUserMatherr(MatherrCallback);
     errno = -1;
     Result = Expm1(1000.0);
     ok(Result > DBL_MAX, "expm1(1000) returned %.17g instead of infinity\n", Result);
     ok_long(errno, ERANGE);
-    ok_long(MatherrCalls, 0);
+    ok_long(MatherrCalls, 1);
+    ok_long(LastException.type, _OVERFLOW);
+    ok(LastException.name && !strcmp(LastException.name, "exp"), "expm1(1000) reported %s\n",
+       LastException.name ? LastException.name : "(null)");
+    ok(LastException.arg1 == 1000.0, "expm1(1000) reported arg1 %.17g\n", LastException.arg1);
+    ok(LastException.retval > DBL_MAX, "expm1(1000) reported retval %.17g\n", LastException.retval);
 
     MatherrCalls = 0;
     MatherrReturn = 1;
     MatherrResult = 42.0;
     errno = -1;
     Result = Expm1(1000.0);
-    ok(Result > DBL_MAX, "expm1 invoked the legacy matherr replacement and returned %.17g\n", Result);
-    ok_long(errno, ERANGE);
+    ok(Result > DBL_MAX, "expm1(1000) returned %.17g after a handled overflow\n", Result);
+    ok_long(errno, -1);
+    ok_long(MatherrCalls, 1);
+
+    ZeroMemory(&LastException, sizeof(LastException));
+    MatherrCalls = 0;
+    MatherrReturn = 0;
+    errno = -1;
+    Result = Expm1(-1000.0);
+    ok(Result == -1.0, "expm1(-1000) returned %.17g\n", Result);
+    ok_long(errno, -1);
+    ok_long(MatherrCalls, 1);
+    ok_long(LastException.type, _UNDERFLOW);
+    ok(LastException.name && !strcmp(LastException.name, "exp"), "expm1(-1000) reported %s\n",
+       LastException.name ? LastException.name : "(null)");
+    ok(LastException.retval == 0.0, "expm1(-1000) reported retval %.17g\n", LastException.retval);
+
+    MatherrCalls = 0;
+    MatherrReturn = 1;
+    errno = -1;
+    Result = Expm1(-1000.0);
+    ok(Result == -1.0, "expm1(-1000) returned %.17g after a handled underflow\n", Result);
+    ok_long(MatherrCalls, 1);
+
+    MatherrCalls = 0;
+    MatherrReturn = 0;
+    errno = -1;
+    Result = Expm1(-745.0);
+    ok(Result == -1.0, "expm1(-745) returned %.17g\n", Result);
+    ok_long(errno, -1);
+    ok_long(MatherrCalls, 0);
+
+    errno = -1;
+    Result = Expm1(709.78);
+    ok(Result > 1.79e308 && Result <= DBL_MAX, "expm1(709.78) returned %.17g\n", Result);
+    ok_long(errno, -1);
     ok_long(MatherrCalls, 0);
     SetUserMatherr(NULL);
 }
@@ -270,6 +310,6 @@ START_TEST(C99Math)
     if (CopySignFloat) ok(CopySignFloat(3.0f, -0.0f) == -3.0f, "copysignf did not copy the sign\n");
 
     CheckDomainErrors(Module);
-    CheckMatherrIsolation(Module);
+    CheckExpm1Matherr(Module);
     CheckLegacyCabs(Module);
 }
