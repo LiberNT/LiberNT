@@ -23,6 +23,7 @@ list(APPEND SOURCE
     dualstack.c
     dualstack_mapped.c
     getaddrinfo.c
+    gethostbyaddr.c
     gethostname.c
     getnameinfo.c
     getservbyname.c
