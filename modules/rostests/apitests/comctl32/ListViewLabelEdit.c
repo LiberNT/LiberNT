@@ -14,7 +14,7 @@
 static WNDPROC OldParentProc;
 static char Log[MAX_LOG];
 static int LogCount;
-static int Begins, Ends;
+static int Begins, Ends, Changings;
 static BOOL EndHasText;
 static char EndText[64];
 
@@ -45,6 +45,10 @@ static LRESULT CALLBACK ParentProc(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lPa
                 EndHasText = Info->item.pszText != NULL;
                 if (EndHasText)
                     lstrcpynA(EndText, Info->item.pszText, sizeof(EndText));
+                break;
+
+            case LVN_ITEMCHANGING:
+                Changings++;
                 break;
 
             case NM_CUSTOMDRAW:
@@ -79,12 +83,13 @@ static HWND StartEdit(HWND List)
 
     SetFocus(List);
     Pump();
-    Begins = Ends = 0;
+    Begins = Ends = Changings = 0;
     EndHasText = FALSE;
     EndText[0] = 0;
     Edit = (HWND)SendMessageA(List, LVM_EDITLABELA, 0, 0);
     ok(Edit != NULL, "LVM_EDITLABELA failed\n");
     ok(Begins == 1, "%d LVN_BEGINLABELEDIT\n", Begins);
+    ok(Changings == 0, "%d LVN_ITEMCHANGING for an item that was selected and focused already\n", Changings);
     ok(GetFocus() == Edit, "The edit control does not have the focus\n");
     return Edit;
 }
