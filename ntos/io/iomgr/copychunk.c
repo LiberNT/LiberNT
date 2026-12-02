@@ -249,37 +249,6 @@ Cleanup:
 
 NTSTATUS
 NTAPI
-ZwMapViewOfSectionEx(
-    _In_ HANDLE SectionHandle,
-    _In_ HANDLE ProcessHandle,
-    _Inout_ PVOID *BaseAddress,
-    _Inout_opt_ PLARGE_INTEGER SectionOffset,
-    _Inout_ PSIZE_T ViewSize,
-    _In_ ULONG AllocationType,
-    _In_ ULONG PageProtection,
-    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
-    _In_ ULONG ExtendedParameterCount)
-{
-    PAGED_CODE();
-
-    if (ExtendedParameterCount != 0 || ExtendedParameters != NULL)
-    {
-        PVOID Section;
-        NTSTATUS Status = ObReferenceObjectByHandle(SectionHandle, SECTION_MAP_READ, MmSectionObjectType, KernelMode,
-                                                    &Section, NULL);
-
-        if (!NT_SUCCESS(Status))
-            return Status;
-        ObDereferenceObject(Section);
-        /* TODO: extended parameters (address requirements, NUMA node, attribute flags) are not applied to kernel mappings */
-        return STATUS_NOT_SUPPORTED;
-    }
-    return ZwMapViewOfSection(SectionHandle, ProcessHandle, BaseAddress, 0, 0, SectionOffset, ViewSize, ViewUnmap,
-                              AllocationType, PageProtection);
-}
-
-NTSTATUS
-NTAPI
 ZwCreateRegistryTransaction(
     _Out_ PHANDLE TransactionHandle,
     _In_ ACCESS_MASK DesiredAccess,
