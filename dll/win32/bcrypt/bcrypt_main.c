@@ -4587,6 +4587,12 @@ NTSTATUS WINAPI BCryptDeriveKeyPBKDF2( BCRYPT_ALG_HANDLE handle, UCHAR *pwd, ULO
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+#define TLS_PRF_OUTPUT_LENGTH 48
+#define TLS_PRF_LEGACY_PROTOCOL 0x0301
+#endif
+
+#ifndef __REACTOS__
 static const struct algorithm *get_hash_from_desc( const BCryptBufferDesc *desc )
 {
     const struct algorithm *alg = get_alg_object( BCRYPT_SHA1_ALG_HANDLE );
@@ -4640,6 +4646,8 @@ static NTSTATUS derive_key_hash( const struct secret *secret, const BCryptBuffer
     return STATUS_SUCCESS;
 }
 
+#endif
+
 static NTSTATUS derive_key_raw( const struct secret *secret, UCHAR *output, ULONG output_len, ULONG *ret_len )
 {
     ULONG i, len = secret->derived_key_len;
@@ -4657,21 +4665,226 @@ static NTSTATUS derive_key_raw( const struct secret *secret, UCHAR *output, ULON
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+struct kdf_params
+{
+    BCRYPT_ALG_HANDLE hash;
+    BCRYPT_ALG_HANDLE hmac;
+    BOOL hash_given;
+    const BCryptBuffer *prepend;
+    const BCryptBuffer *append;
+    const BCryptBuffer *hmac_key;
+    const BCryptBuffer *label;
+    const BCryptBuffer *seed;
+    const BCryptBuffer *protocol;
+};
+
+static NTSTATUS get_kdf_params( const BCryptBufferDesc *desc, struct kdf_params *params )
+{
+    static const struct
+    {
+        const WCHAR *name;
+        BCRYPT_ALG_HANDLE hash;
+        BCRYPT_ALG_HANDLE hmac;
+    }
+    hashes[] =
+    {
+        { BCRYPT_MD5_ALGORITHM, BCRYPT_MD5_ALG_HANDLE, BCRYPT_HMAC_MD5_ALG_HANDLE },
+        { BCRYPT_SHA1_ALGORITHM, BCRYPT_SHA1_ALG_HANDLE, BCRYPT_HMAC_SHA1_ALG_HANDLE },
+        { BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA256_ALG_HANDLE, BCRYPT_HMAC_SHA256_ALG_HANDLE },
+        { BCRYPT_SHA384_ALGORITHM, BCRYPT_SHA384_ALG_HANDLE, BCRYPT_HMAC_SHA384_ALG_HANDLE },
+        { BCRYPT_SHA512_ALGORITHM, BCRYPT_SHA512_ALG_HANDLE, BCRYPT_HMAC_SHA512_ALG_HANDLE },
+    };
+    ULONG i, j;
+
+    memset( params, 0, sizeof(*params) );
+    params->hash = BCRYPT_SHA1_ALG_HANDLE;
+    params->hmac = BCRYPT_HMAC_SHA1_ALG_HANDLE;
+    if (!desc) return STATUS_SUCCESS;
+    for (i = 0; i < desc->cBuffers; i++)
+    {
+        const BCryptBuffer *buf = &desc->pBuffers[i];
+
+        switch (buf->BufferType)
+        {
+        case KDF_HASH_ALGORITHM:
+            for (j = 0; j < ARRAY_SIZE(hashes); j++)
+                if (buf->pvBuffer && !wcscmp( buf->pvBuffer, hashes[j].name )) break;
+            if (j == ARRAY_SIZE(hashes)) return STATUS_NOT_SUPPORTED;
+            params->hash = hashes[j].hash;
+            params->hmac = hashes[j].hmac;
+            params->hash_given = TRUE;
+            break;
+        case KDF_SECRET_PREPEND: params->prepend = buf; break;
+        case KDF_SECRET_APPEND: params->append = buf; break;
+        case KDF_HMAC_KEY: params->hmac_key = buf; break;
+        case KDF_TLS_PRF_LABEL: params->label = buf; break;
+        case KDF_TLS_PRF_SEED: params->seed = buf; break;
+        case KDF_TLS_PRF_PROTOCOL: params->protocol = buf; break;
+        default: break;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static UCHAR *kdf_concat( const BCryptBuffer *first, const UCHAR *middle, ULONG middle_len, const BCryptBuffer *last,
+                          ULONG *len )
+{
+    ULONG first_len = first ? first->cbBuffer : 0, last_len = last ? last->cbBuffer : 0;
+    UCHAR *data;
+
+    *len = first_len + middle_len + last_len;
+    if (!(data = malloc( *len + 1 ))) return NULL;
+    if (first_len) memcpy( data, first->pvBuffer, first_len );
+    if (middle_len) memcpy( data + first_len, middle, middle_len );
+    if (last_len) memcpy( data + first_len + middle_len, last->pvBuffer, last_len );
+    return data;
+}
+
+static NTSTATUS kdf_hash( BCRYPT_ALG_HANDLE handle, const UCHAR *key, ULONG key_len, UCHAR *data, ULONG data_len,
+                          UCHAR *output )
+{
+    static UCHAR empty;
+
+    return hash_single( get_alg_object( handle ), key_len ? (UCHAR *)key : &empty, key_len, data, data_len, output );
+}
+
+static NTSTATUS derive_key_hash_hmac( const struct secret *secret, const BCryptBufferDesc *desc, BOOL hmac,
+                                      ULONG flags, UCHAR *output, ULONG output_len, ULONG *ret_len )
+{
+    struct kdf_params params;
+    const UCHAR *key = NULL;
+    ULONG len, data_len, key_len = 0;
+    UCHAR hash[MAX_HASH_OUTPUT_BYTES], *data;
+    BCRYPT_ALG_HANDLE handle;
+    NTSTATUS status;
+
+    if ((status = get_kdf_params( desc, &params ))) return status;
+    handle = hmac ? params.hmac : params.hash;
+    if (hmac)
+    {
+        BOOL use_secret = !!(flags & KDF_USE_SECRET_AS_HMAC_KEY_FLAG);
+
+        if (use_secret == !!params.hmac_key) return STATUS_INVALID_PARAMETER;
+        key = use_secret ? secret->derived_key : params.hmac_key->pvBuffer;
+        key_len = use_secret ? secret->derived_key_len : params.hmac_key->cbBuffer;
+    }
+    len = builtin_algorithms[get_alg_object( handle )->id].hash_length;
+    if (!output)
+    {
+        *ret_len = len;
+        return STATUS_SUCCESS;
+    }
+
+    if (!(data = kdf_concat( params.prepend, secret->derived_key, secret->derived_key_len, params.append, &data_len )))
+        return STATUS_NO_MEMORY;
+    status = kdf_hash( handle, key, key_len, data, data_len, hash );
+    free( data );
+    if (status) return status;
+
+    len = min( len, output_len );
+    memcpy( output, hash, len );
+    *ret_len = len;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS tls_p_hash( BCRYPT_ALG_HANDLE hmac, const UCHAR *secret, ULONG secret_len, const UCHAR *label_seed,
+                            ULONG label_seed_len, UCHAR *output, ULONG output_len )
+{
+    UCHAR a[MAX_HASH_OUTPUT_BYTES], block[MAX_HASH_OUTPUT_BYTES], *data;
+    ULONG hash_len = builtin_algorithms[get_alg_object( hmac )->id].hash_length, done, chunk;
+    NTSTATUS status;
+
+    if (!(data = malloc( hash_len + label_seed_len ))) return STATUS_NO_MEMORY;
+    memcpy( data, label_seed, label_seed_len );
+    status = kdf_hash( hmac, secret, secret_len, data, label_seed_len, a );
+    for (done = 0; !status && done < output_len; done += chunk)
+    {
+        memcpy( data, a, hash_len );
+        memcpy( data + hash_len, label_seed, label_seed_len );
+        if ((status = kdf_hash( hmac, secret, secret_len, data, hash_len + label_seed_len, block ))) break;
+        chunk = min( hash_len, output_len - done );
+        memcpy( output + done, block, chunk );
+        status = kdf_hash( hmac, secret, secret_len, a, hash_len, a );
+    }
+    free( data );
+    return status;
+}
+
+static NTSTATUS derive_key_tls_prf( const struct secret *secret, const BCryptBufferDesc *desc, UCHAR *output,
+                                    ULONG output_len, ULONG *ret_len )
+{
+    struct kdf_params params;
+    ULONG protocol = TLS_PRF_LEGACY_PROTOCOL, label_seed_len, i;
+    UCHAR *label_seed, md5[TLS_PRF_OUTPUT_LENGTH], sha1[TLS_PRF_OUTPUT_LENGTH];
+    NTSTATUS status;
+
+    if ((status = get_kdf_params( desc, &params ))) return status;
+    if (!params.label || !params.seed || !params.seed->cbBuffer) return STATUS_INVALID_PARAMETER;
+    if (params.protocol)
+    {
+        if (params.protocol->cbBuffer != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+        protocol = *(const ULONG *)params.protocol->pvBuffer;
+    }
+    if (!output)
+    {
+        *ret_len = TLS_PRF_OUTPUT_LENGTH;
+        return STATUS_SUCCESS;
+    }
+    if (output_len != TLS_PRF_OUTPUT_LENGTH) return STATUS_INVALID_PARAMETER;
+
+    if (!(label_seed = kdf_concat( params.label, params.seed->pvBuffer, params.seed->cbBuffer, NULL, &label_seed_len )))
+        return STATUS_NO_MEMORY;
+    if (protocol == 0x0300 || protocol == 0x0301 || protocol == 0x0302 || protocol == 0xfeff)
+    {
+        ULONG half = (secret->derived_key_len + 1) / 2;
+
+        status = tls_p_hash( BCRYPT_HMAC_MD5_ALG_HANDLE, secret->derived_key, half, label_seed, label_seed_len, md5,
+                             TLS_PRF_OUTPUT_LENGTH );
+        if (!status)
+            status = tls_p_hash( BCRYPT_HMAC_SHA1_ALG_HANDLE, secret->derived_key + secret->derived_key_len - half,
+                                 half, label_seed, label_seed_len, sha1, TLS_PRF_OUTPUT_LENGTH );
+        if (!status)
+            for (i = 0; i < TLS_PRF_OUTPUT_LENGTH; i++) output[i] = md5[i] ^ sha1[i];
+    }
+    else
+    {
+        status = tls_p_hash( params.hash_given ? params.hmac : BCRYPT_HMAC_SHA256_ALG_HANDLE, secret->derived_key,
+                             secret->derived_key_len, label_seed, label_seed_len, output, TLS_PRF_OUTPUT_LENGTH );
+    }
+    free( label_seed );
+    if (status) return status;
+    *ret_len = TLS_PRF_OUTPUT_LENGTH;
+    return STATUS_SUCCESS;
+}
+#endif
+
 NTSTATUS WINAPI BCryptDeriveKey( BCRYPT_SECRET_HANDLE handle, const WCHAR *kdf, BCryptBufferDesc *desc, UCHAR *output,
                                  ULONG output_len, ULONG *ret_len, ULONG flags )
 {
     const struct secret *secret = get_secret_object( handle );
 
     TRACE( "%p, %s, %p, %p, %lu, %p, %#lx\n", secret, debugstr_w(kdf), desc, output, output_len, ret_len, flags );
+#ifndef __REACTOS__
     if (flags) FIXME( "ignoring flags %#lx\n", flags );
+#endif
 
     if (!secret) return STATUS_INVALID_HANDLE;
     if (!kdf || !ret_len) return STATUS_INVALID_PARAMETER;
 
+#ifdef __REACTOS__
+    if (!wcscmp( kdf, BCRYPT_KDF_HASH ))
+        return derive_key_hash_hmac( secret, desc, FALSE, flags, output, output_len, ret_len );
+    if (!wcscmp( kdf, BCRYPT_KDF_HMAC ))
+        return derive_key_hash_hmac( secret, desc, TRUE, flags, output, output_len, ret_len );
+    if (!wcscmp( kdf, BCRYPT_KDF_TLS_PRF ))
+        return derive_key_tls_prf( secret, desc, output, output_len, ret_len );
+#else
     if (!wcscmp( kdf, BCRYPT_KDF_HASH ))
     {
         return derive_key_hash( secret, desc, output, output_len, ret_len );
     }
+#endif
     if (!wcscmp( kdf, BCRYPT_KDF_RAW_SECRET ))
     {
         return derive_key_raw( secret, output, output_len, ret_len );

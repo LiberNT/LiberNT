@@ -9,11 +9,13 @@
 #include <apitest.h>
 
 extern void func_Configuration(void);
+extern void func_DeriveKey(void);
 extern void func_KeyExport(void);
 
 const struct test winetest_testlist[] =
 {
     { "Configuration", func_Configuration },
+    { "DeriveKey", func_DeriveKey },
     { "KeyExport", func_KeyExport },
     { 0, 0 }
 };
