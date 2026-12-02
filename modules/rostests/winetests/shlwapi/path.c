@@ -284,6 +284,40 @@ static void test_PathSearchAndQualify(void)
 
 }
 
+static void test_PathCompactPathEx(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        UINT display_limit;
+        BOOL success_a, success_w;
+        const char *expected_a;
+        const WCHAR *expected_w;
+    } cases[] =
+    {
+        {"a.txt", L"a.txt", 32, TRUE, TRUE, "a.txt", L"a.txt"},
+        {"C:\\folder\\notes.txt", L"C:\\folder\\notes.txt", 16, TRUE, TRUE, "C:...\\notes.txt", L"C:...\\notes.txt"},
+        {"report-long-name.txt", L"report-long-name.txt", 12, TRUE, TRUE, "report-l...", L"report-l..."},
+        {"C:\\a\\path.txt", L"C:\\a\\path.txt", 20, TRUE, TRUE, "C:\\a\\path.txt", L"C:\\a\\path.txt"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH] = {0};
+        WCHAR wide[MAX_PATH] = {0};
+        BOOL result_a, result_w;
+
+        result_a = PathCompactPathExA(ansi, cases[i].ansi, cases[i].display_limit, 0);
+        result_w = PathCompactPathExW(wide, cases[i].wide, cases[i].display_limit, 0);
+        ok(!!result_a == cases[i].success_a && (!result_a || !lstrcmpA(ansi, cases[i].expected_a)),
+           "Unexpected PathCompactPathExA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success_w && (!result_w || !lstrcmpW(wide, cases[i].expected_w)),
+           "Unexpected PathCompactPathExW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathCreateFromUrl(void)
 {
     size_t i;
@@ -2114,6 +2148,7 @@ START_TEST(path)
 
     test_PathStripToRoot();
     test_PathSearchAndQualify();
+    test_PathCompactPathEx();
     test_PathCreateFromUrl();
     test_PathIsUrl();
 
