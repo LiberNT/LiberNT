@@ -1343,6 +1343,34 @@ static void test_StrStrA(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrPBrkW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        const WCHAR *set;
+        int offset;
+    } cases[] =
+    {
+        {L"alpha:beta/gamma", L"/:", 5},
+        {L"ABC", L"a", -1},
+        {L"abc", L"", -1},
+        {L"caf\u00e9", L"\u00e9", 3},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *source = cases[i].source;
+        const WCHAR *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const WCHAR *result = StrPBrkW(source, cases[i].set);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 static void test_StrStrW(void)
 {
     static const WCHAR emptyW[] = {0};
@@ -2085,6 +2113,9 @@ START_TEST(string)
   test_StrPBrkA();
 #endif
   test_StrStrA();
+#ifdef __REACTOS__
+  test_StrPBrkW();
+#endif
   test_StrStrW();
   test_StrStrIA();
   test_StrStrIW();
