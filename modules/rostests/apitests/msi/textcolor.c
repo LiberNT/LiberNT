@@ -36,6 +36,22 @@ static const WCHAR *queries[] =
     L"INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Text`,`Control_Next`) VALUES ('Probe','ZCancel','PushButton',280,72,70,18,3,'Cancel','ZCancel')"
 };
 
+static const WCHAR *purple_queries[] =
+{
+    L"UPDATE `TextStyle` SET `Color` = 12599424 WHERE `TextStyle` = 'Default'",
+    L"INSERT INTO `TextStyle` (`TextStyle`,`FaceName`,`Size`,`Color`,`StyleBits`) VALUES ('Purple','Segoe UI',12,12599424,1)",
+    L"UPDATE `Dialog` SET `Height` = 200 WHERE `Dialog` = 'Probe'",
+    L"UPDATE `Control` SET `Y` = 172 WHERE `Dialog_` = 'Probe' AND `Control` = 'ZCancel'",
+    L"INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Text`) VALUES ('Probe','TransparentDefault','Text',12,56,260,20,65539,'MMMMMMMMMM transparent default')",
+    L"INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Text`) VALUES ('Probe','TransparentNull','Text',12,80,260,20,65539,'{&NullStyle}MMMMMMMMMM transparent null')",
+    L"INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Text`) VALUES ('Probe','TransparentPurple','Text',12,104,260,20,65539,'{&Purple}MMMMMMMMMM transparent purple')",
+    L"INSERT INTO `Control` (`Dialog_`,`Control`,`Type`,`X`,`Y`,`Width`,`Height`,`Attributes`,`Text`) VALUES ('Probe','OpaquePurple','Text',12,128,260,20,3,'{&Purple}MMMMMMMMMM opaque purple')"
+};
+
+#define PURPLE RGB(128, 64, 192)
+static const WCHAR *extra_texts[] = { L"MMMMMMMMMM transparent default", L"MMMMMMMMMM transparent null",
+                                       L"MMMMMMMMMM transparent purple", L"MMMMMMMMMM opaque purple" };
+
 typedef struct
 {
     HWND dialog, default_text, null_text, cancel;
@@ -44,13 +60,32 @@ typedef struct
     BOOL seen, ready, usable, cancelled;
     DWORD default_pixels, null_pixels;
     COLORREF foreground, default_background, null_background;
+    BOOL purple;
+    HWND extra[ARRAYSIZE(extra_texts)];
+    DWORD purple_pixels[6], text_pixels[6];
+    COLORREF purple_background[6];
 } WATCH;
 
-static BOOL create_package(const WCHAR *path)
+static UINT execute_queries(MSIHANDLE db, const WCHAR * const *list, unsigned int count)
 {
-    MSIHANDLE db = 0, summary = 0, view = 0;
-    UINT r;
+    MSIHANDLE view = 0;
+    UINT r = ERROR_SUCCESS;
     unsigned int i;
+
+    for (i = 0; i < count && r == ERROR_SUCCESS; i++)
+    {
+        r = MsiDatabaseOpenViewW(db, list[i], &view);
+        if (r == ERROR_SUCCESS) r = MsiViewExecute(view, 0);
+        if (view) MsiCloseHandle(view);
+        view = 0;
+    }
+    return r;
+}
+
+static BOOL create_package(const WCHAR *path, BOOL purple)
+{
+    MSIHANDLE db = 0, summary = 0;
+    UINT r;
 
     r = MsiOpenDatabaseW(path, (LPCWSTR)MSIDBOPEN_CREATE, &db);
     if (r != ERROR_SUCCESS) goto done;
@@ -60,16 +95,10 @@ static BOOL create_package(const WCHAR *path)
     if (r == ERROR_SUCCESS) r = MsiSummaryInfoSetPropertyW(summary, 9, VT_LPSTR, 0, NULL, L"{89D43E9D-E179-46CB-BE43-7DA2A6F07DB8}");
     if (r == ERROR_SUCCESS) r = MsiSummaryInfoSetPropertyW(summary, 14, VT_I4, 200, NULL, NULL);
     if (r == ERROR_SUCCESS) r = MsiSummaryInfoPersist(summary);
-    for (i = 0; i < ARRAYSIZE(queries) && r == ERROR_SUCCESS; i++)
-    {
-        r = MsiDatabaseOpenViewW(db, queries[i], &view);
-        if (r == ERROR_SUCCESS) r = MsiViewExecute(view, 0);
-        if (view) MsiCloseHandle(view);
-        view = 0;
-    }
+    if (r == ERROR_SUCCESS) r = execute_queries(db, queries, ARRAYSIZE(queries));
+    if (r == ERROR_SUCCESS && purple) r = execute_queries(db, purple_queries, ARRAYSIZE(purple_queries));
     if (r == ERROR_SUCCESS) r = MsiDatabaseCommit(db);
 done:
-    if (view) MsiCloseHandle(view);
     if (summary) MsiCloseHandle(summary);
     if (db) MsiCloseHandle(db);
     if (r != ERROR_SUCCESS) trace("package creation failed %u\n", r);
@@ -82,6 +111,7 @@ static BOOL CALLBACK find_controls(HWND hwnd, LPARAM param)
     WCHAR name[64], text[64];
     DWORD pid = 0;
     DWORD_PTR result;
+    unsigned int i;
 
     if (++watch->control_count > 32) return FALSE;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -99,10 +129,13 @@ static BOOL CALLBACK find_controls(HWND hwnd, LPARAM param)
     }
     if (!lstrcmpW(text, DEFAULT_TEXT)) watch->default_text = hwnd;
     if (!lstrcmpW(text, NULL_TEXT)) watch->null_text = hwnd;
+    for (i = 0; i < ARRAYSIZE(extra_texts); i++)
+        if (!lstrcmpW(text, extra_texts[i])) watch->extra[i] = hwnd;
     return TRUE;
 }
 
-static BOOL screen_region(HWND control, HWND dialog, COLORREF target, DWORD *target_count, COLORREF *background)
+static BOOL screen_region(HWND control, HWND dialog, COLORREF target, DWORD *target_count,
+                          COLORREF *background, DWORD *text_count)
 {
     RECT rect;
     POINT point;
@@ -175,6 +208,7 @@ done:
         point.y = rect.top + height * y / 6;
         if (GetAncestor(WindowFromPoint(point), GA_ROOT) != dialog) stable = FALSE;
     }
+    if (text_count) *text_count = count - background_count;
     return stable && background_count > count / 2;
 }
 
@@ -182,6 +216,7 @@ static void observe(WATCH *watch)
 {
     DWORD start = GetTickCount(), pid = 0;
     HWND dialog;
+    unsigned int i;
 
     while ((DWORD)(GetTickCount() - start) < 30000 && WaitForSingleObject(watch->process, 0) == WAIT_TIMEOUT)
     {
@@ -195,20 +230,38 @@ static void observe(WATCH *watch)
                 watch->dialog = dialog;
                 watch->control_count = 0;
                 EnumChildWindows(dialog, find_controls, (LPARAM)watch);
-                if (watch->default_text && watch->null_text && watch->cancel) break;
+                if (watch->default_text && watch->null_text && watch->cancel)
+                {
+                    if (!watch->purple) break;
+                    for (i = 0; i < ARRAYSIZE(watch->extra) && watch->extra[i]; i++) ;
+                    if (i == ARRAYSIZE(watch->extra)) break;
+                }
             }
         }
         Sleep(100);
     }
     watch->ready = watch->default_text && watch->null_text && watch->cancel;
+    if (watch->purple)
+        for (i = 0; i < ARRAYSIZE(watch->extra); i++)
+            if (!watch->extra[i]) watch->ready = FALSE;
     if (watch->ready)
     {
         Sleep(1000);
         watch->foreground = GetSysColor(COLOR_WINDOWTEXT);
-        watch->usable = GetForegroundWindow() == watch->dialog &&
-            screen_region(watch->default_text, watch->dialog, watch->foreground, &watch->default_pixels, &watch->default_background) &&
-            screen_region(watch->null_text, watch->dialog, watch->foreground, &watch->null_pixels, &watch->null_background) &&
-            watch->foreground == GetSysColor(COLOR_WINDOWTEXT);
+        if (!watch->purple)
+            watch->usable = GetForegroundWindow() == watch->dialog &&
+                screen_region(watch->default_text, watch->dialog, watch->foreground, &watch->default_pixels, &watch->default_background, NULL) &&
+                screen_region(watch->null_text, watch->dialog, watch->foreground, &watch->null_pixels, &watch->null_background, NULL);
+        else
+        {
+            HWND rows[6] = { watch->default_text, watch->null_text, watch->extra[0],
+                             watch->extra[1], watch->extra[2], watch->extra[3] };
+            watch->usable = GetForegroundWindow() == watch->dialog;
+            for (i = 0; i < ARRAYSIZE(rows) && watch->usable; i++)
+                watch->usable = screen_region(rows[i], watch->dialog, PURPLE, &watch->purple_pixels[i],
+                                              &watch->purple_background[i], &watch->text_pixels[i]);
+        }
+        watch->usable = watch->usable && watch->foreground == GetSysColor(COLOR_WINDOWTEXT);
     }
     if (watch->dialog)
     {
@@ -250,7 +303,7 @@ static void run_child(void)
     ExitProcess(r);
 }
 
-START_TEST(textcolor)
+static void run_fixture(BOOL purple)
 {
     WCHAR temp[MAX_PATH], directory[MAX_PATH] = {0}, package[MAX_PATH] = {0}, executable[MAX_PATH], command[MAX_PATH * 2 + 40];
     STARTUPINFOW startup = {0};
@@ -258,9 +311,9 @@ START_TEST(textcolor)
     WATCH watch = {0};
     DWORD wait, result = 0, length, pid = 0;
     BOOL directory_created = FALSE, temp_file_created = FALSE;
-    char **args;
+    unsigned int i;
 
-    if (winetest_get_mainargs(&args) >= 3 && !strcmp(args[2], "child")) run_child();
+    watch.purple = purple;
     length = GetTempPathW(ARRAYSIZE(temp), temp);
     if (!length || length >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"mct", 0, directory))
     {
@@ -286,7 +339,7 @@ START_TEST(textcolor)
         ok(FALSE, "Cannot form fixture path\n");
         goto done;
     }
-    if (!create_package(package))
+    if (!create_package(package, purple))
     {
         ok(FALSE, "Cannot create MSI fixture\n");
         goto done;
@@ -332,6 +385,28 @@ START_TEST(textcolor)
     {
         if (!watch.usable)
             skip("Cannot observe a stable, unobscured desktop\n");
+        else if (purple)
+        {
+            BOOL distinguishable = watch.foreground != PURPLE;
+            for (i = 0; i < ARRAYSIZE(watch.purple_background); i++)
+                if (watch.purple_background[i] == PURPLE) distinguishable = FALSE;
+            if (!distinguishable)
+                skip("Cannot distinguish the authored color from the background\n");
+            else
+            {
+                trace("purple pixels opaque default/null %lu/%lu, transparent default/null %lu/%lu, explicit transparent/opaque %lu/%lu, NULL text pixels %lu/%lu\n",
+                      watch.purple_pixels[0], watch.purple_pixels[1], watch.purple_pixels[2], watch.purple_pixels[3],
+                      watch.purple_pixels[4], watch.purple_pixels[5], watch.text_pixels[1], watch.text_pixels[3]);
+                ok(watch.purple_pixels[0] >= 16, "Opaque unmarked text had only %lu purple pixels\n", watch.purple_pixels[0]);
+                ok(watch.purple_pixels[2] >= 16, "Transparent unmarked text had only %lu purple pixels\n", watch.purple_pixels[2]);
+                ok(watch.purple_pixels[4] >= 16, "Transparent explicit text had only %lu purple pixels\n", watch.purple_pixels[4]);
+                ok(watch.purple_pixels[5] >= 16, "Opaque explicit text had only %lu purple pixels\n", watch.purple_pixels[5]);
+                ok(!watch.purple_pixels[1] && watch.text_pixels[1] >= 16,
+                   "Opaque NULL text had %lu authored-color and %lu total text pixels\n", watch.purple_pixels[1], watch.text_pixels[1]);
+                ok(!watch.purple_pixels[3] && watch.text_pixels[3] >= 16,
+                   "Transparent NULL text had %lu authored-color and %lu total text pixels\n", watch.purple_pixels[3], watch.text_pixels[3]);
+            }
+        }
         else if (watch.foreground == watch.default_background || watch.default_pixels < 16)
             skip("Cannot distinguish the default text foreground\n");
         else
@@ -348,4 +423,13 @@ done:
     if (*package) DeleteFileW(package);
     if (directory_created) RemoveDirectoryW(directory);
     if (temp_file_created) DeleteFileW(directory);
+}
+
+START_TEST(textcolor)
+{
+    char **args;
+
+    if (winetest_get_mainargs(&args) >= 3 && !strcmp(args[2], "child")) run_child();
+    run_fixture(FALSE);
+    run_fixture(TRUE);
 }
