@@ -1195,6 +1195,33 @@ static void test_PathAppendA(void)
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
 }
 
+static void test_PathMatchSpecEx(void)
+{
+    enum { SINGLE_PATTERN = 0, MULTIPLE_PATTERNS = 1 };
+    static const struct
+    {
+        LPCSTR file_a, pattern_a;
+        LPCWSTR file_w, pattern_w;
+        DWORD flags;
+        HRESULT expected_a, expected_w;
+    } cases[] =
+    {
+        {"notes.txt", "*.txt", L"notes.txt", L"*.txt", SINGLE_PATTERN, S_OK, S_OK},
+        {"photo.png", "*.txt", L"photo.png", L"*.txt", SINGLE_PATTERN, S_FALSE, S_FALSE},
+        {"notes.txt", "*.log;*.txt", L"notes.txt", L"*.log;*.txt", MULTIPLE_PATTERNS, S_OK, S_OK},
+        {"NOTE.TXT", "note.txt", L"NOTE.TXT", L"note.txt", SINGLE_PATTERN, S_OK, S_OK},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathMatchSpecExA(cases[i].file_a, cases[i].pattern_a, cases[i].flags) == cases[i].expected_a,
+           "Unexpected PathMatchSpecExA result for %s and %s.\n", cases[i].file_a, cases[i].pattern_a);
+        ok(PathMatchSpecExW(cases[i].file_w, cases[i].pattern_w, cases[i].flags) == cases[i].expected_w,
+           "Unexpected PathMatchSpecExW result for %s and %s.\n", cases[i].file_a, cases[i].pattern_a);
+    }
+}
+
 static void test_PathCanonicalizeA(void)
 {
     char dest[LONG_LEN + MAX_PATH];
@@ -2199,6 +2226,7 @@ START_TEST(path)
     test_PathCombineA();
     test_PathRemoveFileSpec();
     test_PathAppendA();
+    test_PathMatchSpecEx();
     test_PathCanonicalizeA();
     test_PathFindExtensionA();
     test_PathBuildRootA();
