@@ -860,6 +860,20 @@ static RPC_STATUS rpcrt4_ncacn_np_parse_top_of_tower(const unsigned char *tower_
     return RPC_S_OK;
 }
 
+#ifdef __REACTOS__
+BOOL RPCRT4_IsClientLocal(RpcConnection *Connection)
+{
+  WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
+
+  if (!strcmp(Connection->ops->name, "ncalrpc"))
+    return TRUE;
+  if (strcmp(Connection->ops->name, "ncacn_np"))
+    return FALSE;
+  return !GetNamedPipeClientComputerNameW(((RpcConnection_np *)Connection)->pipe, name, sizeof(name)) &&
+         GetLastError() == ERROR_PIPE_LOCAL;
+}
+#endif
+
 static RPC_STATUS rpcrt4_conn_np_impersonate_client(RpcConnection *conn)
 {
     RpcConnection_np *npc = (RpcConnection_np *)conn;
