@@ -97,6 +97,25 @@ IoSetIoPriorityHintIntoFileObject(
 );
 
 NTKERNELAPI
+NTSTATUS
+NTAPI
+IoPropagateIrpExtension(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ ULONG Flags
+);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoPropagateIrpExtensionEx(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ LONGLONG Offset,
+    _In_ ULONG Flags
+);
+
+NTKERNELAPI
 ULONG
 NTAPI
 IoPnPDeliverServicePowerNotification(

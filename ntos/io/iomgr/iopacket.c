@@ -1020,11 +1020,55 @@ IoGetIoAttributionHandle(
 
     if (IoAttributionHandle == NULL)
         return STATUS_INVALID_PARAMETER;
-    *IoAttributionHandle = NULL;
     if (Extension == NULL)
         return STATUS_NOT_FOUND;
     *IoAttributionHandle = (PVOID)(ULONG_PTR)Extension->DiskIoAttributionHandle;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoPropagateIrpExtensionEx(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ LONGLONG Offset,
+    _In_ ULONG Flags)
+{
+    PIOP_IRP_EXTENSION Source = IopGetIrpExtension(SourceIrp, FALSE);
+    PIO_IRP_EXT_TRACK_OFFSET_HEADER Header;
+    NTSTATUS Status;
+
+    if (Source == NULL)
+        return STATUS_SUCCESS;
+
+    if ((Flags & IOP_PROPAGATE_ACTIVITY_ID) && (Source->TypesAllocated & IOP_IRP_EXTENSION_ACTIVITY_ID))
+    {
+        Status = IoSetActivityIdIrp(TargetIrp, &Source->ActivityId);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    if ((Flags & IOP_PROPAGATE_TRACK_OFFSET) && (Source->TypesAllocated & IOP_IRP_EXTENSION_TRACK_OFFSET))
+    {
+        Header = Source->FsTrackOffsetBlob;
+        Status = IoSetFsTrackOffsetState(TargetIrp, Header, Source->FsTrackedOffset + Offset);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Header != NULL && Header->TrackedOffsetCallback != NULL)
+            Header->TrackedOffsetCallback(Header, Header, Offset);
+    }
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoPropagateIrpExtension(
+    _In_ PIRP SourceIrp,
+    _Inout_ PIRP TargetIrp,
+    _In_ ULONG Flags)
+{
+    return IoPropagateIrpExtensionEx(SourceIrp, TargetIrp, 0, Flags);
 }
 
 NTSTATUS
