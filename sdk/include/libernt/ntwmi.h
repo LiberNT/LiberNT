@@ -74,7 +74,8 @@ typedef enum _ETWTRACECONTROLCODE
     EtwQueryProfileSourcesCode = 0x103,
     EtwRealtimeConnectCode = 0x104,
     EtwRealtimeReceiveCode = 0x105,
-    EtwRealtimeCancelCode = 0x106
+    EtwRealtimeCancelCode = 0x106,
+    EtwAckRegistrationStateCode = 0x107
 } ETWTRACECONTROLCODE;
 
 typedef struct _ETW_REALTIME_CONNECTION
@@ -113,6 +114,8 @@ typedef struct _ETW_ENABLE_GUID_INFO
     UCHAR Reserved[3];
     ULONG64 MatchAnyKeyword;
     ULONG64 MatchAllKeyword;
+    ULONG Timeout;
+    ULONG Reserved2;
 } ETW_ENABLE_GUID_INFO, *PETW_ENABLE_GUID_INFO;
 
 #define ETW_MAX_SESSIONS_PER_PROVIDER 8
@@ -176,7 +179,16 @@ typedef struct _ETW_REGISTRATION_STATE
     ETW_SESSION_ENABLE Combined;
     ETW_SESSION_ENABLE Sessions[ETW_MAX_SESSIONS_PER_PROVIDER];
     ETW_ENABLE_NOTIFICATION Notifications[ETW_MAX_REGISTRATION_NOTIFICATIONS];
+    ULONG Sequence;
+    ULONG Reserved;
 } ETW_REGISTRATION_STATE, *PETW_REGISTRATION_STATE;
+
+typedef struct _ETW_REGISTRATION_ACK
+{
+    ULONG64 RegistrationHandle;
+    ULONG Sequence;
+    ULONG Reserved;
+} ETW_REGISTRATION_ACK, *PETW_REGISTRATION_ACK;
 
 #define ETW_PERIODIC_CAPTURE_MINIMUM_SECONDS 5
 #define ETW_PERIODIC_CAPTURE_MAXIMUM_PROVIDERS 16

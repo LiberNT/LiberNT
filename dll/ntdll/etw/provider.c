@@ -88,6 +88,7 @@ EtwpRefreshProvider(
     _In_ PETW_USER_PROVIDER Provider)
 {
     ETW_REGISTRATION_STATE State;
+    ETW_REGISTRATION_ACK Ack;
     PENABLECALLBACK Callback;
     ULONG64 Handle = (ULONG64)(ULONG_PTR)Provider->RegistrationHandle;
     ULONG Index, ReturnSize;
@@ -117,6 +118,10 @@ EtwpRefreshProvider(
                  State.Notifications[Index].Session.MatchAnyKeyword, State.Notifications[Index].Session.MatchAllKeyword,
                  NULL, Context);
     }
+    Ack.RegistrationHandle = Handle;
+    Ack.Sequence = State.Sequence;
+    Ack.Reserved = 0;
+    NtTraceControl(EtwAckRegistrationStateCode, &Ack, sizeof(Ack), NULL, 0, &ReturnSize);
     RtlReleaseSRWLockExclusive(&Provider->RefreshLock);
 }
 

@@ -22,6 +22,11 @@ typedef struct _ETWP_REGISTRATION
     GUID Guid;
     ULONG ProcessId;
     ULONG Flags;
+    ULONG Posted;
+    ULONG Completed;
+    BOOLEAN Live;
+    BOOLEAN Closed;
+    KEVENT Idle;
     ETW_REGISTRATION_STATE State;
 } ETWP_REGISTRATION, *PETWP_REGISTRATION;
 
@@ -30,6 +35,53 @@ C_ASSERT(FIELD_OFFSET(ETWP_REGISTRATION, Event) == 0);
 static POBJECT_TYPE EtwpRegistrationObjectType;
 static EX_PUSH_LOCK EtwpRegistrationLock;
 static LIST_ENTRY EtwpRegistrationList;
+
+static
+BOOLEAN
+EtwpIsRegistrationBusy(
+    _In_ PETWP_REGISTRATION Registration)
+{
+    return Registration->Live && !Registration->Closed && !(Registration->Flags & ETW_REGISTRATION_FLAG_LEGACY) &&
+           Registration->Completed != Registration->Posted;
+}
+
+static
+VOID
+EtwpUpdateRegistrationIdle(
+    _Inout_ PETWP_REGISTRATION Registration)
+{
+    ASSERT((LONG)(Registration->Posted - Registration->Completed) >= 0);
+
+    if (EtwpIsRegistrationBusy(Registration))
+        KeClearEvent(&Registration->Idle);
+    else
+        KeSetEvent(&Registration->Idle, IO_NO_INCREMENT, FALSE);
+}
+
+static
+VOID
+NTAPI
+EtwpCloseRegistration(
+    _In_opt_ PEPROCESS Process,
+    _In_ PVOID Object,
+    _In_ ULONG_PTR ProcessHandleCount,
+    _In_ ULONG_PTR SystemHandleCount)
+{
+    PETWP_REGISTRATION Registration = Object;
+
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(ProcessHandleCount);
+
+    if (SystemHandleCount > 1)
+        return;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+    Registration->Closed = TRUE;
+    EtwpUpdateRegistrationIdle(Registration);
+    ExReleasePushLockExclusive(&EtwpRegistrationLock);
+    KeLeaveCriticalRegion();
+}
 
 static
 VOID
@@ -63,6 +115,7 @@ EtwpInitializeRegistrations(VOID)
     Initializer.ValidAccessMask = WMIGUID_ALL_ACCESS;
     Initializer.PoolType = NonPagedPoolNx;
     Initializer.DefaultNonPagedPoolCharge = sizeof(ETWP_REGISTRATION);
+    Initializer.CloseProcedure = EtwpCloseRegistration;
     Initializer.DeleteProcedure = EtwpDeleteRegistration;
 
     return ObCreateObjectType(&Name, &Initializer, NULL, &EtwpRegistrationObjectType);
@@ -130,6 +183,8 @@ EtwpApplyRegistrationState(
     Notification->Reserved = 0;
     Notification->Session = State->Combined;
     Notification->Session.LoggerId = Session->LoggerId;
+    Registration->Posted++;
+    EtwpUpdateRegistrationIdle(Registration);
     KeSetEvent(&Registration->Event, IO_NO_INCREMENT, FALSE);
 }
 
@@ -208,9 +263,14 @@ EtwpRegisterGuid(
         return Status;
 
     KeInitializeEvent(&Registration->Event, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Registration->Idle, NotificationEvent, TRUE);
     Registration->Guid = Info.Guid;
     Registration->ProcessId = HandleToUlong(PsGetCurrentProcessId());
     Registration->Flags = Info.Flags;
+    Registration->Posted = 0;
+    Registration->Completed = 0;
+    Registration->Live = FALSE;
+    Registration->Closed = FALSE;
     RtlZeroMemory(&Registration->State, sizeof(Registration->State));
 
     KeEnterCriticalRegion();
@@ -231,9 +291,18 @@ EtwpRegisterGuid(
         KeLeaveCriticalRegion();
     }
 
-    Status = ObInsertObject(Registration, NULL, WMIGUID_ALL_ACCESS, 0, NULL, &Handle);
+    Status = ObInsertObject(Registration, NULL, WMIGUID_ALL_ACCESS, 1, (PVOID *)&Registration, &Handle);
     if (!NT_SUCCESS(Status))
         return Status;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+    ASSERT(!Registration->Live);
+    Registration->Live = TRUE;
+    EtwpUpdateRegistrationIdle(Registration);
+    ExReleasePushLockExclusive(&EtwpRegistrationLock);
+    KeLeaveCriticalRegion();
+    ObDereferenceObject(Registration);
 
     _SEH2_TRY
     {
@@ -332,12 +401,126 @@ EtwpQueryRegistrationState(
     KeEnterCriticalRegion();
     ExAcquirePushLockExclusive(&EtwpRegistrationLock);
     State = Registration->State;
+    State.Sequence = Registration->Posted;
     Registration->State.NotificationCount = 0;
     ExReleasePushLockExclusive(&EtwpRegistrationLock);
     KeLeaveCriticalRegion();
     ObDereferenceObject(Registration);
 
     return EtwpReturnBuffer(&State, sizeof(State), OutBuffer, OutBufferLen, ReturnSize, PreviousMode);
+}
+
+NTSTATUS
+EtwpAckRegistrationState(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    ETW_REGISTRATION_ACK Ack;
+    PETWP_REGISTRATION Registration;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (!InBuffer || InBufferLen != sizeof(Ack))
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode)
+            ProbeForRead(InBuffer, sizeof(Ack), sizeof(ULONG));
+        RtlCopyMemory(&Ack, InBuffer, sizeof(Ack));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Ack.RegistrationHandle > (ULONG64)(ULONG_PTR)-1)
+        return STATUS_INVALID_HANDLE;
+    Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Ack.RegistrationHandle, 0, EtwpRegistrationObjectType,
+                                       PreviousMode, (PVOID *)&Registration, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&EtwpRegistrationLock);
+    if ((LONG)(Registration->Posted - Ack.Sequence) < 0)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+    else if ((LONG)(Ack.Sequence - Registration->Completed) > 0)
+    {
+        Registration->Completed = Ack.Sequence;
+        EtwpUpdateRegistrationIdle(Registration);
+    }
+    ExReleasePushLockExclusive(&EtwpRegistrationLock);
+    KeLeaveCriticalRegion();
+    ObDereferenceObject(Registration);
+    return Status;
+}
+
+NTSTATUS
+EtwpWaitForRegistrations(
+    _In_ LPCGUID Guid,
+    _In_ ULONG Timeout,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PETWP_REGISTRATION Registration;
+    PLIST_ENTRY Entry;
+    LARGE_INTEGER Remaining;
+    ULONGLONG Deadline = 0, Now;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Timeout != 0);
+
+    if (Timeout != MAXULONG)
+        Deadline = KeQueryInterruptTime() + (ULONGLONG)Timeout * 10000;
+
+    for (;;)
+    {
+        Registration = NULL;
+        KeEnterCriticalRegion();
+        ExAcquirePushLockShared(&EtwpRegistrationLock);
+        for (Entry = EtwpRegistrationList.Flink; Entry != &EtwpRegistrationList; Entry = Entry->Flink)
+        {
+            Registration = CONTAINING_RECORD(Entry, ETWP_REGISTRATION, Link);
+            if (IsEqualGUID(&Registration->Guid, Guid) && EtwpIsRegistrationBusy(Registration) &&
+                ObReferenceObjectSafe(Registration))
+            {
+                break;
+            }
+            Registration = NULL;
+        }
+        ExReleasePushLockShared(&EtwpRegistrationLock);
+        KeLeaveCriticalRegion();
+
+        if (!Registration)
+            return STATUS_SUCCESS;
+
+        if (Timeout == MAXULONG)
+        {
+            Status = KeWaitForSingleObject(&Registration->Idle, Executive, PreviousMode, FALSE, NULL);
+        }
+        else
+        {
+            Now = KeQueryInterruptTime();
+            if (Now >= Deadline)
+            {
+                Status = STATUS_TIMEOUT;
+            }
+            else
+            {
+                Remaining.QuadPart = -(LONGLONG)(Deadline - Now);
+                Status = KeWaitForSingleObject(&Registration->Idle, Executive, PreviousMode, FALSE, &Remaining);
+            }
+        }
+        ObDereferenceObject(Registration);
+        if (Status != STATUS_SUCCESS)
+            return Status;
+    }
 }
 
 NTSTATUS

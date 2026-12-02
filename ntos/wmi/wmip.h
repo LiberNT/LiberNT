@@ -239,6 +239,18 @@ EtwpQueryRegistrationState(
     _In_ KPROCESSOR_MODE PreviousMode);
 
 NTSTATUS
+EtwpAckRegistrationState(
+    _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
+    _In_ ULONG InBufferLen,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
+EtwpWaitForRegistrations(
+    _In_ LPCGUID Guid,
+    _In_ ULONG Timeout,
+    _In_ KPROCESSOR_MODE PreviousMode);
+
+NTSTATUS
 EtwpEnableGuid(
     _In_reads_bytes_opt_(InBufferLen) PVOID InBuffer,
     _In_ ULONG InBufferLen,
