@@ -4351,6 +4351,17 @@ DxgkDisplayPresentRect(
     _In_opt_ const RECT *DirtyRect);
 
 NTSTATUS
+DxgkDisplayPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ PVOID Source,
+    _In_ ULONG SourcePitch,
+    _In_ SIZE_T SourceSize,
+    _In_reads_opt_(RectCount) const RECT *Rects,
+    _In_ ULONG RectCount,
+    _In_ ULONG64 CompositorGeneration);
+
+NTSTATUS
 DxgkPresentQueryVidPnSourceStats(
     _In_  PDXGKRNL_ADAPTER               Adapter,
     _In_  D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,

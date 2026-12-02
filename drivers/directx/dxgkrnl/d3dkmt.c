@@ -818,7 +818,9 @@ DxgkpAdapterSupportsRender(
      * exist on a full (non display-only) miniport. */
     if (Adapter == NULL || Adapter->MiniportContext == NULL)
         return FALSE;
-    if (Adapter->MiniportContext->UseDodLayout || Adapter->MiniportContext->IsDisplayOnlyDriver)
+    if (Adapter->MiniportContext->UseDodLayout ||
+        Adapter->MiniportContext->IsDisplayOnlyDriver ||
+        Adapter->MiniportContext->IsBasicDisplayFallback)
         return FALSE;
     return DXGK_CB_FULL(Adapter, DxgkDdiRender) != NULL &&
            DXGK_CB_FULL(Adapter, DxgkDdiPatch) != NULL &&
@@ -834,7 +836,8 @@ DxgkpQueryWddmCapsInput(
     RtlZeroMemory(Input, sizeof(*Input));
     Input->RenderCapable = Adapter->MiniportContext != NULL &&
                            !Adapter->MiniportContext->UseDodLayout &&
-                           !Adapter->MiniportContext->IsDisplayOnlyDriver;
+                           !Adapter->MiniportContext->IsDisplayOnlyDriver &&
+                           !Adapter->MiniportContext->IsBasicDisplayFallback;
     Input->HwSchSupportState = Adapter->DriverFeatureSupportState[DXGK_DRIVER_FEATURE_HWSCH];
     Input->HwFlipQueueSupportState = Adapter->DriverFeatureSupportState[DXGK_DRIVER_FEATURE_HWFLIPQUEUE];
     Input->IndependentVidPnVSyncControl = Adapter->IndependentVidPnVSyncControl;
@@ -3858,8 +3861,10 @@ DxgkpQueryAdapterInfoCaptured(
             if ((UINT)DriverName.Version >= NUM_KMTUMDVERSIONS)
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
 
-            if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsDisplayOnlyDriver)
-                DXGKP_QUERY_RETURN(STATUS_NOT_SUPPORTED);
+            if (Adapter->MiniportContext != NULL &&
+                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
+                 Adapter->MiniportContext->IsBasicDisplayFallback))
+                DXGKP_QUERY_RETURN(STATUS_OBJECT_NAME_NOT_FOUND);
 
             Status = DxgkpQueryDriverStringValue(Adapter,
                                                  DxgkpIsWow64Caller() ? L"UserModeDriverNameWow"
@@ -3917,8 +3922,10 @@ DxgkpQueryAdapterInfoCaptured(
                 DXGKP_QUERY_RETURN(STATUS_BUFFER_TOO_SMALL);
             }
 
-            if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsDisplayOnlyDriver)
-                DXGKP_QUERY_RETURN(STATUS_NOT_SUPPORTED);
+            if (Adapter->MiniportContext != NULL &&
+                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
+                 Adapter->MiniportContext->IsBasicDisplayFallback))
+                DXGKP_QUERY_RETURN(STATUS_OBJECT_NAME_NOT_FOUND);
 
             pOpenGlInfo = (D3DKMT_OPENGLINFO *)pQueryAdapterInfo->pPrivateDriverData;
             RtlZeroMemory(&OpenGlInfo, sizeof(OpenGlInfo));
@@ -4498,7 +4505,9 @@ DxgkpQueryAdapterInfoCaptured(
 
             if (Info == NULL || pQueryAdapterInfo->PrivateDriverDataSize != sizeof(*Info) ||
                 Info->Version != KMT_DISPLAY_UMDVERSION_1 ||
-                (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsDisplayOnlyDriver))
+                (Adapter->MiniportContext != NULL &&
+                 (Adapter->MiniportContext->IsDisplayOnlyDriver ||
+                  Adapter->MiniportContext->IsBasicDisplayFallback)))
             {
                 DXGKP_QUERY_RETURN(STATUS_INVALID_PARAMETER);
             }
@@ -4531,7 +4540,9 @@ DxgkpQueryAdapterInfoCaptured(
             D3DKMT_WSAUMDIMAGENAME *Name = (D3DKMT_WSAUMDIMAGENAME *)pQueryAdapterInfo->pPrivateDriverData;
 
             if (Name == NULL || pQueryAdapterInfo->PrivateDriverDataSize < sizeof(*Name) ||
-                (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsDisplayOnlyDriver) ||
+                (Adapter->MiniportContext != NULL &&
+                 (Adapter->MiniportContext->IsDisplayOnlyDriver ||
+                  Adapter->MiniportContext->IsBasicDisplayFallback)) ||
                 !NT_SUCCESS(DxgkpQueryDriverStringValue(Adapter, L"UserModeDriverWsaImage", 0, Name->WsaUmdImageName,
                                                         RTL_NUMBER_OF(Name->WsaUmdImageName))))
             {

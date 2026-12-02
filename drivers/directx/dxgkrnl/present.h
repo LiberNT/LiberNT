@@ -544,7 +544,8 @@ NTSTATUS
 DxgkpPresentDisplayOnlyToSharedPrimary(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _In_ const DXGKRNL_SHARED_SURFACE_SNAPSHOT *SharedSurface,
-    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly);
+    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly,
+    _In_ ULONG64 CompositorGeneration);
 
 struct _DXGK_DESKTOP_CAPTURE;
 NTSTATUS

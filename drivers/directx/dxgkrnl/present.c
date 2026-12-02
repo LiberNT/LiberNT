@@ -1052,6 +1052,8 @@ NTSTATUS DxgkPresentSetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _In_ ULONG Reque
         return STATUS_INVALID_PARAMETER;
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
+    if (Device->Adapter->NumberOfVideoPresentSources == 0)
+        return DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
     Status = DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
@@ -1065,6 +1067,11 @@ NTSTATUS DxgkPresentGetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _Out_ PUINT Queu
         return STATUS_INVALID_PARAMETER;
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
+    if (Device->Adapter->NumberOfVideoPresentSources == 0)
+    {
+        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+        return STATUS_SUCCESS;
+    }
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
     *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
@@ -1943,7 +1950,8 @@ NTSTATUS
 DxgkpPresentDisplayOnlyToSharedPrimary(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ const DXGKRNL_SHARED_SURFACE_SNAPSHOT *SharedSurface,
-    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly)
+    _In_ const DXGKARG_PRESENT_DISPLAYONLY *PresentDisplayOnly,
+    _In_ ULONG64 CompositorGeneration)
 {
     PDXGKVMM_ALLOCATION Allocation;
     DXGKRNL_PRESENT_ENTRY Entry;
@@ -1994,8 +2002,15 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
     /* GPU composition owns publication of the desktop. GDI has already
      * updated its CPU drawing surface; presenting that background over the
      * compositor's output would erase the composed windows. */
-    if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
-        return STATUS_SUCCESS;
+    if (CompositorGeneration == 0)
+    {
+        if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
+            return STATUS_SUCCESS;
+    }
+    else if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != CompositorGeneration)
+    {
+        return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
+    }
 
     Width = SharedSurface->CommittedWidth;
     Height = SharedSurface->CommittedHeight;
@@ -2037,9 +2052,17 @@ DxgkpPresentDisplayOnlyToSharedPrimary(
 
     /* A compositor claim takes CddPresentMutex too, draining the previous
      * background copy before it gains desktop publication ownership. */
-    if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
+    if (CompositorGeneration == 0)
     {
-        Status = STATUS_SUCCESS;
+        if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != 0)
+        {
+            Status = STATUS_SUCCESS;
+            goto CleanupCdd;
+        }
+    }
+    else if (DxgkVidPnGetCompositorGeneration(Adapter, SharedSurface->VidPnSourceId) != CompositorGeneration)
+    {
+        Status = STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
         goto CleanupCdd;
     }
 

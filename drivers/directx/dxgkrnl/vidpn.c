@@ -573,6 +573,87 @@ DxgkVidPnCaptureCompositorGeneration(
     return Generation;
 }
 
+NTSTATUS
+DxgkVidPnFindCompositorOutputByWindow(
+    _In_ PEPROCESS Process,
+    _In_ ULONG_PTR Window,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
+    _Out_ PDXGKRNL_ADAPTER *OutAdapter,
+    _Out_ PULONG64 OutGeneration,
+    _Out_ PULONG OutWidth,
+    _Out_ PULONG OutHeight)
+{
+    PDXGKRNL_ADAPTER Adapters[16];
+    PLIST_ENTRY Entry;
+    LUID TargetLuid = {0, 0};
+    ULONG64 Generation = 0;
+    ULONG Width = 0;
+    ULONG Height = 0;
+    ULONG Count;
+    ULONG Index;
+    BOOLEAN Found = FALSE;
+
+    PAGED_CODE();
+    ASSERT(OutAdapter != NULL && OutGeneration != NULL && OutWidth != NULL && OutHeight != NULL);
+
+    *OutAdapter = NULL;
+    *OutGeneration = 0;
+    *OutWidth = 0;
+    *OutHeight = 0;
+    if (Process == NULL || Window == 0 || SourceId >= DXGKP_MAX_SOURCES)
+        return STATUS_INVALID_PARAMETER;
+
+    Count = DxgkReferenceStartedAdapters(Adapters, RTL_NUMBER_OF(Adapters));
+
+    DxgkpEnsureSourceOwnerMutex();
+    ExAcquireFastMutex(&g_SourceOwnerMutex);
+    for (Entry = g_CompositorSourceOwnerList.Flink;
+         Entry != &g_CompositorSourceOwnerList;
+         Entry = Entry->Flink)
+    {
+        PDXGKP_COMPOSITOR_SOURCE_OWNER Owner =
+            CONTAINING_RECORD(Entry, DXGKP_COMPOSITOR_SOURCE_OWNER, Entry);
+
+        if (Owner->Process == Process &&
+            Owner->Window == Window &&
+            Owner->SourceId == SourceId)
+        {
+            TargetLuid = Owner->AdapterLuid;
+            Generation = Owner->Generation;
+            Width = Owner->Width;
+            Height = Owner->Height;
+            Found = TRUE;
+            break;
+        }
+    }
+    ExReleaseFastMutex(&g_SourceOwnerMutex);
+
+    if (Found)
+    {
+        for (Index = 0; Index < Count; ++Index)
+        {
+            if (Adapters[Index]->AdapterLuid.LowPart == TargetLuid.LowPart &&
+                Adapters[Index]->AdapterLuid.HighPart == TargetLuid.HighPart)
+            {
+                *OutAdapter = Adapters[Index];
+                *OutGeneration = Generation;
+                *OutWidth = Width;
+                *OutHeight = Height;
+                Adapters[Index] = NULL;
+                break;
+            }
+        }
+    }
+
+    for (Index = 0; Index < Count; ++Index)
+    {
+        if (Adapters[Index] != NULL)
+            DxgkDereferenceAdapter(Adapters[Index]);
+    }
+
+    return *OutAdapter != NULL ? STATUS_SUCCESS : STATUS_NOT_FOUND;
+}
+
 BOOLEAN
 DxgkVidPnCompositorOccluded(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -6460,6 +6541,7 @@ DxgkpCreateGdiSurface(
 
     if (Adapter->MiniportContext == NULL ||
         Adapter->MiniportContext->IsDisplayOnlyDriver ||
+        Adapter->MiniportContext->IsBasicDisplayFallback ||
         DXGK_CB_FULL(Adapter, DxgkDdiGetStandardAllocationDriverData) == NULL)
     {
         return STATUS_NOT_SUPPORTED;
