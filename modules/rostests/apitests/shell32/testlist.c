@@ -27,6 +27,7 @@ extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
+extern void func_DesktopHideUsersFiles(void);
 extern void func_DesktopNamespaceMenu(void);
 extern void func_DesktopProperties(void);
 extern void func_DesktopRename(void);
@@ -156,6 +157,7 @@ const struct test winetest_testlist[] =
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
+    { "DesktopHideUsersFiles", func_DesktopHideUsersFiles },
     { "DesktopNamespaceMenu", func_DesktopNamespaceMenu },
     { "DesktopProperties", func_DesktopProperties },
     { "DesktopRename", func_DesktopRename },

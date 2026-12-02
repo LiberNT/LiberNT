@@ -414,7 +414,9 @@ static const CLSID *GetHideableDesktopClass(PCIDLIST_ABSOLUTE folder, LPCITEMIDL
         return NULL;
 
     const CLSID *clsid = _ILGetGUIDPointer(item);
-    if (clsid && (IsEqualCLSID(*clsid, CLSID_MyComputer) || IsEqualCLSID(*clsid, CLSID_NetworkPlaces)))
+    if (clsid && (IsEqualCLSID(*clsid, CLSID_MyComputer) ||
+                  IsEqualCLSID(*clsid, CLSID_NetworkPlaces) ||
+                  IsEqualCLSID(*clsid, CLSID_UsersFilesFolder)))
         return clsid;
 
     return NULL;

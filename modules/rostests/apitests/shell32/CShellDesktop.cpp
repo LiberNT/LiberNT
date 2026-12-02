@@ -11,6 +11,7 @@
 #include <ndk/rtlfuncs.h>
 #include <stdio.h>
 #include <shellutils.h>
+#include <shlguid_undoc.h>
 
 // We would normally use S_LESSTHAN and S_GREATERTHAN, but w2k3 returns numbers like 3 and -3...
 // So instead we check on the sign bit (compare result is the low word of the hresult).
@@ -845,9 +846,8 @@ static HRESULT GetNetworkDesktopClass(IShellFolder *desktop, CLSID &clsid)
     return found ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 }
 
-static void RunDesktopIconDelete(BOOL network)
+static void RunDesktopIconDelete(PCSTR name, REFCLSID defaultClass, BOOL resolveNetwork = FALSE)
 {
-    PCSTR name = network ? "Network" : "This PC";
     if (!winetest_interactive)
     {
         skip("Run on an isolated interactive desktop with %s visible\n", name);
@@ -863,8 +863,8 @@ static void RunDesktopIconDelete(BOOL network)
         ok(hr == S_OK && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
         if (hr == S_OK && desktop)
         {
-            CLSID clsid = CLSID_MyComputer;
-            if (network)
+            CLSID clsid = defaultClass;
+            if (resolveNetwork)
             {
                 hr = GetNetworkDesktopClass(desktop, clsid);
                 ok(hr == S_OK, "Finding the desktop Network class returned %#lx\n", hr);
@@ -878,10 +878,15 @@ static void RunDesktopIconDelete(BOOL network)
 
 START_TEST(DesktopHideThisPC)
 {
-    RunDesktopIconDelete(FALSE);
+    RunDesktopIconDelete("This PC", CLSID_MyComputer);
 }
 
 START_TEST(DesktopHideNetwork)
 {
-    RunDesktopIconDelete(TRUE);
+    RunDesktopIconDelete("Network", CLSID_NetworkPlaces, TRUE);
+}
+
+START_TEST(DesktopHideUsersFiles)
+{
+    RunDesktopIconDelete("User's Files", CLSID_UsersFilesFolder);
 }
