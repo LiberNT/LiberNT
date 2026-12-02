@@ -99,6 +99,7 @@ FsRtlpAllocateOplock(
     InitializeListHead(&State->SharedGrants);
     InitializeListHead(&State->BreakingGrants);
     InitializeListHead(&State->Reservations);
+    KeInitializeEvent(&State->DrainEvent, NotificationEvent, FALSE);
 
     Raced = InterlockedCompareExchangePointer(Oplock, State, NULL);
 
@@ -170,6 +171,14 @@ FsRtlpReleaseWaiters(
     }
 }
 
+static
+BOOLEAN
+FsRtlpTakeIrp(
+    _In_ PIRP Irp)
+{
+    return (IoSetCancelRoutine(Irp, NULL) != NULL) ? TRUE : FALSE;
+}
+
 VOID
 NTAPI
 FsRtlpCollectWaiters(
@@ -177,14 +186,19 @@ FsRtlpCollectWaiters(
     _Inout_ PLIST_ENTRY Released,
     _In_ NTSTATUS Status)
 {
-    while (!IsListEmpty(&State->WaitingIrps))
-    {
-        PFSRTL_OPLOCK_WAIT Wait =
-            CONTAINING_RECORD(RemoveHeadList(&State->WaitingIrps),
-                              FSRTL_OPLOCK_WAIT,
-                              Links);
+    PLIST_ENTRY Entry = State->WaitingIrps.Flink;
 
-        IoSetCancelRoutine(Wait->Irp, NULL);
+    while (Entry != &State->WaitingIrps)
+    {
+        PFSRTL_OPLOCK_WAIT Wait = CONTAINING_RECORD(Entry,
+                                                    FSRTL_OPLOCK_WAIT,
+                                                    Links);
+
+        Entry = Entry->Flink;
+
+        if (!FsRtlpTakeIrp(Wait->Irp)) continue;
+
+        RemoveEntryList(&Wait->Links);
         Wait->Status = Status;
         InsertTailList(Released, &Wait->Links);
     }
@@ -193,10 +207,10 @@ FsRtlpCollectWaiters(
 static
 VOID
 NTAPI
-FsRtlpCancelWaitingIrp(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp)
+FsRtlpCancelWaitingIrpWorker(
+    _In_ PVOID Parameter)
 {
+    PIRP Irp = Parameter;
     PFSRTL_OPLOCK_WAIT Wait = (PFSRTL_OPLOCK_WAIT)
         Irp->Tail.Overlay.DriverContext[0];
     PFSRTL_OPLOCK_STATE State = (PFSRTL_OPLOCK_STATE)
@@ -205,9 +219,7 @@ FsRtlpCancelWaitingIrp(
     PLIST_ENTRY Entry;
     BOOLEAN Found = FALSE;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    PAGED_CODE();
 
     InitializeListHead(&Released);
 
@@ -227,9 +239,36 @@ FsRtlpCancelWaitingIrp(
         }
     }
 
+    ASSERT(Found);
+    if (State->Draining) KeSetEvent(&State->DrainEvent, IO_NO_INCREMENT, FALSE);
+
     ExReleaseFastMutex(&State->Mutex);
 
     if (Found) FsRtlpReleaseWaiters(&Released);
+}
+
+static
+VOID
+NTAPI
+FsRtlpCancelWaitingIrp(
+    _Inout_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    PFSRTL_OPLOCK_WAIT Wait = (PFSRTL_OPLOCK_WAIT)
+        Irp->Tail.Overlay.DriverContext[0];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&Wait->CancelWork, FsRtlpCancelWaitingIrpWorker, Irp);
+        ExQueueWorkItem(&Wait->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    FsRtlpCancelWaitingIrpWorker(Irp);
 }
 
 NTSTATUS
@@ -510,10 +549,10 @@ FsRtlpAllocateGrant(
 static
 VOID
 NTAPI
-FsRtlpCancelGrantIrp(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ PIRP Irp)
+FsRtlpCancelGrantIrpWorker(
+    _In_ PVOID Parameter)
 {
+    PIRP Irp = Parameter;
     PFSRTL_OPLOCK_STATE State = (PFSRTL_OPLOCK_STATE)
         Irp->Tail.Overlay.DriverContext[0];
     PFSRTL_OPLOCK_GRANT Grant = (PFSRTL_OPLOCK_GRANT)
@@ -521,9 +560,7 @@ FsRtlpCancelGrantIrp(
     LIST_ENTRY Released;
     BOOLEAN Owned = FALSE;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
-
-    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    PAGED_CODE();
 
     InitializeListHead(&Released);
 
@@ -557,6 +594,9 @@ FsRtlpCancelGrantIrp(
         FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
     }
 
+    ASSERT(Owned);
+    if (State->Draining) KeSetEvent(&State->DrainEvent, IO_NO_INCREMENT, FALSE);
+
     ExReleaseFastMutex(&State->Mutex);
 
     FsRtlpReleaseWaiters(&Released);
@@ -569,6 +609,30 @@ FsRtlpCancelGrantIrp(
 }
 
 static
+VOID
+NTAPI
+FsRtlpCancelGrantIrp(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp)
+{
+    PFSRTL_OPLOCK_GRANT Grant = (PFSRTL_OPLOCK_GRANT)
+        Irp->Tail.Overlay.DriverContext[1];
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+
+    if (KeGetCurrentIrql() > APC_LEVEL)
+    {
+        ExInitializeWorkItem(&Grant->CancelWork, FsRtlpCancelGrantIrpWorker, Irp);
+        ExQueueWorkItem(&Grant->CancelWork, CriticalWorkQueue);
+        return;
+    }
+
+    FsRtlpCancelGrantIrpWorker(Irp);
+}
+
+static
 NTSTATUS
 FsRtlpPendGrant(
     _Inout_ PFSRTL_OPLOCK_STATE State,
@@ -576,6 +640,8 @@ FsRtlpPendGrant(
     _In_ BOOLEAN Exclusive)
 {
     PIRP Irp = Grant->Irp;
+
+    ASSERT(!Exclusive || (State->ExclusiveGrant == NULL));
 
     if (Exclusive) State->ExclusiveGrant = Grant;
     else InsertTailList(&State->SharedGrants, &Grant->Links);
@@ -611,6 +677,8 @@ FsRtlpBreakGrant(
     ULONG NewLevel = Grant->CacheLevel & ~LostFlags;
     BOOLEAN BreakerWaits;
 
+    if (!FsRtlpTakeIrp(Irp)) return FALSE;
+
     if (!FlagOn(NewLevel, OPLOCK_LEVEL_CACHE_READ)) NewLevel = 0;
 
     Grant->BrokenFrom = Grant->CacheLevel;
@@ -630,7 +698,6 @@ FsRtlpBreakGrant(
         NewLevel = 0;
     }
 
-    IoSetCancelRoutine(Irp, NULL);
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = 0;
 
@@ -728,7 +795,8 @@ FsRtlpSwitchGrantToNewHandle(
 {
     PIRP Irp = Grant->Irp;
 
-    IoSetCancelRoutine(Irp, NULL);
+    if (!FsRtlpTakeIrp(Irp)) return;
+
     Irp->IoStatus.Status = STATUS_OPLOCK_SWITCHED_TO_NEW_HANDLE;
     Irp->IoStatus.Information = 0;
 
@@ -1021,6 +1089,14 @@ FsRtlpGrantCacheOplock(
         }
     }
 
+    if (Exclusive && (State->ExclusiveGrant != NULL))
+    {
+        ExReleaseFastMutex(&State->Mutex);
+        FsRtlpCompleteCollectedIrps(&Collected);
+
+        return STATUS_OPLOCK_NOT_GRANTED;
+    }
+
     Grant = FsRtlpAllocateGrant(Irp,
                                 Stack,
                                 FSRTL_OPLOCK_CACHE,
@@ -1217,12 +1293,12 @@ FsRtlpOplockCleanup(
     InitializeListHead(&Released);
 
     if ((State->ExclusiveGrant != NULL) &&
-        (State->ExclusiveGrant->FileObject == Stack->FileObject))
+        (State->ExclusiveGrant->FileObject == Stack->FileObject) &&
+        FsRtlpTakeIrp(State->ExclusiveGrant->Irp))
     {
         PFSRTL_OPLOCK_GRANT Grant = State->ExclusiveGrant;
 
         State->ExclusiveGrant = NULL;
-        IoSetCancelRoutine(Grant->Irp, NULL);
         Grant->BrokenFrom = Grant->CacheLevel;
         Grant->BrokenTo = 0;
         Grant->AckRequired = FALSE;
@@ -1243,10 +1319,9 @@ FsRtlpOplockCleanup(
 
         Entry = Entry->Flink;
 
-        if (Grant->FileObject != Stack->FileObject) continue;
+        if (Grant->FileObject != Stack->FileObject || !FsRtlpTakeIrp(Grant->Irp)) continue;
 
         RemoveEntryList(&Grant->Links);
-        IoSetCancelRoutine(Grant->Irp, NULL);
         Grant->BrokenFrom = Grant->CacheLevel;
         Grant->BrokenTo = 0;
         Grant->AckRequired = FALSE;
@@ -1821,6 +1896,22 @@ FsRtlInitializeOplock(
     UNREFERENCED_PARAMETER(Oplock);
 }
 
+static
+VOID
+FsRtlpEndGrantForUninitialize(
+    _Inout_ PFSRTL_OPLOCK_GRANT Grant,
+    _Inout_ PLIST_ENTRY Collected)
+{
+    Grant->BrokenFrom = Grant->CacheLevel;
+    Grant->BrokenTo = 0;
+    Grant->AckRequired = FALSE;
+    Grant->Irp->IoStatus.Status = STATUS_SUCCESS;
+    Grant->Irp->IoStatus.Information = FILE_OPLOCK_BROKEN_TO_NONE;
+    FsRtlpWriteBreakOutput(Grant);
+    InsertTailList(Collected, &Grant->Irp->Tail.Overlay.ListEntry);
+    ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
+}
+
 VOID
 NTAPI
 FsRtlUninitializeOplock(
@@ -1840,57 +1931,57 @@ FsRtlUninitializeOplock(
 
     ExAcquireFastMutex(&State->Mutex);
 
-    if (State->ExclusiveGrant != NULL)
+    for (;;)
     {
-        PFSRTL_OPLOCK_GRANT Grant = State->ExclusiveGrant;
+        PLIST_ENTRY Entry;
 
-        State->ExclusiveGrant = NULL;
-        IoSetCancelRoutine(Grant->Irp, NULL);
-        Grant->BrokenFrom = Grant->CacheLevel;
-        Grant->BrokenTo = 0;
-        Grant->AckRequired = FALSE;
-        Grant->Irp->IoStatus.Status = STATUS_SUCCESS;
-        Grant->Irp->IoStatus.Information = FILE_OPLOCK_BROKEN_TO_NONE;
-        FsRtlpWriteBreakOutput(Grant);
-        InsertTailList(&Collected, &Grant->Irp->Tail.Overlay.ListEntry);
-        ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
+        if ((State->ExclusiveGrant != NULL) && FsRtlpTakeIrp(State->ExclusiveGrant->Irp))
+        {
+            PFSRTL_OPLOCK_GRANT Grant = State->ExclusiveGrant;
+
+            State->ExclusiveGrant = NULL;
+            FsRtlpEndGrantForUninitialize(Grant, &Collected);
+        }
+
+        Entry = State->SharedGrants.Flink;
+        while (Entry != &State->SharedGrants)
+        {
+            PFSRTL_OPLOCK_GRANT Grant = CONTAINING_RECORD(Entry, FSRTL_OPLOCK_GRANT, Links);
+
+            Entry = Entry->Flink;
+            if (!FsRtlpTakeIrp(Grant->Irp)) continue;
+
+            RemoveEntryList(&Grant->Links);
+            FsRtlpEndGrantForUninitialize(Grant, &Collected);
+        }
+
+        while (!IsListEmpty(&State->BreakingGrants))
+        {
+            ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&State->BreakingGrants), FSRTL_OPLOCK_GRANT, Links),
+                              FSRTL_OPLOCK_TAG);
+        }
+
+        while (!IsListEmpty(&State->Reservations))
+        {
+            ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&State->Reservations), FSRTL_OPLOCK_RESERVATION,
+                                                Links),
+                              FSRTL_OPLOCK_TAG);
+        }
+
+        FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
+
+        if ((State->ExclusiveGrant == NULL) && IsListEmpty(&State->SharedGrants) &&
+            IsListEmpty(&State->WaitingIrps))
+        {
+            break;
+        }
+
+        State->Draining = TRUE;
+        KeClearEvent(&State->DrainEvent);
+        ExReleaseFastMutex(&State->Mutex);
+        KeWaitForSingleObject(&State->DrainEvent, Executive, KernelMode, FALSE, NULL);
+        ExAcquireFastMutex(&State->Mutex);
     }
-
-    while (!IsListEmpty(&State->SharedGrants))
-    {
-        PFSRTL_OPLOCK_GRANT Grant =
-            CONTAINING_RECORD(RemoveHeadList(&State->SharedGrants),
-                              FSRTL_OPLOCK_GRANT,
-                              Links);
-
-        IoSetCancelRoutine(Grant->Irp, NULL);
-        Grant->BrokenFrom = Grant->CacheLevel;
-        Grant->BrokenTo = 0;
-        Grant->AckRequired = FALSE;
-        Grant->Irp->IoStatus.Status = STATUS_SUCCESS;
-        Grant->Irp->IoStatus.Information = FILE_OPLOCK_BROKEN_TO_NONE;
-        FsRtlpWriteBreakOutput(Grant);
-        InsertTailList(&Collected, &Grant->Irp->Tail.Overlay.ListEntry);
-        ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
-    }
-
-    while (!IsListEmpty(&State->BreakingGrants))
-    {
-        PFSRTL_OPLOCK_GRANT Grant =
-            CONTAINING_RECORD(RemoveHeadList(&State->BreakingGrants),
-                              FSRTL_OPLOCK_GRANT,
-                              Links);
-
-        ExFreePoolWithTag(Grant, FSRTL_OPLOCK_TAG);
-    }
-
-    while (!IsListEmpty(&State->Reservations))
-    {
-        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&State->Reservations), FSRTL_OPLOCK_RESERVATION, Links),
-                          FSRTL_OPLOCK_TAG);
-    }
-
-    FsRtlpCollectWaiters(State, &Released, STATUS_SUCCESS);
 
     ExReleaseFastMutex(&State->Mutex);
 
