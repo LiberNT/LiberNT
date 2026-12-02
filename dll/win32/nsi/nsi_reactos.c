@@ -1248,31 +1248,18 @@ static DWORD get_ipv4_compartment(struct nsi_get_all_parameters_ex *params)
 
 static DWORD get_ipv4_icmp(struct nsi_get_all_parameters_ex *params)
 {
-    MIB_ICMP stats;
+    MIB_ICMP_EX stats;
     struct nsi_ip_icmpstats_dynamic *dynamic = params->dynamic_data;
     DWORD error = getICMPStats(&stats);
 
     if (error) return error;
     if (!dynamic) return ERROR_SUCCESS;
-    memset(dynamic, 0, sizeof(*dynamic));
-    dynamic->in_msgs = stats.stats.icmpInStats.dwMsgs;
-    dynamic->in_errors = stats.stats.icmpInStats.dwErrors;
-    dynamic->in_type_counts[ICMP4_ECHO_REPLY] = stats.stats.icmpInStats.dwEchoReps;
-    dynamic->in_type_counts[ICMP4_DST_UNREACH] = stats.stats.icmpInStats.dwDestUnreachs;
-    dynamic->in_type_counts[ICMP4_SOURCE_QUENCH] = stats.stats.icmpInStats.dwSrcQuenchs;
-    dynamic->in_type_counts[ICMP4_REDIRECT] = stats.stats.icmpInStats.dwRedirects;
-    dynamic->in_type_counts[ICMP4_ECHO_REQUEST] = stats.stats.icmpInStats.dwEchos;
-    dynamic->in_type_counts[ICMP4_TIME_EXCEEDED] = stats.stats.icmpInStats.dwTimeExcds;
-    dynamic->in_type_counts[ICMP4_PARAM_PROB] = stats.stats.icmpInStats.dwParmProbs;
-    dynamic->out_msgs = stats.stats.icmpOutStats.dwMsgs;
-    dynamic->out_errors = stats.stats.icmpOutStats.dwErrors;
-    dynamic->out_type_counts[ICMP4_ECHO_REPLY] = stats.stats.icmpOutStats.dwEchoReps;
-    dynamic->out_type_counts[ICMP4_DST_UNREACH] = stats.stats.icmpOutStats.dwDestUnreachs;
-    dynamic->out_type_counts[ICMP4_SOURCE_QUENCH] = stats.stats.icmpOutStats.dwSrcQuenchs;
-    dynamic->out_type_counts[ICMP4_REDIRECT] = stats.stats.icmpOutStats.dwRedirects;
-    dynamic->out_type_counts[ICMP4_ECHO_REQUEST] = stats.stats.icmpOutStats.dwEchos;
-    dynamic->out_type_counts[ICMP4_TIME_EXCEEDED] = stats.stats.icmpOutStats.dwTimeExcds;
-    dynamic->out_type_counts[ICMP4_PARAM_PROB] = stats.stats.icmpOutStats.dwParmProbs;
+    dynamic->in_msgs = stats.icmpInStats.dwMsgs;
+    dynamic->in_errors = stats.icmpInStats.dwErrors;
+    memcpy(dynamic->in_type_counts, stats.icmpInStats.rgdwTypeCount, sizeof(dynamic->in_type_counts));
+    dynamic->out_msgs = stats.icmpOutStats.dwMsgs;
+    dynamic->out_errors = stats.icmpOutStats.dwErrors;
+    memcpy(dynamic->out_type_counts, stats.icmpOutStats.rgdwTypeCount, sizeof(dynamic->out_type_counts));
     return ERROR_SUCCESS;
 }
 

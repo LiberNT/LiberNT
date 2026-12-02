@@ -27,6 +27,8 @@ BOOLEAN IpWorkItemQueued = FALSE;
 
 IP_PROTOCOL_HANDLER ProtocolTable[IP_PROTOCOL_TABLE_SIZE];
 
+VOID DefaultProtocolHandler(PIP_INTERFACE Interface, PIP_PACKET IPPacket);
+
 ULONG IpTimerExpirations;
 
 VOID
@@ -175,6 +177,7 @@ VOID IPDispatchProtocol(
  */
 {
     UINT Protocol;
+    IP_PROTOCOL_HANDLER Handler;
     IP_ADDRESS SrcAddress;
 
     switch (IPPacket->Type) {
@@ -193,11 +196,16 @@ VOID IPDispatchProtocol(
 
     NBResetNeighborTimeout(&SrcAddress);
 
-    if (Protocol < IP_PROTOCOL_TABLE_SIZE)
+    if (Protocol >= IP_PROTOCOL_TABLE_SIZE)
     {
-       /* Call the appropriate protocol handler */
-       (*ProtocolTable[Protocol])(Interface, IPPacket);
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inunknownprotos);
+        return;
     }
+
+    Handler = ProtocolTable[Protocol];
+    if (Handler != DefaultProtocolHandler)
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_indelivers);
+    Handler(Interface, IPPacket);
 }
 
 
@@ -389,7 +397,12 @@ VOID DefaultProtocolHandler(
  */
 {
     if (RawIpReceive(Interface, IPPacket))
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_indelivers);
         return;
+    }
+
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_inunknownprotos);
 
     TI_DbgPrint(MID_TRACE, ("[IF %x] Packet of unknown Internet protocol "
 			    "discarded.\n", Interface));

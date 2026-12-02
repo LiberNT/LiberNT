@@ -42,9 +42,11 @@ LibIP6FlushPaths(VOID);
 #include <tcpioctl.h>
 /* FIXME */
 #define DWORD ULONG
+#define BYTE UCHAR
 #include <in6addr.h>
 #include <tcpmib.h>
 #include <udpmib.h>
+#include <ipmib.h>
 
 #define MAX_PHYSADDR_LEN 8
 #define MAX_IFDESCR_LEN  256
@@ -156,6 +158,15 @@ TDI_STATUS InfoTdiQueryGetIPSnmpInfo( TDIEntityID ID,
                                       PIP_INTERFACE IF,
 				      PNDIS_BUFFER Buffer,
 				      PUINT BufferSize );
+
+TDI_STATUS InfoTdiQueryGetIcmpStats( PNDIS_BUFFER Buffer,
+                                     PUINT BufferSize );
+
+/* System-wide IPv4 counters, updated on the send and receive paths. */
+extern IPSNMPInfo IPSnmpStats;
+extern MIB_ICMP_EX IcmpSnmpStats;
+
+#define TCPIP_STATS_INC(Field) (void)InterlockedIncrement((PLONG)&(Field))
 
 TDI_STATUS InfoTdiQueryGetRouteTable( PIP_INTERFACE IF,
                                       PNDIS_BUFFER Buffer,

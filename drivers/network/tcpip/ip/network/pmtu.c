@@ -420,7 +420,10 @@ VOID ICMPSendDestinationUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket
 
     NCE = RouteGetRouteToDestination(&IPPacket->SrcAddr);
     if (!NCE)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         return;
+    }
 
     Message = ExAllocatePoolZero(NonPagedPool, DataSize, PMTU_TAG);
     if (!Message)

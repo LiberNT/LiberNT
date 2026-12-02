@@ -605,6 +605,8 @@ static NTSTATUS UDPSendToAddress(
         if (!NT_SUCCESS(Status))
         {
             UnlockObject(AddrFile);
+            if (Status == STATUS_NETWORK_UNREACHABLE)
+                TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             return Status;
         }
     }
@@ -616,6 +618,7 @@ static NTSTATUS UDPSendToAddress(
         if (!NCE)
         {
             UnlockObject(AddrFile);
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             return STATUS_NETWORK_UNREACHABLE;
         }
         if (AddrIsUnspecified(&LocalAddress)) GetInterfaceSourceAddress(NCE->Interface, &RemoteAddress, &NCE->Address, &LocalAddress);
@@ -642,6 +645,7 @@ static NTSTATUS UDPSendToAddress(
          */
         if(!(NCE = RouteGetRouteToDestination( &RemoteAddress ))) {
             UnlockObject(AddrFile);
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             return STATUS_NETWORK_UNREACHABLE;
         }
 
@@ -660,6 +664,7 @@ static NTSTATUS UDPSendToAddress(
         IPDereferenceInterface(Interface);
         if (!NCE) {
             UnlockObject(AddrFile);
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
             return STATUS_NETWORK_UNREACHABLE;
         }
     }

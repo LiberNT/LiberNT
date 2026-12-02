@@ -45,9 +45,6 @@ NTSTATUS ICMPSendDatagram(
  *     Status of operation
  */
 {
-    TI_DbgPrint(DEBUG_ICMP, ("Sending ICMP datagram (0x%x)\n", AddrFile));
-
-    /* just forward the call to RawIP handler */
     return RawIPSendDatagram(AddrFile, ConnInfo, BufferData, DataSize, DataUsed);
 }
 
@@ -65,22 +62,28 @@ VOID ICMPReceive(
     PICMP_HEADER ICMPHeader = (PICMP_HEADER)IPPacket->Data;
     UINT32 DataSize = IPPacket->TotalSize - IPPacket->HeaderSize;
 
-    TI_DbgPrint(DEBUG_ICMP, ("ICMPReceive: Size (%d) HeaderSize (%d) Type (%d) Code (%d) Checksum (0x%x)\n",
-        IPPacket->TotalSize, IPPacket->HeaderSize, ICMPHeader->Type, ICMPHeader->Code, ICMPHeader->Checksum));
+    TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.dwMsgs);
 
     /* Discard too short packets */
     if (DataSize < sizeof(ICMP_HEADER))
     {
         TI_DbgPrint(DEBUG_ICMP, ("Packet doesn't fit ICMP header. Discarded\n"));
+        TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.dwErrors);
         return;
     }
+
+    TI_DbgPrint(DEBUG_ICMP, ("ICMPReceive: Size (%d) HeaderSize (%d) Type (%d) Code (%d) Checksum (0x%x)\n",
+        IPPacket->TotalSize, IPPacket->HeaderSize, ICMPHeader->Type, ICMPHeader->Code, ICMPHeader->Checksum));
 
     /* Discard packets with bad checksum */
     if (!IPv4CorrectChecksum(IPPacket->Data, DataSize))
     {
         TI_DbgPrint(DEBUG_ICMP, ("Bad ICMP checksum. Packet discarded\n"));
+        TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.dwErrors);
         return;
     }
+
+    TCPIP_STATS_INC(IcmpSnmpStats.icmpInStats.rgdwTypeCount[ICMPHeader->Type]);
 
     RawIpReceive(Interface, IPPacket);
 
@@ -135,6 +138,7 @@ VOID ICMPReply(
     NCE = RouteGetRouteToDestination(&IPPacket->SrcAddr);
     if (!NCE)
     {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         return;
     }
 

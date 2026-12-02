@@ -411,6 +411,16 @@ static TDI_STATUS InfoTdiQueryInformationExForEntity(
 
                  return InfoTdiQueryGetIFInfo(Context, Buffer, BufferSize);
 
+              case ICMP_MIB_STATS_ID:
+                 if (ID->toi_type != INFO_TYPE_PROVIDER)
+                     return TDI_INVALID_PARAMETER;
+
+                 if (ID->toi_entity.tei_entity == CL_NL_ENTITY ||
+                     ID->toi_entity.tei_entity == CO_NL_ENTITY)
+                     return InfoTdiQueryGetIcmpStats(Buffer, BufferSize);
+                 else
+                     return TDI_INVALID_PARAMETER;
+
               default:
                  return TDI_INVALID_REQUEST;
            }

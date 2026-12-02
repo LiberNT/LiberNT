@@ -93,6 +93,7 @@ typedef struct _IP_PACKET {
     BOOLEAN WfpAccepted;
 } IP_PACKET, *PIP_PACKET;
 
+#define IP_PACKET_FLAG_FORWARDED 0x02   /* Transit datagram */
 #define IP_PACKET_FLAG_RAW      0x01    /* Raw IP packet */
 
 

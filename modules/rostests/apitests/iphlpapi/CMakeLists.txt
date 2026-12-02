@@ -12,6 +12,7 @@ list(APPEND SOURCE
     GetOwnerModuleFromUdpEntry.c
     GetTcpStatistics.c
     GetUdpStatistics.c
+    IpIcmpStatistics.c
     IcmpEchoTimeChange.c
     icmp.c
     icmp_echo.c

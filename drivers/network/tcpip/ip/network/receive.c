@@ -329,6 +329,8 @@ VOID ProcessFragment(
 
   /* FIXME: Assume IPv4 */
 
+  TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmreqds);
+
   IPv4Header = (PIPv4_HEADER)IPPacket->Header;
   FragFirst = (WN2H(IPv4Header->FlagsFragOfs) & IPv4_FRAGOFS_MASK) << 3;
   MoreFragments = (WN2H(IPv4Header->FlagsFragOfs) & IPv4_MF_MASK) > 0;
@@ -336,10 +338,16 @@ VOID ProcessFragment(
   FragEnd = FragFirst + FragSize;
 
   if (MoreFragments && (FragSize == 0 || (FragSize & 7)))
+  {
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       return;
+  }
 
   if (IPPacket->HeaderSize + FragEnd > 65535)
+  {
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       return;
+  }
 
   /* Check if we already have an reassembly structure for this datagram */
   IPDR = GetReassemblyInfo(IPPacket, &OldIrql);
@@ -353,8 +361,11 @@ VOID ProcessFragment(
     /* We don't have a reassembly structure, create one */
     NewIPDR = ExAllocateFromNPagedLookasideList(&IPDRList);
     if (!NewIPDR)
+    {
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       /* We don't have the resources to process this packet, discard it */
       return;
+    }
 
     RtlZeroMemory(NewIPDR, sizeof(*NewIPDR));
 
@@ -365,6 +376,7 @@ VOID ProcessFragment(
     if (!Hole) {
       /* We don't have the resources to process this packet, discard it */
       ExFreeToNPagedLookasideList(&IPDRList, NewIPDR);
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       return;
     }
     AddrInitIPv4(&NewIPDR->SrcAddr, IPv4Header->SrcAddr);
@@ -559,8 +571,13 @@ VOID ProcessFragment(
     DereferenceIPDR(IPDR);
 
     if (!Success)
+    {
       /* Not enough free resources, discard the packet */
+      TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
       return;
+    }
+
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmoks);
 
     DISPLAY_IP_PACKET(&Datagram);
 
@@ -583,6 +600,7 @@ Discard:
   TcpipReleaseSpinLock(&IPDR->Lock, OldIrql);
   RemoveIPDR(IPDR);
   DereferenceIPDR(IPDR);
+  TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
 }
 
 
@@ -652,6 +670,7 @@ VOID IPDatagramReassemblyTimeout(
            CurrentIPDR->Removed = TRUE;
            TcpipReleaseSpinLockFromDpcLevel(&CurrentIPDR->Lock);
            InsertTailList(&RemovedList, CurrentEntry);
+           TCPIP_STATS_INC(IPSnmpStats.ipsi_reasmfails);
        }
        else
        {
@@ -682,9 +701,13 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     if (((PIPv4_HEADER)IPPacket->Header)->Ttl <= 1 || IPPacket->TotalSize < IPPacket->HeaderSize)
         return;
 
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_forwdatagrams);
     NCE = RouteGetRouteToDestination(&IPPacket->DstAddr);
     if (!NCE)
+    {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_outnoroutes);
         return;
+    }
     if (NCE->Interface == IF || !NCE->Interface->Forwarding)
     {
         NBDereferenceNeighbor(NCE);
@@ -716,7 +739,7 @@ VOID IPv4Forward(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     NewPacket.Data = Buffer + IPPacket->HeaderSize;
     NewPacket.SrcAddr = IPPacket->SrcAddr;
     NewPacket.DstAddr = IPPacket->DstAddr;
-    NewPacket.Flags |= IP_PACKET_FLAG_RAW;
+    NewPacket.Flags |= IP_PACKET_FLAG_RAW | IP_PACKET_FLAG_FORWARDED;
 
     IPSendDatagram(&NewPacket, NCE);
     NBDereferenceNeighbor(NCE);
@@ -761,6 +784,8 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     USHORT FragmentOffset;
     BOOLEAN Forward;
 
+    TCPIP_STATS_INC(IPSnmpStats.ipsi_inreceives);
+
     AvailableSize = IPPacket->TotalSize >= IPPacket->Position ?
                     IPPacket->TotalSize - IPPacket->Position : 0;
     /* Read in the first IP header byte for size information */
@@ -772,6 +797,7 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     {
         TI_DbgPrint(MIN_TRACE, ("Failed to copy in first byte\n"));
         /* Discard packet */
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return;
     }
 
@@ -783,6 +809,7 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
         TI_DbgPrint(MIN_TRACE, ("Datagram received with incorrect header size (%d).\n",
 	      IPPacket->HeaderSize));
         /* Discard packet */
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return;
     }
 
@@ -794,6 +821,7 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     {
         TI_DbgPrint(MIN_TRACE, ("No resources to allocate header\n"));
         /* Discard packet */
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_indiscards);
         return;
     }
 
@@ -807,12 +835,14 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     {
         TI_DbgPrint(MIN_TRACE, ("Failed to copy in header\n"));
         /* Discard packet */
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return;
     }
 
     /* Checksum IPv4 header */
     if (!IPv4CorrectChecksum(IPPacket->Header, IPPacket->HeaderSize)) {
         /* Discard packet */
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return;
     }
 
@@ -821,6 +851,7 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
     if (IPPacket->TotalSize < IPPacket->HeaderSize ||
         IPPacket->TotalSize > AvailableSize)
     {
+        TCPIP_STATS_INC(IPSnmpStats.ipsi_inhdrerrors);
         return;
     }
 
@@ -831,7 +862,10 @@ VOID IPv4Receive(PIP_INTERFACE IF, PIP_PACKET IPPacket)
         (Forward || !IPv4IsDhcpClientDatagram(IPPacket)))
     {
         if (!Forward)
+        {
+            TCPIP_STATS_INC(IPSnmpStats.ipsi_inaddrerrors);
             return;
+        }
         if ((WN2H(((PIPv4_HEADER)IPPacket->Header)->FlagsFragOfs) & (IPv4_FRAGOFS_MASK | IPv4_MF_MASK)) == 0)
         {
             PacketData = NULL;
