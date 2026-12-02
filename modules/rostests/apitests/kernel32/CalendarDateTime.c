@@ -641,6 +641,58 @@ START_TEST(CalendarInfoOutput)
     }
 }
 
+START_TEST(LocalFileTimeConversion)
+{
+    static const LONGLONG Times[] = {0x01d0000000000010LL, 0x01d00000fffffff0LL};
+    TIME_ZONE_INFORMATION Zone;
+    DWORD ZoneId;
+    LONGLONG Bias;
+
+    ZoneId = GetTimeZoneInformation(&Zone);
+    if (ZoneId == TIME_ZONE_ID_INVALID)
+    {
+        skip("Current time zone is unavailable\n");
+        return;
+    }
+
+    Bias = Zone.Bias;
+    if (ZoneId == TIME_ZONE_ID_STANDARD)
+        Bias += Zone.StandardBias;
+    else if (ZoneId == TIME_ZONE_ID_DAYLIGHT)
+        Bias += Zone.DaylightBias;
+    Bias *= 600000000LL;
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Times); ++Index)
+    {
+        ULARGE_INTEGER UtcTicks, LocalTicks;
+        FILETIME Utc, Local, Result = {0};
+        BOOL Success;
+
+        UtcTicks.QuadPart = Times[Index];
+        LocalTicks.QuadPart = Times[Index] - Bias;
+        Utc.dwLowDateTime = UtcTicks.LowPart;
+        Utc.dwHighDateTime = UtcTicks.HighPart;
+        Local.dwLowDateTime = LocalTicks.LowPart;
+        Local.dwHighDateTime = LocalTicks.HighPart;
+
+        Success = FileTimeToLocalFileTime(&Utc, &Result);
+        ok(Success && Result.dwLowDateTime == Local.dwLowDateTime &&
+           Result.dwHighDateTime == Local.dwHighDateTime,
+           "Case %u: UTC to local returned %d and %08lx%08lx, expected %08lx%08lx\n",
+           Index, Success, Result.dwHighDateTime, Result.dwLowDateTime,
+           Local.dwHighDateTime, Local.dwLowDateTime);
+
+        Result.dwLowDateTime = 0;
+        Result.dwHighDateTime = 0;
+        Success = LocalFileTimeToFileTime(&Local, &Result);
+        ok(Success && Result.dwLowDateTime == Utc.dwLowDateTime &&
+           Result.dwHighDateTime == Utc.dwHighDateTime,
+           "Case %u: local to UTC returned %d and %08lx%08lx, expected %08lx%08lx\n",
+           Index, Success, Result.dwHighDateTime, Result.dwLowDateTime,
+           Utc.dwHighDateTime, Utc.dwLowDateTime);
+    }
+}
+
 START_TEST(FileTimeOrdering)
 {
     static const struct

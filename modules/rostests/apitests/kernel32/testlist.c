@@ -251,6 +251,7 @@ extern void func_ThreadPreferredUILanguages(void);
 extern void func_TimeZoneKeepsTime(void);
 extern void func_FileTimeOrdering(void);
 extern void func_CalendarInfoOutput(void);
+extern void func_LocalFileTimeConversion(void);
 extern void func_ProcessPowerThrottling(void);
 extern void func_TransactedFileApis(void);
 extern void func_ProcessorEfficiency(void);
@@ -535,6 +536,7 @@ const struct test winetest_testlist[] =
     { "TimeZoneKeepsTime",           func_TimeZoneKeepsTime },
     { "FileTimeOrdering",             func_FileTimeOrdering },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
+    { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
     { "ProcessPowerThrottling",      func_ProcessPowerThrottling },
     { "TransactedFileApis",          func_TransactedFileApis },
     { "ProcessorEfficiency",         func_ProcessorEfficiency },
