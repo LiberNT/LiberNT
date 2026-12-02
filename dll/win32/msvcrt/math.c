@@ -1916,14 +1916,13 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
     char *result;
 
     if (!MSVCRT_CHECK_PMT(buffer != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(length != 0)) return EINVAL;
+
+    buffer[0] = '\0';
     if (!MSVCRT_CHECK_PMT(decpt != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(sign != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT_ERR( length > 2, ERANGE )) return ERANGE;
-#ifdef __REACTOS__
-    if (!MSVCRT_CHECK_PMT_ERR(ndigits < 0 || (size_t)ndigits < length - 1, ERANGE )) return ERANGE;
-#else
-    if (!MSVCRT_CHECK_PMT_ERR(ndigits < (int)length - 1, ERANGE )) return ERANGE;
-#endif
+    if (!MSVCRT_CHECK_PMT_ERR((size_t)(ndigits > 0 ? ndigits : 0) + 2 <= length, ERANGE))
+        return ERANGE;
 
     /* handle cases with zero ndigits or less */
     prec = ndigits;
@@ -1975,6 +1974,7 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
         result[ 0] = '\0';
     }
     memcpy( buffer, result, max(ndigits + 1, 1) );
+    buffer[(ndigits > 0 ? (size_t)ndigits : 0) + 1] = '\0';
     free( result );
     return 0;
 }
