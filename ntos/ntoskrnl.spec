@@ -3391,28 +3391,28 @@
 @ stdcall ZwTraceControl(long ptr long ptr long ptr)
 @ stdcall -version=0x602+ -arch=win64 ZwUpdateWnfStateData(ptr ptr long ptr ptr long long)
 @ stdcall -arch=arm64 ZwWaitForAlertByThreadId(ptr ptr)
-@ stub -arch=win64 _makepath_s
+@ cdecl -arch=win64 _makepath_s()
 @ cdecl _snprintf_s()
-@ stub -arch=win64 _snscanf_s
+@ cdecl -arch=win64 _snscanf_s()
 @ cdecl _snwprintf_s()
 @ cdecl _snwscanf_s()
-@ stub -arch=win64 _splitpath_s
-@ stub -arch=win64 _strnset_s
-@ stub -arch=win64 _strset_s
-@ stub -arch=win64 _strtoui64
-@ stub -arch=win64 _ultoa_s
+@ cdecl -arch=win64 _splitpath_s()
+@ cdecl -arch=win64 _strnset_s()
+@ cdecl -arch=win64 _strset_s()
+@ cdecl -arch=win64 _strtoui64()
+@ cdecl -arch=win64 _ultoa_s()
 @ cdecl _ultow_s()
 @ cdecl _vsnprintf_s()
 @ cdecl _vsnwprintf_s()
 @ cdecl _wcslwr_s()
 @ cdecl _wcsnset_s()
-@ stub -arch=win64 _wcsset_s
-@ stub -arch=win64 _wmakepath_s
+@ cdecl -arch=win64 _wcsset_s()
+@ cdecl -arch=win64 _wmakepath_s()
 @ cdecl _wsplitpath_s()
 @ cdecl bsearch_s()
 @ cdecl memcpy_s()
 @ cdecl memmove_s()
-@ stub -arch=win64 qsort_s
+@ cdecl -arch=win64 qsort_s()
 @ cdecl sprintf_s()
 @ cdecl sscanf_s()
 @ cdecl strcat_s()
