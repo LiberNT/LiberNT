@@ -257,7 +257,7 @@ ExpWriteProcessInformation(
     Info->BasePriority = Process->Pcb.BasePriority;
     Info->PageDirectoryBase = Process->Pcb.DirectoryTableBase;
     Info->NumberOfThreadsHighWatermark = ThreadCount;
-    Info->HardFaultCount = 0;
+    Info->HardFaultCount = Vm->HardFaultCount;
     Info->WorkingSetPrivateSize.QuadPart =
         (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 
@@ -266,13 +266,13 @@ ExpWriteProcessInformation(
     Info->PageFaultCount = Vm->PageFaultCount;
     Info->PeakWorkingSetSize = (SIZE_T)Vm->PeakWorkingSetSize << PAGE_SHIFT;
     Info->WorkingSetSize = (SIZE_T)Vm->WorkingSetSize << PAGE_SHIFT;
-    Info->QuotaPeakPagedPoolUsage = 0;
-    Info->QuotaPagedPoolUsage = 0;
-    Info->QuotaPeakNonPagedPoolUsage = 0;
-    Info->QuotaNonPagedPoolUsage = 0;
+    Info->QuotaPeakPagedPoolUsage = Process->ProcessQuotaPeak[1];
+    Info->QuotaPagedPoolUsage = Process->ProcessQuotaUsage[1];
+    Info->QuotaPeakNonPagedPoolUsage = Process->ProcessQuotaPeak[0];
+    Info->QuotaNonPagedPoolUsage = Process->ProcessQuotaUsage[0];
     Info->PagefileUsage = Process->CommitCharge << PAGE_SHIFT;
-    Info->PeakPagefileUsage = Info->PagefileUsage;
-    Info->PrivatePageCount = Process->CommitCharge;
+    Info->PeakPagefileUsage = Process->CommitChargePeak << PAGE_SHIFT;
+    Info->PrivatePageCount = Process->CommitCharge << PAGE_SHIFT;
 
     Info->ReadOperationCount = Process->ReadOperationCount;
     Info->WriteOperationCount = Process->WriteOperationCount;

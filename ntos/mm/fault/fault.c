@@ -448,6 +448,7 @@ RetryPage:
         MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
         MI_RW_RELEASE_SHARED(&Space->Lock);
 
+        MI_ATOMIC_ADD64(&Space->HardFaults, 1);
         Status = MiSegmentFaultIn(Segment, Page, MI_FAULT_READ_AHEAD());
         MiSegmentDereference(Segment);
         if (!NT_SUCCESS(Status))
@@ -656,6 +657,7 @@ RetryPage:
                 System->Pfn.Pfn[Frame].OriginalPte = MiSoftMake(MiSoftDemandZero, Protection, 0);
             }
             MI_ATOMIC_ADD64(&Space->PageFileFaults, 1);
+            MI_ATOMIC_ADD64(&Space->HardFaults, 1);
             break;
         }
 

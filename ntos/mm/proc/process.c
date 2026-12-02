@@ -335,6 +335,7 @@ MiProcessQueryCounters(
     Counters->PageFaultCount = (ULONG64)MI_ATOMIC_READ64(&Process->Space.Faults);
     Counters->WorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->Space.ResidentPages) << PAGE_SHIFT;
     Counters->PrivateWorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->Space.ResidentPrivatePages) << PAGE_SHIFT;
+    Counters->HardFaultCount = (ULONG64)MI_ATOMIC_READ64(&Process->Space.HardFaults);
     Counters->PeakWorkingSetSize = (ULONG64)MI_ATOMIC_READ64(&Process->PeakWorkingSet) << PAGE_SHIFT;
     Counters->PagefileUsage = (ULONG64)MI_ATOMIC_READ64(&Process->Space.CommittedPages) << PAGE_SHIFT;
     Counters->PeakPagefileUsage = (ULONG64)MI_ATOMIC_READ64(&Process->PeakCommit) << PAGE_SHIFT;

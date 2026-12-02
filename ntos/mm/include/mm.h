@@ -110,6 +110,7 @@ typedef struct _MI_ADDRESS_SPACE
     volatile LONG64 DemandZeroFaults;
     volatile LONG64 TransitionFaults;
     volatile LONG64 PrivatePages;
+    volatile LONG64 HardFaults;
     volatile LONG64 LargePages;
     volatile LONG64 AwePages;
     volatile LONG64 PageFileFaults;
