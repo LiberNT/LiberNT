@@ -15,6 +15,7 @@
 #define REMOTE_CONSOLE_ASK        4
 #define REMOTE_CONSOLE_LEAVE      5
 #define REMOTE_CONSOLE_END        6
+#define REMOTE_CONSOLE_BUSY       7
 
 #define REMOTE_CONSOLE_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\RemoteSessions"
 

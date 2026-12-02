@@ -48,6 +48,9 @@ struct AGENT
     volatile LONG DropInfo;
     volatile LONG Ending;
     volatile LONG Busy;
+    volatile LONG SigningIn;
+    volatile LONG BusySince;
+    BOOL Question;
 };
 
 static BROKER_LOG Log;
@@ -61,6 +64,8 @@ static DWORD ConsoleSession;
 static AGENT *Agents[MAX_AGENTS];
 static LONG NextDisplay, NextOwner;
 static HANDLE ConsoleWinlogon;
+
+static void SetNotice(AGENT *agent, UINT32 type, UINT32 data);
 
 static AGENT *NewAgent(DWORD session, BOOL console)
 {
@@ -186,7 +191,7 @@ static BOOL WaitForWinlogon(AGENT *agent)
     return FALSE;
 }
 
-static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user)
+static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user, BOOL question)
 {
     static const WCHAR hardwareIds[] = L"RdpVdd_RemoteDisplay\0";
     SW_DEVICE_CREATE_INFO info = {sizeof(info)};
@@ -274,6 +279,7 @@ static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user)
     }
     CopySid(sizeof(agent->Sid), agent->Sid, (PSID)sid);
     lstrcpynW(agent->User, user, ARRAYSIZE(agent->User));
+    agent->Question = question;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !slot; ++i)
         if (!Agents[i]) slot = &Agents[i];
@@ -309,7 +315,8 @@ static AGENT *FindSession(const BYTE *sid)
     DWORD i;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
-        if (Agents[i] && !Agents[i]->Ending && SessionBelongsTo(Agents[i], sid)) agent = Agents[i];
+        if (Agents[i] && !Agents[i]->Ending && !Agents[i]->Question && SessionBelongsTo(Agents[i], sid))
+            agent = Agents[i];
     if (!agent && ConsoleSession != 0 && SessionUserSid(ConsoleSession, consoleUser) &&
         EqualSid(consoleUser, (PSID)sid))
     {
@@ -369,18 +376,9 @@ static BOOL RunAgent(AGENT *agent)
     return TRUE;
 }
 
-AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
+static AGENT *ConnectAgent(AGENT *agent, const WCHAR *user)
 {
-    AGENT *agent;
     BOOL running;
-    agent = FindSession(sid);
-    if (!agent)
-    {
-        EnterCriticalSection(&StartLock);
-        agent = FindSession(sid);
-        if (!agent) agent = StartNewSession(sid, user);
-        LeaveCriticalSection(&StartLock);
-    }
     if (!agent) return NULL;
     EnterCriticalSection(&agent->Lock);
     ++agent->Connections;
@@ -393,6 +391,26 @@ AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
     }
     BrokerDisconnect(agent);
     return NULL;
+}
+
+AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
+{
+    AGENT *agent = FindSession(sid);
+    if (!agent)
+    {
+        EnterCriticalSection(&StartLock);
+        agent = FindSession(sid);
+        if (!agent) agent = StartNewSession(sid, user, FALSE);
+        LeaveCriticalSection(&StartLock);
+    }
+    return ConnectAgent(agent, user);
+}
+
+AGENT *BrokerConnectQuestion(const BYTE *sid, const WCHAR *user, UINT32 notice, UINT32 data)
+{
+    AGENT *agent = StartNewSession(sid, user, TRUE);
+    if (agent) SetNotice(agent, notice, data);
+    return ConnectAgent(agent, user);
 }
 
 void BrokerDisconnect(AGENT *agent)
@@ -425,9 +443,9 @@ static LONG TakeOver(AGENT *agent, UINT32 info)
     return owner;
 }
 
-LONG AgentTakeOver(AGENT *agent)
+LONG AgentTakeOver(AGENT *agent, UINT32 info)
 {
-    return TakeOver(agent, AGENT_DROP_SUPERSEDED);
+    return TakeOver(agent, info);
 }
 
 static void SetNotice(AGENT *agent, UINT32 type, UINT32 data)
@@ -445,7 +463,33 @@ BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data)
 
 BOOL AgentBusy(AGENT *agent)
 {
-    return InterlockedCompareExchange(&agent->Busy, 0, 0) != 0;
+    return InterlockedCompareExchange(&agent->Busy, 0, 0) || InterlockedCompareExchange(&agent->SigningIn, 0, 0);
+}
+
+ULONG AgentBusyMinutes(AGENT *agent)
+{
+    return (GetTickCount() - (DWORD)InterlockedCompareExchange(&agent->BusySince, 0, 0)) / 60000;
+}
+
+BOOL AgentSignInBegin(AGENT *agent)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    if (agent->Console || agent->Question || SessionUserSid(agent->Session, sid)) return FALSE;
+    if (InterlockedIncrement(&agent->SigningIn) == 1 && !InterlockedCompareExchange(&agent->Busy, 0, 0))
+        InterlockedExchange(&agent->BusySince, (LONG)GetTickCount());
+    return TRUE;
+}
+
+void AgentSignInEnd(AGENT *agent, BOOL began)
+{
+    if (began) InterlockedDecrement(&agent->SigningIn);
+}
+
+void AgentEndQuestion(AGENT *agent, UINT32 notice, UINT32 data, UINT32 info)
+{
+    assert(agent->Question);
+    if (notice) SetNotice(agent, notice, data);
+    TakeOver(agent, info);
 }
 
 UINT32 AgentDropInfo(AGENT *agent)
@@ -614,7 +658,8 @@ static AGENT *ContendingAgent(DWORD session, const BYTE *sid)
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
     {
-        if (!Agents[i] || Agents[i]->Ending || Agents[i]->Session == session || SessionBelongsTo(Agents[i], sid))
+        if (!Agents[i] || Agents[i]->Ending || Agents[i]->Question || Agents[i]->Session == session ||
+            SessionBelongsTo(Agents[i], sid))
             continue;
         EnterCriticalSection(&Agents[i]->Lock);
         connections = Agents[i]->Connections;
@@ -681,7 +726,8 @@ static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     NTSTATUS status;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
-        if (Agents[i] && Agents[i]->Session != message->Session && SessionBelongsTo(Agents[i], message->Sid))
+        if (Agents[i] && !Agents[i]->Question && Agents[i]->Session != message->Session &&
+            SessionBelongsTo(Agents[i], message->Sid))
             agent = Agents[i];
     if (agent) InterlockedIncrement(&agent->References);
     LeaveCriticalSection(&TableLock);
@@ -697,7 +743,7 @@ static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     if (!agent) return;
 
     Log("The user of session %lu signed in at console session %lu", agent->Session, message->Session);
-    AgentTakeOver(agent);
+    AgentTakeOver(agent, AGENT_DROP_SUPERSEDED);
     WaitForClientsToLeave(agent);
     if (winlogon)
     {
@@ -725,6 +771,8 @@ static void RemoteSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         caller = CallerAgent(message->Session);
         if (caller)
         {
+            if (!InterlockedCompareExchange(&caller->SigningIn, 0, 0))
+                InterlockedExchange(&caller->BusySince, (LONG)GetTickCount());
             InterlockedExchange(&caller->Busy, TRUE);
             SetNotice(caller, message->Notice, message->NoticeData);
             ReleaseAgent(caller);
@@ -757,7 +805,7 @@ static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         }
         else if (message->Status == ERROR_SUCCESS)
         {
-            AgentTakeOver(agent);
+            AgentTakeOver(agent, AGENT_DROP_SUPERSEDED);
             WaitForClientsToLeave(agent);
         }
         else if ((caller = CallerAgent(message->Session)) != NULL)

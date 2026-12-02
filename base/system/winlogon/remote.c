@@ -34,6 +34,7 @@ static WCHAR RemoteLogonDomain[256];
 static WCHAR RemoteLogonPassword[256];
 static BOOL RemoteContention;
 static BOOL RemoteContentionLogon;
+static BOOL RemoteBusyQuestion;
 static ULONG RemoteContentionConnection;
 static UCHAR RemoteContentionSid[SECURITY_MAX_SID_SIZE];
 static WCHAR RemoteContentionUser[514];
@@ -564,6 +565,24 @@ HandleRemoteLogonDone(
     }
 }
 
+static
+DWORD
+AskSessionBusy(
+    _In_ PWLSESSION Session,
+    _In_ PREMOTE_CONSOLE_MESSAGE Message)
+{
+    WCHAR Minutes[16];
+    INT Answer;
+
+    if (Session->LogonState != STATE_LOGGED_OFF || RemoteConnected || !RemoteOnlySession())
+        return ERROR_INVALID_STATE;
+    RemoteBusyQuestion = TRUE;
+    StringCchPrintfW(Minutes, ARRAYSIZE(Minutes), L"%lu", Message->Status);
+    Answer = AskOnDesktop(NULL, IDS_SESSION_BUSY, IDS_CONSOLE_CONTENTION_TITLE, Minutes,
+                          MB_YESNO | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST, 30000);
+    return Answer == IDYES ? ERROR_SUCCESS : Answer == IDNO ? ERROR_CANCELLED : ERROR_TIMEOUT;
+}
+
 LRESULT
 HandleRemoteConsoleMessage(
     _In_ PWLSESSION Session,
@@ -579,6 +598,8 @@ HandleRemoteConsoleMessage(
             return AttachUserSession(Session);
         case REMOTE_CONSOLE_LEAVE:
             return LeaveConsole(Session);
+        case REMOTE_CONSOLE_BUSY:
+            return AskSessionBusy(Session, Message);
         default:
             return ERROR_INVALID_FUNCTION;
     }
@@ -684,6 +705,8 @@ RemoteConsoleThread(
                 Message.Code = REMOTE_CONSOLE_DISCONNECT;
                 SendMessageW(Session->SASWindow, WLX_WM_REMOTE_CONSOLE, 0, (LPARAM)&Message);
             }
+            if (RemoteBusyQuestion)
+                PostMessageW(Session->SASWindow, WLX_WM_REMOTE_END, 0, 0);
         }
         if (!DisconnectNamedPipe(Pipe) && GetLastError() != ERROR_PIPE_NOT_CONNECTED)
         {
