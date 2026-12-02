@@ -1104,7 +1104,12 @@ ThemeDrawCaptionButton(PDRAW_CONTEXT pcontext,
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId],
                                     ThemeDarkCaptionColor(pcontext->Active), TRUE, ThemeCaptionDpi(pcontext));
-    else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background))
+    else if (ThemeUseCaptionGlyphs(pcontext->theme, iPartId, iStateId, &background) ||
+             (iPartId == WP_CLOSEBUTTON &&
+              !IsRectEmpty(&pwndData->rcCaptionButtons[HELPBUTTON]) &&
+              ThemeHasCompositedFrame() &&
+              !ThemeCaptionIsLight(pcontext->theme) &&
+              SUCCEEDED(GetThemeColor(pcontext->theme, WP_CAPTION, FS_ACTIVE, TMT_FILLCOLORHINT, &background))))
         ThemeDrawCaptionGlyphButton(pcontext, buttonId, iStateId,
                                     &pwndData->rcCaptionButtons[buttonId], background, FALSE,
                                     ThemeCaptionDpi(pcontext));
