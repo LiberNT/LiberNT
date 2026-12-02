@@ -787,6 +787,10 @@ IopVerifyDiskSignature(
     _In_ PARC_DISK_SIGNATURE ArcDiskSignature,
     _Out_ PULONG Signature);
 
+CODE_SEG("INIT")
+VOID
+IopEnableBootDriverDisplay(VOID);
+
 VOID
 IopBootLog(
     _In_ PUNICODE_STRING DriverName,
