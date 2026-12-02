@@ -454,6 +454,31 @@ static void test_PathMakePretty(void)
    ok (strcmp(buff, "Test") == 0,  "PathMakePretty: 1st char lowercased %s\n", buff);
 }
 
+static void test_PathFindFileName(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        unsigned int index;
+    } cases[] =
+    {
+        {"note.txt", L"note.txt", 0},
+        {"dir\\x.txt", L"dir\\x.txt", 4},
+        {"C:\\x.txt", L"C:\\x.txt", 3},
+        {"C:\\d\\x", L"C:\\d\\x", 5},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathFindFileNameA(cases[i].ansi) == cases[i].ansi + cases[i].index,
+           "Unexpected PathFindFileNameA result for %s.\n", cases[i].ansi);
+        ok(PathFindFileNameW(cases[i].wide) == cases[i].wide + cases[i].index,
+           "Unexpected PathFindFileNameW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathMatchSpec(void)
 {
     static const char file[] = "c:\\foo\\bar\\filename.ext";
@@ -1820,6 +1845,7 @@ START_TEST(path)
 
     test_PathAddBackslash();
     test_PathMakePretty();
+    test_PathFindFileName();
     test_PathMatchSpec();
 
     test_PathIsValidCharA();
