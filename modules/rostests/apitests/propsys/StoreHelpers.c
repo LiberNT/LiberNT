@@ -363,6 +363,154 @@ static VOID TestNamedStorage(VOID)
     IPropertyStore_Release(Store);
 }
 
+static VOID TestAdapter(VOID)
+{
+    IPropertySetStorage *Sets;
+    IPropertyStorage *Storage;
+    IEnumSTATPROPSETSTG *SetEnum;
+    IEnumSTATPROPSTG *PropEnum;
+    IPropertyStore *Store, *Inner;
+    STATPROPSETSTG SetStat;
+    STATPROPSTG PropStat;
+    PROPVARIANT Value, Values[2];
+    PROPSPEC Specs[2];
+    PROPID Id = 2;
+    LPOLESTR Name = NULL;
+    FILETIME Time = { 0 };
+    BOOL SawSummary = FALSE, SawStorage = FALSE, SawTitle = FALSE, SawAuthor = FALSE;
+    IUnknown *Unknown;
+    ULONG Fetched, Count;
+    DWORD Keys;
+    HRESULT hr;
+
+    PSCreateMemoryPropertyStore(&IID_IPropertyStore, (void **)&Store);
+    PutString(Store, &PKEY_Title, L"t");
+    PutString(Store, &PKEY_Author, L"a");
+    PutNumber(Store, &PKEY_Size, VT_UI8, 5);
+
+    Unknown = (IUnknown *)(ULONG_PTR)0x77;
+    ok(PSCreateAdapterFromPropertyStore(NULL, &IID_IPropertySetStorage, (void **)&Unknown) == E_POINTER &&
+       Unknown == (IUnknown *)(ULONG_PTR)0x77, "NULL store\n");
+    ok(PSCreateAdapterFromPropertyStore(Store, &IID_IPropertyDescription, (void **)&Unknown) == E_NOINTERFACE &&
+       Unknown == NULL, "wrong interface\n");
+    hr = PSCreateAdapterFromPropertyStore(Store, &IID_IPropertySetStorage, (void **)&Sets);
+    ok(hr == S_OK, "create: %lx\n", hr);
+    if (FAILED(hr))
+    {
+        IPropertyStore_Release(Store);
+        return;
+    }
+    hr = IPropertySetStorage_QueryInterface(Sets, &IID_IPropertyStore, (void **)&Inner);
+    ok(hr == S_OK && Inner != Store, "property store: %lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        ok(IPropertyStore_GetCount(Inner, &Keys) == S_OK && Keys == 3, "keys: %lu\n", Keys);
+        IPropertyStore_Release(Inner);
+    }
+    hr = IPropertySetStorage_QueryInterface(Sets, &IID_IPropertyStoreCapabilities, (void **)&Unknown);
+    ok(hr == S_OK, "capabilities: %lx\n", hr);
+    if (SUCCEEDED(hr))
+        IUnknown_Release(Unknown);
+    ok(IPropertySetStorage_QueryInterface(Sets, &IID_IPropertyStorage, (void **)&Unknown) == E_NOINTERFACE,
+       "property storage interface\n");
+
+    hr = IPropertySetStorage_Enum(Sets, &SetEnum);
+    ok(hr == S_OK, "enum sets: %lx\n", hr);
+    for (Count = 0; SUCCEEDED(hr) && IEnumSTATPROPSETSTG_Next(SetEnum, 1, &SetStat, &Fetched) == S_OK; Count++)
+    {
+        SawSummary |= IsEqualGUID(&SetStat.fmtid, &PKEY_Title.fmtid);
+        SawStorage |= IsEqualGUID(&SetStat.fmtid, &PKEY_Size.fmtid);
+        ok(SetStat.grfFlags == 0, "set flags %lx\n", SetStat.grfFlags);
+    }
+    if (SUCCEEDED(hr))
+        IEnumSTATPROPSETSTG_Release(SetEnum);
+    ok(Count == 2 && SawSummary && SawStorage, "sets: %lu\n", Count);
+
+    hr = IPropertySetStorage_Open(Sets, &PKEY_Title.fmtid, STGM_READ | STGM_SHARE_EXCLUSIVE, &Storage);
+    ok(hr == S_OK, "open read only: %lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        Specs[0].ulKind = PRSPEC_PROPID;
+        Specs[0].propid = PKEY_Title.pid;
+        Specs[1].ulKind = PRSPEC_PROPID;
+        Specs[1].propid = 99;
+        hr = IPropertyStorage_ReadMultiple(Storage, 1, Specs, Values);
+        ok(hr == S_OK && IsString(&Values[0], L"t"), "read title: %lx %x\n", hr, Values[0].vt);
+        PropVariantClear(&Values[0]);
+        hr = IPropertyStorage_ReadMultiple(Storage, 2, Specs, Values);
+        ok(hr == S_OK && IsString(&Values[0], L"t") && Values[1].vt == VT_EMPTY, "read title and missing: %lx\n", hr);
+        FreePropVariantArray(2, Values);
+        hr = IPropertyStorage_ReadMultiple(Storage, 1, &Specs[1], Values);
+        ok(hr == S_FALSE && Values[0].vt == VT_EMPTY, "read missing: %lx\n", hr);
+        Specs[1].ulKind = PRSPEC_LPWSTR;
+        Specs[1].lpwstr = (LPOLESTR)L"x";
+        hr = IPropertyStorage_ReadMultiple(Storage, 2, Specs, Values);
+        ok(hr == S_FALSE && Values[0].vt == VT_EMPTY && Values[1].vt == VT_EMPTY, "read with a name: %lx %x\n", hr,
+           Values[0].vt);
+        ok(IPropertyStorage_ReadMultiple(Storage, 0, Specs, Values) == S_FALSE, "read nothing\n");
+        PropVariantInit(&Value);
+        Value.vt = VT_LPWSTR;
+        Value.pwszVal = (LPWSTR)L"new";
+        ok(IPropertyStorage_WriteMultiple(Storage, 1, Specs, &Value, 2) == STG_E_ACCESSDENIED, "write read only\n");
+        ok(IPropertyStorage_Commit(Storage, 0) == S_OK, "commit read only\n");
+        memset(&SetStat, 0x55, sizeof(SetStat));
+        ok(IPropertyStorage_Stat(Storage, &SetStat) == S_OK && IsEqualGUID(&SetStat.fmtid, &PKEY_Title.fmtid) &&
+           IsEqualGUID(&SetStat.clsid, &GUID_NULL) && !SetStat.grfFlags && !SetStat.mtime.dwLowDateTime &&
+           !SetStat.dwOSVersion, "stat\n");
+        hr = IPropertyStorage_Enum(Storage, &PropEnum);
+        ok(hr == S_OK, "enum properties: %lx\n", hr);
+        for (Count = 0; SUCCEEDED(hr) && IEnumSTATPROPSTG_Next(PropEnum, 1, &PropStat, &Fetched) == S_OK; Count++)
+        {
+            SawTitle |= PropStat.propid == PKEY_Title.pid;
+            SawAuthor |= PropStat.propid == PKEY_Author.pid;
+            ok(PropStat.vt == VT_EMPTY && !PropStat.lpwstrName, "property %lu: %x\n", PropStat.propid, PropStat.vt);
+            CoTaskMemFree(PropStat.lpwstrName);
+        }
+        if (SUCCEEDED(hr))
+        {
+            ok(IEnumSTATPROPSTG_Reset(PropEnum) == S_OK, "reset\n");
+            IEnumSTATPROPSTG_Release(PropEnum);
+        }
+        ok(Count == 2 && SawTitle && SawAuthor, "properties: %lu\n", Count);
+        ok(IPropertyStorage_ReadPropertyNames(Storage, 1, &Id, &Name) == E_NOTIMPL, "read names\n");
+        ok(IPropertyStorage_WritePropertyNames(Storage, 1, &Id, &Name) == E_NOTIMPL, "write names\n");
+        ok(IPropertyStorage_DeletePropertyNames(Storage, 1, &Id) == E_NOTIMPL, "delete names\n");
+        ok(IPropertyStorage_Revert(Storage) == E_NOTIMPL, "revert\n");
+        ok(IPropertyStorage_SetTimes(Storage, &Time, &Time, &Time) == E_NOTIMPL, "set times\n");
+        ok(IPropertyStorage_SetClass(Storage, &PKEY_Title.fmtid) == E_NOTIMPL, "set class\n");
+        ok(IPropertyStorage_DeleteMultiple(Storage, 1, Specs) == E_NOTIMPL, "delete\n");
+        IPropertyStorage_Release(Storage);
+    }
+
+    hr = IPropertySetStorage_Open(Sets, &PKEY_Size.fmtid, STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &Storage);
+    ok(hr == S_OK, "open read write: %lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        Specs[0].ulKind = PRSPEC_PROPID;
+        Specs[0].propid = PKEY_Size.pid;
+        PropVariantInit(&Value);
+        Value.vt = VT_I4;
+        Value.lVal = 9;
+        ok(IPropertyStorage_WriteMultiple(Storage, 1, Specs, &Value, 2) == S_OK, "write\n");
+        hr = IPropertyStore_GetValue(Store, &PKEY_Size, &Value);
+        ok(hr == S_OK && Value.vt == VT_I4 && Value.lVal == 9, "written value: %x\n", Value.vt);
+        Specs[0].ulKind = PRSPEC_LPWSTR;
+        Specs[0].lpwstr = (LPOLESTR)L"nm";
+        ok(IPropertyStorage_WriteMultiple(Storage, 1, Specs, &Value, 2) == STG_E_INVALIDPARAMETER, "write a name\n");
+        IPropertyStorage_Release(Storage);
+    }
+    hr = IPropertySetStorage_Open(Sets, &PKEY_Keywords.fmtid, STGM_READ | STGM_SHARE_EXCLUSIVE, &Storage);
+    ok(hr == S_OK, "open a missing set: %lx\n", hr);
+    if (SUCCEEDED(hr))
+        IPropertyStorage_Release(Storage);
+    Storage = NULL;
+    ok(IPropertySetStorage_Create(Sets, &PKEY_Keywords.fmtid, NULL, PROPSETFLAG_DEFAULT,
+                                  STGM_READWRITE | STGM_SHARE_EXCLUSIVE | STGM_CREATE, &Storage) == E_NOTIMPL, "create\n");
+    ok(IPropertySetStorage_Delete(Sets, &PKEY_Title.fmtid) == STG_E_ACCESSDENIED, "delete set\n");
+    IPropertySetStorage_Release(Sets);
+    IPropertyStore_Release(Store);
+}
+
 START_TEST(StoreHelpers)
 {
     IPropertyStore *First, *Second;
@@ -384,6 +532,7 @@ START_TEST(StoreHelpers)
     TestFormat(First);
     TestMultiplex(First, Second);
     TestNamedStorage();
+    TestAdapter();
     IPropertyStore_Release(First);
     IPropertyStore_Release(Second);
     CoUninitialize();

@@ -63,7 +63,7 @@
 @ stdcall InitVariantFromUInt64Array(ptr long ptr)
 @ stdcall InitVariantFromVariantArrayElem(ptr long ptr)
 @ stdcall PSCoerceToCanonicalValue(ptr ptr)
-@ stub PSCreateAdapterFromPropertyStore
+@ stdcall PSCreateAdapterFromPropertyStore(ptr ptr ptr)
 @ stub PSCreateDelayedMultiplexPropertyStore
 @ stdcall PSCreateMemoryPropertyStore(ptr ptr)
 @ stdcall PSCreateMultiplexPropertyStore(ptr long ptr ptr)
