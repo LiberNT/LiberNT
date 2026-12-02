@@ -115,6 +115,86 @@ CheckRedirectionForOperation(
     ok(ThisIo == TRUE || ThisIo == FALSE, "this I/O without all: %u\n", ThisIo);
 }
 
+static const GUID OpenReparseEcp =
+    { 0x323eb6a8, 0xaffd, 0x4d95, { 0x82, 0x30, 0x86, 0x3b, 0xce, 0x09, 0xd3, 0x7a } };
+
+static
+VOID
+CheckOpenReparse(
+    _In_ PFLT_CALLBACK_DATA Data)
+{
+    static OPEN_REPARSE_LIST_ENTRY Entry;
+    PECP_LIST EcpList = NULL, Copy = NULL;
+    PVOID Context = NULL;
+    ULONG Size = 0;
+    PLIST_ENTRY Head;
+    POPEN_REPARSE_LIST_ENTRY Copied;
+
+    if (Data->Iopb->MajorFunction != IRP_MJ_CREATE)
+    {
+        ok_eq_hex(FltAddOpenReparseEntry(Filter, Data, &Entry), STATUS_INVALID_PARAMETER_2);
+        ok_eq_hex(FltAllocateExtraCreateParameterList(Filter, 0, &Copy), STATUS_SUCCESS);
+        if (Copy != NULL)
+        {
+            ok_eq_hex(FltCopyOpenReparseList(Filter, Data, Copy), STATUS_INVALID_PARAMETER_2);
+            FltFreeExtraCreateParameterList(Filter, Copy);
+        }
+        return;
+    }
+
+    RtlZeroMemory(&Entry, sizeof(Entry));
+    Entry.ReparseTag = IO_REPARSE_TAG_SYMLINK;
+    Entry.Flags = OPEN_REPARSE_POINT_TAG_ENCOUNTERED | OPEN_REPARSE_POINT_REPARSE_IF_CHILD_EXISTS |
+                  OPEN_REPARSE_POINT_VERSION_EX;
+    Entry.ReparseGuid = TestActivity;
+    Entry.Size = 0x40;
+    Entry.RemainingLength = 0x12;
+    ok_eq_hex(FltAddOpenReparseEntry(Filter, Data, &Entry), STATUS_SUCCESS);
+    ok_eq_hex(FltGetEcpListFromCallbackData(Filter, Data, &EcpList), STATUS_SUCCESS);
+    ok(EcpList != NULL, "no ECP list\n");
+    if (EcpList == NULL)
+        return;
+    ok_eq_hex(FltFindExtraCreateParameter(Filter, EcpList, &OpenReparseEcp, &Context, &Size), STATUS_SUCCESS);
+    ok_eq_ulong(Size, (ULONG)sizeof(OPEN_REPARSE_LIST));
+    Head = Context;
+    ok(Head != NULL && Head->Flink == &Entry.OpenReparseListEntry && Head->Blink == &Entry.OpenReparseListEntry,
+       "the entry is not the only one in the list\n");
+
+    ok_eq_hex(FltAllocateExtraCreateParameterList(Filter, 0, &Copy), STATUS_SUCCESS);
+    if (Copy != NULL)
+    {
+        ok_eq_hex(FltCopyOpenReparseList(Filter, Data, Copy), STATUS_SUCCESS);
+        Context = NULL;
+        ok_eq_hex(FltFindExtraCreateParameter(Filter, Copy, &OpenReparseEcp, &Context, &Size), STATUS_SUCCESS);
+        Head = Context;
+        if (Head != NULL && !IsListEmpty(Head))
+        {
+            Copied = CONTAINING_RECORD(Head->Flink, OPEN_REPARSE_LIST_ENTRY, OpenReparseListEntry);
+            ok(Copied != &Entry, "the entry itself was linked\n");
+            ok(Head->Flink->Flink == Head, "more than one copy\n");
+            ok_eq_hex(Copied->ReparseTag, IO_REPARSE_TAG_SYMLINK);
+            ok_eq_hex(Copied->Flags, OPEN_REPARSE_POINT_REPARSE_IF_CHILD_EXISTS | OPEN_REPARSE_POINT_VERSION_EX);
+            ok(IsEqualGUID(&Copied->ReparseGuid, &TestActivity), "another GUID\n");
+            ok_eq_uint(Copied->Size, (USHORT)sizeof(OPEN_REPARSE_LIST_ENTRY));
+            ok_eq_uint(Copied->RemainingLength, 0x12);
+        }
+        else
+        {
+            ok(FALSE, "no copy\n");
+        }
+        FltFreeOpenReparseList(Filter, Copy);
+        if (Head != NULL)
+            ok(IsListEmpty(Head), "the copies were not freed\n");
+        FltFreeExtraCreateParameterList(Filter, Copy);
+    }
+
+    FltRemoveOpenReparseEntry(Filter, Data, &Entry);
+    Context = NULL;
+    ok_eq_hex(FltFindExtraCreateParameter(Filter, EcpList, &OpenReparseEcp, &Context, NULL), STATUS_SUCCESS);
+    Head = Context;
+    ok(Head != NULL && IsListEmpty(Head), "the entry is still listed\n");
+}
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -125,7 +205,10 @@ PreCreate(
 {
     *CompletionContext = NULL;
     if (IsTestFile(Data) && InterlockedCompareExchange(&CreateChecked, 1, 0) == 0)
+    {
         CheckIrpData(Data, FltObjects);
+        CheckOpenReparse(Data);
+    }
     return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }
 
@@ -142,6 +225,7 @@ PreRead(
     {
         CheckIrpData(Data, FltObjects);
         CheckRedirectionForOperation(Data, FltObjects);
+        CheckOpenReparse(Data);
     }
     return FLT_PREOP_SUCCESS_NO_CALLBACK;
 }
