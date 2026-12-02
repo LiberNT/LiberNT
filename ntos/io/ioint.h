@@ -300,7 +300,8 @@ NTSTATUS IopQueryAttributesFile(_In_ POBJECT_ATTRIBUTES ObjectAttributes,
                                 _In_ FILE_INFORMATION_CLASS FileInformationClass,
                                 _In_ ULONG FileInformationSize,
                                 _Out_ PVOID FileInformation,
-                                _In_ KPROCESSOR_MODE AccessMode);
+                                _In_ KPROCESSOR_MODE AccessMode,
+                                _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext);
 
 /* iordwr.c */
 
