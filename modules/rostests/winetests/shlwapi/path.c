@@ -1685,6 +1685,39 @@ static const struct {
     {"file:///C:/test.txt", TRUE}
 };
 
+static void test_PathQuoteSpaces(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *ansi_expected;
+        const WCHAR *wide_expected;
+    } cases[] =
+    {
+        {"note.txt", L"note.txt", "note.txt", L"note.txt"},
+        {"my note.txt", L"my note.txt", "\"my note.txt\"", L"\"my note.txt\""},
+        {"C:\\dir\\note.txt", L"C:\\dir\\note.txt", "C:\\dir\\note.txt", L"C:\\dir\\note.txt"},
+        {"C:\\my dir\\note.txt", L"C:\\my dir\\note.txt", "\"C:\\my dir\\note.txt\"", L"\"C:\\my dir\\note.txt\""},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathQuoteSpacesA(ansi);
+        PathQuoteSpacesW(wide);
+        ok(!lstrcmpA(ansi, cases[i].ansi_expected),
+           "Unexpected PathQuoteSpacesA result for %s.\n", cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].wide_expected),
+           "Unexpected PathQuoteSpacesW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathIsRelativeA(void)
 {
     BOOL ret;
@@ -1895,6 +1928,7 @@ START_TEST(path)
     test_PathUnquoteSpaces();
     test_PathGetDriveNumber();
     test_PathUnExpandEnvStrings();
+    test_PathQuoteSpaces();
     test_PathIsRelativeA();
     test_PathIsRelativeW();
     test_PathFindNextComponent();
