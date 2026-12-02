@@ -470,6 +470,7 @@ KMT_TESTFUNC Test_PoThermalZone;
 KMT_TESTFUNC Test_PoThermalZonePolicy;
 KMT_TESTFUNC Test_PoThermalZoneHot;
 KMT_TESTFUNC Test_PoThermalZoneCritical;
+KMT_TESTFUNC Test_PoThermalZonePassive;
 KMT_TESTFUNC Test_PoEffectivePowerMode;
 KMT_TESTFUNC Test_PoLockConsoleOnWake;
 KMT_TESTFUNC Test_PoPpmProcessor;
@@ -976,6 +977,7 @@ const KMT_TEST TestList[] =
     { "PoThermalZonePolicy",                Test_PoThermalZonePolicy },
     { "PoThermalZoneHot",                   Test_PoThermalZoneHot },
     { "PoThermalZoneCritical",              Test_PoThermalZoneCritical },
+    { "PoThermalZonePassive",               Test_PoThermalZonePassive },
     { "PoEffectivePowerMode",               Test_PoEffectivePowerMode },
     { "PoLockConsoleOnWake",                Test_PoLockConsoleOnWake },
     { "PoPpmProcessor",                     Test_PoPpmProcessor },

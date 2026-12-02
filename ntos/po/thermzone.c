@@ -250,10 +250,9 @@ PopThermalPassive(
     {
         Limit = (UCHAR)Throttle;
         Status = PopThermalRequest(Zone, IOCTL_THERMAL_SET_PASSIVE_LIMIT, &Limit, sizeof(Limit), NULL, 0);
-        if (NT_SUCCESS(Status))
-            Zone->Throttle = Throttle;
-        else
+        if (!NT_SUCCESS(Status))
             DPRINT1("Thermal zone %p refused passive limit %ld: 0x%08lx\n", Zone, Throttle, Status);
+        Zone->Throttle = Throttle;
     }
 
     if (Temperature < Trip && Zone->Throttle == POP_THERMAL_FULL_PERFORMANCE)
