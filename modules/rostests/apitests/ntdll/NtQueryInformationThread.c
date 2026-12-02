@@ -659,6 +659,7 @@ Test_ThreadCycleTimeShortRun(void)
 }
 
 static volatile LONG CycleSpinState;
+static volatile LONG CycleSpinProgress;
 
 static
 DWORD
@@ -668,7 +669,7 @@ CycleSpinThread(PVOID Parameter)
     UNREFERENCED_PARAMETER(Parameter);
     InterlockedExchange(&CycleSpinState, 1);
     while (CycleSpinState == 1)
-        ;
+        InterlockedIncrement(&CycleSpinProgress);
     return 0;
 }
 
@@ -678,7 +679,8 @@ Test_ThreadCycleTimeRunning(void)
 {
     THREAD_CYCLE_TIME_INFORMATION Before, After;
     LARGE_INTEGER Frequency, Start, Now;
-    ULONG i, Changed = 0;
+    ULONG i, Changed = 0, Sampled = 0;
+    LONG Progress;
     SYSTEM_INFO SystemInfo;
     NTSTATUS Status;
     HANDLE hThread;
@@ -717,11 +719,17 @@ Test_ThreadCycleTimeRunning(void)
     ok_ntstatus(Status, STATUS_SUCCESS);
     for (i = 0; i < 200; i++)
     {
+        /* Processors that share one host core run in turns: a query counts once the thread has run since the last one */
+        Progress = CycleSpinProgress;
         QueryPerformanceCounter(&Start);
         do
         {
             QueryPerformanceCounter(&Now);
-        } while (Now.QuadPart - Start.QuadPart < Frequency.QuadPart / 10000);
+        } while (Now.QuadPart - Start.QuadPart < Frequency.QuadPart / 10000 ||
+                 (CycleSpinProgress == Progress && Now.QuadPart - Start.QuadPart < Frequency.QuadPart / 4));
+        if (CycleSpinProgress == Progress)
+            continue;
+        Sampled++;
         Status = NtQueryInformationThread(hThread, ThreadCycleTime, &After, sizeof(After), NULL);
         if (!NT_SUCCESS(Status))
             break;
@@ -730,7 +738,8 @@ Test_ThreadCycleTimeRunning(void)
         Before = After;
     }
     ok_ntstatus(Status, STATUS_SUCCESS);
-    ok(Changed >= 180, "the cycles of a running thread grew in %lu of 200 queries 100 us apart\n", Changed);
+    ok(Sampled >= 180, "the thread ran before only %lu of 200 queries\n", Sampled);
+    ok(Changed >= Sampled - Sampled / 10, "the cycles of a running thread grew in %lu of %lu queries\n", Changed, Sampled);
 
     InterlockedExchange(&CycleSpinState, 2);
     ok_long(WaitForSingleObject(hThread, 10000), WAIT_OBJECT_0);
