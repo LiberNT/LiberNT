@@ -283,6 +283,8 @@ typedef struct tagLISTVIEW_INFO
   BOOL bNoItemMetrics;		/* flags if item metrics are not yet computed */
 #ifdef __REACTOS__
   BOOL bListWidthExplicit;
+  INT nExplicitListWidth;
+  BOOL bListWidthFitted;
 #endif
   INT nItemHeight;
   INT nItemWidth;
@@ -436,6 +438,9 @@ typedef struct tagLISTVIEW_INFO
 
 /* default column width for items in list display mode */
 #define DEFAULT_COLUMN_WIDTH 128
+#ifdef __REACTOS__
+#define EMPTY_FITTED_COLUMN_WIDTH 8
+#endif
 
 /* Size of "line" scroll for V & H scrolls */
 #define LISTVIEW_SCROLL_ICON_LINE_SIZE 37
@@ -3371,6 +3376,17 @@ static INT LISTVIEW_CalculateItemWidth(const LISTVIEW_INFO *infoPtr)
 	}
 
 #ifdef __REACTOS__
+        if (infoPtr->uView == LV_VIEW_LIST && infoPtr->bListWidthExplicit)
+            return infoPtr->nExplicitListWidth;
+        /* After a view change Windows 11 fits the list column to the labels, without the default width */
+        if (infoPtr->uView == LV_VIEW_LIST && infoPtr->bListWidthFitted)
+        {
+            /* FIXME: Windows 11 gives an item without text a width of its own (51 with the default font) */
+            nItemWidth = infoPtr->nItemCount ? nItemWidth + WIDTH_PADDING : EMPTY_FITTED_COLUMN_WIDTH;
+            if (infoPtr->himlSmall) nItemWidth += infoPtr->iconSize.cx;
+            if (infoPtr->himlState) nItemWidth += infoPtr->iconStateSize.cx;
+            return nItemWidth;
+        }
         /* In list view the images come on top of the width the labels need, the default width included */
         if (infoPtr->uView == LV_VIEW_LIST)
             nItemWidth = max(DEFAULT_COLUMN_WIDTH, nItemWidth + WIDTH_PADDING) - WIDTH_PADDING;
@@ -3411,7 +3427,9 @@ static void LISTVIEW_UpdateListWidthForItem(LISTVIEW_INFO *infoPtr,
 
     width = LISTVIEW_GetStringWidthT(infoPtr,
             item->mask & LVIF_TEXT ? item->pszText : NULL, isW);
-    width = max(DEFAULT_COLUMN_WIDTH, width + WIDTH_PADDING);
+    width += WIDTH_PADDING;
+    if (!infoPtr->bListWidthFitted)
+        width = max(DEFAULT_COLUMN_WIDTH, width);
     if (infoPtr->himlSmall)
         width += infoPtr->iconSize.cx;
     if (infoPtr->himlState)
@@ -6230,6 +6248,7 @@ static BOOL LISTVIEW_DeleteAllItems(LISTVIEW_INFO *infoPtr, BOOL destroy)
     
 #ifdef __REACTOS__
     /* An emptied list goes back to its default column width, as on Windows 11 */
+    infoPtr->bListWidthFitted = FALSE;
     if (!destroy && infoPtr->uView == LV_VIEW_LIST && !infoPtr->bListWidthExplicit)
         LISTVIEW_UpdateItemSize(infoPtr);
 
@@ -9242,6 +9261,7 @@ static BOOL LISTVIEW_SetColumnWidth(LISTVIEW_INFO *infoPtr, INT nColumn, INT cx)
 #ifdef __REACTOS__
         /* Windows preserves an explicit list width across the first paint. */
         infoPtr->bListWidthExplicit = TRUE;
+        infoPtr->nExplicitListWidth = cx;
         infoPtr->bNoItemMetrics = FALSE;
 #endif
 	LISTVIEW_InvalidateList(infoPtr);
@@ -10193,6 +10213,12 @@ static INT LISTVIEW_SetView(LISTVIEW_INFO *infoPtr, DWORD nView)
       return -1;
   }
 
+#ifdef __REACTOS__
+#if __WINE_COMCTL32_VERSION != 6
+  if (infoPtr->uView == LV_VIEW_ICON)
+#endif
+      infoPtr->bListWidthFitted = TRUE;
+#endif
   infoPtr->uView = nView;
 
   SendMessageW(infoPtr->hwndEdit, WM_KILLFOCUS, 0, 0);
@@ -10488,6 +10514,7 @@ static LRESULT LISTVIEW_NCCreate(HWND hwnd, WPARAM wParam, const CREATESTRUCTW *
   infoPtr->bNoItemMetrics = TRUE;
 #ifdef __REACTOS__
   infoPtr->bListWidthExplicit = FALSE;
+  infoPtr->bListWidthFitted = FALSE;
 #endif
   infoPtr->notify_mask = NOTIFY_MASK_UNMASK_ALL;
   infoPtr->autoSpacing = TRUE;
@@ -12283,6 +12310,12 @@ static INT LISTVIEW_StyleChanged(LISTVIEW_INFO *infoPtr, WPARAM wStyleType,
     	HIMAGELIST himl;
 
         repaint = TRUE;
+#ifdef __REACTOS__
+#if __WINE_COMCTL32_VERSION != 6
+        if (uOldView == LVS_ICON)
+#endif
+            infoPtr->bListWidthFitted = TRUE;
+#endif
 
         /* LVM_SETVIEW doesn't change window style bits within LVS_TYPEMASK,
            changing style updates current view only when view bits change. */
