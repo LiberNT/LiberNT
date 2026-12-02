@@ -26,6 +26,7 @@ std::wstring ParentPath(const std::wstring &path);
 std::wstring FileNameFromUrl(const std::string &url);
 std::wstring LocalCacheDirectory();
 std::wstring TemporaryDirectory();
+std::wstring ExtendedPath(const std::wstring &path);
 Status EnsureDirectory(const std::wstring &path);
 Status AtomicReplaceFile(const std::wstring &source, const std::wstring &destination, const std::string &description);
 Status ReadFileBytes(const std::wstring &path, std::vector<uint8_t> &bytes,
