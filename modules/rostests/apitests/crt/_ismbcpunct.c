@@ -103,6 +103,7 @@ START_TEST(_ismbcpunct)
 {
     _locale_t JapaneseLocale;
     _locale_t CLocale;
+    int Codepage;
 
     p_ismbcpunct_l = (PFN_ismbcpunct_l)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_ismbcpunct_l");
     ok(p_ismbcpunct_l != NULL, "_ismbcpunct_l is not exported\n");
@@ -123,6 +124,10 @@ START_TEST(_ismbcpunct)
     ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale Japanese failed\n");
     RunCases(CommonCases, ARRAY_SIZE(CommonCases), NULL);
     RunCases(NullCByteCases, ARRAY_SIZE(NullCByteCases), NULL);
+    Codepage = _getmbcp();
+    ok(_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    RunCases(JapaneseCases, ARRAY_SIZE(JapaneseCases), NULL);
+    _setmbcp(Codepage);
     ok(_ismbcpunct('_') != 0, "_ismbcpunct wrapper punctuation failed\n");
     ok(_ismbcpunct(' ') == 0, "_ismbcpunct wrapper space failed\n");
 
