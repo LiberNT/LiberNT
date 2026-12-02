@@ -1467,6 +1467,15 @@ static void test_PathGetDriveNumber(void)
     ok(ret == -1, "got %d\n", ret);
     ret = PathGetDriveNumberW(test5W);
     ok(ret == 2 || broken(ret == -1) /* winxp */, "got = %d\n", ret);
+
+    ret = PathGetDriveNumberA("Z:notes.txt");
+    ok(ret == 25, "got %d\n", ret);
+    ret = PathGetDriveNumberW(L"Z:notes.txt");
+    ok(ret == 25, "got %d\n", ret);
+    ret = PathGetDriveNumberA("1:notes.txt");
+    ok(ret == -1, "got %d\n", ret);
+    ret = PathGetDriveNumberW(L"1:notes.txt");
+    ok(ret == -1, "got %d\n", ret);
 }
 
 static void test_PathUnExpandEnvStrings(void)
