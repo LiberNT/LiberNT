@@ -34,6 +34,11 @@ enum algid
     DSA,
     ECDSA,
     ECDSA_P256,
+#ifdef __REACTOS__
+    ECDH_P256,
+    ECDH_P384,
+    ECDH_P521,
+#endif
 };
 
 struct key
@@ -42,6 +47,7 @@ struct key
     BCRYPT_KEY_HANDLE bcrypt_key;
 #ifdef __REACTOS__
     BOOL finalized;
+    BOOL public_only;
     WCHAR *name;
     DWORD flags;
     UCHAR iv[16];
@@ -59,6 +65,9 @@ enum object_type
 {
     KEY,
     STORAGE_PROVIDER,
+#ifdef __REACTOS__
+    SECRET,
+#endif
 };
 
 struct object_property
@@ -85,5 +94,8 @@ struct object
     {
         struct key key;
         struct storage_provider storage_provider;
+#ifdef __REACTOS__
+        BCRYPT_SECRET_HANDLE secret;
+#endif
     };
 };

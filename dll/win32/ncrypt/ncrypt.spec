@@ -64,7 +64,7 @@
 @ stub NCryptCreateProtectionDescriptor
 @ stdcall NCryptDecrypt(long ptr long ptr ptr long ptr long)
 @ stdcall NCryptDeleteKey(long long)
-@ stub NCryptDeriveKey
+@ stdcall NCryptDeriveKey(ptr wstr ptr ptr long ptr long)
 @ stub NCryptDuplicateKeyProtectorHandle
 @ stdcall NCryptEncrypt(long ptr long ptr ptr long ptr long)
 @ stdcall NCryptEnumAlgorithms(long long ptr ptr long)
@@ -88,7 +88,7 @@
 @ stub NCryptProtectSecret
 @ stub NCryptQueryProtectionDescriptorName
 @ stub NCryptRegisterProtectionDescriptorName
-@ stub NCryptSecretAgreement
+@ stdcall NCryptSecretAgreement(ptr ptr ptr long)
 @ stub NCryptSetAuditingInterface
 @ stdcall NCryptSetProperty(ptr wstr ptr long long)
 @ stdcall NCryptSignHash(long ptr ptr long ptr long ptr long)
