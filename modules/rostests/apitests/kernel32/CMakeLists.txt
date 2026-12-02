@@ -69,6 +69,7 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    JobCloseAssign.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
