@@ -19,7 +19,7 @@ static WCHAR ServicePath[260];
 static PDRIVER_OBJECT TestDriverObject;
 static PFLT_FILTER Filter;
 static LONG CreateChecked, ReadChecked;
-static PFLT_INSTANCE OtherInstance;
+static PFLT_INSTANCE OtherInstance, OwnInstance;
 
 static const GUID TestActivity = { 0x5a6b7c8d, 0x1234, 0x4321, { 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87 } };
 
@@ -401,6 +401,7 @@ PickOtherInstance(
     ULONG Count = 0, Index;
 
     OtherInstance = NULL;
+    OwnInstance = NULL;
     if (!NT_SUCCESS(FltGetVolumeFromFileObject(Filter, FileObject, &Own)))
         return;
     if (NT_SUCCESS(FltEnumerateInstances(NULL, Filter, Instances, RTL_NUMBER_OF(Instances), &Count)))
@@ -415,11 +416,84 @@ PickOtherInstance(
                 if (OtherInstance == Instances[Index])
                     continue;
             }
+            if (OwnInstance == NULL && NT_SUCCESS(FltGetVolumeFromInstance(Instances[Index], &Volume)))
+            {
+                if (Volume == Own)
+                    OwnInstance = Instances[Index];
+                FltObjectDereference(Volume);
+                if (OwnInstance == Instances[Index])
+                    continue;
+            }
             FltObjectDereference(Instances[Index]);
         }
     }
     FltObjectDereference(Own);
     ok(OtherInstance != NULL, "no instance on another volume\n");
+}
+
+static
+VOID
+TestFlushAndQuota(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ HANDLE File)
+{
+    static const ULONG Types[] = { 0, FLT_FLUSH_TYPE_FLUSH_AND_PURGE, FLT_FLUSH_TYPE_FILE_DATA_ONLY, FLT_FLUSH_TYPE_NO_SYNC,
+                                   FLT_FLUSH_TYPE_DATA_SYNC_ONLY, 0x10 };
+    ULONG64 Storage[(sizeof(FLT_CALLBACK_DATA) + sizeof(ULONG64) - 1) / sizeof(ULONG64)];
+    PFLT_CALLBACK_DATA Fake = (PFLT_CALLBACK_DATA)Storage;
+    UCHAR List[64], Quota[256];
+    SID Sid = { SID_REVISION, 1, { SECURITY_NT_AUTHORITY }, { SECURITY_LOCAL_SYSTEM_RID } };
+    PFILE_GET_QUOTA_INFORMATION Entry = (PFILE_GET_QUOTA_INFORMATION)List;
+    IO_STATUS_BLOCK IoStatus, ZwIoStatus;
+    NTSTATUS Expected;
+    ULONG Index, Returned;
+
+    ok_eq_hex(FltFlushBuffers(Instance, FileObject), STATUS_SUCCESS);
+    for (Index = 0; Index < RTL_NUMBER_OF(Types); Index++)
+        ok_eq_hex(FltFlushBuffers2(Instance, FileObject, Types[Index], NULL), STATUS_SUCCESS);
+    RtlZeroMemory(Storage, sizeof(Storage));
+    Fake->Flags = FLTFL_CALLBACK_DATA_FAST_IO_OPERATION;
+    ok_eq_hex(FltFlushBuffers2(Instance, FileObject, 0, Fake), STATUS_INVALID_PARAMETER);
+
+    RtlZeroMemory(List, sizeof(List));
+    IoStatus.Information = 0x5555;
+    ok_eq_hex(FltQueryQuotaInformationFile(Instance, FileObject, &IoStatus, Quota, sizeof(Quota), FALSE, List, 4, NULL,
+                                           TRUE, NULL), STATUS_QUOTA_LIST_INCONSISTENT);
+    ok_eq_ulongptr(IoStatus.Information, 0);
+    Entry->NextEntryOffset = 0x16;
+    Entry->SidLength = sizeof(Sid);
+    RtlCopyMemory(&Entry->Sid, &Sid, sizeof(Sid));
+    IoStatus.Information = 0x5555;
+    ok_eq_hex(FltQueryQuotaInformationFile(Instance, FileObject, &IoStatus, Quota, sizeof(Quota), FALSE, List,
+                                           sizeof(List), NULL, TRUE, NULL), STATUS_QUOTA_LIST_INCONSISTENT);
+    ok_eq_ulongptr(IoStatus.Information, 0);
+    Entry->NextEntryOffset = 0x18;
+    RtlZeroMemory(List + 0x18, sizeof(List) - 0x18);
+    IoStatus.Information = 0x5555;
+    ok_eq_hex(FltQueryQuotaInformationFile(Instance, FileObject, &IoStatus, Quota, sizeof(Quota), FALSE, List,
+                                           sizeof(List), NULL, TRUE, NULL), STATUS_QUOTA_LIST_INCONSISTENT);
+    ok_eq_ulongptr(IoStatus.Information, 0x18);
+
+    Entry->NextEntryOffset = 0;
+    Expected = ZwQueryQuotaInformationFile(File, &ZwIoStatus, Quota, sizeof(Quota), FALSE, List, 0x14, NULL, TRUE);
+    IoStatus.Information = 0x5555;
+    Returned = 0x5555;
+    ok_eq_hex(FltQueryQuotaInformationFile(Instance, FileObject, &IoStatus, Quota, sizeof(Quota), FALSE, List, 0x14, NULL,
+                                           TRUE, &Returned), Expected);
+    ok_eq_ulongptr(IoStatus.Information, 0x5555);
+    if (!NT_SUCCESS(Expected))
+        ok_eq_ulong(Returned, 0x5555UL);
+
+    Sid.Revision = 9;
+    ok_eq_hex(FltQueryQuotaInformationFile(Instance, FileObject, &IoStatus, Quota, sizeof(Quota), FALSE, NULL, 0,
+                                           (PULONG)&Sid, TRUE, NULL), STATUS_INVALID_SID);
+    Expected = ZwQueryQuotaInformationFile(File, &ZwIoStatus, Quota, sizeof(Quota), FALSE, NULL, 0, NULL, TRUE);
+    ok_eq_hex(FltQueryQuotaInformationFile(Instance, FileObject, &IoStatus, Quota, sizeof(Quota), FALSE, NULL, 0, NULL,
+                                           TRUE, NULL), Expected);
+    RtlZeroMemory(Quota, sizeof(Quota));
+    Expected = ZwSetQuotaInformationFile(File, &ZwIoStatus, Quota, sizeof(FILE_QUOTA_INFORMATION));
+    ok_eq_hex(FltSetQuotaInformationFile(Instance, FileObject, Quota, sizeof(FILE_QUOTA_INFORMATION)), Expected);
 }
 
 static
@@ -481,6 +555,12 @@ TestRun(VOID)
             {
                 FltObjectDereference(OtherInstance);
                 OtherInstance = NULL;
+            }
+            if (OwnInstance != NULL)
+            {
+                TestFlushAndQuota(OwnInstance, FileObject, File);
+                FltObjectDereference(OwnInstance);
+                OwnInstance = NULL;
             }
             TestThreadAndFile(FileObject);
             ObDereferenceObject(FileObject);
