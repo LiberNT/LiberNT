@@ -50,6 +50,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsbtype.c
     ../crt/_mbbtype.c
     ../crt/_mbsdup.c
+    ../crt/_makepath.c
     ../crt/_mbsnbcat.c
     ../crt/_mbsnbset.c
     ../crt/_mbsnbcpy.c
