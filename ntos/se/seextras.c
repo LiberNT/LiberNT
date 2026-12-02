@@ -113,6 +113,98 @@ SeTokenFromAccessInformation(
     return STATUS_NOT_SUPPORTED;
 }
 
+static
+PTOKEN
+SepAccessStateToken(
+    _In_ PACCESS_STATE AccessState)
+{
+    PSECURITY_SUBJECT_CONTEXT Subject = &AccessState->SubjectSecurityContext;
+
+    return (PTOKEN)(Subject->ClientToken != NULL ? Subject->ClientToken : Subject->PrimaryToken);
+}
+
+static
+VOID
+SepAccessStateFilter(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ PACCESS_STATE AccessState,
+    _Out_ PACCESS_MASK AllowedAccess,
+    _Out_ PBOOLEAN TrustProtected)
+{
+    PTOKEN Token = SepAccessStateToken(AccessState);
+
+    ASSERT(Token != NULL);
+    SepAcquireTokenLockShared(Token);
+    SepCheckAccessFilter(SecurityDescriptor, Token, AllowedAccess, TrustProtected);
+    SepReleaseTokenLock(Token);
+}
+
+static
+BOOLEAN
+SepTrustLabelLimitsAccess(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Out_ PACCESS_MASK AllowedAccess)
+{
+    PACE Label = SepGetTrustLabelAce(SecurityDescriptor);
+
+    *AllowedAccess = MAXULONG;
+    if (Label == NULL)
+        return FALSE;
+    /* TODO: tokens carry no process trust level, so every subject is checked as an unprotected one */
+    if (SepTrustSidDominates(NULL, SepGetSidFromAce(Label)))
+        return FALSE;
+    *AllowedAccess = ((PKNOWN_ACE)Label)->Mask;
+    return TRUE;
+}
+
+static
+VOID
+SepNarrowPrivilegedAccess(
+    _In_ POBJECT_TYPE ObjectType,
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _Inout_ PACCESS_STATE AccessState,
+    _In_ BOOLEAN ApplyFilter)
+{
+    ACCESS_MASK BackupAccess, RestoreAccess, TrustAccess, FilterAccess, Allowed;
+    BOOLEAN TrustProtected;
+
+    PAGED_CODE();
+
+    if (!(AccessState->Flags & (TOKEN_HAS_BACKUP_PRIVILEGE | TOKEN_HAS_RESTORE_PRIVILEGE)))
+        return;
+
+    switch (ObjectType->TypeInfo.ObjectTypeCode)
+    {
+        case 0x1:
+            BackupAccess = ACCESS_SYSTEM_SECURITY | FILE_GENERIC_READ;
+            RestoreAccess = ACCESS_SYSTEM_SECURITY | STANDARD_RIGHTS_ALL | FILE_WRITE_DATA |
+                            FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
+            break;
+        case 0x100:
+            BackupAccess = ACCESS_SYSTEM_SECURITY | KEY_READ;
+            RestoreAccess = ACCESS_SYSTEM_SECURITY | DELETE | READ_CONTROL | WRITE_DAC | WRITE_OWNER |
+                            KEY_SET_VALUE | KEY_CREATE_SUB_KEY;
+            break;
+        default:
+            BackupAccess = 0;
+            RestoreAccess = 0;
+            break;
+    }
+
+    SepAccessStateFilter(SecurityDescriptor, AccessState, &FilterAccess, &TrustProtected);
+    if (!TrustProtected || !ApplyFilter)
+        FilterAccess = MAXULONG;
+    SepTrustLabelLimitsAccess(SecurityDescriptor, &TrustAccess);
+    if (TrustAccess == MAXULONG && FilterAccess == MAXULONG)
+        return;
+
+    Allowed = TrustAccess & FilterAccess;
+    if (AccessState->Flags & TOKEN_HAS_BACKUP_PRIVILEGE)
+        AccessState->PreviouslyGrantedAccess &= ~(BackupAccess & ~Allowed);
+    if (AccessState->Flags & TOKEN_HAS_RESTORE_PRIVILEGE)
+        AccessState->PreviouslyGrantedAccess &= ~(RestoreAccess & ~Allowed);
+}
+
 VOID
 NTAPI
 SeAdjustAccessStateForTrustLabel(
@@ -120,11 +212,8 @@ SeAdjustAccessStateForTrustLabel(
     _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _Inout_ PACCESS_STATE AccessState)
 {
-    UNREFERENCED_PARAMETER(ObjectType);
-    UNREFERENCED_PARAMETER(SecurityDescriptor);
-    ASSERT(AccessState != NULL);
-    UNREFERENCED_PARAMETER(AccessState);
-    /* TODO: process trust label ACEs do not narrow the granted access yet */
+    ASSERT(ObjectType != NULL && SecurityDescriptor != NULL && AccessState != NULL);
+    SepNarrowPrivilegedAccess(ObjectType, SecurityDescriptor, AccessState, FALSE);
 }
 
 VOID
@@ -134,11 +223,8 @@ SeAdjustAccessStateForAccessConstraints(
     _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
     _Inout_ PACCESS_STATE AccessState)
 {
-    UNREFERENCED_PARAMETER(ObjectType);
-    UNREFERENCED_PARAMETER(SecurityDescriptor);
-    ASSERT(AccessState != NULL);
-    UNREFERENCED_PARAMETER(AccessState);
-    /* TODO: access filter ACEs do not narrow the granted access yet */
+    ASSERT(ObjectType != NULL && SecurityDescriptor != NULL && AccessState != NULL);
+    SepNarrowPrivilegedAccess(ObjectType, SecurityDescriptor, AccessState, TRUE);
 }
 
 BOOLEAN
@@ -148,10 +234,18 @@ SeShouldCheckForAccessRightsFromParent(
     _In_ PSECURITY_DESCRIPTOR ChildDescriptor,
     _In_ PACCESS_STATE AccessState)
 {
+    ACCESS_MASK FilterAccess, TrustAccess;
+    BOOLEAN TrustProtected;
+
+    PAGED_CODE();
+
     UNREFERENCED_PARAMETER(ObjectType);
-    UNREFERENCED_PARAMETER(ChildDescriptor);
-    UNREFERENCED_PARAMETER(AccessState);
-    return TRUE;
+    ASSERT(ChildDescriptor != NULL && AccessState != NULL);
+
+    if (SepTrustLabelLimitsAccess(ChildDescriptor, &TrustAccess))
+        return FALSE;
+    SepAccessStateFilter(ChildDescriptor, AccessState, &FilterAccess, &TrustProtected);
+    return (AccessState->RemainingDesiredAccess & FilterAccess) == AccessState->RemainingDesiredAccess;
 }
 
 NTSTATUS
