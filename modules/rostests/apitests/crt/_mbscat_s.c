@@ -12,11 +12,15 @@ typedef int (CDECL *PFN_MBSCAT_S)(unsigned char *, size_t, const unsigned char *
 typedef int (CDECL *PFN_MBSCAT_S_L)(unsigned char *, size_t, const unsigned char *, void *);
 typedef char *(CDECL *PFN_SETLOCALE)(int, const char *);
 typedef void *(CDECL *PFN_CREATE_LOCALE)(int, const char *);
+typedef int (CDECL *PFN_SETMBCP)(int);
+typedef int (CDECL *PFN_GETMBCP)(void);
 
 static PFN_MBSCAT_S pfn_mbscat_s;
 static PFN_MBSCAT_S_L pfn_mbscat_s_l;
 static PFN_SETLOCALE pfn_setlocale;
 static PFN_CREATE_LOCALE pfn_create_locale;
+static PFN_SETMBCP pfn_setmbcp;
+static PFN_GETMBCP pfn_getmbcp;
 
 static void init_dst(unsigned char *dst, const void *bytes, size_t len)
 {
@@ -49,6 +53,7 @@ START_TEST(_mbscat_s)
     unsigned char dst[20];
     void *japanese;
     void *clocale;
+    int codepage;
     static const unsigned char dbdst[] = {0x82, 0xa0, 0};
     static const unsigned char dbfull[] = {0x82, 0xa1, 0x82, 0xa2, 0};
     static const unsigned char dbodd[] = {0x82, 0xa1, 0x82, 0};
@@ -79,9 +84,12 @@ START_TEST(_mbscat_s)
     pfn_mbscat_s_l = (PFN_MBSCAT_S_L)GetProcAddress(module, "_mbscat_s_l");
     pfn_setlocale = (PFN_SETLOCALE)GetProcAddress(module, "setlocale");
     pfn_create_locale = (PFN_CREATE_LOCALE)GetProcAddress(module, "_create_locale");
+    pfn_setmbcp = (PFN_SETMBCP)GetProcAddress(module, "_setmbcp");
+    pfn_getmbcp = (PFN_GETMBCP)GetProcAddress(module, "_getmbcp");
     ok(pfn_mbscat_s != NULL, "_mbscat_s export missing\n");
     ok(pfn_mbscat_s_l != NULL, "_mbscat_s_l export missing\n");
-    if (!pfn_mbscat_s || !pfn_mbscat_s_l || !pfn_setlocale || !pfn_create_locale)
+    if (!pfn_mbscat_s || !pfn_mbscat_s_l || !pfn_setlocale || !pfn_create_locale ||
+        !pfn_setmbcp || !pfn_getmbcp)
         return;
 
     run_case("null-dst0", NULL, 0, (const unsigned char *)"x", NULL, FALSE, EINVAL, NULL, 0);
@@ -142,4 +150,14 @@ START_TEST(_mbscat_s)
     run_case("j-nullsrc", dst, 8, NULL, japanese, FALSE, EINVAL, exp_nullsrc, 12);
     memset(dst, 'A', sizeof(dst));
     run_case("j-unterminated", dst, 4, (const unsigned char *)"x", japanese, FALSE, EINVAL, exp_unterm, 12);
+
+    codepage = pfn_getmbcp();
+    ok(pfn_setmbcp(932) == 0, "_setmbcp(932) failed\n");
+    init_dst(dst, dbdst, sizeof(dbdst));
+    run_case("mbcp-null-dbodd", dst, 16, dbodd, NULL, FALSE, EILSEQ, exp_dbodd_mbcs, 12);
+    init_dst(dst, dbdst, sizeof(dbdst));
+    run_case("mbcp-plain-dbodd", dst, 16, dbodd, NULL, TRUE, EILSEQ, exp_dbodd_mbcs, 12);
+    init_dst(dst, ab_init, sizeof(ab_init));
+    run_case("mbcp-null-srclead", dst, 16, leadonly, NULL, FALSE, EILSEQ, exp_srclead, 12);
+    pfn_setmbcp(codepage);
 }

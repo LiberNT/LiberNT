@@ -1576,7 +1576,7 @@ int CDECL _mbscat_s_l( unsigned char *dst, size_t size,
         return EINVAL;
     }
 
-    if (!locale || !locale->mbcinfo->ismbcodepage)
+    if (!(locale ? locale->mbcinfo : get_mbcinfo())->ismbcodepage)
         return strcat_s((char *)dst, size, (const char *)src);
 
     if (p != dst && mbscat_orphan_lead_before(dst, p, locale))
