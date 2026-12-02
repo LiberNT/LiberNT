@@ -28,6 +28,31 @@
 #include "wininet.h"
 
 static BOOL (WINAPI *pPathIsValidCharA)(char,DWORD);
+#ifdef __REACTOS__
+static void test_PathIsSystemFolderA(void)
+{
+    static const struct
+    {
+        DWORD attributes;
+        BOOL expected;
+    } cases[] =
+    {
+        {FILE_ATTRIBUTE_DIRECTORY, FALSE},
+        {FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_SYSTEM, TRUE},
+        {FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY, TRUE},
+        {FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN, FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result = PathIsSystemFolderA(NULL, cases[i].attributes);
+        ok(!!result == cases[i].expected, "Attributes %#lx: got %d, expected %d\n",
+           cases[i].attributes, result, cases[i].expected);
+    }
+}
+#endif
+
 static BOOL (WINAPI *pPathIsValidCharW)(WCHAR,DWORD);
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
@@ -2242,6 +2267,9 @@ START_TEST(path)
         return;
     }
 
+#ifdef __REACTOS__
+    test_PathIsSystemFolderA();
+#endif
     pPathCreateFromUrlA = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlA");
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
