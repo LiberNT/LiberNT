@@ -69,6 +69,7 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c
     ProcessImageRename.c
