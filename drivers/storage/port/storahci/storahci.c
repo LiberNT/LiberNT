@@ -841,7 +841,7 @@ AhciStartSrbCommand(
 
 static
 VOID
-AhciAtaReadWrite(
+AhciAtaReadWriteVerify(
     _In_ PAHCI_ADAPTER Adapter,
     _In_ PAHCI_PORT Port,
     _In_ PSCSI_REQUEST_BLOCK Srb)
@@ -849,9 +849,17 @@ AhciAtaReadWrite(
     PUCHAR Cdb = Srb->Cdb;
     ULONGLONG Lba;
     ULONG Count;
+    BOOLEAN Verify = Cdb[0] == SCSIOP_VERIFY || Cdb[0] == SCSIOP_VERIFY16;
     BOOLEAN Write;
     BOOLEAN ForceUnitAccess;
     PAHCI_FIS_H2D Fis;
+
+    if (Verify && (Srb->CdbLength < (Cdb[0] == SCSIOP_VERIFY ? 10 : 16) ||
+                   (Cdb[1] & ~0x10) != 0))
+    {
+        AhciInvalidField(Adapter, Srb);
+        return;
+    }
 
     switch (Cdb[0])
     {
@@ -861,6 +869,7 @@ AhciAtaReadWrite(
             Count = Cdb[4] ? Cdb[4] : 256;
             break;
 
+        case SCSIOP_VERIFY:
         case SCSIOP_READ:
         case SCSIOP_WRITE:
             Lba = AhciGetBe32(&Cdb[2]);
@@ -896,7 +905,10 @@ AhciAtaReadWrite(
         return;
     }
 
-    if ((ULONGLONG)Count * Port->SectorSize != Srb->DataTransferLength ||
+    if (Verify)
+        Srb->DataTransferLength = 0;
+
+    if ((!Verify && (ULONGLONG)Count * Port->SectorSize != Srb->DataTransferLength) ||
         Count > (Port->Lba48 ? 65536u : 256u))
     {
         /* FIXME: 28-bit only disks reject transfers above 256 sectors instead of splitting them */
@@ -906,7 +918,7 @@ AhciAtaReadWrite(
 
     if (Port->Lba48)
     {
-        Fis = AhciPrepareFis(Port, Write ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_READ_DMA_EXT);
+        Fis = AhciPrepareFis(Port, Verify ? ATA_CMD_VERIFY_EXT : (Write ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_READ_DMA_EXT));
         Fis->Device = ATA_DEVICE_LBA;
         Fis->Lba3 = (UCHAR)(Lba >> 24);
         Fis->Lba4 = (UCHAR)(Lba >> 32);
@@ -915,7 +927,7 @@ AhciAtaReadWrite(
     }
     else
     {
-        Fis = AhciPrepareFis(Port, Write ? ATA_CMD_WRITE_DMA : ATA_CMD_READ_DMA);
+        Fis = AhciPrepareFis(Port, Verify ? ATA_CMD_VERIFY : (Write ? ATA_CMD_WRITE_DMA : ATA_CMD_READ_DMA));
         Fis->Device = ATA_DEVICE_LBA | (UCHAR)((Lba >> 24) & 0x0F);
     }
     Fis->Lba0 = (UCHAR)Lba;
@@ -1334,8 +1346,6 @@ AhciExecuteScsi(
     {
         case SCSIOP_TEST_UNIT_READY:
         case SCSIOP_START_STOP_UNIT:
-        case SCSIOP_VERIFY:
-        case SCSIOP_VERIFY16:
         case SCSIOP_SEEK:
             Srb->DataTransferLength = 0;
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
@@ -1372,6 +1382,8 @@ AhciExecuteScsi(
             AhciReportLuns(Adapter, Srb);
             break;
 
+        case SCSIOP_VERIFY:
+        case SCSIOP_VERIFY16:
         case SCSIOP_READ6:
         case SCSIOP_WRITE6:
         case SCSIOP_READ:
@@ -1380,7 +1392,7 @@ AhciExecuteScsi(
         case SCSIOP_WRITE12:
         case SCSIOP_READ16:
         case SCSIOP_WRITE16:
-            AhciAtaReadWrite(Adapter, Port, Srb);
+            AhciAtaReadWriteVerify(Adapter, Port, Srb);
             break;
 
         case SCSIOP_SYNCHRONIZE_CACHE:
