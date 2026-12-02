@@ -408,6 +408,11 @@ HRESULT WINAPI CRegFolder::Initialize(PREGFOLDERINITDATA pInit, LPCITEMIDLIST pi
     return S_OK;
 }
 
+static BOOL IsDesktopComputer(PCIDLIST_ABSOLUTE folder, LPCITEMIDLIST item)
+{
+    return _ILIsDesktop(folder) && _ILIsPidlSimple(item) && _ILIsMyComputer(item);
+}
+
 HRESULT CRegFolder::GetGuidItemAttributes (LPCITEMIDLIST pidl, LPDWORD pdwAttributes)
 {
     DWORD dwAttributes = *pdwAttributes;
@@ -423,6 +428,8 @@ HRESULT CRegFolder::GetGuidItemAttributes (LPCITEMIDLIST pidl, LPDWORD pdwAttrib
     if (_ILIsDesktop(m_pidlRoot))
     {
         *pdwAttributes |= (dwAttributes & (SFGAO_CANLINK|SFGAO_CANRENAME|SFGAO_HASPROPSHEET));
+        if (IsDesktopComputer(m_pidlRoot, pidl))
+            *pdwAttributes |= dwAttributes & SFGAO_CANDELETE;
 
         static const GUID CLSID_ControlPanelStartupPage =
             {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
@@ -991,8 +998,10 @@ HRESULT WINAPI CRegFolder::MapColumnToSCID(UINT column, SHCOLUMNID *pscid)
 static HRESULT CALLBACK RegFolderContextMenuCallback(IShellFolder *psf, HWND hwnd, IDataObject *pdtobj,
                                                      UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
-    if (uMsg != DFM_INVOKECOMMAND || wParam != DFM_CMD_PROPERTIES)
+    if (uMsg != DFM_INVOKECOMMAND || (wParam != DFM_CMD_PROPERTIES && wParam != DFM_CMD_DELETE))
         return SHELL32_DefaultContextMenuCallBack(psf, pdtobj, uMsg);
+    if (wParam == DFM_CMD_DELETE && !pdtobj)
+        return S_FALSE;
 
     PIDLIST_ABSOLUTE pidlFolder;
     PUITEMID_CHILD *apidl;
@@ -1000,6 +1009,34 @@ static HRESULT CALLBACK RegFolderContextMenuCallback(IShellFolder *psf, HWND hwn
     HRESULT hr = SH_GetApidlFromDataObject(pdtobj, &pidlFolder, &apidl, &cidl);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
+
+    if (wParam == DFM_CMD_DELETE)
+    {
+        hr = S_FALSE;
+        if (cidl == 1 && IsDesktopComputer(pidlFolder, apidl[0]))
+        {
+            PCWSTR classic = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu";
+            PCWSTR modern = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
+            BOOL useModern = SHELL_GetSetting(SSF_STARTPANELON, fStartPanelOn);
+            WCHAR value[CHARS_IN_GUID];
+            StringFromGUID2(CLSID_MyComputer, value, _countof(value));
+            DWORD hidden = 1;
+            LSTATUS status = SHSetValueW(HKEY_CURRENT_USER, useModern ? modern : classic, value,
+                                         REG_DWORD, &hidden, sizeof(hidden));
+            hr = HRESULT_FROM_WIN32(status);
+            if (SUCCEEDED(hr))
+            {
+                status = SHSetValueW(HKEY_CURRENT_USER, useModern ? classic : modern, value,
+                                     REG_DWORD, &hidden, sizeof(hidden));
+                if (status != ERROR_SUCCESS)
+                    WARN("Could not synchronize the inactive desktop preference: %ld\n", status);
+                SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, pidlFolder, NULL);
+            }
+        }
+        SHFree(pidlFolder);
+        _ILFreeaPidl(apidl, cidl);
+        return hr;
+    }
 
     const CLSID* pCLSID;
     CRegFolder *pRegFolder = static_cast<CRegFolder*>(psf);

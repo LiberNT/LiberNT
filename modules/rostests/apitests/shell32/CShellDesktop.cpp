@@ -685,3 +685,143 @@ START_TEST(DesktopNamespaceMenu)
     }
     CoUninitialize();
 }
+
+static const PCWSTR HideThisPCKeys[] =
+{
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu",
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel"
+};
+
+static LONG ReadDesktopHideValue(PCWSTR key, PCWSTR name, DWORD *value)
+{
+    DWORD size = sizeof(*value);
+    LONG status = RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_DWORD, NULL, value, &size);
+    return status == ERROR_PATH_NOT_FOUND ? ERROR_FILE_NOT_FOUND : status;
+}
+
+static BOOL WaitForDesktopDeleteMarker()
+{
+    ULONGLONG start = GetTickCount64();
+    BOOL released = FALSE;
+    while (GetTickCount64() - start < 120000)
+    {
+        if (!(GetAsyncKeyState(VK_F8) & 0x8000))
+            released = TRUE;
+        else if (released)
+            return TRUE;
+        Sleep(25);
+    }
+    return FALSE;
+}
+
+static HRESULT BindThisPCNamespace(IShellFolder *desktop, PCWSTR parsingName)
+{
+    CComHeapPtr<ITEMIDLIST> pidl;
+    HRESULT hr = SHParseDisplayName(parsingName, NULL, &pidl, 0, NULL);
+    if (FAILED(hr))
+        return hr;
+    CComPtr<IShellFolder> computer;
+    return desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &computer));
+}
+
+static void CheckThisPCDesktopDelete(IShellFolder *desktop)
+{
+    WCHAR parsingName[41] = L"::";
+    PWSTR valueName = parsingName + 2;
+    int length = StringFromGUID2(CLSID_MyComputer, valueName, _countof(parsingName) - 2);
+    ok(length == 39, "StringFromGUID2 returned %d\n", length);
+    if (length != 39)
+        return;
+
+    DWORD original[_countof(HideThisPCKeys)] = {};
+    LONG originalStatus[_countof(HideThisPCKeys)];
+    for (UINT i = 0; i < _countof(HideThisPCKeys); ++i)
+    {
+        originalStatus[i] = ReadDesktopHideValue(HideThisPCKeys[i], valueName, &original[i]);
+        BOOL readable = originalStatus[i] == ERROR_SUCCESS || originalStatus[i] == ERROR_FILE_NOT_FOUND;
+        ok(readable, "Reading the original desktop preference %u returned %ld\n", i, originalStatus[i]);
+        if (!readable)
+            return;
+    }
+
+    HRESULT hr = BindThisPCNamespace(desktop, parsingName);
+    ok(hr == S_OK, "Binding the This PC namespace before Delete returned %#lx\n", hr);
+    if (hr != S_OK)
+        return;
+
+    trace("On the desktop open the This PC icon's classic context menu, choose Delete if present, then press F8.\n");
+    fflush(stdout);
+    BOOL marked = WaitForDesktopDeleteMarker();
+    ok(marked, "Timed out waiting for the desktop action\n");
+
+    UINT changed = 0, hiddenCount = 0;
+    BOOL changedKeys[_countof(HideThisPCKeys)] = {};
+    for (UINT i = 0; i < _countof(HideThisPCKeys); ++i)
+    {
+        DWORD hidden = 0;
+        LONG status = ReadDesktopHideValue(HideThisPCKeys[i], valueName, &hidden);
+        if (status == ERROR_SUCCESS && hidden == 1)
+            ++hiddenCount;
+        if (status == originalStatus[i] && (status != ERROR_SUCCESS || hidden == original[i]))
+            continue;
+
+        changedKeys[i] = TRUE;
+        ++changed;
+        ok(status == ERROR_SUCCESS && hidden == 1, "Changed hide preference %u is %lu (status %ld)\n", i, hidden, status);
+        trace("Changed desktop preference %u (0 classic, 1 modern)\n", i);
+    }
+
+    if (marked)
+    {
+        ok(changed && hiddenCount == _countof(HideThisPCKeys),
+           "Expected both desktop preferences to hide This PC, got %u hidden and %u changed\n", hiddenCount, changed);
+        hr = BindThisPCNamespace(desktop, parsingName);
+        ok(hr == S_OK, "Binding the This PC namespace after Delete returned %#lx\n", hr);
+    }
+
+    for (UINT i = 0; i < _countof(HideThisPCKeys); ++i)
+    {
+        if (!changedKeys[i])
+            continue;
+
+        HKEY key;
+        LONG restored = RegOpenKeyExW(HKEY_CURRENT_USER, HideThisPCKeys[i], 0, KEY_SET_VALUE, &key);
+        if (restored == ERROR_SUCCESS)
+        {
+            if (originalStatus[i] == ERROR_SUCCESS)
+                restored = RegSetValueExW(key, valueName, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&original[i]), sizeof(original[i]));
+            else
+                restored = RegDeleteValueW(key, valueName);
+            RegCloseKey(key);
+        }
+        ok(restored == ERROR_SUCCESS, "Restoring the desktop preference %u returned %ld\n", i, restored);
+    }
+
+    if (changed)
+    {
+        CComHeapPtr<ITEMIDLIST> desktopPidl;
+        if (SUCCEEDED(SHGetSpecialFolderLocation(NULL, CSIDL_DESKTOP, &desktopPidl)))
+            SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_IDLIST, desktopPidl, NULL);
+    }
+}
+
+START_TEST(DesktopHideThisPC)
+{
+    if (!winetest_interactive)
+    {
+        skip("Run on an isolated interactive desktop with This PC visible\n");
+        return;
+    }
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    {
+        CComPtr<IShellFolder> desktop;
+        hr = SHGetDesktopFolder(&desktop);
+        ok(hr == S_OK && desktop, "SHGetDesktopFolder returned %#lx\n", hr);
+        if (hr == S_OK && desktop)
+            CheckThisPCDesktopDelete(desktop);
+    }
+    OleUninitialize();
+}
