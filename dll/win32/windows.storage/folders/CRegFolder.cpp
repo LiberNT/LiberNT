@@ -408,6 +408,9 @@ HRESULT WINAPI CRegFolder::Initialize(PREGFOLDERINITDATA pInit, LPCITEMIDLIST pi
     return S_OK;
 }
 
+static const CLSID CLSID_ControlPanelStartupPage =
+    {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+
 static const CLSID *GetHideableDesktopClass(PCIDLIST_ABSOLUTE folder, LPCITEMIDLIST item)
 {
     if (!_ILIsDesktop(folder) || !_ILIsPidlSimple(item))
@@ -416,7 +419,8 @@ static const CLSID *GetHideableDesktopClass(PCIDLIST_ABSOLUTE folder, LPCITEMIDL
     const CLSID *clsid = _ILGetGUIDPointer(item);
     if (clsid && (IsEqualCLSID(*clsid, CLSID_MyComputer) ||
                   IsEqualCLSID(*clsid, CLSID_NetworkPlaces) ||
-                  IsEqualCLSID(*clsid, CLSID_UsersFilesFolder)))
+                  IsEqualCLSID(*clsid, CLSID_UsersFilesFolder) ||
+                  IsEqualCLSID(*clsid, CLSID_ControlPanelStartupPage)))
         return clsid;
 
     return NULL;
@@ -440,8 +444,6 @@ HRESULT CRegFolder::GetGuidItemAttributes (LPCITEMIDLIST pidl, LPDWORD pdwAttrib
         if (GetHideableDesktopClass(m_pidlRoot, pidl))
             *pdwAttributes |= dwAttributes & SFGAO_CANDELETE;
 
-        static const GUID CLSID_ControlPanelStartupPage =
-            {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
         const GUID *clsid = _ILGetGUIDPointer(pidl);
         if (clsid && (IsEqualCLSID(*clsid, CLSID_UsersFilesFolder) ||
                       IsEqualCLSID(*clsid, CLSID_ControlPanelStartupPage)))

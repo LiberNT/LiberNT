@@ -715,17 +715,18 @@ static BOOL WaitForDesktopDeleteMarker()
     return FALSE;
 }
 
-static HRESULT BindDesktopNamespace(IShellFolder *desktop, PCWSTR parsingName)
+static HRESULT BindDesktopNamespace(IShellFolder *desktop, PCWSTR parsingName, int namespaceCsidl)
 {
     CComHeapPtr<ITEMIDLIST> pidl;
-    HRESULT hr = SHParseDisplayName(parsingName, NULL, &pidl, 0, NULL);
+    HRESULT hr = namespaceCsidl < 0 ? SHParseDisplayName(parsingName, NULL, &pidl, 0, NULL) :
+                                    SHGetSpecialFolderLocation(NULL, namespaceCsidl, &pidl);
     if (FAILED(hr))
         return hr;
     CComPtr<IShellFolder> folder;
     return desktop->BindToObject(pidl, NULL, IID_PPV_ARG(IShellFolder, &folder));
 }
 
-static void CheckDesktopIconDelete(IShellFolder *desktop, REFCLSID clsid, PCSTR name)
+static void CheckDesktopIconDelete(IShellFolder *desktop, REFCLSID clsid, PCSTR name, int namespaceCsidl)
 {
     WCHAR parsingName[41] = L"::";
     PWSTR valueName = parsingName + 2;
@@ -745,7 +746,7 @@ static void CheckDesktopIconDelete(IShellFolder *desktop, REFCLSID clsid, PCSTR 
             return;
     }
 
-    HRESULT hr = BindDesktopNamespace(desktop, parsingName);
+    HRESULT hr = BindDesktopNamespace(desktop, parsingName, namespaceCsidl);
     ok(hr == S_OK, "Binding the %s namespace before Delete returned %#lx\n", name, hr);
     if (hr != S_OK)
         return;
@@ -776,7 +777,7 @@ static void CheckDesktopIconDelete(IShellFolder *desktop, REFCLSID clsid, PCSTR 
     {
         ok(changed && hiddenCount == _countof(HideDesktopIconKeys),
            "Expected both desktop preferences to hide %s, got %u hidden and %u changed\n", name, hiddenCount, changed);
-        hr = BindDesktopNamespace(desktop, parsingName);
+        hr = BindDesktopNamespace(desktop, parsingName, namespaceCsidl);
         ok(hr == S_OK, "Binding the %s namespace after Delete returned %#lx\n", name, hr);
     }
 
@@ -846,7 +847,7 @@ static HRESULT GetNetworkDesktopClass(IShellFolder *desktop, CLSID &clsid)
     return found ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 }
 
-static void RunDesktopIconDelete(PCSTR name, REFCLSID defaultClass, BOOL resolveNetwork = FALSE)
+static void RunDesktopIconDelete(PCSTR name, REFCLSID defaultClass, BOOL resolveNetwork = FALSE, int namespaceCsidl = -1)
 {
     if (!winetest_interactive)
     {
@@ -870,7 +871,7 @@ static void RunDesktopIconDelete(PCSTR name, REFCLSID defaultClass, BOOL resolve
                 ok(hr == S_OK, "Finding the desktop Network class returned %#lx\n", hr);
             }
             if (hr == S_OK)
-                CheckDesktopIconDelete(desktop, clsid, name);
+                CheckDesktopIconDelete(desktop, clsid, name, namespaceCsidl);
         }
     }
     OleUninitialize();
@@ -889,4 +890,11 @@ START_TEST(DesktopHideNetwork)
 START_TEST(DesktopHideUsersFiles)
 {
     RunDesktopIconDelete("User's Files", CLSID_UsersFilesFolder);
+}
+
+START_TEST(DesktopHideControlPanel)
+{
+    static const CLSID CLSID_ControlPanelStartupPage =
+        {0x5399e694, 0x6ce5, 0x4d6c, {0x8f, 0xce, 0x1d, 0x88, 0x70, 0xfd, 0xcb, 0xa0}};
+    RunDesktopIconDelete("Control Panel", CLSID_ControlPanelStartupPage, FALSE, CSIDL_CONTROLS);
 }
