@@ -1289,6 +1289,24 @@ USBPORT_StartDevice(IN PDEVICE_OBJECT FdoDevice,
         }
     }
 
+    UsbPortResources->Reserved &= ~(ULONG_PTR)USBPORT_RES_INTEGRATED_TT;
+    if (Packet->MiniPortVersion == USB_MINIPORT_VERSION_EHCI)
+    {
+        ULONG IntegratedTt = 0;
+
+        if (NT_SUCCESS(USBPORT_GetRegistryKeyValueFullInfo(FdoDevice,
+                                                           FdoExtension->CommonExtension.LowerPdoDevice,
+                                                           FALSE,
+                                                           L"IntegratedTT",
+                                                           sizeof(L"IntegratedTT"),
+                                                           &IntegratedTt,
+                                                           sizeof(IntegratedTt))) &&
+            IntegratedTt != 0)
+        {
+            UsbPortResources->Reserved |= USBPORT_RES_INTEGRATED_TT;
+        }
+    }
+
     Status = USBPORT_CreateWorkerThread(FdoDevice);
     if (!NT_SUCCESS(Status))
         goto ExitWithError;

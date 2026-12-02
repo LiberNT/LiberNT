@@ -1189,9 +1189,20 @@ USBPORT_ComputeTopologyProperties(IN PUSBPORT_DEVICE_HANDLE DeviceHandle,
         USHORT ChildPort = DeviceHandle->PortNumber;
 
         for (Node = DeviceHandle->HubDeviceHandle;
-             Node && !Node->IsRootHub;
+             Node;
              Node = Node->HubDeviceHandle)
         {
+            if (Node->IsRootHub)
+            {
+                if (Node->TtCount)
+                {
+                    EndpointProperties->TtHubAddr = USBPORT_INTEGRATED_TT_HUB_ADDRESS;
+                    EndpointProperties->TtPortNumber = ChildPort;
+                }
+
+                break;
+            }
+
             if (Node->DeviceSpeed == UsbHighSpeed)
             {
                 EndpointProperties->TtHubAddr = Node->DeviceAddress;
