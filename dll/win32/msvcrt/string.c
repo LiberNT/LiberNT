@@ -1595,7 +1595,9 @@ int CDECL _atoldbl_l( _LDOUBLE *value, char *str, _locale_t locale )
     char *endptr;
     switch(__STRINGTOLD_L( value, &endptr, str, 0, locale ))
     {
+#ifndef __REACTOS__
     case 1: return _UNDERFLOW;
+#endif
     case 2: return _OVERFLOW;
     default: return 0;
     }
@@ -1648,6 +1650,9 @@ __int64 CDECL _strtoi64_l(const char *nptr, char **endptr, int base, _locale_t l
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+#ifdef __REACTOS__
+    if(endptr) *endptr = (char*)nptr;
+#endif
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -1900,6 +1905,9 @@ unsigned __int64 CDECL _strtoui64_l(const char *nptr, char **endptr, int base, _
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+#ifdef __REACTOS__
+    if(endptr) *endptr = (char*)nptr;
+#endif
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -2381,8 +2389,14 @@ int CDECL _ui64toa_s(unsigned __int64 value, char *str,
     }while(value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, buffer-pos+65);
@@ -2419,8 +2433,14 @@ int CDECL _ui64tow_s( unsigned __int64 value, wchar_t *str,
     } while (value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, (buffer-pos+65)*sizeof(wchar_t));

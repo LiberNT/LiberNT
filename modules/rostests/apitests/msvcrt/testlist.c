@@ -2,8 +2,24 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func__ecvt(void);
 extern void func__finite(void);
+extern void func__gcvt(void);
 extern void func__i64toa(void);
+extern void func__itoa(void);
+extern void func__fcvt(void);
+extern void func__atoi(void);
+extern void func__atof(void);
+extern void func__ltoa(void);
+extern void func__ltoa_s(void);
+extern void func__i64toa_s(void);
+extern void func__ultoa_s(void);
+extern void func__ui64toa_s(void);
+extern void func__atodbl(void);
+extern void func__atoldbl(void);
+extern void func__ecvt_s(void);
+extern void func__strtoi64(void);
+extern void func__itoa_s(void);
 extern void func_isascii(void);
 extern void func_isctype(void);
 extern void func__ismbcsymbol(void);
@@ -87,6 +103,8 @@ extern void func__wcsrev(void);
 extern void func__wcsset(void);
 extern void func__wcsnset(void);
 extern void func__strupr(void);
+extern void func__ui64toa(void);
+extern void func__ultoa(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
 extern void func__vsnprintf(void);
@@ -104,9 +122,11 @@ extern void func__mbsset_s(void);
 extern void func__mbsnset_s(void);
 extern void func__mbsnbset_s(void);
 extern void func__mbsncat_s(void);
+extern void func__wtoi(void);
 extern void func_acos(void);
 extern void func_asin(void);
 extern void func_atan(void);
+extern void func__cabs(void);
 extern void func_atexit(void);
 extern void func_caseconv_input(void);
 extern void func_ceil(void);
@@ -160,8 +180,24 @@ extern void func_splitpath(void);
 extern void func_legacy_exports(void);
 const struct test winetest_testlist[] =
 {
+    { "_ecvt", func__ecvt },
     { "_finite", func__finite },
+    { "_gcvt", func__gcvt },
     { "_i64toa", func__i64toa },
+    { "_itoa", func__itoa },
+    { "_fcvt", func__fcvt },
+    { "_atoi", func__atoi },
+    { "_atof", func__atof },
+    { "_ltoa", func__ltoa },
+    { "_ltoa_s", func__ltoa_s },
+    { "_i64toa_s", func__i64toa_s },
+    { "_ultoa_s", func__ultoa_s },
+    { "_ui64toa_s", func__ui64toa_s },
+    { "_atodbl", func__atodbl },
+    { "_atoldbl", func__atoldbl },
+    { "_ecvt_s", func__ecvt_s },
+    { "_strtoi64", func__strtoi64 },
+    { "_itoa_s", func__itoa_s },
     { "isascii", func_isascii },
     { "isctype", func_isctype },
     { "_ismbcsymbol", func__ismbcsymbol },
@@ -245,6 +281,8 @@ const struct test winetest_testlist[] =
     { "_wcsset", func__wcsset },
     { "_wcsnset", func__wcsnset },
     { "_strupr", func__strupr },
+    { "_ui64toa", func__ui64toa },
+    { "_ultoa", func__ultoa },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
     { "_vsnprintf", func__vsnprintf },
@@ -256,9 +294,11 @@ const struct test winetest_testlist[] =
     { "_wcsnicmp", func__wcsnicmp },
     { "_wcsupr", func__wcsupr },
     { "_wsystem", func__wsystem },
+    { "_wtoi", func__wtoi },
     { "acos", func_acos },
     { "asin", func_asin },
     { "atan", func_atan },
+    { "_cabs", func__cabs },
     { "atexit", func_atexit },
     { "caseconv_input", func_caseconv_input },
     { "ceil", func_ceil },

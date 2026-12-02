@@ -7,8 +7,24 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
 endif()
 
 list(APPEND SOURCE_CRT_TESTS
+    ../crt/_ecvt.c
     ../crt/_finite.c
+    ../crt/_gcvt.c
     ../crt/_i64toa.c
+    ../crt/_itoa.c
+    ../crt/_fcvt.c
+    ../crt/_atoi.c
+    ../crt/_atof.c
+    ../crt/_ltoa.c
+    ../crt/_ltoa_s.c
+    ../crt/_i64toa_s.c
+    ../crt/_ultoa_s.c
+    ../crt/_ui64toa_s.c
+    ../crt/_atodbl.c
+    ../crt/_atoldbl.c
+    ../crt/_ecvt_s.c
+    ../crt/_strtoi64.c
+    ../crt/_itoa_s.c
     ../crt/isascii.c
     ../crt/isctype.c
     ../crt/_ismbcsymbol.c
@@ -92,6 +108,8 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcsset.c
     ../crt/_wcsnset.c
     ../crt/_strupr.c
+    ../crt/_ui64toa.c
+    ../crt/_ultoa.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
     ../crt/_vsnprintf.c
@@ -103,9 +121,11 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c
     ../crt/_wsystem.c
+    ../crt/_wtoi.c
     ../crt/acos.c
     ../crt/asin.c
     ../crt/atan.c
+    ../crt/_cabs.c
     ../crt/atexit.c
     ../crt/caseconv_input.c
     ../crt/ceil.c
