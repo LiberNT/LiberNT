@@ -77,6 +77,7 @@ extern void func__mbsncpy_s(void);
 extern void func__mbsninc_l(void);
 extern void func__strnset(void);
 extern void func__strrev(void);
+extern void func__strset(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -226,6 +227,7 @@ const struct test winetest_testlist[] =
     { "_mbsninc_l", func__mbsninc_l },
     { "_strnset", func__strnset },
     { "_strrev", func__strrev },
+    { "_strset", func__strset },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
