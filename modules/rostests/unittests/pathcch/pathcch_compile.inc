@@ -37,6 +37,16 @@ void test_C_PathCch(void)
     ok_wstr(pszPathOut, szCanonPath);
     LocalFree(pszPathOut);
 
+    pszPathOut = NULL;
+    hr = PathAllocCanonicalize(L"C:\\work\\.\\docs\\..\\notes.txt", PATHCCH_NONE, &pszPathOut);
+    ok_hr(hr, S_OK);
+    ok(pszPathOut != NULL, "pszPathOut is NULL\n");
+    if (pszPathOut)
+    {
+        ok_wstr(pszPathOut, L"C:\\work\\notes.txt");
+        LocalFree(pszPathOut);
+    }
+
     *szPathOut = UNICODE_NULL;
     hr = PathCchCanonicalize(szPathOut, _countof(szPathOut), szTestPath);
     ok_hr(hr, S_OK);
