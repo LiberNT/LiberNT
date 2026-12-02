@@ -1378,7 +1378,6 @@ PopReadBattery(
     return Read;
 }
 
-static
 VOID
 PopQueryBatteryState(
     _Inout_ PSYSTEM_BATTERY_STATE State)

@@ -243,6 +243,10 @@ NTAPI
 PopInitializeThermalZones(VOID);
 
 VOID
+PopQueryBatteryState(
+    _Inout_ PSYSTEM_BATTERY_STATE State);
+
+VOID
 NTAPI
 PopInitializeEffectivePowerMode(VOID);
 
