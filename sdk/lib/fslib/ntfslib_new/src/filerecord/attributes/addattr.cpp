@@ -1806,10 +1806,13 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
 
         if (!Attribute->IsNonResident &&
             Attribute->AttributeType == TypeData &&
-            Attribute->NameLength != 0 &&
             Attribute->Flags == 0 &&
-            Attribute->Length >
-                CandidateRecordLength)
+            (GrowingData
+                 ? Attribute == GrowingData
+                 : Attribute->NameLength != 0) &&
+            (GrowingData ||
+             Attribute->Length >
+                 CandidateRecordLength))
         {
             Candidate = Attribute;
             CandidateRecordLength =
@@ -1888,10 +1891,24 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
         Status = STATUS_FILE_CORRUPT_ERROR;
         goto Done;
     }
-    ASSERT(!GrowingData || DataCandidate == GrowingData);
-    if (GrowingData && DataCandidate)
+    ASSERT(!GrowingData ||
+           DataCandidate == GrowingData ||
+           Candidate == GrowingData);
+    if (GrowingData)
     {
-        Candidates[CandidateCount++] = DataCandidate;
+        if (DataCandidate == GrowingData)
+        {
+            Candidates[CandidateCount++] = DataCandidate;
+        }
+        else if (Candidate == GrowingData)
+        {
+            Candidates[CandidateCount++] = Candidate;
+        }
+        else
+        {
+            Status = STATUS_FILE_CORRUPT_ERROR;
+            goto Done;
+        }
     }
     else if (Candidate)
     {
