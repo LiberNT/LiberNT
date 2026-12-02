@@ -26,24 +26,15 @@ static DWORD CountHeapBlocks(void)
 static void TestLookupCleanup(void)
 {
     DWORD before, after;
-    unsigned int i;
 
-    for (i = 0; i < 4; i++)
-    {
-        getservbyname("http", "tcp");
-        getservbyname("libernt-no-such-service", "tcp");
-    }
+    getservbyname("http", "tcp");
+    getservbyname("libernt-no-such-service", "tcp");
     before = CountHeapBlocks();
-    for (i = 0; i < 32; i++)
-    {
-        getservbyname("http", "tcp");
-        getservbyname("libernt-no-such-service", "tcp");
-    }
+    getservbyname("http", "tcp");
+    getservbyname("libernt-no-such-service", "tcp");
     after = CountHeapBlocks();
-    if (before == MAXDWORD || after == MAXDWORD)
-        skip("Process heap enumeration unavailable\n");
-    else
-        ok(after <= before + 8, "Heap use grew from %lu to %lu busy blocks\n", before, after);
+    ok(before != MAXDWORD && after != MAXDWORD, "HeapWalk failed\n");
+    ok(after == before, "Heap use grew from %lu to %lu busy blocks\n", before, after);
 }
 
 START_TEST(getservbyname)
