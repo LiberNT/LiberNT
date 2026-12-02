@@ -2011,6 +2011,20 @@ POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRoleEx(ULONG version)
     return (Capabilities.SystemBatteriesPresent && !Capabilities.BatteriesAreShortTerm) ? PlatformRoleMobile : PlatformRoleDesktop;
 }
 
+/* The event only reports a thermal condition: the shutdown and hibernate types (0, 1) do not act on the machine */
+DWORD WINAPI PowerReportThermalEvent(PTHERMAL_EVENT Event)
+{
+    if (!Event || !Event->Initiator)
+        return ERROR_INVALID_PARAMETER;
+    if (Event->Type > 1 && Event->Type != MAXULONG)
+        return ERROR_INVALID_PARAMETER;
+
+    TRACE("Thermal event %lu from %s: %lu, trip point %lu\n", Event->Type, debugstr_w(Event->Initiator),
+          Event->Temperature, Event->TripPointTemperature);
+    /* TODO: the event is not handed to the power manager to record (the ThermalEvent level's input layout is private) */
+    return ERROR_SUCCESS;
+}
+
 POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
 {
     TRACE("()\n");
