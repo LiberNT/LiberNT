@@ -408,9 +408,16 @@ HRESULT WINAPI CRegFolder::Initialize(PREGFOLDERINITDATA pInit, LPCITEMIDLIST pi
     return S_OK;
 }
 
-static BOOL IsDesktopComputer(PCIDLIST_ABSOLUTE folder, LPCITEMIDLIST item)
+static const CLSID *GetHideableDesktopClass(PCIDLIST_ABSOLUTE folder, LPCITEMIDLIST item)
 {
-    return _ILIsDesktop(folder) && _ILIsPidlSimple(item) && _ILIsMyComputer(item);
+    if (!_ILIsDesktop(folder) || !_ILIsPidlSimple(item))
+        return NULL;
+
+    const CLSID *clsid = _ILGetGUIDPointer(item);
+    if (clsid && (IsEqualCLSID(*clsid, CLSID_MyComputer) || IsEqualCLSID(*clsid, CLSID_NetworkPlaces)))
+        return clsid;
+
+    return NULL;
 }
 
 HRESULT CRegFolder::GetGuidItemAttributes (LPCITEMIDLIST pidl, LPDWORD pdwAttributes)
@@ -428,7 +435,7 @@ HRESULT CRegFolder::GetGuidItemAttributes (LPCITEMIDLIST pidl, LPDWORD pdwAttrib
     if (_ILIsDesktop(m_pidlRoot))
     {
         *pdwAttributes |= (dwAttributes & (SFGAO_CANLINK|SFGAO_CANRENAME|SFGAO_HASPROPSHEET));
-        if (IsDesktopComputer(m_pidlRoot, pidl))
+        if (GetHideableDesktopClass(m_pidlRoot, pidl))
             *pdwAttributes |= dwAttributes & SFGAO_CANDELETE;
 
         static const GUID CLSID_ControlPanelStartupPage =
@@ -1013,13 +1020,14 @@ static HRESULT CALLBACK RegFolderContextMenuCallback(IShellFolder *psf, HWND hwn
     if (wParam == DFM_CMD_DELETE)
     {
         hr = S_FALSE;
-        if (cidl == 1 && IsDesktopComputer(pidlFolder, apidl[0]))
+        const CLSID *clsid = cidl == 1 ? GetHideableDesktopClass(pidlFolder, apidl[0]) : NULL;
+        if (clsid)
         {
             PCWSTR classic = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu";
             PCWSTR modern = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel";
             BOOL useModern = SHELL_GetSetting(SSF_STARTPANELON, fStartPanelOn);
             WCHAR value[CHARS_IN_GUID];
-            StringFromGUID2(CLSID_MyComputer, value, _countof(value));
+            StringFromGUID2(*clsid, value, _countof(value));
             DWORD hidden = 1;
             LSTATUS status = SHSetValueW(HKEY_CURRENT_USER, useModern ? modern : classic, value,
                                          REG_DWORD, &hidden, sizeof(hidden));
