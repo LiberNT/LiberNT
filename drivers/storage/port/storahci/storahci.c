@@ -942,12 +942,7 @@ AhciAtaFlush(
     AhciStartSrbCommand(Adapter, Port, Srb, AhciOperationData, 0);
 }
 
-/*
- * The flush that completes a forced-unit-access write keeps the request's transfer length.
- * It continues the write's command chain: the port never passes through the idle state,
- * so no concurrent start-I/O can acquire the port while the flush takes over the command
- * slot. ActiveKind and ActiveSrb are already correct and only the operation changes.
- */
+/* The flush that completes a forced-unit-access write keeps the request's transfer length */
 static
 VOID
 AhciIssueSrbFlush(
@@ -1149,11 +1144,7 @@ AhciCommandDone(
 
     if (Operation == AhciOperationWriteThenFlush)
     {
-        /*
-         * The write is done but the request chain continues with the cache flush:
-         * the port stays owned by the same request through the flush issue, so the
-         * idle state is never published in the middle of the chain.
-         */
+        /* The flush continues the write's request, so the port is never published idle in between */
         AhciIssueSrbFlush(Adapter, Port, Srb);
         return;
     }
@@ -1419,14 +1410,7 @@ AhciHwStartIo(
     PAHCI_PORT Port;
     STOR_LOCK_HANDLE LockHandle;
 
-    /*
-     * The port driver serializes start-I/O requests against each other, but not
-     * against the interrupt service routine: the two run under different locks
-     * and can execute concurrently on different processors. The busy check, the
-     * command table preparation and the command issue must form a single atomic
-     * transition with respect to the completion path, so the whole shared state
-     * machine runs under the interrupt lock, which the ISR already runs with.
-     */
+    /* In full-duplex mode start-I/O runs beside the ISR, which holds the interrupt lock */
     StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
 
     switch (Srb->Function)
