@@ -31,6 +31,16 @@ static LRESULT CALLBACK ParentProc(HWND Window, UINT Message, WPARAM wParam, LPA
     return DefWindowProcA(Window, Message, wParam, lParam);
 }
 
+static WNDPROC OldListProc;
+static int ListDlgCodeAsked;
+
+static LRESULT CALLBACK ListProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if (Message == WM_GETDLGCODE)
+        ListDlgCodeAsked++;
+    return CallWindowProcA(OldListProc, Window, Message, wParam, lParam);
+}
+
 static HWND CreateList(DWORD ExStyle, int Items)
 {
     HWND List = CreateWindowExA(0, WC_LISTVIEWA, "", WS_CHILD | WS_VISIBLE | LVS_ICON, 0, 0, 300, 200, Parent, (HMENU)1, NULL, NULL);
@@ -184,6 +194,48 @@ static void TestHover(BOOL Version6)
     Hover(List, Parent, OverItem(List, 0), 1, 0, 0, Parent);
     DlgCode = 0;
     Hover(List, Parent, OverItem(List, 0), 1, 1, 1, List);
+    DestroyWindow(List);
+
+    DlgCode = 0;
+    List = CreateList(LVS_EX_ONECLICKACTIVATE, 1);
+    SetCapture(Parent);
+    Hover(List, Parent, OverItem(List, 0), 0, 0, 0, Parent);
+    ReleaseCapture();
+    Hover(List, Parent, OverItem(List, 0), 1, 1, 1, List);
+    DestroyWindow(List);
+
+    List = CreateList(LVS_EX_ONECLICKACTIVATE, 1);
+    OldListProc = (WNDPROC)SetWindowLongPtrA(List, GWLP_WNDPROC, (LONG_PTR)ListProc);
+    ListDlgCodeAsked = 0;
+    Hover(List, List, Beside, 0, 1, 0, List);
+    ok(ListDlgCodeAsked == 1, "The focused list was asked for its dialog code %d times\n", ListDlgCodeAsked);
+    DestroyWindow(List);
+
+    List = CreateWindowExA(0, WC_LISTVIEWA, "", WS_CHILD | WS_VISIBLE | LVS_REPORT, 0, 0, 300, 200, Parent, (HMENU)1, NULL, NULL);
+    {
+        LVCOLUMNA Column = { LVCF_WIDTH };
+        LVITEMA Item = { LVIF_TEXT };
+        LVHITTESTINFO Hit = { { 0 } };
+        RECT Label = { LVIR_LABEL };
+        char Text[] = "item";
+
+        Column.cx = 200;
+        SendMessageA(List, LVM_INSERTCOLUMNA, 0, (LPARAM)&Column);
+        SendMessageA(List, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_ONECLICKACTIVATE | LVS_EX_CHECKBOXES, LVS_EX_ONECLICKACTIVATE | LVS_EX_CHECKBOXES);
+        Item.pszText = Text;
+        SendMessageA(List, LVM_INSERTITEMA, 0, (LPARAM)&Item);
+        UpdateWindow(Parent);
+        SendMessageA(List, LVM_GETITEMRECT, 0, (LPARAM)&Label);
+        Hit.pt.y = (Label.top + Label.bottom) / 2;
+        for (Hit.pt.x = 0; Hit.pt.x < Label.left; Hit.pt.x++)
+        {
+            if (SendMessageA(List, LVM_HITTEST, 0, (LPARAM)&Hit) == 0 && Hit.flags == LVHT_ONITEMSTATEICON)
+                break;
+        }
+        ok(Hit.pt.x < Label.left, "No point of the state image found\n");
+        Hover(List, Parent, MAKELPARAM(Hit.pt.x, Hit.pt.y), 1, 1, 0, Parent);
+        Hover(List, Parent, MAKELPARAM((Label.left + Label.right) / 2, Hit.pt.y), 1, 1, 0, Parent);
+    }
     DestroyWindow(List);
 
     for (i = 0; i < ARRAYSIZE(Codes); i++)

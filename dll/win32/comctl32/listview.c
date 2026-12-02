@@ -4294,11 +4294,17 @@ static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
 {
     NMHDR hdr;
 #ifdef __REACTOS__
-    HWND hwndFocus = GetFocus();
+    HWND hwndForeground = GetForegroundWindow(), hwndFocus, hwnd;
 
-    /* Windows 11 ignores a hover while a control that selects text, such as an edit, has the focus */
-    if (hwndFocus && hwndFocus != infoPtr->hwndSelf &&
-        (SendMessageW(hwndFocus, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL))
+    /* Windows 11 ignores a hover while the mouse is captured, outside the foreground window,
+       and while a control that selects text, such as an edit, has the focus */
+    if (GetCapture() || !hwndForeground)
+        return 0;
+    for (hwnd = infoPtr->hwndSelf; hwnd && hwnd != hwndForeground; hwnd = GetParent(hwnd));
+    if (!hwnd)
+        return 0;
+    hwndFocus = GetFocus();
+    if (hwndFocus && (SendMessageW(hwndFocus, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL))
         return 0;
 #endif
 
@@ -4314,6 +4320,10 @@ static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
 
 #ifdef __REACTOS__
         /* Windows 11 acts once, until the mouse moves to another item or leaves; version 5 also acts on another item */
+        LVHITTESTINFO ht;
+
+        ht.pt = pt;
+        LISTVIEW_HitTest(infoPtr, &ht, TRUE, FALSE);
         if (LISTVIEW_GetItemAtPt(infoPtr, &item, pt) &&
 #if __WINE_COMCTL32_VERSION == 6
             infoPtr->nHoverItem == -1)
@@ -4322,6 +4332,8 @@ static LRESULT LISTVIEW_MouseHover(LISTVIEW_INFO *infoPtr, INT x, INT y)
 #endif
         {
             infoPtr->nHoverItem = item.iItem;
+            if (!(ht.flags & (LVHT_ONITEMICON | LVHT_ONITEMLABEL)))
+                return 0;
             if (LISTVIEW_GetItemState(infoPtr, item.iItem, LVIS_SELECTED))
                 LISTVIEW_SetItemFocus(infoPtr, item.iItem);
             else
