@@ -494,18 +494,17 @@ static BOOL AnswerBusySession(DESKTOP_CONTEXT *ctx)
     return FALSE;
 }
 
+static BOOL ProbeOpenH264(void)
+{
+    BOOL enabled = OpenH264Enabled(), loaded = enabled && OpenH264Load() != NULL;
+    if (enabled && !loaded) Log("OpenH264 is turned on, but its library is not Cisco's binary");
+    return loaded;
+}
+
 static BOOL OpenH264Ready(void)
 {
     static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
-    BOOL pending = FALSE, enabled, loaded;
-    PVOID context = NULL;
-    if (!InitOnceBeginInitialize(&once, 0, &pending, &context)) return FALSE;
-    if (!pending) return context != NULL;
-    enabled = OpenH264Enabled();
-    loaded = enabled && OpenH264Load() != NULL;
-    if (enabled && !loaded) Log("OpenH264 is turned on, but its library is not Cisco's binary");
-    InitOnceComplete(&once, 0, loaded ? (PVOID)1 : NULL);
-    return loaded;
+    return OpenH264Once(&once, ProbeOpenH264);
 }
 
 static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
