@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    DeleteIpForwardEntry.c
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c

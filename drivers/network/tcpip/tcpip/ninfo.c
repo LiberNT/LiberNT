@@ -538,10 +538,7 @@ TDI_STATUS InfoTdiSetRoute(PIP_INTERFACE IF, PVOID Buffer, UINT BufferSize)
         return TDI_SUCCESS;
      } else if( Route->Type == IP_ROUTE_TYPE_DEL ) {
 	TI_DbgPrint(DEBUG_INFO,("Removing route (%s)\n", A2S(&Address)));
-	if (NT_SUCCESS(RouterRemoveRoute( &Address, &Router )))
-            return TDI_SUCCESS;
-        else
-            return TDI_INVALID_PARAMETER;
+	return RouterRemoveRoute(IF, &Address, &Netmask, &Router);
      }
 
      return TDI_INVALID_REQUEST;
