@@ -122,6 +122,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/strtoul.c
     ../crt/system.c
     ../crt/tan.c
+    ../crt/time_conversion.c
     ../crt/wcsstr.c
     ../crt/wcstombs.c
     ../crt/wcstoul.c
