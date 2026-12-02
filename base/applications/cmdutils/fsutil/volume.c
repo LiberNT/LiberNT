@@ -135,12 +135,12 @@ ListMain(int argc, const TCHAR *argv[])
         return PrintErrorMessage(GetLastError());
     }
 
-    _ftprintf(stdout, _T("Possible volumes and current mount points are:\n"));
+    _ftprintf(stdout, _T("Possible volumes and current mount points are:\n\n"));
 
     Ret = 0;
     for (;;)
     {
-        _ftprintf(stdout, _T("\n%s\n"), VolumeName);
+        _ftprintf(stdout, _T("%s\n"), VolumeName);
 
         MountPointsBuffer = MountPoints;
         if (!GetVolumePathNamesForVolumeName(VolumeName, MountPointsBuffer,
@@ -182,6 +182,7 @@ ListMain(int argc, const TCHAR *argv[])
         {
             _ftprintf(stdout, _T("%s\n"), MountPoint);
         }
+        _ftprintf(stdout, _T("\n"));
 
         if (MountPointsBuffer != MountPoints)
         {
