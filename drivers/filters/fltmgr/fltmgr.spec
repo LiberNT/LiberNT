@@ -38,7 +38,7 @@
  @ stdcall FltAllocateExtraCreateParameter(ptr ptr long long ptr long ptr)
  @ stdcall FltAllocateExtraCreateParameterFromLookasideList(ptr ptr long long ptr ptr ptr)
  @ stdcall FltAllocateExtraCreateParameterList(ptr long ptr)
- @ stub FltAllocateFileLock
+ @ stdcall FltAllocateFileLock(ptr ptr)
  @ stdcall FltAllocateGenericWorkItem()
  @ stdcall FltAllocatePoolAlignedWithTag(ptr long ptr long)
  @ stdcall FltApplyPriorityInfoThread(ptr ptr ptr)
@@ -54,8 +54,8 @@
  @ stdcall FltCbdqRemoveIo(ptr ptr)
  @ stdcall FltCbdqRemoveNextIo(ptr ptr)
  @ stdcall FltCheckAndGrowNameControl(ptr long)
- @ stub FltCheckLockForReadAccess
- @ stub FltCheckLockForWriteAccess
+ @ stdcall FltCheckLockForReadAccess(ptr ptr)
+ @ stdcall FltCheckLockForWriteAccess(ptr ptr)
  @ stub FltCheckOplock
  @ stub FltCheckOplockEx
  @ stdcall FltClearCallbackDataDirty(ptr)
@@ -72,9 +72,9 @@
  @ stub FltCreateNamedPipeFile
  @ stdcall FltCreateSectionForDataScan(ptr ptr ptr long ptr ptr long long long ptr ptr ptr)
  @ stdcall FltCreateSystemVolumeInformationFolder(ptr)
- @ stub FltCurrentBatchOplock
- @ stub FltCurrentOplock
- @ stub FltCurrentOplockH
+ @ stdcall FltCurrentBatchOplock(ptr)
+ @ stdcall FltCurrentOplock(ptr)
+ @ stdcall FltCurrentOplockH(ptr)
  @ stdcall FltDecodeParameters(ptr ptr ptr ptr ptr)
  @ stdcall FltDeleteContext(ptr)
  @ stdcall FltDeleteExtraCreateParameterLookasideList(ptr ptr long)
@@ -107,7 +107,7 @@
  @ stdcall FltFreeDeferredIoWorkItem(ptr)
  @ stdcall FltFreeExtraCreateParameter(ptr ptr)
  @ stdcall FltFreeExtraCreateParameterList(ptr ptr)
- @ stub FltFreeFileLock
+ @ stdcall FltFreeFileLock(ptr)
  @ stdcall FltFreeGenericWorkItem(ptr)
  @ stdcall FltFreeOpenReparseList(ptr ptr)
  @ stdcall FltFreePoolAlignedWithTag(ptr ptr long)
@@ -159,8 +159,8 @@
  @ stdcall FltGetVolumeInformation(ptr long ptr long ptr)
  @ stdcall FltGetVolumeInstanceFromName(ptr ptr ptr ptr)
  @ stdcall FltInitExtraCreateParameterLookasideList(ptr ptr long ptr long)
- @ stub FltInitializeFileLock
- @ stub FltInitializeOplock
+ @ stdcall FltInitializeFileLock(ptr)
+ @ stdcall FltInitializeOplock(ptr)
  @ stdcall FltInitializePushLock(ptr)
  @ stdcall FltInsertExtraCreateParameter(ptr ptr ptr)
  @ stdcall FltIs32bitProcess(ptr)
@@ -186,9 +186,9 @@
  @ stub FltOplockBreakToNoneEx
  @ stub FltOplockFsctrl
  @ stub FltOplockFsctrlEx
- @ stub FltOplockIsFastIoPossible
+ @ stdcall FltOplockIsFastIoPossible(ptr)
  @ stub FltOplockIsSharedRequest
- @ stub FltOplockKeysEqual
+ @ stdcall FltOplockKeysEqual(ptr ptr)
  @ stdcall FltParseFileName(ptr ptr ptr ptr)
  @ stdcall FltParseFileNameInformation(ptr)
  @ stdcall FltPerformAsynchronousIo(ptr ptr ptr)
@@ -262,8 +262,8 @@
  @ stdcall FltSupportsStreamHandleContexts(ptr)
  @ stub FltTagFile
  @ stub FltTagFileEx
- @ stub FltUninitializeFileLock
- @ stub FltUninitializeOplock
+ @ stdcall FltUninitializeFileLock(ptr)
+ @ stdcall FltUninitializeOplock(ptr)
  @ stdcall FltUnloadFilter(ptr)
  @ stub FltUntagFile
  @ stub FltVetoBypassIo
