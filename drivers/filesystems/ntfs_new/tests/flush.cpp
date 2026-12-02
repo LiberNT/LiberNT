@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT NTFS tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Exercise file and volume flush dispatch with a recording storage backend
+ * COPYRIGHT:   Copyright 2026 xor2003 <xor2003@users.noreply.github.com>
  */
 
 #include <cstdio>
