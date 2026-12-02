@@ -415,6 +415,83 @@ FltpRemoveTargetEcp(
     }
 }
 
+static
+NTSTATUS
+FltpCreateFile(
+    _In_opt_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE FileHandle,
+    _Outptr_opt_ PFILE_OBJECT *FileObject,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_opt_ PLARGE_INTEGER AllocationSize,
+    _In_ ULONG FileAttributes,
+    _In_ ULONG ShareAccess,
+    _In_ ULONG CreateDisposition,
+    _In_ ULONG CreateOptions,
+    _In_reads_bytes_opt_(EaLength) PVOID EaBuffer,
+    _In_ ULONG EaLength,
+    _In_ CREATE_FILE_TYPE CreateFileType,
+    _In_opt_ PVOID InternalParameters,
+    _In_ ULONG Options,
+    _Inout_ PIO_DRIVER_CREATE_CONTEXT LocalContext)
+{
+    BOOLEAN OwnList = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Instance != NULL)
+    {
+        if (!ExAcquireRundownProtection(&Instance->Base.RundownRef))
+        {
+            return STATUS_FLT_DELETING_OBJECT;
+        }
+
+        Status = FltpInsertTargetEcp(Instance, LocalContext, &OwnList);
+        if (!NT_SUCCESS(Status))
+        {
+            ExReleaseRundownProtection(&Instance->Base.RundownRef);
+            return Status;
+        }
+        LocalContext->DeviceObjectHint = Instance->Volume->DeviceObject;
+    }
+
+    Status = IoCreateFileEx(FileHandle,
+                            DesiredAccess,
+                            ObjectAttributes,
+                            IoStatusBlock,
+                            AllocationSize,
+                            FileAttributes,
+                            ShareAccess,
+                            CreateDisposition,
+                            CreateOptions,
+                            EaBuffer,
+                            EaLength,
+                            CreateFileType,
+                            InternalParameters,
+                            Options,
+                            LocalContext);
+
+    if (Instance != NULL)
+    {
+        FltpRemoveTargetEcp(LocalContext, OwnList);
+        ExReleaseRundownProtection(&Instance->Base.RundownRef);
+    }
+
+    if (NT_SUCCESS(Status) && Status != STATUS_REPARSE && FileObject != NULL)
+    {
+        Status = ObReferenceObjectByHandle(*FileHandle, 0, *IoFileObjectType, KernelMode, (PVOID *)FileObject, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ZwClose(*FileHandle);
+            *FileHandle = NULL;
+        }
+    }
+
+    return Status;
+}
+
 NTSTATUS
 FLTAPI
 FltCreateFileEx2(
@@ -436,8 +513,7 @@ FltCreateFileEx2(
     _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
 {
     IO_DRIVER_CREATE_CONTEXT LocalContext;
-    BOOLEAN OwnList = FALSE;
-    NTSTATUS Status;
+
     PAGED_CODE();
 
     UNREFERENCED_PARAMETER(Filter);
@@ -459,55 +535,129 @@ FltCreateFileEx2(
         LocalContext.TxnParameters = DriverContext->TxnParameters;
     }
 
-    if (Instance != NULL)
-    {
-        if (!ExAcquireRundownProtection(&Instance->Base.RundownRef))
-        {
-            return STATUS_FLT_DELETING_OBJECT;
-        }
+    return FltpCreateFile(Instance, FileHandle, FileObject, DesiredAccess, ObjectAttributes, IoStatusBlock,
+                          AllocationSize, FileAttributes, ShareAccess, CreateDisposition, CreateOptions, EaBuffer,
+                          EaLength, CreateFileTypeNone, NULL, Flags | IO_NO_PARAMETER_CHECKING, &LocalContext);
+}
 
-        Status = FltpInsertTargetEcp(Instance, &LocalContext, &OwnList);
-        if (!NT_SUCCESS(Status))
-        {
-            ExReleaseRundownProtection(&Instance->Base.RundownRef);
-            return Status;
-        }
-        LocalContext.DeviceObjectHint = Instance->Volume->DeviceObject;
+static
+NTSTATUS
+FltpCaptureSpecialCreateContext(
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext,
+    _Out_ PIO_DRIVER_CREATE_CONTEXT LocalContext)
+{
+    IoInitializeDriverCreateContext(LocalContext);
+    if (DriverContext == NULL)
+        return STATUS_SUCCESS;
+    if (!IO_DRIVER_CREATE_CONTEXT_IS_MIN_SIZE(DriverContext) || DriverContext->DeviceObjectHint != NULL)
+        return STATUS_INVALID_PARAMETER;
+    LocalContext->ExtraCreateParameter = DriverContext->ExtraCreateParameter;
+    LocalContext->TxnParameters = DriverContext->TxnParameters;
+    if (DriverContext->Size >= (CSHORT)sizeof(IO_DRIVER_CREATE_CONTEXT))
+        LocalContext->SiloContext = DriverContext->SiloContext;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+FLTAPI
+FltCreateNamedPipeFile(
+    _In_ PFLT_FILTER Filter,
+    _In_opt_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE FileHandle,
+    _Outptr_opt_ PFILE_OBJECT *FileObject,
+    _In_ ULONG DesiredAccess,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG ShareAccess,
+    _In_ ULONG CreateDisposition,
+    _In_ ULONG CreateOptions,
+    _In_ ULONG NamedPipeType,
+    _In_ ULONG ReadMode,
+    _In_ ULONG CompletionMode,
+    _In_ ULONG MaximumInstances,
+    _In_ ULONG InboundQuota,
+    _In_ ULONG OutboundQuota,
+    _In_opt_ PLARGE_INTEGER DefaultTimeout,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    IO_DRIVER_CREATE_CONTEXT LocalContext;
+    NAMED_PIPE_CREATE_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    *FileHandle = NULL;
+    if (FileObject != NULL)
+        *FileObject = NULL;
+
+    Status = FltpCaptureSpecialCreateContext(DriverContext, &LocalContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.NamedPipeType = NamedPipeType;
+    Parameters.ReadMode = ReadMode;
+    Parameters.CompletionMode = CompletionMode;
+    Parameters.MaximumInstances = MaximumInstances;
+    Parameters.InboundQuota = InboundQuota;
+    Parameters.OutboundQuota = OutboundQuota;
+    if (DefaultTimeout != NULL)
+    {
+        Parameters.DefaultTimeout = *DefaultTimeout;
+        Parameters.TimeoutSpecified = TRUE;
     }
 
-    Status = IoCreateFileEx(FileHandle,
-                            DesiredAccess,
-                            ObjectAttributes,
-                            IoStatusBlock,
-                            AllocationSize,
-                            FileAttributes,
-                            ShareAccess,
-                            CreateDisposition,
-                            CreateOptions,
-                            EaBuffer,
-                            EaLength,
-                            CreateFileTypeNone,
-                            NULL,
-                            Flags | IO_NO_PARAMETER_CHECKING,
-                            &LocalContext);
+    return FltpCreateFile(Instance, FileHandle, FileObject, DesiredAccess, ObjectAttributes, IoStatusBlock, NULL, 0,
+                          ShareAccess, CreateDisposition, CreateOptions, NULL, 0, CreateFileTypeNamedPipe,
+                          &Parameters, IO_NO_PARAMETER_CHECKING, &LocalContext);
+}
 
-    if (Instance != NULL)
+NTSTATUS
+FLTAPI
+FltCreateMailslotFile(
+    _In_ PFLT_FILTER Filter,
+    _In_opt_ PFLT_INSTANCE Instance,
+    _Out_ PHANDLE FileHandle,
+    _Outptr_opt_ PFILE_OBJECT *FileObject,
+    _In_ ULONG DesiredAccess,
+    _In_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _Out_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ ULONG CreateOptions,
+    _In_ ULONG MailslotQuota,
+    _In_ ULONG MaximumMessageSize,
+    _In_ PLARGE_INTEGER ReadTimeout,
+    _In_opt_ PIO_DRIVER_CREATE_CONTEXT DriverContext)
+{
+    IO_DRIVER_CREATE_CONTEXT LocalContext;
+    MAILSLOT_CREATE_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(Filter);
+
+    *FileHandle = NULL;
+    if (FileObject != NULL)
+        *FileObject = NULL;
+
+    Status = FltpCaptureSpecialCreateContext(DriverContext, &LocalContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.MailslotQuota = MailslotQuota;
+    Parameters.MaximumMessageSize = MaximumMessageSize;
+    if (ReadTimeout != NULL)
     {
-        FltpRemoveTargetEcp(&LocalContext, OwnList);
-        ExReleaseRundownProtection(&Instance->Base.RundownRef);
+        Parameters.ReadTimeout = *ReadTimeout;
+        Parameters.TimeoutSpecified = TRUE;
     }
 
-    if (NT_SUCCESS(Status) && Status != STATUS_REPARSE && FileObject != NULL)
-    {
-        Status = ObReferenceObjectByHandle(*FileHandle, 0, *IoFileObjectType, KernelMode, (PVOID *)FileObject, NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            ZwClose(*FileHandle);
-            *FileHandle = NULL;
-        }
-    }
-
-    return Status;
+    return FltpCreateFile(Instance, FileHandle, FileObject, DesiredAccess, ObjectAttributes, IoStatusBlock, NULL, 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_CREATE, CreateOptions, NULL, 0,
+                          CreateFileTypeMailslot, &Parameters, IO_NO_PARAMETER_CHECKING, &LocalContext);
 }
 
 NTSTATUS

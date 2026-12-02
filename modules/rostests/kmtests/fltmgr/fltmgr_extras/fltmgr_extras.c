@@ -649,6 +649,88 @@ TestFlushAndQuota(
 
 static
 VOID
+TestPipeAndMailslot(VOID)
+{
+    UNICODE_STRING PipeName = RTL_CONSTANT_STRING(L"\\Device\\NamedPipe\\FltMgrExtrasPipe");
+    UNICODE_STRING SlotName = RTL_CONSTANT_STRING(L"\\Device\\Mailslot\\FltMgrExtrasSlot");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    IO_DRIVER_CREATE_CONTEXT Context;
+    FILE_PIPE_LOCAL_INFORMATION Pipe;
+    FILE_MAILSLOT_QUERY_INFORMATION Slot;
+    LARGE_INTEGER Timeout;
+    PFILE_OBJECT FileObject = NULL;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    Timeout.QuadPart = -10000000LL;
+    InitializeObjectAttributes(&Attributes, &PipeName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    IoStatus.Information = 0x5555;
+    Status = FltCreateNamedPipeFile(Filter, NULL, &Handle, &FileObject, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE,
+                                    &Attributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_CREATE,
+                                    FILE_SYNCHRONOUS_IO_NONALERT, FILE_PIPE_MESSAGE_TYPE, FILE_PIPE_MESSAGE_MODE,
+                                    FILE_PIPE_QUEUE_OPERATION, 3, 4096, 8192, &Timeout, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(IoStatus.Information, FILE_CREATED);
+    ok(FileObject != NULL, "no file object for the pipe\n");
+    if (NT_SUCCESS(Status))
+    {
+        RtlZeroMemory(&Pipe, sizeof(Pipe));
+        Status = ZwQueryInformationFile(Handle, &IoStatus, &Pipe, sizeof(Pipe), FilePipeLocalInformation);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_ulong(Pipe.NamedPipeType, FILE_PIPE_MESSAGE_TYPE);
+        ok_eq_ulong(Pipe.NamedPipeConfiguration, FILE_PIPE_FULL_DUPLEX);
+        ok_eq_ulong(Pipe.MaximumInstances, 3UL);
+        ok_eq_ulong(Pipe.CurrentInstances, 1UL);
+        ok_eq_ulong(Pipe.InboundQuota, 4096UL);
+        ok_eq_ulong(Pipe.OutboundQuota, 8192UL);
+        ok_eq_ulong(Pipe.NamedPipeState, FILE_PIPE_LISTENING_STATE);
+        ok_eq_ulong(Pipe.NamedPipeEnd, FILE_PIPE_SERVER_END);
+        if (FileObject)
+            ObDereferenceObject(FileObject);
+        ZwClose(Handle);
+    }
+    IoInitializeDriverCreateContext(&Context);
+    Context.DeviceObjectHint = (PDEVICE_OBJECT)TestDriverObject->DeviceObject;
+    Handle = (HANDLE)1;
+    ok_eq_hex(FltCreateNamedPipeFile(Filter, NULL, &Handle, NULL, GENERIC_READ, &Attributes, &IoStatus, FILE_SHARE_READ,
+                                     FILE_CREATE, 0, 0, 0, 0, 1, 0, 0, NULL, &Context), STATUS_INVALID_PARAMETER);
+    ok(Handle == NULL, "the handle is %p\n", Handle);
+    IoInitializeDriverCreateContext(&Context);
+    Context.Size = 2;
+    ok_eq_hex(FltCreateNamedPipeFile(Filter, NULL, &Handle, NULL, GENERIC_READ, &Attributes, &IoStatus, FILE_SHARE_READ,
+                                     FILE_CREATE, 0, 0, 0, 0, 1, 0, 0, NULL, &Context), STATUS_INVALID_PARAMETER);
+
+    InitializeObjectAttributes(&Attributes, &SlotName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    FileObject = NULL;
+    IoStatus.Information = 0x5555;
+    Status = FltCreateMailslotFile(Filter, NULL, &Handle, &FileObject, GENERIC_READ | SYNCHRONIZE, &Attributes,
+                                   &IoStatus, FILE_SYNCHRONOUS_IO_NONALERT, 1024, 256, &Timeout, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(IoStatus.Information, FILE_CREATED);
+    ok(FileObject != NULL, "no file object for the mailslot\n");
+    if (NT_SUCCESS(Status))
+    {
+        RtlZeroMemory(&Slot, sizeof(Slot));
+        Status = ZwQueryInformationFile(Handle, &IoStatus, &Slot, sizeof(Slot), FileMailslotQueryInformation);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_ulong(Slot.MaximumMessageSize, 256UL);
+        ok_eq_ulong(Slot.MailslotQuota, 1024UL);
+        ok_eq_ulong(Slot.NextMessageSize, MAXULONG);
+        ok_eq_ulong(Slot.MessagesAvailable, 0UL);
+        ok_eq_longlong(Slot.ReadTimeout.QuadPart, -10000000LL);
+        if (FileObject)
+            ObDereferenceObject(FileObject);
+        ZwClose(Handle);
+    }
+    IoInitializeDriverCreateContext(&Context);
+    Context.DeviceObjectHint = (PDEVICE_OBJECT)TestDriverObject->DeviceObject;
+    ok_eq_hex(FltCreateMailslotFile(Filter, NULL, &Handle, NULL, GENERIC_READ, &Attributes, &IoStatus, 0, 0, 0, &Timeout,
+                                    &Context), STATUS_INVALID_PARAMETER);
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrExtras.tmp");
@@ -674,6 +756,7 @@ TestRun(VOID)
 
     TestNonIrpData();
     TestInstances();
+    TestPipeAndMailslot();
 
     Buffer = ExAllocatePoolZero(NonPagedPoolNx, PAGE_SIZE, 'xEtF');
     ok(Buffer != NULL, "no buffer\n");
