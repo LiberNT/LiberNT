@@ -2390,8 +2390,20 @@ int CDECL _ui64toa_s(unsigned __int64 value, char *str,
     }while(value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        size_t i;
+        char *p = str;
+
+        for (pos = buffer + 63, i = 0; i < size; i++)
+            *p++ = *pos--;
+
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, buffer-pos+65);
@@ -2428,8 +2440,20 @@ int CDECL _ui64tow_s( unsigned __int64 value, wchar_t *str,
     } while (value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        size_t i;
+        wchar_t *p = str;
+
+        for (pos = buffer + 63, i = 0; i < size; i++)
+            *p++ = *pos--;
+
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, (buffer-pos+65)*sizeof(wchar_t));
