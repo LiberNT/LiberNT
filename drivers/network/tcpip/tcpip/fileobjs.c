@@ -782,6 +782,7 @@ NTSTATUS FileOpenAddress(
   AddrFile->RefCount = 1;
   AddrFile->Free = AddrFileFree;
   AddrFile->Sharers = 1;
+  AddrFile->ReceiveWindow = DG_QUEUE_LIMIT;
   AddrFile->Reuse = Shared;
   AddrFile->Exclusive = Exclusive;
   AddrFile->DualStack = DualStack;

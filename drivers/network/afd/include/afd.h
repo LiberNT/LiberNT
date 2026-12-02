@@ -383,6 +383,9 @@ BOOLEAN
 AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB);
 
 NTSTATUS
+AfdApplyDatagramReceiveWindow(PAFD_FCB FCB);
+
+NTSTATUS
 AfdApplyQosMarking(PAFD_FCB FCB);
 
 NTSTATUS NTAPI
