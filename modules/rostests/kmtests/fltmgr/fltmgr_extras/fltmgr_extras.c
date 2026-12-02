@@ -282,6 +282,125 @@ CheckLocksAndOplocks(
     FltFreeFileLock(Lock);
 }
 
+#define OPLOCK_MODE_OFF      0
+#define OPLOCK_MODE_BREAK    1
+#define OPLOCK_MODE_NONE     2
+#define OPLOCK_MODE_CHECK    3
+
+static OPLOCK TestOplock;
+static volatile LONG OplockMode;
+static ULONG OplockOpenCount;
+static LONG OplockWaitCalls, OplockPrePostCalls, OplockWrongContext;
+static NTSTATUS OplockWaitStatus;
+static NTSTATUS OplockCreateStatus;
+static FLT_PREOP_CALLBACK_STATUS LastFsctrlResult, LastCreateResult, LastWriteResult;
+static FLT_PREOP_CALLBACK_STATUS NoOplockResults[3];
+static NTSTATUS NoOplockStatus[3];
+static BOOLEAN LastSharedRequest;
+static UCHAR TestOplockContext;
+
+static
+VOID
+FLTAPI
+OplockWaitComplete(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ PVOID Context)
+{
+    NTSTATUS Status = CallbackData->IoStatus.Status;
+
+    if (Context != &TestOplockContext)
+        InterlockedIncrement(&OplockWrongContext);
+    OplockWaitStatus = Status;
+    InterlockedIncrement(&OplockWaitCalls);
+    FltCompletePendedPreOperation(CallbackData, NT_SUCCESS(Status) ? FLT_PREOP_SUCCESS_NO_CALLBACK : FLT_PREOP_COMPLETE,
+                                  NULL);
+}
+
+static
+VOID
+FLTAPI
+OplockPrePost(
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(CallbackData);
+
+    if (Context != &TestOplockContext)
+        InterlockedIncrement(&OplockWrongContext);
+    InterlockedIncrement(&OplockPrePostCalls);
+}
+
+static
+FLT_PREOP_CALLBACK_STATUS
+NoPostCallback(
+    _In_ FLT_PREOP_CALLBACK_STATUS Status)
+{
+    return Status == FLT_PREOP_SUCCESS_WITH_CALLBACK ? FLT_PREOP_SUCCESS_NO_CALLBACK : Status;
+}
+
+static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+PreFsControl(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
+{
+    ULONG Code;
+
+    UNREFERENCED_PARAMETER(FltObjects);
+
+    *CompletionContext = NULL;
+    if (OplockMode == OPLOCK_MODE_OFF || !IsTestFile(Data) || Data->Iopb->MinorFunction != IRP_MN_USER_FS_REQUEST)
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    Code = Data->Iopb->Parameters.FileSystemControl.Common.FsControlCode;
+    if (Code != FSCTL_REQUEST_BATCH_OPLOCK && Code != FSCTL_REQUEST_OPLOCK_LEVEL_2 &&
+        Code != FSCTL_OPLOCK_BREAK_ACK_NO_2 && Code != FSCTL_OPLOCK_BREAK_ACKNOWLEDGE &&
+        Code != FSCTL_REQUEST_OPLOCK && Code != FSCTL_REQUEST_FILTER_OPLOCK)
+    {
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+    LastSharedRequest = FltOplockIsSharedRequest(Data);
+    LastFsctrlResult = FltOplockFsctrl(&TestOplock, Data, OplockOpenCount);
+    return NoPostCallback(LastFsctrlResult);
+}
+
+static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+PreWrite(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
+{
+    UNREFERENCED_PARAMETER(FltObjects);
+
+    *CompletionContext = NULL;
+    if (OplockMode == OPLOCK_MODE_OFF || !IsTestFile(Data))
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    if (!FLT_IS_IRP_OPERATION(Data))
+        return FLT_PREOP_DISALLOW_FASTIO;
+    if (OplockMode == OPLOCK_MODE_NONE)
+    {
+        NoOplockResults[0] = FltCheckOplockEx(&TestOplock, Data, 0, &TestOplockContext, OplockWaitComplete,
+                                              OplockPrePost);
+        NoOplockStatus[0] = Data->IoStatus.Status;
+        NoOplockResults[1] = FltOplockBreakH(&TestOplock, Data, 0, &TestOplockContext, OplockWaitComplete,
+                                             OplockPrePost);
+        NoOplockStatus[1] = Data->IoStatus.Status;
+        NoOplockResults[2] = FltOplockBreakToNoneEx(&TestOplock, Data, 0, &TestOplockContext, OplockWaitComplete,
+                                                    OplockPrePost);
+        NoOplockStatus[2] = Data->IoStatus.Status;
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    }
+    if (OplockMode == OPLOCK_MODE_CHECK)
+        LastWriteResult = FltCheckOplock(&TestOplock, Data, &TestOplockContext, OplockWaitComplete, OplockPrePost);
+    else
+        LastWriteResult = FltOplockBreakToNone(&TestOplock, Data, &TestOplockContext, OplockWaitComplete,
+                                               OplockPrePost);
+    return NoPostCallback(LastWriteResult);
+}
+
 static
 FLT_PREOP_CALLBACK_STATUS
 FLTAPI
@@ -291,6 +410,12 @@ PreCreate(
     _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
 {
     *CompletionContext = NULL;
+    if (OplockMode == OPLOCK_MODE_BREAK && IsTestFile(Data))
+    {
+        LastCreateResult = FltCheckOplock(&TestOplock, Data, &TestOplockContext, OplockWaitComplete, OplockPrePost);
+        OplockCreateStatus = Data->IoStatus.Status;
+        return NoPostCallback(LastCreateResult);
+    }
     if (IsTestFile(Data) && InterlockedCompareExchange(&CreateChecked, 1, 0) == 0)
     {
         CheckIrpData(Data, FltObjects);
@@ -385,6 +510,8 @@ static CONST FLT_OPERATION_REGISTRATION Operations[] =
     { IRP_MJ_CREATE, 0, PreCreate, NULL },
     { IRP_MJ_READ, 0, PreRead, NULL },
     { IRP_MJ_LOCK_CONTROL, 0, PreLockControl, NULL },
+    { IRP_MJ_FILE_SYSTEM_CONTROL, 0, PreFsControl, NULL },
+    { IRP_MJ_WRITE, 0, PreWrite, NULL },
     { IRP_MJ_OPERATION_END }
 };
 
@@ -958,6 +1085,383 @@ TestFileLocks(VOID)
         TestFileLock(Lock, FALSE);
 }
 
+typedef struct _OPLOCK_ACK
+{
+    HANDLE File;
+    HANDLE BreakEvent;
+    NTSTATUS BreakWait;
+    NTSTATUS Status;
+} OPLOCK_ACK, *POPLOCK_ACK;
+
+static
+VOID
+NTAPI
+AcknowledgeBreak(
+    _In_ PVOID Context)
+{
+    POPLOCK_ACK Ack = Context;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Timeout;
+
+    Timeout.QuadPart = -50000000LL;
+    Ack->BreakWait = ZwWaitForSingleObject(Ack->BreakEvent, FALSE, &Timeout);
+    Ack->Status = ZwFsControlFile(Ack->File, NULL, NULL, NULL, &IoStatus, FSCTL_OPLOCK_BREAK_ACK_NO_2, NULL, 0, NULL, 0);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+NTSTATUS
+OpenOplockFileWithAccess(
+    _Out_ PHANDLE File,
+    _In_ ACCESS_MASK Access,
+    _In_ ULONG Disposition,
+    _In_ ULONG Options)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\OplockFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    *File = NULL;
+    return ZwCreateFile(File, Access, &Attributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, Disposition,
+                        FILE_NON_DIRECTORY_FILE | Options, NULL, 0);
+}
+
+static
+NTSTATUS
+OpenOplockFile(
+    _Out_ PHANDLE File,
+    _In_ ULONG Disposition,
+    _In_ ULONG Options)
+{
+    return OpenOplockFileWithAccess(File, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, Disposition, Options);
+}
+
+static
+NTSTATUS
+RequestOplock(
+    _In_ HANDLE File,
+    _In_opt_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _In_ ULONG Code)
+{
+    IoStatus->Status = 0x5555;
+    IoStatus->Information = 0x5555;
+    if (Event != NULL)
+        ZwClearEvent(Event);
+    return ZwFsControlFile(File, Event, NULL, NULL, IoStatus, Code, NULL, 0, NULL, 0);
+}
+
+static
+VOID
+BreakBatchByOpen(
+    _In_ HANDLE First,
+    _In_ HANDLE Event,
+    _In_ ACCESS_MASK Access,
+    _In_ ULONG Disposition,
+    _In_ ULONG_PTR Expected)
+{
+    IO_STATUS_BLOCK IoStatus, Grant;
+    LARGE_INTEGER Timeout;
+    HANDLE File;
+    NTSTATUS Status;
+
+    Timeout.QuadPart = -50000000LL;
+    Status = RequestOplock(First, Event, &Grant, FSCTL_REQUEST_BATCH_OPLOCK);
+    ok_eq_hex(Status, STATUS_PENDING);
+    if (Status != STATUS_PENDING)
+        return;
+    Status = OpenOplockFileWithAccess(&File, Access, Disposition, FILE_SYNCHRONOUS_IO_NONALERT | FILE_COMPLETE_IF_OPLOCKED);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(OplockCreateStatus, STATUS_OPLOCK_BREAK_IN_PROGRESS);
+    if (NT_SUCCESS(Status))
+        ZwClose(File);
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Grant.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Grant.Information, Expected);
+    Status = RequestOplock(First, NULL, &IoStatus, FSCTL_OPLOCK_BREAK_ACK_NO_2);
+    if (Status == STATUS_PENDING)
+        ZwWaitForSingleObject(First, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), FALSE);
+}
+
+typedef struct _CACHE_ACK
+{
+    HANDLE File;
+    HANDLE BreakEvent;
+    PREQUEST_OPLOCK_OUTPUT_BUFFER Broken;
+    NTSTATUS BreakWait;
+    NTSTATUS Status;
+} CACHE_ACK, *PCACHE_ACK;
+
+static
+VOID
+NTAPI
+AcknowledgeCacheBreak(
+    _In_ PVOID Context)
+{
+    PCACHE_ACK Ack = Context;
+    REQUEST_OPLOCK_INPUT_BUFFER Input;
+    REQUEST_OPLOCK_OUTPUT_BUFFER Output;
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Timeout;
+
+    Timeout.QuadPart = -50000000LL;
+    Ack->BreakWait = ZwWaitForSingleObject(Ack->BreakEvent, FALSE, &Timeout);
+    RtlZeroMemory(&Input, sizeof(Input));
+    RtlZeroMemory(&Output, sizeof(Output));
+    Input.StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION;
+    Input.StructureLength = sizeof(Input);
+    Input.RequestedOplockLevel = 0;
+    Input.Flags = REQUEST_OPLOCK_INPUT_FLAG_ACK;
+    Output.StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION;
+    Output.StructureLength = sizeof(Output);
+    Ack->Status = ZwFsControlFile(Ack->File, NULL, NULL, NULL, &IoStatus, FSCTL_REQUEST_OPLOCK, &Input, sizeof(Input),
+                                  &Output, sizeof(Output));
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+VOID
+TestCacheAndFilterOplocks(
+    _In_ HANDLE First,
+    _In_ HANDLE Second,
+    _In_ HANDLE Event)
+{
+    REQUEST_OPLOCK_INPUT_BUFFER Input;
+    REQUEST_OPLOCK_OUTPUT_BUFFER Output;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus, Grant;
+    LARGE_INTEGER Timeout, Offset;
+    HANDLE Thread, File;
+    CACHE_ACK Ack;
+    UCHAR Byte = 0;
+    LONG Waits = OplockWaitCalls, PrePosts = OplockPrePostCalls;
+    NTSTATUS Status;
+
+    Timeout.QuadPart = -50000000LL;
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    RtlZeroMemory(&Input, sizeof(Input));
+    RtlZeroMemory(&Output, sizeof(Output));
+    Input.StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION;
+    Input.StructureLength = sizeof(Input);
+    Input.RequestedOplockLevel = OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE;
+    Input.Flags = REQUEST_OPLOCK_INPUT_FLAG_REQUEST;
+    Output.StructureVersion = REQUEST_OPLOCK_CURRENT_VERSION;
+    Output.StructureLength = sizeof(Output);
+    OplockOpenCount = 0;
+    OplockMode = OPLOCK_MODE_CHECK;
+    ZwClearEvent(Event);
+    Grant.Status = 0x5555;
+    Status = ZwFsControlFile(First, Event, NULL, NULL, &Grant, FSCTL_REQUEST_OPLOCK, &Input, sizeof(Input), &Output,
+                             sizeof(Output));
+    ok_eq_hex(Status, STATUS_PENDING);
+    ok_eq_int(LastFsctrlResult, FLT_PREOP_PENDING);
+    ok_eq_uint(LastSharedRequest, TRUE);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), TRUE);
+    Ack.File = First;
+    Ack.BreakEvent = Event;
+    Ack.Broken = &Output;
+    Ack.BreakWait = 0x5555;
+    Ack.Status = 0x5555;
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, &Attributes, NULL, NULL, AcknowledgeCacheBreak, &Ack);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Offset.QuadPart = 0;
+        Status = ZwWriteFile(Second, NULL, NULL, NULL, &IoStatus, &Byte, 1, &Offset, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_int(LastWriteResult, FLT_PREOP_SUCCESS_WITH_CALLBACK);
+        ok_eq_long(OplockWaitCalls - Waits, 0L);
+        ok_eq_long(OplockPrePostCalls - PrePosts, 0L);
+        ZwWaitForSingleObject(Thread, FALSE, NULL);
+        ZwClose(Thread);
+        ok_eq_hex(Ack.BreakWait, STATUS_SUCCESS);
+        ok_eq_hex(Grant.Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Grant.Information, sizeof(Output));
+        ok_eq_ulong(Output.OriginalOplockLevel, (ULONG)(OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE));
+        ok_eq_ulong(Output.NewOplockLevel, 0UL);
+        ok_eq_ulong(Output.Flags, (ULONG)REQUEST_OPLOCK_OUTPUT_FLAG_ACK_REQUIRED);
+        ok_eq_hex(Ack.Status, STATUS_SUCCESS);
+        ok_eq_uint(FltCurrentOplock(&TestOplock), FALSE);
+    }
+
+    OplockMode = OPLOCK_MODE_BREAK;
+    OplockOpenCount = 1;
+    Status = RequestOplock(First, Event, &Grant, FSCTL_REQUEST_FILTER_OPLOCK);
+    ok_eq_hex(Status, STATUS_PENDING);
+    ok_eq_int(LastFsctrlResult, FLT_PREOP_PENDING);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), TRUE);
+    Status = OpenOplockFileWithAccess(&File, GENERIC_WRITE | SYNCHRONIZE, FILE_OPEN,
+                                      FILE_SYNCHRONOUS_IO_NONALERT | FILE_COMPLETE_IF_OPLOCKED);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_int(LastCreateResult, FLT_PREOP_SUCCESS_WITH_CALLBACK);
+    ok_eq_hex(OplockCreateStatus, STATUS_OPLOCK_BREAK_IN_PROGRESS);
+    if (NT_SUCCESS(Status))
+        ZwClose(File);
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Grant.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Grant.Information, FILE_OPLOCK_BROKEN_TO_NONE);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), TRUE);
+    Status = RequestOplock(First, NULL, &IoStatus, FSCTL_OPLOCK_BREAK_ACK_NO_2);
+    if (Status == STATUS_PENDING)
+        ZwWaitForSingleObject(First, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), FALSE);
+}
+
+static
+VOID
+TestOplocks(VOID)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus, Grant;
+    LARGE_INTEGER Timeout, Offset;
+    HANDLE First, SyncFile, Second, Third, Event, Thread;
+    OPLOCK_ACK Ack;
+    UCHAR Byte = 0;
+    NTSTATUS Status;
+
+    TestOplock = NULL;
+    FltInitializeOplock(&TestOplock);
+    Timeout.QuadPart = -50000000LL;
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&Event, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = OpenOplockFile(&First, FILE_OVERWRITE_IF, FILE_DELETE_ON_CLOSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = OpenOplockFile(&SyncFile, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (First == NULL || SyncFile == NULL)
+    {
+        if (First != NULL)
+            ZwClose(First);
+        if (SyncFile != NULL)
+            ZwClose(SyncFile);
+        ZwClose(Event);
+        return;
+    }
+
+    OplockOpenCount = 1;
+    OplockMode = OPLOCK_MODE_BREAK;
+    Status = RequestOplock(SyncFile, NULL, &IoStatus, FSCTL_REQUEST_BATCH_OPLOCK);
+    ok_eq_hex(Status, STATUS_OPLOCK_NOT_GRANTED);
+    ok_eq_hex(IoStatus.Status, 0x5555);
+    ok_eq_int(LastFsctrlResult, FLT_PREOP_COMPLETE);
+    ok_eq_uint(LastSharedRequest, FALSE);
+
+    Status = RequestOplock(First, Event, &Grant, FSCTL_REQUEST_BATCH_OPLOCK);
+    ok_eq_hex(Status, STATUS_PENDING);
+    ok_eq_hex(Grant.Status, 0x5555);
+    ok_eq_int(LastFsctrlResult, FLT_PREOP_PENDING);
+    ok_eq_uint(LastSharedRequest, FALSE);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), TRUE);
+    ok_eq_uint(FltCurrentBatchOplock(&TestOplock), TRUE);
+
+    Status = OpenOplockFile(&Second, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT | FILE_COMPLETE_IF_OPLOCKED);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_int(LastCreateResult, FLT_PREOP_SUCCESS_WITH_CALLBACK);
+    ok_eq_hex(OplockCreateStatus, STATUS_OPLOCK_BREAK_IN_PROGRESS);
+    ok_eq_long(OplockWaitCalls, 0L);
+    ok_eq_long(OplockPrePostCalls, 0L);
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Grant.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Grant.Information, FILE_OPLOCK_BROKEN_TO_LEVEL_2);
+    ok_eq_uint(FltCurrentBatchOplock(&TestOplock), TRUE);
+    Status = RequestOplock(First, NULL, &IoStatus, FSCTL_OPLOCK_BREAK_ACK_NO_2);
+    if (Status == STATUS_PENDING)
+        ZwWaitForSingleObject(First, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+    ok_eq_int(LastFsctrlResult, FLT_PREOP_COMPLETE);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), FALSE);
+
+    Status = RequestOplock(First, Event, &Grant, FSCTL_REQUEST_BATCH_OPLOCK);
+    ok_eq_hex(Status, STATUS_PENDING);
+    Ack.File = First;
+    Ack.BreakEvent = Event;
+    Ack.BreakWait = 0x5555;
+    Ack.Status = 0x5555;
+    Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, &Attributes, NULL, NULL, AcknowledgeBreak, &Ack);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        Status = OpenOplockFile(&Third, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_int(LastCreateResult, FLT_PREOP_PENDING);
+        ok_eq_long(OplockWaitCalls, 1L);
+        ok_eq_long(OplockPrePostCalls, 1L);
+        ok_eq_hex(OplockWaitStatus, STATUS_SUCCESS);
+        ok_eq_long(OplockWrongContext, 0L);
+        ZwWaitForSingleObject(Thread, FALSE, NULL);
+        ZwClose(Thread);
+        ok_eq_hex(Ack.BreakWait, STATUS_SUCCESS);
+        ok_eq_hex(Ack.Status, STATUS_SUCCESS);
+        ok_eq_hex(Grant.Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Grant.Information, FILE_OPLOCK_BROKEN_TO_LEVEL_2);
+        ok_eq_uint(FltCurrentOplock(&TestOplock), FALSE);
+        if (NT_SUCCESS(Status))
+            ZwClose(Third);
+    }
+
+    BreakBatchByOpen(First, Event, FILE_READ_DATA | SYNCHRONIZE, FILE_OPEN, FILE_OPLOCK_BROKEN_TO_LEVEL_2);
+    BreakBatchByOpen(First, Event, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, FILE_OVERWRITE_IF,
+                     FILE_OPLOCK_BROKEN_TO_NONE);
+
+    OplockOpenCount = 0;
+    Status = RequestOplock(First, Event, &Grant, FSCTL_REQUEST_OPLOCK_LEVEL_2);
+    ok_eq_hex(Status, STATUS_PENDING);
+    ok_eq_int(LastFsctrlResult, FLT_PREOP_PENDING);
+    ok_eq_uint(LastSharedRequest, TRUE);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), TRUE);
+    Offset.QuadPart = 0;
+    if (Second != NULL)
+    {
+        Status = ZwWriteFile(Second, NULL, NULL, NULL, &IoStatus, &Byte, 1, &Offset, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_int(LastWriteResult, FLT_PREOP_SUCCESS_WITH_CALLBACK);
+    }
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Grant.Status, STATUS_SUCCESS);
+    ok_eq_ulongptr(Grant.Information, FILE_OPLOCK_BROKEN_TO_NONE);
+    ok_eq_uint(FltCurrentOplock(&TestOplock), FALSE);
+    ok_eq_long(OplockWaitCalls, 1L);
+    ok_eq_long(OplockPrePostCalls, 1L);
+
+    if (Second != NULL)
+        TestCacheAndFilterOplocks(First, Second, Event);
+
+    OplockMode = OPLOCK_MODE_NONE;
+    if (Second != NULL)
+    {
+        Status = ZwWriteFile(Second, NULL, NULL, NULL, &IoStatus, &Byte, 1, &Offset, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_int(NoOplockResults[0], FLT_PREOP_SUCCESS_WITH_CALLBACK);
+        ok_eq_int(NoOplockResults[1], FLT_PREOP_SUCCESS_WITH_CALLBACK);
+        ok_eq_int(NoOplockResults[2], FLT_PREOP_SUCCESS_WITH_CALLBACK);
+        ok_eq_hex(NoOplockStatus[0], STATUS_SUCCESS);
+        ok_eq_hex(NoOplockStatus[1], STATUS_SUCCESS);
+        ok_eq_hex(NoOplockStatus[2], STATUS_SUCCESS);
+        ok_eq_long(OplockWaitCalls, 1L);
+        ok_eq_long(OplockPrePostCalls, 1L);
+        ZwClose(Second);
+    }
+    OplockMode = OPLOCK_MODE_OFF;
+
+    ZwClose(SyncFile);
+    ZwClose(First);
+    ZwClose(Event);
+    FltUninitializeOplock(&TestOplock);
+}
+
 static
 VOID
 TestRun(VOID)
@@ -1032,6 +1536,7 @@ TestRun(VOID)
     }
     ExFreePoolWithTag(Buffer, 'xEtF');
     TestFileLocks();
+    TestOplocks();
     ok_eq_long(CreateChecked, 1L);
     ok_eq_long(ReadChecked, 1L);
 
