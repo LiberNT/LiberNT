@@ -548,6 +548,7 @@ if(ARCH STREQUAL "arm64")
     add_asm_files(KMTEST_ARM64_CONTEXT_ASM kmArm64/RtlArm64Context-asm.S)
     list(APPEND KMTEST_DRV_SOURCE
         ${KMTEST_ARM64_CONTEXT_ASM}
+        hal/HalCrashDumpRegisters.c
         kmArm64/HalArm64Ipi.c
         kmArm64/HalArm64Layout.c
         kmArm64/KdArm64Layout.c
