@@ -1118,6 +1118,67 @@ LsaLookupSids(IN LSA_HANDLE PolicyHandle,
 }
 
 
+
+static NTSTATUS
+LsapCallSidNameMapping(ULONG Operation, PUNICODE_STRING Domain, PUNICODE_STRING Account,
+                       PSID Sid, PULONG Result, PRPC_SID *MappedSid)
+{
+    NTSTATUS Status;
+    RpcTryExcept
+    {
+        Status = LntLsarSidNameMapping(NULL, Operation, (RPC_UNICODE_STRING *)Domain,
+                                      (RPC_UNICODE_STRING *)Account, Sid, Result, MappedSid);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = I_RpcMapWin32Status(RpcExceptionCode());
+    }
+    RpcEndExcept;
+    return Status;
+}
+
+NTSTATUS
+LsapLookupSidNameMapping(PUNICODE_STRING Domain, PUNICODE_STRING Account, PSID *Sid)
+{
+    ULONG Result;
+    return LsapCallSidNameMapping(3, Domain, Account, NULL, &Result, (PRPC_SID *)Sid);
+}
+
+NTSTATUS NTAPI
+LsaManageSidNameMapping(LSA_SID_NAME_MAPPING_OPERATION_TYPE Operation,
+                         PLSA_SID_NAME_MAPPING_OPERATION_INPUT Input,
+                         PLSA_SID_NAME_MAPPING_OPERATION_OUTPUT *Output)
+{
+    PLSA_SID_NAME_MAPPING_OPERATION_OUTPUT Buffer;
+    PRPC_SID Unused = NULL;
+    ULONG Result = LsaSidNameMappingOperation_NonMappingError;
+    NTSTATUS Status;
+
+    if (!Input || !Output || (Operation != LsaSidNameMappingOperation_Add &&
+                              Operation != LsaSidNameMappingOperation_Remove))
+        return STATUS_INVALID_PARAMETER;
+
+    *Output = NULL;
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, sizeof(*Buffer));
+    if (!Buffer)
+        return STATUS_NO_MEMORY;
+    if (Operation == LsaSidNameMappingOperation_Add)
+    {
+        if (!Input->AddInput.Sid)
+            Status = RPC_NT_NULL_REF_POINTER;
+        else
+        Status = LsapCallSidNameMapping(Operation, &Input->AddInput.DomainName,
+                                       &Input->AddInput.AccountName, Input->AddInput.Sid,
+                                       &Result, &Unused);
+    }
+    else
+        Status = LsapCallSidNameMapping(Operation, &Input->RemoveInput.DomainName,
+                                       &Input->RemoveInput.AccountName, NULL, &Result, &Unused);
+    Buffer->AddOutput.ErrorCode = Result;
+    *Output = Buffer;
+    return Status;
+}
+
 /******************************************************************************
  * LsaNtStatusToWinError
  *

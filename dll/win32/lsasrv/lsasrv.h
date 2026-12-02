@@ -127,6 +127,11 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
 NTSTATUS
 LsapLogonUser(PLSA_API_MSG RequestMsg,
               PLSAP_LOGON_CONTEXT LogonContext);
+NTSTATUS
+NTAPI
+LsapLogonVirtualUser(
+    _Inout_ PLSA_API_MSG RequestMsg,
+    _In_ PLSAP_LOGON_CONTEXT LogonContext);
 
 NTSTATUS
 LsapSspiNetworkLogon(PLSA_API_MSG RequestMsg,
@@ -548,5 +553,9 @@ PSID
 LsapAppendRidToSid(
     PSID SrcSid,
     ULONG Rid);
+
+NTSTATUS
+LsapFindSidMapping(const UNICODE_STRING *Domain, const UNICODE_STRING *Account,
+                   PSID Sid, PULONG Size);
 
 #endif /* _LSASRV_H */
