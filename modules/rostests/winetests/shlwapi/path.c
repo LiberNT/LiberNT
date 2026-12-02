@@ -511,6 +511,39 @@ static void test_PathMatchSpec(void)
     ok (PathMatchSpecA(file, spec13) == TRUE, "PathMatchSpec: Spec13 failed\n");
 }
 
+static void test_PathRemoveExtension(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *ansi_expected;
+        const WCHAR *wide_expected;
+    } cases[] =
+    {
+        {"a.txt", L"a.txt", "a", L"a"},
+        {"a", L"a", "a", L"a"},
+        {"d.x\\a", L"d.x\\a", "d.x\\a", L"d.x\\a"},
+        {"a.b.c", L"a.b.c", "a.b", L"a.b"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathRemoveExtensionA(ansi);
+        PathRemoveExtensionW(wide);
+        ok(!lstrcmpA(ansi, cases[i].ansi_expected),
+           "Unexpected PathRemoveExtensionA result for %s.\n", cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].wide_expected),
+           "Unexpected PathRemoveExtensionW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathCombineW(void)
 {
     LPWSTR wszString, wszString2;
@@ -1851,6 +1884,7 @@ START_TEST(path)
     test_PathIsValidCharA();
     test_PathIsValidCharW();
 
+    test_PathRemoveExtension();
     test_PathCombineW();
     test_PathCombineA();
     test_PathAppendA();
