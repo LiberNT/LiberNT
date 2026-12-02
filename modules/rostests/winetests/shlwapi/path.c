@@ -933,6 +933,41 @@ static void test_PathAddBackslash(void)
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
 }
 
+static void test_PathRemoveFileSpec(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL success;
+    } cases[] =
+    {
+        {"C:\\", L"C:\\", "C:\\", L"C:\\", FALSE},
+        {"C:\\dir\\x", L"C:\\dir\\x", "C:\\dir", L"C:\\dir", TRUE},
+        {"x.txt", L"x.txt", "", L"", TRUE},
+        {"dir\\x", L"dir\\x", "dir", L"dir", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL result_a, result_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        result_a = PathRemoveFileSpecA(ansi);
+        result_w = PathRemoveFileSpecW(wide);
+        ok(!!result_a == cases[i].success && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathRemoveFileSpecA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathRemoveFileSpecW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathAppendA(void)
 {
     char path[MAX_PATH];
@@ -1990,6 +2025,7 @@ START_TEST(path)
     test_PathCombineW();
     test_PathAddExtension();
     test_PathCombineA();
+    test_PathRemoveFileSpec();
     test_PathAppendA();
     test_PathCanonicalizeA();
     test_PathFindExtensionA();
