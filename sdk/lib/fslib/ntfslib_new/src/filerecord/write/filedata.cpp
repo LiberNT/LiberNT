@@ -4871,7 +4871,8 @@ FileRecord::PromoteResidentData(
         AllocatedSize,
         NewDataSize,
         NewInitializedSize);
-    if (Status == STATUS_BUFFER_TOO_SMALL)
+    if (Status == STATUS_BUFFER_TOO_SMALL &&
+        TargetAttribute->AttributeType == TypeData)
     {
         AttributeType SpillType;
         PFileRecord ListBase;
