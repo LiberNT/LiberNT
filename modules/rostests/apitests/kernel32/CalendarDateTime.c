@@ -602,6 +602,45 @@ static void TestOwnCalendarAdjust(void)
     ok_error(pAdjustCalendarDate(&Cal, EraUnit, 1), ERROR_INVALID_PARAMETER);
 }
 
+START_TEST(CalendarInfoOutput)
+{
+    static const CALTYPE Types[] = {CAL_ICALINTVALUE, CAL_ITWODIGITYEARMAX | CAL_NOUSEROVERRIDE};
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Types); ++Index)
+    {
+        static const WCHAR Sentinel = 0x5a5a;
+        WCHAR Buffer[16] = {0};
+        WCHAR *End;
+        DWORD Number = 0, LegacyNumber = 0;
+        UINT Parsed;
+        int Size, Result;
+
+        Result = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL,
+                                   Types[Index] | CAL_RETURN_NUMBER, NULL, 0, &Number);
+        ok(Result == 2 && (Index != 0 || Number == CAL_GREGORIAN),
+           "Type %#lx: numeric query returned %d and %lu\n", Types[Index], Result, Number);
+
+        Result = GetCalendarInfoW(0x0409, CAL_GREGORIAN, Types[Index] | CAL_RETURN_NUMBER,
+                                  NULL, 0, &LegacyNumber);
+        ok(Result == 2 && LegacyNumber == Number,
+           "Type %#lx: legacy numeric query returned %d and %lu, expected %lu\n",
+           Types[Index], Result, LegacyNumber, Number);
+
+        Size = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL, Types[Index], NULL, 0, NULL);
+        ok(Size > 1 && Size < ARRAYSIZE(Buffer), "Type %#lx: invalid size %d\n", Types[Index], Size);
+        if (Size <= 1 || Size >= ARRAYSIZE(Buffer))
+            continue;
+
+        Buffer[Size] = Sentinel;
+        Result = GetCalendarInfoEx(L"en-US", CAL_GREGORIAN, NULL, Types[Index], Buffer, Size, NULL);
+        Parsed = wcstoul(Buffer, &End, 10);
+        ok(Result == Size && End == Buffer + Size - 1 && !*End &&
+           Buffer[Size] == Sentinel && Parsed == Number,
+           "Type %#lx: text query returned %d and %lu, expected %d and %lu\n",
+           Types[Index], Result, (ULONG)Parsed, Size, Number);
+    }
+}
+
 START_TEST(FileTimeOrdering)
 {
     static const struct
