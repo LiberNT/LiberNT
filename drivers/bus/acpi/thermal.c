@@ -112,6 +112,7 @@ VOID AcpiThermalInitialize(PPDO_DEVICE_DATA DeviceData)
     ExInitializeRundownProtection(&DeviceData->ThermalWorkRundown);
     Status = IoCsqInitialize(&DeviceData->ThermalCsq, AcpiThermalCsqInsertIrp, AcpiThermalCsqRemoveIrp, AcpiThermalCsqPeekNextIrp, AcpiThermalCsqAcquireLock, AcpiThermalCsqReleaseLock, AcpiThermalCsqCompleteCanceledIrp);
     ASSERT(NT_SUCCESS(Status));
+    DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
 }
 
 static NTSTATUS AcpiThermalStatusToNtStatus(ACPI_STATUS Status)
