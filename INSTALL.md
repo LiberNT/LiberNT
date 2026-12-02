@@ -36,4 +36,6 @@ If something goes wrong, report it in [Issues](https://github.com/LiberNT/LiberN
 
 By default, LiberNT keeps kernel diagnostic logs at the root of the boot volume. `lastboot.log` is the latest log and `prevboot.log` is the previous one, when present.
 
+To keep these two files under the Windows directory, create `%SystemRoot%\Logs`. Open **Settings → System → Boot loader**, select the LiberNT entry and edit **Kernel parameters**. Set the `DEBUGPORT` option to `DEBUGPORT=FILE:\SystemRoot\Logs\lastboot.log`, leaving the other parameters in place, and restart. If LiberNT cannot open that path, it retries before falling back to the boot-volume root.
+
 To record driver load results, open **Settings → System → Boot loader**, select the LiberNT entry, enable **Boot log**, and restart. The driver list is in `%SystemRoot%\ntbtlog.txt`.
