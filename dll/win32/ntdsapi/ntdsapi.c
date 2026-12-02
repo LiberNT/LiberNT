@@ -26,6 +26,8 @@
 #include "ntdsapi.h"
 #ifdef __REACTOS__
 #include "rpc.h"
+#define SECURITY_WIN32
+#include "sspi.h"
 #include "dsgetdc.h"
 #include "lmcons.h"
 #include "lmapibuf.h"
@@ -459,6 +461,92 @@ done:
     free(controllerW);
     free(domainW);
     return error;
+}
+
+static WCHAR *copy_credential_string(WCHAR **cursor, const WCHAR *str, ULONG *length)
+{
+    WCHAR *copy;
+
+    *length = 0;
+    if (!str)
+        return NULL;
+    *length = lstrlenW(str);
+    copy = *cursor;
+    memcpy(copy, str, (*length + 1) * sizeof(WCHAR));
+    *cursor += *length + 1;
+    return copy;
+}
+
+DWORD WINAPI DsMakePasswordCredentialsW(LPCWSTR user, LPCWSTR domain, LPCWSTR password,
+                                       RPC_AUTH_IDENTITY_HANDLE *identity)
+{
+    SEC_WINNT_AUTH_IDENTITY_W *id;
+    WCHAR *cursor;
+    SIZE_T size;
+
+    TRACE("(%s, %s, %p, %p)\n", debugstr_w(user), debugstr_w(domain), password, identity);
+
+    if (!identity)
+        return STATUS_INVALID_PARAMETER;
+    if (!user && !domain && !password)
+    {
+        *identity = NULL;
+        return ERROR_SUCCESS;
+    }
+    if (!user)
+        return ERROR_INVALID_PARAMETER;
+
+    size = sizeof(*id) + (lstrlenW(user) + 1) * sizeof(WCHAR);
+    if (domain)
+        size += (lstrlenW(domain) + 1) * sizeof(WCHAR);
+    if (password)
+        size += (lstrlenW(password) + 1) * sizeof(WCHAR);
+    if (!(id = calloc(1, size)))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    cursor = (WCHAR *)(id + 1);
+    id->User = (unsigned short *)copy_credential_string(&cursor, user, &id->UserLength);
+    id->Domain = (unsigned short *)copy_credential_string(&cursor, domain, &id->DomainLength);
+    id->Password = (unsigned short *)copy_credential_string(&cursor, password, &id->PasswordLength);
+    id->Flags = SEC_WINNT_AUTH_IDENTITY_UNICODE;
+    *identity = id;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI DsMakePasswordCredentialsA(LPCSTR user, LPCSTR domain, LPCSTR password,
+                                       RPC_AUTH_IDENTITY_HANDLE *identity)
+{
+    WCHAR *userW = NULL, *domainW = NULL, *passwordW = NULL;
+    DWORD error = ERROR_NOT_ENOUGH_MEMORY;
+
+    TRACE("(%s, %s, %p, %p)\n", debugstr_a(user), debugstr_a(domain), password, identity);
+
+    if ((user && !(userW = strdupAtoW(user))) || (domain && !(domainW = strdupAtoW(domain))) ||
+        (password && !(passwordW = strdupAtoW(password))))
+        goto done;
+    error = DsMakePasswordCredentialsW(userW, domainW, passwordW, identity);
+
+done:
+    free(userW);
+    free(domainW);
+    if (passwordW)
+    {
+        SecureZeroMemory(passwordW, lstrlenW(passwordW) * sizeof(WCHAR));
+        free(passwordW);
+    }
+    return error;
+}
+
+VOID WINAPI DsFreePasswordCredentials(RPC_AUTH_IDENTITY_HANDLE identity)
+{
+    SEC_WINNT_AUTH_IDENTITY_W *id = identity;
+
+    TRACE("(%p)\n", identity);
+
+    if (!id)
+        return;
+    if (id->Password)
+        SecureZeroMemory(id->Password, id->PasswordLength * sizeof(WCHAR));
+    free(id);
 }
 
 DWORD WINAPI DsUnBindW(HANDLE *handle)

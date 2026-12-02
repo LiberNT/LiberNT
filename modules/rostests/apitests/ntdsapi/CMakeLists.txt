@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     DsBind.c
+    PasswordCredentials.c
     testlist.c)
 
 add_executable(ntdsapi_apitest ${SOURCE})
