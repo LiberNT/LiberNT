@@ -84,6 +84,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_mbsninc_l.c
     ../crt/_strnset.c
     ../crt/_strupr.c
+    ../crt/_ui64toa.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
     ../crt/_vsnprintf.c
