@@ -523,12 +523,12 @@ typedef struct _FLTP_FILE_LOCK
     PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE CompleteRoutine;
 } FLTP_FILE_LOCK, *PFLTP_FILE_LOCK;
 
-typedef struct _FLTP_LOCK_COMPLETION
+typedef struct _FLTP_LOCK_REQUEST
 {
     PVOID Context;
     PFLT_CALLBACK_DATA Data;
     PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE CompleteRoutine;
-} FLTP_LOCK_COMPLETION, *PFLTP_LOCK_COMPLETION;
+} FLTP_LOCK_REQUEST, *PFLTP_LOCK_REQUEST;
 
 static
 NTSTATUS
@@ -537,15 +537,39 @@ FltpCompleteLockIrp(
     _In_ PVOID Context,
     _In_ PIRP Irp)
 {
-    PFLTP_LOCK_COMPLETION Completion = Context;
-    PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE Routine = Completion->CompleteRoutine;
-    PVOID RoutineContext = Completion->Context;
-    PFLT_CALLBACK_DATA Data = Completion->Data;
+    PFLTP_LOCK_REQUEST Request = Context;
+    PFLT_COMPLETE_LOCK_CALLBACK_DATA_ROUTINE Routine = Request->CompleteRoutine;
+    PFLT_CALLBACK_DATA Data = Request->Data;
+    PVOID RoutineContext = Request->Context;
 
-    UNREFERENCED_PARAMETER(Irp);
+    ASSERT(Routine != NULL);
+    ASSERT(FLTP_DATA_TO_IRP_CTRL(Data)->Irp == Irp);
 
-    ExFreePoolWithTag(Completion, FLT_TAG_GENERAL);
+    Data->IoStatus = Irp->IoStatus;
+    ExFreePoolWithTag(Request, FLT_TAG_GENERAL);
     return Routine(RoutineContext, Data);
+}
+
+static
+NTSTATUS
+NTAPI
+FltpLockIrpCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PFLT_CALLBACK_DATA Data = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+    ASSERT(FLTP_DATA_TO_IRP_CTRL(Data)->Irp == Irp);
+
+    if (Irp->PendingReturned)
+    {
+        IoMarkIrpPending(Irp);
+        Data->IoStatus = Irp->IoStatus;
+        FltCompletePendedPreOperation(Data, FLT_PREOP_COMPLETE, NULL);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
 VOID
@@ -652,6 +676,99 @@ FltFreeFileLock(
         return;
     }
     FsRtlFreeFileLock(FileLock);
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltProcessFileLock(
+    _In_ PFILE_LOCK FileLock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ PVOID Context)
+{
+    PFLT_IO_PARAMETER_BLOCK Iopb = CallbackData->Iopb;
+    PFLTP_LOCK_REQUEST Request;
+    IO_STATUS_BLOCK IoStatus;
+    PVOID LockContext = Context;
+    NTSTATUS Status;
+    PIRP Irp = NULL;
+
+    IoStatus.Status = STATUS_SUCCESS;
+    IoStatus.Information = 0;
+
+    switch (Iopb->MinorFunction)
+    {
+        case IRP_MN_LOCK:
+            break;
+
+        case IRP_MN_UNLOCK_SINGLE:
+            Status = FsRtlFastUnlockSingle(FileLock, Iopb->TargetFileObject, &Iopb->Parameters.LockControl.ByteOffset,
+                                           Iopb->Parameters.LockControl.Length,
+                                           Iopb->Parameters.LockControl.ProcessId, Iopb->Parameters.LockControl.Key,
+                                           Context, FALSE);
+            goto Complete;
+
+        case IRP_MN_UNLOCK_ALL:
+            Status = FsRtlFastUnlockAll(FileLock, Iopb->TargetFileObject, Iopb->Parameters.LockControl.ProcessId,
+                                        Context);
+            goto Complete;
+
+        case IRP_MN_UNLOCK_ALL_BY_KEY:
+            Status = FsRtlFastUnlockAllByKey(FileLock, Iopb->TargetFileObject, Iopb->Parameters.LockControl.ProcessId,
+                                             Iopb->Parameters.LockControl.Key, Context);
+            goto Complete;
+
+        default:
+            Status = STATUS_INVALID_DEVICE_REQUEST;
+            goto Complete;
+    }
+
+    if (CallbackData->Flags & FLTFL_CALLBACK_DATA_IRP_OPERATION)
+    {
+        Irp = FLTP_DATA_TO_IRP_CTRL(CallbackData)->Irp;
+        ASSERT(Irp != NULL);
+        if (CallbackData->Flags & FLTFL_CALLBACK_DATA_DIRTY)
+            FltpParametersToIrp(FLTP_DATA_TO_IRP_CTRL(CallbackData), Irp, IoGetCurrentIrpStackLocation(Irp));
+
+        if (FileLock->CompleteLockIrpRoutine == FltpCompleteLockIrp)
+        {
+            Request = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Request), FLT_TAG_GENERAL);
+            if (Request == NULL)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Complete;
+            }
+            Request->Context = Context;
+            Request->Data = CallbackData;
+            Request->CompleteRoutine = CONTAINING_RECORD(FileLock, FLTP_FILE_LOCK, Lock)->CompleteRoutine;
+            LockContext = Request;
+        }
+        else
+        {
+            ASSERT(Irp->CurrentLocation > 1);
+            IoCopyCurrentIrpStackLocationToNext(Irp);
+            IoSetCompletionRoutine(Irp, FltpLockIrpCompletion, CallbackData, TRUE, TRUE, TRUE);
+            IoSetNextIrpStackLocation(Irp);
+        }
+    }
+
+    if (!FsRtlPrivateLock(FileLock, Iopb->TargetFileObject, &Iopb->Parameters.LockControl.ByteOffset,
+                          Iopb->Parameters.LockControl.Length, Iopb->Parameters.LockControl.ProcessId,
+                          Iopb->Parameters.LockControl.Key, Iopb->Parameters.LockControl.FailImmediately,
+                          Iopb->Parameters.LockControl.ExclusiveLock, &IoStatus, Irp, LockContext, FALSE))
+    {
+        return FLT_PREOP_DISALLOW_FASTIO;
+    }
+
+    if (IoStatus.Status == STATUS_PENDING)
+        return FLT_PREOP_PENDING;
+
+    CallbackData->IoStatus = IoStatus;
+    return FLT_PREOP_COMPLETE;
+
+Complete:
+    CallbackData->IoStatus.Status = Status;
+    CallbackData->IoStatus.Information = IoStatus.Information;
+    return FLT_PREOP_COMPLETE;
 }
 
 static

@@ -195,6 +195,18 @@ CheckOpenReparse(
     ok(Head != NULL && IsListEmpty(Head), "the entry is still listed\n");
 }
 
+#define LOCK_BAD_MINOR_OFFSET  0x7000
+#define LOCK_UNLOCK_ALL_OFFSET 0x8000
+
+static PFILE_LOCK TestLock;
+static LONG LockCalls, LockIrpCalls, LockRoutineCalls;
+static FLT_PREOP_CALLBACK_STATUS LastLockResult;
+static PFLT_CALLBACK_DATA PendedLockData;
+static PVOID LockRoutineContext;
+static NTSTATUS LockRoutineStatus;
+static LONGLONG LockRoutineLength;
+static UCHAR TestLockContext;
+
 static
 NTSTATUS
 FLTAPI
@@ -202,9 +214,18 @@ TestCompleteLock(
     _In_opt_ PVOID Context,
     _In_ PFLT_CALLBACK_DATA CallbackData)
 {
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(CallbackData);
-    return STATUS_SUCCESS;
+    NTSTATUS Status = CallbackData->IoStatus.Status;
+
+    InterlockedIncrement(&LockRoutineCalls);
+    LockRoutineContext = Context;
+    LockRoutineStatus = Status;
+    LockRoutineLength = CallbackData->Iopb->Parameters.LockControl.Length->QuadPart;
+    if (CallbackData == PendedLockData)
+    {
+        PendedLockData = NULL;
+        FltCompletePendedPreOperation(CallbackData, FLT_PREOP_COMPLETE, NULL);
+    }
+    return Status;
 }
 
 static
@@ -298,6 +319,39 @@ PreRead(
 }
 
 static
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+PreLockControl(
+    _Inout_ PFLT_CALLBACK_DATA Data,
+    _In_ PCFLT_RELATED_OBJECTS FltObjects,
+    _Flt_CompletionContext_Outptr_ PVOID *CompletionContext)
+{
+    FLT_PREOP_CALLBACK_STATUS Result;
+    UCHAR Minor;
+
+    UNREFERENCED_PARAMETER(FltObjects);
+
+    *CompletionContext = NULL;
+    if (TestLock == NULL || !IsTestFile(Data))
+        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+
+    InterlockedIncrement(&LockCalls);
+    if (FLT_IS_IRP_OPERATION(Data))
+        InterlockedIncrement(&LockIrpCalls);
+    Minor = Data->Iopb->MinorFunction;
+    if (Data->Iopb->Parameters.LockControl.ByteOffset.QuadPart == LOCK_BAD_MINOR_OFFSET)
+        Data->Iopb->MinorFunction = 0x7f;
+    else if (Data->Iopb->Parameters.LockControl.ByteOffset.QuadPart == LOCK_UNLOCK_ALL_OFFSET)
+        Data->Iopb->MinorFunction = IRP_MN_UNLOCK_ALL;
+    Result = FltProcessFileLock(TestLock, Data, &TestLockContext);
+    Data->Iopb->MinorFunction = Minor;
+    if (Result == FLT_PREOP_PENDING)
+        PendedLockData = Data;
+    LastLockResult = Result;
+    return Result;
+}
+
+static
 NTSTATUS
 FLTAPI
 InstanceSetup(
@@ -330,6 +384,7 @@ static CONST FLT_OPERATION_REGISTRATION Operations[] =
 {
     { IRP_MJ_CREATE, 0, PreCreate, NULL },
     { IRP_MJ_READ, 0, PreRead, NULL },
+    { IRP_MJ_LOCK_CONTROL, 0, PreLockControl, NULL },
     { IRP_MJ_OPERATION_END }
 };
 
@@ -730,6 +785,180 @@ TestPipeAndMailslot(VOID)
 }
 
 static
+NTSTATUS
+LockRange(
+    _In_ HANDLE File,
+    _In_ HANDLE Event,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _In_ LONGLONG Offset,
+    _In_ BOOLEAN FailImmediately)
+{
+    LARGE_INTEGER ByteOffset, Length;
+
+    ByteOffset.QuadPart = Offset;
+    Length.QuadPart = 16;
+    IoStatus->Status = 0x5555;
+    IoStatus->Information = 0x5555;
+    if (Event != NULL)
+        ZwClearEvent(Event);
+    return ZwLockFile(File, Event, NULL, NULL, IoStatus, &ByteOffset, &Length, 0, FailImmediately, TRUE);
+}
+
+static
+NTSTATUS
+UnlockRange(
+    _In_ HANDLE File,
+    _In_ LONGLONG Offset)
+{
+    LARGE_INTEGER ByteOffset, Length;
+    IO_STATUS_BLOCK IoStatus;
+
+    ByteOffset.QuadPart = Offset;
+    Length.QuadPart = 16;
+    return ZwUnlockFile(File, &IoStatus, &ByteOffset, &Length, 0);
+}
+
+static
+VOID
+TestFileLock(
+    _In_ PFILE_LOCK Lock,
+    _In_ BOOLEAN WithRoutine)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\LockFltMgrExtras.tmp");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus, Waiter;
+    LARGE_INTEGER Timeout;
+    HANDLE First, Second, Event;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwCreateEvent(&Event, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        FltFreeFileLock(Lock);
+        return;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&First, GENERIC_READ | GENERIC_WRITE | DELETE | SYNCHRONIZE, &Attributes, &IoStatus, NULL,
+                          FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE | FILE_DELETE_ON_CLOSE,
+                          NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(Event);
+        FltFreeFileLock(Lock);
+        return;
+    }
+    Status = ZwCreateFile(&Second, GENERIC_READ | GENERIC_WRITE, &Attributes, &IoStatus, NULL, FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN, FILE_NON_DIRECTORY_FILE,
+                          NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(First);
+        ZwClose(Event);
+        FltFreeFileLock(Lock);
+        return;
+    }
+
+    LockCalls = LockIrpCalls = LockRoutineCalls = 0;
+    LockRoutineContext = NULL;
+    LockRoutineStatus = 0x5555;
+    LockRoutineLength = 0;
+    PendedLockData = NULL;
+    TestLock = Lock;
+
+    Status = LockRange(First, NULL, &IoStatus, 0, TRUE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(IoStatus.Status, STATUS_SUCCESS);
+    ok_eq_long(LockCalls, 1L);
+    ok_eq_long(LockIrpCalls, 0L);
+    ok_eq_int(LastLockResult, FLT_PREOP_COMPLETE);
+    Status = LockRange(Second, Event, &IoStatus, 0, TRUE);
+    if (Status == STATUS_PENDING)
+        ZwWaitForSingleObject(Event, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_LOCK_NOT_GRANTED);
+    ok_eq_hex(IoStatus.Status, STATUS_LOCK_NOT_GRANTED);
+    ok_eq_long(LockCalls, 2L);
+    ok_eq_long(LockIrpCalls, 0L);
+
+    Status = LockRange(Second, Event, &Waiter, 0, FALSE);
+    ok_eq_hex(Status, STATUS_PENDING);
+    ok_eq_hex(Waiter.Status, 0x5555);
+    ok_eq_long(LockCalls, 4L);
+    ok_eq_long(LockIrpCalls, 1L);
+    ok_eq_int(LastLockResult, FLT_PREOP_PENDING);
+    ok_eq_long(LockRoutineCalls, 0L);
+    Status = UnlockRange(First, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(LockCalls, 5L);
+    ok_eq_long(LockRoutineCalls, WithRoutine ? 1L : 0L);
+    Timeout.QuadPart = -50000000LL;
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Waiter.Status, STATUS_SUCCESS);
+    if (WithRoutine)
+    {
+        ok_eq_hex(LockRoutineStatus, STATUS_SUCCESS);
+        ok(LockRoutineContext == &TestLockContext, "the routine got context %p\n", LockRoutineContext);
+        ok_eq_longlong(LockRoutineLength, 16LL);
+    }
+
+    ok_eq_hex(LockRange(First, NULL, &IoStatus, 0, TRUE), STATUS_LOCK_NOT_GRANTED);
+    ok_eq_hex(UnlockRange(First, 0), STATUS_RANGE_NOT_LOCKED);
+    ok_eq_hex(UnlockRange(Second, 0), STATUS_SUCCESS);
+    ok_eq_hex(LockRange(First, NULL, &IoStatus, LOCK_BAD_MINOR_OFFSET, TRUE), STATUS_INVALID_DEVICE_REQUEST);
+    ok_eq_hex(IoStatus.Status, STATUS_INVALID_DEVICE_REQUEST);
+    ok_eq_int(LastLockResult, FLT_PREOP_COMPLETE);
+    ok_eq_hex(LockRange(First, NULL, &IoStatus, 0x100, TRUE), STATUS_SUCCESS);
+    ok_eq_hex(UnlockRange(First, LOCK_UNLOCK_ALL_OFFSET), STATUS_SUCCESS);
+    ok_eq_int(LastLockResult, FLT_PREOP_COMPLETE);
+    Status = LockRange(Second, Event, &IoStatus, 0x100, TRUE);
+    if (Status == STATUS_PENDING)
+        ZwWaitForSingleObject(Event, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(UnlockRange(Second, 0x100), STATUS_SUCCESS);
+    ok_eq_long(LockCalls, 13L);
+    ok_eq_long(LockIrpCalls, 1L);
+    ok_eq_long(LockRoutineCalls, WithRoutine ? 1L : 0L);
+
+    ok_eq_hex(LockRange(First, NULL, &IoStatus, 0x200, TRUE), STATUS_SUCCESS);
+    Status = LockRange(Second, Event, &Waiter, 0x200, FALSE);
+    ok_eq_hex(Status, STATUS_PENDING);
+    ok_eq_int(LastLockResult, FLT_PREOP_PENDING);
+    TestLock = NULL;
+    FltFreeFileLock(Lock);
+    Status = ZwWaitForSingleObject(Event, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_hex(Waiter.Status, STATUS_RANGE_NOT_LOCKED);
+    ok_eq_long(LockRoutineCalls, WithRoutine ? 2L : 0L);
+    if (WithRoutine)
+        ok_eq_hex(LockRoutineStatus, STATUS_RANGE_NOT_LOCKED);
+
+    ZwClose(Second);
+    ZwClose(First);
+    ZwClose(Event);
+}
+
+static
+VOID
+TestFileLocks(VOID)
+{
+    PFILE_LOCK Lock;
+
+    Lock = FltAllocateFileLock(TestCompleteLock, NULL);
+    ok(Lock != NULL, "no file lock with a completion routine\n");
+    if (Lock != NULL)
+        TestFileLock(Lock, TRUE);
+    Lock = FltAllocateFileLock(NULL, NULL);
+    ok(Lock != NULL, "no file lock\n");
+    if (Lock != NULL)
+        TestFileLock(Lock, FALSE);
+}
+
+static
 VOID
 TestRun(VOID)
 {
@@ -802,6 +1031,7 @@ TestRun(VOID)
         ZwClose(File);
     }
     ExFreePoolWithTag(Buffer, 'xEtF');
+    TestFileLocks();
     ok_eq_long(CreateChecked, 1L);
     ok_eq_long(ReadChecked, 1L);
 

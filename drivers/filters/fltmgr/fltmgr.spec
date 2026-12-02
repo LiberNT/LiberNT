@@ -196,7 +196,7 @@
  @ stdcall FltPrePrepareComplete(ptr ptr ptr)
  @ stdcall FltPrepareComplete(ptr ptr ptr)
  @ stdcall FltPrepareToReuseEcp(ptr ptr)
- @ stub FltProcessFileLock
+ @ stdcall FltProcessFileLock(ptr ptr ptr)
  @ stdcall FltPropagateActivityIdToThread(ptr ptr ptr)
  @ stdcall FltPropagateIrpExtension(ptr ptr long)
  @ stdcall FltPurgeFileNameInformationCache(ptr ptr)
