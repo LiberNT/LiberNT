@@ -72,6 +72,9 @@ typedef struct tagTREEVIEW_INFO
   INT           cdmode;         /* last custom draw setting */
   UINT          uScrollTime;	/* max. time for scrolling in milliseconds */
   BOOL          bRedraw;        /* if FALSE we validate but don't redraw in TREEVIEW_Paint() */
+#ifdef __REACTOS__
+  BOOL          bEraseDeferred; /* the next paint clears what it covers itself */
+#endif
 
   UINT          uItemHeight;    /* item height */
   BOOL          bHeightSet;
@@ -3142,6 +3145,17 @@ TREEVIEW_Invalidate(const TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
         InvalidateRect(infoPtr->hwnd, NULL, TRUE);
 }
 
+#ifdef __REACTOS__
+/* A change of selection or focus repaints the item without WM_ERASEBKGND, as on Windows 11 */
+static void
+TREEVIEW_InvalidateItemNoErase(TREEVIEW_INFO *infoPtr, const TREEVIEW_ITEM *item)
+{
+    if (!item) return;
+    infoPtr->bEraseDeferred = TRUE;
+    InvalidateRect(infoPtr->hwnd, &item->rect, FALSE);
+}
+#endif
+
 #if __WINE_COMCTL32_VERSION == 6
 static BOOL TREEVIEW_InitThemedCheckboxes(TREEVIEW_INFO *info)
 {
@@ -3283,9 +3297,16 @@ TREEVIEW_Paint(TREEVIEW_INFO *infoPtr, HDC hdc_ref)
     {
         hdc = BeginPaint(infoPtr->hwnd, &ps);
         rc  = ps.rcPaint;
+#ifdef __REACTOS__
+        if (ps.fErase || infoPtr->bEraseDeferred)
+#else
         if(ps.fErase)
+#endif
             TREEVIEW_FillBkgnd(infoPtr, hdc, &rc);
     }
+#ifdef __REACTOS__
+    infoPtr->bEraseDeferred = FALSE;
+#endif
 
     if(infoPtr->bRedraw) /* WM_SETREDRAW sets bRedraw */
         TREEVIEW_Refresh(infoPtr, hdc, &rc);
@@ -4770,8 +4791,13 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
 
 	TREEVIEW_EnsureVisible(infoPtr, infoPtr->selectedItem, FALSE);
 
+#ifdef __REACTOS__
+        TREEVIEW_InvalidateItemNoErase(infoPtr, prevSelect);
+        TREEVIEW_InvalidateItemNoErase(infoPtr, newSelect);
+#else
         TREEVIEW_InvalidateItem(infoPtr, prevSelect);
         TREEVIEW_InvalidateItem(infoPtr, newSelect);
+#endif
 
 	TREEVIEW_SendTreeviewNotify(infoPtr,
 				    TVN_SELCHANGEDW,
@@ -4779,6 +4805,11 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
 				    TVIF_TEXT | TVIF_HANDLE | TVIF_STATE | TVIF_PARAM,
 				    prevSelect,
 				    newSelect);
+#ifdef __REACTOS__
+        /* The new selection is painted at once, after the parent has heard of it */
+        if (infoPtr->bRedraw)
+            UpdateWindow(infoPtr->hwnd);
+#endif
 	break;
 
     case TVGN_DROPHILITE:
@@ -4794,6 +4825,10 @@ TREEVIEW_DoSelectItem(TREEVIEW_INFO *infoPtr, INT action, HTREEITEM newSelect,
 
 	TREEVIEW_Invalidate(infoPtr, prevSelect);
 	TREEVIEW_Invalidate(infoPtr, newSelect);
+#ifdef __REACTOS__
+        if (prevSelect != newSelect && infoPtr->bRedraw)
+            UpdateWindow(infoPtr->hwnd);
+#endif
 	break;
 
     case TVGN_FIRSTVISIBLE:
@@ -4819,7 +4854,12 @@ TREEVIEW_SelectItem(TREEVIEW_INFO *infoPtr, INT wParam, HTREEITEM item)
     if (item && !TREEVIEW_ValidItem(infoPtr, item))
 	return FALSE;
 
+#ifdef __REACTOS__
+    /* Only the caret is compared with the selection; a drop highlight is none */
+    if ((wParam & ~TVSI_NOSINGLEEXPAND) == TVGN_CARET && item == infoPtr->selectedItem)
+#else
     if (item == infoPtr->selectedItem)
+#endif
 	return TRUE;
 
     TRACE("%p (%s) %d\n", item, TREEVIEW_ItemName(item), wParam);
@@ -5877,6 +5917,10 @@ TREEVIEW_SetFocus(TREEVIEW_INFO *infoPtr)
 	TREEVIEW_DoSelectItem(infoPtr, TVGN_CARET, infoPtr->firstVisible,
 			      TVC_UNKNOWN);
     }
+#ifdef __REACTOS__
+    /* An item selected just above is painted already */
+    else
+#endif
 
     TREEVIEW_Invalidate(infoPtr, infoPtr->selectedItem);
     TREEVIEW_SendSimpleNotify(infoPtr, NM_SETFOCUS, NULL);
@@ -5884,12 +5928,25 @@ TREEVIEW_SetFocus(TREEVIEW_INFO *infoPtr)
 }
 
 static LRESULT
+#ifdef __REACTOS__
+TREEVIEW_KillFocus(TREEVIEW_INFO *infoPtr)
+#else
 TREEVIEW_KillFocus(const TREEVIEW_INFO *infoPtr)
+#endif
 {
     TRACE("\n");
 
+#ifdef __REACTOS__
+    /* Without a selected item nothing changes its look, and nothing is painted */
+    if (infoPtr->selectedItem)
+    {
+        TREEVIEW_InvalidateItemNoErase(infoPtr, infoPtr->selectedItem);
+        UpdateWindow(infoPtr->hwnd);
+    }
+#else
     TREEVIEW_Invalidate(infoPtr, infoPtr->selectedItem);
     UpdateWindow(infoPtr->hwnd);
+#endif
     TREEVIEW_SendSimpleNotify(infoPtr, NM_KILLFOCUS, NULL);
     return 0;
 }
