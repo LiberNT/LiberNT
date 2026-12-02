@@ -317,6 +317,17 @@ START_TEST(IoExtrasPriority)
 
     ok_eq_hex(ZwQueryInformationThread(NtCurrentThread(), ThreadIoPriority, &Original, sizeof(Original), NULL),
               STATUS_SUCCESS);
+    ok_eq_ulong(Original, (ULONG)IoPriorityNormal);
+    Read = 0xFF;
+    ok_eq_hex(ZwQueryInformationThread(NtCurrentThread(), ThreadPagePriority, &Read, sizeof(Read), NULL), STATUS_SUCCESS);
+    ok_eq_ulong(Read, 5UL);
+    Read = 0xFF;
+    ok_eq_hex(ZwQueryInformationProcess(NtCurrentProcess(), ProcessIoPriority, &Read, sizeof(Read), NULL), STATUS_SUCCESS);
+    ok_eq_ulong(Read, (ULONG)IoPriorityNormal);
+    Read = 0xFF;
+    ok_eq_hex(ZwQueryInformationProcess(NtCurrentProcess(), ProcessPagePriority, &Read, sizeof(Read), NULL),
+              STATUS_SUCCESS);
+    ok_eq_ulong(Read, 5UL);
     ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
     ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)0x100), STATUS_INVALID_PARAMETER);
     for (Value = 0; Value < MaxIoPriorityTypes; Value++)
