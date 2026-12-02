@@ -1021,6 +1021,41 @@ HandOverConsoleSignIn(
     return Message.Status == ERROR_BUSY ? ERROR_NOT_FOUND : Message.Status;
 }
 
+/* The user signed in to this session, for wtsapi32 */
+VOID
+SetSessionLogon(
+    _In_opt_ PLUID LogonId)
+{
+    WCHAR KeyName[MAX_PATH];
+    ULONGLONG Value;
+    DWORD SessionId;
+    HKEY hKey;
+
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &SessionId) || SessionId == 0)
+        return;
+    StringCchPrintfW(KeyName, ARRAYSIZE(KeyName), L"%s\\%lu", SESSION_LOGON_KEY, SessionId);
+    if (!LogonId)
+    {
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
+        return;
+    }
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, SESSION_LOGON_KEY, 0, NULL, REG_OPTION_VOLATILE,
+                        KEY_CREATE_SUB_KEY, NULL, &hKey, NULL) == ERROR_SUCCESS)
+    {
+        RegCloseKey(hKey);
+    }
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, REG_OPTION_VOLATILE,
+                        KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+    {
+        ERR("WL: Cannot record the user signed in to session %lu\n", SessionId);
+        return;
+    }
+    Value = ((ULONGLONG)(ULONG)LogonId->HighPart << 32) | LogonId->LowPart;
+    RegSetValueExW(hKey, L"LogonId", 0, REG_QWORD, (PBYTE)&Value, sizeof(Value));
+    RegCloseKey(hKey);
+}
+
 BOOL
 StartRemoteConsole(
     _In_ PWLSESSION Session)

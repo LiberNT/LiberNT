@@ -637,39 +637,39 @@ static void wts_copy_lsa_string(WCHAR *dst, SIZE_T dst_count, const LSA_UNICODE_
     dst[length] = 0;
 }
 
-/* FIXME: the interactive user of a session comes from the LSA logon sessions; Windows keeps it in the local session manager */
+/* FIXME: Windows keeps the user signed in to a session in the local session manager; here Winlogon records it */
 static BOOL wts_get_session_user(DWORD session_id, WTS_SESSION_USER *user)
 {
-    PSECURITY_LOGON_SESSION_DATA data;
-    PLUID logon_ids = NULL;
-    ULONG logon_count = 0, i;
-    BOOL found = FALSE;
+    PSECURITY_LOGON_SESSION_DATA data = NULL;
+    WCHAR key_name[MAX_PATH];
+    ULONGLONG value;
+    DWORD size = sizeof(value), type;
+    LUID logon_id;
+    HKEY key;
+    BOOL found;
 
-    if (LsaEnumerateLogonSessions(&logon_count, &logon_ids) != STATUS_SUCCESS)
+    swprintf(key_name, ARRAY_SIZE(key_name), L"%s\\%lu", SESSION_LOGON_KEY, session_id);
+    if (!session_id || RegOpenKeyExW(HKEY_LOCAL_MACHINE, key_name, 0, KEY_QUERY_VALUE, &key))
+        return FALSE;
+    found = !RegQueryValueExW(key, L"LogonId", NULL, &type, (BYTE *)&value, &size) && type == REG_QWORD &&
+            size == sizeof(value);
+    RegCloseKey(key);
+    if (!found)
         return FALSE;
 
-    for (i = 0; i < logon_count; ++i)
+    logon_id.LowPart = (DWORD)value;
+    logon_id.HighPart = (LONG)(value >> 32);
+    if (LsaGetLogonSessionData(&logon_id, &data) != STATUS_SUCCESS || !data)
+        return FALSE;
+    found = data->Session == session_id && wts_is_session_user_sid(data->Sid);
+    if (found)
     {
-        data = NULL;
-        if (LsaGetLogonSessionData(&logon_ids[i], &data) != STATUS_SUCCESS || !data)
-            continue;
-        if (data->Session == session_id &&
-            (data->LogonType == Interactive ||
-             data->LogonType == RemoteInteractive ||
-             data->LogonType == CachedInteractive ||
-             data->LogonType == CachedRemoteInteractive) &&
-            wts_is_session_user_sid(data->Sid) &&
-            (!found || data->LogonTime.QuadPart > user->LogonTime.QuadPart))
-        {
-            user->LogonId = data->LogonId;
-            user->LogonTime = data->LogonTime;
-            wts_copy_lsa_string(user->UserName, ARRAY_SIZE(user->UserName), &data->UserName);
-            wts_copy_lsa_string(user->Domain, ARRAY_SIZE(user->Domain), &data->LogonDomain);
-            found = TRUE;
-        }
-        LsaFreeReturnBuffer(data);
+        user->LogonId = data->LogonId;
+        user->LogonTime = data->LogonTime;
+        wts_copy_lsa_string(user->UserName, ARRAY_SIZE(user->UserName), &data->UserName);
+        wts_copy_lsa_string(user->Domain, ARRAY_SIZE(user->Domain), &data->LogonDomain);
     }
-    LsaFreeReturnBuffer(logon_ids);
+    LsaFreeReturnBuffer(data);
     return found;
 }
 
