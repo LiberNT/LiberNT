@@ -553,7 +553,7 @@ FltpCompleteLockIrp(
 static
 NTSTATUS
 NTAPI
-FltpLockIrpCompletion(
+FltpPendedIrpCompletion(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ PIRP Irp,
     _In_opt_ PVOID Context)
@@ -570,6 +570,286 @@ FltpLockIrpCompletion(
         FltCompletePendedPreOperation(Data, FLT_PREOP_COMPLETE, NULL);
     }
     return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+typedef struct _FLTP_OPLOCK_REQUEST
+{
+    PVOID Context;
+    PFLT_CALLBACK_DATA Data;
+    PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine;
+    PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine;
+} FLTP_OPLOCK_REQUEST, *PFLTP_OPLOCK_REQUEST;
+
+typedef NTSTATUS (NTAPI *PFLTP_OPLOCK_ROUTINE)(
+    _Inout_ POPLOCK Oplock,
+    _In_ PIRP Irp,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine,
+    _In_opt_ POPLOCK_FS_PREPOST_IRP PostIrpRoutine);
+
+static
+VOID
+NTAPI
+FltpOplockWaitComplete(
+    _In_ PVOID Context,
+    _In_ PIRP Irp)
+{
+    PFLTP_OPLOCK_REQUEST Request = Context;
+    PFLTOPLOCK_WAIT_COMPLETE_ROUTINE Routine = Request->WaitCompletionRoutine;
+    PFLT_CALLBACK_DATA Data = Request->Data;
+    PVOID RoutineContext = Request->Context;
+
+    ASSERT(Routine != NULL);
+    ASSERT(FLTP_DATA_TO_IRP_CTRL(Data)->Irp == Irp);
+
+    ExFreePoolWithTag(Request, FLT_TAG_GENERAL);
+    Data->IoStatus = Irp->IoStatus;
+    Routine(Data, RoutineContext);
+}
+
+static
+VOID
+NTAPI
+FltpOplockPrePost(
+    _In_ PVOID Context,
+    _In_ PIRP Irp)
+{
+    PFLTP_OPLOCK_REQUEST Request = Context;
+
+    ASSERT(Request->PrePostCallbackDataRoutine != NULL);
+    ASSERT(FLTP_DATA_TO_IRP_CTRL(Request->Data)->Irp == Irp);
+
+    Request->PrePostCallbackDataRoutine(Request->Data, Request->Context);
+}
+
+static
+NTSTATUS
+NTAPI
+FltpFsRtlCheckOplock(
+    _Inout_ POPLOCK Oplock,
+    _In_ PIRP Irp,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine,
+    _In_opt_ POPLOCK_FS_PREPOST_IRP PostIrpRoutine)
+{
+    ASSERT(Flags == 0);
+    return FsRtlCheckOplock(Oplock, Irp, Context, CompletionRoutine, PostIrpRoutine);
+}
+
+static
+NTSTATUS
+NTAPI
+FltpFsRtlOplockBreakToNone(
+    _Inout_ POPLOCK Oplock,
+    _In_ PIRP Irp,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ POPLOCK_WAIT_COMPLETE_ROUTINE CompletionRoutine,
+    _In_opt_ POPLOCK_FS_PREPOST_IRP PostIrpRoutine)
+{
+    ASSERT(Flags == 0);
+    return FsRtlOplockBreakToNone(Oplock, IoGetCurrentIrpStackLocation(Irp), Irp, Context, CompletionRoutine,
+                                  PostIrpRoutine);
+}
+
+static
+FLT_PREOP_CALLBACK_STATUS
+FltpOplockOperation(
+    _Inout_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine,
+    _In_opt_ PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine,
+    _In_ PFLTP_OPLOCK_ROUTINE Routine)
+{
+    PFLTP_IRP_CTRL IrpCtrl = FLTP_DATA_TO_IRP_CTRL(CallbackData);
+    PFLTP_OPLOCK_REQUEST Request = NULL;
+    PIRP Irp = IrpCtrl->Irp;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    ASSERT(FLT_IS_IRP_OPERATION(CallbackData));
+    ASSERT(Irp != NULL);
+
+    if (CallbackData->Flags & FLTFL_CALLBACK_DATA_DIRTY)
+        FltpParametersToIrp(IrpCtrl, Irp, IoGetCurrentIrpStackLocation(Irp));
+
+    if (WaitCompletionRoutine != NULL || PrePostCallbackDataRoutine != NULL)
+    {
+        Request = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Request), FLT_TAG_GENERAL);
+        if (Request == NULL)
+        {
+            CallbackData->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
+            CallbackData->IoStatus.Information = 0;
+            return FLT_PREOP_COMPLETE;
+        }
+        Request->Context = Context;
+        Request->Data = CallbackData;
+        Request->WaitCompletionRoutine = WaitCompletionRoutine;
+        Request->PrePostCallbackDataRoutine = PrePostCallbackDataRoutine;
+    }
+
+    KeEnterCriticalRegion();
+    Status = Routine(Oplock, Irp, Flags, Request, WaitCompletionRoutine != NULL ? FltpOplockWaitComplete : NULL,
+                     PrePostCallbackDataRoutine != NULL ? FltpOplockPrePost : NULL);
+    KeLeaveCriticalRegion();
+
+    if (Status == STATUS_PENDING)
+    {
+        ASSERT(WaitCompletionRoutine != NULL);
+        return FLT_PREOP_PENDING;
+    }
+
+    if (Request != NULL)
+        ExFreePoolWithTag(Request, FLT_TAG_GENERAL);
+    CallbackData->IoStatus.Status = Status;
+    CallbackData->IoStatus.Information = 0;
+    return NT_SUCCESS(Status) ? FLT_PREOP_SUCCESS_WITH_CALLBACK : FLT_PREOP_COMPLETE;
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltCheckOplock(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ PVOID Context,
+    _In_opt_ PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine,
+    _In_opt_ PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine)
+{
+    return FltpOplockOperation(Oplock, CallbackData, 0, Context, WaitCompletionRoutine, PrePostCallbackDataRoutine,
+                               FltpFsRtlCheckOplock);
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltCheckOplockEx(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine,
+    _In_opt_ PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine)
+{
+    return FltpOplockOperation(Oplock, CallbackData, Flags, Context, WaitCompletionRoutine,
+                               PrePostCallbackDataRoutine, FsRtlCheckOplockEx);
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltOplockBreakH(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine,
+    _In_opt_ PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine)
+{
+    return FltpOplockOperation(Oplock, CallbackData, Flags, Context, WaitCompletionRoutine,
+                               PrePostCallbackDataRoutine, FsRtlOplockBreakH);
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltOplockBreakToNone(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_opt_ PVOID Context,
+    _In_opt_ PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine,
+    _In_opt_ PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine)
+{
+    return FltpOplockOperation(Oplock, CallbackData, 0, Context, WaitCompletionRoutine, PrePostCallbackDataRoutine,
+                               FltpFsRtlOplockBreakToNone);
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltOplockBreakToNoneEx(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Context,
+    _In_opt_ PFLTOPLOCK_WAIT_COMPLETE_ROUTINE WaitCompletionRoutine,
+    _In_opt_ PFLTOPLOCK_PREPOST_CALLBACKDATA_ROUTINE PrePostCallbackDataRoutine)
+{
+    return FltpOplockOperation(Oplock, CallbackData, Flags, Context, WaitCompletionRoutine,
+                               PrePostCallbackDataRoutine, FsRtlOplockBreakToNoneEx);
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltOplockFsctrlEx(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ ULONG OpenCount,
+    _In_ ULONG Flags)
+{
+    PFLTP_IRP_CTRL IrpCtrl = FLTP_DATA_TO_IRP_CTRL(CallbackData);
+    PIRP Irp = IrpCtrl->Irp;
+    BOOLEAN Create;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    ASSERT(FLT_IS_IRP_OPERATION(CallbackData));
+    ASSERT(Irp != NULL);
+
+    if (CallbackData->Flags & FLTFL_CALLBACK_DATA_DIRTY)
+        FltpParametersToIrp(IrpCtrl, Irp, IoGetCurrentIrpStackLocation(Irp));
+
+    Create = (IoGetCurrentIrpStackLocation(Irp)->MajorFunction == IRP_MJ_CREATE);
+    if (!Create)
+    {
+        ASSERT(Irp->CurrentLocation > 1);
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+        IoSetCompletionRoutine(Irp, FltpPendedIrpCompletion, CallbackData, TRUE, TRUE, TRUE);
+        IoSetNextIrpStackLocation(Irp);
+    }
+
+    KeEnterCriticalRegion();
+    Status = FsRtlOplockFsctrlEx(Oplock, Irp, OpenCount, Flags);
+    KeLeaveCriticalRegion();
+
+    if (Status == STATUS_PENDING)
+        return FLT_PREOP_PENDING;
+
+    if (Create)
+    {
+        CallbackData->IoStatus.Status = Status;
+        CallbackData->IoStatus.Information = 0;
+        return NT_SUCCESS(Status) ? FLT_PREOP_SUCCESS_WITH_CALLBACK : FLT_PREOP_COMPLETE;
+    }
+
+    CallbackData->IoStatus = Irp->IoStatus;
+    return FLT_PREOP_COMPLETE;
+}
+
+FLT_PREOP_CALLBACK_STATUS
+FLTAPI
+FltOplockFsctrl(
+    _In_ POPLOCK Oplock,
+    _In_ PFLT_CALLBACK_DATA CallbackData,
+    _In_ ULONG OpenCount)
+{
+    return FltOplockFsctrlEx(Oplock, CallbackData, OpenCount, 0);
+}
+
+BOOLEAN
+FLTAPI
+FltOplockIsSharedRequest(
+    _In_ PFLT_CALLBACK_DATA CallbackData)
+{
+    PFLTP_IRP_CTRL IrpCtrl = FLTP_DATA_TO_IRP_CTRL(CallbackData);
+
+    PAGED_CODE();
+
+    ASSERT(IrpCtrl->Irp != NULL);
+    if (CallbackData->Flags & FLTFL_CALLBACK_DATA_DIRTY)
+        FltpParametersToIrp(IrpCtrl, IrpCtrl->Irp, IoGetCurrentIrpStackLocation(IrpCtrl->Irp));
+    return FsRtlOplockIsSharedRequest(IrpCtrl->Irp);
 }
 
 VOID
@@ -746,7 +1026,7 @@ FltProcessFileLock(
         {
             ASSERT(Irp->CurrentLocation > 1);
             IoCopyCurrentIrpStackLocationToNext(Irp);
-            IoSetCompletionRoutine(Irp, FltpLockIrpCompletion, CallbackData, TRUE, TRUE, TRUE);
+            IoSetCompletionRoutine(Irp, FltpPendedIrpCompletion, CallbackData, TRUE, TRUE, TRUE);
             IoSetNextIrpStackLocation(Irp);
         }
     }

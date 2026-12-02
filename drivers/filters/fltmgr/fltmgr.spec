@@ -56,8 +56,8 @@
  @ stdcall FltCheckAndGrowNameControl(ptr long)
  @ stdcall FltCheckLockForReadAccess(ptr ptr)
  @ stdcall FltCheckLockForWriteAccess(ptr ptr)
- @ stub FltCheckOplock
- @ stub FltCheckOplockEx
+ @ stdcall FltCheckOplock(ptr ptr ptr ptr ptr)
+ @ stdcall FltCheckOplockEx(ptr ptr long ptr ptr ptr)
  @ stdcall FltClearCallbackDataDirty(ptr)
  @ stdcall FltClearCancelCompletion(ptr)
  @ stdcall FltCloseSectionForDataScan(ptr)
@@ -181,13 +181,13 @@
  @ stub FltNotifyFilterChangeDirectory
  @ stdcall FltObjectReference(ptr)
  @ stdcall FltOpenVolume(ptr ptr ptr)
- @ stub FltOplockBreakH
- @ stub FltOplockBreakToNone
- @ stub FltOplockBreakToNoneEx
- @ stub FltOplockFsctrl
- @ stub FltOplockFsctrlEx
+ @ stdcall FltOplockBreakH(ptr ptr long ptr ptr ptr)
+ @ stdcall FltOplockBreakToNone(ptr ptr ptr ptr ptr)
+ @ stdcall FltOplockBreakToNoneEx(ptr ptr long ptr ptr ptr)
+ @ stdcall FltOplockFsctrl(ptr ptr long)
+ @ stdcall FltOplockFsctrlEx(ptr ptr long long)
  @ stdcall FltOplockIsFastIoPossible(ptr)
- @ stub FltOplockIsSharedRequest
+ @ stdcall FltOplockIsSharedRequest(ptr)
  @ stdcall FltOplockKeysEqual(ptr ptr)
  @ stdcall FltParseFileName(ptr ptr ptr ptr)
  @ stdcall FltParseFileNameInformation(ptr)
