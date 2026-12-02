@@ -15,6 +15,7 @@
 
 #define WINDOWS_NT_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
 #define ADVANCED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
+#define LIBERNT_SETTINGS_KEY L"Software\\LiberNT\\Settings"
 #define UPDATE_KEY L"SOFTWARE\\LiberNT\\Update"
 #define UPDATE_REQUEST L"\\$LiberNT.~BT\\upgrade.ini"
 #define UPDATE_INVENTORY L"\\servicing\\LiberNT.files"
@@ -239,8 +240,11 @@ AddStickyKeys(PageBuilder &page)
 
     AddAccessFlag<STICKYKEYS>(page, IDS_STICKY_KEYS, IDS_STICKY_KEYS_DESC, L"keyboard_shift_20_regular",
                               SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, SKF_STICKYKEYSON).Keywords = Str(IDS_STICKY_KEYWORDS);
+    AddAccessFlag<STICKYKEYS>(page, IDS_STICKY_SHORTCUT, IDS_STICKY_SHORTCUT_DESC, NULL, SPI_GETSTICKYKEYS,
+                              SPI_SETSTICKYKEYS, SKF_HOTKEYACTIVE);
     if (!(sticky.dwFlags & SKF_STICKYKEYSON))
         return;
+    AddAccessFlag<STICKYKEYS>(page, IDS_STICKY_ICON, 0, NULL, SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, SKF_INDICATOR);
     AddAccessFlag<STICKYKEYS>(page, IDS_STICKY_LOCK, 0, NULL, SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, SKF_TRISTATE);
     AddAccessFlag<STICKYKEYS>(page, IDS_STICKY_TWOKEYS, 0, NULL, SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS, SKF_TWOKEYSOFF);
     AddAccessFlag<STICKYKEYS>(page, IDS_STICKY_SOUND, 0, NULL, SPI_GETSTICKYKEYS, SPI_SETSTICKYKEYS,
@@ -248,6 +252,77 @@ AddStickyKeys(PageBuilder &page)
 }
 
 static const DWORD FilterTimes[] = { 300, 500, 1000, 1500, 2000 };
+/* FIXME: access.cpl lists; the values Windows 11 Settings offers are unverified */
+static const DWORD RepeatDelays[] = { 300, 700, 1000, 1500, 2000 };
+static const DWORD RepeatRates[] = { 300, 500, 700, 1000, 1500, 2000 };
+
+#define FILTER_REPEAT_DELAY_VALUE L"FilterRepeatDelay"
+#define FILTER_REPEAT_RATE_VALUE  L"FilterRepeatRate"
+#define FILTER_MAX_MSEC           20000
+
+static DWORD
+RememberedRepeat(LPCWSTR value, DWORD fallback)
+{
+    DWORD data = ReadDword(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, value, fallback);
+
+    return (data && data <= FILTER_MAX_MSEC) ? data : fallback;
+}
+
+static void
+RememberRepeat(const FILTERKEYS &value)
+{
+    if (value.iBounceMSec)
+        return;
+    if (value.iDelayMSec && value.iDelayMSec <= FILTER_MAX_MSEC)
+        WriteDword(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, FILTER_REPEAT_DELAY_VALUE, value.iDelayMSec);
+    if (value.iRepeatMSec && value.iRepeatMSec <= FILTER_MAX_MSEC)
+        WriteDword(HKEY_CURRENT_USER, LIBERNT_SETTINGS_KEY, FILTER_REPEAT_RATE_VALUE, value.iRepeatMSec);
+}
+
+static std::vector<std::wstring>
+FormatSeconds(const DWORD *values, UINT count, DWORD current, int *selected)
+{
+    std::vector<std::wstring> options;
+
+    *selected = 0;
+    for (UINT i = 0; i < count; i++)
+    {
+        options.push_back(Printf(L"%u.%u s", values[i] / 1000, (values[i] % 1000) / 100));
+        if (values[i] <= current)
+            *selected = (int)i;
+    }
+    return options;
+}
+
+static void
+AddRepeatKeys(PageBuilder &page, const FILTERKEYS &filter)
+{
+    std::vector<std::wstring> options;
+    int selected;
+
+    if (filter.iBounceMSec)
+        return;
+    options = FormatSeconds(RepeatDelays, _countof(RepeatDelays), filter.iDelayMSec, &selected);
+    page.Choice(Str(IDS_FILTER_REPEAT_DELAY), Str(IDS_FILTER_REPEAT_DELAY_DESC), NULL, options, selected,
+                [](int index)
+                {
+                    FILTERKEYS value = GetAccess<FILTERKEYS>(SPI_GETFILTERKEYS);
+
+                    value.iDelayMSec = RepeatDelays[index];
+                    SetAccess(SPI_SETFILTERKEYS, value);
+                    RememberRepeat(value);
+                });
+    options = FormatSeconds(RepeatRates, _countof(RepeatRates), filter.iRepeatMSec, &selected);
+    page.Choice(Str(IDS_FILTER_REPEAT_RATE), Str(IDS_FILTER_REPEAT_RATE_DESC), NULL, options, selected,
+                [](int index)
+                {
+                    FILTERKEYS value = GetAccess<FILTERKEYS>(SPI_GETFILTERKEYS);
+
+                    value.iRepeatMSec = RepeatRates[index];
+                    SetAccess(SPI_SETFILTERKEYS, value);
+                    RememberRepeat(value);
+                });
+}
 
 static void
 AddFilterKeys(PageBuilder &page)
@@ -259,8 +334,12 @@ AddFilterKeys(PageBuilder &page)
 
     AddAccessFlag<FILTERKEYS>(page, IDS_FILTER_KEYS, IDS_FILTER_KEYS_DESC, L"filter_20_regular", SPI_GETFILTERKEYS,
                               SPI_SETFILTERKEYS, FKF_FILTERKEYSON).Keywords = Str(IDS_FILTER_KEYWORDS);
+    AddAccessFlag<FILTERKEYS>(page, IDS_FILTER_SHORTCUT, IDS_FILTER_SHORTCUT_DESC, NULL, SPI_GETFILTERKEYS,
+                              SPI_SETFILTERKEYS, FKF_HOTKEYACTIVE);
     if (!(filter.dwFlags & FKF_FILTERKEYSON))
         return;
+    AddAccessFlag<FILTERKEYS>(page, IDS_FILTER_ICON, 0, NULL, SPI_GETFILTERKEYS, SPI_SETFILTERKEYS, FKF_INDICATOR);
+    AddAccessFlag<FILTERKEYS>(page, IDS_FILTER_CLICK, 0, NULL, SPI_GETFILTERKEYS, SPI_SETFILTERKEYS, FKF_CLICKON);
     modes.push_back(Str(IDS_FILTER_SLOW));
     modes.push_back(Str(IDS_FILTER_BOUNCE));
     current = filter.iBounceMSec ? filter.iBounceMSec : filter.iWaitMSec;
@@ -278,10 +357,23 @@ AddFilterKeys(PageBuilder &page)
 
                     if (!time)
                         time = 1000;
-                    value.iBounceMSec = index == 1 ? time : 0;
-                    value.iWaitMSec = index == 1 ? 0 : time;
-                    value.iDelayMSec = index == 1 ? 0 : 1000;
-                    value.iRepeatMSec = index == 1 ? 0 : 500;
+                    if (index == 1)
+                    {
+                        RememberRepeat(value);
+                        value.iBounceMSec = time;
+                        value.iWaitMSec = 0;
+                        value.iDelayMSec = 0;
+                        value.iRepeatMSec = 0;
+                    }
+                    else
+                    {
+                        if (value.iBounceMSec || !value.iDelayMSec)
+                            value.iDelayMSec = RememberedRepeat(FILTER_REPEAT_DELAY_VALUE, 1000);
+                        if (value.iBounceMSec || !value.iRepeatMSec)
+                            value.iRepeatMSec = RememberedRepeat(FILTER_REPEAT_RATE_VALUE, 500);
+                        value.iBounceMSec = 0;
+                        value.iWaitMSec = time;
+                    }
                     SetAccess(SPI_SETFILTERKEYS, value);
                 });
     page.Choice(Str(IDS_FILTER_TIME), Str(filter.iBounceMSec ? IDS_FILTER_TIME_BOUNCE : IDS_FILTER_TIME_SLOW), NULL,
@@ -296,6 +388,16 @@ AddFilterKeys(PageBuilder &page)
                         value.iWaitMSec = FilterTimes[index];
                     SetAccess(SPI_SETFILTERKEYS, value);
                 });
+    AddRepeatKeys(page, filter);
+}
+
+static void
+AddToggleKeys(PageBuilder &page)
+{
+    AddAccessFlag<TOGGLEKEYS>(page, IDS_TOGGLE_KEYS, IDS_TOGGLE_KEYS_DESC, L"speaker_2_20_regular", SPI_GETTOGGLEKEYS,
+                              SPI_SETTOGGLEKEYS, TKF_TOGGLEKEYSON);
+    AddAccessFlag<TOGGLEKEYS>(page, IDS_TOGGLE_SHORTCUT, IDS_TOGGLE_SHORTCUT_DESC, NULL, SPI_GETTOGGLEKEYS,
+                              SPI_SETTOGGLEKEYS, TKF_HOTKEYACTIVE);
 }
 
 static void
@@ -305,8 +407,11 @@ AddMouseKeys(PageBuilder &page)
 
     AddAccessFlag<MOUSEKEYS>(page, IDS_MOUSE_KEYS, IDS_MOUSE_KEYS_DESC, L"cursor_20_regular", SPI_GETMOUSEKEYS,
                              SPI_SETMOUSEKEYS, MKF_MOUSEKEYSON).Keywords = Str(IDS_MOUSE_KEYWORDS);
+    AddAccessFlag<MOUSEKEYS>(page, IDS_MOUSE_KEYS_SHORTCUT, IDS_MOUSE_KEYS_SHORTCUT_DESC, NULL, SPI_GETMOUSEKEYS,
+                             SPI_SETMOUSEKEYS, MKF_HOTKEYACTIVE);
     if (!(mouse.dwFlags & MKF_MOUSEKEYSON))
         return;
+    AddAccessFlag<MOUSEKEYS>(page, IDS_MOUSE_KEYS_ICON, 0, NULL, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS, MKF_INDICATOR);
     AddAccessFlag<MOUSEKEYS>(page, IDS_MOUSE_KEYS_NUMLOCK, 0, NULL, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS,
                              MKF_REPLACENUMBERS);
     AddAccessFlag<MOUSEKEYS>(page, IDS_MOUSE_KEYS_MODIFIERS, 0, NULL, SPI_GETMOUSEKEYS, SPI_SETMOUSEKEYS,
@@ -322,10 +427,20 @@ AddMouseKeys(PageBuilder &page)
                                       });
         row.Label = [](int value) { return Printf(L"%d", value); };
     }
+    {
+        SettingRow &row = page.Slider(Str(IDS_MOUSE_KEYS_ACCEL), Str(IDS_MOUSE_KEYS_ACCEL_DESC), NULL, 1000, 5000,
+                                      (int)max(1000, min(5000, (int)mouse.iTimeToMaxSpeed)),
+                                      [](int value)
+                                      {
+                                          MOUSEKEYS current = GetAccess<MOUSEKEYS>(SPI_GETMOUSEKEYS);
+                                          current.iTimeToMaxSpeed = (DWORD)value;
+                                          SetAccess(SPI_SETMOUSEKEYS, current);
+                                      });
+        row.Label = [](int value) { return Printf(L"%d.%d s", value / 1000, (value % 1000) / 100); };
+    }
 }
 
 #define APPEARANCE_SCHEMES_KEY L"Control Panel\\Appearance\\New Schemes"
-#define LIBERNT_SETTINGS_KEY L"Software\\LiberNT\\Settings"
 #define THEME_MANAGER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\ThemeManager"
 
 static const UINT ContrastSchemes[] = { 4, 5, 6, 7 };
@@ -541,8 +656,7 @@ BuildAccessibility(PageBuilder &page)
     AddToolToggle(page, IDS_OSK, IDS_OSK_DESC, L"keyboard_20_regular", L"osk.exe");
     AddStickyKeys(page);
     AddFilterKeys(page);
-    AddAccessFlag<TOGGLEKEYS>(page, IDS_TOGGLE_KEYS, IDS_TOGGLE_KEYS_DESC, L"speaker_2_20_regular", SPI_GETTOGGLEKEYS,
-                              SPI_SETTOGGLEKEYS, TKF_TOGGLEKEYSON);
+    AddToggleKeys(page);
 
     page.Group(Str(IDS_INTERACTION_MOUSE));
     AddMouseKeys(page);
