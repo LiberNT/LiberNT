@@ -2714,7 +2714,6 @@ HalpArm64GetDmaAdapter(
     _In_ PDEVICE_DESCRIPTION DeviceDescription,
     _Out_ PULONG NumberOfMapRegisters);
 
-CODE_SEG("INIT")
 static
 NTSTATUS
 NTAPI
@@ -2746,6 +2745,7 @@ HalpArm64ConvertCounter(
     return STATUS_SUCCESS;
 }
 
+CODE_SEG("INIT")
 BOOLEAN
 NTAPI
 HalInitSystem(
