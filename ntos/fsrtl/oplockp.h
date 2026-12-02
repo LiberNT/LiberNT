@@ -112,6 +112,12 @@ FsRtlpWaitOnIrp(
 
 NTSTATUS
 NTAPI
+FsRtlpFinishOplockFsctrl(
+    _In_ PIRP Irp,
+    _In_ NTSTATUS Status);
+
+NTSTATUS
+NTAPI
 FsRtlpOplockFsctrlInternal(
     _Inout_ PFSRTL_OPLOCK_STATE State,
     _In_ PIRP Irp,

@@ -1686,6 +1686,17 @@ FsRtlpCheckOplockInternal(
 
 NTSTATUS
 NTAPI
+FsRtlpFinishOplockFsctrl(
+    _In_ PIRP Irp,
+    _In_ NTSTATUS Status)
+{
+    if (Status != STATUS_PENDING && IoGetCurrentIrpStackLocation(Irp)->MajorFunction != IRP_MJ_CREATE)
+        FsRtlpCompleteOplockIrp(Irp, Status, 0);
+    return Status;
+}
+
+NTSTATUS
+NTAPI
 FsRtlpOplockBreakToNoneInternal(
     _Inout_ POPLOCK Oplock,
     _In_ PIRP Irp,
@@ -1798,9 +1809,9 @@ FsRtlOplockFsctrl(
     PAGED_CODE();
 
     State = FsRtlpAllocateOplock(Oplock);
-    if (State == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    if (State == NULL) return FsRtlpFinishOplockFsctrl(Irp, STATUS_INSUFFICIENT_RESOURCES);
 
-    return FsRtlpOplockFsctrlInternal(State, Irp, OpenCount, 0);
+    return FsRtlpFinishOplockFsctrl(Irp, FsRtlpOplockFsctrlInternal(State, Irp, OpenCount, 0));
 }
 
 NTSTATUS
