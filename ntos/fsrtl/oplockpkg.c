@@ -609,12 +609,20 @@ FsRtlpBreakGrant(
 {
     PIRP Irp = Grant->Irp;
     ULONG NewLevel = Grant->CacheLevel & ~LostFlags;
+    BOOLEAN BreakerWaits;
+
+    if (!FlagOn(NewLevel, OPLOCK_LEVEL_CACHE_READ)) NewLevel = 0;
 
     Grant->BrokenFrom = Grant->CacheLevel;
     Grant->BrokenTo = NewLevel;
-    Grant->AckRequired = FlagOn(LostFlags,
-                                OPLOCK_LEVEL_CACHE_WRITE |
-                                    OPLOCK_LEVEL_CACHE_HANDLE) ? TRUE : FALSE;
+    Grant->AckRequired = (FlagOn(Grant->CacheLevel,
+                                 OPLOCK_LEVEL_CACHE_WRITE |
+                                     OPLOCK_LEVEL_CACHE_HANDLE) ||
+                          FlagOn(Grant->Kind, FSRTL_OPLOCK_FILTER)) ? TRUE : FALSE;
+    BreakerWaits = (FlagOn(Grant->CacheLevel & LostFlags,
+                           OPLOCK_LEVEL_CACHE_WRITE |
+                               OPLOCK_LEVEL_CACHE_HANDLE) ||
+                    FlagOn(Grant->Kind, FSRTL_OPLOCK_FILTER)) ? TRUE : FALSE;
 
     if (FlagOn(Grant->Kind, FSRTL_OPLOCK_FILTER))
     {
@@ -656,7 +664,7 @@ FsRtlpBreakGrant(
     InsertTailList(&State->BreakingGrants, &Grant->Links);
     SetFlag(State->Flags, FSRTL_OPLOCK_STATE_BREAK_PENDING);
 
-    return TRUE;
+    return BreakerWaits;
 }
 
 static
