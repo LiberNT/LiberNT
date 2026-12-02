@@ -82,7 +82,7 @@ double __cdecl log1p(double x)
 				return x/0.0; /* log1p(-1) = -inf */
 			}
 			errno = EDOM;
-			return (x-x)/0.0;     /* log1p(x<-1) = NaN */
+			return fabs((x-x)/0.0);     /* log1p(x<-1) = NaN */
 		}
 		if (hx<<1 < 0x3ca00000<<1) {  /* |x| < 2**-53 */
 			fp_barrier(x + 0x1p120f);

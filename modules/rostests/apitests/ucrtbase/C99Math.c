@@ -113,6 +113,7 @@ static void CheckDomainErrors(HMODULE Module)
         errno = -1;
         Result = Log1p(-2.0);
         ok(Result != Result, "log1p(-2) returned %.17g instead of NaN\n", Result);
+        ok(!signbit(Result), "log1p(-2) returned a negative NaN\n");
         ok_long(errno, EDOM);
     }
 }
