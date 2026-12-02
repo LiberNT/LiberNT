@@ -618,7 +618,13 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
 
         SetCapture( hWnd );
+#ifdef __REACTOS__
+        /* The button is pushed only when the point is on it, as on Windows 11 */
+        GetClientRect( hWnd, &rect );
+        SendMessageW( hWnd, BM_SETSTATE, PtInRect( &rect, pt ), 0 );
+#else
         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+#endif
         break;
 
     case WM_KEYUP:
@@ -638,7 +644,12 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
         GetClientRect( hWnd, &rect );
+#ifdef __REACTOS__
+        /* A button that is still pushed is clicked wherever the mouse button goes up */
+	if (uMsg == WM_KEYUP || uMsg == WM_LBUTTONUP)
+#else
 	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+#endif
         {
             switch(btn_type)
             {

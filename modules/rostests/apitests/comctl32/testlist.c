@@ -3,6 +3,7 @@
 
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
+extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
 extern void func_EditCreateNotify(void);
 extern void func_EditImeContext(void);
@@ -33,6 +34,7 @@ const struct test winetest_testlist[] =
 {
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
+    { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
     { "EditCreateNotify", func_EditCreateNotify },
     { "EditImeContext", func_EditImeContext },
