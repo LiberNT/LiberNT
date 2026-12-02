@@ -29,6 +29,34 @@
 
 static BOOL (WINAPI *pPathIsValidCharA)(char,DWORD);
 static BOOL (WINAPI *pPathIsValidCharW)(WCHAR,DWORD);
+#ifdef __REACTOS__
+static void test_PathRemoveArgsW(void)
+{
+    static const struct
+    {
+        const WCHAR *input;
+        const WCHAR *output;
+    } cases[] =
+    {
+        {L"C:\\Tools\\viewer.exe --page 2", L"C:\\Tools\\viewer.exe"},
+        {L"\"C:\\Program Files\\Viewer\\viewer.exe\" --page 2", L"\"C:\\Program Files\\Viewer\\viewer.exe\""},
+        {L"C:\\Tools\\viewer.exe", L"C:\\Tools\\viewer.exe"},
+        {L"\"C:\\Tools\\r\u00e9sum\u00e9.exe\" --preview", L"\"C:\\Tools\\r\xe9sum\xe9.exe\""},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+
+        lstrcpyW(path, cases[i].input);
+        PathRemoveArgsW(path);
+        ok(!wcscmp(path, cases[i].output), "%s: got %s, expected %s\n",
+           wine_dbgstr_w(cases[i].input), wine_dbgstr_w(path), wine_dbgstr_w(cases[i].output));
+    }
+}
+#endif
+
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
 static HRESULT (WINAPI *pPathCreateFromUrlW)(LPCWSTR, LPWSTR, LPDWORD, DWORD);
@@ -2406,6 +2434,9 @@ START_TEST(path)
     pPathAppendA = (void*)GetProcAddress(hShlwapi, "PathAppendA");
     pPathUnExpandEnvStringsA = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsA");
     pPathUnExpandEnvStringsW = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsW");
+#ifdef __REACTOS__
+    test_PathRemoveArgsW();
+#endif
     pPathIsRelativeA = (void*)GetProcAddress(hShlwapi, "PathIsRelativeA");
     pPathIsRelativeW = (void*)GetProcAddress(hShlwapi, "PathIsRelativeW");
 
