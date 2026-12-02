@@ -317,6 +317,8 @@ private:
     CComPtr<IShellFolder2>    m_pSF2Parent;
     CComPtr<IShellDetails>    m_pSDParent;
     CComPtr<IShellFolderViewCB> m_pShellFolderViewCB;
+    CComPtr<IUnknown>         m_punkCreationCB;
+    CComPtr<IFolderViewSettings> m_pViewSettings;
     CComPtr<IShellBrowser>    m_pShellBrowser;
     CComPtr<ICommDlgBrowser>  m_pCommDlgBrowser;
     CComPtr<IFolderFilter>    m_pFolderFilter;
@@ -406,6 +408,7 @@ private:
     void _UnmergeMenus();
     BOOL _Sort(int Col = -1);
     HRESULT _DoFolderViewCB(UINT uMsg, WPARAM wParam, LPARAM lParam);
+    HRESULT _DoNotifyCB(UINT uMsg, WPARAM wParam, LPARAM lParam);
     HRESULT _GetSnapToGrid();
     void _MoveSelectionOnAutoArrange(POINT pt);
     INT _FindInsertableIndexFromPoint(POINT pt);
@@ -449,6 +452,7 @@ private:
 public:
     CDefView();
     ~CDefView();
+    void SetCreationCallback(IShellFolderViewCB *pCallback);
     HRESULT WINAPI Initialize(IShellFolder *shellFolder);
     HRESULT IncludeObject(PCUITEMID_CHILD pidl);
     HRESULT OnDefaultCommand();
@@ -2925,14 +2929,14 @@ LRESULT CDefView::OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
     // Set up change notification
     LPITEMIDLIST pidlTarget = NULL;
     LONG fEvents = 0;
-    HRESULT hr = _DoFolderViewCB(SFVM_GETNOTIFY, (WPARAM)&pidlTarget, (LPARAM)&fEvents);
+    HRESULT hr = _DoNotifyCB(SFVM_GETNOTIFY, (WPARAM)&pidlTarget, (LPARAM)&fEvents);
     if (FAILED(hr) || (!pidlTarget && !fEvents)) // FIXME: MSDN says both zero means no notifications
     {
         pidlTarget = m_pidlParent;
         fEvents = SHCNE_ALLEVENTS;
     }
     SHChangeNotifyEntry ntreg = {};
-    hr = _DoFolderViewCB(SFVM_QUERYFSNOTIFY, 0, (LPARAM)&ntreg);
+    hr = _DoNotifyCB(SFVM_QUERYFSNOTIFY, 0, (LPARAM)&ntreg);
     if (FAILED(hr))
     {
         ntreg.fRecursive = FALSE;
@@ -6675,6 +6679,25 @@ HRESULT CDefView::_DoFolderViewCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
     return hr;
 }
 
+HRESULT CDefView::_DoNotifyCB(UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    CComPtr<IShellFolderViewCB> pCallback;
+
+    if (!m_punkCreationCB || FAILED(m_punkCreationCB->QueryInterface(IID_PPV_ARG(IShellFolderViewCB, &pCallback))))
+        return _DoFolderViewCB(uMsg, wParam, lParam);
+
+    return pCallback->MessageSFVCB(uMsg, wParam, lParam);
+}
+
+void CDefView::SetCreationCallback(IShellFolderViewCB *pCallback)
+{
+    m_punkCreationCB = pCallback;
+    m_pViewSettings = NULL;
+    /* TODO: the settings a callback gives through IFolderViewSettings are not applied */
+    if (pCallback)
+        pCallback->QueryInterface(IID_PPV_ARG(IFolderViewSettings, &m_pViewSettings));
+}
+
 HRESULT CDefView_CreateInstance(IShellFolder *pFolder, REFIID riid, LPVOID * ppvOut)
 {
     return ShellObjectCreatorInit<CDefView>(pFolder, riid, ppvOut);
@@ -6706,6 +6729,7 @@ HRESULT WINAPI SHCreateShellFolderView(const SFV_CREATE *pcsfv, IShellView **pps
         if (SUCCEEDED(psv->QueryInterface(IID_PPV_ARG(IShellFolderView, &sfv))))
         {
             sfv->SetCallback(pcsfv->psfvcb, NULL);
+            static_cast<CDefView *>(psv.p)->SetCreationCallback(pcsfv->psfvcb);
         }
     }
 
