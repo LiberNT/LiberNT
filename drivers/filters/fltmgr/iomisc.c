@@ -288,6 +288,12 @@ FltpIrpToParameters(
             }
             return;
 
+        case IRP_MJ_LOCK_CONTROL:
+            Parameters->LockControl.ProcessId = IoGetRequestorProcess(Irp);
+            Parameters->LockControl.FailImmediately = BooleanFlagOn(Stack->Flags, SL_FAIL_IMMEDIATELY);
+            Parameters->LockControl.ExclusiveLock = BooleanFlagOn(Stack->Flags, SL_EXCLUSIVE_LOCK);
+            return;
+
         default:
             break;
     }
