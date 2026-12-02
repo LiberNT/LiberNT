@@ -372,7 +372,6 @@ WheaUnconfigureErrorSource(
     if (SourceType >= WheaErrSrcTypeMax || SourceType >= 32)
         return STATUS_INVALID_PARAMETER;
     InterlockedAnd((volatile LONG *)&WheapConfiguredTypes, ~(1UL << SourceType));
-    /* FIXME: which error sources Windows 11 lets a caller unconfigure is not known; a generic one answers STATUS_UNSUCCESSFUL */
     return STATUS_UNSUCCESSFUL;
 }
 
