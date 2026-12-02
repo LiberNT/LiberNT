@@ -455,6 +455,10 @@ CloseAllDialogWindows(VOID);
 /* remote.c */
 struct _REMOTE_CONSOLE_MESSAGE;
 
+VOID
+SetSessionLogon(
+    _In_opt_ PLUID LogonId);
+
 BOOL
 StartRemoteConsole(
     _In_ PWLSESSION Session);

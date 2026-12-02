@@ -562,6 +562,7 @@ WinMain(
         ExitProcess(2);
     }
 
+    SetSessionLogon(NULL);
     if (!GetSetupType() && !StartRemoteConsole(WLSession))
         TRACE("WL: No remote console for this session\n");
 

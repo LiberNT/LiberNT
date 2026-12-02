@@ -18,6 +18,7 @@
 #define REMOTE_CONSOLE_BUSY       7
 
 #define REMOTE_CONSOLE_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\RemoteSessions"
+#define SESSION_LOGON_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\SessionLogons"
 
 typedef struct _REMOTE_CONSOLE_MESSAGE
 {
