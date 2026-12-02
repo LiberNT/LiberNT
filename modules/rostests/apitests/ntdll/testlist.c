@@ -199,6 +199,7 @@ extern void func_RtlDetermineDosPathNameType(void);
 extern void func_RtlDosApplyFileIsolationRedirection_Ustr(void);
 extern void func_RtlDoesFileExists(void);
 extern void func_RtlDosPathNameToNtPathName_U(void);
+extern void func_RtlTimeToSecondsSince1970(void);
 extern void func_RtlDosSearchPath_U(void);
 extern void func_RtlDosSearchPath_Ustr(void);
 extern void func_RtlExitUserProcess(void);
@@ -214,7 +215,12 @@ extern void func_RtlGetLengthWithoutTrailingPathSeperators(void);
 extern void func_RtlGetLongestNtPathLength(void);
 extern void func_RtlGetNtProductType(void);
 extern void func_RtlGetVersion(void);
+extern void func_RtlTimeToElapsedTimeFields(void);
+extern void func_RtlTimeFieldsToTime(void);
+extern void func_RtlTimeToTimeFields(void);
 extern void func_RtlTimeToSecondsSince1980(void);
+extern void func_RtlTimeZoneConversion(void);
+extern void func_RtlCutoverTimeToSystemTime(void);
 extern void func_RtlGetProcessHeaps(void);
 extern void func_RtlHeapApis(void);
 extern void func_RtlGetProductInfo(void);
@@ -279,6 +285,7 @@ extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
 extern void func_SystemProcessExtension(void);
 extern void func_SystemTimeAtBoot(void);
+extern void func_RtlSecondsSince1970ToTime(void);
 extern void func_TimerResolution(void);
 extern void func_SehHandlerLocals(void);
 extern void func_UserHiveLinks(void);
@@ -497,6 +504,7 @@ const struct test winetest_testlist[] =
     { "RtlDosApplyFileIsolationRedirection_Ustr", func_RtlDosApplyFileIsolationRedirection_Ustr },
     { "RtlDoesFileExists",              func_RtlDoesFileExists },
     { "RtlDosPathNameToNtPathName_U",   func_RtlDosPathNameToNtPathName_U },
+    { "RtlTimeToSecondsSince1970", func_RtlTimeToSecondsSince1970 },
     { "RtlDosSearchPath_U",             func_RtlDosSearchPath_U },
     { "RtlDosSearchPath_Ustr",          func_RtlDosSearchPath_Ustr },
     { "RtlExitUserProcess",             func_RtlExitUserProcess },
@@ -512,7 +520,12 @@ const struct test winetest_testlist[] =
     { "RtlGetLongestNtPathLength",      func_RtlGetLongestNtPathLength },
     { "RtlGetNtProductType",            func_RtlGetNtProductType },
     { "RtlGetVersion",                  func_RtlGetVersion },
+    { "RtlTimeToElapsedTimeFields", func_RtlTimeToElapsedTimeFields },
+    { "RtlTimeFieldsToTime", func_RtlTimeFieldsToTime },
+    { "RtlTimeToTimeFields", func_RtlTimeToTimeFields },
     { "RtlTimeToSecondsSince1980", func_RtlTimeToSecondsSince1980 },
+    { "RtlTimeZoneConversion", func_RtlTimeZoneConversion },
+    { "RtlCutoverTimeToSystemTime", func_RtlCutoverTimeToSystemTime },
     { "RtlGetProcessHeaps",             func_RtlGetProcessHeaps },
     { "RtlHeapApis",                    func_RtlHeapApis },
     { "RtlGetProductInfo",              func_RtlGetProductInfo },
@@ -573,6 +586,7 @@ const struct test winetest_testlist[] =
     { "StackProbe",                     func_StackProbe },
     { "SystemProcessExtension",         func_SystemProcessExtension },
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },
+    { "RtlSecondsSince1970ToTime", func_RtlSecondsSince1970ToTime },
     { "TimerResolution",                func_TimerResolution },
     { "SehHandlerLocals",               func_SehHandlerLocals },
     { "UserHiveLinks",                  func_UserHiveLinks },
