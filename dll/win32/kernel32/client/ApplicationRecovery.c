@@ -81,7 +81,7 @@ RegisterApplicationRecoveryCallback(
     Registration->RecoveryPingInterval = dwPingInterval ? dwPingInterval : RECOVERY_DEFAULT_PING_INTERVAL;
     Registration->RecoveryFlags = dwFlags;
     Registration->RemoteRecoveryRoutine = (ULONG_PTR)BasepRemoteRecoveryThread;
-    InterlockedOr(&Registration->State, BASE_WER_RECOVERY_REGISTERED);
+    InterlockedOr(&Registration->State, BASE_WER_RECOVERY_REGISTERED | BASE_WER_RECOVERY_KNOWN);
     RtlReleaseSRWLockExclusive(&Registration->Lock);
 
     return S_OK;
@@ -117,7 +117,6 @@ GetApplicationRecoveryCallback(
     _Out_opt_ PDWORD pdwFlags)
 {
     BASE_WER_REGISTRATION Registration;
-    BOOLEAN Registered;
     HRESULT Result;
 
     if (!hProcess || !pRecoveryCallback)
@@ -127,19 +126,18 @@ GetApplicationRecoveryCallback(
     if (FAILED(Result))
         return Result;
 
-    Registered = (Registration.State & BASE_WER_RECOVERY_REGISTERED) != 0;
-    if (!Registered)
-        RtlZeroMemory(&Registration, sizeof(Registration));
+    if (!(Registration.State & BASE_WER_RECOVERY_KNOWN))
+        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 
     *pRecoveryCallback = (APPLICATION_RECOVERY_CALLBACK)(ULONG_PTR)Registration.RecoveryCallback;
     if (ppvParameter)
         *ppvParameter = (PVOID)(ULONG_PTR)Registration.RecoveryParameter;
     if (pdwPingInterval)
-        *pdwPingInterval = Registration.RecoveryPingInterval * BASE_RECOVERY_UNITS_PER_MS;
+        *pdwPingInterval = Registration.RecoveryPingInterval;
     if (pdwFlags)
         *pdwFlags = Registration.RecoveryFlags;
 
-    return Registered ? S_OK : S_FALSE;
+    return S_OK;
 }
 
 HRESULT
@@ -152,6 +150,7 @@ ApplicationRecoveryInProgress(
     if (!pbCancelled)
         return E_INVALIDARG;
 
+    *pbCancelled = FALSE;
     Registration = BaseWerGetRegistration(FALSE);
     if (!Registration || !(ReadAcquire(&Registration->State) & BASE_WER_RECOVERY_IN_PROGRESS))
         return E_FAIL;

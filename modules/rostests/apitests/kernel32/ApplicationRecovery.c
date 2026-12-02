@@ -282,11 +282,18 @@ TestLocalRegistration(VOID)
 
     hr = pApplicationRecoveryInProgress(&Cancelled);
     ok_hex(hr, E_FAIL);
-    ok_int(Cancelled, 7);
+    ok_int(Cancelled, FALSE);
+    Cancelled = 7;
 
     Callback = (APPLICATION_RECOVERY_CALLBACK)(ULONG_PTR)1;
-    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, NULL, NULL, NULL);
-    ok_hex(hr, S_FALSE);
+    Parameter = (PVOID)(ULONG_PTR)2;
+    PingInterval = Flags = 0xDEADBEEF;
+    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, &Parameter, &PingInterval, &Flags);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
+    ok(Callback == (APPLICATION_RECOVERY_CALLBACK)(ULONG_PTR)1, "Callback %p\n", Callback);
+    ok_ptr(Parameter, (PVOID)(ULONG_PTR)2);
+    ok_long(PingInterval, 0xDEADBEEF);
+    ok_long(Flags, 0xDEADBEEF);
 
     hr = pRegisterApplicationRecoveryCallback(ReturnCallback, &Cancelled, 0, 0);
     ok_hex(hr, S_OK);
@@ -298,7 +305,7 @@ TestLocalRegistration(VOID)
     ok_hex(hr, S_OK);
     ok(Callback == ReturnCallback, "Callback %p, expected %p\n", Callback, ReturnCallback);
     ok_ptr(Parameter, &Cancelled);
-    ok_long(PingInterval, RECOVERY_DEFAULT_PING_INTERVAL * 10000);
+    ok_long(PingInterval, RECOVERY_DEFAULT_PING_INTERVAL);
     ok_long(Flags, 0);
 
     hr = pRegisterApplicationRecoveryCallback(CrashCallback, NULL, RECOVERY_MAX_PING_INTERVAL, 0);
@@ -307,7 +314,7 @@ TestLocalRegistration(VOID)
     ok_hex(hr, S_OK);
     ok(Callback == CrashCallback, "Callback %p, expected %p\n", Callback, CrashCallback);
     ok_ptr(Parameter, NULL);
-    ok(PingInterval == (DWORD)RECOVERY_MAX_PING_INTERVAL * 10000, "PingInterval %lu\n", PingInterval);
+    ok_long(PingInterval, RECOVERY_MAX_PING_INTERVAL);
 
     hr = pRegisterApplicationRecoveryCallback(ReturnCallback, &Cancelled, RECOVERY_MAX_PING_INTERVAL + 1, 0);
     ok_hex(hr, E_INVALIDARG);
@@ -325,9 +332,17 @@ TestLocalRegistration(VOID)
 
     hr = pUnregisterApplicationRecoveryCallback();
     ok_hex(hr, S_OK);
-    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, NULL, NULL, NULL);
-    ok_hex(hr, S_FALSE);
+    Parameter = (PVOID)(ULONG_PTR)2;
+    PingInterval = Flags = 0xDEADBEEF;
+    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, &Parameter, &PingInterval, &Flags);
+    ok_hex(hr, S_OK);
+    ok(Callback == NULL, "Callback %p\n", Callback);
+    ok_ptr(Parameter, NULL);
+    ok_long(PingInterval, 0);
+    ok_long(Flags, 0);
     hr = pUnregisterApplicationRecoveryCallback();
+    ok_hex(hr, S_OK);
+    hr = pGetApplicationRecoveryCallback(GetCurrentProcess(), &Callback, NULL, NULL, NULL);
     ok_hex(hr, S_OK);
 
     hr = pApplicationRecoveryInProgress(&Cancelled);
@@ -362,7 +377,7 @@ TestRemoteQuery(
     ok_hex(hr, S_OK);
     ok((ULONG_PTR)Callback == Shared->RegisteredCallback, "Callback %p, expected %I64x\n", Callback, Shared->RegisteredCallback);
     ok((ULONG_PTR)Parameter == Shared->RegisteredParameter, "Parameter %p, expected %I64x\n", Parameter, Shared->RegisteredParameter);
-    ok_long(PingInterval, 1234 * 10000);
+    ok_long(PingInterval, 1234);
     ok_long(Flags, 0);
 
     WerFlags = 0xDEADBEEF;
@@ -396,7 +411,7 @@ TestRemoteQuery(
     Wait = WaitForSingleObject(Shared->ReadyEvent, CHILD_WAIT_MS);
     ok(Wait == WAIT_OBJECT_0, "child not ready (%lu)\n", Wait);
     hr = pGetApplicationRecoveryCallback(Process, &Callback, NULL, NULL, NULL);
-    ok_hex(hr, S_FALSE);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
     hr = pWerGetFlags(Process, &WerFlags);
     ok_hex(hr, HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
 
