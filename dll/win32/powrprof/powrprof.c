@@ -1978,16 +1978,44 @@ DWORD WINAPI PowerReadDescription(HKEY RootPowerKey, const GUID *Scheme,
     return POWRPROF_ReadText(Scheme, SubGroup, PowerSettings, TRUE, Buffer, BufferSize);
 }
 
-POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
-{
-   FIXME("stub\n");
-   return PlatformRoleDesktop;
-}
+/* ACPI specification: byte offset of Preferred_PM_Profile in the FADT */
+#define POWRPROF_FADT_PREFERRED_PROFILE 45
 
+/* The firmware's preferred profile names the role; without one, battery devices that are not a UPS make it mobile */
 POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRoleEx(ULONG version)
 {
-    FIXME("%lu stub.\n", version);
-    return PlatformRoleDesktop;
+    SYSTEM_POWER_CAPABILITIES Capabilities;
+    UCHAR Profile = PlatformRoleUnspecified;
+    ULONG Maximum;
+    PUCHAR Fadt;
+    UINT Size;
+
+    TRACE("(%lu)\n", version);
+
+    /* The version only bounds the roles a preferred profile may name; any other version is answered too */
+    Maximum = (version == POWER_PLATFORM_ROLE_V1) ? POWER_PLATFORM_ROLE_V1_MAX : POWER_PLATFORM_ROLE_V2_MAX;
+
+    Size = GetSystemFirmwareTable('ACPI', 'PCAF', NULL, 0);
+    if (Size > POWRPROF_FADT_PREFERRED_PROFILE && (Fadt = HeapAlloc(GetProcessHeap(), 0, Size)) != NULL)
+    {
+        if (GetSystemFirmwareTable('ACPI', 'PCAF', Fadt, Size) == Size)
+            Profile = Fadt[POWRPROF_FADT_PREFERRED_PROFILE];
+        HeapFree(GetProcessHeap(), 0, Fadt);
+    }
+    if (Profile != PlatformRoleUnspecified && Profile < Maximum)
+        return (POWER_PLATFORM_ROLE)Profile;
+
+    /* TODO: a preferred profile beyond the roles of the version asked for is not mapped */
+    if (!GetPwrCapabilities(&Capabilities))
+        return PlatformRoleDesktop;
+    return (Capabilities.SystemBatteriesPresent && !Capabilities.BatteriesAreShortTerm) ? PlatformRoleMobile : PlatformRoleDesktop;
+}
+
+POWER_PLATFORM_ROLE WINAPI PowerDeterminePlatformRole(void)
+{
+    TRACE("()\n");
+
+    return PowerDeterminePlatformRoleEx(POWER_PLATFORM_ROLE_V1);
 }
 
 static DWORD

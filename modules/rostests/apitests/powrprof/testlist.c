@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_BatteriesPresent(void);
+extern void func_PlatformRole(void);
 extern void func_power(void);
 extern void func_power_profile(void);
 extern void func_PowerNotification(void);
@@ -15,6 +16,7 @@ extern void func_SystemPowerInformation(void);
 const struct test winetest_testlist[] =
 {
     { "BatteriesPresent", func_BatteriesPresent },
+    { "PlatformRole", func_PlatformRole },
     { "power", func_power },
     { "power_profile", func_power_profile },
     { "PowerNotification", func_PowerNotification },
