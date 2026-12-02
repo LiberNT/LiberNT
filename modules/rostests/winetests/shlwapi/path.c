@@ -1077,6 +1077,8 @@ static void test_PathIsSameRoot(void)
         {{"C:\\one", "D:\\one"}, {L"C:\\one", L"D:\\one"}, FALSE},
         {{"\\\\srv\\share\\one", "\\\\srv\\share\\two"}, {L"\\\\srv\\share\\one", L"\\\\srv\\share\\two"}, TRUE},
         {{"\\\\srv\\share\\one", "\\\\srv\\other\\one"}, {L"\\\\srv\\share\\one", L"\\\\srv\\other\\one"}, FALSE},
+        {{"C:\\one", "c:\\two"}, {L"C:\\one", L"c:\\two"}, TRUE},
+        {{"\\\\srv\\share\\one", "\\\\SRV\\SHARE\\two"}, {L"\\\\srv\\share\\one", L"\\\\SRV\\SHARE\\two"}, TRUE},
     };
     unsigned int i;
 
