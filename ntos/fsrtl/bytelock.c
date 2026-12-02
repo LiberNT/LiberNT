@@ -434,10 +434,10 @@ FsRtlPrivateLock(
         ExReleaseFastMutex(&State->Mutex);
         ExFreePoolWithTag(Lock, TAG_RANGE);
 
-        IoStatus->Status = STATUS_FILE_LOCK_CONFLICT;
+        IoStatus->Status = STATUS_LOCK_NOT_GRANTED;
         if (!Irp)
             return FailImmediately;
-        IoStatus->Status = FsRtlpCompleteLockIrp(FileLock->CompleteLockIrpRoutine, Context, Irp, STATUS_FILE_LOCK_CONFLICT);
+        IoStatus->Status = FsRtlpCompleteLockIrp(FileLock->CompleteLockIrpRoutine, Context, Irp, STATUS_LOCK_NOT_GRANTED);
         return TRUE;
     }
 
