@@ -1274,6 +1274,19 @@ typedef struct _PASS_THROUGH
 } PASS_THROUGH;
 
 static
+BOOLEAN
+VhdmpIsWow64Caller(
+    _In_ PIRP Irp)
+{
+#if defined(_WIN64)
+    return IoIs32bitProcess(Irp);
+#else
+    UNREFERENCED_PARAMETER(Irp);
+    return FALSE;
+#endif
+}
+
+static
 NTSTATUS
 ParsePassThrough(
     _In_ PIRP Irp,
@@ -1286,7 +1299,7 @@ ParsePassThrough(
     USHORT Length;
 
     RtlZeroMemory(Pt, sizeof(*Pt));
-    if (sizeof(PVOID) > sizeof(ULONG) && IoIs32bitProcess(Irp))
+    if (VhdmpIsWow64Caller(Irp))
     {
         PVHDMP_PASS_THROUGH32 Spt32 = (PVHDMP_PASS_THROUGH32)System;
 
