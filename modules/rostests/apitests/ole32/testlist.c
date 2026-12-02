@@ -14,6 +14,7 @@ extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
 extern void func_HandleMarshal(void);
 extern void func_HStringMarshal(void);
+extern void func_ProxyThunks(void);
 const struct test winetest_testlist[] =
 {
     { "globaloptions", func_globaloptions },
@@ -28,5 +29,6 @@ const struct test winetest_testlist[] =
     { "CoWaitForMultipleObjects", func_CoWaitForMultipleObjects },
     { "HandleMarshal", func_HandleMarshal },
     { "HStringMarshal", func_HStringMarshal },
+    { "ProxyThunks", func_ProxyThunks },
     { 0, 0 }
 };

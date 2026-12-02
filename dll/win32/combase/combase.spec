@@ -1,63 +1,63 @@
-@ stub ObjectStublessClient3
-@ stub ObjectStublessClient4
-@ stub ObjectStublessClient5
-@ stub ObjectStublessClient6
-@ stub ObjectStublessClient7
-@ stub ObjectStublessClient8
-@ stub ObjectStublessClient9
-@ stub ObjectStublessClient10
-@ stub ObjectStublessClient11
-@ stub ObjectStublessClient12
-@ stub ObjectStublessClient13
-@ stub ObjectStublessClient14
-@ stub ObjectStublessClient15
-@ stub ObjectStublessClient16
-@ stub ObjectStublessClient17
-@ stub ObjectStublessClient18
-@ stub ObjectStublessClient19
-@ stub ObjectStublessClient20
-@ stub ObjectStublessClient21
-@ stub ObjectStublessClient22
-@ stub ObjectStublessClient23
-@ stub ObjectStublessClient24
-@ stub ObjectStublessClient25
-@ stub ObjectStublessClient26
-@ stub ObjectStublessClient27
-@ stub ObjectStublessClient28
-@ stub ObjectStublessClient29
-@ stub ObjectStublessClient30
-@ stub ObjectStublessClient31
-@ stub ObjectStublessClient32
-@ stub NdrProxyForwardingFunction3
-@ stub NdrProxyForwardingFunction4
-@ stub NdrProxyForwardingFunction5
-@ stub NdrProxyForwardingFunction6
-@ stub NdrProxyForwardingFunction7
-@ stub NdrProxyForwardingFunction8
-@ stub NdrProxyForwardingFunction9
-@ stub NdrProxyForwardingFunction10
-@ stub NdrProxyForwardingFunction11
-@ stub NdrProxyForwardingFunction12
-@ stub NdrProxyForwardingFunction13
-@ stub NdrProxyForwardingFunction14
-@ stub NdrProxyForwardingFunction15
-@ stub NdrProxyForwardingFunction16
-@ stub NdrProxyForwardingFunction17
-@ stub NdrProxyForwardingFunction18
-@ stub NdrProxyForwardingFunction19
-@ stub NdrProxyForwardingFunction20
-@ stub NdrProxyForwardingFunction21
-@ stub NdrProxyForwardingFunction22
-@ stub NdrProxyForwardingFunction23
-@ stub NdrProxyForwardingFunction24
-@ stub NdrProxyForwardingFunction25
-@ stub NdrProxyForwardingFunction26
-@ stub NdrProxyForwardingFunction27
-@ stub NdrProxyForwardingFunction28
-@ stub NdrProxyForwardingFunction29
-@ stub NdrProxyForwardingFunction30
-@ stub NdrProxyForwardingFunction31
-@ stub NdrProxyForwardingFunction32
+@ stdcall ObjectStublessClient3() rpcrt4.#2003
+@ stdcall ObjectStublessClient4() rpcrt4.#2004
+@ stdcall ObjectStublessClient5() rpcrt4.#2005
+@ stdcall ObjectStublessClient6() rpcrt4.#2006
+@ stdcall ObjectStublessClient7() rpcrt4.#2007
+@ stdcall ObjectStublessClient8() rpcrt4.#2008
+@ stdcall ObjectStublessClient9() rpcrt4.#2009
+@ stdcall ObjectStublessClient10() rpcrt4.#2010
+@ stdcall ObjectStublessClient11() rpcrt4.#2011
+@ stdcall ObjectStublessClient12() rpcrt4.#2012
+@ stdcall ObjectStublessClient13() rpcrt4.#2013
+@ stdcall ObjectStublessClient14() rpcrt4.#2014
+@ stdcall ObjectStublessClient15() rpcrt4.#2015
+@ stdcall ObjectStublessClient16() rpcrt4.#2016
+@ stdcall ObjectStublessClient17() rpcrt4.#2017
+@ stdcall ObjectStublessClient18() rpcrt4.#2018
+@ stdcall ObjectStublessClient19() rpcrt4.#2019
+@ stdcall ObjectStublessClient20() rpcrt4.#2020
+@ stdcall ObjectStublessClient21() rpcrt4.#2021
+@ stdcall ObjectStublessClient22() rpcrt4.#2022
+@ stdcall ObjectStublessClient23() rpcrt4.#2023
+@ stdcall ObjectStublessClient24() rpcrt4.#2024
+@ stdcall ObjectStublessClient25() rpcrt4.#2025
+@ stdcall ObjectStublessClient26() rpcrt4.#2026
+@ stdcall ObjectStublessClient27() rpcrt4.#2027
+@ stdcall ObjectStublessClient28() rpcrt4.#2028
+@ stdcall ObjectStublessClient29() rpcrt4.#2029
+@ stdcall ObjectStublessClient30() rpcrt4.#2030
+@ stdcall ObjectStublessClient31() rpcrt4.#2031
+@ stdcall ObjectStublessClient32() rpcrt4.#2032
+@ stdcall NdrProxyForwardingFunction3() rpcrt4.#2103
+@ stdcall NdrProxyForwardingFunction4() rpcrt4.#2104
+@ stdcall NdrProxyForwardingFunction5() rpcrt4.#2105
+@ stdcall NdrProxyForwardingFunction6() rpcrt4.#2106
+@ stdcall NdrProxyForwardingFunction7() rpcrt4.#2107
+@ stdcall NdrProxyForwardingFunction8() rpcrt4.#2108
+@ stdcall NdrProxyForwardingFunction9() rpcrt4.#2109
+@ stdcall NdrProxyForwardingFunction10() rpcrt4.#2110
+@ stdcall NdrProxyForwardingFunction11() rpcrt4.#2111
+@ stdcall NdrProxyForwardingFunction12() rpcrt4.#2112
+@ stdcall NdrProxyForwardingFunction13() rpcrt4.#2113
+@ stdcall NdrProxyForwardingFunction14() rpcrt4.#2114
+@ stdcall NdrProxyForwardingFunction15() rpcrt4.#2115
+@ stdcall NdrProxyForwardingFunction16() rpcrt4.#2116
+@ stdcall NdrProxyForwardingFunction17() rpcrt4.#2117
+@ stdcall NdrProxyForwardingFunction18() rpcrt4.#2118
+@ stdcall NdrProxyForwardingFunction19() rpcrt4.#2119
+@ stdcall NdrProxyForwardingFunction20() rpcrt4.#2120
+@ stdcall NdrProxyForwardingFunction21() rpcrt4.#2121
+@ stdcall NdrProxyForwardingFunction22() rpcrt4.#2122
+@ stdcall NdrProxyForwardingFunction23() rpcrt4.#2123
+@ stdcall NdrProxyForwardingFunction24() rpcrt4.#2124
+@ stdcall NdrProxyForwardingFunction25() rpcrt4.#2125
+@ stdcall NdrProxyForwardingFunction26() rpcrt4.#2126
+@ stdcall NdrProxyForwardingFunction27() rpcrt4.#2127
+@ stdcall NdrProxyForwardingFunction28() rpcrt4.#2128
+@ stdcall NdrProxyForwardingFunction29() rpcrt4.#2129
+@ stdcall NdrProxyForwardingFunction30() rpcrt4.#2130
+@ stdcall NdrProxyForwardingFunction31() rpcrt4.#2131
+@ stdcall NdrProxyForwardingFunction32() rpcrt4.#2132
 @ stub NdrOleInitializeExtension
 @ stdcall RoFailFastWithErrorContextInternal2(long long ptr)
 @ stub RoFailFastWithErrorContextInternal
