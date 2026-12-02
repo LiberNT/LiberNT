@@ -34,6 +34,7 @@ extern void func_DesktopLink(void);
 extern void func_CShellLink(void);
 extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
+extern void func_DriveOptimizeAvailability(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
@@ -159,6 +160,7 @@ const struct test winetest_testlist[] =
     { "CShellLink", func_CShellLink },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003
     { "DragDrop", func_DragDrop },
+    { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
