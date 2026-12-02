@@ -50,6 +50,7 @@ typedef UINT64 EFI_PHYSICAL_ADDRESS;
 #define EFIAPI
 #define _In_
 #define _Out_
+#define _Inout_
 #define MAXULONG 0xFFFFFFFFu
 #define EFI_SUCCESS 0
 #define EFI_INVALID_PARAMETER (((UINTN)1 << (sizeof(UINTN) * 8 - 1)) | 2)
@@ -92,6 +93,14 @@ static PFW_GOP_TRANSFORM FwGetGopTransform(EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop)
 {
     (void)Gop;
     return NULL;
+}
+
+static EFI_GRAPHICS_OUTPUT_PROTOCOL* LocatedGop;
+
+static VOID FwGetGopPciLocation(EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop, PCM_FRAMEBUF_DEVICE_DATA Data)
+{
+    (void)Data;
+    LocatedGop = ConsoleGop;
 }
 '''
 
@@ -213,12 +222,14 @@ static void Run(const char* Case, FAKE_GOP* Gop, UINT32 Expected, unsigned Expec
     char What[160];
 
     Current = Gop;
+    LocatedGop = NULL;
     Check(FwGetFrameBuffer(&Data, &Base, &Size), Case, "the frame buffer is handed off");
     snprintf(What, sizeof(What), "scan line %u, expected %u", Data.PixelsPerScanLine, Expected);
     Check(Data.PixelsPerScanLine == Expected, Case, What);
     Check(Data.ScreenWidth == Gop->Info.HorizontalResolution && Data.ScreenHeight == Gop->Info.VerticalResolution,
           Case, "the visible size is the reported mode");
     Check(Base == Gop->Mode.FrameBufferBase && Size == Gop->Mode.FrameBufferSize, Case, "base and size are the firmware's");
+    Check(LocatedGop == &Gop->Protocol, Case, "the PCI location is looked up for the console GOP");
     snprintf(What, sizeof(What), "%u firmware Blt calls, expected %u", Gop->Blts, ExpectBlts);
     Check(Gop->Blts == ExpectBlts, Case, What);
     Check(memcmp(Before, Gop->Memory, Gop->Mode.FrameBufferSize) == 0, Case, "the screen is left as it was");

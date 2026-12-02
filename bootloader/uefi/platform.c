@@ -9,6 +9,7 @@
 #include <arc/loaderblk.h>
 #include <drivers/bootvid/framebuf.h>
 #include <EdidActive.h>
+#include <PciIo.h>
 #include <SystemResourceTable.h>
 #include <loader_firmware.h>
 #include <loader_framebuffer.h>
@@ -48,6 +49,7 @@ static EFI_GUID FwSmbiosGuid = SMBIOS_TABLE_GUID;
 static EFI_GUID FwGraphicsOutputGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 static EFI_GUID FwLoadedImageProtocolGuid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 static EFI_GUID FwDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+static EFI_GUID FwPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID FwEdidActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
 static EFI_GUID FwSystemResourceTableGuid = EFI_SYSTEM_RESOURCE_TABLE_GUID;
 static EFI_GUID FwGraphicsOutputTransformGuid =
@@ -165,6 +167,70 @@ FwGetGopTransform(
 }
 
 static
+VOID
+FwGetGopPciLocation(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
+    _Inout_ PCM_FRAMEBUF_DEVICE_DATA Data)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* HandleGop;
+    EFI_DEVICE_PATH_PROTOCOL* Path;
+    EFI_PCI_IO_PROTOCOL* PciIo;
+    EFI_HANDLE PciHandle;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0;
+    UINTN Segment, Bus, Device, Function;
+    UINTN i;
+
+    ASSERT(Data->PciLocationValid == 0);
+
+    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
+                                                   &FwGraphicsOutputGuid,
+                                                   NULL,
+                                                   &HandleCount,
+                                                   &Handles)) ||
+        !Handles)
+    {
+        return;
+    }
+
+    for (i = 0; i < HandleCount; i++)
+    {
+        HandleGop = NULL;
+        if (EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)&HandleGop)) ||
+            HandleGop != ConsoleGop)
+        {
+            continue;
+        }
+
+        Path = NULL;
+        PciIo = NULL;
+        if (EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwDevicePathGuid, (VOID**)&Path)) ||
+            !Path ||
+            EFI_ERROR(BootServices->LocateDevicePath(&FwPciIoGuid, &Path, &PciHandle)) ||
+            EFI_ERROR(BootServices->HandleProtocol(PciHandle, &FwPciIoGuid, (VOID**)&PciIo)) ||
+            !PciIo ||
+            EFI_ERROR(PciIo->GetLocation(PciIo, &Segment, &Bus, &Device, &Function)) ||
+            Segment > 0xFFFF ||
+            Bus > 0xFF ||
+            Device > 31 ||
+            Function > 7)
+        {
+            break;
+        }
+
+        Data->PciSegment = (ULONG)Segment;
+        Data->PciBus = (ULONG)Bus;
+        Data->PciDevice = (ULONG)Device;
+        Data->PciFunction = (ULONG)Function;
+        Data->PciLocationValid = TRUE;
+        break;
+    }
+
+    BootServices->FreePool(Handles);
+}
+
+static
 UINT32
 FwMeasureScanLine(
     _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop,
@@ -238,6 +304,7 @@ FwGetFrameBuffer(
     _Out_ PULONGLONG Base,
     _Out_ PULONG Size)
 {
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop;
     EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
     PFW_GOP_TRANSFORM Transform;
@@ -251,6 +318,7 @@ FwGetFrameBuffer(
         return FALSE;
     }
 
+    ConsoleGop = Gop;
     Transform = FwGetGopTransform(Gop);
     if (Transform)
         Gop = Transform->LinearGop;
@@ -321,6 +389,8 @@ FwGetFrameBuffer(
         Data->LogicalWidth = Transform->LogicalWidth;
         Data->LogicalHeight = Transform->LogicalHeight;
     }
+
+    FwGetGopPciLocation(ConsoleGop, Data);
 
     *Base = Gop->Mode->FrameBufferBase;
     *Size = (ULONG)Gop->Mode->FrameBufferSize;
