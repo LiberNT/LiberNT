@@ -237,10 +237,29 @@ static const WCHAR *get_root_end(const WCHAR *path)
         return NULL;
 }
 
+static void canonicalize_slashes(WCHAR *out, const WCHAR *in)
+{
+    WCHAR *start = out;
+
+    while (*in)
+    {
+        WCHAR ch = *in++;
+        if (ch == '/' || ch == '\\')
+        {
+            if (out > start + 1 && out[-1] == '\\') continue;
+            ch = '\\';
+        }
+        *out++ = ch;
+    }
+    *out = 0;
+}
+
 HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **path_out)
 {
-    WCHAR *buffer, *dst;
-    const WCHAR *src;
+    static const WCHAR unc_prefix[] = L"\\\\?\\UNC\\";
+    const SIZE_T unc_prefix_length = ARRAY_SIZE(unc_prefix) - 1;
+    WCHAR *buffer, *dst, *normalized = NULL;
+    const WCHAR *src, *unc_server;
     const WCHAR *root_end;
     SIZE_T buffer_size, length;
 
@@ -257,9 +276,28 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     }
 
     length = lstrlenW(path_in);
-    if ((length + 1 > MAX_PATH && !(flags & (PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
-        || (length + 1 > PATHCCH_MAX_CCH))
+    if (length + 1 > PATHCCH_MAX_CCH)
     {
+        *path_out = NULL;
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
+    }
+
+    if (flags & PATHCCH_CANONICALIZE_SLASHES)
+    {
+        normalized = LocalAlloc(LMEM_FIXED, (length + 1) * sizeof(WCHAR));
+        if (!normalized)
+        {
+            *path_out = NULL;
+            return E_OUTOFMEMORY;
+        }
+        canonicalize_slashes(normalized, path_in);
+        path_in = normalized;
+        length = lstrlenW(path_in);
+    }
+
+    if (length + 1 > MAX_PATH && !(flags & (PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
+    {
+        if (normalized) LocalFree(normalized);
         *path_out = NULL;
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     }
@@ -269,9 +307,12 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
 
     /* path length + possible \\?\ addition + possible \ addition + NUL */
     buffer_size = (length + 6) * sizeof(WCHAR);
+    if (flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)
+        buffer_size = (length + unc_prefix_length) * sizeof(WCHAR);
     buffer = LocalAlloc(LMEM_ZEROINIT, buffer_size);
     if (!buffer)
     {
+        if (normalized) LocalFree(normalized);
         *path_out = NULL;
         return E_OUTOFMEMORY;
     }
@@ -415,11 +456,18 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
         buffer[2] = '?';
         buffer[3] = '\\';
     }
+    else if ((flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) && PathIsUNCEx(buffer, &unc_server)
+             && unc_server == buffer + 2 && *unc_server && !(unc_server[0] == '.' && unc_server[1] == '\\'))
+    {
+        memmove(buffer + unc_prefix_length, unc_server, (length - 1) * sizeof(WCHAR));
+        memcpy(buffer, unc_prefix, unc_prefix_length * sizeof(WCHAR));
+    }
 
     /* Add a trailing backslash to the path if needed */
     if (flags & PATHCCH_ENSURE_TRAILING_SLASH)
-        PathCchAddBackslash(buffer, buffer_size);
+        PathCchAddBackslash(buffer, buffer_size / sizeof(WCHAR));
 
+    if (normalized) LocalFree(normalized);
     *path_out = buffer;
     return S_OK;
 }
