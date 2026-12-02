@@ -296,6 +296,9 @@ typedef struct tagLISTVIEW_INFO
   HWND hwndEdit;
   WNDPROC EditWndProc;
   INT nEditLabelItem;
+#ifdef __REACTOS__
+  BOOL bLabelChanged;           /* the text of the label edit was set or typed since the edit started */
+#endif
   DELAYED_ITEM_EDIT itemEdit;   /* Pointer to this structure will be the timer ID */
 
   /* icons */
@@ -6555,6 +6558,12 @@ static BOOL LISTVIEW_EndEditLabelT(LISTVIEW_INFO *infoPtr, BOOL storeText, BOOL 
     WCHAR *pszText = NULL;
     BOOL res;
 
+#ifdef __REACTOS__
+    /* A label nobody touched ends as a cancelled edit */
+    if (!infoPtr->bLabelChanged)
+        storeText = FALSE;
+
+#endif
     if (storeText)
     {
         DWORD len = (isW ? GetWindowTextLengthW(infoPtr->hwndEdit) : GetWindowTextLengthA(infoPtr->hwndEdit)) + 1;
@@ -6583,6 +6592,19 @@ static BOOL LISTVIEW_EndEditLabelT(LISTVIEW_INFO *infoPtr, BOOL storeText, BOOL 
        goto cleanup;
     }
 
+#ifdef __REACTOS__
+    /* The item text is in the character set of the notification, as the text of the edit is */
+    if (!pszText)
+        same = FALSE;
+    else if (isW)
+        same = (lstrcmpW(dispInfo.item.pszText, pszText) == 0);
+    else
+        same = (lstrcmpA((LPCSTR)dispInfo.item.pszText, (LPCSTR)pszText) == 0);
+
+    /* The parent gets the text of a touched label even when it is the text the item has */
+    dispInfo.item.mask |= LVIF_TEXT;
+    dispInfo.item.pszText = pszText;
+#else
     if (isW)
         same = (lstrcmpW(dispInfo.item.pszText, pszText) == 0);
     else
@@ -6595,6 +6617,7 @@ static BOOL LISTVIEW_EndEditLabelT(LISTVIEW_INFO *infoPtr, BOOL storeText, BOOL 
     /* add the text from the edit in */
     dispInfo.item.mask |= LVIF_TEXT;
     dispInfo.item.pszText = same ? NULL : pszText;
+#endif
     dispInfo.item.cchTextMax = textlenT(dispInfo.item.pszText, isW);
 
     infoPtr->notify_mask &= ~NOTIFY_MASK_END_LABEL_EDIT;
@@ -6748,6 +6771,12 @@ static HWND LISTVIEW_EditLabelT(LISTVIEW_INFO *infoPtr, INT nItem, BOOL isW)
 
     if (nItem < 0 || nItem >= infoPtr->nItemCount) return 0;
 
+#ifdef __REACTOS__
+    /* The control must have the focus, as documented for LVM_EDITLABEL */
+    if (GetFocus() != infoPtr->hwndSelf) return 0;
+
+    infoPtr->bLabelChanged = FALSE;
+#endif
     infoPtr->nEditLabelItem = nItem;
 
     LISTVIEW_SetSelection(infoPtr, nItem);
@@ -13019,7 +13048,12 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return LISTVIEW_Arrange(infoPtr, (INT)wParam);
 
   case LVM_CANCELEDITLABEL:
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
+    /* A version 6 message: the version 5 control leaves the edit alone */
+    return 0;
+#else
     return LISTVIEW_CancelEditLabel(infoPtr);
+#endif
 
   case LVM_CREATEDRAGIMAGE:
     return (LRESULT)LISTVIEW_CreateDragImage(infoPtr, (INT)wParam, (LPPOINT)lParam);
@@ -13710,6 +13744,9 @@ static LRESULT LISTVIEW_Command(LISTVIEW_INFO *infoPtr, WPARAM wParam, LPARAM lP
 	    SIZE	  sz;
 
 	    if (!infoPtr->hwndEdit || !hdc) return 0;
+#ifdef __REACTOS__
+	    infoPtr->bLabelChanged = TRUE;
+#endif
 	    GetWindowTextW(infoPtr->hwndEdit, buffer, ARRAY_SIZE(buffer));
 	    GetWindowRect(infoPtr->hwndEdit, &rect);
 

@@ -9,6 +9,7 @@ list(APPEND SOURCE
     imagelist.c
     ListViewActivate.c
     ListViewGroups.c
+    ListViewLabelEdit.c
     ListViewRedrawHeader.c
     ListViewSnapToGrid.c
     ListViewWorkAreas.c
