@@ -190,6 +190,7 @@ extern void func_RtlComputePrivatizedDllName_U(void);
 extern void func_RtlConditionVariable(void);
 extern void func_RtlCopyMappedMemory(void);
 extern void func_RtlCopyString(void);
+extern void func_RtlCopyUnicodeString(void);
 extern void func_RtlCreateProcessReflection(void);
 extern void func_RtlCreateServiceSid(void);
 extern void func_RtlCriticalSection(void);
@@ -489,6 +490,7 @@ const struct test winetest_testlist[] =
     { "RtlConditionVariable",           func_RtlConditionVariable },
     { "RtlCopyMappedMemory",            func_RtlCopyMappedMemory },
     { "RtlCopyString", func_RtlCopyString },
+    { "RtlCopyUnicodeString", func_RtlCopyUnicodeString },
     { "RtlCreateProcessReflection",     func_RtlCreateProcessReflection },
     { "RtlCreateServiceSid",            func_RtlCreateServiceSid },
     { "RtlCriticalSection",             func_RtlCriticalSection },
