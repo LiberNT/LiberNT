@@ -1595,7 +1595,6 @@ int CDECL _atoldbl_l( _LDOUBLE *value, char *str, _locale_t locale )
     char *endptr;
     switch(__STRINGTOLD_L( value, &endptr, str, 0, locale ))
     {
-    case 1: return _UNDERFLOW;
     case 2: return _OVERFLOW;
     default: return 0;
     }
