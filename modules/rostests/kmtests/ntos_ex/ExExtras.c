@@ -87,3 +87,41 @@ START_TEST(ExExtrasPool)
     else
         ok(Pool == (HANDLE)1, "a failed ExCreatePool wrote %p\n", Pool);
 }
+
+#include <prminterface.h>
+
+START_TEST(ExExtrasPrm)
+{
+    static GUID Handler = { 0x12345678, 0x1234, 0x1234, { 1, 2, 3, 4, 5, 6, 7, 8 } };
+    static const ULONG Versions[] = { 0, PRM_INTERFACE_V1, 2, 0x99 };
+    PRM_INTERFACE Interface;
+    BOOLEAN Found;
+    ULONG64 EfiStatus;
+    UCHAR Parameters[16] = { 0 };
+    ULONG Index;
+
+    ok_eq_hex(ExGetPrmInterface(PRM_INTERFACE_V1, NULL), STATUS_INVALID_PARAMETER_2);
+    for (Index = 0; Index < RTL_NUMBER_OF(Versions); Index++)
+    {
+        RtlFillMemory(&Interface, sizeof(Interface), 0xCC);
+        ok_eq_hex(ExGetPrmInterface(Versions[Index], &Interface), STATUS_SUCCESS);
+        ok_eq_ulong(Interface.Version, Versions[Index]);
+        ok(Interface.UnlockModule != NULL && Interface.UnlockModule != (PVOID)(ULONG_PTR)0xCCCCCCCCCCCCCCCCULL &&
+           Interface.LockModule != NULL && Interface.InvokeHandler != NULL && Interface.QueryHandler != NULL,
+           "version %lu: a handler is missing\n", Versions[Index]);
+    }
+
+    RtlZeroMemory(&Interface, sizeof(Interface));
+    if (!NT_SUCCESS(ExGetPrmInterface(PRM_INTERFACE_V1, &Interface)) || Interface.QueryHandler == NULL)
+        return;
+    Found = 0x55;
+    ok_eq_hex(Interface.QueryHandler(&Handler, &Found), STATUS_PRM_INTERFACE_INACCESSIBLE);
+    ok_eq_uint(Found, 0x55);
+    EfiStatus = 0x5555;
+    ok_eq_hex(Interface.InvokeHandler(&Handler, Parameters, 0, &EfiStatus), STATUS_PRM_INTERFACE_INACCESSIBLE);
+    ok_eq_ulonglong(EfiStatus, 0x5555);
+    ok_eq_hex(Interface.InvokeHandler(&Handler, Parameters, 1, &EfiStatus), STATUS_PRM_INTERFACE_INACCESSIBLE);
+    ok_eq_hex(Interface.LockModule(&Handler), STATUS_PRM_INTERFACE_INACCESSIBLE);
+    ok_eq_hex(Interface.UnlockModule(&Handler), STATUS_PRM_INTERFACE_INACCESSIBLE);
+    ok_eq_hex(Interface.UnlockModule(&Handler), STATUS_PRM_INTERFACE_INACCESSIBLE);
+}
