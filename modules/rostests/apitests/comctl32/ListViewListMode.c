@@ -90,6 +90,59 @@ static void TestList(void)
     ImageList_Destroy(Images);
 }
 
+static int CharWidth(HFONT Font, BOOL Version6)
+{
+    HDC Dc = GetDC(NULL);
+    HFONT Old = SelectObject(Dc, Font);
+    TEXTMETRICA Metric;
+    SIZE Size;
+    int Width;
+
+    GetTextMetricsA(Dc, &Metric);
+    GetTextExtentPoint32A(Dc, "0", 1, &Size);
+    Width = Version6 ? Metric.tmAveCharWidth : Size.cx;
+    SelectObject(Dc, Old);
+    ReleaseDC(NULL, Dc);
+    return Width;
+}
+
+static void TestDefaultWidth(BOOL Version6)
+{
+    static char Wide[] = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+                         "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+                         "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW";
+    LOGFONTA LogFont;
+    HFONT IconFont, System = GetStockObject(SYSTEM_FONT);
+    LVITEMA Item = { LVIF_TEXT };
+    HWND List;
+    int Expected, Current;
+
+    SystemParametersInfoA(SPI_GETICONTITLELOGFONT, sizeof(LogFont), &LogFont, 0);
+    IconFont = CreateFontIndirectA(&LogFont);
+    Expected = 16 * CharWidth(IconFont, Version6);
+    DeleteObject(IconFont);
+
+    List = CreateWindowExA(0, WC_LISTVIEWA, "", WS_POPUP | WS_VISIBLE | WS_BORDER | LVS_LIST, 10, 10, 300, 200, NULL, NULL, NULL, NULL);
+    ok(Width(List) == Expected, "Default width %d, expected 16 characters, %d\n", Width(List), Expected);
+
+    SendMessageA(List, WM_SETFONT, (WPARAM)System, TRUE);
+    ok(Width(List) == Expected, "Width %d after WM_SETFONT, was %d\n", Width(List), Expected);
+    Add(List, "a");
+    SendMessageA(List, LVM_DELETEALLITEMS, 0, 0);
+    Expected = 16 * CharWidth(System, Version6);
+    ok(Width(List) == Expected, "Width %d of the emptied list with the system font, expected %d\n", Width(List), Expected);
+
+    Item.iItem = 0;
+    Item.pszText = Wide;
+    SendMessageA(List, LVM_INSERTITEMA, 0, (LPARAM)&Item);
+    Current = (int)SendMessageA(List, LVM_GETSTRINGWIDTHA, 0, (LPARAM)Wide);
+    if (Current + 12 > GetSystemMetrics(SM_CXSCREEN))
+        ok(Width(List) == GetSystemMetrics(SM_CXSCREEN), "Width %d for a label %d wide on a screen %d wide\n", Width(List), Current, GetSystemMetrics(SM_CXSCREEN));
+    else
+        skip("The screen is wider than the longest label\n");
+    DestroyWindow(List);
+}
+
 static HWND Create(DWORD View)
 {
     return CreateWindowExA(0, WC_LISTVIEWA, "", WS_POPUP | WS_VISIBLE | WS_BORDER | View, 10, 10, 300, 200, NULL, NULL, NULL, NULL);
@@ -189,6 +242,7 @@ START_TEST(ListViewListMode)
     winetest_push_context("version 6");
     TestList();
     TestViewSwitch(TRUE);
+    TestDefaultWidth(TRUE);
     winetest_pop_context();
 
     GetModuleFileNameW(NULL, Path, MAX_PATH);
@@ -206,6 +260,7 @@ START_TEST(ListViewListMode)
     winetest_push_context("version 5");
     TestList();
     TestViewSwitch(FALSE);
+    TestDefaultWidth(FALSE);
     winetest_pop_context();
     DeactivateActCtx(0, Cookie);
     ReleaseActCtx(ActCtx);
