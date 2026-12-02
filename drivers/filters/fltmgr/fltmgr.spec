@@ -266,7 +266,7 @@
  @ stdcall FltUninitializeOplock(ptr)
  @ stdcall FltUnloadFilter(ptr)
  @ stub FltUntagFile
- @ stub FltVetoBypassIo
+ @ stdcall FltVetoBypassIo(ptr ptr long ptr)
  @ stdcall FltWriteFile(ptr ptr ptr long ptr long ptr ptr ptr)
  @ stdcall FltWriteFileEx(ptr ptr ptr long ptr long ptr ptr ptr ptr ptr)
  @ stdcall FltpTraceRedirectedFileIo(ptr ptr)
