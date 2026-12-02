@@ -79,6 +79,7 @@ extern ULONG LdrpNumberOfProcessors;
 extern ULONG LdrpFatalHardErrorCount;
 extern PUNICODE_STRING LdrpTopLevelDllBeingLoaded;
 extern PLDR_DATA_TABLE_ENTRY LdrpCurrentDllInitializer;
+extern PLDR_DATA_TABLE_ENTRY LdrpNtDllDataTableEntry;
 extern UNICODE_STRING LdrApiDefaultExtension;
 extern BOOLEAN LdrpLdrDatabaseIsSetup;
 extern ULONG LdrpActiveUnloadCount;

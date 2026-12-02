@@ -1615,6 +1615,16 @@ ChpepLoadEmulator(VOID)
 
     RtlInitUnicodeString(&DllName, ChpeDllName.Buffer);
 
+    /* The emulator may import the ARM64EC exports of ntdll, which the bridge holds */
+    Status = LdrGetDllHandle(NULL, NULL, &BridgeDllName, &BridgeBase);
+    if (!NT_SUCCESS(Status))
+        Status = LdrLoadDll(NULL, NULL, &BridgeDllName, &BridgeBase);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("CHPE: Failed to load %wZ, Status = 0x%08lx\n", &BridgeDllName, Status);
+        return Status;
+    }
+
     Status = LdrLoadDll(NULL, NULL, &DllName, &Base);
     if (!NT_SUCCESS(Status))
     {
@@ -1623,12 +1633,6 @@ ChpepLoadEmulator(VOID)
     }
 
     ChpeEmulatorModule = Base;
-
-    Status = LdrGetDllHandle(NULL, NULL, &BridgeDllName, &BridgeBase);
-    if (!NT_SUCCESS(Status))
-        Status = LdrLoadDll(NULL, NULL, &BridgeDllName, &BridgeBase);
-    if (!NT_SUCCESS(Status))
-        goto Failure;
 
     Status = ChpepGetNativeProcedureAddress(BridgeBase, &DispatchExceptionName, (PVOID *)&pChpeDispatchExceptionNative);
     if (!NT_SUCCESS(Status))
