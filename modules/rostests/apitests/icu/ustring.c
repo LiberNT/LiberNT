@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef int32_t (__cdecl *PFN_U_STRLEN)(const WCHAR *);
 
@@ -49,5 +50,48 @@ START_TEST(ustring)
         TestStrlen("icuuc.dll", IcuUcStrlen);
 
     FreeLibrary(IcuUc);
+    FreeLibrary(Icu);
+}
+
+typedef struct UConverter UConverter;
+
+static UConverter *(__cdecl *pucnv_open)(const char *, int32_t *);
+static void (__cdecl *pucnv_close)(UConverter *);
+static const char *(__cdecl *pucnv_getName)(const UConverter *, int32_t *);
+
+static void TestUtf8Names(void)
+{
+    static const char *const Names[] = {"UTF-8", "utf8"};
+
+    for (UINT i = 0; i < ARRAYSIZE(Names); ++i)
+    {
+        int32_t Status = 0;
+        UConverter *Converter = pucnv_open(Names[i], &Status);
+        ok(Converter && Status <= 0, "Could not open %s, status %d\n", Names[i], Status);
+        if (Converter)
+        {
+            const char *Name = pucnv_getName(Converter, &Status);
+            ok(Name && !strcmp(Name, "UTF-8") && Status <= 0,
+               "Unexpected canonical name for %s, status %d\n", Names[i], Status);
+            pucnv_close(Converter);
+        }
+    }
+}
+
+START_TEST(converter)
+{
+    HMODULE Icu = LoadLibraryExW(L"icu.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+
+    ok(Icu != NULL, "Could not load icu.dll, error %lu\n", GetLastError());
+    if (!Icu)
+        return;
+
+    pucnv_open = (void *)GetProcAddress(Icu, "ucnv_open");
+    pucnv_close = (void *)GetProcAddress(Icu, "ucnv_close");
+    pucnv_getName = (void *)GetProcAddress(Icu, "ucnv_getName");
+    ok(pucnv_open && pucnv_close && pucnv_getName, "Missing converter exports\n");
+    if (pucnv_open && pucnv_close && pucnv_getName)
+        TestUtf8Names();
+
     FreeLibrary(Icu);
 }
