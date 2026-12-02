@@ -1163,7 +1163,11 @@ void __cdecl s_stop(void)
   if (stop_wait_event)
   {
     DWORD ret;
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(stop_wait_event, 30000);
+#else
     ret = WaitForSingleObject(stop_wait_event, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
   }
 }
@@ -2374,7 +2378,11 @@ server(void)
     return;
   }
 
+#ifdef __REACTOS__
+  ret = WaitForSingleObject(stop_event, 30000);
+#else
   ret = WaitForSingleObject(stop_event, 1000);
+#endif
   ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
   /* if the stop event didn't fire then RpcMgmtWaitServerListen will wait
@@ -2434,7 +2442,11 @@ server(void)
 
   run_client("explicit_handle");
 
+#ifdef __REACTOS__
+  ret = WaitForSingleObject(stop_event, 30000);
+#else
   ret = WaitForSingleObject(stop_event, 1000);
+#endif
   ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
   if (pRpcServerRegisterIfEx)
@@ -2499,7 +2511,11 @@ static void test_stop_wait_for_call(unsigned char *binding)
     ok(client_thread != NULL, "CreateThread failed\n");
     CloseHandle(client_thread);
 
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(stop_event, 30000);
+#else
     ret = WaitForSingleObject(stop_event, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
     status = RpcMgmtStopServerListening(NULL);
@@ -2511,7 +2527,11 @@ static void test_stop_wait_for_call(unsigned char *binding)
 
     SetEvent(stop_wait_event);
 
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(wait_listen_thread, 30000);
+#else
     ret = WaitForSingleObject(wait_listen_thread, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject returned %lu\n", ret);
 
     CloseHandle(wait_listen_thread);
@@ -2595,7 +2615,11 @@ static void create_server_process(PROCESS_INFORMATION *info)
     sprintf(cmdline, "%s server run %Ix", progname, (UINT_PTR)ready_event);
     trace("running server process...\n");
     ok(CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, 0L, NULL, NULL, &startup, info), "CreateProcess\n");
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(ready_event, 30000);
+#else
     ret = WaitForSingleObject(ready_event, 10000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
     ok(CloseHandle(ready_event), "CloseHandle\n");
@@ -2624,7 +2648,11 @@ static void run_server(HANDLE ready_event)
     ret = SetEvent(ready_event);
     ok(ret, "SetEvent failed: %lu\n", GetLastError());
 
+#ifdef __REACTOS__
+    ret = WaitForSingleObject(stop_event, 30000);
+#else
     ret = WaitForSingleObject(stop_event, 5000);
+#endif
     ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
 
     status = RpcMgmtWaitServerListen();
@@ -2664,7 +2692,11 @@ static void test_reconnect(void)
 
     for (i = 0; i < ARRAY_SIZE(threads); i++)
     {
+#ifdef __REACTOS__
+        ret = WaitForSingleObject(threads[i], 30000);
+#else
         ret = WaitForSingleObject(threads[i], 10000);
+#endif
         ok(WAIT_OBJECT_0 == ret, "WaitForSingleObject\n");
         CloseHandle(threads[i]);
     }

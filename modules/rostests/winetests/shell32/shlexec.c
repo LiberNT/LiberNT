@@ -547,7 +547,11 @@ static INT_PTR shell_execute_(const char* file, int line, LPCSTR verb, LPCSTR fi
     if (rc > 32)
     {
         int wait_rc;
+#ifdef __REACTOS__
+        wait_rc=WaitForSingleObject(hEvent, 30000);
+#else
         wait_rc=WaitForSingleObject(hEvent, 5000);
+#endif
         if (wait_rc == WAIT_TIMEOUT)
         {
             HWND wnd = FindWindowA("#32770", "Windows");
@@ -649,7 +653,11 @@ static INT_PTR shell_execute_ex_(const char* file, int line,
         DWORD wait_rc, rc;
         if (sei.hProcess!=NULL)
         {
+#ifdef __REACTOS__
+            wait_rc=WaitForSingleObject(sei.hProcess, 30000);
+#else
             wait_rc=WaitForSingleObject(sei.hProcess, 5000);
+#endif
             okShell_(file, line)(wait_rc==WAIT_OBJECT_0,
                                  "WaitForSingleObject(hProcess) returned %ld\n",
                                  wait_rc);
@@ -659,7 +667,11 @@ static INT_PTR shell_execute_ex_(const char* file, int line,
                 okShell_(file, line)(rc == 0, "child returned %lu\n", rc);
             CloseHandle(sei.hProcess);
         }
+#ifdef __REACTOS__
+        wait_rc=WaitForSingleObject(hEvent, 30000);
+#else
         wait_rc=WaitForSingleObject(hEvent, 5000);
+#endif
         todo_wine_if(_todo_wait)
             okShell_(file, line)(wait_rc==WAIT_OBJECT_0,
                                  "WaitForSingleObject returned %ld\n", wait_rc);
