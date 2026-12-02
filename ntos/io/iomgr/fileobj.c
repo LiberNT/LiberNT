@@ -81,17 +81,6 @@ IopAllocateFileObjectExtension(
     return STATUS_SUCCESS;
 }
 
-VOID
-NTAPI
-IopFreeFileObjectExtension(
-    _In_ PFILE_OBJECT_EXTENSION Extension)
-{
-    PVOID Key = Extension->FoExtPerTypeExtension[FoExtTypeOplockKey];
-
-    if (Key != NULL) ExFreePoolWithTag(Key, TAG_IO);
-    ExFreePoolWithTag(Extension, TAG_IO);
-}
-
 /* OBJECT MANAGER METHODS *****************************************************/
 
 VOID
@@ -184,7 +173,7 @@ IopDeleteFile(
             if (Process != NULL) ObDereferenceObject(Process);
         }
 
-        if (Extension != NULL) IopFreeFileObjectExtension(Extension);
+        if (Extension != NULL) ExFreePoolWithTag(Extension, TAG_IO);
     }
 
     if (FileObject->DeviceObject != NULL)
