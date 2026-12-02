@@ -2215,8 +2215,9 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
    }
    else
    {
-       pWnd->HideFocus = !SPITESTPREF(UPM_KEYBOARDCUES);
-       pWnd->HideAccel = !SPITESTPREF(UPM_KEYBOARDCUES);
+       /* A window that is no child starts with its cues shown: a dialog hides them itself */
+       pWnd->HideFocus = FALSE;
+       pWnd->HideAccel = FALSE;
    }
 
    InitializeListHead(&pWnd->ThreadListEntry);

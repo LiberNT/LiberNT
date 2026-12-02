@@ -179,6 +179,7 @@ list(APPEND SOURCE
     SystemParametersInfo.c
     TrackMouseEvent.c
     TrackPopupMenuEx.c
+    UiStateDefault.c
     UncoveredWindow.c
     UnpumpedWindow.c
     UpdateRegion.c
