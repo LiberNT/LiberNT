@@ -88,8 +88,12 @@ def run(work, name, entries, options, environment=None, pack=True):
 
 
 def destinations(manifest):
-    return {line.split('=', 1)[0].lstrip('/').casefold()
-            for line in manifest.read_text().splitlines() if '=' in line}
+    entries = {}
+    for line in manifest.read_text().splitlines():
+        destination, separator, source = line.partition('=')
+        if separator:
+            entries[destination.lstrip('/').casefold()] = source
+    return entries
 
 
 if args.live_list:
@@ -101,6 +105,11 @@ if args.live_list:
     check(setup in live and setup not in installed, 'the Install LiberNT link is live-only')
     check(readme in live and readme in installed, 'the Read Me link stays on both desktops')
     check(finish not in live and finish in installed, 'Finish Setup remains available after installation')
+    for name, entries in [('live', live), ('installed', installed)]:
+        executable = entries.get('reactos/system32/lntget.exe')
+        check(executable and entries.get('reactos/lntgetaliases/winget.exe') == executable,
+              name + ' media installs the same LntGet executable under the optional WinGet alias')
+        check('reactos/system32/winget.exe' not in entries, name + ' media keeps the alias out of System32')
 
 
 with tempfile.TemporaryDirectory() as temporary:
