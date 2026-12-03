@@ -12,6 +12,7 @@ extern "C"
 }
 #include <commdlg.h>
 #include <shobjidl.h>
+#include <libernt/uxundoc.h>
 #include <algorithm>
 
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
@@ -46,8 +47,67 @@ SetEffect(DWORD effect, bool on)
         DwmSettingsWrite(DWM_EFFECT_BLUR, on);
         WriteDword(HKEY_CURRENT_USER, PERSONALIZE_KEY, L"EnableTransparency", on);
         BroadcastSetting(L"ImmersiveColorSet");
+        BroadcastSetting(L"EnableTransparency");
     }
     NotifyCompositor();
+}
+
+struct VisualStyles
+{
+    std::vector<std::wstring> names;
+    std::vector<std::wstring> paths;
+};
+
+static BOOL CALLBACK
+CollectVisualStyle(void *, LPCWSTR path, LPCWSTR name, LPCWSTR, void *, void *data)
+{
+    VisualStyles *styles = static_cast<VisualStyles *>(data);
+    styles->names.push_back(name);
+    styles->paths.push_back(path);
+    return TRUE;
+}
+
+static void
+AddVisualStyle(PageBuilder &page)
+{
+    VisualStyles styles;
+    WCHAR resources[MAX_PATH], current[MAX_PATH];
+    int selected = 0;
+    SettingsHost *host = page.Host;
+    styles.names.push_back(Str(IDS_STYLE_CLASSIC));
+    styles.paths.push_back(L"");
+    if (!page.Indexing)
+    {
+        if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_RESOURCES, NULL, SHGFP_TYPE_CURRENT, resources)) &&
+            PathAppendW(resources, L"Themes"))
+            EnumThemes(resources, CollectVisualStyle, &styles);
+        if (SUCCEEDED(GetCurrentThemeName(current, _countof(current), NULL, 0, NULL, 0)))
+        {
+            size_t i = 1;
+            while (i < styles.paths.size() && lstrcmpiW(current, styles.paths[i].c_str()))
+                ++i;
+            if (i == styles.paths.size() && current[0])
+                CollectVisualStyle(NULL, current, PathFindFileNameW(current), NULL, NULL, &styles);
+            selected = current[0] ? (int)i : 0;
+        }
+    }
+
+    page.Choice(Str(IDS_VISUAL_STYLE), Str(IDS_VISUAL_STYLE_DESC), L"paint_brush_20_regular",
+                styles.names, selected, [paths = styles.paths, host](int index)
+    {
+        if (index < 0 || (size_t)index >= paths.size())
+            return;
+        HTHEMEFILE theme = NULL;
+        HRESULT hr = S_OK;
+        if (!paths[index].empty())
+            hr = OpenThemeFile(paths[index].c_str(), NULL, NULL, &theme, 0);
+        if (SUCCEEDED(hr))
+            hr = ApplyTheme(theme, 0, host->Window());
+        if (theme)
+            CloseThemeFile(theme);
+        if (FAILED(hr))
+            ShowError(host->Window(), HRESULT_CODE(hr));
+    });
 }
 
 void
@@ -62,6 +122,7 @@ BuildPersonalization(PageBuilder &page)
     modes.push_back(Str(IDS_LIGHT));
     modes.push_back(Str(IDS_DARK));
     page.Group(Str(IDS_APPEARANCE));
+    AddVisualStyle(page);
     page.Choice(Str(IDS_MODE), Str(IDS_MODE_DESC), L"dark_theme_20_regular", modes, dark ? 1 : 0,
                 [](int index) { SetDarkMode(index == 1); }).Keywords = Str(IDS_MODE_KEYWORDS);
     page.Toggle(Str(IDS_TRANSPARENCY), Str(IDS_TRANSPARENCY_DESC), L"window_apps_20_regular",

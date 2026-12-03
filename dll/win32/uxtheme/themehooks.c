@@ -239,9 +239,17 @@ HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style)
         return NULL;
     }
 
-    /* If the theme data was not cached, open it now */
-    if (!pwndData->hthemeWindow)
+    /* Maximizing can switch the non-client area between glass and opaque artwork. */
+    if (!pwndData->hthemeWindow || pwndData->CaptionMaximized != !!(style & WS_MAXIMIZE))
+    {
+        if (pwndData->hthemeWindow)
+        {
+            CloseThemeData(pwndData->hthemeWindow);
+            pwndData->hthemeWindow = NULL;
+        }
+        pwndData->CaptionMaximized = !!(style & WS_MAXIMIZE);
         pwndData->hthemeWindow = UXTHEME_OpenNcThemeData(hWnd, L"WINDOW", OTD_NONCLIENT);
+    }
 
     return pwndData->hthemeWindow;
 }
@@ -383,8 +391,13 @@ int OnPostWinPosChanged(HWND hWnd, WINDOWPOS* pWinPos)
         return 0;
     pwndData = Entry->Data;
     Clear = (style & WS_CAPTION) != WS_CAPTION || !UXTHEME_IsAppThemed() ||
-            !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT) ||
-            (!(style & WS_CHILD) && IsCompositionActive());
+            !(GetThemeAppProperties() & STAP_ALLOW_NONCLIENT);
+    if (!Clear && !(style & WS_CHILD) && IsCompositionActive())
+    {
+        /* Basic owns its caption shape even when DWM presents the window. */
+        PTHEME_CLASS frame = GetNCCaptionTheme(hWnd, style);
+        Clear = !frame || lstrcmpiW(frame->szAppName, L"Basic") != 0;
+    }
     AcquireSRWLockExclusive(&g_WndDataLock);
     if (!ThemeWndDataCurrentLocked(Entry))
         goto Unlock;
@@ -599,7 +612,19 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
     switch(Msg)
     {
         case WM_SETTINGCHANGE:
-            if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") &&
+            if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"EnableTransparency") &&
+                GetAncestor(hWnd, GA_ROOT) == hWnd)
+            {
+                PTHEME_CLASS basic = MSSTYLES_OpenThemeClass(L"Basic", L"Window", 96);
+                if (basic && !lstrcmpiW(basic->szAppName, L"Basic"))
+                {
+                    ThemeNotifyColorScheme(hWnd, 0);
+                    EnumChildWindows(hWnd, ThemeNotifyColorScheme, 0);
+                }
+                if (basic)
+                    MSSTYLES_CloseThemeClass(basic);
+            }
+            else if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") &&
                 UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
@@ -616,11 +641,12 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
                 ThemeCalculateCaptionButtonsPos(hWnd, NULL);
             break;
         }
+        case WM_DWMCOMPOSITIONCHANGED:
         case WM_THEMECHANGED:
         {
             PWND_DATA pwndData = ThemeGetWndData(hWnd);
 
-            if (GetAncestor(hWnd, GA_PARENT) == GetDesktopWindow())
+            if (Msg == WM_THEMECHANGED && GetAncestor(hWnd, GA_PARENT) == GetDesktopWindow())
                 UXTHEME_ReloadTheme(TRUE);
 
             if (pwndData == NULL)
@@ -676,6 +702,7 @@ ThemePostWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR
 {
     switch(Msg)
     {
+        case WM_DWMCOMPOSITIONCHANGED:
         case WM_THEMECHANGED:
         {
             DWORD style = GetWindowLongW(hWnd, GWL_STYLE);
@@ -688,6 +715,12 @@ ThemePostWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR
             else if (style & (WS_HSCROLL | WS_VSCROLL))
             {
                 ThemeRedrawNonClient(hWnd);
+            }
+            if (GetAncestor(hWnd, GA_ROOT) == hWnd)
+            {
+                if (Msg == WM_DWMCOMPOSITIONCHANGED)
+                    EnumChildWindows(hWnd, ThemeNotifyColorScheme, 0);
+                RedrawWindow(hWnd, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ERASE | RDW_ALLCHILDREN);
             }
             return 0;
         }
@@ -1089,6 +1122,7 @@ ThemeInitApiHook(UAPIHK State, PUSERAPIHOOK puah)
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_NCPAINT);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_MENUCHAR);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_MDISETMENU);
+    UAH_HOOK_MESSAGE(puah->WndProcArray, WM_DWMCOMPOSITIONCHANGED);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_THEMECHANGED);
     UAH_HOOK_MESSAGE(puah->WndProcArray, WM_UAHINIT);
 

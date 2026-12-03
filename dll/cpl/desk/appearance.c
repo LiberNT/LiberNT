@@ -225,6 +225,11 @@ AppearancePageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
         case WM_INITDIALOG:
             return AppearancePage_OnInit(hwndDlg);
 
+        case WM_THEMECHANGED:
+            if (g && !g->bInitializing && g->hdcThemePreview && g->ActiveTheme.Theme)
+                AppearancePage_UpdateThemePreview(hwndDlg, g);
+            break;
+
         case WM_DESTROY:
             AppearancePage_OnDestroy(hwndDlg, g);
             break;

@@ -388,7 +388,7 @@ static Shader PlainVariant(Shader Program, const Constants &Data)
         return Program;
     if (Program == DwmShaderCopy)
         return DwmShaderCopyPlain;
-    if (Program == DwmShaderWindow && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
+    if (Program == DwmShaderWindow && Data.Flags[0] == 0 && Data.Flags[2] == 0 && Data.Flags[3] == 0 &&
         Data.Extra[2] == 0 && Data.Extra[3] == 0)
         return DwmShaderWindowPlain;
     return Program;
@@ -1950,7 +1950,15 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
         Data.SourceOrigin[3] = (FLOAT)Window->BaseHeight;
     }
     BOOL Frame = !Client && (Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0;
-    if (Frame)
+    BOOL Glass = !Client && (Window->LayerFlags & DWM_WINDOW_AERO_GLASS) != 0;
+    if (Glass)
+    {
+        Data.Flags[0] = 1.0f;
+        Data.Flags[1] = Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW;
+        SetColor(Data.Brush, Window->BackdropColor);
+        SetColor(Data.Colorization, Window->BackdropColorization);
+    }
+    if (Frame || Glass)
     {
         RECTL Interior;
         DwmFrameInterior(Window, &Interior);
@@ -1970,7 +1978,7 @@ BOOL DrawLayer(const DWM_WIN *Window, const BYTE *Pixels, BOOL Client, LONG Orig
     Data.Flags[3] = !!(Window->LayerFlags & DWM_LWA_COLORKEY);
     Data.Extra[2] = Frame ? 1.0f : 0.0f;
     Data.Extra[3] = (FLOAT)Premultiplied;
-    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Premultiplied;
+    BOOL Blend = Alpha < 1.0f || Data.SourceSize[3] != 0 || Data.Flags[2] != 0 || Frame || Glass || Premultiplied;
     Shader Program = !Blend && Data.Flags[3] == 0 ? DwmShaderCopy : DwmShaderWindow;
     ULONGLONG TexelsX = Client ? (Data.SourceScale[0] != 0 ? Window->DxSourceWidth : Window->DxWidth) :
                         Program == DwmShaderCopy ? Window->BaseWidth : (ULONGLONG)Window->cx;
@@ -2627,7 +2635,7 @@ OpaqueBaseRect(const DWM_WIN *Window, RECT *Rect)
 
     if (Window->Generation == 0 || Window->BaseUpdateId == 0 || Window->AnimFlags != 0 ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha < 255) ||
-        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA)) ||
+        (Window->LayerFlags & (DWM_LWA_COLORKEY | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_AERO_GLASS)) ||
         (Window->BlurFlags & DWM_BLUR_ENABLE) ||
         !DwmGpuWindowGeometry(Window, State.Scene.Space.OriginX, State.Scene.Space.OriginY, &Owner) ||
         !DwmGpuDamageBounds(Rect, State.Width, State.Height, Owner.Left, Owner.Top,

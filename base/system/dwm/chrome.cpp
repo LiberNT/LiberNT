@@ -562,6 +562,7 @@ DwmChromeRenderExtendedButtons(const DWM_WIN *Window, LONG OriginX, LONG OriginY
                              Window->ClientY > 0;
     BOOL HasExtendedButtons = !HasNoRedirCaption &&
                               ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) != 0 ||
+                               (Window->CaptionState & DWM_CAPTION_STATE_SPRITE) != 0 ||
                                (NoRedirection && (Window->CaptionState & DWM_CAPTION_STATE_VALID) != 0));
     if (!HasExtendedButtons)
         return TRUE;
@@ -641,7 +642,8 @@ DwmChromeRenderWindow(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
     BOOL HasNoRedirCaption = NoRedirection && (Window->ChromeFlags & DWM_CHROME_HAS_CAPTION) != 0 &&
                              Window->ClientY > 0;
     BOOL HasBorder = (Window->ChromeFlags & DWM_CHROME_HAS_BORDER) != 0 &&
-                     Window->BorderColor != DWM_COLOR_NONE;
+                     Window->BorderColor != DWM_COLOR_NONE &&
+                     (!(Window->LayerFlags & DWM_WINDOW_AERO_GLASS) || Window->BorderColor != DWM_COLOR_DEFAULT);
 
     if (!HasNoRedirCaption && !HasBorder)
         return TRUE;

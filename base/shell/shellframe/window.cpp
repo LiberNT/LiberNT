@@ -20,6 +20,7 @@ FrameWindow::FrameWindow() :
     m_TrackingLeave(FALSE),
     m_GlassWidth(-1),
     m_GlassTop(-1),
+    m_BasicFrameColor(CLR_INVALID),
     m_PaintRect(),
     m_GlassFonts()
 {
@@ -65,6 +66,12 @@ FrameWindow::Glass(GlassTone tone) const
 {
     const Palette &c = m_Theme.Colors();
 
+    if (m_BasicFrameColor != CLR_INVALID && !m_Theme.IsHighContrast())
+    {
+        if (tone == GlassTone::Clear)
+            return m_BasicFrameColor;
+        return tone == GlassTone::TextDisabled || tone == GlassTone::TextSecondary ? RGB(76, 86, 97) : RGB(24, 35, 47);
+    }
     if (!ClientCaption() || m_Theme.IsHighContrast() || !IsAppThemed())
         return GlassColor(m_Theme, tone);
     if (tone == GlassTone::Clear)
@@ -222,6 +229,7 @@ FrameWindow::ApplyFrameAttributes()
     DWORD backdrop = glass ? DWMSBT_MAINWINDOW : DWMSBT_NONE;
     BOOL dark = m_Theme.IsDark();
 
+    m_BasicFrameColor = BasicFrameColor();
     m_GlassWidth = GlassWidth();
     m_GlassTop = GlassTop();
     DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));

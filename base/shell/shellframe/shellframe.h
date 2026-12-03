@@ -242,12 +242,14 @@ private:
     BOOL m_TrackingLeave;
     int m_GlassWidth;
     int m_GlassTop;
+    COLORREF m_BasicFrameColor;
     RECT m_PaintRect;
     HFONT m_GlassFonts[(int)TextStyle::Count];
 };
 
 struct BandPalette
 {
+    COLORREF Frame;
     COLORREF Band;
     COLORREF BandShade;
     COLORREF BandLine;
@@ -265,6 +267,7 @@ struct BandPalette
     COLORREF PanelLine;
 };
 
+COLORREF BasicFrameColor();
 void GetBandPalette(BandPalette *palette);
 
 struct TabBandItem

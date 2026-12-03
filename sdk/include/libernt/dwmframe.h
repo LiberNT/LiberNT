@@ -22,7 +22,7 @@
  */
 #pragma once
 
-#define DWM_FRAME_MAGIC   0x384d5744u
+#define DWM_FRAME_MAGIC   0x394d5744u
 #define DWM_MAX_WINDOWS    256
 #define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
 
@@ -271,6 +271,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_LWA_ALPHA    0x00000002u
 
 /* Compositor-owned attributes carried in the unused high LayerFlags bits. */
+#define DWM_WINDOW_AERO_GLASS  0x00800000u
 #define DWM_WINDOW_FRAME_ALPHA 0x01000000u
 #define DWM_WINDOW_DX_SCANOUT  0x02000000u /* see DWM_DX_PUBLISH_SCANOUT */
 #define DWM_WINDOW_DX_RETAINED 0x04000000u /* see DWM_DX_PUBLISH_RETAINED */
@@ -309,6 +310,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_FRAME_EXTEND_TOP     L"ReactOS.Dwm.FrameExtendTop"
 #define DWM_PROP_CORNER_RADIUS        L"ReactOS.Dwm.CornerRadius"
 #define DWM_PROP_WINDOW_CORNER_PREFERENCE L"ReactOS.Dwm.WindowCornerPreference"
+#define DWM_PROP_AERO_GLASS           L"LiberNT.Dwm.AeroGlass"
 #define DWM_PROP_THEMED_FRAME         L"ReactOS.Dwm.ThemedFrame"
 #define DWM_PROP_NC_RENDERING_POLICY  L"ReactOS.Dwm.NcRenderingPolicy"
 #define DWM_PROP_TRANSITION           L"ReactOS.Dwm.Transition"
@@ -351,6 +353,8 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_CAPTION_STATE_RESTORE          0x00000200u
 #define DWM_CAPTION_STATE_TOOLWINDOW       0x00000400u
 #define DWM_CAPTION_STATE_RIGHT(Button)    (1u << ((Button) + 11))
+#define DWM_CAPTION_STATE_SPRITE           0x00004000u
+#define DWM_CAPTION_STATE_SINGLE           0x00008000u
 #define DWM_CAPTION_STATE_VALID            0x80000000u
 
 #define DWM_BACKDROP_REGION_NONCLIENT 1u
@@ -465,6 +469,7 @@ typedef struct _DWM_WIN
     ULONG TextColor;
     ULONG TitleStamp;
     ULONGLONG IconHandle;
+    LONG  MenuBarHeight;
 } DWM_WIN, *PDWM_WIN;
 
 typedef struct _DWM_FRAME_HEADER

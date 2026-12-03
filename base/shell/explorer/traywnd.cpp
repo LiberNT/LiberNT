@@ -191,6 +191,145 @@ CSimpleArray<MINWNDPOS>  g_MinimizedAll;
 
 const GUID IID_IShellDesktopTray = { 0x213e2df9, 0x9a14, 0x4328, { 0x99, 0xb1, 0x69, 0x61, 0xf9, 0x14, 0x3c, 0xe9 } };
 
+/* KDE's 30-pixel panel leaves part of its 46-pixel orb above the panel.
+ * Keep that strip separate so the tray reserves only its actual height. */
+HBITMAP
+CreateThemeLayerBitmap(HDC dc, HTHEME theme, int part, int state, const RECT &image, SIZE size)
+{
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = size.cx;
+    bmi.bmiHeader.biHeight = -2 * size.cy;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    DWORD *pixels = NULL;
+    HBITMAP bitmap = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+    if (!bitmap)
+        return NULL;
+    HGDIOBJ old = SelectObject(dc, bitmap);
+    RECT strip = { 0, 0, size.cx, size.cy };
+    PatBlt(dc, 0, 0, size.cx, size.cy, BLACKNESS);
+    HRESULT hr = DrawThemeBackground(theme, dc, part, state, &image, &strip);
+    OffsetViewportOrgEx(dc, 0, size.cy, NULL);
+    PatBlt(dc, 0, 0, size.cx, size.cy, WHITENESS);
+    if (SUCCEEDED(hr))
+        hr = DrawThemeBackground(theme, dc, part, state, &image, &strip);
+    SetViewportOrgEx(dc, 0, 0, NULL);
+    GdiFlush();
+    SelectObject(dc, old);
+    if (FAILED(hr))
+    {
+        DeleteObject(bitmap);
+        return NULL;
+    }
+    int count = size.cx * size.cy;
+    for (int i = 0; i < count; ++i)
+    {
+        int alpha = 255 - (int)(pixels[count+i] & 255) + (int)(pixels[i] & 255);
+        pixels[i] = (pixels[i] & 0x00ffffff) | ((DWORD)min(255, max(0, alpha)) << 24);
+    }
+    return bitmap;
+}
+
+class CStartOrbOverhang : public CWindowImpl<CStartOrbOverhang>
+{
+public:
+    DECLARE_WND_CLASS_EX(L"LiberNTStartOrbOverhang", 0, -1)
+
+    HTHEME theme;
+    HWND button;
+    RECT imageRect;
+    int state;
+    bool layered;
+
+    CStartOrbOverhang() : theme(NULL), button(NULL), state(0), layered(false) { SetRectEmpty(&imageRect); }
+
+    void Update(HWND owner, HWND start, HTHEME art, int buttonState, RECT bounds, RECT image)
+    {
+        if (IsRectEmpty(&bounds))
+        {
+            if (IsWindow()) ShowWindow(SW_HIDE);
+            return;
+        }
+        bool redraw = art != theme || state != buttonState || !EqualRect(&imageRect, &image);
+        theme = art;
+        state = buttonState;
+        button = start;
+        imageRect = image;
+        if (!IsWindow())
+        {
+            layered = IsCompositionActive() != FALSE;
+            if (!Create(owner, bounds, NULL, WS_POPUP,
+                        (layered ? WS_EX_LAYERED : 0) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW))
+                return;
+            redraw = true;
+        }
+        RECT current;
+        GetWindowRect(&current);
+        if (redraw || !EqualRect(&bounds, &current) || !IsWindowVisible())
+        {
+            SIZE size = { bounds.right - bounds.left, bounds.bottom - bounds.top };
+            HRGN shape = NULL;
+            if (SUCCEEDED(GetThemeBackgroundRegion(art, NULL, BP_PUSHBUTTON, state, &image, &shape)) && shape)
+            {
+                HRGN strip = CreateRectRgn(0, 0, size.cx, size.cy);
+                if (strip)
+                {
+                    CombineRgn(shape, shape, strip, RGN_AND);
+                    DeleteObject(strip);
+                }
+                if (!SetWindowRgn(shape, FALSE))
+                    DeleteObject(shape);
+            }
+            if (!layered)
+            {
+                SetWindowPos(NULL, bounds.left, bounds.top, size.cx, size.cy,
+                             SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                InvalidateRect(NULL, FALSE);
+                return;
+            }
+            HDC dc = CreateCompatibleDC(NULL);
+            HBITMAP bitmap = dc ? CreateThemeLayerBitmap(dc, art, BP_PUSHBUTTON, state, image, size) : NULL;
+            if (bitmap)
+            {
+                HGDIOBJ old = SelectObject(dc, bitmap);
+                POINT dest = { bounds.left, bounds.top }, src = {};
+                BLENDFUNCTION blend = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+                if (::UpdateLayeredWindow(m_hWnd, NULL, &dest, &size, dc, &src, 0, &blend, ULW_ALPHA))
+                    ShowWindow(SW_SHOWNOACTIVATE);
+                SelectObject(dc, old);
+                DeleteObject(bitmap);
+            }
+            if (dc) DeleteDC(dc);
+        }
+    }
+
+    LRESULT OnPaint(UINT, WPARAM, LPARAM, BOOL &)
+    {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(&ps);
+        if (!layered && theme)
+        {
+            SetDCBrushColor(dc, RGB(41, 47, 54));
+            FillRect(dc, &ps.rcPaint, (HBRUSH)GetStockObject(DC_BRUSH));
+            DrawThemeBackground(theme, dc, BP_PUSHBUTTON, state, &imageRect, NULL);
+        }
+        EndPaint(&ps);
+        return 0;
+    }
+
+    LRESULT OnClick(UINT, WPARAM, LPARAM, BOOL &)
+    {
+        if (::IsWindow(button)) ::SendMessageW(button, BM_CLICK, 0, 0);
+        return 0;
+    }
+
+    BEGIN_MSG_MAP(CStartOrbOverhang)
+        MESSAGE_HANDLER(WM_PAINT, OnPaint)
+        MESSAGE_HANDLER(WM_LBUTTONUP, OnClick)
+    END_MSG_MAP()
+};
+
 class CStartButton
     : public CWindowImpl<CStartButton>
 {
@@ -198,6 +337,9 @@ class CStartButton
     SIZE       m_Size;
     HFONT      m_Font;
 
+    CStartOrbOverhang m_OrbOverhang;
+    HTHEME m_OrbTop, m_OrbMiddle;
+    HTHEME m_OrbTheme;
     BOOL m_bOrbIcon;
     BOOL m_bMaterial;
     BOOL m_bModernTaskbar;
@@ -218,6 +360,7 @@ public:
     CStartButton()
         : m_ImageList(NULL),
           m_Font(NULL),
+          m_OrbTop(NULL), m_OrbMiddle(NULL), m_OrbTheme(NULL),
           m_bOrbIcon(FALSE),
           m_bMaterial(FALSE),
           m_bModernTaskbar(FALSE),
@@ -240,8 +383,27 @@ public:
         }
     }
 
+    void SetOrbMenuOrder(BOOL menuOpen)
+    {
+        if (menuOpen)
+            UpdateWindow();
+        if (m_OrbOverhang.IsWindow() && m_OrbOverhang.IsWindowVisible())
+        {
+            HWND owner = ::GetWindow(m_OrbOverhang, GW_OWNER);
+            HWND band = menuOpen || (::GetWindowLongPtrW(owner, GWL_EXSTYLE) & WS_EX_TOPMOST)
+                        ? HWND_TOPMOST : HWND_NOTOPMOST;
+            m_OrbOverhang.SetWindowPos(band, 0, 0, 0, 0,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE);
+        }
+    }
+
     virtual ~CStartButton()
     {
+        if (m_OrbOverhang.IsWindow()) m_OrbOverhang.DestroyWindow();
+        if (m_OrbTop) CloseThemeData(m_OrbTop);
+        if (m_OrbMiddle) CloseThemeData(m_OrbMiddle);
+        if (m_OrbTheme)
+            CloseThemeData(m_OrbTheme);
         ClearOrbSources();
 
         if (m_ImageList != NULL)
@@ -299,6 +461,8 @@ public:
         return m_Size;
     }
 
+    BOOL HasThemedOrb() const { return m_OrbTheme != NULL; }
+
     BOOL IsModernTaskbar()
     {
         return m_bModernTaskbar;
@@ -326,11 +490,24 @@ public:
 
         Size.cy = max(Size.cy, GetSystemMetrics(SM_CYCAPTION));
 
-        if (m_bModernTaskbar)
+        POINT orbSize;
+        if (m_OrbTheme && SUCCEEDED(GetThemePosition(m_OrbTheme, BP_PUSHBUTTON, 0, TMT_MINSIZE, &orbSize)) &&
+            orbSize.y > 0)
+        {
+            Size.cx = ShellScaleForDpi(orbSize.x);
+            Size.cy = ShellScaleForDpi(orbSize.y);
+        }
+        else if (m_bModernTaskbar)
             Size.cy = max(ShellScaleForDpi(40), 2 * GetSystemMetrics(SM_CYCAPTION));
 
         /* Save the size of the start button */
         m_Size = Size;
+    }
+
+    VOID UpdateOrbPosition()
+    {
+        if (m_OrbTheme && IsWindow())
+            InvalidateRect(NULL, FALSE);
     }
 
     VOID UpdateFont()
@@ -370,6 +547,20 @@ public:
         BOOL bRebuildImages = (bModernTaskbar != m_bModernTaskbar || !m_ImageList);
         WCHAR szStartCaption[32];
 
+        if (m_OrbTheme)
+            CloseThemeData(m_OrbTheme);
+        if (m_OrbTop) CloseThemeData(m_OrbTop);
+        if (m_OrbMiddle) CloseThemeData(m_OrbMiddle);
+        m_OrbTop = m_OrbMiddle = NULL;
+        if (m_OrbOverhang.IsWindow()) m_OrbOverhang.DestroyWindow();
+        m_OrbTheme = OpenThemeData(NULL, L"Start::Button");
+        BOOL composited = FALSE;
+        if (m_OrbTheme && (FAILED(GetThemeBool(m_OrbTheme, BP_PUSHBUTTON, 0, TMT_COMPOSITED, &composited)) ||
+                           !composited))
+        {
+            CloseThemeData(m_OrbTheme);
+            m_OrbTheme = NULL;
+        }
         m_bModernTaskbar = bModernTaskbar;
         m_crMaterial = crMaterial;
 
@@ -723,6 +914,43 @@ public:
         RECT rcBack = *prc;
 
         DrawThemeParentBackground(m_hWnd, hdc, &rcBack);
+        if (m_OrbTheme)
+        {
+            int partState = m_bPressed || bOpen ? PBS_PRESSED : bHot ? PBS_HOT : PBS_NORMAL;
+            HWND tray = ::GetAncestor(m_hWnd, GA_ROOT);
+            RECT trayRect;
+            ::GetWindowRect(tray, &trayRect);
+            MONITORINFO mi = { sizeof(mi) };
+            GetMonitorInfoW(MonitorFromWindow(tray, MONITOR_DEFAULTTONEAREST), &mi);
+            bool horizontal = trayRect.right - trayRect.left > trayRect.bottom - trayRect.top;
+            bool top = horizontal && trayRect.top <= mi.rcMonitor.top;
+            int width = prc->right - prc->left, height = prc->bottom - prc->top;
+            bool floating = horizontal && height <= ShellScaleForDpi(34);
+            HTHEME art = m_OrbTheme;
+            if (!floating || top)
+            {
+                HTHEME &variant = !floating ? m_OrbMiddle : m_OrbTop;
+                if (!variant) variant = OpenThemeData(NULL, !floating ? L"StartMiddle::Button" : L"StartTop::Button");
+                if (variant) art = variant;
+            }
+            int spriteW = min(width, ShellScaleForDpi(60));
+            int spriteH = MulDiv(spriteW, 46, 60);
+            int y = (height - spriteH) / 2;
+            RECT orb = { (width-spriteW)/2, y, (width+spriteW)/2, y+spriteH };
+            if (SUCCEEDED(DrawThemeBackground(art, hdc, BP_PUSHBUTTON, partState, &orb, NULL)))
+            {
+                RECT bounds = {}, image = orb;
+                if (floating && y < 0 && ::IsWindowVisible(tray))
+                {
+                    GetWindowRect(&bounds);
+                    if (top) { bounds.top = bounds.bottom; bounds.bottom += orb.bottom-height; }
+                    else { bounds.bottom = bounds.top; bounds.top += y; }
+                    OffsetRect(&image, 0, top ? -height : -y);
+                }
+                m_OrbOverhang.Update(tray, m_hWnd, art, partState, bounds, image);
+                return;
+            }
+        }
         if (m_bPressed || bOpen || bHot)
         {
             INT Size = ShellScaleForDpi(40);
@@ -862,7 +1090,7 @@ class CSecondaryTrayWindow :
         Modern = m_StartButton.IsModernTaskbar();
         StartSize = m_StartButton.GetSize();
         StartSize.cy = rcClient.bottom;
-        if (Modern)
+        if (Modern && !m_StartButton.HasThemedOrb())
             StartSize.cx = MulDiv(StartSize.cy, 6, 5);
         StartSize.cx = min(StartSize.cx, rcClient.right);
         m_StartButton.SetWindowPos(NULL, 0, 0, StartSize.cx, StartSize.cy, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1134,6 +1362,7 @@ class CTrayWindow :
     public IContextMenu
 {
     CStartButton m_StartButton;
+    HWND m_GlassQuickLaunch;
     CTrayShowDesktopButton* m_pShowDesktopButton;
     CComObject<CSecondaryTrayWindow> *m_SecondaryTrays[TRAY_MAX_SECONDARY];
     UINT m_SecondaryTrayCount;
@@ -1192,6 +1421,7 @@ public:
 public:
     CTrayWindow() :
         m_StartButton(),
+        m_GlassQuickLaunch(NULL),
         m_pShowDesktopButton(NULL),
         m_SecondaryTrayCount(0),
         m_SecondaryTraysUpdating(FALSE),
@@ -2531,6 +2761,124 @@ ChangePos:
         return Height;
     }
 
+    static LRESULT CALLBACK PaintQuickLaunch(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                             UINT_PTR id, DWORD_PTR data)
+    {
+        if (msg == WM_NCDESTROY)
+            RemoveWindowSubclass(hwnd, PaintQuickLaunch, id);
+        if (msg != WM_PAINT && msg != WM_PRINTCLIENT)
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        PAINTSTRUCT ps;
+        HDC dc = msg == WM_PAINT ? ::BeginPaint(hwnd, &ps) : (HDC)wp;
+        CTrayWindow *tray = reinterpret_cast<CTrayWindow *>(data);
+        POINT origin = {};
+        ::MapWindowPoints(tray->m_hWnd, hwnd, &origin, 1);
+        int saved = SaveDC(dc);
+        OffsetViewportOrgEx(dc, origin.x, origin.y, NULL);
+        tray->EraseBackgroundWithTheme(dc);
+        RestoreDC(dc, saved);
+        HIMAGELIST images = (HIMAGELIST)::SendMessageW(hwnd, TB_GETIMAGELIST, 0, 0);
+        int cx, cy;
+        if (ImageList_GetIconSize(images, &cx, &cy))
+        {
+            int count = (int)::SendMessageW(hwnd, TB_BUTTONCOUNT, 0, 0);
+            int hot = (int)::SendMessageW(hwnd, TB_GETHOTITEM, 0, 0);
+            RECT client;
+            ::GetClientRect(hwnd, &client);
+            for (int i = 0; i < count; ++i)
+            {
+                RECT cell;
+                TBBUTTON item;
+                if (!::SendMessageW(hwnd, TB_GETITEMRECT, i, (LPARAM)&cell) ||
+                    !::SendMessageW(hwnd, TB_GETBUTTON, i, (LPARAM)&item))
+                    continue;
+                if (hot == i || (item.fsState & TBSTATE_PRESSED))
+                {
+                    HTHEME hover = OpenThemeData(NULL, L"QuickLaunch::Toolbar");
+                    if (hover)
+                    {
+                        DrawThemeBackground(hover, dc, TP_BUTTON,
+                            item.fsState & TBSTATE_PRESSED ? TS_PRESSED : TS_HOT, &cell, NULL);
+                        CloseThemeData(hover);
+                    }
+                }
+                ImageList_Draw(images, item.iBitmap, dc, (cell.left + cell.right - cx) / 2,
+                               (client.bottom - cy) / 2, ILD_TRANSPARENT);
+            }
+        }
+        if (msg == WM_PAINT)
+            ::EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    VOID UpdateGlassQuickLaunch()
+    {
+        if (!m_Rebar || !m_TrayBandSite)
+            return;
+        CComPtr<IBandSite> site;
+        if (FAILED(m_TrayBandSite->QueryInterface(IID_PPV_ARG(IBandSite, &site))))
+            return;
+        if (m_GlassQuickLaunch && !::IsWindow(m_GlassQuickLaunch))
+            m_GlassQuickLaunch = NULL;
+        BOOL show = m_StartButton.HasThemedOrb();
+        if (show == (m_GlassQuickLaunch != NULL))
+            return;
+
+        if (show)
+        {
+            WCHAR path[MAX_PATH];
+            if (FAILED(SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, SHGFP_TYPE_CURRENT, path)) ||
+                !PathAppendW(path, L"Microsoft\\Internet Explorer\\Quick Launch"))
+                return;
+            int result = SHCreateDirectoryExW(NULL, path, NULL);
+            if (result != ERROR_SUCCESS && result != ERROR_ALREADY_EXISTS && result != ERROR_FILE_EXISTS)
+                return;
+            CComHeapPtr<ITEMIDLIST> folder;
+            if (FAILED(SHParseDisplayName(path, NULL, &folder, 0, NULL)))
+                return;
+            CComPtr<IShellFolderBand> band;
+            if (FAILED(band.CoCreateInstance(CLSID_ISFBand, IID_IShellFolderBand)) || FAILED(band->InitializeSFB(NULL, folder)))
+                return;
+            BANDINFOSFB info = {};
+            info.dwMask = ISFB_MASK_STATE;
+            info.dwStateMask = info.dwState = ISFB_STATE_QLINKSMODE;
+            if (FAILED(band->SetBandInfoSFB(&info)) || FAILED(site->AddBand(band)))
+                return;
+            if (SUCCEEDED(IUnknown_GetWindow(band, &m_GlassQuickLaunch)))
+                SetWindowSubclass(m_GlassQuickLaunch, PaintQuickLaunch, 1, (DWORD_PTR)this);
+        }
+
+        int count = (int)::SendMessageW(m_Rebar, RB_GETBANDCOUNT, 0, 0);
+        for (int i = 0; i < count; ++i)
+        {
+            REBARBANDINFOW info = { sizeof(info) };
+            info.fMask = RBBIM_CHILD | RBBIM_ID | RBBIM_STYLE;
+            if (!::SendMessageW(m_Rebar, RB_GETBANDINFOW, i, (LPARAM)&info) ||
+                info.hwndChild != m_GlassQuickLaunch)
+                continue;
+            if (!show)
+            {
+                CComPtr<IDeskBand> band;
+                if (SUCCEEDED(site->GetBandObject(info.wID, IID_PPV_ARG(IDeskBand, &band))) &&
+                    SUCCEEDED(site->RemoveBand(info.wID)))
+                {
+                    m_GlassQuickLaunch = NULL;
+                    band->CloseDW(0);
+                }
+            }
+            else
+            {
+                int buttons = (int)::SendMessageW(info.hwndChild, TB_BUTTONCOUNT, 0, 0);
+                info.fMask = RBBIM_STYLE | RBBIM_SIZE | RBBIM_IDEALSIZE;
+                info.fStyle = (info.fStyle & ~(RBBS_BREAK | RBBS_HIDDEN)) | RBBS_NOGRIPPER | RBBS_HIDETITLE;
+                info.cx = info.cxIdeal = buttons * ShellScaleForDpi(24);
+                ::SendMessageW(m_Rebar, RB_SETBANDINFOW, i, (LPARAM)&info);
+                if (i) ::SendMessageW(m_Rebar, RB_MOVEBAND, i, 0);
+            }
+            break;
+        }
+    }
+
     LRESULT OnThemeRelayout(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         RECT rcScreen;
@@ -2687,7 +3035,8 @@ ChangePos:
         if (m_StartButton.IsModernTaskbar() && Horizontal)
         {
             StartSize.cy = rcClient.bottom;
-            StartSize.cx = MulDiv(StartSize.cy, 6, 5);
+            if (!m_StartButton.HasThemedOrb())
+                StartSize.cx = MulDiv(StartSize.cy, 6, 5);
         }
 
         if (m_StartButton.m_hWnd != NULL)
@@ -2838,6 +3187,7 @@ ChangePos:
                 StartMenu2_Popup(&rcBtn, m_Position) == S_OK)
             {
                 m_StartButton.SendMessageW(BM_SETSTATE, TRUE, 0);
+                m_StartButton.SetOrbMenuOrder(TRUE);
             }
             return;
         }
@@ -2877,6 +3227,7 @@ ChangePos:
                 m_StartMenuPopup->Popup(&pt, &rcExclude, dwFlags);
 
                 m_StartButton.SendMessageW(BM_SETSTATE, TRUE, 0);
+                m_StartButton.SetOrbMenuOrder(TRUE);
             }
         }
     }
@@ -3351,6 +3702,7 @@ ChangePos:
             return FALSE;
 
         SetWindowTheme(m_Rebar, L"TaskBar", NULL);
+        UpdateGlassQuickLaunch();
 
         UpdateFonts();
 
@@ -3539,6 +3891,7 @@ ChangePos:
         SetWindowPos(NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
         RedrawWindow(NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE);
 
+        UpdateGlassQuickLaunch();
         /* Reflow after the frame and the task-band metrics have been updated. */
         ThemeLayoutPending = (m_Rebar && m_TaskSwitch && IsPosHorizontal());
         if (ThemeLayoutPending)
@@ -3773,6 +4126,13 @@ ChangePos:
             *pRect = m_TrayRects[m_Position];
         }
         return TRUE;
+    }
+
+    LRESULT OnWindowPosChanged(UINT, WPARAM, LPARAM, BOOL& handled)
+    {
+        m_StartButton.UpdateOrbPosition();
+        handled = FALSE;
+        return 0;
     }
 
     LRESULT OnWindowPosChanging(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
@@ -4068,6 +4428,21 @@ HandleTrayContextMenu:
     LRESULT OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         LRESULT Ret = FALSE;
+        const NMHDR *notification = (const NMHDR *)lParam;
+        if (notification->hwndFrom == m_GlassQuickLaunch && notification->code == NM_CUSTOMDRAW)
+        {
+            NMCUSTOMDRAW *draw = (NMCUSTOMDRAW *)lParam;
+            if (draw->dwDrawStage == CDDS_PREPAINT)
+            {
+                POINT origin = {};
+                ::MapWindowPoints(m_hWnd, m_GlassQuickLaunch, &origin, 1);
+                int saved = SaveDC(draw->hdc);
+                OffsetViewportOrgEx(draw->hdc, origin.x, origin.y, NULL);
+                EraseBackgroundWithTheme(draw->hdc);
+                RestoreDC(draw->hdc, saved);
+            }
+            return CDRF_DODEFAULT;
+        }
         /* FIXME: We can't check with IsChild whether the hwnd is somewhere inside
         the rebar control! But we shouldn't forward messages that the band
         site doesn't handle, such as other controls (start button, tray window) */
@@ -4596,6 +4971,7 @@ HandleTrayContextMenu:
             wParam = Msg.wParam;
             lParam = Msg.lParam;
         }
+        MESSAGE_HANDLER(WM_DWMCOMPOSITIONCHANGED, OnThemeChanged)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
         MESSAGE_HANDLER(WM_SETTINGCHANGE, OnSettingChanged)
         NOTIFY_CODE_HANDLER(RBN_AUTOSIZE, OnRebarAutoSize) // Doesn't quite work ;P
@@ -4620,6 +4996,7 @@ HandleTrayContextMenu:
         MESSAGE_HANDLER(WM_MOVING, OnMoving)
         MESSAGE_HANDLER(WM_SIZING, OnSizing)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGING, OnWindowPosChanging)
+        MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
         MESSAGE_HANDLER(WM_ENTERSIZEMOVE, OnEnterSizeMove)
         MESSAGE_HANDLER(WM_EXITSIZEMOVE, OnExitSizeMove)
         MESSAGE_HANDLER(WM_NCLBUTTONDOWN, OnNcLButtonDown)
@@ -4743,6 +5120,7 @@ HandleTrayContextMenu:
     virtual HRESULT RaiseStartButton()
     {
         m_StartButton.SendMessageW(BM_SETSTATE, FALSE, 0);
+        m_StartButton.SetOrbMenuOrder(FALSE);
         return S_OK;
     }
 

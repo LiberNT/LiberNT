@@ -114,8 +114,11 @@ public:
                      this is future changes that might allow it to be deletable.
                      We want the band site to be in charge of this decision rather
                      the band itself! */
-            /* FIXME: What about DBIMF_NOGRIPPER and DBIMF_ALWAYSGRIPPER */
+            COLORREF fill;
+            BOOL glyphOnly = FALSE;
             pdbi->dwModeFlags = DBIMF_VARIABLEHEIGHT;
+            if (ShellGetTaskbarMaterial(&fill, NULL, &glyphOnly) && !glyphOnly)
+                pdbi->dwModeFlags |= DBIMF_NOGRIPPER;
 
             /* Obtain the button size, to be used as the minimum size */
             DWORD size = SendMessageW(hwndToolbar, TB_GETBUTTONSIZE, 0, 0);

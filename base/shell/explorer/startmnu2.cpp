@@ -2,6 +2,7 @@
 #include <commctrl.h>
 #include <windowsx.h>
 #include <powrprof.h>
+#include <shellframe.h>
 
 #define SM2_KEY             L"Software\\ReactOS\\StartMenu2"
 #define SM2_RECENT_LINK_KEY L"Software\\ReactOS\\StartMenu2\\RecentApps\\Links"
@@ -12,12 +13,14 @@ enum SM2VIEW { SM2V_MAIN, SM2V_PROGRAMS, SM2V_SEARCH };
 enum SM2ROWTYPE
 {
     SM2R_RECENT,
+    SM2R_DEFAULTCLIENT,
     SM2R_ALLPROGRAMS,
     SM2R_BACK,
     SM2R_TREE,
     SM2R_RESULT,
     SM2R_RIGHT,
     SM2R_SHUTDOWN,
+    SM2R_LOCK,
     SM2R_SHUTARROW
 };
 
@@ -35,6 +38,7 @@ enum SM2RCMD
     SM2C_ASSIST,
 #endif
     SM2C_RUN,
+    SM2C_RECENT, SM2C_NETWORK, SM2C_CONNECTIONS, SM2C_CONTROLPANEL, SM2C_DEFAULTS, SM2C_HELP,
     SM2C_GAP
 };
 
@@ -150,11 +154,21 @@ SM2ClassicPalette(SM2PALETTE *pPal)
 }
 
 static VOID
-SM2SelectPalette(VOID)
+SM2SelectPalette(HTHEME panel)
 {
     COLORREF crTaskbar;
 
-    if (IsAppThemed())
+    if (panel)
+    {
+        g_SM2Pal = g_SM2PalLight;
+        g_SM2Pal.RightSep = RGB(82, 82, 84);
+        GetThemeColor(panel, SPP_PROGLIST, 0, TMT_FILLCOLOR, &g_SM2Pal.LeftBg);
+        GetThemeColor(panel, SPP_PROGLIST, 0, TMT_TEXTCOLOR, &g_SM2Pal.LeftText);
+        GetThemeColor(panel, SPP_PLACESLIST, 0, TMT_FILLCOLOR, &g_SM2Pal.RightBg);
+        GetThemeColor(panel, SPP_PLACESLIST, 0, TMT_TEXTCOLOR, &g_SM2Pal.RightText);
+        GetThemeColor(panel, SPP_PLACESLIST, 0, TMT_BORDERCOLOR, &g_SM2Pal.Border);
+    }
+    else if (IsAppThemed())
     {
         g_SM2Pal = SM2IsDarkTheme() ? g_SM2PalDark : g_SM2PalLight;
         if (ShellGetTaskbarMaterial(&crTaskbar))
@@ -178,9 +192,14 @@ VOID StartMenu2_GetFlyoutPalette(OUT SM2_FLYOUT_PALETTE *pPal)
     COLORREF crTaskbar;
     BOOL bDark;
 
-    SM2SelectPalette();
-    pBase = &g_SM2Pal;
+    SM2PALETTE classic;
     bDark = SM2IsDarkTheme();
+    pBase = bDark ? &g_SM2PalDark : &g_SM2PalLight;
+    if (!IsAppThemed())
+    {
+        SM2ClassicPalette(&classic);
+        pBase = &classic;
+    }
     pPal->PanelBg = pBase->LeftBg;
     if (ShellGetTaskbarMaterial(&crTaskbar))
     {
@@ -514,12 +533,18 @@ SM2GetTargetPath(SM2ITEM *pItem)
 }
 
 static HICON
-SM2LoadShellIcon(LPCWSTR pszPath, BOOL bLarge)
+SM2LoadShellIcon(LPCWSTR pszPath, BOOL bLarge, BOOL unbadged)
 {
     SHFILEINFOW sfi;
     ZeroMemory(&sfi, sizeof(sfi));
-    SHGetFileInfoW(pszPath, 0, &sfi, sizeof(sfi),
-                   SHGFI_ICON | (bLarge ? SHGFI_LARGEICON : SHGFI_SMALLICON));
+    UINT size = bLarge ? SHGFI_LARGEICON : SHGFI_SMALLICON;
+    if (unbadged)
+    {
+        HIMAGELIST images = (HIMAGELIST)SHGetFileInfoW(pszPath, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | size);
+        HICON icon = images ? ImageList_GetIcon(images, sfi.iIcon, ILD_TRANSPARENT) : NULL;
+        if (icon) return icon;
+    }
+    SHGetFileInfoW(pszPath, 0, &sfi, sizeof(sfi), SHGFI_ICON | size);
     return sfi.hIcon;
 }
 
@@ -799,6 +824,18 @@ SM2ExecRightCmd(int nCmd)
 {
     switch (nCmd)
     {
+        case SM2C_RECENT:       SM2OpenCsidlFolder(CSIDL_RECENT); break;
+        case SM2C_NETWORK:      SM2OpenCsidlIdList(CSIDL_NETWORK); break;
+        case SM2C_CONNECTIONS:  SM2OpenCsidlIdList(CSIDL_CONNECTIONS); break;
+        case SM2C_CONTROLPANEL: SM2OpenCsidlIdList(CSIDL_CONTROLS); break;
+        case SM2C_DEFAULTS:     ShellExecuteW(NULL, NULL, L"ms-settings:defaultapps", NULL, NULL, SW_SHOWNORMAL); break;
+        case SM2C_HELP:
+        {
+            WCHAR readme[MAX_PATH];
+            if (GetWindowsDirectoryW(readme, _countof(readme)) && PathAppendW(readme, L"readme.txt"))
+                ShellExecuteW(NULL, NULL, readme, NULL, NULL, SW_SHOWNORMAL);
+            break;
+        }
         case SM2C_PROFILE:   SM2OpenCsidlFolder(CSIDL_PROFILE); break;
         case SM2C_DOCUMENTS: SM2OpenCsidlFolder(CSIDL_PERSONAL); break;
         case SM2C_PICTURES:  SM2OpenCsidlFolder(CSIDL_MYPICTURES); break;
@@ -836,6 +873,16 @@ static const SM2RIGHTDEF g_SM2RightDefs[] =
     { 0,                       SM2C_RUN },
 };
 
+static const SM2RIGHTDEF g_SM2GlassRightDefs[] =
+{
+    { IDS_SM2_DOCUMENTS, SM2C_DOCUMENTS }, { IDS_SM2_PICTURES, SM2C_PICTURES },
+    { IDS_SM2_MUSIC, SM2C_MUSIC }, { IDS_SM2_GAMES, SM2C_GAMES }, { 0, SM2C_GAP },
+    { IDS_SM2_RECENT, SM2C_RECENT }, { IDS_SM2_COMPUTER, SM2C_COMPUTER },
+    { IDS_SM2_NETWORK, SM2C_NETWORK }, { IDS_SM2_CONNECT, SM2C_CONNECTIONS }, { 0, SM2C_GAP },
+    { IDS_SM2_PANEL, SM2C_CONTROLPANEL }, { IDS_SM2_DEFAULTS, SM2C_DEFAULTS },
+    { IDS_SM2_HELP, SM2C_HELP }
+};
+
 struct SM2ROW
 {
     RECT rc;
@@ -849,83 +896,117 @@ typedef CWinTraits<WS_POPUP | WS_CLIPCHILDREN,
 typedef CWinTraits<WS_POPUP,
                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE> CStartMenu2PicTraits;
 
+HBITMAP CreateThemeLayerBitmap(HDC dc, HTHEME theme, int part, int state, const RECT &image, SIZE size);
+
 class CStartMenu2UserPic :
     public CWindowImpl<CStartMenu2UserPic, CWindow, CStartMenu2PicTraits>
 {
-public:
-    DECLARE_WND_CLASS_EX(L"StartMenu2UserPic", 0, COLOR_WINDOW)
+    HTHEME m_theme;
+    HBITMAP m_bitmap;
+    int m_side;
 
-    int m_iDpi;
-
-    CStartMenu2UserPic() : m_iDpi(96) {}
-
-    int Sc(int v) const { return MulDiv(v, m_iDpi, 96); }
-
-    LRESULT OnEraseBkgnd(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    HRGN PictureRegion(HTHEME theme, const RECT &tile, SIZE size)
     {
-        return 1;
+        HDC dc = CreateCompatibleDC(NULL);
+        HBITMAP mask = dc ? CreateThemeLayerBitmap(dc, theme, SPP_USERPICTURE, 0, tile, size) : NULL;
+        DIBSECTION dib;
+        HRGN region = NULL;
+        if (mask && GetObject(mask, sizeof(dib), &dib) == sizeof(dib))
+        {
+            const DWORD *pixels = (const DWORD *)dib.dsBm.bmBits;
+            region = CreateRectRgn(0, 0, 0, 0);
+            HRGN span = CreateRectRgn(0, 0, 0, 0);
+            for (int y = 0; region && span && y < size.cy; ++y)
+            {
+                const DWORD *row = pixels + y * size.cx;
+                int x = 0;
+                while (x < size.cx)
+                {
+                    while (x < size.cx && (row[x] >> 24) < 128) ++x;
+                    int first = x;
+                    while (x < size.cx && (row[x] >> 24) >= 128) ++x;
+                    if (first < x)
+                    {
+                        SetRectRgn(span, first, y, x, y + 1);
+                        CombineRgn(region, region, span, RGN_OR);
+                    }
+                }
+            }
+            if (span) DeleteObject(span);
+            else if (region) { DeleteObject(region); region = NULL; }
+        }
+        if (mask) DeleteObject(mask);
+        if (dc) DeleteDC(dc);
+        return region;
     }
 
-    LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+public:
+    bool layered;
+    DECLARE_WND_CLASS_EX(L"StartMenu2UserPic", 0, -1)
+
+    CStartMenu2UserPic() : m_theme(NULL), m_bitmap(NULL), m_side(0), layered(false) {}
+    ~CStartMenu2UserPic() { ResetPicture(); }
+
+    void ResetPicture()
+    {
+        if (m_bitmap) DeleteObject(m_bitmap);
+        m_bitmap = NULL;
+        m_theme = NULL;
+    }
+
+    void Present(HTHEME theme, int x, int y, int side, BYTE alpha)
+    {
+        bool changed = theme != m_theme || m_side != side;
+        RECT tile = { 0, 0, side, side };
+        SIZE size = { side, side };
+        if (changed) ResetPicture();
+        m_theme = theme;
+        m_side = side;
+        if (layered)
+        {
+            HDC dc = CreateCompatibleDC(NULL);
+            if (!dc) return;
+            if (!m_bitmap)
+                m_bitmap = CreateThemeLayerBitmap(dc, theme, SPP_USERPICTURE, 0, tile, size);
+            if (m_bitmap)
+            {
+                HGDIOBJ old = SelectObject(dc, m_bitmap);
+                POINT dest = { x, y }, src = {};
+                BLENDFUNCTION blend = { AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA };
+                if (::UpdateLayeredWindow(m_hWnd, NULL, &dest, &size, dc, &src, 0, &blend, ULW_ALPHA))
+                    ShowWindow(SW_SHOWNOACTIVATE);
+                SelectObject(dc, old);
+            }
+            DeleteDC(dc);
+            return;
+        }
+        if (changed)
+        {
+            HRGN shape = PictureRegion(theme, tile, size);
+            if (!SetWindowRgn(shape, FALSE) && shape)
+                DeleteObject(shape);
+        }
+        SetWindowPos(NULL, x, y, side, side, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (changed) InvalidateRect(NULL, FALSE);
+    }
+
+    LRESULT OnPaint(UINT, WPARAM, LPARAM, BOOL &)
     {
         PAINTSTRUCT ps;
-        HDC hdc = BeginPaint(&ps);
+        HDC dc = BeginPaint(&ps);
         RECT rc;
         GetClientRect(&rc);
-
-        HDC hdcMem = CreateCompatibleDC(hdc);
-        HBITMAP hbm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
-        HGDIOBJ hbmOld = SelectObject(hdcMem, hbm);
-
-        HBRUSH hbr = CreateSolidBrush(RGB(255, 255, 255));
-        FillRect(hdcMem, &rc, hbr);
-        DeleteObject(hbr);
-
-        HBRUSH hbrEdge = CreateSolidBrush(SM2_CLR_PIC_EDGE);
-        FrameRect(hdcMem, &rc, hbrEdge);
-        DeleteObject(hbrEdge);
-
-        RECT rcPic = rc;
-        InflateRect(&rcPic, -Sc(7), -Sc(7));
-        hbr = CreateSolidBrush(SM2_CLR_PIC_BG);
-        FillRect(hdcMem, &rcPic, hbr);
-        DeleteObject(hbr);
-
-        int cx = (rcPic.left + rcPic.right) / 2;
-        int w = rcPic.right - rcPic.left;
-        int headR = w * 16 / 100;
-        int headCy = rcPic.top + w * 38 / 100;
-
-        SaveDC(hdcMem);
-        IntersectClipRect(hdcMem, rcPic.left, rcPic.top, rcPic.right, rcPic.bottom);
-
-        HBRUSH hbrFg = CreateSolidBrush(SM2_CLR_PIC_FG);
-        HGDIOBJ hbrOld = SelectObject(hdcMem, hbrFg);
-        HGDIOBJ hpenOld = SelectObject(hdcMem, GetStockObject(NULL_PEN));
-
-        Ellipse(hdcMem, cx - headR, headCy - headR, cx + headR + 1, headCy + headR + 1);
-
-        int bodyR = w * 30 / 100;
-        int bodyTop = headCy + headR + Sc(3);
-        Ellipse(hdcMem, cx - bodyR, bodyTop, cx + bodyR + 1, bodyTop + bodyR * 2);
-
-        SelectObject(hdcMem, hpenOld);
-        SelectObject(hdcMem, hbrOld);
-        DeleteObject(hbrFg);
-        RestoreDC(hdcMem, -1);
-
-        BitBlt(hdc, 0, 0, rc.right, rc.bottom, hdcMem, 0, 0, SRCCOPY);
-
-        SelectObject(hdcMem, hbmOld);
-        DeleteObject(hbm);
-        DeleteDC(hdcMem);
-
+        if (!layered && m_theme)
+        {
+            SetDCBrushColor(dc, RGB(190, 212, 233));
+            FillRect(dc, &rc, (HBRUSH)GetStockObject(DC_BRUSH));
+            DrawThemeBackground(m_theme, dc, SPP_USERPICTURE, 0, &rc, NULL);
+        }
         EndPaint(&ps);
         return 0;
     }
 
     BEGIN_MSG_MAP(CStartMenu2UserPic)
-        MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
     END_MSG_MAP()
 };
@@ -1195,10 +1276,55 @@ public:
     int m_RightW;
     HFONT m_hFont;
     HFONT m_hFontCue;
+    HFONT m_hFontBold;
     HFONT m_hFontUser;
     HICON m_hSearchIcon;
     HTHEME m_hLiquidTheme;
+    HRGN m_MenuOutline;
     int m_iDpi;
+
+    struct DefaultClient
+    {
+        WCHAR name[128], executable[MAX_PATH], arguments[MAX_PATH];
+        HICON icon;
+    } m_Clients[2] = {};
+
+    void LoadDefaultClients()
+    {
+        static LPCWSTR const keys[] = { L"Software\\Clients\\Mail", L"Software\\Clients\\StartMenuInternet" };
+        for (size_t i = 0; i < _countof(keys); ++i)
+        {
+            DefaultClient &client = m_Clients[i];
+            if (client.icon) DestroyIcon(client.icon);
+            ZeroMemory(&client, sizeof(client));
+            if (!m_hLiquidTheme) continue;
+
+            WCHAR id[MAX_PATH], key[MAX_PATH], command[MAX_PATH], expanded[MAX_PATH];
+            DWORD cb = sizeof(id);
+            if (SHRegGetUSValueW(keys[i], NULL, NULL, id, &cb, FALSE, NULL, 0) != ERROR_SUCCESS ||
+                FAILED(StringCchPrintfW(key, _countof(key), L"%s\\%s", keys[i], id)))
+                continue;
+            cb = sizeof(client.name);
+            if (SHRegGetUSValueW(key, NULL, NULL, client.name, &cb, FALSE, NULL, 0) != ERROR_SUCCESS)
+                StringCchCopyW(client.name, _countof(client.name), id);
+            if (FAILED(StringCchCatW(key, _countof(key), L"\\shell\\open\\command")))
+                continue;
+            cb = sizeof(command);
+            if (SHRegGetUSValueW(key, NULL, NULL, command, &cb, FALSE, NULL, 0) != ERROR_SUCCESS)
+                continue;
+            DWORD length = ExpandEnvironmentStringsW(command, expanded, _countof(expanded));
+            if (!length || length > _countof(expanded)) continue;
+            if (!PathFileExistsW(expanded))
+            {
+                StringCchCopyW(client.arguments, _countof(client.arguments), PathGetArgsW(expanded));
+                PathRemoveArgsW(expanded);
+                PathUnquoteSpacesW(expanded);
+            }
+            if (!PathFileExistsW(expanded)) continue;
+            StringCchCopyW(client.executable, _countof(client.executable), expanded);
+            client.icon = SM2LoadShellIcon(expanded, TRUE, TRUE);
+        }
+    }
 
     SM2ITEM m_Root;
     CAtlArray<SM2ITEM*> m_Flat;
@@ -1217,7 +1343,7 @@ public:
     SIZE m_size;
 
     RECT m_rcLeft, m_rcRight, m_rcList, m_rcSearch, m_rcBottomRow;
-    RECT m_rcShut, m_rcShutArrow, m_rcUser, m_rcSlide;
+    RECT m_rcShut, m_rcLock, m_rcShutArrow, m_rcUser, m_rcSlide;
     RECT m_rcScroll, m_rcThumb;
     BOOL m_bScrollVis, m_bDragScroll;
     int m_nDragOff;
@@ -1253,8 +1379,8 @@ public:
 
     CStartMenu2Wnd() :
         m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL), m_szRun(), m_RightW(0),
-        m_hFont(NULL), m_hFontCue(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
-        m_hLiquidTheme(NULL), m_iDpi(96),
+        m_hFont(NULL), m_hFontCue(NULL), m_hFontBold(NULL), m_hFontUser(NULL), m_hSearchIcon(NULL),
+        m_hLiquidTheme(NULL), m_MenuOutline(NULL), m_iDpi(96),
         m_pCommand(NULL), m_nView(SM2V_MAIN), m_nScroll(0), m_nContentH(0),
         m_bScrollVis(FALSE), m_bDragScroll(FALSE), m_nDragOff(0),
         m_iHot(-1), m_iSel(-1), m_iPressed(-1),
@@ -1274,16 +1400,39 @@ public:
 
     VOID RefreshLiquidMaterial()
     {
+        BOOL hadGlass = m_hLiquidTheme != NULL;
+        m_UserPic.ResetPicture();
         if (m_hLiquidTheme)
             CloseThemeData(m_hLiquidTheme);
-        m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu");
+        m_hLiquidTheme = OpenThemeData(m_hWnd, L"StartMenu::StartPanel;StartMenu");
+        BOOL composited = FALSE;
+        if (m_hLiquidTheme &&
+            (FAILED(GetThemeBool(m_hLiquidTheme, SPP_PLACESLIST, 0, TMT_COMPOSITED, &composited)) || !composited))
+        {
+            CloseThemeData(m_hLiquidTheme);
+            m_hLiquidTheme = NULL;
+        }
+        if (hadGlass != (m_hLiquidTheme != NULL))
+        {
+            for (SIZE_T i = 0; i < m_Flat.GetCount(); ++i)
+            {
+                SM2ITEM *item = m_Flat[i];
+                if (item->hLargeIcon) DestroyIcon(item->hLargeIcon);
+                if (item->hSmallIcon) DestroyIcon(item->hSmallIcon);
+                item->hLargeIcon = item->hSmallIcon = NULL;
+                item->bSmallTried = FALSE;
+            }
+        }
+        SM2SelectPalette(m_hLiquidTheme);
+        if (!m_hLiquidTheme && m_UserPic.IsWindow())
+            m_UserPic.ShowWindow(SW_HIDE);
     }
     int MenuW() const { return LeftW() + m_RightW; }
-    int MenuH() const { return Sc(488); }
-    int LeftW() const { return Sc(250); }
-    int RecentRowH() const { return Sc(40); }
+    int MenuH() const { return Sc(m_hLiquidTheme ? 506 : 488); }
+    int LeftW() const { return Sc(m_hLiquidTheme ? 264 : 250); }
+    int RecentRowH() const { return Sc(m_hLiquidTheme ? 38 : 40); }
     int ListRowH() const { return Sc(26); }
-    int RightRowH() const { return Sc(30); }
+    int RightRowH() const { return Sc(m_hLiquidTheme ? 35 : 30); }
 
     BOOL Init(ITrayWindow *pTray, HWND hwndTray)
     {
@@ -1401,7 +1550,7 @@ public:
         for (SIZE_T i = 0; i < m_Recent.GetCount(); i++)
         {
             if (!m_Recent[i]->hLargeIcon)
-                m_Recent[i]->hLargeIcon = SM2LoadShellIcon(m_Recent[i]->szPath, TRUE);
+                m_Recent[i]->hLargeIcon = SM2LoadShellIcon(m_Recent[i]->szPath, TRUE, m_hLiquidTheme != NULL);
         }
     }
 
@@ -1617,6 +1766,7 @@ public:
 
     VOID RebuildData()
     {
+        LoadDefaultClients();
         RebuildTree();
         AddRecentlyAddedList();
         AddRecentlyAdded();
@@ -1738,6 +1888,18 @@ public:
         SetRect(&m_rcShut, rx, h - Sc(42), rw - arroww, h - Sc(14));
         SetRect(&m_rcShutArrow, rw - arroww, h - Sc(42), rw, h - Sc(14));
 
+        if (m_hLiquidTheme)
+        {
+            SetRect(&m_rcSlide, Sc(7), Sc(7), Sc(261), h - Sc(37));
+            SetRect(&m_rcSearch, Sc(7), h - Sc(32), Sc(261), h - Sc(7));
+            SetRect(&m_rcBottomRow, Sc(11), m_rcSlide.bottom - Sc(27), Sc(257), m_rcSlide.bottom - Sc(4));
+            SetRect(&m_rcList, Sc(12), Sc(10), Sc(257), m_rcBottomRow.top - Sc(4));
+            SetRect(&m_rcUser, Sc(268), Sc(37), w - Sc(8), Sc(37) + RightRowH());
+            int buttonY = h - Sc(31);
+            SetRect(&m_rcShut, Sc(267), buttonY, Sc(321), buttonY + Sc(24));
+            SetRect(&m_rcLock, m_rcShut.right, buttonY, Sc(374), m_rcShut.bottom);
+            SetRect(&m_rcShutArrow, m_rcLock.right, buttonY, Sc(398), m_rcShut.bottom);
+        }
         if (m_hwndEdit)
         {
             int editH = Sc(18);
@@ -1814,6 +1976,14 @@ public:
             case SM2V_MAIN:
             {
                 int y = m_rcList.top + Sc(2);
+                for (int i = 0; i < (int)_countof(m_Clients); ++i)
+                {
+                    if (!m_hLiquidTheme || !m_Clients[i].executable[0]) continue;
+                    RECT rc = { m_rcList.left, y, m_rcList.right, y + Sc(38) };
+                    AddRow(rc, SM2R_DEFAULTCLIENT, NULL, i);
+                    y = rc.bottom;
+                }
+                if (y > m_rcList.top + Sc(2)) y += Sc(3);
                 for (SIZE_T i = 0; i < m_Recent.GetCount(); i++)
                 {
                     RECT rc = { m_rcList.left, y, m_rcList.right, y + RecentRowH() };
@@ -1844,27 +2014,31 @@ public:
 
         int rx = m_rcUser.left;
         int rw = m_rcUser.right;
-        int y = m_rcUser.bottom + Sc(10);
-        for (UINT i = 0; i < _countof(g_SM2RightDefs); i++)
+        int y = m_rcUser.bottom + (m_hLiquidTheme ? 0 : Sc(10));
+        const SM2RIGHTDEF *items = m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
+        UINT count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+        for (UINT i = 0; i < count && (!m_hLiquidTheme || y + RightRowH() < m_rcShut.top); i++)
         {
-            if (g_SM2RightDefs[i].nCmd == SM2C_GAP)
+            if (items[i].nCmd == SM2C_GAP)
             {
-                m_SepYs.Add(y + Sc(5));
-                y += Sc(12);
+                m_SepYs.Add(y + Sc(m_hLiquidTheme ? 1 : 5));
+                y += Sc(m_hLiquidTheme ? 4 : 12);
                 continue;
             }
 #ifdef REMOTE_ASSISTANCE
-            if (g_SM2RightDefs[i].nCmd == SM2C_ASSIST && !SM2NetworkAssistanceEnabled())
+            if (items[i].nCmd == SM2C_ASSIST && !SM2NetworkAssistanceEnabled())
                 continue;
 #endif
-            if (g_SM2RightDefs[i].nCmd == SM2C_RUN && (!m_szRun[0] || !SM2ShowRun()))
+            if (items[i].nCmd == SM2C_RUN && (!m_szRun[0] || !SM2ShowRun()))
                 continue;
             RECT rc = { rx, y, rw, y + RightRowH() };
-            AddRow(rc, SM2R_RIGHT, NULL, g_SM2RightDefs[i].nCmd);
+            AddRow(rc, SM2R_RIGHT, NULL, items[i].nCmd);
             y += RightRowH();
         }
 
         AddRow(m_rcShut, SM2R_SHUTDOWN, NULL, 0);
+        if (m_hLiquidTheme)
+            AddRow(m_rcLock, SM2R_LOCK, NULL, 0);
         AddRow(m_rcShutArrow, SM2R_SHUTARROW, NULL, 0);
     }
 
@@ -1947,19 +2121,23 @@ public:
         int textW = 0;
         HDC hdc = GetDC();
         HGDIOBJ hFontOld = SelectObject(hdc, m_hFont);
-        for (UINT i = 0; i < _countof(g_SM2RightDefs); i++)
+        const SM2RIGHTDEF *items = m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
+        UINT count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+        for (UINT i = 0; i < count; i++)
         {
             RECT rc = { 0, 0, 0, 0 };
-            if (g_SM2RightDefs[i].nCmd == SM2C_GAP)
+            if (items[i].nCmd == SM2C_GAP)
                 continue;
-            if (g_SM2RightDefs[i].nCmd == SM2C_RUN)
+            if (items[i].nCmd == SM2C_RUN)
                 DrawTextW(hdc, m_szRun, -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
-            else if (g_SM2RightDefs[i].nLabel)
-                DrawTextW(hdc, SM2Str(g_SM2RightDefs[i].nLabel), -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+            else if (items[i].nLabel)
+                DrawTextW(hdc, SM2Str(items[i].nLabel), -1, &rc, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
             textW = max(textW, (int)(rc.right - rc.left));
         }
         SelectObject(hdc, hFontOld);
         ReleaseDC(hdc);
+        if (m_hLiquidTheme)
+            return max(Sc(410), Sc(268) + Sc(8) * 2 + textW + Sc(4)) - LeftW();
         return max(Sc(180), textW + Sc(14) * 2 + Sc(8) + Sc(4) + 1);
     }
 
@@ -1986,9 +2164,31 @@ public:
 
             switch (row.nType)
             {
+                case SM2R_DEFAULTCLIENT:
+                {
+                    const DefaultClient &client = m_Clients[row.nData];
+                    if (alpha)
+                        DrawThemeBackground(m_hLiquidTheme, hdc, SPP_MOREPROGRAMS, 0, &rc, NULL);
+                    if (client.icon)
+                        DrawIconEx(hdc, rc.left + Sc(6), (rc.top + rc.bottom) / 2 - Sc(16),
+                                   client.icon, Sc(32), Sc(32), 0, NULL, DI_NORMAL);
+                    RECT label = { rc.left + Sc(46), rc.top, rc.right - Sc(4), (rc.top + rc.bottom) / 2 };
+                    HGDIOBJ oldFont = SelectObject(hdc, m_hFontBold);
+                    DrawItemText(hdc, SM2Str(row.nData ? IDS_SM2_INTERNET : IDS_SM2_EMAIL), label, SM2_CLR_LEFT_TEXT);
+                    SelectObject(hdc, oldFont);
+                    label.top = label.bottom;
+                    label.bottom = rc.bottom;
+                    DrawItemText(hdc, client.name, label, SM2_CLR_LEFT_TEXT);
+                    if (i + 1 == m_Rows.GetCount() || m_Rows[i + 1].nType != SM2R_DEFAULTCLIENT)
+                        DrawSeparator(hdc, rc.left, rc.right, rc.bottom + Sc(1), SM2_CLR_SEP);
+                    break;
+                }
                 case SM2R_RECENT:
                 {
-                    DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
+                    if (m_hLiquidTheme && alpha)
+                        DrawThemeBackground(m_hLiquidTheme, hdc, SPP_MOREPROGRAMS, 0, &rc, NULL);
+                    else
+                        DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
                     int cy = (rc.top + rc.bottom) / 2;
                     if (row.pItem->hLargeIcon)
                     {
@@ -2002,7 +2202,10 @@ public:
                 case SM2R_TREE:
                 case SM2R_RESULT:
                 {
-                    DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
+                    if (m_hLiquidTheme && alpha)
+                        DrawThemeBackground(m_hLiquidTheme, hdc, SPP_MOREPROGRAMS, 0, &rc, NULL);
+                    else
+                        DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
                     int depth = (row.nType == SM2R_TREE && row.nData < (int)m_TreeDepth.GetCount())
                                 ? m_TreeDepth[row.nData] : 0;
                     int indent = depth * Sc(14);
@@ -2014,7 +2217,7 @@ public:
                     if (!p->bSmallTried)
                     {
                         p->bSmallTried = TRUE;
-                        p->hSmallIcon = SM2LoadShellIcon(p->szPath, FALSE);
+                        p->hSmallIcon = SM2LoadShellIcon(p->szPath, FALSE, m_hLiquidTheme != NULL);
                     }
                     if (p->hSmallIcon)
                     {
@@ -2029,14 +2232,20 @@ public:
                 case SM2R_BACK:
                 {
                     DrawSeparator(hdc, m_rcList.left, m_rcList.right, rc.top - Sc(3), SM2_CLR_SEP);
-                    DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
+                    if (m_hLiquidTheme)
+                        DrawThemeBackground(m_hLiquidTheme, hdc, SPP_MOREPROGRAMSTAB,
+                                            alpha ? SPMPT_HOT : SPMPT_NORMAL, &rc, NULL);
+                    else
+                        DrawHighlight(hdc, rc, alpha, SM2_CLR_LEFT_BG, SM2_CLR_HOT_FILL, TRUE);
                     int cy = (rc.top + rc.bottom) / 2;
                     DrawTri(hdc, rc.left + Sc(14), cy, Sc(4),
                             row.nType == SM2R_ALLPROGRAMS ? 0 : 1, SM2_CLR_TRI);
-                    RECT rcText = { rc.left + Sc(28), rc.top, rc.right - Sc(4), rc.bottom };
+                    RECT rcText = { rc.left + Sc(m_hLiquidTheme ? 36 : 28), rc.top, rc.right - Sc(4), rc.bottom };
+                    HGDIOBJ previous = m_hLiquidTheme && m_hFontBold ? SelectObject(hdc, m_hFontBold) : NULL;
                     DrawItemText(hdc,
                                  SM2Str(row.nType == SM2R_ALLPROGRAMS ? IDS_SM2_ALLPROGRAMS : IDS_SM2_BACK),
                                  rcText, SM2Mix(SM2_CLR_LEFT_TEXT, SM2_CLR_LEFT_HOT_TEXT, alpha));
+                    if (previous) SelectObject(hdc, previous);
                     break;
                 }
             }
@@ -2071,10 +2280,17 @@ public:
         FrameRect(hdc, &m_rcSearch, hbrEdge);
         DeleteObject(hbrEdge);
 
+        if (m_hLiquidTheme)
+            DrawThemeBackground(m_hLiquidTheme, hdc, SPP_OPENBOX, SPOB_NORMAL, &m_rcSearch, NULL);
         if (m_hSearchIcon)
         {
             int n = Sc(16);
-            ShellDrawIconTinted(hdc, m_rcSearch.right - Sc(8) - n,
+            HICON search = m_hLiquidTheme ? (HICON)LoadImageW(GetModuleHandleW(L"shell32.dll"),
+                MAKEINTRESOURCEW(23), IMAGE_ICON, n, n, LR_SHARED) : NULL;
+            if (search)
+                DrawIconEx(hdc, m_rcSearch.right - Sc(5) - n, (m_rcSearch.top + m_rcSearch.bottom - n) / 2,
+                           search, n, n, 0, NULL, DI_NORMAL);
+            else ShellDrawIconTinted(hdc, m_rcSearch.right - Sc(8) - n,
                                 (m_rcSearch.top + m_rcSearch.bottom - n) / 2,
                                 m_hSearchIcon, n, n, SM2_CLR_CUE);
         }
@@ -2094,11 +2310,24 @@ public:
             RECT rc = row.rc;
             int alpha = RowHotAlpha((int)i, now);
 
+            if (m_hLiquidTheme && (row.nType == SM2R_SHUTDOWN || row.nType == SM2R_LOCK || row.nType == SM2R_SHUTARROW))
+            {
+                int part = row.nType == SM2R_LOCK ? SPP_LOGOFF :
+                           row.nType == SM2R_SHUTDOWN ? SPP_LOGOFFBUTTONS : SPP_LOGOFFSPLITBUTTONDROPDOWN;
+                DrawThemeBackground(m_hLiquidTheme, hdc, part,
+                                    m_iPressed == (int)i ? SPLS_PRESSED : alpha ? SPLS_HOT : SPLS_NORMAL,
+                                    &rc, NULL);
+                continue;
+            }
+
             switch (row.nType)
             {
                 case SM2R_RIGHT:
                 {
-                    DrawHighlight(hdc, rc, alpha, SM2_CLR_RIGHT_BG, SM2_CLR_RIGHT_HOT, FALSE);
+                    if (m_hLiquidTheme && alpha)
+                        DrawThemeBackground(m_hLiquidTheme, hdc, SPP_PLACESLISTSEPARATOR, 0, &rc, NULL);
+                    else
+                        DrawHighlight(hdc, rc, alpha, SM2_CLR_RIGHT_BG, SM2_CLR_RIGHT_HOT, FALSE);
                     RECT rcText = { rc.left + Sc(8), rc.top, rc.right - Sc(4), rc.bottom };
                     if (row.nData == SM2C_PROFILE)
                     {
@@ -2113,11 +2342,13 @@ public:
                     else
                     {
                         UINT nLabel = 0;
-                        for (UINT j = 0; j < _countof(g_SM2RightDefs); j++)
+                        const SM2RIGHTDEF *items = m_hLiquidTheme ? g_SM2GlassRightDefs : g_SM2RightDefs;
+                        UINT count = m_hLiquidTheme ? _countof(g_SM2GlassRightDefs) : _countof(g_SM2RightDefs);
+                        for (UINT j = 0; j < count; j++)
                         {
-                            if (g_SM2RightDefs[j].nCmd == row.nData)
+                            if (items[j].nCmd == row.nData)
                             {
-                                nLabel = g_SM2RightDefs[j].nLabel;
+                                nLabel = items[j].nLabel;
                                 break;
                             }
                         }
@@ -2150,6 +2381,11 @@ public:
             }
         }
 
+        if (m_hLiquidTheme)
+        {
+            SelectObject(hdc, hFontOld);
+            return;
+        }
         RECT rcShutAll = { m_rcShut.left, m_rcShut.top, m_rcShutArrow.right, m_rcShutArrow.bottom };
         HBRUSH hbrEdge = CreateSolidBrush(SM2_CLR_SHUT_BORDER);
         FrameRect(hdc, &rcShutAll, hbrEdge);
@@ -2229,6 +2465,11 @@ public:
         FillRect(hdc, &rcRight, hbr);
         DeleteObject(hbr);
 
+        if (m_hLiquidTheme)
+        {
+            DrawThemeBackground(m_hLiquidTheme, hdc, SPP_PLACESLIST, 0, &rcAll, NULL);
+            DrawThemeBackground(m_hLiquidTheme, hdc, SPP_PROGLIST, 0, &m_rcSlide, NULL);
+        }
         if (m_ViewAnim.bActive)
             DrawViewAnim(hdc, now);
         else
@@ -2237,9 +2478,20 @@ public:
         DrawSearchBox(hdc);
         DrawRightPanel(hdc, now);
 
-        HBRUSH hbrEdge = CreateSolidBrush(SM2_CLR_BORDER);
-        FrameRect(hdc, &rcAll, hbrEdge);
-        DeleteObject(hbrEdge);
+        if (m_MenuOutline)
+        {
+            int saved = SaveDC(hdc);
+            ExtSelectClipRgn(hdc, m_MenuOutline, RGN_DIFF);
+            SetDCBrushColor(hdc, RGB(255, 0, 255));
+            FillRect(hdc, &rcAll, (HBRUSH)GetStockObject(DC_BRUSH));
+            RestoreDC(hdc, saved);
+        }
+        else if (!m_hLiquidTheme)
+        {
+            HBRUSH edge = CreateSolidBrush(SM2_CLR_BORDER);
+            FrameRect(hdc, &rcAll, edge);
+            DeleteObject(edge);
+        }
     }
 
     LRESULT OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
@@ -2289,20 +2541,36 @@ public:
         m_iPressed = -1;
     }
 
+    void SetMenuOpacity(BYTE alpha)
+    {
+        SetLayeredWindowAttributes(m_hWnd, RGB(255, 0, 255), alpha,
+                                   m_hLiquidTheme ? LWA_ALPHA | LWA_COLORKEY : LWA_ALPHA);
+    }
+
     VOID PositionUserPic(int menuX, int menuY, BYTE alpha)
     {
-#if 1
-        return;
-#endif
-        if (!m_UserPic.IsWindow())
+        if (!m_hLiquidTheme)
             return;
-        int pic = Sc(84);
+        int pic = Sc(64);
         int rightW = m_size.cx - LeftW();
         int x = menuX + LeftW() + (rightW - pic) / 2;
-        int y = menuY - pic + Sc(30);
-        m_UserPic.SetWindowPos(NULL, x, y, pic, pic,
-                               SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW);
-        SetLayeredWindowAttributes(m_UserPic.m_hWnd, 0, alpha, LWA_ALPHA);
+        int y = menuY - pic / 2 + Sc(4);
+        bool layered = IsCompositionActive() != FALSE;
+        if (m_UserPic.IsWindow() && m_UserPic.layered != layered)
+        {
+            m_UserPic.DestroyWindow();
+            m_UserPic.ResetPicture();
+        }
+        if (!m_UserPic.IsWindow())
+        {
+            m_UserPic.layered = layered;
+            RECT bounds = { x, y, x + pic, y + pic };
+            m_UserPic.Create(m_hWnd, bounds, NULL, WS_POPUP,
+                             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | (layered ? WS_EX_LAYERED : 0));
+        }
+        if (!m_UserPic.IsWindow())
+            return;
+        m_UserPic.Present(m_hLiquidTheme, x, y, pic, alpha);
     }
 
     HRESULT Popup(const RECT *prcBtn, UINT uPos)
@@ -2317,7 +2585,6 @@ public:
             return S_FALSE;
 
         m_uPosition = uPos;
-        SM2SelectPalette();
         RefreshLiquidMaterial();
         RebuildData();
 
@@ -2325,6 +2592,24 @@ public:
         int w = MenuW(), h = MenuH();
         m_size.cx = w;
         m_size.cy = h;
+        INT diameter = 8;
+        BOOL upperOnly = m_hLiquidTheme && SUCCEEDED(GetThemeInt(m_hLiquidTheme, SPP_PLACESLIST, 0,
+                                                                  TMT_ROUNDCORNERWIDTH, &diameter));
+        HRGN outline = m_hLiquidTheme ? CreateRoundRectRgn(0, 0, w + 1, h + 1, Sc(diameter), Sc(diameter)) : NULL;
+        if (outline && upperOnly)
+        {
+            HRGN bottom = CreateRectRgn(0, Sc(diameter) / 2, w, h);
+            if (bottom)
+            {
+                CombineRgn(outline, outline, bottom, RGN_OR);
+                DeleteObject(bottom);
+            }
+        }
+        if (m_MenuOutline) DeleteObject(m_MenuOutline);
+        m_MenuOutline = IsCompositionActive() ? outline : NULL;
+        if (m_MenuOutline) outline = NULL;
+        if (!SetWindowRgn(outline, FALSE) && outline)
+            DeleteObject(outline);
 
         MONITORINFO mi;
         mi.cbSize = sizeof(mi);
@@ -2379,7 +2664,7 @@ public:
 
         m_AnimPhase = SM2A_NONE;
 
-        SetLayeredWindowAttributes(m_hWnd, 0, 0, LWA_ALPHA);
+        SetMenuOpacity(0);
         SetWindowPos(HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         PositionUserPic(x, y, 255);
         if (m_UserPic.IsWindow())
@@ -2391,7 +2676,7 @@ public:
 
         InvalidateRect(NULL, FALSE);
         UpdateWindow();
-        SetLayeredWindowAttributes(m_hWnd, 0, 255, LWA_ALPHA);
+        SetMenuOpacity(255);
         return S_OK;
     }
 
@@ -2493,7 +2778,7 @@ public:
         {
             int nType = m_Rows[i].nType;
             if (m_ViewAnim.bActive &&
-                (nType == SM2R_RECENT || nType == SM2R_TREE || nType == SM2R_RESULT ||
+                (nType == SM2R_DEFAULTCLIENT || nType == SM2R_RECENT || nType == SM2R_TREE || nType == SM2R_RESULT ||
                  nType == SM2R_ALLPROGRAMS || nType == SM2R_BACK))
                 continue;
             if (PtInRect(&m_Rows[i].rc, pt))
@@ -2543,6 +2828,10 @@ public:
         SM2ROW row = m_Rows[i];
         switch (row.nType)
         {
+            case SM2R_DEFAULTCLIENT:
+                ShellExecuteW(NULL, L"open", m_Clients[row.nData].executable, m_Clients[row.nData].arguments, NULL, SW_SHOWNORMAL);
+                Hide();
+                break;
             case SM2R_RECENT:
             case SM2R_RESULT:
                 SM2LaunchItem(row.pItem);
@@ -2583,10 +2872,11 @@ public:
                     Hide();
                 }
                 break;
+            case SM2R_LOCK:
             case SM2R_SHUTDOWN:
                 Hide();
                 FinishHide();
-                SM2DoShutdownCmd(m_hwndTray, SM2F_SHUTDOWN);
+                SM2DoShutdownCmd(m_hwndTray, row.nType == SM2R_LOCK ? SM2F_LOCK : SM2F_SHUTDOWN);
                 break;
             case SM2R_SHUTARROW:
                 ShowFlyout();
@@ -3016,7 +3306,7 @@ public:
                         SetBkMode(hdc, TRANSPARENT);
                         SetTextColor(hdc, SM2_CLR_CUE);
                         HGDIOBJ hOld = SelectObject(hdc, pThis->m_hFontCue);
-                        DrawTextW(hdc, SM2Str(IDS_SM2_SEARCH), -1, &rc,
+                        DrawTextW(hdc, SM2Str(pThis->m_hLiquidTheme ? IDS_SM2_STARTSEARCH : IDS_SM2_SEARCH), -1, &rc,
                                   DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
                         SelectObject(hdc, hOld);
                         ::ReleaseDC(hWnd, hdc);
@@ -3044,6 +3334,9 @@ public:
         lf.lfItalic = FALSE;
         lf.lfQuality = ANTIALIASED_QUALITY;
         m_hFont = CreateFontIndirectW(&lf);
+        lf.lfWeight = FW_BOLD;
+        m_hFontBold = CreateFontIndirectW(&lf);
+        lf.lfWeight = FW_NORMAL;
 
         lf.lfItalic = TRUE;
         m_hFontCue = CreateFontIndirectW(&lf);
@@ -3069,11 +3362,6 @@ public:
             SetWindowSubclass(m_hwndEdit, EditSubclassProc, 1, (DWORD_PTR)this);
         }
 
-#if 0
-        m_UserPic.m_iDpi = m_iDpi;
-        m_UserPic.Create(m_hWnd, CWindow::rcDefault, NULL);
-#endif
-
         SetTimer(SM2_TIMER_WARM, 2000, NULL);
         return 0;
     }
@@ -3082,6 +3370,8 @@ public:
     {
         KillTimer(SM2_TIMER_ANIM);
         KillTimer(SM2_TIMER_WARM);
+        if (m_MenuOutline) DeleteObject(m_MenuOutline);
+        m_MenuOutline = NULL;
         CloseFlyout();
         if (m_hwndEdit)
         {
@@ -3092,8 +3382,14 @@ public:
             m_UserPic.DestroyWindow();
         ClearViewAnim();
         if (m_hFont) { DeleteObject(m_hFont); m_hFont = NULL; }
+        if (m_hFontBold) { DeleteObject(m_hFontBold); m_hFontBold = NULL; }
         if (m_hFontCue) { DeleteObject(m_hFontCue); m_hFontCue = NULL; }
         if (m_hFontUser) { DeleteObject(m_hFontUser); m_hFontUser = NULL; }
+        for (size_t i = 0; i < _countof(m_Clients); ++i)
+        {
+            if (m_Clients[i].icon) DestroyIcon(m_Clients[i].icon);
+            m_Clients[i].icon = NULL;
+        }
         if (m_hSearchIcon) { DestroyIcon(m_hSearchIcon); m_hSearchIcon = NULL; }
         if (m_hLiquidTheme)
         {
@@ -3110,6 +3406,9 @@ public:
     LRESULT OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
     {
         RefreshLiquidMaterial();
+        ClearViewAnim();
+        if (IsWindowVisible())
+            PositionUserPic(m_ptFinal.x, m_ptFinal.y, 255);
         InvalidateRect(NULL, TRUE);
         return 0;
     }
@@ -3135,7 +3434,7 @@ public:
             BYTE alpha = (BYTE)(255.0 * e);
             int x = m_ptFinal.x + (int)(m_dxSlide * (1.0 - e));
             int y = m_ptFinal.y + (int)(m_dySlide * (1.0 - e));
-            SetLayeredWindowAttributes(m_hWnd, 0, alpha, LWA_ALPHA);
+            SetMenuOpacity(alpha);
             SetWindowPos(NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             PositionUserPic(x, y, alpha);
             if (t >= 1.0)
@@ -3360,7 +3659,7 @@ public:
     {
         HDC hdc = (HDC)wParam;
         if (!g_SM2EditBrush)
-            SM2SelectPalette();
+            SM2SelectPalette(m_hLiquidTheme);
         SetTextColor(hdc, SM2_CLR_LEFT_TEXT);
         SetBkColor(hdc, SM2_CLR_SEARCH_BG);
         return (LRESULT)g_SM2EditBrush;
@@ -3397,9 +3696,21 @@ public:
         return 0;
     }
 
+    LRESULT OnNcHitTest(UINT, WPARAM, LPARAM point, BOOL &handled)
+    {
+        POINT pt = { GET_X_LPARAM(point), GET_Y_LPARAM(point) };
+        ScreenToClient(&pt);
+        if (m_MenuOutline && !PtInRegion(m_MenuOutline, pt.x, pt.y))
+            return HTTRANSPARENT;
+        handled = FALSE;
+        return 0;
+    }
+
     BEGIN_MSG_MAP(CStartMenu2Wnd)
+        MESSAGE_HANDLER(WM_NCHITTEST, OnNcHitTest)
         MESSAGE_HANDLER(WM_CREATE, OnCreate)
         MESSAGE_HANDLER(WM_DESTROY, OnDestroy)
+        MESSAGE_HANDLER(WM_DWMCOMPOSITIONCHANGED, OnThemeChanged)
         MESSAGE_HANDLER(WM_THEMECHANGED, OnThemeChanged)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBkgnd)

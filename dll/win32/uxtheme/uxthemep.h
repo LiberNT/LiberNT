@@ -21,7 +21,7 @@
 #include <uxtheme.h>
 #include <uxundoc.h>
 #include <vfwmsgs.h>
-#include <tmschema.h>
+#include <vssym32.h>
 
 #define NTOS_MODE_USER
 #include <ndk/ntndk.h>
@@ -89,6 +89,7 @@ typedef struct _WND_DATA
     INT  SCROLL_TrackingPos;
     INT  SCROLL_TrackingVal;
     BOOL ScrollBarPainted[2];
+    BOOL CaptionMaximized;
 } WND_DATA, *PWND_DATA;
 
 /* The draw context stores data that are needed by the drawing operations in the non client area of the window */
@@ -102,6 +103,7 @@ typedef struct _DRAW_CONTEXT
     WINDOWINFO wi;
     BOOL Active; /* wi.dwWindowStatus isn't correct for mdi child windows */
     BOOL DarkMode;
+    BOOL CompositorButtons;
     HRGN hRgn;
     int CaptionHeight;
 
@@ -181,6 +183,7 @@ void UXTHEME_DestroyDialogBrush(HWND hwnd);
 HTHEME UXTHEME_OpenNcThemeData(HWND hWnd, LPCWSTR pszClassList, DWORD flags);
 void UXTHEME_ClearNonClientLiquidProperties(HWND hwnd);
 BOOL UXTHEME_HasStableDarkFrame(HWND hwnd);
+BOOL UXTHEME_UseBasicFrame(void);
 HTHEME GetNCCaptionTheme(HWND hWnd, DWORD style);
 HTHEME GetNCScrollbarTheme(HWND hWnd, DWORD style);
 

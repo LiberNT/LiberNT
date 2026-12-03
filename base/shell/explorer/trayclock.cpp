@@ -71,6 +71,7 @@ class CTrayClockWnd :
     DWORD LineSpacing;
     SIZE CurrentSize;
     BOOL m_bModern;
+    BOOL m_bTimeOnly;
     BOOL m_bHot;
     BOOL m_bPressed;
     BOOL m_bTracking;
@@ -187,6 +188,7 @@ CTrayClockWnd::CTrayClockWnd() :
         dwFlags(0),
         LineSpacing(0),
         m_bModern(FALSE),
+        m_bTimeOnly(FALSE),
         m_bHot(FALSE),
         m_bPressed(FALSE),
         m_bTracking(FALSE),
@@ -316,6 +318,13 @@ WORD CTrayClockWnd::GetMinimumSize(IN BOOL Horizontal, IN OUT PSIZE pSize)
 
     if (!LinesMeasured)
         return 0;
+
+    if (m_bTimeOnly)
+    {
+        pSize->cx = LineSizes[CLOCKWND_FORMAT_TIME].cx + 2 * ShellScaleForDpi(6);
+        pSize->cy = LineSizes[CLOCKWND_FORMAT_TIME].cy + 2 * TRAY_CLOCK_WND_SPACING_Y;
+        return 1;
+    }
 
     /* Prevents the date from being cut off when the day of the week is shorter than the date. */
     if (VisibleLines > 1 && g_TaskbarSettings.bPreferDate)
@@ -599,7 +608,7 @@ LRESULT CTrayClockWnd::OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     if (hDC == NULL)
         return FALSE;
 
-    if (m_bModern && LinesMeasured)
+    if (m_bModern && !m_bTimeOnly && LinesMeasured)
     {
         PaintModern(hDC);
         if (wParam == 0)
@@ -610,6 +619,8 @@ LRESULT CTrayClockWnd::OnPaint(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     if (LinesMeasured &&
         GetClientRect(&rcClient))
     {
+        if (m_bTimeOnly)
+            DrawBackground(hDC);
         iPrevBkMode = SetBkMode(hDC, TRANSPARENT);
 
         if (!IsAppThemed())
@@ -771,7 +782,7 @@ LRESULT CTrayClockWnd::OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam
 {
     HDC hdc = (HDC) wParam;
 
-    if (m_bModern)
+    if (m_bModern && !m_bTimeOnly)
         return TRUE;
 
     if (!IsAppThemed())
@@ -810,10 +821,14 @@ LRESULT CTrayClockWnd::OnGetMinimumSize(UINT uMsg, WPARAM wParam, LPARAM lParam,
 {
     BOOL bModern = ((INT)wParam == TNWM_MINSIZE_MODERN);
 
+    BOOL glyphOnly = TRUE;
+    COLORREF material;
+    BOOL timeOnly = bModern && ShellGetTaskbarMaterial(&material, NULL, &glyphOnly) && !glyphOnly;
     IsHorizontal = (wParam != 0);
-    if (bModern != m_bModern)
+    if (bModern != m_bModern || timeOnly != m_bTimeOnly)
     {
         m_bModern = bModern;
+        m_bTimeOnly = timeOnly;
         UpdateTooltip();
         InvalidateRect(NULL, TRUE);
     }

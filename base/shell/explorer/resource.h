@@ -238,6 +238,15 @@
 #define IDS_SM2_RENAME_FAILED              851
 #define IDS_SM2_REMOVE                     852
 #define IDS_SM2_SEARCH                     853
+#define IDS_SM2_RECENT                     854
+#define IDS_SM2_NETWORK                    855
+#define IDS_SM2_CONNECT                    856
+#define IDS_SM2_PANEL                      857
+#define IDS_SM2_DEFAULTS                   858
+#define IDS_SM2_HELP                       859
+#define IDS_SM2_STARTSEARCH                860
+#define IDS_SM2_EMAIL                      861
+#define IDS_SM2_INTERNET                   862
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

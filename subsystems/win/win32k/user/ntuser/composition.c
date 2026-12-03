@@ -469,7 +469,7 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
         Window->BackdropNcExtendBottom = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendBottom);
     }
 
-    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
+    if ((Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_AERO_GLASS)) ||
         (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION))
     {
         IntCompositionReadCaptionButtons(Wnd, Window);
@@ -486,7 +486,7 @@ BOOLEAN
 IntCompositionIsFrameAtom(_In_ ATOM Atom)
 {
     return Atom != 0 &&
-           (Atom == AtomDwmFrameAlpha ||
+           (Atom == AtomDwmAeroGlass || Atom == AtomDwmFrameAlpha ||
             Atom == AtomDwmSheetOfGlass ||
             Atom == AtomDwmDarkMode ||
             Atom == AtomDwmSystemBackdropType ||
@@ -518,7 +518,7 @@ IntCompositionIsFrameAtom(_In_ ATOM Atom)
 }
 
 static ULONG
-IntCompositionCornerRadius(_In_ PWND Wnd)
+IntCompositionCornerRadius(_In_ PWND Wnd, ULONG_PTR AeroGlass)
 {
     ULONG_PTR Radius = (ULONG_PTR)UserGetProp(Wnd, AtomDwmCornerRadius, FALSE);
     ULONG_PTR Preference = DWM_CORNER_DEFAULT;
@@ -552,7 +552,7 @@ IntCompositionCornerRadius(_In_ PWND Wnd)
             if (Wnd->fnid == FNID_MENU)
                 return 0;
             return (Wnd->style & WS_CAPTION) == WS_CAPTION && !ClassicFrame ?
-                   DWM_CORNER_RADIUS_96 * Dpi / 96 : 0;
+                   (AeroGlass && AeroGlass <= 33 ? (ULONG)AeroGlass - 1 : DWM_CORNER_RADIUS_96) * Dpi / 96 : 0;
     }
 }
 
@@ -4229,7 +4229,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         RtlZeroMemory(g_DwmFrameWindows[count].CaptionButtons,
                       sizeof(g_DwmFrameWindows[count].CaptionButtons));
         g_DwmFrameWindows[count].CaptionState = 0;
-        g_DwmFrameWindows[count].CornerRadius = IntCompositionCornerRadius(w);
+        ULONG_PTR AeroGlass = AtomDwmAeroGlass ? (ULONG_PTR)UserGetProp(w, AtomDwmAeroGlass, FALSE) : 0;
+        g_DwmFrameWindows[count].CornerRadius = IntCompositionCornerRadius(w, AeroGlass);
         {
             const RECTL *Client = Held ? &e->Redirect.rcFrontClient : &e->Redirect.rcClient;
             RECTL LiveClient;
@@ -4254,6 +4255,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             g_DwmFrameWindows[count].ClientY = Client->top;
             g_DwmFrameWindows[count].ClientWidth = Client->right - Client->left;
             g_DwmFrameWindows[count].ClientHeight = Client->bottom - Client->top;
+        }
+        g_DwmFrameWindows[count].MenuBarHeight = 0;
+        if (AeroGlass && w->IDMenu && !(w->style & (WS_CHILD | WS_MINIMIZE)))
+        {
+            PMENU Menu = UserGetMenuObject(UlongToHandle(w->IDMenu));
+            if (Menu)
+                g_DwmFrameWindows[count].MenuBarHeight = min((LONG)Menu->cyMenu, g_DwmFrameWindows[count].ClientY);
         }
         g_DwmFrameWindows[count].ResizeBorderLeft = 0;
         g_DwmFrameWindows[count].ResizeBorderRight = 0;
@@ -4325,7 +4333,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             PDWM_WIN Frame = &g_DwmFrameWindows[count];
             SIZE Border;
 
-            if (Frame->ClientY != 0 ||
+            if (AeroGlass || Frame->ClientY != 0 ||
                 (IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID))
             {
                 Frame->ChromeFlags |= DWM_CHROME_KEEP_RESIZE_BORDERS;
@@ -4553,6 +4561,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 {
                     g_DwmFrameWindows[count].ContentBackdrop =
                         UserGetProp(w, AtomDwmContentBackdrop, FALSE) != NULL;
+                }
+                if (AeroGlass && !ExplicitPublic && !g_DwmFrameWindows[count].ContentBackdrop)
+                {
+                    g_DwmFrameWindows[count].LayerFlags |= DWM_WINDOW_AERO_GLASS;
+                    if (RegionValue == DWM_BACKDROP_REGION_NONCLIENT &&
+                        !(g_DwmFrameWindows[count].LayerFlags & DWM_WINDOW_ACTIVE))
+                        g_DwmFrameWindows[count].BackdropOpacity = g_DwmFrameWindows[count].BackdropOpacity * 2 / 5;
                 }
                 g_DwmFrameWindows[count].BackdropNcExtend =
                     IntCompositionFrameExtent(w, AtomDwmBackdropNcExtend);

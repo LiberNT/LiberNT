@@ -60,7 +60,9 @@ HTHEME WINAPI OpenThemeDataFromFile(HTHEMEFILE theme_file, HWND hwnd,
     if (flags & ~OTD_NONCLIENT)
         FIXME("unhandled flags: %#lx\n", flags & ~OTD_NONCLIENT);
 
-    theme = MSSTYLES_OpenThemeClassFromFile(theme_file, NULL, class_list, dpi);
+    theme = MSSTYLES_OpenThemeClassFromFile(theme_file,
+            !lstrcmpiW(class_list, L"Window") && UXTHEME_UseBasicFrame() ? L"Basic" : NULL,
+            class_list, dpi);
     SetLastError(theme ? ERROR_SUCCESS : E_PROP_ID_UNSUPPORTED);
     return theme;
 }

@@ -1,0 +1,27 @@
+#define LIBERNT_VISTA_STYLE
+#define REACTOS_STR_FILE_DESCRIPTION "Vista Aero visual style"
+#define REACTOS_STR_INTERNAL_NAME "Vista"
+#define REACTOS_STR_ORIGINAL_FILENAME "Vista.msstyles"
+#include "../Win8/win8.msstyles/win8.rc"
+#include "vista-art.rcinc"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+STRINGTABLE
+{
+    1000, "Vista Aero"
+    2000, "Vista Aero"
+    3000, "Normal"
+    3001, "Large Fonts"
+    3002, "Extra Large Fonts"
+    4000, "Normal"
+    4001, "Large Fonts"
+    4002, "Extra Large Fonts"
+    5000, "Vista Aero"
+    5001, "Glass window frames, taskbar and Start menu"
+    5002, "LiberNT"
+    5003, "VistaThemePlasma contributors, native port by LiberNT"
+    5004, "See artwork credits in the Vista theme directory"
+    5005, "https://github.com/aeroshell-desktop/vistathemeplasma"
+    5006, "1.0"
+    5007, "Native port of the VistaThemePlasma shell artwork"
+}

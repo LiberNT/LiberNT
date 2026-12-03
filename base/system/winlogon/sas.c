@@ -2402,6 +2402,7 @@ SASWindowProc(
             if ((ULONG)wParam == Session->DwmGeneration && Session->DwmProcess != NULL)
             {
                 StopDesktopCompositorWatch(Session);
+                PostMessageW(HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0);
                 /* TODO: INFO_NEEDED: the Windows limit on repeated compositor restarts */
                 if (Session->LogonState != STATE_LOGGED_OFF &&
                     Session->LogonState != STATE_LOGGED_OFF_SAS)

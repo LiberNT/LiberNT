@@ -116,10 +116,14 @@ DwmNotificationWindowProc(HWND Window, UINT Message, WPARAM WParam,
             PostQuitMessage(0);
             return 0;
 
+        case WM_THEMECHANGED:
+            DwmInvalidateCaptionTheme();
+            DwmSignalComposition();
+            return 0;
+
         case WM_DISPLAYCHANGE:
         case WM_SETTINGCHANGE:
         case WM_SYSCOLORCHANGE:
-        case WM_THEMECHANGED:
         case WM_DWMCOMPOSITIONCHANGED:
             DwmSignalComposition();
             return 0;

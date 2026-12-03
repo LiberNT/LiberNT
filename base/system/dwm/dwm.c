@@ -908,6 +908,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         return;
     }
 
+    PostMessageW(HWND_BROADCAST, WM_DWMCOMPOSITIONCHANGED, 0, 0);
     DwmCreateSessionShutdownEvent();
 
     InitializeResult = DwmGpuComposeInitialize(g_W, g_H);

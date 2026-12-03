@@ -28,6 +28,7 @@
 /* INCLUDES ******************************************************************/
 
 #include <user32.h>
+#include <libernt/dwmframe.h>
 
 #ifndef WOW64_I386_RUNTIME
 static const WCHAR PrivatePropPrefixW[] = L"ReactOS.Dwm.";
@@ -35,7 +36,8 @@ static const WCHAR PrivatePropPrefixW[] = L"ReactOS.Dwm.";
 static BOOLEAN
 IsPrivatePropNameW(LPCWSTR Name)
 {
-    return !wcsncmp(Name, PrivatePropPrefixW, _countof(PrivatePropPrefixW) - 1);
+    return !wcsncmp(Name, PrivatePropPrefixW, _countof(PrivatePropPrefixW) - 1) ||
+           !lstrcmpiW(Name, DWM_PROP_AERO_GLASS);
 }
 #endif
 

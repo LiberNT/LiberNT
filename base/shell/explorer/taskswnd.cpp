@@ -667,6 +667,7 @@ class CTaskSwitchWnd :
     PTASK_ITEM m_TaskItems;
     PTASK_ITEM m_ActiveTaskItem;
     BOOL m_bMaterial;
+    BOOL m_bGlyphOnly;
     COLORREF m_crMaterial;
     INT m_cyTaskRow;
     INT m_HoverIndex;
@@ -712,6 +713,7 @@ public:
         m_TaskItems(NULL),
         m_ActiveTaskItem(NULL),
         m_bMaterial(FALSE),
+        m_bGlyphOnly(TRUE),
         m_crMaterial(0),
         m_cyTaskRow(0),
         m_HoverIndex(-1),
@@ -2068,12 +2070,12 @@ public:
 
     BOOL IsModernTaskbar()
     {
-        return m_bMaterial;
+        return m_bMaterial && m_bGlyphOnly;
     }
 
     BOOL UseSmallTaskIcons()
     {
-        return g_TaskbarSettings.bSmallIcons && !IsModernTaskbar();
+        return m_bMaterial ? !m_bGlyphOnly : g_TaskbarSettings.bSmallIcons;
     }
 
     VOID ApplyTaskRowHeight()
@@ -2090,7 +2092,7 @@ public:
         /* TB_SETBITMAPSIZE is also the way back from the synthetic modern
            row height: it makes the toolbar recalculate its natural metrics. */
         m_TaskBar.SendMessageW(TB_SETBITMAPSIZE, 0, MAKELPARAM(cxIcon, cyIcon));
-        if (!IsModernTaskbar() || !m_Tray->IsHorizontal())
+        if (!m_bMaterial || !m_Tray->IsHorizontal())
             return;
 
         dwSize = (DWORD)m_TaskBar.SendMessageW(TB_GETBUTTONSIZE, 0, 0);
@@ -3210,7 +3212,7 @@ public:
             m_Theme = OpenThemeData(m_hWnd, L"TaskBand");
         else
             m_Theme = NULL;
-        m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
+        m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow, &m_bGlyphOnly);
         m_HoverIndex = -1;
         TaskPreview_Hide();
 
@@ -3232,7 +3234,7 @@ public:
             return FALSE;
 
         SetWindowTheme(m_TaskBar.m_hWnd, m_Tray->IsHorizontal() ? L"TaskBand" : L"TaskBandVert", NULL);
-        m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
+        m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow, &m_bGlyphOnly);
 
         m_ImageList = ImageList_Create(GetSystemMetrics(UseSmallTaskIcons() ? SM_CXSMICON : SM_CXICON),
                                        GetSystemMetrics(UseSmallTaskIcons() ? SM_CYSMICON : SM_CYICON),
@@ -4296,11 +4298,52 @@ public:
             DrawWin7TaskButton(&cd, TaskItem);
     }
 
+    LRESULT DrawVistaTaskButton(NMTBCUSTOMDRAW *draw)
+    {
+        HTHEME toolbar = GetWindowTheme(m_TaskBar);
+        WCHAR title[MAX_PATH] = {};
+        TBBUTTONINFOW info = { sizeof(info) };
+        info.dwMask = TBIF_TEXT | TBIF_IMAGE | TBIF_STATE;
+        info.pszText = title;
+        info.cchText = _countof(title);
+        if (!toolbar || m_TaskBar.SendMessageW(TB_GETBUTTONINFOW, draw->nmcd.dwItemSpec, (LPARAM)&info) < 0)
+            return CDRF_DODEFAULT;
+        RECT rc = draw->nmcd.rc;
+        UINT flags = draw->nmcd.uItemState;
+        bool active = !!((info.fsState & TBSTATE_CHECKED) || (flags & CDIS_CHECKED));
+        bool hot = !!(flags & CDIS_HOT);
+        int state = active ? (hot ? TS_HOTCHECKED : TS_CHECKED) : (hot ? TS_HOT : TS_NORMAL);
+        if (flags & CDIS_SELECTED)
+            state = TS_PRESSED;
+        HDC dc = draw->nmcd.hdc;
+        DrawThemeBackground(toolbar, dc, TP_BUTTON, state, &rc, NULL);
+        int cx = 0, cy = 0;
+        ImageList_GetIconSize(m_ImageList, &cx, &cy);
+        int left = rc.left + ShellScaleForDpi(10) + (active ? 1 : 0);
+        int saved = SaveDC(dc);
+        IntersectClipRect(dc, rc.left, rc.top, rc.right, rc.bottom);
+        if (info.iImage >= 0)
+            ImageList_Draw(m_ImageList, info.iImage, dc, left,
+                           (rc.top + rc.bottom - cy) / 2 + (active ? 1 : 0), ILD_TRANSPARENT);
+        rc.left = left + cx + ShellScaleForDpi(4);
+        rc.right -= ShellScaleForDpi(4);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        HFONT font = (HFONT)m_TaskBar.SendMessageW(WM_GETFONT, 0, 0);
+        if (font) SelectObject(dc, font);
+        DrawTextW(dc, title, -1, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        RestoreDC(dc, saved);
+        return CDRF_SKIPDEFAULT;
+    }
+
     LRESULT HandleItemPaint(IN OUT NMTBCUSTOMDRAW *nmtbcd)
     {
         LRESULT Ret = CDRF_DODEFAULT;
         PTASK_GROUP TaskGroup;
         PTASK_ITEM TaskItem;
+
+        if (m_bMaterial && !m_bGlyphOnly && !(nmtbcd->nmcd.uItemState & CDIS_MARKED))
+            return DrawVistaTaskButton(nmtbcd);
 
         TaskItem = FindTaskItemByIndex((INT) nmtbcd->nmcd.dwItemSpec);
         TaskGroup = FindTaskGroupByIndex((INT) nmtbcd->nmcd.dwItemSpec);
@@ -4879,7 +4922,7 @@ public:
     HRESULT Initialize(IN HWND hWndParent, IN OUT ITrayWindow *tray)
     {
         m_Tray = tray;
-        m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow);
+        m_bMaterial = ShellGetTaskbarMaterial(&m_crMaterial, &m_cyTaskRow, &m_bGlyphOnly);
         m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
         Create(hWndParent, 0, szRunningApps, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_TABSTOP);
         if (!m_hWnd)

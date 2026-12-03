@@ -145,7 +145,8 @@ set(dir_startmenu_accessibility "${dir_startmenu_accessories}/Accessibility")
 set(dir_startmenu_comms         "${dir_startmenu_accessories}/Communications")
 set(dir_startmenu_entertainment "${dir_startmenu_accessories}/Entertainment")
 set(dir_startmenu_systemtools   "${dir_startmenu_accessories}/System Tools")
-set(dir_quicklaunch             "reactos/system32/config/systemprofile/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch")
+set(quicklaunch_subdir "AppData/Roaming/Microsoft/Internet Explorer/Quick Launch")
+set(quicklaunch_dirs "reactos/system32/config/systemprofile/${quicklaunch_subdir}" "Users/Default/${quicklaunch_subdir}")
 
 cmdenvvar(envvar_systemdrive "SystemDrive" TRUE)
 cmdenvvar(envvar_archdir     "PROCESSOR_ARCHITECTURE:x86=I386" TRUE)
@@ -167,11 +168,11 @@ add_livecd_shortcut("Read Me"
 add_livecd_shortcut("LiberNT Explorer"
     "shell:windows\\explorer.exe" ICON_INDEX 1
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_programs}" "${dir_quicklaunch}")
+    DESTINATION "${dir_startmenu_programs}" ${quicklaunch_dirs})
 add_livecd_shortcut("Terminal"
     "shell:system\\terminal.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_accessories}" "${dir_quicklaunch}")
+    DESTINATION "${dir_startmenu_accessories}" ${quicklaunch_dirs})
 add_livecd_shortcut("Command Prompt"
     "shell:system\\cmd.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
@@ -232,7 +233,7 @@ add_livecd_shortcut("Task Manager 11"
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("LntGet"
     "shell:system\\lntget.exe" ICON_INDEX 0 CMDLINE_ARGS "gui"
-    DESTINATION "${dir_startmenu_programs}" "${dir_quicklaunch}")
+    DESTINATION "${dir_startmenu_programs}" ${quicklaunch_dirs})
 add_livecd_shortcut("LiberNT Driver Installer"
     "shell:system\\lntdrv.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")

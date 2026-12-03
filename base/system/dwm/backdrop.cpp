@@ -232,6 +232,8 @@ MaterialBounds(const DWM_WIN *Window, const DWM_GPU_WINDOW_GEOMETRY *Geometry,
     LONG BorderR = max(Window->ResizeBorderRight, 0L);
     LONG BorderB = max(Window->ResizeBorderBottom, 0L);
 
+    if (Window->LayerFlags & DWM_WINDOW_AERO_GLASS)
+        BorderL = BorderR = BorderB = 0;
     if (DwmGpuAnimationScales(Window))
     {
         BorderL = (LONG)DwmGpuScaleWindowEdge(BorderL, Window->cx, Geometry->Width);
@@ -478,7 +480,8 @@ DwmBackdropRenderWindow(const DWM_WIN *Window, const RECTL *BlurRects,
         FLOAT CapW = max(1.0f, (FLOAT)(Blur.Bounds.right - Blur.Bounds.left));
         FLOAT CapH = max(1.0f, (FLOAT)(Blur.Bounds.bottom - Blur.Bounds.top));
         FLOAT TintAlpha = min(Window->BackdropOpacity, 255u) / 255.0f;
-        Data.Extra[1] = (100.0f + DWM_MATERIAL_SATURATION) / 100.0f;
+        if (!(Window->LayerFlags & DWM_WINDOW_AERO_GLASS))
+            Data.Extra[1] = (100.0f + DWM_MATERIAL_SATURATION) / 100.0f;
         Data.CaptureRect[0] = (FLOAT)Blur.Bounds.left;
         Data.CaptureRect[1] = (FLOAT)Blur.Bounds.top;
         Data.CaptureRect[2] = 1.0f / CapW;

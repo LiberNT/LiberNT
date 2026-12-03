@@ -50,6 +50,8 @@ HRESULT CISFBand::CreateSimpleToolbar(HWND hWndParent)
 {
     // Create the toolbar.
     DWORD style = WS_CHILD | TBSTYLE_FLAT | TBSTYLE_LIST | CCS_NORESIZE | CCS_NODIVIDER;
+    if (m_QLaunch)
+        style = (style & ~TBSTYLE_LIST) | TBSTYLE_TRANSPARENT | TBSTYLE_TOOLTIPS;
     HWND hwndToolbar = ::CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL, style, 0, 0, 0, 0,
                                          hWndParent, NULL, 0, NULL);
     if (!hwndToolbar)
@@ -58,6 +60,12 @@ HRESULT CISFBand::CreateSimpleToolbar(HWND hWndParent)
     SubclassWindow(hwndToolbar);
     ATLASSERT(m_hWnd);
 
+    if (m_QLaunch)
+    {
+        SetWindowTheme(m_hWnd, L"", L"");
+        int cell = MulDiv(24, GetDpiForWindow(m_hWnd), 96);
+        SendMessage(TB_SETBUTTONWIDTH, 0, MAKELPARAM(cell, cell));
+    }
     ShowHideText(m_bShowText);
     if (!m_bNoIcons)
         SetImageListIconSize(m_bSmallIcon);
@@ -74,10 +82,13 @@ HRESULT CISFBand::RefreshToolbar()
 HRESULT CISFBand::AddToolbarButtons()
 {
     CComPtr<IEnumIDList> pEnum;
-    HRESULT hr = m_pISF->EnumObjects(0, SHCONTF_FOLDERS | SHCONTF_NONFOLDERS, &pEnum);
+    DWORD flags = m_QLaunch ? SHCONTF_NONFOLDERS : SHCONTF_FOLDERS | SHCONTF_NONFOLDERS;
+    HRESULT hr = m_pISF->EnumObjects(0, flags, &pEnum);
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
+    if (!pEnum)
+        return BandInfoChanged();
     LPITEMIDLIST pidl;
     for (INT iItem = 0; pEnum->Next(1, &pidl, NULL) == S_OK; ++iItem)
     {
@@ -90,7 +101,11 @@ HRESULT CISFBand::AddToolbarButtons()
         else
             StrRetToBufW(&strret, pidl, szText, _countof(szText));
 
-        INT iImage = SHMapPIDLToSystemImageListIndex(m_pISF, pidl, NULL);
+        INT iImage = 0;
+        if (m_QLaunch)
+            PidlToSicIndex(m_pISF, pidl, FALSE, 0, &iImage);
+        else
+            iImage = SHMapPIDLToSystemImageListIndex(m_pISF, pidl, NULL);
         TBBUTTON tb = { iImage, iItem, TBSTATE_ENABLED, BTNS_AUTOSIZE, { 0 },
                         (DWORD_PTR)pidl, (INT_PTR)szText };
         SendMessage(TB_INSERTBUTTONW, iItem, (LPARAM)&tb);
@@ -167,7 +182,8 @@ HRESULT CISFBand::ShowHideText(_In_ BOOL bShow)
 {
     // NOTE: TBSTYLE_EX_MIXEDBUTTONS hides non-BTNS_SHOWTEXT buttons' text.
     m_bShowText = bShow;
-    SendMessage(TB_SETEXTENDEDSTYLE, 0, (bShow ? 0 : TBSTYLE_EX_MIXEDBUTTONS));
+    if (IsWindow())
+        SendMessage(TB_SETEXTENDEDSTYLE, 0, (bShow ? 0 : TBSTYLE_EX_MIXEDBUTTONS));
     return S_OK;
 }
 
@@ -356,7 +372,7 @@ STDMETHODIMP CISFBand::GetBandInfo(IN DWORD dwBandID, IN DWORD dwViewMode, IN OU
             pdbi->dwModeFlags = DBIMF_NORMAL | DBIMF_VARIABLEHEIGHT | DBIMF_USECHEVRON | DBIMF_NOMARGINS | DBIMF_BKCOLOR;
             if (m_QLaunch)
             {
-                pdbi->dwModeFlags |= DBIMF_ADDTOFRONT;
+                pdbi->dwModeFlags |= DBIMF_ADDTOFRONT | DBIMF_NOGRIPPER;
             }
         }
         if (pdbi->dwMask & DBIM_BKCOLOR)

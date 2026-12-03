@@ -557,7 +557,9 @@ CCabinetWindow::PaintBackground(HDC dc)
         clip = client;
     {
         RECT glass = { 0, 0, client.right, TabStripHeight() };
-        FillRect(dc, &glass, ClientCaption() ? (HBRUSH)GetStockObject(BLACK_BRUSH) : GetSysColorBrush(COLOR_3DFACE));
+        SetDCBrushColor(dc, ClientCaption() ? RGB(0, 0, 0) :
+                        (palette.Frame != CLR_INVALID ? palette.Frame : GetSysColor(COLOR_3DFACE)));
+        FillRect(dc, &glass, (HBRUSH)GetStockObject(DC_BRUSH));
     }
     bands[0] = { TabStripHeight(), AddressBottom() - 1, palette.Band };
     bands[1] = { AddressBottom() - 1, AddressBottom(), palette.BandBottom };

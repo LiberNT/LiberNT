@@ -1,0 +1,43 @@
+Vista Aero for LiberNT uses the shell artwork from VistaThemePlasma.
+Source: https://github.com/aeroshell-desktop/vistathemeplasma
+Revision: 3d0f52a022ca94eae166ea24896758bdceeee326
+
+SMOD provides the frame, caption-button states and reflection. VistaStart
+provides the menu, search field, avatar frame, fallback account picture,
+orb and footer controls. VistaTasks provides the task buttons. The panel
+uses AngelBruni's panel texture, and ThePhantom is credited upstream for
+the task-item textures and power glyphs. The upstream project credits
+AeroThemePlasma and its contributors. Its repository license is AGPL-3.0.
+Its artwork notice reserves Microsoft rights. Microsoft Windows is a
+registered trademark of Microsoft Corporation. The LiberNT native port
+does not relicense upstream artwork.
+
+The maximized Aero caption uses the SMOD reflection on an opaque surface.
+Its base color and reflection range were checked against this Vista capture:
+https://bugzilla.mozilla.org/show_bug.cgi?id=546259#c19
+
+The Basic frame and caption buttons are 96 DPI renderings of the legacy
+WINDOW parts from the Windows visual style API. render_basic.py checks
+the active caption against the Vista SP2 screenshot below and uses the
+normal close button from that capture. The other button states come from
+the active Windows style. Windows artwork belongs to Microsoft.
+
+About Windows 6.0.6002 (SP2) (Ultimate) (DE), Wikimedia Commons:
+https://commons.wikimedia.org/wiki/File:About_Windows_6.0.6002_(SP2)_(Ultimate)_(DE).png
+
+Command buttons and list headers use the gtk-2.0 artwork from
+https://github.com/B00merang-Project/Windows-Vista at
+719b12bdb6f6dd352f7ca26ac2fd78ddc10efb8c. The project's GNU GPL v3
+license is included in UPSTREAM-LICENSES.txt.
+
+bitmaps.zip contains native DIB sheets derived from those resources.
+To reproduce the Basic sheets, download the original PNG above and run
+the following on a 96 DPI Windows desktop with matching legacy WINDOW
+parts, using Python and Pillow:
+python render_basic.py /path/to/original.png basic-art
+
+To rebuild the archive with Pillow and rsvg-convert, run:
+python glass.py /path/to/vistathemeplasma basic-art /path/to/Windows-Vista/gtk-2.0 bitmaps.zip
+
+Normal OS builds are offline and use Python's
+standard library to unpack the checked-in sheets.

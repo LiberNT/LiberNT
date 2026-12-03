@@ -54,6 +54,7 @@ ATOM AtomDwmSheetOfGlass;
 ATOM AtomDwmCornerRadius;
 ATOM AtomDwmCornerPreference;
 ATOM AtomDwmThemedFrame;
+ATOM AtomDwmAeroGlass;
 ATOM AtomDwmNcRenderingPolicy;
 ATOM AtomDwmNcRtlLayout;
 ATOM AtomDwmBorderColor;
@@ -159,6 +160,7 @@ static const PCWSTR PrivatePropertyNames[] =
     DWM_PROP_CORNER_RADIUS,
     DWM_PROP_WINDOW_CORNER_PREFERENCE,
     DWM_PROP_THEMED_FRAME,
+    DWM_PROP_AERO_GLASS,
     DWM_PROP_TRANSITION,
     DWM_PROP_TRANSITION_FROM_LT,
     DWM_PROP_TRANSITION_FROM_RB,
@@ -249,6 +251,7 @@ InitUserAtoms(VOID)
     AtomDwmCornerRadius = IntAddUserPropertyAtom(DWM_PROP_CORNER_RADIUS);
     AtomDwmCornerPreference = IntAddUserPropertyAtom(DWM_PROP_WINDOW_CORNER_PREFERENCE);
     AtomDwmThemedFrame = IntAddUserPropertyAtom(DWM_PROP_THEMED_FRAME);
+    AtomDwmAeroGlass = IntAddUserPropertyAtom(DWM_PROP_AERO_GLASS);
     AtomDwmNcRenderingPolicy = IntAddUserPropertyAtom(DWM_PROP_NC_RENDERING_POLICY);
     AtomDwmNcRtlLayout = IntAddUserPropertyAtom(DWM_PROP_NC_RTL_LAYOUT);
     AtomDwmBorderColor = IntAddUserPropertyAtom(DWM_PROP_BORDER_COLOR);

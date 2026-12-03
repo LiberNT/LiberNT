@@ -223,6 +223,7 @@ HRESULT CDECL MilCompositionEngine_CreateCursorController(
     ULONGLONG Identifier,
     IDwmCursorController **Controller);
 HRESULT CDECL MilCompositionEngine_GetComposedEventId(UINT *EventId);
+void CDECL DwmInvalidateCaptionTheme(void);
 HRESULT CDECL MilCompositionEngine_Initialize(
     INT Flags,
     HMIL_CONNECTION **Connection);

@@ -247,4 +247,13 @@ BEGIN
     IDS_SM2_RENAME_FAILED "項目の名前を変更できませんでした。"
     IDS_SM2_REMOVE "一覧から削除"
     IDS_SM2_SEARCH "プログラムとファイルの検索"
+    IDS_SM2_RECENT "最近使った項目"
+    IDS_SM2_NETWORK "ネットワーク"
+    IDS_SM2_CONNECT "接続先"
+    IDS_SM2_PANEL "コントロール パネル"
+    IDS_SM2_DEFAULTS "既定のプログラム"
+    IDS_SM2_HELP "ヘルプとサポート"
+    IDS_SM2_EMAIL "電子メール"
+    IDS_SM2_INTERNET "インターネット"
+    IDS_SM2_STARTSEARCH "検索の開始..."
 END

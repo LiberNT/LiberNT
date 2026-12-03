@@ -69,6 +69,14 @@ typedef struct _DWM_BACKDROP_CUSTOM_SLOT
     ULONG Flags;
 } DWM_BACKDROP_CUSTOM_SLOT;
 
+static inline ULONG
+DwmGpuMaterialBlurRadius(const DWM_WIN *Window)
+{
+    if (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER)
+        return 0;
+    return (Window->LayerFlags & DWM_WINDOW_AERO_GLASS) ? 12u : DWM_GPU_MATERIAL_BLUR_RADIUS;
+}
+
 static inline BOOL
 DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
 {
@@ -78,7 +86,7 @@ DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
         return FALSE;
     if (Window->BaseUpdateId == 0 || (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION))
         return TRUE;
-    if (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY))
+    if (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY | DWM_WINDOW_AERO_GLASS))
         return TRUE;
     if (Window->BlurFlags & DWM_BLUR_ENABLE)
         return TRUE;
@@ -155,7 +163,7 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
     Plan->Policy = DwmBackdropPolicyFullBlur;
     Plan->Source = DwmBackdropSourceLowerScene;
     Plan->Effect = DwmBackdropEffectGaussianAcrylic;
-    Plan->BlurRadius = DWM_GPU_MATERIAL_BLUR_RADIUS;
+    Plan->BlurRadius = DwmGpuMaterialBlurRadius(Window);
 }
 
 static inline BOOL

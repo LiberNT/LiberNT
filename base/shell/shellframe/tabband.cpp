@@ -11,6 +11,7 @@
 #include <shellapi.h>
 #include <strsafe.h>
 #include <uxtheme.h>
+#include <vssym32.h>
 #include <commoncontrols.h>
 #include <libernt/dwmframe.h>
 
@@ -31,6 +32,21 @@ IsDarkColor(COLORREF color)
     return GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114 < 128000;
 }
 
+COLORREF
+BasicFrameColor()
+{
+    HTHEME theme = OpenThemeData(NULL, L"Window");
+    COLORREF color = CLR_INVALID;
+    BOOL composited;
+    if (theme)
+    {
+        if (SUCCEEDED(GetThemeBool(theme, WP_CAPTION, FS_ACTIVE, TMT_COMPOSITED, &composited)) && !composited)
+            GetThemeColor(theme, WP_CAPTION, FS_ACTIVE, TMT_FILLCOLORHINT, &color);
+        CloseThemeData(theme);
+    }
+    return color;
+}
+
 void
 GetBandPalette(BandPalette *palette)
 {
@@ -38,6 +54,7 @@ GetBandPalette(BandPalette *palette)
     COLORREF base = RGB(0xF3, 0xF3, 0xF3), black = RGB(0, 0, 0);
     HIGHCONTRASTW contrast = { sizeof(contrast) };
 
+    palette->Frame = CLR_INVALID;
     palette->Window = window;
     palette->Band = BlendColor(window, text, 7);
     palette->BandShade = BlendColor(palette->Band, RGB(0, 0, 0), 14);
@@ -57,7 +74,11 @@ GetBandPalette(BandPalette *palette)
         (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
          (contrast.dwFlags & HCF_HIGHCONTRASTON)))
         return;
-    palette->Band = palette->BandShade = palette->Command = palette->CommandBottom = palette->Body = base;
+    palette->Body = base;
+    palette->Frame = BasicFrameColor();
+    if (palette->Frame != CLR_INVALID)
+        base = palette->Frame;
+    palette->Band = palette->BandShade = palette->Command = palette->CommandBottom = base;
     palette->BandLine = palette->BandBottom = BlendColor(base, black, 0x14);
     palette->Box = BlendColor(base, RGB(255, 255, 255), 0xB3);
     palette->PanelLine = BlendColor(base, black, 0x0F);
@@ -448,7 +469,8 @@ TabBand::Paint(HDC dc)
     }
     if (!composed)
     {
-        COLORREF face = opaque ? m_Background : GetSysColor(COLOR_3DFACE);
+        COLORREF face = opaque ? m_Background : palette.Frame;
+        if (face == CLR_INVALID) face = GetSysColor(COLOR_3DFACE);
         ULONG pixel = 0xFF000000 | (GetRValue(face) << 16) | (GetGValue(face) << 8) | GetBValue(face);
 
         for (int i = 0; i < width * height; i++)

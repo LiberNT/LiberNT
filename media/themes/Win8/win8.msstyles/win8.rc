@@ -1,7 +1,9 @@
 #define REACTOS_VERSION_DLL
+#ifndef LIBERNT_VISTA_STYLE
 #define REACTOS_STR_FILE_DESCRIPTION	"LiberNT default theme\0"
 #define REACTOS_STR_INTERNAL_NAME	"Win8\0"
 #define REACTOS_STR_ORIGINAL_FILENAME	"win8.msstyles\0"
+#endif
 #include <libernt/version.rc>
 
 #include <windows.h>
@@ -294,6 +296,7 @@ NORMAL_IE_PERSONALBARMENU_BMP BITMAP "bitmaps/dummy.bmp"
 NORMAL_NORMALGROUPCOLLAPSE_BMP BITMAP "bitmaps/dummy.bmp"
 NORMAL_NORMALGROUPEXPAND_BMP BITMAP "bitmaps/dummy.bmp"
 
+#ifndef LIBERNT_VISTA_STYLE
 /* UTF-8 */
 #pragma code_page(65001)
 
@@ -338,4 +341,5 @@ NORMAL_NORMALGROUPEXPAND_BMP BITMAP "bitmaps/dummy.bmp"
 #endif
 #ifdef LANGUAGE_ZH_TW
     #include "lang/zh-TW.rc"
+#endif
 #endif

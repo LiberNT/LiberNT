@@ -245,4 +245,13 @@ BEGIN
     IDS_SM2_RENAME_FAILED "The item could not be renamed."
     IDS_SM2_REMOVE "Remove from this list"
     IDS_SM2_SEARCH "Search programs and files"
+    IDS_SM2_RECENT "Recent Items"
+    IDS_SM2_NETWORK "Network"
+    IDS_SM2_CONNECT "Connect To"
+    IDS_SM2_PANEL "Control Panel"
+    IDS_SM2_DEFAULTS "Default Programs"
+    IDS_SM2_HELP "Help and Support"
+    IDS_SM2_EMAIL "E-mail"
+    IDS_SM2_INTERNET "Internet"
+    IDS_SM2_STARTSEARCH "Start search..."
 END

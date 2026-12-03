@@ -245,4 +245,13 @@ BEGIN
     IDS_SM2_RENAME_FAILED "تعذّرت إعادة تسمية العنصر."
     IDS_SM2_REMOVE "إزالة من هذه القائمة"
     IDS_SM2_SEARCH "البحث في البرامج والملفات"
+    IDS_SM2_RECENT "العناصر الأخيرة"
+    IDS_SM2_NETWORK "الشبكة"
+    IDS_SM2_CONNECT "الاتصال بـ"
+    IDS_SM2_PANEL "لوحة التحكم"
+    IDS_SM2_DEFAULTS "البرامج الافتراضية"
+    IDS_SM2_HELP "التعليمات والدعم"
+    IDS_SM2_EMAIL "البريد الإلكتروني"
+    IDS_SM2_INTERNET "الإنترنت"
+    IDS_SM2_STARTSEARCH "بدء البحث..."
 END

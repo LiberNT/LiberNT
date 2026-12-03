@@ -51,7 +51,7 @@
 #include <libernt/trayicons.h>
 #include <libernt/colorscheme.h>
 
-#include "tmschema.h"
+#include <vssym32.h>
 #include "resource.h"
 #include "taskbarpin.h"
 
@@ -83,7 +83,7 @@ ShellScaleForDpi(INT Value)
 }
 
 static inline BOOL
-ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
+ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL, BOOL *glyphOnly = NULL)
 {
     HTHEME hTheme;
     COLORREF cr = 0;
@@ -92,6 +92,8 @@ ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
 
     if (pcyTaskRow)
         *pcyTaskRow = 0;
+    if (glyphOnly)
+        *glyphOnly = TRUE;
 
     if (!IsThemeActive())
         return FALSE;
@@ -112,6 +114,9 @@ ShellGetTaskbarMaterial(COLORREF *pcr, INT *pcyTaskRow = NULL)
             *pcyTaskRow = ShellScaleForDpi(MinSize.y);
         }
     }
+    BOOL useGlyphs;
+    if (SUCCEEDED(hr) && glyphOnly && SUCCEEDED(GetThemeBool(hTheme, 0, 0, TMT_GLYPHONLY, &useGlyphs)))
+        *glyphOnly = useGlyphs;
     CloseThemeData(hTheme);
     if (FAILED(hr))
         return FALSE;

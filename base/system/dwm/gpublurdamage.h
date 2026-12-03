@@ -8,12 +8,6 @@
 #include "material.h"
 #include "backdrop.h"
 
-static inline ULONG
-DwmGpuMaterialBlurRadius(const DWM_WIN *Window)
-{
-    return (Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) ? 0 : DWM_GPU_MATERIAL_BLUR_RADIUS;
-}
-
 static inline BOOL
 DwmGpuDamageIntersects(const RECT *A, const RECT *B)
 {

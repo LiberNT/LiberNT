@@ -737,6 +737,14 @@ static BOOL UXTHEME_ClassListContains(LPCWSTR classList, LPCWSTR wanted)
     return FALSE;
 }
 
+BOOL UXTHEME_UseBasicFrame(void)
+{
+    DWORD enabled, size = sizeof(enabled);
+    return !IsCompositionActive() ||
+           (RegGetValueW(HKEY_CURRENT_USER, REACTOS_DWM_SETTINGS_KEY, L"EnableAcrylic",
+                         RRF_RT_REG_DWORD, NULL, &enabled, &size) == ERROR_SUCCESS && !enabled);
+}
+
 static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
 {
     ULONG_PTR currentRegion = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION);
@@ -744,7 +752,12 @@ static void UXTHEME_ClearLiquidProperties(HWND hwnd, ULONG region)
     /* A whole-window shell material takes precedence over its non-client. */
     if (region == DWM_BACKDROP_REGION_NONCLIENT &&
         currentRegion == DWM_BACKDROP_REGION_WINDOW)
+    {
+        if (GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP))
+            RemovePropW(hwnd, DWM_PROP_AERO_GLASS);
         return;
+    }
+    RemovePropW(hwnd, DWM_PROP_AERO_GLASS);
     RemovePropW(hwnd, DWM_PROP_UXTHEME_BACKDROP_TYPE);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_OPACITY);
     RemovePropW(hwnd, DWM_PROP_BACKDROP_COLOR);
@@ -819,7 +832,7 @@ BOOL UXTHEME_HasStableDarkFrame(HWND hwnd)
 }
 
 static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
-                                          DWORD flags, UINT dpi)
+                                          DWORD flags, UINT dpi, HTHEME theme)
 {
     LPCWSTR role = NULL;
     ULONG backdropType = 0, region = 0;
@@ -830,12 +843,15 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     INT opacity = 255, shellOpacity;
     COLORREF color = 0, shellColor;
     COLORREF colorization;
-    HRESULT colorizationResult;
+    HRESULT colorizationResult, opacityResult;
+    INT colorizationOpacity, cornerWidth = -1;
 
     if (!IsWindow(hwnd) || GetAncestor(hwnd, GA_ROOT) != hwnd)
         return;
     if (flags & OTD_NONCLIENT)
     {
+        if (!UXTHEME_ClassListContains(classList, L"Window"))
+            return;
         role = L"NonClient";
         backdropType = DWM_BACKDROP_MAIN;
         region = DWM_BACKDROP_REGION_NONCLIENT;
@@ -888,9 +904,37 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
         return;
     }
 
+    GetThemeInt(liquid, 0, 0, TMT_ROUNDCORNERWIDTH, &cornerWidth);
+    if (cornerWidth >= 0)
+        backdropType = DWM_BACKDROP_TRANSIENT;
+    if (cornerWidth >= 0 && UXTHEME_UseBasicFrame())
+    {
+        HRESULT fill = GetThemeColor(liquid, 0, 0, TMT_FILLCOLORHINT, &color);
+        MSSTYLES_CloseThemeClass(liquid);
+        UXTHEME_ClearLiquidProperties(hwnd, region);
+        if (!shell && SUCCEEDED(fill) && !GetPropW(hwnd, DWM_PROP_BACKDROP_REGION))
+            SetPropW(hwnd, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(color + 1));
+        return;
+    }
+    if (!shell && theme && IsZoomed(hwnd) &&
+        SUCCEEDED(GetThemeBool(theme, WP_MAXCAPTION, FS_ACTIVE, TMT_COMPOSITED, &composited)) &&
+        !composited)
+    {
+        MSSTYLES_CloseThemeClass(liquid);
+        UXTHEME_ClearLiquidProperties(hwnd, region);
+        return;
+    }
     colorizationResult = GetThemeColor(liquid, 0, 0, TMT_COLORIZATIONCOLOR, &colorization);
+    opacityResult = GetThemeInt(liquid, 0, 0, TMT_COLORIZATIONOPACITY, &colorizationOpacity);
     MSSTYLES_CloseThemeClass(liquid);
-    liquid = UXTHEME_OpenShellMaterial(shell ? scheme : DwmSettingsReadColorScheme(), dpi);
+    /* A style can colorize the non-client area, menu and taskbar independently. */
+    if (SUCCEEDED(opacityResult) && colorizationOpacity >= 0 && colorizationOpacity <= 255)
+    {
+        opacity = colorizationOpacity;
+        liquid = NULL;
+    }
+    else
+        liquid = UXTHEME_OpenShellMaterial(shell ? scheme : DwmSettingsReadColorScheme(), dpi);
     if (liquid)
     {
         if (SUCCEEDED(GetThemeInt(liquid, 0, 0, TMT_OPACITY, &shellOpacity)) &&
@@ -902,6 +946,14 @@ static void UXTHEME_ApplyLiquidProperties(HWND hwnd, LPCWSTR classList,
     }
     if (FAILED(colorizationResult) || UXTHEME_HasStableDarkFrame(hwnd))
         colorization = color;
+    if (shell || GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP) ||
+        (ULONG_PTR)GetPropW(hwnd, DWM_PROP_BACKDROP_REGION) != DWM_BACKDROP_REGION_WINDOW)
+    {
+        if (cornerWidth >= 0 && cornerWidth <= 64)
+            SetPropW(hwnd, DWM_PROP_AERO_GLASS, (HANDLE)(ULONG_PTR)(1 + cornerWidth / 2));
+        else
+            RemovePropW(hwnd, DWM_PROP_AERO_GLASS);
+    }
     if (region == DWM_BACKDROP_REGION_NONCLIENT && GetPropW(hwnd, DWM_PROP_CONTENT_BACKDROP))
     {
         SetPropW(hwnd, DWM_PROP_BACKDROP_COLORIZATION, (HANDLE)(ULONG_PTR)((ULONG)color + 1));
@@ -988,7 +1040,20 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
             pszUseClassList = pszClassList;
 
 #ifdef __REACTOS__
-        if (pszUseClassList)
+        LPCWSTR basicClass = NULL;
+        if (pszUseClassList && !lstrcmpiW(pszUseClassList, L"Window") && !pszAppName)
+            basicClass = L"Window";
+        else if (pszUseClassList && UXTHEME_ClassListContains(pszUseClassList, L"StartMenu::StartPanel"))
+            basicClass = L"StartPanel";
+        if (basicClass && UXTHEME_UseBasicFrame())
+        {
+            PTHEME_CLASS basic = MSSTYLES_OpenThemeClass(L"Basic", basicClass, dpi);
+            if (basic && !lstrcmpiW(basic->szAppName, L"Basic"))
+                hTheme = basic;
+            else if (basic)
+                MSSTYLES_CloseThemeClass(basic);
+        }
+        if (!hTheme && pszUseClassList)
             hTheme = MSSTYLES_OpenThemeClassForApp(pszAppName,
                                                    UXTHEME_UseLightClasses(hwnd, pszUseClassList, flags) ?
                                                    L"ContentLight" : NULL,
@@ -998,12 +1063,12 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
             hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
 #endif
 #ifdef __REACTOS__
-        UXTHEME_ApplyLiquidProperties(hwnd, pszUseClassList, flags, dpi);
+        UXTHEME_ApplyLiquidProperties(hwnd, pszUseClassList, flags, dpi, hTheme);
 #endif
     }
 #ifdef __REACTOS__
     else
-        UXTHEME_ApplyLiquidProperties(hwnd, pszClassList, flags, dpi);
+        UXTHEME_ApplyLiquidProperties(hwnd, pszClassList, flags, dpi, NULL);
 #endif
 #ifdef __REACTOS__
     if (bSetWindowProp && IsWindow(hwnd))
