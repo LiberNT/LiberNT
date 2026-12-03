@@ -420,6 +420,8 @@ static const CATEGORY_RULE Rules[] =
     { "winhttp_winetest", "*", "network:http" },
     { "wininet_apitest", "*", "network:http" },
     { "wininet_winetest", "*", "network:http" },
+    /* FIXME: its UDP listener cannot bind to the probe's source address while the address settles under a software CPU; kept out of the CI */
+    { "wsdapi_winetest", "discovery", "slow:network" },
     { "wsdapi_winetest", "*", "network:http" },
     { "bluetoothapis_winetest", "*", "network:ip" },
     { "dnsapi_apitest", "*", "network:ip" },
@@ -438,7 +440,11 @@ static const CATEGORY_RULE Rules[] =
     { "afd_apitest", "*", "network:sockets" },
     { "nsi_winetest", "*", "network:sockets" },
     { "tcpip_drvtest", "*", "network:sockets" },
+    /* FIXME: measures loopback round trips, which a software CPU slows past its bound; kept out of the CI */
+    { "ws2_32_apitest", "BusyLoopback", "slow:network" },
     { "ws2_32_apitest", "*", "network:sockets" },
+    /* FIXME: loopback data becomes readable after select times out under a software CPU; kept out of the CI */
+    { "ws2_32_winetest", "sock_select", "slow:network" },
     { "ws2_32_winetest", "*", "network:sockets" },
     { "bcrypt_winetest", "*", "security:crypto" },
     { "crypt32_apitest", "*", "security:crypto" },
