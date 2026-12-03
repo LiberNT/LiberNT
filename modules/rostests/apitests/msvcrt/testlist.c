@@ -95,6 +95,7 @@ extern void func_secure_search(void);
 extern void func_secure_mbchar(void);
 extern void func_secure_mbstring(void);
 extern void func_secure_ftime(void);
+extern void func_secure_wcsstring(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -262,6 +263,7 @@ const struct test winetest_testlist[] =
     { "secure_mbchar", func_secure_mbchar },
     { "secure_mbstring", func_secure_mbstring },
     { "secure_ftime", func_secure_ftime },
+    { "secure_wcsstring", func_secure_wcsstring },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
