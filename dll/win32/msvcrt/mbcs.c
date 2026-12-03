@@ -785,7 +785,7 @@ unsigned char* CDECL _mbsninc_l(const unsigned char* str, size_t num, _locale_t 
 
   while (num > 0 && *str)
   {
-    if (mbcinfo->ismbcodepage && _ismbblead_l(*str, locale))
+    if (mbcinfo->ismbcodepage && (mbcinfo->mbctype[*str + 1] & _M1))
     {
       if (!*(str+1))
          break;

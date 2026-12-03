@@ -35,18 +35,23 @@ START_TEST(_mbsninc)
     _locale_t JapaneseLocale;
     _locale_t CLocale;
 
-    ok(setlocale(LC_CTYPE, "Japanese_Japan.932") != NULL, "setlocale failed\n");
-    JapaneseLocale = _create_locale(LC_CTYPE, "Japanese_Japan.932");
-    CLocale = _create_locale(LC_CTYPE, "C");
-    ok(JapaneseLocale != NULL, "_create_locale failed\n");
-    ok(CLocale != NULL, "_create_locale failed\n");
-    if (JapaneseLocale == NULL || CLocale == NULL)
-        return;
+    int originalCodePage = _getmbcp();
 
     p_mbsninc_l = (PFN_mbsninc_l)GetProcAddress(GetModuleHandleA("msvcrt.dll"), "_mbsninc_l");
     ok(p_mbsninc_l != NULL, "_mbsninc_l is not exported\n");
     if (!p_mbsninc_l)
         return;
+
+    JapaneseLocale = _create_locale(LC_CTYPE, "Japanese_Japan.932");
+    CLocale = _create_locale(LC_CTYPE, "C");
+    ok(JapaneseLocale != NULL, "_create_locale failed\n");
+    ok(CLocale != NULL, "_create_locale failed\n");
+    if (!JapaneseLocale || !CLocale)
+    {
+        if (JapaneseLocale) _free_locale(JapaneseLocale);
+        if (CLocale) _free_locale(CLocale);
+        return;
+    }
 
     errno = 0xdead;
     Result = p_mbsninc_l(NULL, 3, JapaneseLocale);
@@ -65,6 +70,14 @@ START_TEST(_mbsninc)
     CheckIncrement(Text, 2, 2, CLocale);
     CheckIncrement(Text, 3, 3, CLocale);
     CheckIncrement(Text, 4, 4, CLocale);
+
+    ok_int(_setmbcp(932), 0);
+    CheckIncrement(Text, 2, 3, NULL);
+    CheckIncrement(DanglingText, 2, 1, NULL);
+    ok_int(_setmbcp(1252), 0);
+    CheckIncrement(Text, 2, 2, NULL);
+    CheckIncrement(DanglingText, 2, 2, NULL);
+    ok_int(_setmbcp(originalCodePage), 0);
 
     _free_locale(JapaneseLocale);
     _free_locale(CLocale);
