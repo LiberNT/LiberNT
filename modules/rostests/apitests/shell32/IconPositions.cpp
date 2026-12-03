@@ -940,7 +940,8 @@ static void TestFolderTileModes(IShellFolder *folder)
         ok_int(count, 4);
 
         static const struct { UINT mode; DWORD controlMode; } cases[] = {
-            {FVM_LIST, LV_VIEW_LIST}, {FVM_TILE, LV_VIEW_TILE}, {FVM_DETAILS, LV_VIEW_DETAILS}
+            {FVM_LIST, LV_VIEW_LIST}, {FVM_TILE, LV_VIEW_TILE}, {FVM_CONTENT, LV_VIEW_TILE},
+            {FVM_DETAILS, LV_VIEW_DETAILS}, {FVM_CONTENT, LV_VIEW_TILE}, {FVM_LIST, LV_VIEW_LIST}
         };
         for (const auto &entry : cases)
         {

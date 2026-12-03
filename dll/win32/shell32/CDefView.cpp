@@ -5069,7 +5069,8 @@ HRESULT CDefView::SetViewMode(UINT ViewMode, INT size, bool resizeIcons)
         case FVM_SMALLICON: dwView = LV_VIEW_SMALLICON; break;
         case FVM_LIST:      dwView = LV_VIEW_LIST;      break;
         case FVM_DETAILS:   dwView = LV_VIEW_DETAILS;   break;
-        case FVM_TILE:      dwView = LV_VIEW_TILE;      break;
+        case FVM_TILE:
+        case FVM_CONTENT:   dwView = LV_VIEW_TILE;      break;
         default:
             FIXME("ViewMode %d not implemented\n", ViewMode);
             dwView = LV_VIEW_LIST;
@@ -5121,7 +5122,7 @@ HRESULT CDefView::SetViewMode(UINT ViewMode, INT size, bool resizeIcons)
             SetViewImageList(slot, icons, acquired);
     }
 
-    if (CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0) == -1 && ViewMode == FVM_TILE)
+    if (CallListViewProc(m_ListView, LVM_SETVIEW, dwView, 0) == -1 && dwView == LV_VIEW_TILE)
         CallListViewProc(m_ListView, LVM_SETVIEW, LV_VIEW_LIST, 0);
     if (IsComputerTileView())
     {
