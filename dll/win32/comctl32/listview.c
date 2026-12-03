@@ -5436,6 +5436,49 @@ static BOOL LISTVIEW_FillBkgnd(const LISTVIEW_INFO *infoPtr, HDC hdc, const RECT
     return TRUE;
 }
 
+#if __WINE_COMCTL32_VERSION == 6
+static void LISTVIEW_DrawTileLabel(const LISTVIEW_INFO *infoPtr, const LVITEMW *item,
+                                   HDC hdc, RECT label, UINT format)
+{
+    UINT columns[MAX_TILE_COLUMNS] = {0};
+    LVITEMW details = {0};
+    INT height = max(infoPtr->ntmHeight, 1);
+    INT available = max((label.bottom - label.top) / height - 1, 0);
+    UINT lines = min(infoPtr->tileView.cLines, available);
+
+    details.mask = LVIF_COLUMNS;
+    details.iItem = item->iItem;
+    details.cColumns = ARRAY_SIZE(columns);
+    details.puColumns = columns;
+    if (!lines || !LISTVIEW_GetItemW(infoPtr, &details) || !details.cColumns ||
+        details.cColumns > ARRAY_SIZE(columns) || details.puColumns != columns)
+    {
+        DrawTextW(hdc, item->pszText, -1, &label, format);
+        return;
+    }
+
+    lines = min(lines, details.cColumns);
+    label.top += (label.bottom - label.top - (lines + 1) * height) / 2;
+    label.bottom = label.top + height;
+    DrawTextW(hdc, item->pszText, -1, &label, format);
+    details.mask = LVIF_TEXT;
+    for (UINT line = 0; line < lines; ++line)
+    {
+        WCHAR text[DISP_TEXT_SIZE] = {0};
+
+        if (!columns[line] || columns[line] >= DPA_GetPtrCount(infoPtr->hdpaColumns))
+            continue;
+
+        details.iSubItem = columns[line];
+        details.pszText = text;
+        details.cchTextMax = ARRAY_SIZE(text);
+        OffsetRect(&label, 0, height);
+        if (LISTVIEW_GetItemW(infoPtr, &details) && is_text(details.pszText))
+            DrawTextW(hdc, details.pszText, -1, &label, format);
+    }
+}
+#endif
+
 /* Draw main item or subitem */
 static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const NMLVCUSTOMDRAW *nmlvcd, const POINT *pos)
 {
@@ -5638,6 +5681,8 @@ static void LISTVIEW_DrawItemPart(LISTVIEW_INFO *infoPtr, LVITEMW *item, const N
         rcLabel.top += min(max(margin->top, 0), rcLabel.bottom - rcLabel.top);
         rcLabel.right -= min(max(margin->right, 0), rcLabel.right - rcLabel.left);
         rcLabel.bottom -= min(max(margin->bottom, 0), rcLabel.bottom - rcLabel.top);
+        LISTVIEW_DrawTileLabel(infoPtr, item, nmlvcd->nmcd.hdc, rcLabel, format);
+        return;
     }
 #endif
 
