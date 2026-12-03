@@ -2391,7 +2391,7 @@
 @ stdcall IoCreateSystemThread(ptr ptr long ptr ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoDecrementKeepAliveCount(ptr ptr)
 @ stdcall -arch=win64 IoDriverProxyCreateHotSwappableWorkerThread(ptr ptr long ptr ptr ptr ptr)
-@ stub -arch=win64 IoDuplicateDependency
+@ stdcall -arch=win64 IoDuplicateDependency(ptr ptr)
 @ stdcall -arch=win64 IoEnumerateKsrPersistentMemoryEx(ptr ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoFreeKsrPersistentMemory(ptr)
 @ stdcall -arch=win64 IoFreeMiniCompletionPacket(ptr)
@@ -2463,14 +2463,14 @@
 @ stdcall IoReportRootDevice(ptr)
 @ stdcall -arch=win64 IoRequestDeviceEjectEx(ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoRequestDeviceRemovalForReset(ptr long)
-@ stub -arch=win64 IoReserveDependency
+@ stdcall -arch=win64 IoReserveDependency(ptr ptr long)
 @ stdcall -arch=win64 IoReserveKsrPersistentMemory(ptr ptr long long ptr)
 @ stdcall -arch=win64 IoReserveKsrPersistentMemoryEx(ptr ptr ptr ptr long long long ptr)
-@ stub -arch=win64 IoResolveDependency
+@ stdcall -arch=win64 IoResolveDependency(ptr ptr)
 @ stdcall IoSetActivityIdIrp(ptr ptr)
 @ stdcall IoSetActivityIdThread(ptr)
 @ stub -arch=win64 IoSetAdapterCryptoEngineExtension
-@ stub -arch=win64 IoSetDependency
+@ stdcall -arch=win64 IoSetDependency(ptr ptr long)
 @ stdcall -arch=win64 IoSetFileObjectIgnoreSharing(ptr)
 @ stdcall -arch=win64 IoSetFsTrackOffsetState(ptr ptr int64)
 @ stdcall IoSetFsZeroingOffset(ptr long)
@@ -2490,7 +2490,7 @@
 @ stdcall -arch=win64 IoSizeofGenericIrpExtension()
 @ stdcall IoSizeofWorkItem()
 @ stub -arch=win64 IoSteerInterrupt
-@ stub -arch=win64 IoTestDependency
+@ stdcall -arch=win64 IoTestDependency(ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoTransferActivityId(ptr ptr)
 @ stdcall -arch=win64 IoTryQueueWorkItem(ptr ptr long ptr)
 @ stdcall IoUninitializeWorkItem(ptr)

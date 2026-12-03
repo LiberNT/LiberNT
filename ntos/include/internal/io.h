@@ -1209,6 +1209,11 @@ IoGetRelatedTargetDevice(
     _In_ PFILE_OBJECT FileObject,
     _Out_ PDEVICE_OBJECT *DeviceObject);
 
+VOID
+NTAPI
+PipDeleteDeviceDependencies(
+    _In_ PDEVICE_OBJECT DeviceObject);
+
 NTSTATUS
 IopFreeDeviceNode(
     _In_ PDEVICE_NODE DeviceNode);
