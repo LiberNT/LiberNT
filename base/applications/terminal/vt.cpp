@@ -336,7 +336,7 @@ std::string
 Screen::SgrMouseReport(SgrMouseEvent event, int column, int row) const
 {
     if (!TracksSgrButtons() || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
-        return {};
+        return std::string();
 
     int button = 0;
     char final = 'M';
