@@ -13,6 +13,7 @@
 #include <share.h>
 #include <sys/stat.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -45,7 +46,7 @@ static SOPEN8 p_sopen_s; static SOPENW p_wsopen_s;
 
 static int load(void)
 {
-    HMODULE m = LoadLibraryA(TEST_DLL_NAME);
+    HMODULE m = GetModuleHandleA(TEST_DLL_NAME);
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
@@ -54,24 +55,6 @@ static int load(void)
     return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s && p_clearerr_s && p_chsize_s && p_access_s && p_waccess_s && p_sopen_s && p_wsopen_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
-static int use_writable_root(void)
-{
-    char root[] = "C:\\"; DWORD drives = GetLogicalDrives(); int i;
-    for (i = 2; i < 26; i++)
-    {
-        char probe[MAX_PATH]; HANDLE h; UINT type;
-        if (!(drives & (1u << i))) continue;
-        root[0] = (char)('A' + i);
-        type = GetDriveTypeA(root);
-        if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_RAMDISK) continue;
-        strcpy(probe, root); strcat(probe, "secfile-root-probe-7f31.tmp");
-        h = CreateFileA(probe, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h == INVALID_HANDLE_VALUE) continue;
-        CloseHandle(h); DeleteFileA(probe);
-        return SetCurrentDirectoryA(root) != 0;
-    }
-    return 0;
-}
 static void open_invalid8(const char *tag, const char *name, const char *mode)
 {
     FILE *f = (FILE *)(ULONG_PTR)0x13579; int r, e;
@@ -101,103 +84,55 @@ static void open_write_readw(void)
     ch = f ? fgetc(f) : -1; ok(ch == 'y', "openw-read ch=%x\n", ch); closefile(f); _wremove(L"secfilew.tmp");
 }
 
-static int reopen_source_index;
-static FILE *reopen_source8(void)
+static void reopen_failures(void)
 {
-    char name[32]; FILE *f = NULL;
-    sprintf(name, "refopen-src%d.tmp", ++reopen_source_index);
-    if (p_fopen_s(&f, name, "w") != 0) return NULL;
-    return f;
-}
-static FILE *reopen_sourcew(void)
-{
-    char name[32]; wchar_t wname[32]; FILE *f = NULL; size_t i;
-    sprintf(name, "refopen-src%d.tmp", ++reopen_source_index);
-    for (i = 0; i <= strlen(name); i++) wname[i] = (wchar_t)name[i];
-    if (p_wfopen_s(&f, wname, L"w") != 0) return NULL;
-    return f;
-}
-static void reopen_invalid8(const char *tag, const char *name, const char *mode)
-{
-    FILE *src = reopen_source8(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
-    ok(src != NULL, "reopen8-%s source=%p\n", tag, src);
-    errno = 0; r = p_freopen_s(&out, name, mode, src); e = errno;
-    ok(r == EINVAL, "reopen8-%s ret=%d\n", tag, r);
-    ok(e == EINVAL, "reopen8-%s errno=%d\n", tag, e);
-    ok(out == NULL, "reopen8-%s output=%p\n", tag, out);
-}
-static void reopen_invalidw(const char *tag, const wchar_t *name, const wchar_t *mode)
-{
-    FILE *src = reopen_sourcew(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
-    ok(src != NULL, "reopenw-%s source=%p\n", tag, src);
-    errno = 0; r = p_wfreopen_s(&out, name, mode, src); e = errno;
-    ok(r == EINVAL, "reopenw-%s ret=%d\n", tag, r);
-    ok(e == EINVAL, "reopenw-%s errno=%d\n", tag, e);
-    ok(out == NULL, "reopenw-%s output=%p\n", tag, out);
-}
-static void reopen_error8(const char *tag, const char *name, const char *mode, int expected)
-{
-    FILE *src = reopen_source8(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
-    ok(src != NULL, "reopen8-%s source=%p\n", tag, src);
-    errno = 0; r = p_freopen_s(&out, name, mode, src); e = errno;
-    ok(r == expected, "reopen8-%s ret=%d expected=%d\n", tag, r, expected);
-    ok(e == expected, "reopen8-%s errno=%d expected=%d\n", tag, e, expected);
-    ok(out == NULL, "reopen8-%s output=%p\n", tag, out);
-}
-static void reopen_errorw(const char *tag, const wchar_t *name, const wchar_t *mode, int expected)
-{
-    FILE *src = reopen_sourcew(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
-    ok(src != NULL, "reopenw-%s source=%p\n", tag, src);
-    errno = 0; r = p_wfreopen_s(&out, name, mode, src); e = errno;
-    ok(r == expected, "reopenw-%s ret=%d expected=%d\n", tag, r, expected);
-    ok(e == expected, "reopenw-%s errno=%d expected=%d\n", tag, e, expected);
-    ok(out == NULL, "reopenw-%s output=%p\n", tag, out);
-}
+    static const struct {
+        const char *tag, *name, *mode;
+        const wchar_t *wname, *wmode;
+        int expected;
+        BOOL stays_open;
+    } cases[] = {
+        { "nullname", NULL, "r", NULL, L"r", EINVAL, TRUE },
+        { "nullmode", "reopen.tmp", NULL, L"reopen.tmp", NULL, EINVAL, TRUE },
+        { "emptyname", "", "r", L"", L"r", EINVAL, TRUE },
+        { "badmode", "reopen.tmp", "q", L"reopen.tmp", L"q", EINVAL, FALSE },
+        { "missing", "missing.tmp", "r", L"missing.tmp", L"r", ENOENT, FALSE }
+    };
+    unsigned int i, wide;
 
-static void reopen_close_probe8(const char *tag, const char *newname, const char *mode, int stays_open)
-{
-    char original[32]; FILE *src = NULL, *out = NULL; int r, e, fd, lr, le;
-    sprintf(original, "reclose8-%d.tmp", ++reopen_source_index); remove(original);
-    r = p_fopen_s(&src, original, "w");
-    ok(r == 0 && src != NULL, "reclose8-%s source ret=%d stream=%p\n", tag, r, src);
-    fd = src ? _fileno(src) : -1;
-    ok(fd >= 0, "reclose8-%s fd=%d\n", tag, fd);
-    if (src) fputc('u', src);
-    errno = 0; r = p_freopen_s(&out, newname, mode, src); e = errno; (void)r; (void)e;
-    errno = 0; lr = _lseek(fd, 0, SEEK_CUR); le = errno;
-    if (stays_open)
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
     {
-        ok(lr >= 0, "reclose8-%s open lseek=%d errno=%d\n", tag, lr, le);
-        ok(le == 0, "reclose8-%s open errno=%d\n", tag, le);
-    }
-    else
-    {
-        ok(lr == -1, "reclose8-%s closed lseek=%d errno=%d\n", tag, lr, le);
-        ok(le == EBADF, "reclose8-%s closed errno=%d\n", tag, le);
-    }
-}
-static void reopen_close_probew(const char *tag, const wchar_t *newname, const wchar_t *mode, int stays_open)
-{
-    char original8[32]; wchar_t original[32]; FILE *src = NULL, *out = NULL; int r, e, fd, lr, le; size_t i;
-    sprintf(original8, "reclosew-%d.tmp", ++reopen_source_index);
-    for (i = 0; i <= strlen(original8); i++) original[i] = (wchar_t)original8[i];
-    _wremove(original);
-    r = p_wfopen_s(&src, original, L"w");
-    ok(r == 0 && src != NULL, "reclosew-%s source ret=%d stream=%p\n", tag, r, src);
-    fd = src ? _fileno(src) : -1;
-    ok(fd >= 0, "reclosew-%s fd=%d\n", tag, fd);
-    if (src) fputc('u', src);
-    errno = 0; r = p_wfreopen_s(&out, newname, mode, src); e = errno; (void)r; (void)e;
-    errno = 0; lr = _lseek(fd, 0, SEEK_CUR); le = errno;
-    if (stays_open)
-    {
-        ok(lr >= 0, "reclosew-%s open lseek=%d errno=%d\n", tag, lr, le);
-        ok(le == 0, "reclosew-%s open errno=%d\n", tag, le);
-    }
-    else
-    {
-        ok(lr == -1, "reclosew-%s closed lseek=%d errno=%d\n", tag, lr, le);
-        ok(le == EBADF, "reclosew-%s closed errno=%d\n", tag, le);
+        for (wide = 0; wide < 2; ++wide)
+        {
+            FILE *src = NULL, *out = (FILE *)(ULONG_PTR)0x13579;
+            int fd, r, e;
+            long pos;
+
+            r = p_fopen_s(&src, "reopen-source.tmp", "w");
+            ok(!r && src, "Cannot open reopen-source.tmp, ret=%d\n", r);
+            if (!src) return;
+            fd = _fileno(src);
+            ok(fd >= 0, "Invalid source descriptor %d\n", fd);
+            if (fd >= 0)
+            {
+                errno = 0;
+                r = wide ? p_wfreopen_s(&out, cases[i].wname, cases[i].wmode, src)
+                         : p_freopen_s(&out, cases[i].name, cases[i].mode, src);
+                e = errno;
+                ok(r == cases[i].expected && e == cases[i].expected && out == NULL,
+                   "%s wide=%u ret=%d errno=%d out=%p\n", cases[i].tag, wide, r, e, out);
+                errno = 0;
+                pos = _lseek(fd, 0, SEEK_CUR);
+                e = errno;
+                ok(cases[i].stays_open ? pos >= 0 && !e : pos == -1 && e == EBADF,
+                   "%s wide=%u position=%ld errno=%d\n", cases[i].tag, wide, pos, e);
+                /* A rejected parameter leaves the stream open. A failed open closes it. */
+                if (pos >= 0) fclose(src);
+            }
+            else
+                fclose(src);
+            ok(DeleteFileA("reopen-source.tmp"), "Cannot delete reopen-source.tmp, error %lu\n", GetLastError());
+        }
     }
 }
 
@@ -217,43 +152,39 @@ static void read_charw(const char *tag, const wchar_t *name, int want)
 }
 static void reopen_write_read8(void)
 {
-    FILE *src = NULL, *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    FILE *src = NULL, *out = NULL; int r, e;
     remove("refopen8a.tmp"); remove("refopen8b.tmp");
     errno = 0; r = p_fopen_s(&src, "refopen8a.tmp", "w"); e = errno;
     ok(r == 0, "reopen8-open ret=%d\n", r); ok(e == 0, "reopen8-open errno=%d\n", e); ok(src != NULL, "reopen8-open null\n");
-    ok(src && fputc('a', src) == 'a', "reopen8-first putc\n");
+    if (!src) return;
+    ok(fputc('a', src) == 'a', "reopen8-first putc\n");
     errno = 0; r = p_freopen_s(&out, "refopen8b.tmp", "w", src); e = errno;
     ok(r == 0, "reopen8 ret=%d\n", r); ok(e == 0, "reopen8 errno=%d\n", e);
     ok(out != NULL, "reopen8 output=%p\n", out); ok(out == src, "reopen8 same out=%p src=%p\n", out, src);
-    if (out)
+    if (!r && out == src)
     {
         ok(fputc('b', out) == 'b', "reopen8 putc\n");
-        ok(fclose(out) == 0, "reopen8 close\n");
-    }
-    else
-    {
-        ok(1, "reopen8 putc skipped\n"); ok(1, "reopen8 close skipped\n");
+        r = fclose(out);
+        ok(!r, "reopen8 close ret=%d\n", r);
     }
     read_char8("old", "refopen8a.tmp", 'a'); read_char8("new", "refopen8b.tmp", 'b');
 }
 static void reopen_write_readw(void)
 {
-    FILE *src = NULL, *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    FILE *src = NULL, *out = NULL; int r, e;
     _wremove(L"refopenwa.tmp"); _wremove(L"refopenwb.tmp");
     errno = 0; r = p_wfopen_s(&src, L"refopenwa.tmp", L"w"); e = errno;
     ok(r == 0, "reopenw-open ret=%d\n", r); ok(e == 0, "reopenw-open errno=%d\n", e); ok(src != NULL, "reopenw-open null\n");
-    ok(src && fputc('c', src) == 'c', "reopenw-first putc\n");
+    if (!src) return;
+    ok(fputc('c', src) == 'c', "reopenw-first putc\n");
     errno = 0; r = p_wfreopen_s(&out, L"refopenwb.tmp", L"w", src); e = errno;
     ok(r == 0, "reopenw ret=%d\n", r); ok(e == 0, "reopenw errno=%d\n", e);
     ok(out != NULL, "reopenw output=%p\n", out); ok(out == src, "reopenw same out=%p src=%p\n", out, src);
-    if (out)
+    if (!r && out == src)
     {
         ok(fputc('d', out) == 'd', "reopenw putc\n");
-        ok(fclose(out) == 0, "reopenw close\n");
-    }
-    else
-    {
-        ok(1, "reopenw putc skipped\n"); ok(1, "reopenw close skipped\n");
+        r = fclose(out);
+        ok(!r, "reopenw close ret=%d\n", r);
     }
     read_charw("old", L"refopenwa.tmp", 'c'); read_charw("new", L"refopenwb.tmp", 'd');
 }
@@ -269,13 +200,16 @@ static void mktemp_valid8(void)
     ok(strlen(pat) == 9 && memcmp(pat, "mk8", 3) == 0, "mktemp8 shape=%s\n", pat);
     ok(lower_alpha((unsigned char)pat[3]), "mktemp8 alpha=%02x\n", (unsigned char)pat[3]);
     ok(decimal_digit((unsigned char)pat[4]) && decimal_digit((unsigned char)pat[5]) && decimal_digit((unsigned char)pat[6]) && decimal_digit((unsigned char)pat[7]) && decimal_digit((unsigned char)pat[8]), "mktemp8 digits=%s\n", pat);
+    if (r || strncmp(pat, "mk8", 3) || !lower_alpha(pat[3]) || strspn(pat + 4, "0123456789") != 5 || pat[9]) return;
     strcpy(first, pat);
-    rr = p_fopen_s(&out, pat, "w"); ok(rr == 0 && out != NULL, "mktemp8 create ret=%d stream=%p\n", rr, out); closefile(out);
+    rr = p_fopen_s(&out, pat, "w"); ok(rr == 0 && out != NULL, "mktemp8 create ret=%d stream=%p\n", rr, out);
+    if (!out) return;
+    closefile(out);
     strcpy(pat, "mk8XXXXXX"); errno = 0; r = p_mktemp_s(pat, sizeof(pat)); e = errno;
     ok(r == 0, "mktemp8-second ret=%d\n", r);
     ok(strlen(pat) == 9 && pat[3] == first[3] + 1, "mktemp8-second alpha=%s first=%s\n", pat, first);
     ok(strcmp(pat + 4, first + 4) == 0, "mktemp8-second digits=%s first=%s\n", pat, first);
-    remove(first); remove(pat);
+    remove(first);
 }
 static void mktemp_validw(void)
 {
@@ -285,19 +219,26 @@ static void mktemp_validw(void)
     ok(wcslen(pat) == 9 && memcmp(pat, L"mkw", 3 * sizeof(wchar_t)) == 0, "mktempw shape=%ls\n", pat);
     ok(lower_alpha((int)pat[3]), "mktempw alpha=%04x\n", (unsigned int)pat[3]);
     ok(decimal_digit((int)pat[4]) && decimal_digit((int)pat[5]) && decimal_digit((int)pat[6]) && decimal_digit((int)pat[7]) && decimal_digit((int)pat[8]), "mktempw digits=%ls\n", pat);
+    if (r || wcsncmp(pat, L"mkw", 3) || !lower_alpha(pat[3]) || wcsspn(pat + 4, L"0123456789") != 5 || pat[9]) return;
     wcscpy(first, pat);
-    rr = p_wfopen_s(&out, pat, L"w"); ok(rr == 0 && out != NULL, "mktempw create ret=%d stream=%p\n", rr, out); closefile(out);
+    rr = p_wfopen_s(&out, pat, L"w"); ok(rr == 0 && out != NULL, "mktempw create ret=%d stream=%p\n", rr, out);
+    if (!out) return;
+    closefile(out);
     wcscpy(pat, L"mkwXXXXXX"); errno = 0; r = p_wmktemp_s(pat, 32); e = errno;
     ok(r == 0, "mktempw-second ret=%d\n", r);
     ok(wcslen(pat) == 9 && pat[3] == first[3] + 1, "mktempw-second alpha=%ls first=%ls\n", pat, first);
     ok(wcscmp(pat + 4, first + 4) == 0, "mktempw-second digits=%ls first=%ls\n", pat, first);
-    _wremove(first); _wremove(pat);
+    _wremove(first);
 }
 static void mktemp_exhaust8(void)
 {
     char pat[32], first[32], name[32]; FILE *out; int r, e, i;
     strcpy(pat, "mx8XXXXXX"); r = p_mktemp_s(pat, sizeof(pat));
-    ok(r == 0 && strlen(pat) == 9, "mktemp8-exhaust seed ret=%d name=%s\n", r, pat);
+    if (r || strncmp(pat, "mx8", 3) || !lower_alpha(pat[3]) || strspn(pat + 4, "0123456789") != 5 || pat[9])
+    {
+        ok(0, "Invalid mktemp8 exhaustion fixture name, ret=%d\n", r);
+        return;
+    }
     strcpy(first, pat);
     for (i = 0; i < 26; i++)
     {
@@ -313,7 +254,11 @@ static void mktemp_exhaustw(void)
 {
     wchar_t pat[32], first[32], name[32]; FILE *out; int r, e, i;
     wcscpy(pat, L"mxwXXXXXX"); r = p_wmktemp_s(pat, 32);
-    ok(r == 0 && wcslen(pat) == 9, "mktempw-exhaust seed ret=%d name=%ls\n", r, pat);
+    if (r || wcsncmp(pat, L"mxw", 3) || !lower_alpha(pat[3]) || wcsspn(pat + 4, L"0123456789") != 5 || pat[9])
+    {
+        ok(0, "Invalid mktempw exhaustion fixture name, ret=%d\n", r);
+        return;
+    }
     wcscpy(first, pat);
     for (i = 0; i < 26; i++)
     {
@@ -343,14 +288,6 @@ static void mktemp_invalidw(const char *tag, const wchar_t *text, size_t size, i
 }
 
 
-static int ends8(const char *s, const char *suffix)
-{
-    size_t a=strlen(s), b=strlen(suffix); return a>=b && strcmp(s+a-b,suffix)==0;
-}
-static int endsw(const wchar_t *s, const wchar_t *suffix)
-{
-    size_t a=wcslen(s), b=wcslen(suffix); return a>=b && wcscmp(s+a-b,suffix)==0;
-}
 static void searchenv_invalid8(void)
 {
     char buf[32]; int r,e;
@@ -398,9 +335,11 @@ static void searchenv_cwd8(const char *temp)
 }
 static void searchenv_wide(const char *temp)
 {
-    wchar_t wbuf[MAX_PATH],wwant[MAX_PATH],wfile[32]; char path[MAX_PATH]; FILE *f=NULL; size_t wi; int r,e;
-    for(wi=0;temp[wi]&&wi+1<MAX_PATH;wi++)wwant[wi]=(unsigned char)temp[wi];wwant[wi]=0;
-    wcscat(wwant,L"secwd.tmp"); wcscpy(wfile,L"secwd.tmp");
+    wchar_t wbuf[MAX_PATH],wwant[MAX_PATH],wfile[32]; char path[MAX_PATH]; FILE *f=NULL; DWORD length; int r,e;
+    wcscpy(wfile,L"secwd.tmp");
+    length = GetFullPathNameW(wfile, ARRAY_SIZE(wwant), wwant, NULL);
+    ok(length && length < ARRAY_SIZE(wwant), "Cannot resolve wide fixture path\n");
+    if (!length || length >= ARRAY_SIZE(wwant)) return;
     snprintf(path,sizeof(path),"%ssecwd.tmp",temp);remove(path);if(p_fopen_s(&f,path,"w")==0&&f)closefile(f);
     memset(wbuf,0x55,sizeof(wbuf)); errno=0; r=p_wsearchenv_s(wfile,L"SEARCHENVTEST",wbuf,MAX_PATH); e=errno;
     ok(r==0,"searchw-cwd ret=%d\n",r);ok(e==0,"searchw-cwd errno=%d\n",e);ok(wcscmp(wbuf,wwant)==0,"searchw-cwd out=%ls want=%ls\n",wbuf,wwant);remove(path);
@@ -410,7 +349,6 @@ static void searchenv_wide(const char *temp)
     ok(r==ENOENT,"searchw-empty ret=%d\n",r);ok(e==ENOENT,"searchw-empty errno=%d\n",e);ok(wbuf[0]==0,"searchw-empty first=%04x\n",(unsigned int)wbuf[0]);
     memset(wbuf,0x55,sizeof(wbuf)); wcscpy(wbuf,L"untouched"); errno=0; r=p_wsearchenv_s(L"not-present-zq.tmp",L"SEARCHENV_MISSING",wbuf,MAX_PATH); e=errno;
     ok(r==ENOENT,"searchw-noenv ret=%d\n",r);ok(e==ENOENT,"searchw-noenv errno=%d\n",e);ok(wbuf[0]==0,"searchw-noenv first=%04x\n",(unsigned int)wbuf[0]);
-    (void)ends8;(void)endsw;
 }
 
 
@@ -421,7 +359,6 @@ static void clearerr_secure(void)
     remove("clearerr.tmp");if(p_fopen_s(&f,"clearerr.tmp","w+")==0&&f){fputc('x',f);rewind(f);fgetc(f);fgetc(f);}
     ok(f!=NULL&&feof(f),"clearerr eof file=%p feof=%d\n",f,f?feof(f):-1);
     if(f){errno=0;r=p_clearerr_s(f);e=errno;ok(r==0,"clearerr ret=%d\n",r);ok(e==0,"clearerr errno=%d\n",e);ok(!feof(f)&&!ferror(f),"clearerr flags eof=%d err=%d\n",feof(f),ferror(f));closefile(f);}
-    else{ok(0,"clearerr ret skipped\n");ok(0,"clearerr errno skipped\n");ok(0,"clearerr flags skipped\n");}
     remove("clearerr.tmp");
 }
 static void chsize_secure(void)
@@ -433,8 +370,8 @@ static void chsize_secure(void)
     errno=0;r=p_chsize_s(fd,6);e=errno;n=_lseek(fd,0,SEEK_END);ok(r==0,"chsize-extend ret=%d\n",r);ok(e==0,"chsize-extend errno=%d\n",e);ok(n==6,"chsize-extend len=%ld\n",n);
     _lseek(fd,3,SEEK_SET);_read(fd,z,3);ok(z[0]==0&&z[1]==0&&z[2]==0,"chsize zeroes=%02x%02x%02x\n",(unsigned char)z[0],(unsigned char)z[1],(unsigned char)z[2]);
     errno=0;r=p_chsize_s(fd,-1);e=errno;ok(r==EINVAL,"chsize-negative ret=%d\n",r);ok(e==EINVAL,"chsize-negative errno=%d\n",e);
-    closefile(f);}
-    else{int i;for(i=0;i<8;i++)ok(0,"chsize skipped\n");}
+    }
+    closefile(f);
     errno=0;r=p_chsize_s(-1,1);e=errno;ok(r==EBADF,"chsize-badfd ret=%d\n",r);ok(e==EBADF,"chsize-badfd errno=%d\n",e);
     remove("chsize.tmp");
 }
@@ -594,14 +531,9 @@ static void tmpnam_shapew(const char *tag, TMPNAMW fn)
     ok(a[0] == 0, "%s-short first=%04x\n", tag, (unsigned int)a[0]); ok((unsigned int)a[2] == 0x5555, "%s-short guard=%04x\n", tag, (unsigned int)a[2]);
 }
 
-START_TEST(secure_file)
+static void run_secure_file(const char *temp)
 {
     FILE *f = NULL; int r, e;
-    char temp[MAX_PATH]; DWORD tn;
-    if (!load()) { skip("secure file exports missing\n"); return; }
-    tn = GetTempPathA(MAX_PATH, temp);
-    ok(tn != 0 && tn < MAX_PATH, "temp path len=%lu\n", tn);
-    ok(SetCurrentDirectoryA(temp) != 0, "chdir temp failed\n");
     open_invalid8("nullname", NULL, "r");
     open_invalid8("nullmode", "secfile8.tmp", NULL);
     open_invalid8("badmode", "secfile8.tmp", "q");
@@ -644,55 +576,134 @@ START_TEST(secure_file)
     {
         FILE *sf = NULL;
         remove("sopen8x.tmp");
-        if (p_fopen_s(&sf, "sopen8x.tmp", "w") == 0 && sf) closefile(sf);
-        _chmod("sopen8x.tmp", _S_IREAD | _S_IWRITE);
-        sopen_validation();
+        r = p_fopen_s(&sf, "sopen8x.tmp", "w");
+        ok(!r && sf, "Cannot create share-mode fixture, ret=%d\n", r);
+        if (!r && sf)
+        {
+            closefile(sf);
+            sopen_validation();
+        }
         remove("sopen8x.tmp");
     }
     errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
-    reopen_invalid8("nullname", NULL, "r");
-    reopen_invalid8("nullmode", "refopen8.tmp", NULL);
-    reopen_invalid8("emptyname", "", "r");
     errno = 0; f = (FILE *)(ULONG_PTR)0x13579; r = p_freopen_s(&f, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullstream ret=%d\n", r); ok(e == EINVAL, "reopen8-nullstream errno=%d\n", e); ok(f == NULL, "reopen8-nullstream output=%p\n", f);
-    reopen_error8("badmode", "refopen8.tmp", "q", EINVAL);
-    reopen_error8("missing", "refopen-no-such-7f31.tmp", "r", ENOENT);
-    reopen_close_probe8("nullname", NULL, "r", 1);
-    reopen_close_probe8("nullmode", "refopen8.tmp", NULL, 1);
-    reopen_close_probe8("emptyname", "", "r", 1);
-    reopen_close_probe8("badmode", "refopen8.tmp", "q", 0);
-    reopen_close_probe8("missing", "refopen-no-such-7f31.tmp", "r", 0);
+    reopen_failures();
     reopen_write_read8();
     errno = 0; r = p_wfreopen_s(NULL, L"refopenw.tmp", L"r", NULL); e = errno;
     ok(r == EINVAL, "reopenw-nullout ret=%d\n", r); ok(e == EINVAL, "reopenw-nullout errno=%d\n", e);
-    reopen_invalidw("nullname", NULL, L"r");
-    reopen_invalidw("nullmode", L"refopenw.tmp", NULL);
-    reopen_invalidw("emptyname", L"", L"r");
     errno = 0; f = (FILE *)(ULONG_PTR)0x13579; r = p_wfreopen_s(&f, L"refopenw.tmp", L"r", NULL); e = errno;
     ok(r == EINVAL, "reopenw-nullstream ret=%d\n", r); ok(e == EINVAL, "reopenw-nullstream errno=%d\n", e); ok(f == NULL, "reopenw-nullstream output=%p\n", f);
-    reopen_errorw("badmode", L"refopenw.tmp", L"q", EINVAL);
-    reopen_errorw("missing", L"refopen-no-such-7f31.tmp", L"r", ENOENT);
-    reopen_close_probew("nullmode", L"refopenw.tmp", NULL, 1);
-    reopen_close_probew("emptyname", L"", L"r", 1);
     reopen_write_readw();
-    ok(use_writable_root(), "tmpfile writable root unavailable\n");
-    errno = 0; r = p_putenv_s("TMP", "C:\\libernt-no-such-tmp-7f31"); e = errno;
-    ok(r == 0, "tmpfile putenv ret=%d\n", r); ok(e == 0, "tmpfile putenv errno=%d\n", e);
-    errno = 0; f = NULL; r = p_tmpfile_s(&f); e = errno;
-    ok(r == 0, "tmpfile ret=%d\n", r); ok(e == 0, "tmpfile errno=%d\n", e); ok(f != NULL, "tmpfile output=%p\n", f);
-    if (f)
-    {
-        ok(fputc('z', f) == 'z', "tmpfile putc\n");
-        rewind(f);
-        ok(fgetc(f) == 'z', "tmpfile readback\n");
-        closefile(f);
-    }
-    else
-    {
-        ok(1, "tmpfile putc skipped after failure\n");
-        ok(1, "tmpfile readback skipped after failure\n");
-    }
     errno = 0; r = p_tmpfile_s(NULL); e = errno;
     ok(r == EINVAL, "tmpfile-null ret=%d\n", r); ok(e == EINVAL, "tmpfile-null errno=%d\n", e);
+}
+
+static void tmpfile_in_private_root(const char *work)
+{
+    HANDLE mutex;
+    DWORD wait, drives, flags = DDD_NO_BROADCAST_SYSTEM;
+    char drive[] = "Z:", root[] = "Z:\\", target[MAX_PATH];
+    FILE *f = NULL;
+    int r, e;
+
+    /* Legacy tmpfile_s creates its file in the current drive's root. */
+    mutex = CreateMutexA(NULL, FALSE, "LiberNT_apitest_secure_file_drive");
+    if (!mutex) { skip("Cannot reserve a temporary drive letter\n"); return; }
+    wait = WaitForSingleObject(mutex, INFINITE);
+    if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED)
+    {
+        skip("Cannot lock the temporary drive fixture\n");
+        CloseHandle(mutex);
+        return;
+    }
+    drives = GetLogicalDrives();
+    for (; drives && drive[0] >= 'D'; --drive[0])
+    {
+        if (drives & (1u << (drive[0] - 'A'))) continue;
+        if (QueryDosDeviceA(drive, target, ARRAY_SIZE(target)) || GetLastError() != ERROR_FILE_NOT_FOUND)
+            continue;
+        if (DefineDosDeviceA(flags, drive, work)) break;
+    }
+    if (!drives || drive[0] < 'D')
+        skip("Cannot map a temporary drive into the private directory\n");
+    else
+    {
+        root[0] = drive[0];
+        if (!SetCurrentDirectoryA(root))
+            ok(0, "Cannot enter private drive %s, error %lu\n", root, GetLastError());
+        else
+        {
+            r = p_putenv_s("TMP", "missing-temp-directory");
+            ok(!r, "Cannot set TMP, ret=%d\n", r);
+            if (!r)
+            {
+                errno = 0; r = p_tmpfile_s(&f); e = errno;
+                ok(!r && !e && f, "tmpfile ret=%d errno=%d stream=%p\n", r, e, f);
+                if (f)
+                {
+                    ok(fputc('z', f) == 'z', "tmpfile putc\n");
+                    rewind(f);
+                    ok(fgetc(f) == 'z', "tmpfile readback\n");
+                    ok(!fclose(f), "tmpfile close\n");
+                }
+            }
+            ok(SetCurrentDirectoryA(work), "Cannot leave private drive, error %lu\n", GetLastError());
+        }
+        ok(DefineDosDeviceA(flags | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE, drive, work),
+           "Cannot remove drive %s, error %lu\n", drive, GetLastError());
+    }
+    ReleaseMutex(mutex);
+    CloseHandle(mutex);
+}
+
+START_TEST(secure_file)
+{
+    static const char *const env_names[] = { "TMP", "SEARCHENVTEST", "SEARCHENV_MISSING" };
+    char *saved[ARRAY_SIZE(env_names)] = { NULL };
+    char original[MAX_PATH], temp[MAX_PATH], work[MAX_PATH], prefix[MAX_PATH];
+    unsigned int i, attempt;
+    DWORD length;
+
+    if (!load()) { skip("secure file exports missing\n"); return; }
+    length = GetCurrentDirectoryA(ARRAY_SIZE(original), original);
+    ok(length && length < ARRAY_SIZE(original), "Cannot save working directory\n");
+    if (!length || length >= ARRAY_SIZE(original)) return;
+    length = GetTempPathA(ARRAY_SIZE(temp), temp);
+    /* Reserve space for the directory name and longest nested search fixture. */
+    ok(length && length + 50 < sizeof(temp), "Invalid temp path length %lu\n", length);
+    if (!length || length + 50 >= sizeof(temp)) return;
+    for (attempt = 0; ; ++attempt)
+    {
+        snprintf(work, sizeof(work), "%ssf-%lx-%u", temp, GetCurrentProcessId(), attempt);
+        if (CreateDirectoryA(work, NULL)) break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS || attempt == 255)
+        {
+            ok(0, "Cannot create a private test directory, error %lu\n", GetLastError());
+            return;
+        }
+    }
+    if (!SetCurrentDirectoryA(work))
+        ok(0, "Cannot enter private test directory, error %lu\n", GetLastError());
+    else
+    {
+        for (i = 0; i < ARRAY_SIZE(env_names); ++i)
+        {
+            const char *value = getenv(env_names[i]);
+            if (value && !(saved[i] = _strdup(value))) break;
+        }
+        ok(i == ARRAY_SIZE(env_names), "Cannot save fixture environment\n");
+        if (i == ARRAY_SIZE(env_names))
+        {
+            snprintf(prefix, sizeof(prefix), "%s\\", work);
+            run_secure_file(prefix);
+            tmpfile_in_private_root(work);
+            for (i = 0; i < ARRAY_SIZE(env_names); ++i)
+                ok(!p_putenv_s(env_names[i], saved[i] ? saved[i] : ""), "Cannot restore %s\n", env_names[i]);
+        }
+        for (i = 0; i < ARRAY_SIZE(env_names); ++i) free(saved[i]);
+        ok(SetCurrentDirectoryA(original), "Cannot restore working directory, error %lu\n", GetLastError());
+    }
+    ok(RemoveDirectoryA(work), "Private test directory still contains files, error %lu\n", GetLastError());
 }
