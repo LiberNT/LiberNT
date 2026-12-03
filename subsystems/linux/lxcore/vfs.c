@@ -3641,6 +3641,9 @@ LxLookupWalk(
 #define LX_VCACHE_BUCKETS   1024
 #define LX_VCACHE_MAX       8192
 #define LX_VCACHE_STAT_TTL  10000000LL
+/* A Win32 change does not bump LxVcacheGeneration, so bound how long a
+ * lookup entry may claim a path exists. */
+#define LX_VCACHE_LOOKUP_TTL 10000000LL
 #define LX_VCACHE_LOOKUP    1
 #define LX_VCACHE_STAT      2
 #define LX_VCACHE_FILEID    3
@@ -4270,6 +4273,7 @@ LxLookupIn(
     SIZE_T Length = strlen(Path);
     ULONG KeyFlags = Flags;
     LONG64 Generation = LxVcacheGeneration;
+    LONG64 Now = (LONG64)KeQueryInterruptTime();
     PLX_VCACHE_ENTRY Entry;
     BOOLEAN Synthetic;
     PSTR Key;
@@ -4293,7 +4297,8 @@ LxLookupIn(
 
         ExAcquireFastMutex(&LxVcacheLock);
         Entry = LxVcacheFind(Owner, LX_VCACHE_LOOKUP, KeyFlags, Key, Hash);
-        if ((Entry != NULL) && (Entry->Generation == Generation))
+        if ((Entry != NULL) && (Entry->Generation == Generation) &&
+            (Now - Entry->Time < LX_VCACHE_LOOKUP_TTL))
         {
             Hit = TRUE;
             Error = Entry->Error;
@@ -4338,6 +4343,7 @@ LxLookupIn(
                 Entry->Flags = KeyFlags;
                 Entry->Hash = Hash;
                 Entry->Generation = Generation;
+                Entry->Time = Now;
                 Entry->Error = Error;
                 Entry->Key = Key;
                 Key = NULL;
