@@ -198,6 +198,7 @@ void notify_screen_buffer_size( struct screen_buffer *screen_buffer );
 NTSTATUS change_screen_buffer_size( struct screen_buffer *screen_buffer, int new_width, int new_height );
 #ifdef __REACTOS__
 void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable );
+void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard );
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size );
 
 void resize_cell_colors( struct screen_buffer *screen_buffer, unsigned int new_width, unsigned int new_height );

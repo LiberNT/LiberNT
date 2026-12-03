@@ -91,13 +91,15 @@ RunChild(PCSTR Path)
 
     if (File == INVALID_HANDLE_VALUE)
         ExitProcess(1);
-    if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT))
-        ExitProcess(2);
     static const CHAR EnableMarker[] = "vt-mode-on\r\n";
     static const CHAR ModesOn[] = "\x1b[?1h\x1b[?1000h\x1b[?1006h";
-    if (!GetConsoleMode(Out, &Mode) || !SetConsoleMode(Out, Mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+    if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) || !GetConsoleMode(Out, &Mode) ||
+        !SetConsoleMode(Out, Mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+        !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1 ||
         !WriteFile(Out, EnableMarker, sizeof(EnableMarker) - 1, &Count, NULL) || Count != sizeof(EnableMarker) - 1 ||
-        ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'e' ||
+        ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'e')
+        ExitProcess(2);
+    if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT) ||
         !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1)
         ExitProcess(3);
     WriteFile(Out, "vt-ready\r\n", 10, &Count, NULL);
@@ -113,6 +115,10 @@ RunChild(PCSTR Path)
     WriteFile(Out, "vt-next\r\n", 9, &Count, NULL);
     Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), NULL, 0);
     WriteChars(File, "escape", Chars, Length);
+    static const CHAR Resets[] = "\x1b[!p\x1b" "c";
+    if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) ||
+        !WriteFile(Out, Resets, sizeof(Resets) - 1, &Count, NULL) || Count != sizeof(Resets) - 1)
+        ExitProcess(5);
     CloseHandle(File);
     ExitProcess(45);
 }
@@ -302,12 +308,21 @@ START_TEST(PseudoConsoleVtInput)
         {
             for (DWORD Index = 0; Index < ARRAYSIZE(Controls); Index++)
             {
+                PCSTR FirstEnable = strstr(Output, Controls[Index].Enable);
                 PCSTR Enable = strstr(Begin, Controls[Index].Enable);
                 PCSTR Disable = strstr(Reset, Controls[Index].Disable);
 
+                ok(!FirstEnable || FirstEnable >= Begin, "Private mode %s was sent in classic input mode\n",
+                   Controls[Index].Enable + 3);
                 ok(Enable && Enable < Ready, "Private mode %s was not enabled before input\n", Controls[Index].Enable + 3);
                 ok(Disable && Disable < Next, "Private mode %s was not reset after input\n", Controls[Index].Disable + 3);
             }
+
+            PCSTR SoftReset = strstr(Next, "\x1b[!p");
+            PCSTR HardReset = strstr(Next, "\x1b" "c");
+
+            ok(SoftReset != NULL, "The soft reset did not reach the terminal\n");
+            ok(HardReset && SoftReset && SoftReset < HardReset, "The hard reset did not follow the soft reset\n");
         }
     }
     else

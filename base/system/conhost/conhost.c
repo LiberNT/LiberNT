@@ -3693,9 +3693,25 @@ void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned in
     struct console *console = screen_buffer->console;
     char sequence[16];
 
-    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix ||
+        !(console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)) return;
     snprintf( sequence, sizeof(sequence), "\x1b[?%u%c", mode, enable ? 'h' : 'l' );
     tty_write( console, sequence, strlen(sequence) );
+}
+
+void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard )
+{
+    struct console *console = screen_buffer->console;
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    if (hard)
+    {
+        tty_write( console, "\x1b" "c", 2 );
+        console->tty_cursor_x = console->tty_cursor_y = 0;
+    }
+    else tty_write( console, "\x1b[!p", 4 );
+    console->tty_attr = empty_char_info.attr;
+    console->tty_cursor_visible = TRUE;
 }
 
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size )

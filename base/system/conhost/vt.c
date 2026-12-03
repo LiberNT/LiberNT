@@ -735,7 +735,11 @@ static void vt_csi( struct screen_buffer *screen_buffer, struct vt_state *vt, WC
     if (vt->prefix) return;
     if (vt->intermediate)
     {
-        if (vt->intermediate == '!' && final == 'p') vt_soft_reset( screen_buffer, vt );
+        if (vt->intermediate == '!' && final == 'p')
+        {
+            tty_forward_vt_reset( screen_buffer, FALSE );
+            vt_soft_reset( screen_buffer, vt );
+        }
         else if (vt->intermediate == ' ' && final == 'q')
             screen_buffer->vt_cursor_size = !vt_param( vt, 0, 0 ) ? 0 : vt_param( vt, 0, 0 ) <= 2 ? 100 : 25;
         return;
@@ -892,7 +896,11 @@ static void vt_escape( struct screen_buffer *screen_buffer, struct vt_state *vt,
         vt_reverse_index( screen_buffer, vt, rect );
         break;
     case 'c':
+        tty_forward_vt_reset( screen_buffer, TRUE );
         vt_soft_reset( screen_buffer, vt );
+        vt->mouse_mode = 0;
+        vt->mouse_sgr = FALSE;
+        vt->mouse_x = vt->mouse_y = -1;
         for (y = top; y <= bottom; y++) vt_fill( screen_buffer, y, 0, screen_buffer->width - 1, rect );
         vt_set_cursor( screen_buffer, 0, 0 );
         break;
