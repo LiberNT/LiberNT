@@ -12,8 +12,12 @@
 
 typedef int (CDECL *SPRINTF8)(char *, size_t, const char *, ...);
 typedef int (CDECL *SPRINTFW)(wchar_t *, size_t, const wchar_t *, ...);
+typedef int (CDECL *SNPRINTF8)(char *, size_t, size_t, const char *, ...);
+typedef int (CDECL *SNPRINTFW)(wchar_t *, size_t, size_t, const wchar_t *, ...);
 static SPRINTF8 psprintf_s;
 static SPRINTFW pswprintf_s;
+static SNPRINTF8 psnprintf_s;
+static SNPRINTFW psnwprintf_s;
 
 static int load(void)
 {
@@ -22,8 +26,9 @@ static int load(void)
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
     G("sprintf_s",psprintf_s);G("swprintf_s",pswprintf_s);
+    G("_snprintf_s",psnprintf_s);G("_snwprintf_s",psnwprintf_s);
 #undef G
-    return psprintf_s && pswprintf_s;
+    return psprintf_s && pswprintf_s && psnprintf_s && psnwprintf_s;
 }
 
 static void fill8(char *d) { memset(d, 0x5a, 16); }
@@ -33,6 +38,10 @@ static void shape8(const char *tag, const char *d)
     printf("%s bytes=%02x,%02x,%02x,%02x,%02x,%02x,%02x,%02x\n", tag,
        (unsigned char)d[0],(unsigned char)d[1],(unsigned char)d[2],(unsigned char)d[3],
        (unsigned char)d[4],(unsigned char)d[5],(unsigned char)d[6],(unsigned char)d[7]);
+}
+static void shapew(const char *tag, const wchar_t *d)
+{
+    printf("%s bytes=%04x,%04x,%04x,%04x,%04x,%04x\n", tag, d[0],d[1],d[2],d[3],d[4],d[5]);
 }
 START_TEST(secure_printf)
 {
@@ -56,6 +65,25 @@ START_TEST(secure_printf)
     fill8(d); errno=0; r=psprintf_s(d,16,"abc%",12); e=errno;
     ok(r == -1, "8-badfmt ret=%d\n", r); ok(e == EINVAL, "8-badfmt errno=%d\n", e); shape8("8-badfmt",d);
 
+    errno=0; r=psnprintf_s(NULL,0,0,"ab%d",12); e=errno;
+    ok(r == 0, "n-nullquery ret=%d\n", r); ok(e == 0, "n-nullquery errno=%d\n", e);
+    errno=0; r=psnprintf_s(NULL,0,0,NULL); e=errno;
+    ok(r == -1, "n-nullquery-nullfmt ret=%d\n", r); ok(e == EINVAL, "n-nullquery-nullfmt errno=%d\n", e);
+    errno=0; r=psnprintf_s(NULL,1,0,"ab%d",12); e=errno;
+    ok(r == -1, "n-nullsize ret=%d\n", r); ok(e == EINVAL, "n-nullsize errno=%d\n", e);
+    errno=0; r=psnprintf_s(NULL,0,1,"ab%d",12); e=errno;
+    ok(r == -1, "n-nullcount ret=%d\n", r); ok(e == EINVAL, "n-nullcount errno=%d\n", e);
+    fill8(d); errno=0; r=psnprintf_s(d,0,0,"ab%d",12); e=errno;
+    ok(r == -1, "n-zero ret=%d\n", r); ok(e == EINVAL, "n-zero errno=%d\n", e); shape8("n-zero",d);
+    fill8(d); errno=0; r=psnprintf_s(d,16,0,"ab%d",12); e=errno;
+    ok(r == -1, "n-count0 ret=%d\n", r); ok(e == ERANGE, "n-count0 errno=%d\n", e); shape8("n-count0",d);
+    fill8(d); errno=0; r=psnprintf_s(d,4,2,"ab%d",12); e=errno;
+    ok(r == -1, "n-count2 ret=%d\n", r); ok(e == ERANGE, "n-count2 errno=%d\n", e); shape8("n-count2",d);
+    fill8(d); errno=0; r=psnprintf_s(d,4,_TRUNCATE,"ab%d",12); e=errno;
+    ok(r == -1, "n-trunc ret=%d\n", r); ok(e == ERANGE, "n-trunc errno=%d\n", e); shape8("n-trunc",d);
+    fill8(d); errno=0; r=psnprintf_s(d,5,_TRUNCATE,"ab%d",12); e=errno;
+    ok(r == 4, "n-truncfit ret=%d\n", r); ok(e == 0, "n-truncfit errno=%d\n", e); shape8("n-truncfit",d);
+
     fillw(w); errno=0; r=pswprintf_s(w,16,L"ab%d",12); e=errno;
     ok(r == 4, "w-basic ret=%d\n", r); ok(e == 0, "w-basic errno=%d\n", e); ok(!wcscmp(w,L"ab12"), "w-basic differs\n");
     fillw(w); errno=0; r=pswprintf_s(w,5,L"ab%d",12); e=errno;
@@ -74,4 +102,13 @@ START_TEST(secure_printf)
     fillw(w); errno=0; r=pswprintf_s(w,16,L"abc%",12); e=errno;
     ok(r == -1, "w-badfmt ret=%d\n", r); ok(e == EINVAL, "w-badfmt errno=%d\n", e);
     printf("w-badfmt bytes=%04x,%04x,%04x\n", w[0],w[1],w[2]);
+
+    errno=0; r=psnwprintf_s(NULL,0,0,L"ab%d",12); e=errno;
+    ok(r == 0, "wn-nullquery ret=%d\n", r); ok(e == 0, "wn-nullquery errno=%d\n", e);
+    fillw(w); errno=0; r=psnwprintf_s(w,16,0,L"ab%d",12); e=errno;
+    ok(r == -1, "wn-count0 ret=%d\n", r); ok(e == 0, "wn-count0 errno=%d\n", e); shapew("wn-count0",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,4,2,L"ab%d",12); e=errno;
+    ok(r == -1, "wn-count2 ret=%d\n", r); ok(e == 0, "wn-count2 errno=%d\n", e); shapew("wn-count2",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,4,_TRUNCATE,L"ab%d",12); e=errno;
+    ok(r == -1, "wn-trunc ret=%d\n", r); ok(e == ERANGE, "wn-trunc errno=%d\n", e); shapew("wn-trunc",w);
 }
