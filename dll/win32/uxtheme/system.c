@@ -1849,9 +1849,12 @@ void WINAPI FlushMenuThemes(void)
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
+    LONG mode = ReadAcquire(&g_PreferredAppMode);
+
     TRACE("%p\n", hwnd);
 
-    return IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
+    return (mode == PreferredAppModeAllowDark || mode == PreferredAppModeForceDark) &&
+           IsWindow(hwnd) && GetPropW(hwnd, szAllowDarkModeProp) != NULL;
 }
 
 /**********************************************************************
