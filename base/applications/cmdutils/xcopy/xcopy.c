@@ -358,32 +358,35 @@ static BOOL XCOPY_ReadAnswer(WCHAR *answer)
 {
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode, count;
+    WCHAR text[2] = {0};
 
     if (GetConsoleMode(input, &mode)) {
         INPUT_RECORD record;
-        WCHAR text[2] = {0};
-
         do {
             if (!ReadConsoleInputW(input, &record, 1, &count) || !count)
                 return FALSE;
         } while (record.EventType != KEY_EVENT || !record.Event.KeyEvent.bKeyDown ||
                  !record.Event.KeyEvent.uChar.UnicodeChar);
-
         *answer = record.Event.KeyEvent.uChar.UnicodeChar;
-        if (*answer >= L' ') {
-            text[0] = *answer;
-            XCOPY_wprintf(L"%1\n", text);
-        }
     } else {
-        char buffer[10];
-        WCHAR converted[ARRAY_SIZE(buffer)];
+        char bytes[2];
+        int length = 1;
 
-        if (!ReadFile(input, buffer, sizeof(buffer), &count, NULL) || !count ||
-            !MultiByteToWideChar(CP_OEMCP, 0, buffer, count, converted, ARRAY_SIZE(converted)))
+        if (!ReadFile(input, bytes, 1, &count, NULL) || !count)
             return FALSE;
-        *answer = converted[0];
+        if (IsDBCSLeadByteEx(CP_OEMCP, (BYTE)bytes[0])) {
+            if (!ReadFile(input, bytes + 1, 1, &count, NULL) || !count)
+                return FALSE;
+            length = 2;
+        }
+        if (!MultiByteToWideChar(CP_OEMCP, 0, bytes, length, answer, 1))
+            return FALSE;
     }
 
+    if (*answer >= L' ') {
+        text[0] = *answer;
+        XCOPY_wprintf(L"%1\n", text);
+    }
     CharUpperBuffW(answer, 1);
     return TRUE;
 }
@@ -565,7 +568,7 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                 do {
                     XCOPY_wprintf(XCOPY_LoadMessage(STRING_OVERWRITE), copyTo);
                     if (!XCOPY_ReadAnswer(&answer)) {
-                        ret = RC_INITERROR;
+                        ret = RC_CTRLC;
                         break;
                     }
                 } while (answer != yesChar && answer != allChar && answer != noChar);
@@ -679,7 +682,9 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                     lstrcatW(outputpath, L"\\");
                 }
 
-                XCOPY_DoCopy(inputpath, srcspec, outputpath, destspec, flags, promptOverwrite);
+                ret = XCOPY_DoCopy(inputpath, srcspec, outputpath, destspec, flags, promptOverwrite);
+                if (ret)
+                    break;
             }
 
             /* Find next one */
@@ -1061,7 +1066,7 @@ static int XCOPY_ProcessDestParm(WCHAR *supplieddestination, WCHAR *stem, WCHAR 
             do {
                 XCOPY_wprintf(XCOPY_LoadMessage(STRING_QISDIR), supplieddestination);
                 if (!XCOPY_ReadAnswer(&answer))
-                    return RC_INITERROR;
+                    return RC_CTRLC;
             } while (answer != fileChar && answer != dirChar);
 
             isDir = answer == dirChar;

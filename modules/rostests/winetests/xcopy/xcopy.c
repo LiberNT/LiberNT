@@ -117,6 +117,44 @@ close_handles:
     return rc;
 }
 
+static DWORD run_xcopy_input(char *command, const char *answers)
+{
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    STARTUPINFOA si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    DWORD rc = ERROR_INVALID_HANDLE, written, length = strlen(answers);
+    HANDLE input, output;
+
+    input = CreateFileA("answers.tmp", GENERIC_READ | GENERIC_WRITE, 0, &sa, CREATE_NEW,
+                        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (input == INVALID_HANDLE_VALUE)
+        return rc;
+    output = CreateFileA("NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                         OPEN_EXISTING, 0, NULL);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = input;
+    si.hStdOutput = si.hStdError = output;
+    if (output != INVALID_HANDLE_VALUE && WriteFile(input, answers, length, &written, NULL) &&
+        written == length && SetFilePointer(input, 0, NULL, FILE_BEGIN) == 0 &&
+        CreateProcessA(NULL, command, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
+    {
+        rc = WaitForSingleObject(pi.hProcess, 5000);
+        if (rc == WAIT_OBJECT_0)
+            GetExitCodeProcess(pi.hProcess, &rc);
+        else
+        {
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 5000);
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (output != INVALID_HANDLE_VALUE)
+        CloseHandle(output);
+    CloseHandle(input);
+    return rc;
+}
+
 static DWORD answer_xcopy(char answer, const char *options, const char *source, const char *dest)
 {
     char program[MAX_PATH], command[3 * MAX_PATH + 64];
@@ -209,7 +247,7 @@ static void test_parms_syntax(void)
 static void test_destination_wildcard(void)
 {
     char destination[MAX_PATH], command[MAX_PATH + 48];
-    char path[MAX_PATH + sizeof("\\Level\\child.txt")];
+    char path[MAX_PATH + sizeof("\\Sibling\\child.txt")];
     DWORD attributes, rc;
     BOOL ret;
 
@@ -302,6 +340,25 @@ static void test_destination_wildcard(void)
             CloseHandle(file);
         }
 
+        sprintf(command, "xcopy /S /-Y xcopytest \"%s\"", destination);
+        rc = run_xcopy_input(command, "");
+        ok(rc == 2, "End of input at a nested prompt returned %lu\n", rc);
+        rc = run_xcopy_input(command, "ny");
+        ok(rc == 0, "Two redirected answers returned %lu\n", rc);
+        {
+            unsigned int copied = 0;
+            WIN32_FILE_ATTRIBUTE_DATA data;
+            for (i = 0; i < ARRAY_SIZE(files); ++i)
+            {
+                sprintf(path, "%s\\%s", destination, files[i]);
+                ret = GetFileAttributesExA(path, GetFileExInfoStandard, &data);
+                ok(ret, "Missing destination %s, error %lu\n", path, GetLastError());
+                if (ret && data.nFileSizeLow == sizeof(marker))
+                    ++copied;
+            }
+            ok(copied == 1, "Expected one replacement after No and Yes, got %u\n", copied);
+        }
+
         rc = answer_xcopy('a', "/S /-Y", "xcopytest", destination);
         ok(rc == 0, "A single overwrite-all key returned %lu\n", rc);
         for (i = 0; i < ARRAY_SIZE(files); ++i)
@@ -360,28 +417,43 @@ static void test_keep_attributes(void)
 START_TEST(xcopy)
 {
     char **argv;
-    char tmpdir[MAX_PATH];
+    char tmpdir[MAX_PATH], workdir[MAX_PATH], previous[MAX_PATH];
+    DWORD length;
     HANDLE hfile;
 
     if (winetest_get_mainargs(&argv) == 7 && !strcmp(argv[2], "answer"))
     {
         char command[2 * MAX_PATH + 64];
-        sprintf(command, "xcopy %s \"%s\" \"%s\"", argv[4], argv[5], argv[6]);
+        if (_snprintf(command, sizeof(command), "xcopy %s \"%s\" \"%s\"", argv[4], argv[5], argv[6]) < 0 || !memchr(command, 0, sizeof(command)))
+            ExitProcess(ERROR_INVALID_PARAMETER);
         ExitProcess(run_xcopy_answer(command, argv[3][0]));
     }
 
-    GetTempPathA(MAX_PATH, tmpdir);
-    SetCurrentDirectoryA(tmpdir);
-    trace("%s\n", tmpdir);
-
-    CreateDirectoryA("xcopytest", NULL);
+    length = GetCurrentDirectoryA(ARRAY_SIZE(previous), previous);
+    if (!length || length >= ARRAY_SIZE(previous))
+    {
+        skip("Cannot save the working directory\n");
+        return;
+    }
+    length = GetTempPathA(ARRAY_SIZE(tmpdir), tmpdir);
+    if (!length || length >= ARRAY_SIZE(tmpdir) || !GetTempFileNameA(tmpdir, "xcp", 0, workdir) ||
+        !DeleteFileA(workdir) || !CreateDirectoryA(workdir, NULL))
+    {
+        skip("Cannot create the XCOPY fixture, error %lu\n", GetLastError());
+        return;
+    }
+    if (!SetCurrentDirectoryA(workdir) || !CreateDirectoryA("xcopytest", NULL))
+    {
+        skip("Cannot enter the XCOPY fixture, error %lu\n", GetLastError());
+        goto restore_directory;
+    }
     hfile = CreateFileA("xcopy1", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
             FILE_ATTRIBUTE_NORMAL, NULL);
     ok(hfile != INVALID_HANDLE_VALUE, "Failed to create xcopy1 file\n");
     if (hfile == INVALID_HANDLE_VALUE)
     {
         skip("skipping xcopy tests\n");
-        return;
+        goto remove_subdirectory;
     }
     CloseHandle(hfile);
 
@@ -391,5 +463,9 @@ START_TEST(xcopy)
     test_keep_attributes();
 
     DeleteFileA("xcopy1");
-    RemoveDirectoryA("xcopytest");
+remove_subdirectory:
+    ok(RemoveDirectoryA("xcopytest"), "Cannot remove XCOPY subdirectory, error %lu\n", GetLastError());
+restore_directory:
+    ok(SetCurrentDirectoryA(previous), "Cannot restore the working directory, error %lu\n", GetLastError());
+    ok(RemoveDirectoryA(workdir), "Cannot remove XCOPY fixture, error %lu\n", GetLastError());
 }
