@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AddressName.c
     DnsQuery.c
+    DnsQueryTwoAdapters.c
     HostsFile.c
     ResolverCore.c
     testlist.c)
