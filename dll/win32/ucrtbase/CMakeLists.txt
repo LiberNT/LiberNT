@@ -45,12 +45,16 @@ add_library(ucrtbase SHARED
     ucrtbase.rc
 )
 
-# The i386 UCRT returns a positive quiet NaN for remainderf domain errors.
+# The i386 UCRT returns a positive quiet NaN for remainder and remainderf domain errors.
 if(ARCH STREQUAL "i386")
+    set(remainder_domain_nan QNANBITPATT_DP64)
     set(remainderf_domain_nan QNANBITPATT_SP32)
 else()
+    set(remainder_domain_nan INDEFBITPATT_DP64)
     set(remainderf_domain_nan INDEFBITPATT_SP32)
 endif()
+set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainder.c
+    PROPERTIES COMPILE_DEFINITIONS "REMAINDER_DOMAIN_NAN=${remainder_domain_nan}")
 set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
     PROPERTIES COMPILE_DEFINITIONS "REMAINDERF_DOMAIN_NAN=${remainderf_domain_nan}")
 
