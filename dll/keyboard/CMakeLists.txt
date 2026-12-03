@@ -138,3 +138,6 @@ target_compile_definitions(kbdur1 PRIVATE KBDUR_ENHANCED)
 
 add_keyboard_layout(kbdlvst kbdlv)
 target_compile_definitions(kbdlvst PRIVATE KBDLV_STANDARD)
+
+add_keyboard_layout(kbdmacst kbdmac)
+target_compile_definitions(kbdmacst PRIVATE KBDMAC_STANDARD)
