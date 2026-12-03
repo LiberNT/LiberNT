@@ -419,7 +419,11 @@ ULONG __RPC_USER HBITMAP_UserSize(ULONG *flags, ULONG size, HBITMAP *bmp)
         if (*bmp)
         {
             size += sizeof(ULONG);
+#ifdef __REACTOS__
+            size += FIELD_OFFSET(userBITMAP, pBuffer);
+#else
             size += FIELD_OFFSET(userBITMAP, cbSize);
+#endif
             size += GetBitmapBits(*bmp, 0, NULL);
         }
     }
@@ -450,7 +454,12 @@ unsigned char * __RPC_USER HBITMAP_UserMarshal(ULONG *flags, unsigned char *buff
 {
     TRACE("(%s, %p, %p)\n", debugstr_user_flags(flags), buffer, *bmp);
 
+#ifdef __REACTOS__
+    while ((ULONG_PTR)buffer & 3)
+        *buffer++ = 0;
+#else
     ALIGN_POINTER(buffer, 3);
+#endif
 
     if (LOWORD(*flags) == MSHCTX_INPROC)
     {
@@ -519,8 +528,13 @@ unsigned char * __RPC_USER HBITMAP_UserUnmarshal(ULONG *flags, unsigned char *bu
 
     if (context == WDT_INPROC_CALL)
     {
+#ifdef __REACTOS__
+        *bmp = (HBITMAP)(LONG_PTR)*(LONG *)buffer;
+        buffer += sizeof(LONG);
+#else
         *bmp = *(HBITMAP *)buffer;
         buffer += sizeof(*bmp);
+#endif
     }
     else if (context == WDT_REMOTE_CALL)
     {
@@ -584,9 +598,117 @@ void __RPC_USER HBITMAP_UserFree(ULONG *flags, HBITMAP *bmp)
 {
     TRACE("(%s, %p)\n", debugstr_user_flags(flags), *bmp);
 
+#ifndef __REACTOS__
     if (LOWORD(*flags) != MSHCTX_INPROC)
         DeleteObject(*bmp);
+#endif
 }
+
+#ifdef __REACTOS__
+static unsigned char *zero_align(unsigned char *buffer, ULONG_PTR mask)
+{
+    while ((ULONG_PTR)buffer & mask)
+        *buffer++ = 0;
+    return buffer;
+}
+
+ULONG __RPC_USER HBITMAP_UserSize64(ULONG *flags, ULONG size, HBITMAP *bmp)
+{
+    TRACE("%s, %lu, %p.\n", debugstr_user_flags(flags), size, *bmp);
+
+    ALIGN_LENGTH(size, 7);
+    size += 2 * sizeof(ULONG) + sizeof(ULONG64);
+    if (LOWORD(*flags) != MSHCTX_INPROC && *bmp)
+    {
+        size += sizeof(ULONG);
+        ALIGN_LENGTH(size, 7);
+        size += FIELD_OFFSET(userBITMAP, pBuffer);
+        size += GetBitmapBits(*bmp, 0, NULL);
+    }
+    return size;
+}
+
+unsigned char * __RPC_USER HBITMAP_UserMarshal64(ULONG *flags, unsigned char *buffer, HBITMAP *bmp)
+{
+    userBITMAP *remote;
+    BITMAP bitmap;
+    ULONG bitmap_size;
+
+    TRACE("%s, %p, %p.\n", debugstr_user_flags(flags), buffer, *bmp);
+
+    buffer = zero_align(buffer, 7);
+    *(ULONG *)buffer = LOWORD(*flags) == MSHCTX_INPROC ? WDT_INPROC64_CALL : WDT_REMOTE_CALL;
+    *(ULONG *)(buffer + sizeof(ULONG)) = 0;
+    buffer += 2 * sizeof(ULONG);
+    *(ULONG64 *)buffer = (ULONG64)(LONG_PTR)*bmp;
+    buffer += sizeof(ULONG64);
+    if (LOWORD(*flags) == MSHCTX_INPROC || !*bmp)
+        return buffer;
+
+    bitmap_size = GetBitmapBits(*bmp, 0, NULL);
+    *(ULONG *)buffer = bitmap_size;
+    buffer = zero_align(buffer + sizeof(ULONG), 7);
+    GetObjectW(*bmp, sizeof(bitmap), &bitmap);
+    remote = (userBITMAP *)buffer;
+    remote->bmType = bitmap.bmType;
+    remote->bmWidth = bitmap.bmWidth;
+    remote->bmHeight = bitmap.bmHeight;
+    remote->bmWidthBytes = bitmap.bmWidthBytes;
+    remote->bmPlanes = bitmap.bmPlanes;
+    remote->bmBitsPixel = bitmap.bmBitsPixel;
+    remote->cbSize = bitmap_size;
+    buffer += FIELD_OFFSET(userBITMAP, pBuffer);
+    GetBitmapBits(*bmp, bitmap_size, buffer);
+    return buffer + bitmap_size;
+}
+
+unsigned char * __RPC_USER HBITMAP_UserUnmarshal64(ULONG *flags, unsigned char *buffer, HBITMAP *bmp)
+{
+    const userBITMAP *remote;
+    BITMAP bitmap;
+    ULONG context, bitmap_size;
+    ULONG64 handle;
+
+    TRACE("%s, %p, %p.\n", debugstr_user_flags(flags), buffer, bmp);
+
+    ALIGN_POINTER(buffer, 7);
+    context = *(ULONG *)buffer;
+    buffer += 2 * sizeof(ULONG);
+    handle = *(ULONG64 *)buffer;
+    buffer += sizeof(ULONG64);
+    if (context == WDT_INPROC64_CALL)
+    {
+        *bmp = (HBITMAP)(ULONG_PTR)handle;
+        return buffer;
+    }
+    if (context != WDT_REMOTE_CALL)
+        RaiseException(RPC_S_INVALID_TAG, 0, 0, NULL);
+    if (!handle)
+    {
+        *bmp = NULL;
+        return buffer;
+    }
+    bitmap_size = *(ULONG *)buffer;
+    buffer += sizeof(ULONG);
+    ALIGN_POINTER(buffer, 7);
+    remote = (const userBITMAP *)buffer;
+    bitmap.bmType = remote->bmType;
+    bitmap.bmWidth = remote->bmWidth;
+    bitmap.bmHeight = remote->bmHeight;
+    bitmap.bmWidthBytes = remote->bmWidthBytes;
+    bitmap.bmPlanes = remote->bmPlanes;
+    bitmap.bmBitsPixel = remote->bmBitsPixel;
+    buffer += FIELD_OFFSET(userBITMAP, pBuffer);
+    bitmap.bmBits = buffer;
+    *bmp = CreateBitmapIndirect(&bitmap);
+    return buffer + bitmap_size;
+}
+
+void __RPC_USER HBITMAP_UserFree64(ULONG *flags, HBITMAP *bmp)
+{
+    TRACE("%s, %p.\n", debugstr_user_flags(flags), *bmp);
+}
+#endif
 
 /******************************************************************************
  *           HPALETTE_UserSize (combase.@)

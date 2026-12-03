@@ -172,13 +172,13 @@
 @ stdcall HACCEL_UserUnmarshal(ptr ptr ptr) combase.HACCEL_UserUnmarshal
 @ stdcall -arch=win64 HACCEL_UserUnmarshal64(ptr ptr ptr) combase.HACCEL_UserUnmarshal64
 @ stdcall HBITMAP_UserFree(ptr ptr) combase.HBITMAP_UserFree
-@ stub -arch=win64 HBITMAP_UserFree64
+@ stdcall -arch=win64 HBITMAP_UserFree64(ptr ptr) combase.HBITMAP_UserFree64
 @ stdcall HBITMAP_UserMarshal(ptr ptr ptr) combase.HBITMAP_UserMarshal
-@ stub -arch=win64 HBITMAP_UserMarshal64
+@ stdcall -arch=win64 HBITMAP_UserMarshal64(ptr ptr ptr) combase.HBITMAP_UserMarshal64
 @ stdcall HBITMAP_UserSize(ptr long ptr) combase.HBITMAP_UserSize
-@ stub -arch=win64 HBITMAP_UserSize64
+@ stdcall -arch=win64 HBITMAP_UserSize64(ptr long ptr) combase.HBITMAP_UserSize64
 @ stdcall HBITMAP_UserUnmarshal(ptr ptr ptr) combase.HBITMAP_UserUnmarshal
-@ stub -arch=win64 HBITMAP_UserUnmarshal64
+@ stdcall -arch=win64 HBITMAP_UserUnmarshal64(ptr ptr ptr) combase.HBITMAP_UserUnmarshal64
 @ stdcall HBRUSH_UserFree(ptr ptr) combase.HBRUSH_UserFree
 @ stdcall -arch=win64 HBRUSH_UserFree64(ptr ptr) combase.HBRUSH_UserFree64
 @ stdcall HBRUSH_UserMarshal(ptr ptr ptr) combase.HBRUSH_UserMarshal
