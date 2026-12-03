@@ -172,7 +172,7 @@ START_TEST(ErrorRecords)
     }
 
     Status = RpcErrorSaveErrorInfo(&Handle, &Blob, &BlobSize);
-    ok(Status == RPC_S_OK && Blob && BlobSize, "RpcErrorSaveErrorInfo: %ld, %p, %Iu\n", Status, Blob, BlobSize);
+    ok(Status == RPC_S_OK && Blob && BlobSize, "RpcErrorSaveErrorInfo: %ld, %p, %Iu\n", Status, Blob, (UINT_PTR)BlobSize);
     ok(RpcErrorEndEnumeration(&Handle) == RPC_S_OK, "RpcErrorEndEnumeration failed\n");
 
     if (Blob)

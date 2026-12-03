@@ -182,7 +182,7 @@ START_TEST(SecretAgreement)
     Secret = UNTOUCHED;
     Status = NCryptSecretAgreement(BPublic, A, &Secret, 0);
     ok(Status == NTE_NO_KEY, "public key as the private one: %lx\n", Status);
-    ok(Secret == UNTOUCHED, "public key as the private one: %Ix\n", Secret);
+    ok(Secret == UNTOUCHED, "public key as the private one: %Ix\n", (UINT_PTR)Secret);
     Status = NCryptSecretAgreement(0, BPublic, &Secret, 0);
     ok(Status == NTE_INVALID_HANDLE, "no private key: %lx\n", Status);
     Status = NCryptSecretAgreement(A, 0, &Secret, 0);
@@ -191,7 +191,7 @@ START_TEST(SecretAgreement)
     ok(Status == NTE_BAD_FLAGS, "flag 1: %lx\n", Status);
     Status = NCryptSecretAgreement(Rsa, BPublic, &Secret, 0);
     ok(Status == NTE_BAD_ALGID, "RSA key: %lx\n", Status);
-    ok(Secret == UNTOUCHED, "failed agreements: %Ix\n", Secret);
+    ok(Secret == UNTOUCHED, "failed agreements: %Ix\n", (UINT_PTR)Secret);
 
     Secret = 0;
     Status = NCryptSecretAgreement(A, BPublic, &Secret, 0);

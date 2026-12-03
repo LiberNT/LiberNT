@@ -49,7 +49,7 @@ static VOID CheckExpansion(PCWSTR Path, DWORD Flags, PCWSTR Object, PCWSTR Insta
     }
     Expected[Used++] = 0;
     Status = PdhExpandWildCardPathW(NULL, Path, NULL, &Size, Flags);
-    ok(Status == PDH_MORE_DATA && Size == Used, "%ls: size %lx %lu, %Iu expected\n", Path, Status, Size, Used);
+    ok(Status == PDH_MORE_DATA && Size == Used, "%ls: size %lx %lu, %Iu expected\n", Path, Status, Size, (UINT_PTR)Used);
     Full = ARRAYSIZE(Expanded);
     Status = PdhExpandWildCardPathW(NULL, Path, Expanded, &Full, Flags);
     ok(Status == ERROR_SUCCESS && Full == Used && !memcmp(Expanded, Expected, Used * sizeof(WCHAR)),
