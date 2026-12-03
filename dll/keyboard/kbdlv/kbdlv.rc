@@ -1,5 +1,11 @@
 #define REACTOS_VERSION_DLL
+#ifdef KBDLV_STANDARD
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Latvian (Standard) Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdlvst"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdlvst.dll"
+#else
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Latvian Keyboard Layout"
 #define REACTOS_STR_INTERNAL_NAME     "kbdlv"
 #define REACTOS_STR_ORIGINAL_FILENAME "kbdlv.dll"
+#endif
 #include <libernt/version.rc>
