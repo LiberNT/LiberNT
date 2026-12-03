@@ -1164,6 +1164,27 @@ static void test_SHUnicodeToUnicode(void)
      dwRet, dest[0], dest[1], dest[2], dest[3], dest[4], dest[5], dest[6], dest[7]);
 }
 
+static void test_StrCatBuffA(void)
+{
+    char dest[8] = "ab";
+
+    if (!pStrCatBuffA)
+    {
+        win_skip("StrCatBuffA is not available\n");
+        return;
+    }
+
+    expect_eq(pStrCatBuffA(dest, "cde", 6), dest, PCHAR, "%p");
+    ok(!memcmp(dest, "abcde", 6), "StrCatBuffA did not produce the exact fit\n");
+
+    expect_eq(pStrCatBuffA(dest, "", 6), dest, PCHAR, "%p");
+    ok(!memcmp(dest, "abcde", 6), "StrCatBuffA changed the string on an empty append\n");
+
+    dest[0] = 0;
+    expect_eq(pStrCatBuffA(dest, "xy", ARRAY_SIZE(dest)), dest, PCHAR, "%p");
+    ok(!memcmp(dest, "xy", 3), "StrCatBuffA did not fill an empty destination\n");
+}
+
 static void test_StrXXX_overflows(void)
 {
     CHAR str1[2*MAX_PATH+1], buf[2*MAX_PATH];
@@ -2105,6 +2126,7 @@ START_TEST(string)
   test_StrRStrI();
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
+  test_StrCatBuffA();
   test_StrXXX_overflows();
   test_StrStrA();
   test_StrStrW();
