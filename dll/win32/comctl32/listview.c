@@ -8380,6 +8380,45 @@ static BOOL LISTVIEW_IsFocusedSingleton(const LISTVIEW_INFO *infoPtr, INT item)
            !infoPtr->bGroupView && !(infoPtr->dwStyle & LVS_OWNERDATA) &&
            !(infoPtr->uCallbackMask & (LVIS_FOCUSED | LVIS_SELECTED));
 }
+
+static INT LISTVIEW_GetNextTileItem(const LISTVIEW_INFO *infoPtr, INT item, UINT direction, UINT mask)
+{
+    HWND window = infoPtr->hwndSelf;
+    INT columns = infoPtr->tileItemsPerRow, count = infoPtr->nItemCount;
+    INT column, row, dx = 0, dy = 0;
+
+    if (item < 0 || columns <= 0) return -1;
+    column = item % columns;
+    row = item / columns;
+    if (direction & LVNI_ABOVE) dy = -1;
+    else if (direction & LVNI_BELOW) dy = 1;
+    else if (direction & LVNI_TORIGHT) dx = 1;
+    else dx = -1;
+
+    for (;;)
+    {
+        LONGLONG next;
+        UINT state;
+
+        column += dx;
+        row += dy;
+        if (column < 0 || column >= columns || row < 0) return -1;
+        next = (LONGLONG)row * columns + column;
+        if (next >= count)
+        {
+            if (dx != 1 || !row) return -1;
+            --row;
+            next -= columns;
+        }
+        if (!mask) return (INT)next;
+        state = LISTVIEW_GetItemState(infoPtr, (INT)next, mask);
+        if ((LISTVIEW_INFO *)GetWindowLongPtrW(window, 0) != infoPtr ||
+            infoPtr->uView != LV_VIEW_TILE || infoPtr->tileItemsPerRow != columns ||
+            infoPtr->nItemCount != count)
+            return -1;
+        if ((state & mask) == mask) return (INT)next;
+    }
+}
 #endif
 
 /***
@@ -8421,6 +8460,11 @@ static INT LISTVIEW_GetNextItem(const LISTVIEW_INFO *infoPtr, INT nItem, UINT uF
 
     if (uFlags & LVNI_SELECTED)
       uMask |= LVIS_SELECTED;
+
+#ifdef __REACTOS__
+    if (infoPtr->uView == LV_VIEW_TILE && (uFlags & LVNI_DIRECTIONMASK) && !LISTVIEW_IsGroupLayout(infoPtr))
+        return LISTVIEW_GetNextTileItem(infoPtr, nItem, uFlags, uMask);
+#endif
 
     /* if we're asked for the focused item, that's only one, 
      * so it's worth optimizing */

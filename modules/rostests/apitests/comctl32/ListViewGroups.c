@@ -993,6 +993,18 @@ START_TEST(ListViewFixedTileLayout)
         ok_long(Second.top, First.top);
         ok_long(Third.left, First.left);
         ok_long(Third.top - First.top, 48);
+        ok_int(ListView_GetNextItem(hWnd, -1, LVNI_TORIGHT), -1);
+        ok_int(ListView_GetNextItem(hWnd, 0, LVNI_TORIGHT), 1);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_TORIGHT), -1);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_TOLEFT), 0);
+        ok_int(ListView_GetNextItem(hWnd, 2, LVNI_TOLEFT), -1);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_BELOW), 3);
+        ok_int(ListView_GetNextItem(hWnd, 3, LVNI_ABOVE), 1);
+        ok_int(ListView_GetNextItem(hWnd, 11, LVNI_BELOW), -1);
+        ListView_SetItemState(hWnd, 7, LVIS_SELECTED, LVIS_SELECTED);
+        ok_int(ListView_GetNextItem(hWnd, 1, LVNI_BELOW | LVNI_SELECTED), 7);
+        ok_int(ListView_GetNextItem(hWnd, 0, LVNI_BELOW | LVNI_SELECTED), -1);
+        ListView_SetItemState(hWnd, 7, 0, LVIS_SELECTED);
 
         Icon = GetTileBounds(hWnd, 0, LVIR_ICON);
         Label = GetTileBounds(hWnd, 0, LVIR_LABEL);
@@ -1017,9 +1029,12 @@ START_TEST(ListViewFixedTileLayout)
         GetClientRect(hWnd, &Client);
         ok(Distant.top >= Client.top && Distant.bottom <= Client.bottom, "distant tile was not brought into view\n");
         ok(GetScrollInfo(hWnd, SB_VERT, &Scroll) && Scroll.nPos > 0, "vertical scrolling did not move\n");
+        ok(ListView_DeleteItem(hWnd, 11), "could not remove the last tile\n");
+        ok_int(ListView_GetNextItem(hWnd, 10, LVNI_TORIGHT), 9);
+        ok_int(ListView_GetNextItem(hWnd, 9, LVNI_BELOW), -1);
         ok_long(SendMessageW(hWnd, LVM_SETVIEW, LV_VIEW_DETAILS, 0), 1);
         ok_long(SendMessageW(hWnd, LVM_GETVIEW, 0, 0), LV_VIEW_DETAILS);
-        ok_long(SendMessageW(hWnd, LVM_GETITEMCOUNT, 0, 0), 12);
+        ok_long(SendMessageW(hWnd, LVM_GETITEMCOUNT, 0, 0), 11);
     }
 
     SendMessageW(hWnd, LVM_SETIMAGELIST, LVSIL_NORMAL, 0);
