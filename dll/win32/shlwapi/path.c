@@ -816,14 +816,14 @@ BOOL WINAPI PathIsContentTypeA(LPCSTR path, LPCSTR content_type)
 BOOL WINAPI PathIsContentTypeW(LPCWSTR lpszPath, LPCWSTR lpszContentType)
 {
   LPCWSTR szExt;
-  DWORD dwDummy;
   WCHAR szBuff[MAX_PATH];
+  DWORD size = sizeof(szBuff);
 
   TRACE("(%s,%s)\n", debugstr_w(lpszPath), debugstr_w(lpszContentType));
 
   if (lpszPath && (szExt = PathFindExtensionW(lpszPath)) && *szExt &&
       !SHGetValueW(HKEY_CLASSES_ROOT, szExt, L"Content Type",
-                   REG_NONE, szBuff, &dwDummy) &&
+                   NULL, szBuff, &size) &&
       !wcsicmp(lpszContentType, szBuff))
   {
     return TRUE;
