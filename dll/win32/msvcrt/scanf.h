@@ -412,6 +412,7 @@ _FUNCTION_ {
                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
 #endif
                     int negative = 0;
+                    int width_limited = width > 0;
                     struct fpnum fp;
                     double cur;
 
@@ -426,10 +427,11 @@ _FUNCTION_ {
 #endif
 #ifdef STRING_LEN
                     if(ctx.length > length-consumed+1) ctx.length = length-consumed+1;
+                    width_limited = width > 0 && width <= length-consumed+1;
 #endif
 
                     fp = fpnum_parse(_STRTOD_NAME_(strtod_scanf_get),
-                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE);
+                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE, TRUE);
                     fpnum_double(&fp, &cur);
                     if(!rd && ctx.err) {
                         _UNLOCK_FILE_(file);
@@ -442,6 +444,8 @@ _FUNCTION_ {
                     file = ctx.file;
 #endif
                     nch = ctx.cur;
+                    if(width_limited && !ctx.length && nch == _EOF_)
+                        nch = _GETC_(file);
 
                     st = 1;
                     if (!suppress) {
