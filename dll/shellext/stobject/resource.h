@@ -54,6 +54,25 @@
 #define IDS_KEYS_STICKY           330
 #define IDS_KEYS_MOUSE            331
 #define IDS_KEYS_FILTER           332
+#define IDS_STICKY_SHIFT          333
+#define IDS_STICKY_CTRL           334
+#define IDS_STICKY_ALT            335
+#define IDS_STICKY_WIN            336
+#define IDS_STICKY_LATCHED        337
+#define IDS_STICKY_LOCKED         338
+#define IDS_FILTER_SLOW_TIP       339
+#define IDS_FILTER_BOUNCE_TIP     340
+#define IDS_FILTER_REPEAT_TIP     341
+#define IDS_ACCESS_MENU_SETTINGS  342
+#define IDS_STICKY_MENU_OFF       343
+#define IDS_FILTER_MENU_OFF       344
+#define IDS_MOUSE_MENU_OFF        345
+#define IDS_MOUSE_TIP_DIGITS      346
+#define IDS_MOUSE_TIP_LEFT_SEL    347
+#define IDS_MOUSE_TIP_RIGHT_SEL   348
+#define IDS_MOUSE_TIP_BOTH_SEL    349
+#define IDS_MOUSE_TIP_LEFT_DOWN   350
+#define IDS_MOUSE_TIP_RIGHT_DOWN  351
 
 #define IDI_BATTCAP0              400
 #define IDI_BATTCAP1              401
@@ -72,16 +91,6 @@
 #define IDI_HOTPLUG_ERR           420
 #define IDI_HOTPLUG_OK            421
 
-#define IDI_MOUSE_DISABLED        440
-#define IDI_MOUSE_NOBTN           441
-#define IDI_MOUSE_L_ACTIVE        442
-#define IDI_MOUSE_L_DOWN          443
-#define IDI_MOUSE_R_ACTIVE        444
-#define IDI_MOUSE_R_DOWN          445
-#define IDI_MOUSE_LR_ACTIVE       446
-#define IDI_MOUSE_LR_DOWN         447
-#define IDI_MOUSE_L_ACTIVE_R_DOWN 448
-#define IDI_MOUSE_R_ACTIVE_L_DOWN 449
 
 
 #define IDR_SYSTRAY               11001

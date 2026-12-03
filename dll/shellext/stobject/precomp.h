@@ -38,6 +38,8 @@ extern HINSTANCE g_hInstance;
 #define ID_ICON_POWER   (WM_APP + 0x4CD)
 #define ID_ICON_MOUSE   (WM_APP + 0x4CE)
 #define ID_ICON_BLUETOOTH (WM_APP + 0x4CF)
+#define ID_ICON_STICKY  (WM_APP + 0x4D0)
+#define ID_ICON_FILTER  (WM_APP + 0x4D1)
 
 #define POWER_SERVICE_FLAG    0x00000001
 #define HOTPLUG_SERVICE_FLAG  0x00000002
@@ -94,9 +96,15 @@ extern HRESULT STDMETHODCALLTYPE MouseKeys_Shutdown(_In_ CSysTray * pSysTray);
 extern HRESULT STDMETHODCALLTYPE MouseKeys_Update(_In_ CSysTray * pSysTray);
 extern HRESULT STDMETHODCALLTYPE MouseKeys_Message(_In_ CSysTray * pSysTray, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT &lResult);
 
-#define StickyKeys_Update(thisptr) (void)0 // TODO
+extern HRESULT STDMETHODCALLTYPE StickyKeys_Init(_In_ CSysTray * pSysTray);
+extern HRESULT STDMETHODCALLTYPE StickyKeys_Shutdown(_In_ CSysTray * pSysTray);
+extern HRESULT STDMETHODCALLTYPE StickyKeys_Update(_In_ CSysTray * pSysTray);
+extern HRESULT STDMETHODCALLTYPE StickyKeys_Message(_In_ CSysTray * pSysTray, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT &lResult);
 
-#define FilterKeys_Update(thisptr) (void)0 // TODO
+extern HRESULT STDMETHODCALLTYPE FilterKeys_Init(_In_ CSysTray * pSysTray);
+extern HRESULT STDMETHODCALLTYPE FilterKeys_Shutdown(_In_ CSysTray * pSysTray);
+extern HRESULT STDMETHODCALLTYPE FilterKeys_Update(_In_ CSysTray * pSysTray);
+extern HRESULT STDMETHODCALLTYPE FilterKeys_Message(_In_ CSysTray * pSysTray, UINT uMsg, WPARAM wParam, LPARAM lParam, LRESULT &lResult);
 
 #define POLL_TIMER_ID    1 // FIXME: Use callbacks instead of polling with this timer
 #define POWER_TIMER_ID   2

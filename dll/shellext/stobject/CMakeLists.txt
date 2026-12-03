@@ -13,6 +13,8 @@ list(APPEND SOURCE
     hotplug.cpp
     ejectballoon.cpp
     mouse.cpp
+    sticky.cpp
+    filter.cpp
     power.cpp
     volume.cpp
     precomp.h)
@@ -23,7 +25,7 @@ add_library(stobject MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/stobject.def)
 
 set_module_type(stobject win32dll UNICODE)
-target_link_libraries(stobject uuid wine cpprt atl_classes)
+target_link_libraries(stobject uuid wine cpprt atl_classes shellframe)
 
 add_importlibs(stobject
     setupapi
@@ -38,6 +40,7 @@ add_importlibs(stobject
     uxtheme
     msvcrt
     gdi32
+    gdiplus
     user32
     kernel32
     ntdll)

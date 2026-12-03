@@ -24,6 +24,8 @@ const int g_NumIcons = _countof(g_IconHandlers);
 
 SysTrayIconHandlers_t g_StandaloneHandlers[] = {
     { MOUSE_SERVICE_FLAG, MouseKeys_Init, MouseKeys_Shutdown, MouseKeys_Update, MouseKeys_Message },
+    { SKEYS_SERVICE_FLAG, StickyKeys_Init, StickyKeys_Shutdown, StickyKeys_Update, StickyKeys_Message },
+    { FKEYS_SERVICE_FLAG, FilterKeys_Init, FilterKeys_Shutdown, FilterKeys_Update, FilterKeys_Message },
 };
 
 CSysTray::CSysTray() : dwServicesEnabled(0)
@@ -361,6 +363,10 @@ BOOL CSysTray::ProcessWindowMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
         {
             MouseKeys_Update(this);
         }
+        else if (wParam == HSHELL_ACCESSIBILITYSTATE && lParam == ACCESS_FILTERKEYS)
+        {
+            FilterKeys_Update(this);
+        }
         lResult = 0L;
         return TRUE;
     }
@@ -393,6 +399,8 @@ BOOL CSysTray::ProcessWindowMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
             StickyKeys_Update(this);
         if (wParam == SPI_SETMOUSEKEYS)
             MouseKeys_Update(this);
+        if (wParam == SPI_SETFILTERKEYS)
+            FilterKeys_Update(this);
         break;
 
     case WM_DESTROY:
@@ -420,9 +428,4 @@ void CSysTray::RunDll(PCSTR Dll, PCSTR Parameters)
 
     wsprintfW(buf, L"%hs %hs%hs", "shell32.dll,Control_RunDLL", Dll, Parameters);
     ShellExecuteW(NULL, NULL, rundll, buf, NULL, SW_SHOW);
-}
-
-void CSysTray::RunAccessCpl(PCSTR Parameters)
-{
-    RunDll("access.cpl", Parameters);
 }
