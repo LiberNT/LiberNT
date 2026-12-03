@@ -3310,7 +3310,18 @@ CCabinetWindow::ExecuteCommand(CabinetCommand command)
 BOOL
 CCabinetWindow::ChangeViewWithWheel(IShellView *view, const MSG &msg)
 {
-    static const UINT Modes[] = { FVM_DETAILS, FVM_LIST, FVM_SMALLICON };
+    static const struct
+    {
+        FOLDERVIEWMODE Mode;
+        int Size;
+    } Steps[] =
+    {
+        { FVM_DETAILS, 16 }, { FVM_LIST, 16 }, { FVM_SMALLICON, 16 },
+        { FVM_SMALLICON, 18 }, { FVM_SMALLICON, 22 }, { FVM_SMALLICON, 24 },
+        { FVM_ICON, 32 }, { FVM_ICON, 40 },
+        { FVM_ICON, 48 }, { FVM_ICON, 64 }, { FVM_ICON, 96 },
+        { FVM_ICON, 128 }, { FVM_ICON, 192 }, { FVM_ICON, 256 },
+    };
     HWND viewWindow;
 
     if (!(GET_KEYSTATE_WPARAM(msg.wParam) & MK_CONTROL) ||
@@ -3330,27 +3341,72 @@ CCabinetWindow::ChangeViewWithWheel(IShellView *view, const MSG &msg)
         return FALSE;
     }
 
+    IFolderView2 *zoom = NULL;
+    int count = 3;
+    int size = 0;
     UINT mode;
+    FOLDERVIEWMODE zoomMode;
+    HRESULT hr = E_NOINTERFACE;
+    CabinetTab *tab = ActiveTab();
+    PWSTR path;
+    if (tab && tab->Pidl && SUCCEEDED(SHGetNameFromIDList(tab->Pidl, SIGDN_FILESYSPATH, &path)))
+    {
+        CoTaskMemFree(path);
+        if (SUCCEEDED(folderView->QueryInterface(IID_PPV_ARG(IFolderView2, &zoom))))
+            hr = zoom->GetViewModeAndIconSize(&zoomMode, &size);
+    }
+    if (SUCCEEDED(hr))
+    {
+        mode = zoomMode;
+        count = _countof(Steps);
+    }
+    else
+    {
+        hr = folderView->GetCurrentViewMode(&mode);
+    }
+
     BOOL handled = FALSE;
     int delta = m_ViewWheelDelta + GET_WHEEL_DELTA_WPARAM(msg.wParam);
     m_ViewWheelDelta = 0;
-    if (SUCCEEDED(folderView->GetCurrentViewMode(&mode)))
+    if (SUCCEEDED(hr))
     {
-        for (int index = 0; index < (int)_countof(Modes); ++index)
+        int notches = delta / WHEEL_DELTA;
+        bool resize = count > 3 && (mode == FVM_SMALLICON || mode == FVM_ICON);
+        for (int index = 0; index < count; ++index)
         {
-            if (Modes[index] != mode)
+            if (Steps[index].Mode != mode)
                 continue;
-            int next = max(0, min(index + delta / WHEEL_DELTA, (int)_countof(Modes) - 1));
-            handled = next == index || SUCCEEDED(folderView->SetCurrentViewMode(Modes[next]));
+            if (resize && Steps[index].Size < size &&
+                index + 1 < count && Steps[index + 1].Mode == mode)
+                continue;
+
+            int current = index;
+            if (resize && Steps[index].Size > size && notches > 0)
+                --current;
+            else if (resize && Steps[index].Size < size && notches < 0)
+                ++current;
+
+            int next = max(0, min(current + notches, count - 1));
+            BOOL unchanged = !notches ||
+                (Steps[next].Mode == mode && (!resize || Steps[next].Size == size));
+            if (unchanged)
+                handled = TRUE;
+            else if (count > 3 && (Steps[next].Mode == FVM_SMALLICON || Steps[next].Mode == FVM_ICON))
+                handled = SUCCEEDED(zoom->SetViewModeAndIconSize(Steps[next].Mode, Steps[next].Size));
+            else
+                handled = SUCCEEDED(folderView->SetCurrentViewMode(Steps[next].Mode));
+
             if (handled)
             {
                 m_ViewWheelDelta = delta % WHEEL_DELTA;
-                if (next != index)
+                if (!unchanged)
                     UpdateViewToggles();
             }
             break;
         }
     }
+    if (zoom)
+        zoom->Release();
     folderView->Release();
     return handled;
 }
