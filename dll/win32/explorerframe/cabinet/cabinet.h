@@ -39,6 +39,7 @@ struct CabinetTab
     IConnectionPoint *ViewEvents;
     DWORD ViewEventsCookie;
     PIDLIST_ABSOLUTE Pidl;
+    PIDLIST_ABSOLUTE SelectAfterNavigation;
     UINT NavigationPending;
     PIDLIST_ABSOLUTE History[CABINET_MAX_HISTORY];
     int HistoryCount;

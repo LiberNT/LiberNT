@@ -35,6 +35,7 @@
 #define IDT_CABINET_SEARCH 2
 #define IDT_CABINET_SELECTION 3
 #define IDT_CABINET_SELECTION_SIZE 4
+#define IDT_CABINET_SELECT 5
 #define CABINET_SELECTION_IDLE_MS 200
 
 HINSTANCE
@@ -60,6 +61,98 @@ FreeIdList(PIDLIST_ABSOLUTE *pidl)
     if (*pidl)
         ILFree(*pidl);
     *pidl = NULL;
+}
+
+/* Remember the child of the folder we are about to leave as the item to
+ * select once the parent folder is shown. */
+static void
+SetChildSelection(CabinetTab *tab, PCIDLIST_ABSOLUTE current, PCIDLIST_ABSOLUTE target)
+{
+    PIDLIST_ABSOLUTE parent;
+
+    if (!tab)
+        return;
+    FreeIdList(&tab->SelectAfterNavigation);
+    if (!current || !target)
+        return;
+    parent = ILClone(current);
+    if (!parent)
+        return;
+    if (ILRemoveLastID(parent) && ILIsEqual(parent, target))
+        tab->SelectAfterNavigation = ILClone(ILFindLastID(current));
+    ILFree(parent);
+}
+
+static void
+EnsureItemVisible(IShellView *view, int item)
+{
+    HWND defView = NULL, listView;
+    int top, perPage, lines;
+
+    if (!view || FAILED(view->GetWindow(&defView)) || !defView)
+        return;
+    listView = FindWindowExW(defView, NULL, WC_LISTVIEWW, NULL);
+    if (!listView)
+        return;
+    ListView_EnsureVisible(listView, item, FALSE);
+    top = ListView_GetTopIndex(listView);
+    perPage = ListView_GetCountPerPage(listView);
+    if (perPage <= 0)
+        return;
+    if (item < top)
+        lines = item - top;
+    else if (item + 1 >= top + perPage)
+        lines = item - (top + perPage) + 2;
+    else
+        lines = 0;
+    for (; lines > 0; lines--)
+        SendMessageW(listView, WM_VSCROLL, MAKEWPARAM(SB_LINEDOWN, 0), 0);
+    for (; lines < 0; lines++)
+        SendMessageW(listView, WM_VSCROLL, MAKEWPARAM(SB_LINEUP, 0), 0);
+}
+
+static void
+ApplyChildSelection(CabinetTab *tab, IExplorerBrowser *browser, BOOLEAN final)
+{
+    IShellView *view = NULL;
+    IFolderView *folderView = NULL;
+    BOOLEAN applied = FALSE;
+    int count = 0, index, found = -1;
+
+    if (!tab || !tab->SelectAfterNavigation)
+        return;
+    if (SUCCEEDED(browser->GetCurrentView(IID_PPV_ARG(IShellView, &view))))
+    {
+        if (SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView, &folderView))) &&
+            SUCCEEDED(folderView->ItemCount(SVGIO_ALLVIEW, &count)))
+        {
+            for (index = 0; index < count; index++)
+            {
+                PITEMID_CHILD pidl = NULL;
+
+                if (SUCCEEDED(folderView->Item(index, &pidl)) && pidl)
+                {
+                    if (ILIsEqual(pidl, tab->SelectAfterNavigation))
+                        found = index;
+                    ILFree(pidl);
+                    if (found >= 0)
+                        break;
+                }
+            }
+        }
+        if (found >= 0)
+        {
+            folderView->SelectItem(found, SVSI_SELECT | SVSI_FOCUSED | SVSI_ENSUREVISIBLE | SVSI_DESELECTOTHERS);
+            EnsureItemVisible(view, found);
+            applied = TRUE;
+        }
+        if (folderView)
+            folderView->Release();
+        view->Release();
+    }
+    /* An empty view has not enumerated yet; try again on the next event. */
+    if (final && (applied || count > 0))
+        FreeIdList(&tab->SelectAfterNavigation);
 }
 
 static int
@@ -1992,6 +2085,8 @@ CCabinetWindow::CloseTab(int index)
     for (int i = 0; i < tab->HistoryCount; i++)
         FreeIdList(&tab->History[i]);
     FreeIdList(&tab->Pidl);
+    FreeIdList(&tab->SelectAfterNavigation);
+    KillTimer(m_hwnd, IDT_CABINET_SELECT);
     MoveMemory(&m_Tabs[index], &m_Tabs[index + 1], (m_TabCount - index - 1) * sizeof(CabinetTab));
     m_TabCount--;
     ZeroMemory(&m_Tabs[m_TabCount], sizeof(CabinetTab));
@@ -2059,7 +2154,11 @@ CCabinetWindow::Navigate(PCIDLIST_ABSOLUTE pidl)
     CabinetTab *tab = ActiveTab();
 
     if (tab && tab->Browser && pidl)
+    {
+        KillTimer(m_hwnd, IDT_CABINET_SELECT);
+        FreeIdList(&tab->SelectAfterNavigation);
         BrowseTab(tab, pidl);
+    }
 }
 
 HRESULT
@@ -2089,6 +2188,11 @@ CCabinetWindow::NavigateHistory(int delta)
     target = tab->HistoryIndex + delta;
     if (target < 0 || target >= tab->HistoryCount)
         return;
+    KillTimer(m_hwnd, IDT_CABINET_SELECT);
+    if (delta < 0)
+        SetChildSelection(tab, tab->Pidl, tab->History[target]);
+    else
+        SetChildSelection(tab, NULL, NULL);
     m_InHistoryNavigation = TRUE;
     if (SUCCEEDED(BrowseTab(tab, tab->History[target])))
         tab->HistoryIndex = target;
@@ -2106,7 +2210,11 @@ CCabinetWindow::NavigateUp()
         return;
     parent = ILClone(tab->Pidl);
     if (parent && ILRemoveLastID(parent))
-        Navigate(parent);
+    {
+        KillTimer(m_hwnd, IDT_CABINET_SELECT);
+        SetChildSelection(tab, tab->Pidl, parent);
+        BrowseTab(tab, parent);
+    }
     if (parent)
         ILFree(parent);
 }
@@ -2205,6 +2313,8 @@ CCabinetWindow::OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUT
         CancelSelectionSize();
     FreeIdList(&tab->Pidl);
     tab->Pidl = ILClone(pidl);
+    if (tab->SelectAfterNavigation)
+        SetTimer(m_hwnd, IDT_CABINET_SELECT, 200, NULL);
     if (!m_InHistoryNavigation)
     {
         for (int i = tab->HistoryIndex + 1; i < tab->HistoryCount; i++)
@@ -2277,8 +2387,15 @@ CCabinetWindow::OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE 
 {
     UNREFERENCED_PARAMETER(pidl);
     for (int i = 0; i < m_TabCount; i++)
-        if (m_Tabs[i].Browser == browser && m_Tabs[i].NavigationPending)
-            --m_Tabs[i].NavigationPending;
+    {
+        if (m_Tabs[i].Browser == browser)
+        {
+            FreeIdList(&m_Tabs[i].SelectAfterNavigation);
+            KillTimer(m_hwnd, IDT_CABINET_SELECT);
+            if (m_Tabs[i].NavigationPending)
+                --m_Tabs[i].NavigationPending;
+        }
+    }
     MessageBeep(MB_ICONWARNING);
 }
 
@@ -2287,6 +2404,12 @@ CCabinetWindow::OnViewEvent(DISPID dispid)
 {
     if (dispid == DISPID_FILELISTENUMDONE || dispid == DISPID_SELECTIONCHANGED)
         OnSelectionChanged();
+    if (dispid == DISPID_FILELISTENUMDONE)
+    {
+        CabinetTab *tab = ActiveTab();
+        if (tab && tab->SelectAfterNavigation)
+            ApplyChildSelection(tab, tab->Browser, FALSE);
+    }
 }
 
 void
@@ -3664,6 +3787,18 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             {
                 KillTimer(m_hwnd, IDT_CABINET_STATUS);
                 UpdateStatus();
+                return 0;
+            }
+            if (wParam == IDT_CABINET_SELECT)
+            {
+                CabinetTab *tab = ActiveTab();
+                KillTimer(m_hwnd, IDT_CABINET_SELECT);
+                if (tab && tab->Browser && tab->SelectAfterNavigation)
+                {
+                    ApplyChildSelection(tab, tab->Browser, TRUE);
+                    if (tab->SelectAfterNavigation)
+                        SetTimer(m_hwnd, IDT_CABINET_SELECT, 200, NULL);
+                }
                 return 0;
             }
             if (wParam == IDT_CABINET_SEARCH)
