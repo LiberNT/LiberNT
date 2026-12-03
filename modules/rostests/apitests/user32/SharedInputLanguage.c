@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <ndk/kbd.h>
 #include <strsafe.h>
 
 static const WCHAR s_szClass[] = L"SharedInputLanguageTest";
@@ -241,4 +242,170 @@ START_TEST(SharedInputLanguage)
         UnloadKeyboardLayout(hklJa);
     if (!fUs)
         UnloadKeyboardLayout(hklUs);
+}
+
+enum LayoutModifiers
+{
+    LayoutShift = 1,
+    LayoutAltGr = 2,
+    LayoutCapsLock = 4,
+    LayoutCtrl = 8,
+};
+
+struct LayoutKey
+{
+    UINT scan;
+    UINT vk;
+    UINT modifiers;
+    WCHAR character;
+};
+
+static const struct LayoutKey abntKeys[] =
+{
+    {0x27, VK_OEM_1, 0, 0x00e7},
+    {0x27, VK_OEM_1, LayoutShift, 0x00c7},
+    {0x73, VK_ABNT_C1, 0, L'/'},
+    {0x73, VK_ABNT_C1, LayoutShift, L'?'},
+    {0x7e, VK_ABNT_C2, 0, L'.'},
+};
+
+static const struct LayoutKey ukrainianKeys[] =
+{
+    {0x29, VK_OEM_3, 0, 0x0451},
+    {0x29, VK_OEM_3, LayoutShift, 0x0401},
+    {0x29, VK_OEM_3, LayoutCapsLock, 0x0401},
+};
+
+static const struct LayoutKey enhancedUkrainianKeys[] =
+{
+    {0x29, VK_OEM_3, 0, L'\''},
+    {0x29, VK_OEM_3, LayoutShift, 0x20b4},
+    {0x29, VK_OEM_3, LayoutCapsLock, L'\''},
+    {0x29, VK_OEM_3, LayoutShift | LayoutCapsLock, 0x20b4},
+    {0x16, 'U', LayoutAltGr | LayoutCapsLock, 0x0491},
+    {0x16, 'U', LayoutShift | LayoutAltGr | LayoutCapsLock, 0x0490},
+    {0x0c, VK_OEM_MINUS, LayoutCtrl, 0},
+    {0x1b, VK_OEM_6, LayoutCtrl, 0},
+    {0x27, VK_OEM_1, LayoutCtrl, 0},
+    {0x2b, VK_OEM_5, LayoutCtrl, 0},
+    {0x56, VK_OEM_102, LayoutCtrl, 0},
+};
+
+static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey *key)
+{
+    const UINT preserveKeyboardState = 4;
+    BYTE state[256] = {0};
+    WCHAR text[8] = {0};
+    UINT vk;
+    int length;
+
+    if (key->modifiers & LayoutShift)
+        state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+    if (key->modifiers & (LayoutCtrl | LayoutAltGr))
+        state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
+    if (key->modifiers & LayoutAltGr)
+        state[VK_MENU] = state[VK_RMENU] = 0x80;
+    if (key->modifiers & LayoutCapsLock)
+        state[VK_CAPITAL] = 1;
+
+    vk = MapVirtualKeyExW(key->scan, MAPVK_VSC_TO_VK_EX, layout);
+    ok(vk == key->vk, "%ls scan %#x mapped to %#x, expected %#x\n", name, key->scan, vk, key->vk);
+    if (vk != key->vk)
+        return;
+
+    length = ToUnicodeEx(vk, key->scan, state, text, ARRAYSIZE(text), preserveKeyboardState, layout);
+    ok(length == (key->character ? 1 : 0), "%ls scan %#x modifiers %#x returned %d\n",
+       name, key->scan, key->modifiers, length);
+    if (key->character)
+        ok(text[0] == key->character, "%ls scan %#x modifiers %#x produced U+%04x, expected U+%04x\n",
+           name, key->scan, key->modifiers, text[0], key->character);
+}
+
+START_TEST(RegionalKeyboardLayouts)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        const struct LayoutKey *keys;
+        UINT count;
+    } cases[] =
+    {
+        {L"00000416", abntKeys, ARRAYSIZE(abntKeys)},
+        {L"00010416", abntKeys, ARRAYSIZE(abntKeys)},
+        {L"00000422", ukrainianKeys, ARRAYSIZE(ukrainianKeys)},
+        {L"00020422", enhancedUkrainianKeys, ARRAYSIZE(enhancedUkrainianKeys)},
+    };
+    HKL saved, *loaded;
+    HWND window;
+    int count;
+    UINT i;
+
+    window = CreateTestWindow(L"Regional keyboard layouts", 100);
+    if (window && MakeForeground(window))
+        SetFocus(window);
+    if (!window || GetForegroundWindow() != window || GetFocus() != window)
+    {
+        skip("The layout test window could not take keyboard focus\n");
+        if (window)
+            DestroyWindow(window);
+        return;
+    }
+
+    saved = GetKeyboardLayout(0);
+    count = GetKeyboardLayoutList(0, NULL);
+    loaded = count > 0 ? HeapAlloc(GetProcessHeap(), 0, count * sizeof(*loaded)) : NULL;
+    if (!loaded || GetKeyboardLayoutList(count, loaded) != count)
+    {
+        skip("Could not save the loaded keyboard layouts\n");
+        if (loaded)
+            HeapFree(GetProcessHeap(), 0, loaded);
+        DestroyWindow(window);
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        WCHAR name[KL_NAMELENGTH] = {0};
+        HKL layout, previous;
+        BOOL nameMatches;
+        int j;
+        UINT k;
+
+        if (GetForegroundWindow() != window || GetFocus() != window)
+        {
+            skip("The layout test window lost keyboard focus\n");
+            break;
+        }
+
+        layout = LoadKeyboardLayoutW(cases[i].name, 0);
+        ok(layout != NULL, "LoadKeyboardLayoutW(%ls) failed with error %lu\n", cases[i].name, GetLastError());
+        if (!layout)
+            continue;
+
+        previous = ActivateKeyboardLayout(layout, 0);
+        ok(previous != NULL, "ActivateKeyboardLayout(%ls) failed with error %lu\n", cases[i].name, GetLastError());
+        nameMatches = previous && GetKeyboardLayoutNameW(name) && !lstrcmpiW(name, cases[i].name);
+        ok(nameMatches, "Requested layout %ls, active layout %ls\n", cases[i].name, name);
+        if (nameMatches)
+        {
+            for (k = 0; k < cases[i].count; ++k)
+                CheckLayoutKey(layout, name, &cases[i].keys[k]);
+        }
+
+        if (GetKeyboardLayout(0) != saved)
+        {
+            BOOL restored = ActivateKeyboardLayout(saved, 0) != NULL;
+            ok(restored, "Could not restore the original keyboard layout\n");
+            if (!restored)
+                break;
+        }
+
+        for (j = 0; j < count && loaded[j] != layout; ++j)
+            ;
+        if (nameMatches && j == count)
+            ok(UnloadKeyboardLayout(layout), "Could not unload %ls\n", name);
+    }
+
+    HeapFree(GetProcessHeap(), 0, loaded);
+    DestroyWindow(window);
 }

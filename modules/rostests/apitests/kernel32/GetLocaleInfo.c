@@ -420,10 +420,12 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"cs-CZ", 0x0405, L"0405:00000405"},
         {L"sk-SK", 0x041b, L"041b:0000041b"},
         {L"hu-HU", 0x040e, L"040e:0000040e"},
+        {L"pt-BR", 0x0416, L"0416:00000416"},
         {L"pt-PT", 0x0816, L"0816:00000816"},
         {L"tr-TR", 0x041f, L"041f:0000041f"},
         {L"el-GR", 0x0408, L"0408:00000408;0409:00000409"},
         {L"ro-RO", 0x0418, L"0418:00010418"},
+        {L"uk-UA", 0x0422, L"0422:00020422;0409:00000409"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;

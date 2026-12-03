@@ -620,6 +620,7 @@ windows/system32/kbdtuf.dll
 windows/system32/kbdtuq.dll
 windows/system32/kbduk.dll
 windows/system32/kbdur.dll
+windows/system32/kbdur1.dll
 windows/system32/kbdus.dll
 windows/system32/kbdusa.dll
 windows/system32/kbdusl.dll

@@ -158,12 +158,21 @@ ROSDATA VK_TO_BIT modifier_keys[] = {
 
 ROSDATA MODIFIERS modifier_bits = {
   modifier_keys,
+#ifdef KBDUR_ENHANCED
+  7,
+  { 0, 1, 2, 3, SHFT_INVALID, SHFT_INVALID, 4, 5 }
+#else
   3,
   { 0, 1, 2, 3 }
+#endif
 };
 
 ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
+#ifdef KBDUR_ENHANCED
+  {VK_OEM_3,     0, {'\'', 0x20b4} },
+#else
   {VK_OEM_3,     CAPLOK, {0x451, 0x401} },
+#endif
   { '1',         0, {'1', '!'} },
   { '3',         0, {'3', 0x2116} },
   { '4',         0, {'4', ';'} },
@@ -223,11 +232,17 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { 0, 0 }
 };
 
+#ifdef KBDUR_ENHANCED
+#define KBDUR_BACKSLASH_CONTROL WCH_NONE
+#else
+#define KBDUR_BACKSLASH_CONTROL 0x1c
+#endif
+
 ROSDATA VK_TO_WCHARS3 key_to_chars_3mod[] = {
   /* Normal, Shifted, Ctrl */
   /* Legacy (telnet-style) ascii escapes */
-  { VK_OEM_5, 0, {0x5c, 0x2f, 0x1c} },
-  { VK_OEM_102, 0, {0x5c, 0x2f, 0x1c} },
+  { VK_OEM_5, 0, {0x5c, 0x2f, KBDUR_BACKSLASH_CONTROL} },
+  { VK_OEM_102, 0, {0x5c, 0x2f, KBDUR_BACKSLASH_CONTROL} },
   { VK_BACK, 0, {0x8, 0x8, 0x7f} },
   { VK_ESCAPE, 0, {0x1b, 0x1b, 0x1b} },
   { VK_RETURN, 0, {'\r', '\r', '\n'} },
@@ -241,10 +256,19 @@ ROSDATA VK_TO_WCHARS4 key_to_chars_4mod[] = {
   /* Legacy Ascii generators */
   { '2', 0, {'2', '\"', WCH_NONE, 0} },
   { '6', 0, {'6', ':', WCH_NONE, 0x001e} },
+#ifndef KBDUR_ENHANCED
   { 'U', CAPLOK,   {0x433, 0x413, 0x0491, 0x0490} },
+#endif
   { VK_OEM_MINUS, 0, {0x2d, '_', WCH_NONE, 0x001f} }, // different '-'
   { 0, 0 }
 };
+
+#ifdef KBDUR_ENHANCED
+ROSDATA VK_TO_WCHARS6 key_to_chars_6mod[] = {
+  { 'U', 0, {WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE, 0x0491, 0x0490} },
+  { 0, 0 }
+};
+#endif
 
 ROSDATA VK_TO_WCHARS1 keypad_numbers[] = {
   { VK_NUMPAD0, 0, {'0'} },
@@ -266,6 +290,9 @@ ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
   vk_master(3,key_to_chars_3mod),
   vk_master(4,key_to_chars_4mod),
   vk_master(2,key_to_chars_2mod),
+#ifdef KBDUR_ENHANCED
+  vk_master(6,key_to_chars_6mod),
+#endif
   vk_master(1,keypad_numbers),
   { 0,0,0 }
 };
@@ -374,7 +401,11 @@ ROSDATA KBDTABLES keyboard_layout_table = {
   extcode0_to_vk,
   extcode1_to_vk,
 
+#ifdef KBDUR_ENHANCED
+  MAKELONG(KLLF_ALTGR, 1),
+#else
   MAKELONG(0, 1), /* Version 1.0 */
+#endif
 
   /* Ligatures -- Ukrainian doesn't have any */
   0,
