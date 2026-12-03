@@ -1800,6 +1800,54 @@ done:
 }
 
 #ifdef __REACTOS__
+static BOOL swapchain_gdi_copy_rgba(struct wined3d_texture *front, struct wined3d_texture *back,
+        const RECT *rects, unsigned int count)
+{
+    struct wined3d_bo_address src_data, dst_data;
+    unsigned int src_pitch, dst_pitch, slice_pitch, i;
+    struct wined3d_context *context;
+    RECT bounds, rect;
+    LONG x, y;
+
+    if (!count)
+        return TRUE;
+
+    context = context_acquire(back->resource.device, NULL, 0);
+    if (!wined3d_texture_load_location(back, 0, context, WINED3D_LOCATION_SYSMEM))
+    {
+        context_release(context);
+        return FALSE;
+    }
+    wined3d_texture_get_bo_address(back, 0, &src_data, WINED3D_LOCATION_SYSMEM);
+    wined3d_texture_get_bo_address(front, 0, &dst_data, WINED3D_LOCATION_SYSMEM);
+    wined3d_texture_get_pitch(back, 0, &src_pitch, &slice_pitch);
+    wined3d_texture_get_pitch(front, 0, &dst_pitch, &slice_pitch);
+    SetRect(&bounds, 0, 0, min(front->resource.width, back->resource.width),
+            min(front->resource.height, back->resource.height));
+
+    GdiFlush();
+    for (i = 0; i < count; ++i)
+    {
+        if (!IntersectRect(&rect, &rects[i], &bounds))
+            continue;
+        for (y = rect.top; y < rect.bottom; ++y)
+        {
+            const BYTE *src = src_data.addr + (size_t)y * src_pitch + (size_t)rect.left * 4;
+            BYTE *dst = dst_data.addr + (size_t)y * dst_pitch + (size_t)rect.left * 4;
+
+            for (x = rect.left; x < rect.right; ++x, src += 4, dst += 4)
+            {
+                dst[0] = src[2];
+                dst[1] = src[1];
+                dst[2] = src[0];
+                dst[3] = src[3];
+            }
+        }
+    }
+    context_release(context);
+    return TRUE;
+}
+
 /* Presented rectangles are in back buffer and client coordinates, unlike front buffer updates. */
 static void swapchain_gdi_present_window(struct wined3d_swapchain *swapchain, const RECT *src_rects,
         const RECT *dst_rects, unsigned int rect_count, const RECT *scroll_rect)
@@ -1843,13 +1891,25 @@ static void swapchain_gdi_present(struct wined3d_swapchain *swapchain, const REC
     unsigned int i;
     HDC dc;
 
+#ifdef __REACTOS__
+    const struct wined3d_resource *front_resource = &swapchain->front_buffer->resource;
+    const struct wined3d_resource *back_resource = &swapchain->back_buffers[0]->resource;
+    BOOL rgba = back_resource->format->id == WINED3DFMT_R8G8B8A8_UNORM;
+#endif
+
     swapchain_present_bounds(src_rects, dst_rects, rect_count, scroll_rect, &src_bounds, &dst_bounds);
 
-    front = &swapchain->front_buffer->dc_info[0];
-    back = &swapchain->back_buffers[0]->dc_info[0];
+    front = swapchain->front_buffer->dc_info;
+    back = swapchain->back_buffers[0]->dc_info;
 
 #ifdef __REACTOS__
-    if (swapchain->state.desc.swap_effect == WINED3D_SWAP_EFFECT_FLIP_SEQUENTIAL)
+    /* A failed resize can leave the two textures at different sizes or formats. */
+    if (!front || front_resource->width != back_resource->width || front_resource->height != back_resource->height
+            || (rgba ? front_resource->format->id != WINED3DFMT_B8G8R8A8_UNORM
+                     : !back || front_resource->format != back_resource->format))
+        return;
+
+    if (rgba || swapchain->state.desc.swap_effect == WINED3D_SWAP_EFFECT_FLIP_SEQUENTIAL)
     {
         /* Our CPU composition path exposes a stable buffer zero to DXGI. Keep
          * its contents across presents, as flip-sequential clients commonly
@@ -1858,11 +1918,19 @@ static void swapchain_gdi_present(struct wined3d_swapchain *swapchain, const REC
             BitBlt(front->dc, scroll_rect->left, scroll_rect->top,
                     scroll_rect->right - scroll_rect->left, scroll_rect->bottom - scroll_rect->top,
                     front->dc, scroll_rect->left - scroll_offset->x, scroll_rect->top - scroll_offset->y, SRCCOPY);
-        for (i = 0; i < rect_count; ++i)
-            BitBlt(front->dc, src_rects[i].left, src_rects[i].top,
-                    src_rects[i].right - src_rects[i].left,
-                    src_rects[i].bottom - src_rects[i].top,
-                    back->dc, src_rects[i].left, src_rects[i].top, SRCCOPY);
+        if (rgba)
+        {
+            if (!swapchain_gdi_copy_rgba(swapchain->front_buffer, swapchain->back_buffers[0], src_rects, rect_count))
+                return;
+        }
+        else
+        {
+            for (i = 0; i < rect_count; ++i)
+                BitBlt(front->dc, src_rects[i].left, src_rects[i].top,
+                        src_rects[i].right - src_rects[i].left,
+                        src_rects[i].bottom - src_rects[i].top,
+                        back->dc, src_rects[i].left, src_rects[i].top, SRCCOPY);
+        }
         swapchain->front_buffer_update = src_bounds;
         goto present;
     }
@@ -2102,11 +2170,22 @@ static HRESULT swapchain_create_texture(struct wined3d_swapchain *swapchain,
     texture_desc.multisample_quality = swapchain_desc->multisample_quality;
     texture_desc.usage = 0;
 #ifdef __REACTOS__
-    if (!depth && (device->wined3d->flags & WINED3D_NO3D) && !(device->wined3d->flags & WINED3D_NULL_DRIVER))
+    if (!depth && swapchain->swapchain_ops == &swapchain_no3d_ops)
+    {
+        if (texture_desc.format == WINED3DFMT_R8G8B8A8_UNORM)
+        {
+            if (swapchain_desc->flags & WINED3D_SWAPCHAIN_GDI_COMPATIBLE)
+                return WINED3DERR_INVALIDCALL;
+            if (front)
+                texture_desc.format = WINED3DFMT_B8G8R8A8_UNORM;
+        }
+        if (texture_desc.format != WINED3DFMT_R8G8B8A8_UNORM)
+            texture_desc.usage |= WINED3DUSAGE_OWNDC;
+    }
 #else
     if (!depth && (device->wined3d->flags & WINED3D_NO3D))
-#endif
         texture_desc.usage |= WINED3DUSAGE_OWNDC;
+#endif
     if (device->wined3d->flags & WINED3D_NO3D)
         texture_desc.access = WINED3D_RESOURCE_ACCESS_CPU;
     else

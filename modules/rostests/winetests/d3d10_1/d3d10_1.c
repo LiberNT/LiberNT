@@ -246,6 +246,18 @@ test_device_only:
     ok(hr == E_INVALIDARG, "Got unexpected hr %#lx.\n", hr);
     ok(!swapchain, "Got unexpected swapchain pointer %p.\n", swapchain);
 
+    swapchain_desc.Flags = DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE;
+    hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, 0,
+            supported_feature_level, D3D10_1_SDK_VERSION, &swapchain_desc, &swapchain, &device);
+    ok(hr == E_INVALIDARG, "GDI-compatible RGBA swap chain returned %#lx.\n", hr);
+    ok(!swapchain && !device, "Got swap chain %p and device %p.\n", swapchain, device);
+    if (SUCCEEDED(hr))
+    {
+        IDXGISwapChain_Release(swapchain);
+        ID3D10Device1_Release(device);
+    }
+    swapchain_desc.Flags = 0;
+
     swapchain_desc.OutputWindow = NULL;
     hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, 0,
             supported_feature_level, D3D10_1_SDK_VERSION, &swapchain_desc, NULL, &device);
