@@ -767,6 +767,77 @@ START_TEST(DesktopRenameMnemonic)
     CoUninitialize();
 }
 
+static UINT deleteCallbackCalls;
+
+static HRESULT CALLBACK RefuseDelete(IShellFolder *, HWND, IDataObject *, UINT message, WPARAM command, LPARAM)
+{
+    if (message == DFM_MERGECONTEXTMENU)
+        return S_OK;
+    if (message == DFM_INVOKECOMMAND && command == DFM_CMD_DELETE)
+    {
+        ++deleteCallbackCalls;
+        return E_ACCESSDENIED;
+    }
+    return E_NOTIMPL;
+}
+
+static void CheckDeleteCallback(PCWSTR directory, PCWSTR file)
+{
+    CComHeapPtr<ITEMIDLIST> absolute, parent;
+    CComPtr<IShellFolder> folder;
+    CComPtr<IContextMenu> menu;
+    PCUITEMID_CHILD child;
+    HRESULT hr = SHParseDisplayName(file, NULL, &absolute, 0, NULL);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr)) return;
+    hr = SHBindToParent(absolute, IID_PPV_ARG(IShellFolder, &folder), &child);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr)) return;
+    hr = SHParseDisplayName(directory, NULL, &parent, 0, NULL);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr)) return;
+    hr = CDefFolderMenu_Create2(parent, NULL, 1, &child, folder, RefuseDelete, 0, NULL, &menu);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr)) return;
+
+    HMENU popup = CreatePopupMenu();
+    ok(popup != NULL, "CreatePopupMenu failed\n");
+    if (!popup) return;
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_NORMAL);
+    ok(SUCCEEDED(hr), "QueryContextMenu returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        CMINVOKECOMMANDINFO command = { sizeof(command) };
+        command.lpVerb = "delete";
+        command.fMask = CMIC_MASK_FLAG_NO_UI;
+        deleteCallbackCalls = 0;
+        hr = menu->InvokeCommand(&command);
+        ok_hex(hr, E_ACCESSDENIED);
+        ok(deleteCallbackCalls == 1, "Delete callback called %u times\n", deleteCallbackCalls);
+        ok(GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES, "Vetoed Delete removed the file\n");
+    }
+    DestroyMenu(popup);
+}
+
+START_TEST(DefaultDeleteCallback)
+{
+    HRESULT hr = OleInitialize(NULL);
+    ok(SUCCEEDED(hr), "OleInitialize returned %#lx\n", hr);
+    if (FAILED(hr)) return;
+
+    WCHAR directory[MAX_PATH], file[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(directory), directory);
+    BOOL created = length && length < _countof(directory) && GetTempFileNameW(directory, L"vto", 0, file);
+    ok(created, "Could not create the temporary file\n");
+    if (created)
+    {
+        CheckDeleteCallback(directory, file);
+        if (!DeleteFileW(file))
+            ok(GetLastError() == ERROR_FILE_NOT_FOUND, "Could not clean up the temporary file\n");
+    }
+    OleUninitialize();
+}
+
 static const PCWSTR HideDesktopIconKeys[] =
 {
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\ClassicStartMenu",

@@ -1295,15 +1295,18 @@ HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
 
 HRESULT CDefaultContextMenu::DoDelete(LPCMINVOKECOMMANDINFOEX lpcmi)
 {
-    HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_DELETE);
-    if (hr == S_OK)
-        return hr;
+    if (m_pmcb || m_pfnmcb)
+    {
+        HRESULT hr = _DoInvokeCommandCallback(lpcmi, DFM_CMD_DELETE);
+        if (hr != S_FALSE)
+            return hr;
+    }
 
     if (!m_cidl || !m_pDataObj)
         return E_FAIL;
 
     CComPtr<IDropTarget> pDT;
-    hr = CRecyclerDropTarget_CreateInstance(IID_PPV_ARG(IDropTarget, &pDT));
+    HRESULT hr = CRecyclerDropTarget_CreateInstance(IID_PPV_ARG(IDropTarget, &pDT));
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
