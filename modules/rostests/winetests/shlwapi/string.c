@@ -1574,6 +1574,10 @@ static void test_StrTrimA(void)
         {"._alpha_.", "._", TRUE, "alpha"},
         {"alpha beta", " ", FALSE, "alpha beta"},
         {"..report..", ".", TRUE, "report"},
+        {"....", ".", TRUE, ""},
+        {"", ".", FALSE, ""},
+        {"..al.pha..", ".", TRUE, "al.pha"},
+        {"..alpha..", "", FALSE, "..alpha.."},
     };
     char buffer[32];
     unsigned int i;
