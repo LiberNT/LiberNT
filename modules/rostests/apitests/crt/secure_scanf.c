@@ -1368,6 +1368,21 @@ test_count_input_end(void)
     ok(!memcmp(nu.b, "\0\0\0\0\0\0\0\0ZZZZ", 12), "n-counteofll destination differs\n");
 
     memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psnscanf_s("1", 0, "%n", nu.b);
+    e = errno;
+    ok(r == 0, "ln-counteof ret=%d\n", r);
+    ok(e == 0, "ln-counteof errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "ln-counteof destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psnwscanf_s(L"1", 0, L"%n", nu.b);
+    e = errno;
+    ok(r == 0, "lw-counteof ret=%d\n", r);
+    ok(e == 0, "lw-counteof errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "lw-counteof destination differs\n");
+
+    memset(nu.b, 'Z', sizeof(nu.b));
     ch = 'Z';
     errno = 0;
     r = psscanf_s("", "%n%c", nu.b, &ch, (unsigned)1);
