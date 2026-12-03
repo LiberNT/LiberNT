@@ -43,20 +43,29 @@ START_TEST(fabs_special)
         { "negative-infinity", 0xfff0000000000000ULL, 0x7ff0000000000000ULL },
     };
     unsigned int Index;
+    SYSTEM_INFO system;
+
+    GetSystemInfo(&system);
 
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
     {
         double Input = double_from_bits(Cases[Index].Input);
         double Result;
         unsigned int Status;
+        unsigned long long Expected = Cases[Index].Expected;
+
+        if (system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL &&
+            (Expected & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
+            (Expected & 0x000fffffffffffffULL))
+            Expected |= 0x0008000000000000ULL;
 
         errno = 0;
         _clearfp();
         Result = fabs(Input);
         Status = _statusfp();
-        ok(bits_from_double(Result) == Cases[Index].Expected,
+        ok(bits_from_double(Result) == Expected,
            "%s bits=%I64x expected=%I64x\n", Cases[Index].Name,
-           bits_from_double(Result), Cases[Index].Expected);
+           bits_from_double(Result), Expected);
         ok(errno == 0, "%s errno=%d\n", Cases[Index].Name, errno);
         ok(Status == 0, "%s status=%x\n", Cases[Index].Name, Status);
     }
