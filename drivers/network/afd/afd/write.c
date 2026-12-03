@@ -111,8 +111,8 @@ AfdStartBufferedSend(PAFD_FCB FCB)
 }
 
 /* The send window owns buffered bytes independently of the caller's IRP. */
-VOID
-AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
+static VOID
+AfdFailSendRequests(PAFD_FCB FCB, NTSTATUS Status, NTSTATUS TransmitStatus)
 {
     PLIST_ENTRY Entry;
     PIRP Irp;
@@ -135,7 +135,7 @@ AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
         if (AfdIsTransmitIrp(Irp))
         {
             InitializeListHead(&Irp->Tail.Overlay.ListEntry);
-            AfdWakeTransmit(Irp, Status);
+            AfdWakeTransmit(Irp, TransmitStatus);
             continue;
         }
         IrpSp = IoGetCurrentIrpStackLocation(Irp);
@@ -149,6 +149,12 @@ AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
     }
 
     PollReeval(FCB->DeviceExt, FCB->FileObject);
+}
+
+VOID
+AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
+{
+    AfdFailSendRequests(FCB, Status, Status);
 }
 
 static NTSTATUS NTAPI SendComplete
@@ -212,7 +218,10 @@ static NTSTATUS NTAPI SendComplete
     }
 
     if( !NT_SUCCESS(Status) ) {
-        AfdFailSendQueue(FCB, Status == STATUS_CANCELLED ? STATUS_CONNECTION_ABORTED : Status);
+        NTSTATUS SendStatus = Status == STATUS_CANCELLED ? STATUS_CONNECTION_ABORTED : Status;
+        NTSTATUS TransmitStatus = FCB->DisconnectPending && (FCB->DisconnectFlags & TDI_DISCONNECT_RELEASE)
+                                  ? Status : SendStatus;
+        AfdFailSendRequests(FCB, SendStatus, TransmitStatus);
         RetryDisconnectCompletion(FCB);
 
         if (FCB->TdiRundownEvent) AfdSignalTdiRundown(FCB);

@@ -337,7 +337,8 @@ AfdTransmitWorker(PDEVICE_OBJECT Device, PVOID Context)
         Status = STATUS_CANCELLED;
     IoReleaseCancelSpinLock(OldIrql);
     AtHead = Fcb->PendingIrpList[FUNCTION_SEND].Flink == &Irp->Tail.Overlay.ListEntry;
-    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    if (!IsListEmpty(&Irp->Tail.Overlay.ListEntry))
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
     if (AtHead)
         AfdAdvanceSendQueue(Fcb, 0);
     SocketStateUnlock(Fcb);
