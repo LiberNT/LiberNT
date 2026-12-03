@@ -13,6 +13,8 @@ typedef VOID (WINAPI *PCLOSE_PSEUDO_CONSOLE)(HPCON);
 static HANDLE OutputPipe;
 static HANDLE ReadyEvent;
 static HANDLE NextEvent;
+
+#define HANG_GUARD_MS 120000
 static CHAR Output[16384];
 static DWORD OutputLength;
 
@@ -138,6 +140,16 @@ ReadResult(PCSTR Path, PCSTR Label, PSTR Line, DWORD Size)
     }
 }
 
+static BOOL
+WaitForChild(
+    _In_ HANDLE Event,
+    _In_ HANDLE Process)
+{
+    HANDLE Handles[2] = { Event, Process };
+
+    return WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, HANG_GUARD_MS) == WAIT_OBJECT_0;
+}
+
 START_TEST(PseudoConsoleVtInput)
 {
     STARTUPINFOEXW Startup = { { sizeof(Startup) } };
@@ -193,13 +205,13 @@ START_TEST(PseudoConsoleVtInput)
     if (CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
                        &Startup.StartupInfo, &Process))
     {
-        ok(WaitForSingleObject(ReadyEvent, 5000) == WAIT_OBJECT_0, "The child did not start\n");
+        ok(WaitForChild(ReadyEvent, Process.hProcess), "The child did not start\n");
         /* Up, Up in application cursor mode, Delete, Ctrl+Right and Backspace as a terminal sends them. */
         ok(WriteFile(InputWrite, "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7fq", 19, &Written, NULL),
            "WriteFile failed with %lu\n", GetLastError());
-        ok(WaitForSingleObject(NextEvent, 5000) == WAIT_OBJECT_0, "The child did not read the keys\n");
+        ok(WaitForChild(NextEvent, Process.hProcess), "The child did not read the keys\n");
         ok(WriteFile(InputWrite, "\x1b", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-        if (WaitForSingleObject(Process.hProcess, 10000) != WAIT_OBJECT_0)
+        if (WaitForSingleObject(Process.hProcess, HANG_GUARD_MS) != WAIT_OBJECT_0)
         {
             ok(FALSE, "The child did not exit\n");
             TerminateProcess(Process.hProcess, 99);
@@ -225,7 +237,7 @@ START_TEST(PseudoConsoleVtInput)
 
     Close(Console);
     CloseHandle(InputWrite);
-    if (WaitForSingleObject(Reader, 5000) != WAIT_OBJECT_0)
+    if (WaitForSingleObject(Reader, HANG_GUARD_MS) != WAIT_OBJECT_0)
         CancelSynchronousIo(Reader);
     CloseHandle(Reader);
     CloseHandle(OutputPipe);

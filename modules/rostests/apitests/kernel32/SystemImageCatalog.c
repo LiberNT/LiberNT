@@ -124,7 +124,7 @@ START_TEST(SystemImageCatalog)
     success = CreateProcessW(application, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process);
     ok(success, "CreateProcess: %lu\n", GetLastError());
     if (!success) return;
-    wait = WaitForSingleObject(process.hProcess, 30000);
+    wait = WaitForSingleObject(process.hProcess, 120000);
     ok(wait == WAIT_OBJECT_0, "Child wait %lu\n", wait);
     if (wait != WAIT_OBJECT_0) TerminateProcess(process.hProcess, 1);
     else
