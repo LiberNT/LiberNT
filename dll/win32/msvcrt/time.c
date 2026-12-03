@@ -384,6 +384,19 @@ __time32_t CDECL _mkgmtime32(struct tm *time)
         *_errno() = EINVAL;
         return -1;
     }
+#if _MSVCR_VER == 0
+    if(ret < 0) {
+        time->tm_sec = ret % 60;
+        time->tm_min = (ret / 60) % 60;
+        time->tm_hour = (ret / 3600) % 24;
+        time->tm_mday = 1;
+        time->tm_mon = 0;
+        time->tm_year = 70;
+        time->tm_wday = 4;
+        time->tm_yday = 0;
+        time->tm_isdst = 0;
+    }
+#endif
     return ret;
 }
 
