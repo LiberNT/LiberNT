@@ -148,7 +148,7 @@ static void test_mbsrtowcs(void)
 static void probe_mbstowcs(const char *name,const char *input,size_t size,size_t count,
                            int expect_ret,int expect_errno,size_t expect_conv,const char *expect_out)
 {
-    wchar_t out[8];size_t conv=777;int ret,err;
+    wchar_t out[10];size_t conv=777;int ret,err;
     memset(out,0x55,sizeof(out));errno=0;
     ret=pmbstowcs_s(&conv,out,size,input,count);err=errno;
     ok(ret==expect_ret,"%s ret=%d expected=%d\n",name,ret,expect_ret);
@@ -186,6 +186,12 @@ static void test_bulk_secure_conversion(void)
 
     conv=777;errno=0;ret=pmbstowcs_s(&conv,NULL,0,"abc",7);err=errno;
     ok(ret==0,"mbs-query ret=%d\n",ret);ok(err==0,"mbs-query errno=%d\n",err);ok(conv==4,"mbs-query conv=%u\n",(unsigned)conv);
+    conv = 777;
+    errno = 0;
+    ret = pmbstowcs_s(&conv, NULL, 0, NULL, 7);
+    err = errno;
+    ok(ret == EINVAL && err == EINVAL, "null source query returned %d, errno %d\n", ret, err);
+    ok(conv == 0, "null source query length %Iu\n", conv);
     conv=777;errno=0;ret=pmbstowcs_s(&conv,NULL,5,"abc",7);err=errno;
     ok(ret==EINVAL,"mbs-nullout ret=%d\n",ret);ok(err==EINVAL,"mbs-nullout errno=%d\n",err);ok(conv==777,"mbs-nullout conv=%u\n",(unsigned)conv);
     conv=777;errno=0;ret=pmbstowcs_s(NULL,wide,6,"abc",6);err=errno;

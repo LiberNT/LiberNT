@@ -4497,20 +4497,16 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
     size_t conv;
     int err = 0;
 
-    if(!wcstr && !size) {
-        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
-        if(ret)
-            *ret = conv+1;
-        return 0;
-    }
+    if (!MSVCRT_CHECK_PMT((wcstr && size) || (!wcstr && !size))) return EINVAL;
+    if (ret) *ret = 0;
+    if (wcstr) wcstr[0] = '\0';
+    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
 
-    if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) {
-        if(ret)
-            *ret = 0;
-        if(size) wcstr[0] = '\0';
-        return EINVAL;
+    if (!wcstr) {
+        conv = _mbstowcs_l(NULL, mbstr, 0, locale);
+        if (conv == (size_t)-1) return *_errno();
+        if (ret) *ret = conv + 1;
+        return 0;
     }
 
     if(count==_TRUNCATE || size<count)
@@ -4529,10 +4525,7 @@ int CDECL _mbstowcs_s_l(size_t *ret, wchar_t *wcstr,
         err = STRUNCATE;
     }else if(conv==size && wcstr[conv-1]!='\0') {
         MSVCRT_INVALID_PMT("wcstr[size] is too small", ERANGE);
-        if(size)
-            wcstr[0] = '\0';
-        if(ret)
-            *ret = 0;
+        wcstr[0] = '\0';
         return ERANGE;
     }
 
