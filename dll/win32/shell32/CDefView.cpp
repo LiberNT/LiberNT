@@ -3578,9 +3578,11 @@ LRESULT CDefView::OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
     {
         int selected = m_ListView.GetNextItem(-1, LVNI_SELECTED);
         PCUITEMID_CHILD item = selected >= 0 ? _PidlByItem(selected) : NULL;
+        // A filesystem child cannot equal Network. ILIsEqual may call back into the desktop folder.
+        CComHeapPtr<ITEMIDLIST> selection(item && !_ILIsFolderOrFile(item) ? ILClone(item) : NULL);
         CComHeapPtr<ITEMIDLIST> network;
-        if (item && SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_NetworkFolder, KF_FLAG_DONT_VERIFY, NULL, &network)) &&
-            network && ILIsEqual(item, network))
+        if (selection && SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_NetworkFolder, KF_FLAG_DONT_VERIFY, NULL, &network)) &&
+            network && ILIsEqual(selection, network))
             attributes &= ~SFGAO_CANRENAME;
     }
     UINT cmf = GetContextMenuFlags(m_pShellBrowser, attributes);
