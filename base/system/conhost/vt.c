@@ -591,17 +591,20 @@ static void vt_shift_lines( struct screen_buffer *screen_buffer, struct vt_state
     screen_buffer->cursor_x = 0;
 }
 
-static void vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_state *vt, BOOL enable, RECT *rect )
+static BOOL vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_state *vt,
+                                 unsigned int mode, BOOL enable, RECT *rect )
 {
     unsigned int width, height, i;
     char_info_t *data;
 
-    if (enable == (vt->main_data != NULL)) return;
+    if (enable == (vt->main_data != NULL)) return FALSE;
+    width = screen_buffer->win.right - screen_buffer->win.left + 1;
+    height = screen_buffer->win.bottom - screen_buffer->win.top + 1;
     if (enable)
     {
-        width = screen_buffer->win.right - screen_buffer->win.left + 1;
-        height = screen_buffer->win.bottom - screen_buffer->win.top + 1;
-        if (!(data = malloc( width * height * sizeof(*data) ))) return;
+        if (!(data = malloc( width * height * sizeof(*data) ))) return FALSE;
+        if (mode == 1049) vt_save_cursor( screen_buffer, vt );
+        tty_forward_vt_alternate( screen_buffer, mode, TRUE, rect );
         for (i = 0; i < width * height; i++)
         {
             data[i].ch = ' ';
@@ -625,8 +628,7 @@ static void vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
     }
     else
     {
-        width = screen_buffer->win.right - screen_buffer->win.left + 1;
-        height = screen_buffer->win.bottom - screen_buffer->win.top + 1;
+        tty_forward_vt_alternate( screen_buffer, mode, FALSE, rect );
         free( screen_buffer->data );
         free( screen_buffer->colors );
         screen_buffer->data = vt->main_data;
@@ -644,6 +646,7 @@ static void vt_alternate_buffer( struct screen_buffer *screen_buffer, struct vt_
     vt->has_margins = FALSE;
     SetRect( rect, 0, 0, screen_buffer->width - 1, screen_buffer->height - 1 );
     notify_screen_buffer_size( screen_buffer );
+    return TRUE;
 }
 
 static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_state *vt, BOOL enable, RECT *rect )
@@ -654,11 +657,10 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
     {
         unsigned int mode = vt->params[i];
 
-        if (mode == 1 || mode == 1000 || mode == 1006)
-            tty_forward_vt_input_mode( screen_buffer, mode, enable );
         switch (mode)
         {
         case 1:
+            tty_forward_vt_input_mode( screen_buffer, mode, enable, rect );
             vt->cursor_keys_application = enable;
             break;
         case 25:
@@ -668,6 +670,7 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
         case 1000:
         case 1002:
         case 1003:
+            tty_forward_vt_input_mode( screen_buffer, mode, enable, rect );
             if (enable) vt->mouse_mode = mode;
             else if (vt->mouse_mode == mode) vt->mouse_mode = 0;
             vt->mouse_x = vt->mouse_y = -1;
@@ -676,6 +679,7 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
             vt->focus_events = enable;
             break;
         case 1006:
+            tty_forward_vt_input_mode( screen_buffer, mode, enable, rect );
             vt->mouse_sgr = enable;
             break;
         case 2004:
@@ -683,12 +687,7 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
             break;
         case 47:
         case 1049:
-            if (enable == (vt->main_data != NULL)) break;
-            if (enable && mode == 1049) vt_save_cursor( screen_buffer, vt );
-            vt_alternate_buffer( screen_buffer, vt, enable, rect );
-            if (enable != (vt->main_data != NULL)) break;
-            tty_forward_vt_alternate( screen_buffer, mode, enable );
-            if (mode == 47) break;
+            if (!vt_alternate_buffer( screen_buffer, vt, mode, enable, rect ) || mode == 47) break;
             if (enable)
             {
                 screen_buffer->cursor_x = min( vt->main_cursor_x - min( vt->main_cursor_x, (unsigned int)vt->main_win.left ),
@@ -738,7 +737,7 @@ static void vt_csi( struct screen_buffer *screen_buffer, struct vt_state *vt, WC
     {
         if (vt->intermediate == '!' && final == 'p')
         {
-            tty_forward_vt_reset( screen_buffer, FALSE );
+            tty_forward_vt_reset( screen_buffer, FALSE, rect );
             vt_soft_reset( screen_buffer, vt );
         }
         else if (vt->intermediate == ' ' && final == 'q')
@@ -899,12 +898,12 @@ static void vt_escape( struct screen_buffer *screen_buffer, struct vt_state *vt,
     case 'c':
         if (vt->main_data)
         {
-            vt_alternate_buffer( screen_buffer, vt, FALSE, rect );
-            tty_forward_vt_alternate( screen_buffer, 1049, FALSE );
+            vt_alternate_buffer( screen_buffer, vt, 1049, FALSE, rect );
             top = screen_buffer->win.top;
             bottom = min( (unsigned int)screen_buffer->win.bottom, screen_buffer->height - 1 );
+            tty_forward_vt_reset( screen_buffer, TRUE, NULL );
         }
-        tty_forward_vt_reset( screen_buffer, TRUE );
+        else tty_forward_vt_reset( screen_buffer, TRUE, rect );
         vt_soft_reset( screen_buffer, vt );
         vt->mouse_mode = 0;
         vt->mouse_sgr = FALSE;

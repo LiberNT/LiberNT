@@ -3688,22 +3688,30 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __REACTOS__
-void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable )
+static BOOL tty_prepare_vt_control( struct screen_buffer *screen_buffer, RECT *rect )
+{
+    struct console *console = screen_buffer->console;
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return FALSE;
+    if (rect) update_output( screen_buffer, rect );
+    return TRUE;
+}
+
+void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable, RECT *rect )
 {
     struct console *console = screen_buffer->console;
     char sequence[16];
 
-    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix ||
-        !(console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)) return;
+    if (!(console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT) || !tty_prepare_vt_control( screen_buffer, rect )) return;
     snprintf( sequence, sizeof(sequence), "\x1b[?%u%c", mode, enable ? 'h' : 'l' );
     tty_write( console, sequence, strlen(sequence) );
 }
 
-void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard )
+void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT *rect )
 {
     struct console *console = screen_buffer->console;
 
-    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    if (!tty_prepare_vt_control( screen_buffer, rect )) return;
     if (hard)
     {
         tty_write( console, "\x1b" "c", 2 );
@@ -3714,12 +3722,12 @@ void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard )
     console->tty_cursor_visible = TRUE;
 }
 
-void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable )
+void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable, RECT *rect )
 {
     struct console *console = screen_buffer->console;
     char sequence[24];
 
-    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    if (!tty_prepare_vt_control( screen_buffer, rect )) return;
     snprintf( sequence, sizeof(sequence), "\x1b[?%u%c\x1b[H\x1b[m", mode, enable ? 'h' : 'l' );
     tty_write( console, sequence, strlen(sequence) );
     console->tty_cursor_x = console->tty_cursor_y = 0;

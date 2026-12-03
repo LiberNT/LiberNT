@@ -94,6 +94,7 @@ RunChild(PCSTR Path)
         ExitProcess(1);
     static const CHAR EnableMarker[] = "vt-mode-on\r\n";
     static const CHAR ModesOn[] = "\x1b[?1h\x1b[?1000h\x1b[?1006h";
+    static const CHAR MouseTransitions[] = "vt-before-mouse\r\n\x1b[?9h\x1b[?1002h\x1b[?1003h\x1b[?1003l";
     if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) || !GetConsoleMode(Out, &Mode) ||
         !SetConsoleMode(Out, Mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
         !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1 ||
@@ -101,6 +102,8 @@ RunChild(PCSTR Path)
         ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'e')
         ExitProcess(2);
     if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT) ||
+        !WriteFile(Out, MouseTransitions, sizeof(MouseTransitions) - 1, &Count, NULL) ||
+        Count != sizeof(MouseTransitions) - 1 ||
         !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1)
         ExitProcess(3);
     WriteFile(Out, "vt-ready\r\n", 10, &Count, NULL);
@@ -113,18 +116,16 @@ RunChild(PCSTR Path)
         ReadKeyChars(Input, L'r', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'r' ||
         !WriteFile(Out, ModesOff, sizeof(ModesOff) - 1, &Count, NULL) || Count != sizeof(ModesOff) - 1)
         ExitProcess(4);
-    static const CHAR AlternateOn[] = "\x1b[?1049h";
-    static const CHAR AlternateMarker[] = "vt-alternate\r\n";
-    static const CHAR AlternateOff[] = "\x1b[?1049l";
+    static const CHAR AlternateOn[] = "vt-main-before\r\n\x1b[?1049hvt-alternate\r\n";
+    static const CHAR AlternateOff[] = "vt-alt-before\r\n\x1b[?1049l";
     if (!WriteFile(Out, AlternateOn, sizeof(AlternateOn) - 1, &Count, NULL) || Count != sizeof(AlternateOn) - 1 ||
-        !WriteFile(Out, AlternateMarker, sizeof(AlternateMarker) - 1, &Count, NULL) || Count != sizeof(AlternateMarker) - 1 ||
         ReadKeyChars(Input, L'l', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'l' ||
         !WriteFile(Out, AlternateOff, sizeof(AlternateOff) - 1, &Count, NULL) || Count != sizeof(AlternateOff) - 1)
         ExitProcess(6);
     WriteFile(Out, "vt-next\r\n", 9, &Count, NULL);
     Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), NULL, 0);
     WriteChars(File, "escape", Chars, Length);
-    static const CHAR Resets[] = "\x1b[!p\x1b" "c";
+    static const CHAR Resets[] = "vt-before-soft\r\n\x1b[!pvt-before-hard\r\n\x1b[?1049hvt-final-alt\r\n\x1b" "c";
     if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) ||
         !WriteFile(Out, Resets, sizeof(Resets) - 1, &Count, NULL) || Count != sizeof(Resets) - 1)
         ExitProcess(5);
@@ -320,6 +321,14 @@ START_TEST(PseudoConsoleVtInput)
         ok(Ordered, "The output markers did not arrive in order\n");
         if (Ordered)
         {
+            static const PCSTR MouseTransitions[] = { "\x1b[?9h", "\x1b[?1002h", "\x1b[?1003h", "\x1b[?1003l" };
+            PCSTR Previous = strstr(Begin, "vt-before-mouse");
+            for (DWORD Index = 0; Index < ARRAYSIZE(MouseTransitions); Index++)
+            {
+                PCSTR Mode = Previous ? strstr(Previous, MouseTransitions[Index]) : NULL;
+                ok(Mode && Mode < Ready, "Mouse mode %s was missing or out of order\n", MouseTransitions[Index] + 3);
+                Previous = Mode;
+            }
             for (DWORD Index = 0; Index < ARRAYSIZE(Controls); Index++)
             {
                 PCSTR FirstEnable = strstr(Output, Controls[Index].Enable);
@@ -335,21 +344,41 @@ START_TEST(PseudoConsoleVtInput)
             PCSTR Alternate = strstr(Reset, "vt-alternate");
             PCSTR EnterAlternate = strstr(Reset, "\x1b[?1049h");
             PCSTR LeaveAlternate = Alternate ? strstr(Alternate, "\x1b[?1049l") : NULL;
+            PCSTR MainText = strstr(Reset, "vt-main-before");
+            PCSTR AlternateText = Alternate ? strstr(Alternate, "vt-alt-before") : NULL;
+            ok(MainText && EnterAlternate && MainText < EnterAlternate,
+               "Main buffer text was lost or delayed past the alternate screen switch\n");
+            ok(AlternateText && LeaveAlternate && AlternateText < LeaveAlternate,
+               "Alternate buffer text was lost or delayed past the main screen switch\n");
             ok(EnterAlternate && Alternate && EnterAlternate < Alternate && Alternate < Next,
                "The alternate screen was not established before the marker\n");
             ok(LeaveAlternate && LeaveAlternate < Next, "The main screen was not restored before the next input\n");
 
             PCSTR SoftReset = strstr(Next, "\x1b[!p");
             PCSTR HardReset = strstr(Next, "\x1b" "c");
+            PCSTR BeforeSoft = strstr(Next, "vt-before-soft");
+            PCSTR BeforeHard = strstr(Next, "vt-before-hard");
+            PCSTR FinalAlt = strstr(Next, "vt-final-alt");
+            PCSTR Replay = FinalAlt ? strstr(FinalAlt, "vt-before-hard") : NULL;
 
             ok(SoftReset != NULL, "The soft reset did not reach the terminal\n");
             ok(HardReset && SoftReset && SoftReset < HardReset, "The hard reset did not follow the soft reset\n");
+            ok(BeforeSoft && SoftReset && BeforeSoft < SoftReset, "Text preceding the soft reset was lost or delayed\n");
+            ok(BeforeHard && SoftReset && HardReset && SoftReset < BeforeHard && BeforeHard < HardReset,
+               "Text between soft and hard reset was lost or delayed\n");
+            ok(FinalAlt && HardReset && FinalAlt < HardReset, "Alternate text preceding the hard reset was lost\n");
+            ok(!Replay || (HardReset && HardReset < Replay), "The hard reset replayed discarded main buffer text\n");
         }
     }
     else
     {
         ok(FALSE, "The terminal output reader did not finish\n");
         CancelSynchronousIo(Reader);
+        if (WaitForSingleObject(Reader, HANG_GUARD_MS) != WAIT_OBJECT_0)
+        {
+            DeleteFileA(Path);
+            ExitProcess(1);
+        }
     }
     CloseHandle(Reader);
     CloseHandle(OutputPipe);
