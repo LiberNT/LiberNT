@@ -83,6 +83,16 @@ START_TEST(secure_printf)
     ok(r == -1, "n-trunc ret=%d\n", r); ok(e == ERANGE, "n-trunc errno=%d\n", e); shape8("n-trunc",d);
     fill8(d); errno=0; r=psnprintf_s(d,5,_TRUNCATE,"ab%d",12); e=errno;
     ok(r == 4, "n-truncfit ret=%d\n", r); ok(e == 0, "n-truncfit errno=%d\n", e); shape8("n-truncfit",d);
+    fill8(d); errno=0; r=psnprintf_s(d,4,2,"a%d",2); e=errno;
+    ok(r == 2, "n-countfit ret=%d\n", r); ok(e == 0, "n-countfit errno=%d\n", e); ok(!strcmp(d,"a2"), "n-countfit out=%s\n", d); shape8("n-countfit",d);
+    fill8(d); errno=0; r=psnprintf_s(d,5,5,"ab%d",12); e=errno;
+    ok(r == 4, "n-counteqfit ret=%d\n", r); ok(e == 0, "n-counteqfit errno=%d\n", e); ok(!strcmp(d,"ab12"), "n-counteqfit out=%s\n", d); shape8("n-counteqfit",d);
+    fill8(d); errno=0; r=psnprintf_s(d,4,4,"ab%d",12); e=errno;
+    ok(r == -1, "n-counteqfull ret=%d\n", r); ok(e == ERANGE, "n-counteqfull errno=%d\n", e); shape8("n-counteqfull",d);
+    fill8(d); errno=0; r=psnprintf_s(d,5,8,"ab%d",12); e=errno;
+    ok(r == 4, "n-countgtfit ret=%d\n", r); ok(e == 0, "n-countgtfit errno=%d\n", e); ok(!strcmp(d,"ab12"), "n-countgtfit out=%s\n", d); shape8("n-countgtfit",d);
+    fill8(d); errno=0; r=psnprintf_s(d,4,8,"ab%d",12); e=errno;
+    ok(r == -1, "n-countgtfull ret=%d\n", r); ok(e == ERANGE, "n-countgtfull errno=%d\n", e); shape8("n-countgtfull",d);
 
     fillw(w); errno=0; r=pswprintf_s(w,16,L"ab%d",12); e=errno;
     ok(r == 4, "w-basic ret=%d\n", r); ok(e == 0, "w-basic errno=%d\n", e); ok(!wcscmp(w,L"ab12"), "w-basic differs\n");
@@ -111,4 +121,14 @@ START_TEST(secure_printf)
     ok(r == -1, "wn-count2 ret=%d\n", r); ok(e == 0, "wn-count2 errno=%d\n", e); shapew("wn-count2",w);
     fillw(w); errno=0; r=psnwprintf_s(w,4,_TRUNCATE,L"ab%d",12); e=errno;
     ok(r == -1, "wn-trunc ret=%d\n", r); ok(e == ERANGE, "wn-trunc errno=%d\n", e); shapew("wn-trunc",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,4,2,L"a%d",2); e=errno;
+    ok(r == 2, "wn-countfit ret=%d\n", r); ok(e == 0, "wn-countfit errno=%d\n", e); ok(!wcscmp(w,L"a2"), "wn-countfit differs\n"); shapew("wn-countfit",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,5,5,L"ab%d",12); e=errno;
+    ok(r == 4, "wn-counteqfit ret=%d\n", r); ok(e == 0, "wn-counteqfit errno=%d\n", e); ok(!wcscmp(w,L"ab12"), "wn-counteqfit differs\n"); shapew("wn-counteqfit",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,4,4,L"ab%d",12); e=errno;
+    ok(r == -1, "wn-counteqfull ret=%d\n", r); ok(e == ERANGE, "wn-counteqfull errno=%d\n", e); shapew("wn-counteqfull",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,5,8,L"ab%d",12); e=errno;
+    ok(r == 4, "wn-countgtfit ret=%d\n", r); ok(e == 0, "wn-countgtfit errno=%d\n", e); ok(!wcscmp(w,L"ab12"), "wn-countgtfit differs\n"); shapew("wn-countgtfit",w);
+    fillw(w); errno=0; r=psnwprintf_s(w,4,8,L"ab%d",12); e=errno;
+    ok(r == -1, "wn-countgtfull ret=%d\n", r); ok(e == ERANGE, "wn-countgtfull errno=%d\n", e); shapew("wn-countgtfull",w);
 }
