@@ -141,4 +141,23 @@ ZwSetSystemPowerState(
     _In_ SYSTEM_POWER_STATE MinSystemState,
     _In_ ULONG Flags
 );
+#ifndef NTOS_MODE_USER
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTKERNELAPI
+NTSTATUS
+NTAPI
+PoRegisterCoalescingCallback(
+    _In_ PPO_COALESCING_CALLBACK Callback,
+    _In_ BOOLEAN Client,
+    _Out_ PPO_COALESCING_REGISTRATION Registration,
+    _In_opt_ PVOID Context);
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTKERNELAPI
+VOID
+NTAPI
+PoUnregisterCoalescingCallback(
+    _In_ PO_COALESCING_REGISTRATION Registration);
+#endif
+
 #endif

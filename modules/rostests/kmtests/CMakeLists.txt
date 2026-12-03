@@ -443,6 +443,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsJobCommit.c
     ntos_se/SeQuerySecurityAttributes.c
     ntos_se/SeAccessCheckVariants.c
+    ntos_po/PoCoalescingCallback.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c

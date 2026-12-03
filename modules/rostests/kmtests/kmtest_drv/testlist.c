@@ -108,6 +108,7 @@ KMT_TESTFUNC Test_ExUnblockPushLock;
 KMT_TESTFUNC Test_KeCalloutStack;
 KMT_TESTFUNC Test_SeQuerySecurityAttributes;
 KMT_TESTFUNC Test_SeAccessCheckVariants;
+KMT_TESTFUNC Test_PoCoalescingCallback;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -676,6 +677,7 @@ const KMT_TEST TestList[] =
     { "KeCalloutStack",                Test_KeCalloutStack },
     { "SeQuerySecurityAttributes",     Test_SeQuerySecurityAttributes },
     { "SeAccessCheckVariants",         Test_SeAccessCheckVariants },
+    { "PoCoalescingCallback",          Test_PoCoalescingCallback },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
