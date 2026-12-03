@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     What GetAdaptersAddresses reports, in a form a sandboxed child can compare
  * COPYRIGHT:   Copyright 2026 logan <logan814106@gmail.com>
  */
