@@ -5,12 +5,13 @@
 
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(driver ${REACTOS_HOST_SOURCE_ROOT}/drivers/filesystems/fastfat)
+set(geometry_sources ${driver}/fat.h ${driver}/allocsup.c ${driver}/read.c ${driver}/write.c)
 set(flush_sources ${driver}/flush.c)
 set(removal_sources ${driver}/fsctrl.c ${driver}/pnp.c)
 set(deferred_sources ${driver}/verfysup.c)
 set(cache_sources ${REACTOS_HOST_SOURCE_ROOT}/ntos/cc/api/ccmap.c)
 
-foreach(suite IN ITEMS flush removal deferred cache)
+foreach(suite IN ITEMS geometry flush removal deferred cache)
     set(include_dir ${CMAKE_CURRENT_BINARY_DIR}/${suite})
     set(header ${include_dir}/driver.inc)
     add_custom_command(
