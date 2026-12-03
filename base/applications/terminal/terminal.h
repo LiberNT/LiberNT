@@ -148,6 +148,8 @@ private:
     void ReleaseFonts();
     void SendText(const std::wstring &text);
     void SendBytes(const std::string &bytes);
+    std::string SgrMouseReport(Vt::SgrMouseEvent event, POINT position) const;
+    void EndSgrMouse(const POINT *position);
     TextPosition HitTest(int x, int y, bool clampToGrid) const;
     void ExtendWord(TextPosition &start, TextPosition &end) const;
     bool IsSelected(size_t line, int col) const;
@@ -167,6 +169,8 @@ private:
     bool m_CursorOn = true;
     bool m_Focused = false;
     bool m_Selecting = false;
+    std::string m_SgrMouseRelease;
+    int m_SgrWheelDelta = 0;
     int m_ClickCount = 0;
     DWORD m_LastClick = 0;
     POINT m_LastClickPoint = {};
