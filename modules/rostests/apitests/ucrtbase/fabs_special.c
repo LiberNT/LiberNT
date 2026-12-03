@@ -9,21 +9,8 @@
 #include <errno.h>
 #include <float.h>
 #include <math.h>
-#include <string.h>
 
-static double double_from_bits(unsigned long long bits)
-{
-    double value;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
-static unsigned long long bits_from_double(double value)
-{
-    unsigned long long bits;
-    memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
+unsigned long long __cdecl CallFabsBits(double (__cdecl *Function)(double), unsigned long long Bits);
 
 START_TEST(fabs_special)
 {
@@ -49,24 +36,27 @@ START_TEST(fabs_special)
 
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
     {
-        double Input = double_from_bits(Cases[Index].Input);
-        double Result;
+        unsigned long long Result;
+        unsigned int ExpectedStatus = 0;
         unsigned int Status;
         unsigned long long Expected = Cases[Index].Expected;
 
         if (system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL &&
             (Expected & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL &&
-            (Expected & 0x000fffffffffffffULL))
+            (Expected & 0x000fffffffffffffULL) && !(Expected & 0x0008000000000000ULL))
+        {
             Expected |= 0x0008000000000000ULL;
+            ExpectedStatus = _SW_INVALID;
+        }
 
         errno = 0;
         _clearfp();
-        Result = fabs(Input);
+        Result = CallFabsBits(fabs, Cases[Index].Input);
         Status = _statusfp();
-        ok(bits_from_double(Result) == Expected,
+        ok(Result == Expected,
            "%s bits=%I64x expected=%I64x\n", Cases[Index].Name,
-           bits_from_double(Result), Expected);
+           Result, Expected);
         ok(errno == 0, "%s errno=%d\n", Cases[Index].Name, errno);
-        ok(Status == 0, "%s status=%x\n", Cases[Index].Name, Status);
+        ok(Status == ExpectedStatus, "%s status=%x expected=%x\n", Cases[Index].Name, Status, ExpectedStatus);
     }
 }
