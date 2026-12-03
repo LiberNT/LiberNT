@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     See COPYING in the top-level directory
  * PURPOSE:     Check availability of the Drive Properties optimization tool
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
 #include "shelltest.h"

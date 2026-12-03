@@ -1,7 +1,8 @@
 /*
- * PROJECT:     ReactOS API tests
+ * PROJECT:     LiberNT API tests
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Tests for _ismbcl0, _ismbcl1, _ismbcl2 and their locale-aware forms
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
 #include <apitest.h>

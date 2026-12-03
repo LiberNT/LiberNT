@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     See COPYING in the top-level directory
  * PURPOSE:     Check Display Settings border paint during a focus round trip
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
  */
 
 #include <apitest.h>
