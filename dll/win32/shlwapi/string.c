@@ -97,16 +97,18 @@ static int FormatInt(LONGLONG qdwValue, LPWSTR pszBuf, int cchBuf)
   WCHAR buf[24];
   WCHAR *c;
   BOOL neg = (qdwValue < 0);
+  ULONGLONG magnitude = neg ? -(ULONGLONG)qdwValue : (ULONGLONG)qdwValue;
 
   FillNumberFmt(&fmt, decimal, ARRAY_SIZE(decimal), thousand, ARRAY_SIZE(thousand));
 
-  c = &buf[24];
+  fmt.NegativeOrder = 0; /* Parenthesize negative integer sizes. */
+  c = &buf[ARRAY_SIZE(buf)];
   *(--c) = 0;
   do
   {
-    *(--c) = '0' + (qdwValue%10);
-    qdwValue /= 10;
-  } while (qdwValue > 0);
+    *(--c) = '0' + (magnitude % 10);
+    magnitude /= 10;
+  } while (magnitude);
   if (neg)
     *(--c) = '-';
   
@@ -484,7 +486,7 @@ LPSTR WINAPI StrFormatKBSizeA(LONGLONG llBytes, LPSTR lpszDest, UINT cchMax)
 LPWSTR WINAPI StrFormatKBSizeW(LONGLONG llBytes, LPWSTR lpszDest, UINT cchMax)
 {
   static const WCHAR suffix[] = L" KB";
-  LONGLONG llKB = (llBytes + 1023) >> 10;
+  LONGLONG llKB = (LONGLONG)((ULONGLONG)llBytes + 1023) / 1024;
   WCHAR formatted[256];
   int count;
 
