@@ -8,6 +8,7 @@
 
 import argparse
 import filecmp
+import hashlib
 import os
 import random
 import struct
@@ -34,6 +35,81 @@ def same(left, right):
     _, mismatch, errors = filecmp.cmpfiles(left, right, compare.common_files, shallow=False)
     return not mismatch and not errors and all(same(os.path.join(left, name), os.path.join(right, name))
                                                for name in compare.common_dirs)
+
+
+def file_resource(wim, data):
+    with open(wim, "rb") as stream:
+        stream.seek(48)
+        size_and_flags, offset = struct.unpack("<QQ", stream.read(16))
+        stream.seek(offset)
+        table = stream.read(size_and_flags & ((1 << 56) - 1))
+        digest = hashlib.sha1(data).digest()
+        for entry in range(0, len(table), 50):
+            if table[entry + 30:entry + 50] == digest:
+                size_and_flags, offset, size = struct.unpack_from("<QQQ", table, entry)
+                if size == len(data) and size_and_flags >> 56 & 4:
+                    stream.seek(offset)
+                    return stream.read(size_and_flags & ((1 << 56) - 1))
+    return b""
+
+
+def xpress_ends_correctly(resource, output_size):
+    if len(resource) < 260:
+        return False
+    lengths = [length for byte in resource[:256] for length in (byte & 15, byte >> 4)]
+    codes = {}
+    code = previous = 0
+    for width, symbol in sorted((width, symbol) for symbol, width in enumerate(lengths) if width):
+        code <<= width - previous
+        codes[width, code] = symbol
+        code += 1
+        previous = width
+
+    word, next_word = struct.unpack_from("<HH", resource, 256)
+    bits, available, cursor = word << 16 | next_word, 32, 260
+
+    def consume(count):
+        nonlocal bits, available, cursor
+        available -= count
+        value = bits >> available
+        bits &= (1 << available) - 1
+        if available < 16:
+            word, = struct.unpack_from("<H", resource, cursor)
+            bits = bits << 16 | word
+            available += 16
+            cursor += 2
+        return value
+
+    produced = 0
+    try:
+        while produced <= output_size:
+            for width in range(1, 16):
+                symbol = codes.get((width, bits >> (available - width)))
+                if symbol is not None:
+                    consume(width)
+                    break
+            else:
+                return False
+            if produced == output_size:
+                return symbol == 256 and cursor == len(resource)
+            if symbol < 256:
+                produced += 1
+                continue
+            distance_width, length = divmod(symbol - 256, 16)
+            if length == 15:
+                extra = resource[cursor]
+                cursor += 1
+                length += extra
+                if extra == 255:
+                    length, = struct.unpack_from("<H", resource, cursor)
+                    cursor += 2
+            distance = (1 << distance_width) + consume(distance_width)
+            if distance > produced:
+                return False
+            produced += length + 3
+    except (IndexError, struct.error):
+        return False
+    return False
 
 
 def main():
@@ -80,6 +156,16 @@ def main():
         ok = children >= root + root_size + 8 and marker == bytes(8)
         failures += not ok
         print("%s: the root directory entry is followed by an end marker" % ("PASS" if ok else "FAIL"))
+
+        block = b"A" * 8192
+        codec_source = os.path.join(work, "codec")
+        codec_wim = os.path.join(work, "codec.wim")
+        tree(codec_source, {"block.bin": block})
+        subprocess.run([args.wimage, "capture", codec_source, codec_wim, "Codec", "--compress=xpress"],
+                       check=True, stdout=subprocess.DEVNULL)
+        ok = xpress_ends_correctly(file_resource(codec_wim, block), len(block))
+        failures += not ok
+        print("%s: XPRESS emits its end symbol and the word needed to read it" % ("PASS" if ok else "FAIL"))
 
         for index, source in ((2, installed), (1, live), (0, live)):
             out = os.path.join(work, "out%d" % index)
