@@ -2291,6 +2291,37 @@ static void test_PathIsRelativeW(void)
     }
 }
 
+static void test_PathFindNextComponentWalkA(void)
+{
+    static const struct
+    {
+        const char *path;
+        unsigned int offsets[4];
+        unsigned int count;
+    } cases[] =
+    {
+        {"Q:\\cfg\\leaf", {3, 7, 11}, 3},
+        {"\\\\host\\share\\leaf", {2, 7, 13, 17}, 4},
+    };
+    unsigned int i, step;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const char *current = cases[i].path;
+        for (step = 0; step < cases[i].count; ++step)
+        {
+            const char *expected = cases[i].path + cases[i].offsets[step];
+            current = PathFindNextComponentA(current);
+            ok(current == expected, "PathFindNextComponentA case %u step %u returned %p, expected %p.\n",
+               i, step, current, expected);
+            if (current != expected)
+                break;
+        }
+        if (step == cases[i].count)
+            ok(!PathFindNextComponentA(current), "PathFindNextComponentA case %u did not stop at the terminator.\n", i);
+    }
+}
+
 static void test_PathFindNextComponent(void)
 {
     static const struct
@@ -2510,6 +2541,7 @@ START_TEST(path)
     test_PathIsRelativeA();
     test_PathIsRelativeW();
     test_PathFindNextComponent();
+    test_PathFindNextComponentWalkA();
     test_PathStripPathA();
     test_PathUndecorate();
     test_PathRemoveBlanks();
