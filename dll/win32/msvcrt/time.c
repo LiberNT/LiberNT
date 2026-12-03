@@ -242,15 +242,22 @@ static BOOL is_dst(const SYSTEMTIME *st)
 #define TICKSPERMSEC      10000
 #define TICKS_1601_TO_1970 (SECS_1601_TO_1970 * TICKSPERSEC)
 
-static __time64_t mktime_helper(struct tm *mstm, BOOL local)
+enum mktime_mode { MKTIME_LOCAL, MKTIME_UTC32, MKTIME_UTC64 };
+
+static __time64_t mktime_helper(struct tm *mstm, enum mktime_mode mode)
 {
     SYSTEMTIME st;
     FILETIME ft;
     __time64_t ret = 0;
     int i;
     BOOL use_dst = FALSE;
+    BOOL local = mode == MKTIME_LOCAL;
 
-    ret = mstm->tm_year + mstm->tm_mon/12;
+    if (!local && (mstm->tm_year < 69 || mstm->tm_year > 1101)) {
+        *_errno() = EINVAL;
+        return -1;
+    }
+    ret = (__time64_t)mstm->tm_year + mstm->tm_mon/12;
     mstm->tm_mon %= 12;
     if(mstm->tm_mon < 0) {
         mstm->tm_mon += 12;
@@ -258,7 +265,7 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
     }
 
 #ifdef __REACTOS__
-    if (local ? (ret < 69 || ret > 1100) : (ret < -299 || ret > 1101)) {
+    if (ret < 69 || ret > (local ? 1100 : 1101)) {
 #else
     if(ret<70 || ret>1100) {
 #endif
@@ -277,6 +284,22 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
     }
 
     ret = ((__time64_t)ft.dwHighDateTime<<32)+ft.dwLowDateTime;
+    if (!local) {
+        ret = ret / TICKSPERSEC - (__time64_t)SECS_1601_TO_1970;
+        ret += ((__time64_t)mstm->tm_mday - 1) * SECSPERDAY
+                + (__time64_t)mstm->tm_hour * 3600 + (__time64_t)mstm->tm_min * 60 + mstm->tm_sec;
+        if (ret < MIN_GMTIME64_TIME || ret > MAX_GMTIME64_TIME || (mode == MKTIME_UTC32 && ret > INT_MAX)) {
+            *_errno() = EINVAL;
+            return -1;
+        }
+        if (mode == MKTIME_UTC32) {
+            __time32_t seconds = ret;
+            _gmtime32_s(mstm, &seconds);
+        } else {
+            _gmtime64_s(mstm, &ret);
+        }
+        return ret;
+    }
     ret += (__time64_t)mstm->tm_sec*TICKSPERSEC;
     ret += (__time64_t)mstm->tm_min*60*TICKSPERSEC;
     ret += (__time64_t)mstm->tm_hour*60*60*TICKSPERSEC;
@@ -286,37 +309,34 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
     ft.dwHighDateTime = ret >> 32;
     FileTimeToSystemTime(&ft, &st);
 
-    if(local) {
-        _tzset_init();
-        use_dst = is_dst(&st);
-        if((mstm->tm_isdst<=-1 && use_dst) || (mstm->tm_isdst>=1)) {
-            SYSTEMTIME tmp;
+    _tzset_init();
+    use_dst = is_dst(&st);
+    if((mstm->tm_isdst<=-1 && use_dst) || (mstm->tm_isdst>=1)) {
+        SYSTEMTIME tmp;
 
-            ret += (__time64_t)MSVCRT__dstbias*TICKSPERSEC;
+        ret += (__time64_t)MSVCRT__dstbias*TICKSPERSEC;
 
-            ft.dwLowDateTime = ret & 0xffffffff;
-            ft.dwHighDateTime = ret >> 32;
-            FileTimeToSystemTime(&ft, &tmp);
+        ft.dwLowDateTime = ret & 0xffffffff;
+        ft.dwHighDateTime = ret >> 32;
+        FileTimeToSystemTime(&ft, &tmp);
 
-            if(!is_dst(&tmp)) {
-                st = tmp;
-                use_dst = FALSE;
-            }else {
-                use_dst = TRUE;
-            }
-        }else if(mstm->tm_isdst==0 && use_dst) {
-            ret -= (__time64_t)MSVCRT__dstbias*TICKSPERSEC;
-            ft.dwLowDateTime = ret & 0xffffffff;
-            ft.dwHighDateTime = ret >> 32;
-            FileTimeToSystemTime(&ft, &st);
-            ret += (__time64_t)MSVCRT__dstbias*TICKSPERSEC;
+        if(!is_dst(&tmp)) {
+            st = tmp;
+            use_dst = FALSE;
+        }else {
+            use_dst = TRUE;
         }
-        ret += (__time64_t)MSVCRT___timezone*TICKSPERSEC;
+    }else if(mstm->tm_isdst==0 && use_dst) {
+        ret -= (__time64_t)MSVCRT__dstbias*TICKSPERSEC;
+        ft.dwLowDateTime = ret & 0xffffffff;
+        ft.dwHighDateTime = ret >> 32;
+        FileTimeToSystemTime(&ft, &st);
+        ret += (__time64_t)MSVCRT__dstbias*TICKSPERSEC;
     }
+    ret += (__time64_t)MSVCRT___timezone*TICKSPERSEC;
 
 #ifdef __REACTOS__
-    if (ret < (__time64_t)TICKS_1601_TO_1970 - (local ? 0 : 43200LL) * TICKSPERSEC ||
-        (!local && ret > (__time64_t)TICKS_1601_TO_1970 + MAX_GMTIME64_TIME * TICKSPERSEC)) {
+    if (ret < (__time64_t)TICKS_1601_TO_1970) {
         *_errno() = EINVAL;
         return -1;
     }
@@ -329,10 +349,6 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
     mstm->tm_mon = st.wMonth-1;
     mstm->tm_year = st.wYear-1900;
     mstm->tm_wday = st.wDayOfWeek;
-#ifdef __REACTOS__
-    if(ret < TICKS_1601_TO_1970)
-        mstm->tm_wday = 4;
-#endif
     for(i=mstm->tm_yday=0; i<st.wMonth-1; i++)
         mstm->tm_yday += MonthLengths[IsLeapYear(st.wYear)][i];
     mstm->tm_yday += st.wDay-1;
@@ -353,7 +369,7 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
  */
 __time64_t CDECL _mktime64(struct tm *mstm)
 {
-    return mktime_helper(mstm, TRUE);
+    return mktime_helper(mstm, MKTIME_LOCAL);
 }
 
 /**********************************************************************
@@ -379,7 +395,7 @@ __time32_t CDECL _mktime32(struct tm *mstm)
  */
 __time64_t CDECL _mkgmtime64(struct tm *time)
 {
-    return mktime_helper(time, FALSE);
+    return mktime_helper(time, MKTIME_UTC64);
 }
 
 /**********************************************************************
@@ -387,22 +403,7 @@ __time64_t CDECL _mkgmtime64(struct tm *time)
  */
 __time32_t CDECL _mkgmtime32(struct tm *time)
 {
-    __time64_t ret = _mkgmtime64(time);
-#ifdef __REACTOS__
-    if (ret != (__time32_t)ret)
-    {
-        *_errno() = EINVAL;
-        return -1;
-    }
-#endif
-#if _MSVCR_VER == 0
-    if (ret < 0)
-    {
-        __time32_t seconds = ret;
-        _gmtime32_s(time, &seconds);
-    }
-#endif
-    return ret == (__time32_t)ret ? ret : -1;
+    return mktime_helper(time, MKTIME_UTC32);
 }
 
 /*********************************************************************

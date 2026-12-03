@@ -7,6 +7,7 @@
  */
 #include <apitest.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -383,10 +384,12 @@ static void mk_valid(const char *tag,int is64,struct tm in,__time64_t want,int s
 }
 static void mk_error(const char *tag,int is64,struct tm in,int wanterr)
 {
+    struct tm original = in;
     int e;__time64_t r;
     errno=0;r=is64?p_mkgmtime64(&in):p_mkgmtime32(&in);e=errno;
     ok(r==-1,"mk%s-%s ret=%I64d want=-1\n",is64?"64":"32",tag,r);
     ok(e==wanterr,"mk%s-%s errno=%d want=%d\n",is64?"64":"32",tag,e,wanterr);
+    ok(!memcmp(&in, &original, sizeof(in)), "mk%s-%s changed the input on error\n", is64 ? "64" : "32", tag);
 }
 static void mk_tests(void)
 {
@@ -401,7 +404,8 @@ static void mk_tests(void)
     t=mk_input(100,1,29,0,0,0,0);mk_valid("leap-64",1,t,951782400,0,0,0,29,1,100,2,59);
     t=mk_input(138,0,19,3,14,7,0);mk_valid("max32",0,t,2147483647,7,14,3,19,0,138,2,18);
     t=mk_input(1100,11,31,23,59,59,0);mk_valid("max64",1,t,32535215999,59,59,23,31,11,1100,3,364);
-    mk_error("year69-64",1,mk_input(69,11,31,23,59,59,0),0);
+    t=mk_input(69,11,31,23,59,59,0);mk_valid("minus-one-64",1,t,-1,59,59,23,31,11,69,4,364);
+    t=mk_input(69,11,31,23,59,59,0);mk_valid("minus-one-32",0,t,-1,-1,0,0,1,0,70,4,0);
     t=mk_input(1101,0,1,0,0,0,0);mk_valid("year1101-64",1,t,32535216000,0,0,0,1,0,1101,4,0);
     mk_error("year1102-64",1,mk_input(1102,0,1,0,0,0,0),EINVAL);
     mk_error("year3100-64",1,mk_input(3100,0,1,0,0,0,0),EINVAL);
@@ -418,6 +422,9 @@ static void mk_tests(void)
     mk_error("beforeepoch-64",1,mk_input(70,0,0,0,0,0,0),EINVAL);
     mk_error("over32-32",0,mk_input(138,0,19,3,14,8,0),EINVAL);
 
+    mk_error("below-year-range", 1, mk_input(68, 23, 31, 24, 0, 0, -1), EINVAL);
+    mk_error("above-year-range", 0, mk_input(1102, -12, 1, 0, 0, 0, -1), EINVAL);
+    mk_error("large-day", 1, mk_input(70, 0, INT_MAX, 0, 0, 0, -1), EINVAL);
     mk_error("past-64",1,mk_input(69,11,30,0,0,0,0),EINVAL);
 }
 
