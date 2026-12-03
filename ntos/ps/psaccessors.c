@@ -751,6 +751,14 @@ PsIsHostSilo(
     return (BOOLEAN)(Silo == NULL);
 }
 
+ULONG
+NTAPI
+PsGetSiloIdentifier(
+    _In_opt_ PESILO Silo)
+{
+    return (Silo != NULL) ? ((PEJOB)Silo)->JobId : 0;
+}
+
 PESILO
 NTAPI
 PsGetCurrentServerSilo(VOID)

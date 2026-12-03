@@ -2854,7 +2854,7 @@
 @ stdcall PsGetServerSiloServiceSessionId(ptr)
 @ stdcall -arch=win64 PsGetSiloContainerId(ptr)
 @ stdcall -arch=win64 PsGetSiloContext(ptr long ptr)
-@ stub -arch=win64 PsGetSiloIdentifier
+@ stdcall -arch=win64 PsGetSiloIdentifier(ptr)
 @ stdcall -arch=win64 PsGetSiloMonitorContextSlot(ptr)
 @ stdcall -arch=win64 PsGetThreadCreateTime(ptr)
 @ stdcall -arch=win64 PsGetThreadExitStatus(ptr)
