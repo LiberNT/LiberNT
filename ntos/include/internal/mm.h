@@ -242,7 +242,8 @@ MiInitializeKernelVaLayout(
 NTSTATUS
 MiValidateImageSigningPolicy(
     _In_ PFILE_OBJECT FileObject,
-    _Inout_ PLONG SigningState);
+    _Inout_ PLONG SigningState,
+    _In_ KPROCESSOR_MODE PreviousMode);
 
 NTSTATUS
 NTAPI
