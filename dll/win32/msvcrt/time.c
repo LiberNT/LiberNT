@@ -69,12 +69,15 @@ static const int MAX_SECONDS = 59;
 #if _MSVCR_VER == 0
 #define MIN_GMTIME64_TIME -43200
 #define MAX_GMTIME64_TIME _MAX__TIME64_T
+#define MAX_MKGMTIME64_TIME (_MAX__TIME64_T + 46800)
 #elif _MSVCR_VER >= 140
 #define MIN_GMTIME64_TIME -43200
 #define MAX_GMTIME64_TIME (_MAX__TIME64_T + 1605600)
+#define MAX_MKGMTIME64_TIME (_MAX__TIME64_T + 1605600)
 #else
 #define MIN_GMTIME64_TIME -43200
 #define MAX_GMTIME64_TIME (_MAX__TIME64_T + 46800)
+#define MAX_MKGMTIME64_TIME (_MAX__TIME64_T + 46800)
 #endif
 
 static inline BOOL IsLeapYear(int Year)
@@ -252,7 +255,12 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
         ret--;
     }
 
-    if(ret<70 || ret>1100) {
+    if(local) {
+        if(ret<70 || ret>1100) {
+            *_errno() = EINVAL;
+            return -1;
+        }
+    } else if(ret+1900<1601 || ret>1101) {
         *_errno() = EINVAL;
         return -1;
     }
@@ -305,6 +313,14 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
         ret += (__time64_t)MSVCRT___timezone*TICKSPERSEC;
     }
 
+    if(!local) {
+        ret = (ret-(__time64_t)TICKS_1601_TO_1970)/TICKSPERSEC;
+        if(ret<MIN_GMTIME64_TIME || ret>MAX_MKGMTIME64_TIME) {
+            *_errno() = EINVAL;
+            return -1;
+        }
+    }
+
     mstm->tm_sec = st.wSecond;
     mstm->tm_min = st.wMinute;
     mstm->tm_hour = st.wHour;
@@ -316,6 +332,12 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
         mstm->tm_yday += MonthLengths[IsLeapYear(st.wYear)][i];
     mstm->tm_yday += st.wDay-1;
     mstm->tm_isdst = use_dst ? 1 : 0;
+
+    if(!local) {
+        if(ret < 0)
+            mstm->tm_wday = (ret/SECSPERDAY+4)%7;
+        return ret;
+    }
 
     if(ret < TICKS_1601_TO_1970) {
         *_errno() = EINVAL;
@@ -358,7 +380,11 @@ __time64_t CDECL _mkgmtime64(struct tm *time)
 __time32_t CDECL _mkgmtime32(struct tm *time)
 {
     __time64_t ret = _mkgmtime64(time);
-    return ret == (__time32_t)ret ? ret : -1;
+    if(ret != (__time32_t)ret) {
+        *_errno() = EINVAL;
+        return -1;
+    }
+    return ret;
 }
 
 /*********************************************************************
