@@ -60,6 +60,9 @@ START_TEST(remainder_special)
         { "remainderf-inf-zero", 0x7f800000U, 0x00000000U, 0xffc00000U },
     };
     unsigned int Index;
+    SYSTEM_INFO system;
+
+    GetSystemInfo(&system);
 
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
     {
@@ -85,14 +88,16 @@ START_TEST(remainder_special)
         float Y = float_from_bits(CasesF[Index].Y);
         float Result;
         unsigned int Status;
+        unsigned int Expected = system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL
+                                ? 0x7fc00000U : CasesF[Index].Expected;
 
         errno = 0;
         _clearfp();
         Result = remainderf(X, Y);
         Status = _statusfp();
-        ok(bits_from_float(Result) == CasesF[Index].Expected,
+        ok(bits_from_float(Result) == Expected,
            "%s bits=%x expected=%x\n", CasesF[Index].Name,
-           bits_from_float(Result), CasesF[Index].Expected);
+           bits_from_float(Result), Expected);
         ok(errno == EDOM, "%s errno=%d\n", CasesF[Index].Name, errno);
         ok(Status == 0x10, "%s status=%x\n", CasesF[Index].Name, Status);
     }

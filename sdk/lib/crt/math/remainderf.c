@@ -20,7 +20,7 @@ float __cdecl remainderf(float x, float y)
     if (!ay || ax >= UINT32_C(0x7f800000) || ay > UINT32_C(0x7f800000))
     {
         if (ax <= UINT32_C(0x7f800000) && ay <= UINT32_C(0x7f800000))
-            return _handle_errorf("remainderf", OP_REM, INDEFBITPATT_SP32,
+            return _handle_errorf("remainderf", OP_REM, REMAINDERF_DOMAIN_NAN,
                                 _DOMAIN, AMD_F_INVALID, EDOM, x, y, 2);
         return (x * y) / (x * y);
     }
