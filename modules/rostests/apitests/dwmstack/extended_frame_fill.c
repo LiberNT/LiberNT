@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Without a visual style, an extended window frame is filled like a classic caption
  * COPYRIGHT:   Copyright 2026 logan <logan814106@gmail.com>
  */
