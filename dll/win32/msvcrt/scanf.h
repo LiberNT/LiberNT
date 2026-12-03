@@ -844,6 +844,17 @@ _FUNCTION_ {
 		    HeapFree(GetProcessHeap(), 0, Mask);
                 }
                 break;
+            case 'F':
+                while ((nch!=_EOF_) && _ISSPACE_(nch))
+                    nch = _GETC_(file);
+                if (nch == _EOF_) {
+                    if (!rd) {
+                        _UNLOCK_FILE_(file);
+                        return _EOF_INPUT_RET;
+                    }
+                } else
+                    *_errno() = EINVAL;
+                break;
             default:
 		/* From spec: "if a percent sign is followed by a character
 		 * that has no meaning as a format-control character, that
