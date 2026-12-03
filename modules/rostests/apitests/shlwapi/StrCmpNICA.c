@@ -21,6 +21,9 @@ START_TEST(StrCmpNICA)
         {"a", "B", 1, -1},
         {"Z", "b", 1, 1},
         {"", "", 1, 0},
+        {"first", "second", 0, 0},
+        {"", "A", 1, -1},
+        {"a", "", 1, 1},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)

@@ -21,6 +21,9 @@ START_TEST(StrCmpNICW)
         {L"a", L"B", 1, -1},
         {L"Z", L"b", 1, 1},
         {L"", L"", 1, 0},
+        {L"first", L"second", 0, 0},
+        {L"", L"A", 1, -1},
+        {L"a", L"", 1, 1},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
