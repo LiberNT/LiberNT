@@ -3393,10 +3393,10 @@ CCabinetWindow::ChangeViewWithWheel(IShellView *view, const MSG &msg)
         bool resize = count > 3 && (mode == FVM_SMALLICON || mode == FVM_ICON);
         for (int index = 0; index < count; ++index)
         {
-            if (Steps[index].Mode != mode)
+            if ((UINT)Steps[index].Mode != mode)
                 continue;
             if (resize && Steps[index].Size < size &&
-                index + 1 < count && Steps[index + 1].Mode == mode)
+                index + 1 < count && (UINT)Steps[index + 1].Mode == mode)
                 continue;
 
             int current = index;
@@ -3407,7 +3407,7 @@ CCabinetWindow::ChangeViewWithWheel(IShellView *view, const MSG &msg)
 
             int next = max(0, min(current + notches, count - 1));
             BOOL unchanged = !notches ||
-                (Steps[next].Mode == mode && (!resize || Steps[next].Size == size));
+                ((UINT)Steps[next].Mode == mode && (!resize || Steps[next].Size == size));
             if (unchanged)
                 handled = TRUE;
             else if (count > 3 && (Steps[next].Mode == FVM_SMALLICON || Steps[next].Mode == FVM_ICON))
