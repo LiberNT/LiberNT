@@ -237,19 +237,50 @@ static const WCHAR *get_root_end(const WCHAR *path)
         return NULL;
 }
 
-static void canonicalize_slashes(WCHAR *out, const WCHAR *in)
+static void canonicalize_slashes(WCHAR *out, const WCHAR *in, BOOL *strip_prefix)
 {
-    WCHAR *start = out;
+    const WCHAR *component;
+    SIZE_T prefix = 0;
 
+    /* Classify the namespace before converting separators. A converted slash
+     * cannot introduce an extended drive prefix or complete the UNC marker. */
+    *strip_prefix = is_prefixed_disk(in);
+    if ((in[0] == '/' || in[0] == '\\') && (in[1] == '/' || in[1] == '\\'))
+    {
+        if (in[2] != '?')
+            prefix = 2;
+        else if (!wcsnicmp(in + 2, L"?\\UNC\\", 6))
+        {
+            prefix = 8;
+            *strip_prefix = TRUE;
+        }
+        else if (!wcsncmp(in, L"\\\\?\\", 4))
+            prefix = 4;
+    }
+
+    /* Runs after the namespace prefix belong to the remaining path. */
+    while (prefix--)
+    {
+        *out++ = *in == '/' ? '\\' : *in;
+        in++;
+    }
+    component = in;
     while (*in)
     {
-        WCHAR ch = *in++;
-        if (ch == '/' || ch == '\\')
+        if (*in == '/' || *in == '\\')
         {
-            if (out > start + 1 && out[-1] == '\\') continue;
-            ch = '\\';
+            SIZE_T length = in - component;
+            BOOL dot_segment = (length == 1 || (length == 2 && component[1] == '.')) && component[0] == '.';
+            *out++ = '\\';
+            in++;
+            /* Removing a dot consumes one separator of its own. */
+            if (dot_segment && (*in == '/' || *in == '\\'))
+                *out++ = '\\';
+            while (*in == '/' || *in == '\\') in++;
+            component = in;
         }
-        *out++ = ch;
+        else
+            *out++ = *in++;
     }
     *out = 0;
 }
@@ -262,6 +293,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     const WCHAR *src, *unc_server;
     const WCHAR *root_end;
     SIZE_T buffer_size, length;
+    BOOL strip_prefix = TRUE;
 
     TRACE("%s %#lx %p\n", debugstr_w(path_in), flags, path_out);
 
@@ -290,7 +322,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
             *path_out = NULL;
             return E_OUTOFMEMORY;
         }
-        canonicalize_slashes(normalized, path_in);
+        canonicalize_slashes(normalized, path_in, &strip_prefix);
         path_in = normalized;
         length = lstrlenW(path_in);
     }
@@ -328,7 +360,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     {
         memcpy(dst, src, (root_end - buffer + 1) * sizeof(WCHAR));
         src += root_end - buffer + 1;
-        if(PathCchStripPrefix(dst, length + 6) == S_OK)
+        if (strip_prefix && PathCchStripPrefix(dst, length + 6) == S_OK)
         {
             /* Fill in \ in X:\ if the \ is missing */
             if (is_drive_spec( dst ) && dst[2]!= '\\')
@@ -379,6 +411,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
                         else
                             *--dst = 0;
                     }
+                    if (normalized && src[2] == '\\' && src[3] == '\\') src++;
                 }
                 /* Remove the extra \ after .. if the \ before .. wasn't deleted */
                 else if (src[2] == '\\')
@@ -456,8 +489,9 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
         buffer[2] = '?';
         buffer[3] = '\\';
     }
-    else if ((flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) && PathIsUNCEx(buffer, &unc_server)
-             && unc_server == buffer + 2 && *unc_server && !(unc_server[0] == '.' && unc_server[1] == '\\'))
+    else if ((flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) && PathIsUNCEx(path_in, NULL)
+             && PathIsUNCEx(buffer, &unc_server)
+             && unc_server == buffer + 2 && !(unc_server[0] == '.' && unc_server[1] == '\\'))
     {
         SIZE_T extended_length = length - 2 + unc_prefix_length;
         if ((flags & PATHCCH_ENSURE_TRAILING_SLASH) && buffer[length - 1] != '\\') extended_length++;

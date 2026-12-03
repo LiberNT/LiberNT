@@ -547,6 +547,45 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"\\\\?\\UNC\\server\\share\\logs\\");
 
+    {
+        static const struct
+        {
+            PCWSTR input, ordinary, extended;
+        } prefix_cases[] =
+        {
+            {L"//", L"\\\\", L"\\\\?\\UNC\\"},
+            {L"////server/share", L"\\\\\\server\\share", L"\\\\?\\UNC\\\\server\\share"},
+            {L"//?/C:/work", L"\\?\\C:\\work", L"\\?\\C:\\work"},
+            {L"\\\\?/C:/work", L"\\?\\C:\\work", L"\\?\\C:\\work"},
+            {L"\\\\?\\C:/work", L"C:\\work", L"\\\\?\\C:\\work"},
+            {L"//?\\UNC\\server/share", L"\\\\server\\share", L"\\\\?\\UNC\\server\\share"},
+            {L"\\\\?\\UNC/server/share", L"\\\\?\\UNC\\server\\share", L"\\\\?\\UNC\\server\\share"},
+            {L"\\\\?\\UNC\\\\server/share", L"\\\\\\server\\share", L"\\\\?\\UNC\\\\server\\share"},
+            {L"\\\\?\\\\C:\\work", L"\\\\?\\\\C:\\work", L"\\\\?\\\\C:\\work"},
+            {L"C:/work/.//data", L"C:\\work\\\\data", L"\\\\?\\C:\\work\\\\data"},
+            {L"C:/work/..//data", L"C:\\data", L"\\\\?\\C:\\data"},
+            {L"/..///data", L"\\\\data", L"\\\\data"},
+            {L"path/..//data", L"\\data", L"\\data"},
+            {L"...//data", L"...\\data", L"...\\data"},
+            {L"/.//data", L"\\\\data", L"\\\\data"},
+        };
+        DWORD i, j;
+        for (i = 0; i < _countof(prefix_cases); ++i)
+        {
+            for (j = 0; j < 2; ++j)
+            {
+                DWORD flags = PATHCCH_CANONICALIZE_SLASHES | (j ? PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH : 0);
+                PCWSTR expected = j ? prefix_cases[i].extended : prefix_cases[i].ordinary;
+                pszPathOut = NULL;
+                hr = PathAllocCanonicalize(prefix_cases[i].input, flags, &pszPathOut);
+                ok(hr == S_OK && pszPathOut && !wcscmp(pszPathOut, expected),
+                   "Prefix case %lu flags %#lx returned %#lx, %ls; expected %ls\n",
+                   i, flags, hr, pszPathOut ? pszPathOut : L"(null)", expected);
+                LocalFree(pszPathOut);
+            }
+        }
+    }
+
     hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"C:/work", L"/logs", PATHCCH_CANONICALIZE_SLASHES);
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"C:\\work\\logs");
