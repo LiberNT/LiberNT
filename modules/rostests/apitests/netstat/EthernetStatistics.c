@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     See COPYING in the top-level directory
  * PURPOSE:     Test netstat -e interface statistics against controlled traffic
  * COPYRIGHT:   Copyright 2026 LiberNT Contributors
  */
