@@ -225,7 +225,7 @@ _FUNCTION_ {
     pthreadlocinfo locinfo;
     int rd = 0, consumed = 0, conversion_done = 0;
     int nch;
-#if defined(STRING) && !defined(STRING_LEN)
+#if defined(STRING)
     int input_eof_at_start;
 #endif
 #ifdef __REACTOS__
@@ -246,7 +246,7 @@ _FUNCTION_ {
     _LOCK_FILE_(file);
 
     nch = _GETC_(file);
-#if defined(STRING) && !defined(STRING_LEN)
+#if defined(STRING)
     input_eof_at_start = nch == _EOF_;
 #else
     if (nch == _EOF_) {
@@ -672,7 +672,7 @@ _FUNCTION_ {
                         width--;
                         nch = _GETC_(file);
                     }
-#if defined(STRING) && !defined(STRING_LEN)
+#if defined(STRING)
                     if (nch == _EOF_ && !st && input_eof_at_start && !rd && !conversion_done) {
                         _UNLOCK_FILE_(file);
                         return _EOF_INPUT_RET;
@@ -705,7 +705,7 @@ _FUNCTION_ {
                         width--;
                         nch = _GETC_(file);
                     }
-#if defined(STRING) && !defined(STRING_LEN)
+#if defined(STRING)
                     if (nch == _EOF_ && !st && input_eof_at_start && !rd && !conversion_done) {
                         _UNLOCK_FILE_(file);
                         return _EOF_INPUT_RET;
@@ -902,7 +902,7 @@ _FUNCTION_ {
                     st = 1; /* but we got what we expected */
                     nch = _GETC_(file);
                 } else if (nch == _EOF_) {
-#if defined(STRING) && !defined(STRING_LEN)
+#if defined(STRING)
                     if ((*format != '%' || input_eof_at_start) && !rd && !conversion_done) {
 #else
                     if (*format != '%' && !rd) {
@@ -926,7 +926,7 @@ _FUNCTION_ {
             if ((_CHAR_)nch == *format) {
 		nch = _GETC_(file);
             } else {
-#if defined(STRING) && !defined(STRING_LEN)
+#if defined(STRING)
                 if (nch == _EOF_ && input_eof_at_start && !rd && !conversion_done) {
                     _UNLOCK_FILE_(file);
                     return _EOF_INPUT_RET;
