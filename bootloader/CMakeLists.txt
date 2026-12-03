@@ -471,7 +471,11 @@ if(ARCH STREQUAL "amd64" OR ARCH STREQUAL "i386")
             ${CMAKE_CURRENT_SOURCE_DIR}/bios/etfs.S
             ${CMAKE_CURRENT_BINARY_DIR}/etfsboot.com
             0)
-        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs)
+        CreateBootSectorTarget(biosisombr
+            ${CMAKE_CURRENT_SOURCE_DIR}/bios/isombr.S
+            ${CMAKE_CURRENT_BINARY_DIR}/isombr.bin
+            0)
+        add_dependencies(bootmgrbios biosmbr biosfat32 biosntfs biosetfs biosisombr)
 
         add_cd_file(TARGET bootmgrbios FILE ${CMAKE_CURRENT_BINARY_DIR}/bootmgr DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
         add_cd_file(TARGET biosmbr FILE ${CMAKE_CURRENT_BINARY_DIR}/mbr.bin DESTINATION reactos/Boot/PCAT NO_CAB FOR all)
