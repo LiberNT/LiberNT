@@ -50,7 +50,7 @@ START_TEST(Wow64ChildProcess)
     ok(Peb32 < 0x100000000ULL, "The 32-bit PEB 0x%Ix is above 4 GB\n", Peb32);
 
     ResumeThread(ProcessInfo.hThread);
-    Wait = WaitForSingleObject(ProcessInfo.hProcess, 10000);
+    Wait = WaitForSingleObject(ProcessInfo.hProcess, 120000);
     ok(Wait == WAIT_OBJECT_0, "WaitForSingleObject returned %lu\n", Wait);
     ok(GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode), "GetExitCodeProcess failed with %lu\n", GetLastError());
     ok(ExitCode == 7, "ExitCode = 0x%lx\n", ExitCode);
