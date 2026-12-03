@@ -32,6 +32,9 @@ static LIST_ENTRY AfdAddressListChangeSockets;
 static FAST_MUTEX AfdAddressListChangeLock;
 static UNICODE_STRING AfdTdiClientName = RTL_CONSTANT_STRING(L"AFD");
 static HANDLE AfdTdiBindingHandle;
+/* Maximum time a detached endpoint waits for its peer to reopen the send window. */
+#define AFD_BACKGROUND_CLOSE_TIMEOUT (-120LL * 10000000)
+
 static KDEFERRED_ROUTINE AfdDisconnectTimeoutDpc;
 
 void OskitDumpBuffer( PCHAR Data, UINT Len ) {
@@ -813,6 +816,17 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     return STATUS_SUCCESS;
 }
 
+/* Keep the socket endpoint alive while a previously accepted send drains. */
+static VOID
+AfdReleaseBackgroundDisconnect(PAFD_FCB FCB)
+{
+    if (FCB->BackgroundDisconnect)
+    {
+        FCB->BackgroundDisconnect = FALSE;
+        ObDereferenceObjectDeferDelete(FCB->FileObject);
+    }
+}
+
 static IO_COMPLETION_ROUTINE DisconnectComplete;
 static
 NTSTATUS
@@ -857,6 +871,7 @@ DisconnectComplete(PDEVICE_OBJECT DeviceObject,
     }
 
     FCB->DisconnectPending = FALSE;
+    AfdReleaseBackgroundDisconnect(FCB);
 
     while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_DISCONNECT]))
     {
@@ -917,6 +932,7 @@ DoDisconnect(PAFD_FCB FCB)
     if (Status != STATUS_PENDING)
     {
         FCB->DisconnectPending = FALSE;
+        AfdReleaseBackgroundDisconnect(FCB);
     }
 
     return Status;
@@ -939,12 +955,22 @@ AfdDisconnectTimeoutWorker(PDEVICE_OBJECT DeviceObject,
             !FCB->DisconnectIrp.InFlightRequest &&
             (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]) || FCB->SendIrp.InFlightRequest))
         {
-            if (FCB->SendIrp.InFlightRequest)
-                IoCancelIrp(FCB->SendIrp.InFlightRequest);
-            if (!FCB->SendIrp.InFlightRequest)
+            if (FCB->BackgroundDisconnect)
             {
-                AfdFailSendQueue(FCB, STATUS_TIMEOUT);
-                RetryDisconnectCompletion(FCB);
+                /* The peer did not drain the accepted data. Report a reset rather
+                 * than acknowledging a graceful EOF after discarding bytes. */
+                FCB->DisconnectFlags = TDI_DISCONNECT_ABORT;
+                DoDisconnect(FCB);
+            }
+            else
+            {
+                if (FCB->SendIrp.InFlightRequest)
+                    IoCancelIrp(FCB->SendIrp.InFlightRequest);
+                if (!FCB->SendIrp.InFlightRequest)
+                {
+                    AfdFailSendQueue(FCB, STATUS_TIMEOUT);
+                    RetryDisconnectCompletion(FCB);
+                }
             }
         }
 
@@ -1073,6 +1099,12 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
         if (FCB->DisconnectPending)
         {
+            /* A repeated graceful close shares the original drain and deadline. */
+            if (FCB->BackgroundDisconnect && Flags == TDI_DISCONNECT_RELEASE && !DisReq->Timeout.QuadPart)
+                return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+
+            /* The replacing request owns a file reference through its own IRP. */
+            AfdReleaseBackgroundDisconnect(FCB);
             if (FCB->DisconnectIrp.InFlightRequest)
             {
                 IoCancelIrp(FCB->DisconnectIrp.InFlightRequest);
@@ -1099,6 +1131,20 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->DisconnectPending = TRUE;
         FCB->SendClosed = TRUE;
         FCB->PollState &= ~AFD_EVENT_SEND;
+
+        /* A zero wait on a graceful disconnect lets the caller close its handle.
+         * An in-flight lower send with no waiting caller contains accepted bytes.
+         * Its completion will start the disconnect after the send window drains. */
+        if (Flags == TDI_DISCONNECT_RELEASE && !DisReq->Timeout.QuadPart &&
+            FCB->SendIrp.InFlightRequest && IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
+        {
+            LARGE_INTEGER DueTime;
+            ObReferenceObject(FileObject);
+            FCB->BackgroundDisconnect = TRUE;
+            DueTime.QuadPart = AFD_BACKGROUND_CLOSE_TIMEOUT;
+            KeSetTimer(&FCB->DisconnectTimer, DueTime, &FCB->DisconnectDpc);
+            return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
+        }
 
         Status = QueueUserModeIrp(FCB, Irp, FUNCTION_DISCONNECT);
         if (Status == STATUS_PENDING)
