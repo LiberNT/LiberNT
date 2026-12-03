@@ -12,9 +12,11 @@ list(APPEND SOURCE
     IShellFolderHelpers.cpp
     IsOS.c
     IsQSForward.cpp
+    StrSpnA.c
     IStreamPidl.cpp
     StrCmpICW.c
     MapWin32ErrorToSTG.c
+    StrCSpnA.c
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
     PathFindOnPath.c
@@ -22,6 +24,7 @@ list(APPEND SOURCE
     PathIsUNCServer.c
     PathIsUNCServerShare.c
     PathUnExpandEnvStrings.c
+    StrCSpnIA.c
     PathUnExpandEnvStringsForUser.c
     StrCmpNICA.c
     QuerySourceCreateFromKey.cpp
@@ -29,14 +32,17 @@ list(APPEND SOURCE
     StrCmpIW.c
     SHGetFileDescription.c
     SHGetRestriction.c
+    StrSpnW.c
     SHInvokeCommandsOnContextMenu.cpp
     SHLoadIndirectString.c
     SHLoadRegUIString.c
+    StrCSpnIW.c
     SHPropertyBag.cpp
     StrChrNIW.c
     StrDup.c
     StrCmpLogicalW.c
     StrFormatByteSizeW.c
+    StrCSpnW.c
     StrToInt.c
     StrCmpNICW.c
     testdata.rc
