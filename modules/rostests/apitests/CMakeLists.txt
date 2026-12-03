@@ -170,6 +170,7 @@ add_subdirectory(winhttp)
 add_subdirectory(winmm)
 add_subdirectory(wininet)
 add_subdirectory(winprint)
+add_subdirectory(winscard)
 add_subdirectory(winrt)
 if(NOT (ARCH STREQUAL "i386" AND CMAKE_C_COMPILER_ID STREQUAL "GNU"))
     # FIXME: GCC -mrtd also makes its libgcc and memcpy libcalls __stdcall, so GCC cannot build the __stdcall winsqlite3 ABI
