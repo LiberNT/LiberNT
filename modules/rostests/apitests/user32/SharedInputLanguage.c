@@ -303,6 +303,29 @@ static const struct LayoutKey enhancedUkrainianKeys[] =
     {0x56, VK_OEM_102, LayoutCtrl, 0},
 };
 
+static const struct LayoutKey latvianStandardKeys[] =
+{
+    {0x12, 'E', LayoutAltGr, 0x0113},
+    {0x12, 'E', LayoutShift | LayoutAltGr, 0x0112},
+    {0x18, 'O', LayoutAltGr, 0x014d},
+    {0x18, 'O', LayoutShift | LayoutAltGr, 0x014c},
+    {0x18, 'O', LayoutCapsLock | LayoutAltGr, 0x014c},
+    {0x29, VK_OEM_3, LayoutShift | LayoutAltGr, 0},
+    {0x2b, VK_OEM_5, LayoutAltGr, 0},
+};
+
+static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
+{
+    if (modifiers & LayoutShift)
+        state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+    if (modifiers & (LayoutCtrl | LayoutAltGr))
+        state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
+    if (modifiers & (LayoutAltGr | LayoutRightAlt))
+        state[VK_MENU] = state[VK_RMENU] = 0x80;
+    if (modifiers & LayoutCapsLock)
+        state[VK_CAPITAL] = 1;
+}
+
 static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey *key)
 {
     const UINT preserveKeyboardState = 4;
@@ -311,14 +334,7 @@ static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey
     UINT vk;
     int length;
 
-    if (key->modifiers & LayoutShift)
-        state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
-    if (key->modifiers & (LayoutCtrl | LayoutAltGr))
-        state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
-    if (key->modifiers & (LayoutAltGr | LayoutRightAlt))
-        state[VK_MENU] = state[VK_RMENU] = 0x80;
-    if (key->modifiers & LayoutCapsLock)
-        state[VK_CAPITAL] = 1;
+    SetLayoutKeyboardState(state, key->modifiers);
 
     vk = MapVirtualKeyExW(key->scan, MAPVK_VSC_TO_VK_EX, layout);
     ok(vk == key->vk, "%ls scan %#x mapped to %#x, expected %#x\n", name, key->scan, vk, key->vk);
@@ -331,6 +347,87 @@ static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey
     if (key->character)
         ok(text[0] == key->character, "%ls scan %#x modifiers %#x produced U+%04x, expected U+%04x\n",
            name, key->scan, key->modifiers, text[0], key->character);
+}
+
+static void CheckLatvianStandardComposition(HKL layout)
+{
+    static const struct
+    {
+        UINT modifiers;
+        WCHAR mark;
+        UINT scan;
+        UINT vk;
+        int length;
+        WCHAR output[2];
+    } cases[] =
+    {
+        {0, L'\'', 0x12, 'E', 1, {0x0113}},
+        {LayoutShift, L'"', 0x12, 'E', 1, {0x0112}},
+        {LayoutAltGr, 0x00b4, 0x12, 'E', 1, {0x0113}},
+        {LayoutShift | LayoutAltGr, 0x00a8, 0x12, 'E', 1, {0x0112}},
+        {0, L'\'', 0x10, 'Q', 2, {L'\'', L'q'}},
+        {LayoutAltGr, 0x00b4, 0x39, VK_SPACE, 1, {0x00b4}},
+    };
+    BYTE plainState[256] = {0};
+    WCHAR text[8] = {0};
+    UINT i;
+    int length;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        BYTE deadState[256] = {0};
+
+        length = ToUnicodeEx(VK_SPACE, 0x39, plainState, text, ARRAYSIZE(text), 0, layout);
+        ok(length >= 0, "Could not clear the Latvian dead key state: %d\n", length);
+
+        SetLayoutKeyboardState(deadState, cases[i].modifiers);
+        text[0] = text[1] = 0xcccc;
+        length = ToUnicodeEx(VK_OEM_7, 0x28, deadState, text, ARRAYSIZE(text), 0, layout);
+        ok(length == -1, "Latvian dead key with modifiers %#x returned %d\n", cases[i].modifiers, length);
+        if (length < 0)
+            ok(text[0] == cases[i].mark, "Latvian dead key with modifiers %#x returned U+%04x, expected U+%04x\n",
+               cases[i].modifiers, text[0], cases[i].mark);
+
+        text[0] = text[1] = 0xcccc;
+        length = ToUnicodeEx(cases[i].vk, cases[i].scan, plainState, text, ARRAYSIZE(text), 0, layout);
+        ok(length == cases[i].length, "Latvian composition case %u returned %d, expected %d\n",
+           i, length, cases[i].length);
+        if (length == cases[i].length)
+            ok(!memcmp(text, cases[i].output, length * sizeof(WCHAR)),
+               "Latvian composition case %u returned the wrong characters\n", i);
+    }
+    ToUnicodeEx(VK_SPACE, 0x39, plainState, text, ARRAYSIZE(text), 0, layout);
+}
+
+static void CheckLatvianStandardDecimalKey(HKL layout)
+{
+    static const struct
+    {
+        UINT modifiers;
+        WCHAR character;
+    } cases[] =
+    {
+        {0, L','},
+        {LayoutCtrl, 0},
+        {LayoutAltGr, L'.'},
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        BYTE state[256] = {0};
+        WCHAR text[8] = {0};
+        int length;
+
+        SetLayoutKeyboardState(state, cases[i].modifiers);
+        length = ToUnicodeEx(VK_DECIMAL, 0x53, state, text, ARRAYSIZE(text), 4, layout);
+        ok(length == (cases[i].character ? 1 : 0),
+           "Latvian decimal key with modifiers %#x returned %d\n", cases[i].modifiers, length);
+        if (cases[i].character)
+            ok(text[0] == cases[i].character,
+               "Latvian decimal key with modifiers %#x returned U+%04x, expected U+%04x\n",
+               cases[i].modifiers, text[0], cases[i].character);
+    }
 }
 
 START_TEST(RegionalKeyboardLayouts)
@@ -346,6 +443,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00010416", abntKeys, ARRAYSIZE(abntKeys)},
         {L"00000422", ukrainianKeys, ARRAYSIZE(ukrainianKeys)},
         {L"00020422", enhancedUkrainianKeys, ARRAYSIZE(enhancedUkrainianKeys)},
+        {L"00020426", latvianStandardKeys, ARRAYSIZE(latvianStandardKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -404,6 +502,11 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckLayoutKey(layout, name, &sharedScanKeys[k]);
             for (k = 0; k < cases[i].count; ++k)
                 CheckLayoutKey(layout, name, &cases[i].keys[k]);
+            if (!lstrcmpiW(name, L"00020426"))
+            {
+                CheckLatvianStandardComposition(layout);
+                CheckLatvianStandardDecimalKey(layout);
+            }
         }
 
         if (GetKeyboardLayout(0) != saved)
