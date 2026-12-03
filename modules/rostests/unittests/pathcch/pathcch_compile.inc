@@ -586,6 +586,54 @@ void test_C_PathCch(void)
     }
 
     {
+        static const struct
+        {
+            DWORD length;
+            BOOL add_slash;
+            WCHAR last;
+            HRESULT result;
+        } cases[] =
+        {
+            {PATHCCH_MAX_CCH - 8, TRUE, L'x', S_OK},
+            {PATHCCH_MAX_CCH - 7, FALSE, L'x', S_OK},
+            {PATHCCH_MAX_CCH - 7, TRUE, L'\\', S_OK},
+            {PATHCCH_MAX_CCH - 7, TRUE, L'x', HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)},
+            {PATHCCH_MAX_CCH - 6, FALSE, L'x', HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)},
+        };
+        static WCHAR unc[PATHCCH_MAX_CCH] = L"\\\\s\\share\\";
+        DWORD i;
+
+        for (i = 0; i < _countof(cases); ++i)
+        {
+            const DWORD length = cases[i].length;
+            const DWORD flags = PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH |
+                                (cases[i].add_slash ? PATHCCH_ENSURE_TRAILING_SLASH : 0);
+            DWORD j;
+
+            for (j = _countof(L"\\\\s\\share\\") - 1; j < length; ++j)
+                unc[j] = L'x';
+            unc[length - 1] = cases[i].last;
+            unc[length] = 0;
+            pszPathOut = NULL;
+            hr = PathAllocCanonicalize(unc, flags, &pszPathOut);
+            ok(hr == cases[i].result, "UNC length %lu flags %#lx returned %#lx, expected %#lx\n",
+               length, flags, hr, cases[i].result);
+            if (SUCCEEDED(cases[i].result))
+            {
+                DWORD expected = length + 6 + (cases[i].add_slash && cases[i].last != L'\\');
+                ok(pszPathOut && (DWORD)lstrlenW(pszPathOut) == expected &&
+                   !wcsncmp(pszPathOut, L"\\\\?\\UNC\\", 8) &&
+                   !wcsncmp(pszPathOut + 8, unc + 2, length - 2) &&
+                   (!cases[i].add_slash || pszPathOut[expected - 1] == L'\\'),
+                   "UNC length %lu flags %#lx produced an incorrect extended path\n", length, flags);
+            }
+            else
+                ok(!pszPathOut, "UNC length %lu flags %#lx returned a path on failure\n", length, flags);
+            LocalFree(pszPathOut);
+        }
+    }
+
+    {
         const struct
         {
             DWORD length;

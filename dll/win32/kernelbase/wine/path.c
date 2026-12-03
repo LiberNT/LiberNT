@@ -459,6 +459,15 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     else if ((flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) && PathIsUNCEx(buffer, &unc_server)
              && unc_server == buffer + 2 && *unc_server && !(unc_server[0] == '.' && unc_server[1] == '\\'))
     {
+        SIZE_T extended_length = length - 2 + unc_prefix_length;
+        if ((flags & PATHCCH_ENSURE_TRAILING_SLASH) && buffer[length - 1] != '\\') extended_length++;
+        if (extended_length >= PATHCCH_MAX_CCH)
+        {
+            LocalFree(normalized);
+            LocalFree(buffer);
+            *path_out = NULL;
+            return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+        }
         memmove(buffer + unc_prefix_length, unc_server, (length - 1) * sizeof(WCHAR));
         memcpy(buffer, unc_prefix, unc_prefix_length * sizeof(WCHAR));
     }
