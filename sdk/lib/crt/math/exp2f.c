@@ -1,6 +1,21 @@
 
 #include <math.h>
 #include <errno.h>
+#include <stdint.h>
+
+static int IsIntegral(float x)
+{
+    union { float f; uint32_t i; } u = { x };
+    int e = (int)((u.i >> 23) & 0xff) - 127;
+
+    if (!(u.i & 0x7fffffff))
+        return 1;
+    if (e < 0)
+        return 0;
+    if (e >= 23)
+        return 1;
+    return !(u.i & ((1U << (23 - e)) - 1));
+}
 
 _Check_return_
 float
@@ -11,7 +26,6 @@ exp2f(
     /* Prevent compilers from folding powf(2.0f, x) back into exp2f(x). */
     static const volatile float TWO = 2.0f;
     static const volatile float FLOAT_MAX = 3.4028234663852886e+38f;
-    static const volatile float TINY = 1e-30f;
 
     if (_isnan(x))
         return x + x;
@@ -24,12 +38,15 @@ exp2f(
             return FLOAT_MAX * TWO;
         }
         if (x <= -150.0f)
+            return 0.0f;
+        if (IsIntegral(x))
         {
-            errno = ERANGE;
-            return TINY * TINY;
+            union { float f; uint32_t i; } u;
+            int n = (int)x;
+
+            u.i = n >= -126 ? (uint32_t)(n + 127) << 23 : 1U << (n + 149);
+            return u.f;
         }
-        if (x < -126.0f)
-            return powf(TWO, x) + TINY * TINY;
     }
 
     return powf(TWO, x);
