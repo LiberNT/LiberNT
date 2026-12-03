@@ -155,7 +155,8 @@ START_TEST(FlushProcessWriteBuffers)
               FlushTime * 1000000 / Frequency.QuadPart, IdleTime * 1000000 / Frequency.QuadPart);
         for (Cpu = 0; Cpu < Count; Cpu++)
             trace("processor %lu interrupts: %ld during the calls, %ld in the same time without them\n", Cpu, Flushed[Cpu], Idle[Cpu]);
-        ok(Flushed[1] - Idle[1] >= FLUSH_CALLS * 9 / 10,
+        /* A call that finds processor 1 already in an interrupt is served by it without one of its own */
+        ok(Flushed[1] - Idle[1] >= FLUSH_CALLS / 2,
            "processor 1 took %ld interrupts during %u calls and %ld without them\n", Flushed[1], FLUSH_CALLS, Idle[1]);
         for (Cpu = 0; Cpu < Count; Cpu++)
         {
