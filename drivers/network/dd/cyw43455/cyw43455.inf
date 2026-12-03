@@ -15,7 +15,7 @@ CatalogFile = cyw43455.cat
 DefaultDestDir = 12
 
 [Manufacturer]
-%LiberNT% = Models,NTamd64,NTARM,NTARM64
+%LiberNT% = Models,NTamd64,NTARM,NTARM64,NTRISCV64
 
 [Models]
 %cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
@@ -38,6 +38,11 @@ DefaultDestDir = 12
 %cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
 %cyw4387.DeviceDesc% = cyw.pcie.ndi, PCI\VEN_14E4&DEV_4433
 %cyw4388.DeviceDesc% = cyw.pcie.ndi, PCI\VEN_14E4&DEV_4434
+
+[Models.NTRISCV64]
+%cyw43430.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9A6&FN_2
+%cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_A9BF&FN_2
+%cyw.DeviceDesc% = cyw.ndi, SD\VID_02D0&PID_4345&FN_2
 
 [cyw.ndi]
 Characteristics = 0x84
