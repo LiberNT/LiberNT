@@ -1008,20 +1008,24 @@ PDH_STATUS WINAPI PdhCollectQueryDataWithTime( PDH_HQUERY handle, LONGLONG *time
 /***********************************************************************
  *              PdhExpandWildCardPathA   (PDH.@)
  */
+#ifndef __REACTOS__
 PDH_STATUS WINAPI PdhExpandWildCardPathA( LPCSTR szDataSource, LPCSTR szWildCardPath, LPSTR mszExpandedPathList, LPDWORD pcchPathListLength, DWORD dwFlags )
 {
     FIXME("%s, %s, %p, %p, 0x%lx: stub\n", debugstr_a(szDataSource), debugstr_a(szWildCardPath), mszExpandedPathList, pcchPathListLength, dwFlags);
     return PDH_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *              PdhExpandWildCardPathW   (PDH.@)
  */
+#ifndef __REACTOS__
 PDH_STATUS WINAPI PdhExpandWildCardPathW( LPCWSTR szDataSource, LPCWSTR szWildCardPath, LPWSTR mszExpandedPathList, LPDWORD pcchPathListLength, DWORD dwFlags )
 {
     FIXME("%s, %s, %p, %p, 0x%lx: stub\n", debugstr_w(szDataSource), debugstr_w(szWildCardPath), mszExpandedPathList, pcchPathListLength, dwFlags);
     return PDH_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *              PdhExpandCounterPathA   (PDH.@)
@@ -2092,6 +2096,343 @@ PDH_STATUS WINAPI PdhTranslate009CounterW( LPWSTR path, LPWSTR translated, LPDWO
     }
     return object_found ? PDH_CSTATUS_NO_COUNTER : PDH_CSTATUS_NO_OBJECT;
 }
+
+static BOOL wildcard_match( const WCHAR *pattern, SIZE_T pattern_len, const WCHAR *text )
+{
+    if (!pattern_len) return !*text;
+    if (*pattern == '*')
+    {
+        do
+        {
+            if (wildcard_match( pattern + 1, pattern_len - 1, text )) return TRUE;
+        } while (*text++);
+        return FALSE;
+    }
+    if (!*text) return FALSE;
+    if (*pattern != '?' && towupper( *pattern ) != towupper( *text )) return FALSE;
+    return wildcard_match( pattern + 1, pattern_len - 1, text + 1 );
+}
+
+static BOOL append_expanded( WCHAR **list, SIZE_T *used, SIZE_T *allocated, const struct parsed_counter_path *parsed,
+                             const WCHAR *instance, SIZE_T instance_len, const WCHAR *counter, SIZE_T counter_len )
+{
+    SIZE_T needed = parsed->machine_len + 1 + parsed->object_len + (instance ? instance_len + 2 : 0) + 1 +
+                    counter_len + 1;
+    WCHAR *grown, *next;
+
+    if (*used + needed + 1 > *allocated)
+    {
+        SIZE_T size = max( *allocated * 2, *used + needed + 64 );
+
+        if (!(grown = realloc( *list, size * sizeof(WCHAR) ))) return FALSE;
+        *list = grown;
+        *allocated = size;
+    }
+    next = *list + *used;
+    memcpy( next, parsed->machine, parsed->machine_len * sizeof(WCHAR) );
+    next += parsed->machine_len;
+    *next++ = '\\';
+    memcpy( next, parsed->object, parsed->object_len * sizeof(WCHAR) );
+    next += parsed->object_len;
+    if (instance)
+    {
+        *next++ = '(';
+        memcpy( next, instance, instance_len * sizeof(WCHAR) );
+        next += instance_len;
+        *next++ = ')';
+    }
+    *next++ = '\\';
+    memcpy( next, counter, counter_len * sizeof(WCHAR) );
+    next += counter_len;
+    *next++ = 0;
+    *used = next - *list;
+    return TRUE;
+}
+
+static BOOL has_wildcard( const WCHAR *text, SIZE_T len )
+{
+    SIZE_T i;
+
+    for (i = 0; i < len; i++)
+    {
+        if (text[i] == '*' || text[i] == '?') return TRUE;
+    }
+    return FALSE;
+}
+
+static PDH_STATUS expand_wildcard_path( const WCHAR *source, const WCHAR *path, DWORD flags, WCHAR **result,
+                                        SIZE_T *result_len )
+{
+    struct parsed_counter_path parsed;
+    WCHAR object[MAX_PATH], *counters = NULL, *instances = NULL, *list = NULL;
+    const WCHAR *counter, *instance;
+    DWORD counters_len = 0, instances_len = 0;
+    SIZE_T used = 0, allocated = 0, instance_len;
+    BOOL counter_found = FALSE, expand_instances, expand_counters;
+    PDH_STATUS ret;
+
+    *result = NULL;
+    *result_len = 0;
+    if (!path) return PDH_INVALID_ARGUMENT;
+    if (source && *source)
+    {
+        if (GetFileAttributesW( source ) == INVALID_FILE_ATTRIBUTES) return PDH_FILE_NOT_FOUND;
+        FIXME( "log files are not supported: %s\n", debugstr_w(source) );
+        return PDH_NOT_IMPLEMENTED;
+    }
+    if ((ret = parse_counter_path( path, &parsed ))) return ret;
+    if (parsed.machine != parsed.local && !is_local_machine( parsed.machine + 2, parsed.machine_len - 2 ))
+        return PDH_CSTATUS_NO_OBJECT;
+    if (parsed.object_len >= ARRAY_SIZE(object)) return PDH_CSTATUS_NO_OBJECT;
+    memcpy( object, parsed.object, parsed.object_len * sizeof(WCHAR) );
+    object[parsed.object_len] = 0;
+    ret = PdhEnumObjectItemsW( NULL, NULL, object, NULL, &counters_len, NULL, &instances_len, PERF_DETAIL_WIZARD, 0 );
+    if (ret != PDH_MORE_DATA && ret != ERROR_SUCCESS) return PDH_CSTATUS_NO_OBJECT;
+    if (!(counters = calloc( max( counters_len, 2 ), sizeof(WCHAR) )) ||
+        !(instances = calloc( max( instances_len, 2 ), sizeof(WCHAR) )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    if ((counters_len || instances_len) &&
+        (ret = PdhEnumObjectItemsW( NULL, NULL, object, counters, &counters_len, instances, &instances_len,
+                                    PERF_DETAIL_WIZARD, 0 ))) goto done;
+    if (parsed.instance && !*instances)
+    {
+        ret = PDH_INVALID_PATH;
+        goto done;
+    }
+    expand_counters = !(flags & PDH_NOEXPANDCOUNTERS);
+    expand_instances = parsed.instance && !(flags & PDH_NOEXPANDINSTANCES) &&
+                       has_wildcard( parsed.instance, parsed.instance_len );
+    if (expand_counters)
+    {
+        for (counter = counters; *counter && !counter_found; counter += lstrlenW( counter ) + 1)
+            counter_found = wildcard_match( parsed.counter, parsed.counter_len, counter );
+        if (!counter_found)
+        {
+            ret = PDH_CSTATUS_NO_COUNTER;
+            goto done;
+        }
+    }
+    for (instance = instances; ; )
+    {
+        const WCHAR *name = parsed.instance;
+
+        instance_len = parsed.instance_len;
+        if (expand_instances)
+        {
+            if (!*instance) break;
+            name = instance;
+            instance += lstrlenW( instance ) + 1;
+            if (!wildcard_match( parsed.instance, parsed.instance_len, name )) continue;
+            instance_len = lstrlenW( name );
+        }
+        if (!expand_counters)
+        {
+            if (!append_expanded( &list, &used, &allocated, &parsed, name, instance_len, parsed.counter,
+                                  parsed.counter_len )) goto nomem;
+        }
+        else
+        {
+            for (counter = counters; *counter; counter += lstrlenW( counter ) + 1)
+            {
+                if (!wildcard_match( parsed.counter, parsed.counter_len, counter )) continue;
+                if (!append_expanded( &list, &used, &allocated, &parsed, name, instance_len, counter,
+                                      lstrlenW( counter ) )) goto nomem;
+            }
+        }
+        if (!expand_instances) break;
+    }
+    if (used)
+    {
+        if (used + 1 > allocated)
+        {
+            WCHAR *grown = realloc( list, (used + 1) * sizeof(WCHAR) );
+
+            if (!grown) goto nomem;
+            list = grown;
+        }
+        list[used++] = 0;
+    }
+    *result = list;
+    *result_len = used;
+    list = NULL;
+    ret = ERROR_SUCCESS;
+    goto done;
+nomem:
+    ret = PDH_MEMORY_ALLOCATION_FAILURE;
+done:
+    free( list );
+    free( counters );
+    free( instances );
+    return ret;
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathW( LPCWSTR source, LPCWSTR path, LPWSTR list, LPDWORD size, DWORD flags )
+{
+    WCHAR *expanded;
+    SIZE_T length;
+    PDH_STATUS ret;
+
+    TRACE( "%s %s %p %p %#lx\n", debugstr_w(source), debugstr_w(path), list, size, flags );
+
+    if (!size || (!list && *size)) return PDH_INVALID_ARGUMENT;
+    if ((ret = expand_wildcard_path( source, path, flags, &expanded, &length ))) return ret;
+    if (!length)
+    {
+        if (list) list[0] = 0;
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
+    if (!list || *size < length)
+        ret = PDH_MORE_DATA;
+    else
+        memcpy( list, expanded, length * sizeof(WCHAR) );
+    *size = length;
+    free( expanded );
+    return ret;
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathA( LPCSTR source, LPCSTR path, LPSTR list, LPDWORD size, DWORD flags )
+{
+    WCHAR *sourceW = NULL, *pathW = NULL, *expanded = NULL;
+    SIZE_T length;
+    DWORD needed;
+    PDH_STATUS ret;
+
+    TRACE( "%s %s %p %p %#lx\n", debugstr_a(source), debugstr_a(path), list, size, flags );
+
+    if (!size || !path || (!list && *size)) return PDH_INVALID_ARGUMENT;
+    if ((source && !(sourceW = pdh_strdup_aw( source ))) || !(pathW = pdh_strdup_aw( path )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    if ((ret = expand_wildcard_path( sourceW, pathW, flags, &expanded, &length ))) goto done;
+    if (!length)
+    {
+        if (list) list[0] = 0;
+        *size = 0;
+        goto done;
+    }
+    needed = WideCharToMultiByte( CP_ACP, 0, expanded, length, NULL, 0, NULL, NULL );
+    if (!list || *size < needed)
+        ret = PDH_MORE_DATA;
+    else
+        WideCharToMultiByte( CP_ACP, 0, expanded, length, list, needed, NULL, NULL );
+    *size = needed;
+done:
+    free( sourceW );
+    free( pathW );
+    free( expanded );
+    return ret;
+}
+
+PDH_STATUS WINAPI PdhOpenQueryH( PDH_HLOG source, DWORD_PTR userdata, PDH_HQUERY *query )
+{
+    TRACE( "%p %Ix %p\n", source, userdata, query );
+
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_ARGUMENT;
+    return PdhOpenQueryW( NULL, userdata, query );
+}
+
+PDH_STATUS WINAPI PdhCloseLog( PDH_HLOG source, DWORD flags )
+{
+    TRACE( "%p %#lx\n", source, flags );
+
+    return source == H_REALTIME_DATASOURCE ? ERROR_SUCCESS : PDH_INVALID_HANDLE;
+}
+
+PDH_STATUS WINAPI PdhEnumObjectsHW( PDH_HLOG source, LPCWSTR machine, PZZWSTR list, LPDWORD size, DWORD detail,
+                                    BOOL refresh )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectsW( NULL, machine, list, size, detail, refresh );
+}
+
+PDH_STATUS WINAPI PdhEnumObjectsHA( PDH_HLOG source, LPCSTR machine, PZZSTR list, LPDWORD size, DWORD detail,
+                                    BOOL refresh )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectsA( NULL, machine, list, size, detail, refresh );
+}
+
+PDH_STATUS WINAPI PdhEnumObjectItemsHW( PDH_HLOG source, LPCWSTR machine, LPCWSTR object, PZZWSTR counters,
+                                        LPDWORD counters_size, PZZWSTR instances, LPDWORD instances_size,
+                                        DWORD detail, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectItemsW( NULL, machine, object, counters, counters_size, instances, instances_size, detail,
+                                flags );
+}
+
+PDH_STATUS WINAPI PdhEnumObjectItemsHA( PDH_HLOG source, LPCSTR machine, LPCSTR object, PZZSTR counters,
+                                        LPDWORD counters_size, PZZSTR instances, LPDWORD instances_size,
+                                        DWORD detail, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumObjectItemsA( NULL, machine, object, counters, counters_size, instances, instances_size, detail,
+                                flags );
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathHW( PDH_HLOG source, LPCWSTR path, PZZWSTR list, LPDWORD size, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhExpandWildCardPathW( NULL, path, list, size, flags );
+}
+
+PDH_STATUS WINAPI PdhExpandWildCardPathHA( PDH_HLOG source, LPCSTR path, PZZSTR list, LPDWORD size, DWORD flags )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhExpandWildCardPathA( NULL, path, list, size, flags );
+}
+
+PDH_STATUS WINAPI PdhEnumMachinesHW( PDH_HLOG source, PZZWSTR list, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumMachinesW( NULL, list, size );
+}
+
+PDH_STATUS WINAPI PdhEnumMachinesHA( PDH_HLOG source, PZZSTR list, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE) return PDH_INVALID_HANDLE;
+    return PdhEnumMachinesA( NULL, list, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectHW( PDH_HLOG source, LPCWSTR machine, LPWSTR object, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE && size)
+    {
+        if (object && *size) object[0] = 0;
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
+    return PdhGetDefaultPerfObjectW( NULL, machine, object, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectHA( PDH_HLOG source, LPCSTR machine, LPSTR object, LPDWORD size )
+{
+    if (source != H_REALTIME_DATASOURCE && size)
+    {
+        if (object && *size) object[0] = 0;
+        *size = 0;
+        return ERROR_SUCCESS;
+    }
+    return PdhGetDefaultPerfObjectA( NULL, machine, object, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterHW( PDH_HLOG source, LPCWSTR machine, LPCWSTR object, LPWSTR counter,
+                                              LPDWORD size )
+{
+    return PdhGetDefaultPerfCounterW( NULL, machine, object, counter, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterHA( PDH_HLOG source, LPCSTR machine, LPCSTR object, LPSTR counter,
+                                              LPDWORD size )
+{
+    return PdhGetDefaultPerfCounterA( NULL, machine, object, counter, size );
+}
 #endif
 
 /***********************************************************************
@@ -2256,8 +2597,19 @@ PDH_STATUS WINAPI PdhBindInputDataSourceA(PDH_HLOG *source, const char *filename
  */
 PDH_STATUS WINAPI PdhBindInputDataSourceW(PDH_HLOG *source, const WCHAR *filenamelist)
 {
+#ifdef __REACTOS__
+    TRACE("%p %s\n", source, debugstr_w(filenamelist));
+
+    if (!source) return PDH_INVALID_ARGUMENT;
+    *source = H_REALTIME_DATASOURCE;
+    if (!filenamelist || !*filenamelist) return ERROR_SUCCESS;
+    if (GetFileAttributesW( filenamelist ) == INVALID_FILE_ATTRIBUTES) return PDH_FILE_NOT_FOUND;
+    FIXME("log files are not supported: %s\n", debugstr_w(filenamelist));
+    return PDH_NOT_IMPLEMENTED;
+#else
     FIXME("%p %s: stub\n", source, debugstr_w(filenamelist));
     return PDH_NOT_IMPLEMENTED;
+#endif
 }
 
 /***********************************************************************
@@ -2360,12 +2712,53 @@ PDH_STATUS WINAPI PdhEnumMachinesW(const WCHAR *source, WCHAR *list, DWORD *size
 /***********************************************************************
  *              PdhEnumObjectsA   (PDH.@)
  */
+#ifdef __REACTOS__
+PDH_STATUS WINAPI PdhEnumObjectsW(const WCHAR *source, const WCHAR *machine, WCHAR *list,
+                                  DWORD *size, DWORD detail, BOOL refresh);
+
+PDH_STATUS WINAPI PdhEnumObjectsA(const char *source, const char *machine, char *list,
+                                  DWORD *size, DWORD detail, BOOL refresh)
+{
+    WCHAR *sourceW = NULL, *machineW = NULL, *listW = NULL;
+    DWORD sizeW = 0, needed;
+    PDH_STATUS ret;
+
+    TRACE("%s %s %p %p %lu %d\n", debugstr_a(source), debugstr_a(machine), list, size, detail, refresh);
+
+    if (!size) return PDH_INVALID_ARGUMENT;
+    if ((source && !(sourceW = pdh_strdup_aw( source ))) || (machine && !(machineW = pdh_strdup_aw( machine ))))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    ret = PdhEnumObjectsW( sourceW, machineW, NULL, &sizeW, detail, refresh );
+    if (ret != PDH_MORE_DATA) goto done;
+    if (!(listW = malloc( sizeW * sizeof(WCHAR) )))
+    {
+        ret = PDH_MEMORY_ALLOCATION_FAILURE;
+        goto done;
+    }
+    if ((ret = PdhEnumObjectsW( sourceW, machineW, listW, &sizeW, detail, FALSE ))) goto done;
+    needed = WideCharToMultiByte( CP_ACP, 0, listW, sizeW, NULL, 0, NULL, NULL );
+    if (!list || *size < needed)
+        ret = PDH_MORE_DATA;
+    else
+        WideCharToMultiByte( CP_ACP, 0, listW, sizeW, list, needed, NULL, NULL );
+    *size = needed;
+done:
+    free( sourceW );
+    free( machineW );
+    free( listW );
+    return ret;
+}
+#else
 PDH_STATUS WINAPI PdhEnumObjectsA(const char *source, const char *machine, char *list,
                                   DWORD *size, DWORD detail, BOOL refresh)
 {
     FIXME("%s %s %p %p %lu %d: stub\n", debugstr_a(source),debugstr_a(machine), list, size, detail, refresh);
     return PDH_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *              PdhEnumObjectsW   (PDH.@)
