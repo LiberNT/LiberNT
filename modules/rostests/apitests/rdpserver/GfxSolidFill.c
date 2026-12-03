@@ -22,6 +22,7 @@ static UINT32 IncomingSize;
 static ZGFX_CONTEXT *Decompressor;
 static BYTE FillPixel[4];
 static UINT32 Fills;
+static UINT32 CacheWrites, CacheReads, ProgressiveWrites;
 
 static BOOL WINAPI FakeQuerySessionInformationA(HANDLE server, DWORD session, WTS_INFO_CLASS infoClass, LPSTR *buffer,
                                                 DWORD *returned)
@@ -91,13 +92,17 @@ static BOOL WINAPI FakeVirtualChannelWrite(HANDLE channel, PCHAR buffer, ULONG l
     if (zgfx_decompress(Decompressor, (const BYTE *)buffer, length, &data, &size, 0) < 0) return FALSE;
     while (offset + 8 <= size)
     {
+        UINT16 command = data[offset] | data[offset + 1] << 8;
         pduLength = data[offset + 4] | data[offset + 5] << 8 | data[offset + 6] << 16 | (UINT32)data[offset + 7] << 24;
         if (pduLength < 8 || pduLength > size - offset) break;
-        if ((data[offset] | data[offset + 1] << 8) == RDPGFX_CMDID_SOLIDFILL && pduLength >= 14)
+        if (command == RDPGFX_CMDID_SOLIDFILL && pduLength >= 14)
         {
             memcpy(FillPixel, data + offset + 10, sizeof(FillPixel));
             ++Fills;
         }
+        if (command == RDPGFX_CMDID_SURFACETOCACHE) ++CacheWrites;
+        if (command == RDPGFX_CMDID_CACHETOSURFACE) ++CacheReads;
+        if (command == RDPGFX_CMDID_WIRETOSURFACE_2) ++ProgressiveWrites;
         offset += pduLength;
     }
     free(data);
@@ -126,15 +131,10 @@ static void PutUInt32(BYTE *p, UINT32 value)
     PutUInt16(p + 2, (UINT16)(value >> 16));
 }
 
-/* A client that blends the fill color, as mstsc does, draws a fill with a zero XA byte black */
-START_TEST(GfxSolidFill)
+static RDP_GFX *OpenGraphicsPipeline(UINT32 width, UINT32 height)
 {
     static WtsApiFunctionTable table;
-    static UINT32 Pixels[TILE * TILE];
-    GFX_TILE tile = { 0, 0, TILE, TILE };
     RDP_GFX *gfx;
-    RECT refresh;
-    UINT32 i;
 
     table.pQuerySessionInformationA = FakeQuerySessionInformationA;
     table.pVirtualChannelOpenEx = FakeVirtualChannelOpenEx;
@@ -147,11 +147,11 @@ START_TEST(GfxSolidFill)
     Decompressor = zgfx_context_new(FALSE);
     ok(ChannelEvent && Decompressor, "setup failed\n");
     ok(WTSRegisterWtsApiFunctionTable(&table), "WTSRegisterWtsApiFunctionTable failed\n");
-    if (!ChannelEvent || !Decompressor) return;
+    if (!ChannelEvent || !Decompressor) return NULL;
 
     gfx = GfxCreate((HANDLE)ChannelObject, NULL, Log, FALSE);
     ok(gfx != NULL, "GfxCreate failed\n");
-    if (!gfx) return;
+    if (!gfx) return NULL;
     ok(GfxOpen(gfx), "GfxOpen failed\n");
     PutUInt16(Incoming, RDPGFX_CMDID_CAPSADVERTISE);
     PutUInt16(Incoming + 2, 0);
@@ -163,7 +163,31 @@ START_TEST(GfxSolidFill)
     IncomingSize = CAPS_ADVERTISE_BYTES;
     ok(GfxHandleMessages(gfx), "GfxHandleMessages failed\n");
     ok(GfxActive(gfx), "the pipeline is not active\n");
-    ok(GfxResetSurface(gfx, TILE, TILE), "GfxResetSurface failed\n");
+    ok(GfxResetSurface(gfx, width, height), "GfxResetSurface failed\n");
+    return gfx;
+}
+
+static void CloseGraphicsPipeline(RDP_GFX *gfx)
+{
+    if (gfx) GfxFree(gfx);
+    if (Decompressor) zgfx_context_free(Decompressor);
+    if (ChannelEvent) CloseHandle(ChannelEvent);
+}
+
+/* A client that blends the fill color, as mstsc does, draws a fill with a zero XA byte black */
+START_TEST(GfxSolidFill)
+{
+    static UINT32 Pixels[TILE * TILE];
+    GFX_TILE tile = { 0, 0, TILE, TILE };
+    RDP_GFX *gfx = OpenGraphicsPipeline(TILE, TILE);
+    RECT refresh;
+    UINT32 i;
+
+    if (!gfx)
+    {
+        CloseGraphicsPipeline(gfx);
+        return;
+    }
 
     for (i = 0; i < ARRAYSIZE(Pixels); ++i)
         Pixels[i] = 0x00123456;
@@ -174,7 +198,48 @@ START_TEST(GfxSolidFill)
        FillPixel[2], FillPixel[1], FillPixel[0]);
     ok(FillPixel[3] == 0xFF, "the XA byte of the fill color is 0x%02x\n", FillPixel[3]);
 
-    GfxFree(gfx);
-    zgfx_context_free(Decompressor);
-    CloseHandle(ChannelEvent);
+    CloseGraphicsPipeline(gfx);
+}
+
+START_TEST(GfxCacheReuse)
+{
+    static UINT32 Pixels[TILE * 3 * TILE];
+    const GFX_TILE tiles[] = {{0, 0, TILE, TILE}, {TILE, 0, TILE, TILE}, {TILE * 2, 0, TILE, TILE}};
+    RDP_GFX *gfx = OpenGraphicsPipeline(TILE * 3, TILE);
+    UINT32 random = 0x13579BDF;
+    UINT32 x, y;
+    RECT refresh;
+
+    if (!gfx)
+    {
+        CloseGraphicsPipeline(gfx);
+        return;
+    }
+
+    for (y = 0; y < TILE; ++y)
+    {
+        UINT32 *row = Pixels + y * TILE * 3;
+        for (x = 0; x < TILE; ++x)
+        {
+            random = random * 1664525u + 1013904223u;
+            row[x] = row[x + TILE] = random & 0x00FFFFFF;
+            row[x + TILE * 2] = row[x] ^ 0x00FFFFFF;
+        }
+    }
+
+    CacheWrites = CacheReads = ProgressiveWrites = 0;
+    ok(GfxSendFrame(gfx, (const BYTE *)Pixels, TILE * 3 * 4, NULL, 0, tiles, ARRAYSIZE(tiles), &refresh),
+       "GfxSendFrame failed for the initial frame\n");
+    ok(ProgressiveWrites == 1, "%lu progressive messages in the initial frame\n", (ULONG)ProgressiveWrites);
+    ok(CacheWrites == 2, "%lu cache stores for two distinct tiles\n", (ULONG)CacheWrites);
+    ok(CacheReads == 0, "%lu cache reads in the initial frame\n", (ULONG)CacheReads);
+
+    CacheWrites = CacheReads = ProgressiveWrites = 0;
+    ok(GfxSendFrame(gfx, (const BYTE *)Pixels, TILE * 3 * 4, NULL, 0, tiles, ARRAYSIZE(tiles), &refresh),
+       "GfxSendFrame failed for the repeated frame\n");
+    ok(CacheReads == ARRAYSIZE(tiles), "%lu cache reads for a repeated frame\n", (ULONG)CacheReads);
+    ok(CacheWrites == 0 && ProgressiveWrites == 0, "%lu cache stores and %lu progressive messages in the repeated frame\n",
+       (ULONG)CacheWrites, (ULONG)ProgressiveWrites);
+
+    CloseGraphicsPipeline(gfx);
 }

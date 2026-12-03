@@ -14,6 +14,7 @@ extern void func_Experience(void);
 extern void func_FrameMove(void);
 extern void func_GfxBatch(void);
 extern void func_GfxCachePolicy(void);
+extern void func_GfxCacheReuse(void);
 extern void func_GfxCaps(void);
 extern void func_GfxClearBands(void);
 extern void func_GfxSolidFill(void);
@@ -56,6 +57,7 @@ const struct test winetest_testlist[] =
     { "FrameMove", func_FrameMove },
     { "GfxBatch", func_GfxBatch },
     { "GfxCachePolicy", func_GfxCachePolicy },
+    { "GfxCacheReuse", func_GfxCacheReuse },
     { "GfxCaps", func_GfxCaps },
     { "GfxClearBands", func_GfxClearBands },
     { "GfxSolidFill", func_GfxSolidFill },
