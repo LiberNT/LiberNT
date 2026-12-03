@@ -642,6 +642,114 @@ PDH_STATUS WINAPI PdhCalculateCounterFromRawValue( PDH_HCOUNTER handle, DWORD fo
     return ret;
 }
 
+#ifdef __REACTOS__
+static BOOL counter_needs_previous( DWORD type )
+{
+    if ((type & 0x00000C00) != PERF_TYPE_COUNTER) return FALSE;
+    switch (type & 0x00070000)
+    {
+    case PERF_COUNTER_VALUE:
+        return (type & PERF_DELTA_COUNTER) != 0;
+    case PERF_COUNTER_RATE:
+    case PERF_COUNTER_QUEUELEN:
+    case PERF_COUNTER_PRECISION:
+        return TRUE;
+    case PERF_COUNTER_FRACTION:
+        return (type & (PERF_DELTA_COUNTER | PERF_DELTA_BASE)) || type == PERF_AVERAGE_BULK ||
+               type == PERF_AVERAGE_TIMER;
+    default:
+        return FALSE;
+    }
+}
+
+static BOOL raw_counter_valid( const PDH_RAW_COUNTER *raw )
+{
+    return raw->CStatus == PDH_CSTATUS_VALID_DATA || raw->CStatus == PDH_CSTATUS_NEW_DATA;
+}
+
+static void set_statistic( DWORD format, double result, PDH_FMT_COUNTERVALUE *value )
+{
+    value->CStatus = PDH_CSTATUS_VALID_DATA;
+    if (format & PDH_FMT_LONG) value->longValue = (LONG)result;
+    else if (format & PDH_FMT_LARGE) value->largeValue = (LONGLONG)result;
+    else value->doubleValue = result;
+}
+
+/***********************************************************************
+ *              PdhComputeCounterStatistics   (PDH.@)
+ */
+PDH_STATUS WINAPI PdhComputeCounterStatistics( PDH_HCOUNTER handle, DWORD format, DWORD first, DWORD count,
+                                               PPDH_RAW_COUNTER raw, PPDH_STATISTICS stats )
+{
+    struct counter *counter = handle;
+    DWORD value_format = (format & ~(PDH_FMT_LONG | PDH_FMT_LARGE)) | PDH_FMT_DOUBLE;
+    DWORD kind = format & (PDH_FMT_LONG | PDH_FMT_LARGE | PDH_FMT_DOUBLE);
+    DWORD i, index, previous = 0, oldest = 0, newest = 0, values = 0;
+    PDH_FMT_COUNTERVALUE value;
+    double sum = 0.0, low = 0.0, high = 0.0, mean;
+    BOOL two, previous_valid = FALSE, any = FALSE;
+
+    TRACE( "%p %#lx %lu %lu %p %p\n", handle, format, first, count, raw, stats );
+
+    if (!stats || !raw) return PDH_INVALID_ARGUMENT;
+    memset( stats, 0, sizeof(*stats) );
+
+    EnterCriticalSection( &pdh_handle_cs );
+    if (!counter || counter->magic != PDH_MAGIC_COUNTER)
+    {
+        LeaveCriticalSection( &pdh_handle_cs );
+        return PDH_INVALID_HANDLE;
+    }
+    if ((kind != PDH_FMT_LONG && kind != PDH_FMT_LARGE && kind != PDH_FMT_DOUBLE) || !count || first >= count)
+    {
+        LeaveCriticalSection( &pdh_handle_cs );
+        return PDH_INVALID_ARGUMENT;
+    }
+    stats->dwFormat = format;
+    two = counter_needs_previous( counter->type );
+    for (i = 0; i < count; i++)
+    {
+        BOOL valid;
+
+        index = i < count - first ? first + i : i - (count - first);
+        valid = raw_counter_valid( &raw[index] );
+        if (valid)
+        {
+            if (!any) oldest = index;
+            newest = index;
+            any = TRUE;
+            if ((!two || previous_valid) &&
+                !format_counter( counter, value_format, &raw[index], two ? &raw[previous] : NULL, &value ))
+            {
+                if (!values || value.doubleValue < low) low = value.doubleValue;
+                if (!values || value.doubleValue > high) high = value.doubleValue;
+                sum += value.doubleValue;
+                values++;
+            }
+        }
+        previous = index;
+        previous_valid = valid;
+    }
+    if (!values)
+    {
+        stats->min.CStatus = stats->max.CStatus = stats->mean.CStatus = PDH_CSTATUS_INVALID_DATA;
+        LeaveCriticalSection( &pdh_handle_cs );
+        return ERROR_SUCCESS;
+    }
+    if (two && !format_counter( counter, value_format, &raw[newest], &raw[oldest], &value ))
+        mean = value.doubleValue;
+    else
+        mean = sum / values;
+    LeaveCriticalSection( &pdh_handle_cs );
+
+    stats->count = values;
+    set_statistic( kind, low, &stats->min );
+    set_statistic( kind, high, &stats->max );
+    set_statistic( kind, mean, &stats->mean );
+    return ERROR_SUCCESS;
+}
+#endif
+
 static PDH_STATUS raw_counter_frequency( DWORD type, const LONGLONG *timebase, double *frequency )
 {
     switch (type & 0x00300000)

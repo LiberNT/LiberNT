@@ -7,6 +7,7 @@ list(APPEND SOURCE
     FormatFromRawValue.c
     ParsePath.c
     ProcessorFrequency.c
+    Statistics.c
     testlist.c)
 
 add_executable(pdh_apitest ${SOURCE})
