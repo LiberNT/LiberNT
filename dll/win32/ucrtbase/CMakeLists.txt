@@ -88,7 +88,7 @@ elseif(ARCH STREQUAL "arm64")
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(ucrtbase PRIVATE -Wno-builtin-declaration-mismatch)
+    target_compile_options(ucrtbase PRIVATE -Wno-builtin-declaration-mismatch -Wno-packed-not-aligned)
 endif()
 
 set_entrypoint(ucrtbase __acrt_DllMain 12)
