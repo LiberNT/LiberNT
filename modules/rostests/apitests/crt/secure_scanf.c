@@ -945,6 +945,62 @@ test_character_encoding(void)
     ok(w[3] == L'Z', "n-wstr80 char3=%04x\n", w[3]);
 }
 
+
+static void
+test_scanset_prefixes(void)
+{
+    char d[16];
+    wchar_t w[16];
+    char in80[] = { (char)0x80, 0 };
+    int r, e;
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%h[ab]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setprefixh ret=%d\n", r);
+    ok(e == 0, "n-setprefixh errno=%d\n", e);
+    ok(!memcmp(d, "ab\0ZZZZZ", 8), "n-setprefixh destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = psscanf_s("abc", "%l[ab]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setprefixl ret=%d\n", r);
+    ok(e == 0, "n-setprefixl errno=%d\n", e);
+    ok(!memcmp(w, L"ab\0ZZZZZ", 8 * sizeof(*w)), "n-setprefixl destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = psscanf_s(in80, "%l[\x80]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setprefixl80 ret=%d\n", r);
+    ok(e == 0, "n-setprefixl80 errno=%d\n", e);
+    ok(w[0] == 0x0080 && w[1] == 0 && w[2] == L'Z',
+       "n-setprefixl80 characters=%04x,%04x,%04x\n", w[0], w[1], w[2]);
+
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"abc", L"%h[ab]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-setprefixh ret=%d\n", r);
+    ok(e == 0, "w-setprefixh errno=%d\n", e);
+    ok(!memcmp(d, "ab\0ZZZZZ", 8), "w-setprefixh destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"abc", L"%l[ab]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-setprefixl ret=%d\n", r);
+    ok(e == 0, "w-setprefixl errno=%d\n", e);
+    ok(!memcmp(w, L"ab\0ZZZZZ", 8 * sizeof(*w)), "w-setprefixl destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"\x20ac", L"%h[\x20ac]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-setprefixheuro ret=%d\n", r);
+    ok(e == EILSEQ, "w-setprefixheuro errno=%d\n", e);
+    ok((unsigned char)d[0] == 0, "w-setprefixheuro byte0=%02x\n", (unsigned char)d[0]);
+    ok((unsigned char)d[1] == 'Z', "w-setprefixheuro byte1=%02x\n", (unsigned char)d[1]);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1611,4 +1667,5 @@ START_TEST(secure_scanf)
     test_scanset_edges();
     test_zero_width();
     test_character_encoding();
+    test_scanset_prefixes();
 }
