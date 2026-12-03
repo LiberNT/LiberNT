@@ -116,6 +116,7 @@ KMT_TESTFUNC Test_ExCacheAwarePushLock;
 KMT_TESTFUNC Test_EmErrataManager;
 KMT_TESTFUNC Test_HalFlushIoBuffers;
 KMT_TESTFUNC Test_ExPushLockConvert;
+KMT_TESTFUNC Test_RtlInterlockedBitRun;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -692,6 +693,7 @@ const KMT_TEST TestList[] =
     { "EmErrataManager",               Test_EmErrataManager },
     { "HalFlushIoBuffers",             Test_HalFlushIoBuffers },
     { "ExPushLockConvert",             Test_ExPushLockConvert },
+    { "RtlInterlockedBitRun",          Test_RtlInterlockedBitRun },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },

@@ -53,6 +53,7 @@ list(APPEND SOURCE
     atom.c
     avltable.c
     bitmap.c
+    bitmaprun.c
     bootdata.c
     cmresource.c
     compress.c

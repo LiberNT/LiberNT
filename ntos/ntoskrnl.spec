@@ -3040,11 +3040,11 @@
 @ stdcall -arch=win64 RtlInitializeCorrelationVector(ptr long ptr)
 @ stub -arch=win64 RtlInitializeExtendedContext
 @ varargs RtlInitializeSidEx(ptr ptr long)
-@ stub -arch=win64 RtlInterlockedClearBitRun
-@ stub -arch=win64 RtlInterlockedClearBitRunEx
-@ stub -arch=win64 RtlInterlockedSetBitRun
-@ stub -arch=win64 RtlInterlockedSetBitRunEx
-@ stub -arch=win64 RtlInterlockedSetClearRun
+@ stdcall -arch=win64 RtlInterlockedClearBitRun(ptr long long)
+@ stdcall -arch=win64 RtlInterlockedClearBitRunEx(ptr int64 int64)
+@ stdcall -arch=win64 RtlInterlockedSetBitRun(ptr long long)
+@ stdcall -arch=win64 RtlInterlockedSetBitRunEx(ptr int64 int64)
+@ stdcall -arch=win64 RtlInterlockedSetClearRun(ptr long long)
 @ stdcall RtlIntersectBitMaps(ptr ptr)
 @ stdcall -arch=win64 RtlIntersectBitMapsEx(ptr ptr) RtlIntersectBitMaps64
 @ stub -arch=win64 RtlInvertRangeListEx
