@@ -20,6 +20,7 @@ extern void func_profile_ntuser(void);
 extern void func_program_folders(void);
 extern void func_registry_security(void);
 extern void func_saved_bitmap(void);
+extern void func_shell_clipboard_paste(void);
 extern void func_shell_links(void);
 extern void func_shell_namespace(void);
 extern void func_shell_rename_backspace(void);
@@ -58,6 +59,7 @@ const struct test winetest_testlist[] =
     { "program_folders", func_program_folders },
     { "registry_security", func_registry_security },
     { "saved_bitmap", func_saved_bitmap },
+    { "shell_clipboard_paste", func_shell_clipboard_paste },
     { "shell_links", func_shell_links },
     { "shell_namespace", func_shell_namespace },
     { "shell_rename_backspace", func_shell_rename_backspace },

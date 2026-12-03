@@ -79,17 +79,67 @@ static inline DWORD GetDefaultFileOpFlags(IDataObject *pDO, DWORD fDefault = FOF
 	return DataObj_GetDWORD(pDO, g_cf_FileOpFlags, fDefault);
 }
 
+struct ClipboardFileOperation
+{
+    SHFILEOPSTRUCTW operation;
+    WCHAR destination[MAX_PATH + 1];
+    DWORD ownerThread;
+};
+
+static DWORD WINAPI PerformClipboardFileOperation(void *parameter)
+{
+    ClipboardFileOperation *data = static_cast<ClipboardFileOperation *>(parameter);
+    SHFILEOPSTRUCTW &operation = data->operation;
+    if (operation.hwnd && GetWindowThreadProcessId(operation.hwnd, NULL) != data->ownerThread)
+        operation.hwnd = NULL;
+
+    int result = SHFileOperationW(&operation);
+    if (result)
+        ERR("SHFileOperationW failed with 0x%x\n", result);
+    HeapFree(GetProcessHeap(), 0, const_cast<PWSTR>(operation.pFrom));
+    HeapFree(GetProcessHeap(), 0, data);
+    return 0;
+}
+
+static bool QueueClipboardFileOperation(const SHFILEOPSTRUCTW &operation, const WCHAR (&destination)[MAX_PATH + 1])
+{
+    ClipboardFileOperation *data = static_cast<ClipboardFileOperation *>(
+        HeapAlloc(GetProcessHeap(), 0, sizeof(*data)));
+    if (!data)
+        return false;
+
+    data->operation = operation;
+    data->ownerThread = operation.hwnd ? GetWindowThreadProcessId(operation.hwnd, NULL) : 0;
+    if (!data->ownerThread)
+        data->operation.hwnd = NULL;
+    CopyMemory(data->destination, destination, sizeof(data->destination));
+    data->operation.pTo = data->destination;
+
+    if (SHCreateThread(PerformClipboardFileOperation, data, CTF_COINIT | CTF_PROCESS_REF, NULL))
+        return true;
+
+    HeapFree(GetProcessHeap(), 0, data);
+    return false;
+}
+
 /****************************************************************************
  * CFSDropTarget::_CopyItems
  *
  * copies or moves items to this folder
  */
 HRESULT CFSDropTarget::_CopyItems(IDataObject *pDO, IShellFolder * pSFFrom,
-                                  UINT cidl, LPCITEMIDLIST * apidl, BOOL bCopy)
+                                  UINT cidl, LPCITEMIDLIST * apidl, BOOL bCopy, bool useWorker)
 {
+    SIZE_T itemCount = cidl;
+    if (!itemCount)
+        return S_OK;
+    if (itemCount > (MAXSIZE_T / sizeof(WCHAR) - 1) / MAX_PATH)
+        return E_OUTOFMEMORY;
+
     HRESULT ret;
     WCHAR wszDstPath[MAX_PATH + 1] = {0};
-    PWCHAR pwszSrcPathsList = (PWCHAR) HeapAlloc(GetProcessHeap(), 0, MAX_PATH * sizeof(WCHAR) * cidl + 1);
+    SIZE_T sourceCharacters = itemCount * MAX_PATH + 1;
+    PWCHAR pwszSrcPathsList = static_cast<PWCHAR>(HeapAlloc(GetProcessHeap(), 0, sourceCharacters * sizeof(WCHAR)));
     if (!pwszSrcPathsList)
         return E_OUTOFMEMORY;
 
@@ -140,6 +190,9 @@ HRESULT CFSDropTarget::_CopyItems(IDataObject *pDO, IShellFolder * pSFFrom,
     fop.fFlags = GetDefaultFileOpFlags(pDO);
     if (bRenameOnCollision)
         fop.fFlags |= FOF_RENAMEONCOLLISION;
+
+    if (useWorker && QueueClipboardFileOperation(fop, wszDstPath))
+        return S_OK;
 
     ret = S_OK;
 
@@ -856,6 +909,23 @@ HRESULT WINAPI CFSDropTarget::DragLeave()
 HRESULT WINAPI CFSDropTarget::Drop(IDataObject *pDataObject,
                                    DWORD dwKeyState, POINTL pt, DWORD *pdwEffect)
 {
+    return _Drop(pDataObject, dwKeyState, pt, pdwEffect, false);
+}
+
+HRESULT WINAPI CFSDropTarget::Paste(IDataObject *dataObject, DWORD keyState)
+{
+    POINTL point = {};
+    DWORD effect = DROPEFFECT_LINK | DROPEFFECT_MOVE | DROPEFFECT_COPY;
+    DragEnter(dataObject, keyState, point, &effect);
+    if (effect != DROPEFFECT_NONE)
+        return _Drop(dataObject, keyState, point, &effect, true);
+
+    return DragLeave();
+}
+
+HRESULT CFSDropTarget::_Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect,
+                            bool fromClipboard)
+{
     TRACE("(%p) object dropped, effect %u\n", this, *pdwEffect);
 
     if (!pdwEffect)
@@ -915,7 +985,7 @@ HRESULT WINAPI CFSDropTarget::Drop(IDataObject *pDataObject,
             return S_OK;
         }
     }
-    return this->_DoDrop(pDataObject, dwKeyState, pt, pdwEffect);
+    return _DoDrop(pDataObject, dwKeyState, pt, pdwEffect, fromClipboard);
 }
 
 HRESULT
@@ -937,7 +1007,7 @@ CFSDropTarget::GetSite(REFIID riid, void **ppvSite)
 }
 
 HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
-                               DWORD dwKeyState, POINTL pt, DWORD *pdwEffect)
+                               DWORD dwKeyState, POINTL pt, DWORD *pdwEffect, bool fromClipboard)
 {
     TRACE("(%p) performing drop, effect %u\n", this, *pdwEffect);
     FORMATETC fmt;
@@ -1111,7 +1181,8 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
         }
         else
         {
-            hr = _CopyItems(pDataObject, psfFrom, lpcida->cidl, (LPCITEMIDLIST*)apidl, bCopy);
+            bool useWorker = fromClipboard && pDataObject->QueryGetData(&fmt2) == S_OK;
+            hr = _CopyItems(pDataObject, psfFrom, lpcida->cidl, (LPCITEMIDLIST*)apidl, bCopy, useWorker);
         }
 
         SHFree(pidl);

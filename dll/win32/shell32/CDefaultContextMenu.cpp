@@ -1193,7 +1193,12 @@ HRESULT CDefaultContextMenu::DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink)
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
-    SHSimulateDrop(pdrop, pda, dwKey, NULL, NULL);
+    CComPtr<IFileSystemPaste> fileSystemPaste;
+    if (!bLink && m_site && lpcmi->hwnd && !(lpcmi->fMask & CMIC_MASK_NOASYNC) &&
+        SUCCEEDED(pdrop->QueryInterface(IID_PPV_ARG(IFileSystemPaste, &fileSystemPaste))))
+        fileSystemPaste->Paste(pda, dwKey);
+    else
+        SHSimulateDrop(pdrop, pda, dwKey, NULL, NULL);
 
     TRACE("CP result %x\n", hr);
     return S_OK;
