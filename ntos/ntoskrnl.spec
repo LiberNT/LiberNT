@@ -2430,7 +2430,7 @@
 @ stdcall -arch=win64 IoInitializeMiniCompletionPacket(ptr ptr ptr)
 @ stdcall IoInitializeWorkItem(ptr ptr)
 @ stdcall -arch=win64 IoIrpHasFsTrackOffsetExtensionType(ptr)
-@ stub -arch=win64 IoIsActivityTracingEnabled
+@ stdcall -arch=win64 IoIsActivityTracingEnabled()
 @ stdcall -arch=win64 IoIsFileObjectIgnoringSharing(ptr)
 @ stdcall -arch=win64 IoIsInitiator32bitProcess(ptr)
 @ stdcall -arch=win64 IoIsValidIrpStatus(long)

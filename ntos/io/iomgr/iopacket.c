@@ -716,6 +716,14 @@ IoSetGenericIrpExtension(
     return STATUS_SUCCESS;
 }
 
+/* TODO: no trace session can enable I/O activity tracing, so it is never on */
+BOOLEAN
+NTAPI
+IoIsActivityTracingEnabled(VOID)
+{
+    return FALSE;
+}
+
 NTSTATUS
 NTAPI
 IoGetActivityIdIrp(
