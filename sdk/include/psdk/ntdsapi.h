@@ -19,7 +19,7 @@
 #ifndef __WINE_NTDSAPI_H
 #define __WINE_NTDSAPI_H
 
-/* FIXME: #include <schedule.h> */
+#include <schedule.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -1691,9 +1691,13 @@ NTDSAPI DWORD WINAPI DsRemoveDsDomainW(HANDLE hDs, LPWSTR DomainDN);
 NTDSAPI DWORD WINAPI DsRemoveDsServerA(HANDLE hDs, LPSTR ServerDN, LPSTR DomainDN, BOOL *fLastDcInDomain, BOOL fCommit);
 NTDSAPI DWORD WINAPI DsRemoveDsServerW(HANDLE hDs, LPWSTR ServerDN, LPWSTR DomainDN, BOOL *fLastDcInDomain, BOOL fCommit);
 NTDSAPI DWORD WINAPI DsReplicaConsistencyCheck(HANDLE hDS, DS_KCC_TASKID TaskID, DWORD dwFlags);
+NTDSAPI DWORD WINAPI DsReplicaAddA(HANDLE hDS, LPCSTR NameContext, LPCSTR SourceDsaDn, LPCSTR TransportDn, LPCSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD Options);
+NTDSAPI DWORD WINAPI DsReplicaAddW(HANDLE hDS, LPCWSTR NameContext, LPCWSTR SourceDsaDn, LPCWSTR TransportDn, LPCWSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD Options);
 NTDSAPI DWORD WINAPI DsReplicaDelA(HANDLE hDS, LPCSTR NameContext, LPCSTR DsaSrc, ULONG Options);
 NTDSAPI DWORD WINAPI DsReplicaDelW(HANDLE hDS, LPCWSTR NameContext, LPCWSTR DsaSrc, ULONG Options);
 NTDSAPI void WINAPI DsReplicaFreeInfo(DS_REPL_INFO_TYPE InfoType, void *pInfo);
+NTDSAPI DWORD WINAPI DsReplicaModifyA(HANDLE hDS, LPCSTR NameContext, const UUID *pUuidSourceDsa, LPCSTR TransportDn, LPCSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD ReplicaFlags, DWORD ModifyFields, DWORD Options);
+NTDSAPI DWORD WINAPI DsReplicaModifyW(HANDLE hDS, LPCWSTR NameContext, const UUID *pUuidSourceDsa, LPCWSTR TransportDn, LPCWSTR SourceDsaAddress, const PSCHEDULE pSchedule, DWORD ReplicaFlags, DWORD ModifyFields, DWORD Options);
 NTDSAPI DWORD WINAPI DsReplicaGetInfo2W(HANDLE hDS, DS_REPL_INFO_TYPE InfoType, LPCWSTR pszObject, UUID *puuidForSourceDsaObjGuid, LPCWSTR pszAttributeName, LPCWSTR pszValue, DWORD dwFlags, DWORD dwEnumerationContext, void **ppInfo);
 NTDSAPI DWORD WINAPI DsReplicaGetInfoW(HANDLE hDS, DS_REPL_INFO_TYPE InfoType, LPCWSTR pszObject, UUID *puuidForSourceDsaObjGuid, void **ppInfo);
 NTDSAPI DWORD WINAPI DsReplicaSyncA(HANDLE hDS, LPCSTR NameContext, const UUID *pUuidDsaSrc, ULONG Options);
@@ -1728,6 +1732,5 @@ NTDSAPI DWORD WINAPI DsWriteAccountSpnW(HANDLE hDS, DS_SPN_WRITE_OP Operation, L
 #define FRSCONN_GET_PRIORITY(_options_) (((((_options_) & FRSCONN_PRIORITY_MASK) >> 28) != 0) ? (((_options_) & FRSCONN_PRIORITY_MASK) >> 28) : FRSCONN_MAX_PRIORITY)
 #define NTDSCONN_IGNORE_SCHEDULE(_options_) (((_options_) & NTDSCONN_OPT_IGNORE_SCHEDULE_MASK) >> 31)
 
-/* TODO: DsReplicaAddA/W and DsReplicaModifyA/W, which need SCHEDULE from schedule.h */
 
 #endif /* __WINE_NTDSAPI_H */

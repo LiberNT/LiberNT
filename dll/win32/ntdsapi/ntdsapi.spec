@@ -1,11 +1,11 @@
-@ stub DsAddSidHistoryA
-@ stub DsAddSidHistoryW
+@ stdcall DsAddSidHistoryA(ptr long str str str ptr str str)
+@ stdcall DsAddSidHistoryW(ptr long wstr wstr wstr ptr wstr wstr)
 @ stdcall DsBindA(str str ptr)
 @ stdcall DsBindW(wstr wstr ptr)
-@ stub DsBindWithCredA
-@ stub DsBindWithCredW
-@ stub DsBindWithSpnA
-@ stub DsBindWithSpnW
+@ stdcall DsBindWithCredA(str str ptr ptr)
+@ stdcall DsBindWithCredW(wstr wstr ptr ptr)
+@ stdcall DsBindWithSpnA(str str ptr str ptr)
+@ stdcall DsBindWithSpnW(wstr wstr ptr wstr ptr)
 @ stub DsClientMakeSpnForTargetServerA
 @ stdcall DsClientMakeSpnForTargetServerW(wstr wstr ptr ptr)
 @ stdcall DsCrackNamesA(ptr long long long long ptr ptr)
@@ -17,77 +17,77 @@
 @ stdcall DsCrackSpnW(wstr ptr ptr ptr ptr ptr ptr ptr)
 @ stub DsCrackUnquotedMangledRdnA
 @ stub DsCrackUnquotedMangledRdnW
-@ stub DsFreeDomainControllerInfoA
-@ stub DsFreeDomainControllerInfoW
+@ stdcall DsFreeDomainControllerInfoA(long long ptr)
+@ stdcall DsFreeDomainControllerInfoW(long long ptr)
 @ stdcall DsFreeNameResultA(ptr)
 @ stdcall DsFreeNameResultW(ptr)
 @ stdcall DsFreePasswordCredentials(ptr)
-@ stub DsFreeSchemaGuidMapA
-@ stub DsFreeSchemaGuidMapW
+@ stdcall DsFreeSchemaGuidMapA(ptr)
+@ stdcall DsFreeSchemaGuidMapW(ptr)
 @ stub DsFreeSpnArrayA
 @ stub DsFreeSpnArrayW
-@ stub DsGetDomainControllerInfoA
-@ stub DsGetDomainControllerInfoW
+@ stdcall DsGetDomainControllerInfoA(ptr str long ptr ptr)
+@ stdcall DsGetDomainControllerInfoW(ptr wstr long ptr ptr)
 @ stdcall DsGetRdnW(ptr ptr ptr ptr ptr ptr)
 @ stdcall DsGetSpnA(long str str long long ptr ptr ptr ptr)
 @ stub DsGetSpnW
-@ stub DsInheritSecurityIdentityA
-@ stub DsInheritSecurityIdentityW
+@ stdcall DsInheritSecurityIdentityA(ptr long str str)
+@ stdcall DsInheritSecurityIdentityW(ptr long wstr wstr)
 @ stub DsIsMangledDnA
 @ stub DsIsMangledDnW
 @ stub DsIsMangledRdnValueA
 @ stub DsIsMangledRdnValueW
-@ stub DsListDomainsInSiteA
-@ stub DsListDomainsInSiteW
-@ stub DsListInfoForServerA
-@ stub DsListInfoForServerW
-@ stub DsListRolesA
-@ stub DsListRolesW
-@ stub DsListServersForDomainInSiteA
-@ stub DsListServersForDomainInSiteW
-@ stub DsListServersInSiteA
-@ stub DsListServersInSiteW
-@ stub DsListSitesA
-@ stub DsListSitesW
+@ stdcall DsListDomainsInSiteA(ptr str ptr)
+@ stdcall DsListDomainsInSiteW(ptr wstr ptr)
+@ stdcall DsListInfoForServerA(ptr str ptr)
+@ stdcall DsListInfoForServerW(ptr wstr ptr)
+@ stdcall DsListRolesA(ptr ptr)
+@ stdcall DsListRolesW(ptr ptr)
+@ stdcall DsListServersForDomainInSiteA(ptr str str ptr)
+@ stdcall DsListServersForDomainInSiteW(ptr wstr wstr ptr)
+@ stdcall DsListServersInSiteA(ptr str ptr)
+@ stdcall DsListServersInSiteW(ptr wstr ptr)
+@ stdcall DsListSitesA(ptr ptr)
+@ stdcall DsListSitesW(ptr ptr)
 @ stub DsLogEntry
 @ stdcall DsMakePasswordCredentialsA(str str str ptr)
 @ stdcall DsMakePasswordCredentialsW(wstr wstr wstr ptr)
 @ stdcall DsMakeSpnA(str str str long str ptr ptr)
 @ stdcall DsMakeSpnW(wstr wstr wstr long wstr ptr ptr)
-@ stub DsMapSchemaGuidsA
-@ stub DsMapSchemaGuidsW
+@ stdcall DsMapSchemaGuidsA(ptr long ptr ptr)
+@ stdcall DsMapSchemaGuidsW(ptr long ptr ptr)
 @ stub DsQuoteRdnValueA
 @ stub DsQuoteRdnValueW
-@ stub DsRemoveDsDomainA
-@ stub DsRemoveDsDomainW
-@ stub DsRemoveDsServerA
-@ stub DsRemoveDsServerW
-@ stub DsReplicaAddA
-@ stub DsReplicaAddW
-@ stub DsReplicaConsistencyCheck
-@ stub DsReplicaDelA
-@ stub DsReplicaDelW
+@ stdcall DsRemoveDsDomainA(ptr ptr)
+@ stdcall DsRemoveDsDomainW(ptr ptr)
+@ stdcall DsRemoveDsServerA(ptr ptr ptr ptr long)
+@ stdcall DsRemoveDsServerW(ptr ptr ptr ptr long)
+@ stdcall DsReplicaAddA(ptr str str str str ptr long)
+@ stdcall DsReplicaAddW(ptr wstr wstr wstr wstr ptr long)
+@ stdcall DsReplicaConsistencyCheck(ptr long long)
+@ stdcall DsReplicaDelA(ptr str str long)
+@ stdcall DsReplicaDelW(ptr wstr wstr long)
 @ stub DsReplicaFreeInfo
-@ stub DsReplicaGetInfo2W
-@ stub DsReplicaGetInfoW
-@ stub DsReplicaModifyA
-@ stub DsReplicaModifyW
-@ stub DsReplicaSyncA
-@ stub DsReplicaSyncAllA
-@ stub DsReplicaSyncAllW
-@ stub DsReplicaSyncW
-@ stub DsReplicaUpdateRefsA
-@ stub DsReplicaUpdateRefsW
-@ stub DsReplicaVerifyObjectsA
-@ stub DsReplicaVerifyObjectsW
+@ stdcall DsReplicaGetInfo2W(ptr long wstr ptr wstr wstr long long ptr)
+@ stdcall DsReplicaGetInfoW(ptr long wstr ptr ptr)
+@ stdcall DsReplicaModifyA(ptr str ptr str str ptr long long long)
+@ stdcall DsReplicaModifyW(ptr wstr ptr wstr wstr ptr long long long)
+@ stdcall DsReplicaSyncA(ptr str ptr long)
+@ stdcall DsReplicaSyncAllA(ptr str long ptr ptr ptr)
+@ stdcall DsReplicaSyncAllW(ptr wstr long ptr ptr ptr)
+@ stdcall DsReplicaSyncW(ptr wstr ptr long)
+@ stdcall DsReplicaUpdateRefsA(ptr str str ptr long)
+@ stdcall DsReplicaUpdateRefsW(ptr wstr wstr ptr long)
+@ stdcall DsReplicaVerifyObjectsA(ptr str ptr long)
+@ stdcall DsReplicaVerifyObjectsW(ptr wstr ptr long)
 @ stdcall DsServerRegisterSpnA(long str str)
 @ stdcall DsServerRegisterSpnW(long wstr wstr)
 @ stdcall DsUnBindA(ptr)
 @ stdcall DsUnBindW(ptr)
 @ stub DsUnquoteRdnValueA
 @ stub DsUnquoteRdnValueW
-@ stub DsWriteAccountSpnA
-@ stub DsWriteAccountSpnW
+@ stdcall DsWriteAccountSpnA(ptr long str long ptr)
+@ stdcall DsWriteAccountSpnW(ptr long wstr long ptr)
 @ stub DsaopBind
 @ stub DsaopBindWithCred
 @ stub DsaopBindWithSpn

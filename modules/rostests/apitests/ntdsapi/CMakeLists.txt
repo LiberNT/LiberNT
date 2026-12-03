@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     CrackSpn.c
     DsBind.c
+    NoDirectory.c
     PasswordCredentials.c
     testlist.c)
 

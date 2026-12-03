@@ -3,6 +3,7 @@ add_definitions(-D_NTDSAPI_ -D_DSPARSE_)
 spec2def(ntdsapi.dll ntdsapi.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    nodirectory.c
     ntdsapi.c
     ${CMAKE_CURRENT_BINARY_DIR}/ntdsapi_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/ntdsapi.def)
