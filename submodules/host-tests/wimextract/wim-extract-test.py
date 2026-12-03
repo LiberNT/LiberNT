@@ -10,6 +10,7 @@ import argparse
 import filecmp
 import os
 import random
+import struct
 import subprocess
 import sys
 import tempfile
@@ -42,18 +43,26 @@ def main():
     args = parser.parse_args()
     random.seed(7)
     shared = bytes(random.getrandbits(8) for _ in range(3 * 1024 * 1024 + 17))
+    compressed = b"".join(bytes([chunk]) * (32 * 1024 + 17) for chunk in range(6))
     failures = 0
 
     with tempfile.TemporaryDirectory() as work:
         live, installed = os.path.join(work, "live"), os.path.join(work, "installed")
         tree(live, {"Windows/system32/ntoskrnl.exe": shared, "Windows/system32/config/system": b"live hive" * 999,
                     "amd64/txtsetup.sif": b"[Version]\n", "Windows/Temp": None})
-        tree(installed, {"Windows/system32/ntoskrnl.exe": shared, "Windows/system32/config/system": b"installed hive" * 777,
+        tree(installed, {"Windows/system32/ntoskrnl.exe": shared, "Windows/system32/config/system": compressed,
                          "Windows/system32/config/BCD-Template": b"regf" + bytes(4092), "Program Files/Common Files": None,
                          "Users/Default/NTUSER.DAT": b"", "Windows/System32/Drivers/etc/hosts": b"127.0.0.1 localhost\n"})
         wim = os.path.join(work, "boot.wim")
         subprocess.run([args.wimage, "capture", live, wim, "LiberNT", "--boot", "--compress=xpress",
                         "--add-image=LiberNT Installation=" + installed], check=True, stdout=subprocess.DEVNULL)
+
+        with open(wim, "rb") as stream:
+            stream.seek(20)
+            chunk_size, = struct.unpack("<I", stream.read(4))
+        ok = chunk_size == 32 * 1024
+        failures += not ok
+        print("%s: XPRESS chunk size is 32768 (got %d)" % ("PASS" if ok else "FAIL", chunk_size))
 
         for index, source in ((2, installed), (1, live), (0, live)):
             out = os.path.join(work, "out%d" % index)
