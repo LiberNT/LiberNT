@@ -331,11 +331,18 @@ _FUNCTION_ {
 #if _MSVCR_VER == 0 || _MSVCR_VER >= 140
                 case 'z':
 #endif
-                    if (*(format + 1) == 'n') {
-                        prefix_finished = 1;
+                    switch (*(format + 1)) {
+                    case 'd':
+                    case 'i':
+                    case 'o':
+                    case 'u':
+                    case 'x':
+                    case 'X':
+                        if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
                         break;
+                    default:
+                        prefix_finished = 1;
                     }
-                    if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
                     break;
 		default:
 		    prefix_finished = 1;
