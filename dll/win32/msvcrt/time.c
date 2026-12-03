@@ -1753,8 +1753,9 @@ errno_t CDECL _ctime64_s(char *res, size_t len, const __time64_t *time)
     int ret;
 
     if (!MSVCRT_CHECK_PMT( res != NULL )) return EINVAL;
-    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
+    if (!MSVCRT_CHECK_PMT( len != 0 )) return EINVAL;
     res[0] = '\0';
+    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
     if (!MSVCRT_CHECK_PMT( time != NULL )) return EINVAL;
     if (*time < 0)
     {
@@ -1788,8 +1789,9 @@ errno_t CDECL _ctime32_s(char *res, size_t len, const __time32_t *time)
     int ret;
 
     if (!MSVCRT_CHECK_PMT( res != NULL )) return EINVAL;
-    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
+    if (!MSVCRT_CHECK_PMT( len != 0 )) return EINVAL;
     res[0] = '\0';
+    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
     if (!MSVCRT_CHECK_PMT( time != NULL )) return EINVAL;
     if (*time < 0)
     {
