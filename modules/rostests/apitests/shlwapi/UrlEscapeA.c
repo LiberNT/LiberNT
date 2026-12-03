@@ -48,4 +48,21 @@ START_TEST(UrlEscapeA)
            "case %u: exact-size output differs\n", i);
         ok(output[required] == '!', "case %u: exact call touched the guard\n", i);
     }
+
+    static const DWORD uri_flags[] =
+    {
+        URL_ESCAPE_ASCII_URI_COMPONENT,
+        URL_ESCAPE_ASCII_URI_COMPONENT | URL_ESCAPE_SEGMENT_ONLY,
+    };
+
+    for (UINT i = 0; i < ARRAYSIZE(uri_flags); ++i)
+    {
+        CHAR output[64] = {'!'};
+        DWORD size = ARRAYSIZE(output);
+        HRESULT result = UrlEscapeA("relative/a!%", output, &size, uri_flags[i]);
+
+        ok_hex(result, E_NOTIMPL);
+        ok_long(size, ARRAYSIZE(output));
+        ok(output[0] == '!', "flags %#lx: failed call touched the output\n", uri_flags[i]);
+    }
 }

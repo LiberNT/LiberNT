@@ -3406,6 +3406,12 @@ static BOOL url_needs_escape(WCHAR ch, DWORD flags, DWORD int_flags)
     if (flags & URL_ESCAPE_SPACES_ONLY)
         return ch == ' ';
 
+#ifdef __REACTOS__
+    if ((flags & URL_ESCAPE_ASCII_URI_COMPONENT) && ch < 0x80 && ch != '/')
+        return !((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+                 (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~');
+#endif
+
     if ((flags & URL_ESCAPE_PERCENT) && (ch == '%'))
         return TRUE;
 
@@ -3458,7 +3464,11 @@ HRESULT WINAPI UrlEscapeA(const char *url, char *escaped, DWORD *escaped_len, DW
     if (!RtlCreateUnicodeStringFromAsciiz(&urlW, url))
         return E_INVALIDARG;
 
+#ifdef __REACTOS__
+    if (flags & (URL_ESCAPE_AS_UTF8 | URL_ESCAPE_ASCII_URI_COMPONENT))
+#else
     if (flags & URL_ESCAPE_AS_UTF8)
+#endif
     {
         RtlFreeUnicodeString(&urlW);
         return E_NOTIMPL;
@@ -3500,6 +3510,11 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
     const WCHAR *src;
     INT i, len;
     HRESULT hr;
+#ifdef __REACTOS__
+    const WCHAR *uri_path = url;
+    const BOOL escape_uri = (flags & (URL_ESCAPE_SPACES_ONLY | URL_ESCAPE_ASCII_URI_COMPONENT)) ==
+                           URL_ESCAPE_ASCII_URI_COMPONENT;
+#endif
 
     TRACE("%p, %s, %p, %p, %#lx\n", url, wine_dbgstr_w(url), escaped, escaped_len, flags);
 
@@ -3507,7 +3522,11 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         return E_INVALIDARG;
 
     if (flags & ~(URL_ESCAPE_SPACES_ONLY | URL_ESCAPE_SEGMENT_ONLY | URL_DONT_ESCAPE_EXTRA_INFO |
-            URL_ESCAPE_PERCENT | URL_ESCAPE_AS_UTF8))
+            URL_ESCAPE_PERCENT | URL_ESCAPE_AS_UTF8
+#ifdef __REACTOS__
+            | URL_ESCAPE_ASCII_URI_COMPONENT
+#endif
+            ))
     {
         FIXME("Unimplemented flags: %08lx\n", flags);
     }
@@ -3561,6 +3580,16 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
                 int_flags |= WINE_URL_ESCAPE_SLASH;
             break;
         }
+#ifdef __REACTOS__
+        if (escape_uri && parsed_url.nScheme != URL_SCHEME_INVALID)
+        {
+            const BOOL backslash = !!(int_flags & WINE_URL_BASH_AS_SLASH);
+
+            uri_path = parsed_url.pszSuffix;
+            if (wcsspn(uri_path, backslash ? L"/\\" : L"/") >= 2)
+                uri_path += 2 + wcscspn(uri_path + 2, backslash ? L"/\\?#" : L"/?#");
+        }
+#endif
     }
 
     for (src = url; *src; )
@@ -3598,6 +3627,29 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         }
         if (len == 0)
         {
+#ifdef __REACTOS__
+            if (escape_uri && !stop_escaping && cur == '#' &&
+                (int_flags & (WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION)) ==
+                (WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION))
+            {
+                const WCHAR *query = wcschr(src + 1, '?');
+
+                if (query)
+                {
+                    DWORD fragment_len = query - src;
+                    DWORD query_len = wcslen(query);
+
+                    if (needed + fragment_len + query_len < *escaped_len)
+                    {
+                        memcpy(dst, query, query_len * sizeof(WCHAR));
+                        memcpy(dst + query_len, src, fragment_len * sizeof(WCHAR));
+                        dst += fragment_len + query_len;
+                    }
+                    needed += fragment_len + query_len;
+                    break;
+                }
+            }
+#endif
             if (cur == '#' && (int_flags & WINE_URL_STOP_ON_HASH))
                 stop_escaping = TRUE;
 
@@ -3606,7 +3658,11 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
 
             if (cur == '\\' && (int_flags & WINE_URL_BASH_AS_SLASH) && !stop_escaping) cur = '/';
 
-            if (url_needs_escape(cur, flags, int_flags) && !stop_escaping)
+            if (url_needs_escape(cur, flags, int_flags) && !stop_escaping
+#ifdef __REACTOS__
+                && src >= uri_path
+#endif
+                )
             {
                 if (flags & URL_ESCAPE_AS_UTF8)
                 {
