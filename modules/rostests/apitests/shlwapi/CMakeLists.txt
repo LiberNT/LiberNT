@@ -19,6 +19,7 @@ list(APPEND SOURCE
     PathFileExistsDefExtAndAttributesW.c
     PathIsPrefixW.c
     PathFindOnPath.c
+    PathGetDriveNumberA.c
     PathParseIconLocationA.c
     PathIsUNC.c
     PathIsFileSpecW.c
