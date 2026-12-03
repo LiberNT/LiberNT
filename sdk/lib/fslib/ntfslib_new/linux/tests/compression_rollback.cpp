@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 #include <ntfs_linux.h>
 
 static ULONG RecordNumber;
@@ -124,7 +125,8 @@ static NtfsDirectoryEntry PayloadIndexEntry(PNtfsVolume Volume)
 
 int main(int argc, char **argv)
 {
-    Check(argc == 3, "expected an image and a recovery mode");
+    Check(argc == 4, "expected an image, recovery mode and operation");
+    const bool Rewrite = !std::strcmp(argv[3], "rewrite");
     FailRecovery = !std::strcmp(argv[2], "uncertain");
     PNtfsFileRecord File;
     PNtfsVolume Volume = Open(&File, argv[1]);
@@ -134,7 +136,19 @@ int main(int argc, char **argv)
     const NtfsDirectoryEntry Initial = PayloadIndexEntry(Volume);
     RecordNumber = NtfsFileRecordGetHeader(File)->MFTRecordNumber;
     Inject = true;
-    NTSTATUS Status = NtfsFileRecordSetCompression(File, nullptr, !OriginallyCompressed);
+    NTSTATUS Status;
+    if (Rewrite)
+    {
+        Check(OriginallyCompressed, "rewrite requires a compressed fixture");
+        std::vector<UCHAR> Block(128 * 1024, 'y');
+        ULONG Length = Block.size();
+        LARGE_INTEGER Offset = {};
+        Status = NtfsFileRecordWriteFileData(File, TypeData, nullptr, Block.data(), &Length, &Offset);
+    }
+    else
+    {
+        Status = NtfsFileRecordSetCompression(File, nullptr, !OriginallyCompressed);
+    }
     Inject = false;
     Close(Volume, File);
 
@@ -146,7 +160,7 @@ int main(int argc, char **argv)
     CheckAllocatedExtents(Volume, File);
     if (FailRecovery)
     {
-        Check(Compressed != OriginallyCompressed, "failed recovery leaves the published mapping");
+        Check(Compressed == (Rewrite || !OriginallyCompressed), "failed recovery leaves the published mapping");
         LONGLONG Size = Compressed ? Attr->NonResident.CompressedDataSize : Attr->NonResident.AllocatedSize;
         Check(Size > 0 && !(Size % 4096) && FreeClusters(Volume) == Before - Size / 4096,
               "keep every newly referenced cluster allocated");
