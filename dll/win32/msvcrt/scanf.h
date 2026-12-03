@@ -313,6 +313,20 @@ _FUNCTION_ {
 		case 'j':
 		    I64_prefix = 1;
 		    break;
+		case 't':
+		    switch (*(format + 1)) {
+		    case 'd':
+		    case 'i':
+		    case 'o':
+		    case 'u':
+		    case 'x':
+		    case 'X':
+			if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+			break;
+		    default:
+			prefix_finished = 1;
+		    }
+		    break;
 		case 'w': w_prefix = 1; break;
 		case 'L': L_prefix = 1; break;
 		case 'I':
