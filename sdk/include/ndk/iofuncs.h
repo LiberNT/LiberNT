@@ -133,6 +133,28 @@ IoPnPDeliverServicePowerNotification(
     _In_ ULONG PowerNotificationData,
     _In_ BOOLEAN Synchronous
 );
+
+NTKERNELAPI
+USHORT
+NTAPI
+IoSizeofGenericIrpExtension(VOID);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoGetGenericIrpExtension(
+    _In_ PIRP Irp,
+    _Out_writes_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize);
+
+NTKERNELAPI
+NTSTATUS
+NTAPI
+IoSetGenericIrpExtension(
+    _Inout_ PIRP Irp,
+    _In_reads_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize,
+    _In_ BOOLEAN OverwriteIfPresent);
 #endif
 
 //

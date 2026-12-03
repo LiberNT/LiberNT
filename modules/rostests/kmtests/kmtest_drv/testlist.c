@@ -102,6 +102,7 @@ KMT_TESTFUNC Test_ExLookaside;
 KMT_TESTFUNC Test_ExPoolExtra;
 KMT_TESTFUNC Test_ExProbeForWrite;
 KMT_TESTFUNC Test_ExAutoExpandPushLock;
+KMT_TESTFUNC Test_IoGenericIrpExtension;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -664,6 +665,7 @@ const KMT_TEST TestList[] =
     { "ExPoolExtra",                        Test_ExPoolExtra },
     { "ExProbeForWrite",                    Test_ExProbeForWrite },
     { "ExAutoExpandPushLock",          Test_ExAutoExpandPushLock },
+    { "IoGenericIrpExtension",         Test_IoGenericIrpExtension },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },

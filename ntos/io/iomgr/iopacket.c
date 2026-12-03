@@ -658,6 +658,64 @@ IoRetrievePriorityInfo(
     return STATUS_SUCCESS;
 }
 
+USHORT
+NTAPI
+IoSizeofGenericIrpExtension(VOID)
+{
+    return sizeof(((PIOP_IRP_EXTENSION)NULL)->GenericExtension);
+}
+
+NTSTATUS
+NTAPI
+IoGetGenericIrpExtension(
+    _In_ PIRP Irp,
+    _Out_writes_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize)
+{
+    PIOP_IRP_EXTENSION Extension;
+
+    ASSERT(Irp != NULL);
+
+    if (GenericExtensionDataSize > IoSizeofGenericIrpExtension())
+        return STATUS_INVALID_PARAMETER;
+
+    Extension = IopGetIrpExtension(Irp, FALSE);
+    if (Extension == NULL || !(Extension->TypesAllocated & IOP_IRP_EXTENSION_GENERIC))
+        return STATUS_NOT_FOUND;
+
+    RtlCopyMemory(GenericExtensionData, Extension->GenericExtension, GenericExtensionDataSize);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoSetGenericIrpExtension(
+    _Inout_ PIRP Irp,
+    _In_reads_bytes_(GenericExtensionDataSize) PUCHAR GenericExtensionData,
+    _In_ USHORT GenericExtensionDataSize,
+    _In_ BOOLEAN OverwriteIfPresent)
+{
+    PIOP_IRP_EXTENSION Extension;
+
+    ASSERT(Irp != NULL);
+
+    if (GenericExtensionDataSize > IoSizeofGenericIrpExtension())
+        return STATUS_INVALID_PARAMETER;
+
+    Extension = IopGetIrpExtension(Irp, FALSE);
+    if (!OverwriteIfPresent && Extension != NULL && (Extension->TypesAllocated & IOP_IRP_EXTENSION_GENERIC))
+        return STATUS_ALREADY_COMMITTED;
+
+    /* FIXME: Windows keeps a generic extension inline in the packet, so its absence of an extension never fails */
+    Extension = IopGetIrpExtension(Irp, TRUE);
+    if (Extension == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlCopyMemory(Extension->GenericExtension, GenericExtensionData, GenericExtensionDataSize);
+    Extension->TypesAllocated |= IOP_IRP_EXTENSION_GENERIC;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 IoGetActivityIdIrp(

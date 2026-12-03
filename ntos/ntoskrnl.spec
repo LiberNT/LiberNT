@@ -2411,7 +2411,7 @@
 @ stdcall -arch=win64 IoGetDriverProxyFeatures(ptr ptr)
 @ stdcall -arch=win64 IoGetFsTrackOffsetState(ptr ptr ptr)
 @ stdcall IoGetFsZeroingOffset(ptr ptr)
-@ stub -arch=win64 IoGetGenericIrpExtension
+@ stdcall -arch=win64 IoGetGenericIrpExtension(ptr ptr long)
 @ stdcall -arch=win64 IoGetInitiatorProcess(ptr)
 @ stdcall IoGetIoAttributionHandle(ptr ptr)
 @ stdcall IoGetIommuInterface(long ptr)
@@ -2475,7 +2475,7 @@
 @ stdcall -arch=win64 IoSetFsTrackOffsetState(ptr ptr int64)
 @ stdcall IoSetFsZeroingOffset(ptr long)
 @ stdcall IoSetFsZeroingOffsetRequired(ptr)
-@ stub -arch=win64 IoSetGenericIrpExtension
+@ stdcall -arch=win64 IoSetGenericIrpExtension(ptr ptr long long)
 @ stdcall -arch=win64 IoSetIoAttributionIrp(ptr ptr long)
 @ stub -arch=win64 IoSetIoCompletionEx
 @ stub -arch=win64 IoSetIoCompletionEx3
@@ -2487,7 +2487,7 @@
 @ stdcall -arch=win64 IoSetShadowFileInformation(ptr ptr ptr)
 @ stdcall -arch=win64 IoSetShareAccessEx(long long ptr ptr ptr)
 @ stdcall -arch=win64 IoSizeOfIrpEx(ptr long)
-@ stub -arch=win64 IoSizeofGenericIrpExtension
+@ stdcall -arch=win64 IoSizeofGenericIrpExtension()
 @ stdcall IoSizeofWorkItem()
 @ stub -arch=win64 IoSteerInterrupt
 @ stub -arch=win64 IoTestDependency
