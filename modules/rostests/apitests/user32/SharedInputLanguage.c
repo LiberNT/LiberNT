@@ -250,6 +250,7 @@ enum LayoutModifiers
     LayoutAltGr = 2,
     LayoutCapsLock = 4,
     LayoutCtrl = 8,
+    LayoutRightAlt = 16,
 };
 
 struct LayoutKey
@@ -291,6 +292,10 @@ static const struct LayoutKey enhancedUkrainianKeys[] =
     {0x29, VK_OEM_3, LayoutShift | LayoutCapsLock, 0x20b4},
     {0x16, 'U', LayoutAltGr | LayoutCapsLock, 0x0491},
     {0x16, 'U', LayoutShift | LayoutAltGr | LayoutCapsLock, 0x0490},
+    {0x16, 'U', LayoutRightAlt, 0x0433},
+    {0x16, 'U', LayoutRightAlt | LayoutCapsLock, 0x0413},
+    {0x1e, 'A', LayoutRightAlt | LayoutCapsLock, 0x0424},
+    {0x21, 'F', LayoutRightAlt | LayoutCapsLock, 0x0410},
     {0x0c, VK_OEM_MINUS, LayoutCtrl, 0},
     {0x1b, VK_OEM_6, LayoutCtrl, 0},
     {0x27, VK_OEM_1, LayoutCtrl, 0},
@@ -310,7 +315,7 @@ static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey
         state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
     if (key->modifiers & (LayoutCtrl | LayoutAltGr))
         state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
-    if (key->modifiers & LayoutAltGr)
+    if (key->modifiers & (LayoutAltGr | LayoutRightAlt))
         state[VK_MENU] = state[VK_RMENU] = 0x80;
     if (key->modifiers & LayoutCapsLock)
         state[VK_CAPITAL] = 1;

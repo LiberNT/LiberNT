@@ -30,6 +30,12 @@
 #define KNUMS     KBDNUMPAD|KBDSPECIAL /* Special + number pad */
 #define KMEXT     KBDEXT|KBDMULTIVK    /* Multi + ext */
 
+#ifdef KBDUR_ENHANCED
+#define KBDUR_CAPS (CAPLOK | CAPLOKALTGR)
+#else
+#define KBDUR_CAPS CAPLOK
+#endif
+
 ROSDATA USHORT scancode_to_vk[] = {
   /* Numbers Row */
   /* - 00 - */
@@ -184,42 +190,42 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { VK_OEM_PLUS, 0, {'=', '+'} },
 
   /* First letter row */
-  { 'Q',         CAPLOK,   {0x439, 0x419} },
-  { 'W',         CAPLOK,   {0x446, 0x426} },
-  { 'E',         CAPLOK,   {0x443, 0x423} },
-  { 'R',         CAPLOK,   {0x43a, 0x41a} },
-  { 'T',         CAPLOK,   {0x435, 0x415} },
-  { 'Y',         CAPLOK,   {0x43d, 0x41d} },
-  { 'U',         CAPLOK,   {0x433, 0x413} },
-  { 'I',         CAPLOK,   {0x448, 0x428} },
-  { 'O',         CAPLOK,   {0x449, 0x429} },
-  { 'P',         CAPLOK,   {0x437, 0x417} },
-  { VK_OEM_4,    CAPLOK,   {0x445, 0x425} },
-  { VK_OEM_6,    CAPLOK,   {0x457, 0x407} },
+  { 'Q',         KBDUR_CAPS,   {0x439, 0x419} },
+  { 'W',         KBDUR_CAPS,   {0x446, 0x426} },
+  { 'E',         KBDUR_CAPS,   {0x443, 0x423} },
+  { 'R',         KBDUR_CAPS,   {0x43a, 0x41a} },
+  { 'T',         KBDUR_CAPS,   {0x435, 0x415} },
+  { 'Y',         KBDUR_CAPS,   {0x43d, 0x41d} },
+  { 'U',         KBDUR_CAPS,   {0x433, 0x413} },
+  { 'I',         KBDUR_CAPS,   {0x448, 0x428} },
+  { 'O',         KBDUR_CAPS,   {0x449, 0x429} },
+  { 'P',         KBDUR_CAPS,   {0x437, 0x417} },
+  { VK_OEM_4,    KBDUR_CAPS,   {0x445, 0x425} },
+  { VK_OEM_6,    KBDUR_CAPS,   {0x457, 0x407} },
 
   /* Second letter row */
-  { 'A',         CAPLOK,   {0x444, 0x424} },
-  { 'S',         CAPLOK,   {0x456, 0x406} },
-  { 'D',         CAPLOK,   {0x432, 0x412} },
-  { 'F',         CAPLOK,   {0x430, 0x410} },
-  { 'G',         CAPLOK,   {0x43f, 0x41f} },
-  { 'H',         CAPLOK,   {0x440, 0x420} },
-  { 'J',         CAPLOK,   {0x43e, 0x41e} },
-  { 'K',         CAPLOK,   {0x43b, 0x41b} },
-  { 'L',         CAPLOK,   {0x434, 0x414} },
-  { VK_OEM_1,    CAPLOK,   {0x436, 0x416} },
-  { VK_OEM_7,    CAPLOK,   {0x454, 0x404} },
+  { 'A',         KBDUR_CAPS,   {0x444, 0x424} },
+  { 'S',         KBDUR_CAPS,   {0x456, 0x406} },
+  { 'D',         KBDUR_CAPS,   {0x432, 0x412} },
+  { 'F',         KBDUR_CAPS,   {0x430, 0x410} },
+  { 'G',         KBDUR_CAPS,   {0x43f, 0x41f} },
+  { 'H',         KBDUR_CAPS,   {0x440, 0x420} },
+  { 'J',         KBDUR_CAPS,   {0x43e, 0x41e} },
+  { 'K',         KBDUR_CAPS,   {0x43b, 0x41b} },
+  { 'L',         KBDUR_CAPS,   {0x434, 0x414} },
+  { VK_OEM_1,    KBDUR_CAPS,   {0x436, 0x416} },
+  { VK_OEM_7,    KBDUR_CAPS,   {0x454, 0x404} },
 
   /* Third letter row */
-  { 'Z',         CAPLOK,   {0x44f, 0x42f} },
-  { 'X',         CAPLOK,   {0x447, 0x427} },
-  { 'C',         CAPLOK,   {0x441, 0x421} },
-  { 'V',         CAPLOK,   {0x43c, 0x41c} },
-  { 'B',         CAPLOK,   {0x438, 0x418} },
-  { 'N',         CAPLOK,   {0x442, 0x422} },
-  { 'M',         CAPLOK,   {0x44c, 0x42c} },
-  { VK_OEM_COMMA,CAPLOK,   {0x431, 0x411} },
-  { VK_OEM_PERIOD,CAPLOK,  {0x44e, 0x42e} },
+  { 'Z',         KBDUR_CAPS,   {0x44f, 0x42f} },
+  { 'X',         KBDUR_CAPS,   {0x447, 0x427} },
+  { 'C',         KBDUR_CAPS,   {0x441, 0x421} },
+  { 'V',         KBDUR_CAPS,   {0x43c, 0x41c} },
+  { 'B',         KBDUR_CAPS,   {0x438, 0x418} },
+  { 'N',         KBDUR_CAPS,   {0x442, 0x422} },
+  { 'M',         KBDUR_CAPS,   {0x44c, 0x42c} },
+  { VK_OEM_COMMA,KBDUR_CAPS,   {0x431, 0x411} },
+  { VK_OEM_PERIOD,KBDUR_CAPS,  {0x44e, 0x42e} },
   { VK_OEM_2,	0,    {'.', ','} },
 
   /* Specials */
