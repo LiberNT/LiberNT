@@ -148,6 +148,9 @@ typedef struct _MULTIPLEX_STORE
     LONG Ref;
     IPropertyStore **Stores;
     DWORD Count;
+    IDelayedPropertyStoreFactory *Factory;
+    DWORD *StoreIds;
+    GETPROPERTYSTOREFLAGS Flags;
 } MULTIPLEX_STORE;
 
 static inline MULTIPLEX_STORE *impl_from_IPropertyStore(IPropertyStore *iface)
@@ -191,11 +194,43 @@ static ULONG WINAPI Multiplex_Release(IPropertyStore *iface)
     if (!Ref)
     {
         for (Index = 0; Index < This->Count; Index++)
-            IPropertyStore_Release(This->Stores[Index]);
+        {
+            if (This->Stores[Index])
+                IPropertyStore_Release(This->Stores[Index]);
+        }
+        if (This->Factory)
+            IDelayedPropertyStoreFactory_Release(This->Factory);
+        free(This->StoreIds);
         free(This->Stores);
         free(This);
     }
     return Ref;
+}
+
+static HRESULT LoadStore(MULTIPLEX_STORE *This, DWORD Index)
+{
+    HRESULT hr;
+
+    if (This->Stores[Index] || !This->Factory)
+        return S_OK;
+    hr = IDelayedPropertyStoreFactory_GetDelayedPropertyStore(This->Factory, This->Flags, This->StoreIds[Index],
+                                                              &IID_IPropertyStore, (void **)&This->Stores[Index]);
+    if (FAILED(hr))
+        This->Stores[Index] = NULL;
+    return hr;
+}
+
+static HRESULT LoadStores(MULTIPLEX_STORE *This)
+{
+    HRESULT hr, Result = S_OK;
+    DWORD Index;
+
+    for (Index = 0; Index < This->Count; Index++)
+    {
+        if (FAILED(hr = LoadStore(This, Index)) && SUCCEEDED(Result))
+            Result = hr;
+    }
+    return Result;
 }
 
 /* Walks the keys of all stores once each; stops at Wanted and returns it when found */
@@ -207,7 +242,7 @@ static HRESULT VisitKeys(MULTIPLEX_STORE *This, DWORD Wanted, DWORD *Count, PROP
 
     for (Store = 0; Store < This->Count && SUCCEEDED(hr); Store++)
     {
-        if (FAILED(IPropertyStore_GetCount(This->Stores[Store], &Keys)))
+        if (!This->Stores[Store] || FAILED(IPropertyStore_GetCount(This->Stores[Store], &Keys)))
             continue;
         for (Index = 0; Index < Keys; Index++)
         {
@@ -242,15 +277,25 @@ static HRESULT VisitKeys(MULTIPLEX_STORE *This, DWORD Wanted, DWORD *Count, PROP
 
 static HRESULT WINAPI Multiplex_GetCount(IPropertyStore *iface, DWORD *Count)
 {
+    MULTIPLEX_STORE *This = impl_from_IPropertyStore(iface);
+    HRESULT hr;
+
     *Count = 0;
-    return VisitKeys(impl_from_IPropertyStore(iface), MAXDWORD, Count, NULL);
+    if (FAILED(hr = LoadStores(This)))
+        return hr;
+    return VisitKeys(This, MAXDWORD, Count, NULL);
 }
 
 static HRESULT WINAPI Multiplex_GetAt(IPropertyStore *iface, DWORD Index, PROPERTYKEY *Key)
 {
+    MULTIPLEX_STORE *This = impl_from_IPropertyStore(iface);
+    HRESULT hr;
+
+    if (FAILED(hr = LoadStores(This)))
+        return hr;
     if (Index == MAXDWORD)
         return E_FAIL;
-    return VisitKeys(impl_from_IPropertyStore(iface), Index, NULL, Key);
+    return VisitKeys(This, Index, NULL, Key);
 }
 
 static HRESULT WINAPI Multiplex_GetValue(IPropertyStore *iface, REFPROPERTYKEY Key, PROPVARIANT *Value)
@@ -261,6 +306,8 @@ static HRESULT WINAPI Multiplex_GetValue(IPropertyStore *iface, REFPROPERTYKEY K
     PropVariantInit(Value);
     for (Store = 0; Store < This->Count; Store++)
     {
+        if (FAILED(LoadStore(This, Store)) || !This->Stores[Store])
+            continue;
         if (SUCCEEDED(IPropertyStore_GetValue(This->Stores[Store], Key, Value)) && Value->vt != VT_EMPTY)
             return S_OK;
         PropVariantClear(Value);
@@ -347,6 +394,360 @@ HRESULT WINAPI PSCreateMultiplexPropertyStore(IUnknown **Stores, DWORD Count, RE
             This->Count++;
     }
     if (SUCCEEDED(hr))
+        hr = IPropertyStore_QueryInterface(&This->IPropertyStore_iface, riid, ppv);
+    IPropertyStore_Release(&This->IPropertyStore_iface);
+    return hr;
+}
+
+HRESULT WINAPI PSCreateDelayedMultiplexPropertyStore(GETPROPERTYSTOREFLAGS Flags, IDelayedPropertyStoreFactory *Factory,
+                                                     const DWORD *StoreIds, DWORD Count, REFIID riid, void **ppv)
+{
+    MULTIPLEX_STORE *This;
+    HRESULT hr;
+
+    *ppv = NULL;
+    if (!Factory || (Count && !StoreIds))
+        return E_POINTER;
+    if (!(This = calloc(1, sizeof(*This))) ||
+        (Count && (!(This->Stores = calloc(Count, sizeof(*This->Stores))) ||
+                   !(This->StoreIds = malloc(Count * sizeof(*This->StoreIds))))))
+    {
+        if (This)
+        {
+            free(This->Stores);
+            free(This);
+        }
+        return E_OUTOFMEMORY;
+    }
+    This->IPropertyStore_iface.lpVtbl = &MultiplexVtbl;
+    This->IPropertyStoreCapabilities_iface.lpVtbl = &MultiplexCapsVtbl;
+    This->Ref = 1;
+    This->Count = Count;
+    if (Count)
+        memcpy(This->StoreIds, StoreIds, Count * sizeof(*StoreIds));
+    This->Flags = Flags;
+    This->Factory = Factory;
+    IDelayedPropertyStoreFactory_AddRef(Factory);
+    hr = IPropertyStore_QueryInterface(&This->IPropertyStore_iface, riid, ppv);
+    IPropertyStore_Release(&This->IPropertyStore_iface);
+    return hr;
+}
+
+typedef struct _CACHED_VALUE
+{
+    PROPERTYKEY Key;
+    PROPVARIANT Value;
+    BOOL Dirty;
+} CACHED_VALUE;
+
+typedef struct _SET_STORE
+{
+    IPropertyStore IPropertyStore_iface;
+    IPropertyStoreCapabilities IPropertyStoreCapabilities_iface;
+    LONG Ref;
+    IPropertySetStorage *Storage;
+    DWORD Mode;
+    CACHED_VALUE *Values;
+    DWORD Count;
+} SET_STORE;
+
+static inline SET_STORE *set_store_from_IPropertyStore(IPropertyStore *iface)
+{
+    return CONTAINING_RECORD(iface, SET_STORE, IPropertyStore_iface);
+}
+
+static inline SET_STORE *set_store_from_IPropertyStoreCapabilities(IPropertyStoreCapabilities *iface)
+{
+    return CONTAINING_RECORD(iface, SET_STORE, IPropertyStoreCapabilities_iface);
+}
+
+static BOOL SetStoreWritable(SET_STORE *This)
+{
+    return (This->Mode & (STGM_WRITE | STGM_READWRITE)) != 0;
+}
+
+static CACHED_VALUE *FindCachedValue(SET_STORE *This, REFPROPERTYKEY Key)
+{
+    DWORD Index;
+
+    for (Index = 0; Index < This->Count; Index++)
+    {
+        if (IsEqualPropertyKey(This->Values[Index].Key, *Key))
+            return &This->Values[Index];
+    }
+    return NULL;
+}
+
+static HRESULT AppendCachedValue(SET_STORE *This, REFPROPERTYKEY Key, REFPROPVARIANT Value, BOOL Dirty)
+{
+    CACHED_VALUE *Grown;
+    HRESULT hr;
+
+    if (!(Grown = realloc(This->Values, (This->Count + 1) * sizeof(*Grown))))
+        return E_OUTOFMEMORY;
+    This->Values = Grown;
+    Grown += This->Count;
+    PropVariantInit(&Grown->Value);
+    if (FAILED(hr = PropVariantCopy(&Grown->Value, Value)))
+        return hr;
+    Grown->Key = *Key;
+    Grown->Dirty = Dirty;
+    This->Count++;
+    return S_OK;
+}
+
+static HRESULT LoadPropertySet(SET_STORE *This, const FMTID *Fmtid)
+{
+    IPropertyStorage *Storage;
+    IEnumSTATPROPSTG *Enum;
+    STATPROPSTG Stat;
+    PROPSPEC Spec;
+    PROPVARIANT Value;
+    PROPERTYKEY Key;
+    HRESULT hr;
+
+    if (FAILED(hr = IPropertySetStorage_Open(This->Storage, Fmtid, STGM_READ | STGM_SHARE_EXCLUSIVE, &Storage)))
+        return hr;
+    if (SUCCEEDED(hr = IPropertyStorage_Enum(Storage, &Enum)))
+    {
+        while (SUCCEEDED(hr) && IEnumSTATPROPSTG_Next(Enum, 1, &Stat, NULL) == S_OK)
+        {
+            CoTaskMemFree(Stat.lpwstrName);
+            Spec.ulKind = PRSPEC_PROPID;
+            Spec.propid = Stat.propid;
+            PropVariantInit(&Value);
+            if (SUCCEEDED(hr = IPropertyStorage_ReadMultiple(Storage, 1, &Spec, &Value)))
+            {
+                Key.fmtid = *Fmtid;
+                Key.pid = Stat.propid;
+                hr = AppendCachedValue(This, &Key, &Value, FALSE);
+            }
+            PropVariantClear(&Value);
+        }
+        IEnumSTATPROPSTG_Release(Enum);
+    }
+    IPropertyStorage_Release(Storage);
+    return hr;
+}
+
+static HRESULT LoadPropertySets(SET_STORE *This)
+{
+    IEnumSTATPROPSETSTG *Enum;
+    STATPROPSETSTG Stat;
+    HRESULT hr;
+
+    if (FAILED(hr = IPropertySetStorage_Enum(This->Storage, &Enum)))
+        return hr;
+    while (SUCCEEDED(hr) && IEnumSTATPROPSETSTG_Next(Enum, 1, &Stat, NULL) == S_OK)
+        hr = LoadPropertySet(This, &Stat.fmtid);
+    IEnumSTATPROPSETSTG_Release(Enum);
+    return hr;
+}
+
+static HRESULT WINAPI SetStore_QueryInterface(IPropertyStore *iface, REFIID riid, void **ppv)
+{
+    SET_STORE *This = set_store_from_IPropertyStore(iface);
+
+    if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IPropertyStore))
+        *ppv = &This->IPropertyStore_iface;
+    else if (IsEqualIID(riid, &IID_IPropertyStoreCapabilities))
+        *ppv = &This->IPropertyStoreCapabilities_iface;
+    else
+    {
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+    IUnknown_AddRef((IUnknown *)*ppv);
+    return S_OK;
+}
+
+static ULONG WINAPI SetStore_AddRef(IPropertyStore *iface)
+{
+    return InterlockedIncrement(&set_store_from_IPropertyStore(iface)->Ref);
+}
+
+static ULONG WINAPI SetStore_Release(IPropertyStore *iface)
+{
+    SET_STORE *This = set_store_from_IPropertyStore(iface);
+    ULONG Ref = InterlockedDecrement(&This->Ref);
+    DWORD Index;
+
+    if (!Ref)
+    {
+        for (Index = 0; Index < This->Count; Index++)
+            PropVariantClear(&This->Values[Index].Value);
+        free(This->Values);
+        IPropertySetStorage_Release(This->Storage);
+        free(This);
+    }
+    return Ref;
+}
+
+static HRESULT WINAPI SetStore_GetCount(IPropertyStore *iface, DWORD *Count)
+{
+    *Count = set_store_from_IPropertyStore(iface)->Count;
+    return S_OK;
+}
+
+static HRESULT WINAPI SetStore_GetAt(IPropertyStore *iface, DWORD Index, PROPERTYKEY *Key)
+{
+    SET_STORE *This = set_store_from_IPropertyStore(iface);
+
+    if (Index >= This->Count)
+        return E_INVALIDARG;
+    *Key = This->Values[Index].Key;
+    return S_OK;
+}
+
+static HRESULT WINAPI SetStore_GetValue(IPropertyStore *iface, REFPROPERTYKEY Key, PROPVARIANT *Value)
+{
+    SET_STORE *This = set_store_from_IPropertyStore(iface);
+    CACHED_VALUE *Cached = FindCachedValue(This, Key);
+
+    PropVariantInit(Value);
+    if (Cached)
+        return PropVariantCopy(Value, &Cached->Value);
+    AppendCachedValue(This, Key, Value, FALSE);
+    return S_OK;
+}
+
+static HRESULT WINAPI SetStore_SetValue(IPropertyStore *iface, REFPROPERTYKEY Key, REFPROPVARIANT Value)
+{
+    SET_STORE *This = set_store_from_IPropertyStore(iface);
+    CACHED_VALUE *Cached;
+    PROPVARIANT Copy;
+    HRESULT hr;
+
+    if (!SetStoreWritable(This))
+        return STG_E_ACCESSDENIED;
+    if (!(Cached = FindCachedValue(This, Key)))
+        return AppendCachedValue(This, Key, Value, TRUE);
+    PropVariantInit(&Copy);
+    if (FAILED(hr = PropVariantCopy(&Copy, Value)))
+        return hr;
+    PropVariantClear(&Cached->Value);
+    Cached->Value = Copy;
+    Cached->Dirty = TRUE;
+    return S_OK;
+}
+
+static HRESULT CommitPropertySet(SET_STORE *This, const FMTID *Fmtid)
+{
+    IPropertyStorage *Storage;
+    PROPSPEC Spec;
+    DWORD Index;
+    HRESULT hr;
+
+    hr = IPropertySetStorage_Open(This->Storage, Fmtid, STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &Storage);
+    if (hr == STG_E_FILENOTFOUND)
+        hr = IPropertySetStorage_Create(This->Storage, Fmtid, NULL, PROPSETFLAG_DEFAULT,
+                                        STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, &Storage);
+    if (FAILED(hr))
+        return hr;
+    for (Index = 0; Index < This->Count && SUCCEEDED(hr); Index++)
+    {
+        if (!This->Values[Index].Dirty || !IsEqualGUID(&This->Values[Index].Key.fmtid, Fmtid))
+            continue;
+        Spec.ulKind = PRSPEC_PROPID;
+        Spec.propid = This->Values[Index].Key.pid;
+        if (This->Values[Index].Value.vt == VT_EMPTY)
+            hr = IPropertyStorage_DeleteMultiple(Storage, 1, &Spec);
+        else
+            hr = IPropertyStorage_WriteMultiple(Storage, 1, &Spec, &This->Values[Index].Value, PID_FIRST_USABLE);
+    }
+    if (SUCCEEDED(hr))
+        hr = IPropertyStorage_Commit(Storage, STGC_DEFAULT);
+    IPropertyStorage_Release(Storage);
+    return hr;
+}
+
+static HRESULT WINAPI SetStore_Commit(IPropertyStore *iface)
+{
+    SET_STORE *This = set_store_from_IPropertyStore(iface);
+    DWORD Index, Previous;
+    HRESULT hr = S_OK;
+
+    if (!SetStoreWritable(This))
+        return STG_E_ACCESSDENIED;
+    for (Index = 0; Index < This->Count && SUCCEEDED(hr); Index++)
+    {
+        if (!This->Values[Index].Dirty)
+            continue;
+        for (Previous = 0; Previous < Index; Previous++)
+        {
+            if (This->Values[Previous].Dirty &&
+                IsEqualGUID(&This->Values[Previous].Key.fmtid, &This->Values[Index].Key.fmtid))
+                break;
+        }
+        if (Previous == Index)
+            hr = CommitPropertySet(This, &This->Values[Index].Key.fmtid);
+    }
+    if (SUCCEEDED(hr))
+    {
+        for (Index = 0; Index < This->Count; Index++)
+            This->Values[Index].Dirty = FALSE;
+    }
+    return hr;
+}
+
+static const IPropertyStoreVtbl SetStoreVtbl =
+{
+    SetStore_QueryInterface,
+    SetStore_AddRef,
+    SetStore_Release,
+    SetStore_GetCount,
+    SetStore_GetAt,
+    SetStore_GetValue,
+    SetStore_SetValue,
+    SetStore_Commit,
+};
+
+static HRESULT WINAPI SetStoreCaps_QueryInterface(IPropertyStoreCapabilities *iface, REFIID riid, void **ppv)
+{
+    return SetStore_QueryInterface(&set_store_from_IPropertyStoreCapabilities(iface)->IPropertyStore_iface, riid, ppv);
+}
+
+static ULONG WINAPI SetStoreCaps_AddRef(IPropertyStoreCapabilities *iface)
+{
+    return SetStore_AddRef(&set_store_from_IPropertyStoreCapabilities(iface)->IPropertyStore_iface);
+}
+
+static ULONG WINAPI SetStoreCaps_Release(IPropertyStoreCapabilities *iface)
+{
+    return SetStore_Release(&set_store_from_IPropertyStoreCapabilities(iface)->IPropertyStore_iface);
+}
+
+static HRESULT WINAPI SetStoreCaps_IsPropertyWritable(IPropertyStoreCapabilities *iface, REFPROPERTYKEY Key)
+{
+    return S_OK;
+}
+
+static const IPropertyStoreCapabilitiesVtbl SetStoreCapsVtbl =
+{
+    SetStoreCaps_QueryInterface,
+    SetStoreCaps_AddRef,
+    SetStoreCaps_Release,
+    SetStoreCaps_IsPropertyWritable,
+};
+
+HRESULT WINAPI PSCreatePropertyStoreFromPropertySetStorage(IPropertySetStorage *Storage, DWORD Mode, REFIID riid,
+                                                           void **ppv)
+{
+    SET_STORE *This;
+    HRESULT hr;
+
+    if (!Storage)
+        return E_POINTER;
+    *ppv = NULL;
+    if (!(This = calloc(1, sizeof(*This))))
+        return E_OUTOFMEMORY;
+    This->IPropertyStore_iface.lpVtbl = &SetStoreVtbl;
+    This->IPropertyStoreCapabilities_iface.lpVtbl = &SetStoreCapsVtbl;
+    This->Ref = 1;
+    This->Storage = Storage;
+    This->Mode = Mode;
+    IPropertySetStorage_AddRef(Storage);
+    if (SUCCEEDED(hr = LoadPropertySets(This)))
         hr = IPropertyStore_QueryInterface(&This->IPropertyStore_iface, riid, ppv);
     IPropertyStore_Release(&This->IPropertyStore_iface);
     return hr;

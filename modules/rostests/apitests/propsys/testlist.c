@@ -8,6 +8,7 @@ extern void func_CanonicalValue(void);
 extern void func_ElementHelpers(void);
 extern void func_PropertyChange(void);
 extern void func_PSPropertyBag(void);
+extern void func_SetStorageStores(void);
 extern void func_StoreHelpers(void);
 extern void func_VectorHelpers(void);
 extern void func_StringVectorBuffer(void);
@@ -20,6 +21,7 @@ const struct test winetest_testlist[] =
     { "ElementHelpers", func_ElementHelpers },
     { "PropertyChange", func_PropertyChange },
     { "PSPropertyBag", func_PSPropertyBag },
+    { "SetStorageStores", func_SetStorageStores },
     { "StoreHelpers", func_StoreHelpers },
     { "VectorHelpers", func_VectorHelpers },
     { "StringVectorBuffer", func_StringVectorBuffer },
