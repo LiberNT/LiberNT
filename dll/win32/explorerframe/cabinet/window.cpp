@@ -3011,7 +3011,6 @@ CCabinetWindow::ShowSortMenu()
     view->Release();
 }
 
-/* View menu order. Ctrl+Shift+1 through Ctrl+Shift+8 select the same entries. */
 static const struct { UINT Text; FOLDERVIEWMODE Mode; int Size; } CabinetViewModes[] =
 {
     { IDS_CAB_VIEW_XLARGE, FVM_ICON, 256 },
