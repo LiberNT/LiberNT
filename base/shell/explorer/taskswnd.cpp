@@ -2047,6 +2047,25 @@ public:
         }
     }
 
+    VOID RefreshTaskButtonLabels()
+    {
+        WCHAR text[255];
+        TBBUTTONINFO info = { sizeof(info) };
+        info.dwMask = TBIF_BYINDEX | TBIF_TEXT;
+        info.pszText = text;
+
+        for (INT i = 0; i < m_TaskItemCount; ++i)
+        {
+            PTASK_ITEM item = &m_TaskItems[i];
+            if (item->Index < 0)
+                continue;
+            text[0] = 0;
+            if (!m_IsGroupingEnabled)
+                GetWndTextFromTaskItem(item, text, _countof(text));
+            m_TaskBar.SetButtonInfo(item->Index, &info);
+        }
+    }
+
     BOOL IsModernTaskbar()
     {
         return m_bMaterial;
@@ -4671,7 +4690,7 @@ public:
             /* Refresh each task item view */
             RefreshWindowList();
             if (bWasGroupingEnabled != m_IsGroupingEnabled)
-                RefreshTaskButtons();
+                RefreshTaskButtonLabels();
             UpdateButtonsSize(FALSE);
         }
 

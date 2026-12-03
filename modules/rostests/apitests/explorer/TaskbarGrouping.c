@@ -1,7 +1,26 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Check Classic taskbar button grouping and labels
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ */
+
 #include <apitest.h>
 #include <windows.h>
 #include <commctrl.h>
 #include <uxtheme.h>
+
+static UINT IconRequests;
+
+static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_GETICON)
+    {
+        ++IconRequests;
+        return (LRESULT)LoadIcon(NULL, IDI_APPLICATION);
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
 
 static BOOL CALLBACK FindTaskToolbar(HWND window, LPARAM parameter)
 {
@@ -27,6 +46,15 @@ static INT ButtonCount(HWND toolbar)
     return count;
 }
 
+static INT LabelLength(HWND toolbar, INT command)
+{
+    DWORD_PTR length;
+
+    if (!SendMessageTimeoutW(toolbar, TB_GETBUTTONTEXTW, command, 0, SMTO_ABORTIFHUNG, 500, &length))
+        return -1;
+    return (INT)length;
+}
+
 static INT WaitForButtonCount(HWND toolbar, INT expected, BOOL settle)
 {
     ULONGLONG start = GetTickCount64();
@@ -49,9 +77,117 @@ static INT WaitForButtonCount(HWND toolbar, INT expected, BOOL settle)
     return count;
 }
 
+static void SetGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, HKEY key, DWORD grouping)
+{
+    DWORD_PTR result;
+    LSTATUS status;
+    LRESULT sent;
+    INT length;
+
+    status = RegSetValueExW(key, L"TaskbarGlomming", 0, REG_DWORD, (const BYTE *)&grouping, sizeof(grouping));
+    ok(status == ERROR_SUCCESS, "setting grouping to %lu failed: %ld\n", grouping, status);
+    if (status != ERROR_SUCCESS)
+        return;
+
+    /* Allow the tray to send messages back to our window while handling the notification. */
+    IconRequests = 0;
+    sent = SendMessageTimeoutW(tray, WM_SETTINGCHANGE, 0, (LPARAM)L"TraySettings", SMTO_ABORTIFHUNG, 4000, &result);
+    ok(sent, "the tray did not process the settings notification for grouping %lu\n", grouping);
+    ok(!IconRequests, "grouping %lu requested the test window's icon %u times\n", grouping, IconRequests);
+    ok(ButtonCount(toolbar) == initial + 1, "grouping %lu changed the single-window button count\n", grouping);
+    length = LabelLength(toolbar, initial);
+    ok(length == (grouping ? 0 : titleLength), "grouping %lu gave label length %d\n", grouping, length);
+}
+
+static void TestLiveGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, DWORD grouping)
+{
+    static const WCHAR explorer[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer";
+    static const WCHAR *const subkeys[] = { NULL, L"Advanced", L"StuckRects2" };
+    /* Explorer saves these preferences together when processing TraySettings. */
+    struct
+    {
+        UINT key;
+        PCWSTR name;
+        DWORD type, size;
+        BYTE data[256];
+        BOOL present;
+    } values[] =
+    {
+        { 0, L"EnableAutotray" }, { 1, L"PreferDateOverWeekday" }, { 1, L"ShowSeconds" },
+        { 1, L"TaskbarGlomming" }, { 1, L"TaskbarSmallIcons" }, { 1, L"TaskbarSd" }, { 2, L"Settings" }
+    };
+    HKEY keys[ARRAYSIZE(subkeys)] = { NULL };
+    DWORD dispositions[ARRAYSIZE(subkeys)] = { 0 };
+    LSTATUS status;
+    UINT i;
+
+    status = RegOpenKeyExW(HKEY_CURRENT_USER, explorer, 0, KEY_READ | KEY_WRITE, &keys[0]);
+    if (status != ERROR_SUCCESS)
+    {
+        skip("could not open Explorer preferences for the live toggle: %ld\n", status);
+        return;
+    }
+    for (i = 1; i < ARRAYSIZE(keys); ++i)
+    {
+        status = RegCreateKeyExW(keys[0], subkeys[i], 0, NULL, 0, KEY_READ | KEY_WRITE, NULL,
+                                 &keys[i], &dispositions[i]);
+        if (status != ERROR_SUCCESS)
+        {
+            skip("could not open preference key %s: %ld\n", wine_dbgstr_w(subkeys[i]), status);
+            goto cleanup;
+        }
+    }
+    for (i = 0; i < ARRAYSIZE(values); ++i)
+    {
+        values[i].size = sizeof(values[i].data);
+        status = RegQueryValueExW(keys[values[i].key], values[i].name, NULL, &values[i].type,
+                                  values[i].data, &values[i].size);
+        if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
+        {
+            skip("could not save preference %s: %ld\n", wine_dbgstr_w(values[i].name), status);
+            goto cleanup;
+        }
+        values[i].present = (status == ERROR_SUCCESS);
+    }
+
+    SetGrouping(tray, toolbar, initial, titleLength, keys[1], !grouping);
+    SetGrouping(tray, toolbar, initial, titleLength, keys[1], grouping);
+    for (i = 0; i < ARRAYSIZE(values); ++i)
+    {
+        if (values[i].present)
+            status = RegSetValueExW(keys[values[i].key], values[i].name, 0, values[i].type,
+                                    values[i].data, values[i].size);
+        else
+        {
+            status = RegDeleteValueW(keys[values[i].key], values[i].name);
+            if (status == ERROR_FILE_NOT_FOUND)
+                status = ERROR_SUCCESS;
+        }
+        ok(status == ERROR_SUCCESS, "could not restore preference %s: %ld\n", wine_dbgstr_w(values[i].name), status);
+    }
+
+cleanup:
+    for (i = 1; i < ARRAYSIZE(keys); ++i)
+    {
+        if (dispositions[i] == REG_CREATED_NEW_KEY)
+        {
+            DWORD children, entries;
+            status = RegQueryInfoKeyW(keys[i], NULL, NULL, NULL, &children, NULL, NULL, &entries, NULL, NULL, NULL, NULL);
+            if (status == ERROR_SUCCESS && !children && !entries)
+                status = RegDeleteKeyW(keys[0], subkeys[i]);
+            ok(status == ERROR_SUCCESS, "could not clean up preference key %s: %ld\n", wine_dbgstr_w(subkeys[i]), status);
+        }
+        if (keys[i])
+            RegCloseKey(keys[i]);
+    }
+    RegCloseKey(keys[0]);
+}
+
 START_TEST(TaskbarGrouping)
 {
     static const WCHAR class_name[] = L"ExplorerApiTestTaskbarGrouping";
+    static const WCHAR first_title[] = L"Taskbar Grouping A";
+    static const WCHAR second_title[] = L"Taskbar Grouping Second";
     static const WCHAR key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced";
     HWND tray = FindWindowW(L"Shell_TrayWnd", NULL), toolbar = NULL, first, second = NULL;
     HINSTANCE instance = GetModuleHandleW(NULL);
@@ -59,6 +195,8 @@ START_TEST(TaskbarGrouping)
     DWORD grouping = 0, size = sizeof(grouping);
     INT initial, count, expected;
     LSTATUS status;
+    char **argv;
+    BOOL toggle = winetest_get_mainargs(&argv) >= 3 && !strcmp(argv[2], "toggle");
 
     if (!winetest_interactive || !tray || IsThemeActive())
     {
@@ -87,7 +225,7 @@ START_TEST(TaskbarGrouping)
     if (initial < 0)
         return;
 
-    klass.lpfnWndProc = DefWindowProcW;
+    klass.lpfnWndProc = WindowProc;
     klass.hInstance = instance;
     klass.lpszClassName = class_name;
     if (!RegisterClassW(&klass))
@@ -96,7 +234,7 @@ START_TEST(TaskbarGrouping)
         return;
     }
 
-    first = CreateWindowExW(WS_EX_APPWINDOW, class_name, L"Taskbar Grouping A",
+    first = CreateWindowExW(WS_EX_APPWINDOW, class_name, first_title,
                             WS_OVERLAPPEDWINDOW | WS_VISIBLE, 50, 50, 280, 160,
                             NULL, NULL, instance, NULL);
     ok(first != NULL, "could not create the first window: %lu\n", GetLastError());
@@ -104,8 +242,12 @@ START_TEST(TaskbarGrouping)
     {
         count = WaitForButtonCount(toolbar, initial + 1, FALSE);
         ok(count == initial + 1, "first window changed the count from %d to %d\n", initial, count);
+        ok(LabelLength(toolbar, initial) == (grouping ? 0 : lstrlenW(first_title)),
+           "wrong label length for the first window with grouping %lu\n", grouping);
+        if (toggle && count == initial + 1)
+            TestLiveGrouping(tray, toolbar, initial, lstrlenW(first_title), grouping);
 
-        second = CreateWindowExW(WS_EX_APPWINDOW, class_name, L"Taskbar Grouping B",
+        second = CreateWindowExW(WS_EX_APPWINDOW, class_name, second_title,
                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 280, 160,
                                  NULL, NULL, instance, NULL);
         ok(second != NULL, "could not create the second window: %lu\n", GetLastError());
@@ -115,12 +257,18 @@ START_TEST(TaskbarGrouping)
             count = WaitForButtonCount(toolbar, expected, grouping != 0);
             ok(count == expected, "grouping %lu with two windows: expected %d buttons, got %d\n",
                grouping, expected, count);
+            ok(LabelLength(toolbar, initial) == (grouping ? 0 : lstrlenW(first_title)),
+               "wrong label length for the first button with two windows and grouping %lu\n", grouping);
+            if (!grouping)
+                ok(LabelLength(toolbar, initial + 1) == lstrlenW(second_title), "second window label is missing\n");
         }
         DestroyWindow(first);
         if (second)
         {
             count = WaitForButtonCount(toolbar, initial + 1, grouping != 0);
             ok(count == initial + 1, "second window remaining: expected %d buttons, got %d\n", initial + 1, count);
+            ok(LabelLength(toolbar, initial) == (grouping ? 0 : lstrlenW(second_title)),
+               "wrong label length for the surviving window with grouping %lu\n", grouping);
             DestroyWindow(second);
         }
         count = WaitForButtonCount(toolbar, initial, FALSE);
