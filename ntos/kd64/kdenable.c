@@ -254,6 +254,72 @@ KdChangeOption(
     return STATUS_SUCCESS;
 }
 
+typedef struct _KDP_POWER_HANDLER
+{
+    LIST_ENTRY Link;
+    PVOID Handler;
+    PVOID Context;
+} KDP_POWER_HANDLER, *PKDP_POWER_HANDLER;
+
+static LIST_ENTRY KdpPowerHandlers = { &KdpPowerHandlers, &KdpPowerHandlers };
+static KSPIN_LOCK KdpPowerHandlerLock;
+
+/* TODO: the registered handlers are not called on a power transition of the debug hardware */
+NTSTATUS
+NTAPI
+KdRegisterPowerHandler(
+    _In_ PVOID Handler,
+    _In_opt_ PVOID Context,
+    _Out_ PVOID *Registration)
+{
+    PKDP_POWER_HANDLER Entry;
+    KIRQL OldIrql;
+
+    Entry = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*Entry), 'oIdK');
+    if (Entry == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Entry->Handler = Handler;
+    Entry->Context = Context;
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KeAcquireSpinLockAtDpcLevel(&KdpPowerHandlerLock);
+    InsertTailList(&KdpPowerHandlers, &Entry->Link);
+    KeReleaseSpinLock(&KdpPowerHandlerLock, OldIrql);
+
+    *Registration = Entry;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+KdDeregisterPowerHandler(
+    _In_ PVOID Registration)
+{
+    PKDP_POWER_HANDLER Found = NULL;
+    PLIST_ENTRY Link;
+    KIRQL OldIrql;
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KeAcquireSpinLockAtDpcLevel(&KdpPowerHandlerLock);
+    for (Link = KdpPowerHandlers.Flink; Link != &KdpPowerHandlers; Link = Link->Flink)
+    {
+        if (Link == Registration)
+        {
+            Found = CONTAINING_RECORD(Link, KDP_POWER_HANDLER, Link);
+            RemoveEntryList(Link);
+            break;
+        }
+    }
+    KeReleaseSpinLock(&KdpPowerHandlerLock, OldIrql);
+
+    if (Found == NULL)
+        return STATUS_NOT_FOUND;
+
+    ExFreePoolWithTag(Found, 'oIdK');
+    return STATUS_SUCCESS;
+}
+
 /*
  * The debug hardware is going to sleep or has just woken up.
  */

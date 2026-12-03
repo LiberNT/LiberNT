@@ -2507,10 +2507,10 @@
 @ stdcall -arch=win64 IoWriteKsrPersistentMemory(ptr ptr long)
 @ stdcall -arch=win64 IofGetDriverProxyWrapperFromEndpoint(ptr ptr ptr)
 @ stub -arch=arm64 KdAcquireDebuggerLock
-@ stub -arch=win64 KdDeregisterPowerHandler
+@ stdcall -arch=win64 KdDeregisterPowerHandler(ptr)
 @ stub -arch=arm64 KdGetDebugDevice
 @ stub -arch=arm64 KdPowerTransitionEx
-@ stub -arch=win64 KdRegisterPowerHandler
+@ stdcall -arch=win64 KdRegisterPowerHandler(ptr ptr ptr)
 @ stub -arch=arm64 KdReleaseDebuggerLock
 @ stub -arch=arm64 KdSetEventLoggingPresent
 @ stdcall -arch=win64 KeAddGroupAffinityEx(ptr long int64)

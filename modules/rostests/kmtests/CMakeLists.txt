@@ -452,6 +452,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/HalFlushIoBuffers.c
     ntos_ex/ExPushLockConvert.c
     rtl/RtlInterlockedBitRun.c
+    ntos_ke/KdPowerHandler.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c
