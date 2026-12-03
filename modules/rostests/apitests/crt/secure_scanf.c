@@ -162,6 +162,22 @@ START_TEST(secure_scanf)
     ok(r == 1, "n-exp ret=%d\n", r); ok(e == 0, "n-exp errno=%d\n", e); ok(f == 1000.0f, "n-exp value=%f\n", f);
     f=9; errno=0; r=psscanf_s("abc", "%f", &f); e=errno;
     ok(r == 0, "n-floatbad ret=%d\n", r); ok(e == 0, "n-floatbad errno=%d\n", e); ok(f == 9, "n-floatbad value=%f\n", f);
+    f=0; errno=0; r=psscanf_s("1e2", "%f", &f); e=errno;
+    ok(r == 1, "n-floatexp ret=%d\n", r); ok(e == 0, "n-floatexp errno=%d\n", e); ok(f == 100.0f, "n-floatexp f=%f\n", f);
+    f=0; errno=0; r=psscanf_s(".5", "%f", &f); e=errno;
+    ok(r == 1, "n-floatdotlead ret=%d\n", r); ok(e == 0, "n-floatdotlead errno=%d\n", e); ok(f == 0.5f, "n-floatdotlead f=%f\n", f);
+    f=0; errno=0; r=psscanf_s("1.", "%f", &f); e=errno;
+    ok(r == 1, "n-floatdottrail ret=%d\n", r); ok(e == 0, "n-floatdottrail errno=%d\n", e); ok(f == 1.0f, "n-floatdottrail f=%f\n", f);
+    f=7; fill8(d); errno=0; r=psscanf_s("1ex", "%f%c", &f, d, (unsigned)1); e=errno;
+    ok(r == 2, "n-floatexpshort ret=%d\n", r); ok(e == 0, "n-floatexpshort errno=%d\n", e); ok(f == 1.0f, "n-floatexpshort f=%f\n", f); shape8("n-floatexpshort",d);
+    f=7; fill8(d); errno=0; r=psscanf_s("1e+x", "%f%c", &f, d, (unsigned)1); e=errno;
+    ok(r == 2, "n-floatexpsign ret=%d\n", r); ok(e == 0, "n-floatexpsign errno=%d\n", e); ok(f == 1.0f, "n-floatexpsign f=%f\n", f); shape8("n-floatexpsign",d);
+    f=0; errno=0; r=psscanf_s("1e", "%f", &f); e=errno;
+    ok(r == 1, "n-floatexpend ret=%d\n", r); ok(e == 0, "n-floatexpend errno=%d\n", e); ok(f == 1.0f, "n-floatexpend f=%f\n", f);
+    f=0; errno=0; r=psscanf_s("1e+", "%f", &f); e=errno;
+    ok(r == 1, "n-floatexpsignend ret=%d\n", r); ok(e == 0, "n-floatexpsignend errno=%d\n", e); ok(f == 1.0f, "n-floatexpsignend f=%f\n", f);
+    f=7; fill8(d); errno=0; r=psscanf_s("1.2e4", "%4f%c", &f, d, (unsigned)1); e=errno;
+    ok(r == 2, "n-floatwidthx ret=%d\n", r); ok(e == 0, "n-floatwidthx errno=%d\n", e); ok(f == 1.2f, "n-floatwidthx f=%f\n", f); shape8("n-floatwidthx",d);
 
     x=y=0; errno=0; r=psnwscanf_s(L"12 34",2,L"%d %d",&x,&y); e=errno;
     ok(r == 1, "lw-cut ret=%d\n", r); ok(e == 0, "lw-cut errno=%d\n", e); ok(x == 12 && y == 0, "lw-cut values=%d,%d\n", x, y);
@@ -185,6 +201,8 @@ START_TEST(secure_scanf)
 
     f=0; g=0; errno=0; r=pswscanf_s(L"1.5 -2.25", L"%f %lf", &f, &g); e=errno;
     ok(r == 2, "w-float ret=%d\n", r); ok(e == 0, "w-float errno=%d\n", e); ok(f == 1.5f && g == -2.25, "w-float values=%f,%f\n", f, g);
+    f=7; fillw(w); errno=0; r=pswscanf_s(L"1e+x", L"%f%c", &f, w, (unsigned)1); e=errno;
+    ok(r == 2, "w-floatexpsign ret=%d\n", r); ok(e == 0, "w-floatexpsign errno=%d\n", e); ok(f == 1.0f, "w-floatexpsign f=%f\n", f); shapew("w-floatexpsign",w);
     f=9; errno=0; r=pswscanf_s(L"abc", L"%f", &f); e=errno;
     ok(r == 0, "w-floatbad ret=%d\n", r); ok(e == 0, "w-floatbad errno=%d\n", e); ok(f == 9, "w-floatbad value=%f\n", f);
 
