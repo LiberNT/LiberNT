@@ -27,6 +27,7 @@ typedef struct _WHEAP_ERROR_SOURCE
     ULONG MaxSectionDataLength;
     ULONG MaxSectionsPerReport;
     ULONG ErrorCount;
+    WHEA_ERROR_SOURCE_DESCRIPTOR Descriptor;
 } WHEAP_ERROR_SOURCE, *PWHEAP_ERROR_SOURCE;
 
 typedef struct _WHEAP_SECTION
@@ -150,6 +151,7 @@ WheaAddErrorSource(
     Source->Context = Context;
     Source->MaxSectionDataLength = ErrorSource->MaxRawDataLength;
     Source->MaxSectionsPerReport = ErrorSource->MaxSectionsPerRecord;
+    RtlCopyMemory(&Source->Descriptor, ErrorSource, min(ErrorSource->Length, (ULONG)sizeof(Source->Descriptor)));
 
     Status = WheapInsertSource(Source, FALSE);
     if (!NT_SUCCESS(Status))
@@ -203,6 +205,14 @@ WheapAddDeviceDriverSource(
         ExFreePoolWithTag(Source, TAG_WHEA_SOURCE);
         return Status;
     }
+
+    Source->Descriptor.Length = sizeof(Source->Descriptor);
+    Source->Descriptor.Version = WHEA_ERROR_SOURCE_DESCRIPTOR_VERSION_11;
+    Source->Descriptor.Type = WheaErrSrcTypeDeviceDriver;
+    Source->Descriptor.State = WheaErrSrcStateStopped;
+    Source->Descriptor.MaxRawDataLength = MaxDataLength;
+    Source->Descriptor.MaxSectionsPerRecord = MaxSections;
+    Source->Descriptor.ErrorSourceId = Source->ErrorSourceId;
 
     if (Configuration->Initialize != NULL)
     {
@@ -601,6 +611,123 @@ WheaReportHwErrorDeviceDriver(
     }
     WheaHwErrorReportSetSeverityDeviceDriver(Handle, ErrorSeverity);
     return WheaHwErrorReportSubmitDeviceDriver(Handle);
+}
+
+static
+NTSTATUS
+WheapReportDeviceDriverError(
+    _In_ ULONG ErrorSourceId,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_reads_bytes_(ErrorDataLength) PUCHAR ErrorData,
+    _In_ ULONG ErrorDataLength,
+    _In_ LPGUID SectionTypeGuid,
+    _In_ WHEA_ERROR_SEVERITY ErrorSeverity,
+    _In_opt_ LPSTR DeviceFriendlyName)
+{
+    WHEA_DRIVER_BUFFER_SET BufferSet;
+    WHEA_ERROR_HANDLE Handle;
+    NTSTATUS Status;
+
+    Handle = WheaCreateHwErrorReportDeviceDriver(ErrorSourceId, DeviceObject);
+    if (Handle == (WHEA_ERROR_HANDLE)WHEA_ERROR_HANDLE_INVALID)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    WheaHwErrorReportSetSeverityDeviceDriver(Handle, ErrorSeverity);
+
+    Status = WheaAddHwErrorReportSectionDeviceDriver(Handle, ErrorDataLength, &BufferSet);
+    if (!NT_SUCCESS(Status))
+    {
+        WheaHwErrorReportAbandonDeviceDriver(Handle);
+        return Status;
+    }
+
+    RtlCopyMemory(BufferSet.Data, ErrorData, ErrorDataLength);
+    *BufferSet.SectionTypeGuid = *SectionTypeGuid;
+    if (DeviceFriendlyName != NULL)
+    {
+        SIZE_T Length = strnlen(DeviceFriendlyName, WHEA_GENERIC_ENTRY_TEXT_LEN);
+
+        WheaHwErrorReportSetSectionNameDeviceDriver(&BufferSet, (ULONG)Length, (PUCHAR)DeviceFriendlyName);
+    }
+
+    return WheaHwErrorReportSubmitDeviceDriver(Handle);
+}
+
+NTSTATUS
+NTAPI
+WheaReportHwErrorDeviceDriverEx(
+    _In_ ULONG ErrorSourceId,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_reads_bytes_(ErrorDataLength) PUCHAR ErrorData,
+    _In_ ULONG ErrorDataLength,
+    _In_reads_bytes_opt_(AdditionalDataLength) PUCHAR AdditionalData,
+    _In_ ULONG AdditionalDataLength,
+    _In_ LPGUID SectionTypeGuid,
+    _In_ WHEA_ERROR_SEVERITY ErrorSeverity,
+    _In_opt_ LPSTR DeviceFriendlyName)
+{
+    /* TODO: the additional log data is dropped, reports having no log data buffer */
+    UNREFERENCED_PARAMETER(AdditionalData);
+    UNREFERENCED_PARAMETER(AdditionalDataLength);
+
+    return WheapReportDeviceDriverError(ErrorSourceId,
+                                        DeviceObject,
+                                        ErrorData,
+                                        ErrorDataLength,
+                                        SectionTypeGuid,
+                                        ErrorSeverity,
+                                        DeviceFriendlyName);
+}
+
+NTSTATUS
+NTAPI
+WheaReportFatalHwErrorDeviceDriverEx(
+    _In_ ULONG ErrorSourceId,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_reads_bytes_(ErrorDataLength) PUCHAR ErrorData,
+    _In_ ULONG ErrorDataLength,
+    _In_reads_bytes_opt_(AdditionalDataLength) PUCHAR AdditionalData,
+    _In_ ULONG AdditionalDataLength,
+    _In_ LPGUID SectionTypeGuid,
+    _In_ ULONG_PTR Unused,
+    _In_opt_ LPSTR DeviceFriendlyName,
+    _In_opt_ PVOID FatalContext)
+{
+    NTSTATUS Status;
+
+    /* TODO: what the last argument tells the fatal path is not known; the additional log data is dropped */
+    UNREFERENCED_PARAMETER(AdditionalData);
+    UNREFERENCED_PARAMETER(AdditionalDataLength);
+    UNREFERENCED_PARAMETER(Unused);
+    UNREFERENCED_PARAMETER(FatalContext);
+
+    Status = WheapReportDeviceDriverError(ErrorSourceId,
+                                          DeviceObject,
+                                          ErrorData,
+                                          ErrorDataLength,
+                                          SectionTypeGuid,
+                                          WheaErrSevFatal,
+                                          DeviceFriendlyName);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* FIXME: no error record is built for the stop */
+    KeBugCheckEx(WHEA_UNCORRECTABLE_ERROR, WheaErrSrcTypeDeviceDriver, 0, ErrorSourceId, 0);
+}
+
+PWHEA_ERROR_SOURCE_DESCRIPTOR
+NTAPI
+WheaGetErrorSource(
+    _In_ ULONG ErrorSourceId)
+{
+    PWHEAP_ERROR_SOURCE Source;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WheapLock, &OldIrql);
+    Source = WheapFindSource(ErrorSourceId);
+    KeReleaseSpinLock(&WheapLock, OldIrql);
+
+    return (Source != NULL) ? &Source->Descriptor : NULL;
 }
 
 NTSTATUS

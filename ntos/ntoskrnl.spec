@@ -2161,14 +2161,14 @@
 @ stdcall ExIsManufacturingModeEnabled()
 @ stdcall ExIsSoftBoot()
 @ stdcall -arch=win64 ExMoveFastResourceOwnershipWithFlags(ptr ptr ptr long)
-@ stub -arch=win64 ExNotifyBootDeviceRemoval
+@ stdcall -arch=win64 ExNotifyBootDeviceRemoval(ptr)
 @ stdcall ExQueryFastCacheDevLicense()
 @ stdcall -arch=win64 ExQueryTimerResolution(ptr ptr ptr)
 @ stdcall -arch=win64 ExQueryWnfStateData(ptr ptr ptr ptr)
 @ stub -arch=win64 ExQueueDpcEventWait
 @ stdcall -arch=win64 ExRcuFreePool(ptr ptr)
 @ stdcall -arch=arm64 ExRealTimeIsUniversal()
-@ stub -arch=win64 ExRegisterBootDevice
+@ stdcall -arch=win64 ExRegisterBootDevice(ptr ptr)
 @ stub -arch=win64 ExRegisterExtension
 @ stdcall -arch=win64 ExReinitializeFastResource(ptr)
 @ stdcall -arch=win64 ExReleaseAutoExpandPushLockExclusive(ptr long)
@@ -2506,13 +2506,13 @@
 @ stdcall IoWithinStackLimits(ptr ptr)
 @ stdcall -arch=win64 IoWriteKsrPersistentMemory(ptr ptr long)
 @ stdcall -arch=win64 IofGetDriverProxyWrapperFromEndpoint(ptr ptr ptr)
-@ stub -arch=arm64 KdAcquireDebuggerLock
+@ stdcall -arch=arm64 KdAcquireDebuggerLock(ptr)
 @ stdcall -arch=win64 KdDeregisterPowerHandler(ptr)
 @ stub -arch=arm64 KdGetDebugDevice
-@ stub -arch=arm64 KdPowerTransitionEx
+@ stdcall -arch=arm64 KdPowerTransitionEx(long long)
 @ stdcall -arch=win64 KdRegisterPowerHandler(ptr ptr ptr)
-@ stub -arch=arm64 KdReleaseDebuggerLock
-@ stub -arch=arm64 KdSetEventLoggingPresent
+@ stdcall -arch=arm64 KdReleaseDebuggerLock(long)
+@ stdcall -arch=arm64 KdSetEventLoggingPresent(long)
 @ stdcall -arch=win64 KeAddGroupAffinityEx(ptr long int64)
 @ stdcall -arch=win64 KeAddProcessorAffinityEx(ptr long)
 @ stdcall -arch=win64 KeAddProcessorGroupAffinity(ptr long)
@@ -2684,7 +2684,7 @@
 @ stub -arch=arm64 MmObtainChargesToLockPagedPool
 @ stdcall -version=0x602+ MmPrefetchVirtualAddresses(ptr)
 @ stdcall -arch=win64 MmProtectDriverSection(ptr long long)
-@ stub -arch=win64 MmQueryMemoryRanges
+@ stdcall -arch=win64 MmQueryMemoryRanges(ptr)
 @ stub -arch=arm64 MmReturnChargesToLockPagedPool
 @ stdcall MmRotatePhysicalView(ptr ptr ptr long ptr ptr)
 @ stdcall -arch=win64 MmSecureVirtualMemoryEx(ptr long long long)
@@ -3279,7 +3279,7 @@
 @ stdcall -arch=win64 WheaErrorSourceGetState(long)
 @ stub -arch=win64 WheaExitCriticalState
 @ stub -arch=win64 WheaGetCurrentProcessName
-@ stub -arch=win64 WheaGetErrorSource
+@ stdcall -arch=win64 WheaGetErrorSource(long)
 @ stdcall -arch=win64 WheaGetErrorSourceInfo(long ptr ptr long)
 @ stdcall -arch=win64 WheaGetNotifyAllOfflinesPolicy()
 @ stdcall -arch=win64 WheaHighIrqlLogSelEventHandlerRegister(ptr ptr)
@@ -3303,10 +3303,10 @@
 @ stdcall -arch=win64 WheaRegisterErrorSourceOverride(ptr ptr ptr)
 @ stdcall -arch=win64 WheaRemoveErrorSource(long)
 @ stdcall -arch=win64 WheaRemoveErrorSourceDeviceDriver(long)
-@ stub -arch=win64 WheaReportFatalHwErrorDeviceDriverEx
+@ stdcall -arch=win64 WheaReportFatalHwErrorDeviceDriverEx(long ptr ptr long ptr long ptr ptr str ptr)
 @ stdcall -arch=win64 WheaReportHwError(ptr)
 @ stdcall -arch=win64 WheaReportHwErrorDeviceDriver(long ptr ptr long ptr long str)
-@ stub -arch=win64 WheaReportHwErrorDeviceDriverEx
+@ stdcall -arch=win64 WheaReportHwErrorDeviceDriverEx(long ptr ptr long ptr long ptr long str)
 @ stub -arch=win64 WheaRequestDeferredRecovery
 @ stdcall -arch=win64 WheaSignalHandlerOverride(long long)
 @ stub -arch=win64 WheaTerminateProcess

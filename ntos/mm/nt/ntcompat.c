@@ -481,3 +481,43 @@ MiIsEcCodeAddress(
 #endif
 }
 #endif
+
+/* The fields Windows 11 validates in the request; what the others carry is not known */
+typedef struct _MI_MEMORY_RANGES_REQUEST
+{
+    ULONG Version;
+    ULONG Flags;
+    HANDLE Process;
+    ULONG_PTR Unknown10;
+    ULONG64 Granularity;
+    ULONG Node;
+    ULONG Unknown24;
+    ULONG64 MustBeZero;
+} MI_MEMORY_RANGES_REQUEST, *PMI_MEMORY_RANGES_REQUEST;
+
+#define MI_MEMORY_RANGES_VERSION     1
+#define MI_MEMORY_RANGES_FLAGS_LIMIT 0x40
+#define MI_MEMORY_RANGES_REQUIRED    0x1
+#define MI_MEMORY_RANGES_GRANULARITY 0x40000000ULL
+
+NTSTATUS
+NTAPI
+MmQueryMemoryRanges(
+    _Inout_ PVOID Request)
+{
+    PMI_MEMORY_RANGES_REQUEST Asked = Request;
+
+    if (Asked->Version != MI_MEMORY_RANGES_VERSION ||
+        Asked->MustBeZero != 0 ||
+        Asked->Flags >= MI_MEMORY_RANGES_FLAGS_LIMIT ||
+        KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        (Asked->Node & 0x7FFFFFFF) >= KeNumberNodes ||
+        !(Asked->Flags & MI_MEMORY_RANGES_REQUIRED) ||
+        Asked->Granularity != MI_MEMORY_RANGES_GRANULARITY)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* FIXME: INFO_NEEDED, the shape of the answer is not known, so a well-formed request is refused */
+    return STATUS_NOT_SUPPORTED;
+}

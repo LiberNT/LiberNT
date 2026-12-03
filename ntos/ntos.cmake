@@ -116,6 +116,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/wddm.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/wnf.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exatom.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/exbootdev.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/excallback.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exdbgctrl.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exevent.c

@@ -337,6 +337,83 @@ KdPowerTransition(
     return STATUS_INVALID_PARAMETER;
 }
 
+VOID
+NTAPI
+KdAcquireDebuggerLock(
+    _Out_ PKIRQL OldIrql)
+{
+    KeRaiseIrql(DISPATCH_LEVEL, OldIrql);
+    KeAcquireSpinLockAtDpcLevel(&KdpDebuggerLock);
+}
+
+VOID
+NTAPI
+KdReleaseDebuggerLock(
+    _In_ KIRQL OldIrql)
+{
+    KeReleaseSpinLockFromDpcLevel(&KdpDebuggerLock);
+    KeLowerIrql(OldIrql);
+}
+
+#define KDP_POWER_TRANSITION_FORCE 0x40000000
+#define KDP_POWER_TRANSITION_FLAGS 0xE0000000
+
+NTSTATUS
+NTAPI
+KdPowerTransitionEx(
+    _In_ DEVICE_POWER_STATE NewState,
+    _In_ BOOLEAN AcquireLock)
+{
+    ULONG State = (ULONG)NewState & ~KDP_POWER_TRANSITION_FLAGS;
+    KIRQL OldIrql = PASSIVE_LEVEL;
+    BOOLEAN Lowered = FALSE;
+    NTSTATUS Status;
+
+    if (KdPitchDebugger)
+        return STATUS_SUCCESS;
+
+    if (!KdDebuggerEnabled && !((ULONG)NewState & KDP_POWER_TRANSITION_FORCE))
+        return STATUS_SUCCESS;
+
+    if (AcquireLock)
+    {
+        if (KeGetCurrentIrql() < DISPATCH_LEVEL)
+        {
+            KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+            Lowered = TRUE;
+        }
+
+        KeAcquireSpinLockAtDpcLevel(&KdpDebuggerLock);
+    }
+
+    /* TODO: the flags above the state are not told to the debug link */
+    if (State == PowerDeviceD0)
+        Status = KdpDebugLink->D0();
+    else if (State >= PowerDeviceD1 && State <= PowerDeviceD3)
+        Status = KdpDebugLink->D3();
+    else
+        Status = STATUS_INVALID_PARAMETER;
+
+    if (AcquireLock)
+    {
+        KeReleaseSpinLockFromDpcLevel(&KdpDebuggerLock);
+        if (Lowered) KeLowerIrql(OldIrql);
+    }
+
+    return Status;
+}
+
+BOOLEAN KdEventLoggingPresent;
+
+VOID
+NTAPI
+KdSetEventLoggingPresent(
+    _In_ BOOLEAN Present)
+{
+    /* TODO: nothing reads whether event logging is present */
+    KdEventLoggingPresent = Present;
+}
+
 /*
  * The host asked the machine to crash. It is told nothing further, because
  * there is nothing further to tell.
