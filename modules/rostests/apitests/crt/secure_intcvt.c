@@ -81,10 +81,8 @@ static void okcback(const char *n, int got, int err, const char *d, const char *
     ok(!memcmp(d + 1, digits, len), "%s digits %02x %02x %02x %02x %02x %02x %02x %02x\n", n,
        (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3], (unsigned char)d[4],
        (unsigned char)d[5], (unsigned char)d[6], (unsigned char)d[7], (unsigned char)d[8]);
-    for (i = len + 1; i < 8; i++)
-        if ((unsigned char)d[i] != 0x55) break;
-    ok(i == 8 || (unsigned char)d[len + 1] == 0x55, "%s tail %02x %02x %02x %02x\n", n,
-       (unsigned char)d[4], (unsigned char)d[5], (unsigned char)d[6], (unsigned char)d[7]);
+    for (i = len + 1; i < 24; ++i)
+        ok(d[i] == 0x55, "%s tail element %u changed\n", n, (unsigned)i);
 }
 static void okwback(const char *n, int got, int err, const wchar_t *d, const wchar_t *digits)
 {
@@ -94,10 +92,8 @@ static void okwback(const char *n, int got, int err, const wchar_t *d, const wch
     ok(d[0] == 0, "%s first=%04x\n", n, (unsigned int)d[0]);
     ok(!memcmp(d + 1, digits, len * sizeof(*d)), "%s digits %04x %04x %04x %04x\n", n,
        (unsigned int)d[1], (unsigned int)d[2], (unsigned int)d[3], (unsigned int)d[4]);
-    for (i = len + 1; i < 8; i++)
-        if ((unsigned int)d[i] != 0x5555) break;
-    ok(i == 8 || (unsigned int)d[len + 1] == 0x5555, "%s tail %04x %04x %04x %04x\n", n,
-       (unsigned int)d[4], (unsigned int)d[5], (unsigned int)d[6], (unsigned int)d[7]);
+    for (i = len + 1; i < 24; ++i)
+        ok(d[i] == 0x5555, "%s tail element %u changed\n", n, (unsigned)i);
 }
 static int load(void)
 {
@@ -136,15 +132,15 @@ START_TEST(secure_intcvt)
     CW(p_ultow_s,0xffffffffUL,9,16,"ffffffff");
     CW(p_ui64tow_s,35,2,36,"z");
 
-    B8(p_itoa_s,-123,4,10,"321");
-    B8(p_ltoa_s,123456,6,10,"54321");
+    B8(p_itoa_s,-123,4,10,"32");
+    B8(p_ltoa_s,123456,6,10,"5432");
     B8(p_i64toa_s,i64min,20,10,"8085774586302733229");
-    B8(p_ultoa_s,0xffffffffUL,8,16,"fffffff");
+    B8(p_ultoa_s,0xffffffffUL,8,16,"ffffff");
     B8(p_ui64toa_s,0xffffffffffffffffULL,16,16,"fffffffffffffff");
-    BW(p_itow_s,-123,4,10,"321");
-    BW(p_ltow_s,123456,6,10,"54321");
+    BW(p_itow_s,-123,4,10,"32");
+    BW(p_ltow_s,123456,6,10,"5432");
     BW(p_i64tow_s,i64min,20,10,"8085774586302733229");
-    BW(p_ultow_s,0xffffffffUL,8,16,"fffffff");
+    BW(p_ultow_s,0xffffffffUL,8,16,"ffffff");
     BW(p_ui64tow_s,0xffffffffffffffffULL,16,16,"fffffffffffffff");
 
     E8(p_itoa_s,123,8,1,EINVAL,0);

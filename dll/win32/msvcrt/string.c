@@ -2024,19 +2024,9 @@ static int ltoa_helper(__msvcrt_long value, char *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
-        char *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. Don't copy the negative sign if present. */
-
-        if (is_negative)
-        {
-            p++;
-            size--;
-        }
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i + is_negative];
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2088,19 +2078,9 @@ static int ltow_helper(__msvcrt_long value, wchar_t *str, size_t size, int radix
     if (len > size)
     {
         size_t i;
-        wchar_t *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. Don't copy the negative sign if present. */
-
-        if (is_negative)
-        {
-            p++;
-            size--;
-        }
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i + is_negative];
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2507,13 +2487,9 @@ int CDECL _ultoa_s(__msvcrt_ulong value, char *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
-        char *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. */
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i];
 
         str[0] = '\0';
         *_errno() = ERANGE;
@@ -2561,13 +2537,9 @@ int CDECL _ultow_s(__msvcrt_ulong value, wchar_t *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
-        WCHAR *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. */
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i];
 
         str[0] = '\0';
         *_errno() = ERANGE;
