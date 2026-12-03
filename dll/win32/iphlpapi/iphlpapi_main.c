@@ -52,6 +52,7 @@
 #include "winsvc.h"
 #include <winsvc_undoc.h>
 #include "dhcp.h"
+#include <dhcpcapi.h>
 
 VOID ip_interface_extras( ADDRESS_FAMILY family, MIB_IPINTERFACE_ROW *row );
 #endif
@@ -4368,18 +4369,25 @@ DWORD WINAPI IpReleaseAddress(PIP_ADAPTER_INDEX_MAP AdapterInfo)
  * RETURNS
  *  Success: NO_ERROR
  *  Failure: error code from winerror.h
- *
- * NOTES
- *  Since GetAdaptersInfo never returns adapters that have DHCP enabled,
- *  this function does nothing.
- *
- * FIXME
- *  Stub, returns ERROR_NOT_SUPPORTED.
  */
 DWORD WINAPI IpRenewAddress(PIP_ADAPTER_INDEX_MAP AdapterInfo)
 {
-  FIXME("Stub AdapterInfo %p\n", AdapterInfo);
-  return ERROR_NOT_SUPPORTED;
+    size_t length, prefix_len = wcslen(device_tcpip);
+    NET_LUID luid;
+    WCHAR *name;
+    GUID guid;
+    DWORD err;
+
+    if (!AdapterInfo) return ERROR_INVALID_PARAMETER;
+    length = wcsnlen(AdapterInfo->Name, ARRAY_SIZE(AdapterInfo->Name));
+    if (length < prefix_len || length == ARRAY_SIZE(AdapterInfo->Name))
+        return ERROR_INVALID_PARAMETER;
+
+    name = AdapterInfo->Name + prefix_len;
+    if (ConvertStringToGuidW(name, &guid)) return ERROR_INVALID_NAME;
+    err = ConvertInterfaceGuidToLuid(&guid, &luid);
+    if (err) return err;
+    return DhcpAcquireParameters(name);
 }
 
 
