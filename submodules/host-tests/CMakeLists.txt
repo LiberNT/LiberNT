@@ -18,6 +18,7 @@ option(HOST_TEST_FASTFAT_LIFETIME "Build the native FastFAT lifetime test" ON)
 option(HOST_TEST_FSRTL "Build native file system runtime library tests" ON)
 option(HOST_TEST_LNTEXPAND "Build native storage expander tests" ON)
 option(HOST_TEST_MKDISKIMG "Build native disk image creator tests" ON)
+option(HOST_TEST_FASTFAT "Build native FastFAT driver tests" ON)
 option(HOST_TEST_FATTEN "Build native FAT image creator tests" ON)
 option(HOST_TEST_NTFSWIM "Build native WIM backed NTFS volume tests" ON)
 option(HOST_TEST_RDSCRATCH "Build native boot RAM volume write space tests" ON)
@@ -157,6 +158,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MKDISKIMG)
     add_subdirectory(mkdiskimg)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FASTFAT)
+    add_subdirectory(fastfat)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_FATTEN)
