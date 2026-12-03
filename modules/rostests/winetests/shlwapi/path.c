@@ -97,7 +97,63 @@ static void test_PathIsSystemFolderA(void)
 #endif
 
 static BOOL (WINAPI *pPathIsValidCharW)(WCHAR,DWORD);
+#ifdef __REACTOS__
+static void test_PathRemoveArgsW(void)
+{
+    static const struct
+    {
+        const WCHAR *input;
+        const WCHAR *output;
+    } cases[] =
+    {
+        {L"C:\\Tools\\viewer.exe --page 2", L"C:\\Tools\\viewer.exe"},
+        {L"\"C:\\Program Files\\Viewer\\viewer.exe\" --page 2", L"\"C:\\Program Files\\Viewer\\viewer.exe\""},
+        {L"C:\\Tools\\viewer.exe", L"C:\\Tools\\viewer.exe"},
+        {L"\"C:\\Tools\\r\u00e9sum\u00e9.exe\" --preview", L"\"C:\\Tools\\r\xe9sum\xe9.exe\""},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+
+        lstrcpyW(path, cases[i].input);
+        PathRemoveArgsW(path);
+        ok(!wcscmp(path, cases[i].output), "%s: got %s, expected %s\n",
+           wine_dbgstr_w(cases[i].input), wine_dbgstr_w(path), wine_dbgstr_w(cases[i].output));
+    }
+}
+#endif
+
 static LPWSTR  (WINAPI *pPathCombineW)(LPWSTR, LPCWSTR, LPCWSTR);
+#ifdef __REACTOS__
+static void test_PathRemoveArgsA(void)
+{
+    static const struct
+    {
+        const char *input;
+        const char *expected;
+    } cases[] =
+    {
+        {"C:\\Tools\\viewer.exe --page 2", "C:\\Tools\\viewer.exe"},
+        {"\"C:\\Program Files\\Viewer\\viewer.exe\" --page 2", "\"C:\\Program Files\\Viewer\\viewer.exe\""},
+        {"C:\\Tools\\viewer.exe", "C:\\Tools\\viewer.exe"},
+        {"\"C:\\Tools\\report.exe\" --preview", "\"C:\\Tools\\report.exe\""},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        char path[MAX_PATH];
+
+        lstrcpyA(path, cases[i].input);
+        PathRemoveArgsA(path);
+        ok(!strcmp(path, cases[i].expected), "Input %s: got %s, expected %s\n",
+           wine_dbgstr_a(cases[i].input), wine_dbgstr_a(path), wine_dbgstr_a(cases[i].expected));
+    }
+}
+#endif
+
 static HRESULT (WINAPI *pPathCreateFromUrlA)(LPCSTR, LPSTR, LPDWORD, DWORD);
 #ifdef __REACTOS__
 static void test_PathIsContentTypeW(void)
@@ -356,7 +412,60 @@ static void test_PathIsSystemFolderW(void)
 
 static BOOL    (WINAPI *pPathIsRelativeW)(LPCWSTR);
 
+static void test_PathCanonicalizeW(void)
+{
+    static const struct
+    {
+        LPCWSTR input, expected;
+    } cases[] =
+    {
+        {L"C:\\Docs\\.\\report.txt", L"C:\\Docs\\report.txt"},
+        {L"D:\\Projects\\.\\Notes", L"D:\\Projects\\Notes"},
+        {L"C:\\Donn\u00e9es\\.\\photo.png", L"C:\\Donn\u00e9es\\photo.png"},
+        {L"archive\\.\\index.txt", L"archive\\index.txt"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH] = {0};
+        BOOL result = PathCanonicalizeW(path, cases[i].input);
+
+        ok(result, "Case %u, expected success.\n", i);
+        ok(result && !lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 /* ################ */
+
+static void test_PathFindExtensionW(void)
+{
+    static const struct
+    {
+        LPCWSTR path;
+        unsigned int offset;
+        WCHAR first;
+    } cases[] =
+    {
+        {L"C:\\Donn\u00e9es\\notes.txt", 16, L'.'},
+        {L"C:\\Docs.v2\\notes", 16, 0},
+        {L"photo.raw.png", 9, L'.'},
+        {L"README", 6, 0},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        LPCWSTR extension = PathFindExtensionW(cases[i].path);
+        LPCWSTR expected = cases[i].path + cases[i].offset;
+
+        ok(extension == expected, "Case %u, got extension pointer %p, expected %p.\n",
+           i, extension, expected);
+        ok(extension == expected && *extension == cases[i].first,
+           "Case %u, expected %04x at the extension pointer.\n", i, cases[i].first);
+    }
+}
 
 static const struct {
     const char *url;
@@ -506,6 +615,35 @@ static struct {
     {NULL, FALSE}
 };
 
+static void test_PathAddBackslashW(void)
+{
+    static const struct
+    {
+        LPCWSTR path, expected;
+        unsigned int offset;
+    } cases[] =
+    {
+        {L"C:\\Docs", L"C:\\Docs\\", 8},
+        {L"C:\\Docs\\", L"C:\\Docs\\", 8},
+        {L"C:\\Donn\u00e9es", L"C:\\Donn\u00e9es\\", 11},
+        {L"C:\\", L"C:\\", 3},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        WCHAR *end;
+
+        lstrcpyW(path, cases[i].path);
+        end = PathAddBackslashW(path);
+        ok(end == path + cases[i].offset, "Case %u, got %p, expected %p.\n",
+           i, end, path + cases[i].offset);
+        ok(!lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 static const struct {
     const char *path;
     const char *result;
@@ -523,7 +661,63 @@ static const struct {
     { "\"",                        ""               }
 };
 
+#ifdef __REACTOS__
+static void test_PathMatchSpecW(void)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        const WCHAR *pattern;
+        BOOL expected;
+    } cases[] =
+    {
+        {L"report.txt", L"*.txt", TRUE},
+        {L"report.TXT", L"*.txt", TRUE},
+        {L"r\u00e9sum\u00e9.txt", L"r?sum?.txt", TRUE},
+        {L"report.bin", L"*.txt", FALSE},
+    };
+    size_t i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL result = PathMatchSpecW(cases[i].name, cases[i].pattern);
+        ok(!!result == cases[i].expected, "%s against %s: got %d, expected %d\n",
+           wine_dbgstr_w(cases[i].name), wine_dbgstr_w(cases[i].pattern), result, cases[i].expected);
+    }
+}
+#endif
+
 /* ################ */
+
+static void test_PathStripPathW(void)
+{
+    static const struct
+    {
+        LPCWSTR input, expected;
+        int length;
+    } cases[] =
+    {
+        {L"C:\\Docs\\report.txt", L"report.txt", 10},
+        {L"C:\\Docs\\r\u00e9sum\u00e9.txt", L"r\u00e9sum\u00e9.txt", 10},
+        {L"C:\\Pictures\\archive.raw.png", L"archive.raw.png", 15},
+        {L"D:\\Files\\README", L"README", 6},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        int length;
+
+        lstrcpyW(path, cases[i].input);
+        PathStripPathW(path);
+        length = lstrlenW(path);
+        ok(length == cases[i].length, "Case %u, got length %d, expected %d.\n",
+           i, length, cases[i].length);
+        ok(!lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
 
 static LPWSTR GetWideString(const char *src)
 {
@@ -540,6 +734,41 @@ static LPWSTR GetWideString(const char *src)
 }
 
 /* ################ */
+
+static void test_PathStripToRoot(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL success;
+    } cases[] =
+    {
+        {"C:\\d", L"C:\\d", "C:\\", L"C:\\", TRUE},
+        {"D:\\", L"D:\\", "D:\\", L"D:\\", TRUE},
+        {"\\\\s\\shr\\f", L"\\\\s\\shr\\f", "\\\\s\\shr", L"\\\\s\\shr", TRUE},
+        {"folder", L"folder", "", L"", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL result_a, result_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        result_a = PathStripToRootA(ansi);
+        result_w = PathStripToRootW(wide);
+        ok(!!result_a == cases[i].success && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathStripToRootA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathStripToRootW result for %s.\n", cases[i].ansi);
+    }
+}
 
 static void test_PathSearchAndQualify(void)
 {
@@ -589,6 +818,40 @@ static void test_PathSearchAndQualify(void)
         GetFullPathNameW(winini, MAX_PATH, cur_dir, NULL);
     ok(!lstrcmpiW(out, cur_dir), "strings don't match\n");
 
+}
+
+static void test_PathCompactPathEx(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        UINT display_limit;
+        BOOL success_a, success_w;
+        const char *expected_a;
+        const WCHAR *expected_w;
+    } cases[] =
+    {
+        {"a.txt", L"a.txt", 32, TRUE, TRUE, "a.txt", L"a.txt"},
+        {"C:\\folder\\notes.txt", L"C:\\folder\\notes.txt", 16, TRUE, TRUE, "C:...\\notes.txt", L"C:...\\notes.txt"},
+        {"report-long-name.txt", L"report-long-name.txt", 12, TRUE, TRUE, "report-l...", L"report-l..."},
+        {"C:\\a\\path.txt", L"C:\\a\\path.txt", 20, TRUE, TRUE, "C:\\a\\path.txt", L"C:\\a\\path.txt"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH] = {0};
+        WCHAR wide[MAX_PATH] = {0};
+        BOOL result_a, result_w;
+
+        result_a = PathCompactPathExA(ansi, cases[i].ansi, cases[i].display_limit, 0);
+        result_w = PathCompactPathExW(wide, cases[i].wide, cases[i].display_limit, 0);
+        ok(!!result_a == cases[i].success_a && (!result_a || !lstrcmpA(ansi, cases[i].expected_a)),
+           "Unexpected PathCompactPathExA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success_w && (!result_w || !lstrcmpW(wide, cases[i].expected_w)),
+           "Unexpected PathCompactPathExW result for %s.\n", cases[i].ansi);
+    }
 }
 
 static void test_PathCreateFromUrl(void)
@@ -711,6 +974,35 @@ static void test_PathIsUrl(void)
     }
 }
 
+static void test_PathAppendW(void)
+{
+    static const struct
+    {
+        LPCWSTR path, more, expected;
+        BOOL succeeds;
+    } cases[] =
+    {
+        {L"C:\\Docs", L"notes.txt", L"C:\\Docs\\notes.txt", TRUE},
+        {L"C:\\Docs\\", L"notes.txt", L"C:\\Docs\\notes.txt", TRUE},
+        {L"C:\\Donn\u00e9es", L"photo.png", L"C:\\Donn\u00e9es\\photo.png", TRUE},
+        {L"C:\\", L"Archive", L"C:\\Archive", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR path[MAX_PATH];
+        BOOL result;
+
+        lstrcpyW(path, cases[i].path);
+        result = PathAppendW(path, cases[i].more);
+        ok(!!result == cases[i].succeeds, "Case %u, got %d, expected %d.\n",
+           i, result, cases[i].succeeds);
+        ok(!lstrcmpW(path, cases[i].expected), "Case %u, got %s, expected %s.\n",
+           i, wine_dbgstr_w(path), wine_dbgstr_w(cases[i].expected));
+    }
+}
+
 static const DWORD SHELL_charclass[] =
 {
     0x00000000, 0x00000000, 0x00000000, 0x00000000,
@@ -746,6 +1038,37 @@ static const DWORD SHELL_charclass[] =
     0xffffffff, 0xffffffff, 0xffffffff, 0x00000100,
     0x00000000, 0x00000100, 0x00000100
 };
+
+static void test_PathFindSuffixArray(void)
+{
+    static const struct
+    {
+        LPCSTR ansi;
+        LPCWSTR wide;
+        LPCSTR expect_a;
+        LPCWSTR expect_w;
+    } cases[] =
+    {
+        {"note.txt", L"note.txt", ".txt", L".txt"},
+        {"config.cfg", L"config.cfg", ".cfg", L".cfg"},
+        {"note.TXT", L"note.TXT", NULL, NULL},
+        {"photo.png", L"photo.png", NULL, NULL},
+    };
+    LPCSTR suffix_a[] = {".txt", ".log", ".cfg"};
+    LPCWSTR suffix_w[] = {L".txt", L".log", L".cfg"};
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        LPCSTR result_a = PathFindSuffixArrayA(cases[i].ansi, suffix_a, ARRAY_SIZE(suffix_a));
+        LPCWSTR result_w = PathFindSuffixArrayW(cases[i].wide, suffix_w, ARRAY_SIZE(suffix_w));
+
+        ok(result_a ? cases[i].expect_a && !lstrcmpA(result_a, cases[i].expect_a) : !cases[i].expect_a,
+           "Unexpected PathFindSuffixArrayA result for %s.\n", cases[i].ansi);
+        ok(result_w ? cases[i].expect_w && !lstrcmpW(result_w, cases[i].expect_w) : !cases[i].expect_w,
+           "Unexpected PathFindSuffixArrayW result for %s.\n", cases[i].ansi);
+    }
+}
 
 static void test_PathIsValidCharA(void)
 {
@@ -825,6 +1148,39 @@ static void test_PathIsValidCharW(void)
     }
 }
 
+static void test_PathRemoveBackslash(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+    } cases[] =
+    {
+        {"C:\\", L"C:\\", "C:\\", L"C:\\"},
+        {"C:\\dir\\", L"C:\\dir\\", "C:\\dir", L"C:\\dir"},
+        {"folder\\", L"folder\\", "folder", L"folder"},
+        {"folder", L"folder", "folder", L"folder"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathRemoveBackslashA(ansi);
+        PathRemoveBackslashW(wide);
+        ok(!lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathRemoveBackslashA result for %s.\n", cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathRemoveBackslashW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathMakePretty(void)
 {
    char buff[MAX_PATH];
@@ -849,6 +1205,31 @@ static void test_PathMakePretty(void)
    strcpy(buff, "TEST");
    ok (PathMakePrettyA(buff) == TRUE,  "PathMakePretty: Short name failed\n");
    ok (strcmp(buff, "Test") == 0,  "PathMakePretty: 1st char lowercased %s\n", buff);
+}
+
+static void test_PathFindFileName(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        unsigned int index;
+    } cases[] =
+    {
+        {"note.txt", L"note.txt", 0},
+        {"dir\\x.txt", L"dir\\x.txt", 4},
+        {"C:\\x.txt", L"C:\\x.txt", 3},
+        {"C:\\d\\x", L"C:\\d\\x", 5},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathFindFileNameA(cases[i].ansi) == cases[i].ansi + cases[i].index,
+           "Unexpected PathFindFileNameA result for %s.\n", cases[i].ansi);
+        ok(PathFindFileNameW(cases[i].wide) == cases[i].wide + cases[i].index,
+           "Unexpected PathFindFileNameW result for %s.\n", cases[i].ansi);
+    }
 }
 
 static void test_PathMatchSpec(void)
@@ -881,6 +1262,39 @@ static void test_PathMatchSpec(void)
     ok (PathMatchSpecA(file, spec11) == TRUE, "PathMatchSpec: Spec11 failed\n");
     ok (PathMatchSpecA(file, spec12) == TRUE, "PathMatchSpec: Spec12 failed\n");
     ok (PathMatchSpecA(file, spec13) == TRUE, "PathMatchSpec: Spec13 failed\n");
+}
+
+static void test_PathRemoveExtension(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *ansi_expected;
+        const WCHAR *wide_expected;
+    } cases[] =
+    {
+        {"a.txt", L"a.txt", "a", L"a"},
+        {"a", L"a", "a", L"a"},
+        {"d.x\\a", L"d.x\\a", "d.x\\a", L"d.x\\a"},
+        {"a.b.c", L"a.b.c", "a.b", L"a.b"},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathRemoveExtensionA(ansi);
+        PathRemoveExtensionW(wide);
+        ok(!lstrcmpA(ansi, cases[i].ansi_expected),
+           "Unexpected PathRemoveExtensionA result for %s.\n", cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].wide_expected),
+           "Unexpected PathRemoveExtensionW result for %s.\n", cases[i].ansi);
+    }
 }
 
 static void test_PathCombineW(void)
@@ -937,6 +1351,41 @@ static void test_PathCombineW(void)
 
 #define LONG_LEN (MAX_PATH * 2)
 #define HALF_LEN (MAX_PATH / 2 + 1)
+
+static void test_PathAddExtension(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL added;
+    } cases[] =
+    {
+        {"note", L"note", "note.txt", L"note.txt", TRUE},
+        {"note.txt", L"note.txt", "note.txt", L"note.txt", FALSE},
+        {"dir.x\\n", L"dir.x\\n", "dir.x\\n.txt", L"dir.x\\n.txt", TRUE},
+        {"a.b.c", L"a.b.c", "a.b.c", L"a.b.c", FALSE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL added_a, added_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        added_a = PathAddExtensionA(ansi, ".txt");
+        added_w = PathAddExtensionW(wide, L".txt");
+        ok(!!added_a == cases[i].added && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathAddExtensionA result for %s.\n", cases[i].ansi);
+        ok(!!added_w == cases[i].added && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathAddExtensionW result for %s.\n", cases[i].ansi);
+    }
+}
 
 static void test_PathCombineA(void)
 {
@@ -1229,6 +1678,43 @@ static void test_PathAddBackslash(void)
     str = PathAddBackslashA(too_long);
     ok(str == NULL, "Expected str == NULL, got %p\n", str);
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
+
+    test_PathAddBackslashW();
+}
+
+static void test_PathRemoveFileSpec(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL success;
+    } cases[] =
+    {
+        {"C:\\", L"C:\\", "C:\\", L"C:\\", FALSE},
+        {"C:\\dir\\x", L"C:\\dir\\x", "C:\\dir", L"C:\\dir", TRUE},
+        {"x.txt", L"x.txt", "", L"", TRUE},
+        {"dir\\x", L"dir\\x", "dir", L"dir", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL result_a, result_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        result_a = PathRemoveFileSpecA(ansi);
+        result_w = PathRemoveFileSpecW(wide);
+        ok(!!result_a == cases[i].success && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathRemoveFileSpecA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathRemoveFileSpecW result for %s.\n", cases[i].ansi);
+    }
 }
 
 static void test_PathAppendA(void)
@@ -1356,6 +1842,35 @@ static void test_PathAppendA(void)
     ok(!path[0] || broken(lstrlenA(path) == (HALF_LEN - 1)), /* Win95 and some W2K */
        "Expected length of path to be zero, got %i\n", lstrlenA(path));
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
+
+    test_PathAppendW();
+}
+
+static void test_PathMatchSpecEx(void)
+{
+    enum { SINGLE_PATTERN = 0, MULTIPLE_PATTERNS = 1 };
+    static const struct
+    {
+        LPCSTR file_a, pattern_a;
+        LPCWSTR file_w, pattern_w;
+        DWORD flags;
+        HRESULT expected_a, expected_w;
+    } cases[] =
+    {
+        {"notes.txt", "*.txt", L"notes.txt", L"*.txt", SINGLE_PATTERN, S_OK, S_OK},
+        {"photo.png", "*.txt", L"photo.png", L"*.txt", SINGLE_PATTERN, S_FALSE, S_FALSE},
+        {"notes.txt", "*.log;*.txt", L"notes.txt", L"*.log;*.txt", MULTIPLE_PATTERNS, S_OK, S_OK},
+        {"NOTE.TXT", "note.txt", L"NOTE.TXT", L"note.txt", SINGLE_PATTERN, S_OK, S_OK},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathMatchSpecExA(cases[i].file_a, cases[i].pattern_a, cases[i].flags) == cases[i].expected_a,
+           "Unexpected PathMatchSpecExA result for %s and %s.\n", cases[i].file_a, cases[i].pattern_a);
+        ok(PathMatchSpecExW(cases[i].file_w, cases[i].pattern_w, cases[i].flags) == cases[i].expected_w,
+           "Unexpected PathMatchSpecExW result for %s and %s.\n", cases[i].file_a, cases[i].pattern_a);
+    }
 }
 
 static void test_PathCanonicalizeA(void)
@@ -1500,6 +2015,8 @@ static void test_PathCanonicalizeA(void)
         "Expected 0xdeadbeef or ERROR_FILENAME_EXCED_RANGE, got %ld\n", GetLastError());
     }
     ok(lstrlenA(too_long) == LONG_LEN - 1, "Expected length LONG_LEN - 1, got %i\n", lstrlenA(too_long));
+
+    test_PathCanonicalizeW();
 }
 
 static void test_PathIsLFNFileSpec(void)
@@ -1675,6 +2192,40 @@ static void test_PathBuildRootA(void)
     root = PathBuildRootA(NULL, 0);
     ok(root == NULL, "Expected root == NULL, got %p\n", root);
     ok(GetLastError() == 0xdeadbeef, "Expected 0xdeadbeef, got %ld\n", GetLastError());
+}
+
+static void test_PathRelativePathTo(void)
+{
+    static const struct
+    {
+        const char *from_a, *to_a;
+        const WCHAR *from_w, *to_w;
+        DWORD from_attributes;
+        BOOL success_a, success_w;
+        const char *expected_a;
+        const WCHAR *expected_w;
+    } cases[] =
+    {
+        {"C:\\a", "C:\\a\\file.txt", L"C:\\a", L"C:\\a\\file.txt", FILE_ATTRIBUTE_DIRECTORY, TRUE, TRUE, ".\\file.txt", L".\\file.txt"},
+        {"C:\\a", "C:\\b\\file.txt", L"C:\\a", L"C:\\b\\file.txt", FILE_ATTRIBUTE_DIRECTORY, TRUE, TRUE, "..\\b\\file.txt", L"..\\b\\file.txt"},
+        {"C:\\a\\old.txt", "C:\\a\\file.txt", L"C:\\a\\old.txt", L"C:\\a\\file.txt", FILE_ATTRIBUTE_NORMAL, TRUE, TRUE, ".\\file.txt", L".\\file.txt"},
+        {"C:\\a", "D:\\b\\file.txt", L"C:\\a", L"D:\\b\\file.txt", FILE_ATTRIBUTE_DIRECTORY, FALSE, FALSE, "", L""},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH] = {0};
+        WCHAR wide[MAX_PATH] = {0};
+        BOOL result_a, result_w;
+
+        result_a = PathRelativePathToA(ansi, cases[i].from_a, cases[i].from_attributes, cases[i].to_a, FILE_ATTRIBUTE_NORMAL);
+        result_w = PathRelativePathToW(wide, cases[i].from_w, cases[i].from_attributes, cases[i].to_w, FILE_ATTRIBUTE_NORMAL);
+        ok(!!result_a == cases[i].success_a && (!result_a || !lstrcmpA(ansi, cases[i].expected_a)),
+           "Unexpected PathRelativePathToA result for %s to %s.\n", cases[i].from_a, cases[i].to_a);
+        ok(!!result_w == cases[i].success_w && (!result_w || !lstrcmpW(wide, cases[i].expected_w)),
+           "Unexpected PathRelativePathToW result for %s to %s.\n", cases[i].from_a, cases[i].to_a);
+    }
 }
 
 static void test_PathCommonPrefixA(void)
@@ -1972,6 +2523,41 @@ static void test_PathUnquoteSpaces(void)
     }
 }
 
+static void test_PathRenameExtension(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *expected;
+        const WCHAR *expected_w;
+        BOOL success;
+    } cases[] =
+    {
+        {"note", L"note", "note.log", L"note.log", TRUE},
+        {"note.txt", L"note.txt", "note.log", L"note.log", TRUE},
+        {"d.x\\n", L"d.x\\n", "d.x\\n.log", L"d.x\\n.log", TRUE},
+        {"a.b.c", L"a.b.c", "a.b.log", L"a.b.log", TRUE},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+        BOOL result_a, result_w;
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        result_a = PathRenameExtensionA(ansi, ".log");
+        result_w = PathRenameExtensionW(wide, L".log");
+        ok(!!result_a == cases[i].success && !lstrcmpA(ansi, cases[i].expected),
+           "Unexpected PathRenameExtensionA result for %s.\n", cases[i].ansi);
+        ok(!!result_w == cases[i].success && !lstrcmpW(wide, cases[i].expected_w),
+           "Unexpected PathRenameExtensionW result for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathGetDriveNumber(void)
 {
     static const CHAR test1A[] = "a:\\test.file";
@@ -2203,8 +2789,43 @@ static const struct {
     {"\\\\folder\\test.txt", FALSE},
     {"file://folder/test.txt", TRUE},
     {"C:\\test.txt", FALSE},
+    {"C:notes.txt", FALSE},
+    {"\\notes.txt", FALSE},
     {"file:///C:/test.txt", TRUE}
 };
+
+static void test_PathQuoteSpaces(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        const char *ansi_expected;
+        const WCHAR *wide_expected;
+    } cases[] =
+    {
+        {"note.txt", L"note.txt", "note.txt", L"note.txt"},
+        {"my note.txt", L"my note.txt", "\"my note.txt\"", L"\"my note.txt\""},
+        {"C:\\dir\\note.txt", L"C:\\dir\\note.txt", "C:\\dir\\note.txt", L"C:\\dir\\note.txt"},
+        {"C:\\my dir\\note.txt", L"C:\\my dir\\note.txt", "\"C:\\my dir\\note.txt\"", L"\"C:\\my dir\\note.txt\""},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        CHAR ansi[MAX_PATH];
+        WCHAR wide[MAX_PATH];
+
+        lstrcpyA(ansi, cases[i].ansi);
+        lstrcpyW(wide, cases[i].wide);
+        PathQuoteSpacesA(ansi);
+        PathQuoteSpacesW(wide);
+        ok(!lstrcmpA(ansi, cases[i].ansi_expected),
+           "Unexpected PathQuoteSpacesA result for %s.\n", cases[i].ansi);
+        ok(!lstrcmpW(wide, cases[i].wide_expected),
+           "Unexpected PathQuoteSpacesW result for %s.\n", cases[i].ansi);
+    }
+}
 
 static void test_PathIsRelativeA(void)
 {
@@ -2314,6 +2935,93 @@ static void test_PathIsRelativeW(void)
     }
 }
 
+static void test_PathFindNextComponentWalkA(void)
+{
+    static const struct
+    {
+        const char *path;
+        unsigned int offsets[4];
+        unsigned int count;
+    } cases[] =
+    {
+        {"Q:\\cfg\\leaf", {3, 7, 11}, 3},
+        {"\\\\host\\share\\leaf", {2, 7, 13, 17}, 4},
+    };
+    unsigned int i, step;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const char *current = cases[i].path;
+        for (step = 0; step < cases[i].count; ++step)
+        {
+            const char *expected = cases[i].path + cases[i].offsets[step];
+            current = PathFindNextComponentA(current);
+            ok(current == expected, "PathFindNextComponentA case %u step %u returned %p, expected %p.\n",
+               i, step, current, expected);
+            if (current != expected)
+                break;
+        }
+        if (step == cases[i].count)
+            ok(!PathFindNextComponentA(current), "PathFindNextComponentA case %u did not stop at the terminator.\n", i);
+    }
+}
+
+static void test_PathFindNextComponentWalkW(void)
+{
+    static const struct
+    {
+        const WCHAR *path;
+        unsigned int offsets[4];
+        unsigned int count;
+    } cases[] =
+    {
+        {L"dir\\\x03b1\\\x03b2", {4, 6, 7}, 3},
+        {L"\\\\\x03b1\\team\\\x03b2", {2, 4, 9, 10}, 4},
+    };
+    unsigned int i, step;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *current = cases[i].path;
+        for (step = 0; step < cases[i].count; ++step)
+        {
+            const WCHAR *expected = cases[i].path + cases[i].offsets[step];
+            current = PathFindNextComponentW(current);
+            ok(current == expected, "PathFindNextComponentW case %u step %u returned %p, expected %p.\n",
+               i, step, current, expected);
+            if (current != expected)
+                break;
+        }
+        if (step == cases[i].count)
+            ok(!PathFindNextComponentW(current), "PathFindNextComponentW case %u did not stop at the terminator.\n", i);
+    }
+}
+
+static void test_PathFindNextComponent(void)
+{
+    static const struct
+    {
+        const char *ansi;
+        const WCHAR *wide;
+        unsigned int offset;
+    } cases[] =
+    {
+        {"leaf", L"leaf", 4},
+        {"one\\two", L"one\\two", 4},
+        {"\\one\\two", L"\\one\\two", 1},
+        {"one\\\\two", L"one\\\\two", 5},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        ok(PathFindNextComponentA(cases[i].ansi) == cases[i].ansi + cases[i].offset,
+           "PathFindNextComponentA returned an unexpected position for %s.\n", cases[i].ansi);
+        ok(PathFindNextComponentW(cases[i].wide) == cases[i].wide + cases[i].offset,
+           "PathFindNextComponentW returned an unexpected position for %s.\n", cases[i].ansi);
+    }
+}
+
 static void test_PathStripPathA(void)
 {
     const char const_path[] = "test";
@@ -2325,6 +3033,8 @@ static void test_PathStripPathA(void)
     /* following test should not crash */
     /* LavView 2013 depends on that behaviour */
     PathStripPathA((char*)const_path);
+
+    test_PathStripPathW();
 }
 
 static void test_PathIsUNC(void)
@@ -2461,6 +3171,33 @@ static void test_PathRemoveBlanks(void)
     }
 }
 
+static void test_PathCommonPrefixW(void)
+{
+    static const struct
+    {
+        LPCWSTR first, second, prefix;
+        int length;
+    } cases[] =
+    {
+        {L"C:\\Projects\\a.txt", L"C:\\Projects\\b.txt", L"C:\\Projects", 11},
+        {L"C:\\Project\\a.txt", L"C:\\Projects\\b.txt", L"C:\\", 3},
+        {L"C:\\Donn\u00e9es\\a.txt", L"c:\\donn\u00e9es\\b.txt", L"C:\\Donn\u00e9es", 10},
+        {L"C:\\Projects\\a.txt", L"D:\\Projects\\b.txt", L"", 0},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); i++)
+    {
+        WCHAR prefix[MAX_PATH] = {0};
+        int length = PathCommonPrefixW(cases[i].first, cases[i].second, prefix);
+
+        ok(length == cases[i].length, "Case %u, got prefix length %d, expected %d.\n",
+           i, length, cases[i].length);
+        ok(!lstrcmpW(prefix, cases[i].prefix), "Case %u, got prefix %s, expected %s.\n",
+           i, wine_dbgstr_w(prefix), wine_dbgstr_w(cases[i].prefix));
+    }
+}
+
 START_TEST(path)
 {
     HMODULE hShlwapi = GetModuleHandleA("shlwapi.dll");
@@ -2475,11 +3212,17 @@ START_TEST(path)
     test_PathIsSystemFolderA();
 #endif
     pPathCreateFromUrlA = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlA");
+#ifdef __REACTOS__
+    test_PathRemoveArgsA();
+#endif
     pPathCreateFromUrlW = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlW");
 #ifdef __REACTOS__
     test_PathIsContentTypeA();
 #endif
     pPathCreateFromUrlAlloc = (void*)GetProcAddress(hShlwapi, "PathCreateFromUrlAlloc");
+#ifdef __REACTOS__
+    test_PathMatchSpecW();
+#endif
     pPathCombineW = (void*)GetProcAddress(hShlwapi, "PathCombineW");
 #ifdef __REACTOS__
     test_PathIsDirectoryW();
@@ -2501,10 +3244,15 @@ START_TEST(path)
     test_PathIsNetworkPath();
 #endif
     pPathUnExpandEnvStringsW = (void*)GetProcAddress(hShlwapi, "PathUnExpandEnvStringsW");
+#ifdef __REACTOS__
+    test_PathRemoveArgsW();
+#endif
     pPathIsRelativeA = (void*)GetProcAddress(hShlwapi, "PathIsRelativeA");
     pPathIsRelativeW = (void*)GetProcAddress(hShlwapi, "PathIsRelativeW");
 
+    test_PathStripToRoot();
     test_PathSearchAndQualify();
+    test_PathCompactPathEx();
     test_PathCreateFromUrl();
     test_PathIsFileSpec();
     test_PathIsUrl();
@@ -2514,35 +3262,50 @@ START_TEST(path)
 
     test_PathIsSameRoot();
     test_PathAddBackslash();
+    test_PathRemoveBackslash();
     test_PathMakePretty();
+    test_PathFindFileName();
     test_PathMatchSpec();
     test_PathBuildRootBounds();
 
+    test_PathFindSuffixArray();
     test_PathIsValidCharA();
     test_PathIsLFNFileSpec();
     test_PathIsValidCharW();
     test_PathGetCharType();
 
+    test_PathRemoveExtension();
     test_PathCombineW();
+    test_PathAddExtension();
     test_PathCombineA();
+    test_PathRemoveFileSpec();
     test_PathAppendA();
+    test_PathMatchSpecEx();
     test_PathCanonicalizeA();
+    test_PathFindExtensionW();
     test_PathFindExtensionA();
     test_PathIsUNCServerShare();
     test_PathBuildRootA();
+    test_PathRelativePathTo();
     test_PathCommonPrefixA();
     test_PathGetArgs();
     test_PathRemoveArgs();
     test_PathUnquoteSpaces();
+    test_PathRenameExtension();
     test_PathGetDriveNumber();
     test_PathIsRoot();
     test_PathUnExpandEnvStrings();
+    test_PathQuoteSpaces();
     test_PathIsRelativeA();
     test_PathIsDirectoryEmpty();
     test_PathIsRelativeW();
+    test_PathFindNextComponent();
+    test_PathFindNextComponentWalkA();
+    test_PathFindNextComponentWalkW();
     test_PathStripPathA();
     test_PathIsUNC();
     test_PathUndecorate();
     test_PathIsUNCServer();
     test_PathRemoveBlanks();
+    test_PathCommonPrefixW();
 }
