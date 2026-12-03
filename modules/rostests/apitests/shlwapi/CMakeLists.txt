@@ -20,6 +20,7 @@ list(APPEND SOURCE
     PathIsPrefixW.c
     PathFindOnPath.c
     PathGetDriveNumberA.c
+    PathGetDriveNumberW.c
     PathParseIconLocationA.c
     PathIsUNC.c
     PathIsFileSpecW.c
