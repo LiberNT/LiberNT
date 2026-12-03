@@ -2591,212 +2591,103 @@ Leave:
 }
 
 
-static
-BOOL
-MsafdSendAll(
-    _In_ SOCKET Handle,
-    _In_reads_bytes_(Length) CONST VOID *Buffer,
-    _In_ DWORD Length,
-    _Inout_ PDWORD TotalSent)
+static BOOL
+MsafdIssueTransmit(SOCKET Socket, PAFD_TPACKETS_INFO Request, LPOVERLAPPED Overlapped)
 {
-    DWORD Sent;
+    IO_STATUS_BLOCK LocalStatus, *IoStatus = &LocalStatus;
+    HANDLE Event = NULL;
+    PVOID Context = NULL;
+    NTSTATUS Status;
 
-    while (Length > 0)
+    if (!GetSocketStructure(Socket))
     {
-        WSABUF Buf;
-        int Errno;
-        int Ret;
-
-        Buf.buf = (CHAR *)Buffer;
-        Buf.len = Length;
-        Sent = 0;
-        Ret = WSPSend(Handle, &Buf, 1, &Sent, 0, NULL, NULL, NULL, &Errno);
-        if (Ret != 0 || Sent == 0)
-            return FALSE;
-        *TotalSent += Sent;
-        Buffer = (CONST VOID *)((CONST CHAR *)Buffer + Sent);
-        Length -= Sent;
-    }
-
-    return TRUE;
-}
-
-static
-BOOL
-MsafdTransmitFileData(
-    _In_ SOCKET Handle,
-    _In_ HANDLE hFile,
-    _In_ DWORD nNumberOfBytesToWrite,
-    _In_ DWORD nNumberOfBytesPerSend,
-    _Inout_ PDWORD TotalSent)
-{
-    LARGE_INTEGER FileSize;
-    DWORD PerSend = nNumberOfBytesPerSend;
-    DWORD Remaining = nNumberOfBytesToWrite;
-    PBYTE Chunk;
-    BOOL Success = FALSE;
-
-    if (PerSend == 0)
-        PerSend = 65536;
-
-    if (!GetFileSizeEx(hFile, &FileSize))
+        SetLastError(WSAENOTSOCK);
         return FALSE;
-
-    if (Remaining == 0 || Remaining > (DWORD)FileSize.QuadPart)
-        Remaining = (DWORD)FileSize.QuadPart;
-
-    Chunk = HeapAlloc(GetProcessHeap(), 0, PerSend);
-    if (Chunk == NULL)
-        return FALSE;
-
-    while (Remaining > 0)
-    {
-        DWORD Want = min(Remaining, PerSend);
-        DWORD Got = 0;
-
-        if (!ReadFile(hFile, Chunk, Want, &Got, NULL) || Got == 0)
-            goto Done;
-        if (!MsafdSendAll(Handle, Chunk, Got, TotalSent))
-            goto Done;
-        Remaining -= Got;
     }
-
-    Success = TRUE;
-Done:
-    HeapFree(GetProcessHeap(), 0, Chunk);
-    return Success;
-}
-
-BOOL
-PASCAL
-WSPTransmitFile(
-    _In_ SOCKET hSocket,
-    _In_ HANDLE hFile,
-    _In_ DWORD nNumberOfBytesToWrite,
-    _In_ DWORD nNumberOfBytesPerSend,
-    _Inout_opt_ LPOVERLAPPED lpOverlapped,
-    _In_opt_ LPTRANSMIT_FILE_BUFFERS lpTransmitBuffers,
-    _In_ DWORD dwReserved)
-{
-    DWORD TotalSent = 0;
-    BOOL Success = FALSE;
-
-    UNREFERENCED_PARAMETER(dwReserved);
-
-    if (lpTransmitBuffers != NULL && lpTransmitBuffers->Head != NULL && lpTransmitBuffers->HeadLength != 0)
+    if (Overlapped)
     {
-        if (!MsafdSendAll(hSocket, lpTransmitBuffers->Head, lpTransmitBuffers->HeadLength, &TotalSent))
-            goto Done;
+        Event = (HANDLE)((ULONG_PTR)Overlapped->hEvent & ~(ULONG_PTR)1);
+        if (!((ULONG_PTR)Overlapped->hEvent & 1))
+            Context = Overlapped;
+        IoStatus = (PIO_STATUS_BLOCK)Overlapped;
     }
-
-    if (hFile != NULL)
+    else
     {
-        if (!MsafdTransmitFileData(hSocket, hFile, nNumberOfBytesToWrite, nNumberOfBytesPerSend, &TotalSent))
-            goto Done;
-    }
-
-    if (lpTransmitBuffers != NULL && lpTransmitBuffers->Tail != NULL && lpTransmitBuffers->TailLength != 0)
-    {
-        if (!MsafdSendAll(hSocket, lpTransmitBuffers->Tail, lpTransmitBuffers->TailLength, &TotalSent))
-            goto Done;
-    }
-
-    Success = TRUE;
-Done:
-    if (lpOverlapped != NULL)
-    {
-        lpOverlapped->Internal = Success ? 0 : (ULONG_PTR)-1;
-        lpOverlapped->InternalHigh = TotalSent;
-        if (lpOverlapped->hEvent != NULL)
-            SetEvent(lpOverlapped->hEvent);
-    }
-
-    return Success;
-}
-
-BOOL
-PASCAL
-WSPTransmitPackets(
-    _In_ SOCKET hSocket,
-    _In_opt_ LPTRANSMIT_PACKETS_ELEMENT lpPacketArray,
-    _In_ DWORD nElementCount,
-    _In_ DWORD nSendSize,
-    _Inout_opt_ LPOVERLAPPED lpOverlapped,
-    _In_ DWORD dwFlags)
-{
-    DWORD TotalSent = 0;
-    DWORD Index;
-    BOOL Success = FALSE;
-
-    UNREFERENCED_PARAMETER(dwFlags);
-
-    if (nSendSize == 0)
-        nSendSize = 65536;
-
-    for (Index = 0; Index < nElementCount; Index++)
-    {
-        LPTRANSMIT_PACKETS_ELEMENT Element = &lpPacketArray[Index];
-
-        if (Element->dwElFlags & TP_ELEMENT_EOP)
-            break;
-
-        if (Element->dwElFlags & TP_ELEMENT_FILE)
+        Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+        if (!NT_SUCCESS(Status))
         {
-            LARGE_INTEGER Pos;
-            DWORD Remaining = Element->cLength;
+            SetLastError(TranslateNtStatusError(Status));
+            return FALSE;
+        }
+    }
 
-            Pos.QuadPart = Element->nFileOffset.QuadPart;
-            if (Remaining == 0)
-            {
-                LARGE_INTEGER FileSize;
-                if (!GetFileSizeEx(Element->hFile, &FileSize))
-                    goto Done;
-                Remaining = (DWORD)(FileSize.QuadPart - Pos.QuadPart);
-            }
+    IoStatus->Information = 0;
+    IoStatus->Status = STATUS_PENDING;
+    Status = NtDeviceIoControlFile((HANDLE)Socket, Event, NULL, Context, IoStatus,
+                                   IOCTL_AFD_TRANSMIT_PACKETS, Request, sizeof(*Request), NULL, 0);
+    if (!Overlapped)
+    {
+        if (Status == STATUS_PENDING)
+        {
+            Status = NtWaitForSingleObject(Event, FALSE, NULL);
+            if (NT_SUCCESS(Status))
+                Status = IoStatus->Status;
+        }
+        NtClose(Event);
+    }
+    if (Status == STATUS_SUCCESS)
+        return TRUE;
+    SetLastError(TranslateNtStatusError(Status));
+    return FALSE;
+}
 
-            while (Remaining > 0)
-            {
-                OVERLAPPED ReadOv;
-                BYTE Chunk[16384];
-                DWORD Want = min(Remaining, (DWORD)sizeof(Chunk));
-                DWORD Got = 0;
+BOOL
+PASCAL
+WSPTransmitFile(SOCKET Socket, HANDLE File, DWORD Length, DWORD SendSize,
+                LPOVERLAPPED Overlapped, LPTRANSMIT_FILE_BUFFERS Buffers, DWORD Flags)
+{
+    TRANSMIT_PACKETS_ELEMENT Elements[3] = {0};
+    AFD_TPACKETS_INFO Request = { Elements, 0, SendSize, Flags };
+    PTRANSMIT_PACKETS_ELEMENT Element;
 
-                ZeroMemory(&ReadOv, sizeof(ReadOv));
-                ReadOv.Offset = Pos.LowPart;
-                ReadOv.OffsetHigh = (DWORD)Pos.HighPart;
-                if (!ReadFile(Element->hFile, Chunk, Want, &Got, &ReadOv))
-                {
-                    if (GetLastError() != ERROR_IO_PENDING)
-                        goto Done;
-                    if (!GetOverlappedResult(Element->hFile, &ReadOv, &Got, TRUE))
-                        goto Done;
-                }
-                if (Got == 0)
-                    goto Done;
-                if (!MsafdSendAll(hSocket, Chunk, Got, &TotalSent))
-                    goto Done;
-                Pos.QuadPart += Got;
-                Remaining -= Got;
-            }
+    if (Buffers && Buffers->HeadLength)
+    {
+        Element = &Elements[Request.ElementCount++];
+        Element->dwElFlags = TP_ELEMENT_MEMORY;
+        Element->pBuffer = Buffers->Head;
+        Element->cLength = Buffers->HeadLength;
+    }
+    if (File)
+    {
+        Element = &Elements[Request.ElementCount++];
+        Element->dwElFlags = TP_ELEMENT_FILE;
+        Element->hFile = File;
+        Element->cLength = Length;
+        if (Overlapped)
+        {
+            Element->nFileOffset.LowPart = Overlapped->Offset;
+            Element->nFileOffset.HighPart = Overlapped->OffsetHigh;
         }
         else
-        {
-            if (!MsafdSendAll(hSocket, Element->pBuffer, Element->cLength, &TotalSent))
-                goto Done;
-        }
+            Element->nFileOffset.QuadPart = -1;
     }
-
-    Success = TRUE;
-Done:
-    if (lpOverlapped != NULL)
+    if (Buffers && Buffers->TailLength)
     {
-        lpOverlapped->Internal = Success ? 0 : (ULONG_PTR)-1;
-        lpOverlapped->InternalHigh = TotalSent;
-        if (lpOverlapped->hEvent != NULL)
-            SetEvent(lpOverlapped->hEvent);
+        Element = &Elements[Request.ElementCount++];
+        Element->dwElFlags = TP_ELEMENT_MEMORY;
+        Element->pBuffer = Buffers->Tail;
+        Element->cLength = Buffers->TailLength;
     }
+    return MsafdIssueTransmit(Socket, &Request, Overlapped);
+}
 
-    return Success;
+BOOL
+PASCAL
+WSPTransmitPackets(SOCKET Socket, LPTRANSMIT_PACKETS_ELEMENT Elements, DWORD Count,
+                   DWORD SendSize, LPOVERLAPPED Overlapped, DWORD Flags)
+{
+    AFD_TPACKETS_INFO Request = { Elements, Count, SendSize, Flags };
+    return MsafdIssueTransmit(Socket, &Request, Overlapped);
 }
 
 BOOL

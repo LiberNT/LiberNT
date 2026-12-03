@@ -37,6 +37,7 @@ list(APPEND SOURCE
     udp_connreset.c
     udp_queue.c
     udp_quic.c
+    TransmitFile.c
     WSAAsync.c
     WSAIoctl.c
     WSARecv.c
