@@ -1001,6 +1001,87 @@ test_scanset_prefixes(void)
     ok((unsigned char)d[1] == 'Z', "w-setprefixheuro byte1=%02x\n", (unsigned char)d[1]);
 }
 
+
+static void
+test_scanset_conversion_edges(void)
+{
+    char d[16];
+    wchar_t w[16];
+    char ch;
+    int r, e;
+
+    fillw(w);
+    errno = 0;
+    r = psscanf_s("abc", "%w[ab]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setprefixw ret=%d\n", r);
+    ok(e == 0, "n-setprefixw errno=%d\n", e);
+    ok(!memcmp(w, L"ab\0ZZZZZ", 8 * sizeof(*w)), "n-setprefixw destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"abc", L"%w[ab]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-setprefixw ret=%d\n", r);
+    ok(e == 0, "w-setprefixw errno=%d\n", e);
+    ok(!memcmp(w, L"ab\0ZZZZZ", 8 * sizeof(*w)), "w-setprefixw destination differs\n");
+
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"\u20acab", L"%h[\u20acab]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-seteuroab ret=%d\n", r);
+    ok(e == EILSEQ, "w-seteuroab errno=%d\n", e);
+    ok(!memcmp(d, "ab\0ZZZZZ", 8), "w-seteuroab destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"a\u20acb", L"%h[\u20acab]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-setaeurob ret=%d\n", r);
+    ok(e == EILSEQ, "w-setaeurob errno=%d\n", e);
+    ok(!memcmp(d, "ab\0ZZZZZ", 8), "w-setaeurob destination differs\n");
+
+    fill8(d);
+    ch = 'Z';
+    errno = 0;
+    r = pswscanf_s(L"\u20acab", L"%2h[\u20acab]%hc", d, (unsigned)8, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 2, "w-setwidthconv ret=%d\n", r);
+    ok(e == EILSEQ, "w-setwidthconv errno=%d\n", e);
+    ok(!memcmp(d, "a\0ZZZZZZ", 8), "w-setwidthconv destination differs\n");
+    ok(ch == 'b', "w-setwidthconv ch=%02x\n", (unsigned char)ch);
+
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"ab", L"%h[ab]", d, (unsigned)2);
+    e = errno;
+    ok(r == 0, "w-setsize2 ret=%d\n", r);
+    ok(e == ENOMEM, "w-setsize2 errno=%d\n", e);
+    ok((unsigned char)d[0] == 0, "w-setsize2 byte0=%02x\n", (unsigned char)d[0]);
+    ok((unsigned char)d[1] == 'Z', "w-setsize2 byte1=%02x\n", (unsigned char)d[1]);
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"ab", L"%h[ab]", d, (unsigned)3);
+    e = errno;
+    ok(r == 1, "w-setsize3 ret=%d\n", r);
+    ok(e == 0, "w-setsize3 errno=%d\n", e);
+    ok(!memcmp(d, "ab\0ZZZZZ", 8), "w-setsize3 destination differs\n");
+
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("abx", "%*l[ab]%c", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-suppresssetl ret=%d\n", r);
+    ok(e == 0, "n-suppresssetl errno=%d\n", e);
+    ok(ch == 'x', "n-suppresssetl ch=%02x\n", (unsigned char)ch);
+    ch = 'Z';
+    errno = 0;
+    r = pswscanf_s(L"abx", L"%*h[ab]%hc", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 1, "w-suppressseth ret=%d\n", r);
+    ok(e == 0, "w-suppressseth errno=%d\n", e);
+    ok(ch == 'x', "w-suppressseth ch=%02x\n", (unsigned char)ch);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1668,4 +1749,5 @@ START_TEST(secure_scanf)
     test_zero_width();
     test_character_encoding();
     test_scanset_prefixes();
+    test_scanset_conversion_edges();
 }
