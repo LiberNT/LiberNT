@@ -93,6 +93,8 @@ START_TEST(secure_scanf)
     ok(r == 1, "n-char4 ret=%d\n", r); ok(e == 0, "n-char4 errno=%d\n", e); shape8("n-char4",d);
     fill8(d); errno=0; r=psscanf_s("wxyz", "%4c", d, (unsigned)3); e=errno;
     ok(r == 0, "n-charshort ret=%d\n", r); ok(e == ENOMEM, "n-charshort errno=%d\n", e); shape8("n-charshort",d);
+    fill8(d); errno=0; r=psscanf_s("x", "%2c", d, (unsigned)8); e=errno;
+    ok(r == 1, "n-charpartial ret=%d\n", r); ok(e == 0, "n-charpartial errno=%d\n", e); shape8("n-charpartial",d);
 
     fill8(d); errno=0; r=psscanf_s("abcd", "%[abc]", d, (unsigned)8); e=errno;
     ok(r == 1, "n-set ret=%d\n", r); ok(e == 0, "n-set errno=%d\n", e); ok(!strcmp(d,"abc"), "n-set out=%s\n", d); shape8("n-set",d);
@@ -125,6 +127,8 @@ START_TEST(secure_scanf)
     ok(r == 1, "w-char4 ret=%d\n", r); ok(e == 0, "w-char4 errno=%d\n", e); shapew("w-char4",w);
     fillw(w); errno=0; r=pswscanf_s(L"wxyz", L"%4c", w, (unsigned)3); e=errno;
     ok(r == 0, "w-charshort ret=%d\n", r); ok(e == ENOMEM, "w-charshort errno=%d\n", e); shapew("w-charshort",w);
+    fillw(w); errno=0; r=pswscanf_s(L"x", L"%2c", w, (unsigned)8); e=errno;
+    ok(r == 1, "w-charpartial ret=%d\n", r); ok(e == 0, "w-charpartial errno=%d\n", e); shapew("w-charpartial",w);
     fillw(w); errno=0; r=pswscanf_s(L"abcd", L"%[abc]", w, (unsigned)4); e=errno;
     ok(r == 1, "w-setexact ret=%d\n", r); ok(e == 0, "w-setexact errno=%d\n", e); ok(!wcscmp(w,L"abc"), "w-setexact differs\n"); shapew("w-setexact",w);
     fillw(w); errno=0; r=pswscanf_s(L"abcd", L"%[abc]", w, (unsigned)3); e=errno;
