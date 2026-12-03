@@ -200,6 +200,11 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         WARN("The Direct3D 11 SDK layers are not installed.\n");
         return DXGI_ERROR_SDK_COMPONENT_MISSING;
     }
+    if (adapter && driver_type != D3D_DRIVER_TYPE_UNKNOWN)
+    {
+        WARN("An explicit adapter requires D3D_DRIVER_TYPE_UNKNOWN.\n");
+        return E_INVALIDARG;
+    }
     if (!adapter && driver_type == D3D_DRIVER_TYPE_UNKNOWN)
     {
         WARN("No adapter for D3D_DRIVER_TYPE_UNKNOWN.\n");
