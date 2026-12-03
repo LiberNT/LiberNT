@@ -359,6 +359,13 @@ VOID ShowEthernetStatistics(VOID)
     PMIB_IFTABLE pIfTable;
     DWORD dwSize = 0;
     DWORD dwRetVal = 0;
+    DWORD i;
+    ULONGLONG InOctets = 0, OutOctets = 0;
+    ULONGLONG InUcast = 0, OutUcast = 0;
+    ULONGLONG InNUcast = 0, OutNUcast = 0;
+    ULONGLONG InDiscards = 0, OutDiscards = 0;
+    ULONGLONG InErrors = 0, OutErrors = 0;
+    ULONGLONG InUnknown = 0;
 
     pIfTable = (MIB_IFTABLE*)HeapAlloc(GetProcessHeap(), 0, sizeof(MIB_IFTABLE));
 
@@ -369,20 +376,34 @@ VOID ShowEthernetStatistics(VOID)
 
         if ((dwRetVal = GetIfTable(pIfTable, &dwSize, 0)) == NO_ERROR)
         {
+            for (i = 0; i < pIfTable->dwNumEntries; i++)
+            {
+                PMIB_IFROW Row = &pIfTable->table[i];
+
+                if (Row->dwType == MIB_IF_TYPE_LOOPBACK)
+                    continue;
+
+                InOctets += Row->dwInOctets;
+                OutOctets += Row->dwOutOctets;
+                InUcast += Row->dwInUcastPkts;
+                OutUcast += Row->dwOutUcastPkts;
+                InNUcast += Row->dwInNUcastPkts;
+                OutNUcast += Row->dwOutNUcastPkts;
+                InDiscards += Row->dwInDiscards;
+                OutDiscards += Row->dwOutDiscards;
+                InErrors += Row->dwInErrors;
+                OutErrors += Row->dwOutErrors;
+                InUnknown += Row->dwInUnknownProtos;
+            }
+
             ConResPuts(StdOut, IDS_ETHERNET_INTERFACE_STAT);
             ConResPuts(StdOut, IDS_ETHERNET_THEADER);
-            ConResPrintf(StdOut, IDS_ETHERNET_BYTES,
-                pIfTable->table[0].dwInOctets, pIfTable->table[0].dwOutOctets);
-            ConResPrintf(StdOut, IDS_ETHERNET_UNICAST_PACKET,
-                pIfTable->table[0].dwInUcastPkts, pIfTable->table[0].dwOutUcastPkts);
-            ConResPrintf(StdOut, IDS_ETHERNET_NON_UNICAST_PACKET,
-                pIfTable->table[0].dwInNUcastPkts, pIfTable->table[0].dwOutNUcastPkts);
-            ConResPrintf(StdOut, IDS_ETHERNET_DISCARD,
-                pIfTable->table[0].dwInDiscards, pIfTable->table[0].dwOutDiscards);
-            ConResPrintf(StdOut, IDS_ETHERNET_ERROR,
-                pIfTable->table[0].dwInErrors, pIfTable->table[0].dwOutErrors);
-            ConResPrintf(StdOut, IDS_ETHERNET_UNKNOWN,
-                pIfTable->table[0].dwInUnknownProtos);
+            ConResPrintf(StdOut, IDS_ETHERNET_BYTES, InOctets, OutOctets);
+            ConResPrintf(StdOut, IDS_ETHERNET_UNICAST_PACKET, InUcast, OutUcast);
+            ConResPrintf(StdOut, IDS_ETHERNET_NON_UNICAST_PACKET, InNUcast, OutNUcast);
+            ConResPrintf(StdOut, IDS_ETHERNET_DISCARD, InDiscards, OutDiscards);
+            ConResPrintf(StdOut, IDS_ETHERNET_ERROR, InErrors, OutErrors);
+            ConResPrintf(StdOut, IDS_ETHERNET_UNKNOWN, InUnknown);
         }
         else
         {

@@ -101,12 +101,12 @@ STRINGTABLE
 BEGIN
     IDS_ETHERNET_INTERFACE_STAT     "インターフェイスの統計\n\n"
     IDS_ETHERNET_THEADER            "                           受信                送信\n\n"
-    IDS_ETHERNET_BYTES              "バイト               %14lu %15lu\n"
-    IDS_ETHERNET_UNICAST_PACKET     "ユニキャスト パケット %14lu %15lu\n"
-    IDS_ETHERNET_NON_UNICAST_PACKET "非ユニキャスト パケット %14lu %15lu\n"
-    IDS_ETHERNET_DISCARD            "破棄                 %14lu %15lu\n"
-    IDS_ETHERNET_ERROR              "エラー               %14lu %15lu\n"
-    IDS_ETHERNET_UNKNOWN            "不明なプロトコル     %14lu\n"
+    IDS_ETHERNET_BYTES              "バイト               %14I64u %15I64u\n"
+    IDS_ETHERNET_UNICAST_PACKET     "ユニキャスト パケット %14I64u %15I64u\n"
+    IDS_ETHERNET_NON_UNICAST_PACKET "非ユニキャスト パケット %14I64u %15I64u\n"
+    IDS_ETHERNET_DISCARD            "破棄                 %14I64u %15I64u\n"
+    IDS_ETHERNET_ERROR              "エラー               %14I64u %15I64u\n"
+    IDS_ETHERNET_UNKNOWN            "不明なプロトコル     %14I64u\n"
 END
 
 STRINGTABLE
