@@ -1597,6 +1597,23 @@ static void test_StrStrW(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrRChrIA(void)
+{
+    static const char source[] = "aAaA";
+    const char *ret;
+
+    ret = StrRChrIA(source, NULL, 'a');
+    ok(ret == source + 3, "Unbounded search returned %p, expected %p\n", ret, source + 3);
+    ret = StrRChrIA(source, source + 2, 'a');
+    ok(ret == source + 1, "Bounded search returned %p, expected %p\n", ret, source + 1);
+    ret = StrRChrIA(source, source, 'a');
+    ok(!ret, "Found a character in an empty range at %p\n", ret);
+    ret = StrRChrIA(source, NULL, 'z');
+    ok(!ret, "Found a character absent from the string at %p\n", ret);
+}
+#endif
+
 static void test_StrStrIA(void)
 {
     static const char *deadbeefA = "DeAdBeEf";
@@ -2362,6 +2379,9 @@ START_TEST(string)
   test_StrChrIW();
   test_StrRChrA();
   test_StrRChrW();
+#ifdef __REACTOS__
+  test_StrRChrIA();
+#endif
   test_StrCpyW();
   test_StrChrNW();
   test_StrToIntA();
