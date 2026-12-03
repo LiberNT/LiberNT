@@ -1088,6 +1088,20 @@ static void TestHostedIconSizeIsolation(IShellFolder *folder)
         created[0] = false;
         CheckHostedIconSize(views[1], FVM_SMALLICON, 25);
 
+        static const struct
+        {
+            FOLDERVIEWMODE Mode;
+            int Size;
+        } Steps[] =
+        {
+            { FVM_SMALLICON, 24 }, { FVM_ICON, 40 }, { FVM_ICON, 64 }, { FVM_SMALLICON, 24 },
+        };
+        for (UINT i = 0; i < _countof(Steps); ++i)
+        {
+            ok_hex(views[1]->SetViewModeAndIconSize(Steps[i].Mode, Steps[i].Size), S_OK);
+            CheckHostedIconSize(views[1], Steps[i].Mode, Steps[i].Size);
+        }
+
         ok_hex(views[1]->SetViewModeAndIconSize(FVM_DETAILS, 16), S_OK);
         CheckHostedIconSize(views[1], FVM_DETAILS, 16);
     }
