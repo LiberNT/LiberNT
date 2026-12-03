@@ -510,32 +510,20 @@ DxgkpBindWin32kSession(
     return Status;
 }
 
-/* A remote display adapter serves the session its instance names, or the next session started off the console (NewSession or NewSession_N); any other adapter serves the console */
 static
-BOOLEAN
-DxgkpSessionMayUseAdapter(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ ULONG SessionId,
-    _Out_ PBOOLEAN ForNewSession)
+PWSTR
+DxgkpAdapterInstanceId(
+    _In_ PDXGKRNL_ADAPTER Adapter)
 {
-    static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
-    static const WCHAR SessionPrefix[] = L"SessionId_";
-    static const WCHAR NewSession[] = L"NewSession";
-    ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
-    ULONG Required = 0, Length, Index, Owner;
+    ULONG Required = 0;
     PWSTR InstanceId = NULL;
-    PCWSTR Tail = NULL;
-    UNICODE_STRING Number;
     DEVPROPTYPE Type;
-    BOOLEAN May;
     NTSTATUS Status;
 
     PAGED_CODE();
-    ASSERT(SessionId != 0);
 
-    *ForNewSession = FALSE;
     if (Adapter->PhysicalDeviceObject == NULL)
-        return Console == 0 || Console == SessionId;
+        return NULL;
     Status = IoGetDevicePropertyData(Adapter->PhysicalDeviceObject, &DEVPKEY_Device_InstanceId, LOCALE_NEUTRAL, 0, 0,
                                      NULL, &Required, &Type);
     if (Status == STATUS_BUFFER_TOO_SMALL && Required >= sizeof(WCHAR))
@@ -550,18 +538,70 @@ DxgkpSessionMayUseAdapter(
     {
         if (InstanceId != NULL)
             ExFreePoolWithTag(InstanceId, TAG_DXGK_DISPLAY);
-        return Console == 0 || Console == SessionId;
+        return NULL;
     }
+    return InstanceId;
+}
 
-    Length = (ULONG)wcslen(InstanceId);
+static
+PCWSTR
+DxgkpRemoteDisplayTail(
+    _In_ PCWSTR InstanceId)
+{
+    static const WCHAR Remote[] = L"\\RdpVdd_RemoteDisplay&";
+    ULONG Length = (ULONG)wcslen(InstanceId), Index;
+
     for (Index = 0; Index + RTL_NUMBER_OF(Remote) - 1 <= Length; Index++)
     {
         if (_wcsnicmp(&InstanceId[Index], Remote, RTL_NUMBER_OF(Remote) - 1) == 0)
-        {
-            Tail = &InstanceId[Index + RTL_NUMBER_OF(Remote) - 1];
-            break;
-        }
+            return &InstanceId[Index + RTL_NUMBER_OF(Remote) - 1];
     }
+    return NULL;
+}
+
+BOOLEAN
+DxgkpIsRemoteDisplayAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PWSTR InstanceId;
+    BOOLEAN Remote;
+
+    PAGED_CODE();
+
+    InstanceId = DxgkpAdapterInstanceId(Adapter);
+    if (InstanceId == NULL)
+        return FALSE;
+    Remote = DxgkpRemoteDisplayTail(InstanceId) != NULL;
+    ExFreePoolWithTag(InstanceId, TAG_DXGK_DISPLAY);
+    return Remote;
+}
+
+/* A remote display adapter serves the session its instance names, or the next session started off the console (NewSession or NewSession_N); any other adapter serves the console */
+static
+BOOLEAN
+DxgkpSessionMayUseAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SessionId,
+    _Out_ PBOOLEAN ForNewSession)
+{
+    static const WCHAR SessionPrefix[] = L"SessionId_";
+    static const WCHAR NewSession[] = L"NewSession";
+    ULONG Console = ReadULongAcquire(&SharedUserData->ActiveConsoleId);
+    ULONG Owner;
+    PWSTR InstanceId;
+    PCWSTR Tail;
+    UNICODE_STRING Number;
+    BOOLEAN May;
+
+    PAGED_CODE();
+    ASSERT(SessionId != 0);
+
+    *ForNewSession = FALSE;
+    InstanceId = DxgkpAdapterInstanceId(Adapter);
+    if (InstanceId == NULL)
+        return Console == 0 || Console == SessionId;
+
+    Tail = DxgkpRemoteDisplayTail(InstanceId);
     if (Tail == NULL)
         May = Console == 0 || Console == SessionId;
     else if (_wcsnicmp(Tail, NewSession, RTL_NUMBER_OF(NewSession) - 1) == 0 &&
