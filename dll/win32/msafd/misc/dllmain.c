@@ -2917,6 +2917,40 @@ WSPGetSockName(IN SOCKET Handle,
 }
 
 
+static
+BOOLEAN
+MsafdAfdReportsConnected(
+    _In_ PSOCKET_INFORMATION Socket)
+{
+    IO_STATUS_BLOCK IOSB;
+    SOCK_SHARED_INFO SharedData;
+    HANDLE SockEvent;
+    NTSTATUS Status;
+
+    Status = NtCreateEvent(&SockEvent, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    Status = NtDeviceIoControlFile((HANDLE)Socket->Handle,
+                                   SockEvent,
+                                   NULL,
+                                   NULL,
+                                   &IOSB,
+                                   IOCTL_AFD_GET_CONTEXT,
+                                   NULL,
+                                   0,
+                                   &SharedData,
+                                   sizeof(SharedData));
+    if (Status == STATUS_PENDING)
+    {
+        MsafdWaitForAlert(SockEvent);
+        Status = IOSB.Status;
+    }
+    NtClose(SockEvent);
+
+    return NT_SUCCESS(Status) && SharedData.State == SocketConnected;
+}
+
 INT
 WSPAPI
 WSPGetPeerName(IN SOCKET s,
@@ -2939,7 +2973,8 @@ WSPGetPeerName(IN SOCKET s,
         return SOCKET_ERROR;
     }
 
-    if (Socket->SharedData->State != SocketConnected)
+    /* A nonblocking connect completes in AFD before its completion reaches this thread */
+    if (Socket->SharedData->State != SocketConnected && !MsafdAfdReportsConnected(Socket))
     {
         if (lpErrno) *lpErrno = WSAENOTCONN;
         return SOCKET_ERROR;

@@ -5,6 +5,7 @@ list(APPEND SOURCE
     SocketHandleInherit.c
     OverlappedResultApc.c
     RefusedConnectClose.c
+    ConnectPeerName.c
     BusyLoopback.c
     CloseCompletion.c
     UdpDisconnect.c
