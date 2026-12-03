@@ -686,7 +686,20 @@ START_TEST(DesktopNamespaceMenu)
     CoUninitialize();
 }
 
-static void CheckRenameMnemonic(IShellFolder *folder, PCUITEMID_CHILD child)
+struct MENU_MNEMONIC
+{
+    LPCWSTR Caption;
+    WCHAR Key;
+};
+
+static const MENU_MNEMONIC MenuMnemonics[] =
+{
+    {L"Rename", L'm'},
+    {L"Properties", L'r'},
+    {L"Create shortcut", L's'},
+};
+
+static void CheckMenuMnemonics(IShellFolder *folder, PCUITEMID_CHILD child, UINT expectedCount)
 {
     CComPtr<IContextMenu> menu;
     HRESULT result = folder->GetUIObjectOf(NULL, 1, &child, IID_IContextMenu, NULL,
@@ -704,7 +717,7 @@ static void CheckRenameMnemonic(IShellFolder *folder, PCUITEMID_CHILD child)
     ok(SUCCEEDED(result), "QueryContextMenu failed: %#lx\n", result);
     if (SUCCEEDED(result))
     {
-        UINT matches = 0;
+        UINT matches[_countof(MenuMnemonics)] = {};
         const INT count = GetMenuItemCount(popup);
         for (INT index = 0; index < count; ++index)
         {
@@ -718,22 +731,28 @@ static void CheckRenameMnemonic(IShellFolder *folder, PCUITEMID_CHILD child)
             if (marker)
                 memmove(marker, marker + 1, (caption + length - marker) * sizeof(*marker));
 
-            if (!_wcsicmp(caption, L"Rename"))
+            for (UINT entry = 0; entry < expectedCount; ++entry)
             {
-                ++matches;
-                ok(mnemonic == L'm' || mnemonic == L'M', "Expected M for Rename, got %#x\n", mnemonic);
+                const MENU_MNEMONIC &expected = MenuMnemonics[entry];
+                if (!_wcsicmp(caption, expected.Caption))
+                {
+                    ++matches[entry];
+                    ok(towlower(mnemonic) == expected.Key, "%ls has mnemonic %#x, expected %#x\n",
+                       expected.Caption, mnemonic, expected.Key);
+                }
             }
         }
-        ok(matches == 1, "Expected one Rename entry, got %u\n", matches);
+        for (UINT entry = 0; entry < expectedCount; ++entry)
+            ok(matches[entry] == 1, "Expected one %ls entry, got %u\n", MenuMnemonics[entry].Caption, matches[entry]);
     }
     DestroyMenu(popup);
 }
 
-START_TEST(DesktopRenameMnemonic)
+static void TestFileMenuMnemonics(UINT expectedCount)
 {
     if (GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
     {
-        skip("Rename menu text requires US English\n");
+        skip("Menu text requires US English\n");
         return;
     }
 
@@ -758,10 +777,21 @@ START_TEST(DesktopRenameMnemonic)
             result = SHBindToParent(absolute, IID_PPV_ARG(IShellFolder, &parent), &child);
             ok(SUCCEEDED(result) && parent, "Could not bind to the temporary folder: %#lx\n", result);
             if (SUCCEEDED(result) && parent)
-                CheckRenameMnemonic(parent, child);
+                CheckMenuMnemonics(parent, child, expectedCount);
         }
         ok(DeleteFileW(file), "Could not remove the temporary file\n");
     }
 
     CoUninitialize();
+}
+
+
+START_TEST(DesktopRenameMnemonic)
+{
+    TestFileMenuMnemonics(1);
+}
+
+START_TEST(FileContextMenuMnemonics)
+{
+    TestFileMenuMnemonics(_countof(MenuMnemonics));
 }
