@@ -1711,6 +1711,86 @@ test_integer_prefix_combinations(void)
     check_valid_prefix_bytes("n-llld", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
 }
 
+
+static void
+check_valid_count_bytes(const char *name, int r, int e, const unsigned char *actual,
+                        const void *expected, size_t len)
+{
+    ok(r == 0, "%s ret=%d\n", name, r);
+    ok(e == 0, "%s errno=%d\n", name, e);
+    ok(!memcmp(actual, expected, len), "%s destination differs\n", name);
+}
+
+static void
+test_w_prefix_integer_width(void)
+{
+    union { unsigned char b[12]; long long v; } nu;
+    int r, e;
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%wd", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-wd", r, e, nu.b, "\xff\xff\xff\xffZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%w8d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-w8d", r, e, nu.b, "\xff\xff\xff\xffZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%w16d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-w16d", r, e, nu.b, "\xff\xff\xff\xffZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%w32d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-w32d", r, e, nu.b, "\xff\xff\xff\xffZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%w64d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-w64d", r, e, nu.b, "\xff\xff\xff\xffZZZZZZZZ", 12);
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%w8n", nu.b);
+    e = errno;
+    check_valid_count_bytes("n-w8n", r, e, nu.b, "\0\0\0\0ZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%w16n", nu.b);
+    e = errno;
+    check_valid_count_bytes("n-w16n", r, e, nu.b, "\0\0\0\0ZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%w32n", nu.b);
+    e = errno;
+    check_valid_count_bytes("n-w32n", r, e, nu.b, "\0\0\0\0ZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%w64n", nu.b);
+    e = errno;
+    check_valid_count_bytes("n-w64n", r, e, nu.b, "\0\0\0\0ZZZZZZZZ", 12);
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%wwd", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-wwd", r, e, nu.b, "\xff\xff\xff\xffZZZZZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%wI64d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-wI64d", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%I64wd", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-I64wd", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -2383,4 +2463,5 @@ START_TEST(secure_scanf)
     test_integer_size_prefixes();
     test_count_input_end();
     test_integer_prefix_combinations();
+    test_w_prefix_integer_width();
 }
