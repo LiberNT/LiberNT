@@ -242,8 +242,7 @@ static void canonicalize_slashes(WCHAR *out, const WCHAR *in, BOOL *strip_prefix
     const WCHAR *component;
     SIZE_T prefix = 0;
 
-    /* Classify the namespace before converting separators. A converted slash
-     * cannot introduce an extended drive prefix or complete the UNC marker. */
+    /* Converted slashes cannot introduce an extended drive prefix or complete the UNC marker. */
     *strip_prefix = is_prefixed_disk(in);
     if ((in[0] == '/' || in[0] == '\\') && (in[1] == '/' || in[1] == '\\'))
     {
@@ -258,7 +257,6 @@ static void canonicalize_slashes(WCHAR *out, const WCHAR *in, BOOL *strip_prefix
             prefix = 4;
     }
 
-    /* Runs after the namespace prefix belong to the remaining path. */
     while (prefix--)
     {
         *out++ = *in == '/' ? '\\' : *in;
