@@ -2418,6 +2418,16 @@ int CDECL _wsopen_dispatch( const wchar_t* path, int oflags, int shflags, int pm
   *fd = -1;
   if (!MSVCRT_CHECK_PMT(path != NULL)) return EINVAL;
 
+  if (secure)
+  {
+    if (!MSVCRT_CHECK_PMT((oflags & _O_ACCMODE) != _O_ACCMODE))
+      return EINVAL;
+    if (!MSVCRT_CHECK_PMT(!(oflags & _O_TRUNC) || (oflags & (_O_WRONLY | _O_RDWR))))
+      return EINVAL;
+    if (!MSVCRT_CHECK_PMT(!(pmode & ~(_S_IREAD | _S_IWRITE))))
+      return EINVAL;
+  }
+
   wxflag = split_oflags(oflags);
   switch (oflags & (_O_RDONLY | _O_WRONLY | _O_RDWR))
   {
@@ -2428,9 +2438,6 @@ int CDECL _wsopen_dispatch( const wchar_t* path, int oflags, int shflags, int pm
 
   if (oflags & _O_CREAT)
   {
-    if (secure && !MSVCRT_CHECK_PMT(!(pmode & ~(_S_IREAD | _S_IWRITE))))
-      return EINVAL;
-
     if (oflags & _O_EXCL)
       creation = CREATE_NEW;
     else if (oflags & _O_TRUNC)
@@ -2465,6 +2472,10 @@ int CDECL _wsopen_dispatch( const wchar_t* path, int oflags, int shflags, int pm
       break;
     default:
       ERR( "Unhandled shflags %#x\n", shflags );
+      if (secure)
+        MSVCRT_INVALID_PMT(0, EINVAL);
+      else
+        *_errno() = EINVAL;
       return EINVAL;
   }
 
