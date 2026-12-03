@@ -87,10 +87,10 @@
 @ stdcall PdhOpenQueryA(str long ptr)
 @ stub PdhOpenQueryH
 @ stdcall PdhOpenQueryW(wstr long ptr)
-@ stub PdhParseCounterPathA
-@ stub PdhParseCounterPathW
-@ stub PdhParseInstanceNameA
-@ stub PdhParseInstanceNameW
+@ stdcall PdhParseCounterPathA(str ptr ptr long)
+@ stdcall PdhParseCounterPathW(wstr ptr ptr long)
+@ stdcall PdhParseInstanceNameA(str ptr ptr ptr ptr ptr)
+@ stdcall PdhParseInstanceNameW(wstr ptr ptr ptr ptr ptr)
 @ stub PdhPlaAddItemA
 @ stub PdhPlaAddItemW
 @ stub PdhPlaCreateA

@@ -1694,6 +1694,277 @@ done:
     return ret;
 }
 
+#ifdef __REACTOS__
+struct parsed_counter_path
+{
+    const WCHAR *machine;
+    SIZE_T machine_len;
+    const WCHAR *object;
+    SIZE_T object_len;
+    const WCHAR *instance;
+    SIZE_T instance_len;
+    const WCHAR *parent;
+    SIZE_T parent_len;
+    DWORD index;
+    const WCHAR *counter;
+    SIZE_T counter_len;
+    WCHAR local[MAX_COMPUTERNAME_LENGTH + 3];
+};
+
+static void split_instance( const WCHAR *text, SIZE_T len, struct parsed_counter_path *parsed )
+{
+    SIZE_T i, hash = len;
+
+    parsed->parent = NULL;
+    parsed->parent_len = 0;
+    for (i = 0; i < len; i++)
+    {
+        if (text[i] == '/')
+        {
+            parsed->parent = text;
+            parsed->parent_len = i;
+            text += i + 1;
+            len -= i + 1;
+            break;
+        }
+    }
+    parsed->index = 0;
+    for (i = len; i > 0; i--)
+    {
+        if (text[i - 1] == '#')
+        {
+            hash = i - 1;
+            break;
+        }
+    }
+    if (hash < len && hash > 0 && hash + 1 < len)
+    {
+        DWORD index = 0;
+
+        for (i = hash + 1; i < len && text[i] >= '0' && text[i] <= '9'; i++)
+            index = index * 10 + (text[i] - '0');
+        if (i == len)
+        {
+            parsed->index = index;
+            len = hash;
+        }
+    }
+    parsed->instance = len ? text : NULL;
+    parsed->instance_len = len;
+    if (!len)
+    {
+        parsed->parent = NULL;
+        parsed->parent_len = 0;
+        parsed->index = PERF_NO_UNIQUE_ID;
+    }
+}
+
+static PDH_STATUS parse_counter_path( const WCHAR *path, struct parsed_counter_path *parsed )
+{
+    SIZE_T len = lstrlenW( path ), last, end, start, open, depth;
+    DWORD size = ARRAY_SIZE(parsed->local) - 2;
+
+    for (last = len; last > 0 && path[last - 1] != '\\'; last--) ;
+    if (!last) return PDH_INVALID_PATH;
+    parsed->counter = path + last;
+    parsed->counter_len = len - last;
+    end = last - 1;
+    parsed->instance = parsed->parent = NULL;
+    parsed->instance_len = parsed->parent_len = 0;
+    parsed->index = PERF_NO_UNIQUE_ID;
+    if (end && path[end - 1] == ')')
+    {
+        depth = 0;
+        for (open = end; open > 0; open--)
+        {
+            if (path[open - 1] == ')') depth++;
+            else if (path[open - 1] == '(' && !--depth) break;
+        }
+        if (!open) return PDH_INVALID_PATH;
+        split_instance( path + open, end - 1 - open, parsed );
+        end = open - 1;
+    }
+    for (start = end; start > 0 && path[start - 1] != '\\'; start--) ;
+    if (!start || start == end) return PDH_INVALID_PATH;
+    parsed->object = path + start;
+    parsed->object_len = end - start;
+    if (start == 1)
+    {
+        parsed->local[0] = parsed->local[1] = '\\';
+        if (!GetComputerNameW( parsed->local + 2, &size )) return PDH_CSTATUS_NO_MACHINE;
+        parsed->machine = parsed->local;
+        parsed->machine_len = lstrlenW( parsed->local );
+    }
+    else
+    {
+        if (start < 4 || path[0] != '\\' || path[1] != '\\') return PDH_INVALID_PATH;
+        parsed->machine = path;
+        parsed->machine_len = start - 1;
+    }
+    return ERROR_SUCCESS;
+}
+
+static SIZE_T string_size( const WCHAR *text, SIZE_T len, BOOL ansi )
+{
+    if (!text) return 0;
+    return ansi ? WideCharToMultiByte( CP_ACP, 0, text, len, NULL, 0, NULL, NULL ) + 1 : (len + 1) * sizeof(WCHAR);
+}
+
+static void *put_string( BYTE **next, const WCHAR *text, SIZE_T len, BOOL ansi )
+{
+    void *start = *next;
+
+    if (!text) return NULL;
+    if (ansi)
+    {
+        int written = WideCharToMultiByte( CP_ACP, 0, text, len, (char *)*next, len * 4, NULL, NULL );
+        (*next)[written] = 0;
+        *next += written + 1;
+    }
+    else
+    {
+        memcpy( *next, text, len * sizeof(WCHAR) );
+        ((WCHAR *)*next)[len] = 0;
+        *next += (len + 1) * sizeof(WCHAR);
+    }
+    return start;
+}
+
+static PDH_STATUS layout_counter_path( const struct parsed_counter_path *parsed, PDH_COUNTER_PATH_ELEMENTS_W *elements,
+                                       DWORD *size, BOOL ansi )
+{
+    SIZE_T needed = sizeof(PDH_COUNTER_PATH_ELEMENTS_W);
+    BYTE *next;
+
+    needed += string_size( parsed->machine, parsed->machine_len, ansi );
+    needed = (needed + 3) & ~(SIZE_T)3;
+    needed += string_size( parsed->object, parsed->object_len, ansi );
+    needed += string_size( parsed->instance, parsed->instance_len, ansi );
+    needed += string_size( parsed->parent, parsed->parent_len, ansi );
+    needed += string_size( parsed->counter, parsed->counter_len, ansi );
+    if (!elements || *size < needed)
+    {
+        *size = needed;
+        return PDH_MORE_DATA;
+    }
+    next = (BYTE *)(elements + 1);
+    elements->szMachineName = put_string( &next, parsed->machine, parsed->machine_len, ansi );
+    next = (BYTE *)(((ULONG_PTR)next + 3) & ~(ULONG_PTR)3);
+    elements->szObjectName = put_string( &next, parsed->object, parsed->object_len, ansi );
+    elements->szInstanceName = put_string( &next, parsed->instance, parsed->instance_len, ansi );
+    elements->szParentInstance = put_string( &next, parsed->parent, parsed->parent_len, ansi );
+    elements->dwInstanceIndex = parsed->index;
+    elements->szCounterName = put_string( &next, parsed->counter, parsed->counter_len, ansi );
+    *size = needed;
+    return ERROR_SUCCESS;
+}
+
+PDH_STATUS WINAPI PdhParseCounterPathW( LPCWSTR path, PDH_COUNTER_PATH_ELEMENTS_W *elements, LPDWORD size, DWORD flags )
+{
+    struct parsed_counter_path parsed;
+    PDH_STATUS ret;
+
+    TRACE( "%s %p %p %#lx\n", debugstr_w(path), elements, size, flags );
+
+    if (!path || !*path || !size || (elements && !*size)) return PDH_INVALID_ARGUMENT;
+    if ((ret = parse_counter_path( path, &parsed ))) return ret;
+    return layout_counter_path( &parsed, elements, size, FALSE );
+}
+
+PDH_STATUS WINAPI PdhParseCounterPathA( LPCSTR path, PDH_COUNTER_PATH_ELEMENTS_A *elements, LPDWORD size, DWORD flags )
+{
+    struct parsed_counter_path parsed;
+    PDH_STATUS ret;
+    WCHAR *pathW;
+
+    TRACE( "%s %p %p %#lx\n", debugstr_a(path), elements, size, flags );
+
+    if (!path || !*path || !size || (elements && !*size)) return PDH_INVALID_ARGUMENT;
+    if (!(pathW = pdh_strdup_aw( path ))) return PDH_MEMORY_ALLOCATION_FAILURE;
+    if (!(ret = parse_counter_path( pathW, &parsed )))
+        ret = layout_counter_path( &parsed, (PDH_COUNTER_PATH_ELEMENTS_W *)elements, size, TRUE );
+    free( pathW );
+    return ret;
+}
+
+static PDH_STATUS parse_instance_name( const WCHAR *text, struct parsed_counter_path *parsed )
+{
+    SIZE_T len;
+
+    if (!text || !(len = lstrlenW( text ))) return PDH_INVALID_ARGUMENT;
+    split_instance( text, len, parsed );
+    if (!parsed->instance) return PDH_INVALID_INSTANCE;
+    return ERROR_SUCCESS;
+}
+
+PDH_STATUS WINAPI PdhParseInstanceNameW( LPCWSTR text, LPWSTR instance, LPDWORD instance_len, LPWSTR parent,
+                                         LPDWORD parent_len, LPDWORD index )
+{
+    struct parsed_counter_path parsed;
+    DWORD need_instance, need_parent;
+    PDH_STATUS ret;
+
+    TRACE( "%s %p %p %p %p %p\n", debugstr_w(text), instance, instance_len, parent, parent_len, index );
+
+    if (!instance_len || !parent_len || !index) return PDH_INVALID_ARGUMENT;
+    if ((ret = parse_instance_name( text, &parsed ))) return ret;
+    need_instance = parsed.instance_len + 1;
+    need_parent = parsed.parent_len + 1;
+    *index = parsed.index;
+    if (!instance || !parent || *instance_len < need_instance || *parent_len < need_parent)
+    {
+        *instance_len = need_instance;
+        *parent_len = need_parent;
+        return PDH_MORE_DATA;
+    }
+    memcpy( instance, parsed.instance, parsed.instance_len * sizeof(WCHAR) );
+    instance[parsed.instance_len] = 0;
+    if (parsed.parent_len) memcpy( parent, parsed.parent, parsed.parent_len * sizeof(WCHAR) );
+    parent[parsed.parent_len] = 0;
+    *instance_len = need_instance;
+    *parent_len = need_parent;
+    return ERROR_SUCCESS;
+}
+
+PDH_STATUS WINAPI PdhParseInstanceNameA( LPCSTR text, LPSTR instance, LPDWORD instance_len, LPSTR parent,
+                                         LPDWORD parent_len, LPDWORD index )
+{
+    struct parsed_counter_path parsed;
+    DWORD need_instance, need_parent;
+    PDH_STATUS ret;
+    WCHAR *textW;
+
+    TRACE( "%s %p %p %p %p %p\n", debugstr_a(text), instance, instance_len, parent, parent_len, index );
+
+    if (!instance_len || !parent_len || !index || !text || !*text) return PDH_INVALID_ARGUMENT;
+    if (!(textW = pdh_strdup_aw( text ))) return PDH_MEMORY_ALLOCATION_FAILURE;
+    if ((ret = parse_instance_name( textW, &parsed )))
+    {
+        free( textW );
+        return ret;
+    }
+    need_instance = string_size( parsed.instance, parsed.instance_len, TRUE );
+    need_parent = parsed.parent ? string_size( parsed.parent, parsed.parent_len, TRUE ) : 1;
+    *index = parsed.index;
+    if (!instance || !parent || *instance_len < need_instance || *parent_len < need_parent)
+    {
+        *instance_len = need_instance;
+        *parent_len = need_parent;
+        free( textW );
+        return PDH_MORE_DATA;
+    }
+    WideCharToMultiByte( CP_ACP, 0, parsed.instance, parsed.instance_len, instance, need_instance, NULL, NULL );
+    instance[need_instance - 1] = 0;
+    if (parsed.parent)
+        WideCharToMultiByte( CP_ACP, 0, parsed.parent, parsed.parent_len, parent, need_parent, NULL, NULL );
+    parent[need_parent - 1] = 0;
+    *instance_len = need_instance;
+    *parent_len = need_parent;
+    free( textW );
+    return ERROR_SUCCESS;
+}
+#endif
+
 /***********************************************************************
  *              PdhMakeCounterPathW   (PDH.@)
  */

@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     CounterSamples.c
     FormatFromRawValue.c
+    ParsePath.c
     ProcessorFrequency.c
     testlist.c)
 

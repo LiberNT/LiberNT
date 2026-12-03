@@ -10,12 +10,14 @@
 
 extern void func_CounterSamples(void);
 extern void func_FormatFromRawValue(void);
+extern void func_ParsePath(void);
 extern void func_ProcessorFrequency(void);
 
 const struct test winetest_testlist[] =
 {
     { "CounterSamples", func_CounterSamples },
     { "FormatFromRawValue", func_FormatFromRawValue },
+    { "ParsePath", func_ParsePath },
     { "ProcessorFrequency", func_ProcessorFrequency },
     { 0, 0 }
 };
