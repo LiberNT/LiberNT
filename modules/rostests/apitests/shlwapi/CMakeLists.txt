@@ -34,6 +34,7 @@ list(APPEND SOURCE
     StrFormatByteSizeW.c
     StrFormatKBSizeA.c
     StrFormatKBSizeW.c
+    StrFormatByteSizeEx.c
     StrToInt.c
     testdata.rc
     testlist.c)
