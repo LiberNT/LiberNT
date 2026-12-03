@@ -20,9 +20,9 @@ static DWORD OutputLength;
 
 /* Collect the characters of the key-down records until Stop arrives or input stays idle. */
 static DWORD
-ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size)
+ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR *ReturnKeys, DWORD ReturnSize)
 {
-    DWORD Length = 0;
+    DWORD Length = 0, ReturnLength = 0;
 
     while (Length < Size && WaitForSingleObject(Input, 5000) == WAIT_OBJECT_0)
     {
@@ -35,7 +35,19 @@ ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size)
         {
             KEY_EVENT_RECORD *Key = &Records[Index].Event.KeyEvent;
 
-            if (Records[Index].EventType != KEY_EVENT || !Key->bKeyDown || !Key->uChar.UnicodeChar)
+            if (Records[Index].EventType != KEY_EVENT)
+                continue;
+            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 7 <= ReturnSize)
+            {
+                ReturnKeys[ReturnLength++] = Key->bKeyDown != FALSE;
+                ReturnKeys[ReturnLength++] = Key->wRepeatCount;
+                ReturnKeys[ReturnLength++] = Key->wVirtualKeyCode;
+                ReturnKeys[ReturnLength++] = Key->wVirtualScanCode;
+                ReturnKeys[ReturnLength++] = Key->uChar.UnicodeChar;
+                ReturnKeys[ReturnLength++] = LOWORD(Key->dwControlKeyState);
+                ReturnKeys[ReturnLength++] = HIWORD(Key->dwControlKeyState);
+            }
+            if (!Key->bKeyDown || !Key->uChar.UnicodeChar)
                 continue;
             Chars[Length++] = Key->uChar.UnicodeChar;
             if (Key->uChar.UnicodeChar == Stop)
@@ -72,7 +84,7 @@ RunChild(PCSTR Path)
     HANDLE Out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
     HANDLE File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-    WCHAR Chars[64];
+    WCHAR Chars[64], ReturnKeys[21] = {0};
     DWORD Count, Length;
 
     if (File == INVALID_HANDLE_VALUE)
@@ -80,10 +92,11 @@ RunChild(PCSTR Path)
     if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT))
         ExitProcess(2);
     WriteFile(Out, "vt-ready\r\n", 10, &Count, NULL);
-    Length = ReadKeyChars(Input, L'q', Chars, ARRAYSIZE(Chars));
+    Length = ReadKeyChars(Input, L'q', Chars, ARRAYSIZE(Chars), ReturnKeys, ARRAYSIZE(ReturnKeys));
     WriteChars(File, "keys", Chars, Length);
+    WriteChars(File, "return-key", ReturnKeys, ARRAYSIZE(ReturnKeys));
     WriteFile(Out, "vt-next\r\n", 9, &Count, NULL);
-    Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars));
+    Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), NULL, 0);
     WriteChars(File, "escape", Chars, Length);
     CloseHandle(File);
     ExitProcess(45);
@@ -207,7 +220,8 @@ START_TEST(PseudoConsoleVtInput)
     {
         ok(WaitForChild(ReadyEvent, Process.hProcess), "The child did not start\n");
         /* Up, Up in application cursor mode, Delete, Ctrl+Right and Backspace as a terminal sends them. */
-        ok(WriteFile(InputWrite, "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7fq", 19, &Written, NULL),
+        static const CHAR Keys[] = "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7f\rq";
+        ok(WriteFile(InputWrite, Keys, sizeof(Keys) - 1, &Written, NULL),
            "WriteFile failed with %lu\n", GetLastError());
         ok(WaitForChild(NextEvent, Process.hProcess), "The child did not read the keys\n");
         ok(WriteFile(InputWrite, "\x1b", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
@@ -223,8 +237,11 @@ START_TEST(PseudoConsoleVtInput)
         CloseHandle(Process.hProcess);
 
         ReadResult(Path, "keys", Line, sizeof(Line));
-        ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 71"),
+        ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 0d 71"),
            "The key sequences reached the client as '%s'\n", Line);
+        ReadResult(Path, "return-key", Line, sizeof(Line));
+        ok(!strcmp(Line, " 01 01 00 00 0d 00 00 00 01 0d 1c 0d 00 00 00 00 00 00 00 00 00"),
+           "VT carriage return input records were '%s'\n", Line);
         ReadResult(Path, "escape", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b"), "Escape reached the client as '%s'\n", Line);
     }

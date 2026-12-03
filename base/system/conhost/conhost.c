@@ -2451,6 +2451,16 @@ static DWORD WINAPI tty_input( void *param )
         for (i = 0; i < count; i++)
         {
             WCHAR ch = buf[i];
+#ifdef __REACTOS__
+            if (ch == '\r' && (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT))
+            {
+                INPUT_RECORD records[2];
+                set_key_input_record( &records[0], ch, 0, TRUE, 0 );
+                set_key_input_record( &records[1], ch, VK_RETURN, FALSE, 0 );
+                write_console_input( console, records, ARRAY_SIZE(records), FALSE );
+                continue;
+            }
+#endif
             switch (ch)
             {
             case 3: /* end of text */
