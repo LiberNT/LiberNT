@@ -34,6 +34,8 @@ extern void func_DesktopNamespaceMenu(void);
 extern void func_DefaultDeleteCallback(void);
 extern void func_QueuedCopyConflicts(void);
 extern void func_DesktopRenameMnemonic(void);
+extern void func_FileContextMenuMnemonics(void);
+extern void func_DirectoryContextMenuMnemonics(void);
 extern void func_DesktopProperties(void);
 extern void func_DesktopRename(void);
 extern void func_DesktopFolderNotifications(void);
@@ -173,6 +175,8 @@ const struct test winetest_testlist[] =
     { "DefaultDeleteCallback", func_DefaultDeleteCallback },
     { "QueuedCopyConflicts", func_QueuedCopyConflicts },
     { "DesktopRenameMnemonic", func_DesktopRenameMnemonic },
+    { "FileContextMenuMnemonics", func_FileContextMenuMnemonics },
+    { "DirectoryContextMenuMnemonics", func_DirectoryContextMenuMnemonics },
     { "DesktopProperties", func_DesktopProperties },
     { "DesktopRename", func_DesktopRename },
     { "DesktopFolderNotifications", func_DesktopFolderNotifications },

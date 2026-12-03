@@ -3551,7 +3551,17 @@ LRESULT CDefView::OnContextMenu(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &b
     if (FAILED_UNEXPECTEDLY(hResult))
         return 0;
 
-    UINT cmf = GetContextMenuFlags(m_pShellBrowser, GetSelectionAttributes(SFGAO_CANRENAME));
+    SFGAOF attributes = GetSelectionAttributes(SFGAO_CANRENAME);
+    if (count == 1 && (attributes & SFGAO_CANRENAME) && (m_FolderSettings.fFlags & FWF_DESKTOP))
+    {
+        int selected = m_ListView.GetNextItem(-1, LVNI_SELECTED);
+        PCUITEMID_CHILD item = selected >= 0 ? _PidlByItem(selected) : NULL;
+        CComHeapPtr<ITEMIDLIST> network;
+        if (item && SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_NetworkFolder, KF_FLAG_DONT_VERIFY, NULL, &network)) &&
+            network && ILIsEqual(item, network))
+            attributes &= ~SFGAO_CANRENAME;
+    }
+    UINT cmf = GetContextMenuFlags(m_pShellBrowser, attributes);
     // Use 1 as the first id we want. 0 means that user canceled the menu
     hResult = m_pCM->QueryContextMenu(m_hContextMenu, 0, CONTEXT_MENU_BASE_ID, DVIDM_CONTEXTMENU_LAST, cmf);
     if (FAILED_UNEXPECTEDLY(hResult))
