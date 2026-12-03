@@ -152,7 +152,7 @@
 @ stub SymGetSymbolFile
 @ stub SymGetSymbolFileW
 @ stdcall SymGetTypeFromName(ptr int64 str ptr)
-@ stub SymGetTypeFromNameW
+@ stdcall SymGetTypeFromNameW(ptr int64 wstr ptr)
 @ stdcall SymGetTypeInfo(ptr int64 long long ptr)
 @ stub SymGetTypeInfoEx
 @ stub SymGetUnwindInfo
