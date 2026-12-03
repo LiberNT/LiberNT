@@ -50,10 +50,55 @@ CheckScreen(
        Width, Height);
 }
 
+static void
+ObservePrimaryDisplayMode(void)
+{
+    DISPLAY_DEVICEW Device = { 0 };
+    DEVMODEW Current = { 0 }, Saved = { 0 };
+    DWORD Index;
+    BOOL Found = FALSE, GotCurrent, GotSaved;
+
+    for (Index = 0; ; Index++)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if ((Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) ==
+            (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE))
+        {
+            Found = TRUE;
+            break;
+        }
+    }
+    ok(Found, "No attached primary display\n");
+    if (!Found)
+        return;
+
+    Current.dmSize = sizeof(Current);
+    Saved.dmSize = sizeof(Saved);
+    GotCurrent = EnumDisplaySettingsExW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Current, 0);
+    GotSaved = EnumDisplaySettingsExW(Device.DeviceName, ENUM_REGISTRY_SETTINGS, &Saved, 0);
+    ok(GotCurrent, "Could not read current display settings\n");
+    ok(GotSaved, "Could not read saved display settings\n");
+    if (GotCurrent)
+        trace("active=%lux%lu %lu bpp %lu Hz\n", Current.dmPelsWidth, Current.dmPelsHeight,
+              Current.dmBitsPerPel, Current.dmDisplayFrequency);
+    if (GotSaved)
+        trace("saved=%lux%lu %lu bpp %lu Hz\n", Saved.dmPelsWidth, Saved.dmPelsHeight,
+              Saved.dmBitsPerPel, Saved.dmDisplayFrequency);
+}
+
 START_TEST(ChangeDisplaySettingsReset)
 {
     DEVMODEW Registry = { 0 }, After = { 0 }, Current = { 0 }, Target;
     LONG Result;
+
+    if (GetEnvironmentVariableW(L"LIBERNT_TEST_DISPLAY_RESTART", NULL, 0) != 0)
+    {
+        ObservePrimaryDisplayMode();
+        return;
+    }
 
     Registry.dmSize = After.dmSize = Current.dmSize = sizeof(DEVMODEW);
     ok(EnumDisplaySettingsW(NULL, ENUM_REGISTRY_SETTINGS, &Registry), "No registry settings\n");
