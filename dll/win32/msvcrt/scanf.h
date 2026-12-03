@@ -70,10 +70,18 @@
 #undef _EOF_
 #define _EOF_ 0
 #define _GETC_FUNC_(file) (*file++)
+#ifdef STRING_LEN
+#ifdef WIDE_SCANF
+#define _STRTOD_NAME_(func) wstrn_ ## func
+#else
+#define _STRTOD_NAME_(func) strn_ ## func
+#endif
+#else
 #ifdef WIDE_SCANF
 #define _STRTOD_NAME_(func) wstr_ ## func
 #else
 #define _STRTOD_NAME_(func) str_ ## func
+#endif
 #endif
 #ifdef STRING_LEN
 #undef _EOF_
@@ -152,7 +160,7 @@
 #endif /* STRING */
 #endif /* CONSOLE */
 
-#if (!defined(SECURE) && !defined(STRING_LEN) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
+#if (!defined(SECURE) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
 struct _STRTOD_NAME_(strtod_scanf_ctx) {
     pthreadlocinfo locinfo;
 #ifdef STRING
@@ -162,6 +170,7 @@ struct _STRTOD_NAME_(strtod_scanf_ctx) {
 #endif
     int length;
     int read;
+    int fetched;
     int cur;
     int unget;
     BOOL err;
@@ -178,6 +187,7 @@ static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
         context->unget = _EOF_;
     } else {
         context->cur = _GETC_FUNC_(context->file);
+        context->fetched++;
         if (context->cur == _EOF_) return WEOF;
     }
 
@@ -426,7 +436,8 @@ _FUNCTION_ {
                     ctx.file = file;
 #endif
 #ifdef STRING_LEN
-                    if(ctx.length > length-consumed+1) ctx.length = length-consumed+1;
+                    if(ctx.length < 0 || ctx.length > length-consumed+1)
+                        ctx.length = length-consumed+1;
                     width_limited = width > 0 && width <= length-consumed+1;
 #endif
 
@@ -439,7 +450,7 @@ _FUNCTION_ {
                     }
                     if(ctx.err || !ctx.read)
                         break;
-                    consumed += ctx.read;
+                    consumed += ctx.fetched;
 #ifdef STRING
                     file = ctx.file;
 #endif
