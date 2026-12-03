@@ -49,6 +49,19 @@ START_TEST(UrlEscapeW)
         { L"file://localhost/a#frag/f?query=!", L"file:///a%23frag/f?query=!", URL_ESCAPE_ASCII_URI_COMPONENT },
         { L"weird+v1://u!%:p@h:9/a%20b", L"weird+v1://u!%:p@h:9/a%2520b", URL_ESCAPE_ASCII_URI_COMPONENT },
         { L"x:/a:b", L"x%3A/a%3Ab", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"//host!:port/a!", L"//host!:port/a%21", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"//host!", L"//host!/", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"http://a", L"http://a/", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"http://a#f?q", L"http://a/?q#f", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"ftp://a?x", L"ftp://a/?x", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"file://server#frag?q", L"file://server#frag/?q", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"file://localhost?x", L"file:///?x", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"file://localhost.invalid/a!", L"file://localhost.invalid/a%21", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"mailto://test!?x#f", L"mailto:%2F%2Ftest%21%3Fx%23f", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"about://example/q!", L"about:%2F%2Fexample%2Fq%21", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"javascript://a!?x#f", L"javascript:%2F%2Fa%21%3Fx%23f", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"\\a\\b", L"/a%5Cb", URL_ESCAPE_ASCII_URI_COMPONENT },
+        { L"ftp:\\a!", L"ftp:/a%21", URL_ESCAPE_ASCII_URI_COMPONENT },
     };
 
     for (UINT i = 0; i < ARRAYSIZE(cases); ++i)
