@@ -2026,23 +2026,23 @@
 @ stdcall -arch=win64 CcAsyncCopyRead(ptr ptr long long ptr ptr ptr ptr)
 @ stub -arch=win64 CcDeductDirtyPagesFromExternalCache
 @ stdcall -arch=win64 CcErrorCallbackRoutine(ptr)
-@ stub -arch=win64 CcFlushCacheToLsn
-@ stub -arch=win64 CcGetCachedDirtyPageCountForFile
-@ stub -arch=win64 CcGetNumberOfMappedPages
+@ stdcall -arch=win64 CcFlushCacheToLsn(ptr ptr ptr)
+@ stdcall -arch=win64 CcGetCachedDirtyPageCountForFile(ptr)
+@ stdcall -arch=win64 CcGetNumberOfMappedPages(ptr ptr ptr)
 @ stdcall -arch=win64 CcInitializeCacheMapEx(ptr ptr long ptr ptr long)
 @ stdcall -arch=win64 CcInitializeCacheMapEx2(ptr ptr long ptr ptr long)
 @ stdcall -arch=win64 CcIsCacheManagerCallbackNeeded(long)
 @ stdcall -arch=win64 CcIsThereDirtyDataEx(ptr ptr)
-@ stub -arch=win64 CcIsThereDirtyLoggedPages
+@ stdcall -arch=win64 CcIsThereDirtyLoggedPages(ptr ptr)
 @ stub -arch=win64 CcRegisterExternalCache
 @ stdcall -arch=win64 CcScheduleReadAheadEx(ptr ptr long ptr)
 @ stdcall -arch=win64 CcSetFileSizesEx(ptr ptr)
-@ stub -arch=win64 CcSetLogHandleForFileEx
-@ stub -arch=win64 CcSetLoggedDataThreshold
+@ stdcall -arch=win64 CcSetLogHandleForFileEx(ptr ptr ptr ptr ptr)
+@ stdcall -arch=win64 CcSetLoggedDataThreshold(ptr long)
 @ stdcall -arch=win64 CcSetParallelFlushFile(ptr long)
-@ stub -arch=win64 CcSetReadAheadGranularityEx
+@ stdcall -arch=win64 CcSetReadAheadGranularityEx(ptr ptr)
 @ stub -arch=win64 CcTestControl
-@ stub -arch=win64 CcUnmapFileOffsetFromSystemCache
+@ stdcall -arch=win64 CcUnmapFileOffsetFromSystemCache(ptr ptr long long)
 @ stub -arch=win64 CcUnregisterExternalCache
 @ stub -arch=win64 CcZeroDataOnDisk
 @ stdcall CmCallbackGetKeyObjectID(ptr ptr ptr ptr)
@@ -2224,8 +2224,8 @@
 @ fastcall -arch=win64 ExfTryAcquirePushLockShared(ptr)
 @ cdecl FirstEntrySList(ptr)
 @ stdcall FsRtlAcknowledgeEcp(ptr)
-@ stub -arch=win64 FsRtlAcquireEofLock
-@ stub -arch=win64 FsRtlAcquireHeaderMutex
+@ stdcall -arch=win64 FsRtlAcquireEofLock(ptr ptr)
+@ stdcall -arch=win64 FsRtlAcquireHeaderMutex(ptr ptr)
 @ stdcall -arch=win64 FsRtlAddBaseMcbEntryEx(ptr int64 int64 int64)
 @ stdcall -arch=win64 FsRtlAddToTunnelCacheEx(ptr int64 ptr ptr long long ptr)
 @ stdcall -arch=win64 FsRtlAllocateAePushLock(long long)
@@ -2245,7 +2245,7 @@
 @ stub -arch=win64 FsRtlDedupChangeLogWrite
 @ stub -arch=win64 FsRtlDedupChangeUninit
 @ stdcall FsRtlDeleteExtraCreateParameterLookasideList(ptr long)
-@ stub -arch=win64 FsRtlDisallowLegacyFilterOnDevice
+@ stdcall -arch=win64 FsRtlDisallowLegacyFilterOnDevice(ptr)
 @ stdcall FsRtlFindExtraCreateParameter(ptr ptr ptr ptr)
 @ stdcall -arch=win64 FsRtlFindInTunnelCacheEx(ptr int64 ptr ptr ptr long ptr ptr)
 @ stdcall -arch=win64 FsRtlFreeAePushLock(ptr)
@@ -2253,9 +2253,9 @@
 @ stdcall FsRtlFreeExtraCreateParameterList(ptr)
 @ stdcall -arch=win64 FsRtlGetCurrentProcessLoaderList()
 @ stub -arch=win64 FsRtlGetDirectImageOriginalBase
-@ stub -arch=win64 FsRtlGetFileExtents
-@ stub -arch=win64 FsRtlGetFileNameInformation
-@ stub -arch=win64 FsRtlGetIoAtEof
+@ stdcall -arch=win64 FsRtlGetFileExtents(ptr long int64 int64 ptr)
+@ stdcall -arch=win64 FsRtlGetFileNameInformation(ptr long ptr ptr)
+@ stdcall -arch=win64 FsRtlGetIoAtEof(ptr ptr int64 int64 long ptr)
 @ stdcall -arch=win64 FsRtlGetSupportedFeatures(ptr ptr)
 @ stdcall -arch=win64 FsRtlGetVirtualDiskNestingLevel(ptr ptr ptr)
 @ stub -arch=win64 FsRtlHeatInit
@@ -2265,12 +2265,12 @@
 @ stdcall -arch=win64 FsRtlIncrementCcFastMdlReadWait()
 @ stdcall FsRtlInitExtraCreateParameterLookasideList(ptr long ptr long)
 @ stdcall -arch=win64 FsRtlInitializeBaseMcbEx(ptr long long)
-@ stub -arch=win64 FsRtlInitializeEofLock
+@ stdcall -arch=win64 FsRtlInitializeEofLock(ptr ptr)
 @ stdcall FsRtlInitializeExtraCreateParameter(ptr long ptr long ptr ptr)
 @ stdcall FsRtlInitializeExtraCreateParameterList(ptr)
 @ stdcall FsRtlInsertExtraCreateParameter(ptr ptr)
 @ stdcall FsRtlInsertPerFileContext(ptr ptr)
-@ stub -arch=win64 FsRtlInsertPerFileContextWithReserve
+@ stdcall -arch=win64 FsRtlInsertPerFileContextWithReserve(ptr ptr long)
 @ stdcall -arch=win64 FsRtlIs32BitProcess(ptr)
 @ stdcall -arch=win64 FsRtlIsDaxVolume(ptr)
 @ stdcall FsRtlIsEcpAcknowledged(ptr)
@@ -2288,9 +2288,9 @@
 @ stdcall -arch=win64 FsRtlMupGetProviderIdFromName(ptr ptr)
 @ stdcall -arch=win64 FsRtlMupGetProviderInfoFromFileObject(ptr long ptr ptr)
 @ stdcall -arch=win64 FsRtlNotifyCleanupAll(ptr ptr)
-@ stub -arch=win64 FsRtlNotifyFilterChangeDirectoryLite
-@ stub -arch=win64 FsRtlNotifyFilterReportChangeLite
-@ stub -arch=win64 FsRtlNotifyFilterReportChangeLiteEx
+@ stdcall -arch=win64 FsRtlNotifyFilterChangeDirectoryLite(ptr ptr ptr long long ptr ptr ptr ptr)
+@ stdcall -arch=win64 FsRtlNotifyFilterReportChangeLite(ptr ptr ptr ptr long long ptr ptr long)
+@ stdcall -arch=win64 FsRtlNotifyFilterReportChangeLiteEx(ptr ptr ptr ptr long long ptr ptr long ptr)
 @ stdcall -arch=win64 FsRtlNotifyVolumeEventEx(ptr long ptr)
 @ stub -arch=win64 FsRtlOpenFileSystemRegistryKeyFromFsGuid
 @ stdcall -arch=win64 FsRtlOplockBreakH2(ptr ptr long ptr ptr ptr ptr ptr)
@@ -2308,18 +2308,18 @@
 @ stub -arch=win64 FsRtlRegisterMupCalls
 @ stdcall FsRtlRegisterUncProviderEx(ptr ptr ptr long)
 @ stdcall FsRtlRegisterUncProviderEx2(ptr ptr ptr ptr)
-@ stub -arch=win64 FsRtlReleaseEofLock
-@ stub -arch=win64 FsRtlReleaseFileNameInformation
-@ stub -arch=win64 FsRtlReleaseHeaderMutex
+@ stdcall -arch=win64 FsRtlReleaseEofLock(ptr ptr)
+@ stdcall -arch=win64 FsRtlReleaseFileNameInformation(ptr)
+@ stdcall -arch=win64 FsRtlReleaseHeaderMutex(ptr ptr)
 @ stdcall FsRtlRemoveExtraCreateParameter(ptr ptr ptr ptr)
 @ stdcall FsRtlRemovePerFileContext(ptr ptr ptr)
-@ stub -arch=win64 FsRtlRemovePerFileContextWithReserve
+@ stdcall -arch=win64 FsRtlRemovePerFileContextWithReserve(ptr ptr ptr)
 @ stub -arch=win64 FsRtlSendModernAppTermination
 @ stdcall -arch=win64 FsRtlSetDriverBacking(ptr long)
 @ stdcall FsRtlSetEcpListIntoIrp(ptr ptr)
 @ cdecl FsRtlSetKernelEaFile(ptr ptr long)
 @ stdcall FsRtlTeardownPerFileContexts(ptr)
-@ stub -arch=win64 FsRtlTryToAcquireHeaderMutex
+@ stdcall -arch=win64 FsRtlTryToAcquireHeaderMutex(ptr ptr)
 @ stdcall -arch=win64 FsRtlUpperOplockFsctrl(ptr ptr long long long)
 @ stdcall -arch=win64 FsRtlVolumeDeviceToCorrelationId(ptr ptr)
 @ stdcall -arch=arm64 HalFlushIoBuffers(ptr long long) KeFlushIoBuffers

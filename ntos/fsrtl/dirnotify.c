@@ -1280,4 +1280,157 @@ FsRtlNotifyCleanupAll(
     }
 }
 
+/*
+ * The lite forms watch one directory through one list and name what changed
+ * relative to it, so no directory name is kept; the directory stands as a
+ * root every reported name hangs under.
+ */
+static WCHAR FsRtlpLiteRootName[] = L"\\";
+
+#define FSRTL_NOTIFY_FLAG_WATCH_TREE    0x00000001
+#define FSRTL_NOTIFY_FLAG_IGNORE_BUFFER 0x00000002
+
+static
+PNOTIFY_SYNC
+FsRtlpLiteSync(
+    _Inout_ PNOTIFY_SYNC *NotifySync)
+{
+    PNOTIFY_SYNC Made;
+
+    if (*NotifySync != NULL)
+        return *NotifySync;
+
+    FsRtlNotifyInitializeSync(&Made);
+    if (InterlockedCompareExchangePointer((PVOID *)NotifySync, Made, NULL) != NULL)
+        FsRtlNotifyUninitializeSync(&Made);
+
+    return *NotifySync;
+}
+
+VOID
+NTAPI
+FsRtlNotifyFilterChangeDirectoryLite(
+    _In_ PNOTIFY_SYNC *NotifySync,
+    _In_ PLIST_ENTRY NotifyList,
+    _In_opt_ PVOID FsContext,
+    _In_ ULONG NotifyFlags,
+    _In_ ULONG CompletionFilter,
+    _In_opt_ PIRP NotifyIrp,
+    _In_opt_ PCHECK_FOR_TRAVERSE_ACCESS TraverseCallback,
+    _In_opt_ PSECURITY_SUBJECT_CONTEXT SubjectContext,
+    _In_opt_ PFILTER_REPORT_CHANGE FilterCallback)
+{
+    STRING Root;
+
+    PAGED_CODE();
+
+    Root.Buffer = (PCHAR)FsRtlpLiteRootName;
+    Root.Length = sizeof(WCHAR);
+    Root.MaximumLength = sizeof(FsRtlpLiteRootName);
+
+    FsRtlNotifyFilterChangeDirectory(FsRtlpLiteSync(NotifySync),
+                                     NotifyList,
+                                     FsContext,
+                                     &Root,
+                                     (BOOLEAN)((NotifyFlags & FSRTL_NOTIFY_FLAG_WATCH_TREE) != 0),
+                                     (BOOLEAN)((NotifyFlags & FSRTL_NOTIFY_FLAG_IGNORE_BUFFER) != 0),
+                                     CompletionFilter,
+                                     NotifyIrp,
+                                     TraverseCallback,
+                                     SubjectContext,
+                                     FilterCallback);
+}
+
+NTSTATUS
+NTAPI
+FsRtlNotifyFilterReportChangeLiteEx(
+    _In_ PNOTIFY_SYNC *NotifySync,
+    _In_ PLIST_ENTRY NotifyList,
+    _In_ PUNICODE_STRING RelativeName,
+    _In_opt_ PUNICODE_STRING StreamName,
+    _In_ ULONG FilterMatch,
+    _In_ ULONG Action,
+    _In_opt_ PVOID TargetContext,
+    _In_opt_ PVOID FilterContext,
+    _In_ ULONG NotifyReportFlags,
+    _In_opt_ PVOID Reserved)
+{
+    STRING FullName;
+    USHORT Offset;
+    PWCHAR Buffer;
+    ULONG Length;
+    USHORT i;
+
+    PAGED_CODE();
+
+    /* TODO: what the report flags and the last argument change is not known */
+    UNREFERENCED_PARAMETER(NotifyReportFlags);
+    UNREFERENCED_PARAMETER(Reserved);
+
+    if (*NotifySync == NULL)
+        return STATUS_SUCCESS;
+
+    Length = (ULONG)sizeof(WCHAR) + RelativeName->Length;
+    if (Length > MAXUSHORT)
+        return STATUS_INTEGER_OVERFLOW;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, Length, FSRTL_NOTIFY_TAG);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Buffer[0] = L'\\';
+    RtlCopyMemory(&Buffer[1], RelativeName->Buffer, RelativeName->Length);
+
+    Offset = sizeof(WCHAR);
+    for (i = 0; i < RelativeName->Length / sizeof(WCHAR); i++)
+    {
+        if (RelativeName->Buffer[i] == L'\\')
+            Offset = (USHORT)((i + 2) * sizeof(WCHAR));
+    }
+
+    FullName.Buffer = (PCHAR)Buffer;
+    FullName.Length = (USHORT)Length;
+    FullName.MaximumLength = (USHORT)Length;
+
+    FsRtlNotifyFilterReportChange(*NotifySync,
+                                  NotifyList,
+                                  &FullName,
+                                  Offset,
+                                  (PSTRING)StreamName,
+                                  NULL,
+                                  FilterMatch,
+                                  Action,
+                                  TargetContext,
+                                  FilterContext);
+
+    ExFreePoolWithTag(Buffer, FSRTL_NOTIFY_TAG);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+FsRtlNotifyFilterReportChangeLite(
+    _In_ PNOTIFY_SYNC *NotifySync,
+    _In_ PLIST_ENTRY NotifyList,
+    _In_ PUNICODE_STRING RelativeName,
+    _In_opt_ PUNICODE_STRING StreamName,
+    _In_ ULONG FilterMatch,
+    _In_ ULONG Action,
+    _In_opt_ PVOID TargetContext,
+    _In_opt_ PVOID FilterContext,
+    _In_ ULONG NotifyReportFlags)
+{
+    FsRtlNotifyFilterReportChangeLiteEx(NotifySync,
+                                        NotifyList,
+                                        RelativeName,
+                                        StreamName,
+                                        FilterMatch,
+                                        Action,
+                                        TargetContext,
+                                        FilterContext,
+                                        NotifyReportFlags,
+                                        NULL);
+}
+
+
 /* EOF */
