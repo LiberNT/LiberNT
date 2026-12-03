@@ -307,7 +307,6 @@ AddRegionRow(
     ListView_SetItemText(hList, iItem, 3, Text);
 }
 
-/* Set by the "Show external disks" checkbox; off by default. */
 static BOOL ShowExternalDisks = FALSE;
 
 static VOID
