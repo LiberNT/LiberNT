@@ -20,6 +20,8 @@ START_TEST(StrCSpnIA)
         {"", "A", 0},
         {"", "", 0},
         {"file7.TXT", "x7", 4},
+        {"ab\0z", "Z", 2},
+        {"abz", "q\0Z", 3},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
