@@ -2700,6 +2700,25 @@ DxgkpFirstRenderPair(
             First = Snapshot[i];
     }
 
+    if (First == NULL)
+    {
+        for (i = 0; i < Count; ++i)
+        {
+            if (Snapshot[i] == Exclude ||
+                Snapshot[i]->State != DxgkAdapterStateStarted ||
+                Snapshot[i]->MiniportContext == NULL ||
+                !Snapshot[i]->MiniportContext->IsBasicRenderAdapter ||
+                !DxgkpAdapterSupportsRender(Snapshot[i]))
+            {
+                continue;
+            }
+
+            ++Eligible;
+            if (First == NULL)
+                First = Snapshot[i];
+        }
+    }
+
     if (EligibleCount != NULL)
         *EligibleCount = Eligible;
     return First;
@@ -3239,7 +3258,6 @@ DxgkpQueryCurrentDisplayModeForAdapter(
     PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
     PDXGKRNL_ADAPTER DisplayPair = NULL;
     PDXGKRNL_ADAPTER RenderPair = NULL;
-    ULONG DisplayPairCount = 0;
     ULONG RenderPairCount = 0;
     ULONG Count;
     ULONG Index;
@@ -3248,8 +3266,7 @@ DxgkpQueryCurrentDisplayModeForAdapter(
     Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, CurrentMode);
     if (NT_SUCCESS(Status) ||
         Adapter->MiniportContext == NULL ||
-        Adapter->MiniportContext->IsBasicDisplayFallback ||
-        Adapter->MiniportContext->IsBasicRenderAdapter)
+        Adapter->MiniportContext->IsBasicDisplayFallback)
     {
         return Status;
     }
@@ -3272,13 +3289,18 @@ DxgkpQueryCurrentDisplayModeForAdapter(
         {
             continue;
         }
-        if (Candidate->MiniportContext->IsBasicDisplayFallback)
+        if (Candidate->MiniportContext->IsBasicDisplayFallback ||
+            (!DxgkpAdapterSupportsRender(Candidate) && Candidate->NumberOfVideoPresentSources > 0))
         {
             if (CurrentMode->VidPnSourceId <
                 Candidate->NumberOfVideoPresentSources)
             {
-                DisplayPair = Candidate;
-                ++DisplayPairCount;
+                if (DisplayPair == NULL ||
+                    (DisplayPair->MiniportContext->IsBasicDisplayFallback &&
+                     !Candidate->MiniportContext->IsBasicDisplayFallback))
+                {
+                    DisplayPair = Candidate;
+                }
             }
             continue;
         }
@@ -3288,7 +3310,7 @@ DxgkpQueryCurrentDisplayModeForAdapter(
      * cannot disagree about which adapter answers for the fallback's display. */
     RenderPair = DxgkpFirstRenderPair(Snapshot, Count, NULL, &RenderPairCount);
 
-    if (DisplayPairCount == 1 &&
+    if (DisplayPair != NULL &&
         RenderPair == Adapter)
     {
         Status = DxgkVidPnQueryCurrentDisplayMode(DisplayPair, CurrentMode);
@@ -3512,6 +3534,92 @@ DxgkpTrimDriverStorePath(
 #define DXGKP_QUERYREGISTRY_PATH_OVERFLOW_PAD 16
 
 static NTSTATUS
+DxgkpBuildSystemRootRelativeValue(
+    _In_ PCWSTR RelativeSuffix,
+    _In_ ULONG ValueType,
+    _Outptr_ PWSTR *OutBuffer,
+    _Out_ PULONG OutBytes)
+{
+    WCHAR Root[MAX_PATH];
+    SIZE_T RootLen;
+    SIZE_T SuffixLen;
+    SIZE_T ExtraNuls;
+    SIZE_T TotalChars;
+    PWSTR Buffer;
+
+    *OutBuffer = NULL;
+    *OutBytes = 0;
+
+    wcsncpy(Root, SharedUserData->NtSystemRoot, RTL_NUMBER_OF(Root) - 1);
+    Root[RTL_NUMBER_OF(Root) - 1] = UNICODE_NULL;
+    RootLen = wcslen(Root);
+    while (RootLen > 0 && Root[RootLen - 1] == L'\\')
+        Root[--RootLen] = UNICODE_NULL;
+
+    SuffixLen = wcslen(RelativeSuffix);
+    ExtraNuls = (ValueType == REG_MULTI_SZ) ? 2 : 1;
+    TotalChars = RootLen + SuffixLen + ExtraNuls;
+    if (TotalChars == 0 || TotalChars > 4096)
+        return STATUS_INVALID_PARAMETER;
+
+    Buffer = ExAllocatePoolWithTag(PagedPool, TotalChars * sizeof(WCHAR), TAG_DXGK_REGISTRY);
+    if (Buffer == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    RtlCopyMemory(Buffer, Root, RootLen * sizeof(WCHAR));
+    RtlCopyMemory(Buffer + RootLen, RelativeSuffix, SuffixLen * sizeof(WCHAR));
+    Buffer[RootLen + SuffixLen] = UNICODE_NULL;
+    if (ValueType == REG_MULTI_SZ)
+        Buffer[RootLen + SuffixLen + 1] = UNICODE_NULL;
+
+    *OutBuffer = Buffer;
+    *OutBytes = (ULONG)(TotalChars * sizeof(WCHAR));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DxgkpExpandSystemRootPrefix(
+    _In_reads_bytes_(InputBytes) const VOID *InputData,
+    _In_ ULONG InputBytes,
+    _In_ ULONG ValueType,
+    _Outptr_result_maybenull_ PWSTR *OutBuffer,
+    _Out_ PULONG OutBytes)
+{
+    static const WCHAR Token[] = L"%SystemRoot%";
+    const SIZE_T TokenLen = RTL_NUMBER_OF(Token) - 1;
+    const WCHAR *Text = (const WCHAR *)InputData;
+    SIZE_T Chars;
+    WCHAR Suffix[MAX_PATH];
+    SIZE_T SuffixLen;
+
+    *OutBuffer = NULL;
+    *OutBytes = 0;
+
+    if ((ValueType != REG_SZ && ValueType != REG_MULTI_SZ) ||
+        InputBytes < (TokenLen + 1) * sizeof(WCHAR) ||
+        (InputBytes % sizeof(WCHAR)) != 0)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    Chars = InputBytes / sizeof(WCHAR);
+    if (_wcsnicmp(Text, Token, TokenLen) != 0)
+        return STATUS_SUCCESS;
+
+    SuffixLen = 0;
+    while (TokenLen + SuffixLen < Chars &&
+           Text[TokenLen + SuffixLen] != UNICODE_NULL &&
+           SuffixLen + 1 < RTL_NUMBER_OF(Suffix))
+    {
+        Suffix[SuffixLen] = Text[TokenLen + SuffixLen];
+        ++SuffixLen;
+    }
+    Suffix[SuffixLen] = UNICODE_NULL;
+
+    return DxgkpBuildSystemRootRelativeValue(Suffix, ValueType, OutBuffer, OutBytes);
+}
+
+static NTSTATUS
 DxgkpQueryRegistryInfo(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_updates_bytes_(Size) D3DDDI_QUERYREGISTRY_INFO *Info,
@@ -3604,10 +3712,50 @@ DxgkpQueryRegistryInfo(
             {
                 Data = ValueInfo->Data;
                 DataBytes = ValueInfo->DataLength;
-                if (DataBytes > Capacity)
+                if (Request.QueryFlags.TranslatePath &&
+                    (Request.ValueType == REG_SZ || Request.ValueType == REG_MULTI_SZ))
+                {
+                    ULONG ExpandedBytes = 0;
+                    Status = DxgkpExpandSystemRootPrefix(Data, DataBytes, Request.ValueType,
+                                                         &PathBuffer, &ExpandedBytes);
+                    if (NT_SUCCESS(Status) && PathBuffer != NULL)
+                    {
+                        Data = PathBuffer;
+                        DataBytes = ExpandedBytes;
+                    }
+                }
+                if (NT_SUCCESS(Status) && DataBytes > Capacity)
                 {
                     Overflow = TRUE;
                     RequiredBytes = DataBytes;
+                }
+            }
+        }
+        else if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
+                 Request.QueryType == D3DDDI_QUERYREGISTRY_ADAPTERKEY &&
+                 Adapter->MiniportContext != NULL &&
+                 Adapter->MiniportContext->IsBasicRenderAdapter &&
+                 (Request.ValueType == REG_SZ || Request.ValueType == REG_MULTI_SZ))
+        {
+            PCWSTR DefaultSuffix = NULL;
+
+            if (_wcsicmp(Request.ValueName, L"VulkanDriverName") == 0)
+                DefaultSuffix = L"\\System32\\lvp_icd.json";
+            else if (_wcsicmp(Request.ValueName, L"VulkanDriverNameWow") == 0)
+                DefaultSuffix = L"\\SysWOW64\\lvp_icd.json";
+
+            if (DefaultSuffix != NULL)
+            {
+                Status = DxgkpBuildSystemRootRelativeValue(DefaultSuffix, Request.ValueType,
+                                                           &PathBuffer, &DataBytes);
+                if (NT_SUCCESS(Status))
+                {
+                    Data = PathBuffer;
+                    if (DataBytes > Capacity)
+                    {
+                        Overflow = TRUE;
+                        RequiredBytes = DataBytes;
+                    }
                 }
             }
         }
@@ -3689,6 +3837,64 @@ DxgkpQueryRegistryInfo(
     if (PathBuffer != NULL)
         ExFreePoolWithTag(PathBuffer, TAG_DXGK_REGISTRY);
     return Status;
+}
+
+static NTSTATUS
+DxgkpQueryAdapterOpenGlInfoDirect(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ BOOLEAN Wow64,
+    _Out_ D3DKMT_OPENGLINFO *OpenGlInfo)
+{
+    NTSTATUS Status;
+
+    RtlZeroMemory(OpenGlInfo, sizeof(*OpenGlInfo));
+    if (InterlockedCompareExchange(&Adapter->OpenGlInfoCached[Wow64], 0, 0) != 0)
+    {
+        *OpenGlInfo = Adapter->CachedOpenGlInfo[Wow64];
+        return STATUS_SUCCESS;
+    }
+
+    Status = DxgkpQueryDriverStringValue(Adapter,
+                                         Wow64 ? L"OpenGLDriverNameWow" : L"OpenGLDriverName",
+                                         0,
+                                         OpenGlInfo->UmdOpenGlIcdFileName,
+                                         ARRAYSIZE(OpenGlInfo->UmdOpenGlIcdFileName));
+    if (!NT_SUCCESS(Status))
+    {
+        if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
+            Adapter->MiniportContext != NULL &&
+            Adapter->MiniportContext->IsBasicRenderAdapter)
+        {
+            wcsncpy(OpenGlInfo->UmdOpenGlIcdFileName,
+                    L"mesa_gallium.dll",
+                    ARRAYSIZE(OpenGlInfo->UmdOpenGlIcdFileName) - 1);
+            OpenGlInfo->UmdOpenGlIcdFileName[ARRAYSIZE(OpenGlInfo->UmdOpenGlIcdFileName) - 1] = UNICODE_NULL;
+            OpenGlInfo->Version = 2;
+            OpenGlInfo->Flags = 1;
+            Adapter->CachedOpenGlInfo[Wow64] = *OpenGlInfo;
+            KeMemoryBarrier();
+            InterlockedExchange(&Adapter->OpenGlInfoCached[Wow64], 1);
+            return STATUS_SUCCESS;
+        }
+        return Status;
+    }
+
+    Status = DxgkpQueryDriverDwordValue(Adapter,
+                                        Wow64 ? L"OpenGLVersionWow" : L"OpenGLVersion",
+                                        &OpenGlInfo->Version);
+    if (!NT_SUCCESS(Status))
+        OpenGlInfo->Version = 0;
+
+    Status = DxgkpQueryDriverDwordValue(Adapter,
+                                        Wow64 ? L"OpenGLFlagsWow" : L"OpenGLFlags",
+                                        &OpenGlInfo->Flags);
+    if (!NT_SUCCESS(Status))
+        OpenGlInfo->Flags = 0;
+
+    Adapter->CachedOpenGlInfo[Wow64] = *OpenGlInfo;
+    KeMemoryBarrier();
+    InterlockedExchange(&Adapter->OpenGlInfoCached[Wow64], 1);
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS
@@ -3914,7 +4120,8 @@ DxgkpQueryAdapterInfoCaptured(
             D3DKMT_OPENGLINFO *pOpenGlInfo;
             D3DKMT_OPENGLINFO OpenGlInfo;
             BOOLEAN Wow64 = DxgkpIsWow64Caller();
-            NTSTATUS Status;
+            BOOLEAN DisplayOnly;
+            NTSTATUS Status = STATUS_OBJECT_NAME_NOT_FOUND;
 
             if (pQueryAdapterInfo->pPrivateDriverData == NULL ||
                 pQueryAdapterInfo->PrivateDriverDataSize < sizeof(D3DKMT_OPENGLINFO))
@@ -3922,71 +4129,67 @@ DxgkpQueryAdapterInfoCaptured(
                 DXGKP_QUERY_RETURN(STATUS_BUFFER_TOO_SMALL);
             }
 
-            if (Adapter->MiniportContext != NULL &&
-                (Adapter->MiniportContext->IsDisplayOnlyDriver ||
-                 Adapter->MiniportContext->IsBasicDisplayFallback))
-                DXGKP_QUERY_RETURN(STATUS_OBJECT_NAME_NOT_FOUND);
-
             pOpenGlInfo = (D3DKMT_OPENGLINFO *)pQueryAdapterInfo->pPrivateDriverData;
             RtlZeroMemory(&OpenGlInfo, sizeof(OpenGlInfo));
-            if (InterlockedCompareExchange(&Adapter->OpenGlInfoCached[Wow64], 0, 0) != 0)
+            DisplayOnly = Adapter->MiniportContext != NULL &&
+                          (Adapter->MiniportContext->IsBasicDisplayFallback ||
+                           Adapter->MiniportContext->IsDisplayOnlyDriver ||
+                           !DxgkpAdapterSupportsRender(Adapter));
+
+            if (Adapter->MiniportContext == NULL ||
+                !Adapter->MiniportContext->IsBasicDisplayFallback)
             {
-                /* The registry answer is stable for a started adapter; the
-                 * ICD asks on every present, so serve it from the cache. */
-                OpenGlInfo = Adapter->CachedOpenGlInfo[Wow64];
+                Status = DxgkpQueryAdapterOpenGlInfoDirect(Adapter, Wow64, &OpenGlInfo);
             }
-            else
+
+            if (Status == STATUS_OBJECT_NAME_NOT_FOUND && DisplayOnly)
             {
+                PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
+                ULONG Count = DxgkpSnapshotAdapters(Snapshot);
+                PDXGKRNL_ADAPTER RenderPair = DxgkpFirstRenderPair(Snapshot, Count, Adapter, NULL);
 
-                Status = DxgkpQueryDriverStringValue(Adapter,
-                                                     Wow64 ? L"OpenGLDriverNameWow" : L"OpenGLDriverName",
-                                                     0,
-                                                    OpenGlInfo.UmdOpenGlIcdFileName,
-                                                    ARRAYSIZE(OpenGlInfo.UmdOpenGlIcdFileName));
-                if (!NT_SUCCESS(Status))
+                if (RenderPair != NULL)
+                    Status = DxgkpQueryAdapterOpenGlInfoDirect(RenderPair, Wow64, &OpenGlInfo);
+                if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
+                    (RenderPair == NULL || RenderPair->MiniportContext == NULL ||
+                     !RenderPair->MiniportContext->IsBasicRenderAdapter))
                 {
-                    /*
-                     * STATUS_OBJECT_NAME_NOT_FOUND is the documented answer for
-                     * an adapter that publishes no OpenGL ICD -- a display-only
-                     * adapter such as BasicDisplay -- not a failure.  Every
-                     * process that enumerates adapters asks once per adapter, so
-                     * say it a bounded number of times and keep the louder
-                     * warning for statuses that really are unexpected.
-                     */
-                    if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+                    ULONG Index;
+                    for (Index = 0; Index < Count; ++Index)
                     {
-                        static LONG NoIcdReports = 0;
-
-                        if (InterlockedIncrement(&NoIcdReports) <= 4)
+                        if (Snapshot[Index] != Adapter &&
+                            Snapshot[Index]->State == DxgkAdapterStateStarted &&
+                            Snapshot[Index]->MiniportContext != NULL &&
+                            Snapshot[Index]->MiniportContext->IsBasicRenderAdapter)
                         {
-                            DXGKRNL_TRACE("DxgkQueryAdapterInfo: adapter %p publishes no "
-                                          "OpenGL ICD\n", Adapter);
+                            Status = DxgkpQueryAdapterOpenGlInfoDirect(Snapshot[Index], Wow64, &OpenGlInfo);
+                            break;
                         }
                     }
-                    else
-                    {
-                        DXGKRNL_WARN("DxgkQueryAdapterInfo: UMOPENGLINFO driver query failed 0x%08lx\n",
-                                     Status);
-                    }
-                    DXGKP_QUERY_RETURN(Status);
                 }
-
-                Status = DxgkpQueryDriverDwordValue(Adapter,
-                                                    Wow64 ? L"OpenGLVersionWow" : L"OpenGLVersion",
-                                                   &OpenGlInfo.Version);
-                if (!NT_SUCCESS(Status))
-                    OpenGlInfo.Version = 0;
-
-                Status = DxgkpQueryDriverDwordValue(Adapter,
-                                                    Wow64 ? L"OpenGLFlagsWow" : L"OpenGLFlags",
-                                                   &OpenGlInfo.Flags);
-                if (!NT_SUCCESS(Status))
-                    OpenGlInfo.Flags = 0;
-
-                Adapter->CachedOpenGlInfo[Wow64] = OpenGlInfo;
-                KeMemoryBarrier();
-                InterlockedExchange(&Adapter->OpenGlInfoCached[Wow64], 1);
+                DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
             }
+
+            if (!NT_SUCCESS(Status))
+            {
+                if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+                {
+                    static LONG NoIcdReports = 0;
+
+                    if (InterlockedIncrement(&NoIcdReports) <= 4)
+                    {
+                        DXGKRNL_TRACE("DxgkQueryAdapterInfo: adapter %p publishes no "
+                                      "OpenGL ICD\n", Adapter);
+                    }
+                }
+                else
+                {
+                    DXGKRNL_WARN("DxgkQueryAdapterInfo: UMOPENGLINFO driver query failed 0x%08lx\n",
+                                 Status);
+                }
+                DXGKP_QUERY_RETURN(Status);
+            }
+
             _SEH2_TRY
             {
                 *pOpenGlInfo = OpenGlInfo;

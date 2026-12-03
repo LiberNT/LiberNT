@@ -1139,6 +1139,46 @@ IntGetWddmIcdInfo(
     }
 
     if (!Found)
+    {
+        D3DKMT_ENUMADAPTERS2 EnumAdapters;
+        D3DKMT_ADAPTERINFO Infos[16];
+        ULONG Index;
+
+        memset(&EnumAdapters, 0, sizeof(EnumAdapters));
+        memset(Infos, 0, sizeof(Infos));
+        EnumAdapters.NumAdapters = ARRAYSIZE(Infos);
+        EnumAdapters.pAdapters = Infos;
+        if (NT_SUCCESS(D3DKMTEnumAdapters2(&EnumAdapters)))
+        {
+            for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Infos); ++Index)
+            {
+                if (!Found)
+                {
+                    D3DKMT_ADAPTERTYPE AdapterType;
+                    D3DKMT_QUERYADAPTERINFO QueryInfo;
+
+                    memset(&AdapterType, 0, sizeof(AdapterType));
+                    memset(&QueryInfo, 0, sizeof(QueryInfo));
+                    QueryInfo.hAdapter = Infos[Index].hAdapter;
+                    QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
+                    QueryInfo.pPrivateDriverData = &AdapterType;
+                    QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
+                    if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) &&
+                        AdapterType.SoftwareDevice &&
+                        AdapterType.RenderSupported &&
+                        IntQueryWddmOpenGlInfo(Infos[Index].hAdapter, &OpenGlInfo))
+                    {
+                        if (SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
+                            SelectedLuid = Infos[Index].AdapterLuid;
+                        Found = TRUE;
+                    }
+                }
+                IntCloseAdapter(Infos[Index].hAdapter);
+            }
+        }
+    }
+
+    if (!Found)
         return FALSE;
 
     lstrcpynW(DllName, OpenGlInfo.UmdOpenGlIcdFileName, MAX_PATH);

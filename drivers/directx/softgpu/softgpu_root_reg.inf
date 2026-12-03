@@ -44,10 +44,26 @@ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Type",0x00010001,0x0000000
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Tag",0x00010001,0x00000004
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLVersion",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLVersionWow",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLFlags",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLFlagsWow",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Video","Service",0x00000000,"BasicRender"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","Device Description",0x00000000,"LiberNT Basic Render Driver"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLVersion",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLVersionWow",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLFlags",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLFlagsWow",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","VgaCompatible",0x00010001,0x00000000
 
 HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","DeviceDesc",0x00000000,"LiberNT Basic Render Driver"
@@ -61,6 +77,14 @@ HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","ConfigFlags",0x00010
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","Device Description",0x00000000,"LiberNT Basic Render Driver"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLVersion",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLVersionWow",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLFlags",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLFlagsWow",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","VgaCompatible",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","DriverDesc",0x00000000,"LiberNT Basic Render Driver"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","DriverVersion",0x00000000,"10.0.0.0"

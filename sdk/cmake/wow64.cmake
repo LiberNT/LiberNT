@@ -16,6 +16,9 @@ set(WOW64_I386_TARGETS ${WOW64_I386_MODULES} ${WOW64_I386_AUXILIARY_MODULES} ${W
 set(WOW64_I386_MESA_FILE)
 set(WOW64_I386_MESA_D3D_FILE)
 set(WOW64_I386_MESA_SOFTGPU_D3D_FILE)
+set(WOW64_I386_MESA_VULKAN_LOADER_FILE)
+set(WOW64_I386_MESA_LAVAPIPE_FILE)
+set(WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE)
 if(TARGET mesa_gallium)
     set(WOW64_I386_MESA_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
     set(WOW64_I386_MESA_SOFTGPU_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/softgpud3d.dll")
@@ -23,6 +26,12 @@ if(TARGET mesa_gallium)
         set(WOW64_I386_MESA_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/rpi5vc4d3d.dll")
     endif()
     list(APPEND WOW64_I386_TARGETS mesa_gallium)
+endif()
+if(TARGET mesa-llvmpipe)
+    set(WOW64_I386_MESA_VULKAN_LOADER_FILE "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe/vulkan-1.dll")
+    set(WOW64_I386_MESA_LAVAPIPE_FILE "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe/vulkan_lvp.dll")
+    set(WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE "${WOW64_I386_BINARY_DIR}/submodules/mesa-llvmpipe/lvp_icd.json")
+    list(APPEND WOW64_I386_TARGETS mesa-llvmpipe)
 endif()
 
 # dxilconv.dll is loaded by the Direct3D 12 runtime of 32-bit processes too.
@@ -136,10 +145,14 @@ endfunction()
 
 set(WOW64_I386_FILES)
 foreach(_target IN LISTS WOW64_I386_MODULES WOW64_I386_EXECUTABLES)
+    if(WOW64_I386_MESA_VULKAN_LOADER_FILE AND _target STREQUAL "vulkan-1")
+        continue()
+    endif()
     _wow64_get_target_file("${_target}" _file)
     list(APPEND WOW64_I386_FILES "${_file}")
 endforeach()
 set(WOW64_I386_OPTIONAL_FILES)
+set(WOW64_I386_DATA_FILES)
 if(WOW64_I386_DXILCONV_FILE)
     list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_DXILCONV_FILE}")
 endif()
@@ -153,6 +166,12 @@ if(WOW64_I386_MESA_FILE)
     if(WOW64_I386_MESA_D3D_FILE)
         list(APPEND WOW64_I386_OPTIONAL_FILES "${WOW64_I386_MESA_D3D_FILE}")
     endif()
+endif()
+if(WOW64_I386_MESA_VULKAN_LOADER_FILE)
+    list(APPEND WOW64_I386_OPTIONAL_FILES
+        "${WOW64_I386_MESA_VULKAN_LOADER_FILE}"
+        "${WOW64_I386_MESA_LAVAPIPE_FILE}")
+    list(APPEND WOW64_I386_DATA_FILES "${WOW64_I386_MESA_LAVAPIPE_MANIFEST_FILE}")
 endif()
 
 set(WOW64_I386_VALIDATION_FILES ${WOW64_I386_FILES} ${WOW64_I386_OPTIONAL_FILES})
@@ -226,6 +245,10 @@ if(WOW64_I386_MESA_FILE)
         -DMESA_BISON:FILEPATH=${MESA_BISON}
         -DMESA_FLEX:FILEPATH=${MESA_FLEX}
         -DMESA_PYTHON:FILEPATH=${MESA_PYTHON})
+    if(MESA_GLSLANG_VALIDATOR)
+        list(APPEND _wow64_i386_cmake_args
+            -DMESA_GLSLANG_VALIDATOR:FILEPATH=${MESA_GLSLANG_VALIDATOR})
+    endif()
 else()
     list(APPEND _wow64_i386_cmake_args -DMESA_GALLIUM_FROM_SOURCE:BOOL=OFF)
 endif()
@@ -295,7 +318,7 @@ add_custom_target(wow64_i386 ALL
     ${_wow64_i386_heal}
     COMMAND ${_wow64_i386_env} ${REACTOS_NESTED_BUILD} "${WOW64_I386_BINARY_DIR}" --target ${WOW64_I386_TARGETS}
     ${_wow64_i386_validate}
-    BYPRODUCTS ${WOW64_I386_VALIDATION_FILES}
+    BYPRODUCTS ${WOW64_I386_VALIDATION_FILES} ${WOW64_I386_DATA_FILES}
     COMMENT "Building ${_wow64_i386_target_count} i386 WoW64 targets"
     USES_TERMINAL
     VERBATIM)
@@ -310,6 +333,10 @@ add_cd_file(TARGET wow64_i386 FILE ${_wow64_wbemprox_file} ${_wow64_wbemdisp_fil
 
 if(WOW64_I386_OPTIONAL_FILES)
     add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_OPTIONAL_FILES}
+        DESTINATION reactos/SysWOW64 OPTIONAL FOR all)
+endif()
+if(WOW64_I386_DATA_FILES)
+    add_cd_file(TARGET wow64_i386 FILE ${WOW64_I386_DATA_FILES}
         DESTINATION reactos/SysWOW64 OPTIONAL FOR all)
 endif()
 

@@ -64,7 +64,7 @@ string(JOIN " " _mesa_arch_flags ${_mesa_arch_flags})
 
 set(_mesa_llvmpipe_from_source ON)
 set(_mesa_lavapipe_enabled OFF)
-if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND NOT ARM64EC_RUNTIME)
+if(ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME)
     set(_mesa_lavapipe_enabled ON)
 endif()
 set(MESA_LLVM_ROOT "" CACHE PATH "Optional prebuilt Windows static LLVM installation for the selected architecture")
