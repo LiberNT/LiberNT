@@ -64,6 +64,23 @@ def main():
         failures += not ok
         print("%s: XPRESS chunk size is 32768 (got %d)" % ("PASS" if ok else "FAIL", chunk_size))
 
+        uncompressed = os.path.join(work, "plain.wim")
+        subprocess.run([args.wimage, "capture", live, uncompressed, "LiberNT", "--boot", "--compress=none"],
+                       check=True, stdout=subprocess.DEVNULL)
+        with open(uncompressed, "rb") as stream:
+            stream.seek(104)
+            metadata, = struct.unpack("<Q", stream.read(8))
+            stream.seek(metadata)
+            security_size, = struct.unpack("<I", stream.read(4))
+            root = (security_size + 7) & ~7
+            stream.seek(metadata + root)
+            root_size, _, _, children = struct.unpack("<QIIQ", stream.read(24))
+            stream.seek(metadata + root + root_size)
+            marker = stream.read(8)
+        ok = children >= root + root_size + 8 and marker == bytes(8)
+        failures += not ok
+        print("%s: the root directory entry is followed by an end marker" % ("PASS" if ok else "FAIL"))
+
         for index, source in ((2, installed), (1, live), (0, live)):
             out = os.path.join(work, "out%d" % index)
             os.mkdir(out)

@@ -964,7 +964,7 @@ static int serialize_dentry_tree(const WimDentry* root, uint8_t** out_buf, size_
 
     size_t pos = 8; /* security data */
     size_t root_offset = pos;
-    pos += root_size;
+    pos += root_size + sizeof(uint64_t);
 
     if (root->attributes & WIM_FILE_ATTRIBUTE_DIRECTORY) {
         if (g_count >= g_cap) {
