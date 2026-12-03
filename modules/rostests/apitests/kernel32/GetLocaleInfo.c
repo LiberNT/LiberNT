@@ -422,6 +422,7 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"hu-HU", 0x040e, L"040e:0000040e"},
         {L"pt-PT", 0x0816, L"0816:00000816"},
         {L"tr-TR", 0x041f, L"041f:0000041f"},
+        {L"el-GR", 0x0408, L"0408:00000408;0409:00000409"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
