@@ -947,6 +947,66 @@ test_character_encoding(void)
 
 
 static void
+check_width_prefix_case(const char *name, const char *format,
+                        const void *narrow_expected, const void *wide_expected)
+{
+    union { unsigned char b[32]; wchar_t w[16]; } u;
+    wchar_t wf[64];
+    unsigned k;
+    int r, e;
+
+    for (k = 0; format[k]; k++)
+        wf[k] = (unsigned char)format[k];
+    wf[k] = 0;
+    memset(u.b, 'Z', sizeof(u.b));
+    errno = 0;
+    r = psscanf_s("abc", format, u.b, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-%s ret=%d\n", name, r);
+    ok(e == 0, "n-%s errno=%d\n", name, e);
+    ok(!memcmp(u.b, narrow_expected, 8), "n-%s destination differs\n", name);
+    memset(u.b, 'Z', sizeof(u.b));
+    errno = 0;
+    r = pswscanf_s(L"abc", wf, u.b, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-%s ret=%d\n", name, r);
+    ok(e == 0, "w-%s errno=%d\n", name, e);
+    ok(!memcmp(u.b, wide_expected, 8), "w-%s destination differs\n", name);
+}
+
+static void
+test_string_width_prefixes(void)
+{
+    static const char narrow_ab[] = "ab\0ZZZZZ";
+    static const char wide_ab[] = "a\0b\0\0\0ZZ";
+
+    check_width_prefix_case("strpf-base", "%2s", narrow_ab, wide_ab);
+    check_width_prefix_case("strpf-h", "%2hs", narrow_ab, narrow_ab);
+    check_width_prefix_case("strpf-hh", "%2hhs", narrow_ab, narrow_ab);
+    check_width_prefix_case("strpf-l", "%2ls", wide_ab, wide_ab);
+    check_width_prefix_case("strpf-ll", "%2lls", narrow_ab, wide_ab);
+    check_width_prefix_case("strpf-w", "%2ws", wide_ab, wide_ab);
+    check_width_prefix_case("strpf-hl", "%2hls", narrow_ab, wide_ab);
+    check_width_prefix_case("strpf-lh", "%2lhs", narrow_ab, wide_ab);
+    check_width_prefix_case("strpf-hw", "%2hws", narrow_ab, wide_ab);
+    check_width_prefix_case("strpf-wh", "%2whs", narrow_ab, wide_ab);
+    check_width_prefix_case("strpf-lw", "%2lws", wide_ab, wide_ab);
+    check_width_prefix_case("strpf-wl", "%2wls", wide_ab, wide_ab);
+    check_width_prefix_case("setpf-base", "%2[ab]", narrow_ab, wide_ab);
+    check_width_prefix_case("setpf-h", "%2h[ab]", narrow_ab, narrow_ab);
+    check_width_prefix_case("setpf-hh", "%2hh[ab]", narrow_ab, narrow_ab);
+    check_width_prefix_case("setpf-l", "%2l[ab]", wide_ab, wide_ab);
+    check_width_prefix_case("setpf-ll", "%2ll[ab]", narrow_ab, wide_ab);
+    check_width_prefix_case("setpf-w", "%2w[ab]", wide_ab, wide_ab);
+    check_width_prefix_case("setpf-hl", "%2hl[ab]", narrow_ab, wide_ab);
+    check_width_prefix_case("setpf-lh", "%2lh[ab]", narrow_ab, wide_ab);
+    check_width_prefix_case("setpf-hw", "%2hw[ab]", narrow_ab, wide_ab);
+    check_width_prefix_case("setpf-wh", "%2wh[ab]", narrow_ab, wide_ab);
+    check_width_prefix_case("setpf-lw", "%2lw[ab]", wide_ab, wide_ab);
+    check_width_prefix_case("setpf-wl", "%2wl[ab]", wide_ab, wide_ab);
+}
+
+static void
 test_scanset_prefixes(void)
 {
     char d[16];
@@ -2645,4 +2705,5 @@ START_TEST(secure_scanf)
     test_integer_prefix_combinations();
     test_w_prefix_integer_width();
     test_legacy_integer_prefixes();
+    test_string_width_prefixes();
 }
