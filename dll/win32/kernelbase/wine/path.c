@@ -276,8 +276,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     }
 
     length = lstrlenW(path_in);
-    if ((length + 1 > MAX_PATH && !(flags & (PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
-        || (length + 1 > PATHCCH_MAX_CCH))
+    if (length + 1 > PATHCCH_MAX_CCH)
     {
         *path_out = NULL;
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
@@ -294,6 +293,13 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
         canonicalize_slashes(normalized, path_in);
         path_in = normalized;
         length = lstrlenW(path_in);
+    }
+
+    if (length + 1 > MAX_PATH && !(flags & (PATHCCH_ALLOW_LONG_PATHS | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH)))
+    {
+        if (normalized) LocalFree(normalized);
+        *path_out = NULL;
+        return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     }
 
     /* PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH implies PATHCCH_DO_NOT_NORMALIZE_SEGMENTS */
