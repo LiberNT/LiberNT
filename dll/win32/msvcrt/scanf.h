@@ -331,6 +331,13 @@ _FUNCTION_ {
 		}
 		if (!prefix_finished) format++;
 	    }
+            if (width_specified && width == 0 &&
+                (*format == 'p' || *format == 'P' || *format == 'x' || *format == 'X' ||
+                 *format == 'o' || *format == 'u' || *format == 'd' || *format == 'i' ||
+                 *format == 'e' || *format == 'E' || *format == 'f' || *format == 'g' ||
+                 *format == 'G' || *format == 's' || *format == 'S' || *format == 'c' ||
+                 *format == 'C' || *format == '['))
+                break;
 	    if (width==0) width=-1; /* no width spec seen */
 	    /* read type */
             switch(*format) {
@@ -718,8 +725,6 @@ _FUNCTION_ {
 			format++;
 		    }
                     unterminated = !*format;
-                    if (width_specified && width == -1)
-                        width = 0;
                     /* read until char is not suitable */
                     while ((width != 0) && (nch != _EOF_)) {
                         int fits;
