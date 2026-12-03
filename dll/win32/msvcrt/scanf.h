@@ -519,6 +519,8 @@ _FUNCTION_ {
 	    charstring: { /* read a word into a char */
 		    char *sptr = suppress ? NULL : va_arg(ap, char*);
                     char *sptr_beg = sptr;
+                    char outbuf[MB_LEN_MAX];
+                    int outlen, outi, input_consumed = 0;
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -529,23 +531,36 @@ _FUNCTION_ {
                         nch = _GETC_(file);
                     /* read until whitespace */
                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                        input_consumed = 1;
                         if (!suppress) {
-                            if(size>1) {
-                                *sptr++ = _CHAR2SUPPORTED_(nch);
-                                size--;
+#ifdef WIDE_SCANF
+                            outlen = _wctomb_l(outbuf, nch, locale);
+#else
+                            outlen = 1;
+                            outbuf[0] = nch;
+#endif
+                            if (outlen < 0) {
+                                *sptr = 0;
                             } else {
-                                _UNLOCK_FILE_(file);
-                                *sptr_beg = 0;
-                                *_errno() = ENOMEM;
-                                return rd;
+                                if(size>outlen) {
+                                    for (outi=0; outi<outlen; outi++)
+                                        *sptr++ = outbuf[outi];
+                                    size -= outlen;
+                                    st++;
+                                } else {
+                                    _UNLOCK_FILE_(file);
+                                    *sptr_beg = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
                             }
-                        }
+                        } else
 			st++;
                         nch = _GETC_(file);
 			if (width>0) width--;
                     }
                     /* if we have reached the EOF and output nothing then report EOF */
-                    if (nch==_EOF_ && rd==0 && st==0) {
+                    if (nch==_EOF_ && rd==0 && !input_consumed) {
                         _UNLOCK_FILE_(file);
                         return _EOF_RET;
                     }
@@ -613,6 +628,8 @@ _FUNCTION_ {
 	  character: { /* read single character into char */
                     char *str = suppress ? NULL : va_arg(ap, char*);
                     char *pstr = str;
+                    char outbuf[MB_LEN_MAX];
+                    int outlen, outi;
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -622,15 +639,28 @@ _FUNCTION_ {
                     while (width && (nch != _EOF_))
                     {
                         if (!suppress) {
-                            if(size) size--;
-                            else {
-                                _UNLOCK_FILE_(file);
-                                *pstr = 0;
-                                *_errno() = ENOMEM;
-                                return rd;
+#ifdef WIDE_SCANF
+                            outlen = _wctomb_l(outbuf, nch, locale);
+#else
+                            outlen = 1;
+                            outbuf[0] = nch;
+#endif
+                            if (outlen < 0) {
+                                *str = 0;
+                            } else {
+                                if(size >= outlen) {
+                                    for (outi=0; outi<outlen; outi++)
+                                        *str++ = outbuf[outi];
+                                    size -= outlen;
+                                    st++;
+                                } else {
+                                    _UNLOCK_FILE_(file);
+                                    *pstr = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
                             }
-                            *str++ = _CHAR2SUPPORTED_(nch);
-                        }
+                        } else
                         st++;
                         width--;
                         nch = _GETC_(file);
