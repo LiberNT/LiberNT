@@ -3404,7 +3404,7 @@ static void test_WSAStringToAddressA(void)
     CHAR address1[] = "0.0.0.0";
     CHAR address2[] = "127.127.127.127";
     CHAR address3[] = "255.255.255.255";
-    CHAR address4[] = "127.127.127.127:65535";
+    CHAR address4[] = "198.18.0.7:20991";
     CHAR address5[] = "255.255.255.255:65535";
     CHAR address6[] = "::1";
     CHAR address7[] = "[::1]";
@@ -3449,8 +3449,9 @@ static void test_WSAStringToAddressA(void)
     sockaddr.sin_addr.s_addr = 0;
 
     ret = WSAStringToAddressA( address4, AF_INET, NULL, (SOCKADDR*)&sockaddr, &len );
-    ok( !ret && sockaddr.sin_addr.s_addr == 0x7f7f7f7f && sockaddr.sin_port == 0xffff,
-        "WSAStringToAddressA() failed unexpectedly: %d\n", WSAGetLastError() );
+    ok( !ret && ntohl(sockaddr.sin_addr.s_addr) == 0xc6120007 && ntohs(sockaddr.sin_port) == 20991,
+        "WSAStringToAddressA returned %d, address %#lx, port %u\n",
+        ret, (unsigned long)ntohl(sockaddr.sin_addr.s_addr), ntohs(sockaddr.sin_port) );
 
     len = sizeof(sockaddr);
     sockaddr.sin_port = 0;
@@ -3529,8 +3530,7 @@ static void test_WSAStringToAddressW(void)
     WCHAR address1[] = { '0','.','0','.','0','.','0', 0 };
     WCHAR address2[] = { '1','2','7','.','1','2','7','.','1','2','7','.','1','2','7', 0 };
     WCHAR address3[] = { '2','5','5','.','2','5','5','.','2','5','5','.','2','5','5', 0 };
-    WCHAR address4[] = { '1','2','7','.','1','2','7','.','1','2','7','.','1','2','7',
-                         ':', '6', '5', '5', '3', '5', 0 };
+    WCHAR address4[] = { '1','9','8','.','1','8','.','0','.','7',':','2','0','9','9','1',0 };
     WCHAR address5[] = { '2','5','5','.','2','5','5','.','2','5','5','.','2','5','5', ':',
                          '6', '5', '5', '3', '5', 0 };
     WCHAR address6[] = {':',':','1','\0'};
@@ -3576,8 +3576,9 @@ static void test_WSAStringToAddressW(void)
     sockaddr.sin_addr.s_addr = 0;
 
     ret = WSAStringToAddressW( address4, AF_INET, NULL, (SOCKADDR*)&sockaddr, &len );
-    ok( !ret && sockaddr.sin_addr.s_addr == 0x7f7f7f7f && sockaddr.sin_port == 0xffff,
-        "WSAStringToAddressW() failed unexpectedly: %d\n", WSAGetLastError() );
+    ok( !ret && ntohl(sockaddr.sin_addr.s_addr) == 0xc6120007 && ntohs(sockaddr.sin_port) == 20991,
+        "WSAStringToAddressW returned %d, address %#lx, port %u\n",
+        ret, (unsigned long)ntohl(sockaddr.sin_addr.s_addr), ntohs(sockaddr.sin_port) );
 
     len = sizeof(sockaddr);
     sockaddr.sin_port = 0;

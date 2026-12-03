@@ -4383,7 +4383,8 @@ WSPStringToAddress(IN LPWSTR AddressString,
 {
     int numdots = 0;
     USHORT port;
-    LONG inetaddr = 0, ip_part;
+    ULONG inetaddr;
+    LONG ip_part;
     LPWSTR *bp = NULL;
     SOCKADDR_IN *sockaddr;
 
@@ -4476,8 +4477,8 @@ WSPStringToAddress(IN LPWSTR AddressString,
             *lpAddressLength = sizeof(*sockaddr);
             memset(lpAddress, 0, sizeof(*sockaddr));
             sockaddr->sin_family = AF_INET;
-            sockaddr->sin_addr.s_addr = inetaddr;
-            sockaddr->sin_port = port;
+            sockaddr->sin_addr.s_addr = htonl(inetaddr);
+            sockaddr->sin_port = htons(port);
         }
     }
     else if (AddressFamily == AF_INET6)
