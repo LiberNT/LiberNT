@@ -24,14 +24,14 @@ NTSTATUS APIENTRY d3d11_kmt_invalid(void *args)
     return STATUS_INVALID_PARAMETER;
 }
 
-NTSTATUS APIENTRY D3DKMTEscape(const D3DKMT_ESCAPE *args)
+NTSTATUS APIENTRY d3d11_kmt_escape(const D3DKMT_ESCAPE *args)
 {
     if (args->Type == D3DKMT_ESCAPE_HISTORY_BUFFER_STATUS)
         *(BYTE *)args->pPrivateDriverData = 1;
     return STATUS_SUCCESS;
 }
 
-NTSTATUS APIENTRY D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *args)
+NTSTATUS APIENTRY d3d11_kmt_get_device_state(D3DKMT_GETDEVICESTATE *args)
 {
     switch (args->StateType)
     {
@@ -46,14 +46,14 @@ NTSTATUS APIENTRY D3DKMTGetDeviceState(D3DKMT_GETDEVICESTATE *args)
     }
 }
 
-NTSTATUS APIENTRY D3DKMTOpenAdapterFromHdc(D3DKMT_OPENADAPTERFROMHDC *args)
+NTSTATUS APIENTRY d3d11_kmt_open_adapter_from_hdc(D3DKMT_OPENADAPTERFROMHDC *args)
 {
     args->hAdapter = D3D11_KMT_ADAPTER_HANDLE;
     NtAllocateLocallyUniqueId(&args->AdapterLuid);
     return STATUS_SUCCESS;
 }
 
-NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *args)
+NTSTATUS APIENTRY d3d11_kmt_query_adapter_info(const D3DKMT_QUERYADAPTERINFO *args)
 {
     D3DKMT_UMDFILENAMEINFO *umd;
     HMODULE module;
@@ -65,7 +65,7 @@ NTSTATUS APIENTRY D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *args)
         umd = args->pPrivateDriverData;
         if (umd->Version == KMTUMDVERSION_DX9 ||
             !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                (LPCWSTR)D3DKMTQueryAdapterInfo, &module) ||
+                                (LPCWSTR)d3d11_kmt_query_adapter_info, &module) ||
             !GetModuleFileNameW(module, umd->UmdFileName, MAX_PATH))
             return STATUS_UNSUCCESSFUL;
         return STATUS_SUCCESS;
