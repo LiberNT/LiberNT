@@ -221,7 +221,11 @@ _FUNCTION_ {
     nch = _GETC_(file);
     if (nch == _EOF_) {
         _UNLOCK_FILE_(file);
+#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
+        return 0;
+#else
         return _EOF_RET;
+#endif
     }
 
     if(!locale)
@@ -479,11 +483,13 @@ _FUNCTION_ {
                     /* read until whitespace */
                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
                         if (!suppress) {
-                            *sptr++ = _CHAR2SUPPORTED_(nch);
-                            if(size>1) size--;
-                            else {
+                            if(size>1) {
+                                *sptr++ = _CHAR2SUPPORTED_(nch);
+                                size--;
+                            } else {
                                 _UNLOCK_FILE_(file);
                                 *sptr_beg = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                         }
@@ -514,11 +520,13 @@ _FUNCTION_ {
                     /* read until whitespace */
                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
                         if (!suppress) {
-                            *sptr++ = _WIDE2SUPPORTED_(nch);
-                            if(size>1) size--;
-                            else {
+                            if(size>1) {
+                                *sptr++ = _WIDE2SUPPORTED_(nch);
+                                size--;
+                            } else {
                                 _UNLOCK_FILE_(file);
                                 *sptr_beg = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                         }
@@ -571,6 +579,7 @@ _FUNCTION_ {
                             else {
                                 _UNLOCK_FILE_(file);
                                 *pstr = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                             *str++ = _CHAR2SUPPORTED_(nch);
@@ -597,6 +606,7 @@ _FUNCTION_ {
                             else {
                                 _UNLOCK_FILE_(file);
                                 *pstr = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                             *str++ = _WIDE2SUPPORTED_(nch);
@@ -668,27 +678,28 @@ _FUNCTION_ {
 		    }
                     /* read until char is not suitable */
                     while ((width != 0) && (nch != _EOF_)) {
-			if(!invert) {
-			    if(RtlAreBitsSet(&bitMask, nch, 1)) {
-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
-			    } else
-				break;
-			} else {
-			    if(RtlAreBitsClear(&bitMask, nch, 1)) {
-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
-			    } else
-				break;
-			}
+                        int fits;
+			if(!invert)
+			    fits = RtlAreBitsSet(&bitMask, nch, 1);
+			else
+			    fits = RtlAreBitsClear(&bitMask, nch, 1);
+                        if (!fits)
+                            break;
+			if (!suppress) {
+                            if(size>1) {
+                                *sptr++ = _CHAR2SUPPORTED_(nch);
+                                size--;
+                            } else {
+                                _UNLOCK_FILE_(file);
+                                *str = 0;
+                                *_errno() = ENOMEM;
+                                HeapFree(GetProcessHeap(), 0, Mask);
+                                return rd;
+                            }
+                        }
                         st++;
                         nch = _GETC_(file);
                         if (width>0) width--;
-                        if(size>1) size--;
-                        else {
-                            _UNLOCK_FILE_(file);
-                            *str = 0;
-                            HeapFree(GetProcessHeap(), 0, Mask);
-                            return rd;
-                        }
                     }
                     /* terminate */
                     if (!suppress) *sptr = 0;
