@@ -396,6 +396,98 @@ test_literal_edges(void)
     ok(x == 0, "w-invalidqeof x=%d\n", x);
 }
 
+static void
+test_integer_overflow(void)
+{
+    int x, r, e;
+    unsigned ux;
+
+    x = 0;
+    errno = 0;
+    r = psscanf_s("2147483647", "%d", &x);
+    e = errno;
+    ok(r == 1, "n-intmax ret=%d\n", r);
+    ok(e == 0, "n-intmax errno=%d\n", e);
+    ok((unsigned)x == 0x7fffffffu, "n-intmax x=%08x\n", (unsigned)x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s("2147483648", "%d", &x);
+    e = errno;
+    ok(r == 1, "n-intover ret=%d\n", r);
+    ok(e == 0, "n-intover errno=%d\n", e);
+    ok((unsigned)x == 0x80000000u, "n-intover x=%08x\n", (unsigned)x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s("-2147483648", "%d", &x);
+    e = errno;
+    ok(r == 1, "n-intmin ret=%d\n", r);
+    ok(e == 0, "n-intmin errno=%d\n", e);
+    ok((unsigned)x == 0x80000000u, "n-intmin x=%08x\n", (unsigned)x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s("-2147483649", "%d", &x);
+    e = errno;
+    ok(r == 1, "n-intunder ret=%d\n", r);
+    ok(e == 0, "n-intunder errno=%d\n", e);
+    ok((unsigned)x == 0x7fffffffu, "n-intunder x=%08x\n", (unsigned)x);
+    ux = 0;
+    errno = 0;
+    r = psscanf_s("4294967295", "%u", &ux);
+    e = errno;
+    ok(r == 1, "n-uintmax ret=%d\n", r);
+    ok(e == 0, "n-uintmax errno=%d\n", e);
+    ok(ux == 0xffffffffu, "n-uintmax x=%08x\n", ux);
+    ux = 0;
+    errno = 0;
+    r = psscanf_s("4294967296", "%u", &ux);
+    e = errno;
+    ok(r == 1, "n-uintover ret=%d\n", r);
+    ok(e == 0, "n-uintover errno=%d\n", e);
+    ok(ux == 0, "n-uintover x=%08x\n", ux);
+    ux = 0;
+    errno = 0;
+    r = psscanf_s("ffffffff", "%x", &ux);
+    e = errno;
+    ok(r == 1, "n-hexmax ret=%d\n", r);
+    ok(e == 0, "n-hexmax errno=%d\n", e);
+    ok(ux == 0xffffffffu, "n-hexmax x=%08x\n", ux);
+    ux = 0;
+    errno = 0;
+    r = psscanf_s("100000000", "%x", &ux);
+    e = errno;
+    ok(r == 1, "n-hexover ret=%d\n", r);
+    ok(e == 0, "n-hexover errno=%d\n", e);
+    ok(ux == 0, "n-hexover x=%08x\n", ux);
+    x = 0;
+    errno = 0;
+    r = pswscanf_s(L"2147483648", L"%d", &x);
+    e = errno;
+    ok(r == 1, "w-intover ret=%d\n", r);
+    ok(e == 0, "w-intover errno=%d\n", e);
+    ok((unsigned)x == 0x80000000u, "w-intover x=%08x\n", (unsigned)x);
+    x = 0;
+    errno = 0;
+    r = pswscanf_s(L"-2147483649", L"%d", &x);
+    e = errno;
+    ok(r == 1, "w-intunder ret=%d\n", r);
+    ok(e == 0, "w-intunder errno=%d\n", e);
+    ok((unsigned)x == 0x7fffffffu, "w-intunder x=%08x\n", (unsigned)x);
+    ux = 0;
+    errno = 0;
+    r = pswscanf_s(L"4294967296", L"%u", &ux);
+    e = errno;
+    ok(r == 1, "w-uintover ret=%d\n", r);
+    ok(e == 0, "w-uintover errno=%d\n", e);
+    ok(ux == 0, "w-uintover x=%08x\n", ux);
+    ux = 0;
+    errno = 0;
+    r = pswscanf_s(L"100000000", L"%x", &ux);
+    e = errno;
+    ok(r == 1, "w-hexover ret=%d\n", r);
+    ok(e == 0, "w-hexover errno=%d\n", e);
+    ok(ux == 0, "w-hexover x=%08x\n", ux);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1058,4 +1150,5 @@ START_TEST(secure_scanf)
 
     test_legacy_lexical();
     test_literal_edges();
+    test_integer_overflow();
 }
