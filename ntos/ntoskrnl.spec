@@ -2099,9 +2099,9 @@
 @ stub -arch=win64 ExAccessByte
 @ stdcall -arch=win64 ExAcquireAutoExpandPushLockExclusive(ptr long)
 @ stdcall -arch=win64 ExAcquireAutoExpandPushLockShared(ptr long)
-@ stub -arch=win64 ExAcquireCacheAwarePushLockExclusive
-@ stub -arch=win64 ExAcquireCacheAwarePushLockExclusiveEx
-@ stub -arch=win64 ExAcquireCacheAwarePushLockSharedEx
+@ stdcall -arch=win64 ExAcquireCacheAwarePushLockExclusive(ptr)
+@ fastcall -arch=win64 ExAcquireCacheAwarePushLockExclusiveEx(ptr long)
+@ fastcall -arch=win64 ExAcquireCacheAwarePushLockSharedEx(ptr long)
 @ stdcall ExAcquireFastResourceExclusive(ptr ptr long) ExpAcquireFastResourceExclusive
 @ stdcall ExAcquireFastResourceShared(ptr ptr long) ExpAcquireFastResourceShared
 @ stub -arch=win64 ExAcquireFastResourceSharedStarveExclusive
@@ -2113,7 +2113,7 @@
 @ stdcall ExAcquireSpinLockShared(ptr)
 @ stdcall ExAcquireSpinLockSharedAtDpcLevel(ptr)
 @ stdcall -arch=win64 ExAllocateAutoExpandPushLock(long)
-@ stub -arch=win64 ExAllocateCacheAwarePushLock
+@ stdcall -arch=win64 ExAllocateCacheAwarePushLock(long)
 @ stdcall -arch=win64 ExAllocateFromLookasideListEx(ptr) ExiAllocateFromLookasideListEx
 @ stdcall -arch=win64 ExAllocateFromNPagedLookasideList(ptr) ExiAllocateFromNPagedLookasideList
 @ stdcall ExAllocatePool2(int64 ptr long)
@@ -2138,7 +2138,7 @@
 @ stdcall -arch=win64 ExEnumerateSystemFirmwareTables(long ptr long ptr)
 @ stub -arch=win64 ExFetchLicenseData
 @ stdcall -arch=win64 ExFreeAutoExpandPushLock(ptr)
-@ stub -arch=win64 ExFreeCacheAwarePushLock
+@ stdcall -arch=win64 ExFreeCacheAwarePushLock(ptr)
 @ stdcall -arch=win64 ExFreePool2(ptr long ptr long)
 @ stdcall ExFreeToLookasideListEx(ptr ptr) ExpFreeToLookasideListExExport
 @ stdcall ExFreeToNPagedLookasideList(ptr ptr) ExpFreeToNPagedLookasideListExport
@@ -2173,9 +2173,9 @@
 @ stub -arch=win64 ExReinitializeFastResource
 @ stdcall -arch=win64 ExReleaseAutoExpandPushLockExclusive(ptr long)
 @ stdcall -arch=win64 ExReleaseAutoExpandPushLockShared(ptr long)
-@ stub -arch=win64 ExReleaseCacheAwarePushLockExclusive
-@ stub -arch=win64 ExReleaseCacheAwarePushLockExclusiveEx
-@ stub -arch=win64 ExReleaseCacheAwarePushLockSharedEx
+@ stdcall -arch=win64 ExReleaseCacheAwarePushLockExclusive(ptr)
+@ fastcall -arch=win64 ExReleaseCacheAwarePushLockExclusiveEx(ptr long)
+@ fastcall -arch=win64 ExReleaseCacheAwarePushLockSharedEx(ptr long)
 @ stub -arch=win64 ExReleaseDisownedFastResource
 @ stub -arch=win64 ExReleaseDisownedFastResourceExclusive
 @ stub -arch=win64 ExReleaseDisownedFastResourceShared
@@ -2206,8 +2206,8 @@
 @ stub -arch=arm64 ExSvmFinalizeDeviceReset
 @ stdcall -arch=win64 ExTryAcquireAutoExpandPushLockExclusive(ptr long)
 @ stdcall -arch=win64 ExTryAcquireAutoExpandPushLockShared(ptr long)
-@ stub -arch=win64 ExTryAcquireCacheAwarePushLockExclusiveEx
-@ stub -arch=win64 ExTryAcquireCacheAwarePushLockSharedEx
+@ fastcall -arch=win64 ExTryAcquireCacheAwarePushLockExclusiveEx(ptr long)
+@ fastcall -arch=win64 ExTryAcquireCacheAwarePushLockSharedEx(ptr long)
 @ fastcall ExTryAcquirePushLockExclusiveEx(ptr long)
 @ fastcall ExTryAcquirePushLockSharedEx(ptr long)
 @ stdcall ExTryAcquireSpinLockExclusiveAtDpcLevel(ptr)

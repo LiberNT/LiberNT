@@ -475,7 +475,7 @@ ExfTryAcquirePushLockShared(
 {
     EX_PUSH_LOCK OldValue, NewValue;
 
-    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
 
     for (;;)
     {

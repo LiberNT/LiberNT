@@ -132,6 +132,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ex/exlookaside.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exprofile.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushauto.c
+    ${REACTOS_SOURCE_DIR}/ntos/ex/expushcache.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/expushlock.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exresource.c
     ${REACTOS_SOURCE_DIR}/ntos/ex/exrundown.c
