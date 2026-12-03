@@ -163,6 +163,9 @@ static void test_create_device(void)
             supported_feature_level, D3D10_1_SDK_VERSION, &swapchain_desc, &swapchain, &device);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
 
+    if (FAILED(hr))
+        goto test_device_only;
+
     check_interface(swapchain, &IID_IDXGISwapChain1, TRUE, FALSE);
 
     memset(&obtained_desc, 0, sizeof(obtained_desc));
@@ -211,11 +214,15 @@ static void test_create_device(void)
     refcount = ID3D10Device1_Release(device);
     ok(!refcount, "Device has %lu references left.\n", refcount);
 
+test_device_only:
     hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, 0,
             supported_feature_level, D3D10_1_SDK_VERSION, NULL, NULL, &device);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
-    refcount = ID3D10Device1_Release(device);
-    ok(!refcount, "Device has %lu references left.\n", refcount);
+    if (SUCCEEDED(hr))
+    {
+        refcount = ID3D10Device1_Release(device);
+        ok(!refcount, "Device has %lu references left.\n", refcount);
+    }
 
     hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, 0,
             supported_feature_level, D3D10_1_SDK_VERSION, NULL, NULL, NULL);
@@ -243,8 +250,11 @@ static void test_create_device(void)
     hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, 0,
             supported_feature_level, D3D10_1_SDK_VERSION, &swapchain_desc, NULL, &device);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
-    refcount = ID3D10Device1_Release(device);
-    ok(!refcount, "Device has %lu references left.\n", refcount);
+    if (SUCCEEDED(hr))
+    {
+        refcount = ID3D10Device1_Release(device);
+        ok(!refcount, "Device has %lu references left.\n", refcount);
+    }
 
     swapchain = (IDXGISwapChain *)0xdeadbeef;
     device = (ID3D10Device1 *)0xdeadbeef;
