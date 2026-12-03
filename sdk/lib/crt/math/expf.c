@@ -15,7 +15,10 @@ expf(
     union { float f; uint32_t i; } u = { x };
 
     if ((u.i & 0x7fffffffU) > 0x7f800000U)
-        return x + x;
+    {
+        u.i |= 0x00400000U;
+        return u.f;
+    }
 
     return (float)exp((double)x);
 }
