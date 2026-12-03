@@ -24,11 +24,14 @@ typedef int (CDECL *MKTEMP8)(char *, size_t);
 typedef int (CDECL *MKTEMPW)(wchar_t *, size_t);
 typedef int (CDECL *SEARCHENV8)(const char *, const char *, char *, size_t);
 typedef int (CDECL *SEARCHENVW)(const wchar_t *, const wchar_t *, wchar_t *, size_t);
+typedef int (CDECL *CLEARERRS)(FILE *);
+typedef int (CDECL *CHSIZES)(int, long long);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
 static PUTENV8 p_putenv_s; static FREOPEN8 p_freopen_s; static FREOPENW p_wfreopen_s;
 static MKTEMP8 p_mktemp_s; static MKTEMPW p_wmktemp_s;
 static SEARCHENV8 p_searchenv_s; static SEARCHENVW p_wsearchenv_s;
+static CLEARERRS p_clearerr_s; static CHSIZES p_chsize_s;
 
 static int load(void)
 {
@@ -36,9 +39,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);G("clearerr_s",p_clearerr_s);G("_chsize_s",p_chsize_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s && p_clearerr_s && p_chsize_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
 static int use_writable_root(void)
@@ -400,6 +403,32 @@ static void searchenv_wide(const char *temp)
     (void)ends8;(void)endsw;
 }
 
+
+static void clearerr_secure(void)
+{
+    FILE *f=NULL; int r,e;
+    errno=0;r=p_clearerr_s(NULL);e=errno;ok(r==EINVAL,"clearerr-null ret=%d\n",r);ok(e==EINVAL,"clearerr-null errno=%d\n",e);
+    remove("clearerr.tmp");if(p_fopen_s(&f,"clearerr.tmp","w+")==0&&f){fputc('x',f);rewind(f);fgetc(f);fgetc(f);}
+    ok(f!=NULL&&feof(f),"clearerr eof file=%p feof=%d\n",f,f?feof(f):-1);
+    if(f){errno=0;r=p_clearerr_s(f);e=errno;ok(r==0,"clearerr ret=%d\n",r);ok(e==0,"clearerr errno=%d\n",e);ok(!feof(f)&&!ferror(f),"clearerr flags eof=%d err=%d\n",feof(f),ferror(f));closefile(f);}
+    else{ok(0,"clearerr ret skipped\n");ok(0,"clearerr errno skipped\n");ok(0,"clearerr flags skipped\n");}
+    remove("clearerr.tmp");
+}
+static void chsize_secure(void)
+{
+    FILE *f=NULL;char z[3]={1,1,1};int fd=-1,r,e;long n;
+    remove("chsize.tmp");if(p_fopen_s(&f,"chsize.tmp","w+b")==0&&f){fwrite("abcde",1,5,f);fflush(f);fd=_fileno(f);}
+    ok(fd>=0,"chsize open fd=%d\n",fd);
+    if(fd>=0){errno=0;r=p_chsize_s(fd,3);e=errno;n=_lseek(fd,0,SEEK_END);ok(r==0,"chsize-trunc ret=%d\n",r);ok(e==0,"chsize-trunc errno=%d\n",e);ok(n==3,"chsize-trunc len=%ld\n",n);
+    errno=0;r=p_chsize_s(fd,6);e=errno;n=_lseek(fd,0,SEEK_END);ok(r==0,"chsize-extend ret=%d\n",r);ok(e==0,"chsize-extend errno=%d\n",e);ok(n==6,"chsize-extend len=%ld\n",n);
+    _lseek(fd,3,SEEK_SET);_read(fd,z,3);ok(z[0]==0&&z[1]==0&&z[2]==0,"chsize zeroes=%02x%02x%02x\n",(unsigned char)z[0],(unsigned char)z[1],(unsigned char)z[2]);
+    errno=0;r=p_chsize_s(fd,-1);e=errno;ok(r==EINVAL,"chsize-negative ret=%d\n",r);ok(e==EINVAL,"chsize-negative errno=%d\n",e);
+    closefile(f);}
+    else{int i;for(i=0;i<8;i++)ok(0,"chsize skipped\n");}
+    errno=0;r=p_chsize_s(-1,1);e=errno;ok(r==EBADF,"chsize-badfd ret=%d\n",r);ok(e==EBADF,"chsize-badfd errno=%d\n",e);
+    remove("chsize.tmp");
+}
+
 static void tmpnam_shape8(const char *tag, TMPNAM8 fn)
 {
     char a[64], b[64]; int r, e; size_t i, dot;
@@ -476,6 +505,8 @@ START_TEST(secure_file)
     searchenv_paths8(temp);
     searchenv_cwd8(temp);
     searchenv_wide(temp);
+    clearerr_secure();
+    chsize_secure();
     errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
     reopen_invalid8("nullname", NULL, "r");
