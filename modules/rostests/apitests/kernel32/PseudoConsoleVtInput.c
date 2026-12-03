@@ -14,6 +14,7 @@ static HANDLE OutputPipe;
 static HANDLE ModeBeginEvent;
 static HANDLE ReadyEvent;
 static HANDLE ModeResetEvent;
+static HANDLE AlternateEvent;
 static HANDLE NextEvent;
 
 #define HANG_GUARD_MS 120000
@@ -112,6 +113,14 @@ RunChild(PCSTR Path)
         ReadKeyChars(Input, L'r', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'r' ||
         !WriteFile(Out, ModesOff, sizeof(ModesOff) - 1, &Count, NULL) || Count != sizeof(ModesOff) - 1)
         ExitProcess(4);
+    static const CHAR AlternateOn[] = "\x1b[?1049h";
+    static const CHAR AlternateMarker[] = "vt-alternate\r\n";
+    static const CHAR AlternateOff[] = "\x1b[?1049l";
+    if (!WriteFile(Out, AlternateOn, sizeof(AlternateOn) - 1, &Count, NULL) || Count != sizeof(AlternateOn) - 1 ||
+        !WriteFile(Out, AlternateMarker, sizeof(AlternateMarker) - 1, &Count, NULL) || Count != sizeof(AlternateMarker) - 1 ||
+        ReadKeyChars(Input, L'l', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'l' ||
+        !WriteFile(Out, AlternateOff, sizeof(AlternateOff) - 1, &Count, NULL) || Count != sizeof(AlternateOff) - 1)
+        ExitProcess(6);
     WriteFile(Out, "vt-next\r\n", 9, &Count, NULL);
     Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), NULL, 0);
     WriteChars(File, "escape", Chars, Length);
@@ -144,6 +153,8 @@ ReaderThread(PVOID Parameter)
             SetEvent(ReadyEvent);
         if (strstr(Output, "vt-mode-off"))
             SetEvent(ModeResetEvent);
+        if (strstr(Output, "vt-alternate"))
+            SetEvent(AlternateEvent);
         if (strstr(Output, "vt-next"))
             SetEvent(NextEvent);
     }
@@ -223,6 +234,7 @@ START_TEST(PseudoConsoleVtInput)
     ModeBeginEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ModeResetEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    AlternateEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     NextEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(CreatePipe(&InputRead, &InputWrite, NULL, 0), "CreatePipe failed with %lu\n", GetLastError());
     ok(CreatePipe(&OutputPipe, &OutputWrite, NULL, 0), "CreatePipe failed with %lu\n", GetLastError());
@@ -254,7 +266,9 @@ START_TEST(PseudoConsoleVtInput)
            "WriteFile failed with %lu\n", GetLastError());
         ok(WaitForChild(ModeResetEvent, Process.hProcess), "The child did not reach the reset phase\n");
         ok(WriteFile(InputWrite, "r", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-        ok(WaitForChild(NextEvent, Process.hProcess), "The child did not reset its modes\n");
+        ok(WaitForChild(AlternateEvent, Process.hProcess), "The child did not reach the alternate phase\n");
+        ok(WriteFile(InputWrite, "l", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        ok(WaitForChild(NextEvent, Process.hProcess), "The child did not return to the main buffer\n");
         ok(WriteFile(InputWrite, "\x1b", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
         if (WaitForSingleObject(Process.hProcess, HANG_GUARD_MS) != WAIT_OBJECT_0)
         {
@@ -318,6 +332,13 @@ START_TEST(PseudoConsoleVtInput)
                 ok(Disable && Disable < Next, "Private mode %s was not reset after input\n", Controls[Index].Disable + 3);
             }
 
+            PCSTR Alternate = strstr(Reset, "vt-alternate");
+            PCSTR EnterAlternate = strstr(Reset, "\x1b[?1049h");
+            PCSTR LeaveAlternate = Alternate ? strstr(Alternate, "\x1b[?1049l") : NULL;
+            ok(EnterAlternate && Alternate && EnterAlternate < Alternate && Alternate < Next,
+               "The alternate screen was not established before the marker\n");
+            ok(LeaveAlternate && LeaveAlternate < Next, "The main screen was not restored before the next input\n");
+
             PCSTR SoftReset = strstr(Next, "\x1b[!p");
             PCSTR HardReset = strstr(Next, "\x1b" "c");
 
@@ -335,6 +356,7 @@ START_TEST(PseudoConsoleVtInput)
     CloseHandle(ModeBeginEvent);
     CloseHandle(ReadyEvent);
     CloseHandle(ModeResetEvent);
+    CloseHandle(AlternateEvent);
     CloseHandle(NextEvent);
     DeleteFileA(Path);
 }

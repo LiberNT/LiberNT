@@ -208,6 +208,7 @@ TermView::SetTab(Tab *tab)
     {
         EndSgrMouse(NULL);
         m_SgrWheelDelta = 0;
+        m_AlternateWheelDelta = 0;
     }
     m_Tab = tab;
     m_Selecting = false;
@@ -260,11 +261,14 @@ TermView::OnOutput(size_t scrolled)
     if (!m_Tab || !m_Tab->Term)
         return;
     const Vt::Screen &screen = m_Tab->Term->Screen();
-    if (screen.MouseMode() != 1000 || !screen.SgrMouse())
+    const bool sgrTracking = screen.MouseMode() == 1000 && screen.SgrMouse();
+    if (!sgrTracking)
     {
         m_SgrWheelDelta = 0;
         EndSgrMouse(NULL);
     }
+    if (sgrTracking || !screen.AlternateScreen())
+        m_AlternateWheelDelta = 0;
     if (m_Tab->ScrollOffset > 0)
     {
         m_Tab->ScrollOffset += scrolled;
@@ -1347,6 +1351,7 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL)
             {
                 m_SgrWheelDelta = 0;
+                m_AlternateWheelDelta = 0;
                 m_Owner->PerformAction(delta > 0 ? Action::ZoomIn : Action::ZoomOut, 0);
                 return 0;
             }
@@ -1360,6 +1365,7 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
                 if (!report.empty())
                 {
                     m_SgrWheelDelta = trackedDelta % WHEEL_DELTA;
+                    m_AlternateWheelDelta = 0;
                     int notches = abs(trackedDelta) / WHEEL_DELTA;
                     for (int index = 0; index < notches; ++index)
                         m_Tab->Term->Write(report);
@@ -1369,13 +1375,16 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             m_SgrWheelDelta = 0;
             if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().AlternateScreen())
             {
-                int notches = abs(delta) / WHEEL_DELTA;
-                const char *arrow = delta > 0 ? (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOA" : "\x1b[A")
-                                              : (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOB" : "\x1b[B");
-                for (int i = 0; i < notches * 3; i++)
+                int trackedDelta = m_AlternateWheelDelta + delta;
+                m_AlternateWheelDelta = trackedDelta % WHEEL_DELTA;
+                int notches = abs(trackedDelta) / WHEEL_DELTA;
+                const char *arrow = trackedDelta > 0 ? (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOA" : "\x1b[A")
+                                                     : (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOB" : "\x1b[B");
+                for (int i = 0; i < notches; i++)
                     m_Tab->Term->Write(arrow);
                 return 0;
             }
+            m_AlternateWheelDelta = 0;
             ScrollBy(-(long)(delta * 3 / WHEEL_DELTA));
             return 0;
         }

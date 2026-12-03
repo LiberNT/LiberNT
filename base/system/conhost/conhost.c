@@ -3714,6 +3714,18 @@ void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard )
     console->tty_cursor_visible = TRUE;
 }
 
+void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable )
+{
+    struct console *console = screen_buffer->console;
+    char sequence[24];
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    snprintf( sequence, sizeof(sequence), "\x1b[?%u%c\x1b[H\x1b[m", mode, enable ? 'h' : 'l' );
+    tty_write( console, sequence, strlen(sequence) );
+    console->tty_cursor_x = console->tty_cursor_y = 0;
+    console->tty_attr = empty_char_info.attr;
+}
+
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size )
 {
     set_console_title( console, title, size );

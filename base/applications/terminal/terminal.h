@@ -171,6 +171,7 @@ private:
     bool m_Selecting = false;
     std::string m_SgrMouseRelease;
     int m_SgrWheelDelta = 0;
+    int m_AlternateWheelDelta = 0;
     int m_ClickCount = 0;
     DWORD m_LastClick = 0;
     POINT m_LastClickPoint = {};
