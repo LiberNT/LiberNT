@@ -20,6 +20,9 @@ START_TEST(StrSpnW)
         {L"", L"", 0},
         {L"978.txt", L"0123456789", 3},
         {L"\x03a9" L"x", L"\x03a9", 1},
+        {L"ab\0a", L"ab", 2},
+        {L"abz", L"ab\0z", 2},
+        {L"a\xd83d\xde00" L"z", L"a\xd83d\xde00", 3},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
