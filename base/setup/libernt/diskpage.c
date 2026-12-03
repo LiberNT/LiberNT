@@ -746,6 +746,17 @@ CreateRegionPartition(
         if (SizeBytes > GetPartEntrySizeInBytes(Region))
             SizeBytes = 0;
     }
+    else if (MbrDiskNeedsEfiPartition(Region->DiskEntry))
+    {
+        if (!CreateMbrEfiPartition(List, &Region, &EfiPart) || !Region)
+            goto Failed;
+
+        if (EfiPart && EfiPart->Volume)
+            PlanVolumeFormat(EfiPart->Volume, L"FAT32", L"System");
+
+        if (SizeBytes > GetPartEntrySizeInBytes(Region))
+            SizeBytes = 0;
+    }
 
     if (!CreatePartition(List, Region, SizeBytes, 0))
         goto Failed;
