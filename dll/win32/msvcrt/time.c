@@ -258,7 +258,7 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
     }
 
 #ifdef __REACTOS__
-    if(ret<69 || ret>1100) {
+    if (local ? (ret < 69 || ret > 1100) : (ret < -299 || ret > 1101)) {
 #else
     if(ret<70 || ret>1100) {
 #endif
@@ -315,7 +315,8 @@ static __time64_t mktime_helper(struct tm *mstm, BOOL local)
     }
 
 #ifdef __REACTOS__
-    if(ret < TICKS_1601_TO_1970 - (local ? 0 : 43200LL)*TICKSPERSEC) {
+    if (ret < (__time64_t)TICKS_1601_TO_1970 - (local ? 0 : 43200LL) * TICKSPERSEC ||
+        (!local && ret > (__time64_t)TICKS_1601_TO_1970 + MAX_GMTIME64_TIME * TICKSPERSEC)) {
         *_errno() = EINVAL;
         return -1;
     }
@@ -392,6 +393,13 @@ __time32_t CDECL _mkgmtime32(struct tm *time)
     {
         *_errno() = EINVAL;
         return -1;
+    }
+#endif
+#if _MSVCR_VER == 0
+    if (ret < 0)
+    {
+        __time32_t seconds = ret;
+        _gmtime32_s(time, &seconds);
     }
 #endif
     return ret == (__time32_t)ret ? ret : -1;
