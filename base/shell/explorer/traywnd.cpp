@@ -14,7 +14,7 @@
 #include <regstr.h>
 #include "appbar.h"
 
-HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu);
+HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
 #define WM_APP_TRAYDESTROY    (WM_APP + 0x100)
 #define WM_APP_THEME_RELAYOUT (WM_APP + 0x101)
@@ -3278,7 +3278,7 @@ ChangePos:
     {
         if (!m_ContextMenu)
         {
-            HRESULT hr = TrayWindowCtxMenuCreator(this, m_hWnd, &m_ContextMenu);
+            HRESULT hr = TrayWindowCtxMenuCreator(this, &m_ContextMenu);
             if (FAILED_UNEXPECTEDLY(hr))
                 return hr;
         }
@@ -4842,17 +4842,12 @@ class CTrayWindowCtxMenu :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public IContextMenu
 {
-    HWND hWndOwner;
     CComPtr<CTrayWindow> TrayWnd;
-    CComPtr<IContextMenu> pcm;
-    UINT m_idCmdCmFirst;
 
 public:
-    HRESULT Initialize(ITrayWindow * pTrayWnd, IN HWND hWndOwner)
+    HRESULT Initialize(ITrayWindow * pTrayWnd)
     {
-        this->TrayWnd = (CTrayWindow *) pTrayWnd;
-        this->hWndOwner = hWndOwner;
-        this->m_idCmdCmFirst = 0;
+        TrayWnd = (CTrayWindow *) pTrayWnd;
         return S_OK;
     }
 
@@ -4882,27 +4877,8 @@ public:
 
         DeleteMenu(hMenuBase, ID_LOCKTASKBAR, MF_BYCOMMAND);
 
-        UINT idCmdNext;
-        idCmdNext = Shell_MergeMenus(hPopup, hMenuBase, indexMenu, idCmdFirst, idCmdLast, MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
-        m_idCmdCmFirst = idCmdNext - idCmdFirst;
-
+        Shell_MergeMenus(hPopup, hMenuBase, indexMenu, idCmdFirst, idCmdLast, MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
         ::DestroyMenu(hMenuBase);
-
-        if (TrayWnd->m_TrayBandSite != NULL)
-        {
-            pcm.Release();
-            if (FAILED(TrayWnd->m_TrayBandSite->AddContextMenus(
-                hPopup,
-                indexMenu,
-                idCmdNext,
-                idCmdLast,
-                CMF_NORMAL,
-                &pcm)))
-            {
-                WARN("AddContextMenus failed.\n");
-                pcm.Release();
-            }
-        }
 
         return S_OK;
     }
@@ -4912,27 +4888,7 @@ public:
     {
         UINT uiCmdId = PtrToUlong(lpici->lpVerb);
         if (uiCmdId != 0)
-        {
-            if (uiCmdId >= m_idCmdCmFirst)
-            {
-                CMINVOKECOMMANDINFO cmici = { 0 };
-
-                if (pcm != NULL)
-                {
-                    /* Setup and invoke the shell command */
-                    cmici.cbSize = sizeof(cmici);
-                    cmici.hwnd = hWndOwner;
-                    cmici.lpVerb = (LPCSTR) MAKEINTRESOURCEW(uiCmdId - m_idCmdCmFirst);
-                    cmici.nShow = SW_NORMAL;
-
-                    pcm->InvokeCommand(&cmici);
-                }
-            }
-            else
-            {
-                TrayWnd->ExecContextMenuCmd(uiCmdId);
-            }
-        }
+            TrayWnd->ExecContextMenuCmd(uiCmdId);
 
         return S_OK;
     }
@@ -4961,10 +4917,10 @@ public:
     END_COM_MAP()
 };
 
-HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu)
+HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu)
 {
     CTrayWindowCtxMenu * mnu = new CComObject<CTrayWindowCtxMenu>();
-    mnu->Initialize(TrayWnd, hWndOwner);
+    mnu->Initialize(TrayWnd);
     *ppCtxMenu = mnu;
     return S_OK;
 }
