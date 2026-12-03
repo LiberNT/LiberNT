@@ -456,6 +456,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoActivityTracing.c
     rtl/RtlProcessTrustLabelAce.c
     ntos_ex/ExFastResource.c
+    ntos_ke/KeTimer2.c
     rtl/RtlKernelExtras2.c
     ntos_se/SeKernelExtras2.c
     ntos_ps/PsKernelExtras2.c

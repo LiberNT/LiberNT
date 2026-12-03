@@ -20,9 +20,6 @@ NTKERNELAPI PKPRCB NTAPI KeQueryPrcbAddress(_In_ ULONG Number);
 NTKERNELAPI ULONG NTAPI KeQueryActiveProcessorAffinity(_Out_ PKAFFINITY_EX Affinity);
 NTKERNELAPI NTSTATUS NTAPI KeQueryActiveProcessorAffinity2(_Out_ PGROUP_AFFINITY GroupAffinities, _Inout_ PUSHORT Count);
 NTKERNELAPI KHETERO_CPU_POLICY NTAPI KeSetHeteroCpuPolicyThread(_Inout_ PKTHREAD Thread, _In_ KHETERO_CPU_POLICY Policy, _In_ LOGICAL Reset);
-#if (NTDDI_VERSION >= NTDDI_WINBLUE)
-NTKERNELAPI BOOLEAN NTAPI KeSetTimer2(_Inout_ PKTIMER Timer, _In_ LARGE_INTEGER DueTime, _In_ LONGLONG Period, _In_opt_ PEXT_SET_PARAMETERS Parameters);
-#endif
 NTKERNELAPI ULONG64 NTAPI KeQueryUnbiasedInterruptTimePrecise(_Out_ PULONG64 QpcTimeStamp);
 NTKERNELAPI NTSTATUS NTAPI KeQueryAuxiliaryCounterFrequency(_Out_opt_ PULONG64 AuxiliaryCounterFrequency);
 
@@ -1937,27 +1934,6 @@ KeSetTargetProcessorDpcEx(
         KiSetTargetProcessorDpc(Dpc, Index);
     return STATUS_SUCCESS;
 }
-
-#if (NTDDI_VERSION >= NTDDI_WINBLUE)
-
-/*
- * @implemented
- */
-BOOLEAN
-NTAPI
-KeSetTimer2(
-    _Inout_ PKTIMER Timer,
-    _In_ LARGE_INTEGER DueTime,
-    _In_ LONGLONG Period,
-    _In_opt_ PEXT_SET_PARAMETERS Parameters)
-{
-    /* Coalescing tolerance / no-wake hints are advisory and ignored here. */
-    UNREFERENCED_PARAMETER(Parameters);
-
-    return KeSetTimerEx(Timer, DueTime, KiExtTimerPeriodToMilliseconds(Period), NULL);
-}
-
-#endif /* NTDDI_VERSION >= NTDDI_WINBLUE */
 
 /*
  * @implemented

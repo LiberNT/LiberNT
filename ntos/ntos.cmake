@@ -277,6 +277,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/ntos/ke/passint.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/kercu.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/procgrp.c
+    ${REACTOS_SOURCE_DIR}/ntos/ke/timer2.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/smpdbg.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/apcobj.c
     ${REACTOS_SOURCE_DIR}/ntos/ke/arcconfig.c

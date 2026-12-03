@@ -2524,7 +2524,7 @@
 @ stdcall -arch=win64 KeAndAffinityEx(ptr ptr ptr)
 @ stdcall -arch=win64 KeAndAffinityEx2(ptr ptr ptr)
 @ stdcall -arch=win64 KeAndGroupAffinityEx(ptr ptr ptr)
-@ stub -arch=arm64 KeCancelTimer2
+@ stdcall -arch=arm64 KeCancelTimer2(ptr ptr)
 @ stdcall -arch=win64 KeCheckProcessorAffinityEx(ptr long)
 @ stdcall -arch=win64 KeCheckProcessorGroupAffinity(ptr long)
 @ stub -arch=arm64 KeClockInterruptNotify
@@ -2558,7 +2558,7 @@
 @ stdcall -arch=win64 KeInitializeEnumerationContextFromAffinity(ptr long int64)
 @ stdcall -arch=win64 KeInitializeEnumerationContextFromGroup(ptr ptr)
 @ stdcall -arch=arm64,riscv64 KeInitializeSecondaryInterruptServices()
-@ stub -arch=arm64 KeInitializeTimer2
+@ stdcall -arch=arm64 KeInitializeTimer2(ptr ptr ptr long)
 @ stdcall KeInitializeTriageDumpDataArray(ptr long)
 @ stdcall -arch=win64 KeInterlockedClearProcessorAffinityEx(ptr long)
 @ stdcall -arch=win64 KeInterlockedSetProcessorAffinityEx(ptr long)
