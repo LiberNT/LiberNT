@@ -415,6 +415,7 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"da-DK", 0x0406, L"0406:00000406;0409:00000406"},
         {L"it-IT", 0x0410, L"0410:00000410"},
         {L"sv-SE", 0x041d, L"041d:0000041d"},
+        {L"de-CH", 0x0807, L"0807:00000807;100C:0000100C"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
