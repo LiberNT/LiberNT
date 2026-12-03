@@ -445,6 +445,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_se/SeAccessCheckVariants.c
     ntos_po/PoCoalescingCallback.c
     ntos_io/IoMiniCompletionPacket.c
+    ntos_ke/KeSweepLocalCaches.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c

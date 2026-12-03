@@ -2631,7 +2631,7 @@
 @ stdcall -arch=win64 KeSubtractAffinityEx(ptr ptr ptr)
 @ stdcall -arch=win64 KeSubtractAffinityEx2(ptr ptr ptr)
 @ stub -arch=arm64 KeSweepIcacheRange
-@ stub -arch=arm64 KeSweepLocalCaches
+@ stdcall -arch=arm64 KeSweepLocalCaches()
 @ stub -arch=arm64 KeSynchronizeTimeToQpc
 @ stub -arch=arm64 KeSystemFullyCacheCoherent
 @ stub -arch=win64 KeUpdateThreadTag
