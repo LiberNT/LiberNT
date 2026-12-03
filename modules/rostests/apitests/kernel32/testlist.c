@@ -57,6 +57,7 @@ extern void func_ConsoleInsertMode(void);
 extern void func_ConsoleCtrlCRead(void);
 extern void func_ConsoleProcessInheritance(void);
 extern void func_ConsoleReadSharedInput(void);
+extern void func_ConsoleScrollFill(void);
 extern void func_ConsoleVirtualTerminal(void);
 extern void func_CopyContext(void);
 extern void func_CopyFile(void);
@@ -342,6 +343,7 @@ const struct test winetest_testlist[] =
     { "ConsoleCtrlCRead",            func_ConsoleCtrlCRead },
     { "ConsoleProcessInheritance",   func_ConsoleProcessInheritance },
     { "ConsoleReadSharedInput",      func_ConsoleReadSharedInput },
+    { "ConsoleScrollFill",           func_ConsoleScrollFill },
     { "ConsoleVirtualTerminal",      func_ConsoleVirtualTerminal },
     { "CopyContext",                 func_CopyContext },
     { "CopyFile",                func_CopyFile },
