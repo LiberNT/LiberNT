@@ -285,6 +285,9 @@ _FUNCTION_ {
 	    int w_prefix = 0;
 	    int prefix_finished = 0;
 	    int I64_prefix = 0;
+	    int l_width_count = 0;
+	    int w_width_count = 0;
+	    int output_width;
             format++;
 	    /* look for leading asterisk, which means 'suppress assignment of
 	     * this field'. */
@@ -307,7 +310,9 @@ _FUNCTION_ {
                     if(*(format+1) == 'l') {
                         I64_prefix = 1;
                         format++;
-                    }
+                        l_width_count += 2;
+                    } else
+                        l_width_count++;
                     l_prefix = 1;
                     break;
 		case 'j':
@@ -327,7 +332,7 @@ _FUNCTION_ {
 			prefix_finished = 1;
 		    }
 		    break;
-		case 'w': w_prefix = 1; break;
+		case 'w': w_prefix = 1; w_width_count++; break;
 		case 'L': L_prefix = 1; break;
 		case 'I':
 		    if (*(format + 1) == '6' &&
@@ -537,16 +542,22 @@ _FUNCTION_ {
 		 * this behaviour. 'h' forces reading char * but 'l' and 'w'
 		 * force reading WCHAR. */
 	    case 's':
-		    if (w_prefix || l_prefix) goto widecharstring;
-		    else if (h_prefix) goto charstring;
+                    output_width = scanf_output_width(h_prefix + l_width_count + w_width_count,
+                                                      h_prefix, l_width_count, w_width_count,
+                                                      w_prefix || l_prefix);
+		    if (output_width > 0) goto widecharstring;
+		    else if (output_width < 0) goto charstring;
 #ifdef WIDE_SCANF
 		    else goto widecharstring;
 #else /* WIDE_SCANF */
 		    else goto charstring;
 #endif /* WIDE_SCANF */
 	    case 'S':
-		    if (w_prefix || l_prefix) goto widecharstring;
-		    else if (h_prefix) goto charstring;
+                    output_width = scanf_output_width(h_prefix + l_width_count + w_width_count,
+                                                      h_prefix, l_width_count, w_width_count,
+                                                      w_prefix || l_prefix);
+		    if (output_width > 0) goto widecharstring;
+		    else if (output_width < 0) goto charstring;
 #ifdef WIDE_SCANF
 		    else goto charstring;
 #else /* WIDE_SCANF */
@@ -789,8 +800,12 @@ _FUNCTION_ {
                     unsigned size = UINT_MAX;
 #endif
 
-                    wide_output = w_prefix || l_prefix;
-                    if (!wide_output && !h_prefix) {
+                    output_width = scanf_output_width(h_prefix + l_width_count + w_width_count,
+                                                      h_prefix, l_width_count, w_width_count,
+                                                      w_prefix || l_prefix);
+                    if (output_width)
+                        wide_output = output_width > 0;
+                    else {
 #ifdef WIDE_SCANF
                         wide_output = 1;
 #else
