@@ -1203,6 +1203,15 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
                     fSourceIsLink = TRUE;
                     PathRemoveExtensionW(wszCombined);
                 }
+                else
+                {
+                    WCHAR wszShortcut[40];
+                    if (LoadStringW(shell32_hInstance, IDS_LNK_FILE, wszShortcut, _countof(wszShortcut)))
+                    {
+                        StringCchCatW(wszCombined, _countof(wszCombined), L" - ");
+                        StringCchCatW(wszCombined, _countof(wszCombined), wszShortcut);
+                    }
+                }
 
                 // Create a pathname to save the new link.
                 _GetUniqueFileName(wszCombined, L".lnk", wszNewLnk, TRUE);

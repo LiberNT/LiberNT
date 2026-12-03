@@ -68,6 +68,7 @@ list(APPEND SOURCE
     SHGetUnreadMailCountW.cpp
     SHIsBadInterfacePtr.cpp
     SHParseDisplayName.cpp
+    ShortcutNames.cpp
     SHRestricted.cpp
     SHShouldShowWizards.cpp
     SHEnumerateUnreadMailAccountsW.cpp
