@@ -388,6 +388,26 @@ int CDECL _wcsupr_s_l( wchar_t* str, size_t n, _locale_t locale )
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
 
+#ifdef __REACTOS__
+  {
+    size_t left = n;
+    wchar_t *end = str;
+
+    while (left && *end)
+    {
+      left--;
+      end++;
+    }
+    if (!left)
+    {
+      free_locale_noalloc(&tmp);
+      *str = '\0';
+      *_errno() = EINVAL;
+      return EINVAL;
+    }
+  }
+#endif
+
   while (n--)
   {
     if (!*ptr)
@@ -451,6 +471,26 @@ int CDECL _wcslwr_s_l( wchar_t* str, size_t n, _locale_t locale )
 
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
+
+#ifdef __REACTOS__
+  {
+    size_t left = n;
+    wchar_t *end = str;
+
+    while (left && *end)
+    {
+      left--;
+      end++;
+    }
+    if (!left)
+    {
+      free_locale_noalloc(&tmp);
+      *str = '\0';
+      *_errno() = EINVAL;
+      return EINVAL;
+    }
+  }
+#endif
 
   while (n--)
   {
@@ -2114,6 +2154,12 @@ int CDECL _wctomb_s_l(int *len, char *mbchar, size_t size,
             return EILSEQ;
         }
 
+        if(!mbchar) {
+            if(len)
+                *len = 1;
+            return 0;
+        }
+
         if(!MSVCRT_CHECK_PMT_ERR(size >= 1, ERANGE))
             return ERANGE;
 
@@ -2209,10 +2255,19 @@ INT CDECL wctob( wint_t wchar )
 INT CDECL wcrtomb_s(size_t *len, char *mbchar,
         size_t size, wchar_t wch, mbstate_t *s)
 {
+    char tmp[MB_LEN_MAX];
     int ilen, ret;
 
     if (s) *s = 0;
-    ret = wctomb_s(&ilen, mbchar, size, wch);
+    if (!MSVCRT_CHECK_PMT(mbchar || !size))
+        return EINVAL;
+
+    if (!mbchar) {
+        mbchar = tmp;
+        wch = 0;
+    }
+
+    ret = wctomb_s(&ilen, mbchar, MB_LEN_MAX, wch);
     if (len) *len = ilen;
     return ret;
 }
@@ -2543,6 +2598,7 @@ INT CDECL wcsncpy_s( wchar_t *dst, size_t elem, const wchar_t *src, size_t count
     }
     else if (!elem)
     {
+        MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
         *dst = 0;
         return ERANGE;
     }
@@ -2572,6 +2628,7 @@ INT CDECL wcscat_s(wchar_t* dst, size_t elem, const wchar_t* src)
         if ((*ptr++ = *src++) == '\0') return 0;
     }
     /* not enough space */
+    MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
     dst[0] = '\0';
     return ERANGE;
 }

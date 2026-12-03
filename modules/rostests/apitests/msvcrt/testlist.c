@@ -102,6 +102,20 @@ extern void func__strset(void);
 extern void func__wcsrev(void);
 extern void func__wcsset(void);
 extern void func__wcsnset(void);
+extern void func_secure_string(void);
+extern void func_secure_memory(void);
+extern void func_secure_case(void);
+extern void func_secure_intcvt(void);
+extern void func_secure_env(void);
+extern void func_secure_error(void);
+extern void func_secure_token(void);
+extern void func_secure_path(void);
+extern void func_secure_file(void);
+extern void func_secure_time(void);
+extern void func_secure_search(void);
+extern void func_secure_mbchar(void);
+extern void func_secure_mbstring(void);
+extern void func_secure_ftime(void);
 extern void func__strupr(void);
 extern void func__ui64toa(void);
 extern void func__ultoa(void);
@@ -280,6 +294,20 @@ const struct test winetest_testlist[] =
     { "_wcsrev", func__wcsrev },
     { "_wcsset", func__wcsset },
     { "_wcsnset", func__wcsnset },
+    { "secure_string", func_secure_string },
+    { "secure_memory", func_secure_memory },
+    { "secure_case", func_secure_case },
+    { "secure_intcvt", func_secure_intcvt },
+    { "secure_env", func_secure_env },
+    { "secure_error", func_secure_error },
+    { "secure_token", func_secure_token },
+    { "secure_path", func_secure_path },
+    { "secure_file", func_secure_file },
+    { "secure_time", func_secure_time },
+    { "secure_search", func_secure_search },
+    { "secure_mbchar", func_secure_mbchar },
+    { "secure_mbstring", func_secure_mbstring },
+    { "secure_ftime", func_secure_ftime },
     { "_strupr", func__strupr },
     { "_ui64toa", func__ui64toa },
     { "_ultoa", func__ultoa },

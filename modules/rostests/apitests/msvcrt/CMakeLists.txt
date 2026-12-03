@@ -107,6 +107,20 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcsrev.c
     ../crt/_wcsset.c
     ../crt/_wcsnset.c
+    ../crt/secure_string.c
+    ../crt/secure_memory.c
+    ../crt/secure_case.c
+    ../crt/secure_intcvt.c
+    ../crt/secure_env.c
+    ../crt/secure_error.c
+    ../crt/secure_token.c
+    ../crt/secure_path.c
+    ../crt/secure_file.c
+    ../crt/secure_time.c
+    ../crt/secure_search.c
+    ../crt/secure_mbchar.c
+    ../crt/secure_mbstring.c
+    ../crt/secure_ftime.c
     ../crt/_strupr.c
     ../crt/_ui64toa.c
     ../crt/_ultoa.c
