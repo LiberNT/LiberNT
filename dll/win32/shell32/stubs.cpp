@@ -711,21 +711,6 @@ FirstUserLogon(LPWSTR lpUnknown1, LPWSTR lpUnknown2)
  */
 EXTERN_C HRESULT
 WINAPI
-SHSetFolderPathW(
-    _In_ INT csidl,
-    _In_ HANDLE hToken,
-    _In_ DWORD dwFlags,
-    _In_ LPCWSTR pszPath)
-{
-    FIXME("SHSetFolderPathW() stub\n");
-    return E_FAIL;
-}
-
-/*
- * Unimplemented
- */
-EXTERN_C HRESULT
-WINAPI
 SHGetUserPicturePathW(LPCWSTR lpPath, int csidl, LPVOID lpUnknown)
 {
     FIXME("SHGetUserPicturePathW() stub\n");

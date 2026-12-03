@@ -75,6 +75,7 @@ extern void func_PathProcessCommand(void);
 extern void func_PathResolve(void);
 extern void func_ProgramFilesDir(void);
 extern void func_SHGetFolderPathToken(void);
+extern void func_SHSetFolderPath(void);
 extern void func_PIDL(void);
 extern void func_RealShellExecuteEx(void);
 extern void func_RegItemDisplayName(void);
@@ -217,6 +218,7 @@ const struct test winetest_testlist[] =
     { "PathResolve", func_PathResolve },
     { "ProgramFilesDir", func_ProgramFilesDir },
     { "SHGetFolderPathToken", func_SHGetFolderPathToken },
+    { "SHSetFolderPath", func_SHSetFolderPath },
     { "PIDL", func_PIDL },
     { "RealShellExecuteEx", func_RealShellExecuteEx },
     { "RegItemDisplayName", func_RegItemDisplayName },

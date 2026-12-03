@@ -50,6 +50,7 @@ list(APPEND SOURCE
     PreviewHandler.cpp
     ProgramFilesDir.cpp
     SHGetFolderPathToken.cpp
+    SHSetFolderPath.cpp
     RealShellExecuteEx.cpp
     RecycleBin.cpp
     RecentDocs.cpp
