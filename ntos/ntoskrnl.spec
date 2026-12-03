@@ -2072,14 +2072,14 @@
 @ stub -arch=win64 DifRegisterObjectTracking
 @ stub -arch=win64 DifRegisterPlugin
 @ stub -arch=win64 DifUtilDbgPrint
-@ stub -arch=win64 EmClientQueryRuleState
-@ stub -arch=win64 EmClientRuleDeregisterNotification
-@ stub -arch=win64 EmClientRuleEvaluate
-@ stub -arch=win64 EmClientRuleRegisterNotification
-@ stub -arch=win64 EmProviderDeregister
-@ stub -arch=win64 EmProviderDeregisterEntry
-@ stub -arch=win64 EmProviderRegister
-@ stub -arch=win64 EmProviderRegisterEntry
+@ stdcall -arch=win64 EmClientQueryRuleState(ptr ptr)
+@ stdcall -arch=win64 EmClientRuleDeregisterNotification(ptr)
+@ stdcall -arch=win64 EmClientRuleEvaluate(ptr ptr long ptr)
+@ stdcall -arch=win64 EmClientRuleRegisterNotification(ptr ptr long ptr)
+@ stdcall -arch=win64 EmProviderDeregister(ptr)
+@ stdcall -arch=win64 EmProviderDeregisterEntry(ptr)
+@ stdcall -arch=win64 EmProviderRegister(ptr ptr long ptr long ptr)
+@ stdcall -arch=win64 EmProviderRegisterEntry(ptr ptr ptr ptr)
 @ stub -arch=win64 EmpProviderRegister
 @ stdcall EtwActivityIdControl(long ptr)
 @ stub -arch=win64 EtwEnableTrace

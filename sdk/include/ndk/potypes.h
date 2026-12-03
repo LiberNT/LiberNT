@@ -148,6 +148,76 @@ PO_COALESCING_CALLBACK(
     _In_opt_ PVOID Context);
 typedef PO_COALESCING_CALLBACK *PPO_COALESCING_CALLBACK;
 
+//
+// Errata Manager
+//
+typedef enum
+{
+    STATE_FALSE,
+    STATE_UNKNOWN,
+    STATE_TRUE
+} EM_RULE_STATE, *PEM_RULE_STATE;
+
+typedef struct _EM_ENTRY_DATA
+{
+    PVOID Data;
+    ULONG DataLength;
+} EM_ENTRY_DATA, *PEM_ENTRY_DATA;
+typedef const EM_ENTRY_DATA *PCEM_ENTRY_DATA;
+
+typedef
+EM_RULE_STATE
+EM_CALLBACK_ROUTINE(
+    _In_reads_opt_(NumberofEntries) EM_ENTRY_DATA **InputEntries,
+    _In_ ULONG NumberofEntries,
+    _In_reads_opt_(NumberofStrings) LPCSTR *InputStrings,
+    _In_ ULONG NumberofStrings,
+    _In_reads_opt_(NumberofNumerics) PULONG InputNumerics,
+    _In_ ULONG NumberofNumerics,
+    _In_opt_ PVOID Context);
+typedef EM_CALLBACK_ROUTINE *PEM_CALLBACK_ROUTINE;
+typedef PEM_CALLBACK_ROUTINE EM_CALLBACK_FUNC;
+
+typedef
+VOID
+EM_LAZYENTRY_CALLBACK_ROUTINE(
+    _In_ LPCGUID EntryGuid,
+    _In_opt_ PVOID Context);
+typedef EM_LAZYENTRY_CALLBACK_ROUTINE *PEM_LAZYENTRY_CALLBACK_ROUTINE;
+typedef PEM_LAZYENTRY_CALLBACK_ROUTINE EM_LAZYENTRY_CALLBACK;
+
+typedef struct _EM_ENTRY_REGISTRATION
+{
+    LPCGUID EntryGuid;
+    EM_LAZYENTRY_CALLBACK LazyEntryCallback;
+    PVOID LazyCallbackContext;
+} EM_ENTRY_REGISTRATION, *PEM_ENTRY_REGISTRATION;
+typedef const EM_ENTRY_REGISTRATION *PCEM_ENTRY_REGISTRATION;
+
+typedef struct _EM_CALLBACK_REGISTRATION
+{
+    LPCGUID CallbackGuid;
+    EM_CALLBACK_FUNC CallbackFunction;
+    PVOID Context;
+} EM_CALLBACK_REGISTRATION, *PEM_CALLBACK_REGISTRATION;
+typedef const EM_CALLBACK_REGISTRATION *PCEM_CALLBACK_REGISTRATION;
+
+typedef
+VOID
+EM_RULE_STATE_NOTIFY_ROUTINE(
+    _In_ EM_RULE_STATE State,
+    _In_ LPCGUID RuleId,
+    _In_opt_ PVOID Context);
+typedef EM_RULE_STATE_NOTIFY_ROUTINE *PEM_RULE_STATE_NOTIFY_ROUTINE;
+typedef PEM_RULE_STATE_NOTIFY_ROUTINE EM_RULE_STATE_NOTIFY;
+
+typedef struct _EM_CLIENT_NOTIFICATION_REGISTRATION
+{
+    LPCGUID RuleId;
+    EM_RULE_STATE_NOTIFY RuleNotifyCallback;
+    PVOID Context;
+} EM_CLIENT_NOTIFICATION_REGISTRATION, *PEM_CLIENT_NOTIFICATION_REGISTRATION;
+
 #endif // !NTOS_MODE_USER
 
 #endif // _POTYPES_H

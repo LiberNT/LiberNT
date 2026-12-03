@@ -448,6 +448,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeSweepLocalCaches.c
     ntos_ps/PsSiloIdentifier.c
     ntos_ex/ExCacheAwarePushLock.c
+    ntos_po/EmErrataManager.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c
