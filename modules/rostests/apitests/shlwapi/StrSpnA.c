@@ -20,6 +20,8 @@ START_TEST(StrSpnA)
         {"", "", 0},
         {"978.txt", "0123456789", 3},
         {"ABC_def", "ABC_", 4},
+        {"ab\0a", "ab", 2},
+        {"abz", "ab\0z", 2},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
