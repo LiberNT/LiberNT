@@ -1,4 +1,10 @@
-/* PROJECT: LiberNT API tests LICENSE: GPL-3.0-or-later */
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Tests for secure restartable wide string conversion
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ */
+
 #include <apitest.h>
 #include <string.h>
 #include <wchar.h>
@@ -38,6 +44,8 @@ START_TEST(secure_wcsstring)
     char out[10];
     mbstate_t state = 0;
     const wchar_t *p;
+    const wchar_t *badinput = L"a\x4e00z";
+    const wchar_t *euroinput = L"a\x20acz";
     size_t conv;
     int ret, err;
 
@@ -50,8 +58,31 @@ START_TEST(secure_wcsstring)
     probe_wcsrtombs("wcsr-full", L"abc", 8, 8, 0, 0, 4, -2, "abc");
     probe_wcsrtombs("wcsr-count2", L"abc", 8, 2, 0, 0, 3, 2, "ab");
     probe_wcsrtombs("wcsr-count0", L"abc", 8, 0, 0, 0, 1, 0, "");
-    probe_wcsrtombs("wcsr-short", L"hallo", 3, 5, ERANGE, ERANGE, (size_t)-1, -1, "");
-    probe_wcsrtombs("wcsr-truncate", L"hallo", 5, (size_t)-1, ERANGE, ERANGE, (size_t)-1, -1, "");
+    probe_wcsrtombs("wcsr-short", L"hallo", 3, 5, ERANGE, ERANGE, (size_t)-1, 3, "");
+    probe_wcsrtombs("wcsr-truncate", L"hallo", 5, (size_t)-1, ERANGE, ERANGE, (size_t)-1, 5, "");
+    probe_wcsrtombs("wcsr-eilseq", L"a\x4e00z", 8, 8, EILSEQ, EILSEQ, (size_t)-1, 1, "");
+
+    p = badinput;
+    conv = 777;
+    errno = 0;
+    ret = pwcsrtombs_s(&conv, NULL, 0, &p, 8, &state);
+    err = errno;
+    ok(ret == EILSEQ, "wcsr-eilseq-query ret=%d\n", ret);
+    ok(err == EILSEQ, "wcsr-eilseq-query errno=%d\n", err);
+    ok(conv == (size_t)-1, "wcsr-eilseq-query conv=%u\n", (unsigned)conv);
+    ok(p == badinput, "wcsr-eilseq-query pos=%d\n", (int)(p ? p - badinput : -99));
+
+    probe_wcsrtombs("wcsr-euro", L"a\x20acz", 8, 8, 0, 0, 4, -2, "a\200z");
+
+    p = euroinput;
+    conv = 777;
+    errno = 0;
+    ret = pwcsrtombs_s(&conv, NULL, 0, &p, 8, &state);
+    err = errno;
+    ok(ret == 0, "wcsr-euro-query ret=%d\n", ret);
+    ok(err == 0, "wcsr-euro-query errno=%d\n", err);
+    ok(conv == 4, "wcsr-euro-query conv=%u\n", (unsigned)conv);
+    ok(p == euroinput, "wcsr-euro-query pos=%d\n", (int)(p ? p - euroinput : -99));
 
     p = L"abc";
     conv = 777;
