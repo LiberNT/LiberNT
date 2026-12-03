@@ -7,7 +7,10 @@
 
 #include <apitest.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <io.h>
+#include <share.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -28,6 +31,8 @@ typedef int (CDECL *CLEARERRS)(FILE *);
 typedef int (CDECL *CHSIZES)(int, long long);
 typedef int (CDECL *ACCESS8)(const char *, int);
 typedef int (CDECL *ACCESSW)(const wchar_t *, int);
+typedef int (CDECL *SOPEN8)(int *, const char *, int, int, int);
+typedef int (CDECL *SOPENW)(int *, const wchar_t *, int, int, int);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
 static PUTENV8 p_putenv_s; static FREOPEN8 p_freopen_s; static FREOPENW p_wfreopen_s;
@@ -35,6 +40,7 @@ static MKTEMP8 p_mktemp_s; static MKTEMPW p_wmktemp_s;
 static SEARCHENV8 p_searchenv_s; static SEARCHENVW p_wsearchenv_s;
 static CLEARERRS p_clearerr_s; static CHSIZES p_chsize_s;
 static ACCESS8 p_access_s; static ACCESSW p_waccess_s;
+static SOPEN8 p_sopen_s; static SOPENW p_wsopen_s;
 
 static int load(void)
 {
@@ -42,9 +48,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);G("clearerr_s",p_clearerr_s);G("_chsize_s",p_chsize_s);G("_access_s",p_access_s);G("_waccess_s",p_waccess_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);G("clearerr_s",p_clearerr_s);G("_chsize_s",p_chsize_s);G("_access_s",p_access_s);G("_waccess_s",p_waccess_s);G("_sopen_s",p_sopen_s);G("_wsopen_s",p_wsopen_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s && p_clearerr_s && p_chsize_s && p_access_s && p_waccess_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s && p_clearerr_s && p_chsize_s && p_access_s && p_waccess_s && p_sopen_s && p_wsopen_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
 static int use_writable_root(void)
@@ -452,6 +458,109 @@ static void access_secure(void)
     access_checkw("missing",L"not-access-zq.tmp",0,ENOENT);access_checkw("missing1",L"not-access-zq.tmp",1,ENOENT);access_checkw("missing8",L"not-access-zq.tmp",8,ENOENT);remove("access.tmp");
 }
 
+
+static void sopen_error8(const char *tag,const char *path,int oflags,int shflags,int pmode,int want)
+{
+    int fd=0x13579,r,e;errno=0;r=p_sopen_s(&fd,path,oflags,shflags,pmode);e=errno;
+    ok(r==want,"sopen8-%s ret=%d want=%d\n",tag,r,want);ok(e==want,"sopen8-%s errno=%d want=%d\n",tag,e,want);ok(fd==-1,"sopen8-%s fd=%d\n",tag,fd);
+    if(fd>=0)_close(fd);
+}
+static void sopen_errorw(const char *tag,const wchar_t *path,int oflags,int shflags,int pmode,int want)
+{
+    int fd=0x13579,r,e;errno=0;r=p_wsopen_s(&fd,path,oflags,shflags,pmode);e=errno;
+    ok(r==want,"sopenw-%s ret=%d want=%d\n",tag,r,want);ok(e==want,"sopenw-%s errno=%d want=%d\n",tag,e,want);ok(fd==-1,"sopenw-%s fd=%d\n",tag,fd);
+    if(fd>=0)_close(fd);
+}
+static void sopen_valid8(void)
+{
+    int fd=-1,r,e,wr=-1,rr=-1;long pos=-2;char buf[4]={0,0,0,0};
+    remove("sopen8.tmp");errno=0;r=p_sopen_s(&fd,"sopen8.tmp",_O_CREAT|_O_TRUNC|_O_RDWR|_O_BINARY,_SH_DENYNO,_S_IREAD|_S_IWRITE);e=errno;
+    ok(r==0,"sopen8-open ret=%d\n",r);ok(e==0,"sopen8-open errno=%d\n",e);ok(fd>=0,"sopen8-open fd=%d\n",fd);
+    if(fd>=0){wr=_write(fd,"abc",3);pos=_lseek(fd,0,SEEK_SET);rr=_read(fd,buf,3);_close(fd);}
+    ok(wr==3,"sopen8 write=%d\n",wr);ok(pos==0,"sopen8 seek=%ld\n",pos);ok(rr==3,"sopen8 read=%d\n",rr);ok(memcmp(buf,"abc",4)==0,"sopen8 data=%02x%02x%02x%02x\n",(unsigned char)buf[0],(unsigned char)buf[1],(unsigned char)buf[2],(unsigned char)buf[3]);
+    remove("sopen8.tmp");
+}
+static void sopen_validw(void)
+{
+    int fd=-1,r,e,wr=-1,rr=-1;long pos=-2;char buf[4]={0,0,0,0};
+    _wremove(L"sopenw.tmp");errno=0;r=p_wsopen_s(&fd,L"sopenw.tmp",_O_CREAT|_O_TRUNC|_O_RDWR|_O_BINARY,_SH_DENYNO,_S_IREAD|_S_IWRITE);e=errno;
+    ok(r==0,"sopenw-open ret=%d\n",r);ok(e==0,"sopenw-open errno=%d\n",e);ok(fd>=0,"sopenw-open fd=%d\n",fd);
+    if(fd>=0){wr=_write(fd,"def",3);pos=_lseek(fd,0,SEEK_SET);rr=_read(fd,buf,3);_close(fd);}
+    ok(wr==3,"sopenw write=%d\n",wr);ok(pos==0,"sopenw seek=%ld\n",pos);ok(rr==3,"sopenw read=%d\n",rr);ok(memcmp(buf,"def",4)==0,"sopenw data=%02x%02x%02x%02x\n",(unsigned char)buf[0],(unsigned char)buf[1],(unsigned char)buf[2],(unsigned char)buf[3]);
+    _wremove(L"sopenw.tmp");
+}
+
+static void sopen_success8(const char *tag,const char *path,int oflags,int shflags,int pmode)
+{
+    int fd=0x13579,r,e;errno=0;r=p_sopen_s(&fd,path,oflags,shflags,pmode);e=errno;
+    ok(r==0,"sopen8-%s ret=%d\n",tag,r);ok(e==0,"sopen8-%s errno=%d\n",tag,e);ok(fd>=0,"sopen8-%s fd=%d\n",tag,fd);
+    if(fd>=0)_close(fd);
+}
+static void sopen_successw(const char *tag,const wchar_t *path,int oflags,int shflags,int pmode)
+{
+    int fd=0x13579,r,e;errno=0;r=p_wsopen_s(&fd,path,oflags,shflags,pmode);e=errno;
+    ok(r==0,"sopenw-%s ret=%d\n",tag,r);ok(e==0,"sopenw-%s errno=%d\n",tag,e);ok(fd>=0,"sopenw-%s fd=%d\n",tag,fd);
+    if(fd>=0)_close(fd);
+}
+static void sopen_share8(const char *tag,int firstof,int firstsh,int secondof,int want)
+{
+    int fd1=-1,fd2=0x13579,r1,r2,e1,e2;
+    errno=0;r1=p_sopen_s(&fd1,"sopen8x.tmp",firstof|_O_BINARY,firstsh,0);e1=errno;
+    ok(r1==0,"sopen8-share%s firstret=%d\n",tag,r1);ok(e1==0,"sopen8-share%s firsterrno=%d\n",tag,e1);ok(fd1>=0,"sopen8-share%s firstfd=%d\n",tag,fd1);
+    errno=0;r2=p_sopen_s(&fd2,"sopen8x.tmp",secondof|_O_BINARY,_SH_DENYNO,0);e2=errno;
+    ok(r2==want,"sopen8-share%s ret=%d want=%d\n",tag,r2,want);ok(e2==want,"sopen8-share%s errno=%d want=%d\n",tag,e2,want);
+    if(want) ok(fd2==-1,"sopen8-share%s fd=%d\n",tag,fd2); else ok(fd2>=0,"sopen8-share%s fd=%d\n",tag,fd2);
+    if(fd2>=0)_close(fd2);if(fd1>=0)_close(fd1);
+}
+static void sopen_sharew(const char *tag,int firstof,int firstsh,int secondof,int want)
+{
+    int fd1=-1,fd2=0x13579,r1,r2,e1,e2;
+    errno=0;r1=p_wsopen_s(&fd1,L"sopen8x.tmp",firstof|_O_BINARY,firstsh,0);e1=errno;
+    ok(r1==0,"sopenw-share%s firstret=%d\n",tag,r1);ok(e1==0,"sopenw-share%s firsterrno=%d\n",tag,e1);ok(fd1>=0,"sopenw-share%s firstfd=%d\n",tag,fd1);
+    errno=0;r2=p_wsopen_s(&fd2,L"sopen8x.tmp",secondof|_O_BINARY,_SH_DENYNO,0);e2=errno;
+    ok(r2==want,"sopenw-share%s ret=%d want=%d\n",tag,r2,want);ok(e2==want,"sopenw-share%s errno=%d want=%d\n",tag,e2,want);
+    if(want) ok(fd2==-1,"sopenw-share%s fd=%d\n",tag,fd2); else ok(fd2>=0,"sopenw-share%s fd=%d\n",tag,fd2);
+    if(fd2>=0)_close(fd2);if(fd1>=0)_close(fd1);
+}
+
+static void sopen_validation(void)
+{
+    int r,e;
+    errno=0;r=p_sopen_s(NULL,"sopen8.tmp",_O_RDONLY,_SH_DENYNO,0);e=errno;
+    ok(r==EINVAL,"sopen8-nullout ret=%d\n",r);ok(e==EINVAL,"sopen8-nullout errno=%d\n",e);
+    errno=0;r=p_wsopen_s(NULL,L"sopenw.tmp",_O_RDONLY,_SH_DENYNO,0);e=errno;
+    ok(r==EINVAL,"sopenw-nullout ret=%d\n",r);ok(e==EINVAL,"sopenw-nullout errno=%d\n",e);
+    sopen_valid8();sopen_validw();
+    sopen_error8("nullname",NULL,_O_RDONLY,_SH_DENYNO,0,EINVAL);
+    sopen_error8("missing","not-sopen-zq.tmp",_O_RDONLY,_SH_DENYNO,0,ENOENT);
+    sopen_error8("excl","sopen8x.tmp",_O_CREAT|_O_EXCL|_O_RDWR|_O_BINARY,_SH_DENYNO,_S_IREAD|_S_IWRITE,EEXIST);
+    sopen_error8("accmode","sopen8x.tmp",_O_WRONLY|_O_RDWR|_O_BINARY,_SH_DENYNO,0,EINVAL);
+    sopen_success8("unsupported","sopen8x.tmp",0x80000|_O_RDONLY|_O_BINARY,_SH_DENYNO,0);
+    sopen_error8("truncread","sopen8x.tmp",_O_RDONLY|_O_TRUNC|_O_BINARY,_SH_DENYNO,0,EINVAL);
+    sopen_error8("share0","sopen8x.tmp",_O_RDONLY|_O_BINARY,0,0,EINVAL);
+    sopen_error8("share8","sopen8x.tmp",_O_RDONLY|_O_BINARY,8,0,EINVAL);
+    sopen_error8("badpmode","sopen8x.tmp",_O_CREAT|_O_RDWR|_O_BINARY,_SH_DENYNO,0x8000,EINVAL);
+    sopen_error8("badpmodenocreate","sopen8x.tmp",_O_RDONLY|_O_BINARY,_SH_DENYNO,0x8000,EINVAL);
+    sopen_errorw("nullname",NULL,_O_RDONLY,_SH_DENYNO,0,EINVAL);
+    sopen_errorw("missing",L"not-sopen-zq.tmp",_O_RDONLY,_SH_DENYNO,0,ENOENT);
+    sopen_errorw("excl",L"sopen8x.tmp",_O_CREAT|_O_EXCL|_O_RDWR|_O_BINARY,_SH_DENYNO,_S_IREAD|_S_IWRITE,EEXIST);
+    sopen_errorw("accmode",L"sopen8x.tmp",_O_WRONLY|_O_RDWR|_O_BINARY,_SH_DENYNO,0,EINVAL);
+    sopen_successw("unsupported",L"sopen8x.tmp",0x80000|_O_RDONLY|_O_BINARY,_SH_DENYNO,0);
+    sopen_errorw("truncread",L"sopen8x.tmp",_O_RDONLY|_O_TRUNC|_O_BINARY,_SH_DENYNO,0,EINVAL);
+    sopen_errorw("share0",L"sopen8x.tmp",_O_RDONLY|_O_BINARY,0,0,EINVAL);
+    sopen_errorw("share8",L"sopen8x.tmp",_O_RDONLY|_O_BINARY,8,0,EINVAL);
+    sopen_errorw("badpmode",L"sopen8x.tmp",_O_CREAT|_O_RDWR|_O_BINARY,_SH_DENYNO,0x8000,EINVAL);
+    sopen_errorw("badpmodenocreate",L"sopen8x.tmp",_O_RDONLY|_O_BINARY,_SH_DENYNO,0x8000,EINVAL);
+    sopen_share8("denywrite-write",_O_RDONLY,_SH_DENYWR,_O_WRONLY,EACCES);
+    sopen_share8("denywrite-read",_O_RDONLY,_SH_DENYWR,_O_RDONLY,0);
+    sopen_share8("denyread-read",_O_WRONLY,_SH_DENYRD,_O_RDONLY,EACCES);
+    sopen_share8("denyread-write",_O_WRONLY,_SH_DENYRD,_O_WRONLY,0);
+    sopen_share8("denyall-read",_O_RDONLY,_SH_DENYRW,_O_RDONLY,EACCES);
+    sopen_share8("denynone-write",_O_RDONLY,_SH_DENYNO,_O_WRONLY,0);
+    sopen_sharew("denywrite-write",_O_RDONLY,_SH_DENYWR,_O_WRONLY,EACCES);
+    sopen_sharew("denynone-write",_O_RDONLY,_SH_DENYNO,_O_WRONLY,0);
+}
+
 static void tmpnam_shape8(const char *tag, TMPNAM8 fn)
 {
     char a[64], b[64]; int r, e; size_t i, dot;
@@ -531,6 +640,14 @@ START_TEST(secure_file)
     clearerr_secure();
     chsize_secure();
     access_secure();
+    {
+        FILE *sf = NULL;
+        remove("sopen8x.tmp");
+        if (p_fopen_s(&sf, "sopen8x.tmp", "w") == 0 && sf) closefile(sf);
+        _chmod("sopen8x.tmp", _S_IREAD | _S_IWRITE);
+        sopen_validation();
+        remove("sopen8x.tmp");
+    }
     errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
     reopen_invalid8("nullname", NULL, "r");
