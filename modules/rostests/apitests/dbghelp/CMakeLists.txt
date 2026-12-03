@@ -9,6 +9,7 @@ list(APPEND SOURCE
     LegacyHelpers.c
     MiniDumpSnapshot.c
     pdb.c
+    TypeFromName.c
     data.c
     testlist.c)
 
