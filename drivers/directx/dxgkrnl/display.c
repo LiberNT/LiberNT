@@ -82,6 +82,7 @@ typedef struct _DXGKP_DISPLAY_BRIDGE
     volatile LONG               RemovePending;
     ULONG                       DeviceNumber;
     BOOLEAN                     InitialModePending;
+    BOOLEAN                     PersistentSettings;
     PVOID                       Win32kPhysDisp;
     PVIDEO_WIN32K_CALLOUT       Win32kCallout;
     ULONG                       Win32kSessionId;
@@ -269,6 +270,22 @@ DxgkpRegWriteDword(
                          &Value, sizeof(Value));
 }
 
+static NTSTATUS
+DxgkpDisplayFormatSettingsPath(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PCWSTR Name,
+    _In_ ULONG DeviceNumber,
+    _Out_writes_(Count) PWCHAR Path,
+    _In_ SIZE_T Count)
+{
+    if (Name != NULL)
+        return RtlStringCchPrintfW(Path, Count, L"%wZ\\Display\\%ls", &Adapter->DeviceRegistryPath, Name);
+    return RtlStringCchPrintfW(Path, Count,
+                             L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\dxgkrnl\\Device%lu", DeviceNumber);
+}
+
+static const WCHAR DxgkpDesktopSettingsName[] = L"Desktop";
+
 static
 VOID
 DxgkpDisplayWriteInitialMode(
@@ -277,7 +294,7 @@ DxgkpDisplayWriteInitialMode(
     _In_ BOOLEAN RequestedMode)
 {
     D3DKMT_CURRENTDISPLAYMODE Current;
-    WCHAR KeyBuffer[128];
+    WCHAR KeyBuffer[256];
     UNICODE_STRING KeyName;
     OBJECT_ATTRIBUTES Attributes;
     HANDLE Key;
@@ -300,9 +317,11 @@ DxgkpDisplayWriteInitialMode(
     /* A mode set through ChangeDisplaySettingsEx is dynamic unless the caller saves it */
     if (!Preferred && RequestedMode)
         return;
-    RtlStringCchPrintfW(KeyBuffer, RTL_NUMBER_OF(KeyBuffer),
-                        L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\dxgkrnl\\Device%lu",
-                        Bridge->DeviceNumber);
+    Status = DxgkpDisplayFormatSettingsPath(Adapter,
+                                           Bridge->PersistentSettings ? DxgkpDesktopSettingsName : NULL,
+                                           Bridge->DeviceNumber, KeyBuffer, RTL_NUMBER_OF(KeyBuffer));
+    if (!NT_SUCCESS(Status))
+        return;
     RtlInitUnicodeString(&KeyName, KeyBuffer);
     InitializeObjectAttributes(&Attributes, &KeyName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwOpenKey(&Key, KEY_SET_VALUE, &Attributes);
@@ -6449,14 +6468,15 @@ DxgkpSourceDisplayCreateDevice(
 
 /* The settings key win32k reads for the device, then its DEVICEMAP entry */
 static NTSTATUS
-DxgkpSourceDisplayCreateSettingsKey(
+DxgkpDisplayCreateSettingsKey(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId,
+    _In_ PCWSTR Name,
     _In_ ULONG DeviceNumber,
     _Out_writes_(DriverKeyCount) PWCHAR DriverKey,
     _In_ SIZE_T DriverKeyCount,
     _Out_ PHANDLE KeyHandle,
-    _Out_ PULONG Disposition)
+    _Out_ PULONG Disposition,
+    _Out_opt_ PBOOLEAN Persistent)
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     UNICODE_STRING KeyName;
@@ -6466,6 +6486,8 @@ DxgkpSourceDisplayCreateSettingsKey(
     PAGED_CODE();
     *KeyHandle = NULL;
     *Disposition = REG_CREATED_NEW_KEY;
+    if (Persistent != NULL)
+        *Persistent = FALSE;
     /* The settings of a display persist under its adapter's software key, so a restart keeps its place on the desktop */
     if (Adapter->DeviceRegistryPath.Buffer != NULL &&
         NT_SUCCESS(RtlStringCchPrintfW(DriverKey, DriverKeyCount, L"%wZ\\Display", &Adapter->DeviceRegistryPath)))
@@ -6476,7 +6498,7 @@ DxgkpSourceDisplayCreateSettingsKey(
         if (NT_SUCCESS(Status))
         {
             ZwClose(hParentKey);
-            Status = RtlStringCchPrintfW(DriverKey, DriverKeyCount, L"%wZ\\Display\\%04u", &Adapter->DeviceRegistryPath, SourceId);
+            Status = DxgkpDisplayFormatSettingsPath(Adapter, Name, DeviceNumber, DriverKey, DriverKeyCount);
         }
         if (NT_SUCCESS(Status))
         {
@@ -6484,13 +6506,16 @@ DxgkpSourceDisplayCreateSettingsKey(
             Status = ZwCreateKey(KeyHandle, KEY_ALL_ACCESS, &ObjectAttributes, 0, NULL, REG_OPTION_NON_VOLATILE, Disposition);
         }
         if (NT_SUCCESS(Status))
+        {
+            if (Persistent != NULL)
+                *Persistent = TRUE;
             return Status;
-        DXGKRNL_WARN("DxgkpSourceDisplayCreateSettingsKey: adapter %p source %u settings stay volatile (0x%08lX)\n",
-                     Adapter, SourceId, Status);
+        }
+        DXGKRNL_WARN("DxgkpDisplayCreateSettingsKey: adapter %p display %ls settings stay volatile (0x%08lX)\n",
+                     Adapter, Name, Status);
     }
 
-    Status = RtlStringCchPrintfW(DriverKey, DriverKeyCount,
-                                 L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\dxgkrnl\\Device%lu", DeviceNumber);
+    Status = DxgkpDisplayFormatSettingsPath(Adapter, NULL, DeviceNumber, DriverKey, DriverKeyCount);
     if (!NT_SUCCESS(Status))
         return Status;
     RtlInitUnicodeString(&KeyName, DriverKey);
@@ -6505,6 +6530,7 @@ DxgkpSourceDisplayPublish(
     _In_ ULONG DeviceNumber)
 {
     WCHAR DriverKey[256];
+    WCHAR SourceName[12];
     WCHAR DeviceValueName[24];
     WCHAR Description[128] = { 0 };
     ULONG DescriptionLength;
@@ -6514,8 +6540,11 @@ DxgkpSourceDisplayPublish(
     NTSTATUS Status;
 
     PAGED_CODE();
-    Status = DxgkpSourceDisplayCreateSettingsKey(Adapter, SourceId, DeviceNumber, DriverKey, RTL_NUMBER_OF(DriverKey),
-                                                 &hDriverKey, &Disposition);
+    Status = RtlStringCchPrintfW(SourceName, RTL_NUMBER_OF(SourceName), L"%04u", SourceId);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = DxgkpDisplayCreateSettingsKey(Adapter, SourceName, DeviceNumber, DriverKey, RTL_NUMBER_OF(DriverKey),
+                                           &hDriverKey, &Disposition, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
     Status = DxgkpRegWriteDisplayDrivers(hDriverKey, DxgkpSelectDisplayDriver(Adapter));
@@ -6912,11 +6941,12 @@ DxgkDisplayRegister(
     HANDLE          hDriverKey = NULL;
     ULONG           DeviceNumber;
     ULONG           ExistingMax;
+    ULONG           Disposition;
     BOOLEAN         Adopted = FALSE;
     BOOLEAN         DeviceMapEntryWritten = FALSE;
     WCHAR           DeviceBuffer[24];     /* L"\\Device\\Video%lu" */
     WCHAR           DeviceValueName[24];  /* L"\\Device\\Video%lu" */
-    WCHAR           DriverKeyBuf[128];    /* dxgkrnl\DeviceN key path */
+    WCHAR           DriverKeyBuf[256];
     PDEVICE_OBJECT  DeviceObject = NULL;
     PDXGKP_DISPLAY_BRIDGE Bridge = NULL;
     KIRQL           OldIrql;
@@ -6981,7 +7011,7 @@ DxgkDisplayRegister(
 
     InterlockedExchangePointer((PVOID *)&Bridge->Adapter, Adapter);
     Bridge->UseSessionId = MAXULONG;
-    Bridge->InitialModePending = TRUE;
+    Bridge->InitialModePending = FALSE;
     (VOID)RtlStringCchCopyW(Adapter->DisplayDeviceName, RTL_NUMBER_OF(Adapter->DisplayDeviceName), DeviceBuffer);
 
     KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
@@ -6995,14 +7025,6 @@ DxgkDisplayRegister(
     {
         static const WCHAR DeviceMapPath[] =
             L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO";
-
-        /* Build the driver settings key path for our device number:
-         * \Registry\Machine\SYSTEM\CurrentControlSet\Services\dxgkrnl\DeviceN */
-        RtlStringCchPrintfW(DriverKeyBuf,
-                            RTL_NUMBER_OF(DriverKeyBuf),
-                            L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet"
-                            L"\\Services\\dxgkrnl\\Device%lu",
-                            DeviceNumber);
 
         /* Build the DEVICEMAP value name: "\Device\VideoN" */
         RtlStringCchPrintfW(DeviceValueName,
@@ -7025,13 +7047,9 @@ DxgkDisplayRegister(
         }
 
         /* Create/open the driver settings key */
-        RtlInitUnicodeString(&KeyName, DriverKeyBuf);
-        InitializeObjectAttributes(&ObjectAttributes, &KeyName,
-                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                                   NULL, NULL);
-
-        Status = ZwCreateKey(&hDriverKey, KEY_ALL_ACCESS, &ObjectAttributes,
-                             0, NULL, REG_OPTION_VOLATILE, NULL);
+        Status = DxgkpDisplayCreateSettingsKey(Adapter, DxgkpDesktopSettingsName, DeviceNumber,
+                                               DriverKeyBuf, RTL_NUMBER_OF(DriverKeyBuf), &hDriverKey,
+                                               &Disposition, &Bridge->PersistentSettings);
         if (!NT_SUCCESS(Status))
         {
             DXGKRNL_ERR("DxgkDisplayRegister: ZwCreateKey(%ls) "
@@ -7041,6 +7059,7 @@ DxgkDisplayRegister(
 
         PCWSTR DisplayDriverName;
 
+        Bridge->InitialModePending = !Bridge->PersistentSettings || Disposition == REG_CREATED_NEW_KEY;
         DisplayDriverName = DxgkpSelectDisplayDriver(Adapter);
 
         /* cdd is the canonical GDI driver for every WDDM adapter; framebuf is
@@ -7072,6 +7091,7 @@ DxgkDisplayRegister(
         }
 
         /* Write default display settings using POST display resolution. */
+        if (Bridge->InitialModePending)
         {
             ULONG DefW = Adapter->CommittedWidth ? Adapter->CommittedWidth :
                          Adapter->PostDisplayWidth ? Adapter->PostDisplayWidth : 1024;
@@ -7084,11 +7104,11 @@ DxgkDisplayRegister(
             DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.Flags", 0);
             DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.XPanning", 0);
             DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.YPanning", 0);
+            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.Orientation", 0);
+            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.FixedOutput", 0);
+            DxgkpRegWriteDword(hDriverKey, L"Attach.RelativeX", 0);
+            DxgkpRegWriteDword(hDriverKey, L"Attach.RelativeY", 0);
         }
-        DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.Orientation", 0);
-        DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.FixedOutput", 0);
-        DxgkpRegWriteDword(hDriverKey, L"Attach.RelativeX", 0);
-        DxgkpRegWriteDword(hDriverKey, L"Attach.RelativeY", 0);
         DxgkpRegWriteDword(hDriverKey, L"Attach.ToDesktop",
                            (Adapter->PostDisplayWidth != 0 && Adapter->PostDisplayHeight != 0) ? 1 : 0);
 
@@ -7097,20 +7117,15 @@ DxgkDisplayRegister(
                        DeviceNumber,
                        DisplayDriverName);
 
-        /*
-         * Win32k's EngpHasVgaDriver replaces the last path component of
-         * the DEVICEMAP value (e.g. "dxgkrnl\Device0") with "Video" and
-         * opens ...\Services\dxgkrnl\Video to read the Service value.
-         * videoprt creates this key; dxgkrnl must too.
-         */
         {
             HANDLE hVideoKey = NULL;
-            WCHAR  VideoKeyBuf[128];
+            WCHAR VideoKeyBuf[RTL_NUMBER_OF(DriverKeyBuf)];
+            PWSTR Leaf;
 
-            RtlStringCchPrintfW(VideoKeyBuf,
-                                RTL_NUMBER_OF(VideoKeyBuf),
-                                L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet"
-                                L"\\Services\\dxgkrnl\\Video");
+            (VOID)RtlStringCchCopyW(VideoKeyBuf, RTL_NUMBER_OF(VideoKeyBuf), DriverKeyBuf);
+            Leaf = wcsrchr(VideoKeyBuf, L'\\') + 1;
+            (VOID)RtlStringCchCopyW(Leaf, RTL_NUMBER_OF(VideoKeyBuf) - (Leaf - VideoKeyBuf), L"Video");
+
             RtlInitUnicodeString(&KeyName, VideoKeyBuf);
             InitializeObjectAttributes(&ObjectAttributes, &KeyName,
                                        OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
