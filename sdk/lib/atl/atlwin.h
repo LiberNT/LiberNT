@@ -324,7 +324,7 @@ public:
 public:
     CWndProcThunk()
     {
-        m_pthunk = (thunkCode*)VirtualAlloc(NULL, sizeof(thunkCode), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        m_pthunk = (thunkCode*)VirtualAlloc(NULL, sizeof(thunkCode), MEM_COMMIT, PAGE_EXECUTE_READWRITE);
     }
 
     ~CWndProcThunk()
@@ -337,16 +337,8 @@ public:
     {
         if (m_pthunk == NULL)
             return FALSE;
-        /* Create() first calls Init with no target to check allocation. */
-        if (proc == NULL && pThis == NULL)
-            return TRUE;
-
-        DWORD oldProtection;
-        if (!::VirtualProtect(m_pthunk, sizeof(thunkCode), PAGE_READWRITE, &oldProtection))
-            return FALSE;
-
         m_pthunk->Init(proc, pThis);
-        return ::VirtualProtect(m_pthunk, sizeof(thunkCode), PAGE_EXECUTE_READ, &oldProtection);
+        return TRUE;
     }
 
     WNDPROC GetWNDPROC()
@@ -1513,12 +1505,7 @@ public:
         if (pThis == NULL)
             return 0;
 
-        if (!pThis->m_thunk.Init((WNDPROC)pThis->GetDialogProc(), pThis))
-        {
-            if (!::EndDialog(hWnd, -1))
-                ::DestroyWindow(hWnd);
-            return FALSE;
-        }
+        pThis->m_thunk.Init((WNDPROC)pThis->GetDialogProc(), pThis);
         newDlgProc = reinterpret_cast<DLGPROC>(pThis->m_thunk.GetWNDPROC());
         pOldProc = reinterpret_cast<DLGPROC>(::SetWindowLongPtr(hWnd, DWLP_DLGPROC, reinterpret_cast<LONG_PTR>(newDlgProc)));
         Unused(pOldProc); // TODO: should generate trace message if overwriting another subclass
@@ -1726,8 +1713,7 @@ public:
         if (pThis == NULL)
             return 0;
 
-        if (!pThis->m_thunk.Init(pThis->GetWindowProc(), pThis))
-            return uMsg == WM_CREATE ? -1 : 0;
+        pThis->m_thunk.Init(pThis->GetWindowProc(), pThis);
         newWindowProc = pThis->m_thunk.GetWNDPROC();
         pOldProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(hWnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(newWindowProc)));
         Unused(pOldProc); // TODO: should generate trace message if overwriting another subclass
@@ -1947,8 +1933,7 @@ public:
         ATLASSERT(pThis != NULL);
         if (pThis == NULL)
             return 0;
-        if (!pThis->m_thunk.Init(WindowProc, pThis))
-            return uMsg == WM_CREATE ? -1 : 0;
+        pThis->m_thunk.Init(WindowProc, pThis);
         newWindowProc = pThis->m_thunk.GetWNDPROC();
         pOldProc = reinterpret_cast<WNDPROC>(::SetWindowLongPtr(hWnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(newWindowProc)));
         Unused(pOldProc); // TODO: should generate trace message if overwriting another subclass
