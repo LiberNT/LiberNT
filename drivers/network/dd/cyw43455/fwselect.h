@@ -97,4 +97,9 @@ ULONG
 CywArmCr4BankBytes(
     _In_ ULONG BankInfo);
 
+BOOLEAN
+CywJoinSetsSupWpa(
+    _In_ BOOLEAN FirmwareSupplicant,
+    _In_ BOOLEAN FirmwareSupplicantSupported);
+
 #endif /* _CYW43455_FWSELECT_H_ */

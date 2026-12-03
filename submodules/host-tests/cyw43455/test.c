@@ -332,6 +332,15 @@ TestArmCr4Banks(void)
     CHECK_EQ(CywArmCr4BankBytes(0xFFFFFFFF), 0x20000);
 }
 
+static void
+TestJoinSupWpa(void)
+{
+    CHECK_EQ(CywJoinSetsSupWpa(FALSE, FALSE), FALSE);
+    CHECK_EQ(CywJoinSetsSupWpa(FALSE, TRUE), TRUE);
+    CHECK_EQ(CywJoinSetsSupWpa(TRUE, FALSE), TRUE);
+    CHECK_EQ(CywJoinSetsSupWpa(TRUE, TRUE), TRUE);
+}
+
 int
 main(void)
 {
@@ -339,6 +348,7 @@ main(void)
     TestBoardPath();
     TestBoardFallback();
     TestArmCr4Banks();
+    TestJoinSupWpa();
 
     printf("cyw43455 firmware selection: %u checks, %u failures\n", Checks, Failures);
     return Failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

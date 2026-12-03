@@ -235,3 +235,11 @@ CywArmCr4BankBytes(
     }
     return ((BankInfo & ARMCR4_BANK_SIZE_MASK) + 1) * Unit;
 }
+
+BOOLEAN
+CywJoinSetsSupWpa(
+    _In_ BOOLEAN FirmwareSupplicant,
+    _In_ BOOLEAN FirmwareSupplicantSupported)
+{
+    return FirmwareSupplicant || FirmwareSupplicantSupported;
+}

@@ -1285,11 +1285,14 @@ CywConnect(
         goto Exit;
     }
 
-    Status = CywFilIovarSetInt(Adapter, "sup_wpa",
-                               FirmwareSupplicant ? 1 : 0);
-    if (!NT_SUCCESS(Status))
+    if (CywJoinSetsSupWpa(FirmwareSupplicant, Adapter->FirmwareSupplicantSupported))
     {
-        goto Exit;
+        Status = CywFilIovarSetInt(Adapter, "sup_wpa",
+                                   FirmwareSupplicant ? 1 : 0);
+        if (!NT_SUCCESS(Status))
+        {
+            goto Exit;
+        }
     }
 
     if (FirmwareSupplicant)
