@@ -17,8 +17,11 @@ ucrt_fmod(double dividend, double divisor)
     int dividend_class = fpclassify(dividend);
     int divisor_class = fpclassify(divisor);
 
-    if (dividend_class == FP_NAN || divisor_class == FP_NAN)
-        return dividend + divisor;
+    if (divisor_class == FP_NAN)
+        return divisor;
+
+    if (dividend_class == FP_NAN)
+        return dividend;
 
     if (dividend_class == FP_INFINITE || divisor_class == FP_ZERO)
         return fmod_domain_error("fmod", dividend, divisor,
