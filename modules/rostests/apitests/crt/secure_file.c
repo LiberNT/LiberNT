@@ -26,12 +26,15 @@ typedef int (CDECL *SEARCHENV8)(const char *, const char *, char *, size_t);
 typedef int (CDECL *SEARCHENVW)(const wchar_t *, const wchar_t *, wchar_t *, size_t);
 typedef int (CDECL *CLEARERRS)(FILE *);
 typedef int (CDECL *CHSIZES)(int, long long);
+typedef int (CDECL *ACCESS8)(const char *, int);
+typedef int (CDECL *ACCESSW)(const wchar_t *, int);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
 static PUTENV8 p_putenv_s; static FREOPEN8 p_freopen_s; static FREOPENW p_wfreopen_s;
 static MKTEMP8 p_mktemp_s; static MKTEMPW p_wmktemp_s;
 static SEARCHENV8 p_searchenv_s; static SEARCHENVW p_wsearchenv_s;
 static CLEARERRS p_clearerr_s; static CHSIZES p_chsize_s;
+static ACCESS8 p_access_s; static ACCESSW p_waccess_s;
 
 static int load(void)
 {
@@ -39,9 +42,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);G("clearerr_s",p_clearerr_s);G("_chsize_s",p_chsize_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);G("clearerr_s",p_clearerr_s);G("_chsize_s",p_chsize_s);G("_access_s",p_access_s);G("_waccess_s",p_waccess_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s && p_clearerr_s && p_chsize_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s && p_clearerr_s && p_chsize_s && p_access_s && p_waccess_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
 static int use_writable_root(void)
@@ -429,6 +432,26 @@ static void chsize_secure(void)
     remove("chsize.tmp");
 }
 
+
+static void access_check8(const char *tag,const char *path,int mode,int want)
+{
+    int r,e;errno=0;r=p_access_s(path,mode);e=errno;ok(r==want,"access8-%s ret=%d\n",tag,r);ok(e==want,"access8-%s errno=%d\n",tag,e);
+}
+static void access_checkw(const char *tag,const wchar_t *path,int mode,int want)
+{
+    int r,e;errno=0;r=p_waccess_s(path,mode);e=errno;ok(r==want,"accessw-%s ret=%d\n",tag,r);ok(e==want,"accessw-%s errno=%d\n",tag,e);
+}
+static void access_secure(void)
+{
+    FILE *f=NULL;remove("access.tmp");if(p_fopen_s(&f,"access.tmp","w")==0&&f)closefile(f);
+    access_check8("null",NULL,0,EINVAL);access_check8("mode1","access.tmp",1,0);access_check8("mode8","access.tmp",8,0);access_check8("modeneg","access.tmp",-1,EINVAL);
+    access_check8("exist0","access.tmp",0,0);access_check8("exist2","access.tmp",2,0);access_check8("exist4","access.tmp",4,0);access_check8("exist6","access.tmp",6,0);
+    access_check8("missing","not-access-zq.tmp",0,ENOENT);access_check8("missing1","not-access-zq.tmp",1,ENOENT);access_check8("missing8","not-access-zq.tmp",8,ENOENT);
+    access_checkw("null",NULL,0,EINVAL);access_checkw("mode1",L"access.tmp",1,0);access_checkw("mode8",L"access.tmp",8,0);access_checkw("modeneg",L"access.tmp",-1,EINVAL);
+    access_checkw("exist0",L"access.tmp",0,0);access_checkw("exist2",L"access.tmp",2,0);access_checkw("exist4",L"access.tmp",4,0);access_checkw("exist6",L"access.tmp",6,0);
+    access_checkw("missing",L"not-access-zq.tmp",0,ENOENT);access_checkw("missing1",L"not-access-zq.tmp",1,ENOENT);access_checkw("missing8",L"not-access-zq.tmp",8,ENOENT);remove("access.tmp");
+}
+
 static void tmpnam_shape8(const char *tag, TMPNAM8 fn)
 {
     char a[64], b[64]; int r, e; size_t i, dot;
@@ -507,6 +530,7 @@ START_TEST(secure_file)
     searchenv_wide(temp);
     clearerr_secure();
     chsize_secure();
+    access_secure();
     errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
     reopen_invalid8("nullname", NULL, "r");
