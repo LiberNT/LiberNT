@@ -20,9 +20,12 @@ typedef int (CDECL *TMPFILES)(FILE **);
 typedef int (CDECL *PUTENV8)(const char *, const char *);
 typedef int (CDECL *FREOPEN8)(FILE **, const char *, const char *, FILE *);
 typedef int (CDECL *FREOPENW)(FILE **, const wchar_t *, const wchar_t *, FILE *);
+typedef int (CDECL *MKTEMP8)(char *, size_t);
+typedef int (CDECL *MKTEMPW)(wchar_t *, size_t);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
 static PUTENV8 p_putenv_s; static FREOPEN8 p_freopen_s; static FREOPENW p_wfreopen_s;
+static MKTEMP8 p_mktemp_s; static MKTEMPW p_wmktemp_s;
 
 static int load(void)
 {
@@ -30,9 +33,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
 static int use_writable_root(void)
@@ -239,6 +242,90 @@ static void reopen_write_readw(void)
     read_charw("old", L"refopenwa.tmp", 'c'); read_charw("new", L"refopenwb.tmp", 'd');
 }
 
+
+static int lower_alpha(int ch) { return ch >= 'a' && ch <= 'z'; }
+static int decimal_digit(int ch) { return ch >= '0' && ch <= '9'; }
+static void mktemp_valid8(void)
+{
+    char pat[32], first[32]; FILE *out = NULL; int r, e, rr;
+    strcpy(pat, "mk8XXXXXX"); errno = 0; r = p_mktemp_s(pat, sizeof(pat)); e = errno;
+    ok(r == 0, "mktemp8 ret=%d\n", r); ok(e == 0, "mktemp8 errno=%d\n", e);
+    ok(strlen(pat) == 9 && memcmp(pat, "mk8", 3) == 0, "mktemp8 shape=%s\n", pat);
+    ok(lower_alpha((unsigned char)pat[3]), "mktemp8 alpha=%02x\n", (unsigned char)pat[3]);
+    ok(decimal_digit((unsigned char)pat[4]) && decimal_digit((unsigned char)pat[5]) && decimal_digit((unsigned char)pat[6]) && decimal_digit((unsigned char)pat[7]) && decimal_digit((unsigned char)pat[8]), "mktemp8 digits=%s\n", pat);
+    strcpy(first, pat);
+    rr = p_fopen_s(&out, pat, "w"); ok(rr == 0 && out != NULL, "mktemp8 create ret=%d stream=%p\n", rr, out); closefile(out);
+    strcpy(pat, "mk8XXXXXX"); errno = 0; r = p_mktemp_s(pat, sizeof(pat)); e = errno;
+    ok(r == 0, "mktemp8-second ret=%d\n", r);
+    ok(strlen(pat) == 9 && pat[3] == first[3] + 1, "mktemp8-second alpha=%s first=%s\n", pat, first);
+    ok(strcmp(pat + 4, first + 4) == 0, "mktemp8-second digits=%s first=%s\n", pat, first);
+    remove(first); remove(pat);
+}
+static void mktemp_validw(void)
+{
+    wchar_t pat[32], first[32]; FILE *out = NULL; int r, e, rr;
+    wcscpy(pat, L"mkwXXXXXX"); errno = 0; r = p_wmktemp_s(pat, 32); e = errno;
+    ok(r == 0, "mktempw ret=%d\n", r); ok(e == 0, "mktempw errno=%d\n", e);
+    ok(wcslen(pat) == 9 && memcmp(pat, L"mkw", 3 * sizeof(wchar_t)) == 0, "mktempw shape=%ls\n", pat);
+    ok(lower_alpha((int)pat[3]), "mktempw alpha=%04x\n", (unsigned int)pat[3]);
+    ok(decimal_digit((int)pat[4]) && decimal_digit((int)pat[5]) && decimal_digit((int)pat[6]) && decimal_digit((int)pat[7]) && decimal_digit((int)pat[8]), "mktempw digits=%ls\n", pat);
+    wcscpy(first, pat);
+    rr = p_wfopen_s(&out, pat, L"w"); ok(rr == 0 && out != NULL, "mktempw create ret=%d stream=%p\n", rr, out); closefile(out);
+    wcscpy(pat, L"mkwXXXXXX"); errno = 0; r = p_wmktemp_s(pat, 32); e = errno;
+    ok(r == 0, "mktempw-second ret=%d\n", r);
+    ok(wcslen(pat) == 9 && pat[3] == first[3] + 1, "mktempw-second alpha=%ls first=%ls\n", pat, first);
+    ok(wcscmp(pat + 4, first + 4) == 0, "mktempw-second digits=%ls first=%ls\n", pat, first);
+    _wremove(first); _wremove(pat);
+}
+static void mktemp_exhaust8(void)
+{
+    char pat[32], first[32], name[32]; FILE *out; int r, e, i;
+    strcpy(pat, "mx8XXXXXX"); r = p_mktemp_s(pat, sizeof(pat));
+    ok(r == 0 && strlen(pat) == 9, "mktemp8-exhaust seed ret=%d name=%s\n", r, pat);
+    strcpy(first, pat);
+    for (i = 0; i < 26; i++)
+    {
+        strcpy(name, first); name[3] = (char)('a' + i); out = NULL;
+        if (p_fopen_s(&out, name, "w") == 0 && out) { closefile(out); }
+    }
+    strcpy(pat, "mx8XXXXXX"); errno = 0; r = p_mktemp_s(pat, sizeof(pat)); e = errno;
+    ok(r == EEXIST, "mktemp8-exhaust ret=%d\n", r); ok(e == EEXIST, "mktemp8-exhaust errno=%d\n", e);
+    ok(pat[0] == 0, "mktemp8-exhaust first=%02x\n", (unsigned char)pat[0]);
+    for (i = 0; i < 26; i++) { strcpy(name, first); name[3] = (char)('a' + i); remove(name); }
+}
+static void mktemp_exhaustw(void)
+{
+    wchar_t pat[32], first[32], name[32]; FILE *out; int r, e, i;
+    wcscpy(pat, L"mxwXXXXXX"); r = p_wmktemp_s(pat, 32);
+    ok(r == 0 && wcslen(pat) == 9, "mktempw-exhaust seed ret=%d name=%ls\n", r, pat);
+    wcscpy(first, pat);
+    for (i = 0; i < 26; i++)
+    {
+        wcscpy(name, first); name[3] = (wchar_t)('a' + i); out = NULL;
+        if (p_wfopen_s(&out, name, L"w") == 0 && out) { closefile(out); }
+    }
+    wcscpy(pat, L"mxwXXXXXX"); errno = 0; r = p_wmktemp_s(pat, 32); e = errno;
+    ok(r == EEXIST, "mktempw-exhaust ret=%d\n", r); ok(e == EEXIST, "mktempw-exhaust errno=%d\n", e);
+    ok(pat[0] == 0, "mktempw-exhaust first=%04x\n", (unsigned int)pat[0]);
+    for (i = 0; i < 26; i++) { wcscpy(name, first); name[3] = (wchar_t)('a' + i); _wremove(name); }
+}
+static void mktemp_invalid8(const char *tag, const char *text, size_t size, int clears)
+{
+    char pat[32]; int r, e;
+    memset(pat, 0x55, sizeof(pat)); if (text) strcpy(pat, text);
+    errno = 0; r = p_mktemp_s(pat, size); e = errno;
+    ok(r == EINVAL, "mktemp8-%s ret=%d\n", tag, r); ok(e == EINVAL, "mktemp8-%s errno=%d\n", tag, e);
+    ok((pat[0] == 0) == clears, "mktemp8-%s first=%02x\n", tag, (unsigned char)pat[0]);
+}
+static void mktemp_invalidw(const char *tag, const wchar_t *text, size_t size, int clears)
+{
+    wchar_t pat[32]; int r, e;
+    memset(pat, 0x55, sizeof(pat)); if (text) wcscpy(pat, text);
+    errno = 0; r = p_wmktemp_s(pat, size); e = errno;
+    ok(r == EINVAL, "mktempw-%s ret=%d\n", tag, r); ok(e == EINVAL, "mktempw-%s errno=%d\n", tag, e);
+    ok((pat[0] == 0) == clears, "mktempw-%s first=%04x\n", tag, (unsigned int)pat[0]);
+}
+
 static void tmpnam_shape8(const char *tag, TMPNAM8 fn)
 {
     char a[64], b[64]; int r, e; size_t i, dot;
@@ -294,6 +381,22 @@ START_TEST(secure_file)
     open_write_readw();
     tmpnam_shape8("tmpnam8", p_tmpnam_s);
     tmpnam_shapew("tmpnamw", p_wtmpnam_s);
+    mktemp_valid8();
+    mktemp_validw();
+    mktemp_exhaust8();
+    mktemp_exhaustw();
+    mktemp_invalid8("fivex", "mk8XXXXX", 10, 1);
+    mktemp_invalid8("trailing", "mk8XXXXXXx", 11, 1);
+    mktemp_invalid8("nonul", "mk8XXXXXX", 9, 1);
+    mktemp_invalid8("zerosize", "mk8XXXXXX", 0, 0);
+    errno = 0; r = p_mktemp_s(NULL, 10); e = errno;
+    ok(r == EINVAL, "mktemp8-null ret=%d\n", r); ok(e == EINVAL, "mktemp8-null errno=%d\n", e);
+    mktemp_invalidw("fivex", L"mkwXXXXX", 10, 1);
+    mktemp_invalidw("trailing", L"mkwXXXXXXx", 11, 1);
+    mktemp_invalidw("nonul", L"mkwXXXXXX", 9, 1);
+    mktemp_invalidw("zerosize", L"mkwXXXXXX", 0, 0);
+    errno = 0; r = p_wmktemp_s(NULL, 10); e = errno;
+    ok(r == EINVAL, "mktempw-null ret=%d\n", r); ok(e == EINVAL, "mktempw-null errno=%d\n", e);
     errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
     reopen_invalid8("nullname", NULL, "r");
