@@ -670,11 +670,17 @@ CcUnmapFileOffsetFromSystemCache(
     _In_ ULONG Length,
     _In_ ULONG Flags)
 {
-    /* TODO: views are only taken back when idle or under pressure, never on request */
-    UNREFERENCED_PARAMETER(FileObject);
-    UNREFERENCED_PARAMETER(FileOffset);
-    UNREFERENCED_PARAMETER(Length);
+    PCC_NT_MAP NtMap = CcNtReferenceFileMap(FileObject);
+
+    /* TODO: what the flags ask for is not known */
     UNREFERENCED_PARAMETER(Flags);
+
+    if (NtMap == NULL)
+        return;
+
+    /* Views still in use stay; the rest of the range gives its address space back */
+    CcMapDetachViews(&NtMap->Map, (ULONG64)FileOffset->QuadPart, Length);
+    CcNtDereferenceMap(NtMap);
 }
 
 VOID
@@ -747,13 +753,37 @@ CcIsThereDirtyLoggedPages(
     return TRUE;
 }
 
+/* Every stream of a log shares the log's threshold; logged data past it is written back without waiting for the next lazy pass */
 VOID
 NTAPI
 CcSetLoggedDataThreshold(
     _In_ PVOID LogHandle,
     _In_ ULONG NumberOfPages)
 {
-    /* TODO: no threshold is kept per log, so logged data is written back at the system's own pace */
-    UNREFERENCED_PARAMETER(LogHandle);
-    UNREFERENCED_PARAMETER(NumberOfPages);
+    ULONG64 Dirty = 0;
+    PLIST_ENTRY Entry;
+    KIRQL OldIrql;
+    ULONG Index;
+
+    for (Index = 0; Index < CC_NT_MAP_BUCKETS; Index++)
+    {
+        PCC_NT_MAP_BUCKET Bucket = &CcNtMapBuckets[Index];
+
+        KeAcquireSpinLock(&Bucket->Lock, &OldIrql);
+        for (Entry = Bucket->List.Flink; Entry != &Bucket->List; Entry = Entry->Flink)
+        {
+            PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
+
+            if (NtMap->LogHandle != LogHandle)
+                continue;
+
+            NtMap->LoggedDataThreshold = NumberOfPages;
+            Dirty += (ULONG64)ReadNoFence64(&NtMap->Map.DirtyPages);
+        }
+        KeReleaseSpinLock(&Bucket->Lock, OldIrql);
+    }
+
+    /* TODO: the threshold is checked when it is set, not each time a logged page is dirtied; a stream opened later starts without it */
+    if (NumberOfPages != 0 && Dirty >= NumberOfPages)
+        CcNtKickLazyWriter();
 }

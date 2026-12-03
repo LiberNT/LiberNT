@@ -2304,7 +2304,7 @@
 @ stdcall -arch=win64 FsRtlQueryInformationFile(ptr ptr long long ptr)
 @ cdecl FsRtlQueryKernelEaFile(ptr ptr long long ptr long ptr long ptr)
 @ stdcall -arch=win64 FsRtlQueryMaximumVirtualDiskNestingLevel()
-@ stub -arch=win64 FsRtlRegisterFltMgrCalls
+@ stdcall -arch=win64 FsRtlRegisterFltMgrCalls(ptr)
 @ stub -arch=win64 FsRtlRegisterMupCalls
 @ stdcall FsRtlRegisterUncProviderEx(ptr ptr ptr long)
 @ stdcall FsRtlRegisterUncProviderEx2(ptr ptr ptr ptr)

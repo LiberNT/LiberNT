@@ -44,11 +44,48 @@ typedef NTSTATUS (NTAPI *PFX_PRIMARY)(PDEVICE_OBJECT, PVOID, PVOID *);
 typedef NTSTATUS (NTAPI *PFX_DSTATE)(PDEVICE_OBJECT, PVOID *);
 typedef NTSTATUS (NTAPI *PBOOT_REGISTER)(PVOID, PVOID *);
 typedef NTSTATUS (NTAPI *PKD_TRANSITION)(ULONG, BOOLEAN);
+typedef struct { ULONG Version; ULONG Flags; HANDLE Partition; ULONG_PTR Unknown10; ULONG64 Granularity; ULONG Node; ULONG64 RangeCount; PVOID Ranges; } TEST_MEMORY_RANGES;
+typedef NTSTATUS (NTAPI *PMEMORY_RANGES)(TEST_MEMORY_RANGES *);
+typedef struct { PVOID Other[3]; PVOID GetName; PVOID ReleaseName; PVOID More[11]; } TEST_FLTMGR_CALLS;
+typedef PVOID (NTAPI *PREGISTER_FLTMGR)(PVOID);
+typedef VOID (NTAPI *PRELEASE_NAME)(PVOID);
+typedef VOID (NTAPI *PMAPPED_PAGES)(PSECTION_OBJECT_POINTERS, PULONG64, PULONG64);
+typedef VOID (NTAPI *PUNMAP_OFFSET)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, ULONG);
+typedef VOID (NTAPI *PLOGGED_THRESHOLD)(PVOID, ULONG);
 typedef VOID (NTAPI *PKD_LOCK)(PKIRQL);
 typedef VOID (NTAPI *PKD_UNLOCK)(KIRQL);
 
 NTSYSAPI NTSTATUS NTAPI ZwCreateIoCompletion(_Out_ PHANDLE IoCompletionHandle, _In_ ACCESS_MASK DesiredAccess, _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes, _In_ ULONG NumberOfConcurrentThreads);
 NTSYSAPI NTSTATUS NTAPI ZwSetIoCompletion(_In_ HANDLE IoCompletionHandle, _In_opt_ PVOID KeyContext, _In_opt_ PVOID ApcContext, _In_ NTSTATUS IoStatus, _In_ ULONG_PTR IoStatusInformation);
+
+static PFILE_OBJECT NameFile;
+static ULONG NameOptions;
+static PVOID ReleasedName;
+
+static
+NTSTATUS
+NTAPI
+TestGetName(
+    _In_ PFILE_OBJECT File,
+    _In_ ULONG Options,
+    _Out_ PUNICODE_STRING FileName,
+    _Out_ PVOID *FileNameInformation)
+{
+    NameFile = File;
+    NameOptions = Options;
+    RtlInitUnicodeString(FileName, L"KmtName");
+    *FileNameInformation = (PVOID)0x5150;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+TestReleaseName(
+    _In_ PVOID FileNameInformation)
+{
+    ReleasedName = FileNameInformation;
+}
 
 static KEVENT WorkDone;
 static PVOID WorkContext;
@@ -669,6 +706,169 @@ TestQueries(
     }
 }
 
+static
+VOID
+TestMemoryAndNames(VOID)
+{
+    PMEMORY_RANGES pMemoryRanges = Routine(L"MmQueryMemoryRanges");
+    PREGISTER_FLTMGR pRegister = Routine(L"FsRtlRegisterFltMgrCalls");
+    PGET_NAME pGetName = Routine(L"FsRtlGetFileNameInformation");
+    PRELEASE_NAME pReleaseName = Routine(L"FsRtlReleaseFileNameInformation");
+    TEST_MEMORY_RANGES Request;
+    NTSTATUS Status;
+
+    if (pMemoryRanges)
+    {
+        RtlZeroMemory(&Request, sizeof(Request));
+        Request.Version = 1;
+        Request.Flags = 0xF;
+        Request.Partition = (HANDLE)(LONG_PTR)-2;
+        Request.Granularity = 0x40000000;
+        Request.Node = 0x80000000;
+        Status = pMemoryRanges(&Request);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_ulong((ULONG)Request.RangeCount, 0UL);
+        ok_eq_pointer(Request.Ranges, NULL);
+        if (NT_SUCCESS(Status) && Request.Ranges != NULL)
+            ExFreePoolWithTag(Request.Ranges, 0);
+
+        Request.RangeCount = 0;
+        Request.Ranges = NULL;
+        Request.Version = 2;
+        ok_eq_hex(pMemoryRanges(&Request), STATUS_INVALID_PARAMETER);
+        Request.Version = 1;
+        Request.Flags = 0xE;
+        ok_eq_hex(pMemoryRanges(&Request), STATUS_INVALID_PARAMETER);
+        Request.Flags = 0x4F;
+        ok_eq_hex(pMemoryRanges(&Request), STATUS_INVALID_PARAMETER);
+        Request.Flags = 0xF;
+        Request.Granularity = 0x200000;
+        ok_eq_hex(pMemoryRanges(&Request), STATUS_INVALID_PARAMETER);
+        Request.Granularity = 0x40000000;
+        Request.Node = 0x7F;
+        ok_eq_hex(pMemoryRanges(&Request), STATUS_INVALID_PARAMETER);
+        Request.Node = 0x80000000;
+        Request.RangeCount = 1;
+        ok_eq_hex(pMemoryRanges(&Request), STATUS_INVALID_PARAMETER);
+    }
+    else
+    {
+        skip(FALSE, "MmQueryMemoryRanges missing\n");
+    }
+
+    if (pRegister && pGetName && pReleaseName)
+    {
+        TEST_FLTMGR_CALLS Calls;
+        TEST_FLTMGR_CALLS *Previous;
+        UNICODE_STRING Name;
+        PVOID Information = NULL;
+
+        /* The table in place is put back at once and its other entries are kept, so nothing else misses them */
+        RtlZeroMemory(&Calls, sizeof(Calls));
+        Previous = pRegister(&Calls);
+        ok_eq_pointer(pRegister(Previous), &Calls);
+        if (Previous != NULL)
+            RtlCopyMemory(&Calls, Previous, sizeof(Calls));
+        Calls.GetName = (PVOID)TestGetName;
+        Calls.ReleaseName = (PVOID)TestReleaseName;
+
+        ok_eq_pointer(pRegister(&Calls), Previous);
+
+        RtlInitUnicodeString(&Name, NULL);
+        Status = pGetName((PFILE_OBJECT)0x1234, 0x101, &Name, &Information);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ok_eq_pointer(NameFile, (PVOID)0x1234);
+        ok_eq_ulong(NameOptions, 0x101UL);
+        ok_eq_pointer(Information, (PVOID)0x5150);
+        ok_eq_uint(Name.Length, 14);
+        pReleaseName(Information);
+        ok_eq_pointer(ReleasedName, (PVOID)0x5150);
+
+        ok_eq_pointer(pRegister(Previous), &Calls);
+
+        if (Previous == NULL)
+            ok_eq_hex(pGetName((PFILE_OBJECT)0x1234, 0x101, &Name, &Information), STATUS_NOT_SUPPORTED);
+    }
+    else
+    {
+        skip(FALSE, "filter manager name routines missing\n");
+    }
+}
+
+static
+VOID
+TestCachedFile(VOID)
+{
+    PDIRTY_COUNT pDirtyCount = Routine(L"CcGetCachedDirtyPageCountForFile");
+    PMAPPED_PAGES pMappedPages = Routine(L"CcGetNumberOfMappedPages");
+    PUNMAP_OFFSET pUnmap = Routine(L"CcUnmapFileOffsetFromSystemCache");
+    PLOGGED_THRESHOLD pThreshold = Routine(L"CcSetLoggedDataThreshold");
+    UNICODE_STRING Path = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\ntdll.dll");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject = NULL;
+    LARGE_INTEGER Offset;
+    ULONG64 Mapped, Active;
+    UCHAR Buffer[512];
+    HANDLE File;
+    NTSTATUS Status;
+
+    if (!pDirtyCount || !pMappedPages || !pUnmap || !pThreshold)
+    {
+        skip(FALSE, "cache routines missing\n");
+        return;
+    }
+
+    InitializeObjectAttributes(&ObjectAttributes, &Path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwOpenFile(&File, FILE_READ_DATA | SYNCHRONIZE, &ObjectAttributes, &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_DELETE, FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    Offset.QuadPart = 0;
+    Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, sizeof(Buffer), &Offset, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Status = ObReferenceObjectByHandle(File, FILE_READ_DATA, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok(FileObject->SectionObjectPointer != NULL, "the file has no section object pointers\n");
+        if (FileObject->SectionObjectPointer != NULL && FileObject->SectionObjectPointer->SharedCacheMap != NULL)
+        {
+            ok_eq_ulong(pDirtyCount(FileObject->SectionObjectPointer), 0UL);
+
+            ULONG64 Before;
+
+            Mapped = Active = 0xA5;
+            pMappedPages(FileObject->SectionObjectPointer, &Mapped, &Active);
+            ok(Mapped != 0 && (Mapped % 64) == 0, "%I64u pages are mapped\n", Mapped);
+            ok_eq_ulong((ULONG)Active, 0UL);
+            Before = Mapped;
+
+            Offset.QuadPart = 0;
+            pUnmap(FileObject, &Offset, 0x40000, 0);
+            pMappedPages(FileObject->SectionObjectPointer, &Mapped, &Active);
+            ok(Mapped == Before - 64, "%I64u pages mapped after unmapping one view of %I64u\n", Mapped, Before);
+
+            Status = ZwReadFile(File, NULL, NULL, NULL, &IoStatus, Buffer, sizeof(Buffer), &Offset, NULL);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            ok_eq_hex(*(PUSHORT)Buffer, 0x5A4D);
+        }
+        else
+        {
+            skip(FALSE, "the file is not cached\n");
+        }
+
+        ObDereferenceObject(FileObject);
+    }
+
+    pThreshold((PVOID)(ULONG_PTR)0x12345678, 16);
+
+    ZwClose(File);
+}
+
 START_TEST(IoKernelExtras2)
 {
     PDEVICE_OBJECT DeviceObject = KmtDriverObject->DeviceObject;
@@ -680,4 +880,6 @@ START_TEST(IoKernelExtras2)
     TestPerFileReserve();
     TestDevices(DeviceObject);
     TestQueries(DeviceObject);
+    TestMemoryAndNames();
+    TestCachedFile();
 }

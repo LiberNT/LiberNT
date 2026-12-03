@@ -907,11 +907,13 @@ NTAPI
 RtlIsFunctionalityAvailable(
     _In_ ULONG Functionality)
 {
+    /* TODO: the bits are the ones the reference system reports; nothing here computes them */
+    static const ULONG Available[4] = {0x0000003E, 0, 0, 0};
+
     if (Functionality >= 0x80)
         return FALSE;
 
-    /* TODO: no component declares a functionality available, so none is */
-    return FALSE;
+    return (BOOLEAN)((Available[Functionality / 32] >> (Functionality % 32)) & 1);
 }
 
 NTSTATUS

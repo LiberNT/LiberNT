@@ -233,7 +233,18 @@ TestCapability(VOID)
     {
         ok_eq_bool(pIsAvailable(0x80), FALSE);
         ok_eq_bool(pIsAvailable(0xFFFFFFFF), FALSE);
-        trace("functionality 0: %u, 1: %u, 0x7F: %u\n", pIsAvailable(0), pIsAvailable(1), pIsAvailable(0x7F));
+        {
+            ULONG Words[4] = {0, 0, 0, 0};
+            ULONG Id;
+
+            for (Id = 0; Id < 0x80; Id++)
+                if (pIsAvailable(Id)) Words[Id / 32] |= 1UL << (Id % 32);
+
+            ok_eq_hex(Words[0], 0x0000003EUL);
+            ok_eq_hex(Words[1], 0UL);
+            ok_eq_hex(Words[2], 0UL);
+            ok_eq_hex(Words[3], 0UL);
+        }
     }
     else
     {

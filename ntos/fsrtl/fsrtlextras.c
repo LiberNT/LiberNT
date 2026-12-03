@@ -527,6 +527,25 @@ FsRtlGetFileExtents(
     return Status;
 }
 
+/* Observed on Windows 11: the filter manager's table has its name query in the fourth slot and its release in the fifth */
+typedef struct _FSRTLP_FLTMGR_CALLS
+{
+    PVOID Other[3];
+    NTSTATUS (NTAPI *GetFileNameInformation)(PFILE_OBJECT File, ULONG NameOptions, PUNICODE_STRING FileName, PVOID *FileNameInformation);
+    VOID (NTAPI *ReleaseFileNameInformation)(PVOID FileNameInformation);
+} FSRTLP_FLTMGR_CALLS, *PFSRTLP_FLTMGR_CALLS;
+
+static PFSRTLP_FLTMGR_CALLS volatile FsRtlpFltMgrCalls;
+
+PVOID
+NTAPI
+FsRtlRegisterFltMgrCalls(
+    _In_opt_ PVOID Calls)
+{
+    /* TODO: only the two name routines of the table are called */
+    return InterlockedExchangePointer((PVOID volatile *)&FsRtlpFltMgrCalls, Calls);
+}
+
 NTSTATUS
 NTAPI
 FsRtlGetFileNameInformation(
@@ -535,13 +554,12 @@ FsRtlGetFileNameInformation(
     _Out_ PUNICODE_STRING FileName,
     _Out_ PVOID *FileNameInformation)
 {
-    UNREFERENCED_PARAMETER(File);
-    UNREFERENCED_PARAMETER(NameOptions);
-    UNREFERENCED_PARAMETER(FileName);
-    UNREFERENCED_PARAMETER(FileNameInformation);
+    PFSRTLP_FLTMGR_CALLS Calls = FsRtlpFltMgrCalls;
 
-    /* TODO: the filter manager does not register its name provider, so there is nobody to ask */
-    return STATUS_NOT_SUPPORTED;
+    if (Calls == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    return Calls->GetFileNameInformation(File, NameOptions, FileName, FileNameInformation);
 }
 
 VOID
@@ -549,9 +567,10 @@ NTAPI
 FsRtlReleaseFileNameInformation(
     _In_ PVOID FileNameInformation)
 {
-    /* Nothing is ever handed out by FsRtlGetFileNameInformation */
-    ASSERT(FileNameInformation == NULL);
-    UNREFERENCED_PARAMETER(FileNameInformation);
+    PFSRTLP_FLTMGR_CALLS Calls = FsRtlpFltMgrCalls;
+
+    ASSERT(Calls != NULL);
+    Calls->ReleaseFileNameInformation(FileNameInformation);
 }
 
 BOOLEAN
