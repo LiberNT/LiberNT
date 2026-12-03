@@ -243,6 +243,21 @@ void test_C_PathCch(void)
         ok_ptr(pcsz, szDriveRoot + _countof(szDriveRoot) - 1);
     }
 
+    {
+        const WCHAR szExtendedShare[] = L"\\\\?\\UNC\\node\\team";
+        const WCHAR szExtendedShareSlash[] = L"\\\\?\\UNC\\node\\team\\";
+
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szExtendedShare, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szExtendedShare + _countof(szExtendedShare) - 1);
+
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szExtendedShareSlash, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szExtendedShareSlash + _countof(szExtendedShareSlash) - 1);
+    }
+
     pcsz = NULL;
     hr = PathCchSkipRoot(szUNCPath, &pcsz);
     ok_hr(hr, S_OK);
