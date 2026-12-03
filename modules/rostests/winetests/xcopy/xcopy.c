@@ -246,6 +246,7 @@ static void test_parms_syntax(void)
 
 static void test_destination_wildcard(void)
 {
+    static const char *const patterns[] = {"*", "*.*"};
     char destination[MAX_PATH], command[MAX_PATH + 48];
     char path[MAX_PATH + sizeof("\\Sibling\\child.txt")];
     DWORD attributes, rc;
@@ -270,21 +271,24 @@ static void test_destination_wildcard(void)
     ret = CopyFileA("xcopy1", "xcopytest\\Level\\child.txt", TRUE);
     ok(ret, "Failed to create the nested source file, error %lu\n", GetLastError());
 
-    sprintf(command, "xcopy /S /-Y xcopytest \"%s\\*\"", destination);
-    rc = runcmd(command);
-    ok(rc == 0, "XCOPY with a missing destination ending in \\* returned %lu\n", rc);
-    attributes = GetFileAttributesA(destination);
-    ok(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY),
-       "Expected a destination directory, got attributes %#lx\n", attributes);
-    sprintf(path, "%s\\named file.txt", destination);
-    ok(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES, "The source file was not copied\n");
-    DeleteFileA(path);
-    sprintf(path, "%s\\Level\\child.txt", destination);
-    ok(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES, "The nested source file was not copied\n");
-    DeleteFileA(path);
-    sprintf(path, "%s\\Level", destination);
-    RemoveDirectoryA(path);
-    RemoveDirectoryA(destination);
+    for (unsigned i = 0; i < ARRAY_SIZE(patterns); ++i)
+    {
+        sprintf(command, "xcopy /S /-Y xcopytest \"%s\\%s\"", destination, patterns[i]);
+        rc = runcmd(command);
+        ok(rc == 0, "XCOPY with a missing destination ending in \\%s returned %lu\n", patterns[i], rc);
+        attributes = GetFileAttributesA(destination);
+        ok(attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY),
+           "Expected a destination directory, got attributes %#lx\n", attributes);
+        sprintf(path, "%s\\named file.txt", destination);
+        ok(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES, "The source file was not copied\n");
+        DeleteFileA(path);
+        sprintf(path, "%s\\Level\\child.txt", destination);
+        ok(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES, "The nested source file was not copied\n");
+        DeleteFileA(path);
+        sprintf(path, "%s\\Level", destination);
+        RemoveDirectoryA(path);
+        RemoveDirectoryA(destination);
+    }
 
     if (PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ENGLISH)
     {
