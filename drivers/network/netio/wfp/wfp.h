@@ -89,6 +89,14 @@ typedef struct _WFP_FILTER
     UINT32 Flags;
     NTSTATUS NotifyStatus;
     struct _WFP_FILTER *Next;
+    GUID SubLayerKey;
+    GUID ProviderKey;
+    BOOLEAN HasProvider;
+    FWP_DATA_TYPE WeightType;
+    UINT64 WeightValue;
+    PWSTR Name;
+    PWSTR Description;
+    FWP_BYTE_BLOB ProviderData;
     FWPS_FILTER0 Runtime;
 } WFP_FILTER, *PWFP_FILTER;
 
@@ -201,6 +209,14 @@ WfpCreatePacket(
 VOID
 WfpDereferencePacket(
     _In_ PWFP_PACKET Packet);
+
+NTSTATUS
+WfpQueryFilter(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id,
+    _Out_ FWPM_FILTER0 **Result,
+    _Out_ PSIZE_T Size);
 
 NTSTATUS
 WfpCreateDevice(
