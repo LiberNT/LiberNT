@@ -1016,7 +1016,9 @@ static HRESULT WINAPI IShellBrowserImpl_IServiceProvider_QueryService(
     FIXME("(%p)\n\t%s\n\t%s\n", This,debugstr_guid(guidService), debugstr_guid(riid) );
 
     *ppv = NULL;
-    if(guidService && IsEqualIID(guidService, &SID_STopLevelBrowser))
+    /* SID_IShellBrowser is defined as IID_IShellBrowser */
+    if(guidService && (IsEqualIID(guidService, &SID_STopLevelBrowser) ||
+                       IsEqualIID(guidService, &IID_IShellBrowser)))
         return IShellBrowserImpl_QueryInterface(&This->IShellBrowser_iface,riid,ppv);
 
     FIXME("(%p) unknown interface requested\n", This);
