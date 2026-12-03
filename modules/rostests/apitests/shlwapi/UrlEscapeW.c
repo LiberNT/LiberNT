@@ -15,6 +15,9 @@ START_TEST(UrlEscapeW)
         { L"https://demo.invalid/a b#c d", L"https://demo.invalid/a%20b#c d",
           URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO },
         { L"https://demo.invalid/a b#c d", L"https://demo.invalid/a%20b#c%20d", URL_ESCAPE_SPACES_ONLY },
+        { L"\u00e9/\U0001f642", L"%C3%A9/%F0%9F%99%82", URL_ESCAPE_AS_UTF8 },
+        { L"https://demo.invalid/a\u00e9 b?text=\u00e9 x", L"https://demo.invalid/a%C3%A9%20b?text=\u00e9 x",
+          URL_ESCAPE_AS_UTF8 },
     };
 
     for (UINT i = 0; i < ARRAYSIZE(cases); ++i)
