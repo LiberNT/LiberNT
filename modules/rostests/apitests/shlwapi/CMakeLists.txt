@@ -33,6 +33,7 @@ list(APPEND SOURCE
     StrDup.c
     StrFormatByteSizeW.c
     StrFormatKBSizeA.c
+    StrFormatKBSizeW.c
     StrToInt.c
     testdata.rc
     testlist.c)
