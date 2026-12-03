@@ -36,10 +36,16 @@ ucrt_fmod(double dividend, double divisor)
 float __cdecl
 ucrt_fmodf(float dividend, float divisor)
 {
-    if (isnan(dividend) || isnan(divisor))
+    int dividend_class = fpclassify(dividend);
+    int divisor_class = fpclassify(divisor);
+
+    if (dividend_class == FP_INFINITE)
+        return (float)fmod_domain_error("fmodf", dividend, divisor, copysign(NAN, -1.0));
+
+    if (dividend_class == FP_NAN || divisor_class == FP_NAN)
         return dividend + divisor;
 
-    if (isinf(divisor) && isfinite(dividend))
+    if (divisor_class == FP_INFINITE)
         return dividend;
 
     return fmodf(dividend, divisor);
