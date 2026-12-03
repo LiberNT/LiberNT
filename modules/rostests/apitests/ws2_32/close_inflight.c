@@ -101,12 +101,12 @@ static void TestCloseWithBlockedSend(void)
     CloseHandle(SendThread);
 }
 
-static void TestCloseWithQueuedData(void)
+static void TestCloseWithQueuedData(BOOL HalfClose)
 {
     SOCKET Listener, Client, Server;
     static CHAR Buffer[65536];
     u_long NonBlocking = 1;
-    HANDLE CloseThread;
+    HANDLE CloseThread = NULL;
     DWORD Wait, Code = 0xdeadbeef;
     ULONGLONG Start, Elapsed;
     LONG Queued = 0, Received = 0;
@@ -129,14 +129,23 @@ static void TestCloseWithQueuedData(void)
     trace("%ld bytes queued\n", Queued);
 
     Start = GetTickCount64();
-    CloseThread = CreateThread(NULL, 0, Closer, (PVOID)Client, 0, NULL);
-    Wait = WaitForSingleObject(CloseThread, 2000);
-    Elapsed = GetTickCount64() - Start;
-    ok(Elapsed < 500, "closesocket took %I64u ms\n", Elapsed);
-    ok(Wait == WAIT_OBJECT_0, "closesocket with queued data did not return: wait %lu\n", Wait);
-    GetExitCodeThread(CloseThread, &Code);
-    ok(Code == 0, "closesocket failed with %lu\n", Code);
-
+    if (HalfClose)
+    {
+        ok(shutdown(Client, SD_SEND) == 0, "shutdown failed with %d\n", WSAGetLastError());
+        Elapsed = GetTickCount64() - Start;
+        ok(Elapsed < 500, "shutdown took %I64u ms\n", Elapsed);
+        Sleep(300);
+    }
+    else
+    {
+        CloseThread = CreateThread(NULL, 0, Closer, (PVOID)Client, 0, NULL);
+        Wait = WaitForSingleObject(CloseThread, 2000);
+        Elapsed = GetTickCount64() - Start;
+        ok(Elapsed < 500, "closesocket took %I64u ms\n", Elapsed);
+        ok(Wait == WAIT_OBJECT_0, "closesocket with queued data did not return: wait %lu\n", Wait);
+        GetExitCodeThread(CloseThread, &Code);
+        ok(Code == 0, "closesocket failed with %lu\n", Code);
+    }
     ok(!setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)), "SO_RCVTIMEO failed\n");
     while ((Result = recv(Server, Buffer, sizeof(Buffer), 0)) > 0)
     {
@@ -150,9 +159,19 @@ static void TestCloseWithQueuedData(void)
     ok(Match && Received == Queued, "Peer received %ld of %ld bytes, contents matched %d\n",
        Received, Queued, Match);
     ok(Result == 0, "Expected orderly EOF, got %d, error %d\n", Result, WSAGetLastError());
+    if (HalfClose)
+    {
+        NonBlocking = 0;
+        ok(!ioctlsocket(Client, FIONBIO, &NonBlocking), "Restoring blocking mode failed\n");
+        ok(!setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)),
+           "SO_RCVTIMEO failed\n");
+        ok(send(Server, "R", 1, 0) == 1, "Reply failed with %d\n", WSAGetLastError());
+        ok(recv(Client, Buffer, 1, 0) == 1 && Buffer[0] == 'R', "Could not read peer reply\n");
+        closesocket(Client);
+    }
     closesocket(Server);
     closesocket(Listener);
-    CloseHandle(CloseThread);
+    if (CloseThread) CloseHandle(CloseThread);
 }
 
 START_TEST(close_inflight)
@@ -160,7 +179,8 @@ START_TEST(close_inflight)
     WSADATA Data;
 
     ok(WSAStartup(MAKEWORD(2, 2), &Data) == 0, "WSAStartup failed\n");
-    TestCloseWithQueuedData();
+    TestCloseWithQueuedData(FALSE);
+    TestCloseWithQueuedData(TRUE);
     TestCloseWithBlockedSend();
     WSACleanup();
 }

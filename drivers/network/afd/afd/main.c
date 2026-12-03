@@ -671,6 +671,14 @@ AfdCleanupSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket(Irp);
 
     FCB->CleanedUp = TRUE;
+    if (FCB->BackgroundDisconnect && FCB->SendIrp.InFlightRequest)
+    {
+        /* Only a detached endpoint has a bounded background lifetime. A live
+         * socket can still receive data after shutdown(SD_SEND). */
+        LARGE_INTEGER DueTime;
+        DueTime.QuadPart = AFD_BACKGROUND_CLOSE_TIMEOUT;
+        KeSetTimer(&FCB->DisconnectTimer, DueTime, &FCB->DisconnectDpc);
+    }
 
     ConnectedStream = !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
                       FCB->SharedData.State == SOCKET_STATE_CONNECTED;
@@ -1036,6 +1044,9 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if (!SocketAcquireStateLock(FCB)) return LostSocket(Irp);
 
+    if (FCB->CleanedUp)
+        return UnlockAndMaybeComplete(FCB, STATUS_FILE_CLOSED, Irp, 0);
+
     if (!(DisReq = LockRequest(Irp, IrpSp, FALSE, NULL)))
         return UnlockAndMaybeComplete( FCB, STATUS_NO_MEMORY,
                                        Irp, 0 );
@@ -1138,11 +1149,8 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         if (Flags == TDI_DISCONNECT_RELEASE && !DisReq->Timeout.QuadPart &&
             FCB->SendIrp.InFlightRequest && IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
         {
-            LARGE_INTEGER DueTime;
             ObReferenceObject(FileObject);
             FCB->BackgroundDisconnect = TRUE;
-            DueTime.QuadPart = AFD_BACKGROUND_CLOSE_TIMEOUT;
-            KeSetTimer(&FCB->DisconnectTimer, DueTime, &FCB->DisconnectDpc);
             return UnlockAndMaybeComplete(FCB, STATUS_SUCCESS, Irp, 0);
         }
 
