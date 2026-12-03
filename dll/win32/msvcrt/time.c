@@ -1664,7 +1664,7 @@ int CDECL asctime_s(char* time, size_t size, const struct tm *mstm)
     if (!MSVCRT_CHECK_PMT(mstm->tm_mon >= 0 && mstm->tm_mon < 12)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mstm->tm_wday >= 0 && mstm->tm_wday < 7)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mstm->tm_year >= 0)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(mstm->tm_mday >= 0)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(mstm->tm_mday > 0)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mstm->tm_mday <= MonthLengths[IsLeapYear(1900+mstm->tm_year)][mstm->tm_mon])) return EINVAL;
 
     asctime_buf(time, mstm);
