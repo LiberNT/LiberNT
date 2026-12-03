@@ -223,7 +223,7 @@ static void _STRTOD_NAME_(strtod_scanf_unget)(void *ctx)
 
 _FUNCTION_ {
     pthreadlocinfo locinfo;
-    int rd = 0, consumed = 0;
+    int rd = 0, consumed = 0, conversion_done = 0;
     int nch;
 #ifdef __REACTOS__
     if (!MSVCRT_CHECK_PMT(format != NULL)) return EOF;
@@ -270,6 +270,7 @@ _FUNCTION_ {
 	 * the form %[*][width][{h | l | I64 | L}]type */
         else if (*format == '%') {
             int st = 0; int suppress = 0; int width = 0;
+            int width_specified = 0;
 	    int base;
 	    int h_prefix = 0;
 	    int l_prefix = 0;
@@ -288,6 +289,7 @@ _FUNCTION_ {
 	    while (!prefix_finished) {
                 /* look for width specification */
                 while (*format >= '0' && *format <= '9') {
+                    width_specified = 1;
                     width *= 10;
                     width += *format++ - '0';
                 }
@@ -681,6 +683,7 @@ _FUNCTION_ {
 		    RTL_BITMAP bitMask;
                     ULONG *Mask;
 		    int invert = 0; /* Set if we are NOT to find the chars */
+                    int unterminated;
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -714,10 +717,15 @@ _FUNCTION_ {
 			    RtlSetBits(&bitMask, (_UCHAR_)*format, 1);
 			format++;
 		    }
+                    unterminated = !*format;
+                    if (width_specified && width == -1)
+                        width = 0;
                     /* read until char is not suitable */
                     while ((width != 0) && (nch != _EOF_)) {
                         int fits;
-			if(!invert)
+                        if (unterminated)
+                            fits = !invert;
+			else if(!invert)
 			    fits = RtlAreBitsSet(&bitMask, nch, 1);
 			else
 			    fits = RtlAreBitsClear(&bitMask, nch, 1);
@@ -738,6 +746,11 @@ _FUNCTION_ {
                         st++;
                         nch = _GETC_(file);
                         if (width>0) width--;
+                    }
+                    if (nch==_EOF_ && !conversion_done && st==0) {
+                        _UNLOCK_FILE_(file);
+                        HeapFree(GetProcessHeap(), 0, Mask);
+                        return _EOF_INPUT_RET;
                     }
                     /* terminate */
                     if (st && !suppress) *sptr = 0;
@@ -770,6 +783,7 @@ _FUNCTION_ {
                 }
                 break;
             }
+            if (st) conversion_done = 1;
             if (st && !suppress) rd++;
             else if (!st) break;
         }
@@ -781,7 +795,7 @@ _FUNCTION_ {
 		nch = _GETC_(file);
             } else break;
         }
-        format++;
+        if (*format) format++;
     }
     if (nch!=_EOF_) {
 	_UNGETC_(nch, file);
