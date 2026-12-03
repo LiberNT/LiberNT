@@ -219,26 +219,62 @@ ThemeHasCompositedFrame(void)
     return composited;
 }
 
+static VOID
+ThemeClassicCaptionButtonsPos(const WINDOWINFO *wi, RECT *Rects)
+{
+    LONG Right = wi->rcWindow.right - wi->rcWindow.left - (LONG)wi->cxWindowBorders;
+    LONG Top = (LONG)wi->cyWindowBorders;
+    LONG Width = GetSystemMetrics(SM_CXSIZE);
+    LONG Height = GetSystemMetrics(SM_CYSIZE);
+
+    ZeroMemory(Rects, 4 * sizeof(*Rects));
+    if (wi->dwExStyle & WS_EX_TOOLWINDOW)
+    {
+        SetRect(&Rects[CLOSEBUTTON], Right - GetSystemMetrics(SM_CXSMSIZE), Top + 2,
+                Right - 2, Top + GetSystemMetrics(SM_CYSMSIZE) - 2);
+        return;
+    }
+    SetRect(&Rects[CLOSEBUTTON], Right - Width, Top + 2, Right - 2, Top + Height - 2);
+    if (!(wi->dwStyle & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)))
+        return;
+    Right -= Width + 1;
+    SetRect(&Rects[MAXBUTTON], Right - Width + 1, Top + 2, Right - 1, Top + Height - 2);
+    Right -= Width - 2;
+    SetRect(&Rects[MINBUTTON], Right - Width + 1, Top + 2, Right - 1, Top + Height - 2);
+    ASSERT(Rects[MINBUTTON].right <= Rects[MAXBUTTON].left && Rects[MAXBUTTON].right <= Rects[CLOSEBUTTON].left);
+}
+
 static LRESULT
 ThemeHitTestCaptionButtons(HWND hWnd, const WINDOWINFO *wi, POINT Point)
 {
     PWND_DATA pwndData;
+    RECT Classic[4];
+    const RECT *Rects;
     POINT pt;
 
     if ((wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return HTNOWHERE;
-    pwndData = ThemeGetWndData(hWnd);
-    if (!pwndData)
-        return HTNOWHERE;
+    if (!IsThemeActive())
+    {
+        ThemeClassicCaptionButtonsPos(wi, Classic);
+        Rects = Classic;
+    }
+    else
+    {
+        pwndData = ThemeGetWndData(hWnd);
+        if (!pwndData)
+            return HTNOWHERE;
+        Rects = pwndData->rcCaptionButtons;
+    }
     pt.x = Point.x - wi->rcWindow.left;
     pt.y = Point.y - wi->rcWindow.top;
-    if (PtInRect(&pwndData->rcCaptionButtons[CLOSEBUTTON], pt))
+    if (PtInRect(&Rects[CLOSEBUTTON], pt))
         return HTCLOSE;
-    if (PtInRect(&pwndData->rcCaptionButtons[MAXBUTTON], pt))
+    if (PtInRect(&Rects[MAXBUTTON], pt))
         return HTMAXBUTTON;
-    if (PtInRect(&pwndData->rcCaptionButtons[MINBUTTON], pt))
+    if (PtInRect(&Rects[MINBUTTON], pt))
         return HTMINBUTTON;
-    if (PtInRect(&pwndData->rcCaptionButtons[HELPBUTTON], pt))
+    if (PtInRect(&Rects[HELPBUTTON], pt))
         return HTHELP;
     return HTNOWHERE;
 }
@@ -1127,22 +1163,42 @@ ThemeGetButtonState(DWORD htCurrect, DWORD htHot, DWORD htDown, BOOL Active)
 }
 
 static BOOL
-ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
+ThemeDwmCaptionLayout(HWND hWnd, const WINDOWINFO *wi, RECT *Rects, BOOL *Left)
 {
     PWND_DATA pwndData;
+    BOOL Themed = IsThemeActive();
 
-    if (!g_bThemeHooksActive)
+    if (Themed && !g_bThemeHooksActive)
         return FALSE;
     if ((wi->dwStyle & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU))
         return FALSE;
     if ((ULONG_PTR)GetPropW(hWnd, DWM_PROP_BACKDROP_NC_EXTEND) <= 1 || !GetPropW(hWnd, DWM_PROP_FRAME_ALPHA))
         return FALSE;
-    pwndData = ThemeGetWndData(hWnd);
-    if (!pwndData)
-        return FALSE;
-    if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
-        ThemeCalculateCaptionButtonsPos(hWnd, NULL);
-    return wi->rcClient.top - wi->rcWindow.top < pwndData->rcCaptionButtons[CLOSEBUTTON].bottom;
+    if (!Themed)
+    {
+        ThemeClassicCaptionButtonsPos(wi, Rects);
+        ZeroMemory(Left, 4 * sizeof(*Left));
+    }
+    else
+    {
+        pwndData = ThemeGetWndData(hWnd);
+        if (!pwndData)
+            return FALSE;
+        if (IsRectEmpty(&pwndData->rcCaptionButtons[CLOSEBUTTON]))
+            ThemeCalculateCaptionButtonsPos(hWnd, NULL);
+        CopyMemory(Rects, pwndData->rcCaptionButtons, sizeof(pwndData->rcCaptionButtons));
+        CopyMemory(Left, pwndData->CaptionButtonLeft, sizeof(pwndData->CaptionButtonLeft));
+    }
+    return wi->rcClient.top - wi->rcWindow.top < Rects[CLOSEBUTTON].bottom;
+}
+
+static BOOL
+ThemeDwmHasCaptionButtons(HWND hWnd, const WINDOWINFO *wi)
+{
+    RECT Rects[4];
+    BOOL Left[4];
+
+    return ThemeDwmCaptionLayout(hWnd, wi, Rects, Left);
 }
 
 static BOOL
@@ -1156,9 +1212,13 @@ ThemeHasCustomCaptionInset(HWND hWnd, const WINDOWINFO *wi)
 static VOID
 ThemeDwmSetCaptionProperty(HWND hWnd, PWND_DATA pwndData, UINT Slot, LPCWSTR Name, ULONG Value)
 {
-    if (pwndData->DwmCaption[Slot] == Value)
-        return;
-    pwndData->DwmCaption[Slot] = Value;
+    ASSERT(Slot < DWM_CAPTION_BUTTONS + 2);
+    if (pwndData)
+    {
+        if (pwndData->DwmCaption[Slot] == Value)
+            return;
+        pwndData->DwmCaption[Slot] = Value;
+    }
     if (Value)
         SetPropW(hWnd, Name, (HANDLE)(ULONG_PTR)Value);
     else
@@ -1176,18 +1236,23 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
     };
     ULONG Spans[DWM_CAPTION_BUTTONS] = { 0 };
     ULONG Row = 0, State = 0;
-    PWND_DATA pwndData;
+    PWND_DATA pwndData = NULL;
+    RECT Rects[4];
+    BOOL Left[4];
     const RECT *Rect;
     HMENU SysMenu;
     UINT i;
 
-    pwndData = ThemeGetWndData(hWnd);
-    if (!pwndData)
-        return;
-
-    if (ThemeDwmHasCaptionButtons(hWnd, wi))
+    if (IsThemeActive())
     {
-        Rect = &pwndData->rcCaptionButtons[CLOSEBUTTON];
+        pwndData = ThemeGetWndData(hWnd);
+        if (!pwndData)
+            return;
+    }
+
+    if (ThemeDwmCaptionLayout(hWnd, wi, Rects, Left))
+    {
+        Rect = &Rects[CLOSEBUTTON];
         Row = DWM_CAPTION_PACK(Rect->top, Rect->bottom);
         State = DWM_CAPTION_STATE_VALID;
         if (wi->dwStyle & WS_MAXIMIZE)
@@ -1196,13 +1261,13 @@ ThemeDwmPublishCaptionButtons(HWND hWnd, const WINDOWINFO *wi, DWORD htHot, DWOR
             State |= DWM_CAPTION_STATE_TOOLWINDOW;
         for (i = 0; i < DWM_CAPTION_BUTTONS; i++)
         {
-            Rect = &pwndData->rcCaptionButtons[Buttons[i]];
+            Rect = &Rects[Buttons[i]];
             if (IsRectEmpty(Rect))
                 continue;
             if (Buttons[i] != CLOSEBUTTON &&
                 ((wi->dwExStyle & WS_EX_TOOLWINDOW) || !(wi->dwStyle & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX))))
                 continue;
-            if (pwndData->CaptionButtonLeft[Buttons[i]])
+            if (Left[Buttons[i]])
             {
                 Spans[i] = DWM_CAPTION_PACK(Rect->left, Rect->right);
             }
@@ -1238,12 +1303,14 @@ void
 ThemeDwmUpdateCaptionButtons(HWND hWnd)
 {
     WINDOWINFO wi = { sizeof(wi) };
-    PWND_DATA pwndData;
+    PWND_DATA pwndData = NULL;
 
-    pwndData = ThemeGetWndData(hWnd);
-    if (!pwndData || !GetWindowInfo(hWnd, &wi))
+    if (IsThemeActive() && !(pwndData = ThemeGetWndData(hWnd)))
         return;
-    ThemeDwmPublishCaptionButtons(hWnd, &wi, HT_ISBUTTON(pwndData->lastHitTest) ? pwndData->lastHitTest : 0, 0);
+    if (!GetWindowInfo(hWnd, &wi))
+        return;
+    ThemeDwmPublishCaptionButtons(hWnd, &wi,
+                                  (pwndData && HT_ISBUTTON(pwndData->lastHitTest)) ? pwndData->lastHitTest : 0, 0);
 }
 
 void
@@ -1276,6 +1343,30 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
         iState = Active ? BUTTON_HOT : BUTTON_INACTIVE_HOT;
     else
         iState = Active ? BUTTON_NORMAL : BUTTON_INACTIVE;
+
+    if (!IsThemeActive())
+    {
+        RECT Face = *prc;
+        UINT Flags;
+
+        switch (Buttons[Button])
+        {
+        case CLOSEBUTTON:
+            Flags = DFCS_CAPTIONCLOSE;
+            break;
+        case MAXBUTTON:
+            Flags = (State & DWM_CAPTION_STATE_RESTORE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX;
+            break;
+        default:
+            Flags = DFCS_CAPTIONMIN;
+            break;
+        }
+        if (State & DWM_CAPTION_STATE_PRESSED(Button))
+            Flags |= DFCS_PUSHED;
+        if (State & DWM_CAPTION_STATE_DISABLED(Button))
+            Flags |= DFCS_INACTIVE;
+        return DrawFrameControl(hDC, &Face, DFC_CAPTION, Flags);
+    }
 
     OldContext = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
     hTheme = UXTHEME_OpenNcThemeData(NULL, L"WINDOW", OTD_NONCLIENT);
@@ -1368,6 +1459,8 @@ ThemeDwmDefWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT
         return TRUE;
     }
 
+    if (!IsThemeActive())
+        return FALSE;
     pwndData = ThemeGetWndData(hWnd);
     Button = (Msg == WM_NCMOUSEMOVE && HT_ISBUTTON(wParam)) ? (LRESULT)wParam : HTNOWHERE;
     if (!pwndData || (DWORD)Button == pwndData->lastHitTest)
