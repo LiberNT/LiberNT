@@ -4199,6 +4199,10 @@ NTSTATUS
 DxgkDisplayCommitVidPn(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+BOOLEAN
+DxgkpIsRemoteDisplayAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 VOID
 DxgkpDisplayPublishInitialMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
