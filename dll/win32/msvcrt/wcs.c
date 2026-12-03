@@ -668,11 +668,19 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
     if(!locinfo->lc_codepage) {
         size_t i;
 
-        if(!mbstr)
-            return wcslen(*wcstr);
+        if(!mbstr) {
+            for(i=0; (*wcstr)[i]; i++) {
+                if((*wcstr)[i] > 255) {
+                    *_errno() = EILSEQ;
+                    return -1;
+                }
+            }
+            return i;
+        }
 
         for(i=0; i<count; i++) {
             if((*wcstr)[i] > 255) {
+                *wcstr += i;
                 *_errno() = EILSEQ;
                 return -1;
             }
@@ -831,10 +839,23 @@ int CDECL wcstombs_s(size_t *ret, char *mbstr, size_t size,
 int CDECL wcsrtombs_s(size_t *ret, char *mbstr, size_t size,
         const wchar_t **wcstr, size_t count, mbstate_t *mbstate)
 {
+    int err;
+
     if(mbstate)
         *mbstate = 0;
 
-    return wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL);
+    err = wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL);
+    if(err) {
+        if(ret)
+            *ret = -1;
+        if(err == STRUNCATE) {
+            if(size)
+                mbstr[0] = '\0';
+            MSVCRT_INVALID_PMT("mbstr[size] is too small", ERANGE);
+            return ERANGE;
+        }
+    }
+    return err;
 }
 
 /*********************************************************************

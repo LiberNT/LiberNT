@@ -667,7 +667,7 @@ int CDECL _strdate_s(char* date, size_t size)
     if(date && size)
         date[0] = '\0';
 
-    if(!date) {
+    if(!date || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -698,7 +698,7 @@ int CDECL _wstrdate_s(wchar_t* date, size_t size)
     if(date && size)
         date[0] = '\0';
 
-    if(!date) {
+    if(!date || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -740,7 +740,7 @@ int CDECL _strtime_s(char* time, size_t size)
     if(time && size)
         time[0] = '\0';
 
-    if(!time) {
+    if(!time || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -771,7 +771,7 @@ int CDECL _wstrtime_s(wchar_t* time, size_t size)
     if(time && size)
         time[0] = '\0';
 
-    if(!time) {
+    if(!time || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -1841,8 +1841,9 @@ errno_t CDECL _ctime64_s(char *res, size_t len, const __time64_t *time)
     int ret;
 
     if (!MSVCRT_CHECK_PMT( res != NULL )) return EINVAL;
-    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
+    if (!MSVCRT_CHECK_PMT( len != 0 )) return EINVAL;
     res[0] = '\0';
+    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
     if (!MSVCRT_CHECK_PMT( time != NULL )) return EINVAL;
     if (*time < 0)
     {
@@ -1876,8 +1877,9 @@ errno_t CDECL _ctime32_s(char *res, size_t len, const __time32_t *time)
     int ret;
 
     if (!MSVCRT_CHECK_PMT( res != NULL )) return EINVAL;
-    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
+    if (!MSVCRT_CHECK_PMT( len != 0 )) return EINVAL;
     res[0] = '\0';
+    if (!MSVCRT_CHECK_PMT( len >= 26 )) return EINVAL;
     if (!MSVCRT_CHECK_PMT( time != NULL )) return EINVAL;
     if (*time < 0)
     {

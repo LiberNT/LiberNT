@@ -136,6 +136,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/secure_mbchar.c
     ../crt/secure_mbstring.c
     ../crt/secure_ftime.c
+    ../crt/secure_wcsstring.c
     ../crt/_strupr.c
     ../crt/_ui64toa.c
     ../crt/_ultoa.c
