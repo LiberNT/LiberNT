@@ -354,6 +354,40 @@ static BOOL XCOPY_IsSameFile(const WCHAR *name1, const WCHAR *name2)
     return ret;
 }
 
+static BOOL XCOPY_ReadAnswer(WCHAR *answer)
+{
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    DWORD mode, count;
+
+    if (GetConsoleMode(input, &mode)) {
+        INPUT_RECORD record;
+        WCHAR text[2] = {0};
+
+        do {
+            if (!ReadConsoleInputW(input, &record, 1, &count) || !count)
+                return FALSE;
+        } while (record.EventType != KEY_EVENT || !record.Event.KeyEvent.bKeyDown ||
+                 !record.Event.KeyEvent.uChar.UnicodeChar);
+
+        *answer = record.Event.KeyEvent.uChar.UnicodeChar;
+        if (*answer >= L' ') {
+            text[0] = *answer;
+            XCOPY_wprintf(L"%1\n", text);
+        }
+    } else {
+        char buffer[10];
+        WCHAR converted[ARRAY_SIZE(buffer)];
+
+        if (!ReadFile(input, buffer, sizeof(buffer), &count, NULL) || !count ||
+            !MultiByteToWideChar(CP_OEMCP, 0, buffer, count, converted, ARRAY_SIZE(converted)))
+            return FALSE;
+        *answer = converted[0];
+    }
+
+    CharUpperBuffW(answer, 1);
+    return TRUE;
+}
+
 /* =========================================================================
    XCOPY_DoCopy - Recursive function to copy files based on input parms
      of a stem and a spec
@@ -523,31 +557,23 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                 destAttribs != INVALID_FILE_ATTRIBUTES && !(flags & OPT_NOPROMPT) &&
                 !XCOPY_IsSameFile(copyFrom, copyTo)) {
 
-                DWORD count;
-                char  answer[10];
-                BOOL  answered = FALSE;
-                WCHAR yesChar[2];
-                WCHAR allChar[2];
-                WCHAR noChar[2];
+                WCHAR answer;
+                WCHAR yesChar = XCOPY_LoadMessage(STRING_YES_CHAR)[0];
+                WCHAR allChar = XCOPY_LoadMessage(STRING_ALL_CHAR)[0];
+                WCHAR noChar = XCOPY_LoadMessage(STRING_NO_CHAR)[0];
 
-                /* Read the A,Y and N characters from the resource file */
-                wcscpy(yesChar, XCOPY_LoadMessage(STRING_YES_CHAR));
-                wcscpy(allChar, XCOPY_LoadMessage(STRING_ALL_CHAR));
-                wcscpy(noChar, XCOPY_LoadMessage(STRING_NO_CHAR));
-
-                while (!answered) {
+                do {
                     XCOPY_wprintf(XCOPY_LoadMessage(STRING_OVERWRITE), copyTo);
-                    ReadFile (GetStdHandle(STD_INPUT_HANDLE), answer, sizeof(answer),
-                              &count, NULL);
-
-                    answered = TRUE;
-                    if (toupper(answer[0]) == allChar[0])
-                        flags |= OPT_NOPROMPT;
-                    else if (toupper(answer[0]) == noChar[0])
-                        skipFile = TRUE;
-                    else if (toupper(answer[0]) != yesChar[0])
-                        answered = FALSE;
-                }
+                    if (!XCOPY_ReadAnswer(&answer)) {
+                        ret = RC_INITERROR;
+                        break;
+                    }
+                } while (answer != yesChar && answer != allChar && answer != noChar);
+                if (ret)
+                    break;
+                if (answer == allChar)
+                    flags |= OPT_NOPROMPT;
+                skipFile = answer == noChar;
             }
 
             /* See if it has to exist! */
@@ -1028,29 +1054,17 @@ static int XCOPY_ProcessDestParm(WCHAR *supplieddestination, WCHAR *stem, WCHAR 
             isDir = TRUE;
 
         } else {
-            DWORD count;
-            char  answer[10] = "";
-            WCHAR fileChar[2];
-            WCHAR dirChar[2];
+            WCHAR answer;
+            WCHAR fileChar = XCOPY_LoadMessage(STRING_FILE_CHAR)[0];
+            WCHAR dirChar = XCOPY_LoadMessage(STRING_DIR_CHAR)[0];
 
-            /* Read the F and D characters from the resource file */
-            wcscpy(fileChar, XCOPY_LoadMessage(STRING_FILE_CHAR));
-            wcscpy(dirChar, XCOPY_LoadMessage(STRING_DIR_CHAR));
-
-            while (answer[0] != fileChar[0] && answer[0] != dirChar[0]) {
+            do {
                 XCOPY_wprintf(XCOPY_LoadMessage(STRING_QISDIR), supplieddestination);
+                if (!XCOPY_ReadAnswer(&answer))
+                    return RC_INITERROR;
+            } while (answer != fileChar && answer != dirChar);
 
-                ReadFile(GetStdHandle(STD_INPUT_HANDLE), answer, sizeof(answer), &count, NULL);
-                WINE_TRACE("User answer %c\n", answer[0]);
-
-                answer[0] = toupper(answer[0]);
-            }
-
-            if (answer[0] == dirChar[0]) {
-                isDir = TRUE;
-            } else {
-                isDir = FALSE;
-            }
+            isDir = answer == dirChar;
         }
     } else {
         isDir = (attribs & FILE_ATTRIBUTE_DIRECTORY);
