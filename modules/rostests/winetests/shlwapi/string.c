@@ -1185,6 +1185,30 @@ static void test_StrCatBuffA(void)
     ok(!memcmp(dest, "xy", 3), "StrCatBuffA did not fill an empty destination\n");
 }
 
+static void test_StrCatBuffW(void)
+{
+    WCHAR dest[8] = {'a', 0x03b1, 0};
+    static const WCHAR suffix[] = {0x03b2, 'c', 0};
+    static const WCHAR combined[] = {'a', 0x03b1, 0x03b2, 'c', 0};
+    static const WCHAR empty[] = {0};
+
+    if (!pStrCatBuffW)
+    {
+        win_skip("StrCatBuffW is not available\n");
+        return;
+    }
+
+    expect_eq(pStrCatBuffW(dest, suffix, ARRAY_SIZE(combined)), dest, PWCHAR, "%p");
+    ok(!memcmp(dest, combined, sizeof(combined)), "StrCatBuffW did not produce the exact fit\n");
+
+    expect_eq(pStrCatBuffW(dest, empty, ARRAY_SIZE(combined)), dest, PWCHAR, "%p");
+    ok(!memcmp(dest, combined, sizeof(combined)), "StrCatBuffW changed the string on an empty append\n");
+
+    dest[0] = 0;
+    expect_eq(pStrCatBuffW(dest, suffix, ARRAY_SIZE(dest)), dest, PWCHAR, "%p");
+    ok(!memcmp(dest, suffix, sizeof(suffix)), "StrCatBuffW did not fill an empty destination\n");
+}
+
 static void test_StrXXX_overflows(void)
 {
     CHAR str1[2*MAX_PATH+1], buf[2*MAX_PATH];
@@ -2127,6 +2151,7 @@ START_TEST(string)
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
   test_StrCatBuffA();
+  test_StrCatBuffW();
   test_StrXXX_overflows();
   test_StrStrA();
   test_StrStrW();
