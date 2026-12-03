@@ -1067,7 +1067,7 @@ START_TEST(ListViewTilePaint)
     UINT columns[] = {2, 1};
     LVTILEINFO tile = {sizeof(tile), 0, ARRAYSIZE(columns), columns};
     LVTILEVIEWINFO layout = {sizeof(layout), LVTVIM_TILESIZE | LVTVIM_COLUMNS,
-                             LVTVIF_FIXEDSIZE, {240, 80}, 2};
+                             LVTVIF_FIXEDWIDTH, {240, 0}, 2};
 
     InitCommonControls();
     cls.lpfnWndProc = TilePaintParentProc;
