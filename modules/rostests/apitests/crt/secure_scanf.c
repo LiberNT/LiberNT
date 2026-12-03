@@ -12,8 +12,12 @@
 
 typedef int (CDECL *SSCANF8)(const char *, const char *, ...);
 typedef int (CDECL *SSCANFW)(const wchar_t *, const wchar_t *, ...);
+typedef int (CDECL *SNSSCANF8)(const char *, size_t, const char *, ...);
+typedef int (CDECL *SNSSCANFW)(const wchar_t *, size_t, const wchar_t *, ...);
 static SSCANF8 psscanf_s;
 static SSCANFW pswscanf_s;
+static SNSSCANF8 psnscanf_s;
+static SNSSCANFW psnwscanf_s;
 
 static int load(void)
 {
@@ -22,8 +26,9 @@ static int load(void)
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
     G("sscanf_s",psscanf_s);G("swscanf_s",pswscanf_s);
+    G("_snscanf_s",psnscanf_s);G("_snwscanf_s",psnwscanf_s);
 #undef G
-    return psscanf_s && pswscanf_s;
+    return psscanf_s && pswscanf_s && psnscanf_s && psnwscanf_s;
 }
 
 static void fill8(char *d) { memset(d, 0x5a, 16); }
@@ -45,6 +50,12 @@ START_TEST(secure_scanf)
     wchar_t w[16];
     int x, y, r, e;
     unsigned ux;
+    float f;
+    double g;
+    char bounded8[4] = {'1','2','9','\0'};
+    wchar_t boundedw[4] = {L'1',L'2',L'9',L'\0'};
+    char embed8[7] = {'a','b','c','\0','X','Y','\0'};
+    wchar_t embedw[7] = {L'a',L'b',L'c',L'\0',L'X',L'Y',L'\0'};
     if (!load()) { skip("secure scanf exports missing\n"); return; }
 
     errno=0; x=7; r=psscanf_s("", "%d", &x); e=errno;
@@ -118,6 +129,69 @@ START_TEST(secure_scanf)
     ok(r == 1, "w-setexact ret=%d\n", r); ok(e == 0, "w-setexact errno=%d\n", e); ok(!wcscmp(w,L"abc"), "w-setexact differs\n"); shapew("w-setexact",w);
     fillw(w); errno=0; r=pswscanf_s(L"abcd", L"%[abc]", w, (unsigned)3); e=errno;
     ok(r == 0, "w-setshort ret=%d\n", r); ok(e == ENOMEM, "w-setshort errno=%d\n", e); shapew("w-setshort",w);
+
+
+    x=y=0; errno=0; r=psnscanf_s("12 34",2,"%d %d",&x,&y); e=errno;
+    ok(r == 1, "ln-cut ret=%d\n", r); ok(e == 0, "ln-cut errno=%d\n", e); ok(x == 12 && y == 0, "ln-cut values=%d,%d\n", x, y);
+    x=y=0; errno=0; r=psnscanf_s("12 34",5,"%d %d",&x,&y); e=errno;
+    ok(r == 2, "ln-exact ret=%d\n", r); ok(e == 0, "ln-exact errno=%d\n", e); ok(x == 12 && y == 34, "ln-exact values=%d,%d\n", x, y);
+    x=0; errno=0; r=psnscanf_s(bounded8,2,"%d",&x); e=errno;
+    ok(r == 1, "ln-bounded ret=%d\n", r); ok(e == 0, "ln-bounded errno=%d\n", e); ok(x == 12, "ln-bounded x=%d\n", x);
+    x=0; errno=0; r=psnscanf_s(bounded8,3,"%d",&x); e=errno;
+    ok(r == 1, "ln-boundedfull ret=%d\n", r); ok(e == 0, "ln-boundedfull errno=%d\n", e); ok(x == 129, "ln-boundedfull x=%d\n", x);
+    fill8(d); errno=0; r=psnscanf_s("abcdef",2,"%s",d,(unsigned)8); e=errno;
+    ok(r == 1, "ln-strcut ret=%d\n", r); ok(e == 0, "ln-strcut errno=%d\n", e); ok(!strcmp(d,"ab"), "ln-strcut out=%s\n", d); shape8("ln-strcut",d);
+    fill8(d); errno=0; r=psnscanf_s(embed8,5,"%s",d,(unsigned)8); e=errno;
+    ok(r == 1, "ln-embed ret=%d\n", r); ok(e == 0, "ln-embed errno=%d\n", e);
+    ok((unsigned char)d[0] == 'a' && (unsigned char)d[1] == 'b' && (unsigned char)d[2] == 'c' &&
+       (unsigned char)d[3] == 0 && (unsigned char)d[4] == 'X' && (unsigned char)d[5] == 0,
+       "ln-embed bytes differ\n"); shape8("ln-embed",d);
+    fill8(d); errno=0; r=psnscanf_s(embed8 + 3,1,"%c",d,(unsigned)8); e=errno;
+    ok(r == 1, "ln-charnul ret=%d\n", r); ok(e == 0, "ln-charnul errno=%d\n", e);
+    ok((unsigned char)d[0] == 0, "ln-charnul byte=%02x\n", (unsigned char)d[0]); shape8("ln-charnul",d);
+    x=7; errno=0; r=psnscanf_s("",1,"%d",&x); e=errno;
+    ok(r == 0, "ln-empty ret=%d\n", r); ok(e == 0, "ln-empty errno=%d\n", e); ok(x == 7, "ln-empty x=%d\n", x);
+
+    f=0; g=0; errno=0; r=psscanf_s("1.5 -2.25", "%f %lf", &f, &g); e=errno;
+    ok(r == 2, "n-float ret=%d\n", r); ok(e == 0, "n-float errno=%d\n", e); ok(f == 1.5f && g == -2.25, "n-float values=%f,%f\n", f, g);
+    f=0; errno=0; r=psscanf_s("1e3", "%f", &f); e=errno;
+    ok(r == 1, "n-exp ret=%d\n", r); ok(e == 0, "n-exp errno=%d\n", e); ok(f == 1000.0f, "n-exp value=%f\n", f);
+    f=9; errno=0; r=psscanf_s("abc", "%f", &f); e=errno;
+    ok(r == 0, "n-floatbad ret=%d\n", r); ok(e == 0, "n-floatbad errno=%d\n", e); ok(f == 9, "n-floatbad value=%f\n", f);
+
+    x=y=0; errno=0; r=psnwscanf_s(L"12 34",2,L"%d %d",&x,&y); e=errno;
+    ok(r == 1, "lw-cut ret=%d\n", r); ok(e == 0, "lw-cut errno=%d\n", e); ok(x == 12 && y == 0, "lw-cut values=%d,%d\n", x, y);
+    x=y=0; errno=0; r=psnwscanf_s(L"12 34",5,L"%d %d",&x,&y); e=errno;
+    ok(r == 2, "lw-exact ret=%d\n", r); ok(e == 0, "lw-exact errno=%d\n", e); ok(x == 12 && y == 34, "lw-exact values=%d,%d\n", x, y);
+    x=0; errno=0; r=psnwscanf_s(boundedw,2,L"%d",&x); e=errno;
+    ok(r == 1, "lw-bounded ret=%d\n", r); ok(e == 0, "lw-bounded errno=%d\n", e); ok(x == 12, "lw-bounded x=%d\n", x);
+    x=0; errno=0; r=psnwscanf_s(boundedw,3,L"%d",&x); e=errno;
+    ok(r == 1, "lw-boundedfull ret=%d\n", r); ok(e == 0, "lw-boundedfull errno=%d\n", e); ok(x == 129, "lw-boundedfull x=%d\n", x);
+    fillw(w); errno=0; r=psnwscanf_s(L"abcdef",2,L"%s",w,(unsigned)8); e=errno;
+    ok(r == 1, "lw-strcut ret=%d\n", r); ok(e == 0, "lw-strcut errno=%d\n", e); ok(!wcscmp(w,L"ab"), "lw-strcut differs\n"); shapew("lw-strcut",w);
+    fillw(w); errno=0; r=psnwscanf_s(embedw,5,L"%s",w,(unsigned)8); e=errno;
+    ok(r == 1, "lw-embed ret=%d\n", r); ok(e == 0, "lw-embed errno=%d\n", e);
+    ok(w[0] == L'a' && w[1] == L'b' && w[2] == L'c' && w[3] == 0 && w[4] == L'X' && w[5] == 0,
+       "lw-embed bytes differ\n"); shapew("lw-embed",w);
+    fillw(w); errno=0; r=psnwscanf_s(embedw + 3,1,L"%c",w,(unsigned)8); e=errno;
+    ok(r == 1, "lw-charnul ret=%d\n", r); ok(e == 0, "lw-charnul errno=%d\n", e);
+    ok(w[0] == 0, "lw-charnul byte=%04x\n", w[0]); shapew("lw-charnul",w);
+    x=7; errno=0; r=psnwscanf_s(L"",1,L"%d",&x); e=errno;
+    ok(r == 0, "lw-empty ret=%d\n", r); ok(e == 0, "lw-empty errno=%d\n", e); ok(x == 7, "lw-empty x=%d\n", x);
+
+    f=0; g=0; errno=0; r=pswscanf_s(L"1.5 -2.25", L"%f %lf", &f, &g); e=errno;
+    ok(r == 2, "w-float ret=%d\n", r); ok(e == 0, "w-float errno=%d\n", e); ok(f == 1.5f && g == -2.25, "w-float values=%f,%f\n", f, g);
+    f=9; errno=0; r=pswscanf_s(L"abc", L"%f", &f); e=errno;
+    ok(r == 0, "w-floatbad ret=%d\n", r); ok(e == 0, "w-floatbad errno=%d\n", e); ok(f == 9, "w-floatbad value=%f\n", f);
+
+    x=7; errno=0; r=psnscanf_s("1",0,"%d",&x); e=errno;
+    ok(r == EOF, "ln-zero ret=%d\n", r); ok(e == 0, "ln-zero errno=%d\n", e); ok(x == 7, "ln-zero x=%d\n", x);
+    x=7; errno=0; r=psnwscanf_s(L"1",0,L"%d",&x); e=errno;
+    ok(r == 0, "lw-zero ret=%d\n", r); ok(e == 0, "lw-zero errno=%d\n", e); ok(x == 7, "lw-zero x=%d\n", x);
+    x=7; errno=0; r=psnscanf_s("1",1,NULL,&x); e=errno;
+    ok(r == EOF, "ln-nullfmt ret=%d\n", r); ok(e == EINVAL, "ln-nullfmt errno=%d\n", e); ok(x == 7, "ln-nullfmt x=%d\n", x);
+    x=7; errno=0; r=psnwscanf_s(L"1",1,NULL,&x); e=errno;
+    ok(r == EOF, "lw-nullfmt ret=%d\n", r); ok(e == EINVAL, "lw-nullfmt errno=%d\n", e); ok(x == 7, "lw-nullfmt x=%d\n", x);
 
     x=7; errno=0; r=psscanf_s("1", NULL, &x); e=errno;
     ok(r == -1, "n-nullfmt ret=%d\n", r); ok(e == EINVAL, "n-nullfmt errno=%d\n", e); ok(x == 7, "n-nullfmt x=%d\n", x);
