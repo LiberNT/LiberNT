@@ -13,10 +13,16 @@ typedef int (CDECL *CPY8)(char *, size_t, const char *);
 typedef int (CDECL *CPY8N)(char *, size_t, const char *, size_t);
 typedef int (CDECL *CPYW)(wchar_t *, size_t, const wchar_t *);
 typedef int (CDECL *CPYWN)(wchar_t *, size_t, const wchar_t *, size_t);
+typedef int (CDECL *SET8)(char *, size_t, int);
+typedef int (CDECL *NSET8)(char *, size_t, int, size_t);
+typedef int (CDECL *SETW)(wchar_t *, size_t, wchar_t);
+typedef int (CDECL *NSETW)(wchar_t *, size_t, wchar_t, size_t);
 static CPY8 pstrcpy_s, pstrcat_s;
 static CPY8N pstrncpy_s, pstrncat_s;
 static CPYW pwcscpy_s, pwcscat_s;
 static CPYWN pwcsncpy_s, pwcsncat_s;
+static SET8 p_strset_s; static NSET8 p_strnset_s;
+static SETW p_wcsset_s; static NSETW p_wcsnset_s;
 
 static void fillc(char *d) { memset(d, 0x55, 12); }
 static void fillw(wchar_t *d) { memset(d, 0x55, 12 * sizeof(*d)); }
@@ -39,9 +45,9 @@ static int load(void)
     HMODULE m = LoadLibraryA(TEST_DLL_NAME);
     ok(m != NULL, "load failed\n"); if (!m) return 0;
 #define G(x) p##x=(void*)GetProcAddress(m,#x);ok(p##x!=NULL,#x " missing\n")
-    G(strcpy_s);G(strcat_s);G(strncpy_s);G(strncat_s);G(wcscpy_s);G(wcscat_s);G(wcsncpy_s);G(wcsncat_s);
+    G(strcpy_s);G(strcat_s);G(strncpy_s);G(strncat_s);G(wcscpy_s);G(wcscat_s);G(wcsncpy_s);G(wcsncat_s);G(_strset_s);G(_strnset_s);G(_wcsset_s);G(_wcsnset_s);
 #undef G
-    return pstrcpy_s&&pstrcat_s&&pstrncpy_s&&pstrncat_s&&pwcscpy_s&&pwcscat_s&&pwcsncpy_s&&pwcsncat_s;
+    return pstrcpy_s&&pstrcat_s&&pstrncpy_s&&pstrncat_s&&pwcscpy_s&&pwcscat_s&&pwcsncpy_s&&pwcsncat_s&&p_strset_s&&p_strnset_s&&p_wcsset_s&&p_wcsnset_s;
 }
 START_TEST(secure_string)
 {
@@ -75,4 +81,35 @@ START_TEST(secure_string)
     CWU(pwcscat_s,SWAB,5,L"x",0,wabx);CWU(pwcscat_s,SWAB,4,L"x",0,wabx);CWU(pwcscat_s,SWAB,3,L"x",ERANGE,NULL);
     CW(pwcsncpy_s,SW,6,L"abcd",2,0,wab);CW(pwcsncpy_s,SW,6,L"abcd",4,0,wabcd);CW(pwcsncpy_s,SW,3,L"abcd",3,ERANGE,NULL);CW(pwcsncpy_s,SW,3,L"abcd",_TRUNCATE,STRUNCATE,wab);
     CW(pwcsncat_s,SWAB,7,L"cdef",2,0,wabcd);CW(pwcsncat_s,SWAB,7,L"cdef",9,0,wabcdef);CW(pwcsncat_s,SWAB,4,L"cdef",4,ERANGE,NULL);CW(pwcsncat_s,SWAB,4,L"cdef",_TRUNCATE,STRUNCATE,wabc);
+
+    {
+        static const char sx[]={'x','x','x','x','x','x',0,0x55,0x55,0x55,0x55,0x55};
+        static const char sx3[]={'x','x','x','d','e','f',0,0x55,0x55,0x55,0x55,0x55};
+        static const char serrset[]={0,'x','x','x','x','f',0,0x55,0x55,0x55,0x55,0x55};
+        static const char serrnset[]={0,'x','c','d','e','f',0,0x55,0x55,0x55,0x55,0x55};
+        static const wchar_t wx[]={L'x',L'x',L'x',L'x',L'x',L'x',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t wx3[]={L'x',L'x',L'x',L'd',L'e',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t werrset[]={0,L'x',L'x',L'x',L'x',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t werrnset[]={0,L'x',L'c',L'd',L'e',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+#define SABCDEF fillc(c);memcpy(c,"abcdef",7)
+#define SWABCDEF fillw(w);memcpy(w,L"abcdef",7*sizeof(wchar_t))
+#define SET8(setup,size,val,expect,exp) do{setup;errno=0;r=p_strset_s(c,size,val);e=errno;chk8("strset-" #expect,r,e,expect,c,exp,12);}while(0)
+#define NSET8(setup,size,val,count,expect,exp) do{setup;errno=0;r=p_strnset_s(c,size,val,count);e=errno;chk8("strnset-" #expect,r,e,expect,c,exp,12);}while(0)
+#define SETW(setup,size,val,expect,exp) do{setup;errno=0;r=p_wcsset_s(w,size,val);e=errno;chkw("wcsset-" #expect,r,e,expect,w,exp,12);}while(0)
+#define NSETW(setup,size,val,count,expect,exp) do{setup;errno=0;r=p_wcsnset_s(w,size,val,count);e=errno;chkw("wcsnset-" #expect,r,e,expect,w,exp,12);}while(0)
+        SET8(SABCDEF,7,'x',0,sx);SET8(SABCDEF,10,'x',0,sx);SET8(SABCDEF,6,'x',EINVAL,serrset);SET8(SABCDEF,0,'x',EINVAL,abcdef);
+        NSET8(SABCDEF,7,'x',3,0,sx3);NSET8(SABCDEF,7,'x',9,0,sx);NSET8(SABCDEF,7,'x',0,0,abcdef);NSET8(SABCDEF,6,'x',2,EINVAL,serrnset);NSET8(SABCDEF,7,'x',6,0,sx);
+        SETW(SWABCDEF,7,L'x',0,wx);SETW(SWABCDEF,6,L'x',EINVAL,werrset);
+        NSETW(SWABCDEF,7,L'x',3,0,wx3);NSETW(SWABCDEF,7,L'x',9,0,wx);NSETW(SWABCDEF,6,L'x',2,EINVAL,werrnset);
+        errno=0;r=p_strset_s(NULL,1,'x');e=errno;ok(r==EINVAL,"strset-null ret=%d\n",r);ok(e==EINVAL,"strset-null errno=%d\n",e);
+        errno=0;r=p_strnset_s(NULL,1,'x',1);e=errno;ok(r==EINVAL,"strnset-null ret=%d\n",r);ok(e==EINVAL,"strnset-null errno=%d\n",e);
+        errno=0;r=p_strnset_s(NULL,0,'x',0);e=errno;ok(r==0,"strnset-null000 ret=%d\n",r);ok(e==0,"strnset-null000 errno=%d\n",e);
+        errno=0;r=p_wcsset_s(NULL,1,L'x');e=errno;ok(r==EINVAL,"wcsset-null ret=%d\n",r);ok(e==EINVAL,"wcsset-null errno=%d\n",e);
+        errno=0;r=p_wcsnset_s(NULL,1,L'x',1);e=errno;ok(r==EINVAL,"wcsnset-null ret=%d\n",r);ok(e==EINVAL,"wcsnset-null errno=%d\n",e);
+        errno=0;r=p_wcsnset_s(NULL,0,L'x',0);e=errno;ok(r==0,"wcsnset-null000 ret=%d\n",r);ok(e==0,"wcsnset-null000 errno=%d\n",e);
+#undef SET8
+#undef NSET8
+#undef SETW
+#undef NSETW
+    }
 }
