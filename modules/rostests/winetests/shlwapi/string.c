@@ -1000,6 +1000,33 @@ static void test_StrRStrI(void)
 
 }
 
+#ifdef __REACTOS__
+static void test_StrRStrIA(void)
+{
+    static const struct
+    {
+        const char *source;
+        const char *search;
+        int offset;
+    } cases[] =
+    {
+        {"red RED", "ReD", 4},
+        {"red RED", "blue", -1},
+        {"", "red", -1},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const char *source = cases[i].source;
+        const char *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const char *result = StrRStrIA(source, NULL, cases[i].search);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 static void test_SHAnsiToAnsi(void)
 {
   char dest[8];
@@ -1241,6 +1268,34 @@ if (0)
         win_skip("wnsprintfW() is not available\n");
 }
 
+#ifdef __REACTOS__
+static void test_StrPBrkA(void)
+{
+    static const struct
+    {
+        const char *source;
+        const char *set;
+        int offset;
+    } cases[] =
+    {
+        {"alpha:beta/gamma", "/:", 5},
+        {"ABC", "a", -1},
+        {"abc", "", -1},
+        {"feed", "e", 1},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const char *source = cases[i].source;
+        const char *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const char *result = StrPBrkA(source, cases[i].set);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 static void test_StrStrA(void)
 {
     static const char *deadbeefA = "DeAdBeEf";
@@ -1287,6 +1342,34 @@ static void test_StrStrA(void)
            i, StrStrA_cases[i].expect, ret);
     }
 }
+
+#ifdef __REACTOS__
+static void test_StrPBrkW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        const WCHAR *set;
+        int offset;
+    } cases[] =
+    {
+        {L"alpha:beta/gamma", L"/:", 5},
+        {L"ABC", L"a", -1},
+        {L"abc", L"", -1},
+        {L"caf\u00e9", L"\u00e9", 3},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *source = cases[i].source;
+        const WCHAR *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const WCHAR *result = StrPBrkW(source, cases[i].set);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
 
 static void test_StrStrW(void)
 {
@@ -1390,6 +1473,36 @@ static void test_StrStrIA(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrRChrIW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        WCHAR match;
+        unsigned int limit;
+        int offset;
+    } cases[] =
+    {
+        {L"aAaA", L'a', 0, 3},
+        {L"aAaA", L'a', 2, 1},
+        {L"aAaA", L'z', 0, -1},
+        {L"a\u00e9\u00c9", L'\u00e9', 0, 2},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *source = cases[i].source;
+        const WCHAR *end = cases[i].limit ? source + cases[i].limit : NULL;
+        const WCHAR *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const WCHAR *result = StrRChrIW(source, end, cases[i].match);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 static void test_StrStrIW(void)
 {
     static const WCHAR emptyW[] = {0};
@@ -1445,6 +1558,41 @@ static void test_StrStrIW(void)
            i, StrStrIW_cases[i].expect, ret);
     }
 }
+
+#ifdef __REACTOS__
+static void test_StrTrimA(void)
+{
+    static const struct
+    {
+        const char *source;
+        const char *trim;
+        BOOL removed;
+        const char *result;
+    } cases[] =
+    {
+        {"  alpha  ", " ", TRUE, "alpha"},
+        {"._alpha_.", "._", TRUE, "alpha"},
+        {"alpha beta", " ", FALSE, "alpha beta"},
+        {"..report..", ".", TRUE, "report"},
+        {"....", ".", TRUE, ""},
+        {"", ".", FALSE, ""},
+        {"..al.pha..", ".", TRUE, "al.pha"},
+        {"..alpha..", "", FALSE, "..alpha.."},
+    };
+    char buffer[32];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL ret;
+
+        lstrcpyA(buffer, cases[i].source);
+        ret = StrTrimA(buffer, cases[i].trim);
+        ok(ret == cases[i].removed && !lstrcmpA(buffer, cases[i].result),
+           "Case %u: got %d, %s\n", i, ret, buffer);
+    }
+}
+#endif
 
 static void test_StrStrNW(void)
 {
@@ -1527,6 +1675,41 @@ static void test_StrStrNW(void)
         ok(!ret, "Expected StrStrNW to return NULL, got %p\n", ret);
     }
 }
+
+#ifdef __REACTOS__
+static void test_StrTrimW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        const WCHAR *trim;
+        BOOL removed;
+        const WCHAR *result;
+    } cases[] =
+    {
+        {L"  alpha  ", L" ", TRUE, L"alpha"},
+        {L"._alpha_.", L"._", TRUE, L"alpha"},
+        {L"alpha beta", L" ", FALSE, L"alpha beta"},
+        {L"\u00b7caf\u00e9\u00b7", L"\u00b7", TRUE, L"caf\u00e9"},
+        {L"\u00b7 \u00b7", L" \u00b7", TRUE, L""},
+        {L"", L"\u00b7", FALSE, L""},
+        {L"\u00b7al\u00b7pha\u00b7", L"\u00b7", TRUE, L"al\u00b7pha"},
+        {L"\u00b7alpha\u00b7", L"", FALSE, L"\u00b7alpha\u00b7"},
+    };
+    WCHAR buffer[32];
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        BOOL ret;
+
+        lstrcpyW(buffer, cases[i].source);
+        ret = StrTrimW(buffer, cases[i].trim);
+        ok(ret == cases[i].removed && !lstrcmpW(buffer, cases[i].result),
+           "Case %u: got %d, %s\n", i, ret, wine_dbgstr_w(buffer));
+    }
+}
+#endif
 
 static void test_StrStrNIW(void)
 {
@@ -1909,6 +2092,36 @@ static void test_printf_format(void)
     }
 }
 
+#ifdef __REACTOS__
+static void test_StrRStrIW(void)
+{
+    static const struct
+    {
+        const WCHAR *source;
+        const WCHAR *search;
+        unsigned int limit;
+        int offset;
+    } cases[] =
+    {
+        {L"red RED", L"ReD", 0, 4},
+        {L"red RED", L"RED", 4, 0},
+        {L"red RED", L"blue", 0, -1},
+        {L"r\u00e9sum\u00e9 R\u00c9SUM\u00c9", L"R\u00e9sum\u00e9", 0, 7},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *source = cases[i].source;
+        const WCHAR *end = cases[i].limit ? source + cases[i].limit : NULL;
+        const WCHAR *expected = cases[i].offset >= 0 ? source + cases[i].offset : NULL;
+        const WCHAR *result = StrRStrIW(source, end, cases[i].search);
+
+        ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+}
+#endif
+
 START_TEST(string)
 {
   HMODULE hShlwapi;
@@ -1921,6 +2134,9 @@ START_TEST(string)
 
   hShlwapi = GetModuleHandleA("shlwapi");
   pChrCmpIA = (void *)GetProcAddress(hShlwapi, "ChrCmpIA");
+#ifdef __REACTOS__
+  test_StrRStrIW();
+#endif
   pChrCmpIW = (void *)GetProcAddress(hShlwapi, "ChrCmpIW");
   pIntlStrEqWorkerA = (void *)GetProcAddress(hShlwapi, "IntlStrEqWorkerA");
   pIntlStrEqWorkerW = (void *)GetProcAddress(hShlwapi, "IntlStrEqWorkerW");
@@ -1987,14 +2203,32 @@ START_TEST(string)
   test_StrCpyNXA();
   test_StrCpyNXW();
   test_StrRStrI();
+#ifdef __REACTOS__
+  test_StrRStrIA();
+#endif
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
   test_StrXXX_overflows();
+#ifdef __REACTOS__
+  test_StrPBrkA();
+#endif
   test_StrStrA();
+#ifdef __REACTOS__
+  test_StrPBrkW();
+#endif
   test_StrStrW();
   test_StrStrIA();
+#ifdef __REACTOS__
+  test_StrRChrIW();
+#endif
   test_StrStrIW();
+#ifdef __REACTOS__
+  test_StrTrimA();
+#endif
   test_StrStrNW();
+#ifdef __REACTOS__
+  test_StrTrimW();
+#endif
   test_StrStrNIW();
   test_StrCatChainW();
   test_printf_format();
