@@ -97,6 +97,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/secure_file.c
     ../crt/secure_time.c
     ../crt/secure_search.c
+    ../crt/secure_mbchar.c
     ../crt/_strupr.c
     ../crt/_vscprintf.c
     ../crt/_vscwprintf.c
