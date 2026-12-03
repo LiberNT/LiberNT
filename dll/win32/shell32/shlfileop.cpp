@@ -40,6 +40,7 @@ typedef struct
     SHFILEOPSTRUCTW *req;
     DWORD dwYesToAllMask;
     BOOL bManyItems;
+    BOOL bManyFiles;
     BOOL bCancelled;
     IOperationsProgressDialog *progress;
     FILEOP_PROGRESS *sharedProgress;
@@ -413,7 +414,8 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     hIcon = LoadIconW(ids.hIconInstance, (LPWSTR)MAKEINTRESOURCE(ids.icon_resource_id));
 
     _OperationBlockUI(op, TRUE);
-    ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, op && op->bManyItems);
+    const BOOL many = op && (op->bManyItems || (nKindOfDialog == ASK_OVERWRITE_FILE && op->bManyFiles));
+    ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, many);
     _OperationBlockUI(op, FALSE);
     if (op)
     {
@@ -1505,6 +1507,7 @@ static DWORD copy_move_wildcard(FILE_OPERATION *op, const FILE_ENTRY *feFrom, co
     StringCchCopyW(szFrom, MAX_PATH, feFrom->szFullPath);
     ZeroMemory(&Files, sizeof(Files));
     parse_file_list(&Files, szFrom);
+    op->bManyFiles |= Files.dwNumFiles > 1;
 
     for (i = 0; i < Files.dwNumFiles && ret == ERROR_SUCCESS; i++)
         ret = copy_move_item(op, &Files.feFiles[i], feTo, TRUE);
