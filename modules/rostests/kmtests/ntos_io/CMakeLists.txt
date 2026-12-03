@@ -48,6 +48,20 @@ target_compile_definitions(ioi8042startinformation_drv PRIVATE KMT_STANDALONE_DR
 add_rostests_file(TARGET ioi8042startinformation_drv)
 
 #
+# IoCompletionRundown
+#
+list(APPEND IOCOMPLETIONRUNDOWN_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    IoCompletionRundown_drv.c)
+
+add_library(iocompletionrundown_drv MODULE ${IOCOMPLETIONRUNDOWN_DRV_SOURCE})
+set_module_type(iocompletionrundown_drv kernelmodedriver)
+target_link_libraries(iocompletionrundown_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(iocompletionrundown_drv ntoskrnl hal)
+target_compile_definitions(iocompletionrundown_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET iocompletionrundown_drv)
+
+#
 # IoIs32bitProcess
 #
 list(APPEND IOIS32BITPROCESS_DRV_SOURCE

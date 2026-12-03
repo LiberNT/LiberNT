@@ -361,7 +361,7 @@ TestQueueRundown(VOID)
         Poll.QuadPart = 0;
         First = KeRemoveQueue(&Queue, KernelMode, &Poll);
         ok_eq_pointer(First, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
-        ok_eq_ulong(Queue.CurrentCount, 0UL);
+        ok_eq_ulong(Queue.CurrentCount, 1UL);
         ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "Abandoned queue has a new worker");
     }
 
@@ -377,6 +377,61 @@ TestQueueRundown(VOID)
     ok_eq_ulong(Queue.CurrentCount, 0UL);
     ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "Rundown thread list should be empty");
     ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+}
+
+static
+VOID
+TestQueueAbandonedCount(VOID)
+{
+    KQUEUE Queue;
+    KQUEUE Other;
+    LIST_ENTRY Entry;
+    LARGE_INTEGER Poll;
+    PLIST_ENTRY Result;
+
+    Poll.QuadPart = 0;
+
+    KeInitializeQueue(&Queue, 0);
+    KeRundownQueue(&Queue);
+    Result = KeRemoveQueue(&Queue, KernelMode, &Poll);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 1UL);
+    Result = KeRemoveQueue(&Queue, KernelMode, &Poll);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 2UL);
+    ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "An abandoned dequeue should not join the queue");
+    ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+    ok_eq_pointer(KeRundownQueue(&Queue), NULL);
+    ok_eq_ulong(Queue.CurrentCount, 0UL);
+
+    KeInitializeQueue(&Queue, 1);
+    KeInsertQueue(&Queue, &Entry);
+    ok_eq_pointer(KeRemoveQueue(&Queue, KernelMode, NULL), &Entry);
+    ok_eq_ulong(Queue.CurrentCount, 1UL);
+    ok_eq_pointer(KeRundownQueue(&Queue), NULL);
+    ok_eq_ulong(Queue.CurrentCount, 0UL);
+    ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+    Result = KeRemoveQueue(&Queue, KernelMode, &Poll);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 1UL);
+    ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "An abandoned dequeue should not join the queue");
+    KeRundownQueue(&Queue);
+
+    KeInitializeQueue(&Queue, 1);
+    KeInsertQueue(&Queue, &Entry);
+    ok_eq_pointer(KeRemoveQueue(&Queue, KernelMode, NULL), &Entry);
+    KeInitializeQueue(&Other, 0);
+    KeRundownQueue(&Other);
+    Result = KeRemoveQueue(&Other, KernelMode, &Poll);
+    trace("[KeQueue][AbandonedCount] leave current=%lu other=%lu thread-queue=%p\n", Queue.CurrentCount, Other.CurrentCount, KeGetCurrentThread()->Queue);
+    ok_eq_pointer(Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Queue.CurrentCount, 0UL);
+    ok_bool_true(IsListEmpty(&Queue.ThreadListHead), "The queue left behind should drop the thread");
+    ok_eq_ulong(Other.CurrentCount, 1UL);
+    ok_bool_true(IsListEmpty(&Other.ThreadListHead), "An abandoned dequeue should not join the queue");
+    ok_eq_pointer(KeGetCurrentThread()->Queue, NULL);
+    KeRundownQueue(&Queue);
+    KeRundownQueue(&Other);
 }
 
 static
@@ -585,6 +640,8 @@ TestQueueRundownWaiter(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     trace("[KeQueue][Rundown] result=%p abandoned=%u current=%lu wait-empty=%u thread-empty=%u\n", Context.Result, Context.Queue.Header.Abandoned, Context.CurrentCount, IsListEmpty(&Context.Queue.Header.WaitListHead), IsListEmpty(&Context.Queue.ThreadListHead));
     ok_eq_pointer(Context.Result, (PLIST_ENTRY)(ULONG_PTR)STATUS_ABANDONED);
+    ok_eq_ulong(Context.CurrentCount, 1UL);
+    ok_eq_ulong(Context.Queue.CurrentCount, 1UL);
     ok_bool_true(Context.Queue.Header.Abandoned, "Rundown queue should be abandoned");
     ok_bool_true(IsListEmpty(&Context.Queue.Header.WaitListHead), "Rundown wait list should be empty");
     ok_bool_true(IsListEmpty(&Context.Queue.ThreadListHead), "Rundown thread list should be empty");
@@ -718,6 +775,367 @@ TestQueueRundownMultipleWaiter(
         ok_eq_hex(Status, STATUS_SUCCESS);
         ObDereferenceObject(ThreadObject);
     }
+}
+
+typedef struct _QUEUE_RUNDOWN_ORDER_CONTEXT
+{
+    KQUEUE Queue;
+    KEVENT Event;
+    KEVENT Fresh;
+    KEVENT Completed;
+    PVOID Objects[2];
+    ULONG Count;
+    LARGE_INTEGER Timeout;
+    NTSTATUS Status;
+    NTSTATUS NextStatus;
+} QUEUE_RUNDOWN_ORDER_CONTEXT, *PQUEUE_RUNDOWN_ORDER_CONTEXT;
+
+#define QUEUE_RACE_EVENT 0
+#define QUEUE_RACE_TIMER 1
+#define QUEUE_RACE_PAST_DEADLINE 2
+
+typedef struct _QUEUE_RUNDOWN_RACE_CONTEXT
+{
+    KQUEUE Queue;
+    KEVENT Event;
+    KEVENT Fresh;
+    ULONG Mode;
+    volatile LONG Iteration;
+    volatile LONG Finished;
+    volatile LONG Stop;
+    NTSTATUS Status;
+    NTSTATUS NextStatus;
+} QUEUE_RUNDOWN_RACE_CONTEXT, *PQUEUE_RUNDOWN_RACE_CONTEXT;
+
+static
+VOID
+NTAPI
+QueueRundownOrderThread(
+    _In_ PVOID Parameter)
+{
+    PQUEUE_RUNDOWN_ORDER_CONTEXT Context = Parameter;
+    LARGE_INTEGER Zero;
+
+    if (Context->Count == 1)
+        Context->Status = KeWaitForSingleObject(Context->Objects[0], Executive, KernelMode, FALSE, &Context->Timeout);
+    else
+        Context->Status = KeWaitForMultipleObjects(Context->Count, Context->Objects, WaitAny, Executive, KernelMode, FALSE, &Context->Timeout, NULL);
+    Zero.QuadPart = 0;
+    Context->NextStatus = KeWaitForSingleObject(&Context->Fresh, Executive, KernelMode, FALSE, &Zero);
+    KeSetEvent(&Context->Completed, IO_NO_INCREMENT, FALSE);
+}
+
+static
+VOID
+InitializeOrderContext(
+    _Out_ PQUEUE_RUNDOWN_ORDER_CONTEXT Context,
+    _In_ ULONG Count,
+    _In_ ULONG QueueIndex)
+{
+    RtlZeroMemory(Context, sizeof(*Context));
+    KeInitializeQueue(&Context->Queue, 1);
+    KeInitializeEvent(&Context->Event, SynchronizationEvent, FALSE);
+    KeInitializeEvent(&Context->Fresh, NotificationEvent, FALSE);
+    KeInitializeEvent(&Context->Completed, NotificationEvent, FALSE);
+    Context->Count = Count;
+    Context->Objects[QueueIndex] = &Context->Queue;
+    if (Count == 2)
+        Context->Objects[1 - QueueIndex] = &Context->Event;
+    Context->Status = STATUS_PENDING;
+    Context->NextStatus = STATUS_PENDING;
+}
+
+static
+VOID
+TestQueueRundownEventOrder(
+    _In_ ULONG QueueIndex,
+    _In_ BOOLEAN EventFirst)
+{
+    QUEUE_RUNDOWN_ORDER_CONTEXT Context;
+    LARGE_INTEGER Timeout;
+    PKTHREAD Thread;
+    PLIST_ENTRY First;
+    NTSTATUS Status;
+    BOOLEAN WaiterVisible;
+    LONG EventState;
+
+    InitializeOrderContext(&Context, 2, QueueIndex);
+    Context.Timeout.QuadPart = -2LL * 10 * 1000 * 1000;
+    Thread = KmtStartThread(QueueRundownOrderThread, &Context);
+    if (!Thread)
+    {
+        KeRundownQueue(&Context.Queue);
+        return;
+    }
+
+    WaiterVisible = WaitForQueueWaiter(&Context.Queue);
+    ok_bool_true(WaiterVisible, "Order waiter should be published");
+    Timeout.QuadPart = -20LL * 10 * 1000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Timeout);
+
+    Timeout.QuadPart = -5LL * 10 * 1000 * 1000;
+    if (EventFirst)
+    {
+        KeSetEvent(&Context.Event, IO_NO_INCREMENT, FALSE);
+        Status = KeWaitForSingleObject(&Context.Completed, Executive, KernelMode, FALSE, &Timeout);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        First = KeRundownQueue(&Context.Queue);
+    }
+    else
+    {
+        First = KeRundownQueue(&Context.Queue);
+        KeSetEvent(&Context.Event, IO_NO_INCREMENT, FALSE);
+        Status = KeWaitForSingleObject(&Context.Completed, Executive, KernelMode, FALSE, &Timeout);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+
+    EventState = KeReadStateEvent(&Context.Event);
+    trace("[KeQueue][Order] queue-index=%lu event-first=%u status=%08lx next=%08lx event=%ld wait-empty=%u\n", QueueIndex, EventFirst, Context.Status, Context.NextStatus, EventState, IsListEmpty(&Context.Queue.Header.WaitListHead));
+    ok_eq_pointer(First, NULL);
+    if (EventFirst)
+    {
+        ok_eq_hex(Context.Status, (NTSTATUS)(STATUS_WAIT_0 + 1 - QueueIndex));
+        ok_eq_long(EventState, 0L);
+    }
+    else
+    {
+        ok_eq_hex(Context.Status, (NTSTATUS)(STATUS_WAIT_0 + QueueIndex));
+        ok_eq_long(EventState, 1L);
+    }
+    ok_eq_hex(Context.NextStatus, STATUS_TIMEOUT);
+    ok_bool_true(IsListEmpty(&Context.Queue.Header.WaitListHead), "Order wait list should be empty");
+    KmtFinishThread(Thread, NULL);
+}
+
+static
+VOID
+TestQueueRundownPastDeadline(VOID)
+{
+    KQUEUE Queue;
+    KEVENT Event;
+    LARGE_INTEGER Deadline;
+    PVOID Objects[2];
+    NTSTATUS Status;
+
+    KeInitializeQueue(&Queue, 1);
+    KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
+    KeQuerySystemTime(&Deadline);
+    Deadline.QuadPart -= 10LL * 1000 * 1000;
+    Objects[0] = &Queue;
+    Objects[1] = &Event;
+
+    Status = KeWaitForSingleObject(&Queue, Executive, KernelMode, FALSE, &Deadline);
+    ok_eq_hex(Status, STATUS_TIMEOUT);
+
+    KeRundownQueue(&Queue);
+    Status = KeWaitForSingleObject(&Queue, Executive, KernelMode, FALSE, &Deadline);
+    trace("[KeQueue][PastDeadline] single=%08lx\n", Status);
+    ok_eq_hex(Status, STATUS_TIMEOUT);
+
+    Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, Executive, KernelMode, FALSE, &Deadline, NULL);
+    trace("[KeQueue][PastDeadline] any=%08lx\n", Status);
+    ok_eq_hex(Status, STATUS_TIMEOUT);
+
+    KeSetEvent(&Event, IO_NO_INCREMENT, FALSE);
+    Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, Executive, KernelMode, FALSE, &Deadline, NULL);
+    trace("[KeQueue][PastDeadline] any-signalled=%08lx event=%ld\n", Status, KeReadStateEvent(&Event));
+    ok_eq_hex(Status, (NTSTATUS)(STATUS_WAIT_0 + 1));
+    ok_eq_long(KeReadStateEvent(&Event), 0L);
+}
+
+static
+VOID
+TestQueueRundownPendingDeadline(
+    _In_ ULONG Count,
+    _In_ ULONG QueueIndex)
+{
+    QUEUE_RUNDOWN_ORDER_CONTEXT Context;
+    LARGE_INTEGER Timeout;
+    PKTHREAD Thread;
+    PLIST_ENTRY First;
+    NTSTATUS Status;
+    BOOLEAN WaiterVisible;
+
+    InitializeOrderContext(&Context, Count, QueueIndex);
+    KeQuerySystemTime(&Context.Timeout);
+    Context.Timeout.QuadPart += 3LL * 10 * 1000 * 1000;
+    Thread = KmtStartThread(QueueRundownOrderThread, &Context);
+    if (!Thread)
+    {
+        KeRundownQueue(&Context.Queue);
+        return;
+    }
+
+    WaiterVisible = WaitForQueueWaiter(&Context.Queue);
+    ok_bool_true(WaiterVisible, "Deadline waiter should be published");
+    First = KeRundownQueue(&Context.Queue);
+    ok_eq_pointer(First, NULL);
+
+    Timeout.QuadPart = -2LL * 10 * 1000 * 1000;
+    Status = KeWaitForSingleObject(&Context.Completed, Executive, KernelMode, FALSE, &Timeout);
+    trace("[KeQueue][PendingDeadline] count=%lu queue-index=%lu completed=%08lx status=%08lx next=%08lx\n", Count, QueueIndex, Status, Context.Status, Context.NextStatus);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (Status != STATUS_SUCCESS)
+    {
+        Timeout.QuadPart = -5LL * 10 * 1000 * 1000;
+        KeWaitForSingleObject(&Context.Completed, Executive, KernelMode, FALSE, &Timeout);
+    }
+    ok_eq_hex(Context.Status, (NTSTATUS)(STATUS_WAIT_0 + QueueIndex));
+    ok_eq_hex(Context.NextStatus, STATUS_TIMEOUT);
+    KmtFinishThread(Thread, NULL);
+}
+
+static
+LONG
+QueueRaceRead(
+    _In_ volatile LONG *Value)
+{
+    return InterlockedCompareExchange((PLONG)Value, 0, 0);
+}
+
+static
+VOID
+NTAPI
+QueueRundownRaceThread(
+    _In_ PVOID Parameter)
+{
+    PQUEUE_RUNDOWN_RACE_CONTEXT Context = Parameter;
+    LARGE_INTEGER Timeout;
+    LARGE_INTEGER Zero;
+    PVOID Objects[2];
+    LONG Done = 0;
+
+    KeSetSystemAffinityThread((KAFFINITY)1 << 1);
+    for (;;)
+    {
+        while (QueueRaceRead(&Context->Iteration) == Done && !QueueRaceRead(&Context->Stop))
+            YieldProcessor();
+        if (QueueRaceRead(&Context->Stop))
+            break;
+        Done = QueueRaceRead(&Context->Iteration);
+
+        if (Context->Mode == QUEUE_RACE_EVENT)
+        {
+            Objects[0] = &Context->Queue;
+            Objects[1] = &Context->Event;
+            Timeout.QuadPart = -100LL * 10 * 1000;
+            Context->Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Objects), Objects, WaitAny, Executive, KernelMode, FALSE, &Timeout, NULL);
+        }
+        else
+        {
+            if (Context->Mode == QUEUE_RACE_TIMER)
+            {
+                Timeout.QuadPart = -10LL * 1000 * (1 + (Done % 2));
+            }
+            else
+            {
+                KeQuerySystemTime(&Timeout);
+                Timeout.QuadPart -= 1;
+            }
+            Context->Status = KeWaitForSingleObject(&Context->Queue, Executive, KernelMode, FALSE, &Timeout);
+        }
+
+        Zero.QuadPart = 0;
+        Context->NextStatus = KeWaitForSingleObject(&Context->Fresh, Executive, KernelMode, FALSE, &Zero);
+        InterlockedExchange((PLONG)&Context->Finished, Done);
+    }
+
+    KeRevertToUserAffinityThread();
+}
+
+static
+VOID
+TestQueueRundownRace(
+    _In_ ULONG Mode,
+    _In_ LONG Iterations)
+{
+    QUEUE_RUNDOWN_RACE_CONTEXT Context;
+    PKTHREAD Thread;
+    LONG Iteration;
+    ULONG Spin;
+    ULONG Stall;
+    ULONG Released = 0;
+    ULONG Other = 0;
+    ULONG Bad = 0;
+    ULONG Leaked = 0;
+    ULONG Hung = 0;
+    LONG EventState;
+
+    if (KeNumberProcessors < 2)
+    {
+        skip(FALSE, "Single CPU -- skipping KeQueue rundown race\n");
+        return;
+    }
+
+    RtlZeroMemory(&Context, sizeof(Context));
+    Context.Mode = Mode;
+    KeInitializeEvent(&Context.Fresh, NotificationEvent, FALSE);
+    KeSetSystemAffinityThread((KAFFINITY)1);
+    Thread = KmtStartThread(QueueRundownRaceThread, &Context);
+    if (!Thread)
+    {
+        KeRevertToUserAffinityThread();
+        return;
+    }
+
+    for (Iteration = 1; Iteration <= Iterations; Iteration++)
+    {
+        KeInitializeQueue(&Context.Queue, 1);
+        KeInitializeEvent(&Context.Event, SynchronizationEvent, FALSE);
+        Context.Status = STATUS_PENDING;
+        Context.NextStatus = STATUS_PENDING;
+        if (Mode == QUEUE_RACE_TIMER)
+            Stall = 500 + ((ULONG)Iteration * 97) % 2500;
+        else
+            Stall = (ULONG)Iteration % 4;
+
+        InterlockedExchange((PLONG)&Context.Iteration, Iteration);
+        KeStallExecutionProcessor(Stall);
+        KeRundownQueue(&Context.Queue);
+        if (Mode == QUEUE_RACE_EVENT)
+            KeSetEvent(&Context.Event, IO_NO_INCREMENT, FALSE);
+
+        for (Spin = 0; QueueRaceRead(&Context.Finished) != Iteration && Spin < 200000; Spin++)
+            KeStallExecutionProcessor(10);
+        if (QueueRaceRead(&Context.Finished) != Iteration)
+        {
+            Hung++;
+            break;
+        }
+
+        EventState = KeReadStateEvent(&Context.Event);
+        if (Context.NextStatus != STATUS_TIMEOUT)
+            Leaked++;
+        if (!IsListEmpty(&Context.Queue.Header.WaitListHead))
+            Bad++;
+        if (Mode == QUEUE_RACE_EVENT)
+        {
+            if (Context.Status == STATUS_WAIT_0 && EventState == 1)
+                Released++;
+            else if (Context.Status == STATUS_WAIT_0 + 1 && EventState == 0)
+                Other++;
+            else
+                Bad++;
+        }
+        else
+        {
+            if (Context.Status == STATUS_SUCCESS)
+                Released++;
+            else if (Context.Status == STATUS_TIMEOUT)
+                Other++;
+            else
+                Bad++;
+        }
+    }
+
+    trace("[KeQueue][Race] mode=%lu iterations=%ld released=%lu other=%lu bad=%lu leaked=%lu hung=%lu\n", Mode, Iteration - 1, Released, Other, Bad, Leaked, Hung);
+    ok_eq_ulong(Bad, 0UL);
+    ok_eq_ulong(Leaked, 0UL);
+    ok_eq_ulong(Hung, 0UL);
+
+    InterlockedExchange((PLONG)&Context.Stop, 1);
+    KmtFinishThread(Thread, NULL);
+    KeRevertToUserAffinityThread();
 }
 
 #ifdef _M_ARM64
@@ -900,9 +1318,20 @@ START_TEST(KeQueue)
     TestQueueHeadInsert();
     TestQueueRundown();
     TestQueueRundownWaiter();
+    TestQueueAbandonedCount();
     TestQueueRundownObjectWaiter();
     TestQueueRundownMultipleWaiter(WaitAny);
     TestQueueRundownMultipleWaiter(WaitAll);
+    TestQueueRundownEventOrder(0, FALSE);
+    TestQueueRundownEventOrder(1, FALSE);
+    TestQueueRundownEventOrder(0, TRUE);
+    TestQueueRundownEventOrder(1, TRUE);
+    TestQueueRundownPastDeadline();
+    TestQueueRundownPendingDeadline(1, 0);
+    TestQueueRundownPendingDeadline(2, 1);
+    TestQueueRundownRace(QUEUE_RACE_EVENT, 2000);
+    TestQueueRundownRace(QUEUE_RACE_TIMER, 400);
+    TestQueueRundownRace(QUEUE_RACE_PAST_DEADLINE, 2000);
     TestQueueDirectHandoffAccounting();
     TestQueueTimerReuseSmp();
 #ifdef _M_ARM64

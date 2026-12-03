@@ -744,6 +744,7 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoDeviceObject_user.c
     ntos_io/IoHandleAccess_user.c
     ntos_io/IoI8042StartInformation_user.c
+    ntos_io/IoCompletionRundown_user.c
     ntos_io/IoIs32bitProcess_user.c
     ntos_io/IoCustomTargetEvent_user.c
     ntos_io/IoDeviceTree_user.c
@@ -837,6 +838,7 @@ add_dependencies(kmtest_drivers
     hidp_drv
     ioadddeviceunload_drv
     iofilterrequirements_drv
+    iocompletionrundown_drv
     iocreatefile_drv
     iodeviceobject_drv
     iohelper_drv
