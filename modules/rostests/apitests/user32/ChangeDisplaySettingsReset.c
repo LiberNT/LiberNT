@@ -51,52 +51,46 @@ CheckScreen(
 }
 
 static void
-ObservePrimaryDisplayMode(void)
+ObservePrimaryDisplayMode(PCWSTR Expected)
 {
-    DISPLAY_DEVICEW Device = { 0 };
-    DEVMODEW Current = { 0 }, Saved = { 0 };
-    DWORD Index;
-    BOOL Found = FALSE, GotCurrent, GotSaved;
+    const DWORD Sources[] = { ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS };
+    const PCSTR Names[] = { "active", "saved" };
+    DEVMODEW Mode;
+    WCHAR Dimensions[24];
+    UINT Index;
 
-    for (Index = 0; ; Index++)
+    for (Index = 0; Index < ARRAYSIZE(Sources); ++Index)
     {
-        ZeroMemory(&Device, sizeof(Device));
-        Device.cb = sizeof(Device);
-        if (!EnumDisplayDevicesW(NULL, Index, &Device, 0))
-            break;
-        if ((Device.StateFlags & (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE)) ==
-            (DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE))
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if (!EnumDisplaySettingsExW(NULL, Sources[Index], &Mode, 0))
         {
-            Found = TRUE;
-            break;
+            ok(FALSE, "Could not read the %s default display mode\n", Names[Index]);
+            continue;
         }
+        wsprintfW(Dimensions, L"%lux%lu", Mode.dmPelsWidth, Mode.dmPelsHeight);
+        trace("%s=%ls %lu bpp %lu Hz\n", Names[Index], Dimensions, Mode.dmBitsPerPel,
+              Mode.dmDisplayFrequency);
+        ok(Mode.dmPelsWidth != 0 && Mode.dmPelsHeight != 0, "Empty %s mode %ls\n", Names[Index], Dimensions);
+        if (wcscmp(Expected, L"1"))
+            ok(!wcscmp(Expected, Dimensions), "%s mode %ls, expected %ls\n", Names[Index], Dimensions, Expected);
     }
-    ok(Found, "No attached primary display\n");
-    if (!Found)
-        return;
-
-    Current.dmSize = sizeof(Current);
-    Saved.dmSize = sizeof(Saved);
-    GotCurrent = EnumDisplaySettingsExW(Device.DeviceName, ENUM_CURRENT_SETTINGS, &Current, 0);
-    GotSaved = EnumDisplaySettingsExW(Device.DeviceName, ENUM_REGISTRY_SETTINGS, &Saved, 0);
-    ok(GotCurrent, "Could not read current display settings\n");
-    ok(GotSaved, "Could not read saved display settings\n");
-    if (GotCurrent)
-        trace("active=%lux%lu %lu bpp %lu Hz\n", Current.dmPelsWidth, Current.dmPelsHeight,
-              Current.dmBitsPerPel, Current.dmDisplayFrequency);
-    if (GotSaved)
-        trace("saved=%lux%lu %lu bpp %lu Hz\n", Saved.dmPelsWidth, Saved.dmPelsHeight,
-              Saved.dmBitsPerPel, Saved.dmDisplayFrequency);
 }
 
 START_TEST(ChangeDisplaySettingsReset)
 {
     DEVMODEW Registry = { 0 }, After = { 0 }, Current = { 0 }, Target;
+    WCHAR Expected[24];
+    DWORD Length;
     LONG Result;
 
-    if (GetEnvironmentVariableW(L"LIBERNT_TEST_DISPLAY_RESTART", NULL, 0) != 0)
+    Length = GetEnvironmentVariableW(L"LIBERNT_TEST_DISPLAY_RESTART", Expected, ARRAYSIZE(Expected));
+    if (Length)
     {
-        ObservePrimaryDisplayMode();
+        if (Length < ARRAYSIZE(Expected))
+            ObservePrimaryDisplayMode(Expected);
+        else
+            ok(FALSE, "Expected display mode is too long\n");
         return;
     }
 
