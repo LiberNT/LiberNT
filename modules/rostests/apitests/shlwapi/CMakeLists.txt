@@ -70,6 +70,17 @@ list(APPEND SOURCE
 # Add a dependency from the resource to the dll
 add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/shlwapi_resource_dll/shlwapi_resource_dll.dll)
 
+list(APPEND SOURCE
+    UrlCanonicalizeA.c
+    UrlCanonicalizeW.c
+    UrlEscapeA.c
+    UrlEscapeW.c
+    UrlGetPartA.c
+    UrlGetPartW.c
+    UrlUnescapeA.c
+    UrlUnescapeW.c
+)
+
 add_executable(shlwapi_apitest ${SOURCE})
 set_module_type(shlwapi_apitest win32cui)
 target_link_libraries(shlwapi_apitest ${PSEH_LIB} uuid cpprt)

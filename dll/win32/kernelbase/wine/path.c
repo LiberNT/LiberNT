@@ -3518,8 +3518,7 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
 
     /* fix up flags */
     if (flags & URL_ESCAPE_SPACES_ONLY)
-        /* if SPACES_ONLY specified, reset the other controls */
-        flags &= ~(URL_DONT_ESCAPE_EXTRA_INFO | URL_ESCAPE_PERCENT | URL_ESCAPE_SEGMENT_ONLY);
+        flags &= ~(URL_ESCAPE_PERCENT | URL_ESCAPE_SEGMENT_ONLY);
     else
         /* if SPACES_ONLY *not* specified the assume DONT_ESCAPE_EXTRA_INFO */
         flags |= URL_DONT_ESCAPE_EXTRA_INFO;

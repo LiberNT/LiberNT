@@ -60,6 +60,14 @@ extern void func_StrFormatKBSizeW(void);
 extern void func_StrFormatByteSizeEx(void);
 extern void func_StrToInt(void);
 
+extern void func_UrlGetPartA(void);
+extern void func_UrlGetPartW(void);
+extern void func_UrlCanonicalizeA(void);
+extern void func_UrlCanonicalizeW(void);
+extern void func_UrlEscapeA(void);
+extern void func_UrlEscapeW(void);
+extern void func_UrlUnescapeA(void);
+extern void func_UrlUnescapeW(void);
 extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
@@ -122,5 +130,13 @@ const struct test winetest_testlist[] =
     { "StrFormatByteSizeEx", func_StrFormatByteSizeEx },
     { "StrToInt", func_StrToInt },
     { "StrChrNIW", func_StrChrNIW },
+    { "UrlGetPartA", func_UrlGetPartA },
+    { "UrlGetPartW", func_UrlGetPartW },
+    { "UrlCanonicalizeA", func_UrlCanonicalizeA },
+    { "UrlCanonicalizeW", func_UrlCanonicalizeW },
+    { "UrlEscapeA", func_UrlEscapeA },
+    { "UrlEscapeW", func_UrlEscapeW },
+    { "UrlUnescapeA", func_UrlUnescapeA },
+    { "UrlUnescapeW", func_UrlUnescapeW },
     { 0, 0 }
 };
