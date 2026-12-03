@@ -1004,7 +1004,7 @@ int CDECL _access(const char *filename, int mode)
 int CDECL _access_s(const char *filename, int mode)
 {
   if (!MSVCRT_CHECK_PMT(filename != NULL)) return *_errno();
-  if (!MSVCRT_CHECK_PMT((mode & ~(MSVCRT_R_OK | MSVCRT_W_OK)) == 0)) return *_errno();
+  if (!MSVCRT_CHECK_PMT(mode >= 0)) return *_errno();
 
   if (_access(filename, mode) == -1)
     return *_errno();
@@ -1039,7 +1039,7 @@ int CDECL _waccess(const wchar_t *filename, int mode)
 int CDECL _waccess_s(const wchar_t *filename, int mode)
 {
   if (!MSVCRT_CHECK_PMT(filename != NULL)) return *_errno();
-  if (!MSVCRT_CHECK_PMT((mode & ~(MSVCRT_R_OK | MSVCRT_W_OK)) == 0)) return *_errno();
+  if (!MSVCRT_CHECK_PMT(mode >= 0)) return *_errno();
 
   if (_waccess(filename, mode) == -1)
     return *_errno();
