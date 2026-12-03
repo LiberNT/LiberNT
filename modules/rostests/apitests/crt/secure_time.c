@@ -33,7 +33,7 @@ static STIME8 p_strdate_s,p_strtime_s; static STIMEW p_wstrdate_s,p_wstrtime_s;
 
 static int load(void)
 {
-    HMODULE m = LoadLibraryA(TEST_DLL_NAME);
+    HMODULE m = GetModuleHandleA(TEST_DLL_NAME);
     if(!m) return 0;
     p_asctime_s=(ASCTIME8)GetProcAddress(m,"asctime_s");
     p_wasctime_s=(ASCTIMEW)GetProcAddress(m,"_wasctime_s");
@@ -61,13 +61,13 @@ static void asc_success8(void)
 {
     char b[30];struct tm t=base_tm();int r,e;
     memset(b,0x6d,sizeof(b));errno=0;r=p_asctime_s(b,26,&t);e=errno;
-    ok(r==0,"asc8 ret=%d\n",r);ok(e==0,"asc8 errno=%d\n",e);ok(!strcmp(b,"Wed Jan 02 03:04:05 2002\n"),"asc8 text=%s\n",b);ok(b[26]==0x6d,"asc8 sentinel=%02x\n",(unsigned char)b[26]);
+    ok(r==0,"asc8 ret=%d\n",r);ok(e==0,"asc8 errno=%d\n",e);ok(!memcmp(b,"Wed Jan 02 03:04:05 2002\n",26),"asc8 timestamp differs\n");ok(b[26]==0x6d,"asc8 sentinel=%02x\n",(unsigned char)b[26]);
 }
 static void asc_successw(void)
 {
     wchar_t b[30];struct tm t=base_tm();int r,e;
     memset(b,0x6d,sizeof(b));errno=0;r=p_wasctime_s(b,26,&t);e=errno;
-    ok(r==0,"ascw ret=%d\n",r);ok(e==0,"ascw errno=%d\n",e);ok(!wcscmp(b,L"Wed Jan 02 03:04:05 2002\n"),"ascw text=%ls\n",b);ok(b[26]!=0,"ascw sentinel zero\n");
+    ok(r==0,"ascw ret=%d\n",r);ok(e==0,"ascw errno=%d\n",e);ok(!memcmp(b,L"Wed Jan 02 03:04:05 2002\n",26 * sizeof(*b)),"ascw timestamp differs\n");ok(b[26]==0x6d6d,"ascw sentinel=%04x\n",(unsigned)b[26]);
 }
 static void asc_case8(const char *tag,size_t size,struct tm *t,int want)
 {
@@ -183,11 +183,11 @@ static void ct_casew(const char *tag,int is64,__time64_t v,size_t size,int want,
 }
 static int ct_shape8(const char *b)
 {
-    return strlen(b)==25&&b[24]=='\n'&&b[25]=='\0';
+    return memchr(b, 0, 26) == b + 25 && b[24]=='\n'&&b[25]=='\0';
 }
 static int ct_shapew(const wchar_t *b)
 {
-    return wcslen(b)==25&&b[24]==L'\n'&&b[25]==0;
+    return wmemchr(b, 0, 26) == b + 25 && b[24]==L'\n'&&b[25]==0;
 }
 static int ct_equal8w(const char *a,const wchar_t *w)
 {
@@ -204,12 +204,12 @@ static void ct_success(void)
     errno=0;r64=p_ctime64_s(a64,26,&v64);e=errno;ok(r64==0,"ct8-success64 ret=%d\n",r64);ok(e==0,"ct8-success64 errno=%d\n",e);
     errno=0;rw32=p_wctime32_s(w32,26,&v32);e=errno;ok(rw32==0,"ctw-success32 ret=%d\n",rw32);ok(e==0,"ctw-success32 errno=%d\n",e);
     errno=0;rw64=p_wctime64_s(w64,26,&v64);e=errno;ok(rw64==0,"ctw-success64 ret=%d\n",rw64);ok(e==0,"ctw-success64 errno=%d\n",e);
-    ok(ct_shape8(a32),"ct8-shape32 len=%u\n",(unsigned)strlen(a32));ok(ct_shape8(a64),"ct8-shape64 len=%u\n",(unsigned)strlen(a64));
-    ok(ct_shapew(w32),"ctw-shape32 len=%u\n",(unsigned)wcslen(w32));ok(ct_shapew(w64),"ctw-shape64 len=%u\n",(unsigned)wcslen(w64));
-    ok(!strcmp(a32,a64),"ct8-3264 differ\n");
+    ok(ct_shape8(a32),"ct8-shape32 invalid\n");ok(ct_shape8(a64),"ct8-shape64 invalid\n");
+    ok(ct_shapew(w32),"ctw-shape32 invalid\n");ok(ct_shapew(w64),"ctw-shape64 invalid\n");
+    ok(!memcmp(a32,a64,26),"ct8-3264 differ\n");
     ok(ct_equal8w(a32,w32),"ct-32 narrow/wide differ\n");ok(ct_equal8w(a64,w64),"ct-64 narrow/wide differ\n");
     ok(a32[26]==0x6d,"ct8-sentinel32=%02x\n",(unsigned char)a32[26]);ok(a64[26]==0x6d,"ct8-sentinel64=%02x\n",(unsigned char)a64[26]);
-    ok(w32[26]!=0,"ctw-sentinel32 zero\n");ok(w64[26]!=0,"ctw-sentinel64 zero\n");
+    ok(w32[26]==0x6d6d,"ctw-sentinel32=%04x\n",(unsigned)w32[26]);ok(w64[26]==0x6d6d,"ctw-sentinel64=%04x\n",(unsigned)w64[26]);
 }
 static void ct_invalid(void)
 {
@@ -257,7 +257,15 @@ static void lt_invalid(const char *tag,int is64,__time64_t v,int nulltime)
 static void lt_tests(void)
 {
     int r,e;__time32_t z32=0;__time64_t z64=0,max64=((__time64_t)0x00000007<<32)|0x93406fff;
-    r=_putenv("TZ=UTC0");ok(r==0,"lt-tz putenv ret=%d\n",r);_tzset();
+    const char *zone = getenv("TZ");
+    char *saved = zone ? _strdup(zone) : NULL;
+
+    ok(!zone || saved, "Cannot save TZ\n");
+    if (zone && !saved) return;
+    r = _putenv_s("TZ", "UTC0");
+    ok(!r, "Cannot select UTC, ret=%d\n", r);
+    if (r) { free(saved); return; }
+    _tzset();
     lt_valid("zero32",0,0,0,0,0,1,0,70,4,0);
     lt_valid("zero64",1,0,0,0,0,1,0,70,4,0);
     lt_valid("billion32",0,1000000000,40,46,1,9,8,101,0,251);
@@ -270,6 +278,10 @@ static void lt_tests(void)
     lt_invalid("nulltime-32",0,0,1);lt_invalid("nulltime-64",1,0,1);
     errno=0;r=p_localtime32_s(NULL,&z32);e=errno;ok(r==EINVAL,"lt32-nullout ret=%d\n",r);ok(e==EINVAL,"lt32-nullout errno=%d\n",e);
     errno=0;r=p_localtime64_s(NULL,&z64);e=errno;ok(r==EINVAL,"lt64-nullout ret=%d\n",r);ok(e==EINVAL,"lt64-nullout errno=%d\n",e);
+    r = _putenv_s("TZ", saved ? saved : "");
+    ok(!r, "Cannot restore TZ, ret=%d\n", r);
+    _tzset();
+    free(saved);
 }
 
 
@@ -278,7 +290,7 @@ static int digitw(wchar_t c){return c>=L'0'&&c<=L'9';}
 static int st_shape8(const char *b,int date)
 {
     int i,v;
-    if(strlen(b)!=8||b[2]!=(date?'/':':')||b[5]!=(date?'/':':'))return 0;
+    if(b[8]||b[2]!=(date?'/':':')||b[5]!=(date?'/':':'))return 0;
     for(i=0;i<8;i++)if(i!=2&&i!=5&&!digit8(b[i]))return 0;
     if(date){v=(b[0]-'0')*10+b[1]-'0';if(v<1||v>12)return 0;v=(b[3]-'0')*10+b[4]-'0';return v>=1&&v<=31;}
     v=(b[0]-'0')*10+b[1]-'0';if(v>23)return 0;v=(b[3]-'0')*10+b[4]-'0';if(v>59)return 0;v=(b[6]-'0')*10+b[7]-'0';return v<=59;
@@ -286,7 +298,7 @@ static int st_shape8(const char *b,int date)
 static int st_shapew(const wchar_t *b,int date)
 {
     int i,v;
-    if(wcslen(b)!=8||b[2]!=(date?L'/':L':')||b[5]!=(date?L'/':L':'))return 0;
+    if(b[8]||b[2]!=(date?L'/':L':')||b[5]!=(date?L'/':L':'))return 0;
     for(i=0;i<8;i++)if(i!=2&&i!=5&&!digitw(b[i]))return 0;
     if(date){v=(b[0]-L'0')*10+b[1]-L'0';if(v<1||v>12)return 0;v=(b[3]-L'0')*10+b[4]-L'0';return v>=1&&v<=31;}
     v=(b[0]-L'0')*10+b[1]-L'0';if(v>23)return 0;v=(b[3]-L'0')*10+b[4]-L'0';if(v>59)return 0;v=(b[6]-L'0')*10+b[7]-L'0';return v<=59;
@@ -295,13 +307,13 @@ static void st_success8(const char *tag,STIME8 fn,int date,size_t size)
 {
     char b[12];int r,e;memset(b,0x6d,sizeof(b));errno=0;r=fn(b,size);e=errno;
     ok(r==0,"st8-%s ret=%d\n",tag,r);ok(e==0,"st8-%s errno=%d\n",tag,e);ok(st_shape8(b,date),"st8-%s shape\n",tag);
-    if(size>9)ok(b[9]==0x6d,"st8-%s sentinel=%02x\n",tag,(unsigned char)b[9]);
+    ok(b[9]==0x6d,"st8-%s sentinel=%02x\n",tag,(unsigned char)b[9]);
 }
 static void st_successw(const char *tag,STIMEW fn,int date,size_t size)
 {
     wchar_t b[12];int r,e;memset(b,0x6d,sizeof(b));errno=0;r=fn(b,size);e=errno;
     ok(r==0,"stw-%s ret=%d\n",tag,r);ok(e==0,"stw-%s errno=%d\n",tag,e);ok(st_shapew(b,date),"stw-%s shape\n",tag);
-    if(size>9)ok(b[9]!=0,"stw-%s sentinel zero\n",tag);
+    ok(b[9]==0x6d6d,"stw-%s sentinel=%04x\n",tag,(unsigned)b[9]);
 }
 static void st_case8(const char *tag,STIME8 fn,size_t size,int first,int want)
 {
