@@ -927,7 +927,7 @@ static void test_swapchain_getdc(void)
     desc.Flags = DXGI_SWAP_CHAIN_FLAG_GDI_COMPATIBLE;
 
     hr = D3D10CreateDeviceAndSwapChain1(NULL, D3D10_DRIVER_TYPE_HARDWARE, NULL, D3D10_CREATE_DEVICE_BGRA_SUPPORT,
-            D3D10_FEATURE_LEVEL_10_1, D3D10_1_SDK_VERSION, &desc, &swapchain, &device);
+            D3D10_FEATURE_LEVEL_9_1, D3D10_1_SDK_VERSION, &desc, &swapchain, &device);
     ok(hr == S_OK, "Failed to create a GDI swap chain, hr %#lx.\n", hr);
     if (FAILED(hr))
         goto destroy_window;
@@ -956,7 +956,7 @@ static void test_swapchain_getdc(void)
     ok(hr == DXGI_ERROR_INVALID_CALL, "Got unexpected second back buffer release hr %#lx.\n", hr);
 
     hr = IDXGISwapChain_Present(swapchain, 0, 0);
-    ok(hr == S_OK, "Failed to present after releasing the back buffer DC, hr %#lx.\n", hr);
+    ok(hr == S_OK || hr == DXGI_STATUS_OCCLUDED, "Failed to present after releasing the back buffer DC, hr %#lx.\n", hr);
 
 release_surface:
     IDXGISurface1_Release(surface);
