@@ -16,26 +16,16 @@ float powf(float x, float y)
     union { float f; unsigned int ui; } ux = { x }, uy = { y };
 
     if ((ux.ui & 0x7fc00000u) == 0x7f800000u && (ux.ui & 0x003fffffu) != 0)
-    {
-        ux.ui |= 0x00400000u;
-        return ux.f;
-    }
+        return x + x;
 
     /* powf(x, +-0) and powf(1, y) are exactly one even for quiet NaN inputs. */
     if ((uy.ui & 0x7fffffffu) == 0 || ux.ui == 0x3f800000u)
         return 1.0f;
 
-    /* Windows powf propagates NaNs without errno or floating-point flags. */
     if ((ux.ui & 0x7fffffffu) > 0x7f800000u)
-    {
-        ux.ui |= 0x00400000u;
-        return ux.f;
-    }
+        return x + x;
     if ((uy.ui & 0x7fffffffu) > 0x7f800000u)
-    {
-        uy.ui |= 0x00400000u;
-        return uy.f;
-    }
+        return y + y;
 
     return (float)pow((double)x, (double)y);
 }
