@@ -433,13 +433,22 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"et-EE", 0x0425, L"0425:00000425"},
         {L"es-MX", 0x080a, L"080a:0000080a"},
         {L"ru-RU", 0x0419, L"0419:00000419;0409:00000409"},
+        {L"bg-BG", 0x0402, L"0402:00030402;0409:00020409"},
+        {L"sq-AL", 0x041c, L"041c:0000041c"},
+        {L"be-BY", 0x0423, L"0423:00000423;0409:00000409;0419:00000419"},
+        {L"lt-LT", 0x0427, L"0427:00010427"},
+        {L"nl-NL", 0x0413, L"0413:00020409"},
+        {L"nl-BE", 0x0813, L"0813:00000813"},
+        {L"fr-BE", 0x080c, L"080c:0000080c"},
+        {L"ar-SA", 0x0401, L"0401:00000401;0409:00000409"},
+        {L"th-TH", 0x041e, L"041e:0000041e;0409:00000409"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
 
     for (i = 0; i < ARRAYSIZE(cases); ++i)
     {
-        WCHAR buffer[32];
+        WCHAR buffer[64];
         int expected = lstrlenW(cases[i].profiles) + 1;
         int ret;
         DWORD error;
