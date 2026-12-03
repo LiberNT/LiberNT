@@ -1357,7 +1357,7 @@ NoPingCallback(
 {
     InterlockedIncrement(&HangShared->CallbackCalls);
     HangShared->Parameter = (ULONG_PTR)Parameter;
-    WaitForSingleObject(HangNever, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangNever, CHILD_WAIT_MS);
     InterlockedExchange(&HangShared->AfterWait, 1);
     return 0;
 }
@@ -1372,7 +1372,7 @@ CancelRecoveryCallback(
     HangShared->Parameter = (ULONG_PTR)Parameter;
     HangShared->InProgress = pApplicationRecoveryInProgress(&HangShared->Cancelled);
     SetEvent(HangStarted);
-    WaitForSingleObject(HangClicked, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangClicked, CHILD_WAIT_MS);
     HangShared->InProgressAfterClick = pApplicationRecoveryInProgress(&HangShared->CancelledAfterClick);
     pApplicationRecoveryFinished(FALSE);
     return 0;
@@ -1442,7 +1442,7 @@ HangChild(
 
     HangShared->Window = (ULONG_PTR)Window;
     SetEvent(Ready);
-    WaitForSingleObject(HangNever, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangNever, CHILD_WAIT_MS);
     ExitProcess(CHILD_EXIT_RETURNED);
 }
 
@@ -1513,20 +1513,20 @@ RunHangChild(
     }
     CloseHandle(ProcessInfo.hThread);
 
-    ok(WaitForSingleObject(Ready, CHILD_SAFETY_MS) == WAIT_OBJECT_0, "%s child not ready\n", Mode);
+    ok(WaitForSingleObject(Ready, CHILD_WAIT_MS) == WAIT_OBJECT_0, "%s child not ready\n", Mode);
     Start = GetTickCount();
     hr = pWerReportHang((HWND)(ULONG_PTR)Shared->Window, NULL);
     ok(hr == S_OK, "%s: WerReportHang returned 0x%lx\n", Mode, hr);
 
     if (!strcmp(Mode, "cancel"))
     {
-        ok(WaitForSingleObject(Started, CHILD_SAFETY_MS) == WAIT_OBJECT_0, "recovery did not start\n");
+        ok(WaitForSingleObject(Started, CHILD_WAIT_MS) == WAIT_OBJECT_0, "recovery did not start\n");
         EnumWindows(FindRecoveryDialog, (LPARAM)&Dialog);
         ok(Dialog != NULL, "recovery dialog not found\n");
         if (Dialog)
         {
             SendMessageTimeoutW(Dialog, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED),
-                                (LPARAM)GetDlgItem(Dialog, IDCANCEL), SMTO_ABORTIFHUNG, CHILD_SAFETY_MS, &Answer);
+                                (LPARAM)GetDlgItem(Dialog, IDCANCEL), SMTO_ABORTIFHUNG, CHILD_WAIT_MS, &Answer);
         }
         SetEvent(Clicked);
     }
