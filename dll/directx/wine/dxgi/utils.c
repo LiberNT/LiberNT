@@ -648,6 +648,15 @@ HRESULT wined3d_swapchain_desc_from_dxgi(struct wined3d_swapchain_desc *wined3d_
     wined3d_desc->backbuffer_width = dxgi_desc->Width;
     wined3d_desc->backbuffer_height = dxgi_desc->Height;
     wined3d_desc->backbuffer_format = wined3dformat_from_dxgi_format(dxgi_desc->Format);
+#ifdef __REACTOS__
+    /* The NO3D software rasterizer cannot create a GDI DC for RGBA8 back buffers
+     * because R8G8B8A8_UNORM has no DDI format mapping. Fall back to BGRA8 so the
+     * swapchain can be created on display-only adapters. */
+    if (wined3d_desc->backbuffer_format == WINED3DFMT_R8G8B8A8_UNORM)
+        wined3d_desc->backbuffer_format = WINED3DFMT_B8G8R8A8_UNORM;
+    else if (wined3d_desc->backbuffer_format == WINED3DFMT_R8G8B8A8_UNORM_SRGB)
+        wined3d_desc->backbuffer_format = WINED3DFMT_B8G8R8A8_UNORM_SRGB;
+#endif
     wined3d_desc->backbuffer_count = dxgi_desc->BufferCount;
     wined3d_desc->backbuffer_bind_flags = wined3d_bind_flags_from_dxgi_usage(dxgi_desc->BufferUsage);
     wined3d_sample_desc_from_dxgi(&wined3d_desc->multisample_type,

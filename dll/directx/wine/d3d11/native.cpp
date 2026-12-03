@@ -2281,11 +2281,11 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
     D3D10DDIARG_OPENADAPTER args = {};
     args.hRTAdapter.handle = reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>(km_adapter));
-    args.Interface = NATIVE_WDDM20_INTERFACE;
-    args.Version = NATIVE_WDDM20_BUILD << 16;
+    args.Interface = D3D11_0_DDI_INTERFACE_VERSION;
+    args.Version = D3D11_0_DDI_BUILD_VERSION << 16;
     args.pAdapterCallbacks = reinterpret_cast<const D3DDDI_ADAPTERCALLBACKS *>(&adapter_callbacks);
     args.pAdapterFuncs_2 = &adapter_functions;
-    if (FAILED(hr = open_adapter(&args))) return hr;
+    if (FAILED(hr = open_adapter(&args))) return DXGI_ERROR_UNSUPPORTED;
     driver_adapter = args.hAdapter;
     if (!adapter_functions.pfnGetSupportedVersions || !adapter_functions.pfnGetCaps
             || !adapter_functions.pfnCalcPrivateDeviceSize || !adapter_functions.pfnCreateDevice

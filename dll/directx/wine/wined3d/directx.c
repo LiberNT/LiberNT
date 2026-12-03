@@ -4038,7 +4038,10 @@ static void wined3d_adapter_no3d_init_d3d_info(struct wined3d_adapter *adapter, 
     d3d_info->limits.max_rt_count = 1;
     d3d_info->limits.texture_size = 4096;
     d3d_info->limits.pointsize_max = 1.0f;
-    d3d_info->feature_level = WINED3D_FEATURE_LEVEL_9_1;
+    d3d_info->limits.vs_version = 5;
+    d3d_info->limits.gs_version = 0;
+    d3d_info->limits.ps_version = 5;
+    d3d_info->feature_level = WINED3D_FEATURE_LEVEL_11_1;
     if (wined3d_creation_flags & WINED3D_NULL_DRIVER)
     {
         d3d_info->limits.max_rt_count = 8;
