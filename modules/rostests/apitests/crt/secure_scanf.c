@@ -1082,6 +1082,132 @@ test_scanset_conversion_edges(void)
     ok(ch == 'x', "w-suppressseth ch=%02x\n", (unsigned char)ch);
 }
 
+
+static void
+test_float_type_letters(void)
+{
+    char d[16];
+    wchar_t w[16];
+    char ch;
+    wchar_t wc;
+    float f;
+    double g;
+    int r, e;
+
+    f = 9;
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("1.5x", "%F%c", &f, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-floatF ret=%d\n", r);
+    ok(e == EINVAL, "n-floatF errno=%d\n", e);
+    ok(f == 9, "n-floatF f=%f\n", f);
+    ok(ch == 'Z', "n-floatF ch=%02x\n", (unsigned char)ch);
+    f = 9;
+    wc = L'Z';
+    errno = 0;
+    r = pswscanf_s(L"1.5x", L"%F%c", &f, &wc, (unsigned)1);
+    e = errno;
+    ok(r == 0, "w-floatF ret=%d\n", r);
+    ok(e == EINVAL, "w-floatF errno=%d\n", e);
+    ok(f == 9, "w-floatF f=%f\n", f);
+    ok(wc == L'Z', "w-floatF ch=%04x\n", wc);
+
+    f = 9;
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("0x1.8p1y", "%a%c", &f, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-floata ret=%d\n", r);
+    ok(e == EINVAL, "n-floata errno=%d\n", e);
+    ok(f == 9, "n-floata f=%f\n", f);
+    ok(ch == 'Z', "n-floata ch=%02x\n", (unsigned char)ch);
+    f = 9;
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("0X1.8P1y", "%A%c", &f, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-floatA ret=%d\n", r);
+    ok(e == EINVAL, "n-floatA errno=%d\n", e);
+    ok(f == 9, "n-floatA f=%f\n", f);
+    ok(ch == 'Z', "n-floatA ch=%02x\n", (unsigned char)ch);
+    g = 9;
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("0x1.8p1y", "%la%c", &g, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-floatla ret=%d\n", r);
+    ok(e == EINVAL, "n-floatla errno=%d\n", e);
+    ok(g == 9, "n-floatla g=%f\n", g);
+    ok(ch == 'Z', "n-floatla ch=%02x\n", (unsigned char)ch);
+    f = 9;
+    wc = L'Z';
+    errno = 0;
+    r = pswscanf_s(L"0x1.8p1y", L"%a%c", &f, &wc, (unsigned)1);
+    e = errno;
+    ok(r == 0, "w-floata ret=%d\n", r);
+    ok(e == EINVAL, "w-floata errno=%d\n", e);
+    ok(f == 9, "w-floata f=%f\n", f);
+    ok(wc == L'Z', "w-floata ch=%04x\n", wc);
+
+    f = 9;
+    errno = 0;
+    r = psscanf_s("", "%F", &f);
+    e = errno;
+    ok(r == EOF, "n-floatFempty ret=%d\n", r);
+    ok(e == 0, "n-floatFempty errno=%d\n", e);
+    ok(f == 9, "n-floatFempty f=%f\n", f);
+    f = 9;
+    errno = 0;
+    r = psscanf_s(" ", "%F", &f);
+    e = errno;
+    ok(r == EOF, "n-floatFspaceeof ret=%d\n", r);
+    ok(e == 0, "n-floatFspaceeof errno=%d\n", e);
+    ok(f == 9, "n-floatFspaceeof f=%f\n", f);
+    f = 9;
+    errno = 0;
+    r = pswscanf_s(L" ", L"%F", &f);
+    e = errno;
+    ok(r == 0, "w-floatFspaceeof ret=%d\n", r);
+    ok(e == 0, "w-floatFspaceeof errno=%d\n", e);
+    ok(f == 9, "w-floatFspaceeof f=%f\n", f);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("Fx", "%F%c", d, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-floatFlit ret=%d\n", r);
+    ok(e == EINVAL, "n-floatFlit errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-floatFlit destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("Ax", "%A%c", d, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-floatAlit ret=%d\n", r);
+    ok(e == 0, "n-floatAlit errno=%d\n", e);
+    ok(!memcmp(d, "xZZZZ", 5), "n-floatAlit destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("ax", "%a%c", d, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-floatalit ret=%d\n", r);
+    ok(e == 0, "n-floatalit errno=%d\n", e);
+    ok(!memcmp(d, "xZZZZ", 5), "n-floatalit destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"Fx", L"%F%c", w, (unsigned)1);
+    e = errno;
+    ok(r == 0, "w-floatFlit ret=%d\n", r);
+    ok(e == EINVAL, "w-floatFlit errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-floatFlit destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"ax", L"%a%c", w, (unsigned)1);
+    e = errno;
+    ok(r == 1, "w-floatalit ret=%d\n", r);
+    ok(e == 0, "w-floatalit errno=%d\n", e);
+    ok(!memcmp(w, L"xZZZZ", 5 * sizeof(*w)), "w-floatalit destination differs\n");
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1750,4 +1876,5 @@ START_TEST(secure_scanf)
     test_character_encoding();
     test_scanset_prefixes();
     test_scanset_conversion_edges();
+    test_float_type_letters();
 }
