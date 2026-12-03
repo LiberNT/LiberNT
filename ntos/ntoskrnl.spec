@@ -2823,7 +2823,7 @@
 @ stub -arch=win64 PsChargeProcessWakeCounter
 @ stub -arch=win64 PsCheckProcessFileSigningLevel
 @ stdcall -arch=win64 PsCreateSiloContext(ptr long long ptr ptr)
-@ stub -arch=win64 PsCreateSystemThreadEx
+@ stdcall -arch=win64 PsCreateSystemThreadEx(ptr long ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall PsDereferenceKernelStack(ptr)
 @ stdcall -arch=win64 PsDereferenceSiloContext(ptr)
 @ stdcall PsDetachSiloFromCurrentThread(ptr)
@@ -2833,7 +2833,7 @@
 @ stdcall PsGetCurrentServerSilo()
 @ stdcall -arch=win64 PsGetCurrentServerSiloName()
 @ stdcall -arch=win64 PsGetCurrentSilo()
-@ stub -arch=win64 PsGetEffectiveContainerId
+@ stdcall -arch=win64 PsGetEffectiveContainerId(long ptr ptr)
 @ stdcall -arch=win64 PsGetEffectiveServerSilo(ptr)
 @ stdcall PsGetHostSilo()
 @ stdcall PsGetJobProperty(ptr ptr)
@@ -2841,14 +2841,14 @@
 @ stdcall -arch=win64 PsGetJobSilo(ptr ptr)
 @ stdcall -arch=win64 PsGetParentSilo(ptr)
 @ stdcall -arch=win64 PsGetPermanentSiloContext(ptr long ptr)
-@ stub -arch=win64 PsGetProcessActiveThreadCount
+@ stdcall -arch=win64 PsGetProcessActiveThreadCount(ptr)
 @ stdcall PsGetProcessCommonJob(ptr ptr)
 @ stdcall PsGetProcessDxgProcess(ptr)
 @ stdcall PsGetProcessMachine(ptr)
 @ stdcall PsGetProcessProtection(ptr)
 @ stdcall PsGetProcessSequenceNumber(ptr)
 @ stdcall PsGetProcessServerSilo(ptr)
-@ stub -arch=win64 PsGetProcessSignatureLevel
+@ stdcall -arch=win64 PsGetProcessSignatureLevel(ptr ptr)
 @ stub -arch=win64 PsGetProcessSilo
 @ stdcall -version=0xA00+ PsGetProcessStartKey(ptr)
 @ stdcall PsGetServerSiloServiceSessionId(ptr)
@@ -2863,7 +2863,7 @@
 @ stdcall PsGetWin32KFilterSet()
 @ stdcall -arch=win64 PsInsertPermanentSiloContext(ptr long ptr)
 @ stdcall -arch=win64 PsInsertSiloContext(ptr long ptr)
-@ stub -arch=win64 PsIsComponentEnabled
+@ stdcall -arch=win64 PsIsComponentEnabled(long)
 @ stdcall PsIsCurrentThreadInServerSilo()
 @ stdcall PsIsCurrentThreadPrefetching()
 @ stdcall PsIsHostSilo(ptr)
@@ -2889,7 +2889,7 @@
 @ stdcall PsQueryProcessAttributesByToken(ptr ptr ptr)
 @ stdcall -arch=win64 PsQueryProcessAvailableCpus(ptr ptr ptr ptr)
 @ stdcall -arch=win64 PsQueryProcessAvailableCpusCount(ptr ptr ptr)
-@ stub -arch=win64 PsQueryProcessCommandLine
+@ stdcall -arch=win64 PsQueryProcessCommandLine(ptr ptr long long ptr)
 @ stub -arch=win64 PsQueryProcessExceptionFlags
 @ stub -arch=win64 PsQuerySyscallProviderInformation
 @ stdcall -arch=win64 PsQuerySystemAvailableCpus(ptr ptr ptr)

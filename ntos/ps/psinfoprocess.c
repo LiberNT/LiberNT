@@ -525,6 +525,33 @@ PspQueryCommandLine(
     return Status;
 }
 
+NTSTATUS
+NTAPI
+PsQueryProcessCommandLine(
+    _In_ PEPROCESS Process,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _Out_opt_ PULONG ReturnLength)
+{
+    ULONG Needed = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    /* TODO: the buffer is written as the caller's own whatever mode is named */
+    UNREFERENCED_PARAMETER(PreviousMode);
+
+    if (Process->Peb == NULL)
+        return STATUS_NOT_FOUND;
+
+    Status = PspQueryCommandLine(Process, Buffer, Length, &Needed);
+    if (ReturnLength != NULL)
+        *ReturnLength = Needed;
+
+    return Status;
+}
+
 /*
  * Fills in what identifies this run of the process. The names come after the
  * fixed part, so a caller has to ask twice: once for the length and once

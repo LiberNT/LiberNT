@@ -121,6 +121,7 @@ KMT_TESTFUNC Test_KdPowerHandler;
 KMT_TESTFUNC Test_IoActivityTracing;
 KMT_TESTFUNC Test_RtlProcessTrustLabelAce;
 KMT_TESTFUNC Test_ExFastResource;
+KMT_TESTFUNC Test_PsKernelExtras2;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -702,6 +703,7 @@ const KMT_TEST TestList[] =
     { "IoActivityTracing",             Test_IoActivityTracing },
     { "RtlProcessTrustLabelAce",       Test_RtlProcessTrustLabelAce },
     { "ExFastResource",                Test_ExFastResource },
+    { "PsKernelExtras2",               Test_PsKernelExtras2 },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },

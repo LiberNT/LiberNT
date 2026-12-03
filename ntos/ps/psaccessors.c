@@ -759,6 +759,86 @@ PsGetSiloIdentifier(
     return (Silo != NULL) ? ((PEJOB)Silo)->JobId : 0;
 }
 
+ULONG
+NTAPI
+PsGetProcessActiveThreadCount(
+    _In_ PEPROCESS Process)
+{
+    return ReadULongAcquire(&Process->ActiveThreads);
+}
+
+SE_SIGNING_LEVEL
+NTAPI
+PsGetProcessSignatureLevel(
+    _In_ PEPROCESS Process,
+    _Out_opt_ PSE_SIGNING_LEVEL SectionSignatureLevel)
+{
+    if (SectionSignatureLevel != NULL)
+        *SectionSignatureLevel = Process->SectionSignatureLevel;
+
+    return Process->SignatureLevel;
+}
+
+BOOLEAN
+NTAPI
+PsIsComponentEnabled(
+    _In_ ULONG Component)
+{
+    return (BOOLEAN)((PsGetCurrentProcess()->DisabledComponentFlags & Component) == 0);
+}
+
+NTSTATUS
+NTAPI
+PsGetEffectiveContainerId(
+    _In_ CONTAINER_TYPE ContainerType,
+    _In_ PETHREAD Thread,
+    _Out_ PCONTAINER_ID_INFO ContainerIdInfo)
+{
+    PETHREAD Charged = Thread;
+    PEJOB Job;
+
+    if ((ULONG)ContainerType >= ContainerTypeMaximumList)
+        return STATUS_INVALID_PARAMETER_1;
+    if (Thread == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    RtlZeroMemory(ContainerIdInfo, sizeof(*ContainerIdInfo));
+
+    /* TODO: a thread working on behalf of another is read without holding that other thread */
+    if (Thread->WorkOnBehalfThread != NULL)
+    {
+        Charged = Thread->WorkOnBehalfThread;
+        ContainerIdInfo->Flags |= CONTAINER_INFO_FLAG_CHARGE_ONLY;
+    }
+
+    Job = ReadPointerAcquire((PVOID volatile *)&((PEPROCESS)Charged->Tcb.Process)->Job);
+    if (Job == NULL)
+        return STATUS_SUCCESS;
+
+    switch (ContainerType)
+    {
+        case ContainerTypeCpu:
+        case ContainerTypeImmediate:
+            break;
+
+        case ContainerTypeNetIo:
+            Job = Job->EffectiveNetIoRateLimitJob;
+            break;
+
+        case ContainerTypeHeap:
+            Job = Job->EffectiveHeapAttributionJob;
+            break;
+
+        default:
+            return STATUS_SUCCESS;
+    }
+
+    if (Job != NULL)
+        ContainerIdInfo->ContainerId = Job->ContainerId;
+
+    return STATUS_SUCCESS;
+}
+
 PESILO
 NTAPI
 PsGetCurrentServerSilo(VOID)
