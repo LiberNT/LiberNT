@@ -761,6 +761,23 @@ static bool IsBuiltInDesktopNamespaceIcon(REFCLSID clsid)
            IsEqualCLSID(clsid, CLSID_ControlPanelStartupPage) || IsEqualCLSID(clsid, CLSID_RecycleBin);
 }
 
+static bool IsDesktopMenuSite(IUnknown *site)
+{
+    CComPtr<IShellView> view;
+    site->QueryInterface(IID_PPV_ARG(IShellView, &view));
+    if (!view)
+        IUnknown_QueryService(site, SID_SFolderView, IID_PPV_ARG(IShellView, &view));
+    if (!view)
+    {
+        CComPtr<IShellBrowser> browser;
+        if (SUCCEEDED(IUnknown_QueryService(site, SID_IShellBrowser, IID_PPV_ARG(IShellBrowser, &browser))) && browser)
+            browser->QueryActiveShellView(&view);
+    }
+
+    FOLDERSETTINGS settings;
+    return view && SUCCEEDED(view->GetCurrentInfo(&settings)) && (settings.fFlags & FWF_DESKTOP);
+}
+
 UINT
 CDefaultContextMenu::AddStaticContextMenusToMenu(
     HMENU hMenu,
@@ -826,7 +843,7 @@ CDefaultContextMenu::AddStaticContextMenusToMenu(
         else if (info.Verb.CompareNoCase(L"opennewwindow") == 0)
         {
             idVerbRes = IDS_OPEN_NEW_WINDOW_VERB;
-            hide = !m_site && !(uFlags & CMF_OPTIMIZEFORINVOKE);
+            hide = !(uFlags & CMF_OPTIMIZEFORINVOKE) && (!m_site || IsDesktopMenuSite(m_site));
         }
         else if (info.Verb.CompareNoCase(L"printto") == 0)
             hide = true;
