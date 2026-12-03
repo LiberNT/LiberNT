@@ -42,7 +42,7 @@ NvmeCreateIoQueues(_In_ PNVME_DEVICE_EXTENSION Device)
         Queue->CqDoorbell = NVME_CQ_DOORBELL(Device->DoorbellStride, Queue->QueueId);
         if (Device->Transport && Device->Transport->PrepareIoQueue)
             Device->Transport->PrepareIoQueue(Device, Queue);
-        RtlZeroMemory(Queue->Sq, Queue->Entries * sizeof(NVME_COMMAND));
+        RtlZeroMemory(Queue->Sq, (SIZE_T)Queue->Entries << Queue->SqEntryShift);
         RtlZeroMemory(Queue->Cq, Queue->Entries * sizeof(NVME_COMPLETION));
         RtlZeroMemory(Queue->Outstanding, sizeof(Queue->Outstanding));
 
@@ -138,15 +138,16 @@ NvmeSubmitIoCommand(_In_ PNVME_DEVICE_EXTENSION Device,
     if (!Device->Transport && NextTail == Queue->SqHead)
         goto Busy;
 
-    for (Slot = 0; Slot < Queue->Entries; Slot++)
+    ASSERT(Queue->CommandIdBase < Queue->Entries);
+    for (Slot = 0; Slot < Queue->Entries - Queue->CommandIdBase; Slot++)
     {
         if (Queue->Outstanding[Slot] == NULL)
             break;
     }
-    if (Slot >= Queue->Entries)
+    if (Slot >= Queue->Entries - Queue->CommandIdBase)
         goto Busy;
 
-    Command->CDW0 = (Command->CDW0 & 0xFFFF) | (Slot << 16);
+    Command->CDW0 = (Command->CDW0 & 0xFFFF) | ((Slot + Queue->CommandIdBase) << 16);
     SrbExtension->QueueId = Queue->QueueId;
     SrbExtension->Slot = Slot;
     Queue->Outstanding[Slot] = Srb;
@@ -156,7 +157,7 @@ NvmeSubmitIoCommand(_In_ PNVME_DEVICE_EXTENSION Device,
         NvmeReleaseLock(Device, &Lock);
         return TRUE;
     }
-    Queue->Sq[Queue->SqTail] = *Command;
+    *NvmeSqEntry(Queue, Queue->SqTail) = *Command;
     KeMemoryBarrier();
     Queue->SqTail = NextTail;
     NvmeWriteRegister(Device, Queue->SqDoorbell, Queue->SqTail);
@@ -190,6 +191,7 @@ NvmeProcessIoCompletionsLocked(_In_ PNVME_DEVICE_EXTENSION Device,
     {
         PNVME_COMPLETION Completion = &Queue->Cq[Queue->CqHead];
         USHORT CommandId;
+        ULONG Slot;
         USHORT Status;
 
         if (NVME_COMPLETION_PHASE(Completion) != Queue->Phase)
@@ -207,13 +209,18 @@ NvmeProcessIoCompletionsLocked(_In_ PNVME_DEVICE_EXTENSION Device,
         if (Device->Transport)
             Device->Transport->Completed(Device, Queue, CommandId);
 
-        if (CommandId < Queue->Entries && Queue->Outstanding[CommandId] != NULL)
+        Slot = (ULONG)CommandId - Queue->CommandIdBase;
+        if (CommandId >= Queue->CommandIdBase && CommandId < Queue->Entries && Queue->Outstanding[Slot] != NULL)
         {
-            Batch[Collected].Srb = Queue->Outstanding[CommandId];
+            Batch[Collected].Srb = Queue->Outstanding[Slot];
             Batch[Collected].Status = Status;
             Batch[Collected].SlotType = NVME_SLOT_FREE;
             Collected++;
-            Queue->Outstanding[CommandId] = NULL;
+            Queue->Outstanding[Slot] = NULL;
+        }
+        else
+        {
+            DPRINT1("stornvme: queue %lu completed unknown command identifier %u\n", Queue->QueueId, CommandId);
         }
     }
 
