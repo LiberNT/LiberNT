@@ -46,6 +46,7 @@ START_TEST(secure_wcsstring)
     const wchar_t *p;
     const wchar_t *badinput = L"a\x4e00z";
     const wchar_t *euroinput = L"a\x20acz";
+    const wchar_t *e9input = L"a\x00e9z";
     size_t conv;
     int ret, err;
 
@@ -72,17 +73,31 @@ START_TEST(secure_wcsstring)
     ok(conv == (size_t)-1, "wcsr-eilseq-query conv=%u\n", (unsigned)conv);
     ok(p == badinput, "wcsr-eilseq-query pos=%d\n", (int)(p ? p - badinput : -99));
 
-    probe_wcsrtombs("wcsr-euro", L"a\x20acz", 8, 8, 0, 0, 4, -2, "a\200z");
+    probe_wcsrtombs("wcsr-euro", L"a\x20acz", 8, 8, EILSEQ, EILSEQ, (size_t)-1, 1, "");
 
     p = euroinput;
     conv = 777;
     errno = 0;
     ret = pwcsrtombs_s(&conv, NULL, 0, &p, 8, &state);
     err = errno;
-    ok(ret == 0, "wcsr-euro-query ret=%d\n", ret);
-    ok(err == 0, "wcsr-euro-query errno=%d\n", err);
-    ok(conv == 4, "wcsr-euro-query conv=%u\n", (unsigned)conv);
+    ok(ret == EILSEQ, "wcsr-euro-query ret=%d\n", ret);
+    ok(err == EILSEQ, "wcsr-euro-query errno=%d\n", err);
+    ok(conv == (size_t)-1, "wcsr-euro-query conv=%u\n", (unsigned)conv);
     ok(p == euroinput, "wcsr-euro-query pos=%d\n", (int)(p ? p - euroinput : -99));
+
+    probe_wcsrtombs("wcsr-del", L"a\x007fz", 8, 8, 0, 0, 4, -2, "a\177z");
+    probe_wcsrtombs("wcsr-0080", L"a\x0080z", 8, 8, 0, 0, 4, -2, "a\200z");
+    probe_wcsrtombs("wcsr-e9", L"a\x00e9z", 8, 8, 0, 0, 4, -2, "a\351z");
+
+    p = e9input;
+    conv = 777;
+    errno = 0;
+    ret = pwcsrtombs_s(&conv, NULL, 0, &p, 8, &state);
+    err = errno;
+    ok(ret == 0, "wcsr-e9-query ret=%d\n", ret);
+    ok(err == 0, "wcsr-e9-query errno=%d\n", err);
+    ok(conv == 4, "wcsr-e9-query conv=%u\n", (unsigned)conv);
+    ok(p == e9input, "wcsr-e9-query pos=%d\n", (int)(p ? p - e9input : -99));
 
     p = L"abc";
     conv = 777;

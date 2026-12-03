@@ -668,11 +668,19 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
     if(!locinfo->lc_codepage) {
         size_t i;
 
-        if(!mbstr)
-            return wcslen(*wcstr);
+        if(!mbstr) {
+            for(i=0; (*wcstr)[i]; i++) {
+                if((*wcstr)[i] > 255) {
+                    *_errno() = EILSEQ;
+                    return -1;
+                }
+            }
+            return i;
+        }
 
         for(i=0; i<count; i++) {
             if((*wcstr)[i] > 255) {
+                *wcstr += i;
                 *_errno() = EILSEQ;
                 return -1;
             }
