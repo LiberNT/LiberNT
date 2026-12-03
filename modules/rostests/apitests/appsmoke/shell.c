@@ -1163,3 +1163,334 @@ done:
     }
     OleUninitialize();
 }
+
+#define DRAG_CAPTURE_WIDTH 192
+#define DRAG_CAPTURE_HEIGHT 144
+
+static BOOL CaptureDragArea(POINT Point, DWORD *Pixels)
+{
+    HDC Screen = GetDC(NULL);
+    HDC Memory;
+    HBITMAP Bitmap, OldBitmap;
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), DRAG_CAPTURE_WIDTH, -DRAG_CAPTURE_HEIGHT,
+                        1, 32, BI_RGB}};
+    DWORD *Bits;
+    BOOL Captured = FALSE;
+
+    if (!Screen)
+        return FALSE;
+
+    Memory = CreateCompatibleDC(Screen);
+    if (Memory)
+    {
+        Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+        if (Bitmap)
+        {
+            OldBitmap = SelectObject(Memory, Bitmap);
+            Captured = BitBlt(Memory, 0, 0, DRAG_CAPTURE_WIDTH, DRAG_CAPTURE_HEIGHT,
+                              Screen, Point.x - DRAG_CAPTURE_WIDTH / 2,
+                              Point.y - DRAG_CAPTURE_HEIGHT / 2, SRCCOPY | CAPTUREBLT);
+            if (Captured)
+            {
+                GdiFlush();
+                memcpy(Pixels, Bits, sizeof(*Pixels) * DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT);
+            }
+            SelectObject(Memory, OldBitmap);
+            DeleteObject(Bitmap);
+        }
+        DeleteDC(Memory);
+    }
+    ReleaseDC(NULL, Screen);
+    return Captured;
+}
+
+static BOOL FindSelectedDragItem(HWND Window, POINT Corner, POINT Focus, POINT *Point, DWORD *Pixels)
+{
+    const UINT Count = DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT;
+    POINT Center = {Corner.x + DRAG_CAPTURE_WIDTH / 2, Corner.y + DRAG_CAPTURE_HEIGHT / 2};
+    LONG Top = -1, Bottom = -1, Left = DRAG_CAPTURE_WIDTH;
+
+    if (!ClickInPasteWindow(Window, Focus))
+        return FALSE;
+    Sleep(200);
+    if (!CaptureDragArea(Center, Pixels) ||
+        !PressExplorerKey(Window, 'A', VK_CONTROL))
+        return FALSE;
+    Sleep(200);
+    if (!CaptureDragArea(Center, Pixels + Count))
+        return FALSE;
+
+    for (LONG Y = 0; Y < DRAG_CAPTURE_HEIGHT; ++Y)
+    {
+        LONG First = DRAG_CAPTURE_WIDTH, Changed = 0;
+        for (LONG X = 0; X < DRAG_CAPTURE_WIDTH; ++X)
+        {
+            UINT Index = Y * DRAG_CAPTURE_WIDTH + X;
+            if ((Pixels[Index] ^ Pixels[Count + Index]) & 0xffffff)
+            {
+                First = min(First, X);
+                ++Changed;
+            }
+        }
+        if (Changed >= 32)
+        {
+            if (Top < 0)
+                Top = Y;
+            Bottom = Y;
+            Left = min(Left, First);
+        }
+        else if (Top >= 0)
+            break;
+    }
+    if (Top < 0 || Bottom - Top < 4)
+        return FALSE;
+
+    Point->x = Corner.x + Left + 12;
+    Point->y = Corner.y + (Top + Bottom) / 2;
+    return TRUE;
+}
+
+static BOOL CALLBACK FindDragFolderView(HWND Window, LPARAM Parameter)
+{
+    WCHAR Class[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, ARRAYSIZE(Class)) &&
+        !lstrcmpW(Class, L"SHELLDLL_DefView"))
+    {
+        *(HWND *)Parameter = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL DragItemPoint(HWND Window, POINT *Point, DWORD *Pixels)
+{
+    HWND View = NULL;
+    RECT Bounds;
+    POINT Corner, Focus;
+
+    EnumChildWindows(Window, FindDragFolderView, (LPARAM)&View);
+    if (!View || !GetWindowRect(View, &Bounds) ||
+        Bounds.right - Bounds.left < DRAG_CAPTURE_WIDTH || Bounds.bottom - Bounds.top < DRAG_CAPTURE_HEIGHT)
+        return FALSE;
+
+    Corner.x = Bounds.left;
+    Corner.y = Bounds.top;
+    Focus.x = Bounds.left + (Bounds.right - Bounds.left) * 2 / 3;
+    Focus.y = Bounds.top + (Bounds.bottom - Bounds.top) / 2;
+    return FindSelectedDragItem(Window, Corner, Focus, Point, Pixels) &&
+           GetAncestor(WindowFromPoint(*Point), GA_ROOT) == Window;
+}
+
+static BOOL DragMouse(DWORD Flags)
+{
+    INPUT Input = {0};
+    Input.type = INPUT_MOUSE;
+    Input.mi.dwFlags = Flags;
+    return SendInput(1, &Input, sizeof(Input)) == 1;
+}
+
+static BOOL DragControl(DWORD Flags)
+{
+    INPUT Input = {0};
+    Input.type = INPUT_KEYBOARD;
+    Input.ki.wVk = VK_CONTROL;
+    Input.ki.dwFlags = Flags;
+    return SendInput(1, &Input, sizeof(Input)) == 1;
+}
+
+static BOOL MoveDragPointer(POINT Source, POINT Target)
+{
+    for (LONG Step = 1; Step <= 12; ++Step)
+    {
+        if (!SetCursorPos(Source.x + (Target.x - Source.x) * Step / 12,
+                          Source.y + (Target.y - Source.y) * Step / 12))
+            return FALSE;
+        Sleep(30);
+    }
+    return TRUE;
+}
+
+static BOOL DragPayloadMatches(const WCHAR *Path, const char *Payload, DWORD Size)
+{
+    char Bytes[64];
+    DWORD Read;
+    BOOL Match;
+    HANDLE File;
+
+    if (Size >= sizeof(Bytes))
+        return FALSE;
+    File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Match = ReadFile(File, Bytes, sizeof(Bytes), &Read, NULL) && Read == Size &&
+            !memcmp(Bytes, Payload, Size);
+    CloseHandle(File);
+    return Match;
+}
+
+START_TEST(shell_drag_preview)
+{
+    static const char Payload[] = "Explorer drag preview and copy\r\n";
+    enum { PixelCount = DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT };
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH + 1] = {0}, From[MAX_PATH], To[MAX_PATH];
+    WCHAR Source[MAX_PATH], Copy[MAX_PATH];
+    HWND SourceWindow = NULL, TargetWindow = NULL;
+    DWORD *Pixels = NULL, Written, Started, Changed = 0, Magenta = 0;
+    DWORD TempLength;
+    HANDLE File;
+    POINT Original, Start, End;
+    RECT Work, Bounds;
+    BOOL RootCreated = FALSE, PointerSaved = FALSE, LeftDown = FALSE, ControlDown = FALSE, Sent;
+    SHFILEOPSTRUCTW Cleanup = {0};
+
+    if (!winetest_interactive)
+    {
+        skip("The drag preview test needs interactive Explorer\n");
+        return;
+    }
+    if (FAILED(OleInitialize(NULL)))
+    {
+        skip("Could not initialize Explorer automation\n");
+        return;
+    }
+
+    TempLength = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    if (!TempLength || TempLength >= ARRAYSIZE(Temp) - 60 ||
+        !GetTempFileNameW(Temp, L"LDP", 0, Root) || !DeleteFileW(Root) || !CreateDirectoryW(Root, NULL))
+    {
+        skip("Could not create the private drag fixture\n");
+        goto done;
+    }
+    RootCreated = TRUE;
+    StringCchPrintfW(From, ARRAYSIZE(From), L"%ls\\%ls-From", Root, PathFindFileNameW(Root));
+    StringCchPrintfW(To, ARRAYSIZE(To), L"%ls\\%ls-To", Root, PathFindFileNameW(Root));
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%ls\\Payload.txt", From);
+    StringCchPrintfW(Copy, ARRAYSIZE(Copy), L"%ls\\Payload.txt", To);
+    if (!CreateDirectoryW(From, NULL) || !CreateDirectoryW(To, NULL))
+    {
+        skip("Could not create the two drag folders\n");
+        goto done;
+    }
+
+    File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        goto done;
+    Sent = WriteFile(File, Payload, sizeof(Payload) - 1, &Written, NULL) && Written == sizeof(Payload) - 1;
+    CloseHandle(File);
+    if (!Sent)
+        goto done;
+
+    SourceWindow = OpenPasteFolder(From, Source);
+    TargetWindow = OpenPasteFolder(To, NULL);
+    if (!SourceWindow || !TargetWindow || SourceWindow == TargetWindow ||
+        !SystemParametersInfoW(SPI_GETWORKAREA, 0, &Work, 0) ||
+        Work.right - Work.left < 1000 || Work.bottom - Work.top < 550)
+    {
+        skip("Could not prepare two Explorer windows on the interactive desktop\n");
+        goto done;
+    }
+
+    LONG Width = (Work.right - Work.left) / 2;
+    LONG Height = Work.bottom - Work.top;
+    ShowWindow(SourceWindow, SW_RESTORE);
+    ShowWindow(TargetWindow, SW_RESTORE);
+    SetWindowPos(SourceWindow, NULL, Work.left, Work.top, Width, Height, SWP_NOACTIVATE | SWP_NOZORDER);
+    SetWindowPos(TargetWindow, NULL, Work.left + Width, Work.top, Width, Height, SWP_NOACTIVATE | SWP_NOZORDER);
+    Sleep(600);
+
+    if (!ActivatePasteWindow(SourceWindow))
+    {
+        skip("Could not activate the source Explorer window %p, foreground %p\n",
+             SourceWindow, GetForegroundWindow());
+        goto done;
+    }
+    Pixels = HeapAlloc(GetProcessHeap(), 0, sizeof(*Pixels) * PixelCount * 2);
+    if (!Pixels || !DragItemPoint(SourceWindow, &Start, Pixels) || !GetWindowRect(TargetWindow, &Bounds))
+    {
+        skip("Could not locate the source item or destination window %p\n", TargetWindow);
+        goto done;
+    }
+    End.x = Bounds.left + (Bounds.right - Bounds.left) * 3 / 4;
+    End.y = Bounds.top + (Bounds.bottom - Bounds.top) / 2;
+    PointerSaved = GetCursorPos(&Original);
+    if (!PointerSaved || GetAncestor(WindowFromPoint(End), GA_ROOT) != TargetWindow ||
+        !SetCursorPos(Start.x, Start.y) || !CaptureDragArea(End, Pixels))
+    {
+        skip("Could not capture the unobstructed destination\n");
+        goto done;
+    }
+
+    trace("Explorer drag starts at %ld,%ld and ends at %ld,%ld\n", Start.x, Start.y, End.x, End.y);
+    LeftDown = DragMouse(MOUSEEVENTF_LEFTDOWN);
+    Sent = LeftDown && MoveDragPointer(Start, End);
+    Sleep(650);
+    Sent = Sent && CaptureDragArea(End, Pixels + PixelCount);
+    if (Sent)
+    {
+        for (UINT Index = 0; Index < PixelCount; ++Index)
+        {
+            DWORD Before = Pixels[Index] & 0xffffff;
+            DWORD During = Pixels[PixelCount + Index] & 0xffffff;
+            if (Before != During)
+            {
+                ++Changed;
+                if (During == 0xff00ff)
+                    ++Magenta;
+            }
+        }
+    }
+    trace("Explorer drag changed %lu pixels, including %lu magenta\n", Changed, Magenta);
+    ok(Sent && Changed >= 64, "Could not observe a visible file drag image, changed %lu pixels\n", Changed);
+    if (Sent && Changed >= 64)
+        ok(!Magenta, "Drag image introduced %lu magenta pixels\n", Magenta);
+
+    Sent = PressExplorerKey(SourceWindow, VK_ESCAPE, 0);
+    if (LeftDown)
+        LeftDown = !DragMouse(MOUSEEVENTF_LEFTUP);
+    Sleep(400);
+    ok(Sent && !LeftDown && GetFileAttributesW(Copy) == INVALID_FILE_ATTRIBUTES,
+       "Escape did not cancel the drag\n");
+    if (!Sent || LeftDown || GetFileAttributesW(Copy) != INVALID_FILE_ATTRIBUTES)
+        goto done;
+
+    if (!ActivatePasteWindow(SourceWindow) || !SetCursorPos(Start.x, Start.y))
+        goto done;
+    LeftDown = DragMouse(MOUSEEVENTF_LEFTDOWN);
+    Sent = LeftDown && MoveDragPointer(Start, End);
+    if (Sent)
+        ControlDown = DragControl(0);
+    Sleep(300);
+    if (LeftDown)
+        LeftDown = !DragMouse(MOUSEEVENTF_LEFTUP);
+    if (ControlDown)
+        ControlDown = !DragControl(KEYEVENTF_KEYUP);
+    ok(Sent && !LeftDown && !ControlDown, "Could not send the Ctrl-drag copy\n");
+    Started = GetTickCount();
+    while (GetFileAttributesW(Copy) == INVALID_FILE_ATTRIBUTES && GetTickCount() - Started < 5000)
+        Sleep(50);
+    ok(DragPayloadMatches(Copy, Payload, sizeof(Payload) - 1), "Dragged destination differs\n");
+    ok(DragPayloadMatches(Source, Payload, sizeof(Payload) - 1), "Dragged source differs\n");
+
+done:
+    if (LeftDown)
+        DragMouse(MOUSEEVENTF_LEFTUP);
+    if (ControlDown)
+        DragControl(KEYEVENTF_KEYUP);
+    if (PointerSaved)
+        SetCursorPos(Original.x, Original.y);
+    if (Pixels)
+        HeapFree(GetProcessHeap(), 0, Pixels);
+    if (TargetWindow)
+        PostMessageW(TargetWindow, WM_CLOSE, 0, 0);
+    if (SourceWindow)
+        PostMessageW(SourceWindow, WM_CLOSE, 0, 0);
+    if (RootCreated)
+    {
+        Cleanup.wFunc = FO_DELETE;
+        Cleanup.pFrom = Root;
+        Cleanup.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+        SHFileOperationW(&Cleanup);
+    }
+    OleUninitialize();
+}
