@@ -16,6 +16,7 @@
 #include <pseh/pseh2.h>
 #include <tcpip_undoc.h>
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 
 C_ASSERT(TCP_SOCKET_QOS_DSCP == AO_OPTION_QOS_DSCP);
 

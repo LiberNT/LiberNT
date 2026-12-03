@@ -8,6 +8,7 @@
 
 #include "precomp.h"
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 
 TDI_STATUS SetAddressFileInfo(TDIObjectID *ID,
                               PADDRESS_FILE AddrFile,
