@@ -2322,6 +2322,37 @@ static void test_PathFindNextComponentWalkA(void)
     }
 }
 
+static void test_PathFindNextComponentWalkW(void)
+{
+    static const struct
+    {
+        const WCHAR *path;
+        unsigned int offsets[4];
+        unsigned int count;
+    } cases[] =
+    {
+        {L"dir\\\x03b1\\\x03b2", {4, 6, 7}, 3},
+        {L"\\\\\x03b1\\team\\\x03b2", {2, 4, 9, 10}, 4},
+    };
+    unsigned int i, step;
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        const WCHAR *current = cases[i].path;
+        for (step = 0; step < cases[i].count; ++step)
+        {
+            const WCHAR *expected = cases[i].path + cases[i].offsets[step];
+            current = PathFindNextComponentW(current);
+            ok(current == expected, "PathFindNextComponentW case %u step %u returned %p, expected %p.\n",
+               i, step, current, expected);
+            if (current != expected)
+                break;
+        }
+        if (step == cases[i].count)
+            ok(!PathFindNextComponentW(current), "PathFindNextComponentW case %u did not stop at the terminator.\n", i);
+    }
+}
+
 static void test_PathFindNextComponent(void)
 {
     static const struct
@@ -2542,6 +2573,7 @@ START_TEST(path)
     test_PathIsRelativeW();
     test_PathFindNextComponent();
     test_PathFindNextComponentWalkA();
+    test_PathFindNextComponentWalkW();
     test_PathStripPathA();
     test_PathUndecorate();
     test_PathRemoveBlanks();
