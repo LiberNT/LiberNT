@@ -102,16 +102,20 @@ START_TEST(_fpclass)
 {
     HMODULE Msvcrt = GetModuleHandleA("msvcrt.dll");
     unsigned int i;
+    SYSTEM_INFO system;
 
+    GetSystemInfo(&system);
     p_fpclass = (PFN_FPCLASS)GetProcAddress(Msvcrt, "_fpclass");
     p_fpclassf = (PFN_FPCLASSF)GetProcAddress(Msvcrt, "_fpclassf");
     ok(p_fpclass != NULL, "_fpclass is not exported\n");
-    ok(p_fpclassf != NULL, "_fpclassf is not exported\n");
-    if (!p_fpclass || !p_fpclassf)
+    ok((p_fpclassf != NULL) == (system.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL),
+       "Unexpected _fpclassf availability for processor architecture %u\n", system.wProcessorArchitecture);
+    if (!p_fpclass)
         return;
 
     for (i = 0; i < ARRAY_SIZE(Cases64); i++)
         Check64(&Cases64[i]);
-    for (i = 0; i < ARRAY_SIZE(Cases32); i++)
-        Check32(&Cases32[i]);
+    if (p_fpclassf)
+        for (i = 0; i < ARRAY_SIZE(Cases32); i++)
+            Check32(&Cases32[i]);
 }
