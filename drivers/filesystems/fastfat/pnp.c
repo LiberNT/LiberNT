@@ -364,6 +364,7 @@ Return Value:
     KEVENT Event;
     BOOLEAN VcbDeleted = FALSE;
     BOOLEAN GlobalHeld = TRUE;
+    BOOLEAN _SEH2_VOLATILE QueryLocked = FALSE;
 
     PAGED_CODE();
 
@@ -381,6 +382,7 @@ Return Value:
     _SEH2_TRY {
 
         Status = FatLockVolumeInternal( IrpContext, Vcb, NULL );
+        QueryLocked = NT_SUCCESS(Status);
 
         //
         //  Drop an additional reference on the Vpb so that the volume cannot be
@@ -425,7 +427,10 @@ Return Value:
             //  as possible right now.
             //
 
-            FatFlushAndCleanVolume( IrpContext, Irp, Vcb, Flush );
+            Status = FatFlushAndCleanVolume( IrpContext, Irp, Vcb, Flush );
+            if (!NT_SUCCESS(Status)) {
+                _SEH2_LEAVE;
+            }
 
             //
             //  We need to pass this down before starting the dismount, which
@@ -485,6 +490,7 @@ Return Value:
 
             if (NT_SUCCESS( Status )) {
 
+                QueryLocked = FALSE;
                 VcbDeleted = FatCheckForDismount( IrpContext, Vcb, TRUE );
 
                 NT_ASSERT( VcbDeleted || Vcb->VcbCondition == VcbBad );
@@ -497,6 +503,10 @@ Return Value:
         //
         //  Release the Vcb if it could still remain.
         //
+
+        if (QueryLocked) {
+            (VOID)FatUnlockVolumeInternal( IrpContext, Vcb, NULL );
+        }
 
         if (!VcbDeleted) {
 
