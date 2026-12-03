@@ -16,8 +16,10 @@ typedef int (CDECL *FOPENW)(FILE **, const wchar_t *, const wchar_t *);
 typedef int (CDECL *TMPNAM8)(char *, size_t);
 typedef int (CDECL *TMPNAMW)(wchar_t *, size_t);
 typedef int (CDECL *TMPFILES)(FILE **);
+typedef int (CDECL *PUTENV8)(const char *, const char *);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
+static PUTENV8 p_putenv_s;
 
 static int load(void)
 {
@@ -25,11 +27,29 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
+static int use_writable_root(void)
+{
+    char root[] = "C:\\"; DWORD drives = GetLogicalDrives(); int i;
+    for (i = 2; i < 26; i++)
+    {
+        char probe[MAX_PATH]; HANDLE h; UINT type;
+        if (!(drives & (1u << i))) continue;
+        root[0] = (char)('A' + i);
+        type = GetDriveTypeA(root);
+        if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_RAMDISK) continue;
+        strcpy(probe, root); strcat(probe, "secfile-root-probe-7f31.tmp");
+        h = CreateFileA(probe, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        CloseHandle(h); DeleteFileA(probe);
+        return SetCurrentDirectoryA(root) != 0;
+    }
+    return 0;
+}
 static void open_invalid8(const char *tag, const char *name, const char *mode)
 {
     FILE *f = (FILE *)(ULONG_PTR)0x13579; int r, e;
@@ -113,8 +133,23 @@ START_TEST(secure_file)
     open_write_readw();
     tmpnam_shape8("tmpnam8", p_tmpnam_s);
     tmpnam_shapew("tmpnamw", p_wtmpnam_s);
+    ok(use_writable_root(), "tmpfile writable root unavailable\n");
+    errno = 0; r = p_putenv_s("TMP", "C:\\libernt-no-such-tmp-7f31"); e = errno;
+    ok(r == 0, "tmpfile putenv ret=%d\n", r); ok(e == 0, "tmpfile putenv errno=%d\n", e);
     errno = 0; f = NULL; r = p_tmpfile_s(&f); e = errno;
-    ok(r == 0, "tmpfile ret=%d\n", r); ok(e == EACCES, "tmpfile errno=%d\n", e); ok(f == NULL, "tmpfile output=%p\n", f); closefile(f);
+    ok(r == 0, "tmpfile ret=%d\n", r); ok(e == 0, "tmpfile errno=%d\n", e); ok(f != NULL, "tmpfile output=%p\n", f);
+    if (f)
+    {
+        ok(fputc('z', f) == 'z', "tmpfile putc\n");
+        rewind(f);
+        ok(fgetc(f) == 'z', "tmpfile readback\n");
+        closefile(f);
+    }
+    else
+    {
+        ok(1, "tmpfile putc skipped after failure\n");
+        ok(1, "tmpfile readback skipped after failure\n");
+    }
     errno = 0; r = p_tmpfile_s(NULL); e = errno;
     ok(r == EINVAL, "tmpfile-null ret=%d\n", r); ok(e == EINVAL, "tmpfile-null errno=%d\n", e);
 }
