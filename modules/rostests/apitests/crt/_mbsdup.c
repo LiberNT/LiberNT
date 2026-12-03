@@ -20,10 +20,7 @@ CheckCopy(const unsigned char *Input, size_t InputLen)
 
     ok(Copy != Input, "copy %lu reused the input pointer\n", (unsigned long)InputLen);
     ok(memcmp(Copy, Input, InputLen + 1) == 0,
-       "copy %lu bytes differ: copy %02x %02x %02x %02x input %02x %02x %02x %02x\n",
-       (unsigned long)InputLen,
-       Copy[0], Copy[1], Copy[2], Copy[3],
-       Input[0], Input[1], Input[2], Input[3]);
+       "copy of %lu bytes including terminator differs\n", (unsigned long)(InputLen + 1));
     ok(strlen((const char *)Copy) == InputLen,
        "copy %lu length is %lu, expected %lu\n",
        (unsigned long)InputLen, (unsigned long)strlen((const char *)Copy), (unsigned long)InputLen);
