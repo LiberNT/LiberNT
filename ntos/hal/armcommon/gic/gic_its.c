@@ -347,28 +347,32 @@ HalpGicItsAllocCommandQueue(
     _Inout_ PHALP_GIC_ITS_NODE ItsNode)
 {
     SIZE_T QueueBytes;
-    PHYSICAL_ADDRESS Low;
-    PHYSICAL_ADDRESS High;
-    PHYSICAL_ADDRESS Boundary;
     ULONGLONG Cbaser;
+    ULONGLONG Readback;
+    ULONG Ctlr;
 
+    ASSERT(ItsNode->CmdQueueBase == NULL && ItsNode->CmdQueueRaw == NULL);
     QueueBytes = HAL_ARM64_ITS_CMD_QUEUE_SIZE;
-    Low.QuadPart = 0;
-    High.QuadPart = ~0ULL;
-    Boundary.QuadPart = 0;
 
-    ItsNode->CmdQueueBase = MmAllocateContiguousMemorySpecifyCache(
-        QueueBytes, Low, High, Boundary, MmCached);
+    Ctlr = *(volatile ULONG *)(ItsNode->VirtualBase + GITS_CTLR);
+    if ((Ctlr & GITS_CTLR_ENABLED) || !(Ctlr & GITS_CTLR_QUIESCENT))
+    {
+        DPRINT1("[arm64][ITS] ITS %lu is not disabled and quiescent (GITS_CTLR 0x%lx), so its command queue cannot be set\n",
+                ItsNode->ItsId, Ctlr);
+        return FALSE;
+    }
+
+    ItsNode->CmdQueueBase = HalpGicItsAllocAligned(QueueBytes, HAL_ARM64_ITS_CMD_QUEUE_ALIGN,
+                                                   &ItsNode->CmdQueuePa, &ItsNode->CmdQueueRaw);
     if (!ItsNode->CmdQueueBase)
     {
         DPRINT1("[arm64][ITS] Failed to allocate command queue for ITS %lu\n",
                 ItsNode->ItsId);
         return FALSE;
     }
+    ASSERT((ItsNode->CmdQueuePa.QuadPart & (HAL_ARM64_ITS_CMD_QUEUE_ALIGN - 1)) == 0);
 
-    RtlZeroMemory(ItsNode->CmdQueueBase, QueueBytes);
     HalpArm64CleanDcacheRange(ItsNode->CmdQueueBase, QueueBytes);
-    ItsNode->CmdQueuePa = MmGetPhysicalAddress(ItsNode->CmdQueueBase);
     ItsNode->CmdQueueEntries = HAL_ARM64_ITS_CMD_QUEUE_ENTRIES;
     ItsNode->CmdWriteIndex = 0;
 
@@ -382,6 +386,28 @@ HalpGicItsAllocCommandQueue(
     Cbaser |= (1ULL << 59);  /* RaWaWb */
 
     HalpMmioWrite64(ItsNode->VirtualBase, GITS_CBASER, Cbaser);
+    Readback = HalpMmioRead64(ItsNode->VirtualBase, GITS_CBASER);
+    if ((Readback & GITS_CBASER_ADDR_MASK) != (Cbaser & GITS_CBASER_ADDR_MASK) ||
+        !(Readback & GITS_CBASER_VALID) ||
+        (Readback & GITS_CBASER_SIZE_MASK) != (Cbaser & GITS_CBASER_SIZE_MASK))
+    {
+        DPRINT1("[arm64][ITS] ITS %lu: GITS_CBASER reads back 0x%llx after 0x%llx was written\n",
+                ItsNode->ItsId, Readback, Cbaser);
+        HalpMmioWrite64(ItsNode->VirtualBase, GITS_CBASER, 0);
+        Readback = HalpMmioRead64(ItsNode->VirtualBase, GITS_CBASER);
+        if (Readback & GITS_CBASER_VALID)
+        {
+            DPRINT1("[arm64][ITS] ITS %lu: GITS_CBASER stays valid (0x%llx) after it was cleared; the queue is kept\n",
+                    ItsNode->ItsId, Readback);
+            return FALSE;
+        }
+        MmFreeContiguousMemorySpecifyCache(ItsNode->CmdQueueRaw, QueueBytes + HAL_ARM64_ITS_CMD_QUEUE_ALIGN, MmCached);
+        ItsNode->CmdQueueRaw = NULL;
+        ItsNode->CmdQueueBase = NULL;
+        ItsNode->CmdQueuePa.QuadPart = 0;
+        ItsNode->CmdQueueEntries = 0;
+        return FALSE;
+    }
 
     HalpMmioWrite64(ItsNode->VirtualBase, GITS_CWRITER, 0);
 
