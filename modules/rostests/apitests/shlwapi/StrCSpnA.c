@@ -20,6 +20,8 @@ START_TEST(StrCSpnA)
         {"", "", 0},
         {"red,blue:green", ":,", 3},
         {"folder/name", "/", 6},
+        {"ab\0z", "z", 2},
+        {"abz", "q\0z", 3},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
