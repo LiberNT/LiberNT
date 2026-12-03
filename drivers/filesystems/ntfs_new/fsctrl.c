@@ -2330,6 +2330,83 @@ NtfsMoveFile(
     return Status;
 }
 
+static
+NTSTATUS
+NtfsOplockRequest(
+    _Inout_ PIRP Irp,
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    ULONG FsControlCode = IrpSp->Parameters.FileSystemControl.FsControlCode;
+    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    PStreamContextBlock StreamCB;
+    BOOLEAN Request;
+    ULONG OpenCount = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!FileCB || FileCB->IsVolumeOpen || !FileCB->StreamCB || !FileCB->FileRec ||
+        IrpSp->FileObject->FsContext != FileCB->StreamCB ||
+        FileCB->RequestedType != TypeData ||
+        (NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY))
+    {
+        /* TODO: grant read and read-handle oplocks on directories */
+        Status = STATUS_INVALID_PARAMETER;
+    }
+    else if (FsControlCode == FSCTL_REQUEST_OPLOCK &&
+             (IrpSp->Parameters.FileSystemControl.InputBufferLength < sizeof(REQUEST_OPLOCK_INPUT_BUFFER) ||
+              IrpSp->Parameters.FileSystemControl.OutputBufferLength < sizeof(REQUEST_OPLOCK_OUTPUT_BUFFER)))
+    {
+        Status = STATUS_BUFFER_TOO_SMALL;
+    }
+    else
+    {
+        StreamCB = FileCB->StreamCB;
+        Request = FsControlCode == FSCTL_REQUEST_OPLOCK_LEVEL_1 ||
+                  FsControlCode == FSCTL_REQUEST_BATCH_OPLOCK ||
+                  FsControlCode == FSCTL_REQUEST_FILTER_OPLOCK ||
+                  FsControlCode == FSCTL_REQUEST_OPLOCK_LEVEL_2 ||
+                  (FsControlCode == FSCTL_REQUEST_OPLOCK &&
+                   (((PREQUEST_OPLOCK_INPUT_BUFFER)Irp->AssociatedIrp.SystemBuffer)->Flags &
+                    REQUEST_OPLOCK_INPUT_FLAG_REQUEST));
+
+        KeEnterCriticalRegion();
+        if (Request)
+            ExAcquireResourceExclusiveLite(&StreamCB->MainResource, TRUE);
+        else
+            ExAcquireResourceSharedLite(&StreamCB->MainResource, TRUE);
+
+        if (Request)
+        {
+            if (FsRtlOplockIsSharedRequest(Irp))
+                OpenCount = !FsRtlCheckLockForOplockRequest(&StreamCB->FileLock,
+                                                            &StreamCB->CommonFCBHeader.AllocationSize);
+            else
+                OpenCount = (ULONG)ReadAcquire(&StreamCB->UncleanCount);
+        }
+
+        if (Request && (StreamCB->DeletePending || FileCB->DeletePending))
+        {
+            Status = STATUS_DELETE_PENDING;
+        }
+        else
+        {
+            Status = FsRtlOplockFsctrl(&StreamCB->Oplock, Irp, OpenCount);
+            Irp = NULL;
+        }
+
+        ExReleaseResourceLite(&StreamCB->MainResource);
+        KeLeaveCriticalRegion();
+    }
+
+    if (Irp)
+    {
+        Irp->IoStatus.Status = Status;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
+    return Status;
+}
+
 /* INCOMPLETE */
 _Function_class_(IRP_MJ_FILE_SYSTEM_CONTROL)
 _Function_class_(DRIVER_DISPATCH)
@@ -2555,6 +2632,20 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                 Irp,
                                 IrpSp);
                         break;
+
+                    case FSCTL_REQUEST_OPLOCK_LEVEL_1:
+                    case FSCTL_REQUEST_OPLOCK_LEVEL_2:
+                    case FSCTL_REQUEST_BATCH_OPLOCK:
+                    case FSCTL_REQUEST_FILTER_OPLOCK:
+                    case FSCTL_REQUEST_OPLOCK:
+                    case FSCTL_OPLOCK_BREAK_ACKNOWLEDGE:
+                    case FSCTL_OPBATCH_ACK_CLOSE_PENDING:
+                    case FSCTL_OPLOCK_BREAK_NOTIFY:
+                    case FSCTL_OPLOCK_BREAK_ACK_NO_2:
+                        Status = NtfsOplockRequest(Irp, IrpSp);
+                        if (TopLevel) { IoSetTopLevelIrp(NULL); }
+                        FsRtlExitFileSystem();
+                        return Status;
 
                     default:
                         Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
