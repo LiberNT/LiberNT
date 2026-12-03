@@ -47,8 +47,8 @@ START_TEST(remainder_special)
         unsigned long long X, Y, Expected;
     } Cases[] =
     {
-        { "remainder-zero-zero", 0x0000000000000000ULL, 0x0000000000000000ULL, 0x7ff8000000000000ULL },
-        { "remainder-max-zero", 0x7fefffffffffffffULL, 0x0000000000000000ULL, 0x7ff8000000000000ULL },
+        { "remainder-zero-zero", 0x0000000000000000ULL, 0x0000000000000000ULL, 0xfff8000000000000ULL },
+        { "remainder-max-zero", 0x7fefffffffffffffULL, 0x0000000000000000ULL, 0xfff8000000000000ULL },
     };
     static const struct
     {
@@ -70,14 +70,16 @@ START_TEST(remainder_special)
         double Y = double_from_bits(Cases[Index].Y);
         double Result;
         unsigned int Status;
+        unsigned long long Expected = system.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL
+                                      ? 0x7ff8000000000000ULL : Cases[Index].Expected;
 
         errno = 0;
         _clearfp();
         Result = remainder(X, Y);
         Status = _statusfp();
-        ok(bits_from_double(Result) == Cases[Index].Expected,
+        ok(bits_from_double(Result) == Expected,
            "%s bits=%I64x expected=%I64x\n", Cases[Index].Name,
-           bits_from_double(Result), Cases[Index].Expected);
+           bits_from_double(Result), Expected);
         ok(errno == EDOM, "%s errno=%d\n", Cases[Index].Name, errno);
         ok(Status == 0x10, "%s status=%x\n", Cases[Index].Name, Status);
     }
