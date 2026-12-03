@@ -1047,7 +1047,7 @@ int WINAPIV _sprintf_l(char *str, const char *format,
 }
 
 static int CDECL vsnprintf_s_l_opt( char *str, size_t sizeOfBuffer,
-        size_t count, const char *format, DWORD options, BOOL secure,
+        size_t count, const char *format, DWORD options,
         _locale_t locale, va_list valist )
 {
     static const char nullbyte = '\0';
@@ -1059,67 +1059,27 @@ static int CDECL vsnprintf_s_l_opt( char *str, size_t sizeOfBuffer,
     else
         len = count+1;
 
-    if (secure) {
-        if (!MSVCRT_CHECK_PMT(format != NULL))
-            return -1;
-        if (!str) {
-            if (sizeOfBuffer == 0 && count == 0)
-                return 0;
-            MSVCRT_INVALID_PMT("str is NULL", EINVAL);
-            return -1;
-        }
-        if (!MSVCRT_CHECK_PMT(sizeOfBuffer != 0))
-            return -1;
-        if (count == 0) {
-            str[0] = '\0';
-            *_errno() = ERANGE;
-            return -1;
-        }
-    }
-
     ctx.len = len;
     ctx.buf = str;
     ret = pf_printf_a(puts_clbk_str_a, &ctx, format, locale, MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER | options,
             arg_clbk_valist, NULL, &valist);
+    puts_clbk_str_a(&ctx, 1, &nullbyte);
 
-    if (secure) {
-        if(ret >= 0)
-            puts_clbk_str_a(&ctx, 1, &nullbyte);
-
-        if(ret < 0 && ctx.len) {
-            str[0] = '\0';
-            return -1;
-        }
-
-        if(ret<0 || ret==len) {
+    if(ret<0 || ret==len) {
+        if(count!=_TRUNCATE && count>sizeOfBuffer) {
+            MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
+            memset(str, 0, sizeOfBuffer);
+        } else
             str[len-1] = '\0';
-            if(count!=_TRUNCATE && count>=sizeOfBuffer) {
-                MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
-                str[0] = '\0';
-            } else if(count == _TRUNCATE || count < sizeOfBuffer)
-                *_errno() = ERANGE;
 
-            return -1;
-        }
-    } else {
-        puts_clbk_str_a(&ctx, 1, &nullbyte);
-
-        if(ret<0 || ret==len) {
-            if(count!=_TRUNCATE && count>sizeOfBuffer) {
-                MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
-                memset(str, 0, sizeOfBuffer);
-            } else
-                str[len-1] = '\0';
-
-            return -1;
-        }
+        return -1;
     }
 
     return ret;
 }
 
 static int vsnwprintf_s_l_opt( wchar_t *str, size_t sizeOfBuffer,
-        size_t count, const wchar_t *format, DWORD options, BOOL secure,
+        size_t count, const wchar_t *format, DWORD options,
         _locale_t locale, va_list valist)
 {
     struct _str_ctx_w ctx;
@@ -1129,59 +1089,20 @@ static int vsnwprintf_s_l_opt( wchar_t *str, size_t sizeOfBuffer,
     if(count!=-1 && len>count+1)
         len = count+1;
 
-    if (secure) {
-        if (!MSVCRT_CHECK_PMT(format != NULL))
-            return -1;
-        if (!str) {
-            if (sizeOfBuffer == 0 && count == 0)
-                return 0;
-            MSVCRT_INVALID_PMT("str is NULL", EINVAL);
-            return -1;
-        }
-        if (!MSVCRT_CHECK_PMT(sizeOfBuffer != 0))
-            return -1;
-        if (count == 0) {
-            str[0] = '\0';
-            return -1;
-        }
-    }
-
     ctx.len = len;
     ctx.buf = str;
     ret = pf_printf_w(puts_clbk_str_w, &ctx, format, locale, MSVCRT_PRINTF_INVOKE_INVALID_PARAM_HANDLER | options,
             arg_clbk_valist, NULL, &valist);
+    puts_clbk_str_w(&ctx, 1, L"");
 
-    if (secure) {
-        if(ret >= 0)
-            puts_clbk_str_w(&ctx, 1, L"");
-
-        if(ret < 0 && ctx.len) {
-            str[0] = '\0';
-            return -1;
-        }
-
-        if(ret<0 || ret==len) {
+    if(ret<0 || ret==len) {
+        if(count!=_TRUNCATE && count>sizeOfBuffer) {
+            MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
+            memset(str, 0, sizeOfBuffer*sizeof(wchar_t));
+        } else
             str[len-1] = '\0';
-            if(count!=_TRUNCATE && count>=sizeOfBuffer) {
-                MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
-                str[0] = '\0';
-            } else if(count == _TRUNCATE)
-                *_errno() = ERANGE;
 
-            return -1;
-        }
-    } else {
-        puts_clbk_str_w(&ctx, 1, L"");
-
-        if(ret<0 || ret==len) {
-            if(count!=_TRUNCATE && count>sizeOfBuffer) {
-                MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
-                memset(str, 0, sizeOfBuffer*sizeof(wchar_t));
-            } else
-                str[len-1] = '\0';
-
-            return -1;
-        }
+        return -1;
     }
 
     return ret;
@@ -1194,7 +1115,7 @@ int CDECL _vsnprintf_s_l( char *str, size_t sizeOfBuffer,
         size_t count, const char *format,
         _locale_t locale, va_list valist )
 {
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, TRUE, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1235,7 +1156,7 @@ int CDECL _vsnprintf_s( char *str, size_t sizeOfBuffer,
 int CDECL _vsnprintf_c_l(char *str, size_t len, const char *format,
         _locale_t locale, va_list valist)
 {
-    return vsnprintf_s_l_opt(str, len, len, format, 0, FALSE, locale, valist);
+    return vsnprintf_s_l_opt(str, len, len, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1258,7 +1179,7 @@ int CDECL __stdio_common_vsnprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, TRUE, locale, valist);
+    return secure_vsnprintf_a(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1270,7 +1191,7 @@ int CDECL __stdio_common_vsnwprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, TRUE, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1280,7 +1201,7 @@ int CDECL __stdio_common_vswprintf_s( unsigned __int64 options,
         wchar_t *str, size_t count, const wchar_t *format,
         _locale_t locale, va_list valist )
 {
-    return vsnwprintf_s_l_opt(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, TRUE, locale, valist);
+    return secure_vsnprintf_w(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 /*********************************************************************
@@ -1292,7 +1213,7 @@ int CDECL __stdio_common_vsprintf_s( unsigned __int64 options,
 {
     if (options & ~UCRTBASE_PRINTF_MASK)
         FIXME("options %#I64x not handled\n", options);
-    return vsnprintf_s_l_opt(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, TRUE, locale, valist);
+    return secure_vsnprintf_a(str, count, INT_MAX, format, options & UCRTBASE_PRINTF_MASK, locale, valist);
 }
 
 #endif /* _MSVCR_VER>=140 */
@@ -1540,7 +1461,7 @@ int CDECL _vsnwprintf_l(wchar_t *str, size_t len, const wchar_t *format,
 int CDECL _vswprintf_c_l(wchar_t *str, size_t len, const wchar_t *format,
         _locale_t locale, va_list valist)
 {
-    return vsnwprintf_s_l_opt(str, len, len, format, 0, FALSE, locale, valist);
+    return vsnwprintf_s_l_opt(str, len, len, format, 0, locale, valist);
 }
 
 /*********************************************************************
@@ -1619,7 +1540,7 @@ int CDECL _vsnwprintf_s_l( wchar_t *str, size_t sizeOfBuffer,
         size_t count, const wchar_t *format,
         _locale_t locale, va_list valist)
 {
-    return vsnwprintf_s_l_opt(str, sizeOfBuffer, count, format, 0, TRUE, locale, valist);
+    return secure_vsnprintf_w(str, sizeOfBuffer, count, format, 0, locale, valist);
 }
 
 /*********************************************************************
