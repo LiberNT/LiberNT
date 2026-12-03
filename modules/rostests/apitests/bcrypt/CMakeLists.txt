@@ -1,5 +1,5 @@
 
-add_executable(bcrypt_apitest Configuration.c DeriveKey.c KeyExport.c testlist.c)
+add_executable(bcrypt_apitest Configuration.c DeriveKey.c KeyExport.c ResolveProviders.c testlist.c)
 set_module_type(bcrypt_apitest win32cui)
 add_importlibs(bcrypt_apitest bcrypt msvcrt kernel32)
 add_rostests_file(TARGET bcrypt_apitest)

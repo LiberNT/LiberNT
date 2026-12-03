@@ -45,7 +45,7 @@
 @ stdcall BCryptRegisterProvider(wstr long ptr)
 @ stdcall BCryptRemoveContextFunction(long wstr long wstr)
 @ stdcall BCryptRemoveContextFunctionProvider(long wstr long wstr wstr)
-@ stub BCryptResolveProviders
+@ stdcall BCryptResolveProviders(wstr long wstr wstr long long ptr ptr)
 @ stdcall BCryptSecretAgreement(ptr ptr ptr long)
 @ stub BCryptSetAuditingInterface
 @ stdcall BCryptSetContextFunctionProperty(long wstr long wstr wstr long ptr)
