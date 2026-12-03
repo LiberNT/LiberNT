@@ -87,6 +87,7 @@ list(APPEND SOURCE
     wcsrtombs_s.c
     exp2_range.c
     exp_pow_status.c
+    nan_domain_status.c
     strspn.c
     mbrtoc16.c
     hypot.c
