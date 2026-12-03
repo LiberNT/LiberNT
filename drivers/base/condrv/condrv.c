@@ -1100,6 +1100,7 @@ CdConsoleIoctl(
             GroupId = Event->GroupId ? Event->GroupId : (Caller ? Caller->GroupId : 0);
             if (!GroupId)
                 return STATUS_INVALID_PARAMETER;
+            /* TODO: a generated Ctrl+C also ends the server's pending cooked read with the typed line and CRLF */
             *Unlocked = TRUE;
             return CdPropagateCtrl(Console, Event->Event, GroupId, OldIrql);
         }
