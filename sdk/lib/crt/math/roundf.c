@@ -17,8 +17,6 @@ float __cdecl roundf(float x)
     unsigned int shift;
     uint32_t mask, half;
 
-    if (mag > 0x7f800000U)
-        return x + x;
     if (e >= 0x96)           /* |x| >= 2^23: already integral; also Inf/NaN */
         return x;
     if (e <= 0x7d)           /* |x| < 0.5 */
