@@ -171,6 +171,7 @@ struct _STRTOD_NAME_(strtod_scanf_ctx) {
     int length;
     int read;
     int fetched;
+    int input_limited;
     int cur;
     int unget;
     BOOL err;
@@ -181,7 +182,13 @@ static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
     struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
 
     context->cur = _EOF_;
-    if (!context->length) return WEOF;
+    if (!context->length) {
+        if (context->input_limited) {
+            context->input_limited = FALSE;
+            context->fetched++;
+        }
+        return WEOF;
+    }
     if (context->unget != _EOF_) {
         context->cur = context->unget;
         context->unget = _EOF_;
@@ -436,6 +443,8 @@ _FUNCTION_ {
                     ctx.file = file;
 #endif
 #ifdef STRING_LEN
+                    if(width < 0 || width > length-consumed+1)
+                        ctx.input_limited = TRUE;
                     if(ctx.length < 0 || ctx.length > length-consumed+1)
                         ctx.length = length-consumed+1;
                     width_limited = width > 0 && width <= length-consumed+1;
