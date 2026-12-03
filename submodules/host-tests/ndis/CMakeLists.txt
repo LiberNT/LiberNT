@@ -27,3 +27,9 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/e1000-interrupt-test.py
             --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
 endif()
+
+add_executable(afd_sendwindow afd/sendwindow-test.c
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/afd/afd/sendwindow.c)
+target_include_directories(afd_sendwindow PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/afd)
+target_compile_options(afd_sendwindow PRIVATE -Wall -Wextra -UNDEBUG)
+add_test(NAME afd.send_window_lifetime COMMAND afd_sendwindow)
