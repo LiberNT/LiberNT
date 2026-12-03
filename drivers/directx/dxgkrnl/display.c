@@ -286,6 +286,67 @@ DxgkpDisplayFormatSettingsPath(
 
 static const WCHAR DxgkpDesktopSettingsName[] = L"Desktop";
 
+static NTSTATUS
+DxgkpDisplaySeedDesktopSettings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ HANDLE Key,
+    _In_ BOOLEAN Preserve)
+{
+    struct
+    {
+        PCWSTR Name;
+        ULONG Value;
+    } Defaults[] =
+    {
+        {L"DefaultSettings.XResolution", 0},
+        {L"DefaultSettings.YResolution", 0},
+        {L"DefaultSettings.BitsPerPel", 32},
+        {L"DefaultSettings.VRefresh", 60},
+        {L"DefaultSettings.Flags", 0},
+        {L"DefaultSettings.XPanning", 0},
+        {L"DefaultSettings.YPanning", 0},
+        {L"DefaultSettings.Orientation", 0},
+        {L"DefaultSettings.FixedOutput", 0},
+        {L"Attach.RelativeX", 0},
+        {L"Attach.RelativeY", 0},
+        {L"Attach.ToDesktop", Adapter->PostDisplayWidth && Adapter->PostDisplayHeight}
+    };
+    ULONG Index;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Key != NULL);
+    (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
+    Defaults[0].Value = Adapter->CommittedWidth ? Adapter->CommittedWidth :
+                        Adapter->PostDisplayWidth ? Adapter->PostDisplayWidth : 1024;
+    Defaults[1].Value = Adapter->CommittedHeight ? Adapter->CommittedHeight :
+                        Adapter->PostDisplayHeight ? Adapter->PostDisplayHeight : 768;
+    KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Defaults); ++Index)
+    {
+        if (Preserve)
+        {
+            UNICODE_STRING Name;
+            ULONG Size;
+
+            RtlInitUnicodeString(&Name, Defaults[Index].Name);
+            Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, NULL, 0, &Size);
+            if (Status == STATUS_BUFFER_TOO_SMALL || Status == STATUS_BUFFER_OVERFLOW)
+                continue;
+            if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+                return Status;
+        }
+
+        Status = DxgkpRegWriteDword(Key, Defaults[Index].Name, Defaults[Index].Value);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    return STATUS_SUCCESS;
+}
+
+
 static
 VOID
 DxgkpDisplayWriteInitialMode(
@@ -7009,17 +7070,6 @@ DxgkDisplayRegister(
         Bridge->DeviceNumber = DeviceNumber;
     }
 
-    InterlockedExchangePointer((PVOID *)&Bridge->Adapter, Adapter);
-    Bridge->UseSessionId = MAXULONG;
-    Bridge->InitialModePending = FALSE;
-    (VOID)RtlStringCchCopyW(Adapter->DisplayDeviceName, RTL_NUMBER_OF(Adapter->DisplayDeviceName), DeviceBuffer);
-
-    KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
-    Adapter->DisplayBridge = Bridge;
-    KeReleaseSpinLock(&g_DisplayBridgeLock, OldIrql);
-    DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-    DeviceObject->Flags |= DO_BUFFERED_IO;
-
     /* ---- Step 2: Write DEVICEMAP\VIDEO registry entries ---- */
 
     {
@@ -7090,27 +7140,9 @@ DxgkDisplayRegister(
             }
         }
 
-        /* Write default display settings using POST display resolution. */
-        if (Bridge->InitialModePending)
-        {
-            ULONG DefW = Adapter->CommittedWidth ? Adapter->CommittedWidth :
-                         Adapter->PostDisplayWidth ? Adapter->PostDisplayWidth : 1024;
-            ULONG DefH = Adapter->CommittedHeight ? Adapter->CommittedHeight :
-                         Adapter->PostDisplayHeight ? Adapter->PostDisplayHeight : 768;
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.XResolution", DefW);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.YResolution", DefH);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.BitsPerPel", 32);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.VRefresh", 60);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.Flags", 0);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.XPanning", 0);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.YPanning", 0);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.Orientation", 0);
-            DxgkpRegWriteDword(hDriverKey, L"DefaultSettings.FixedOutput", 0);
-            DxgkpRegWriteDword(hDriverKey, L"Attach.RelativeX", 0);
-            DxgkpRegWriteDword(hDriverKey, L"Attach.RelativeY", 0);
-        }
-        DxgkpRegWriteDword(hDriverKey, L"Attach.ToDesktop",
-                           (Adapter->PostDisplayWidth != 0 && Adapter->PostDisplayHeight != 0) ? 1 : 0);
+        Status = DxgkpDisplaySeedDesktopSettings(Adapter, hDriverKey, !Bridge->InitialModePending);
+        if (!NT_SUCCESS(Status))
+            goto Cleanup;
 
         DXGKRNL_TRACE("DxgkDisplayRegister: driver settings key written "
                        "(Device%lu, display=%ls)\n",
@@ -7140,6 +7172,16 @@ DxgkDisplayRegister(
                 DXGKRNL_TRACE("DxgkDisplayRegister: created dxgkrnl\\Video key\n");
             }
         }
+
+        Bridge->UseSessionId = MAXULONG;
+        (VOID)RtlStringCchCopyW(Adapter->DisplayDeviceName, RTL_NUMBER_OF(Adapter->DisplayDeviceName), DeviceBuffer);
+
+        KeAcquireSpinLock(&g_DisplayBridgeLock, &OldIrql);
+        InterlockedExchangePointer((PVOID *)&Bridge->Adapter, Adapter);
+        Adapter->DisplayBridge = Bridge;
+        KeReleaseSpinLock(&g_DisplayBridgeLock, OldIrql);
+        DeviceObject->Flags |= DO_BUFFERED_IO;
+        DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
         /*
          * Full WDDM adapters do not rely on IOCTL_VIDEO_SET_CURRENT_MODE.
