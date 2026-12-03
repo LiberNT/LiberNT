@@ -20,6 +20,9 @@ START_TEST(StrCSpnW)
         {L"", L"", 0},
         {L"red,blue:green", L":,", 3},
         {L"ab\x03a9", L"\x03a9", 2},
+        {L"ab\0z", L"z", 2},
+        {L"abz", L"q\0z", 3},
+        {L"a\xd83d\xde00" L"z", L"z", 3},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
