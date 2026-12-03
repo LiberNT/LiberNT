@@ -1383,6 +1383,43 @@ test_count_input_end(void)
     ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "lw-counteof destination differs\n");
 
     memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("", "%zn", nu.b);
+    e = errno;
+    ok(r == EOF, "n-countzempty ret=%d\n", r);
+    ok(e == 0, "n-countzempty errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-countzempty destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%zn", nu.b);
+    e = errno;
+    ok(r == 0, "n-countzx ret=%d\n", r);
+    ok(e == EINVAL, "n-countzx errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-countzx destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("zn", "%zn", nu.b);
+    e = errno;
+    ok(r == 0, "n-countzlit ret=%d\n", r);
+    ok(e == 0, "n-countzlit errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-countzlit destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("znx", "%zn", nu.b);
+    e = errno;
+    ok(r == 0, "n-countztail ret=%d\n", r);
+    ok(e == 0, "n-countztail errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-countztail destination differs\n");
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("123", "%zd", nu.b);
+    e = errno;
+    ok(r == 1, "n-zint ret=%d\n", r);
+    ok(e == 0, "n-zint errno=%d\n", e);
+    ok(!memcmp(nu.b, "\x7b\0\0\0\0\0\0\0ZZZZ", 12), "n-zint destination differs\n");
+
+    memset(nu.b, 'Z', sizeof(nu.b));
     ch = 'Z';
     errno = 0;
     r = psscanf_s("", "%n%c", nu.b, &ch, (unsigned)1);
