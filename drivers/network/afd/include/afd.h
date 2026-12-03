@@ -25,6 +25,7 @@
 #include <pseh/pseh2.h>
 
 #include <libernt/drivers/qosmark.h>
+#include <libernt/drivers/udprecv.h>
 #include "tdi_proto.h"
 #include "tdiconn.h"
 #include "debug.h"
@@ -383,6 +384,9 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
 BOOLEAN
 AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB);
+
+NTSTATUS
+AfdApplyDatagramReceiveWindow(PAFD_FCB FCB);
 
 NTSTATUS
 AfdApplyQosMarking(PAFD_FCB FCB);

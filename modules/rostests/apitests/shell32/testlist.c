@@ -110,6 +110,7 @@ extern void func_SHIsBadInterfacePtr(void);
 extern void func_SHLimitInputEdit(void);
 extern void func_SHParseDisplayName(void);
 extern void func_FolderOpenNewWindow(void);
+extern void func_FolderOpenNewWindowHosts(void);
 extern void func_SHShouldShowWizards(void);
 extern void func_SHSimpleIDListFromPath(void);
 extern void func_SHRestricted(void);
@@ -253,6 +254,7 @@ const struct test winetest_testlist[] =
     { "SHLimitInputEdit", func_SHLimitInputEdit },
     { "SHParseDisplayName", func_SHParseDisplayName },
     { "FolderOpenNewWindow", func_FolderOpenNewWindow },
+    { "FolderOpenNewWindowHosts", func_FolderOpenNewWindowHosts },
     { "SHShouldShowWizards", func_SHShouldShowWizards },
     { "SHSimpleIDListFromPath", func_SHSimpleIDListFromPath },
     { "SHRestricted", func_SHRestricted },

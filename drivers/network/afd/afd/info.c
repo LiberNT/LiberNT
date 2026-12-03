@@ -11,6 +11,26 @@
 #include "afd.h"
 #include <tdiinfo.h>
 
+NTSTATUS
+AfdApplyDatagramReceiveWindow(PAFD_FCB FCB)
+{
+    static const UNICODE_STRING Udp = RTL_CONSTANT_STRING(L"\\Device\\Udp");
+    static const UNICODE_STRING Udp6 = RTL_CONSTANT_STRING(L"\\Device\\Udp6");
+    NTSTATUS Status;
+
+    if (!FCB->AddressFile.Object ||
+        (!RtlEqualUnicodeString(&FCB->TdiDeviceName, &Udp, TRUE) &&
+         !RtlEqualUnicodeString(&FCB->TdiDeviceName, &Udp6, TRUE)))
+        return STATUS_SUCCESS;
+    Status = TdiSetInformationEx(FCB->AddressFile.Object, CL_TL_ENTITY, 0, INFO_CLASS_PROTOCOL,
+                                 INFO_TYPE_ADDRESS_OBJECT, AO_OPTION_UDP_RECEIVE_WINDOW,
+                                 &FCB->Recv.Size, sizeof(FCB->Recv.Size));
+    if (Status == STATUS_INVALID_PARAMETER || Status == STATUS_INVALID_DEVICE_REQUEST ||
+        Status == STATUS_NOT_IMPLEMENTED || Status == STATUS_NOT_SUPPORTED)
+        return STATUS_SUCCESS;
+    return Status;
+}
+
 BOOLEAN
 AfdTryApplyPendingReceiveWindow(PAFD_FCB FCB)
 {
@@ -170,6 +190,8 @@ AfdSetInfo( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                         if (InfoReq->Information.Ulong > 0 && InfoReq->Information.Ulong < 0xFFFF)
                             FCB->ReportedReceiveWindowSize = InfoReq->Information.Ulong;
                         Status = AfdRearmDatagram(FCB);
+                        if (NT_SUCCESS(Status))
+                            Status = AfdApplyDatagramReceiveWindow(FCB);
                         if (!NT_SUCCESS(Status))
                         {
                             FCB->Recv.Size = PreviousSize;
