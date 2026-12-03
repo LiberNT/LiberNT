@@ -22,8 +22,6 @@ double __cdecl round(double x)
     unsigned int shift;
     uint64_t mask, half;
 
-    if (mag > 0x7ff0000000000000ULL)
-        return x + x;
     if (e >= 0x433)          /* |x| >= 2^52: already integral; also Inf/NaN */
         return x;
     if (e <= 0x3fd)          /* |x| < 0.5: rounds to zero of the same sign */
