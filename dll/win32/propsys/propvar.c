@@ -2175,6 +2175,7 @@ HRESULT WINAPI PropVariantToFileTime(REFPROPVARIANT propvar, PSTIME_FLAGS flags,
     }
 }
 
+#ifndef __REACTOS__
 HRESULT WINAPI PropVariantToUInt32Vector(REFPROPVARIANT propvar, ULONG *buffer, ULONG size, ULONG *count)
 {
     TRACE("%p, %p, %lu, %p.\n", propvar, buffer, size, count);
@@ -2191,6 +2192,7 @@ HRESULT WINAPI PropVariantToUInt32Vector(REFPROPVARIANT propvar, ULONG *buffer, 
     }
     return E_NOTIMPL;
 }
+#endif
 
 #ifdef __REACTOS__
 static ULONG serialized_align(ULONG cb)
