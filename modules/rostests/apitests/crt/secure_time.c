@@ -23,12 +23,15 @@ typedef int (CDECL *WCTIME32)(wchar_t *, size_t, const __time32_t *);
 typedef int (CDECL *WCTIME64)(wchar_t *, size_t, const __time64_t *);
 typedef int (CDECL *STIME8)(char *, size_t);
 typedef int (CDECL *STIMEW)(wchar_t *, size_t);
+typedef __time32_t (CDECL *MKGMT32)(struct tm *);
+typedef __time64_t (CDECL *MKGMT64)(struct tm *);
 static ASCTIME8 p_asctime_s; static ASCTIMEW p_wasctime_s;
 static GMTIME32 p_gmtime32_s; static GMTIME64 p_gmtime64_s;
 static LTIME32 p_localtime32_s; static LTIME64 p_localtime64_s;
 static CTIME32 p_ctime32_s; static CTIME64 p_ctime64_s;
 static WCTIME32 p_wctime32_s; static WCTIME64 p_wctime64_s;
 static STIME8 p_strdate_s,p_strtime_s; static STIMEW p_wstrdate_s,p_wstrtime_s;
+static MKGMT32 p_mkgmtime32; static MKGMT64 p_mkgmtime64;
 
 static int load(void)
 {
@@ -48,9 +51,12 @@ static int load(void)
     p_strtime_s=(STIME8)GetProcAddress(m,"_strtime_s");
     p_wstrdate_s=(STIMEW)GetProcAddress(m,"_wstrdate_s");
     p_wstrtime_s=(STIMEW)GetProcAddress(m,"_wstrtime_s");
+    p_mkgmtime32=(MKGMT32)GetProcAddress(m,"_mkgmtime32");
+    p_mkgmtime64=(MKGMT64)GetProcAddress(m,"_mkgmtime64");
     return p_asctime_s && p_wasctime_s && p_gmtime32_s && p_gmtime64_s &&
         p_localtime32_s && p_localtime64_s && p_ctime32_s && p_ctime64_s && p_wctime32_s && p_wctime64_s &&
-        p_strdate_s && p_strtime_s && p_wstrdate_s && p_wstrtime_s;
+        p_strdate_s && p_strtime_s && p_wstrdate_s && p_wstrtime_s &&
+        p_mkgmtime32 && p_mkgmtime64;
 }
 static struct tm base_tm(void)
 {
@@ -337,8 +343,57 @@ static void st_tests(void)
     st_one8("date",p_strdate_s,1);st_one8("time",p_strtime_s,0);st_onew("wdate",p_wstrdate_s,1);st_onew("wtime",p_wstrtime_s,0);
 }
 
+
+static struct tm mk_input(int year,int mon,int mday,int hour,int min,int sec,int isdst)
+{
+    struct tm t;memset(&t,0,sizeof(t));t.tm_year=year;t.tm_mon=mon;t.tm_mday=mday;t.tm_hour=hour;t.tm_min=min;t.tm_sec=sec;t.tm_isdst=isdst;t.tm_wday=99;t.tm_yday=99;return t;
+}
+static void mk_valid(const char *tag,int is64,struct tm in,__time64_t want,int sec,int min,int hour,int mday,int mon,int year,int wday,int yday)
+{
+    int e;__time64_t r;
+    errno=0;r=is64?p_mkgmtime64(&in):p_mkgmtime32(&in);e=errno;
+    ok(r==want,"mk%s-%s ret=%I64d want=%I64d\n",is64?"64":"32",tag,r,want);
+    ok(e==0,"mk%s-%s errno=%d\n",is64?"64":"32",tag,e);
+    ok(in.tm_sec==sec,"mk%s-%s sec=%d\n",is64?"64":"32",tag,in.tm_sec);
+    ok(in.tm_min==min,"mk%s-%s min=%d\n",is64?"64":"32",tag,in.tm_min);
+    ok(in.tm_hour==hour,"mk%s-%s hour=%d\n",is64?"64":"32",tag,in.tm_hour);
+    ok(in.tm_mday==mday,"mk%s-%s mday=%d\n",is64?"64":"32",tag,in.tm_mday);
+    ok(in.tm_mon==mon,"mk%s-%s mon=%d\n",is64?"64":"32",tag,in.tm_mon);
+    ok(in.tm_year==year,"mk%s-%s year=%d\n",is64?"64":"32",tag,in.tm_year);
+    ok(in.tm_wday==wday,"mk%s-%s wday=%d\n",is64?"64":"32",tag,in.tm_wday);
+    ok(in.tm_yday==yday,"mk%s-%s yday=%d\n",is64?"64":"32",tag,in.tm_yday);
+    ok(in.tm_isdst==0,"mk%s-%s isdst=%d\n",is64?"64":"32",tag,in.tm_isdst);
+}
+static void mk_error(const char *tag,int is64,struct tm in,int wanterr)
+{
+    int e;__time64_t r;
+    errno=0;r=is64?p_mkgmtime64(&in):p_mkgmtime32(&in);e=errno;
+    ok(r==-1,"mk%s-%s ret=%I64d want=-1\n",is64?"64":"32",tag,r);
+    ok(e==wanterr,"mk%s-%s errno=%d want=%d\n",is64?"64":"32",tag,e,wanterr);
+}
+static void mk_tests(void)
+{
+    struct tm t;
+    t=mk_input(70,0,1,0,0,0,-1);mk_valid("zero32",0,t,0,0,0,0,1,0,70,4,0);
+    t=mk_input(70,0,1,0,0,0,1);mk_valid("zero64",1,t,0,0,0,0,1,0,70,4,0);
+    t=mk_input(101,8,9,1,46,40,-1);mk_valid("billion32",0,t,1000000000,40,46,1,9,8,101,0,251);
+    t=mk_input(101,8,9,1,46,40,1);mk_valid("billion64",1,t,1000000000,40,46,1,9,8,101,0,251);
+    t=mk_input(70,12,1,0,0,0,0);mk_valid("mon12-64",1,t,31536000,0,0,0,1,0,71,5,0);
+    t=mk_input(71,-1,1,0,0,0,0);mk_valid("monneg-64",1,t,28857600,0,0,0,1,11,70,2,334);
+    t=mk_input(70,0,1,0,0,60,0);mk_valid("sec60-64",1,t,60,0,1,0,1,0,70,4,0);
+    t=mk_input(100,1,29,0,0,0,0);mk_valid("leap-64",1,t,951782400,0,0,0,29,1,100,2,59);
+    t=mk_input(138,0,19,3,14,7,0);mk_valid("max32",0,t,2147483647,7,14,3,19,0,138,2,18);
+    t=mk_input(1100,11,31,23,59,59,0);mk_valid("max64",1,t,32535215999,59,59,23,31,11,1100,3,364);
+    mk_error("year69-64",1,mk_input(69,11,31,23,59,59,0),0);
+    t=mk_input(1101,0,1,0,0,0,0);mk_valid("year1101-64",1,t,32535216000,0,0,0,1,0,1101,4,0);
+    mk_error("beforeepoch-64",1,mk_input(70,0,0,0,0,0,0),EINVAL);
+    mk_error("over32-32",0,mk_input(138,0,19,3,14,8,0),EINVAL);
+
+    mk_error("past-64",1,mk_input(69,11,30,0,0,0,0),EINVAL);
+}
+
 START_TEST(secure_time)
 {
     if(!load()){skip("secure time exports missing\n");return;}
-    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();ct_success();ct_invalid();lt_tests();st_tests();
+    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();ct_success();ct_invalid();lt_tests();st_tests();mk_tests();
 }
