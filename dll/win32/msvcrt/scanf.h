@@ -45,6 +45,12 @@
 #define _BITMAPSIZE_ 256
 #endif /* WIDE_SCANF */
 
+#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
+#define _EOF_INPUT_RET 0
+#else
+#define _EOF_INPUT_RET _EOF_RET
+#endif
+
 #ifdef CONSOLE
 #define _GETC_FUNC_(file) _getch()
 #define _STRTOD_NAME_(func) console_ ## func
@@ -239,11 +245,7 @@ _FUNCTION_ {
     nch = _GETC_(file);
     if (nch == _EOF_) {
         _UNLOCK_FILE_(file);
-#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
-        return 0;
-#else
-        return _EOF_RET;
-#endif
+        return _EOF_INPUT_RET;
     }
 
     if(!locale)
@@ -405,11 +407,7 @@ _FUNCTION_ {
 		    if (!seendigit) {
                         if (!rd && nch == _EOF_) {
                             _UNLOCK_FILE_(file);
-#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
-                            return 0;
-#else
-                            return _EOF_RET;
-#endif
+                            return _EOF_INPUT_RET;
                         }
                         break; /* not a valid number */
                     }
@@ -754,13 +752,20 @@ _FUNCTION_ {
 		 * of characters that must match the input.  For example,
 		 * to specify that a percent-sign character is to be input,
 		 * use %%." */
-                while ((nch!=_EOF_) && _ISSPACE_(nch))
-                    nch = _GETC_(file);
+                if (*format != '%') {
+                    while ((nch!=_EOF_) && _ISSPACE_(nch))
+                        nch = _GETC_(file);
+                }
                 if ((_CHAR_)nch == *format) {
                     suppress = 1; /* whoops no field to be read */
                     st = 1; /* but we got what we expected */
                     nch = _GETC_(file);
-                } else if (nch != _EOF_ && *format != '%') {
+                } else if (nch == _EOF_) {
+                    if (*format != '%' && !rd) {
+                        _UNLOCK_FILE_(file);
+                        return _EOF_INPUT_RET;
+                    }
+                } else if (*format != '%') {
                     *_errno() = EINVAL;
                 }
                 break;
@@ -791,6 +796,7 @@ _FUNCTION_ {
 #undef _UCHAR_
 #undef _EOF_
 #undef _EOF_RET
+#undef _EOF_INPUT_RET
 #undef _ISSPACE_
 #undef _CHAR2SUPPORTED_
 #undef _WIDE2SUPPORTED_
