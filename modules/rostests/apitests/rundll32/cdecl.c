@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     See COPYING in the top-level directory
  * PURPOSE:     rundll32 survives an entry point that leaves its arguments on the stack
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
