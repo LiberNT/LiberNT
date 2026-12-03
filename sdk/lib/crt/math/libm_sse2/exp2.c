@@ -123,14 +123,23 @@ double FN_PROTOTYPE(exp2)(double x)
       else if (x < min_exp2_arg)
         /* x is negative. Return +zero with underflow and inexact flags */
 #ifdef __REACTOS__
-        return _handle_error("exp2", OP_EXP, 0, 0,
-                            AMD_F_UNDERFLOW | AMD_F_INEXACT, 0, x, 0.0, 1);
+        return 0.0;
 #else
         return _handle_error("exp2", OP_EXP, 0, _UNDERFLOW,
                             AMD_F_UNDERFLOW | AMD_F_INEXACT, ERANGE, x, 0.0, 1);
 #endif
     }
 
+
+  {
+    int e = (int)((ux & EXPBITS_DP64) >> EXPSHIFTBITS_DP64) - EXPBIAS_DP64;
+
+    if (x >= -1022.0 && e >= 0 && (e >= 52 || !(ux & (MANTBITS_DP64 >> e))))
+      {
+        PUT_BITS_DP64((unsigned long long)((int)x + EXPBIAS_DP64) << EXPSHIFTBITS_DP64, z);
+        return z;
+      }
+  }
 
   /* Handle small arguments separately */
   if (ax < 0x3fb7154764ee6c2f)   /* abs(x) < 1/(16*log2) */

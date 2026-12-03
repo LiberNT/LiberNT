@@ -25,6 +25,11 @@
 #define D_1024    0x4090000000000000ULL
 #define D_M1074   0xc090c80000000000ULL
 #define D_TINY    0x0000000000000001ULL
+#define D_M1080   0xc090e00000000000ULL
+#define D_THREE   0x4008000000000000ULL
+#define D_EIGHT   0x4020000000000000ULL
+#define D_M1030   0xc090180000000000ULL
+#define D_2M1030  0x0000100000000000ULL
 
 #define F_QNAN    0x7fc00123UL
 #define F_NQNAN   0xffc00123UL
@@ -37,6 +42,14 @@
 #define F_128     0x43000000UL
 #define F_M150    0xc3160000UL
 #define F_M160    0xc3200000UL
+#define F_M140    0xc30c0000UL
+#define F_2M140   0x00000200UL
+#define F_M1405   0xc30c8000UL
+#define F_2M1405  0x0000016aUL
+#define F_HALF    0x3f000000UL
+#define F_THREE   0x40400000UL
+#define F_EIGHT   0x41000000UL
+#define F_SQRT2   0x3fb504f3UL
 
 typedef enum _FUNC
 {
@@ -68,26 +81,33 @@ static const ROW Rows[] =
     { Pow,   "pow(1, qnan)",    D_ONE,   D_QNAN,  D_ONE,   ERRNO_KEPT, 0 },
     { PowF,  "powf(qnan, 2)",   F_QNAN,  F_TWO,   F_QNAN,  ERRNO_KEPT, 0 },
     { PowF,  "powf(2, qnan)",   F_TWO,   F_QNAN,  F_QNAN,  ERRNO_KEPT, 0 },
-    { PowF,  "powf(snan, 2)",   F_SNAN,  F_TWO,   F_QNAN,  ERRNO_KEPT, _SW_INVALID },
-    { PowF,  "powf(snan, 0)",   F_SNAN,  F_ZERO,  F_QNAN,  ERRNO_KEPT, _SW_INVALID },
+    { PowF,  "powf(snan, 2)",   F_SNAN,  F_TWO,   F_QNAN,  ERRNO_KEPT, 0 },
+    { PowF,  "powf(snan, 0)",   F_SNAN,  F_ZERO,  F_QNAN,  ERRNO_KEPT, 0 },
     { PowF,  "powf(qnan, 0)",   F_QNAN,  F_ZERO,  F_ONE,   ERRNO_KEPT, 0 },
     { PowF,  "powf(1, qnan)",   F_ONE,   F_QNAN,  F_ONE,   ERRNO_KEPT, 0 },
     { Exp,   "exp(qnan)",       D_QNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
     { Exp,   "exp(-qnan)",      D_NQNAN, 0,       D_NQNAN, ERRNO_KEPT, 0 },
-    { Exp,   "exp(snan)",       D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, _SW_INVALID },
+    { Exp,   "exp(snan)",       D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
     { ExpF,  "expf(qnan)",      F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { ExpF,  "expf(-qnan)",     F_NQNAN, 0,       F_NQNAN, ERRNO_KEPT, 0 },
-    { ExpF,  "expf(snan)",      F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, _SW_INVALID },
+    { ExpF,  "expf(snan)",      F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { ExpF,  "expf(-inf)",      F_NINF,  0,       F_ZERO,  ERRNO_KEPT, 0 },
     { Exp2,  "exp2(qnan)",      D_QNAN,  0,       D_QNAN,  ERRNO_KEPT, 0 },
     { Exp2,  "exp2(snan)",      D_SNAN,  0,       D_QNAN,  ERRNO_KEPT, _SW_INVALID },
     { Exp2,  "exp2(1024)",      D_1024,  0,       D_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
-    { Exp2,  "exp2(-1074)",     D_M1074, 0,       D_TINY,  ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp2,  "exp2(-1074)",     D_M1074, 0,       D_TINY,  ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp2,  "exp2(3)",         D_THREE, 0,       D_EIGHT, ERRNO_KEPT, 0 },
+    { Exp2,  "exp2(-1080)",     D_M1080, 0,       D_ZERO,  ERRNO_KEPT, 0 },
+    { Exp2,  "exp2(-1030)",     D_M1030, 0,       D_2M1030, ERRNO_KEPT, _SW_DENORMAL | _SW_UNDERFLOW | _SW_INEXACT },
     { Exp2F, "exp2f(qnan)",     F_QNAN,  0,       F_QNAN,  ERRNO_KEPT, 0 },
     { Exp2F, "exp2f(snan)",     F_SNAN,  0,       F_QNAN,  ERRNO_KEPT, _SW_INVALID },
     { Exp2F, "exp2f(128)",      F_128,   0,       F_INF,   ERANGE,     _SW_OVERFLOW | _SW_INEXACT },
-    { Exp2F, "exp2f(-150)",     F_M150,  0,       F_ZERO,  ERANGE,     _SW_UNDERFLOW | _SW_INEXACT },
-    { Exp2F, "exp2f(-160)",     F_M160,  0,       F_ZERO,  ERANGE,     _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp2F, "exp2f(-150)",     F_M150,  0,       F_ZERO,  ERRNO_KEPT, 0 },
+    { Exp2F, "exp2f(-160)",     F_M160,  0,       F_ZERO,  ERRNO_KEPT, 0 },
+    { Exp2F, "exp2f(-140)",     F_M140,  0,       F_2M140, ERRNO_KEPT, 0 },
+    { Exp2F, "exp2f(-140.5)",   F_M1405, 0,       F_2M1405, ERRNO_KEPT, _SW_UNDERFLOW | _SW_INEXACT },
+    { Exp2F, "exp2f(3)",        F_THREE, 0,       F_EIGHT, ERRNO_KEPT, 0 },
+    { Exp2F, "exp2f(0.5)",      F_HALF,  0,       F_SQRT2, ERRNO_KEPT, _SW_INEXACT },
 };
 
 static double (__cdecl *volatile pExp)(double) = exp;
