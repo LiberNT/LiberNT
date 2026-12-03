@@ -154,7 +154,8 @@ add_livecd_shortcut("Install LiberNT"
     CMDLINE_ARGS "/D /E:ON /C \"start ${envvar_systemdrive}\\${envvar_archdir}\\libernt.exe\""
     ICON "${envvar_systemdrive}\\${ARCH}\\libernt.exe"
     MINIMIZE
-    DESTINATION "${dir_allusers_desktop}")
+    DESTINATION "${dir_allusers_desktop}"
+    FOR livecd)
 add_livecd_shortcut("Finish Setup"
     "shell:system\\oobe\\oobe.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_programs}"

@@ -14,7 +14,11 @@ import tempfile
 parser = argparse.ArgumentParser()
 parser.add_argument('--root', required=True)
 parser.add_argument('--cmake', required=True)
+parser.add_argument('--live-list', type=pathlib.Path)
+parser.add_argument('--preinstall-list', type=pathlib.Path)
 args = parser.parse_args()
+if bool(args.live_list) != bool(args.preinstall_list):
+    parser.error('--live-list and --preinstall-list must be used together')
 root = pathlib.Path(args.root)
 script = root / 'image/bcd/medialist.cmake'
 images = (root / 'image/images.cmake').read_text()
@@ -29,8 +33,8 @@ def check(condition, what):
         print('FAIL: ' + what)
 
 
-keep = re.search(r'^add_custom_target\(bootcd\n.*?^    VERBATIM\)', images, re.M | re.S)
-check(keep is not None and '${_bootcd_wim_command}' in keep.group(0), 'the bootcd target runs the WIM packing step')
+keep = re.search(r'^add_custom_target\(liberntiso ALL\n.*?^    VERBATIM\)', images, re.M | re.S)
+check(keep is not None and '${_bootcd_wim_command}' in keep.group(0), 'the liberntiso target runs the WIM packing step')
 keep = re.search(r'"-DKEEP=([^"]+)"', images)
 check(keep is not None, 'image/images.cmake passes the files bootcd keeps on the medium')
 if keep is None:
@@ -81,6 +85,22 @@ def run(work, name, entries, options, environment=None, pack=True):
     result = subprocess.run(command + options + ['-P', str(script)], capture_output=True, text=True,
                             env=dict(os.environ, **(environment or {})))
     return result, listing.read_text().splitlines()
+
+
+def destinations(manifest):
+    return {line.split('=', 1)[0].lstrip('/').casefold()
+            for line in manifest.read_text().splitlines() if '=' in line}
+
+
+if args.live_list:
+    live = destinations(args.live_list)
+    installed = destinations(args.preinstall_list)
+    setup = 'users/public/desktop/install libernt.lnk'
+    readme = 'users/public/desktop/read me.lnk'
+    finish = 'programdata/microsoft/windows/start menu/programs/finish setup.lnk'
+    check(setup in live and setup not in installed, 'the Install LiberNT link is live-only')
+    check(readme in live and readme in installed, 'the Read Me link stays on both desktops')
+    check(finish not in live and finish in installed, 'Finish Setup remains available after installation')
 
 
 with tempfile.TemporaryDirectory() as temporary:
