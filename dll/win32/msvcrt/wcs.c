@@ -780,9 +780,14 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
     }
 
     if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(size != 0)) return EINVAL;
     if (size) mbstr[0] = '\0';
     if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(*wcstr != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(*wcstr != NULL)) {
+        if(ret)
+            *ret = 0;
+        return EINVAL;
+    }
 
     if(count==_TRUNCATE || size<count)
         conv = size;
