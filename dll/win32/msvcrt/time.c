@@ -593,7 +593,7 @@ int CDECL _strdate_s(char* date, size_t size)
     if(date && size)
         date[0] = '\0';
 
-    if(!date) {
+    if(!date || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -624,7 +624,7 @@ int CDECL _wstrdate_s(wchar_t* date, size_t size)
     if(date && size)
         date[0] = '\0';
 
-    if(!date) {
+    if(!date || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -666,7 +666,7 @@ int CDECL _strtime_s(char* time, size_t size)
     if(time && size)
         time[0] = '\0';
 
-    if(!time) {
+    if(!time || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -697,7 +697,7 @@ int CDECL _wstrtime_s(wchar_t* time, size_t size)
     if(time && size)
         time[0] = '\0';
 
-    if(!time) {
+    if(!time || !size) {
         *_errno() = EINVAL;
         return EINVAL;
     }
