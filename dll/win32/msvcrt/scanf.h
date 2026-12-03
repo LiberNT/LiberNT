@@ -402,7 +402,17 @@ _FUNCTION_ {
 			seendigit=1;
                     }
 		    /* okay, done! */
-		    if (!seendigit) break; /* not a valid number */
+		    if (!seendigit) {
+                        if (!rd && nch == _EOF_) {
+                            _UNLOCK_FILE_(file);
+#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
+                            return 0;
+#else
+                            return _EOF_RET;
+#endif
+                        }
+                        break; /* not a valid number */
+                    }
                     st = 1;
                     if (!suppress) {
 #define _SET_NUMBER_(type) *va_arg(ap, type*) = negative ? -cur : cur
@@ -750,6 +760,8 @@ _FUNCTION_ {
                     suppress = 1; /* whoops no field to be read */
                     st = 1; /* but we got what we expected */
                     nch = _GETC_(file);
+                } else if (nch != _EOF_ && *format != '%') {
+                    *_errno() = EINVAL;
                 }
                 break;
             }
