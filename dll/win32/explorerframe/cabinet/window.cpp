@@ -3396,6 +3396,12 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
         }
         if (msg->wParam == VK_BACK)
         {
+            /* An edit control, such as a rename label, owns Backspace. */
+            WCHAR className[16];
+            if (GetClassNameW(msg->hwnd, className, _countof(className)) &&
+                !lstrcmpiW(className, L"Edit"))
+                return FALSE;
+
             NavigateHistory(-1);
             return TRUE;
         }
