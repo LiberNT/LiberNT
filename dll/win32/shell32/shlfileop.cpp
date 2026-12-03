@@ -41,6 +41,7 @@ typedef struct
     DWORD dwYesToAllMask;
     BOOL bManyItems;
     BOOL bManyFiles;
+    BOOL bSkipFileConflicts;
     BOOL bCancelled;
     IOperationsProgressDialog *progress;
     FILEOP_PROGRESS *sharedProgress;
@@ -189,7 +190,10 @@ struct confirm_msg_info
     LPWSTR lpszCaption;
     HICON hIcon;
     BOOL bYesToAll;
+    BOOL bApplyToAll;
 };
+
+enum { CONFIRM_SKIP_ALL = 0x3208 };
 
 /* as some buttons may be hidden and the dialog height may change we may need
  * to move the controls */
@@ -234,7 +238,8 @@ static INT_PTR ConfirmMsgBox_Paint(HWND hDlg)
     /* this will remap the rect to dialog coords */
     MapWindowPoints(GetDlgItem(hDlg, IDC_YESTOALL_MESSAGE), hDlg, (LPPOINT)&r, 2);
     hOldFont = (HFONT)SelectObject(hdc, (HFONT)SendDlgItemMessageW(hDlg, IDC_YESTOALL_MESSAGE, WM_GETFONT, 0, 0));
-    DrawTextW(hdc, (LPWSTR)GetWindowLongPtrW(hDlg, DWLP_USER), -1, &r, DT_NOPREFIX | DT_PATH_ELLIPSIS | DT_WORDBREAK);
+    const confirm_msg_info *info = (const confirm_msg_info *)GetWindowLongPtrW(hDlg, DWLP_USER);
+    DrawTextW(hdc, info->lpszText, -1, &r, DT_NOPREFIX | DT_PATH_ELLIPSIS | DT_WORDBREAK);
     SelectObject(hdc, hOldFont);
     EndPaint(hDlg, &ps);
 
@@ -252,7 +257,7 @@ static INT_PTR ConfirmMsgBox_Init(HWND hDlg, LPARAM lParam)
 
     SetWindowTextW(hDlg, info->lpszCaption);
     ShowWindow(GetDlgItem(hDlg, IDC_YESTOALL_MESSAGE), SW_HIDE);
-    SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)info->lpszText);
+    SetWindowLongPtrW(hDlg, DWLP_USER, lParam);
     SendDlgItemMessageW(hDlg, IDC_YESTOALL_ICON, STM_SETICON, (WPARAM)info->hIcon, 0);
 
     /* compute the text height and resize the dialog */
@@ -271,12 +276,38 @@ static INT_PTR ConfirmMsgBox_Init(HWND hDlg, LPARAM lParam)
     GetWindowRect(hDlg, &r);
     width = r.right - r.left;
     height = r.bottom - r.top - yOffset;
+    if (info->bApplyToAll)
+    {
+        WCHAR label[128];
+        HWND checkBox = GetDlgItem(hDlg, IDC_YESTOALL);
+        if (LoadStringW(shell32_hInstance, IDS_OVERWRITEFILE_APPLY_ALL, label, _countof(label)))
+        {
+            RECT checkRect = { 40, 0, 270, 14 };
+            RECT buttonRect;
+            MapDialogRect(hDlg, &checkRect);
+            GetWindowRect(checkBox, &buttonRect);
+            POINT top = { buttonRect.left, buttonRect.top };
+            ScreenToClient(hDlg, &top);
+            LONG_PTR style = GetWindowLongPtrW(checkBox, GWL_STYLE);
+            SetWindowLongPtrW(checkBox, GWL_STYLE, (style & ~BS_TYPEMASK) | BS_AUTOCHECKBOX);
+            SetWindowTextW(checkBox, label);
+            MoveWindow(checkBox, checkRect.left, top.y - yOffset,
+                       checkRect.right - checkRect.left, checkRect.bottom, FALSE);
+            height += checkRect.bottom + 5;
+            yOffset -= checkRect.bottom + 5;
+        }
+        else
+        {
+            info->bApplyToAll = FALSE;
+        }
+    }
     MoveWindow(hDlg, (GetSystemMetrics(SM_CXSCREEN) - width)/2,
         (GetSystemMetrics(SM_CYSCREEN) - height)/2, width, height, FALSE);
 
     confirm_msg_move_button(hDlg, IDCANCEL,     &xPos, yOffset, info->bYesToAll);
     confirm_msg_move_button(hDlg, IDNO,         &xPos, yOffset, TRUE);
-    confirm_msg_move_button(hDlg, IDC_YESTOALL, &xPos, yOffset, info->bYesToAll);
+    if (!info->bApplyToAll)
+        confirm_msg_move_button(hDlg, IDC_YESTOALL, &xPos, yOffset, info->bYesToAll);
     confirm_msg_move_button(hDlg, IDYES,        &xPos, yOffset, TRUE);
 
     return TRUE;
@@ -292,8 +323,19 @@ static INT_PTR CALLBACK ConfirmMsgBoxProc(HWND hDlg, UINT uMsg, WPARAM wParam, L
         case WM_PAINT:
             return ConfirmMsgBox_Paint(hDlg);
         case WM_COMMAND:
-            EndDialog(hDlg, wParam);
+        {
+            const confirm_msg_info *info = (const confirm_msg_info *)GetWindowLongPtrW(hDlg, DWLP_USER);
+            UINT id = LOWORD(wParam);
+            if (info->bApplyToAll)
+            {
+                if (id == IDC_YESTOALL)
+                    return TRUE;
+                if ((id == IDYES || id == IDNO) && IsDlgButtonChecked(hDlg, IDC_YESTOALL) == BST_CHECKED)
+                    id = id == IDYES ? IDC_YESTOALL : CONFIRM_SKIP_ALL;
+            }
+            EndDialog(hDlg, id);
             break;
+        }
         case WM_CLOSE:
             EndDialog(hDlg, IDCANCEL);
             break;
@@ -301,7 +343,8 @@ static INT_PTR CALLBACK ConfirmMsgBoxProc(HWND hDlg, UINT uMsg, WPARAM wParam, L
     return FALSE;
 }
 
-int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll)
+static int ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon,
+                         BOOL bYesToAll, BOOL bApplyToAll)
 {
     struct confirm_msg_info info;
 
@@ -309,7 +352,13 @@ int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hI
     info.lpszCaption = lpszCaption;
     info.hIcon = hIcon;
     info.bYesToAll = bYesToAll;
+    info.bApplyToAll = bApplyToAll;
     return DialogBoxParamW(shell32_hInstance, MAKEINTRESOURCEW(IDD_YESTOALL_MSGBOX), hWnd, ConfirmMsgBoxProc, (LPARAM)&info);
+}
+
+int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll)
+{
+    return ConfirmMsgBox(hWnd, lpszText, lpszCaption, hIcon, bYesToAll, FALSE);
 }
 
 /* confirmation dialogs content */
@@ -402,6 +451,8 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     assert(nKindOfDialog >= 0 && nKindOfDialog < 32);
     if (op && (op->dwYesToAllMask & (1 << nKindOfDialog)))
         return TRUE;
+    if (op && op->bSkipFileConflicts && nKindOfDialog == ASK_OVERWRITE_FILE)
+        return FALSE;
 
     if (!SHELL_ConfirmIDs(nKindOfDialog, &ids)) return FALSE;
 
@@ -415,7 +466,7 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
 
     _OperationBlockUI(op, TRUE);
     const BOOL many = op && (op->bManyItems || (nKindOfDialog == ASK_OVERWRITE_FILE && op->bManyFiles));
-    ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, many);
+    ret = ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, many, many && nKindOfDialog == ASK_OVERWRITE_FILE);
     _OperationBlockUI(op, FALSE);
     if (op)
     {
@@ -424,6 +475,8 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
             op->dwYesToAllMask |= (1 << nKindOfDialog);
             ret = IDYES;
         }
+        if (ret == CONFIRM_SKIP_ALL)
+            op->bSkipFileConflicts = TRUE;
         if (ret == IDCANCEL)
             op->bCancelled = TRUE;
         if (ret != IDYES)
