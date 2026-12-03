@@ -16,6 +16,7 @@ list(APPEND SOURCE
     servicewait.c
     trace.c
     tracecallback.c
+    transient.c
     ${CMAKE_CURRENT_BINARY_DIR}/svcctl_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/plugplay_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/sechost_stubs.c
