@@ -2937,7 +2937,7 @@
 @ stub -arch=win64 RtlAddAccessFilterAce
 @ stdcall RtlAddAtomToAtomTableEx(ptr wstr ptr long)
 @ stdcall RtlAddMandatoryAce(ptr long long long long ptr)
-@ stub -arch=win64 RtlAddProcessTrustLabelAce
+@ stdcall -arch=win64 RtlAddProcessTrustLabelAce(ptr long long ptr long long)
 @ stub -arch=win64 RtlAddResourceAttributeAce
 @ stdcall -arch=win64 RtlAreBitsClearEx(ptr int64 int64) RtlAreBitsClear64
 @ stub -arch=win64 RtlAreBitsSetEx

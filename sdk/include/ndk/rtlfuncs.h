@@ -1391,6 +1391,17 @@ RtlAddAuditAccessObjectAce(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlAddProcessTrustLabelAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceRevision,
+    _In_ ULONG AceFlags,
+    _In_ PSID ProcessTrustLabelSid,
+    _In_ UCHAR AceType,
+    _In_ ACCESS_MASK AccessMask);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlAddMandatoryAce(
     _Inout_ PACL Acl,
     _In_ ULONG Revision,
