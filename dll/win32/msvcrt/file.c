@@ -4626,7 +4626,9 @@ int CDECL _wfreopen_s(FILE** pFile,
         const wchar_t *path, const wchar_t *mode, FILE* file)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(path != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(path[0] != 0)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
 
@@ -4667,7 +4669,9 @@ errno_t CDECL freopen_s(FILE** pFile,
         const char *path, const char *mode, FILE* file)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(path != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(path[0] != '\0')) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(file != NULL)) return EINVAL;
 
