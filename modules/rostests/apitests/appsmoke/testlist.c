@@ -21,6 +21,7 @@ extern void func_registry_security(void);
 extern void func_saved_bitmap(void);
 extern void func_shell_links(void);
 extern void func_shell_namespace(void);
+extern void func_shell_rename_backspace(void);
 extern void func_shell_windows(void);
 extern void func_os_version(void);
 extern void func_sockets(void);
@@ -57,6 +58,7 @@ const struct test winetest_testlist[] =
     { "saved_bitmap", func_saved_bitmap },
     { "shell_links", func_shell_links },
     { "shell_namespace", func_shell_namespace },
+    { "shell_rename_backspace", func_shell_rename_backspace },
     { "shell_windows", func_shell_windows },
     { "sockets", func_sockets },
     { "suite", func_suite },

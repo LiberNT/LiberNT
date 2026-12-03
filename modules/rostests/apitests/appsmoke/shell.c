@@ -665,3 +665,120 @@ START_TEST(file_dialog_rename)
 {
     TestDialogRename();
 }
+
+static BOOL PressFolderKey(HWND Window, WORD Key, BOOL Control)
+{
+    INPUT Events[4] = {0};
+    UINT Index = Control ? 1 : 0;
+    UINT Count = Control ? 4 : 2;
+
+    if (GetForegroundWindow() != Window)
+        return FALSE;
+
+    if (Control)
+    {
+        Events[0].type = Events[3].type = INPUT_KEYBOARD;
+        Events[0].ki.wVk = Events[3].ki.wVk = VK_CONTROL;
+        Events[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    Events[Index].type = Events[Index + 1].type = INPUT_KEYBOARD;
+    Events[Index].ki.wVk = Events[Index + 1].ki.wVk = Key;
+    Events[Index + 1].ki.dwFlags = KEYEVENTF_KEYUP;
+    if (Key == VK_RIGHT)
+    {
+        Events[Index].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        Events[Index + 1].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    return SendInput(Count, Events, sizeof(Events[0])) == Count;
+}
+
+static BOOL WaitRenameText(HWND Window, const WCHAR *BaseName, const WCHAR *FullName)
+{
+    GUITHREADINFO Info = {sizeof(Info)};
+    DWORD Thread = GetWindowThreadProcessId(Window, NULL);
+    DWORD Start = GetTickCount();
+    DWORD_PTR Length;
+    WCHAR Class[32] = L"", Text[MAX_PATH] = L"";
+
+    do
+    {
+        if (GetGUIThreadInfo(Thread, &Info) && Info.hwndActive == Window &&
+            IsChild(Window, Info.hwndFocus) &&
+            GetClassNameW(Info.hwndFocus, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW) &&
+            SendMessageTimeoutW(Info.hwndFocus, WM_GETTEXT, ARRAYSIZE(Text), (LPARAM)Text,
+                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &Length) &&
+            Length && (!lstrcmpW(Text, BaseName) || !lstrcmpW(Text, FullName)))
+            return TRUE;
+        Sleep(50);
+    } while (GetTickCount() - Start < 3000);
+    trace("Explorer %p foreground %p active %p focus %p class %ls edit text %ls\n",
+          Window, GetForegroundWindow(), Info.hwndActive, Info.hwndFocus, Class, Text);
+    return FALSE;
+}
+
+START_TEST(shell_rename_backspace)
+{
+    WCHAR Directory[MAX_PATH], Original[MAX_PATH];
+    HWND Known[64], Window = NULL;
+    WINDOW_SEARCH Search = {0};
+    PIDLIST_ABSOLUTE Folder = NULL, File = NULL;
+    PCUITEMID_CHILD Item;
+    HRESULT Hr;
+    BOOL Ready, Sent;
+
+    if (!CreateRenameFixture(Directory, Original, L"LabelX.txt"))
+        return;
+
+    Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(Hr), "CoInitializeEx returned %#lx\n", Hr);
+    if (FAILED(Hr))
+        goto clean;
+
+    Folder = ILCreateFromPathW(Directory);
+    File = ILCreateFromPathW(Original);
+    ok(Folder && File, "Cannot identify the temporary file and folder\n");
+    if (!Folder || !File)
+        goto release;
+
+    Search.Class = L"CabinetWClass";
+    Search.Collected = Known;
+    Search.CollectedMax = ARRAYSIZE(Known);
+    EnumWindows(SearchWindowProc, (LPARAM)&Search);
+    Search.Collected = NULL;
+    Search.Known = Known;
+    Search.KnownCount = Search.CollectedCount;
+
+    Item = ILFindLastID(File);
+    Hr = SHOpenFolderAndSelectItems(Folder, 1, &Item, 0);
+    ok(SUCCEEDED(Hr), "Opening Explorer with a selected file returned %#lx\n", Hr);
+    if (FAILED(Hr))
+        goto release;
+
+    Window = WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    ok(Window != NULL, "The fixture folder did not open in a new window\n");
+    if (!Window)
+        goto release;
+
+    SetForegroundWindow(Window);
+    Sent = PressFolderKey(Window, 'A', TRUE) && PressFolderKey(Window, VK_F2, FALSE);
+    ok(Sent, "Could not select the file and send F2 to the foreground Explorer window\n");
+    Ready = Sent && WaitRenameText(Window, L"LabelX", L"LabelX.txt");
+    ok(Ready, "The selected file did not show its original filename in the edit\n");
+    if (Ready)
+    {
+        Sent = PressFolderKey(Window, VK_RIGHT, FALSE) && PressFolderKey(Window, VK_BACK, FALSE);
+        ok(Sent && WaitRenameText(Window, L"Label", L"Label.txt"),
+           "Backspace did not remove X from the active filename edit\n");
+        PressFolderKey(Window, VK_ESCAPE, FALSE);
+    }
+
+release:
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    ILFree(File);
+    ILFree(Folder);
+    CoUninitialize();
+clean:
+    ok(DeleteFileW(Original), "The file should still exist after cancelling the edit\n");
+    RemoveDirectoryW(Directory);
+}
