@@ -58,6 +58,24 @@ static int wchar2digit(wchar_t c, int base) {
     return -1;
 }
 
+static int scanf_output_width(int count, int h_count, int l_count, int w_count, int legacy_wide)
+{
+    if (count == 1)
+        return h_count ? -1 : 1;
+    if (count == 2) {
+        if (h_count == 2)
+            return -1;
+        if (!h_count && w_count)
+            return 1;
+        return 0;
+    }
+    if (legacy_wide)
+        return 1;
+    if (h_count)
+        return -1;
+    return 0;
+}
+
 /* vfscanf_l */
 #undef WIDE_SCANF
 #undef CONSOLE
