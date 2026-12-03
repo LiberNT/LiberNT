@@ -88,12 +88,12 @@ list(APPEND _keyboard_layouts
     kbdycc
     kbdycl)
 
-foreach(_keyboard_layout ${_keyboard_layouts})
-    spec2def(${_keyboard_layout}.dll ${_keyboard_layout}/${_keyboard_layout}.spec)
+function(add_keyboard_layout _keyboard_layout _keyboard_source)
+    spec2def(${_keyboard_layout}.dll ${_keyboard_source}/${_keyboard_source}.spec)
 
     add_library(${_keyboard_layout} MODULE
-        ${_keyboard_layout}/${_keyboard_layout}.c
-        ${_keyboard_layout}/${_keyboard_layout}.rc
+        ${_keyboard_source}/${_keyboard_source}.c
+        ${_keyboard_source}/${_keyboard_source}.rc
         ${CMAKE_CURRENT_BINARY_DIR}/${_keyboard_layout}.def)
 
     target_include_directories(${_keyboard_layout} PRIVATE ${REACTOS_SOURCE_DIR}/ntos/include)
@@ -127,4 +127,11 @@ foreach(_keyboard_layout ${_keyboard_layouts})
 
     add_dependencies(${_keyboard_layout} xdk)
     add_cd_file(TARGET ${_keyboard_layout} DESTINATION reactos/system32 FOR all)
+endfunction()
+
+foreach(_keyboard_layout ${_keyboard_layouts})
+    add_keyboard_layout(${_keyboard_layout} ${_keyboard_layout})
 endforeach()
+
+add_keyboard_layout(kbdur1 kbdur)
+target_compile_definitions(kbdur1 PRIVATE KBDUR_ENHANCED)
