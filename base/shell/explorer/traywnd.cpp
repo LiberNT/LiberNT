@@ -4880,16 +4880,7 @@ public:
             SetMenuItemInfoW(hMenuBase, ID_SHELL_CMD_SHOW_DESKTOP, FALSE, &mii);
         }
 
-        if (SHRestricted(REST_CLASSICSHELL) != 0)
-        {
-            DeleteMenu(hPopup,
-                       ID_LOCKTASKBAR,
-                       MF_BYCOMMAND);
-        }
-
-        CheckMenuItem(hMenuBase,
-                      ID_LOCKTASKBAR,
-                      MF_BYCOMMAND | (g_TaskbarSettings.bLock ? MF_CHECKED : MF_UNCHECKED));
+        DeleteMenu(hMenuBase, ID_LOCKTASKBAR, MF_BYCOMMAND);
 
         UINT idCmdNext;
         idCmdNext = Shell_MergeMenus(hPopup, hMenuBase, indexMenu, idCmdFirst, idCmdLast, MM_SUBMENUSHAVEIDS | MM_ADDSEPARATOR);
