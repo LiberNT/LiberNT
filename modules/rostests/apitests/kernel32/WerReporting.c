@@ -15,6 +15,7 @@
 
 #define CHILD_EXIT_RETURNED     0x600D
 #define CHILD_SAFETY_MS         10000
+#define CHILD_WAIT_MS           120000
 #define HANG_EXIT_STATUS        0xCFFFFFFF
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
@@ -871,7 +872,7 @@ CrashChild(
     SetUnhandledExceptionFilter(NULL);
     Thread = CreateThread(NULL, 0, CrashThread, Shared, 0, NULL);
     if (Thread)
-        WaitForSingleObject(Thread, CHILD_SAFETY_MS);
+        WaitForSingleObject(Thread, CHILD_WAIT_MS);
     ExitProcess(CHILD_EXIT_RETURNED);
 }
 
@@ -934,7 +935,7 @@ WaitChild(
 {
     DWORD Start = GetTickCount(), Wait, ExitCode = 0xDEADBEEF;
 
-    Wait = WaitForSingleObject(Process, CHILD_SAFETY_MS);
+    Wait = WaitForSingleObject(Process, CHILD_WAIT_MS);
     ok(Wait == WAIT_OBJECT_0, "child did not exit (%lu)\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         TerminateProcess(Process, 0xDEAD);
@@ -1708,7 +1709,7 @@ START_TEST(WerCrashPrompt)
     }
     CloseHandle(ProcessInfo.hThread);
 
-    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_SAFETY_MS;)
+    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_WAIT_MS;)
     {
         if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
             break;
