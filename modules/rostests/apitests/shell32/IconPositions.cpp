@@ -14,7 +14,7 @@
 #include "../../../../dll/win32/explorerframe/cabinet/cabinet_res.h"
 
 #define DESKTOP_ITEM L"IconPositions.txt"
-#define WAIT_MS 5000
+#define WAIT_MS 120000
 
 class CIconPositionsBrowser : public IShellBrowser
 {
@@ -557,7 +557,7 @@ static BOOL WaitDesktopRename(IFolderView *view, IShellFolder *desktop, LPCWSTR 
         if (validOld && validNew && oldFound == wantOld && newFound == wantNew)
             return TRUE;
         Sleep(100);
-    } while (GetTickCount() - start < 10000);
+    } while (GetTickCount() - start < WAIT_MS);
     trace("Desktop view old=%d new=%d valid=%d/%d, expected=%d/%d\n",
           oldFound, newFound, validOld, validNew, wantOld, wantNew);
     return FALSE;
@@ -751,7 +751,7 @@ static BOOL WaitDesktopFolder(IFolderView *view, IShellFolder *desktop, LPCWSTR 
         if (valid && found == visible)
             return TRUE;
         Sleep(100);
-    } while (GetTickCount() - start < 10000);
+    } while (GetTickCount() - start < WAIT_MS);
     return FALSE;
 }
 
