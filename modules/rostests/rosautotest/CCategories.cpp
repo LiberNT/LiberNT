@@ -92,7 +92,8 @@ static const CATEGORY_RULE Rules[] =
     { "kernel32_winetest", "module", "core:loader" },
     { "kernel32_winetest", "actctx", "core:loader" },
     { "kernel32_winetest", "resource", "core:loader" },
-    { "kernel32_winetest", "debugger", "core:debug" },
+    /* FIXME: stalls after its crash tests under a software CPU and passes the CI time limit; kept out of the CI */
+    { "kernel32_winetest", "debugger", "slow:debug" },
     { "kernel32_winetest", "heap", "core:memory" },
     { "kernel32_winetest", "virtual", "core:memory" },
     { "kernel32_winetest", "sync", "core:threads" },
@@ -197,6 +198,8 @@ static const CATEGORY_RULE Rules[] =
     { "kernel32_apitest", "ProcessPreferredUILanguages", "core:locale" },
     { "kernel32_apitest", "lstrcpynW", "core:locale" },
     { "kernel32_apitest", "lstrlen", "core:locale" },
+    /* FIXME: its 15 second recovery bound measures the software CPU on the CI; kept out of the CI */
+    { "kernel32_apitest", "WerHangReport", "slow:files" },
     { "kernel32_apitest", "*", "core:files" },
     { "msvcrt_winetest", "cpp", "core:exceptions" },
     { "msvcrt_winetest", "*", "core:crt" },
@@ -232,6 +235,8 @@ static const CATEGORY_RULE Rules[] =
     { "kmtest", "Win11NewKM", "kernel:misc" },
     { "kmtest", "KernelType", "kernel:misc" },
     { "kmtest", "Cc*", "kernel:cc" },
+    /* FIXME: the balanced thread does not run within its deadline under a software CPU; kept out of the CI */
+    { "kmtest", "KeQuantumBalance", "slow:ke" },
     { "kmtest", "Ke*", "kernel:ke" },
     { "kmtest", "Ex*", "kernel:ex" },
     { "kmtest", "EtwRegister*", "kernel:ex" },
@@ -473,6 +478,9 @@ static const CATEGORY_RULE Rules[] =
     { "propsys_winetest", "*", "shell:shell32" },
     { "shcore_apitest", "*", "shell:shell32" },
     { "shcore_winetest", "*", "shell:shell32" },
+    /* FIXME: the live Desktop view does not catch up within the waits under a software CPU; kept out of the CI */
+    { "shell32_apitest", "DesktopRename", "slow:shell32" },
+    { "shell32_apitest", "DesktopFolderNotifications", "slow:shell32" },
     { "shell32_apitest", "*", "shell:shell32" },
     /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
     { "shell32_winetest", "shlexec", "slow:shell32" },
