@@ -10750,7 +10750,7 @@ static void LISTVIEW_UpdateTileViewSize(LISTVIEW_INFO *infoPtr)
     if (!(tile->dwFlags & LVTVIF_FIXEDHEIGHT))
     {
         LONGLONG textHeight = (max((LONGLONG)tile->cLines, 0) + 1) * infoPtr->ntmHeight;
-        LONGLONG height = max(textHeight, iconHeight) + HEIGHT_PADDING
+        LONGLONG height = max(textHeight + 2 * TILE_INSET_Y, iconHeight) + HEIGHT_PADDING
                           + tile->rcLabelMargin.top + tile->rcLabelMargin.bottom;
         tile->sizeTile.cy = min(max(height, 0), LONG_MAX);
     }
