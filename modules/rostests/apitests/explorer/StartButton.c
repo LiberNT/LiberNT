@@ -44,3 +44,111 @@ START_TEST(StartButton)
     else
         ok(RebarRect.top >= StartRect.bottom, "task band at %ld covers the Start button ending at %ld\n", RebarRect.top, StartRect.bottom);
 }
+
+struct tray_popup
+{
+    DWORD process;
+    HWND window;
+};
+
+static BOOL CALLBACK FindTrayPopup(HWND window, LPARAM context)
+{
+    struct tray_popup *popup = (struct tray_popup *)context;
+    WCHAR name[16];
+    DWORD process = 0;
+
+    GetWindowThreadProcessId(window, &process);
+    if (process == popup->process && IsWindowVisible(window) &&
+        GetClassNameW(window, name, ARRAYSIZE(name)) && !wcscmp(name, L"#32768"))
+    {
+        popup->window = window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL HasMenuLabel(HMENU menu, const WCHAR *expected)
+{
+    int index, count = GetMenuItemCount(menu);
+
+    for (index = 0; index < count; ++index)
+    {
+        WCHAR label[128], *source = label, *dest = label;
+
+        if (!GetMenuStringW(menu, index, label, ARRAYSIZE(label), MF_BYPOSITION))
+            continue;
+        for (; *source; ++source)
+            if (*source != L'&')
+                *dest++ = *source;
+        *dest = L'\0';
+        if (!lstrcmpiW(label, expected))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+START_TEST(TrayContextMenu)
+{
+    HWND tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    struct tray_popup popup = {0};
+    MENUBARINFO bar = {sizeof(bar)};
+    INPUT click[2] = {0}, escape[2] = {0};
+    POINT original, point;
+    RECT rect;
+    DWORD start, process = 0;
+
+    if (!winetest_interactive || !tray || GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
+    {
+        skip("an interactive English (United States) taskbar is required\n");
+        return;
+    }
+    if (!GetWindowRect(tray, &rect) || !GetCursorPos(&original))
+    {
+        skip("taskbar or pointer geometry is unavailable\n");
+        return;
+    }
+    point.x = rect.left + (rect.right - rect.left) * 3 / 4;
+    point.y = rect.top + (rect.bottom - rect.top) / 2;
+    GetWindowThreadProcessId(tray, &popup.process);
+    GetWindowThreadProcessId(WindowFromPoint(point), &process);
+    EnumWindows(FindTrayPopup, (LPARAM)&popup);
+    if (!process || process != popup.process || popup.window || !SetCursorPos(point.x, point.y))
+    {
+        skip("the taskbar test point is unavailable\n");
+        return;
+    }
+
+    click[0].type = click[1].type = INPUT_MOUSE;
+    click[0].mi.dwFlags = MOUSEEVENTF_RIGHTDOWN;
+    click[1].mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+    ok(SendInput(ARRAYSIZE(click), click, sizeof(click[0])) == ARRAYSIZE(click), "taskbar click failed\n");
+    start = GetTickCount();
+    do
+    {
+        EnumWindows(FindTrayPopup, (LPARAM)&popup);
+        if (popup.window)
+            break;
+        Sleep(50);
+    } while (GetTickCount() - start < 2000);
+
+    if (!popup.window)
+        win_skip("the taskbar menu uses a non-Win32 popup\n");
+    else
+    {
+        ok(GetMenuBarInfo(popup.window, OBJID_CLIENT, 0, &bar) && bar.hMenu, "taskbar popup menu inaccessible\n");
+        if (bar.hMenu)
+        {
+            ok(!HasMenuLabel(bar.hMenu, L"Lock the Taskbar"), "obsolete taskbar lock action is present\n");
+            ok(!HasMenuLabel(bar.hMenu, L"Toolbars"), "obsolete Toolbars submenu is present\n");
+            ok(HasMenuLabel(bar.hMenu, L"Task Manager"), "Task Manager action is missing\n");
+            ok(HasMenuLabel(bar.hMenu, L"Taskbar settings") || HasMenuLabel(bar.hMenu, L"Properties"),
+               "taskbar settings action is missing\n");
+        }
+    }
+
+    escape[0].type = escape[1].type = INPUT_KEYBOARD;
+    escape[0].ki.wVk = escape[1].ki.wVk = VK_ESCAPE;
+    escape[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    ok(SendInput(ARRAYSIZE(escape), escape, sizeof(escape[0])) == ARRAYSIZE(escape), "popup dismissal failed\n");
+    ok(SetCursorPos(original.x, original.y), "pointer restoration failed\n");
+}
