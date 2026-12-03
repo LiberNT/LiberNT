@@ -12,7 +12,10 @@
 
 typedef int (CDECL *ASCTIME8)(char *, size_t, const struct tm *);
 typedef int (CDECL *ASCTIMEW)(wchar_t *, size_t, const struct tm *);
+typedef int (CDECL *GMTIME32)(struct tm *, const __time32_t *);
+typedef int (CDECL *GMTIME64)(struct tm *, const __time64_t *);
 static ASCTIME8 p_asctime_s; static ASCTIMEW p_wasctime_s;
+static GMTIME32 p_gmtime32_s; static GMTIME64 p_gmtime64_s;
 
 static int load(void)
 {
@@ -20,7 +23,9 @@ static int load(void)
     if(!m) return 0;
     p_asctime_s=(ASCTIME8)GetProcAddress(m,"asctime_s");
     p_wasctime_s=(ASCTIMEW)GetProcAddress(m,"_wasctime_s");
-    return p_asctime_s && p_wasctime_s;
+    p_gmtime32_s=(GMTIME32)GetProcAddress(m,"_gmtime32_s");
+    p_gmtime64_s=(GMTIME64)GetProcAddress(m,"_gmtime64_s");
+    return p_asctime_s && p_wasctime_s && p_gmtime32_s && p_gmtime64_s;
 }
 static struct tm base_tm(void)
 {
@@ -71,8 +76,64 @@ static void asc_invalidw(void)
     t=base_tm();t.tm_mon=1;t.tm_mday=29;t.tm_year=101;asc_casew("nonleap",26,&t,EINVAL);
     t=base_tm();t.tm_mon=1;t.tm_mday=29;t.tm_year=100;asc_casew("leapvalid",26,&t,0);
 }
+
+static void gm_valid(const char *tag,int is64,__time64_t v,int sec,int min,int hour,int mday,int mon,int year,int wday,int yday)
+{
+    struct tm out;int r,e;__time32_t v32=(__time32_t)v;
+    memset(&out,0x6d,sizeof(out));errno=0;
+    r=is64?p_gmtime64_s(&out,&v):p_gmtime32_s(&out,&v32);e=errno;
+    ok(r==0,"gm%s-%s ret=%d\n",is64?"64":"32",tag,r);ok(e==0,"gm%s-%s errno=%d\n",is64?"64":"32",tag,e);
+    ok(out.tm_sec==sec,"gm%s-%s sec=%d\n",is64?"64":"32",tag,out.tm_sec);
+    ok(out.tm_min==min,"gm%s-%s min=%d\n",is64?"64":"32",tag,out.tm_min);
+    ok(out.tm_hour==hour,"gm%s-%s hour=%d\n",is64?"64":"32",tag,out.tm_hour);
+    ok(out.tm_mday==mday,"gm%s-%s mday=%d\n",is64?"64":"32",tag,out.tm_mday);
+    ok(out.tm_mon==mon,"gm%s-%s mon=%d\n",is64?"64":"32",tag,out.tm_mon);
+    ok(out.tm_year==year,"gm%s-%s year=%d\n",is64?"64":"32",tag,out.tm_year);
+    ok(out.tm_wday==wday,"gm%s-%s wday=%d\n",is64?"64":"32",tag,out.tm_wday);
+    ok(out.tm_yday==yday,"gm%s-%s yday=%d\n",is64?"64":"32",tag,out.tm_yday);
+    ok(out.tm_isdst==0,"gm%s-%s isdst=%d\n",is64?"64":"32",tag,out.tm_isdst);
+}
+static int tm_invalid(const struct tm *t)
+{
+    return t->tm_sec==-1&&t->tm_min==-1&&t->tm_hour==-1&&t->tm_mday==-1&&t->tm_mon==-1&&t->tm_year==-1&&t->tm_wday==-1&&t->tm_yday==-1&&t->tm_isdst==-1;
+}
+static void gm_invalid(const char *tag,int is64,__time64_t v,int want)
+{
+    struct tm out;int r,e;__time32_t v32=(__time32_t)v;
+    memset(&out,0,sizeof(out));errno=0;
+    r=is64?p_gmtime64_s(&out,&v):p_gmtime32_s(&out,&v32);e=errno;
+    ok(r==want,"gm%s-%s ret=%d want=%d\n",is64?"64":"32",tag,r,want);
+    ok(e==want,"gm%s-%s errno=%d want=%d\n",is64?"64":"32",tag,e,want);
+    if(want)ok(tm_invalid(&out),"gm%s-%s invalid fields\n",is64?"64":"32",tag);
+}
+static void gm_tests(void)
+{
+    struct tm out;int r,e;__time32_t z32=0;__time64_t z64=0;
+    gm_valid("zero32",0,0,0,0,0,1,0,70,4,0);
+    gm_valid("zero64",1,0,0,0,0,1,0,70,4,0);
+    gm_valid("billion32",0,1000000000,40,46,1,9,8,101,0,251);
+    gm_valid("billion64",1,1000000000,40,46,1,9,8,101,0,251);
+    gm_valid("max32",0,2147483647,7,14,3,19,0,138,2,18);
+    gm_valid("neg1-32",0,-1,-1,0,0,1,0,70,4,0);
+    gm_valid("neg61-32",0,-61,-1,-1,0,1,0,70,4,0);
+    gm_valid("neg3601-32",0,-3601,-1,0,-1,1,0,70,4,0);
+    gm_valid("neg43200-32",0,-43200,0,0,-12,1,0,70,4,0);
+    gm_valid("neg1-64",1,-1,59,59,23,31,11,69,4,364);
+    gm_valid("neg61-64",1,-61,59,58,23,31,11,69,4,364);
+    gm_valid("neg3601-64",1,-3601,59,59,22,31,11,69,4,364);
+    gm_valid("neg43200-64",1,-43200,0,0,12,31,11,69,4,364);
+    gm_invalid("neg43201-32",0,-43201,EINVAL);
+    gm_invalid("neg43201-64",1,-43201,EINVAL);
+    memset(&out,0,sizeof(out));errno=0;r=p_gmtime32_s(&out,NULL);e=errno;
+    ok(r==EINVAL,"gm32-nulltime ret=%d\n",r);ok(e==EINVAL,"gm32-nulltime errno=%d\n",e);ok(tm_invalid(&out),"gm32-nulltime invalid fields\n");
+    memset(&out,0,sizeof(out));errno=0;r=p_gmtime64_s(&out,NULL);e=errno;
+    ok(r==EINVAL,"gm64-nulltime ret=%d\n",r);ok(e==EINVAL,"gm64-nulltime errno=%d\n",e);ok(tm_invalid(&out),"gm64-nulltime invalid fields\n");
+    errno=0;r=p_gmtime32_s(NULL,&z32);e=errno;ok(r==EINVAL,"gm32-nullout ret=%d\n",r);ok(e==EINVAL,"gm32-nullout errno=%d\n",e);
+    errno=0;r=p_gmtime64_s(NULL,&z64);e=errno;ok(r==EINVAL,"gm64-nullout ret=%d\n",r);ok(e==EINVAL,"gm64-nullout errno=%d\n",e);
+}
+
 START_TEST(secure_time)
 {
     if(!load()){skip("secure time exports missing\n");return;}
-    asc_success8();asc_successw();asc_invalid8();asc_invalidw();
+    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();
 }
