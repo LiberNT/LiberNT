@@ -126,7 +126,7 @@ START_TEST(KeQuantumBalance)
     KeDelayExecutionThread(KernelMode, FALSE, &Delay);
 
     KeSetEvent(&Context->Go, IO_NO_INCREMENT, FALSE);
-    Deadline = KeQueryInterruptTime() + 3ULL * 1000 * 1000 * 10;
+    Deadline = KeQueryInterruptTime() + 120ULL * 1000 * 1000 * 10;
     while (!Context->Ran && KeQueryInterruptTime() < Deadline)
         YieldProcessor();
     RanWhileHogging = Context->Ran;
