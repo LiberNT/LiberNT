@@ -534,7 +534,7 @@ START_TEST(file_dialog)
 }
 
 static HWND g_DialogRenameView;
-static BOOL g_DialogRenameEditing;
+static BOOL g_DialogRenameEditing, g_DialogRenameSave;
 
 static BOOL CALLBACK FindLabelEdit(HWND Window, LPARAM Parameter)
 {
@@ -564,7 +564,8 @@ static UINT_PTR CALLBACK DialogRenameHook(HWND Window, UINT Message, WPARAM wPar
         return 0;
 
     if (!g_Dialog.Ticks++)
-        SetWindowTextW(Dialog, L"Open - Right-click DialogX and choose Rename");
+        SetWindowTextW(Dialog, g_DialogRenameSave ? L"Save - Right-click DialogX and choose Rename"
+                                                 : L"Open - Right-click DialogX and choose Rename");
     if (!g_DialogRenameView)
     {
         IShellBrowser *Browser = (IShellBrowser *)SendMessageW(Dialog, WM_USER + 7, 0, 0);
@@ -618,7 +619,7 @@ static BOOL CreateRenameFixture(WCHAR *Directory, WCHAR *Original, const WCHAR *
     return FALSE;
 }
 
-static void TestDialogRename(void)
+static void TestDialogRename(BOOL Save)
 {
     WCHAR Directory[MAX_PATH], Original[MAX_PATH], File[MAX_PATH] = L"";
     OPENFILENAMEW Open = {0};
@@ -640,6 +641,7 @@ static void TestDialogRename(void)
     {
         ZeroMemory(&g_Dialog, sizeof(g_Dialog));
         g_DialogRenameEditing = FALSE;
+        g_DialogRenameSave = Save;
         g_DialogRenameView = NULL;
         Open.lStructSize = sizeof(Open);
         Open.lpstrFilter = L"Text files\0*.txt\0";
@@ -649,7 +651,7 @@ static void TestDialogRename(void)
         Open.Flags = OFN_EXPLORER | OFN_ENABLEHOOK | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
         Open.lpfnHook = DialogRenameHook;
 
-        Chosen = GetOpenFileNameW(&Open);
+        Chosen = Save ? GetSaveFileNameW(&Open) : GetOpenFileNameW(&Open);
         Error = CommDlgExtendedError();
         ok(!Chosen && Error == 0, "The dialog returned %d with error %#lx\n", Chosen, Error);
         ok(g_DialogRenameView != NULL, "The dialog did not show a file view\n");
@@ -663,7 +665,12 @@ static void TestDialogRename(void)
 
 START_TEST(file_dialog_rename)
 {
-    TestDialogRename();
+    TestDialogRename(FALSE);
+}
+
+START_TEST(file_dialog_save_rename)
+{
+    TestDialogRename(TRUE);
 }
 
 static BOOL PressFolderKey(HWND Window, WORD Key, BOOL Control)

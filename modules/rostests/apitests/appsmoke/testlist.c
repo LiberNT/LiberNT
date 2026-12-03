@@ -11,6 +11,7 @@ extern void func_dll_directory(void);
 extern void func_environment(void);
 extern void func_file_dialog(void);
 extern void func_file_dialog_rename(void);
+extern void func_file_dialog_save_rename(void);
 extern void func_opencl(void);
 extern void func_opengl(void);
 extern void func_opengl_mode_change(void);
@@ -47,6 +48,7 @@ const struct test winetest_testlist[] =
     { "environment", func_environment },
     { "file_dialog", func_file_dialog },
     { "file_dialog_rename", func_file_dialog_rename },
+    { "file_dialog_save_rename", func_file_dialog_save_rename },
     { "opencl", func_opencl },
     { "opengl", func_opengl },
     { "opengl_mode_change", func_opengl_mode_change },
