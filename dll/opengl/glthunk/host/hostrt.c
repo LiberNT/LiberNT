@@ -47,7 +47,6 @@ typedef struct _HOSTRT_VARIABLE
 } HOSTRT_VARIABLE;
 
 typedef void (__cdecl *HOSTRT_PVFV)(void);
-typedef int (__cdecl *HOSTRT_COMPARE_S)(void *, const void *, const void *);
 
 int __cdecl ChpeVsscanf(const char *String, const char *Format, va_list Arguments);
 int __cdecl _vscprintf(const char *Format, va_list Arguments);
@@ -2364,59 +2363,6 @@ char * __cdecl
 strtok(char *String, const char *Delimiters)
 {
     return strtok_s(String, Delimiters, (char **)HostRtSlot(&HostRtStrtokSlot));
-}
-
-static
-VOID
-HostRtSwap(
-    _Inout_ PUCHAR Left,
-    _Inout_ PUCHAR Right,
-    _In_ size_t Width)
-{
-    UCHAR Byte;
-
-    while (Width--)
-    {
-        Byte = *Left;
-        *Left++ = *Right;
-        *Right++ = Byte;
-    }
-}
-
-static
-VOID
-HostRtSift(
-    _Inout_ PUCHAR Base,
-    _In_ size_t Start,
-    _In_ size_t Count,
-    _In_ size_t Width,
-    _In_ HOSTRT_COMPARE_S Compare,
-    _In_opt_ void *Context)
-{
-    size_t Root = Start, Child;
-
-    while ((Child = Root * 2 + 1) < Count)
-    {
-        if (Child + 1 < Count && Compare(Context, Base + Child * Width, Base + (Child + 1) * Width) < 0) Child++;
-        if (Compare(Context, Base + Root * Width, Base + Child * Width) >= 0) return;
-        HostRtSwap(Base + Root * Width, Base + Child * Width, Width);
-        Root = Child;
-    }
-}
-
-void __cdecl
-qsort_s(void *Base, size_t Count, size_t Width, HOSTRT_COMPARE_S Compare, void *Context)
-{
-    PUCHAR Bytes = Base;
-    size_t Index;
-
-    if (Count < 2 || !Width) return;
-    for (Index = Count / 2; Index-- > 0;) HostRtSift(Bytes, Index, Count, Width, Compare, Context);
-    for (Index = Count - 1; Index > 0; Index--)
-    {
-        HostRtSwap(Bytes, Bytes + Index * Width, Width);
-        HostRtSift(Bytes, 0, Index, Width, Compare, Context);
-    }
 }
 
 double __cdecl
