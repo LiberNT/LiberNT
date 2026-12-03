@@ -59,6 +59,9 @@ list(APPEND SOURCE
     StrCmpLogicalW.c
     StrFormatByteSizeW.c
     StrCSpnW.c
+    StrFormatKBSizeA.c
+    StrFormatKBSizeW.c
+    StrFormatByteSizeEx.c
     StrToInt.c
     StrCmpNICW.c
     testdata.rc

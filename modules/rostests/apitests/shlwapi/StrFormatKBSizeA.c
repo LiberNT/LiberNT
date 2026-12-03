@@ -1,0 +1,37 @@
+#include <apitest.h>
+#include <shlwapi.h>
+
+START_TEST(StrFormatKBSizeA)
+{
+    static const LONGLONG sizes[] = {1024, 1048576};
+    for (UINT i = 0; i < ARRAYSIZE(sizes); ++i)
+    {
+        CHAR reference[32] = {0};
+        CHAR output[32] = {0};
+        const CHAR *result = StrFormatKBSizeA(sizes[i], reference, ARRAYSIZE(reference));
+        ok_ptr(result, reference);
+        if (result != reference)
+            continue;
+
+        UINT capacity = lstrlenA(reference) + 1;
+        ok(capacity > 1 && capacity < ARRAYSIZE(output), "unexpected capacity %u\n", capacity);
+        if (capacity <= 1 || capacity >= ARRAYSIZE(output))
+            continue;
+
+        output[capacity] = '!';
+        result = StrFormatKBSizeA(sizes[i], output, capacity);
+        ok_ptr(result, output);
+        ok(!memcmp(output, reference, capacity * sizeof(output[0])), "exact-size output differs\n");
+        ok(output[capacity] == '!', "exact-size output touched the guard\n");
+
+        for (UINT limit = 1; limit < capacity; ++limit)
+        {
+            output[limit] = '!';
+            result = StrFormatKBSizeA(sizes[i], output, limit);
+            ok_ptr(result, output);
+            ok(!memcmp(output, reference, (limit - 1) * sizeof(output[0])) && !output[limit - 1],
+               "capacity %u did not preserve the terminated prefix\n", limit);
+            ok(output[limit] == '!', "capacity %u touched the guard\n", limit);
+        }
+    }
+}

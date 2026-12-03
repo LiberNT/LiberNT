@@ -55,6 +55,9 @@ extern void func_StrDup(void);
 extern void func_StrCmpLogicalW(void);
 extern void func_StrFormatByteSizeW(void);
 extern void func_StrCSpnW(void);
+extern void func_StrFormatKBSizeA(void);
+extern void func_StrFormatKBSizeW(void);
+extern void func_StrFormatByteSizeEx(void);
 extern void func_StrToInt(void);
 
 extern void func_StrChrNIW(void);
@@ -114,6 +117,9 @@ const struct test winetest_testlist[] =
     { "StrCmpLogicalW", func_StrCmpLogicalW },
     { "StrFormatByteSizeW", func_StrFormatByteSizeW },
     { "StrCSpnW", func_StrCSpnW },
+    { "StrFormatKBSizeA", func_StrFormatKBSizeA },
+    { "StrFormatKBSizeW", func_StrFormatKBSizeW },
+    { "StrFormatByteSizeEx", func_StrFormatByteSizeEx },
     { "StrToInt", func_StrToInt },
     { "StrChrNIW", func_StrChrNIW },
     { 0, 0 }

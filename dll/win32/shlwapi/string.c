@@ -456,13 +456,21 @@ HRESULT WINAPI StrRetToBSTR(STRRET *lpStrRet, LPCITEMIDLIST pidl, BSTR* pBstrOut
  */
 LPSTR WINAPI StrFormatKBSizeA(LONGLONG llBytes, LPSTR lpszDest, UINT cchMax)
 {
-  WCHAR wszBuf[256];
-  
-  if (!StrFormatKBSizeW(llBytes, wszBuf, 256))
+  WCHAR wide[256];
+  CHAR formatted[ARRAY_SIZE(wide) * 4];
+  int count;
+
+  if (!lpszDest)
     return NULL;
-  if (!WideCharToMultiByte(CP_ACP, 0, wszBuf, -1, lpszDest, cchMax, NULL, NULL))
+  if (!cchMax)
+    return lpszDest;
+  if (!StrFormatKBSizeW(llBytes, wide, ARRAY_SIZE(wide)))
     return NULL;
-  return lpszDest;
+
+  count = WideCharToMultiByte(CP_ACP, 0, wide, -1, formatted, ARRAY_SIZE(formatted), NULL, NULL);
+  if (!count)
+    return NULL;
+  return lstrcpynA(lpszDest, formatted, min(cchMax, (UINT)count));
 }
 
 /*************************************************************************
@@ -472,19 +480,21 @@ LPSTR WINAPI StrFormatKBSizeA(LONGLONG llBytes, LPSTR lpszDest, UINT cchMax)
  */
 LPWSTR WINAPI StrFormatKBSizeW(LONGLONG llBytes, LPWSTR lpszDest, UINT cchMax)
 {
+  static const WCHAR suffix[] = L" KB";
   LONGLONG llKB = (llBytes + 1023) >> 10;
-  int len;
+  WCHAR formatted[256];
+  int count;
 
   TRACE("(0x%s,%p,%d)\n", wine_dbgstr_longlong(llBytes), lpszDest, cchMax);
 
-  if (!FormatInt(llKB, lpszDest, cchMax))
+  if (!lpszDest || !cchMax)
+    return NULL;
+  count = FormatInt(llKB, formatted, ARRAY_SIZE(formatted) - ARRAY_SIZE(suffix) + 1);
+  if (!count)
     return NULL;
 
-  len = lstrlenW(lpszDest);
-  if (cchMax - len < 4)
-      return NULL;
-  lstrcatW(lpszDest, L" KB");
-  return lpszDest;
+  memcpy(formatted + count - 1, suffix, sizeof(suffix));
+  return StrCpyNW(lpszDest, formatted, min(cchMax, (UINT)ARRAY_SIZE(formatted)));
 }
 
 /*************************************************************************
