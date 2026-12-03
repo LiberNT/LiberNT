@@ -1028,6 +1028,13 @@ static int XCOPY_ProcessDestParm(WCHAR *supplieddestination, WCHAR *stem, WCHAR 
     BOOL isDir = FALSE;
     size_t length = lstrlenW(supplieddestination);
 
+#ifdef __REACTOS__
+    if (length >= 4 && !wcscmp(supplieddestination + length - 4, L"\\*.*")) {
+        length -= 3;
+        supplieddestination[length] = 0;
+    }
+#endif
+
     if (length >= 2 && supplieddestination[length - 2] == L'\\' &&
         supplieddestination[length - 1] == L'*')
         supplieddestination[--length] = 0;
