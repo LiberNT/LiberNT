@@ -114,6 +114,7 @@ KMT_TESTFUNC Test_KeSweepLocalCaches;
 KMT_TESTFUNC Test_PsSiloIdentifier;
 KMT_TESTFUNC Test_ExCacheAwarePushLock;
 KMT_TESTFUNC Test_EmErrataManager;
+KMT_TESTFUNC Test_HalFlushIoBuffers;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -688,6 +689,7 @@ const KMT_TEST TestList[] =
     { "PsSiloIdentifier",              Test_PsSiloIdentifier },
     { "ExCacheAwarePushLock",          Test_ExCacheAwarePushLock },
     { "EmErrataManager",               Test_EmErrataManager },
+    { "HalFlushIoBuffers",             Test_HalFlushIoBuffers },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },

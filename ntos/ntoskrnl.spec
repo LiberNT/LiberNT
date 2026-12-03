@@ -2322,7 +2322,7 @@
 @ stub -arch=win64 FsRtlTryToAcquireHeaderMutex
 @ stdcall -arch=win64 FsRtlUpperOplockFsctrl(ptr ptr long long long)
 @ stdcall -arch=win64 FsRtlVolumeDeviceToCorrelationId(ptr ptr)
-@ stub -arch=arm64 HalFlushIoBuffers
+@ stdcall -arch=arm64 HalFlushIoBuffers(ptr long long) KeFlushIoBuffers
 @ stub -arch=arm64 HviGetHardwareFeatures
 @ stub -arch=arm64 HviGetHypervisorFeatures
 @ stub -arch=arm64 HviIsAnyHypervisorPresent
