@@ -460,6 +460,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlKernelExtras2.c
     ntos_se/SeKernelExtras2.c
     ntos_ps/PsKernelExtras2.c
+    ntos_io/IoKernelExtras2.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c

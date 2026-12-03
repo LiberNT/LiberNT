@@ -128,6 +128,7 @@ KMT_TESTFUNC Test_SeStringSid2;
 KMT_TESTFUNC Test_SeLinkedToken2;
 KMT_TESTFUNC Test_SeAccessInformation2;
 KMT_TESTFUNC Test_PsKernelExtras2;
+KMT_TESTFUNC Test_IoKernelExtras2;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -716,6 +717,7 @@ const KMT_TEST TestList[] =
     { "SeLinkedToken2",                Test_SeLinkedToken2 },
     { "SeAccessInformation2",          Test_SeAccessInformation2 },
     { "PsKernelExtras2",               Test_PsKernelExtras2 },
+    { "IoKernelExtras2",               Test_IoKernelExtras2 },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
