@@ -141,6 +141,7 @@ private:
     void ShowNewMenu();
     void ShowSortMenu();
     void ShowViewMenu();
+    void SelectViewMode(UINT index);
     void ShowMoreMenu();
     BOOL ChangeViewWithWheel(IShellView *view, const MSG &msg);
     RECT MenuAnchor(CabinetCommand command);

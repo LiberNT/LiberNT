@@ -3011,20 +3011,43 @@ CCabinetWindow::ShowSortMenu()
     view->Release();
 }
 
+/* View menu order. Ctrl+Shift+1 through Ctrl+Shift+8 select the same entries. */
+static const struct { UINT Text; FOLDERVIEWMODE Mode; int Size; } CabinetViewModes[] =
+{
+    { IDS_CAB_VIEW_XLARGE, FVM_ICON, 256 },
+    { IDS_CAB_VIEW_LARGE, FVM_ICON, 96 },
+    { IDS_CAB_VIEW_MEDIUM, FVM_ICON, 48 },
+    { IDS_CAB_VIEW_SMALL, FVM_SMALLICON, 16 },
+    { IDS_CAB_VIEW_LIST, FVM_LIST, 16 },
+    { IDS_CAB_VIEW_DETAILS, FVM_DETAILS, 16 },
+    { IDS_CAB_VIEW_TILES, FVM_TILE, 48 },
+    { IDS_CAB_VIEW_CONTENT, FVM_CONTENT, 32 },
+};
+
+void
+CCabinetWindow::SelectViewMode(UINT index)
+{
+    IShellView *view = CurrentView();
+    IFolderView2 *folderView = NULL;
+
+    if (!view || index >= _countof(CabinetViewModes))
+    {
+        if (view)
+            view->Release();
+        return;
+    }
+    if (SUCCEEDED(view->QueryInterface(IID_PPV_ARG(IFolderView2, &folderView))))
+    {
+        folderView->SetViewModeAndIconSize(CabinetViewModes[index].Mode, CabinetViewModes[index].Size);
+        folderView->Release();
+        UpdateViewToggles();
+    }
+    view->Release();
+}
+
 void
 CCabinetWindow::ShowViewMenu()
 {
-    static const struct { UINT Text; FOLDERVIEWMODE Mode; int Size; } Modes[] =
-    {
-        { IDS_CAB_VIEW_XLARGE, FVM_ICON, 256 },
-        { IDS_CAB_VIEW_LARGE, FVM_ICON, 96 },
-        { IDS_CAB_VIEW_MEDIUM, FVM_ICON, 48 },
-        { IDS_CAB_VIEW_SMALL, FVM_SMALLICON, 16 },
-        { IDS_CAB_VIEW_LIST, FVM_LIST, 16 },
-        { IDS_CAB_VIEW_DETAILS, FVM_DETAILS, 16 },
-        { IDS_CAB_VIEW_TILES, FVM_TILE, 48 },
-        { IDS_CAB_VIEW_CONTENT, FVM_CONTENT, 32 },
-    };
     IShellView *view = CurrentView();
     IFolderView2 *folderView = NULL;
     FOLDERVIEWMODE mode = FVM_DETAILS;
@@ -3043,10 +3066,10 @@ CCabinetWindow::ShowViewMenu()
     }
     folderView->GetViewModeAndIconSize(&mode, &size);
     popup = CreatePopupMenu();
-    for (UINT i = 0; i < _countof(Modes); i++)
+    for (UINT i = 0; i < _countof(CabinetViewModes); i++)
     {
-        BOOL checked = Modes[i].Mode == mode && (mode != FVM_ICON || Modes[i].Size == size);
-        LoadText(Modes[i].Text, text, _countof(text));
+        BOOL checked = CabinetViewModes[i].Mode == mode && (mode != FVM_ICON || CabinetViewModes[i].Size == size);
+        LoadText(CabinetViewModes[i].Text, text, _countof(text));
         AppendMenuW(popup, MF_STRING | (checked ? MF_CHECKED : 0), 1 + i, text);
     }
     {
@@ -3075,11 +3098,8 @@ CCabinetWindow::ShowViewMenu()
     command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
                                m_hwnd, NULL);
     DestroyMenu(popup);
-    if (command >= 1 && command <= _countof(Modes))
-    {
-        folderView->SetViewModeAndIconSize(Modes[command - 1].Mode, Modes[command - 1].Size);
-        UpdateViewToggles();
-    }
+    if (command >= 1 && command <= _countof(CabinetViewModes))
+        SelectViewMode(command - 1);
     else if (command == 50)
     {
         m_NavigationVisible = !m_NavigationVisible;
@@ -3500,6 +3520,11 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
         if (control && shift && msg->wParam == 'N')
         {
             InvokeBackgroundVerb(CMDSTR_NEWFOLDERA);
+            return TRUE;
+        }
+        if (control && shift && !alt && msg->wParam >= '1' && msg->wParam <= '8')
+        {
+            SelectViewMode((UINT)(msg->wParam - '1'));
             return TRUE;
         }
         if (msg->wParam == VK_BACK)
