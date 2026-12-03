@@ -896,6 +896,20 @@ ExfUnblockPushLock(
     }
 }
 
+VOID
+FASTCALL
+ExUnblockPushLockEx(
+    _Inout_ PEX_PUSH_LOCK PushLock,
+    _In_ ULONG Flags)
+{
+    if (Flags & ~7)
+        KeBugCheckEx(INVALID_PUSH_LOCK_FLAGS, Flags, (ULONG_PTR)PushLock, 0, 0);
+
+    KeMemoryBarrier();
+    if (ReadPointerNoFence(&PushLock->Ptr) != NULL)
+        ExfUnblockPushLock(PushLock, NULL);
+}
+
 /*
  * Waits on the push lock's queue while the watched value still equals the
  * caller's copy; an unblock of the push lock ends the wait. Only 1, 2, 4 and

@@ -190,6 +190,13 @@ ExfUnblockPushLock(
     _Inout_ PVOID CurrentWaitBlock
 );
 
+NTKERNELAPI
+VOID
+FASTCALL
+ExUnblockPushLockEx(
+    _Inout_ PEX_PUSH_LOCK PushLock,
+    _In_ ULONG Flags);
+
 //
 // Handle Table Functions
 //

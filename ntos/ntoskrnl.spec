@@ -2216,8 +2216,8 @@
 @ stdcall ExTryConvertSharedSpinLockExclusive(ptr)
 @ stdcall -arch=win64 ExTryQueueWorkItem(ptr long)
 @ stub -arch=win64 ExTryToConvertFastResourceSharedToExclusive
-@ stub -arch=win64 ExUnblockOnAddressPushLockEx
-@ stub -arch=win64 ExUnblockPushLockEx
+@ fastcall -arch=win64 ExUnblockOnAddressPushLockEx(ptr long) ExUnblockPushLockEx
+@ fastcall -arch=win64 ExUnblockPushLockEx(ptr long)
 @ stub -arch=win64 ExUnregisterExtension
 @ stdcall -arch=win64 ExUnsubscribeWnfStateChange(ptr)
 @ stub -arch=win64 ExUpdateLicenseData
