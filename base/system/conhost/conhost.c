@@ -1977,6 +1977,14 @@ static NTSTATUS process_console_input( struct console *console )
         if (func) func( console );
         else if (ir.Event.KeyEvent.uChar.UnicodeChar)
             edit_line_insert( console, &ir.Event.KeyEvent.uChar.UnicodeChar, 1 );
+#ifdef __REACTOS__
+        if ((console->mode & (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) == (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT) &&
+            !func && ir.Event.KeyEvent.uChar.UnicodeChar == 'C' - 64 && ctx->status == STATUS_PENDING)
+        {
+            /* A written Ctrl+C record raises no event; it ends the line after its ^C echo */
+            ctx->status = STATUS_SUCCESS;
+        }
+#endif
 
         if (!(console->mode & ENABLE_LINE_INPUT) && ctx->status == STATUS_PENDING)
         {

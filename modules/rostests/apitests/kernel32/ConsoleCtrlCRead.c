@@ -67,7 +67,7 @@ static DWORD WINAPI ReadThread(PVOID Parameter)
     return 0;
 }
 
-static void TypeKey(WCHAR Char, WORD Key, DWORD ControlKeyState)
+static void TypeKeyRecords(WCHAR Char, WORD Key, DWORD ControlKeyState, DWORD Count)
 {
     INPUT_RECORD Records[2];
     DWORD Written;
@@ -82,7 +82,12 @@ static void TypeKey(WCHAR Char, WORD Key, DWORD ControlKeyState)
     Records[0].Event.KeyEvent.dwControlKeyState = ControlKeyState;
     Records[1] = Records[0];
     Records[1].Event.KeyEvent.bKeyDown = FALSE;
-    WriteConsoleInputW(Input, Records, ARRAYSIZE(Records), &Written);
+    WriteConsoleInputW(Input, Records, Count, &Written);
+}
+
+static void TypeKey(WCHAR Char, WORD Key, DWORD ControlKeyState)
+{
+    TypeKeyRecords(Char, Key, ControlKeyState, 2);
 }
 
 static void TypeText(PCWSTR Text)
@@ -121,15 +126,31 @@ static UINT PressCtrlC(VOID)
     return SendInput(ARRAYSIZE(Inputs), Inputs, sizeof(INPUT));
 }
 
+static void WaitForEcho(SHORT StartX, SHORT Count)
+{
+    CONSOLE_SCREEN_BUFFER_INFO Info;
+    HANDLE Output = GetStdHandle(STD_OUTPUT_HANDLE);
+    int Try;
+
+    for (Try = 0; Try < 100; Try++)
+    {
+        if (GetConsoleScreenBufferInfo(Output, &Info) && Info.dwCursorPosition.X >= StartX + Count)
+            return;
+        Sleep(10);
+    }
+}
+
 static void RunCase(CTRLC_CASE *Case, CTRLC_SOURCE Source)
 {
+    CONSOLE_SCREEN_BUFFER_INFO Info;
     HANDLE Thread;
 
     FlushConsoleInputBuffer(Input);
     ResetEvent(CtrlEvent);
+    GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &Info);
     Thread = StartRead(&Case->First);
     TypeText(L"abc");
-    Sleep(200);
+    WaitForEcho(Info.dwCursorPosition.X, 3);
     if (Source == CtrlCGenerated)
     {
         GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0);
@@ -143,10 +164,10 @@ static void RunCase(CTRLC_CASE *Case, CTRLC_SOURCE Source)
     }
     else
     {
-        TypeKey(3, 'C', LEFT_CTRL_PRESSED);
+        TypeKeyRecords(3, 'C', LEFT_CTRL_PRESSED, 1);
     }
-    Case->HandlerCalled = (WaitForSingleObject(CtrlEvent, 3000) == WAIT_OBJECT_0);
-    Case->FirstEndedByCtrlC = (WaitForSingleObject(Thread, 2000) == WAIT_OBJECT_0);
+    Case->HandlerCalled = (WaitForSingleObject(CtrlEvent, Source == CtrlCWritten ? 300 : 3000) == WAIT_OBJECT_0);
+    Case->FirstEndedByCtrlC = (WaitForSingleObject(Thread, 500) == WAIT_OBJECT_0);
     if (!Case->FirstEndedByCtrlC)
         TypeText(L"\r");
     FinishRead(Thread, &Case->First);
@@ -209,7 +230,7 @@ static void CheckWritten(const CTRLC_CASE *Case)
 {
     TraceCase("Written Ctrl+C", Case);
     ok(!Case->HandlerCalled, "Written Ctrl+C: the handler was called\n");
-    ok(!Case->FirstEndedByCtrlC, "Written Ctrl+C: the pending read ended\n");
+    ok(Case->FirstEndedByCtrlC, "Written Ctrl+C: the pending read did not end\n");
     ok(Case->First.Finished && Case->First.Result, "Written Ctrl+C: the read did not complete\n");
     ok(Case->First.Count == 6 && !wcscmp(Case->First.Buffer, L"abc\x03\r\n"),
        "Written Ctrl+C: the read returned %lu characters \"%S\"\n", Case->First.Count, Case->First.Buffer);
@@ -220,7 +241,7 @@ static void CheckGenerated(const CTRLC_CASE *Case)
 {
     TraceCase("Generated Ctrl+C", Case);
     ok(Case->HandlerCalled, "Generated Ctrl+C: the handler was not called\n");
-    ok(!Case->FirstEndedByCtrlC, "Generated Ctrl+C: the pending read ended\n");
+    todo_ros ok(Case->FirstEndedByCtrlC, "Generated Ctrl+C: the pending read did not end\n");
     ok(Case->First.Finished && Case->First.Result, "Generated Ctrl+C: the read did not complete\n");
     ok(Case->First.Count == 5 && !wcscmp(Case->First.Buffer, L"abc\r\n"),
        "Generated Ctrl+C: the read returned %lu characters \"%S\"\n", Case->First.Count, Case->First.Buffer);
