@@ -2368,7 +2368,7 @@
 @ stdcall -arch=win64 IoAllocateMiniCompletionPacket(ptr ptr)
 @ stdcall -arch=win64 IoAllocateSfioStreamIdentifier(ptr long ptr ptr)
 @ stdcall IoApplyPriorityInfoThread(ptr ptr ptr)
-@ stub -arch=win64 IoBoostThreadIo
+@ stdcall -arch=win64 IoBoostThreadIo(ptr long long long)
 @ stub -arch=win64 IoCancelMiniCompletionPacket
 @ stdcall -arch=win64 IoCheckFileObjectOpenedAsCopyDestination(ptr)
 @ stdcall -arch=win64 IoCheckFileObjectOpenedAsCopySource(ptr)
@@ -2381,13 +2381,13 @@
 @ stdcall -arch=win64 IoClearFsTrackOffsetState(ptr)
 @ stdcall IoClearIrpExtraCreateParameter(ptr)
 @ stub -arch=win64 IoComputeRedirectionTrustLevel
-@ stub -arch=win64 IoConvertFileHandleToKernelHandle
+@ stdcall -arch=win64 IoConvertFileHandleToKernelHandle(ptr long long long ptr)
 @ stub -arch=win64 IoCopyDeviceObjectHint
 @ stub -arch=win64 IoCreateArcName
 @ stdcall -arch=win64 IoCreateDriverProxyExtension(ptr long ptr)
 @ stdcall IoCreateFileEx(ptr long ptr ptr ptr long long long long ptr long long ptr long ptr)
 @ stdcall -arch=win64 IoCreateStreamFileObjectEx2(ptr ptr ptr ptr ptr)
-@ stub -arch=win64 IoCreateSymbolicLink2
+@ stdcall -arch=win64 IoCreateSymbolicLink2(ptr ptr)
 @ stdcall IoCreateSystemThread(ptr ptr long ptr ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoDecrementKeepAliveCount(ptr ptr)
 @ stdcall -arch=win64 IoDriverProxyCreateHotSwappableWorkerThread(ptr ptr long ptr ptr ptr ptr)
@@ -2423,7 +2423,7 @@
 @ stdcall -arch=win64 IoGetShadowFileInformation(ptr)
 @ stdcall -arch=win64 IoGetSilo(ptr)
 @ stdcall -arch=win64 IoGetSiloParameters(ptr)
-@ stub -arch=win64 IoGetSymlinkSupportInformation
+@ stdcall -arch=win64 IoGetSymlinkSupportInformation(ptr long)
 @ stdcall IoGetTransactionParameterBlock(ptr)
 @ stdcall -arch=win64 IoIncrementKeepAliveCount(ptr ptr)
 @ stdcall -arch=win64 IoInitializeIrpEx(ptr ptr long long)
@@ -2445,15 +2445,15 @@
 @ stub -arch=arm64 IoQueryInterface
 @ stdcall -arch=win64 IoQueryKsrPersistentMemorySize(ptr ptr ptr)
 @ stdcall -arch=win64 IoQueryKsrPersistentMemorySizeEx(ptr ptr ptr ptr ptr ptr)
-@ stub -arch=win64 IoQueueWorkItemToNode
+@ stdcall -arch=win64 IoQueueWorkItemToNode(ptr ptr long ptr long)
 @ stdcall -arch=win64 IoRecordIoAttribution(ptr ptr)
 @ stdcall IoRegisterBootDriverCallback(ptr ptr)
 @ stdcall -arch=win64 IoRegisterContainerNotification(long ptr ptr long ptr)
 @ stdcall -arch=win64 IoRegisterDriverProxyEndpoints(ptr ptr long ptr ptr)
 @ stdcall -arch=win64 IoRegisterFsRegistrationChangeMountAware(ptr ptr long)
 @ stub -arch=win64 IoRegisterIoTracking
-@ stub -arch=win64 IoRegisterPriorityCallback
-@ stub -arch=win64 IoRemoveIoCompletion
+@ stdcall -arch=win64 IoRegisterPriorityCallback(ptr ptr)
+@ stdcall -arch=win64 IoRemoveIoCompletion(ptr ptr ptr long ptr long ptr long)
 @ stdcall -arch=win64 IoRemoveLinkShareAccess(ptr ptr ptr)
 @ stdcall -arch=win64 IoRemoveLinkShareAccessEx(ptr ptr ptr long)
 @ stdcall IoReplaceFileObjectName(ptr ptr long)
@@ -2498,7 +2498,7 @@
 @ stdcall -arch=win64 IoUnregisterContainerNotification(ptr)
 @ stub -arch=win64 IoUnregisterIoTracking
 @ stdcall IoUnregisterPlugPlayNotificationEx(ptr)
-@ stub -arch=win64 IoUnregisterPriorityCallback
+@ stdcall -arch=win64 IoUnregisterPriorityCallback(ptr)
 @ stdcall -arch=win64 IoUpdateLinkShareAccess(ptr ptr ptr)
 @ stdcall -arch=win64 IoUpdateLinkShareAccessEx(ptr ptr ptr long)
 @ stdcall -arch=win64 IoVolumeDeviceNameToGuid(ptr ptr)
@@ -2744,7 +2744,7 @@
 @ stdcall -arch=arm64 NtWaitForAlertByThreadId(ptr ptr)
 @ stdcall -arch=win64 ObDereferenceObjectDeferDeleteWithTag(ptr long)
 @ stdcall ObGetFilterVersion()
-@ stub -arch=win64 ObIsDosDeviceLocallyMapped
+@ stdcall -arch=win64 ObIsDosDeviceLocallyMapped(long ptr)
 @ stub -arch=win64 ObOpenObjectByNameEx
 @ stdcall -arch=win64 ObOpenObjectByPointerWithTag(ptr long ptr long ptr long long ptr)
 @ stdcall ObReferenceObjectByHandleWithTag(ptr long ptr long long ptr ptr)

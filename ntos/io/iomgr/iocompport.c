@@ -684,6 +684,74 @@ NtRemoveIoCompletion(
     return Status;
 }
 
+/*
+ * Takes completions off a port for a caller that already holds it. The
+ * entries may be written to user memory, so every store is guarded.
+ */
+NTSTATUS
+NTAPI
+IoRemoveIoCompletion(
+    _In_ PVOID IoCompletion,
+    _Out_writes_to_(Count, *NumEntriesRemoved) PFILE_IO_COMPLETION_INFORMATION IoCompletionInformation,
+    _Out_writes_(Count) PLIST_ENTRY *Entries,
+    _In_ ULONG Count,
+    _Out_ PULONG NumEntriesRemoved,
+    _In_ KPROCESSOR_MODE WaitMode,
+    _In_opt_ PLARGE_INTEGER Timeout,
+    _In_ BOOLEAN Alertable)
+{
+    PKQUEUE Queue = IoCompletion;
+    NTSTATUS Status = STATUS_SUCCESS;
+    IO_STATUS_BLOCK KernelIosb;
+    LARGE_INTEGER NoWait;
+    ULONG Removed = 0;
+    PLIST_ENTRY Entry;
+    PVOID Context;
+    PVOID Key;
+
+    ASSERT(Count != 0);
+
+    NoWait.QuadPart = 0;
+
+    while (Removed < Count)
+    {
+        Entry = KiRemoveQueue(Queue,
+                              WaitMode,
+                              (Removed == 0) ? Alertable : FALSE,
+                              (Removed == 0) ? Timeout : &NoWait);
+        if ((NTSTATUS)(ULONG_PTR)Entry == STATUS_TIMEOUT ||
+            (NTSTATUS)(ULONG_PTR)Entry == STATUS_USER_APC ||
+            (NTSTATUS)(ULONG_PTR)Entry == STATUS_ALERTED ||
+            (NTSTATUS)(ULONG_PTR)Entry == STATUS_ABANDONED)
+        {
+            if (Removed == 0) Status = (NTSTATUS)(ULONG_PTR)Entry;
+            break;
+        }
+
+        Entries[Removed] = Entry;
+        IopUnpackCompletionEntry(Entry, &Key, &Context, &KernelIosb);
+
+        _SEH2_TRY
+        {
+            IoCompletionInformation[Removed].KeyContext = Key;
+            IoCompletionInformation[Removed].ApcContext = Context;
+            IoCompletionInformation[Removed].IoStatusBlock = KernelIosb;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        if (!NT_SUCCESS(Status)) break;
+
+        Removed++;
+    }
+
+    *NumEntriesRemoved = Removed;
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 NtRemoveIoCompletionEx(
