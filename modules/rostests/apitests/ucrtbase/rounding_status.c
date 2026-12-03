@@ -64,7 +64,7 @@ START_TEST(rounding_status)
         { "negative quiet NaN", 0xfff8000000000000ULL,
           { 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL }, { 0, 0, 0, 0 } },
         { "signaling NaN", 0x7ff0000000000123ULL,
-          { 0x7ff8000000000123ULL, 0x7ff0000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL }, { INV, 0, INV, INV } },
+          { 0x7ff8000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL, 0x7ff8000000000123ULL }, { INV, INV, INV, INV } },
     };
     static const struct
     {
@@ -82,7 +82,7 @@ START_TEST(rounding_status)
         { "smallest subnormal", 0x00000001, { 0x00000000, 0x00000000, 0x00000000, 0x00000000 }, { 0, 0, INX, 0 } },
         { "+infinity", 0x7f800000, { 0x7f800000, 0x7f800000, 0x7f800000, 0x7f800000 }, { 0, 0, 0, 0 } },
         { "quiet NaN", 0x7fc00123, { 0x7fc00123, 0x7fc00123, 0x7fc00123, 0x7fc00123 }, { 0, 0, 0, 0 } },
-        { "signaling NaN", 0x7f800123, { 0x7fc00123, 0x7f800123, 0x7fc00123, 0x7fc00123 }, { INV, 0, INV, INV } },
+        { "signaling NaN", 0x7f800123, { 0x7fc00123, 0x7fc00123, 0x7fc00123, 0x7fc00123 }, { INV, INV, INV, INV } },
     };
     PROUND Functions[4];
     PROUNDF FunctionsF[4];

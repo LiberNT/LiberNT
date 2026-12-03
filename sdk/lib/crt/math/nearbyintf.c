@@ -13,6 +13,8 @@ float __cdecl nearbyintf(float x)
     volatile float Result;
     fenv_t Environment;
 
+    if (isnan(x))
+        return x + x;
     feholdexcept(&Environment);
     Result = rintf(Input);
     fesetenv(&Environment);

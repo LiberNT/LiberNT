@@ -13,6 +13,8 @@ double __cdecl nearbyint(double x)
     volatile double Result;
     fenv_t Environment;
 
+    if (isnan(x))
+        return x + x;
     feholdexcept(&Environment);
     Result = rint(Input);
     fesetenv(&Environment);
