@@ -89,6 +89,7 @@ extern void func_secure_env(void);
 extern void func_secure_error(void);
 extern void func_secure_token(void);
 extern void func_secure_path(void);
+extern void func_secure_file(void);
 extern void func__strupr(void);
 extern void func__vscprintf(void);
 extern void func__vscwprintf(void);
@@ -250,6 +251,7 @@ const struct test winetest_testlist[] =
     { "secure_error", func_secure_error },
     { "secure_token", func_secure_token },
     { "secure_path", func_secure_path },
+    { "secure_file", func_secure_file },
     { "_strupr", func__strupr },
     { "_vscprintf", func__vscprintf },
     { "_vscwprintf", func__vscwprintf },
