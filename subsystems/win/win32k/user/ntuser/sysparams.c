@@ -621,7 +621,8 @@ SpiUpdatePerUserSystemParameters(VOID)
     gspv.mousekeys.dwFlags = SpiLoadInt(KEY_MOUSEKEYS, VAL_MOUSEKEYS_FLAGS, 62);
     gspv.mousekeys.iMaxSpeed = SpiLoadInt(KEY_MOUSEKEYS, VAL_MOUSEKEYS_MAX, 80);
     gspv.mousekeys.iTimeToMaxSpeed = SpiLoadInt(KEY_MOUSEKEYS, VAL_MOUSEKEYS_TIMETOMAX, 3000);
-    gspv.mousekeys.iCtrlSpeed = 8; // FIXME
+    /* FIXME: Placeholder Ctrl multiplier, not stored in the registry; the Windows 11 value is unmeasured */
+    gspv.mousekeys.iCtrlSpeed = 8;
     gspv.stickykeys.cbSize = sizeof(STICKYKEYS);
     gspv.stickykeys.dwFlags = SpiLoadInt(KEY_STICKYKEYS, L"Flags", 510) & 0x0000FFFF;
     gspv.serialkeys.cbSize = sizeof(SERIALKEYS);

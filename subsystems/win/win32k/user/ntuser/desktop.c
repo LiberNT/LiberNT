@@ -1826,7 +1826,9 @@ VOID co_IntShellHookNotify(WPARAM Message, WPARAM wParam, LPARAM lParam)
     PWND Window;
     HWND* HwndList;
 
-    if (Message != HSHELL_APPCOMMAND && Message != HSHELL_LANGUAGE && wParam != 0 &&
+    /* For these messages wParam is not a window handle. */
+    if (Message != HSHELL_APPCOMMAND && Message != HSHELL_LANGUAGE && Message != HSHELL_ACCESSIBILITYSTATE &&
+        wParam != 0 &&
         (Window = ValidateHwndNoErr((HWND)wParam)) != NULL && Window->head.rpdesk != NULL)
     {
         Desktop = Window->head.rpdesk;
