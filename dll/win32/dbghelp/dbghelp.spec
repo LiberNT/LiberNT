@@ -15,8 +15,8 @@
 @ stdcall FindExecutableImage(str str str)
 @ stdcall FindExecutableImageEx(str str ptr ptr ptr)
 @ stdcall FindExecutableImageExW(wstr wstr ptr ptr ptr)
-@ stub FindFileInPath
-@ stub FindFileInSearchPath
+@ stdcall FindFileInPath(long str str ptr long long long ptr)
+@ stdcall FindFileInSearchPath(long str str long long long ptr)
 @ stdcall GetTimestampForLoadedLibrary(long)
 @ stdcall ImageDirectoryEntryToData(ptr long long ptr)
 @ stdcall ImageDirectoryEntryToDataEx(ptr long long ptr ptr)
@@ -53,7 +53,7 @@
 @ stdcall SymEnumSourceFilesW(ptr int64 wstr ptr ptr)
 @ stdcall SymEnumSourceLines(ptr int64 str str long long ptr ptr)
 @ stdcall SymEnumSourceLinesW(ptr int64 wstr wstr long long ptr ptr)
-@ stub SymEnumSym
+@ stdcall SymEnumSym(ptr int64 ptr ptr)
 @ stdcall SymEnumSymbols(ptr int64 str ptr ptr)
 @ stub SymEnumSymbolsForAddr
 @ stub SymEnumSymbolsForAddrW
@@ -69,8 +69,9 @@
 @ stdcall -arch=win32 SymEnumerateSymbols(long long ptr ptr)
 @ stdcall -arch=win64 SymEnumerateSymbols(long int64 ptr ptr) SymEnumerateSymbols64
 @ stdcall SymEnumerateSymbols64(long int64 ptr ptr)
-@ stub SymEnumerateSymbolsW
-@ stub SymEnumerateSymbolsW64
+@ stdcall -arch=win32 SymEnumerateSymbolsW(long long ptr ptr)
+@ stdcall -arch=win64 SymEnumerateSymbolsW(long int64 ptr ptr) SymEnumerateSymbolsW64
+@ stdcall SymEnumerateSymbolsW64(long int64 ptr ptr)
 @ stub SymFindDebugInfoFile
 @ stub SymFindDebugInfoFileW
 @ stub SymFindExecutableImage
