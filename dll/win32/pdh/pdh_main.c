@@ -314,7 +314,7 @@ static void CALLBACK collect_processor_performance( struct counter *counter )
         return;
     }
     {
-        ULONGLONG now = precise_time_100ns() / 1000, performance = ((ULONGLONG)current * 100) / maximum;
+        ULONGLONG now = precise_time_100ns(), performance = ((ULONGLONG)current * 100) / maximum;
 
         /* FIXME: integrates the frequency ratio read at each sample, not the processor's own performance accounting */
         if (counter->have_previous && now >= (ULONGLONG)counter->two.largevalue)
