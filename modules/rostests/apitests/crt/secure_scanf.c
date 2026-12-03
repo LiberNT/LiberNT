@@ -1208,6 +1208,128 @@ test_float_type_letters(void)
     ok(!memcmp(w, L"xZZZZ", 5 * sizeof(*w)), "w-floatalit destination differs\n");
 }
 
+
+static void
+test_integer_size_prefixes(void)
+{
+    unsigned char b[8];
+    union { unsigned char b[12]; long long v; } nu;
+    short sh[2];
+    long long llv;
+    int x;
+    char ch;
+    wchar_t wc;
+    int r, e;
+
+    memset(b, 'Z', sizeof(b));
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("42x", "%hhd%c", b, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 2, "n-inthhd ret=%d\n", r);
+    ok(e == 0, "n-inthhd errno=%d\n", e);
+    ok(b[0] == 42, "n-inthhd byte0=%02x\n", b[0]);
+    ok(b[1] == 0 && b[2] == 0 && b[3] == 0,
+       "n-inthhd bytes=%02x,%02x,%02x\n", b[1], b[2], b[3]);
+    ok(ch == 'x', "n-inthhd ch=%02x\n", (unsigned char)ch);
+    memset(b, 'Z', sizeof(b));
+    wc = L'Z';
+    errno = 0;
+    r = pswscanf_s(L"42x", L"%hhd%c", b, &wc, (unsigned)1);
+    e = errno;
+    ok(r == 2, "w-inthhd ret=%d\n", r);
+    ok(e == 0, "w-inthhd errno=%d\n", e);
+    ok(b[0] == 42, "w-inthhd byte0=%02x\n", b[0]);
+    ok(b[1] == 0 && b[2] == 0 && b[3] == 0,
+       "w-inthhd bytes=%02x,%02x,%02x\n", b[1], b[2], b[3]);
+    ok(wc == L'x', "w-inthhd ch=%04x\n", wc);
+
+    sh[0] = 0;
+    sh[1] = 0x5a5a;
+    errno = 0;
+    r = psscanf_s("42", "%hd", sh);
+    e = errno;
+    ok(r == 1, "n-inthd ret=%d\n", r);
+    ok(e == 0, "n-inthd errno=%d\n", e);
+    ok(sh[0] == 42 && sh[1] == 0x5a5a, "n-inthd values=%x,%x\n", sh[0], sh[1]);
+
+    llv = 0;
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("-42x", "%lld%c", &llv, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 2, "n-intlld ret=%d\n", r);
+    ok(e == 0, "n-intlld errno=%d\n", e);
+    ok(llv == -42, "n-intlld value=%lld\n", llv);
+    ok(ch == 'x', "n-intlld ch=%02x\n", (unsigned char)ch);
+    x = 0;
+    errno = 0;
+    r = psscanf_s("-42", "%I32d", &x);
+    e = errno;
+    ok(r == 1, "n-intI32 ret=%d\n", r);
+    ok(e == 0, "n-intI32 errno=%d\n", e);
+    ok(x == -42, "n-intI32 value=%d\n", x);
+    llv = 0;
+    errno = 0;
+    r = psscanf_s("-42", "%I64d", &llv);
+    e = errno;
+    ok(r == 1, "n-intI64 ret=%d\n", r);
+    ok(e == 0, "n-intI64 errno=%d\n", e);
+    ok(llv == -42, "n-intI64 value=%lld\n", llv);
+    llv = 0;
+    errno = 0;
+    r = psscanf_s("-42", "%zd", &llv);
+    e = errno;
+    ok(r == 1, "n-intzd ret=%d\n", r);
+    ok(e == 0, "n-intzd errno=%d\n", e);
+    ok(llv == -42, "n-intzd value=%lld\n", llv);
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%hhn", nu.b);
+    e = errno;
+    ok(r == 0, "n-inthhn ret=%d\n", r);
+    ok(e == 0, "n-inthhn errno=%d\n", e);
+    ok(nu.b[0] == 0, "n-inthhn byte0=%02x\n", nu.b[0]);
+    ok(nu.b[1] == 0 && nu.b[2] == 0 && nu.b[3] == 0,
+       "n-inthhn bytes=%02x,%02x,%02x\n", nu.b[1], nu.b[2], nu.b[3]);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%hn", nu.b);
+    e = errno;
+    ok(r == 0, "n-inthn ret=%d\n", r);
+    ok(e == 0, "n-inthn errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0ZZZZZZZZZZ", 12), "n-inthn destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%ln", nu.b);
+    e = errno;
+    ok(r == 0, "n-intln ret=%d\n", r);
+    ok(e == 0, "n-intln errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "n-intln destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%I32n", nu.b);
+    e = errno;
+    ok(r == 0, "n-intI32n ret=%d\n", r);
+    ok(e == 0, "n-intI32n errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "n-intI32n destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%I64n", nu.b);
+    e = errno;
+    ok(r == 0, "n-intI64n ret=%d\n", r);
+    ok(e == 0, "n-intI64n errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0\0\0\0\0ZZZZ", 12), "n-intI64n destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%lln", &nu.v);
+    e = errno;
+    ok(r == 0, "n-intlln ret=%d\n", r);
+    ok(e == 0, "n-intlln errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0\0\0\0\0ZZZZ", 12), "n-intlln destination differs\n");
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1877,4 +1999,5 @@ START_TEST(secure_scanf)
     test_scanset_prefixes();
     test_scanset_conversion_edges();
     test_float_type_letters();
+    test_integer_size_prefixes();
 }
