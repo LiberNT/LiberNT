@@ -6,6 +6,7 @@
  */
 
 #include "cyw43455.h"
+#include <libernt/drivers/fdtdrv.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -136,6 +137,7 @@ CywChipRecognize(
     _In_ PCYW_ADAPTER Adapter)
 {
     NTSTATUS Status;
+    PCCYW_SDIO_CHIP Chip;
     ULONG RegData;
     UCHAR Csr;
 
@@ -178,37 +180,23 @@ CywChipRecognize(
     Adapter->ChipId = RegData & CID_ID_MASK;
     Adapter->ChipRev = (RegData & CID_REV_MASK) >> CID_REV_SHIFT;
 
-    switch (Adapter->ChipId)
+    Chip = CywFindSdioChip(Adapter->ChipId, Adapter->ChipRev);
+    DPRINT1("CYW: BCM%lx revision %lu on SDIO, firmware %S\n",
+            Adapter->ChipId, Adapter->ChipRev,
+            Chip != NULL ? Chip->FirmwarePath : L"(none)");
+    if (Chip == NULL)
     {
-        case BRCM_CC_43430_CHIP_ID:
-            if (Adapter->ChipRev != 1)
-            {
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
-            }
-            Adapter->CpuCoreType = CywCpuCoreArmCm3;
-            Adapter->RamBase = 0;
-            Adapter->FirmwarePath = CYW_FW_43430_BIN;
-            Adapter->ClmPath = CYW_FW_43430_CLM;
-            Adapter->NvramPath = CYW_FW_43430_NVRAM;
-            Adapter->F2Watermark = CY_DEFAULT_F2_WATERMARK;
-            Adapter->UseExtendedWatermark = FALSE;
-            break;
-
-        case BRCM_CC_4345_CHIP_ID:
-            Adapter->CpuCoreType = CywCpuCoreArmCr4;
-            Adapter->RamBase = CYW43455_RAMBASE;
-            Adapter->RamSize = CYW43455_RAMSIZE;
-            Adapter->FirmwarePath = CYW_FW_43455_BIN;
-            Adapter->ClmPath = CYW_FW_43455_CLM;
-            Adapter->NvramPath = CYW_FW_43455_NVRAM;
-            Adapter->F2Watermark = CY_43455_F2_WATERMARK;
-            Adapter->UseExtendedWatermark = TRUE;
-            break;
-
-        default:
-            return STATUS_DEVICE_CONFIGURATION_ERROR;
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
 
+    Adapter->CpuCoreType = Chip->CpuCoreType;
+    Adapter->RamBase = Chip->RamBase;
+    Adapter->RamSize = Chip->RamSize;
+    Adapter->FirmwarePath = Chip->FirmwarePath;
+    Adapter->ClmPath = Chip->ClmPath;
+    Adapter->NvramPath = Chip->NvramPath;
+    Adapter->F2Watermark = Chip->F2Watermark;
+    Adapter->UseExtendedWatermark = Chip->UseExtendedWatermark;
     return STATUS_SUCCESS;
 }
 
@@ -342,6 +330,46 @@ CywStripNvram(
 
 static
 NTSTATUS
+CywReadNvramFile(
+    _In_ PCYW_ADAPTER Adapter,
+    _Outptr_ PUCHAR *Raw,
+    _Out_ PULONG RawSize)
+{
+    FDT_DRIVER_TREE Tree;
+    const CHAR *Compatible = NULL;
+    ULONG CompatibleLength = 0;
+    BOOLEAN TreeOpen;
+    BOOLEAN BoardFile;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Adapter->NvramPath != NULL);
+
+    TreeOpen = NT_SUCCESS(FdtDriverOpenAlias("/", &Tree));
+    if (TreeOpen)
+    {
+        Compatible = FdtGetProperty(&Tree.Fdt, Tree.Node, "compatible", &CompatibleLength);
+    }
+
+    Status = CywReadBoardFile(Adapter->NvramPath, Compatible, CompatibleLength,
+                              CywReadFile, Raw, RawSize, &BoardFile);
+    if (NT_SUCCESS(Status))
+    {
+        DPRINT1("CYW: %s NVRAM for board '%s'\n",
+                BoardFile ? "board" : "generic",
+                (Compatible != NULL && CompatibleLength != 0 &&
+                 Compatible[CompatibleLength - 1] == '\0') ? Compatible : "");
+    }
+
+    if (TreeOpen)
+    {
+        FdtDriverClose(&Tree);
+    }
+    return Status;
+}
+
+static
+NTSTATUS
 CywDownloadNvram(
     _In_ PCYW_ADAPTER Adapter,
     _In_ ULONG FirmwareSize)
@@ -364,7 +392,7 @@ CywDownloadNvram(
         return STATUS_INVALID_PARAMETER;
     }
 
-    Status = CywReadFile(Adapter->NvramPath, &Raw, &RawSize);
+    Status = CywReadNvramFile(Adapter, &Raw, &RawSize);
     if (!NT_SUCCESS(Status))
     {
         return Status;
@@ -741,6 +769,7 @@ CywChipEnumerateCores(
     }
 
     Adapter->Cm3WrapBase = 0;
+    Adapter->Cr4CoreBase = 0;
     Adapter->Cr4WrapBase = 0;
     Adapter->D11WrapBase = 0;
     Adapter->SocramCoreBase = 0;
@@ -830,6 +859,7 @@ CywChipEnumerateCores(
             {
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
             }
+            Adapter->Cr4CoreBase = RegisterBase;
             Adapter->Cr4WrapBase = WrapperBase;
         }
         else if (CoreId == BCMA_CORE_80211)
@@ -1210,6 +1240,48 @@ CywChipGetSocramSize(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+CywChipGetTcmSize(
+    _In_ PCYW_ADAPTER Adapter,
+    _In_ ULONG Cr4CoreBase,
+    _Out_ PULONG RamSize)
+{
+    NTSTATUS Status;
+    ULONG Capability;
+    ULONG BankCount;
+    ULONG BankInfo;
+    ULONG Index;
+    ULONG Size = 0;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->CpuCoreType == CywCpuCoreArmCr4);
+
+    *RamSize = 0;
+
+    Status = CywBackplaneReadl(Adapter, Cr4CoreBase + ARMCR4_REG_CAP, &Capability);
+    if (!NT_SUCCESS(Status))
+    {
+        return Status;
+    }
+    BankCount = CywArmCr4BankCount(Capability);
+    for (Index = 0; Index < BankCount; Index++)
+    {
+        Status = CywBackplaneWritel(Adapter, Cr4CoreBase + ARMCR4_REG_BANKIDX, Index);
+        if (NT_SUCCESS(Status))
+        {
+            Status = CywBackplaneReadl(Adapter, Cr4CoreBase + ARMCR4_REG_BANKINFO, &BankInfo);
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+        Size += CywArmCr4BankBytes(BankInfo);
+    }
+
+    *RamSize = Size;
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 CywChipSetActive(
@@ -1364,6 +1436,25 @@ CywChipBringUp(
         if (!NT_SUCCESS(Status))
         {
             return Status;
+        }
+        if (Adapter->RamSize == 0)
+        {
+            if (Adapter->Cr4CoreBase == 0)
+            {
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            }
+            Status = CywChipGetTcmSize(Adapter, Adapter->Cr4CoreBase,
+                                       &Adapter->RamSize);
+            DPRINT1("CYW: Cortex-R4 TCM 0x%lx bytes at 0x%lx (0x%08lx)\n",
+                    Adapter->RamSize, Adapter->RamBase, Status);
+            if (!NT_SUCCESS(Status))
+            {
+                return Status;
+            }
+            if (Adapter->RamSize == 0 || Adapter->RamSize > CYW_CHIP_MAX_MEMSIZE)
+            {
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            }
         }
     }
     else

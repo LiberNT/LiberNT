@@ -12,11 +12,13 @@ list(APPEND SOURCE
     cyw43455.c
     sdio.c
     chip.c
+    fwselect.c
     fwil.c
     oid.c
     pcie.c
     msgbuf.c
-    cyw43455.h)
+    cyw43455.h
+    fwselect.h)
 
 add_library(cyw43455 MODULE ${SOURCE} cyw43455.rc)
 target_link_libraries(cyw43455 sdbuslib fdtdrv)

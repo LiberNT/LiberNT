@@ -623,34 +623,10 @@ CywPcieMeasureRam(
 
     if (Adapter->CpuCoreType == CywCpuCoreArmCr4)
     {
-        ULONG Capability;
-        ULONG Banks;
-
-        Status = CywBackplaneReadl(Adapter, Pcie->Cpu->Base + ARMCR4_REG_CAP, &Capability);
+        Status = CywChipGetTcmSize(Adapter, Pcie->Cpu->Base, &Size);
         if (!NT_SUCCESS(Status))
         {
             return Status;
-        }
-        Banks = (Capability & ARMCR4_CAP_TCBANB_MASK) +
-                ((Capability & ARMCR4_CAP_TCBBNB_MASK) >> ARMCR4_CAP_TCBBNB_SHIFT);
-        for (Index = 0; Index < Banks; Index++)
-        {
-            ULONG Unit = ARMCR4_BANK_SIZE_UNIT;
-
-            Status = CywBackplaneWritel(Adapter, Pcie->Cpu->Base + ARMCR4_REG_BANKIDX, Index);
-            if (NT_SUCCESS(Status))
-            {
-                Status = CywBackplaneReadl(Adapter, Pcie->Cpu->Base + ARMCR4_REG_BANKINFO, &Value);
-            }
-            if (!NT_SUCCESS(Status))
-            {
-                return Status;
-            }
-            if (Value & ARMCR4_BANK_1K_UNITS)
-            {
-                Unit /= 8;
-            }
-            Size += ((Value & ARMCR4_BANK_SIZE_MASK) + 1) * Unit;
         }
     }
     else

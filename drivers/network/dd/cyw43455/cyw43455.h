@@ -12,6 +12,7 @@
 #include <ndis.h>
 #include <windot11.h>
 #include <ntddsd.h>
+#include "fwselect.h"
 
 #define CYW_TAG '54YC'
 
@@ -54,9 +55,7 @@
 #define SBSDIO_FUNC1_MESBUSYCTRL        0x1001D
 #define SBSDIO_FUNC1_SLEEPCSR           0x1001F
 
-#define CY_43455_F2_WATERMARK           0x60
 #define CY_43455_MES_WATERMARK          0x50
-#define CY_DEFAULT_F2_WATERMARK         0x08
 #define SBSDIO_MESBUSYCTRL_ENAB         0x80
 #define SBSDIO_DEVCTL_F2WM_ENAB         0x10
 
@@ -83,9 +82,6 @@
 #define CID_TYPE_MASK                   0xF0000000
 #define CID_TYPE_SHIFT                  28
 
-#define BRCM_CC_4345_CHIP_ID            0x4345
-#define BRCM_CC_43430_CHIP_ID           43430
-
 #define BCMA_CORE_CHIPCOMMON            0x800
 #define BCMA_CORE_80211                 0x812
 #define BCMA_CORE_INTERNAL_MEM          0x80E
@@ -93,9 +89,6 @@
 #define BCMA_CORE_ARM_CM3               0x82A
 #define BCMA_CORE_ARM_CR4               0x83E
 #define BCMA_CORE_SYS_MEM               0x849
-
-#define CYW43455_RAMBASE                0x198000
-#define CYW43455_RAMSIZE                0x0C8000
 
 #define ARMCR4_BCMA_IOCTL_CPUHALT       0x20
 #define D11_BCMA_IOCTL_PHYCLOCKEN       0x04
@@ -181,14 +174,6 @@
 #define BCMA_RESET_CTL_RESET            0x0001
 #define SICF_FGC                        0x0002
 #define SICF_CLOCK_EN                   0x0001
-
-#define CYW_FW_DIR                      L"\\SystemRoot\\system32\\drivers\\brcm\\"
-#define CYW_FW_43430_BIN                CYW_FW_DIR L"brcmfmac43430-sdio.bin"
-#define CYW_FW_43430_CLM                CYW_FW_DIR L"brcmfmac43430-sdio.clm_blob"
-#define CYW_FW_43430_NVRAM              CYW_FW_DIR L"brcmfmac43430-sdio.txt"
-#define CYW_FW_43455_BIN                CYW_FW_DIR L"brcmfmac43455-sdio.bin"
-#define CYW_FW_43455_CLM                CYW_FW_DIR L"brcmfmac43455-sdio.clm_blob"
-#define CYW_FW_43455_NVRAM              CYW_FW_DIR L"brcmfmac43455-sdio.txt"
 
 #define CYW_NVRAM_TOKEN(words)          ((((~(words)) << 16) & 0xFFFF0000) | ((words) & 0x0000FFFF))
 
@@ -799,14 +784,6 @@ typedef struct _CYW_DMA_BUF
 
 #define CYW_DMA_BUF_COUNT               4
 
-typedef enum _CYW_CPU_CORE_TYPE
-{
-    CywCpuCoreUnknown = 0,
-    CywCpuCoreArmCm3,
-    CywCpuCoreArmCr4,
-    CywCpuCoreArmCa7
-} CYW_CPU_CORE_TYPE;
-
 typedef enum _CYW_BUS_TYPE
 {
     CywBusSdio = 0,
@@ -838,6 +815,7 @@ typedef struct _CYW_ADAPTER
     UCHAR F2Watermark;
     BOOLEAN UseExtendedWatermark;
     ULONG Cm3WrapBase;
+    ULONG Cr4CoreBase;
     ULONG Cr4WrapBase;
     ULONG D11WrapBase;
     ULONG SocramCoreBase;
@@ -1007,6 +985,7 @@ NTSTATUS CywEromGetCoreBases(_In_ PCYW_ADAPTER Adapter, _Inout_ PULONG EromAddre
 NTSTATUS CywChipDisableCore(_In_ PCYW_ADAPTER Adapter, _In_ ULONG WrapBase, _In_ ULONG Prereset, _In_ ULONG Reset);
 NTSTATUS CywChipResetCore(_In_ PCYW_ADAPTER Adapter, _In_ ULONG WrapBase, _In_ ULONG Prereset, _In_ ULONG Reset, _In_ ULONG Postreset);
 NTSTATUS CywChipIsCoreUp(_In_ PCYW_ADAPTER Adapter, _In_ ULONG WrapBase, _Out_ PBOOLEAN IsUp);
+NTSTATUS CywChipGetTcmSize(_In_ PCYW_ADAPTER Adapter, _In_ ULONG Cr4CoreBase, _Out_ PULONG RamSize);
 
 NTSTATUS CywPcieOpen(_In_ PCYW_ADAPTER Adapter, _In_ PNDIS_RESOURCE_LIST Resources);
 VOID CywPcieClose(_In_ PCYW_ADAPTER Adapter);

@@ -48,16 +48,6 @@
 #define CC_WD_COUNTER_MASK                  0x0FFFFFFF
 #define CC_WD_ENABLE_MASK                   0xF0000000
 
-#define ARMCR4_REG_CAP                      0x04
-#define ARMCR4_REG_BANKIDX                  0x40
-#define ARMCR4_REG_BANKINFO                 0x44
-#define ARMCR4_CAP_TCBANB_MASK              0x0000000F
-#define ARMCR4_CAP_TCBBNB_MASK              0x000000F0
-#define ARMCR4_CAP_TCBBNB_SHIFT             4
-#define ARMCR4_BANK_SIZE_MASK               0x0000007F
-#define ARMCR4_BANK_SIZE_UNIT               8192
-#define ARMCR4_BANK_1K_UNITS                0x00000200
-
 #define SYSMEM_COREINFO_ROMNB_MASK          0x000003E0
 #define SYSMEM_COREINFO_ROMNB_SHIFT         5
 #define SYSMEM_COREINFO_SRNB_MASK           0x0000001F
