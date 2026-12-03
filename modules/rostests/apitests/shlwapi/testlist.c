@@ -30,6 +30,7 @@ extern void func_StrFormatByteSizeW(void);
 extern void func_StrToInt(void);
 
 extern void func_UrlGetPartA(void);
+extern void func_UrlGetPartW(void);
 extern void func_StrChrNIW(void);
 const struct test winetest_testlist[] =
 {
@@ -62,5 +63,6 @@ const struct test winetest_testlist[] =
     { "StrToInt", func_StrToInt },
     { "StrChrNIW", func_StrChrNIW },
     { "UrlGetPartA", func_UrlGetPartA },
+    { "UrlGetPartW", func_UrlGetPartW },
     { 0, 0 }
 };
