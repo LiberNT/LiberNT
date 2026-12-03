@@ -23,5 +23,15 @@ START_TEST(StrFormatKBSizeA)
         ok_ptr(result, output);
         ok(!memcmp(output, reference, capacity * sizeof(output[0])), "exact-size output differs\n");
         ok(output[capacity] == '!', "exact-size output touched the guard\n");
+
+        for (UINT limit = 1; limit < capacity; ++limit)
+        {
+            output[limit] = '!';
+            result = StrFormatKBSizeA(sizes[i], output, limit);
+            ok_ptr(result, output);
+            ok(!memcmp(output, reference, (limit - 1) * sizeof(output[0])) && !output[limit - 1],
+               "capacity %u did not preserve the terminated prefix\n", limit);
+            ok(output[limit] == '!', "capacity %u touched the guard\n", limit);
+        }
     }
 }
