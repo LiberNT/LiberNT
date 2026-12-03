@@ -39,6 +39,8 @@ START_TEST(PreferredAppMode)
     COLORREF DarkText, LightText, DarkFill, LightFill;
     HWND hWnd;
     int Previous;
+    BOOLEAN WasAllowed;
+    DWORD Error;
 
     pSetPreferredAppMode = (PFN_SET_PREFERRED_APP_MODE)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(135));
     pAllowDarkModeForWindow = (PFN_ALLOW_DARK_MODE_FOR_WINDOW)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
@@ -61,10 +63,20 @@ START_TEST(PreferredAppMode)
         return;
 
     ok(!pIsDarkModeAllowedForWindow(hWnd), "a new window allows dark mode\n");
-    ok(pAllowDarkModeForWindow(hWnd, TRUE), "AllowDarkModeForWindow(TRUE) failed\n");
+    SetLastError(0xdeadbeef);
+    WasAllowed = pAllowDarkModeForWindow(hWnd, TRUE);
+    Error = GetLastError();
+    ok(!WasAllowed, "First opt-in reported an existing opt-in\n");
+    ok(Error == 0xdeadbeef, "Opt-in set last error to %#lx\n", Error);
     ok(pIsDarkModeAllowedForWindow(hWnd), "IsDarkModeAllowedForWindow is FALSE after allowing\n");
-    ok(pAllowDarkModeForWindow(hWnd, FALSE), "AllowDarkModeForWindow(FALSE) failed\n");
+    ok(pAllowDarkModeForWindow(hWnd, TRUE), "Repeated opt-in did not report the previous opt-in\n");
+    ok(pAllowDarkModeForWindow(hWnd, FALSE), "Opt-out did not report the previous opt-in\n");
     ok(!pIsDarkModeAllowedForWindow(hWnd), "IsDarkModeAllowedForWindow is TRUE after disallowing\n");
+    SetLastError(0xdeadbeef);
+    WasAllowed = pAllowDarkModeForWindow(hWnd, FALSE);
+    Error = GetLastError();
+    ok(!WasAllowed, "Repeated opt-out reported a previous opt-in\n");
+    ok(Error == 0xdeadbeef, "Repeated opt-out set last error to %#lx\n", Error);
 
     if (IsThemeActive())
     {
