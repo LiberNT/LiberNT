@@ -1963,6 +1963,135 @@ PDH_STATUS WINAPI PdhParseInstanceNameA( LPCSTR text, LPSTR instance, LPDWORD in
     free( textW );
     return ERROR_SUCCESS;
 }
+
+static const struct
+{
+    const WCHAR *object;
+    const WCHAR *counter;
+} default_counters[] =
+{
+    { L"Processor", L"% Processor Time" },
+    { L"Processor Information", L"% Processor Time" },
+    { L"System", L"File Data Operations/sec" },
+};
+
+static PDH_STATUS write_stringW( const WCHAR *text, WCHAR *buffer, DWORD *size )
+{
+    DWORD needed = lstrlenW( text ) + 1;
+
+    if (!buffer || *size < needed)
+    {
+        *size = needed;
+        return PDH_MORE_DATA;
+    }
+    memcpy( buffer, text, needed * sizeof(WCHAR) );
+    *size = needed;
+    return ERROR_SUCCESS;
+}
+
+static PDH_STATUS write_stringA( const WCHAR *text, char *buffer, DWORD *size )
+{
+    DWORD needed = WideCharToMultiByte( CP_ACP, 0, text, -1, NULL, 0, NULL, NULL );
+
+    if (!buffer || *size < needed)
+    {
+        *size = needed;
+        return PDH_MORE_DATA;
+    }
+    WideCharToMultiByte( CP_ACP, 0, text, -1, buffer, *size, NULL, NULL );
+    *size = needed;
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI PdhIsRealTimeQuery( PDH_HQUERY handle )
+{
+    struct query *query = handle;
+
+    TRACE( "%p\n", handle );
+
+    return query && query->magic == PDH_MAGIC_QUERY;
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectW( LPCWSTR source, LPCWSTR machine, LPWSTR object, LPDWORD size )
+{
+    TRACE( "%s %s %p %p\n", debugstr_w(source), debugstr_w(machine), object, size );
+
+    if (!size) return PDH_INVALID_ARGUMENT;
+    return write_stringW( L"Processor", object, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectA( LPCSTR source, LPCSTR machine, LPSTR object, LPDWORD size )
+{
+    TRACE( "%s %s %p %p\n", debugstr_a(source), debugstr_a(machine), object, size );
+
+    if (!size) return PDH_INVALID_ARGUMENT;
+    return write_stringA( L"Processor", object, size );
+}
+
+static const WCHAR *find_default_counter( const WCHAR *object )
+{
+    DWORD i;
+
+    for (i = 0; i < ARRAY_SIZE(default_counters); i++)
+    {
+        if (!wcsicmp( default_counters[i].object, object )) return default_counters[i].counter;
+    }
+    return NULL;
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterW( LPCWSTR source, LPCWSTR machine, LPCWSTR object, LPWSTR counter,
+                                             LPDWORD size )
+{
+    const WCHAR *name;
+
+    TRACE( "%s %s %s %p %p\n", debugstr_w(source), debugstr_w(machine), debugstr_w(object), counter, size );
+
+    if (!object || !size) return PDH_INVALID_ARGUMENT;
+    if (!(name = find_default_counter( object ))) return PDH_CSTATUS_NO_OBJECT;
+    return write_stringW( name, counter, size );
+}
+
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterA( LPCSTR source, LPCSTR machine, LPCSTR object, LPSTR counter,
+                                             LPDWORD size )
+{
+    const WCHAR *name;
+    WCHAR *objectW;
+
+    TRACE( "%s %s %s %p %p\n", debugstr_a(source), debugstr_a(machine), debugstr_a(object), counter, size );
+
+    if (!object || !size) return PDH_INVALID_ARGUMENT;
+    if (!(objectW = pdh_strdup_aw( object ))) return PDH_MEMORY_ALLOCATION_FAILURE;
+    name = find_default_counter( objectW );
+    free( objectW );
+    if (!name) return PDH_CSTATUS_NO_OBJECT;
+    return write_stringA( name, counter, size );
+}
+
+PDH_STATUS WINAPI PdhTranslate009CounterW( LPWSTR path, LPWSTR translated, LPDWORD size )
+{
+    struct parsed_counter_path parsed, source;
+    BOOL object_found = FALSE;
+    PDH_STATUS ret;
+    DWORD i;
+
+    TRACE( "%s %p %p\n", debugstr_w(path), translated, size );
+
+    if (!path || !*path || !size) return PDH_INVALID_ARGUMENT;
+    if ((ret = parse_counter_path( path, &parsed ))) return ret;
+    if (parsed.machine != parsed.local && !is_local_machine( parsed.machine + 2, parsed.machine_len - 2 ))
+        return PDH_CSTATUS_NO_MACHINE;
+    for (i = 0; i < ARRAY_SIZE(counter_sources); i++)
+    {
+        if (parse_counter_path( counter_sources[i].path, &source )) continue;
+        if (source.object_len != parsed.object_len ||
+            wcsnicmp( source.object, parsed.object, parsed.object_len )) continue;
+        object_found = TRUE;
+        if (source.counter_len == parsed.counter_len &&
+            !wcsnicmp( source.counter, parsed.counter, parsed.counter_len ))
+            return write_stringW( path, translated, size );
+    }
+    return object_found ? PDH_CSTATUS_NO_COUNTER : PDH_CSTATUS_NO_OBJECT;
+}
 #endif
 
 /***********************************************************************

@@ -49,14 +49,14 @@
 @ stub PdhGetDataSourceTimeRangeA
 @ stub PdhGetDataSourceTimeRangeH
 @ stub PdhGetDataSourceTimeRangeW
-@ stub PdhGetDefaultPerfCounterA
+@ stdcall PdhGetDefaultPerfCounterA(str str str ptr ptr)
 @ stub PdhGetDefaultPerfCounterHA
 @ stub PdhGetDefaultPerfCounterHW
-@ stub PdhGetDefaultPerfCounterW
-@ stub PdhGetDefaultPerfObjectA
+@ stdcall PdhGetDefaultPerfCounterW(wstr wstr wstr ptr ptr)
+@ stdcall PdhGetDefaultPerfObjectA(str str ptr ptr)
 @ stub PdhGetDefaultPerfObjectHA
 @ stub PdhGetDefaultPerfObjectHW
-@ stub PdhGetDefaultPerfObjectW
+@ stdcall PdhGetDefaultPerfObjectW(wstr wstr ptr ptr)
 @ stdcall PdhGetDllVersion(ptr)
 @ stdcall PdhGetFormattedCounterArrayA(ptr long ptr ptr ptr)
 @ stdcall PdhGetFormattedCounterArrayW(ptr long ptr ptr ptr)
@@ -68,7 +68,7 @@
 @ stdcall PdhGetRawCounterArrayA(ptr ptr ptr ptr)
 @ stdcall PdhGetRawCounterArrayW(ptr ptr ptr ptr)
 @ stdcall PdhGetRawCounterValue(ptr ptr ptr)
-@ stub PdhIsRealTimeQuery
+@ stdcall PdhIsRealTimeQuery(ptr)
 @ stub PdhListLogFileHeaderA
 @ stub PdhListLogFileHeaderW
 @ stub PdhLogServiceCommandA
@@ -131,7 +131,7 @@
 @ stub PdhSetLogSetRunID
 @ stub PdhSetQueryTimeRange
 @ stub PdhTranslate009CounterA
-@ stub PdhTranslate009CounterW
+@ stdcall PdhTranslate009CounterW(wstr ptr ptr)
 @ stub PdhTranslateLocaleCounterA
 @ stub PdhTranslateLocaleCounterW
 @ stub PdhUpdateLogA
