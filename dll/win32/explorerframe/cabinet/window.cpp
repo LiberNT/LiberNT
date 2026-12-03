@@ -3448,6 +3448,10 @@ CCabinetWindow::TranslateAcceleratorMessage(MSG *msg)
         }
         if (msg->wParam == VK_BACK)
         {
+            WCHAR className[32];
+            if (GetClassNameW(msg->hwnd, className, _countof(className)) && !lstrcmpiW(className, WC_EDITW))
+                return FALSE;
+
             NavigateHistory(-1);
             return TRUE;
         }
