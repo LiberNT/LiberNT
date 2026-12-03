@@ -2104,8 +2104,8 @@
 @ fastcall -arch=win64 ExAcquireCacheAwarePushLockSharedEx(ptr long)
 @ stdcall ExAcquireFastResourceExclusive(ptr ptr long) ExpAcquireFastResourceExclusive
 @ stdcall ExAcquireFastResourceShared(ptr ptr long) ExpAcquireFastResourceShared
-@ stub -arch=win64 ExAcquireFastResourceSharedStarveExclusive
-@ stub -arch=win64 ExAcquireFastResourceWithFlags
+@ stdcall -arch=win64 ExAcquireFastResourceSharedStarveExclusive(ptr ptr long)
+@ stdcall -arch=win64 ExAcquireFastResourceWithFlags(ptr ptr long)
 @ fastcall ExAcquirePushLockExclusiveEx(ptr long)
 @ fastcall ExAcquirePushLockSharedEx(ptr long)
 @ stdcall ExAcquireSpinLockExclusive(ptr)
@@ -2124,7 +2124,7 @@
 @ stdcall -version=0x603+ ExCancelTimer(ptr ptr)
 @ stdcall -arch=win64 ExCleanupAutoExpandPushLock(ptr)
 @ stdcall -arch=win64 ExCleanupRundownProtectionCacheAware(ptr)
-@ stub -arch=win64 ExConvertFastResourceExclusiveToShared
+@ stdcall -arch=win64 ExConvertFastResourceExclusiveToShared(ptr ptr)
 @ fastcall -arch=win64 ExConvertPushLockExclusiveToShared(ptr)
 @ stub -arch=win64 ExCreateDpcEvent
 @ stdcall -arch=win64 ExCreatePool(long ptr ptr ptr)
@@ -2132,7 +2132,7 @@
 @ stdcall ExDeleteFastResource(ptr) ExpDeleteFastResource
 @ stdcall -version=0x603+ ExDeleteTimer(ptr long long ptr)
 @ stdcall -arch=win64 ExDestroyPool(ptr)
-@ stub -arch=win64 ExDisownFastResource
+@ stdcall -arch=win64 ExDisownFastResource(ptr ptr)
 @ stub -arch=win64 ExEnterPriorityRegionAndAcquireResourceExclusive
 @ stdcall ExEnterPriorityRegionAndAcquireResourceShared(ptr) ExpEnterPriorityRegionAndAcquireResourceShared
 @ stdcall -arch=win64 ExEnumerateSystemFirmwareTables(long ptr long ptr)
@@ -2149,9 +2149,9 @@
 @ stdcall -arch=win64 ExGetSystemFirmwareTable(long long ptr long ptr)
 @ stdcall -arch=win64 ExInitializeAutoExpandPushLock(ptr long)
 @ stdcall ExInitializeFastOwnerEntry(ptr) ExpInitializeFastOwnerEntry
-@ stdcall ExInitializeFastResource(ptr) ExpInitializeFastResource
-@ stub -arch=win64 ExInitializeFastResource2
-@ stub -arch=win64 ExInitializeFastResourceAcquired
+@ stdcall ExInitializeFastResource(ptr long) ExpInitializeFastResource
+@ stdcall -arch=win64 ExInitializeFastResource2(ptr long long)
+@ stdcall -arch=win64 ExInitializeFastResourceAcquired(ptr long ptr)
 @ stdcall ExInitializePushLock(ptr)
 @ stub -arch=win64 ExInitializeResourceLite2
 @ stdcall -arch=win64 ExInitializeRundownProtectionCacheAwareEx(ptr long)
@@ -2160,7 +2160,7 @@
 @ stdcall ExIsFastResourceHeldExclusive(ptr) ExpIsFastResourceHeldExclusive
 @ stdcall ExIsManufacturingModeEnabled()
 @ stdcall ExIsSoftBoot()
-@ stub -arch=win64 ExMoveFastResourceOwnershipWithFlags
+@ stdcall -arch=win64 ExMoveFastResourceOwnershipWithFlags(ptr ptr ptr long)
 @ stub -arch=win64 ExNotifyBootDeviceRemoval
 @ stdcall ExQueryFastCacheDevLicense()
 @ stdcall -arch=win64 ExQueryTimerResolution(ptr ptr ptr)
@@ -2170,18 +2170,18 @@
 @ stdcall -arch=arm64 ExRealTimeIsUniversal()
 @ stub -arch=win64 ExRegisterBootDevice
 @ stub -arch=win64 ExRegisterExtension
-@ stub -arch=win64 ExReinitializeFastResource
+@ stdcall -arch=win64 ExReinitializeFastResource(ptr)
 @ stdcall -arch=win64 ExReleaseAutoExpandPushLockExclusive(ptr long)
 @ stdcall -arch=win64 ExReleaseAutoExpandPushLockShared(ptr long)
 @ stdcall -arch=win64 ExReleaseCacheAwarePushLockExclusive(ptr)
 @ fastcall -arch=win64 ExReleaseCacheAwarePushLockExclusiveEx(ptr long)
 @ fastcall -arch=win64 ExReleaseCacheAwarePushLockSharedEx(ptr long)
-@ stub -arch=win64 ExReleaseDisownedFastResource
-@ stub -arch=win64 ExReleaseDisownedFastResourceExclusive
-@ stub -arch=win64 ExReleaseDisownedFastResourceShared
+@ stdcall -arch=win64 ExReleaseDisownedFastResource(ptr ptr)
+@ stdcall -arch=win64 ExReleaseDisownedFastResourceExclusive(ptr)
+@ stdcall -arch=win64 ExReleaseDisownedFastResourceShared(ptr ptr)
 @ stdcall ExReleaseFastResource(ptr ptr) ExpReleaseFastResource
-@ stub -arch=win64 ExReleaseFastResourceExclusive
-@ stub -arch=win64 ExReleaseFastResourceShared
+@ stdcall -arch=win64 ExReleaseFastResourceExclusive(ptr)
+@ stdcall -arch=win64 ExReleaseFastResourceShared(ptr ptr)
 @ fastcall -arch=win64 ExReleasePushLockEx(ptr long)
 @ fastcall ExReleasePushLockExclusiveEx(ptr long)
 @ fastcall ExReleasePushLockSharedEx(ptr long)
@@ -2215,7 +2215,7 @@
 @ fastcall -arch=win64 ExTryConvertPushLockSharedToExclusiveEx(ptr long)
 @ stdcall ExTryConvertSharedSpinLockExclusive(ptr)
 @ stdcall -arch=win64 ExTryQueueWorkItem(ptr long)
-@ stub -arch=win64 ExTryToConvertFastResourceSharedToExclusive
+@ stdcall -arch=win64 ExTryToConvertFastResourceSharedToExclusive(ptr ptr)
 @ fastcall -arch=win64 ExUnblockOnAddressPushLockEx(ptr long) ExUnblockPushLockEx
 @ fastcall -arch=win64 ExUnblockPushLockEx(ptr long)
 @ stub -arch=win64 ExUnregisterExtension

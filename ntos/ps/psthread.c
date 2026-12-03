@@ -258,6 +258,8 @@ PspCreateThread(
     InitializeListHead(&Thread->BoostList);
     InitializeListHead(&Thread->DeboostList);
     InitializeListHead(&Thread->AlpcWaitListEntry);
+    InitializeListHead(&Thread->OwnerEntryListHead);
+    InitializeListHead(&Thread->DisownedOwnerEntryListHead);
     KeInitializeSemaphore(&Thread->AlpcWaitSemaphore, 0, 1);
     KeInitializeSpinLock(&Thread->ActiveTimerListLock);
     ExInitializePushLock(&Thread->ThreadLock);
@@ -479,6 +481,68 @@ PsCreateSystemThread(
                            StartRoutine,
                            StartContext,
                            NULL);
+}
+
+NTSTATUS
+NTAPI
+PsCreateSystemThreadEx(
+    _Out_ PHANDLE ThreadHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ HANDLE ProcessHandle,
+    _Out_opt_ PCLIENT_ID ClientId,
+    _In_ PKSTART_ROUTINE StartRoutine,
+    _In_opt_ PVOID StartContext,
+    _In_opt_ PGROUP_AFFINITY GroupAffinity,
+    _In_opt_ PULONG IdealProcessor)
+{
+    PROCESSOR_NUMBER Ideal, Previous;
+    PETHREAD Thread;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (GroupAffinity != NULL &&
+        (GroupAffinity->Mask == 0 ||
+         GroupAffinity->Group >= KeQueryActiveGroupCount() ||
+         (GroupAffinity->Mask & ~KeQueryGroupAffinity(GroupAffinity->Group)) != 0))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (IdealProcessor != NULL && !NT_SUCCESS(KeGetProcessorNumberFromIndex(*IdealProcessor, &Ideal)))
+        return STATUS_INVALID_PARAMETER;
+
+    Status = PsCreateSystemThread(ThreadHandle,
+                                  DesiredAccess,
+                                  ObjectAttributes,
+                                  ProcessHandle,
+                                  ClientId,
+                                  StartRoutine,
+                                  StartContext);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (GroupAffinity == NULL && IdealProcessor == NULL)
+        return STATUS_SUCCESS;
+
+    /* FIXME: the thread is already running when its affinity and ideal processor are set */
+    Status = ObReferenceObjectByHandle(*ThreadHandle,
+                                       0,
+                                       PsThreadType,
+                                       KernelMode,
+                                       (PVOID *)&Thread,
+                                       NULL);
+    if (!NT_SUCCESS(Status))
+        return STATUS_SUCCESS;
+
+    if (GroupAffinity != NULL)
+        KeSetGroupAffinityThread(&Thread->Tcb, GroupAffinity->Group, GroupAffinity->Mask);
+    if (IdealProcessor != NULL)
+        KeSetIdealProcessorThreadEx(&Thread->Tcb, &Ideal, &Previous);
+
+    ObDereferenceObject(Thread);
+    return STATUS_SUCCESS;
 }
 
 #ifdef _WIN64
