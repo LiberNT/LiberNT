@@ -488,6 +488,234 @@ test_integer_overflow(void)
     ok(ux == 0, "w-hexover x=%08x\n", ux);
 }
 
+
+static void
+test_scanset_edges(void)
+{
+    char d[16];
+    wchar_t w[16];
+    int x, r, e;
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("]x", "%[]]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setclose ret=%d\n", r);
+    ok(e == 0, "n-setclose errno=%d\n", e);
+    ok((unsigned char)d[0] == ']' && d[1] == 0, "n-setclose bytes=%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("]x", "%[]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setopenclose ret=%d\n", r);
+    ok(e == 0, "n-setopenclose errno=%d\n", e);
+    ok((unsigned char)d[0] == ']' && (unsigned char)d[1] == 'x' && d[2] == 0,
+       "n-setopenclose bytes=%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("x", "%[]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setopenmiss ret=%d\n", r);
+    ok(e == 0, "n-setopenmiss errno=%d\n", e);
+    ok((unsigned char)d[0] == 'x' && d[1] == 0, "n-setopenmiss bytes=%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("ax", "%[a", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setunterminated ret=%d\n", r);
+    ok(e == 0, "n-setunterminated errno=%d\n", e);
+    ok((unsigned char)d[0] == 'a' && (unsigned char)d[1] == 'x' && d[2] == 0,
+       "n-setunterminated bytes=%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("x y", "%[]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setopenspace ret=%d\n", r);
+    ok(e == 0, "n-setopenspace errno=%d\n", e);
+    ok(!memcmp(d, "x y\0Z", 5), "n-setopenspace bytes=%02x,%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3], (unsigned char)d[4]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("a x", "%[a", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setunterminatedspace ret=%d\n", r);
+    ok(e == 0, "n-setunterminatedspace errno=%d\n", e);
+    ok(!memcmp(d, "a x\0Z", 5), "n-setunterminatedspace bytes=%02x,%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3], (unsigned char)d[4]);
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc]", "%[^]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-setinvopen ret=%d\n", r);
+    ok(e == 0, "n-setinvopen errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setinvopen destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc]", "%[^]]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setinvclose ret=%d\n", r);
+    ok(e == 0, "n-setinvclose errno=%d\n", e);
+    ok(!memcmp(d, "abc\0Z", 5), "n-setinvclose bytes=%02x,%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3], (unsigned char)d[4]);
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("-a", "%[a-]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-settraildash ret=%d\n", r);
+    ok(e == 0, "n-settraildash errno=%d\n", e);
+    ok(!memcmp(d, "-a\0Z", 4), "n-settraildash bytes=%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("-a", "%[-a]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setleaddash ret=%d\n", r);
+    ok(e == 0, "n-setleaddash errno=%d\n", e);
+    ok(!memcmp(d, "-a\0Z", 4), "n-setleaddash bytes=%02x,%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2], (unsigned char)d[3]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("-", "%[a-b-c]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setdashrange ret=%d\n", r);
+    ok(e == 0, "n-setdashrange errno=%d\n", e);
+    ok((unsigned char)d[0] == '-' && d[1] == 0, "n-setdashrange bytes=%02x,%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1], (unsigned char)d[2]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("c", "%[a-b-c]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setafterrange ret=%d\n", r);
+    ok(e == 0, "n-setafterrange errno=%d\n", e);
+    ok((unsigned char)d[0] == 'c' && d[1] == 0, "n-setafterrange bytes=%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("5", "%[a-b-c]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-setrangeliteral ret=%d\n", r);
+    ok(e == 0, "n-setrangeliteral errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setrangeliteral destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("-", "%[^a-b-c]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-setinvdashrange ret=%d\n", r);
+    ok(e == 0, "n-setinvdashrange errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setinvdashrange destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"-", L"%[a-b-c]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-setdashrange ret=%d\n", r);
+    ok(e == 0, "w-setdashrange errno=%d\n", e);
+    ok(w[0] == L'-' && w[1] == 0, "w-setdashrange characters=%04x,%04x\n", w[0], w[1]);
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%1[abc]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setwidth1 ret=%d\n", r);
+    ok(e == 0, "n-setwidth1 errno=%d\n", e);
+    ok((unsigned char)d[0] == 'a' && d[1] == 0, "n-setwidth1 bytes=%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1]);
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%0[abc]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-setwidth0 ret=%d\n", r);
+    ok(e == 0, "n-setwidth0 errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setwidth0 destination differs\n");
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("", "%[abc]", d, (unsigned)8);
+    e = errno;
+    ok(r == EOF, "n-seteof ret=%d\n", r);
+    ok(e == 0, "n-seteof errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-seteof destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"", L"%[abc]", w, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-seteof ret=%d\n", r);
+    ok(e == 0, "w-seteof errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-seteof destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s(" ", " %[abc]", d, (unsigned)8);
+    e = errno;
+    ok(r == EOF, "n-setwseof ret=%d\n", r);
+    ok(e == 0, "n-setwseof errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setwseof destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L" ", L" %[abc]", w, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-setwseof ret=%d\n", r);
+    ok(e == 0, "w-setwseof errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-setwseof destination differs\n");
+    fill8(d);
+    x = 7;
+    errno = 0;
+    r = psscanf_s("1", "%d%[abc]", &x, d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-setafterint ret=%d\n", r);
+    ok(e == 0, "n-setafterint errno=%d\n", e);
+    ok(x == 1, "n-setafterint x=%d\n", x);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setafterint destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%*s%[abc]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-setaftersuppresseof ret=%d\n", r);
+    ok(e == 0, "n-setaftersuppresseof errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setaftersuppresseof destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"abc", L"%*s%[abc]", w, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-setaftersuppresseof ret=%d\n", r);
+    ok(e == 0, "w-setaftersuppresseof errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-setaftersuppresseof destination differs\n");
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("x", "%[abc]", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-setmiss ret=%d\n", r);
+    ok(e == 0, "n-setmiss errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-setmiss destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"x", L"%[abc]", w, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-setmiss ret=%d\n", r);
+    ok(e == 0, "w-setmiss errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-setmiss destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("\xa0x", "%[\xa0]", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-sethigh ret=%d\n", r);
+    ok(e == 0, "n-sethigh errno=%d\n", e);
+    ok((unsigned char)d[0] == 0xa0 && d[1] == 0, "n-sethigh bytes=%02x,%02x\n",
+       (unsigned char)d[0], (unsigned char)d[1]);
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"\x20acx", L"%[\x20ac]", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-seteuro ret=%d\n", r);
+    ok(e == 0, "w-seteuro errno=%d\n", e);
+    ok(w[0] == 0x20ac && w[1] == 0, "w-seteuro characters=%04x,%04x\n", w[0], w[1]);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1151,4 +1379,5 @@ START_TEST(secure_scanf)
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
+    test_scanset_edges();
 }
