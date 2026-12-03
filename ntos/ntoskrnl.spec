@@ -2097,8 +2097,8 @@
 @ stdcall EtwpDisableStackWalkApc()
 @ stdcall EtwpReenableStackWalkApc(long)
 @ stub -arch=win64 ExAccessByte
-@ stub -arch=win64 ExAcquireAutoExpandPushLockExclusive
-@ stub -arch=win64 ExAcquireAutoExpandPushLockShared
+@ stdcall -arch=win64 ExAcquireAutoExpandPushLockExclusive(ptr long)
+@ stdcall -arch=win64 ExAcquireAutoExpandPushLockShared(ptr long)
 @ stub -arch=win64 ExAcquireCacheAwarePushLockExclusive
 @ stub -arch=win64 ExAcquireCacheAwarePushLockExclusiveEx
 @ stub -arch=win64 ExAcquireCacheAwarePushLockSharedEx
@@ -2112,7 +2112,7 @@
 @ stdcall ExAcquireSpinLockExclusiveAtDpcLevel(ptr)
 @ stdcall ExAcquireSpinLockShared(ptr)
 @ stdcall ExAcquireSpinLockSharedAtDpcLevel(ptr)
-@ stub -arch=win64 ExAllocateAutoExpandPushLock
+@ stdcall -arch=win64 ExAllocateAutoExpandPushLock(long)
 @ stub -arch=win64 ExAllocateCacheAwarePushLock
 @ stdcall -arch=win64 ExAllocateFromLookasideListEx(ptr) ExiAllocateFromLookasideListEx
 @ stdcall -arch=win64 ExAllocateFromNPagedLookasideList(ptr) ExiAllocateFromNPagedLookasideList
@@ -2122,7 +2122,7 @@
 @ fastcall -arch=win64 ExBlockOnAddressPushLock(ptr ptr ptr int64 ptr)
 @ stub -arch=win64 ExCancelDpcEventWait
 @ stdcall -version=0x603+ ExCancelTimer(ptr ptr)
-@ stub -arch=win64 ExCleanupAutoExpandPushLock
+@ stdcall -arch=win64 ExCleanupAutoExpandPushLock(ptr)
 @ stdcall -arch=win64 ExCleanupRundownProtectionCacheAware(ptr)
 @ stub -arch=win64 ExConvertFastResourceExclusiveToShared
 @ stub -arch=win64 ExConvertPushLockExclusiveToShared
@@ -2137,7 +2137,7 @@
 @ stdcall ExEnterPriorityRegionAndAcquireResourceShared(ptr) ExpEnterPriorityRegionAndAcquireResourceShared
 @ stdcall -arch=win64 ExEnumerateSystemFirmwareTables(long ptr long ptr)
 @ stub -arch=win64 ExFetchLicenseData
-@ stub -arch=win64 ExFreeAutoExpandPushLock
+@ stdcall -arch=win64 ExFreeAutoExpandPushLock(ptr)
 @ stub -arch=win64 ExFreeCacheAwarePushLock
 @ stdcall -arch=win64 ExFreePool2(ptr long ptr long)
 @ stdcall ExFreeToLookasideListEx(ptr ptr) ExpFreeToLookasideListExExport
@@ -2147,7 +2147,7 @@
 @ stub -arch=win64 ExGetLicenseTamperState
 @ cdecl -arch=win64 ExGetPrmInterface(long ptr)
 @ stdcall -arch=win64 ExGetSystemFirmwareTable(long long ptr long ptr)
-@ stub -arch=win64 ExInitializeAutoExpandPushLock
+@ stdcall -arch=win64 ExInitializeAutoExpandPushLock(ptr long)
 @ stdcall ExInitializeFastOwnerEntry(ptr) ExpInitializeFastOwnerEntry
 @ stdcall ExInitializeFastResource(ptr) ExpInitializeFastResource
 @ stub -arch=win64 ExInitializeFastResource2
@@ -2171,8 +2171,8 @@
 @ stub -arch=win64 ExRegisterBootDevice
 @ stub -arch=win64 ExRegisterExtension
 @ stub -arch=win64 ExReinitializeFastResource
-@ stub -arch=win64 ExReleaseAutoExpandPushLockExclusive
-@ stub -arch=win64 ExReleaseAutoExpandPushLockShared
+@ stdcall -arch=win64 ExReleaseAutoExpandPushLockExclusive(ptr long)
+@ stdcall -arch=win64 ExReleaseAutoExpandPushLockShared(ptr long)
 @ stub -arch=win64 ExReleaseCacheAwarePushLockExclusive
 @ stub -arch=win64 ExReleaseCacheAwarePushLockExclusiveEx
 @ stub -arch=win64 ExReleaseCacheAwarePushLockSharedEx
@@ -2198,14 +2198,14 @@
 @ stdcall -version=0x603+ ExSetTimer(ptr int64 int64 ptr)
 @ stdcall -version=0x603+ -arch=win64 ExShareAddressSpaceWithDevice(ptr ptr)
 @ stub -arch=arm64 ExShareSystemAddressSpaceWithDevice
-@ stub -arch=win64 ExSizeOfAutoExpandPushLock
+@ stdcall -arch=win64 ExSizeOfAutoExpandPushLock()
 @ stub -arch=arm64 ExStopSharingAddressSpaceWithDevice
 @ stub -arch=arm64 ExStopSharingSystemAddressSpaceWithDevice
 @ stdcall -arch=win64 ExSubscribeWnfStateChange(ptr ptr long long ptr ptr)
 @ stub -arch=arm64 ExSvmBeginDeviceReset
 @ stub -arch=arm64 ExSvmFinalizeDeviceReset
-@ stub -arch=win64 ExTryAcquireAutoExpandPushLockExclusive
-@ stub -arch=win64 ExTryAcquireAutoExpandPushLockShared
+@ stdcall -arch=win64 ExTryAcquireAutoExpandPushLockExclusive(ptr long)
+@ stdcall -arch=win64 ExTryAcquireAutoExpandPushLockShared(ptr long)
 @ stub -arch=win64 ExTryAcquireCacheAwarePushLockExclusiveEx
 @ stub -arch=win64 ExTryAcquireCacheAwarePushLockSharedEx
 @ fastcall ExTryAcquirePushLockExclusiveEx(ptr long)

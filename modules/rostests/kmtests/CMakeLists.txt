@@ -179,6 +179,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExPool2.c
     ntos_ex/ExPools.c
     ntos_ex/ExProbeForWrite.c
+    ntos_ex/ExAutoExpandPushLock.c
     ntos_ex/ExPushLock.c
     ntos_ex/ExResource.c
     ntos_ex/ExResourceDeleteHeld.c

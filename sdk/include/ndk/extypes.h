@@ -674,6 +674,24 @@ typedef __ALIGNED(16) struct _EX_PUSH_LOCK_WAIT_BLOCK
 #endif
 } EX_PUSH_LOCK_WAIT_BLOCK, *PEX_PUSH_LOCK_WAIT_BLOCK;
 
+typedef union _EX_PUSH_LOCK_AUTO_EXPAND_STATE
+{
+    struct
+    {
+        ULONG Expanded:1;
+        ULONG Transitioning:1;
+        ULONG Pageable:1;
+    };
+    ULONG Value;
+} EX_PUSH_LOCK_AUTO_EXPAND_STATE, *PEX_PUSH_LOCK_AUTO_EXPAND_STATE;
+
+typedef struct _EX_PUSH_LOCK_AUTO_EXPAND
+{
+    EX_PUSH_LOCK LocalLock;
+    EX_PUSH_LOCK_AUTO_EXPAND_STATE State;
+    ULONG Stats;
+} EX_PUSH_LOCK_AUTO_EXPAND, *PEX_PUSH_LOCK_AUTO_EXPAND;
+
 #if defined(_MSC_VER)
 #pragma warning(pop)
 #endif

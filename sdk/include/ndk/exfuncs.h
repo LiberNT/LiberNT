@@ -98,6 +98,78 @@ ExfReleasePushLockShared(
     _Inout_ PEX_PUSH_LOCK PushLock
 );
 
+NTKERNELAPI
+SIZE_T
+NTAPI
+ExSizeOfAutoExpandPushLock(VOID);
+
+NTKERNELAPI
+VOID
+NTAPI
+ExInitializeAutoExpandPushLock(
+    _Out_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock,
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+PEX_PUSH_LOCK_AUTO_EXPAND
+NTAPI
+ExAllocateAutoExpandPushLock(
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+VOID
+NTAPI
+ExFreeAutoExpandPushLock(
+    _In_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock);
+
+NTKERNELAPI
+VOID
+NTAPI
+ExCleanupAutoExpandPushLock(
+    _Inout_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock);
+
+NTKERNELAPI
+VOID
+NTAPI
+ExAcquireAutoExpandPushLockExclusive(
+    _Inout_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock,
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+VOID
+NTAPI
+ExReleaseAutoExpandPushLockExclusive(
+    _Inout_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock,
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+PVOID
+NTAPI
+ExAcquireAutoExpandPushLockShared(
+    _Inout_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock,
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+VOID
+NTAPI
+ExReleaseAutoExpandPushLockShared(
+    _In_ PVOID Token,
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+BOOLEAN
+NTAPI
+ExTryAcquireAutoExpandPushLockExclusive(
+    _Inout_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock,
+    _In_ ULONG Flags);
+
+NTKERNELAPI
+PVOID
+NTAPI
+ExTryAcquireAutoExpandPushLockShared(
+    _Inout_ PEX_PUSH_LOCK_AUTO_EXPAND PushLock,
+    _In_ ULONG Flags);
+
 VOID
 FASTCALL
 ExfTryToWakePushLock(
