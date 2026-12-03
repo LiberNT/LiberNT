@@ -15,7 +15,6 @@ add_compile_definitions(
 
 add_library(ucrtbase SHARED
     complex.c
-    fmod.c
     printf.c
     stubs.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/acosh.c
@@ -58,6 +57,7 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
 set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
+        amd64/fmod.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyint.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyintf.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/rint.c
@@ -65,6 +65,7 @@ if(ARCH STREQUAL "amd64")
     )
 else()
     target_sources(ucrtbase PRIVATE
+        fmod.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rint.c
