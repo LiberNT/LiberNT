@@ -20,6 +20,9 @@ START_TEST(StrCSpnIW)
         {L"", L"A", 0},
         {L"", L"", 0},
         {L"file7.TXT", L"x7", 4},
+        {L"ab\0z", L"Z", 2},
+        {L"abz", L"q\0Z", 3},
+        {L"a\xd83d\xde00" L"z", L"Z", 3},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
