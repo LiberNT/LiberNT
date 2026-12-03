@@ -1039,6 +1039,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout Text",0x00000000,%AZERI_CYRILLIC%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5115"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f","Layout File",0x00000000,"kbdmacst.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f","Layout Text",0x00000000,"Macedonian (North Macedonia) - Standard"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042f","Layout Id",0x00000000,"00a4"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f","Layout File",0x00000000,"kbdmac.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f","Layout Text",0x00000000,%MACEDONIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042f","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5109"

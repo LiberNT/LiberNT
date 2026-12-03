@@ -314,6 +314,21 @@ static const struct LayoutKey latvianStandardKeys[] =
     {0x2b, VK_OEM_5, LayoutAltGr, 0},
 };
 
+static const struct LayoutKey macedonianStandardKeys[] =
+{
+    {0x15, 'Z', 0, 0x0455},
+    {0x15, 'Z', LayoutShift, 0x0405},
+    {0x15, 'Z', LayoutCapsLock, 0x0405},
+    {0x2c, 'Y', 0, 0x0437},
+    {0x2c, 'Y', LayoutShift, 0x0417},
+    {0x0c, VK_OEM_2, 0, 0x002d},
+    {0x0c, VK_OEM_2, LayoutAltGr, 0x2014},
+    {0x35, VK_OEM_MINUS, 0, 0x002f},
+    {0x35, VK_OEM_MINUS, LayoutShift, 0x003f},
+    {0x35, VK_OEM_MINUS, LayoutAltGr, 0x005c},
+    {0x1a, VK_OEM_4, LayoutAltGr, 0x005b},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -444,6 +459,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00000422", ukrainianKeys, ARRAYSIZE(ukrainianKeys)},
         {L"00020422", enhancedUkrainianKeys, ARRAYSIZE(enhancedUkrainianKeys)},
         {L"00020426", latvianStandardKeys, ARRAYSIZE(latvianStandardKeys)},
+        {L"0001042F", macedonianStandardKeys, ARRAYSIZE(macedonianStandardKeys)},
     };
     HKL saved, *loaded;
     HWND window;

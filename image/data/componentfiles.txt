@@ -597,6 +597,7 @@ windows/system32/kbdlt1.dll
 windows/system32/kbdlv.dll
 windows/system32/kbdlvst.dll
 windows/system32/kbdmac.dll
+windows/system32/kbdmacst.dll
 windows/system32/kbdne.dll
 windows/system32/kbdno.dll
 windows/system32/kbdpl.dll
