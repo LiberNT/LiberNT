@@ -370,6 +370,20 @@ static void test_StrRChrA(void)
     LPSTR result = StrRChrA(string+count+1, string + 127, count);
     ok(!result, "found char not in the string\n");
   }
+
+#ifdef __REACTOS__
+  {
+    static const char source[] = "aAaA";
+    const char *ret;
+
+    ret = StrRChrA(source, source + 2, 'a');
+    ok(ret == source, "Bounded search returned %p, expected %p\n", ret, source);
+    ret = StrRChrA(source, source + 1, 'A');
+    ok(!ret, "Found the excluded end character at %p\n", ret);
+    ret = StrRChrA(source, source, 'a');
+    ok(!ret, "Found a character in an empty range at %p\n", ret);
+  }
+#endif
 }
 
 static void test_StrRChrW(void)
