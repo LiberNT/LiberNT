@@ -716,6 +716,149 @@ test_scanset_edges(void)
     ok(w[0] == 0x20ac && w[1] == 0, "w-seteuro characters=%04x,%04x\n", w[0], w[1]);
 }
 
+static void
+test_zero_width(void)
+{
+    char d[16];
+    wchar_t w[16];
+    int x, r, e;
+    float f;
+    char ch;
+    wchar_t wc;
+
+    x = 7;
+    errno = 0;
+    r = psscanf_s("123", "%0d", &x);
+    e = errno;
+    ok(r == 0, "n-intwidth0 ret=%d\n", r);
+    ok(e == 0, "n-intwidth0 errno=%d\n", e);
+    ok(x == 7, "n-intwidth0 x=%d\n", x);
+    x = 7;
+    errno = 0;
+    r = pswscanf_s(L"123", L"%0d", &x);
+    e = errno;
+    ok(r == 0, "w-intwidth0 ret=%d\n", r);
+    ok(e == 0, "w-intwidth0 errno=%d\n", e);
+    ok(x == 7, "w-intwidth0 x=%d\n", x);
+    x = 7;
+    errno = 0;
+    r = psscanf_s("ff", "%0x", &x);
+    e = errno;
+    ok(r == 0, "n-hexwidth0 ret=%d\n", r);
+    ok(e == 0, "n-hexwidth0 errno=%d\n", e);
+    ok(x == 7, "n-hexwidth0 x=%d\n", x);
+    f = 9;
+    errno = 0;
+    r = psscanf_s("1.5", "%0f", &f);
+    e = errno;
+    ok(r == 0, "n-floatwidth0 ret=%d\n", r);
+    ok(e == 0, "n-floatwidth0 errno=%d\n", e);
+    ok(f == 9, "n-floatwidth0 f=%f\n", f);
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%0s", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "n-strwidth0 ret=%d\n", r);
+    ok(e == 0, "n-strwidth0 errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-strwidth0 destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"abc", L"%0s", w, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-strwidth0 ret=%d\n", r);
+    ok(e == 0, "w-strwidth0 errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-strwidth0 destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("x", "%0c", d, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-charwidth0 ret=%d\n", r);
+    ok(e == 0, "n-charwidth0 errno=%d\n", e);
+    ok(!memcmp(d, "ZZZZZ", 5), "n-charwidth0 destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"x", L"%0[abc]", w, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-setwidth0 ret=%d\n", r);
+    ok(e == 0, "w-setwidth0 errno=%d\n", e);
+    ok(!memcmp(w, L"ZZZZZ", 5 * sizeof(*w)), "w-setwidth0 destination differs\n");
+
+    x = 0;
+    errno = 0;
+    r = psscanf_s("123", "%01d", &x);
+    e = errno;
+    ok(r == 1, "n-intwidth01 ret=%d\n", r);
+    ok(e == 0, "n-intwidth01 errno=%d\n", e);
+    ok(x == 1, "n-intwidth01 x=%d\n", x);
+    x = 7;
+    errno = 0;
+    r = psscanf_s("123", "%00d", &x);
+    e = errno;
+    ok(r == 0, "n-intwidth00 ret=%d\n", r);
+    ok(e == 0, "n-intwidth00 errno=%d\n", e);
+    ok(x == 7, "n-intwidth00 x=%d\n", x);
+
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("123x", "%*0d%c", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-suppressintwidth0 ret=%d\n", r);
+    ok(e == 0, "n-suppressintwidth0 errno=%d\n", e);
+    ok(ch == 'Z', "n-suppressintwidth0 ch=%02x\n", (unsigned char)ch);
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("abcx", "%*0[abc]%c", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-suppresssetwidth0 ret=%d\n", r);
+    ok(e == 0, "n-suppresssetwidth0 errno=%d\n", e);
+    ok(ch == 'Z', "n-suppresssetwidth0 ch=%02x\n", (unsigned char)ch);
+    wc = L'Z';
+    errno = 0;
+    r = pswscanf_s(L"123x", L"%*0d%c", &wc, (unsigned)1);
+    e = errno;
+    ok(r == 0, "w-suppressintwidth0 ret=%d\n", r);
+    ok(e == 0, "w-suppressintwidth0 errno=%d\n", e);
+    ok(wc == L'Z', "w-suppressintwidth0 ch=%04x\n", wc);
+
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%[abc]", d, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-setsize1 ret=%d\n", r);
+    ok(e == ENOMEM, "n-setsize1 errno=%d\n", e);
+    ok(!memcmp(d, "\0ZZZZ", 5), "n-setsize1 destination differs\n");
+    fill8(d);
+    errno = 0;
+    r = psscanf_s("abc", "%[abc]", d, (unsigned)0);
+    e = errno;
+    ok(r == 0, "n-setsize0 ret=%d\n", r);
+    ok(e == ENOMEM, "n-setsize0 errno=%d\n", e);
+    ok(!memcmp(d, "\0ZZZZ", 5), "n-setsize0 destination differs\n");
+    fillw(w);
+    errno = 0;
+    r = pswscanf_s(L"abc", L"%[abc]", w, (unsigned)1);
+    e = errno;
+    ok(r == 0, "w-setsize1 ret=%d\n", r);
+    ok(e == ENOMEM, "w-setsize1 errno=%d\n", e);
+    ok(!memcmp(w, L"\0ZZZZ", 5 * sizeof(*w)), "w-setsize1 destination differs\n");
+
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("abcx", "%*[abc]%c", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-suppressset ret=%d\n", r);
+    ok(e == 0, "n-suppressset errno=%d\n", e);
+    ok(ch == 'x', "n-suppressset ch=%02x\n", (unsigned char)ch);
+    wc = L'Z';
+    errno = 0;
+    r = pswscanf_s(L"abcx", L"%*[abc]%c", &wc, (unsigned)1);
+    e = errno;
+    ok(r == 1, "w-suppressset ret=%d\n", r);
+    ok(e == 0, "w-suppressset errno=%d\n", e);
+    ok(wc == L'x', "w-suppressset ch=%04x\n", wc);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1380,4 +1523,5 @@ START_TEST(secure_scanf)
     test_literal_edges();
     test_integer_overflow();
     test_scanset_edges();
+    test_zero_width();
 }
