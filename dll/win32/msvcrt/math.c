@@ -2071,7 +2071,7 @@ char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
     }
 
     if (isnan(number) || isinf(number)) {
-        const char *digits = isnan(number) ? "1#QNAN" : "1#INF";
+        const char *digits = !isnan(number) ? "1#INF" : (signbit(number) ? "1#IND" : "1#QNAN");
         size_t digit_len = strlen(digits);
         for (i = 0; i < FCVT_SIGNIFICANT_DIGITS; i++)
             mantissa[i] = i < (int)digit_len ? digits[i] : '0';
