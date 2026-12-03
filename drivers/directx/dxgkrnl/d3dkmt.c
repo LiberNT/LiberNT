@@ -4078,6 +4078,16 @@ DxgkpQueryAdapterInfoCaptured(
                                                 (ULONG)DriverName.Version,
                                                 DriverName.UmdFileName,
                                                 ARRAYSIZE(DriverName.UmdFileName));
+            if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
+                Adapter->MiniportContext != NULL &&
+                Adapter->MiniportContext->IsBasicRenderAdapter &&
+                DriverName.Version == KMTUMDVERSION_DX12)
+            {
+                wcsncpy(DriverName.UmdFileName, L"softgpud3d12.dll",
+                        ARRAYSIZE(DriverName.UmdFileName) - 1);
+                DriverName.UmdFileName[ARRAYSIZE(DriverName.UmdFileName) - 1] = UNICODE_NULL;
+                Status = STATUS_SUCCESS;
+            }
             if (!NT_SUCCESS(Status))
             {
                 if (Status == STATUS_OBJECT_NAME_NOT_FOUND)

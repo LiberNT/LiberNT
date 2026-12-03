@@ -979,11 +979,33 @@ bool Native12SwapChain::ForeignAdapter()
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
     lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
     if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
+    D3DKMT_ADAPTERTYPE display_type = {};
+    D3DKMT_QUERYADAPTERINFO query = {};
+    query.hAdapter = open.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &display_type;
+    query.PrivateDriverDataSize = sizeof(display_type);
+    bool display_renders = D3DKMTQueryAdapterInfo(&query) >= 0 && display_type.RenderSupported != 0;
     D3DKMT_CLOSEADAPTER close = {};
     close.hAdapter = open.hAdapter;
     D3DKMTCloseAdapter(&close);
-    foreign = open.AdapterLuid.LowPart != adapter_desc.AdapterLuid.LowPart
-            || open.AdapterLuid.HighPart != adapter_desc.AdapterLuid.HighPart;
+    if (open.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
+            && open.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart)
+        return false;
+    if (!display_renders && factory)
+    {
+        IDXGIAdapter *first_adapter = NULL;
+        DXGI_ADAPTER_DESC first_desc = {};
+        if (SUCCEEDED(factory->EnumAdapters(0, &first_adapter)))
+        {
+            bool same = SUCCEEDED(first_adapter->GetDesc(&first_desc))
+                    && first_desc.AdapterLuid.LowPart == adapter_desc.AdapterLuid.LowPart
+                    && first_desc.AdapterLuid.HighPart == adapter_desc.AdapterLuid.HighPart;
+            first_adapter->Release();
+            if (same) return false;
+        }
+    }
+    foreign = true;
     return foreign;
 }
 

@@ -42,8 +42,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","ImagePath",0x00020000,"sys
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Start",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Type",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","Tag",0x00010001,0x00000004
-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","OpenGLVersion",0x00010001,2
@@ -54,8 +54,8 @@ HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverName",0x000100
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender","VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Video","Service",0x00000000,"BasicRender"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","Device Description",0x00000000,"LiberNT Basic Render Driver"
-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
-HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\BasicRender\Device0","OpenGLVersion",0x00010001,2
@@ -75,8 +75,8 @@ HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","Driver",0x00000000,"
 HKLM,"SYSTEM\CurrentControlSet\Enum\ROOT\BASICRENDER\0000","ConfigFlags",0x00010001,0x00000000
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","Device Description",0x00000000,"LiberNT Basic Render Driver"
-HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
-HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverName",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","UserModeDriverNameWow",0x00010000,"softgpuum.dll","softgpud3d.dll","softgpud3d.dll","softgpud3d12.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLDriverNameWow",0x00000000,"mesa_gallium.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E97D-E325-11CE-BFC1-08002BE10318}\BasicRender","OpenGLVersion",0x00010001,2

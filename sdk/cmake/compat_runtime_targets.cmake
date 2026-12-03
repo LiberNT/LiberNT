@@ -54,6 +54,7 @@ set(COMPAT_RUNTIME_MODULES
     d3d10core
     d3d11
     d3d12
+    d3d12vk
     d3d8
     d3d9
     d2d1

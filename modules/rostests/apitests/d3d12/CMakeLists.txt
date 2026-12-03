@@ -33,6 +33,7 @@ list(APPEND SOURCE
     swapchain.cpp
     swapformat.cpp
     swizzle.cpp
+    tier_dispatch.cpp
     topology.cpp
     uav.cpp
     util.cpp

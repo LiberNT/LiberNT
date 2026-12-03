@@ -2254,6 +2254,173 @@ HRESULT NativeDevice::InitializeDefaultStates()
             default_sampler, runtime_sampler, functions.pfnCalcPrivateSamplerSize, functions.pfnCreateSampler);
 }
 
+static bool d3d11_umd_is_bridge_or_software(const WCHAR *path)
+{
+    const WCHAR *base = path;
+    if (!path || !path[0])
+        return true;
+    for (const WCHAR *p = path; *p; ++p)
+    {
+        if (*p == L'\\' || *p == L'/')
+            base = p + 1;
+    }
+    return !_wcsicmp(base, L"d3d12vk.dll")
+            || !_wcsicmp(base, L"softgpud3d12.dll")
+            || !_wcsicmp(base, L"d3d10warp.dll");
+}
+
+static bool d3d11_vk_manifest_is_bridge_or_software(const WCHAR *path)
+{
+    const WCHAR *base = path;
+    if (!path || !path[0])
+        return true;
+    for (const WCHAR *p = path; *p; ++p)
+    {
+        if (*p == L'\\' || *p == L'/')
+            base = p + 1;
+    }
+    return !_wcsicmp(base, L"lvp_icd.json")
+            || !_wcsicmp(base, L"dzn_icd.json");
+}
+
+static bool d3d11_adapter_has_native_dx12_umd(D3DKMT_HANDLE km_adapter)
+{
+    D3DKMT_UMDFILENAMEINFO name = {};
+    D3DKMT_QUERYADAPTERINFO query = {};
+    name.Version = KMTUMDVERSION_DX12;
+    query.hAdapter = km_adapter;
+    query.Type = KMTQAITYPE_UMDRIVERNAME;
+    query.pPrivateDriverData = &name;
+    query.PrivateDriverDataSize = sizeof(name);
+    if (D3DKMTQueryAdapterInfo(&query) < 0)
+        return false;
+    name.UmdFileName[MAX_PATH - 1] = 0;
+    return !d3d11_umd_is_bridge_or_software(name.UmdFileName);
+}
+
+static bool d3d11_adapter_has_native_vulkan_icd(D3DKMT_HANDLE km_adapter)
+{
+    const WCHAR *value_name = L"VulkanDriverName";
+    BOOL wow64 = FALSE;
+    if (sizeof(void *) == sizeof(ULONG) && IsWow64Process(GetCurrentProcess(), &wow64) && wow64)
+        value_name = L"VulkanDriverNameWow";
+
+    static const UINT value_types[] = { REG_MULTI_SZ, REG_SZ };
+    for (UINT ti = 0; ti < ARRAY_SIZE(value_types); ++ti)
+    {
+        SIZE_T buf_size = sizeof(D3DDDI_QUERYREGISTRY_INFO) + 1024 * sizeof(WCHAR);
+        D3DDDI_QUERYREGISTRY_INFO *info = static_cast<D3DDDI_QUERYREGISTRY_INFO *>(
+                HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, buf_size));
+        if (!info)
+            return false;
+
+        info->QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
+        info->ValueType = value_types[ti];
+        wcsncpy(info->ValueName, value_name, ARRAY_SIZE(info->ValueName) - 1);
+
+        D3DKMT_QUERYADAPTERINFO query = {};
+        query.hAdapter = km_adapter;
+        query.Type = KMTQAITYPE_QUERYREGISTRY;
+        query.pPrivateDriverData = info;
+        query.PrivateDriverDataSize = static_cast<UINT>(buf_size);
+
+        bool found = false;
+        if (D3DKMTQueryAdapterInfo(&query) >= 0 &&
+                info->Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS &&
+                info->OutputValueSize >= sizeof(WCHAR))
+        {
+            SIZE_T max_chars = (buf_size - FIELD_OFFSET(D3DDDI_QUERYREGISTRY_INFO, OutputString)) / sizeof(WCHAR);
+            SIZE_T chars = info->OutputValueSize / sizeof(WCHAR);
+            if (chars >= max_chars)
+                chars = max_chars ? max_chars - 1 : 0;
+            info->OutputString[chars] = 0;
+            for (const WCHAR *p = info->OutputString; *p; p += wcslen(p) + 1)
+            {
+                if (!d3d11_vk_manifest_is_bridge_or_software(p))
+                {
+                    found = true;
+                    break;
+                }
+                if (value_types[ti] == REG_SZ)
+                    break;
+            }
+        }
+        HeapFree(GetProcessHeap(), 0, info);
+        if (found)
+            return true;
+    }
+    return false;
+}
+
+static HMODULE d3d11_load_umd_module(const WCHAR *path, PFND3D10DDI_OPENADAPTER *open_out)
+{
+    DWORD load_flags = 0;
+    if ((path[0] == L'\\' && path[1] == L'\\')
+            || (path[0] && path[1] == L':' && path[2] == L'\\'))
+        load_flags = LOAD_WITH_ALTERED_SEARCH_PATH;
+    HMODULE mod = LoadLibraryExW(path, NULL, load_flags);
+    if (!mod)
+        return NULL;
+    PFND3D10DDI_OPENADAPTER fn = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(
+            GetProcAddress(mod, "OpenAdapter10_2"));
+    if (!fn)
+    {
+        FreeLibrary(mod);
+        return NULL;
+    }
+    *open_out = fn;
+    return mod;
+}
+
+static HRESULT d3d11_native_open_umd(D3DKMT_HANDLE km_adapter, bool software_render,
+        HMODULE *umd_out, PFND3D10DDI_OPENADAPTER *open_out,
+        WCHAR umd_name_out[MAX_PATH])
+{
+    D3DKMT_UMDFILENAMEINFO name = {};
+    name.Version = KMTUMDVERSION_DX11;
+    D3DKMT_QUERYADAPTERINFO query = {};
+    query.hAdapter = km_adapter;
+    query.Type = KMTQAITYPE_UMDRIVERNAME;
+    query.pPrivateDriverData = &name;
+    query.PrivateDriverDataSize = sizeof(name);
+    if (D3DKMTQueryAdapterInfo(&query) >= 0 && name.UmdFileName[0])
+    {
+        name.UmdFileName[MAX_PATH - 1] = 0;
+        *umd_out = d3d11_load_umd_module(name.UmdFileName, open_out);
+        if (*umd_out)
+        {
+            wcsncpy(umd_name_out, name.UmdFileName, MAX_PATH - 1);
+            umd_name_out[MAX_PATH - 1] = 0;
+            return S_OK;
+        }
+    }
+
+    if (software_render)
+        return DXGI_ERROR_UNSUPPORTED;
+
+    if (d3d11_adapter_has_native_dx12_umd(km_adapter))
+    {
+        *umd_out = d3d11_load_umd_module(L"d3d10d3d12.dll", open_out);
+        if (*umd_out)
+        {
+            wcscpy(umd_name_out, L"d3d10d3d12.dll");
+            return S_OK;
+        }
+    }
+
+    if (d3d11_adapter_has_native_vulkan_icd(km_adapter))
+    {
+        *umd_out = d3d11_load_umd_module(L"d3d10zink.dll", open_out);
+        if (*umd_out)
+        {
+            wcscpy(umd_name_out, L"d3d10zink.dll");
+            return S_OK;
+        }
+    }
+
+    return DXGI_ERROR_UNSUPPORTED;
+}
+
 HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_flags,
         const D3D_FEATURE_LEVEL *levels, UINT count)
 {
@@ -2293,23 +2460,10 @@ HRESULT NativeDevice::Initialize(IDXGIAdapter *selected_adapter, UINT creation_f
     open.AdapterLuid = adapter_luid;
     if (FAILED(hr = StatusToHresult(D3DKMTOpenAdapterFromLuid(&open)))) return hr;
     km_adapter = open.hAdapter;
+    PFND3D10DDI_OPENADAPTER open_adapter = NULL;
     D3DKMT_UMDFILENAMEINFO name = {};
-    name.Version = KMTUMDVERSION_DX11;
-    D3DKMT_QUERYADAPTERINFO query = {};
-    query.hAdapter = km_adapter;
-    query.Type = KMTQAITYPE_UMDRIVERNAME;
-    query.pPrivateDriverData = &name;
-    query.PrivateDriverDataSize = sizeof(name);
-    if (D3DKMTQueryAdapterInfo(&query) < 0 || !name.UmdFileName[0]) return DXGI_ERROR_UNSUPPORTED;
-    name.UmdFileName[MAX_PATH - 1] = 0;
-    DWORD load_flags = 0;
-    if ((name.UmdFileName[0] == '\\' && name.UmdFileName[1] == '\\')
-            || (name.UmdFileName[0] && name.UmdFileName[1] == ':' && name.UmdFileName[2] == '\\'))
-        load_flags = LOAD_WITH_ALTERED_SEARCH_PATH;
-    umd = LoadLibraryExW(name.UmdFileName, NULL, load_flags);
-    if (!umd) return DXGI_ERROR_UNSUPPORTED;
-    PFND3D10DDI_OPENADAPTER open_adapter = reinterpret_cast<PFND3D10DDI_OPENADAPTER>(GetProcAddress(umd, "OpenAdapter10_2"));
-    if (!open_adapter) return DXGI_ERROR_UNSUPPORTED;
+    if (FAILED(hr = d3d11_native_open_umd(km_adapter, software_render, &umd, &open_adapter, name.UmdFileName)))
+        return hr;
     adapter_callbacks.pfnQueryAdapterInfoCb = NativeQueryAdapter;
     adapter_callbacks.pfnQueryAdapterInfoCb2 = NativeQueryAdapter2;
     D3D10DDIARG_OPENADAPTER args = {};
