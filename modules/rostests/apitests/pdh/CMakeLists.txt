@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CounterSamples.c
+    Defaults.c
     FormatFromRawValue.c
     ParsePath.c
     ProcessorFrequency.c

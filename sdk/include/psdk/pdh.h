@@ -917,6 +917,11 @@ PDH_STATUS WINAPI PdhParseCounterPathW(LPCWSTR szFullPathBuffer, PPDH_COUNTER_PA
 PDH_STATUS WINAPI PdhParseInstanceNameA(LPCSTR szInstanceString, LPSTR szInstanceName, LPDWORD pcchInstanceNameLength, LPSTR szParentName, LPDWORD pcchParentNameLength, LPDWORD lpIndex);
 PDH_STATUS WINAPI PdhParseInstanceNameW(LPCWSTR szInstanceString, LPWSTR szInstanceName, LPDWORD pcchInstanceNameLength, LPWSTR szParentName, LPDWORD pcchParentNameLength, LPDWORD lpIndex);
 
+BOOL WINAPI PdhIsRealTimeQuery(PDH_HQUERY hQuery);
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectA(LPCSTR szDataSource, LPCSTR szMachineName, LPSTR szDefaultObjectName, LPDWORD pcchBufferSize);
+PDH_STATUS WINAPI PdhGetDefaultPerfObjectW(LPCWSTR szDataSource, LPCWSTR szMachineName, LPWSTR szDefaultObjectName, LPDWORD pcchBufferSize);
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterA(LPCSTR szDataSource, LPCSTR szMachineName, LPCSTR szObjectName, LPSTR szDefaultCounterName, LPDWORD pcchBufferSize);
+PDH_STATUS WINAPI PdhGetDefaultPerfCounterW(LPCWSTR szDataSource, LPCWSTR szMachineName, LPCWSTR szObjectName, LPWSTR szDefaultCounterName, LPDWORD pcchBufferSize);
 /* TODO: LiberNT does not implement the functions below yet */
 PDH_STATUS WINAPI PdhBrowseCountersA(PPDH_BROWSE_DLG_CONFIG_A pBrowseDlgData);
 PDH_STATUS WINAPI PdhBrowseCountersHA(PPDH_BROWSE_DLG_CONFIG_HA pBrowseDlgData);
@@ -940,17 +945,12 @@ PDH_STATUS WINAPI PdhFormatFromRawValue(DWORD dwCounterType, DWORD dwFormat, LON
 PDH_STATUS WINAPI PdhGetDataSourceTimeRangeA(LPCSTR szDataSource, LPDWORD pdwNumEntries, PPDH_TIME_INFO pInfo, LPDWORD pdwBufferSize);
 PDH_STATUS WINAPI PdhGetDataSourceTimeRangeH(PDH_HLOG hDataSource, LPDWORD pdwNumEntries, PPDH_TIME_INFO pInfo, LPDWORD pdwBufferSize);
 PDH_STATUS WINAPI PdhGetDataSourceTimeRangeW(LPCWSTR szDataSource, LPDWORD pdwNumEntries, PPDH_TIME_INFO pInfo, LPDWORD pdwBufferSize);
-PDH_STATUS WINAPI PdhGetDefaultPerfCounterA(LPCSTR szDataSource, LPCSTR szMachineName, LPCSTR szObjectName, LPSTR szDefaultCounterName, LPDWORD pcchBufferSize);
 PDH_STATUS WINAPI PdhGetDefaultPerfCounterHA(PDH_HLOG hDataSource, LPCSTR szMachineName, LPCSTR szObjectName, LPSTR szDefaultCounterName, LPDWORD pcchBufferSize);
 PDH_STATUS WINAPI PdhGetDefaultPerfCounterHW(PDH_HLOG hDataSource, LPCWSTR szMachineName, LPCWSTR szObjectName, LPWSTR szDefaultCounterName, LPDWORD pcchBufferSize);
-PDH_STATUS WINAPI PdhGetDefaultPerfCounterW(LPCWSTR szDataSource, LPCWSTR szMachineName, LPCWSTR szObjectName, LPWSTR szDefaultCounterName, LPDWORD pcchBufferSize);
-PDH_STATUS WINAPI PdhGetDefaultPerfObjectA(LPCSTR szDataSource, LPCSTR szMachineName, LPSTR szDefaultObjectName, LPDWORD pcchBufferSize);
 PDH_STATUS WINAPI PdhGetDefaultPerfObjectHA(PDH_HLOG hDataSource, LPCSTR szMachineName, LPSTR szDefaultObjectName, LPDWORD pcchBufferSize);
 PDH_STATUS WINAPI PdhGetDefaultPerfObjectHW(PDH_HLOG hDataSource, LPCWSTR szMachineName, LPWSTR szDefaultObjectName, LPDWORD pcchBufferSize);
-PDH_STATUS WINAPI PdhGetDefaultPerfObjectW(LPCWSTR szDataSource, LPCWSTR szMachineName, LPWSTR szDefaultObjectName, LPDWORD pcchBufferSize);
 PDH_STATUS WINAPI PdhGetLogFileSize(PDH_HLOG hLog, LONGLONG *llSize);
 PDH_STATUS WINAPI PdhGetLogSetGUID(PDH_HLOG hLog, GUID *pGuid, int *pRunId);
-BOOL WINAPI PdhIsRealTimeQuery(PDH_HQUERY hQuery);
 PDH_STATUS WINAPI PdhOpenLogA(LPCSTR szLogFileName, DWORD dwAccessFlags, LPDWORD lpdwLogType, PDH_HQUERY hQuery, DWORD dwMaxSize, LPCSTR szUserCaption, PDH_HLOG *phLog);
 PDH_STATUS WINAPI PdhOpenLogW(LPCWSTR szLogFileName, DWORD dwAccessFlags, LPDWORD lpdwLogType, PDH_HQUERY hQuery, DWORD dwMaxSize, LPCWSTR szUserCaption, PDH_HLOG *phLog);
 PDH_STATUS WINAPI PdhOpenQueryH(PDH_HLOG hDataSource, DWORD_PTR dwUserData, PDH_HQUERY *phQuery);
