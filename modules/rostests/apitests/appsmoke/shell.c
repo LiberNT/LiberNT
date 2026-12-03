@@ -12,6 +12,7 @@
 #include <ole2.h>
 #include <winioctl.h>
 #include <shlobj.h>
+#include <shlguid.h>
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <commdlg.h>
@@ -839,11 +840,25 @@ static HWND OpenPasteFolder(const WCHAR *Path)
     return WaitWindow(&Search, NULL, 5000);
 }
 
-static HRESULT PutPasteClipboard(HWND Owner, const WCHAR *Path)
+static HRESULT GetShellFileData(HWND Owner, const WCHAR *Path, IDataObject **Data)
 {
     PIDLIST_ABSOLUTE Pidl = NULL;
     PCUITEMID_CHILD Child;
     IShellFolder *Parent = NULL;
+    HRESULT Hr;
+
+    Hr = SHParseDisplayName(Path, NULL, &Pidl, 0, NULL);
+    if (SUCCEEDED(Hr))
+        Hr = SHBindToParent(Pidl, &IID_IShellFolder, (void **)&Parent, &Child);
+    if (SUCCEEDED(Hr))
+        Hr = IShellFolder_GetUIObjectOf(Parent, Owner, 1, &Child, &IID_IDataObject, NULL, (void **)Data);
+    if (Parent) IShellFolder_Release(Parent);
+    ILFree(Pidl);
+    return Hr;
+}
+
+static HRESULT PutPasteClipboard(HWND Owner, const WCHAR *Path)
+{
     IDataObject *Data = NULL;
     UINT Formats[] = {CF_HDROP, RegisterClipboardFormat(CFSTR_SHELLIDLIST),
                       RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT)};
@@ -853,11 +868,7 @@ static HRESULT PutPasteClipboard(HWND Owner, const WCHAR *Path)
     HRESULT Hr;
     UINT Index;
 
-    Hr = SHParseDisplayName(Path, NULL, &Pidl, 0, NULL);
-    if (SUCCEEDED(Hr))
-        Hr = SHBindToParent(Pidl, &IID_IShellFolder, (void **)&Parent, &Child);
-    if (SUCCEEDED(Hr))
-        Hr = IShellFolder_GetUIObjectOf(Parent, Owner, 1, &Child, &IID_IDataObject, NULL, (void **)&Data);
+    Hr = GetShellFileData(Owner, Path, &Data);
     for (Index = 0; SUCCEEDED(Hr) && Index < 2; Index++)
     {
         STGMEDIUM Medium;
@@ -871,8 +882,6 @@ static HRESULT PutPasteClipboard(HWND Owner, const WCHAR *Path)
         }
     }
     if (Data) IDataObject_Release(Data);
-    if (Parent) IShellFolder_Release(Parent);
-    ILFree(Pidl);
     if (FAILED(Hr)) goto done;
 
     Handles[2] = GlobalAlloc(GMEM_MOVEABLE, sizeof(*Effect));
@@ -1340,7 +1349,7 @@ static BOOL CaptureDragArea(POINT Point, DWORD *Pixels)
         if (Bitmap)
         {
             OldBitmap = SelectObject(Memory, Bitmap);
-            Captured = BitBlt(Memory, 0, 0, DRAG_CAPTURE_WIDTH, DRAG_CAPTURE_HEIGHT,
+            Captured = OldBitmap && BitBlt(Memory, 0, 0, DRAG_CAPTURE_WIDTH, DRAG_CAPTURE_HEIGHT,
                               Screen, Point.x - DRAG_CAPTURE_WIDTH / 2,
                               Point.y - DRAG_CAPTURE_HEIGHT / 2, SRCCOPY | CAPTUREBLT);
             if (Captured)
@@ -1348,13 +1357,149 @@ static BOOL CaptureDragArea(POINT Point, DWORD *Pixels)
                 GdiFlush();
                 memcpy(Pixels, Bits, sizeof(*Pixels) * DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT);
             }
-            SelectObject(Memory, OldBitmap);
+            if (OldBitmap)
+                SelectObject(Memory, OldBitmap);
             DeleteObject(Bitmap);
         }
         DeleteDC(Memory);
     }
     ReleaseDC(NULL, Screen);
     return Captured;
+}
+
+static BOOL CheckDragPixels(POINT Origin, DWORD *Pixels, BOOL Visible, const char *Phase)
+{
+    static const POINT Samples[] = {{20,20}, {32,32}, {5,5}, {58,51}};
+    const COLORREF Background = RGB(29,91,157);
+    POINT Center = {Origin.x + DRAG_CAPTURE_WIDTH / 2, Origin.y + DRAG_CAPTURE_HEIGHT / 2};
+    COLORREF Colors[ARRAYSIZE(Samples)] = {0};
+    DWORD Started = GetTickCount();
+    BOOL Captured, Foreground = FALSE, Clear = FALSE;
+
+    do
+    {
+        AppSmokePumpMessages();
+        Captured = CaptureDragArea(Center, Pixels);
+        if (Captured)
+        {
+            for (UINT i = 0; i < ARRAYSIZE(Samples); ++i)
+            {
+                DWORD Pixel = Pixels[Samples[i].y * DRAG_CAPTURE_WIDTH + Samples[i].x];
+                Colors[i] = RGB((Pixel >> 16) & 255, (Pixel >> 8) & 255, Pixel & 255);
+            }
+            /* The shell may blend the red foreground into the blue background. */
+            Foreground = Visible ? GetRValue(Colors[0]) > GetBValue(Colors[0]) + 20 &&
+                                   GetRValue(Colors[0]) >= GetRValue(Background) + 60 :
+                                   Colors[0] == Background;
+            Clear = Colors[1] == Background && Colors[2] == Background && Colors[3] == Background;
+            if (Foreground && Clear)
+                break;
+        }
+        Sleep(25);
+    } while (GetTickCount() - Started < 1500);
+    ok(Captured && Foreground, "%s: foreground %#lx, expected %s\n", Phase, Colors[0],
+       Visible ? "red drag image" : "restored background");
+    ok(Captured && Clear, "%s: hole %#lx, corners %#lx and %#lx, expected %#lx\n",
+       Phase, Colors[1], Colors[2], Colors[3], Background);
+    return Captured && Foreground && Clear;
+}
+
+START_TEST(shell_drag_pixels)
+{
+    enum { Side = 64 };
+    WNDCLASSW Class = {0};
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), Side, -Side, 1, 32, BI_RGB}};
+    SHDRAGIMAGE Image = {{Side, Side}, {0, 0}, NULL, RGB(255,0,255)};
+    HWND Window = NULL;
+    ATOM Atom = 0;
+    IDragSourceHelper *Source = NULL;
+    IDropTargetHelper *Target = NULL;
+    IDataObject *Data = NULL;
+    DWORD *Pixels = NULL, *Bits;
+    WCHAR Path[MAX_PATH];
+    POINT Origin = {36,36}, Moved;
+    BOOL Entered = FALSE;
+    HRESULT Hr;
+
+    if (!winetest_interactive)
+    {
+        skip("Drag pixel sampling needs an interactive desktop\n");
+        return;
+    }
+    Hr = OleInitialize(NULL);
+    ok(SUCCEEDED(Hr), "OleInitialize returned %#lx\n", Hr);
+    if (FAILED(Hr)) return;
+
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"AppSmokeDragBackground";
+    Class.hbrBackground = CreateSolidBrush(RGB(29,91,157));
+    if (Class.hbrBackground)
+        Atom = RegisterClassW(&Class);
+    if (Atom)
+        Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, Class.lpszClassName, NULL,
+                                 WS_POPUP | WS_VISIBLE, 60, 60, 260, 200, NULL, NULL, Class.hInstance, NULL);
+    Pixels = HeapAlloc(GetProcessHeap(), 0, DRAG_CAPTURE_WIDTH * DRAG_CAPTURE_HEIGHT * sizeof(*Pixels));
+    ok(Window && Pixels, "Could not create drag background or capture buffer\n");
+    if (!Window || !Pixels) goto done;
+    UpdateWindow(Window);
+    BOOL Located = ClientToScreen(Window, &Origin);
+    ok(Located, "Could not locate drag background\n");
+    if (!Located || !CheckDragPixels(Origin, Pixels, FALSE, "Before drag")) goto done;
+
+    DWORD Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    Hr = Length && Length < ARRAYSIZE(Path) ? GetShellFileData(Window, Path, &Data) : E_FAIL;
+    if (SUCCEEDED(Hr))
+        Hr = CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDragSourceHelper, (void **)&Source);
+    if (SUCCEEDED(Hr))
+        Hr = CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDropTargetHelper, (void **)&Target);
+    ok(SUCCEEDED(Hr), "Could not create shell drag helpers or file data object, hr %#lx\n", Hr);
+    if (FAILED(Hr)) goto done;
+    Image.hbmpDragImage = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Image.hbmpDragImage != NULL, "Could not create drag bitmap\n");
+    if (!Image.hbmpDragImage) goto done;
+    for (int y = 0; y < Side; ++y)
+        for (int x = 0; x < Side; ++x)
+        {
+            BOOL Box = x >= 14 && y >= 12 && x < 50 && y < 50;
+            BOOL Hole = x >= 26 && y >= 25 && x < 38 && y < 39;
+            Bits[y * Side + x] = Box && !Hole ? 0xffe23427 : 0x00ff00ff;
+        }
+    Hr = IDragSourceHelper_InitializeFromBitmap(Source, &Image, Data);
+    ok(SUCCEEDED(Hr), "InitializeFromBitmap returned %#lx\n", Hr);
+    if (FAILED(Hr)) goto done;
+    Image.hbmpDragImage = NULL;
+
+    Moved = Origin;
+    Moved.x += Side + 8;
+    for (UINT Pass = 0; Pass < 2; ++Pass)
+    {
+        Hr = IDropTargetHelper_DragEnter(Target, Window, Data, &Origin, DROPEFFECT_COPY);
+        ok(SUCCEEDED(Hr), "DragEnter returned %#lx\n", Hr);
+        if (FAILED(Hr)) break;
+        Entered = TRUE;
+        CheckDragPixels(Origin, Pixels, TRUE, "After DragEnter");
+        Hr = IDropTargetHelper_DragOver(Target, &Moved, DROPEFFECT_COPY);
+        ok(SUCCEEDED(Hr), "DragOver returned %#lx\n", Hr);
+        CheckDragPixels(Origin, Pixels, FALSE, "Previous drag position");
+        CheckDragPixels(Moved, Pixels, TRUE, Pass ? "Before Drop" : "Before DragLeave");
+        Hr = Pass ? IDropTargetHelper_Drop(Target, Data, &Moved, DROPEFFECT_COPY) : IDropTargetHelper_DragLeave(Target);
+        ok(SUCCEEDED(Hr), "%s returned %#lx\n", Pass ? "Drop" : "DragLeave", Hr);
+        if (FAILED(Hr)) break;
+        Entered = FALSE;
+        CheckDragPixels(Moved, Pixels, FALSE, Pass ? "After Drop" : "After DragLeave");
+    }
+done:
+    if (Entered) IDropTargetHelper_DragLeave(Target);
+    if (Image.hbmpDragImage) DeleteObject(Image.hbmpDragImage);
+    if (Target) IDropTargetHelper_Release(Target);
+    if (Source) IDragSourceHelper_Release(Source);
+    if (Data) IDataObject_Release(Data);
+    if (Pixels) HeapFree(GetProcessHeap(), 0, Pixels);
+    if (Window) DestroyWindow(Window);
+    if (Atom) UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    else if (Class.hbrBackground) DeleteObject(Class.hbrBackground);
+    OleUninitialize();
 }
 
 static BOOL FindSelectedDragItem(HWND Window, POINT Corner, POINT Focus, POINT *Point, DWORD *Pixels)
@@ -1527,9 +1672,11 @@ START_TEST(shell_drag_preview)
     }
 
     File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Could not create the drag source: %lu\n", GetLastError());
     if (File == INVALID_HANDLE_VALUE)
         goto done;
     Sent = WriteFile(File, Payload, sizeof(Payload) - 1, &Written, NULL) && Written == sizeof(Payload) - 1;
+    ok(Sent, "Could not write the drag payload\n");
     CloseHandle(File);
     if (!Sent)
         goto done;
@@ -1607,12 +1754,17 @@ START_TEST(shell_drag_preview)
     if (!Sent || LeftDown || GetFileAttributesW(Copy) != INVALID_FILE_ATTRIBUTES)
         goto done;
 
-    if (!ActivatePasteWindow(SourceWindow) || !SetCursorPos(Start.x, Start.y))
+    Sent = ActivatePasteWindow(SourceWindow) && SetCursorPos(Start.x, Start.y);
+    ok(Sent, "Could not start the second drag in the source window\n");
+    if (!Sent)
         goto done;
     LeftDown = DragMouse(MOUSEEVENTF_LEFTDOWN);
     Sent = LeftDown && MoveDragPointer(Start, End);
     if (Sent)
+    {
         ControlDown = DragControl(0);
+        Sent = ControlDown;
+    }
     Sleep(300);
     if (LeftDown)
         LeftDown = !DragMouse(MOUSEEVENTF_LEFTUP);
