@@ -385,7 +385,13 @@ private:
     LVTILEVIEWINFO             m_BeforeContentLayout = {};
     bool                       m_HasExplorerTileColumns = false;
     INT                        m_ExplorerTileTypeColumn = -1;
-    INT                        m_ExplorerTileSizeColumn = -1;
+    struct CONTENT_COLUMN
+    {
+        INT index;
+        WCHAR label[64];
+    };
+    enum { ContentDate, ContentSize, ContentColumnCount };
+    CONTENT_COLUMN             m_ContentColumns[ContentColumnCount] = {};
     bool                      m_ExplorerMaterialActive;
     COLORREF                  m_ExplorerMaterialBack;
     INT                       m_ExplorerMaterialOpacity;
@@ -975,7 +981,7 @@ void CDefView::UpdateExplorerTileLineCount()
 
     LVTILEVIEWINFO settings = {sizeof(settings), LVTVIM_COLUMNS};
     settings.cLines = m_FolderSettings.ViewMode == FVM_TILE ?
-                     (m_ExplorerTileTypeColumn > 0) + (m_ExplorerTileSizeColumn > 0) : 1;
+                     (m_ExplorerTileTypeColumn > 0) + (m_ContentColumns[ContentSize].index > 0) : 1;
     m_ListView.SendMessage(LVM_SETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&settings));
 }
 
@@ -986,35 +992,40 @@ void CDefView::DrawContentDetails(const NMLVCUSTOMDRAW &draw)
         !layout.rcLabelMargin.right)
         return;
 
-    auto pidl = reinterpret_cast<PCUITEMID_CHILD>(draw.nmcd.lItemlParam);
+    if ((!m_ContentColumns[ContentDate].label[0] && !m_ContentColumns[ContentSize].label[0]) ||
+        !draw.nmcd.lItemlParam || m_ListView.GetItemData(draw.nmcd.dwItemSpec) != (DWORD_PTR)draw.nmcd.lItemlParam)
+        return;
+
+    CComHeapPtr<ITEMIDLIST> pidl(ILClone(reinterpret_cast<PCUITEMID_CHILD>(draw.nmcd.lItemlParam)));
     if (!pidl)
         return;
 
-    const PROPERTYKEY *const keys[] = {&PKEY_DateModified, &PKEY_Size};
     const RECT &row = draw.nmcd.rc;
     RECT display = {max(row.left, row.right - layout.rcLabelMargin.right), row.top + 2, row.right - 4, row.bottom};
-    const int lineHeight = max(1, (row.bottom - display.top) / static_cast<int>(_countof(keys)));
+    const int lineHeight = max(1, (row.bottom - display.top) / static_cast<int>(_countof(m_ContentColumns)));
     const int oldMode = SetBkMode(draw.nmcd.hdc, TRANSPARENT);
-    for (const PROPERTYKEY *key : keys)
+    for (UINT i = 0; i < _countof(m_ContentColumns); ++i)
     {
-        int column;
-        SHELLDETAILS heading, details;
-        WCHAR label[64], value[128], text[200];
-        if (FAILED(FindListColumnByKey(*key, &column)) ||
-            FAILED(GetDetailsByListColumn(NULL, column, heading)) ||
-            FAILED(StrRetToBufW(&heading.str, NULL, label, _countof(label))) ||
-            FAILED(GetDetailsByListColumn(pidl, column, details)) ||
-            FAILED(StrRetToBufW(&details.str, pidl, value, _countof(value))) || !value[0])
+        const CONTENT_COLUMN column = m_ContentColumns[i];
+        if (!column.label[0])
             continue;
 
-        if (key == &PKEY_Size)
+        WCHAR value[128] = {}, text[200];
+        if (i == ContentSize && m_pSF2Parent)
         {
-            const SHCOLUMNID property = {key->fmtid, key->pid};
+            const SHCOLUMNID property = {PKEY_Size.fmtid, PKEY_Size.pid};
             CComVariant size;
             if (SUCCEEDED(m_pSF2Parent->GetDetailsEx(pidl, &property, &size)) && size.vt == VT_UI8)
                 StrFormatByteSizeW(size.ullVal, value, _countof(value));
         }
-        if (FAILED(StringCchPrintfW(text, _countof(text), L"%s: %s", label, value)))
+        if (!value[0])
+        {
+            SHELLDETAILS details;
+            if (FAILED(GetDetailsByListColumn(pidl, column.index, details)) ||
+                FAILED(StrRetToBufW(&details.str, pidl, value, _countof(value))) || !value[0])
+                continue;
+        }
+        if (FAILED(StringCchPrintfW(text, _countof(text), L"%s: %s", column.label, value)))
             continue;
 
         display.bottom = min(display.top + lineHeight, row.bottom);
@@ -2051,14 +2062,25 @@ void CDefView::ColumnListChanged()
     }
     m_ListToFolderColMap = cache;
 
-    m_HasExplorerTileColumns = !m_IsComputerFolder &&
-                              IsExplorerCabinetWindow(::GetAncestor(m_hWnd, GA_ROOT));
+    const bool cabinet = IsExplorerCabinetWindow(::GetAncestor(m_hWnd, GA_ROOT));
+    const PROPERTYKEY *const keys[] = {&PKEY_DateModified, &PKEY_Size};
+    for (UINT i = 0; i < _countof(keys); ++i)
+    {
+        CONTENT_COLUMN column = {-1};
+        if (cabinet && SUCCEEDED(FindListColumnByKey(*keys[i], &column.index)))
+        {
+            SHELLDETAILS heading;
+            if (SUCCEEDED(GetDetailsByListColumn(NULL, column.index, heading)))
+                StrRetToBufW(&heading.str, NULL, column.label, _countof(column.label));
+        }
+        m_ContentColumns[i] = column;
+    }
+
+    m_HasExplorerTileColumns = cabinet && !m_IsComputerFolder;
     if (m_HasExplorerTileColumns)
     {
         m_ExplorerTileTypeColumn = -1;
-        m_ExplorerTileSizeColumn = -1;
         FindListColumnByKey(PKEY_ItemTypeText, &m_ExplorerTileTypeColumn);
-        FindListColumnByKey(PKEY_Size, &m_ExplorerTileSizeColumn);
         UpdateExplorerTileLineCount();
     }
 
@@ -4135,7 +4157,7 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
                 lpdi->item.cColumns = 0;
                 if (m_HasExplorerTileColumns && m_FolderSettings.ViewMode == FVM_TILE)
                 {
-                    const INT columns[] = {m_ExplorerTileTypeColumn, m_ExplorerTileSizeColumn};
+                    const INT columns[] = {m_ExplorerTileTypeColumn, m_ContentColumns[ContentSize].index};
                     for (INT column : columns)
                     {
                         if (column > 0 && lpdi->item.cColumns < capacity)
@@ -4146,7 +4168,7 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             if (lpdi->item.mask & LVIF_TEXT)    /* text requested */
             {
                 if (m_HasExplorerTileColumns && m_FolderSettings.ViewMode == FVM_TILE &&
-                    lpdi->item.iSubItem == m_ExplorerTileSizeColumn && lpnmh->code == LVN_GETDISPINFOW &&
+                    lpdi->item.iSubItem == m_ContentColumns[ContentSize].index && lpnmh->code == LVN_GETDISPINFOW &&
                     pidl && lpdi->item.pszText && lpdi->item.cchTextMax > 0)
                 {
                     const SHCOLUMNID property = {PKEY_Size.fmtid, PKEY_Size.pid};
