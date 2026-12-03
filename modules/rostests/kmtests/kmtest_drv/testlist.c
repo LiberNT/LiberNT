@@ -289,6 +289,7 @@ KMT_TESTFUNC Test_IoTimerKM;
 KMT_TESTFUNC Test_IoVolume;
 KMT_TESTFUNC Test_KdBootLog;
 KMT_TESTFUNC Test_KdBreakContinue;
+KMT_TESTFUNC Test_KdFreezeThaw;
 KMT_TESTFUNC Test_KdTimeSlipEvent;
 KMT_TESTFUNC Test_KdbSchedulerCommands;
 KMT_TESTFUNC Test_KdbDeviceCommands;
@@ -808,6 +809,7 @@ const KMT_TEST TestList[] =
     { "IoVolume",                           Test_IoVolume },
     { "KdBootLog",                          Test_KdBootLog },
     { "-KdBreakContinue",                   Test_KdBreakContinue },
+    { "KdFreezeThaw",                       Test_KdFreezeThaw },
     { "-KdTimeSlipEvent",                   Test_KdTimeSlipEvent },
     { "-KdbSchedulerCommands",              Test_KdbSchedulerCommands },
     { "-KdbSystemBreak",                    Test_KdbSystemBreak },

@@ -282,6 +282,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/ZwWriteFileAppend.c
     ntos_kd/KdBootLog.c
     ntos_kd/KdBreakContinue.c
+    ntos_kd/KdFreezeThaw.c
     ntos_kd/KdTimeSlipEvent.c
     ntos_kd/KdbCliCommands.c
     ntos_kd/KdbContextCommands.c
