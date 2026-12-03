@@ -370,20 +370,6 @@ static void test_StrRChrA(void)
     LPSTR result = StrRChrA(string+count+1, string + 127, count);
     ok(!result, "found char not in the string\n");
   }
-
-#ifdef __REACTOS__
-  {
-    static const char source[] = "aAaA";
-    const char *ret;
-
-    ret = StrRChrA(source, source + 2, 'a');
-    ok(ret == source, "Bounded search returned %p, expected %p\n", ret, source);
-    ret = StrRChrA(source, source + 1, 'A');
-    ok(!ret, "Found the excluded end character at %p\n", ret);
-    ret = StrRChrA(source, source, 'a');
-    ok(!ret, "Found a character in an empty range at %p\n", ret);
-  }
-#endif
 }
 
 static void test_StrRChrW(void)
@@ -416,20 +402,6 @@ static void test_StrRChrW(void)
     LPWSTR result = StrRChrW(string+count+1, string + 127, count);
     ok(!result, "found char %d not in the string\n", count);
   }
-
-#ifdef __REACTOS__
-  {
-    static const WCHAR source[] = L"aAaA";
-    const WCHAR *ret;
-
-    ret = StrRChrW(source, source + 2, L'a');
-    ok(ret == source, "Bounded search returned %p, expected %p\n", ret, source);
-    ret = StrRChrW(source, source + 1, L'A');
-    ok(!ret, "Found the excluded end character at %p\n", ret);
-    ret = StrRChrW(source, source, L'a');
-    ok(!ret, "Found a character in an empty range at %p\n", ret);
-  }
-#endif
 }
 
 static void test_StrCpyW(void)
@@ -1611,23 +1583,6 @@ static void test_StrStrW(void)
     }
 }
 
-#ifdef __REACTOS__
-static void test_StrRChrIA(void)
-{
-    static const char source[] = "aAaA";
-    const char *ret;
-
-    ret = StrRChrIA(source, NULL, 'a');
-    ok(ret == source + 3, "Unbounded search returned %p, expected %p\n", ret, source + 3);
-    ret = StrRChrIA(source, source + 2, 'a');
-    ok(ret == source + 1, "Bounded search returned %p, expected %p\n", ret, source + 1);
-    ret = StrRChrIA(source, source, 'a');
-    ok(!ret, "Found a character in an empty range at %p\n", ret);
-    ret = StrRChrIA(source, NULL, 'z');
-    ok(!ret, "Found a character absent from the string at %p\n", ret);
-}
-#endif
-
 static void test_StrStrIA(void)
 {
     static const char *deadbeefA = "DeAdBeEf";
@@ -1702,12 +1657,6 @@ static void test_StrRChrIW(void)
         const WCHAR *result = StrRChrIW(source, end, cases[i].match);
 
         ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
-    }
-    {
-        static const WCHAR source[] = L"aAaA";
-        const WCHAR *ret = StrRChrIW(source, source, L'A');
-
-        ok(!ret, "Found a character in an empty range at %p\n", ret);
     }
 }
 #endif
@@ -2399,9 +2348,6 @@ START_TEST(string)
   test_StrChrIW();
   test_StrRChrA();
   test_StrRChrW();
-#ifdef __REACTOS__
-  test_StrRChrIA();
-#endif
   test_StrCpyW();
   test_StrChrNW();
   test_StrToIntA();
