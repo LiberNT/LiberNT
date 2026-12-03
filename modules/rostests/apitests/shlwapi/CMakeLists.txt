@@ -41,6 +41,7 @@ add_rc_deps(testdata.rc ${CMAKE_CURRENT_BINARY_DIR}/shlwapi_resource_dll/shlwapi
 
 list(APPEND SOURCE
     UrlCanonicalizeA.c
+    UrlCanonicalizeW.c
     UrlEscapeW.c
     UrlGetPartA.c
     UrlGetPartW.c
