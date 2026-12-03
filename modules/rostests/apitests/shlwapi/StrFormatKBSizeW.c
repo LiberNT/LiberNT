@@ -4,6 +4,14 @@
 START_TEST(StrFormatKBSizeW)
 {
     static const LONGLONG sizes[] = {1024, 1048576};
+    WCHAR guard[32] = {L'!', L'!', L'!', 0};
+    const WCHAR *returned = StrFormatKBSizeW(1024, guard, 0);
+    ok_ptr(returned, guard);
+    ok(guard[0] == L'!', "Zero capacity touched the destination\n");
+    returned = StrFormatKBSizeW(1024, guard, MAXUINT);
+    ok_ptr(returned, guard);
+    ok(!guard[0] && guard[1] == L'!', "Invalid capacity did not write only the terminator\n");
+
     for (UINT i = 0; i < ARRAYSIZE(sizes); ++i)
     {
         WCHAR reference[32] = {0};

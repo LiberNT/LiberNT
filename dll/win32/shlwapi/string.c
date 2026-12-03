@@ -462,8 +462,11 @@ LPSTR WINAPI StrFormatKBSizeA(LONGLONG llBytes, LPSTR lpszDest, UINT cchMax)
 
   if (!lpszDest)
     return NULL;
-  if (!cchMax)
+  if ((int)cchMax <= 0)
+  {
+    if (cchMax) *lpszDest = 0;
     return lpszDest;
+  }
   if (!StrFormatKBSizeW(llBytes, wide, ARRAY_SIZE(wide)))
     return NULL;
 
@@ -487,8 +490,13 @@ LPWSTR WINAPI StrFormatKBSizeW(LONGLONG llBytes, LPWSTR lpszDest, UINT cchMax)
 
   TRACE("(0x%s,%p,%d)\n", wine_dbgstr_longlong(llBytes), lpszDest, cchMax);
 
-  if (!lpszDest || !cchMax)
+  if (!lpszDest)
     return NULL;
+  if ((int)cchMax <= 0)
+  {
+    if (cchMax) *lpszDest = 0;
+    return lpszDest;
+  }
   count = FormatInt(llKB, formatted, ARRAY_SIZE(formatted) - ARRAY_SIZE(suffix) + 1);
   if (!count)
     return NULL;
