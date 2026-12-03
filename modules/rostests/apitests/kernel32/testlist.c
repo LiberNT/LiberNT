@@ -28,6 +28,7 @@ extern void func_BackupReadWrite(void);
 extern void func_CalendarDateTime(void);
 extern void func_FatDateTimeConversion(void);
 extern void func_GregorianUtcConversion(void);
+extern void func_FileTimeSystemTimePrecision(void);
 extern void func_CallbackCallingConventions(void);
 extern void func_CallbackMayRunLong(void);
 extern void func_CheckElevationEnabled(void);
@@ -316,6 +317,7 @@ const struct test winetest_testlist[] =
     { "CalendarDateTime",            func_CalendarDateTime },
     { "FatDateTimeConversion",       func_FatDateTimeConversion },
     { "GregorianUtcConversion",     func_GregorianUtcConversion },
+    { "FileTimeSystemTimePrecision", func_FileTimeSystemTimePrecision },
     { "CallbackCallingConventions", func_CallbackCallingConventions },
     { "CallbackMayRunLong",          func_CallbackMayRunLong },
     { "CheckElevationEnabled",       func_CheckElevationEnabled },

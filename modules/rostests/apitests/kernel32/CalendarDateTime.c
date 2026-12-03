@@ -1034,6 +1034,50 @@ START_TEST(GregorianUtcConversion)
     ok(!FileTimeToSystemTime(&SignBit, &Output), "FILETIME 0x8000000000000000 was accepted\n");
 }
 
+START_TEST(FileTimeSystemTimePrecision)
+{
+    static const struct
+    {
+        DWORD Ticks;
+        WORD Second;
+        WORD Millisecond;
+    } Cases[] =
+    {
+        {       0, 0,   0},
+        {       1, 0,   0},
+        {    9999, 0,   0},
+        {   10000, 0,   1},
+        { 9999999, 0, 999},
+        {10000000, 1,   0},
+    };
+
+    for (UINT i = 0; i < ARRAY_SIZE(Cases); ++i)
+    {
+        const FILETIME Input = {Cases[i].Ticks, 0};
+        SYSTEMTIME Output;
+        FILETIME Rounded;
+        DWORD WholeMilliseconds = Cases[i].Ticks / 10000;
+        BOOL Ret = FileTimeToSystemTime(&Input, &Output);
+        ok(Ret, "case %u: FileTimeToSystemTime failed, error %lu\n", i, GetLastError());
+        if (!Ret)
+            continue;
+
+        ok(Output.wYear == 1601 && Output.wMonth == 1 && Output.wDay == 1 && Output.wDayOfWeek == 1 &&
+           Output.wHour == 0 && Output.wMinute == 0 && Output.wSecond == Cases[i].Second &&
+           Output.wMilliseconds == Cases[i].Millisecond,
+           "case %u: unexpected UTC output %u-%u-%u %u:%u:%u.%u (%u)\n", i,
+           (UINT)Output.wYear, (UINT)Output.wMonth, (UINT)Output.wDay,
+           (UINT)Output.wHour, (UINT)Output.wMinute, (UINT)Output.wSecond,
+           (UINT)Output.wMilliseconds, (UINT)Output.wDayOfWeek);
+
+        Ret = SystemTimeToFileTime(&Output, &Rounded);
+        ok(Ret, "case %u: SystemTimeToFileTime failed, error %lu\n", i, GetLastError());
+        if (Ret)
+            ok(Rounded.dwHighDateTime == 0 && Rounded.dwLowDateTime == WholeMilliseconds * 10000,
+               "case %u: round trip returned %08lx:%08lx\n", i, Rounded.dwHighDateTime, Rounded.dwLowDateTime);
+    }
+}
+
 START_TEST(FatDateTimeConversion)
 {
     static const struct
