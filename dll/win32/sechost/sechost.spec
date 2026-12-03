@@ -94,7 +94,7 @@
 @ stdcall EventAccessControl(ptr long ptr long long)
 @ stdcall EventAccessQuery(ptr ptr ptr)
 @ stdcall EventAccessRemove(ptr)
-@ stub FreeTransientObjectSecurityDescriptor
+@ stdcall FreeTransientObjectSecurityDescriptor(ptr)
 @ stub GetDefaultIdentityProvider
 @ stub GetIdentityProviderInfoByGUID
 @ stub GetIdentityProviderInfoByName
@@ -178,7 +178,7 @@
 @ stdcall QueryServiceStatus(long ptr) advapi32.QueryServiceStatus
 @ stdcall QueryServiceStatusEx(long long ptr long ptr) advapi32.QueryServiceStatusEx
 @ stdcall QueryTraceProcessingHandle(int64 long ptr long ptr long ptr) advapi32.QueryTraceProcessingHandle
-@ stub QueryTransientObjectSecurityDescriptor
+@ stdcall QueryTransientObjectSecurityDescriptor(long wstr ptr)
 @ stub QueryUserServiceName
 @ stub QueryUserServiceNameForContext
 @ stdcall RegisterServiceCtrlHandlerA(str ptr) advapi32.RegisterServiceCtrlHandlerA
