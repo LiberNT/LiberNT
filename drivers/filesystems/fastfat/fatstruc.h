@@ -101,13 +101,6 @@ typedef struct _FAT_DATA {
     BOOLEAN AsyncCloseActive:1;
 
     //
-    //  The following BOOLEAN says shutdown has started on FAT.  It
-    //  instructs FspClose to not keep the Vcb resources anymore.
-    //
-
-    BOOLEAN ShutdownStarted:1;
-
-    //
     //  The following flag tells us if we are going to generate LFNs
     //  for valid 8.3 names with extended characters.
     //
@@ -121,6 +114,8 @@ typedef struct _FAT_DATA {
 
     BOOLEAN HighAsync:1;
     BOOLEAN HighDelayed:1;
+
+    volatile LONG ShutdownStarted;
 
 
     //

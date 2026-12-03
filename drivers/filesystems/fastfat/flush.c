@@ -37,7 +37,7 @@ Abstract:
 #pragma alloc_text(PAGE, FatFsdFlushBuffers)
 #pragma alloc_text(PAGE, FatFlushDirentForFile)
 #pragma alloc_text(PAGE, FatFlushFatEntries)
-#pragma alloc_text(PAGE, FatHijackIrpAndFlushDevice)
+#pragma alloc_text(PAGE, FatFlushDevice)
 #endif
 
 //
@@ -185,6 +185,7 @@ Return Value:
     BOOLEAN _SEH2_VOLATILE VcbAcquired = FALSE;
     BOOLEAN _SEH2_VOLATILE FcbAcquired = FALSE;
     BOOLEAN FatFlushRequired = FALSE;
+    BOOLEAN _SEH2_VOLATILE ForwardFlush = TRUE;
 
     PAGED_CODE();
 
@@ -215,6 +216,11 @@ Return Value:
     }
 
     Status = STATUS_SUCCESS;
+
+#if (NTDDI_VERSION >= NTDDI_WIN8)
+    ForwardFlush = (IrpSp->MinorFunction != IRP_MN_FLUSH_DATA_ONLY &&
+                    IrpSp->MinorFunction != IRP_MN_FLUSH_NO_SYNC);
+#endif
 
     _SEH2_TRY {
 
@@ -330,7 +336,7 @@ Return Value:
 
                         LocalStatus = FatFlushFile( IrpContext, NextFcb, Flush );
 
-                        if (!NT_SUCCESS(LocalStatus)) {
+                        if (NT_SUCCESS(Status) && !NT_SUCCESS(LocalStatus)) {
 
                             Status = LocalStatus;
                         }
@@ -351,9 +357,12 @@ Return Value:
 
                 if (FatFlushRequired) {
 
-                    Status = FatFlushFat( IrpContext, Vcb );
-
-                    ClearFlag(Fcb->FcbState, FCB_STATE_FLUSH_FAT);
+                    NTSTATUS FatStatus = FatFlushFat( IrpContext, Vcb );
+                    if (NT_SUCCESS(FatStatus)) {
+                        ClearFlag( Fcb->FcbState, FCB_STATE_FLUSH_FAT );
+                    } else if (NT_SUCCESS(Status)) {
+                        Status = FatStatus;
+                    }
                 }
 
                 //
@@ -404,6 +413,16 @@ Return Value:
             //
 
             Status = FatFlushVolume( IrpContext, Vcb, Flush );
+            if (!NT_SUCCESS(Status) || !ForwardFlush) {
+                break;
+            }
+
+            FatUnpinRepinnedBcbs( IrpContext );
+            ForwardFlush = FALSE;
+            Status = FatFlushDevice( Irp, Vcb->TargetDeviceObject );
+            if (!NT_SUCCESS(Status)) {
+                break;
+            }
 
             //
             //  If the volume was dirty, do the processing that the delayed
@@ -467,10 +486,7 @@ Return Value:
 
         if (!_SEH2_AbnormalTermination()) {
 
-#if (NTDDI_VERSION >= NTDDI_WIN8)
-            if ((IrpSp->MinorFunction != IRP_MN_FLUSH_DATA_ONLY) &&
-                (IrpSp->MinorFunction != IRP_MN_FLUSH_NO_SYNC)) {
-#endif
+            if (ForwardFlush) {
 
                 NTSTATUS DriverStatus;
 
@@ -498,17 +514,14 @@ Return Value:
                 DriverStatus = IoCallDriver(Vcb->TargetDeviceObject, Irp);
 
                 if ((DriverStatus == STATUS_PENDING) ||
-                    (!NT_SUCCESS(DriverStatus) &&
+                    (NT_SUCCESS(Status) && !NT_SUCCESS(DriverStatus) &&
                      (DriverStatus != STATUS_INVALID_DEVICE_REQUEST))) {
 
                     Status = DriverStatus;
                 }
 
                 Irp = NULL;
-
-#if (NTDDI_VERSION >= NTDDI_WIN8)
             }
-#endif
 
             //
             //  Complete the Irp if necessary and return to the caller.
@@ -1024,14 +1037,12 @@ Return Value:
         ReturnStatus = Status;
     }
 
-    //
-    //  Unlock the volume if it is removable.
-    //
-
-    if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA) &&
-        !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE)) {
-
-        FatToggleMediaEjectDisable( IrpContext, Vcb, FALSE );
+    if (Vcb->VirtualEaFile != NULL) {
+        IO_STATUS_BLOCK Iosb;
+        CcFlushCache( Vcb->VirtualEaFile->SectionObjectPointer, NULL, 0, &Iosb );
+        if (NT_SUCCESS(ReturnStatus)) {
+            ReturnStatus = Iosb.Status;
+        }
     }
 
     return ReturnStatus;
@@ -1099,9 +1110,8 @@ Return Value:
 
 
 NTSTATUS
-FatHijackIrpAndFlushDevice (
-    IN PIRP_CONTEXT IrpContext,
-    IN PIRP Irp,
+FatFlushDevice (
+    IN PIRP Irp OPTIONAL,
     IN PDEVICE_OBJECT TargetDeviceObject
     )
 
@@ -1118,7 +1128,7 @@ Routine Description:
 
 Arguments:
 
-    Irp - The Irp to hijack
+    Irp - An existing request to reuse, if available.
 
     TargetDeviceObject - The device to send the request to.
 
@@ -1132,16 +1142,22 @@ Return Value:
     KEVENT Event;
     NTSTATUS Status;
     PIO_STACK_LOCATION NextIrpSp;
+    BOOLEAN AllocateIrp = (Irp == NULL);
 
     PAGED_CODE();
-
-    UNREFERENCED_PARAMETER( IrpContext );
 
     //
     //  Get the next stack location, and copy over the stack location
     //
 
-    IoCopyCurrentIrpStackLocationToNext(Irp);
+    if (AllocateIrp) {
+        Irp = IoAllocateIrp( TargetDeviceObject->StackSize, FALSE );
+        if (Irp == NULL) {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    } else {
+        IoCopyCurrentIrpStackLocationToNext(Irp);
+    }
 
     NextIrpSp = IoGetNextIrpStackLocation( Irp );
     NextIrpSp->MajorFunction = IRP_MJ_FLUSH_BUFFERS;
@@ -1181,8 +1197,12 @@ Return Value:
         Status = STATUS_SUCCESS;
     }
 
-    Irp->IoStatus.Status = 0;
-    Irp->IoStatus.Information = 0;
+    if (AllocateIrp) {
+        IoFreeIrp( Irp );
+    } else {
+        Irp->IoStatus.Status = 0;
+        Irp->IoStatus.Information = 0;
+    }
 
     return Status;
 }
@@ -1250,9 +1270,7 @@ Return Value:
                   &Iosb );
 
     if (NT_SUCCESS(Iosb.Status)) {
-        Iosb.Status = FatHijackIrpAndFlushDevice( IrpContext,
-                                                  IrpContext->OriginatingIrp,
-                                                  Vcb->TargetDeviceObject );
+        Iosb.Status = FatFlushDevice( IrpContext->OriginatingIrp, Vcb->TargetDeviceObject );
     }
 
     if (!NT_SUCCESS(Iosb.Status)) {
@@ -1297,9 +1315,7 @@ Return Value:
                   &Iosb );
 
     if (NT_SUCCESS(Iosb.Status)) {
-        Iosb.Status = FatHijackIrpAndFlushDevice( IrpContext,
-                                                  IrpContext->OriginatingIrp,
-                                                  Fcb->Vcb->TargetDeviceObject );
+        Iosb.Status = FatFlushDevice( IrpContext->OriginatingIrp, Fcb->Vcb->TargetDeviceObject );
     }
 
     if (!NT_SUCCESS(Iosb.Status)) {
@@ -1333,7 +1349,7 @@ FatFlushCompletionRoutine (
     //  to STATUS_SUCCESS.
     //
 
-    if (NT_SUCCESS(Irp->IoStatus.Status) ||
+    if (!NT_SUCCESS(Status) || NT_SUCCESS(Irp->IoStatus.Status) ||
         (Irp->IoStatus.Status == STATUS_INVALID_DEVICE_REQUEST)) {
 
         Irp->IoStatus.Status = Status;

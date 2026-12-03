@@ -2397,7 +2397,10 @@ Return Value:
             //  Force Mm to get rid of its referenced file objects.
             //
 
-            FatFlushFat( IrpContext, Vcb );
+            Status = FatFlushFat( IrpContext, Vcb );
+            if (!NT_SUCCESS(Status)) {
+                try_return( NOTHING );
+            }
 
             FatPurgeReferencedFileObjects( IrpContext, Vcb->RootDcb, Flush );
 
@@ -2458,7 +2461,8 @@ Return Value:
         if (CleanedVolume &&
             FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY ) &&
             !FlagOn( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY ) &&
-            !CcIsThereDirtyData(Vcb->Vpb)) {
+            !CcIsThereDirtyData(Vcb->Vpb) &&
+            NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject ))) {
 
             //
             //  Cancel any pending clean volumes.

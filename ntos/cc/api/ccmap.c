@@ -435,10 +435,12 @@ CcIsThereDirtyData(
         {
             PCC_NT_MAP NtMap = CONTAINING_RECORD(Entry, CC_NT_MAP, Link);
 
-            if (NtMap->FileObject->Vpb == Vpb && !(NtMap->FileObject->Flags & FO_TEMPORARY_FILE) &&
-                CC_ATOMIC_READ64(&NtMap->Map.DirtyPages) != 0)
+            if (NtMap->FileObject->Vpb == Vpb && !(NtMap->FileObject->Flags & FO_TEMPORARY_FILE))
             {
-                Dirty = TRUE;
+                KeAcquireSpinLockAtDpcLevel(&NtMap->Map.IndexLock);
+                Dirty = CC_ATOMIC_READ64(&NtMap->Map.DirtyPages) != 0 ||
+                        CC_ATOMIC_READ32(&NtMap->Map.FlushesInProgress) != 0;
+                KeReleaseSpinLockFromDpcLevel(&NtMap->Map.IndexLock);
             }
         }
         KeReleaseSpinLock(&Bucket->Lock, OldIrql);
