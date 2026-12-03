@@ -3278,6 +3278,8 @@ Return Value:
     //  acquire the Vcb.
     //
 
+    NT_ASSERT( FatVcbAcquiredExclusive( IrpContext, Vcb ) );
+
     (VOID)FatAcquireExclusiveFcb( IrpContext, Fcb );
     FcbAcquired = TRUE;
 
