@@ -365,7 +365,7 @@ _FUNCTION_ {
 	    }
             if (width_specified && width == 0 &&
                 (*format == 'p' || *format == 'P' || *format == 'x' || *format == 'X' ||
-                 *format == 'o' || *format == 'u' || *format == 'd' || *format == 'i' ||
+                 *format == 'o' || *format == 'u' || *format == 'd' || *format == 'i' || *format == 'I' ||
                  *format == 'e' || *format == 'E' || *format == 'f' || *format == 'g' ||
                  *format == 'G' || *format == 's' || *format == 'S' || *format == 'c' ||
                  *format == 'C' || *format == '['))
@@ -389,6 +389,10 @@ _FUNCTION_ {
 		goto number;
 	    case 'd': /* signed decimal integer */
 		base = 10;
+		goto number;
+	    case 'I':
+                if (sizeof(void *) == sizeof(LONGLONG)) I64_prefix = 1;
+		base = 0;
 		goto number;
 	    case 'i': /* generic integer */
 		base = 0;
