@@ -426,6 +426,13 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"el-GR", 0x0408, L"0408:00000408;0409:00000409"},
         {L"ro-RO", 0x0418, L"0418:00010418"},
         {L"uk-UA", 0x0422, L"0422:00020422;0409:00000409"},
+        {L"nb-NO", 0x0414, L"0414:00000414"},
+        {L"is-IS", 0x040f, L"040f:0000040f"},
+        {L"sl-SI", 0x0424, L"0424:00000424"},
+        {L"hr-HR", 0x041a, L"041a:0000041a"},
+        {L"et-EE", 0x0425, L"0425:00000425"},
+        {L"es-MX", 0x080a, L"080a:0000080a"},
+        {L"ru-RU", 0x0419, L"0419:00000419;0409:00000409"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
