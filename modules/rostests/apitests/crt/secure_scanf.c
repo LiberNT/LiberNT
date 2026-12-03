@@ -1330,6 +1330,83 @@ test_integer_size_prefixes(void)
     ok(!memcmp(nu.b, "\0\0\0\0\0\0\0\0ZZZZ", 12), "n-intlln destination differs\n");
 }
 
+
+static void
+test_count_input_end(void)
+{
+    union { unsigned char b[12]; long long v; } nu;
+    char ch;
+    int r, e;
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("", "%n", nu.b);
+    e = errno;
+    ok(r == 0, "n-counteof ret=%d\n", r);
+    ok(e == 0, "n-counteof errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "n-counteof destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = pswscanf_s(L"", L"%n", nu.b);
+    e = errno;
+    ok(r == 0, "w-counteof ret=%d\n", r);
+    ok(e == 0, "w-counteof errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "w-counteof destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("", "%hn", nu.b);
+    e = errno;
+    ok(r == 0, "n-counteofh ret=%d\n", r);
+    ok(e == 0, "n-counteofh errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0ZZZZZZZZZZ", 12), "n-counteofh destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("", "%lln", &nu.v);
+    e = errno;
+    ok(r == 0, "n-counteofll ret=%d\n", r);
+    ok(e == 0, "n-counteofll errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0\0\0\0\0ZZZZ", 12), "n-counteofll destination differs\n");
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    ch = 'Z';
+    errno = 0;
+    r = psscanf_s("", "%n%c", nu.b, &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "n-counteofc ret=%d\n", r);
+    ok(e == 0, "n-counteofc errno=%d\n", e);
+    ok(!memcmp(nu.b, "\0\0\0\0ZZZZZZZZ", 12), "n-counteofc destination differs\n");
+    ok(ch == 'Z', "n-counteofc ch=%02x\n", (unsigned char)ch);
+
+    errno = 0;
+    r = psscanf_s("", "x");
+    e = errno;
+    ok(r == EOF, "n-emptyliteral ret=%d\n", r);
+    ok(e == 0, "n-emptyliteral errno=%d\n", e);
+    errno = 0;
+    r = psscanf_s("", " ");
+    e = errno;
+    ok(r == 0, "n-emptyspace ret=%d\n", r);
+    ok(e == 0, "n-emptyspace errno=%d\n", e);
+    errno = 0;
+    r = psscanf_s("", "%%");
+    e = errno;
+    ok(r == EOF, "n-emptypct ret=%d\n", r);
+    ok(e == 0, "n-emptypct errno=%d\n", e);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("", "%c", nu.b, (unsigned)1);
+    e = errno;
+    ok(r == EOF, "n-emptychar ret=%d\n", r);
+    ok(e == 0, "n-emptychar errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-emptychar destination differs\n");
+    errno = 0;
+    r = psscanf_s("", "%q");
+    e = errno;
+    ok(r == EOF, "n-emptyinvalid ret=%d\n", r);
+    ok(e == 0, "n-emptyinvalid errno=%d\n", e);
+
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -2000,4 +2077,5 @@ START_TEST(secure_scanf)
     test_scanset_conversion_edges();
     test_float_type_letters();
     test_integer_size_prefixes();
+    test_count_input_end();
 }
