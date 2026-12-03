@@ -5218,13 +5218,14 @@ wchar_t * CDECL _wtmpnam(wchar_t *s)
  */
 FILE* CDECL tmpfile(void)
 {
-  char *filename = _tempnam(",", "t");
+  char *tmpname = tmpnam(NULL);
+  char *filename = tmpname ? _strdup(tmpname) : NULL;
   int fd;
   FILE* file = NULL;
 
   LOCK_FILES();
-  fd = _open(filename, _O_CREAT | _O_BINARY | _O_RDWR | _O_TEMPORARY,
-          _S_IREAD | _S_IWRITE);
+  fd = filename ? _open(filename, _O_CREAT | _O_BINARY | _O_RDWR | _O_TEMPORARY,
+          _S_IREAD | _S_IWRITE) : -1;
   if (fd != -1 && (file = msvcrt_alloc_fp()))
   {
     if (msvcrt_init_fp(file, fd, _IORW) == -1)
