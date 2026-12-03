@@ -416,6 +416,20 @@ static void test_StrRChrW(void)
     LPWSTR result = StrRChrW(string+count+1, string + 127, count);
     ok(!result, "found char %d not in the string\n", count);
   }
+
+#ifdef __REACTOS__
+  {
+    static const WCHAR source[] = L"aAaA";
+    const WCHAR *ret;
+
+    ret = StrRChrW(source, source + 2, L'a');
+    ok(ret == source, "Bounded search returned %p, expected %p\n", ret, source);
+    ret = StrRChrW(source, source + 1, L'A');
+    ok(!ret, "Found the excluded end character at %p\n", ret);
+    ret = StrRChrW(source, source, L'a');
+    ok(!ret, "Found a character in an empty range at %p\n", ret);
+  }
+#endif
 }
 
 static void test_StrCpyW(void)
@@ -1688,6 +1702,12 @@ static void test_StrRChrIW(void)
         const WCHAR *result = StrRChrIW(source, end, cases[i].match);
 
         ok(result == expected, "Case %u: got %p, expected %p\n", i, result, expected);
+    }
+    {
+        static const WCHAR source[] = L"aAaA";
+        const WCHAR *ret = StrRChrIW(source, source, L'A');
+
+        ok(!ret, "Found a character in an empty range at %p\n", ret);
     }
 }
 #endif
