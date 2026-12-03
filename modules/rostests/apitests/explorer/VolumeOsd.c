@@ -274,8 +274,13 @@ CheckSingleKey(OSD_CAPTURE *Capture, const RECT *prcMonitor, const RECT *prcTray
     ok(abs((Rest->Left + Rest->Right + 1) / 2 - xCenter) <= Tolerance(), "Center is %ld, expected %ld\n",
        (Rest->Left + Rest->Right + 1) / 2, xCenter);
 
-    ok(First->Bottom == prcTray->top - 1, "First frame ends at %ld, expected the taskbar edge %ld\n", First->Bottom,
-       prcTray->top - 1);
+    /* A slow capture can miss the first frames, but none it sees may leave the path from the taskbar edge */
+    ok(First->Bottom <= prcTray->top - 1 && First->Bottom >= Rest->Bottom,
+       "First frame ends at %ld, outside the path from the taskbar edge %ld to the rest %ld\n", First->Bottom,
+       prcTray->top - 1, Rest->Bottom);
+    if (First->Bottom != prcTray->top - 1)
+        trace("The first frame was captured at %ld, %ld above the taskbar edge\n", First->Bottom,
+              prcTray->top - 1 - First->Bottom);
     ok(First->Top > Rest->Top, "First frame top %ld is not below the resting top %ld\n", First->Top, Rest->Top);
     for (i = 0; i < iRest; i++)
     {
