@@ -14,6 +14,9 @@
 #include "winbase.h"
 #include "objbase.h"
 #include "oleauto.h"
+#include "winuser.h"
+#include "shlobj.h"
+#include "shlwapi.h"
 #include "propvarutil.h"
 
 static ULONG ElementSize(VARTYPE Type)
@@ -395,4 +398,393 @@ HRESULT WINAPI InitVariantFromVariantArrayElem(REFVARIANT Variant, ULONG Index, 
     if (FAILED(hr = VariantCopy(Out, Variant)))
         VariantInit(Out);
     return hr;
+}
+
+#define AS_IS(Value) (Value)
+#define AS_BOOL(Value) ((Value) != VARIANT_FALSE)
+
+#define PROPVARIANT_VECTOR(Name, Type, CType, Field, Convert)                                             \
+HRESULT WINAPI PropVariantTo##Name##Vector(REFPROPVARIANT Value, CType *Buffer, ULONG Size, ULONG *Count) \
+{                                                                                                \
+    ULONG Index;                                                                                 \
+                                                                                                 \
+    *Count = 0;                                                                                  \
+    if (Value->vt != (VT_VECTOR | Type))                                                         \
+        return E_INVALIDARG;                                                                     \
+    if (Value->Field.cElems > Size)                                                              \
+        return TYPE_E_BUFFERTOOSMALL;                                                            \
+    for (Index = 0; Index < Value->Field.cElems; Index++)                                        \
+        Buffer[Index] = (CType)Convert(Value->Field.pElems[Index]);                                    \
+    *Count = Value->Field.cElems;                                                                \
+    return S_OK;                                                                                 \
+}                                                                                                \
+                                                                                                 \
+HRESULT WINAPI PropVariantTo##Name##VectorAlloc(REFPROPVARIANT Value, CType **Buffer, ULONG *Count) \
+{                                                                                                \
+    ULONG Index, Elements;                                                                       \
+                                                                                                 \
+    *Buffer = NULL;                                                                              \
+    *Count = 0;                                                                                  \
+    if (Value->vt != (VT_VECTOR | Type))                                                         \
+        return E_INVALIDARG;                                                                     \
+    Elements = Value->Field.cElems;                                                              \
+    if (!(*Buffer = CoTaskMemAlloc(max(Elements, 1) * sizeof(CType))))                           \
+        return E_OUTOFMEMORY;                                                                    \
+    for (Index = 0; Index < Elements; Index++)                                                   \
+        (*Buffer)[Index] = (CType)Convert(Value->Field.pElems[Index]);                                    \
+    *Count = Elements;                                                                           \
+    return S_OK;                                                                                 \
+}
+
+PROPVARIANT_VECTOR(Int16, VT_I2, SHORT, cai, AS_IS)
+PROPVARIANT_VECTOR(UInt16, VT_UI2, USHORT, caui, AS_IS)
+PROPVARIANT_VECTOR(Int32, VT_I4, LONG, cal, AS_IS)
+PROPVARIANT_VECTOR(Double, VT_R8, DOUBLE, cadbl, AS_IS)
+PROPVARIANT_VECTOR(Boolean, VT_BOOL, BOOL, cabool, AS_BOOL)
+
+#define PROPVARIANT_VECTOR_RAW(Name, Type, CType, Field)                                           \
+HRESULT WINAPI PropVariantTo##Name##Vector(REFPROPVARIANT Value, CType *Buffer, ULONG Size, ULONG *Count) \
+{                                                                                                \
+    *Count = 0;                                                                                  \
+    if (Value->vt != (VT_VECTOR | Type))                                                         \
+        return E_INVALIDARG;                                                                     \
+    if (Value->Field.cElems > Size)                                                              \
+        return TYPE_E_BUFFERTOOSMALL;                                                            \
+    memcpy(Buffer, Value->Field.pElems, Value->Field.cElems * sizeof(CType));                    \
+    *Count = Value->Field.cElems;                                                                \
+    return S_OK;                                                                                 \
+}                                                                                                \
+                                                                                                 \
+HRESULT WINAPI PropVariantTo##Name##VectorAlloc(REFPROPVARIANT Value, CType **Buffer, ULONG *Count) \
+{                                                                                                \
+    *Buffer = NULL;                                                                              \
+    *Count = 0;                                                                                  \
+    if (Value->vt != (VT_VECTOR | Type))                                                         \
+        return E_INVALIDARG;                                                                     \
+    if (!(*Buffer = CoTaskMemAlloc(max(Value->Field.cElems, 1) * sizeof(CType))))                \
+        return E_OUTOFMEMORY;                                                                    \
+    memcpy(*Buffer, Value->Field.pElems, Value->Field.cElems * sizeof(CType));                   \
+    *Count = Value->Field.cElems;                                                                \
+    return S_OK;                                                                                 \
+}
+
+PROPVARIANT_VECTOR_RAW(UInt32, VT_UI4, ULONG, caul)
+PROPVARIANT_VECTOR_RAW(Int64, VT_I8, LONGLONG, cah)
+PROPVARIANT_VECTOR_RAW(UInt64, VT_UI8, ULONGLONG, cauh)
+PROPVARIANT_VECTOR_RAW(FileTime, VT_FILETIME, FILETIME, cafiletime)
+
+#define INIT_VECTOR(Name, Type, CType, Field, ElemType)                                            \
+HRESULT WINAPI InitPropVariantFrom##Name##Vector(const CType *Values, ULONG Count, PROPVARIANT *Out) \
+{                                                                                                \
+    ULONG Index;                                                                                 \
+                                                                                                 \
+    PropVariantInit(Out);                                                                        \
+    if (Count && !(Out->Field.pElems = CoTaskMemAlloc(Count * sizeof(ElemType))))                \
+        return E_OUTOFMEMORY;                                                                    \
+    for (Index = 0; Index < Count; Index++)                                                      \
+        memcpy(&Out->Field.pElems[Index], &Values[Index], sizeof(ElemType));                     \
+    Out->Field.cElems = Count;                                                                   \
+    Out->vt = VT_VECTOR | Type;                                                                  \
+    return S_OK;                                                                                 \
+}
+
+INIT_VECTOR(Int16, VT_I2, SHORT, cai, SHORT)
+INIT_VECTOR(UInt16, VT_UI2, USHORT, caui, USHORT)
+INIT_VECTOR(Int32, VT_I4, LONG, cal, LONG)
+INIT_VECTOR(UInt32, VT_UI4, ULONG, caul, ULONG)
+INIT_VECTOR(Int64, VT_I8, LONGLONG, cah, LARGE_INTEGER)
+INIT_VECTOR(UInt64, VT_UI8, ULONGLONG, cauh, ULARGE_INTEGER)
+INIT_VECTOR(Double, VT_R8, DOUBLE, cadbl, DOUBLE)
+INIT_VECTOR(FileTime, VT_FILETIME, FILETIME, cafiletime, FILETIME)
+
+HRESULT WINAPI InitPropVariantFromBooleanVector(const BOOL *Values, ULONG Count, PROPVARIANT *Out)
+{
+    ULONG Index;
+
+    PropVariantInit(Out);
+    if (Count && !(Out->cabool.pElems = CoTaskMemAlloc(Count * sizeof(VARIANT_BOOL))))
+        return E_OUTOFMEMORY;
+    for (Index = 0; Index < Count; Index++)
+        Out->cabool.pElems[Index] = Values[Index] ? VARIANT_TRUE : VARIANT_FALSE;
+    Out->cabool.cElems = Count;
+    Out->vt = VT_VECTOR | VT_BOOL;
+    return S_OK;
+}
+
+static HRESULT ArrayData(REFVARIANT Variant, VARTYPE Type, void **Data, ULONG *Elements)
+{
+    if (V_VT(Variant) != (VT_ARRAY | Type) || !V_ARRAY(Variant) || SafeArrayGetDim(V_ARRAY(Variant)) != 1)
+        return E_INVALIDARG;
+    *Elements = ArrayElementCount(V_ARRAY(Variant));
+    *Data = V_ARRAY(Variant)->pvData;
+    return S_OK;
+}
+
+#define VARIANT_ARRAY(Name, Type, CType, ElemType, Convert)                                               \
+HRESULT WINAPI VariantTo##Name##Array(REFVARIANT Variant, CType *Buffer, ULONG Size, ULONG *Count) \
+{                                                                                                \
+    const ElemType *Data;                                                                        \
+    ULONG Index, Elements;                                                                       \
+                                                                                                 \
+    *Count = 0;                                                                                  \
+    if (FAILED(ArrayData(Variant, Type, (void **)&Data, &Elements)))                             \
+        return E_INVALIDARG;                                                                     \
+    if (Elements > Size)                                                                         \
+        return TYPE_E_BUFFERTOOSMALL;                                                            \
+    for (Index = 0; Index < Elements; Index++)                                                   \
+        Buffer[Index] = (CType)Convert(Data[Index]);                                                   \
+    *Count = Elements;                                                                           \
+    return S_OK;                                                                                 \
+}                                                                                                \
+                                                                                                 \
+HRESULT WINAPI VariantTo##Name##ArrayAlloc(REFVARIANT Variant, CType **Buffer, ULONG *Count)       \
+{                                                                                                \
+    const ElemType *Data;                                                                        \
+    ULONG Index, Elements;                                                                       \
+                                                                                                 \
+    *Buffer = NULL;                                                                              \
+    *Count = 0;                                                                                  \
+    if (FAILED(ArrayData(Variant, Type, (void **)&Data, &Elements)))                             \
+        return E_INVALIDARG;                                                                     \
+    if (!(*Buffer = CoTaskMemAlloc(max(Elements, 1) * sizeof(CType))))                           \
+        return E_OUTOFMEMORY;                                                                    \
+    for (Index = 0; Index < Elements; Index++)                                                   \
+        (*Buffer)[Index] = (CType)Convert(Data[Index]);                                                   \
+    *Count = Elements;                                                                           \
+    return S_OK;                                                                                 \
+}
+
+VARIANT_ARRAY(Int16, VT_I2, SHORT, SHORT, AS_IS)
+VARIANT_ARRAY(UInt16, VT_UI2, USHORT, USHORT, AS_IS)
+VARIANT_ARRAY(Int32, VT_I4, LONG, LONG, AS_IS)
+VARIANT_ARRAY(UInt32, VT_UI4, ULONG, ULONG, AS_IS)
+VARIANT_ARRAY(Int64, VT_I8, LONGLONG, LONGLONG, AS_IS)
+VARIANT_ARRAY(UInt64, VT_UI8, ULONGLONG, ULONGLONG, AS_IS)
+VARIANT_ARRAY(Double, VT_R8, DOUBLE, DOUBLE, AS_IS)
+VARIANT_ARRAY(Boolean, VT_BOOL, BOOL, VARIANT_BOOL, AS_BOOL)
+
+static void FreeStrings(PWSTR *Strings, ULONG Count)
+{
+    while (Count--)
+    {
+        CoTaskMemFree(Strings[Count]);
+        Strings[Count] = NULL;
+    }
+}
+
+static HRESULT CopyBstrs(const BSTR *Data, ULONG Elements, PWSTR *Buffer)
+{
+    ULONG Index;
+    SIZE_T Size;
+
+    for (Index = 0; Index < Elements; Index++)
+    {
+        Size = (SysStringLen(Data[Index]) + 1) * sizeof(WCHAR);
+        if (!(Buffer[Index] = CoTaskMemAlloc(Size)))
+        {
+            FreeStrings(Buffer, Index);
+            return E_OUTOFMEMORY;
+        }
+        memcpy(Buffer[Index], Data[Index] ? Data[Index] : L"", Size - sizeof(WCHAR));
+        Buffer[Index][Size / sizeof(WCHAR) - 1] = 0;
+    }
+    return S_OK;
+}
+
+HRESULT WINAPI VariantToStringArray(REFVARIANT Variant, PWSTR *Buffer, ULONG Size, ULONG *Count)
+{
+    const BSTR *Data;
+    ULONG Elements;
+    HRESULT hr;
+
+    *Count = 0;
+    if (FAILED(ArrayData(Variant, VT_BSTR, (void **)&Data, &Elements)))
+        return E_INVALIDARG;
+    if (Elements > Size)
+        return TYPE_E_BUFFERTOOSMALL;
+    if (SUCCEEDED(hr = CopyBstrs(Data, Elements, Buffer)))
+        *Count = Elements;
+    return hr;
+}
+
+HRESULT WINAPI VariantToStringArrayAlloc(REFVARIANT Variant, PWSTR **Buffer, ULONG *Count)
+{
+    const BSTR *Data;
+    ULONG Elements;
+    HRESULT hr;
+
+    *Buffer = NULL;
+    *Count = 0;
+    if (FAILED(ArrayData(Variant, VT_BSTR, (void **)&Data, &Elements)))
+        return E_INVALIDARG;
+    if (!(*Buffer = CoTaskMemAlloc(max(Elements, 1) * sizeof(PWSTR))))
+        return E_OUTOFMEMORY;
+    if (FAILED(hr = CopyBstrs(Data, Elements, *Buffer)))
+    {
+        CoTaskMemFree(*Buffer);
+        *Buffer = NULL;
+        return hr;
+    }
+    *Count = Elements;
+    return S_OK;
+}
+
+ULONG WINAPI VariantGetElementCount(REFVARIANT Variant)
+{
+    if (V_VT(Variant) & VT_BYREF)
+        return 0;
+    return PropVariantGetElementCount((const PROPVARIANT *)Variant);
+}
+
+#define VARIANT_ELEMENT(Name, CType)                                                               \
+HRESULT WINAPI VariantGet##Name##Elem(REFVARIANT Variant, ULONG Index, CType *Out)                 \
+{                                                                                                \
+    return PropVariantGet##Name##Elem((const PROPVARIANT *)Variant, Index, Out);                  \
+}
+
+VARIANT_ELEMENT(Int16, SHORT)
+VARIANT_ELEMENT(UInt16, USHORT)
+VARIANT_ELEMENT(Int32, LONG)
+VARIANT_ELEMENT(UInt32, ULONG)
+VARIANT_ELEMENT(Int64, LONGLONG)
+VARIANT_ELEMENT(UInt64, ULONGLONG)
+VARIANT_ELEMENT(Double, DOUBLE)
+VARIANT_ELEMENT(Boolean, BOOL)
+
+HRESULT WINAPI VariantGetStringElem(REFVARIANT Variant, ULONG Index, PWSTR *Out)
+{
+    const BSTR *Element;
+    PWSTR Copy[1];
+    HRESULT hr;
+
+    if (V_VT(Variant) == VT_BSTR && !Index)
+        Element = &V_BSTR(Variant);
+    else if (V_VT(Variant) == (VT_ARRAY | VT_BSTR) && V_ARRAY(Variant) && Index < ArrayElementCount(V_ARRAY(Variant)))
+        Element = (const BSTR *)V_ARRAY(Variant)->pvData + Index;
+    else
+        return E_INVALIDARG;
+    if (SUCCEEDED(hr = CopyBstrs(Element, 1, Copy)))
+        *Out = Copy[0];
+    return hr;
+}
+
+HRESULT WINAPI VariantToFileTime(REFVARIANT Variant, PSTIME_FLAGS Flags, FILETIME *Out)
+{
+    SYSTEMTIME Time;
+    FILETIME Utc;
+
+    if (V_VT(Variant) != VT_DATE || !VariantTimeToSystemTime(V_DATE(Variant), &Time) ||
+        !SystemTimeToFileTime(&Time, &Utc))
+        return E_INVALIDARG;
+    if (Flags & PSTF_LOCAL)
+        return FileTimeToLocalFileTime(&Utc, Out) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+    *Out = Utc;
+    return S_OK;
+}
+
+HRESULT WINAPI VariantToDosDateTime(REFVARIANT Variant, WORD *Date, WORD *Time)
+{
+    *Date = 0;
+    *Time = 0;
+    if (V_VT(Variant) != VT_DATE || !VariantTimeToDosDateTime(V_DATE(Variant), Date, Time))
+    {
+        *Date = 0;
+        *Time = 0;
+        return E_INVALIDARG;
+    }
+    return S_OK;
+}
+
+HRESULT WINAPI VariantToStringAlloc(REFVARIANT Variant, PWSTR *Out)
+{
+    const PROPVARIANT *Value;
+    VARIANT Copy;
+    HRESULT hr;
+
+    *Out = NULL;
+    if (FAILED(hr = VariantAsPropVariant(Variant, &Copy, &Value)))
+        return hr;
+    hr = PropVariantToStringAlloc(Value, Out);
+    VariantClear(&Copy);
+    return hr;
+}
+
+HRESULT WINAPI PropVariantToStrRet(REFPROPVARIANT Value, STRRET *Out)
+{
+    PWSTR Text;
+    HRESULT hr;
+
+    if (FAILED(hr = PropVariantToStringAlloc(Value, &Text)))
+        return hr;
+    Out->uType = STRRET_WSTR;
+    Out->pOleStr = Text;
+    return S_OK;
+}
+
+HRESULT WINAPI VariantToStrRet(REFVARIANT Variant, STRRET *Out)
+{
+    PWSTR Text;
+    HRESULT hr;
+
+    if (FAILED(hr = VariantToStringAlloc(Variant, &Text)))
+        return hr;
+    Out->uType = STRRET_WSTR;
+    Out->pOleStr = Text;
+    return S_OK;
+}
+
+HRESULT WINAPI InitPropVariantFromStrRet(STRRET *StrRet, PCUITEMID_CHILD Item, PROPVARIANT *Out)
+{
+    PWSTR Text;
+    HRESULT hr;
+
+    PropVariantInit(Out);
+    if (FAILED(hr = StrRetToStrW(StrRet, Item, &Text)))
+        return hr;
+    Out->vt = VT_LPWSTR;
+    Out->pwszVal = Text;
+    return S_OK;
+}
+
+HRESULT WINAPI InitVariantFromStrRet(STRRET *StrRet, PCUITEMID_CHILD Item, VARIANT *Out)
+{
+    BSTR Text;
+    HRESULT hr;
+
+    VariantInit(Out);
+    if (FAILED(hr = StrRetToBSTR(StrRet, Item, &Text)))
+        return hr;
+    V_VT(Out) = VT_BSTR;
+    V_BSTR(Out) = Text;
+    return S_OK;
+}
+
+HRESULT WINAPI InitPropVariantFromResource(HINSTANCE Instance, UINT Id, PROPVARIANT *Out)
+{
+    const WCHAR *Text = NULL;
+    int Length;
+
+    PropVariantInit(Out);
+    Length = LoadStringW(Instance, Id, (LPWSTR)&Text, 0);
+    if (Length < 0 || !Text)
+        Length = 0;
+    if (!(Out->pwszVal = CoTaskMemAlloc((Length + 1) * sizeof(WCHAR))))
+        return E_OUTOFMEMORY;
+    if (Length)
+        memcpy(Out->pwszVal, Text, Length * sizeof(WCHAR));
+    Out->pwszVal[Length] = 0;
+    Out->vt = VT_LPWSTR;
+    return S_OK;
+}
+
+void WINAPI ClearPropVariantArray(PROPVARIANT *Values, UINT Count)
+{
+    while (Count--)
+        PropVariantClear(&Values[Count]);
+}
+
+void WINAPI ClearVariantArray(VARIANT *Values, UINT Count)
+{
+    while (Count--)
+        VariantClear(&Values[Count]);
 }

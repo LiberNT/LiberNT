@@ -312,7 +312,6 @@ ULONG STDAPICALLTYPE VariantToUInt32WithDefault(const VARIANT *const varIn, ULON
 HRESULT STDAPICALLTYPE VariantToUInt64(const VARIANT *const varIn, ULONGLONG *pullRet);
 ULONGLONG STDAPICALLTYPE VariantToUInt64WithDefault(const VARIANT *const varIn, ULONGLONG ullDefault);
 
-/* TODO: LiberNT does not implement the functions below yet */
 void STDAPICALLTYPE ClearPropVariantArray(PROPVARIANT *rgPropVar, UINT cVars);
 void STDAPICALLTYPE ClearVariantArray(VARIANT *pvars, UINT cvars);
 HRESULT STDAPICALLTYPE InitPropVariantFromBooleanVector(const BOOL *prgf, ULONG cElems, PROPVARIANT *ppropvar);
@@ -339,8 +338,6 @@ HRESULT STDAPICALLTYPE PropVariantToInt32Vector(const PROPVARIANT *const propvar
 HRESULT STDAPICALLTYPE PropVariantToInt32VectorAlloc(const PROPVARIANT *const propvar, LONG **pprgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE PropVariantToInt64Vector(const PROPVARIANT *const propvar, LONGLONG *prgn, ULONG crgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE PropVariantToInt64VectorAlloc(const PROPVARIANT *const propvar, LONGLONG **pprgn, ULONG *pcElem);
-HRESULT STDAPICALLTYPE PropVariantToStringVector(const PROPVARIANT *const propvar, PWSTR *prgsz, ULONG crgsz, ULONG *pcElem);
-HRESULT STDAPICALLTYPE PropVariantToStringVectorAlloc(const PROPVARIANT *const propvar, PWSTR **pprgsz, ULONG *pcElem);
 HRESULT STDAPICALLTYPE PropVariantToStrRet(const PROPVARIANT *const propvar, STRRET *pstrret);
 HRESULT STDAPICALLTYPE PropVariantToUInt16Vector(const PROPVARIANT *const propvar, USHORT *prgn, ULONG crgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE PropVariantToUInt16VectorAlloc(const PROPVARIANT *const propvar, USHORT **pprgn, ULONG *pcElem);
@@ -359,7 +356,6 @@ HRESULT STDAPICALLTYPE VariantGetUInt32Elem(const VARIANT *const var, ULONG iEle
 HRESULT STDAPICALLTYPE VariantGetUInt64Elem(const VARIANT *const var, ULONG iElem, ULONGLONG *pnVal);
 HRESULT STDAPICALLTYPE VariantToBooleanArray(const VARIANT *const var, BOOL *prgf, ULONG crgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE VariantToBooleanArrayAlloc(const VARIANT *const var, BOOL **pprgf, ULONG *pcElem);
-HRESULT STDAPICALLTYPE VariantToBuffer(const VARIANT *const varIn, void *pv, UINT cb);
 HRESULT STDAPICALLTYPE VariantToDosDateTime(const VARIANT *const varIn, WORD *pwDate, WORD *pwTime);
 HRESULT STDAPICALLTYPE VariantToDoubleArray(const VARIANT *const var, DOUBLE *prgn, ULONG crgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE VariantToDoubleArrayAlloc(const VARIANT *const var, DOUBLE **pprgn, ULONG *pcElem);
@@ -380,6 +376,11 @@ HRESULT STDAPICALLTYPE VariantToUInt32Array(const VARIANT *const var, ULONG *prg
 HRESULT STDAPICALLTYPE VariantToUInt32ArrayAlloc(const VARIANT *const var, ULONG **pprgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE VariantToUInt64Array(const VARIANT *const var, ULONGLONG *prgn, ULONG crgn, ULONG *pcElem);
 HRESULT STDAPICALLTYPE VariantToUInt64ArrayAlloc(const VARIANT *const var, ULONGLONG **pprgn, ULONG *pcElem);
+
+/* TODO: LiberNT does not implement the functions below yet */
+HRESULT STDAPICALLTYPE PropVariantToStringVector(const PROPVARIANT *const propvar, PWSTR *prgsz, ULONG crgsz, ULONG *pcElem);
+HRESULT STDAPICALLTYPE PropVariantToStringVectorAlloc(const PROPVARIANT *const propvar, PWSTR **pprgsz, ULONG *pcElem);
+HRESULT STDAPICALLTYPE VariantToBuffer(const VARIANT *const varIn, void *pv, UINT cb);
 
 #ifdef __cplusplus
 }
