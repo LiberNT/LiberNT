@@ -1691,6 +1691,10 @@ static void test_StrTrimW(void)
         {L"._alpha_.", L"._", TRUE, L"alpha"},
         {L"alpha beta", L" ", FALSE, L"alpha beta"},
         {L"\u00b7caf\u00e9\u00b7", L"\u00b7", TRUE, L"caf\u00e9"},
+        {L"\u00b7 \u00b7", L" \u00b7", TRUE, L""},
+        {L"", L"\u00b7", FALSE, L""},
+        {L"\u00b7al\u00b7pha\u00b7", L"\u00b7", TRUE, L"al\u00b7pha"},
+        {L"\u00b7alpha\u00b7", L"", FALSE, L"\u00b7alpha\u00b7"},
     };
     WCHAR buffer[32];
     unsigned int i;
