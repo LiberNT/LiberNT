@@ -85,13 +85,13 @@
 @ stdcall PSGetPropertyFromPropertyStorage(ptr long ptr ptr)
 @ stdcall PSGetPropertyKeyFromName(wstr ptr)
 @ stdcall PSGetPropertySystem(ptr ptr)
-@ stub PSGetPropertyValue
+@ stdcall PSGetPropertyValue(ptr ptr ptr)
 @ stdcall PSLookupPropertyHandlerCLSID(wstr ptr)
 @ stdcall PSPropertyBag_WriteDWORD(ptr wstr long)
 @ stdcall PSPropertyKeyFromString(wstr ptr)
 @ stdcall PSRefreshPropertySchema()
 @ stdcall PSRegisterPropertySchema(wstr)
-@ stub PSSetPropertyValue
+@ stdcall PSSetPropertyValue(ptr ptr ptr)
 @ stdcall PSStringFromPropertyKey(ptr ptr long)
 @ stdcall PSUnregisterPropertySchema(wstr)
 @ stdcall PropVariantChangeType(ptr ptr long long)

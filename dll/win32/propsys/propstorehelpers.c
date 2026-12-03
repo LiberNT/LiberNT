@@ -1383,3 +1383,24 @@ HRESULT WINAPI PSCreateAdapterFromPropertyStore(IPropertyStore *Store, REFIID ri
     Adapter_Release(This);
     return hr;
 }
+
+HRESULT WINAPI PSGetPropertyValue(IPropertyStore *Store, IPropertyDescription *Description, PROPVARIANT *Value)
+{
+    PROPERTYKEY Key;
+    HRESULT hr;
+
+    PropVariantInit(Value);
+    if (FAILED(hr = IPropertyDescription_GetPropertyKey(Description, &Key)))
+        return hr;
+    return IPropertyStore_GetValue(Store, &Key, Value);
+}
+
+HRESULT WINAPI PSSetPropertyValue(IPropertyStore *Store, IPropertyDescription *Description, REFPROPVARIANT Value)
+{
+    PROPERTYKEY Key;
+    HRESULT hr;
+
+    if (FAILED(hr = IPropertyDescription_GetPropertyKey(Description, &Key)))
+        return hr;
+    return IPropertyStore_SetValue(Store, &Key, Value);
+}
