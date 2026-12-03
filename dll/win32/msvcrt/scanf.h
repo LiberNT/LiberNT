@@ -76,10 +76,13 @@
 #define _STRTOD_NAME_(func) str_ ## func
 #endif
 #ifdef STRING_LEN
+#undef _EOF_
 #ifdef WIDE_SCANF
-#define _GETC_(file) (consumed++, consumed>length ? '\0' : *file++)
+#define _EOF_ WEOF
+#define _GETC_(file) (consumed++, consumed>length ? _EOF_ : *file++)
 #else /* WIDE_SCANF */
-#define _GETC_(file) (consumed++, consumed>length ? '\0' : (unsigned char)*file++)
+#define _EOF_ EOF
+#define _GETC_(file) (consumed++, consumed>length ? _EOF_ : (unsigned char)*file++)
 #endif /* WIDE_SCANF */
 #define _UNGETC_(nch, file) do { file--; consumed--; } while(0)
 #define _LOCK_FILE_(file) do {} while(0)
