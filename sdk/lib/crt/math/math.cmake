@@ -35,7 +35,7 @@ list(APPEND LIBCNTPR_MATH_SOURCE
 if(ARCH STREQUAL "i386")
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/fabs.c
-        math/fabsf.c
+        math/i386/fabsf.c
         math/i386/ci.c
         math/i386/cicos.c
         math/i386/cilog.c
