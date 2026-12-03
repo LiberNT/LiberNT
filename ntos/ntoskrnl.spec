@@ -2988,7 +2988,7 @@
 @ stub -arch=win64 RtlExtractBitMapEx
 @ stdcall -arch=win64 RtlFillMemoryNonTemporal(ptr long long)
 @ stdcall -arch=win64 RtlFillNonVolatileMemory(ptr ptr long long long)
-@ stub -arch=win64 RtlFindAceByType
+@ stdcall -arch=win64 RtlFindAceByType(ptr long ptr)
 @ stdcall -arch=win64 RtlFindClearBitsAndSetEx(ptr int64 int64) RtlFindClearBitsAndSet64
 @ stub -arch=win64 RtlFindClearBitsEx
 @ stdcall -arch=win64 RtlFindClosestEncodableLength(int64 ptr)
@@ -3084,7 +3084,7 @@
 @ stdcall RtlNumberOfSetBitsUlongPtr(long)
 @ stub -arch=win64 RtlOpenImageFileOptionsKey
 @ stdcall -arch=win64 RtlOsDeploymentState(long)
-@ stub -arch=win64 RtlOwnerAcesPresent
+@ stdcall -arch=win64 RtlOwnerAcesPresent(ptr)
 @ stub -arch=arm64 RtlPcToFileName
 @ stub -arch=arm64 RtlPcToFilePath
 @ stub -arch=win64 RtlQueryAllFeatureConfigurations

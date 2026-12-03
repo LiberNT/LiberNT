@@ -191,6 +191,7 @@ list(APPEND SOURCE
     NtWriteFileNonCached.c
     NtdllDefWindowProc.c
     probelib.c
+    RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
     RtlBitmap.c

@@ -82,6 +82,7 @@ extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
+extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
@@ -399,6 +400,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_AMD64
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
+    { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },

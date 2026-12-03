@@ -45,6 +45,7 @@ list(APPEND SOURCE
     waitaddr.c
     wine_debug.c
     access.c
+    aceutil.c
     acl.c
     altitude.c
     appverifier.c
