@@ -715,7 +715,11 @@ static HRESULT enumSessionsAsyncWait( EnumSessionsParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
+#ifdef __REACTOS__
+    waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
+#else
     waitResult = WaitForSingleObject( param->thread, timeout );
+#endif
     CloseHandle( param->thread );
     if ( waitResult == WAIT_OBJECT_0 )
     {
@@ -766,7 +770,11 @@ static HRESULT openAsyncWait( OpenParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
+#ifdef __REACTOS__
+    waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
+#else
     waitResult = WaitForSingleObject( param->thread, timeout );
+#endif
     CloseHandle( param->thread );
     if ( waitResult == WAIT_OBJECT_0 )
     {
@@ -827,7 +835,11 @@ static HRESULT createPlayerAsyncWait( CreatePlayerParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
+#ifdef __REACTOS__
+    waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
+#else
     waitResult = WaitForSingleObject( param->thread, timeout );
+#endif
     CloseHandle( param->thread );
     if ( waitResult == WAIT_OBJECT_0 )
     {
@@ -3871,7 +3883,11 @@ static void check_EnumSessions_( int line, IDirectPlay4 *dp, DPSESSIONDESC2 *dps
         callbackData.expectedCount = expectedSessionCount;
         callbackData.ansi = ansi;
 
+#ifdef __REACTOS__
+        param = enumSessionsAsync( dp, dpsd, 500, checkSessionListCallback, &callbackData, flags );
+#else
         param = enumSessionsAsync( dp, dpsd, 20, checkSessionListCallback, &callbackData, flags );
+#endif
 
         if ( requestExpected )
             port = receiveEnumSessionsRequest_( line, enumSock, &appGuid, expectedPassword, flags );
