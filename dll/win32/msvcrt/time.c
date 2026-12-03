@@ -67,7 +67,7 @@ static const int MAX_SECONDS = 59;
 #endif
 
 #if _MSVCR_VER == 0
-#define MIN_GMTIME64_TIME 0
+#define MIN_GMTIME64_TIME -43200
 #define MAX_GMTIME64_TIME _MAX__TIME64_T
 #elif _MSVCR_VER >= 140
 #define MIN_GMTIME64_TIME -43200
@@ -499,6 +499,10 @@ int CDECL _gmtime64_s(struct tm *res, const __time64_t *secs)
 
     res->tm_yday += st.wDay - 1;
     res->tm_isdst = 0;
+#if _MSVCR_VER == 0
+    if(*secs < 0)
+        res->tm_wday = 4;
+#endif
 
     return 0;
 }
@@ -524,12 +528,27 @@ struct tm* CDECL _gmtime64(const __time64_t *secs)
 int CDECL _gmtime32_s(struct tm *res, const __time32_t *secs)
 {
     __time64_t secs64;
+    int ret;
 
-    if(secs) {
-        secs64 = *secs;
-        return _gmtime64_s(res, &secs64);
+    if(!secs)
+        return _gmtime64_s(res, NULL);
+
+    secs64 = *secs;
+    ret = _gmtime64_s(res, &secs64);
+#if _MSVCR_VER == 0
+    if(!ret && secs64 < 0) {
+        res->tm_sec = secs64 % 60;
+        res->tm_min = (secs64 / 60) % 60;
+        res->tm_hour = (secs64 / 3600) % 24;
+        res->tm_mday = 1;
+        res->tm_mon = 0;
+        res->tm_year = 70;
+        res->tm_wday = 4;
+        res->tm_yday = 0;
+        res->tm_isdst = 0;
     }
-    return _gmtime64_s(res, NULL);
+#endif
+    return ret;
 }
 
 /*********************************************************************
