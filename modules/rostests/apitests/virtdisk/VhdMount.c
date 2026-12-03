@@ -1004,6 +1004,41 @@ static WCHAR FindVolumeLetter(ULONG DiskNumber)
     return 0;
 }
 
+static void CheckChs(PCSTR What, PCSTR Name, const UCHAR *Chs, ULONG Lba, const DISK_GEOMETRY *Geometry)
+{
+    ULONG PerCylinder = Geometry->TracksPerCylinder * Geometry->SectorsPerTrack;
+    ULONG Cylinder = Lba / PerCylinder;
+    ULONG Head = (Lba % PerCylinder) / Geometry->SectorsPerTrack;
+    ULONG Sector = Lba % Geometry->SectorsPerTrack + 1;
+
+    ok(Cylinder <= 1023, "%s %s LBA %lu is past cylinder 1023\n", What, Name, Lba);
+    ok(Chs[0] == Head, "%s %s head %u, expected %lu\n", What, Name, Chs[0], Head);
+    ok((Chs[1] & 0x3F) == Sector, "%s %s sector %u, expected %lu\n", What, Name, Chs[1] & 0x3F, Sector);
+    ok(((Chs[1] & 0xC0) << 2 | Chs[2]) == Cylinder, "%s %s cylinder %u, expected %lu\n", What, Name,
+       (Chs[1] & 0xC0) << 2 | Chs[2], Cylinder);
+}
+
+static void TestMbrChs(PCSTR What, HANDLE Disk, PCWSTR Device)
+{
+    DISK_GEOMETRY Geometry;
+    UCHAR Mbr[VHD_SECTOR];
+    const UCHAR *Entry = Mbr + 0x1BE;
+    DWORD Returned;
+    BOOL Ret;
+
+    Ret = DeviceIoControl(Disk, IOCTL_DISK_GET_DRIVE_GEOMETRY, NULL, 0, &Geometry, sizeof(Geometry), &Returned, NULL);
+    ok(Ret, "%s geometry: error %lu\n", What, GetLastError());
+    if (!Ret || !Geometry.TracksPerCylinder || !Geometry.SectorsPerTrack)
+        return;
+    Ret = ReadSector(Device, 0, Mbr);
+    ok(Ret, "%s read the MBR: error %lu\n", What, GetLastError());
+    if (!Ret)
+        return;
+    ok(Entry[4] == PARTITION_FAT_16, "%s partition type %02x\n", What, Entry[4]);
+    CheckChs(What, "start CHS", Entry + 1, VOLUME_OFFSET / VHD_SECTOR, &Geometry);
+    CheckChs(What, "end CHS", Entry + 5, VOLUME_OFFSET / VHD_SECTOR + VOLUME_SECTORS - 1, &Geometry);
+}
+
 static void TestVolume(ULONG DeviceId, PCWSTR Extension, PCSTR What)
 {
     struct
@@ -1076,6 +1111,8 @@ static void TestVolume(ULONG DeviceId, PCWSTR Extension, PCSTR What)
         }
         Ret = DeviceIoControl(Disk, IOCTL_DISK_SET_DRIVE_LAYOUT_EX, &Layout, sizeof(Layout), NULL, 0, &Returned, NULL);
         ok(Ret, "%s set layout: error %lu\n", What, GetLastError());
+        if (Ret)
+            TestMbrChs(What, Disk, Device);
 
         DeviceIoControl(Disk, IOCTL_DISK_UPDATE_PROPERTIES, NULL, 0, NULL, 0, &Returned, NULL);
         CloseHandle(Disk);
