@@ -64,6 +64,7 @@ KMT_TESTFUNC Test_KeContextSegments;
 KMT_TESTFUNC Test_KeNonCanonicalReturn;
 KMT_TESTFUNC Test_KeSystemCallInt2E;
 KMT_TESTFUNC Test_IoRemoveChild;
+KMT_TESTFUNC Test_KbdAccess;
 KMT_TESTFUNC Test_IoRemoveUnload;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
@@ -170,6 +171,8 @@ const KMT_TEST TestList[] =
     { "KdLiveDump",                   Test_KdLiveDump },
     { "KdPullRemoteFile",             Test_KdPullRemoteFile },
     { "IoRemoveChild",                Test_IoRemoveChild },
+    /* Changes global accessibility settings and moves the pointer: run on request. */
+    { "-KbdAccess",                   Test_KbdAccess },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
