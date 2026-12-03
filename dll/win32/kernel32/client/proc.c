@@ -3994,6 +3994,27 @@ StartScan:
         }
     }
 
+    if (Status == STATUS_INVALID_IMAGE_HASH)
+    {
+        PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY SignaturePolicy;
+
+        if (GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSignaturePolicy,
+                                       &SignaturePolicy, sizeof(SignaturePolicy)) &&
+            SignaturePolicy.MicrosoftSignedOnly)
+        {
+            /* Process creation does not apply the parent's signature policy to the child image */
+            Result = BasepCreateUserProcess(hUserToken, TokenHandle, JobHandle,
+                                            &PathName, lpApplicationName, lpCommandLine,
+                                            lpEnvironment, lpCurrentDirectory, &StartupInfo,
+                                            dwCreationFlags | NoWindow, bInheritHandles,
+                                            lpProcessAttributes, lpThreadAttributes, ParameterFlags,
+                                            Flags, ParentProcess, InheritHandleList,
+                                            InheritHandleCount, &PriorityClass, &ExtendedAttributes,
+                                            lpProcessInformation);
+            goto Quickie;
+        }
+    }
+
     /* Did we already do these checks? */
     if (!SkipSaferAndAppCompat)
     {

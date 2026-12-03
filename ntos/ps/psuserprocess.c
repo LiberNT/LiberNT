@@ -875,7 +875,6 @@ PspOpenImageSection(
 {
     OBJECT_ATTRIBUTES ObjectAttributes;
     IO_STATUS_BLOCK IoStatusBlock;
-    HANDLE SectionHandle;
     HANDLE Handle;
     NTSTATUS Status;
 
@@ -904,25 +903,18 @@ PspOpenImageSection(
         return Status;
     }
 
-    /* The file handle is the kernel's own, so the section is made from kernel mode */
-    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-
-    Status = ZwCreateSection(&SectionHandle,
+    Status = MmCreateSection(Section,
                              SECTION_ALL_ACCESS,
-                             &ObjectAttributes,
+                             NULL,
                              NULL,
                              PAGE_EXECUTE,
                              SEC_IMAGE,
-                             Handle);
+                             Handle,
+                             NULL);
     if (NT_SUCCESS(Status))
     {
-        Status = ObReferenceObjectByHandle(SectionHandle,
-                                           SECTION_ALL_ACCESS,
-                                           MmSectionObjectType,
-                                           KernelMode,
-                                           Section,
-                                           NULL);
-        ZwClose(SectionHandle);
+        Status = ObInsertObject(*Section, NULL, SECTION_ALL_ACCESS, 0, NULL, NULL);
+        if (!NT_SUCCESS(Status)) *Section = NULL;
     }
 
     if (!NT_SUCCESS(Status))
