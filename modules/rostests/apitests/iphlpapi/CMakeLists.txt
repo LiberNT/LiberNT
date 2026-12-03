@@ -9,6 +9,7 @@ list(APPEND SOURCE
     GetIfEntry.c
     GetIfStackTable.c
     GetInterfaceName.c
+    GetIpForwardTable.c
     GetIpNetEntry2.c
     GetNetworkParams.c
     GetOwnerModuleFromTcpEntry.c
