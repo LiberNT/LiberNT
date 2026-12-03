@@ -6087,6 +6087,60 @@ static BOOL cache_entry_fresh(http_request_t *request, const WCHAR *url, const I
     return INTERNET_IsSessionSyncedUrl(request->session->appInfo, url);
 }
 
+static BOOL cached_header_has_token(const WCHAR *value, const WCHAR *token)
+{
+    SIZE_T length = lstrlenW(token);
+
+    while (*value)
+    {
+        while (*value == ' ' || *value == '\t' || *value == ',')
+            value++;
+        if (!wcsnicmp(value, token, length) &&
+            (!value[length] || value[length] == ',' || value[length] == '=' ||
+             value[length] == ' ' || value[length] == '\t'))
+            return TRUE;
+        while (*value && *value != ',')
+            value++;
+    }
+    return FALSE;
+}
+
+/* A response that must be revalidated or must not be stored is never answered from the cache */
+static BOOL cached_response_needs_validation(const INTERNET_CACHE_ENTRY_INFOW *info, DWORD size)
+{
+    WCHAR *headers, *line, *next;
+    SIZE_T max_len;
+    BOOL validate = FALSE;
+
+    if (!info->lpHeaderInfo || (BYTE *)info->lpHeaderInfo < (BYTE *)info ||
+        (BYTE *)info->lpHeaderInfo >= (BYTE *)info + size)
+        return FALSE;
+
+    max_len = (size - ((BYTE *)info->lpHeaderInfo - (BYTE *)info)) / sizeof(WCHAR);
+    if (!(headers = malloc((max_len + 1) * sizeof(WCHAR))))
+        return TRUE;
+    memcpy(headers, info->lpHeaderInfo, max_len * sizeof(WCHAR));
+    headers[wcsnlen((WCHAR *)info->lpHeaderInfo, max_len)] = 0;
+
+    for (line = headers; line && *line && !validate; line = next)
+    {
+        if ((next = wcschr(line, '\n')))
+            *next++ = 0;
+        if (!wcsnicmp(line, L"Cache-Control:", ARRAY_SIZE(L"Cache-Control:") - 1))
+        {
+            line += ARRAY_SIZE(L"Cache-Control:") - 1;
+            validate = cached_header_has_token(line, L"no-cache") || cached_header_has_token(line, L"no-store");
+        }
+        else if (!wcsnicmp(line, L"Pragma:", ARRAY_SIZE(L"Pragma:") - 1))
+        {
+            validate = cached_header_has_token(line + ARRAY_SIZE(L"Pragma:") - 1, L"no-cache");
+        }
+    }
+
+    free(headers);
+    return validate;
+}
+
 static DWORD open_cached_response(http_request_t *request)
 {
     INTERNET_CACHE_ENTRY_INFOW *info;
@@ -6104,7 +6158,8 @@ static DWORD open_cached_response(http_request_t *request)
         return ERROR_FILE_NOT_FOUND;
     }
     if (!GetUrlCacheEntryInfoW(url, info, &size) || !info->lpszLocalFileName ||
-        (!(request->hdr.dwFlags & INTERNET_FLAG_FROM_CACHE) && !cache_entry_fresh(request, url, info)))
+        (!(request->hdr.dwFlags & INTERNET_FLAG_FROM_CACHE) &&
+         (!cache_entry_fresh(request, url, info) || cached_response_needs_validation(info, size))))
     {
         free(info);
         free(url);

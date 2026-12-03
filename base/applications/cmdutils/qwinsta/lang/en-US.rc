@@ -15,4 +15,12 @@ BEGIN
     IDS_NO_SESSION "No session exists for %s\n"
     IDS_ENUM_ERROR "Error %lu while getting the session names\n"
     IDS_ERROR "Error [%lu]: "
+    IDS_HEADER_MODE " SESSIONNAME               STATE   DEVICE    TYPE             BAUD  PARITY  DATA  STOP\n"
+    IDS_HEADER_FLOW " SESSIONNAME               STATE   DEVICE    TYPE           FLOW CONTROL\n"
+    IDS_HEADER_CONNECT " SESSIONNAME               STATE   DEVICE    TYPE           CONNECT\n"
+    IDS_HEADER_FLOW_CONNECT " SESSIONNAME               DEVICE    FLOW CONTROL               CONNECT\n"
+    IDS_HEADER_VM "   #  SESSIONNAME       USER NAME        SESSION ID   STATE    HOST NAME \n"
+    IDS_COUNTER_CREATED "Total sessions created: %lu\n"
+    IDS_COUNTER_DISCONNECTED "Total sessions disconnected: %lu\n"
+    IDS_COUNTER_RECONNECTED "Total sessions reconnected: %lu\n"
 END

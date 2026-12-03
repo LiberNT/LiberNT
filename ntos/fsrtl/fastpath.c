@@ -268,6 +268,13 @@ FsRtlIncrementCcFastReadWait(VOID)
 
 VOID
 NTAPI
+FsRtlIncrementCcFastMdlReadWait(VOID)
+{
+    InterlockedIncrement((PLONG)&CcFastMdlReadWait);
+}
+
+VOID
+NTAPI
 FsRtlIncrementCcFastReadNotPossible(VOID)
 {
     InterlockedIncrement((PLONG)&CcFastReadNotPossible);

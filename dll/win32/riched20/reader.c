@@ -2494,9 +2494,19 @@ static void SpecialChar (RTF_Info *info)
 		break;
 	}
 	case rtfLine:
+#ifdef __REACTOS__
+            if (!info->editor->bEmulateVersion10)
+            {
+                RTFFlushOutputBuffer(info);
+                ME_InsertEndRowFromCursor(info->editor, 0);
+                break;
+            }
+            /* RichEdit 1.0 ends the paragraph at a line break */
+#else
             RTFFlushOutputBuffer(info);
             ME_InsertEndRowFromCursor(info->editor, 0);
             break;
+#endif
 	case rtfPage:
 	case rtfSect:
 	case rtfPar:

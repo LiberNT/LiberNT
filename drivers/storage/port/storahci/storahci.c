@@ -841,17 +841,26 @@ AhciStartSrbCommand(
 
 static
 VOID
-AhciAtaReadWrite(
+AhciAtaReadWriteVerify(
     _In_ PAHCI_ADAPTER Adapter,
     _In_ PAHCI_PORT Port,
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
     PUCHAR Cdb = Srb->Cdb;
     ULONGLONG Lba;
+    ULONGLONG Limit;
     ULONG Count;
+    BOOLEAN Verify = Cdb[0] == SCSIOP_VERIFY || Cdb[0] == SCSIOP_VERIFY16;
     BOOLEAN Write;
     BOOLEAN ForceUnitAccess;
     PAHCI_FIS_H2D Fis;
+
+    if (Verify && (Srb->CdbLength < (Cdb[0] == SCSIOP_VERIFY ? 10 : 16) ||
+                   (Cdb[1] & ~0x10) != 0))
+    {
+        AhciInvalidField(Adapter, Srb);
+        return;
+    }
 
     switch (Cdb[0])
     {
@@ -861,6 +870,7 @@ AhciAtaReadWrite(
             Count = Cdb[4] ? Cdb[4] : 256;
             break;
 
+        case SCSIOP_VERIFY:
         case SCSIOP_READ:
         case SCSIOP_WRITE:
             Lba = AhciGetBe32(&Cdb[2]);
@@ -890,13 +900,18 @@ AhciAtaReadWrite(
         return;
     }
 
-    if (Lba >= Port->SectorCount || Count > Port->SectorCount - Lba)
+    /* The device checks a verified range against its capacity; only the command's address width is checked here */
+    Limit = Verify ? (Port->Lba48 ? 1ULL << 48 : 1ULL << 28) : Port->SectorCount;
+    if (Lba >= Limit || Count > Limit - Lba)
     {
         AhciCompleteWithSense(Adapter, Srb, SCSI_SENSE_ILLEGAL_REQUEST, SCSI_ADSENSE_ILLEGAL_BLOCK, 0);
         return;
     }
 
-    if ((ULONGLONG)Count * Port->SectorSize != Srb->DataTransferLength ||
+    if (Verify)
+        Srb->DataTransferLength = 0;
+
+    if ((!Verify && (ULONGLONG)Count * Port->SectorSize != Srb->DataTransferLength) ||
         Count > (Port->Lba48 ? 65536u : 256u))
     {
         /* FIXME: 28-bit only disks reject transfers above 256 sectors instead of splitting them */
@@ -906,7 +921,7 @@ AhciAtaReadWrite(
 
     if (Port->Lba48)
     {
-        Fis = AhciPrepareFis(Port, Write ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_READ_DMA_EXT);
+        Fis = AhciPrepareFis(Port, Verify ? ATA_CMD_VERIFY_EXT : (Write ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_READ_DMA_EXT));
         Fis->Device = ATA_DEVICE_LBA;
         Fis->Lba3 = (UCHAR)(Lba >> 24);
         Fis->Lba4 = (UCHAR)(Lba >> 32);
@@ -915,7 +930,7 @@ AhciAtaReadWrite(
     }
     else
     {
-        Fis = AhciPrepareFis(Port, Write ? ATA_CMD_WRITE_DMA : ATA_CMD_READ_DMA);
+        Fis = AhciPrepareFis(Port, Verify ? ATA_CMD_VERIFY : (Write ? ATA_CMD_WRITE_DMA : ATA_CMD_READ_DMA));
         Fis->Device = ATA_DEVICE_LBA | (UCHAR)((Lba >> 24) & 0x0F);
     }
     Fis->Lba0 = (UCHAR)Lba;
@@ -950,13 +965,14 @@ AhciIssueSrbFlush(
     _In_ PAHCI_PORT Port,
     _In_ PSCSI_REQUEST_BLOCK Srb)
 {
-    PAHCI_FIS_H2D Fis = AhciPrepareFis(Port, Port->FlushExt ? ATA_CMD_FLUSH_CACHE_EXT : ATA_CMD_FLUSH_CACHE);
+    PAHCI_FIS_H2D Fis;
 
+    ASSERT(Port->ActiveKind == AhciCommandSrb);
+    ASSERT(Port->ActiveSrb == Srb);
+    ASSERT(Port->ActiveOperation == AhciOperationWriteThenFlush);
+
+    Fis = AhciPrepareFis(Port, Port->FlushExt ? ATA_CMD_FLUSH_CACHE_EXT : ATA_CMD_FLUSH_CACHE);
     Fis->Device = ATA_DEVICE_LBA;
-    ASSERT(Port->ActiveKind == AhciCommandIdle);
-    ASSERT(Port->ActiveSrb == NULL);
-    Port->ActiveKind = AhciCommandSrb;
-    Port->ActiveSrb = Srb;
     Port->ActiveOperation = AhciOperationData;
     AhciIssueCommand(Adapter, Port, 0, 0);
 }
@@ -1139,6 +1155,15 @@ AhciCommandDone(
     AHCI_OPERATION Operation = Port->ActiveOperation;
 
     ASSERT(Srb != NULL);
+    ASSERT(Port->ActiveKind != AhciCommandIdle);
+
+    if (Operation == AhciOperationWriteThenFlush)
+    {
+        /* The flush continues the write's request, so the port is never published idle in between */
+        AhciIssueSrbFlush(Adapter, Port, Srb);
+        return;
+    }
+
     Port->ActiveKind = AhciCommandIdle;
     Port->ActiveSrb = NULL;
 
@@ -1149,7 +1174,8 @@ AhciCommandDone(
             break;
 
         case AhciOperationWriteThenFlush:
-            AhciIssueSrbFlush(Adapter, Port, Srb);
+            /* Handled above without publishing the idle state */
+            ASSERT(FALSE);
             break;
 
         case AhciOperationPassThrough:
@@ -1323,8 +1349,6 @@ AhciExecuteScsi(
     {
         case SCSIOP_TEST_UNIT_READY:
         case SCSIOP_START_STOP_UNIT:
-        case SCSIOP_VERIFY:
-        case SCSIOP_VERIFY16:
         case SCSIOP_SEEK:
             Srb->DataTransferLength = 0;
             AhciCompleteSrb(Adapter, Srb, SRB_STATUS_SUCCESS);
@@ -1361,6 +1385,8 @@ AhciExecuteScsi(
             AhciReportLuns(Adapter, Srb);
             break;
 
+        case SCSIOP_VERIFY:
+        case SCSIOP_VERIFY16:
         case SCSIOP_READ6:
         case SCSIOP_WRITE6:
         case SCSIOP_READ:
@@ -1369,7 +1395,7 @@ AhciExecuteScsi(
         case SCSIOP_WRITE12:
         case SCSIOP_READ16:
         case SCSIOP_WRITE16:
-            AhciAtaReadWrite(Adapter, Port, Srb);
+            AhciAtaReadWriteVerify(Adapter, Port, Srb);
             break;
 
         case SCSIOP_SYNCHRONIZE_CACHE:
@@ -1397,6 +1423,10 @@ AhciHwStartIo(
 {
     PAHCI_ADAPTER Adapter = DeviceExtension;
     PAHCI_PORT Port;
+    STOR_LOCK_HANDLE LockHandle;
+
+    /* In full-duplex mode start-I/O runs beside the ISR, which holds the interrupt lock */
+    StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
 
     switch (Srb->Function)
     {
@@ -1408,10 +1438,13 @@ AhciHwStartIo(
         case SRB_FUNCTION_SHUTDOWN:
             if (Srb->PathId < AHCI_MAX_PORTS &&
                 (Adapter->PortsImplemented & (1u << Srb->PathId)) &&
-                Adapter->Ports[Srb->PathId].DeviceType == AhciDeviceAta &&
-                Adapter->Ports[Srb->PathId].ActiveKind == AhciCommandIdle)
+                Adapter->Ports[Srb->PathId].DeviceType == AhciDeviceAta)
             {
-                AhciAtaFlush(Adapter, &Adapter->Ports[Srb->PathId], Srb);
+                Port = &Adapter->Ports[Srb->PathId];
+                if (Port->ActiveKind == AhciCommandIdle)
+                    AhciAtaFlush(Adapter, Port, Srb);
+                else
+                    AhciCompleteSrb(Adapter, Srb, SRB_STATUS_BUSY);
             }
             else
             {
@@ -1441,6 +1474,7 @@ AhciHwStartIo(
             break;
     }
 
+    StorPortReleaseSpinLock(Adapter, &LockHandle);
     return TRUE;
 }
 
@@ -1453,11 +1487,13 @@ AhciHwResetBus(
 {
     PAHCI_ADAPTER Adapter = DeviceExtension;
     PAHCI_PORT Port;
+    STOR_LOCK_HANDLE LockHandle;
 
     if (PathId >= AHCI_MAX_PORTS || !(Adapter->PortsImplemented & (1u << PathId)))
         return TRUE;
 
     Port = &Adapter->Ports[PathId];
+    StorPortAcquireSpinLock(Adapter, InterruptLock, NULL, &LockHandle);
     Port->ActiveKind = AhciCommandIdle;
     Port->ActiveSrb = NULL;
 
@@ -1466,6 +1502,7 @@ AhciHwResetBus(
         AhciResetLink(Adapter, Port);
         AhciRecoverPort(Adapter, Port, TRUE);
     }
+    StorPortReleaseSpinLock(Adapter, &LockHandle);
 
     StorPortCompleteRequest(Adapter, (UCHAR)PathId, SP_UNTAGGED, SP_UNTAGGED, SRB_STATUS_BUS_RESET);
     return TRUE;
@@ -1695,7 +1732,7 @@ AhciHwFindAdapter(
     ConfigInfo->MaximumNumberOfTargets = 1;
     ConfigInfo->MaximumNumberOfLogicalUnits = 1;
     ConfigInfo->ResetTargetSupported = TRUE;
-    ConfigInfo->SynchronizationModel = StorSynchronizeHalfDuplex;
+    ConfigInfo->SynchronizationModel = StorSynchronizeFullDuplex;
     ConfigInfo->HwMSInterruptRoutine = AhciHwMSInterrupt;
     ConfigInfo->InterruptSynchronizationMode = InterruptSynchronizeAll;
 

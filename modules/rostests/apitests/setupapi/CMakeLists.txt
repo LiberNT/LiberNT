@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ClassPropertyAndLog.c
     AcpiDeviceCapabilities.c
     ClassAddProperty.c
     CfgMgr32EnumSubkeys.c

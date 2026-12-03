@@ -417,6 +417,8 @@ static BOOL SendSolidTile(RDP_GFX *gfx, UINT32 color, const GFX_TILE *tile)
     fill.fillPixel.B = (BYTE)color;
     fill.fillPixel.G = (BYTE)(color >> 8);
     fill.fillPixel.R = (BYTE)(color >> 16);
+    /* MS-RDPEGFX 2.2.1.3 has XA ignored on an XRGB surface, but mstsc draws a fill with XA 0 black */
+    fill.fillPixel.XA = 0xFF;
     fill.fillRectCount = 1;
     fill.fillRects = &rect;
     return gfx->Context->SolidFill(gfx->Context, &fill) == CHANNEL_RC_OK;

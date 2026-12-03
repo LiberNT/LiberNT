@@ -3835,6 +3835,8 @@ Return Value:
             {
                 PCCB Ccb;
 
+                NT_ASSERT( FileObject->FsContext2 != NULL );
+
                 Ccb = (PCCB)FileObject->FsContext2;
 
                 //

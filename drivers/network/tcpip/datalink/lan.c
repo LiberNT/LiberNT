@@ -26,6 +26,9 @@ typedef struct _LAN_WQ_ITEM {
 } LAN_WQ_ITEM, *PLAN_WQ_ITEM;
 
 NPAGED_LOOKASIDE_LIST LanWqLookaside;
+static NPAGED_LOOKASIDE_LIST LanFrameLookaside;
+
+#define LAN_FRAME_LOOKASIDE_SIZE 2048
 
 typedef struct _RECONFIGURE_CONTEXT {
     LIST_ENTRY ListEntry;
@@ -345,16 +348,21 @@ VOID NTAPI ProtocolSendComplete(
     PNET_BUFFER_LIST Nbl, NextNbl;
     PVOID Buffer;
     PMDL Mdl;
+    BOOLEAN FromLookaside;
 
     for (Nbl = NetBufferLists; Nbl; Nbl = NextNbl)
     {
         NextNbl = NET_BUFFER_LIST_NEXT_NBL(Nbl);
 
         Buffer = Nbl->ProtocolReserved[0];
+        FromLookaside = Nbl->ProtocolReserved[1] != NULL;
         Mdl = NET_BUFFER_FIRST_MDL(NET_BUFFER_LIST_FIRST_NB(Nbl));
         NdisFreeNetBufferList(Nbl);
         NdisFreeMdl(Mdl);
-        ExFreePoolWithTag(Buffer, PACKET_BUFFER_TAG);
+        if (FromLookaside)
+            ExFreeToNPagedLookasideList(&LanFrameLookaside, Buffer);
+        else
+            ExFreePoolWithTag(Buffer, PACKET_BUFFER_TAG);
 
         LanSendDone(Adapter);
     }
@@ -385,7 +393,8 @@ VOID LanReceiveWorker( PVOID Context ) {
     PacketType = PC(IPPacket.NdisPacket)->PacketType;
 
     /* Update interface stats */
-    Interface->Stats.InBytes += IPPacket.TotalSize + Adapter->HeaderSize;
+    InterlockedExchangeAdd((volatile LONG *)&Interface->Stats.InBytes,
+                           (LONG)(IPPacket.TotalSize + Adapter->HeaderSize));
 
     /* NDIS packet is freed in all of these cases */
     switch (PacketType) {
@@ -405,10 +414,44 @@ VOID LanReceiveWorker( PVOID Context ) {
     ExReleaseRundownProtection(&Adapter->WorkRundown);
 }
 
-BOOLEAN LanSubmitReceiveWork(
+/* Unfragmented TCP for a local address runs only spin-locked code up to lwIP's mailbox, so it is received in place */
+static BOOLEAN LanCanReceiveInline(
+    PIP_INTERFACE Interface,
+    PNDIS_PACKET Packet) {
+    PIPv4_HEADER Header;
+    IP_ADDRESS Destination;
+    BOOLEAN Forward;
+    PCHAR Data;
+    UINT Size;
+    UINT HeaderSize;
+
+    if (PC(Packet)->PacketType != ETYPE_IPv4)
+        return FALSE;
+
+    GetDataPtr(Packet, 0, &Data, &Size);
+    if (!Data || Size < sizeof(IPv4_HEADER))
+        return FALSE;
+
+    Header = (PIPv4_HEADER)Data;
+    HeaderSize = (Header->VerIHL & 0x0F) << 2;
+    if ((Header->VerIHL >> 4) != 4 ||
+        HeaderSize < sizeof(IPv4_HEADER) ||
+        HeaderSize > Size ||
+        Header->Protocol != IPPROTO_TCP ||
+        (WN2H(Header->FlagsFragOfs) & (IPv4_FRAGOFS_MASK | IPv4_MF_MASK)) != 0)
+    {
+        return FALSE;
+    }
+
+    AddrInitIPv4(&Destination, Header->DstAddr);
+    return IPv4AcceptDestination(Interface, &Destination, &Forward);
+}
+
+static BOOLEAN LanSubmitReceive(
     NDIS_HANDLE BindingContext,
     PNDIS_PACKET Packet,
-    UINT BytesTransferred) {
+    UINT BytesTransferred,
+    BOOLEAN AllowInline) {
     PLAN_ADAPTER Adapter = (PLAN_ADAPTER)BindingContext;
     PLAN_WQ_ITEM WQItem;
     PIP_INTERFACE Interface;
@@ -437,6 +480,13 @@ BOOLEAN LanSubmitReceiveWork(
     WQItem->Interface = Interface;
     WQItem->BytesTransferred = BytesTransferred;
 
+    if (AllowInline && LanCanReceiveInline(Interface, Packet))
+    {
+        ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+        LanReceiveWorker(WQItem);
+        return TRUE;
+    }
+
     if (!ChewCreate( LanReceiveWorker, WQItem ))
     {
         ExFreeToNPagedLookasideList(&LanWqLookaside, WQItem);
@@ -449,6 +499,13 @@ BOOLEAN LanSubmitReceiveWork(
 Failure:
     ExReleaseRundownProtection(&Adapter->WorkRundown);
     return FALSE;
+}
+
+BOOLEAN LanSubmitReceiveWork(
+    NDIS_HANDLE BindingContext,
+    PNDIS_PACKET Packet,
+    UINT BytesTransferred) {
+    return LanSubmitReceive(BindingContext, Packet, BytesTransferred, FALSE);
 }
 
 static ULONG LanCopyNetBuffer(
@@ -550,7 +607,7 @@ VOID NTAPI ProtocolReceive(
             GetDataPtr(NdisPacket, 0, &BufferData, &PacketSize);
 
             if (LanCopyNetBuffer(NetBuffer, Adapter->HeaderSize, (PUCHAR)BufferData, PacketSize) != PacketSize ||
-                !LanSubmitReceiveWork(BindingContext, NdisPacket, PacketSize))
+                !LanSubmitReceive(BindingContext, NdisPacket, PacketSize, TRUE))
             {
                 FreeNdisPacket(NdisPacket);
             }
@@ -1062,6 +1119,7 @@ VOID LANTransmit(
     PNET_BUFFER_LIST Nbl;
     PMDL Mdl;
     PIP_INTERFACE Interface = Adapter->Context;
+    BOOLEAN FromLookaside;
 
     TI_DbgPrint(DEBUG_DATALINK,
 		("Called( NdisPacket %x, Offset %d, Adapter %x )\n",
@@ -1096,13 +1154,19 @@ VOID LANTransmit(
     GetDataPtr( NdisPacket, 0, &OldData, &OldSize );
 
     Size = OldSize + Adapter->HeaderSize;
-    Data = ExAllocatePoolWithTag(NonPagedPool, Size, PACKET_BUFFER_TAG);
+    FromLookaside = Size <= LAN_FRAME_LOOKASIDE_SIZE;
+    if (FromLookaside)
+        Data = ExAllocateFromNPagedLookasideList(&LanFrameLookaside);
+    else
+        Data = ExAllocatePoolWithTag(NonPagedPool, Size, PACKET_BUFFER_TAG);
     Mdl = Data ? NdisAllocateMdl(Adapter->NdisHandle, Data, Size) : NULL;
     Nbl = Mdl ? NdisAllocateNetBufferAndNetBufferList(Adapter->NblPool, 0, 0, Mdl, 0, Size) : NULL;
     if (!Nbl) {
         if (Mdl)
             NdisFreeMdl(Mdl);
-        if (Data)
+        if (Data && FromLookaside)
+            ExFreeToNPagedLookasideList(&LanFrameLookaside, Data);
+        else if (Data)
             ExFreePoolWithTag(Data, PACKET_BUFFER_TAG);
         LanSendDone(Adapter);
         (*PC(NdisPacket)->DLComplete)(PC(NdisPacket)->Context, NdisPacket, NDIS_STATUS_RESOURCES);
@@ -1110,6 +1174,7 @@ VOID LANTransmit(
     }
 
     Nbl->ProtocolReserved[0] = Data;
+    Nbl->ProtocolReserved[1] = FromLookaside ? Data : NULL;
     Nbl->SourceHandle = Adapter->NdisHandle;
 
     RtlCopyMemory(Data + Adapter->HeaderSize, OldData, OldSize);
@@ -1798,6 +1863,7 @@ LANUnregisterProtocol(VOID)
         ProtocolRegistered = FALSE;
 
         ExDeleteNPagedLookasideList(&LanWqLookaside);
+        ExDeleteNPagedLookasideList(&LanFrameLookaside);
     }
 }
 
@@ -1831,6 +1897,8 @@ NTSTATUS LANRegisterProtocol(
 
     ExInitializeNPagedLookasideList(&LanWqLookaside, NULL, NULL, 0,
                                     sizeof(LAN_WQ_ITEM), WQ_CONTEXT_TAG, 0);
+    ExInitializeNPagedLookasideList(&LanFrameLookaside, NULL, NULL, 0,
+                                    LAN_FRAME_LOOKASIDE_SIZE, PACKET_BUFFER_TAG, 0);
 
     /* Set up protocol characteristics */
     RtlZeroMemory(&ProtChars, sizeof(ProtChars));

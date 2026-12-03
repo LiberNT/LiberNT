@@ -67,7 +67,7 @@ set_source_files_properties(${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PRO
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../rtl/include")
 list(APPEND MM_TESTS ${LXCORE_TESTS} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
 
-set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image stress ccmm ntfile writeback ntpaging async sys process highmem lxmm)
+set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
 
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})

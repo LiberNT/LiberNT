@@ -212,6 +212,8 @@ ObpCaptureObjectCreateInformation(
 
     if (Supplied.Length != sizeof(OBJECT_ATTRIBUTES))
         return STATUS_INVALID_PARAMETER;
+    if (Supplied.Attributes & ~(AccessMode == KernelMode ? OBJ_VALID_KERNEL_ATTRIBUTES : OBJ_VALID_ATTRIBUTES))
+        return STATUS_INVALID_PARAMETER;
 
     ObjectCreateInfo->RootDirectory = Supplied.RootDirectory;
     ObjectCreateInfo->Attributes = ObpValidateAttributes(Supplied.Attributes,

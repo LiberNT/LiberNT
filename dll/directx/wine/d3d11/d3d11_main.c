@@ -200,6 +200,11 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         WARN("The Direct3D 11 SDK layers are not installed.\n");
         return DXGI_ERROR_SDK_COMPONENT_MISSING;
     }
+    if (adapter && driver_type != D3D_DRIVER_TYPE_UNKNOWN)
+    {
+        WARN("An explicit adapter requires D3D_DRIVER_TYPE_UNKNOWN.\n");
+        return E_INVALIDARG;
+    }
     if (!adapter && driver_type == D3D_DRIVER_TYPE_UNKNOWN)
     {
         WARN("No adapter for D3D_DRIVER_TYPE_UNKNOWN.\n");
@@ -313,9 +318,15 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
             {
                 if (!swrast)
                 {
+#ifdef __REACTOS__
+                    WARN("Software device requested, but NULL swrast passed, returning E_INVALIDARG.\n");
+                    hr = E_INVALIDARG;
+#else
                     WARN("Software device requested, but NULL swrast passed, returning E_FAIL.\n");
+                    hr = E_FAIL;
+#endif
                     IDXGIFactory_Release(factory);
-                    return E_FAIL;
+                    return hr;
                 }
                 hr = IDXGIFactory_CreateSoftwareAdapter(factory, swrast, &adapter);
                 if (FAILED(hr))

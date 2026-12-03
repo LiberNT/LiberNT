@@ -46,6 +46,7 @@ typedef struct
     BOOL bShutdownWithoutLogon;
     BOOL bIgnoreShiftOverride;
     BOOL bRefreshSettings;
+    BOOL bLiveSystem;
 
     ULONG nShutdownAction;
     INT nPendingAction;
@@ -193,6 +194,9 @@ ReadRegSzValue(
     _In_ HKEY hKey,
     _In_ PCWSTR pszValue,
     _Out_ PWSTR* pValue);
+
+BOOL
+IsLiveSystem(VOID);
 
 LONG
 ReadRegDwordValue(

@@ -513,6 +513,7 @@ WinMain(
     }
 
     SetupType = GetSetupType();
+    WLSession->LiveSystem = IsLiveSystem();
     DisplayStatusMessage(WLSession,
                          SetupType ? WLSession->ApplicationDesktop
                                    : WLSession->WinlogonDesktop,
@@ -560,7 +561,9 @@ WinMain(
         ERR("WL: Failed to initialize SAS\n");
         ExitProcess(2);
     }
+    StartDeviceEventDelivery();
 
+    SetSessionLogon(NULL);
     if (!GetSetupType() && !StartRemoteConsole(WLSession))
         TRACE("WL: No remote console for this session\n");
 

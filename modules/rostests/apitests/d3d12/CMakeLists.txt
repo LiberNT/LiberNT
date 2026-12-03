@@ -7,8 +7,13 @@ list(APPEND SOURCE
     blend.cpp
     bundle.cpp
     capsuse.cpp
+    cmdsig.cpp
+    committed.cpp
+    createlayout.cpp
     ddibuild.cpp
+    descheap.cpp
     device.cpp
+    devlevel.cpp
     dred.cpp
     factory.cpp
     fencekill.cpp
@@ -16,15 +21,25 @@ list(APPEND SOURCE
     feedback.cpp
     features.cpp
     formatsupport.cpp
+    heapdesc.cpp
     heaps.cpp
     interfaces.cpp
+    nulloutput.cpp
+    packedyuv.cpp
     pipeline.cpp
     pipelib.cpp
+    placedres.cpp
+    psodesc.cpp
+    queryheap.cpp
     queue.cpp
+    queuedesc.cpp
     raster.cpp
     relaxed.cpp
     renderpass.cpp
+    resdesc.cpp
+    rootblob.cpp
     rootsig.cpp
+    rsserial.cpp
     rootstate.cpp
     sharedfence.cpp
     sampler.cpp
@@ -35,8 +50,10 @@ list(APPEND SOURCE
     swizzle.cpp
     topology.cpp
     uav.cpp
+    uavclear.cpp
     util.cpp
     versions.cpp
+    viewdesc.cpp
     video.cpp
     viewinst.cpp
     vrs.cpp

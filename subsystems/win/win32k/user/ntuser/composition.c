@@ -62,8 +62,21 @@ typedef struct _REDIRECT_ENTRY
     BOOL         Maximized;
     BOOL         MinRectValid;
     RECTL        MinRect;
+    RECTL        RestoreClient;
+    LONG         RestoreCx;
+    LONG         RestoreCy;
     ULONG        AnimFlags;
     BOOL         AnimPending;
+    BOOL         AnimDxValid;
+    ULONG        AnimDxGlobalShare;
+    ULONG        AnimDxGeneration;
+    LUID         AnimDxAdapterLuid;
+    ULONGLONG    AnimDxUpdateId;
+    DWM_DX_SHARED_SURFACE_INFO AnimDxInfo;
+    ULONG        AnimDxDrawWidth;
+    ULONG        AnimDxDrawHeight;
+    ULONG        AnimDxSourceWidth;
+    ULONG        AnimDxSourceHeight;
     LONGLONG     AnimStart;
     LONGLONG     AnimDuration;
     RECTL        AnimRect;
@@ -1687,6 +1700,91 @@ IntCompositionGetRedirectSurface(_In_ PWND Wnd)
     return e->Redirect.psurf;
 }
 
+BOOL
+IntCompositionCopyLayeredBits(_In_ PWND Wnd, _In_ HDC hdcSrc, _In_ const RECTL *Dest, _In_ LONG SrcX, _In_ LONG SrcY)
+{
+    REDIRECT_ENTRY *e;
+    PSURFACE psurfDst, psurfSrc;
+    PPDEVOBJ ppdev;
+    EXLATEOBJ exlo;
+    RECTL rcDst, rcBacking;
+    POINTL ptSrc;
+    PDC pdcSrc;
+    BOOL Ok;
+
+    ASSERT(Wnd != NULL);
+    ASSERT(Dest != NULL);
+    if (!gbCompositionEnabled || Wnd->spwndParent != UserGetDesktopWindow() || Wnd == UserGetDesktopWindow())
+        return FALSE;
+
+    e = IntCompositionFind(Wnd);
+    if (e == NULL)
+        e = IntCompositionAlloc(Wnd);
+    if (e == NULL)
+        return FALSE;
+    psurfDst = IntCompositionEnsureSurface(Wnd, &e->Redirect);
+    if (psurfDst == NULL || e->Redirect.Virtual)
+        return FALSE;
+
+    pdcSrc = DC_LockDc(hdcSrc);
+    if (pdcSrc == NULL)
+        return FALSE;
+    psurfSrc = pdcSrc->dclevel.pSurface;
+    if (psurfSrc == NULL)
+    {
+        DC_UnlockDc(pdcSrc);
+        return FALSE;
+    }
+
+    rcBacking.left = 0;
+    rcBacking.top = 0;
+    rcBacking.right = e->Redirect.cx;
+    rcBacking.bottom = e->Redirect.cy;
+    rcDst = *Dest;
+    ptSrc.x = SrcX + pdcSrc->ptlDCOrig.x;
+    ptSrc.y = SrcY + pdcSrc->ptlDCOrig.y;
+    if (ptSrc.x < 0)
+    {
+        rcDst.left -= ptSrc.x;
+        ptSrc.x = 0;
+    }
+    if (ptSrc.y < 0)
+    {
+        rcDst.top -= ptSrc.y;
+        ptSrc.y = 0;
+    }
+    rcDst.right = min(rcDst.right, rcDst.left + psurfSrc->SurfObj.sizlBitmap.cx - ptSrc.x);
+    rcDst.bottom = min(rcDst.bottom, rcDst.top + psurfSrc->SurfObj.sizlBitmap.cy - ptSrc.y);
+    if (rcDst.left < 0)
+    {
+        ptSrc.x -= rcDst.left;
+        rcDst.left = 0;
+    }
+    if (rcDst.top < 0)
+    {
+        ptSrc.y -= rcDst.top;
+        rcDst.top = 0;
+    }
+    if (!RECTL_bIntersectRect(&rcDst, &rcDst, &rcBacking))
+    {
+        DC_UnlockDc(pdcSrc);
+        return TRUE;
+    }
+    ASSERT(ptSrc.x >= 0 && ptSrc.y >= 0);
+    ASSERT(ptSrc.x + (rcDst.right - rcDst.left) <= psurfSrc->SurfObj.sizlBitmap.cx);
+    ASSERT(ptSrc.y + (rcDst.bottom - rcDst.top) <= psurfSrc->SurfObj.sizlBitmap.cy);
+
+    EXLATEOBJ_vInitialize(&exlo, psurfSrc->ppal, psurfDst->ppal, 0xffffff, 0xffffff, 0);
+    ppdev = IntCompositionLockDevice();
+    Ok = IntEngCopyBits(&psurfDst->SurfObj, &psurfSrc->SurfObj, NULL, &exlo.xlo, &rcDst, &ptSrc);
+    if (Ok)
+        IntCompositionDamageBacking(psurfDst, &rcDst);
+    IntCompositionUnlockDevice(ppdev);
+    EXLATEOBJ_vCleanup(&exlo);
+    DC_UnlockDc(pdcSrc);
+    return Ok;
+}
+
 VOID
 IntCompositionOnWindowCreate(_In_ PWND Wnd)
 {
@@ -1844,6 +1942,7 @@ IntCompositionCancelAnimation(_Inout_ REDIRECT_ENTRY *Entry)
 
     Entry->AnimFlags = 0;
     Entry->AnimPending = FALSE;
+    Entry->AnimDxValid = FALSE;
     if (IntCompositionAccumulatePositionDamage(&Entry->AnimDamage))
         IntCompositionMarkDamage(FALSE);
 }
@@ -1876,6 +1975,20 @@ IntCompositionStartAnimation(_Inout_ REDIRECT_ENTRY *Entry,
     Entry->AnimAnchor.y = Target->top;
     Entry->AnimFlags = Flags;
     Entry->AnimStart = (LONGLONG)KeQueryInterruptTime();
+    Entry->AnimDxValid = Flags == DWM_ANIM_MINIMIZE && Entry->Redirect.DxGlobalShare != 0 &&
+                         Entry->Redirect.DxPublishedUpdateId != 0;
+    if (Entry->AnimDxValid)
+    {
+        Entry->AnimDxGlobalShare = Entry->Redirect.DxGlobalShare;
+        Entry->AnimDxGeneration = Entry->Redirect.DxGeneration;
+        Entry->AnimDxAdapterLuid = Entry->Redirect.DxAdapterLuid;
+        Entry->AnimDxUpdateId = Entry->Redirect.DxPublishedUpdateId;
+        Entry->AnimDxInfo = Entry->Redirect.DxInfo;
+        Entry->AnimDxDrawWidth = Entry->Redirect.DxDrawWidth;
+        Entry->AnimDxDrawHeight = Entry->Redirect.DxDrawHeight;
+        Entry->AnimDxSourceWidth = Entry->Redirect.DxSourceWidth;
+        Entry->AnimDxSourceHeight = Entry->Redirect.DxSourceHeight;
+    }
     if (Flags == DWM_ANIM_MINIMIZE)
         Entry->AnimDuration = COMPOSITION_ANIM_MINIMIZE_100NS;
     else if (Flags == DWM_ANIM_MOVE || Flags == DWM_ANIM_MAXIMIZE)
@@ -1928,6 +2041,28 @@ IntCompositionAnimEdge(_In_ LONG Edge, _In_ LONG Anchor, _In_ ULONG Scale)
                            COMPOSITION_ANIM_SCALE);
 }
 
+static VOID
+IntCompositionRaiseMinimizeAnimations(_In_ ULONG Count)
+{
+    ULONG End = Count;
+    ULONG Index;
+
+    ASSERT(Count <= DWM_MAX_WINDOWS);
+    for (Index = Count; Index-- > 0;)
+    {
+        DWM_WIN Animated;
+
+        if (g_DwmFrameWindows[Index].AnimFlags != DWM_ANIM_MINIMIZE)
+            continue;
+        End--;
+        if (Index == End)
+            continue;
+        Animated = g_DwmFrameWindows[Index];
+        RtlMoveMemory(&g_DwmFrameWindows[Index], &g_DwmFrameWindows[Index + 1], (End - Index) * sizeof(DWM_WIN));
+        g_DwmFrameWindows[End] = Animated;
+    }
+}
+
 static BOOL
 IntCompositionEvaluateAnimation(_Inout_ REDIRECT_ENTRY *Entry,
                                 _In_ LONGLONG Now, _Out_ PRECTL prc,
@@ -1945,6 +2080,7 @@ IntCompositionEvaluateAnimation(_Inout_ REDIRECT_ENTRY *Entry,
         if (Entry->AnimFlags == DWM_ANIM_MOVE || Entry->AnimFlags == DWM_ANIM_MAXIMIZE)
             RECTL_bUnionRect(prcDamage, prcDamage, &Entry->AnimTarget);
         Entry->AnimFlags = 0;
+        Entry->AnimDxValid = FALSE;
         return FALSE;
     }
     if (Elapsed < 0)
@@ -3195,6 +3331,9 @@ static VOID
 IntCompositionExportDxLayer(
     _In_ PWND TopWnd,
     _Inout_ PWND_REDIRECT Redirect,
+    _In_ BOOLEAN Frozen,
+    _In_ LONG FrozenCx,
+    _In_ LONG FrozenCy,
     _Out_ PRECTL Visible);
 
 /*
@@ -3376,6 +3515,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         BOOL Held;
         BOOL HiddenMinimized = FALSE;
         BOOL NoRedirection;
+        BOOL Frozen;
         RECTL Shown;
 
         if (e == NULL)
@@ -3560,13 +3700,19 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         if (PaintDeferred)
             PaintDamageDeferred = TRUE;
         Held = e->Redirect.FrontHeld;
+        Frozen = NoRedirection && (w->style & WS_MINIMIZE) && e->RestoreCx > 0 && e->RestoreCy > 0;
+        if (NoRedirection && !(w->style & WS_MINIMIZE))
+        {
+            e->RestoreCx = w->rcWindow.right - w->rcWindow.left;
+            e->RestoreCy = w->rcWindow.bottom - w->rcWindow.top;
+        }
         Shown = *(PRECTL)&w->rcWindow;
         IntCompositionHeldRect(&e->Redirect, (PRECTL)&w->rcWindow, &Shown);
         g_DwmFrameWindows[count].x = Shown.left;
         g_DwmFrameWindows[count].y = Shown.top;
-        g_DwmFrameWindows[count].cx = NoRedirection ? w->rcWindow.right - w->rcWindow.left :
+        g_DwmFrameWindows[count].cx = Frozen ? e->RestoreCx : NoRedirection ? w->rcWindow.right - w->rcWindow.left :
             (Held || e->Redirect.Virtual ? e->Redirect.FrontCx : e->Redirect.cx);
-        g_DwmFrameWindows[count].cy = NoRedirection ? w->rcWindow.bottom - w->rcWindow.top :
+        g_DwmFrameWindows[count].cy = Frozen ? e->RestoreCy : NoRedirection ? w->rcWindow.bottom - w->rcWindow.top :
             (Held || e->Redirect.Virtual ? e->Redirect.FrontCy : e->Redirect.cy);
         g_DwmFrameWindows[count].SurfaceId = (ULONG)(e - g_Redirects);
         g_DwmFrameWindows[count].Generation = NoRedirection ? 0 : e->Redirect.Generation;
@@ -3577,6 +3723,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].DxGeneration = e->Redirect.DxGeneration;
         g_DwmFrameWindows[count].DxAdapterLuid = e->Redirect.DxAdapterLuid;
         g_DwmFrameWindows[count].DxUpdateId = e->Redirect.DxPublishedUpdateId;
+        if (e->AnimDxValid && e->AnimFlags == DWM_ANIM_MINIMIZE)
+        {
+            g_DwmFrameWindows[count].DxGlobalShare = e->AnimDxGlobalShare;
+            g_DwmFrameWindows[count].DxGeneration = e->AnimDxGeneration;
+            g_DwmFrameWindows[count].DxAdapterLuid = e->AnimDxAdapterLuid;
+            g_DwmFrameWindows[count].DxUpdateId = e->AnimDxUpdateId;
+        }
         {
             /* The compositor may read this frame from now on, so only it
              * may release a retained publication. */
@@ -3584,7 +3737,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             if (Publication != NULL)
                 Publication->Delivered = TRUE;
         }
-        IntCompositionExportDxLayer(w, &e->Redirect, &g_DwmFrameWindows[count].DxClip);
+        IntCompositionExportDxLayer(w, &e->Redirect, Frozen, e->RestoreCx, e->RestoreCy,
+                                    &g_DwmFrameWindows[count].DxClip);
         g_DwmFrameWindows[count].DxClientX = e->Redirect.DxClientX;
         g_DwmFrameWindows[count].DxClientY = e->Redirect.DxClientY;
         g_DwmFrameWindows[count].DxWidth = e->Redirect.DxInfo.Width;
@@ -3595,6 +3749,17 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].DxSourceHeight = e->Redirect.DxSourceHeight ? e->Redirect.DxSourceHeight : e->Redirect.DxInfo.Height;
         g_DwmFrameWindows[count].DxPitch = e->Redirect.DxInfo.Pitch;
         g_DwmFrameWindows[count].DxFormat = e->Redirect.DxInfo.Format;
+        if (e->AnimDxValid && e->AnimFlags == DWM_ANIM_MINIMIZE)
+        {
+            g_DwmFrameWindows[count].DxWidth = e->AnimDxInfo.Width;
+            g_DwmFrameWindows[count].DxHeight = e->AnimDxInfo.Height;
+            g_DwmFrameWindows[count].DxDrawWidth = e->AnimDxDrawWidth ? e->AnimDxDrawWidth : e->AnimDxInfo.Width;
+            g_DwmFrameWindows[count].DxDrawHeight = e->AnimDxDrawHeight ? e->AnimDxDrawHeight : e->AnimDxInfo.Height;
+            g_DwmFrameWindows[count].DxSourceWidth = e->AnimDxSourceWidth ? e->AnimDxSourceWidth : e->AnimDxInfo.Width;
+            g_DwmFrameWindows[count].DxSourceHeight = e->AnimDxSourceHeight ? e->AnimDxSourceHeight : e->AnimDxInfo.Height;
+            g_DwmFrameWindows[count].DxPitch = e->AnimDxInfo.Pitch;
+            g_DwmFrameWindows[count].DxFormat = e->AnimDxInfo.Format;
+        }
         g_DwmFrameWindows[count].BaseGlobalShare =
             NoRedirection ? 0 : e->Redirect.FrontGlobalShare;
         g_DwmFrameWindows[count].BaseGeneration =
@@ -3634,7 +3799,11 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
             const RECTL *Client = Held ? &e->Redirect.rcFrontClient : &e->Redirect.rcClient;
             RECTL LiveClient;
 
-            if (NoRedirection)
+            if (Frozen)
+            {
+                Client = &e->RestoreClient;
+            }
+            else if (NoRedirection)
             {
                 LiveClient.left = max(w->rcClient.left - w->rcWindow.left, 0);
                 LiveClient.top = max(w->rcClient.top - w->rcWindow.top, 0);
@@ -3643,6 +3812,8 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 LiveClient.bottom = min(w->rcClient.bottom - w->rcWindow.top,
                                         w->rcWindow.bottom - w->rcWindow.top);
                 Client = &LiveClient;
+                if (!(w->style & WS_MINIMIZE))
+                    e->RestoreClient = LiveClient;
             }
             g_DwmFrameWindows[count].ClientX = Client->left;
             g_DwmFrameWindows[count].ClientY = Client->top;
@@ -3912,6 +4083,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     else if (PaintDamageDeferred)
         InterlockedExchange(&g_CompositionDamaged, TRUE);
 
+    IntCompositionRaiseMinimizeAnimations(count);
     Frame.Count = count;
     Frame.FullDamage = fullDamage ? 1 : 0;
     Frame.Dirty = (fullDamage || PositionDamageValid || ReadyDamage ||
@@ -4395,6 +4567,9 @@ static VOID
 IntCompositionExportDxLayer(
     _In_ PWND TopWnd,
     _Inout_ PWND_REDIRECT Redirect,
+    _In_ BOOLEAN Frozen,
+    _In_ LONG FrozenCx,
+    _In_ LONG FrozenCy,
     _Out_ PRECTL Visible)
 {
     PWND SourceWnd = Redirect->DxWindow ?
@@ -4403,18 +4578,28 @@ IntCompositionExportDxLayer(
                      Redirect->Virtual ? Redirect->PhysCy : Redirect->cy};
     RECTL Client, Clip;
 
+    ASSERT(!Frozen || (FrozenCx > 0 && FrozenCy > 0));
     if (Backing.right <= 0 || Backing.bottom <= 0)
     {
-        Backing.right = TopWnd->rcWindow.right - TopWnd->rcWindow.left;
-        Backing.bottom = TopWnd->rcWindow.bottom - TopWnd->rcWindow.top;
+        Backing.right = Frozen ? FrozenCx : TopWnd->rcWindow.right - TopWnd->rcWindow.left;
+        Backing.bottom = Frozen ? FrozenCy : TopWnd->rcWindow.bottom - TopWnd->rcWindow.top;
     }
     RtlZeroMemory(Visible, sizeof(*Visible));
     if (SourceWnd == NULL)
         return;
-    Client.left = SourceWnd->rcClient.left - TopWnd->rcWindow.left;
-    Client.top = SourceWnd->rcClient.top - TopWnd->rcWindow.top;
-    Client.right = Client.left + (SourceWnd->rcClient.right - SourceWnd->rcClient.left);
-    Client.bottom = Client.top + (SourceWnd->rcClient.bottom - SourceWnd->rcClient.top);
+    if (Frozen)
+    {
+        Client = Redirect->DxRestoreClient;
+    }
+    else
+    {
+        Client.left = SourceWnd->rcClient.left - TopWnd->rcWindow.left;
+        Client.top = SourceWnd->rcClient.top - TopWnd->rcWindow.top;
+        Client.right = Client.left + (SourceWnd->rcClient.right - SourceWnd->rcClient.left);
+        Client.bottom = Client.top + (SourceWnd->rcClient.bottom - SourceWnd->rcClient.top);
+        if (!(TopWnd->style & WS_MINIMIZE))
+            Redirect->DxRestoreClient = Client;
+    }
     if (Redirect->FrontHeld)
     {
         Backing = Redirect->rcFrontClient;
@@ -5651,6 +5836,8 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         prgn = IntSysCreateRectpRgn(0, 0, 0, 0);
     if (prgn == NULL)
         return;
+    if (ancestor != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(ancestor))
+        REGION_SetRectRgn(prgn, 0, 0, 0, 0);
     if (Virtual)
     {
         PREGION prgnLogical = UserDpiCreateLogicalRegion(prgn);

@@ -15,6 +15,7 @@
 
 #define CHILD_EXIT_RETURNED     0x600D
 #define CHILD_SAFETY_MS         10000
+#define CHILD_WAIT_MS           120000
 #define HANG_EXIT_STATUS        0xCFFFFFFF
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
@@ -429,7 +430,7 @@ TestReportHandles(VOID)
     Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
     hr = pWerReportCreate(NULL, WerReportCritical, NULL, &Report);
     ok_hex(hr, E_INVALIDARG);
-    ok(Report == NULL, "Report %p\n", Report);
+    ok(Report == (HREPORT)(ULONG_PTR)0xdeadbeef, "Report %p\n", Report);
     Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
     hr = pWerReportCreate(L"", WerReportCritical, NULL, &Report);
     ok_hex(hr, E_INVALIDARG);
@@ -460,15 +461,50 @@ TestReportHandles(VOID)
 
     for (Index = 0; Index < WER_MAX_EVENT_NAME_LENGTH; Index++)
         LongName[Index] = L'a' + (WCHAR)(Index % 26);
-    LongName[WER_MAX_EVENT_NAME_LENGTH] = UNICODE_NULL;
+    LongName[WER_MAX_EVENT_NAME_LENGTH - 1] = UNICODE_NULL;
     hr = pWerReportCreate(LongName, WerReportNonCritical, NULL, &Report);
     ok_hex(hr, S_OK);
     if (SUCCEEDED(hr))
         pWerReportCloseHandle(Report);
+    LongName[WER_MAX_EVENT_NAME_LENGTH - 1] = L'y';
+    LongName[WER_MAX_EVENT_NAME_LENGTH] = UNICODE_NULL;
+    Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
+    hr = pWerReportCreate(LongName, WerReportNonCritical, NULL, &Report);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
+    ok(Report == NULL, "Report %p\n", Report);
     LongName[WER_MAX_EVENT_NAME_LENGTH] = L'z';
     LongName[WER_MAX_EVENT_NAME_LENGTH + 1] = UNICODE_NULL;
+    Report = (HREPORT)(ULONG_PTR)0xdeadbeef;
     hr = pWerReportCreate(LongName, WerReportNonCritical, NULL, &Report);
-    ok_hex(hr, WER_E_LENGTH_EXCEEDED);
+    ok_hex(hr, E_INVALIDARG);
+    ok(Report == NULL, "Report %p\n", Report);
+}
+
+static
+VOID
+TestSubmitOutcome(
+    _In_ WER_CONSENT Consent,
+    _In_ DWORD Flags,
+    _In_ HRESULT ExpectedStatus,
+    _In_ WER_SUBMIT_RESULT ExpectedResult)
+{
+    WER_SUBMIT_RESULT Result = 0;
+    HREPORT Report;
+    HRESULT hr;
+
+    hr = pWerReportCreate(L"LntWerOutcome", WerReportNonCritical, NULL, &Report);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    hr = pWerReportSubmit(Report, Consent, Flags, &Result);
+    ok(hr == ExpectedStatus, "consent %d flags 0x%lx: 0x%lx, expected 0x%lx\n", Consent, Flags, hr, ExpectedStatus);
+    ok(Result == ExpectedResult, "consent %d flags 0x%lx: result %d, expected %d\n", Consent, Flags, Result, ExpectedResult);
+    Result = 0;
+    hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, &Result);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
+    ok_int(Result, WerReportFailed);
+    pWerReportCloseHandle(Report);
 }
 
 static
@@ -487,7 +523,7 @@ TestReportArguments(
         return;
 
     hr = pWerReportSetParameter(NULL, WER_P0, L"Name", L"Value");
-    ok_hex(hr, E_HANDLE);
+    ok_hex(hr, E_INVALIDARG);
     hr = pWerReportSetParameter(Report, WER_P0, L"Name", L"Value");
     ok_hex(hr, S_OK);
     hr = pWerReportSetParameter(Report, WER_P9, NULL, L"Value");
@@ -495,7 +531,9 @@ TestReportArguments(
     hr = pWerReportSetParameter(Report, WER_MAX_PARAM_COUNT, L"Name", L"Value");
     ok_hex(hr, E_INVALIDARG);
     hr = pWerReportSetParameter(Report, WER_P1, L"Name", NULL);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, S_OK);
+    hr = pWerReportSetParameter(Report, WER_P1, NULL, NULL);
+    ok_hex(hr, S_OK);
 
     for (Index = 0; Index < ARRAYSIZE(Text) - 1; Index++)
         Text[Index] = L'n';
@@ -505,7 +543,7 @@ TestReportArguments(
     Text[WER_MAX_SIGNATURE_NAME_LENGTH] = L'n';
     Text[WER_MAX_SIGNATURE_NAME_LENGTH + 1] = UNICODE_NULL;
     hr = pWerReportSetParameter(Report, WER_P1, Text, L"Value");
-    ok_hex(hr, WER_E_LENGTH_EXCEEDED);
+    ok_hex(hr, S_OK);
     Text[WER_MAX_SIGNATURE_NAME_LENGTH + 1] = L'n';
     Text[WER_MAX_PARAM_LENGTH - 1] = UNICODE_NULL;
     hr = pWerReportSetParameter(Report, WER_P2, L"Name", Text);
@@ -527,9 +565,11 @@ TestReportArguments(
     hr = pWerReportAddFile(Report, L"C:\\LntWerMissing\\missing.txt", WerFileTypeOther, 0);
     ok_hex(hr, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
     hr = pWerReportAddFile(Report, TempFile, 0, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, S_OK);
     hr = pWerReportAddFile(Report, TempFile, WerFileTypeMax, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, S_OK);
+    hr = pWerReportAddFile(Report, L"", WerFileTypeOther, 0);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_NAME));
     hr = pWerReportAddFile(NULL, TempFile, WerFileTypeOther, 0);
     ok_hex(hr, E_INVALIDARG);
     hr = pWerReportAddFile(Report, L"%SystemRoot%\\system32\\kernel32.dll", WerFileTypeOther, 0);
@@ -540,16 +580,16 @@ TestReportArguments(
     hr = pWerReportAddDump(Report, GetCurrentProcess(), NULL, WerDumpTypeMicroDump, NULL, NULL, 0);
     ok_hex(hr, E_INVALIDARG);
     hr = pWerReportAddDump(Report, GetCurrentProcess(), NULL, 0, NULL, NULL, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, E_FAIL);
     hr = pWerReportAddDump(Report, GetCurrentProcess(), NULL, WerDumpTypeMax, NULL, NULL, 0);
-    ok_hex(hr, E_INVALIDARG);
+    ok_hex(hr, E_FAIL);
     hr = pWerReportAddDump(Report, GetCurrentProcess(), GetCurrentThread(), WerDumpTypeMicroDump, NULL, NULL, 0);
     ok_hex(hr, S_OK);
 
     hr = pWerReportSubmit(Report, 0, WER_SUBMIT_QUEUE, NULL);
     ok_hex(hr, E_INVALIDARG);
-    hr = pWerReportSubmit(Report, WerConsentMax, WER_SUBMIT_QUEUE, NULL);
-    ok_hex(hr, E_INVALIDARG);
+    hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, NULL);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
     hr = pWerReportSubmit(NULL, WerConsentNotAsked, WER_SUBMIT_QUEUE, NULL);
     ok_hex(hr, E_INVALIDARG);
 
@@ -668,7 +708,7 @@ TestSubmit(
     {
         ok_wstr(Found.Metadata.Signature.Parameters[0].Name, L"TestName");
         ok_wstr(Found.Metadata.Signature.Parameters[0].Value, L"TestValue");
-        ok_wstr(Found.Metadata.Signature.Parameters[1].Name, L"P1");
+        ok_wstr(Found.Metadata.Signature.Parameters[1].Name, L"Problem Signature 02");
         ok_wstr(Found.Metadata.Signature.Parameters[1].Value, L"Second");
         ok_wstr(Found.Metadata.Signature.Parameters[2].Value, L"");
         ok_long(Found.Metadata.NumberOfFiles, 2);
@@ -688,24 +728,23 @@ TestSubmit(
     }
 
     Result = 0;
-    hr = pWerReportSubmit(Report, WerConsentDenied, WER_SUBMIT_NO_ARCHIVE, &Result);
-    ok_hex(hr, S_OK);
-    ok_int(Result, WerReportCancelled);
-    Result = 0;
-    hr = pWerReportSubmit(Report, WerConsentApproved, WER_SUBMIT_NO_QUEUE, &Result);
-    ok_hex(hr, S_OK);
+    hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, &Result);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
     ok_int(Result, WerReportFailed);
+    ok_hex(pWerReportSetParameter(Report, WER_P2, L"Late", L"Value"), S_OK);
+    pWerReportCloseHandle(Report);
 
+    TestSubmitOutcome(WerConsentDenied, WER_SUBMIT_NO_ARCHIVE, S_OK, WerDisabled);
+    TestSubmitOutcome(WerConsentApproved, WER_SUBMIT_NO_QUEUE, S_OK, WerDisabledQueue);
+    TestSubmitOutcome(WerConsentNotAsked, WER_SUBMIT_NO_QUEUE, S_OK, WerDisabledQueue);
+    TestSubmitOutcome(0, WER_SUBMIT_QUEUE, E_INVALIDARG, WerReportFailed);
+    TestSubmitOutcome(WerConsentMax, WER_SUBMIT_QUEUE, E_INVALIDARG, WerReportFailed);
     if (GetModuleFileNameW(NULL, ImagePath, ARRAYSIZE(ImagePath)) &&
         SUCCEEDED(pWerAddExcludedApplication(ImagePath, FALSE)))
     {
-        Result = 0;
-        hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, &Result);
-        ok_hex(hr, S_OK);
-        ok_int(Result, WerDisabled);
+        TestSubmitOutcome(WerConsentNotAsked, WER_SUBMIT_QUEUE, S_OK, WerDisabled);
         ok_hex(pWerRemoveExcludedApplication(ImagePath, FALSE), S_OK);
     }
-    pWerReportCloseHandle(Report);
 
     GetSystemTimeAsFileTime(&Start);
     StringCchPrintfW(EventName, ARRAYSIZE(EventName), L"LntWerReg%lu", GetCurrentProcessId());
@@ -723,7 +762,7 @@ TestSubmit(
 
     if (FindReport(EventName, NULL, &Start, &Found))
     {
-        ok_wstr(Found.Metadata.Signature.Parameters[0].Name, L"P0");
+        ok_wstr(Found.Metadata.Signature.Parameters[0].Name, L"Problem Signature 01");
         ok_long(Found.Metadata.NumberOfFiles, 1);
         ok(HasName(Found.Names, wcsrchr(RegisteredFile, L'\\') + 1), "registered file missing from the report\n");
         ok(ReportFileEquals(&Found, wcsrchr(RegisteredFile, L'\\') + 1, "registered file"), "registered file content differs\n");
@@ -802,7 +841,7 @@ CrashChild(
 
     if (Mode == WER_HANDLER_MODE_CLAIM)
     {
-        Shared->SetFlags = pWerSetFlags(WER_FAULT_REPORTING_FLAG_QUEUE);
+        Shared->SetFlags = pWerSetFlags(WER_FAULT_REPORTING_FLAG_QUEUE | WER_FAULT_REPORTING_NO_UI);
         StringCchPrintfW(File, ARRAYSIZE(File), L"%slntwer_%lu_keep.txt", Temp, ParentId);
         Shared->RegisterKeep = pWerRegisterFile(File, WerRegFileTypeOther, 0);
         StringCchPrintfW(File, ARRAYSIZE(File), L"%slntwer_%lu_delete.txt", Temp, ParentId);
@@ -818,6 +857,10 @@ CrashChild(
             Shared->RegisterBlock = pWerRegisterMemoryBlock(Block, BLOCK_SIZE);
         }
     }
+    else
+    {
+        pWerSetFlags(WER_FAULT_REPORTING_NO_UI);
+    }
 
     StringCchPrintfW(File, ARRAYSIZE(File), L"%slntwer_%lu_unlisted.dll", Temp, ParentId);
     Shared->RegisterUnlisted = pWerRegisterRuntimeExceptionModule(File, &HandlerContext);
@@ -825,10 +868,11 @@ CrashChild(
     StringCchCatW(Path, ARRAYSIZE(Path), L"\\kernel32_werhandler.dll");
     Shared->RegisterHandler = pWerRegisterRuntimeExceptionModule(Path, &HandlerContext);
 
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    SetErrorMode(0);
+    SetUnhandledExceptionFilter(NULL);
     Thread = CreateThread(NULL, 0, CrashThread, Shared, 0, NULL);
     if (Thread)
-        WaitForSingleObject(Thread, CHILD_SAFETY_MS);
+        WaitForSingleObject(Thread, CHILD_WAIT_MS);
     ExitProcess(CHILD_EXIT_RETURNED);
 }
 
@@ -891,7 +935,7 @@ WaitChild(
 {
     DWORD Start = GetTickCount(), Wait, ExitCode = 0xDEADBEEF;
 
-    Wait = WaitForSingleObject(Process, CHILD_SAFETY_MS);
+    Wait = WaitForSingleObject(Process, CHILD_WAIT_MS);
     ok(Wait == WAIT_OBJECT_0, "child did not exit (%lu)\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         TerminateProcess(Process, 0xDEAD);
@@ -1313,7 +1357,7 @@ NoPingCallback(
 {
     InterlockedIncrement(&HangShared->CallbackCalls);
     HangShared->Parameter = (ULONG_PTR)Parameter;
-    WaitForSingleObject(HangNever, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangNever, CHILD_WAIT_MS);
     InterlockedExchange(&HangShared->AfterWait, 1);
     return 0;
 }
@@ -1328,7 +1372,7 @@ CancelRecoveryCallback(
     HangShared->Parameter = (ULONG_PTR)Parameter;
     HangShared->InProgress = pApplicationRecoveryInProgress(&HangShared->Cancelled);
     SetEvent(HangStarted);
-    WaitForSingleObject(HangClicked, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangClicked, CHILD_WAIT_MS);
     HangShared->InProgressAfterClick = pApplicationRecoveryInProgress(&HangShared->CancelledAfterClick);
     pApplicationRecoveryFinished(FALSE);
     return 0;
@@ -1398,7 +1442,7 @@ HangChild(
 
     HangShared->Window = (ULONG_PTR)Window;
     SetEvent(Ready);
-    WaitForSingleObject(HangNever, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangNever, CHILD_WAIT_MS);
     ExitProcess(CHILD_EXIT_RETURNED);
 }
 
@@ -1469,20 +1513,20 @@ RunHangChild(
     }
     CloseHandle(ProcessInfo.hThread);
 
-    ok(WaitForSingleObject(Ready, CHILD_SAFETY_MS) == WAIT_OBJECT_0, "%s child not ready\n", Mode);
+    ok(WaitForSingleObject(Ready, CHILD_WAIT_MS) == WAIT_OBJECT_0, "%s child not ready\n", Mode);
     Start = GetTickCount();
     hr = pWerReportHang((HWND)(ULONG_PTR)Shared->Window, NULL);
     ok(hr == S_OK, "%s: WerReportHang returned 0x%lx\n", Mode, hr);
 
     if (!strcmp(Mode, "cancel"))
     {
-        ok(WaitForSingleObject(Started, CHILD_SAFETY_MS) == WAIT_OBJECT_0, "recovery did not start\n");
+        ok(WaitForSingleObject(Started, CHILD_WAIT_MS) == WAIT_OBJECT_0, "recovery did not start\n");
         EnumWindows(FindRecoveryDialog, (LPARAM)&Dialog);
         ok(Dialog != NULL, "recovery dialog not found\n");
         if (Dialog)
         {
             SendMessageTimeoutW(Dialog, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED),
-                                (LPARAM)GetDlgItem(Dialog, IDCANCEL), SMTO_ABORTIFHUNG, CHILD_SAFETY_MS, &Answer);
+                                (LPARAM)GetDlgItem(Dialog, IDCANCEL), SMTO_ABORTIFHUNG, CHILD_WAIT_MS, &Answer);
         }
         SetEvent(Clicked);
     }
@@ -1580,4 +1624,106 @@ START_TEST(WerHangReport)
     CloseHandle(Ready);
     CloseHandle(Started);
     CloseHandle(Clicked);
+}
+
+typedef struct _PROMPT_SEARCH
+{
+    DWORD WerFaultId;
+    HWND Dialog;
+} PROMPT_SEARCH, *PPROMPT_SEARCH;
+
+static
+BOOL
+CALLBACK
+FindCrashPrompt(
+    _In_ HWND Window,
+    _In_ LPARAM Parameter)
+{
+    PPROMPT_SEARCH Search = (PPROMPT_SEARCH)Parameter;
+    WCHAR Class[16], Path[MAX_PATH], Text[512];
+    DWORD ProcessId = 0, Size = ARRAYSIZE(Path);
+    HANDLE Process;
+    HWND Child;
+    BOOL IsWerFault = FALSE;
+
+    if (!GetClassNameW(Window, Class, ARRAYSIZE(Class)) || wcscmp(Class, L"#32770") || !IsWindowVisible(Window))
+        return TRUE;
+
+    GetWindowThreadProcessId(Window, &ProcessId);
+    Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+    if (Process)
+    {
+        IsWerFault = QueryFullProcessImageNameW(Process, 0, Path, &Size) &&
+                     !_wcsicmp(wcsrchr(Path, L'\\') ? wcsrchr(Path, L'\\') + 1 : Path, L"werfault.exe");
+        CloseHandle(Process);
+    }
+    if (!IsWerFault)
+        return TRUE;
+
+    for (Child = GetWindow(Window, GW_CHILD); Child; Child = GetWindow(Child, GW_HWNDNEXT))
+    {
+        if (GetWindowTextW(Child, Text, ARRAYSIZE(Text)) && wcsstr(Text, L"has stopped working"))
+        {
+            Search->WerFaultId = ProcessId;
+            Search->Dialog = Window;
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
+START_TEST(WerCrashPrompt)
+{
+    CHAR Path[MAX_PATH], CommandLine[MAX_PATH * 2];
+    STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH];
+    PROMPT_SEARCH Search = { 0 };
+    DWORD Start, ExitCode;
+    char **Arguments;
+    int ArgumentCount;
+
+    ArgumentCount = winetest_get_mainargs(&Arguments);
+    if (ArgumentCount >= 3 && !strcmp(Arguments[2], "child"))
+    {
+        SetErrorMode(0);
+        SetUnhandledExceptionFilter(NULL);
+        *CrashPointer = 1;
+        ExitProcess(CHILD_EXIT_RETURNED);
+    }
+
+    if (!GetModuleFileNameA(NULL, Path, ARRAYSIZE(Path)) ||
+        !ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps, ARRAYSIZE(Dumps)))
+    {
+        skip("cannot locate the test or the dump folder\n");
+        return;
+    }
+
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
+                        &StartupInfo, &ProcessInfo))
+    {
+        ok(0, "CreateProcess failed: %lu\n", GetLastError());
+        return;
+    }
+    CloseHandle(ProcessInfo.hThread);
+
+    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_WAIT_MS;)
+    {
+        if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
+            break;
+        EnumWindows(FindCrashPrompt, (LPARAM)&Search);
+    }
+
+    ok(Search.Dialog != NULL, "no crash prompt from werfault\n");
+    if (Search.Dialog)
+        PostMessageW(Search.Dialog, WM_COMMAND, IDYES, 0);
+
+    ExitCode = WaitChild(ProcessInfo.hProcess, NULL);
+    ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
+    StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Dumps, ProcessInfo.dwProcessId);
+    ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES, "no crash dump at %S after Yes\n", DumpPath);
+    DeleteFileW(DumpPath);
+    CloseHandle(ProcessInfo.hProcess);
 }

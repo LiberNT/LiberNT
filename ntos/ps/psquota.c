@@ -630,7 +630,7 @@ PspSetQuotaLimits(
         if (Limits.MinimumWorkingSetSize == 0 &&
             Limits.MaximumWorkingSetSize == 0)
         {
-            return STATUS_INVALID_PARAMETER;
+            return STATUS_SUCCESS;
         }
 
         KeStackAttachProcess(&Process->Pcb, &ApcState);

@@ -209,6 +209,10 @@ typedef struct _LX_FILE_OPS
 } LX_FILE_OPS, *PLX_FILE_OPS;
 
 #define LX_TTY_BUFFER 4096
+/* FIXME: Linux bounds the pending queues by tty_buffer memory accounting, so what it accepts depends on write sizes */
+#define LX_TTY_PENDING 16384
+#define LX_TTY_OUTPUT (LX_TTY_BUFFER + LX_TTY_PENDING)
+#define LX_TTY_LINE_EOF 0x8000
 #define LX_TTY_CONSOLE   0x00000001
 #define LX_TTY_LOCKED    0x00000002
 #define LX_TTY_NT_MASTER 0x00000004
@@ -249,16 +253,29 @@ typedef struct _LX_TTY
     BOOLEAN Locked;
     BOOLEAN SlaveOpened;
     BOOLEAN NtMaster;
-    BOOLEAN EofPending;
+    BOOLEAN LiteralNext;
+    BOOLEAN Stopped;
+    BOOLEAN TcoStopped;
+    BOOLEAN MasterStopped;
+    BOOLEAN Packet;
+    UCHAR PacketStatus;
+    ULONG Column;
+    ULONG CanonColumn;
     ULONG LineLength;
     ULONG ReadyLength;
+    ULONG LineCount;
+    ULONG PendingLength;
     ULONG OutputLength;
+    ULONG HeldLength;
     LX_POLL_HEAD Poll;
     LX_POLL_HEAD MasterPoll;
     PLX_INSTANCE Instance;
+    USHORT LineEnds[LX_TTY_BUFFER];
     UCHAR Line[LX_TTY_BUFFER];
     UCHAR Ready[LX_TTY_BUFFER];
-    UCHAR Output[LX_TTY_BUFFER];
+    UCHAR Pending[LX_TTY_PENDING];
+    UCHAR Output[LX_TTY_OUTPUT];
+    UCHAR Held[LX_TTY_BUFFER];
 } LX_TTY, *PLX_TTY;
 
 struct _LX_FILE
@@ -1282,6 +1299,7 @@ LONG LxVfsTruncate(_In_ PLX_NODE Node, _In_ LONG64 Length);
 LONG LxVfsReadlink(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node, _Out_ PSTR *Target);
 LONG LxNtStatHandleType(_In_ HANDLE Handle, _Out_ PLX_STAT Stat);
 LONG LxFifoOpen(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node, _In_ ULONG Flags, _Out_ PLX_FILE *Result);
+LONG LxFifoLookupNode(_In_ PLX_PROCESS Process, _In_ PLX_FILE File, _Out_ PLX_NODE Node);
 LONG LxPipeCreatePair(_In_opt_ PLX_PROCESS Process, _In_ ULONG Flags, _Out_ PLX_FILE *ReadEnd, _Out_ PLX_FILE *WriteEnd);
 LONG LxPipeSetSize(_In_ PLX_FILE File, _In_ ULONG Size);
 LONG LxPipeGetSize(_In_ PLX_FILE File);

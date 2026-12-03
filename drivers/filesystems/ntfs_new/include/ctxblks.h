@@ -321,6 +321,7 @@ typedef struct _SCB
     UNICODE_STRING RequestedStream;
     LONG ReferenceCount;
     FILE_LOCK FileLock;
+    OPLOCK Oplock;
     SHARE_ACCESS ShareAccess;
     SECTION_OBJECT_POINTERS SectionObjectPointers;
     BOOLEAN SizePending;

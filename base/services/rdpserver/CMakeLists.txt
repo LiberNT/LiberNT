@@ -15,7 +15,7 @@ else()
     set(_rdpserver_openssl_license "${RDPSERVER_PAYLOAD_ROOT}/licenses/OpenSSL-LICENSE")
 endif()
 
-add_executable(rdpserver rdpserver.c agent.c broker.c desktop.c transfer.c gfx.c clearenc.c framemove.c experience.c videodetect.c openh264.c secret.c tilekey.c gfxcaps.c)
+add_executable(rdpserver rdpserver.c agent.c broker.c desktop.c transfer.c gfx.c clearenc.c framemove.c experience.c videodetect.c openh264.c secret.c tilekey.c gfxcaps.c sessionstate.c)
 target_include_directories(rdpserver PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
 target_compile_definitions(rdpserver PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)

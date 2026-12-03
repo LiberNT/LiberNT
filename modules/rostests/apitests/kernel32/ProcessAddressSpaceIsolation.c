@@ -26,15 +26,17 @@ VOID
 RunChild(
     _In_ ULONG Index,
     _In_ PCSTR Ready,
-    _In_ PCSTR Go)
+    _In_ PCSTR Go,
+    _In_ DWORD ParentId)
 {
     volatile ULONG64 *Page;
-    HANDLE ReadySemaphore, GoEvent;
+    HANDLE ReadySemaphore, Handles[2];
     ULONG Round, Word, Mismatches = 0;
 
     ReadySemaphore = OpenSemaphoreA(SEMAPHORE_MODIFY_STATE, FALSE, Ready);
-    GoEvent = OpenEventA(SYNCHRONIZE, FALSE, Go);
-    if (!ReadySemaphore || !GoEvent)
+    Handles[0] = OpenEventA(SYNCHRONIZE, FALSE, Go);
+    Handles[1] = OpenProcess(SYNCHRONIZE, FALSE, ParentId);
+    if (!ReadySemaphore || !Handles[0] || !Handles[1])
         ExitProcess(2);
 
     Page = VirtualAlloc(FIXED_ADDRESS, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
@@ -44,7 +46,7 @@ RunChild(
         Page[Word] = Pattern(Index, Word);
 
     ReleaseSemaphore(ReadySemaphore, 1, NULL);
-    if (WaitForSingleObject(GoEvent, 120000) != WAIT_OBJECT_0)
+    if (WaitForMultipleObjects(2, Handles, FALSE, INFINITE) != WAIT_OBJECT_0)
         ExitProcess(4);
 
     for (Round = 0; Round < ROUNDS; Round++)
@@ -70,9 +72,9 @@ START_TEST(ProcessAddressSpaceIsolation)
     char **Arguments;
     ULONG i;
 
-    if (winetest_get_mainargs(&Arguments) >= 6 && !strcmp(Arguments[2], "child"))
+    if (winetest_get_mainargs(&Arguments) >= 7 && !strcmp(Arguments[2], "child"))
     {
-        RunChild(strtoul(Arguments[3], NULL, 10), Arguments[4], Arguments[5]);
+        RunChild(strtoul(Arguments[3], NULL, 10), Arguments[4], Arguments[5], strtoul(Arguments[6], NULL, 10));
         return;
     }
 
@@ -87,7 +89,7 @@ START_TEST(ProcessAddressSpaceIsolation)
 
     for (i = 0; i < CHILD_COUNT; i++)
     {
-        sprintf(CommandLine, "\"%s\" ProcessAddressSpaceIsolation child %lu %s %s", Path, i, Ready, Go);
+        sprintf(CommandLine, "\"%s\" ProcessAddressSpaceIsolation child %lu %s %s %lu", Path, i, Ready, Go, GetCurrentProcessId());
         if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &Startup, &Children[i]))
             break;
         CloseHandle(Children[i].hThread);

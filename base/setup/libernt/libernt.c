@@ -614,7 +614,9 @@ ConfigureInstalledSystem(
                                 pSetupData->bUpgrade ? L"" : pSetupData->Password,
                                 pSetupData->TimeZoneIndex,
                                 pSetupData->AutoDaylight ? 1 : 0,
-                                (pSetupData->bUnattend || pSetupData->bUpgrade) ? 0 : 1,
+                                /* 0 nothing (upgrade), 1 the components page, 2 the components marked
+                                 * Unattended, silently (target.c ScheduleFirstBootComponents) */
+                                pSetupData->bUpgrade ? 0 : (pSetupData->bUnattend ? 2 : 1),
                                 pSetupData->bUpgrade ? 1 : 0)))
     {
         HeapFree(ProcessHeap, 0, Settings);

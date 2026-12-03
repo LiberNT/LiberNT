@@ -3155,9 +3155,15 @@ HRESULT WINAPI ScriptIsComplex(const WCHAR *chars, int len, DWORD flag)
             return S_OK;
 
         script = get_char_script(chars,i,len, &consumed);
+#ifdef __REACTOS__
+        if ((scriptInformation[script].props.fComplex && (flag & SIC_COMPLEX)) ||
+            ((flag & SIC_NEUTRAL) && BIDI_IsNeutral(chars[i])))
+            return S_OK;
+#else
         if ((scriptInformation[script].props.fComplex && (flag & SIC_COMPLEX))||
             (!scriptInformation[script].props.fComplex && (flag & SIC_NEUTRAL)))
             return S_OK;
+#endif
     }
     return S_FALSE;
 }

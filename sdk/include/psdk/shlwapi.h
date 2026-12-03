@@ -522,6 +522,7 @@ LWSTDAPI_(BOOL)    PathUnquoteSpacesW(_Inout_ LPWSTR);
 #define URL_ESCAPE_SEGMENT_ONLY      0x00002000
 #define URL_FILE_USE_PATHURL         0x00010000
 #define URL_ESCAPE_AS_UTF8           0x00040000
+#define URL_ESCAPE_ASCII_URI_COMPONENT 0x00080000
 #define URL_UNESCAPE_INPLACE         0x00100000
 #define URL_CONVERT_IF_DOSPATH       0x00200000
 #define URL_UNESCAPE_HIGH_ANSI_ONLY  0x00400000
@@ -1465,11 +1466,12 @@ int WINAPI StrCmpNICA(LPCSTR pszStr1, LPCSTR pszStr2, int nChar);
 int WINAPI StrCmpNICW(LPCWSTR pszStr1, LPCWSTR pszStr2, int nChar);
 HRESULT WINAPI UrlFixupW(PCWSTR pcszUrl, PWSTR pszTranslatedUrl, DWORD cchMax);
 
-/* TODO: LiberNT does not implement the functions below yet */
 HRESULT STDAPICALLTYPE IStream_Copy(IStream *pstmFrom, IStream *pstmTo, DWORD cb);
 HRESULT STDAPICALLTYPE IStream_ReadStr(IStream *pstm, PWSTR *ppsz);
 HRESULT STDAPICALLTYPE IStream_WriteStr(IStream *pstm, PCWSTR psz);
-BOOL SHCreateThreadWithHandle(LPTHREAD_START_ROUTINE pfnThreadProc, void *pData, SHCT_FLAGS flags, LPTHREAD_START_ROUTINE pfnCallback, HANDLE *pHandle);
+BOOL WINAPI SHCreateThreadWithHandle(LPTHREAD_START_ROUTINE pfnThreadProc, void *pData, SHCT_FLAGS flags, LPTHREAD_START_ROUTINE pfnCallback, HANDLE *pHandle);
+
+/* TODO: LiberNT does not implement the functions below yet */
 #ifndef NO_SHLWAPI_REG
 DWORD STDAPICALLTYPE SHGetAssocKeys(IQueryAssociations *pqa, HKEY *rgKeys, DWORD cKeys);
 #endif

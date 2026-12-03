@@ -489,15 +489,20 @@ NwifiDispatchNotification(const NWIFI_NOTIFICATION *pNotif)
                 PWLANSVC_PROFILE profile = (iface->ConnectedProfile[0] != L'\0')
                                                ? WlanSvcFindProfile(iface, iface->ConnectedProfile)
                                                : NULL;
+                BOOL requested = iface->ConnectPending;
 
+                iface->ConnectPending = FALSE;
                 WlanSvcUpdateLinkState(iface);
                 if (profile != NULL && pNotif->StatusCode == NWIFI_STATUS_PSK_MISMATCH)
                     profile->KeyRejected = TRUE;
                 else if (profile != NULL && pNotif->StatusCode == 0 /* NDIS_STATUS_SUCCESS */)
                     profile->KeyRejected = FALSE;
                 if (pNotif->StatusCode == 0 /* NDIS_STATUS_SUCCESS */ &&
-                    iface->Connected)
+                    (iface->Connected || requested))
                 {
+                    /* The link may already be gone again; its loss is reported by the indications queued after this one */
+                    iface->Connected = TRUE;
+                    iface->State = wlan_interface_state_connected;
                     WlanSvcIndicateMsm(iface, WLANSVC_NOTIFICATION_MSM_CONNECTED, WLAN_REASON_CODE_SUCCESS);
                     WlanSvcIndicateConnection(iface,
                         wlan_notification_acm_connection_complete,

@@ -2905,6 +2905,7 @@ PHEAP_ENTRY_EXTRA NTAPI
 RtlpGetExtraStuffPointer(PHEAP_ENTRY HeapEntry)
 {
     PHEAP_VIRTUAL_ALLOC_ENTRY VirtualEntry;
+    PHEAP_ENTRY_EXTRA Extra;
 
     /* Check if it's a big block */
     if (HeapEntry->Flags & HEAP_ENTRY_VIRTUAL_ALLOC)
@@ -2913,6 +2914,12 @@ RtlpGetExtraStuffPointer(PHEAP_ENTRY HeapEntry)
 
         /* Return a pointer to the extra stuff*/
         return &VirtualEntry->ExtraStuff;
+    }
+    else if (HeapEntry->SegmentOffset == HEAP_LFH_INDEX)
+    {
+        Extra = RtlpLfhExtraOfEntry(HeapEntry);
+        ASSERT(Extra != NULL);
+        return Extra;
     }
     else
     {

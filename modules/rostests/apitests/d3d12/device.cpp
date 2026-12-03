@@ -113,8 +113,57 @@ static void RunDevice(void *)
     adapter->Release();
 }
 
+static void RunVirtualAddressBits(void *)
+{
+    D3D12_FEATURE_DATA_GPU_VIRTUAL_ADDRESS_SUPPORT va = {};
+    D3DKMT_OPENADAPTERFROMLUID open = {};
+    D3DKMT_QUERYADAPTERINFO query = {};
+    D3DKMT_CLOSEADAPTER close = {};
+    D3DKMT_WDDM_2_0_CAPS caps = {};
+    ID3D12Device *device;
+    SYSTEM_INFO info;
+    UINT bits = 0;
+    HRESULT hr;
+
+    if (!(device = d3d12_test_create_device())) return;
+    hr = device->CheckFeatureSupport(D3D12_FEATURE_GPU_VIRTUAL_ADDRESS_SUPPORT, &va, sizeof(va));
+    ok(hr == S_OK && va.MaxGPUVirtualAddressBitsPerProcess >= va.MaxGPUVirtualAddressBitsPerResource,
+       "GPU virtual address bits: %#lx, resource %u, process %u\n", hr, va.MaxGPUVirtualAddressBitsPerResource,
+       va.MaxGPUVirtualAddressBitsPerProcess);
+    open.AdapterLuid = device->GetAdapterLuid();
+    if (D3DKMTOpenAdapterFromLuid(&open) >= 0)
+    {
+        query.hAdapter = open.hAdapter;
+        query.Type = KMTQAITYPE_WDDM_2_0_CAPS;
+        query.pPrivateDriverData = &caps;
+        query.PrivateDriverDataSize = sizeof(caps);
+        if (D3DKMTQueryAdapterInfo(&query) >= 0)
+        {
+            D3D12_FEATURE_DATA_ARCHITECTURE1 architecture = {};
+
+            hr = device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &architecture, sizeof(architecture));
+            ok(hr == S_OK && architecture.IsolatedMMU == (!caps.IoMmuSupported || caps.GpuMmuSupported),
+               "isolated MMU %d with WDDM 2.0 caps %#x: %#lx\n", architecture.IsolatedMMU, caps.Value, hr);
+        }
+        if (D3DKMTQueryAdapterInfo(&query) >= 0 && caps.IoMmuSupported && !caps.GpuMmuSupported)
+        {
+            GetSystemInfo(&info);
+            for (ULONG_PTR highest = reinterpret_cast<ULONG_PTR>(info.lpMaximumApplicationAddress); highest; highest >>= 1)
+                ++bits;
+            ok(va.MaxGPUVirtualAddressBitsPerProcess == bits, "an IOMMU adapter has %u bits per process, expected %u\n",
+               va.MaxGPUVirtualAddressBitsPerProcess, bits);
+        }
+        else
+            skip("the adapter has its own GPU MMU\n");
+        close.hAdapter = open.hAdapter;
+        D3DKMTCloseAdapter(&close);
+    }
+    device->Release();
+}
+
 START_TEST(device)
 {
     d3d12_test_bounded("default device", RunDefaultDevice, NULL, D3D12_TEST_BUDGET);
     d3d12_test_bounded("device", RunDevice, NULL, D3D12_TEST_BUDGET);
+    d3d12_test_bounded("virtual address bits", RunVirtualAddressBits, NULL, D3D12_TEST_BUDGET);
 }

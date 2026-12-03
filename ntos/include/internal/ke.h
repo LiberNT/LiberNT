@@ -1904,4 +1904,8 @@ KiExtTimerPeriodToMilliseconds(
     return PeriodMs;
 }
 
+ULONG64
+NTAPI
+KiReadTimeStampCounter(VOID);
+
 #include "ke_x.h"

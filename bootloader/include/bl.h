@@ -207,6 +207,10 @@ BmGetDescription(
     _Out_writes_z_(Chars) PWSTR Description,
     _In_ ULONG Chars);
 
+PCSTR
+BmStartupName(
+    _In_ ULONG Profile);
+
 BOOLEAN
 BmEditBootOptions(
     _In_ BOOLEAN Graphical,

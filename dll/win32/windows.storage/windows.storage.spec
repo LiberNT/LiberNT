@@ -313,8 +313,8 @@
 @ stub SHPrepareKnownFoldersCommon
 @ stub SHPrepareKnownFoldersUser
 @ stub SHResolveLibrary
-@ stub SHSetFolderPathA
-@ stub SHSetFolderPathW
+@ stdcall SHSetFolderPathA(long ptr long str)
+@ stdcall SHSetFolderPathW(long ptr long wstr)
 @ stdcall SHSetKnownFolderPath(ptr long ptr wstr)
 @ stdcall SHSetLocalizedName(wstr wstr long)
 @ stdcall SHSetTemporaryPropertyForItem(ptr ptr ptr)

@@ -8,14 +8,21 @@ add_subdirectory(werhandler)
 add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
+    CheckForReadOnlyResource.c
     HeapGrowInPlace.c
+    LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
+    IsValidRelativeSecurityDescriptor.c
+    LoadStringBase.c
+    NamedPipeAttribute.c
+    ObjectCreation.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
+    ReplacePartitionUnit.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
@@ -54,8 +61,12 @@ list(APPEND SOURCE
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
+    CopyFile.c
+    ZeroFillExtend.c
+    OplockCreate.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -63,8 +74,12 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    FatFileSecurity.c
+    BatchShellPath.c
+    JobCloseAssign.c
     ProcessImageRename.c
     PipeRelisten.c
+    PipeZeroLengthRead.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -143,6 +158,7 @@ list(APPEND SOURCE
     ProcessMitigationPolicy.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
+    VirtualUnlock.c
     SataDiskAddress.c
     SandboxLaunch.c
     SecurityBaseApis.c
@@ -163,6 +179,7 @@ list(APPEND SOURCE
     lstrcpynW.c
     lstrlen.c
     MaximumProcessorCount.c
+    MulDiv.c
     MuiResources.c
     MultiByteToWideChar.c
     NamedPipeClientComputerName.c
@@ -181,6 +198,7 @@ list(APPEND SOURCE
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
     PseudoConsoleVtInput.c
+    PseudoConsoleVtOutput.c
     PssSnapshot.c
     PssWalk.c
     PrivMoveFileIdentityW.c
@@ -224,6 +242,7 @@ list(APPEND SOURCE
     SecureBootFlag.c
     TerminateProcess.c
     TerminateThread.c
+    ThreadpoolPriority.c
     TlsFree.c
     ExitedClientId.c
     ExitedProcessImage.c

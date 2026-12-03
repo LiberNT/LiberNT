@@ -3,128 +3,409 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
+extern void func_memset(void);
+extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
+extern void func__wcslwr_s_l(void);
+extern void func_iswblank(void);
 extern void func__finite(void);
+extern void func__mbstowcs_l(void);
+extern void func_iswxdigit(void);
 extern void func_fmod_special(void);
+extern void func__wctomb_l(void);
+extern void func_mbstowcs_s(void);
 extern void func__isnan(void);
+extern void func__wcsupr_s_l(void);
+extern void func_iswspace(void);
 extern void func__wsystem(void);
+extern void func__mbsnccnt_l(void);
+extern void func_wcsnlen(void);
+extern void func_wcspbrk(void);
+extern void func__dpcomp(void);
+extern void func_wcsspn(void);
+extern void func_wcscpy_s(void);
+extern void func_rounding_status(void);
+extern void func_wcstombs(void);
 extern void func_acos(void);
+extern void func_bsearch_s(void);
+extern void func_wctype(void);
 extern void func_asin(void);
+extern void func__strncoll_l(void);
+extern void func_wctrans(void);
 extern void func_logb(void);
+extern void func_strchr(void);
+extern void func_iswdigit(void);
 extern void func_acosh_boundaries(void);
+extern void func__mbstowcs_s_l(void);
+extern void func_btowc(void);
 extern void func_atan(void);
+extern void func__strrev(void);
+extern void func_wcscmp(void);
+extern void func_wcsncpy(void);
+extern void func_wcsncat(void);
 extern void func_expm1(void);
+extern void func__mbsnextc_l(void);
+extern void func_iswprint(void);
 extern void func_ceil(void);
+extern void func_strstr(void);
+extern void func_iswupper(void);
 extern void func_nearbyint(void);
+extern void func__mblen_l(void);
+extern void func_iswalpha(void);
 extern void func_copysign_special(void);
+extern void func__ismbbkalnum_l(void);
+extern void func_wctob(void);
 extern void func_cos(void);
+extern void func__ismbbalpha_l(void);
+extern void func_iswcntrl(void);
 extern void func_minmax(void);
+extern void func_fabs_special(void);
+extern void func_remainder_special(void);
+extern void func_strcmp(void);
+extern void func_wcsset_s(void);
 extern void func_erf_special(void);
+extern void func_qsort(void);
+extern void func_wmemmove_s(void);
 extern void func_exp(void);
+extern void func__ismbbkana_l(void);
+extern void func_wcsrtombs_s(void);
 extern void func_exp2_range(void);
+extern void func_exp_pow_status(void);
+extern void func_strspn(void);
+extern void func_mbrtoc16(void);
 extern void func_hypot(void);
+extern void func__mbsinc_l(void);
+extern void func_mbrlen(void);
 extern void func_hypotf_range(void);
+extern void func__strnicoll_l(void);
+extern void func_c16rtomb(void);
 extern void func_frexp(void);
+extern void func_memchr(void);
+extern void func_wmemcpy_s(void);
 extern void func_log2(void);
+extern void func__ismbbkprint_l(void);
+extern void func_c32rtomb(void);
 extern void func_pow_special(void);
+extern void func__wcsxfrm_l(void);
+extern void func_mkgmtime64(void);
 extern void func_log2_special_values(void);
+extern void func__mbctokata_l(void);
 extern void func_ldexp(void);
+extern void func__wcsnicoll_l(void);
+extern void func_gmtime32(void);
 extern void func_ldexp_status(void);
+extern void func_bsearch(void);
+extern void func_wcsnset_s(void);
 extern void func_fma(void);
+extern void func__memccpy(void);
+extern void func_wcsdup(void);
 extern void func_log(void);
+extern void func__strcoll_l(void);
+extern void func_wcsrev(void);
+extern void func_wcsncat_s(void);
 extern void func_log10(void);
+extern void func__wcstombs_s_l(void);
+extern void func_wcsncpy_s(void);
 extern void func_modff_split(void);
+extern void func__wcscoll_l(void);
+extern void func_mbstowcs(void);
 extern void func_log1p(void);
+extern void func__mbsnbcnt_l(void);
+extern void func_mkgmtime32(void);
 extern void func_modf(void);
+extern void func_strrchr(void);
+extern void func_wcstol_status(void);
 extern void func_lround_boundary(void);
+extern void func__ismbbpunct_l(void);
+extern void func_mbrtoc32split(void);
 extern void func_round(void);
+extern void func_memcmp(void);
+extern void func_strftime_week(void);
 extern void func_scalbn(void);
+extern void func__ismbbkpunct_l(void);
+extern void func_scalbln(void);
+extern void func_wcstof_range(void);
 extern void func_remquo(void);
+extern void func__ismbbprint_l(void);
+extern void func_gmtime64utc(void);
 extern void func_setjmp(void);
+extern void func__mbsdec_l(void);
+extern void func_mbsrtowcs(void);
 extern void func_rint(void);
+extern void func_strcspn(void);
+extern void func_mblen(void);
 extern void func_sin(void);
+extern void func__wcsncoll_l(void);
+extern void func_mbrtowc(void);
 extern void func_cosh_range(void);
+extern void func_qsort_s(void);
+extern void func_wcrtomb(void);
 extern void func_remainder(void);
+extern void func__ismbblead_l(void);
+extern void func_wcsrtombs(void);
 extern void func_sinh_range(void);
+extern void func_strpbrk(void);
+extern void func_mbtowc(void);
 extern void func_splitpath_s(void);
+extern void func_strncat_s(void);
+extern void func_wcstombs_s(void);
 extern void func_sqrt(void);
+extern void func__mbtowc_l(void);
+extern void func_asctime_s(void);
 extern void func_strtof_hex(void);
+extern void func__ismbbalnum_l(void);
+extern void func_wcstoull_range(void);
+extern void func_wcsrchr(void);
 extern void func_fdim(void);
+extern void func_memcpy_s(void);
+extern void func_mbsrtowcs_s_bounded(void);
 extern void func_system(void);
+extern void func__wcstombs_l(void);
+extern void func_wcsncmp(void);
+extern void func_wcstok_s(void);
 extern void func_ilogb(void);
+extern void func__mbclen_l(void);
+extern void func_wctomb_s(void);
 extern void func_tanh_boundaries(void);
+extern void func_strncmp(void);
+extern void func_wcsftime(void);
 extern void func_tan(void);
+extern void func__strxfrm_l(void);
+extern void func_strnlen(void);
 extern void func_round_mode(void);
+extern void func__ismbbtrail_l(void);
+extern void func_difftime64(void);
 extern void func_trunc(void);
+extern void func__wcreate_locale(void);
+extern void func_crt_error_state(void);
 extern void func_atanh_negative(void);
+extern void func_memmove_s(void);
+extern void func_wcstoll_range(void);
+extern void func_wcsnicmp(void);
+extern void func_wcscat_s(void);
+extern void func_wcsstr(void);
 extern void func_wctomb(void);
+extern void func_strncpy_s(void);
+extern void func_wcstod_subject(void);
+extern void func_wcscspn(void);
 extern void func_asinh_range(void);
+extern void func__ismbbgraph_l(void);
+extern void func_wcsicmp(void);
 extern void func_nextafter(void);
+extern void func_strerror_s(void);
 extern void func_atan2_quadrants(void);
+extern void func_strtok_s(void);
+extern void func__mbctohira_l(void);
+extern void func_wcschr(void);
 
+
+extern void func_makepath_s(void);
+extern void func_complex_math(void);
+extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
 {
+    { "_ismbchira_l", func__ismbchira_l },
     { "C99Math", func_C99Math },
+    { "memset", func_memset },
+    { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
+    { "_wcslwr_s_l", func__wcslwr_s_l },
+    { "iswblank", func_iswblank },
     { "_finite", func__finite },
+    { "_mbstowcs_l", func__mbstowcs_l },
+    { "iswxdigit", func_iswxdigit },
     { "fmod_special", func_fmod_special },
+    { "_wctomb_l", func__wctomb_l },
+    { "mbstowcs_s", func_mbstowcs_s },
     { "_isnan", func__isnan },
+    { "_wcsupr_s_l", func__wcsupr_s_l },
+    { "iswspace", func_iswspace },
     { "_wsystem", func__wsystem },
+    { "_mbsnccnt_l", func__mbsnccnt_l },
+    { "wcsnlen", func_wcsnlen },
+    { "wcspbrk", func_wcspbrk },
+    { "_dpcomp", func__dpcomp },
+    { "wcsspn", func_wcsspn },
+    { "wcscpy_s", func_wcscpy_s },
+    { "rounding_status", func_rounding_status },
+    { "wcstombs", func_wcstombs },
     { "acos", func_acos },
+    { "bsearch_s", func_bsearch_s },
+    { "wctype", func_wctype },
     { "asin", func_asin },
+    { "_strncoll_l", func__strncoll_l },
+    { "wctrans", func_wctrans },
     { "logb", func_logb },
+    { "strchr", func_strchr },
+    { "iswdigit", func_iswdigit },
     { "acosh_boundaries", func_acosh_boundaries },
+    { "_mbstowcs_s_l", func__mbstowcs_s_l },
+    { "btowc", func_btowc },
     { "atan", func_atan },
+    { "_strrev", func__strrev },
+    { "wcscmp", func_wcscmp },
+    { "wcsncpy", func_wcsncpy },
+    { "wcsncat", func_wcsncat },
     { "expm1", func_expm1 },
+    { "_mbsnextc_l", func__mbsnextc_l },
+    { "iswprint", func_iswprint },
     { "ceil", func_ceil },
+    { "strstr", func_strstr },
+    { "iswupper", func_iswupper },
     { "nearbyint", func_nearbyint },
+    { "_mblen_l", func__mblen_l },
+    { "iswalpha", func_iswalpha },
     { "copysign_special", func_copysign_special },
+    { "_ismbbkalnum_l", func__ismbbkalnum_l },
+    { "wctob", func_wctob },
     { "cos", func_cos },
+    { "_ismbbalpha_l", func__ismbbalpha_l },
+    { "iswcntrl", func_iswcntrl },
     { "minmax", func_minmax },
+    { "fabs_special", func_fabs_special },
+    { "remainder_special", func_remainder_special },
+    { "strcmp", func_strcmp },
+    { "wcsset_s", func_wcsset_s },
     { "erf_special", func_erf_special },
+    { "qsort", func_qsort },
+    { "wmemmove_s", func_wmemmove_s },
     { "exp", func_exp },
+    { "_ismbbkana_l", func__ismbbkana_l },
+    { "wcsrtombs_s", func_wcsrtombs_s },
     { "exp2_range", func_exp2_range },
+    { "exp_pow_status", func_exp_pow_status },
+    { "strspn", func_strspn },
+    { "mbrtoc16", func_mbrtoc16 },
     { "hypot", func_hypot },
+    { "_mbsinc_l", func__mbsinc_l },
+    { "mbrlen", func_mbrlen },
     { "hypotf_range", func_hypotf_range },
+    { "_strnicoll_l", func__strnicoll_l },
+    { "c16rtomb", func_c16rtomb },
     { "frexp", func_frexp },
+    { "memchr", func_memchr },
+    { "wmemcpy_s", func_wmemcpy_s },
     { "log2", func_log2 },
+    { "_ismbbkprint_l", func__ismbbkprint_l },
+    { "c32rtomb", func_c32rtomb },
     { "pow_special", func_pow_special },
+    { "_wcsxfrm_l", func__wcsxfrm_l },
+    { "mkgmtime64", func_mkgmtime64 },
     { "log2_special_values", func_log2_special_values },
+    { "_mbctokata_l", func__mbctokata_l },
     { "ldexp", func_ldexp },
+    { "_wcsnicoll_l", func__wcsnicoll_l },
+    { "gmtime32", func_gmtime32 },
     { "ldexp_status", func_ldexp_status },
+    { "bsearch", func_bsearch },
+    { "wcsnset_s", func_wcsnset_s },
     { "fma", func_fma },
+    { "_memccpy", func__memccpy },
+    { "wcsdup", func_wcsdup },
     { "log", func_log },
+    { "_strcoll_l", func__strcoll_l },
+    { "wcsrev", func_wcsrev },
+    { "wcsncat_s", func_wcsncat_s },
     { "log10", func_log10 },
+    { "_wcstombs_s_l", func__wcstombs_s_l },
+    { "wcsncpy_s", func_wcsncpy_s },
     { "modff_split", func_modff_split },
+    { "_wcscoll_l", func__wcscoll_l },
+    { "mbstowcs", func_mbstowcs },
     { "log1p", func_log1p },
+    { "_mbsnbcnt_l", func__mbsnbcnt_l },
+    { "mkgmtime32", func_mkgmtime32 },
     { "modf", func_modf },
+    { "strrchr", func_strrchr },
+    { "wcstol_status", func_wcstol_status },
     { "lround_boundary", func_lround_boundary },
+    { "_ismbbpunct_l", func__ismbbpunct_l },
+    { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
+    { "memcmp", func_memcmp },
+    { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },
+    { "_ismbbkpunct_l", func__ismbbkpunct_l },
+    { "scalbln", func_scalbln },
+    { "wcstof_range", func_wcstof_range },
     { "remquo", func_remquo },
+    { "_ismbbprint_l", func__ismbbprint_l },
+    { "gmtime64utc", func_gmtime64utc },
     { "setjmp", func_setjmp },
+    { "_mbsdec_l", func__mbsdec_l },
+    { "mbsrtowcs", func_mbsrtowcs },
     { "rint", func_rint },
+    { "strcspn", func_strcspn },
+    { "mblen", func_mblen },
     { "sin", func_sin },
+    { "_wcsncoll_l", func__wcsncoll_l },
+    { "mbrtowc", func_mbrtowc },
     { "cosh_range", func_cosh_range },
+    { "qsort_s", func_qsort_s },
+    { "wcrtomb", func_wcrtomb },
     { "remainder", func_remainder },
+    { "_ismbblead_l", func__ismbblead_l },
+    { "wcsrtombs", func_wcsrtombs },
     { "sinh_range", func_sinh_range },
+    { "strpbrk", func_strpbrk },
+    { "mbtowc", func_mbtowc },
     { "splitpath_s", func_splitpath_s },
+    { "strncat_s", func_strncat_s },
+    { "wcstombs_s", func_wcstombs_s },
     { "sqrt", func_sqrt },
+    { "_mbtowc_l", func__mbtowc_l },
+    { "asctime_s", func_asctime_s },
     { "strtof_hex", func_strtof_hex },
+    { "_ismbbalnum_l", func__ismbbalnum_l },
+    { "wcstoull_range", func_wcstoull_range },
+    { "wcsrchr", func_wcsrchr },
     { "fdim", func_fdim },
+    { "memcpy_s", func_memcpy_s },
+    { "mbsrtowcs_s_bounded", func_mbsrtowcs_s_bounded },
     { "system", func_system },
+    { "_wcstombs_l", func__wcstombs_l },
+    { "wcsncmp", func_wcsncmp },
+    { "wcstok_s", func_wcstok_s },
     { "ilogb", func_ilogb },
+    { "_mbclen_l", func__mbclen_l },
+    { "wctomb_s", func_wctomb_s },
     { "tanh_boundaries", func_tanh_boundaries },
+    { "strncmp", func_strncmp },
+    { "wcsftime", func_wcsftime },
     { "tan", func_tan },
+    { "_strxfrm_l", func__strxfrm_l },
+    { "strnlen", func_strnlen },
     { "round_mode", func_round_mode },
+    { "_ismbbtrail_l", func__ismbbtrail_l },
+    { "difftime64", func_difftime64 },
     { "trunc", func_trunc },
+    { "_wcreate_locale", func__wcreate_locale },
+    { "crt_error_state", func_crt_error_state },
     { "atanh_negative", func_atanh_negative },
+    { "memmove_s", func_memmove_s },
+    { "wcstoll_range", func_wcstoll_range },
+    { "wcsnicmp", func_wcsnicmp },
+    { "wcscat_s", func_wcscat_s },
+    { "wcsstr", func_wcsstr },
     { "wctomb", func_wctomb },
+    { "strncpy_s", func_strncpy_s },
+    { "wcstod_subject", func_wcstod_subject },
+    { "wcscspn", func_wcscspn },
     { "asinh_range", func_asinh_range },
+    { "_ismbbgraph_l", func__ismbbgraph_l },
+    { "wcsicmp", func_wcsicmp },
     { "nextafter", func_nextafter },
+    { "strerror_s", func_strerror_s },
     { "atan2_quadrants", func_atan2_quadrants },
+    { "strtok_s", func_strtok_s },
+    { "_mbctohira_l", func__mbctohira_l },
+    { "wcschr", func_wcschr },
 
+    { "makepath_s", func_makepath_s },
+    { "complex_math", func_complex_math },
+    { "unexpected_handler", func_unexpected_handler },
     { 0, 0 }
 };

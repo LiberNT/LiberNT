@@ -329,11 +329,17 @@ core_read_resource_into(
     uint64_t out_offset = 0;
     uint64_t i;
 
-    if (!ctx || !out_data || out_size != (size_t)original_size)
+    if (!ctx || !out_data || compressed_size > SIZE_MAX || original_size > SIZE_MAX ||
+        out_size != (size_t)original_size)
+    {
         return -1;
+    }
 
     if (compressed_size == 0 && original_size == 0)
         return 0;
+
+    if ((flags & WIM_RESHDR_FLAG_COMPRESSED) == 0 && compressed_size != original_size)
+        return -1;
 
     resource_base = core_get_pointer(ctx, offset, (size_t)compressed_size);
     if (!resource_base)
@@ -765,7 +771,7 @@ core_deserialize_one_dentry(
     uint16_t file_name_nbytes;
     size_t off = 8;
 
-    if (!ctx || !buffer || !dentry || !next_offset || offset + 8 > buffer_length)
+    if (!ctx || !buffer || !dentry || !next_offset || offset > buffer_length || buffer_length - offset < 8)
         return 0;
 
     entry_length = core_read_u64(buffer + offset);
@@ -775,7 +781,7 @@ core_deserialize_one_dentry(
         return 0;
     }
 
-    if (entry_length < WIMCORE_DENTRY_FIXED_SIZE || offset + entry_length > buffer_length)
+    if (entry_length < WIMCORE_DENTRY_FIXED_SIZE || entry_length > buffer_length - offset)
         return 0;
 
     core_dentry_init(dentry);
@@ -797,6 +803,9 @@ core_deserialize_one_dentry(
     file_name_nbytes = core_read_u16(p + off);        off += 2;
     (void)num_streams;
     (void)short_name_nbytes;
+
+    if (file_name_nbytes % sizeof(uint16_t) != 0)
+        return -1;
 
     if (file_name_nbytes > 0 && off + file_name_nbytes <= entry_length)
     {
@@ -826,6 +835,7 @@ core_deserialize_dentry_tree(
     uint32_t security_total_length;
     uint64_t dentry_start;
     uint64_t next_offset;
+    uint64_t dentries_left;
     WimDentry** queue;
     size_t queue_cap = 64;
     size_t queue_head = 0;
@@ -843,6 +853,9 @@ core_deserialize_dentry_tree(
 
     if (core_deserialize_one_dentry(ctx, buffer, length, dentry_start, root, &next_offset) <= 0)
         return -1;
+
+    /* Each dentry occupies its own fixed-size record, so more of them than fit means overlapping or cyclic offsets */
+    dentries_left = length / WIMCORE_DENTRY_FIXED_SIZE - 1;
 
     queue = (WimDentry**)core_alloc(ctx, queue_cap * sizeof(WimDentry*));
     if (!queue)
@@ -863,8 +876,15 @@ core_deserialize_dentry_tree(
 
             core_dentry_init(&child);
             status = core_deserialize_one_dentry(ctx, buffer, length, offset, &child, &next_offset);
-            if (status <= 0)
+            if (status < 0 || (status > 0 && dentries_left == 0))
+            {
+                core_dentry_free(ctx, &child);
+                core_free(ctx, queue);
+                return -1;
+            }
+            if (status == 0)
                 break;
+            --dentries_left;
 
             if (core_add_child(ctx, parent, &child) != 0)
             {
@@ -1308,7 +1328,17 @@ wimcore_verify_integrity(
     table_size = core_read_u32(integrity_data);
     entry_count = core_read_u32(integrity_data + 4);
     chunk_size = core_read_u32(integrity_data + 8);
-    if (table_size < 12 || integrity_data_size < (size_t)(12 + (entry_count * 20)))
+    data_start = WIM_HEADER_SIZE;
+    if (table_size < 12 || table_size > integrity_data_size || chunk_size == 0 ||
+        (uint64_t)entry_count * 20 > table_size - 12 ||
+        ctx->Header.xml_data.offset < data_start)
+    {
+        core_free(ctx, integrity_data);
+        return -1;
+    }
+
+    data_size = ctx->Header.xml_data.offset - data_start;
+    if (entry_count != (data_size + chunk_size - 1) / chunk_size)
     {
         core_free(ctx, integrity_data);
         return -1;
@@ -1322,8 +1352,6 @@ wimcore_verify_integrity(
         return -1;
     }
 
-    data_start = WIM_HEADER_SIZE;
-    data_size = ctx->Header.xml_data.offset - data_start;
     remaining = data_size;
     offset = data_start;
 

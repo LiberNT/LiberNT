@@ -9,6 +9,8 @@ double __cdecl rint(double x)
     int s = u.i>>63;
     double_t y;
 
+    if (e == 0x7ff && (u.i << 12))
+        return x + x;
     if (e >= 0x3ff+52)
         return x;
     if (s)
@@ -27,6 +29,8 @@ double __cdecl rint(double x)
     float_t f;
     int even;
 
+    if (e == 0x400 && (u.i << 12))
+        return x + x;
     if (e >= 52)
         return x;
 

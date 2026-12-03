@@ -618,7 +618,13 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
 
         SetCapture( hWnd );
+#ifdef __REACTOS__
+        /* The button is pushed only when the point is on it, as on Windows 11 */
+        GetClientRect( hWnd, &rect );
+        SendMessageW( hWnd, BM_SETSTATE, PtInRect( &rect, pt ), 0 );
+#else
         SendMessageW( hWnd, BM_SETSTATE, TRUE, 0 );
+#endif
         break;
 
     case WM_KEYUP:
@@ -638,7 +644,12 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
         }
         SendMessageW( hWnd, BM_SETSTATE, FALSE, 0 );
         GetClientRect( hWnd, &rect );
+#ifdef __REACTOS__
+        /* A button that is still pushed is clicked wherever the mouse button goes up */
+	if (uMsg == WM_KEYUP || uMsg == WM_LBUTTONUP)
+#else
 	if (uMsg == WM_KEYUP || PtInRect( &rect, pt ))
+#endif
         {
             switch(btn_type)
             {
@@ -659,6 +670,10 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
                 break;
             }
             ReleaseCapture();
+#ifdef __REACTOS__
+            /* A click is announced to accessibility clients before the parent hears of it, as on Windows 11 */
+            NotifyWinEvent( EVENT_OBJECT_INVOKED, hWnd, OBJID_CLIENT, 0 );
+#endif
             BUTTON_NOTIFY_PARENT(hWnd, BN_CLICKED);
         }
         else
@@ -717,7 +732,12 @@ static LRESULT CALLBACK BUTTON_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, L
     case WM_SETTEXT:
     {
         /* Clear an old text here as Windows does */
+#ifdef __REACTOS__
+        /* Nothing paints a BS_PUSHBOX button again, so nothing is cleared for it */
+        if (IsWindowVisible(hWnd) && btn_type != BS_PUSHBOX)
+#else
         if (IsWindowVisible(hWnd))
+#endif
         {
             HDC hdc = GetDC(hWnd);
             HBRUSH hbrush;
@@ -1451,6 +1471,14 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
     }
 
     GetTextExtentPoint32W(hdc, text, lstrlenW(text), &textSize);
+    if (style & BS_MULTILINE)
+    {
+        RECT textRect = {0};
+
+        DrawTextW(hdc, text, -1, &textRect, DT_CALCRECT);
+        textSize.cx = textRect.right - textRect.left;
+        textSize.cy = textRect.bottom - textRect.top;
+    }
 
     if (themeFontInfo.lfHeight == -1 && themeFontInfo.lfWidth == 0 && !lstrcmpW(themeFontInfo.lfFaceName, L"Arial") && !lstrcmpiW(text, L"Start"))
     {
@@ -1476,8 +1504,10 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
         imageSize.cy = 0;
     }
 
-    if (!infoPtr->imagelist.himl && (!(style & BS_CENTER) || (style & BS_CENTER) == BS_CENTER)
-            && (style & BS_VCENTER) && (style & BS_VCENTER) != BS_VCENTER)
+    if ((infoPtr->imagelist.himl && (infoPtr->imagelist.uAlign == BUTTON_IMAGELIST_ALIGN_TOP
+                                     || infoPtr->imagelist.uAlign == BUTTON_IMAGELIST_ALIGN_BOTTOM))
+            || (!infoPtr->imagelist.himl && (!(style & BS_CENTER) || (style & BS_CENTER) == BS_CENTER)
+                && (style & BS_VCENTER) && (style & BS_VCENTER) != BS_VCENTER))
     {
         contentSize.cx = max(imageSize.cx, textSize.cx);
         contentSize.cy = imageSize.cy + textSize.cy;
@@ -2429,7 +2459,7 @@ static void OB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
                      (IsWindowEnabled(infoPtr->hwnd) ? 0: ODS_DISABLED);
 #ifdef __REACTOS__
     {
-        LRESULT ui = SendMessageW( infoPtr->hwnd, WM_QUERYUISTATE, 0, 0 );
+        LRESULT ui = DefWindowProcW( infoPtr->hwnd, WM_QUERYUISTATE, 0, 0 );
         if (ui & UISF_HIDEFOCUS) dis.itemState |= ODS_NOFOCUSRECT;
         if (ui & UISF_HIDEACCEL) dis.itemState |= ODS_NOACCEL;
     }

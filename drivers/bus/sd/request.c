@@ -1228,12 +1228,35 @@ SdBusSendSdhciCommand(
     /* Build ADMA2 descriptor table for this transfer */
     if (TransferPath == SdTransferPathAdma2)
     {
-        Adma2DescCount = SdBusBuildAdma2Table(FdoExtension,
-                                              Mdl,
-                                              DataLength,
-                                              &Adma2BuildStatus);
+        if (FdoExtension->UseDmaMappingForAdma2 && FdoExtension->Adma2TableFromAdapter)
+        {
+            NTSTATUS MapStatus;
 
-        if (Adma2DescCount == 0 &&
+            MapStatus = SdBusBuildAdma2TableFromDmaMapping(FdoExtension,
+                                                           Mdl,
+                                                           DataLength,
+                                                           WriteToDevice,
+                                                           &Adma2DescCount,
+                                                           &ActiveScatterGatherList,
+                                                           &Adma2BuildStatus);
+            ASSERT(NT_SUCCESS(MapStatus) == (ActiveScatterGatherList != NULL));
+            if (!NT_SUCCESS(MapStatus))
+            {
+                DPRINT1("SdBusSendSdhciCommand: ADMA2 mapping of %lu bytes failed (0x%08lx), using SDMA or PIO\n",
+                        DataLength,
+                        MapStatus);
+            }
+        }
+        else
+        {
+            Adma2DescCount = SdBusBuildAdma2Table(FdoExtension,
+                                                  Mdl,
+                                                  DataLength,
+                                                  &Adma2BuildStatus);
+        }
+
+        if (Adma2DescCount == 0 && ActiveScatterGatherList == NULL &&
+            !FdoExtension->Adma2TableFromAdapter &&
             Adma2BuildStatus == SdAdma2BuildAddressTooHigh)
         {
             if (FdoExtension->DmaBuffer != NULL &&
@@ -1285,7 +1308,8 @@ SdBusSendSdhciCommand(
                 DPRINT1("SdBusSendSdhciCommand: ADMA2 descriptor table too small "
                         "for %lu bytes, falling back\n", DataLength);
             }
-            else if (Adma2BuildStatus == SdAdma2BuildMapFailed)
+            else if (Adma2BuildStatus == SdAdma2BuildMapFailed &&
+                     !FdoExtension->Adma2TableFromAdapter)
             {
                 DPRINT1("SdBusSendSdhciCommand: ADMA2 DMA mapping unavailable, "
                         "disabling ADMA2 for this controller\n");
@@ -1327,7 +1351,7 @@ SdBusSendSdhciCommand(
         }
     }
 
-    if (TransferPath == SdTransferPathAdma2)
+    if (TransferPath == SdTransferPathAdma2 && ActiveScatterGatherList == NULL)
     {
         /* Direct ADMA reaches the caller's pages. This is a no-op on coherent
          * machines and mandatory cache maintenance on non-coherent ARM/ARM64. */

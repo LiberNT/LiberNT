@@ -441,6 +441,53 @@ typedef struct
     ULONG PrivateUsage;
 } VM_COUNTERS_EX32;
 
+#ifdef __REACTOS__
+typedef struct
+{
+    VM_COUNTERS_EX32 CountersEx;
+    ULONG PrivateWorkingSetSize;
+    ULONGLONG DECLSPEC_ALIGN(8) SharedCommitUsage;
+} VM_COUNTERS_EX2_32;
+
+typedef struct
+{
+    ULONG Size;
+    PROCESS_BASIC_INFORMATION32 BasicInfo;
+    ULONG Flags;
+} PROCESS_EXTENDED_BASIC_INFORMATION32;
+
+typedef struct
+{
+    union
+    {
+        struct
+        {
+            ULONG DirectoryHandle;
+        } Set;
+        struct
+        {
+            ULONG DriveMap;
+            UCHAR DriveType[32];
+        } Query;
+    };
+} PROCESS_DEVICEMAP_INFORMATION32;
+
+typedef struct
+{
+    ULONG FirstArgument;
+    USHORT SystemCallNumber;
+    USHORT Pad[1];
+    ULONGLONG DECLSPEC_ALIGN(8) WaitTime;
+} THREAD_LAST_SYSCALL_INFORMATION32;
+
+typedef struct
+{
+    ULONG TebInformation;
+    ULONG TebOffset;
+    ULONG BytesToRead;
+} THREAD_TEB_INFORMATION32;
+#endif
+
 typedef struct
 {
     DBG_STATE   NewState;
@@ -554,6 +601,15 @@ typedef struct
     ULONG RegistryQuotaUsed;
     ULONG Reserved1;
 } SYSTEM_REGISTRY_QUOTA_INFORMATION32;
+
+typedef struct
+{
+    ULONG NextEntryOffset;
+    ULONG TotalSize;
+    ULONG TotalInUse;
+    ULONG PeakUsage;
+    UNICODE_STRING32 PageFileName;
+} SYSTEM_PAGEFILE_INFORMATION32;
 
 typedef struct
 {

@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    DeleteIpForwardEntry.c
     GetExtendedTcpTable.c
     GetExtendedUdpTable.c
     GetIfEntry.c
@@ -17,6 +18,7 @@ list(APPEND SOURCE
     icmp6_echo.c
     InitializeIpInterfaceEntry.c
     NotifyIpInterfaceChange.c
+    PacketFilter.c
     SendARP.c
     TcpTableAccepted.c
     UnicastIpAddressChange.c

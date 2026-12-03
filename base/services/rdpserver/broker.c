@@ -8,6 +8,7 @@
 #define WIN32_NO_STATUS
 #include "broker.h"
 #include "agent.h"
+#include "sessionstate.h"
 #include <remoteconsole.h>
 #include <ws2tcpip.h>
 #include <wtsapi32.h>
@@ -48,6 +49,9 @@ struct AGENT
     volatile LONG DropInfo;
     volatile LONG Ending;
     volatile LONG Busy;
+    volatile LONG SigningIn;
+    volatile LONG BusySince;
+    BOOL Question;
 };
 
 static BROKER_LOG Log;
@@ -61,6 +65,8 @@ static DWORD ConsoleSession;
 static AGENT *Agents[MAX_AGENTS];
 static LONG NextDisplay, NextOwner;
 static HANDLE ConsoleWinlogon;
+
+static void SetNotice(AGENT *agent, UINT32 type, UINT32 data);
 
 static AGENT *NewAgent(DWORD session, BOOL console)
 {
@@ -108,25 +114,6 @@ static void ReleaseAgent(AGENT *agent)
     CloseHandle(agent->PipeEvent);
     DeleteCriticalSection(&agent->Lock);
     HeapFree(GetProcessHeap(), 0, agent);
-}
-
-/* winpr links its own WTS functions; the user of a session comes from the system's wtsapi32 */
-static BOOL SessionUserSid(DWORD session, BYTE *sid)
-{
-    typedef BOOL (WINAPI *QUERY_TOKEN)(ULONG, PHANDLE);
-    static QUERY_TOKEN Query;
-    BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
-    HMODULE wtsapi;
-    HANDLE token;
-    DWORD length;
-    BOOL found;
-    if (!Query && (wtsapi = LoadLibraryW(L"wtsapi32.dll")))
-        Query = (QUERY_TOKEN)(void *)GetProcAddress(wtsapi, "WTSQueryUserToken");
-    if (!Query || !Query(session, &token)) return FALSE;
-    found = GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &length) &&
-            CopySid(SECURITY_MAX_SID_SIZE, sid, ((TOKEN_USER *)buffer)->User.Sid);
-    CloseHandle(token);
-    return found;
 }
 
 static NTSTATUS StopSession(DWORD session)
@@ -186,7 +173,7 @@ static BOOL WaitForWinlogon(AGENT *agent)
     return FALSE;
 }
 
-static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user)
+static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user, BOOL question)
 {
     static const WCHAR hardwareIds[] = L"RdpVdd_RemoteDisplay\0";
     SW_DEVICE_CREATE_INFO info = {sizeof(info)};
@@ -274,6 +261,7 @@ static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user)
     }
     CopySid(sizeof(agent->Sid), agent->Sid, (PSID)sid);
     lstrcpynW(agent->User, user, ARRAYSIZE(agent->User));
+    agent->Question = question;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !slot; ++i)
         if (!Agents[i]) slot = &Agents[i];
@@ -298,7 +286,7 @@ failed:
 static BOOL SessionBelongsTo(AGENT *agent, const BYTE *sid)
 {
     BYTE user[SECURITY_MAX_SID_SIZE];
-    if (SessionUserSid(agent->Session, user)) return EqualSid(user, (PSID)sid);
+    if (SessionStateUserSid(agent->Session, user)) return EqualSid(user, (PSID)sid);
     return EqualSid(agent->Sid, (PSID)sid);
 }
 
@@ -309,8 +297,9 @@ static AGENT *FindSession(const BYTE *sid)
     DWORD i;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
-        if (Agents[i] && !Agents[i]->Ending && SessionBelongsTo(Agents[i], sid)) agent = Agents[i];
-    if (!agent && ConsoleSession != 0 && SessionUserSid(ConsoleSession, consoleUser) &&
+        if (Agents[i] && !Agents[i]->Ending && !Agents[i]->Question && SessionBelongsTo(Agents[i], sid))
+            agent = Agents[i];
+    if (!agent && ConsoleSession != 0 && SessionStateUserSid(ConsoleSession, consoleUser) &&
         EqualSid(consoleUser, (PSID)sid))
     {
         if (!Console) Console = NewAgent(ConsoleSession, TRUE);
@@ -369,18 +358,9 @@ static BOOL RunAgent(AGENT *agent)
     return TRUE;
 }
 
-AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
+static AGENT *ConnectAgent(AGENT *agent, const WCHAR *user)
 {
-    AGENT *agent;
     BOOL running;
-    agent = FindSession(sid);
-    if (!agent)
-    {
-        EnterCriticalSection(&StartLock);
-        agent = FindSession(sid);
-        if (!agent) agent = StartNewSession(sid, user);
-        LeaveCriticalSection(&StartLock);
-    }
     if (!agent) return NULL;
     EnterCriticalSection(&agent->Lock);
     ++agent->Connections;
@@ -393,6 +373,26 @@ AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
     }
     BrokerDisconnect(agent);
     return NULL;
+}
+
+AGENT *BrokerConnect(const BYTE *sid, const WCHAR *user)
+{
+    AGENT *agent = FindSession(sid);
+    if (!agent)
+    {
+        EnterCriticalSection(&StartLock);
+        agent = FindSession(sid);
+        if (!agent) agent = StartNewSession(sid, user, FALSE);
+        LeaveCriticalSection(&StartLock);
+    }
+    return ConnectAgent(agent, user);
+}
+
+AGENT *BrokerConnectQuestion(const BYTE *sid, const WCHAR *user, UINT32 notice, UINT32 data)
+{
+    AGENT *agent = StartNewSession(sid, user, TRUE);
+    if (agent) SetNotice(agent, notice, data);
+    return ConnectAgent(agent, user);
 }
 
 void BrokerDisconnect(AGENT *agent)
@@ -425,9 +425,9 @@ static LONG TakeOver(AGENT *agent, UINT32 info)
     return owner;
 }
 
-LONG AgentTakeOver(AGENT *agent)
+LONG AgentTakeOver(AGENT *agent, UINT32 info)
 {
-    return TakeOver(agent, AGENT_DROP_SUPERSEDED);
+    return TakeOver(agent, info);
 }
 
 static void SetNotice(AGENT *agent, UINT32 type, UINT32 data)
@@ -445,7 +445,33 @@ BOOL AgentTakeNotice(AGENT *agent, UINT32 *type, UINT32 *data)
 
 BOOL AgentBusy(AGENT *agent)
 {
-    return InterlockedCompareExchange(&agent->Busy, 0, 0) != 0;
+    return InterlockedCompareExchange(&agent->Busy, 0, 0) || InterlockedCompareExchange(&agent->SigningIn, 0, 0);
+}
+
+ULONG AgentBusyMinutes(AGENT *agent)
+{
+    return (GetTickCount() - (DWORD)InterlockedCompareExchange(&agent->BusySince, 0, 0)) / 60000;
+}
+
+BOOL AgentSignInBegin(AGENT *agent)
+{
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    if (agent->Console || agent->Question || SessionStateUserSid(agent->Session, sid)) return FALSE;
+    if (InterlockedIncrement(&agent->SigningIn) == 1 && !InterlockedCompareExchange(&agent->Busy, 0, 0))
+        InterlockedExchange(&agent->BusySince, (LONG)GetTickCount());
+    return TRUE;
+}
+
+void AgentSignInEnd(AGENT *agent, BOOL began)
+{
+    if (began) InterlockedDecrement(&agent->SigningIn);
+}
+
+void AgentEndQuestion(AGENT *agent, UINT32 notice, UINT32 data, UINT32 info)
+{
+    assert(agent->Question);
+    if (notice) SetNotice(agent, notice, data);
+    TakeOver(agent, info);
 }
 
 UINT32 AgentDropInfo(AGENT *agent)
@@ -539,7 +565,7 @@ static void EndSignedOutSessions(void)
 
 static HANDLE OpenWinlogon(DWORD session);
 
-static BOOL ProcessIsSystem(DWORD id, DWORD session, const WCHAR *image)
+BOOL ProcessIsSystem(DWORD id, DWORD session, const WCHAR *image)
 {
     BYTE buffer[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
     WCHAR path[MAX_PATH];
@@ -567,7 +593,7 @@ static BOOL ProcessIsSystem(DWORD id, DWORD session, const WCHAR *image)
     return system;
 }
 
-static DWORD CallWinlogon(DWORD session, REMOTE_CONSOLE_MESSAGE *message)
+DWORD WinlogonCall(DWORD session, REMOTE_CONSOLE_MESSAGE *message)
 {
     WCHAR name[64];
     DWORD bytes, server = 0, mode = PIPE_READMODE_MESSAGE, wait;
@@ -595,7 +621,7 @@ static DWORD CallWinlogon(DWORD session, REMOTE_CONSOLE_MESSAGE *message)
 static DWORD AttachSession(DWORD session)
 {
     REMOTE_CONSOLE_MESSAGE message = {REMOTE_CONSOLE_ATTACH};
-    return CallWinlogon(session, &message);
+    return WinlogonCall(session, &message);
 }
 
 static BOOL AccountName(const BYTE *sid, WCHAR *domain, DWORD domainCount, WCHAR *name, DWORD nameCount)
@@ -614,14 +640,15 @@ static AGENT *ContendingAgent(DWORD session, const BYTE *sid)
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
     {
-        if (!Agents[i] || Agents[i]->Ending || Agents[i]->Session == session || SessionBelongsTo(Agents[i], sid))
+        if (!Agents[i] || Agents[i]->Ending || Agents[i]->Question || Agents[i]->Session == session ||
+            SessionBelongsTo(Agents[i], sid))
             continue;
         EnterCriticalSection(&Agents[i]->Lock);
         connections = Agents[i]->Connections;
         LeaveCriticalSection(&Agents[i]->Lock);
         if (connections) agent = Agents[i];
     }
-    if (!agent && ConsoleSession != 0 && ConsoleSession != session && SessionUserSid(ConsoleSession, user) &&
+    if (!agent && ConsoleSession != 0 && ConsoleSession != session && SessionStateUserSid(ConsoleSession, user) &&
         !EqualSid(user, (PSID)sid))
     {
         if (!Console) Console = NewAgent(ConsoleSession, TRUE);
@@ -649,7 +676,7 @@ static void AgentUserName(AGENT *agent, WCHAR *text, DWORD count)
 {
     BYTE sid[SECURITY_MAX_SID_SIZE];
     WCHAR domain[256], name[257];
-    const BYTE *user = SessionUserSid(agent->Session, sid) ? sid : agent->Sid;
+    const BYTE *user = SessionStateUserSid(agent->Session, sid) ? sid : agent->Sid;
     if (IsValidSid((PSID)user) && AccountName(user, domain, ARRAYSIZE(domain), name, ARRAYSIZE(name)))
         _snwprintf(text, count, L"%ls\\%ls", domain, name);
     else
@@ -681,7 +708,8 @@ static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     NTSTATUS status;
     EnterCriticalSection(&TableLock);
     for (i = 0; i < MAX_AGENTS && !agent; ++i)
-        if (Agents[i] && Agents[i]->Session != message->Session && SessionBelongsTo(Agents[i], message->Sid))
+        if (Agents[i] && !Agents[i]->Question && Agents[i]->Session != message->Session &&
+            SessionBelongsTo(Agents[i], message->Sid))
             agent = Agents[i];
     if (agent) InterlockedIncrement(&agent->References);
     LeaveCriticalSection(&TableLock);
@@ -697,7 +725,7 @@ static void ConsoleSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     if (!agent) return;
 
     Log("The user of session %lu signed in at console session %lu", agent->Session, message->Session);
-    AgentTakeOver(agent);
+    AgentTakeOver(agent, AGENT_DROP_SUPERSEDED);
     WaitForClientsToLeave(agent);
     if (winlogon)
     {
@@ -725,6 +753,8 @@ static void RemoteSignIn(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
         caller = CallerAgent(message->Session);
         if (caller)
         {
+            if (!InterlockedCompareExchange(&caller->SigningIn, 0, 0))
+                InterlockedExchange(&caller->BusySince, (LONG)GetTickCount());
             InterlockedExchange(&caller->Busy, TRUE);
             SetNotice(caller, message->Notice, message->NoticeData);
             ReleaseAgent(caller);
@@ -746,18 +776,18 @@ static void ConsoleBump(HANDLE pipe, SESSION_MANAGER_MESSAGE *message)
     {
         if (!AccountName(message->Sid, ask.Domain, ARRAYSIZE(ask.Domain), ask.UserName, ARRAYSIZE(ask.UserName)))
             ask.UserName[0] = ask.Domain[0] = 0;
-        message->Status = CallWinlogon(agent->Session, &ask) == ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_SUCCESS;
+        message->Status = WinlogonCall(agent->Session, &ask) == ERROR_CANCELLED ? ERROR_CANCELLED : ERROR_SUCCESS;
         Log("The user of session %lu %ls session %lu", agent->Session,
             message->Status == ERROR_SUCCESS ? L"makes way for" : L"stays against", message->Session);
         if (message->Status == ERROR_SUCCESS && agent->Console)
         {
             REMOTE_CONSOLE_MESSAGE leave = {REMOTE_CONSOLE_LEAVE};
-            status = CallWinlogon(agent->Session, &leave);
+            status = WinlogonCall(agent->Session, &leave);
             if (status != ERROR_SUCCESS) Log("Session %lu cannot leave the console: %lu", agent->Session, status);
         }
         else if (message->Status == ERROR_SUCCESS)
         {
-            AgentTakeOver(agent);
+            AgentTakeOver(agent, AGENT_DROP_SUPERSEDED);
             WaitForClientsToLeave(agent);
         }
         else if ((caller = CallerAgent(message->Session)) != NULL)
@@ -827,10 +857,21 @@ static DWORD WINAPI SessionManagerMain(void *unused)
             else if (message.Code == SESSION_MANAGER_REMOTE_SIGNIN) RemoteSignIn(pipe, &message);
             else DropClient(pipe, &message);
         }
+        FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
     }
     CloseHandle(pipe);
     return 0;
+}
+
+static BOOL SessionExists(DWORD session)
+{
+    HANDLE winlogon;
+    if (!session) return TRUE;
+    winlogon = OpenWinlogon(session);
+    if (!winlogon) return FALSE;
+    CloseHandle(winlogon);
+    return TRUE;
 }
 
 static BOOL CallerIdentity(HANDLE pipe, BYTE *sid, BOOL *admin, DWORD *session)
@@ -891,12 +932,12 @@ static DWORD DisconnectSessionOf(DWORD session)
         TakeOver(agent, AGENT_DROP_LOGOFF);
         WaitForClientsToLeave(agent);
     }
-    else if (session == WTSGetActiveConsoleSessionId() && SessionUserSid(session, user))
+    else if (session == WTSGetActiveConsoleSessionId() && SessionStateUserSid(session, user))
     {
         EnterCriticalSection(&TableLock);
         if (!Console && ConsoleSession == session) Console = NewAgent(ConsoleSession, TRUE);
         LeaveCriticalSection(&TableLock);
-        status = CallWinlogon(session, &leave);
+        status = WinlogonCall(session, &leave);
     }
     if (winlogon) CloseHandle(winlogon);
     if (agent) ReleaseAgent(agent);
@@ -915,7 +956,7 @@ static DWORD ConnectSessionTo(DWORD session, DWORD target)
     if (session == target || target != WTSGetActiveConsoleSessionId())
         return ERROR_NOT_SUPPORTED;
     /* TODO: ask a user signed in at the console to make way, as a console sign-in does */
-    if (SessionUserSid(target, user))
+    if (SessionStateUserSid(target, user))
         return ERROR_ACCESS_DENIED;
     agent = CallerAgent(session);
     if (agent && ClientsOf(agent))
@@ -925,7 +966,7 @@ static DWORD ConnectSessionTo(DWORD session, DWORD target)
     }
     if (agent) ReleaseAgent(agent);
     winlogon = OpenWinlogon(target);
-    CallWinlogon(target, &end);
+    WinlogonCall(target, &end);
     if (winlogon)
     {
         WaitForSingleObject(winlogon, 15000);
@@ -947,8 +988,16 @@ static void SessionControl(HANDLE pipe, SESSION_CONTROL_MESSAGE *message)
     else if (message->Code == SESSION_CONTROL_DISCONNECT)
         message->Status = session == message->Session || admin ? DisconnectSessionOf(message->Session)
                                                                : ERROR_ACCESS_DENIED;
+    else if (message->Code == SESSION_CONTROL_CONNECT && !SessionExists(message->Session))
+        message->Status = ERROR_FILE_NOT_FOUND;
+    else if (message->Code == SESSION_CONTROL_CONNECT && (message->Flags & SESSION_CONTROL_NO_PASSWORD))
+        message->Status = RPC_X_NULL_REF_POINTER;
+    else if (message->Code == SESSION_CONTROL_CONNECT && !SessionExists(message->Target))
+        message->Status = ERROR_FILE_NOT_FOUND;
+    else if (message->Code == SESSION_CONTROL_CONNECT && message->Session == message->Target)
+        message->Status = ERROR_CTX_WINSTATION_ACCESS_DENIED;
     else if (message->Code == SESSION_CONTROL_CONNECT)
-        message->Status = SessionUserSid(message->Session, owner) &&
+        message->Status = SessionStateUserSid(message->Session, owner) &&
                                   (EqualSid(caller, owner) || (admin && PasswordOf(owner, message->Password)))
                               ? ConnectSessionTo(message->Session, message->Target)
                               : ERROR_ACCESS_DENIED;
@@ -985,6 +1034,7 @@ static DWORD WINAPI SessionControlMain(void *unused)
         if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message))
             SessionControl(pipe, &message);
         SecureZeroMemory(&message, sizeof(message));
+        FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
     }
     CloseHandle(pipe);
@@ -1170,7 +1220,7 @@ static BOOL KeepSession(AGENT *agent)
     for (i = 0; i < MAX_AGENTS; ++i)
     {
         if (Agents[i]) continue;
-        if (!SessionUserSid(agent->Session, agent->Sid)) return FALSE;
+        if (!SessionStateUserSid(agent->Session, agent->Sid)) return FALSE;
         agent->Winlogon = OpenWinlogon(agent->Session);
         agent->Console = FALSE;
         Agents[i] = agent;

@@ -181,11 +181,19 @@ INT WINAPI KERNELBASE_lstrlenW( LPCWSTR str )
 
 DWORD WINAPI StrCmpCA(const char *str, const char *cmp)
 {
+#ifdef __REACTOS__
+    if (str && cmp)
+        return strcmp(str, cmp);
+#endif
     return lstrcmpA(str, cmp);
 }
 
 DWORD WINAPI StrCmpCW(const WCHAR *str, const WCHAR *cmp)
 {
+#ifdef __REACTOS__
+    if (str && cmp)
+        return wcscmp(str, cmp);
+#endif
     return lstrcmpW(str, cmp);
 }
 
@@ -289,6 +297,26 @@ WCHAR * WINAPI StrChrNW(const WCHAR *str, WCHAR ch, UINT max_len)
     return NULL;
 }
 
+#ifdef __REACTOS__
+WCHAR * WINAPI StrChrNIW(const WCHAR *str, WCHAR ch, UINT max_len)
+{
+    TRACE("%s, %#x, %u\n", wine_dbgstr_wn(str, max_len), ch, max_len);
+
+    if (!str)
+        return NULL;
+
+    ch = towupper(ch);
+    while (*str && max_len-- > 0)
+    {
+        if (towupper(*str) == ch)
+            return (WCHAR *)str;
+        str++;
+    }
+
+    return NULL;
+}
+
+#endif
 char * WINAPI StrDupA(const char *str)
 {
     unsigned int len;
@@ -441,11 +469,19 @@ int WINAPI StrCmpNW(const WCHAR *str, const WCHAR *comp, int len)
 
 DWORD WINAPI StrCmpNCA(const char *str, const char *comp, int len)
 {
+#ifdef __REACTOS__
+    if (str && comp && len > 0)
+        return strncmp(str, comp, len);
+#endif
     return StrCmpNA(str, comp, len);
 }
 
 DWORD WINAPI StrCmpNCW(const WCHAR *str, const WCHAR *comp, int len)
 {
+#ifdef __REACTOS__
+    if (str && comp && len > 0)
+        return wcsncmp(str, comp, len);
+#endif
     return StrCmpNW(str, comp, len);
 }
 

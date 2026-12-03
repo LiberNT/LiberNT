@@ -74,8 +74,14 @@ int CDECL _strlwr_s_l(char *str, size_t len, _locale_t locale)
     pthreadlocinfo locinfo;
     char *ptr = str;
 
-    if (!str || !len)
+    if (!str)
     {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    if (!len)
+    {
+        str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -153,8 +159,14 @@ int CDECL _strupr_s_l(char *str, size_t len, _locale_t locale)
     pthreadlocinfo locinfo;
     char *ptr = str;
 
-    if (!str || !len)
+    if (!str)
     {
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    if (!len)
+    {
+        str[0] = '\0';
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -277,6 +289,26 @@ char* CDECL _strrev(char* str)
     }
 
   return str;
+}
+
+/*********************************************************************
+ *              _strset_s (MSVCRT.@)
+ */
+int CDECL _strset_s(char *str, size_t size, int value)
+{
+    char *p = str;
+
+    if(!MSVCRT_CHECK_PMT(str != NULL)) return EINVAL;
+    if(!MSVCRT_CHECK_PMT(size > 0)) return EINVAL;
+
+    while(*p && --size) *p++ = value;
+    if(!size) {
+        str[0] = 0;
+        _invalid_parameter(NULL, NULL, NULL, 0, 0);
+        *_errno() = EINVAL;
+        return EINVAL;
+    }
+    return 0;
 }
 
 /*********************************************************************
@@ -1322,6 +1354,7 @@ int __cdecl strncpy_s( char *dst, size_t elem, const char *src, size_t count )
     }
     else if (!elem)
     {
+        MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
         *dst = 0;
         return ERANGE;
     }
@@ -1575,7 +1608,9 @@ int CDECL _atoldbl_l( _LDOUBLE *value, char *str, _locale_t locale )
     char *endptr;
     switch(__STRINGTOLD_L( value, &endptr, str, 0, locale ))
     {
+#ifndef __REACTOS__
     case 1: return _UNDERFLOW;
+#endif
     case 2: return _OVERFLOW;
     default: return 0;
     }
@@ -1628,6 +1663,9 @@ __int64 CDECL _strtoi64_l(const char *nptr, char **endptr, int base, _locale_t l
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+#ifdef __REACTOS__
+    if(endptr) *endptr = (char*)nptr;
+#endif
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -1880,6 +1918,9 @@ unsigned __int64 CDECL _strtoui64_l(const char *nptr, char **endptr, int base, _
 
     TRACE("(%s %p %d %p)\n", debugstr_a(nptr), endptr, base, locale);
 
+#ifdef __REACTOS__
+    if(endptr) *endptr = (char*)nptr;
+#endif
     if (!MSVCRT_CHECK_PMT(nptr != NULL)) return 0;
     if (!MSVCRT_CHECK_PMT(base == 0 || base >= 2)) return 0;
     if (!MSVCRT_CHECK_PMT(base <= 36)) return 0;
@@ -1983,19 +2024,9 @@ static int ltoa_helper(__msvcrt_long value, char *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
-        char *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. Don't copy the negative sign if present. */
-
-        if (is_negative)
-        {
-            p++;
-            size--;
-        }
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i + is_negative];
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2047,19 +2078,9 @@ static int ltow_helper(__msvcrt_long value, wchar_t *str, size_t size, int radix
     if (len > size)
     {
         size_t i;
-        wchar_t *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. Don't copy the negative sign if present. */
-
-        if (is_negative)
-        {
-            p++;
-            size--;
-        }
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i + is_negative];
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2361,8 +2382,19 @@ int CDECL _ui64toa_s(unsigned __int64 value, char *str,
     }while(value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        size_t i;
+
+        for (i = 1; i < size; i++)
+            str[i] = buffer[63 - i];
+
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, buffer-pos+65);
@@ -2399,8 +2431,19 @@ int CDECL _ui64tow_s( unsigned __int64 value, wchar_t *str,
     } while (value != 0);
 
     if(buffer-pos+65 > size) {
+#ifdef __REACTOS__
+        size_t i;
+
+        for (i = 1; i < size; i++)
+            str[i] = buffer[63 - i];
+
+        str[0] = '\0';
+        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
+        return ERANGE;
+#else
         MSVCRT_INVALID_PMT("str[size] is too small", EINVAL);
         return EINVAL;
+#endif
     }
 
     memcpy(str, pos, (buffer-pos+65)*sizeof(wchar_t));
@@ -2444,13 +2487,9 @@ int CDECL _ultoa_s(__msvcrt_ulong value, char *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
-        char *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. */
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i];
 
         str[0] = '\0';
         *_errno() = ERANGE;
@@ -2498,13 +2537,9 @@ int CDECL _ultow_s(__msvcrt_ulong value, wchar_t *str, size_t size, int radix)
     if (len > size)
     {
         size_t i;
-        WCHAR *p = str;
 
-        /* Copy the temporary buffer backwards up to the available number of
-         * characters. */
-
-        for (pos = buffer + 31, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size - 1; ++i)
+            str[i] = buffer[31 - i];
 
         str[0] = '\0';
         *_errno() = ERANGE;
@@ -3562,7 +3597,7 @@ int __cdecl _memicmp_l(const void *v1, const void *v2, size_t len, _locale_t loc
 
     while (len--)
     {
-        if ((ret = _tolower_l(*s1, locale) - _tolower_l(*s2, locale)))
+        if ((ret = _tolower_l((unsigned char)*s1, locale) - _tolower_l((unsigned char)*s2, locale)))
             break;
         s1++;
         s2++;

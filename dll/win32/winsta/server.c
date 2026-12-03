@@ -7,6 +7,8 @@
  */
 
 #include "winsta.h"
+#include <remoteconsole.h>
+#include <tscounter.h>
 
 VOID
 WINSTAAPI WinStationOpenServerA(PVOID A)
@@ -69,12 +71,73 @@ WINSTAAPI WinStationServerPing(PVOID A)
     UNIMPLEMENTED;
 }
 
-VOID
-WINSTAAPI WinStationGetTermSrvCountersValue(PVOID A,
-                                            PVOID B,
-                                            PVOID C)
+/* The RDP server in session 0 keeps the counters, as the local session manager does on Windows */
+static BOOL GetSessionCounters(SESSION_STATE_MESSAGE *Message)
 {
-    UNIMPLEMENTED;
+    DWORD Bytes, Mode = PIPE_READMODE_MESSAGE;
+    ULONG ServerSession = MAXDWORD;
+    HANDLE Pipe;
+    BOOL Done;
+
+    RtlZeroMemory(Message, sizeof(*Message));
+    Message->Code = SESSION_STATE_COUNTERS;
+    Pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    if (Pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_STATE_PIPE, 5000))
+        Pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+    if (Pipe == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Done = GetNamedPipeServerSessionId(Pipe, &ServerSession) && ServerSession == 0 &&
+           SetNamedPipeHandleState(Pipe, &Mode, NULL, NULL) &&
+           WriteFile(Pipe, Message, sizeof(*Message), &Bytes, NULL) &&
+           ReadFile(Pipe, Message, sizeof(*Message), &Bytes, NULL) && Bytes == sizeof(*Message) &&
+           Message->Status == ERROR_SUCCESS;
+    CloseHandle(Pipe);
+    return Done;
+}
+
+BOOLEAN
+WINSTAAPI WinStationGetTermSrvCountersValue(HANDLE hServer,
+                                            ULONG dwEntries,
+                                            PTS_COUNTER pCounter)
+{
+    SESSION_STATE_MESSAGE Message;
+    ULONG i;
+
+    if (dwEntries > 0x1000 || (dwEntries && !pCounter))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!GetSessionCounters(&Message))
+    {
+        SetLastError(RPC_S_SERVER_UNAVAILABLE);
+        return FALSE;
+    }
+    for (i = 0; i < dwEntries; i++)
+    {
+        pCounter[i].counterHead.bResult = TRUE;
+        pCounter[i].startTime.QuadPart = 0;
+        switch (pCounter[i].counterHead.dwCounterID)
+        {
+            case TERMSRV_TOTAL_SESSIONS:
+                pCounter[i].dwValue = Message.Created;
+                break;
+            case TERMSRV_DISC_SESSIONS:
+                pCounter[i].dwValue = Message.Disconnected;
+                break;
+            case TERMSRV_RECON_SESSIONS:
+                pCounter[i].dwValue = Message.Reconnected;
+                break;
+            default:
+                /* TODO: the counters of current and pending sessions and of logons */
+                pCounter[i].counterHead.bResult = FALSE;
+                pCounter[i].dwValue = 0;
+                break;
+        }
+    }
+    return TRUE;
 }
 
 VOID

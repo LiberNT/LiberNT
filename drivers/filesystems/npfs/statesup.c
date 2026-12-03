@@ -163,6 +163,8 @@ NpSetDisconnectedPipeState(IN PNP_CCB Ccb,
 
             NpSetFileObject(Ccb->FileObject[FILE_PIPE_CLIENT_END], NULL, NULL, FALSE);
             Ccb->FileObject[FILE_PIPE_CLIENT_END] = NULL;
+            NpFreeAttributes(&Ccb->HandleAttributes[FILE_PIPE_CLIENT_END]);
+            NpFreeAttributes(&Ccb->ConnectionAttributes);
 
             NpUninitializeSecurity(Ccb);
 
@@ -360,6 +362,7 @@ NpSetClosingPipeState(IN PNP_CCB Ccb,
                 NpSetFileObject(Ccb->FileObject[FILE_PIPE_CLIENT_END], NULL, NULL, FALSE);
                 Ccb->FileObject[FILE_PIPE_CLIENT_END] = NULL;
             }
+            NpFreeAttributes(&Ccb->HandleAttributes[NamedPipeEnd]);
 
             EventBuffer = NonPagedCcb->EventBuffer[NamedPipeEnd];
 

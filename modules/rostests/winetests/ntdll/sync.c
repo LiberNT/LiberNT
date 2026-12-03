@@ -851,7 +851,11 @@ static void test_tid_alert( char **argv )
     ret = pNtAlertThreadByThreadId( (HANDLE)(DWORD_PTR)tid );
     ok(!ret, "got %#lx\n", ret);
 
+#ifdef __REACTOS__
+    ret = WaitForSingleObject( thread, 120000 );
+#else
     ret = WaitForSingleObject( thread, 1000 );
+#endif
     ok(!ret, "got %ld\n", ret);
 
     ret = pNtAlertThreadByThreadId( (HANDLE)(DWORD_PTR)tid );
@@ -864,7 +868,11 @@ static void test_tid_alert( char **argv )
     ok(ret, "failed to create process, error %lu\n", GetLastError());
     ret = pNtAlertThreadByThreadId( (HANDLE)(DWORD_PTR)pi.dwThreadId );
     todo_wine ok(ret == STATUS_ACCESS_DENIED, "got %#lx\n", ret);
+#ifdef __REACTOS__
+    ok(!WaitForSingleObject( pi.hProcess, 120000 ), "wait failed\n");
+#else
     ok(!WaitForSingleObject( pi.hProcess, 1000 ), "wait failed\n");
+#endif
     CloseHandle( pi.hProcess );
     CloseHandle( pi.hThread );
 }

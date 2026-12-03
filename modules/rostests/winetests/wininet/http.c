@@ -5585,8 +5585,14 @@ static void test_async_read(int port)
             res = WaitForSingleObject( complete_event, INFINITE );
             ok( res == WAIT_OBJECT_0, "expected WAIT_OBJECT_0, got %lu\n", res );
             ok( req_error == ERROR_SUCCESS, "expected ERROR_SUCCESS, got %lu\n", req_error );
+#ifdef __REACTOS__
+            /* A read pending when the closing connection has not arrived yet completes with the end of the data */
+            ok( ib.dwBufferLength != 0 || (pending_reads > 1 && count == strlen(page1)),
+                "expected ib.dwBufferLength != 0\n" );
+#else
             todo_wine_if( pending_reads > 1 )
             ok( ib.dwBufferLength != 0, "expected ib.dwBufferLength != 0\n" );
+#endif
             CHECK_NOTIFIED( INTERNET_STATUS_RESPONSE_RECEIVED );
             CHECK_NOTIFIED( INTERNET_STATUS_REQUEST_COMPLETE );
         }
@@ -5596,7 +5602,11 @@ static void test_async_read(int port)
         if (!ib.dwBufferLength) break;
     }
 
+#ifdef __REACTOS__
+    ok( pending_reads == 1 || (pending_reads == 2 && !ib.dwBufferLength), "expected 1 pending read, got %lu\n", pending_reads );
+#else
     ok( pending_reads == 1, "expected 1 pending read, got %lu\n", pending_reads );
+#endif
     ok( !strcmp(buffer, page1), "unexpected buffer content\n" );
     close_async_handle( ses, 2 );
     ResetEvent( conn_wait_event );

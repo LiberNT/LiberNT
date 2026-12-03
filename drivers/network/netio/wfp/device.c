@@ -9,6 +9,7 @@
 
 #include <wdmsec.h>
 #include <drivers/wfp/wfpioctl.h>
+#include <drivers/wfp/wfprelocate.h>
 
 typedef struct _WFP_FILE
 {
@@ -148,6 +149,9 @@ WfpAddFilter(
 {
     FWPM_FILTER_CONDITION0 *Conditions = NULL;
     PWFP_SCRATCH Scratch = NULL;
+    FWP_CONDITION_VALUE0 Name, Description, ProviderData;
+    FWP_BYTE_BLOB Blob;
+    UINT64 Number;
     FWPM_FILTER0 Filter;
     NTSTATUS Status = STATUS_SUCCESS;
     ULONG Index;
@@ -204,9 +208,35 @@ WfpAddFilter(
         Conditions[Index].conditionValue.rangeValue = &Scratch[Index].Range;
     }
 
+    if (NT_SUCCESS(Status) &&
+        ((Encoded->Name.Type != FWP_EMPTY && Encoded->Name.Type != FWP_UNICODE_STRING_TYPE) ||
+         (Encoded->Description.Type != FWP_EMPTY && Encoded->Description.Type != FWP_UNICODE_STRING_TYPE) ||
+         (Encoded->ProviderData.Type != FWP_EMPTY && Encoded->ProviderData.Type != FWP_BYTE_BLOB_TYPE)))
+    {
+        Status = STATUS_INVALID_PARAMETER;
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = WfpDecodeValue((PUCHAR)Encoded, Length, &Encoded->Name, &Name, &Number, &Blob);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = WfpDecodeValue((PUCHAR)Encoded, Length, &Encoded->Description, &Description, &Number, &Blob);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = WfpDecodeValue((PUCHAR)Encoded, Length, &Encoded->ProviderData, &ProviderData, &Number, &Blob);
+    }
+
     if (NT_SUCCESS(Status))
     {
         RtlZeroMemory(&Filter, sizeof(Filter));
+        Filter.displayData.name = Name.type == FWP_UNICODE_STRING_TYPE ? Name.unicodeString : NULL;
+        Filter.displayData.description = Description.type == FWP_UNICODE_STRING_TYPE ? Description.unicodeString : NULL;
+        if (ProviderData.type == FWP_BYTE_BLOB_TYPE)
+        {
+            Filter.providerData = *ProviderData.byteBlob;
+        }
         Filter.filterKey = Encoded->FilterKey;
         Filter.flags = Encoded->Flags;
         Filter.providerKey = Encoded->HasProvider ? &Encoded->ProviderKey : NULL;
@@ -238,6 +268,41 @@ WfpAddFilter(
 
 static
 NTSTATUS
+WfpReturnFilter(
+    _Out_writes_bytes_(OutputLength) PVOID Buffer,
+    _In_ ULONG OutputLength,
+    _In_ FWPM_FILTER0 *Copy,
+    _In_ SIZE_T Size,
+    _Out_ PULONG_PTR Information)
+{
+    PWFP_IOCTL_BLOCK Block = Buffer;
+    FWPM_FILTER0 *Filter;
+
+    if (OutputLength < FIELD_OFFSET(WFP_IOCTL_BLOCK, Data))
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    if (Size > MAXULONG - FIELD_OFFSET(WFP_IOCTL_BLOCK, Data))
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    Block->Size = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data) + (ULONG)Size;
+    Block->Count = 0;
+    *Information = FIELD_OFFSET(WFP_IOCTL_BLOCK, Data);
+    if (OutputLength < Block->Size)
+    {
+        return STATUS_SUCCESS;
+    }
+    Filter = (FWPM_FILTER0 *)Block->Data;
+    RtlCopyMemory(Filter, Copy, Size);
+    WfpRelocateFilter(Filter, (PUCHAR)Filter, (ULONG_PTR)Copy, 0);
+    Block->Count = 1;
+    *Information = Block->Size;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 WfpDeviceControl(
     _In_ PWFP_FILE File,
     _In_ ULONG ControlCode,
@@ -251,6 +316,9 @@ WfpDeviceControl(
     FWPM_SUBLAYER0 SubLayer;
     FWPM_CALLOUT0 Callout;
     FWPM_SESSION0 Session;
+    WFP_IOCTL_FILTER_QUERY Query;
+    FWPM_FILTER0 *Copy;
+    SIZE_T CopySize;
     NTSTATUS Status;
     UINT64 FilterId;
     UINT32 CalloutId;
@@ -312,6 +380,20 @@ WfpDeviceControl(
                 return STATUS_INVALID_PARAMETER;
             }
             return FwpmCalloutDeleteById0(File->Session, *(PUINT32)Buffer);
+
+        case IOCTL_WFP_FILTER_GET:
+            if (InputLength < sizeof(Query))
+            {
+                return STATUS_INVALID_PARAMETER;
+            }
+            Query = *(PWFP_IOCTL_FILTER_QUERY)Buffer;
+            Status = WfpQueryFilter(File->Session, Query.ByKey ? &Query.Key : NULL, Query.Id, &Copy, &CopySize);
+            if (NT_SUCCESS(Status))
+            {
+                Status = WfpReturnFilter(Buffer, OutputLength, Copy, CopySize, Information);
+                FwpmFreeMemory0((PVOID *)&Copy);
+            }
+            return Status;
 
         default:
             break;

@@ -50,10 +50,49 @@ CheckScreen(
        Width, Height);
 }
 
+static void
+ObservePrimaryDisplayMode(PCWSTR Expected)
+{
+    const DWORD Sources[] = { ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS };
+    const PCSTR Names[] = { "active", "saved" };
+    DEVMODEW Mode;
+    WCHAR Dimensions[24];
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Sources); ++Index)
+    {
+        ZeroMemory(&Mode, sizeof(Mode));
+        Mode.dmSize = sizeof(Mode);
+        if (!EnumDisplaySettingsExW(NULL, Sources[Index], &Mode, 0))
+        {
+            ok(FALSE, "Could not read the %s default display mode\n", Names[Index]);
+            continue;
+        }
+        wsprintfW(Dimensions, L"%lux%lu", Mode.dmPelsWidth, Mode.dmPelsHeight);
+        trace("%s=%ls %lu bpp %lu Hz\n", Names[Index], Dimensions, Mode.dmBitsPerPel,
+              Mode.dmDisplayFrequency);
+        ok(Mode.dmPelsWidth != 0 && Mode.dmPelsHeight != 0, "Empty %s mode %ls\n", Names[Index], Dimensions);
+        if (wcscmp(Expected, L"1"))
+            ok(!wcscmp(Expected, Dimensions), "%s mode %ls, expected %ls\n", Names[Index], Dimensions, Expected);
+    }
+}
+
 START_TEST(ChangeDisplaySettingsReset)
 {
     DEVMODEW Registry = { 0 }, After = { 0 }, Current = { 0 }, Target;
+    WCHAR Expected[24];
+    DWORD Length;
     LONG Result;
+
+    Length = GetEnvironmentVariableW(L"LIBERNT_TEST_DISPLAY_RESTART", Expected, ARRAYSIZE(Expected));
+    if (Length)
+    {
+        if (Length < ARRAYSIZE(Expected))
+            ObservePrimaryDisplayMode(Expected);
+        else
+            ok(FALSE, "Expected display mode is too long\n");
+        return;
+    }
 
     Registry.dmSize = After.dmSize = Current.dmSize = sizeof(DEVMODEW);
     ok(EnumDisplaySettingsW(NULL, ENUM_REGISTRY_SETTINGS, &Registry), "No registry settings\n");

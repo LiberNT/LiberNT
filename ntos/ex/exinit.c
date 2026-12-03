@@ -1096,10 +1096,10 @@ ExpStartBootDisplay(
 
     DisplayBootBitmap();
 
-    /* TODO: SOS only enables the status text; nothing names the drivers as they load */
     if (ExpFindLoadOption(Options, "SOS") != NULL)
     {
         InbvEnableDisplayString(TRUE);
+        IopEnableBootDriverDisplay();
     }
 }
 

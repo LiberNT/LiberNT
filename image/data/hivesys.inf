@@ -440,6 +440,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE103
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}","NoInstallClass",0x00000000,"1"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}","SilentInstall",0x00000000,"1"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}","UpperFilters",0x00010000,"partmgr"
+HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E967-E325-11CE-BFC1-08002BE10318}\Properties","Security",0x00000001,01,00,04,90,00,00,00,00,00,00,00,00,00,00,00,00,14,00,00,00,02,00,84,00,05,00,00,00,00,00,18,00,00,00,00,10,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,14,00,00,00,00,10,01,01,00,00,00,00,00,05,12,00,00,00,00,00,14,00,00,00,00,20,01,01,00,00,00,00,00,01,00,00,00,00,00,00,14,00,00,00,00,20,01,01,00,00,00,00,00,05,0c,00,00,00,00,00,28,00,00,00,00,c0,01,06,00,00,00,00,00,05,54,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00,00
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E968-E325-11CE-BFC1-08002BE10318}",,0x00000000,"Display adapters"
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E968-E325-11CE-BFC1-08002BE10318}","Class",0x00000000,"Display"
@@ -525,7 +526,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName","ComputerName"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default","Flags",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL","Flags",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001","",0x00000000,"CRYPT_CIPHER_INTERFACE"
-HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001","Functions",0x00010000,"AES","3DES","RC4","CHACHA20_POLY1305"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001","Functions",0x00010000,"AES","3DES","3DES_112","DESX","DES","RC2","RC4","CHACHA20_POLY1305"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002","",0x00000000,"CRYPT_HASH_INTERFACE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002","Functions",0x00010000,"SHA256","SHA384","SHA512","SHA1","MD5","MD4","MD2","AES-GMAC"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003","",0x00000000,"CRYPT_ASYMMETRIC_ENCRYPTION_INTERFACE"
@@ -542,6 +543,105 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00010001","Functions",0x00010000,"KEY_STORAGE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00010002","",0x00000000,"NCRYPT_SCHANNEL_INTERFACE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00010002","Functions",0x00010000,"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA","TLS_RSA_WITH_AES_256_GCM_SHA384","TLS_RSA_WITH_AES_128_GCM_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA256","TLS_RSA_WITH_AES_128_CBC_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA","TLS_RSA_WITH_AES_128_CBC_SHA"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\AES","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\AES","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\AES\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES_112","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES_112","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\3DES_112\Properties","KeyLength",0x00000001,70,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DESX","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DESX","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DESX\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DES","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DES","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\DES\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC2","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC2","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC2\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC4","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC4","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\RC4\Properties","KeyLength",0x00000001,80,00,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\CHACHA20_POLY1305","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000001\CHACHA20_POLY1305","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA256","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA256","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA384","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA384","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA512","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA512","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA1","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\SHA1","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD5","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD5","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD4","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD4","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD2","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\MD2","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\AES-GMAC","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000002\AES-GMAC","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003\RSA","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003\RSA","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000003\RSA\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\DH","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\DH","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\DH\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P256","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P256","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P256\Properties","KeyLength",0x00000001,00,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P384","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P384","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P384\Properties","KeyLength",0x00000001,80,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P521","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P521","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH_P521\Properties","KeyLength",0x00000001,09,02,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000004\ECDH","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\RSA_SIGN","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\RSA_SIGN","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\RSA_SIGN\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P256","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P256","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P256\Properties","KeyLength",0x00000001,00,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P384","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P384","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P384\Properties","KeyLength",0x00000001,80,01,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P521","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P521","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA_P521\Properties","KeyLength",0x00000001,09,02,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\ECDSA","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\DSA","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\DSA","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000005\DSA\Properties","KeyLength",0x00000001,00,04,00,00
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000006\RNG","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000006\RNG","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000007\PBKDF2","Flags",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\Default\00000007\PBKDF2","Providers",0x00010000,"Microsoft Primitive Provider"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM","Image",0x00000000,"bcryptprimitives.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000001","",0x00000000,"CRYPT_CIPHER_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000001","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000001","Functions",0x00010000,"AES","3DES","3DES_112","DESX","DES","RC2","RC4","CHACHA20_POLY1305"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000002","",0x00000000,"CRYPT_HASH_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000002","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000002","Functions",0x00010000,"SHA256","SHA384","SHA512","SHA1","MD5","MD4","MD2","AES-GMAC"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000003","",0x00000000,"CRYPT_ASYMMETRIC_ENCRYPTION_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000003","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000003","Functions",0x00010000,"RSA"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000004","",0x00000000,"CRYPT_SECRET_AGREEMENT_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000004","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000004","Functions",0x00010000,"DH","ECDH_P256","ECDH_P384","ECDH_P521","ECDH"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000005","",0x00000000,"CRYPT_SIGNATURE_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000005","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000005","Functions",0x00010000,"RSA_SIGN","ECDSA_P256","ECDSA_P384","ECDSA_P521","ECDSA","DSA"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000006","",0x00000000,"CRYPT_RNG_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000006","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000006","Functions",0x00010000,"RNG"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000007","",0x00000000,"CRYPT_KEY_DERIVATION_INTERFACE"
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000007","Flags",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Providers\Microsoft Primitive Provider\UM\00000007","Functions",0x00010000,"PBKDF2"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL\00010002","",0x00000000,"NCRYPT_SCHANNEL_INTERFACE"
 HKLM,"SYSTEM\CurrentControlSet\Control\Cryptography\Configuration\Local\SSL\00010002","Functions",0x00010000,"TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384","TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256","TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA","TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA","TLS_RSA_WITH_AES_256_GCM_SHA384","TLS_RSA_WITH_AES_128_GCM_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA256","TLS_RSA_WITH_AES_128_CBC_SHA256","TLS_RSA_WITH_AES_256_CBC_SHA","TLS_RSA_WITH_AES_128_CBC_SHA"
 HKLM,"SYSTEM\CurrentControlSet\Control\CrashControl","AutoReboot",0x00010003,1
@@ -758,6 +858,14 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000411","Layout Displa
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout File",0x00000000,"kbdkor.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout Text",0x00000000,%KOREAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000412","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5063"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout File",0x00000000,"kbdus.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout Text",0x00000000,%CHINESE_TRADITIONAL_US%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000404","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5065"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout File",0x00000000,"kbdus.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout Text",0x00000000,%CHINESE_SIMPLIFIED_US%
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000804","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5072"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout File",0x00000000,"kbdne.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000413","Layout Text",0x00000000,%DUTCH%
@@ -1688,6 +1796,8 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Terminal Server","fDenyTSConnections",0x0
 HKLM,"SYSTEM\CurrentControlSet\Control\Terminal Server","fSingleSessionPerUser",0x00010001,1
 HKLM,"SYSTEM\CurrentControlSet\Control\Terminal Server","TSUserEnabled",0x00010001,0
 
+HKLM,"SYSTEM\CurrentControlSet\Control\WMI\Security","0811c1af-7a07-4a06-82ed-869455cdf713",0x00000001,01,00,04,80,04,01,00,00,14,01,00,00,00,00,00,00,14,00,00,00,02,00,f0,00,09,00,00,00,00,00,14,00,00,18,00,00,01,01,00,00,00,00,00,01,00,00,00,00,00,00,14,00,ff,0f,12,00,01,01,00,00,00,00,00,05,12,00,00,00,00,00,14,00,ff,0f,12,00,01,01,00,00,00,00,00,05,13,00,00,00,00,00,14,00,ff,0f,12,00,01,01,00,00,00,00,00,05,14,00,00,00,00,00,18,00,ff,0f,12,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,00,00,18,00,e5,0e,00,00,01,02,00,00,00,00,00,05,20,00,00,00,2f,02,00,00,00,00,18,00,04,00,00,00,01,02,00,00,00,00,00,05,20,00,00,00,2e,02,00,00,00,00,18,00,00,18,00,00,01,02,00,00,00,00,00,0f,02,00,00,00,01,00,00,00,00,00,38,00,00,18,00,00,01,0a,00,00,00,00,00,0f,03,00,00,00,00,04,00,00,ed,bc,f6,bb,8f,9c,42,39,3f,0e,01,de,b0,4f,76,a2,0d,37,b9,00,53,69,6b,20,2b,f7,40,74,0b,c1,c2,f9,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00,01,02,00,00,00,00,00,05,20,00,00,00,20,02,00,00
+
 HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","Bias",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","StandardBias",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","DaylightBias",0x00010001,0x00000000
@@ -2022,6 +2132,12 @@ HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","Group",0x00000000,"Boot File Sys
 HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","ImagePath",0x00020000,"system32\drivers\exfat.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\ExFat","Type",0x00010001,0x00000002
+
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","Group",0x00000000,"File System"
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","ImagePath",0x00020000,"system32\drivers\udfs.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\Udfs","Type",0x00010001,0x00000002
 
 ; NTFS filesystem driver
 HKLM,"SYSTEM\CurrentControlSet\Services\Ntfs","ErrorControl",0x00010001,0x00000001
@@ -2853,6 +2969,8 @@ CANADIAN_FRENCH = "Canadian French (Legacy)"
 CANADIAN_MULTILINGUAL = "Canadian Multilingual Standard"
 COLEMAK = "Colemak"
 CROATIAN = "Croatian"
+CHINESE_SIMPLIFIED_US = "Chinese (Simplified) - US Keyboard"
+CHINESE_TRADITIONAL_US = "Chinese (Traditional) - US Keyboard"
 CZECH = "Czech"
 CZECH_QWERTY = "Czech (QWERTY)"
 DANISH = "Danish"

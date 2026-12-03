@@ -165,6 +165,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_wmi/PcwKM.c
     ntos_wmi/WmiEventKM.c
     ntos_ex/ExAuxKlibFirmwareTable.c
+    ntos_ex/ExExtras.c
     ntos_ex/ExCallback.c
     ntos_ex/ExCallbackExtra.c
     ntos_ex/ExDoubleList.c
@@ -207,6 +208,12 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlQueryFileLock.c
     ntos_fsrtl/FsRtlTunnel.c
     ntos_io/IoDevicePropertyData.c
+    ntos_io/IoExtras.c
+    rtl/RtlExtras.c
+    ntos_fsrtl/FsRtlExtras.c
+    ntos_ex/WheaApi.c
+    ntos_ps/PsAvailableCpus.c
+    ntos_ps/PsPrefetching.c
     ntos_io/IoBuildIoctlKM.c
     ntos_io/IoLargeMemoryResource.c
     ntos_io/IoArbiter.c
@@ -224,6 +231,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
     ntos_io/IoDeviceSecurity.c
@@ -296,6 +304,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ksecdd/KsecBcrypt.c
     ksecdd/KsecBcryptKeyPair.c
     ntos_ke/KeDpcWatchdog.c
+    ntos_ke/KeRcu.c
     ntos_ke/KeWddmExports.c
     ntos_ke/KeAffinityKM.c
     ntos_ke/KeApc.c
@@ -350,6 +359,8 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeUnalignedAccess.c
     ntos_ke/KeWaitMultiple.c
     ntos_mm/MmAllocateContiguousNode.c
+    ntos_mm/MmExtras.c
+    ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
     ntos_mm/MmDriverMemory.c
     ntos_mm/MmMemoryNotification.c
@@ -366,6 +377,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmSecureKM.c
     ntos_mm/MmSection.c
     ntos_mm/MmSystemViewCache.c
+    ntos_mm/MmSystemViewSpace.c
     ntos_mm/MmWddm.c
     ntos_mm/MmPhysicalAddressRace.c
     ntos_mm/ZwAllocateVirtualMemory.c
@@ -375,6 +387,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwCreateSection.c
     ntos_mm/ZwMapViewOfSection.c
     ntos_ob/ObCallbacks.c
+    ntos_ob/ObTagged.c
     ntos_ob/ObHandle.c
     ntos_ob/ObOpenByPointer.c
     ntos_ob/ObQuery.c
@@ -389,15 +402,20 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ob/ObWait.c
     smclib/SmcLib.c
     ntos_po/PoDisplayState.c
+    ntos_po/PoExtras.c
     ntos_po/PoPepVersions.c
     ntos_po/PoSleepInformation.c
     ntos_po/PoBatteryState.c
     ntos_po/PoFxState.c
     ntos_po/PoFxState_pnp.c
+    ntos_po/PoRequestPowerIrp.c
     ntos_po/PoPowerButton.c
     ntos_po/PoSettingSession.c
     ntos_po/PoPowerLimit.c
     ntos_po/PoPowerSettings.c
+    ntos_po/PoThermalZone.c
+    ntos_po/PoEffectivePowerMode.c
+    ntos_po/PoEnergySaver.c
     ntos_po/PoPpmProcessor.c
     ntos_po/PoKernelPowerRequest.c
     ntos_po/PoLockConsoleOnWake.c
@@ -411,12 +429,14 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsModern.c
     ntos_ps/PsWddm.c
     ntos_ps/PsProcessInfo.c
+    ntos_ps/PsSilo.c
     ntos_ps/PsQuota.c
     ntos_ps/PsGetVersion.c
     ntos_ps/PsSystemThread.c
     ntos_ps/PsPico.c
     ntos_ps/PsJobCommit.c
     ntos_se/SeAccessCheck.c
+    ntos_se/SeExtras.c
     ntos_se/SeHelpers.c
     ntos_se/SeInheritance.c
     ntos_se/SeLogonSession.c
@@ -435,6 +455,7 @@ list(APPEND KMTEST_DRV_SOURCE
     rtl/RtlGuidKM.c
     rtl/RtlImageKM.c
     rtl/CrtSecureKM.c
+    rtl/CrtSecureKMNarrow.c
     rtl/RtlQueryRegistryKM.c
     rtl/RtlHashTableKM.c
     rtl/RtlTimeKM.c
@@ -496,7 +517,7 @@ if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
 endif()
 
 if(ENABLE_KERNEL_KCSAN)
-    list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceSampling.c)
+    list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceLookaside.c ksan/KernelRaceSampling.c)
 endif()
 if(ENABLE_KERNEL_ASAN)
     list(APPEND KMTEST_DRV_SOURCE ksan/KernelPoolShadow.c)
@@ -508,6 +529,9 @@ endif()
 
 if(ARCH STREQUAL "amd64")
     list(APPEND KMTEST_DRV_SOURCE ntos_ke/amd64/KeSwitchHandoff.c ntos_ke/amd64/KeTrapDebugRegisters.c ntos_ke/amd64/KeTrapFilterX87.c ntos_ke/amd64/KeXState.c)
+    if(ENABLE_KERNEL_UBSAN)
+        set_source_files_properties(ntos_ke/amd64/KeTrapDebugRegisters.c PROPERTIES COMPILE_OPTIONS "-fno-sanitize=integer-divide-by-zero")
+    endif()
 endif()
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
@@ -524,6 +548,7 @@ if(ARCH STREQUAL "arm64")
     add_asm_files(KMTEST_ARM64_CONTEXT_ASM kmArm64/RtlArm64Context-asm.S)
     list(APPEND KMTEST_DRV_SOURCE
         ${KMTEST_ARM64_CONTEXT_ASM}
+        hal/HalCrashDumpRegisters.c
         kmArm64/HalArm64Ipi.c
         kmArm64/HalArm64Layout.c
         kmArm64/KdArm64Layout.c
@@ -683,6 +708,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_scan/fltmgr_scan_user.c
     fltmgr/fltmgr_tx/fltmgr_tx_user.c
     fltmgr/fltmgr_volinfo/fltmgr_volinfo_user.c
+    fltmgr/fltmgr_extras/fltmgr_extras_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
 

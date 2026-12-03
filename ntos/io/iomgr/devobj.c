@@ -823,6 +823,45 @@ IoGetAttachedDevice(
     return Top;
 }
 
+NTSTATUS
+NTAPI
+IoAdjustStackSizeForRedirection(
+    _In_ PDEVICE_OBJECT SourceDevice,
+    _In_ PDEVICE_OBJECT TargetDevice,
+    _Out_opt_ PCHAR SourceDeviceStackSizeIncrement)
+{
+    PDEVICE_OBJECT Device;
+    NTSTATUS Status = STATUS_SUCCESS;
+    CHAR Increment = 0;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
+    if (SourceDevice->StackSize < TargetDevice->StackSize)
+    {
+        Increment = (CHAR)(TargetDevice->StackSize - SourceDevice->StackSize);
+        if (IoGetAttachedDevice(SourceDevice)->StackSize + Increment >= 125)
+        {
+            Status = STATUS_INVALID_PARAMETER;
+        }
+        else
+        {
+            for (Device = IoGetAttachedDevice(SourceDevice);
+                 Device != SourceDevice;
+                 Device = IoGetDevObjExtension(Device)->AttachedTo)
+            {
+                ASSERT(Device != NULL);
+                Device->StackSize = (CCHAR)(Device->StackSize + Increment);
+            }
+            SourceDevice->StackSize = (CCHAR)(SourceDevice->StackSize + Increment);
+        }
+    }
+    KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
+
+    if (NT_SUCCESS(Status) && SourceDeviceStackSizeIncrement != NULL)
+        *SourceDeviceStackSizeIncrement = Increment;
+    return Status;
+}
+
 PDEVICE_OBJECT
 NTAPI
 IoGetAttachedDeviceReference(

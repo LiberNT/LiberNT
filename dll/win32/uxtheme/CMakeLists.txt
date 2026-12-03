@@ -14,6 +14,7 @@ list(APPEND SOURCE
     msstyles.c
     ncscrollbar.c
     nonclient.c
+    panning.c
     property.c
     reactos.c
     resource.h

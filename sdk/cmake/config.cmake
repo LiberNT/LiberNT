@@ -197,7 +197,7 @@ endif()
 
 cmake_dependent_option(ENABLE_REMOTE_ASSISTANCE
 "Whether to build remote assistance: the relay mode of the network debugger, its key on the
-boot screen and the desktop, netassist.exe and the \"Remote debugging\" boot entry.
+boot screen and the desktop, netassist.exe and the \"Remote assistance\" boot entry.
 On in every debug build, CI included; a release build never has it." ON "DBG" OFF)
 
 cmake_dependent_option(ISAPNP_ENABLE "Whether to enable the ISA PnP support." ON

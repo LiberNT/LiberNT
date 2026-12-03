@@ -36,6 +36,11 @@ _hypot(double x, double y)
   double abig = fabs(x), asmall = fabs(y);
   double ratio;
 
+  if (isnan(x) || isnan(y))
+    return x + y;
+  if (isinf(x) || isinf(y))
+    return INFINITY;
+
   /* Make abig = max(|x|, |y|), asmall = min(|x|, |y|).  */
   if (abig < asmall)
     {

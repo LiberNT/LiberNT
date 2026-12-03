@@ -119,6 +119,13 @@ if(NTFSLIB_BUILD_FUSE)
 endif()
 
 if(BUILD_TESTING)
+    set(NTFS_DRIVER_DIR "${NTFSLIB_ROOT}/../../../../drivers/filesystems/ntfs_new")
+    if(EXISTS "${NTFS_DRIVER_DIR}/tests/flush.cpp")
+        add_executable(ntfs_flush_test "${NTFS_DRIVER_DIR}/tests/flush.cpp")
+        target_link_libraries(ntfs_flush_test PRIVATE ntfslib_linux)
+        add_test(NAME ntfs_driver_flush COMMAND ntfs_flush_test)
+    endif()
+
     add_executable(ntfslib_disk_cache_test tests/disk_cache.cpp)
     target_include_directories(ntfslib_disk_cache_test PRIVATE "${NTFSLIB_ROOT}/include/internal")
     target_link_libraries(ntfslib_disk_cache_test PRIVATE ntfslib_linux)
@@ -270,11 +277,35 @@ if(BUILD_TESTING AND NTFSLIB_BUILD_FUSE)
         PROPERTIES TIMEOUT 600
     )
     add_test(
+        NAME ntfslib_linux_long_name_first_promotion
+        COMMAND /bin/sh
+            "${CMAKE_CURRENT_LIST_DIR}/tests/long_name_first_promotion_smoke.sh"
+            "$<TARGET_FILE:ntfslib_fuse>"
+    )
+    set_tests_properties(
+        ntfslib_linux_long_name_first_promotion
+        PROPERTIES TIMEOUT 60
+    )
+    add_test(
         NAME ntfslib_linux_mft_zone
         COMMAND /bin/sh
             "${CMAKE_CURRENT_LIST_DIR}/tests/mft_zone_smoke.sh"
             "$<TARGET_FILE:ntfslib_fuse>"
     )
+    if(MKNTFS_EXECUTABLE)
+        add_test(
+            NAME ntfslib_linux_fragmented_allocation
+            COMMAND /bin/sh
+                "${CMAKE_CURRENT_LIST_DIR}/tests/fragmented_allocation_smoke.sh"
+                "$<TARGET_FILE:ntfslib_fuse>"
+                "${MKNTFS_EXECUTABLE}"
+                "$<TARGET_FILE:ntfslib_resident_promotion_test>"
+        )
+        set_tests_properties(
+            ntfslib_linux_fragmented_allocation
+            PROPERTIES TIMEOUT 120
+        )
+    endif()
     if(WIM_LIBRARY)
         add_executable(ntfslib_wof_fixture
             tests/wof_fixture.cpp

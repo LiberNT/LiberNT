@@ -114,7 +114,8 @@ static const CATEGORY_RULE Rules[] =
     { "kernel32_winetest", "mailslot", "core:files" },
     { "kernel32_winetest", "pipe", "core:files" },
     { "kernel32_winetest", "comm", "core:files" },
-    { "kernel32_winetest", "console", "core:console" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "kernel32_winetest", "console", "slow:console" },
     { "kernel32_winetest", "locale", "core:locale" },
     { "kernel32_winetest", "codepage", "core:locale" },
     { "kernel32_winetest", "format_msg", "core:locale" },
@@ -289,6 +290,8 @@ static const CATEGORY_RULE Rules[] =
     { "ucrtbase_winetest", "*", "core:crt" },
     { "dbgeng_winetest", "*", "core:debug" },
     { "dbghelp_apitest", "*", "core:debug" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "dbghelp_winetest", "dbghelp", "slow:debug" },
     { "dbghelp_winetest", "*", "core:debug" },
     { "faultrep_winetest", "*", "core:exceptions" },
     { "unwindptrs_apitest", "*", "core:exceptions" },
@@ -302,7 +305,8 @@ static const CATEGORY_RULE Rules[] =
     { "imagehlp_winetest", "*", "core:loader" },
     { "loadconfig_apitest", "*", "core:loader" },
     { "managedloader_apitest", "*", "core:loader" },
-    { "mscoree_winetest", "*", "core:loader" },
+    /* FIXME: needs the Mono runtime from an external submodule; kept out of the CI until the CI image carries it */
+    { "mscoree_winetest", "*", "external:mono" },
     { "pefile_apitest", "*", "core:loader" },
     { "runtimeexports_apitest", "*", "core:loader" },
     { "sdk_apitest", "*", "core:loader" },
@@ -415,6 +419,8 @@ static const CATEGORY_RULE Rules[] =
     { "dnsapi_winetest", "*", "network:ip" },
     { "hnetcfg_winetest", "*", "network:ip" },
     { "inetmib1_winetest", "*", "network:ip" },
+    /* FIXME: its duplicate address detection timing check measures the software CPU, not the stack; kept out of the CI */
+    { "iphlpapi_apitest", "UnicastIpAddressChange", "slow:network" },
     { "iphlpapi_apitest", "*", "network:ip" },
     { "iphlpapi_winetest", "*", "network:ip" },
     { "netprofm_winetest", "*", "network:ip" },
@@ -468,6 +474,8 @@ static const CATEGORY_RULE Rules[] =
     { "shcore_apitest", "*", "shell:shell32" },
     { "shcore_winetest", "*", "shell:shell32" },
     { "shell32_apitest", "*", "shell:shell32" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "shell32_winetest", "shlexec", "slow:shell32" },
     { "shell32_winetest", "*", "shell:shell32" },
     { "shlwapi_apitest", "*", "shell:shell32" },
     { "shlwapi_winetest", "*", "shell:shell32" },
@@ -479,6 +487,8 @@ static const CATEGORY_RULE Rules[] =
     { "msacm32_apitest", "*", "system:compat" },
     { "version_apitest", "*", "system:compat" },
     { "version_winetest", "*", "system:compat" },
+    /* FIXME: runs longer than a CI test may under a software CPU; kept out of the CI until it is faster */
+    { "reg_winetest", "import", "slow:registry" },
     { "reg_winetest", "*", "system:registry" },
     { "regedit_winetest", "*", "system:registry" },
     { "evtlogtest", "*", "system:services" },

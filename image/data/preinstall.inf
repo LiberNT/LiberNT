@@ -31,6 +31,7 @@ HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","AutoAdminLogon",0x
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultUserName",0x00000000,"Administrator"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","DefaultPassword",0x00000000,""
 ; NOTE: Unlike livecd.inf, we do NOT clear PagingFiles (allow paging on disk)
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management","PagingFiles",0x00010000,"C:\pagefile.sys 0 0"
 ; NOTE: Unlike livecd.inf, we do NOT disable lock/logoff policies
 
 ; User Profile List

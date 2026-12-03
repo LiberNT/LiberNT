@@ -2104,9 +2104,13 @@ FileRecord::MaterializeWofCompressedData(
         }
         else
         {
-            MaxRuns = RecordBufferSize / 3;
-            if (MaxRuns == 0)
-                MaxRuns = 1;
+            /*
+             * A run covers at least one cluster, so the cluster count is
+             * the largest run count the gather can ever need. Capping it
+             * lower only makes fragmented volumes fail allocations that
+             * would otherwise succeed.
+             */
+            MaxRuns = (ULONG)RequiredClusters;
             Status = DiskVolume->AllocateClusters(
                 0,
                 (ULONG)RequiredClusters,
@@ -2385,14 +2389,6 @@ FileRecord::DeleteExternalBacking()
     return Status;
 }
 
-/*
- * Creates the base record's initial $ATTRIBUTE_LIST so a nonresident
- * stream's mapping pairs can spill into extension records, then re-resolves
- * the caller's attribute pointer and owner (both move once the list is
- * published). Created reports whether a list was actually created; a base
- * record with no movable attribute reports success with Created FALSE so
- * the caller keeps its original mapping-growth failure.
- */
 NTSTATUS
 FileRecord::EnsureAttributeListForMappingGrowth(
     _In_ AttributeType AttrType,
@@ -2406,30 +2402,41 @@ FileRecord::EnsureAttributeListForMappingGrowth(
     NTSTATUS Status;
 
     *Created = FALSE;
-    if (*AttributeOwner != this ||
-        Header->BaseFileRecord != 0 ||
-        RecordNumber == _MFT ||
-        GetAttribute(TypeAttributeList, NULL))
+    if (AttrType == TypeAttributeList || RecordNumber == _MFT)
+        return STATUS_SUCCESS;
+    if (Header->BaseFileRecord != 0)
+    {
+        if (!BaseRecordOwner)
+            return STATUS_SUCCESS;
+        return BaseRecordOwner->EnsureAttributeListForMappingGrowth(
+            AttrType, StreamName, TargetAttribute, AttributeOwner, Created);
+    }
+
+    ListAttribute = GetAttribute(TypeAttributeList, NULL);
+    if (!ListAttribute)
+    {
+        if (*AttributeOwner != this)
+            return STATUS_SUCCESS;
+        Status = CreateInitialAttributeList(
+            AttrType == TypeData &&
+            (*TargetAttribute)->Flags == 0 &&
+            (!(*TargetAttribute)->IsNonResident ||
+             (*TargetAttribute)->NonResident.FirstVCN == 0)
+            ? *TargetAttribute
+            : NULL);
+        if (Status == STATUS_BUFFER_TOO_SMALL)
+            return STATUS_SUCCESS;
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        ListAttribute = GetAttribute(TypeAttributeList, NULL);
+        if (!ListAttribute)
+            return STATUS_FILE_CORRUPT_ERROR;
+    }
+    else if (ListAttribute->IsNonResident)
     {
         return STATUS_SUCCESS;
     }
-
-    Status = CreateInitialAttributeList(
-        AttrType == TypeData &&
-        (*TargetAttribute)->IsNonResident &&
-        (*TargetAttribute)->Flags == 0 &&
-        (*TargetAttribute)->NonResident.FirstVCN == 0
-        ? *TargetAttribute
-        : NULL);
-    if (Status == STATUS_BUFFER_TOO_SMALL)
-        return STATUS_SUCCESS;
-    if (!NT_SUCCESS(Status))
-        return Status;
-
-    ListAttribute =
-        GetAttribute(TypeAttributeList, NULL);
-    if (!ListAttribute)
-        return STATUS_FILE_CORRUPT_ERROR;
     if (!ListAttribute->IsNonResident)
     {
         Status = ValidateResidentAttributeForUpdate(
@@ -3786,9 +3793,7 @@ FileRecord::SetSparse(_In_ AttributeType AttrType,
 
         if (SparseClusters != 0)
         {
-            MaxRuns = RecordBufferSize / 3;
-            if (MaxRuns == 0)
-                MaxRuns = 1;
+            MaxRuns = (ULONG)SparseClusters;
             Status = DiskVolume->AllocateClusters(
                 0,
                 (ULONG)SparseClusters,
@@ -4710,9 +4715,13 @@ FileRecord::PromoteResidentData(
     ULONG ClusterCount;
     ULONG MaxRuns;
     ULONG OldDataLength;
+    PNonResidentMappingUpdate MappingUpdate = NULL;
+    PFileRecord SpillOwner = NULL;
+    PUCHAR OwnerBackup = NULL;
+    PWSTR StreamNameCopy = NULL;
     BOOLEAN NameSizesAttempted = FALSE;
     BOOLEAN WriteAttempted = FALSE;
-    BOOLEAN Restored = TRUE;
+    NTSTATUS RecoveryStatus = STATUS_SUCCESS;
     NTSTATUS Status;
 
     if (!TargetAttribute ||
@@ -4788,9 +4797,7 @@ FileRecord::PromoteResidentData(
     ClusterCount = (ULONG)RequiredClusters;
     AllocatedSize =
         (ULONGLONG)ClusterCount * ClusterSize;
-    MaxRuns = RecordBufferSize / 3;
-    if (MaxRuns == 0)
-        MaxRuns = 1;
+    MaxRuns = ClusterCount;
 
     InitialLength = (ULONG)min(ClusterSize, (ULONGLONG)NTFS_METADATA_BLOCK_SIZE);
     WholePrefix = NewInitializedSize != 0 && NewInitializedSize <= InitialLength;
@@ -4864,8 +4871,92 @@ FileRecord::PromoteResidentData(
         AllocatedSize,
         NewDataSize,
         NewInitializedSize);
-    if (!NT_SUCCESS(Status))
+    if (Status == STATUS_BUFFER_TOO_SMALL &&
+        TargetAttribute->AttributeType == TypeData)
+    {
+        AttributeType SpillType;
+        PFileRecord ListBase;
+        ULONG SpillNameLength;
+        PAttribute ListAttribute;
+        BOOLEAN ListCreated = FALSE;
+
+        RtlCopyMemory(Data, RecordBackup, RecordBufferSize);
+        Header = reinterpret_cast<PFileRecordHeader>(Data);
+        ClearDataRunCache();
+
+        SpillType = (AttributeType)TargetAttribute->AttributeType;
+        SpillNameLength = TargetAttribute->NameLength;
+        if (SpillNameLength != 0)
+        {
+            StreamNameCopy =
+                new(PagedPool, TAG_NTFS)
+                    WCHAR[SpillNameLength + 1];
+            if (!StreamNameCopy)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Rollback;
+            }
+            RtlCopyMemory(
+                StreamNameCopy,
+                reinterpret_cast<PUCHAR>(TargetAttribute) +
+                    TargetAttribute->NameOffset,
+                SpillNameLength * sizeof(WCHAR));
+            StreamNameCopy[SpillNameLength] = 0;
+        }
+
+        ListBase = Header->BaseFileRecord != 0 && BaseRecordOwner
+            ? BaseRecordOwner
+            : this;
+        ListAttribute = ListBase->GetAttribute(TypeAttributeList, NULL);
+        SpillOwner = this;
+        if (!ListAttribute || !ListAttribute->IsNonResident)
+        {
+            Status = EnsureAttributeListForMappingGrowth(
+                SpillType,
+                StreamNameCopy,
+                &TargetAttribute,
+                &SpillOwner,
+                &ListCreated);
+            if (NT_SUCCESS(Status) && !ListCreated)
+                Status = STATUS_BUFFER_TOO_SMALL;
+            if (!NT_SUCCESS(Status))
+                goto ReleaseAllocation;
+
+            /* The published list layout is the best rollback point now. */
+            RtlCopyMemory(RecordBackup, Data, RecordBufferSize);
+        }
+
+        if (SpillOwner != this)
+        {
+            OwnerBackup =
+                new(PagedPool, TAG_FILE_RECORD)
+                    UCHAR[SpillOwner->RecordBufferSize];
+            if (!OwnerBackup)
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+                goto Rollback;
+            }
+            RtlCopyMemory(OwnerBackup,
+                          SpillOwner->Data,
+                          SpillOwner->RecordBufferSize);
+        }
+
+        Status = SpillOwner->
+            ReplaceNonResidentMappingPairs(
+                &TargetAttribute,
+                AllocatedRuns,
+                AllocatedSize,
+                NewDataSize,
+                NewInitializedSize,
+                &MappingUpdate,
+                NULL, NULL, &RecoveryStatus);
+        if (!NT_SUCCESS(Status))
+            goto Rollback;
+    }
+    else if (!NT_SUCCESS(Status))
+    {
         goto Rollback;
+    }
 
     if (!Transfer && InitialLength != 0)
     {
@@ -4920,11 +5011,42 @@ FileRecord::PromoteResidentData(
         goto Rollback;
 
     WriteAttempted = TRUE;
-    Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
+    if (MappingUpdate)
+    {
+        Status = CommitNonResidentMappingUpdate(&MappingUpdate);
+    }
+    else
+    {
+        if (SpillOwner && SpillOwner != this)
+        {
+            Status = DiskVolume->MFT->
+                WriteFileRecordToMFT(SpillOwner);
+            if (!NT_SUCCESS(Status))
+                goto Rollback;
+        }
+        Status = DiskVolume->MFT->WriteFileRecordToMFT(this);
+    }
     if (NT_SUCCESS(Status))
         goto Done;
 
 Rollback:
+    if (MappingUpdate)
+        AbortNonResidentMappingUpdate(&MappingUpdate, &RecoveryStatus);
+    if (OwnerBackup && SpillOwner && SpillOwner != this)
+    {
+        RtlCopyMemory(SpillOwner->Data,
+                      OwnerBackup,
+                      SpillOwner->RecordBufferSize);
+        SpillOwner->Header =
+            reinterpret_cast<PFileRecordHeader>(SpillOwner->Data);
+        SpillOwner->ClearDataRunCache();
+        if (WriteAttempted)
+        {
+            NTSTATUS RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(SpillOwner);
+            if (!NT_SUCCESS(RestoreStatus))
+                RecoveryStatus = RestoreStatus;
+        }
+    }
     RtlCopyMemory(Data, RecordBackup, RecordBufferSize);
     Header = reinterpret_cast<PFileRecordHeader>(Data);
     ClearDataRunCache();
@@ -4939,12 +5061,13 @@ Rollback:
         NTSTATUS RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(this);
         if (!NT_SUCCESS(RestoreStatus))
         {
-            Restored = FALSE;
-            Status = RestoreStatus;
+            RecoveryStatus = RestoreStatus;
         }
     }
 ReleaseAllocation:
-    if (Restored)
+    if (!NT_SUCCESS(RecoveryStatus))
+        Status = RecoveryStatus;
+    else
     {
         NTSTATUS ReleaseStatus = DiskVolume->ReleaseClusters(AllocatedRuns);
         if (!NT_SUCCESS(ReleaseStatus))
@@ -4952,6 +5075,8 @@ ReleaseAllocation:
     }
 
 Done:
+    delete[] StreamNameCopy;
+    delete[] OwnerBackup;
     FreeDataRun(AllocatedRuns);
     NtfsReleaseRecordScratch(DiskVolume, RecordBackup, RecordBufferSize);
     delete[] InitialData;
@@ -5439,6 +5564,8 @@ FileRecord::ResizeNonResidentStream(
     PDataRun CollapseTail = NULL;
     PNonResidentMappingUpdate MappingUpdate = NULL;
     PFileRecord ReplacementOwner = NULL;
+    PFileRecord SpillOwner = NULL;
+    PUCHAR OwnerBackup = NULL;
     PUCHAR RecordBackup = NULL;
     ULONGLONG ClusterSize;
     ULONGLONG AllocationTarget;
@@ -5449,6 +5576,9 @@ FileRecord::ResizeNonResidentStream(
     ULONGLONG NewInitializedSize;
     ULONGLONG OldDataSize;
     ULONGLONG PreferredLCN;
+    BOOLEAN NameSizesAttempted = FALSE;
+    BOOLEAN DirectWriteAttempted = FALSE;
+    NTSTATUS RecoveryStatus = STATUS_SUCCESS;
     ULONG ChangedClusters;
     ULONG MaxRuns;
     NTSTATUS Status;
@@ -5527,10 +5657,6 @@ FileRecord::ResizeNonResidentStream(
             NewDataSize
         ? TargetAttribute->NonResident.InitalizedDataSize
         : NewDataSize;
-    MaxRuns = RecordBufferSize / 3;
-    if (MaxRuns == 0)
-        MaxRuns = 1;
-
     RecordBackup =
         new(PagedPool, TAG_FILE_RECORD)
             UCHAR[RecordBufferSize];
@@ -5549,6 +5675,7 @@ FileRecord::ResizeNonResidentStream(
         ChangedClusters =
             (ULONG)(RequiredClusters -
                     ExistingClusters);
+        MaxRuns = ChangedClusters;
         PreferredLCN = PreferredLCNAfterRuns(
             ExistingRuns,
             DiskVolume->ClustersInVolume);
@@ -5573,7 +5700,74 @@ FileRecord::ResizeNonResidentStream(
             NewAllocatedSize,
             NewDataSize,
             NewInitializedSize,
-            &MappingUpdate);
+            &MappingUpdate,
+            NULL, NULL, &RecoveryStatus);
+        if (Status == STATUS_BUFFER_TOO_SMALL &&
+            NT_SUCCESS(RecoveryStatus) && !MappingUpdate)
+        {
+            AttributeType SpillType =
+                (AttributeType)TargetAttribute->AttributeType;
+            ULONG SpillNameLength = TargetAttribute->NameLength;
+            PWSTR SpillName = NULL;
+            BOOLEAN ListCreated = FALSE;
+
+            if (SpillNameLength != 0)
+            {
+                SpillName =
+                    new(PagedPool, TAG_NTFS)
+                        WCHAR[SpillNameLength + 1];
+                if (!SpillName)
+                {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    goto Rollback;
+                }
+                RtlCopyMemory(
+                    SpillName,
+                    reinterpret_cast<PUCHAR>(TargetAttribute) +
+                        TargetAttribute->NameOffset,
+                    SpillNameLength * sizeof(WCHAR));
+                SpillName[SpillNameLength] = 0;
+            }
+
+            SpillOwner = this;
+            Status = EnsureAttributeListForMappingGrowth(
+                SpillType,
+                SpillName,
+                &TargetAttribute,
+                &SpillOwner,
+                &ListCreated);
+            delete[] SpillName;
+            if (NT_SUCCESS(Status) && !ListCreated)
+                Status = STATUS_BUFFER_TOO_SMALL;
+            RtlCopyMemory(RecordBackup, Data, RecordBufferSize);
+            if (!NT_SUCCESS(Status))
+                goto Rollback;
+
+            if (SpillOwner != this)
+            {
+                OwnerBackup =
+                    new(PagedPool, TAG_FILE_RECORD)
+                        UCHAR[SpillOwner->RecordBufferSize];
+                if (!OwnerBackup)
+                {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    goto Rollback;
+                }
+                RtlCopyMemory(OwnerBackup,
+                              SpillOwner->Data,
+                              SpillOwner->RecordBufferSize);
+            }
+
+            Status = SpillOwner->
+                ReplaceNonResidentMappingPairs(
+                    &TargetAttribute,
+                    CombinedRuns,
+                    NewAllocatedSize,
+                    NewDataSize,
+                    NewInitializedSize,
+                    &MappingUpdate,
+                    NULL, NULL, &RecoveryStatus);
+        }
         if (!NT_SUCCESS(Status))
             goto Rollback;
     }
@@ -5642,6 +5836,7 @@ FileRecord::ResizeNonResidentStream(
     if (TargetAttribute->AttributeType == TypeData &&
         TargetAttribute->NameLength == 0)
     {
+        NameSizesAttempted = TRUE;
         Status = SynchronizeFileNameSizes(
             NewAllocatedSize,
             NewDataSize);
@@ -5658,11 +5853,24 @@ FileRecord::ResizeNonResidentStream(
     if (!NT_SUCCESS(Status))
         goto Rollback;
 
-    Status = MappingUpdate
-        ? CommitNonResidentMappingUpdate(
-            &MappingUpdate)
-        : DiskVolume->MFT->WriteFileRecordToMFT(
+    if (MappingUpdate)
+    {
+        Status = CommitNonResidentMappingUpdate(
+            &MappingUpdate);
+    }
+    else
+    {
+        DirectWriteAttempted = TRUE;
+        if (SpillOwner && SpillOwner != this)
+        {
+            Status = DiskVolume->MFT->
+                WriteFileRecordToMFT(SpillOwner);
+            if (!NT_SUCCESS(Status))
+                goto Rollback;
+        }
+        Status = DiskVolume->MFT->WriteFileRecordToMFT(
             this);
+    }
     if (!NT_SUCCESS(Status))
         goto Rollback;
 
@@ -5672,15 +5880,49 @@ FileRecord::ResizeNonResidentStream(
     goto Done;
 
 Rollback:
-    AbortNonResidentMappingUpdate(
-        &MappingUpdate);
+    if (MappingUpdate)
+        AbortNonResidentMappingUpdate(&MappingUpdate, &RecoveryStatus);
+    if (OwnerBackup && SpillOwner && SpillOwner != this)
+    {
+        RtlCopyMemory(SpillOwner->Data,
+                      OwnerBackup,
+                      SpillOwner->RecordBufferSize);
+        SpillOwner->Header =
+            reinterpret_cast<PFileRecordHeader>(SpillOwner->Data);
+        SpillOwner->ClearDataRunCache();
+        if (DirectWriteAttempted)
+        {
+            NTSTATUS RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(SpillOwner);
+            if (!NT_SUCCESS(RestoreStatus))
+                RecoveryStatus = RestoreStatus;
+        }
+    }
     RtlCopyMemory(Data, RecordBackup, RecordBufferSize);
     Header = reinterpret_cast<PFileRecordHeader>(Data);
     ClearDataRunCache();
-    if (AddedRuns)
-        (void)DiskVolume->ReleaseClusters(AddedRuns);
+    if (NameSizesAttempted)
+    {
+        NTSTATUS RestoreStatus = SynchronizeFileNameSizes(ExistingRunBytes, OldDataSize);
+        if (!NT_SUCCESS(RestoreStatus))
+            RecoveryStatus = RestoreStatus;
+    }
+    if (DirectWriteAttempted)
+    {
+        NTSTATUS RestoreStatus = DiskVolume->MFT->WriteFileRecordToMFT(this);
+        if (!NT_SUCCESS(RestoreStatus))
+            RecoveryStatus = RestoreStatus;
+    }
+    if (!NT_SUCCESS(RecoveryStatus))
+        Status = RecoveryStatus;
+    else if (AddedRuns)
+    {
+        NTSTATUS ReleaseStatus = DiskVolume->ReleaseClusters(AddedRuns);
+        if (!NT_SUCCESS(ReleaseStatus))
+            Status = ReleaseStatus;
+    }
 
 Done:
+    delete[] OwnerBackup;
     FreeDataRun(CollapseTail);
     FreeDataRun(CollapseRuns);
     FreeDataRun(ReleasedRuns);
@@ -5819,9 +6061,7 @@ FileRecord::ExtendNonResidentData(
     PreferredLCN = PreferredLCNAfterRuns(
         ExistingRuns,
         DiskVolume->ClustersInVolume);
-    MaxRuns = RecordBufferSize / 3;
-    if (MaxRuns == 0)
-        MaxRuns = 1;
+    MaxRuns = AddedClusterCount;
 
     RecordBackup =
         new(PagedPool, TAG_FILE_RECORD)
@@ -5843,6 +6083,7 @@ FileRecord::ExtendNonResidentData(
         RequiredClusters = MinimumRequiredClusters;
         AddedClusterCount =
             (ULONG)(RequiredClusters - ExistingClusters);
+        MaxRuns = AddedClusterCount;
         NewAllocatedSize = RequiredClusters * ClusterSize;
         Status = DiskVolume->AllocateClusters(
             PreferredLCN,
@@ -6217,9 +6458,7 @@ FileRecord::WriteSparseData(
 
     if (SparseClusters != 0)
     {
-        MaxRuns = RecordBufferSize / 3;
-        if (MaxRuns == 0)
-            MaxRuns = 1;
+        MaxRuns = (ULONG)SparseClusters;
         Status = DiskVolume->AllocateClusters(
             0,
             (ULONG)SparseClusters,

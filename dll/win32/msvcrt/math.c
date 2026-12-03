@@ -671,7 +671,7 @@ int CDECL _fpclass(double num)
 unsigned int CDECL MSVCRT__rotl(unsigned int num, int shift)
 {
   shift &= 31;
-  return (num << shift) | (num >> (32-shift));
+  return shift ? (num << shift) | (num >> (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -680,7 +680,7 @@ unsigned int CDECL MSVCRT__rotl(unsigned int num, int shift)
 __msvcrt_ulong CDECL MSVCRT__lrotl(__msvcrt_ulong num, int shift)
 {
   shift &= 0x1f;
-  return (num << shift) | (num >> (32-shift));
+  return shift ? (num << shift) | (num >> (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -689,7 +689,7 @@ __msvcrt_ulong CDECL MSVCRT__lrotl(__msvcrt_ulong num, int shift)
 __msvcrt_ulong CDECL MSVCRT__lrotr(__msvcrt_ulong num, int shift)
 {
   shift &= 0x1f;
-  return (num >> shift) | (num << (32-shift));
+  return shift ? (num >> shift) | (num << (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -698,7 +698,7 @@ __msvcrt_ulong CDECL MSVCRT__lrotr(__msvcrt_ulong num, int shift)
 unsigned int CDECL MSVCRT__rotr(unsigned int num, int shift)
 {
     shift &= 0x1f;
-    return (num >> shift) | (num << (32-shift));
+    return shift ? (num >> shift) | (num << (32-shift)) : num;
 }
 
 /*********************************************************************
@@ -707,7 +707,7 @@ unsigned int CDECL MSVCRT__rotr(unsigned int num, int shift)
 unsigned __int64 CDECL MSVCRT__rotl64(unsigned __int64 num, int shift)
 {
   shift &= 63;
-  return (num << shift) | (num >> (64-shift));
+  return shift ? (num << shift) | (num >> (64-shift)) : num;
 }
 
 /*********************************************************************
@@ -716,7 +716,7 @@ unsigned __int64 CDECL MSVCRT__rotl64(unsigned __int64 num, int shift)
 unsigned __int64 CDECL MSVCRT__rotr64(unsigned __int64 num, int shift)
 {
     shift &= 63;
-    return (num >> shift) | (num << (64-shift));
+    return shift ? (num >> shift) | (num << (64-shift)) : num;
 }
 
 /*********************************************************************
@@ -1349,7 +1349,11 @@ double CDECL ldexp(double num, int exp)
  */
 double CDECL _cabs(struct _complex num)
 {
+#ifdef __REACTOS__
+  return _hypot(num.x, num.y);
+#else
   return sqrt(num.x * num.x + num.y * num.y);
+#endif
 }
 
 /*********************************************************************
@@ -1858,6 +1862,10 @@ float CDECL nearbyintf(float x)
 
 #endif /* _MSVCR_VER>=120 */
 
+#ifdef __REACTOS__
+enum { ECVT_MAX_DIGITS = 347, FCVT_MAX_DIGITS = 347, EFCVT_BUFFER_SIZE = 355, FCVT_SIGNIFICANT_DIGITS = 17 };
+#endif
+
 /*********************************************************************
  *		_ecvt (MSVCRT.@)
  */
@@ -1865,12 +1873,19 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
 {
     int prec, len;
     thread_data_t *data = msvcrt_get_thread_data();
+
+#ifdef __REACTOS__
+    ndigits = min(ndigits, ECVT_MAX_DIGITS);
+    if (!data->efcvt_buffer)
+        data->efcvt_buffer = malloc(EFCVT_BUFFER_SIZE);
+#else
     /* FIXME: check better for overflow (native supports over 300 chars) */
     ndigits = min( ndigits, 80 - 8); /* 8 : space for sign, dec point, "e",
                                       * 4 for exponent and one for
                                       * terminating '\0' */
     if (!data->efcvt_buffer)
         data->efcvt_buffer = malloc( 80 ); /* ought to be enough */
+#endif
 #ifdef __REACTOS__
     if (!data->efcvt_buffer)
         return NULL;
@@ -1879,7 +1894,11 @@ char * CDECL _ecvt( double number, int ndigits, int *decpt, int *sign )
     /* handle cases with zero ndigits or less */
     prec = ndigits;
     if( prec < 1) prec = 2;
+#ifdef __REACTOS__
+    len = _snprintf(data->efcvt_buffer, ECVT_MAX_DIGITS + 8, "%.*le", prec - 1, number);
+#else
     len = _snprintf(data->efcvt_buffer, 80, "%.*le", prec - 1, number);
+#endif
 
     if (data->efcvt_buffer[0] == '-') {
         memmove( data->efcvt_buffer, data->efcvt_buffer + 1, len-- );
@@ -1916,12 +1935,18 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
     char *result;
 
     if (!MSVCRT_CHECK_PMT(buffer != NULL)) return EINVAL;
+#ifdef __REACTOS__
+    if (!MSVCRT_CHECK_PMT(length != 0)) return EINVAL;
+
+    buffer[0] = '\0';
+#endif
     if (!MSVCRT_CHECK_PMT(decpt != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(sign != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT_ERR( length > 2, ERANGE )) return ERANGE;
 #ifdef __REACTOS__
-    if (!MSVCRT_CHECK_PMT_ERR(ndigits < 0 || (size_t)ndigits < length - 1, ERANGE )) return ERANGE;
+    if (!MSVCRT_CHECK_PMT_ERR((size_t)(ndigits > 0 ? ndigits : 0) + 2 <= length, ERANGE))
+        return ERANGE;
 #else
+    if (!MSVCRT_CHECK_PMT_ERR( length > 2, ERANGE )) return ERANGE;
     if (!MSVCRT_CHECK_PMT_ERR(ndigits < (int)length - 1, ERANGE )) return ERANGE;
 #endif
 
@@ -1975,6 +2000,9 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
         result[ 0] = '\0';
     }
     memcpy( buffer, result, max(ndigits + 1, 1) );
+#ifdef __REACTOS__
+    buffer[(ndigits > 0 ? (size_t)ndigits : 0) + 1] = '\0';
+#endif
     free( result );
     return 0;
 }
@@ -1982,6 +2010,109 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
 /***********************************************************************
  *		_fcvt  (MSVCRT.@)
  */
+#ifdef __REACTOS__
+static int fcvt_mantissa(double number, char mantissa[FCVT_SIGNIFICANT_DIGITS + 1], int *decpt)
+{
+    char scientific[80];
+    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
+    char *exponent_pos, *p;
+    int len, digits = 0;
+
+    len = _snprintf(scientific, sizeof(scientific), "%.16e", fabs(number));
+    if (len < 0 || len >= (int)sizeof(scientific))
+        return -1;
+
+    exponent_pos = strchr(scientific, 'e');
+    if (!exponent_pos)
+        return -1;
+
+    p = scientific;
+    if (*p < '0' || *p > '9')
+        return -1;
+    mantissa[digits++] = *p++;
+    if (*p == decimal_separator)
+        p++;
+
+    while (p < exponent_pos && digits < FCVT_SIGNIFICANT_DIGITS)
+    {
+        if (*p < '0' || *p > '9')
+            return -1;
+        mantissa[digits++] = *p++;
+    }
+    while (digits < FCVT_SIGNIFICANT_DIGITS)
+        mantissa[digits++] = '0';
+    mantissa[FCVT_SIGNIFICANT_DIGITS] = '\0';
+
+    *decpt = (int)strtol(exponent_pos + 1, NULL, 10) + 1;
+    return 0;
+}
+
+char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
+{
+    thread_data_t *data = msvcrt_get_thread_data();
+    char mantissa[FCVT_SIGNIFICANT_DIGITS + 1];
+    char converted[EFCVT_BUFFER_SIZE + 1];
+    long long digit_count;
+    int copy_digits, i;
+
+    if (!data->efcvt_buffer)
+        data->efcvt_buffer = malloc(EFCVT_BUFFER_SIZE);
+    if (!data->efcvt_buffer)
+        return NULL;
+
+    *sign = signbit(number) ? 1 : 0;
+
+    if (number == 0.0) {
+        int count = ndigits > 0 ? min(ndigits, FCVT_MAX_DIGITS) : 0;
+        memset(data->efcvt_buffer, '0', count);
+        data->efcvt_buffer[count] = '\0';
+        *decpt = 0;
+        return data->efcvt_buffer;
+    }
+
+    if (isnan(number) || isinf(number)) {
+        const char *digits = isnan(number) ? "1#QNAN" : "1#INF";
+        size_t digit_len = strlen(digits);
+        for (i = 0; i < FCVT_SIGNIFICANT_DIGITS; i++)
+            mantissa[i] = i < (int)digit_len ? digits[i] : '0';
+        mantissa[FCVT_SIGNIFICANT_DIGITS] = '\0';
+        *decpt = 1;
+    } else if (fcvt_mantissa(number, mantissa, decpt) < 0) {
+        data->efcvt_buffer[0] = '\0';
+        *decpt = 0;
+        return data->efcvt_buffer;
+    }
+
+    ndigits = min(ndigits, FCVT_MAX_DIGITS - *decpt);
+    digit_count = (long long)*decpt + ndigits;
+    if (digit_count > FCVT_MAX_DIGITS)
+        digit_count = FCVT_MAX_DIGITS;
+    copy_digits = digit_count > 0 ? (int)digit_count : 0;
+
+    converted[0] = '0';
+    for (i = 0; i < copy_digits; i++)
+        converted[i + 1] = i < FCVT_SIGNIFICANT_DIGITS ? mantissa[i] : '0';
+    converted[copy_digits + 1] = '\0';
+
+    if (digit_count >= 0 && digit_count < FCVT_SIGNIFICANT_DIGITS &&
+        mantissa[(int)digit_count] >= '5') {
+        char *p = converted + copy_digits;
+        while (*p == '9')
+            *p-- = '0';
+        (*p)++;
+    }
+
+    if (converted[0] == '1') {
+        (*decpt)++;
+        strcpy(data->efcvt_buffer, converted);
+    } else {
+        strcpy(data->efcvt_buffer, converted + 1);
+    }
+
+    TRACE("out=\"%s\"\n",data->efcvt_buffer);
+    return data->efcvt_buffer;
+}
+#else
 char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
 {
     thread_data_t *data = msvcrt_get_thread_data();
@@ -2063,6 +2194,7 @@ char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
     *decpt = dec2 ? dec2 : dec1;
     return first;
 }
+#endif
 
 /***********************************************************************
  *		_fcvt_s  (MSVCRT.@)
@@ -2151,9 +2283,98 @@ int CDECL _fcvt_s(char* outbuffer, size_t size, double number, int ndigits, int 
     return 0;
 }
 
+#ifdef __REACTOS__
+static void gcvt_trim_zeros(char *buffer, char decimal_separator)
+{
+    char *decimal = strchr(buffer, decimal_separator);
+    char *exponent = strchr(buffer, 'e');
+    char *end, *p;
+
+    if(!decimal || (exponent && decimal > exponent))
+        return;
+
+    end = exponent ? exponent : buffer + strlen(buffer);
+    p = end;
+    while(p > decimal + 1 && p[-1] == '0')
+        p--;
+    if(p != end)
+        memmove(p, end, strlen(end) + 1);
+}
+
 /***********************************************************************
  *		_gcvt  (MSVCRT.@)
  */
+char * CDECL _gcvt( double number, int ndigit, char *buff )
+{
+    char result[EFCVT_BUFFER_SIZE], *exponent_pos;
+    char decimal_separator;
+    int decpt = 0, exponent, length, leading_digit = 0;
+    _locale_tstruct current;
+
+    if (!buff || ndigit < 0)
+    {
+        *_errno() = buff ? ERANGE : EINVAL;
+        return NULL;
+    }
+
+    get_current_locale_noalloc(&current);
+    decimal_separator = current.locinfo->lconv->decimal_point[0];
+    if (!_finite(number))
+        decpt = 1;
+    else if (number != 0.0)
+    {
+        length = _snprintf_l(result, sizeof(result), "%.16e", &current, fabs(number));
+        if (length < 0 || (size_t)length >= sizeof(result) || !(exponent_pos = strchr(result, 'e')))
+        {
+            free_locale_noalloc(&current);
+            return NULL;
+        }
+        decpt = (int)strtol(exponent_pos + 1, NULL, 10) + 1;
+        leading_digit = result[0] - '0';
+    }
+
+    exponent = decpt - 1;
+    ndigit = min(ndigit, ECVT_MAX_DIGITS);
+    if (!ndigit)
+    {
+        char *out = result;
+
+        if (signbit(number))
+            *out++ = '-';
+        if (!decpt)
+            *out++ = '0' + (leading_digit >= 5);
+        else
+        {
+            exponent += leading_digit >= 5;
+            *out++ = 'e';
+            *out++ = exponent < 0 ? '-' : '+';
+            if (exponent < 0)
+                exponent = -exponent;
+            *out++ = '0' + exponent / 100;
+            *out++ = '0' + exponent / 10 % 10;
+            *out++ = '0' + exponent % 10;
+        }
+        *out = 0;
+    }
+    else
+    {
+        if (exponent < -1 || exponent >= ndigit)
+            length = _snprintf_l(result, sizeof(result), "%.*e", &current, ndigit - 1, number);
+        else
+            length = _snprintf_l(result, sizeof(result), "%.*f", &current, ndigit - decpt, number);
+
+        if (length < 0 || (size_t)length >= sizeof(result))
+        {
+            free_locale_noalloc(&current);
+            return NULL;
+        }
+        gcvt_trim_zeros(result, decimal_separator);
+    }
+    free_locale_noalloc(&current);
+    strcpy(buff, result);
+    return buff;
+}
+#else
 char * CDECL _gcvt( double number, int ndigit, char *buff )
 {
     if(!buff) {
@@ -2169,6 +2390,7 @@ char * CDECL _gcvt( double number, int ndigit, char *buff )
     sprintf(buff, "%.*g", ndigit, number);
     return buff;
 }
+#endif
 
 /***********************************************************************
  *              _gcvt_s  (MSVCRT.@)
@@ -3055,19 +3277,53 @@ float CDECL _scalbf(float num, __msvcrt_long power)
  */
 double CDECL MSVCRT_remainder(double x, double y)
 {
+#ifdef __REACTOS__
+    if (sizeof(void *) == 8 && (isnan(x) || isnan(y) || isinf(x) || y == 0.0)) *_errno() = EDOM;
+#else
 #ifdef __x86_64__
     if (isnan(x) || isnan(y)) *_errno() = EDOM;
 #endif
+#endif
     return remainder(x, y);
 }
+
+#ifdef __REACTOS__
+/*********************************************************************
+ *      nexttoward (MSVCR120.@)
+ */
+double CDECL MSVCRT_nexttoward(double x, double y)
+{
+    double ret = nextafter(x, y);
+
+    if (!isnan(x) && !isnan(y) && !isinf(x) && !isnormal(ret))
+        *_errno() = ERANGE;
+    return ret;
+}
+
+/*********************************************************************
+ *      nexttowardf (MSVCR120.@)
+ */
+float CDECL MSVCRT_nexttowardf(float x, double y)
+{
+    float ret = nexttowardf(x, y);
+
+    if (!isnan(x) && !isnan(y) && !isinf(x) && !isnormal(ret))
+        *_errno() = ERANGE;
+    return ret;
+}
+#endif
 
 /*********************************************************************
  *      remainderf (MSVCR120.@)
  */
 float CDECL MSVCRT_remainderf(float x, float y)
 {
+#ifdef __REACTOS__
+    if (sizeof(void *) == 8 && (isnan(x) || isnan(y) || isinf(x) || y == 0.0f)) *_errno() = EDOM;
+#else
 #ifdef __x86_64__
     if (isnan(x) || isnan(y)) *_errno() = EDOM;
+#endif
 #endif
     return remainderf(x, y);
 }

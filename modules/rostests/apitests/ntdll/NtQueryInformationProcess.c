@@ -60,7 +60,7 @@ Test_ProcessTimes(void)
                                        (PVOID)2,
                                        sizeof(KERNEL_USER_TIMES),
                                        NULL);
-    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_ACCESS_VIOLATION : STATUS_DATATYPE_MISALIGNMENT);
 
     /* Buffer too small */
     Status = NtQueryInformationProcess(NtCurrentProcess(),
@@ -94,7 +94,7 @@ Test_ProcessTimes(void)
                                        sizeof(KERNEL_USER_TIMES) - 1,
                                        &Length);
     ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
-    ok_dec(Length, 0x55555555);
+    ok_dec(Length, ProbeIsWow64() ? 0 : 0x55555555);
 
     Status = NtQuerySystemTime(&Time1);
     ok_hex(Status, STATUS_SUCCESS);
@@ -232,7 +232,7 @@ Test_ProcessBasicInformation(void)
                                        (PVOID)2,
                                        sizeof(BasicInfo),
                                        NULL);
-    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_ACCESS_VIOLATION : STATUS_DATATYPE_MISALIGNMENT);
 
     /* Buffer too small */
     Status = NtQueryInformationProcess(NtCurrentProcess(),
@@ -351,7 +351,7 @@ Test_ProcessQuotaLimits(void)
                                        (PVOID)2,
                                        sizeof(QuotaLimits),
                                        NULL);
-    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_ACCESS_VIOLATION : STATUS_DATATYPE_MISALIGNMENT);
 
     /* Buffer too small */
     Status = NtQueryInformationProcess(NtCurrentProcess(),
@@ -446,7 +446,7 @@ Test_ProcessQuotaLimitsEx(void)
                                        (PVOID)2,
                                        sizeof(QuotaLimitsEx),
                                        NULL);
-    ok_hex(Status, STATUS_DATATYPE_MISALIGNMENT);
+    ok_hex(Status, ProbeIsWow64() ? STATUS_ACCESS_VIOLATION : STATUS_DATATYPE_MISALIGNMENT);
 
     /* Buffer too small */
     Status = NtQueryInformationProcess(NtCurrentProcess(),

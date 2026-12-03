@@ -39,6 +39,7 @@ static const PSP_INFORMATION_CLASS PspQueryThreadClasses[MaxThreadInfoClass] =
     [ThreadSwitchLegacyState] = PSP_INFO_WRONG_DIRECTION,
     [ThreadIsTerminated] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ThreadLastSystemCall] = PSP_INFO_GUARDED(PspInformationAnyLength, 0),
+    [ThreadTebInformation] = { PspInformationExactLength, sizeof(ULONG), PSP_INFORMATION_GUARDED_WRITE, sizeof(THREAD_TEB_INFORMATION), 0 },
     [ThreadIoPriority] = PSP_INFO_EXACT(sizeof(ULONG)),
     [ThreadCycleTime] = PSP_INFO_EXACT(sizeof(THREAD_CYCLE_TIME_INFORMATION)),
     [ThreadPagePriority] = PSP_INFO_EXACT(sizeof(PAGE_PRIORITY_INFORMATION)),
@@ -65,7 +66,7 @@ static const PSP_INFORMATION_CLASS PspQueryThreadClasses[MaxThreadInfoClass] =
     [ThreadDbgkWerReportActive] = PSP_INFO_WRONG_DIRECTION,
     [ThreadAttachContainer] = PSP_INFO_WRONG_DIRECTION,
     [ThreadManageWritesToExecutableMemory] = PSP_INFO_WRONG_DIRECTION,
-    [ThreadPowerThrottlingState] = PSP_INFO_EXACT(sizeof(THREAD_POWER_THROTTLING_STATE)),
+    [ThreadPowerThrottlingState] = PSP_INFO_GUARDED(PspInformationAnyLength, 0),
     [ThreadWorkloadClass] = PSP_INFO_WRONG_DIRECTION,
     [ThreadCreateStateChange] = PSP_INFO_WRONG_DIRECTION,
     [ThreadApplyStateChange] = PSP_INFO_WRONG_DIRECTION,
@@ -89,7 +90,16 @@ PspReturnThreadInformation(
 
     if (Length < DataLength) return STATUS_INFO_LENGTH_MISMATCH;
 
-    RtlCopyMemory(Buffer, Data, DataLength);
+    _SEH2_TRY
+    {
+        RtlCopyMemory(Buffer, Data, DataLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
     return STATUS_SUCCESS;
 }
 
@@ -657,15 +667,56 @@ NtQueryInformationThread(
 
         case ThreadPowerThrottlingState:
             RtlZeroMemory(&Throttling, sizeof(Throttling));
-            Throttling.Version = 1;
+            if (ThreadInformationLength < sizeof(Throttling.Version))
+            {
+                Length = sizeof(Throttling);
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+
+            _SEH2_TRY
+            {
+                if (PreviousMode != KernelMode)
+                    ProbeForWrite(ThreadInformation, ThreadInformationLength, sizeof(ULONG));
+                Throttling.Version = ((PTHREAD_POWER_THROTTLING_STATE)ThreadInformation)->Version;
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (NT_SUCCESS(Status) && (Throttling.Version != 1))
+                Status = STATUS_INVALID_PARAMETER;
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+
+            if (ThreadInformationLength != sizeof(Throttling))
+            {
+                Length = sizeof(Throttling);
+                Status = STATUS_INFO_LENGTH_MISMATCH;
+                break;
+            }
+
             Throttling.ControlMask = Thread->PowerThrottlingControlMask;
             Throttling.StateMask = Thread->PowerThrottlingStateMask;
-
-            Status = PspReturnThreadInformation(ThreadInformation,
-                                                ThreadInformationLength,
-                                                &Throttling,
-                                                sizeof(Throttling),
-                                                &Length);
+            _SEH2_TRY
+            {
+                RtlCopyMemory(ThreadInformation, &Throttling, sizeof(Throttling));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            Length = sizeof(Throttling);
             break;
 
         case ThreadWow64Context:
@@ -773,16 +824,51 @@ NtQueryInformationThread(
             break;
 
         case ThreadTebInformation:
-            if (ThreadInformationLength == 0)
-            {
-                Status = STATUS_INFO_LENGTH_MISMATCH;
-                break;
-            }
+        {
+            THREAD_TEB_INFORMATION Request;
+            SIZE_T Copied = 0;
 
-            /* TODO: read a span of the thread's own block; the published
-             * headers give no shape for the request. INFO_NEEDED */
-            Status = STATUS_NOT_SUPPORTED;
+            ASSERT(ThreadInformationLength == sizeof(Request));
+            _SEH2_TRY
+            {
+                if (PreviousMode != KernelMode)
+                    ProbeForRead(ThreadInformation, sizeof(Request), sizeof(ULONG));
+                Request = *(PTHREAD_TEB_INFORMATION)ThreadInformation;
+                if (PreviousMode != KernelMode)
+                    ProbeForWrite(Request.TebInformation, Request.BytesToRead, sizeof(UCHAR));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                Status = _SEH2_GetExceptionCode();
+            }
+            _SEH2_END;
+            if (NT_SUCCESS(Status) &&
+                ((Request.BytesToRead == 0) ||
+                 (Request.TebOffset >= sizeof(TEB)) ||
+                 (Request.BytesToRead > sizeof(TEB) - Request.TebOffset) ||
+                 (Thread->Tcb.Teb == NULL)))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+            }
+            if (NT_SUCCESS(Status))
+            {
+                Status = MmCopyVirtualMemory(PsGetThreadProcess(Thread),
+                                             (PUCHAR)Thread->Tcb.Teb + Request.TebOffset,
+                                             PsGetCurrentProcess(),
+                                             Request.TebInformation,
+                                             Request.BytesToRead,
+                                             PreviousMode,
+                                             &Copied);
+            }
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            ASSERT(Copied == Request.BytesToRead);
+            Length = Request.BytesToRead;
             break;
+        }
 
         /*
          * The classes below are written and never read.

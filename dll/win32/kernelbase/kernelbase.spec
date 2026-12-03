@@ -496,7 +496,7 @@
 @ stdcall GetNLSVersion(long long ptr)
 @ stdcall GetNLSVersionEx(long wstr ptr)
 @ stub GetNamedLocaleHashNode
-@ stub -version=0x600+ GetNamedPipeAttribute
+@ stdcall -thunk -version=0x600+ GetNamedPipeAttribute(ptr long str ptr ptr) kernel32.GetNamedPipeAttribute
 @ stdcall -thunk -version=0x600+ GetNamedPipeClientComputerNameW(ptr ptr long) kernel32.GetNamedPipeClientComputerNameW
 @ stdcall -thunk GetNamedPipeHandleStateW(long ptr ptr ptr ptr wstr long) kernel32.GetNamedPipeHandleStateW
 @ stdcall -thunk GetNamedPipeInfo(long ptr ptr ptr ptr) kernel32.GetNamedPipeInfo
@@ -747,7 +747,7 @@
 @ stdcall -thunk IsValidLocale(long long) kernel32.IsValidLocale
 @ stdcall IsValidLocaleName(wstr)
 @ stdcall IsValidNLSVersion(long wstr ptr)
-@ stub IsValidRelativeSecurityDescriptor
+@ stdcall IsValidRelativeSecurityDescriptor(ptr long long)
 @ stdcall IsValidSecurityDescriptor(ptr)
 @ stdcall IsValidSid(ptr)
 @ stdcall IsWellKnownSid(ptr long)
@@ -796,8 +796,8 @@
 @ stdcall LoadPackagedLibrary(wstr long)
 @ stdcall -thunk LoadResource(long long) kernel32.LoadResource
 @ stdcall LoadStringA(long long ptr long)
-@ stub -version=0x600+ LoadStringBaseExW
-@ stub LoadStringByReference
+@ stdcall -thunk -version=0x600+ LoadStringBaseExW(ptr long ptr long long) kernel32.LoadStringBaseExW
+@ stdcall LoadStringByReference(long wstr wstr ptr long wstr ptr)
 @ stdcall LoadStringW(long long ptr long)
 @ stdcall -thunk LocalAlloc(long long) kernel32.LocalAlloc
 @ stdcall -thunk LocalFileTimeToFileTime(ptr ptr) kernel32.LocalFileTimeToFileTime
@@ -1283,6 +1283,7 @@
 @ stdcall StrChrA(str long)
 @ stdcall StrChrIA(str long)
 @ stdcall StrChrIW(wstr long)
+@ stdcall StrChrNIW(wstr long long)
 @ stdcall StrChrNW(wstr long long)
 @ stdcall StrChrW(wstr long)
 @ stdcall StrCmpCA(str str)

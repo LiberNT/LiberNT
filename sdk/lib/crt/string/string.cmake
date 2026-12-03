@@ -2,7 +2,9 @@
 list(APPEND LIBCNTPR_STRING_SOURCE
     string/secure_nt.c
     string/string_s.c
+    string/_makepath_s.c
     string/_splitpath.c
+    string/_splitpath_s.c
     string/_stricmp_nt.c
     string/_strlwr_nt.c
     string/_strnicmp_nt.c

@@ -52,6 +52,11 @@ jobs:
             profile: profile_spacemit_k1
             build: debug
           - compiler: clang
+            arch: riscv64
+            profile: profile_orangepi_rv2
+            variant: -orangepi-rv2
+            build: release
+          - compiler: clang
             arch: ppc
       fail-fast: false
     runs-on: ubuntu-24.04
@@ -187,6 +192,7 @@ jobs:
         . "$HOME/.local/opt/rosbe/rosbe-env.sh"
         TARGETS=liberntimg
         [ "$LIVE_CD" = "true" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS=liberntiso
+        [ "${{matrix.arch}}" = "i386" ] && [ "$BUILD_TYPE" != "debug" ] && TARGETS="$TARGETS liberntimg"
         ninja -C ${{steps.configure.outputs.outdir}} $TARGETS -k0
 
     - name: Print ccache statistics
@@ -234,9 +240,9 @@ jobs:
         path: ${{steps.configure.outputs.outdir}}/LiberNT-${{steps.images.outputs.tag}}.iso
         archive: false
 
-    # The CI server tests the Debug disk image of every architecture
+    # The CI server tests the Debug disk image of every architecture; the website's browser demo runs the i386 Release one
     - name: Upload LiberNT.img
-      if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug') && env.CCACHE_SEED != 'true' }}
+      if: ${{ (env.LIVE_CD != 'true' || env.BUILD_TYPE == 'debug' || matrix.arch == 'i386') && env.CCACHE_SEED != 'true' }}
       uses: actions/upload-artifact@v7
       with:
         name: LiberNT-img-${{steps.images.outputs.tag}}

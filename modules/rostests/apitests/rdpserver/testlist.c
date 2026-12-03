@@ -7,14 +7,18 @@ extern void func_ClearCodec(void);
 extern void func_ConsoleContention(void);
 extern void func_ConsoleMove(void);
 extern void func_ConsoleReturn(void);
+extern void func_ConsoleTakeover(void);
 extern void func_ControllerMode(void);
 extern void func_ControllerSecret(void);
 extern void func_Experience(void);
 extern void func_FrameMove(void);
 extern void func_GfxBatch(void);
 extern void func_GfxCaps(void);
+extern void func_GfxSolidFill(void);
 extern void func_GfxStartup(void);
 extern void func_OpenH264(void);
+extern void func_LogonScreenSize(void);
+extern void func_NativeNla(void);
 extern void func_OtherUser(void);
 extern void func_PasswordMemory(void);
 extern void func_PipeSquat(void);
@@ -25,6 +29,9 @@ extern void func_EarlyAuthorization(void);
 extern void func_SameUser(void);
 extern void func_SessionStart(void);
 extern void func_SameUserEarly(void);
+extern void func_SessionBusy(void);
+extern void func_SessionBusyNo(void);
+extern void func_SessionBusyYes(void);
 extern void func_SessionControl(void);
 extern void func_ServiceStop(void);
 extern void func_TileKey(void);
@@ -39,14 +46,18 @@ const struct test winetest_testlist[] =
     { "ConsoleContention", func_ConsoleContention },
     { "ConsoleMove", func_ConsoleMove },
     { "ConsoleReturn", func_ConsoleReturn },
+    { "ConsoleTakeover", func_ConsoleTakeover },
     { "ControllerMode", func_ControllerMode },
     { "ControllerSecret", func_ControllerSecret },
     { "Experience", func_Experience },
     { "FrameMove", func_FrameMove },
     { "GfxBatch", func_GfxBatch },
     { "GfxCaps", func_GfxCaps },
+    { "GfxSolidFill", func_GfxSolidFill },
     { "GfxStartup", func_GfxStartup },
     { "OpenH264", func_OpenH264 },
+    { "LogonScreenSize", func_LogonScreenSize },
+    { "NativeNla", func_NativeNla },
     { "OtherUser", func_OtherUser },
     { "PasswordMemory", func_PasswordMemory },
     { "PipeSquat", func_PipeSquat },
@@ -57,6 +68,9 @@ const struct test winetest_testlist[] =
     { "SameUser", func_SameUser },
     { "SessionStart", func_SessionStart },
     { "SameUserEarly", func_SameUserEarly },
+    { "SessionBusy", func_SessionBusy },
+    { "SessionBusyNo", func_SessionBusyNo },
+    { "SessionBusyYes", func_SessionBusyYes },
     { "SessionControl", func_SessionControl },
     { "ServiceStop", func_ServiceStop },
     { "TileKey", func_TileKey },

@@ -27,6 +27,7 @@ list(APPEND SOURCE_CRT_TESTS
     ../crt/_wcslwr.c
     ../crt/_wcsnicmp.c
     ../crt/_wcsupr.c
+    ../crt/_memicmp.c
     ../crt/mbstowcs.c
     ../crt/setjmp.c
     ../crt/sprintf.c
@@ -58,7 +59,10 @@ set(ALPC_SOURCE
     TpAlpc.c)
 
 list(APPEND SOURCE
+    RtlEncodableLength.c
     ThreadLastSystemCall.c
+    LdrSystemDllRelocation.c
+    CurrentDirectoryBlock.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
@@ -82,6 +86,7 @@ list(APPEND SOURCE
     LdrQueryProcessModuleInformation.c
     ResourceFile.c
     Breakpoint.c
+    BusyProcessorInterrupts.c
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
@@ -99,6 +104,8 @@ list(APPEND SOURCE
     NtAllocateVirtualMemory.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
+    NtConvertAuxiliaryCounter.c
+    NtCopyFileChunk.c
     NtCreateFile.c
     NtCreateKey.c
     NtCreateKeyCached.c
@@ -143,6 +150,7 @@ list(APPEND SOURCE
     NtQueryAttributesFile.c
     NtQueryInformationFile.c
     NtQueryDirectoryFile.c
+    InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
     NtQueryInformationToken.c
@@ -203,6 +211,7 @@ list(APPEND SOURCE
     MemoryImageInformation.c
     PartialImageMap.c
     ObjectQuotaLimit.c
+    ObjectAceInheritance.c
     ObjectTypeIndex.c
     ObHandleRace.c
     LinkReparseLimit.c
@@ -228,6 +237,7 @@ list(APPEND SOURCE
     RtlGetLongestNtPathLength.c
     RtlGetNtProductType.c
     RtlGetVersion.c
+    RtlTimeToSecondsSince1980.c
     RtlGetProcessHeaps.c
     RtlHeapApis.c
     RtlGetProductInfo.c
@@ -260,6 +270,7 @@ list(APPEND SOURCE
     RtlQueryRegistryValues.c
     RtlQueryEnvironmentVariable_U.c
     RtlQueryTimeZoneInfo.c
+    RtlSecondsSince1980ToTime.c
     RtlReAllocateHeap.c
     RtlSRWLock.c
     RtlRemovePrivileges.c

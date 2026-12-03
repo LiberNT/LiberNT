@@ -181,7 +181,7 @@ These rules apply to bugs in new code and existing code alike.
 
 - Fix bugs recursively. A bug found while working toward a goal becomes the goal: never step past it to stay on the main task. Fix that exact bug, then return to the parent bug or goal, and treat every bug found beneath it the same way. A `TODO:` or `FIXME:` marker never replaces that fix: markers are for gaps outside the current work, not for bugs met on the way.
 - Start from the code, not from reruns. Read and analyze the code around the failure to find the cause before trying to reproduce it.
-- Catch the bug in a test: write one that reproduces it, make the fix, and confirm the fix in a separate run of that test.
+- Catch the bug in a test: write one that reproduces it, make the fix, and confirm the fix in a separate run of that test. The order is mandatory: the failing test comes first, the fix second. The test must fail on the unfixed LiberNT and pass on Windows 11; if it passes nowhere or everywhere it proves nothing. Before writing a new test, check the existing rostests (apitests, kmtests, driver tests) and winetests for coverage and extend what is there. A fix merge request without its test is incomplete.
 - A bug seen once, such as a race, is real. Do not shut down the harness that caught it: keep the machine stopped in the debugger and find the cause live. The harness always accepts a debugger, gdb through kdgdb on a Linux host or the kernel debugger on a Windows host, to debug it end to end.
 
 ## Verifying new code and fixes
@@ -213,12 +213,12 @@ Apply these rules equally to new code, features and bug fixes.
 
 - No comments in code diffs, except the `TODO:` and `FIXME:` markers below and a single-line comment on a special case whose context another developer or agent could not recover from the code. Leave existing comments where they are instead of moving or re-adding them.
 - Mark a gap worth handling later but outside the current change with a one-line marker at that spot: `/* TODO: <what is missing> */` where a feature, flag, case or contract is left unimplemented, `/* FIXME: <what is wrong> */` where code knowingly behaves wrong or only approximates the contract. Name the gap and, if relevant, the current fallback; nothing else.
-- New files start with this header. `PROJECT` names the component, for example "LiberNT API tests" or "LiberNT Kernel". `LICENSE` names no license: it points at the root `COPYING` file, so the project license can change there without touching any file. A file derived from code under another license keeps that license.
+- New files start with this header. `PROJECT` names the component, for example "LiberNT API tests" or "LiberNT Kernel". `LICENSE` is GPL-2.0-or-later, written as its SPDX identifier and link. A file derived from code under another license keeps that license.
 
 ```c
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     <one line>
  * COPYRIGHT:   Copyright <year> <name> <email>
  */

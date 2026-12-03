@@ -532,3 +532,260 @@ START_TEST(file_dialog)
 
     CoUninitialize();
 }
+
+static HWND g_DialogRenameView;
+static BOOL g_DialogRenameEditing, g_DialogRenameSave;
+
+static BOOL CALLBACK FindLabelEdit(HWND Window, LPARAM Parameter)
+{
+    WCHAR Class[32], Text[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, ARRAYSIZE(Class)) &&
+        !lstrcmpiW(Class, WC_EDITW) && GetWindowTextW(Window, Text, ARRAYSIZE(Text)) &&
+        (!lstrcmpW(Text, L"DialogX") || !lstrcmpW(Text, L"DialogX.txt")))
+    {
+        *(BOOL *)Parameter = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static UINT_PTR CALLBACK DialogRenameHook(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    HWND Dialog = GetParent(Window);
+
+    UNREFERENCED_PARAMETER(lParam);
+    if (Message == WM_INITDIALOG)
+    {
+        SetTimer(Window, 1, DIALOG_TICK, NULL);
+        return 0;
+    }
+    if (Message != WM_TIMER || wParam != 1)
+        return 0;
+
+    if (!g_Dialog.Ticks++)
+        SetWindowTextW(Dialog, g_DialogRenameSave ? L"Save - Right-click DialogX and choose Rename"
+                                                 : L"Open - Right-click DialogX and choose Rename");
+    if (!g_DialogRenameView)
+    {
+        IShellBrowser *Browser = (IShellBrowser *)SendMessageW(Dialog, WM_USER + 7, 0, 0);
+        IShellView *View = NULL;
+        if (Browser && IShellBrowser_QueryActiveShellView(Browser, &View) == S_OK)
+        {
+            IShellView_GetWindow(View, &g_DialogRenameView);
+            IShellView_Release(View);
+        }
+    }
+    if (g_DialogRenameView)
+        EnumChildWindows(g_DialogRenameView, FindLabelEdit, (LPARAM)&g_DialogRenameEditing);
+    if (g_DialogRenameEditing || g_Dialog.Ticks >= 4 * DIALOG_TICKS)
+    {
+        KillTimer(Window, 1);
+        PostMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
+    }
+    return 0;
+}
+
+static BOOL CreateRenameFixture(WCHAR *Directory, WCHAR *Original, const WCHAR *Name)
+{
+    WCHAR Temp[MAX_PATH];
+    HANDLE Handle;
+    DWORD Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+
+    if (!Length || Length >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"rnt", 0, Directory))
+    {
+        skip("Cannot reserve a temporary folder\n");
+        return FALSE;
+    }
+
+    if (!DeleteFileW(Directory) || !CreateDirectoryW(Directory, NULL))
+    {
+        skip("Cannot create the temporary folder\n");
+        return FALSE;
+    }
+
+    if (SUCCEEDED(StringCchPrintfW(Original, MAX_PATH, L"%ls\\%ls", Directory, Name)))
+    {
+        Handle = CreateFileW(Original, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(Handle);
+            return TRUE;
+        }
+    }
+
+    skip("Cannot create the temporary file\n");
+    RemoveDirectoryW(Directory);
+    return FALSE;
+}
+
+static void TestDialogRename(BOOL Save)
+{
+    WCHAR Directory[MAX_PATH], Original[MAX_PATH], File[MAX_PATH] = L"";
+    OPENFILENAMEW Open = {0};
+    HRESULT Hr;
+    BOOL Chosen;
+    DWORD Error;
+
+    if (!winetest_interactive)
+    {
+        skip("Select Rename from the file context menu when running interactively\n");
+        return;
+    }
+    if (!CreateRenameFixture(Directory, Original, L"DialogX.txt"))
+        return;
+
+    Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(Hr), "CoInitializeEx returned %#lx\n", Hr);
+    if (SUCCEEDED(Hr))
+    {
+        ZeroMemory(&g_Dialog, sizeof(g_Dialog));
+        g_DialogRenameEditing = FALSE;
+        g_DialogRenameSave = Save;
+        g_DialogRenameView = NULL;
+        Open.lStructSize = sizeof(Open);
+        Open.lpstrFilter = L"Text files\0*.txt\0";
+        Open.lpstrFile = File;
+        Open.nMaxFile = ARRAYSIZE(File);
+        Open.lpstrInitialDir = Directory;
+        Open.Flags = OFN_EXPLORER | OFN_ENABLEHOOK | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
+        Open.lpfnHook = DialogRenameHook;
+
+        Chosen = Save ? GetSaveFileNameW(&Open) : GetOpenFileNameW(&Open);
+        Error = CommDlgExtendedError();
+        ok(!Chosen && Error == 0, "The dialog returned %d with error %#lx\n", Chosen, Error);
+        ok(g_DialogRenameView != NULL, "The dialog did not show a file view\n");
+        ok(g_DialogRenameEditing, "Context-menu Rename did not open the fixture filename edit\n");
+        CoUninitialize();
+    }
+
+    ok(DeleteFileW(Original), "The original file should still exist after cancelling\n");
+    RemoveDirectoryW(Directory);
+}
+
+START_TEST(file_dialog_rename)
+{
+    TestDialogRename(FALSE);
+}
+
+START_TEST(file_dialog_save_rename)
+{
+    TestDialogRename(TRUE);
+}
+
+static BOOL PressFolderKey(HWND Window, WORD Key, BOOL Control)
+{
+    INPUT Events[4] = {0};
+    UINT Index = Control ? 1 : 0;
+    UINT Count = Control ? 4 : 2;
+
+    if (GetForegroundWindow() != Window)
+        return FALSE;
+
+    if (Control)
+    {
+        Events[0].type = Events[3].type = INPUT_KEYBOARD;
+        Events[0].ki.wVk = Events[3].ki.wVk = VK_CONTROL;
+        Events[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    Events[Index].type = Events[Index + 1].type = INPUT_KEYBOARD;
+    Events[Index].ki.wVk = Events[Index + 1].ki.wVk = Key;
+    Events[Index + 1].ki.dwFlags = KEYEVENTF_KEYUP;
+    if (Key == VK_RIGHT)
+    {
+        Events[Index].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        Events[Index + 1].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    return SendInput(Count, Events, sizeof(Events[0])) == Count;
+}
+
+static BOOL WaitRenameText(HWND Window, const WCHAR *BaseName, const WCHAR *FullName)
+{
+    GUITHREADINFO Info = {sizeof(Info)};
+    DWORD Thread = GetWindowThreadProcessId(Window, NULL);
+    DWORD Start = GetTickCount();
+    DWORD_PTR Length;
+    WCHAR Class[32] = L"", Text[MAX_PATH] = L"";
+
+    do
+    {
+        if (GetGUIThreadInfo(Thread, &Info) && Info.hwndActive == Window &&
+            IsChild(Window, Info.hwndFocus) &&
+            GetClassNameW(Info.hwndFocus, Class, ARRAYSIZE(Class)) && !lstrcmpiW(Class, WC_EDITW) &&
+            SendMessageTimeoutW(Info.hwndFocus, WM_GETTEXT, ARRAYSIZE(Text), (LPARAM)Text,
+                                SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &Length) &&
+            Length && (!lstrcmpW(Text, BaseName) || !lstrcmpW(Text, FullName)))
+            return TRUE;
+        Sleep(50);
+    } while (GetTickCount() - Start < 3000);
+    trace("Explorer %p foreground %p active %p focus %p class %ls edit text %ls\n",
+          Window, GetForegroundWindow(), Info.hwndActive, Info.hwndFocus, Class, Text);
+    return FALSE;
+}
+
+START_TEST(shell_rename_backspace)
+{
+    WCHAR Directory[MAX_PATH], Original[MAX_PATH];
+    HWND Known[64], Window = NULL;
+    WINDOW_SEARCH Search = {0};
+    PIDLIST_ABSOLUTE Folder = NULL, File = NULL;
+    PCUITEMID_CHILD Item;
+    HRESULT Hr;
+    BOOL Ready, Sent;
+
+    if (!CreateRenameFixture(Directory, Original, L"LabelX.txt"))
+        return;
+
+    Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(Hr), "CoInitializeEx returned %#lx\n", Hr);
+    if (FAILED(Hr))
+        goto clean;
+
+    Folder = ILCreateFromPathW(Directory);
+    File = ILCreateFromPathW(Original);
+    ok(Folder && File, "Cannot identify the temporary file and folder\n");
+    if (!Folder || !File)
+        goto release;
+
+    Search.Class = L"CabinetWClass";
+    Search.Collected = Known;
+    Search.CollectedMax = ARRAYSIZE(Known);
+    EnumWindows(SearchWindowProc, (LPARAM)&Search);
+    Search.Collected = NULL;
+    Search.Known = Known;
+    Search.KnownCount = Search.CollectedCount;
+
+    Item = ILFindLastID(File);
+    Hr = SHOpenFolderAndSelectItems(Folder, 1, &Item, 0);
+    ok(SUCCEEDED(Hr), "Opening Explorer with a selected file returned %#lx\n", Hr);
+    if (FAILED(Hr))
+        goto release;
+
+    Window = WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    ok(Window != NULL, "The fixture folder did not open in a new window\n");
+    if (!Window)
+        goto release;
+
+    SetForegroundWindow(Window);
+    Sent = PressFolderKey(Window, 'A', TRUE) && PressFolderKey(Window, VK_F2, FALSE);
+    ok(Sent, "Could not select the file and send F2 to the foreground Explorer window\n");
+    Ready = Sent && WaitRenameText(Window, L"LabelX", L"LabelX.txt");
+    ok(Ready, "The selected file did not show its original filename in the edit\n");
+    if (Ready)
+    {
+        Sent = PressFolderKey(Window, VK_RIGHT, FALSE) && PressFolderKey(Window, VK_BACK, FALSE);
+        ok(Sent && WaitRenameText(Window, L"Label", L"Label.txt"),
+           "Backspace did not remove X from the active filename edit\n");
+        PressFolderKey(Window, VK_ESCAPE, FALSE);
+    }
+
+release:
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    ILFree(File);
+    ILFree(Folder);
+    CoUninitialize();
+clean:
+    ok(DeleteFileW(Original), "The file should still exist after cancelling the edit\n");
+    RemoveDirectoryW(Directory);
+}

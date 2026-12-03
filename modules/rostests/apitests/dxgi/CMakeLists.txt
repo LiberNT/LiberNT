@@ -23,6 +23,7 @@ add_executable(dxgi_apitest
     offer_resources.cpp
     subresource_surface.cpp
     feature_support.cpp
+    share_rules.cpp
     shared_dimensions.cpp
     keyedmutex_kill.cpp
     d3d10_bindings.cpp
@@ -44,6 +45,7 @@ add_executable(dxgi_apitest
     first_adapter.cpp
     adapter_topology.cpp
     swapchain_upload.cpp
+    tearing_present.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

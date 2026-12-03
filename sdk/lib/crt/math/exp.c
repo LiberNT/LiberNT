@@ -73,7 +73,7 @@ double exp(double x)    /* default IEEE double exp */
             uint32_t lx;
             GET_LOW_WORD(lx, x);
             if (((hx & 0xfffff) | lx) != 0)
-                return x + x;               /* NaN */
+                return x + x;
             else
                 return (xsb == 0) ? x : 0.0;/* exp(+-inf)={inf,0} */
         }

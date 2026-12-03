@@ -21,6 +21,24 @@ START_TEST(nextafter)
         { 0.0, -0.0, -0.0, 0.0f, -0.0f, -0.0f },
         { -0.0, 0.0, 0.0, -0.0f, 0.0f, 0.0f },
     };
+    static const struct
+    {
+        float From;
+        double Toward;
+        float Expected;
+    } NextTowardCases[] =
+    {
+        { 1.0f, 0x1.0000000000001p0, 0x1.000002p0f },
+        { 1.0f, 0x1.fffffffffffffp-1, 0x1.fffffep-1f },
+        { -1.0f, -0x1.0000000000001p0, -0x1.000002p0f },
+        { -1.0f, -0x1.fffffffffffffp-1, -0x1.fffffep-1f },
+        { 0.0f, -0x1p-1074, -0x1p-149f },
+        { -0.0f, 0x1p-1074, 0x1p-149f },
+        { 0.0f, -0.0, -0.0f },
+        { -0.0f, 0.0, 0.0f },
+        { 0x1.000002p0f, 0x1.000002p0, 0x1.000002p0f },
+        { -0x1.000002p0f, -0x1.000002p0, -0x1.000002p0f },
+    };
     unsigned int Index;
 
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
@@ -34,5 +52,14 @@ START_TEST(nextafter)
         ok(ResultF == Cases[Index].ExpectedF && (!signbit(ResultF) == !signbit(Cases[Index].ExpectedF)),
            "nextafterf case %u returned %.9g, expected %.9g with the same sign\n",
            Index, ResultF, Cases[Index].ExpectedF);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(NextTowardCases); Index++)
+    {
+        float Result = nexttowardf(NextTowardCases[Index].From, NextTowardCases[Index].Toward);
+        float Expected = NextTowardCases[Index].Expected;
+        ok(Result == Expected && (!signbit(Result) == !signbit(Expected)),
+           "nexttowardf case %u returned %.9g, expected %.9g with the same sign\n",
+           Index, Result, Expected);
     }
 }

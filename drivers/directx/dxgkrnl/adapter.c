@@ -110,6 +110,13 @@ NTAPI
 InbvGetGopFrameBufferInfo(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER FrameBufferInfo);
 
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address);
+
 NTSTATUS
 NTAPI
 InbvSetVirtualFrameBuffer(
@@ -12935,7 +12942,16 @@ DxgkpIsPostDisplayDevice(
     ULONG BytesPerPixel;
     ULONG ResultLength;
     GUID BusType;
+    BOOLEAN HasBusType;
     BOOLEAN AcpiEnumerated;
+    BOOLEAN FirmwareKnown;
+    BOOLEAN AdapterKnown = FALSE;
+    ULONG FirmwareSegment = 0;
+    ULONG FirmwareBus = 0;
+    ULONG FirmwareAddress = 0;
+    ULONG AdapterBus = 0;
+    ULONG AdapterAddress = 0;
+    DXGK_POST_LOCATION Location;
 
     PAGED_CODE();
 
@@ -12947,15 +12963,49 @@ DxgkpIsPostDisplayDevice(
     }
 
     BytesPerPixel = (Fb.PixelFormat < 8) ? 4 : (Fb.PixelFormat + 7) / 8;
-    AcpiEnumerated = Adapter->PhysicalDeviceObject != NULL &&
-                     NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
-                                                    DevicePropertyBusTypeGuid,
-                                                    sizeof(BusType),
-                                                    &BusType,
-                                                    &ResultLength)) &&
+    HasBusType = Adapter->PhysicalDeviceObject != NULL &&
+                 NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
+                                                DevicePropertyBusTypeGuid,
+                                                sizeof(BusType),
+                                                &BusType,
+                                                &ResultLength));
+    AcpiEnumerated = HasBusType &&
                      (IsEqualGUID(&BusType, &GUID_BUS_TYPE_ACPI) ||
                       /* Device-tree platform devices are enumerated by the HAL the way ACPI ones are on Windows. */
                       IsEqualGUID(&BusType, &GUID_BUS_TYPE_INTERNAL));
+    FirmwareKnown = InbvGetGopPciLocation(&FirmwareSegment, &FirmwareBus, &FirmwareAddress);
+    if (FirmwareKnown && HasBusType && IsEqualGUID(&BusType, &GUID_BUS_TYPE_PCI))
+    {
+        AdapterKnown = NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
+                                                      DevicePropertyBusNumber,
+                                                      sizeof(AdapterBus),
+                                                      &AdapterBus,
+                                                      &ResultLength)) &&
+                       NT_SUCCESS(IoGetDeviceProperty(Adapter->PhysicalDeviceObject,
+                                                      DevicePropertyAddress,
+                                                      sizeof(AdapterAddress),
+                                                      &AdapterAddress,
+                                                      &ResultLength));
+    }
+    Location = DxgkAdapterPostLocation(FirmwareKnown,
+                                       FirmwareSegment,
+                                       FirmwareBus,
+                                       FirmwareAddress,
+                                       AdapterKnown,
+                                       AdapterBus,
+                                       AdapterAddress);
+    DXGKRNL_INFO("DxgkpIsPostDisplayDevice: adapter %p firmware %lu:%02lx:%02lx.%lx (%d) adapter %02lx:%02lx.%lx (%d) location %d\n",
+                  Adapter,
+                  FirmwareSegment,
+                  FirmwareBus,
+                  FirmwareAddress >> 16,
+                  FirmwareAddress & 0xFFFF,
+                  FirmwareKnown,
+                  AdapterBus,
+                  AdapterAddress >> 16,
+                  AdapterAddress & 0xFFFF,
+                  AdapterKnown,
+                  Location);
     if (AcpiEnumerated)
     {
         RTL_QUERY_REGISTRY_TABLE QueryTable[2];
@@ -12975,7 +13025,8 @@ DxgkpIsPostDisplayDevice(
     return DxgkAdapterIsPostDevice(Adapter->TranslatedResources,
                                    Fb.FrameBufferBase,
                                    (ULONGLONG)Fb.PixelsPerScanLine * BytesPerPixel * Fb.VerticalResolution,
-                                   AcpiEnumerated);
+                                   AcpiEnumerated,
+                                   Location);
 }
 
 /*

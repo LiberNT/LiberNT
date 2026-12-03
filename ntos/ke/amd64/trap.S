@@ -929,6 +929,8 @@ PUBLIC KiIpiInterrupt
 
     EnterTrap (TF_SAVE_ALL OR TF_IRQL)
 
+    inc dword ptr gs:[PcInterruptCount]
+
     /* Service the hardware IPI */
     call KiIpiInterruptHandler
 

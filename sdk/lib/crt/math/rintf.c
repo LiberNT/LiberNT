@@ -16,6 +16,8 @@ float __cdecl rintf(float x)
     int s = u.i>>31;
     float_t y;
 
+    if (e == 0xff && (u.i << 9))
+        return x + x;
     if (e >= 0x7f+23)
         return x;
     if (s)

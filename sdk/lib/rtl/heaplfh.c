@@ -107,6 +107,22 @@ RtlpLfhBucketOfSize(SIZE_T Size)
     return (ULONG)(RtlpLfhSlotSize(Size) >> HEAP_ENTRY_SHIFT);
 }
 
+static
+SIZE_T
+RtlpLfhExtraSize(ULONG Flags)
+{
+    return (Flags & HEAP_SETTABLE_USER_VALUE) ? sizeof(HEAP_ENTRY_EXTRA) : 0;
+}
+
+static
+ULONG
+RtlpLfhBucketOfRequest(SIZE_T Size, ULONG Flags)
+{
+    if (Size > HEAP_LFH_MAX_BLOCK)
+        return 0;
+    return RtlpLfhBucketOfSize(Size + RtlpLfhExtraSize(Flags));
+}
+
 ULONG RtlpDisableHeapLookaside = 0;
 
 static
@@ -115,7 +131,7 @@ RtlpLfhFlagsEligible(PHEAP Heap, ULONG Flags)
 {
     if (!Heap->FrontEndHeapUsageData || RtlpDisableHeapLookaside)
         return FALSE;
-    if (Flags & (HEAP_NO_SERIALIZE | HEAP_EXTRA_FLAGS_MASK))
+    if (Flags & (HEAP_NO_SERIALIZE | (HEAP_EXTRA_FLAGS_MASK & ~HEAP_SETTABLE_USER_VALUE)))
         return FALSE;
     if (Heap->PseudoTagEntries)
         return FALSE;
@@ -154,6 +170,15 @@ PHEAP_ENTRY
 RtlpLfhSlotEntry(PRTLP_LFH_USER_BLOCK Block, ULONG Index)
 {
     return (PHEAP_ENTRY)(Block->FirstSlot + (SIZE_T)Index * Block->SlotSize);
+}
+
+static
+PHEAP_ENTRY_EXTRA
+RtlpLfhSlotExtra(PRTLP_LFH_USER_BLOCK Block, PHEAP_ENTRY Entry)
+{
+    ASSERT(Block->SlotSize >= sizeof(HEAP_ENTRY) + sizeof(HEAP_ENTRY_EXTRA));
+    ASSERT(((PUCHAR)Entry - Block->FirstSlot) % Block->SlotSize == 0);
+    return (PHEAP_ENTRY_EXTRA)((PUCHAR)Entry + Block->SlotSize - sizeof(HEAP_ENTRY_EXTRA));
 }
 
 static
@@ -450,7 +475,7 @@ RtlpLfhNoteBackendAllocate(PHEAP Heap, ULONG Flags, SIZE_T Size)
     if (!RtlpLfhFlagsEligible(Heap, Flags))
         return;
 
-    Bucket = RtlpLfhBucketOfSize(Size);
+    Bucket = RtlpLfhBucketOfRequest(Size, Flags);
     if (!Bucket || RtlpLfhBucketEnabled(Heap, Bucket))
         return;
 
@@ -470,11 +495,11 @@ RtlpLfhNoteBackendFree(PHEAP Heap, PHEAP_ENTRY HeapEntry)
 
     if (!Heap->FrontEndHeapUsageData)
         return;
-    if (HeapEntry->Flags & (HEAP_ENTRY_EXTRA_PRESENT | HEAP_ENTRY_VIRTUAL_ALLOC))
+    if (HeapEntry->Flags & HEAP_ENTRY_VIRTUAL_ALLOC)
         return;
 
     Size = ((SIZE_T)HeapEntry->Size << HEAP_ENTRY_SHIFT) - HeapEntry->UnusedBytes;
-    Bucket = RtlpLfhBucketOfSize(Size);
+    Bucket = RtlpLfhBucketOfRequest(Size, (HeapEntry->Flags & HEAP_ENTRY_EXTRA_PRESENT) ? HEAP_SETTABLE_USER_VALUE : 0);
     if (!Bucket || RtlpLfhBucketEnabled(Heap, Bucket))
         return;
 
@@ -547,7 +572,12 @@ RtlpLfhPopSlot(PRTLP_LFH_USER_BLOCK Block, SIZE_T Size, ULONG Flags, PULONG Coll
         return NULL;
 
     Entry = RtlpLfhSlotEntry(Block, RtlpLfhClaimSlot(Block, Cursor, Free, Collisions));
-    Entry->Flags = HEAP_ENTRY_BUSY | (UCHAR)((Flags & HEAP_SETTABLE_USER_FLAGS) >> 4);
+    ASSERT(RtlpLfhUsableSize(Block) >= Size + RtlpLfhExtraSize(Flags));
+    ASSERT(RtlpLfhUsableSize(Block) - Size <= MAXUCHAR);
+    if (Flags & HEAP_SETTABLE_USER_VALUE)
+        RtlZeroMemory(RtlpLfhSlotExtra(Block, Entry), sizeof(HEAP_ENTRY_EXTRA));
+    Entry->Flags = HEAP_ENTRY_BUSY | (UCHAR)((Flags & HEAP_SETTABLE_USER_FLAGS) >> 4) |
+                   ((Flags & HEAP_SETTABLE_USER_VALUE) ? HEAP_ENTRY_EXTRA_PRESENT : 0);
     Entry->SmallTagIndex = 0;
     Entry->UnusedBytes = (UCHAR)(RtlpLfhUsableSize(Block) - Size);
     return Entry + 1;
@@ -682,7 +712,7 @@ RtlpLfhAllocate(PHEAP Heap, ULONG Flags, SIZE_T Size)
     if (!RtlpLfhFlagsEligible(Heap, Flags))
         return NULL;
 
-    Bucket = RtlpLfhBucketOfSize(Size);
+    Bucket = RtlpLfhBucketOfRequest(Size, Flags);
     if (!Bucket)
         return NULL;
 
@@ -704,7 +734,8 @@ RtlpLfhAllocate(PHEAP Heap, ULONG Flags, SIZE_T Size)
     if (!Lfh)
         return NULL;
 
-    SlotSize = RtlpLfhSlotSize(Size);
+    SlotSize = RtlpLfhSlotSize(Size + RtlpLfhExtraSize(Flags));
+    ASSERT(SlotSize == ((SIZE_T)Bucket << HEAP_ENTRY_SHIFT));
     BucketData = &Lfh->Buckets[Bucket];
     Slot = RtlpLfhActiveSlot(BucketData);
 
@@ -755,6 +786,17 @@ PHEAP
 RtlpLfhOwner(PVOID Ptr)
 {
     return RtlpLfhLookup(Ptr, NULL);
+}
+
+PHEAP_ENTRY_EXTRA
+RtlpLfhExtraOfEntry(PHEAP_ENTRY Entry)
+{
+    RTLP_LFH_SLOT Slot;
+
+    ASSERT(Entry->Flags & HEAP_ENTRY_EXTRA_PRESENT);
+    if (!RtlpLfhLookup(Entry + 1, &Slot))
+        return NULL;
+    return RtlpLfhSlotExtra(Slot.Block, Entry);
 }
 
 BOOLEAN
@@ -818,6 +860,7 @@ PVOID
 RtlpLfhReAllocate(PHEAP Heap, ULONG Flags, PVOID Ptr, SIZE_T Size)
 {
     EXCEPTION_RECORD ExceptionRecord;
+    PHEAP_ENTRY Entry = (PHEAP_ENTRY)Ptr - 1, NewEntry;
     RTLP_LFH_SLOT Slot;
     SIZE_T OldSize;
     PVOID NewPtr;
@@ -844,9 +887,19 @@ RtlpLfhReAllocate(PHEAP Heap, ULONG Flags, PVOID Ptr, SIZE_T Size)
         return NULL;
     }
 
+    if (Entry->Flags & HEAP_ENTRY_EXTRA_PRESENT)
+    {
+        Flags &= ~HEAP_SETTABLE_USER_FLAGS;
+        Flags |= HEAP_SETTABLE_USER_VALUE | ((Entry->Flags & HEAP_ENTRY_SETTABLE_FLAGS) << 4);
+    }
+
     NewPtr = RtlAllocateHeap(Heap, Flags & ~(HEAP_ZERO_MEMORY | HEAP_REALLOC_IN_PLACE_ONLY), Size);
     if (!NewPtr)
         return NULL;
+
+    NewEntry = (PHEAP_ENTRY)NewPtr - 1;
+    if ((Entry->Flags & HEAP_ENTRY_EXTRA_PRESENT) && (NewEntry->Flags & HEAP_ENTRY_EXTRA_PRESENT))
+        RtlpGetExtraStuffPointer(NewEntry)->Settable = RtlpGetExtraStuffPointer(Entry)->Settable;
 
     RtlCopyMemory(NewPtr, Ptr, min(OldSize, Size));
     if ((Flags & HEAP_ZERO_MEMORY) && Size > OldSize)

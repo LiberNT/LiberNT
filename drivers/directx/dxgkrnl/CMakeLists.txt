@@ -47,6 +47,7 @@ list(APPEND SOURCE
     ntgdi_exports.c
     outputdupl.c
     swapchain.c
+    compsurf.c
     sync.c
     keyedmutex.c
     overlay.c

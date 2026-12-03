@@ -65,12 +65,11 @@ START_TEST(KnownDlls)
     static const PCWSTR Listed[] =
     {
         L"kernel32.dll", L"user32.dll", L"imagehlp.dll", L"setupapi.dll", L"shell32.dll", L"comdlg32.dll",
-        L"crypt32.dll", L"wintrust.dll",
     };
     static const PCWSTR NotListed[] =
     {
-        L"dbghelp.dll", L"version.dll", L"cabinet.dll", L"cfgmgr32.dll", L"comctl32.dll", L"bcrypt.dll",
-        L"ncrypt.dll", L"windows.storage.dll", L"winspool.drv",
+        L"dbghelp.dll", L"version.dll", L"cabinet.dll", L"cfgmgr32.dll", L"bcrypt.dll",
+        L"ncrypt.dll", L"windows.storage.dll", L"winspool.drv", L"crypt32.dll", L"wintrust.dll",
     };
     WCHAR Directory[MAX_PATH];
     NTSTATUS Status;

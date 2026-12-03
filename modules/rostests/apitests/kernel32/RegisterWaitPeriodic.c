@@ -8,16 +8,18 @@
 #include "precomp.h"
 
 #define TIMEOUT_PERIOD_MS 32
-#define SIGNAL_PERIOD_MS 320
+#define SIGNAL_PERIOD_MS 1000
 #define SIGNAL_AFTER_MS 160
-#define SIGNAL_CHECK_AFTER_MS 240
 #define ZERO_TIMEOUT_WINDOW_MS 64
-#define TIME_CHANGE_PERIOD_MS 240
+#define TIME_CHANGE_PERIOD_MS 1000
+#define TEST_WAIT_MS 120000
+#define MS_TO_100NS(Ms) ((ULONGLONG)(Ms) * 10000)
 
 typedef struct _PERIODIC_WAIT_CONTEXT
 {
     volatile LONG Timeouts;
     volatile LONG Signals;
+    volatile ULONGLONG FirstTimeout;
     HANDLE TimeoutSemaphore;
     HANDLE SignalSemaphore;
 } PERIODIC_WAIT_CONTEXT, *PPERIODIC_WAIT_CONTEXT;
@@ -29,9 +31,13 @@ PeriodicWaitCallback(
 {
     PPERIODIC_WAIT_CONTEXT Context = Parameter;
 
+    ULONGLONG Now;
+
+    QueryUnbiasedInterruptTime(&Now);
     if (TimedOut)
     {
-        InterlockedIncrement(&Context->Timeouts);
+        if (InterlockedIncrement(&Context->Timeouts) == 1)
+            Context->FirstTimeout = Now;
         ReleaseSemaphore(Context->TimeoutSemaphore, 1, NULL);
     }
     else
@@ -64,6 +70,16 @@ StartPeriodicWait(
     return *Wait != NULL;
 }
 
+static ULONGLONG
+ClockTick(VOID)
+{
+    DWORD Adjustment, Increment;
+    BOOL Disabled;
+
+    ok(GetSystemTimeAdjustment(&Adjustment, &Increment, &Disabled), "GetSystemTimeAdjustment failed, error %lu\n", GetLastError());
+    return Increment;
+}
+
 static VOID
 StopPeriodicWait(
     _In_ HANDLE Wait,
@@ -89,12 +105,12 @@ TestTimeoutRestartsTimer(
 
     if (StartPeriodicWait(&Wait, &Event, &Context, TIMEOUT_PERIOD_MS, Flags))
     {
-        ok(WaitForSingleObject(Context.TimeoutSemaphore, 5000) == WAIT_OBJECT_0,
+        ok(WaitForSingleObject(Context.TimeoutSemaphore, TEST_WAIT_MS) == WAIT_OBJECT_0,
            "Flags 0x%lx: the first timeout callback did not run\n", Flags);
-        ok(WaitForSingleObject(Context.TimeoutSemaphore, 5000) == WAIT_OBJECT_0,
+        ok(WaitForSingleObject(Context.TimeoutSemaphore, TEST_WAIT_MS) == WAIT_OBJECT_0,
            "Flags 0x%lx: the timer did not restart after the first timeout\n", Flags);
         SetEvent(Event);
-        ok(WaitForSingleObject(Context.SignalSemaphore, 5000) == WAIT_OBJECT_0,
+        ok(WaitForSingleObject(Context.SignalSemaphore, TEST_WAIT_MS) == WAIT_OBJECT_0,
            "Flags 0x%lx: the object was no longer waited on after a timeout\n", Flags);
     }
     StopPeriodicWait(Wait, Event, &Context);
@@ -106,16 +122,29 @@ TestSignalRestartsTimer(
 {
     PERIODIC_WAIT_CONTEXT Context;
     HANDLE Wait, Event;
+    ULONGLONG Registered, Signaled, Delivered, Tick = ClockTick();
 
+    QueryUnbiasedInterruptTime(&Registered);
     if (StartPeriodicWait(&Wait, &Event, &Context, SIGNAL_PERIOD_MS, Flags))
     {
         Sleep(SIGNAL_AFTER_MS);
+        QueryUnbiasedInterruptTime(&Signaled);
         SetEvent(Event);
-        ok(WaitForSingleObject(Context.SignalSemaphore, 5000) == WAIT_OBJECT_0,
+        ok(WaitForSingleObject(Context.SignalSemaphore, TEST_WAIT_MS) == WAIT_OBJECT_0,
            "Flags 0x%lx: the signal callback did not run\n", Flags);
-        Sleep(SIGNAL_CHECK_AFTER_MS);
-        ok(Context.Timeouts == 0,
-           "Flags 0x%lx: the timeout ran %ld times after the signal restarted the timer\n", Flags, Context.Timeouts);
+        QueryUnbiasedInterruptTime(&Delivered);
+        if (Delivered + Tick < Registered + MS_TO_100NS(SIGNAL_PERIOD_MS))
+        {
+            ok(WaitForSingleObject(Context.TimeoutSemaphore, TEST_WAIT_MS) == WAIT_OBJECT_0,
+               "Flags 0x%lx: the timeout did not run after the signal\n", Flags);
+            ok(Context.FirstTimeout + Tick >= Signaled + MS_TO_100NS(SIGNAL_PERIOD_MS),
+               "Flags 0x%lx: the first timeout ran %I64u ms after the signal, before the restarted %u ms period\n",
+               Flags, (Context.FirstTimeout - Signaled) / 10000, SIGNAL_PERIOD_MS);
+        }
+        else
+        {
+            skip("The signal took %I64u ms to arrive, longer than the period\n", (Delivered - Registered) / 10000);
+        }
         ok(Context.Signals == 1, "Flags 0x%lx: expected 1 signal callback, got %ld\n", Flags, Context.Signals);
     }
     StopPeriodicWait(Wait, Event, &Context);
@@ -183,6 +212,7 @@ TestSystemTimeChange(
     static const LONGLONG Hour = 36000000000LL;
     PERIODIC_WAIT_CONTEXT Context, OtherContext;
     HANDLE Wait, Event, OtherWait, OtherEvent;
+    ULONGLONG Registered, Tick = ClockTick();
 
     if (!EnableSystemTimePrivilege())
     {
@@ -190,6 +220,7 @@ TestSystemTimeChange(
         return;
     }
 
+    QueryUnbiasedInterruptTime(&Registered);
     if (StartPeriodicWait(&Wait, &Event, &Context, TIME_CHANGE_PERIOD_MS, Flags))
     {
         Sleep(32);
@@ -199,11 +230,12 @@ TestSystemTimeChange(
             if (StartPeriodicWait(&OtherWait, &OtherEvent, &OtherContext, INFINITE, WT_EXECUTEDEFAULT))
                 Sleep(64);
             StopPeriodicWait(OtherWait, OtherEvent, &OtherContext);
-            ok(Context.Timeouts == 0,
-               "Flags 0x%lx: the timeout ran %ld times after the system time moved forward\n", Flags, Context.Timeouts);
             ok(ShiftSystemTime(-Hour), "Restoring the system time failed, error %lu\n", GetLastError());
-            ok(WaitForSingleObject(Context.TimeoutSemaphore, 5000) == WAIT_OBJECT_0,
+            ok(WaitForSingleObject(Context.TimeoutSemaphore, TEST_WAIT_MS) == WAIT_OBJECT_0,
                "Flags 0x%lx: the timeout did not run\n", Flags);
+            ok(Context.FirstTimeout + Tick >= Registered + MS_TO_100NS(TIME_CHANGE_PERIOD_MS),
+               "Flags 0x%lx: the timeout ran %I64u ms after its registration, before its %u ms period, when the system time moved forward\n",
+               Flags, (Context.FirstTimeout - Registered) / 10000, TIME_CHANGE_PERIOD_MS);
         }
         else
         {

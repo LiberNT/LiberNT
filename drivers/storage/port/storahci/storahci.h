@@ -118,6 +118,8 @@
 #define AHCI_COMMAND_LIST_SIZE 1024
 
 /* ATA commands */
+#define ATA_CMD_VERIFY 0x40
+#define ATA_CMD_VERIFY_EXT 0x42
 #define ATA_CMD_READ_DMA 0xC8
 #define ATA_CMD_WRITE_DMA 0xCA
 #define ATA_CMD_READ_DMA_EXT 0x25

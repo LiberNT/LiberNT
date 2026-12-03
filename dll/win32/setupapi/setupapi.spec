@@ -27,10 +27,10 @@
 @ stdcall CM_Delete_Class_Key_Ex(ptr long ptr) cfgmgr32.CM_Delete_Class_Key_Ex
 @ stdcall CM_Delete_DevNode_Key(long long long) cfgmgr32.CM_Delete_DevNode_Key
 @ stdcall CM_Delete_DevNode_Key_Ex(long long long ptr) cfgmgr32.CM_Delete_DevNode_Key_Ex
-@ stub -version=0x600+ CM_Delete_Device_Interface_KeyA
-@ stub -version=0x600+ CM_Delete_Device_Interface_KeyW
-@ stub -version=0x600+ CM_Delete_Device_Interface_Key_ExA
-@ stub -version=0x600+ CM_Delete_Device_Interface_Key_ExW
+@ stdcall -version=0x600+ CM_Delete_Device_Interface_KeyA(str long) cfgmgr32.CM_Delete_Device_Interface_KeyA
+@ stdcall -version=0x600+ CM_Delete_Device_Interface_KeyW(wstr long) cfgmgr32.CM_Delete_Device_Interface_KeyW
+@ stdcall -version=0x600+ CM_Delete_Device_Interface_Key_ExA(str long ptr) cfgmgr32.CM_Delete_Device_Interface_Key_ExA
+@ stdcall -version=0x600+ CM_Delete_Device_Interface_Key_ExW(wstr long ptr) cfgmgr32.CM_Delete_Device_Interface_Key_ExW
 @ stub -version=0x600+ CM_Delete_PowerScheme
 @ stdcall CM_Delete_Range(int64 int64 ptr long) cfgmgr32.CM_Delete_Range
 @ stdcall CM_Detect_Resource_Conflict(long long ptr long ptr long) cfgmgr32.CM_Detect_Resource_Conflict
@@ -165,10 +165,10 @@
 @ stdcall CM_Open_Class_Key_ExW(ptr wstr long long ptr long ptr) cfgmgr32.CM_Open_Class_Key_ExW
 @ stdcall CM_Open_DevNode_Key(ptr long long long ptr long) cfgmgr32.CM_Open_DevNode_Key
 @ stdcall CM_Open_DevNode_Key_Ex(ptr long long long ptr long ptr) cfgmgr32.CM_Open_DevNode_Key_Ex
-@ stub -version=0x600+ CM_Open_Device_Interface_KeyA
-@ stub -version=0x600+ CM_Open_Device_Interface_KeyW
-@ stub -version=0x600+ CM_Open_Device_Interface_Key_ExA
-@ stub -version=0x600+ CM_Open_Device_Interface_Key_ExW
+@ stdcall -version=0x600+ CM_Open_Device_Interface_KeyA(str long long ptr long) cfgmgr32.CM_Open_Device_Interface_KeyA
+@ stdcall -version=0x600+ CM_Open_Device_Interface_KeyW(wstr long long ptr long) cfgmgr32.CM_Open_Device_Interface_KeyW
+@ stdcall -version=0x600+ CM_Open_Device_Interface_Key_ExA(str long long ptr long ptr) cfgmgr32.CM_Open_Device_Interface_Key_ExA
+@ stdcall -version=0x600+ CM_Open_Device_Interface_Key_ExW(wstr long long ptr long ptr) cfgmgr32.CM_Open_Device_Interface_Key_ExW
 @ stdcall CM_Query_And_Remove_SubTreeA(long ptr str long long) cfgmgr32.CM_Query_And_Remove_SubTreeA
 @ stdcall CM_Query_And_Remove_SubTreeW(long ptr wstr long long) cfgmgr32.CM_Query_And_Remove_SubTreeW
 @ stdcall CM_Query_And_Remove_SubTree_ExA(long ptr str long long ptr) cfgmgr32.CM_Query_And_Remove_SubTree_ExA
@@ -290,7 +290,7 @@
 @ stdcall SetupDiBuildClassInfoListExW(long ptr long ptr wstr ptr)
 @ stdcall SetupDiBuildDriverInfoList(long ptr long)
 @ stdcall SetupDiCallClassInstaller(long ptr ptr)
-@ stub SetupDiCancelDriverInfoSearch
+@ stdcall SetupDiCancelDriverInfoSearch(ptr)
 @ stdcall SetupDiChangeState(ptr ptr)
 @ stdcall SetupDiClassGuidsFromNameA(str ptr long ptr)
 @ stdcall SetupDiClassGuidsFromNameExA(str ptr long ptr str ptr)
@@ -346,10 +346,10 @@
 @ stdcall SetupDiGetClassImageListExW(ptr wstr ptr)
 @ stdcall SetupDiGetClassInstallParamsA(ptr ptr ptr long ptr)
 @ stdcall SetupDiGetClassInstallParamsW(ptr ptr ptr long ptr)
-@ stub -version=0x600+ SetupDiGetClassPropertyExW
-@ stub -version=0x600+ SetupDiGetClassPropertyKeys
-@ stub -version=0x600+ SetupDiGetClassPropertyKeysExW
-@ stub -version=0x600+ SetupDiGetClassPropertyW
+@ stdcall -version=0x600+ SetupDiGetClassPropertyExW(ptr ptr ptr ptr long ptr long wstr ptr)
+@ stdcall -version=0x600+ SetupDiGetClassPropertyKeys(ptr ptr long ptr long)
+@ stdcall -version=0x600+ SetupDiGetClassPropertyKeysExW(ptr ptr long ptr long wstr ptr)
+@ stdcall -version=0x600+ SetupDiGetClassPropertyW(ptr ptr ptr ptr long ptr long)
 @ stdcall SetupDiGetClassRegistryPropertyA(ptr long ptr ptr long ptr str ptr)
 @ stdcall SetupDiGetClassRegistryPropertyW(ptr long ptr ptr long ptr wstr ptr)
 @ stdcall SetupDiGetCustomDevicePropertyA(ptr ptr str long ptr ptr long ptr)
@@ -372,7 +372,7 @@
 @ stdcall SetupDiGetDeviceRegistryPropertyW(long ptr long ptr ptr long ptr)
 @ stdcall SetupDiGetDriverInfoDetailA(ptr ptr ptr ptr long ptr)
 @ stdcall SetupDiGetDriverInfoDetailW(ptr ptr ptr ptr long ptr)
-@ stub SetupDiGetDriverInstallParamsA
+@ stdcall SetupDiGetDriverInstallParamsA(ptr ptr ptr ptr)
 @ stdcall SetupDiGetDriverInstallParamsW(ptr ptr ptr ptr)
 @ stub SetupDiGetHwProfileFriendlyNameA
 @ stub SetupDiGetHwProfileFriendlyNameExA
@@ -421,8 +421,8 @@
 @ stub SetupDiSelectOEMDrv
 @ stdcall SetupDiSetClassInstallParamsA(ptr ptr ptr long)
 @ stdcall SetupDiSetClassInstallParamsW(ptr ptr ptr long)
-@ stub -version=0x600+ SetupDiSetClassPropertyExW
-@ stub -version=0x600+ SetupDiSetClassPropertyW
+@ stdcall -version=0x600+ SetupDiSetClassPropertyExW(ptr ptr long ptr long long wstr ptr)
+@ stdcall -version=0x600+ SetupDiSetClassPropertyW(ptr ptr long ptr long long)
 @ stdcall SetupDiSetClassRegistryPropertyA(ptr long ptr long str ptr)
 @ stdcall SetupDiSetClassRegistryPropertyW(ptr long ptr long wstr ptr)
 @ stdcall SetupDiSetDeviceInstallParamsA(ptr ptr ptr)
@@ -461,14 +461,14 @@
 @ stdcall SetupGetFileCompressionInfoW(wstr ptr ptr ptr ptr)
 @ stdcall SetupGetFileQueueCount(long long ptr)
 @ stdcall SetupGetFileQueueFlags(long ptr)
-@ stub -version=0x600+ SetupGetInfDriverStoreLocationA
+@ stdcall -version=0x600+ SetupGetInfDriverStoreLocationA(str ptr str ptr long ptr)
 @ stdcall SetupGetInfDriverStoreLocationW(wstr ptr wstr ptr long ptr)
 @ stdcall SetupGetInfFileListA(str long str long ptr)
 @ stdcall SetupGetInfFileListW(wstr long wstr long ptr)
 @ stdcall SetupGetInfInformationA(ptr long ptr long ptr)
 @ stdcall SetupGetInfInformationW(ptr long ptr long ptr)
-@ stub -version=0x600+ SetupGetInfPublishedNameA
-@ stub -version=0x600+ SetupGetInfPublishedNameW
+@ stdcall -version=0x600+ SetupGetInfPublishedNameA(str ptr long ptr)
+@ stdcall -version=0x600+ SetupGetInfPublishedNameW(wstr ptr long ptr)
 @ stub SetupGetInfSections
 @ stdcall SetupGetIntField(ptr long ptr)
 @ stdcall SetupGetLineByIndexA(long str long ptr)
@@ -490,7 +490,7 @@
 @ stdcall SetupGetStringFieldW(ptr long ptr long ptr)
 @ stdcall SetupGetTargetPathA(ptr ptr str ptr long ptr)
 @ stdcall SetupGetTargetPathW(ptr ptr wstr ptr long ptr)
-@ stub -version=0x600+ SetupGetThreadLogToken
+@ stdcall -version=0x600+ SetupGetThreadLogToken()
 @ stdcall SetupInitDefaultQueueCallback(long)
 @ stdcall SetupInitDefaultQueueCallbackEx(long long long long ptr)
 @ stdcall SetupInitializeFileLogA(str long)
@@ -584,7 +584,7 @@
 @ stub SetupSetPlatformPathOverrideW
 @ stdcall SetupSetSourceListA(long ptr long)
 @ stdcall SetupSetSourceListW(long ptr long)
-@ stub -version=0x600+ SetupSetThreadLogToken
+@ stdcall -version=0x600+ SetupSetThreadLogToken(int64)
 @ stdcall SetupTermDefaultQueueCallback(ptr)
 @ stdcall SetupTerminateFileLog(long)
 @ stub SetupUninstallNewlyCopiedInfs
@@ -592,9 +592,9 @@
 @ stdcall SetupUninstallOEMInfW(wstr long ptr)
 @ stdcall SetupVerifyInfFileA(str ptr ptr)
 @ stdcall SetupVerifyInfFileW(wstr ptr ptr)
-@ stub -version=0x600+ SetupWriteTextLog
-@ stub -version=0x600+ SetupWriteTextLogError
-@ stub -version=0x600+ SetupWriteTextLogInfLine
+@ varargs -version=0x600+ SetupWriteTextLog(int64 long long str)
+@ varargs -version=0x600+ SetupWriteTextLogError(int64 long long long str)
+@ stdcall -version=0x600+ SetupWriteTextLogInfLine(int64 long ptr ptr)
 @ stdcall UnicodeToMultiByte(wstr long) pSetupUnicodeToMultiByte
 @ stub -version=0x600+ UpdateAllDeviceIndirectStrings
 @ stub VerifyCatalogFile

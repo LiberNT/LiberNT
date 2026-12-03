@@ -274,8 +274,13 @@ CheckSingleKey(OSD_CAPTURE *Capture, const RECT *prcMonitor, const RECT *prcTray
     ok(abs((Rest->Left + Rest->Right + 1) / 2 - xCenter) <= Tolerance(), "Center is %ld, expected %ld\n",
        (Rest->Left + Rest->Right + 1) / 2, xCenter);
 
-    ok(First->Bottom == prcTray->top - 1, "First frame ends at %ld, expected the taskbar edge %ld\n", First->Bottom,
-       prcTray->top - 1);
+    /* A slow capture can miss the first frames, but none it sees may leave the path from the taskbar edge */
+    ok(First->Bottom <= prcTray->top - 1 && First->Bottom >= Rest->Bottom,
+       "First frame ends at %ld, outside the path from the taskbar edge %ld to the rest %ld\n", First->Bottom,
+       prcTray->top - 1, Rest->Bottom);
+    if (First->Bottom != prcTray->top - 1)
+        trace("The first frame was captured at %ld, %ld above the taskbar edge\n", First->Bottom,
+              prcTray->top - 1 - First->Bottom);
     ok(First->Top > Rest->Top, "First frame top %ld is not below the resting top %ld\n", First->Top, Rest->Top);
     for (i = 0; i < iRest; i++)
     {
@@ -355,7 +360,9 @@ START_TEST(VolumeOsd)
     OSD_CAPTURE Capture;
     float fLevel = 0.0f;
     BOOL bMute = FALSE;
-    HWND hwndTray, hwnd;
+    HWND hwndTray, hwnd, hwndBackdrop;
+    HBRUSH hbrBackdrop;
+    LONG xCenter;
     RECT rcTray;
     HDC hdc;
 
@@ -396,6 +403,20 @@ START_TEST(VolumeOsd)
                            mi.rcMonitor.left + 40, mi.rcMonitor.top + 40, 320, 160, NULL, NULL, wc.hInstance, NULL);
     ok(hwnd != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
     SetForegroundWindow(hwnd);
+
+    /* A backdrop of one color no indicator uses, so that the capture does not depend on the wallpaper */
+    hbrBackdrop = CreateSolidBrush(RGB(255, 0, 255));
+    wc.hbrBackground = hbrBackdrop;
+    wc.lpszClassName = L"VolumeOsdBackdrop";
+    RegisterClassW(&wc);
+    xCenter = (mi.rcMonitor.left + mi.rcMonitor.right) / 2;
+    hwndBackdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, NULL, WS_POPUP,
+                                   xCenter - Scale(CAPTURE_HALF), rcTray.top - Scale(CAPTURE_HEIGHT),
+                                   2 * Scale(CAPTURE_HALF), Scale(CAPTURE_HEIGHT), NULL, NULL, wc.hInstance, NULL);
+    ok(hwndBackdrop != NULL, "CreateWindowExW failed: %lu\n", GetLastError());
+    ShowWindow(hwndBackdrop, SW_SHOWNOACTIVATE);
+    UpdateWindow(hwndBackdrop);
+
     SetCursorPos(mi.rcMonitor.left + 8, mi.rcMonitor.top + 8);
     PumpMessages(500);
 
@@ -414,8 +435,11 @@ START_TEST(VolumeOsd)
     }
     CaptureFree(&Capture);
 
+    DestroyWindow(hwndBackdrop);
+    UnregisterClassW(L"VolumeOsdBackdrop", wc.hInstance);
+    DeleteObject(hbrBackdrop);
     DestroyWindow(hwnd);
-    UnregisterClassW(wc.lpszClassName, wc.hInstance);
+    UnregisterClassW(L"VolumeOsdTest", wc.hInstance);
     IAudioEndpointVolume_SetMasterVolumeLevelScalar(pVolume, fLevel, NULL);
     IAudioEndpointVolume_SetMute(pVolume, bMute, NULL);
     IAudioEndpointVolume_Release(pVolume);

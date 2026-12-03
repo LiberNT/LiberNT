@@ -1,0 +1,52 @@
+; PROJECT:     LiberNT Virtual Drive Enumerator
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Installs the root bus of the virtual drive controller
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[Version]
+Signature  = "$WINDOWS NT$"
+Class      = System
+ClassGuid  = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider   = %MSFT%
+DriverVer  = 11/29/2026,1.0
+
+[DestinationDirs]
+vdrvroot_copyfiles = 12
+
+[ControlFlags]
+BasicDriverOk = *
+ExcludeFromSelect = *
+
+[Manufacturer]
+%MSFT% = vdrvroot_device,NT
+
+[vdrvroot_device.NT]
+%VDRVROOT.DeviceDesc% = vdrvroot_inst,Root\VDRVROOT
+
+[vdrvroot_inst]
+CopyFiles = vdrvroot_copyfiles
+
+[vdrvroot_copyfiles]
+vdrvroot.sys,,,0x100
+
+[vdrvroot_inst.HW]
+AddReg = vdrvroot_hw_addreg
+
+[vdrvroot_hw_addreg]
+HKR,VirtualDriveSupport,VHD,0x10001,1
+
+[vdrvroot_inst.Services]
+AddService = vdrvroot,0x00000002,vdrvroot_service_inst
+
+[vdrvroot_service_inst]
+DisplayName    = %VDRVROOT.ServiceDesc%
+ServiceType    = 1
+StartType      = 0
+ErrorControl   = 1
+ServiceBinary  = %12%\vdrvroot.sys
+LoadOrderGroup = Boot Bus Extender
+
+[Strings]
+MSFT                 = "Microsoft"
+VDRVROOT.DeviceDesc  = "Microsoft Virtual Drive Enumerator"
+VDRVROOT.ServiceDesc = "Microsoft Virtual Drive Enumerator"

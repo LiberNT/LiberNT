@@ -1715,3 +1715,29 @@ TreeSetNamedSecurityInfoA(LPSTR pObjectName,
 #endif
 
 /* EOF */
+
+BOOL
+WINAPI
+LookupAccountNameLocalA(LPCSTR lpAccountName,
+                        PSID Sid,
+                        LPDWORD cbSid,
+                        LPSTR ReferencedDomainName,
+                        LPDWORD cchReferencedDomainName,
+                        PSID_NAME_USE peUse)
+{
+    return LookupAccountNameA(NULL, lpAccountName, Sid, cbSid, ReferencedDomainName,
+                              cchReferencedDomainName, peUse);
+}
+
+BOOL
+WINAPI
+LookupAccountNameLocalW(LPCWSTR lpAccountName,
+                        PSID Sid,
+                        LPDWORD cbSid,
+                        LPWSTR ReferencedDomainName,
+                        LPDWORD cchReferencedDomainName,
+                        PSID_NAME_USE peUse)
+{
+    return LookupAccountNameW(NULL, lpAccountName, Sid, cbSid, ReferencedDomainName,
+                              cchReferencedDomainName, peUse);
+}

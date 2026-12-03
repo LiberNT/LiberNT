@@ -188,9 +188,9 @@ EnumerateRootCertificates(
     DWORD cbBufferSize,
     PDWORD pcbRequired)
 {
+    /* AuthRoot is a physical store of the logical Root store, so it is not copied into Root */
     const WCHAR* aszStoreKeyNames[] = {
-        L"Software\\Microsoft\\SystemCertificates\\Root\\Certificates",
-        L"Software\\Microsoft\\SystemCertificates\\AuthRoot\\Certificates"
+        L"Software\\Microsoft\\SystemCertificates\\Root\\Certificates"
     };
     static DWORD dwStoreIndex = 0;
     static HKEY hStoreKey = NULL;

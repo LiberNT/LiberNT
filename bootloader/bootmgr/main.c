@@ -569,6 +569,7 @@ BmStartSelectedApplication(
     PBM_STARTUP EntryStartup = Startup;
     PBM_ENTRY Fallback = NULL;
     BM_STARTUP Undo;
+    PCSTR Name;
     BOOLEAN Cancelled;
     ULONG Starts;
 
@@ -576,6 +577,13 @@ BmStartSelectedApplication(
     {
         FwDebugEnable();
         FwDebugAnnounce("LiberNT Boot Manager", TRUE);
+    }
+
+    if (FwDebugEnabled && Startup->Profile != 0)
+    {
+        Name = BmStartupName(Startup->Profile);
+        ASSERT(Name != NULL);
+        DbgPrint("Boot manager: starting %ls with %s\n", Entry->Description, Name);
     }
 
     if (BmIsUpdateEntry(Entry))

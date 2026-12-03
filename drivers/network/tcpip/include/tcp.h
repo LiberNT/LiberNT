@@ -233,6 +233,9 @@ VOID
 FlushSendQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
 
 VOID
+CompleteShutdownRequestsInState(PCONNECTION_ENDPOINT Connection, NTSTATUS QueuedStatus);
+
+VOID
 FlushShutdownQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
 
 VOID

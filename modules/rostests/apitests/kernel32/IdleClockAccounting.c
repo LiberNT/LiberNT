@@ -14,6 +14,7 @@
 #define LONG_IDLE_MS 1500
 #define SPIN_100NS (50 * 10000ULL)
 #define MAX_TEST_PROCESSORS 64
+#define IDLE_ATTEMPTS 10
 
 typedef VOID (WINAPI *PQUERY_INTERRUPT_TIME)(PULONGLONG);
 
@@ -134,18 +135,30 @@ TestProcessorTimesAcrossIdle(_In_ DWORD_PTR ProcessorMask, _In_ ULONG Count)
     SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION Before[MAX_TEST_PROCESSORS];
     SYSTEM_PROCESSOR_PERFORMANCE_INFORMATION After[MAX_TEST_PROCESSORS];
     ULONGLONG Start, Wall, Total, Idle, IdleSum = 0;
-    ULONG Processor;
+    ULONG Processor, Attempt;
 
-    WakeEveryProcessor(ProcessorMask);
-    if (!QueryProcessorTimes(Before, Count))
-        return;
-    Start = QpcNow100ns();
-    Sleep(LONG_IDLE_MS);
-    WakeEveryProcessor(ProcessorMask);
-    Wall = QpcNow100ns() - Start;
-    if (!QueryProcessorTimes(After, Count))
-        return;
+    /* Work other processes do is not idle, so the processors are measured again until a window is quiet */
+    for (Attempt = 0; Attempt < IDLE_ATTEMPTS; Attempt++)
+    {
+        WakeEveryProcessor(ProcessorMask);
+        if (!QueryProcessorTimes(Before, Count))
+            return;
+        Start = QpcNow100ns();
+        Sleep(LONG_IDLE_MS);
+        WakeEveryProcessor(ProcessorMask);
+        Wall = QpcNow100ns() - Start;
+        if (!QueryProcessorTimes(After, Count))
+            return;
 
+        IdleSum = 0;
+        for (Processor = 0; Processor < Count; Processor++)
+            IdleSum += After[Processor].IdleTime.QuadPart - Before[Processor].IdleTime.QuadPart;
+        if (IdleSum + ACCOUNTING_SLACK_100NS >= Wall)
+            break;
+        trace("Attempt %lu: %I64u us idle over %I64u us on %lu processors\n", Attempt, IdleSum / 10, Wall / 10, Count);
+    }
+
+    IdleSum = 0;
     for (Processor = 0; Processor < Count; Processor++)
     {
         Total = (After[Processor].KernelTime.QuadPart + After[Processor].UserTime.QuadPart) -

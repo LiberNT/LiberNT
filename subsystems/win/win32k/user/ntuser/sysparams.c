@@ -980,6 +980,7 @@ SpiGetNonClientMetrics(PVOID pvParam, FLONG fl)
 
     Metrics = gspv.ncm;
     Metrics.cbSize = cbSize;
+    Metrics.iCaptionWidth = max(SPI_CAPTION_BUTTON_WIDTH(Metrics.iCaptionHeight), 8);
     pti = PsGetCurrentThreadWin32Thread();
     if (pti && LOWORD(pti->dwExpWinVer) < _WIN32_WINNT_VISTA)
     {

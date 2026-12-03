@@ -780,6 +780,56 @@ static void test_container_properties(IDxDiagContainer *container, const struct 
     }
 }
 
+static void test_systeminfo_directx_version(IDxDiagContainer *container)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        const WCHAR *expected;
+    } strings[] =
+    {
+        {L"szDirectXVersionLetter", L" "},
+        {L"szDirectXVersionEnglish", L""},
+        {L"szDirectXVersionLongEnglish", L"DirectX 12"},
+    };
+    OSVERSIONINFOW version;
+    LONG (WINAPI *get_version)(OSVERSIONINFOW *);
+    VARIANT value;
+    HRESULT hr;
+    unsigned int i;
+
+    version.dwOSVersionInfoSize = sizeof(version);
+    get_version = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    if (!get_version || get_version(&version) || version.dwMajorVersion != 10)
+        return;
+
+    VariantInit(&value);
+    hr = IDxDiagContainer_GetProp(container, L"dwDirectXVersionMajor", &value);
+    ok(hr == S_OK && V_VT(&value) == VT_UI4 && V_UI4(&value) == 12,
+       "Expected modern DirectX major 12, got hr 0x%08lx, type %u, value %lu\n",
+       hr, V_VT(&value), V_VT(&value) == VT_UI4 ? V_UI4(&value) : 0);
+    VariantClear(&value);
+
+    hr = IDxDiagContainer_GetProp(container, L"dwDirectXVersionMinor", &value);
+    ok(hr == S_OK && V_VT(&value) == VT_UI4 && !V_UI4(&value),
+       "Expected modern DirectX minor 0, got hr 0x%08lx, type %u, value %lu\n",
+       hr, V_VT(&value), V_VT(&value) == VT_UI4 ? V_UI4(&value) : 0);
+    VariantClear(&value);
+
+    for (i = 0; i < ARRAY_SIZE(strings); ++i)
+    {
+        const WCHAR *actual;
+
+        hr = IDxDiagContainer_GetProp(container, strings[i].name, &value);
+        actual = V_VT(&value) == VT_BSTR ? V_BSTR(&value) : NULL;
+        ok(hr == S_OK && V_VT(&value) == VT_BSTR &&
+           !lstrcmpW(actual ? actual : L"", strings[i].expected),
+           "Unexpected modern DirectX property %s: hr 0x%08lx, type %u, value %s\n",
+           wine_dbgstr_w(strings[i].name), hr, V_VT(&value), wine_dbgstr_w(actual));
+        VariantClear(&value);
+    }
+}
+
 static void test_DxDiag_SystemInfo(void)
 {
     static const struct property_test property_tests[] =
@@ -839,6 +889,7 @@ static void test_DxDiag_SystemInfo(void)
     {
         trace("Testing container DxDiag_SystemInfo\n");
         test_container_properties(container, property_tests, ARRAY_SIZE(property_tests));
+        test_systeminfo_directx_version(container);
 
         container2 = NULL;
         hr = IDxDiagContainer_GetChildContainer(container, L"", &container2);

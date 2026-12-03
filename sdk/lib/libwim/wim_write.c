@@ -964,7 +964,7 @@ static int serialize_dentry_tree(const WimDentry* root, uint8_t** out_buf, size_
 
     size_t pos = 8; /* security data */
     size_t root_offset = pos;
-    pos += root_size;
+    pos += root_size + sizeof(uint64_t);
 
     if (root->attributes & WIM_FILE_ATTRIBUTE_DIRECTORY) {
         if (g_count >= g_cap) {
@@ -1420,7 +1420,7 @@ int wim_create(WimCtx* ctx, const char* filename, int use_xpress)
     if (use_xpress) {
         ctx->header.flags |= WIM_HDR_FLAG_COMPRESSION | WIM_HDR_FLAG_COMPRESS_XPRESS;
     }
-    ctx->header.chunk_size = use_xpress ? 65536 : 0;
+    ctx->header.chunk_size = use_xpress ? 32768 : 0;
 
     /* Generate GUID from /dev/urandom, fallback to rand() */
     {

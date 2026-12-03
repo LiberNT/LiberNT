@@ -14,6 +14,7 @@ add_compile_definitions(
 )
 
 add_library(ucrtbase SHARED
+    complex.c
     fmod.c
     printf.c
     stubs.c
@@ -37,17 +38,39 @@ add_library(ucrtbase SHARED
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log2.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1p.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/log1pf.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainder.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
     ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remquo.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rint.c
-    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rintf.c
     ucrtbase_stubs.c
     ucrtbase.def
     ucrtbase.rc
 )
+
+# The i386 UCRT returns a positive quiet NaN for remainderf domain errors.
+if(ARCH STREQUAL "i386")
+    set(remainderf_domain_nan QNANBITPATT_SP32)
+else()
+    set(remainderf_domain_nan INDEFBITPATT_SP32)
+endif()
+set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
+    PROPERTIES COMPILE_DEFINITIONS "REMAINDERF_DOMAIN_NAN=${remainderf_domain_nan}")
+
+set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+if(ARCH STREQUAL "amd64")
+    target_sources(ucrtbase PRIVATE
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyint.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyintf.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/rint.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/rintf.c
+    )
+else()
+    target_sources(ucrtbase PRIVATE
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rint.c
+        ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/rintf.c
+    )
+endif()
 
 if(NOT ARCH STREQUAL "amd64" AND NOT ARCH STREQUAL "i386")
     target_sources(ucrtbase PRIVATE fma3_unavailable.c)

@@ -40,6 +40,8 @@ typedef struct
     SHFILEOPSTRUCTW *req;
     DWORD dwYesToAllMask;
     BOOL bManyItems;
+    BOOL bManyFiles;
+    UINT FileConflictAnswer;
     BOOL bCancelled;
     IOperationsProgressDialog *progress;
     FILEOP_PROGRESS *sharedProgress;
@@ -188,7 +190,10 @@ struct confirm_msg_info
     LPWSTR lpszCaption;
     HICON hIcon;
     BOOL bYesToAll;
+    BOOL bApplyToAll;
 };
+
+enum { CONFIRM_SKIP_ALL = 0x3208 };
 
 /* as some buttons may be hidden and the dialog height may change we may need
  * to move the controls */
@@ -233,7 +238,8 @@ static INT_PTR ConfirmMsgBox_Paint(HWND hDlg)
     /* this will remap the rect to dialog coords */
     MapWindowPoints(GetDlgItem(hDlg, IDC_YESTOALL_MESSAGE), hDlg, (LPPOINT)&r, 2);
     hOldFont = (HFONT)SelectObject(hdc, (HFONT)SendDlgItemMessageW(hDlg, IDC_YESTOALL_MESSAGE, WM_GETFONT, 0, 0));
-    DrawTextW(hdc, (LPWSTR)GetWindowLongPtrW(hDlg, DWLP_USER), -1, &r, DT_NOPREFIX | DT_PATH_ELLIPSIS | DT_WORDBREAK);
+    const confirm_msg_info *info = (const confirm_msg_info *)GetWindowLongPtrW(hDlg, DWLP_USER);
+    DrawTextW(hdc, info->lpszText, -1, &r, DT_NOPREFIX | DT_PATH_ELLIPSIS | DT_WORDBREAK);
     SelectObject(hdc, hOldFont);
     EndPaint(hDlg, &ps);
 
@@ -251,7 +257,7 @@ static INT_PTR ConfirmMsgBox_Init(HWND hDlg, LPARAM lParam)
 
     SetWindowTextW(hDlg, info->lpszCaption);
     ShowWindow(GetDlgItem(hDlg, IDC_YESTOALL_MESSAGE), SW_HIDE);
-    SetWindowLongPtrW(hDlg, DWLP_USER, (LONG_PTR)info->lpszText);
+    SetWindowLongPtrW(hDlg, DWLP_USER, lParam);
     SendDlgItemMessageW(hDlg, IDC_YESTOALL_ICON, STM_SETICON, (WPARAM)info->hIcon, 0);
 
     /* compute the text height and resize the dialog */
@@ -270,12 +276,38 @@ static INT_PTR ConfirmMsgBox_Init(HWND hDlg, LPARAM lParam)
     GetWindowRect(hDlg, &r);
     width = r.right - r.left;
     height = r.bottom - r.top - yOffset;
+    if (info->bApplyToAll)
+    {
+        WCHAR label[128];
+        HWND checkBox = GetDlgItem(hDlg, IDC_YESTOALL);
+        if (LoadStringW(shell32_hInstance, IDS_OVERWRITEFILE_APPLY_ALL, label, _countof(label)))
+        {
+            RECT checkRect = { 40, 0, 270, 14 };
+            RECT buttonRect;
+            MapDialogRect(hDlg, &checkRect);
+            GetWindowRect(checkBox, &buttonRect);
+            POINT top = { buttonRect.left, buttonRect.top };
+            ScreenToClient(hDlg, &top);
+            LONG_PTR style = GetWindowLongPtrW(checkBox, GWL_STYLE);
+            SetWindowLongPtrW(checkBox, GWL_STYLE, (style & ~BS_TYPEMASK) | BS_AUTOCHECKBOX);
+            SetWindowTextW(checkBox, label);
+            MoveWindow(checkBox, checkRect.left, top.y - yOffset,
+                       checkRect.right - checkRect.left, checkRect.bottom, FALSE);
+            height += checkRect.bottom + 5;
+            yOffset -= checkRect.bottom + 5;
+        }
+        else
+        {
+            info->bApplyToAll = FALSE;
+        }
+    }
     MoveWindow(hDlg, (GetSystemMetrics(SM_CXSCREEN) - width)/2,
         (GetSystemMetrics(SM_CYSCREEN) - height)/2, width, height, FALSE);
 
     confirm_msg_move_button(hDlg, IDCANCEL,     &xPos, yOffset, info->bYesToAll);
     confirm_msg_move_button(hDlg, IDNO,         &xPos, yOffset, TRUE);
-    confirm_msg_move_button(hDlg, IDC_YESTOALL, &xPos, yOffset, info->bYesToAll);
+    if (!info->bApplyToAll)
+        confirm_msg_move_button(hDlg, IDC_YESTOALL, &xPos, yOffset, info->bYesToAll);
     confirm_msg_move_button(hDlg, IDYES,        &xPos, yOffset, TRUE);
 
     return TRUE;
@@ -291,8 +323,19 @@ static INT_PTR CALLBACK ConfirmMsgBoxProc(HWND hDlg, UINT uMsg, WPARAM wParam, L
         case WM_PAINT:
             return ConfirmMsgBox_Paint(hDlg);
         case WM_COMMAND:
-            EndDialog(hDlg, wParam);
+        {
+            const confirm_msg_info *info = (const confirm_msg_info *)GetWindowLongPtrW(hDlg, DWLP_USER);
+            UINT id = LOWORD(wParam);
+            if (info->bApplyToAll)
+            {
+                if (id == IDC_YESTOALL)
+                    return TRUE;
+                if ((id == IDYES || id == IDNO) && IsDlgButtonChecked(hDlg, IDC_YESTOALL) == BST_CHECKED)
+                    id = id == IDYES ? IDC_YESTOALL : CONFIRM_SKIP_ALL;
+            }
+            EndDialog(hDlg, id);
             break;
+        }
         case WM_CLOSE:
             EndDialog(hDlg, IDCANCEL);
             break;
@@ -300,7 +343,8 @@ static INT_PTR CALLBACK ConfirmMsgBoxProc(HWND hDlg, UINT uMsg, WPARAM wParam, L
     return FALSE;
 }
 
-int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll)
+static int ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon,
+                         BOOL bYesToAll, BOOL bApplyToAll)
 {
     struct confirm_msg_info info;
 
@@ -308,7 +352,13 @@ int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hI
     info.lpszCaption = lpszCaption;
     info.hIcon = hIcon;
     info.bYesToAll = bYesToAll;
+    info.bApplyToAll = bApplyToAll;
     return DialogBoxParamW(shell32_hInstance, MAKEINTRESOURCEW(IDD_YESTOALL_MSGBOX), hWnd, ConfirmMsgBoxProc, (LPARAM)&info);
+}
+
+int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll)
+{
+    return ConfirmMsgBox(hWnd, lpszText, lpszCaption, hIcon, bYesToAll, FALSE);
 }
 
 /* confirmation dialogs content */
@@ -401,6 +451,20 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     assert(nKindOfDialog >= 0 && nKindOfDialog < 32);
     if (op && (op->dwYesToAllMask & (1 << nKindOfDialog)))
         return TRUE;
+    UINT *fileAnswer = NULL;
+    if (op && nKindOfDialog == ASK_OVERWRITE_FILE)
+    {
+        fileAnswer = op->sharedProgress ? &op->sharedProgress->FileConflictAnswer : &op->FileConflictAnswer;
+        if (*fileAnswer == IDYES)
+            return TRUE;
+        if (*fileAnswer == IDNO)
+        {
+            op->req->fAnyOperationsAborted = TRUE;
+            if (op->sharedProgress)
+                op->sharedProgress->SkippedFileConflict = TRUE;
+            return FALSE;
+        }
+    }
 
     if (!SHELL_ConfirmIDs(nKindOfDialog, &ids)) return FALSE;
 
@@ -413,15 +477,26 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     hIcon = LoadIconW(ids.hIconInstance, (LPWSTR)MAKEINTRESOURCE(ids.icon_resource_id));
 
     _OperationBlockUI(op, TRUE);
-    ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, op && op->bManyItems);
+    const BOOL many = op && (op->bManyItems || (nKindOfDialog == ASK_OVERWRITE_FILE && op->bManyFiles));
+    ret = ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, many, many && nKindOfDialog == ASK_OVERWRITE_FILE);
     _OperationBlockUI(op, FALSE);
     if (op)
     {
         if (ret == IDC_YESTOALL)
         {
-            op->dwYesToAllMask |= (1 << nKindOfDialog);
+            if (fileAnswer)
+                *fileAnswer = IDYES;
+            else
+                op->dwYesToAllMask |= (1 << nKindOfDialog);
             ret = IDYES;
         }
+        if (ret == CONFIRM_SKIP_ALL && fileAnswer)
+        {
+            *fileAnswer = IDNO;
+            ret = IDNO;
+        }
+        if (ret == IDNO && fileAnswer && op->sharedProgress)
+            op->sharedProgress->SkippedFileConflict = TRUE;
         if (ret == IDCANCEL)
             op->bCancelled = TRUE;
         if (ret != IDYES)
@@ -491,6 +566,27 @@ static HRESULT FileOpCallback(FILE_OPERATION *op, FILEOPCALLBACKEVENT Event, LPC
     return hr;
 }
 
+static CStringW SH32AppendFileOpPath(LPCWSTR pszDir, LPCWSTR pszName)
+{
+    CStringW strResult(pszDir);
+    INT cchResult = strResult.GetLength();
+
+    if (cchResult > 0 && strResult[cchResult - 1] != L'\\' && strResult[cchResult - 1] != L'/')
+        strResult += L'\\';
+    strResult += pszName;
+
+    if (strResult.GetLength() < MAX_PATH || !StrCmpNW(strResult, L"\\\\?\\", 4) || !StrCmpNW(strResult, L"\\\\.\\", 4))
+        return strResult;
+    if (strResult[0] == L'\\' && strResult[1] == L'\\')
+        strResult = CStringW(L"\\\\?\\UNC\\") + strResult.Mid(2);
+    else if (iswalpha(strResult[0]) && strResult[1] == L':' && (strResult[2] == L'\\' || strResult[2] == L'/'))
+        strResult = CStringW(L"\\\\?\\") + strResult;
+    else
+        return strResult;
+    strResult.Replace(L'/', L'\\');
+    return strResult;
+}
+
 /**************************************************************************
  * SHELL_DeleteDirectory()  [internal]
  *
@@ -502,11 +598,16 @@ BOOL SHELL_DeleteDirectoryW(FILE_OPERATION *op, LPCWSTR pszDir, BOOL bShowUI)
     BOOL    ret = TRUE;
     HANDLE  hFind;
     WIN32_FIND_DATAW wfd;
-    WCHAR   szTemp[MAX_PATH];
+
+    if (!pszDir || !*pszDir)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
 
     /* Make sure the directory exists before eventually prompting the user */
-    PathCombineW(szTemp, pszDir, L"*");
-    hFind = FindFirstFileW(szTemp, &wfd);
+    CStringW szPattern = SH32AppendFileOpPath(pszDir, L"*");
+    hFind = FindFirstFileW((LPCWSTR)szPattern, &wfd);
     if (hFind == INVALID_HANDLE_VALUE)
       return FALSE;
 
@@ -522,11 +623,11 @@ BOOL SHELL_DeleteDirectoryW(FILE_OPERATION *op, LPCWSTR pszDir, BOOL bShowUI)
         {
             if (IsDotDir(wfd.cFileName))
                 continue;
-            PathCombineW(szTemp, pszDir, wfd.cFileName);
+            CStringW szChild = SH32AppendFileOpPath(pszDir, wfd.cFileName);
             if (FILE_ATTRIBUTE_DIRECTORY & wfd.dwFileAttributes)
-                ret = SHELL_DeleteDirectoryW(op, szTemp, FALSE);
+                ret = SHELL_DeleteDirectoryW(op, (LPCWSTR)szChild, FALSE);
             else
-                ret = (SHNotifyDeleteFileW(op, szTemp) == ERROR_SUCCESS);
+                ret = (SHNotifyDeleteFileW(op, (LPCWSTR)szChild) == ERROR_SUCCESS);
 
             _OperationCancelled(op);
         } while (ret && FindNextFileW(hFind, &wfd) && !op->bCancelled);
@@ -1479,6 +1580,7 @@ static DWORD copy_move_wildcard(FILE_OPERATION *op, const FILE_ENTRY *feFrom, co
     StringCchCopyW(szFrom, MAX_PATH, feFrom->szFullPath);
     ZeroMemory(&Files, sizeof(Files));
     parse_file_list(&Files, szFrom);
+    op->bManyFiles |= Files.dwNumFiles > 1;
 
     for (i = 0; i < Files.dwNumFiles && ret == ERROR_SUCCESS; i++)
         ret = copy_move_item(op, &Files.feFiles[i], feTo, TRUE);
@@ -2067,6 +2169,8 @@ int SHELL32_FileOperation(LPSHFILEOPSTRUCTW lpFileOp, FILEOPCALLBACK Callback, v
         op.progress = Progress->Dialog;
         op.totalSize.QuadPart = Progress->TotalBytes;
         op.totalItems = Progress->TotalItems;
+        op.bManyFiles = Progress->TotalItems > 1;
+        Progress->SkippedFileConflict = FALSE;
         op.completedSize.QuadPart = Progress->CompletedBytes;
         op.completedItems = Progress->CompletedItems;
     }

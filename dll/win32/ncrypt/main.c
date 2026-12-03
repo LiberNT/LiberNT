@@ -181,6 +181,54 @@ static const struct symmetric_algorithm *symmetric_from_name(const WCHAR *name)
 }
 #endif
 
+#ifdef __REACTOS__
+static const struct ecdh_algorithm
+{
+    enum algid algid;
+    const WCHAR *name;
+    BCRYPT_ALG_HANDLE handle;
+    DWORD bits;
+    ULONG public_magic;
+    ULONG private_magic;
+} ecdh_algorithms[] =
+{
+    { ECDH_P256, BCRYPT_ECDH_P256_ALGORITHM, BCRYPT_ECDH_P256_ALG_HANDLE, 256, BCRYPT_ECDH_PUBLIC_P256_MAGIC,
+      BCRYPT_ECDH_PRIVATE_P256_MAGIC },
+    { ECDH_P384, BCRYPT_ECDH_P384_ALGORITHM, BCRYPT_ECDH_P384_ALG_HANDLE, 384, BCRYPT_ECDH_PUBLIC_P384_MAGIC,
+      BCRYPT_ECDH_PRIVATE_P384_MAGIC },
+    { ECDH_P521, BCRYPT_ECDH_P521_ALGORITHM, BCRYPT_ECDH_P521_ALG_HANDLE, 521, BCRYPT_ECDH_PUBLIC_P521_MAGIC,
+      BCRYPT_ECDH_PRIVATE_P521_MAGIC },
+};
+
+static const struct ecdh_algorithm *ecdh_from_algid(enum algid algid)
+{
+    unsigned int i;
+
+    for (i = 0; i < sizeof(ecdh_algorithms) / sizeof(ecdh_algorithms[0]); i++)
+        if (ecdh_algorithms[i].algid == algid) return &ecdh_algorithms[i];
+    return NULL;
+}
+
+static const struct ecdh_algorithm *ecdh_from_name(const WCHAR *name)
+{
+    unsigned int i;
+
+    for (i = 0; i < sizeof(ecdh_algorithms) / sizeof(ecdh_algorithms[0]); i++)
+        if (!lstrcmpiW(ecdh_algorithms[i].name, name)) return &ecdh_algorithms[i];
+    return NULL;
+}
+
+static const struct ecdh_algorithm *ecdh_from_magic(ULONG magic)
+{
+    unsigned int i;
+
+    for (i = 0; i < sizeof(ecdh_algorithms) / sizeof(ecdh_algorithms[0]); i++)
+        if (ecdh_algorithms[i].public_magic == magic || ecdh_algorithms[i].private_magic == magic)
+            return &ecdh_algorithms[i];
+    return NULL;
+}
+#endif
+
 static struct object *create_key_object(enum algid algid, NCRYPT_PROV_HANDLE provider)
 {
     NCRYPT_SUPPORTED_LENGTHS supported_lengths = {512, 16384, 8, 1024};
@@ -218,6 +266,24 @@ static struct object *create_key_object(enum algid algid, NCRYPT_PROV_HANDLE pro
         break;
 
 #ifdef __REACTOS__
+    case ECDH_P256:
+    case ECDH_P384:
+    case ECDH_P521:
+    {
+        const struct ecdh_algorithm *ecdh = ecdh_from_algid(algid);
+
+        if (!(object = allocate_object(KEY))) return NULL;
+
+        object->key.algid = algid;
+        set_object_property(object, NCRYPT_ALGORITHM_PROPERTY, (BYTE *)ecdh->name,
+                            (lstrlenW(ecdh->name) + 1) * sizeof(WCHAR));
+        set_object_property(object, NCRYPT_ALGORITHM_GROUP_PROPERTY, (BYTE *)NCRYPT_ECDH_ALGORITHM_GROUP,
+                            sizeof(NCRYPT_ECDH_ALGORITHM_GROUP));
+        set_object_property(object, NCRYPT_LENGTH_PROPERTY, (BYTE *)&ecdh->bits, sizeof(ecdh->bits));
+        set_object_property(object, BCRYPT_PUBLIC_KEY_LENGTH, (BYTE *)&ecdh->bits, sizeof(ecdh->bits));
+        break;
+    }
+
     case AES:
     case RC2:
     case TDES:
@@ -435,6 +501,19 @@ SECURITY_STATUS WINAPI NCryptCreatePersistedKey(NCRYPT_PROV_HANDLE provider, NCR
     else if (symmetric_from_name(algid))
     {
         if (!(object = create_key_object(symmetric_from_name(algid)->algid, provider))) return NTE_NO_MEMORY;
+    }
+    else if (ecdh_from_name(algid))
+    {
+        const struct ecdh_algorithm *ecdh = ecdh_from_name(algid);
+        NTSTATUS status;
+
+        if (!(object = create_key_object(ecdh->algid, provider))) return NTE_NO_MEMORY;
+        status = BCryptGenerateKeyPair(ecdh->handle, &object->key.bcrypt_key, ecdh->bits, 0);
+        if (status != STATUS_SUCCESS)
+        {
+            free(object);
+            return map_ntstatus(status);
+        }
     }
 #endif
     else
@@ -753,6 +832,11 @@ SECURITY_STATUS WINAPI NCryptFreeObject(NCRYPT_HANDLE handle)
         if (InterlockedDecrement(&object->refs))
             return 0;
         break;
+#ifdef __REACTOS__
+    case SECRET:
+        if ((ret = map_ntstatus(BCryptDestroySecret(object->secret)))) return ret;
+        break;
+#endif
 
     default:
         WARN("invalid handle %#Ix\n", handle);
@@ -888,6 +972,24 @@ SECURITY_STATUS WINAPI NCryptImportKey(NCRYPT_PROV_HANDLE provider, NCRYPT_KEY_H
         break;
     }
     default:
+#ifdef __REACTOS__
+        if (ecdh_from_magic(header->Magic))
+        {
+            const struct ecdh_algorithm *ecdh = ecdh_from_magic(header->Magic);
+            NTSTATUS status;
+
+            if (!(object = create_key_object(ecdh->algid, provider))) return NTE_NO_MEMORY;
+            status = BCryptImportKeyPair(ecdh->handle, NULL, type, &object->key.bcrypt_key, data, datasize, 0);
+            if (status != STATUS_SUCCESS)
+            {
+                NCryptFreeObject((NCRYPT_HANDLE)object);
+                return map_ntstatus(status);
+            }
+            object->key.public_only = header->Magic == ecdh->public_magic;
+            object->key.finalized = TRUE;
+            break;
+        }
+#endif
         FIXME("Unhandled key magic %#lx\n", header->Magic);
         return NTE_INVALID_PARAMETER;
     }
@@ -1177,3 +1279,100 @@ SECURITY_STATUS WINAPI NCryptVerifySignature(NCRYPT_KEY_HANDLE handle, void *pad
     return map_ntstatus(BCryptVerifySignature(key_object->key.bcrypt_key, padding, hash, hash_size, signature,
                                               signature_size, flags));
 }
+
+#ifdef __REACTOS__
+static SECURITY_STATUS check_claim_keys(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_HANDLE authority)
+{
+    struct object *subject_object = (struct object *)subject;
+    struct object *authority_object = (struct object *)authority;
+
+    if (!subject_object || subject_object->type != KEY) return NTE_INVALID_HANDLE;
+    if (authority_object && authority_object->type != KEY) return NTE_INVALID_HANDLE;
+    return ERROR_SUCCESS;
+}
+
+SECURITY_STATUS WINAPI NCryptCreateClaim(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_HANDLE authority, DWORD type,
+                                         NCryptBufferDesc *parameters, BYTE *claim, DWORD claim_size,
+                                         DWORD *result, DWORD flags)
+{
+    SECURITY_STATUS status;
+
+    TRACE("(%#Ix, %#Ix, %#lx, %p, %p, %lu, %p, %#lx)\n", subject, authority, type, parameters, claim,
+          claim_size, result, flags);
+
+    if (!subject && !authority) return NTE_INVALID_HANDLE;
+    if (subject && (status = check_claim_keys(subject, authority))) return status;
+    if (!subject && ((struct object *)authority)->type != KEY) return NTE_INVALID_HANDLE;
+    if (!result) return NTE_INVALID_PARAMETER;
+    *result = 0;
+    return NTE_NOT_SUPPORTED;
+}
+
+SECURITY_STATUS WINAPI NCryptVerifyClaim(NCRYPT_KEY_HANDLE subject, NCRYPT_KEY_HANDLE authority, DWORD type,
+                                         NCryptBufferDesc *parameters, BYTE *claim, DWORD claim_size,
+                                         NCryptBufferDesc *output, DWORD flags)
+{
+    SECURITY_STATUS status;
+
+    TRACE("(%#Ix, %#Ix, %#lx, %p, %p, %lu, %p, %#lx)\n", subject, authority, type, parameters, claim,
+          claim_size, output, flags);
+
+    if ((status = check_claim_keys(subject, authority))) return status;
+    if (!output) return NTE_INVALID_PARAMETER;
+    if (!claim || !claim_size) return NTE_INVALID_PARAMETER;
+    /* FIXME: claim blobs are not parsed; every blob is rejected as Windows 11 rejects a malformed one */
+    return HRESULT_FROM_NT(STATUS_INVALID_PARAMETER);
+}
+#endif
+
+#ifdef __REACTOS__
+static struct object *key_from_handle(NCRYPT_KEY_HANDLE handle)
+{
+    struct object *object = (struct object *)handle;
+
+    if (!object || object->magic != NCRYPT_OBJECT_MAGIC || object->type != KEY) return NULL;
+    return object;
+}
+
+SECURITY_STATUS WINAPI NCryptSecretAgreement(NCRYPT_KEY_HANDLE private_key, NCRYPT_KEY_HANDLE public_key,
+                                             NCRYPT_SECRET_HANDLE *secret, DWORD flags)
+{
+    struct object *private_object = key_from_handle(private_key);
+    struct object *public_object = key_from_handle(public_key);
+    struct object *object;
+    BCRYPT_SECRET_HANDLE bcrypt_secret;
+    NTSTATUS status;
+
+    TRACE("(%#Ix, %#Ix, %p, %#lx)\n", private_key, public_key, secret, flags);
+
+    if (!private_object || !public_object) return NTE_INVALID_HANDLE;
+    if (flags & ~NCRYPT_SILENT_FLAG) return NTE_BAD_FLAGS;
+    if (!ecdh_from_algid(private_object->key.algid) || !ecdh_from_algid(public_object->key.algid))
+        return NTE_BAD_ALGID;
+    if (private_object->key.public_only) return NTE_NO_KEY;
+
+    status = BCryptSecretAgreement(private_object->key.bcrypt_key, public_object->key.bcrypt_key, &bcrypt_secret, 0);
+    if (status != STATUS_SUCCESS) return map_ntstatus(status);
+    if (!(object = allocate_object(SECRET)))
+    {
+        BCryptDestroySecret(bcrypt_secret);
+        return NTE_NO_MEMORY;
+    }
+    object->secret = bcrypt_secret;
+    *secret = (NCRYPT_SECRET_HANDLE)object;
+    return ERROR_SUCCESS;
+}
+
+SECURITY_STATUS WINAPI NCryptDeriveKey(NCRYPT_SECRET_HANDLE secret, const WCHAR *kdf, NCryptBufferDesc *params,
+                                       BYTE *output, DWORD output_len, DWORD *ret_len, ULONG flags)
+{
+    struct object *object = (struct object *)secret;
+
+    TRACE("(%#Ix, %s, %p, %p, %lu, %p, %#lx)\n", secret, wine_dbgstr_w(kdf), params, output, output_len, ret_len,
+          flags);
+
+    if (!object || object->magic != NCRYPT_OBJECT_MAGIC || object->type != SECRET) return NTE_INVALID_HANDLE;
+    if (!kdf || !ret_len) return HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER);
+    return map_ntstatus(BCryptDeriveKey(object->secret, kdf, params, output, output_len, ret_len, 0));
+}
+#endif

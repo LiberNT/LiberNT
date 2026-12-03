@@ -1297,6 +1297,17 @@ NtGdiPlgBlt(
     return Ret;
 }
 
+static
+BOOL
+IntIsDeviceSpaceRect(
+    _In_ const RECTL *prcl)
+{
+    return prcl->left >= MIN_COORD && prcl->left <= MAX_COORD &&
+           prcl->top >= MIN_COORD && prcl->top <= MAX_COORD &&
+           prcl->right >= MIN_COORD && prcl->right <= MAX_COORD &&
+           prcl->bottom >= MIN_COORD && prcl->bottom <= MAX_COORD;
+}
+
 BOOL
 NTAPI
 GreStretchBltMask(
@@ -1388,6 +1399,22 @@ GreStretchBltMask(
         }
     }
 
+    if (XOriginDest < MIN_COORD || XOriginDest > MAX_COORD ||
+        YOriginDest < MIN_COORD || YOriginDest > MAX_COORD ||
+        XOriginSrc < MIN_COORD || XOriginSrc > MAX_COORD ||
+        YOriginSrc < MIN_COORD || YOriginSrc > MAX_COORD)
+    {
+        Status = TRUE;
+        goto unlock;
+    }
+
+    if (WidthDest < -MAX_STRETCH_EXTENT || WidthDest > MAX_STRETCH_EXTENT ||
+        HeightDest < -MAX_STRETCH_EXTENT || HeightDest > MAX_STRETCH_EXTENT ||
+        WidthSrc < -MAX_STRETCH_EXTENT || WidthSrc > MAX_STRETCH_EXTENT ||
+        HeightSrc < -MAX_STRETCH_EXTENT || HeightSrc > MAX_STRETCH_EXTENT)
+    {
+        goto unlock;
+    }
 
     Case0000 = ((WidthDest < 0) && (HeightDest < 0) && (WidthSrc < 0) && (HeightSrc < 0));
     Case0101 = ((WidthDest < 0) && (HeightDest > 0) && (WidthSrc < 0) && (HeightSrc > 0));
@@ -1414,6 +1441,11 @@ GreStretchBltMask(
     }
 
     IntLPtoDP(DCDest, (LPPOINT)&DestRect, 2);
+    if (!IntIsDeviceSpaceRect(&DestRect))
+    {
+        Status = TRUE;
+        goto unlock;
+    }
 
     DestRect.left   += DCDest->ptlDCOrig.x;
     DestRect.top    += DCDest->ptlDCOrig.y;
@@ -1469,6 +1501,11 @@ GreStretchBltMask(
     if (UsesSource)
     {
         IntLPtoDP(DCSrc, (LPPOINT)&SourceRect, 2);
+        if (!IntIsDeviceSpaceRect(&SourceRect))
+        {
+            Status = TRUE;
+            goto unlock;
+        }
 
         SourceRect.left   += DCSrc->ptlDCOrig.x;
         SourceRect.top    += DCSrc->ptlDCOrig.y;
@@ -1571,6 +1608,7 @@ GreStretchBltMask(
 
 failed:
     DC_vFinishBlit(DCDest, DCSrc);
+unlock:
     if (UsesSource)
     {
         DC_UnlockDc(DCSrc);

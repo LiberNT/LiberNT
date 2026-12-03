@@ -1,5 +1,11 @@
+if(ARCH STREQUAL "i386")
+    add_asm_files(rundll32_asm i386/entry.S)
+    set(RUNDLL32_ENTRY_SOURCE ${rundll32_asm})
+else()
+    set(RUNDLL32_ENTRY_SOURCE entry.c)
+endif()
 
-add_executable(rundll32 rundll32.c rundll32.rc)
+add_executable(rundll32 rundll32.c ${RUNDLL32_ENTRY_SOURCE} rundll32.rc)
 set_module_type(rundll32 win32gui UNICODE)
 add_importlibs(rundll32 user32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET rundll32 DESTINATION reactos/system32 FOR all)

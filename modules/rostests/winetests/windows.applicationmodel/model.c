@@ -515,6 +515,23 @@ static void test_PackageManager(void)
 
     hr = IIterable_Package_First( packages, &iter );
     ok( hr == S_OK, "got hr %#lx.\n", hr );
+#ifdef __REACTOS__
+    {
+        boolean has_current = FALSE;
+
+        hr = IIterator_Package_get_HasCurrent( iter, &has_current );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        if (!has_current)
+        {
+            skip( "No package is installed, skipping package manager tests\n" );
+            ref = IIterator_Package_Release( iter );
+            ok( !ref, "got ref %ld.\n", ref );
+            ref = IIterable_Package_Release( packages );
+            ok( !ref, "got ref %ld.\n", ref );
+            goto skip_tests;
+        }
+    }
+#endif
     hr = IIterator_Package_get_Current( iter, &package );
     ok( hr == S_OK, "got hr %#lx.\n", hr );
     hr = IPackage_get_InstalledLocation( package, &storage_folder );

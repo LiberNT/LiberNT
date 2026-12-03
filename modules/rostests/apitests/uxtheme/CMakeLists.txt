@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CaptionGlyphs.c
+    ClassList.c
     CloseThemeData.c
     ColorPreference.c
     DrawThemeParentBackground.c
@@ -9,7 +10,9 @@ list(APPEND SOURCE
     NonClientBorder.c
     NonClientCaption.c
     NonClientHitTest.c
+    PanningFeedback.c
     PreferredAppMode.c
+    SettingsBorderPaint.c
     SetWindowTheme.c
     StatusBarTheme.c
     TextScaling.c

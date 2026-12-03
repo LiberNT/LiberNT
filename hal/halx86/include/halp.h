@@ -741,7 +741,7 @@ extern BOOLEAN HalBootViaEfi;
 #endif
 #endif
 
-extern BOOLEAN HalpNMIInProgress;
+extern volatile LONG HalpNMIInProgress;
 
 extern ADDRESS_USAGE HalpDefaultIoSpace;
 

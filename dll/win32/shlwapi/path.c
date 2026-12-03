@@ -81,9 +81,6 @@ HRESULT WINAPI SHGetWebFolderFilePathW(LPCWSTR,LPWSTR,DWORD);
  *
  * RETURNS
  *  lpszPath
- *
- * NOTES
- *  If lpszPath is NULL or drive is invalid, nothing is written to lpszPath.
  */
 LPSTR WINAPI PathBuildRootA(LPSTR lpszPath, int drive)
 {
@@ -96,6 +93,10 @@ LPSTR WINAPI PathBuildRootA(LPSTR lpszPath, int drive)
     lpszPath[2] = '\\';
     lpszPath[3] = '\0';
   }
+#ifdef __REACTOS__
+  else if (lpszPath)
+    lpszPath[0] = '\0';
+#endif
   return lpszPath;
 }
 
@@ -115,6 +116,10 @@ LPWSTR WINAPI PathBuildRootW(LPWSTR lpszPath, int drive)
     lpszPath[2] = '\\';
     lpszPath[3] = '\0';
   }
+#ifdef __REACTOS__
+  else if (lpszPath)
+    lpszPath[0] = '\0';
+#endif
   return lpszPath;
 }
 
@@ -136,14 +141,10 @@ void WINAPI PathRemoveArgsA(LPSTR lpszPath)
   if(lpszPath)
   {
     LPSTR lpszArgs = PathGetArgsA(lpszPath);
-    if (*lpszArgs)
-      lpszArgs[-1] = '\0';
-    else
-    {
-      LPSTR lpszLastChar = CharPrevA(lpszPath, lpszArgs);
-      if(*lpszLastChar == ' ')
-        *lpszLastChar = '\0';
-    }
+    while (lpszArgs > lpszPath && lpszArgs[-1] == ' ')
+      lpszArgs--;
+    if (*lpszArgs == ' ')
+      *lpszArgs = '\0';
   }
 }
 
@@ -159,8 +160,10 @@ void WINAPI PathRemoveArgsW(LPWSTR lpszPath)
   if(lpszPath)
   {
     LPWSTR lpszArgs = PathGetArgsW(lpszPath);
-    if (*lpszArgs || (lpszArgs > lpszPath && lpszArgs[-1] == ' '))
-      lpszArgs[-1] = '\0';
+    while (lpszArgs > lpszPath && lpszArgs[-1] == ' ')
+      lpszArgs--;
+    if (*lpszArgs == ' ')
+      *lpszArgs = '\0';
   }
 }
 
@@ -813,14 +816,14 @@ BOOL WINAPI PathIsContentTypeA(LPCSTR path, LPCSTR content_type)
 BOOL WINAPI PathIsContentTypeW(LPCWSTR lpszPath, LPCWSTR lpszContentType)
 {
   LPCWSTR szExt;
-  DWORD dwDummy;
   WCHAR szBuff[MAX_PATH];
+  DWORD size = sizeof(szBuff);
 
   TRACE("(%s,%s)\n", debugstr_w(lpszPath), debugstr_w(lpszContentType));
 
   if (lpszPath && (szExt = PathFindExtensionW(lpszPath)) && *szExt &&
       !SHGetValueW(HKEY_CLASSES_ROOT, szExt, L"Content Type",
-                   REG_NONE, szBuff, &dwDummy) &&
+                   NULL, szBuff, &size) &&
       !wcsicmp(lpszContentType, szBuff))
   {
     return TRUE;
@@ -936,7 +939,11 @@ BOOL WINAPI PathMakePrettyW(LPWSTR lpszPath)
     pszIter = lpszPath + 1;
     while (*pszIter)
     {
+#ifdef __REACTOS__
+      *pszIter = RtlDowncaseUnicodeChar(*pszIter);
+#else
       *pszIter = towlower(*pszIter);
+#endif
       pszIter++;
     }
   }
