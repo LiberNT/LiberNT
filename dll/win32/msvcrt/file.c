@@ -1637,7 +1637,9 @@ int CDECL _chsize_s(int fd, __int64 size)
 
 
     info = get_ioinfo(fd);
-    if (info->handle != INVALID_HANDLE_VALUE)
+    if (info->handle == INVALID_HANDLE_VALUE)
+        *_errno() = EBADF;
+    else
     {
         /* save the current file pointer */
         cur = _lseeki64(fd, 0, SEEK_CUR);
