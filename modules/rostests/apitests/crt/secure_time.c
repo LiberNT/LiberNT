@@ -400,6 +400,8 @@ static void mk_tests(void)
     t=mk_input(1101,0,1,8,0,0,0);mk_valid("abovemax-64",1,t,32535244800,0,0,8,1,0,1101,4,0);
     t=mk_input(1101,0,1,20,59,59,0);mk_valid("msvcrtmax-64",1,t,32535291599,59,59,20,1,0,1101,4,0);
     mk_error("abovemsvcrtmax-64",1,mk_input(1101,0,1,21,0,0,0),EINVAL);
+    t=mk_input(69,11,31,12,0,0,0);mk_valid("min32",0,t,-43200,0,0,-12,1,0,70,4,0);
+    mk_error("belowmin-32",0,mk_input(69,11,31,11,59,59,0),EINVAL);
     mk_error("beforeepoch-64",1,mk_input(70,0,0,0,0,0,0),EINVAL);
     mk_error("over32-32",0,mk_input(138,0,19,3,14,8,0),EINVAL);
 
