@@ -138,8 +138,8 @@
 162 stdcall -noname SHQueueUserWorkItem(long long long long long str long) shlwapi.#260
 170 stdcall -noname PathIsNetworkPathW(wstr) shlwapi.PathIsNetworkPathW
 171 stub -noname PathIsNetworkPathA
-172 stub -noname PathBuildRootW
-173 stub -noname PathBuildRootA
+172 stdcall -noname PathBuildRootW(ptr long) shlwapi.PathBuildRootW
+173 stdcall -noname PathBuildRootA(ptr long) shlwapi.PathBuildRootA
 174 stub -noname DriveType
 175 stub -noname IsNetDrive
 181 stub -noname SHMapHandle
