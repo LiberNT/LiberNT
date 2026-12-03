@@ -3688,6 +3688,16 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __REACTOS__
+void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable )
+{
+    struct console *console = screen_buffer->console;
+    char sequence[16];
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    snprintf( sequence, sizeof(sequence), "\x1b[?%u%c", mode, enable ? 'h' : 'l' );
+    tty_write( console, sequence, strlen(sequence) );
+}
+
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size )
 {
     set_console_title( console, title, size );

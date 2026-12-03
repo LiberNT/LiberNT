@@ -652,7 +652,11 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
 
     for (i = 0; i < vt->param_count; i++)
     {
-        switch (vt->params[i])
+        unsigned int mode = vt->params[i];
+
+        if (mode == 1 || mode == 1000 || mode == 1006)
+            tty_forward_vt_input_mode( screen_buffer, mode, enable );
+        switch (mode)
         {
         case 1:
             vt->cursor_keys_application = enable;
@@ -664,8 +668,8 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
         case 1000:
         case 1002:
         case 1003:
-            if (enable) vt->mouse_mode = vt->params[i];
-            else if (vt->mouse_mode == vt->params[i]) vt->mouse_mode = 0;
+            if (enable) vt->mouse_mode = mode;
+            else if (vt->mouse_mode == mode) vt->mouse_mode = 0;
             vt->mouse_x = vt->mouse_y = -1;
             break;
         case 1004:
