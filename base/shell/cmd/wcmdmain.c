@@ -82,6 +82,9 @@ static int line_count;
 static int max_height;
 
 static HANDLE control_c_event;
+#ifdef __REACTOS__
+static volatile LONG at_prompt;
+#endif
 
 #define MAX_WRITECONSOLE_SIZE 65535
 
@@ -595,10 +598,21 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
         inputControl.dwControlKeyState = 0;
 
         /* Allow room for NULL terminator. inputBufferLength is at least 1 due to check above. */
+#ifdef __REACTOS__
+        SetLastError(NO_ERROR);
+#endif
         ret = ReadConsoleW(hInput, inputBuffer, inputBufferLength - 1, numRead, &inputControl);
         if (!ret) {
             break;
         }
+#ifdef __REACTOS__
+        if (!*numRead && GetLastError() == ERROR_OPERATION_ABORTED && ReadAcquire(&at_prompt))
+        {
+            /* Ctrl+C abandoned the typed line: leave it on screen and start the next prompt below it */
+            WCMD_output_asis(L"\r\n");
+            if (echo_mode) WCMD_output_asis(L"\r\n");
+        }
+#endif
 
         inputBuffer[*numRead] = L'\0';
         TRACE("ReadConsole: [%lu][%s]\n", *numRead, wine_dbgstr_w(inputBuffer));
@@ -3587,6 +3601,9 @@ static WCHAR *fetch_next_line(BOOL first_line, WCHAR* buffer)
 
     if (!context) /* interactive mode */
     {
+#ifdef __REACTOS__
+        InterlockedExchange(&at_prompt, TRUE);
+#endif
         /* native does is this way... not symmetrical wrt. echo_mode */
         if (!first_line)
             WCMD_output_asis(WCMD_LoadMessage(WCMD_MOREPROMPT));
@@ -5287,6 +5304,9 @@ RETURN_CODE WCMD_ctrlc_status(void)
 
 static BOOL WINAPI my_event_handler(DWORD ctrl)
 {
+#ifdef __REACTOS__
+    if (ctrl != CTRL_C_EVENT || !ReadAcquire(&at_prompt))
+#endif
     WCMD_output(L"\n");
     if (ctrl == CTRL_C_EVENT)
     {
@@ -5609,6 +5629,9 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
     {
         if (rpl_status == RPL_SUCCESS && toExecute)
         {
+#ifdef __REACTOS__
+            InterlockedExchange(&at_prompt, FALSE);
+#endif
             ResetEvent(control_c_event);
             node_execute(toExecute);
             node_dispose_tree(toExecute);
