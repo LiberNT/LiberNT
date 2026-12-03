@@ -13,7 +13,11 @@
 #include "gfx.h"
 
 #define CAPS_ADVERTISE_BYTES 22
+#define FRAME_ACKNOWLEDGE_BYTES 20
 #define TILE 64
+#define CAPACITY_BATCH 32
+#define CAPACITY_WIDTH (CAPACITY_BATCH * TILE)
+#define NORMAL_CACHE_TILES (100u * 1024 * 1024 / (TILE * TILE * sizeof(UINT32)))
 
 static BYTE ChannelObject[4096];
 static HANDLE ChannelEvent;
@@ -23,6 +27,13 @@ static ZGFX_CONTEXT *Decompressor;
 static BYTE FillPixel[4];
 static UINT32 Fills;
 static UINT32 CacheWrites, CacheReads, ProgressiveWrites;
+static UINT32 CacheEvictions, CacheEvent, StoreEvent, EvictionEvent;
+static UINT16 FirstStoredSlots[2], StoredSlot, ReadSlot, EvictedSlot;
+
+static UINT16 GetUInt16(const BYTE *p)
+{
+    return p[0] | p[1] << 8;
+}
 
 static BOOL WINAPI FakeQuerySessionInformationA(HANDLE server, DWORD session, WTS_INFO_CLASS infoClass, LPSTR *buffer,
                                                 DWORD *returned)
@@ -92,7 +103,7 @@ static BOOL WINAPI FakeVirtualChannelWrite(HANDLE channel, PCHAR buffer, ULONG l
     if (zgfx_decompress(Decompressor, (const BYTE *)buffer, length, &data, &size, 0) < 0) return FALSE;
     while (offset + 8 <= size)
     {
-        UINT16 command = data[offset] | data[offset + 1] << 8;
+        UINT16 command = GetUInt16(data + offset);
         pduLength = data[offset + 4] | data[offset + 5] << 8 | data[offset + 6] << 16 | (UINT32)data[offset + 7] << 24;
         if (pduLength < 8 || pduLength > size - offset) break;
         if (command == RDPGFX_CMDID_SOLIDFILL && pduLength >= 14)
@@ -100,8 +111,24 @@ static BOOL WINAPI FakeVirtualChannelWrite(HANDLE channel, PCHAR buffer, ULONG l
             memcpy(FillPixel, data + offset + 10, sizeof(FillPixel));
             ++Fills;
         }
-        if (command == RDPGFX_CMDID_SURFACETOCACHE) ++CacheWrites;
-        if (command == RDPGFX_CMDID_CACHETOSURFACE) ++CacheReads;
+        if (command == RDPGFX_CMDID_SURFACETOCACHE && pduLength >= 28)
+        {
+            StoredSlot = GetUInt16(data + offset + 18);
+            if (CacheWrites < ARRAYSIZE(FirstStoredSlots)) FirstStoredSlots[CacheWrites] = StoredSlot;
+            ++CacheWrites;
+            StoreEvent = ++CacheEvent;
+        }
+        if (command == RDPGFX_CMDID_CACHETOSURFACE && pduLength >= 14)
+        {
+            ReadSlot = GetUInt16(data + offset + 8);
+            ++CacheReads;
+        }
+        if (command == RDPGFX_CMDID_EVICTCACHEENTRY && pduLength >= 10)
+        {
+            EvictedSlot = GetUInt16(data + offset + 8);
+            ++CacheEvictions;
+            EvictionEvent = ++CacheEvent;
+        }
         if (command == RDPGFX_CMDID_WIRETOSURFACE_2) ++ProgressiveWrites;
         offset += pduLength;
     }
@@ -240,6 +267,91 @@ START_TEST(GfxCacheReuse)
     ok(CacheReads == ARRAYSIZE(tiles), "%lu cache reads for a repeated frame\n", (ULONG)CacheReads);
     ok(CacheWrites == 0 && ProgressiveWrites == 0, "%lu cache stores and %lu progressive messages in the repeated frame\n",
        (ULONG)CacheWrites, (ULONG)ProgressiveWrites);
+
+    CloseGraphicsPipeline(gfx);
+}
+
+static void FillCacheFrame(UINT32 *pixels, UINT32 first, UINT32 count)
+{
+    UINT32 tile, x, y;
+
+    for (tile = 0; tile < count; ++tile)
+        for (y = 0; y < TILE; ++y)
+            for (x = 0; x < TILE; ++x)
+                pixels[y * CAPACITY_WIDTH + tile * TILE + x] =
+                    x < TILE / 2 ? first + tile : 0x00FFFFFF;
+}
+
+static BOOL SendAcknowledgedFrame(RDP_GFX *gfx, const UINT32 *pixels, const GFX_TILE *tiles,
+                                  UINT32 count, UINT32 frameId)
+{
+    RECT refresh;
+
+    if (!GfxSendFrame(gfx, (const BYTE *)pixels, CAPACITY_WIDTH * sizeof(*pixels),
+                      NULL, 0, tiles, count, &refresh))
+        return FALSE;
+
+    PutUInt16(Incoming, RDPGFX_CMDID_FRAMEACKNOWLEDGE);
+    PutUInt16(Incoming + 2, 0);
+    PutUInt32(Incoming + 4, FRAME_ACKNOWLEDGE_BYTES);
+    PutUInt32(Incoming + 8, 0);
+    PutUInt32(Incoming + 12, frameId);
+    PutUInt32(Incoming + 16, frameId);
+    IncomingSize = FRAME_ACKNOWLEDGE_BYTES;
+    return GfxHandleMessages(gfx) && GfxFrameAllowed(gfx);
+}
+
+START_TEST(GfxCacheCapacity)
+{
+    static UINT32 Pixels[CAPACITY_WIDTH * TILE];
+    GFX_TILE tiles[CAPACITY_BATCH];
+    RDP_GFX *gfx = OpenGraphicsPipeline(CAPACITY_WIDTH, TILE);
+    UINT32 first, i, frameId = 0;
+    BOOL sent = TRUE;
+
+    if (!gfx)
+    {
+        CloseGraphicsPipeline(gfx);
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(tiles); ++i)
+        tiles[i] = (GFX_TILE){ (UINT16)(i * TILE), 0, TILE, TILE };
+
+    CacheWrites = CacheReads = CacheEvictions = CacheEvent = 0;
+    for (first = 1; first <= NORMAL_CACHE_TILES; first += CAPACITY_BATCH)
+    {
+        UINT32 count = min(CAPACITY_BATCH, NORMAL_CACHE_TILES - first + 1);
+        FillCacheFrame(Pixels, first, count);
+        sent = SendAcknowledgedFrame(gfx, Pixels, tiles, count, ++frameId);
+        if (!sent) break;
+    }
+    ok(sent, "Could not send and acknowledge the frame starting at tile %lu\n", (ULONG)first);
+    if (!sent)
+    {
+        CloseGraphicsPipeline(gfx);
+        return;
+    }
+
+    ok(CacheWrites == NORMAL_CACHE_TILES && CacheReads == 0 && CacheEvictions == 0,
+       "At the cache limit, got %lu stores, %lu reads and %lu evictions\n",
+       (ULONG)CacheWrites, (ULONG)CacheReads, (ULONG)CacheEvictions);
+
+    FillCacheFrame(Pixels, 1, 1);
+    ok(SendAcknowledgedFrame(gfx, Pixels, tiles, 1, ++frameId), "Could not read the first cached tile\n");
+    ok(CacheReads == 1 && ReadSlot == FirstStoredSlots[0], "First tile did not reuse its original slot\n");
+
+    FillCacheFrame(Pixels, NORMAL_CACHE_TILES + 1, 1);
+    ok(SendAcknowledgedFrame(gfx, Pixels, tiles, 1, ++frameId), "Could not send a new tile at capacity\n");
+    ok(CacheWrites == NORMAL_CACHE_TILES + 1 && CacheEvictions == 1,
+       "Over the cache limit, got %lu stores and %lu evictions\n", (ULONG)CacheWrites, (ULONG)CacheEvictions);
+    ok(EvictedSlot == FirstStoredSlots[1] && StoredSlot == EvictedSlot && EvictionEvent + 1 == StoreEvent,
+       "Expected to evict the second slot before storing the new tile there\n");
+
+    FillCacheFrame(Pixels, 1, 1);
+    ok(SendAcknowledgedFrame(gfx, Pixels, tiles, 1, ++frameId), "Could not send the recently used tile\n");
+    ok(CacheReads == 2 && ReadSlot == FirstStoredSlots[0] && CacheEvictions == 1,
+       "The recently used tile was evicted\n");
 
     CloseGraphicsPipeline(gfx);
 }
