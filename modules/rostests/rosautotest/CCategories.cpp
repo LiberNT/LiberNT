@@ -305,7 +305,8 @@ static const CATEGORY_RULE Rules[] =
     { "imagehlp_winetest", "*", "core:loader" },
     { "loadconfig_apitest", "*", "core:loader" },
     { "managedloader_apitest", "*", "core:loader" },
-    { "mscoree_winetest", "*", "core:loader" },
+    /* FIXME: needs the Mono runtime from an external submodule; kept out of the CI until the CI image carries it */
+    { "mscoree_winetest", "*", "external:mono" },
     { "pefile_apitest", "*", "core:loader" },
     { "runtimeexports_apitest", "*", "core:loader" },
     { "sdk_apitest", "*", "core:loader" },
