@@ -20,6 +20,7 @@ static
 NTSTATUS
 MiAllocateSystemImage(
     _In_ ULONG Pages,
+    _In_ ULONG Protection,
     _Out_ PVOID *ImageBase)
 {
     ULONG Attempts = 0;
@@ -39,7 +40,7 @@ MiAllocateSystemImage(
 
     do
     {
-        Status = MiSystemCommitPages(&MiSystem, Base, Pages, MI_PROT_EXECUTE_READWRITE);
+        Status = MiSystemCommitPages(&MiSystem, Base, Pages, Protection);
     } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
     if (!NT_SUCCESS(Status))
@@ -107,7 +108,8 @@ static
 NTSTATUS
 MiSessionImageCommit(
     _In_ ULONG64 Base,
-    _In_ ULONG Pages)
+    _In_ ULONG Pages,
+    _In_ ULONG Protection)
 {
     PMI_ADDRESS_SPACE Space = MiSessionSpaceOfProcess(PsGetCurrentProcess());
     ULONG64 Address = Base;
@@ -123,8 +125,7 @@ MiSessionImageCommit(
     ASSERT(Space->IsSession && Space->IsSystem);
     ASSERT(Base >= Space->LowestVa && Base + Size - 1 <= Space->HighestVa);
 
-    Status = MiAllocateVirtualMemory(Space, &Address, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT,
-                                     MI_PROT_EXECUTE_READWRITE);
+    Status = MiAllocateVirtualMemory(Space, &Address, &Size, MI_MEM_RESERVE | MI_MEM_COMMIT, Protection);
     ASSERT(!NT_SUCCESS(Status) || (Address == Base && Size >= ((ULONG64)Pages << PAGE_SHIFT)));
     return Status;
 }
@@ -168,8 +169,11 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
                    _Out_ PVOID *ImageBase,
                    _In_ PUNICODE_STRING FileName,
                    _In_ BOOLEAN SessionLoad,
-                   _In_ PKLDR_DATA_TABLE_ENTRY LdrEntry)
+                   _In_ PKLDR_DATA_TABLE_ENTRY LdrEntry,
+                   _Out_ PBOOLEAN ProtectSections)
 {
+    PIMAGE_NT_HEADERS Headers;
+    ULONG InitialProtection;
     SECTION_IMAGE_INFORMATION ImageInformation;
     PSECTION Section = *SectionPtr;
     PVOID View = NULL;
@@ -198,11 +202,22 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
     if (!NT_SUCCESS(Status))
         return Status;
 
+    Headers = RtlImageNtHeader(View);
+    if (Headers == NULL)
+    {
+        MmUnmapViewInSystemSpace(View);
+        return STATUS_INVALID_IMAGE_FORMAT;
+    }
+    *ProtectSections = MmEnforceWriteProtection &&
+                       Headers->OptionalHeader.MajorOperatingSystemVersion >= 5 &&
+                       Headers->OptionalHeader.MajorSubsystemVersion >= 5 &&
+                       Headers->OptionalHeader.SectionAlignment >= PAGE_SIZE;
+    InitialProtection = *ProtectSections ? MI_PROT_READWRITE : MI_PROT_EXECUTE_READWRITE;
     Pages = (ULONG)(ROUND_TO_PAGES(ViewSize) >> PAGE_SHIFT);
 
     if (!SessionLoad)
     {
-        Status = MiAllocateSystemImage(Pages, ImageBase);
+        Status = MiAllocateSystemImage(Pages, InitialProtection, ImageBase);
     }
     else
     {
@@ -219,7 +234,7 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
         }
 
         if (NT_SUCCESS(Status))
-            Status = MiSessionImageCommit(SessionBase, Pages);
+            Status = MiSessionImageCommit(SessionBase, Pages, InitialProtection);
 
         if (NT_SUCCESS(Status))
             *ImageBase = (PVOID)(ULONG_PTR)SessionBase;
@@ -238,46 +253,61 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
 }
 
 static
-VOID
+NTSTATUS
+MiProtectImagePages(
+    _In_opt_ PMI_ADDRESS_SPACE SessionSpace,
+    _In_ ULONG64 Address,
+    _In_ ULONG Pages,
+    _In_ ULONG Protection)
+{
+    ULONG64 Size = (ULONG64)Pages << PAGE_SHIFT;
+    ULONG OldProtection;
+
+    if (SessionSpace != NULL)
+        return MiProtectVirtualMemory(SessionSpace, &Address, &Size, Protection, &OldProtection);
+
+    return MiSystemProtect(&MiSystem, Address, Pages, Protection);
+}
+
+static
+NTSTATUS
 MiWriteProtectSystemImage(
-    _In_ PVOID ImageBase)
+    _In_ PVOID ImageBase,
+    _In_ ULONG Pages,
+    _In_ BOOLEAN ProtectSections)
 {
     PIMAGE_SECTION_HEADER Section;
     PIMAGE_NT_HEADERS NtHeaders;
     PUCHAR PageProtection;
-    ULONG Pages, Page, i;
+    ULONG Page, i;
+    NTSTATUS Status = STATUS_SUCCESS;
     PMI_ADDRESS_SPACE SessionSpace = NULL;
 
-    if (!MmEnforceWriteProtection)
-        return;
+    if (!ProtectSections)
+    {
+        KeSweepICache(ImageBase, (SIZE_T)Pages << PAGE_SHIFT);
+        return STATUS_SUCCESS;
+    }
 
     if (MmIsSessionAddress(ImageBase))
     {
         SessionSpace = MiSessionSpaceOfProcess(PsGetCurrentProcess());
         ASSERT(SessionSpace != NULL && SessionSpace->IsSession);
         if (SessionSpace == NULL)
-            return;
+            return STATUS_INVALID_ADDRESS;
     }
     else if (!MiIsLoadedSystemImage(ImageBase))
     {
-        return;
+        return STATUS_INVALID_ADDRESS;
     }
 
     NtHeaders = RtlImageNtHeader(ImageBase);
     if (NtHeaders == NULL)
-        return;
+        return STATUS_INVALID_IMAGE_FORMAT;
 
-    if (NtHeaders->OptionalHeader.MajorOperatingSystemVersion < 5 ||
-        NtHeaders->OptionalHeader.MajorSubsystemVersion < 5 ||
-        NtHeaders->OptionalHeader.SectionAlignment < PAGE_SIZE)
-    {
-        return;
-    }
-
-    Pages = (ULONG)(ROUND_TO_PAGES(NtHeaders->OptionalHeader.SizeOfImage) >> PAGE_SHIFT);
     PageProtection = ExAllocatePoolWithTag(NonPagedPool, Pages, 'pImM');
     if (PageProtection == NULL)
-        return;
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(PageProtection, Pages);
     Section = IMAGE_FIRST_SECTION(NtHeaders);
@@ -313,27 +343,18 @@ MiWriteProtectSystemImage(
         else
             Protection = (Flags & 4) ? MI_PROT_EXECUTE_READ : MI_PROT_READONLY;
 
-        if (SessionSpace != NULL)
-        {
-            ULONG64 Address = (ULONG64)(ULONG_PTR)ImageBase + ((ULONG64)Page << PAGE_SHIFT);
-            ULONG64 Size = (ULONG64)(Run - Page) << PAGE_SHIFT;
-            ULONG OldProtection;
-            NTSTATUS Status;
+        Status = MiProtectImagePages(SessionSpace, (ULONG_PTR)ImageBase + ((ULONG64)Page << PAGE_SHIFT),
+                                     Run - Page, Protection);
+        if (!NT_SUCCESS(Status))
+            break;
 
-            Status = MiProtectVirtualMemory(SessionSpace, &Address, &Size, Protection, &OldProtection);
-            ASSERT(NT_SUCCESS(Status));
-            UNREFERENCED_PARAMETER(Status);
-        }
-        else
-        {
-            MiSystemProtect(&MiSystem, (ULONG64)(ULONG_PTR)ImageBase + ((ULONG64)Page << PAGE_SHIFT),
-                            Run - Page, Protection);
-        }
         Page = Run;
     }
 
     ExFreePoolWithTag(PageProtection, 'pImM');
-    KeSweepICache(ImageBase, (SIZE_T)Pages << PAGE_SHIFT);
+    if (NT_SUCCESS(Status))
+        KeSweepICache(ImageBase, (SIZE_T)Pages << PAGE_SHIFT);
+    return Status;
 }
 
 static
@@ -634,6 +655,7 @@ MiSessionLoadExistingImage(
     PEPROCESS Process = PsGetCurrentProcess();
     PVOID LoadedImports = MM_SYSLDR_NO_IMPORTS;
     PSECTION Section;
+    BOOLEAN ProtectSections;
     PVOID ImageBase;
     NTSTATUS Status;
 
@@ -658,7 +680,7 @@ MiSessionLoadExistingImage(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Status = MiLoadImageSection(&Section, &ImageBase, NULL, TRUE, LdrEntry);
+    Status = MiLoadImageSection(&Section, &ImageBase, NULL, TRUE, LdrEntry, &ProtectSections);
     if (!NT_SUCCESS(Status))
     {
         MiSessionRemoveImage(Process, LdrEntry);
@@ -677,18 +699,22 @@ MiSessionLoadExistingImage(
     if (NT_SUCCESS(Status))
         Status = MiBindImports(ImageBase, &LdrEntry->BaseDllName, BaseDirectory, &LoadedImports);
 
+    if (NT_SUCCESS(Status))
+        Status = MiWriteProtectSystemImage(ImageBase, (ULONG)(ROUND_TO_PAGES(LdrEntry->SizeOfImage) >> PAGE_SHIFT),
+                                           ProtectSections);
+
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("%wZ could not be placed in this session (0x%lx)\n", &LdrEntry->BaseDllName, Status);
-        MiSessionImageRelease(ImageBase);
         MiSessionRemoveImage(Process, LdrEntry);
-        return Status;
+        MiSessionImageRelease(ImageBase);
     }
 
     MiDropImportReferences(LoadedImports);
     MiFreeImportList(LoadedImports);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
-    MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(LdrEntry);
 
     ASSERT(MiSessionHasImage(Process, LdrEntry));
@@ -729,6 +755,7 @@ MmLoadSystemImageEx(
     _Out_ PVOID *ImageBaseAddress)
 {
     BOOLEAN SessionLoad = (BOOLEAN)(Flags != 0);
+    BOOLEAN ProtectSections;
     UNICODE_STRING Directory, BaseName, FullName;
     PKLDR_DATA_TABLE_ENTRY Entry;
     MM_PREPARED_SYSTEM_IMAGE Prepared = { NULL, NULL };
@@ -814,7 +841,7 @@ MmLoadSystemImageEx(
         goto Unlock;
     }
 
-    Status = MiLoadImageSection((PSECTION *)&Prepared.Section, &ImageBase, FileName, SessionLoad, NULL);
+    Status = MiLoadImageSection((PSECTION *)&Prepared.Section, &ImageBase, FileName, SessionLoad, NULL, &ProtectSections);
     ASSERT(Status != STATUS_ALREADY_COMMITTED);
     if (!SessionLoad)
     {
@@ -866,12 +893,16 @@ MmLoadSystemImageEx(
     MiPublishSystemImage(Entry);
 
     Status = MiBindImports(ImageBase, &Entry->BaseDllName, &Directory, &Imports);
+    if (NT_SUCCESS(Status))
+        Status = MiWriteProtectSystemImage(ImageBase, ImageSize >> PAGE_SHIFT, ProtectSections);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("The imports of %wZ could not be bound (0x%lx)\n", &FullName, Status);
+        DPRINT1("Could not finish loading %wZ (0x%lx)\n", &FullName, Status);
         MiWithdrawSystemImage(Entry);
         if (SessionLoad)
             MiSessionRemoveImage(PsGetCurrentProcess(), Entry);
+        MiDropImportReferences(Imports);
+        MiFreeImportList(Imports);
         MiDiscardImageCopy(ImageBase, ImageSize >> PAGE_SHIFT, SessionLoad);
         MiFreeImageEntry(Entry);
         goto Unlock;
@@ -881,7 +912,6 @@ MmLoadSystemImageEx(
     Entry->Flags |= LDRP_SYSTEM_MAPPED | LDRP_ENTRY_PROCESSED | LDRP_MM_LOADED;
     Entry->Flags &= ~LDRP_LOAD_IN_PROGRESS;
 
-    MiWriteProtectSystemImage(ImageBase);
     MiInitializeImageCookie(Entry);
     ASSERT(!SessionLoad || MiSessionHasImage(PsGetCurrentProcess(), Entry));
 

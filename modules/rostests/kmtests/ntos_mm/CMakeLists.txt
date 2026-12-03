@@ -30,3 +30,8 @@ add_importlibs(mmmaplockedpagesspecifycache_drv ntoskrnl hal)
 target_compile_definitions(mmmaplockedpagesspecifycache_drv PRIVATE KMT_STANDALONE_DRIVER)
 #add_pch(mmmaplockedpagesspecifycache_drv ../include/kmt_test.h)
 add_rostests_file(TARGET mmmaplockedpagesspecifycache_drv)
+
+add_library(mmimageprotection_drv MODULE MmImageProtection_drv.c)
+set_module_type(mmimageprotection_drv kernelmodedriver)
+add_importlibs(mmimageprotection_drv ntoskrnl)
+add_rostests_file(TARGET mmimageprotection_drv)
