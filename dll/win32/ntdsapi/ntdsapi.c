@@ -1341,4 +1341,325 @@ done:
     free(nameW);
     return error;
 }
+static BOOL is_rdn_escaped_special(WCHAR c)
+{
+    return c == ',' || c == '+' || c == '"' || c == '\\' || c == '<' || c == '>' || c == ';' || c == '=' || c == '#';
+}
+
+DWORD WINAPI DsQuoteRdnValueW(DWORD len, LPCWCH value, DWORD *quoted_len, LPWCH quoted)
+{
+    DWORD i, needed = 0;
+    LPWCH out;
+
+    TRACE("(%lu,%s,%p,%p)\n", len, debugstr_wn(value, len), quoted_len, quoted);
+
+    if (!len || !value || !quoted_len || !quoted)
+        return ERROR_INVALID_PARAMETER;
+    for (i = 0; i < len; i++)
+    {
+        if ((value[i] == ' ' && (!i || i == len - 1)) || is_rdn_escaped_special(value[i]))
+            needed += 2;
+        else if (value[i] == '\n' || value[i] == '\r')
+            needed += 3;
+        else
+            needed++;
+    }
+    if (*quoted_len < needed)
+    {
+        *quoted_len = needed;
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    out = quoted;
+    for (i = 0; i < len; i++)
+    {
+        if ((value[i] == ' ' && (!i || i == len - 1)) || is_rdn_escaped_special(value[i]))
+        {
+            *out++ = '\\';
+            *out++ = value[i];
+        }
+        else if (value[i] == '\n' || value[i] == '\r')
+        {
+            *out++ = '\\';
+            *out++ = '0';
+            *out++ = value[i] == '\n' ? 'A' : 'D';
+        }
+        else
+        {
+            *out++ = value[i];
+        }
+    }
+    *quoted_len = needed;
+    return ERROR_SUCCESS;
+}
+
+static DWORD unquote_rdn_value(LPCWCH value, DWORD len, WCHAR *out, DWORD *out_len)
+{
+    DWORD i = 0, start, count = 0;
+    BOOL quoted;
+
+    while (i < len && value[i] == ' ') i++;
+    if (i == len)
+        return ERROR_INVALID_PARAMETER;
+    start = i;
+    quoted = value[i] == '"';
+    if (quoted)
+        i++;
+    else if (value[i] == '#')
+        return ERROR_INVALID_PARAMETER;
+    while (i < len)
+    {
+        WCHAR c = value[i];
+
+        if (quoted && c == '"')
+            break;
+        if (c == '\\')
+        {
+            if (i + 2 < len && hex_digit(value[i + 1]) >= 0 && hex_digit(value[i + 2]) >= 0)
+            {
+                out[count++] = (WCHAR)(hex_digit(value[i + 1]) * 16 + hex_digit(value[i + 2]));
+                i += 3;
+                continue;
+            }
+            if (i + 1 >= len)
+                return ERROR_INVALID_PARAMETER;
+            if (value[i + 1] == ' ')
+            {
+                if (!quoted && i != start && i + 2 != len)
+                    return ERROR_INVALID_PARAMETER;
+            }
+            else if (!is_rdn_escaped_special(value[i + 1]))
+            {
+                return ERROR_INVALID_PARAMETER;
+            }
+            out[count++] = value[i + 1];
+            i += 2;
+            continue;
+        }
+        if (!quoted && is_rdn_escaped_special(c) && c != '#')
+            return ERROR_INVALID_PARAMETER;
+        out[count++] = c;
+        i++;
+    }
+    if (quoted)
+    {
+        if (i == len)
+            return ERROR_INVALID_PARAMETER;
+        for (i++; i < len && value[i] == ' '; i++);
+        if (i != len)
+            return ERROR_INVALID_PARAMETER;
+    }
+    if (!count)
+        return ERROR_INVALID_PARAMETER;
+    *out_len = count;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI DsUnquoteRdnValueW(DWORD len, LPCWCH value, DWORD *unquoted_len, LPWCH unquoted)
+{
+    WCHAR *buffer;
+    DWORD count, error;
+
+    TRACE("(%lu,%s,%p,%p)\n", len, debugstr_wn(value, len), unquoted_len, unquoted);
+
+    if (!len || !value || !unquoted_len || !unquoted)
+        return ERROR_INVALID_PARAMETER;
+    if (!(buffer = malloc(len * sizeof(WCHAR))))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    error = unquote_rdn_value(value, len, buffer, &count);
+    if (!error)
+    {
+        if (*unquoted_len < count)
+        {
+            error = ERROR_BUFFER_OVERFLOW;
+        }
+        else
+        {
+            memcpy(unquoted, buffer, count * sizeof(WCHAR));
+        }
+        *unquoted_len = count;
+    }
+    free(buffer);
+    return error;
+}
+
+static WCHAR *strndupAtoW(LPCCH str, DWORD len, DWORD *lenW)
+{
+    WCHAR *ret;
+
+    *lenW = MultiByteToWideChar(CP_ACP, 0, str, len, NULL, 0);
+    if (!(ret = malloc((*lenW + 1) * sizeof(WCHAR))))
+        return NULL;
+    MultiByteToWideChar(CP_ACP, 0, str, len, ret, *lenW);
+    ret[*lenW] = 0;
+    return ret;
+}
+
+static DWORD rdn_value_to_ansi(const WCHAR *value, DWORD len, DWORD *out_len, LPCH out)
+{
+    DWORD needed = len ? WideCharToMultiByte(CP_ACP, 0, value, len, NULL, 0, NULL, NULL) : 0;
+
+    if (*out_len < needed)
+    {
+        *out_len = needed;
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    if (needed)
+        WideCharToMultiByte(CP_ACP, 0, value, len, out, needed, NULL, NULL);
+    *out_len = needed;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI DsQuoteRdnValueA(DWORD len, LPCCH value, DWORD *quoted_len, LPCH quoted)
+{
+    WCHAR *valueW, *quotedW;
+    DWORD lenW, quotedW_len, error;
+
+    TRACE("(%lu,%s,%p,%p)\n", len, debugstr_an(value, len), quoted_len, quoted);
+
+    if (!len || !value || !quoted_len || !quoted)
+        return ERROR_INVALID_PARAMETER;
+    if (!(valueW = strndupAtoW(value, len, &lenW)))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    quotedW_len = lenW * 3;
+    if (!(quotedW = malloc(quotedW_len * sizeof(WCHAR))))
+    {
+        free(valueW);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    error = DsQuoteRdnValueW(lenW, valueW, &quotedW_len, quotedW);
+    if (!error)
+        error = rdn_value_to_ansi(quotedW, quotedW_len, quoted_len, quoted);
+    free(quotedW);
+    free(valueW);
+    return error;
+}
+
+DWORD WINAPI DsUnquoteRdnValueA(DWORD len, LPCCH value, DWORD *unquoted_len, LPCH unquoted)
+{
+    WCHAR *valueW, *unquotedW;
+    DWORD lenW, count, error;
+
+    TRACE("(%lu,%s,%p,%p)\n", len, debugstr_an(value, len), unquoted_len, unquoted);
+
+    if (!len || !value || !unquoted_len || !unquoted)
+        return ERROR_INVALID_PARAMETER;
+    if (!(valueW = strndupAtoW(value, len, &lenW)))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!(unquotedW = malloc((lenW + 1) * sizeof(WCHAR))))
+    {
+        free(valueW);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    error = lenW ? unquote_rdn_value(valueW, lenW, unquotedW, &count) : ERROR_INVALID_PARAMETER;
+    if (!error)
+        error = rdn_value_to_ansi(unquotedW, count, unquoted_len, unquoted);
+    free(unquotedW);
+    free(valueW);
+    return error;
+}
+
+#define MANGLED_RDN_SUFFIX_LENGTH 41
+
+BOOL WINAPI DsCrackUnquotedMangledRdnW(LPCWSTR rdn, DWORD len, GUID *guid, DS_MANGLE_FOR *type)
+{
+    const WCHAR *suffix;
+    WCHAR text[37];
+    GUID parsed;
+
+    TRACE("(%s,%lu,%p,%p)\n", debugstr_wn(rdn, len), len, guid, type);
+
+    if (type)
+        *type = DS_MANGLE_UNKNOWN;
+    if (!rdn || len <= MANGLED_RDN_SUFFIX_LENGTH)
+        return FALSE;
+    suffix = rdn + len - MANGLED_RDN_SUFFIX_LENGTH;
+    if (suffix[0] != '\n' || suffix[4] != ':')
+        return FALSE;
+    memcpy(text, suffix + 5, 36 * sizeof(WCHAR));
+    text[36] = 0;
+    if (UuidFromStringW((RPC_WSTR)text, &parsed) != RPC_S_OK)
+        return FALSE;
+    if (guid)
+        *guid = parsed;
+    if (type && !memcmp(suffix + 1, L"DEL", 3 * sizeof(WCHAR)))
+        *type = DS_MANGLE_OBJECT_RDN_FOR_DELETION;
+    else if (type && !memcmp(suffix + 1, L"CNF", 3 * sizeof(WCHAR)))
+        *type = DS_MANGLE_OBJECT_RDN_FOR_NAME_CONFLICT;
+    return TRUE;
+}
+
+BOOL WINAPI DsCrackUnquotedMangledRdnA(LPCSTR rdn, DWORD len, GUID *guid, DS_MANGLE_FOR *type)
+{
+    WCHAR *rdnW;
+    DWORD lenW;
+    BOOL ret;
+
+    if (!rdn || !(rdnW = strndupAtoW(rdn, len, &lenW)))
+        return FALSE;
+    ret = DsCrackUnquotedMangledRdnW(rdnW, lenW, guid, type);
+    free(rdnW);
+    return ret;
+}
+
+BOOL WINAPI DsIsMangledRdnValueW(LPCWSTR rdn, DWORD len, DS_MANGLE_FOR desired)
+{
+    DS_MANGLE_FOR type;
+    WCHAR *unquoted;
+    DWORD count;
+    BOOL ret;
+
+    TRACE("(%s,%lu,%d)\n", debugstr_wn(rdn, len), len, desired);
+
+    if (!rdn || !len)
+        return FALSE;
+    if (!(unquoted = malloc(len * sizeof(WCHAR))))
+        return FALSE;
+    if (unquote_rdn_value(rdn, len, unquoted, &count))
+        ret = DsCrackUnquotedMangledRdnW(rdn, len, NULL, &type);
+    else
+        ret = DsCrackUnquotedMangledRdnW(unquoted, count, NULL, &type);
+    free(unquoted);
+    return ret && type == desired;
+}
+
+BOOL WINAPI DsIsMangledRdnValueA(LPCSTR rdn, DWORD len, DS_MANGLE_FOR desired)
+{
+    WCHAR *rdnW;
+    DWORD lenW;
+    BOOL ret;
+
+    if (!rdn || !(rdnW = strndupAtoW(rdn, len, &lenW)))
+        return FALSE;
+    ret = DsIsMangledRdnValueW(rdnW, lenW, desired);
+    free(rdnW);
+    return ret;
+}
+
+BOOL WINAPI DsIsMangledDnW(LPCWSTR dn, DS_MANGLE_FOR desired)
+{
+    LPCWCH rest, key, value;
+    DWORD rest_len, key_len, value_len;
+
+    TRACE("(%s,%d)\n", debugstr_w(dn), desired);
+
+    if (!dn)
+        return FALSE;
+    rest = dn;
+    rest_len = lstrlenW(dn);
+    if (!rest_len || DsGetRdnW(&rest, &rest_len, &key, &key_len, &value, &value_len) || !value_len)
+        return FALSE;
+    return DsIsMangledRdnValueW(value, value_len, desired);
+}
+
+BOOL WINAPI DsIsMangledDnA(LPCSTR dn, DS_MANGLE_FOR desired)
+{
+    WCHAR *dnW;
+    BOOL ret;
+
+    if (!dn || !(dnW = strdupAtoW(dn)))
+        return FALSE;
+    ret = DsIsMangledDnW(dnW, desired);
+    free(dnW);
+    return ret;
+}
 #endif

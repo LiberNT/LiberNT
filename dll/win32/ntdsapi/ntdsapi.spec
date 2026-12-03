@@ -15,8 +15,8 @@
 @ stub DsCrackSpn3W
 @ stdcall DsCrackSpnA(str ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall DsCrackSpnW(wstr ptr ptr ptr ptr ptr ptr ptr)
-@ stub DsCrackUnquotedMangledRdnA
-@ stub DsCrackUnquotedMangledRdnW
+@ stdcall DsCrackUnquotedMangledRdnA(ptr long ptr ptr)
+@ stdcall DsCrackUnquotedMangledRdnW(ptr long ptr ptr)
 @ stdcall DsFreeDomainControllerInfoA(long long ptr)
 @ stdcall DsFreeDomainControllerInfoW(long long ptr)
 @ stdcall DsFreeNameResultA(ptr)
@@ -33,10 +33,10 @@
 @ stdcall DsGetSpnW(long wstr wstr long long ptr ptr ptr ptr)
 @ stdcall DsInheritSecurityIdentityA(ptr long str str)
 @ stdcall DsInheritSecurityIdentityW(ptr long wstr wstr)
-@ stub DsIsMangledDnA
-@ stub DsIsMangledDnW
-@ stub DsIsMangledRdnValueA
-@ stub DsIsMangledRdnValueW
+@ stdcall DsIsMangledDnA(str long)
+@ stdcall DsIsMangledDnW(wstr long)
+@ stdcall DsIsMangledRdnValueA(ptr long long)
+@ stdcall DsIsMangledRdnValueW(ptr long long)
 @ stdcall DsListDomainsInSiteA(ptr str ptr)
 @ stdcall DsListDomainsInSiteW(ptr wstr ptr)
 @ stdcall DsListInfoForServerA(ptr str ptr)
@@ -56,8 +56,8 @@
 @ stdcall DsMakeSpnW(wstr wstr wstr long wstr ptr ptr)
 @ stdcall DsMapSchemaGuidsA(ptr long ptr ptr)
 @ stdcall DsMapSchemaGuidsW(ptr long ptr ptr)
-@ stub DsQuoteRdnValueA
-@ stub DsQuoteRdnValueW
+@ stdcall DsQuoteRdnValueA(long ptr ptr ptr)
+@ stdcall DsQuoteRdnValueW(long ptr ptr ptr)
 @ stdcall DsRemoveDsDomainA(ptr ptr)
 @ stdcall DsRemoveDsDomainW(ptr ptr)
 @ stdcall DsRemoveDsServerA(ptr ptr ptr ptr long)
@@ -84,8 +84,8 @@
 @ stdcall DsServerRegisterSpnW(long wstr wstr)
 @ stdcall DsUnBindA(ptr)
 @ stdcall DsUnBindW(ptr)
-@ stub DsUnquoteRdnValueA
-@ stub DsUnquoteRdnValueW
+@ stdcall DsUnquoteRdnValueA(long ptr ptr ptr)
+@ stdcall DsUnquoteRdnValueW(long ptr ptr ptr)
 @ stdcall DsWriteAccountSpnA(ptr long str long ptr)
 @ stdcall DsWriteAccountSpnW(ptr long wstr long ptr)
 @ stub DsaopBind

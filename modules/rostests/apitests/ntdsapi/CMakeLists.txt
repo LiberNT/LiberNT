@@ -5,6 +5,7 @@ list(APPEND SOURCE
     GetSpn.c
     NoDirectory.c
     PasswordCredentials.c
+    RdnValue.c
     testlist.c)
 
 add_executable(ntdsapi_apitest ${SOURCE})
