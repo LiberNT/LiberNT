@@ -1048,3 +1048,96 @@ Cleanup:
     ReleaseDC(hWnd, Compatible);
     DestroyWindow(hWnd);
 }
+
+static UINT TilePaintRequests;
+
+static LRESULT CALLBACK TilePaintParentProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+{
+    if (message == WM_NOTIFYFORMAT)
+        return NFR_UNICODE;
+    if (message == WM_NOTIFY && ((NMHDR *)lParam)->code == LVN_GETDISPINFOW)
+    {
+        LVITEMW *item = &((NMLVDISPINFOW *)lParam)->item;
+
+        if ((item->mask & LVIF_TEXT) && item->iSubItem >= 1 && item->iSubItem <= 3)
+        {
+            TilePaintRequests |= 1U << item->iSubItem;
+            if (item->pszText && item->cchTextMax > 0)
+                lstrcpynW(item->pszText, L"Secondary text", item->cchTextMax);
+        }
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
+}
+
+START_TEST(ListViewTilePaint)
+{
+    static const WCHAR name[] = L"ListViewTilePaintParent";
+    WNDCLASSW cls = {0};
+    HWND parent, list;
+    HDC screen, surface;
+    HBITMAP bitmap;
+    HGDIOBJ original;
+    LVCOLUMNW column = {LVCF_WIDTH | LVCF_TEXT, 0, 185, L"Column"};
+    LVITEMW item = {LVIF_TEXT};
+    UINT columns[] = {2, 1};
+    LVTILEINFO tile = {sizeof(tile), 0, ARRAYSIZE(columns), columns};
+    LVTILEVIEWINFO layout = {sizeof(layout), LVTVIM_TILESIZE | LVTVIM_COLUMNS,
+                             LVTVIF_FIXEDWIDTH, {240, 0}, 2};
+
+    InitCommonControls();
+    cls.lpfnWndProc = TilePaintParentProc;
+    cls.hInstance = GetModuleHandleW(NULL);
+    cls.lpszClassName = name;
+    ok(RegisterClassW(&cls) != 0, "Could not register the tile parent\n");
+    parent = CreateWindowW(name, L"", WS_OVERLAPPED, 0, 0, 300, 200,
+                           NULL, NULL, cls.hInstance, NULL);
+    ok(parent != NULL, "Could not create the tile parent\n");
+    if (!parent)
+        goto cleanup_class;
+    list = CreateWindowW(WC_LISTVIEWW, L"", WS_CHILD | WS_VISIBLE | LVS_REPORT,
+                         0, 0, 300, 180, parent, NULL, cls.hInstance, NULL);
+    ok(list != NULL, "Could not create the list view\n");
+    if (!list)
+        goto cleanup_parent;
+
+    for (INT i = 0; i <= 3; ++i)
+        ok_long(SendMessageW(list, LVM_INSERTCOLUMNW, i, (LPARAM)&column), i);
+    item.pszText = L"Tile title";
+    ok_long(SendMessageW(list, LVM_INSERTITEMW, 0, (LPARAM)&item), 0);
+    for (INT i = 1; i <= 3; ++i)
+    {
+        item.iSubItem = i;
+        item.pszText = LPSTR_TEXTCALLBACKW;
+        ok_long(SendMessageW(list, LVM_SETITEMW, 0, (LPARAM)&item), TRUE);
+    }
+    ok_long(SendMessageW(list, LVM_SETTILEVIEWINFO, 0, (LPARAM)&layout), TRUE);
+    ok_long(SendMessageW(list, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+    ok_long(SendMessageW(list, LVM_SETVIEW, LV_VIEW_TILE, 0), 1);
+
+    screen = GetDC(list);
+    surface = CreateCompatibleDC(screen);
+    bitmap = CreateCompatibleBitmap(screen, 300, 180);
+    ok(surface && bitmap, "Could not allocate a tile paint surface\n");
+    if (surface && bitmap)
+    {
+        original = SelectObject(surface, bitmap);
+        TilePaintRequests = 0;
+        SendMessageW(list, WM_PRINTCLIENT, (WPARAM)surface, PRF_CLIENT);
+        ok_hex(TilePaintRequests, (1U << 1) | (1U << 2));
+
+        columns[0] = 3;
+        tile.cColumns = 1;
+        ok_long(SendMessageW(list, LVM_SETTILEINFO, 0, (LPARAM)&tile), TRUE);
+        TilePaintRequests = 0;
+        SendMessageW(list, WM_PRINTCLIENT, (WPARAM)surface, PRF_CLIENT);
+        ok_hex(TilePaintRequests, 1U << 3);
+        SelectObject(surface, original);
+    }
+    if (bitmap) DeleteObject(bitmap);
+    if (surface) DeleteDC(surface);
+    ReleaseDC(list, screen);
+cleanup_parent:
+    DestroyWindow(parent);
+cleanup_class:
+    UnregisterClassW(name, cls.hInstance);
+}

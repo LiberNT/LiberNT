@@ -940,7 +940,8 @@ static void TestFolderTileModes(IShellFolder *folder)
         ok_int(count, 4);
 
         static const struct { UINT mode; DWORD controlMode; } cases[] = {
-            {FVM_LIST, LV_VIEW_LIST}, {FVM_TILE, LV_VIEW_TILE}, {FVM_DETAILS, LV_VIEW_DETAILS}
+            {FVM_LIST, LV_VIEW_LIST}, {FVM_TILE, LV_VIEW_TILE}, {FVM_CONTENT, LV_VIEW_TILE},
+            {FVM_DETAILS, LV_VIEW_DETAILS}, {FVM_CONTENT, LV_VIEW_TILE}, {FVM_LIST, LV_VIEW_LIST}
         };
         for (const auto &entry : cases)
         {
@@ -1034,4 +1035,108 @@ START_TEST(FolderTileModes)
         DeactivateActCtx(0, cookie);
     }
     ReleaseActCtx(context);
+}
+
+static void CheckHostedIconSize(IFolderView2 *view, FOLDERVIEWMODE expectedMode, int expectedSize)
+{
+    FOLDERVIEWMODE mode = FVM_AUTO;
+    int size = 0;
+    ok_hex(view->GetViewModeAndIconSize(&mode, &size), S_OK);
+    ok_int(mode, expectedMode);
+    ok_int(size, expectedSize);
+}
+
+static void TestHostedIconSizeIsolation(IShellFolder *folder)
+{
+    CIconPositionsBrowser hosts[2];
+    CComPtr<IShellView> shellViews[2];
+    CComPtr<IFolderView2> views[2];
+    bool created[2] = {};
+    bool ready = true;
+
+    for (UINT i = 0; ready && i < _countof(hosts); ++i)
+    {
+        SFV_CREATE create = { sizeof(create), folder };
+        HRESULT hr = SHCreateShellFolderView(&create, &shellViews[i]);
+        ok_hex(hr, S_OK);
+        if (SUCCEEDED(hr))
+        {
+            FOLDERSETTINGS settings = { FVM_SMALLICON, FWF_AUTOARRANGE };
+            RECT bounds = { 0, 0, 400, 300 };
+            HWND window = NULL;
+            hr = shellViews[i]->CreateViewWindow(NULL, &settings, &hosts[i], &bounds, &window);
+            ok_hex(hr, S_OK);
+            created[i] = SUCCEEDED(hr);
+            if (created[i])
+            {
+                hr = shellViews[i]->QueryInterface(IID_PPV_ARG(IFolderView2, &views[i]));
+                ok_hex(hr, S_OK);
+            }
+        }
+        ready = SUCCEEDED(hr);
+    }
+
+    if (ready)
+    {
+        ok_hex(views[0]->SetViewModeAndIconSize(FVM_SMALLICON, 25), S_OK);
+        ok_hex(views[1]->SetViewModeAndIconSize(FVM_SMALLICON, 31), S_OK);
+        CheckHostedIconSize(views[0], FVM_SMALLICON, 25);
+        CheckHostedIconSize(views[1], FVM_SMALLICON, 31);
+
+        ok_hex(views[1]->SetViewModeAndIconSize(FVM_SMALLICON, 25), S_OK);
+        shellViews[0]->UIActivate(SVUIA_DEACTIVATE);
+        ok_hex(shellViews[0]->DestroyViewWindow(), S_OK);
+        created[0] = false;
+        CheckHostedIconSize(views[1], FVM_SMALLICON, 25);
+
+        static const struct
+        {
+            FOLDERVIEWMODE Mode;
+            int Size;
+        } Steps[] =
+        {
+            { FVM_SMALLICON, 24 }, { FVM_ICON, 40 }, { FVM_ICON, 64 }, { FVM_SMALLICON, 24 },
+        };
+        for (UINT i = 0; i < _countof(Steps); ++i)
+        {
+            ok_hex(views[1]->SetViewModeAndIconSize(Steps[i].Mode, Steps[i].Size), S_OK);
+            CheckHostedIconSize(views[1], Steps[i].Mode, Steps[i].Size);
+        }
+
+        ok_hex(views[1]->SetViewModeAndIconSize(FVM_DETAILS, 16), S_OK);
+        CheckHostedIconSize(views[1], FVM_DETAILS, 16);
+    }
+
+    for (UINT i = 0; i < _countof(hosts); ++i)
+    {
+        if (created[i])
+        {
+            shellViews[i]->UIActivate(SVUIA_DEACTIVATE);
+            shellViews[i]->DestroyViewWindow();
+        }
+    }
+}
+
+START_TEST(FolderViewSizeIsolation)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    {
+        CComPtr<IShellFolder> desktop;
+        CComPtr<IShellFolder> folder;
+        CComHeapPtr<ITEMIDLIST> absolute;
+        WCHAR directory[MAX_PATH];
+        UINT length = GetWindowsDirectoryW(directory, _countof(directory));
+        BOOL ready = length && length < _countof(directory) &&
+                     SHGetDesktopFolder(&desktop) == S_OK &&
+                     SHParseDisplayName(directory, NULL, &absolute, 0, NULL) == S_OK &&
+                     desktop->BindToObject(absolute, NULL, IID_PPV_ARG(IShellFolder, &folder)) == S_OK;
+        ok(ready, "Cannot bind the Windows folder\n");
+        if (ready)
+            TestHostedIconSizeIsolation(folder);
+    }
+    CoUninitialize();
 }
