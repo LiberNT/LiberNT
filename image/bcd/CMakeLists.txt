@@ -168,7 +168,6 @@ add_custom_target(bootloaderimg
     DEPENDS native-mkdiskimg ${CMAKE_CURRENT_BINARY_DIR}/esp.fat preinstall_partition
     VERBATIM)
 
-set(BOOTLOADER_MEDIA_RAMDISK_EXTRA "64M" CACHE STRING "Writable space added to the RAM disk of the live medium")
 set(BOOTLOADER_MEDIA_SECTORS 8192)
 
 set(_zero "00,00,00,00,00,00,00,00")
