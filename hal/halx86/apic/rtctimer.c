@@ -201,10 +201,32 @@ RtcSetClockRate(UCHAR ClockRate)
     HalpReleaseCmosSpinLock();
 }
 
+static
+CODE_SEG("INIT")
+BOOLEAN
+HalpUsePlatformTick(_In_opt_ PCSTR Options)
+{
+    static const CHAR Option[] = "USEPLATFORMTICK";
+    static const CHAR Separators[] = " /\t";
+    SIZE_T Length;
+
+    while (Options && *Options)
+    {
+        Options += strspn(Options, Separators);
+        Length = strcspn(Options, Separators);
+        if (Length == sizeof(Option) - 1 && !_strnicmp(Options, Option, Length))
+            return TRUE;
+
+        Options += Length;
+    }
+
+    return FALSE;
+}
+
 CODE_SEG("INIT")
 VOID
 NTAPI
-HalpInitializeClock(VOID)
+HalpInitializeClock(_In_opt_ PCSTR LoadOptions)
 {
     ULONG_PTR EFlags;
     UCHAR RegisterB;
@@ -213,7 +235,7 @@ HalpInitializeClock(VOID)
     EFlags = __readeflags();
     _disable();
 
-    if (HalpCanUseApicTimerClock())
+    if (!HalpUsePlatformTick(LoadOptions) && HalpCanUseApicTimerClock())
     {
         HalpApicTimerClock = TRUE;
         KeSetProfileIrql(max(PROFILE_LEVEL, CLOCK_LEVEL));
