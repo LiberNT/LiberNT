@@ -450,6 +450,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExCacheAwarePushLock.c
     ntos_po/EmErrataManager.c
     ntos_ke/HalFlushIoBuffers.c
+    ntos_ex/ExPushLockConvert.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c

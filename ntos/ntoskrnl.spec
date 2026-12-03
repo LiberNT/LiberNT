@@ -2125,7 +2125,7 @@
 @ stdcall -arch=win64 ExCleanupAutoExpandPushLock(ptr)
 @ stdcall -arch=win64 ExCleanupRundownProtectionCacheAware(ptr)
 @ stub -arch=win64 ExConvertFastResourceExclusiveToShared
-@ stub -arch=win64 ExConvertPushLockExclusiveToShared
+@ fastcall -arch=win64 ExConvertPushLockExclusiveToShared(ptr)
 @ stub -arch=win64 ExCreateDpcEvent
 @ stdcall -arch=win64 ExCreatePool(long ptr ptr ptr)
 @ stub -arch=win64 ExDeleteDpcEvent
@@ -2212,7 +2212,7 @@
 @ fastcall ExTryAcquirePushLockSharedEx(ptr long)
 @ stdcall ExTryAcquireSpinLockExclusiveAtDpcLevel(ptr)
 @ stdcall ExTryAcquireSpinLockSharedAtDpcLevel(ptr)
-@ stub -arch=win64 ExTryConvertPushLockSharedToExclusiveEx
+@ fastcall -arch=win64 ExTryConvertPushLockSharedToExclusiveEx(ptr long)
 @ stdcall ExTryConvertSharedSpinLockExclusive(ptr)
 @ stdcall -arch=win64 ExTryQueueWorkItem(ptr long)
 @ stub -arch=win64 ExTryToConvertFastResourceSharedToExclusive
