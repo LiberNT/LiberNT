@@ -1000,6 +1000,11 @@ static int XCOPY_ProcessDestParm(WCHAR *supplieddestination, WCHAR *stem, WCHAR 
     WCHAR  actualdestination[MAX_PATH];
     DWORD attribs;
     BOOL isDir = FALSE;
+    size_t length = lstrlenW(supplieddestination);
+
+    if (length >= 2 && supplieddestination[length - 2] == L'\\' &&
+        supplieddestination[length - 1] == L'*')
+        supplieddestination[--length] = 0;
 
     /*
      * Validate the source, expanding to full path ensuring it exists
@@ -1018,7 +1023,7 @@ static int XCOPY_ProcessDestParm(WCHAR *supplieddestination, WCHAR *stem, WCHAR 
         /* Also if destination ends with backslash */
         if ((flags & OPT_ASSUMEDIR &&
             (wcschr(srcspec, '?') || wcschr(srcspec, '*'))) ||
-            (supplieddestination[lstrlenW(supplieddestination)-1] == '\\')) {
+            (length && supplieddestination[length - 1] == L'\\')) {
 
             isDir = TRUE;
 
