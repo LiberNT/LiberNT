@@ -333,6 +333,69 @@ test_legacy_lexical(void)
     ok(!memcmp(w, L"abc\0ZZ", 6 * sizeof(*w)), "w-setrevrange destination differs\n");
 }
 
+static void
+test_literal_edges(void)
+{
+    int x, r, e;
+
+    x = 0;
+    errno = 0;
+    r = psscanf_s("%7", "%%%d", &x);
+    e = errno;
+    ok(r == 1, "n-pctmatch ret=%d\n", r);
+    ok(e == 0, "n-pctmatch errno=%d\n", e);
+    ok(x == 7, "n-pctmatch x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s("x7", "%%%d", &x);
+    e = errno;
+    ok(r == 0, "n-pctmiss ret=%d\n", r);
+    ok(e == 0, "n-pctmiss errno=%d\n", e);
+    ok(x == 0, "n-pctmiss x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s(" %7", "%%%d", &x);
+    e = errno;
+    ok(r == 0, "n-pctspace ret=%d\n", r);
+    ok(e == 0, "n-pctspace errno=%d\n", e);
+    ok(x == 0, "n-pctspace x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s(" q7", "%q%d", &x);
+    e = errno;
+    ok(r == 1, "n-invalidqspace ret=%d\n", r);
+    ok(e == 0, "n-invalidqspace errno=%d\n", e);
+    ok(x == 7, "n-invalidqspace x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s(" ", "%q%d", &x);
+    e = errno;
+    ok(r == EOF, "n-invalidqeof ret=%d\n", r);
+    ok(e == 0, "n-invalidqeof errno=%d\n", e);
+    ok(x == 0, "n-invalidqeof x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = psscanf_s(" ", "%%%d", &x);
+    e = errno;
+    ok(r == 0, "n-pcteof ret=%d\n", r);
+    ok(e == 0, "n-pcteof errno=%d\n", e);
+    ok(x == 0, "n-pcteof x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = pswscanf_s(L" %7", L"%%%d", &x);
+    e = errno;
+    ok(r == 0, "w-pctspace ret=%d\n", r);
+    ok(e == 0, "w-pctspace errno=%d\n", e);
+    ok(x == 0, "w-pctspace x=%d\n", x);
+    x = 0;
+    errno = 0;
+    r = pswscanf_s(L" ", L"%q%d", &x);
+    e = errno;
+    ok(r == 0, "w-invalidqeof ret=%d\n", r);
+    ok(e == 0, "w-invalidqeof errno=%d\n", e);
+    ok(x == 0, "w-invalidqeof x=%d\n", x);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -994,4 +1057,5 @@ START_TEST(secure_scanf)
     ok(f == 0.5f, "w-floatplusdot f=%f\n", f);
 
     test_legacy_lexical();
+    test_literal_edges();
 }
