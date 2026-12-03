@@ -21,11 +21,14 @@ typedef int (CDECL *CTIME32)(char *, size_t, const __time32_t *);
 typedef int (CDECL *CTIME64)(char *, size_t, const __time64_t *);
 typedef int (CDECL *WCTIME32)(wchar_t *, size_t, const __time32_t *);
 typedef int (CDECL *WCTIME64)(wchar_t *, size_t, const __time64_t *);
+typedef int (CDECL *STIME8)(char *, size_t);
+typedef int (CDECL *STIMEW)(wchar_t *, size_t);
 static ASCTIME8 p_asctime_s; static ASCTIMEW p_wasctime_s;
 static GMTIME32 p_gmtime32_s; static GMTIME64 p_gmtime64_s;
 static LTIME32 p_localtime32_s; static LTIME64 p_localtime64_s;
 static CTIME32 p_ctime32_s; static CTIME64 p_ctime64_s;
 static WCTIME32 p_wctime32_s; static WCTIME64 p_wctime64_s;
+static STIME8 p_strdate_s,p_strtime_s; static STIMEW p_wstrdate_s,p_wstrtime_s;
 
 static int load(void)
 {
@@ -41,8 +44,13 @@ static int load(void)
     p_ctime64_s=(CTIME64)GetProcAddress(m,"_ctime64_s");
     p_wctime32_s=(WCTIME32)GetProcAddress(m,"_wctime32_s");
     p_wctime64_s=(WCTIME64)GetProcAddress(m,"_wctime64_s");
+    p_strdate_s=(STIME8)GetProcAddress(m,"_strdate_s");
+    p_strtime_s=(STIME8)GetProcAddress(m,"_strtime_s");
+    p_wstrdate_s=(STIMEW)GetProcAddress(m,"_wstrdate_s");
+    p_wstrtime_s=(STIMEW)GetProcAddress(m,"_wstrtime_s");
     return p_asctime_s && p_wasctime_s && p_gmtime32_s && p_gmtime64_s &&
-        p_localtime32_s && p_localtime64_s && p_ctime32_s && p_ctime64_s && p_wctime32_s && p_wctime64_s;
+        p_localtime32_s && p_localtime64_s && p_ctime32_s && p_ctime64_s && p_wctime32_s && p_wctime64_s &&
+        p_strdate_s && p_strtime_s && p_wstrdate_s && p_wstrtime_s;
 }
 static struct tm base_tm(void)
 {
@@ -263,8 +271,74 @@ static void lt_tests(void)
     errno=0;r=p_localtime64_s(NULL,&z64);e=errno;ok(r==EINVAL,"lt64-nullout ret=%d\n",r);ok(e==EINVAL,"lt64-nullout errno=%d\n",e);
 }
 
+
+static int digit8(char c){return c>='0'&&c<='9';}
+static int digitw(wchar_t c){return c>=L'0'&&c<=L'9';}
+static int st_shape8(const char *b,int date)
+{
+    int i,v;
+    if(strlen(b)!=8||b[2]!=(date?'/':':')||b[5]!=(date?'/':':'))return 0;
+    for(i=0;i<8;i++)if(i!=2&&i!=5&&!digit8(b[i]))return 0;
+    if(date){v=(b[0]-'0')*10+b[1]-'0';if(v<1||v>12)return 0;v=(b[3]-'0')*10+b[4]-'0';return v>=1&&v<=31;}
+    v=(b[0]-'0')*10+b[1]-'0';if(v>23)return 0;v=(b[3]-'0')*10+b[4]-'0';if(v>59)return 0;v=(b[6]-'0')*10+b[7]-'0';return v<=59;
+}
+static int st_shapew(const wchar_t *b,int date)
+{
+    int i,v;
+    if(wcslen(b)!=8||b[2]!=(date?L'/':L':')||b[5]!=(date?L'/':L':'))return 0;
+    for(i=0;i<8;i++)if(i!=2&&i!=5&&!digitw(b[i]))return 0;
+    if(date){v=(b[0]-L'0')*10+b[1]-L'0';if(v<1||v>12)return 0;v=(b[3]-L'0')*10+b[4]-L'0';return v>=1&&v<=31;}
+    v=(b[0]-L'0')*10+b[1]-L'0';if(v>23)return 0;v=(b[3]-L'0')*10+b[4]-L'0';if(v>59)return 0;v=(b[6]-L'0')*10+b[7]-L'0';return v<=59;
+}
+static void st_success8(const char *tag,STIME8 fn,int date,size_t size)
+{
+    char b[12];int r,e;memset(b,0x6d,sizeof(b));errno=0;r=fn(b,size);e=errno;
+    ok(r==0,"st8-%s ret=%d\n",tag,r);ok(e==0,"st8-%s errno=%d\n",tag,e);ok(st_shape8(b,date),"st8-%s shape\n",tag);
+    if(size>9)ok(b[9]==0x6d,"st8-%s sentinel=%02x\n",tag,(unsigned char)b[9]);
+}
+static void st_successw(const char *tag,STIMEW fn,int date,size_t size)
+{
+    wchar_t b[12];int r,e;memset(b,0x6d,sizeof(b));errno=0;r=fn(b,size);e=errno;
+    ok(r==0,"stw-%s ret=%d\n",tag,r);ok(e==0,"stw-%s errno=%d\n",tag,e);ok(st_shapew(b,date),"stw-%s shape\n",tag);
+    if(size>9)ok(b[9]!=0,"stw-%s sentinel zero\n",tag);
+}
+static void st_case8(const char *tag,STIME8 fn,size_t size,int first,int want)
+{
+    char b[12];int r,e;memset(b,0x6d,sizeof(b));errno=0;r=fn(b,size);e=errno;
+    ok(r==want,"st8-%s ret=%d want=%d\n",tag,r,want);ok(e==want,"st8-%s errno=%d want=%d\n",tag,e,want);ok((unsigned char)b[0]==first,"st8-%s first=%02x want=%02x\n",tag,(unsigned char)b[0],first);
+}
+static void st_casew(const char *tag,STIMEW fn,size_t size,int first,int want)
+{
+    wchar_t b[12];int r,e;memset(b,0x6d,sizeof(b));errno=0;r=fn(b,size);e=errno;
+    ok(r==want,"stw-%s ret=%d want=%d\n",tag,r,want);ok(e==want,"stw-%s errno=%d want=%d\n",tag,e,want);ok((unsigned)b[0]==first,"stw-%s first=%04x want=%02x\n",tag,(unsigned)b[0],first);
+}
+static void st_one8(const char *name,STIME8 fn,int date)
+{
+    char tag[40];int r,e;
+#define S8(n,size,first,want) do{strcpy(tag,name);strcat(tag,n);st_case8(tag,fn,size,first,want);}while(0)
+#define V8(n,size) do{strcpy(tag,name);strcat(tag,n);st_success8(tag,fn,date,size);}while(0)
+    S8("-size0",0,0x6d,EINVAL);S8("-size1",1,0,ERANGE);S8("-size8",8,0,ERANGE);V8("-size9",9);V8("-size10",10);
+    errno=0;r=fn(NULL,9);e=errno;strcpy(tag,name);strcat(tag,"-nullout");ok(r==EINVAL,"st8-%s ret=%d\n",tag,r);ok(e==EINVAL,"st8-%s errno=%d\n",tag,e);
+#undef S8
+#undef V8
+}
+static void st_onew(const char *name,STIMEW fn,int date)
+{
+    char tag[40];int r,e;
+#define SW(n,size,first,want) do{strcpy(tag,name);strcat(tag,n);st_casew(tag,fn,size,first,want);}while(0)
+#define VW(n,size) do{strcpy(tag,name);strcat(tag,n);st_successw(tag,fn,date,size);}while(0)
+    SW("-size0",0,0x6d6d,EINVAL);SW("-size1",1,0,ERANGE);SW("-size8",8,0,ERANGE);VW("-size9",9);VW("-size10",10);
+    errno=0;r=fn(NULL,9);e=errno;strcpy(tag,name);strcat(tag,"-nullout");ok(r==EINVAL,"stw-%s ret=%d\n",tag,r);ok(e==EINVAL,"stw-%s errno=%d\n",tag,e);
+#undef SW
+#undef VW
+}
+static void st_tests(void)
+{
+    st_one8("date",p_strdate_s,1);st_one8("time",p_strtime_s,0);st_onew("wdate",p_wstrdate_s,1);st_onew("wtime",p_wstrtime_s,0);
+}
+
 START_TEST(secure_time)
 {
     if(!load()){skip("secure time exports missing\n");return;}
-    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();ct_success();ct_invalid();lt_tests();
+    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();ct_success();ct_invalid();lt_tests();st_tests();
 }
