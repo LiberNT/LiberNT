@@ -400,7 +400,7 @@ static BOOL XCOPY_ReadAnswer(WCHAR *answer)
    ========================================================================= */
 static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                         WCHAR *deststem, WCHAR *destspec,
-                        DWORD flags)
+                        DWORD flags, BOOL *promptOverwrite)
 {
     WIN32_FIND_DATAW *finddata;
     HANDLE          h;
@@ -554,7 +554,7 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
             }
 
             if (!skipFile &&
-                destAttribs != INVALID_FILE_ATTRIBUTES && !(flags & OPT_NOPROMPT) &&
+                destAttribs != INVALID_FILE_ATTRIBUTES && *promptOverwrite &&
                 !XCOPY_IsSameFile(copyFrom, copyTo)) {
 
                 WCHAR answer;
@@ -572,7 +572,7 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                 if (ret)
                     break;
                 if (answer == allChar)
-                    flags |= OPT_NOPROMPT;
+                    *promptOverwrite = FALSE;
                 skipFile = answer == noChar;
             }
 
@@ -679,7 +679,7 @@ static int XCOPY_DoCopy(WCHAR *srcstem, WCHAR *srcspec,
                     lstrcatW(outputpath, L"\\");
                 }
 
-                XCOPY_DoCopy(inputpath, srcspec, outputpath, destspec, flags);
+                XCOPY_DoCopy(inputpath, srcspec, outputpath, destspec, flags, promptOverwrite);
             }
 
             /* Find next one */
@@ -1109,6 +1109,7 @@ int __cdecl wmain (int argc, WCHAR *argvW[])
     WCHAR   destinationspec[MAX_PATH] = {0};  /* Filespec of destination */
     WCHAR   copyCmd[MAXSTRING];               /* COPYCMD env var         */
     DWORD   flags = 0;                        /* Option flags            */
+    BOOL    promptOverwrite;
 
     /* Preinitialize flags based on COPYCMD */
     if (GetEnvironmentVariableW(L"COPYCMD", copyCmd, MAXSTRING)) {
@@ -1162,9 +1163,10 @@ int __cdecl wmain (int argc, WCHAR *argvW[])
     }
 
     /* Now do the hard work... */
+    promptOverwrite = !(flags & OPT_NOPROMPT);
     rc = XCOPY_DoCopy(sourcestem, sourcespec,
                 destinationstem, destinationspec,
-                flags);
+                flags, &promptOverwrite);
 
     /* Clear up exclude list allocated memory */
     while (excludeList) {
