@@ -832,10 +832,10 @@ GetRunBytes(_In_ PVolume DiskVolume,
             _In_ PDataRun Runs,
             _Out_ PULONGLONG ByteCount)
 {
-    ULONGLONG ClusterSize = BytesPerCluster(DiskVolume);
+    ULONGLONG ClusterSize = DiskVolume ? BytesPerCluster(DiskVolume) : 0;
     ULONGLONG Clusters = 0;
 
-    if (!DiskVolume || !Runs || !ByteCount ||
+    if (!Runs || !ByteCount ||
         ClusterSize == 0)
     {
         return STATUS_INVALID_PARAMETER;
@@ -7727,7 +7727,7 @@ FileRecord::SetCompression(_In_opt_ PWSTR StreamName,
     PUCHAR Stored = NULL;
     PUCHAR RecordBackup = NULL;
     PUCHAR OwnerBackup = NULL;
-    ULONGLONG ClusterSize = BytesPerCluster(DiskVolume);
+    ULONGLONG ClusterSize = DiskVolume ? BytesPerCluster(DiskVolume) : 0;
     ULONGLONG UnitBytes = ClusterSize << 4;
     ULONGLONG DataSize = 0;
     ULONGLONG Position = 0;
@@ -7751,7 +7751,7 @@ FileRecord::SetCompression(_In_opt_ PWSTR StreamName,
     NTSTATUS RecoveryStatus = STATUS_SUCCESS;
     NTSTATUS Status;
 
-    if (!DiskVolume || !Header || !Data || ClusterSize == 0)
+    if (!Header || !Data || ClusterSize == 0)
         return STATUS_INVALID_PARAMETER;
     if (DiskVolume->IsReadOnly)
         return STATUS_ACCESS_DENIED;
