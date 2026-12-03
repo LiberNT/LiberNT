@@ -368,6 +368,8 @@ struct FILEOP_PROGRESS
 {
     IOperationsProgressDialog *Dialog;
     ULONGLONG TotalBytes, TotalItems, CompletedBytes, CompletedItems;
+    UINT FileConflictAnswer;
+    BOOL SkippedFileConflict;
 };
 int SHELL32_FileOperation(LPSHFILEOPSTRUCTW lpFileOp, FILEOPCALLBACK Callback, void *CallerData, FILEOP_PROGRESS *Progress = NULL);
 HRESULT SHELL32_CountFileOperation(PCWSTR Path, ULONGLONG *Bytes, ULONGLONG *Items, IOperationsProgressDialog *Dialog = NULL);

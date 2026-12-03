@@ -41,7 +41,7 @@ typedef struct
     DWORD dwYesToAllMask;
     BOOL bManyItems;
     BOOL bManyFiles;
-    BOOL bSkipFileConflicts;
+    UINT FileConflictAnswer;
     BOOL bCancelled;
     IOperationsProgressDialog *progress;
     FILEOP_PROGRESS *sharedProgress;
@@ -451,8 +451,20 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     assert(nKindOfDialog >= 0 && nKindOfDialog < 32);
     if (op && (op->dwYesToAllMask & (1 << nKindOfDialog)))
         return TRUE;
-    if (op && op->bSkipFileConflicts && nKindOfDialog == ASK_OVERWRITE_FILE)
-        return FALSE;
+    UINT *fileAnswer = NULL;
+    if (op && nKindOfDialog == ASK_OVERWRITE_FILE)
+    {
+        fileAnswer = op->sharedProgress ? &op->sharedProgress->FileConflictAnswer : &op->FileConflictAnswer;
+        if (*fileAnswer == IDYES)
+            return TRUE;
+        if (*fileAnswer == IDNO)
+        {
+            op->req->fAnyOperationsAborted = TRUE;
+            if (op->sharedProgress)
+                op->sharedProgress->SkippedFileConflict = TRUE;
+            return FALSE;
+        }
+    }
 
     if (!SHELL_ConfirmIDs(nKindOfDialog, &ids)) return FALSE;
 
@@ -472,11 +484,19 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     {
         if (ret == IDC_YESTOALL)
         {
-            op->dwYesToAllMask |= (1 << nKindOfDialog);
+            if (fileAnswer)
+                *fileAnswer = IDYES;
+            else
+                op->dwYesToAllMask |= (1 << nKindOfDialog);
             ret = IDYES;
         }
-        if (ret == CONFIRM_SKIP_ALL)
-            op->bSkipFileConflicts = TRUE;
+        if (ret == CONFIRM_SKIP_ALL && fileAnswer)
+        {
+            *fileAnswer = IDNO;
+            ret = IDNO;
+        }
+        if (ret == IDNO && fileAnswer && op->sharedProgress)
+            op->sharedProgress->SkippedFileConflict = TRUE;
         if (ret == IDCANCEL)
             op->bCancelled = TRUE;
         if (ret != IDYES)
@@ -2149,6 +2169,8 @@ int SHELL32_FileOperation(LPSHFILEOPSTRUCTW lpFileOp, FILEOPCALLBACK Callback, v
         op.progress = Progress->Dialog;
         op.totalSize.QuadPart = Progress->TotalBytes;
         op.totalItems = Progress->TotalItems;
+        op.bManyFiles = Progress->TotalItems > 1;
+        Progress->SkippedFileConflict = FALSE;
         op.completedSize.QuadPart = Progress->CompletedBytes;
         op.completedItems = Progress->CompletedItems;
     }
