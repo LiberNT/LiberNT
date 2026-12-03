@@ -580,10 +580,7 @@ E1000ReturnNetBufferLists(
     {
         NextNbl = NET_BUFFER_LIST_NEXT_NBL(CurrentNbl);
 
-        /* Get the NET_BUFFER; its MDL is the RX buffer's persistent MDL,
-         * kept for the next indication (freed at queue teardown) */
-
-        /* Free the NBL */
+        /* Queue teardown frees the persistent RX buffer MDL. */
         NdisFreeNetBufferList(CurrentNbl);
 
         /* Find the corresponding RX buffer and mark it available */
