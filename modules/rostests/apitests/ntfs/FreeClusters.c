@@ -284,3 +284,76 @@ START_TEST(DismountWrite)
     TestDismountWrite(Volume, Path);
     DeleteFileW(Path);
 }
+
+START_TEST(SurpriseRemovalWrite)
+{
+    WCHAR SignalPath[MAX_PATH], Path[MAX_PATH];
+    HANDLE File, Signal;
+    DWORD Length, Bytes, Error, Attempt;
+    BYTE Block[4096] = {0x41};
+    BOOL Ready, Done, Removed = FALSE;
+
+    Length = GetEnvironmentVariableW(L"NTFS_REMOVE_READY", SignalPath, ARRAYSIZE(SignalPath));
+    if (!Length || Length >= ARRAYSIZE(SignalPath) || !FindTestVolume())
+    {
+        skip("Requires a disposable NTFSTEST volume and an external removal controller.\n");
+        return;
+    }
+    if (Length < 3 || SignalPath[1] != L':' || SignalPath[2] != L'\\' || !_wcsnicmp(SignalPath, VolumeRoot, 2))
+    {
+        skip("NTFS_REMOVE_READY must be a new file on a separate drive.\n");
+        return;
+    }
+
+    if (!GetTempFileNameW(VolumeRoot, L"rmv", 0, Path))
+    {
+        ok(0, "Creating the test file failed: %lu\n", GetLastError());
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Opening the test file failed: %lu\n", GetLastError());
+        DeleteFileW(Path);
+        return;
+    }
+    Ready = WriteFile(File, Block, sizeof(Block), &Bytes, NULL) && Bytes == sizeof(Block) &&
+            FlushFileBuffers(File) && SetFilePointer(File, 0, NULL, FILE_BEGIN) == 0;
+    ok(Ready, "Priming the cached file failed: %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
+
+    Signal = CreateFileW(SignalPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+    if (Signal == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Creating removal signal failed: %lu\n", GetLastError());
+        goto Cleanup;
+    }
+    CloseHandle(Signal);
+    trace("Remove the test disk, wait for removal to complete, then delete %s\n", wine_dbgstr_w(SignalPath));
+    for (Attempt = 0; Attempt < 300; ++Attempt)
+    {
+        if (GetFileAttributesW(SignalPath) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND)
+            break;
+        Sleep(100);
+    }
+    Removed = Attempt < 300;
+    ok(Removed, "Timed out waiting for confirmation of disk removal.\n");
+    if (Removed)
+    {
+        Block[0] = 0x42;
+        Done = WriteFile(File, Block, sizeof(Block), &Bytes, NULL);
+        Error = GetLastError();
+        ok(!Done && !Bytes, "Old handle wrote %lu bytes after removal, success %d, error %lu\n", Bytes, Done, Error);
+    }
+    else
+    {
+        DeleteFileW(SignalPath);
+    }
+Cleanup:
+    CloseHandle(File);
+    if (!Removed)
+        DeleteFileW(Path);
+}
