@@ -22,10 +22,13 @@ typedef int (CDECL *FREOPEN8)(FILE **, const char *, const char *, FILE *);
 typedef int (CDECL *FREOPENW)(FILE **, const wchar_t *, const wchar_t *, FILE *);
 typedef int (CDECL *MKTEMP8)(char *, size_t);
 typedef int (CDECL *MKTEMPW)(wchar_t *, size_t);
+typedef int (CDECL *SEARCHENV8)(const char *, const char *, char *, size_t);
+typedef int (CDECL *SEARCHENVW)(const wchar_t *, const wchar_t *, wchar_t *, size_t);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
 static PUTENV8 p_putenv_s; static FREOPEN8 p_freopen_s; static FREOPENW p_wfreopen_s;
 static MKTEMP8 p_mktemp_s; static MKTEMPW p_wmktemp_s;
+static SEARCHENV8 p_searchenv_s; static SEARCHENVW p_wsearchenv_s;
 
 static int load(void)
 {
@@ -33,9 +36,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);G("_mktemp_s",p_mktemp_s);G("_wmktemp_s",p_wmktemp_s);G("_searchenv_s",p_searchenv_s);G("_wsearchenv_s",p_wsearchenv_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s && p_mktemp_s && p_wmktemp_s && p_searchenv_s && p_wsearchenv_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
 static int use_writable_root(void)
@@ -326,6 +329,77 @@ static void mktemp_invalidw(const char *tag, const wchar_t *text, size_t size, i
     ok((pat[0] == 0) == clears, "mktempw-%s first=%04x\n", tag, (unsigned int)pat[0]);
 }
 
+
+static int ends8(const char *s, const char *suffix)
+{
+    size_t a=strlen(s), b=strlen(suffix); return a>=b && strcmp(s+a-b,suffix)==0;
+}
+static int endsw(const wchar_t *s, const wchar_t *suffix)
+{
+    size_t a=wcslen(s), b=wcslen(suffix); return a>=b && wcscmp(s+a-b,suffix)==0;
+}
+static void searchenv_invalid8(void)
+{
+    char buf[32]; int r,e;
+    memset(buf,0x55,sizeof(buf)); strcpy(buf,"keep"); errno=0; r=p_searchenv_s(NULL,"SEARCHENVTEST",buf,sizeof(buf)); e=errno;
+    ok(r==EINVAL,"search8-nullfile ret=%d\n",r);ok(e==EINVAL,"search8-nullfile errno=%d\n",e);ok(buf[0]==0,"search8-nullfile first=%02x\n",(unsigned char)buf[0]);
+    errno=0; r=p_searchenv_s("x.tmp","SEARCHENVTEST",NULL,10); e=errno;
+    ok(r==EINVAL,"search8-nullbuf ret=%d\n",r);ok(e==EINVAL,"search8-nullbuf errno=%d\n",e);
+    strcpy(buf,"keep"); errno=0; r=p_searchenv_s("x.tmp","SEARCHENVTEST",buf,0); e=errno;
+    ok(r==EINVAL,"search8-zero ret=%d\n",r);ok(e==EINVAL,"search8-zero errno=%d\n",e);ok(strcmp(buf,"keep")==0,"search8-zero buf=%s\n",buf);
+    memset(buf,0x55,sizeof(buf)); errno=0; r=p_searchenv_s("","SEARCHENVTEST",buf,sizeof(buf)); e=errno;
+    ok(r==ENOENT,"search8-empty ret=%d\n",r);ok(e==ENOENT,"search8-empty errno=%d\n",e);ok(buf[0]==0,"search8-empty first=%02x\n",(unsigned char)buf[0]);
+}
+static void searchenv_missing8(void)
+{
+    char buf[64]; int r,e;
+    p_putenv_s("SEARCHENV_MISSING",""); memset(buf,0x55,sizeof(buf)); strcpy(buf,"untouched"); errno=0;
+    r=p_searchenv_s("not-present-zq.tmp","SEARCHENV_MISSING",buf,sizeof(buf)); e=errno;
+    ok(r==ENOENT,"search8-noenv ret=%d\n",r);ok(e==ENOENT,"search8-noenv errno=%d\n",e);ok(buf[0]==0,"search8-noenv first=%02x\n",(unsigned char)buf[0]);
+}
+static void searchenv_paths8(const char *temp)
+{
+    char dir[MAX_PATH],path[MAX_PATH],env[MAX_PATH],buf[MAX_PATH],want[MAX_PATH]; FILE *f=NULL; int r,e; size_t n;
+    snprintf(dir,sizeof(dir),"%ssearchd",temp); CreateDirectoryA(dir,NULL);
+    snprintf(path,sizeof(path),"%s\\secenv.tmp",dir); remove(path);
+    if(p_fopen_s(&f,path,"w")==0&&f)closefile(f);
+    snprintf(env,sizeof(env),"%s",dir); p_putenv_s("SEARCHENVTEST",env);
+    memset(buf,0x55,sizeof(buf)); errno=0; r=p_searchenv_s("secenv.tmp","SEARCHENVTEST",buf,sizeof(buf)); e=errno;
+    snprintf(want,sizeof(want),"%s\\secenv.tmp",dir);
+    ok(r==0,"search8-env ret=%d\n",r);ok(e==0,"search8-env errno=%d\n",e);ok(strcmp(buf,want)==0,"search8-env out=%s want=%s\n",buf,want);
+    memset(buf,0x55,sizeof(buf)); n=strlen(want); errno=0; r=p_searchenv_s("secenv.tmp","SEARCHENVTEST",buf,n); e=errno;
+    ok(r==ERANGE,"search8-short ret=%d\n",r);ok(e==ERANGE,"search8-short errno=%d\n",e);ok(buf[0]==0,"search8-short first=%02x\n",(unsigned char)buf[0]);
+    memset(buf,0x55,sizeof(buf)); errno=0; r=p_searchenv_s("secwd.tmp","SEARCHENVTEST",buf,sizeof(buf)); e=errno;
+    ok(r==ENOENT,"search8-notfound ret=%d\n",r);ok(e==ENOENT,"search8-notfound errno=%d\n",e);ok(buf[0]==0,"search8-notfound first=%02x\n",(unsigned char)buf[0]);
+    remove(path);RemoveDirectoryA(dir);
+}
+static void searchenv_cwd8(const char *temp)
+{
+    char path[MAX_PATH],buf[MAX_PATH],want[MAX_PATH]; FILE *f=NULL; int r,e;
+    snprintf(path,sizeof(path),"%ssecwd.tmp",temp);remove(path);
+    if(p_fopen_s(&f,path,"w")==0&&f)closefile(f);
+    memset(buf,0x55,sizeof(buf)); errno=0; r=p_searchenv_s("secwd.tmp","SEARCHENVTEST",buf,sizeof(buf)); e=errno;
+    snprintf(want,sizeof(want),"%ssecwd.tmp",temp);
+    ok(r==0,"search8-cwd ret=%d\n",r);ok(e==0,"search8-cwd errno=%d\n",e);ok(strcmp(buf,want)==0,"search8-cwd out=%s want=%s\n",buf,want);
+    remove(path);
+}
+static void searchenv_wide(const char *temp)
+{
+    wchar_t wbuf[MAX_PATH],wwant[MAX_PATH],wfile[32]; char path[MAX_PATH]; FILE *f=NULL; size_t wi; int r,e;
+    for(wi=0;temp[wi]&&wi+1<MAX_PATH;wi++)wwant[wi]=(unsigned char)temp[wi];wwant[wi]=0;
+    wcscat(wwant,L"secwd.tmp"); wcscpy(wfile,L"secwd.tmp");
+    snprintf(path,sizeof(path),"%ssecwd.tmp",temp);remove(path);if(p_fopen_s(&f,path,"w")==0&&f)closefile(f);
+    memset(wbuf,0x55,sizeof(wbuf)); errno=0; r=p_wsearchenv_s(wfile,L"SEARCHENVTEST",wbuf,MAX_PATH); e=errno;
+    ok(r==0,"searchw-cwd ret=%d\n",r);ok(e==0,"searchw-cwd errno=%d\n",e);ok(wcscmp(wbuf,wwant)==0,"searchw-cwd out=%ls want=%ls\n",wbuf,wwant);remove(path);
+    memset(wbuf,0x55,sizeof(wbuf)); wcscpy(wbuf,L"keep"); errno=0; r=p_wsearchenv_s(NULL,L"SEARCHENVTEST",wbuf,MAX_PATH); e=errno;
+    ok(r==EINVAL,"searchw-nullfile ret=%d\n",r);ok(e==EINVAL,"searchw-nullfile errno=%d\n",e);ok(wbuf[0]==0,"searchw-nullfile first=%04x\n",(unsigned int)wbuf[0]);
+    memset(wbuf,0x55,sizeof(wbuf)); errno=0; r=p_wsearchenv_s(L"",L"SEARCHENVTEST",wbuf,MAX_PATH); e=errno;
+    ok(r==ENOENT,"searchw-empty ret=%d\n",r);ok(e==ENOENT,"searchw-empty errno=%d\n",e);ok(wbuf[0]==0,"searchw-empty first=%04x\n",(unsigned int)wbuf[0]);
+    memset(wbuf,0x55,sizeof(wbuf)); wcscpy(wbuf,L"untouched"); errno=0; r=p_wsearchenv_s(L"not-present-zq.tmp",L"SEARCHENV_MISSING",wbuf,MAX_PATH); e=errno;
+    ok(r==ENOENT,"searchw-noenv ret=%d\n",r);ok(e==ENOENT,"searchw-noenv errno=%d\n",e);ok(wbuf[0]==0,"searchw-noenv first=%04x\n",(unsigned int)wbuf[0]);
+    (void)ends8;(void)endsw;
+}
+
 static void tmpnam_shape8(const char *tag, TMPNAM8 fn)
 {
     char a[64], b[64]; int r, e; size_t i, dot;
@@ -397,6 +471,11 @@ START_TEST(secure_file)
     mktemp_invalidw("zerosize", L"mkwXXXXXX", 0, 0);
     errno = 0; r = p_wmktemp_s(NULL, 10); e = errno;
     ok(r == EINVAL, "mktempw-null ret=%d\n", r); ok(e == EINVAL, "mktempw-null errno=%d\n", e);
+    searchenv_invalid8();
+    searchenv_missing8();
+    searchenv_paths8(temp);
+    searchenv_cwd8(temp);
+    searchenv_wide(temp);
     errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
     ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
     reopen_invalid8("nullname", NULL, "r");
