@@ -715,16 +715,37 @@ _FUNCTION_ {
 	        }
 		break;
 	    case '[': {
-                    _CHAR_ *str = suppress ? NULL : va_arg(ap, _CHAR_*);
-                    _CHAR_ *sptr = str;
 		    RTL_BITMAP bitMask;
                     ULONG *Mask;
 		    int invert = 0; /* Set if we are NOT to find the chars */
                     int unterminated;
+                    int wide_output;
+                    char *nstr = NULL, *nptr = NULL;
+                    wchar_t *wstr = NULL, *wptr = NULL;
+                    char outbuf[MB_LEN_MAX];
+                    int outlen, outi;
 #ifdef SECURE
-                    unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
+                    unsigned size;
 #else
                     unsigned size = UINT_MAX;
+#endif
+
+                    wide_output = w_prefix || l_prefix;
+                    if (!wide_output && !h_prefix) {
+#ifdef WIDE_SCANF
+                        wide_output = 1;
+#else
+                        wide_output = 0;
+#endif
+                    }
+                    if (!suppress) {
+                        if (wide_output)
+                            wstr = wptr = va_arg(ap, wchar_t*);
+                        else
+                            nstr = nptr = va_arg(ap, char*);
+                    }
+#ifdef SECURE
+                    size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #endif
 
 		    /* Init our bitmap */
@@ -767,18 +788,44 @@ _FUNCTION_ {
                         if (!fits)
                             break;
 			if (!suppress) {
-                            if(size>1) {
-                                *sptr++ = _CHAR2SUPPORTED_(nch);
-                                size--;
+                            if (wide_output) {
+                                if(size>1) {
+                                    *wptr++ = nch;
+                                    size--;
+                                    st++;
+                                } else {
+                                    _UNLOCK_FILE_(file);
+                                    *wstr = 0;
+                                    *_errno() = ENOMEM;
+                                    HeapFree(GetProcessHeap(), 0, Mask);
+                                    return rd;
+                                }
                             } else {
-                                _UNLOCK_FILE_(file);
-                                *str = 0;
-                                *_errno() = ENOMEM;
-                                HeapFree(GetProcessHeap(), 0, Mask);
-                                return rd;
+#ifdef WIDE_SCANF
+                                outlen = _wctomb_l(outbuf, nch, locale);
+#else
+                                outlen = 1;
+                                outbuf[0] = nch;
+#endif
+                                if (outlen < 0) {
+                                    *nptr = 0;
+                                } else {
+                                    if(size>outlen) {
+                                        for (outi=0; outi<outlen; outi++)
+                                            *nptr++ = outbuf[outi];
+                                        size -= outlen;
+                                        st++;
+                                    } else {
+                                        _UNLOCK_FILE_(file);
+                                        *nstr = 0;
+                                        *_errno() = ENOMEM;
+                                        HeapFree(GetProcessHeap(), 0, Mask);
+                                        return rd;
+                                    }
+                                }
                             }
-                        }
-                        st++;
+                        } else
+                            st++;
                         nch = _GETC_(file);
                         if (width>0) width--;
                     }
@@ -788,7 +835,12 @@ _FUNCTION_ {
                         return _EOF_INPUT_RET;
                     }
                     /* terminate */
-                    if (st && !suppress) *sptr = 0;
+                    if (st && !suppress) {
+                        if (wide_output)
+                            *wptr = 0;
+                        else
+                            *nptr = 0;
+                    }
 		    HeapFree(GetProcessHeap(), 0, Mask);
                 }
                 break;
