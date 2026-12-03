@@ -99,6 +99,13 @@ ExfReleasePushLockShared(
 );
 
 NTKERNELAPI
+BOOLEAN
+NTAPI
+ExTryQueueWorkItem(
+    _Inout_ PWORK_QUEUE_ITEM WorkItem,
+    _In_ WORK_QUEUE_TYPE QueueType);
+
+NTKERNELAPI
 SIZE_T
 NTAPI
 ExSizeOfAutoExpandPushLock(VOID);

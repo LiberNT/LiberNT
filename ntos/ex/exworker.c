@@ -646,6 +646,24 @@ ExQueueWorkItem(
     KeInsertQueue(&ExWorkerQueue[QueueType].WorkerQueue, &WorkItem->List);
 }
 
+BOOLEAN
+NTAPI
+ExTryQueueWorkItem(
+    _Inout_ PWORK_QUEUE_ITEM WorkItem,
+    _In_ WORK_QUEUE_TYPE QueueType)
+{
+    if (WorkItem->List.Flink != NULL)
+        KeBugCheckEx(WORKER_INVALID, 1, (ULONG_PTR)WorkItem, (ULONG_PTR)(LONG_PTR)QueueType, 0);
+    /* FIXME: the queue types of other work queue partitions are refused */
+    if ((ULONG)QueueType >= MaximumWorkQueue)
+        KeBugCheckEx(WORKER_INVALID, 6, (ULONG_PTR)WorkItem, (ULONG_PTR)(LONG_PTR)QueueType, 0);
+    if ((ULONG_PTR)WorkItem->WorkerRoutine < (ULONG_PTR)MmSystemRangeStart)
+        KeBugCheckEx(WORKER_INVALID, 7, (ULONG_PTR)WorkItem, (ULONG_PTR)WorkItem->WorkerRoutine, 0);
+
+    ExQueueWorkItem(WorkItem, QueueType);
+    return TRUE;
+}
+
 /*
  * Says whether the worker threads may be swapped out while they wait. A thread
  * can only change its own swap setting, so each of them is sent an APC that

@@ -2214,7 +2214,7 @@
 @ stdcall ExTryAcquireSpinLockSharedAtDpcLevel(ptr)
 @ stub -arch=win64 ExTryConvertPushLockSharedToExclusiveEx
 @ stdcall ExTryConvertSharedSpinLockExclusive(ptr)
-@ stub -arch=win64 ExTryQueueWorkItem
+@ stdcall -arch=win64 ExTryQueueWorkItem(ptr long)
 @ stub -arch=win64 ExTryToConvertFastResourceSharedToExclusive
 @ stub -arch=win64 ExUnblockOnAddressPushLockEx
 @ stub -arch=win64 ExUnblockPushLockEx
