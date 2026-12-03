@@ -64,12 +64,12 @@
 @ stdcall InitVariantFromVariantArrayElem(ptr long ptr)
 @ stdcall PSCoerceToCanonicalValue(ptr ptr)
 @ stdcall PSCreateAdapterFromPropertyStore(ptr ptr ptr)
-@ stub PSCreateDelayedMultiplexPropertyStore
+@ stdcall PSCreateDelayedMultiplexPropertyStore(long ptr ptr long ptr ptr)
 @ stdcall PSCreateMemoryPropertyStore(ptr ptr)
 @ stdcall PSCreateMultiplexPropertyStore(ptr long ptr ptr)
 @ stdcall PSCreatePropertyChangeArray(ptr ptr ptr long ptr ptr)
 @ stdcall PSCreatePropertyStoreFromObject(ptr long ptr ptr)
-@ stub PSCreatePropertyStoreFromPropertySetStorage
+@ stdcall PSCreatePropertyStoreFromPropertySetStorage(ptr long ptr ptr)
 @ stdcall PSCreateSimplePropertyChange(long ptr ptr ptr ptr)
 @ stdcall PSEnumeratePropertyDescriptions(long ptr ptr)
 @ stdcall PSFormatForDisplay(ptr ptr long ptr long)

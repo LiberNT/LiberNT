@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ElementHelpers.c
     PropertyChange.c
     PSPropertyBag.c
+    SetStorageStores.c
     StoreHelpers.c
     VectorHelpers.c
     StringVectorBuffer.c
