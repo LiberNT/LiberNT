@@ -6,7 +6,7 @@
 @ stdcall DsBindWithCredW(wstr wstr ptr ptr)
 @ stdcall DsBindWithSpnA(str str ptr str ptr)
 @ stdcall DsBindWithSpnW(wstr wstr ptr wstr ptr)
-@ stub DsClientMakeSpnForTargetServerA
+@ stdcall DsClientMakeSpnForTargetServerA(str str ptr ptr)
 @ stdcall DsClientMakeSpnForTargetServerW(wstr wstr ptr ptr)
 @ stdcall DsCrackNamesA(ptr long long long long ptr ptr)
 @ stdcall DsCrackNamesW(ptr long long long long ptr ptr)
@@ -24,13 +24,13 @@
 @ stdcall DsFreePasswordCredentials(ptr)
 @ stdcall DsFreeSchemaGuidMapA(ptr)
 @ stdcall DsFreeSchemaGuidMapW(ptr)
-@ stub DsFreeSpnArrayA
-@ stub DsFreeSpnArrayW
+@ stdcall DsFreeSpnArrayA(long ptr)
+@ stdcall DsFreeSpnArrayW(long ptr)
 @ stdcall DsGetDomainControllerInfoA(ptr str long ptr ptr)
 @ stdcall DsGetDomainControllerInfoW(ptr wstr long ptr ptr)
 @ stdcall DsGetRdnW(ptr ptr ptr ptr ptr ptr)
 @ stdcall DsGetSpnA(long str str long long ptr ptr ptr ptr)
-@ stub DsGetSpnW
+@ stdcall DsGetSpnW(long wstr wstr long long ptr ptr ptr ptr)
 @ stdcall DsInheritSecurityIdentityA(ptr long str str)
 @ stdcall DsInheritSecurityIdentityW(ptr long wstr wstr)
 @ stub DsIsMangledDnA
