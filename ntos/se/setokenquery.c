@@ -843,6 +843,36 @@ SepAnswerAboutToken(
 
 /* PUBLIC FUNCTIONS ***********************************************************/
 
+NTSTATUS
+NTAPI
+SeQuerySecurityAttributesToken(
+    _In_ PACCESS_TOKEN AccessToken,
+    _In_reads_opt_(NumberOfAttributes) PUNICODE_STRING Attributes,
+    _In_ ULONG NumberOfAttributes,
+    _Out_writes_bytes_opt_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG ReturnLength)
+{
+    PTOKEN Token = AccessToken;
+    ULONG Needed = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Token != NULL);
+
+    if ((Length == 0) != (Buffer == NULL))
+        return STATUS_INVALID_PARAMETER;
+
+    KeEnterCriticalRegion();
+    SepAcquireTokenLockShared(Token);
+    Status = SepAnswerSecurityAttributes(Token, Attributes, NumberOfAttributes, Buffer, Length, (ULONG_PTR)Buffer, &Needed);
+    SepReleaseTokenLock(Token);
+    KeLeaveCriticalRegion();
+
+    *ReturnLength = Needed;
+    return Status;
+}
+
 TOKEN_TYPE
 NTAPI
 SeTokenType(

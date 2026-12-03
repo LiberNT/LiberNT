@@ -3189,7 +3189,7 @@
 @ stdcall -arch=win64 SeOpenObjectForDeleteAuditAlarmWithTransaction(ptr ptr ptr ptr ptr long long long ptr ptr)
 @ stub -arch=win64 SeQuerySecureBootPlatformManifest
 @ stub -arch=win64 SeQuerySecureBootPolicyValue
-@ stub -arch=win64 SeQuerySecurityAttributesToken
+@ stdcall -arch=win64 SeQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
 @ stub -arch=win64 SeQuerySecurityAttributesTokenAccessInformation
 @ stdcall -arch=win64 SeQueryServerSiloToken(ptr ptr)
 @ stdcall -arch=win64 SeQuerySessionIdTokenEx(ptr ptr ptr)
