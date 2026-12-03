@@ -96,16 +96,31 @@ VOID
 typedef struct _PO_DEVICE_NOTIFY
 {
     LIST_ENTRY Link;
+    LIST_ENTRY PowerChildren;
+    LIST_ENTRY PowerParents;
     PDEVICE_OBJECT TargetDevice;
-    UCHAR WakeNeeded;
     UCHAR OrderLevel;
     PDEVICE_OBJECT DeviceObject;
-    PVOID Node;
-    PUSHORT DeviceName;
-    PUSHORT DriverName;
+    PWCHAR DeviceName;
+    PWCHAR DriverName;
     ULONG ChildCount;
     ULONG ActiveChild;
+    ULONG ParentCount;
+    ULONG ActiveParent;
 } PO_DEVICE_NOTIFY, *PPO_DEVICE_NOTIFY;
+
+//
+// Directed Runtime Idle State of a Device
+//
+typedef struct _PO_DIRECTED_DRIPS_STATE
+{
+    LIST_ENTRY QueueLink;
+    LIST_ENTRY VisitedQueueLink;
+    volatile ULONG Flags;
+    ULONG CachedFlags;
+    ULONG DeviceUsageCount;
+    PVOID Diagnostic;
+} PO_DIRECTED_DRIPS_STATE, *PPO_DIRECTED_DRIPS_STATE;
 
 //
 // Power IRP Queue

@@ -2768,13 +2768,13 @@
 @ stdcall PoCreatePowerRequest(ptr ptr ptr)
 @ stdcall PoDeletePowerLimitRequest(ptr)
 @ stdcall PoDeletePowerRequest(ptr)
-@ stub -arch=arm64 PoDirectedDripsClearDeviceFlags
-@ stub -arch=arm64 PoDirectedDripsSetDeviceFlags
+@ stdcall -arch=arm64 PoDirectedDripsClearDeviceFlags(ptr long)
+@ stdcall -arch=arm64 PoDirectedDripsSetDeviceFlags(ptr long)
 @ stdcall PoDisableSleepStates(long long ptr)
 @ stdcall -arch=win64 PoEndDeviceBusy(ptr)
-@ stub -arch=win64 PoEnergyEstimationEnabled
-@ stub -arch=arm64 PoFxAddDeviceRelation
-@ stub -arch=win64 PoFxEnableDStateReporting
+@ stdcall -arch=win64 PoEnergyEstimationEnabled()
+@ stdcall -arch=arm64 PoFxAddDeviceRelation(ptr ptr ptr long)
+@ stdcall -arch=win64 PoFxEnableDStateReporting(ptr ptr)
 @ stdcall -version=0xA00+ PoFxIssueComponentPerfStateChange(ptr long long ptr ptr)
 @ stdcall -arch=win64 PoFxIssueComponentPerfStateChangeMultiple(ptr long long long ptr ptr)
 @ stdcall -arch=win64 PoFxNotifySurprisePowerOn(ptr)
@@ -2787,8 +2787,8 @@
 @ stdcall -arch=win64 PoFxRegisterDripsWatchdogCallback(ptr ptr long ptr)
 @ stdcall -version=0xA00+ PoFxRegisterPlugin(ptr ptr)
 @ stdcall -version=0xA00+ PoFxRegisterPluginEx(ptr int64 ptr)
-@ stub -arch=win64 PoFxRegisterPrimaryDevice
-@ stub -arch=arm64 PoFxRemoveDeviceRelation
+@ stdcall -arch=win64 PoFxRegisterPrimaryDevice(ptr ptr ptr)
+@ stdcall -arch=arm64 PoFxRemoveDeviceRelation(ptr ptr ptr)
 @ stdcall -arch=win64 PoFxSetComponentWake(ptr long long)
 @ stdcall -arch=win64 PoFxSetTargetDripsDevicePowerState(ptr long)
 @ stub -arch=arm64 PoGetProcessorIdleAccounting
@@ -2802,8 +2802,8 @@
 @ stdcall -arch=win64 PoRegisterCoalescingCallback(ptr long ptr ptr)
 @ stdcall -arch=win64 PoRegisterForEffectivePowerModeNotifications(long ptr ptr ptr ptr)
 @ stdcall -arch=win64 PoSetDeviceBusyEx(ptr)
-@ stub -arch=win64 PoSetFixedWakeSource
-@ stub -arch=win64 PoSetPowerButtonHoldState
+@ stdcall -arch=win64 PoSetFixedWakeSource(long)
+@ stdcall -arch=win64 PoSetPowerButtonHoldState(long)
 @ stdcall PoSetPowerLimitValue(ptr ptr long ptr)
 @ stdcall PoSetPowerRequest(ptr long)
 @ stdcall -arch=win64 PoSetSystemWakeDevice(ptr)

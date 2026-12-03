@@ -1073,34 +1073,76 @@ typedef struct _IO_MINI_COMPLETION_PACKET_USER
     BOOLEAN Allocated;
 } IO_MINI_COMPLETION_PACKET_USER, *PIO_MINI_COMPLETION_PACKET_USER;
 
+//
+// Symbolic Link Evaluation State
+//
+typedef struct _FILE_SYMLINK_SUPPORT_INFORMATION
+{
+    BOOLEAN LocalToLocal;
+    BOOLEAN LocalToRemote;
+    BOOLEAN RemoteToLocal;
+    BOOLEAN RemoteToRemote;
+} FILE_SYMLINK_SUPPORT_INFORMATION, *PFILE_SYMLINK_SUPPORT_INFORMATION;
+
+//
+// Thread I/O Priority Boost Callback
+//
+typedef
+VOID
+DRIVER_PRIORITY_CALLBACK(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT TargetPriority);
+typedef DRIVER_PRIORITY_CALLBACK *PDRIVER_PRIORITY_CALLBACK;
+
 #define DEVNODE_HISTORY_SIZE 20
 
 //
 // Device Node
 //
+typedef struct _PNP_PROBLEM_CODE_LOG_ENTRY
+{
+    LARGE_INTEGER Timestamp;
+    ULONG Operation;
+    ULONG ProblemCode;
+    NTSTATUS ProblemStatus;
+} PNP_PROBLEM_CODE_LOG_ENTRY, *PPNP_PROBLEM_CODE_LOG_ENTRY;
+
+/* Layout from the Windows 11 public symbols */
 typedef struct _DEVICE_NODE
 {
     struct _DEVICE_NODE *Sibling;
     struct _DEVICE_NODE *Child;
     struct _DEVICE_NODE *Parent;
     struct _DEVICE_NODE *LastChild;
+    PDEVICE_OBJECT PhysicalDeviceObject;
+    UNICODE_STRING InstancePath;
+    UNICODE_STRING ServiceName;
+    PIRP PendingIrp;
+    PVOID FxDevice;
+    volatile LONG FxDeviceLock;
+    KEVENT FxRemoveEvent;
+    volatile LONG FxActivationCount;
+    volatile LONG FxSleepCount;
+    UNICODE_STRING UniqueId;
+    PVOID Plugin;
     ULONG Level;
-    struct _PO_DEVICE_NOTIFY *Notify;
+    POWER_STATE CurrentPowerState;
+    PO_DEVICE_NOTIFY Notify;
     PO_IRP_MANAGER PoIrpManager;
+    volatile LONG PowerFlags;
     PNP_DEVNODE_STATE State;
     PNP_DEVNODE_STATE PreviousState;
     PNP_DEVNODE_STATE StateHistory[DEVNODE_HISTORY_SIZE];
     ULONG StateHistoryEntry;
     NTSTATUS CompletionStatus;
-    PIRP PendingIrp;
     ULONG Flags;
     ULONG UserFlags;
     ULONG Problem;
-    PDEVICE_OBJECT PhysicalDeviceObject;
+    NTSTATUS ProblemStatus;
     PCM_RESOURCE_LIST ResourceList;
     PCM_RESOURCE_LIST ResourceListTranslated;
-    UNICODE_STRING InstancePath;
-    UNICODE_STRING ServiceName;
     PDEVICE_OBJECT DuplicatePDO;
     PIO_RESOURCE_REQUIREMENTS_LIST ResourceRequirements;
     INTERFACE_TYPE InterfaceType;
@@ -1140,12 +1182,56 @@ typedef struct _DEVICE_NODE
     LIST_ENTRY LegacyBusListEntry;
     ULONG DriverUnloadRetryCount;
     struct _DEVICE_NODE *PreviousParent;
-    ULONG DeletedChildren;
+    LONG DeletedChildren;
     ULONG NumaNodeIndex;
+    GUID ContainerID;
+    UCHAR OverrideFlags;
+    ULONG DeviceIdsHash;
+    UCHAR RequiresUnloadedDriver;
+    PVOID PendingEjectRelations;
+    ULONG StateFlags;
+    PVOID RebalanceContext;
+    PVOID IommuExtension;
+    PO_DIRECTED_DRIPS_STATE DirectedDripsState;
+    PNP_PROBLEM_CODE_LOG_ENTRY ProblemCodeLog[4];
+    ULONG ProblemCodeLogNextIndex;
+    LARGE_INTEGER StateTimestamp;
+    LARGE_INTEGER PreviousStateTimestamp;
 #if DBG
     volatile PVOID DiagWalkOwner;
 #endif
 } DEVICE_NODE, *PDEVICE_NODE;
+
+#if defined(_M_ARM64)
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PhysicalDeviceObject) == 0x20);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PendingIrp) == 0x48);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, FxDevice) == 0x50);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, FxRemoveEvent) == 0x60);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, UniqueId) == 0x80);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, Level) == 0x98);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, Notify) == 0xA0);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PoIrpManager) == 0x108);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, State) == 0x12C);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, StateHistoryEntry) == 0x184);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, Flags) == 0x18C);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, ProblemStatus) == 0x198);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, ResourceList) == 0x1A0);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, InterfaceType) == 0x1C0);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, TargetDeviceNotify) == 0x1D8);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, OverUsed1) == 0x210);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, CapabilityFlags) == 0x230);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, DockInfo) == 0x238);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PendedSetInterfaceState) == 0x260);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PreviousParent) == 0x288);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, ContainerID) == 0x298);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PendingEjectRelations) == 0x2B8);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, DirectedDripsState) == 0x2D8);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, ProblemCodeLog) == 0x310);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, StateTimestamp) == 0x378);
+C_ASSERT(FIELD_OFFSET(DEVICE_NODE, PreviousStateTimestamp) == 0x380);
+C_ASSERT(FIELD_OFFSET(PO_DIRECTED_DRIPS_STATE, Flags) == 0x20);
+C_ASSERT(sizeof(PO_DEVICE_NOTIFY) == 0x68);
+#endif
 
 //
 // Resource Aribtrer Entry
