@@ -1083,8 +1083,7 @@ static int CDECL vsnprintf_s_l_opt( char *str, size_t sizeOfBuffer,
             arg_clbk_valist, NULL, &valist);
 
     if (secure) {
-        if(ret >= 0)
-            puts_clbk_str_a(&ctx, 1, &nullbyte);
+        puts_clbk_str_a(&ctx, 1, &nullbyte);
 
         if(ret < 0 && ctx.len) {
             str[0] = '\0';
@@ -1152,8 +1151,7 @@ static int vsnwprintf_s_l_opt( wchar_t *str, size_t sizeOfBuffer,
             arg_clbk_valist, NULL, &valist);
 
     if (secure) {
-        if(ret >= 0)
-            puts_clbk_str_w(&ctx, 1, L"");
+        puts_clbk_str_w(&ctx, 1, L"");
 
         if(ret < 0 && ctx.len) {
             str[0] = '\0';
