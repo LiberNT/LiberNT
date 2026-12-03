@@ -1,5 +1,6 @@
-WiFi firmware for the Broadcom/Cypress BCM43430 and CYW43455 FullMAC SDIO
-chips, as fitted to the Raspberry Pi 3 Model B and Raspberry Pi 5. Installed
+WiFi firmware for the Broadcom/Cypress BCM43430 and CYW43455 and the Synaptics
+BCM43456 FullMAC SDIO chips, as fitted to the Raspberry Pi 3 Model B, the
+Raspberry Pi 5 and the AMPAK AP6256 of the Orange Pi RV2. Installed
 to \SystemRoot\system32\drivers\brcm\ and loaded by the cyw43455 driver
 during chip bring-up.
 
@@ -26,3 +27,17 @@ File: brcmfmac43455-sdio.clm_blob
 File: brcmfmac43455-sdio.txt
   Board NVRAM configuration for the Raspberry Pi 5, from the Raspberry Pi
   firmware. Redistributable for use with Raspberry Pi hardware.
+
+File: brcmfmac43456-sdio.bin
+File: brcmfmac43456-sdio.clm_blob
+  Synaptics firmware image 7.45.96.252 (g8eb0a068) and regulatory (CLM) blob
+  for the BCM43456 (BCM4345C5), distributed by Raspberry Pi in
+  RPi-Distro/firmware-nonfree (branch trixie, commit 3e5433420e51) as
+  debian/added-firmware/brcm/brcmfmac43456-sdio.bin and .clm_blob.
+  Redistributable in object code form solely for use with Synaptics
+  integrated circuit products under LICENCE.synaptics (this directory).
+
+The board NVRAM for the BCM43456 (brcmfmac43456-sdio.txt) is not shipped:
+no AP6256 NVRAM with a redistribution licence is known. Builds pick up
+brcmfmac*-sdio*.txt files from the CYW43455_NVRAM_DIR CMake option and
+install them next to the firmware.

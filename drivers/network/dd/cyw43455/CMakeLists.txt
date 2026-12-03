@@ -33,3 +33,13 @@ add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43430-sdio.txt DESTINATI
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43455-sdio.bin DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43455-sdio.clm_blob DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43455-sdio.txt DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43456-sdio.bin DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/fw/brcmfmac43456-sdio.clm_blob DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+
+set(CYW43455_NVRAM_DIR "" CACHE PATH "Directory holding brcmfmac*-sdio*.txt board NVRAM files to install")
+if(CYW43455_NVRAM_DIR)
+    file(GLOB _cyw43455_nvram ${CYW43455_NVRAM_DIR}/brcmfmac*-sdio*.txt)
+    foreach(_cyw43455_nvram_file ${_cyw43455_nvram})
+        add_cd_file(FILE ${_cyw43455_nvram_file} DESTINATION reactos/system32/drivers/brcm NO_CAB FOR all)
+    endforeach()
+endif()
