@@ -8,13 +8,20 @@
 
 #include <apitest.h>
 #include <errno.h>
+#include <locale.h>
 #include <string.h>
 #include <wchar.h>
 
 typedef char *(CDECL *TOK8)(char *, const char *, char **);
 typedef wchar_t *(CDECL *TOKW)(wchar_t *, const wchar_t *, wchar_t **);
+typedef unsigned char *(CDECL *MBTOK)(unsigned char *, const unsigned char *, unsigned char **);
+typedef unsigned char *(CDECL *MBTOKL)(unsigned char *, const unsigned char *, unsigned char **, void *);
+typedef void *(CDECL *CREATELOCALE)(int, const char *);
 static TOK8 pstrtok_s;
 static TOKW pwcstok_s;
+static MBTOK pmbstok_s;
+static MBTOKL pmbstok_s_l;
+static CREATELOCALE pcreate_locale;
 
 static void memres8(const char *tag, const char *got, const char *expect, size_t len)
 {
@@ -42,9 +49,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("strtok_s",pstrtok_s);G("wcstok_s",pwcstok_s);
+    G("strtok_s",pstrtok_s);G("wcstok_s",pwcstok_s);G("_mbstok_s",pmbstok_s);G("_mbstok_s_l",pmbstok_s_l);G("_create_locale",pcreate_locale);
 #undef G
-    return pstrtok_s && pwcstok_s;
+    return pstrtok_s && pwcstok_s && pmbstok_s && pmbstok_s_l && pcreate_locale;
 }
 static void checkret8(const char *tag, char *got, const char *expect)
 {
@@ -57,9 +64,136 @@ static void checkretw(const char *tag, wchar_t *got, const wchar_t *expect)
     else ok(got != NULL && !wcscmp(got, expect), "%s wide token differs\n", tag);
 }
 
+
+static int moff(const unsigned char *p, const unsigned char *base)
+{
+    return p ? (int)(p - base) : -99;
+}
+
+static void test_mbstok(void)
+{
+    static const unsigned char shaped[21] = {':',':','a','l','p','h','a',0,'b','e','t','a',0,':','g','a','m','m','a',0,0};
+    static const unsigned char dbdelim[] = {0x82,0xa1,0};
+    static const unsigned char dbinput[] = {'a',0x82,0xa1,'b',0};
+    static const unsigned char dbshaped[] = {'a',0,0,'b',0};
+    static const unsigned char dbleading[] = {0x82,0xa1,'a',0};
+    static const unsigned char dbtrailinput[] = {0x82,0x78,'z',0};
+    static const unsigned char dbtraininput[] = {0x82,0x82,'z',0};
+    static const unsigned char leadtailinput[] = {'a',0x82,0};
+    static const unsigned char leadonly[] = {0x82,0};
+    static const unsigned char baddelim[] = {0x82,0};
+    unsigned char d[32], *ctx, *r;
+    void *japanese;
+    int e;
+
+    strcpy((char *)d, "::alpha:beta::gamma:");
+    ctx = NULL; errno = 0; r = pmbstok_s(d, (const unsigned char *)":", &ctx); e = errno;
+    checkret8("m-first", (char *)r, "alpha");
+    ok(e == 0, "m-first errno=%d\n", e);
+    ok(moff(ctx, d) == 8, "m-first ctx=%d expected=8\n", moff(ctx, d));
+    r = pmbstok_s(NULL, (const unsigned char *)":", &ctx);
+    checkret8("m-second", (char *)r, "beta");
+    ok(moff(ctx, d) == 13, "m-second ctx=%d expected=13\n", moff(ctx, d));
+    r = pmbstok_s(NULL, (const unsigned char *)":", &ctx);
+    checkret8("m-third", (char *)r, "gamma");
+    ok(moff(ctx, d) == 20, "m-third ctx=%d expected=20\n", moff(ctx, d));
+    errno = 0; r = pmbstok_s(NULL, (const unsigned char *)":", &ctx); e = errno;
+    checkret8("m-end", (char *)r, NULL);
+    ok(e == 0, "m-end errno=%d\n", e);
+    ok(moff(ctx, d) == 20, "m-end ctx=%d expected=20\n", moff(ctx, d));
+    memres8("m-shaped", (const char *)d, (const char *)shaped, sizeof(shaped));
+
+    strcpy((char *)d, "abc");
+    ctx = NULL; r = pmbstok_s(d, (const unsigned char *)":", &ctx);
+    checkret8("m-nodelim", (char *)r, "abc");
+    ok(moff(ctx, d) == 3, "m-nodelim ctx=%d expected=3\n", moff(ctx, d));
+    r = pmbstok_s(NULL, (const unsigned char *)":", &ctx);
+    checkret8("m-nodelim-end", (char *)r, NULL);
+    strcpy((char *)d, "abc");
+    ctx = NULL; r = pmbstok_s(d, (const unsigned char *)"", &ctx);
+    checkret8("m-emptydelim", (char *)r, "abc");
+    ok(moff(ctx, d) == 3, "m-emptydelim ctx=%d expected=3\n", moff(ctx, d));
+    d[0] = 0; ctx = NULL; errno = 0; r = pmbstok_s(d, (const unsigned char *)":", &ctx); e = errno;
+    checkret8("m-empty", (char *)r, NULL);
+    ok(e == 0, "m-empty errno=%d\n", e);
+    ok(moff(ctx, d) == 0, "m-empty ctx=%d expected=0\n", moff(ctx, d));
+
+    strcpy((char *)d, "ab"); ctx = d; errno = 0; r = pmbstok_s(d, NULL, &ctx); e = errno;
+    ok(r == NULL, "m-nulldelim ret=%p\n", r); ok(e == EINVAL, "m-nulldelim errno=%d\n", e); ok(ctx == d, "m-nulldelim ctx changed\n");
+    errno = 0; r = pmbstok_s(d, (const unsigned char *)":", NULL); e = errno;
+    ok(r == NULL, "m-nullctx ret=%p\n", r); ok(e == EINVAL, "m-nullctx errno=%d\n", e);
+    ctx = NULL; errno = 0; r = pmbstok_s(NULL, (const unsigned char *)":", &ctx); e = errno;
+    ok(r == NULL, "m-nullboth ret=%p\n", r); ok(e == EINVAL, "m-nullboth errno=%d\n", e); ok(ctx == NULL, "m-nullboth ctx changed\n");
+
+    japanese = pcreate_locale(LC_CTYPE, "Japanese_Japan.932");
+    ok(japanese != NULL, "Japanese locale missing\n");
+    if (!japanese)
+        return;
+
+    memcpy(d, dbinput, sizeof(dbinput));
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, dbdelim, &ctx, japanese); e = errno;
+    checkret8("mj-first", (char *)r, "a");
+    ok(e == 0, "mj-first errno=%d\n", e);
+    ok(moff(ctx, d) == 3, "mj-first ctx=%d expected=3\n", moff(ctx, d));
+    memres8("mj-shaped", (const char *)d, (const char *)dbshaped, sizeof(dbshaped));
+    r = pmbstok_s_l(NULL, dbdelim, &ctx, japanese);
+    checkret8("mj-second", (char *)r, "b");
+    ok(moff(ctx, d) == 4, "mj-second ctx=%d expected=4\n", moff(ctx, d));
+    errno = 0; r = pmbstok_s_l(NULL, dbdelim, &ctx, japanese); e = errno;
+    checkret8("mj-end", (char *)r, NULL);
+    ok(e == 0, "mj-end errno=%d\n", e);
+    ok(moff(ctx, d) == 4, "mj-end ctx=%d expected=4\n", moff(ctx, d));
+
+    memcpy(d, dbleading, sizeof(dbleading));
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, dbdelim, &ctx, japanese); e = errno;
+    ok(r == d + 2, "mj-lead ret=%d expected=2\n", (int)(r ? r - d : -99));
+    checkret8("mj-lead-token", (char *)r, "a");
+    ok(e == 0, "mj-lead errno=%d\n", e);
+    ok(moff(ctx, d) == 3, "mj-lead ctx=%d expected=3\n", moff(ctx, d));
+    ok(d[0] == 0x82 && d[1] == 0xa1, "mj-lead preserves=%02x,%02x\n", d[0], d[1]);
+
+    memcpy(d, dbtrailinput, sizeof(dbtrailinput));
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, (const unsigned char *)"x", &ctx, japanese); e = errno;
+    ok(r == d, "mj-trail ret=%d expected=0\n", (int)(r ? r - d : -99));
+    ok(!memcmp(d, dbtrailinput, sizeof(dbtrailinput)), "mj-trail memory differs\n");
+    ok(e == 0, "mj-trail errno=%d\n", e);
+    ok(moff(ctx, d) == 3, "mj-trail ctx=%d expected=3\n", moff(ctx, d));
+
+
+    memcpy(d, dbtraininput, sizeof(dbtraininput));
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, dbdelim, &ctx, japanese); e = errno;
+    ok(r == d, "mj-dbleadtrail ret=%d expected=0\n", (int)(r ? r - d : -99));
+    ok(!memcmp(d, dbtraininput, sizeof(dbtraininput)), "mj-dbleadtrail memory differs\n");
+    ok(e == 0, "mj-dbleadtrail errno=%d\n", e);
+    ok(moff(ctx, d) == 3, "mj-dbleadtrail ctx=%d expected=3\n", moff(ctx, d));
+
+    memcpy(d, leadtailinput, sizeof(leadtailinput));
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, (const unsigned char *)":", &ctx, japanese); e = errno;
+    checkret8("mj-leadtail", (char *)r, "a");
+    ok(e == 0, "mj-leadtail errno=%d\n", e);
+    ok(moff(ctx, d) == 1, "mj-leadtail ctx=%d expected=1\n", moff(ctx, d));
+    ok(d[1] == 0, "mj-leadtail out1=%02x\n", d[1]);
+
+    strcpy((char *)d, "ab");
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, baddelim, &ctx, japanese); e = errno;
+    checkret8("mj-baddelim", (char *)r, "ab");
+    ok(e == EILSEQ, "mj-baddelim errno=%d\n", e);
+    ok(moff(ctx, d) == 2, "mj-baddelim ctx=%d expected=2\n", moff(ctx, d));
+    ok(d[0] == 'a' && d[1] == 'b' && d[2] == 0, "mj-baddelim memory=%02x,%02x,%02x\n", d[0], d[1], d[2]);
+
+    memcpy(d, leadonly, sizeof(leadonly));
+    ctx = NULL; errno = 0; r = pmbstok_s_l(d, (const unsigned char *)":", &ctx, japanese); e = errno;
+    ok(r == NULL, "mj-lonelead ret=%p\n", r);
+    ok(e == 0, "mj-lonelead errno=%d\n", e);
+    ok(moff(ctx, d) == 0, "mj-lonelead ctx=%d expected=0\n", moff(ctx, d));
+    ok(d[0] == 0, "mj-lonelead out0=%02x\n", d[0]);
+}
+
 START_TEST(secure_token)
 {
     if (!load()) { skip("secure token exports missing\n"); return; }
+
+    test_mbstok();
 
     if (pstrtok_s)
     {

@@ -70,16 +70,27 @@
 #undef _EOF_
 #define _EOF_ 0
 #define _GETC_FUNC_(file) (*file++)
+#ifdef STRING_LEN
+#ifdef WIDE_SCANF
+#define _STRTOD_NAME_(func) wstrn_ ## func
+#else
+#define _STRTOD_NAME_(func) strn_ ## func
+#endif
+#else
 #ifdef WIDE_SCANF
 #define _STRTOD_NAME_(func) wstr_ ## func
 #else
 #define _STRTOD_NAME_(func) str_ ## func
 #endif
+#endif
 #ifdef STRING_LEN
+#undef _EOF_
 #ifdef WIDE_SCANF
-#define _GETC_(file) (consumed++, consumed>length ? '\0' : *file++)
+#define _EOF_ WEOF
+#define _GETC_(file) (consumed++, consumed>length ? _EOF_ : *file++)
 #else /* WIDE_SCANF */
-#define _GETC_(file) (consumed++, consumed>length ? '\0' : (unsigned char)*file++)
+#define _EOF_ EOF
+#define _GETC_(file) (consumed++, consumed>length ? _EOF_ : (unsigned char)*file++)
 #endif /* WIDE_SCANF */
 #define _UNGETC_(nch, file) do { file--; consumed--; } while(0)
 #define _LOCK_FILE_(file) do {} while(0)
@@ -149,7 +160,7 @@
 #endif /* STRING */
 #endif /* CONSOLE */
 
-#if (!defined(SECURE) && !defined(STRING_LEN) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
+#if (!defined(SECURE) && (!defined(CONSOLE) || !defined(WIDE_SCANF)))
 struct _STRTOD_NAME_(strtod_scanf_ctx) {
     pthreadlocinfo locinfo;
 #ifdef STRING
@@ -159,6 +170,7 @@ struct _STRTOD_NAME_(strtod_scanf_ctx) {
 #endif
     int length;
     int read;
+    int fetched;
     int cur;
     int unget;
     BOOL err;
@@ -175,6 +187,7 @@ static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
         context->unget = _EOF_;
     } else {
         context->cur = _GETC_FUNC_(context->file);
+        context->fetched++;
         if (context->cur == _EOF_) return WEOF;
     }
 
@@ -221,7 +234,11 @@ _FUNCTION_ {
     nch = _GETC_(file);
     if (nch == _EOF_) {
         _UNLOCK_FILE_(file);
+#if defined(WIDE_SCANF) && defined(SECURE) && defined(STRING)
+        return 0;
+#else
         return _EOF_RET;
+#endif
     }
 
     if(!locale)
@@ -405,6 +422,7 @@ _FUNCTION_ {
                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
 #endif
                     int negative = 0;
+                    int width_limited = width > 0;
                     struct fpnum fp;
                     double cur;
 
@@ -418,11 +436,13 @@ _FUNCTION_ {
                     ctx.file = file;
 #endif
 #ifdef STRING_LEN
-                    if(ctx.length > length-consumed+1) ctx.length = length-consumed+1;
+                    if(ctx.length < 0 || ctx.length > length-consumed+1)
+                        ctx.length = length-consumed+1;
+                    width_limited = width > 0 && width <= length-consumed+1;
 #endif
 
                     fp = fpnum_parse(_STRTOD_NAME_(strtod_scanf_get),
-                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE);
+                            _STRTOD_NAME_(strtod_scanf_unget), &ctx, locinfo, FALSE, TRUE);
                     fpnum_double(&fp, &cur);
                     if(!rd && ctx.err) {
                         _UNLOCK_FILE_(file);
@@ -430,11 +450,13 @@ _FUNCTION_ {
                     }
                     if(ctx.err || !ctx.read)
                         break;
-                    consumed += ctx.read;
+                    consumed += ctx.fetched;
 #ifdef STRING
                     file = ctx.file;
 #endif
                     nch = ctx.cur;
+                    if(width_limited && !ctx.length && nch == _EOF_)
+                        nch = _GETC_(file);
 
                     st = 1;
                     if (!suppress) {
@@ -479,11 +501,13 @@ _FUNCTION_ {
                     /* read until whitespace */
                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
                         if (!suppress) {
-                            *sptr++ = _CHAR2SUPPORTED_(nch);
-                            if(size>1) size--;
-                            else {
+                            if(size>1) {
+                                *sptr++ = _CHAR2SUPPORTED_(nch);
+                                size--;
+                            } else {
                                 _UNLOCK_FILE_(file);
                                 *sptr_beg = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                         }
@@ -514,11 +538,13 @@ _FUNCTION_ {
                     /* read until whitespace */
                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
                         if (!suppress) {
-                            *sptr++ = _WIDE2SUPPORTED_(nch);
-                            if(size>1) size--;
-                            else {
+                            if(size>1) {
+                                *sptr++ = _WIDE2SUPPORTED_(nch);
+                                size--;
+                            } else {
                                 _UNLOCK_FILE_(file);
                                 *sptr_beg = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                         }
@@ -571,6 +597,7 @@ _FUNCTION_ {
                             else {
                                 _UNLOCK_FILE_(file);
                                 *pstr = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                             *str++ = _CHAR2SUPPORTED_(nch);
@@ -597,6 +624,7 @@ _FUNCTION_ {
                             else {
                                 _UNLOCK_FILE_(file);
                                 *pstr = 0;
+                                *_errno() = ENOMEM;
                                 return rd;
                             }
                             *str++ = _WIDE2SUPPORTED_(nch);
@@ -668,27 +696,28 @@ _FUNCTION_ {
 		    }
                     /* read until char is not suitable */
                     while ((width != 0) && (nch != _EOF_)) {
-			if(!invert) {
-			    if(RtlAreBitsSet(&bitMask, nch, 1)) {
-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
-			    } else
-				break;
-			} else {
-			    if(RtlAreBitsClear(&bitMask, nch, 1)) {
-				if (!suppress) *sptr++ = _CHAR2SUPPORTED_(nch);
-			    } else
-				break;
-			}
+                        int fits;
+			if(!invert)
+			    fits = RtlAreBitsSet(&bitMask, nch, 1);
+			else
+			    fits = RtlAreBitsClear(&bitMask, nch, 1);
+                        if (!fits)
+                            break;
+			if (!suppress) {
+                            if(size>1) {
+                                *sptr++ = _CHAR2SUPPORTED_(nch);
+                                size--;
+                            } else {
+                                _UNLOCK_FILE_(file);
+                                *str = 0;
+                                *_errno() = ENOMEM;
+                                HeapFree(GetProcessHeap(), 0, Mask);
+                                return rd;
+                            }
+                        }
                         st++;
                         nch = _GETC_(file);
                         if (width>0) width--;
-                        if(size>1) size--;
-                        else {
-                            _UNLOCK_FILE_(file);
-                            *str = 0;
-                            HeapFree(GetProcessHeap(), 0, Mask);
-                            return rd;
-                        }
                     }
                     /* terminate */
                     if (!suppress) *sptr = 0;
