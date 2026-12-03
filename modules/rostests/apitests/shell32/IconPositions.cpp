@@ -9,6 +9,7 @@
 #include <exdisp.h>
 #include <shlguid.h>
 #include <shellutils.h>
+#include <undocshell.h>
 #include <strsafe.h>
 #include <versionhelpers.h>
 #include "../../../../dll/win32/explorerframe/cabinet/cabinet_res.h"
@@ -1139,4 +1140,74 @@ START_TEST(FolderViewSizeIsolation)
             TestHostedIconSizeIsolation(folder);
     }
     CoUninitialize();
+}
+
+struct IconCacheRequest
+{
+    HANDLE ready, start;
+    HIMAGELIST largeIcons, smallIcons;
+    HRESULT initialized;
+    BOOL available;
+};
+
+static DWORD WINAPI RequestIconLists(void *parameter)
+{
+    IconCacheRequest *request = static_cast<IconCacheRequest *>(parameter);
+    request->initialized = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ReleaseSemaphore(request->ready, 1, NULL);
+    WaitForSingleObject(request->start, INFINITE);
+    if (SUCCEEDED(request->initialized))
+    {
+        request->available = Shell_GetImageLists(&request->largeIcons, &request->smallIcons);
+        CoUninitialize();
+    }
+    return 0;
+}
+
+START_TEST(ShellImageListInitialization)
+{
+    IconCacheRequest requests[16] = {};
+    HANDLE threads[_countof(requests)];
+    HANDLE ready = CreateSemaphoreW(NULL, 0, _countof(requests), NULL);
+    HANDLE start = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(ready && start, "Cannot create icon-cache synchronization objects\n");
+    if (ready && start)
+    {
+        DWORD count = 0;
+        for (; count < _countof(requests); ++count)
+        {
+            requests[count].ready = ready;
+            requests[count].start = start;
+            threads[count] = CreateThread(NULL, 0, RequestIconLists, &requests[count], 0, NULL);
+            if (!threads[count])
+                break;
+        }
+        ok_int(count, _countof(requests));
+        for (DWORD i = 0; i < count; ++i)
+            WaitForSingleObject(ready, INFINITE);
+        SetEvent(start);
+        if (count)
+            WaitForMultipleObjects(count, threads, TRUE, INFINITE);
+
+        HIMAGELIST largeIcons = NULL, smallIcons = NULL;
+        BOOL available = Shell_GetImageLists(&largeIcons, &smallIcons);
+        ok(available && largeIcons && smallIcons, "Cache unavailable after initialization: %d, %p, %p\n",
+           available, largeIcons, smallIcons);
+        for (DWORD i = 0; i < count; ++i)
+        {
+            const IconCacheRequest &request = requests[i];
+            ok_hex(request.initialized, S_OK);
+            if (request.available)
+                ok(request.largeIcons && request.smallIcons &&
+                   request.largeIcons == largeIcons && request.smallIcons == smallIcons,
+                   "Caller %lu received %p, %p; expected %p, %p\n",
+                   i, request.largeIcons, request.smallIcons, largeIcons, smallIcons);
+            else
+                ok(!request.largeIcons && !request.smallIcons, "Caller %lu received partial lists %p, %p\n",
+                   i, request.largeIcons, request.smallIcons);
+            CloseHandle(threads[i]);
+        }
+    }
+    if (start) CloseHandle(start);
+    if (ready) CloseHandle(ready);
 }
