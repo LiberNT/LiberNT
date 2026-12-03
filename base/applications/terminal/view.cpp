@@ -674,16 +674,16 @@ std::string
 TermView::SgrMouseReport(Vt::SgrMouseEvent event, POINT position) const
 {
     if (!m_Tab || !m_Tab->Term || m_Tab->Term->Exited())
-        return {};
+        return std::string();
 
     const Vt::Screen &screen = m_Tab->Term->Screen();
     const size_t history = screen.HistorySize();
     if (FirstVisibleLine() != history)
-        return {};
+        return std::string();
 
     TextPosition cell = HitTest(position.x, position.y, true);
     if (cell.Line < history)
-        return {};
+        return std::string();
     return screen.SgrMouseReport(event, cell.Col, (int)(cell.Line - history));
 }
 
