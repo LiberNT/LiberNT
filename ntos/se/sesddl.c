@@ -850,4 +850,56 @@ SeConvertStringSecurityDescriptorToSecurityDescriptor(
     return Status;
 }
 
+NTSTATUS
+NTAPI
+SeConvertStringSidToSid(
+    _In_ PCWSTR StringSid,
+    _Outptr_ PSID *Sid)
+{
+    PCWSTR Cursor = StringSid;
+    BOOLEAN Owned;
+    PSID Found;
+    PSID Copy;
+    ULONG Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (StringSid == NULL || Sid == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    *Sid = NULL;
+
+    Status = SepSddlParseSid(&Cursor, &Found, &Owned);
+    if (Status == STATUS_INSUFFICIENT_RESOURCES)
+        return STATUS_NO_MEMORY;
+
+    if (!NT_SUCCESS(Status) || *Cursor != UNICODE_NULL)
+    {
+        if (NT_SUCCESS(Status) && Owned) ExFreePoolWithTag(Found, TAG_SID);
+        return STATUS_INVALID_SID;
+    }
+
+    if (Owned)
+    {
+        *Sid = Found;
+        return STATUS_SUCCESS;
+    }
+
+    Length = RtlLengthSid(Found);
+    Copy = ExAllocatePoolWithTag(PagedPool, Length, TAG_SID);
+    if (Copy == NULL)
+        return STATUS_NO_MEMORY;
+
+    Status = RtlCopySid(Length, Copy, Found);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Copy, TAG_SID);
+        return Status;
+    }
+
+    *Sid = Copy;
+    return STATUS_SUCCESS;
+}
+
 /* EOF */

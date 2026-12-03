@@ -3134,8 +3134,8 @@
 @ stdcall -arch=win64 RtlSetThreadPlaceholderCompatibilityMode(long)
 @ stub -arch=win64 RtlShiftLeftBitMap
 @ stub -arch=win64 RtlShiftLeftBitMapEx
-@ stub -arch=win64 RtlSidHashInitialize
-@ stub -arch=win64 RtlSidHashLookup
+@ stdcall -arch=win64 RtlSidHashInitialize(ptr long ptr)
+@ stdcall -arch=win64 RtlSidHashLookup(ptr ptr)
 @ stdcall RtlStringFromGUIDEx(ptr ptr long)
 @ stdcall -arch=win64 RtlStronglyEnumerateEntryHashTable(ptr ptr)
 @ stdcall RtlSuffixUnicodeString(ptr ptr long)
@@ -3166,12 +3166,12 @@
 @ stub -arch=win64 SeAuditingWithTokenForSubcategory
 @ stdcall -arch=win64 SeCheckForCriticalAceRemoval(ptr ptr ptr ptr)
 @ stub -arch=win64 SeCloseObjectAuditAlarmForNonObObject
-@ stub -arch=win64 SeCompareSigningLevels
+@ stdcall -arch=win64 SeCompareSigningLevels(long long)
 @ stdcall -arch=win64 SeComputeAutoInheritByObjectType(ptr ptr ptr)
 @ stub -arch=win64 SeConvertSecurityDescriptorToStringSecurityDescriptor
 @ stub -arch=win64 SeConvertSidToStringSid
 @ stdcall SeConvertStringSecurityDescriptorToSecurityDescriptor(wstr long ptr ptr)
-@ stub -arch=win64 SeConvertStringSidToSid
+@ stdcall -arch=win64 SeConvertStringSidToSid(wstr ptr)
 @ stub -arch=win64 SeCreateAndRegisterAccessCheckDebugContext
 @ stub -arch=win64 SeCreateClientSecurityEx
 @ stub -arch=win64 SeCreateClientSecurityFromSubjectContextEx
@@ -3180,7 +3180,7 @@
 @ stdcall -arch=win64 SeEtwWriteKMCveEvent(ptr ptr)
 @ stdcall -arch=win64 SeExamineSacl(ptr ptr ptr long long ptr ptr)
 @ stub -arch=win64 SeGetCachedSigningLevel
-@ stub -arch=win64 SeGetLinkedToken
+@ stdcall -arch=win64 SeGetLinkedToken(long ptr ptr)
 @ stub -arch=win64 SeGetLogonSessionToken
 @ stdcall SeIsParentOfChildAppContainer(ptr ptr)
 @ stdcall -arch=win64 SeMarkLogonSessionForTerminationNotificationEx(ptr ptr)
@@ -3190,7 +3190,7 @@
 @ stub -arch=win64 SeQuerySecureBootPlatformManifest
 @ stub -arch=win64 SeQuerySecureBootPolicyValue
 @ stdcall -arch=win64 SeQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
-@ stub -arch=win64 SeQuerySecurityAttributesTokenAccessInformation
+@ stdcall -arch=win64 SeQuerySecurityAttributesTokenAccessInformation(ptr ptr long ptr long ptr)
 @ stdcall -arch=win64 SeQueryServerSiloToken(ptr ptr)
 @ stdcall -arch=win64 SeQuerySessionIdTokenEx(ptr ptr ptr)
 @ stdcall -arch=win64 SeRegisterImageVerificationCallback(long long ptr ptr ptr ptr)
@@ -3199,9 +3199,9 @@
 @ stdcall SeSecurityAttributePresent(ptr ptr long)
 @ stub -arch=win64 SeSetSecurityAttributesToken
 @ stub -arch=win64 SeSetSecurityAttributesTokenEx
-@ stub -arch=win64 SeSetSessionIdTokenWithLinked
+@ stdcall -arch=win64 SeSetSessionIdTokenWithLinked(ptr long)
 @ stdcall -arch=win64 SeShouldCheckForAccessRightsFromParent(ptr ptr ptr)
-@ stub -arch=win64 SeSrpAccessCheck
+@ stdcall -arch=win64 SeSrpAccessCheck(ptr long ptr ptr ptr long)
 @ stdcall -arch=win64 SeTokenFromAccessInformation(ptr ptr long ptr)
 @ stub -arch=win64 SeUnRegisterAndFreeAccessCheckDebugContext
 @ stdcall -arch=win64 SeUnregisterImageVerificationCallback(ptr)
@@ -3327,7 +3327,7 @@
 @ stub -arch=arm64 ZwCreateProfileEx
 @ stdcall -arch=win64 ZwCreateRegistryTransaction(ptr long ptr long)
 @ stdcall ZwCreateResourceManager(ptr long ptr ptr ptr long ptr)
-@ stub -arch=win64 ZwCreateSectionEx
+@ stdcall -arch=win64 ZwCreateSectionEx(ptr long ptr ptr long long ptr ptr long)
 @ stdcall ZwCreateTransaction(ptr long ptr ptr ptr long long long ptr ptr)
 @ stdcall ZwCreateTransactionManager(ptr long ptr ptr long long)
 @ stdcall ZwCreateWaitCompletionPacket(ptr long ptr)
@@ -3336,7 +3336,7 @@
 @ stdcall -version=0x602+ -arch=win64 ZwDeleteWnfStateName(ptr)
 @ stdcall ZwEnumerateTransactionObject(ptr long ptr long ptr)
 @ stdcall -arch=win64 ZwFlushBuffersFileEx(ptr long ptr long ptr)
-@ stub -arch=win64 ZwGetCachedSigningLevel
+@ stdcall -arch=win64 ZwGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stub -arch=win64 ZwGetNextProcess
 @ stdcall -version=0x600+ ZwGetNextThread(ptr ptr long long long ptr)
 @ stdcall ZwGetNotificationResourceManager(ptr ptr long ptr ptr long ptr)
@@ -3382,7 +3382,7 @@
 @ stdcall ZwRollbackEnlistment(ptr ptr)
 @ stub -arch=win64 ZwRollbackRegistryTransaction
 @ stdcall ZwRollbackTransaction(ptr long)
-@ stub -arch=win64 ZwSetCachedSigningLevel
+@ stdcall -arch=win64 ZwSetCachedSigningLevel(long long ptr long ptr)
 @ stub -arch=win64 ZwSetInformationCpuPartition
 @ stdcall ZwSetInformationEnlistment(ptr long ptr long)
 @ stdcall ZwSetInformationResourceManager(ptr long ptr long)

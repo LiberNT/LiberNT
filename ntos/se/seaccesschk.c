@@ -1048,6 +1048,22 @@ SeAccessCheckEx(
     return TRUE;
 }
 
+BOOLEAN
+NTAPI
+SeSrpAccessCheck(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _Inout_ PSE_ACCESS_REQUEST Request,
+    _Inout_ PSE_ACCESS_REPLY Reply,
+    _Inout_opt_ PSE_AUDIT_INFO AuditInfo,
+    _In_ KPROCESSOR_MODE AccessMode)
+{
+    PAGED_CODE();
+
+    /* TODO: the software restriction form of the check is the plain one here */
+    return SeAccessCheckEx(SubjectSecurityContext, SubjectContextLocked, Request, Reply, AuditInfo, AccessMode);
+}
+
 /*
  * Answers whether a walk can be skipped: it can only when nothing in the list
  * refuses anything and everyone is already allowed what is wanted.

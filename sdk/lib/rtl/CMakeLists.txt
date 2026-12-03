@@ -102,6 +102,7 @@ list(APPEND SOURCE
     sd.c
     security.c
     sid.c
+    sidhash.c
     boundary.c
     slist.c
     splaytree.c

@@ -121,6 +121,10 @@ KMT_TESTFUNC Test_KdPowerHandler;
 KMT_TESTFUNC Test_IoActivityTracing;
 KMT_TESTFUNC Test_RtlProcessTrustLabelAce;
 KMT_TESTFUNC Test_ExFastResource;
+KMT_TESTFUNC Test_SeKernelExtras2;
+KMT_TESTFUNC Test_SeStringSid2;
+KMT_TESTFUNC Test_SeLinkedToken2;
+KMT_TESTFUNC Test_SeAccessInformation2;
 KMT_TESTFUNC Test_PsKernelExtras2;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
@@ -703,6 +707,10 @@ const KMT_TEST TestList[] =
     { "IoActivityTracing",             Test_IoActivityTracing },
     { "RtlProcessTrustLabelAce",       Test_RtlProcessTrustLabelAce },
     { "ExFastResource",                Test_ExFastResource },
+    { "SeKernelExtras2",               Test_SeKernelExtras2 },
+    { "SeStringSid2",                  Test_SeStringSid2 },
+    { "SeLinkedToken2",                Test_SeLinkedToken2 },
+    { "SeAccessInformation2",          Test_SeAccessInformation2 },
     { "PsKernelExtras2",               Test_PsKernelExtras2 },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },

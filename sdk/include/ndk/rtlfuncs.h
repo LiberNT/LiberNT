@@ -1402,6 +1402,29 @@ RtlAddProcessTrustLabelAce(
 NTSYSAPI
 NTSTATUS
 NTAPI
+RtlSidHashInitialize(
+    _In_reads_opt_(SidCount) PSID_AND_ATTRIBUTES SidAttr,
+    _In_ ULONG SidCount,
+    _Out_ PSID_AND_ATTRIBUTES_HASH SidAttrHash);
+
+NTSYSAPI
+PSID_AND_ATTRIBUTES
+NTAPI
+RtlSidHashLookup(
+    _In_opt_ PSID_AND_ATTRIBUTES_HASH SidAttrHash,
+    _In_opt_ PSID Sid);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
+RtlCheckTokenCapability(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID CapabilitySidToCheck,
+    _Out_ PBOOLEAN HasCapability);
+
+NTSYSAPI
+NTSTATUS
+NTAPI
 RtlAddMandatoryAce(
     _Inout_ PACL Acl,
     _In_ ULONG Revision,
