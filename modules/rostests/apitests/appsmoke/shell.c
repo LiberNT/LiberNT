@@ -10,6 +10,7 @@
 
 #include <objbase.h>
 #include <ole2.h>
+#include <winioctl.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shellapi.h>
@@ -801,10 +802,6 @@ clean:
     RemoveDirectoryW(Directory);
 }
 
-#define PASTE_DIRECTORIES 64
-#define PASTE_FILES_PER_DIRECTORY 128
-#define PASTE_TIMEOUT 120000
-
 static BOOL PressExplorerKey(HWND Window, WORD Key, WORD Modifier)
 {
     INPUT Inputs[4] = {0};
@@ -831,66 +828,90 @@ static BOOL PressExplorerKey(HWND Window, WORD Key, WORD Modifier)
     return SendInput(Count, Inputs, sizeof(Inputs[0])) == Count;
 }
 
-static HWND OpenPasteFolder(const WCHAR *Path, const WCHAR *Selection)
+static HWND OpenPasteFolder(const WCHAR *Path)
 {
     WINDOW_SEARCH Search = {0};
-    BOOL Opened;
 
-    if (Selection)
-    {
-        PIDLIST_ABSOLUTE Folder = ILCreateFromPathW(Path);
-        PIDLIST_ABSOLUTE FullItem = ILCreateFromPathW(Selection);
-        PCUITEMID_CHILD Item = FullItem ? ILFindLastID(FullItem) : NULL;
-
-        Opened = Folder && Item && SUCCEEDED(SHOpenFolderAndSelectItems(Folder, 1, &Item, 0));
-        ILFree(FullItem);
-        ILFree(Folder);
-    }
-    else
-        Opened = (INT_PTR)ShellExecuteW(NULL, L"open", Path, NULL, NULL, SW_SHOWNORMAL) > 32;
-
-    if (!Opened)
+    if ((INT_PTR)ShellExecuteW(NULL, L"open", Path, NULL, NULL, SW_SHOWNORMAL) <= 32)
         return NULL;
-
     Search.Class = L"CabinetWClass";
     Search.Title = PathFindFileNameW(Path);
-    return WaitWindow(&Search, NULL, SHELL_WINDOW_BUDGET);
+    return WaitWindow(&Search, NULL, 5000);
 }
 
-static BOOL ClipboardHasFolder(const WCHAR *Path, DWORD Previous)
+static HRESULT PutPasteClipboard(HWND Owner, const WCHAR *Path)
 {
-    DWORD Start = GetTickCount(), Sequence = Previous;
-    WCHAR Expected[MAX_PATH];
-    UINT ItemCount = 0;
-    BOOL Match = FALSE;
+    PIDLIST_ABSOLUTE Pidl = NULL;
+    PCUITEMID_CHILD Child;
+    IShellFolder *Parent = NULL;
+    IDataObject *Data = NULL;
+    UINT Formats[] = {CF_HDROP, RegisterClipboardFormat(CFSTR_SHELLIDLIST),
+                      RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT)};
+    HGLOBAL Handles[ARRAYSIZE(Formats)] = {NULL};
+    FORMATETC Format = {0, NULL, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    DWORD *Effect;
+    HRESULT Hr;
+    UINT Index;
 
-    DWORD ExpectedLength = GetLongPathNameW(Path, Expected, ARRAYSIZE(Expected));
-
-    if (!ExpectedLength || ExpectedLength >= ARRAYSIZE(Expected))
-        return FALSE;
-
-    do
+    Hr = SHParseDisplayName(Path, NULL, &Pidl, 0, NULL);
+    if (SUCCEEDED(Hr))
+        Hr = SHBindToParent(Pidl, &IID_IShellFolder, (void **)&Parent, &Child);
+    if (SUCCEEDED(Hr))
+        Hr = IShellFolder_GetUIObjectOf(Parent, Owner, 1, &Child, &IID_IDataObject, NULL, (void **)&Data);
+    for (Index = 0; SUCCEEDED(Hr) && Index < 2; Index++)
     {
-        if (IsClipboardFormatAvailable(CF_HDROP) && OpenClipboard(NULL))
+        STGMEDIUM Medium;
+        Format.cfFormat = Formats[Index];
+        Hr = IDataObject_GetData(Data, &Format, &Medium);
+        if (SUCCEEDED(Hr))
         {
-            WCHAR Item[MAX_PATH], LongItem[MAX_PATH];
-            HDROP Drop = GetClipboardData(CF_HDROP);
-
-            ItemCount = Drop ? DragQueryFileW(Drop, -1, NULL, 0) : 0;
-            DWORD LongLength = ItemCount == 1 && DragQueryFileW(Drop, 0, Item, ARRAYSIZE(Item)) ?
-                               GetLongPathNameW(Item, LongItem, ARRAYSIZE(LongItem)) : 0;
-
-            Match = LongLength && LongLength < ARRAYSIZE(LongItem) && !lstrcmpiW(LongItem, Expected);
-            CloseClipboard();
-            Sequence = GetClipboardSequenceNumber();
-            if (Match && Sequence != Previous)
-                return TRUE;
+            Handles[Index] = OleDuplicateData(Medium.hGlobal, Format.cfFormat, GMEM_MOVEABLE);
+            ReleaseStgMedium(&Medium);
+            if (!Handles[Index]) Hr = E_OUTOFMEMORY;
         }
-        Sleep(20);
-    } while (GetTickCount() - Start < 3000);
-    trace("File-drop clipboard sequence %lu -> %lu, items %u, source matches %d\n",
-          Previous, Sequence, ItemCount, Match);
-    return FALSE;
+    }
+    if (Data) IDataObject_Release(Data);
+    if (Parent) IShellFolder_Release(Parent);
+    ILFree(Pidl);
+    if (FAILED(Hr)) goto done;
+
+    Handles[2] = GlobalAlloc(GMEM_MOVEABLE, sizeof(*Effect));
+    Effect = Handles[2] ? GlobalLock(Handles[2]) : NULL;
+    if (!Effect)
+    {
+        Hr = E_OUTOFMEMORY;
+        goto done;
+    }
+    *Effect = DROPEFFECT_COPY;
+    GlobalUnlock(Handles[2]);
+
+    if (!OpenClipboard(Owner))
+    {
+        Hr = CLIPBRD_E_CANT_OPEN;
+        goto done;
+    }
+    if (CountClipboardFormats())
+        Hr = S_FALSE;
+    else if (!EmptyClipboard())
+        Hr = CLIPBRD_E_CANT_EMPTY;
+    else
+    {
+        for (Index = 0; Index < ARRAYSIZE(Formats); Index++)
+        {
+            if (!SetClipboardData(Formats[Index], Handles[Index]))
+            {
+                Hr = CLIPBRD_E_CANT_SET;
+                EmptyClipboard();
+                break;
+            }
+            Handles[Index] = NULL;
+        }
+    }
+    CloseClipboard();
+done:
+    for (Index = 0; Index < ARRAYSIZE(Handles); Index++)
+        if (Handles[Index]) GlobalFree(Handles[Index]);
+    return Hr;
 }
 
 static BOOL ClickInPasteWindow(HWND Window, POINT Point)
@@ -962,89 +983,18 @@ static BOOL WaitForParentTitle(HWND Window, const WCHAR *Parent, const WCHAR *De
     return FALSE;
 }
 
-static BOOL MakePasteCorpus(const WCHAR *Source)
-{
-    BYTE Payload[65536];
-    WCHAR Child[MAX_PATH], File[MAX_PATH];
-    UINT Directory, Index;
-    DWORD Bytes;
-
-    for (Index = 0; Index < ARRAYSIZE(Payload); ++Index)
-        Payload[Index] = (BYTE)Index;
-
-    if (!CreateDirectoryW(Source, NULL))
-        return FALSE;
-
-    for (Directory = 0; Directory < PASTE_DIRECTORIES; ++Directory)
-    {
-        if (FAILED(StringCchPrintfW(Child, ARRAYSIZE(Child), L"%ls\\D%02u", Source, Directory)) ||
-            !CreateDirectoryW(Child, NULL))
-            return FALSE;
-        for (Index = 0; Index < PASTE_FILES_PER_DIRECTORY; ++Index)
-        {
-            HANDLE Handle;
-            BOOL Written;
-
-            if (FAILED(StringCchPrintfW(File, ARRAYSIZE(File), L"%ls\\F%03u.bin", Child, Index)))
-                return FALSE;
-            Handle = CreateFileW(File, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (Handle == INVALID_HANDLE_VALUE)
-                return FALSE;
-            Written = WriteFile(Handle, Payload, sizeof(Payload), &Bytes, NULL) && Bytes == sizeof(Payload);
-            CloseHandle(Handle);
-            if (!Written)
-                return FALSE;
-        }
-    }
-    return TRUE;
-}
-
-static BOOL PasteFileReady(const WCHAR *Folder, UINT Directory, UINT Item, BOOL ReadBytes)
-{
-    WCHAR File[MAX_PATH];
-    WIN32_FILE_ATTRIBUTE_DATA Details;
-    HANDLE Handle;
-    BYTE Data[65536];
-    DWORD Bytes, Index;
-    BOOL Result;
-
-    if (FAILED(StringCchPrintfW(File, ARRAYSIZE(File), L"%ls\\D%02u\\F%03u.bin", Folder, Directory, Item)) ||
-        !GetFileAttributesExW(File, GetFileExInfoStandard, &Details) ||
-        Details.nFileSizeHigh || Details.nFileSizeLow != sizeof(Data))
-        return FALSE;
-    if (!ReadBytes)
-        return TRUE;
-
-    Handle = CreateFileW(File, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (Handle == INVALID_HANDLE_VALUE)
-        return FALSE;
-    Result = ReadFile(Handle, Data, sizeof(Data), &Bytes, NULL) && Bytes == sizeof(Data);
-    CloseHandle(Handle);
-    for (Index = 0; Result && Index < Bytes; ++Index)
-        Result = Data[Index] == (BYTE)Index;
-    return Result;
-}
-
-static BOOL PasteComplete(const WCHAR *Folder)
-{
-    UINT Index;
-
-    for (Index = 0; Index < PASTE_DIRECTORIES; ++Index)
-    {
-        if (!PasteFileReady(Folder, Index, PASTE_FILES_PER_DIRECTORY - 1, FALSE))
-            return FALSE;
-    }
-    return TRUE;
-}
-
 START_TEST(shell_clipboard_paste)
 {
-    WCHAR Temp[MAX_PATH], Root[MAX_PATH + 1] = {0}, SourceParent[MAX_PATH], Source[MAX_PATH];
+    static const char Content[] = "clipboard paste";
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH + 1] = {0}, Source[MAX_PATH], FileName[MAX_PATH];
     WCHAR Target[MAX_PATH], Copied[MAX_PATH];
-    DWORD TempSize, Started, ClipboardBefore, ClipboardOwned = 0;
-    HWND SourceWindow = NULL, TargetWindow = NULL;
-    IDataObject *Previous = NULL;
-    BOOL RootCreated = FALSE, Sent = FALSE, Complete = FALSE, Pending, Responded;
+    char Actual[sizeof(Content)];
+    DWORD TempSize, Started, Bytes;
+    HRESULT Hr;
+    HWND ClipboardOwner = NULL, TargetWindow = NULL;
+    HANDLE File = INVALID_HANDLE_VALUE, Oplock = INVALID_HANDLE_VALUE;
+    OVERLAPPED Break = {0};
+    BOOL Requested = FALSE, Sent = FALSE, CopiedFile = FALSE;
     SHFILEOPSTRUCTW Cleanup = {0};
 
     if (!winetest_interactive)
@@ -1052,109 +1002,119 @@ START_TEST(shell_clipboard_paste)
         skip("The clipboard paste test needs interactive Explorer\n");
         return;
     }
-    if (FAILED(OleInitialize(NULL)))
-    {
-        skip("Could not initialize the clipboard\n");
+    Hr = OleInitialize(NULL);
+    ok(SUCCEEDED(Hr), "OleInitialize returned %#lx\n", Hr);
+    if (FAILED(Hr))
         return;
-    }
 
     TempSize = GetTempPathW(ARRAYSIZE(Temp), Temp);
     if (!TempSize || TempSize >= ARRAYSIZE(Temp) - 60 ||
         !GetTempFileNameW(Temp, L"LCP", 0, Root) || !DeleteFileW(Root) || !CreateDirectoryW(Root, NULL))
     {
-        skip("Could not create a private paste fixture directory\n");
-        goto done;
+        ok(FALSE, "Could not create the paste fixture directory, error %lu\n", GetLastError());
+        OleUninitialize();
+        return;
     }
-
-    RootCreated = TRUE;
-    StringCchPrintfW(SourceParent, ARRAYSIZE(SourceParent), L"%ls\\%ls-Source", Root, PathFindFileNameW(Root));
     StringCchPrintfW(Target, ARRAYSIZE(Target), L"%ls\\%ls-Target", Root, PathFindFileNameW(Root));
-    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%ls\\Payload", SourceParent);
-    StringCchPrintfW(Copied, ARRAYSIZE(Copied), L"%ls\\Payload", Target);
-    if (!CreateDirectoryW(SourceParent, NULL) || !CreateDirectoryW(Target, NULL) || !MakePasteCorpus(Source))
+    PathCombineW(Source, Root, L"Payload");
+    PathCombineW(FileName, Source, L"file.txt");
+    PathCombineW(Copied, Target, L"Payload\\file.txt");
+    if (!CreateDirectoryW(Source, NULL) || !CreateDirectoryW(Target, NULL))
     {
-        skip("Could not populate the private paste fixture\n");
+        ok(FALSE, "Could not create the paste folders, error %lu\n", GetLastError());
         goto done;
     }
+    File = CreateFileW(FileName, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE || !WriteFile(File, Content, sizeof(Content), &Bytes, NULL) ||
+        Bytes != sizeof(Content))
+    {
+        ok(FALSE, "Could not write the source file, error %lu\n", GetLastError());
+        goto done;
+    }
+    CloseHandle(File);
+    File = INVALID_HANDLE_VALUE;
 
-    SourceWindow = OpenPasteFolder(SourceParent, Source);
-    if (SourceWindow)
-        ActivatePasteWindow(SourceWindow);
-    OleGetClipboard(&Previous);
-    ClipboardBefore = GetClipboardSequenceNumber();
-    if (!SourceWindow || !PressExplorerKey(SourceWindow, 'A', VK_CONTROL))
+    ClipboardOwner = CreateWindowExW(0, L"Static", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    Hr = ClipboardOwner ? PutPasteClipboard(ClipboardOwner, Source) : E_FAIL;
+    if (Hr == S_FALSE)
     {
-        skip("Could not focus the source file view, source %p, foreground %p\n",
-             SourceWindow, GetForegroundWindow());
+        skip("The clipboard is already in use\n");
         goto done;
     }
-    Sleep(100);
-    if (!PressExplorerKey(SourceWindow, 'C', VK_CONTROL) || !ClipboardHasFolder(Source, ClipboardBefore))
+    ok(Hr == S_OK, "Could not put the source folder on the clipboard, hr %#lx\n", Hr);
+    if (Hr != S_OK)
+        goto done;
+    TargetWindow = OpenPasteFolder(Target);
+    if (!TargetWindow || !ActivatePasteWindow(TargetWindow) || !FocusPasteList(TargetWindow))
     {
-        skip("Could not copy the selected folder in foreground Explorer\n");
+        ok(FALSE, "Could not focus the destination view, window %p, foreground %p\n",
+           TargetWindow, GetForegroundWindow());
         goto done;
     }
-    ClipboardOwned = GetClipboardSequenceNumber();
-
-    TargetWindow = OpenPasteFolder(Target, NULL);
-    if (!TargetWindow || !ActivatePasteWindow(TargetWindow))
-    {
-        skip("Could not open and activate the destination window, window %p, foreground %p\n",
-             TargetWindow, GetForegroundWindow());
+    Oplock = CreateFileW(FileName, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    Break.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Oplock != INVALID_HANDLE_VALUE && Break.hEvent)
+        Requested = !DeviceIoControl(Oplock, FSCTL_REQUEST_OPLOCK_LEVEL_1, NULL, 0, NULL, 0, &Bytes, &Break) &&
+                    GetLastError() == ERROR_IO_PENDING;
+    ok(Requested, "Could not arm the source file oplock, error %lu\n", GetLastError());
+    if (!Requested)
         goto done;
-    }
-    Sleep(750);
-    if (!FocusPasteList(TargetWindow))
-    {
-        skip("Could not focus the empty destination folder view\n");
-        goto done;
-    }
 
     Sent = PressExplorerKey(TargetWindow, 'V', VK_CONTROL);
-    ok(Sent, "Could not paste in the foreground destination window\n");
-    if (!Sent)
-        goto done;
-
-    Started = GetTickCount();
-    while (GetTickCount() - Started < 20000 &&
-           GetFileAttributesW(Copied) == INVALID_FILE_ATTRIBUTES)
-        Sleep(15);
-    Pending = GetFileAttributesW(Copied) != INVALID_FILE_ATTRIBUTES && !PasteComplete(Copied);
-    if (Pending)
+    ok(Sent, "Could not paste into the foreground destination\n");
+    if (Sent)
     {
-        Responded = ActivatePasteWindow(TargetWindow) &&
-                    PressExplorerKey(TargetWindow, VK_UP, VK_MENU) &&
-                    WaitForParentTitle(TargetWindow, Root, Target);
-
-        if (!PasteComplete(Copied))
-            ok(Responded, "The destination did not navigate to its parent while its folder copy was in progress\n");
-        else
-            skip("Folder copy completed during the navigation observation\n");
+        DWORD Wait = WaitForSingleObject(Break.hEvent, 5000);
+        BOOL Broken = Wait == WAIT_OBJECT_0 && GetOverlappedResult(Oplock, &Break, &Bytes, FALSE);
+        ok(Broken, "The file copy did not break the source oplock, wait %#lx, error %lu\n", Wait, GetLastError());
+        if (Broken)
+        {
+            BOOL Responded = ActivatePasteWindow(TargetWindow) && PressExplorerKey(TargetWindow, VK_UP, VK_MENU) &&
+                             WaitForParentTitle(TargetWindow, Root, Target);
+            ok(Responded, "The destination did not navigate while its file copy was waiting\n");
+        }
     }
-    else
-        skip("Could not observe an in-progress destination folder\n");
 
-    while (!PasteComplete(Copied) && GetTickCount() - Started < PASTE_TIMEOUT)
-        Sleep(50);
-    Complete = PasteComplete(Copied);
-    ok(Complete, "Folder paste did not complete\n");
-    if (Complete)
+    CancelIo(Oplock);
+    GetOverlappedResult(Oplock, &Break, &Bytes, TRUE);
+    CloseHandle(Oplock);
+    Oplock = INVALID_HANDLE_VALUE;
+    if (Sent)
     {
-        ok(PasteFileReady(Copied, 0, 0, TRUE), "First destination file differs\n");
-        ok(PasteFileReady(Copied, PASTE_DIRECTORIES - 1, PASTE_FILES_PER_DIRECTORY - 1, TRUE),
-           "Last destination file differs\n");
+        Started = GetTickCount();
+        do
+        {
+            File = CreateFileW(Copied, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (File != INVALID_HANDLE_VALUE)
+            {
+                CopiedFile = ReadFile(File, Actual, sizeof(Actual), &Bytes, NULL) &&
+                             Bytes == sizeof(Actual) && !memcmp(Content, Actual, sizeof(Content));
+                CloseHandle(File);
+                File = INVALID_HANDLE_VALUE;
+            }
+            if (!CopiedFile) Sleep(25);
+        } while (!CopiedFile && GetTickCount() - Started < 5000);
+        ok(CopiedFile, "The destination file was absent or changed after releasing the oplock\n");
     }
 
 done:
-    if (ClipboardOwned && GetClipboardSequenceNumber() == ClipboardOwned)
-        OleSetClipboard(Previous);
-    if (Previous)
-        IDataObject_Release(Previous);
+    if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
+    if (Oplock != INVALID_HANDLE_VALUE) CloseHandle(Oplock);
+    if (Break.hEvent) CloseHandle(Break.hEvent);
+    if (ClipboardOwner)
+    {
+        if (OpenClipboard(ClipboardOwner))
+        {
+            if (GetClipboardOwner() == ClipboardOwner)
+                EmptyClipboard();
+            CloseClipboard();
+        }
+        DestroyWindow(ClipboardOwner);
+    }
     if (TargetWindow)
         PostMessageW(TargetWindow, WM_CLOSE, 0, 0);
-    if (SourceWindow)
-        PostMessageW(SourceWindow, WM_CLOSE, 0, 0);
-    if (RootCreated && (!Sent || Complete))
+    if (!Sent || CopiedFile)
     {
         Cleanup.wFunc = FO_DELETE;
         Cleanup.pFrom = Root;
@@ -1162,4 +1122,197 @@ done:
         SHFileOperationW(&Cleanup);
     }
     OleUninitialize();
+}
+
+static HRESULT PutAnsiPasteClipboard(HWND Owner, const WCHAR *Path)
+{
+    char Name[MAX_PATH];
+    WCHAR RoundTrip[MAX_PATH];
+    int Bytes = WideCharToMultiByte(CP_ACP, 0, Path, -1, Name, sizeof(Name), NULL, NULL);
+    if (!Bytes || !MultiByteToWideChar(CP_ACP, 0, Name, Bytes, RoundTrip, ARRAYSIZE(RoundTrip)) ||
+        lstrcmpW(RoundTrip, Path))
+        return HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION);
+    HGLOBAL Handle = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DROPFILES) + Bytes + 1);
+    DROPFILES *Drop = Handle ? GlobalLock(Handle) : NULL;
+    if (!Drop)
+    {
+        GlobalFree(Handle);
+        return E_OUTOFMEMORY;
+    }
+    Drop->pFiles = sizeof(*Drop);
+    CopyMemory(Drop + 1, Name, Bytes);
+    GlobalUnlock(Handle);
+    if (!OpenClipboard(Owner))
+    {
+        GlobalFree(Handle);
+        return CLIPBRD_E_CANT_OPEN;
+    }
+    HRESULT Hr = E_FAIL;
+    if (EmptyClipboard() && SetClipboardData(CF_HDROP, Handle))
+    {
+        Handle = NULL;
+        HGLOBAL Preferred = GlobalAlloc(GMEM_MOVEABLE, sizeof(DWORD));
+        DWORD *Effect = Preferred ? GlobalLock(Preferred) : NULL;
+        if (Effect)
+        {
+            *Effect = DROPEFFECT_COPY;
+            GlobalUnlock(Preferred);
+            if (SetClipboardData(RegisterClipboardFormat(CFSTR_PREFERREDDROPEFFECT), Preferred))
+            {
+                Preferred = NULL;
+                Hr = S_OK;
+            }
+        }
+        GlobalFree(Preferred);
+    }
+    CloseClipboard();
+    GlobalFree(Handle);
+    return Hr;
+}
+
+static HRESULT InvokePasteAndExit(const WCHAR *Root, BOOL Ansi)
+{
+    WCHAR Source[MAX_PATH], Target[MAX_PATH], Name[32];
+    PIDLIST_ABSOLUTE Pidl;
+    PCUITEMID_CHILD Child;
+    IShellFolder *Parent, *Folder, *Desktop;
+    IShellView *View;
+    IContextMenu *Menu;
+    IObjectWithSite *Site;
+    CMINVOKECOMMANDINFO Command = {sizeof(Command)};
+    HWINSTA Station;
+    HDESK Desk;
+    HMENU Popup;
+    HWND Window;
+    HRESULT Hr;
+
+    if (!PathCombineW(Source, Root, L"Payload") || !PathCombineW(Target, Root, L"Target"))
+        return E_FAIL;
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"Paste-%lu", GetCurrentProcessId());
+    Station = CreateWindowStationW(Name, 0, WINSTA_ALL_ACCESS, NULL);
+    if (!Station || !SetProcessWindowStation(Station))
+        return HRESULT_FROM_WIN32(GetLastError());
+    Desk = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!Desk || !SetThreadDesktop(Desk))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    Hr = OleInitialize(NULL);
+    if (FAILED(Hr)) return Hr;
+    Window = CreateWindowExW(0, L"Static", L"Paste", WS_POPUP, 0, 0, 20, 20, NULL, NULL, NULL, NULL);
+    Popup = CreatePopupMenu();
+    if (!Window || !Popup) return E_FAIL;
+    Hr = Ansi ? PutAnsiPasteClipboard(Window, Source) : PutPasteClipboard(Window, Source);
+    if (Hr != S_OK) return FAILED(Hr) ? Hr : E_UNEXPECTED;
+
+    Hr = SHParseDisplayName(Target, NULL, &Pidl, 0, NULL);
+    if (FAILED(Hr)) return Hr;
+    Hr = SHGetDesktopFolder(&Desktop);
+    if (FAILED(Hr)) return Hr;
+    Hr = IShellFolder_BindToObject(Desktop, Pidl, NULL, &IID_IShellFolder, (void **)&Folder);
+    if (FAILED(Hr)) return Hr;
+    Hr = SHBindToParent(Pidl, &IID_IShellFolder, (void **)&Parent, &Child);
+    if (FAILED(Hr)) return Hr;
+    Hr = IShellFolder_GetUIObjectOf(Parent, Window, 1, &Child, &IID_IContextMenu, NULL, (void **)&Menu);
+    if (FAILED(Hr)) return Hr;
+    Hr = IContextMenu_QueryInterface(Menu, &IID_IObjectWithSite, (void **)&Site);
+    if (FAILED(Hr)) return Hr;
+    Hr = IShellFolder_CreateViewObject(Folder, Window, &IID_IShellView, (void **)&View);
+    if (FAILED(Hr)) return Hr;
+    Hr = IObjectWithSite_SetSite(Site, (IUnknown *)View);
+    if (FAILED(Hr)) return Hr;
+    Hr = IContextMenu_QueryContextMenu(Menu, Popup, 0, 1, 0x7fff, CMF_NORMAL);
+    if (FAILED(Hr)) return Hr;
+    Command.lpVerb = "paste";
+    Command.hwnd = Window;
+    Command.nShow = SW_SHOWNORMAL;
+    return IContextMenu_InvokeCommand(Menu, &Command);
+}
+
+static void CheckPasteLifetime(const WCHAR *Temp, BOOL Ansi)
+{
+    WCHAR Root[MAX_PATH + 1] = {0}, Source[MAX_PATH], Target[MAX_PATH], Path[MAX_PATH];
+    DWORD ExitCode, Elapsed, Value, Bytes, Start;
+    char Role[64];
+    UINT Index;
+    HANDLE File;
+    BOOL Ready = FALSE, Complete;
+    SHFILEOPSTRUCTW Cleanup = {0};
+    const char *Format = Ansi ? "ANSI CF_HDROP" : "shell ID list";
+
+    if (!GetTempFileNameW(Temp, L"LPL", 0, Root) || !DeleteFileW(Root) || !CreateDirectoryW(Root, NULL))
+    {
+        skip("Could not create the private paste fixture\n");
+        return;
+    }
+    if (!PathCombineW(Source, Root, L"Payload") || !PathCombineW(Target, Root, L"Target") ||
+        !CreateDirectoryW(Source, NULL) || !CreateDirectoryW(Target, NULL))
+        goto done;
+    for (Index = 0; Index < 128; Index++)
+    {
+        if (FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\F%u", Source, Index)))
+            goto done;
+        File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (File == INVALID_HANDLE_VALUE) goto done;
+        Value = Index;
+        Complete = WriteFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value);
+        CloseHandle(File);
+        if (!Complete) goto done;
+    }
+    Ready = TRUE;
+    StringCchPrintfA(Role, ARRAYSIZE(Role), "%s %ls", Ansi ? "ansi" : "invoke", PathFindFileNameW(Root));
+    if (!AppSmokeRunSelf("shell_paste_lifetime", Role, 15000, &ExitCode, &Elapsed) || FAILED((HRESULT)ExitCode))
+    {
+        if (Ansi && ExitCode == (DWORD)HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION))
+            skip("The temporary path cannot be represented in the ANSI code page\n");
+        else
+            ok(FALSE, "The %s paste caller returned %#lx after %lu ms\n", Format, ExitCode, Elapsed);
+        goto done;
+    }
+
+    Start = GetTickCount();
+    do
+    {
+        for (Index = 0; Index < 128; Index++)
+        {
+            StringCchPrintfW(Path, ARRAYSIZE(Path), L"%ls\\Payload\\F%u", Target, Index);
+            File = CreateFileW(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (File == INVALID_HANDLE_VALUE) break;
+            Complete = ReadFile(File, &Value, sizeof(Value), &Bytes, NULL) && Bytes == sizeof(Value) && Value == Index;
+            CloseHandle(File);
+            if (!Complete) break;
+        }
+        if (Index == 128) break;
+        Sleep(25);
+    } while (GetTickCount() - Start < 5000);
+    ok(Index == 128, "%s file %u was absent or incomplete after the invoking process exited\n", Format, Index);
+
+done:
+    if (!Ready) skip("Could not populate the paste fixture\n");
+    Cleanup.wFunc = FO_DELETE;
+    Cleanup.pFrom = Root;
+    Cleanup.fFlags = FOF_SILENT | FOF_NOCONFIRMATION | FOF_NOERRORUI;
+    SHFileOperationW(&Cleanup);
+}
+
+START_TEST(shell_paste_lifetime)
+{
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH];
+    DWORD TempLength = GetTempPathW(ARRAYSIZE(Temp), Temp);
+    char **Arguments;
+    int ArgumentCount = winetest_get_mainargs(&Arguments);
+
+    if (!TempLength || TempLength >= MAX_PATH - 48)
+    {
+        skip("No temporary directory for the paste fixture\n");
+        return;
+    }
+    if ((AppSmokeIsRole("invoke") || AppSmokeIsRole("ansi")) && ArgumentCount == 4)
+    {
+        if (FAILED(StringCchPrintfW(Root, ARRAYSIZE(Root), L"%ls%hs", Temp, Arguments[3])))
+            ExitProcess(E_FAIL);
+        ExitProcess(InvokePasteAndExit(Root, AppSmokeIsRole("ansi")));
+    }
+
+    CheckPasteLifetime(Temp, FALSE);
+    CheckPasteLifetime(Temp, TRUE);
 }

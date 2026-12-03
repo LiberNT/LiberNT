@@ -83,15 +83,15 @@ struct ClipboardFileOperation
 {
     SHFILEOPSTRUCTW operation;
     WCHAR destination[MAX_PATH + 1];
-    DWORD ownerThread;
+    IUnknown *processReference;
 };
 
 static DWORD WINAPI PerformClipboardFileOperation(void *parameter)
 {
     ClipboardFileOperation *data = static_cast<ClipboardFileOperation *>(parameter);
     SHFILEOPSTRUCTW &operation = data->operation;
-    if (operation.hwnd && GetWindowThreadProcessId(operation.hwnd, NULL) != data->ownerThread)
-        operation.hwnd = NULL;
+    CComPtr<IUnknown> processReference;
+    processReference.Attach(data->processReference);
 
     int result = SHFileOperationW(&operation);
     if (result)
@@ -108,18 +108,87 @@ static bool QueueClipboardFileOperation(const SHFILEOPSTRUCTW &operation, const 
     if (!data)
         return false;
 
+    data->processReference = NULL;
+    if (FAILED(GetProcessReference(&data->processReference)))
+    {
+        DWORD shellProcess = 0;
+        GetWindowThreadProcessId(GetShellWindow(), &shellProcess);
+        if (shellProcess != GetCurrentProcessId())
+        {
+            HeapFree(GetProcessHeap(), 0, data);
+            return false;
+        }
+    }
     data->operation = operation;
-    data->ownerThread = operation.hwnd ? GetWindowThreadProcessId(operation.hwnd, NULL) : 0;
-    if (!data->ownerThread)
-        data->operation.hwnd = NULL;
+    data->operation.hwnd = NULL;
     CopyMemory(data->destination, destination, sizeof(data->destination));
     data->operation.pTo = data->destination;
 
-    if (SHCreateThread(PerformClipboardFileOperation, data, CTF_COINIT | CTF_PROCESS_REF, NULL))
+    if (SHCreateThread(PerformClipboardFileOperation, data, CTF_COINIT, NULL))
         return true;
 
+    if (data->processReference)
+        data->processReference->Release();
     HeapFree(GetProcessHeap(), 0, data);
     return false;
+}
+
+static HRESULT CopyDropPaths(const DROPFILES *drop, SIZE_T size, PWSTR *paths)
+{
+    if (size < sizeof(*drop) || drop->pFiles < sizeof(*drop) || drop->pFiles >= size)
+        return DV_E_FORMATETC;
+
+    const BYTE *list = reinterpret_cast<const BYTE *>(drop) + drop->pFiles;
+    SIZE_T available = size - drop->pFiles;
+    SIZE_T width = drop->fWide ? sizeof(WCHAR) : sizeof(char);
+    const WCHAR end[2] = {};
+    if (available < 2 * width)
+        return DV_E_FORMATETC;
+
+    SIZE_T length = 0;
+    while (length <= available - 2 * width && memcmp(list + length, end, 2 * width))
+        length += width;
+    if (length > available - 2 * width)
+        return DV_E_FORMATETC;
+    if (!length)
+        return S_FALSE;
+    length += 2 * width;
+
+    if (drop->fWide)
+    {
+        *paths = static_cast<PWSTR>(HeapAlloc(GetProcessHeap(), 0, length));
+        if (!*paths)
+            return E_OUTOFMEMORY;
+        CopyMemory(*paths, list, length);
+        return S_OK;
+    }
+
+    if (length > INT_MAX)
+        return E_OUTOFMEMORY;
+    PCSTR source = reinterpret_cast<PCSTR>(list);
+    int chars = MultiByteToWideChar(CP_ACP, 0, source, static_cast<int>(length), NULL, 0);
+    if (!chars)
+        return HRESULT_FROM_WIN32(GetLastError());
+    *paths = static_cast<PWSTR>(HeapAlloc(GetProcessHeap(), 0, static_cast<SIZE_T>(chars) * sizeof(WCHAR)));
+    if (!*paths)
+        return E_OUTOFMEMORY;
+    if (!MultiByteToWideChar(CP_ACP, 0, source, static_cast<int>(length), *paths, chars))
+    {
+        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+        HeapFree(GetProcessHeap(), 0, *paths);
+        *paths = NULL;
+        return hr;
+    }
+    return S_OK;
+}
+
+static HRESULT RunFileDrop(SHFILEOPSTRUCTW &operation, const WCHAR (&destination)[MAX_PATH + 1], bool useWorker)
+{
+    if (useWorker && QueueClipboardFileOperation(operation, destination))
+        return S_OK;
+    int result = SHFileOperationW(&operation);
+    HeapFree(GetProcessHeap(), 0, const_cast<PWSTR>(operation.pFrom));
+    return result ? E_FAIL : S_OK;
 }
 
 /****************************************************************************
@@ -191,16 +260,7 @@ HRESULT CFSDropTarget::_CopyItems(IDataObject *pDO, IShellFolder * pSFFrom,
     if (bRenameOnCollision)
         fop.fFlags |= FOF_RENAMEONCOLLISION;
 
-    if (useWorker && QueueClipboardFileOperation(fop, wszDstPath))
-        return S_OK;
-
-    ret = S_OK;
-
-    if (SHFileOperationW(&fop))
-    {
-        ERR("SHFileOperationW failed\n");
-        ret = E_FAIL;
-    }
+    return RunFileDrop(fop, wszDstPath, useWorker);
 
 cleanup:
     HeapFree(GetProcessHeap(), 0, pwszSrcPathsList);
@@ -388,6 +448,9 @@ SHELL_SaveFileContents(LPCWSTR pszPath, DWORD dwDisposition, const FILEDESCRIPTO
     return S_OK;
 }
 
+static SRWLOCK fileDropTargetsLock = SRWLOCK_INIT;
+static CFSDropTarget *fileDropTargets;
+
 CFSDropTarget::CFSDropTarget():
     m_cfShellIDList(0),
     m_cfFileDescriptor(0),
@@ -398,6 +461,13 @@ CFSDropTarget::CFSDropTarget():
     m_grfKeyState(0),
     m_AllowedEffects(0)
 {
+    AcquireSRWLockExclusive(&fileDropTargetsLock);
+    m_nextTarget = fileDropTargets;
+    m_previousLink = &fileDropTargets;
+    if (m_nextTarget)
+        m_nextTarget->m_previousLink = &m_nextTarget;
+    fileDropTargets = this;
+    ReleaseSRWLockExclusive(&fileDropTargetsLock);
 }
 
 HRESULT CFSDropTarget::Initialize(LPWSTR PathTarget)
@@ -588,6 +658,11 @@ HRESULT CFSDropTarget::_CopyFileContents(IDataObject *pDataObject)
 
 CFSDropTarget::~CFSDropTarget()
 {
+    AcquireSRWLockExclusive(&fileDropTargetsLock);
+    *m_previousLink = m_nextTarget;
+    if (m_nextTarget)
+        m_nextTarget->m_previousLink = m_previousLink;
+    ReleaseSRWLockExclusive(&fileDropTargetsLock);
     SHFree(m_sPathTarget);
 }
 
@@ -906,25 +981,35 @@ HRESULT WINAPI CFSDropTarget::DragLeave()
     return S_OK;
 }
 
-HRESULT WINAPI CFSDropTarget::Drop(IDataObject *pDataObject,
-                                   DWORD dwKeyState, POINTL pt, DWORD *pdwEffect)
+void CFSDropTarget::SimulateClipboardPaste(IDropTarget *target, IDataObject *data, DWORD keyState)
 {
-    return _Drop(pDataObject, dwKeyState, pt, pdwEffect, false);
-}
+    AcquireSRWLockShared(&fileDropTargetsLock);
+    CFSDropTarget *folder = fileDropTargets;
+    while (folder && static_cast<IDropTarget *>(folder) != target)
+        folder = folder->m_nextTarget;
+    ReleaseSRWLockShared(&fileDropTargetsLock);
 
-HRESULT WINAPI CFSDropTarget::Paste(IDataObject *dataObject, DWORD keyState)
-{
+    if (!folder)
+    {
+        SHSimulateDrop(target, data, keyState, NULL, NULL);
+        return;
+    }
     POINTL point = {};
     DWORD effect = DROPEFFECT_LINK | DROPEFFECT_MOVE | DROPEFFECT_COPY;
-    DragEnter(dataObject, keyState, point, &effect);
-    if (effect != DROPEFFECT_NONE)
-        return _Drop(dataObject, keyState, point, &effect, true);
+    folder->DragEnter(data, keyState, point, &effect);
+    if (effect)
+        folder->_Drop(data, keyState, point, &effect, true);
+    else
+        folder->DragLeave();
+}
 
-    return DragLeave();
+HRESULT WINAPI CFSDropTarget::Drop(IDataObject *data, DWORD keyState, POINTL point, DWORD *effect)
+{
+    return _Drop(data, keyState, point, effect, false);
 }
 
 HRESULT CFSDropTarget::_Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect,
-                            bool fromClipboard)
+                             bool fromClipboard)
 {
     TRACE("(%p) object dropped, effect %u\n", this, *pdwEffect);
 
@@ -1036,26 +1121,15 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
 
     if (SUCCEEDED(hr = pDataObject->QueryGetData(&fmt)))
     {
-        hr = pDataObject->GetData(&fmt, &medium);
-        TRACE("CFSTR_SHELLIDLIST\n");
-        if (FAILED(hr))
-        {
-            ERR("CFSTR_SHELLIDLIST failed\n");
-        }
-        /* lock the handle */
-        LPIDA lpcida = (LPIDA)GlobalLock(medium.hGlobal);
-        if (!lpcida)
-        {
-            ReleaseStgMedium(&medium);
-            return E_FAIL;
-        }
+        CDataObjectHIDA lpcida(pDataObject);
+        if (FAILED(lpcida.hr()))
+            return lpcida.hr();
 
         /* convert the data into pidl */
         LPITEMIDLIST pidl;
         LPITEMIDLIST *apidl = _ILCopyCidaToaPidl(&pidl, lpcida);
         if (!apidl)
         {
-            ReleaseStgMedium(&medium);
             return E_FAIL;
         }
 
@@ -1069,7 +1143,6 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
             ERR("SHGetDesktopFolder failed\n");
             SHFree(pidl);
             _ILFreeaPidl(apidl, lpcida->cidl);
-            ReleaseStgMedium(&medium);
             return E_FAIL;
         }
 
@@ -1087,7 +1160,6 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
                 ERR("no IShellFolder\n");
                 SHFree(pidl);
                 _ILFreeaPidl(apidl, lpcida->cidl);
-                ReleaseStgMedium(&medium);
                 return E_FAIL;
             }
         }
@@ -1187,48 +1259,35 @@ HRESULT CFSDropTarget::_DoDrop(IDataObject *pDataObject,
 
         SHFree(pidl);
         _ILFreeaPidl(apidl, lpcida->cidl);
-        ReleaseStgMedium(&medium);
     }
     else if (SUCCEEDED(hr = pDataObject->QueryGetData(&fmt2)))
     {
-        FORMATETC fmt2;
-        InitFormatEtc (fmt2, CF_HDROP, TYMED_HGLOBAL);
-        if (SUCCEEDED(hr = pDataObject->GetData(&fmt2, &medium)) /* && SUCCEEDED(pDataObject->GetData(&fmt2, &medium))*/)
+        hr = pDataObject->GetData(&fmt2, &medium);
+        if (FAILED(hr))
+            return hr;
+        PWSTR paths = NULL;
+        const DROPFILES *drop = static_cast<const DROPFILES *>(GlobalLock(medium.hGlobal));
+        hr = drop ? CopyDropPaths(drop, GlobalSize(medium.hGlobal), &paths) : DV_E_FORMATETC;
+        if (drop)
+            GlobalUnlock(medium.hGlobal);
+        ReleaseStgMedium(&medium);
+        if (hr != S_OK)
+            return hr == S_FALSE ? S_OK : hr;
+
+        WCHAR destination[MAX_PATH + 1] = {};
+        hr = StringCchCopyW(destination, MAX_PATH, m_sPathTarget);
+        if (FAILED(hr))
         {
-            WCHAR wszTargetPath[MAX_PATH + 1];
-            LPWSTR pszSrcList;
-
-            wcscpy(wszTargetPath, m_sPathTarget);
-            //Double NULL terminate.
-            wszTargetPath[wcslen(wszTargetPath) + 1] = '\0';
-
-            LPDROPFILES lpdf = (LPDROPFILES) GlobalLock(medium.hGlobal);
-            if (!lpdf)
-            {
-                ERR("Error locking global\n");
-                return E_FAIL;
-            }
-            pszSrcList = (LPWSTR) (((byte*) lpdf) + lpdf->pFiles);
-            ERR("Source file (just the first) = %s, target path = %s, bCopy: %d\n", debugstr_w(pszSrcList), debugstr_w(wszTargetPath), bCopy);
-
-            SHFILEOPSTRUCTW op;
-            ZeroMemory(&op, sizeof(op));
-            op.pFrom = pszSrcList;
-            op.pTo = wszTargetPath;
-            op.hwnd = m_hwndSite;
-            op.wFunc = bCopy ? FO_COPY : FO_MOVE;
-            op.fFlags = GetDefaultFileOpFlags(pDataObject);
-            int res = SHFileOperationW(&op);
-            if (res)
-            {
-                ERR("SHFileOperationW failed with 0x%x\n", res);
-                hr = E_FAIL;
-            }
-
+            HeapFree(GetProcessHeap(), 0, paths);
             return hr;
         }
-        ERR("Error calling GetData\n");
-        hr = E_FAIL;
+        SHFILEOPSTRUCTW operation = {};
+        operation.pFrom = paths;
+        operation.pTo = destination;
+        operation.hwnd = m_hwndSite;
+        operation.wFunc = bCopy ? FO_COPY : FO_MOVE;
+        operation.fFlags = GetDefaultFileOpFlags(pDataObject);
+        return RunFileDrop(operation, destination, fromClipboard && !bLinking);
     }
     else
     {

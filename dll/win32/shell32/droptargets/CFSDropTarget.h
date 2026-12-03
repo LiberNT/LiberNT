@@ -26,18 +26,9 @@
 #define DROPIDM_EXTFIRST 100
 #define DROPIDM_EXTLAST  0x7fff
 
-static const IID IID_IFileSystemPaste =
-    {0x5af1bc7b, 0xb3f0, 0x48ae, {0x9e, 0x4a, 0x89, 0xd8, 0xdd, 0x7e, 0xda, 0x02}};
-
-struct IFileSystemPaste : IUnknown
-{
-    STDMETHOD(Paste)(IDataObject *dataObject, DWORD keyState) PURE;
-};
-
 class CFSDropTarget :
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
     public IDropTarget,
-    public IFileSystemPaste,
     public IObjectWithSite
 {
     private:
@@ -51,9 +42,11 @@ class CFSDropTarget :
         DWORD m_dwDefaultEffect;
         DWORD m_AllowedEffects;
         CComPtr<IUnknown> m_site;
+        CFSDropTarget *m_nextTarget;
+        CFSDropTarget **m_previousLink;
 
         BOOL _QueryDrop (DWORD dwKeyState, LPDWORD pdwEffect);
-        HRESULT _Drop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect, bool fromClipboard);
+        HRESULT _Drop(IDataObject *data, DWORD keyState, POINTL point, DWORD *effect, bool fromClipboard);
         HRESULT _DoDrop(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect,
                         bool fromClipboard = false);
         HRESULT _CopyItems(IDataObject *pDO, IShellFolder *pSFFrom, UINT cidl, LPCITEMIDLIST *apidl,
@@ -70,6 +63,7 @@ class CFSDropTarget :
         ~CFSDropTarget();
         HRESULT Initialize(LPWSTR PathTarget);
 
+        static void SimulateClipboardPaste(IDropTarget *target, IDataObject *data, DWORD keyState);
         static UINT TrackPopupMenu(HMENU hMenu, const POINTL &pt);
 
         // IDropTarget
@@ -77,8 +71,6 @@ class CFSDropTarget :
         STDMETHOD(DragOver)(DWORD dwKeyState, POINTL pt, DWORD *pdwEffect) override;
         STDMETHOD(DragLeave)() override;
         STDMETHOD(Drop)(IDataObject *pDataObject, DWORD dwKeyState, POINTL pt, DWORD *pdwEffect) override;
-
-        STDMETHOD(Paste)(IDataObject *dataObject, DWORD keyState) override;
 
         // IObjectWithSite
         STDMETHOD(SetSite)(IUnknown *pUnkSite) override;
@@ -90,7 +82,6 @@ class CFSDropTarget :
 
         BEGIN_COM_MAP(CFSDropTarget)
         COM_INTERFACE_ENTRY_IID(IID_IDropTarget, IDropTarget)
-        COM_INTERFACE_ENTRY_IID(IID_IFileSystemPaste, IFileSystemPaste)
         COM_INTERFACE_ENTRY_IID(IID_IObjectWithSite, IObjectWithSite)
         END_COM_MAP()
 

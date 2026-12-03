@@ -23,6 +23,7 @@ extern void func_saved_bitmap(void);
 extern void func_shell_clipboard_paste(void);
 extern void func_shell_links(void);
 extern void func_shell_namespace(void);
+extern void func_shell_paste_lifetime(void);
 extern void func_shell_rename_backspace(void);
 extern void func_shell_windows(void);
 extern void func_os_version(void);
@@ -62,6 +63,7 @@ const struct test winetest_testlist[] =
     { "shell_clipboard_paste", func_shell_clipboard_paste },
     { "shell_links", func_shell_links },
     { "shell_namespace", func_shell_namespace },
+    { "shell_paste_lifetime", func_shell_paste_lifetime },
     { "shell_rename_backspace", func_shell_rename_backspace },
     { "shell_windows", func_shell_windows },
     { "sockets", func_sockets },

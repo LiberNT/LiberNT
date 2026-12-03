@@ -1167,16 +1167,15 @@ HRESULT CDefaultContextMenu::DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink)
         DWORD * pdwFlag = (DWORD*)GlobalLock(medium2.hGlobal);
         if (pdwFlag)
         {
-            if (*pdwFlag == DROPEFFECT_COPY)
-                dwKey = MK_CONTROL;
-            else
-                dwKey = MK_SHIFT;
+            if (GlobalSize(medium2.hGlobal) >= sizeof(*pdwFlag))
+                dwKey = *pdwFlag == DROPEFFECT_COPY ? MK_CONTROL : MK_SHIFT;
+            GlobalUnlock(medium2.hGlobal);
         }
         else
         {
             ERR("No drop effect obtained\n");
         }
-        GlobalUnlock(medium2.hGlobal);
+        ReleaseStgMedium(&medium2);
     }
 
     if (bLink)
@@ -1193,10 +1192,8 @@ HRESULT CDefaultContextMenu::DoPaste(LPCMINVOKECOMMANDINFOEX lpcmi, BOOL bLink)
     if (FAILED_UNEXPECTEDLY(hr))
         return hr;
 
-    CComPtr<IFileSystemPaste> fileSystemPaste;
-    if (!bLink && m_site && lpcmi->hwnd && !(lpcmi->fMask & CMIC_MASK_NOASYNC) &&
-        SUCCEEDED(pdrop->QueryInterface(IID_PPV_ARG(IFileSystemPaste, &fileSystemPaste))))
-        fileSystemPaste->Paste(pda, dwKey);
+    if (!bLink && m_site && lpcmi->hwnd && !(lpcmi->fMask & CMIC_MASK_NOASYNC))
+        CFSDropTarget::SimulateClipboardPaste(pdrop, pda, dwKey);
     else
         SHSimulateDrop(pdrop, pda, dwKey, NULL, NULL);
 
