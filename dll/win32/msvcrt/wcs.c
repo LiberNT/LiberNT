@@ -653,7 +653,7 @@ double CDECL _wcstod_l(const wchar_t* str, wchar_t** end,
  * wcsrtombs_l (INTERNAL)
  */
 static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
-        size_t count, _locale_t locale)
+        size_t count, _locale_t locale, BOOL restartable)
 {
     pthreadlocinfo locinfo;
     size_t tmp = 0;
@@ -669,6 +669,9 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
         size_t i;
 
         if(!mbstr) {
+            /* The nonrestartable C-locale query reports the input length. */
+            if (!restartable)
+                return wcslen(*wcstr);
             for(i=0; (*wcstr)[i]; i++) {
                 if((*wcstr)[i] > 255) {
                     *_errno() = EILSEQ;
@@ -706,7 +709,7 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
         return tmp-1;
     }
 
-    while(**wcstr) {
+    while(tmp < count && **wcstr) {
         char buf[3];
         size_t i, size;
 
@@ -716,7 +719,7 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
             *_errno() = EILSEQ;
             return -1;
         }
-        if(tmp+size > count)
+        if(size > count - tmp)
             return tmp;
 
         for(i=0; i<size; i++)
@@ -737,7 +740,7 @@ static size_t wcsrtombs_l(char *mbstr, const wchar_t **wcstr,
 size_t CDECL _wcstombs_l(char *mbstr, const wchar_t *wcstr,
         size_t count, _locale_t locale)
 {
-    return wcsrtombs_l(mbstr, &wcstr, count, locale);
+    return wcsrtombs_l(mbstr, &wcstr, count, locale, FALSE);
 }
 
 /*********************************************************************
@@ -746,7 +749,7 @@ size_t CDECL _wcstombs_l(char *mbstr, const wchar_t *wcstr,
 size_t CDECL wcstombs(char *mbstr, const wchar_t *wcstr,
         size_t count)
 {
-    return wcsrtombs_l(mbstr, &wcstr, count, NULL);
+    return wcsrtombs_l(mbstr, &wcstr, count, NULL, FALSE);
 }
 
 /*********************************************************************
@@ -758,31 +761,31 @@ size_t CDECL wcsrtombs(char *mbstr, const wchar_t **wcstr,
     if(mbstate)
         *mbstate = 0;
 
-    return wcsrtombs_l(mbstr, wcstr, count, NULL);
+    return wcsrtombs_l(mbstr, wcstr, count, NULL, TRUE);
 }
 
 /*********************************************************************
  * wcsrtombs_s_l (INTERNAL)
  */
 static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
-        const wchar_t **wcstr, size_t count, _locale_t locale)
+        const wchar_t **wcstr, size_t count, _locale_t locale, BOOL restartable)
 {
     size_t conv;
     int err;
 
-    if(!mbstr && !size && wcstr) {
-        conv = wcsrtombs_l(NULL, wcstr, 0, locale);
-        if(ret)
-            *ret = conv+1;
-        if(conv == -1)
+    if (!MSVCRT_CHECK_PMT((mbstr && size) || (!mbstr && !size))) return EINVAL;
+    if (ret) *ret = 0;
+    if (mbstr) mbstr[0] = '\0';
+    if (!MSVCRT_CHECK_PMT(wcstr && *wcstr)) return EINVAL;
+
+    if (!mbstr) {
+        conv = wcsrtombs_l(NULL, wcstr, 0, locale, restartable);
+        if (conv == -1)
             return *_errno();
+        if (ret)
+            *ret = conv + 1;
         return 0;
     }
-
-    if (!MSVCRT_CHECK_PMT(mbstr != NULL)) return EINVAL;
-    if (size) mbstr[0] = '\0';
-    if (!MSVCRT_CHECK_PMT(wcstr != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(*wcstr != NULL)) return EINVAL;
 
     if(count==_TRUNCATE || size<count)
         conv = size;
@@ -790,7 +793,7 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
         conv = count;
 
     err = 0;
-    conv = wcsrtombs_l(mbstr, wcstr, conv, locale);
+    conv = wcsrtombs_l(mbstr, wcstr, conv, locale, restartable);
     if(conv == -1) {
         conv = 0;
         if(size)
@@ -798,7 +801,7 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
         err = *_errno();
     }else if(conv < size)
         mbstr[conv++] = '\0';
-    else if(conv==size && (count==_TRUNCATE || mbstr[conv-1]=='\0')) {
+    else if(!restartable && conv==size && (count==_TRUNCATE || mbstr[conv-1]=='\0')) {
         mbstr[conv-1] = '\0';
         if(count==_TRUNCATE)
             err = STRUNCATE;
@@ -821,7 +824,7 @@ static int wcsrtombs_s_l(size_t *ret, char *mbstr, size_t size,
 int CDECL _wcstombs_s_l(size_t *ret, char *mbstr, size_t size,
         const wchar_t *wcstr, size_t count, _locale_t locale)
 {
-    return wcsrtombs_s_l(ret, mbstr, size, &wcstr,count, locale);
+    return wcsrtombs_s_l(ret, mbstr, size, &wcstr, count, locale, FALSE);
 }
 
 /*********************************************************************
@@ -830,7 +833,7 @@ int CDECL _wcstombs_s_l(size_t *ret, char *mbstr, size_t size,
 int CDECL wcstombs_s(size_t *ret, char *mbstr, size_t size,
         const wchar_t *wcstr, size_t count)
 {
-    return wcsrtombs_s_l(ret, mbstr, size, &wcstr, count, NULL);
+    return wcsrtombs_s_l(ret, mbstr, size, &wcstr, count, NULL, FALSE);
 }
 
 /*********************************************************************
@@ -844,17 +847,9 @@ int CDECL wcsrtombs_s(size_t *ret, char *mbstr, size_t size,
     if(mbstate)
         *mbstate = 0;
 
-    err = wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL);
-    if(err) {
-        if(ret)
-            *ret = -1;
-        if(err == STRUNCATE) {
-            if(size)
-                mbstr[0] = '\0';
-            MSVCRT_INVALID_PMT("mbstr[size] is too small", ERANGE);
-            return ERANGE;
-        }
-    }
+    err = wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL, TRUE);
+    if (err && ret)
+        *ret = -1;
     return err;
 }
 
