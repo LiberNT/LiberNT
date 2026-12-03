@@ -859,6 +859,92 @@ test_zero_width(void)
     ok(wc == L'x', "w-suppressset ch=%04x\n", wc);
 }
 
+
+static void
+test_character_encoding(void)
+{
+    char d[16];
+    wchar_t w[16];
+    char in80[] = { (char)0x80, 0 };
+    char in80x[] = { (char)0x80, 'x', 0 };
+    int r, e;
+    char ch;
+    wchar_t wc;
+
+    ch = 'Z';
+    errno = 0;
+    r = pswscanf_s(L"x", L"%hc", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 1, "w-ncharascii ret=%d\n", r);
+    ok(e == 0, "w-ncharascii errno=%d\n", e);
+    ok(ch == 'x', "w-ncharascii ch=%02x\n", (unsigned char)ch);
+    ch = 'Z';
+    errno = 0;
+    r = pswscanf_s(L"\x20ac", L"%hc", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 0, "w-nchareuro ret=%d\n", r);
+    ok(e == EILSEQ, "w-nchareuro errno=%d\n", e);
+    ok(ch == 0, "w-nchareuro ch=%02x\n", (unsigned char)ch);
+    ch = 'Z';
+    errno = 0;
+    r = pswscanf_s(L"\xe9", L"%hc", &ch, (unsigned)1);
+    e = errno;
+    ok(r == 1, "w-nchare9 ret=%d\n", r);
+    ok(e == 0, "w-nchare9 errno=%d\n", e);
+    ok((unsigned char)ch == 0xe9, "w-nchare9 ch=%02x\n", (unsigned char)ch);
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"\x20ac", L"%hs", d, (unsigned)8);
+    e = errno;
+    ok(r == 0, "w-nstreuroonly ret=%d\n", r);
+    ok(e == EILSEQ, "w-nstreuroonly errno=%d\n", e);
+    ok((unsigned char)d[0] == 0, "w-nstreuroonly byte0=%02x\n", (unsigned char)d[0]);
+    ok((unsigned char)d[1] == 'Z', "w-nstreuroonly byte1=%02x\n", (unsigned char)d[1]);
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"\x20acx", L"%2hc", d, (unsigned)2);
+    e = errno;
+    ok(r == 1, "w-nchar2eurox ret=%d\n", r);
+    ok(e == EILSEQ, "w-nchar2eurox errno=%d\n", e);
+    ok((unsigned char)d[0] == 'x', "w-nchar2eurox byte0=%02x\n", (unsigned char)d[0]);
+    ok((unsigned char)d[1] == 'Z', "w-nchar2eurox byte1=%02x\n", (unsigned char)d[1]);
+    fill8(d);
+    errno = 0;
+    r = pswscanf_s(L"\x20acx", L"%hs", d, (unsigned)8);
+    e = errno;
+    ok(r == 1, "w-nstreuro ret=%d\n", r);
+    ok(e == EILSEQ, "w-nstreuro errno=%d\n", e);
+    ok((unsigned char)d[0] == 'x', "w-nstreuro byte0=%02x\n", (unsigned char)d[0]);
+    ok((unsigned char)d[1] == 0, "w-nstreuro byte1=%02x\n", (unsigned char)d[1]);
+    ok((unsigned char)d[2] == 'Z', "w-nstreuro byte2=%02x\n", (unsigned char)d[2]);
+    ok((unsigned char)d[3] == 'Z', "w-nstreuro byte3=%02x\n", (unsigned char)d[3]);
+
+    wc = 0;
+    errno = 0;
+    r = psscanf_s("x", "%lc", &wc, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-wcharascii ret=%d\n", r);
+    ok(e == 0, "n-wcharascii errno=%d\n", e);
+    ok(wc == L'x', "n-wcharascii ch=%04x\n", wc);
+    wc = 0;
+    errno = 0;
+    r = psscanf_s(in80, "%lc", &wc, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-wchar80 ret=%d\n", r);
+    ok(e == 0, "n-wchar80 errno=%d\n", e);
+    ok(wc == 0x0080, "n-wchar80 ch=%04x\n", wc);
+    fillw(w);
+    errno = 0;
+    r = psscanf_s(in80x, "%ls", w, (unsigned)8);
+    e = errno;
+    ok(r == 1, "n-wstr80 ret=%d\n", r);
+    ok(e == 0, "n-wstr80 errno=%d\n", e);
+    ok(w[0] == 0x0080, "n-wstr80 char0=%04x\n", w[0]);
+    ok(w[1] == L'x', "n-wstr80 char1=%04x\n", w[1]);
+    ok(w[2] == 0, "n-wstr80 char2=%04x\n", w[2]);
+    ok(w[3] == L'Z', "n-wstr80 char3=%04x\n", w[3]);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -1524,4 +1610,5 @@ START_TEST(secure_scanf)
     test_integer_overflow();
     test_scanset_edges();
     test_zero_width();
+    test_character_encoding();
 }
