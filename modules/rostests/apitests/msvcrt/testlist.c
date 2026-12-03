@@ -124,6 +124,7 @@ extern void func_secure_intcvt(void);
 extern void func_secure_env(void);
 extern void func_secure_error(void);
 extern void func_secure_token(void);
+extern void func_secure_printf(void);
 extern void func_secure_path(void);
 extern void func_secure_file(void);
 extern void func_secure_time(void);
@@ -334,6 +335,7 @@ const struct test winetest_testlist[] =
     { "secure_env", func_secure_env },
     { "secure_error", func_secure_error },
     { "secure_token", func_secure_token },
+    { "secure_printf", func_secure_printf },
     { "secure_path", func_secure_path },
     { "secure_file", func_secure_file },
     { "secure_time", func_secure_time },
