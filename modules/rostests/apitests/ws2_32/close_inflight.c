@@ -109,13 +109,21 @@ static void TestCloseWithQueuedData(void)
     HANDLE CloseThread;
     DWORD Wait, Code = 0xdeadbeef;
     ULONGLONG Start, Elapsed;
-    LONG Queued = 0;
-    INT Result;
+    LONG Queued = 0, Received = 0;
+    DWORD Timeout = 5000;
+    BOOL Match = TRUE;
+    INT Result, i;
 
     ok(Connect(&Listener, &Client, &Server), "loopback connection failed, error %d\n", WSAGetLastError());
     ok(ioctlsocket(Client, FIONBIO, &NonBlocking) == 0, "FIONBIO failed %d\n", WSAGetLastError());
-    while ((Result = send(Client, Buffer, sizeof(Buffer), 0)) > 0)
+    for (;;)
+    {
+        for (i = 0; i < sizeof(Buffer); ++i)
+            Buffer[i] = (CHAR)((Queued + i) % 251);
+        Result = send(Client, Buffer, sizeof(Buffer), 0);
+        if (Result <= 0) break;
         Queued += Result;
+    }
     ok(Result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK, "send ended with %d error %d\n",
        Result, WSAGetLastError());
     trace("%ld bytes queued\n", Queued);
@@ -129,6 +137,19 @@ static void TestCloseWithQueuedData(void)
     GetExitCodeThread(CloseThread, &Code);
     ok(Code == 0, "closesocket failed with %lu\n", Code);
 
+    ok(!setsockopt(Server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)), "SO_RCVTIMEO failed\n");
+    while ((Result = recv(Server, Buffer, sizeof(Buffer), 0)) > 0)
+    {
+        for (i = 0; i < Result; ++i)
+            if ((UCHAR)Buffer[i] != (Received + i) % 251)
+                Match = FALSE;
+        Received += Result;
+    }
+    trace("Peer received %ld of %ld accepted bytes, final recv %d, error %d\n",
+          Received, Queued, Result, Result < 0 ? WSAGetLastError() : 0);
+    ok(Match && Received == Queued, "Peer received %ld of %ld bytes, contents matched %d\n",
+       Received, Queued, Match);
+    ok(Result == 0, "Expected orderly EOF, got %d, error %d\n", Result, WSAGetLastError());
     closesocket(Server);
     closesocket(Listener);
     CloseHandle(CloseThread);

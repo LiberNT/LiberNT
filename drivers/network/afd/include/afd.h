@@ -269,6 +269,7 @@ typedef struct _AFD_FCB {
     UINT ConnSeq;
     USHORT DisconnectFlags;
     BOOLEAN DisconnectPending;
+    BOOLEAN BackgroundDisconnect;
     LARGE_INTEGER DisconnectTimeout;
     KTIMER DisconnectTimer;
     KDPC DisconnectDpc;
