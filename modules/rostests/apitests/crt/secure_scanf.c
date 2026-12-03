@@ -210,6 +210,12 @@ START_TEST(secure_scanf)
     ok(r == EOF, "ln-zero ret=%d\n", r); ok(e == 0, "ln-zero errno=%d\n", e); ok(x == 7, "ln-zero x=%d\n", x);
     x=7; errno=0; r=psnwscanf_s(L"1",0,L"%d",&x); e=errno;
     ok(r == 0, "lw-zero ret=%d\n", r); ok(e == 0, "lw-zero errno=%d\n", e); ok(x == 7, "lw-zero x=%d\n", x);
+    f=7; fill8(d); errno=0; r=psnscanf_s("1.5x",3,"%f%c",&f,d,(unsigned)1); e=errno;
+    ok(r == 1, "ln-floatlen ret=%d\n", r); ok(e == 0, "ln-floatlen errno=%d\n", e); ok(f == 1.5f, "ln-floatlen f=%f\n", f); shape8("ln-floatlen",d);
+    f=7; fill8(d); errno=0; r=psnscanf_s("1.5x",4,"%3f%c",&f,d,(unsigned)1); e=errno;
+    ok(r == 2, "ln-floatwidth ret=%d\n", r); ok(e == 0, "ln-floatwidth errno=%d\n", e); ok(f == 1.5f, "ln-floatwidth f=%f\n", f); shape8("ln-floatwidth",d);
+    f=7; fillw(w); errno=0; r=psnwscanf_s(L"1.5x",3,L"%f%c",&f,w,(unsigned)1); e=errno;
+    ok(r == 1, "lw-floatlen ret=%d\n", r); ok(e == 0, "lw-floatlen errno=%d\n", e); ok(f == 1.5f, "lw-floatlen f=%f\n", f); shapew("lw-floatlen",w);
     x=7; errno=0; r=psnscanf_s("1",1,NULL,&x); e=errno;
     ok(r == EOF, "ln-nullfmt ret=%d\n", r); ok(e == EINVAL, "ln-nullfmt errno=%d\n", e); ok(x == 7, "ln-nullfmt x=%d\n", x);
     x=7; errno=0; r=psnwscanf_s(L"1",1,NULL,&x); e=errno;
