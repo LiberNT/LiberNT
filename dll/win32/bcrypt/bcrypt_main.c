@@ -5849,6 +5849,212 @@ NTSTATUS WINAPI BCryptResolveProviders( const WCHAR *ctx, ULONG iface, const WCH
     return status;
 }
 
+struct registered_interface
+{
+    ULONG iface;
+    ULONG flags;
+    WCHAR *functions;
+};
+
+struct registered_image
+{
+    WCHAR *image;
+    struct registered_interface *ifaces;
+    ULONG count;
+};
+
+static void free_registered_image( struct registered_image *image )
+{
+    ULONG i;
+
+    for (i = 0; i < image->count; i++) free( image->ifaces[i].functions );
+    free( image->ifaces );
+    free( image->image );
+}
+
+static NTSTATUS read_registered_image( const WCHAR *provider, const WCHAR *mode, ULONG iface,
+                                       struct registered_image *image )
+{
+    WCHAR path[512], name[MAX_PATH];
+    DWORD type, size = sizeof(name), len, flags, flags_size, index;
+    struct registered_interface *grown;
+    ULONG number;
+    HKEY key, sub;
+
+    memset( image, 0, sizeof(*image) );
+    swprintf( path, ARRAY_SIZE(path), L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Providers\\%s\\%s", provider, mode );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return STATUS_SUCCESS;
+    if (RegQueryValueExW( key, L"Image", NULL, &type, (BYTE *)name, &size ) || type != REG_SZ)
+    {
+        RegCloseKey( key );
+        return STATUS_SUCCESS;
+    }
+    name[ARRAY_SIZE(name) - 1] = 0;
+    for (index = 0; ; index++)
+    {
+        WCHAR sub_name[16], *end;
+
+        len = ARRAY_SIZE(sub_name);
+        if (RegEnumKeyExW( key, index, sub_name, &len, NULL, NULL, NULL, NULL )) break;
+        number = wcstoul( sub_name, &end, 16 );
+        if (*end || (iface && number != iface)) continue;
+        if (RegOpenKeyExW( key, sub_name, 0, KEY_READ, &sub )) continue;
+        flags = 0;
+        flags_size = sizeof(flags);
+        RegQueryValueExW( sub, L"Flags", NULL, NULL, (BYTE *)&flags, &flags_size );
+        if (!(grown = realloc( image->ifaces, (image->count + 1) * sizeof(*grown) )))
+        {
+            RegCloseKey( sub );
+            RegCloseKey( key );
+            return STATUS_NO_MEMORY;
+        }
+        image->ifaces = grown;
+        grown[image->count].iface = number;
+        grown[image->count].flags = flags;
+        grown[image->count].functions = read_multi_sz( sub, L"Functions" );
+        RegCloseKey( sub );
+        if (!grown[image->count].functions)
+        {
+            RegCloseKey( key );
+            return STATUS_NO_MEMORY;
+        }
+        image->count++;
+    }
+    RegCloseKey( key );
+    if (image->count && !(image->image = duplicate_string( name ))) return STATUS_NO_MEMORY;
+    return STATUS_SUCCESS;
+}
+
+static ULONG multi_sz_count( const WCHAR *strings )
+{
+    ULONG count = 0;
+
+    for (; *strings; strings += wcslen( strings ) + 1) count++;
+    return count;
+}
+
+/* measures the registration when out is NULL, writes it otherwise */
+static ULONG layout_registration( const WCHAR *aliases, const struct registered_image *images, BYTE *out )
+{
+    CRYPT_PROVIDER_REG *reg = (CRYPT_PROVIDER_REG *)out;
+    ULONG size = RESOLVE_ALIGN( sizeof(*reg) ), strings, slot, i, n;
+    CRYPT_IMAGE_REG *image_refs[2] = { NULL, NULL };
+    const WCHAR *str;
+
+    n = multi_sz_count( aliases );
+    if (out)
+    {
+        memset( reg, 0, sizeof(*reg) );
+        reg->cAliases = n;
+        reg->rgpszAliases = n ? (WCHAR **)(out + size) : NULL;
+    }
+    size += n * sizeof(WCHAR *);
+    for (slot = 0; slot < 2; slot++)
+    {
+        if (!images[slot].image) continue;
+        size = RESOLVE_ALIGN( size );
+        if (out)
+        {
+            image_refs[slot] = (CRYPT_IMAGE_REG *)(out + size);
+            image_refs[slot]->cInterfaces = images[slot].count;
+            image_refs[slot]->rgpInterfaces = (CRYPT_INTERFACE_REG **)(out + size + sizeof(CRYPT_IMAGE_REG));
+            if (slot) reg->pKM = image_refs[slot];
+            else reg->pUM = image_refs[slot];
+        }
+        size += sizeof(CRYPT_IMAGE_REG) + images[slot].count * sizeof(CRYPT_INTERFACE_REG *);
+        for (i = 0; i < images[slot].count; i++)
+        {
+            CRYPT_INTERFACE_REG *iface_ref = (CRYPT_INTERFACE_REG *)(out + size);
+
+            n = multi_sz_count( images[slot].ifaces[i].functions );
+            if (out)
+            {
+                image_refs[slot]->rgpInterfaces[i] = iface_ref;
+                iface_ref->dwInterface = images[slot].ifaces[i].iface;
+                iface_ref->dwFlags = images[slot].ifaces[i].flags;
+                iface_ref->cFunctions = n;
+                iface_ref->rgpszFunctions = (WCHAR **)(iface_ref + 1);
+            }
+            size += sizeof(CRYPT_INTERFACE_REG) + n * sizeof(WCHAR *);
+        }
+    }
+
+    strings = size;
+    for (str = aliases, i = 0; *str; str += wcslen( str ) + 1, i++)
+    {
+        if (out) reg->rgpszAliases[i] = (WCHAR *)(out + strings);
+        if (out) wcscpy( (WCHAR *)(out + strings), str );
+        strings += (wcslen( str ) + 1) * sizeof(WCHAR);
+    }
+    for (slot = 0; slot < 2; slot++)
+    {
+        if (!images[slot].image) continue;
+        if (out) image_refs[slot]->pszImage = wcscpy( (WCHAR *)(out + strings), images[slot].image );
+        strings += (wcslen( images[slot].image ) + 1) * sizeof(WCHAR);
+        for (i = 0; i < images[slot].count; i++)
+        {
+            ULONG k = 0;
+
+            for (str = images[slot].ifaces[i].functions; *str; str += wcslen( str ) + 1, k++)
+            {
+                if (out) image_refs[slot]->rgpInterfaces[i]->rgpszFunctions[k] = wcscpy( (WCHAR *)(out + strings), str );
+                strings += (wcslen( str ) + 1) * sizeof(WCHAR);
+            }
+        }
+    }
+    return strings;
+}
+
+NTSTATUS WINAPI BCryptQueryProviderRegistration( const WCHAR *provider, ULONG mode, ULONG iface, ULONG *buflen,
+                                                 CRYPT_PROVIDER_REG **buffer )
+{
+    static const WCHAR *mode_names[2] = { L"UM", L"KM" };
+    struct registered_image images[2];
+    WCHAR path[512], *aliases;
+    NTSTATUS status = STATUS_SUCCESS;
+    ULONG size, slot;
+    HKEY key;
+
+    TRACE( "%s, %#lx, %#lx, %p, %p\n", debugstr_w(provider), mode, iface, buflen, buffer );
+
+    if (!valid_name( provider ) || mode < CRYPT_UM || mode > CRYPT_ANY || (iface && !valid_interface( iface )) || !buflen)
+        return STATUS_INVALID_PARAMETER;
+    swprintf( path, ARRAY_SIZE(path), L"SYSTEM\\CurrentControlSet\\Control\\Cryptography\\Providers\\%s", provider );
+    if (RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &key )) return STATUS_NOT_FOUND;
+    aliases = read_multi_sz( key, L"Aliases" );
+    RegCloseKey( key );
+    if (!aliases) return STATUS_NO_MEMORY;
+
+    memset( images, 0, sizeof(images) );
+    for (slot = 0; slot < 2 && !status; slot++)
+    {
+        if (mode == CRYPT_ANY || (mode & (slot ? CRYPT_KM : CRYPT_UM)))
+            status = read_registered_image( provider, mode_names[slot], iface, &images[slot] );
+    }
+    if (!status)
+    {
+        size = layout_registration( aliases, images, NULL );
+        if (!buffer)
+            *buflen = size;
+        else if (*buffer && *buflen < size)
+        {
+            *buflen = size;
+            status = STATUS_BUFFER_TOO_SMALL;
+        }
+        else if (!*buffer && !(*buffer = malloc( size )))
+            status = STATUS_NO_MEMORY;
+        else
+        {
+            layout_registration( aliases, images, (BYTE *)*buffer );
+            *buflen = size;
+        }
+    }
+    free_registered_image( &images[0] );
+    free_registered_image( &images[1] );
+    free( aliases );
+    return status;
+}
+
 NTSTATUS WINAPI BCryptRegisterConfigChangeNotify( HANDLE *event )
 {
     struct config_notify *notify;

@@ -59,6 +59,110 @@ static VOID CheckStatus(PCSTR What, PCWSTR Context, ULONG Interface, PCWSTR Func
         BCryptFreeBuffer(Refs);
 }
 
+static PCRYPT_PROVIDER_REG QueryRegistration(PCSTR What, PCWSTR Provider, ULONG Mode, ULONG Interface)
+{
+    PCRYPT_PROVIDER_REG Registration = NULL;
+    ULONG Size = 0;
+    NTSTATUS Status;
+
+    Status = BCryptQueryProviderRegistration(Provider, Mode, Interface, &Size, &Registration);
+    ok(Status == STATUS_SUCCESS && Registration && Size, "%s: %#lx\n", What, Status);
+    if (Status)
+        return NULL;
+    ok(Registration->cAliases == 0, "%s: %lu aliases\n", What, Registration->cAliases);
+    return Registration;
+}
+
+static VOID CheckUserImage(PCSTR What, const CRYPT_IMAGE_REG *Image, ULONG Interface, PCWSTR First, PCWSTR Second)
+{
+    ok(Image && !wcscmp(Image->pszImage, L"bcryptprimitives.dll") && Image->cInterfaces == 1, "%s: user image\n", What);
+    if (!Image || Image->cInterfaces != 1)
+        return;
+    ok(Image->rgpInterfaces[0]->dwInterface == Interface && Image->rgpInterfaces[0]->dwFlags == 1, "%s: interface\n",
+       What);
+    ok(Image->rgpInterfaces[0]->cFunctions >= (Second ? 2u : 1u) &&
+       !wcscmp(Image->rgpInterfaces[0]->rgpszFunctions[0], First) &&
+       (!Second || !wcscmp(Image->rgpInterfaces[0]->rgpszFunctions[1], Second)), "%s: functions\n", What);
+}
+
+static VOID TestRegistration(VOID)
+{
+    HMODULE Bcrypt = GetModuleHandleW(L"bcrypt.dll"), Ncrypt = LoadLibraryW(L"ncrypt.dll");
+    static const char *const Forwarded[] =
+    {
+        "BCryptQueryProviderRegistration", "BCryptEnumContextFunctionProviders", "BCryptRegisterConfigChangeNotify",
+        "BCryptUnregisterConfigChangeNotify",
+    };
+    PCRYPT_PROVIDER_REG Registration;
+    BYTE Small[16];
+    ULONG Size, FullSize, i;
+    NTSTATUS Status;
+
+    for (i = 0; i < ARRAYSIZE(Forwarded); i++)
+        ok(GetProcAddress(Ncrypt, Forwarded[i]) && GetProcAddress(Ncrypt, Forwarded[i]) == GetProcAddress(Bcrypt, Forwarded[i]),
+           "ncrypt does not forward %s\n", Forwarded[i]);
+
+    if ((Registration = QueryRegistration("cipher", PRIMITIVE_PROVIDER, CRYPT_UM, BCRYPT_CIPHER_INTERFACE)))
+    {
+        CheckUserImage("cipher", Registration->pUM, BCRYPT_CIPHER_INTERFACE, L"AES", L"3DES");
+        ok(!Registration->pKM, "cipher: kernel image\n");
+        BCryptFreeBuffer(Registration);
+    }
+    if ((Registration = QueryRegistration("rng", PRIMITIVE_PROVIDER, CRYPT_UM, BCRYPT_RNG_INTERFACE)))
+    {
+        CheckUserImage("rng", Registration->pUM, BCRYPT_RNG_INTERFACE, L"RNG", NULL);
+        BCryptFreeBuffer(Registration);
+    }
+    if ((Registration = QueryRegistration("lower case", L"microsoft primitive provider", CRYPT_UM, BCRYPT_CIPHER_INTERFACE)))
+    {
+        CheckUserImage("lower case", Registration->pUM, BCRYPT_CIPHER_INTERFACE, L"AES", L"3DES");
+        BCryptFreeBuffer(Registration);
+    }
+    if ((Registration = QueryRegistration("both modes", PRIMITIVE_PROVIDER, CRYPT_MM, BCRYPT_CIPHER_INTERFACE)))
+    {
+        CheckUserImage("both modes", Registration->pUM, BCRYPT_CIPHER_INTERFACE, L"AES", L"3DES");
+        BCryptFreeBuffer(Registration);
+    }
+    if ((Registration = QueryRegistration("any mode", PRIMITIVE_PROVIDER, CRYPT_ANY, BCRYPT_CIPHER_INTERFACE)))
+    {
+        CheckUserImage("any mode", Registration->pUM, BCRYPT_CIPHER_INTERFACE, L"AES", L"3DES");
+        BCryptFreeBuffer(Registration);
+    }
+    if ((Registration = QueryRegistration("every interface", PRIMITIVE_PROVIDER, CRYPT_UM, 0)))
+    {
+        const CRYPT_IMAGE_REG *Image = Registration->pUM;
+
+        ok(Image && Image->cInterfaces >= 7, "every interface: %lu\n", Image ? Image->cInterfaces : 0);
+        for (i = 0; Image && i < Image->cInterfaces; i++)
+            ok(Image->rgpInterfaces[i]->dwInterface == i + 1 && Image->rgpInterfaces[i]->cFunctions,
+               "every interface %lu: %lu\n", i, Image->rgpInterfaces[i]->dwInterface);
+        BCryptFreeBuffer(Registration);
+    }
+    if ((Registration = QueryRegistration("unregistered interface", PRIMITIVE_PROVIDER, CRYPT_UM, 0x00010001)))
+    {
+        ok(!Registration->pUM && !Registration->pKM, "unregistered interface: images\n");
+        BCryptFreeBuffer(Registration);
+    }
+
+    Registration = NULL;
+    ok(BCryptQueryProviderRegistration(L"No Such Provider", CRYPT_UM, BCRYPT_CIPHER_INTERFACE, &Size, &Registration) ==
+       STATUS_NOT_FOUND, "missing provider\n");
+    ok(BCryptQueryProviderRegistration(NULL, CRYPT_UM, BCRYPT_CIPHER_INTERFACE, &Size, &Registration) ==
+       STATUS_INVALID_PARAMETER, "no provider\n");
+    ok(BCryptQueryProviderRegistration(PRIMITIVE_PROVIDER, 9, BCRYPT_CIPHER_INTERFACE, &Size, &Registration) ==
+       STATUS_INVALID_PARAMETER, "bad mode\n");
+    ok(BCryptQueryProviderRegistration(PRIMITIVE_PROVIDER, CRYPT_UM, 77, &Size, &Registration) ==
+       STATUS_INVALID_PARAMETER, "bad interface\n");
+    Size = 0;
+    Status = BCryptQueryProviderRegistration(PRIMITIVE_PROVIDER, CRYPT_UM, BCRYPT_CIPHER_INTERFACE, &Size, NULL);
+    ok(Status == STATUS_SUCCESS && Size, "no result pointer: %#lx\n", Status);
+    FullSize = Size;
+    Registration = (PCRYPT_PROVIDER_REG)Small;
+    Size = sizeof(Small);
+    Status = BCryptQueryProviderRegistration(PRIMITIVE_PROVIDER, CRYPT_UM, BCRYPT_CIPHER_INTERFACE, &Size, &Registration);
+    ok(Status == STATUS_BUFFER_TOO_SMALL && Size == FullSize, "small buffer: %#lx %lu of %lu\n", Status, Size, FullSize);
+}
+
 START_TEST(ResolveProviders)
 {
     PCRYPT_PROVIDER_REFS Refs = NULL;
@@ -113,4 +217,5 @@ START_TEST(ResolveProviders)
     Size = sizeof(Small);
     Status = BCryptResolveProviders(NULL, BCRYPT_CIPHER_INTERFACE, L"AES", NULL, CRYPT_UM, 0, &Size, &Refs);
     ok(Status == STATUS_BUFFER_TOO_SMALL && Size == FullSize, "small buffer: %#lx %lu of %lu\n", Status, Size, FullSize);
+    TestRegistration();
 }

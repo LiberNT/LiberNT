@@ -40,7 +40,7 @@
 @ stdcall BCryptQueryContextConfiguration(long wstr ptr ptr)
 @ stdcall BCryptQueryContextFunctionConfiguration(long wstr long wstr ptr ptr)
 @ stdcall BCryptQueryContextFunctionProperty(long wstr long wstr wstr ptr ptr)
-@ stub BCryptQueryProviderRegistration
+@ stdcall BCryptQueryProviderRegistration(wstr long long ptr ptr)
 @ stdcall BCryptRegisterConfigChangeNotify(ptr)
 @ stdcall BCryptRegisterProvider(wstr long ptr)
 @ stdcall BCryptRemoveContextFunction(long wstr long wstr)
