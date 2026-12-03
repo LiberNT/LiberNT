@@ -237,11 +237,28 @@ static const WCHAR *get_root_end(const WCHAR *path)
         return NULL;
 }
 
+static void canonicalize_slashes(WCHAR *out, const WCHAR *in)
+{
+    WCHAR *start = out;
+
+    while (*in)
+    {
+        WCHAR ch = *in++;
+        if (ch == '/' || ch == '\\')
+        {
+            if (out > start + 1 && out[-1] == '\\') continue;
+            ch = '\\';
+        }
+        *out++ = ch;
+    }
+    *out = 0;
+}
+
 HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **path_out)
 {
     static const WCHAR unc_prefix[] = L"\\\\?\\UNC\\";
     const SIZE_T unc_prefix_length = ARRAY_SIZE(unc_prefix) - 1;
-    WCHAR *buffer, *dst;
+    WCHAR *buffer, *dst, *normalized = NULL;
     const WCHAR *src, *unc_server;
     const WCHAR *root_end;
     SIZE_T buffer_size, length;
@@ -266,6 +283,19 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
         return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
     }
 
+    if (flags & PATHCCH_CANONICALIZE_SLASHES)
+    {
+        normalized = LocalAlloc(LMEM_FIXED, (length + 1) * sizeof(WCHAR));
+        if (!normalized)
+        {
+            *path_out = NULL;
+            return E_OUTOFMEMORY;
+        }
+        canonicalize_slashes(normalized, path_in);
+        path_in = normalized;
+        length = lstrlenW(path_in);
+    }
+
     /* PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH implies PATHCCH_DO_NOT_NORMALIZE_SEGMENTS */
     if (flags & PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH) flags |= PATHCCH_DO_NOT_NORMALIZE_SEGMENTS;
 
@@ -276,6 +306,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     buffer = LocalAlloc(LMEM_ZEROINIT, buffer_size);
     if (!buffer)
     {
+        if (normalized) LocalFree(normalized);
         *path_out = NULL;
         return E_OUTOFMEMORY;
     }
@@ -430,6 +461,7 @@ HRESULT WINAPI PathAllocCanonicalize(const WCHAR *path_in, DWORD flags, WCHAR **
     if (flags & PATHCCH_ENSURE_TRAILING_SLASH)
         PathCchAddBackslash(buffer, buffer_size / sizeof(WCHAR));
 
+    if (normalized) LocalFree(normalized);
     *path_out = buffer;
     return S_OK;
 }

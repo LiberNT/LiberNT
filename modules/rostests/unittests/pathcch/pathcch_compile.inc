@@ -306,6 +306,69 @@ void test_C_PathCch(void)
     hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"\\\\server\\share\\folder\\readme.txt", PATHCCH_NONE);
     ok_hr(hr, S_OK);
     ok_wstr(szPathOut, L"\\\\server\\share\\folder\\readme.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"C:/work//notes.txt", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\notes.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"C:\\work\\\\notes.txt", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\notes.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"C:/work//notes.txt", PATHCCH_NONE);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:/work//notes.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"C:/work/./docs/../notes.txt", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\notes.txt");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"//server/share//logs", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\server\\share\\logs");
+
+    hr = PathCchCanonicalizeEx(szPathOut, _countof(szPathOut), L"//server/share//logs",
+                              PATHCCH_CANONICALIZE_SLASHES | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH | PATHCCH_ENSURE_TRAILING_SLASH);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\?\\UNC\\server\\share\\logs\\");
+
+    hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"C:/work", L"/logs", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\logs");
+
+    hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"C:/work", L"D:/logs//file", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"D:\\logs\\file");
+
+    hr = PathCchCombineEx(szPathOut, _countof(szPathOut), L"//server/share/work", L"/logs", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"\\\\server\\share\\work\\logs");
+
+    hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"C:/work");
+    ok_hr(hr, S_OK);
+    hr = PathCchAppendEx(szPathOut, _countof(szPathOut), L"/logs", PATHCCH_CANONICALIZE_SLASHES);
+    ok_hr(hr, S_OK);
+    ok_wstr(szPathOut, L"C:\\work\\logs");
+
+    pszPathOut = NULL;
+    hr = PathAllocCanonicalize(L"rel//docs\\logs", PATHCCH_CANONICALIZE_SLASHES, &pszPathOut);
+    ok_hr(hr, S_OK);
+    ok(pszPathOut != NULL, "pszPathOut is NULL\n");
+    if (pszPathOut)
+    {
+        ok_wstr(pszPathOut, L"rel\\docs\\logs");
+        LocalFree(pszPathOut);
+    }
+
+    pszPathOut = NULL;
+    hr = PathAllocCombine(L"C:/work", L"docs//file", PATHCCH_CANONICALIZE_SLASHES, &pszPathOut);
+    ok_hr(hr, S_OK);
+    ok(pszPathOut != NULL, "pszPathOut is NULL\n");
+    if (pszPathOut)
+    {
+        ok_wstr(pszPathOut, L"C:\\work\\docs\\file");
+        LocalFree(pszPathOut);
+    }
 }
 
 /* EOF */
