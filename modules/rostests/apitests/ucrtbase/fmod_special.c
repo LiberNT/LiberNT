@@ -1,6 +1,58 @@
 #include <apitest.h>
 #include <errno.h>
+#include <float.h>
 #include <math.h>
+#include <stdint.h>
+
+static void CheckFmodBits(void)
+{
+    static const struct
+    {
+        uint64_t Dividend, Divisor, Expected;
+        int Error;
+        unsigned int Status;
+    } Cases[] =
+    {
+        { 0x0000000000000000ULL, 0x0000000000000000ULL, 0x7ff8000000000000ULL, EDOM, _SW_INVALID },
+        { 0xbff0000000000000ULL, 0x8000000000000000ULL, 0x7ff8000000000000ULL, EDOM, _SW_INVALID },
+        { 0x7ff0000000000000ULL, 0x7fefffffffffffffULL, 0x7ff8000000000000ULL, EDOM, _SW_INVALID },
+        { 0xfff0000000000000ULL, 0x4000000000000000ULL, 0xfff8000000000000ULL, EDOM, _SW_INVALID },
+        { 0x7ff0000000000000ULL, 0xfff0000000000000ULL, 0x7ff8000000000000ULL, EDOM, _SW_INVALID },
+    };
+    HMODULE Ucrt = GetModuleHandleW(L"ucrtbase.dll");
+    double (__cdecl *Fmod)(double, double) = (void *)GetProcAddress(Ucrt, "fmod");
+    SYSTEM_INFO SystemInfo;
+    unsigned int Index, Status;
+    int Error;
+
+    GetSystemInfo(&SystemInfo);
+    if (SystemInfo.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_AMD64)
+        return;
+
+    ok(Fmod != NULL, "fmod export unavailable\n");
+    if (!Fmod)
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    {
+        union { uint64_t Bits; double Value; } Dividend = { Cases[Index].Dividend },
+                                                Divisor = { Cases[Index].Divisor }, Result;
+
+        errno = 0;
+        _clearfp();
+        Result.Value = Fmod(Dividend.Value, Divisor.Value);
+        Error = errno;
+        Status = _statusfp();
+        ok(Result.Bits == Cases[Index].Expected, "fmod bits case %u returned %I64x, expected %I64x\n",
+           Index, Result.Bits, Cases[Index].Expected);
+        ok(Error == Cases[Index].Error, "fmod bits case %u set errno to %d, expected %d\n",
+           Index, Error, Cases[Index].Error);
+        ok(Status == Cases[Index].Status, "fmod bits case %u set status to %#x, expected %#x\n",
+           Index, Status, Cases[Index].Status);
+    }
+
+    _clearfp();
+}
 
 START_TEST(fmod_special)
 {
@@ -44,4 +96,6 @@ START_TEST(fmod_special)
         ok(Error == Cases[Index].ExpectedErrno, "fmod case %u set errno to %d\n", Index, Error);
         ok(ErrorF == Cases[Index].ExpectedErrno, "fmodf case %u set errno to %d\n", Index, ErrorF);
     }
+
+    CheckFmodBits();
 }
