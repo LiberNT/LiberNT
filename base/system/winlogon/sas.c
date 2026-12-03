@@ -1198,7 +1198,7 @@ cleanup:
         SwitchDesktop(Session->ApplicationDesktop);
         RemoveStatusMessage(Session);
         Session->LogonState = STATE_LOGGED_ON;
-        SetSessionLogon(&Session->LogonId);
+        SetSessionLogon(Session->UserToken);
     }
     return ret;
 }

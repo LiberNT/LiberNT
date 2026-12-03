@@ -461,7 +461,7 @@ struct _REMOTE_CONSOLE_MESSAGE;
 
 VOID
 SetSessionLogon(
-    _In_opt_ PLUID LogonId);
+    _In_opt_ HANDLE UserToken);
 
 BOOL
 StartRemoteConsole(
