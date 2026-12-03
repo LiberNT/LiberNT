@@ -13,42 +13,6 @@
 #include "presenttrace.h"
 
 BOOL
-DwmGpuInitialize(HDC hdcScreen)
-{
-    UNREFERENCED_PARAMETER(hdcScreen);
-    return FALSE;
-}
-
-BOOL
-DwmGpuIsActive(void)
-{
-    return FALSE;
-}
-
-const char *
-DwmGpuRendererName(void)
-{
-    return DwmD3dRendererName();
-}
-
-BOOL
-DwmGpuBlurRect(ULONG *Composition, LONG Width, LONG Height,
-               const RECT *Rect, ULONG Radius)
-{
-    UNREFERENCED_PARAMETER(Composition);
-    UNREFERENCED_PARAMETER(Width);
-    UNREFERENCED_PARAMETER(Height);
-    UNREFERENCED_PARAMETER(Rect);
-    UNREFERENCED_PARAMETER(Radius);
-    return FALSE;
-}
-
-void
-DwmGpuShutdown(void)
-{
-}
-
-BOOL
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
     return DwmD3dIsActive() || DwmD3dInitialize(Width, Height);
