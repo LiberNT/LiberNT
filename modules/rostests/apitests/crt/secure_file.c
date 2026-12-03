@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <errno.h>
+#include <io.h>
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -17,9 +18,11 @@ typedef int (CDECL *TMPNAM8)(char *, size_t);
 typedef int (CDECL *TMPNAMW)(wchar_t *, size_t);
 typedef int (CDECL *TMPFILES)(FILE **);
 typedef int (CDECL *PUTENV8)(const char *, const char *);
+typedef int (CDECL *FREOPEN8)(FILE **, const char *, const char *, FILE *);
+typedef int (CDECL *FREOPENW)(FILE **, const wchar_t *, const wchar_t *, FILE *);
 static FOPEN8 p_fopen_s; static FOPENW p_wfopen_s;
 static TMPNAM8 p_tmpnam_s; static TMPNAMW p_wtmpnam_s; static TMPFILES p_tmpfile_s;
-static PUTENV8 p_putenv_s;
+static PUTENV8 p_putenv_s; static FREOPEN8 p_freopen_s; static FREOPENW p_wfreopen_s;
 
 static int load(void)
 {
@@ -27,9 +30,9 @@ static int load(void)
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
 #define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);
+    G("fopen_s",p_fopen_s);G("_wfopen_s",p_wfopen_s);G("tmpnam_s",p_tmpnam_s);G("_wtmpnam_s",p_wtmpnam_s);G("tmpfile_s",p_tmpfile_s);G("_putenv_s",p_putenv_s);G("freopen_s",p_freopen_s);G("_wfreopen_s",p_wfreopen_s);
 #undef G
-    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s;
+    return p_fopen_s && p_wfopen_s && p_tmpnam_s && p_wtmpnam_s && p_tmpfile_s && p_putenv_s && p_freopen_s && p_wfreopen_s;
 }
 static void closefile(FILE *f) { if (f) fclose(f); }
 static int use_writable_root(void)
@@ -78,6 +81,164 @@ static void open_write_readw(void)
     ok(r == 0, "openw-read ret=%d\n", r); ok(e == 0, "openw-read errno=%d\n", e); ok(f != NULL, "openw-read null\n");
     ch = f ? fgetc(f) : -1; ok(ch == 'y', "openw-read ch=%x\n", ch); closefile(f); _wremove(L"secfilew.tmp");
 }
+
+static int reopen_source_index;
+static FILE *reopen_source8(void)
+{
+    char name[32]; FILE *f = NULL;
+    sprintf(name, "refopen-src%d.tmp", ++reopen_source_index);
+    if (p_fopen_s(&f, name, "w") != 0) return NULL;
+    return f;
+}
+static FILE *reopen_sourcew(void)
+{
+    char name[32]; wchar_t wname[32]; FILE *f = NULL; size_t i;
+    sprintf(name, "refopen-src%d.tmp", ++reopen_source_index);
+    for (i = 0; i <= strlen(name); i++) wname[i] = (wchar_t)name[i];
+    if (p_wfopen_s(&f, wname, L"w") != 0) return NULL;
+    return f;
+}
+static void reopen_invalid8(const char *tag, const char *name, const char *mode)
+{
+    FILE *src = reopen_source8(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    ok(src != NULL, "reopen8-%s source=%p\n", tag, src);
+    errno = 0; r = p_freopen_s(&out, name, mode, src); e = errno;
+    ok(r == EINVAL, "reopen8-%s ret=%d\n", tag, r);
+    ok(e == EINVAL, "reopen8-%s errno=%d\n", tag, e);
+    ok(out == NULL, "reopen8-%s output=%p\n", tag, out);
+}
+static void reopen_invalidw(const char *tag, const wchar_t *name, const wchar_t *mode)
+{
+    FILE *src = reopen_sourcew(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    ok(src != NULL, "reopenw-%s source=%p\n", tag, src);
+    errno = 0; r = p_wfreopen_s(&out, name, mode, src); e = errno;
+    ok(r == EINVAL, "reopenw-%s ret=%d\n", tag, r);
+    ok(e == EINVAL, "reopenw-%s errno=%d\n", tag, e);
+    ok(out == NULL, "reopenw-%s output=%p\n", tag, out);
+}
+static void reopen_error8(const char *tag, const char *name, const char *mode, int expected)
+{
+    FILE *src = reopen_source8(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    ok(src != NULL, "reopen8-%s source=%p\n", tag, src);
+    errno = 0; r = p_freopen_s(&out, name, mode, src); e = errno;
+    ok(r == expected, "reopen8-%s ret=%d expected=%d\n", tag, r, expected);
+    ok(e == expected, "reopen8-%s errno=%d expected=%d\n", tag, e, expected);
+    ok(out == NULL, "reopen8-%s output=%p\n", tag, out);
+}
+static void reopen_errorw(const char *tag, const wchar_t *name, const wchar_t *mode, int expected)
+{
+    FILE *src = reopen_sourcew(), *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    ok(src != NULL, "reopenw-%s source=%p\n", tag, src);
+    errno = 0; r = p_wfreopen_s(&out, name, mode, src); e = errno;
+    ok(r == expected, "reopenw-%s ret=%d expected=%d\n", tag, r, expected);
+    ok(e == expected, "reopenw-%s errno=%d expected=%d\n", tag, e, expected);
+    ok(out == NULL, "reopenw-%s output=%p\n", tag, out);
+}
+
+static void reopen_close_probe8(const char *tag, const char *newname, const char *mode, int stays_open)
+{
+    char original[32]; FILE *src = NULL, *out = NULL; int r, e, fd, lr, le;
+    sprintf(original, "reclose8-%d.tmp", ++reopen_source_index); remove(original);
+    r = p_fopen_s(&src, original, "w");
+    ok(r == 0 && src != NULL, "reclose8-%s source ret=%d stream=%p\n", tag, r, src);
+    fd = src ? _fileno(src) : -1;
+    ok(fd >= 0, "reclose8-%s fd=%d\n", tag, fd);
+    if (src) fputc('u', src);
+    errno = 0; r = p_freopen_s(&out, newname, mode, src); e = errno; (void)r; (void)e;
+    errno = 0; lr = _lseek(fd, 0, SEEK_CUR); le = errno;
+    if (stays_open)
+    {
+        ok(lr >= 0, "reclose8-%s open lseek=%d errno=%d\n", tag, lr, le);
+        ok(le == 0, "reclose8-%s open errno=%d\n", tag, le);
+    }
+    else
+    {
+        ok(lr == -1, "reclose8-%s closed lseek=%d errno=%d\n", tag, lr, le);
+        ok(le == EBADF, "reclose8-%s closed errno=%d\n", tag, le);
+    }
+}
+static void reopen_close_probew(const char *tag, const wchar_t *newname, const wchar_t *mode, int stays_open)
+{
+    char original8[32]; wchar_t original[32]; FILE *src = NULL, *out = NULL; int r, e, fd, lr, le; size_t i;
+    sprintf(original8, "reclosew-%d.tmp", ++reopen_source_index);
+    for (i = 0; i <= strlen(original8); i++) original[i] = (wchar_t)original8[i];
+    _wremove(original);
+    r = p_wfopen_s(&src, original, L"w");
+    ok(r == 0 && src != NULL, "reclosew-%s source ret=%d stream=%p\n", tag, r, src);
+    fd = src ? _fileno(src) : -1;
+    ok(fd >= 0, "reclosew-%s fd=%d\n", tag, fd);
+    if (src) fputc('u', src);
+    errno = 0; r = p_wfreopen_s(&out, newname, mode, src); e = errno; (void)r; (void)e;
+    errno = 0; lr = _lseek(fd, 0, SEEK_CUR); le = errno;
+    if (stays_open)
+    {
+        ok(lr >= 0, "reclosew-%s open lseek=%d errno=%d\n", tag, lr, le);
+        ok(le == 0, "reclosew-%s open errno=%d\n", tag, le);
+    }
+    else
+    {
+        ok(lr == -1, "reclosew-%s closed lseek=%d errno=%d\n", tag, lr, le);
+        ok(le == EBADF, "reclosew-%s closed errno=%d\n", tag, le);
+    }
+}
+
+static void read_char8(const char *tag, const char *name, int want)
+{
+    FILE *f = NULL; int r, e, ch;
+    errno = 0; r = p_fopen_s(&f, name, "r"); e = errno;
+    ok(r == 0, "read8-%s ret=%d\n", tag, r); ok(e == 0, "read8-%s errno=%d\n", tag, e); ok(f != NULL, "read8-%s null\n", tag);
+    ch = f ? fgetc(f) : -1; ok(ch == want, "read8-%s ch=%x\n", tag, ch); closefile(f); remove(name);
+}
+static void read_charw(const char *tag, const wchar_t *name, int want)
+{
+    FILE *f = NULL; int r, e, ch;
+    errno = 0; r = p_wfopen_s(&f, name, L"r"); e = errno;
+    ok(r == 0, "readw-%s ret=%d\n", tag, r); ok(e == 0, "readw-%s errno=%d\n", tag, e); ok(f != NULL, "readw-%s null\n", tag);
+    ch = f ? fgetc(f) : -1; ok(ch == want, "readw-%s ch=%x\n", tag, ch); closefile(f); _wremove(name);
+}
+static void reopen_write_read8(void)
+{
+    FILE *src = NULL, *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    remove("refopen8a.tmp"); remove("refopen8b.tmp");
+    errno = 0; r = p_fopen_s(&src, "refopen8a.tmp", "w"); e = errno;
+    ok(r == 0, "reopen8-open ret=%d\n", r); ok(e == 0, "reopen8-open errno=%d\n", e); ok(src != NULL, "reopen8-open null\n");
+    ok(src && fputc('a', src) == 'a', "reopen8-first putc\n");
+    errno = 0; r = p_freopen_s(&out, "refopen8b.tmp", "w", src); e = errno;
+    ok(r == 0, "reopen8 ret=%d\n", r); ok(e == 0, "reopen8 errno=%d\n", e);
+    ok(out != NULL, "reopen8 output=%p\n", out); ok(out == src, "reopen8 same out=%p src=%p\n", out, src);
+    if (out)
+    {
+        ok(fputc('b', out) == 'b', "reopen8 putc\n");
+        ok(fclose(out) == 0, "reopen8 close\n");
+    }
+    else
+    {
+        ok(1, "reopen8 putc skipped\n"); ok(1, "reopen8 close skipped\n");
+    }
+    read_char8("old", "refopen8a.tmp", 'a'); read_char8("new", "refopen8b.tmp", 'b');
+}
+static void reopen_write_readw(void)
+{
+    FILE *src = NULL, *out = (FILE *)(ULONG_PTR)0x13579; int r, e;
+    _wremove(L"refopenwa.tmp"); _wremove(L"refopenwb.tmp");
+    errno = 0; r = p_wfopen_s(&src, L"refopenwa.tmp", L"w"); e = errno;
+    ok(r == 0, "reopenw-open ret=%d\n", r); ok(e == 0, "reopenw-open errno=%d\n", e); ok(src != NULL, "reopenw-open null\n");
+    ok(src && fputc('c', src) == 'c', "reopenw-first putc\n");
+    errno = 0; r = p_wfreopen_s(&out, L"refopenwb.tmp", L"w", src); e = errno;
+    ok(r == 0, "reopenw ret=%d\n", r); ok(e == 0, "reopenw errno=%d\n", e);
+    ok(out != NULL, "reopenw output=%p\n", out); ok(out == src, "reopenw same out=%p src=%p\n", out, src);
+    if (out)
+    {
+        ok(fputc('d', out) == 'd', "reopenw putc\n");
+        ok(fclose(out) == 0, "reopenw close\n");
+    }
+    else
+    {
+        ok(1, "reopenw putc skipped\n"); ok(1, "reopenw close skipped\n");
+    }
+    read_charw("old", L"refopenwa.tmp", 'c'); read_charw("new", L"refopenwb.tmp", 'd');
+}
+
 static void tmpnam_shape8(const char *tag, TMPNAM8 fn)
 {
     char a[64], b[64]; int r, e; size_t i, dot;
@@ -133,6 +294,33 @@ START_TEST(secure_file)
     open_write_readw();
     tmpnam_shape8("tmpnam8", p_tmpnam_s);
     tmpnam_shapew("tmpnamw", p_wtmpnam_s);
+    errno = 0; r = p_freopen_s(NULL, "refopen8.tmp", "r", NULL); e = errno;
+    ok(r == EINVAL, "reopen8-nullout ret=%d\n", r); ok(e == EINVAL, "reopen8-nullout errno=%d\n", e);
+    reopen_invalid8("nullname", NULL, "r");
+    reopen_invalid8("nullmode", "refopen8.tmp", NULL);
+    reopen_invalid8("emptyname", "", "r");
+    errno = 0; f = (FILE *)(ULONG_PTR)0x13579; r = p_freopen_s(&f, "refopen8.tmp", "r", NULL); e = errno;
+    ok(r == EINVAL, "reopen8-nullstream ret=%d\n", r); ok(e == EINVAL, "reopen8-nullstream errno=%d\n", e); ok(f == NULL, "reopen8-nullstream output=%p\n", f);
+    reopen_error8("badmode", "refopen8.tmp", "q", EINVAL);
+    reopen_error8("missing", "refopen-no-such-7f31.tmp", "r", ENOENT);
+    reopen_close_probe8("nullname", NULL, "r", 1);
+    reopen_close_probe8("nullmode", "refopen8.tmp", NULL, 1);
+    reopen_close_probe8("emptyname", "", "r", 1);
+    reopen_close_probe8("badmode", "refopen8.tmp", "q", 0);
+    reopen_close_probe8("missing", "refopen-no-such-7f31.tmp", "r", 0);
+    reopen_write_read8();
+    errno = 0; r = p_wfreopen_s(NULL, L"refopenw.tmp", L"r", NULL); e = errno;
+    ok(r == EINVAL, "reopenw-nullout ret=%d\n", r); ok(e == EINVAL, "reopenw-nullout errno=%d\n", e);
+    reopen_invalidw("nullname", NULL, L"r");
+    reopen_invalidw("nullmode", L"refopenw.tmp", NULL);
+    reopen_invalidw("emptyname", L"", L"r");
+    errno = 0; f = (FILE *)(ULONG_PTR)0x13579; r = p_wfreopen_s(&f, L"refopenw.tmp", L"r", NULL); e = errno;
+    ok(r == EINVAL, "reopenw-nullstream ret=%d\n", r); ok(e == EINVAL, "reopenw-nullstream errno=%d\n", e); ok(f == NULL, "reopenw-nullstream output=%p\n", f);
+    reopen_errorw("badmode", L"refopenw.tmp", L"q", EINVAL);
+    reopen_errorw("missing", L"refopen-no-such-7f31.tmp", L"r", ENOENT);
+    reopen_close_probew("nullmode", L"refopenw.tmp", NULL, 1);
+    reopen_close_probew("emptyname", L"", L"r", 1);
+    reopen_write_readw();
     ok(use_writable_root(), "tmpfile writable root unavailable\n");
     errno = 0; r = p_putenv_s("TMP", "C:\\libernt-no-such-tmp-7f31"); e = errno;
     ok(r == 0, "tmpfile putenv ret=%d\n", r); ok(e == 0, "tmpfile putenv errno=%d\n", e);
