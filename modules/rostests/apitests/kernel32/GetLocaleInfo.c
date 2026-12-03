@@ -442,6 +442,22 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"fr-BE", 0x080c, L"080c:0000080c"},
         {L"ar-SA", 0x0401, L"0401:00000401;0409:00000409"},
         {L"th-TH", 0x041e, L"041e:0000041e;0409:00000409"},
+        {L"es-AR", 0x2c0a, L"2c0a:0000080a"},
+        {L"es-CL", 0x340a, L"340a:0000080a"},
+        {L"es-CO", 0x240a, L"240a:0000080a"},
+        {L"es-PE", 0x280a, L"280a:0000080a"},
+        {L"es-UY", 0x380a, L"380a:0000080a"},
+        {L"es-EC", 0x300a, L"300a:0000080a"},
+        {L"es-VE", 0x200a, L"200a:0000080a"},
+        {L"es-BO", 0x400a, L"400a:0000080a"},
+        {L"es-PY", 0x3c0a, L"3c0a:0000080a"},
+        {L"es-GT", 0x100a, L"100a:0000080a"},
+        {L"es-CR", 0x140a, L"140a:0000080a"},
+        {L"es-PA", 0x180a, L"180a:0000080a"},
+        {L"es-HN", 0x480a, L"480a:0000080a"},
+        {L"es-SV", 0x440a, L"440a:0000080a"},
+        {L"es-NI", 0x4c0a, L"4c0a:0000080a"},
+        {L"es-DO", 0x1c0a, L"1c0a:0000080a"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
