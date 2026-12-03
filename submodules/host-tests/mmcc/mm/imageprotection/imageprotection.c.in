@@ -1,0 +1,119 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Verify the protections requested for normal driver sections
+ * COPYRIGHT:   Copyright 2026 LiberNT contributors
+ */
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint8_t UCHAR, *PUCHAR;
+typedef uint32_t ULONG;
+typedef uint64_t ULONG64;
+typedef uintptr_t ULONG_PTR;
+typedef size_t SIZE_T;
+typedef void *PVOID;
+typedef int NTSTATUS;
+typedef int BOOLEAN;
+#define _In_opt_
+#define _In_
+#define PAGE_SHIFT 12
+#define PAGE_SIZE (1u << PAGE_SHIFT)
+#define STATUS_SUCCESS 0
+#define STATUS_INVALID_IMAGE_FORMAT (-1)
+#define STATUS_INVALID_ADDRESS (-2)
+#define STATUS_TEST_FAILURE (-4)
+#define STATUS_INSUFFICIENT_RESOURCES (-3)
+#define NT_SUCCESS(s) ((s) >= 0)
+#define ASSERT assert
+#define max(a,b) ((a) > (b) ? (a) : (b))
+#define ExAllocatePoolWithTag(pool,n,tag) (FailAllocation ? NULL : malloc(n))
+#define RtlZeroMemory(p,n) memset(p,0,n)
+#define ExFreePoolWithTag(p,tag) free(p)
+#define KeSweepICache(base,length) ((void)0)
+#define IMAGE_SCN_CNT_CODE 0x20u
+#define IMAGE_SCN_MEM_DISCARDABLE 0x02000000u
+#define IMAGE_SCN_MEM_EXECUTE 0x20000000u
+#define IMAGE_SCN_MEM_READ 0x40000000u
+#define IMAGE_SCN_MEM_WRITE 0x80000000u
+typedef struct { UCHAR Name[8]; ULONG VirtualAddress, SizeOfRawData, Characteristics;
+                 struct { ULONG VirtualSize; } Misc; } IMAGE_SECTION_HEADER, *PIMAGE_SECTION_HEADER;
+
+enum { Pages = 5, MI_PROT_READONLY = 1, MI_PROT_READWRITE, MI_PROT_EXECUTE_READ, MI_PROT_EXECUTE_READWRITE };
+static int FailAllocation;
+static unsigned FailAt, Calls;
+static const ULONG64 Base = 0x100000;
+static ULONG Requested[Pages];
+typedef struct { int IsSession; } ADDRESS_SPACE, *PMI_ADDRESS_SPACE;
+static ADDRESS_SPACE Space;
+
+typedef struct { struct { ULONG NumberOfSections; } FileHeader;
+                 struct { ULONG MajorOperatingSystemVersion, MajorSubsystemVersion, SectionAlignment; } OptionalHeader;
+                 IMAGE_SECTION_HEADER Sections[3]; } HEADERS, *PIMAGE_NT_HEADERS;
+static HEADERS Headers;
+#define IMAGE_FIRST_SECTION(h) ((h)->Sections)
+#define RtlImageNtHeader(p) (&Headers)
+#define MmIsSessionAddress(p) Space.IsSession
+#define MiIsLoadedSystemImage(p) ((ULONG_PTR)(p) == Base)
+#define MiSessionSpaceOfProcess(p) (&Space)
+
+static NTSTATUS Record(int session, ULONG64 address, ULONG pages, ULONG protection)
+{
+    ULONG64 first;
+
+    if (Space.IsSession != session || address < Base || (address - Base) % PAGE_SIZE)
+        return STATUS_INVALID_IMAGE_FORMAT;
+    if (++Calls == FailAt)
+        return STATUS_TEST_FAILURE;
+    first = (address - Base) / PAGE_SIZE;
+    if (first >= Pages || !pages || pages > Pages - first)
+        return STATUS_INVALID_IMAGE_FORMAT;
+    for (ULONG i = 0; i < pages; ++i)
+    {
+        if (Requested[first + i])
+            return STATUS_INVALID_IMAGE_FORMAT;
+        Requested[first + i] = protection;
+    }
+    return STATUS_SUCCESS;
+}
+#define MiSystemProtect(system,address,count,protection) Record(0,address,count,protection)
+#define MiProtectVirtualMemory(space,address,bytes,protection,old) Record(1,*(address),(ULONG)(*(bytes)/PAGE_SIZE),protection)
+
+@finalizer@
+
+int main(void)
+{
+    PVOID image = (PVOID)(ULONG_PTR)Base;
+    const ULONG expected[Pages] = { MI_PROT_READONLY, MI_PROT_EXECUTE_READ, MI_PROT_EXECUTE_READ,
+                                    MI_PROT_READWRITE, MI_PROT_EXECUTE_READ };
+    Headers.FileHeader.NumberOfSections = 3;
+    Headers.OptionalHeader.MajorOperatingSystemVersion = 10;
+    Headers.OptionalHeader.MajorSubsystemVersion = 10;
+    Headers.OptionalHeader.SectionAlignment = PAGE_SIZE;
+    Headers.Sections[0] = (IMAGE_SECTION_HEADER){".text",PAGE_SIZE,0,IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ,{PAGE_SIZE+7}};
+    Headers.Sections[1] = (IMAGE_SECTION_HEADER){".data",3*PAGE_SIZE,64,IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_READ,{0}};
+    Headers.Sections[2] = (IMAGE_SECTION_HEADER){"INIT",4*PAGE_SIZE,0,IMAGE_SCN_CNT_CODE | IMAGE_SCN_MEM_DISCARDABLE |
+                                               IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ,{64}};
+    for (int session = 0; session < 2; ++session)
+    {
+        Space.IsSession = session;
+        memset(Requested, 0, sizeof(Requested));
+        if (MiWriteProtectSystemImage(image, Pages, 1) != STATUS_SUCCESS || memcmp(Requested, expected, sizeof(expected)))
+            return EXIT_FAILURE;
+
+        memset(Requested, 0, sizeof(Requested));
+        Calls = 0;
+        FailAt = 2;
+        if (MiWriteProtectSystemImage(image, Pages, 1) != STATUS_TEST_FAILURE || Calls != FailAt)
+            return EXIT_FAILURE;
+        FailAt = 0;
+        Calls = 0;
+        FailAllocation = 1;
+        if (MiWriteProtectSystemImage(image, Pages, 1) != STATUS_INSUFFICIENT_RESOURCES || Calls)
+            return EXIT_FAILURE;
+        FailAllocation = 0;
+    }
+    return EXIT_SUCCESS;
+}
