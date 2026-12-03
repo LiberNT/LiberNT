@@ -44,6 +44,7 @@ list(APPEND SOURCE
     UrlGetPartA.c
     UrlGetPartW.c
     UrlUnescapeA.c
+    UrlUnescapeW.c
 )
 
 add_executable(shlwapi_apitest ${SOURCE})
