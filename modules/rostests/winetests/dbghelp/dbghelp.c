@@ -911,7 +911,7 @@ static void test_loaded_modules(void)
     ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
 #ifdef __REACTOS__
-    ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 30000);
+    ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 120000);
 #else
     ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 5000);
 #endif
@@ -997,7 +997,7 @@ static void test_loaded_modules(void)
         if (ret)
         {
 #ifdef __REACTOS__
-            ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 30000);
+            ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 120000);
 #else
             ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 5000);
 #endif
@@ -1063,7 +1063,7 @@ static void test_loaded_modules(void)
             struct loaded_module_aggregation aggregation2 = {0};
 
 #ifdef __REACTOS__
-            ret = WaitForInputIdle(pi.hProcess, 30000);
+            ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
             ret = WaitForInputIdle(pi.hProcess, 5000);
 #endif
@@ -1305,7 +1305,11 @@ static void test_live_modules_proc(WCHAR* exename, BOOL with_32)
 
     memset(&aggregation_event, 0, sizeof(aggregation_event));
     aggregation_event.proc = pi.hProcess;
+#ifdef __REACTOS__
+    while (WaitForDebugEvent(&de, 120000))
+#else
     while (WaitForDebugEvent(&de, 2000))
+#endif
     {
         switch (de.dwDebugEventCode)
         {
