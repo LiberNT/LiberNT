@@ -1024,6 +1024,7 @@ static HRESULT CALLBACK RegFolderContextMenuCallback(IShellFolder *psf, HWND hwn
     if (wParam == DFM_CMD_DELETE)
     {
         hr = S_FALSE;
+        /* FIXME: Mixed and multiple desktop icon selections fall back to the default Delete handler. */
         const CLSID *clsid = cidl == 1 ? GetHideableDesktopClass(pidlFolder, apidl[0]) : NULL;
         if (clsid)
         {
