@@ -961,6 +961,119 @@ static void test_StrCpyNXW(void)
        dest + 5, lpszRes, dest[0], dest[1], dest[2], dest[3], dest[4], dest[5], dest[6], dest[7]);
 }
 
+static void test_StrNCatA(void)
+{
+    static const struct
+    {
+        LPCSTR start;
+        LPCSTR suffix;
+        INT count;
+        LPCSTR expected;
+    } cases[] =
+    {
+        {"base", "file", 2, "basef"},
+        {"base", "file", 0, "base"},
+        {"base", "!", 4, "base!"},
+        {"", "abc", 2, "a"},
+    };
+    LPSTR (WINAPI *append)(LPSTR, LPCSTR, INT);
+    unsigned int i;
+
+    append = (void *)GetProcAddress(GetModuleHandleA("shlwapi.dll"), "StrNCatA");
+    if (!append)
+    {
+        win_skip("StrNCatA is not available\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        char buffer[16];
+        LPSTR result;
+
+        lstrcpyA(buffer, cases[i].start);
+        result = append(buffer, cases[i].suffix, cases[i].count);
+        ok(result == buffer, "Case %u returned %p, expected %p.\n", i, result, buffer);
+        ok(!lstrcmpA(buffer, cases[i].expected), "Case %u got %s, expected %s.\n",
+           i, debugstr_a(buffer), debugstr_a(cases[i].expected));
+    }
+}
+
+static void test_StrNCatW(void)
+{
+    static const struct
+    {
+        LPCWSTR start;
+        LPCWSTR suffix;
+        INT count;
+        LPCWSTR expected;
+    } cases[] =
+    {
+        {L"base", L"file", 2, L"basef"},
+        {L"base", L"file", 0, L"base"},
+        {L"base", L"!", 4, L"base!"},
+        {L"x", L"\x03a9\x03b2", 1, L"x"},
+    };
+    LPWSTR (WINAPI *append)(LPWSTR, LPCWSTR, INT);
+    unsigned int i;
+
+    append = (void *)GetProcAddress(GetModuleHandleA("shlwapi.dll"), "StrNCatW");
+    if (!append)
+    {
+        win_skip("StrNCatW is not available\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR buffer[16];
+        LPWSTR result;
+
+        lstrcpyW(buffer, cases[i].start);
+        result = append(buffer, cases[i].suffix, cases[i].count);
+        ok(result == buffer, "Case %u returned %p, expected %p.\n", i, result, buffer);
+        ok(!lstrcmpW(buffer, cases[i].expected), "Case %u got %s, expected %s.\n",
+           i, debugstr_w(buffer), debugstr_w(cases[i].expected));
+    }
+}
+
+static void test_StrCatW(void)
+{
+    static const struct
+    {
+        LPCWSTR start;
+        LPCWSTR suffix;
+        LPCWSTR expected;
+    } cases[] =
+    {
+        {L"base", L"file", L"basefile"},
+        {L"base", L"", L"base"},
+        {L"", L"file", L"file"},
+        {L"x", L"\x03a9\x03b2", L"x\x03a9\x03b2"},
+    };
+    LPWSTR (WINAPI *append)(LPWSTR, LPCWSTR);
+    unsigned int i;
+
+    append = (void *)GetProcAddress(GetModuleHandleA("shlwapi.dll"), "StrCatW");
+    if (!append)
+    {
+        win_skip("StrCatW is not available\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(cases); ++i)
+    {
+        WCHAR buffer[16];
+        LPWSTR result;
+
+        lstrcpyW(buffer, cases[i].start);
+        result = append(buffer, cases[i].suffix);
+        ok(result == buffer, "Case %u returned %p, expected %p.\n", i, result, buffer);
+        ok(!lstrcmpW(buffer, cases[i].expected), "Case %u got %s, expected %s.\n",
+           i, debugstr_w(buffer), debugstr_w(cases[i].expected));
+    }
+}
+
 #define check_strrstri(type, str, pos, needle, exp) \
     ret##type = StrRStrI##type(str, str+pos, needle); \
     ok(ret##type == (exp), "Type " #type ", expected %p but got %p (string base %p)\n", \
@@ -1076,6 +1189,51 @@ static void test_SHUnicodeToUnicode(void)
   ok(dwRet == 6 && !memcmp(dest, lpRes, sizeof(dest)),
      "SHUnicodeToUnicode: expected 6, \"hello\\0\\n\\n\", got %ld, \"%d,%d,%d,%d,%d,%d,%d,%d\"\n",
      dwRet, dest[0], dest[1], dest[2], dest[3], dest[4], dest[5], dest[6], dest[7]);
+}
+
+static void test_StrCatBuffA(void)
+{
+    char dest[8] = "ab";
+
+    if (!pStrCatBuffA)
+    {
+        win_skip("StrCatBuffA is not available\n");
+        return;
+    }
+
+    expect_eq(pStrCatBuffA(dest, "cde", 6), dest, PCHAR, "%p");
+    ok(!memcmp(dest, "abcde", 6), "StrCatBuffA did not produce the exact fit\n");
+
+    expect_eq(pStrCatBuffA(dest, "", 6), dest, PCHAR, "%p");
+    ok(!memcmp(dest, "abcde", 6), "StrCatBuffA changed the string on an empty append\n");
+
+    dest[0] = 0;
+    expect_eq(pStrCatBuffA(dest, "xy", ARRAY_SIZE(dest)), dest, PCHAR, "%p");
+    ok(!memcmp(dest, "xy", 3), "StrCatBuffA did not fill an empty destination\n");
+}
+
+static void test_StrCatBuffW(void)
+{
+    WCHAR dest[8] = {'a', 0x03b1, 0};
+    static const WCHAR suffix[] = {0x03b2, 'c', 0};
+    static const WCHAR combined[] = {'a', 0x03b1, 0x03b2, 'c', 0};
+    static const WCHAR empty[] = {0};
+
+    if (!pStrCatBuffW)
+    {
+        win_skip("StrCatBuffW is not available\n");
+        return;
+    }
+
+    expect_eq(pStrCatBuffW(dest, suffix, ARRAY_SIZE(combined)), dest, PWCHAR, "%p");
+    ok(!memcmp(dest, combined, sizeof(combined)), "StrCatBuffW did not produce the exact fit\n");
+
+    expect_eq(pStrCatBuffW(dest, empty, ARRAY_SIZE(combined)), dest, PWCHAR, "%p");
+    ok(!memcmp(dest, combined, sizeof(combined)), "StrCatBuffW changed the string on an empty append\n");
+
+    dest[0] = 0;
+    expect_eq(pStrCatBuffW(dest, suffix, ARRAY_SIZE(dest)), dest, PWCHAR, "%p");
+    ok(!memcmp(dest, suffix, sizeof(suffix)), "StrCatBuffW did not fill an empty destination\n");
 }
 
 static void test_StrXXX_overflows(void)
@@ -1807,6 +1965,11 @@ static void test_StrStrNIW(void)
 
 static void test_StrCatChainW(void)
 {
+    static const WCHAR first[] = {'a', 0};
+    static const WCHAR second[] = {0x03b1, 0};
+    static const WCHAR third[] = {0x03b2, 0};
+    static const WCHAR empty[] = {0};
+    static const WCHAR combined[] = {'a', 0x03b1, 0x03b2, 0};
     static const WCHAR deadbeefW[] = {'D','e','A','d','B','e','E','f',0};
     static const WCHAR deadW[] = {'D','e','A','d',0};
     static const WCHAR beefW[] = {'B','e','E','f',0};
@@ -1819,6 +1982,19 @@ static void test_StrCatChainW(void)
         win_skip("StrCatChainW is not available\n");
         return;
     }
+
+    buf[0] = 0;
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), 0, first);
+    ok(ret == 1, "First StrCatChainW append returned %lu\n", ret);
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), ret, second);
+    ok(ret == 2, "Second StrCatChainW append returned %lu\n", ret);
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), ret, third);
+    ok(ret == 3, "Final StrCatChainW append returned %lu\n", ret);
+    ok(!memcmp(buf, combined, sizeof(combined)), "StrCatChainW did not produce the exact fit\n");
+
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), ret, empty);
+    ok(ret == 3, "Empty StrCatChainW append returned %lu\n", ret);
+    ok(!memcmp(buf, combined, sizeof(combined)), "StrCatChainW changed the string on an empty append\n");
 
     /* Test with NULL buffer */
     ret = pStrCatChainW(NULL, 0, 0, beefW);
@@ -2202,12 +2378,17 @@ START_TEST(string)
   test_StrRetToBSTR();
   test_StrCpyNXA();
   test_StrCpyNXW();
+  test_StrNCatA();
+  test_StrNCatW();
+  test_StrCatW();
   test_StrRStrI();
 #ifdef __REACTOS__
   test_StrRStrIA();
 #endif
   test_SHAnsiToAnsi();
   test_SHUnicodeToUnicode();
+  test_StrCatBuffA();
+  test_StrCatBuffW();
   test_StrXXX_overflows();
 #ifdef __REACTOS__
   test_StrPBrkA();
