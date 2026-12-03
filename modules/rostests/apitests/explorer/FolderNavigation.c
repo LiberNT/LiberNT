@@ -1,0 +1,222 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that a folder window keeps the selection and scroll position across Up and Back
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#include <strsafe.h>
+
+#define FOLDER_NAME L"lntnav"
+#define SUBFOLDERS 60
+
+typedef struct _VIEW_STATE
+{
+    HWND List;
+    int Count;
+    int Focused;
+    int Selected;
+    int Top;
+    int PerPage;
+} VIEW_STATE;
+
+static WCHAR Root[MAX_PATH];
+
+static BOOL CALLBACK FindFolderWindow(HWND Window, LPARAM Parameter)
+{
+    WCHAR Class[32], Title[MAX_PATH];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !wcscmp(Class, L"CabinetWClass") &&
+        GetWindowTextW(Window, Title, ARRAYSIZE(Title)) && wcsstr(Title, FOLDER_NAME))
+    {
+        *(HWND *)Parameter = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK FindList(HWND Window, LPARAM Parameter)
+{
+    WCHAR Class[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !wcscmp(Class, WC_LISTVIEWW))
+    {
+        *(HWND *)Parameter = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void ReadView(HWND Window, VIEW_STATE *State)
+{
+    ZeroMemory(State, sizeof(*State));
+    State->Focused = State->Selected = -1;
+    EnumChildWindows(Window, FindList, (LPARAM)&State->List);
+    if (!State->List)
+        return;
+    State->Count = (int)SendMessageW(State->List, LVM_GETITEMCOUNT, 0, 0);
+    State->Focused = (int)SendMessageW(State->List, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_FOCUSED);
+    State->Selected = (int)SendMessageW(State->List, LVM_GETNEXTITEM, (WPARAM)-1, LVNI_SELECTED);
+    State->Top = (int)SendMessageW(State->List, LVM_GETTOPINDEX, 0, 0);
+    State->PerPage = (int)SendMessageW(State->List, LVM_GETCOUNTPERPAGE, 0, 0);
+}
+
+static BOOL WaitTitle(HWND Window, PCWSTR Name)
+{
+    WCHAR Title[MAX_PATH] = L"";
+    size_t Length = wcslen(Name);
+    int Try;
+
+    for (Try = 0; Try < 150; Try++)
+    {
+        if (GetWindowTextW(Window, Title, ARRAYSIZE(Title)) && !_wcsnicmp(Title, Name, Length) &&
+            (!Title[Length] || Title[Length] == L' '))
+            return TRUE;
+        Sleep(20);
+    }
+    trace("window title \"%S\"\n", Title);
+    return FALSE;
+}
+
+static BOOL WaitView(HWND Window, int Count, int Focused, VIEW_STATE *State)
+{
+    int Try;
+
+    for (Try = 0; Try < 150; Try++)
+    {
+        ReadView(Window, State);
+        if (State->List && State->Count == Count && (Focused < 0 || State->Focused == Focused))
+            return TRUE;
+        Sleep(20);
+    }
+    return FALSE;
+}
+
+static void Press(WORD Key, WORD Modifier1, WORD Modifier2)
+{
+    INPUT Input[6] = { 0 };
+    UINT Count = 0;
+
+    if (Modifier1)
+        Input[Count++].ki.wVk = Modifier1;
+    if (Modifier2)
+        Input[Count++].ki.wVk = Modifier2;
+    Input[Count++].ki.wVk = Key;
+    Input[Count].ki.wVk = Key;
+    Input[Count++].ki.dwFlags = KEYEVENTF_KEYUP;
+    if (Modifier2)
+    {
+        Input[Count].ki.wVk = Modifier2;
+        Input[Count++].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    if (Modifier1)
+    {
+        Input[Count].ki.wVk = Modifier1;
+        Input[Count++].ki.dwFlags = KEYEVENTF_KEYUP;
+    }
+    for (UINT i = 0; i < Count; i++)
+        Input[i].type = INPUT_KEYBOARD;
+    SendInput(Count, Input, sizeof(INPUT));
+}
+
+static void Cleanup(void)
+{
+    WCHAR Path[MAX_PATH];
+    int i;
+
+    for (i = 0; i < SUBFOLDERS; i++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\d%02d", Root, i);
+        RemoveDirectoryW(Path);
+    }
+    RemoveDirectoryW(Root);
+}
+
+START_TEST(FolderNavigation)
+{
+    WCHAR Path[MAX_PATH];
+    VIEW_STATE State, Left;
+    HWND Window = NULL;
+    int i, Try;
+
+    GetTempPathW(ARRAYSIZE(Path), Path);
+    StringCchPrintfW(Root, ARRAYSIZE(Root), L"%s%s", Path, FOLDER_NAME);
+    Cleanup();
+    ok(CreateDirectoryW(Root, NULL), "CreateDirectoryW failed with error %lu\n", GetLastError());
+    for (i = 0; i < SUBFOLDERS; i++)
+    {
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\d%02d", Root, i);
+        CreateDirectoryW(Path, NULL);
+    }
+
+    ok((INT_PTR)ShellExecuteW(NULL, L"open", Root, NULL, NULL, SW_SHOWNORMAL) > 32, "ShellExecuteW failed\n");
+    for (Try = 0; Try < 250 && !Window; Try++)
+    {
+        EnumWindows(FindFolderWindow, (LPARAM)&Window);
+        if (!Window)
+            Sleep(20);
+    }
+    ok(Window != NULL, "The folder window did not open\n");
+    if (!Window)
+    {
+        Cleanup();
+        return;
+    }
+    SetForegroundWindow(Window);
+    ok(WaitView(Window, SUBFOLDERS, -1, &State), "The folder view did not list %d items, %d listed\n", SUBFOLDERS,
+       State.Count);
+    if (GetForegroundWindow() != Window)
+    {
+        skip("The folder window has no keyboard focus\n");
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+        Cleanup();
+        return;
+    }
+
+    Press('6', VK_CONTROL, VK_SHIFT);
+    Press(VK_END, 0, 0);
+    ok(WaitView(Window, SUBFOLDERS, SUBFOLDERS - 1, &Left), "End focused item %d\n", Left.Focused);
+    trace("before: focused %d, selected %d, top %d, %d per page\n", Left.Focused, Left.Selected, Left.Top, Left.PerPage);
+    ok(Left.Top > 0, "The view did not scroll to the last item, top %d\n", Left.Top);
+
+    Press(VK_RETURN, 0, 0);
+    ok(WaitTitle(Window, L"d59"), "Enter did not open d59\n");
+    WaitView(Window, 0, -1, &State);
+    Press(VK_UP, VK_MENU, 0);
+    ok(WaitTitle(Window, FOLDER_NAME), "Alt+Up did not return to the parent folder\n");
+    WaitView(Window, SUBFOLDERS, SUBFOLDERS - 1, &State);
+    trace("after up: focused %d, selected %d, top %d, %d per page\n", State.Focused, State.Selected, State.Top,
+          State.PerPage);
+    ok(State.Focused == SUBFOLDERS - 1, "Up: focused item %d, expected the folder it came from\n", State.Focused);
+    ok(State.Selected == SUBFOLDERS - 1, "Up: selected item %d, expected the folder it came from\n", State.Selected);
+    ok(State.Top <= SUBFOLDERS - 1 && SUBFOLDERS - 1 < State.Top + max(State.PerPage, 1),
+       "Up: the folder it came from is not visible, top %d, %d per page\n", State.Top, State.PerPage);
+
+    for (i = 0; i < 20; i++)
+        Press(VK_UP, 0, 0);
+    ok(WaitView(Window, SUBFOLDERS, SUBFOLDERS - 21, &Left), "Up arrow focused item %d\n", Left.Focused);
+    Press(VK_PRIOR, 0, 0);
+    WaitView(Window, SUBFOLDERS, -1, &Left);
+    trace("before back: focused %d, selected %d, top %d\n", Left.Focused, Left.Selected, Left.Top);
+    Press(VK_RETURN, 0, 0);
+    ok(Left.Focused >= 0 && Left.Focused < SUBFOLDERS, "No focused item to open, %d\n", Left.Focused);
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"d%02d", max(Left.Focused, 0));
+    ok(WaitTitle(Window, Path), "Enter did not open %S\n", Path);
+    WaitView(Window, 0, -1, &State);
+    Press(VK_BACK, 0, 0);
+    ok(WaitTitle(Window, FOLDER_NAME), "Backspace did not return to the folder\n");
+    WaitView(Window, SUBFOLDERS, Left.Focused, &State);
+    trace("after back: focused %d, selected %d, top %d\n", State.Focused, State.Selected, State.Top);
+    ok(State.Focused == Left.Focused, "Back: focused item %d, expected %d\n", State.Focused, Left.Focused);
+    ok(State.Selected == Left.Selected, "Back: selected item %d, expected %d\n", State.Selected, Left.Selected);
+    ok(State.Top == Left.Top, "Back: top item %d, expected %d\n", State.Top, Left.Top);
+
+    PostMessageW(Window, WM_CLOSE, 0, 0);
+    for (Try = 0; Try < 100 && IsWindow(Window); Try++)
+        Sleep(20);
+    Cleanup();
+}

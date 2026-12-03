@@ -31,6 +31,13 @@
 
 class CCabinetWindow;
 
+struct CabinetViewState
+{
+    PIDLIST_ABSOLUTE Focus;
+    int Scroll;
+    BOOL HasScroll;
+};
+
 struct CabinetTab
 {
     IExplorerBrowser *Browser;
@@ -41,6 +48,8 @@ struct CabinetTab
     PIDLIST_ABSOLUTE Pidl;
     UINT NavigationPending;
     PIDLIST_ABSOLUTE History[CABINET_MAX_HISTORY];
+    CabinetViewState HistoryView[CABINET_MAX_HISTORY];
+    CabinetViewState PendingView;
     int HistoryCount;
     int HistoryIndex;
     WCHAR Title[MAX_PATH];
@@ -123,6 +132,8 @@ private:
     HRESULT BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
     void NavigateHistory(int delta);
     void NavigateUp();
+    void SaveViewState(CabinetTab *tab);
+    BOOL RestoreViewState(CabinetTab *tab);
     void Refresh();
     void UpdateTitle(CabinetTab *tab);
     void UpdateAddress();
