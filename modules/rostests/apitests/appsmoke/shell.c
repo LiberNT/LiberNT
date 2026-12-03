@@ -532,3 +532,136 @@ START_TEST(file_dialog)
 
     CoUninitialize();
 }
+
+static HWND g_DialogRenameView;
+static BOOL g_DialogRenameEditing;
+
+static BOOL CALLBACK FindLabelEdit(HWND Window, LPARAM Parameter)
+{
+    WCHAR Class[32], Text[32];
+
+    if (IsWindowVisible(Window) && GetClassNameW(Window, Class, ARRAYSIZE(Class)) &&
+        !lstrcmpiW(Class, WC_EDITW) && GetWindowTextW(Window, Text, ARRAYSIZE(Text)) &&
+        (!lstrcmpW(Text, L"DialogX") || !lstrcmpW(Text, L"DialogX.txt")))
+    {
+        *(BOOL *)Parameter = TRUE;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static UINT_PTR CALLBACK DialogRenameHook(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    HWND Dialog = GetParent(Window);
+
+    UNREFERENCED_PARAMETER(lParam);
+    if (Message == WM_INITDIALOG)
+    {
+        SetTimer(Window, 1, DIALOG_TICK, NULL);
+        return 0;
+    }
+    if (Message != WM_TIMER || wParam != 1)
+        return 0;
+
+    if (!g_Dialog.Ticks++)
+        SetWindowTextW(Dialog, L"Open - Right-click DialogX and choose Rename");
+    if (!g_DialogRenameView)
+    {
+        IShellBrowser *Browser = (IShellBrowser *)SendMessageW(Dialog, WM_USER + 7, 0, 0);
+        IShellView *View = NULL;
+        if (Browser && IShellBrowser_QueryActiveShellView(Browser, &View) == S_OK)
+        {
+            IShellView_GetWindow(View, &g_DialogRenameView);
+            IShellView_Release(View);
+        }
+    }
+    if (g_DialogRenameView)
+        EnumChildWindows(g_DialogRenameView, FindLabelEdit, (LPARAM)&g_DialogRenameEditing);
+    if (g_DialogRenameEditing || g_Dialog.Ticks >= 4 * DIALOG_TICKS)
+    {
+        KillTimer(Window, 1);
+        PostMessageW(Dialog, WM_COMMAND, IDCANCEL, 0);
+    }
+    return 0;
+}
+
+static BOOL CreateRenameFixture(WCHAR *Directory, WCHAR *Original, const WCHAR *Name)
+{
+    WCHAR Temp[MAX_PATH];
+    HANDLE Handle;
+    DWORD Length = GetTempPathW(ARRAYSIZE(Temp), Temp);
+
+    if (!Length || Length >= ARRAYSIZE(Temp) || !GetTempFileNameW(Temp, L"rnt", 0, Directory))
+    {
+        skip("Cannot reserve a temporary folder\n");
+        return FALSE;
+    }
+
+    if (!DeleteFileW(Directory) || !CreateDirectoryW(Directory, NULL))
+    {
+        skip("Cannot create the temporary folder\n");
+        return FALSE;
+    }
+
+    if (SUCCEEDED(StringCchPrintfW(Original, MAX_PATH, L"%ls\\%ls", Directory, Name)))
+    {
+        Handle = CreateFileW(Original, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            CloseHandle(Handle);
+            return TRUE;
+        }
+    }
+
+    skip("Cannot create the temporary file\n");
+    RemoveDirectoryW(Directory);
+    return FALSE;
+}
+
+static void TestDialogRename(void)
+{
+    WCHAR Directory[MAX_PATH], Original[MAX_PATH], File[MAX_PATH] = L"";
+    OPENFILENAMEW Open = {0};
+    HRESULT Hr;
+    BOOL Chosen;
+    DWORD Error;
+
+    if (!winetest_interactive)
+    {
+        skip("Select Rename from the file context menu when running interactively\n");
+        return;
+    }
+    if (!CreateRenameFixture(Directory, Original, L"DialogX.txt"))
+        return;
+
+    Hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(Hr), "CoInitializeEx returned %#lx\n", Hr);
+    if (SUCCEEDED(Hr))
+    {
+        ZeroMemory(&g_Dialog, sizeof(g_Dialog));
+        g_DialogRenameEditing = FALSE;
+        g_DialogRenameView = NULL;
+        Open.lStructSize = sizeof(Open);
+        Open.lpstrFilter = L"Text files\0*.txt\0";
+        Open.lpstrFile = File;
+        Open.nMaxFile = ARRAYSIZE(File);
+        Open.lpstrInitialDir = Directory;
+        Open.Flags = OFN_EXPLORER | OFN_ENABLEHOOK | OFN_NOCHANGEDIR | OFN_DONTADDTORECENT;
+        Open.lpfnHook = DialogRenameHook;
+
+        Chosen = GetOpenFileNameW(&Open);
+        Error = CommDlgExtendedError();
+        ok(!Chosen && Error == 0, "The dialog returned %d with error %#lx\n", Chosen, Error);
+        ok(g_DialogRenameView != NULL, "The dialog did not show a file view\n");
+        ok(g_DialogRenameEditing, "Context-menu Rename did not open the fixture filename edit\n");
+        CoUninitialize();
+    }
+
+    ok(DeleteFileW(Original), "The original file should still exist after cancelling\n");
+    RemoveDirectoryW(Directory);
+}
+
+START_TEST(file_dialog_rename)
+{
+    TestDialogRename();
+}
