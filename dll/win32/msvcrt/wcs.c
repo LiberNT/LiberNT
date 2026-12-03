@@ -831,10 +831,23 @@ int CDECL wcstombs_s(size_t *ret, char *mbstr, size_t size,
 int CDECL wcsrtombs_s(size_t *ret, char *mbstr, size_t size,
         const wchar_t **wcstr, size_t count, mbstate_t *mbstate)
 {
+    int err;
+
     if(mbstate)
         *mbstate = 0;
 
-    return wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL);
+    err = wcsrtombs_s_l(ret, mbstr, size, wcstr, count, NULL);
+    if(err) {
+        if(ret)
+            *ret = -1;
+        if(err == STRUNCATE) {
+            if(size)
+                mbstr[0] = '\0';
+            MSVCRT_INVALID_PMT("mbstr[size] is too small", ERANGE);
+            return ERANGE;
+        }
+    }
+    return err;
 }
 
 /*********************************************************************
