@@ -241,7 +241,7 @@ static void CheckGenerated(const CTRLC_CASE *Case)
 {
     TraceCase("Generated Ctrl+C", Case);
     ok(Case->HandlerCalled, "Generated Ctrl+C: the handler was not called\n");
-    todo_ros ok(Case->FirstEndedByCtrlC, "Generated Ctrl+C: the pending read did not end\n");
+    ok(Case->FirstEndedByCtrlC, "Generated Ctrl+C: the pending read did not end\n");
     ok(Case->First.Finished && Case->First.Result, "Generated Ctrl+C: the read did not complete\n");
     ok(Case->First.Count == 5 && !wcscmp(Case->First.Buffer, L"abc\r\n"),
        "Generated Ctrl+C: the read returned %lu characters \"%S\"\n", Case->First.Count, Case->First.Buffer);

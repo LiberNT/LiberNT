@@ -4232,6 +4232,23 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
             return status;
         }
 
+#ifdef __REACTOS__
+    case IOCTL_CONDRV_CTRL_EVENT:
+        {
+            const struct condrv_ctrl_event *event = in_data;
+
+            if (in_size != sizeof(*event) || *out_size) return STATUS_INVALID_PARAMETER;
+            if (event->event == CTRL_C_EVENT && (console->mode & ENABLE_PROCESSED_INPUT) &&
+                is_pending_line_read( console ))
+            {
+                console->edit_line.status = STATUS_SUCCESS;
+                process_console_input( console );
+                assert( !console->read_ioctl );
+            }
+            return STATUS_SUCCESS;
+        }
+
+#endif
     case IOCTL_CONDRV_WRITE_INPUT:
         if (in_size % sizeof(INPUT_RECORD) || *out_size) return STATUS_INVALID_PARAMETER;
 #ifdef __REACTOS__
