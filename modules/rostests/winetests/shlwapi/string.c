@@ -1782,6 +1782,11 @@ static void test_StrStrNIW(void)
 
 static void test_StrCatChainW(void)
 {
+    static const WCHAR first[] = {'a', 0};
+    static const WCHAR second[] = {0x03b1, 0};
+    static const WCHAR third[] = {0x03b2, 0};
+    static const WCHAR empty[] = {0};
+    static const WCHAR combined[] = {'a', 0x03b1, 0x03b2, 0};
     static const WCHAR deadbeefW[] = {'D','e','A','d','B','e','E','f',0};
     static const WCHAR deadW[] = {'D','e','A','d',0};
     static const WCHAR beefW[] = {'B','e','E','f',0};
@@ -1794,6 +1799,19 @@ static void test_StrCatChainW(void)
         win_skip("StrCatChainW is not available\n");
         return;
     }
+
+    buf[0] = 0;
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), 0, first);
+    ok(ret == 1, "First StrCatChainW append returned %lu\n", ret);
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), ret, second);
+    ok(ret == 2, "Second StrCatChainW append returned %lu\n", ret);
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), ret, third);
+    ok(ret == 3, "Final StrCatChainW append returned %lu\n", ret);
+    ok(!memcmp(buf, combined, sizeof(combined)), "StrCatChainW did not produce the exact fit\n");
+
+    ret = pStrCatChainW(buf, ARRAY_SIZE(combined), ret, empty);
+    ok(ret == 3, "Empty StrCatChainW append returned %lu\n", ret);
+    ok(!memcmp(buf, combined, sizeof(combined)), "StrCatChainW changed the string on an empty append\n");
 
     /* Test with NULL buffer */
     ret = pStrCatChainW(NULL, 0, 0, beefW);
