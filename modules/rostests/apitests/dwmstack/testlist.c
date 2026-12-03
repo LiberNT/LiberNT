@@ -15,6 +15,7 @@ extern void func_caption_cache(void);
 extern void func_client_format(void);
 extern void func_event_poll(void);
 extern void func_extended_caption_buttons(void);
+extern void func_extended_frame_fill(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_idle_update(void);
@@ -32,6 +33,7 @@ const struct test winetest_testlist[] =
     { "client_format", func_client_format },
     { "event_poll", func_event_poll },
     { "extended_caption_buttons", func_extended_caption_buttons },
+    { "extended_frame_fill", func_extended_frame_fill },
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },
     { "idle_update", func_idle_update },
