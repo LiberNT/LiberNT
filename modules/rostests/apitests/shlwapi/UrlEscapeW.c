@@ -12,6 +12,9 @@ START_TEST(UrlEscapeW)
     {
         { L"folder/one file.txt", L"folder%2Fone%20file.txt", URL_ESCAPE_SEGMENT_ONLY },
         { L"items/a b?label=x y", L"items/a%20b?label=x y", URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO },
+        { L"https://demo.invalid/a b#c d", L"https://demo.invalid/a%20b#c d",
+          URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO },
+        { L"https://demo.invalid/a b#c d", L"https://demo.invalid/a%20b#c%20d", URL_ESCAPE_SPACES_ONLY },
     };
 
     for (UINT i = 0; i < ARRAYSIZE(cases); ++i)
