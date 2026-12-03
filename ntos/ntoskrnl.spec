@@ -2365,7 +2365,7 @@
 @ stub -arch=win64 IoAddBugcheckTriageThread
 @ stdcall IoAdjustStackSizeForRedirection(ptr ptr ptr)
 @ stdcall IoAllocateIrpEx(ptr long long)
-@ stub -arch=win64 IoAllocateMiniCompletionPacket
+@ stdcall -arch=win64 IoAllocateMiniCompletionPacket(ptr ptr)
 @ stdcall -arch=win64 IoAllocateSfioStreamIdentifier(ptr long ptr ptr)
 @ stdcall IoApplyPriorityInfoThread(ptr ptr ptr)
 @ stub -arch=win64 IoBoostThreadIo
@@ -2394,7 +2394,7 @@
 @ stub -arch=win64 IoDuplicateDependency
 @ stdcall -arch=win64 IoEnumerateKsrPersistentMemoryEx(ptr ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoFreeKsrPersistentMemory(ptr)
-@ stub -arch=win64 IoFreeMiniCompletionPacket
+@ stdcall -arch=win64 IoFreeMiniCompletionPacket(ptr)
 @ stdcall -arch=win64 IoFreeSfioStreamIdentifier(ptr ptr)
 @ stdcall IoGetActivityIdIrp(ptr ptr)
 @ stdcall IoGetActivityIdThread()
@@ -2427,7 +2427,7 @@
 @ stdcall IoGetTransactionParameterBlock(ptr)
 @ stdcall -arch=win64 IoIncrementKeepAliveCount(ptr ptr)
 @ stdcall -arch=win64 IoInitializeIrpEx(ptr ptr long long)
-@ stub -arch=win64 IoInitializeMiniCompletionPacket
+@ stdcall -arch=win64 IoInitializeMiniCompletionPacket(ptr ptr ptr)
 @ stdcall IoInitializeWorkItem(ptr ptr)
 @ stdcall -arch=win64 IoIrpHasFsTrackOffsetExtensionType(ptr)
 @ stub -arch=win64 IoIsActivityTracingEnabled
@@ -2477,7 +2477,7 @@
 @ stdcall IoSetFsZeroingOffsetRequired(ptr)
 @ stdcall -arch=win64 IoSetGenericIrpExtension(ptr ptr long long)
 @ stdcall -arch=win64 IoSetIoAttributionIrp(ptr ptr long)
-@ stub -arch=win64 IoSetIoCompletionEx
+@ stdcall -arch=win64 IoSetIoCompletionEx(ptr ptr ptr long ptr long ptr)
 @ stub -arch=win64 IoSetIoCompletionEx3
 @ stdcall IoSetIoPriorityHint(ptr long)
 @ stdcall IoSetIoPriorityHintIntoFileObject(ptr long)

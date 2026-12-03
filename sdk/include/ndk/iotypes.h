@@ -1048,6 +1048,31 @@ typedef struct _IO_CLIENT_EXTENSION
     PVOID ClientIdentificationAddress;
 } IO_CLIENT_EXTENSION, *PIO_CLIENT_EXTENSION;
 
+//
+// Caller-Owned Completion Packet
+//
+struct _IO_MINI_COMPLETION_PACKET_USER;
+
+typedef
+VOID
+IO_MINI_PACKET_CALLBACK_ROUTINE(
+    _In_ struct _IO_MINI_COMPLETION_PACKET_USER *MiniPacket,
+    _In_opt_ PVOID Context);
+typedef IO_MINI_PACKET_CALLBACK_ROUTINE *PIO_MINI_PACKET_CALLBACK_ROUTINE;
+
+typedef struct _IO_MINI_COMPLETION_PACKET_USER
+{
+    LIST_ENTRY ListEntry;
+    ULONG PacketType;
+    PVOID KeyContext;
+    PVOID ApcContext;
+    NTSTATUS IoStatus;
+    ULONG_PTR IoStatusInformation;
+    PIO_MINI_PACKET_CALLBACK_ROUTINE MiniPacketCallback;
+    PVOID Context;
+    BOOLEAN Allocated;
+} IO_MINI_COMPLETION_PACKET_USER, *PIO_MINI_COMPLETION_PACKET_USER;
+
 #define DEVNODE_HISTORY_SIZE 20
 
 //
