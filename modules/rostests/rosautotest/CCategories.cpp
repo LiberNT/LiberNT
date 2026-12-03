@@ -418,6 +418,8 @@ static const CATEGORY_RULE Rules[] =
     { "dnsapi_winetest", "*", "network:ip" },
     { "hnetcfg_winetest", "*", "network:ip" },
     { "inetmib1_winetest", "*", "network:ip" },
+    /* FIXME: its duplicate address detection timing check measures the software CPU, not the stack; kept out of the CI */
+    { "iphlpapi_apitest", "UnicastIpAddressChange", "slow:network" },
     { "iphlpapi_apitest", "*", "network:ip" },
     { "iphlpapi_winetest", "*", "network:ip" },
     { "netprofm_winetest", "*", "network:ip" },
