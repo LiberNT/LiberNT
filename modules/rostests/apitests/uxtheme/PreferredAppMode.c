@@ -38,7 +38,7 @@ START_TEST(PreferredAppMode)
     PFN_IS_DARK_MODE_ALLOWED_FOR_WINDOW pIsDarkModeAllowedForWindow;
     COLORREF DarkText, LightText, DarkFill, LightFill;
     HWND hWnd;
-    int Previous;
+    int OriginalMode, Previous;
     BOOLEAN WasAllowed;
     DWORD Error;
 
@@ -51,8 +51,8 @@ START_TEST(PreferredAppMode)
         return;
     }
 
-    Previous = pSetPreferredAppMode(AppModeAllowDark);
-    ok(Previous == AppModeDefault, "first SetPreferredAppMode returned %d\n", Previous);
+    OriginalMode = pSetPreferredAppMode(AppModeAllowDark);
+    ok(OriginalMode == AppModeDefault, "first SetPreferredAppMode returned %d\n", OriginalMode);
     Previous = pSetPreferredAppMode(AppModeForceDark);
     ok(Previous == AppModeAllowDark, "SetPreferredAppMode returned %d, expected the previous mode\n", Previous);
 
@@ -60,7 +60,10 @@ START_TEST(PreferredAppMode)
                            NULL, NULL, NULL, NULL);
     ok(hWnd != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
     if (!hWnd)
+    {
+        pSetPreferredAppMode(OriginalMode);
         return;
+    }
 
     ok(!pIsDarkModeAllowedForWindow(hWnd), "a new window allows dark mode\n");
     SetLastError(0xdeadbeef);
@@ -77,6 +80,18 @@ START_TEST(PreferredAppMode)
     Error = GetLastError();
     ok(!WasAllowed, "Repeated opt-out reported a previous opt-in\n");
     ok(Error == 0xdeadbeef, "Repeated opt-out set last error to %#lx\n", Error);
+
+    pSetPreferredAppMode(AppModeForceLight);
+    ok(!pAllowDarkModeForWindow(hWnd, TRUE), "ForceLight opt-in reported an existing opt-in\n");
+    ok(!pIsDarkModeAllowedForWindow(hWnd), "ForceLight allowed the opted-in window\n");
+    ok(pAllowDarkModeForWindow(hWnd, TRUE), "Repeated ForceLight opt-in lost the earlier request\n");
+    pSetPreferredAppMode(AppModeDefault);
+    ok(!pIsDarkModeAllowedForWindow(hWnd), "Default allowed the opted-in window\n");
+    pSetPreferredAppMode(AppModeAllowDark);
+    ok(pIsDarkModeAllowedForWindow(hWnd), "AllowDark did not expose the earlier opt-in\n");
+    pSetPreferredAppMode(AppModeForceDark);
+    ok(pIsDarkModeAllowedForWindow(hWnd), "ForceDark did not expose the earlier opt-in\n");
+    ok(pAllowDarkModeForWindow(hWnd, FALSE), "Opt-out did not report the retained opt-in\n");
 
     if (IsThemeActive())
     {
@@ -96,6 +111,6 @@ START_TEST(PreferredAppMode)
         skip("Theme not active\n");
     }
 
-    pSetPreferredAppMode(AppModeDefault);
+    pSetPreferredAppMode(OriginalMode);
     DestroyWindow(hWnd);
 }
