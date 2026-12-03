@@ -1672,37 +1672,52 @@ DWORD WINAPI GetBestInterfaceEx( struct sockaddr *dst, DWORD *best_index )
 DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDROW pBestRoute)
 {
   PMIB_IPFORWARDTABLE table;
-  DWORD ret;
+  DWORD ret, sourceIndex = 0;
 
   TRACE("dwDestAddr 0x%08lx, dwSourceAddr 0x%08lx, pBestRoute %p\n", dwDestAddr,
    dwSourceAddr, pBestRoute);
   if (!pBestRoute)
     return ERROR_INVALID_PARAMETER;
 
-  ret = AllocateAndGetIpForwardTableFromStack(&table, FALSE, GetProcessHeap(), 0);
-  if (!ret) {
-    DWORD ndx, matchedBits, matchedNdx = table->dwNumEntries;
+  if (dwSourceAddr) {
+    MIB_IPADDRTABLE *addresses;
+    DWORD i;
 
-    for (ndx = 0, matchedBits = 0; ndx < table->dwNumEntries; ndx++) {
-      if (table->table[ndx].ForwardType != MIB_IPROUTE_TYPE_INVALID &&
-       (dwDestAddr & table->table[ndx].dwForwardMask) ==
-       (table->table[ndx].dwForwardDest & table->table[ndx].dwForwardMask)) {
-        DWORD numShifts, mask;
-
-        for (numShifts = 0, mask = table->table[ndx].dwForwardMask;
-         mask && mask & 1; mask >>= 1, numShifts++)
-          ;
-        if (numShifts > matchedBits) {
-          matchedBits = numShifts;
-          matchedNdx = ndx;
-        }
-        else if (!matchedBits) {
-          matchedNdx = ndx;
-        }
+    ret = AllocateAndGetIpAddrTableFromStack(&addresses, FALSE, GetProcessHeap(), 0);
+    if (ret) return ret;
+    for (i = 0; i < addresses->dwNumEntries; ++i) {
+      if (addresses->table[i].dwAddr == dwSourceAddr) {
+        sourceIndex = addresses->table[i].dwIndex;
+        break;
       }
     }
-    if (matchedNdx < table->dwNumEntries) {
-      memcpy(pBestRoute, &table->table[matchedNdx], sizeof(MIB_IPFORWARDROW));
+    HeapFree(GetProcessHeap(), 0, addresses);
+    if (!sourceIndex) return ERROR_NOT_FOUND;
+  }
+
+  ret = AllocateAndGetIpForwardTableFromStack(&table, FALSE, GetProcessHeap(), 0);
+  if (!ret) {
+    DWORD ndx, bestMask = 0;
+    MIB_IPFORWARDROW *best = NULL;
+
+    for (ndx = 0; ndx < table->dwNumEntries; ++ndx) {
+      MIB_IPFORWARDROW *row = &table->table[ndx];
+      DWORD mask = ntohl(row->dwForwardMask);
+
+      if ((sourceIndex && row->dwForwardIfIndex != sourceIndex) ||
+          row->ForwardType == MIB_IPROUTE_TYPE_INVALID ||
+          (dwDestAddr & row->dwForwardMask) != (row->dwForwardDest & row->dwForwardMask))
+        continue;
+      if (!best || mask > bestMask ||
+          (mask == bestMask && row->dwForwardMetric1 < best->dwForwardMetric1)) {
+        best = row;
+        bestMask = mask;
+      }
+    }
+    if (best) {
+      *pBestRoute = *best;
+      if (best->ForwardType == MIB_IPROUTE_TYPE_DIRECT)
+        pBestRoute->dwForwardNextHop = INADDR_ANY;
       ret = ERROR_SUCCESS;
     }
     else {
