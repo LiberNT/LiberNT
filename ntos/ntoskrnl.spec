@@ -2734,7 +2734,7 @@
 @ stdcall NtRollbackComplete(ptr ptr)
 @ stdcall NtRollbackEnlistment(ptr ptr)
 @ stdcall NtRollbackTransaction(ptr long)
-@ stub -arch=win64 NtSetCachedSigningLevel
+@ stdcall -arch=win64 NtSetCachedSigningLevel(long long ptr long ptr)
 @ stdcall NtSetInformationEnlistment(ptr long ptr long)
 @ stdcall NtSetInformationResourceManager(ptr long ptr long)
 @ stdcall NtSetInformationTransaction(ptr long ptr long)

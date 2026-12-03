@@ -324,7 +324,7 @@
 @ stdcall NtCreateProfile(ptr ptr ptr long long ptr long long long) ; CHECKME
 @ stdcall -version=0x600+ NtCreateResourceManager(ptr long ptr ptr ptr long ptr)
 @ stdcall NtCreateSection(ptr long ptr ptr long long ptr)
-@ stdcall -arch=win64 NtCreateSectionEx(ptr long ptr ptr long long ptr ptr long)
+@ stdcall NtCreateSectionEx(ptr long ptr ptr long long ptr ptr long)
 @ stdcall NtCreateSemaphore(ptr long ptr long long)
 @ stdcall NtCreateSymbolicLinkObject(ptr long ptr ptr)
 @ stdcall NtCreateThread(ptr long ptr ptr ptr ptr ptr long)
@@ -379,6 +379,7 @@
 @ stdcall -stub -version=0x600+ NtFreezeRegistry(long)
 @ stdcall -stub -version=0x600+ NtFreezeTransactions(ptr ptr)
 @ stdcall NtFsControlFile(long long long long long long long long long long)
+@ stdcall NtGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stdcall NtGetContextThread(long ptr)
 @ stdcall NtGetCurrentProcessorNumber() ; 5.2 and higher
 @ stdcall -version=0xA00+ NtGetCurrentProcessorNumberEx(ptr)
@@ -569,6 +570,7 @@
 @ stdcall NtSecureConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall NtSetBootEntryOrder(ptr ptr)
 @ stdcall NtSetBootOptions(ptr long)
+@ stdcall NtSetCachedSigningLevel(long long ptr long ptr)
 @ stdcall NtSetContextThread(long ptr)
 @ stdcall NtSetDebugFilterState(long long long)
 @ stdcall NtSetDefaultHardErrorPort(ptr)
@@ -1649,6 +1651,7 @@
 @ stdcall ZwCreateProfile(ptr ptr ptr long long ptr long long long) ; CHECKME
 @ stdcall -version=0x600+ ZwCreateResourceManager(ptr long ptr ptr ptr long ptr) NtCreateResourceManager
 @ stdcall ZwCreateSection(ptr long ptr ptr long long long)
+@ stdcall ZwCreateSectionEx(ptr long ptr ptr long long ptr ptr long)
 @ stdcall ZwCreateSemaphore(ptr long ptr long long)
 @ stdcall ZwCreateSymbolicLinkObject(ptr long ptr ptr)
 @ stdcall ZwCreateThread(ptr long ptr ptr ptr ptr ptr long)
@@ -1703,6 +1706,7 @@
 @ stdcall -stub -version=0x600+ ZwFreezeRegistry(long)
 @ stdcall -stub -version=0x600+ ZwFreezeTransactions(ptr ptr)
 @ stdcall ZwFsControlFile(long long long long long long long long long long)
+@ stdcall ZwGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stdcall ZwGetContextThread(long ptr)
 @ stdcall ZwGetCurrentProcessorNumber()
 @ stdcall -version=0xA00+ ZwGetCurrentProcessorNumberEx(ptr)
@@ -1889,6 +1893,7 @@
 @ stdcall ZwSecureConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall ZwSetBootEntryOrder(ptr ptr)
 @ stdcall ZwSetBootOptions(ptr long)
+@ stdcall ZwSetCachedSigningLevel(long long ptr long ptr)
 @ stdcall ZwSetContextThread(long ptr)
 @ stdcall ZwSetDebugFilterState(long long long)
 @ stdcall ZwSetDefaultHardErrorPort(ptr)

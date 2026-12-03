@@ -380,44 +380,13 @@ SeCompareSigningLevels(
     return (BOOLEAN)((Dominated[First] >> Second) & 1);
 }
 
-/* FIXME: these three are plain kernel routines, not system services; user mode has no way in */
+/*
+ * TODO: no code integrity module caches a signing level on files. A file is
+ * answered as one that carries none, and a level is never stored.
+ */
 NTSTATUS
 NTAPI
-ZwCreateSectionEx(
-    _Out_ PHANDLE SectionHandle,
-    _In_ ACCESS_MASK DesiredAccess,
-    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
-    _In_opt_ PLARGE_INTEGER MaximumSize,
-    _In_ ULONG SectionPageProtection,
-    _In_ ULONG AllocationAttributes,
-    _In_opt_ HANDLE FileHandle,
-    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
-    _In_ ULONG ExtendedParameterCount)
-{
-    ULONG i;
-
-    if (ExtendedParameterCount != 0 && ExtendedParameters == NULL)
-        return STATUS_INVALID_PARAMETER;
-
-    for (i = 0; i < ExtendedParameterCount; i++)
-    {
-        /* TODO: a preferred node is taken as the hint it is; the other parameters are not supported */
-        if (ExtendedParameters[i].Type != MemSectionExtendedParameterNumaNode)
-            return STATUS_NOT_SUPPORTED;
-    }
-
-    return ZwCreateSection(SectionHandle,
-                           DesiredAccess,
-                           ObjectAttributes,
-                           MaximumSize,
-                           SectionPageProtection,
-                           AllocationAttributes,
-                           FileHandle);
-}
-
-NTSTATUS
-NTAPI
-ZwGetCachedSigningLevel(
+NtGetCachedSigningLevel(
     _In_ HANDLE File,
     _Out_ PULONG Flags,
     _Out_ PSE_SIGNING_LEVEL SigningLevel,
@@ -425,41 +394,65 @@ ZwGetCachedSigningLevel(
     _Inout_opt_ PULONG ThumbprintSize,
     _Out_opt_ PULONG ThumbprintAlgorithm)
 {
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
     PFILE_OBJECT FileObject;
     NTSTATUS Status;
 
+    PAGED_CODE();
+
     UNREFERENCED_PARAMETER(Thumbprint);
 
-    Status = ObReferenceObjectByHandle(File, 0, IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWriteUlong(Flags);
+            ProbeForWriteUchar(SigningLevel);
+            if (ThumbprintSize != NULL) ProbeForWriteUlong(ThumbprintSize);
+            if (ThumbprintAlgorithm != NULL) ProbeForWriteUlong(ThumbprintAlgorithm);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+
+    Status = ObReferenceObjectByHandle(File, 0, IoFileObjectType, PreviousMode, (PVOID *)&FileObject, NULL);
     if (!NT_SUCCESS(Status))
         return Status;
     ObDereferenceObject(FileObject);
 
-    *Flags = 0;
-    *SigningLevel = SE_SIGNING_LEVEL_UNCHECKED;
-    if (ThumbprintSize != NULL) *ThumbprintSize = 0;
-    if (ThumbprintAlgorithm != NULL) *ThumbprintAlgorithm = 0;
-
-    /* TODO: no code integrity module caches a signing level on files, so none is ever found */
-    return STATUS_NOT_SUPPORTED;
+    return STATUS_NOT_IMPLEMENTED;
 }
+
+#define SEP_CACHED_LEVEL_REFUSED_FLAG 0x00000002
 
 NTSTATUS
 NTAPI
-ZwSetCachedSigningLevel(
+NtSetCachedSigningLevel(
     _In_ ULONG Flags,
     _In_ SE_SIGNING_LEVEL InputSigningLevel,
     _In_reads_(SourceFileCount) PHANDLE SourceFiles,
     _In_ ULONG SourceFileCount,
     _In_opt_ HANDLE TargetFile)
 {
-    UNREFERENCED_PARAMETER(Flags);
-    UNREFERENCED_PARAMETER(InputSigningLevel);
+    PAGED_CODE();
+
     UNREFERENCED_PARAMETER(SourceFiles);
-    UNREFERENCED_PARAMETER(SourceFileCount);
     UNREFERENCED_PARAMETER(TargetFile);
 
-    /* TODO: no code integrity module is there to verify the files and cache a level */
+    if (SourceFileCount == 0)
+        return STATUS_INVALID_PARAMETER_4;
+    if (Flags & SEP_CACHED_LEVEL_REFUSED_FLAG)
+        return STATUS_INVALID_PARAMETER_1;
+    if (InputSigningLevel == SE_SIGNING_LEVEL_UNCHECKED)
+        return STATUS_ACCESS_DENIED;
+
+    /* A process may only vouch for levels its own level stands for */
+    if (!SeCompareSigningLevels(PsGetCurrentProcess()->SignatureLevel, InputSigningLevel))
+        return STATUS_INVALID_PARAMETER_2;
+
     return STATUS_NOT_SUPPORTED;
 }
 

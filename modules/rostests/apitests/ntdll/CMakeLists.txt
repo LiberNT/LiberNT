@@ -161,6 +161,7 @@ list(APPEND SOURCE
     NtQuerySection.c
     NtQuerySectionImageNoExecute.c
     NtQuerySecurityAttributesToken.c
+    NtSectionAndSigningServices.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectStatus.c
     PipeMailslotSecurity.c
