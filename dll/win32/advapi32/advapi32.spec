@@ -776,8 +776,8 @@
 @ stdcall WmiCloseBlock(ptr)
 @ stub WmiCloseTraceWithCursor
 @ stub WmiConvertTimestamp
-@ stub WmiDevInstToInstanceNameA
-@ stub WmiDevInstToInstanceNameW
+@ stdcall WmiDevInstToInstanceNameA(ptr long str long)
+@ stdcall WmiDevInstToInstanceNameW(ptr long wstr long)
 @ stub WmiEnumerateGuids
 @ stdcall WmiExecuteMethodA(ptr str long long ptr ptr ptr)
 @ stdcall WmiExecuteMethodW(ptr wstr long long ptr ptr ptr)

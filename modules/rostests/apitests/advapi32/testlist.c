@@ -70,6 +70,7 @@ extern void func_ServiceCrash(void);
 extern void func_ServiceDisplay(void);
 extern void func_LsaLookupPolicy(void);
 extern void func_SechostExports(void);
+extern void func_WmiInstanceName(void);
 extern void func_ServiceEnv(void);
 extern void func_ServiceRegistryState(void);
 extern void func_TriggerInfo(void);
@@ -162,6 +163,7 @@ const struct test winetest_testlist[] =
     { "ServiceDisplay", func_ServiceDisplay },
     { "LsaLookupPolicy", func_LsaLookupPolicy },
     { "SechostExports", func_SechostExports },
+    { "WmiInstanceName", func_WmiInstanceName },
     { "ServiceEnv", func_ServiceEnv },
     { "ServiceRegistryState", func_ServiceRegistryState },
     { "TriggerInfo", func_TriggerInfo },
