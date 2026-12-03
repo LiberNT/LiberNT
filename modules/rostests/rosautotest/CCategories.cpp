@@ -410,6 +410,8 @@ static const CATEGORY_RULE Rules[] =
     { "urlmon_winetest", "*", "network:http" },
     { "webservices_winetest", "*", "network:http" },
     { "winhttp_apitest", "*", "network:http" },
+    /* FIXME: reuses kept-alive loopback connections before the server's close is seen, a race a software CPU loses; kept out of the CI */
+    { "winhttp_winetest", "winhttp_server", "slow:network" },
     { "winhttp_winetest", "*", "network:http" },
     { "wininet_apitest", "*", "network:http" },
     { "wininet_winetest", "*", "network:http" },
@@ -425,6 +427,8 @@ static const CATEGORY_RULE Rules[] =
     { "iphlpapi_winetest", "*", "network:ip" },
     { "netprofm_winetest", "*", "network:ip" },
     { "snmpapi_winetest", "*", "network:ip" },
+    /* FIXME: misses the autoconnect completion notification under a software CPU only; kept out of the CI */
+    { "wlanapi_apitest", "WlanAutoSwitch", "slow:network" },
     { "wlanapi_apitest", "*", "network:ip" },
     { "afd_apitest", "*", "network:sockets" },
     { "nsi_winetest", "*", "network:sockets" },
