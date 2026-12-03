@@ -1228,7 +1228,18 @@ static HRESULT CreateDriveShortcutOnDesktop(IShellFolder *folder, PCIDLIST_ABSOL
     hr = DisplayNameOfW(folder, drive, SHGDN_NORMAL | SHGDN_INFOLDER, name, _countof(name));
     if (FAILED(hr))
         return hr;
-    if ((PathCleanupSpec(directory, name) & PCS_FATAL) || !*name || !PathAddBackslashW(directory))
+    PWSTR dst = name;
+    for (PCWSTR src = name; *src; ++src)
+    {
+        if (!wcschr(INVALID_FILETITLE_CHARACTERSW, *src))
+            *dst++ = *src;
+    }
+    *dst = UNICODE_NULL;
+    WCHAR shortcut[40];
+    if (!*name || !PathAddBackslashW(directory))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    if (LoadStringW(shell32_hInstance, IDS_LNK_FILE, shortcut, _countof(shortcut)) &&
+        (FAILED(StringCchCatW(name, _countof(name), L" - ")) || FAILED(StringCchCatW(name, _countof(name), shortcut))))
         return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
 
     CComHeapPtr<ITEMIDLIST_ABSOLUTE> target;
@@ -1290,9 +1301,12 @@ HRESULT CDefaultContextMenu::DoCreateLink(LPCMINVOKECOMMANDINFOEX lpcmi)
     if (!m_cidl || !m_pDataObj)
         return E_FAIL;
 
-    if (!(lpcmi->fMask & CMIC_MASK_FLAG_NO_UI) && m_cidl == 1 && _ILIsMyComputer(m_pidlFolder) &&
+    if (m_cidl == 1 && _ILIsMyComputer(m_pidlFolder) &&
         _ILIsPidlSimple(m_pidlFolder) && _ILIsPidlSimple(m_apidl[0]) && _ILIsDrive(m_apidl[0]))
     {
+        if (lpcmi->fMask & CMIC_MASK_FLAG_NO_UI)
+            return CreateDriveShortcutOnDesktop(m_psf, m_pidlFolder, m_apidl[0]);
+
         HWND owner = lpcmi->hwnd ? lpcmi->hwnd : m_hwnd;
         int choice = ShellMessageBoxW(shell32_hInstance, owner, MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_PROMPT),
                                       MAKEINTRESOURCEW(IDS_DRIVE_SHORTCUT_TITLE), MB_YESNO | MB_ICONQUESTION);
