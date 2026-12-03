@@ -3523,19 +3523,16 @@ HRESULT WINAPI UrlEscapeW(const WCHAR *url, WCHAR *escaped, DWORD *escaped_len, 
         /* if SPACES_ONLY *not* specified the assume DONT_ESCAPE_EXTRA_INFO */
         flags |= URL_DONT_ESCAPE_EXTRA_INFO;
 
-    int_flags = 0;
+    int_flags = flags & URL_DONT_ESCAPE_EXTRA_INFO ? WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION : 0;
     if (flags & URL_ESCAPE_SEGMENT_ONLY)
         int_flags = WINE_URL_ESCAPE_QUESTION | WINE_URL_ESCAPE_HASH | WINE_URL_ESCAPE_SLASH;
-    else
+    else if (!(flags & URL_ESCAPE_SPACES_ONLY))
     {
         parsed_url.cbSize = sizeof(parsed_url);
         if (ParseURLW(url, &parsed_url) != S_OK)
             parsed_url.nScheme = URL_SCHEME_INVALID;
 
         TRACE("scheme = %d (%s)\n", parsed_url.nScheme, debugstr_wn(parsed_url.pszProtocol, parsed_url.cchProtocol));
-
-        if (flags & URL_DONT_ESCAPE_EXTRA_INFO)
-            int_flags = WINE_URL_STOP_ON_HASH | WINE_URL_STOP_ON_QUESTION;
 
         switch(parsed_url.nScheme) {
         case URL_SCHEME_FILE:

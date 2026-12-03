@@ -15,6 +15,12 @@ START_TEST(UrlEscapeW)
         { L"https://demo.invalid/a b#c d", L"https://demo.invalid/a%20b#c d",
           URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO },
         { L"https://demo.invalid/a b#c d", L"https://demo.invalid/a%20b#c%20d", URL_ESCAPE_SPACES_ONLY },
+        { L"mailto:a b?c d", L"mailto:a%20b?c d",
+          URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO },
+        { L"file://localhost/a b#c d", L"file://localhost/a%20b#c d",
+          URL_ESCAPE_SPACES_ONLY | URL_DONT_ESCAPE_EXTRA_INFO },
+        { L"http://host/a\\b c", L"http://host/a\\b%20c",
+          URL_ESCAPE_SPACES_ONLY },
     };
 
     for (UINT i = 0; i < ARRAYSIZE(cases); ++i)
