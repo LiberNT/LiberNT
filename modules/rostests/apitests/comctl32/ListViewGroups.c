@@ -1050,6 +1050,7 @@ Cleanup:
 }
 
 static UINT TilePaintRequests;
+static BOOL TileChangeView;
 
 static LRESULT CALLBACK TilePaintParentProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
@@ -1062,6 +1063,11 @@ static LRESULT CALLBACK TilePaintParentProc(HWND window, UINT message, WPARAM wP
         if ((item->mask & LVIF_TEXT) && item->iSubItem >= 1 && item->iSubItem <= 3)
         {
             TilePaintRequests |= 1U << item->iSubItem;
+            if (TileChangeView)
+            {
+                TileChangeView = FALSE;
+                SendMessageW(((NMHDR *)lParam)->hwndFrom, LVM_SETVIEW, LV_VIEW_ICON, 0);
+            }
             if (item->pszText && item->cchTextMax > 0)
                 lstrcpynW(item->pszText, L"Secondary text", item->cchTextMax);
         }
@@ -1122,8 +1128,11 @@ START_TEST(ListViewTilePaint)
     {
         original = SelectObject(surface, bitmap);
         TilePaintRequests = 0;
+        TileChangeView = TRUE;
         SendMessageW(list, WM_PRINTCLIENT, (WPARAM)surface, PRF_CLIENT);
         ok_hex(TilePaintRequests, (1U << 1) | (1U << 2));
+        ok_long(SendMessageW(list, LVM_GETVIEW, 0, 0), LV_VIEW_ICON);
+        ok_long(SendMessageW(list, LVM_SETVIEW, LV_VIEW_TILE, 0), 1);
 
         columns[0] = 3;
         tile.cColumns = 1;
