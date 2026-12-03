@@ -12,7 +12,7 @@
 @ stub PdhBrowseCountersHW
 @ stub PdhBrowseCountersW
 @ stdcall PdhCalculateCounterFromRawValue(ptr long ptr ptr ptr)
-@ stub PdhCloseLog
+@ stdcall PdhCloseLog(ptr long)
 @ stdcall PdhCloseQuery(ptr)
 @ stdcall PdhCollectQueryData(ptr)
 @ stdcall PdhCollectQueryDataWithTime(ptr ptr)
@@ -25,22 +25,22 @@
 @ stub PdhEnumLogSetNamesA
 @ stub PdhEnumLogSetNamesW
 @ stdcall PdhEnumMachinesA(str ptr ptr)
-@ stub PdhEnumMachinesHA
-@ stub PdhEnumMachinesHW
+@ stdcall PdhEnumMachinesHA(ptr ptr ptr)
+@ stdcall PdhEnumMachinesHW(ptr ptr ptr)
 @ stdcall PdhEnumMachinesW(wstr ptr ptr)
 @ stdcall PdhEnumObjectItemsA(str str str ptr ptr ptr ptr long long)
-@ stub PdhEnumObjectItemsHA
-@ stub PdhEnumObjectItemsHW
+@ stdcall PdhEnumObjectItemsHA(ptr str str ptr ptr ptr ptr long long)
+@ stdcall PdhEnumObjectItemsHW(ptr wstr wstr ptr ptr ptr ptr long long)
 @ stdcall PdhEnumObjectItemsW(wstr wstr wstr ptr ptr ptr ptr long long)
 @ stdcall PdhEnumObjectsA(str str ptr ptr long long)
-@ stub PdhEnumObjectsHA
-@ stub PdhEnumObjectsHW
+@ stdcall PdhEnumObjectsHA(ptr str ptr ptr long long)
+@ stdcall PdhEnumObjectsHW(ptr wstr ptr ptr long long)
 @ stdcall PdhEnumObjectsW(wstr wstr ptr ptr long long)
 @ stdcall PdhExpandCounterPathA(str ptr ptr)
 @ stdcall PdhExpandCounterPathW(wstr ptr ptr)
 @ stdcall PdhExpandWildCardPathA(str str ptr ptr long)
-@ stub PdhExpandWildCardPathHA
-@ stub PdhExpandWildCardPathHW
+@ stdcall PdhExpandWildCardPathHA(ptr str ptr ptr long)
+@ stdcall PdhExpandWildCardPathHW(ptr wstr ptr ptr long)
 @ stdcall PdhExpandWildCardPathW(wstr wstr ptr ptr long)
 @ stdcall PdhFormatFromRawValue(long long ptr ptr ptr ptr)
 @ stdcall PdhGetCounterInfoA(ptr long ptr ptr)
@@ -50,12 +50,12 @@
 @ stub PdhGetDataSourceTimeRangeH
 @ stub PdhGetDataSourceTimeRangeW
 @ stdcall PdhGetDefaultPerfCounterA(str str str ptr ptr)
-@ stub PdhGetDefaultPerfCounterHA
-@ stub PdhGetDefaultPerfCounterHW
+@ stdcall PdhGetDefaultPerfCounterHA(ptr str str ptr ptr)
+@ stdcall PdhGetDefaultPerfCounterHW(ptr wstr wstr ptr ptr)
 @ stdcall PdhGetDefaultPerfCounterW(wstr wstr wstr ptr ptr)
 @ stdcall PdhGetDefaultPerfObjectA(str str ptr ptr)
-@ stub PdhGetDefaultPerfObjectHA
-@ stub PdhGetDefaultPerfObjectHW
+@ stdcall PdhGetDefaultPerfObjectHA(ptr str ptr ptr)
+@ stdcall PdhGetDefaultPerfObjectHW(ptr wstr ptr ptr)
 @ stdcall PdhGetDefaultPerfObjectW(wstr wstr ptr ptr)
 @ stdcall PdhGetDllVersion(ptr)
 @ stdcall PdhGetFormattedCounterArrayA(ptr long ptr ptr ptr)
@@ -85,7 +85,7 @@
 @ stub PdhOpenLogW
 @ stdcall PdhOpenQuery(wstr long ptr) PdhOpenQueryW
 @ stdcall PdhOpenQueryA(str long ptr)
-@ stub PdhOpenQueryH
+@ stdcall PdhOpenQueryH(ptr long ptr)
 @ stdcall PdhOpenQueryW(wstr long ptr)
 @ stdcall PdhParseCounterPathA(str ptr ptr long)
 @ stdcall PdhParseCounterPathW(wstr ptr ptr long)

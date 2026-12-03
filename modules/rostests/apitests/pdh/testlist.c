@@ -9,7 +9,9 @@
 #include <apitest.h>
 
 extern void func_CounterSamples(void);
+extern void func_DataSource(void);
 extern void func_Defaults(void);
+extern void func_ExpandPath(void);
 extern void func_FormatFromRawValue(void);
 extern void func_ParsePath(void);
 extern void func_ProcessorFrequency(void);
@@ -17,7 +19,9 @@ extern void func_ProcessorFrequency(void);
 const struct test winetest_testlist[] =
 {
     { "CounterSamples", func_CounterSamples },
+    { "DataSource", func_DataSource },
     { "Defaults", func_Defaults },
+    { "ExpandPath", func_ExpandPath },
     { "FormatFromRawValue", func_FormatFromRawValue },
     { "ParsePath", func_ParsePath },
     { "ProcessorFrequency", func_ProcessorFrequency },
