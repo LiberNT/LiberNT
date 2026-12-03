@@ -15,8 +15,8 @@
 typedef char *(CDECL *TOK8)(char *, const char *, char **);
 typedef wchar_t *(CDECL *TOKW)(wchar_t *, const wchar_t *, wchar_t **);
 typedef unsigned char *(CDECL *MBTOK)(unsigned char *, const unsigned char *, unsigned char **);
-typedef unsigned char *(CDECL *MBTOKL)(unsigned char *, const unsigned char *, unsigned char **, void *);
-typedef void *(CDECL *CREATELOCALE)(int, const char *);
+typedef unsigned char *(CDECL *MBTOKL)(unsigned char *, const unsigned char *, unsigned char **, _locale_t);
+typedef _locale_t (CDECL *CREATELOCALE)(int, const char *);
 static TOK8 pstrtok_s;
 static TOKW pwcstok_s;
 static MBTOK pmbstok_s;
@@ -45,13 +45,20 @@ static void memresw(const char *tag, const wchar_t *got, const wchar_t *expect, 
 }
 static int load(void)
 {
-    HMODULE m = LoadLibraryA(TEST_DLL_NAME);
+    HMODULE m = GetModuleHandleA(TEST_DLL_NAME);
     ok(m != NULL, "load failed\n");
     if (!m) return 0;
-#define G(n,p) p=(void*)GetProcAddress(m,n);ok(p!=NULL,n " missing\n")
-    G("strtok_s",pstrtok_s);G("wcstok_s",pwcstok_s);G("_mbstok_s",pmbstok_s);G("_mbstok_s_l",pmbstok_s_l);G("_create_locale",pcreate_locale);
-#undef G
-    return pstrtok_s && pwcstok_s && pmbstok_s && pmbstok_s_l && pcreate_locale;
+    pstrtok_s = (void *)GetProcAddress(m, "strtok_s");
+    ok(pstrtok_s != NULL, "strtok_s missing\n");
+    pwcstok_s = (void *)GetProcAddress(m, "wcstok_s");
+    ok(pwcstok_s != NULL, "wcstok_s missing\n");
+    pmbstok_s = (void *)GetProcAddress(m, "_mbstok_s");
+    ok(pmbstok_s != NULL, "_mbstok_s missing\n");
+    pmbstok_s_l = (void *)GetProcAddress(m, "_mbstok_s_l");
+    ok(pmbstok_s_l != NULL, "_mbstok_s_l missing\n");
+    pcreate_locale = (void *)GetProcAddress(m, "_create_locale");
+    ok(pcreate_locale != NULL, "_create_locale missing\n");
+    return 1;
 }
 static void checkret8(const char *tag, char *got, const char *expect)
 {
@@ -83,7 +90,7 @@ static void test_mbstok(void)
     static const unsigned char leadonly[] = {0x82,0};
     static const unsigned char baddelim[] = {0x82,0};
     unsigned char d[32], *ctx, *r;
-    void *japanese;
+    _locale_t japanese;
     int e;
 
     strcpy((char *)d, "::alpha:beta::gamma:");
@@ -187,13 +194,15 @@ static void test_mbstok(void)
     ok(e == 0, "mj-lonelead errno=%d\n", e);
     ok(moff(ctx, d) == 0, "mj-lonelead ctx=%d expected=0\n", moff(ctx, d));
     ok(d[0] == 0, "mj-lonelead out0=%02x\n", d[0]);
+    _free_locale(japanese);
 }
 
 START_TEST(secure_token)
 {
     if (!load()) { skip("secure token exports missing\n"); return; }
 
-    test_mbstok();
+    if (pmbstok_s && pmbstok_s_l && pcreate_locale)
+        test_mbstok();
 
     if (pstrtok_s)
     {
