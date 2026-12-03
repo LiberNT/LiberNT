@@ -2147,8 +2147,10 @@ int CDECL _mktemp_s(char *pattern, size_t size)
     }
 
     for(xno=1; xno<=6; xno++)
-        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X'))
+        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X')) {
+            pattern[0] = 0;
             return EINVAL;
+        }
 
     id = GetCurrentProcessId();
     for(xno=1; xno<6; xno++) {
@@ -2237,8 +2239,10 @@ int CDECL _wmktemp_s(wchar_t *pattern, size_t size)
     }
 
     for(xno=1; xno<=6; xno++)
-        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X'))
+        if(!MSVCRT_CHECK_PMT(pattern[len-xno] == 'X')) {
+            pattern[0] = 0;
             return EINVAL;
+        }
 
     id = GetCurrentProcessId();
     for(xno=1; xno<6; xno++) {
