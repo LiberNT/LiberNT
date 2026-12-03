@@ -121,7 +121,7 @@ CheckTransmitPackets(SOCKET Client, SOCKET Server, HANDLE Port, HANDLE File, PUC
         Ret = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, i ? 0 : 5000);
         if (!i)
             ok(Ret && Key == 0x55 && Completed == &Overlapped && Bytes == sizeof(Received),
-               "Unexpected port completion %d, key %Iu, context %p, bytes %lu\n", Ret, Key, Completed, Bytes);
+               "Unexpected port completion %d, key %Iu, context %p, bytes %lu\n", Ret, (size_t)Key, Completed, Bytes);
         else
             ok(!Ret && Completed == NULL && GetLastError() == WAIT_TIMEOUT,
                "Port completion was not suppressed: result %d, context %p\n", Ret, Completed);
@@ -227,7 +227,7 @@ CheckCancelledTransmitFile(LPFN_TRANSMITFILE TransmitFile)
                 trace("TransmitFile mode %lu completion error %lu, bytes %lu\n", Mode, Error, Bytes);
                 ok(!Ret && Error == ERROR_OPERATION_ABORTED && Bytes == 0 && Key == 0x81 && Completed == &Overlapped,
                    "Mode %lu completion %d, error %lu, key %Iu, overlapped %p\n",
-                   Mode, Ret, Error, Key, Completed);
+                   Mode, Ret, Error, (size_t)Key, Completed);
                 Ret = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, 0);
                 ok(!Ret && GetLastError() == WAIT_TIMEOUT && Completed == NULL, "Duplicate completion\n");
             }
@@ -300,7 +300,7 @@ CheckFileRange(LPFN_TRANSMITFILE Transmit, HANDLE File, SOCKET Sender, SOCKET Pe
        "File range differs from the requested contents\n");
     Success = GetQueuedCompletionStatus(Queue, &Sent, &Key, &Packet, 5000);
     ok(Success, "File transfer completion failed, error %lu\n", GetLastError());
-    ok(Key == 0x55 && Packet == &Request, "Completion identity was %Ix, %p\n", Key, Packet);
+    ok(Key == 0x55 && Packet == &Request, "Completion identity was %Ix, %p\n", (size_t)Key, Packet);
     ok(Sent == sizeof(Delivered), "Completion reported %lu bytes\n", Sent);
     if (!Packet)
     {
