@@ -58,6 +58,7 @@ list(APPEND SOURCE
     StrDup.c
     StrCmpLogicalW.c
     StrFormatByteSizeW.c
+    StrRChr.c
     StrCSpnW.c
     StrFormatKBSizeA.c
     StrFormatKBSizeW.c
