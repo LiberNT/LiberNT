@@ -260,6 +260,13 @@ struct LayoutKey
     WCHAR character;
 };
 
+static const struct LayoutKey sharedScanKeys[] =
+{
+    {0x61, 0, 0, 0},
+    {0x64, VK_F13, 0, 0},
+    {0x76, VK_F24, 0, 0},
+};
+
 static const struct LayoutKey abntKeys[] =
 {
     {0x27, VK_OEM_1, 0, 0x00e7},
@@ -310,7 +317,7 @@ static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey
 
     vk = MapVirtualKeyExW(key->scan, MAPVK_VSC_TO_VK_EX, layout);
     ok(vk == key->vk, "%ls scan %#x mapped to %#x, expected %#x\n", name, key->scan, vk, key->vk);
-    if (vk != key->vk)
+    if (!vk || vk != key->vk)
         return;
 
     length = ToUnicodeEx(vk, key->scan, state, text, ARRAYSIZE(text), preserveKeyboardState, layout);
@@ -388,6 +395,8 @@ START_TEST(RegionalKeyboardLayouts)
         ok(nameMatches, "Requested layout %ls, active layout %ls\n", cases[i].name, name);
         if (nameMatches)
         {
+            for (k = 0; k < ARRAYSIZE(sharedScanKeys); ++k)
+                CheckLayoutKey(layout, name, &sharedScanKeys[k]);
             for (k = 0; k < cases[i].count; ++k)
                 CheckLayoutKey(layout, name, &cases[i].keys[k]);
         }
