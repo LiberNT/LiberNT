@@ -1,140 +1,18 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log at the boot volume root, and a shutdown leaves it at its exact length
+ * PURPOSE:     Verify the kernel diagnostic log location, live writes, and shutdown trimming
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include <kmt_test.h>
+#include <bootlogpath.h>
 
 /* The writer keeps up to two 128 KB reserve steps of zeroes past what it has written */
 #define LOG_TAIL_BYTES (1024 * 1024)
 #define LOG_HEAD_BYTES 4096
 #define LOG_WHOLE_BYTES (8 * 1024 * 1024)
 #define LOG_CLOSED_MARKER "Shutdown: closing the boot log"
-
-static
-NTSTATUS
-GetBootLogName(
-    _Out_ PUNICODE_STRING Name)
-{
-    UNICODE_STRING SystemRoot = RTL_CONSTANT_STRING(L"\\SystemRoot");
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    UNICODE_STRING Target;
-    HANDLE Link;
-    NTSTATUS Status;
-    USHORT Index;
-
-    InitializeObjectAttributes(&ObjectAttributes, &SystemRoot,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = ZwOpenSymbolicLinkObject(&Link, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    Name->MaximumLength = 512 * sizeof(WCHAR);
-    Name->Length = 0;
-    Name->Buffer = ExAllocatePoolWithTag(PagedPool, Name->MaximumLength, 'LBmK');
-    if (Name->Buffer == NULL)
-    {
-        ZwClose(Link);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    Target = *Name;
-    Target.MaximumLength -= 32 * sizeof(WCHAR);
-    Status = ZwQuerySymbolicLinkObject(Link, &Target, NULL);
-    ZwClose(Link);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Name->Buffer, 'LBmK');
-        return Status;
-    }
-
-    for (Index = Target.Length / sizeof(WCHAR); Index > 0; Index--)
-    {
-        if (Target.Buffer[Index - 1] == L'\\') break;
-    }
-
-    Name->Length = Index * sizeof(WCHAR);
-    return RtlAppendUnicodeToString(Name, L"lastboot.log");
-}
-
-static
-NTSTATUS
-GetFilePortName(
-    _Out_ PUNICODE_STRING Name)
-{
-    static const WCHAR Option[] = L"DEBUGPORT=FILE:";
-    UNICODE_STRING KeyName = RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control");
-    UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"SystemStartOptions");
-    ULONG OptionLength = RTL_NUMBER_OF(Option) - 1;
-    PKEY_VALUE_PARTIAL_INFORMATION Value;
-    OBJECT_ATTRIBUTES ObjectAttributes;
-    PCWSTR Options, Path;
-    ULONG Size, Count, Index, Length;
-    HANDLE Key;
-    NTSTATUS Status;
-
-    InitializeObjectAttributes(&ObjectAttributes, &KeyName,
-                               OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = ZwOpenKey(&Key, KEY_QUERY_VALUE, &ObjectAttributes);
-    if (!NT_SUCCESS(Status)) return Status;
-
-    Size = FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + 1024 * sizeof(WCHAR);
-    Value = ExAllocatePoolWithTag(PagedPool, Size, 'LBmK');
-    if (Value == NULL)
-    {
-        ZwClose(Key);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    Status = ZwQueryValueKey(Key, &ValueName, KeyValuePartialInformation, Value, Size, &Size);
-    ZwClose(Key);
-    if (NT_SUCCESS(Status) && Value->Type != REG_SZ) Status = STATUS_OBJECT_TYPE_MISMATCH;
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Value, 'LBmK');
-        return Status;
-    }
-
-    Options = (PCWSTR)Value->Data;
-    Count = Value->DataLength / sizeof(WCHAR);
-    Status = STATUS_NOT_FOUND;
-    for (Index = 0; Index + OptionLength <= Count; Index++)
-    {
-        if (Index != 0 && Options[Index - 1] != L' ' && Options[Index - 1] != L'/') continue;
-        if (_wcsnicmp(&Options[Index], Option, OptionLength) != 0) continue;
-
-        Path = &Options[Index + OptionLength];
-        for (Length = 0; Index + OptionLength + Length < Count; Length++)
-        {
-            if (Path[Length] == UNICODE_NULL || Path[Length] == L' ' || Path[Length] == L',' || Path[Length] == L'\t')
-                break;
-        }
-
-        if (Length == 0 || (Length >= 4 && _wcsnicmp(Path, L"GPT{", 4) == 0))
-        {
-            Status = STATUS_NOT_SUPPORTED;
-            break;
-        }
-
-        Name->Length = (USHORT)(Length * sizeof(WCHAR));
-        Name->MaximumLength = Name->Length + sizeof(WCHAR);
-        Name->Buffer = ExAllocatePoolWithTag(PagedPool, Name->MaximumLength, 'LBmK');
-        if (Name->Buffer == NULL)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            break;
-        }
-
-        RtlCopyMemory(Name->Buffer, Path, Name->Length);
-        Name->Buffer[Length] = UNICODE_NULL;
-        Status = STATUS_SUCCESS;
-        break;
-    }
-
-    ExFreePoolWithTag(Value, 'LBmK');
-    return Status;
-}
 
 static
 BOOLEAN
@@ -374,17 +252,17 @@ START_TEST(KdBootLog)
     LARGE_INTEGER Interval;
     CHAR Marker[64];
     NTSTATUS Status, OpenStatus = STATUS_UNSUCCESSFUL;
-    BOOLEAN Found = FALSE, Stamped = FALSE;
+    BOOLEAN Found = FALSE, Stamped = FALSE, LiveBoot;
     ULONG Try, Count = 0;
 
-    Status = GetFilePortName(&Name);
+    Status = KmtGetConfiguredBootLogName(&Name, &LiveBoot, 'LBmK');
     if (Status == STATUS_NOT_SUPPORTED)
     {
         skip(FALSE, "DEBUGPORT=FILE names a partition by its GUID\n");
         return;
     }
     if (Status == STATUS_NOT_FOUND)
-        Status = GetBootLogName(&Name);
+        Status = KmtGetDefaultBootLogName(&Name, LiveBoot, 'LBmK');
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status)) return;
 
