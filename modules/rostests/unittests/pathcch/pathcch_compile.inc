@@ -258,6 +258,21 @@ void test_C_PathCch(void)
         ok_ptr(pcsz, szExtendedShareSlash + _countof(szExtendedShareSlash) - 1);
     }
 
+    {
+        const WCHAR szVolumeRoot[] = L"\\\\?\\Volume{12345678-1234-1234-1234-123456789abc}\\";
+        const WCHAR szVolumePath[] = L"\\\\?\\Volume{12345678-1234-1234-1234-123456789abc}\\data";
+
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szVolumeRoot, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szVolumeRoot + _countof(szVolumeRoot) - 1);
+
+        pcsz = NULL;
+        hr = PathCchSkipRoot(szVolumePath, &pcsz);
+        ok_hr(hr, S_OK);
+        ok_ptr(pcsz, szVolumePath + _countof(szVolumeRoot) - 1);
+    }
+
     pcsz = NULL;
     hr = PathCchSkipRoot(szUNCPath, &pcsz);
     ok_hr(hr, S_OK);
