@@ -86,17 +86,36 @@ static void check_w(unsigned int Case, const wchar_t *File, const wchar_t *Env, 
 START_TEST(_searchenv)
 {
     HMODULE Msvcrt = GetModuleHandleA("msvcrt.dll");
-    const char *WorkDir = getenv("SENV_CWD");
+    char Original[MAX_PATH], Temp[MAX_PATH], WorkDir[MAX_PATH];
+    DWORD Length;
+    BOOL Created;
 
     p_searchenv = (PFN_SEARCHENV)GetProcAddress(Msvcrt, "_searchenv");
     p_wsearchenv = (PFN_WSEARCHENV)GetProcAddress(Msvcrt, "_wsearchenv");
     ok(p_searchenv != NULL, "_searchenv is not exported\n");
     ok(p_wsearchenv != NULL, "_wsearchenv is not exported\n");
-    ok(WorkDir != NULL, "SENV_CWD is not set\n");
-    if (!p_searchenv || !p_wsearchenv || !WorkDir)
+    if (!p_searchenv || !p_wsearchenv)
         return;
 
-    ok(_chdir(WorkDir) == 0, "_chdir(%s) failed\n", WorkDir);
+    Length = GetCurrentDirectoryA(ARRAY_SIZE(Original), Original);
+    ok(Length && Length < ARRAY_SIZE(Original), "Cannot save the current directory\n");
+    if (!Length || Length >= ARRAY_SIZE(Original))
+        return;
+
+    Length = GetTempPathA(ARRAY_SIZE(Temp), Temp);
+    Created = Length && Length < ARRAY_SIZE(Temp) &&
+              GetTempFileNameA(Temp, "sen", 0, WorkDir) &&
+              DeleteFileA(WorkDir) && CreateDirectoryA(WorkDir, NULL);
+    ok(Created, "Cannot create a temporary directory: %lu\n", GetLastError());
+    if (!Created)
+        return;
+    if (_chdir(WorkDir) != 0)
+    {
+        ok(0, "Cannot enter %s\n", WorkDir);
+        RemoveDirectoryA(WorkDir);
+        return;
+    }
+    _putenv("SENVUNSET=");
     ok(_getcwd(CwdA, ARRAY_SIZE(CwdA)) != NULL, "_getcwd failed\n");
     ok(_wgetcwd(CwdW, ARRAY_SIZE(CwdW)) != NULL, "_wgetcwd failed\n");
 
@@ -148,4 +167,14 @@ START_TEST(_searchenv)
     check_w(10, L"dirhit.txt", L"SENVEMPTYVALUE", L"");
     check_w(11, L"sd\\dirhit.txt", L"SENVDIR", L"<CWD>\\sd\\dirhit.txt");
     check_w(12, L"dirhit.txt", L"senvdir", L"sd\\dirhit.txt");
+
+    ok(DeleteFileA("curhit.txt"), "Cannot remove curhit.txt\n");
+    ok(DeleteFileA("bothhit.txt"), "Cannot remove bothhit.txt\n");
+    ok(DeleteFileA("sd\\dirhit.txt"), "Cannot remove sd/dirhit.txt\n");
+    ok(DeleteFileA("sd\\bothhit.txt"), "Cannot remove sd/bothhit.txt\n");
+    ok(DeleteFileA("se\\secondhit.txt"), "Cannot remove se/secondhit.txt\n");
+    ok(RemoveDirectoryA("sd"), "Cannot remove sd\n");
+    ok(RemoveDirectoryA("se"), "Cannot remove se\n");
+    ok(_chdir(Original) == 0, "Cannot restore the current directory\n");
+    ok(RemoveDirectoryA(WorkDir), "Cannot remove %s\n", WorkDir);
 }
