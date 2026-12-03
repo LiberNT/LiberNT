@@ -283,6 +283,8 @@ double log2(double x)
 			return __acrt_report_math_error(2, "log2", x, 0, -1.0 / (x * x), ERANGE);
 		if (ix == asuint64(INFINITY)) /* log(inf) == inf.  */
 			return x;
+		if ((ix & -1ULL >> 1) > asuint64(INFINITY))
+			return asdouble(ix | 0x0008000000000000ULL);
 		if ((top & 0x8000) || (top & 0x7ff0) == 0x7ff0)
 			return __acrt_report_math_error(1, "log2", x, 0, -fabs((x - x) / (x - x)), EDOM);
 		/* x is subnormal, normalize it.  */
