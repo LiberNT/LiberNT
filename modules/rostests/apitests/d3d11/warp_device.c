@@ -76,7 +76,7 @@ static void CheckExplicitAdapter(IDXGIAdapter *Adapter)
 
     Desc.BufferDesc.Width = 64;
     Desc.BufferDesc.Height = 64;
-    Desc.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    Desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     Desc.SampleDesc.Count = 1;
     Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     Desc.BufferCount = 1;
