@@ -19,6 +19,7 @@ typedef struct SESSION_RECORD
 {
     struct SESSION_RECORD *Next;
     DWORD Session;
+    DWORD Winlogon;
     ULONG Flags;
     ULONG Connection;
     HANDLE Token;
@@ -34,6 +35,7 @@ static SESSION_RECORD *Records;
 static HANDLE StateStopEvent, StateThread;
 static SECURITY_ATTRIBUTES StateAttributes = {sizeof(SECURITY_ATTRIBUTES), NULL, FALSE};
 static SESSION_STATE_LOG Log;
+static LONG SessionsCreated = 1, SessionsDisconnected;
 
 static SESSION_RECORD *FindRecord(DWORD session)
 {
@@ -53,6 +55,20 @@ static SESSION_RECORD *RecordOf(DWORD session)
     record->Next = Records;
     Records = record;
     return record;
+}
+
+/* A session is counted when its Winlogon first reports, which also counts a reused session ID once more */
+static void CountSession(DWORD session, DWORD winlogon)
+{
+    SESSION_RECORD *record;
+    AcquireSRWLockExclusive(&TableLock);
+    record = RecordOf(session);
+    if (record && record->Winlogon != winlogon)
+    {
+        record->Winlogon = winlogon;
+        InterlockedIncrement(&SessionsCreated);
+    }
+    ReleaseSRWLockExclusive(&TableLock);
 }
 
 static void CopyLsaString(WCHAR *destination, SIZE_T count, const LSA_UNICODE_STRING *source)
@@ -216,12 +232,13 @@ static DWORD GiveToken(HANDLE pipe, DWORD client, SESSION_STATE_MESSAGE *message
 static void Handle(HANDLE pipe, DWORD client, DWORD session, SESSION_STATE_MESSAGE *message)
 {
     BOOL winlogon = (message->Code == SESSION_STATE_LOGON || message->Code == SESSION_STATE_LOGOFF ||
-                     message->Code == SESSION_STATE_REMOTE);
+                     message->Code == SESSION_STATE_REMOTE || message->Code == SESSION_STATE_DISCONNECTED);
     if (winlogon && (!session || !ProcessIsSystem(client, session, L"winlogon.exe")))
     {
         message->Status = ERROR_ACCESS_DENIED;
         return;
     }
+    if (winlogon) CountSession(session, client);
     switch (message->Code)
     {
         case SESSION_STATE_LOGON:
@@ -238,6 +255,17 @@ static void Handle(HANDLE pipe, DWORD client, DWORD session, SESSION_STATE_MESSA
             message->Flags = message->Connection = 0;
             message->Status = ERROR_SUCCESS;
             Query(message);
+            break;
+        case SESSION_STATE_DISCONNECTED:
+            InterlockedIncrement(&SessionsDisconnected);
+            message->Status = ERROR_SUCCESS;
+            break;
+        case SESSION_STATE_COUNTERS:
+            message->Created = (ULONG)SessionsCreated;
+            message->Disconnected = (ULONG)SessionsDisconnected;
+            /* FIXME: Windows 11 keeps its reconnected count at 0 through RDP reconnects; what raises it is unknown */
+            message->Reconnected = 0;
+            message->Status = ERROR_SUCCESS;
             break;
         case SESSION_STATE_TOKEN:
             message->Token = 0;
@@ -317,6 +345,7 @@ static DWORD WINAPI AskForReports(void *unused)
         if (_wcsicmp(entry.szExeFile, L"winlogon.exe") || !ProcessIdToSessionId(entry.th32ProcessID, &session) ||
             !session)
             continue;
+        CountSession(session, entry.th32ProcessID);
         RtlZeroMemory(&message, sizeof(message));
         message.Code = REMOTE_CONSOLE_REPORT;
         if (WinlogonCall(session, &message) != ERROR_SUCCESS)
