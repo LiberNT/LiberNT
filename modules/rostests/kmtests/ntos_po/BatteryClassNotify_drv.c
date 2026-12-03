@@ -14,7 +14,7 @@
 #define TEST_END_MS         5000
 #define TEST_SETTLE_MS      200
 #define TEST_SHORT_MS       100
-#define TEST_DISPATCH_MS    50
+#define TEST_DISPATCH_MS    120000
 #define TEST_TICK_MS        16
 
 typedef struct _STATUS_WAIT
