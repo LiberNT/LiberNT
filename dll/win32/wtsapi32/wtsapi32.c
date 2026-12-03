@@ -55,8 +55,30 @@ void WINAPI WTSCloseServer(HANDLE hServer)
  */
 BOOL WINAPI WTSConnectSessionA(ULONG LogonId, ULONG TargetLogonId, PSTR pPassword, BOOL bWait)
 {
-   FIXME("Stub %ld %ld (%s) %d\n", LogonId, TargetLogonId, debugstr_a(pPassword), bWait);
-   return TRUE;
+    WCHAR *password = NULL;
+    BOOL ret;
+    int len = 0;
+
+    TRACE("%ld %ld %d\n", LogonId, TargetLogonId, bWait);
+    if (pPassword)
+    {
+        len = MultiByteToWideChar(CP_ACP, 0, pPassword, -1, NULL, 0);
+        if (!len)
+            return FALSE;
+        if (!(password = malloc(len * sizeof(WCHAR))))
+        {
+            SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
+        }
+        MultiByteToWideChar(CP_ACP, 0, pPassword, -1, password, len);
+    }
+    ret = WTSConnectSessionW(LogonId, TargetLogonId, password, bWait);
+    if (password)
+    {
+        SecureZeroMemory(password, len * sizeof(WCHAR));
+        free(password);
+    }
+    return ret;
 }
 
 /************************************************************
@@ -112,6 +134,8 @@ BOOL WINAPI WTSConnectSessionW(ULONG LogonId, ULONG TargetLogonId, PWSTR pPasswo
         return FALSE;
     if (pPassword)
         lstrcpynW(message.Password, pPassword, ARRAY_SIZE(message.Password));
+    else
+        message.Flags = SESSION_CONTROL_NO_PASSWORD;
     return wts_session_control(&message);
 }
 

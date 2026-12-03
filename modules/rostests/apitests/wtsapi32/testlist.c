@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <wine/test.h>
 
+extern void func_ConnectSession(void);
 extern void func_EnumerateProcessesA(void);
 extern void func_Qwinsta(void);
 extern void func_RemoteRecord(void);
@@ -9,6 +10,7 @@ extern void func_TermSrvReady(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ConnectSession", func_ConnectSession },
     { "EnumerateProcessesA", func_EnumerateProcessesA },
     { "Qwinsta", func_Qwinsta },
     { "RemoteRecord", func_RemoteRecord },

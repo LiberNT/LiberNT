@@ -857,10 +857,21 @@ static DWORD WINAPI SessionManagerMain(void *unused)
             else if (message.Code == SESSION_MANAGER_REMOTE_SIGNIN) RemoteSignIn(pipe, &message);
             else DropClient(pipe, &message);
         }
+        FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
     }
     CloseHandle(pipe);
     return 0;
+}
+
+static BOOL SessionExists(DWORD session)
+{
+    HANDLE winlogon;
+    if (!session) return TRUE;
+    winlogon = OpenWinlogon(session);
+    if (!winlogon) return FALSE;
+    CloseHandle(winlogon);
+    return TRUE;
 }
 
 static BOOL CallerIdentity(HANDLE pipe, BYTE *sid, BOOL *admin, DWORD *session)
@@ -977,6 +988,14 @@ static void SessionControl(HANDLE pipe, SESSION_CONTROL_MESSAGE *message)
     else if (message->Code == SESSION_CONTROL_DISCONNECT)
         message->Status = session == message->Session || admin ? DisconnectSessionOf(message->Session)
                                                                : ERROR_ACCESS_DENIED;
+    else if (message->Code == SESSION_CONTROL_CONNECT && !SessionExists(message->Session))
+        message->Status = ERROR_FILE_NOT_FOUND;
+    else if (message->Code == SESSION_CONTROL_CONNECT && (message->Flags & SESSION_CONTROL_NO_PASSWORD))
+        message->Status = RPC_X_NULL_REF_POINTER;
+    else if (message->Code == SESSION_CONTROL_CONNECT && !SessionExists(message->Target))
+        message->Status = ERROR_FILE_NOT_FOUND;
+    else if (message->Code == SESSION_CONTROL_CONNECT && message->Session == message->Target)
+        message->Status = ERROR_CTX_WINSTATION_ACCESS_DENIED;
     else if (message->Code == SESSION_CONTROL_CONNECT)
         message->Status = SessionStateUserSid(message->Session, owner) &&
                                   (EqualSid(caller, owner) || (admin && PasswordOf(owner, message->Password)))
@@ -1015,6 +1034,7 @@ static DWORD WINAPI SessionControlMain(void *unused)
         if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message))
             SessionControl(pipe, &message);
         SecureZeroMemory(&message, sizeof(message));
+        FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
     }
     CloseHandle(pipe);
