@@ -383,6 +383,9 @@ private:
     };
     CSimpleArray<COMPUTER_TILE> m_ComputerTiles;
     LVTILEVIEWINFO             m_BeforeContentLayout = {};
+    bool                       m_HasExplorerTileColumns = false;
+    INT                        m_ExplorerTileTypeColumn = -1;
+    INT                        m_ExplorerTileSizeColumn = -1;
     bool                      m_ExplorerMaterialActive;
     COLORREF                  m_ExplorerMaterialBack;
     INT                       m_ExplorerMaterialOpacity;
@@ -436,6 +439,7 @@ private:
     bool IsComputerTileView() const;
     bool IsCabinetContentView() const;
     void ResizeContentRows();
+    void UpdateExplorerTileLineCount();
     void DrawContentDetails(const NMLVCUSTOMDRAW &draw);
     UINT ComputerViewDpi() const;
     bool LoadExplorerContentMaterial();
@@ -962,6 +966,17 @@ void CDefView::ResizeContentRows()
     layout.sizeTile.cy = max(layout.sizeTile.cy, MulDiv(42, dpi, 96));
     layout.rcLabelMargin.right = width >= MulDiv(300, dpi, 96) ? width / 2 : 0;
     m_ListView.SendMessage(LVM_SETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&layout));
+}
+
+void CDefView::UpdateExplorerTileLineCount()
+{
+    if (!m_HasExplorerTileColumns)
+        return;
+
+    LVTILEVIEWINFO settings = {sizeof(settings), LVTVIM_COLUMNS};
+    settings.cLines = m_FolderSettings.ViewMode == FVM_TILE ?
+                     (m_ExplorerTileTypeColumn > 0) + (m_ExplorerTileSizeColumn > 0) : 1;
+    m_ListView.SendMessage(LVM_SETTILEVIEWINFO, 0, reinterpret_cast<LPARAM>(&settings));
 }
 
 void CDefView::DrawContentDetails(const NMLVCUSTOMDRAW &draw)
@@ -2036,6 +2051,17 @@ void CDefView::ColumnListChanged()
     }
     m_ListToFolderColMap = cache;
 
+    m_HasExplorerTileColumns = !m_IsComputerFolder &&
+                              IsExplorerCabinetWindow(::GetAncestor(m_hWnd, GA_ROOT));
+    if (m_HasExplorerTileColumns)
+    {
+        m_ExplorerTileTypeColumn = -1;
+        m_ExplorerTileSizeColumn = -1;
+        FindListColumnByKey(PKEY_ItemTypeText, &m_ExplorerTileTypeColumn);
+        FindListColumnByKey(PKEY_Size, &m_ExplorerTileSizeColumn);
+        UpdateExplorerTileLineCount();
+    }
+
     for (;;)
     {
         if (!RemoveMenu(m_hMenuArrangeModes, 0, MF_BYPOSITION))
@@ -2223,6 +2249,11 @@ int CDefView::LV_AddItem(PCUITEMID_CHILD pidl)
         return -1;
 
     lvItem.mask = LVIF_TEXT | LVIF_IMAGE | LVIF_PARAM;
+    if (m_HasExplorerTileColumns)
+    {
+        lvItem.mask |= LVIF_COLUMNS;
+        lvItem.cColumns = I_COLUMNSCALLBACK;
+    }
     lvItem.iItem = m_ListView.GetItemCount();             // add item to lists end
     lvItem.iSubItem = 0;
     lvItem.lParam = reinterpret_cast<LPARAM>(ILClone(pidl)); // set item's data
@@ -4088,8 +4119,33 @@ LRESULT CDefView::OnNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandl
             TRACE("-- LVN_GETDISPINFO %p\n", this);
             pidl = _PidlByItem(lpdi->item);
 
+            if (lpdi->item.mask & LVIF_COLUMNS)
+            {
+                UINT capacity = lpdi->item.puColumns ? lpdi->item.cColumns : 0;
+                lpdi->item.cColumns = 0;
+                if (m_HasExplorerTileColumns && m_FolderSettings.ViewMode == FVM_TILE)
+                {
+                    const INT columns[] = {m_ExplorerTileTypeColumn, m_ExplorerTileSizeColumn};
+                    for (INT column : columns)
+                    {
+                        if (column > 0 && lpdi->item.cColumns < capacity)
+                            lpdi->item.puColumns[lpdi->item.cColumns++] = column;
+                    }
+                }
+            }
             if (lpdi->item.mask & LVIF_TEXT)    /* text requested */
             {
+                if (m_HasExplorerTileColumns && m_FolderSettings.ViewMode == FVM_TILE &&
+                    lpdi->item.iSubItem == m_ExplorerTileSizeColumn && lpnmh->code == LVN_GETDISPINFOW &&
+                    pidl && lpdi->item.pszText && lpdi->item.cchTextMax > 0)
+                {
+                    const SHCOLUMNID property = {PKEY_Size.fmtid, PKEY_Size.pid};
+                    CComVariant size;
+                    if (SUCCEEDED(m_pSF2Parent->GetDetailsEx(pidl, &property, &size)) && size.vt == VT_UI8 &&
+                        StrFormatByteSizeW(size.ullVal, lpdi->item.pszText, lpdi->item.cchTextMax))
+                        break;
+                }
+
                 SHELLDETAILS sd;
                 if (FAILED_UNEXPECTEDLY(GetDetailsByListColumn(pidl, lpdi->item.iSubItem, sd)))
                     break;
@@ -5176,6 +5232,7 @@ HRESULT CDefView::SetViewMode(UINT ViewMode, INT size, bool resizeIcons)
        This mimics the behavior of Windows XP. */
     m_FolderSettings.ViewMode = ViewMode;
     m_ListView.SendMessage(WM_SETREDRAW, FALSE, 0);
+    UpdateExplorerTileLineCount();
     const bool useSmallIcons = ViewMode == FVM_SMALLICON;
     const bool useSizedIcons = ViewMode == FVM_ICON || useSmallIcons;
     const INT slot = useSmallIcons ? LVSIL_SMALL : LVSIL_NORMAL;
