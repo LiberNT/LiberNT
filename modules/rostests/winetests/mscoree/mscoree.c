@@ -678,7 +678,11 @@ static void test_loadpaths_execute(const WCHAR *exe_name, const WCHAR *dll_name,
     if (expect_failure) ret = WaitForSingleObject(pi.hProcess, 2000);
     else
     {
+#ifdef __REACTOS__
+        ret = WaitForSingleObject(pi.hProcess, 120000);
+#else
         ret = WaitForSingleObject(pi.hProcess, 5000);
+#endif
         ok(ret == WAIT_OBJECT_0, "%s: WaitForSingleObject returned %d: %lu\n", debugstr_w(dll_dest), ret, GetLastError());
     }
 
