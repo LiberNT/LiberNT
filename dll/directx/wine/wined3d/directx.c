@@ -25,6 +25,9 @@
 #include "wined3d_gl.h"
 #include "winternl.h"
 #include "wine/list.h"
+#ifdef __REACTOS__
+#include "../graphics_fallback.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d);
 WINE_DECLARE_DEBUG_CHANNEL(winediag);
@@ -2950,6 +2953,14 @@ HRESULT CDECL wined3d_device_create(struct wined3d *wined3d, struct wined3d_adap
             "surface_alignment %u, feature_levels %p, feature_level_count %u, device_parent %p, device %p.\n",
             wined3d, adapter, device_type, focus_window, flags, surface_alignment,
             feature_levels, feature_level_count, device_parent, device);
+
+#ifdef __REACTOS__
+    if (graphics_api_fallback_disabled())
+    {
+        WARN("The wined3d fallback is disabled by DISABLE_GRAPHICS_API_FALLBACK.\n");
+        return WINED3DERR_NOTAVAILABLE;
+    }
+#endif
 
     if (FAILED(hr = adapter->adapter_ops->adapter_create_device(wined3d, adapter,
             device_type, focus_window, flags, surface_alignment,

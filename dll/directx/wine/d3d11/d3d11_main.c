@@ -22,6 +22,9 @@
 
 #define D3D11_INIT_GUID
 #include "d3d11_private.h"
+#ifdef __REACTOS__
+#include "../graphics_fallback.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
@@ -356,7 +359,9 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
         hr = d3d11_native_create_device(adapter, flags, feature_levels, levels, &device);
     else
         hr = DXGI_ERROR_UNSUPPORTED;
-    if (hr == DXGI_ERROR_UNSUPPORTED)
+    if (hr == DXGI_ERROR_UNSUPPORTED && graphics_api_fallback_disabled())
+        WARN("The wined3d fallback is disabled by DISABLE_GRAPHICS_API_FALLBACK.\n");
+    else if (hr == DXGI_ERROR_UNSUPPORTED)
 #endif
         hr = D3D11CoreCreateDevice(factory, adapter, flags, feature_levels, levels, &device);
     IDXGIAdapter_Release(adapter);
