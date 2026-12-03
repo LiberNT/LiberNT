@@ -28,6 +28,7 @@ extern void func_CShellDesktop(void);
 extern void func_DesktopNamespaceMenu(void);
 extern void func_DesktopRenameMnemonic(void);
 extern void func_FileContextMenuMnemonics(void);
+extern void func_DirectoryContextMenuMnemonics(void);
 extern void func_DesktopProperties(void);
 extern void func_DesktopRename(void);
 extern void func_DesktopFolderNotifications(void);
@@ -157,6 +158,7 @@ const struct test winetest_testlist[] =
     { "DesktopNamespaceMenu", func_DesktopNamespaceMenu },
     { "DesktopRenameMnemonic", func_DesktopRenameMnemonic },
     { "FileContextMenuMnemonics", func_FileContextMenuMnemonics },
+    { "DirectoryContextMenuMnemonics", func_DirectoryContextMenuMnemonics },
     { "DesktopProperties", func_DesktopProperties },
     { "DesktopRename", func_DesktopRename },
     { "DesktopFolderNotifications", func_DesktopFolderNotifications },

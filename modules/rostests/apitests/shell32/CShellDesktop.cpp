@@ -748,7 +748,7 @@ static void CheckMenuMnemonics(IShellFolder *folder, PCUITEMID_CHILD child, UINT
     DestroyMenu(popup);
 }
 
-static void TestFileMenuMnemonics(UINT expectedCount)
+static void TestFilesystemMenuMnemonics(UINT expectedCount, BOOL folder)
 {
     if (GetUserDefaultUILanguage() != MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US))
     {
@@ -764,7 +764,9 @@ static void TestFileMenuMnemonics(UINT expectedCount)
     WCHAR directory[MAX_PATH], file[MAX_PATH];
     DWORD length = GetTempPathW(_countof(directory), directory);
     BOOL created = length && length < _countof(directory) && GetTempFileNameW(directory, L"ren", 0, file);
-    ok(created, "Could not create a temporary file\n");
+    if (created && folder)
+        created = DeleteFileW(file) && CreateDirectoryW(file, NULL);
+    ok(created, "Could not create the temporary menu item\n");
     if (created)
     {
         CComHeapPtr<ITEMIDLIST> absolute;
@@ -779,7 +781,7 @@ static void TestFileMenuMnemonics(UINT expectedCount)
             if (SUCCEEDED(result) && parent)
                 CheckMenuMnemonics(parent, child, expectedCount);
         }
-        ok(DeleteFileW(file), "Could not remove the temporary file\n");
+        ok(folder ? RemoveDirectoryW(file) : DeleteFileW(file), "Could not remove the temporary item\n");
     }
 
     CoUninitialize();
@@ -788,10 +790,16 @@ static void TestFileMenuMnemonics(UINT expectedCount)
 
 START_TEST(DesktopRenameMnemonic)
 {
-    TestFileMenuMnemonics(1);
+    TestFilesystemMenuMnemonics(1, FALSE);
 }
 
 START_TEST(FileContextMenuMnemonics)
 {
-    TestFileMenuMnemonics(_countof(MenuMnemonics));
+    TestFilesystemMenuMnemonics(_countof(MenuMnemonics), FALSE);
+}
+
+
+START_TEST(DirectoryContextMenuMnemonics)
+{
+    TestFilesystemMenuMnemonics(_countof(MenuMnemonics), TRUE);
 }
