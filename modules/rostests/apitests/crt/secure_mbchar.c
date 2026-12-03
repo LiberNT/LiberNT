@@ -30,24 +30,17 @@ static int load(void)
 }
 
 static void probe_wctomb(const char *name, char *out, size_t size, wchar_t ch,
-                         int expect_ret, int expect_errno, int expect_len,
-                         int expect_byte, int check_byte)
+                         int expect_ret, int expect_errno, int expect_len)
 {
-    char buf[8];
     int len = 777;
     int ret, err;
 
-    memset(buf, 0x55, sizeof(buf));
     errno = 0;
-    ret = pwctomb_s(&len, out ? out : NULL, size, ch);
+    ret = pwctomb_s(&len, out, size, ch);
     err = errno;
     ok(ret == expect_ret, "%s ret=%d expected=%d\n", name, ret, expect_ret);
     ok(err == expect_errno, "%s errno=%d expected=%d\n", name, err, expect_errno);
     ok(len == expect_len, "%s len=%d expected=%d\n", name, len, expect_len);
-    if (check_byte)
-        ok((unsigned char)buf[0] == (unsigned char)expect_byte,
-           "%s byte0=%02x expected=%02x\n", name, (unsigned char)buf[0], (unsigned char)expect_byte);
-    (void)out;
 }
 
 static void test_wctomb(void)
@@ -84,33 +77,29 @@ static void test_wctomb(void)
     ok(err == 0, "wctomb-nulllen errno=%d\n", err);
     ok(buf[0] == 'B', "wctomb-nulllen byte=%02x\n", (unsigned char)buf[0]);
 
-    probe_wctomb("wctomb-null0", NULL, 0, L'A', 0, 0, 1, 0, 0);
-    probe_wctomb("wctomb-nullsize", NULL, 1, L'A', 0, 0, 0, 0, 0);
-    probe_wctomb("wctomb-toosmall", buf, 0, L'A', ERANGE, ERANGE, -1, 0, 0);
-    probe_wctomb("wctomb-oversize", buf, (size_t)INT_MAX + 1, L'A', EINVAL, EINVAL, -1, 0, 0);
-    probe_wctomb("wctomb-eilseq", buf, sizeof(buf), 0x100, EILSEQ, EILSEQ, -1, 0, 0);
-    probe_wctomb("wctomb-null0eilseq", NULL, 0, 0x100, EILSEQ, EILSEQ, -1, 0, 0);
-    probe_wctomb("wctomb-nullsizeeilseq", NULL, 1, 0x100, 0, 0, 0, 0, 0);
+    probe_wctomb("wctomb-null0", NULL, 0, L'A', 0, 0, 1);
+    probe_wctomb("wctomb-nullsize", NULL, 1, L'A', 0, 0, 0);
+    probe_wctomb("wctomb-toosmall", buf, 0, L'A', ERANGE, ERANGE, -1);
+    probe_wctomb("wctomb-oversize", buf, (size_t)INT_MAX + 1, L'A', EINVAL, EINVAL, -1);
+    probe_wctomb("wctomb-eilseq", buf, sizeof(buf), 0x100, EILSEQ, EILSEQ, -1);
+    probe_wctomb("wctomb-null0eilseq", NULL, 0, 0x100, EILSEQ, EILSEQ, -1);
+    probe_wctomb("wctomb-nullsizeeilseq", NULL, 1, 0x100, 0, 0, 0);
 }
 
 static void probe_wcrtomb(const char *name, char *out, size_t size, wchar_t ch,
                           int expect_ret, int expect_errno, size_t expect_len)
 {
-    char buf[8];
     mbstate_t state = 0;
     size_t len = 777;
     int ret, err;
 
-    memset(buf, 0x55, sizeof(buf));
     errno = 0;
-    ret = pwcrtomb_s(&len, out ? out : NULL, size, ch, &state);
+    ret = pwcrtomb_s(&len, out, size, ch, &state);
     err = errno;
     ok(ret == expect_ret, "%s ret=%d expected=%d\n", name, ret, expect_ret);
     ok(err == expect_errno, "%s errno=%d expected=%d\n", name, err, expect_errno);
     ok(len == expect_len, "%s len=%u expected=%u\n", name, (unsigned)len, (unsigned)expect_len);
     ok(state == 0, "%s state=%d\n", name, state);
-    (void)buf;
-    (void)out;
 }
 
 static void test_wcrtomb(void)
@@ -156,12 +145,13 @@ static void test_wcrtomb(void)
     len = 777;
     state = 0;
     errno = 0;
-    ret = pwcrtomb_s(&len, buf, 0, L'A', &state);
+    ret = pwcrtomb_s(&len, buf, 1, L'A', &state);
     err = errno;
-    ok(ret == 0, "wcrtomb-toosmall ret=%d\n", ret);
-    ok(err == 0, "wcrtomb-toosmall errno=%d\n", err);
-    ok(len == 1, "wcrtomb-toosmall len=%u\n", (unsigned)len);
-    ok(buf[0] == 'A', "wcrtomb-toosmall byte=%02x\n", (unsigned char)buf[0]);
+    ok(ret == 0, "wcrtomb-exact ret=%d\n", ret);
+    ok(err == 0, "wcrtomb-exact errno=%d\n", err);
+    ok(len == 1, "wcrtomb-exact len=%u\n", (unsigned)len);
+    ok(buf[0] == 'A' && (unsigned char)buf[1] == 0x55,
+       "wcrtomb-exact bytes=%02x %02x\n", (unsigned char)buf[0], (unsigned char)buf[1]);
     probe_wcrtomb("wcrtomb-oversize", buf, (size_t)INT_MAX + 1, L'A', 0, 0, 1);
     probe_wcrtomb("wcrtomb-eilseq", buf, sizeof(buf), 0x100, EILSEQ, EILSEQ, (size_t)-1);
 }

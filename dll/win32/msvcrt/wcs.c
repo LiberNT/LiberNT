@@ -2264,10 +2264,14 @@ INT CDECL wcrtomb_s(size_t *len, char *mbchar,
 
     if (!mbchar) {
         mbchar = tmp;
+        size = sizeof(tmp);
         wch = 0;
+    } else if (!MSVCRT_CHECK_PMT_ERR(size != 0, ERANGE)) {
+        if (len) *len = (size_t)-1;
+        return ERANGE;
     }
 
-    ret = wctomb_s(&ilen, mbchar, MB_LEN_MAX, wch);
+    ret = wctomb_s(&ilen, mbchar, min(size, (size_t)MB_LEN_MAX), wch);
     if (len) *len = ilen;
     return ret;
 }
