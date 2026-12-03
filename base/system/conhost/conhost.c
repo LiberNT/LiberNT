@@ -447,6 +447,7 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 
 static void new_line( struct screen_buffer *screen_buffer, RECT *update_rect )
 {
+    char_info_t fill = { ' ', screen_buffer->attr };
     unsigned int i;
 
     assert( screen_buffer->cursor_y >= screen_buffer->height );
@@ -460,7 +461,7 @@ static void new_line( struct screen_buffer *screen_buffer, RECT *update_rect )
     memmove( screen_buffer->data, screen_buffer->data + screen_buffer->width,
              screen_buffer->width * (screen_buffer->height - 1) * sizeof(*screen_buffer->data) );
     for (i = 0; i < screen_buffer->width; i++)
-        screen_buffer->data[screen_buffer->width * (screen_buffer->height - 1) + i] = empty_char_info;
+        screen_buffer->data[screen_buffer->width * (screen_buffer->height - 1) + i] = fill;
 #ifdef __REACTOS__
     move_cell_colors( screen_buffer, 0, screen_buffer->width, screen_buffer->width * (screen_buffer->height - 1) );
     reset_cell_colors( screen_buffer, screen_buffer->width * (screen_buffer->height - 1), screen_buffer->width );
