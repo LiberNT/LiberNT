@@ -422,7 +422,6 @@ _FUNCTION_ {
                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
 #endif
                     int negative = 0;
-                    int width_limited = width > 0;
                     struct fpnum fp;
                     double cur;
 
@@ -436,9 +435,9 @@ _FUNCTION_ {
                     ctx.file = file;
 #endif
 #ifdef STRING_LEN
-                    if(ctx.length < 0 || ctx.length > length-consumed+1)
-                        ctx.length = length-consumed+1;
-                    width_limited = width > 0 && width <= length-consumed+1;
+                    size_t remaining = length - (consumed - 1);
+                    if (remaining <= INT_MAX && (ctx.length < 0 || (size_t)ctx.length > remaining))
+                        ctx.length = (int)remaining;
 #endif
 
                     fp = fpnum_parse(_STRTOD_NAME_(strtod_scanf_get),
@@ -450,13 +449,19 @@ _FUNCTION_ {
                     }
                     if(ctx.err || !ctx.read)
                         break;
+#ifdef STRING_LEN
+                    consumed += ctx.read - 1;
+                    file += ctx.read - 1;
+                    nch = _GETC_(file);
+#else
                     consumed += ctx.fetched;
 #ifdef STRING
                     file = ctx.file;
 #endif
                     nch = ctx.cur;
-                    if(width_limited && !ctx.length && nch == _EOF_)
+                    if (width > 0 && !ctx.length && nch == _EOF_)
                         nch = _GETC_(file);
+#endif
 
                     st = 1;
                     if (!suppress) {
@@ -720,7 +725,7 @@ _FUNCTION_ {
                         if (width>0) width--;
                     }
                     /* terminate */
-                    if (!suppress) *sptr = 0;
+                    if (st && !suppress) *sptr = 0;
 		    HeapFree(GetProcessHeap(), 0, Mask);
                 }
                 break;
