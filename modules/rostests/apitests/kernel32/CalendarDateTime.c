@@ -978,6 +978,13 @@ START_TEST(GregorianUtcConversion)
         {{2000, 2, 2, 29, 23, 59, 59, 999}, {0x163618f0, 0x01bf8311}},
         {{2000, 3, 3, 1, 0, 0, 0, 0}, {0x16364000, 0x01bf8311}},
     };
+    static const SYSTEMTIME InvalidClock[] =
+    {
+        {2000, 2, 0, 29, 24, 0, 0, 0},
+        {2000, 2, 0, 29, 0, 60, 0, 0},
+        {2000, 2, 0, 29, 0, 0, 60, 0},
+        {2000, 2, 0, 29, 0, 0, 0, 1000},
+    };
     const FILETIME SignBit = {0, 0x80000000};
     SYSTEMTIME Invalid = {1900, 2, 0, 29, 0, 0, 0, 0};
     SYSTEMTIME Input, Output;
@@ -1019,6 +1026,11 @@ START_TEST(GregorianUtcConversion)
     ok(!SystemTimeToFileTime(&Invalid, &File), "1900-02-29 was accepted\n");
     Invalid.wYear = 2023;
     ok(!SystemTimeToFileTime(&Invalid, &File), "2023-02-29 was accepted\n");
+    for (i = 0; i < ARRAY_SIZE(InvalidClock); ++i)
+    {
+        Ret = SystemTimeToFileTime(&InvalidClock[i], &File);
+        ok(!Ret, "case %u: an out-of-range clock field was accepted\n", i);
+    }
     ok(!FileTimeToSystemTime(&SignBit, &Output), "FILETIME 0x8000000000000000 was accepted\n");
 }
 
