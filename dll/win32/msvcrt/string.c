@@ -76,10 +76,6 @@ int CDECL _strlwr_s_l(char *str, size_t len, _locale_t locale)
 
     if (!str)
     {
-#ifdef __REACTOS__
-        if (str)
-            *str = '\0';
-#endif
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -165,10 +161,6 @@ int CDECL _strupr_s_l(char *str, size_t len, _locale_t locale)
 
     if (!str)
     {
-#ifdef __REACTOS__
-        if (str)
-            *str = '\0';
-#endif
         *_errno() = EINVAL;
         return EINVAL;
     }
@@ -2411,16 +2403,10 @@ int CDECL _ui64toa_s(unsigned __int64 value, char *str,
 
     if(buffer-pos+65 > size) {
 #ifdef __REACTOS__
-        str[0] = '\0';
-        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
-        return ERANGE;
-#else
-#ifdef __REACTOS__
         size_t i;
-        char *p = str;
 
-        for (pos = buffer + 63, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size; i++)
+            str[i] = buffer[63 - i];
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
@@ -2466,16 +2452,10 @@ int CDECL _ui64tow_s( unsigned __int64 value, wchar_t *str,
 
     if(buffer-pos+65 > size) {
 #ifdef __REACTOS__
-        str[0] = '\0';
-        MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
-        return ERANGE;
-#else
-#ifdef __REACTOS__
         size_t i;
-        wchar_t *p = str;
 
-        for (pos = buffer + 63, i = 0; i < size; i++)
-            *p++ = *pos--;
+        for (i = 1; i < size; i++)
+            str[i] = buffer[63 - i];
 
         str[0] = '\0';
         MSVCRT_INVALID_PMT("str[size] is too small", ERANGE);
