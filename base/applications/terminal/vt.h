@@ -77,6 +77,14 @@ enum class CursorShape
     Bar
 };
 
+enum class SgrMouseEvent
+{
+    LeftPress,
+    LeftRelease,
+    WheelUp,
+    WheelDown,
+};
+
 class Screen
 {
 public:
@@ -109,6 +117,7 @@ public:
     bool AlternateScreen() const { return m_Alternate; }
     int MouseMode() const { return m_MouseMode; }
     bool SgrMouse() const { return m_SgrMouse; }
+    std::string SgrMouseReport(SgrMouseEvent event, int column, int row) const;
 
     const std::basic_string<char32_t> &Title() const { return m_Title; }
     bool TakeTitleChanged();

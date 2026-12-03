@@ -2451,6 +2451,16 @@ static DWORD WINAPI tty_input( void *param )
         for (i = 0; i < count; i++)
         {
             WCHAR ch = buf[i];
+#ifdef __REACTOS__
+            if (ch == '\r' && (console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT))
+            {
+                INPUT_RECORD records[2];
+                set_key_input_record( &records[0], ch, 0, TRUE, 0 );
+                set_key_input_record( &records[1], ch, VK_RETURN, FALSE, 0 );
+                write_console_input( console, records, ARRAY_SIZE(records), FALSE );
+                continue;
+            }
+#endif
             switch (ch)
             {
             case 3: /* end of text */
@@ -3678,6 +3688,44 @@ static NTSTATUS set_console_title( struct console *console, const WCHAR *in_titl
 }
 
 #ifdef __REACTOS__
+void tty_forward_vt_input_mode( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable )
+{
+    struct console *console = screen_buffer->console;
+    char sequence[16];
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix ||
+        !(console->mode & ENABLE_VIRTUAL_TERMINAL_INPUT)) return;
+    snprintf( sequence, sizeof(sequence), "\x1b[?%u%c", mode, enable ? 'h' : 'l' );
+    tty_write( console, sequence, strlen(sequence) );
+}
+
+void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard )
+{
+    struct console *console = screen_buffer->console;
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    if (hard)
+    {
+        tty_write( console, "\x1b" "c", 2 );
+        console->tty_cursor_x = console->tty_cursor_y = 0;
+    }
+    else tty_write( console, "\x1b[!p", 4 );
+    console->tty_attr = empty_char_info.attr;
+    console->tty_cursor_visible = TRUE;
+}
+
+void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int mode, BOOL enable )
+{
+    struct console *console = screen_buffer->console;
+    char sequence[24];
+
+    if (!is_active( screen_buffer ) || !console->tty_output || console->is_unix) return;
+    snprintf( sequence, sizeof(sequence), "\x1b[?%u%c\x1b[H\x1b[m", mode, enable ? 'h' : 'l' );
+    tty_write( console, sequence, strlen(sequence) );
+    console->tty_cursor_x = console->tty_cursor_y = 0;
+    console->tty_attr = empty_char_info.attr;
+}
+
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size )
 {
     set_console_title( console, title, size );

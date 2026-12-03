@@ -652,7 +652,11 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
 
     for (i = 0; i < vt->param_count; i++)
     {
-        switch (vt->params[i])
+        unsigned int mode = vt->params[i];
+
+        if (mode == 1 || mode == 1000 || mode == 1006)
+            tty_forward_vt_input_mode( screen_buffer, mode, enable );
+        switch (mode)
         {
         case 1:
             vt->cursor_keys_application = enable;
@@ -664,8 +668,8 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
         case 1000:
         case 1002:
         case 1003:
-            if (enable) vt->mouse_mode = vt->params[i];
-            else if (vt->mouse_mode == vt->params[i]) vt->mouse_mode = 0;
+            if (enable) vt->mouse_mode = mode;
+            else if (vt->mouse_mode == mode) vt->mouse_mode = 0;
             vt->mouse_x = vt->mouse_y = -1;
             break;
         case 1004:
@@ -678,12 +682,13 @@ static void vt_private_mode( struct screen_buffer *screen_buffer, struct vt_stat
             vt->bracketed_paste = enable;
             break;
         case 47:
-            vt_alternate_buffer( screen_buffer, vt, enable, rect );
-            break;
         case 1049:
             if (enable == (vt->main_data != NULL)) break;
-            if (enable) vt_save_cursor( screen_buffer, vt );
+            if (enable && mode == 1049) vt_save_cursor( screen_buffer, vt );
             vt_alternate_buffer( screen_buffer, vt, enable, rect );
+            if (enable != (vt->main_data != NULL)) break;
+            tty_forward_vt_alternate( screen_buffer, mode, enable );
+            if (mode == 47) break;
             if (enable)
             {
                 screen_buffer->cursor_x = min( vt->main_cursor_x - min( vt->main_cursor_x, (unsigned int)vt->main_win.left ),
@@ -731,7 +736,11 @@ static void vt_csi( struct screen_buffer *screen_buffer, struct vt_state *vt, WC
     if (vt->prefix) return;
     if (vt->intermediate)
     {
-        if (vt->intermediate == '!' && final == 'p') vt_soft_reset( screen_buffer, vt );
+        if (vt->intermediate == '!' && final == 'p')
+        {
+            tty_forward_vt_reset( screen_buffer, FALSE );
+            vt_soft_reset( screen_buffer, vt );
+        }
         else if (vt->intermediate == ' ' && final == 'q')
             screen_buffer->vt_cursor_size = !vt_param( vt, 0, 0 ) ? 0 : vt_param( vt, 0, 0 ) <= 2 ? 100 : 25;
         return;
@@ -888,7 +897,18 @@ static void vt_escape( struct screen_buffer *screen_buffer, struct vt_state *vt,
         vt_reverse_index( screen_buffer, vt, rect );
         break;
     case 'c':
+        if (vt->main_data)
+        {
+            vt_alternate_buffer( screen_buffer, vt, FALSE, rect );
+            tty_forward_vt_alternate( screen_buffer, 1049, FALSE );
+            top = screen_buffer->win.top;
+            bottom = min( (unsigned int)screen_buffer->win.bottom, screen_buffer->height - 1 );
+        }
+        tty_forward_vt_reset( screen_buffer, TRUE );
         vt_soft_reset( screen_buffer, vt );
+        vt->mouse_mode = 0;
+        vt->mouse_sgr = FALSE;
+        vt->mouse_x = vt->mouse_y = -1;
         for (y = top; y <= bottom; y++) vt_fill( screen_buffer, y, 0, screen_buffer->width - 1, rect );
         vt_set_cursor( screen_buffer, 0, 0 );
         break;

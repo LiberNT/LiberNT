@@ -204,6 +204,12 @@ TermView::GridFor(const Profile &profile, int width, int height, int *cols, int 
 void
 TermView::SetTab(Tab *tab)
 {
+    if (m_Tab != tab)
+    {
+        EndSgrMouse(NULL);
+        m_SgrWheelDelta = 0;
+        m_AlternateWheelDelta = 0;
+    }
     m_Tab = tab;
     m_Selecting = false;
     ApplyFont(m_Dpi);
@@ -254,6 +260,15 @@ TermView::OnOutput(size_t scrolled)
 {
     if (!m_Tab || !m_Tab->Term)
         return;
+    const Vt::Screen &screen = m_Tab->Term->Screen();
+    const bool sgrTracking = screen.MouseMode() == 1000 && screen.SgrMouse();
+    if (!sgrTracking)
+    {
+        m_SgrWheelDelta = 0;
+        EndSgrMouse(NULL);
+    }
+    if (sgrTracking || !screen.AlternateScreen())
+        m_AlternateWheelDelta = 0;
     if (m_Tab->ScrollOffset > 0)
     {
         m_Tab->ScrollOffset += scrolled;
@@ -653,6 +668,44 @@ TermView::Paint(HDC hdc, const RECT &update)
            update.top, SRCCOPY);
     SelectObject(memory, oldBitmap);
     DeleteDC(memory);
+}
+
+std::string
+TermView::SgrMouseReport(Vt::SgrMouseEvent event, POINT position) const
+{
+    if (!m_Tab || !m_Tab->Term || m_Tab->Term->Exited())
+        return {};
+
+    const Vt::Screen &screen = m_Tab->Term->Screen();
+    const size_t history = screen.HistorySize();
+    if (FirstVisibleLine() != history)
+        return {};
+
+    TextPosition cell = HitTest(position.x, position.y, true);
+    if (cell.Line < history)
+        return {};
+    return screen.SgrMouseReport(event, cell.Col, (int)(cell.Line - history));
+}
+
+void
+TermView::EndSgrMouse(const POINT *position)
+{
+    if (m_SgrMouseRelease.empty())
+        return;
+
+    std::string savedRelease;
+    savedRelease.swap(m_SgrMouseRelease);
+    if (m_Tab && m_Tab->Term && !m_Tab->Term->Exited())
+    {
+        const Vt::Screen &screen = m_Tab->Term->Screen();
+        if (screen.MouseMode() == 1000 && screen.SgrMouse())
+        {
+            std::string release = position ? SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, *position) : std::string();
+            m_Tab->Term->Write(release.empty() ? savedRelease : release);
+        }
+    }
+    if (GetCapture() == m_hwnd)
+        ReleaseCapture();
 }
 
 TextPosition
@@ -1165,6 +1218,17 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             SetFocus(m_hwnd);
             if (!m_Tab || !m_Tab->Term)
                 return 0;
+            if (!(wParam & (MK_SHIFT | MK_CONTROL)) && !KeyDown(VK_MENU))
+            {
+                std::string press = SgrMouseReport(Vt::SgrMouseEvent::LeftPress, pt);
+                if (!press.empty())
+                {
+                    m_SgrMouseRelease = SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, pt);
+                    m_Tab->Term->Write(press);
+                    SetCapture(m_hwnd);
+                    return 0;
+                }
+            }
             if (msg == WM_LBUTTONDBLCLK)
                 m_ClickCount = 2;
             else if (m_ClickCount == 2 && now - m_LastClick <= GetDoubleClickTime() &&
@@ -1227,7 +1291,18 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             }
             return 0;
 
+        case WM_CAPTURECHANGED:
+        case WM_CANCELMODE:
+            EndSgrMouse(NULL);
+            break;
+
         case WM_LBUTTONUP:
+            if (!m_SgrMouseRelease.empty())
+            {
+                POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                EndSgrMouse(&pt);
+                return 0;
+            }
             if (m_Selecting)
             {
                 m_Selecting = false;
@@ -1275,18 +1350,41 @@ TermView::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 
             if (GET_KEYSTATE_WPARAM(wParam) & MK_CONTROL)
             {
+                m_SgrWheelDelta = 0;
+                m_AlternateWheelDelta = 0;
                 m_Owner->PerformAction(delta > 0 ? Action::ZoomIn : Action::ZoomOut, 0);
                 return 0;
             }
+            if (!(GET_KEYSTATE_WPARAM(wParam) & MK_SHIFT) && !KeyDown(VK_MENU))
+            {
+                int trackedDelta = m_SgrWheelDelta + delta;
+                POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                ScreenToClient(m_hwnd, &pt);
+                Vt::SgrMouseEvent event = trackedDelta > 0 ? Vt::SgrMouseEvent::WheelUp : Vt::SgrMouseEvent::WheelDown;
+                std::string report = SgrMouseReport(event, pt);
+                if (!report.empty())
+                {
+                    m_SgrWheelDelta = trackedDelta % WHEEL_DELTA;
+                    m_AlternateWheelDelta = 0;
+                    int notches = abs(trackedDelta) / WHEEL_DELTA;
+                    for (int index = 0; index < notches; ++index)
+                        m_Tab->Term->Write(report);
+                    return 0;
+                }
+            }
+            m_SgrWheelDelta = 0;
             if (m_Tab && m_Tab->Term && m_Tab->Term->Screen().AlternateScreen())
             {
-                int notches = abs(delta) / WHEEL_DELTA;
-                const char *arrow = delta > 0 ? (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOA" : "\x1b[A")
-                                              : (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOB" : "\x1b[B");
-                for (int i = 0; i < notches * 3; i++)
+                int trackedDelta = m_AlternateWheelDelta + delta;
+                m_AlternateWheelDelta = trackedDelta % WHEEL_DELTA;
+                int notches = abs(trackedDelta) / WHEEL_DELTA;
+                const char *arrow = trackedDelta > 0 ? (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOA" : "\x1b[A")
+                                                     : (m_Tab->Term->Screen().ApplicationCursorKeys() ? "\x1bOB" : "\x1b[B");
+                for (int i = 0; i < notches; i++)
                     m_Tab->Term->Write(arrow);
                 return 0;
             }
+            m_AlternateWheelDelta = 0;
             ScrollBy(-(long)(delta * 3 / WHEEL_DELTA));
             return 0;
         }
