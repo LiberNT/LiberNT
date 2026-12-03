@@ -1246,9 +1246,13 @@ VOID LANTransmit(
     /* Update interface stats */
     Interface->Stats.OutBytes += Size;
     if (LinkAddress && !(((PUCHAR)LinkAddress)[0] & 1))
+    {
         Interface->Stats.OutUnicast++;
+    }
     else
+    {
         Interface->Stats.OutNUnicast++;
+    }
 
 	TI_DbgPrint(MID_TRACE, ("NdisSend\n"));
 	NdisSendNetBufferLists(Adapter->NdisHandle,
