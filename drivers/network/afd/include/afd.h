@@ -321,6 +321,14 @@ typedef struct _AFD_FCB {
     PFILE_OBJECT SuperAcceptListener;
 } AFD_FCB, *PAFD_FCB;
 
+BOOLEAN AfdIsTransmitIrp(PIRP Irp);
+VOID AfdWakeTransmit(PIRP Irp, NTSTATUS Status);
+VOID AfdAdvanceSendQueue(PAFD_FCB FCB, UINT SendLength);
+NTSTATUS AfdStartBufferedSend(PAFD_FCB FCB);
+VOID AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status);
+NTSTATUS AfdTransmitPackets(PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STACK_LOCATION IrpSp);
+
+
 /* bind.c */
 
 NTSTATUS WarmSocketForBind( PAFD_FCB FCB, ULONG ShareType );

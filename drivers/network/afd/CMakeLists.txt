@@ -16,6 +16,7 @@ list(APPEND SOURCE
     afd/select.c
     ../tdihelpers/tdi.c
     ../tdihelpers/tdiconn.c
+    afd/transmit.c
     afd/write.c
     include/afd.h)
 

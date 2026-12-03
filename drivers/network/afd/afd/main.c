@@ -1355,6 +1355,9 @@ AfdDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     case IRP_MJ_DEVICE_CONTROL:
     {
         switch( IrpSp->Parameters.DeviceIoControl.IoControlCode ) {
+        case IOCTL_AFD_TRANSMIT_PACKETS:
+            return AfdTransmitPackets(DeviceObject, Irp, IrpSp);
+
         case IOCTL_AFD_BIND:
             return AfdBindSocket( DeviceObject, Irp, IrpSp );
 
