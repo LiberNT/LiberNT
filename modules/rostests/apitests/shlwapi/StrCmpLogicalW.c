@@ -27,6 +27,10 @@ START_TEST(StrCmpLogicalW)
         {L"part2-item100", L"part10-item1", -1},
         {L"file9", L"file10", -1},
         {L"file10a", L"file10b", -1},
+        {L"2-files", L"10-files", -1},
+        {L"100a", L"99a", 1},
+        {L"item12", L"item12a", -1},
+        {L"ITEM12A", L"item12", 1},
     };
 
     for (unsigned int Index = 0; Index < ARRAY_SIZE(Cases); ++Index)
