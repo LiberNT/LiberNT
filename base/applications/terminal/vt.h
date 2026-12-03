@@ -117,6 +117,10 @@ public:
     bool AlternateScreen() const { return m_Alternate; }
     int MouseMode() const { return m_MouseMode; }
     bool SgrMouse() const { return m_SgrMouse; }
+    bool TracksSgrButtons() const
+    {
+        return m_SgrMouse && (m_MouseMode == 1000 || m_MouseMode == 1002 || m_MouseMode == 1003);
+    }
     std::string SgrMouseReport(SgrMouseEvent event, int column, int row) const;
 
     const std::basic_string<char32_t> &Title() const { return m_Title; }

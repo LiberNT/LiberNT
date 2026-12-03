@@ -335,7 +335,7 @@ Screen::TakeBell()
 std::string
 Screen::SgrMouseReport(SgrMouseEvent event, int column, int row) const
 {
-    if (m_MouseMode != 1000 || !m_SgrMouse || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
+    if (!TracksSgrButtons() || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
         return {};
 
     int button = 0;

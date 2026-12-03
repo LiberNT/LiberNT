@@ -261,7 +261,7 @@ TermView::OnOutput(size_t scrolled)
     if (!m_Tab || !m_Tab->Term)
         return;
     const Vt::Screen &screen = m_Tab->Term->Screen();
-    const bool sgrTracking = screen.MouseMode() == 1000 && screen.SgrMouse();
+    const bool sgrTracking = screen.TracksSgrButtons();
     if (!sgrTracking)
     {
         m_SgrWheelDelta = 0;
@@ -698,7 +698,7 @@ TermView::EndSgrMouse(const POINT *position)
     if (m_Tab && m_Tab->Term && !m_Tab->Term->Exited())
     {
         const Vt::Screen &screen = m_Tab->Term->Screen();
-        if (screen.MouseMode() == 1000 && screen.SgrMouse())
+        if (screen.TracksSgrButtons())
         {
             std::string release = position ? SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, *position) : std::string();
             m_Tab->Term->Write(release.empty() ? savedRelease : release);

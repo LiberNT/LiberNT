@@ -169,6 +169,16 @@ static void CheckSgrMouseReports()
     ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 240, 24).empty(), "Reported outside the terminal grid\n");
     screen.Write(Disable, sizeof(Disable) - 1);
     ok(screen.SgrMouseReport(Vt::SgrMouseEvent::WheelDown, 65, 19).empty(), "Reported mouse input after tracking reset\n");
+    for (const char *track : { "\x1b[?1002h", "\x1b[?1003h" })
+    {
+        screen.Write(track, strlen(track));
+        ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftPress, 0, 0) == "\x1b[<0;1;1M",
+           "Lost left press with tracking mode %s\n", track + 3);
+        ok(screen.SgrMouseReport(Vt::SgrMouseEvent::LeftRelease, 0, 0) == "\x1b[<0;1;1m",
+           "Lost left release with tracking mode %s\n", track + 3);
+        ok(screen.SgrMouseReport(Vt::SgrMouseEvent::WheelDown, 0, 0) == "\x1b[<65;1;1M",
+           "Lost wheel with tracking mode %s\n", track + 3);
+    }
 }
 
 START_TEST(VtScreen)
