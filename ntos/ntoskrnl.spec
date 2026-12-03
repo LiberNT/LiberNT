@@ -2646,7 +2646,7 @@
 @ stdcall -arch=win64 KseSetDeviceFlags(ptr ptr int64)
 @ stdcall -arch=win64 KseUnregisterShim(ptr ptr ptr)
 @ stub -arch=win64 LdrFindResourceEx_U
-@ stub -arch=win64 LdrResSearchResource
+@ stdcall -arch=win64 LdrResSearchResource(ptr ptr long long ptr ptr ptr ptr)
 @ stdcall -arch=win64 MmAddVerifierSpecialThunks(ptr ptr long)
 @ stdcall -arch=win64 MmAllocateContiguousMemoryEx(ptr int64 int64 int64 long long ptr long long ptr)
 @ stdcall -arch=win64 MmAllocateContiguousMemorySpecifyCacheNode(long long long long long long long long long)
@@ -2940,7 +2940,7 @@
 @ stdcall -arch=win64 RtlAddProcessTrustLabelAce(ptr long long ptr long long)
 @ stub -arch=win64 RtlAddResourceAttributeAce
 @ stdcall -arch=win64 RtlAreBitsClearEx(ptr int64 int64) RtlAreBitsClear64
-@ stub -arch=win64 RtlAreBitsSetEx
+@ stdcall -arch=win64 RtlAreBitsSetEx(ptr int64 int64) RtlAreBitsSet64
 @ stdcall RtlArmFeatureUsageProviderFlushNotification(ptr)
 @ stdcall RtlAvlInsertNodeEx(ptr ptr long ptr)
 @ stdcall RtlAvlRemoveNode(ptr ptr)
@@ -2948,7 +2948,7 @@
 @ stdcall RtlCapabilityCheckForSingleSessionSku(ptr ptr ptr)
 @ stdcall RtlCheckPortableOperatingSystem(ptr)
 @ stub -arch=win64 RtlCheckSystemBootStatusIntegrity
-@ stub -arch=win64 RtlCheckTokenCapability
+@ stdcall -arch=win64 RtlCheckTokenCapability(ptr ptr ptr)
 @ stdcall RtlCheckTokenMembership(ptr ptr ptr)
 @ stub -arch=win64 RtlCheckTokenMembershipEx
 @ stdcall -arch=win64 RtlClearAllBitsEx(ptr) RtlClearAllBits64
@@ -2975,7 +2975,7 @@
 @ stdcall -arch=win64 RtlDecompressBufferEx2(long ptr long ptr long long ptr ptr)
 @ stdcall -arch=win64 RtlDecompressFragmentEx(long ptr long ptr long long long ptr ptr)
 @ stdcall -arch=win64 RtlDeleteElementGenericTableAvlEx(ptr ptr)
-@ stub -arch=win64 RtlDeriveCapabilitySidsFromName
+@ stdcall -arch=win64 RtlDeriveCapabilitySidsFromName(ptr ptr ptr)
 @ stdcall -arch=win64 RtlDrainNonVolatileFlush(ptr)
 @ stdcall -arch=win64 RtlEndStrongEnumerationHashTable(ptr ptr)
 @ stub -arch=win64 RtlEqualWnfChangeStamps
@@ -3023,7 +3023,7 @@
 @ stdcall RtlGetProductInfo(long long long long ptr)
 @ stub -arch=win64 RtlGetSessionProperties
 @ stdcall RtlGetSuiteMask()
-@ stub -arch=win64 RtlGetSystemBootStatus
+@ stdcall -arch=win64 RtlGetSystemBootStatus(long ptr long ptr)
 @ stub -arch=win64 RtlGetSystemBootStatusEx
 @ stdcall RtlGetSystemGlobalData(long ptr long)
 @ stdcall RtlGetThreadLangIdByIndex(long long ptr ptr)
@@ -3047,13 +3047,13 @@
 @ stdcall -arch=win64 RtlInterlockedSetClearRun(ptr long long)
 @ stdcall RtlIntersectBitMaps(ptr ptr)
 @ stdcall -arch=win64 RtlIntersectBitMapsEx(ptr ptr) RtlIntersectBitMaps64
-@ stub -arch=win64 RtlInvertRangeListEx
+@ stdcall -arch=win64 RtlInvertRangeListEx(ptr ptr long ptr ptr)
 @ stdcall RtlIoDecodeMemIoResource(ptr ptr ptr ptr)
 @ stdcall RtlIoEncodeMemIoResource(ptr long int64 int64 int64 int64)
 @ stdcall RtlIsApiSetImplemented(str)
 @ stdcall -arch=win64 RtlIsCloudFilesPlaceholder(long long)
 @ stub -arch=win64 RtlIsElevatedRid
-@ stub -arch=win64 RtlIsFunctionalityAvailable
+@ stdcall -arch=win64 RtlIsFunctionalityAvailable(long)
 @ stdcall RtlIsMultiSessionSku()
 @ stdcall -arch=win64 RtlIsMultiUsersInSessionSku()
 @ stdcall -arch=win64 RtlIsNonEmptyDirectoryReparsePointAllowed(long)
@@ -3128,7 +3128,7 @@
 @ stub -arch=win64 RtlSetDynamicTimeZoneInformation
 @ stdcall RtlSetPortableOperatingSystem(long)
 @ stdcall -arch=win64 RtlSetProcessPlaceholderCompatibilityMode(long)
-@ stub -arch=win64 RtlSetSystemBootStatus
+@ stdcall -arch=win64 RtlSetSystemBootStatus(long ptr long ptr)
 @ stub -arch=win64 RtlSetSystemBootStatusEx
 @ stdcall -arch=win64 RtlSetSystemGlobalData(long ptr long)
 @ stdcall -arch=win64 RtlSetThreadPlaceholderCompatibilityMode(long)

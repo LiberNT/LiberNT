@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <ci.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -701,6 +702,216 @@ RtlIsSandboxedToken(
     Sandboxed = RtlpIsTokenSandboxed(SeQuerySubjectContextToken(&Captured));
     SeReleaseSubjectContext(&Captured);
     return Sandboxed;
+}
+
+#define RTLP_RES_SEARCH_REFUSED_FLAGS 0xFFF00C00
+#define RTLP_RES_SEARCH_SHORT_PATH    0x00000002
+
+NTSTATUS
+NTAPI
+LdrResSearchResource(
+    _In_ PVOID File,
+    _In_reads_(ResourceIdPathLength) PULONG_PTR ResourceIdPath,
+    _In_ ULONG ResourceIdPathLength,
+    _In_ ULONG Flags,
+    _Out_ PVOID *Resource,
+    _Out_ PULONG_PTR Size,
+    _Out_writes_bytes_opt_(*FoundLanguageLength) PVOID FoundLanguage,
+    _Inout_opt_ PULONG FoundLanguageLength)
+{
+    PIMAGE_RESOURCE_DATA_ENTRY DataEntry;
+    LDR_RESOURCE_INFO Info;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (File == NULL || ResourceIdPath == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (FoundLanguage != NULL && FoundLanguageLength == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (Flags & RTLP_RES_SEARCH_REFUSED_FLAGS)
+        return STATUS_INVALID_PARAMETER_4;
+    if ((ResourceIdPathLength < 3 && !(Flags & RTLP_RES_SEARCH_SHORT_PATH)) || ResourceIdPathLength > 4)
+        return STATUS_INVALID_PARAMETER_3;
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    if (ResourceIdPathLength > 0) Info.Type = ResourceIdPath[0];
+    if (ResourceIdPathLength > 1) Info.Name = ResourceIdPath[1];
+    if (ResourceIdPathLength > 2) Info.Language = ResourceIdPath[2];
+
+    /* TODO: the language fallback and satellite file flags are not honoured, and the language found is not named */
+    Status = LdrFindResource_U(File, &Info, RESOURCE_DATA_LEVEL, &DataEntry);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = LdrAccessResource(File, DataEntry, Resource, &Length);
+    if (NT_SUCCESS(Status))
+        *Size = Length;
+
+    return Status;
+}
+
+NTSTATUS
+NTAPI
+RtlDeriveCapabilitySidsFromName(
+    _In_ PUNICODE_STRING CapabilityName,
+    _Out_ PSID CapabilityGroupSid,
+    _Out_ PSID CapabilitySid)
+{
+    static const SID_IDENTIFIER_AUTHORITY AppAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
+    static const SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    /* The capabilities that have a SID of their own in winnt.h, in the order of their RIDs */
+    static const PCWSTR WellKnown[] =
+    {
+        L"INTERNETCLIENT", L"INTERNETCLIENTSERVER", L"PRIVATENETWORKCLIENTSERVER", L"PICTURESLIBRARY",
+        L"VIDEOSLIBRARY", L"MUSICLIBRARY", L"DOCUMENTSLIBRARY", L"ENTERPRISEAUTHENTICATION",
+        L"SHAREDUSERCERTIFICATES", L"REMOVABLESTORAGE", L"APPOINTMENTS", L"CONTACTS",
+    };
+    UNICODE_STRING UppercaseName, Known;
+    ULONG WellKnownRid = 0;
+    NTSTATUS Status;
+    ULONG Hash[8];
+    PISID Sid;
+    ULONG i;
+
+    PAGED_CODE();
+
+    Status = RtlUpcaseUnicodeString(&UppercaseName, CapabilityName, TRUE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    for (i = 0; i < RTL_NUMBER_OF(WellKnown); i++)
+    {
+        RtlInitUnicodeString(&Known, WellKnown[i]);
+        if (RtlEqualUnicodeString(&UppercaseName, &Known, FALSE))
+        {
+            WellKnownRid = SECURITY_CAPABILITY_INTERNET_CLIENT + i;
+            break;
+        }
+    }
+
+    if (!CiSha256((const unsigned char *)UppercaseName.Buffer, UppercaseName.Length, (unsigned char *)Hash))
+        Status = STATUS_INTERNAL_ERROR;
+    RtlFreeUnicodeString(&UppercaseName);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Sid = CapabilitySid;
+    Sid->Revision = SID_REVISION;
+    Sid->IdentifierAuthority = AppAuthority;
+    *RtlSubAuthoritySid(Sid, 0) = SECURITY_CAPABILITY_BASE_RID;
+    if (WellKnownRid != 0)
+    {
+        Sid->SubAuthorityCount = 2;
+        *RtlSubAuthoritySid(Sid, 1) = WellKnownRid;
+    }
+    else
+    {
+        Sid->SubAuthorityCount = 2 + RTL_NUMBER_OF(Hash);
+        *RtlSubAuthoritySid(Sid, 1) = SECURITY_CAPABILITY_APP_RID;
+        RtlCopyMemory(Sid->SubAuthority + 2, Hash, sizeof(Hash));
+    }
+
+    Sid = CapabilityGroupSid;
+    Sid->Revision = SID_REVISION;
+    Sid->IdentifierAuthority = NtAuthority;
+    Sid->SubAuthorityCount = 1 + RTL_NUMBER_OF(Hash);
+    *RtlSubAuthoritySid(Sid, 0) = SECURITY_BUILTIN_DOMAIN_RID;
+    RtlCopyMemory(Sid->SubAuthority + 1, Hash, sizeof(Hash));
+
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+RtlCheckTokenCapability(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID CapabilitySidToCheck,
+    _Out_ PBOOLEAN HasCapability)
+{
+    static GENERIC_MAPPING Mapping = {STANDARD_RIGHTS_READ | 1, STANDARD_RIGHTS_WRITE, STANDARD_RIGHTS_EXECUTE, STANDARD_RIGHTS_ALL | 1};
+    const ACCESS_MASK Wanted = DELETE | 1;
+    SECURITY_SUBJECT_CONTEXT Context;
+    SECURITY_DESCRIPTOR Descriptor;
+    UCHAR AclBuffer[0xA0];
+    PACL Dacl = (PACL)AclBuffer;
+    PTOKEN Token = NULL;
+    PSID User;
+    ACCESS_MASK Granted = 0;
+    NTSTATUS AccessStatus = STATUS_ACCESS_DENIED;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *HasCapability = FALSE;
+
+    if (!RtlValidSid(CapabilitySidToCheck))
+        return STATUS_INVALID_PARAMETER;
+
+    SeCaptureSubjectContext(&Context);
+
+    if (TokenHandle != NULL)
+    {
+        Status = ObReferenceObjectByHandle(TokenHandle,
+                                           TOKEN_QUERY,
+                                           SeTokenObjectType,
+                                           ExGetPreviousMode(),
+                                           (PVOID *)&Token,
+                                           NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            SeReleaseSubjectContext(&Context);
+            return Status;
+        }
+
+        User = Token->UserAndGroups[0].Sid;
+    }
+    else
+    {
+        User = ((PTOKEN)SeQuerySubjectContextToken(&Context))->UserAndGroups[0].Sid;
+    }
+
+    Status = RtlCreateSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    if (NT_SUCCESS(Status)) Status = RtlSetOwnerSecurityDescriptor(&Descriptor, User, FALSE);
+    if (NT_SUCCESS(Status)) Status = RtlSetGroupSecurityDescriptor(&Descriptor, User, FALSE);
+    if (NT_SUCCESS(Status)) Status = RtlCreateAcl(Dacl, sizeof(AclBuffer), ACL_REVISION);
+    if (NT_SUCCESS(Status)) Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, Wanted, User);
+    if (NT_SUCCESS(Status)) Status = RtlAddAccessAllowedAce(Dacl, ACL_REVISION, Wanted, CapabilitySidToCheck);
+    if (NT_SUCCESS(Status)) Status = RtlSetDaclSecurityDescriptor(&Descriptor, TRUE, Dacl, FALSE);
+
+    if (NT_SUCCESS(Status))
+    {
+        if (Token != NULL)
+        {
+            SECURITY_SUBJECT_CONTEXT Asked = Context;
+
+            Asked.ClientToken = Token;
+            Asked.ImpersonationLevel = SecurityImpersonation;
+            if (SeAccessCheck(&Descriptor, &Asked, FALSE, Wanted, 0, NULL, &Mapping, ExGetPreviousMode(), &Granted, &AccessStatus))
+                *HasCapability = (BOOLEAN)(Granted == Wanted);
+        }
+        else if (SeAccessCheck(&Descriptor, &Context, FALSE, Wanted, 0, NULL, &Mapping, ExGetPreviousMode(), &Granted, &AccessStatus))
+        {
+            *HasCapability = (BOOLEAN)(Granted == Wanted);
+        }
+    }
+
+    if (Token != NULL) ObDereferenceObject(Token);
+    SeReleaseSubjectContext(&Context);
+    return Status;
+}
+
+BOOLEAN
+NTAPI
+RtlIsFunctionalityAvailable(
+    _In_ ULONG Functionality)
+{
+    if (Functionality >= 0x80)
+        return FALSE;
+
+    /* TODO: no component declares a functionality available, so none is */
+    return FALSE;
 }
 
 NTSTATUS

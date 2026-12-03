@@ -240,6 +240,18 @@ CiHash(mbedtls_md_type_t Type, const unsigned char *Data, size_t Size, unsigned 
     return Info && !mbedtls_md(Info, Data, Size, Digest);
 }
 
+int
+CiSha256(const unsigned char *Data, size_t Size, unsigned char Digest[32])
+{
+    unsigned char Full[64];
+
+    if (!CiHash(MBEDTLS_MD_SHA256, Data, Size, Full))
+        return 0;
+
+    memcpy(Digest, Full, 32);
+    return 1;
+}
+
 static int
 CiCheckAttributes(CI_SIGNED_DATA *Signed, unsigned char Digest[64])
 {
