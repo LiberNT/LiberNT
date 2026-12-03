@@ -20,4 +20,7 @@ BEGIN
     IDS_HEADER_CONNECT " セッション名               状態    デバイス    種類           接続\n"
     IDS_HEADER_FLOW_CONNECT " セッション名               デバイス    フロー制御               接続\n"
     IDS_HEADER_VM "   #  セッション名      ユーザー名       セッションID 状態     ホスト名 \n"
+    IDS_COUNTER_CREATED "作成したセッションの合計: %lu\n"
+    IDS_COUNTER_DISCONNECTED "切断したセッションの合計: %lu\n"
+    IDS_COUNTER_RECONNECTED "再接続したセッションの合計: %lu\n"
 END

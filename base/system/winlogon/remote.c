@@ -60,15 +60,28 @@ NotifyTimeChange(VOID)
 
 static
 VOID
+CallSessionState(
+    _Inout_ PSESSION_STATE_MESSAGE Message);
+
+static
+VOID
 NotifyServices(
     _In_ DWORD Event,
     _In_ DWORD SessionId)
 {
     WTSSESSION_NOTIFICATION Notification = { sizeof(Notification), SessionId };
     LPENUM_SERVICE_STATUS_PROCESSW Services = NULL;
+    SESSION_STATE_MESSAGE Message;
     SERVICE_STATUS_HANDLE hStatus;
     SC_HANDLE hManager;
     DWORD Size = 0, Count = 0, Resume = 0, i;
+
+    if (Event == WTS_CONSOLE_DISCONNECT || Event == WTS_REMOTE_DISCONNECT)
+    {
+        RtlZeroMemory(&Message, sizeof(Message));
+        Message.Code = SESSION_STATE_DISCONNECTED;
+        CallSessionState(&Message);
+    }
 
     hManager = OpenSCManagerW(NULL, SERVICES_ACTIVE_DATABASEW, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
     if (!hManager)
