@@ -369,6 +369,51 @@ void test_C_PathCch(void)
         ok_wstr(pszPathOut, L"C:\\work\\docs\\file");
         LocalFree(pszPathOut);
     }
+
+    {
+        const struct
+        {
+            DWORD length;
+            DWORD flags;
+            HRESULT result;
+            const WCHAR *expected;
+        } cases[] =
+        {
+            { MAX_PATH - 1, PATHCCH_CANONICALIZE_SLASHES, S_OK, L"C:\\x" },
+            { MAX_PATH, PATHCCH_CANONICALIZE_SLASHES, S_OK, L"C:\\x" },
+            { MAX_PATH + 1, PATHCCH_CANONICALIZE_SLASHES, S_OK, L"C:\\x" },
+            { MAX_PATH, PATHCCH_CANONICALIZE_SLASHES | PATHCCH_ALLOW_LONG_PATHS, S_OK, L"C:\\x" },
+            { MAX_PATH, PATHCCH_CANONICALIZE_SLASHES | PATHCCH_ENSURE_IS_EXTENDED_LENGTH_PATH, S_OK, L"\\\\?\\C:\\x" },
+            { PATHCCH_MAX_CCH - 1, PATHCCH_CANONICALIZE_SLASHES | PATHCCH_ALLOW_LONG_PATHS, S_OK, L"C:\\x" },
+            { PATHCCH_MAX_CCH, PATHCCH_CANONICALIZE_SLASHES | PATHCCH_ALLOW_LONG_PATHS,
+              HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE), NULL },
+        };
+        static WCHAR path[PATHCCH_MAX_CCH + 1];
+        DWORD i;
+
+        path[0] = L'C';
+        path[1] = L':';
+        for (i = 0; i < _countof(cases); ++i)
+        {
+            DWORD length = cases[i].length;
+            DWORD j;
+
+            for (j = 2; j < length - 1; ++j)
+                path[j] = j % 2 ? L'/' : L'\\';
+            path[length - 1] = L'x';
+            path[length] = 0;
+            pszPathOut = NULL;
+            hr = PathAllocCanonicalize(path, cases[i].flags, &pszPathOut);
+            ok(hr == cases[i].result, "length %lu flags %#lx returned %08lx, expected %08lx\n",
+               length, cases[i].flags, hr, cases[i].result);
+            if (cases[i].expected)
+                ok(pszPathOut && !lstrcmpW(pszPathOut, cases[i].expected), "length %lu flags %#lx did not collapse\n",
+                   length, cases[i].flags);
+            else
+                ok(!pszPathOut, "length %lu flags %#lx produced an output on failure\n", length, cases[i].flags);
+            LocalFree(pszPathOut);
+        }
+    }
 }
 
 /* EOF */
