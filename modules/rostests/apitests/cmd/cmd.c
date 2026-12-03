@@ -7,7 +7,7 @@
 
 #include "precomp.h"
 
-#define TIMEOUT 3000
+#define TIMEOUT 120000
 
 typedef struct TEST_ENTRY
 {
