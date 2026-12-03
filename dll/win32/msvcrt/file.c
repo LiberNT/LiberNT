@@ -4337,6 +4337,7 @@ int CDECL fopen_s(FILE** pFile,
         const char *filename, const char *mode)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(filename != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
 
@@ -4362,6 +4363,7 @@ int CDECL _wfopen_s(FILE** pFile, const wchar_t *filename,
         const wchar_t *mode)
 {
     if (!MSVCRT_CHECK_PMT(pFile != NULL)) return EINVAL;
+    *pFile = NULL;
     if (!MSVCRT_CHECK_PMT(filename != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(mode != NULL)) return EINVAL;
 
