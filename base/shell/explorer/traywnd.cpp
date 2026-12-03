@@ -1497,10 +1497,6 @@ public:
                                          TEXT("explore"));
             break;
 
-        case ID_LOCKTASKBAR:
-            HandleCommand(TRAYCMD_LOCK_TASKBAR);
-            break;
-
         case ID_SHELL_CMD_OPEN_TASKMGR:
         {
             WCHAR Path[MAX_PATH];
@@ -1727,13 +1723,6 @@ public:
                 OpenTaskManager(m_hWnd);
                 break;
             case TRAYCMD_CUSTOMIZE_TASKBAR:
-                break;
-            case TRAYCMD_LOCK_TASKBAR:
-                if (SHRestricted(REST_CLASSICSHELL) == 0)
-                {
-                    Lock(!g_TaskbarSettings.bLock);
-                    g_TaskbarSettings.Save();
-                }
                 break;
             case TRAYCMD_HELP_AND_SUPPORT:
                 ExecResourceCmd(IDS_HELP_COMMAND);
@@ -3204,7 +3193,7 @@ ChangePos:
     {
         BOOL bPrevLock = g_TaskbarSettings.bLock;
 
-        if (g_TaskbarSettings.bLock != bLock)
+        if (bLock && !bPrevLock)
         {
             g_TaskbarSettings.bLock = bLock;
 
@@ -3226,20 +3215,10 @@ ChangePos:
                     RECT rcGripper = {0};
                     AdjustSizerRect(&rcGripper, Pos);
 
-                    if(g_TaskbarSettings.bLock)
-                    {
-                        m_TrayRects[Pos].top += rcGripper.top;
-                        m_TrayRects[Pos].left += rcGripper.left;
-                        m_TrayRects[Pos].bottom += rcGripper.bottom;
-                        m_TrayRects[Pos].right += rcGripper.right;
-                    }
-                    else
-                    {
-                        m_TrayRects[Pos].top -= rcGripper.top;
-                        m_TrayRects[Pos].left -= rcGripper.left;
-                        m_TrayRects[Pos].bottom -= rcGripper.bottom;
-                        m_TrayRects[Pos].right -= rcGripper.right;
-                    }
+                    m_TrayRects[Pos].top += rcGripper.top;
+                    m_TrayRects[Pos].left += rcGripper.left;
+                    m_TrayRects[Pos].bottom += rcGripper.bottom;
+                    m_TrayRects[Pos].right += rcGripper.right;
                 }
             }
             SetWindowPos(NULL, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER);
