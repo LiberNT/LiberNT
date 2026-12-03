@@ -1995,7 +1995,7 @@ public:
             tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
             tbBtn.fsStyle = BTNS_CHECK | BTNS_NOPREFIX | BTNS_SHOWTEXT;
             windowText[0] = 0;
-            if (!IsModernTaskbar())
+            if (!m_IsGroupingEnabled)
                 GetWndTextFromTaskItem(TaskItem, windowText, _countof(windowText));
             tbBtn.iString = (DWORD_PTR)windowText;
             tbBtn.idCommand = iInsert;
@@ -2017,7 +2017,7 @@ public:
     BOOL ShouldCombine(IN PTASK_GROUP TaskGroup)
     {
         return TaskGroup && (TaskGroup->IsPinned ||
-               (m_IsGroupingEnabled && IsModernTaskbar() && TaskGroup->dwTaskCount > 1));
+               (m_IsGroupingEnabled && TaskGroup->dwTaskCount > 1));
     }
 
     VOID UpdateTaskGroupLayout()
@@ -2147,7 +2147,7 @@ public:
             tbbi.fsState |= TBSTATE_WRAP;
         }
 
-        if (IsModernTaskbar())
+        if (m_IsGroupingEnabled)
         {
             windowText[0] = 0;
             tbbi.pszText = windowText;
@@ -2342,7 +2342,7 @@ public:
         tbBtn.fsStyle = BTNS_CHECK | BTNS_NOPREFIX | BTNS_SHOWTEXT;
         tbBtn.dwData = TaskItem->Index;
 
-        if (IsModernTaskbar())
+        if (m_IsGroupingEnabled)
         {
             windowText[0] = 0;
             tbBtn.iString = (DWORD_PTR) windowText;
@@ -3082,7 +3082,7 @@ public:
                 uiMin = GetSystemMetrics(SM_CXSIZE) + (2 * GetSystemMetrics(SM_CXEDGE));
                 if (Horizontal)
                 {
-                    uiMax = IsModernTaskbar() ? (UINT)ShellScaleForDpi(62) : GetSystemMetrics(SM_CXMINIMIZED);
+                    uiMax = m_IsGroupingEnabled ? (UINT)ShellScaleForDpi(62) : GetSystemMetrics(SM_CXMINIMIZED);
 
                     /* Calculate the ideal width and make sure it's within the allowed range */
                     NewBtnSize = (rcClient.right - (uiBtnsPerLine * cxButtonSpacing)) / uiBtnsPerLine;
@@ -4649,6 +4649,7 @@ public:
     LRESULT OnTaskbarSettingsChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         BOOL bSettingsChanged = FALSE;
+        BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
         TaskbarSettings* newSettings = (TaskbarSettings*)lParam;
 
         if (newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
@@ -4669,6 +4670,8 @@ public:
             UpdateTaskGroupLayout();
             /* Refresh each task item view */
             RefreshWindowList();
+            if (bWasGroupingEnabled != m_IsGroupingEnabled)
+                RefreshTaskButtons();
             UpdateButtonsSize(FALSE);
         }
 
