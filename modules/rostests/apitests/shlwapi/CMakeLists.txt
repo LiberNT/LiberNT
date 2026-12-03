@@ -7,9 +7,11 @@ include_directories($<TARGET_FILE_DIR:shlwapi_resource_dll>)
 list(APPEND SOURCE
     AssocQueryKey.c
     AssocQueryString.c
+    PathIsPrefixA.c
     CharUpperNoDBCS.cpp
     StrCmpICA.c
     IShellFolderHelpers.cpp
+    PathIsFileSpecA.c
     IsOS.c
     IsQSForward.cpp
     StrSpnA.c
@@ -19,22 +21,32 @@ list(APPEND SOURCE
     StrCSpnA.c
     NextPath.c
     PathFileExistsDefExtAndAttributesW.c
+    PathIsPrefixW.c
     PathFindOnPath.c
+    PathGetDriveNumberA.c
+    PathGetDriveNumberW.c
+    PathParseIconLocationA.c
     PathIsUNC.c
+    PathIsFileSpecW.c
     PathIsUNCServer.c
+    PathIsSameRootW.c
     PathIsUNCServerShare.c
+    PathParseIconLocationW.c
     PathUnExpandEnvStrings.c
     StrCSpnIA.c
     PathUnExpandEnvStringsForUser.c
     StrCmpNICA.c
     QuerySourceCreateFromKey.cpp
+    PathIsSameRootA.c
     SHAreIconsEqual.c
     StrCmpIW.c
     SHGetFileDescription.c
     SHGetRestriction.c
     StrSpnW.c
     SHInvokeCommandsOnContextMenu.cpp
+    PathSkipRootW.c
     SHLoadIndirectString.c
+    PathSkipRootA.c
     SHLoadRegUIString.c
     StrCSpnIW.c
     SHPropertyBag.cpp
