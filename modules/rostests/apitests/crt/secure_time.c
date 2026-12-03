@@ -14,8 +14,14 @@ typedef int (CDECL *ASCTIME8)(char *, size_t, const struct tm *);
 typedef int (CDECL *ASCTIMEW)(wchar_t *, size_t, const struct tm *);
 typedef int (CDECL *GMTIME32)(struct tm *, const __time32_t *);
 typedef int (CDECL *GMTIME64)(struct tm *, const __time64_t *);
+typedef int (CDECL *CTIME32)(char *, size_t, const __time32_t *);
+typedef int (CDECL *CTIME64)(char *, size_t, const __time64_t *);
+typedef int (CDECL *WCTIME32)(wchar_t *, size_t, const __time32_t *);
+typedef int (CDECL *WCTIME64)(wchar_t *, size_t, const __time64_t *);
 static ASCTIME8 p_asctime_s; static ASCTIMEW p_wasctime_s;
 static GMTIME32 p_gmtime32_s; static GMTIME64 p_gmtime64_s;
+static CTIME32 p_ctime32_s; static CTIME64 p_ctime64_s;
+static WCTIME32 p_wctime32_s; static WCTIME64 p_wctime64_s;
 
 static int load(void)
 {
@@ -25,7 +31,12 @@ static int load(void)
     p_wasctime_s=(ASCTIMEW)GetProcAddress(m,"_wasctime_s");
     p_gmtime32_s=(GMTIME32)GetProcAddress(m,"_gmtime32_s");
     p_gmtime64_s=(GMTIME64)GetProcAddress(m,"_gmtime64_s");
-    return p_asctime_s && p_wasctime_s && p_gmtime32_s && p_gmtime64_s;
+    p_ctime32_s=(CTIME32)GetProcAddress(m,"_ctime32_s");
+    p_ctime64_s=(CTIME64)GetProcAddress(m,"_ctime64_s");
+    p_wctime32_s=(WCTIME32)GetProcAddress(m,"_wctime32_s");
+    p_wctime64_s=(WCTIME64)GetProcAddress(m,"_wctime64_s");
+    return p_asctime_s && p_wasctime_s && p_gmtime32_s && p_gmtime64_s &&
+        p_ctime32_s && p_ctime64_s && p_wctime32_s && p_wctime64_s;
 }
 static struct tm base_tm(void)
 {
@@ -132,8 +143,78 @@ static void gm_tests(void)
     errno=0;r=p_gmtime64_s(NULL,&z64);e=errno;ok(r==EINVAL,"gm64-nullout ret=%d\n",r);ok(e==EINVAL,"gm64-nullout errno=%d\n",e);
 }
 
+
+static void ct_case8(const char *tag,int is64,__time64_t v,size_t size,int want,int wanterr,int first,int nulltime)
+{
+    char b[32];int r,e;__time32_t v32=(__time32_t)v;
+    memset(b,0x6d,sizeof(b));errno=0;
+    if(is64)r=p_ctime64_s(b,size,nulltime?NULL:&v);
+    else r=p_ctime32_s(b,size,nulltime?NULL:&v32);
+    e=errno;
+    ok(r==want,"ct8-%s ret=%d want=%d\n",tag,r,want);
+    ok(e==wanterr,"ct8-%s errno=%d want=%d\n",tag,e,wanterr);
+    ok((unsigned char)b[0]==first,"ct8-%s first=%02x want=%02x\n",tag,(unsigned char)b[0],first);
+}
+static void ct_casew(const char *tag,int is64,__time64_t v,size_t size,int want,int wanterr,int first,int nulltime)
+{
+    wchar_t b[32];int r,e;__time32_t v32=(__time32_t)v;
+    memset(b,0x6d,sizeof(b));errno=0;
+    if(is64)r=p_wctime64_s(b,size,nulltime?NULL:&v);
+    else r=p_wctime32_s(b,size,nulltime?NULL:&v32);
+    e=errno;
+    ok(r==want,"ctw-%s ret=%d want=%d\n",tag,r,want);
+    ok(e==wanterr,"ctw-%s errno=%d want=%d\n",tag,e,wanterr);
+    ok((unsigned)b[0]==first,"ctw-%s first=%04x want=%02x\n",tag,(unsigned)b[0],first);
+}
+static int ct_shape8(const char *b)
+{
+    return strlen(b)==25&&b[24]=='\n'&&b[25]=='\0';
+}
+static int ct_shapew(const wchar_t *b)
+{
+    return wcslen(b)==25&&b[24]==L'\n'&&b[25]==0;
+}
+static int ct_equal8w(const char *a,const wchar_t *w)
+{
+    int i;
+    for(i=0;i<26;i++)if((unsigned char)a[i]!=(unsigned)w[i])return 0;
+    return 1;
+}
+static void ct_success(void)
+{
+    char a32[32],a64[32];wchar_t w32[32],w64[32];
+    __time32_t v32=1000000000;__time64_t v64=1000000000;int r32,r64,rw32,rw64,e;
+    memset(a32,0x6d,sizeof(a32));memset(a64,0x6d,sizeof(a64));memset(w32,0x6d,sizeof(w32));memset(w64,0x6d,sizeof(w64));
+    errno=0;r32=p_ctime32_s(a32,26,&v32);e=errno;ok(r32==0,"ct8-success32 ret=%d\n",r32);ok(e==0,"ct8-success32 errno=%d\n",e);
+    errno=0;r64=p_ctime64_s(a64,26,&v64);e=errno;ok(r64==0,"ct8-success64 ret=%d\n",r64);ok(e==0,"ct8-success64 errno=%d\n",e);
+    errno=0;rw32=p_wctime32_s(w32,26,&v32);e=errno;ok(rw32==0,"ctw-success32 ret=%d\n",rw32);ok(e==0,"ctw-success32 errno=%d\n",e);
+    errno=0;rw64=p_wctime64_s(w64,26,&v64);e=errno;ok(rw64==0,"ctw-success64 ret=%d\n",rw64);ok(e==0,"ctw-success64 errno=%d\n",e);
+    ok(ct_shape8(a32),"ct8-shape32 len=%u\n",(unsigned)strlen(a32));ok(ct_shape8(a64),"ct8-shape64 len=%u\n",(unsigned)strlen(a64));
+    ok(ct_shapew(w32),"ctw-shape32 len=%u\n",(unsigned)wcslen(w32));ok(ct_shapew(w64),"ctw-shape64 len=%u\n",(unsigned)wcslen(w64));
+    ok(!strcmp(a32,a64),"ct8-3264 differ\n");
+    ok(ct_equal8w(a32,w32),"ct-32 narrow/wide differ\n");ok(ct_equal8w(a64,w64),"ct-64 narrow/wide differ\n");
+    ok(a32[26]==0x6d,"ct8-sentinel32=%02x\n",(unsigned char)a32[26]);ok(a64[26]==0x6d,"ct8-sentinel64=%02x\n",(unsigned char)a64[26]);
+    ok(w32[26]!=0,"ctw-sentinel32 zero\n");ok(w64[26]!=0,"ctw-sentinel64 zero\n");
+}
+static void ct_invalid(void)
+{
+    __time32_t v32=1000000000;__time64_t v64=1000000000;int r,e;
+    ct_case8("size0-32",0,v64,0,EINVAL,EINVAL,0x6d,0);ct_case8("size1-32",0,v64,1,EINVAL,EINVAL,0,0);ct_case8("size25-32",0,v64,25,EINVAL,EINVAL,0,0);
+    ct_case8("nulltime-32",0,v64,26,EINVAL,EINVAL,0,1);ct_case8("negative-32",0,-1,26,EINVAL,EINVAL,0,0);
+    ct_case8("size0-64",1,v64,0,EINVAL,EINVAL,0x6d,0);ct_case8("size1-64",1,v64,1,EINVAL,EINVAL,0,0);ct_case8("size25-64",1,v64,25,EINVAL,EINVAL,0,0);
+    ct_case8("nulltime-64",1,v64,26,EINVAL,EINVAL,0,1);ct_case8("negative-64",1,-1,26,EINVAL,EINVAL,0,0);
+    ct_casew("size0-32",0,v64,0,EINVAL,EINVAL,0x6d6d,0);ct_casew("size1-32",0,v64,1,EINVAL,EINVAL,0,0);ct_casew("size25-32",0,v64,25,EINVAL,EINVAL,0,0);
+    ct_casew("nulltime-32",0,v64,26,EINVAL,EINVAL,0,1);ct_casew("negative-32",0,-1,26,EINVAL,EINVAL,0,0);
+    ct_casew("size0-64",1,v64,0,EINVAL,EINVAL,0x6d6d,0);ct_casew("size1-64",1,v64,1,EINVAL,EINVAL,0,0);ct_casew("size25-64",1,v64,25,EINVAL,EINVAL,0,0);
+    ct_casew("nulltime-64",1,v64,26,EINVAL,EINVAL,0,1);ct_casew("negative-64",1,-1,26,EINVAL,EINVAL,0,0);
+    errno=0;r=p_ctime32_s(NULL,26,&v32);e=errno;ok(r==EINVAL,"ct8-nullout32 ret=%d\n",r);ok(e==EINVAL,"ct8-nullout32 errno=%d\n",e);
+    errno=0;r=p_ctime64_s(NULL,26,&v64);e=errno;ok(r==EINVAL,"ct8-nullout64 ret=%d\n",r);ok(e==EINVAL,"ct8-nullout64 errno=%d\n",e);
+    errno=0;r=p_wctime32_s(NULL,26,&v32);e=errno;ok(r==EINVAL,"ctw-nullout32 ret=%d\n",r);ok(e==EINVAL,"ctw-nullout32 errno=%d\n",e);
+    errno=0;r=p_wctime64_s(NULL,26,&v64);e=errno;ok(r==EINVAL,"ctw-nullout64 ret=%d\n",r);ok(e==EINVAL,"ctw-nullout64 errno=%d\n",e);
+}
+
 START_TEST(secure_time)
 {
     if(!load()){skip("secure time exports missing\n");return;}
-    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();
+    asc_success8();asc_successw();asc_invalid8();asc_invalidw();gm_tests();ct_success();ct_invalid();
 }
