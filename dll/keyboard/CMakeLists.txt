@@ -135,3 +135,6 @@ endforeach()
 
 add_keyboard_layout(kbdur1 kbdur)
 target_compile_definitions(kbdur1 PRIVATE KBDUR_ENHANCED)
+
+add_keyboard_layout(kbdlvst kbdlv)
+target_compile_definitions(kbdlvst PRIVATE KBDLV_STANDARD)
