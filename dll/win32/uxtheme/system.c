@@ -1779,7 +1779,13 @@ BOOLEAN WINAPI ShouldSystemUseDarkMode(void)
  */
 BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
 {
+    LONG Mode = ReadAcquire(&g_PreferredAppMode);
     DWORD light_theme = TRUE, light_theme_size = sizeof(light_theme);
+
+    if (Mode == PreferredAppModeForceDark)
+        return TRUE;
+    if (Mode == PreferredAppModeForceLight)
+        return FALSE;
 
     RegGetValueW(HKEY_CURRENT_USER,
                  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
