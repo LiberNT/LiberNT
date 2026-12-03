@@ -3540,30 +3540,11 @@ GptDiskHasPartitionType(
 }
 
 static
-PPARTENTRY
-GetGptSystemDiskPartition(
-    _In_ PPARTLIST List)
-{
-    PDISKENTRY SystemDisk = GetSystemDisk(List);
-    PPARTENTRY ActivePartition;
-
-    if (!SystemDisk || SystemDisk->DiskStyle != PARTITION_STYLE_GPT)
-        return NULL;
-
-    ActivePartition = GetActiveDiskPartition(SystemDisk);
-    if (!ActivePartition || !IsSupportedActivePartition(ActivePartition))
-        return NULL;
-
-    return ActivePartition;
-}
-
-static
 BOOLEAN
 GptDiskNeedsEfiPartition(
     _In_ PDISKENTRY DiskEntry)
 {
-    return !GetActiveDiskPartition(DiskEntry) &&
-           !GetGptSystemDiskPartition(DiskEntry->PartList);
+    return !GetActiveDiskPartition(DiskEntry);
 }
 
 BOOLEAN
@@ -4095,6 +4076,82 @@ IsSupportedActivePartition(
     return TRUE;
 }
 
+static
+PPARTENTRY
+GetSupportedMbrEfiPartition(
+    _In_ PDISKENTRY DiskEntry)
+{
+    PLIST_ENTRY ListEntry;
+    PPARTENTRY PartEntry;
+    PVOLENTRY Volume;
+
+    if (DiskEntry->DiskStyle != PARTITION_STYLE_MBR)
+        return NULL;
+
+    for (ListEntry = DiskEntry->PrimaryPartListHead.Flink;
+         ListEntry != &DiskEntry->PrimaryPartListHead;
+         ListEntry = ListEntry->Flink)
+    {
+        PartEntry = CONTAINING_RECORD(ListEntry, PARTENTRY, ListEntry);
+        if (!PartEntry->IsPartitioned || PartEntry->PartitionType != PARTITION_SYSTEM)
+            continue;
+
+        Volume = PartEntry->Volume;
+        if (!Volume)
+            continue;
+        if (Volume->FormatState == Unformatted)
+            return PartEntry;
+        if (Volume->FormatState == Formatted &&
+            (_wcsicmp(Volume->Info.FileSystem, L"FAT") == 0 ||
+             _wcsicmp(Volume->Info.FileSystem, L"FAT32") == 0))
+        {
+            return PartEntry;
+        }
+    }
+
+    return NULL;
+}
+
+BOOLEAN
+NTAPI
+MbrDiskNeedsEfiPartition(
+    _In_ PDISKENTRY DiskEntry)
+{
+    return IsUefiFirmware() &&
+           DiskEntry->DiskStyle == PARTITION_STYLE_MBR &&
+           !GetSupportedMbrEfiPartition(DiskEntry);
+}
+
+BOOLEAN
+NTAPI
+CreateMbrEfiPartition(
+    _In_ PPARTLIST List,
+    _Inout_ PPARTENTRY* Region,
+    _Out_ PPARTENTRY* EfiPartition)
+{
+    PPARTENTRY Free = *Region;
+    PDISKENTRY DiskEntry = Free->DiskEntry;
+    ULONGLONG EfiSize = (DiskEntry->BytesPerSector >= 4096 ? 260ULL : 100ULL) * 1024 * 1024;
+
+    *EfiPartition = NULL;
+
+    if (DiskEntry->DiskStyle != PARTITION_STYLE_MBR || Free->IsPartitioned)
+        return FALSE;
+    if (GetPartEntrySizeInBytes(Free) <= EfiSize)
+        return FALSE;
+
+    if (!CreatePartition(List, Free, EfiSize, PARTITION_SYSTEM))
+        return FALSE;
+    *EfiPartition = Free;
+
+    Free = GetAdjUnpartitionedEntry(Free, TRUE);
+    if (!Free)
+        return FALSE;
+
+    *Region = Free;
+    return TRUE;
+}
+
 PPARTENTRY
 FindSupportedSystemPartition(
     IN PPARTLIST List,
@@ -4145,6 +4202,23 @@ FindSupportedSystemPartition(
     {
         /* No system disk found, directly go check the alternative disk */
         goto UseAlternativeDisk;
+    }
+
+    /*
+     * A UEFI installation on another disk must get its own ESP. Reusing
+     * the system disk's ESP leaves the install disk unbootable on its own.
+     */
+    if (IsUefiFirmware() && AlternativeDisk && (AlternativeDisk != DiskEntry))
+    {
+        if (AlternativeDisk->DiskStyle == PARTITION_STYLE_GPT)
+            goto UseAlternativeDisk;
+
+        /* An MBR install disk may carry its own 0xEF system partition. */
+        CandidatePartition = GetSupportedMbrEfiPartition(AlternativeDisk);
+        if (CandidatePartition)
+            goto UseAlternativePartition;
+
+        /* Otherwise keep the previous system-disk behaviour. */
     }
 
     if (IsUefiFirmware() ? (DiskEntry->DiskStyle != PARTITION_STYLE_GPT)
@@ -4445,8 +4519,7 @@ SetActivePartition(
     {
         if (!IsPartitionActive(PartEntry))
             return FALSE;
-        if (PartEntry->DiskEntry == GetSystemDisk(List))
-            List->SystemPartition = PartEntry;
+        List->SystemPartition = PartEntry;
         return TRUE;
     }
 
@@ -4471,9 +4544,8 @@ SetActivePartition(
         OldActivePart->DiskEntry->Dirty = TRUE;
     }
 
-    /* Modify the system partition if the new partition is on the system disk */
-    if (PartEntry->DiskEntry == GetSystemDisk(List))
-        List->SystemPartition = PartEntry;
+    /* The selected partition is now the system partition. */
+    List->SystemPartition = PartEntry;
 
     /* Set the new active partition */
     PartEntry->BootIndicator = TRUE;

@@ -378,6 +378,18 @@ GptDiskNeedsSystemPartitions(
 
 BOOLEAN
 NTAPI
+MbrDiskNeedsEfiPartition(
+    _In_ PDISKENTRY DiskEntry);
+
+BOOLEAN
+NTAPI
+CreateMbrEfiPartition(
+    _In_ PPARTLIST List,
+    _Inout_ PPARTENTRY* Region,
+    _Out_ PPARTENTRY* EfiPartition);
+
+BOOLEAN
+NTAPI
 CreateGptSystemPartitions(
     _In_ PPARTLIST List,
     _Inout_ PPARTENTRY* Region,
