@@ -1093,7 +1093,7 @@ static int CDECL vsnprintf_s_l_opt( char *str, size_t sizeOfBuffer,
 
         if(ret<0 || ret==len) {
             str[len-1] = '\0';
-            if(count!=_TRUNCATE && count>sizeOfBuffer) {
+            if(count!=_TRUNCATE && count>=sizeOfBuffer) {
                 MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
                 str[0] = '\0';
             } else if(count == _TRUNCATE || count < sizeOfBuffer)
@@ -1162,7 +1162,7 @@ static int vsnwprintf_s_l_opt( wchar_t *str, size_t sizeOfBuffer,
 
         if(ret<0 || ret==len) {
             str[len-1] = '\0';
-            if(count!=_TRUNCATE && count>sizeOfBuffer) {
+            if(count!=_TRUNCATE && count>=sizeOfBuffer) {
                 MSVCRT_INVALID_PMT("str[sizeOfBuffer] is too small", ERANGE);
                 str[0] = '\0';
             } else if(count == _TRUNCATE)
