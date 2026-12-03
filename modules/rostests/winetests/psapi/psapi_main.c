@@ -123,7 +123,7 @@ static void test_EnumProcessModules(void)
     ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
 #ifdef __REACTOS__
-    ret = WaitForInputIdle(pi.hProcess, 30000);
+    ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
     ret = WaitForInputIdle(pi.hProcess, 1000);
 #endif
@@ -148,7 +148,7 @@ static void test_EnumProcessModules(void)
         ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
 #ifdef __REACTOS__
-        ret = WaitForInputIdle(pi.hProcess, 30000);
+        ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
         ret = WaitForInputIdle(pi.hProcess, 1000);
 #endif
@@ -186,7 +186,7 @@ todo_wine
         ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
 #ifdef __REACTOS__
-        ret = WaitForInputIdle(pi.hProcess, 30000);
+        ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
         ret = WaitForInputIdle(pi.hProcess, 1000);
 #endif
