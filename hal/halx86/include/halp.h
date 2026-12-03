@@ -597,6 +597,12 @@ HalpQueryAcpiResourceRequirements(
 
 BOOLEAN
 NTAPI
+HalpIsCmosRtcPresent(VOID);
+
+extern PHYSICAL_ADDRESS HalpHpetPhysicalAddress;
+
+BOOLEAN
+NTAPI
 HalpGetPmTimer(
     OUT PULONG Port,
     OUT PULONG Mask
