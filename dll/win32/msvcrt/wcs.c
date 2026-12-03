@@ -2154,6 +2154,12 @@ int CDECL _wctomb_s_l(int *len, char *mbchar, size_t size,
             return EILSEQ;
         }
 
+        if(!mbchar) {
+            if(len)
+                *len = 1;
+            return 0;
+        }
+
         if(!MSVCRT_CHECK_PMT_ERR(size >= 1, ERANGE))
             return ERANGE;
 
@@ -2249,10 +2255,19 @@ INT CDECL wctob( wint_t wchar )
 INT CDECL wcrtomb_s(size_t *len, char *mbchar,
         size_t size, wchar_t wch, mbstate_t *s)
 {
+    char tmp[MB_LEN_MAX];
     int ilen, ret;
 
     if (s) *s = 0;
-    ret = wctomb_s(&ilen, mbchar, size, wch);
+    if (!MSVCRT_CHECK_PMT(mbchar || !size))
+        return EINVAL;
+
+    if (!mbchar) {
+        mbchar = tmp;
+        wch = 0;
+    }
+
+    ret = wctomb_s(&ilen, mbchar, MB_LEN_MAX, wch);
     if (len) *len = ilen;
     return ret;
 }
