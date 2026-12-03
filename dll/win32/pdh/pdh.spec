@@ -17,7 +17,7 @@
 @ stdcall PdhCollectQueryData(ptr)
 @ stdcall PdhCollectQueryDataWithTime(ptr ptr)
 @ stdcall PdhCollectQueryDataEx(ptr long ptr)
-@ stub PdhComputeCounterStatistics
+@ stdcall PdhComputeCounterStatistics(ptr long long long ptr ptr)
 @ stdcall PdhConnectMachineA(str)
 @ stdcall PdhConnectMachineW(wstr)
 @ stub PdhCreateSQLTablesA
