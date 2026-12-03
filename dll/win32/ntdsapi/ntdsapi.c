@@ -393,6 +393,7 @@ DWORD WINAPI DsMakeSpnA(LPCSTR svc_class, LPCSTR svc_name,
 /***********************************************************************
  *             DsMakeSpnA (NTDSAPI.@)
  */
+#ifndef __REACTOS__
 DWORD WINAPI DsGetSpnA(DS_SPN_NAME_TYPE ServType, LPCSTR Servlass, LPCSTR ServName,
                        USHORT InstPort, USHORT nInstanceNames,
                        LPCSTR *pInstanceNames, const USHORT *pInstancePorts,
@@ -404,6 +405,7 @@ DWORD WINAPI DsGetSpnA(DS_SPN_NAME_TYPE ServType, LPCSTR Servlass, LPCSTR ServNa
 
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
+#endif
 
 /***********************************************************************
  *             DsServerRegisterSpnA (NTDSAPI.@)
@@ -428,6 +430,7 @@ DWORD WINAPI DsServerRegisterSpnW(DS_SPN_WRITE_OP operation, LPCWSTR ServiceClas
 /***********************************************************************
  *             DsClientMakeSpnForTargetServerW (NTDSAPI.@)
  */
+#ifndef __REACTOS__
 DWORD WINAPI DsClientMakeSpnForTargetServerW(LPCWSTR class, LPCWSTR name, DWORD *buflen, LPWSTR buf)
 {
     DWORD len;
@@ -453,6 +456,7 @@ DWORD WINAPI DsClientMakeSpnForTargetServerW(LPCWSTR class, LPCWSTR name, DWORD 
 
     return ERROR_SUCCESS;
 }
+#endif
 
 /***********************************************************************
  *             DsCrackNamesA (NTDSAPI.@)
@@ -1099,6 +1103,242 @@ done:
     for (i = 0; i < num; i++)
         free(namesW[i]);
     free(namesW);
+    return error;
+}
+static BOOL spn_component_valid(const WCHAR *component)
+{
+    return component && *component && !wcschr(component, '/');
+}
+
+static BOOL is_ip_address(const WCHAR *name)
+{
+    const WCHAR *terminator;
+    IN_ADDR ip4;
+    IN6_ADDR ip6;
+
+    if (!RtlIpv4StringToAddressW(name, TRUE, &terminator, &ip4) && !*terminator)
+        return TRUE;
+    return !RtlIpv6StringToAddressW(name, &terminator, &ip6) && !*terminator;
+}
+
+DWORD WINAPI DsClientMakeSpnForTargetServerW(LPCWSTR class, LPCWSTR name, DWORD *buflen, LPWSTR buf)
+{
+    DWORD class_len, name_len, len;
+
+    TRACE("(%s,%s,%p,%p)\n", debugstr_w(class), debugstr_w(name), buflen, buf);
+
+    if (!class || !name || !buflen || !spn_component_valid(class) || wcschr(name, '/'))
+        return ERROR_INVALID_PARAMETER;
+    if (is_ip_address(name))
+    {
+        FIXME("resolving the address %s to a host name is not implemented\n", debugstr_w(name));
+        return ERROR_INVALID_PARAMETER;
+    }
+    if (!wcschr(name, '.'))
+        return ERROR_INVALID_DOMAINNAME;
+    /* FIXME: the host name is used as given instead of being made canonical through DNS */
+    class_len = lstrlenW(class);
+    name_len = lstrlenW(name);
+    if (name[name_len - 1] == '.')
+        name_len--;
+    len = class_len + 1 + name_len + 1;
+    if (!buf || *buflen < len)
+    {
+        *buflen = len;
+        return ERROR_BUFFER_OVERFLOW;
+    }
+    memcpy(buf, class, class_len * sizeof(WCHAR));
+    buf[class_len] = '/';
+    memcpy(buf + class_len + 1, name, name_len * sizeof(WCHAR));
+    buf[len - 1] = 0;
+    *buflen = len;
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI DsClientMakeSpnForTargetServerA(LPCSTR class, LPCSTR name, DWORD *buflen, LPSTR buf)
+{
+    WCHAR *classW = NULL, *nameW = NULL, *spnW = NULL;
+    DWORD lenW = 0, len, error;
+
+    TRACE("(%s,%s,%p,%p)\n", debugstr_a(class), debugstr_a(name), buflen, buf);
+
+    if (!class || !name || !buflen)
+        return ERROR_INVALID_PARAMETER;
+    error = ERROR_NOT_ENOUGH_MEMORY;
+    if (!(classW = strdupAtoW(class)) || !(nameW = strdupAtoW(name)))
+        goto done;
+    error = DsClientMakeSpnForTargetServerW(classW, nameW, &lenW, NULL);
+    if (error != ERROR_BUFFER_OVERFLOW)
+        goto done;
+    error = ERROR_NOT_ENOUGH_MEMORY;
+    if (!(spnW = malloc(lenW * sizeof(WCHAR))))
+        goto done;
+    error = DsClientMakeSpnForTargetServerW(classW, nameW, &lenW, spnW);
+    if (error != ERROR_SUCCESS)
+        goto done;
+    len = WideCharToMultiByte(CP_ACP, 0, spnW, -1, NULL, 0, NULL, NULL);
+    if (!buf || *buflen < len)
+    {
+        *buflen = len;
+        error = ERROR_BUFFER_OVERFLOW;
+        goto done;
+    }
+    WideCharToMultiByte(CP_ACP, 0, spnW, -1, buf, len, NULL, NULL);
+    *buflen = len;
+done:
+    free(classW);
+    free(nameW);
+    free(spnW);
+    return error;
+}
+
+static DWORD get_local_spn_instance(BOOL netbios, WCHAR **name)
+{
+    COMPUTER_NAME_FORMAT format = netbios ? ComputerNameNetBIOS : ComputerNameDnsFullyQualified;
+    DWORD len = 0;
+
+    GetComputerNameExW(format, NULL, &len);
+    if (!len)
+        return GetLastError();
+    if (!(*name = malloc(len * sizeof(WCHAR))))
+        return ERROR_NOT_ENOUGH_MEMORY;
+    if (!GetComputerNameExW(format, *name, &len))
+    {
+        free(*name);
+        *name = NULL;
+        return GetLastError();
+    }
+    return ERROR_SUCCESS;
+}
+
+DWORD WINAPI DsGetSpnW(DS_SPN_NAME_TYPE type, LPCWSTR service_class, LPCWSTR service_name, USHORT port,
+                       USHORT count, LPCWSTR *instances, const USHORT *ports, DWORD *spn_count, LPWSTR **spns)
+{
+    BOOL host = type == DS_SPN_DNS_HOST || type == DS_SPN_DN_HOST || type == DS_SPN_NB_HOST;
+    WCHAR *local = NULL, *next, number[8];
+    DWORD error, total, i;
+    SIZE_T size;
+    LPWSTR *array;
+
+    TRACE("(%d,%s,%s,%u,%u,%p,%p,%p,%p)\n", type, debugstr_w(service_class), debugstr_w(service_name), port, count,
+          instances, ports, spn_count, spns);
+
+    if (!spn_count || !spns || (ULONG)type > DS_SPN_SERVICE || !spn_component_valid(service_class))
+        return ERROR_INVALID_PARAMETER;
+    if (host ? service_name != NULL : !spn_component_valid(service_name))
+        return ERROR_INVALID_PARAMETER;
+    if (count && !instances)
+        return ERROR_INVALID_PARAMETER;
+    for (i = 0; i < count; i++)
+    {
+        if (!instances[i] || wcschr(instances[i], '/'))
+            return ERROR_INVALID_PARAMETER;
+    }
+    if (!count && (error = get_local_spn_instance(type == DS_SPN_NB_HOST || type == DS_SPN_NB_DOMAIN, &local)))
+        return error;
+
+    total = count ? count : 1;
+    size = total * sizeof(LPWSTR);
+    for (i = 0; i < total; i++)
+    {
+        size += (lstrlenW(service_class) + 1 + lstrlenW(count ? instances[i] : local) + ARRAYSIZE(number) +
+                 (host ? 0 : 1 + lstrlenW(service_name)) + 1) * sizeof(WCHAR);
+    }
+    if (!(array = malloc(size)))
+    {
+        free(local);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    next = (WCHAR *)(array + total);
+    for (i = 0; i < total; i++)
+    {
+        USHORT instance_port = count ? (ports ? ports[i] : 0) : port;
+
+        array[i] = next;
+        lstrcpyW(next, service_class);
+        lstrcatW(next, L"/");
+        lstrcatW(next, count ? instances[i] : local);
+        if (instance_port)
+        {
+            swprintf(number, ARRAYSIZE(number), L":%u", instance_port);
+            lstrcatW(next, number);
+        }
+        if (!host)
+        {
+            lstrcatW(next, L"/");
+            lstrcatW(next, service_name);
+        }
+        next += lstrlenW(next) + 1;
+    }
+    free(local);
+    *spn_count = total;
+    *spns = array;
+    return ERROR_SUCCESS;
+}
+
+void WINAPI DsFreeSpnArrayW(DWORD count, LPWSTR *spns)
+{
+    TRACE("(%lu,%p)\n", count, spns);
+    free(spns);
+}
+
+void WINAPI DsFreeSpnArrayA(DWORD count, LPSTR *spns)
+{
+    TRACE("(%lu,%p)\n", count, spns);
+    free(spns);
+}
+
+DWORD WINAPI DsGetSpnA(DS_SPN_NAME_TYPE type, LPCSTR service_class, LPCSTR service_name, USHORT port,
+                       USHORT count, LPCSTR *instances, const USHORT *ports, DWORD *spn_count, LPSTR **spns)
+{
+    WCHAR *classW = NULL, *nameW = NULL, **instancesW = NULL;
+    LPWSTR *spnsW = NULL;
+    DWORD error = ERROR_NOT_ENOUGH_MEMORY, countW = 0, i;
+    SIZE_T size;
+    LPSTR *array, next;
+
+    TRACE("(%d,%s,%s,%u,%u,%p,%p,%p,%p)\n", type, debugstr_a(service_class), debugstr_a(service_name), port, count,
+          instances, ports, spn_count, spns);
+
+    if (!spn_count || !spns || !service_class || (count && !instances))
+        return ERROR_INVALID_PARAMETER;
+    if (!(classW = strdupAtoW(service_class)) || (service_name && !(nameW = strdupAtoW(service_name))))
+        goto done;
+    if (count && !(instancesW = calloc(count, sizeof(*instancesW))))
+        goto done;
+    for (i = 0; i < count; i++)
+    {
+        if (instances[i] && !(instancesW[i] = strdupAtoW(instances[i])))
+            goto done;
+    }
+    error = DsGetSpnW(type, classW, nameW, port, count, (LPCWSTR *)instancesW, ports, &countW, &spnsW);
+    if (error)
+        goto done;
+    size = countW * sizeof(LPSTR);
+    for (i = 0; i < countW; i++)
+        size += WideCharToMultiByte(CP_ACP, 0, spnsW[i], -1, NULL, 0, NULL, NULL);
+    error = ERROR_NOT_ENOUGH_MEMORY;
+    if (!(array = malloc(size)))
+        goto done;
+    next = (LPSTR)(array + countW);
+    for (i = 0; i < countW; i++)
+    {
+        array[i] = next;
+        next += WideCharToMultiByte(CP_ACP, 0, spnsW[i], -1, next, size - (next - (LPSTR)array), NULL, NULL);
+    }
+    *spn_count = countW;
+    *spns = array;
+    error = ERROR_SUCCESS;
+done:
+    DsFreeSpnArrayW(countW, spnsW);
+    if (instancesW)
+    {
+        for (i = 0; i < count; i++)
+            free(instancesW[i]);
+        free(instancesW);
+    }
+    free(classW);
+    free(nameW);
     return error;
 }
 #endif
