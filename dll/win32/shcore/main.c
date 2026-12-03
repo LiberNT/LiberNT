@@ -2975,6 +2975,69 @@ HRESULT WINAPI RegisterScaleChangeEvent(HANDLE handle, DWORD_PTR *cookie)
 /*************************************************************************
  * RegisterScaleChangeNotifications        [SHCORE.@]
  */
+#ifdef __REACTOS__
+struct scale_change_notification
+{
+    struct list entry;
+    HWND hwnd;
+    UINT msg;
+    DWORD cookie;
+};
+
+static struct list scale_change_notifications[DEVICE_IMMERSIVE + 1] =
+{
+    LIST_INIT(scale_change_notifications[DEVICE_PRIMARY]),
+    LIST_INIT(scale_change_notifications[DEVICE_IMMERSIVE]),
+};
+static DWORD scale_change_notification_cookies[DEVICE_IMMERSIVE + 1];
+
+HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_device, HWND hwnd, UINT msg, DWORD *cookie)
+{
+    struct scale_change_notification *entry;
+
+    TRACE("(%d, %p, %u, %p)\n", display_device, hwnd, msg, cookie);
+
+    *cookie = 0;
+    if ((UINT)display_device > DEVICE_IMMERSIVE || !IsWindow(hwnd))
+        return E_INVALIDARG;
+    if (!(entry = calloc(1, sizeof(*entry))))
+        return E_OUTOFMEMORY;
+    entry->hwnd = hwnd;
+    entry->msg = msg;
+    /* FIXME: registered windows are not notified when the scale changes */
+    EnterCriticalSection(&scale_change_cs);
+    entry->cookie = ++scale_change_notification_cookies[display_device];
+    list_add_tail(&scale_change_notifications[display_device], &entry->entry);
+    *cookie = entry->cookie;
+    LeaveCriticalSection(&scale_change_cs);
+    return S_OK;
+}
+
+HRESULT WINAPI RevokeScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_device, DWORD cookie)
+{
+    struct scale_change_notification *entry, *found = NULL;
+
+    TRACE("(%d, %lu)\n", display_device, cookie);
+
+    if ((UINT)display_device > DEVICE_IMMERSIVE)
+        return E_INVALIDARG;
+    EnterCriticalSection(&scale_change_cs);
+    LIST_FOR_EACH_ENTRY(entry, &scale_change_notifications[display_device], struct scale_change_notification, entry)
+    {
+        if (entry->cookie == cookie)
+        {
+            list_remove(&entry->entry);
+            found = entry;
+            break;
+        }
+    }
+    LeaveCriticalSection(&scale_change_cs);
+    if (!found)
+        return E_INVALIDARG;
+    free(found);
+    return S_OK;
+}
+#else
 HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_device, HWND hwnd, UINT msg, DWORD *cookie)
 {
     FIXME("(%d, %p, %u, %p) stub\n", display_device, hwnd, msg, cookie);
@@ -2983,6 +3046,7 @@ HRESULT WINAPI RegisterScaleChangeNotifications(DISPLAY_DEVICE_TYPE display_devi
 
     return E_NOTIMPL;
 }
+#endif
 
 /*************************************************************************
  * CreateRandomAccessStreamOverStream        [SHCORE.@]
