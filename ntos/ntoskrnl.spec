@@ -3150,10 +3150,10 @@
 @ stdcall -arch=win64 RtlValidateCorrelationVector(ptr)
 @ stdcall -arch=win64 RtlVirtualUnwind2(long int64 int64 ptr ptr ptr ptr ptr ptr ptr ptr ptr long)
 @ stdcall -arch=win64 RtlWriteNonVolatileMemory(ptr ptr ptr long long)
-@ stub -arch=win64 SeAccessCheckEx
+@ stdcall -arch=win64 SeAccessCheckEx(ptr long ptr ptr ptr long)
 @ stdcall -arch=win64 SeAccessCheckFromState(ptr ptr ptr long long ptr ptr long ptr ptr)
 @ stdcall -arch=win64 SeAccessCheckFromStateEx(ptr ptr ptr long long ptr ptr long ptr ptr)
-@ stub -arch=win64 SeAccessCheckWithHint
+@ stdcall -arch=win64 SeAccessCheckWithHint(ptr long ptr long long long ptr ptr long ptr ptr)
 @ stdcall -arch=win64 SeAdjustAccessStateForAccessConstraints(ptr ptr ptr)
 @ stdcall -arch=win64 SeAdjustAccessStateForTrustLabel(ptr ptr ptr)
 @ stdcall -arch=win64 SeAdjustObjectSecurity(ptr ptr ptr ptr ptr ptr)

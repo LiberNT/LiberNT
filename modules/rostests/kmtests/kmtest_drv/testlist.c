@@ -106,6 +106,7 @@ KMT_TESTFUNC Test_IoGenericIrpExtension;
 KMT_TESTFUNC Test_ExTryQueueWorkItem;
 KMT_TESTFUNC Test_KeCalloutStack;
 KMT_TESTFUNC Test_SeQuerySecurityAttributes;
+KMT_TESTFUNC Test_SeAccessCheckVariants;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -672,6 +673,7 @@ const KMT_TEST TestList[] =
     { "ExTryQueueWorkItem",            Test_ExTryQueueWorkItem },
     { "KeCalloutStack",                Test_KeCalloutStack },
     { "SeQuerySecurityAttributes",     Test_SeQuerySecurityAttributes },
+    { "SeAccessCheckVariants",         Test_SeAccessCheckVariants },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },

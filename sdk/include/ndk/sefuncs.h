@@ -75,6 +75,38 @@ NTAPI
 SeTokenImpersonationLevel(
     _In_ PACCESS_TOKEN Token);
 
+//
+// Access Checks
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTKERNELAPI
+BOOLEAN
+NTAPI
+SeAccessCheckWithHint(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorFlags,
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ACCESS_MASK PreviouslyGrantedAccess,
+    _Outptr_opt_ PPRIVILEGE_SET *Privileges,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PACCESS_MASK GrantedAccess,
+    _Out_ PNTSTATUS AccessStatus);
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTKERNELAPI
+BOOLEAN
+NTAPI
+SeAccessCheckEx(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _Inout_ PSE_ACCESS_REQUEST Request,
+    _Inout_ PSE_ACCESS_REPLY Reply,
+    _Inout_opt_ PSE_AUDIT_INFO AuditInfo,
+    _In_ KPROCESSOR_MODE AccessMode);
+
 #endif
 
 //
