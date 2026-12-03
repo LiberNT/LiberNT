@@ -2284,25 +2284,6 @@ int CDECL _fcvt_s(char* outbuffer, size_t size, double number, int ndigits, int 
 }
 
 #ifdef __REACTOS__
-static int gcvt_decpt(double number)
-{
-    double value = fabs(number), scale;
-    int exponent;
-
-    if(value == 0.0 || !_finite(value))
-        return 0;
-
-    exponent = (int)floor(log10(value));
-    scale = pow(10.0, exponent);
-    if(scale != 0.0) {
-        if(value < scale)
-            exponent--;
-        else if(value / scale >= 10.0)
-            exponent++;
-    }
-    return exponent + 1;
-}
-
 static void gcvt_trim_zeros(char *buffer, char decimal_separator)
 {
     char *decimal = strchr(buffer, decimal_separator);
@@ -2320,72 +2301,76 @@ static void gcvt_trim_zeros(char *buffer, char decimal_separator)
         memmove(p, end, strlen(end) + 1);
 }
 
-static void gcvt_exponent_decimal(char *buffer, char decimal_separator)
-{
-    char *exponent = strchr(buffer, 'e');
-    char *p;
-
-    if(!exponent)
-        return;
-    for(p = buffer; p < exponent; p++) {
-        if(*p == decimal_separator)
-            return;
-    }
-
-    memmove(exponent + 1, exponent, strlen(exponent) + 1);
-    *exponent = decimal_separator;
-}
-
 /***********************************************************************
  *		_gcvt  (MSVCRT.@)
  */
 char * CDECL _gcvt( double number, int ndigit, char *buff )
 {
-    char result[512];
-    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
-    int decpt, exponent;
-    char *out;
+    char result[EFCVT_BUFFER_SIZE], *exponent_pos;
+    char decimal_separator;
+    int decpt = 0, exponent, length, leading_digit = 0;
+    _locale_tstruct current;
 
-    if(!buff) {
-        *_errno() = EINVAL;
+    if (!buff || ndigit < 0)
+    {
+        *_errno() = buff ? ERANGE : EINVAL;
         return NULL;
     }
 
-    if(ndigit < 0) {
-        *_errno() = ERANGE;
-        return NULL;
-    }
-
-    decpt = gcvt_decpt(number);
-    exponent = decpt - 1;
-
-    if(ndigit == 0) {
-        if(number == 0.0) {
-            strcpy(buff, signbit(number) ? "-0" : "0");
-            return buff;
+    get_current_locale_noalloc(&current);
+    decimal_separator = current.locinfo->lconv->decimal_point[0];
+    if (!_finite(number))
+        decpt = 1;
+    else if (number != 0.0)
+    {
+        length = _snprintf_l(result, sizeof(result), "%.16e", &current, fabs(number));
+        if (length < 0 || (size_t)length >= sizeof(result) || !(exponent_pos = strchr(result, 'e')))
+        {
+            free_locale_noalloc(&current);
+            return NULL;
         }
+        decpt = (int)strtol(exponent_pos + 1, NULL, 10) + 1;
+        leading_digit = result[0] - '0';
+    }
 
-        out = buff;
-        if(signbit(number))
+    exponent = decpt - 1;
+    ndigit = min(ndigit, ECVT_MAX_DIGITS);
+    if (!ndigit)
+    {
+        char *out = result;
+
+        if (signbit(number))
             *out++ = '-';
-        *out++ = 'e';
-        *out++ = exponent < 0 ? '-' : '+';
-        if(exponent < 0)
-            exponent = -exponent;
-        *out++ = '0' + exponent / 100;
-        *out++ = '0' + exponent / 10 % 10;
-        *out++ = '0' + exponent % 10;
-        *out = '\0';
-        return buff;
+        if (!decpt)
+            *out++ = '0' + (leading_digit >= 5);
+        else
+        {
+            exponent += leading_digit >= 5;
+            *out++ = 'e';
+            *out++ = exponent < 0 ? '-' : '+';
+            if (exponent < 0)
+                exponent = -exponent;
+            *out++ = '0' + exponent / 100;
+            *out++ = '0' + exponent / 10 % 10;
+            *out++ = '0' + exponent % 10;
+        }
+        *out = 0;
     }
+    else
+    {
+        if (exponent < -1 || exponent >= ndigit)
+            length = _snprintf_l(result, sizeof(result), "%.*e", &current, ndigit - 1, number);
+        else
+            length = _snprintf_l(result, sizeof(result), "%.*f", &current, ndigit - decpt, number);
 
-    if(exponent < -1 || exponent > ndigit - 1) {
-        _snprintf(result, sizeof(result), "%.*e", ndigit - 1, number);
-        gcvt_exponent_decimal(result, decimal_separator);
-    } else {
-        _snprintf(result, sizeof(result), "%.*f", ndigit - decpt, number);
+        if (length < 0 || (size_t)length >= sizeof(result))
+        {
+            free_locale_noalloc(&current);
+            return NULL;
+        }
+        gcvt_trim_zeros(result, decimal_separator);
     }
-    gcvt_trim_zeros(result, decimal_separator);
+    free_locale_noalloc(&current);
     strcpy(buff, result);
     return buff;
 }
