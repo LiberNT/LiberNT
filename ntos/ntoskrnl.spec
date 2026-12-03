@@ -2518,8 +2518,8 @@
 @ stdcall -arch=win64 KeAddProcessorGroupAffinity(ptr long)
 @ stdcall -arch=win32 KeAddTriageDumpDataBlock(ptr ptr long)
 @ stdcall -arch=win64 KeAddTriageDumpDataBlock(ptr ptr int64)
-@ stub -arch=win64 KeAllocateCalloutStack
-@ stub -arch=win64 KeAllocateCalloutStackEx
+@ stdcall -arch=win64 KeAllocateCalloutStack(long)
+@ stdcall -arch=win64 KeAllocateCalloutStackEx(long long ptr ptr)
 @ stub -arch=arm64 KeAllocateProcessorProfileStructures
 @ stdcall -arch=win64 KeAndAffinityEx(ptr ptr ptr)
 @ stdcall -arch=win64 KeAndAffinityEx2(ptr ptr ptr)
@@ -2544,7 +2544,7 @@
 @ stdcall -arch=win64 KeFindFirstSetRightAffinityEx(ptr)
 @ stdcall -arch=win64 KeFindFirstSetRightGroupAffinity(ptr)
 @ stdcall -arch=win64 KeFirstGroupAffinityEx(ptr ptr)
-@ stub -arch=win64 KeFreeCalloutStack
+@ stdcall -arch=win64 KeFreeCalloutStack(ptr)
 @ stub -arch=arm64 KeGetClockOwner
 @ stub -arch=arm64 KeGetClockTimerResolution
 @ stdcall -arch=win64 KeGetEffectiveIrql()

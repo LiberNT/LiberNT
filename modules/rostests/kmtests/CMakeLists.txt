@@ -181,6 +181,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExProbeForWrite.c
     ntos_ex/ExAutoExpandPushLock.c
     ntos_ex/ExTryQueueWorkItem.c
+    ntos_ke/KeCalloutStack.c
     ntos_ex/ExPushLock.c
     ntos_ex/ExResource.c
     ntos_ex/ExResourceDeleteHeld.c

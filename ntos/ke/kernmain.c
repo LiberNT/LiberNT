@@ -532,6 +532,21 @@ KeInitSystem(VOID)
  * thread's own stack already has that much left, the callout is simply called:
  * moving to another stack would cost more than it saved.
  */
+#define KI_CALLOUT_STACK_SIGNATURE 'katS'
+#define TAG_CALLOUT_STACK          'cSeK'
+#define KI_CALLOUT_STACK_NORMAL    0
+#define KI_CALLOUT_STACK_LARGE     1
+#define KI_CALLOUT_STACK_SINGLE    2
+
+typedef struct _KI_CALLOUT_STACK
+{
+    ULONG Signature;
+    BOOLEAN LargeStack;
+    UCHAR StackCount;
+    UCHAR Spare;
+    BOOLEAN Single;
+} KI_CALLOUT_STACK, *PKI_CALLOUT_STACK;
+
 NTSTATUS
 NTAPI
 KeExpandKernelStackAndCalloutEx(
@@ -544,13 +559,20 @@ KeExpandKernelStackAndCalloutEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG_PTR Available;
 
+    PKI_CALLOUT_STACK CalloutStack = Context;
+
     UNREFERENCED_PARAMETER(Wait);
-    UNREFERENCED_PARAMETER(Context);
 
     ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
 
-    if ((Size == 0) || (Size > KERNEL_LARGE_STACK_SIZE))
-        return STATUS_INVALID_PARAMETER;
+    if (Size > KERNEL_LARGE_STACK_SIZE)
+        return STATUS_INVALID_PARAMETER_3;
+    if (CalloutStack != NULL)
+    {
+        ASSERT(CalloutStack->Signature == KI_CALLOUT_STACK_SIGNATURE);
+        if (CalloutStack->Single)
+            return STATUS_INVALID_PARAMETER_5;
+    }
 
     /*
      * How much of this thread's stack is still below it. The current frame
@@ -565,6 +587,80 @@ KeExpandKernelStackAndCalloutEx(
     }
 
     return KiCalloutOnNewStack(Callout, Parameter, Size);
+}
+
+NTSTATUS
+NTAPI
+KeAllocateCalloutStackEx(
+    _In_ ULONG Type,
+    _In_ UCHAR RecursionDepth,
+    _Reserved_ PVOID Reserved,
+    _Outptr_ PVOID *StackContext)
+{
+    PKI_CALLOUT_STACK Stack;
+    BOOLEAN LargeStack = FALSE, Single = FALSE;
+
+    switch (Type)
+    {
+        case KI_CALLOUT_STACK_NORMAL:
+            break;
+        case KI_CALLOUT_STACK_LARGE:
+            LargeStack = TRUE;
+            break;
+        case KI_CALLOUT_STACK_SINGLE:
+            if (RecursionDepth != 1)
+                return STATUS_INVALID_PARAMETER_2;
+            Single = TRUE;
+            break;
+        default:
+            return STATUS_INVALID_PARAMETER_1;
+    }
+    if (RecursionDepth == 0)
+        return STATUS_INVALID_PARAMETER_2;
+    if (Reserved != NULL)
+        return STATUS_INVALID_PARAMETER_3;
+
+    Stack = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(*Stack), TAG_CALLOUT_STACK);
+    if (Stack == NULL)
+        return STATUS_NO_MEMORY;
+
+    /* FIXME: no kernel stack is reserved; KeExpandKernelStackAndCalloutEx creates one when the callout needs it */
+    Stack->Signature = KI_CALLOUT_STACK_SIGNATURE;
+    Stack->LargeStack = LargeStack;
+    Stack->StackCount = RecursionDepth;
+    Stack->Spare = 0;
+    Stack->Single = Single;
+    *StackContext = Stack;
+    return STATUS_SUCCESS;
+}
+
+PVOID
+NTAPI
+KeAllocateCalloutStack(
+    _In_ BOOLEAN LargeStack)
+{
+    PVOID StackContext = NULL;
+
+    if (!NT_SUCCESS(KeAllocateCalloutStackEx(LargeStack ? KI_CALLOUT_STACK_LARGE : KI_CALLOUT_STACK_NORMAL,
+                                             1,
+                                             NULL,
+                                             &StackContext)))
+    {
+        return NULL;
+    }
+    return StackContext;
+}
+
+VOID
+NTAPI
+KeFreeCalloutStack(
+    _In_ PVOID Context)
+{
+    PKI_CALLOUT_STACK Stack = Context;
+
+    ASSERT(Stack != NULL);
+    ASSERT(Stack->Signature == KI_CALLOUT_STACK_SIGNATURE);
+    ExFreePoolWithTag(Stack, TAG_CALLOUT_STACK);
 }
 
 NTSTATUS
