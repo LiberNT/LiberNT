@@ -278,6 +278,17 @@ void test_C_PathCch(void)
     ok_hr(hr, S_OK);
     ok_ptr(pcsz, szUNCPath + _countof(szUNCPath) - _countof(L"freeldr.ini"));
 
+    {
+        const WCHAR szOrdinaryUNC[] = L"\\\\node\\team\\notes.txt";
+        pcsz = NULL;
+        res = PathIsUNCEx(szOrdinaryUNC, &pcsz);
+        ok_bool_true(res, "Ordinary UNC path");
+        ok_ptr(pcsz, &szOrdinaryUNC[2]);
+
+        res = PathIsUNCEx(szOrdinaryUNC, NULL);
+        ok_bool_true(res, "Ordinary UNC path with no server output");
+    }
+
     hr = StringCchCopyW(szPathOut, _countof(szPathOut), L"\\\\?\\"); // Prefix to test its removal.
     ok_hr(hr, S_OK);
     hr = StringCchCatW(szPathOut, _countof(szPathOut), szCanonPath);
@@ -332,17 +343,6 @@ void test_C_PathCch(void)
     res = PathIsUNCEx(szUNCPath, &pcsz);
     ok_bool_true(res, "PathIsUNCEx returned");
     ok_ptr(pcsz, &szUNCPath[8]);
-
-    {
-        const WCHAR szOrdinaryUNC[] = L"\\\\node\\team\\notes.txt";
-        pcsz = NULL;
-        res = PathIsUNCEx(szOrdinaryUNC, &pcsz);
-        ok_bool_true(res, "Ordinary UNC path");
-        ok_ptr(pcsz, &szOrdinaryUNC[2]);
-
-        res = PathIsUNCEx(szOrdinaryUNC, NULL);
-        ok_bool_true(res, "Ordinary UNC path with no server output");
-    }
 }
 
 /* EOF */
