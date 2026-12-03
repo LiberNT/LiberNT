@@ -44,6 +44,10 @@
 #define TP_WAIT_SETTLE_MS 32
 #define TP_STILL_BLOCKED_MS 32
 #define TP_SIGNALED_MS(ms) 120000
+/* A wait that an event or a cancel must end first gets a timeout no slow host reaches */
+#define RTL_EVENT_TIMEOUT_MS 60000
+#define TP_EVENT_TIMEOUT_MS 60000
+#define TP_CANCEL_TIMEOUT_MS 60000
 #else
 #define RTL_WAIT_SETTLE_MS 50
 #define RTL_WAIT_TIMEOUT_MS 200
@@ -60,6 +64,9 @@
 #define TP_WAIT_SETTLE_MS 50
 #define TP_STILL_BLOCKED_MS 100
 #define TP_SIGNALED_MS(ms) (ms)
+#define RTL_EVENT_TIMEOUT_MS RTL_WAIT_TIMEOUT_MS
+#define TP_EVENT_TIMEOUT_MS TP_WAIT_MS
+#define TP_CANCEL_TIMEOUT_MS (TP_WAIT_MS * 5 / 4)
 #endif
 
 static NTSTATUS (WINAPI *pTpAllocCleanupGroup)(TP_CLEANUP_GROUP **);
@@ -323,7 +330,7 @@ static void test_RtlRegisterWait(void)
 
     /* finite timeout, with event */
     info.userdata = 0;
-    status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, RTL_WAIT_TIMEOUT_MS, WT_EXECUTEDEFAULT);
+    status = RtlRegisterWait(&wait1, semaphores[1], rtl_wait_cb, &info, RTL_EVENT_TIMEOUT_MS, WT_EXECUTEDEFAULT);
     ok(!status, "RtlRegisterWait failed with status %lx\n", status);
     result = WaitForSingleObject(semaphores[0], RTL_WAIT_EARLY_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1768,7 +1775,7 @@ static void test_tp_wait(void)
 
     /* relative timeout, with event */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)TP_WAIT_MS * -10000;
+    when.QuadPart = (ULONGLONG)TP_EVENT_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1782,7 +1789,7 @@ static void test_tp_wait(void)
 
     /* repeat test with call to TpWaitForWait(..., TRUE) */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)TP_WAIT_MS * -10000;
+    when.QuadPart = (ULONGLONG)TP_EVENT_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1822,7 +1829,7 @@ static void test_tp_wait(void)
     /* absolute timeout, with event */
     info.userdata = 0;
     NtQuerySystemTime( &when );
-    when.QuadPart += (ULONGLONG)TP_WAIT_MS * 10000;
+    when.QuadPart += (ULONGLONG)TP_EVENT_TIMEOUT_MS * 10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1846,7 +1853,7 @@ static void test_tp_wait(void)
 
     /* cancel a pending wait */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)(TP_WAIT_MS * 5 / 4) * -10000;
+    when.QuadPart = (ULONGLONG)TP_CANCEL_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
@@ -1869,7 +1876,7 @@ static void test_tp_wait(void)
 
     /* cancel a pending wait with INVALID_HANDLE_VALUE */
     info.userdata = 0;
-    when.QuadPart = (ULONGLONG)(TP_WAIT_MS * 5 / 4) * -10000;
+    when.QuadPart = (ULONGLONG)TP_CANCEL_TIMEOUT_MS * -10000;
     pTpSetWait(wait1, semaphores[1], &when);
     result = WaitForSingleObject(semaphores[0], TP_WAIT_QUIET_MS);
     ok(result == WAIT_TIMEOUT, "WaitForSingleObject returned %lu\n", result);
