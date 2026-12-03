@@ -318,9 +318,15 @@ static HRESULT d3d11_create_device(IDXGIAdapter *adapter, D3D_DRIVER_TYPE driver
             {
                 if (!swrast)
                 {
+#ifdef __REACTOS__
+                    WARN("Software device requested, but NULL swrast passed, returning E_INVALIDARG.\n");
+                    hr = E_INVALIDARG;
+#else
                     WARN("Software device requested, but NULL swrast passed, returning E_FAIL.\n");
+                    hr = E_FAIL;
+#endif
                     IDXGIFactory_Release(factory);
-                    return E_FAIL;
+                    return hr;
                 }
                 hr = IDXGIFactory_CreateSoftwareAdapter(factory, swrast, &adapter);
                 if (FAILED(hr))

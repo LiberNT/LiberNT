@@ -44,7 +44,16 @@ static BOOL GetDeviceLuid(ID3D11Device *Device, LUID *Luid)
 
 static void CheckExplicitAdapter(IDXGIAdapter *Adapter)
 {
-    static const D3D_DRIVER_TYPE DriverTypes[] = {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
+    const struct
+    {
+        IDXGIAdapter *Adapter;
+        D3D_DRIVER_TYPE DriverType;
+    } Cases[] =
+    {
+        {Adapter, D3D_DRIVER_TYPE_HARDWARE},
+        {Adapter, D3D_DRIVER_TYPE_WARP},
+        {NULL, D3D_DRIVER_TYPE_SOFTWARE},
+    };
     DXGI_SWAP_CHAIN_DESC Desc = {0};
     ID3D11DeviceContext *Context;
     D3D_FEATURE_LEVEL Level;
@@ -74,16 +83,16 @@ static void CheckExplicitAdapter(IDXGIAdapter *Adapter)
     Desc.Windowed = TRUE;
     Desc.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
 
-    for (i = 0; i < ARRAYSIZE(DriverTypes); ++i)
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
     {
         Device = NULL;
         Context = NULL;
         Level = D3D_FEATURE_LEVEL_9_1;
-        hr = D3D11CreateDevice(Adapter, DriverTypes[i], NULL, 0, Levels, ARRAYSIZE(Levels),
+        hr = D3D11CreateDevice(Cases[i].Adapter, Cases[i].DriverType, NULL, 0, Levels, ARRAYSIZE(Levels),
                                D3D11_SDK_VERSION, &Device, &Level, &Context);
-        ok(hr == E_INVALIDARG, "Driver type %u returned %#lx.\n", DriverTypes[i], hr);
+        ok(hr == E_INVALIDARG, "Driver type %u returned %#lx.\n", Cases[i].DriverType, hr);
         ok(!Device && !Context && !Level, "Driver type %u gave device %p, context %p, level %#x.\n",
-           DriverTypes[i], Device, Context, Level);
+           Cases[i].DriverType, Device, Context, Level);
         if (Context)
             ID3D11DeviceContext_Release(Context);
         if (Device)
@@ -93,12 +102,12 @@ static void CheckExplicitAdapter(IDXGIAdapter *Adapter)
         Context = NULL;
         SwapChain = NULL;
         Level = D3D_FEATURE_LEVEL_9_1;
-        hr = D3D11CreateDeviceAndSwapChain(Adapter, DriverTypes[i], NULL, 0, Levels, ARRAYSIZE(Levels),
+        hr = D3D11CreateDeviceAndSwapChain(Cases[i].Adapter, Cases[i].DriverType, NULL, 0, Levels, ARRAYSIZE(Levels),
                                            D3D11_SDK_VERSION, &Desc, &SwapChain, &Device, &Level, &Context);
-        ok(hr == E_INVALIDARG, "Swap chain with driver type %u returned %#lx.\n", DriverTypes[i], hr);
+        ok(hr == E_INVALIDARG, "Swap chain with driver type %u returned %#lx.\n", Cases[i].DriverType, hr);
         ok(!SwapChain && !Device && !Context && !Level,
            "Driver type %u gave swap chain %p, device %p, context %p, level %#x.\n",
-           DriverTypes[i], SwapChain, Device, Context, Level);
+           Cases[i].DriverType, SwapChain, Device, Context, Level);
         if (SwapChain)
             IDXGISwapChain_Release(SwapChain);
         if (Context)
