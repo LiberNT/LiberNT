@@ -6,6 +6,7 @@ include_directories(
 )
 
 list(APPEND SOURCE
+    LegacyHelpers.c
     MiniDumpSnapshot.c
     pdb.c
     data.c
