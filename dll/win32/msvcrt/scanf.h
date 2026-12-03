@@ -696,8 +696,19 @@ _FUNCTION_ {
 		break;
 	    case 'n': {
  		    if (!suppress) {
-			int*n = va_arg(ap, int*);
-			*n = consumed - 1;
+			if (I64_prefix) {
+			    long long *n = va_arg(ap, long long*);
+			    *n = consumed - 1;
+			} else if (l_prefix) {
+			    long *n = va_arg(ap, long*);
+			    *n = consumed - 1;
+			} else if (h_prefix == 1) {
+			    short *n = va_arg(ap, short*);
+			    *n = consumed - 1;
+			} else {
+			    int *n = va_arg(ap, int*);
+			    *n = consumed - 1;
+			}
 		    }
 		    /* This is an odd one: according to the standard,
 		     * "Execution of a %n directive does not increment the
