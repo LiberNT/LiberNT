@@ -1791,6 +1791,186 @@ test_w_prefix_integer_width(void)
     check_valid_prefix_bytes("n-I64wd", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
 }
 
+
+static void
+check_invalid_prefix_bytes(const char *name, int r, int e, const unsigned char *actual, size_t len)
+{
+    ok(r == 0, "%s ret=%d\n", name, r);
+    ok(e == EINVAL, "%s errno=%d\n", name, e);
+    ok(!memcmp(actual, "ZZZZZZZZZZZZ", len), "%s destination differs\n", name);
+}
+
+static void
+check_failed_integer_bytes(const char *name, int r, int e, const unsigned char *actual)
+{
+    ok(r == 0, "%s ret=%d\n", name, r);
+    ok(e == 0, "%s errno=%d\n", name, e);
+    ok(!memcmp(actual, "ZZZZZZZZZZZZ", 12), "%s destination differs\n", name);
+}
+
+static void
+test_legacy_integer_prefixes(void)
+{
+    union { unsigned char b[12]; long long v; } nu;
+    char zbuf[16];
+    wchar_t zwide[8];
+    int r, e;
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("19", "%I", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-Idec", r, e, nu.b, "\x13\0\0\0\0\0\0\0ZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("010", "%I", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-Ioct", r, e, nu.b, "\x08\0\0\0\0\0\0\0ZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("0x1f", "%I", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-Ihex", r, e, nu.b, "\x1f\0\0\0\0\0\0\0ZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%I", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-Ineg", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%I", nu.b);
+    e = errno;
+    check_failed_integer_bytes("n-Ibad", r, e, nu.b);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("", "%I", nu.b);
+    e = errno;
+    ok(r == EOF, "n-Iempty ret=%d\n", r);
+    ok(e == 0, "n-Iempty errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-Iempty destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("0x", "%I", nu.b);
+    e = errno;
+    ok(r == EOF, "n-Ihexend ret=%d\n", r);
+    ok(e == 0, "n-Ihexend errno=%d\n", e);
+    ok(!memcmp(nu.b, "ZZZZZZZZZZZZ", 12), "n-Ihexend destination differs\n");
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("0xg", "%I", nu.b);
+    e = errno;
+    check_failed_integer_bytes("n-Ihexbad", r, e, nu.b);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("12345", "%3I", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-Iwidth", r, e, nu.b, "\x7b\0\0\0\0\0\0\0ZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("1", "%0I", nu.b);
+    e = errno;
+    check_failed_integer_bytes("n-Izerowidth", r, e, nu.b);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("19", "%*I", nu.b);
+    e = errno;
+    check_failed_integer_bytes("n-Isuppressed", r, e, nu.b);
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    fill8(zbuf);
+    errno = 0;
+    r = psscanf_s("1fz", "%I%c", nu.b, zbuf, (unsigned)1);
+    e = errno;
+    ok(r == 2, "n-Ichar ret=%d\n", r);
+    ok(e == 0, "n-Ichar errno=%d\n", e);
+    ok(!memcmp(nu.b, "\1\0\0\0\0\0\0\0ZZZZ", 12), "n-Ichar destination differs\n");
+    ok(zbuf[0] == 'f', "n-Ichar ch=%02x\n", (unsigned char)zbuf[0]);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("1", "%If", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-If", r, e, nu.b, "\1\0\0\0\0\0\0\0ZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%In", nu.b);
+    e = errno;
+    check_failed_integer_bytes("n-In", r, e, nu.b);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%I8d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-I8d", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%I16d", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-I16d", r, e, nu.b, "\xff\xff\xff\xff\xff\xff\xff\xffZZZZ", 12);
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%qd", nu.b);
+    e = errno;
+    check_invalid_prefix_bytes("n-qd", r, e, nu.b, 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("x", "%qn", nu.b);
+    e = errno;
+    check_invalid_prefix_bytes("n-qn", r, e, nu.b, 12);
+    fill8(zbuf);
+    errno = 0;
+    r = psscanf_s("x", "%qc", zbuf, (unsigned)1);
+    e = errno;
+    check_invalid_prefix_bytes("n-qc", r, e, (unsigned char *)zbuf, 8);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("1", "%qf", nu.b);
+    e = errno;
+    check_invalid_prefix_bytes("n-qf", r, e, nu.b, 12);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("1", "%qp", nu.b);
+    e = errno;
+    check_invalid_prefix_bytes("n-qp", r, e, nu.b, 12);
+    fill8(zbuf);
+    errno = 0;
+    r = psscanf_s("a", "%q[abc]", zbuf, (unsigned)8);
+    e = errno;
+    check_invalid_prefix_bytes("n-qset", r, e, (unsigned char *)zbuf, 8);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("-1", "%Qd", nu.b);
+    e = errno;
+    check_invalid_prefix_bytes("n-Qd", r, e, nu.b, 12);
+
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("1", "%jf", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-jfloat", r, e, nu.b, "\0\0\x80\x3fZZZZZZZZ", 12);
+    fill8(zbuf);
+    errno = 0;
+    r = psscanf_s("x", "%js", zbuf, (unsigned)8);
+    e = errno;
+    check_valid_prefix_bytes("n-jstr", r, e, (unsigned char *)zbuf, "x\0ZZZZZZ", 8);
+    memset(nu.b, 'Z', sizeof(nu.b));
+    errno = 0;
+    r = psscanf_s("1", "%jp", nu.b);
+    e = errno;
+    check_valid_prefix_bytes("n-jptr", r, e, nu.b, "\1\0\0\0\0\0\0\0ZZZZ", 12);
+    fill8(zbuf);
+    errno = 0;
+    r = psscanf_s("a", "%j[abc]", zbuf, (unsigned)8);
+    e = errno;
+    check_valid_prefix_bytes("n-jset", r, e, (unsigned char *)zbuf, "a\0ZZZZZZ", 8);
+    fillw(zwide);
+    errno = 0;
+    r = psscanf_s("x", "%jC", zwide, (unsigned)1);
+    e = errno;
+    ok(r == 1, "n-jwchar ret=%d\n", r);
+    ok(e == 0, "n-jwchar errno=%d\n", e);
+    ok(zwide[0] == L'x' && zwide[1] == L'Z', "n-jwchar destination differs\n");
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -2464,4 +2644,5 @@ START_TEST(secure_scanf)
     test_count_input_end();
     test_integer_prefix_combinations();
     test_w_prefix_integer_width();
+    test_legacy_integer_prefixes();
 }
