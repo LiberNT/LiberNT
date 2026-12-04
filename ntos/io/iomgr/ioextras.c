@@ -612,7 +612,7 @@ IoBoostThreadIo(
         return STATUS_SUCCESS;
     }
 
-    /* TODO: the registered drivers are not asked to raise requests the thread already has queued */
+    /* TODO: when the registered drivers are called is not known; none is for a thread whether or not it has a request pending with one */
     UNREFERENCED_PARAMETER(TargetPriority);
 
     InterlockedIncrement((PLONG)&Thread->IoBoostCount);
