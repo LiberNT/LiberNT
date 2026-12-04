@@ -42,9 +42,13 @@ typedef PVOID HANDLE;
 #define FALSE 0
 #define NULL ((void *)0)
 #define _In_
+#define _Out_
 #define _In_opt_
 #define _Inout_
 #define _In_reads_opt_(x)
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#define DWM_PRESENT_MAX_MOVES 8u
 #define UNREFERENCED_PARAMETER(x) ((void)(x))
 #define RtlZeroMemory(p, n) memset((p), 0, (n))
 #define STATUS_SUCCESS ((NTSTATUS)0)
@@ -63,6 +67,8 @@ typedef PVOID HANDLE;
 static int Failures;
 #define ASSERT(x) do { if (!(x)) { printf("assertion failed: %s\n", #x); Failures++; } } while (0)
 typedef struct { LONG left, top, right, bottom; } RECT, RECTL;
+typedef struct { LONG x, y; } POINTL;
+typedef struct { POINTL SourcePoint; RECTL DestRect; } DWM_MOVE_RECT, D3DKMT_MOVE_RECT;
 typedef struct { BOOLEAN UseDodLayout; BOOLEAN IsDisplayOnlyDriver; } MINIPORT_CONTEXT;
 typedef struct { MINIPORT_CONTEXT *MiniportContext; } DXGKRNL_ADAPTER, *PDXGKRNL_ADAPTER;
 typedef struct
@@ -146,7 +152,7 @@ static void Present(BOOLEAN Committed, BOOLEAN Headless, NTSTATUS Expected, int 
     Current.VidPnCommitted = Committed;
     Current.HeadlessDesktop = Headless;
     MiniportPresents = SharedPrimaryPresents = GopBlits = 0;
-    Status = DxgkpPresentSourceRects(&Adapter, NULL, 0, 0, &Rect, 1, "test");
+    Status = DxgkpPresentSourceRects(&Adapter, NULL, 0, 0, &Rect, 1, NULL, 0, "test");
     if (Status != Expected || MiniportPresents != ExpectedPresents || SharedPrimaryPresents != ExpectedPresents)
     {
         printf("FAIL present committed=%d headless=%d: status 0x%08x miniport %d shared-primary %d gop %d\n",
@@ -192,6 +198,7 @@ int main(void)
 '''
 
 program = fixture
+program += extract('display.c', 'DxgkpClipMove')
 program += extract('display.c', 'DxgkpPresentSourceRects')
 program += extract('present.c', 'DxgkpPrepareDetachedDesktopPresent')
 program += harness
