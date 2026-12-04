@@ -1249,6 +1249,24 @@ AhciCommandFailed(
     }
 }
 
+/* With no device on the wire after a PhyRdy or connect change, StorAHCI fails what the port holds with
+ * SRB_STATUS_NO_DEVICE and treats the device as gone, so later requests fail at once instead of timing out. */
+static
+VOID
+AhciPortDeviceGone(
+    _In_ PAHCI_ADAPTER Adapter,
+    _In_ PAHCI_PORT Port)
+{
+    PSCSI_REQUEST_BLOCK Srb = Port->ActiveSrb;
+
+    AhciStopCommandEngine(Adapter, Port, 500);
+    Port->DeviceType = AhciDeviceNone;
+    Port->ActiveKind = AhciCommandIdle;
+    Port->ActiveSrb = NULL;
+    if (Srb != NULL)
+        AhciCompleteSrb(Adapter, Srb, SRB_STATUS_NO_DEVICE);
+}
+
 /* Storport entry points */
 
 static
@@ -1283,6 +1301,11 @@ AhciHwInterrupt(
 
         if (Status & AHCI_PX_IS_PRESENCE)
         {
+            if (Port->DeviceType != AhciDeviceNone &&
+                (AhciPortRead(Adapter, Port, AHCI_PX_SSTS) & AHCI_PX_SSTS_DET_MASK) != AHCI_PX_SSTS_DET_PRESENT)
+            {
+                AhciPortDeviceGone(Adapter, Port);
+            }
             /* TODO: probe devices attached after start; only the change is reported */
             StorPortNotification(BusChangeDetected, Adapter, (UCHAR)i);
         }
