@@ -179,7 +179,8 @@ static void RunCase(CTRLC_CASE *Case, CTRLC_SOURCE Source)
     {
         TypeKeyRecords(3, 'C', LEFT_CTRL_PRESSED, 1);
     }
-    Case->HandlerCalled = (WaitForSingleObject(CtrlEvent, Source == CtrlCWritten ? 300 : 3000) == WAIT_OBJECT_0);
+    Case->HandlerCalled = (WaitForSingleObject(CtrlEvent, Source == CtrlCWritten ||
+                                               (Source == CtrlCKeyboard && !Case->Foreground) ? 300 : 3000) == WAIT_OBJECT_0);
     Case->FirstEndedByCtrlC = (WaitForSingleObject(Thread, 500) == WAIT_OBJECT_0);
     if (!Case->FirstEndedByCtrlC)
         TypeText(L"\r");
