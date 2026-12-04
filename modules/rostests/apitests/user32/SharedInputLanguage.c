@@ -532,6 +532,25 @@ static const struct LayoutKey samiKeys[] =
     {0x2c, 'Z', LayoutAltGr, 0x017e},
 };
 
+static const struct LayoutKey swissFrenchKeys[] =
+{
+    {0x15, 'Z', 0, L'z'},
+    {0x15, 'Z', LayoutCapsLock, L'Z'},
+    {0x2c, 'Y', 0, L'y'},
+    {0x1a, VK_OEM_1, 0, 0x00e8},
+    {0x1a, VK_OEM_1, LayoutAltGr, L'['},
+    {0x27, VK_OEM_7, LayoutCapsLock, 0x00e9},
+    {0x29, VK_OEM_2, 0, 0x00a7},
+    {0x2b, VK_OEM_8, LayoutCtrl, 0x001c},
+    {0x2b, VK_OEM_8, LayoutAltGr, L'}'},
+    {0x02, '1', LayoutAltGr, 0x00a6},
+    {0x08, '7', LayoutAltGr, L'|'},
+    {0x10, 'Q', LayoutAltGr, 0},
+    {0x56, VK_OEM_102, LayoutCtrl, 0x001c},
+    {0x56, VK_OEM_102, LayoutAltGr, L'\\'},
+    {0x7c, VK_TAB, 0, L'\t'},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -806,6 +825,41 @@ static void CheckSakhaLigatures(HKL layout)
     }
 }
 
+static void CheckSwissFrenchComposition(HKL layout, const WCHAR *name)
+{
+    static const struct
+    {
+        UINT scan, vk, modifiers, followingScan, followingVk;
+        WCHAR accent, result;
+    } cases[] =
+    {
+        {0x0d, VK_OEM_6, 0, 0x1e, 'A', L'^', 0x00e2},
+        {0x0d, VK_OEM_6, LayoutShift, 0x12, 'E', L'`', 0x00e8},
+        {0x0d, VK_OEM_6, LayoutAltGr, 0x31, 'N', L'~', 0x00f1},
+        {0x1b, VK_OEM_3, 0, 0x39, VK_SPACE, 0x00a8, L'"'},
+    };
+    BYTE plain[256] = {0};
+    WCHAR text[8] = {0};
+    UINT i;
+    int length;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        BYTE state[256] = {0};
+
+        SetLayoutKeyboardState(state, cases[i].modifiers);
+        length = ToUnicodeEx(cases[i].vk, cases[i].scan, state, text, ARRAYSIZE(text), 0, layout);
+        ok(length == -1 && text[0] == cases[i].accent,
+           "%ls dead key %#x returned %d, U+%04x\n", name, cases[i].vk, length, text[0]);
+        length = ToUnicodeEx(cases[i].followingVk, cases[i].followingScan,
+                             plain, text, ARRAYSIZE(text), 0, layout);
+        ok(length == 1 && text[0] == cases[i].result,
+           "%ls dead key followed by %#x returned %d, U+%04x\n",
+           name, cases[i].followingVk, length, text[0]);
+    }
+    ToUnicodeEx(VK_SPACE, 0x39, plain, text, ARRAYSIZE(text), 0, layout);
+}
+
 START_TEST(RegionalKeyboardLayouts)
 {
     static const struct
@@ -840,6 +894,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0000043B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0000083B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0001083B", samiKeys, ARRAYSIZE(samiKeys)},
+        {L"0000100C", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -914,6 +969,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckSakhaLigatures(layout);
             else if (cases[i].keys == samiKeys)
                 CheckSamiComposition(layout, name, !lstrcmpiW(name, L"0000043B"));
+            else if (cases[i].keys == swissFrenchKeys)
+                CheckSwissFrenchComposition(layout, name);
         }
 
         if (GetKeyboardLayout(0) != saved)
