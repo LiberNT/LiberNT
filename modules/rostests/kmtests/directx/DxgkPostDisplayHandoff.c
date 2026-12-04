@@ -387,6 +387,29 @@ DxgkPostDisplayTestBootScreenAction(VOID)
     ok_bool_false(DxgkPostDisplayCoreBootLogHoldsDisplay(FALSE, TRUE), "a boot log that gave the display up does not hold it, copy or not");
 }
 
+static
+VOID
+DxgkPostDisplayTestDesktopSourceSize(VOID)
+{
+    UINT Width, Height;
+
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 1920UL);
+    ok_eq_ulong(Height, 1080UL);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 1080, TRUE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 1080UL);
+    ok_eq_ulong(Height, 1920UL);
+    DxgkPostDisplayCoreDesktopSourceSize(0, 0, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 800UL);
+    ok_eq_ulong(Height, 600UL);
+    DxgkPostDisplayCoreDesktopSourceSize(1920, 0, FALSE, 800, 600, &Width, &Height);
+    ok_eq_ulong(Width, 800UL);
+    ok_eq_ulong(Height, 600UL);
+    ok_bool_false(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 1920, 1080), "a firmware raster below the monitor's preferred one is replaced");
+    ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(1920, 1080, 1920, 1080), "the firmware running the preferred raster keeps its timing");
+    ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 0, 0), "without a preferred raster the firmware timing stands");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
@@ -396,6 +419,7 @@ START_TEST(DxgkPostDisplayHandoff)
     DxgkPostDisplayTestPciLocation();
     DxgkPostDisplayTestClaim();
     DxgkPostDisplayTestHeadlessSize();
+    DxgkPostDisplayTestDesktopSourceSize();
     DxgkPostDisplayTestBootScreenAction();
     DxgkPostDisplayTestFirmwareScanout();
     DxgkPostDisplayTestDisplayOnlyCommitsAtStart();

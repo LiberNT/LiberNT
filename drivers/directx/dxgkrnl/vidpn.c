@@ -8322,6 +8322,38 @@ DxgkpIsRefreshRateSpecified(
 }
 
 BOOLEAN
+DxgkVidPnQueryTargetMonitorPreferredSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height)
+{
+    PDXGKP_MONITOR_SOURCE_MODESET MonitorSet;
+    ULONG TargetIndex;
+    SIZE_T Index;
+
+    *Width = *Height = 0;
+    ASSERT(VidPn != NULL);
+    ASSERT(VidPn->Signature == DXGKP_VIDPN_SIGNATURE);
+    TargetIndex = DxgkVidPnTargetIndexFromId(VidPn, TargetId);
+    MonitorSet = TargetIndex != MAXULONG ? VidPn->MonitorModeSets[TargetIndex] : NULL;
+    for (Index = 0; MonitorSet != NULL && Index < MonitorSet->NumModes; Index++)
+    {
+        CONST D3DKMDT_MONITOR_SOURCE_MODE *Mode = &MonitorSet->Modes[Index];
+
+        if (Mode->Preference != D3DKMDT_MP_PREFERRED ||
+            Mode->Origin != D3DKMDT_MCO_MONITORDESCRIPTOR ||
+            Mode->VideoSignalInfo.ActiveSize.cx == 0 ||
+            Mode->VideoSignalInfo.ActiveSize.cy == 0)
+            continue;
+        *Width = Mode->VideoSignalInfo.ActiveSize.cx;
+        *Height = Mode->VideoSignalInfo.ActiveSize.cy;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+BOOLEAN
 DxgkVidPnQueryMonitorPreferredMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_ PULONG Width,
