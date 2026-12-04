@@ -5,9 +5,11 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/sdk/lib/udmihelp)
 
 list(APPEND SOURCE
+    D3DClick.c
     D3DMark.c
     D3DStats.c
     DriverFiles.c
+    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dclick.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dhud.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dmark.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dstats.c

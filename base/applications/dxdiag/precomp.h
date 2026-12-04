@@ -119,6 +119,14 @@ BOOL DDFullscreenTest(GUID *lpDevice, HWND hWnd, BOOL BootMode, PD3DTEST_RESULT 
 extern const CHAR D3DTestShaderSource[];
 VOID D3DTestButton(HWND hPage, GUID *lpDevice, D3DTEST_API Api, UINT ButtonId);
 BOOL D3D78BootTests(VOID);
+typedef struct
+{
+    RECT Window;
+    BOOL Down;
+} D3DTEST_CLICK, *PD3DTEST_CLICK;
+
+VOID D3DTestClickBegin(PD3DTEST_CLICK Click, const RECT *Window, BOOL Down);
+BOOL D3DTestClickOutside(PD3DTEST_CLICK Click, BOOL Down, POINT Cursor);
 BOOL D3DTestContinue(PD3DTEST_RESULT Result, DWORD Start, DWORD *Elapsed);
 BOOL D3DTestFail(PD3DTEST_RESULT Result, PCSTR Api, PCSTR Stage, HRESULT Status);
 VOID D3DTestStatsBegin(D3DTEST_STATS *Stats);
