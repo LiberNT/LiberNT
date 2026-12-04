@@ -522,6 +522,20 @@ static void CRYPT_CheckTrustedStatus(HCERTSTORE hRoot,
         CertFreeCertificateContext(trustedRoot);
 }
 
+static void CRYPT_SetIssuerPublicKeyHash(PCCERT_CONTEXT subject,
+ PCCERT_CONTEXT issuer)
+{
+    const CRYPT_BIT_BLOB *key = &issuer->pCertInfo->SubjectPublicKeyInfo.PublicKey;
+    BYTE hash[16];
+    CRYPT_DATA_BLOB blob = { sizeof(hash), hash };
+
+    if (CryptHashCertificate(0, CALG_MD5, 0, key->pbData, key->cbData, hash,
+     &blob.cbData))
+        CertSetCertificateContextProperty(subject,
+         CERT_ISSUER_PUBLIC_KEY_MD5_HASH_PROP_ID,
+         CERT_SET_PROPERTY_INHIBIT_PERSIST_FLAG, &blob);
+}
+
 static void CRYPT_CheckRootCert(HCERTSTORE hRoot,
  PCERT_CHAIN_ELEMENT rootElement)
 {
@@ -1975,6 +1989,10 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
              (void *)chain->rgpElement[i]->pCertContext, 0, NULL))
                 chain->rgpElement[i - 1]->TrustStatus.dwErrorStatus |=
                  CERT_TRUST_IS_NOT_SIGNATURE_VALID;
+            else
+                CRYPT_SetIssuerPublicKeyHash(
+                 chain->rgpElement[i - 1]->pCertContext,
+                 chain->rgpElement[i]->pCertContext);
             /* Once a path length constraint has been violated, every remaining
              * CA cert's basic constraints is considered invalid.
              */

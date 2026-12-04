@@ -337,10 +337,84 @@ static void Test_NonClientMetricsSize(void)
     ok(!ret, "SPI_GETNONCLIENTMETRICS (%u) succeeded\n", Legacy.cbSize);
 }
 
+static BOOL ReadUserPreferencesMask(BYTE *Mask, DWORD *Size)
+{
+    HKEY Key;
+    DWORD Type = 0;
+    LONG Error;
+
+    *Size = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    *Size = 16;
+    Error = RegQueryValueExW(Key, L"UserPreferencesMask", NULL, &Type, Mask, Size);
+    RegCloseKey(Key);
+    return Error == ERROR_SUCCESS && Type == REG_BINARY;
+}
+
+static void Test_ClientAreaAnimation(void)
+{
+    BYTE Mask[16] = { 0 }, Previous[16] = { 0 };
+    BOOL Value, Saved, Effects, MenuAnimation;
+    DWORD Size, PreviousSize;
+    BOOL ret;
+
+    Value = 7;
+    ret = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Value, 0);
+    ok(ret, "SPI_GETCLIENTAREAANIMATION failed: %lu\n", GetLastError());
+    ok(Value == TRUE, "client area animation is %d by default\n", Value);
+    Saved = Value;
+    SystemParametersInfoW(SPI_GETMENUANIMATION, 0, &MenuAnimation, 0);
+    SystemParametersInfoW(SPI_GETUIEFFECTS, 0, &Effects, 0);
+
+    ret = SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)FALSE, SPIF_UPDATEINIFILE);
+    ok(ret, "SPI_SETCLIENTAREAANIMATION(FALSE) failed: %lu\n", GetLastError());
+    Value = 7;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Value, 0);
+    ok(Value == FALSE, "client area animation is %d after clearing it\n", Value);
+    ret = ReadUserPreferencesMask(Previous, &PreviousSize);
+    ok(ret, "UserPreferencesMask not stored\n");
+    ok(PreviousSize == 8, "UserPreferencesMask is %lu bytes\n", PreviousSize);
+    ok(ret && PreviousSize == 8 && !(Previous[4] & 0x02), "stored client area animation bit is set: %02x\n", Previous[4]);
+    ok(ret && !!(Previous[0] & 0x02) == !!MenuAnimation, "stored menu animation bit %02x, expected %d\n", Previous[0], MenuAnimation);
+    ok(ret && !!(Previous[3] & 0x80) == !!Effects, "stored UI effects bit %02x, expected %d\n", Previous[3], Effects);
+
+    ret = SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)TRUE, SPIF_UPDATEINIFILE);
+    ok(ret, "SPI_SETCLIENTAREAANIMATION(TRUE) failed: %lu\n", GetLastError());
+    Value = 7;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Value, 0);
+    ok(Value == TRUE, "client area animation is %d after setting it\n", Value);
+    ret = ReadUserPreferencesMask(Mask, &Size);
+    ok(ret && Size == 8, "UserPreferencesMask read %d, %lu bytes\n", ret, Size);
+    ok(ret && Size == 8 && (Mask[4] & 0x02), "stored client area animation bit is clear: %02x\n", Mask[4]);
+    ok(ret && Size == PreviousSize && Mask[4] == (Previous[4] | 0x02) && !memcmp(Mask, Previous, 4) &&
+       !memcmp(Mask + 5, Previous + 5, 3), "other stored preferences changed\n");
+
+    ret = SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)FALSE, 0);
+    ok(ret, "SPI_SETCLIENTAREAANIMATION(FALSE) failed: %lu\n", GetLastError());
+    ret = SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)5, 0);
+    ok(ret, "SPI_SETCLIENTAREAANIMATION(5) failed: %lu\n", GetLastError());
+    Value = 7;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Value, 0);
+    ok(Value == TRUE, "client area animation is %d after setting 5\n", Value);
+    ret = ReadUserPreferencesMask(Mask, &Size);
+    ok(ret && Size == 8 && (Mask[4] & 0x02), "a change without SPIF_UPDATEINIFILE reached the registry: %02x\n", Mask[4]);
+
+    ret = SystemParametersInfoW(SPI_SETUIEFFECTS, 0, (PVOID)FALSE, 0);
+    ok(ret, "SPI_SETUIEFFECTS(FALSE) failed: %lu\n", GetLastError());
+    Value = 7;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &Value, 0);
+    ok(Value == TRUE, "client area animation is %d with UI effects off\n", Value);
+    SystemParametersInfoW(SPI_SETUIEFFECTS, 0, (PVOID)(ULONG_PTR)Effects, 0);
+
+    SystemParametersInfoW(SPI_SETCLIENTAREAANIMATION, 0, (PVOID)(ULONG_PTR)Saved, SPIF_UPDATEINIFILE);
+}
+
 START_TEST(SystemParametersInfo)
 {
     test_modern_queries();
     Test_NonClientMetricsSize();
+    Test_ClientAreaAnimation();
 
     RegisterSimpleClass(SysParamsTestProc, L"sysparamstest");
     hWnd1 = CreateWindowW(L"sysparamstest", L"sysparamstest", WS_OVERLAPPEDWINDOW,

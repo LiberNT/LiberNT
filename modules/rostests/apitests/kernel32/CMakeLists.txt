@@ -175,6 +175,7 @@ list(APPEND SOURCE
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
     StdHandleInheritance.c
+    StdHandleStartupFlags.c
     StreamRename.c
     StrippedImageLayout.c
     PosixRename.c
@@ -270,6 +271,7 @@ list(APPEND SOURCE
     WaitFileHandle.c
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
+    WorkItemException.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c

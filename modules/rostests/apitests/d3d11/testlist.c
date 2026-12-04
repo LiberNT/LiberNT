@@ -4,6 +4,8 @@
 extern void func_cb_offset(void);
 extern void func_clear_view(void);
 extern void func_format_rules(void);
+extern void func_device_commit(void);
+extern void func_device_flags(void);
 extern void func_hal_render(void);
 extern void func_hal_resource(void);
 extern void func_hazards(void);
@@ -30,6 +32,8 @@ const struct test winetest_testlist[] =
     { "cb_offset", func_cb_offset },
     { "clear_view", func_clear_view },
     { "format_rules", func_format_rules },
+    { "device_commit", func_device_commit },
+    { "device_flags", func_device_flags },
     { "hal_render", func_hal_render },
     { "hal_resource", func_hal_resource },
     { "hazards", func_hazards },

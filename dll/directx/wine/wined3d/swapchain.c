@@ -582,13 +582,18 @@ static BOOL swapchain_composition_publish_pixels(struct wined3d_swapchain *swapc
     RECT source_rect, draw_rect;
     const RECT *present_source = NULL, *present_draw = NULL;
     const BYTE *bits;
+    BYTE *swizzled = NULL;
+    unsigned int publish_pitch = pitch;
+    BOOL rgba;
     HRESULT hr;
     unsigned int i;
 
     InitOnceExecuteOnce(&swapchain_dwmapi_once, swapchain_init_dwmapi, NULL, NULL);
     if (!dwmp_publish_window_pixels || !memory)
         return FALSE;
-    if (format_id != WINED3DFMT_B8G8R8A8_UNORM && format_id != WINED3DFMT_B8G8R8X8_UNORM)
+    rgba = format_id == WINED3DFMT_R8G8B8A8_UNORM || format_id == WINED3DFMT_R8G8B8X8_UNORM;
+    /* FIXME: R16G16B16A16_FLOAT and R10G10B10A2_UNORM composition chains still go through the GDI path */
+    if (format_id != WINED3DFMT_B8G8R8A8_UNORM && format_id != WINED3DFMT_B8G8R8X8_UNORM && !rgba)
         return FALSE;
 
     for (i = 0; src_rects && i < rect_count; ++i)
@@ -622,8 +627,34 @@ static BOOL swapchain_composition_publish_pixels(struct wined3d_swapchain *swapc
         return FALSE;
 
     bits = (const BYTE *)memory + source_rect.top * pitch + source_rect.left * 4;
-    hr = dwmp_publish_window_pixels(swapchain->win_handle, &draw_rect, bits, pitch,
+    if (rgba)
+    {
+        unsigned int copy_width = source_rect.right - source_rect.left;
+        unsigned int copy_height = source_rect.bottom - source_rect.top;
+        unsigned int x, y;
+
+        assert(copy_width && copy_height);
+        if (!(swizzled = malloc((size_t)copy_width * copy_height * 4)))
+            return FALSE;
+        for (y = 0; y < copy_height; ++y)
+        {
+            const BYTE *src = bits + (size_t)y * pitch;
+            BYTE *dst = swizzled + (size_t)y * copy_width * 4;
+
+            for (x = 0; x < copy_width; ++x)
+            {
+                dst[x * 4 + 0] = src[x * 4 + 2];
+                dst[x * 4 + 1] = src[x * 4 + 1];
+                dst[x * 4 + 2] = src[x * 4 + 0];
+                dst[x * 4 + 3] = src[x * 4 + 3];
+            }
+        }
+        bits = swizzled;
+        publish_pitch = copy_width * 4;
+    }
+    hr = dwmp_publish_window_pixels(swapchain->win_handle, &draw_rect, bits, publish_pitch,
             swapchain->premultiplied_alpha ? DWM_DX_PUBLISH_PREMULTIPLIED : 0);
+    free(swizzled);
     if (hr == S_OK || hr == S_FALSE)
         return TRUE;
     WARN("Composition pixel publication failed, hr %#lx; falling back to GDI.\n", hr);
@@ -720,6 +751,16 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
         FIXME("Using GDI present.\n");
 
     format = back_buffer->resource.format;
+#ifdef __REACTOS__
+    if (swapchain->composition)
+    {
+        wined3d_texture_load_location(back_buffer, 0, context, WINED3D_LOCATION_SYSMEM);
+        wined3d_texture_get_pitch(back_buffer, 0, &row_pitch, &slice_pitch);
+        if (swapchain_composition_publish_pixels(swapchain, back_buffer, back_buffer->resource.heap_memory,
+                row_pitch, src_rects, dst_rects, rect_count))
+            return;
+    }
+#endif
     if (!format->ddi_format)
     {
         WARN("Cannot create a DC for format %s.\n", debug_d3dformat(format->id));
@@ -750,12 +791,6 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
 
     TRACE("Created source DC %p, bitmap %p for backbuffer %p.\n", src_dc, bitmap, back_buffer);
 
-#ifdef __REACTOS__
-    if (swapchain->composition
-            && swapchain_composition_publish_pixels(swapchain, back_buffer,
-                    create_desc.pMemory, row_pitch, src_rects, dst_rects, rect_count))
-        goto destroy_dc;
-#endif
     if (scroll_rect && !BitBlt(swapchain->dc, scroll_rect->left, scroll_rect->top,
             scroll_rect->right - scroll_rect->left, scroll_rect->bottom - scroll_rect->top,
             swapchain->dc, scroll_rect->left - scroll_offset->x, scroll_rect->top - scroll_offset->y, SRCCOPY))
@@ -793,9 +828,6 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
             ERR("Failed to blit.\n");
     }
 
-#ifdef __REACTOS__
-destroy_dc:
-#endif
     destroy_desc.hDc = src_dc;
     destroy_desc.hBitmap = bitmap;
     if ((status = D3DKMTDestroyDCFromMemory(&destroy_desc)))

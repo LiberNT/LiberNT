@@ -5822,11 +5822,29 @@ static D3D_FEATURE_LEVEL STDMETHODCALLTYPE d3d11_device_GetFeatureLevel(ID3D11De
     return device->state->feature_level;
 }
 
+static UINT d3d_device_get_creation_flags(struct d3d_device *device)
+{
+    IWineDXGIDevice *dxgi_device;
+    UINT flags;
+
+    if (FAILED(IUnknown_QueryInterface(device->outer_unk, &IID_IWineDXGIDevice, (void **)&dxgi_device)))
+    {
+        ERR("Device should implement IWineDXGIDevice.\n");
+        return 0;
+    }
+    flags = IWineDXGIDevice_get_creation_flags(dxgi_device);
+    IWineDXGIDevice_Release(dxgi_device);
+
+    return flags;
+}
+
 static UINT STDMETHODCALLTYPE d3d11_device_GetCreationFlags(ID3D11Device5 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D11Device5(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return d3d_device_get_creation_flags(device);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d11_device_GetDeviceRemovedReason(ID3D11Device5 *iface)
@@ -8330,9 +8348,11 @@ static HRESULT STDMETHODCALLTYPE d3d10_device_CheckCounter(ID3D10Device1 *iface,
 
 static UINT STDMETHODCALLTYPE d3d10_device_GetCreationFlags(ID3D10Device1 *iface)
 {
-    FIXME("iface %p stub!\n", iface);
+    struct d3d_device *device = impl_from_ID3D10Device(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return d3d_device_get_creation_flags(device);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d10_device_OpenSharedResource(ID3D10Device1 *iface,
