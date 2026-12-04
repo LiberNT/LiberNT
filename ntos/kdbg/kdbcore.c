@@ -469,6 +469,7 @@ KdbpSafeReadMemory(
      */
     while ((Bytes > sizeof(ULONG64)) &&
            KdbpIsSystemAddress((ULONG_PTR)Source) &&
+           ((KdbpMemoryProcess() == NULL) || !MmIsSessionAddress(Source)) &&
            ((ULONG_PTR)Source + Bytes > (ULONG_PTR)Source) &&
            MmIsAddressValid(Source))
     {

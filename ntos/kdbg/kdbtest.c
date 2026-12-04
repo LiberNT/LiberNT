@@ -1102,6 +1102,59 @@ KdbpTestMoreMemory(VOID)
     KdbpTestBuildList();
 }
 
+/* A session address reads through the session of the process looked at, and not without one */
+static
+VOID
+KdbpTestSessionMemory(VOID)
+{
+    PLIST_ENTRY Entry;
+    PVOID Image = NULL;
+    PEPROCESS Reader = NULL;
+    USHORT Magic = 0;
+    UCHAR Header[16];
+
+    for (Entry = PsLoadedModuleList.Flink; Entry != &PsLoadedModuleList; Entry = Entry->Flink)
+    {
+        PLDR_DATA_TABLE_ENTRY Module = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+
+        if (MmIsSessionAddress(Module->DllBase))
+        {
+            Image = Module->DllBase;
+            break;
+        }
+    }
+    if (Image == NULL)
+    {
+        KdbpPrint("selftest: no session image is loaded, session reads not checked\n");
+        return;
+    }
+
+    if (PsGetCurrentProcess()->Session == NULL)
+    {
+        KdbCurrentProcess = PsGetCurrentProcess();
+        KdbpTestCheck(!NT_SUCCESS(KdbpSafeReadMemory(&Magic, Image, sizeof(Magic))),
+                      "a session address does not read in a process outside every session");
+    }
+
+    for (Entry = PsActiveProcessHead.Flink; Entry != &PsActiveProcessHead; Entry = Entry->Flink)
+    {
+        PEPROCESS Process = CONTAINING_RECORD(Entry, EPROCESS, ActiveProcessLinks);
+
+        if ((Process->Session == NULL) || (Process == PsGetCurrentProcess()))
+            continue;
+        KdbCurrentProcess = Process;
+        if (NT_SUCCESS(KdbpSafeReadMemory(&Magic, Image, sizeof(Magic))) &&
+            NT_SUCCESS(KdbpSafeReadMemory(Header, Image, sizeof(Header))))
+        {
+            Reader = Process;
+            break;
+        }
+    }
+    KdbpTestCheck((Reader != NULL) && (Magic == IMAGE_DOS_SIGNATURE) && (Header[0] == 'M') && (Header[1] == 'Z'),
+                  "the session image at %p reads through a process of its session (magic 0x%04x)", Image, Magic);
+    KdbpTestRestore();
+}
+
 /* bp /1, if, do, ignore and hit counts; display; g, gu and p with a count */
 static
 VOID
@@ -1295,6 +1348,7 @@ static const KDB_TEST_GROUP KdbpTestGroups[] =
     {"walk", "walks of lists that may be damaged", KdbpTestWalks},
     {"lang", "statements, quotes, memory functions and pseudo-registers", KdbpTestLanguage},
     {"view", "text columns, physical memory and list walks", KdbpTestMoreMemory},
+    {"session", "session addresses read through the process looked at", KdbpTestSessionMemory},
     {"ctl", "breakpoint options, display, g, gu and p counts", KdbpTestControl},
     {"script", "aliases, repeat, scripts and the transcript", KdbpTestScripts},
     {"dis", "the disassembler", KdbpTestDisassembler},
