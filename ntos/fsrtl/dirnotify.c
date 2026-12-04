@@ -498,6 +498,14 @@ FsRtlpNameIsUnder(
 
     if (!WatchTree) return FALSE;
 
+    /* The root already ends in the separator, so what is under it starts right after its name */
+    if ((Directory->Length >= sizeof(WCHAR)) &&
+        (*(PWCHAR)&Directory->Buffer[Directory->Length - sizeof(WCHAR)] == L'\\'))
+    {
+        *RelativeOffset = Directory->Length;
+        return TRUE;
+    }
+
     if (*(PWCHAR)&Target->Buffer[Directory->Length] != L'\\') return FALSE;
 
     *RelativeOffset = (USHORT)(Directory->Length + sizeof(WCHAR));
@@ -1289,6 +1297,7 @@ static WCHAR FsRtlpLiteRootName[] = L"\\";
 
 #define FSRTL_NOTIFY_FLAG_WATCH_TREE    0x00000001
 #define FSRTL_NOTIFY_FLAG_IGNORE_BUFFER 0x00000002
+#define FSRTL_NOTIFY_REPORT_FLAG_IS_PARENT 0x00000001
 
 static
 PNOTIFY_SYNC
@@ -1359,12 +1368,10 @@ FsRtlNotifyFilterReportChangeLiteEx(
     USHORT Offset;
     PWCHAR Buffer;
     ULONG Length;
-    USHORT i;
 
     PAGED_CODE();
 
-    /* TODO: what the report flags and the last argument change is not known */
-    UNREFERENCED_PARAMETER(NotifyReportFlags);
+    /* TODO: what the last argument changes is not known */
     UNREFERENCED_PARAMETER(Reserved);
 
     if (*NotifySync == NULL)
@@ -1381,12 +1388,13 @@ FsRtlNotifyFilterReportChangeLiteEx(
     Buffer[0] = L'\\';
     RtlCopyMemory(&Buffer[1], RelativeName->Buffer, RelativeName->Length);
 
-    Offset = sizeof(WCHAR);
-    for (i = 0; i < RelativeName->Length / sizeof(WCHAR); i++)
-    {
-        if (RelativeName->Buffer[i] == L'\\')
-            Offset = (USHORT)((i + 2) * sizeof(WCHAR));
-    }
+    /*
+     * The reporter says whether the watched directory is the parent of what
+     * changed. If it is not, the change lies deeper and only watches of the
+     * whole tree hear of it: the name is then given no final component, so
+     * its parent is never the watched directory itself.
+     */
+    Offset = (NotifyReportFlags & FSRTL_NOTIFY_REPORT_FLAG_IS_PARENT) ? (USHORT)sizeof(WCHAR) : (USHORT)Length;
 
     FullName.Buffer = (PCHAR)Buffer;
     FullName.Length = (USHORT)Length;

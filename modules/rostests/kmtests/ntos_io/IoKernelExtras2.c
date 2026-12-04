@@ -866,6 +866,22 @@ TestCachedFile(VOID)
 
     pThreshold((PVOID)(ULONG_PTR)0x12345678, 16);
 
+    {
+        typedef NTSTATUS (NTAPI *PGET_EXTENTS)(PFILE_OBJECT, ULONG, LONGLONG, LONGLONG, PVOID);
+        PGET_EXTENTS pGetExtents = Routine(L"FsRtlGetFileExtents");
+        struct { ULONG Count; ULONG Pad; ULONG64 Extents[8]; } Answer;
+
+        if (pGetExtents && NT_SUCCESS(ObReferenceObjectByHandle(File, FILE_READ_DATA, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL)))
+        {
+            RtlZeroMemory(&Answer, sizeof(Answer));
+            Answer.Count = 4;
+            Status = pGetExtents(FileObject, 0, 0, 0x1000, &Answer);
+            ok(!NT_SUCCESS(Status), "a file not on direct access storage answered 0x%lx\n", Status);
+            trace("extents of a cached file: 0x%lx\n", Status);
+            ObDereferenceObject(FileObject);
+        }
+    }
+
     ZwClose(File);
 }
 
