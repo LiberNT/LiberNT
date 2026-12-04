@@ -265,6 +265,110 @@ TestMappingRoundtrip(VOID)
     FreeSid(Sid2);
 }
 
+static
+BOOL
+VirtualLogon(PCWSTR Account, PCWSTR Domain, DWORD *Error)
+{
+    WCHAR AccountName[64], DomainName[64];
+    HANDLE Token = NULL;
+    BOOL Result;
+
+    wcscpy(AccountName, Account);
+    wcscpy(DomainName, Domain);
+    SetLastError(0xdeadbeef);
+    Result = pLogonUserExExW(AccountName, DomainName, (LPWSTR)L"",
+                             LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_VIRTUAL,
+                             NULL, &Token, NULL, NULL, NULL, NULL);
+    *Error = GetLastError();
+    if (Token != NULL)
+        CloseHandle(Token);
+    return Result;
+}
+
+static
+NTSTATUS
+ServiceLogonRight(PSID Sid, BOOL Add)
+{
+    LSA_OBJECT_ATTRIBUTES Attributes;
+    LSA_UNICODE_STRING Right;
+    LSA_HANDLE Policy;
+    NTSTATUS Status;
+
+    ZeroMemory(&Attributes, sizeof(Attributes));
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_LOOKUP_NAMES | POLICY_CREATE_ACCOUNT, &Policy);
+    if (Status != STATUS_SUCCESS)
+        return Status;
+    RtlInitUnicodeString(&Right, SE_SERVICE_LOGON_NAME);
+    Status = Add ? LsaAddAccountRights(Policy, Sid, &Right, 1)
+                 : LsaRemoveAccountRights(Policy, Sid, FALSE, &Right, 1);
+    LsaClose(Policy);
+    return Status;
+}
+
+static
+void
+TestVirtualUsersLogon(VOID)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = { SECURITY_NT_AUTHORITY };
+    LSA_SID_NAME_MAPPING_OPERATION_INPUT Input;
+    UNICODE_STRING Domain, Empty, Account, ServiceDomain;
+    PSID DomainSid = NULL, AccountSid = NULL;
+    NTSTATUS Status;
+    DWORD LogonError;
+    BOOL Result;
+    int Error;
+
+    if (pLogonUserExExW == NULL)
+    {
+        skip("LogonUserExExW not available\n");
+        return;
+    }
+
+    AllocateAndInitializeSid(&NtAuthority, 1, 111, 0, 0, 0, 0, 0, 0, 0, &DomainSid);
+    AllocateAndInitializeSid(&NtAuthority, 3, 111, 0x11111111, 0x22222222, 0, 0, 0, 0, 0, &AccountSid);
+    ok(DomainSid != NULL && AccountSid != NULL, "AllocateAndInitializeSid failed\n");
+    if (DomainSid == NULL || AccountSid == NULL)
+        goto cleanup;
+
+    RtlInitUnicodeString(&Domain, L"LntVirtTestDomain");
+    RtlInitUnicodeString(&Empty, L"");
+    RtlInitUnicodeString(&Account, TEST_ACCOUNT);
+    RtlInitUnicodeString(&ServiceDomain, TEST_DOMAIN);
+    RemoveMapping(&Domain, &Account);
+    RemoveMapping(&Domain, &Empty);
+
+    SetAddInput(&Input, &ServiceDomain, &Account, AccountSid);
+    Status = Manage(LsaSidNameMappingOperation_Add, &Input, &Error);
+    ok(Status == STATUS_INVALID_PARAMETER, "Prefix mismatch: status 0x%08lx\n", Status);
+    ok(Error == LsaSidNameMappingOperation_DomainSidPrefixMismatch, "Prefix mismatch: error %d\n", Error);
+
+    SetAddInput(&Input, &Domain, &Empty, DomainSid);
+    Status = Manage(LsaSidNameMappingOperation_Add, &Input, &Error);
+    ok(Status == STATUS_SUCCESS, "Domain add: status 0x%08lx\n", Status);
+    SetAddInput(&Input, &Domain, &Account, AccountSid);
+    Status = Manage(LsaSidNameMappingOperation_Add, &Input, &Error);
+    ok(Status == STATUS_SUCCESS, "Account add: status 0x%08lx\n", Status);
+
+    Result = VirtualLogon(TEST_ACCOUNT, L"LntVirtTestDomain", &LogonError);
+    ok(!Result, "Logon without SeServiceLogonRight unexpectedly succeeded\n");
+    ok(LogonError == ERROR_LOGON_TYPE_NOT_GRANTED, "Logon without SeServiceLogonRight: error %lu\n", LogonError);
+
+    Status = ServiceLogonRight(AccountSid, TRUE);
+    ok(Status == STATUS_SUCCESS, "LsaAddAccountRights: status 0x%08lx\n", Status);
+    Result = VirtualLogon(TEST_ACCOUNT, L"LntVirtTestDomain", &LogonError);
+    ok(Result, "Logon with SeServiceLogonRight: error %lu\n", LogonError);
+    ServiceLogonRight(AccountSid, FALSE);
+
+    RemoveMapping(&Domain, &Account);
+    RemoveMapping(&Domain, &Empty);
+
+cleanup:
+    if (DomainSid)
+        FreeSid(DomainSid);
+    if (AccountSid)
+        FreeSid(AccountSid);
+}
+
 START_TEST(LogonUserVirtual)
 {
     HMODULE Advapi;
@@ -281,5 +385,9 @@ START_TEST(LogonUserVirtual)
     if (pLsaManageSidNameMapping == NULL)
         skip("LsaManageSidNameMapping not available\n");
     else
+    {
         TestMappingRoundtrip();
+        if (SetTcbPrivilege(TRUE, NULL))
+            TestVirtualUsersLogon();
+    }
 }
