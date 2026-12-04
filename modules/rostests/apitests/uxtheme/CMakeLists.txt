@@ -18,6 +18,7 @@ list(APPEND SOURCE
     TextScaling.c
     ThemeChangeRedraw.c
     ThemeDpi.c
+    ThemeParts.c
     SetThemeAppProperties.c
     ThemeRendering.c
     ThemeShellTransition.c
