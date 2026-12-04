@@ -105,7 +105,9 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
   VK_OEM_PA1, VK_TAB, VK_EMPTY, VK_ABNT_C2, /* PA1 */
+#ifndef KBDUR_ENHANCED
   VK_EMPTY,
+#endif
 };
 
 ROSDATA VSC_VK extcode0_to_vk[] = {
