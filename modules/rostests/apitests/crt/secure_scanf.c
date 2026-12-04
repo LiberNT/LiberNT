@@ -2526,6 +2526,105 @@ test_count_prefixes(void)
 }
 
 
+
+static void
+check_int_prefix_case(const char *name, const char *seq, const void *expected)
+{
+    union { unsigned char b[32]; long long v; } u;
+    char format[56], label[80];
+    wchar_t wf[80];
+    unsigned k;
+    int r, e;
+
+    sprintf(format, "%%%sd", seq);
+    for (k = 0; format[k]; k++)
+        wf[k] = (unsigned char)format[k];
+    wf[k] = 0;
+    memset(u.b, 'Z', sizeof(u.b));
+    errno = 0;
+    r = psscanf_s("1x", format, u.b);
+    e = errno;
+    sprintf(label, "n-%s", name);
+    ok(r == 1, "%s ret=%d\n", label, r);
+    ok(e == 0, "%s errno=%d\n", label, e);
+    ok(!memcmp(u.b, expected, 12), "%s destination differs\n", label);
+    memset(u.b, 'Z', sizeof(u.b));
+    errno = 0;
+    r = pswscanf_s(L"1x", wf, u.b);
+    e = errno;
+    sprintf(label, "w-%s", name);
+    ok(r == 1, "%s ret=%d\n", label, r);
+    ok(e == 0, "%s errno=%d\n", label, e);
+    ok(!memcmp(u.b, expected, 12), "%s destination differs\n", label);
+}
+
+static void
+test_int_prefixes(void)
+{
+    static const unsigned char int1[] = { 0x01, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char short1[] = { 0x01, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char i64v1[] = { 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z' };
+
+    check_int_prefix_case("ip-base", "", int1);
+    check_int_prefix_case("ip-h", "h", short1);
+    check_int_prefix_case("ip-hh", "hh", int1);
+    check_int_prefix_case("ip-l", "l", int1);
+    check_int_prefix_case("ip-ll", "ll", i64v1);
+    check_int_prefix_case("ip-w", "w", int1);
+    check_int_prefix_case("ip-hl", "hl", int1);
+    check_int_prefix_case("ip-lh", "lh", int1);
+    check_int_prefix_case("ip-hw", "hw", short1);
+    check_int_prefix_case("ip-wh", "wh", short1);
+    check_int_prefix_case("ip-lw", "lw", int1);
+    check_int_prefix_case("ip-wl", "wl", int1);
+    check_int_prefix_case("ip-L", "L", int1);
+    check_int_prefix_case("ip-Lh", "Lh", int1);
+    check_int_prefix_case("ip-hL", "hL", int1);
+    check_int_prefix_case("ip-Ll", "Ll", int1);
+    check_int_prefix_case("ip-lL", "lL", int1);
+    check_int_prefix_case("ip-Lw", "Lw", int1);
+    check_int_prefix_case("ip-wL", "wL", int1);
+    check_int_prefix_case("ip-hhh", "hhh", int1);
+    check_int_prefix_case("ip-lll", "lll", i64v1);
+    check_int_prefix_case("ip-www", "www", int1);
+    check_int_prefix_case("ip-hhl", "hhl", short1);
+    check_int_prefix_case("ip-hlh", "hlh", short1);
+    check_int_prefix_case("ip-lhh", "lhh", short1);
+    check_int_prefix_case("ip-llh", "llh", i64v1);
+    check_int_prefix_case("ip-lhl", "lhl", int1);
+    check_int_prefix_case("ip-hll", "hll", i64v1);
+    check_int_prefix_case("ip-ww", "ww", int1);
+    check_int_prefix_case("ip-LL", "LL", int1);
+    check_int_prefix_case("ip-LLh", "LLh", int1);
+    check_int_prefix_case("ip-Lhh", "Lhh", short1);
+    check_int_prefix_case("ip-hLh", "hLh", short1);
+    check_int_prefix_case("ip-lLh", "lLh", int1);
+    check_int_prefix_case("ip-Lwh", "Lwh", int1);
+    check_int_prefix_case("ip-Lhw", "Lhw", int1);
+    check_int_prefix_case("ip-wLh", "wLh", int1);
+    check_int_prefix_case("ip-lww", "lww", int1);
+    check_int_prefix_case("ip-hww", "hww", short1);
+    check_int_prefix_case("ip-wwh", "wwh", short1);
+    check_int_prefix_case("ip-LLhh", "LLhh", int1);
+    check_int_prefix_case("ip-lLhh", "lLhh", int1);
+    check_int_prefix_case("ip-Lll", "Lll", i64v1);
+    check_int_prefix_case("ip-llL", "llL", i64v1);
+    check_int_prefix_case("ip-hlw", "hlw", int1);
+    check_int_prefix_case("ip-lhw", "lhw", int1);
+    check_int_prefix_case("ip-hhlw", "hhlw", short1);
+    check_int_prefix_case("ip-I32", "I32", int1);
+    check_int_prefix_case("ip-I64", "I64", i64v1);
+    check_int_prefix_case("ip-j", "j", i64v1);
+    check_int_prefix_case("ip-hI64", "hI64", i64v1);
+    check_int_prefix_case("ip-I64h", "I64h", i64v1);
+    check_int_prefix_case("ip-lI64", "lI64", i64v1);
+    check_int_prefix_case("ip-I64l", "I64l", i64v1);
+    check_int_prefix_case("ip-hhw", "hhw", int1);
+    check_int_prefix_case("ip-hhww", "hhww", int1);
+    check_int_prefix_case("ip-hlhh", "hlhh", int1);
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3206,4 +3305,5 @@ START_TEST(secure_scanf)
     test_char_edges();
     test_float_prefixes();
     test_count_prefixes();
+    test_int_prefixes();
 }
