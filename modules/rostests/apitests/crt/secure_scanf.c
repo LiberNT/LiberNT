@@ -3296,6 +3296,67 @@ test_uppercase_conversions(void)
 }
 
 
+
+
+static void
+test_uppercase_integer_prefixes(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int ret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "z-octal", "17x", 3, "%zO%n%c", 0, 22, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "z-unsigned", "17x", 3, "%zU%n%c", 0, 22, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "z-decimal", "-17x", 4, "%zD%n%c", 0, 22, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "t-octal", "17x", 3, "%tO%n%c", 0, 22, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "t-unsigned", "17x", 3, "%tU%n%c", 0, 22, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "t-decimal", "-17x", 4, "%tD%n%c", 0, 22, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "width0-octal", "17x", 3, "%0O%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "width0-unsigned", "17x", 3, "%0U%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "width0-decimal", "-17x", 4, "%0D%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "amb-unsigned", "17u", 3, "%Iu%n%c", 2, 0, 2, { 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x75 },
+        { "amb-decimal", "-17d", 4, "%Id%n%c", 2, 0, 3, { 0xef, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x5a, 0x5a, 0x5a, 0x5a }, 0x64 },
+        { "amb-auto", "0x17i", 5, "%Ii%n%c", 2, 0, 4, { 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x69 },
+        { "amb-octal", "17o", 3, "%Io%n%c", 2, 0, 2, { 0x0f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x6f },
+        { "amb-hex", "1fx", 3, "%Ix%n%c", 2, 0, 2, { 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "amb-hexcaps", "1fX", 3, "%IX%n%c", 2, 0, 2, { 0x1f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a }, 0x58 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { float f; unsigned int u; void *p; unsigned char b[16]; } out;
+        unsigned char hex[33];
+        int r, e, count, k;
+        char ch;
+        wchar_t winput[12], wformat[20], wch;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "up-n-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "up-n-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "up-w-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "up-w-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3964,6 +4025,7 @@ START_TEST(secure_scanf)
     test_pointer_width();
     test_pointer_prefixes();
     test_uppercase_conversions();
+    test_uppercase_integer_prefixes();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
