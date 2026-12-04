@@ -2892,6 +2892,66 @@ test_mbs_conversion(void)
 }
 
 
+
+static void
+test_float_width_pushback(void)
+{
+    static const struct { const char *name; const char *input; const char *format; int ret; unsigned bits; int count; unsigned ch; } cases[] = {
+        { "expplus-full-w1", "1e+2x", "%1f%n%c", 2, 0x3f800000, 1, 0x65 },
+        { "expplus-full-w2", "1e+2x", "%2f%n%c", 2, 0x3f800000, 2, 0x2b },
+        { "expplus-full-w3", "1e+2x", "%3f%n%c", 2, 0x3f800000, 3, 0x32 },
+        { "expplus-full-w4", "1e+2x", "%4f%n%c", 2, 0x42c80000, 4, 0x78 },
+        { "expplus-full-w5", "1e+2x", "%5f%n%c", 2, 0x42c80000, 4, 0x78 },
+        { "expminus-full-w3", "1e-2x", "%3f%n%c", 2, 0x3f800000, 3, 0x32 },
+        { "expminus-full-w4", "1e-2x", "%4f%n%c", 2, 0x3c23d70a, 4, 0x78 },
+        { "expminus-truncated", "1e-x", "%f%n%c", 2, 0x3f800000, 3, 0x78 },
+        { "expplus-truncated-w2", "1e+x", "%2f%n%c", 2, 0x3f800000, 2, 0x2b },
+        { "expplus-truncated-w3", "1e+x", "%3f%n%c", 2, 0x3f800000, 3, 0x78 },
+        { "expplus-end", "1e+", "%f%n%c", 1, 0x3f800000, 3, 0x5a },
+        { "expminus-end", "1e-", "%f%n%c", 1, 0x3f800000, 3, 0x5a },
+        { "leadexp-w1", " 1e+2x", "%1f%n%c", 2, 0x3f800000, 2, 0x65 },
+        { "leadexp-w2", " 1e+2x", "%2f%n%c", 2, 0x3f800000, 3, 0x2b },
+        { "leadexp-w3", " 1e+2x", "%3f%n%c", 2, 0x3f800000, 4, 0x32 },
+        { "leadexp-w4", " 1e+2x", "%4f%n%c", 2, 0x42c80000, 5, 0x78 },
+        { "leadexp-w5", " 1e+2x", "%5f%n%c", 2, 0x42c80000, 5, 0x78 },
+        { "leadexp-w6", " 1e+2x", "%6f%n%c", 2, 0x42c80000, 5, 0x78 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float f;
+        unsigned bits;
+        int r, e, count;
+        char ch;
+        wchar_t winput[32], wformat[32], wch;
+        unsigned k;
+        f = 9.0f;
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psscanf_s(cases[i].input, cases[i].format, &f, &count, &ch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == cases[i].bits && count == cases[i].count,
+           "n-fwp-%s ret=%d errno=%d bits=%08x count=%d\n", cases[i].name, r, e, bits, count);
+        ok((unsigned char)ch == cases[i].ch, "n-fwp-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; cases[i].input[k]; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        f = 9.0f;
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = pswscanf_s(winput, wformat, &f, &count, &wch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == cases[i].bits && count == cases[i].count,
+           "w-fwp-%s ret=%d errno=%d bits=%08x count=%d\n", cases[i].name, r, e, bits, count);
+        ok((unsigned)wch == cases[i].ch, "w-fwp-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3552,6 +3612,7 @@ START_TEST(secure_scanf)
     ok(e == 0, "w-floatplusdot errno=%d\n", e);
     ok(f == 0.5f, "w-floatplusdot f=%f\n", f);
 
+    test_float_width_pushback();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
