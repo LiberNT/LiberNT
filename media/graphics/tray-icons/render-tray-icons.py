@@ -251,10 +251,7 @@ def prune(c, least, cut):
 def knock_badge(c):
     badge = set().union(*(c.px[name] for name in BADGE))
     if badge:
-        xs = [i for i, j in badge]
-        ys = [j for i, j in badge]
-        box = {(i, j) for i in range(min(xs), max(xs) + 1) for j in range(min(ys), max(ys) + 1)}
-        prune(c, 6 * c.w * c.w, c.knock(box, c.h))
+        c.knock(badge, c.h)
 
 
 def compose(c, light):
@@ -415,13 +412,12 @@ def wired(badge=None):
         sy0 = c.m
         c.frame("white", sx0, sy0, x1, sy0 + sh, w)
         c.rect("dark", sx0 + w, sy0 + w, x1 - w, sy0 + sh - w)
-        if not badge:
-            nw = near(2 * k, sw % 2)
-            nx = sx0 + (sw - nw) // 2
-            c.rect("white", nx, sy0 + sh, nx + nw, c.yb - w)
-            bwid = near(8 * k, sw % 2)
-            bx = sx0 + (sw - bwid) // 2
-            c.rect("white", bx, c.yb - w, bx + bwid, c.yb)
+        nw = near(2 * k, sw % 2)
+        nx = sx0 + (sw - nw) // 2
+        c.rect("white", nx, sy0 + sh, nx + nw, c.yb - w)
+        bwid = near(8 * k, sw % 2)
+        bx = sx0 + (sw - bwid) // 2
+        c.rect("white", bx, c.yb - w, bx + bwid, c.yb)
         pw = near(4 * k, 0)
         ph = round(4 * k)
         pt = c.yb - round(3 * k) - ph
