@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include "dcomposition.h"
 #include <libernt/dwmframe.h>
 #include <libernt/usertouch.h>
 #include <libernt/wtssession.h>
@@ -23,6 +24,7 @@ C_ASSERT(DWM_ROUTINE_SETBLUR == ONEPARAM_ROUTINE_DWMSETBLUR);
 C_ASSERT(DWM_ROUTINE_SETGPUOUTPUT == ONEPARAM_ROUTINE_DWMSETGPUOUTPUT);
 C_ASSERT(DWM_ROUTINE_FLUSH == ONEPARAM_ROUTINE_DWMFLUSH);
 C_ASSERT(DWM_ROUTINE_PRESENTED == ONEPARAM_ROUTINE_DWMPRESENTED);
+C_ASSERT(DWM_ROUTINE_DCOMP == ONEPARAM_ROUTINE_DWMDCOMP);
 
 BOOL FASTCALL
 co_IntRegisterLogonProcess(HANDLE ProcessId, BOOL Register)
@@ -566,6 +568,10 @@ NtUserCallOneParam(
 
         case ONEPARAM_ROUTINE_DWMPRESENTED:
             Result = (DWORD_PTR)IntCompositionDwmPresented(Param);
+            break;
+
+        case ONEPARAM_ROUTINE_DWMDCOMP:
+            Result = (DWORD_PTR)IntDCompositionCall((PVOID)Param);
             break;
 
         case ONEPARAM_ROUTINE_GETINPUTEVENT:
