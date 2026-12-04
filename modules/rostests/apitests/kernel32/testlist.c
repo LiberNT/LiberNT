@@ -26,6 +26,7 @@ extern void func_AuditAlarmApis(void);
 extern void func_BaseSetLastNTError(void);
 extern void func_BaseThreadInitThunk(void);
 extern void func_BackupReadWrite(void);
+extern void func_AnsiDateFormatEnumeration(void);
 extern void func_CalendarDateTime(void);
 extern void func_FatDateTimeConversion(void);
 extern void func_GregorianUtcConversion(void);
@@ -331,6 +332,7 @@ const struct test winetest_testlist[] =
     { "BaseSetLastNTError",          func_BaseSetLastNTError },
     { "BaseThreadInitThunk",         func_BaseThreadInitThunk },
     { "BackupReadWrite",             func_BackupReadWrite },
+    { "AnsiDateFormatEnumeration", func_AnsiDateFormatEnumeration },
     { "CalendarDateTime",            func_CalendarDateTime },
     { "FatDateTimeConversion",       func_FatDateTimeConversion },
     { "GregorianUtcConversion",     func_GregorianUtcConversion },
