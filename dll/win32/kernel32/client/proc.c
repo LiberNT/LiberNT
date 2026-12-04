@@ -3231,7 +3231,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     ULONG ParameterFlags, PrivilegeValue, HardErrorMode, ErrorResponse;
     ULONG_PTR ErrorParameters[2];
     BOOLEAN InJob, SaferNeeded, UseLargePages, HavePrivilege;
-    BOOLEAN QuerySection, SkipSaferAndAppCompat;
+    BOOLEAN QuerySection, SkipSaferAndAppCompat, KernelOpensImage;
     CONTEXT Context;
     BASE_API_MESSAGE CsrMsg[2];
     PBASE_CREATE_PROCESS CreateProcessMsg;
@@ -3926,6 +3926,20 @@ StartScan:
                              PAGE_EXECUTE,
                              SEC_IMAGE,
                              FileHandle);
+    KernelOpensImage = FALSE;
+    if (Status == STATUS_INVALID_IMAGE_HASH &&
+        NT_SUCCESS(NtCreateSection(&SectionHandle,
+                                   SECTION_QUERY,
+                                   NULL,
+                                   NULL,
+                                   PAGE_READONLY,
+                                   SEC_IMAGE_NO_EXECUTE,
+                                   FileHandle)))
+    {
+        /* This process's signature policy covers the images it loads, not the image of a process it starts. */
+        KernelOpensImage = TRUE;
+        Status = STATUS_SUCCESS;
+    }
     DPRINT("Section status: %lx\n", Status);
     if (NT_SUCCESS(Status))
     {
@@ -4826,7 +4840,7 @@ StartScan:
         goto AppNameRetry;
     }
 
-    if (
+    if (KernelOpensImage ||
 #if defined(_WIN64) || defined(WOW64_I386_RUNTIME)
         ImageInformation.Machine == IMAGE_FILE_MACHINE_I386 ||
 #ifdef WOW64_I386_RUNTIME
@@ -5189,9 +5203,9 @@ StartScan:
     if (!(VdmBinaryType) &&
         !(bInheritHandles) &&
         !(StartupInfo.dwFlags & STARTF_USESTDHANDLES) &&
-        !(dwCreationFlags & (CREATE_NO_WINDOW |
-                             CREATE_NEW_CONSOLE |
-                             DETACHED_PROCESS)))
+        !((dwCreationFlags | NoWindow) & (CREATE_NO_WINDOW |
+                                          CREATE_NEW_CONSOLE |
+                                          DETACHED_PROCESS)))
     {
         /* Get the remote parameters */
         Status = NtReadVirtualMemory(ProcessHandle,

@@ -523,6 +523,86 @@ static void copy_KeyProvInfoProperty(const CRYPT_KEY_PROV_INFO *from, CRYPT_KEY_
     }
 }
 
+static BOOL CertContext_GetIssuerSerialHashProp(cert_t *cert, void *pvData,
+ DWORD *pcbData)
+{
+    const CERT_INFO *info = cert->ctx.pCertInfo;
+    DWORD size = info->Issuer.cbData + info->SerialNumber.cbData;
+    BYTE *buf = CryptMemAlloc(size ? size : 1);
+    BOOL ret;
+
+    if (!buf)
+    {
+        SetLastError(ERROR_OUTOFMEMORY);
+        return FALSE;
+    }
+    memcpy(buf, info->Issuer.pbData, info->Issuer.cbData);
+    memcpy(buf + info->Issuer.cbData, info->SerialNumber.pbData,
+     info->SerialNumber.cbData);
+    ret = CertContext_GetHashProp(cert,
+     CERT_ISSUER_SERIAL_NUMBER_MD5_HASH_PROP_ID, CALG_MD5, buf, size, pvData,
+     pcbData);
+    CryptMemFree(buf);
+    return ret;
+}
+
+static BOOL CertContext_GetSignHashCngAlgProp(cert_t *cert, void *pvData,
+ DWORD *pcbData)
+{
+    PCCRYPT_OID_INFO info = CryptFindOIDInfo(CRYPT_OID_INFO_OID_KEY,
+     cert->ctx.pCertInfo->SignatureAlgorithm.pszObjId,
+     CRYPT_SIGN_ALG_OID_GROUP_ID);
+    const WCHAR *key;
+    WCHAR name[64];
+    CRYPT_DATA_BLOB blob;
+    BOOL ret;
+
+    if (!info || !info->pwszCNGAlgid || !info->pwszCNGAlgid[0] ||
+     !info->pwszCNGExtraAlgid || !info->pwszCNGExtraAlgid[0] ||
+     !wcscmp(info->pwszCNGAlgid, CRYPT_OID_INFO_HASH_PARAMETERS_ALGORITHM))
+    {
+        /* TODO: RSASSA-PSS: take the hash algorithm from the signature parameters */
+        SetLastError(CRYPT_E_NOT_FOUND);
+        return FALSE;
+    }
+    if (!wcscmp(info->pwszCNGExtraAlgid, CRYPT_OID_INFO_ECC_PARAMETERS_ALGORITHM))
+        key = BCRYPT_ECDSA_ALGORITHM;
+    else
+        key = info->pwszCNGExtraAlgid;
+    if (lstrlenW(key) + 1 + lstrlenW(info->pwszCNGAlgid) >= ARRAY_SIZE(name))
+    {
+        SetLastError(CRYPT_E_NOT_FOUND);
+        return FALSE;
+    }
+    lstrcpyW(name, key);
+    lstrcatW(name, L"/");
+    lstrcatW(name, info->pwszCNGAlgid);
+    blob.cbData = (lstrlenW(name) + 1) * sizeof(WCHAR);
+    blob.pbData = (BYTE *)name;
+    ret = CertContext_CopyParam(pvData, pcbData, blob.pbData, blob.cbData);
+    if (ret && pvData)
+        ret = CertContext_SetProperty(cert, CERT_SIGN_HASH_CNG_ALG_PROP_ID, 0,
+         &blob);
+    return ret;
+}
+
+static BOOL CertContext_GetPublicKeyBitLengthProp(cert_t *cert, void *pvData,
+ DWORD *pcbData)
+{
+    DWORD bits = CertGetPublicKeyLength(cert->ctx.dwCertEncodingType,
+     &cert->ctx.pCertInfo->SubjectPublicKeyInfo);
+    CRYPT_DATA_BLOB blob = { sizeof(bits), (BYTE *)&bits };
+    BOOL ret;
+
+    if (!bits)
+        return FALSE;
+    ret = CertContext_CopyParam(pvData, pcbData, blob.pbData, blob.cbData);
+    if (ret && pvData)
+        ret = CertContext_SetProperty(cert,
+         CERT_SUBJECT_PUB_KEY_BIT_LENGTH_PROP_ID, 0, &blob);
+    return ret;
+}
+
 static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
  void *pvData, DWORD *pcbData)
 {
@@ -561,6 +641,17 @@ static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
              cert->ctx.pbCertEncoded, cert->ctx.cbCertEncoded, pvData,
              pcbData);
             break;
+        case CERT_SHA256_HASH_PROP_ID:
+            ret = CertContext_GetHashProp(cert, dwPropId, CALG_SHA_256,
+             cert->ctx.pbCertEncoded, cert->ctx.cbCertEncoded, pvData,
+             pcbData);
+            break;
+        case CERT_SIGN_HASH_CNG_ALG_PROP_ID:
+            ret = CertContext_GetSignHashCngAlgProp(cert, pvData, pcbData);
+            break;
+        case CERT_SUBJECT_PUB_KEY_BIT_LENGTH_PROP_ID:
+            ret = CertContext_GetPublicKeyBitLengthProp(cert, pvData, pcbData);
+            break;
         case CERT_SUBJECT_NAME_MD5_HASH_PROP_ID:
             ret = CertContext_GetHashProp(cert, dwPropId, CALG_MD5,
              cert->ctx.pCertInfo->Subject.pbData,
@@ -574,10 +665,7 @@ static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
              pvData, pcbData);
             break;
         case CERT_ISSUER_SERIAL_NUMBER_MD5_HASH_PROP_ID:
-            ret = CertContext_GetHashProp(cert, dwPropId, CALG_MD5,
-             cert->ctx.pCertInfo->SerialNumber.pbData,
-             cert->ctx.pCertInfo->SerialNumber.cbData,
-             pvData, pcbData);
+            ret = CertContext_GetIssuerSerialHashProp(cert, pvData, pcbData);
             break;
         case CERT_SIGNATURE_HASH_PROP_ID:
             ret = CryptHashToBeSigned(0, cert->ctx.dwCertEncodingType,
@@ -779,6 +867,10 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
         case CERT_HASH_PROP_ID:
         case CERT_KEY_IDENTIFIER_PROP_ID:
         case CERT_MD5_HASH_PROP_ID:
+        case CERT_SHA256_HASH_PROP_ID:
+        case CERT_ISSUER_SERIAL_NUMBER_MD5_HASH_PROP_ID:
+        case CERT_SIGN_HASH_CNG_ALG_PROP_ID:
+        case CERT_SUBJECT_PUB_KEY_BIT_LENGTH_PROP_ID:
         case CERT_NEXT_UPDATE_LOCATION_PROP_ID:
         case CERT_PUBKEY_ALG_PARA_PROP_ID:
         case CERT_PVK_FILE_PROP_ID:
@@ -1439,6 +1531,30 @@ BOOL WINAPI CertComparePublicKeyInfo(DWORD dwCertEncodingType,
     return ret;
 }
 
+static DWORD CRYPT_GetECCPublicKeyLength(const CERT_PUBLIC_KEY_INFO *info)
+{
+    char **curve;
+    DWORD size, len = 0;
+
+    if (!CryptDecodeObjectEx(X509_ASN_ENCODING, X509_OBJECT_IDENTIFIER,
+     info->Algorithm.Parameters.pbData, info->Algorithm.Parameters.cbData,
+     CRYPT_DECODE_ALLOC_FLAG, NULL, &curve, &size))
+        return 0;
+    if (!strcmp(*curve, szOID_ECC_CURVE_P256))
+        len = 256;
+    else if (!strcmp(*curve, szOID_ECC_CURVE_P384))
+        len = 384;
+    else if (!strcmp(*curve, szOID_ECC_CURVE_P521))
+        len = 521;
+    else
+    {
+        /* TODO: bit length of the other named curves */
+        SetLastError(NTE_BAD_ALGID);
+    }
+    LocalFree(curve);
+    return len;
+}
+
 DWORD WINAPI CertGetPublicKeyLength(DWORD dwCertEncodingType,
  PCERT_PUBLIC_KEY_INFO pPublicKey)
 {
@@ -1457,6 +1573,9 @@ DWORD WINAPI CertGetPublicKeyLength(DWORD dwCertEncodingType,
         FIXME("unimplemented for DH public keys\n");
         SetLastError(CRYPT_E_ASN1_BADTAG);
     }
+    else if (pPublicKey->Algorithm.pszObjId &&
+     !strcmp(pPublicKey->Algorithm.pszObjId, szOID_ECC_PUBLIC_KEY))
+        len = CRYPT_GetECCPublicKeyLength(pPublicKey);
     else
     {
         PCCRYPT_OID_INFO info;
@@ -2735,6 +2854,11 @@ static BOOL CNG_ImportECCPubKey(CERT_PUBLIC_KEY_INFO *pubKeyInfo, BCRYPT_KEY_HAN
     {
         alg_handle = BCRYPT_ECDSA_P384_ALG_HANDLE;
         blob_magic = BCRYPT_ECDSA_PUBLIC_P384_MAGIC;
+    }
+    else if (!strcmp(*ecc_curve, szOID_ECC_CURVE_P521))
+    {
+        alg_handle = BCRYPT_ECDSA_P521_ALG_HANDLE;
+        blob_magic = BCRYPT_ECDSA_PUBLIC_P521_MAGIC;
     }
     else
     {

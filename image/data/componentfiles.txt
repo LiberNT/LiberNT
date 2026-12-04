@@ -907,6 +907,7 @@ windows/system32/tzres.dll
 windows/system32/ucrtbase.dll
 windows/system32/udwm.dll
 windows/system32/ufat.dll
+windows/system32/uianimation.dll
 windows/system32/uiautomationcore.dll
 windows/system32/umpnpmgr.dll
 windows/system32/unlodctr.exe
@@ -1432,6 +1433,7 @@ windows/syswow64/tree.com
 windows/syswow64/twinapi.dll
 windows/syswow64/tzres.dll
 windows/syswow64/ucrtbase.dll
+windows/syswow64/uianimation.dll
 windows/syswow64/uiautomationcore.dll
 windows/syswow64/url.dll
 windows/syswow64/urlmon.dll

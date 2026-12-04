@@ -6,6 +6,7 @@ extern void func_DllGetVersion(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
 extern void func_EditCreateNotify(void);
+extern void func_ButtonImeContext(void);
 extern void func_EditImeContext(void);
 extern void func_ImageListApi(void);
 extern void func_ImageListResize(void);
@@ -48,6 +49,7 @@ const struct test winetest_testlist[] =
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
     { "EditCreateNotify", func_EditCreateNotify },
+    { "ButtonImeContext", func_ButtonImeContext },
     { "EditImeContext", func_EditImeContext },
     { "ImageListApi", func_ImageListApi },
     { "ImageListResize", func_ImageListResize },

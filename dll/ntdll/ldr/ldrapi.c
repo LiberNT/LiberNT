@@ -579,8 +579,7 @@ LdrFindEntryForAddress(
     _In_ PVOID Address,
     _Out_ PLDR_DATA_TABLE_ENTRY *Module)
 {
-    PLIST_ENTRY ListHead, NextEntry;
-    PLDR_DATA_TABLE_ENTRY LdrEntry, Found = NULL;
+    PLDR_DATA_TABLE_ENTRY LdrEntry, Found;
     PIMAGE_NT_HEADERS NtHeader;
     PPEB_LDR_DATA Ldr = NtCurrentPeb()->Ldr;
     ULONG_PTR DllBase, DllEnd;
@@ -618,24 +617,7 @@ LdrFindEntryForAddress(
     if (Shared)
         RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
 
-    if (!LdrpFindImageByAddress(Address, &Found))
-    {
-        /* Loop the module list */
-        ListHead = &Ldr->InLoadOrderModuleList;
-        for (NextEntry = ListHead->Flink; (NextEntry != ListHead) && (Found == NULL); NextEntry = NextEntry->Flink)
-        {
-            /* Get the entry and NT Headers */
-            LdrEntry = CONTAINING_RECORD(NextEntry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
-            NtHeader = RtlImageNtHeader(LdrEntry->DllBase);
-            if (NtHeader == NULL)
-                continue;
-
-            DllBase = (ULONG_PTR)LdrEntry->DllBase;
-            DllEnd = DllBase + NtHeader->OptionalHeader.SizeOfImage;
-            if (((ULONG_PTR)Address >= DllBase) && ((ULONG_PTR)Address < DllEnd))
-                Found = LdrEntry;
-        }
-    }
+    Found = LdrpFindImageByAddress(Address);
 
     if (Shared)
         RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);

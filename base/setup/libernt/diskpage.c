@@ -538,7 +538,9 @@ GetInstallBlocker(
         return IDS_DISK_NOT_BASIC;
 
     if (PartEntry->DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
-        !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_BASIC_DATA_GUID))
+        (IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_SYSTEM_GUID) ||
+         IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_MSFT_RESERVED_GUID) ||
+         IsEqualGUID(&PartEntry->PartitionTypeGuid, &DiskRecoveryGuid)))
     {
         return IDS_DISK_NOT_BASIC;
     }
@@ -1291,6 +1293,11 @@ ApplyInstallSelection(
         else if (_wcsicmp(Volume->Info.FileSystem, L"NTFS") != 0)
         {
             WarnId = IDS_DISK_FORMAT_NTFS;
+        }
+        else if (PartEntry->DiskEntry->DiskStyle == PARTITION_STYLE_GPT &&
+                 !IsEqualGUID(&PartEntry->PartitionTypeGuid, &PARTITION_BASIC_DATA_GUID))
+        {
+            WarnId = IDS_DISK_FORMAT_WARN;
         }
         else if (VolumeHasDirectory(Volume, pSetupData->USetupData.InstallationDirectory))
         {
