@@ -614,6 +614,92 @@ START_TEST(RemoteContention)
     RdpTestEnd(&Setup);
 }
 
+START_TEST(ConcurrentUsers)
+{
+    static const char *Users[] = {"rdpconcurrentone", "rdpconcurrenttwo"};
+    static const WCHAR *Names[] = {L"rdpconcurrentone", L"rdpconcurrenttwo"};
+    RDP_TEST_SETUP Setup;
+    RDP_CLIENT Clients[ARRAYSIZE(Users)] = {0};
+    BOOL Created[ARRAYSIZE(Users)] = {0};
+    DWORD Sessions[ARRAYSIZE(Users)] = {MAXDWORD, MAXDWORD};
+    static const char Suffix[] = "\\rdpserver\\rdpserver.ini";
+    CHAR Config[MAX_PATH];
+    WCHAR User[128];
+    DWORD Console, Index, Wait, Length;
+
+    if (!RdpTestLiberNTServer())
+    {
+        skip("The concurrent users option is available only on LiberNT\n");
+        return;
+    }
+    Length = GetSystemDirectoryA(Config, ARRAYSIZE(Config));
+    if (!Length || Length > ARRAYSIZE(Config) - sizeof(Suffix))
+    {
+        skip("Could not locate rdpserver.ini\n");
+        return;
+    }
+    memcpy(Config + Length, Suffix, sizeof(Suffix));
+    if (GetPrivateProfileIntA("server", "allow_concurrent_users", 0, Config) != 1)
+    {
+        skip("Enable allow_concurrent_users in rdpserver.ini and restart the RDP service first\n");
+        return;
+    }
+    if (!LoadSessionFunctions())
+    {
+        skip("No session functions\n");
+        return;
+    }
+    Console = ActiveConsole();
+    if (Console == MAXDWORD || !QueryString(Console, WTSUserName, User, ARRAYSIZE(User)) || !User[0])
+    {
+        skip("Nobody is signed in at the console, which is session %lu\n", Console);
+        return;
+    }
+    if (!RdpTestStart(&Setup))
+        return;
+
+    for (Index = 0; Index < ARRAYSIZE(Users); Index++)
+    {
+        Created[Index] = RdpTestAddUser(Names[Index]);
+        if (!Created[Index])
+            break;
+        if (!RdpClientStart(&Clients[Index], Users[Index], NULL) || !RdpClientWaitConnected(&Clients[Index]))
+        {
+            ok(0, "%s could not connect: 0x%08x\n", Users[Index], Clients[Index].Error);
+            break;
+        }
+        for (Wait = 0; Wait < 150 && Clients[Index].Alive; Wait++)
+        {
+            Sessions[Index] = UserSession(Names[Index]);
+            if (Sessions[Index] != MAXDWORD && QueryNumber(Sessions[Index], WTSConnectState) == WTSActive)
+                break;
+            Sleep(100);
+        }
+        ok(Sessions[Index] != MAXDWORD && QueryNumber(Sessions[Index], WTSConnectState) == WTSActive,
+           "%s did not reach an active session\n", Users[Index]);
+    }
+    if (Index == ARRAYSIZE(Users))
+    {
+        ok(Sessions[0] != Sessions[1], "Both users got session %lu\n", Sessions[0]);
+        for (Index = 0; Index < ARRAYSIZE(Users); Index++)
+        {
+            ok(Clients[Index].Alive && !Clients[Index].Disconnected, "%s lost its connection\n", Users[Index]);
+            ok(Sessions[Index] != MAXDWORD && QueryNumber(Sessions[Index], WTSConnectState) == WTSActive,
+               "%s was displaced\n", Users[Index]);
+        }
+    }
+    CheckConsoleKept(Console, User);
+    for (Index = 0; Index < ARRAYSIZE(Users); Index++)
+    {
+        if (Created[Index])
+        {
+            RdpClientStop(&Clients[Index]);
+            NetUserDel(NULL, Names[Index]);
+        }
+    }
+    RdpTestEnd(&Setup);
+}
+
 typedef BOOL (WINAPI *DISCONNECT_SESSION)(HANDLE, DWORD, BOOL);
 typedef BOOL (WINAPI *CONNECT_SESSION)(ULONG, ULONG, PWSTR, BOOL);
 

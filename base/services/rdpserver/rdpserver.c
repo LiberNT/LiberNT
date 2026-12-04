@@ -1589,10 +1589,12 @@ static DWORD RunBroker(HKEY key, HANDLE changed)
 {
     HANDLE waits[2] = {ServiceStopEvent, changed};
     DWORD code = StartServer(ServiceConfig), wait;
-    BOOL armed = FALSE;
+    BOOL armed = FALSE, allowConcurrentUsers;
     if (code) return code;
+    allowConcurrentUsers = *ServiceConfig &&
+        GetPrivateProfileIntA("server", "allow_concurrent_users", 0, ServiceConfig) == 1;
     InterlockedExchange(&RemoteAllowed, RemoteDesktopAllowed(key));
-    if (!BrokerStart(Log, StartAgent, BrokerAllowed, AcceptConnection)) return GetLastError();
+    if (!BrokerStart(Log, StartAgent, BrokerAllowed, AcceptConnection, allowConcurrentUsers)) return GetLastError();
     ReportService(SERVICE_RUNNING, NO_ERROR);
     for (;;)
     {

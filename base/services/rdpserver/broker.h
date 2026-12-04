@@ -24,7 +24,8 @@ typedef HANDLE (*BROKER_START_AGENT)(DWORD session, const WCHAR *pipe, const WCH
 typedef BOOL (*BROKER_ALLOWED)(void);
 typedef BOOL (*BROKER_ACCEPTED)(SOCKET client);
 
-BOOL BrokerStart(BROKER_LOG log, BROKER_START_AGENT start, BROKER_ALLOWED allowed, BROKER_ACCEPTED accepted);
+BOOL BrokerStart(BROKER_LOG log, BROKER_START_AGENT start, BROKER_ALLOWED allowed, BROKER_ACCEPTED accepted,
+                 BOOL allowConcurrentUsers);
 void BrokerClose(void);
 void BrokerStop(void);
 void BrokerSetConsoleSession(DWORD session);
