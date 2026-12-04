@@ -39,6 +39,13 @@ typedef struct GFX_CACHE_ENTRY
     BOOL Used;
 } GFX_CACHE_ENTRY;
 
+typedef struct GFX_TILE_STATE
+{
+    UINT64 Key;
+    UINT32 Changed, Encoded;
+    BOOL Known;
+} GFX_TILE_STATE;
+
 struct RDP_GFX
 {
     RdpgfxServerContext *Context;
@@ -52,8 +59,12 @@ struct RDP_GFX
     PROGRESSIVE_CONTEXT *Progressive;
     UINT32 ProgressiveContextId;
     GFX_TILE *Pending;
-    UINT64 *PendingKeys;
     UINT32 PendingCapacity;
+    GFX_TILE_STATE *Tiles;
+    UINT32 Columns, Rows;
+    UINT32 *Candidates, CandidateCount;
+    UINT32 *FrameEncoded, FrameEncodedCount;
+    UINT32 *Duplicates, *DuplicateSources, DuplicateCount;
     BYTE *Encoded, *Clear;
     BYTE ClearSequence;
     GFX_CACHE_ENTRY *Cache;
@@ -164,7 +175,11 @@ void GfxFree(RDP_GFX *gfx)
     h264_context_free(gfx->H264);
     VideoTrackerFree(&gfx->Video);
     free(gfx->Pending);
-    free(gfx->PendingKeys);
+    free(gfx->Tiles);
+    free(gfx->Candidates);
+    free(gfx->FrameEncoded);
+    free(gfx->Duplicates);
+    free(gfx->DuplicateSources);
     free(gfx->Encoded);
     free(gfx->Clear);
     free(gfx->Cache);
@@ -224,6 +239,27 @@ BOOL GfxSurfaceReady(const RDP_GFX *gfx, UINT32 width, UINT32 height)
     return gfx->SurfaceCreated && gfx->Width == width && gfx->Height == height;
 }
 
+static BOOL ResetTiles(RDP_GFX *gfx, UINT32 width, UINT32 height)
+{
+    UINT32 count = ((width + GFX_TILE_SIZE - 1) / GFX_TILE_SIZE) * ((height + GFX_TILE_SIZE - 1) / GFX_TILE_SIZE);
+    free(gfx->Tiles);
+    free(gfx->Candidates);
+    free(gfx->FrameEncoded);
+    free(gfx->Duplicates);
+    free(gfx->DuplicateSources);
+    gfx->Tiles = calloc(count, sizeof(*gfx->Tiles));
+    gfx->Candidates = calloc(count, sizeof(*gfx->Candidates));
+    gfx->FrameEncoded = calloc(count, sizeof(*gfx->FrameEncoded));
+    gfx->Duplicates = calloc(count, sizeof(*gfx->Duplicates));
+    gfx->DuplicateSources = calloc(count, sizeof(*gfx->DuplicateSources));
+    gfx->CandidateCount = gfx->FrameEncodedCount = gfx->DuplicateCount = 0;
+    gfx->Columns = gfx->Rows = 0;
+    if (!gfx->Tiles || !gfx->Candidates || !gfx->FrameEncoded || !gfx->Duplicates || !gfx->DuplicateSources) return FALSE;
+    gfx->Columns = (width + GFX_TILE_SIZE - 1) / GFX_TILE_SIZE;
+    gfx->Rows = (height + GFX_TILE_SIZE - 1) / GFX_TILE_SIZE;
+    return TRUE;
+}
+
 BOOL GfxResetSurface(RDP_GFX *gfx, UINT32 width, UINT32 height)
 {
     RdpgfxServerContext *context = gfx->Context;
@@ -251,6 +287,7 @@ BOOL GfxResetSurface(RDP_GFX *gfx, UINT32 width, UINT32 height)
     create.height = (UINT16)height;
     create.pixelFormat = GFX_PIXEL_FORMAT_XRGB_8888;
     if (context->CreateSurface(context, &create) != CHANNEL_RC_OK) return FALSE;
+    if (!ResetTiles(gfx, width, height)) return FALSE;
     if (gfx->CapSet.version >= RDPGFX_CAPVERSION_107 && !(gfx->CapSet.flags & RDPGFX_CAPS_FLAG_SCALEDMAP_DISABLE))
     {
         RDPGFX_MAP_SURFACE_TO_SCALED_OUTPUT_PDU map = {0};
@@ -455,28 +492,138 @@ static BOOL SendClearTile(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const
     return TRUE;
 }
 
-static BOOL SendTile(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const GFX_TILE *tile, UINT32 *pending)
+static UINT32 TileIndex(const RDP_GFX *gfx, UINT32 left, UINT32 top)
 {
-    UINT32 color;
-    UINT64 key;
-    UINT16 slot;
-    BOOL sent, partial;
+    assert(left < gfx->Width && top < gfx->Height);
+    return top / GFX_TILE_SIZE * gfx->Columns + left / GFX_TILE_SIZE;
+}
+
+static GFX_TILE WholeTile(const RDP_GFX *gfx, UINT32 index)
+{
     GFX_TILE whole;
-    whole.Left = (UINT16)(tile->Left - tile->Left % GFX_TILE_SIZE);
-    whole.Top = (UINT16)(tile->Top - tile->Top % GFX_TILE_SIZE);
+    assert(index < gfx->Columns * gfx->Rows);
+    whole.Left = (UINT16)(index % gfx->Columns * GFX_TILE_SIZE);
+    whole.Top = (UINT16)(index / gfx->Columns * GFX_TILE_SIZE);
     whole.Width = (UINT16)min(GFX_TILE_SIZE, gfx->Width - whole.Left);
     whole.Height = (UINT16)min(GFX_TILE_SIZE, gfx->Height - whole.Top);
+    return whole;
+}
+
+static void MarkChanged(RDP_GFX *gfx, const RECT *rect, BOOL lost)
+{
+    UINT32 x, y;
+    assert(rect->left >= 0 && rect->top >= 0 && rect->left < rect->right && rect->top < rect->bottom &&
+           (UINT32)rect->right <= gfx->Width && (UINT32)rect->bottom <= gfx->Height);
+    for (y = (UINT32)rect->top / GFX_TILE_SIZE; y * GFX_TILE_SIZE < (UINT32)rect->bottom; ++y)
+        for (x = (UINT32)rect->left / GFX_TILE_SIZE; x * GFX_TILE_SIZE < (UINT32)rect->right; ++x)
+        {
+            GFX_TILE_STATE *state = &gfx->Tiles[y * gfx->Columns + x];
+            state->Changed = gfx->NextFrameId;
+            if (lost) state->Known = FALSE;
+        }
+}
+
+static BOOL StoreCandidates(RDP_GFX *gfx)
+{
+    UINT32 i;
+    for (i = 0; i < gfx->CandidateCount; ++i)
+    {
+        const GFX_TILE_STATE *state = &gfx->Tiles[gfx->Candidates[i]];
+        GFX_TILE whole;
+        assert(state->Encoded < gfx->NextFrameId);
+        if (state->Changed == gfx->NextFrameId || !state->Known || CacheFind(gfx, state->Key)) continue;
+        whole = WholeTile(gfx, gfx->Candidates[i]);
+        if (!CacheStore(gfx, state->Key, &whole)) return FALSE;
+    }
+    gfx->CandidateCount = 0;
+    return TRUE;
+}
+
+static BOOL FindEncoded(const RDP_GFX *gfx, UINT64 key, UINT32 index, UINT32 *source)
+{
+    UINT32 i;
+    for (i = 0; i < gfx->FrameEncodedCount; ++i)
+    {
+        const GFX_TILE_STATE *state = &gfx->Tiles[gfx->FrameEncoded[i]];
+        if (gfx->FrameEncoded[i] != index && state->Known && state->Key == key)
+        {
+            *source = gfx->FrameEncoded[i];
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void MarkEncoded(RDP_GFX *gfx, UINT32 index)
+{
+    GFX_TILE_STATE *state = &gfx->Tiles[index];
+    if (state->Encoded == gfx->NextFrameId) return;
+    state->Encoded = gfx->NextFrameId;
+    assert(gfx->FrameEncodedCount < gfx->Columns * gfx->Rows && gfx->CandidateCount < gfx->Columns * gfx->Rows);
+    gfx->FrameEncoded[gfx->FrameEncodedCount++] = index;
+    gfx->Candidates[gfx->CandidateCount++] = index;
+}
+
+static BOOL SendDuplicates(RDP_GFX *gfx)
+{
+    UINT32 i;
+    for (i = 0; i < gfx->DuplicateCount; ++i)
+    {
+        UINT64 key = gfx->Tiles[gfx->Duplicates[i]].Key;
+        GFX_TILE whole = WholeTile(gfx, gfx->DuplicateSources[i]);
+        UINT16 slot = CacheFind(gfx, key);
+        assert(gfx->Tiles[gfx->DuplicateSources[i]].Key == key);
+        if (!slot)
+        {
+            if (!CacheStore(gfx, key, &whole)) return FALSE;
+            slot = CacheFind(gfx, key);
+        }
+        assert(slot);
+        whole = WholeTile(gfx, gfx->Duplicates[i]);
+        if (!SendCachedTile(gfx, slot, &whole)) return FALSE;
+    }
+    gfx->DuplicateCount = 0;
+    return TRUE;
+}
+
+static BOOL SendTile(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const GFX_TILE *tile, UINT32 *pending)
+{
+    UINT32 color, index, source;
+    UINT64 key;
+    UINT16 slot;
+    BOOL sent, exact;
+    GFX_TILE whole;
+    GFX_TILE_STATE *state;
+    index = TileIndex(gfx, tile->Left, tile->Top);
+    whole = WholeTile(gfx, index);
     assert(tile->Left + tile->Width <= whole.Left + whole.Width && tile->Top + tile->Height <= whole.Top + whole.Height);
-    partial = tile->Width != whole.Width || tile->Height != whole.Height;
+    state = &gfx->Tiles[index];
+    exact = state->Known || (tile->Width == whole.Width && tile->Height == whole.Height);
     key = TileKey(gfx, pixels, stride, &whole);
+    state->Key = key;
+    state->Known = TRUE;
     slot = CacheFind(gfx, key);
     if (slot) return SendCachedTile(gfx, slot, &whole);
-    if (TileSolid(pixels, stride, tile, &color)) return SendSolidTile(gfx, color, tile);
+    if (FindEncoded(gfx, key, index, &source))
+    {
+        assert(gfx->DuplicateCount < gfx->Columns * gfx->Rows);
+        gfx->Duplicates[gfx->DuplicateCount] = index;
+        gfx->DuplicateSources[gfx->DuplicateCount++] = source;
+        return TRUE;
+    }
+    if (TileSolid(pixels, stride, tile, &color))
+    {
+        state->Known = exact;
+        return SendSolidTile(gfx, color, tile);
+    }
     if (!SendClearTile(gfx, pixels, stride, tile, &sent)) return FALSE;
-    if (sent) return partial || CacheStore(gfx, key, &whole);
-    assert(*pending < gfx->PendingCapacity);
-    gfx->Pending[*pending] = whole;
-    gfx->PendingKeys[(*pending)++] = key;
+    if (!sent)
+    {
+        assert(*pending < gfx->PendingCapacity);
+        gfx->Pending[(*pending)++] = whole;
+    }
+    else state->Known = exact;
+    if (state->Known) MarkEncoded(gfx, index);
     return TRUE;
 }
 
@@ -522,22 +669,16 @@ static BOOL SendProgressiveTiles(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride
         remove.codecContextId = gfx->ProgressiveContextId;
         if (gfx->Context->DeleteEncodingContext(gfx->Context, &remove) != CHANNEL_RC_OK) return FALSE;
     }
-    for (i = 0; i < count; ++i)
-        if (!CacheStore(gfx, gfx->PendingKeys[i], &gfx->Pending[i])) return FALSE;
     return TRUE;
 }
 
 static BOOL ReservePending(RDP_GFX *gfx, UINT32 count)
 {
     GFX_TILE *tiles;
-    UINT64 *keys;
     if (count <= gfx->PendingCapacity) return TRUE;
     tiles = realloc(gfx->Pending, (size_t)count * sizeof(*tiles));
     if (!tiles) return FALSE;
     gfx->Pending = tiles;
-    keys = realloc(gfx->PendingKeys, (size_t)count * sizeof(*keys));
-    if (!keys) return FALSE;
-    gfx->PendingKeys = keys;
     gfx->PendingCapacity = count;
     return TRUE;
 }
@@ -707,20 +848,36 @@ BOOL GfxSendFrame(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const FRAME_M
     start.frameId = end.frameId = ++gfx->NextFrameId;
     start.timestamp = FrameTimestamp();
     if (gfx->Context->StartFrame(gfx->Context, &start) != CHANNEL_RC_OK) return FALSE;
+    gfx->FrameEncodedCount = gfx->DuplicateCount = 0;
+    for (i = 0; i < moveCount; ++i) MarkChanged(gfx, &moves[i].Dest, TRUE);
+    for (i = 0; i < count; ++i)
+    {
+        RECT rect;
+        SetRect(&rect, tiles[i].Left, tiles[i].Top, tiles[i].Left + tiles[i].Width, tiles[i].Top + tiles[i].Height);
+        MarkChanged(gfx, &rect, FALSE);
+    }
+    /* Windows 11 caches a tile once a frame after the one that drew it leaves it unchanged */
+    if (!StoreCandidates(gfx)) return FALSE;
     for (i = 0; i < moveCount; ++i)
         if (!SendMove(gfx, &moves[i])) return FALSE;
     if (videoChanged)
     {
         if (!SendVideo(gfx, pixels, stride, &sent)) return FALSE;
-        if (!sent) StopVideo(gfx, refresh);
+        if (sent) MarkChanged(gfx, &gfx->Video.Region, TRUE);
+        else StopVideo(gfx, refresh);
     }
     for (i = 0; i < count; ++i)
     {
         RECT rect;
         SetRect(&rect, tiles[i].Left, tiles[i].Top, tiles[i].Left + tiles[i].Width, tiles[i].Top + tiles[i].Height);
-        if (sent && VideoTrackerCovers(&gfx->Video, &rect)) continue;
+        if (sent && VideoTrackerCovers(&gfx->Video, &rect))
+        {
+            MarkChanged(gfx, &rect, TRUE);
+            continue;
+        }
         if (!SendTile(gfx, pixels, stride, &tiles[i], &pending)) return FALSE;
     }
     if (!SendProgressiveTiles(gfx, pixels, stride, pending)) return FALSE;
+    if (!SendDuplicates(gfx)) return FALSE;
     return gfx->Context->EndFrame(gfx->Context, &end) == CHANNEL_RC_OK;
 }
