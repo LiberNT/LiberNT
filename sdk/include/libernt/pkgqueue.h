@@ -1,0 +1,186 @@
+/*
+ * PROJECT:     LiberNT package queue
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Download queue feeding an install queue, shared by the setup wizards
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#pragma once
+
+#include <windows.h>
+#include <commctrl.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum _PKGQ_STATE
+{
+    PkgqQueued,
+    PkgqDownloading,
+    PkgqDownloaded,
+    PkgqInstalling,
+    PkgqInstalled,
+    PkgqFailed,
+    PkgqCancelled,
+    PkgqStateCount
+} PKGQ_STATE;
+
+/* The item installs only once every download of the queue has ended, as a network driver must. */
+#define PKGQ_ITEM_INSTALL_LAST 0x00000001
+
+/* Scheduler state. Downloads run one at a time in list order; installs run one at a time, each
+ * downloaded item as soon as the previous install ends, items marked PKGQ_ITEM_INSTALL_LAST last. */
+typedef struct _PKGQ_CORE
+{
+    ULONG Count;
+    ULONG NextDownload;
+    ULONG DownloadIndex;
+    ULONG ReadyCount;
+    BOOLEAN Downloading;
+    BOOLEAN Installing;
+    BOOLEAN Cancelled;
+    const ULONG *Flags;
+    PKGQ_STATE *States;
+    PULONG Ready;
+} PKGQ_CORE, *PPKGQ_CORE;
+
+VOID
+PkgqCoreInit(
+    _Out_ PPKGQ_CORE Core,
+    _In_ ULONG Count,
+    _In_reads_opt_(Count) const ULONG *Flags,
+    _Out_writes_(Count) PKGQ_STATE *States,
+    _Out_writes_(Count) PULONG ReadyStorage);
+
+BOOLEAN
+PkgqCoreNextDownload(
+    _Inout_ PPKGQ_CORE Core,
+    _Out_ PULONG Index);
+
+VOID
+PkgqCoreDownloadDone(
+    _Inout_ PPKGQ_CORE Core,
+    _In_ ULONG Index,
+    _In_ BOOLEAN Succeeded);
+
+BOOLEAN
+PkgqCoreNextInstall(
+    _Inout_ PPKGQ_CORE Core,
+    _Out_ PULONG Index);
+
+VOID
+PkgqCoreInstallDone(
+    _Inout_ PPKGQ_CORE Core,
+    _In_ ULONG Index,
+    _In_ BOOLEAN Succeeded);
+
+VOID
+PkgqCoreCancel(
+    _Inout_ PPKGQ_CORE Core);
+
+BOOLEAN
+PkgqCoreDownloadsEnded(
+    _In_ const PKGQ_CORE *Core);
+
+BOOLEAN
+PkgqCoreFinished(
+    _In_ const PKGQ_CORE *Core);
+
+typedef struct _PKGQ_QUEUE PKGQ_QUEUE, *PPKGQ_QUEUE;
+
+typedef struct _PKGQ_CALLBACKS
+{
+    PVOID Context;
+    /* Both return 0 on success. Download runs on the download thread, Install on the thread that runs the queue. */
+    DWORD (CALLBACK *Download)(_In_ PVOID Context, _In_ PPKGQ_QUEUE Queue, _In_ ULONG Index);
+    DWORD (CALLBACK *Install)(_In_ PVOID Context, _In_ PPKGQ_QUEUE Queue, _In_ ULONG Index);
+    /* Called from either thread on every state or progress change; Percent is (ULONG)-1 when unknown. */
+    VOID (CALLBACK *Changed)(_In_ PVOID Context, _In_ ULONG Index, _In_ PKGQ_STATE State, _In_ ULONG Percent,
+                             _In_ DWORD Result);
+} PKGQ_CALLBACKS, *PPKGQ_CALLBACKS;
+
+PPKGQ_QUEUE
+PkgqCreate(
+    _In_ ULONG Count,
+    _In_reads_opt_(Count) const ULONG *Flags,
+    _In_ const PKGQ_CALLBACKS *Callbacks);
+
+/* Runs the queue to its end on the calling thread, with one download thread beside it. */
+DWORD
+PkgqRun(
+    _Inout_ PPKGQ_QUEUE Queue);
+
+/* Called by a Download callback; reports progress of the item it downloads. */
+VOID
+PkgqReportProgress(
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index,
+    _In_ ULONG Percent);
+
+/* Stops starting new work; running callbacks finish, items not started become PkgqCancelled. */
+VOID
+PkgqCancel(
+    _Inout_ PPKGQ_QUEUE Queue);
+
+BOOLEAN
+PkgqIsCancelled(
+    _In_ PPKGQ_QUEUE Queue);
+
+PKGQ_STATE
+PkgqGetState(
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index);
+
+DWORD
+PkgqGetResult(
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index);
+
+VOID
+PkgqDestroy(
+    _In_opt_ PPKGQ_QUEUE Queue);
+
+/* A report-view list showing one row per item; the status column draws the item's progress. */
+typedef struct _PKGQ_VIEW_TEXT
+{
+    PCWSTR State[PkgqStateCount];
+    PCWSTR PercentFormat;
+} PKGQ_VIEW_TEXT, *PPKGQ_VIEW_TEXT;
+
+VOID
+PkgqViewInit(
+    _In_ HWND List,
+    _In_ ULONG ColumnCount,
+    _In_reads_(ColumnCount) PCWSTR const *Columns,
+    _In_reads_(ColumnCount) const int *Widths,
+    _In_ const PKGQ_VIEW_TEXT *Text);
+
+int
+PkgqViewAddItem(
+    _In_ HWND List,
+    _In_ ULONG ColumnCount,
+    _In_reads_(ColumnCount) PCWSTR const *Cells);
+
+/* Records the item's state and percent and repaints only its status cell. Call on the list's thread. */
+VOID
+PkgqViewSetState(
+    _In_ HWND List,
+    _In_ int Item,
+    _In_ PKGQ_STATE State,
+    _In_ ULONG Percent,
+    _In_opt_ PCWSTR Detail);
+
+/* Handles NM_CUSTOMDRAW of the list; returns the value the parent returns for it. */
+LRESULT
+PkgqViewCustomDraw(
+    _In_ HWND List,
+    _Inout_ LPNMLVCUSTOMDRAW Draw);
+
+VOID
+PkgqViewDestroy(
+    _In_ HWND List);
+
+#ifdef __cplusplus
+}
+#endif
