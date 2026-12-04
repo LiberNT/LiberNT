@@ -70,7 +70,7 @@ TypeText(HWND Dialog, int Id, PCWSTR Text)
 static BOOL
 IsAdmin(VOID)
 {
-    SID_IDENTIFIER_AUTHORITY Authority = SECURITY_NT_AUTHORITY;
+    SID_IDENTIFIER_AUTHORITY Authority = { SECURITY_NT_AUTHORITY };
     PSID Sid = NULL;
     BOOL Member = FALSE;
 
