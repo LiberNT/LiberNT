@@ -188,6 +188,8 @@ std::wstring ErrorText(DWORD error)
             return LoadText(IDS_NOTE_OTHER_WINDOWS);
         case ERROR_LNTDRV_PROTECTED_FILE:
             return LoadText(IDS_ERROR_PROTECTED);
+        case ERROR_LNTDRV_DRIVERLESS_FUNCTION:
+            return LoadText(IDS_ERROR_DRIVERLESS_FUNCTION);
     }
     if (IsOfflineError(error))
         return LoadText(IDS_ERROR_OFFLINE);

@@ -67,6 +67,12 @@ struct HistoryEntry
     DWORD Reboot = 0;
 };
 
+struct FunctionState
+{
+    std::vector<std::wstring> Working;
+    std::vector<std::wstring> Driverless;
+};
+
 enum class DriverOrder
 {
     Missing,
@@ -95,6 +101,10 @@ std::vector<std::wstring> CatalogQueries(const DeviceInfo &device);
 DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
                                const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>());
 DWORD InstalledPackageRank(const DeviceInfo &device);
+std::wstring FunctionKey(const std::wstring &instanceId);
+FunctionState ChildFunctions(const std::wstring &instanceId);
+bool LeavesFunctionsDriverless(const FunctionState &before, const FunctionState &after);
+bool FunctionsSettled(const FunctionState &before, const FunctionState &after);
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver);
 std::wstring ReadInfText(const std::wstring &path);
 std::wstring CachedDeviceName(const DeviceInfo &device);

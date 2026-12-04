@@ -198,4 +198,5 @@ BEGIN
     IDS_SPEED_KB "%1 KB/秒"
     IDS_SPEED_MB "%1 MB/秒"
     IDS_ERROR_PROTECTED "此程序包会替换受保护的系统文件。"
+    IDS_ERROR_DRIVERLESS_FUNCTION "此驱动程序会使该设备的一部分没有驱动程序，已恢复以前的驱动程序。"
 END

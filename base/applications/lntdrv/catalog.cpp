@@ -1089,42 +1089,64 @@ static std::wstring BuildMaker(const CatalogUpdate &update)
     return maker;
 }
 
-static std::wstring UnfitName(const std::wstring &updateId, const std::wstring &hardwareId)
-{
-    return updateId + L" " + hardwareId;
-}
-
-bool IsUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId)
+static bool IsUnfit(HKEY root, const std::wstring &name)
 {
     HKEY key;
     DWORD type = 0, value = 0, size = sizeof(value);
     bool unfit;
 
-    if (updateId.empty() || hardwareId.empty())
-        return false;
     if (RegOpenKeyExW(root, UnfitKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
         return false;
-    unfit = RegQueryValueExW(key, UnfitName(updateId, hardwareId).c_str(), NULL, &type, (BYTE *)&value, &size) ==
-                ERROR_SUCCESS &&
+    unfit = RegQueryValueExW(key, name.c_str(), NULL, &type, (BYTE *)&value, &size) == ERROR_SUCCESS &&
             type == REG_DWORD && value != 0;
     RegCloseKey(key);
     return unfit;
 }
 
-DWORD RememberUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId)
+static DWORD RememberUnfit(HKEY root, const std::wstring &name)
 {
     HKEY key;
     DWORD value = 1, error;
 
-    if (updateId.empty() || hardwareId.empty())
-        return ERROR_INVALID_PARAMETER;
     error = RegCreateKeyExW(root, UnfitKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
     if (error)
         return error;
-    error = RegSetValueExW(key, UnfitName(updateId, hardwareId).c_str(), 0, REG_DWORD, (const BYTE *)&value,
-                           sizeof(value));
+    error = RegSetValueExW(key, name.c_str(), 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
     RegCloseKey(key);
     return error;
+}
+
+bool IsUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId)
+{
+    if (updateId.empty() || hardwareId.empty())
+        return false;
+    return IsUnfit(root, updateId + L" " + hardwareId);
+}
+
+DWORD RememberUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId)
+{
+    if (updateId.empty() || hardwareId.empty())
+        return ERROR_INVALID_PARAMETER;
+    return RememberUnfit(root, updateId + L" " + hardwareId);
+}
+
+DWORD RememberUnfitMatch(HKEY root, const std::wstring &matchingId, const std::wstring &hardwareId)
+{
+    if (matchingId.empty() || hardwareId.empty())
+        return ERROR_INVALID_PARAMETER;
+    return RememberUnfit(root, L"via " + matchingId + L" " + hardwareId);
+}
+
+bool IsUnfitOffer(HKEY root, const CatalogUpdate &update, const std::vector<std::wstring> &ids)
+{
+    int match;
+
+    if (ids.empty())
+        return false;
+    if (IsUnfitUpdate(root, update.Id, ids.front()))
+        return true;
+    match = HardwareIdMatch(update, ids);
+    return match > 0 && IsUnfit(root, L"via " + ids[ids.size() - match] + L" " + ids.front());
 }
 
 bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wstring> &ids)
@@ -1558,7 +1580,7 @@ DWORD Catalog::QueryOffers(SearchPlan &plan)
     }
     for (CatalogUpdate &offer : offers)
     {
-        if (!plan.Ids.empty() && IsUnfitUpdate(HKEY_LOCAL_MACHINE, offer.Id, plan.Ids.front()))
+        if (IsUnfitOffer(HKEY_LOCAL_MACHINE, offer, plan.Ids))
         {
             plan.Unfit++;
             continue;
@@ -1872,7 +1894,7 @@ DWORD Catalog::Advance(SearchPlan &plan)
                 plan.OtherMakers++;
             continue;
         }
-        if (!plan.Ids.empty() && IsUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, plan.Ids.front()))
+        if (IsUnfitOffer(HKEY_LOCAL_MACHINE, update, plan.Ids))
         {
             plan.Unfit++;
             continue;

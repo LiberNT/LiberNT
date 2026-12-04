@@ -279,6 +279,44 @@ static void CheckUnfitUpdate()
     }
 }
 
+/* An Intel audio DSP (DEV_7AD0) whose catalog bus driver left its codec without a driver: every build that installs
+ * through the same ID is skipped for this device, a build listing a more specific ID is still offered. */
+static void CheckUnfitMatch()
+{
+    const std::wstring dsp = L"PCI\\VEN_8086&DEV_7AD0&SUBSYS_72708086&REV_11";
+    std::vector<std::wstring> ids, others;
+    CatalogUpdate same, specific;
+    HKEY key;
+    DWORD error;
+
+    ids.push_back(dsp);
+    ids.push_back(L"PCI\\VEN_8086&DEV_7AD0&SUBSYS_72708086");
+    ids.push_back(L"PCI\\VEN_8086&DEV_7AD0&REV_11");
+    ids.push_back(L"PCI\\VEN_8086&DEV_7AD0");
+    ids.push_back(L"PCI\\VEN_8086&DEV_7AD0&CC_040380");
+    others = ids;
+    others[0] = L"PCI\\VEN_8086&DEV_7AD0&SUBSYS_00000000&REV_11";
+    same.Id = L"00000000-0000-0000-0000-lntdrvunfit1";
+    same.HardwareIds.push_back(L"PCI\\VEN_8086&DEV_7AD0&CC_040380");
+    specific.Id = L"00000000-0000-0000-0000-lntdrvunfit2";
+    specific.HardwareIds.push_back(L"PCI\\VEN_8086&DEV_7AD0&CC_040380");
+    specific.HardwareIds.push_back(L"PCI\\VEN_8086&DEV_7AD0&SUBSYS_72708086");
+
+    ok(!IsUnfitOffer(HKEY_CURRENT_USER, same, ids), "a build never tried was skipped\n");
+    error = RememberUnfitMatch(HKEY_CURRENT_USER, L"pci\\ven_8086&dev_7ad0&cc_040380", dsp);
+    ok(error == ERROR_SUCCESS, "remembering the matching ID failed: %lu\n", error);
+    ok(IsUnfitOffer(HKEY_CURRENT_USER, same, ids), "another build installing through the unfit ID was offered\n");
+    ok(!IsUnfitOffer(HKEY_CURRENT_USER, specific, ids), "a build listing a more specific ID was skipped\n");
+    ok(!IsUnfitOffer(HKEY_CURRENT_USER, same, others), "the unfit ID of one device was skipped for another\n");
+    ok(!IsUnfitOffer(HKEY_CURRENT_USER, same, std::vector<std::wstring>()), "an offer was skipped for a device without IDs\n");
+    ok(RememberUnfitMatch(HKEY_CURRENT_USER, L"", dsp) == ERROR_INVALID_PARAMETER, "an empty matching ID was remembered\n");
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\LiberNT\\Drivers\\Unfit", 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS)
+    {
+        RegDeleteValueW(key, (L"via pci\\ven_8086&dev_7ad0&cc_040380 " + dsp).c_str());
+        RegCloseKey(key);
+    }
+}
+
 static void CheckRanking()
 {
     std::vector<std::wstring> ids;
@@ -391,6 +429,7 @@ START_TEST(CatalogRules)
     CheckSupported();
     CheckOtherMakerBuild();
     CheckUnfitUpdate();
+    CheckUnfitMatch();
     CheckRanking();
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 26100, false, 0);
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 20348, true, 0);

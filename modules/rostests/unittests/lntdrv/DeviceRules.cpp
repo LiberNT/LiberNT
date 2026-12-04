@@ -247,8 +247,35 @@ static void CheckInstalledSectionRanks()
     trace("%u device(s) on a decorated install section\n", (unsigned)checked);
 }
 
+static void CheckDriverlessFunctions()
+{
+    FunctionState before, after;
+
+    before.Working = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    after.Working = { L"DSP_CTLR_DEV_7AD0&VEN_8086&DEV_0222&SUBSYS_72708086&REV_0011" };
+    after.Driverless = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(LeavesFunctionsDriverless(before, after), "a working function moved to another bus without a driver is not reported\n");
+    ok(FunctionsSettled(before, after), "a function present without a driver is still awaited\n");
+
+    after.Working = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    after.Driverless = { L"FUNC_02&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(!LeavesFunctionsDriverless(before, after), "a new function without a driver next to the working one is reported\n");
+
+    after.Working.clear();
+    after.Driverless.clear();
+    ok(!LeavesFunctionsDriverless(before, after), "a function that has not come back is reported\n");
+    ok(!FunctionsSettled(before, after), "a function that has not come back is not awaited\n");
+
+    before.Working.clear();
+    after.Driverless = { L"FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003" };
+    ok(!LeavesFunctionsDriverless(before, after), "a device that had no working function is reported\n");
+    ok(FunctionKey(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0888\\5&9201675&0&0001") == L"FUNC_01&VEN_10EC&DEV_0888",
+       "wrong function key\n");
+}
+
 START_TEST(DeviceRules)
 {
+    CheckDriverlessFunctions();
     CheckInstalledSectionRanks();
     CheckNullDriver(L"oem27.inf", L"", true);
     CheckNullDriver(L"oem27.inf", L"amdgpio2", false);

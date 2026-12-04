@@ -198,4 +198,5 @@ BEGIN
     IDS_SPEED_KB "%1 KB/秒"
     IDS_SPEED_MB "%1 MB/秒"
     IDS_ERROR_PROTECTED "このパッケージは保護されたシステム ファイルを置き換えます。"
+    IDS_ERROR_DRIVERLESS_FUNCTION "このドライバーではデバイスの一部にドライバーがなくなるため、以前のドライバーに戻しました。"
 END

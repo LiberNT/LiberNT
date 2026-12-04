@@ -191,4 +191,5 @@ BEGIN
     IDS_SPEED_KB "%1 KB/s"
     IDS_SPEED_MB "%1 MB/s"
     IDS_ERROR_PROTECTED "The package would replace a protected system file."
+    IDS_ERROR_DRIVERLESS_FUNCTION "The driver left part of this device without a driver, so the previous driver was put back."
 END

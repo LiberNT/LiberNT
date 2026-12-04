@@ -198,6 +198,8 @@ bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wst
 int HardwareIdMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 bool IsUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId);
 DWORD RememberUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId);
+DWORD RememberUnfitMatch(HKEY root, const std::wstring &matchingId, const std::wstring &hardwareId);
+bool IsUnfitOffer(HKEY root, const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 void RankUpdates(std::vector<CatalogUpdate> &updates);
 std::vector<std::pair<ULONGLONG, ULONGLONG>> DownloadRanges(ULONGLONG size);
 ULONGLONG ThrottleDelay(ULONGLONG windowStart, ULONGLONG now);

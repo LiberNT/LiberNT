@@ -14,6 +14,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -73,6 +74,8 @@ const PageInfo Pages[PageCount] =
 };
 
 const DWORD DownloadsKeptDays = 14;
+const DWORD ChildInstallWait = 15000;
+const DWORD ChildPollPeriod = 250;
 const UINT_PTR SpinnerTimer = 1;
 const UINT SpinnerInterval = 90;
 const int SpinnerDots[8][2] = { { 1000, 0 }, { 707, 707 }, { 0, 1000 }, { -707, 707 },
@@ -408,6 +411,56 @@ std::wstring SafeFileName(const std::wstring &name)
     return file;
 }
 
+static DWORD CheckChildFunctions(HWND owner, const DeviceInfo &device, const CatalogUpdate &update,
+                                 const std::wstring &matchingId, const FunctionState &before, HistoryEntry &entry,
+                                 BOOL &reboot)
+{
+    FunctionState after;
+    DeviceInfo current;
+    DWORD rolled = ERROR_NO_SUCH_DEVINST, saved = ERROR_SUCCESS;
+    ULONGLONG deadline = GetTickCount64() + ChildInstallWait;
+
+    /* A bus reports its functions level by level after it starts; wait until each one is back or lacks a driver */
+    for (;;)
+    {
+        ULONGLONG now = GetTickCount64();
+
+        CMP_WaitNoPendingInstallEvents(now < deadline ? (DWORD)(deadline - now) : 0);
+        after = ChildFunctions(device.InstanceId);
+        if (FunctionsSettled(before, after) || GetTickCount64() >= deadline)
+            break;
+        Sleep(ChildPollPeriod);
+    }
+    Trace(L"result: " + device.InstanceId + L": " + NumberText(after.Working.size()) + L" function(s) working, " +
+          NumberText(after.Driverless.size()) + L" without a driver, " + NumberText(before.Working.size()) +
+          L" working before");
+    if (!LeavesFunctionsDriverless(before, after))
+        return ERROR_SUCCESS;
+    if (FindDevice(device.InstanceId, current))
+    {
+        entry.Inf = current.Inf;
+        rolled = RollBackDriver(owner, entry, reboot);
+    }
+    if (!device.HardwareIds.empty())
+    {
+        saved = RememberUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, device.HardwareIds.front());
+        if (!saved)
+            saved = RememberUnfitMatch(HKEY_LOCAL_MACHINE, matchingId, device.HardwareIds.front());
+    }
+    Trace(L"result: " + device.InstanceId + L": back to " + entry.PreviousInf + L": " + CodeText(rolled) +
+          (saved ? L"; cannot remember the update: " + CodeText(saved)
+                 : L"; later scans skip updates that install through " + matchingId));
+    if (!rolled && !current.Inf.empty())
+    {
+        if (SetupUninstallOEMInfW(current.Inf.c_str(), 0, NULL))
+            Trace(L"result: " + current.Inf + L" removed from the driver store");
+        else
+            Trace(L"result: " + current.Inf + L" kept in the driver store: " + CodeText(GetLastError()));
+    }
+    entry.Inf = rolled ? current.Inf : entry.PreviousInf;
+    return ERROR_LNTDRV_DRIVERLESS_FUNCTION;
+}
+
 DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
                  std::wstring &detail, const Reporter &report, CancelFlag *cancel)
 {
@@ -451,6 +504,7 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
     HistoryEntry entry;
     PackageDriver driver;
+    FunctionState functions;
     bool uncovered = false;
     DWORD error;
 
@@ -588,8 +642,11 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
     if (!error)
     {
         report(FormatText(IDS_PROGRESS_INSTALL, offered), -1);
+        functions = ChildFunctions(device.InstanceId);
         error = InstallPackageDriver(owner, driver, false, reboot);
     }
+    if (!error && !reboot && !functions.Working.empty())
+        error = CheckChildFunctions(owner, device, update, driver.HardwareId, functions, entry, reboot);
     entry.Result = error;
     entry.Reboot = reboot;
     if (!error)
@@ -2362,6 +2419,12 @@ int RunCommand(int argc, LPWSTR *argv)
                 Print(FormatText(IDS_CLI_INSTALLING, GroupName(group), target.InstanceId));
                 for (size_t i = 0; i < plan.Updates.size() && i < MaximumCandidates; i++)
                 {
+                    if (IsUnfitOffer(HKEY_LOCAL_MACHINE, plan.Updates[i], plan.Ids))
+                    {
+                        Trace(L"install: " + target.InstanceId + L" skips update " + plan.Updates[i].Id +
+                              L": an update installing through the same ID left one of its functions without a driver");
+                        continue;
+                    }
                     PrintUpdate(plan.Updates[i]);
                     if (StateOf(target, plan.Updates[i], m_History) == ChoiceState::Same)
                     {

@@ -800,6 +800,80 @@ DWORD InstalledPackageRank(const DeviceInfo &device)
     return InstalledDriverRank(device);
 }
 
+std::wstring FunctionKey(const std::wstring &instanceId)
+{
+    size_t first = instanceId.find(L'\\'), second;
+
+    if (first == std::wstring::npos)
+        return instanceId;
+    second = instanceId.find(L'\\', first + 1);
+    return instanceId.substr(first + 1, second == std::wstring::npos ? std::wstring::npos : second - first - 1);
+}
+
+static bool HasFunction(const std::vector<std::wstring> &functions, const std::wstring &key)
+{
+    for (const std::wstring &function : functions)
+    {
+        if (_wcsicmp(function.c_str(), key.c_str()) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void CountFunctions(DEVINST parent, FunctionState &state, unsigned depth)
+{
+    DEVINST child;
+
+    if (depth > 8 || CM_Get_Child(&child, parent, 0) != CR_SUCCESS)
+        return;
+    do
+    {
+        WCHAR id[MAX_DEVICE_ID_LEN];
+        ULONG status = 0, problem = 0;
+
+        if (CM_Get_Device_IDW(child, id, _countof(id), 0) == CR_SUCCESS &&
+            CM_Get_DevNode_Status(&status, &problem, child, 0) == CR_SUCCESS)
+        {
+            if ((status & DN_STARTED) && !(status & DN_HAS_PROBLEM))
+                state.Working.push_back(FunctionKey(id));
+            else if ((status & DN_HAS_PROBLEM) && (problem == CM_PROB_FAILED_INSTALL ||
+                                                  problem == CM_PROB_NOT_CONFIGURED || problem == CM_PROB_REINSTALL))
+                state.Driverless.push_back(FunctionKey(id));
+        }
+        CountFunctions(child, state, depth + 1);
+    } while (CM_Get_Sibling(&child, child, 0) == CR_SUCCESS);
+}
+
+FunctionState ChildFunctions(const std::wstring &instanceId)
+{
+    FunctionState state;
+    DEVINST node;
+
+    if (CM_Locate_DevNodeW(&node, (DEVINSTID_W)instanceId.c_str(), CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS)
+        CountFunctions(node, state, 0);
+    return state;
+}
+
+bool LeavesFunctionsDriverless(const FunctionState &before, const FunctionState &after)
+{
+    for (const std::wstring &function : after.Driverless)
+    {
+        if (HasFunction(before.Working, function))
+            return true;
+    }
+    return false;
+}
+
+bool FunctionsSettled(const FunctionState &before, const FunctionState &after)
+{
+    for (const std::wstring &function : before.Working)
+    {
+        if (!HasFunction(after.Working, function) && !HasFunction(after.Driverless, function))
+            return false;
+    }
+    return true;
+}
+
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver)
 {
     DWORDLONG installed;
