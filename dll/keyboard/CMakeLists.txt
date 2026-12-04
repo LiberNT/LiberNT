@@ -153,3 +153,6 @@ target_compile_definitions(kbdarmty PRIVATE KBDARM_TYPEWRITER)
 
 add_keyboard_layout(kbdfar kbdfa)
 target_compile_definitions(kbdfar PRIVATE KBDFA_STANDARD)
+
+add_keyboard_layout(kbdtt102 kbdtat)
+target_compile_definitions(kbdtt102 PRIVATE KBDTAT_STANDARD)

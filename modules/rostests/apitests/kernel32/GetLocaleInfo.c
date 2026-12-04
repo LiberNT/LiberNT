@@ -468,6 +468,7 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"kk-KZ", 0x043f, L"043f:0000043f;0409:00000409"},
         {L"uz-Latn-UZ", 0x0443, L"0443:00000409"},
         {L"uz-Cyrl-UZ", 0x0843, L"0843:00000843;0443:00000409"},
+        {L"tt-RU", 0x0444, L"0444:00010444;0409:00000409;0419:00000419"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;

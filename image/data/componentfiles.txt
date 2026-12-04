@@ -618,6 +618,7 @@ windows/system32/kbdsl1.dll
 windows/system32/kbdsp.dll
 windows/system32/kbdsw.dll
 windows/system32/kbdtat.dll
+windows/system32/kbdtt102.dll
 windows/system32/kbdth0.dll
 windows/system32/kbdth1.dll
 windows/system32/kbdth2.dll
