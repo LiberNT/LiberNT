@@ -28,6 +28,24 @@ LIST_ENTRY ConnectionEndpointListHead;
 KSPIN_LOCK ConnectionEndpointListLock;
 LONG64 NextWfpEndpointId;
 
+static BOOLEAN AddrIncrementLive(volatile LONG *Count)
+{
+    LONG Current, Previous;
+
+    Current = *Count;
+    while (Current > 0)
+    {
+        Previous = InterlockedCompareExchange(Count,
+                                              Current + 1,
+                                              Current);
+        if (Previous == Current)
+            return TRUE;
+        Current = Previous;
+    }
+
+    return FALSE;
+}
+
 /*
  * FUNCTION: Takes a reference on an address file that is still live
  * ARGUMENTS:
@@ -46,20 +64,7 @@ LONG64 NextWfpEndpointId;
 static BOOLEAN AddrFileReferenceLive(
     PADDRESS_FILE AddrFile)
 {
-    LONG Current, Previous;
-
-    Current = AddrFile->RefCount;
-    while (Current != 0)
-    {
-        Previous = InterlockedCompareExchange(&AddrFile->RefCount,
-                                              Current + 1,
-                                              Current);
-        if (Previous == Current)
-            return TRUE;
-        Current = Previous;
-    }
-
-    return FALSE;
+    return AddrIncrementLive(&AddrFile->RefCount);
 }
 
 /*
@@ -329,6 +334,8 @@ LogActiveObjects(VOID)
 #endif
 }
 
+static VOID AddrReleaseSharer(PADDRESS_FILE AddrFile);
+
 static BOOLEAN AddrAdoptSharer(
     PADDRESS_FILE Sharer,
     USHORT Protocol)
@@ -336,9 +343,7 @@ static BOOLEAN AddrAdoptSharer(
     if (Protocol == IPPROTO_UDP)
         return AddrFileReferenceLive(Sharer);
 
-    ASSERT(Sharer->Sharers != 0);
-    InterlockedIncrement(&Sharer->Sharers);
-    return TRUE;
+    return AddrIncrementLive(&Sharer->Sharers);
 }
 
 static BOOLEAN AddrHoldsIPv4Port(
@@ -759,7 +764,7 @@ NTSTATUS FileOpenAddress(
     {
         if (!AddrAuthorizeBind(&BindAddress, BindPort, FALSE, DualStack, Protocol, SharedFile->Raw, SharedFile->WfpEndpointId))
         {
-            DereferenceObject(SharedFile);
+            AddrReleaseSharer(SharedFile);
             return STATUS_ACCESS_DENIED;
         }
         Request->Handle.AddressHandle = SharedFile;
@@ -781,6 +786,7 @@ NTSTATUS FileOpenAddress(
 
   AddrFile->RefCount = 1;
   AddrFile->Free = AddrFileFree;
+  KeInitializeMutex(&AddrFile->ListenerCreation, 0);
   AddrFile->Sharers = 1;
   AddrFile->ReceiveWindow = DG_QUEUE_LIMIT;
   AddrFile->Reuse = Shared;
@@ -1012,20 +1018,9 @@ NTSTATUS FileOpenAddress(
 }
 
 
-/*
- * FUNCTION: Closes an address file object
- * ARGUMENTS:
- *     Request = Pointer to TDI request structure for this request
- * RETURNS:
- *     Status of operation
- */
-NTSTATUS FileCloseAddress(
-  PTDI_REQUEST Request)
+static VOID AddrReleaseSharer(PADDRESS_FILE AddrFile)
 {
-  PADDRESS_FILE AddrFile = Request->Handle.AddressHandle;
   PCONNECTION_ENDPOINT Listener;
-
-  if (!Request->Handle.AddressHandle) return STATUS_INVALID_PARAMETER;
 
   LockObject(AddrFile);
 
@@ -1033,7 +1028,7 @@ NTSTATUS FileCloseAddress(
   {
       /* Still other guys have open handles to this, so keep it around */
       UnlockObject(AddrFile);
-      return STATUS_SUCCESS;
+      return;
   }
 
   /* We have to close this listener because we started it */
@@ -1055,10 +1050,24 @@ NTSTATUS FileCloseAddress(
   DereferenceObject(AddrFile);
 
   TI_DbgPrint(MAX_TRACE, ("Leaving.\n"));
-
-  return STATUS_SUCCESS;
 }
 
+/*
+ * FUNCTION: Closes an address file object
+ * ARGUMENTS:
+ *     Request = Pointer to TDI request structure for this request
+ * RETURNS:
+ *     Status of operation
+ */
+NTSTATUS FileCloseAddress(
+  PTDI_REQUEST Request)
+{
+  PADDRESS_FILE AddrFile = Request->Handle.AddressHandle;
+
+  if (!AddrFile) return STATUS_INVALID_PARAMETER;
+  AddrReleaseSharer(AddrFile);
+  return STATUS_SUCCESS;
+}
 
 /*
  * FUNCTION: Opens a connection file object

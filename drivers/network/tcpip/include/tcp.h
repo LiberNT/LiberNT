@@ -99,7 +99,13 @@ extern CLIENT_DATA ClientInfo;
 /* accept.c */
 NTSTATUS TCPCheckPeerForAccept(PVOID Context,
                                PTDI_REQUEST_KERNEL Request);
-NTSTATUS TCPListen( PCONNECTION_ENDPOINT Connection, UINT Backlog );
+typedef enum {
+    TcpListenerForAccept,
+    TcpListenerForBind,
+    TcpListenerForSharedBind
+} TCP_LISTENER_REQUEST;
+
+NTSTATUS TCPGetListener(PADDRESS_FILE AddressFile, TCP_LISTENER_REQUEST Request, PCONNECTION_ENDPOINT *Result);
 BOOLEAN TCPAbortListenForSocket( PCONNECTION_ENDPOINT Listener,
 			         PCONNECTION_ENDPOINT Connection );
 NTSTATUS TCPAccept
