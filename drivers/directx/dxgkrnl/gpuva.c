@@ -5334,10 +5334,12 @@ DxgkGpuVaFindAllocationMapping(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ HANDLE AllocationHandle,
     _In_ ULONGLONG Size,
+    _In_ D3DGPU_VIRTUAL_ADDRESS CreationAddress,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress)
 {
     PLIST_ENTRY Entry;
     BOOLEAN Found = FALSE;
+    BOOLEAN CreationFound = FALSE;
 
     PAGED_CODE();
     if (Process == NULL || AllocationHandle == NULL || Size == 0 || OutAddress == NULL)
@@ -5357,11 +5359,23 @@ DxgkGpuVaFindAllocationMapping(
         {
             continue;
         }
+        if (CreationAddress != 0 && Range->GpuVirtualAddress == CreationAddress)
+        {
+            CreationFound = TRUE;
+            continue;
+        }
         *OutAddress = Range->GpuVirtualAddress;
         Found = TRUE;
         break;
     }
+    if (!Found && CreationFound)
+    {
+        *OutAddress = CreationAddress;
+        Found = TRUE;
+    }
     ExReleaseFastMutex(&Process->GpuVaLock);
+    ASSERT(Found || *OutAddress == 0);
+    ASSERT(!Found || *OutAddress != 0);
     return Found;
 }
 
