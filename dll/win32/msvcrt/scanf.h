@@ -423,7 +423,7 @@ _FUNCTION_ {
                         nch = _GETC_(file);
 			if (width>0) width--;
 			seendigit=1;
-			if (width!=0 && (nch=='x' || nch=='X')) {
+			if (nch=='x' || nch=='X') {
 			    if (base==0)
 				base=16;
 			    if (base==16) {
@@ -431,8 +431,11 @@ _FUNCTION_ {
 				if (width>0) width--;
 				seendigit=0;
 			    }
-			} else if (base==0)
+			} else if (base==0) {
 			    base = 8;
+			    if (width==0 && nch!=_EOF_)
+				nch = _GETC_(file);
+			}
 		    }
 		    /* format %i without indication of base */
 		    if (base==0)
