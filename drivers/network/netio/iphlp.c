@@ -384,6 +384,7 @@ NetioFillInterfaceRow(
     ULONG64 LinkSpeed;
     NTSTATUS Status;
     PCWSTR GuidText;
+    GUID InterfaceGuid;
 
     RtlZeroMemory(Description, sizeof(Description));
     RtlZeroMemory(EntryBuffer, sizeof(EntryBuffer));
@@ -406,12 +407,14 @@ NetioFillInterfaceRow(
     RtlCopyMemory(Row->Description, Description, sizeof(Row->Description));
 
     GuidText = wcschr(Description, L'{');
-    if (GuidText != NULL && NetioParseGuidText(GuidText, &Row->InterfaceGuid))
+    if (GuidText != NULL && wcslen(GuidText) >= 38 && NetioParseGuidText(GuidText, &InterfaceGuid))
     {
+        Row->InterfaceGuid = InterfaceGuid;
         NetioReadConnectionAlias(GuidText, Row->Alias, RTL_NUMBER_OF(Row->Alias));
     }
 
-    PhysicalLength = min(Entry->if_physaddrlen, IF_MAX_PHYS_ADDRESS_LENGTH);
+    C_ASSERT(sizeof(Entry->if_physaddr) <= sizeof(Row->PhysicalAddress));
+    PhysicalLength = min(Entry->if_physaddrlen, sizeof(Entry->if_physaddr));
     Row->PhysicalAddressLength = PhysicalLength;
     RtlCopyMemory(Row->PhysicalAddress, Entry->if_physaddr, PhysicalLength);
     RtlCopyMemory(Row->PermanentPhysicalAddress, Entry->if_physaddr, PhysicalLength);
