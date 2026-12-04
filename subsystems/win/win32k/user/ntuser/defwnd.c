@@ -438,6 +438,12 @@ UserPaintCaption(PWND pWnd, INT Flags)
 
   if ( (pWnd->style & WS_VISIBLE) && ((pWnd->style & WS_CAPTION) == WS_CAPTION) )
   {
+      if (pWnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP)
+      {
+         IntCompositionDamageWindowMetadata(pWnd);
+         if (gbCompositionEnabled)
+            return TRUE;
+      }
       if (pWnd->state & WNDS_HASCAPTION && pWnd->head.pti->MessageQueue == gpqForeground)
          Flags |= DC_ACTIVE;
     /*

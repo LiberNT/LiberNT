@@ -127,6 +127,10 @@ DwmSettingsWindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
                 Settings->Effects = Effects;
                 Settings->Changed = TRUE;
             }
+            else
+            {
+                Settings->Changed = TRUE;
+            }
         }
         return DWM_SETTINGS_REPLY | Settings->Effects |
                (Settings->GpuActive() ? DWM_SETTINGS_GPU : 0) |
@@ -173,10 +177,8 @@ DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, DWM_WIN *Window)
         Window->BlurFlags |= DWM_BLUR_DISABLE_FILTER;
         Window->BlurRectCount = 0;
     }
-    if (!(Settings->Effects & DWM_EFFECT_ACRYLIC) && Window->BackdropType == DWM_BACKDROP_TRANSIENT)
+    if (!(Settings->Effects & DWM_EFFECT_ACRYLIC))
     {
-        Window->BackdropType = DWM_BACKDROP_NONE;
-        Window->BackdropRegion = 0;
-        Window->BackdropOpacity = 255;
+        Window->BlurFlags |= DWM_BLUR_DISABLE_FILTER;
     }
 }

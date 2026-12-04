@@ -475,9 +475,17 @@ CCabinetWindow::OnCreate()
 void
 CCabinetWindow::ExtendFrame()
 {
-    MARGINS margins = { 0, 0, ClientCaption() ? TabStripHeight() : 0, 0 };
+    CabinetPalette palette;
+    BOOL composed = ClientCaption();
+    MARGINS margins = { 0, 0, composed ? TabStripHeight() : 0, 0 };
+    DWORD backdrop = composed ? DWMSBT_TABBEDWINDOW : DWMSBT_NONE;
+    BOOL dark;
 
+    CabinetGetPalette(&palette);
+    dark = GetRValue(palette.Band) < 128;
+    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
+    DwmSetWindowAttribute(m_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
 }
 
 BOOL

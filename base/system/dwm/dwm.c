@@ -13,6 +13,7 @@
 #include <libernt/dwmframe.h>
 #include <libernt/ntdcomp.h>
 
+#include "backdrop.h"
 #include "dxsurface.h"
 #include "gpucomp.h"
 #include "gpupointer.h"
@@ -891,6 +892,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         if (Settings.Changed)
         {
+            DwmBackdropReloadSettings();
             forceFull = TRUE;
             Settings.Changed = FALSE;
         }
@@ -1350,16 +1352,21 @@ DwmComposeLoop(HANDLE hStopEvent)
                         gpuFrame = FALSE;
                         break;
                     }
-                    if (!DwmGpuComposeBlurWindow(&wins[i],
-                            wins[i].BlurRectCount != 0 ?
-                                &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL,
-                            g_originX, g_originY, DwmBlurRadius()) ||
-                        !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
-                        !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
-                        !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
-                        !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY))
                     {
-                        gpuFrame = FALSE;
+                        const RECTL *blurRects = wins[i].BlurRectCount != 0 ?
+                            &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL;
+                        ULONG blurRadius = DwmBlurRadius();
+
+                        if (!DwmGpuComposeCaptureBackdrop(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                            !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
+                            !DwmGpuComposeBlurWindow(&wins[i], blurRects, g_originX, g_originY, blurRadius) ||
+                            !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
+                            !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
+                            !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY) ||
+                            !DwmGpuComposeWindowChrome(&wins[i], g_originX, g_originY))
+                        {
+                            gpuFrame = FALSE;
+                        }
                     }
                 }
 

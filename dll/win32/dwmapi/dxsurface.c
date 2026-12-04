@@ -199,6 +199,19 @@ DwmDxGetDevice(const LUID *Luid, ULONG *DeviceIndex)
     g_DxDevices[FreeIndex].Luid = *Luid;
     g_DxDevices[FreeIndex].hAdapter = OpenAdapter.hAdapter;
     g_DxDevices[FreeIndex].hDevice = CreateDevice.hDevice;
+    {
+        D3DKMT_QUERYADAPTERINFO QueryType;
+        D3DKMT_ADAPTERTYPE AdapterType;
+
+        RtlZeroMemory(&QueryType, sizeof(QueryType));
+        RtlZeroMemory(&AdapterType, sizeof(AdapterType));
+        QueryType.hAdapter = OpenAdapter.hAdapter;
+        QueryType.Type = KMTQAITYPE_ADAPTERTYPE;
+        QueryType.pPrivateDriverData = &AdapterType;
+        QueryType.PrivateDriverDataSize = sizeof(AdapterType);
+        if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryType)) && !AdapterType.DisplaySupported)
+            g_DxDevices[FreeIndex].NoOsSurface = TRUE;
+    }
     *DeviceIndex = FreeIndex;
     return STATUS_SUCCESS;
 }

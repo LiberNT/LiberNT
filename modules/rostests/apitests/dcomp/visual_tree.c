@@ -531,6 +531,47 @@ START_TEST(visual_tree_transforms_clip_anim)
         ok(ColorNear(AnimStartPx, 0, 0, 240, 32), "Animated visual start pos should now be Blue, got %#lx\n", AnimStartPx);
     }
 
+    {
+        IDCompositionAnimation *ScaleAnim = NULL;
+        hr = IDCompositionDevice_CreateAnimation(Comp, &ScaleAnim);
+        ok(hr == S_OK, "CreateAnimation for Scale failed, hr %#lx\n", hr);
+        if (SUCCEEDED(hr) && ScaleAnim)
+        {
+            IDCompositionAnimation_AddCubic(ScaleAnim, 0.0, 2.0f, -6.0f, 0.0f, 0.0f);
+            IDCompositionAnimation_End(ScaleAnim, 0.25, 0.5f);
+            hr = IDCompositionScaleTransform_SetScaleXAnimation(Scale, ScaleAnim);
+            ok(hr == S_OK, "SetScaleXAnimation failed, hr %#lx\n", hr);
+            hr = IDCompositionScaleTransform_SetScaleYAnimation(Scale, ScaleAnim);
+            ok(hr == S_OK, "SetScaleYAnimation failed, hr %#lx\n", hr);
+            hr = IDCompositionDevice_Commit(Comp);
+            ok(hr == S_OK, "Scale animation Commit failed, hr %#lx\n", hr);
+            IDCompositionDevice_WaitForCommitCompletion(Comp);
+            Pump(450);
+
+            {
+                COLORREF ShrunkNear = ScreenPixel(Host, 120, 20);
+                COLORREF ShrunkFar = ScreenPixel(Host, 175, 75);
+                ok(ColorNear(ShrunkNear, 0, 255, 0, 32), "Shrunk 0.5x visual near corner should be Green, got %#lx\n", ShrunkNear);
+                ok(ColorNear(ShrunkFar, 0, 0, 240, 32), "Shrunk 0.5x visual far corner should now be Blue, got %#lx\n", ShrunkFar);
+            }
+
+            hr = IDCompositionScaleTransform_SetScaleX(Scale, 2.0f);
+            ok(hr == S_OK, "Static SetScaleX override failed, hr %#lx\n", hr);
+            hr = IDCompositionScaleTransform_SetScaleY(Scale, 2.0f);
+            ok(hr == S_OK, "Static SetScaleY override failed, hr %#lx\n", hr);
+            hr = IDCompositionDevice_Commit(Comp);
+            ok(hr == S_OK, "Static override Commit failed, hr %#lx\n", hr);
+            IDCompositionDevice_WaitForCommitCompletion(Comp);
+            Pump(250);
+
+            {
+                COLORREF RestoredFar = ScreenPixel(Host, 175, 75);
+                ok(ColorNear(RestoredFar, 0, 255, 0, 32), "Static override 2x visual far corner should be Green again, got %#lx\n", RestoredFar);
+            }
+            IDCompositionAnimation_Release(ScaleAnim);
+        }
+    }
+
 cleanup:
     if (Anim) IDCompositionAnimation_Release(Anim);
     if (Effect) IDCompositionEffectGroup_Release(Effect);

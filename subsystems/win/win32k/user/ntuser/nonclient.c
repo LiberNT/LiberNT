@@ -1569,6 +1569,12 @@ LRESULT NC_HandleNCActivate( PWND Wnd, WPARAM wParam, LPARAM lParam )
    if ((Wnd->state & WNDS_NONCPAINT) || !(Wnd->style & WS_VISIBLE))
       return TRUE;
 
+   if ((Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP) && gbCompositionEnabled)
+   {
+      IntCompositionDamageWindowMetadata(Wnd);
+      return TRUE;
+   }
+
    /* This isn't documented but is reproducible in at least XP SP2 and
     * Outlook 2007 depends on it
     */

@@ -126,6 +126,15 @@ struct dcomp_device
     UINT last_commit_id;
     struct list targets;
     struct list surfaces;
+    struct list anim_bindings;
+};
+
+struct dcomp_anim_binding
+{
+    struct list entry;
+    UINT target_res_id;
+    UINT target_prop;
+    UINT anim_res_id;
 };
 
 struct dcomp_animation
@@ -181,6 +190,8 @@ struct dcomp_transform
     float p0, p1, p2, p3;
     float m2d[6];
     float m3d[16];
+    struct dcomp_transform *members[16];
+    UINT member_count;
 };
 
 struct dcomp_effect_group
@@ -386,7 +397,7 @@ static HRESULT dcomp_channel_create_resource(struct dcomp_device *device, UINT t
     return hr;
 }
 
-static void dcomp_channel_release_resource(struct dcomp_device *device, UINT res_id)
+static void dcomp_channel_release_raw(struct dcomp_device *device, UINT res_id)
 {
     UINT cmd[2];
 
@@ -395,6 +406,41 @@ static void dcomp_channel_release_resource(struct dcomp_device *device, UINT res
     cmd[0] = DCompCommandReleaseResource;
     cmd[1] = res_id;
     (void)dcomp_channel_write(device, cmd, sizeof(cmd));
+}
+
+static void dcomp_channel_unbind_animation_range(struct dcomp_device *device, UINT target_res_id,
+        UINT prop_min, UINT prop_max)
+{
+    struct dcomp_anim_binding *cur, *next;
+    UINT release_ids[32];
+    UINT release_count = 0;
+    UINT i;
+
+    if (!target_res_id)
+        return;
+    EnterCriticalSection(&device->lock);
+    LIST_FOR_EACH_ENTRY_SAFE(cur, next, &device->anim_bindings, struct dcomp_anim_binding, entry)
+    {
+        if (cur->target_res_id == target_res_id &&
+            cur->target_prop >= prop_min && cur->target_prop <= prop_max)
+        {
+            list_remove(&cur->entry);
+            if (release_count < ARRAYSIZE(release_ids))
+                release_ids[release_count++] = cur->anim_res_id;
+            free(cur);
+        }
+    }
+    LeaveCriticalSection(&device->lock);
+    for (i = 0; i < release_count; ++i)
+        dcomp_channel_release_raw(device, release_ids[i]);
+}
+
+static void dcomp_channel_release_resource(struct dcomp_device *device, UINT res_id)
+{
+    if (!res_id)
+        return;
+    dcomp_channel_unbind_animation_range(device, res_id, 0, ~0u);
+    dcomp_channel_release_raw(device, res_id);
 }
 
 static HRESULT dcomp_channel_set_float(struct dcomp_device *device, UINT res_id, UINT prop, float val)
@@ -441,6 +487,7 @@ static HRESULT dcomp_channel_bind_animation(struct dcomp_device *device, UINT ta
         UINT target_prop, IDCompositionAnimation *animation)
 {
     struct dcomp_animation *anim;
+    struct dcomp_anim_binding *binding = NULL, *cur;
     UINT anim_res_id = 0;
     BYTE buf[40 + DCOMP_ANIM_MAX_SEGMENTS * sizeof(DCOMP_ANIM_SEGMENT)];
     UINT *cmd = (UINT *)buf;
@@ -454,9 +501,36 @@ static HRESULT dcomp_channel_bind_animation(struct dcomp_device *device, UINT ta
     if (anim->device != device || anim->seg_count == 0)
         return E_INVALIDARG;
 
-    hr = dcomp_channel_create_resource(device, DCOMP_RESOURCE_ANIMATION, &anim_res_id);
-    if (FAILED(hr))
-        return hr;
+    EnterCriticalSection(&device->lock);
+    LIST_FOR_EACH_ENTRY(cur, &device->anim_bindings, struct dcomp_anim_binding, entry)
+    {
+        if (cur->target_res_id == target_res_id && cur->target_prop == target_prop)
+        {
+            binding = cur;
+            anim_res_id = cur->anim_res_id;
+            break;
+        }
+    }
+    LeaveCriticalSection(&device->lock);
+
+    if (!anim_res_id)
+    {
+        binding = calloc(1, sizeof(*binding));
+        if (!binding)
+            return E_OUTOFMEMORY;
+        hr = dcomp_channel_create_resource(device, DCOMP_RESOURCE_ANIMATION, &anim_res_id);
+        if (FAILED(hr))
+        {
+            free(binding);
+            return hr;
+        }
+        binding->target_res_id = target_res_id;
+        binding->target_prop = target_prop;
+        binding->anim_res_id = anim_res_id;
+        EnterCriticalSection(&device->lock);
+        list_add_tail(&device->anim_bindings, &binding->entry);
+        LeaveCriticalSection(&device->lock);
+    }
 
     cmd[0] = DCompCommandSetAnimation;
     cmd[1] = anim_res_id;
@@ -698,6 +772,7 @@ static ULONG STDMETHODCALLTYPE dcomp_rectangle_clip_Release(IDCompositionRectang
     { \
         struct dcomp_rectangle_clip *clip = impl_from_IDCompositionRectangleClip(iface); \
         if (!is_finite_float(value)) return E_INVALIDARG; \
+        dcomp_channel_unbind_animation_range(clip->device, clip->res_id, anim_prop, anim_prop); \
         clip->rect[idx] = value; \
         return dcomp_channel_set_float_array(clip->device, clip->res_id, DCOMP_FARR_CLIP_RECT, 4, clip->rect); \
     }
@@ -707,18 +782,21 @@ DCOMP_CLIP_RECT_SETTER(Top, 1, DCOMP_ANIM_PROP_CLIP_TOP)
 DCOMP_CLIP_RECT_SETTER(Right, 2, DCOMP_ANIM_PROP_CLIP_RIGHT)
 DCOMP_CLIP_RECT_SETTER(Bottom, 3, DCOMP_ANIM_PROP_CLIP_BOTTOM)
 
-static HRESULT STDMETHODCALLTYPE dcomp_rectangle_clip_SetRadiusAnimation(
-        IDCompositionRectangleClip *iface, IDCompositionAnimation *animation)
-{
-    return animation ? E_NOTIMPL : E_INVALIDARG;
-}
-
 #define DCOMP_CLIP_RADIUS_SETTER(name, idx) \
+    static HRESULT STDMETHODCALLTYPE dcomp_rectangle_clip_Set##name##Animation( \
+            IDCompositionRectangleClip *iface, IDCompositionAnimation *animation) \
+    { \
+        struct dcomp_rectangle_clip *clip = impl_from_IDCompositionRectangleClip(iface); \
+        return dcomp_channel_bind_animation(clip->device, clip->res_id, \
+                DCOMP_ANIM_PROP_CLIP_RADIUS_BASE + (idx), animation); \
+    } \
     static HRESULT STDMETHODCALLTYPE dcomp_rectangle_clip_Set##name( \
             IDCompositionRectangleClip *iface, float value) \
     { \
         struct dcomp_rectangle_clip *clip = impl_from_IDCompositionRectangleClip(iface); \
         if (!is_finite_float(value) || value < 0.0f) return E_INVALIDARG; \
+        dcomp_channel_unbind_animation_range(clip->device, clip->res_id, \
+                DCOMP_ANIM_PROP_CLIP_RADIUS_BASE + (idx), DCOMP_ANIM_PROP_CLIP_RADIUS_BASE + (idx)); \
         clip->radii[idx] = value; \
         return dcomp_channel_set_float_array(clip->device, clip->res_id, DCOMP_FARR_CLIP_RADII, 8, clip->radii); \
     }
@@ -745,21 +823,21 @@ static const IDCompositionRectangleClipVtbl dcomp_rectangle_clip_vtbl =
     dcomp_rectangle_clip_SetRight,
     dcomp_rectangle_clip_SetBottomAnimation,
     dcomp_rectangle_clip_SetBottom,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetTopLeftRadiusXAnimation,
     dcomp_rectangle_clip_SetTopLeftRadiusX,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetTopLeftRadiusYAnimation,
     dcomp_rectangle_clip_SetTopLeftRadiusY,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetTopRightRadiusXAnimation,
     dcomp_rectangle_clip_SetTopRightRadiusX,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetTopRightRadiusYAnimation,
     dcomp_rectangle_clip_SetTopRightRadiusY,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetBottomLeftRadiusXAnimation,
     dcomp_rectangle_clip_SetBottomLeftRadiusX,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetBottomLeftRadiusYAnimation,
     dcomp_rectangle_clip_SetBottomLeftRadiusY,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetBottomRightRadiusXAnimation,
     dcomp_rectangle_clip_SetBottomRightRadiusX,
-    dcomp_rectangle_clip_SetRadiusAnimation,
+    dcomp_rectangle_clip_SetBottomRightRadiusYAnimation,
     dcomp_rectangle_clip_SetBottomRightRadiusY,
 };
 
@@ -767,40 +845,46 @@ static const IDCompositionRectangleClipVtbl dcomp_rectangle_clip_vtbl =
 
 static HRESULT dcomp_transform_push_2d(struct dcomp_transform *tr)
 {
+    float params[5] = {0.0f, tr->p0, tr->p1, tr->p2, tr->p3};
+
     switch (tr->kind)
     {
         case DCOMP_TR_TRANSLATE:
+            params[0] = (float)DCOMP_TR2D_KIND_TRANSLATE;
             tr->m2d[0] = 1.0f; tr->m2d[1] = 0.0f;
             tr->m2d[2] = 0.0f; tr->m2d[3] = 1.0f;
             tr->m2d[4] = tr->p0; tr->m2d[5] = tr->p1;
-            break;
+            return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_2D_PARAMS, 5, params);
         case DCOMP_TR_SCALE:
+            params[0] = (float)DCOMP_TR2D_KIND_SCALE;
             tr->m2d[0] = tr->p0; tr->m2d[1] = 0.0f;
             tr->m2d[2] = 0.0f; tr->m2d[3] = tr->p1;
             tr->m2d[4] = tr->p2 * (1.0f - tr->p0);
             tr->m2d[5] = tr->p3 * (1.0f - tr->p1);
-            break;
+            return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_2D_PARAMS, 5, params);
         case DCOMP_TR_ROTATE:
         {
             float rad = tr->p0 * (DCOMP_PI / 180.0f);
             float c = cosf(rad), s = sinf(rad);
             float cx = tr->p1, cy = tr->p2;
+            params[0] = (float)DCOMP_TR2D_KIND_ROTATE;
             tr->m2d[0] = c;  tr->m2d[1] = s;
             tr->m2d[2] = -s; tr->m2d[3] = c;
             tr->m2d[4] = cx - c * cx + s * cy;
             tr->m2d[5] = cy - s * cx - c * cy;
-            break;
+            return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_2D_PARAMS, 5, params);
         }
         case DCOMP_TR_SKEW:
         {
             float tx = tanf(tr->p0 * (DCOMP_PI / 180.0f));
             float ty = tanf(tr->p1 * (DCOMP_PI / 180.0f));
             float cx = tr->p2, cy = tr->p3;
+            params[0] = (float)DCOMP_TR2D_KIND_SKEW;
             tr->m2d[0] = 1.0f; tr->m2d[1] = ty;
             tr->m2d[2] = tx;   tr->m2d[3] = 1.0f;
             tr->m2d[4] = -tx * cy;
             tr->m2d[5] = -ty * cx;
-            break;
+            return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_2D_PARAMS, 5, params);
         }
         default:
             break;
@@ -841,6 +925,12 @@ static ULONG dcomp_transform_release(struct dcomp_transform *tr)
 
     if (!refcount)
     {
+        UINT i;
+        for (i = 0; i < tr->member_count; ++i)
+        {
+            if (tr->members[i])
+                dcomp_transform_release(tr->members[i]);
+        }
         dcomp_channel_release_resource(tr->device, tr->res_id);
         dcomp_device_release(tr->device);
         free(tr);
@@ -863,75 +953,47 @@ static ULONG STDMETHODCALLTYPE dcomp_tr_Release(void *iface)
     return dcomp_transform_release((struct dcomp_transform *)iface);
 }
 
-static HRESULT STDMETHODCALLTYPE dcomp_tr_SetAnimStub(void *iface, IDCompositionAnimation *anim)
-{
-    return anim ? E_NOTIMPL : E_INVALIDARG;
-}
+#define DEFINE_TR_PARAM_HANDLERS(anim_fn, set_fn, field, idx) \
+    static HRESULT STDMETHODCALLTYPE anim_fn(void *iface, IDCompositionAnimation *anim) \
+    { \
+        struct dcomp_transform *tr = (struct dcomp_transform *)iface; \
+        return dcomp_channel_bind_animation(tr->device, tr->res_id, DCOMP_ANIM_PROP_TR2D_PARAM_BASE + (idx), anim); \
+    } \
+    static HRESULT STDMETHODCALLTYPE set_fn(void *iface, float v) \
+    { \
+        struct dcomp_transform *tr = (struct dcomp_transform *)iface; \
+        if (!is_finite_float(v)) return E_INVALIDARG; \
+        dcomp_channel_unbind_animation_range(tr->device, tr->res_id, \
+                DCOMP_ANIM_PROP_TR2D_PARAM_BASE + (idx), DCOMP_ANIM_PROP_TR2D_PARAM_BASE + (idx)); \
+        tr->field = v; \
+        return dcomp_transform_push_2d(tr); \
+    }
 
-static HRESULT STDMETHODCALLTYPE dcomp_translate_SetOffsetXAnim(IDCompositionTranslateTransform *iface,
-        IDCompositionAnimation *anim)
-{
-    struct dcomp_transform *tr = (struct dcomp_transform *)iface;
-    return dcomp_channel_bind_animation(tr->device, tr->res_id, DCOMP_ANIM_PROP_MATRIX_BASE + 12, anim);
-}
-
-static HRESULT STDMETHODCALLTYPE dcomp_translate_SetOffsetX(IDCompositionTranslateTransform *iface, float v)
-{
-    struct dcomp_transform *tr = (struct dcomp_transform *)iface;
-    if (!is_finite_float(v)) return E_INVALIDARG;
-    tr->p0 = v;
-    return dcomp_transform_push_2d(tr);
-}
-
-static HRESULT STDMETHODCALLTYPE dcomp_translate_SetOffsetYAnim(IDCompositionTranslateTransform *iface,
-        IDCompositionAnimation *anim)
-{
-    struct dcomp_transform *tr = (struct dcomp_transform *)iface;
-    return dcomp_channel_bind_animation(tr->device, tr->res_id, DCOMP_ANIM_PROP_MATRIX_BASE + 13, anim);
-}
-
-static HRESULT STDMETHODCALLTYPE dcomp_translate_SetOffsetY(IDCompositionTranslateTransform *iface, float v)
-{
-    struct dcomp_transform *tr = (struct dcomp_transform *)iface;
-    if (!is_finite_float(v)) return E_INVALIDARG;
-    tr->p1 = v;
-    return dcomp_transform_push_2d(tr);
-}
+DEFINE_TR_PARAM_HANDLERS(dcomp_tr_anim_p0, dcomp_tr_set_p0, p0, 0)
+DEFINE_TR_PARAM_HANDLERS(dcomp_tr_anim_p1, dcomp_tr_set_p1, p1, 1)
+DEFINE_TR_PARAM_HANDLERS(dcomp_tr_anim_p2, dcomp_tr_set_p2, p2, 2)
+DEFINE_TR_PARAM_HANDLERS(dcomp_tr_anim_p3, dcomp_tr_set_p3, p3, 3)
 
 static const IDCompositionTranslateTransformVtbl dcomp_translate_vtbl =
 {
     (void *)dcomp_tr_QueryInterface,
     (void *)dcomp_tr_AddRef,
     (void *)dcomp_tr_Release,
-    dcomp_translate_SetOffsetXAnim,
-    dcomp_translate_SetOffsetX,
-    dcomp_translate_SetOffsetYAnim,
-    dcomp_translate_SetOffsetY,
+    (void *)dcomp_tr_anim_p0,
+    (void *)dcomp_tr_set_p0,
+    (void *)dcomp_tr_anim_p1,
+    (void *)dcomp_tr_set_p1,
 };
-
-#define DEFINE_TR_PARAM_SETTER(fn, field) \
-    static HRESULT STDMETHODCALLTYPE fn(void *iface, float v) \
-    { \
-        struct dcomp_transform *tr = (struct dcomp_transform *)iface; \
-        if (!is_finite_float(v)) return E_INVALIDARG; \
-        tr->field = v; \
-        return dcomp_transform_push_2d(tr); \
-    }
-
-DEFINE_TR_PARAM_SETTER(dcomp_tr_set_p0, p0)
-DEFINE_TR_PARAM_SETTER(dcomp_tr_set_p1, p1)
-DEFINE_TR_PARAM_SETTER(dcomp_tr_set_p2, p2)
-DEFINE_TR_PARAM_SETTER(dcomp_tr_set_p3, p3)
 
 static const IDCompositionScaleTransformVtbl dcomp_scale_vtbl =
 {
     (void *)dcomp_tr_QueryInterface,
     (void *)dcomp_tr_AddRef,
     (void *)dcomp_tr_Release,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p0,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p1,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p2,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p3,
+    (void *)dcomp_tr_anim_p0, (void *)dcomp_tr_set_p0,
+    (void *)dcomp_tr_anim_p1, (void *)dcomp_tr_set_p1,
+    (void *)dcomp_tr_anim_p2, (void *)dcomp_tr_set_p2,
+    (void *)dcomp_tr_anim_p3, (void *)dcomp_tr_set_p3,
 };
 
 static const IDCompositionRotateTransformVtbl dcomp_rotate_vtbl =
@@ -939,9 +1001,9 @@ static const IDCompositionRotateTransformVtbl dcomp_rotate_vtbl =
     (void *)dcomp_tr_QueryInterface,
     (void *)dcomp_tr_AddRef,
     (void *)dcomp_tr_Release,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p0,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p1,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p2,
+    (void *)dcomp_tr_anim_p0, (void *)dcomp_tr_set_p0,
+    (void *)dcomp_tr_anim_p1, (void *)dcomp_tr_set_p1,
+    (void *)dcomp_tr_anim_p2, (void *)dcomp_tr_set_p2,
 };
 
 static const IDCompositionSkewTransformVtbl dcomp_skew_vtbl =
@@ -949,10 +1011,10 @@ static const IDCompositionSkewTransformVtbl dcomp_skew_vtbl =
     (void *)dcomp_tr_QueryInterface,
     (void *)dcomp_tr_AddRef,
     (void *)dcomp_tr_Release,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p0,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p1,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p2,
-    (void *)dcomp_tr_SetAnimStub, (void *)dcomp_tr_set_p3,
+    (void *)dcomp_tr_anim_p0, (void *)dcomp_tr_set_p0,
+    (void *)dcomp_tr_anim_p1, (void *)dcomp_tr_set_p1,
+    (void *)dcomp_tr_anim_p2, (void *)dcomp_tr_set_p2,
+    (void *)dcomp_tr_anim_p3, (void *)dcomp_tr_set_p3,
 };
 
 static HRESULT STDMETHODCALLTYPE dcomp_matrix_SetMatrix(IDCompositionMatrixTransform *iface, const void *matrix)
@@ -966,6 +1028,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_matrix_SetMatrix(IDCompositionMatrixTrans
     for (i = 0; i < 6; ++i)
         if (!is_finite_float(values[i]))
             return E_INVALIDARG;
+    dcomp_channel_unbind_animation_range(tr->device, tr->res_id,
+            DCOMP_ANIM_PROP_MAT2D_BASE, DCOMP_ANIM_PROP_MAT2D_BASE + 5);
     memcpy(tr->m2d, values, sizeof(tr->m2d));
     return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_2D, 6, tr->m2d);
 }
@@ -973,16 +1037,23 @@ static HRESULT STDMETHODCALLTYPE dcomp_matrix_SetMatrix(IDCompositionMatrixTrans
 static HRESULT STDMETHODCALLTYPE dcomp_matrix_SetElementAnim(IDCompositionMatrixTransform *iface,
         int row, int col, IDCompositionAnimation *anim)
 {
-    return anim ? E_NOTIMPL : E_INVALIDARG;
+    struct dcomp_transform *tr = (struct dcomp_transform *)iface;
+    if (row < 0 || row > 2 || col < 0 || col > 1)
+        return E_INVALIDARG;
+    return dcomp_channel_bind_animation(tr->device, tr->res_id,
+            DCOMP_ANIM_PROP_MAT2D_BASE + (UINT)(row * 2 + col), anim);
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_matrix_SetElement(IDCompositionMatrixTransform *iface,
         int row, int col, float value)
 {
     struct dcomp_transform *tr = (struct dcomp_transform *)iface;
+    UINT prop;
 
     if (row < 0 || row > 2 || col < 0 || col > 1 || !is_finite_float(value))
         return E_INVALIDARG;
+    prop = DCOMP_ANIM_PROP_MAT2D_BASE + (UINT)(row * 2 + col);
+    dcomp_channel_unbind_animation_range(tr->device, tr->res_id, prop, prop);
     tr->m2d[row * 2 + col] = value;
     return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_2D, 6, tr->m2d);
 }
@@ -1008,6 +1079,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_matrix3d_SetMatrix(IDCompositionMatrixTra
     for (i = 0; i < 16; ++i)
         if (!is_finite_float(values[i]))
             return E_INVALIDARG;
+    dcomp_channel_unbind_animation_range(tr->device, tr->res_id,
+            DCOMP_ANIM_PROP_MATRIX_BASE, DCOMP_ANIM_PROP_MATRIX_BASE + 15);
     memcpy(tr->m3d, values, sizeof(tr->m3d));
     return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_3D, 16, tr->m3d);
 }
@@ -1025,9 +1098,12 @@ static HRESULT STDMETHODCALLTYPE dcomp_matrix3d_SetElement(IDCompositionMatrixTr
         int row, int col, float value)
 {
     struct dcomp_transform *tr = (struct dcomp_transform *)iface;
+    UINT prop;
 
     if (row < 0 || row > 3 || col < 0 || col > 3 || !is_finite_float(value))
         return E_INVALIDARG;
+    prop = DCOMP_ANIM_PROP_MATRIX_BASE + (UINT)(row * 4 + col);
+    dcomp_channel_unbind_animation_range(tr->device, tr->res_id, prop, prop);
     tr->m3d[row * 4 + col] = value;
     return dcomp_channel_set_float_array(tr->device, tr->res_id, DCOMP_FARR_TRANSFORM_3D, 16, tr->m3d);
 }
@@ -1087,6 +1163,11 @@ static HRESULT dcomp_create_transform(struct dcomp_device *device, enum dcomp_tr
         dcomp_transform_release(tr);
         return hr;
     }
+    if (kind == DCOMP_TR_TRANSLATE || kind == DCOMP_TR_SCALE ||
+        kind == DCOMP_TR_ROTATE || kind == DCOMP_TR_SKEW)
+    {
+        (void)dcomp_transform_push_2d(tr);
+    }
     *out = tr;
     return S_OK;
 }
@@ -1134,7 +1215,8 @@ static ULONG STDMETHODCALLTYPE dcomp_effect_group_Release(IDCompositionEffectGro
 static HRESULT STDMETHODCALLTYPE dcomp_effect_group_SetOpacityAnimation(IDCompositionEffectGroup *iface,
         IDCompositionAnimation *anim)
 {
-    return anim ? E_NOTIMPL : E_INVALIDARG;
+    struct dcomp_effect_group *eff = impl_from_IDCompositionEffectGroup(iface);
+    return dcomp_channel_bind_animation(eff->device, eff->res_id, DCOMP_ANIM_PROP_EFFECT_OPACITY, anim);
 }
 
 static HRESULT STDMETHODCALLTYPE dcomp_effect_group_SetOpacity(IDCompositionEffectGroup *iface, float opacity)
@@ -1146,6 +1228,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_effect_group_SetOpacity(IDCompositionEffe
         return E_INVALIDARG;
     if (opacity < 0.0f) opacity = 0.0f;
     if (opacity > 1.0f) opacity = 1.0f;
+    dcomp_channel_unbind_animation_range(eff->device, eff->res_id,
+            DCOMP_ANIM_PROP_EFFECT_OPACITY, DCOMP_ANIM_PROP_EFFECT_OPACITY);
     eff->opacity = opacity;
     params[0] = opacity;
     params[7] = 1.0f;
@@ -1694,6 +1778,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetOffsetX(IDCompositionVisual *if
     struct dcomp_visual *visual = impl_from_IDCompositionVisual(iface);
     if (!is_finite_float(offset))
         return E_INVALIDARG;
+    dcomp_channel_unbind_animation_range(visual->device, visual->res_id,
+            DCOMP_ANIM_PROP_OFFSET_X, DCOMP_ANIM_PROP_OFFSET_X);
     return dcomp_channel_set_float(visual->device, visual->res_id, 1, offset);
 }
 
@@ -1709,6 +1795,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetOffsetY(IDCompositionVisual *if
     struct dcomp_visual *visual = impl_from_IDCompositionVisual(iface);
     if (!is_finite_float(offset))
         return E_INVALIDARG;
+    dcomp_channel_unbind_animation_range(visual->device, visual->res_id,
+            DCOMP_ANIM_PROP_OFFSET_Y, DCOMP_ANIM_PROP_OFFSET_Y);
     return dcomp_channel_set_float(visual->device, visual->res_id, 2, offset);
 }
 
@@ -2056,6 +2144,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetOffsetZ(IDCompositionVisual *if
     struct dcomp_visual *visual = impl_from_IDCompositionVisual(iface);
     if (!is_finite_float(offset))
         return E_INVALIDARG;
+    dcomp_channel_unbind_animation_range(visual->device, visual->res_id,
+            DCOMP_ANIM_PROP_OFFSET_Z, DCOMP_ANIM_PROP_OFFSET_Z);
     return dcomp_channel_set_float(visual->device, visual->res_id, 3, offset);
 }
 
@@ -2071,6 +2161,8 @@ static HRESULT STDMETHODCALLTYPE dcomp_visual_SetOpacity(IDCompositionVisual *if
     struct dcomp_visual *visual = impl_from_IDCompositionVisual(iface);
     if (!is_finite_float(opacity) || opacity < 0.0f || opacity > 1.0f)
         return E_INVALIDARG;
+    dcomp_channel_unbind_animation_range(visual->device, visual->res_id,
+            DCOMP_ANIM_PROP_OPACITY, DCOMP_ANIM_PROP_OPACITY);
     return dcomp_channel_set_float(visual->device, visual->res_id, 26, opacity);
 }
 
@@ -2269,6 +2361,12 @@ static ULONG dcomp_device_release(struct dcomp_device *device)
 
     if (!refcount)
     {
+        struct dcomp_anim_binding *cur, *next;
+        LIST_FOR_EACH_ENTRY_SAFE(cur, next, &device->anim_bindings, struct dcomp_anim_binding, entry)
+        {
+            list_remove(&cur->entry);
+            free(cur);
+        }
         if (device->channel_id)
             (void)NtDCompositionDestroyChannel(device->channel_id);
         DeleteCriticalSection(&device->lock);
@@ -2609,7 +2707,27 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateTransformGroup(IDComposition
     if (FAILED(hr))
         return hr;
     memcpy(group->m2d, acc, sizeof(acc));
-    hr = dcomp_channel_set_float_array(device, group->res_id, DCOMP_FARR_TRANSFORM_2D, 6, group->m2d);
+    if (count <= 16)
+    {
+        UINT cmd[20];
+        cmd[0] = DCompCommandSetFloatArray;
+        cmd[1] = group->res_id;
+        cmd[2] = DCOMP_FARR_TRANSFORM_GROUP;
+        cmd[3] = count;
+        for (i = 0; i < count; ++i)
+        {
+            struct dcomp_transform *t = dcomp_transform_from_unknown(transforms[i]);
+            dcomp_transform_addref(t);
+            group->members[i] = t;
+            cmd[4 + i] = t->res_id;
+        }
+        group->member_count = count;
+        hr = dcomp_channel_write(device, cmd, (4 + count) * sizeof(UINT));
+    }
+    else
+    {
+        hr = dcomp_channel_set_float_array(device, group->res_id, DCOMP_FARR_TRANSFORM_2D, 6, group->m2d);
+    }
     if (FAILED(hr))
     {
         dcomp_transform_release(group);
@@ -2951,6 +3069,7 @@ static HRESULT dcomp_create_device(IUnknown *rendering_device, REFIID iid, void 
     InitializeCriticalSection(&device->lock);
     list_init(&device->targets);
     list_init(&device->surfaces);
+    list_init(&device->anim_bindings);
     if (rendering_device)
     {
         IUnknown_AddRef(rendering_device);

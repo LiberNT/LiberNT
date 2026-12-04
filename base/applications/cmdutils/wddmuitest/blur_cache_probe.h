@@ -42,11 +42,12 @@ RunBlurCacheProbe(const RECT *WorkArea)
         NULL, NULL, Class.hInstance, NULL);
     Glass = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, ClassName,
         L"Cache probe glass", WS_POPUP, Left + 192, Top + 64, 128, 128,
-        Background, NULL, Class.hInstance, (PVOID)1);
+        Background, NULL, Class.hInstance, (PVOID)2);
     Screen = GetDC(NULL);
     if (!Background || !Side || !Glass || !Screen || !StartCapture || !StopCapture || !Capture)
         goto Cleanup;
-    if (!SetPropW(Glass, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)DWM_BACKDROP_TRANSIENT) ||
+    if (!SetPropW(Glass, DWM_PROP_SHEET_OF_GLASS, (HANDLE)1) ||
+        !SetPropW(Glass, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)DWM_BACKDROP_TRANSIENT) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_REGION, (HANDLE)DWM_BACKDROP_REGION_WINDOW) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_OPACITY, (HANDLE)1) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(RGB(32,32,32) + 1)))

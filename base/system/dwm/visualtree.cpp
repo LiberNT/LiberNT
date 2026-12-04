@@ -163,6 +163,10 @@ struct DCompResource
 
     /* Transform2D / 3D fields */
     FLOAT Matrix[16];
+    UINT Tr2DKind;
+    FLOAT Tr2DParams[4];
+    UINT TrGroupCount;
+    UINT TrGroupMembers[16];
 
     /* EffectGroup fields */
     FLOAT EffectOpacity;
@@ -316,6 +320,89 @@ DCompResource *CreateResource(DCompChannel *Ch, UINT InternalId, UINT Type)
     Res->EffectOpacity = 1.0f;
     Res->EffectSaturation = 1.0f;
     return Res;
+}
+
+void RebuildTransform2D(DCompResource *Res)
+{
+    FLOAT A[6] = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    FLOAT P0 = Res->Tr2DParams[0];
+    FLOAT P1 = Res->Tr2DParams[1];
+    FLOAT P2 = Res->Tr2DParams[2];
+    FLOAT P3 = Res->Tr2DParams[3];
+
+    switch (Res->Tr2DKind)
+    {
+        case DCOMP_TR2D_KIND_TRANSLATE:
+            A[4] = P0;
+            A[5] = P1;
+            break;
+        case DCOMP_TR2D_KIND_SCALE:
+            A[0] = P0;
+            A[3] = P1;
+            A[4] = P2 * (1.0f - P0);
+            A[5] = P3 * (1.0f - P1);
+            break;
+        case DCOMP_TR2D_KIND_ROTATE:
+        {
+            FLOAT Rad = P0 * (kPi / 180.0f);
+            FLOAT C = cosf(Rad), S = sinf(Rad);
+            A[0] = C;  A[1] = S;
+            A[2] = -S; A[3] = C;
+            A[4] = P1 - C * P1 + S * P2;
+            A[5] = P2 - S * P1 - C * P2;
+            break;
+        }
+        case DCOMP_TR2D_KIND_SKEW:
+        {
+            FLOAT Tx = tanf(P0 * (kPi / 180.0f));
+            FLOAT Ty = tanf(P1 * (kPi / 180.0f));
+            A[1] = Ty;
+            A[2] = Tx;
+            A[4] = -Tx * P3;
+            A[5] = -Ty * P2;
+            break;
+        }
+        default:
+            return;
+    }
+    Matrix4x4 M = MatFrom2D(A);
+    memcpy(Res->Matrix, M.M, sizeof(Res->Matrix));
+}
+
+Matrix4x4 EvaluateTransformMatrix(DCompChannel *Ch, const DCompResource *Res, ULONG Depth)
+{
+    if (Res == NULL || Depth >= 8)
+        return MatIdentity();
+    if (Res->Type == DCOMP_RESOURCE_TRANSFORM_2D && Res->TrGroupCount > 0)
+    {
+        Matrix4x4 Acc = MatIdentity();
+        for (UINT i = 0; i < Res->TrGroupCount && i < 16; ++i)
+        {
+            const DCompResource *Member = FindResource(Ch, Res->TrGroupMembers[i]);
+            if (Member != NULL && Member->Type == DCOMP_RESOURCE_TRANSFORM_2D)
+                Acc = MatMul(Acc, EvaluateTransformMatrix(Ch, Member, Depth + 1));
+        }
+        return Acc;
+    }
+    Matrix4x4 R;
+    memcpy(R.M, Res->Matrix, sizeof(R.M));
+    return R;
+}
+
+void CancelTargetAnimations(DCompChannel *Ch, UINT TargetId, UINT PropMin, UINT PropMax)
+{
+    if (Ch == NULL || TargetId == 0)
+        return;
+    for (ULONG i = 0; i < Ch->Count; ++i)
+    {
+        DCompResource *Anim = &Ch->Resources[i];
+        if (Anim->Type == DCOMP_RESOURCE_ANIMATION && Anim->AnimActive &&
+            Anim->AnimTargetId == TargetId &&
+            Anim->AnimTargetProp >= PropMin && Anim->AnimTargetProp <= PropMax)
+        {
+            Anim->AnimActive = FALSE;
+        }
+    }
 }
 
 void ReleaseResource(DCompChannel *Ch, UINT InternalId)
@@ -506,6 +593,7 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                     DCompResource *Res = FindResource(Ch, ResId);
                     if (Res != NULL)
                     {
+                        CancelTargetAnimations(Ch, ResId, DCOMP_ANIM_PROP_OFFSET_X, DCOMP_ANIM_PROP_OFFSET_Z);
                         Res->OffsetX = BitsToFloat(Payload[0]);
                         Res->OffsetY = BitsToFloat(Payload[1]);
                         Res->OffsetZ = BitsToFloat(Payload[2]);
@@ -530,7 +618,10 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                 {
                     DCompResource *Res = FindResource(Ch, ResId);
                     if (Res != NULL)
+                    {
+                        CancelTargetAnimations(Ch, ResId, DCOMP_ANIM_PROP_OPACITY, DCOMP_ANIM_PROP_OPACITY);
                         Res->Opacity = BitsToFloat(Payload[0]);
+                    }
                 }
                 break;
 
@@ -632,7 +723,26 @@ void ApplyCommands(DCompChannel *Ch, const BYTE *Data, ULONG Bytes, ULONGLONG No
                                 break;
                             case DCOMP_FARR_TRANSFORM_2D:
                                 if (Count == 6)
+                                {
+                                    Res->Tr2DKind = DCOMP_TR2D_KIND_NONE;
+                                    Res->TrGroupCount = 0;
                                     memcpy(Res->Matrix, MatFrom2D(Vals).M, 16 * sizeof(FLOAT));
+                                }
+                                break;
+                            case DCOMP_FARR_TRANSFORM_2D_PARAMS:
+                                if (Count == 5)
+                                {
+                                    Res->Tr2DKind = (UINT)Vals[0];
+                                    memcpy(Res->Tr2DParams, &Vals[1], 4 * sizeof(FLOAT));
+                                    Res->TrGroupCount = 0;
+                                    RebuildTransform2D(Res);
+                                }
+                                break;
+                            case DCOMP_FARR_TRANSFORM_GROUP:
+                                Res->Tr2DKind = DCOMP_TR2D_KIND_NONE;
+                                Res->TrGroupCount = Count;
+                                for (UINT k = 0; k < Count; ++k)
+                                    Res->TrGroupMembers[k] = Payload[2 + k];
                                 break;
                             case DCOMP_FARR_TRANSFORM_3D:
                                 if (Count == 16)
@@ -822,11 +932,36 @@ BOOL StepAnimations(ULONGLONG NowQpc)
                 case DCOMP_ANIM_PROP_CLIP_TOP: Target->ClipRect[1] = Val; break;
                 case DCOMP_ANIM_PROP_CLIP_RIGHT: Target->ClipRect[2] = Val; break;
                 case DCOMP_ANIM_PROP_CLIP_BOTTOM: Target->ClipRect[3] = Val; break;
+                case DCOMP_ANIM_PROP_EFFECT_OPACITY:
+                    if (Val < 0.0f) Val = 0.0f;
+                    if (Val > 1.0f) Val = 1.0f;
+                    Target->EffectOpacity = Val;
+                    break;
                 default:
-                    if (Anim->AnimTargetProp >= DCOMP_ANIM_PROP_MATRIX_BASE &&
-                        Anim->AnimTargetProp < DCOMP_ANIM_PROP_MATRIX_BASE + 16)
+                    if (Anim->AnimTargetProp >= DCOMP_ANIM_PROP_CLIP_RADIUS_BASE &&
+                        Anim->AnimTargetProp < DCOMP_ANIM_PROP_CLIP_RADIUS_BASE + 8)
+                    {
+                        Target->ClipRadii[Anim->AnimTargetProp - DCOMP_ANIM_PROP_CLIP_RADIUS_BASE] =
+                            Val > 0.0f ? Val : 0.0f;
+                    }
+                    else if (Anim->AnimTargetProp >= DCOMP_ANIM_PROP_MATRIX_BASE &&
+                             Anim->AnimTargetProp < DCOMP_ANIM_PROP_MATRIX_BASE + 16)
                     {
                         Target->Matrix[Anim->AnimTargetProp - DCOMP_ANIM_PROP_MATRIX_BASE] = Val;
+                    }
+                    else if (Anim->AnimTargetProp >= DCOMP_ANIM_PROP_TR2D_PARAM_BASE &&
+                             Anim->AnimTargetProp < DCOMP_ANIM_PROP_TR2D_PARAM_BASE + 4)
+                    {
+                        Target->Tr2DParams[Anim->AnimTargetProp - DCOMP_ANIM_PROP_TR2D_PARAM_BASE] = Val;
+                        RebuildTransform2D(Target);
+                    }
+                    else if (Anim->AnimTargetProp >= DCOMP_ANIM_PROP_MAT2D_BASE &&
+                             Anim->AnimTargetProp < DCOMP_ANIM_PROP_MAT2D_BASE + 6)
+                    {
+                        static const UINT kMat2DSlots[6] = {0, 1, 4, 5, 12, 13};
+                        Target->Tr2DKind = DCOMP_TR2D_KIND_NONE;
+                        Target->TrGroupCount = 0;
+                        Target->Matrix[kMat2DSlots[Anim->AnimTargetProp - DCOMP_ANIM_PROP_MAT2D_BASE]] = Val;
                     }
                     break;
             }
@@ -902,7 +1037,7 @@ BOOL RenderNode(DCompChannel *Ch, const DCompResource *Visual,
     {
         const DCompResource *Tr = FindResource(Ch, Visual->TransformRef);
         if (Tr != NULL && (Tr->Type == DCOMP_RESOURCE_TRANSFORM_2D || Tr->Type == DCOMP_RESOURCE_TRANSFORM_3D))
-            memcpy(LocalTransform.M, Tr->Matrix, sizeof(LocalTransform.M));
+            LocalTransform = EvaluateTransformMatrix(Ch, Tr, 0);
     }
     else if (Visual->InlineTransformCount == 6 || Visual->InlineTransformCount == 16)
     {

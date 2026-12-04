@@ -1746,6 +1746,7 @@ static NTSTATUS
 DCompSetFloatArray(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Property, UINT Count, const UINT *Values)
 {
     DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+    UINT ResolvedIds[16];
     UINT Slot = 0;
 
     if (Resource == NULL)
@@ -1790,6 +1791,27 @@ DCompSetFloatArray(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Property, UINT 
                 return STATUS_INVALID_PARAMETER;
             Slot = 0;
             break;
+        case DCOMP_FARR_TRANSFORM_2D_PARAMS:
+            if (Resource->Type != DCOMP_RESOURCE_TRANSFORM_2D || Count != 5)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_TRANSFORM_GROUP:
+        {
+            UINT Index;
+            if (Resource->Type != DCOMP_RESOURCE_TRANSFORM_2D)
+                return STATUS_INVALID_PARAMETER;
+            for (Index = 0; Index < Count; ++Index)
+            {
+                DCOMP_RESOURCE *Member = DCompFindResource(Channel, Values[Index]);
+                if (Member == NULL || Member->Type != DCOMP_RESOURCE_TRANSFORM_2D)
+                    return STATUS_INVALID_PARAMETER;
+                ResolvedIds[Index] = Member->InternalId;
+            }
+            Values = ResolvedIds;
+            Slot = 0;
+            break;
+        }
         default:
             return STATUS_INVALID_PARAMETER;
     }

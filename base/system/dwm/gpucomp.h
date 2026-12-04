@@ -51,10 +51,16 @@ BOOL DwmGpuComposeVisualTree(const struct _DWM_WIN *Window, BOOL Topmost,
 /* Blurs the frame behind Rect in place, on the GPU, with no readback. */
 BOOL DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius);
 
-/* Apply an explicit blur-behind region using a single GPU backdrop capture. */
+/* Captures any live lower-scene backdrop before drawing the window's shadow,
+ * then renders the window's backdrop and non-client chrome layers. */
+BOOL DwmGpuComposeCaptureBackdrop(const struct _DWM_WIN *Window,
+                                  const RECTL *Rectangles,
+                                  LONG OriginX, LONG OriginY, ULONG Radius);
 BOOL DwmGpuComposeBlurWindow(const struct _DWM_WIN *Window,
                              const RECTL *Rectangles,
                              LONG OriginX, LONG OriginY, ULONG Radius);
+BOOL DwmGpuComposeWindowChrome(const struct _DWM_WIN *Window,
+                               LONG OriginX, LONG OriginY);
 
 BOOL DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
                           LONG Width, LONG Height, LONG Offset, LONG WideExtent,

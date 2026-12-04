@@ -10,6 +10,7 @@ typedef struct _DWM_GPU_SCENE_SPACE
     LONG OriginX, OriginY, Width, Height;
     ULONG BlurRadius;
     RECT ShadowMargins;
+    BOOL SuppressBlurPolicy;
 } DWM_GPU_SCENE_SPACE;
 
 typedef struct _DWM_GPU_SCENE_CACHE
@@ -172,19 +173,15 @@ static BOOL
 DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
                         BOOL Capture, RECT *Bounds)
 {
-    BOOL Glass = Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
-                 Window->BackdropRegion != 0 && Window->BackdropOpacity < 255;
-    BOOL Blur = (Window->BlurFlags & DWM_BLUR_ENABLE) &&
-                ((Window->BlurFlags & DWM_BLUR_REGION_ENTIRE_WINDOW) ||
-                 Window->BlurRectCount != 0);
+    ULONG Radius = 0;
+    BOOL NeedsCapture = DwmBackdropPlanNeedsLowerSceneCapture(Window, Space->SuppressBlurPolicy,
+                                                              Space->BlurRadius, &Radius);
     DWM_GPU_WINDOW_GEOMETRY Geometry, Client;
     LONGLONG Left, Top, Right, Bottom;
-    ULONG Radius = max(Glass ? DwmGpuMaterialBlurRadius(Window) : 0,
-                       Blur ? Space->BlurRadius : 0);
 
     if (!DwmGpuWindowGeometry(Window, Space->OriginX, Space->OriginY, &Geometry) ||
         ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0) ||
-        (Capture && !Glass && !Blur))
+        (Capture && !NeedsCapture))
         return FALSE;
     Left = Geometry.Left; Top = Geometry.Top;
     Right = Left + Geometry.Width; Bottom = Top + Geometry.Height;
@@ -202,9 +199,10 @@ DwmGpuSceneWindowBounds(const DWM_WIN *Window, const DWM_GPU_SCENE_SPACE *Space,
      * glass material also captures their lower scene independently. */
     if (Window->DxGlobalShare != 0 && Window->DxUpdateId != 0 &&
         DwmGpuClientGeometry(Window, &Geometry, &Client) &&
-        (!Capture || (Glass && Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW)))
+        (!Capture || (NeedsCapture && Window->BackdropType == DWM_BACKDROP_TRANSIENT &&
+                      Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW)))
     {
-        ULONG Margin = Capture ? DwmGpuMaterialBlurRadius(Window) : 0;
+        ULONG Margin = Capture ? Radius : 0;
 
         Left = min(Left, Client.Left - Margin); Top = min(Top, Client.Top - Margin);
         Right = max(Right, Client.Left + Client.Width + Margin);

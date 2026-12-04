@@ -22,7 +22,7 @@
  */
 #pragma once
 
-#define DWM_FRAME_MAGIC   0x374d5744u
+#define DWM_FRAME_MAGIC   0x384d5744u
 #define DWM_MAX_WINDOWS    256
 #define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
 
@@ -282,11 +282,17 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 
 /* Private window properties shared by UXTheme, win32k and the compositor. */
 #define DWM_PROP_SYSTEM_BACKDROP_TYPE L"ReactOS.Dwm.SystemBackdropType"
+#define DWM_PROP_UXTHEME_BACKDROP_TYPE L"ReactOS.Dwm.UxthemeBackdropType"
 #define DWM_PROP_BACKDROP_OPACITY     L"ReactOS.Dwm.BackdropOpacity"
 #define DWM_PROP_BACKDROP_COLOR       L"ReactOS.Dwm.BackdropColor"
 #define DWM_PROP_BACKDROP_COLORIZATION L"ReactOS.Dwm.BackdropColorization"
 #define DWM_PROP_BACKDROP_REGION      L"ReactOS.Dwm.BackdropRegion"
 #define DWM_PROP_CONTENT_BACKDROP     L"ReactOS.Dwm.ContentBackdrop"
+#define DWM_PROP_BORDER_COLOR         L"ReactOS.Dwm.BorderColor"
+#define DWM_PROP_CAPTION_COLOR        L"ReactOS.Dwm.CaptionColor"
+#define DWM_PROP_TEXT_COLOR           L"ReactOS.Dwm.TextColor"
+#define DWM_PROP_MICA_EFFECT          L"ReactOS.Dwm.MicaEffect"
+#define DWM_PROP_NC_RTL_LAYOUT        L"ReactOS.Dwm.NcRtlLayout"
 #define DWM_PROP_BACKDROP_NC_EXTEND   L"ReactOS.Dwm.BackdropNcExtend"
 #define DWM_PROP_BACKDROP_NC_EXTEND_LEFT L"ReactOS.Dwm.BackdropNcExtendLeft"
 #define DWM_PROP_BACKDROP_NC_EXTEND_RIGHT L"ReactOS.Dwm.BackdropNcExtendRight"
@@ -350,9 +356,18 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_BACKDROP_REGION_NONCLIENT 1u
 #define DWM_BACKDROP_REGION_WINDOW    2u
 
-/* Per-channel distance from the material key within which a painted pixel is
- * still composited as full glass plus the difference as additive light. */
-#define DWM_MATERIAL_TINT_BAND 48u
+#define DWM_COLOR_DEFAULT      0xFFFFFFFFu
+#define DWM_COLOR_NONE         0xFFFFFFFEu
+#define DWM_COLOR_PROP_RGB_BIT 0x01000000u
+
+#define DWM_CHROME_HAS_BORDER     0x00000001u
+#define DWM_CHROME_HAS_CAPTION    0x00000002u
+#define DWM_CHROME_NO_REDIRECTION 0x00000004u
+#define DWM_CHROME_SYSMENU        0x00000008u
+#define DWM_CHROME_TOOLWINDOW     0x00000010u
+#define DWM_CHROME_RTL_LAYOUT     0x00000020u
+#define DWM_CHROME_MAXIMIZED      0x00000040u
+#define DWM_CHROME_THEMED         0x00000080u
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -441,7 +456,12 @@ typedef struct _DWM_WIN
     LONG  SourceY;
     ULONGLONG WindowHandle;
     ULONG DCompTargetFlags;
-    ULONG DCompReserved;
+    ULONG ChromeFlags;
+    ULONG CaptionColor;
+    ULONG BorderColor;
+    ULONG TextColor;
+    ULONG TitleStamp;
+    ULONGLONG IconHandle;
 } DWM_WIN, *PDWM_WIN;
 
 typedef struct _DWM_FRAME_HEADER

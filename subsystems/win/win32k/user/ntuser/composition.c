@@ -144,22 +144,83 @@ IntCompositionFrameProperty(_In_ PWND Wnd, _In_ ATOM Atom)
     return Atom != 0 ? (ULONG_PTR)UserGetProp(Wnd, Atom, FALSE) : 0;
 }
 
+static ULONG
+IntCompositionDecodeColorProperty(_In_ PWND Wnd, _In_ ATOM Atom)
+{
+    ULONG_PTR Raw;
+
+    if (Atom == 0)
+        return DWM_COLOR_DEFAULT;
+    Raw = (ULONG_PTR)UserGetProp(Wnd, Atom, FALSE);
+    if (Raw == 0)
+        return DWM_COLOR_DEFAULT;
+    if (Raw == DWM_COLOR_NONE)
+        return DWM_COLOR_NONE;
+    if (Raw & DWM_COLOR_PROP_RGB_BIT)
+        return (ULONG)(Raw & 0x00FFFFFFu);
+    return DWM_COLOR_DEFAULT;
+}
+
+static ULONG
+IntCompositionTitleStamp(_In_ PWND Wnd)
+{
+    ULONG Hash = 2166136261u;
+    ULONG Index, Count;
+    const UCHAR *Bytes;
+
+    if (Wnd->strName.Length == 0 || Wnd->strName.Buffer == NULL)
+        return 0;
+    Bytes = (const UCHAR *)Wnd->strName.Buffer;
+    Count = Wnd->strName.Length;
+    for (Index = 0; Index < Count; ++Index)
+    {
+        Hash ^= Bytes[Index];
+        Hash *= 16777619u;
+    }
+    return Hash | 1u;
+}
+
+static ULONG
+IntCompositionEffectiveBackdropType(_In_ PWND Wnd)
+{
+    ULONG PublicType = (ULONG)IntCompositionFrameProperty(Wnd, AtomDwmSystemBackdropType);
+    ULONG ThemeType = (ULONG)IntCompositionFrameProperty(Wnd, AtomDwmUxthemeBackdropType);
+
+    if (PublicType == DWM_BACKDROP_NONE)
+        return 0;
+    if (PublicType >= DWM_BACKDROP_MAIN && PublicType <= DWM_BACKDROP_TABBED)
+        return PublicType;
+    if (IntCompositionFrameProperty(Wnd, AtomDwmMicaEffect) != 0)
+        return DWM_BACKDROP_MAIN;
+    if (ThemeType >= DWM_BACKDROP_MAIN && ThemeType <= DWM_BACKDROP_TABBED)
+        return ThemeType;
+    return 0;
+}
+
+static BOOLEAN
+IntCompositionWindowNcDisabled(_In_ PWND Wnd)
+{
+    return AtomDwmNcRenderingPolicy != 0 &&
+           UserGetProp(Wnd, AtomDwmNcRenderingPolicy, FALSE) ==
+               (HANDLE)(ULONG_PTR)DWM_NC_RENDERING_DISABLED;
+}
+
+static BOOLEAN
+IntCompositionWindowHasFrame(_In_ PWND Wnd)
+{
+    if ((Wnd->style & WS_MINIMIZE) || IntCompositionWindowNcDisabled(Wnd))
+        return FALSE;
+    return (Wnd->style & WS_CAPTION) == WS_CAPTION ||
+           UserHasWindowEdge(Wnd->style, Wnd->ExStyle) ||
+           (Wnd->style & WS_BORDER) != 0;
+}
+
 static VOID
-IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
+IntCompositionReadCaptionButtons(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
 {
     ATOM Buttons[DWM_CAPTION_BUTTONS];
     ULONG_PTR Row, Span, State;
     ULONG Index;
-
-    if (IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha) == 0 ||
-        !UserHasWindowEdge(Wnd->style, Wnd->ExStyle))
-        return;
-
-    Window->LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
-    Window->BackdropNcExtend = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend);
-    Window->BackdropNcExtendLeft = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendLeft);
-    Window->BackdropNcExtendRight = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendRight);
-    Window->BackdropNcExtendBottom = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendBottom);
 
     State = IntCompositionFrameProperty(Wnd, AtomDwmCaptionState);
     Row = IntCompositionFrameProperty(Wnd, AtomDwmCaptionRow);
@@ -190,11 +251,152 @@ IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
     Window->CaptionState = (ULONG)State;
 }
 
+static VOID
+IntCompositionFallbackCaptionButtons(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
+{
+    BOOLEAN ToolWindow = (Wnd->ExStyle & WS_EX_TOOLWINDOW) != 0;
+    BOOLEAN Rtl = (Window->ChromeFlags & DWM_CHROME_RTL_LAYOUT) != 0;
+    BOOLEAN HasMinMax = !ToolWindow && (Wnd->style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) != 0;
+    LONG CaptionH = UserGetWindowViewMetric(Wnd, ToolWindow ? SM_CYSMCAPTION : SM_CYCAPTION);
+    LONG CloseW = ToolWindow ? CaptionH : (CaptionH * 46) / 32;
+    LONG ButtonW = HasMinMax ? CloseW : UserGetWindowViewMetric(Wnd, SM_CXSIZE);
+    LONG BorderX = max(Window->ClientX, 1);
+    LONG Top = 0;
+    LONG Bottom = Window->ClientY > 0 ? Window->ClientY : CaptionH;
+    LONG CursorX, CursorY;
+    ULONG State = DWM_CAPTION_STATE_VALID;
+    PMENU SysMenu;
+    ULONG Index;
+
+    if (Window->cx <= BorderX * 2 || Bottom <= Top)
+        return;
+    if (Wnd->style & WS_MAXIMIZE)
+        State |= DWM_CAPTION_STATE_RESTORE;
+    if (ToolWindow)
+        State |= DWM_CAPTION_STATE_TOOLWINDOW;
+
+    if (Rtl)
+    {
+        LONG Left = BorderX;
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].left = Left;
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].right = min((LONG)Window->cx - BorderX, Left + CloseW);
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].top = Top;
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].bottom = Bottom;
+        Left = Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].right;
+        if (HasMinMax)
+        {
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].left = Left;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].right = min((LONG)Window->cx - BorderX, Left + ButtonW);
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].top = Top;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].bottom = Bottom;
+            Left = Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].right;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].left = Left;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].right = min((LONG)Window->cx - BorderX, Left + ButtonW);
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].top = Top;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].bottom = Bottom;
+        }
+    }
+    else
+    {
+        LONG Right = (LONG)Window->cx - BorderX;
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].left = max(BorderX, Right - CloseW);
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].right = Right;
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].top = Top;
+        Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].bottom = Bottom;
+        State |= DWM_CAPTION_STATE_RIGHT(DWM_CAPTION_BUTTON_CLOSE);
+        Right = Window->CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].left;
+        if (HasMinMax)
+        {
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].left = max(BorderX, Right - ButtonW);
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].right = Right;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].top = Top;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].bottom = Bottom;
+            State |= DWM_CAPTION_STATE_RIGHT(DWM_CAPTION_BUTTON_MAXIMIZE);
+            Right = Window->CaptionButtons[DWM_CAPTION_BUTTON_MAXIMIZE].left;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].left = max(BorderX, Right - ButtonW);
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].right = Right;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].top = Top;
+            Window->CaptionButtons[DWM_CAPTION_BUTTON_MINIMIZE].bottom = Bottom;
+            State |= DWM_CAPTION_STATE_RIGHT(DWM_CAPTION_BUTTON_MINIMIZE);
+        }
+    }
+
+    if (Wnd->pcls != NULL && (Wnd->pcls->style & CS_NOCLOSE))
+    {
+        State |= DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_CLOSE);
+    }
+    else if (Wnd->SystemMenu != 0 &&
+             (SysMenu = UserGetMenuObject(Wnd->SystemMenu)) != NULL)
+    {
+        UINT CloseId = SC_CLOSE;
+        PITEM Item = MENU_FindItem(&SysMenu, &CloseId, MF_BYCOMMAND);
+        if (Item != NULL && (Item->fState & (MFS_GRAYED | MFS_DISABLED)))
+            State |= DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_CLOSE);
+    }
+    if (!(Wnd->style & WS_MAXIMIZEBOX))
+        State |= DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MAXIMIZE);
+    if (!(Wnd->style & WS_MINIMIZEBOX))
+        State |= DWM_CAPTION_STATE_DISABLED(DWM_CAPTION_BUTTON_MINIMIZE);
+
+    if (gpsi != NULL)
+    {
+        CursorX = gpsi->ptCursor.x - Window->x;
+        CursorY = gpsi->ptCursor.y - Window->y;
+        for (Index = 0; Index < DWM_CAPTION_BUTTONS; ++Index)
+        {
+            if (!(State & DWM_CAPTION_STATE_DISABLED(Index)) &&
+                RECTL_bPointInRect(&Window->CaptionButtons[Index], CursorX, CursorY))
+            {
+                State |= DWM_CAPTION_STATE_HOT(Index);
+                break;
+            }
+        }
+    }
+    Window->CaptionState = State;
+}
+
+static VOID
+IntCompositionReadFrameExtension(_In_ PWND Wnd, _Inout_ PDWM_WIN Window)
+{
+    if (IntCompositionFrameProperty(Wnd, AtomDwmFrameAlpha) != 0 &&
+        (UserHasWindowEdge(Wnd->style, Wnd->ExStyle) ||
+         (Wnd->ExStyle & WS_EX_NOREDIRECTIONBITMAP) != 0))
+    {
+        Window->LayerFlags |= DWM_WINDOW_FRAME_ALPHA;
+        Window->BackdropNcExtend = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtend);
+        Window->BackdropNcExtendLeft = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendLeft);
+        Window->BackdropNcExtendRight = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendRight);
+        Window->BackdropNcExtendBottom = IntCompositionFrameExtent(Wnd, AtomDwmBackdropNcExtendBottom);
+    }
+
+    if ((Window->LayerFlags & DWM_WINDOW_FRAME_ALPHA) ||
+        (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION))
+    {
+        IntCompositionReadCaptionButtons(Wnd, Window);
+        if (!(Window->CaptionState & DWM_CAPTION_STATE_VALID) &&
+            (Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_HAS_CAPTION | DWM_CHROME_SYSMENU)) ==
+                (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_HAS_CAPTION | DWM_CHROME_SYSMENU))
+        {
+            IntCompositionFallbackCaptionButtons(Wnd, Window);
+        }
+    }
+}
+
 BOOLEAN
 IntCompositionIsFrameAtom(_In_ ATOM Atom)
 {
     return Atom != 0 &&
            (Atom == AtomDwmFrameAlpha ||
+            Atom == AtomDwmSheetOfGlass ||
+            Atom == AtomDwmDarkMode ||
+            Atom == AtomDwmSystemBackdropType ||
+            Atom == AtomDwmUxthemeBackdropType ||
+            Atom == AtomDwmMicaEffect ||
+            Atom == AtomDwmBackdropOpacity ||
+            Atom == AtomDwmBackdropColor ||
+            Atom == AtomDwmBackdropColorization ||
+            Atom == AtomDwmBackdropRegion ||
+            Atom == AtomDwmContentBackdrop ||
             Atom == AtomDwmBackdropNcExtend ||
             Atom == AtomDwmBackdropNcExtendLeft ||
             Atom == AtomDwmBackdropNcExtendRight ||
@@ -203,7 +405,16 @@ IntCompositionIsFrameAtom(_In_ ATOM Atom)
             Atom == AtomDwmCaptionMaximize ||
             Atom == AtomDwmCaptionMinimize ||
             Atom == AtomDwmCaptionRow ||
-            Atom == AtomDwmCaptionState);
+            Atom == AtomDwmCaptionState ||
+            Atom == AtomDwmCornerRadius ||
+            Atom == AtomDwmCornerPreference ||
+            Atom == AtomDwmThemedFrame ||
+            Atom == AtomDwmNcRenderingPolicy ||
+            Atom == AtomDwmNcRtlLayout ||
+            Atom == AtomDwmBorderColor ||
+            Atom == AtomDwmCaptionColor ||
+            Atom == AtomDwmTextColor ||
+            Atom == AtomDwmTransition);
 }
 
 static ULONG
@@ -3437,9 +3648,13 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         ASSERT(!NoRedirection || IntCompositionFrontStateAbsent(&e->Redirect));
         if (NoRedirection)
         {
+            BOOLEAN HasFrame = IntCompositionWindowHasFrame(w);
+            BOOLEAN HasBackdrop = (e->BlurFlags & DWM_BLUR_ENABLE) != 0 ||
+                                  IntCompositionEffectiveBackdropType(w) != 0;
+
             if (w->rcWindow.right <= w->rcWindow.left ||
                 w->rcWindow.bottom <= w->rcWindow.top ||
-                (DCompFlags == 0 &&
+                (DCompFlags == 0 && !HasFrame && !HasBackdrop &&
                  (e->Redirect.DxGlobalShare == 0 ||
                   e->Redirect.DxPublishedUpdateId == 0)))
             {
@@ -3586,7 +3801,10 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
          * opaque native textures. Never copy an unfinished GDI BACK here. */
         if (NoRedirection)
         {
-            ASSERT(DxPublished || DCompFlags != 0);
+            ASSERT(DxPublished || DCompFlags != 0 ||
+                   IntCompositionWindowHasFrame(w) ||
+                   (e->BlurFlags & DWM_BLUR_ENABLE) != 0 ||
+                   IntCompositionEffectiveBackdropType(w) != 0);
         }
         else if ((!e->Redirect.FrontValid && !DxPublished && DCompFlags == 0) || e->Redirect.psurfFront == NULL ||
                  (e->Redirect.FrontSection == NULL &&
@@ -3710,7 +3928,63 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         g_DwmFrameWindows[count].SourceY = 0;
         g_DwmFrameWindows[count].WindowHandle = (ULONGLONG)(ULONG_PTR)UserHMGetHandle(w);
         g_DwmFrameWindows[count].DCompTargetFlags = DCompFlags;
-        g_DwmFrameWindows[count].DCompReserved = 0;
+        g_DwmFrameWindows[count].ChromeFlags = 0;
+        g_DwmFrameWindows[count].CaptionColor = IntCompositionDecodeColorProperty(w, AtomDwmCaptionColor);
+        g_DwmFrameWindows[count].BorderColor = IntCompositionDecodeColorProperty(w, AtomDwmBorderColor);
+        g_DwmFrameWindows[count].TextColor = IntCompositionDecodeColorProperty(w, AtomDwmTextColor);
+        g_DwmFrameWindows[count].TitleStamp = 0;
+        g_DwmFrameWindows[count].IconHandle = 0;
+        {
+            BOOLEAN NcDisabled = IntCompositionWindowNcDisabled(w);
+            BOOLEAN ThemedFrame = AtomDwmThemedFrame != 0 &&
+                                  UserGetProp(w, AtomDwmThemedFrame, FALSE) != NULL;
+            BOOLEAN HasCaption = !NcDisabled && !(w->style & WS_MINIMIZE) &&
+                                 (w->style & WS_CAPTION) == WS_CAPTION;
+            BOOLEAN HasFrame = !NcDisabled && !(w->style & WS_MINIMIZE) &&
+                               (HasCaption || UserHasWindowEdge(w->style, w->ExStyle) ||
+                                (w->style & WS_BORDER) != 0);
+            ULONG Chrome = 0;
+
+            if (NoRedirection)
+                Chrome |= DWM_CHROME_NO_REDIRECTION;
+            if (ThemedFrame)
+                Chrome |= DWM_CHROME_THEMED;
+            if (w->style & WS_MAXIMIZE)
+                Chrome |= DWM_CHROME_MAXIMIZED;
+            if (w->style & WS_SYSMENU)
+                Chrome |= DWM_CHROME_SYSMENU;
+            if (w->ExStyle & WS_EX_TOOLWINDOW)
+                Chrome |= DWM_CHROME_TOOLWINDOW;
+            if ((w->ExStyle & WS_EX_LAYOUTRTL) ||
+                IntCompositionFrameProperty(w, AtomDwmNcRtlLayout) != 0)
+            {
+                Chrome |= DWM_CHROME_RTL_LAYOUT;
+            }
+            if (HasCaption && g_DwmFrameWindows[count].ClientY > 0)
+                Chrome |= DWM_CHROME_HAS_CAPTION;
+            if (HasFrame && !(w->style & WS_MAXIMIZE) &&
+                g_DwmFrameWindows[count].BorderColor != DWM_COLOR_NONE &&
+                (ThemedFrame || NoRedirection ||
+                 g_DwmFrameWindows[count].CornerRadius != 0 ||
+                 g_DwmFrameWindows[count].BorderColor != DWM_COLOR_DEFAULT))
+            {
+                Chrome |= DWM_CHROME_HAS_BORDER;
+            }
+            g_DwmFrameWindows[count].ChromeFlags = Chrome;
+            if (NoRedirection && (Chrome & DWM_CHROME_HAS_CAPTION))
+            {
+                g_DwmFrameWindows[count].TitleStamp = IntCompositionTitleStamp(w);
+                if ((Chrome & DWM_CHROME_SYSMENU) && !(Chrome & DWM_CHROME_TOOLWINDOW))
+                {
+                    PCURICON_OBJECT IconObj = NC_IconForWindow(w);
+                    if (IconObj != NULL)
+                    {
+                        g_DwmFrameWindows[count].IconHandle =
+                            (ULONGLONG)(ULONG_PTR)UserHMGetHandle(IconObj);
+                    }
+                }
+            }
+        }
         if (!(w->style & (WS_CHILD | WS_MINIMIZE)) && g_DwmFrameWindows[count].ClientY == 0 &&
             !(IntCompositionFrameProperty(w, AtomDwmCaptionState) & DWM_CAPTION_STATE_VALID) &&
             ((w->style & WS_THICKFRAME) || (w->style & WS_CAPTION) == WS_CAPTION))
@@ -3841,27 +4115,74 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                 g_DwmFrameWindows[count].LayerFlags |= DWM_LWA_ALPHA;
             }
         }
-        if (AtomDwmSystemBackdropType != 0)
         {
-            ULONG_PTR Value = (ULONG_PTR)UserGetProp(
-                w, AtomDwmSystemBackdropType, FALSE);
+            ULONG PublicType = (ULONG)IntCompositionFrameProperty(w, AtomDwmSystemBackdropType);
+            BOOLEAN ExplicitPublic = (PublicType >= DWM_BACKDROP_MAIN &&
+                                      PublicType <= DWM_BACKDROP_TABBED) ||
+                                     (PublicType == 0 &&
+                                      IntCompositionFrameProperty(w, AtomDwmMicaEffect) != 0);
+            BOOLEAN SheetOfGlass = AtomDwmSheetOfGlass != 0 &&
+                                   UserGetProp(w, AtomDwmSheetOfGlass, FALSE) != NULL;
+            ULONG EffectiveType = IntCompositionEffectiveBackdropType(w);
 
-            if (Value >= DWM_BACKDROP_MAIN && Value <= DWM_BACKDROP_TABBED)
+            if (EffectiveType == 0 && PublicType != DWM_BACKDROP_NONE &&
+                NoRedirection &&
+                (g_DwmFrameWindows[count].ChromeFlags & DWM_CHROME_HAS_CAPTION) &&
+                g_DwmFrameWindows[count].CaptionColor == DWM_COLOR_DEFAULT)
+            {
+                EffectiveType = DWM_BACKDROP_MAIN;
+            }
+
+            if (EffectiveType >= DWM_BACKDROP_MAIN && EffectiveType <= DWM_BACKDROP_TABBED)
             {
                 ULONG_PTR Encoded;
+                ULONG_PTR RegionValue;
+                BOOLEAN Dark = (g_DwmFrameWindows[count].LayerFlags & DWM_WINDOW_DARK) != 0;
+                BOOLEAN HasColor = FALSE;
 
-                g_DwmFrameWindows[count].BackdropType = (ULONG)Value;
-                Encoded = (ULONG_PTR)UserGetProp(
-                    w, AtomDwmBackdropOpacity, FALSE);
+                g_DwmFrameWindows[count].BackdropType = EffectiveType;
+                Encoded = IntCompositionFrameProperty(w, AtomDwmBackdropOpacity);
                 if (Encoded != 0 && Encoded <= 256)
+                {
                     g_DwmFrameWindows[count].BackdropOpacity = (ULONG)(Encoded - 1);
-                Encoded = (ULONG_PTR)UserGetProp(
-                    w, AtomDwmBackdropColor, FALSE);
+                }
+                else if (EffectiveType == DWM_BACKDROP_TABBED)
+                {
+                    g_DwmFrameWindows[count].BackdropOpacity = Dark ? 224u : 220u;
+                }
+                else if (EffectiveType == DWM_BACKDROP_MAIN)
+                {
+                    g_DwmFrameWindows[count].BackdropOpacity = Dark ? 216u : 212u;
+                }
+                else
+                {
+                    g_DwmFrameWindows[count].BackdropOpacity = Dark ? 196u : 204u;
+                }
+
+                Encoded = IntCompositionFrameProperty(w, AtomDwmBackdropColor);
                 if (Encoded != 0 && Encoded <= 0x01000000)
+                {
                     g_DwmFrameWindows[count].BackdropColor = (ULONG)(Encoded - 1);
-                Encoded = (ULONG_PTR)UserGetProp(
-                    w, AtomDwmBackdropColorization, FALSE);
-                if (Encoded != 0 && Encoded <= 0x01000000)
+                    HasColor = TRUE;
+                }
+                else if (EffectiveType == DWM_BACKDROP_TABBED)
+                {
+                    g_DwmFrameWindows[count].BackdropColor =
+                        Dark ? RGB(32, 32, 32) : RGB(218, 224, 232);
+                }
+                else if (EffectiveType == DWM_BACKDROP_MAIN)
+                {
+                    g_DwmFrameWindows[count].BackdropColor =
+                        Dark ? RGB(32, 32, 32) : RGB(243, 243, 243);
+                }
+                else
+                {
+                    g_DwmFrameWindows[count].BackdropColor =
+                        Dark ? RGB(44, 44, 44) : RGB(249, 249, 249);
+                }
+
+                Encoded = IntCompositionFrameProperty(w, AtomDwmBackdropColorization);
+                if (HasColor && Encoded != 0 && Encoded <= 0x01000000)
                 {
                     g_DwmFrameWindows[count].BackdropColorization =
                         (ULONG)(Encoded - 1);
@@ -3871,38 +4192,33 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
                     g_DwmFrameWindows[count].BackdropColorization =
                         g_DwmFrameWindows[count].BackdropColor;
                 }
-                Value = (ULONG_PTR)UserGetProp(
-                    w, AtomDwmBackdropRegion, FALSE);
-                if (Value == DWM_BACKDROP_REGION_NONCLIENT ||
-                    Value == DWM_BACKDROP_REGION_WINDOW)
+
+                RegionValue = IntCompositionFrameProperty(w, AtomDwmBackdropRegion);
+                if (ExplicitPublic && SheetOfGlass)
                 {
-                    g_DwmFrameWindows[count].BackdropRegion = (ULONG)Value;
+                    g_DwmFrameWindows[count].BackdropRegion = DWM_BACKDROP_REGION_WINDOW;
                 }
+                else if (RegionValue == DWM_BACKDROP_REGION_NONCLIENT ||
+                         RegionValue == DWM_BACKDROP_REGION_WINDOW)
+                {
+                    g_DwmFrameWindows[count].BackdropRegion = (ULONG)RegionValue;
+                }
+                else
+                {
+                    g_DwmFrameWindows[count].BackdropRegion =
+                        SheetOfGlass ? DWM_BACKDROP_REGION_WINDOW :
+                                       DWM_BACKDROP_REGION_NONCLIENT;
+                }
+
                 if (AtomDwmContentBackdrop != 0)
                 {
                     g_DwmFrameWindows[count].ContentBackdrop =
                         UserGetProp(w, AtomDwmContentBackdrop, FALSE) != NULL;
                 }
-                if (AtomDwmBackdropNcExtend != 0)
-                {
-                    Encoded = (ULONG_PTR)UserGetProp(
-                        w, AtomDwmBackdropNcExtend, FALSE);
-                    if (Encoded != 0 && Encoded <= DWM_MAX_NC_EXTEND + 1)
-                    {
-                        g_DwmFrameWindows[count].BackdropNcExtend =
-                            (ULONG)(Encoded - 1);
-                    }
-                }
-                if (AtomDwmBackdropNcExtendLeft != 0)
-                {
-                    Encoded = (ULONG_PTR)UserGetProp(
-                        w, AtomDwmBackdropNcExtendLeft, FALSE);
-                    if (Encoded != 0 && Encoded <= DWM_MAX_NC_EXTEND + 1)
-                    {
-                        g_DwmFrameWindows[count].BackdropNcExtendLeft =
-                            (ULONG)(Encoded - 1);
-                    }
-                }
+                g_DwmFrameWindows[count].BackdropNcExtend =
+                    IntCompositionFrameExtent(w, AtomDwmBackdropNcExtend);
+                g_DwmFrameWindows[count].BackdropNcExtendLeft =
+                    IntCompositionFrameExtent(w, AtomDwmBackdropNcExtendLeft);
             }
         }
         IntCompositionReadFrameExtension(w, &g_DwmFrameWindows[count]);

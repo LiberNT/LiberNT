@@ -1018,7 +1018,7 @@ bool Native12SwapChain::ForeignAdapter()
     if (foreign_known) return foreign;
     foreign_known = true;
     foreign = false;
-    if (composition || !window) return false;
+    if (composition || !window || (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_NOREDIRECTIONBITMAP)) return false;
     DXGI_ADAPTER_DESC adapter_desc;
     MONITORINFOEXW info = {};
     info.cbSize = sizeof(info);
