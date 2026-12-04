@@ -87,6 +87,7 @@
 @ stdcall IPsecSaEnum1(ptr ptr long ptr ptr)
 
 @ stdcall CancelMibChangeNotify2(ptr)
+@ stdcall ConvertInterfaceAliasToLuid(ptr ptr)
 @ stdcall ConvertInterfaceLuidToGuid(ptr ptr)
 @ stdcall CreateIpForwardEntry2(ptr)
 @ stdcall CreateUnicastIpAddressEntry(ptr)
@@ -96,6 +97,7 @@
 @ stdcall GetBestRoute2(ptr long ptr ptr long ptr ptr)
 @ stdcall GetIfEntry2(ptr)
 @ stdcall GetIfTable2(ptr)
+@ stdcall GetIfTable2Ex(long ptr)
 @ stdcall GetIpForwardTable2(long ptr)
 @ stdcall GetIpInterfaceEntry(ptr)
 @ stdcall GetIpInterfaceTable(long ptr)
