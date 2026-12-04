@@ -212,6 +212,10 @@ static void CheckInstallAllSelection()
     groups = MissingInstallAllGroups({ generic });
     ok(groups.empty(), "a working device on a generic driver is selected for /installall\n");
 
+    groups = MissingInstallAllGroups({ generic }, true);
+    ok(groups.size() == 1 && groups[0].size() == 1,
+       "a working device on a generic driver is not selected for /installall /generic\n");
+
     groups = MissingGroups({ generic }, true, true);
     ok(groups.size() == 1 && groups[0].size() == 1,
        "the interactive generic selection dropped the device\n");

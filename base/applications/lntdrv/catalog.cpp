@@ -24,6 +24,12 @@ namespace
 {
 
 const WCHAR CatalogRoot[] = L"https://www.catalog.update.microsoft.com/";
+const WCHAR UpdateService[] = L"https://fe3cr.delivery.mp.microsoft.com/ClientWebService/client.asmx";
+const WCHAR SecuredUpdateService[] = L"https://fe3cr.delivery.mp.microsoft.com/ClientWebService/client.asmx/secured";
+const char ServiceNamespace[] = "http://www.microsoft.com/SoftwareDistribution/Server/ClientWebService";
+const char ServiceCaller[] = "E:Id=LiberNT%20Driver%20Installer&";
+const char ServiceUtility[] =
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
 const size_t MaximumPage = 8 * 1024 * 1024;
 const size_t MaximumDetails = 100;
 const size_t WantedMatches = 3;
@@ -32,6 +38,7 @@ const unsigned DetailWorkers = 6;
 const WCHAR DetailsKey[] = L"SOFTWARE\\LiberNT\\Drivers\\Catalog";
 const WCHAR SearchesKey[] = L"SOFTWARE\\LiberNT\\Drivers\\Catalog\\Searches";
 const WCHAR ThrottleKey[] = L"SOFTWARE\\LiberNT\\Drivers\\Catalog\\Throttle";
+const WCHAR UnfitKey[] = L"SOFTWARE\\LiberNT\\Drivers\\Unfit";
 const WCHAR SearchLock[] = L"Local\\LiberNT.DriverCatalog.Search";
 const unsigned MaximumAttempts = 3;
 const size_t RowsPerPage = 25;
@@ -620,6 +627,360 @@ private:
     HINTERNET m_Handle;
 };
 
+
+std::string XmlEscape(const std::string &text)
+{
+    std::string out;
+
+    for (char c : text)
+    {
+        switch (c)
+        {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            case '\'': out += "&apos;"; break;
+            default: out += c; break;
+        }
+    }
+    return out;
+}
+
+std::string ServiceTime(LONGLONG seconds)
+{
+    FILETIME fileTime;
+    ULARGE_INTEGER value;
+    SYSTEMTIME time;
+    char text[32];
+
+    GetSystemTimeAsFileTime(&fileTime);
+    value.LowPart = fileTime.dwLowDateTime;
+    value.HighPart = fileTime.dwHighDateTime;
+    value.QuadPart += seconds * 10000000LL;
+    fileTime.dwLowDateTime = value.LowPart;
+    fileTime.dwHighDateTime = value.HighPart;
+    if (!FileTimeToSystemTime(&fileTime, &time))
+        return std::string();
+    snprintf(text, sizeof(text), "%04u-%02u-%02uT%02u:%02u:%02uZ", time.wYear, time.wMonth, time.wDay, time.wHour,
+             time.wMinute, time.wSecond);
+    return text;
+}
+
+std::string MessageId()
+{
+    BYTE bytes[16] = { 0 };
+    char text[40];
+
+    BCryptGenRandom(NULL, bytes, sizeof(bytes), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    bytes[6] = (BYTE)((bytes[6] & 0x0F) | 0x40);
+    bytes[8] = (BYTE)((bytes[8] & 0x3F) | 0x80);
+    snprintf(text, sizeof(text), "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", bytes[0],
+             bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10],
+             bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
+    return text;
+}
+
+std::string DeviceAttributes()
+{
+    SystemTarget system = CurrentSystem();
+    DWORD revision = 0, size = sizeof(revision);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"UBR",
+                     RRF_RT_REG_DWORD, NULL, &revision, &size) != ERROR_SUCCESS)
+    {
+        revision = 0;
+    }
+    return "E:OSVersion=" + std::to_string(system.Major) + "." + std::to_string(system.Minor) + "." +
+           std::to_string(system.Build) + "." + std::to_string(revision) +
+           "&OSArchitecture=" + Utf8(NativeArchitecture()) +
+           "&InstallationType=" + (system.Server ? "Server" : "Client") + "&";
+}
+
+std::string ServiceEnvelope(const std::wstring &url, const char *action, const std::string &body)
+{
+    return std::string("<s:Envelope xmlns:a=\"http://www.w3.org/2005/08/addressing\" "
+                       "xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\"><s:Header>"
+                       "<a:Action s:mustUnderstand=\"1\">") +
+           ServiceNamespace + "/" + action + "</a:Action><a:MessageID>urn:uuid:" + MessageId() +
+           "</a:MessageID><a:To s:mustUnderstand=\"1\">" + XmlEscape(Utf8(url)) +
+           "</a:To><o:Security s:mustUnderstand=\"1\" "
+           "xmlns:o=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\">"
+           "<u:Timestamp xmlns:u=\"" + ServiceUtility + "\"><u:Created>" + ServiceTime(0) +
+           "</u:Created><u:Expires>" + ServiceTime(300) + "</u:Expires></u:Timestamp>"
+           "<wuws:WindowsUpdateTicketsToken u:id=\"ClientMSA\" xmlns:u=\"" + ServiceUtility +
+           "\" xmlns:wuws=\"http://schemas.microsoft.com/msus/2014/10/WindowsUpdateAuthorization\">"
+           "<TicketType Name=\"AAD\" Version=\"1.0\" Policy=\"MBI_SSL\"></TicketType>"
+           "</wuws:WindowsUpdateTicketsToken></o:Security></s:Header><s:Body>" + body + "</s:Body></s:Envelope>";
+}
+
+std::string IdStrings(const std::vector<std::wstring> &ids)
+{
+    std::string out;
+
+    for (const std::wstring &id : ids)
+        out += "<string>" + XmlEscape(Utf8(id)) + "</string>";
+    return out;
+}
+
+size_t OpenTag(const std::string &xml, const std::string &name, size_t from)
+{
+    std::string open = "<" + name;
+
+    for (size_t pos = xml.find(open, from); pos != std::string::npos; pos = xml.find(open, pos + 1))
+    {
+        size_t after = pos + open.size();
+        if (after < xml.size() && (xml[after] == '>' || xml[after] == ' ' || xml[after] == '/'))
+            return pos;
+    }
+    return std::string::npos;
+}
+
+std::vector<std::string> Elements(const std::string &xml, const std::string &name)
+{
+    std::vector<std::string> found;
+    std::string close = "</" + name + ">";
+    size_t pos = 0;
+
+    while ((pos = OpenTag(xml, name, pos)) != std::string::npos)
+    {
+        size_t start = xml.find('>', pos), end;
+        if (start == std::string::npos)
+            break;
+        if (xml[start - 1] == '/')
+        {
+            found.push_back(std::string());
+            pos = start + 1;
+            continue;
+        }
+        end = xml.find(close, start + 1);
+        if (end == std::string::npos)
+            break;
+        found.push_back(xml.substr(start + 1, end - start - 1));
+        pos = end + close.size();
+    }
+    return found;
+}
+
+std::string Element(const std::string &xml, const std::string &name)
+{
+    std::vector<std::string> found = Elements(xml, name);
+    return found.empty() ? std::string() : found.front();
+}
+
+std::vector<std::string> Tags(const std::string &xml, const std::string &name)
+{
+    std::vector<std::string> found;
+    size_t pos = 0;
+
+    while ((pos = OpenTag(xml, name, pos)) != std::string::npos)
+    {
+        size_t end = xml.find('>', pos);
+        if (end == std::string::npos)
+            break;
+        found.push_back(xml.substr(pos, end - pos + 1));
+        pos = end + 1;
+    }
+    return found;
+}
+
+std::string Attribute(const std::string &tag, const std::string &name)
+{
+    std::string key = " " + name + "=\"";
+    size_t pos = tag.find(key), end;
+
+    if (pos == std::string::npos)
+        return std::string();
+    pos += key.size();
+    end = tag.find('"', pos);
+    return end == std::string::npos ? std::string() : XmlText(tag.substr(pos, end - pos));
+}
+
+std::vector<BYTE> Base64(const std::string &text)
+{
+    std::vector<BYTE> bytes;
+    DWORD size = 0;
+
+    if (!text.empty() && CryptStringToBinaryA(text.c_str(), (DWORD)text.size(), CRYPT_STRING_BASE64, NULL, &size,
+                                              NULL, NULL) && size)
+    {
+        bytes.resize(size);
+        if (!CryptStringToBinaryA(text.c_str(), (DWORD)text.size(), CRYPT_STRING_BASE64, bytes.data(), &size, NULL,
+                                  NULL))
+        {
+            bytes.clear();
+        }
+        else
+        {
+            bytes.resize(size);
+        }
+    }
+    return bytes;
+}
+
+std::wstring ServiceDate(const std::string &date)
+{
+    unsigned year = 0, month = 0, day = 0;
+
+    if (sscanf(date.c_str(), "%u-%u-%u", &year, &month, &day) != 3)
+        return std::wstring();
+    return std::to_wstring(month) + L"/" + std::to_wstring(day) + L"/" + std::to_wstring(year);
+}
+
+}
+
+std::string XmlText(const std::string &xml)
+{
+    static const struct
+    {
+        const char *Name;
+        char Value;
+    } Entities[] = { { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' }, { "&amp;", '&' } };
+    std::string out;
+
+    for (size_t i = 0; i < xml.size(); i++)
+    {
+        bool replaced = false;
+
+        if (xml[i] == '&')
+        {
+            for (const auto &entity : Entities)
+            {
+                size_t length = strlen(entity.Name);
+                if (xml.compare(i, length, entity.Name) == 0)
+                {
+                    out += entity.Value;
+                    i += length - 1;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced && i + 2 < xml.size() && xml[i + 1] == '#')
+            {
+                size_t end = xml.find(';', i);
+                bool hex = xml[i + 2] == 'x' || xml[i + 2] == 'X';
+                unsigned long code = end == std::string::npos
+                                         ? 0
+                                         : strtoul(xml.substr(i + (hex ? 3 : 2), end - i - (hex ? 3 : 2)).c_str(),
+                                                   NULL, hex ? 16 : 10);
+
+                if (code)
+                {
+                    std::wstring wide(1, (WCHAR)(code <= 0xFFFF ? code : L'?'));
+                    out += Utf8(wide);
+                    i = end;
+                    replaced = true;
+                }
+            }
+        }
+        if (!replaced)
+            out += xml[i];
+    }
+    return out;
+}
+
+DWORD ParseUpdateOffers(const std::string &xml, std::vector<CatalogUpdate> &updates)
+{
+    std::map<std::string, CatalogUpdate> offers;
+    std::vector<std::string> order;
+    std::string fresh, extended;
+
+    updates.clear();
+    if (OpenTag(xml, "SyncUpdatesResult", 0) == std::string::npos)
+        return ERROR_LNTDRV_CATALOG_FORMAT;
+    fresh = Element(xml, "NewUpdates");
+    extended = Element(xml, "ExtendedUpdateInfo");
+    for (const std::string &info : Elements(fresh, "UpdateInfo"))
+    {
+        std::string revision = Element(info, "ID"), core = XmlText(Element(info, "Xml"));
+        std::vector<std::string> identity = Tags(core, "UpdateIdentity"), driver = Tags(core, "d.WindowsDriverMetaData");
+        CatalogUpdate update;
+
+        if (revision.empty() || identity.empty() || driver.empty() || offers.count(revision))
+            continue;
+        update.Id = Wide(Attribute(identity.front(), "UpdateID"));
+        update.Revision = Wide(Attribute(identity.front(), "RevisionNumber"));
+        update.Version = Wide(Attribute(driver.front(), "DriverVerVersion"));
+        update.DriverVersion = update.Version;
+        update.LastUpdated = ServiceDate(Attribute(driver.front(), "DriverVerDate"));
+        update.Classification = Wide(Attribute(driver.front(), "Class"));
+        update.Model = Wide(XmlText(Element(Element(info, "DriverMetadata"), "Model")));
+        for (const std::string &id : Elements(Element(info, "HardwareIds"), "string"))
+            update.HardwareIds.push_back(Upper(Wide(XmlText(id))));
+        update.Detailed = true;
+        if (update.Id.empty() || update.Revision.empty() || update.HardwareIds.empty())
+            continue;
+        offers[revision] = update;
+        order.push_back(revision);
+    }
+    for (const std::string &entry : Elements(Element(extended, "Updates"), "Update"))
+    {
+        auto offer = offers.find(Element(entry, "ID"));
+        std::string fragment;
+
+        if (offer == offers.end())
+            continue;
+        fragment = XmlText(Element(entry, "Xml"));
+        if (offer->second.Title.empty())
+            offer->second.Title = Wide(XmlText(Element(fragment, "Title")));
+        for (const std::string &tag : Tags(fragment, "File"))
+        {
+            CatalogFile file;
+
+            if (_stricmp(Attribute(tag, "DigestAlgorithm").c_str(), "SHA1") != 0)
+                continue;
+            file.FileName = Wide(Attribute(tag, "FileName"));
+            file.Sha1 = Base64(Attribute(tag, "Digest"));
+            if (file.FileName.empty() || file.Sha1.size() != 20)
+                continue;
+            offer->second.Bytes += _strtoui64(Attribute(tag, "Size").c_str(), NULL, 10);
+            offer->second.Files.push_back(file);
+        }
+    }
+    for (const std::string &revision : order)
+    {
+        CatalogUpdate &update = offers[revision];
+
+        if (update.Files.empty())
+            continue;
+        if (update.Title.empty())
+            update.Title = update.Model;
+        updates.push_back(update);
+    }
+    return ERROR_SUCCESS;
+}
+
+DWORD ParseFileLocations(const std::string &xml, const CatalogUpdate &update, std::vector<CatalogFile> &files)
+{
+    std::vector<std::string> locations = Elements(xml, "FileLocation");
+
+    files.clear();
+    if (OpenTag(xml, "GetExtendedUpdateInfo2Result", 0) == std::string::npos)
+        return ERROR_LNTDRV_CATALOG_FORMAT;
+    for (const CatalogFile &wanted : update.Files)
+    {
+        CatalogFile file = wanted;
+        URL_COMPONENTSW parts = { sizeof(parts) };
+
+        for (const std::string &location : locations)
+        {
+            if (Base64(Element(location, "FileDigest")) == wanted.Sha1)
+            {
+                file.Url = Wide(XmlText(Element(location, "Url")));
+                break;
+            }
+        }
+        parts.dwHostNameLength = 1;
+        if (file.Url.empty())
+            return ERROR_NOT_FOUND;
+        if (!InternetCrackUrlW(file.Url.c_str(), 0, 0, &parts) ||
+            !AllowedDownloadHost(std::wstring(parts.lpszHostName, parts.dwHostNameLength)))
+        {
+            return ERROR_INVALID_DATA;
+        }
+        files.push_back(file);
+    }
+    return files.empty() ? ERROR_NOT_FOUND : ERROR_SUCCESS;
 }
 
 void UseDriverVersion(CatalogUpdate &update)
@@ -693,8 +1054,83 @@ std::vector<std::wstring> CatalogNarrowerTerms(const std::wstring &term, const s
     return narrower;
 }
 
+/* The maker in an ID's subsystem: the low word of a PCI subsystem, the high word of an HD Audio one */
+static std::wstring SubsystemVendor(const std::wstring &id)
+{
+    std::wstring upper = Upper(id);
+    size_t at = upper.find(L"&SUBSYS_");
+    size_t end;
+    std::wstring subsystem;
+
+    if (at == std::wstring::npos)
+        return std::wstring();
+    at += wcslen(L"&SUBSYS_");
+    end = upper.find(L'&', at);
+    subsystem = upper.substr(at, end == std::wstring::npos ? std::wstring::npos : end - at);
+    if (subsystem.size() < 4)
+        return std::wstring();
+    return upper.compare(0, wcslen(L"PCI\\"), L"PCI\\") == 0 ? subsystem.substr(subsystem.size() - 4)
+                                                                 : subsystem.substr(0, 4);
+}
+
+/* The one maker every listed ID is a subsystem of, or nothing when the list names several or a bare device */
+static std::wstring BuildMaker(const CatalogUpdate &update)
+{
+    std::wstring maker;
+
+    for (const std::wstring &listed : update.HardwareIds)
+    {
+        std::wstring vendor = SubsystemVendor(listed);
+
+        if (vendor.empty() || (!maker.empty() && vendor != maker))
+            return std::wstring();
+        maker = vendor;
+    }
+    return maker;
+}
+
+static std::wstring UnfitName(const std::wstring &updateId, const std::wstring &hardwareId)
+{
+    return updateId + L" " + hardwareId;
+}
+
+bool IsUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId)
+{
+    HKEY key;
+    DWORD type = 0, value = 0, size = sizeof(value);
+    bool unfit;
+
+    if (updateId.empty() || hardwareId.empty())
+        return false;
+    if (RegOpenKeyExW(root, UnfitKey, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return false;
+    unfit = RegQueryValueExW(key, UnfitName(updateId, hardwareId).c_str(), NULL, &type, (BYTE *)&value, &size) ==
+                ERROR_SUCCESS &&
+            type == REG_DWORD && value != 0;
+    RegCloseKey(key);
+    return unfit;
+}
+
+DWORD RememberUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId)
+{
+    HKEY key;
+    DWORD value = 1, error;
+
+    if (updateId.empty() || hardwareId.empty())
+        return ERROR_INVALID_PARAMETER;
+    error = RegCreateKeyExW(root, UnfitKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &key, NULL);
+    if (error)
+        return error;
+    error = RegSetValueExW(key, UnfitName(updateId, hardwareId).c_str(), 0, REG_DWORD, (const BYTE *)&value,
+                           sizeof(value));
+    RegCloseKey(key);
+    return error;
+}
+
 bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wstring> &ids)
 {
+    std::wstring maker;
+
     if (update.HardwareIds.empty())
         return true;
     for (const std::wstring &id : ids)
@@ -706,6 +1142,13 @@ bool SupportsHardwareIds(const CatalogUpdate &update, const std::vector<std::wst
     }
     if (update.HardwareIds.size() < ListedHardwareIds)
         return false;
+    maker = BuildMaker(update);
+    if (!maker.empty() && std::none_of(ids.begin(), ids.end(), [&maker](const std::wstring &id) {
+            return SubsystemVendor(id) == maker;
+        }))
+    {
+        return false;
+    }
     for (const std::wstring &id : ids)
     {
         std::wstring core = Upper(HardwareIdCore(id));
@@ -943,7 +1386,8 @@ DWORD Catalog::OpenRequest(LPCWSTR verb, const std::wstring &url, HINTERNET &con
     return ERROR_SUCCESS;
 }
 
-DWORD Catalog::SendOnce(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink, DWORD &status)
+DWORD Catalog::SendOnce(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink, DWORD &status,
+                        LPCWSTR headers)
 {
     static const WCHAR Form[] = L"Content-Type: application/x-www-form-urlencoded\r\n";
     HINTERNET connectionHandle, requestHandle;
@@ -957,7 +1401,7 @@ DWORD Catalog::SendOnce(LPCWSTR verb, const std::wstring &url, const std::string
     InternetHandle connection(connectionHandle), request(requestHandle);
     if (error)
         return error;
-    if (!HttpSendRequestW(request.Get(), body.empty() ? NULL : Form, body.empty() ? 0 : (DWORD)-1L,
+    if (!HttpSendRequestW(request.Get(), body.empty() ? NULL : (headers ? headers : Form), body.empty() ? 0 : (DWORD)-1L,
                           body.empty() ? NULL : (LPVOID)body.data(), (DWORD)body.size()))
     {
         return GetLastError();
@@ -987,7 +1431,7 @@ DWORD Catalog::SendOnce(LPCWSTR verb, const std::wstring &url, const std::string
     return ERROR_SUCCESS;
 }
 
-DWORD Catalog::Send(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink)
+DWORD Catalog::Send(LPCWSTR verb, const std::wstring &url, const std::string &body, Sink &sink, LPCWSTR headers)
 {
     DWORD error = ERROR_SUCCESS;
 
@@ -1007,14 +1451,15 @@ DWORD Catalog::Send(LPCWSTR verb, const std::wstring &url, const std::string &bo
             if (error)
                 return error;
         }
-        error = SendOnce(verb, url, body, sink, status);
+        error = SendOnce(verb, url, body, sink, status, headers);
         if (!TransientError(error, status, attempt))
             break;
     }
     return error;
 }
 
-DWORD Catalog::Fetch(LPCWSTR verb, const std::wstring &url, const std::string &body, std::string &text)
+DWORD Catalog::Fetch(LPCWSTR verb, const std::wstring &url, const std::string &body, std::string &text,
+                     LPCWSTR headers)
 {
     class TextSink : public Sink
     {
@@ -1041,7 +1486,90 @@ DWORD Catalog::Fetch(LPCWSTR verb, const std::wstring &url, const std::string &b
     TextSink sink(text);
 
     text.clear();
-    return Send(verb, url, body, sink);
+    return Send(verb, url, body, sink, headers);
+}
+
+DWORD Catalog::CallService(const std::wstring &url, const char *action, const std::string &body, std::string &text)
+{
+    static const WCHAR Soap[] = L"Content-Type: application/soap+xml; charset=utf-8\r\n";
+
+    return Fetch(L"POST", url, ServiceEnvelope(url, action, body), text, Soap);
+}
+
+DWORD Catalog::OpenServiceSession()
+{
+    std::string text;
+    DWORD error;
+
+    if (!m_Cookie.empty())
+        return ERROR_SUCCESS;
+    error = CallService(UpdateService, "GetCookie",
+                        std::string("<GetCookie xmlns=\"") + ServiceNamespace + "\"><lastChange>" +
+                            ServiceTime(-24 * 60 * 60) + "</lastChange><currentTime>" + ServiceTime(0) +
+                            "</currentTime><protocolVersion>2.0</protocolVersion></GetCookie>",
+                        text);
+    if (error)
+        return error;
+    m_Cookie = Element(text, "GetCookieResult");
+    return m_Cookie.empty() ? ERROR_LNTDRV_CATALOG_FORMAT : ERROR_SUCCESS;
+}
+
+DWORD Catalog::QueryOffers(SearchPlan &plan)
+{
+    std::vector<CatalogUpdate> offers;
+    std::string device, text;
+    std::wstring name = plan.Ids.empty() ? std::wstring() : plan.Ids.front();
+    DWORD error = ERROR_SUCCESS;
+
+    plan.Offered = true;
+    if (plan.HardwareIds.empty() && plan.CompatibleIds.empty())
+        return ERROR_SUCCESS;
+    device = "<Device><HardwareIDs>" + IdStrings(plan.HardwareIds) + "</HardwareIDs><CompatibleIDs>" +
+             IdStrings(plan.CompatibleIds) + "</CompatibleIDs></Device>";
+    for (unsigned attempt = 0; attempt < 2; attempt++)
+    {
+        bool reused = !m_Cookie.empty();
+
+        error = OpenServiceSession();
+        if (error)
+            break;
+        error = CallService(
+            UpdateService, "SyncUpdates",
+            std::string("<SyncUpdates xmlns=\"") + ServiceNamespace + "\"><cookie>" + m_Cookie +
+                "</cookie><parameters><ExpressQuery>false</ExpressQuery><SystemSpec>" + device +
+                "</SystemSpec><SkipSoftwareSync>true</SkipSoftwareSync><ExtendedUpdateInfoParameters>"
+                "<XmlUpdateFragmentTypes><XmlUpdateFragmentType>Extended</XmlUpdateFragmentType>"
+                "<XmlUpdateFragmentType>LocalizedProperties</XmlUpdateFragmentType></XmlUpdateFragmentTypes>"
+                "<Locales><string>en-US</string></Locales></ExtendedUpdateInfoParameters><ProductsParameters>"
+                "<SyncCurrentVersionOnly>false</SyncCurrentVersionOnly><DeviceAttributes>" +
+                XmlEscape(DeviceAttributes()) + "</DeviceAttributes><CallerAttributes>" + XmlEscape(ServiceCaller) +
+                "</CallerAttributes><Products></Products></ProductsParameters></parameters></SyncUpdates>",
+            text);
+        if (error != ERROR_BAD_NET_RESP || !reused)
+            break;
+        m_Cookie.clear();
+    }
+    if (!error)
+        error = ParseUpdateOffers(text, offers);
+    if (error)
+    {
+        Trace(L"scan: " + name + L": Windows Update query failed: " + CodeText(error));
+        return error;
+    }
+    for (CatalogUpdate &offer : offers)
+    {
+        if (!plan.Ids.empty() && IsUnfitUpdate(HKEY_LOCAL_MACHINE, offer.Id, plan.Ids.front()))
+        {
+            plan.Unfit++;
+            continue;
+        }
+        offer.Architecture = NativeArchitecture();
+        offer.Match = HardwareIdMatch(offer, plan.Ids);
+        plan.Supported = true;
+        plan.Updates.push_back(offer);
+    }
+    Trace(L"scan: " + name + L": Windows Update offers " + std::to_wstring(plan.Updates.size()) + L" update(s)");
+    return ERROR_SUCCESS;
 }
 
 DWORD Catalog::SearchPage(const std::wstring &query, unsigned page, std::vector<CatalogUpdate> &updates, bool &last)
@@ -1238,10 +1766,25 @@ DWORD Catalog::QueryAllDetails(std::vector<CatalogUpdate> &updates)
 
 DWORD Catalog::Finish(SearchPlan &plan) const
 {
+    std::wstring device = plan.Ids.empty() ? std::wstring() : plan.Ids.front();
+    std::wstring skipped = plan.OtherMakers ? L", " + std::to_wstring(plan.OtherMakers) +
+                                                  L" other maker's build(s) of the chip skipped"
+                                            : std::wstring();
+
+    if (plan.Unfit)
+        skipped += L", " + std::to_wstring(plan.Unfit) + L" update(s) already found without a driver for it skipped";
+
     plan.Complete = true;
     if (!plan.Updates.empty())
     {
         RankUpdates(plan.Updates);
+        const CatalogUpdate &best = plan.Updates.front();
+
+        Trace(L"scan: " + device + L": " + std::to_wstring(plan.Updates.size()) + L" update(s) fit" + skipped +
+              L"; best " + best.Title + L" " + best.Version + L", update " + best.Id +
+              (best.Match ? L", lists " + plan.Ids[plan.Ids.size() - best.Match]
+                          : L", lists only the chip (list cut at " + std::to_wstring(best.HardwareIds.size()) +
+                                L" IDs)"));
         plan.Error = ERROR_SUCCESS;
         return plan.Error;
     }
@@ -1255,6 +1798,9 @@ DWORD Catalog::Finish(SearchPlan &plan) const
         plan.Error = ERROR_LNTDRV_OTHER_ARCH;
     for (const std::wstring &other : plan.Others)
         plan.OtherArchitectures += (plan.OtherArchitectures.empty() ? L"" : L", ") + other;
+    Trace(L"scan: " + device + L": no update" + skipped + L" (" + (plan.Rows ? L"rows found" : L"no rows") +
+          (plan.Fits ? L", fits this Windows" : L"") + (plan.Supported ? L", lists the device" : L"") + L"): " +
+          CodeText(plan.Error));
     return plan.Error;
 }
 
@@ -1280,6 +1826,14 @@ DWORD Catalog::Advance(SearchPlan &plan)
 
     if (plan.Complete)
         return plan.Error;
+    if (!plan.Offered)
+    {
+        error = QueryOffers(plan);
+        if (error == ERROR_CANCELLED)
+            return error;
+        if (!plan.Updates.empty())
+            return Finish(plan);
+    }
     if (plan.Term >= plan.Terms.size())
         return Finish(plan);
     error = SearchPage(plan.Terms[plan.Term], plan.Page, found, last);
@@ -1310,8 +1864,19 @@ DWORD Catalog::Advance(SearchPlan &plan)
         return error;
     for (const CatalogUpdate &update : fresh)
     {
-        if (!update.Detailed || !SupportsHardwareIds(update, plan.Ids))
+        if (!update.Detailed)
             continue;
+        if (!SupportsHardwareIds(update, plan.Ids))
+        {
+            if (update.HardwareIds.size() >= ListedHardwareIds && !BuildMaker(update).empty())
+                plan.OtherMakers++;
+            continue;
+        }
+        if (!plan.Ids.empty() && IsUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, plan.Ids.front()))
+        {
+            plan.Unfit++;
+            continue;
+        }
         plan.Supported = true;
         if (ArchitectureMatches(update.Architecture))
         {
@@ -1344,15 +1909,17 @@ DWORD Catalog::Advance(SearchPlan &plan)
     return ERROR_SUCCESS;
 }
 
-DWORD Catalog::FindUpdates(const std::vector<std::wstring> &queries, std::vector<CatalogUpdate> &updates)
+DWORD Catalog::FindUpdates(const SearchPlan &seed, std::vector<CatalogUpdate> &updates)
 {
     SearchPlan plan;
 
     updates.clear();
     m_OtherArchitectures.clear();
     m_OtherModel.clear();
-    plan.Terms = CatalogSearchTerms(queries);
-    plan.Ids = queries;
+    plan.Ids = seed.Ids;
+    plan.Terms = CatalogSearchTerms(seed.Ids);
+    plan.HardwareIds = seed.HardwareIds;
+    plan.CompatibleIds = seed.CompatibleIds;
     while (!plan.Complete)
     {
         DWORD error = Advance(plan);
@@ -1454,6 +2021,30 @@ DWORD Catalog::QueryFiles(const std::wstring &id, std::vector<CatalogFile> &file
         files.push_back(file);
     }
     return files.empty() ? ERROR_NOT_FOUND : ERROR_SUCCESS;
+}
+
+DWORD Catalog::QueryFiles(const CatalogUpdate &update, std::vector<CatalogFile> &files)
+{
+    std::string text;
+    DWORD error;
+
+    if (update.Revision.empty())
+        return QueryFiles(update.Id, files);
+    files.clear();
+    error = CallService(SecuredUpdateService, "GetExtendedUpdateInfo2",
+                        std::string("<GetExtendedUpdateInfo2 xmlns=\"") + ServiceNamespace +
+                            "\"><updateIDs><UpdateIdentity><UpdateID>" + XmlEscape(Utf8(update.Id)) +
+                            "</UpdateID><RevisionNumber>" + XmlEscape(Utf8(update.Revision)) +
+                            "</RevisionNumber></UpdateIdentity></updateIDs><infoTypes>"
+                            "<XmlUpdateFragmentType>FileUrl</XmlUpdateFragmentType>"
+                            "<XmlUpdateFragmentType>FileDecryption</XmlUpdateFragmentType></infoTypes>"
+                            "<deviceAttributes>" + XmlEscape(DeviceAttributes()) +
+                            "</deviceAttributes><callerAttributes>" + XmlEscape(ServiceCaller) +
+                            "</callerAttributes></GetExtendedUpdateInfo2>",
+                        text);
+    if (error)
+        return error;
+    return ParseFileLocations(text, update, files);
 }
 
 DWORD Catalog::QuerySize(const std::wstring &url, ULONGLONG &size, bool &ranges)
@@ -1738,6 +2329,8 @@ SystemTarget CurrentSystem()
 
     if (getVersion && getVersion(&info) == 0)
     {
+        system.Major = info.dwMajorVersion;
+        system.Minor = info.dwMinorVersion;
         system.Build = info.dwBuildNumber;
         system.Server = info.wProductType != VER_NT_WORKSTATION;
     }

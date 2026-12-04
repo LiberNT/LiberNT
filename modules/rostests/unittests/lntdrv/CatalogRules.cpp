@@ -217,9 +217,68 @@ static void CheckSupported()
     ok(!SupportsHardwareIds(update, ids), "another device in a truncated list was accepted\n");
 }
 
+/* A truncated list whose every ID is one other maker's subsystem is that maker's build: an Intel UHD 770 (DEV_A780)
+ * on an Intel board was given a Lenovo-only package and an ASUS-only Realtek package, neither with a model for it. */
+static void CheckOtherMakerBuild()
+{
+    std::vector<std::wstring> gpu, codec;
+    CatalogUpdate lenovo, mixed, asus;
+
+    gpu.push_back(L"PCI\\VEN_8086&DEV_A780&SUBSYS_22128086&REV_04");
+    gpu.push_back(L"PCI\\VEN_8086&DEV_A780&SUBSYS_22128086");
+    gpu.push_back(L"PCI\\VEN_8086&DEV_A780&CC_030000");
+    gpu.push_back(L"PCI\\VEN_8086&DEV_A780&REV_04");
+    gpu.push_back(L"PCI\\VEN_8086&DEV_A780");
+    while (lenovo.HardwareIds.size() < 300)
+        lenovo.HardwareIds.push_back(L"PCI\\VEN_8086&DEV_" + std::wstring(lenovo.HardwareIds.size() < 200 ? L"4692" : L"A780") +
+                                     L"&SUBSYS_" + std::to_wstring(1000 + lenovo.HardwareIds.size()) + L"17AA");
+    ok(!SupportsHardwareIds(lenovo, gpu), "another maker's build of the same chip was accepted\n");
+
+    mixed = lenovo;
+    mixed.HardwareIds[250] = L"PCI\\VEN_8086&DEV_A780&SUBSYS_0A5C1028";
+    ok(SupportsHardwareIds(mixed, gpu), "a truncated build for several makers was rejected\n");
+    mixed.HardwareIds[250] = L"PCI\\VEN_8086&DEV_A780";
+    ok(SupportsHardwareIds(mixed, gpu), "a truncated build listing the chip itself was rejected\n");
+    mixed = lenovo;
+    gpu[0] = L"PCI\\VEN_8086&DEV_A780&SUBSYS_316017AA&REV_04";
+    gpu[1] = L"PCI\\VEN_8086&DEV_A780&SUBSYS_316017AA";
+    ok(SupportsHardwareIds(mixed, gpu), "the same maker's build was rejected\n");
+
+    codec.push_back(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003");
+    codec.push_back(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000");
+    while (asus.HardwareIds.size() < 300)
+        asus.HardwareIds.push_back(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_1043" +
+                                   std::to_wstring(1000 + asus.HardwareIds.size()));
+    ok(!SupportsHardwareIds(asus, codec), "another maker's codec build was accepted\n");
+    codec[1] = L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_10431F43";
+    ok(SupportsHardwareIds(asus, codec), "the same maker's codec build was rejected\n");
+}
+
 /* An RTX 2070 Max-Q (DEV_1F14) in an MSI laptop: a newer NVIDIA update for other OEMs' subsystems of the same chip
  * (a truncated list) must not outrank the older one that lists this laptop's subsystem: its package has no driver
  * this device can install (ERROR_NO_COMPAT_DRIVERS). */
+static void CheckUnfitUpdate()
+{
+    const std::wstring update = L"00000000-0000-0000-0000-lntdrvunfit0";
+    const std::wstring codec = L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000&REV_1003";
+    const std::wstring other = L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_10431F43&REV_1003";
+    HKEY key;
+    DWORD error;
+
+    ok(!IsUnfitUpdate(HKEY_CURRENT_USER, update, codec), "an update never tried counts as without a driver\n");
+    error = RememberUnfitUpdate(HKEY_CURRENT_USER, update, codec);
+    ok(error == ERROR_SUCCESS, "remembering the update failed: %lu\n", error);
+    ok(IsUnfitUpdate(HKEY_CURRENT_USER, update, codec), "an update found without a driver for the device is offered again\n");
+    ok(!IsUnfitUpdate(HKEY_CURRENT_USER, update, other), "an update without a driver for one device is skipped for another\n");
+    ok(!IsUnfitUpdate(HKEY_CURRENT_USER, L"", codec), "an empty update ID counts as without a driver\n");
+    ok(RememberUnfitUpdate(HKEY_CURRENT_USER, update, L"") == ERROR_INVALID_PARAMETER, "an empty hardware ID was remembered\n");
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"SOFTWARE\\LiberNT\\Drivers\\Unfit", 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS)
+    {
+        RegDeleteValueW(key, (update + L" " + codec).c_str());
+        RegCloseKey(key);
+    }
+}
+
 static void CheckRanking()
 {
     std::vector<std::wstring> ids;
@@ -238,7 +297,7 @@ static void CheckRanking()
     updates[1].Version = L"31.0.15.2892";
     updates[1].Fit = 1;
     updates[1].HardwareIds.push_back(L"PCI\\VEN_10DE&DEV_1F14&SUBSYS_12B41462");
-    ok(SupportsHardwareIds(updates[0], ids), "same chip in a truncated list was rejected\n");
+    ok(!SupportsHardwareIds(updates[0], ids), "another maker's build of the same chip was accepted\n");
     ok(HardwareIdMatch(updates[0], ids) == 0, "a core-only match scored %d\n", HardwareIdMatch(updates[0], ids));
     ok(HardwareIdMatch(updates[1], ids) == 2, "the subsystem match scored %d\n", HardwareIdMatch(updates[1], ids));
     for (CatalogUpdate &update : updates)
@@ -330,6 +389,8 @@ START_TEST(CatalogRules)
     CheckSearchCache();
     CheckSearchTerms();
     CheckSupported();
+    CheckOtherMakerBuild();
+    CheckUnfitUpdate();
     CheckRanking();
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 26100, false, 0);
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 20348, true, 0);

@@ -13,6 +13,9 @@
 
 #include <algorithm>
 #include <vector>
+#include <dpfilter.h>
+
+extern "C" ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 
 namespace lntdrv
 {
@@ -207,6 +210,42 @@ std::wstring ErrorText(DWORD error)
     if (out.empty())
         out = FormatText(IDS_ERROR_CODE, code);
     return out;
+}
+
+std::wstring CodeText(DWORD error)
+{
+    WCHAR code[16];
+    LPWSTR text = NULL;
+    std::wstring out;
+
+    _snwprintf(code, _countof(code) - 1, L"0x%08lX", error);
+    code[_countof(code) - 1] = L'\0';
+    out = code;
+    if (FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL,
+                       error, 0, (LPWSTR)&text, 0, NULL) && text)
+    {
+        std::wstring message = text;
+
+        LocalFree(text);
+        while (!message.empty() && (message.back() == L'\n' || message.back() == L'\r' || message.back() == L' '))
+            message.pop_back();
+        out += L" (" + message + L")";
+    }
+    return out;
+}
+
+std::wstring HexText(DWORD value)
+{
+    WCHAR text[16];
+
+    _snwprintf(text, _countof(text) - 1, L"%lX", value);
+    text[_countof(text) - 1] = L'\0';
+    return text;
+}
+
+void Trace(const std::wstring &line)
+{
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "[LNTDRV] %ws\n", line.c_str());
 }
 
 }
