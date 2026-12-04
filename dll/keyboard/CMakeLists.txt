@@ -156,3 +156,9 @@ target_compile_definitions(kbdfar PRIVATE KBDFA_STANDARD)
 
 add_keyboard_layout(kbdtt102 kbdtat)
 target_compile_definitions(kbdtt102 PRIVATE KBDTAT_STANDARD)
+
+add_keyboard_layout(kbdkyr kbdkaz)
+target_compile_definitions(kbdkyr PRIVATE KBDKAZ_KYRGYZ)
+
+add_keyboard_layout(kbdmon kbdru)
+target_compile_definitions(kbdmon PRIVATE KBDRU_MONGOLIAN)

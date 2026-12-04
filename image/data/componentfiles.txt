@@ -595,6 +595,7 @@ windows/system32/kbdir.dll
 windows/system32/kbdit.dll
 windows/system32/kbdjpn.dll
 windows/system32/kbdkaz.dll
+windows/system32/kbdkyr.dll
 windows/system32/kbdkor.dll
 windows/system32/kbdla.dll
 windows/system32/kbdlt1.dll
@@ -610,6 +611,7 @@ windows/system32/kbdpo.dll
 windows/system32/kbdro.dll
 windows/system32/kbdrost.dll
 windows/system32/kbdru.dll
+windows/system32/kbdmon.dll
 windows/system32/kbdru1.dll
 windows/system32/kbdsf.dll
 windows/system32/kbdsg.dll

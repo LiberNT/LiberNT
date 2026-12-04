@@ -401,6 +401,28 @@ static const struct LayoutKey tatarStandardKeys[] =
     {0x56, VK_OEM_102, LayoutShift, 0x002f},
 };
 
+static const struct LayoutKey kyrgyzCyrillicKeys[] =
+{
+    {0x12, 'E', 0, 0x0443},
+    {0x12, 'E', LayoutAltGr, 0x04af},
+    {0x12, 'E', LayoutCapsLock | LayoutAltGr, 0x04ae},
+    {0x15, 'Y', LayoutShift | LayoutAltGr, 0x04a2},
+    {0x24, 'J', LayoutCapsLock | LayoutAltGr, 0x04e8},
+    {0x0a, '9', LayoutAltGr, 0x20c0},
+    {0x56, VK_OEM_102, 0, 0x005c},
+};
+
+static const struct LayoutKey mongolianCyrillicKeys[] =
+{
+    {0x10, 'Q', 0, 0x0444},
+    {0x10, 'Q', LayoutShift, 0x0424},
+    {0x10, 'Q', LayoutCapsLock, 0x0424},
+    {0x10, 'Q', LayoutShift | LayoutCapsLock, 0x0444},
+    {0x1e, 'A', 0, 0x0439},
+    {0x1e, 'A', LayoutShift, 0x0419},
+    {0x56, VK_OEM_102, 0, 0x005c},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -566,6 +588,8 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0003042B", armenianTypewriterKeys, ARRAYSIZE(armenianTypewriterKeys)},
         {L"00050429", persianStandardKeys, ARRAYSIZE(persianStandardKeys)},
         {L"00010444", tatarStandardKeys, ARRAYSIZE(tatarStandardKeys)},
+        {L"00000440", kyrgyzCyrillicKeys, ARRAYSIZE(kyrgyzCyrillicKeys)},
+        {L"00000450", mongolianCyrillicKeys, ARRAYSIZE(mongolianCyrillicKeys)},
     };
     HKL saved, *loaded;
     HWND window;
