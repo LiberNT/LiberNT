@@ -423,6 +423,45 @@ static const struct LayoutKey mongolianCyrillicKeys[] =
     {0x56, VK_OEM_102, 0, 0x005c},
 };
 
+static const struct LayoutKey tajikKeys[] =
+{
+    {0x0c, VK_OEM_MINUS, 0, 0x0493},
+    {0x0c, VK_OEM_MINUS, LayoutCapsLock, 0x0492},
+    {0x1f, 'S', 0, 0x04b7},
+    {0x1f, 'S', LayoutShift, 0x04b6},
+    {0x10, 'Q', LayoutCtrl, 0x0011},
+    {0x10, 'Q', LayoutCtrl | LayoutShift, 0},
+    {0x56, VK_OEM_102, 0, 0x005c},
+    {0x56, VK_OEM_102, LayoutCapsLock, 0x002f},
+};
+
+static const struct LayoutKey turkmenKeys[] =
+{
+    {0x12, 'E', 0, 0x0065},
+    {0x12, 'E', LayoutCapsLock, 0x0045},
+    {0x2b, VK_OEM_5, LayoutAltGr, 0x007c},
+    {0x2b, VK_OEM_5, LayoutShift | LayoutAltGr, 0},
+    {0x35, VK_OEM_2, LayoutAltGr, 0x005c},
+    {0x56, VK_OEM_102, LayoutShift, 0x007c},
+};
+
+static const struct LayoutKey bashkirKeys[] =
+{
+    {0x03, '2', 0, 0x04e9},
+    {0x03, '2', LayoutCapsLock, 0x04e8},
+    {0x09, '8', LayoutAltGr, 0x20bd},
+    {0x27, VK_OEM_1, LayoutShift, 0x0416},
+    {0x56, VK_OEM_102, 0, 0},
+};
+
+static const struct LayoutKey sakhaKeys[] =
+{
+    {0x07, '6', 0, 0x04e9},
+    {0x07, '6', LayoutCapsLock, 0x04e8},
+    {0x09, '8', LayoutAltGr, 0x20bd},
+    {0x56, VK_OEM_102, LayoutShift, 0x2116},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -568,6 +607,48 @@ static void CheckPersianStandardLigature(HKL layout)
                i, text[i], expected[i]);
 }
 
+static void CheckSakhaLigatures(HKL layout)
+{
+    static const struct
+    {
+        UINT scan;
+        UINT vk;
+        UINT modifiers;
+        WCHAR text[2];
+    } cases[] =
+    {
+        {0x03, '2', 0, {0x043d, 0x044c}},
+        {0x03, '2', LayoutShift, {0x041d, 0x044c}},
+        {0x03, '2', LayoutCapsLock, {0x041d, 0x044c}},
+        {0x03, '2', LayoutShift | LayoutCapsLock, {0x043d, 0x044c}},
+        {0x04, '3', 0, {0x0434, 0x044c}},
+        {0x04, '3', LayoutShift, {0x0414, 0x044c}},
+    };
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        BYTE state[256] = {0};
+        WCHAR buffer[8] = {0};
+        UINT vk;
+        int length;
+
+        vk = MapVirtualKeyExW(cases[i].scan, MAPVK_VSC_TO_VK_EX, layout);
+        ok(vk == cases[i].vk, "Sakha scan %#x mapped to %#x, expected %#x\n", cases[i].scan, vk, cases[i].vk);
+        if (vk != cases[i].vk)
+            continue;
+
+        SetLayoutKeyboardState(state, cases[i].modifiers);
+        length = ToUnicodeEx(vk, cases[i].scan, state, buffer, ARRAYSIZE(buffer), 4, layout);
+        ok(length == ARRAYSIZE(cases[i].text), "Sakha scan %#x with modifiers %#x returned %d\n",
+           cases[i].scan, cases[i].modifiers, length);
+        if (length == ARRAYSIZE(cases[i].text))
+            ok(!memcmp(buffer, cases[i].text, sizeof(cases[i].text)),
+               "Sakha scan %#x with modifiers %#x returned U+%04x U+%04x\n",
+               cases[i].scan, cases[i].modifiers, buffer[0], buffer[1]);
+    }
+}
+
 START_TEST(RegionalKeyboardLayouts)
 {
     static const struct
@@ -590,6 +671,10 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00010444", tatarStandardKeys, ARRAYSIZE(tatarStandardKeys)},
         {L"00000440", kyrgyzCyrillicKeys, ARRAYSIZE(kyrgyzCyrillicKeys)},
         {L"00000450", mongolianCyrillicKeys, ARRAYSIZE(mongolianCyrillicKeys)},
+        {L"00000428", tajikKeys, ARRAYSIZE(tajikKeys)},
+        {L"00000442", turkmenKeys, ARRAYSIZE(turkmenKeys)},
+        {L"0000046D", bashkirKeys, ARRAYSIZE(bashkirKeys)},
+        {L"00000485", sakhaKeys, ARRAYSIZE(sakhaKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -657,6 +742,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckGeorgianQwertyDecimalKey(layout);
             else if (!lstrcmpiW(name, L"00050429"))
                 CheckPersianStandardLigature(layout);
+            else if (!lstrcmpiW(name, L"00000485"))
+                CheckSakhaLigatures(layout);
         }
 
         if (GetKeyboardLayout(0) != saved)

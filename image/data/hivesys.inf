@@ -913,6 +913,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419","Layout Text",0x00000000,%RUSSIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000419","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5055"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000485","Layout File",0x00000000,"kbdyak.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000485","Layout Text",0x00000000,"Sakha"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000450","Layout File",0x00000000,"kbdmon.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000450","Layout Text",0x00000000,"Mongolian Cyrillic"
 
@@ -920,6 +923,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout Id",  0x00000000,"0008"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout Text",0x00000000,%RUSSIAN_TYPEWRITER%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010419","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5056"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046d","Layout File",0x00000000,"kbdbash.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046d","Layout Text",0x00000000,"Bashkir"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041a","Layout File",0x00000000,"kbdcr.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000041a","Layout Text",0x00000000,%CROATIAN%
@@ -1050,6 +1056,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout Text",0x00000000,%AZERI_LATIN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5117"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000442","Layout File",0x00000000,"kbdturme.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000442","Layout Text",0x00000000,"Turkmen"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout File",0x00000000,"kbdaze.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout Text",0x00000000,%AZERI_CYRILLIC%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000082c","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5115"
@@ -1081,6 +1090,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000439","Layout Displa
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f","Layout File",0x00000000,"kbdkaz.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f","Layout Text",0x00000000,%KAZAKH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043f","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5113"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000428","Layout File",0x00000000,"kbdtajik.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000428","Layout Text",0x00000000,"Tajik"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000440","Layout File",0x00000000,"kbdkyr.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000440","Layout Text",0x00000000,"Kyrgyz Cyrillic"

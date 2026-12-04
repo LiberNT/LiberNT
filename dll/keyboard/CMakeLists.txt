@@ -162,3 +162,15 @@ target_compile_definitions(kbdkyr PRIVATE KBDKAZ_KYRGYZ)
 
 add_keyboard_layout(kbdmon kbdru)
 target_compile_definitions(kbdmon PRIVATE KBDRU_MONGOLIAN)
+
+add_keyboard_layout(kbdtajik kbdkaz)
+target_compile_definitions(kbdtajik PRIVATE KBDKAZ_TAJIK)
+
+add_keyboard_layout(kbdturme kbdazel)
+target_compile_definitions(kbdturme PRIVATE KBDAZEL_TURKMEN)
+
+add_keyboard_layout(kbdbash kbdru1)
+target_compile_definitions(kbdbash PRIVATE KBDRU1_BASHKIR)
+
+add_keyboard_layout(kbdyak kbdru)
+target_compile_definitions(kbdyak PRIVATE KBDRU_SAKHA)

@@ -471,6 +471,10 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"tt-RU", 0x0444, L"0444:00010444;0409:00000409;0419:00000419"},
         {L"ky-KG", 0x0440, L"0440:00000440;0409:00000409"},
         {L"mn-MN", 0x0450, L"0450:00000450;0409:00000409"},
+        {L"tg-Cyrl-TJ", 0x0428, L"0428:00000428;0409:00000409"},
+        {L"tk-TM", 0x0442, L"0442:00000442;0409:00000409"},
+        {L"ba-RU", 0x046d, L"046d:0000046d;0419:00000419;0409:00000409"},
+        {L"sah-RU", 0x0485, L"0485:00000485;0419:00000419;0409:00000409"},
     };
     const char *api = get_locale_info_ex ? "GetLocaleInfoEx" : "GetLocaleInfoW";
     unsigned int i;
