@@ -26,7 +26,7 @@ static VOID CheckString(PCSTR What, PCSTR Field, PCWSTR Got, PCWSTR Expected, SI
         return;
     }
     ok(Got && !wcscmp(Got, Expected) && (const BYTE *)Got == Base + *Offset, "%s: %s [%ls] at %Id, %Iu expected\n",
-       What, Field, Got ? Got : L"-", Got ? (const BYTE *)Got - Base : -1, *Offset);
+       What, Field, Got ? Got : L"-", Got ? (const BYTE *)Got - Base : -1, (UINT_PTR)*Offset);
     *Offset += Bytes(Expected);
 }
 
@@ -46,7 +46,7 @@ static VOID CheckPath(PCWSTR Path, PCWSTR Machine, PCWSTR Object, PCWSTR Instanc
     Needed = sizeof(*Elements) + Bytes(Machine);
     Needed = ((Needed + 3) & ~(SIZE_T)3) + Bytes(Object) + Bytes(Instance) + Bytes(Parent) + Bytes(Counter);
     Status = PdhParseCounterPathW(Path, NULL, &Size, 0);
-    ok(Status == PDH_MORE_DATA && Size == Needed, "%s: size %lx %lu, %Iu expected\n", What, Status, Size, Needed);
+    ok(Status == PDH_MORE_DATA && Size == Needed, "%s: size %lx %lu, %Iu expected\n", What, Status, Size, (UINT_PTR)Needed);
     Short = (DWORD)Needed - 2;
     ok(PdhParseCounterPathW(Path, Elements, &Short, 0) == PDH_MORE_DATA && Short == Needed, "%s: short buffer %lu\n",
        What, Short);

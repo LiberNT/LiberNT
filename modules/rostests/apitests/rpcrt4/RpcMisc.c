@@ -105,7 +105,7 @@ TestBindingOptions(void)
 
     ok(RpcBindingSetOption(Binding, RPC_C_OPT_CALL_TIMEOUT, 1234) == RPC_S_OK, "RpcBindingSetOption failed\n");
     Status = RpcBindingInqOption(Binding, RPC_C_OPT_CALL_TIMEOUT, &Value);
-    ok(Status == RPC_S_OK && Value == 1234, "call timeout: %ld, %Iu\n", Status, Value);
+    ok(Status == RPC_S_OK && Value == 1234, "call timeout: %ld, %Iu\n", Status, (UINT_PTR)Value);
     Status = RpcBindingInqOption(Binding, 0x7fff, &Value);
     ok(Status == RPC_S_INVALID_ARG, "unknown option: %ld\n", Status);
     Status = RpcBindingInqOption(NULL, RPC_C_OPT_CALL_TIMEOUT, &Value);
@@ -212,7 +212,7 @@ TestServer(void)
         ok(Report.BadVersion == RPC_S_INVALID_ARG, "version 99: %ld\n", Report.BadVersion);
         ok(Report.ProtocolSequence == 3, "protocol sequence %lu\n", Report.ProtocolSequence);
         ok(Report.IsClientLocal == rcclLocal, "client locality %lu\n", Report.IsClientLocal);
-        ok(Report.ClientPID == GetCurrentProcessId(), "client PID %Iu\n", Report.ClientPID);
+        ok(Report.ClientPID == GetCurrentProcessId(), "client PID %Iu\n", (UINT_PTR)Report.ClientPID);
         ok(Report.AuthenticationLevel == RPC_C_AUTHN_LEVEL_PKT_PRIVACY, "authentication level %lu\n", Report.AuthenticationLevel);
         ok(!memcmp(&Report.InterfaceUuid, &ClientInterface.InterfaceId.SyntaxGUID, sizeof(GUID)), "interface UUID\n");
         I_RpcFreeBuffer(&Message);

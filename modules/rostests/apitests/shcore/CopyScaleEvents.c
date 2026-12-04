@@ -128,11 +128,11 @@ START_TEST(CopyScaleEvents)
     Event = CreateEventW(NULL, TRUE, FALSE, NULL);
     Other = CreateEventW(NULL, TRUE, FALSE, NULL);
     hr = Register(Event, &Cookie);
-    ok(hr == S_OK && Cookie != 77 && Cookie != 0, "register: %lx %Ix\n", hr, Cookie);
+    ok(hr == S_OK && Cookie != 77 && Cookie != 0, "register: %lx %Ix\n", hr, (UINT_PTR)Cookie);
     hr = Register(Other, &Second);
-    ok(hr == S_OK && Second != Cookie, "second: %lx %Ix\n", hr, Second);
+    ok(hr == S_OK && Second != Cookie, "second: %lx %Ix\n", hr, (UINT_PTR)Second);
     hr = Register(Event, &Third);
-    ok(hr == S_OK && Third != Cookie && Third != Second, "same event: %lx %Ix\n", hr, Third);
+    ok(hr == S_OK && Third != Cookie && Third != Second, "same event: %lx %Ix\n", hr, (UINT_PTR)Third);
     ok(WaitForSingleObject(Event, 0) == WAIT_TIMEOUT, "event signaled\n");
     ok(Unregister(Cookie) == S_OK, "unregister\n");
     ok(Unregister(Cookie) == E_INVALIDARG, "unregister again\n");

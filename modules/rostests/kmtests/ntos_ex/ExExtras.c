@@ -94,17 +94,23 @@ START_TEST(ExExtrasPrm)
 {
     static GUID Handler = { 0x12345678, 0x1234, 0x1234, { 1, 2, 3, 4, 5, 6, 7, 8 } };
     static const ULONG Versions[] = { 0, PRM_INTERFACE_V1, 2, 0x99 };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"ExGetPrmInterface");
+    NTSTATUS (__cdecl *PrmInterface)(ULONG Version, PPRM_INTERFACE InterfaceOut);
     PRM_INTERFACE Interface;
     BOOLEAN Found;
     ULONG64 EfiStatus;
     UCHAR Parameters[16] = { 0 };
     ULONG Index;
 
-    ok_eq_hex(ExGetPrmInterface(PRM_INTERFACE_V1, NULL), STATUS_INVALID_PARAMETER_2);
+    PrmInterface = (NTSTATUS (__cdecl *)(ULONG, PPRM_INTERFACE))MmGetSystemRoutineAddress(&Name);
+    if (skip(PrmInterface != NULL, "ExGetPrmInterface is not exported on this target\n"))
+        return;
+
+    ok_eq_hex(PrmInterface(PRM_INTERFACE_V1, NULL), STATUS_INVALID_PARAMETER_2);
     for (Index = 0; Index < RTL_NUMBER_OF(Versions); Index++)
     {
         RtlFillMemory(&Interface, sizeof(Interface), 0xCC);
-        ok_eq_hex(ExGetPrmInterface(Versions[Index], &Interface), STATUS_SUCCESS);
+        ok_eq_hex(PrmInterface(Versions[Index], &Interface), STATUS_SUCCESS);
         ok_eq_ulong(Interface.Version, Versions[Index]);
         ok(Interface.UnlockModule != NULL && Interface.UnlockModule != (PVOID)(ULONG_PTR)0xCCCCCCCCCCCCCCCCULL &&
            Interface.LockModule != NULL && Interface.InvokeHandler != NULL && Interface.QueryHandler != NULL,
@@ -112,7 +118,7 @@ START_TEST(ExExtrasPrm)
     }
 
     RtlZeroMemory(&Interface, sizeof(Interface));
-    if (!NT_SUCCESS(ExGetPrmInterface(PRM_INTERFACE_V1, &Interface)) || Interface.QueryHandler == NULL)
+    if (!NT_SUCCESS(PrmInterface(PRM_INTERFACE_V1, &Interface)) || Interface.QueryHandler == NULL)
         return;
     Found = 0x55;
     ok_eq_hex(Interface.QueryHandler(&Handler, &Found), STATUS_PRM_INTERFACE_INACCESSIBLE);
