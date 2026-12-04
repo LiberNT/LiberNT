@@ -2790,7 +2790,8 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     Binding->Initializing = TRUE;
 
     ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
-    if (InterlockedCompareExchange(&BackingAllocation->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) <= 0)
+    /* A destroying allocation the caller still references was queued before the destruction, which waits for it. */
+    if (InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) <= 0)
         Status = STATUS_DELETE_PENDING;
     else
     {
