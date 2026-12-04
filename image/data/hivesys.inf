@@ -878,6 +878,15 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813","Layout Text",0x00000000,%BELGIAN_DUTCH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000813","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5001"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043b","Layout File",0x00000000,"kbdsamno.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000043b","Layout Text",0x00000000,"Norwegian with Sami"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000083b","Layout File",0x00000000,"kbdsamsw.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000083b","Layout Text",0x00000000,"Swedish with Sami"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001083b","Layout File",0x00000000,"kbdsamfi.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001083b","Layout Text",0x00000000,"Finnish with Sami"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414","Layout File",0x00000000,"kbdno.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414","Layout Text",0x00000000,%NORWEGIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000414","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5018"

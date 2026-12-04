@@ -618,6 +618,9 @@ windows/system32/kbdyak.dll
 windows/system32/kbdmon.dll
 windows/system32/kbdru1.dll
 windows/system32/kbdbash.dll
+windows/system32/kbdsamfi.dll
+windows/system32/kbdsamno.dll
+windows/system32/kbdsamsw.dll
 windows/system32/kbdsf.dll
 windows/system32/kbdsg.dll
 windows/system32/kbdsl.dll

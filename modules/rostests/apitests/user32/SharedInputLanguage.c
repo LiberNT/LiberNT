@@ -502,6 +502,20 @@ static const struct LayoutKey aotearoaKeys[] =
     {0x62, VK_ZOOM, 0, 0},
 };
 
+static const struct LayoutKey samiKeys[] =
+{
+    {0x1e, 'A', LayoutAltGr, 0x00e1},
+    {0x1e, 'A', LayoutShift | LayoutAltGr, 0x00c1},
+    {0x1e, 'A', LayoutAltGr | LayoutCapsLock, 0x00c1},
+    {0x1e, 'A', LayoutCtrl, 0x0001},
+    {0x1e, 'A', LayoutShift | LayoutCtrl, 0},
+    {0x2e, 'C', LayoutAltGr, 0x010d},
+    {0x31, 'N', LayoutAltGr, 0x014b},
+    {0x1f, 'S', LayoutAltGr, 0x0161},
+    {0x14, 'T', LayoutAltGr, 0x0167},
+    {0x2c, 'Z', LayoutAltGr, 0x017e},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -583,6 +597,45 @@ static void CheckAotearoaComposition(HKL layout)
     ok(count == 2 && text[0] == L'`' && text[1] == L'q',
        "Aotearoa grave followed by q returned %d, U+%04x U+%04x\n",
        count, (UINT)text[0], (UINT)text[1]);
+}
+
+static void CheckSamiComposition(HKL layout, const WCHAR *name, BOOL norwegian)
+{
+    const struct LayoutKey keys[] =
+    {
+        {0x27, VK_OEM_3, LayoutAltGr, norwegian ? 0x00f6 : 0x00f8},
+        {0x28, VK_OEM_7, LayoutAltGr, norwegian ? 0x00e4 : 0x00e6},
+    };
+    const struct
+    {
+        UINT vk, scan, modifiers;
+        WCHAR accent, letter;
+    } cases[] =
+    {
+        {VK_OEM_1, 0x1b, 0, 0x00a8, 0x00e4},
+        {VK_OEM_4, 0x0d, norwegian ? LayoutAltGr : 0, 0x00b4, 0x00e1},
+    };
+    BYTE plain[256] = {0};
+    WCHAR text[8] = {0};
+    UINT i;
+    int length;
+
+    for (i = 0; i < ARRAYSIZE(keys); ++i)
+        CheckLayoutKey(layout, name, &keys[i]);
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        BYTE state[256] = {0};
+
+        SetLayoutKeyboardState(state, cases[i].modifiers);
+        length = ToUnicodeEx(cases[i].vk, cases[i].scan, state, text, ARRAYSIZE(text), 0, layout);
+        ok(length == -1 && text[0] == cases[i].accent,
+           "%ls dead key %#x returned %d, U+%04x\n", name, cases[i].vk, length, text[0]);
+        length = ToUnicodeEx('A', 0x1e, plain, text, ARRAYSIZE(text), 0, layout);
+        ok(length == 1 && text[0] == cases[i].letter,
+           "%ls dead key %#x followed by A returned %d, U+%04x\n", name, cases[i].vk, length, text[0]);
+    }
+    ToUnicodeEx(VK_SPACE, 0x39, plain, text, ARRAYSIZE(text), 0, layout);
 }
 
 static void CheckLatvianStandardComposition(HKL layout)
@@ -766,6 +819,9 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00000485", sakhaKeys, ARRAYSIZE(sakhaKeys)},
         {L"0000201A", bosnianCyrillicKeys, ARRAYSIZE(bosnianCyrillicKeys)},
         {L"00001409", aotearoaKeys, ARRAYSIZE(aotearoaKeys)},
+        {L"0000043B", samiKeys, ARRAYSIZE(samiKeys)},
+        {L"0000083B", samiKeys, ARRAYSIZE(samiKeys)},
+        {L"0001083B", samiKeys, ARRAYSIZE(samiKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -837,6 +893,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckPersianStandardLigature(layout);
             else if (!lstrcmpiW(name, L"00000485"))
                 CheckSakhaLigatures(layout);
+            else if (cases[i].keys == samiKeys)
+                CheckSamiComposition(layout, name, !lstrcmpiW(name, L"0000043B"));
         }
 
         if (GetKeyboardLayout(0) != saved)
