@@ -3357,6 +3357,183 @@ test_uppercase_integer_prefixes(void)
 }
 
 
+
+
+static void
+test_integer_base_prefixes(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int ret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "uhex-auto", "0X1fz", 5, "%i%n%c", 2, 0, 4, { 0x1f, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "uhex-hex", "0X1fz", 5, "%x%n%c", 2, 0, 4, { 0x1f, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "neg-uhex-auto", "-0X1fz", 6, "%i%n%c", 2, 0, 5, { 0xe1, 0xff, 0xff, 0xff, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "pos-uhex-hex", "+0X1fz", 6, "%x%n%c", 2, 0, 5, { 0x1f, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "oct-zerohex", "0x1f", 4, "%o%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "dec-zerohex", "0x1f", 4, "%d%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "uns-zerohex", "0x1f", 4, "%u%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "auto-oct8", "08z", 3, "%i%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x38 },
+        { "oct-oct8", "08z", 3, "%o%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x38 },
+        { "w1-auto", "0x1", 3, "%1i%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w2-auto", "0x1", 3, "%2i%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w3-auto", "0x1", 3, "%3i%n%c", 1, 0, 3, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w1-hex", "0x1", 3, "%1x%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w2-hex", "0x1", 3, "%2x%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w3-hex", "0x1", 3, "%3x%n%c", 1, 0, 3, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w1-sign", "-1z", 3, "%1d%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w2-sign", "-1z", 3, "%2d%n%c", 2, 0, 2, { 0xff, 0xff, 0xff, 0xff, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "w3-neghex", "-0x1z", 5, "%3i%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "w4-neghex", "-0x1z", 5, "%4i%n%c", 2, 0, 4, { 0xff, 0xff, 0xff, 0xff, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "w3-upauto", "0X1z", 4, "%3i%n%c", 2, 0, 3, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "w3-uphex", "0X1z", 4, "%3x%n%c", 2, 0, 3, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "zero-auto", "0z", 2, "%i%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "zero-hex", "0z", 2, "%x%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "zero-oct", "0z", 2, "%o%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "mal-upauto", "0Xg", 3, "%i%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "mal-uphex", "0Xg", 3, "%x%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "mal-negup", "-0Xg", 4, "%i%n%c", 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { float f; unsigned int u; void *p; unsigned char b[16]; } out;
+        unsigned char hex[33];
+        int r, e, count, k;
+        char ch;
+        wchar_t winput[12], wformat[20], wch;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "ib-n-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "ib-n-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "ib-w-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "ib-w-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
+
+
+static void
+test_integer_width1_prefixes(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int nret; int wret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "zero-auto", "0z", 2, "%1i%n%c", 1, 1, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "zero-hex", "0z", 2, "%1x%n%c", 2, 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "dec-zerohex", "0x1", 3, "%1d%n%c", 2, 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "uns-zerohex", "0x1", 3, "%1u%n%c", 2, 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "oct-zerohex", "0x1", 3, "%1o%n%c", 2, 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "upzerohex", "0X1", 3, "%1i%n%c", 0, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "auto-xend", "0x", 2, "%1i%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+        { "hex-xend", "0x", 2, "%1x%n%c", -1, 0, 0, -7, { 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x5a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { unsigned long long ull; void *p; unsigned char b[16]; } out;
+        unsigned char hex[33];
+        int r, e, count, k;
+        char ch;
+        wchar_t winput[12], wformat[20], wch;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].nret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "iw-n-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "iw-n-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].wret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "iw-w-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "iw-w-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
+static void
+test_integer_width1_digits(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int ret; int err; int count; unsigned char expected[12]; unsigned ch; } cases[] = {
+        { "auto-07", "07z", 3, "%1i%n%c", 2, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "auto-08", "08z", 3, "%1i%n%c", 2, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "auto-00", "00z", 3, "%1i%n%c", 2, 0, 2, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+        { "hex-1f", "1fz", 3, "%1x%n%c", 2, 0, 1, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x66 },
+        { "auto-1x", "1xz", 3, "%1i%n%c", 2, 0, 1, { 0x01, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x78 },
+        { "w2-zero", "0z", 2, "%2i%n%c", 2, 0, 1, { 0x00, 0x00, 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a }, 0x7a },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        union { float f; unsigned int u; void *p; unsigned char b[16]; } out;
+        unsigned char hex[33];
+        int r, e, count, k;
+        char ch;
+        wchar_t winput[12], wformat[20], wch;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &out, &count, &ch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "id-n-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned char)ch == cases[i].ch, "id-n-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        memset(out.b, 'Z', sizeof(out.b));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &out, &count, &wch, 1u);
+        e = errno;
+        for (k = 0; k < 12; k++) sprintf((char *)hex + 2*k, "%02x", out.b[k]);
+        hex[24] = 0;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count && !memcmp(out.b, cases[i].expected, sizeof(cases[i].expected)),
+           "id-w-%s ret=%d errno=%d count=%d out=%s\n",
+           cases[i].name, r, e, count, hex);
+        ok((unsigned)wch == cases[i].ch, "id-w-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -4026,6 +4203,9 @@ START_TEST(secure_scanf)
     test_pointer_prefixes();
     test_uppercase_conversions();
     test_uppercase_integer_prefixes();
+    test_integer_base_prefixes();
+    test_integer_width1_prefixes();
+    test_integer_width1_digits();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
