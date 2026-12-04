@@ -292,6 +292,7 @@ static void CheckFloatExpSpecials(HMODULE Module)
 {
     PUNARY_FLOAT Exp;
     PUNARY_FLOAT Exp2 = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "exp2f");
+    unsigned int Bits;
     float Input;
     float Result;
 
@@ -324,7 +325,9 @@ static void CheckFloatExpSpecials(HMODULE Module)
         ok_long(errno, -1);
         ok_long(_statusfp(), 0);
 
-        Input = FloatFromBits(0x7f800001u);
+        /* The signaling NaN is copied as bits: returning it from a helper loads it into st(0) on x86, which quiets it */
+        Bits = 0x7f800001u;
+        memcpy(&Input, &Bits, sizeof(Input));
         _clearfp();
         errno = -1;
         Result = Exp2(Input);

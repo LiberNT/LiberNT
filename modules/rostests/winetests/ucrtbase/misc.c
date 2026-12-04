@@ -640,11 +640,7 @@ static void test_math_errors(void)
         {"exp", 1e100, ERANGE, _OVERFLOW},
         {"exp", INFINITY, -1, -1},
         {"exp2", -INFINITY, -1, -1},
-#if defined(__REACTOS__) && !defined(_M_AMD64)
-        {"exp2", -1e100, ERANGE, -1},
-#else
         {"exp2", -1e100, -1, -1},
-#endif
         {"exp2", 1e100, ERANGE, -1},
         {"exp2", INFINITY, -1, -1},
         {"expm1", -INFINITY, -1, -1},
