@@ -3126,6 +3126,7 @@ DxgkGpuVaFindAllocationMapping(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ HANDLE AllocationHandle,
     _In_ ULONGLONG Size,
+    _In_ D3DGPU_VIRTUAL_ADDRESS CreationAddress,
     _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS

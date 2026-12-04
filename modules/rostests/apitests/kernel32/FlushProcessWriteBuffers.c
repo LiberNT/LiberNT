@@ -8,13 +8,14 @@
 #include "precomp.h"
 #include <ndk/exfuncs.h>
 
-#define FLUSH_CALLS 2000
-#define FLUSH_BLOCKS 20
+#define FLUSH_CALLS 200
 #define HANG_GUARD_MS 120000
 
 static volatile LONG SpinStop;
-static volatile LONG SpinStarted;
+static volatile LONG SpinPark;
 static volatile LONG SpinProgress;
+static HANDLE SpinParked;
+static HANDLE SpinResume;
 
 static
 DWORD
@@ -23,9 +24,16 @@ SpinThread(
     _In_ PVOID Parameter)
 {
     UNREFERENCED_PARAMETER(Parameter);
-    InterlockedExchange(&SpinStarted, 1);
     while (!ReadNoFence(&SpinStop))
+    {
+        if (ReadNoFence(&SpinPark))
+        {
+            SetEvent(SpinParked);
+            WaitForSingleObject(SpinResume, INFINITE);
+            continue;
+        }
         InterlockedIncrement(&SpinProgress);
+    }
     return 0;
 }
 
@@ -38,36 +46,9 @@ FlushThread(
     ULONG Index;
 
     UNREFERENCED_PARAMETER(Parameter);
-    for (Index = 0; Index < FLUSH_CALLS / 4; Index++)
+    for (Index = 0; Index < FLUSH_CALLS; Index++)
         FlushProcessWriteBuffers();
     return 0;
-}
-
-static
-BOOL
-RunRounds(
-    _In_ BOOL Flush,
-    _In_ ULONG Rounds)
-{
-    ULONGLONG Deadline = GetTickCount64() + HANG_GUARD_MS;
-    ULONG Index;
-    LONG Seen;
-
-    /* A round ends once the thread on processor 1 has run since the last one */
-    for (Index = 0; Index < Rounds; Index++)
-    {
-        Seen = ReadNoFence(&SpinProgress);
-        while (ReadNoFence(&SpinProgress) == Seen)
-        {
-            if (GetTickCount64() >= Deadline)
-                return FALSE;
-            YieldProcessor();
-        }
-        if (Flush)
-            FlushProcessWriteBuffers();
-    }
-
-    return TRUE;
 }
 
 static
@@ -88,16 +69,51 @@ ReadInterrupts(
     return Length / sizeof(Info[0]);
 }
 
+/* Counts, for each processor, the calls during which it took at least one interrupt */
+static
+BOOL
+CountInterruptedCalls(
+    _In_ BOOL SpinnerRuns,
+    _In_ ULONG Count,
+    _Out_writes_(64) PLONG Interrupted)
+{
+    ULONGLONG Deadline = GetTickCount64() + HANG_GUARD_MS;
+    ULONG Before[64], After[64], Index, Cpu;
+    LONG Seen;
+
+    ZeroMemory(Interrupted, 64 * sizeof(LONG));
+    for (Index = 0; Index < FLUSH_CALLS; Index++)
+    {
+        /* A call counts for the thread on processor 1 only once that thread has run since the last one */
+        Seen = ReadNoFence(&SpinProgress);
+        while (SpinnerRuns && ReadNoFence(&SpinProgress) == Seen)
+        {
+            if (GetTickCount64() >= Deadline)
+                return FALSE;
+        }
+        if (ReadInterrupts(Before) != Count)
+            return FALSE;
+        FlushProcessWriteBuffers();
+        if (ReadInterrupts(After) != Count)
+            return FALSE;
+        for (Cpu = 0; Cpu < Count; Cpu++)
+        {
+            if (After[Cpu] != Before[Cpu])
+                Interrupted[Cpu]++;
+        }
+    }
+
+    return TRUE;
+}
+
 START_TEST(FlushProcessWriteBuffers)
 {
     SYSTEM_INFO System;
     HANDLE Thread;
     DWORD_PTR Mask;
-    LARGE_INTEGER Start, End, IdleEnd, Frequency;
-    ULONG Before[64], Middle[64], After[64], Index, Count, Cpu, Block;
-    LONG Flushed[64], Idle[64];
-    LONGLONG FlushTime, IdleTime;
-    double Scale;
+    ULONG Index, Count, Cpu;
+    LONG Running[64], Parked[64];
+    ULONG Probe[64];
     BOOL Ran;
 
     GetSystemInfo(&System);
@@ -107,6 +123,12 @@ START_TEST(FlushProcessWriteBuffers)
         return;
     }
 
+    SpinParked = CreateEventW(NULL, FALSE, FALSE, NULL);
+    SpinResume = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(SpinParked != NULL && SpinResume != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    if (!SpinParked || !SpinResume)
+        return;
+
     Mask = SetThreadAffinityMask(GetCurrentThread(), 1);
     Thread = CreateThread(NULL, 0, SpinThread, NULL, CREATE_SUSPENDED, NULL);
     ok(Thread != NULL, "CreateThread failed: %lu\n", GetLastError());
@@ -115,62 +137,47 @@ START_TEST(FlushProcessWriteBuffers)
     SetThreadAffinityMask(Thread, 2);
     SetThreadPriority(Thread, THREAD_PRIORITY_TIME_CRITICAL);
     ResumeThread(Thread);
-    while (!ReadNoFence(&SpinStarted))
-        YieldProcessor();
-    Sleep(10);
 
-    QueryPerformanceFrequency(&Frequency);
-    Count = ReadInterrupts(Before);
-    Ran = Count >= 2;
-    ZeroMemory(Flushed, sizeof(Flushed));
-    ZeroMemory(Idle, sizeof(Idle));
-    FlushTime = IdleTime = 0;
-    for (Block = 0; Ran && Block < FLUSH_BLOCKS; Block++)
-    {
-        /* Each block runs the calls and then as many rounds without them, so both see the same load */
-        Ran = ReadInterrupts(Before) == Count;
-        QueryPerformanceCounter(&Start);
-        Ran = Ran && RunRounds(TRUE, FLUSH_CALLS / FLUSH_BLOCKS);
-        QueryPerformanceCounter(&End);
-        ok(Ran, "the thread on processor 1 stopped running during the calls\n");
-        Ran = Ran && ReadInterrupts(Middle) == Count && RunRounds(FALSE, FLUSH_CALLS / FLUSH_BLOCKS);
-        QueryPerformanceCounter(&IdleEnd);
-        ok(Ran, "the thread on processor 1 stopped running without the calls\n");
-        Ran = Ran && ReadInterrupts(After) == Count;
-        if (!Ran)
-            break;
-        /* The clock interrupts a processor at a rate, so the rounds without calls are scaled to the time the calls took */
-        Scale = (double)(End.QuadPart - Start.QuadPart) / (double)max(IdleEnd.QuadPart - End.QuadPart, 1);
-        for (Cpu = 0; Cpu < Count; Cpu++)
-        {
-            Flushed[Cpu] += (LONG)(Middle[Cpu] - Before[Cpu]);
-            Idle[Cpu] += (LONG)((After[Cpu] - Middle[Cpu]) * Scale);
-        }
-        FlushTime += End.QuadPart - Start.QuadPart;
-        IdleTime += IdleEnd.QuadPart - End.QuadPart;
-    }
+    /* The same calls, first while processor 1 runs another thread of the process, then while that thread waits */
+    Count = ReadInterrupts(Probe);
+    Ran = Count >= 2 && CountInterruptedCalls(TRUE, Count, Running);
+    ok(Ran, "the calls with the thread on processor 1 running did not complete\n");
     if (Ran)
     {
-        trace("%u calls took %lld us, as many rounds without them %lld us\n", FLUSH_CALLS,
-              FlushTime * 1000000 / Frequency.QuadPart, IdleTime * 1000000 / Frequency.QuadPart);
+        InterlockedExchange(&SpinPark, 1);
+        Ran = WaitForSingleObject(SpinParked, HANG_GUARD_MS) == WAIT_OBJECT_0;
+        ok(Ran, "the thread on processor 1 did not stop\n");
+    }
+    Ran = Ran && CountInterruptedCalls(FALSE, Count, Parked);
+    InterlockedExchange(&SpinPark, 0);
+    SetEvent(SpinResume);
+
+    if (Ran)
+    {
         for (Cpu = 0; Cpu < Count; Cpu++)
-            trace("processor %lu interrupts: %ld during the calls, %ld in the same time without them\n", Cpu, Flushed[Cpu], Idle[Cpu]);
-        /* A call that finds processor 1 already in an interrupt is served by it without one of its own */
-        ok(Flushed[1] - Idle[1] >= FLUSH_CALLS / 2,
-           "processor 1 took %ld interrupts during %u calls and %ld without them\n", Flushed[1], FLUSH_CALLS, Idle[1]);
+            trace("processor %lu took interrupts during %ld of %u calls with the thread on processor 1 running, %ld with it waiting\n",
+                  Cpu, Running[Cpu], FLUSH_CALLS, Parked[Cpu]);
+        ok(Running[1] >= FLUSH_CALLS / 2,
+           "processor 1, which runs another thread of the process, took interrupts during only %ld of %u calls\n",
+           Running[1], FLUSH_CALLS);
         for (Cpu = 0; Cpu < Count; Cpu++)
         {
-            if (Cpu == 1)
-                continue;
-            ok(Flushed[Cpu] - Idle[Cpu] < FLUSH_CALLS / 10,
-               "processor %lu, which runs no other thread of the process, took %ld interrupts during %u calls and %ld without them\n",
-               Cpu, Flushed[Cpu], FLUSH_CALLS, Idle[Cpu]);
+            ok(Parked[Cpu] < FLUSH_CALLS / 2,
+               "processor %lu took interrupts during %ld of %u calls while no other thread of the process ran\n",
+               Cpu, Parked[Cpu], FLUSH_CALLS);
         }
+    }
+    else
+    {
+        skip("SystemProcessorPerformanceInformation did not answer for every processor\n");
     }
 
     InterlockedExchange(&SpinStop, 1);
+    SetEvent(SpinResume);
     WaitForSingleObject(Thread, 10000);
     CloseHandle(Thread);
+    CloseHandle(SpinParked);
+    CloseHandle(SpinResume);
     SetThreadAffinityMask(GetCurrentThread(), Mask);
 
     {

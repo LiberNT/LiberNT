@@ -104,11 +104,11 @@ if(ARCH STREQUAL "i386")
     list(APPEND CRT_MATH_ASM_SOURCE
         math/i386/ceilf.S
         math/i386/floorf.S
-        math/i386/fmod_asm.s
-        math/i386/fmodf_asm.s
     )
     list(APPEND CRT_MATH_SOURCE
         math/_hypotf.c
+        math/fmod.c
+        math/fmodf.c
         math/i386/libm_crt.c
         math/ldexp.c
         math/logb.c

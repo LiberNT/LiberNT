@@ -28,6 +28,13 @@ START_TEST(cosh_range)
     for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
     {
         int Error, ErrorF;
+        int ExpectedErrnoF = Cases[Index].ExpectedErrno;
+
+#ifdef _M_IX86
+        /* The x86 headers define coshf inline over cosh, so a result that overflows only as a float sets no errno */
+        if (isfinite(cosh((double)Cases[Index].InputF)))
+            ExpectedErrnoF = -1;
+#endif
 
         errno = -1;
         Result = cosh(Cases[Index].Input);
@@ -39,7 +46,7 @@ START_TEST(cosh_range)
         ok(Result == Cases[Index].Expected, "cosh case %u returned %.17g\n", Index, Result);
         ok(ResultF == (float)Cases[Index].Expected, "coshf case %u returned %.9g\n", Index, ResultF);
         ok(Error == Cases[Index].ExpectedErrno, "cosh case %u set errno to %d\n", Index, Error);
-        ok(ErrorF == Cases[Index].ExpectedErrno, "coshf case %u set errno to %d\n", Index, ErrorF);
+        ok(ErrorF == ExpectedErrnoF, "coshf case %u set errno to %d\n", Index, ErrorF);
     }
 
     Result = cosh(Large);

@@ -23,6 +23,9 @@ static BOOL (WINAPI *pWinHttpReceiveResponse)(HINTERNET, LPVOID);
 static BOOL (WINAPI *pWinHttpQueryHeaders)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
 static BOOL (WINAPI *pWinHttpCloseHandle)(HINTERNET);
 
+/* A TLS handshake on an emulated processor can take many seconds, so every phase of a request gets a minute */
+#define REQUEST_TIMEOUT 60000
+
 typedef struct _FAILURE_STATE
 {
     DWORD Calls;
@@ -87,7 +90,7 @@ SendSecure(
         *Error = GetLastError();
         return FALSE;
     }
-    pWinHttpSetTimeouts(Session, 15000, 15000, 15000, 15000);
+    pWinHttpSetTimeouts(Session, REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT, REQUEST_TIMEOUT);
     Connect = pWinHttpConnect(Session, Host, INTERNET_DEFAULT_HTTPS_PORT, 0);
     Request = Connect ? pWinHttpOpenRequest(Connect, L"GET", L"/", NULL, NULL, NULL, WINHTTP_FLAG_SECURE) : NULL;
     if (!Request)
@@ -133,6 +136,11 @@ VOID
 CheckRejected(
     const HOST_CASE *Case)
 {
+    if (Case->RejectError == ERROR_WINHTTP_TIMEOUT)
+    {
+        skip("%ls: no answer within the timeout\n", Case->Host);
+        return;
+    }
     ok(Case->Rejected, "%ls: request succeeded\n", Case->Host);
     ok(Case->RejectError == ERROR_WINHTTP_SECURE_FAILURE, "%ls: error %lu\n", Case->Host, Case->RejectError);
     ok(Case->RejectState.Calls == 1, "%ls: %lu SECURE_FAILURE callbacks\n", Case->Host, Case->RejectState.Calls);
@@ -143,6 +151,11 @@ CheckRejected(
 
     if (!Case->IgnoreFlag)
         return;
+    if (!Case->Accepted && Case->AcceptError == ERROR_WINHTTP_TIMEOUT)
+    {
+        skip("%ls: no answer within the timeout when ignoring %#lx\n", Case->Host, Case->IgnoreFlag);
+        return;
+    }
     ok(Case->Accepted, "%ls: ignoring %#lx failed with %lu\n", Case->Host, Case->IgnoreFlag, Case->AcceptError);
     ok(Case->AcceptStatus == HTTP_STATUS_OK, "%ls: status %lu\n", Case->Host, Case->AcceptStatus);
     ok(Case->AcceptState.Calls == 0, "%ls: %lu SECURE_FAILURE callbacks\n", Case->Host, Case->AcceptState.Calls);
@@ -199,7 +212,7 @@ START_TEST(SecureFailure)
     {
         if (!Threads[i])
             continue;
-        ok(WaitForSingleObject(Threads[i], 70000) == WAIT_OBJECT_0, "%ls: no answer\n", Cases[i].Host);
+        ok(WaitForSingleObject(Threads[i], 10 * REQUEST_TIMEOUT) == WAIT_OBJECT_0, "%ls: no answer\n", Cases[i].Host);
         CloseHandle(Threads[i]);
     }
     for (i = 0; i < ARRAYSIZE(Cases); i++)

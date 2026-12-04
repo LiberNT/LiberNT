@@ -424,13 +424,14 @@ START_TEST(ExTimerCombinedAttributes)
 }
 
 static KEVENT HeldCallbackEntered;
-static volatile LONG HeldCallbackRelease;
 static volatile LONG HeldCallbackDone;
 static volatile LONG HeldCallbackCalls;
 static volatile LONG DeleterStarted;
 static volatile LONG DeleterReturned;
 static volatile LONG DoneSeenByDeleter;
+static volatile LONG ReturnedWhileHeld;
 
+/* No timer expires on time while a processor stays in a DPC, so neither side waits on one */
 static
 VOID
 NTAPI
@@ -446,8 +447,11 @@ HeldCallback(
     if (InterlockedIncrement(&HeldCallbackCalls) != 1)
         return;
     KeSetEvent(&HeldCallbackEntered, IO_NO_INCREMENT, FALSE);
-    for (Waited = 0; Waited < 2000000 && ReadAcquire(&HeldCallbackRelease) == 0; Waited += 10)
+    for (Waited = 0; Waited < 1000000 && ReadAcquire(&DeleterStarted) == 0; Waited += 10)
         KeStallExecutionProcessor(10);
+    if (ReadAcquire(&DeleterStarted) != 0)
+        KeStallExecutionProcessor(50000);
+    WriteRelease(&ReturnedWhileHeld, ReadAcquire(&DeleterReturned));
     WriteRelease(&HeldCallbackDone, 1);
 }
 
@@ -498,9 +502,13 @@ TestDeleteWaitsForEarlierExpiry(VOID)
     PEX_TIMER Timer;
     NTSTATUS Status;
 
+    if (skip(KeNumberProcessors > 1, "the deleter needs a processor the callback does not hold\n"))
+        return;
+
     KeInitializeEvent(&HeldCallbackEntered, NotificationEvent, FALSE);
-    HeldCallbackRelease = HeldCallbackDone = HeldCallbackCalls = 0;
+    HeldCallbackDone = HeldCallbackCalls = 0;
     DeleterStarted = DeleterReturned = DoneSeenByDeleter = 0;
+    ReturnedWhileHeld = -1;
 
     Timer = ExAllocateTimer(HeldCallback, NULL, EX_TIMER_HIGH_RESOLUTION);
     ok(Timer != NULL, "ExAllocateTimer failed\n");
@@ -513,7 +521,7 @@ TestDeleteWaitsForEarlierExpiry(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (Status != STATUS_SUCCESS)
     {
-        WriteRelease(&HeldCallbackRelease, 1);
+        WriteRelease(&DeleterStarted, 1);
         ExDeleteTimer(Timer, TRUE, TRUE, NULL);
         return;
     }
@@ -525,26 +533,16 @@ TestDeleteWaitsForEarlierExpiry(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (!NT_SUCCESS(Status))
     {
-        WriteRelease(&HeldCallbackRelease, 1);
+        WriteRelease(&DeleterStarted, 1);
         ExDeleteTimer(Timer, TRUE, TRUE, NULL);
         return;
     }
 
-    Timeout.QuadPart = -10 * 1000;
-    while (ReadAcquire(&DeleterStarted) == 0)
-        KeDelayExecutionThread(KernelMode, FALSE, &Timeout);
-    Timeout.QuadPart = -10 * 1000 * 20;
-    KeDelayExecutionThread(KernelMode, FALSE, &Timeout);
-    if (ReadAcquire(&HeldCallbackDone) == 0)
-        ok_eq_long(ReadAcquire(&DeleterReturned), 0);
-    else
-        skip(FALSE, "the callback stopped holding before the delete could be observed waiting\n");
-
-    WriteRelease(&HeldCallbackRelease, 1);
-    Timeout.QuadPart = -10 * 1000 * 1000;
+    Timeout.QuadPart = -10 * 1000 * 1000 * 10;
     Status = ZwWaitForSingleObject(Thread, FALSE, &Timeout);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ZwClose(Thread);
+    ok_eq_long(ReadAcquire(&ReturnedWhileHeld), 0);
     ok_eq_long(ReadAcquire(&DeleterReturned), 1);
     ok_eq_long(ReadAcquire(&DoneSeenByDeleter), 1);
     ok_eq_long(ReadAcquire(&HeldCallbackCalls), 1);

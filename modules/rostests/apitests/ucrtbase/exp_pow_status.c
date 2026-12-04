@@ -150,11 +150,25 @@ static ULONGLONG FromFloat(float Value)
     return Bits;
 }
 
+static double CallExp(ULONGLONG Bits)
+{
+#ifdef _M_IX86
+    /* The operand goes on the stack as bits: copying a double through the x87 stack would raise invalid for a signaling NaN */
+    double (__cdecl *volatile ExpBits)(ULONGLONG) = (double (__cdecl *)(ULONGLONG))(PVOID)pExp;
+    volatile ULONGLONG Operand;
+
+    memcpy((PVOID)&Operand, &Bits, sizeof(Operand));
+    return ExpBits(Operand);
+#else
+    return pExp(ToDouble(Bits));
+#endif
+}
+
 static ULONGLONG Call(const ROW *Row)
 {
     switch (Row->Function)
     {
-        case Exp:   return FromDouble(pExp(ToDouble(Row->X)));
+        case Exp:   return FromDouble(CallExp(Row->X));
         case Exp2:  return FromDouble(pExp2(ToDouble(Row->X)));
         case Pow:   return FromDouble(pPow(ToDouble(Row->X), ToDouble(Row->Y)));
         case ExpF:  return FromFloat(pExpF(ToFloat(Row->X)));
@@ -164,17 +178,38 @@ static ULONGLONG Call(const ROW *Row)
     return 0;
 }
 
+static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Status)
+{
+    *Expected = Row->Expected;
+    *Status = Row->Status;
+
+#ifdef _M_IX86
+    /* The x86 headers define expf and powf inline over exp and pow: widening a signaling NaN quiets it and raises invalid */
+    if ((Row->Function == ExpF || Row->Function == PowF) && Row->X == F_SNAN)
+    {
+        *Status |= _SW_INVALID;
+        if (Row->Function == PowF && Row->Y == F_ZERO)
+            *Expected = F_ONE;
+    }
+
+    /* A subnormal float result returns through st(0), and loading it there raises the denormal exception */
+    if (Row->Function == Exp2F && (Row->X == F_M140 || Row->X == F_M1405))
+        *Status |= _SW_DENORMAL;
+#endif
+}
+
 START_TEST(exp_pow_status)
 {
     unsigned int Index;
-    unsigned int Status;
-    ULONGLONG Result;
+    unsigned int Status, ExpectedStatus;
+    ULONGLONG Result, Expected;
     int Error;
 
     for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
     {
         const ROW *Row = &Rows[Index];
 
+        ExpectedFor(Row, &Expected, &ExpectedStatus);
         _clearfp();
         errno = ERRNO_KEPT;
         Result = Call(Row);
@@ -182,8 +217,8 @@ START_TEST(exp_pow_status)
         Status = _statusfp() & STATUS_MASK;
         _clearfp();
 
-        ok(Result == Row->Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Row->Expected);
+        ok(Result == Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Expected);
         ok(Error == Row->Errno, "%s set errno to %d, expected %d\n", Row->Name, Error, Row->Errno);
-        ok(Status == Row->Status, "%s raised %#x, expected %#x\n", Row->Name, Status, Row->Status);
+        ok(Status == ExpectedStatus, "%s raised %#x, expected %#x\n", Row->Name, Status, ExpectedStatus);
     }
 }

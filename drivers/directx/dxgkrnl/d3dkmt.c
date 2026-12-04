@@ -11277,28 +11277,48 @@ DxgkSubmitCommand(
          */
         ULONGLONG Deadline = KeQueryInterruptTime() +
                              (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+        BOOLEAN ProgressArmed = FALSE;
 
         for (;;)
         {
+            NTSTATUS RoomStatus;
+
             Status = VidSchSubmitCommandVirtual(Adapter, Context, SubmitCommand->Commands, SubmitCommand->CommandLength, SubmitCommand->pPrivateDriverData, SubmitCommand->PrivateDriverDataSize, SubmitCommand->Flags.NullRendering != 0, SubmitCommand->Flags.PresentRedirected != 0, SubmitCommand->NumPrimaries, SubmitCommand->WrittenPrimaries);
             if (Status == STATUS_RETRY)
             {
+                ASSERT(KmdTransaction);
                 Status = DxgkYieldKmdTransactionForContextRoom(
                              Adapter,
                              Context,
                              Deadline,
                              &KmdTransaction);
-                if (!NT_SUCCESS(Status))
+                if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
                     break;
-                if (!DxgkpDeviceExecutionActive(Device) ||
-                    InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0)
+                RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
+                                                          InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                                          PsIsThreadTerminating(PsGetCurrentThread()));
+                if (RoomStatus != STATUS_PENDING)
                 {
-                    Status = STATUS_DEVICE_REMOVED;
+                    Status = RoomStatus;
                     break;
                 }
+                if (Status == STATUS_DEVICE_BUSY)
+                {
+                    ASSERT(!KmdTransaction);
+                    Deadline = KeQueryInterruptTime() +
+                               (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
+                    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                    {
+                        Status = STATUS_DELETE_PENDING;
+                        break;
+                    }
+                    KmdTransaction = TRUE;
+                }
+                ASSERT(KmdTransaction);
+                ProgressArmed = FALSE;
                 continue;
             }
-            if (Status != STATUS_DEVICE_BUSY || KeQueryInterruptTime() >= Deadline)
+            if (Status != STATUS_DEVICE_BUSY)
                 break;
             /*
              * Back-pressure only makes sense while the device can still drain.
@@ -11308,12 +11328,33 @@ DxgkSubmitCommand(
              * submit, which is what dragged the post-failure scenes down to
              * 5 FPS.  Report the loss immediately instead.
              */
-            if (!DxgkpDeviceExecutionActive(Device))
+            RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
+                                                      InterlockedCompareExchange(&Context->Destroying, 0, 0) != 0,
+                                                      PsIsThreadTerminating(PsGetCurrentThread()));
+            if (RoomStatus != STATUS_PENDING)
             {
-                Status = STATUS_DEVICE_REMOVED;
+                Status = RoomStatus;
                 break;
             }
             DxgkContextOrderKickContext(Context);
+            if (ProgressArmed)
+            {
+                LARGE_INTEGER Slice;
+
+                ASSERT(KmdTransaction);
+                DxgkEndKmdTransaction(Adapter);
+                KmdTransaction = FALSE;
+                Slice.QuadPart = -(LONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000LL;
+                (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Slice);
+                if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                {
+                    Status = STATUS_DELETE_PENDING;
+                    break;
+                }
+                KmdTransaction = TRUE;
+            }
+            KeClearEvent(&Adapter->FenceProgressEvent);
+            ProgressArmed = TRUE;
         }
     }
     if (KmdTransaction)

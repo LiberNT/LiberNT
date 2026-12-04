@@ -862,9 +862,84 @@ Test_ThreadDescriptorTableEntry(void)
     /* A selector of the local table fails without one; one past the global table faults */
     Status = QueryDescriptor(0xdeadbeef, sizeof(Entry), &Entry, &ReturnLength);
     ok_ntstatus(Status, STATUS_NO_LDT);
+    ok(ReturnLength == 0xdeadbeef, "return length %#lx\n", ReturnLength);
     Status = QueryDescriptor(Context.SegDs + 0x100, sizeof(Entry), &Entry, &ReturnLength);
     ok_ntstatus(Status, STATUS_ACCESS_VIOLATION);
+    ok(ReturnLength == 0xdeadbeef, "return length %#lx\n", ReturnLength);
 #endif
+}
+
+static DWORD WINAPI StartRoutineA(PVOID Parameter) { return 1; }
+static DWORD WINAPI StartRoutineB(PVOID Parameter) { return 2; }
+
+static
+void
+Test_ThreadWin32StartAddressFromContext(void)
+{
+    SIZE_T StackSize = 0x10000;
+    INITIAL_TEB InitialTeb = { 0 };
+    CLIENT_ID ClientId;
+    CONTEXT Context;
+    HANDLE Thread = NULL;
+    PVOID Start = (PVOID)0x1234, ThreadStart;
+    PUCHAR Stack;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    ThreadStart = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlUserThreadStart");
+    Stack = VirtualAlloc(NULL, StackSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!ThreadStart || !Stack)
+    {
+        skip("No RtlUserThreadStart or stack\n");
+        return;
+    }
+
+    memset(&Context, 0, sizeof(Context));
+    Context.ContextFlags = CONTEXT_FULL;
+    ok(GetThreadContext(GetCurrentThread(), &Context), "GetThreadContext failed: %lu\n", GetLastError());
+    Context.ContextFlags = CONTEXT_FULL;
+    /* The thread starts at RtlUserThreadStart with the routine and its parameter in the registers it takes them in */
+#if defined(_M_IX86)
+    Context.Eip = (ULONG_PTR)ThreadStart;
+    Context.Esp = (ULONG_PTR)(Stack + StackSize - 0x20);
+    Context.Eax = (ULONG_PTR)StartRoutineA;
+    Context.Ebx = (ULONG_PTR)StartRoutineB;
+#elif defined(_M_AMD64)
+    Context.Rip = (ULONG_PTR)ThreadStart;
+    Context.Rsp = (ULONG_PTR)(Stack + StackSize - 0x48);
+    Context.Rcx = (ULONG_PTR)StartRoutineA;
+    Context.Rdx = (ULONG_PTR)StartRoutineB;
+#elif defined(_M_ARM64)
+    Context.Pc = (ULONG_PTR)ThreadStart;
+    Context.Sp = (ULONG_PTR)(Stack + StackSize - 0x40);
+    Context.X0 = (ULONG_PTR)StartRoutineA;
+    Context.X1 = (ULONG_PTR)StartRoutineB;
+#else
+    skip("No thread start registers for this architecture\n");
+    VirtualFree(Stack, 0, MEM_RELEASE);
+    return;
+#endif
+    InitialTeb.StackBase = Stack + StackSize;
+    InitialTeb.StackLimit = Stack;
+    InitialTeb.AllocatedStackBase = Stack;
+
+    Status = NtCreateThread(&Thread, THREAD_ALL_ACCESS, NULL, NtCurrentProcess(), &ClientId, &Context, &InitialTeb, TRUE);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        VirtualFree(Stack, 0, MEM_RELEASE);
+        return;
+    }
+
+    Status = NtQueryInformationThread(Thread, ThreadQuerySetWin32StartAddress, &Start, sizeof(Start), &Length);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_long(Length, sizeof(PVOID));
+    ok(Start == (PVOID)StartRoutineA, "start address %p, routine %p, parameter %p\n", Start, StartRoutineA, StartRoutineB);
+
+    ok_ntstatus(NtTerminateThread(Thread, 0), STATUS_SUCCESS);
+    ok_long(WaitForSingleObject(Thread, 5000), WAIT_OBJECT_0);
+    NtClose(Thread);
+    VirtualFree(Stack, 0, MEM_RELEASE);
 }
 
 START_TEST(NtQueryInformationThread)
@@ -876,4 +951,5 @@ START_TEST(NtQueryInformationThread)
     Test_ThreadCycleTimeShortRun();
     Test_ThreadCycleTimeRunning();
     Test_ThreadDescriptorTableEntry();
+    Test_ThreadWin32StartAddressFromContext();
 }

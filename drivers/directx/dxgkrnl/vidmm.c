@@ -1715,7 +1715,11 @@ DxgkVidMmMapVirtualPresentAllocation(
         return STATUS_INVALID_PARAMETER;
 
     Borrowed = UserAllocationHandle != NULL &&
-               DxgkGpuVaFindAllocationMapping(Device->ProcessRecord, UserAllocationHandle, Allocation->Size, &UserAddress);
+               DxgkGpuVaFindAllocationMapping(Device->ProcessRecord,
+                                              UserAllocationHandle,
+                                              Allocation->Size,
+                                              Allocation->CreationGpuVirtualAddress,
+                                              &UserAddress);
 
     /* Reuse the mapping of an earlier Present through the same binding.
      * The pin validates it: a binding destroyed since (allocation
@@ -2786,7 +2790,8 @@ NTSTATUS DxgkVidMmCreatePresentBinding(_In_ PDXGKRNL_DEVICE Device, _In_ PDXGKVM
     Binding->Initializing = TRUE;
 
     ExAcquireFastMutex(&DxgkVidMmAllocationListLock);
-    if (InterlockedCompareExchange(&BackingAllocation->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) <= 0)
+    /* A destroying allocation the caller still references was queued before the destruction, which waits for it. */
+    if (InterlockedCompareExchange(&BackingAllocation->ReferenceCount, 0, 0) <= 0)
         Status = STATUS_DELETE_PENDING;
     else
     {
@@ -9715,6 +9720,7 @@ DxgkpCreateAllocationCaptured(
             }
             if (!NT_SUCCESS(Status))
                 break;
+            Allocation->CreationGpuVirtualAddress = GpuVirtualAddress;
             pCreateAllocation->pAllocationInfo2[MapIndex].GpuVirtualAddress =
                 GpuVirtualAddress;
         }

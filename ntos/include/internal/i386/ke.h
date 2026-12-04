@@ -258,6 +258,13 @@ KiLeaveServiceException(
 #define KiArchSetInitialServiceTable(Thread) \
     ((VOID)((Thread)->ServiceTable = KeServiceDescriptorTable))
 
+#define KiArchInitializeProcess(Process) \
+    ((VOID)((Process)->IopmOffset = (KiComputeIopmOffset(IO_ACCESS_MAP_NONE))))
+
+C_ASSERT(IOPM_COUNT == 1);
+#define KiI386IsValidIopmOffset(Offset) \
+    (((Offset) == (KiComputeIopmOffset(IO_ACCESS_MAP_NONE))) || ((Offset) == IOPM_OFFSET))
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
