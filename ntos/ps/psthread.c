@@ -513,34 +513,50 @@ PsCreateSystemThreadEx(
     if (IdealProcessor != NULL && !NT_SUCCESS(KeGetProcessorNumberFromIndex(*IdealProcessor, &Ideal)))
         return STATUS_INVALID_PARAMETER;
 
-    Status = PsCreateSystemThread(ThreadHandle,
-                                  DesiredAccess,
-                                  ObjectAttributes,
-                                  ProcessHandle,
-                                  ClientId,
-                                  StartRoutine,
-                                  StartContext);
+    if (GroupAffinity == NULL && IdealProcessor == NULL)
+    {
+        return PsCreateSystemThread(ThreadHandle,
+                                    DesiredAccess,
+                                    ObjectAttributes,
+                                    ProcessHandle,
+                                    ClientId,
+                                    StartRoutine,
+                                    StartContext);
+    }
+
+    /* The thread is held until it is placed, so it never runs anywhere else first */
+    Status = PspCreateThread(ThreadHandle,
+                             DesiredAccess,
+                             ObjectAttributes,
+                             ProcessHandle,
+                             (ProcessHandle == NULL) ? PsInitialSystemProcess : NULL,
+                             ClientId,
+                             NULL,
+                             NULL,
+                             NULL,
+                             THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
+                             StartRoutine,
+                             StartContext,
+                             NULL);
     if (!NT_SUCCESS(Status))
         return Status;
 
-    if (GroupAffinity == NULL && IdealProcessor == NULL)
-        return STATUS_SUCCESS;
-
-    /* FIXME: the thread is already running when its affinity and ideal processor are set */
     Status = ObReferenceObjectByHandle(*ThreadHandle,
                                        0,
                                        PsThreadType,
                                        KernelMode,
                                        (PVOID *)&Thread,
                                        NULL);
+    ASSERT(NT_SUCCESS(Status));
     if (!NT_SUCCESS(Status))
-        return STATUS_SUCCESS;
+        return Status;
 
     if (GroupAffinity != NULL)
         KeSetGroupAffinityThread(&Thread->Tcb, GroupAffinity->Group, GroupAffinity->Mask);
     if (IdealProcessor != NULL)
         KeSetIdealProcessorThreadEx(&Thread->Tcb, &Ideal, &Previous);
 
+    PsResumeThread(Thread, NULL);
     ObDereferenceObject(Thread);
     return STATUS_SUCCESS;
 }
