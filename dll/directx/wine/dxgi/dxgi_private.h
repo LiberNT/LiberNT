@@ -228,6 +228,7 @@ struct d3d11_swapchain
     DXGI_RGBA background;
     BOOL null_driver;
     BOOL composition;
+    BOOL composition_bound;
     BOOL presented;
     UINT source_width;
     UINT source_height;
