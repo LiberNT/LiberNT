@@ -253,7 +253,26 @@ ROSDATA VK_TO_WCHARS1 keypad_numbers[] = {
 
 #define vk_master(n,x) { (PVK_TO_WCHARS1)x, n, sizeof(x[0]) }
 
+#ifdef KBDYCC_BOSNIAN_CYRILLIC
+ROSDATA VK_TO_WCHARS4 bosnian_altgr[] = {
+  { '3', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x005e} },
+  { '5', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x00b0} },
+  { 'Q', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x005c} },
+  { 'W', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x007c} },
+  { 'F', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x005b} },
+  { 'G', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x005d} },
+  { 'V', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x0040} },
+  { 'B', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x007b} },
+  { 'N', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x007d} },
+  { 'M', 0, {WCH_NONE, WCH_NONE, WCH_NONE, 0x00a7} },
+  { 0, 0 }
+};
+#endif
+
 ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
+#ifdef KBDYCC_BOSNIAN_CYRILLIC
+  vk_master(4,bosnian_altgr),
+#endif
   vk_master(3,key_to_chars_3mod),
   vk_master(4,key_to_chars_4mod),
   vk_master(5,key_to_chars_5mod),
