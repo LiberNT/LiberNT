@@ -150,11 +150,25 @@ static ULONGLONG FromFloat(float Value)
     return Bits;
 }
 
+static double CallExp(ULONGLONG Bits)
+{
+#ifdef _M_IX86
+    /* The operand goes on the stack as bits: copying a double through the x87 stack would raise invalid for a signaling NaN */
+    double (__cdecl *volatile ExpBits)(ULONGLONG) = (double (__cdecl *)(ULONGLONG))(PVOID)pExp;
+    volatile ULONGLONG Operand;
+
+    memcpy((PVOID)&Operand, &Bits, sizeof(Operand));
+    return ExpBits(Operand);
+#else
+    return pExp(ToDouble(Bits));
+#endif
+}
+
 static ULONGLONG Call(const ROW *Row)
 {
     switch (Row->Function)
     {
-        case Exp:   return FromDouble(pExp(ToDouble(Row->X)));
+        case Exp:   return FromDouble(CallExp(Row->X));
         case Exp2:  return FromDouble(pExp2(ToDouble(Row->X)));
         case Pow:   return FromDouble(pPow(ToDouble(Row->X), ToDouble(Row->Y)));
         case ExpF:  return FromFloat(pExpF(ToFloat(Row->X)));
@@ -177,6 +191,10 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Statu
         if (Row->Function == PowF && Row->Y == F_ZERO)
             *Expected = F_ONE;
     }
+
+    /* A subnormal float result returns through st(0), and loading it there raises the denormal exception */
+    if (Row->Function == Exp2F && (Row->X == F_M140 || Row->X == F_M1405))
+        *Status |= _SW_DENORMAL;
 #endif
 }
 
