@@ -350,6 +350,26 @@ BOOLEAN
 NTAPI
 PspArchManagesExecutableWrites(VOID);
 
+#ifndef PspArchQueryDescriptorThread
+#define PspArchQueryDescriptorThread PspQueryNoDescriptorThread
+#define PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS PSP_INFO_NOT_IMPLEMENTED
+
+FORCEINLINE
+NTSTATUS
+PspQueryNoDescriptorThread(
+    _In_ PETHREAD Thread,
+    _Inout_updates_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length,
+    _Out_ PULONG ReturnLength)
+{
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(Buffer);
+    UNREFERENCED_PARAMETER(Length);
+    UNREFERENCED_PARAMETER(ReturnLength);
+    return STATUS_NOT_IMPLEMENTED;
+}
+#endif
+
 VOID
 NTAPI
 PspGetOrSetContextKernelRoutine(

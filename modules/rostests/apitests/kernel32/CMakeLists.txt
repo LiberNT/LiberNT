@@ -130,6 +130,7 @@ list(APPEND SOURCE
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
+    GetThreadSelectorEntry.c
     GetThreadTimes.c
     GetUILanguageInfo.c
     GetVolumeInformation.c

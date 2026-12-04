@@ -626,7 +626,7 @@ static BOOL wts_session_exists(DWORD session_id)
     return FALSE;
 }
 
-/* The RDP server in session 0 keeps the user and the remote connection of each session */
+/* The local session manager in session 0 keeps the user and the remote connection of each session */
 static BOOL wts_session_state_call(SESSION_STATE_MESSAGE *message)
 {
     DWORD bytes, mode = PIPE_READMODE_MESSAGE;

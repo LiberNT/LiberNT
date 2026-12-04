@@ -13,3 +13,15 @@ target_compile_options(mkdiskimg_hybrid_cd PRIVATE -Wall -Werror -g -O1)
 add_test(NAME mkdiskimg.hybrid_cd
          COMMAND mkdiskimg_hybrid_cd $<TARGET_FILE:mkdiskimg_tool> ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(mkdiskimg.hybrid_cd PROPERTIES TIMEOUT 20)
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+find_program(MKDISKIMG_X86_CLANG NAMES clang)
+find_program(MKDISKIMG_X86_LD NAMES ld.lld)
+find_program(MKDISKIMG_X86_QEMU NAMES qemu-system-x86_64)
+if(Python3_Interpreter_FOUND AND MKDISKIMG_X86_CLANG AND MKDISKIMG_X86_LD AND MKDISKIMG_X86_QEMU)
+    add_test(NAME mkdiskimg.hybrid_cd_bios_boot
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/hybrid-cd-bios-boot-test.py
+                 --root ${REACTOS_HOST_SOURCE_ROOT} --mkdiskimg $<TARGET_FILE:mkdiskimg_tool>
+                 --clang ${MKDISKIMG_X86_CLANG} --ld ${MKDISKIMG_X86_LD} --qemu ${MKDISKIMG_X86_QEMU})
+    set_tests_properties(mkdiskimg.hybrid_cd_bios_boot PROPERTIES TIMEOUT 60)
+endif()

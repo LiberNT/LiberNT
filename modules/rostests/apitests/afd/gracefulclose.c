@@ -94,6 +94,120 @@ TestShutdown(enum shutdown_case Scenario)
     if (listener != INVALID_SOCKET) closesocket(listener);
 }
 
+/* Data the stack accepted before a send shutdown still reaches the peer ahead of its end */
+static void
+TestShutdownBehindBufferedSends(void)
+{
+    static char buffer[65536];
+    SOCKET listener, client, server;
+    DWORD timeout = 5000;
+    u_long nonblocking = 1;
+    int result, sent = 0, received = 0;
+
+    if (!ConnectLoopback(&listener, &client, &server))
+    {
+        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
+    }
+    else
+    {
+        result = ioctlsocket(client, FIONBIO, &nonblocking);
+        ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+        while ((result = send(client, buffer, sizeof(buffer), 0)) > 0)
+            sent += result;
+        ok(result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK,
+           "send returned %d, error %d\n", result, WSAGetLastError());
+        ok(sent > 0, "No data accepted\n");
+        result = shutdown(client, SD_SEND);
+        ok(!result, "shutdown returned %d, error %d\n", result, WSAGetLastError());
+
+        result = setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+        ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
+        while ((result = recv(server, buffer, sizeof(buffer), 0)) > 0)
+            received += result;
+        ok(result == 0, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
+        ok(received == sent, "Received %d of %d bytes\n", received, sent);
+    }
+
+    if (server != INVALID_SOCKET) closesocket(server);
+    if (client != INVALID_SOCKET) closesocket(client);
+    if (listener != INVALID_SOCKET) closesocket(listener);
+}
+
+typedef struct _BLOCKED_SEND
+{
+    SOCKET Socket;
+    int Result;
+    int Error;
+} BLOCKED_SEND;
+
+static DWORD WINAPI
+BlockedSendThread(PVOID Parameter)
+{
+    static char buffer[65536];
+    BLOCKED_SEND *Send = Parameter;
+
+    Send->Result = send(Send->Socket, buffer, sizeof(buffer), 0);
+    Send->Error = WSAGetLastError();
+    return 0;
+}
+
+/* A send shutdown while another send still waits keeps the data accepted before it */
+static void
+TestShutdownBehindBlockedSend(void)
+{
+    static char buffer[65536];
+    SOCKET listener, client, server;
+    BLOCKED_SEND Send = { INVALID_SOCKET, 0, 0 };
+    DWORD timeout = 5000;
+    u_long mode = 1;
+    HANDLE thread;
+    int result, sent = 0, received = 0;
+
+    if (!ConnectLoopback(&listener, &client, &server))
+    {
+        ok(FALSE, "Loopback setup failed: %d\n", WSAGetLastError());
+        return;
+    }
+
+    result = ioctlsocket(client, FIONBIO, &mode);
+    ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+    while ((result = send(client, buffer, sizeof(buffer), 0)) > 0)
+        sent += result;
+    ok(result == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK,
+       "send returned %d, error %d\n", result, WSAGetLastError());
+    mode = 0;
+    result = ioctlsocket(client, FIONBIO, &mode);
+    ok(!result, "FIONBIO failed: %d\n", WSAGetLastError());
+
+    Send.Socket = client;
+    thread = CreateThread(NULL, 0, BlockedSendThread, &Send, 0, NULL);
+    ok(thread != NULL, "CreateThread failed: %lu\n", GetLastError());
+    if (thread)
+        ok(WaitForSingleObject(thread, 300) == WAIT_TIMEOUT, "The send did not wait\n");
+
+    result = shutdown(client, SD_SEND);
+    ok(!result, "shutdown returned %d, error %d\n", result, WSAGetLastError());
+
+    result = setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout));
+    ok(!result, "SO_RCVTIMEO failed: %d\n", WSAGetLastError());
+    while ((result = recv(server, buffer, sizeof(buffer), 0)) > 0)
+        received += result;
+    ok(result == 0, "Expected EOF, got %d, error %d\n", result, WSAGetLastError());
+    ok(received >= sent, "Received %d of the %d bytes accepted before the shutdown\n", received, sent);
+
+    if (thread)
+    {
+        ok(WaitForSingleObject(thread, 5000) == WAIT_OBJECT_0, "The send did not end\n");
+        ok(Send.Result == sizeof(buffer), "The waiting send returned %d, error %d\n", Send.Result, Send.Error);
+        ok(received == sent + (int)sizeof(buffer), "Received %d of %d bytes\n", received, sent + (int)sizeof(buffer));
+        CloseHandle(thread);
+    }
+
+    closesocket(server);
+    closesocket(client);
+    closesocket(listener);
+}
+
 START_TEST(gracefulclose)
 {
     WSADATA data;
@@ -103,5 +217,7 @@ START_TEST(gracefulclose)
     TestShutdown(PeerReadsEof);
     TestShutdown(PeerCloses);
     TestShutdown(PeerCloseObserved);
+    TestShutdownBehindBufferedSends();
+    TestShutdownBehindBlockedSend();
     WSACleanup();
 }

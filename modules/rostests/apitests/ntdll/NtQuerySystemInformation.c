@@ -405,7 +405,7 @@ TestCommitLimit(VOID)
     for (PageFile = Buffer; NT_SUCCESS(Status) && Length && PageFile->TotalSize;
          PageFile = (PSYSTEM_PAGEFILE_INFORMATION)((PUCHAR)PageFile + PageFile->NextEntryOffset))
     {
-        trace("Paging file %wZ: %lu pages, %lu in use\n", &PageFile->PageFileName, PageFile->TotalSize,
+        trace("Paging file %.*ls: %lu pages, %lu in use\n", (int)(PageFile->PageFileName.Length / sizeof(WCHAR)), PageFile->PageFileName.Buffer, PageFile->TotalSize,
               PageFile->TotalInUse);
         ok(PageFile->TotalInUse <= PageFile->TotalSize, "%lu pages in use of %lu\n", PageFile->TotalInUse,
            PageFile->TotalSize);

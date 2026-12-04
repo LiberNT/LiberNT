@@ -24,16 +24,6 @@
 static RPC_BINDING_HANDLE Binding;
 static const INFO *ExpectedInfo;
 
-void * __RPC_USER MIDL_user_allocate(SIZE_T Size)
-{
-    return HeapAlloc(GetProcessHeap(), 0, Size);
-}
-
-void __RPC_USER MIDL_user_free(void *Pointer)
-{
-    HeapFree(GetProcessHeap(), 0, Pointer);
-}
-
 static VOID
 InitString(COUNTED_STRING *String, PCWSTR Text)
 {

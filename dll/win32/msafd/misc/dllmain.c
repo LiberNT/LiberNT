@@ -2772,7 +2772,9 @@ WSPShutdown(SOCKET Handle,
             break;
     }
 
-    DisconnectInfo.Timeout.QuadPart = -1000000LL;
+    /* A stream half-close starts the FIN after accepted data has drained. */
+    DisconnectInfo.Timeout.QuadPart = HowTo == SD_SEND && Socket->SharedData->SocketType == SOCK_STREAM
+                                    ? 0 : -1000000LL;
 
     /* Send IOCTL */
     Status = NtDeviceIoControlFile((HANDLE)Handle,
