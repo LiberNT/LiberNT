@@ -457,6 +457,8 @@ AddDriverToList(
             goto cleanup;
         Length += RequiredSize;
     }
+    if (FieldCount < 2)
+        Length++;
     InfIds = HeapAlloc(GetProcessHeap(), 0, Length * sizeof(WCHAR));
     if (!InfIds)
     {
@@ -469,7 +471,10 @@ AddDriverToList(
             goto cleanup;
         pId += RequiredSize;
     }
+    if (FieldCount < 2)
+        *pId++ = UNICODE_NULL;
     *pId = UNICODE_NULL;
+    ASSERT(pId == InfIds + Length - 1);
 
     /* Read SectionName */
     SectionName = MyMalloc(LINE_LEN);
@@ -1975,8 +1980,13 @@ SetupDiGetDriverInfoDetailA(
         return FALSE;
 
     driverInfoElement = (struct DriverInfoElement *)DriverInfoData->Reserved;
-    for (Id = driverInfoElement->InfIds; Id && *Id; Id += strlenW(Id) + 1)
+    Id = driverInfoElement->InfIds;
+    if (Id)
+    {
         IdsLength += WideCharToMultiByte(CP_ACP, 0, Id, -1, NULL, 0, NULL, NULL);
+        for (Id += strlenW(Id) + 1; *Id; Id += strlenW(Id) + 1)
+            IdsLength += WideCharToMultiByte(CP_ACP, 0, Id, -1, NULL, 0, NULL, NULL);
+    }
 
     sizeNeeded = FIELD_OFFSET(SP_DRVINFO_DETAIL_DATA_A, HardwareID[IdsLength]);
     if (RequiredSize)
@@ -2059,8 +2069,14 @@ SetupDiGetDriverInfoDetailW(
         DWORD IdsLength = 1, sizeNeeded;
 
         driverInfoElement = (struct DriverInfoElement *)DriverInfoData->Reserved;
-        for (Id = driverInfoElement->InfIds; Id && *Id; Id += strlenW(Id) + 1)
+        Id = driverInfoElement->InfIds;
+        if (Id)
+        {
+            /* The hardware ID comes first and is empty for a model that names only compatible IDs */
             IdsLength += strlenW(Id) + 1;
+            for (Id += strlenW(Id) + 1; *Id; Id += strlenW(Id) + 1)
+                IdsLength += strlenW(Id) + 1;
+        }
 
         sizeNeeded = FIELD_OFFSET(SP_DRVINFO_DETAIL_DATA_W, HardwareID[IdsLength]);
         if (RequiredSize)
@@ -2088,11 +2104,13 @@ SetupDiGetDriverInfoDetailW(
                 {
                     memcpy(DriverInfoDetailData->HardwareID, driverInfoElement->InfIds, IdsLength * sizeof(WCHAR));
                     Id = driverInfoElement->InfIds + strlenW(driverInfoElement->InfIds) + 1;
-                    if (*driverInfoElement->InfIds && *Id)
+                    if (*Id)
                     {
                         DriverInfoDetailData->CompatIDsOffset = (DWORD)(Id - driverInfoElement->InfIds);
                         DriverInfoDetailData->CompatIDsLength = IdsLength - DriverInfoDetailData->CompatIDsOffset;
+                        ASSERT(DriverInfoDetailData->CompatIDsLength > 1);
                     }
+                    ASSERT(DriverInfoDetailData->HardwareID[IdsLength - 1] == UNICODE_NULL);
                 }
                 ret = TRUE;
             }

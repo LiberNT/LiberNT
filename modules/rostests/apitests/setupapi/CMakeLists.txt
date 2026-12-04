@@ -16,6 +16,7 @@ list(APPEND SOURCE
     PackageRootDevice.c
     DriverFeatureScore.c
     DriverFilesNeedReboot.c
+    DriverInfoDetailIds.c
     DriverPackageSignerScore.c
     DriverStoreDestination.c
     HalDeviceIds.c
