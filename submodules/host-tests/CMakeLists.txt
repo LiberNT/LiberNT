@@ -28,6 +28,7 @@ option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43xx Wi-Fi firmware selection tests" ON)
+option(HOST_TEST_BCMH4BT "Build native Broadcom H4 Bluetooth controller table tests" ON)
 option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
@@ -86,6 +87,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_CYW43455)
     add_subdirectory(cyw43455)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_BCMH4BT)
+    add_subdirectory(bcmh4bt)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_ACPI)

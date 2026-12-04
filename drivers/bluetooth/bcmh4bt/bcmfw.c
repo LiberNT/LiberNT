@@ -236,31 +236,6 @@ BcmH4ProgramAddress(
             Dev->PlatformAddress[2], Dev->PlatformAddress[1], Dev->PlatformAddress[0]);
 }
 
-#define BCMH4_CHIP_ENTRY(Subversion, Name, A0, A1, A2, A3, A4, A5) \
-    { Subversion, BCMH4_FIRMWARE_DIRECTORY Name L".hcd", L"BCMH4BT\\" Name, L"Broadcom " Name L" Bluetooth Radio", { A0, A1, A2, A3, A4, A5 } }
-
-/* The ROM firmware's LMP subversion names the chip, and the ROM reports its default address until one is programmed */
-static const BCMH4_CHIP BcmH4Chips[] =
-{
-    BCMH4_CHIP_ENTRY(0x2209, L"BCM43430A1", 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA),
-    BCMH4_CHIP_ENTRY(0x6119, L"BCM4345C0", 0xAC, 0x1F, 0x00, 0xC0, 0x45, 0x43),
-};
-
-const BCMH4_CHIP *
-BcmH4FindChip(
-    _In_ USHORT LmpSubversion)
-{
-    ULONG Index;
-
-    for (Index = 0; Index < RTL_NUMBER_OF(BcmH4Chips); Index++)
-    {
-        if (BcmH4Chips[Index].LmpSubversion == LmpSubversion)
-            return &BcmH4Chips[Index];
-    }
-
-    return NULL;
-}
-
 NTSTATUS
 BcmH4InitializeController(
     _In_ PBCMH4_DEVICE Dev)
@@ -278,11 +253,14 @@ BcmH4InitializeController(
         return Status;
 
     Chip = BcmH4FindChip(Dev->LmpSubversion);
+    if (!Chip)
+        DPRINT1("BCMH4BT: no chip known for LMP subversion 0x%04x\n", Dev->LmpSubversion);
     Status = Chip ? BcmH4LoadFile(Chip->PatchPath, &Patch, &PatchLength) : STATUS_NOT_FOUND;
     if (!NT_SUCCESS(Status))
     {
         /* FIXME: without the patch RAM file the controller runs its ROM firmware */
-        DPRINT1("BCMH4BT: patch file unavailable 0x%08lx, running the ROM firmware\n", Status);
+        DPRINT1("BCMH4BT: patch file %S unavailable 0x%08lx, running the ROM firmware\n",
+                Chip ? Chip->PatchPath : L"(none)", Status);
         Status = BcmH4RaiseBaudRate(Dev);
         if (NT_SUCCESS(Status))
             BcmH4ProgramAddress(Dev);

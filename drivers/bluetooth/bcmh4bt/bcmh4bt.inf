@@ -33,6 +33,7 @@ DefaultDestDir=12
 
 [BroadcomMfg.NTRISCV64]
 %BCMH4BT.DeviceDesc%=BCMH4BT_Inst,ACPI\BCM2EA6
+%BCMH4BT.DeviceDesc%=BCMH4BT_Inst,FDT\brcm_bcm4345c5
 
 [BCMH4BT_Inst.NT]
 CopyFiles=BCMH4BT_CopyFiles.NT

@@ -9,6 +9,8 @@ list(APPEND SOURCE
     bcmh4bt.c
     h4.c
     bcmfw.c
+    bcmchip.c
+    bcmchip.h
     bcmh4bt.h)
 
 add_library(bcmh4bt MODULE ${SOURCE} bcmh4bt.rc)

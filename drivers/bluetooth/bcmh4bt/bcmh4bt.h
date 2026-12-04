@@ -15,6 +15,7 @@
 #include <ntddser.h>
 #include <gpio.h>
 #include <bthxddi.h>
+#include "bcmchip.h"
 
 #define BCMH4_TAG                   'h4cB'
 #define BCMH4_UART_BAUD             115200
@@ -37,11 +38,9 @@
 #define BCMH4_OP_READ_LOCAL_VERSION 0x1001
 #define BCMH4_OP_READ_BD_ADDR       0x1009
 #define BCMH4_OP_WRITE_BD_ADDR      0xFC01
-#define BCMH4_BD_ADDR_LENGTH        6
 #define BCMH4_OP_DOWNLOAD_MINIDRV   0xFC2E
 #define BCMH4_OP_UPDATE_BAUDRATE    0xFC18
 
-#define BCMH4_FIRMWARE_DIRECTORY    L"\\SystemRoot\\System32\\drivers\\broadcom\\"
 #define BCMH4_FIRMWARE_MAX_SIZE     (256 * 1024)
 
 #define BCMH4_PDO_HARDWARE_ID       L"BCMH4BT\\RADIO"
@@ -136,19 +135,6 @@ BcmH4HciCommand(
     _Out_writes_bytes_to_opt_(ResultSize, *ResultLength) PUCHAR Result,
     _In_ ULONG ResultSize,
     _Out_opt_ PULONG ResultLength);
-
-typedef struct _BCMH4_CHIP
-{
-    USHORT LmpSubversion;
-    PCWSTR PatchPath;
-    PCWSTR HardwareId;
-    PCWSTR Description;
-    UCHAR DefaultAddress[BCMH4_BD_ADDR_LENGTH];
-} BCMH4_CHIP;
-
-const BCMH4_CHIP *
-BcmH4FindChip(
-    _In_ USHORT LmpSubversion);
 
 VOID
 BcmH4RestoreBaudRate(
