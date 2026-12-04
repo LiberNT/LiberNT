@@ -718,6 +718,14 @@ static const struct sortguid *get_language_sort( const WCHAR *name )
 }
 
 
+#ifdef __REACTOS__
+static const NLS_LOCALE_DATA *get_cached_custom_locale( void )
+{
+    return InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
+}
+#endif
+
+
 /******************************************************************************
  *	NlsValidateLocale   (kernelbase.@)
  *
@@ -729,6 +737,13 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
     const NLS_LOCALE_LCID_INDEX *entry;
     const NLS_LOCALE_DATA *locale;
 
+#ifdef __REACTOS__
+    if (*lcid == LOCALE_CUSTOM_UNSPECIFIED && (locale = get_cached_custom_locale()))
+    {
+        *lcid = LOCALE_CUSTOM_DEFAULT;
+        return locale;
+    }
+#endif
     switch (*lcid)
     {
     case LOCALE_SYSTEM_DEFAULT:
@@ -765,7 +780,7 @@ static const NLS_LOCALE_DATA *get_locale_for_info( LCID *lcid, ULONG flags )
 #ifdef __REACTOS__
     if (*lcid == LOCALE_CUSTOM_UNSPECIFIED)
     {
-        const NLS_LOCALE_DATA *locale = InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
+        const NLS_LOCALE_DATA *locale = get_cached_custom_locale();
         if (locale) return locale;
     }
 #endif
