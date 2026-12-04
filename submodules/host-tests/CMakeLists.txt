@@ -43,6 +43,7 @@ option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
 option(HOST_TEST_WINED3D "Build native Direct3D runtime tests" ON)
+option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -178,4 +179,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIMEXTRACT AND NOT CMAKE_HOST_WIN32)
     add_subdirectory(wimextract)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WINMM)
+    add_subdirectory(winmm)
 endif()
