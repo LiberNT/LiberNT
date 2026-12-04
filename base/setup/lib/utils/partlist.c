@@ -4204,21 +4204,21 @@ FindSupportedSystemPartition(
         goto UseAlternativeDisk;
     }
 
-    /*
-     * A UEFI installation on another disk must get its own ESP. Reusing
-     * the system disk's ESP leaves the install disk unbootable on its own.
-     */
     if (IsUefiFirmware() && AlternativeDisk && (AlternativeDisk != DiskEntry))
     {
         if (AlternativeDisk->DiskStyle == PARTITION_STYLE_GPT)
-            goto UseAlternativeDisk;
+        {
+            CandidatePartition = GetActiveDiskPartition(AlternativeDisk);
+            if (CandidatePartition && !IsSupportedActivePartition(CandidatePartition))
+                CandidatePartition = NULL;
+        }
+        else
+        {
+            CandidatePartition = GetSupportedMbrEfiPartition(AlternativeDisk);
+        }
 
-        /* An MBR install disk may carry its own 0xEF system partition. */
-        CandidatePartition = GetSupportedMbrEfiPartition(AlternativeDisk);
         if (CandidatePartition)
-            goto UseAlternativePartition;
-
-        /* Otherwise keep the previous system-disk behaviour. */
+            return CandidatePartition;
     }
 
     if (IsUefiFirmware() ? (DiskEntry->DiskStyle != PARTITION_STYLE_GPT)

@@ -11,6 +11,7 @@ list(APPEND SOURCE
     IsValidInstallDirectory.c
     PartitionListRegions.c
     PrepareUpgradeFileCopy.c
+    SystemPartitionChoice.c
     testlist.c
     precomp.h)
 
