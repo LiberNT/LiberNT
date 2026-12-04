@@ -3,3 +3,8 @@
 #define REACTOS_STR_ORIGINAL_FILENAME   "oobe.exe"
 
 #include "libernt.rc"
+
+IDI_PKGQ_WAITING  ICON "../../../media/graphics/status-icons/status_waiting.ico"
+IDI_PKGQ_DOWNLOAD ICON "../../../media/graphics/status-icons/status_download.ico"
+IDI_PKGQ_DONE     ICON "../../../media/graphics/status-icons/status_done.ico"
+IDI_PKGQ_FAILED   ICON "../../../media/graphics/status-icons/status_failed.ico"

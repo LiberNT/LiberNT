@@ -1,0 +1,10 @@
+Source: Microsoft Fluent UI System Icons
+Repository: https://github.com/microsoft/fluentui-system-icons
+Revision: 4d685f77b2cb8f3f412a74ec8d920c8c91149528
+License: MIT (see LICENSE)
+
+Files used, copied unmodified and rasterized by render-status-icons.py:
+- assets/Arrow Download/SVG/ic_fluent_arrow_download_20_regular.svg
+- assets/Checkmark Circle/SVG/ic_fluent_checkmark_circle_20_filled.svg
+- assets/Clock/SVG/ic_fluent_clock_20_regular.svg
+- assets/Error Circle/SVG/ic_fluent_error_circle_20_filled.svg

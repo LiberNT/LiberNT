@@ -1,6 +1,10 @@
 #pragma once
 
 #define IDI_LNTDRV                   100
+#define IDI_PKGQ_WAITING             110
+#define IDI_PKGQ_DOWNLOAD            111
+#define IDI_PKGQ_DONE                112
+#define IDI_PKGQ_FAILED              113
 #define IDB_WATERMARK                101
 #define IDM_ABOUT                    0x0010
 #define IDD_FRAME                    200
@@ -167,4 +171,6 @@
 #define IDS_QUEUE_INSTALLED          2146
 #define IDS_QUEUE_FAILED             2147
 #define IDS_QUEUE_CANCELLED          2148
-#define IDS_COL_STATUS               2149
+#define IDS_QUEUE_TITLE              2149
+#define IDS_QUEUE_SUMMARY            2150
+#define IDS_QUEUE_ACTIVE             2151
