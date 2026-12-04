@@ -60,6 +60,8 @@
 #define AHCI_PX_SSTS 0x28
 #define AHCI_PX_SCTL 0x2C
 #define AHCI_PX_SERR 0x30
+#define AHCI_PX_SERR_DIAG_N (1u << 16) /* PhyRdy change: PxIS.PRCS mirrors it */
+#define AHCI_PX_SERR_DIAG_X (1u << 26) /* Exchanged (connect change): PxIS.PCS mirrors it */
 #define AHCI_PX_SACT 0x34
 #define AHCI_PX_CI 0x38
 

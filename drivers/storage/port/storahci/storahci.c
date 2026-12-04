@@ -1273,6 +1273,11 @@ AhciHwInterrupt(
             continue;
 
         Status = AhciPortRead(Adapter, Port, AHCI_PX_IS);
+        /* PxIS.PCS and PxIS.PRCS cannot be cleared in PxIS: they follow PxSERR.DIAG.X and DIAG.N (AHCI 1.3.1, 3.3.5).
+         * Left set, they keep IS and the interrupt line up, and this routine runs for good (vbox-gen2 froze so after
+         * a PhyRdy change that came after recovery had cleared PxSERR). */
+        if (Status & AHCI_PX_IS_PRESENCE)
+            AhciPortWrite(Adapter, Port, AHCI_PX_SERR, AHCI_PX_SERR_DIAG_N | AHCI_PX_SERR_DIAG_X);
         AhciPortWrite(Adapter, Port, AHCI_PX_IS, Status);
         AhciWrite(Adapter, AHCI_HBA_IS, 1u << i);
 
