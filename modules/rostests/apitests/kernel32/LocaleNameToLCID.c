@@ -139,3 +139,47 @@ START_TEST(LocaleNameToLCID)
     ok_err(ERROR_INVALID_PARAMETER);
 
 }
+
+START_TEST(LocaleNameAliasToLCID)
+{
+    static const struct
+    {
+        const WCHAR *Name;
+        LCID Default;
+        LCID Neutral;
+    } Cases[] =
+    {
+        { L"chr-US", 0x045c, 0x045c },
+        { L"chr-us", 0x045c, 0x045c },
+        { L"chr-Cher-US", 0x045c, 0x045c },
+        { L"chr-Cher", 0x045c, 0x7c5c },
+        { L"de-DE_phoneb", 0x10407, 0x10407 },
+    };
+    FN_LocaleNameToLCID *Convert;
+    UINT i;
+
+    Convert = (FN_LocaleNameToLCID *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"),
+                                                   "LocaleNameToLCID");
+    if (!Convert)
+    {
+        skip("LocaleNameToLCID not found in kernel32.dll\n");
+        return;
+    }
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        LCID Lcid;
+
+        SetLastError(0xdeadbeef);
+        Lcid = Convert(Cases[i].Name, 0);
+        ok(Lcid == Cases[i].Default, "%ls returned %#lx without flags, expected %#lx\n",
+           Cases[i].Name, Lcid, Cases[i].Default);
+        ok_err(0xdeadbeef);
+
+        SetLastError(0xdeadbeef);
+        Lcid = Convert(Cases[i].Name, LOCALE_ALLOW_NEUTRAL_NAMES);
+        ok(Lcid == Cases[i].Neutral, "%ls returned %#lx with neutral names, expected %#lx\n",
+           Cases[i].Name, Lcid, Cases[i].Neutral);
+        ok_err(0xdeadbeef);
+    }
+}
