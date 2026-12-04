@@ -29,6 +29,7 @@ list(APPEND SOURCE
     CursorPresentation.c
     CreateDialog.c
     CreateStructHook.c
+    DesktopClassClone.c
     DesktopCloseWindows.c
     DisplayChangeBroadcast.c
     DisplayChangeDesktops.c
