@@ -275,6 +275,9 @@ TestNonVolatile(VOID)
     NV_MEMORY_RANGE Ranges[2];
     PVOID Token = NULL;
 
+    if (skip(sizeof(PVOID) == sizeof(ULONG64), "The Rtl non-volatile memory routines are 64-bit only\n"))
+        return;
+
     ok_eq_hex(RtlGetNonVolatileToken(Region, sizeof(Region), &Token), STATUS_SUCCESS);
     if (Token == NULL) return;
     ok_eq_hex(RtlFillNonVolatileMemory(Token, Region, sizeof(Region), 0x5A, 0), STATUS_SUCCESS);
