@@ -19,6 +19,7 @@
 #include "gpuretry.h"
 #include "presenttrace.h"
 #include "settings.h"
+#include "visualtree.h"
 
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 static void DwmLog(const char *s) { OutputDebugStringA(s); }
@@ -1080,12 +1081,21 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
+        BOOL dcompChanged = FALSE;
+        BOOL dcompAnimating = FALSE;
+        ULONGLONG dcompBatchSeq = 0;
+
+        DwmVisualTreePull(&dcompBatchSeq, &dcompChanged, &dcompAnimating);
+
         pointerChanged = DwmPointerUpdate(hdcScreen, hdr);
         screenRead = hdr->ScreenReadRequest;
-        if (hdr->Dirty == 0 && !forceFull && !pointerChanged && screenRead == 0)
+        if (hdr->Dirty == 0 && !hdr->DCompPending && !dcompChanged && !dcompAnimating &&
+            !forceFull && !pointerChanged && screenRead == 0)
         {
             HANDLE WaitHandles[2] = {hStopEvent, hWake};
 
+            if (dcompBatchSeq != 0)
+                DwmVisualTreeAcknowledge(dcompBatchSeq);
             if (MsgWaitForMultipleObjects(ARRAYSIZE(WaitHandles), WaitHandles, FALSE,
                                           hdr->IdleRetryMs != 0 ? hdr->IdleRetryMs : INFINITE,
                                           QS_ALLINPUT) == WAIT_OBJECT_0)
@@ -1097,6 +1107,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         {
             for (i = 0; i < hdr->Count; ++i)
                 DwmDxAcknowledgeSurface(&wins[i]);
+            DwmVisualTreeAcknowledge(dcompBatchSeq);
             forceFull = TRUE;
             if (MsgWaitForMultipleObjects(1, &hStopEvent, FALSE, 50, QS_ALLINPUT) == WAIT_OBJECT_0)
                 break;
@@ -1111,13 +1122,44 @@ DwmComposeLoop(HANDLE hStopEvent)
             RECT damageParts[8];
             ULONG damagePartCount = 0;
 
-            if (forceFull || hdr->FullDamage || (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0))
+            if (forceFull || hdr->FullDamage ||
+                (!windowDamage && !contentDamage && !pointerChanged && screenRead == 0 && !dcompChanged && !dcompAnimating))
             {
                 pl = 0; pt = 0; pr = g_W; pb = g_H;
             }
             else
             {
                 pl = g_W; pt = g_H; pr = 0; pb = 0;
+                if (dcompChanged || dcompAnimating)
+                {
+                    BOOL anyDcompWin = FALSE;
+                    for (i = 0; i < hdr->Count; ++i)
+                    {
+                        if (wins[i].DCompTargetFlags != 0 || DwmVisualTreeHasWindow(wins[i].WindowHandle))
+                        {
+                            anyDcompWin = TRUE;
+                            if (damagePartCount + 2 < ARRAYSIZE(damageParts))
+                            {
+                                DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
+                                               (LONGLONG)wins[i].x - g_originX,
+                                               (LONGLONG)wins[i].y - g_originY,
+                                               (LONGLONG)wins[i].x + wins[i].cx - g_originX,
+                                               (LONGLONG)wins[i].y + wins[i].cy - g_originY);
+                            }
+                            else
+                            {
+                                pl = 0; pt = 0; pr = g_W; pb = g_H;
+                                damagePartCount = 0;
+                                break;
+                            }
+                        }
+                    }
+                    if (!anyDcompWin)
+                    {
+                        pl = 0; pt = 0; pr = g_W; pb = g_H;
+                        damagePartCount = 0;
+                    }
+                }
                 if (windowDamage)
                 {
                     DwmUnionDamage(&pl, &pt, &pr, &pb, damageParts, &damagePartCount,
@@ -1313,7 +1355,9 @@ DwmComposeLoop(HANDLE hStopEvent)
                                 &((const RECTL *)(g_buf + hdr->BlurRectArrayBase))[wins[i].BlurRectBase] : NULL,
                             g_originX, g_originY, DwmBlurRadius()) ||
                         !DwmComposeWindowShadow(g_W, g_H, &wins[i]) ||
-                        !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY))
+                        !DwmGpuComposeWindow(&wins[i], gpix, g_originX, g_originY) ||
+                        !DwmGpuComposeVisualTree(&wins[i], FALSE, g_originX, g_originY) ||
+                        !DwmGpuComposeVisualTree(&wins[i], TRUE, g_originX, g_originY))
                     {
                         gpuFrame = FALSE;
                     }
@@ -1358,6 +1402,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     AckTrace = DptBegin(&g_DwmPresentTrace, DPT_ACK);
                     for (i = 0; i < hdr->Count; ++i)
                         DwmDxAcknowledgeSurface(&wins[i]);
+                    DwmVisualTreeAcknowledge(dcompBatchSeq);
                     DptEnd(&g_DwmPresentTrace, AckTrace, TRUE, 0);
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
@@ -1385,6 +1430,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 DptEnd(&g_DwmPresentTrace, FrameTrace, FALSE, 0);
                 if (gpuResult == DWM_GPU_RETRY)
                 {
+                    DwmVisualTreeAcknowledge(dcompBatchSeq);
                     forceFull = TRUE;
                     continue;
                 }
@@ -1400,6 +1446,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 DwmGpuComposeShutdown();
                 for (i = 0; i < hdr->Count; ++i)
                     DwmDxAcknowledgeSurface(&wins[i]);
+                DwmVisualTreeAcknowledge(dcompBatchSeq);
                 if (DwmGpuComposeInitialize(g_W, g_H))
                 {
                     DwmLog("DWM: Direct3D device and swapchain recreated after frame failure\n");
@@ -1410,6 +1457,8 @@ DwmComposeLoop(HANDLE hStopEvent)
                 forceFull = TRUE;
                 continue;
             }
+            if (dcompBatchSeq != 0)
+                DwmVisualTreeAcknowledge(dcompBatchSeq);
         }
 
         g_frameSeq++;
@@ -1419,6 +1468,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     if (SettingsWindow != NULL)
         DestroyWindow(SettingsWindow);
+    DwmVisualTreeShutdown();
     DwmGpuComposeShutdown();
     DwmDxCleanupSurfaces();
     for (ViewIndex = 0; ViewIndex < DWM_VIEW_CACHE_SIZE; ++ViewIndex)

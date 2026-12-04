@@ -107,6 +107,15 @@ DwmGpuComposeWindow(const DWM_WIN *Window, const BYTE *Pixels,
 }
 
 BOOL
+DwmGpuComposeVisualTree(const DWM_WIN *Window, BOOL Topmost,
+                        LONG OriginX, LONG OriginY)
+{
+    if (!DwmD3dIsActive())
+        return FALSE;
+    return DwmD3dVisualTree(Window, Topmost, OriginX, OriginY);
+}
+
+BOOL
 DwmGpuComposeBlurRect(const RECT *Rect, ULONG Radius)
 {
     DPT_SCOPE Trace;

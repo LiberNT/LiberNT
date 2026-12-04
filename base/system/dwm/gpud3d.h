@@ -28,6 +28,7 @@ BOOL DwmD3dNeedsSurfacePixels(const DWM_WIN *Window);
 BOOL DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
                  BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
 BOOL DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY);
+BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 BOOL DwmD3dBlurRect(const RECT *Rect, ULONG Radius);
 BOOL DwmD3dBlurWindow(const DWM_WIN *Window, const RECTL *Rectangles,
                       LONG OriginX, LONG OriginY, ULONG Radius);

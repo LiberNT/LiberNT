@@ -13,6 +13,7 @@ add_library(dwmcore MODULE
     ../../../base/system/dwm/dxreadback.cpp
     ../../../base/system/dwm/gpucomp.c
     ../../../base/system/dwm/gpud3d.cpp
+    ../../../base/system/dwm/visualtree.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/dwmcore.def)
 
 target_include_directories(dwmcore PRIVATE
