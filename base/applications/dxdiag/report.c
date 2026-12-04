@@ -11,6 +11,8 @@
 #include <dxdiag.h>
 #include <wincon.h>
 #include <shlobj.h>
+#include <winternl.h>
+#include <d3dkmthk.h>
 
 static HRESULT
 WriteReportText(HANDLE file, const WCHAR *text)
@@ -28,7 +30,48 @@ WriteReportText(HANDLE file, const WCHAR *text)
 }
 
 static HRESULT
-WriteReportContainer(HANDLE file, IDxDiagContainer *container, const WCHAR *section)
+WriteDriverModel(HANDLE file, const WCHAR *deviceName)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = { 0 };
+    D3DKMT_QUERYADAPTERINFO query = { 0 };
+    D3DKMT_CLOSEADAPTER close;
+    D3DKMT_DRIVERVERSION version = 0;
+    WCHAR text[64];
+    UINT number;
+    NTSTATUS status;
+    HRESULT hr;
+
+    if (!*deviceName ||
+        FAILED(StringCchCopyW(open.DeviceName, ARRAYSIZE(open.DeviceName), deviceName)) ||
+        D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0)
+        return S_OK;
+
+    query.hAdapter = open.hAdapter;
+    query.Type = KMTQAITYPE_DRIVERVERSION;
+    query.pPrivateDriverData = &version;
+    query.PrivateDriverDataSize = sizeof(version);
+    status = D3DKMTQueryAdapterInfo(&query);
+    close.hAdapter = open.hAdapter;
+    if (D3DKMTCloseAdapter(&close) < 0 || status < 0)
+        return S_OK;
+
+    number = version;
+    if (version == KMT_DRIVERVERSION_WDDM_1_1_PRERELEASE ||
+        version == KMT_DRIVERVERSION_WDDM_1_1)
+        number = 1100;
+    if (number % 100 ||
+        !((number >= KMT_DRIVERVERSION_WDDM_1_0 && number <= KMT_DRIVERVERSION_WDDM_1_3) ||
+          (number >= KMT_DRIVERVERSION_WDDM_2_0 && number <= KMT_DRIVERVERSION_WDDM_3_2)))
+        return S_OK;
+
+    hr = StringCchPrintfW(text, ARRAYSIZE(text), L"Driver Model: WDDM %u.%u\r\n",
+                          number / 1000, number % 1000 / 100);
+    return FAILED(hr) ? hr : WriteReportText(file, text);
+}
+
+static HRESULT
+WriteReportContainer(HANDLE file, IDxDiagContainer *container, const WCHAR *section,
+                     BOOL displayAdapter)
 {
     WCHAR name[MAX_PATH], childSection[MAX_PATH];
     DWORD count, index;
@@ -55,6 +98,8 @@ WriteReportContainer(HANDLE file, IDxDiagContainer *container, const WCHAR *sect
         if (SUCCEEDED(hr)) hr = WriteReportText(file, L": ");
         if (SUCCEEDED(hr) && V_BSTR(&value)) hr = WriteReportText(file, V_BSTR(&value));
         if (SUCCEEDED(hr)) hr = WriteReportText(file, L"\r\n");
+        if (SUCCEEDED(hr) && displayAdapter && V_BSTR(&value) && !wcscmp(name, L"szDeviceName"))
+            hr = WriteDriverModel(file, V_BSTR(&value));
         VariantClear(&value);
     }
 
@@ -74,7 +119,8 @@ WriteReportContainer(HANDLE file, IDxDiagContainer *container, const WCHAR *sect
         if (SUCCEEDED(hr)) hr = IDxDiagContainer_GetChildContainer(container, name, &child);
         if (FAILED(hr))
             break;
-        hr = WriteReportContainer(file, child, childSection);
+        hr = WriteReportContainer(file, child, childSection,
+                                  !wcscmp(section, L"DxDiag_DisplayDevices"));
         IDxDiagContainer_Release(child);
     }
     return hr;
@@ -96,7 +142,7 @@ WriteDiagnosticReport(HANDLE file)
     if (SUCCEEDED(hr)) hr = IDxDiagProvider_Initialize(provider, &parameters);
     if (SUCCEEDED(hr)) hr = IDxDiagProvider_GetRootContainer(provider, &root);
     if (SUCCEEDED(hr)) hr = WriteReportText(file, L"\xFEFF" L"LiberX Diagnostic Report\r\n");
-    if (SUCCEEDED(hr)) hr = WriteReportContainer(file, root, L"");
+    if (SUCCEEDED(hr)) hr = WriteReportContainer(file, root, L"", FALSE);
     if (root) IDxDiagContainer_Release(root);
     if (provider) IDxDiagProvider_Release(provider);
     CoUninitialize();
