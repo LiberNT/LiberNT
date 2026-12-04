@@ -144,7 +144,6 @@ static USHORT scan_to_vk[] = {
     0x0009,
     0x00ff,
     0x00c2,
-    0x00ff,
 };
 
 static VSC_VK extended0[] = {
