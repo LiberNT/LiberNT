@@ -551,6 +551,8 @@ PoFxRegisterDevice(
     *Handle = NULL;
     if ((Pdo == NULL) || (Device == NULL))
         return STATUS_INVALID_PARAMETER;
+    if (IopGetDeviceNode(Pdo) == NULL)
+        return STATUS_INVALID_PARAMETER;
 
     Status = PopFxCaptureDevice(Device, &Source);
     if (!NT_SUCCESS(Status))
