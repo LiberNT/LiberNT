@@ -2153,6 +2153,69 @@ test_legacy_integer_prefixes(void)
     ok(zwide[0] == L'x' && zwide[1] == L'Z', "n-jwchar destination differs\n");
 }
 
+
+
+static void
+test_char3_width_prefixes(void)
+{
+    static const unsigned char narrow_ab[] = { 'a', 'b', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char wide_ab[] = { 'a', 0, 'b', 0, 'Z', 'Z', 'Z', 'Z' };
+
+    check_char_width_prefix_case("char3-c-hhh", "hhh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-hhl", "hhl", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-hhw", "hhw", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-hlh", "hlh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-hll", "hll", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-hlw", "hlw", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-hwh", "hwh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-hwl", "hwl", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-hww", "hww", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-lhh", "lhh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-lhl", "lhl", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-lhw", "lhw", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-llh", "llh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-lll", "lll", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-llw", "llw", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-lwh", "lwh", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-lwl", "lwl", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-lww", "lww", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-whh", "whh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-c-whl", "whl", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-whw", "whw", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-wlh", "wlh", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-wll", "wll", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-wlw", "wlw", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-wwh", "wwh", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-wwl", "wwl", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-c-www", "www", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-hhh", "hhh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-hhl", "hhl", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-hhw", "hhw", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-hlh", "hlh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-hll", "hll", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-hlw", "hlw", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-hwh", "hwh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-hwl", "hwl", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-hww", "hww", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-lhh", "lhh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-lhl", "lhl", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-lhw", "lhw", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-llh", "llh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-lll", "lll", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-llw", "llw", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-lwh", "lwh", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-lwl", "lwl", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-lww", "lww", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-whh", "whh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("char3-C-whl", "whl", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-whw", "whw", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-wlh", "wlh", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-wll", "wll", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-wlw", "wlw", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-wwh", "wwh", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-wwl", "wwl", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("char3-C-www", "www", 1, wide_ab, wide_ab);
+}
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -2829,4 +2892,5 @@ START_TEST(secure_scanf)
     test_legacy_integer_prefixes();
     test_string_width_prefixes();
     test_char_width_prefixes();
+    test_char3_width_prefixes();
 }
