@@ -183,3 +183,99 @@ START_TEST(LocaleNameAliasToLCID)
         ok_err(0xdeadbeef);
     }
 }
+
+static void CheckCustomLocaleName(const WCHAR *Expected)
+{
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+    INT Length = GetLocaleInfoW(LOCALE_CUSTOM_UNSPECIFIED, LOCALE_SNAME,
+                                Name, ARRAYSIZE(Name));
+
+    ok(Length == lstrlenW(Expected) + 1 && !lstrcmpW(Name, Expected),
+       "GetLocaleInfoW returned %d, %ls, expected %ls\n", Length, Name, Expected);
+}
+
+static void CheckCustomLocaleInfo(const WCHAR *Expected, const char *ExpectedAnsi)
+{
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+    CHAR AnsiName[LOCALE_NAME_MAX_LENGTH] = {0};
+    INT Length;
+
+    CheckCustomLocaleName(Expected);
+    Length = LCIDToLocaleName(LOCALE_CUSTOM_UNSPECIFIED, Name, ARRAYSIZE(Name), 0);
+    ok(Length == lstrlenW(Expected) + 1 && !lstrcmpW(Name, Expected),
+       "LCIDToLocaleName returned %d, %ls, expected %ls\n", Length, Name, Expected);
+    Length = GetLocaleInfoA(LOCALE_CUSTOM_UNSPECIFIED, LOCALE_SNAME,
+                            AnsiName, ARRAYSIZE(AnsiName));
+    ok(Length == lstrlenA(ExpectedAnsi) + 1 && !lstrcmpA(AnsiName, ExpectedAnsi),
+       "GetLocaleInfoA returned %d, %s, expected %s\n", Length, AnsiName, ExpectedAnsi);
+}
+
+START_TEST(CustomLocaleConversionContext)
+{
+    WCHAR UserName[LOCALE_NAME_MAX_LENGTH] = {0};
+    LCID Lcid;
+
+    ok(GetUserDefaultLocaleName(UserName, ARRAYSIZE(UserName)) != 0,
+       "GetUserDefaultLocaleName failed with %lu\n", GetLastError());
+    CheckCustomLocaleName(UserName);
+    SetLastError(0xdeadbeef);
+    Lcid = LocaleNameToLCID(L"fr-TN", 1);
+    ok_eq_hex(Lcid, 0);
+    ok_err(ERROR_INVALID_PARAMETER);
+    CheckCustomLocaleName(UserName);
+
+    Lcid = LocaleNameToLCID(L"fr-DZ", 0);
+    ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+    CheckCustomLocaleInfo(L"fr-DZ", "fr-DZ");
+    Lcid = LocaleNameToLCID(L"fr-TN", 0);
+    ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+    CheckCustomLocaleName(L"fr-DZ");
+    Lcid = LocaleNameToLCID(L"fr-SN", 0);
+    ok_eq_hex(Lcid, 0x280c);
+    CheckCustomLocaleInfo(L"fr-DZ", "fr-DZ");
+}
+
+static DWORD WINAPI QueryCustomLocale(void *Parameter)
+{
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+    INT Length;
+
+    UNREFERENCED_PARAMETER(Parameter);
+    SetLastError(0xdeadbeef);
+    Length = GetLocaleInfoEx(L"fr-TN", LOCALE_SNAME, NULL, 1);
+    ok_eq_int(Length, 0);
+    ok_err(ERROR_INVALID_PARAMETER);
+    CheckCustomLocaleName(L"fr-TN");
+    Length = GetLocaleInfoEx(L"fr-DZ", LOCALE_SNAME, Name, ARRAYSIZE(Name));
+    ok(Length == 6 && !lstrcmpW(Name, L"fr-DZ"),
+       "Named query returned %d, %ls, expected fr-DZ\n", Length, Name);
+    CheckCustomLocaleName(L"fr-TN");
+    return 0;
+}
+
+START_TEST(CustomLocaleQueryContext)
+{
+    WCHAR UserName[LOCALE_NAME_MAX_LENGTH] = {0};
+    HANDLE Thread;
+    DWORD Wait;
+    LCID Lcid;
+
+    ok(GetUserDefaultLocaleName(UserName, ARRAYSIZE(UserName)) != 0,
+       "GetUserDefaultLocaleName failed with %lu\n", GetLastError());
+    CheckCustomLocaleName(UserName);
+
+    Thread = CreateThread(NULL, 0, QueryCustomLocale, NULL, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
+    if (!Thread)
+        return;
+    Wait = WaitForSingleObject(Thread, 15000);
+    CloseHandle(Thread);
+    ok_eq_hex(Wait, WAIT_OBJECT_0);
+    if (Wait == WAIT_OBJECT_0)
+    {
+        CheckCustomLocaleInfo(L"fr-TN", "fr-TN");
+        Lcid = LocaleNameToLCID(L"fr-DZ", 0);
+        ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+        CheckCustomLocaleName(L"fr-TN");
+    }
+}
