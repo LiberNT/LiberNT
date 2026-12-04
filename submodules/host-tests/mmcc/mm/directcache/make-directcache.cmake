@@ -1,7 +1,7 @@
 file(READ "${NTINIT_SOURCE}" SOURCE)
 file(READ "${FIXTURE}" TEST)
 string(FIND "${SOURCE}" "static NTSTATUS\nMiSetDirectRunCache(" BEGIN)
-string(FIND "${SOURCE}" "\nNTSTATUS\nMiSetDirectFrameCache(" END)
+string(FIND "${SOURCE}" "\nstatic NTSTATUS\nMiPrepareDirectMap(" END)
 if(BEGIN LESS 0 OR END LESS BEGIN)
     message(FATAL_ERROR "Unable to find the direct map cache routine")
 endif()
