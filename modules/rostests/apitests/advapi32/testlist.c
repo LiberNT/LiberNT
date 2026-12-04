@@ -14,6 +14,7 @@ extern void func_CreateProcessWithToken(void);
 extern void func_CreateProcessWithTokenChild(void);
 extern void func_CreateService(void);
 extern void func_CryptCreateHash(void);
+extern void func_DosDeviceLogonSession(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
 extern void func_EnumerateTraceGuidsEx(void);
@@ -51,6 +52,7 @@ extern void func_RegCreateKeyLink(void);
 extern void func_RegNotifyThreadAgnostic(void);
 extern void func_RegNotifyThreadExit(void);
 extern void func_RegLoadAppKey(void);
+extern void func_SmApiPortAccess(void);
 extern void func_RegLoadMUIString(void);
 extern void func_RegOpenKeyExW(void);
 extern void func_RegOpenKeyTransacted(void);
@@ -107,6 +109,7 @@ const struct test winetest_testlist[] =
     { "CreateProcessWithTokenChild", func_CreateProcessWithTokenChild },
     { "CreateService", func_CreateService },
     { "CryptCreateHash", func_CryptCreateHash },
+    { "DosDeviceLogonSession", func_DosDeviceLogonSession },
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
     { "EnumerateTraceGuidsEx", func_EnumerateTraceGuidsEx },
@@ -144,6 +147,7 @@ const struct test winetest_testlist[] =
     { "RegNotifyThreadAgnostic", func_RegNotifyThreadAgnostic },
     { "RegNotifyThreadExit", func_RegNotifyThreadExit },
     { "RegLoadAppKey", func_RegLoadAppKey },
+    { "SmApiPortAccess", func_SmApiPortAccess },
     { "RegLoadMUIString", func_RegLoadMUIString },
     { "RegQueryInfoKey", func_RegQueryInfoKey },
     { "RegOpenKeyExW", func_RegOpenKeyExW },

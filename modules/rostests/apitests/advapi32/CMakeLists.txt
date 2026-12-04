@@ -20,6 +20,7 @@ list(APPEND SOURCE
     CreateService.c
     CryptCreateHash.c
     DuplicateTokenEx.c
+    DosDeviceLogonSession.c
     EnableTraceEx.c
     EnumerateTraceGuidsEx.c
     LsaLookupPolicy.c
@@ -62,6 +63,7 @@ list(APPEND SOURCE
     RegNotifyThreadAgnostic.c
     RegNotifyThreadExit.c
     RegLoadAppKey.c
+    SmApiPortAccess.c
     RegLoadMUIString.c
     RegOpenKeyExW.c
     RegOpenKeyTransacted.c
