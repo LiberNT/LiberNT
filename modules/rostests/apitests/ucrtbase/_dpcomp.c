@@ -10,7 +10,13 @@
 #include <math.h>
 #include <string.h>
 
-#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | _SW_DENORMAL)
+#if defined(_M_IX86) || defined(_M_AMD64)
+#define DENORMAL_STATUS _SW_DENORMAL
+#else
+/* ARM and RISC-V raise no denormal-operand exception */
+#define DENORMAL_STATUS 0
+#endif
+#define STATUS_MASK (_SW_INEXACT | _SW_UNDERFLOW | _SW_OVERFLOW | _SW_ZERODIVIDE | _SW_INVALID | DENORMAL_STATUS)
 
 static double DoubleFromBits(unsigned long long Bits)
 {
@@ -86,8 +92,8 @@ START_TEST(_dpcomp)
         Status = _statusfp() & STATUS_MASK;
         ok(Result == Cases[Index].Expected, "_dpcomp(%s) returned %d, expected %d\n",
            Cases[Index].Name, Result, Cases[Index].Expected);
-        ok(Status == Cases[Index].Status, "_dpcomp(%s) left status %#x, expected %#x\n",
-           Cases[Index].Name, Status, Cases[Index].Status);
+        ok(Status == (Cases[Index].Status & STATUS_MASK), "_dpcomp(%s) left status %#x, expected %#x\n",
+           Cases[Index].Name, Status, Cases[Index].Status & STATUS_MASK);
     }
 
     for (Index = 0; Index < ARRAYSIZE(CasesF); Index++)
@@ -102,8 +108,8 @@ START_TEST(_dpcomp)
         Status = _statusfp() & STATUS_MASK;
         ok(Result == CasesF[Index].Expected, "_fdpcomp(%s) returned %d, expected %d\n",
            CasesF[Index].Name, Result, CasesF[Index].Expected);
-        ok(Status == CasesF[Index].Status, "_fdpcomp(%s) left status %#x, expected %#x\n",
-           CasesF[Index].Name, Status, CasesF[Index].Status);
+        ok(Status == (CasesF[Index].Status & STATUS_MASK), "_fdpcomp(%s) left status %#x, expected %#x\n",
+           CasesF[Index].Name, Status, CasesF[Index].Status & STATUS_MASK);
     }
     _clearfp();
 }
