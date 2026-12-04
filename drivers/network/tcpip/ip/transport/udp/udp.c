@@ -1034,6 +1034,9 @@ UdpDeliveryWorkerThread(PVOID Context)
 
             Entry = RemoveHeadList(&UdpDeliveryQueue);
             Delivery = CONTAINING_RECORD(Entry, UDP_DEFERRED_DELIVERY, ListEntry);
+            /* The receiver can act on this datagram before DGDeliverData returns */
+            ASSERT(Delivery->AddrFile->DeferredReceiveBytes >= UDPReceiveCharge(Delivery->DataSize));
+            Delivery->AddrFile->DeferredReceiveBytes -= UDPReceiveCharge(Delivery->DataSize);
             KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
 
             DGDeliverData(Delivery->AddrFile,
@@ -1044,11 +1047,6 @@ UdpDeliveryWorkerThread(PVOID Context)
                           &Delivery->Packet,
                           Delivery->DataSize,
                           Delivery->Interface);
-
-            KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
-            ASSERT(Delivery->AddrFile->DeferredReceiveBytes >= UDPReceiveCharge(Delivery->DataSize));
-            Delivery->AddrFile->DeferredReceiveBytes -= UDPReceiveCharge(Delivery->DataSize);
-            KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
 
             DereferenceObject(Delivery->AddrFile);
             IPDereferenceInterface(Delivery->Interface);
