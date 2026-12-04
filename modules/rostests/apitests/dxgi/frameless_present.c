@@ -133,6 +133,8 @@ PresentAndCheck(const char *Name, ID3D11Device *Device, ID3D11DeviceContext *Con
 }
 
 typedef HRESULT (WINAPI *CREATE_COMPOSITION)(IDXGIDevice *, REFIID, void **);
+typedef HRESULT (WINAPI *CREATE_DEVICE)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE, UINT, const D3D_FEATURE_LEVEL *, UINT,
+                                        UINT, ID3D11Device **, D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
 
 static void
 ComposeAndCheck(const char *Name, CREATE_COMPOSITION CreateComposition, ID3D11Device *Device,
@@ -340,6 +342,178 @@ ComposeLikeSceneGraph(CREATE_COMPOSITION CreateComposition, ID3D11Device *Device
     IDCompositionDevice_Release(Composition);
 }
 
+typedef struct _SCENE_WINDOW
+{
+    ID3D11Device *Device;
+    ID3D11DeviceContext *Context;
+    IDCompositionDevice *Composition;
+    IDCompositionTarget *Target;
+    IDCompositionVisual *Visual;
+    IDXGISwapChain2 *Chain;
+} SCENE_WINDOW;
+
+static BOOL
+SceneWindowStart(const char *Name, CREATE_COMPOSITION CreateComposition, CREATE_DEVICE Create, HWND Window,
+                 SCENE_WINDOW *Scene)
+{
+    IDXGISwapChain1 *Chain1 = NULL;
+    IDXGIDevice *Dxgi = NULL;
+    IDXGIAdapter *Adapter = NULL;
+    IDXGIFactory2 *Factory = NULL;
+    DXGI_SWAP_CHAIN_DESC1 Desc = { 0 };
+    RECT Client;
+    HRESULT Hr;
+
+    ZeroMemory(Scene, sizeof(*Scene));
+    Hr = Create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_BGRA_SUPPORT, NULL, 0,
+                D3D11_SDK_VERSION, &Scene->Device, NULL, &Scene->Context);
+    ok(Hr == S_OK, "%s: D3D11CreateDevice: %#lx\n", Name, Hr);
+    if (FAILED(Hr))
+        return FALSE;
+    Hr = ID3D11Device_QueryInterface(Scene->Device, &IID_IDXGIDevice, (void **)&Dxgi);
+    if (Dxgi) Hr = IDXGIDevice_GetAdapter(Dxgi, &Adapter);
+    if (Adapter) Hr = IDXGIAdapter_GetParent(Adapter, &IID_IDXGIFactory2, (void **)&Factory);
+    ok(Hr == S_OK && Factory, "%s: IDXGIFactory2: %#lx\n", Name, Hr);
+    Hr = CreateComposition(NULL, &IID_IDCompositionDevice, (void **)&Scene->Composition);
+    ok(Hr == S_OK && Scene->Composition, "%s: DCompositionCreateDevice(NULL): %#lx\n", Name, Hr);
+    if (Scene->Composition)
+    {
+        Hr = IDCompositionDevice_CreateTargetForHwnd(Scene->Composition, Window, FALSE, &Scene->Target);
+        ok(Hr == S_OK && Scene->Target, "%s: CreateTargetForHwnd(FALSE): %#lx\n", Name, Hr);
+        Hr = IDCompositionDevice_CreateVisual(Scene->Composition, &Scene->Visual);
+        ok(Hr == S_OK && Scene->Visual, "%s: CreateVisual: %#lx\n", Name, Hr);
+    }
+    GetClientRect(Window, &Client);
+    Desc.Width = Client.right - Client.left;
+    Desc.Height = Client.bottom - Client.top;
+    Desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    Desc.SampleDesc.Count = 1;
+    Desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    Desc.BufferCount = 2;
+    Desc.Scaling = DXGI_SCALING_STRETCH;
+    Desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    Desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+    Desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    if (Factory)
+    {
+        Hr = IDXGIFactory2_CreateSwapChainForComposition(Factory, (IUnknown *)Scene->Device, &Desc, NULL, &Chain1);
+        ok(Hr == S_OK && Chain1, "%s: CreateSwapChainForComposition: %#lx\n", Name, Hr);
+    }
+    if (Chain1)
+    {
+        Hr = IDXGISwapChain1_QueryInterface(Chain1, &IID_IDXGISwapChain2, (void **)&Scene->Chain);
+        IDXGISwapChain1_Release(Chain1);
+    }
+    if (Factory) IDXGIFactory2_Release(Factory);
+    if (Adapter) IDXGIAdapter_Release(Adapter);
+    if (Dxgi) IDXGIDevice_Release(Dxgi);
+    if (!Scene->Target || !Scene->Visual || !Scene->Chain)
+        return FALSE;
+    Hr = IDCompositionVisual_SetContent(Scene->Visual, (IUnknown *)Scene->Chain);
+    ok(Hr == S_OK, "%s: SetContent: %#lx\n", Name, Hr);
+    Hr = IDCompositionTarget_SetRoot(Scene->Target, Scene->Visual);
+    ok(Hr == S_OK, "%s: SetRoot: %#lx\n", Name, Hr);
+    return TRUE;
+}
+
+static void
+SceneWindowFrame(const char *Name, SCENE_WINDOW *Scene, const FLOAT Color[4])
+{
+    HRESULT Hr;
+
+    if (ClearAndPresent(Name, Scene->Device, Scene->Context, Scene->Chain, Color))
+    {
+        Hr = IDCompositionDevice_Commit(Scene->Composition);
+        ok(Hr == S_OK, "%s: Commit: %#lx\n", Name, Hr);
+    }
+}
+
+static void
+SceneWindowCheck(const char *Name, HWND Window, COLORREF Expected)
+{
+    COLORREF Actual = CLR_INVALID;
+    RECT Client;
+    POINT Point;
+    HDC Screen;
+
+    GetClientRect(Window, &Client);
+    Point.x = (Client.left + Client.right) / 2;
+    Point.y = (Client.top + Client.bottom) / 2;
+    ClientToScreen(Window, &Point);
+    Screen = GetDC(NULL);
+    ok(WaitForScreenColor(Screen, Point, Expected, &Actual), "%s: the frame is not on screen at (%ld,%ld): 0x%06lx\n",
+       Name, Point.x, Point.y, Actual);
+    ReleaseDC(NULL, Screen);
+}
+
+static void
+SceneWindowStop(SCENE_WINDOW *Scene)
+{
+    if (Scene->Visual && Scene->Target && Scene->Composition)
+    {
+        IDCompositionVisual_SetContent(Scene->Visual, NULL);
+        IDCompositionTarget_SetRoot(Scene->Target, NULL);
+        IDCompositionDevice_Commit(Scene->Composition);
+    }
+    if (Scene->Chain) IDXGISwapChain2_Release(Scene->Chain);
+    if (Scene->Visual) IDCompositionVisual_Release(Scene->Visual);
+    if (Scene->Target) IDCompositionTarget_Release(Scene->Target);
+    if (Scene->Composition) IDCompositionDevice_Release(Scene->Composition);
+    if (Scene->Context) ID3D11DeviceContext_Release(Scene->Context);
+    if (Scene->Device) ID3D11Device_Release(Scene->Device);
+}
+
+/* Two windows of one process composed at the same time, each with its own device. */
+static void
+ComposeTwoSceneWindows(CREATE_COMPOSITION CreateComposition, CREATE_DEVICE Create, HINSTANCE Instance)
+{
+    static const FLOAT Orange[4] = { 1.0f, 0.5f, 0.0f, 1.0f };
+    static const FLOAT Purple[4] = { 0.5f, 0.0f, 1.0f, 1.0f };
+    SCENE_WINDOW First, Second;
+    HWND Main, Dialog;
+    BOOL FirstReady, SecondReady;
+
+    Main = CreateWindowExW(0, L"FramelessPresent", L"main", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
+                           WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 100, 100, 400, 300,
+                           NULL, NULL, Instance, NULL);
+    Dialog = CreateWindowExW(WS_EX_TOPMOST | WS_EX_LAYERED, L"FramelessPresent", L"dialog",
+                             WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 440, 205, 560, 442, NULL, NULL, Instance,
+                             NULL);
+    ok(Main != NULL && Dialog != NULL, "CreateWindow: %lu\n", GetLastError());
+    if (!Main || !Dialog)
+    {
+        if (Main) DestroyWindow(Main);
+        if (Dialog) DestroyWindow(Dialog);
+        return;
+    }
+    SetLayeredWindowAttributes(Dialog, 0, 255, LWA_ALPHA);
+    ShowWindow(Main, SW_SHOWMAXIMIZED);
+    ShowWindow(Dialog, SW_SHOW);
+    UpdateWindow(Main);
+    UpdateWindow(Dialog);
+    FirstReady = SceneWindowStart("main window", CreateComposition, Create, Main, &First);
+    SecondReady = SceneWindowStart("dialog", CreateComposition, Create, Dialog, &Second);
+    if (FirstReady && SecondReady)
+    {
+        SceneWindowFrame("main window", &First, Orange);
+        SceneWindowFrame("dialog", &Second, Purple);
+        SceneWindowCheck("dialog", Dialog, RGB(128, 0, 255));
+        {
+            POINT Outside = { 100, 100 };
+            COLORREF Actual = CLR_INVALID;
+            HDC Screen = GetDC(NULL);
+
+            ok(WaitForScreenColor(Screen, Outside, RGB(255, 128, 0), &Actual),
+               "main window: the frame is not on screen beside the dialog: 0x%06lx\n", Actual);
+            ReleaseDC(NULL, Screen);
+        }
+    }
+    SceneWindowStop(&Second);
+    SceneWindowStop(&First);
+    DestroyWindow(Dialog);
+    DestroyWindow(Main);
+}
+
 typedef struct _COMPOSE_JOB
 {
     CREATE_COMPOSITION CreateComposition;
@@ -383,9 +557,6 @@ ComposeFromThread(COMPOSE_JOB *Job)
 
 START_TEST(frameless_present)
 {
-    typedef HRESULT (WINAPI *CREATE_DEVICE)(IDXGIAdapter *, D3D_DRIVER_TYPE, HMODULE,
-        UINT, const D3D_FEATURE_LEVEL *, UINT, UINT, ID3D11Device **,
-        D3D_FEATURE_LEVEL *, ID3D11DeviceContext **);
     static const FLOAT Red[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
     static const FLOAT Green[4] = { 0.0f, 1.0f, 0.0f, 1.0f };
     static const FLOAT Blue[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
@@ -485,6 +656,8 @@ START_TEST(frameless_present)
         }
     }
 
+    if (Factory && CreateComposition)
+        ComposeTwoSceneWindows(CreateComposition, Create, Class.hInstance);
     ok(CreateComposition != NULL, "DCompositionCreateDevice is unavailable\n");
     UnregisterClassW(L"FramelessPresent", Class.hInstance);
     if (Factory) IDXGIFactory2_Release(Factory);
