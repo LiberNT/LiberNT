@@ -25,6 +25,7 @@
 #define GFX_FRAMES_IN_FLIGHT 3
 #define GFX_CACHE_BUCKETS 32768
 #define GFX_CLEAR_BYTES (GFX_TILE_SIZE * GFX_TILE_SIZE * 4 + 64)
+#define GFX_BANDS_BYTES (GFX_TILE_SIZE * GFX_TILE_SIZE * 8)
 #define GFX_CACHE_SLOTS 25600
 #define GFX_SMALL_CACHE_SLOTS 4096
 #define GFX_CACHE_BYTES (100u * 1024 * 1024)
@@ -65,7 +66,8 @@ struct RDP_GFX
     UINT32 *Candidates, CandidateCount;
     UINT32 *FrameEncoded, FrameEncodedCount;
     UINT32 *Duplicates, *DuplicateSources, DuplicateCount;
-    BYTE *Encoded, *Clear;
+    BYTE *Encoded, *Clear, *BandsData;
+    CLEAR_BANDS *Bands;
     BYTE ClearSequence;
     GFX_CACHE_ENTRY *Cache;
     UINT16 *Buckets, *FreeSlots;
@@ -96,6 +98,7 @@ static UINT CapsAdvertise(RdpgfxServerContext *context, const RDPGFX_CAPS_ADVERT
     gfx->Active = TRUE;
     gfx->SurfaceCreated = FALSE;
     gfx->ClearSequence = 0;
+    ClearBandsReset(gfx->Bands);
     memset(gfx->Cache, 0, (GFX_CACHE_SLOTS + 1) * sizeof(*gfx->Cache));
     memset(gfx->Buckets, 0, GFX_CACHE_BUCKETS * sizeof(*gfx->Buckets));
     gfx->NextFreeSlot = 1;
@@ -141,10 +144,12 @@ RDP_GFX *GfxCreate(HANDLE vcm, rdpContext *rdp, GFX_LOG log, BOOL h264)
     gfx->Progressive = progressive_context_new(TRUE);
     gfx->Encoded = malloc(GFX_TILE_SIZE * GFX_TILE_SIZE * 4 + 2);
     gfx->Clear = malloc(GFX_CLEAR_BYTES);
+    gfx->BandsData = malloc(GFX_BANDS_BYTES);
+    gfx->Bands = ClearBandsCreate();
     gfx->Cache = calloc(GFX_CACHE_SLOTS + 1, sizeof(*gfx->Cache));
     gfx->Buckets = calloc(GFX_CACHE_BUCKETS, sizeof(*gfx->Buckets));
     gfx->FreeSlots = calloc(GFX_CACHE_SLOTS, sizeof(*gfx->FreeSlots));
-    if (!gfx->Context || !gfx->Progressive || !gfx->Encoded || !gfx->Clear || !gfx->Cache || !gfx->Buckets || !gfx->FreeSlots ||
+    if (!gfx->Context || !gfx->Progressive || !gfx->Encoded || !gfx->Clear || !gfx->BandsData || !gfx->Bands || !gfx->Cache || !gfx->Buckets || !gfx->FreeSlots ||
         !TileKeySecret(&gfx->KeySecret))
     {
         GfxFree(gfx);
@@ -182,6 +187,8 @@ void GfxFree(RDP_GFX *gfx)
     free(gfx->DuplicateSources);
     free(gfx->Encoded);
     free(gfx->Clear);
+    free(gfx->BandsData);
+    ClearBandsFree(gfx->Bands);
     free(gfx->Cache);
     free(gfx->Buckets);
     free(gfx->FreeSlots);
@@ -465,16 +472,23 @@ static BOOL SendClearTile(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const
 {
     RDPGFX_SURFACE_COMMAND command = {0};
     const BYTE *origin = pixels + (size_t)tile->Top * stride + (size_t)tile->Left * 4;
-    UINT32 rlexSize = 0, residualSize = 0;
-    BOOL rlex, residual;
+    UINT32 rlexSize = 0, residualSize = 0, bandsSize = 0, limit = (UINT32)tile->Width * tile->Height * 3 / 2;
+    BOOL rlex, residual, bands;
     *sent = FALSE;
     rlex = ClearPaletteSize(origin, stride, tile->Width, tile->Height, CLEAR_MAX_PALETTE) <= CLEAR_MAX_PALETTE &&
            ClearEncode(gfx->ClearSequence, ClearRlex, origin, stride, tile->Width, tile->Height,
                        gfx->Clear, GFX_CLEAR_BYTES, &rlexSize);
     residual = ClearEncode(gfx->ClearSequence, ClearResidual, origin, stride, tile->Width, tile->Height,
                            gfx->Encoded, GFX_TILE_SIZE * GFX_TILE_SIZE * 4 + 2, &residualSize);
-    if (!rlex && residual && residualSize > (UINT32)tile->Width * tile->Height * 3 / 2) residual = FALSE;
-    if (!rlex && !residual) return TRUE;
+    bands = ClearEncodeBands(gfx->Bands, gfx->ClearSequence, origin, stride, tile->Width, tile->Height, tile->Top,
+                             gfx->BandsData, GFX_BANDS_BYTES, &bandsSize);
+    if (!rlex && residual && residualSize > limit) residual = FALSE;
+    if (bands && ((rlex && rlexSize <= bandsSize) || (residual && residualSize <= bandsSize) || (!rlex && bandsSize > limit)))
+    {
+        ClearBandsRollback(gfx->Bands);
+        bands = FALSE;
+    }
+    if (!rlex && !residual && !bands) return TRUE;
     command.surfaceId = GFX_SURFACE_ID;
     command.codecId = RDPGFX_CODECID_CLEARCODEC;
     command.format = PIXEL_FORMAT_BGRX32;
@@ -484,8 +498,10 @@ static BOOL SendClearTile(RDP_GFX *gfx, const BYTE *pixels, UINT32 stride, const
     command.bottom = (UINT32)tile->Top + tile->Height;
     command.width = tile->Width;
     command.height = tile->Height;
-    if (rlex && (!residual || rlexSize <= residualSize)) { command.data = gfx->Clear; command.length = rlexSize; }
+    if (bands) { command.data = gfx->BandsData; command.length = bandsSize; }
+    else if (rlex && (!residual || rlexSize <= residualSize)) { command.data = gfx->Clear; command.length = rlexSize; }
     else { command.data = gfx->Encoded; command.length = residualSize; }
+    if (bands) ClearBandsCommit(gfx->Bands);
     if (gfx->Context->SurfaceCommand(gfx->Context, &command) != CHANNEL_RC_OK) return FALSE;
     ++gfx->ClearSequence;
     *sent = TRUE;
