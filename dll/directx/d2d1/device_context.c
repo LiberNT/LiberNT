@@ -17,6 +17,7 @@
  */
 
 #include "device_private.h"
+#include "wincodec.h"
 #include <float.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(d2d);
@@ -283,6 +284,8 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateBitmapFromWicBitmap(ID
     return hr;
 }
 
+static D2D1_RENDER_TARGET_TYPE d2d_device_context_get_type(const struct d2d_device_context *context);
+
 static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSharedBitmap(ID2D1DeviceContext6 *iface,
         REFIID iid, void *data, const D2D1_BITMAP_PROPERTIES *desc, ID2D1Bitmap **bitmap)
 {
@@ -293,6 +296,24 @@ static HRESULT STDMETHODCALLTYPE d2d_device_context_CreateSharedBitmap(ID2D1Devi
 
     TRACE("iface %p, iid %s, data %p, desc %p, bitmap %p.\n",
             iface, debugstr_guid(iid), data, desc, bitmap);
+
+    if (IsEqualIID(iid, &IID_IWICBitmapLock))
+    {
+        if (!data)
+            return E_INVALIDARG;
+        /* FIXME: INFO_NEEDED the status for a target without software rendering */
+        if (d2d_device_context_get_type(context) != D2D1_RENDER_TARGET_TYPE_SOFTWARE)
+            return D2DERR_UNSUPPORTED_OPERATION;
+        if (desc)
+        {
+            memcpy(&bitmap_desc, desc, sizeof(*desc));
+            bitmap_desc.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
+            bitmap_desc.colorContext = NULL;
+        }
+        if (SUCCEEDED(hr = d2d_bitmap_create_from_wic_lock(context, data, desc ? &bitmap_desc : NULL, &object)))
+            *bitmap = (ID2D1Bitmap *)&object->ID2D1Bitmap1_iface;
+        return hr;
+    }
 
     if (desc)
     {
