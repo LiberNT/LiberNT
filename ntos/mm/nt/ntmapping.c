@@ -77,23 +77,35 @@ MmMapLockedPagesWithReservedMapping(
 {
     ULONG64 Returned = (ULONG64)(ULONG_PTR)ALIGN_DOWN_POINTER_BY(MappingAddress, 16);
     ULONG64 Base = (ULONG64)(ULONG_PTR)PAGE_ALIGN(MappingAddress);
-    PMI_PTE Slot = MiPtLookup(&MiSystem.SystemSpace, Base - 2 * PAGE_SIZE, NULL);
-    PMI_PTE TagSlot = MiPtLookup(&MiSystem.SystemSpace, Base - PAGE_SIZE, NULL);
+    ULONG64 HeaderBase;
+    PMI_PTE Slot;
+    PMI_PTE TagSlot;
+    ULONG TotalPages;
+    ULONG PageOffset;
     ULONG Count = ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), Mdl->ByteCount);
     ULONG Type = (ULONG)CacheType;
 
     if (Type >= MmMaximumCacheType)
         return NULL;
 
+    if (!MiFindSystemPteReservation(&MiSystem, Base, &HeaderBase, NULL))
+        return NULL;
+
+    if (Base < HeaderBase + 2 * PAGE_SIZE)
+        return NULL;
+
+    Slot = MiPtLookup(&MiSystem.SystemSpace, HeaderBase, NULL);
+    TagSlot = MiPtLookup(&MiSystem.SystemSpace, HeaderBase + PAGE_SIZE, NULL);
     ASSERT(Slot != NULL && TagSlot != NULL);
     ASSERT(!MiArchPteIsValid(MiArchPteRead(Slot)) && !MiArchPteIsValid(MiArchPteRead(TagSlot)));
-    ASSERT((MiArchPteRead(Slot) >> 1) != 0);
+    TotalPages = (ULONG)(MiArchPteRead(Slot) >> 1);
+    ASSERT(TotalPages != 0);
     ASSERT(Mdl->ByteOffset < PAGE_SIZE);
-    /* FIXME: MappingAddress must be the reservation start; Windows also takes an address inside it */
     if ((ULONG)(MiArchPteRead(TagSlot) >> 1) != PoolTag)
         KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x104, (ULONG_PTR)MappingAddress, PoolTag, MiArchPteRead(TagSlot) >> 1);
 
-    if (Count > (ULONG)(MiArchPteRead(Slot) >> 1))
+    PageOffset = (ULONG)((Base - (HeaderBase + 2 * PAGE_SIZE)) >> PAGE_SHIFT);
+    if (PageOffset >= TotalPages || Count > TotalPages - PageOffset)
         return NULL;
 
     if (!NT_SUCCESS(MiSystemMapFrames(&MiSystem, Base, (const MI_FRAME_NUMBER *)MmGetMdlPfnArray(Mdl), Count,

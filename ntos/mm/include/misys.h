@@ -114,6 +114,8 @@ VOID MiSystemPtesUninitialize(_Inout_ PMI_SYSTEM System);
 ULONG MiSystemPtesRefillTables(_Inout_ PMI_SYSTEM System);
 ULONG64 MiReserveSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG PageCount);
 NTSTATUS MiReserveSystemPtesEx(_Inout_ PMI_SYSTEM System, _In_ ULONG PageCount, _Out_ PULONG64 Base);
+BOOLEAN MiFindSystemPteReservation(_In_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _Out_ PULONG64 Base,
+                                   _Out_opt_ PULONG PageCount);
 ULONG64 MiSystemPteCacheHits(_In_ PMI_SYSTEM System);
 VOID MiReleaseSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG PageCount);
 VOID MiRetireSystemPtes(_Inout_ PMI_SYSTEM System, _In_ ULONG64 VirtualAddress, _In_ ULONG PageCount);
