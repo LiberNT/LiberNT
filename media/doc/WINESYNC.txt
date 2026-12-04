@@ -43,6 +43,7 @@ sdk/include/psdk/sapi.idl       # Synced to Wine-11.14
 sdk/include/psdk/sapiaut.idl    # Synced to Wine-11.14
 sdk/include/psdk/sapiddk.idl    # Synced to Wine-11.14
 sdk/include/psdk/sperror.h      # Synced to Wine-11.14
+sdk/include/psdk/uianimation.idl # Synced to Wine-11.23 (LiberNT adds UI_ANIMATION_REPEAT_INDEFINITELY)
 sdk/include/psdk/netioapi.h     # Synced to Wine-11.14 (mirrors sdk/include/wine/netioapi.h)
 sdk/include/psdk/winevt.h       # Synced to Wine-11.14
 sdk/include/psdk/wldp.h         # Synced to Wine-11.13-83-ge8781e7c8d0 (LiberNT adds the documented declarations)
