@@ -77,6 +77,7 @@ extern void func_CreateFileDirectory(void);
 extern void func_CreateProcess(void);
 extern void func_CustomLocaleConversionContext(void);
 extern void func_CustomLocaleFallbackContext(void);
+extern void func_CustomLocaleFormattingContext(void);
 extern void func_CustomLocaleQueryContext(void);
 extern void func_CustomLocaleResolutionContext(void);
 extern void func_CustomLocaleShortBufferContext(void);
@@ -392,6 +393,7 @@ const struct test winetest_testlist[] =
     { "CreateProcess",               func_CreateProcess },
     { "CustomLocaleConversionContext", func_CustomLocaleConversionContext },
     { "CustomLocaleFallbackContext", func_CustomLocaleFallbackContext },
+    { "CustomLocaleFormattingContext", func_CustomLocaleFormattingContext },
     { "CustomLocaleQueryContext",   func_CustomLocaleQueryContext },
     { "CustomLocaleResolutionContext", func_CustomLocaleResolutionContext },
     { "CustomLocaleShortBufferContext", func_CustomLocaleShortBufferContext },
