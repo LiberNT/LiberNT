@@ -13,6 +13,18 @@
 #define NDEBUG
 #include <debug.h>
 
+typedef struct _SETUP_FRAME_ANCHOR
+{
+    HWND hCtrl;
+    RECT Base;
+    UINT Flags;
+} SETUP_FRAME_ANCHOR;
+
+#define FRAME_ANCHOR_MOVEX  0x1
+#define FRAME_ANCHOR_MOVEY  0x2
+#define FRAME_ANCHOR_SIZEX  0x4
+#define FRAME_ANCHOR_SIZEY  0x8
+
 typedef struct _SETUP_FRAME
 {
     PSETUPDATA SetupData;
@@ -26,9 +38,371 @@ typedef struct _SETUP_FRAME
     HBITMAP hWatermark;
     SIZE Watermark;
     INT Corner;
+    BOOL Dark;
+    HBRUSH hDarkBrush;
+    SIZE MinSize;
+    SIZE BaseClient;
+    SETUP_FRAME_ANCHOR Anchors[16 + SETUP_MAX_PAGES];
+    INT AnchorCount;
 } SETUP_FRAME;
 
 static SETUP_FRAME Frame;
+
+typedef BOOLEAN (WINAPI *ALLOW_DARK_MODE_FOR_WINDOW)(HWND, BOOLEAN);
+
+static BOOL CALLBACK
+ApplyDarkModeChildProc(
+    _In_ HWND hChild,
+    _In_ LPARAM lParam)
+{
+    ALLOW_DARK_MODE_FOR_WINDOW AllowWin = (ALLOW_DARK_MODE_FOR_WINDOW)lParam;
+
+    AllowWin(hChild, TRUE);
+    SendMessageW(hChild, WM_THEMECHANGED, 0, 0);
+    return TRUE;
+}
+
+static VOID
+FrameApplyDarkModeChildren(
+    _In_ HWND hwnd)
+{
+    HMODULE hUxTheme = GetModuleHandleW(L"uxtheme.dll");
+    ALLOW_DARK_MODE_FOR_WINDOW AllowWin;
+
+    if (!hUxTheme)
+        return;
+    AllowWin = (ALLOW_DARK_MODE_FOR_WINDOW)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
+    if (AllowWin)
+        EnumChildWindows(hwnd, ApplyDarkModeChildProc, (LPARAM)AllowWin);
+}
+
+static BOOL
+FrameEnableUxThemeDarkMode(
+    _In_ HWND hwnd)
+{
+    typedef int (WINAPI *SET_PREFERRED_APP_MODE)(int);
+    typedef BOOLEAN (WINAPI *SHOULD_APPS_USE_DARK_MODE)(void);
+    HMODULE hUxTheme = LoadLibraryW(L"uxtheme.dll");
+    SET_PREFERRED_APP_MODE SetMode;
+    ALLOW_DARK_MODE_FOR_WINDOW AllowWin;
+    SHOULD_APPS_USE_DARK_MODE ShouldDark;
+    BOOL Dark = FALSE;
+
+    if (!hUxTheme)
+        return FALSE;
+    SetMode = (SET_PREFERRED_APP_MODE)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(135));
+    AllowWin = (ALLOW_DARK_MODE_FOR_WINDOW)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
+    ShouldDark = (SHOULD_APPS_USE_DARK_MODE)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(132));
+    if (SetMode)
+        SetMode(1);
+    if (ShouldDark)
+        Dark = (ShouldDark() != FALSE);
+    if (hwnd && AllowWin)
+    {
+        AllowWin(hwnd, TRUE);
+        EnumChildWindows(hwnd, ApplyDarkModeChildProc, (LPARAM)AllowWin);
+    }
+    return Dark;
+}
+
+INT_PTR
+SetupFrameHandleCtlColor(
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam)
+{
+    if (!Frame.Dark || !Frame.hDarkBrush)
+        return 0;
+    if (uMsg == WM_CTLCOLORDLG || uMsg == WM_CTLCOLORSTATIC ||
+        uMsg == WM_CTLCOLOREDIT || uMsg == WM_CTLCOLORBTN)
+    {
+        HDC hdc = (HDC)wParam;
+        SetTextColor(hdc, RGB(240, 240, 240));
+        SetBkColor(hdc, RGB(32, 32, 32));
+        return (INT_PTR)Frame.hDarkBrush;
+    }
+    return 0;
+}
+
+static LRESULT CALLBACK
+DarkListHeaderSubclass(
+    _In_ HWND hWnd,
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam,
+    _In_ UINT_PTR uIdSubclass,
+    _In_ DWORD_PTR dwRefData)
+{
+    UNREFERENCED_PARAMETER(dwRefData);
+    if (uMsg == WM_NOTIFY)
+    {
+        LPNMHDR hdr = (LPNMHDR)lParam;
+        if (hdr->code == NM_CUSTOMDRAW && hdr->hwndFrom == ListView_GetHeader(hWnd))
+        {
+            LPNMCUSTOMDRAW nmcd = (LPNMCUSTOMDRAW)lParam;
+            if (nmcd->dwDrawStage == CDDS_PREPAINT)
+                return CDRF_NOTIFYITEMDRAW;
+            if (nmcd->dwDrawStage == CDDS_ITEMPREPAINT)
+            {
+                SetTextColor(nmcd->hdc, RGB(240, 240, 240));
+                return CDRF_DODEFAULT;
+            }
+        }
+    }
+    else if (uMsg == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(hWnd, DarkListHeaderSubclass, uIdSubclass);
+    }
+    return DefSubclassProc(hWnd, uMsg, wParam, lParam);
+}
+
+VOID
+SetupFrameApplyListTheme(
+    _In_ HWND hList)
+{
+    if (!Frame.Dark || !hList)
+        return;
+    ListView_SetBkColor(hList, RGB(25, 25, 25));
+    ListView_SetTextBkColor(hList, RGB(25, 25, 25));
+    ListView_SetTextColor(hList, RGB(240, 240, 240));
+    SetWindowSubclass(hList, DarkListHeaderSubclass, 1, 0);
+}
+
+VOID
+SetupInitProcessPageLayout(
+    _In_ HWND hwndDlg,
+    _Out_ PPROCESS_PAGE_LAYOUT Layout)
+{
+    RECT rc;
+
+    GetClientRect(hwndDlg, &rc);
+    Layout->BaseSize.cx = rc.right - rc.left;
+    Layout->BaseSize.cy = rc.bottom - rc.top;
+    GetWindowRect(GetDlgItem(hwndDlg, IDC_ACTIVITY), &Layout->RcAct);
+    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Layout->RcAct, 2);
+    GetWindowRect(GetDlgItem(hwndDlg, IDC_ITEM), &Layout->RcItem);
+    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Layout->RcItem, 2);
+    GetWindowRect(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), &Layout->RcProg);
+    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Layout->RcProg, 2);
+    GetWindowRect(GetDlgItem(hwndDlg, IDC_PROCESS_FAILURES), &Layout->RcFail);
+    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&Layout->RcFail, 2);
+}
+
+VOID
+SetupResizeProcessPage(
+    _In_ HWND hwndDlg,
+    _In_ const PROCESS_PAGE_LAYOUT* Layout,
+    _In_ INT Width,
+    _In_ INT Height)
+{
+    INT dx, dy, yoff;
+    HWND hAct = GetDlgItem(hwndDlg, IDC_ACTIVITY);
+    HWND hItem = GetDlgItem(hwndDlg, IDC_ITEM);
+    HWND hProg = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
+    HWND hFail = GetDlgItem(hwndDlg, IDC_PROCESS_FAILURES);
+
+    if (Layout->BaseSize.cx <= 0 || Layout->BaseSize.cy <= 0)
+        return;
+
+    dx = Width - Layout->BaseSize.cx;
+    dy = Height - Layout->BaseSize.cy;
+    yoff = dy / 2;
+    SetWindowPos(hAct, NULL, Layout->RcAct.left, Layout->RcAct.top + yoff,
+                 (Layout->RcAct.right - Layout->RcAct.left) + dx,
+                 Layout->RcAct.bottom - Layout->RcAct.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(hProg, NULL, Layout->RcProg.left, Layout->RcProg.top + yoff,
+                 (Layout->RcProg.right - Layout->RcProg.left) + dx,
+                 Layout->RcProg.bottom - Layout->RcProg.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(hItem, NULL, Layout->RcItem.left, Layout->RcItem.top + yoff,
+                 (Layout->RcItem.right - Layout->RcItem.left) + dx,
+                 Layout->RcItem.bottom - Layout->RcItem.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    SetWindowPos(hFail, NULL, Layout->RcFail.left, Layout->RcFail.top + yoff,
+                 (Layout->RcFail.right - Layout->RcFail.left) + dx,
+                 (Layout->RcFail.bottom - Layout->RcFail.top) + (dy - yoff),
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+    RedrawWindow(hAct, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+    RedrawWindow(hItem, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+}
+
+VOID
+SetupFinishProcessPage(
+    _In_ HWND hwndDlg,
+    _In_ BOOL Success,
+    _In_ UINT ActivityId,
+    _In_opt_ PCWSTR Failures,
+    _In_ UINT ButtonId)
+{
+    HWND hProgress = GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS);
+
+    SetWindowLongPtrW(hProgress, GWL_STYLE, GetWindowLongPtrW(hProgress, GWL_STYLE) & ~PBS_MARQUEE);
+    SendMessageW(hProgress, PBM_SETMARQUEE, FALSE, 0);
+    SendMessageW(hProgress, PBM_SETRANGE32, 0, 100);
+    SendMessageW(hProgress, PBM_SETPOS, 100, 0);
+    SendMessageW(hProgress, PBM_SETSTATE, Success ? PBST_NORMAL : PBST_ERROR, 0);
+    if (ActivityId)
+        SetResText(GetDlgItem(hwndDlg, IDC_ACTIVITY), ActivityId);
+    SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
+    if (Failures && Failures[0])
+    {
+        SetDlgItemTextW(hwndDlg, IDC_PROCESS_FAILURES, Failures);
+        ShowDlgItem(hwndDlg, IDC_ITEM, SW_HIDE);
+        ShowDlgItem(hwndDlg, IDC_PROCESS_FAILURES, SW_SHOW);
+    }
+    else
+    {
+        SetDlgItemTextW(hwndDlg, IDC_PROCESS_FAILURES, L"");
+        ShowDlgItem(hwndDlg, IDC_PROCESS_FAILURES, SW_HIDE);
+        ShowDlgItem(hwndDlg, IDC_ITEM, SW_SHOW);
+    }
+    SetupFrameShowButtons(hwndDlg, FALSE, TRUE, FALSE);
+    SetupFrameSetButtons(hwndDlg, FALSE, TRUE);
+    SetupFrameSetButtonText(hwndDlg, IDC_FRAME_NEXT, ButtonId);
+}
+
+VOID
+SetupFormatErrorText(
+    _In_ DWORD Error,
+    _Out_writes_(cchMessage) PWSTR Message,
+    _In_ SIZE_T cchMessage,
+    _Out_writes_(cchCode) PWSTR Code,
+    _In_ SIZE_T cchCode)
+{
+    DWORD Flags = FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK;
+    SIZE_T Length;
+
+    if (cchMessage == 0 || cchCode == 0)
+        return;
+
+    Message[0] = UNICODE_NULL;
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | Flags, NULL, Error, 0,
+                        Message, (DWORD)cchMessage, NULL))
+    {
+        HMODULE hNtDll = GetModuleHandleW(L"ntdll.dll");
+
+        if (!hNtDll ||
+            !FormatMessageW(FORMAT_MESSAGE_FROM_HMODULE | Flags, hNtDll, Error, 0,
+                            Message, (DWORD)cchMessage, NULL))
+        {
+            LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Message, (INT)cchMessage);
+        }
+    }
+    Length = wcslen(Message);
+    while (Length && (Message[Length - 1] == L' ' || Message[Length - 1] == L'\r' || Message[Length - 1] == L'\n'))
+        Message[--Length] = UNICODE_NULL;
+    if (Error & 0x80000000)
+        StringCchPrintfW(Code, cchCode, L"0x%08lx", Error);
+    else
+        StringCchPrintfW(Code, cchCode, L"%lu", Error);
+}
+
+VOID
+SetupAppendFailureLine(
+    _Inout_updates_(cchLog) PWSTR Log,
+    _In_ SIZE_T cchLog,
+    _In_ PCWSTR Step,
+    _In_ DWORD Error)
+{
+    WCHAR Message[256];
+    WCHAR Code[16];
+    WCHAR Line[512];
+
+    if (cchLog == 0)
+        return;
+
+    SetupFormatErrorText(Error, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
+    LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_FAILED, Step, Message, Code);
+    if (Log[0])
+        StringCchCatW(Log, cchLog, L"\r\n");
+    StringCchCatW(Log, cchLog, Line);
+}
+
+static VOID
+FrameTrackControl(
+    _In_ HWND hCtrl,
+    _In_ UINT Flags)
+{
+    RECT rc;
+
+    if (!hCtrl || Frame.AnchorCount >= (INT)ARRAYSIZE(Frame.Anchors))
+        return;
+    GetWindowRect(hCtrl, &rc);
+    MapWindowPoints(HWND_DESKTOP, Frame.hwnd, (LPPOINT)&rc, 2);
+    Frame.Anchors[Frame.AnchorCount].hCtrl = hCtrl;
+    Frame.Anchors[Frame.AnchorCount].Base = rc;
+    Frame.Anchors[Frame.AnchorCount].Flags = Flags;
+    Frame.AnchorCount++;
+}
+
+static VOID
+FrameInitLayout(
+    _In_ HWND hwnd)
+{
+    RECT rcWin, rcCli;
+    HWND hChild;
+    INT Page;
+
+    Frame.AnchorCount = 0;
+    GetWindowRect(hwnd, &rcWin);
+    Frame.MinSize.cx = rcWin.right - rcWin.left;
+    Frame.MinSize.cy = rcWin.bottom - rcWin.top;
+    GetClientRect(hwnd, &rcCli);
+    Frame.BaseClient.cx = rcCli.right - rcCli.left;
+    Frame.BaseClient.cy = rcCli.bottom - rcCli.top;
+
+    FrameTrackControl(GetDlgItem(hwnd, IDC_FRAME_TITLE), FRAME_ANCHOR_SIZEX);
+    FrameTrackControl(GetDlgItem(hwnd, IDC_FRAME_SUBTITLE), FRAME_ANCHOR_SIZEX);
+    FrameTrackControl(GetDlgItem(hwnd, IDC_FRAME_PAGE), FRAME_ANCHOR_SIZEX | FRAME_ANCHOR_SIZEY);
+    for (hChild = GetWindow(hwnd, GW_CHILD); hChild; hChild = GetWindow(hChild, GW_HWNDNEXT))
+    {
+        if (GetDlgCtrlID(hChild) == -1 && (GetWindowLongPtrW(hChild, GWL_STYLE) & SS_ETCHEDHORZ) == SS_ETCHEDHORZ)
+        {
+            FrameTrackControl(hChild, FRAME_ANCHOR_MOVEY | FRAME_ANCHOR_SIZEX);
+            break;
+        }
+    }
+    FrameTrackControl(GetDlgItem(hwnd, IDC_FRAME_BACK), FRAME_ANCHOR_MOVEX | FRAME_ANCHOR_MOVEY);
+    FrameTrackControl(GetDlgItem(hwnd, IDC_FRAME_NEXT), FRAME_ANCHOR_MOVEX | FRAME_ANCHOR_MOVEY);
+    FrameTrackControl(GetDlgItem(hwnd, IDCANCEL), FRAME_ANCHOR_MOVEX | FRAME_ANCHOR_MOVEY);
+    for (Page = 0; Page < Frame.PageCount; Page++)
+        FrameTrackControl(Frame.Pages[Page], FRAME_ANCHOR_SIZEX | FRAME_ANCHOR_SIZEY);
+}
+
+static VOID
+FrameLayout(
+    _In_ INT Width,
+    _In_ INT Height)
+{
+    HDWP hdwp;
+    INT dx, dy, i;
+
+    if (Frame.BaseClient.cx <= 0 || Frame.BaseClient.cy <= 0)
+        return;
+    dx = Width - Frame.BaseClient.cx;
+    dy = Height - Frame.BaseClient.cy;
+    hdwp = BeginDeferWindowPos(Frame.AnchorCount);
+    for (i = 0; i < Frame.AnchorCount; i++)
+    {
+        SETUP_FRAME_ANCHOR* a = &Frame.Anchors[i];
+        INT x = a->Base.left + ((a->Flags & FRAME_ANCHOR_MOVEX) ? dx : 0);
+        INT y = a->Base.top + ((a->Flags & FRAME_ANCHOR_MOVEY) ? dy : 0);
+        INT cx = (a->Base.right - a->Base.left) + ((a->Flags & FRAME_ANCHOR_SIZEX) ? dx : 0);
+        INT cy = (a->Base.bottom - a->Base.top) + ((a->Flags & FRAME_ANCHOR_SIZEY) ? dy : 0);
+        if (hdwp)
+            hdwp = DeferWindowPos(hdwp, a->hCtrl, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+        else
+            SetWindowPos(a->hCtrl, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (hdwp)
+        EndDeferWindowPos(hdwp);
+    for (i = 0; i < Frame.AnchorCount; i++)
+    {
+        if ((Frame.Anchors[i].Flags & FRAME_ANCHOR_SIZEX) && !(Frame.Anchors[i].Flags & FRAME_ANCHOR_SIZEY))
+            RedrawWindow(Frame.Anchors[i].hCtrl, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+    }
+    InvalidateRect(Frame.hwnd, NULL, FALSE);
+}
 
 VOID
 LoadPrintfW(
@@ -484,10 +858,18 @@ FramePaintColumn(
     }
 
     GetClientRect(hwnd, &rc);
-    FramePaintPanelEdge(hdc, Frame.Watermark.cx, 0, rc.right - Frame.Watermark.cx, Frame.Corner, Frame.Corner,
-                        GetSysColor(COLOR_3DFACE));
-    FramePaintPanelEdge(hdc, Frame.Watermark.cx, Frame.Corner, Frame.Corner, rc.bottom - Frame.Corner, 0,
-                        GetSysColor(COLOR_3DFACE));
+    {
+        COLORREF Bg = Frame.Dark ? RGB(32, 32, 32) : GetSysColor(COLOR_3DFACE);
+        RECT rcBody;
+
+        FramePaintPanelEdge(hdc, Frame.Watermark.cx, 0, rc.right - Frame.Watermark.cx, Frame.Corner, Frame.Corner, Bg);
+        FramePaintPanelEdge(hdc, Frame.Watermark.cx, Frame.Corner, Frame.Corner, rc.bottom - Frame.Corner, 0, Bg);
+        rcBody.left = Frame.Watermark.cx + Frame.Corner;
+        rcBody.top = Frame.Corner;
+        rcBody.right = rc.right;
+        rcBody.bottom = rc.bottom;
+        FillRect(hdc, &rcBody, Frame.Dark && Frame.hDarkBrush ? Frame.hDarkBrush : GetSysColorBrush(COLOR_3DFACE));
+    }
 
     EndPaint(hwnd, &ps);
 }
@@ -527,6 +909,16 @@ SetupFrameProc(
             Frame.SetupData = pSetupData;
             Frame.hwnd = hwnd;
             Frame.Current = -1;
+            Frame.Dark = !pSetupData->bWindowsHost;
+            for (Page = 0; Page < Frame.PageCount && Frame.Dark; Page++)
+                Frame.Dark = (Frame.PageInfo[Page].Flags & SETUP_PAGE_DARK) != 0;
+            Frame.Dark = Frame.Dark && FrameEnableUxThemeDarkMode(hwnd);
+            if (Frame.Dark)
+            {
+                BOOL Dark = TRUE;
+                Frame.hDarkBrush = CreateSolidBrush(RGB(32, 32, 32));
+                DwmSetWindowAttribute(hwnd, 20, &Dark, sizeof(Dark));
+            }
 
             hIcon = LoadIconW(pSetupData->hInstance, MAKEINTRESOURCEW(IDI_MAIN));
             SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)hIcon);
@@ -571,10 +963,15 @@ SetupFrameProc(
                     EndDialog(hwnd, IDABORT);
                     return FALSE;
                 }
+                SetWindowLongPtrW(Frame.Pages[Page], GWL_STYLE,
+                                  GetWindowLongPtrW(Frame.Pages[Page], GWL_STYLE) | WS_CLIPCHILDREN);
                 SetWindowPos(Frame.Pages[Page], HWND_TOP, rc.left, rc.top,
                              rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE);
             }
+            if (Frame.Dark)
+                FrameApplyDarkModeChildren(hwnd);
             SetupApplyDialogFont(hwnd);
+            FrameInitLayout(hwnd);
 
             FrameCenter(hwnd);
             Frame.First = FrameNextPage(0);
@@ -582,6 +979,35 @@ SetupFrameProc(
             Frame.Restart = -1;
             FrameShowPage(Page);
             return FALSE;
+        }
+
+        case WM_GETMINMAXINFO:
+            if (Frame.MinSize.cx > 0 && Frame.MinSize.cy > 0)
+            {
+                MINMAXINFO* Info = (MINMAXINFO*)lParam;
+                Info->ptMinTrackSize.x = Frame.MinSize.cx;
+                Info->ptMinTrackSize.y = Frame.MinSize.cy;
+                return TRUE;
+            }
+            break;
+
+        case WM_SIZE:
+            if (wParam != SIZE_MINIMIZED)
+                FrameLayout(LOWORD(lParam), HIWORD(lParam));
+            return TRUE;
+
+        case WM_ERASEBKGND:
+            return TRUE;
+
+        case WM_CTLCOLORDLG:
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORBTN:
+        {
+            INT_PTR Brush = SetupFrameHandleCtlColor(uMsg, wParam);
+            if (Brush)
+                return Brush;
+            break;
         }
 
         case WM_PAINT:
@@ -622,6 +1048,9 @@ SetupFrameProc(
             if (Frame.hWatermark)
                 DeleteObject(Frame.hWatermark);
             Frame.hWatermark = NULL;
+            if (Frame.hDarkBrush)
+                DeleteObject(Frame.hDarkBrush);
+            Frame.hDarkBrush = NULL;
             break;
     }
 

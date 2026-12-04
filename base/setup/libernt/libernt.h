@@ -136,6 +136,7 @@ typedef struct _SETUPDATA
     DWORD TimeZoneIndex;
     BOOL AutoDaylight;
     WCHAR TimeZoneName[128];
+    WCHAR FailureLog[2048];
 
 } SETUPDATA, *PSETUPDATA;
 
@@ -188,6 +189,7 @@ typedef enum _SETUP_PAGE
 #define SETUP_PAGE_CLOSE            0x8
 #define SETUP_PAGE_OPTIONAL         0x10
 #define SETUP_PAGE_SKIP_UPGRADE     0x20
+#define SETUP_PAGE_DARK             0x40
 
 typedef struct _SETUP_PAGE_INFO
 {
@@ -536,6 +538,59 @@ SetupMessage(
     _In_ INT DefaultButton,
     _In_opt_ PCWSTR MainInstruction,
     _In_opt_ PCWSTR Content);
+
+typedef struct _PROCESS_PAGE_LAYOUT
+{
+    SIZE BaseSize;
+    RECT RcAct;
+    RECT RcItem;
+    RECT RcProg;
+    RECT RcFail;
+} PROCESS_PAGE_LAYOUT, *PPROCESS_PAGE_LAYOUT;
+
+VOID
+SetupInitProcessPageLayout(
+    _In_ HWND hwndDlg,
+    _Out_ PPROCESS_PAGE_LAYOUT Layout);
+
+VOID
+SetupResizeProcessPage(
+    _In_ HWND hwndDlg,
+    _In_ const PROCESS_PAGE_LAYOUT* Layout,
+    _In_ INT Width,
+    _In_ INT Height);
+
+VOID
+SetupFinishProcessPage(
+    _In_ HWND hwndDlg,
+    _In_ BOOL Success,
+    _In_ UINT ActivityId,
+    _In_opt_ PCWSTR Failures,
+    _In_ UINT ButtonId);
+
+VOID
+SetupFormatErrorText(
+    _In_ DWORD Error,
+    _Out_writes_(cchMessage) PWSTR Message,
+    _In_ SIZE_T cchMessage,
+    _Out_writes_(cchCode) PWSTR Code,
+    _In_ SIZE_T cchCode);
+
+VOID
+SetupAppendFailureLine(
+    _Inout_updates_(cchLog) PWSTR Log,
+    _In_ SIZE_T cchLog,
+    _In_ PCWSTR Step,
+    _In_ DWORD Error);
+
+INT_PTR
+SetupFrameHandleCtlColor(
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam);
+
+VOID
+SetupFrameApplyListTheme(
+    _In_ HWND hList);
 
 #endif /* _LIBERNT_PCH_ */
 

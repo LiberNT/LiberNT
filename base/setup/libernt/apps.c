@@ -30,8 +30,24 @@
 #define INTERNET_WAIT_LIMIT     30000
 #define INTERNET_WAIT_POLL      1000
 
+#define COMPONENTS_HISTORY_KEY  L"SOFTWARE\\LiberNT\\Components\\History"
+
 POOBE_APP OobeApps;
 ULONG OobeAppCount;
+BOOL ShowAppsHistory;
+static volatile LONG AppsCancelled;
+
+VOID
+CancelOobeApps(VOID)
+{
+    InterlockedExchange(&AppsCancelled, 1);
+}
+
+BOOL
+IsOobeAppsCancelled(VOID)
+{
+    return InterlockedCompareExchange(&AppsCancelled, 0, 0) != 0;
+}
 
 static PCWSTR
 GetArchitectureName(VOID)
@@ -70,14 +86,109 @@ GetInfString(
 }
 
 static BOOL
-IsOobeAppPresent(
-    _In_ HINF hInf,
+ReadRegString(
+    _In_ HKEY hKey,
+    _In_ PCWSTR Name,
+    _Out_writes_(cchValue) PWSTR Value,
+    _In_ DWORD cchValue)
+{
+    DWORD Type = 0;
+    DWORD Size = cchValue * sizeof(WCHAR);
+
+    Value[0] = UNICODE_NULL;
+    if (RegQueryValueExW(hKey, Name, NULL, &Type, (LPBYTE)Value, &Size) != ERROR_SUCCESS ||
+        (Type != REG_SZ && Type != REG_EXPAND_SZ) || Size < sizeof(WCHAR))
+    {
+        Value[0] = UNICODE_NULL;
+        return FALSE;
+    }
+    Value[cchValue - 1] = UNICODE_NULL;
+    return TRUE;
+}
+
+static BOOL
+HasSuccessfulHistory(
     _In_ PCWSTR Section)
 {
-    WCHAR Path[MAX_PATH];
+    HKEY hRoot, hSub;
+    WCHAR KeyName[160], Component[128], Action[32];
+    DWORD Index, NameLen, Result, Type, Size;
+    BOOL Found = FALSE;
 
-    return GetInfString(hInf, Section, L"Detect", Path, ARRAYSIZE(Path)) &&
-           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, COMPONENTS_HISTORY_KEY, 0, KEY_READ, &hRoot) != ERROR_SUCCESS)
+        return FALSE;
+
+    for (Index = 0; !Found; Index++)
+    {
+        NameLen = ARRAYSIZE(KeyName);
+        if (RegEnumKeyExW(hRoot, Index, KeyName, &NameLen, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(hRoot, KeyName, 0, KEY_READ, &hSub) != ERROR_SUCCESS)
+            continue;
+        Size = sizeof(Result);
+        Type = 0;
+        if (ReadRegString(hSub, L"Component", Component, ARRAYSIZE(Component)) &&
+            _wcsicmp(Component, Section) == 0 &&
+            RegQueryValueExW(hSub, L"Result", NULL, &Type, (LPBYTE)&Result, &Size) == ERROR_SUCCESS &&
+            Type == REG_DWORD && Result == ERROR_SUCCESS &&
+            (!ReadRegString(hSub, L"Action", Action, ARRAYSIZE(Action)) || _wcsicmp(Action, L"install") == 0))
+        {
+            Found = TRUE;
+        }
+        RegCloseKey(hSub);
+    }
+
+    RegCloseKey(hRoot);
+    return Found;
+}
+
+static VOID
+SaveComponentHistory(
+    _In_ const OOBE_APP* App)
+{
+    SYSTEMTIME Now;
+    WCHAR Stamp[32], SubKey[256];
+    HKEY hKey;
+    DWORD Result = App->Result;
+
+    if (!App->Section[0])
+        return;
+
+    GetLocalTime(&Now);
+    StringCchPrintfW(Stamp, ARRAYSIZE(Stamp), L"%04u-%02u-%02u %02u:%02u:%02u",
+                     Now.wYear, Now.wMonth, Now.wDay, Now.wHour, Now.wMinute, Now.wSecond);
+    StringCchPrintfW(SubKey, ARRAYSIZE(SubKey), L"%s\\%04u%02u%02u%02u%02u%02u%03u-%s",
+                     COMPONENTS_HISTORY_KEY, Now.wYear, Now.wMonth, Now.wDay,
+                     Now.wHour, Now.wMinute, Now.wSecond, Now.wMilliseconds, App->Section);
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, SubKey, 0, NULL, 0, KEY_SET_VALUE, NULL, &hKey, NULL) != ERROR_SUCCESS)
+        return;
+
+    RegSetValueExW(hKey, L"Action", 0, REG_SZ, (const BYTE*)L"install", sizeof(L"install"));
+    RegSetValueExW(hKey, L"Component", 0, REG_SZ, (const BYTE*)App->Section,
+                   (DWORD)((wcslen(App->Section) + 1) * sizeof(WCHAR)));
+    RegSetValueExW(hKey, L"Name", 0, REG_SZ, (const BYTE*)App->Name,
+                   (DWORD)((wcslen(App->Name) + 1) * sizeof(WCHAR)));
+    RegSetValueExW(hKey, L"Url", 0, REG_SZ, (const BYTE*)App->Url,
+                   (DWORD)((wcslen(App->Url) + 1) * sizeof(WCHAR)));
+    if (App->Sha256[0])
+    {
+        RegSetValueExW(hKey, L"Sha256", 0, REG_SZ, (const BYTE*)App->Sha256,
+                       (DWORD)((wcslen(App->Sha256) + 1) * sizeof(WCHAR)));
+    }
+    RegSetValueExW(hKey, L"Installed", 0, REG_SZ, (const BYTE*)Stamp,
+                   (DWORD)((wcslen(Stamp) + 1) * sizeof(WCHAR)));
+    RegSetValueExW(hKey, L"Result", 0, REG_DWORD, (const BYTE*)&Result, sizeof(Result));
+    RegCloseKey(hKey);
+}
+
+static BOOL
+IsOobeAppPresent(
+    _In_ const OOBE_APP* App)
+{
+    if (HasOobeAppDetection(App))
+        return IsOobeAppDetected(App);
+    return HasSuccessfulHistory(App->Section);
 }
 
 ULONG
@@ -127,6 +238,7 @@ LoadOobeApps(
                 break;
             Items = NewItems;
             App = &Items[Count];
+            StringCchCopyW(App->Section, ARRAYSIZE(App->Section), AppSection);
 
             if (!GetInfString(hInf, AppSection, L"Name", App->Name, ARRAYSIZE(App->Name)) ||
                 !GetInfString(hInf, AppSection, L"Url", App->Url, ARRAYSIZE(App->Url)) ||
@@ -148,7 +260,11 @@ LoadOobeApps(
                 DPRINT1("Component %S has neither a signer nor a hash\n", AppSection);
                 continue;
             }
-            App->Present = IsOobeAppPresent(hInf, AppSection);
+            if (!GetInfString(hInf, AppSection, L"Detect", App->Detect, ARRAYSIZE(App->Detect)))
+                App->Detect[0] = UNICODE_NULL;
+            if (!GetInfString(hInf, AppSection, L"DetectReg", App->DetectReg, ARRAYSIZE(App->DetectReg)))
+                App->DetectReg[0] = UNICODE_NULL;
+            App->Present = IsOobeAppPresent(App);
             if (App->Present && !IncludePresent)
             {
                 DPRINT("Component %S is already present\n", App->Name);
@@ -217,7 +333,7 @@ FillAppList(
     ULONG Index;
     RECT rc;
 
-    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT);
+    ListView_SetExtendedListViewStyle(hList, LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     GetClientRect(hList, &rc);
 
     ZeroMemory(&Column, sizeof(Column));
@@ -297,16 +413,95 @@ AppsPageProc(
     _In_ WPARAM wParam,
     _In_ LPARAM lParam)
 {
+    static SIZE BaseSize;
+    static RECT RcList, RcSpace, RcNote, RcHist;
+    static HWND hNote;
     HWND hList = GetDlgItem(hwndDlg, IDC_APPLIST);
+    INT_PTR Brush;
+
+    Brush = SetupFrameHandleCtlColor(uMsg, wParam);
+    if (Brush)
+        return Brush;
 
     switch (uMsg)
     {
         case WM_INITDIALOG:
         {
+            RECT rc;
+            HWND hChild;
+
+            if (ShowAppsHistory)
+                SetResText(GetParent(hwndDlg), IDS_APPS_CAPTION);
             FillAppList(hList);
+            SetupFrameApplyListTheme(hList);
+            ShowDlgItem(hwndDlg, IDC_APPSHISTORY, ShowAppsHistory ? SW_SHOW : SW_HIDE);
             ShowAppSpace(hwndDlg);
+            GetClientRect(hwndDlg, &rc);
+            BaseSize.cx = rc.right - rc.left;
+            BaseSize.cy = rc.bottom - rc.top;
+            GetWindowRect(hList, &RcList);
+            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcList, 2);
+            GetWindowRect(GetDlgItem(hwndDlg, IDC_APPSPACE), &RcSpace);
+            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcSpace, 2);
+            GetWindowRect(GetDlgItem(hwndDlg, IDC_APPSHISTORY), &RcHist);
+            MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcHist, 2);
+            hNote = NULL;
+            for (hChild = GetWindow(hwndDlg, GW_CHILD); hChild; hChild = GetWindow(hChild, GW_HWNDNEXT))
+            {
+                if (GetDlgCtrlID(hChild) == -1)
+                {
+                    hNote = hChild;
+                    GetWindowRect(hNote, &RcNote);
+                    MapWindowPoints(HWND_DESKTOP, hwndDlg, (LPPOINT)&RcNote, 2);
+                    break;
+                }
+            }
             return FALSE;
         }
+
+        case WM_SIZE:
+        {
+            INT dx, dy, Width, Col0;
+
+            if (BaseSize.cx <= 0 || BaseSize.cy <= 0)
+                return TRUE;
+            dx = LOWORD(lParam) - BaseSize.cx;
+            dy = HIWORD(lParam) - BaseSize.cy;
+            SetWindowPos(hList, NULL, RcList.left, RcList.top,
+                         (RcList.right - RcList.left) + dx, (RcList.bottom - RcList.top) + dy,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(GetDlgItem(hwndDlg, IDC_APPSPACE), NULL, RcSpace.left, RcSpace.top + dy,
+                         (RcSpace.right - RcSpace.left) + dx, RcSpace.bottom - RcSpace.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            if (hNote)
+            {
+                SetWindowPos(hNote, NULL, RcNote.left, RcNote.top + dy,
+                             (RcNote.right - RcNote.left) + dx, RcNote.bottom - RcNote.top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                RedrawWindow(hNote, NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+            }
+            SetWindowPos(GetDlgItem(hwndDlg, IDC_APPSHISTORY), NULL, RcHist.left + dx, RcHist.top + dy,
+                         RcHist.right - RcHist.left, RcHist.bottom - RcHist.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+            RedrawWindow(GetDlgItem(hwndDlg, IDC_APPSPACE), NULL, NULL, RDW_INVALIDATE | RDW_ERASE);
+            Width = (RcList.right - RcList.left) + dx - GetSystemMetrics(SM_CXVSCROLL);
+            if (Width > 40)
+            {
+                Col0 = Width * 2 / 3;
+                ListView_SetColumnWidth(hList, 0, Col0);
+                ListView_SetColumnWidth(hList, 1, Width - Col0);
+            }
+            InvalidateRect(hList, NULL, FALSE);
+            return TRUE;
+        }
+
+        case WM_COMMAND:
+            if (LOWORD(wParam) == IDC_APPSHISTORY && HIWORD(wParam) == BN_CLICKED)
+            {
+                SetupFrameGoTo(hwndDlg, COMPONENT_PAGE_HISTORY);
+                return TRUE;
+            }
+            break;
 
         case WM_NOTIFY:
             if (((LPNMHDR)lParam)->idFrom == IDC_APPLIST && ((LPNMHDR)lParam)->code == LVN_ITEMCHANGED)
@@ -348,6 +543,189 @@ AppsPageProc(
             SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, 0);
             return TRUE;
         }
+    }
+
+    return FALSE;
+}
+
+typedef struct _COMPONENT_HISTORY_ENTRY
+{
+    WCHAR Key[160];
+    WCHAR Installed[32];
+    WCHAR Name[128];
+    WCHAR Url[512];
+    DWORD Result;
+} COMPONENT_HISTORY_ENTRY, *PCOMPONENT_HISTORY_ENTRY;
+
+static int __cdecl
+CompareHistoryDesc(
+    _In_ const void* Left,
+    _In_ const void* Right)
+{
+    const COMPONENT_HISTORY_ENTRY* A = (const COMPONENT_HISTORY_ENTRY*)Left;
+    const COMPONENT_HISTORY_ENTRY* B = (const COMPONENT_HISTORY_ENTRY*)Right;
+
+    return _wcsicmp(B->Key, A->Key);
+}
+
+static VOID
+FillHistoryList(
+    _In_ HWND hList)
+{
+    HKEY hRoot, hSub;
+    PCOMPONENT_HISTORY_ENTRY Entries = NULL, NewEntries;
+    ULONG Count = 0, Index;
+    WCHAR KeyName[160], Text[128], Msg[128], Code[16], ResultText[160];
+    DWORD NameLen, Type, Size;
+    LVITEMW Item;
+
+    ListView_DeleteAllItems(hList);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, COMPONENTS_HISTORY_KEY, 0, KEY_READ, &hRoot) != ERROR_SUCCESS)
+        return;
+
+    for (Index = 0;; Index++)
+    {
+        PCOMPONENT_HISTORY_ENTRY Entry;
+
+        NameLen = ARRAYSIZE(KeyName);
+        if (RegEnumKeyExW(hRoot, Index, KeyName, &NameLen, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(hRoot, KeyName, 0, KEY_READ, &hSub) != ERROR_SUCCESS)
+            continue;
+
+        NewEntries = Entries ? HeapReAlloc(ProcessHeap, HEAP_ZERO_MEMORY, Entries, (Count + 1) * sizeof(*Entries))
+                             : HeapAlloc(ProcessHeap, HEAP_ZERO_MEMORY, sizeof(*Entries));
+        if (!NewEntries)
+        {
+            RegCloseKey(hSub);
+            break;
+        }
+        Entries = NewEntries;
+        Entry = &Entries[Count++];
+        StringCchCopyW(Entry->Key, ARRAYSIZE(Entry->Key), KeyName);
+        ReadRegString(hSub, L"Installed", Entry->Installed, ARRAYSIZE(Entry->Installed));
+        if (!ReadRegString(hSub, L"Name", Entry->Name, ARRAYSIZE(Entry->Name)))
+            ReadRegString(hSub, L"Component", Entry->Name, ARRAYSIZE(Entry->Name));
+        ReadRegString(hSub, L"Url", Entry->Url, ARRAYSIZE(Entry->Url));
+        Size = sizeof(Entry->Result);
+        Type = 0;
+        if (RegQueryValueExW(hSub, L"Result", NULL, &Type, (LPBYTE)&Entry->Result, &Size) != ERROR_SUCCESS ||
+            Type != REG_DWORD)
+        {
+            Entry->Result = ERROR_SUCCESS;
+        }
+        RegCloseKey(hSub);
+    }
+    RegCloseKey(hRoot);
+
+    if (Count > 1)
+        qsort(Entries, Count, sizeof(*Entries), CompareHistoryDesc);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_TEXT;
+        Item.iItem = (INT)Index;
+        Item.pszText = Entries[Index].Installed;
+        Item.iItem = ListView_InsertItem(hList, &Item);
+        ListView_SetItemText(hList, Item.iItem, 1, Entries[Index].Name);
+        ListView_SetItemText(hList, Item.iItem, 2,
+                             (PWSTR)GetUrlHost(Entries[Index].Url, Text, ARRAYSIZE(Text)));
+        if (Entries[Index].Result == ERROR_SUCCESS)
+        {
+            LoadStringW(GetModuleHandleW(NULL), IDS_APPS_RESULT_OK, ResultText, ARRAYSIZE(ResultText));
+        }
+        else
+        {
+            OobeResultText(Entries[Index].Result, Msg, ARRAYSIZE(Msg), Code, ARRAYSIZE(Code));
+            LoadPrintfW(ResultText, ARRAYSIZE(ResultText), IDS_APPS_RESULT_FAILED, Code);
+        }
+        ListView_SetItemText(hList, Item.iItem, 3, ResultText);
+    }
+
+    if (Entries)
+        HeapFree(ProcessHeap, 0, Entries);
+}
+
+INT_PTR
+CALLBACK
+AppsHistoryPageProc(
+    _In_ HWND hwndDlg,
+    _In_ UINT uMsg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    static const INT Pct[4] = { 24, 34, 22, 20 };
+    HWND hList = GetDlgItem(hwndDlg, IDC_APPSHISTORY_LIST);
+    INT_PTR Brush;
+
+    Brush = SetupFrameHandleCtlColor(uMsg, wParam);
+    if (Brush)
+        return Brush;
+
+    switch (uMsg)
+    {
+        case WM_INITDIALOG:
+        {
+            static const UINT Cols[4] = {
+                IDS_APPS_COL_DATE, IDS_APPS_COL_NAME, IDS_APPS_COL_SOURCE, IDS_APPS_COL_RESULT
+            };
+            LVCOLUMNW Column;
+            WCHAR Text[64];
+            RECT rc;
+            INT Width, Used = 0, i;
+
+            ListView_SetExtendedListViewStyle(hList, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
+            SetupFrameApplyListTheme(hList);
+            GetClientRect(hList, &rc);
+            Width = (rc.right - rc.left) - GetSystemMetrics(SM_CXVSCROLL);
+            for (i = 0; i < 4; i++)
+            {
+                ZeroMemory(&Column, sizeof(Column));
+                Column.mask = LVCF_TEXT | LVCF_WIDTH;
+                LoadStringW(GetModuleHandleW(NULL), Cols[i], Text, ARRAYSIZE(Text));
+                Column.pszText = Text;
+                Column.cx = (i == 3) ? (Width - Used) : (Width * Pct[i] / 100);
+                Used += Column.cx;
+                ListView_InsertColumn(hList, i, &Column);
+            }
+            return FALSE;
+        }
+
+        case WM_SIZE:
+        {
+            INT cx = LOWORD(lParam), cy = HIWORD(lParam);
+            INT Width, Used = 0, i;
+
+            if (cx > 0 && cy > 4)
+            {
+                SetWindowPos(hList, NULL, 0, 0, cx, cy - 4, SWP_NOZORDER | SWP_NOACTIVATE);
+                Width = cx - GetSystemMetrics(SM_CXVSCROLL);
+                if (Width > 40)
+                {
+                    for (i = 0; i < 4; i++)
+                    {
+                        INT ColW = (i == 3) ? (Width - Used) : (Width * Pct[i] / 100);
+                        Used += ColW;
+                        ListView_SetColumnWidth(hList, i, ColW);
+                    }
+                }
+                InvalidateRect(hList, NULL, FALSE);
+            }
+            return TRUE;
+        }
+
+        case SPN_SETACTIVE:
+            SetupFrameShowButtons(hwndDlg, TRUE, TRUE, TRUE);
+            SetupFrameSetButtons(hwndDlg, TRUE, FALSE);
+            SetupFrameSetButtonText(hwndDlg, IDCANCEL, IDS_CLOSEBTN);
+            FillHistoryList(hList);
+            SetFocus(hList);
+            return TRUE;
+
+        case SPN_WIZBACK:
+            SetupFrameGoTo(hwndDlg, COMPONENT_PAGE_APPS);
+            return TRUE;
     }
 
     return FALSE;
@@ -500,6 +878,13 @@ DownloadFile(
             LastChange = GetTickCount();
         }
 
+        if (IsOobeAppsCancelled())
+        {
+            hrJob = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+            IBackgroundCopyJob_Cancel(Job);
+            break;
+        }
+
         if (State == BG_JOB_STATE_TRANSFERRED)
         {
             hr = IBackgroundCopyJob_Complete(Job);
@@ -639,16 +1024,6 @@ FileSignedBy(
     return Match;
 }
 
-static BOOL
-IsInstallSuccess(
-    _In_ DWORD Code)
-{
-    return Code == ERROR_SUCCESS ||
-           Code == ERROR_SUCCESS_REBOOT_REQUIRED ||
-           Code == ERROR_SUCCESS_REBOOT_INITIATED ||
-           Code == ERROR_PRODUCT_VERSION;
-}
-
 static DWORD
 RunPackage(
     _In_ POOBE_APP App,
@@ -690,19 +1065,11 @@ OobeResultText(
     _Out_writes_(cchCode) PWSTR Code,
     _In_ SIZE_T cchCode)
 {
-    SIZE_T Length;
+    WCHAR Fallback[128];
 
-    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK,
-                        NULL, Result, 0, Message, (DWORD)cchMessage, NULL) &&
-        !LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Message, (INT)cchMessage))
-        Message[0] = UNICODE_NULL;
-    Length = wcslen(Message);
-    while (Length && (Message[Length - 1] == L' ' || Message[Length - 1] == L'\r' || Message[Length - 1] == L'\n'))
-        Message[--Length] = UNICODE_NULL;
-    if (Result & 0x80000000)
-        StringCchPrintfW(Code, cchCode, L"0x%08lx", Result);
-    else
-        StringCchPrintfW(Code, cchCode, L"%lu", Result);
+    Fallback[0] = UNICODE_NULL;
+    LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Fallback, ARRAYSIZE(Fallback));
+    FormatOobeResultText(Result, Fallback, Message, cchMessage, Code, cchCode);
 }
 
 DWORD
@@ -715,6 +1082,7 @@ InstallOobeApp(
     ULONGLONG FreeMb;
     HRESULT hr;
     BOOL Trusted;
+    DWORD ExitCode;
 
     if (GetSystemDriveSpace(NULL, &FreeMb) && App->SpaceMb > FreeMb)
     {
@@ -747,6 +1115,7 @@ InstallOobeApp(
     {
         DPRINT1("Download of %S failed, hr 0x%08lx\n", App->Url, hr);
         App->Result = (DWORD)hr;
+        SaveComponentHistory(App);
         return App->Result;
     }
 
@@ -755,6 +1124,7 @@ InstallOobeApp(
     {
         DeleteFileW(Path);
         App->Result = (DWORD)TRUST_E_NOSIGNATURE;
+        SaveComponentHistory(App);
         return App->Result;
     }
 
@@ -763,22 +1133,26 @@ InstallOobeApp(
     SetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE,
                       GetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE) | PBS_MARQUEE);
     SendMessageW(Progress->hwndProgress, PBM_SETMARQUEE, TRUE, 0);
-    App->Result = RunPackage(App, Path);
+    ExitCode = RunPackage(App, Path);
     SendMessageW(Progress->hwndProgress, PBM_SETMARQUEE, FALSE, 0);
     SetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE,
                       GetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE) & ~PBS_MARQUEE);
     DeleteFileW(Path);
 
-    if (IsInstallSuccess(App->Result))
+    App->Result = ConfirmOobeInstall(App, ExitCode);
+    if (App->Result == ERROR_SUCCESS)
     {
         DPRINT1("Component %S installed\n", App->Name);
-        App->Result = ERROR_SUCCESS;
     }
     else
     {
         WCHAR Message[256], Code[16];
+        if (IsOobeInstallSuccess(ExitCode))
+            DPRINT1("Component %S returned %lu but %S is not there\n", App->Name, ExitCode,
+                    App->Detect[0] ? App->Detect : App->DetectReg);
         OobeResultText(App->Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
         DPRINT1("Component %S was not installed: %S (%S)\n", App->Name, Message, Code);
     }
+    SaveComponentHistory(App);
     return App->Result;
 }

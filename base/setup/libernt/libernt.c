@@ -90,19 +90,25 @@ SetMarquee(
 }
 
 static VOID
+AppendSetupLogText(
+    _In_ PCWSTR Line)
+{
+    if (SetupData.FailureLog[0])
+        StringCchCatW(SetupData.FailureLog, ARRAYSIZE(SetupData.FailureLog), L"\r\n");
+    StringCchCatW(SetupData.FailureLog, ARRAYSIZE(SetupData.FailureLog), Line);
+}
+
+static VOID
 ReportStepFailure(
     _In_ UINT StepId,
     _In_ ULONG Status)
 {
     WCHAR Step[256];
-    WCHAR Text[512];
 
     if (!LoadStringW(SetupData.hInstance, StepId, Step, ARRAYSIZE(Step)))
-        Step[0] = UNICODE_NULL;
-    LoadPrintfW(Text, ARRAYSIZE(Text), IDS_INSTALL_STEP_FAILED, Step, Status);
+        StringCchPrintfW(Step, ARRAYSIZE(Step), L"Step %u", StepId);
+    SetupAppendFailureLine(SetupData.FailureLog, ARRAYSIZE(SetupData.FailureLog), Step, Status);
     DPRINT1("Setup step %u failed with 0x%08lx\n", StepId, Status);
-    SetupMessage(GetParent(UiContext.hwndDlg), TD_ERROR_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE,
-                 MAKEINTRESOURCEW(IDS_INSTALL_FAILED), Text);
 }
 
 static BOOLEAN
@@ -161,19 +167,26 @@ FsVolCallback(
         case FSVOLNOTIFY_FORMATERROR:
         {
             PFORMAT_VOLUME_INFO FmtInfo = (PFORMAT_VOLUME_INFO)Param1;
-            WCHAR Reason[64];
+            WCHAR Message[256];
+            WCHAR Code[16];
+            WCHAR Reason[300];
             WCHAR Text[512];
 
             if (FormatOutput[0])
+            {
                 StringCchCopyW(Reason, ARRAYSIZE(Reason), FormatOutput);
+            }
             else
-                StringCchPrintfW(Reason, ARRAYSIZE(Reason), L"0x%08lx", FmtInfo->ErrorStatus);
+            {
+                SetupFormatErrorText(FmtInfo->ErrorStatus, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
+                StringCchPrintfW(Reason, ARRAYSIZE(Reason), L"%s (%s)", Message, Code);
+            }
             LoadPrintfW(Text, ARRAYSIZE(Text), IDS_FORMAT_FAILED,
                         FmtInfo->Volume->Info.DeviceName,
                         FmtInfo->FileSystemName ? FmtInfo->FileSystemName : L"",
                         Reason);
-            SetupMessage(GetParent(UiContext.hwndDlg), TD_ERROR_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE,
-                         MAKEINTRESOURCEW(IDS_INSTALL_FAILED), Text);
+            DPRINT1("Format failed: %S\n", Text);
+            AppendSetupLogText(Text);
             return FSVOL_ABORT;
         }
 
@@ -186,8 +199,8 @@ FsVolCallback(
             {
                 LoadPrintfW(Text, ARRAYSIZE(Text), IDS_CHECK_FAILED,
                             ChkInfo->Volume->Info.DeviceName, ChkInfo->ErrorStatus);
-                SetupMessage(GetParent(UiContext.hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON, IDOK,
-                             NULL, Text);
+                DPRINT1("Volume check warning: %S\n", Text);
+                AppendSetupLogText(Text);
             }
             return FSVOL_SKIP;
         }
@@ -822,6 +835,7 @@ InstallPageProc(
     _In_ WPARAM wParam,
     _In_ LPARAM lParam)
 {
+    static PROCESS_PAGE_LAYOUT Layout;
     PSETUPDATA pSetupData = (PSETUPDATA)GetWindowLongPtrW(hwndDlg, GWLP_USERDATA);
 
     switch (uMsg)
@@ -831,7 +845,12 @@ InstallPageProc(
             SetWindowLongPtrW(hwndDlg, GWLP_USERDATA, (DWORD_PTR)pSetupData);
             SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, L"");
             SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
+            SetupInitProcessPageLayout(hwndDlg, &Layout);
             break;
+
+        case WM_SIZE:
+            SetupResizeProcessPage(hwndDlg, &Layout, LOWORD(lParam), HIWORD(lParam));
+            return TRUE;
 
         case WM_SETCURSOR:
             if (!hWaitCursor)
@@ -937,6 +956,7 @@ InstallPageProc(
 
             pSetupData->bStopInstall = FALSE;
             pSetupData->bInstalled = FALSE;
+            pSetupData->FailureLog[0] = UNICODE_NULL;
             pSetupData->hHaltInstallEvent = CreateEventW(NULL, TRUE, TRUE, NULL);
             if (pSetupData->hHaltInstallEvent)
             {
@@ -958,13 +978,6 @@ InstallPageProc(
         {
             HWND hWndParent = GetParent(hwndDlg);
             BOOL Success = !!wParam;
-
-            if (!Success && !pSetupData->bStopInstall)
-            {
-                EnableSetupCancel(hWndParent, TRUE);
-                InterlockedOr8((PCHAR)&pSetupData->bStopInstall, SETUP_ABORT_INSTALL);
-                break;
-            }
 
             EnableSetupCancel(hWndParent, FALSE);
 

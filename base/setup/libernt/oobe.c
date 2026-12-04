@@ -38,8 +38,9 @@ static INT_PTR CALLBACK StoragePageProc(HWND, UINT, WPARAM, LPARAM);
 
 static const SETUP_PAGE_INFO ComponentPages[] =
 {
-    { IDD_APPSPAGE,     AppsPageProc,     IDS_APPSTITLE,        IDS_APPSSUBTITLE,        SETUP_PAGE_CLOSE },
-    { IDD_PROCESSPAGE,  FinishPageProc,   IDS_OOBE_FINISHTITLE, IDS_OOBE_FINISHSUBTITLE, SETUP_PAGE_CLOSE },
+    { IDD_APPSPAGE,        AppsPageProc,        IDS_APPSTITLE,         IDS_APPSSUBTITLE,         SETUP_PAGE_CLOSE | SETUP_PAGE_DARK },
+    { IDD_PROCESSPAGE,     FinishPageProc,      IDS_OOBE_FINISHTITLE,  IDS_OOBE_FINISHSUBTITLE,  SETUP_PAGE_DARK },
+    { IDD_APPSHISTORYPAGE, AppsHistoryPageProc, IDS_APPS_HISTORYTITLE, IDS_APPS_HISTORYSUBTITLE, SETUP_PAGE_BACK | SETUP_PAGE_CLOSE | SETUP_PAGE_DARK },
 };
 
 static BOOL ComponentsOnly;
@@ -683,6 +684,8 @@ Components:
     hrCom = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     for (Index = 0; Index < OobeAppCount; Index++)
     {
+        if (IsOobeAppsCancelled())
+            break;
         if (OobeApps[Index].Selected)
             InstallOobeApp(&OobeApps[Index], &Context->Progress);
     }
@@ -693,41 +696,43 @@ Components:
     return ERROR_SUCCESS;
 }
 
-static VOID
+static ULONG
+FormatFailedApps(
+    _In_ PCWSTR Separator,
+    _Out_writes_(cchText) PWSTR Text,
+    _In_ SIZE_T cchText)
+{
+    WCHAR Format[64];
+    WCHAR Unknown[128];
+
+    if (!LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_APP_FAILED, Format, ARRAYSIZE(Format)))
+        StringCchCopyW(Format, ARRAYSIZE(Format), L"%s: %s (%s)");
+    Unknown[0] = UNICODE_NULL;
+    LoadStringW(GetModuleHandleW(NULL), IDS_OOBE_UNKNOWN_ERROR, Unknown, ARRAYSIZE(Unknown));
+    return FormatOobeFailedApps(OobeApps, OobeAppCount, Format, Unknown, Separator, Text, cchText);
+}
+
+static BOOL
 ReportFinish(
     _In_ HWND hwndDlg,
     _In_ DWORD AccountError)
 {
-    WCHAR Text[2048];
-    WCHAR Line[512];
-    ULONG Index;
+    WCHAR Text[4096];
 
     if (AccountError != NERR_Success)
     {
         LoadPrintfW(Text, ARRAYSIZE(Text), IDS_OOBE_ACCOUNT_FAILED, AccountError);
         SetupMessage(GetParent(hwndDlg), TD_ERROR_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL, Text);
-        return;
+        return FALSE;
     }
 
-    Text[0] = UNICODE_NULL;
-    for (Index = 0; Index < OobeAppCount; Index++)
-    {
-        if (!OobeApps[Index].Selected || OobeApps[Index].Result == ERROR_SUCCESS)
-            continue;
-        {
-            WCHAR Message[256], Code[16];
-            OobeResultText(OobeApps[Index].Result, Message, ARRAYSIZE(Message), Code, ARRAYSIZE(Code));
-            LoadPrintfW(Line, ARRAYSIZE(Line), IDS_OOBE_APP_FAILED, OobeApps[Index].Name, Message, Code);
-        }
-        StringCchCatW(Text, ARRAYSIZE(Text), Line);
-        StringCchCatW(Text, ARRAYSIZE(Text), L"\n");
-    }
-
-    if (Text[0])
+    if (FormatFailedApps(L"\n", Text, ARRAYSIZE(Text)) != 0)
     {
         SetupMessage(GetParent(hwndDlg), TD_WARNING_ICON, TDCBF_OK_BUTTON, IDOK,
                      MAKEINTRESOURCEW(IDS_OOBE_APPS_FAILED), Text);
+        return FALSE;
     }
+    return TRUE;
 }
 
 static INT_PTR
@@ -739,16 +744,33 @@ FinishPageProc(
     _In_ LPARAM lParam)
 {
     static FINISH_CONTEXT Context;
+    static PROCESS_PAGE_LAYOUT Layout;
+    static BOOL InstallDone;
     HANDLE hThread;
+    INT_PTR Brush;
+
+    Brush = SetupFrameHandleCtlColor(uMsg, wParam);
+    if (Brush)
+        return Brush;
 
     switch (uMsg)
     {
         case WM_INITDIALOG:
             SetDlgItemTextW(hwndDlg, IDC_ACTIVITY, L"");
             SetDlgItemTextW(hwndDlg, IDC_ITEM, L"");
+            SetupInitProcessPageLayout(hwndDlg, &Layout);
             return FALSE;
 
+        case WM_SIZE:
+            SetupResizeProcessPage(hwndDlg, &Layout, LOWORD(lParam), HIWORD(lParam));
+            return TRUE;
+
         case SPN_SETACTIVE:
+            InstallDone = FALSE;
+            SetDlgItemTextW(hwndDlg, IDC_PROCESS_FAILURES, L"");
+            ShowDlgItem(hwndDlg, IDC_PROCESS_FAILURES, SW_HIDE);
+            ShowDlgItem(hwndDlg, IDC_ITEM, SW_SHOW);
+            SendMessageW(GetDlgItem(hwndDlg, IDC_PROCESSPROGRESS), PBM_SETSTATE, PBST_NORMAL, 0);
             SetupFrameShowButtons(hwndDlg, FALSE, FALSE, TRUE);
             SetTimer(hwndDlg, 1, OOBE_APPLY_TIMEOUT, NULL);
             Context.hwndDlg = hwndDlg;
@@ -763,9 +785,38 @@ FinishPageProc(
             return TRUE;
 
         case SPN_WIZBACK:
-        case SPN_WIZNEXT:
+            if (ComponentsOnly && InstallDone)
+            {
+                SetupFrameGoTo(hwndDlg, COMPONENT_PAGE_APPS);
+                return TRUE;
+            }
             SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
             return TRUE;
+
+        case SPN_WIZNEXT:
+            if (ComponentsOnly && InstallDone)
+            {
+                EndDialog(GetParent(hwndDlg), IDOK);
+                return TRUE;
+            }
+            SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, -1);
+            return TRUE;
+
+        case SPN_QUERYCANCEL:
+            if (ComponentsOnly)
+            {
+                if (InstallDone)
+                {
+                    EndDialog(GetParent(hwndDlg), IDOK);
+                    SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
+                    return TRUE;
+                }
+                CancelOobeApps();
+                EnableSetupCancel(GetParent(hwndDlg), FALSE);
+                SetWindowLongPtrW(hwndDlg, DWLP_MSGRESULT, TRUE);
+                return TRUE;
+            }
+            return FALSE;
 
         case PM_APPLY_DONE:
             KillTimer(hwndDlg, 1);
@@ -777,10 +828,25 @@ FinishPageProc(
             return TRUE;
 
         case PM_INSTALL_DONE:
+        {
             KillTimer(hwndDlg, 1);
-            ReportFinish(hwndDlg, (DWORD)wParam);
-            EndDialog(GetParent(hwndDlg), IDOK);
+            if (ComponentsOnly && !IsOobeAppsCancelled())
+            {
+                WCHAR Text[4096];
+                ULONG Failed = FormatFailedApps(L"\r\n", Text, ARRAYSIZE(Text));
+                BOOL AllInstalled = ((DWORD)wParam == ERROR_SUCCESS && Failed == 0);
+
+                InstallDone = TRUE;
+                SetupFinishProcessPage(hwndDlg, AllInstalled,
+                                       AllInstalled ? IDS_APPS_DONE : IDS_OOBE_APPS_FAILED,
+                                       Failed != 0 ? Text : NULL, IDS_FINISHBTN);
+                return TRUE;
+            }
+            if (!IsOobeAppsCancelled())
+                ReportFinish(hwndDlg, (DWORD)wParam);
+            EndDialog(GetParent(hwndDlg), IsOobeAppsCancelled() ? IDCANCEL : IDOK);
             return TRUE;
+        }
     }
 
     return FALSE;
@@ -1028,6 +1094,7 @@ wWinMain(
     ULONG FirstPage;
 
     ComponentsOnly = (wcsstr(lpszCmdLine, L"/components") != NULL);
+    ShowAppsHistory = ComponentsOnly;
     UnattendedComponents = (wcsstr(lpszCmdLine, L"/unattended") != NULL);
     ProcessHeap = GetProcessHeap();
     SetupData.hInstance = hInst;

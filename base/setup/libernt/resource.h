@@ -29,11 +29,13 @@
 #define IDC_ACTIVITY         2061
 #define IDC_ITEM             2062
 #define IDC_PROCESSPROGRESS  2063
+#define IDC_PROCESS_FAILURES 2064
 
 #define IDD_FINISHPAGE       2070
 #define IDC_FINISHTEXT       2072
 #define IDC_RESTART_PROGRESS 2073
 #define IDC_FINISHLOGO       2074
+#define IDC_FINISH_FAILURES  2075
 
 #define IDD_ACCOUNTPAGE      2110
 #define IDC_COMPUTERNAME     2111
@@ -76,6 +78,9 @@
 #define IDD_APPSPAGE         2260
 #define IDC_APPLIST          2261
 #define IDC_APPSPACE         2262
+#define IDC_APPSHISTORY      2263
+#define IDD_APPSHISTORYPAGE  2264
+#define IDC_APPSHISTORY_LIST 2265
 
 #define IDD_STORAGEPAGE      2270
 #define IDC_STORAGEINFO      2271
@@ -333,6 +338,15 @@
 #define IDS_OOBE_APPS_NOSPACE       5625
 #define IDS_OOBE_APPS_NOSPACE_TEXT  5626
 #define IDS_APPS_INSTALLED          5628
+#define IDS_APPS_HISTORYTITLE       5629
+#define IDS_APPS_HISTORYSUBTITLE    5630
+#define IDS_APPS_COL_DATE           5631
+#define IDS_APPS_COL_RESULT         5632
+#define IDS_APPS_RESULT_OK          5633
+#define IDS_APPS_RESULT_FAILED      5634
+#define IDS_APPS_CAPTION            5635
+#define IDS_APPS_DONE               5636
+#define IDS_FINISHBTN               5637
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701
