@@ -77,6 +77,8 @@ extern void func_CreateFileDirectory(void);
 extern void func_CreateProcess(void);
 extern void func_CustomLocaleConversionContext(void);
 extern void func_CustomLocaleQueryContext(void);
+extern void func_CustomLocaleResolutionContext(void);
+extern void func_CustomLocaleValidationContext(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
@@ -388,6 +390,8 @@ const struct test winetest_testlist[] =
     { "CreateProcess",               func_CreateProcess },
     { "CustomLocaleConversionContext", func_CustomLocaleConversionContext },
     { "CustomLocaleQueryContext",   func_CustomLocaleQueryContext },
+    { "CustomLocaleResolutionContext", func_CustomLocaleResolutionContext },
+    { "CustomLocaleValidationContext", func_CustomLocaleValidationContext },
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
     { "JobCloseAssign",              func_JobCloseAssign },

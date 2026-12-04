@@ -7172,8 +7172,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocale( LCID lcid, DWORD flags )
  */
 BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 {
+    const NLS_LOCALE_LCNAME_INDEX *entry;
+
     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
-    return !!find_lcname_entry( locale );
+    entry = find_lcname_entry( locale );
+#ifdef __REACTOS__
+    if (entry) remember_custom_locale( entry->id, get_locale_data( entry->idx ) );
+#endif
+    return !!entry;
 }
 
 /******************************************************************************
@@ -7539,6 +7545,9 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
     UINT pos, datalen;
     const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
 
+#ifdef __REACTOS__
+    if (locale) remember_custom_locale( lcid, locale );
+#endif
     if (!locale)
     {
         static const WCHAR valid[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
