@@ -279,7 +279,6 @@ _FUNCTION_ {
             int st = 0; int suppress = 0; int width = 0;
             int width_specified = 0;
 	    int base;
-	    int h_prefix = 0;
 	    int l_prefix = 0;
 	    int L_prefix = 0;
 	    int w_prefix = 0;
@@ -304,7 +303,7 @@ _FUNCTION_ {
                 }
 
 		switch(*format) {
-		case 'h': h_prefix++; width_score--; break;
+		case 'h': width_score--; break;
 		case 'l':
                     if(*(format+1) == 'l') {
                         I64_prefix = 1;
@@ -463,11 +462,8 @@ _FUNCTION_ {
                     if (!suppress) {
 #define _SET_NUMBER_(type) *va_arg(ap, type*) = negative ? -cur : cur
 			if (I64_prefix) _SET_NUMBER_(LONGLONG);
+			else if (width_score - w_prefix + L_prefix == -1) _SET_NUMBER_(short int);
 			else if (l_prefix) _SET_NUMBER_(LONG);
-			else if (h_prefix == 1) _SET_NUMBER_(short int);
-#if _MSVCR_VER >= 140
-                        else if (h_prefix == 2) _SET_NUMBER_(char);
-#endif
 			else _SET_NUMBER_(int);
 		    }
                 }
