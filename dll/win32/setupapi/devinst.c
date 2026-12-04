@@ -7749,6 +7749,29 @@ InstallExtensionSoftware(
     DereferenceInfFile(Details);
 }
 
+static BOOL
+InstallDriverClass(
+    IN HWND hwndParent,
+    IN struct DriverInfoElement *SelectedDriver,
+    IN DWORD InstallFlags)
+{
+    WCHAR SectionName[MAX_PATH];
+
+    ASSERT(SelectedDriver != NULL);
+    ASSERT(SelectedDriver->InfFileDetails != NULL);
+
+    if (!SetupDiGetActualSectionToInstallW(SelectedDriver->InfFileDetails->hInf, L"ClassInstall32", SectionName,
+                                           ARRAYSIZE(SectionName), NULL, NULL) ||
+        SetupGetLineCountW(SelectedDriver->InfFileDetails->hInf, SectionName) == -1)
+    {
+        return TRUE;
+    }
+
+    /* FIXME: the class description of ClassInstall32 lands in the default value instead of an indirect ClassDesc string */
+    return SetupDiInstallClassExW(hwndParent, SelectedDriver->Details.InfFileName, InstallFlags & DI_QUIETINSTALL,
+                                  NULL, NULL, NULL, NULL);
+}
+
 /***********************************************************************
  *		SetupDiInstallDevice (SETUPAPI.@)
  */
@@ -7890,6 +7913,9 @@ SetupDiInstallDevice(
 
     Result = SETUPAPI_PublishSelectedDriver(SelectedDriver);
     if (!Result)
+        goto cleanup;
+
+    if (!InstallDriverClass(InstallParams.hwndParent, SelectedDriver, InstallParams.Flags))
         goto cleanup;
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
