@@ -286,6 +286,7 @@ list(APPEND SOURCE
     WindowPosInsertAfter.c
     WindowProcCallbackFailure.c
     WindowProcRegisters.c
+    WindowCreateTerminate.c
     WndProc.c
     wsprintf.c)
 
