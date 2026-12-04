@@ -43,6 +43,18 @@ check('VidSchPolicySubmitRoomStatus(' in branch, 'the full-stream branch asks th
 check(re.search(r'Deadline = KeQueryInterruptTime\(\)', branch) is not None, 'the next room wait gets a new slice')
 check('DxgkBeginKmdTransactionPastMonitorPower(Adapter)' in branch, 'the transaction the room wait released is taken back')
 
+tail = body[body.find('continue;', body.find('if (Status == STATUS_RETRY)')):] if retry else ''
+check(re.search(r'KeQueryInterruptTime\(\)\s*>=\s*Deadline\)\s*\n\s*break;', tail) is None,
+      'a busy scheduler does not end the submission when the slice runs out')
+check(tail.count('VidSchPolicySubmitRoomStatus(') == 1, 'a busy scheduler asks the room rule whether to keep waiting')
+wait = tail.find('KeWaitForSingleObject(&Adapter->FenceProgressEvent')
+clear = tail.find('KeClearEvent(&Adapter->FenceProgressEvent)')
+check(wait >= 0, 'a busy scheduler waits for fence progress instead of spinning')
+check(0 <= wait < clear, 'the progress event is cleared after each wait, before the retry it guards')
+check(tail.find('DxgkEndKmdTransaction(Adapter)') in range(0, wait if wait >= 0 else 0),
+      'the KMD transaction is released before the progress wait')
+check('FIXME: a full scheduler queue' not in body, 'no busy path is left failing the submission')
+
 fixture = r'''
 #include <stdio.h>
 typedef unsigned char BOOLEAN;
