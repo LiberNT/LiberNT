@@ -15866,6 +15866,46 @@ done:
     ok(!refcount, "Device has %lu references left.\n", refcount);
 }
 
+static void check_swapchain_backbuffer(ID3D11Device *device, IDXGISwapChain *swapchain,
+        DXGI_FORMAT format, DWORD expected)
+{
+    static const float clear_color[] = {1.0f, 0.0f, 0.25f, 1.0f};
+    ID3D11DeviceContext *context;
+    ID3D11RenderTargetView *view;
+    D3D11_TEXTURE2D_DESC desc;
+    struct resource_readback rb;
+    ID3D11Texture2D *buffer;
+    DWORD color;
+    HRESULT hr;
+
+    hr = IDXGISwapChain_GetBuffer(swapchain, 0, &IID_ID3D11Texture2D, (void **)&buffer);
+    ok(hr == S_OK, "Failed to get back buffer for format %#x, hr %#lx.\n", format, hr);
+    if (FAILED(hr))
+        return;
+
+    ID3D11Texture2D_GetDesc(buffer, &desc);
+    ok(desc.Format == format, "Got back buffer format %#x, expected %#x.\n", desc.Format, format);
+    hr = ID3D11Device_CreateRenderTargetView(device, (ID3D11Resource *)buffer, NULL, &view);
+    ok(hr == S_OK, "Failed to create back buffer view for format %#x, hr %#lx.\n", format, hr);
+    if (SUCCEEDED(hr))
+    {
+        ID3D11Device_GetImmediateContext(device, &context);
+        ID3D11DeviceContext_ClearRenderTargetView(context, view, clear_color);
+        get_texture_readback(buffer, 0, &rb);
+        ok(!!rb.resource, "Failed to read back format %#x.\n", format);
+        if (rb.resource)
+        {
+            color = get_readback_color(&rb, 0, 0, 0);
+            ok(compare_color(color, expected, 1), "Got color %#lx, expected %#lx (format %#x).\n",
+                    color, expected, format);
+            release_resource_readback(&rb);
+        }
+        ID3D11DeviceContext_Release(context);
+        ID3D11RenderTargetView_Release(view);
+    }
+    ID3D11Texture2D_Release(buffer);
+}
+
 static void test_swapchain_formats(const D3D_FEATURE_LEVEL feature_level)
 {
     DXGI_SWAP_CHAIN_DESC swapchain_desc;
@@ -15948,6 +15988,13 @@ static void test_swapchain_formats(const D3D_FEATURE_LEVEL feature_level)
                     hr, expected_hr, format);
         if (FAILED(hr))
             continue;
+        if (feature_level == D3D_FEATURE_LEVEL_9_1)
+        {
+            if (format == DXGI_FORMAT_R8G8B8A8_UNORM)
+                check_swapchain_backbuffer(device, swapchain, format, 0xff4000ff);
+            else if (format == DXGI_FORMAT_B8G8R8A8_UNORM)
+                check_swapchain_backbuffer(device, swapchain, format, 0xffff0040);
+        }
         refcount = IDXGISwapChain_Release(swapchain);
         ok(!refcount, "Swapchain has %lu references left.\n", refcount);
     }
