@@ -1194,6 +1194,34 @@ TestMachines(VOID)
     printf("EMUTEST: a riscv64 machine runs riscv64, AMD64 and x86 user mode\n");
 }
 
+static
+VOID
+TestArm64EcStackProbeExports(VOID)
+{
+    typedef BOOL (WINAPI *PIS_WOW64_PROCESS2)(HANDLE, PUSHORT, PUSHORT);
+    HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
+    HMODULE KernelBase = GetModuleHandleW(L"kernelbase.dll");
+    PIS_WOW64_PROCESS2 pIsWow64Process2 = (PIS_WOW64_PROCESS2)GetProcAddress(Kernel32, "IsWow64Process2");
+    USHORT ProcessMachine, NativeMachine;
+    FARPROC FromKernelBase, FromKernel32;
+
+    if (RtlImageNtHeader(GetModuleHandleW(NULL))->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+        !pIsWow64Process2 || !pIsWow64Process2(GetCurrentProcess(), &ProcessMachine, &NativeMachine) ||
+        NativeMachine != IMAGE_FILE_MACHINE_ARM64)
+    {
+        return;
+    }
+
+    CHECK(KernelBase != NULL);
+    FromKernelBase = GetProcAddress(KernelBase, "__chkstk_arm64ec");
+    CHECK(FromKernelBase != NULL);
+    FromKernel32 = GetProcAddress(Kernel32, "__chkstk_arm64ec");
+    CHECK(FromKernel32 != NULL);
+    CHECK(FromKernel32 == FromKernelBase);
+    printf("EMUTEST: an AMD64 process on ARM64 resolves __chkstk_arm64ec: kernelbase %p, kernel32 %p\n",
+           FromKernelBase, FromKernel32);
+}
+
 #define SANDBOX_CHILD_EXIT_CODE 23
 
 static
@@ -1441,6 +1469,13 @@ main(
     }
 
     setvbuf(stdout, NULL, _IONBF, 0);
+    if (ArgumentCount == 2 && !strcmp(Arguments[1], "stackprobe"))
+    {
+        TestArm64EcStackProbeExports();
+        printf("EMUTEST: END checks=%ld failures=%ld\n", EmuTestChecks, EmuTestFailures);
+        return EmuTestFailures ? 1 : 0;
+    }
+
     GetSystemInfo(&System);
     printf("EMUTEST: hello from a machine %04x image, %u-bit pointers, processor architecture %u\n",
            Headers->FileHeader.Machine,
@@ -1453,6 +1488,7 @@ main(
     CHECK(ProbeStack(16) == 459);
 
     TestMachines();
+    TestArm64EcStackProbeExports();
     TestThreads();
     TestThreadCommit();
     TestCompletionPortHandshake();
