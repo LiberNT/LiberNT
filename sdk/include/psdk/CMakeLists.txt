@@ -183,6 +183,7 @@ list(APPEND SOURCE
     tuner.idl
     txcoord.idl
     txdtc.idl
+    uianimation.idl
     uiautomationclient.idl
     uiautomationcore.idl
     unknwn.idl
