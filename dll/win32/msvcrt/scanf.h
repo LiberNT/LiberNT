@@ -282,7 +282,6 @@ _FUNCTION_ {
 	    int h_prefix = 0;
 	    int l_prefix = 0;
 	    int L_prefix = 0;
-	    int w_prefix = 0;
 	    int prefix_finished = 0;
 	    int I64_prefix = 0;
 	    int width_score = 0;
@@ -330,7 +329,7 @@ _FUNCTION_ {
 			prefix_finished = 1;
 		    }
 		    break;
-		case 'w': w_prefix = 1; width_score++; break;
+		case 'w': width_score++; break;
 		case 'L': L_prefix = 1; break;
 		case 'I':
 		    if (*(format + 1) == '6' &&
@@ -651,16 +650,18 @@ _FUNCTION_ {
             /* 'c' and 'C work analogously to 's' and 'S' as described
 	     * above */
 	    case 'c':
-		    if (w_prefix || l_prefix) goto widecharacter;
-		    else if (h_prefix) goto character;
+                    output_width = scanf_output_width(width_score);
+		    if (output_width > 0) goto widecharacter;
+		    else if (output_width < 0) goto character;
 #ifdef WIDE_SCANF
 		    else goto widecharacter;
 #else /* WIDE_SCANF */
 		    else goto character;
 #endif /* WIDE_SCANF */
 	    case 'C':
-		    if (w_prefix || l_prefix) goto widecharacter;
-		    else if (h_prefix) goto character;
+                    output_width = scanf_output_width(width_score);
+		    if (output_width > 0) goto widecharacter;
+		    else if (output_width < 0) goto character;
 #ifdef WIDE_SCANF
 		    else goto character;
 #else /* WIDE_SCANF */
