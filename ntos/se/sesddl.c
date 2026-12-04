@@ -850,18 +850,64 @@ SeConvertStringSecurityDescriptorToSecurityDescriptor(
     return Status;
 }
 
+static
+BOOLEAN
+SepStringSidReadNumber(
+    _Inout_ PCWSTR *Cursor,
+    _Out_ PULONGLONG Value)
+{
+    PCWSTR Text = *Cursor;
+    ULONGLONG Result = 0;
+    ULONG Base = 10;
+    ULONG Digit;
+    BOOLEAN Any = FALSE;
+
+    if (Text[0] == L'0' && (Text[1] == L'x' || Text[1] == L'X'))
+    {
+        Base = 16;
+        Text += 2;
+    }
+
+    for (;; Text++)
+    {
+        if (*Text >= L'0' && *Text <= L'9')
+            Digit = *Text - L'0';
+        else if (Base == 16 && *Text >= L'a' && *Text <= L'f')
+            Digit = *Text - L'a' + 10;
+        else if (Base == 16 && *Text >= L'A' && *Text <= L'F')
+            Digit = *Text - L'A' + 10;
+        else
+            break;
+
+        if (Result > (MAXULONGLONG - Digit) / Base)
+            Result = MAXULONGLONG;
+        else
+            Result = Result * Base + Digit;
+        Any = TRUE;
+    }
+
+    if (!Any)
+        return FALSE;
+
+    *Cursor = Text;
+    *Value = Result;
+    return TRUE;
+}
+
 NTSTATUS
 NTAPI
 SeConvertStringSidToSid(
     _In_ PCWSTR StringSid,
     _Outptr_ PSID *Sid)
 {
+    ULONG SubAuthorities[SID_MAX_SUB_AUTHORITIES];
     PCWSTR Cursor = StringSid;
-    BOOLEAN Owned;
-    PSID Found;
-    PSID Copy;
-    ULONG Length;
-    NTSTATUS Status;
+    ULONGLONG Revision;
+    ULONGLONG Authority;
+    ULONGLONG Value;
+    ULONG Count = 0;
+    ULONG Index;
+    PISID New;
 
     PAGED_CODE();
 
@@ -870,35 +916,48 @@ SeConvertStringSidToSid(
 
     *Sid = NULL;
 
-    Status = SepSddlParseSid(&Cursor, &Found, &Owned);
-    if (Status == STATUS_INSUFFICIENT_RESOURCES)
-        return STATUS_NO_MEMORY;
-
-    if (!NT_SUCCESS(Status) || *Cursor != UNICODE_NULL)
-    {
-        if (NT_SUCCESS(Status) && Owned) ExFreePoolWithTag(Found, TAG_SID);
+    /* TODO: two-letter names are refused, which is what Windows 11 answers before its security authority runs; whether it resolves them later is not known */
+    if ((Cursor[0] != L'S' && Cursor[0] != L's') || Cursor[1] != L'-')
         return STATUS_INVALID_SID;
-    }
+    Cursor += 2;
 
-    if (Owned)
+    if (!SepStringSidReadNumber(&Cursor, &Revision) || Revision > MAXUCHAR || *Cursor != L'-')
+        return STATUS_INVALID_SID;
+    Cursor++;
+
+    if (!SepStringSidReadNumber(&Cursor, &Authority) || Authority > 0xFFFFFFFFFFFFULL)
+        return STATUS_INVALID_SID;
+
+    while (*Cursor == L'-')
     {
-        *Sid = Found;
-        return STATUS_SUCCESS;
+        Cursor++;
+        if (!SepStringSidReadNumber(&Cursor, &Value))
+            return STATUS_INVALID_SID;
+
+        /* FIXME: Windows 11 returns a SID with more sub-authorities than a SID may have; such a string is refused */
+        if (Count == SID_MAX_SUB_AUTHORITIES)
+            return STATUS_INVALID_SID;
+
+        SubAuthorities[Count++] = Value > MAXULONG ? MAXULONG : (ULONG)Value;
     }
 
-    Length = RtlLengthSid(Found);
-    Copy = ExAllocatePoolWithTag(PagedPool, Length, TAG_SID);
-    if (Copy == NULL)
+    if (*Cursor != UNICODE_NULL || Count == 0)
+        return STATUS_INVALID_SID;
+
+    New = ExAllocatePoolWithTag(PagedPool, RtlLengthRequiredSid(Count), TAG_SID);
+    if (New == NULL)
         return STATUS_NO_MEMORY;
 
-    Status = RtlCopySid(Length, Copy, Found);
-    if (!NT_SUCCESS(Status))
-    {
-        ExFreePoolWithTag(Copy, TAG_SID);
-        return Status;
-    }
+    New->Revision = (UCHAR)Revision;
+    New->SubAuthorityCount = (UCHAR)Count;
+    for (Index = 0; Index < sizeof(New->IdentifierAuthority.Value); Index++)
+        New->IdentifierAuthority.Value[Index] = (UCHAR)(Authority >> (8 * (sizeof(New->IdentifierAuthority.Value) - 1 - Index)));
+    for (Index = 0; Index < Count; Index++)
+        New->SubAuthority[Index] = SubAuthorities[Index];
 
-    *Sid = Copy;
+    ASSERT(RtlLengthSid(New) == RtlLengthRequiredSid(Count));
+
+    *Sid = New;
     return STATUS_SUCCESS;
 }
 
