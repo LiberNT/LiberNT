@@ -773,8 +773,7 @@ FinishPageProc(
 
         case WM_TIMER:
             KillTimer(hwndDlg, 1);
-            DPRINT1("First-boot settings not applied within %u ms\n", OOBE_APPLY_TIMEOUT);
-            EndDialog(GetParent(hwndDlg), IDCANCEL);
+            DPRINT1("First-boot settings are still being applied after %u ms\n", OOBE_APPLY_TIMEOUT);
             return TRUE;
 
         case PM_INSTALL_DONE:
