@@ -5,6 +5,7 @@ list(APPEND SOURCE
     GetExtendedUdpTable.c
     GetIfEntry.c
     GetInterfaceName.c
+    GetIpForwardTable.c
     GetIpNetEntry2.c
     GetNetworkParams.c
     GetOwnerModuleFromTcpEntry.c
