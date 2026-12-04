@@ -652,7 +652,7 @@ std::string ServiceTime(LONGLONG seconds)
     FILETIME fileTime;
     ULARGE_INTEGER value;
     SYSTEMTIME time;
-    char text[32];
+    char text[40];
 
     GetSystemTimeAsFileTime(&fileTime);
     value.LowPart = fileTime.dwLowDateTime;
