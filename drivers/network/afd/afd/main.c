@@ -684,17 +684,20 @@ AfdCleanupSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
                       FCB->SharedData.State == SOCKET_STATE_CONNECTED;
     if (ConnectedStream)
     {
-        while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_RECV]))
+        for (Function = FUNCTION_RECV; Function <= FUNCTION_SEND; Function++)
         {
-            CurrentEntry = RemoveHeadList(&FCB->PendingIrpList[FUNCTION_RECV]);
-            CurrentIrp = CONTAINING_RECORD(CurrentEntry, IRP, Tail.Overlay.ListEntry);
-            CleanupPendingIrp(FCB, CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp), NULL);
-            CurrentIrp->IoStatus.Status = STATUS_CONNECTION_ABORTED;
-            CurrentIrp->IoStatus.Information = 0;
-            if (CurrentIrp->MdlAddress)
-                UnlockRequest(CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp));
-            (void)IoSetCancelRoutine(CurrentIrp, NULL);
-            IoCompleteRequest(CurrentIrp, IO_NETWORK_INCREMENT);
+            while (!IsListEmpty(&FCB->PendingIrpList[Function]))
+            {
+                CurrentEntry = RemoveHeadList(&FCB->PendingIrpList[Function]);
+                CurrentIrp = CONTAINING_RECORD(CurrentEntry, IRP, Tail.Overlay.ListEntry);
+                CleanupPendingIrp(FCB, CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp), NULL);
+                CurrentIrp->IoStatus.Status = STATUS_CONNECTION_ABORTED;
+                CurrentIrp->IoStatus.Information = 0;
+                if (CurrentIrp->MdlAddress)
+                    UnlockRequest(CurrentIrp, IoGetCurrentIrpStackLocation(CurrentIrp));
+                (void)IoSetCancelRoutine(CurrentIrp, NULL);
+                IoCompleteRequest(CurrentIrp, IO_NETWORK_INCREMENT);
+            }
         }
     }
 
@@ -1144,10 +1147,10 @@ AfdDisconnect(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         FCB->PollState &= ~AFD_EVENT_SEND;
 
         /* A zero wait on a graceful disconnect lets the caller close its handle.
-         * An in-flight lower send with no waiting caller contains accepted bytes.
-         * Its completion will start the disconnect after the send window drains. */
+         * The in-flight lower send and the queued sends contain accepted bytes.
+         * The last send completion starts the disconnect after they drain. */
         if (Flags == TDI_DISCONNECT_RELEASE && !DisReq->Timeout.QuadPart &&
-            FCB->SendIrp.InFlightRequest && IsListEmpty(&FCB->PendingIrpList[FUNCTION_SEND]))
+            FCB->SendIrp.InFlightRequest)
         {
             ObReferenceObject(FileObject);
             FCB->BackgroundDisconnect = TRUE;
