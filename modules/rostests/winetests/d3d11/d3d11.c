@@ -15992,8 +15992,12 @@ static void test_swapchain_formats(const D3D_FEATURE_LEVEL feature_level)
         {
             if (format == DXGI_FORMAT_R8G8B8A8_UNORM)
                 check_swapchain_backbuffer(device, swapchain, format, 0xff4000ff);
+            else if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+                check_swapchain_backbuffer(device, swapchain, format, 0xff8900ff);
             else if (format == DXGI_FORMAT_B8G8R8A8_UNORM)
                 check_swapchain_backbuffer(device, swapchain, format, 0xffff0040);
+            else if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
+                check_swapchain_backbuffer(device, swapchain, format, 0xffff0089);
         }
         refcount = IDXGISwapChain_Release(swapchain);
         ok(!refcount, "Swapchain has %lu references left.\n", refcount);
