@@ -29,6 +29,7 @@
 #define IDC_ACTIVITY         2061
 #define IDC_ITEM             2062
 #define IDC_PROCESSPROGRESS  2063
+#define IDC_COMPONENTTABLE   2064
 
 #define IDD_FINISHPAGE       2070
 #define IDC_FINISHTEXT       2072
@@ -333,6 +334,15 @@
 #define IDS_OOBE_APPS_NOSPACE       5625
 #define IDS_OOBE_APPS_NOSPACE_TEXT  5626
 #define IDS_APPS_INSTALLED          5628
+#define IDS_APPS_COL_STATUS         5629
+#define IDS_PKGQ_QUEUED             5630
+#define IDS_PKGQ_DOWNLOADING        5631
+#define IDS_PKGQ_PERCENT            5632
+#define IDS_PKGQ_DOWNLOADED         5633
+#define IDS_PKGQ_INSTALLING         5634
+#define IDS_PKGQ_INSTALLED          5635
+#define IDS_PKGQ_FAILED             5636
+#define IDS_PKGQ_CANCELLED          5637
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701
