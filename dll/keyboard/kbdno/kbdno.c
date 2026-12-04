@@ -185,8 +185,8 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { VK_OEM_3,	     CAPLOK,   {0xf8,     0xd8} }, /* Ø */
   { VK_OEM_7,	     CAPLOK,   {0xe6,     0xc6} }, /* Æ */
 
-  { VK_OEM_COMMA,  CAPLOK,   {',',      ';'} },
-  { VK_OEM_PERIOD, CAPLOK,   {'.',      ':'} },
+  { VK_OEM_COMMA,  0,   {',',      ';'} },
+  { VK_OEM_PERIOD, 0,   {'.',      ':'} },
   { VK_OEM_2,	     0, {'\'',     '*'} },
 
   { VK_DECIMAL,    0, {',',      ','} },
