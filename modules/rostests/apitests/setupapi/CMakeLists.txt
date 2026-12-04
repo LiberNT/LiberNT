@@ -10,6 +10,7 @@ list(APPEND SOURCE
     DeviceDescription.c
     DeviceExtension.c
     DeviceInterfaceAlias.c
+    DeviceSecurityAlias.c
     DisabledService.c
     KmdfServiceSection.c
     PackageRootDevice.c

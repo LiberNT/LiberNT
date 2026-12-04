@@ -2495,7 +2495,8 @@ DriverDatabaseRecordRegistry(
     IN HINF hInf,
     IN HKEY Parent,
     IN PCWSTR Name,
-    IN PCWSTR Section)
+    IN PCWSTR Section,
+    IN HKEY PropertyRoot)
 {
     INFCONTEXT Context;
     HKEY Key;
@@ -2505,7 +2506,7 @@ DriverDatabaseRecordRegistry(
     if (RegCreateKeyExW(Parent, Name, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &Key, NULL) != ERROR_SUCCESS)
         return;
 
-    SETUPAPI_RecordRelativeRegistry(hInf, Section, Key);
+    SETUPAPI_RecordRelativeRegistry(hInf, Section, Key, PropertyRoot);
     DriverDatabaseCloseKey(Parent, Name, Key);
 }
 
@@ -2767,7 +2768,7 @@ DriverDatabaseRecordConfiguration(
             }
 
             if (SetupGetStringFieldW(&Context, 3, ServiceSection, ARRAY_SIZE(ServiceSection), NULL) && ServiceSection[0])
-                DriverDatabaseRecordRegistry(hInf, Services, Service, ServiceSection);
+                DriverDatabaseRecordRegistry(hInf, Services, Service, ServiceSection, NULL);
         }
         DriverDatabaseCloseKey(Configuration, L"Services", Services);
     }
@@ -2781,8 +2782,8 @@ DriverDatabaseRecordConfiguration(
     }
 
     swprintf(Path, ARRAY_SIZE(Path), L"%s.HW", Section);
-    DriverDatabaseRecordRegistry(hInf, Configuration, L"Device", Path);
-    DriverDatabaseRecordRegistry(hInf, Configuration, L"Driver", Section);
+    DriverDatabaseRecordRegistry(hInf, Configuration, L"Device", Path, Configuration);
+    DriverDatabaseRecordRegistry(hInf, Configuration, L"Driver", Section, NULL);
 
     RegCloseKey(Configuration);
 }

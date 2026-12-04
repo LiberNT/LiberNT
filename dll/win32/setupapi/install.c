@@ -23,6 +23,7 @@
 
 #include <winsvc.h>
 #include <ndk/cmfuncs.h>
+#include <devpkey.h>
 
 /* Unicode constants */
 static const WCHAR BackSlash[] = {'\\',0};
@@ -68,6 +69,7 @@ struct registry_callback_info
 {
     HKEY default_root;
     HKEY device_key;
+    HKEY property_root;
     BOOL delete;
     BOOL relative_only;
 };
@@ -458,6 +460,81 @@ static BOOL do_reg_operation( HKEY hkey, const WCHAR *value, INFCONTEXT *context
 }
 
 
+static PSECURITY_DESCRIPTOR read_device_security( INFCONTEXT *context, ULONG *length )
+{
+    WCHAR *sddl;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    DWORD size, error;
+
+    *length = 0;
+    if (!SetupGetStringFieldW( context, 5, NULL, 0, &size )) return NULL;
+    if (!(sddl = HeapAlloc( GetProcessHeap(), 0, size * sizeof(WCHAR) )))
+    {
+        SetLastError( ERROR_NOT_ENOUGH_MEMORY );
+        return NULL;
+    }
+    if (!SetupGetStringFieldW( context, 5, sddl, size, NULL ) ||
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW( sddl, SDDL_REVISION_1, &sd, length ))
+    {
+        error = GetLastError();
+        ERR( "device security %s cannot be converted (error %lu)\n", debugstr_w(sddl), error );
+        HeapFree( GetProcessHeap(), 0, sddl );
+        SetLastError( error );
+        return NULL;
+    }
+    HeapFree( GetProcessHeap(), 0, sddl );
+    ASSERT( *length != 0 );
+    return sd;
+}
+
+static BOOL do_device_security( HKEY hardware_key, HKEY device_key, INFCONTEXT *context )
+{
+    PSECURITY_DESCRIPTOR sd;
+    DWORD error;
+    ULONG length;
+
+    if (!(sd = read_device_security( context, &length ))) return FALSE;
+    RegDeleteValueW( hardware_key, REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR );
+    error = RegSetValueExW( device_key, REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR, 0, REG_BINARY, sd, length );
+    LocalFree( sd );
+    if (error)
+    {
+        SetLastError( error );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL record_device_security( HKEY property_root, INFCONTEXT *context )
+{
+    const DEVPROPKEY *key = &DEVPKEY_Device_Security;
+    PSECURITY_DESCRIPTOR sd;
+    WCHAR path[64];
+    HKEY property;
+    DWORD error;
+    ULONG length;
+
+    if (!(sd = read_device_security( context, &length ))) return FALSE;
+    swprintf( path, ARRAY_SIZE(path), L"Properties\\{%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}\\%04X",
+              key->fmtid.Data1, key->fmtid.Data2, key->fmtid.Data3, key->fmtid.Data4[0], key->fmtid.Data4[1],
+              key->fmtid.Data4[2], key->fmtid.Data4[3], key->fmtid.Data4[4], key->fmtid.Data4[5],
+              key->fmtid.Data4[6], key->fmtid.Data4[7], key->pid );
+    error = RegCreateKeyExW( property_root, path, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &property, NULL );
+    if (!error)
+    {
+        error = RegSetValueExW( property, NULL, 0, 0xffff0000 | DEVPROP_TYPE_SECURITY_DESCRIPTOR, sd, length );
+        RegCloseKey( property );
+    }
+    LocalFree( sd );
+    if (error)
+    {
+        SetLastError( error );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+
 /***********************************************************************
  *            registry_callback
  *
@@ -473,7 +550,7 @@ static BOOL registry_callback( HINF hinf, PCWSTR field, void *arg )
     HKEY root_key, hkey, target_key;
     REGSAM view;
     DWORD required;
-    BOOL device_value;
+    BOOL device_value, database_value;
 
     BOOL ok = SetupFindFirstLineW( hinf, field, NULL, &context );
     if (!ok)
@@ -527,6 +604,7 @@ static BOOL registry_callback( HINF hinf, PCWSTR field, void *arg )
         if (!SetupGetStringFieldW( &context, 2, buffer, sizeof(buffer)/sizeof(WCHAR), NULL ))
             *buffer = 0;
         device_value = info->device_key && root_key == info->default_root && !*buffer;
+        database_value = info->property_root && root_key == info->default_root && !*buffer;
 
         /* get flags */
         if (!SetupGetIntField( &context, 4, &flags )) flags = 0;
@@ -563,6 +641,28 @@ static BOOL registry_callback( HINF hinf, PCWSTR field, void *arg )
         if (device_value && !(flags & (FLG_ADDREG_KEYONLY | FLG_ADDREG_KEYONLY_COMMON)) &&
             (!strcmpiW( buffer, REGSTR_VAL_UPPERFILTERS ) || !strcmpiW( buffer, REGSTR_VAL_LOWERFILTERS )))
             target_key = info->device_key;
+
+        if (device_value && !info->delete && !(flags & (FLG_ADDREG_KEYONLY | FLG_ADDREG_KEYONLY_COMMON)) &&
+            (flags & FLG_ADDREG_TYPE_MASK) == FLG_ADDREG_TYPE_SZ && !strcmpiW( buffer, REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR ))
+        {
+            if (!do_device_security( hkey, info->device_key, &context ))
+            {
+                if (hkey != root_key) RegCloseKey( hkey );
+                if (sd) LocalFree( sd );
+                return FALSE;
+            }
+            if (hkey != root_key) RegCloseKey( hkey );
+            continue;
+        }
+
+        if (database_value && !info->delete && !(flags & (FLG_ADDREG_KEYONLY | FLG_ADDREG_KEYONLY_COMMON)) &&
+            (flags & FLG_ADDREG_TYPE_MASK) == FLG_ADDREG_TYPE_SZ && !strcmpiW( buffer, REGSTR_VAL_DEVICE_SECURITY_DESCRIPTOR ))
+        {
+            if (!record_device_security( info->property_root, &context ))
+                ERR( "device security of [%s] not recorded (error %lu)\n", debugstr_w(field), GetLastError() );
+            if (hkey != root_key) RegCloseKey( hkey );
+            continue;
+        }
 
         /* and now do it */
         if (!do_reg_operation( target_key, buffer, &context, flags ))
@@ -1736,13 +1836,14 @@ static BOOL record_needs_callback( HINF hinf, PCWSTR field, void *arg )
 }
 
 
-BOOL SETUPAPI_RecordRelativeRegistry( HINF hinf, PCWSTR section, HKEY key_root )
+BOOL SETUPAPI_RecordRelativeRegistry( HINF hinf, PCWSTR section, HKEY key_root, HKEY property_root )
 {
     struct registry_callback_info info;
 
     iterate_section_fields( hinf, section, Include, include_callback, NULL );
     info.default_root = key_root;
     info.device_key = NULL;
+    info.property_root = property_root;
     info.delete = FALSE;
     info.relative_only = TRUE;
     return iterate_section_fields( hinf, section, Needs, record_needs_callback, &info ) &&
@@ -1768,6 +1869,7 @@ BOOL SETUPAPI_InstallHardwareSection( HINF hinf, PCWSTR section, HKEY hardware_k
 
     info.default_root = hardware_key;
     info.device_key = device_key;
+    info.property_root = NULL;
     info.relative_only = FALSE;
 
     iterate_section_fields( hinf, section, Include, include_callback, NULL );
@@ -1910,6 +2012,7 @@ BOOL WINAPI SetupInstallFromInfSectionW( HWND owner, HINF hinf, PCWSTR section, 
 
         info.default_root = key_root;
         info.device_key = NULL;
+        info.property_root = NULL;
         info.relative_only = FALSE;
         info.delete = TRUE;
         if (!iterate_section_fields( hinf, section, DelReg, registry_callback, &info ))
