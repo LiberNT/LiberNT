@@ -4318,7 +4318,8 @@ NtUserSetShellWindowEx(HWND hwndShell, HWND hwndListView)
 
    UserRegisterHotKey(WndShell, SC_TASKLIST, MOD_CONTROL, VK_ESCAPE);
 
-   UserReleaseBootDisplay();
+   if (WinStaObject == UserGetDisplayInputWindowStation())
+      UserReleaseBootDisplay();
 
    UserDerefObjectCo(WndShell);
 
