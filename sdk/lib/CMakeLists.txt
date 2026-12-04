@@ -20,6 +20,7 @@ add_subdirectory(cryptlib)
 add_subdirectory(csprng)
 add_subdirectory(gptsup)
 add_subdirectory(cpprt)
+add_subdirectory(pkgqueue)
 
 if(MSVC)
     add_subdirectory(RunTmChk)
