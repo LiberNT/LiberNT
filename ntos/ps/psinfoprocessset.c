@@ -758,13 +758,6 @@ NtSetInformationProcess(
             /* TODO: the field after the port handle in the two-handle-sized form */
             Handle = PortInformation[0];
 
-            /* A process keeps one exception port for its whole life */
-            if (Process->ExceptionPortData != NULL)
-            {
-                Status = STATUS_PORT_ALREADY_SET;
-                break;
-            }
-
             {
                 PVOID Port;
 
@@ -776,6 +769,7 @@ NtSetInformationProcess(
                                                    NULL);
                 if (!NT_SUCCESS(Status)) break;
 
+                /* FIXME: a later port should replace the first, but CSR is told of the exit through the first */
                 if (InterlockedCompareExchangePointer(
                         &Process->ExceptionPortData,
                         Port,
