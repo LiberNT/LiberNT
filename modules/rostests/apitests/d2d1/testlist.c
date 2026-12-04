@@ -12,6 +12,7 @@ extern void func_GeometryOps(void);
 extern void func_Layer(void);
 extern void func_Path(void);
 extern void func_PrimitiveBlend(void);
+extern void func_SharedBitmap(void);
 extern void func_SvgDocument(void);
 extern void func_TargetSupport(void);
 extern void func_TextAtlas(void);
@@ -29,6 +30,7 @@ const struct test winetest_testlist[] =
     { "Layer", func_Layer },
     { "Path", func_Path },
     { "PrimitiveBlend", func_PrimitiveBlend },
+    { "SharedBitmap", func_SharedBitmap },
     { "SvgDocument", func_SvgDocument },
     { "TargetSupport", func_TargetSupport },
     { "TextAtlas", func_TextAtlas },

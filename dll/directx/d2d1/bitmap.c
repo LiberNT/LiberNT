@@ -698,20 +698,8 @@ HRESULT d2d_bitmap_create_shared(struct d2d_device_context *context, REFIID iid,
     return E_INVALIDARG;
 }
 
-HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IWICBitmapSource *bitmap_source,
-        const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap)
+static const D2D1_PIXEL_FORMAT *d2d_pixel_format_from_wic(const WICPixelFormatGUID *wic_format)
 {
-    const D2D1_PIXEL_FORMAT *d2d_format;
-    D2D1_BITMAP_PROPERTIES1 bitmap_desc;
-    WICPixelFormatGUID wic_format;
-    unsigned int bpp, data_size;
-    D2D1_SIZE_U size;
-    unsigned int i;
-    WICRect rect;
-    UINT32 pitch;
-    HRESULT hr;
-    void *data;
-
     static const struct
     {
         const WICPixelFormatGUID *wic;
@@ -724,6 +712,80 @@ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IW
         {&GUID_WICPixelFormat32bppBGR,   {DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}},
         {&GUID_WICPixelFormat32bppRGB,   {DXGI_FORMAT_R8G8B8A8_UNORM, D2D1_ALPHA_MODE_IGNORE}},
     };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(format_lookup); ++i)
+    {
+        if (IsEqualGUID(wic_format, format_lookup[i].wic))
+            return &format_lookup[i].d2d;
+    }
+
+    return NULL;
+}
+
+HRESULT d2d_bitmap_create_from_wic_lock(struct d2d_device_context *context, struct IWICBitmapLock *lock,
+        const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap)
+{
+    const D2D1_PIXEL_FORMAT *d2d_format;
+    D2D1_BITMAP_PROPERTIES1 bitmap_desc;
+    WICPixelFormatGUID wic_format;
+    UINT stride, data_size;
+    D2D1_SIZE_U size;
+    BYTE *data;
+    HRESULT hr;
+
+    if (FAILED(hr = IWICBitmapLock_GetSize(lock, &size.width, &size.height)))
+        return hr;
+    if (FAILED(hr = IWICBitmapLock_GetPixelFormat(lock, &wic_format)))
+        return hr;
+    if (!(d2d_format = d2d_pixel_format_from_wic(&wic_format)))
+    {
+        WARN("Unsupported WIC bitmap format %s.\n", debugstr_guid(&wic_format));
+        return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+    }
+    if (FAILED(hr = IWICBitmapLock_GetStride(lock, &stride)))
+        return hr;
+    if (FAILED(hr = IWICBitmapLock_GetDataPointer(lock, &data_size, &data)))
+        return hr;
+    if (!data || stride / 4 < size.width
+            || (size.height && data_size < (UINT64)stride * (size.height - 1) + (UINT64)size.width * 4))
+        return E_INVALIDARG;
+
+    if (desc)
+    {
+        bitmap_desc = *desc;
+        if (bitmap_desc.pixelFormat.format == DXGI_FORMAT_UNKNOWN)
+            bitmap_desc.pixelFormat.format = d2d_format->format;
+        else if (bitmap_desc.pixelFormat.format != d2d_format->format)
+            return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
+        if (bitmap_desc.pixelFormat.alphaMode == D2D1_ALPHA_MODE_UNKNOWN)
+            bitmap_desc.pixelFormat.alphaMode = d2d_format->alphaMode;
+    }
+    else
+    {
+        bitmap_desc.pixelFormat = *d2d_format;
+        bitmap_desc.dpiX = 0.0f;
+        bitmap_desc.dpiY = 0.0f;
+        bitmap_desc.bitmapOptions = D2D1_BITMAP_OPTIONS_NONE;
+        bitmap_desc.colorContext = NULL;
+    }
+
+    /* FIXME: the bitmap holds a copy of the locked pixels instead of sharing the lock's memory */
+    return d2d_bitmap_create(context, size, data, stride, &bitmap_desc, bitmap);
+}
+
+HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IWICBitmapSource *bitmap_source,
+        const D2D1_BITMAP_PROPERTIES1 *desc, struct d2d_bitmap **bitmap)
+{
+    const D2D1_PIXEL_FORMAT *d2d_format;
+    D2D1_BITMAP_PROPERTIES1 bitmap_desc;
+    WICPixelFormatGUID wic_format;
+    unsigned int bpp, data_size;
+    D2D1_SIZE_U size;
+    WICRect rect;
+    UINT32 pitch;
+    HRESULT hr;
+    void *data;
 
     if (FAILED(hr = IWICBitmapSource_GetSize(bitmap_source, &size.width, &size.height)))
     {
@@ -751,16 +813,7 @@ HRESULT d2d_bitmap_create_from_wic_bitmap(struct d2d_device_context *context, IW
         return hr;
     }
 
-    for (i = 0, d2d_format = NULL; i < ARRAY_SIZE(format_lookup); ++i)
-    {
-        if (IsEqualGUID(&wic_format, format_lookup[i].wic))
-        {
-            d2d_format = &format_lookup[i].d2d;
-            break;
-        }
-    }
-
-    if (!d2d_format)
+    if (!(d2d_format = d2d_pixel_format_from_wic(&wic_format)))
     {
         WARN("Unsupported WIC bitmap format %s.\n", debugstr_guid(&wic_format));
         return D2DERR_UNSUPPORTED_PIXEL_FORMAT;
