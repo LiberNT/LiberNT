@@ -1046,8 +1046,8 @@ UdpDeliveryWorkerThread(PVOID Context)
                           Delivery->Interface);
 
             KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
-            ASSERT(Delivery->AddrFile->DeferredReceiveBytes >= Delivery->QueueBytes);
-            Delivery->AddrFile->DeferredReceiveBytes -= Delivery->QueueBytes;
+            ASSERT(Delivery->AddrFile->DeferredReceiveBytes >= UDPReceiveCharge(Delivery->DataSize));
+            Delivery->AddrFile->DeferredReceiveBytes -= UDPReceiveCharge(Delivery->DataSize);
             KeReleaseSpinLock(&UdpDeliveryLock, OldIrql);
 
             DereferenceObject(Delivery->AddrFile);
@@ -1134,7 +1134,7 @@ UDPDeferDelivery(
 
     KeAcquireSpinLock(&UdpDeliveryLock, &OldIrql);
     if (UdpDeliveryStop || !UDPChargeReceiveQueue(&AddrFile->DeferredReceiveBytes,
-                                                ReadULongNoFence(&AddrFile->ReceiveWindow), QueueBytes))
+                                                ReadULongNoFence(&AddrFile->ReceiveWindow), UDPReceiveCharge(DataSize)))
     {
         Drop = TRUE;
     }

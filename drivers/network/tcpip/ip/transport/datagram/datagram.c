@@ -256,7 +256,7 @@ DGQueueDatagram(
     Charge = DataSize;
     if (AddrFile->Protocol == IPPROTO_UDP)
     {
-        Charge = AllocationSize;
+        Charge = UDPReceiveCharge(DataSize);
         if (!UDPChargeReceiveQueue(&AddrFile->QueuedBytes,
                                    ReadULongNoFence(&AddrFile->ReceiveWindow), Charge))
             return;
