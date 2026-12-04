@@ -1855,8 +1855,10 @@ WSPAccept(
     }
     if (!SocketAddressLength)
         SocketAddress = NULL;
+    /* A buffer too small for a peer address of the socket's family fails before a connection is taken */
     if ((SocketAddressLength && !SocketAddress) ||
-        (SocketAddressLength && *SocketAddressLength < sizeof(SOCKADDR)))
+        (SocketAddressLength && *SocketAddressLength < sizeof(SOCKADDR)) ||
+        (SocketAddressLength && *SocketAddressLength < Socket->SharedData->SizeOfRemoteAddress))
     {
        if (lpErrno) *lpErrno = WSAEFAULT;
        return INVALID_SOCKET;

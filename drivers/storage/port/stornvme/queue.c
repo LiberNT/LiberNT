@@ -396,32 +396,18 @@ NTAPI
 NvmeHwInterrupt(_In_ PVOID DeviceExtension)
 {
     PNVME_DEVICE_EXTENSION Device = (PNVME_DEVICE_EXTENSION)DeviceExtension;
-    BOOLEAN Pending;
-    ULONG Index;
 
     if (!Device->InterruptsLive || Device->LineMasked)
         return FALSE;
-    if (Device->Transport)
-        return NvmeServiceQueuesAtInterrupt(Device);
 
     /*
-     * A wired interrupt stays asserted until the CQ heads catch up; mask it
-     * and let the DPCs drain, they unmask when done.
+     * A wired interrupt stays asserted until the CQ head doorbells catch up.
+     * Masking it through INTMS and leaving the completions to a DPC deadlocks
+     * on a controller that keeps the line up anyway (VirtualBox's NVMe): the
+     * interrupt comes back at once, and the DPC, queued on this processor
+     * below device IRQL, never runs. Consume the completions here.
      */
-    Pending = Device->AdminReady && NvmeQueueHasWork(&Device->AdminQueue);
-    for (Index = 0; !Pending && Index < Device->IoQueueCount; Index++)
-    {
-        PNVME_QUEUE Queue = &Device->IoQueues[Index];
-
-        Pending = Queue->Created && NvmeQueueHasWork(Queue);
-    }
-    if (!Pending)
-        return FALSE;
-
-    Device->LineMasked = TRUE;
-    NvmeWriteRegister(Device, NVME_REG_INTMS, 0xFFFFFFFF);
-    StorPortIssueDpc(Device, &Device->AdminQueue.Dpc, NULL, NULL);
-    return TRUE;
+    return NvmeServiceQueuesAtInterrupt(Device);
 }
 
 /*

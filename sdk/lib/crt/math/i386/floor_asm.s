@@ -44,15 +44,16 @@ PUBLIC _floor
 _floor:
         push    ebp
         mov     ebp,esp
-        sub     esp,4                   // Allocate temporary space
+        sub     esp,32                  // Room for the FPU environment and a control word
         fld     qword ptr [ebp+8]       // Load real from stack
-        fstcw   [ebp-2]                 // Save control word
-        fclex                           // Clear exceptions
-        mov     word ptr [ebp-4], HEX(0763)  // Rounding control word
-        fldcw   [ebp-4]                 // Set new rounding control
+        fnstenv [ebp-28]                // Save the environment, exception flags included
+        mov     ax, word ptr [ebp-28]   // Caller's control word
+        and     ax, HEX(f3ff)           // Clear the rounding control
+        or      ax, HEX(0400)           // Round toward the wanted direction
+        mov     word ptr [ebp-32], ax
+        fldcw   [ebp-32]                // Set new rounding control
         frndint                         // Round to integer
-        fclex                           // Clear exceptions
-        fldcw   [ebp-2]                 // Restore control word
+        fldenv  [ebp-28]                // Restore the caller's control word and exception flags
         mov     esp,ebp
         pop     ebp
         ret

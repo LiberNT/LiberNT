@@ -874,6 +874,13 @@ NtQueryInformationThread(
                                                   ThreadInformation,
                                                   ThreadInformationLength,
                                                   &Length);
+            /* A selector without an entry leaves the caller's length alone */
+            if (!NT_SUCCESS(Status))
+            {
+                ObDereferenceObject(Thread);
+                return Status;
+            }
+            ASSERT(Length == sizeof(LDT_ENTRY));
             break;
 
         /*

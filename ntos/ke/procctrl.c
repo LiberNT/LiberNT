@@ -260,6 +260,7 @@ KeInitializeProcess(
     Process->CycleTime = 0;
     Process->ContextSwitches = 0;
     Process->FreezeCount = 0;
+    KiArchInitializeProcess(Process);
 
     KPROCESS_DTB0(Process) = DirectoryTableBase[0];
     KPROCESS_DTB1(Process) = DirectoryTableBase[1];

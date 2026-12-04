@@ -1676,7 +1676,12 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
 static RPC_STATUS rpcrt4_conn_tcp_handoff(RpcConnection *old_conn, RpcConnection *new_conn)
 {
   int ret;
+#ifdef __REACTOS__
+  /* The dual-stack listener reports IPv4 clients as IPv4-mapped IPv6 addresses */
+  struct sockaddr_storage address;
+#else
   struct sockaddr_in address;
+#endif
   socklen_t addrsize;
   RpcConnection_tcp *server = (RpcConnection_tcp*) old_conn;
   RpcConnection_tcp *client = (RpcConnection_tcp*) new_conn;
