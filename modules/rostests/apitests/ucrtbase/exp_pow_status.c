@@ -164,17 +164,34 @@ static ULONGLONG Call(const ROW *Row)
     return 0;
 }
 
+static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Status)
+{
+    *Expected = Row->Expected;
+    *Status = Row->Status;
+
+#ifdef _M_IX86
+    /* The x86 headers define expf and powf inline over exp and pow: widening a signaling NaN quiets it and raises invalid */
+    if ((Row->Function == ExpF || Row->Function == PowF) && Row->X == F_SNAN)
+    {
+        *Status |= _SW_INVALID;
+        if (Row->Function == PowF && Row->Y == F_ZERO)
+            *Expected = F_ONE;
+    }
+#endif
+}
+
 START_TEST(exp_pow_status)
 {
     unsigned int Index;
-    unsigned int Status;
-    ULONGLONG Result;
+    unsigned int Status, ExpectedStatus;
+    ULONGLONG Result, Expected;
     int Error;
 
     for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
     {
         const ROW *Row = &Rows[Index];
 
+        ExpectedFor(Row, &Expected, &ExpectedStatus);
         _clearfp();
         errno = ERRNO_KEPT;
         Result = Call(Row);
@@ -182,8 +199,8 @@ START_TEST(exp_pow_status)
         Status = _statusfp() & STATUS_MASK;
         _clearfp();
 
-        ok(Result == Row->Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Row->Expected);
+        ok(Result == Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Expected);
         ok(Error == Row->Errno, "%s set errno to %d, expected %d\n", Row->Name, Error, Row->Errno);
-        ok(Status == Row->Status, "%s raised %#x, expected %#x\n", Row->Name, Status, Row->Status);
+        ok(Status == ExpectedStatus, "%s raised %#x, expected %#x\n", Row->Name, Status, ExpectedStatus);
     }
 }

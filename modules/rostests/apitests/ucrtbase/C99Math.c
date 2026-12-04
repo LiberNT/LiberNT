@@ -290,10 +290,19 @@ static unsigned int FloatBits(float Value)
 
 static void CheckFloatExpSpecials(HMODULE Module)
 {
-    PUNARY_FLOAT Exp = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "expf");
+    PUNARY_FLOAT Exp;
     PUNARY_FLOAT Exp2 = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "exp2f");
     float Input;
     float Result;
+
+#ifdef _M_IX86
+    /* The x86 headers define expf inline over exp, so the DLL does not export it */
+    Exp = (PUNARY_FLOAT)(PVOID)GetProcAddress(Module, "expf");
+    ok(Exp == NULL, "expf is exported\n");
+    Exp = NULL;
+#else
+    Exp = (PUNARY_FLOAT)(PVOID)RequireExport(Module, "expf");
+#endif
 
     if (Exp)
     {
