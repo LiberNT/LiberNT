@@ -4544,7 +4544,6 @@ SetActivePartition(
         OldActivePart->DiskEntry->Dirty = TRUE;
     }
 
-    /* The selected partition is now the system partition. */
     List->SystemPartition = PartEntry;
 
     /* Set the new active partition */
