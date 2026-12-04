@@ -841,6 +841,7 @@ typedef struct _KPRCB
     ULONG MinimumDpcRate; // 0x0221C
     ULONG DpcLastCount; // 0x02220
     ULONG PrcbLock; // 0x02224
+    /* FIXME: the Windows type is KGATE; the DPC thread waits on it as a synchronization event */
     KEVENT DpcGate;
     UCHAR IdleState; // 0x02238
     volatile BOOLEAN QuantumEnd; // 0x02239
