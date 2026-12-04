@@ -414,6 +414,8 @@ static const CATEGORY_RULE Rules[] =
     { "qmgr_winetest", "*", "network:http" },
     { "urlmon_winetest", "*", "network:http" },
     { "webservices_winetest", "*", "network:http" },
+    /* FIXME: connects to badssl.com, which drops connection attempts often enough to exceed the request timeouts; kept out of the CI */
+    { "winhttp_apitest", "SecureFailure", "external:network" },
     { "winhttp_apitest", "*", "network:http" },
     /* FIXME: reuses kept-alive loopback connections before the server's close is seen, a race a software CPU loses; kept out of the CI */
     { "winhttp_winetest", "winhttp_server", "slow:network" },
