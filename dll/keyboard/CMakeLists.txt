@@ -180,3 +180,12 @@ target_compile_definitions(kbdbhc PRIVATE KBDYCC_BOSNIAN_CYRILLIC)
 
 add_keyboard_layout(kbdnzl kbdus)
 target_compile_definitions(kbdnzl PRIVATE KBDUS_AOTEAROA)
+
+add_keyboard_layout(kbdsamno kbdno)
+target_compile_definitions(kbdsamno PRIVATE KBDSAMI KBDSAMI_NORWEGIAN)
+
+add_keyboard_layout(kbdsamsw kbdsw)
+target_compile_definitions(kbdsamsw PRIVATE KBDSAMI)
+
+add_keyboard_layout(kbdsamfi kbdsw)
+target_compile_definitions(kbdsamfi PRIVATE KBDSAMI KBDSAMI_FINNISH)
