@@ -1,7 +1,20 @@
 #include "libm.h"
+#include <string.h>
 
 double __cdecl rint(double x)
 {
+    uint64_t bits;
+
+    /* A subnormal is never loaded as an operand, which would raise the denormal exception: it rounds to a signed zero */
+    memcpy(&bits, &x, sizeof(bits));
+    if ((bits & 0x7ff0000000000000ULL) == 0 && (bits << 1) != 0)
+    {
+        fp_force_eval(fp_barrier(1.0) + 0x1p-60);
+        bits &= 0x8000000000000000ULL;
+        memcpy(&x, &bits, sizeof(x));
+        return x;
+    }
+
 #if defined(__SSE_MATH__)
     static const double_t toint = 1 / DBL_EPSILON;
     union {double f; uint64_t i;} u = {x};

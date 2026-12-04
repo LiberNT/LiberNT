@@ -9,11 +9,17 @@
 #pragma function(powf)
 #endif /* _MSC_VER */
 
+#include <string.h>
+
 double __cdecl pow(double x, double y);
 
 float powf(float x, float y)
 {
-    union { float f; unsigned int ui; } ux = { x }, uy = { y };
+    union { float f; unsigned int ui; } ux, uy;
+
+    /* The operands are read as bits: loading a signaling NaN would quiet it and raise the invalid exception */
+    memcpy(&ux.ui, &x, sizeof(ux.ui));
+    memcpy(&uy.ui, &y, sizeof(uy.ui));
 
     if ((ux.ui & 0x7fc00000u) == 0x7f800000u && (ux.ui & 0x003fffffu) != 0)
     {

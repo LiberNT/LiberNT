@@ -12,15 +12,20 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 double __cdecl round(double x)
 {
-    union { double f; uint64_t i; } u = { x };
-    uint64_t sign = u.i & 0x8000000000000000ULL;
-    uint64_t mag = u.i & 0x7fffffffffffffffULL;
-    unsigned int e = (unsigned int)(mag >> 52);
+    union { double f; uint64_t i; } u;
+    uint64_t sign, mag;
+    unsigned int e;
     unsigned int shift;
     uint64_t mask, half;
+
+    memcpy(&u.i, &x, sizeof(u.i));
+    sign = u.i & 0x8000000000000000ULL;
+    mag = u.i & 0x7fffffffffffffffULL;
+    e = (unsigned int)(mag >> 52);
 
     if (e >= 0x433)          /* |x| >= 2^52: already integral; also Inf/NaN */
         return x;
