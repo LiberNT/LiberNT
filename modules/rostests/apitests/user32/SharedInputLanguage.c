@@ -895,6 +895,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0000083B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0001083B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0000100C", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
+        {L"0000046E", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
     };
     HKL saved, *loaded;
     HWND window;

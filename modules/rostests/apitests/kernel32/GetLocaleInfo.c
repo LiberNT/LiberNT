@@ -480,6 +480,7 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"lt-LT", 0x0427, L"0427:00010427"},
         {L"nl-NL", 0x0413, L"0413:00020409"},
         {L"nl-BE", 0x0813, L"0813:00000813"},
+        {L"lb-LU", 0x046e, L"046e:0000046e"},
         {L"de-LI", 0x1407, L"1407:00000807"},
         {L"de-LU", 0x1007, L"1007:00000407"},
         {L"de-BE", LOCALE_CUSTOM_UNSPECIFIED, L"080c:0000080c"},
