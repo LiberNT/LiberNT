@@ -629,6 +629,16 @@ IntVkToVsc(WORD wVk, PKBDTABLES pKbdTbl)
             return 0xE100 | pKbdTbl->pVSCtoVK_E1[i].Vsc;
     }
 
+    if ((wVk >= VK_NUMPAD0 && wVk <= VK_NUMPAD9) || wVk == VK_DECIMAL)
+    {
+        for (i = 0; i < pKbdTbl->bMaxVSCtoVK; i++)
+        {
+            WORD entry = pKbdTbl->pusVSCtoVK[i];
+            if ((entry & KBDNUMPAD) && IntTranslateNumpadKey(entry & 0xFF) == wVk)
+                return i;
+        }
+    }
+
     /* Virtual key has not been found */
     return 0;
 }
