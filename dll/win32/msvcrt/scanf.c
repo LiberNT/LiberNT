@@ -65,6 +65,18 @@ static int scanf_output_width(int width_score)
     return width_score > 0;
 }
 
+static int scanf_invalid_mbsingle(const char *inbuf, _locale_t locale)
+{
+    pthreadlocinfo locinfo;
+
+    if (!locale)
+        locinfo = get_locinfo();
+    else
+        locinfo = locale->locinfo;
+    return locinfo->lc_codepage &&
+        !MultiByteToWideChar(locinfo->lc_codepage, MB_ERR_INVALID_CHARS, inbuf, 1, NULL, 0);
+}
+
 /* vfscanf_l */
 #undef WIDE_SCANF
 #undef CONSOLE
