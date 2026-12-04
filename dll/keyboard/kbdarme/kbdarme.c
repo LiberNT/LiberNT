@@ -14,6 +14,306 @@
 #include <winuser.h>
 #include <ndk/kbd.h>
 
+#ifdef KBDARM_PHONETIC
+
+static USHORT variant_scancodes[] = {
+    0xff, 0x1b, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36,
+    0x37, 0x38, 0x39, 0x30, 0xbd, 0xbb, 0x08, 0x09,
+    0x51, 0x57, 0x45, 0x52, 0x54, 0x59, 0x55, 0x49,
+    0x4f, 0x50, 0xdb, 0xdd, 0x0d, 0xa2, 0x41, 0x53,
+    0x44, 0x46, 0x47, 0x48, 0x4a, 0x4b, 0x4c, 0xba,
+    0xde, 0xc0, 0xa0, 0xdc, 0x5a, 0x58, 0x43, 0x56,
+    0x42, 0x4e, 0x4d, 0xbc, 0xbe, 0xbf, 0xa1 | KBDEXT, 0x6a | KBDMULTIVK,
+    0xa4, 0x20, 0x14, 0x70, 0x71, 0x72, 0x73, 0x74,
+    0x75, 0x76, 0x77, 0x78, 0x79, 0x90 | KBDEXT | KBDMULTIVK, 0x91 | KBDMULTIVK, 0x24 | KBDNUMPAD | KBDSPECIAL,
+    0x26 | KBDNUMPAD | KBDSPECIAL, 0x21 | KBDNUMPAD | KBDSPECIAL, 0x6d, 0x25 | KBDNUMPAD | KBDSPECIAL, 0x0c | KBDNUMPAD | KBDSPECIAL, 0x27 | KBDNUMPAD | KBDSPECIAL, 0x6b, 0x23 | KBDNUMPAD | KBDSPECIAL,
+    0x28 | KBDNUMPAD | KBDSPECIAL, 0x22 | KBDNUMPAD | KBDSPECIAL, 0x2d | KBDNUMPAD | KBDSPECIAL, 0x2e | KBDNUMPAD | KBDSPECIAL, 0x2c, 0xff, 0xe2, 0x7a,
+    0x7b, 0x0c, 0xee, 0xf1, 0xea, 0xf9, 0xf5, 0xf3,
+    0xff, 0xff, 0xfb, 0x2f, 0x7c, 0x7d, 0x7e, 0x7f,
+    0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0xed,
+    0xff, 0xe9, 0xff, 0xc1, 0xff, 0xff, 0x87, 0xff,
+    0xff, 0xff, 0xff, 0xeb, 0x09, 0xff, 0xc2,
+};
+
+static VSC_VK variant_e0[] = {
+    { 0x10, 0xb1 | KBDEXT },
+    { 0x19, 0xb0 | KBDEXT },
+    { 0x1c, 0x0d | KBDEXT },
+    { 0x1d, 0xa3 | KBDEXT },
+    { 0x20, 0xad | KBDEXT },
+    { 0x21, 0xb7 | KBDEXT },
+    { 0x22, 0xb3 | KBDEXT },
+    { 0x24, 0xb2 | KBDEXT },
+    { 0x2e, 0xae | KBDEXT },
+    { 0x30, 0xaf | KBDEXT },
+    { 0x32, 0xac | KBDEXT },
+    { 0x35, 0x6f | KBDEXT },
+    { 0x37, 0x2c | KBDEXT },
+    { 0x38, 0xa5 | KBDEXT },
+    { 0x46, 0x03 | KBDEXT },
+    { 0x47, 0x24 | KBDEXT },
+    { 0x48, 0x26 | KBDEXT },
+    { 0x49, 0x21 | KBDEXT },
+    { 0x4b, 0x25 | KBDEXT },
+    { 0x4d, 0x27 | KBDEXT },
+    { 0x4f, 0x23 | KBDEXT },
+    { 0x50, 0x28 | KBDEXT },
+    { 0x51, 0x22 | KBDEXT },
+    { 0x52, 0x2d | KBDEXT },
+    { 0x53, 0x2e | KBDEXT },
+    { 0x5b, 0x5b | KBDEXT },
+    { 0x5c, 0x5c | KBDEXT },
+    { 0x5d, 0x5d | KBDEXT },
+    { 0x5f, 0x5f | KBDEXT },
+    { 0x65, 0xaa | KBDEXT },
+    { 0x66, 0xab | KBDEXT },
+    { 0x67, 0xa8 | KBDEXT },
+    { 0x68, 0xa9 | KBDEXT },
+    { 0x69, 0xa7 | KBDEXT },
+    { 0x6a, 0xa6 | KBDEXT },
+    { 0x6b, 0xb6 | KBDEXT },
+    { 0x6c, 0xb4 | KBDEXT },
+    { 0x6d, 0xb5 | KBDEXT },
+    { 0, 0 }
+};
+
+static VSC_VK variant_e1[] = {
+    { 0x1d, 0x13 },
+    { 0, 0 }
+};
+
+static VK_TO_BIT variant_modifier_keys[] = {
+    { VK_SHIFT, KBDSHIFT },
+    { VK_CONTROL, KBDCTRL },
+    { VK_MENU, KBDALT },
+    { 0, 0 }
+};
+
+static MODIFIERS variant_modifiers = {
+    variant_modifier_keys, 7, { 0, 1, 2, SHFT_INVALID, SHFT_INVALID, SHFT_INVALID, 3, 4 }
+};
+
+static VK_TO_WCHARS5 variant_characters[] = {
+    { VK_ESCAPE, 0, { 0x001b, 0x001b, 0x001b, WCH_NONE, WCH_NONE } },
+    { '1', CAPLOK, { 0x0567, 0x0537, WCH_NONE, 0x0031, 0x0021 } },
+    { '2', CAPLOK, { 0x0569, 0x0539, WCH_NONE, 0x0032, 0x0040 } },
+    { '3', CAPLOK, { 0x0583, 0x0553, WCH_NONE, 0x0033, 0x0023 } },
+    { '4', CAPLOK, { 0x0571, 0x0541, WCH_NONE, 0x0034, 0x0024 } },
+    { '5', CAPLOK, { 0x057b, 0x054b, WCH_NONE, 0x0035, 0x0025 } },
+    { '6', CAPLOK, { 0x0582, 0x0552, WCH_NONE, 0x0036, 0x005e } },
+    { '7', 0, { 0x0587, 0x0587, WCH_NONE, 0x0037, 0x0026 } },
+    { '8', CAPLOK, { 0x0580, 0x0550, WCH_NONE, 0x0038, 0x002a } },
+    { '9', CAPLOK, { 0x0579, 0x0549, WCH_NONE, 0x0039, 0x0028 } },
+    { '0', CAPLOK, { 0x0573, 0x0543, WCH_NONE, 0x0030, 0x0029 } },
+    { VK_OEM_MINUS, 0, { 0x002d, 0x2014, WCH_NONE, 0x002d, 0x005f } },
+    { VK_OEM_PLUS, CAPLOK, { 0x056a, 0x053a, WCH_NONE, 0x003d, 0x002b } },
+    { VK_BACK, 0, { 0x0008, 0x0008, 0x007f, WCH_NONE, WCH_NONE } },
+    { VK_TAB, 0, { 0x0009, 0x0009, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { 'Q', CAPLOK, { 0x0584, 0x0554, 0x0011, WCH_NONE, WCH_NONE } },
+    { 'W', CAPLOK, { 0x0578, 0x0548, 0x0017, WCH_NONE, WCH_NONE } },
+    { 'E', CAPLOK, { 0x0565, 0x0535, 0x0005, WCH_NONE, WCH_NONE } },
+    { 'R', CAPLOK, { 0x057c, 0x054c, 0x0012, WCH_NONE, WCH_NONE } },
+    { 'T', CAPLOK, { 0x057f, 0x054f, 0x0014, WCH_NONE, WCH_NONE } },
+    { 'Y', CAPLOK, { 0x0568, 0x0538, 0x0019, WCH_NONE, WCH_NONE } },
+    { 'U', CAPLOK, { 0x0582, 0x0552, 0x0015, WCH_NONE, WCH_NONE } },
+    { 'I', CAPLOK, { 0x056b, 0x053b, 0x0009, WCH_NONE, WCH_NONE } },
+    { 'O', CAPLOK, { 0x0585, 0x0555, 0x000f, WCH_NONE, WCH_NONE } },
+    { 'P', CAPLOK, { 0x057a, 0x054a, 0x0010, WCH_NONE, WCH_NONE } },
+    { VK_OEM_4, CAPLOK, { 0x056d, 0x053d, WCH_NONE, 0x005b, 0x007b } },
+    { VK_OEM_6, CAPLOK, { 0x056e, 0x053e, WCH_NONE, 0x005d, 0x007d } },
+    { VK_RETURN, 0, { 0x000d, 0x000d, 0x000a, WCH_NONE, WCH_NONE } },
+    { 'A', CAPLOK, { 0x0561, 0x0531, 0x0001, WCH_NONE, WCH_NONE } },
+    { 'S', CAPLOK, { 0x057d, 0x054d, 0x0013, WCH_NONE, WCH_NONE } },
+    { 'D', CAPLOK, { 0x0564, 0x0534, 0x0004, WCH_NONE, WCH_NONE } },
+    { 'F', CAPLOK, { 0x0586, 0x0556, 0x0006, WCH_NONE, WCH_NONE } },
+    { 'G', CAPLOK, { 0x0563, 0x0533, 0x0007, WCH_NONE, WCH_NONE } },
+    { 'H', CAPLOK, { 0x0570, 0x0540, 0x0008, WCH_NONE, WCH_NONE } },
+    { 'J', CAPLOK, { 0x0575, 0x0545, 0x000a, WCH_NONE, WCH_NONE } },
+    { 'K', CAPLOK, { 0x056f, 0x053f, 0x000b, WCH_NONE, WCH_NONE } },
+    { 'L', CAPLOK, { 0x056c, 0x053c, 0x000c, WCH_NONE, WCH_NONE } },
+    { VK_OEM_1, 0, { 0x003b, 0x0589, WCH_NONE, 0x003b, 0x003a } },
+    { VK_OEM_7, 0, { 0x055b, 0x0022, WCH_NONE, 0x0027, 0x0022 } },
+    { VK_OEM_3, 0, { 0x055d, 0x055c, WCH_NONE, 0x0060, 0x007e } },
+    { VK_OEM_5, CAPLOK, { 0x0577, 0x0547, WCH_NONE, 0x005c, 0x007c } },
+    { 'Z', CAPLOK, { 0x0566, 0x0536, 0x001a, WCH_NONE, WCH_NONE } },
+    { 'X', CAPLOK, { 0x0572, 0x0542, 0x0018, WCH_NONE, WCH_NONE } },
+    { 'C', CAPLOK, { 0x0581, 0x0551, 0x0003, WCH_NONE, WCH_NONE } },
+    { 'V', CAPLOK, { 0x057e, 0x054e, 0x0016, WCH_NONE, WCH_NONE } },
+    { 'B', CAPLOK, { 0x0562, 0x0532, 0x0002, WCH_NONE, WCH_NONE } },
+    { 'N', CAPLOK, { 0x0576, 0x0546, 0x000e, WCH_NONE, WCH_NONE } },
+    { 'M', CAPLOK, { 0x0574, 0x0544, 0x000d, WCH_NONE, WCH_NONE } },
+    { VK_OEM_COMMA, 0, { 0x002c, 0x003c, WCH_NONE, 0x002c, 0x003c } },
+    { VK_OEM_PERIOD, 0, { 0x2024, 0x003e, WCH_NONE, 0x002e, 0x003e } },
+    { VK_OEM_2, 0, { 0x002f, 0x055e, WCH_NONE, 0x002f, 0x003f } },
+    { VK_SPACE, 0, { 0x0020, 0x0020, 0x0020, WCH_NONE, WCH_NONE } },
+    { VK_OEM_102, 0, { 0x00bb, 0x00ab, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { VK_DECIMAL, 0, { 0x002c, 0x002c, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { VK_MULTIPLY, 0, { 0x002a, 0x002a, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { VK_ADD, 0, { 0x002b, 0x002b, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { VK_SUBTRACT, 0, { 0x002d, 0x002d, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { VK_DIVIDE, 0, { 0x002f, 0x002f, WCH_NONE, WCH_NONE, WCH_NONE } },
+    { 0, 0, { 0 } }
+};
+
+static VK_TO_WCHARS1 variant_keypad[] = {
+    { VK_NUMPAD0, 0, { '0' } },
+    { VK_NUMPAD1, 0, { '1' } },
+    { VK_NUMPAD2, 0, { '2' } },
+    { VK_NUMPAD3, 0, { '3' } },
+    { VK_NUMPAD4, 0, { '4' } },
+    { VK_NUMPAD5, 0, { '5' } },
+    { VK_NUMPAD6, 0, { '6' } },
+    { VK_NUMPAD7, 0, { '7' } },
+    { VK_NUMPAD8, 0, { '8' } },
+    { VK_NUMPAD9, 0, { '9' } },
+    { 0, 0, { 0 } }
+};
+
+static VK_TO_WCHAR_TABLE variant_character_tables[] = {
+    { (PVK_TO_WCHARS1)variant_characters, 5, sizeof(variant_characters[0]) },
+    { (PVK_TO_WCHARS1)variant_keypad, 1, sizeof(variant_keypad[0]) },
+    { NULL, 0, 0 }
+};
+
+static VSC_LPWSTR variant_key_names[] = {
+    { 0x01, L"Esc" },
+    { 0x02, L"\u0567" },
+    { 0x03, L"\u0569" },
+    { 0x04, L"\u0583" },
+    { 0x05, L"\u0571" },
+    { 0x06, L"\u057b" },
+    { 0x07, L"\u0582" },
+    { 0x08, L"\u0587" },
+    { 0x09, L"\u0580" },
+    { 0x0a, L"\u0579" },
+    { 0x0b, L"\u0573" },
+    { 0x0c, L"-" },
+    { 0x0d, L"\u056a" },
+    { 0x0e, L"Backspace" },
+    { 0x0f, L"Tab" },
+    { 0x10, L"Q" },
+    { 0x11, L"W" },
+    { 0x12, L"E" },
+    { 0x13, L"R" },
+    { 0x14, L"T" },
+    { 0x15, L"Y" },
+    { 0x16, L"U" },
+    { 0x17, L"I" },
+    { 0x18, L"O" },
+    { 0x19, L"P" },
+    { 0x1a, L"\u056d" },
+    { 0x1b, L"\u056e" },
+    { 0x1c, L"Enter" },
+    { 0x1d, L"Ctrl" },
+    { 0x1e, L"A" },
+    { 0x1f, L"S" },
+    { 0x20, L"D" },
+    { 0x21, L"F" },
+    { 0x22, L"G" },
+    { 0x23, L"H" },
+    { 0x24, L"J" },
+    { 0x25, L"K" },
+    { 0x26, L"L" },
+    { 0x27, L";" },
+    { 0x28, L"\u055b" },
+    { 0x29, L"\u055d" },
+    { 0x2a, L"Shift" },
+    { 0x2b, L"\u0577" },
+    { 0x2c, L"Z" },
+    { 0x2d, L"X" },
+    { 0x2e, L"C" },
+    { 0x2f, L"V" },
+    { 0x30, L"B" },
+    { 0x31, L"N" },
+    { 0x32, L"M" },
+    { 0x33, L"," },
+    { 0x34, L"\u2024" },
+    { 0x35, L"/" },
+    { 0x36, L"Right Shift" },
+    { 0x37, L"Num *" },
+    { 0x38, L"Alt" },
+    { 0x39, L"Space" },
+    { 0x3a, L"Caps Lock" },
+    { 0x3b, L"F1" },
+    { 0x3c, L"F2" },
+    { 0x3d, L"F3" },
+    { 0x3e, L"F4" },
+    { 0x3f, L"F5" },
+    { 0x40, L"F6" },
+    { 0x41, L"F7" },
+    { 0x42, L"F8" },
+    { 0x43, L"F9" },
+    { 0x44, L"F10" },
+    { 0x45, L"Pause" },
+    { 0x46, L"Scroll Lock" },
+    { 0x47, L"Num 7" },
+    { 0x48, L"Num 8" },
+    { 0x49, L"Num 9" },
+    { 0x4a, L"Num -" },
+    { 0x4b, L"Num 4" },
+    { 0x4c, L"Num 5" },
+    { 0x4d, L"Num 6" },
+    { 0x4e, L"Num +" },
+    { 0x4f, L"Num 1" },
+    { 0x50, L"Num 2" },
+    { 0x51, L"Num 3" },
+    { 0x52, L"Num 0" },
+    { 0x53, L"Num Del" },
+    { 0x54, L"Sys Req" },
+    { 0x56, L"\u00bb" },
+    { 0x57, L"F11" },
+    { 0x58, L"F12" },
+    { 0x7c, L"F13" },
+    { 0x7e, L"F15" },
+    { 0, NULL }
+};
+
+static VSC_LPWSTR variant_key_names_extended[] = {
+    { 0x10, L"Q" },
+    { 0x19, L"P" },
+    { 0x1c, L"Num Enter" },
+    { 0x1d, L"Right Ctrl" },
+    { 0x20, L"D" },
+    { 0x21, L"F" },
+    { 0x22, L"G" },
+    { 0x24, L"J" },
+    { 0x2e, L"C" },
+    { 0x30, L"B" },
+    { 0x32, L"M" },
+    { 0x35, L"Num /" },
+    { 0x37, L"Prnt Scrn" },
+    { 0x38, L"Right Alt" },
+    { 0x46, L"Break" },
+    { 0x47, L"Home" },
+    { 0x48, L"Up" },
+    { 0x49, L"Page Up" },
+    { 0x4b, L"Left" },
+    { 0x4d, L"Right" },
+    { 0x4f, L"End" },
+    { 0x50, L"Down" },
+    { 0x51, L"Page Down" },
+    { 0x52, L"Insert" },
+    { 0x53, L"Delete" },
+    { 0x5b, L"Left <LiberNT>" },
+    { 0x5c, L"Right <LiberNT>" },
+    { 0x5d, L"Application" },
+    { 0, NULL }
+};
+
+static KBDTABLES variant_layout = {
+    &variant_modifiers, variant_character_tables, NULL,
+    variant_key_names, variant_key_names_extended, NULL,
+    variant_scancodes, RTL_NUMBER_OF(variant_scancodes), variant_e0, variant_e1,
+    MAKELONG(KLLF_ALTGR, KBD_VERSION), 0, 0, NULL, 0, 0
+};
+
+PKBDTABLES WINAPI KbdLayerDescriptor(VOID)
+{
+    return &variant_layout;
+}
+
+#else
+
 #ifdef _M_IA64
 #define ROSDATA static __declspec(allocate(".data"))
 #else
@@ -366,3 +666,5 @@ ROSDATA KBDTABLES keyboard_layout_table = {
 PKBDTABLES WINAPI KbdLayerDescriptor(VOID) {
   return &keyboard_layout_table;
 }
+
+#endif

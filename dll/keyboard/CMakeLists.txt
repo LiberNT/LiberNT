@@ -144,3 +144,12 @@ target_compile_definitions(kbdmacst PRIVATE KBDMAC_STANDARD)
 
 add_keyboard_layout(kbdgeoqw kbdgeo)
 target_compile_definitions(kbdgeoqw PRIVATE KBDGEO_QWERTY)
+
+add_keyboard_layout(kbdarmph kbdarme)
+target_compile_definitions(kbdarmph PRIVATE KBDARM_PHONETIC)
+
+add_keyboard_layout(kbdarmty kbdarmw)
+target_compile_definitions(kbdarmty PRIVATE KBDARM_TYPEWRITER)
+
+add_keyboard_layout(kbdfar kbdfa)
+target_compile_definitions(kbdfar PRIVATE KBDFA_STANDARD)
