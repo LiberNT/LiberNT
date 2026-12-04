@@ -476,6 +476,7 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"ba-RU", 0x046d, L"046d:0000046d;0419:00000419;0409:00000409"},
         {L"sah-RU", 0x0485, L"0485:00000485;0419:00000419;0409:00000409"},
         {L"bs-Latn-BA", 0x141a, L"141a:0000041a"},
+        {L"bs-Cyrl-BA", 0x201a, L"201a:0000201a;141a:0000041a"},
         {L"hr-BA", 0x101a, L"101a:0000041a"},
         {L"sr-Latn-BA", 0x181a, L"181a:0000081a"},
         {L"sr-Cyrl-BA", 0x1c1a, L"1c1a:00000c1a;0409:00000409"},

@@ -642,6 +642,7 @@ windows/system32/kbdusx.dll
 windows/system32/kbduzb.dll
 windows/system32/kbdvntc.dll
 windows/system32/kbdycc.dll
+windows/system32/kbdbhc.dll
 windows/system32/kbdycl.dll
 windows/system32/kd_02_10ec.dll
 windows/system32/kd_02_1af4.dll

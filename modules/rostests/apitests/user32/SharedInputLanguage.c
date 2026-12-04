@@ -476,6 +476,23 @@ static const struct LayoutKey sakhaKeys[] =
     {0x56, VK_OEM_102, LayoutShift, 0x2116},
 };
 
+static const struct LayoutKey bosnianCyrillicKeys[] =
+{
+    {0x04, '3', LayoutAltGr, 0x005e},
+    {0x06, '5', LayoutAltGr, 0x00b0},
+    {0x10, 'Q', LayoutAltGr, 0x005c},
+    {0x11, 'W', LayoutAltGr, 0x007c},
+    {0x21, 'F', LayoutAltGr, 0x005b},
+    {0x22, 'G', LayoutAltGr, 0x005d},
+    {0x2f, 'V', LayoutAltGr, 0x0040},
+    {0x30, 'B', LayoutAltGr, 0x007b},
+    {0x31, 'N', LayoutAltGr, 0x007d},
+    {0x32, 'M', LayoutAltGr, 0x00a7},
+    {0x10, 'Q', 0, 0x0459},
+    {0x10, 'Q', LayoutCapsLock | LayoutAltGr, 0x005c},
+    {0x10, 'Q', LayoutShift | LayoutAltGr, 0},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -690,6 +707,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00000442", turkmenKeys, ARRAYSIZE(turkmenKeys)},
         {L"0000046D", bashkirKeys, ARRAYSIZE(bashkirKeys)},
         {L"00000485", sakhaKeys, ARRAYSIZE(sakhaKeys)},
+        {L"0000201A", bosnianCyrillicKeys, ARRAYSIZE(bosnianCyrillicKeys)},
     };
     HKL saved, *loaded;
     HWND window;
