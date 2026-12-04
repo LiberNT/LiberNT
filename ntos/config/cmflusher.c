@@ -93,7 +93,7 @@ CmpDoFlushNextHive(
 
     if (DirtyCount != NULL) *DirtyCount = Hive->Hive.DirtyCount;
 
-    Status = CmpFlushHiveToDisk(Hive, ForceFlush);
+    Status = ForceFlush ? CmpFlushHiveToDisk(Hive, TRUE) : CmpLazyFlushHive(Hive);
     if (!NT_SUCCESS(Status) && Error != NULL) *Error = TRUE;
 
     CmpDereferenceHive(Hive);
