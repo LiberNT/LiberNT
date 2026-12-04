@@ -404,6 +404,11 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
     } cases[] =
     {
         {L"en-US", 0x0409, L"0409:00000409"},
+        {L"en-AU", 0x0c09, L"0c09:00000409"},
+        {L"en-CA", 0x1009, L"1009:00000409"},
+        {L"en-GB", 0x0809, L"0809:00000809"},
+        {L"en-IE", 0x1809, L"1809:00001809"},
+        {L"en-NZ", 0x1409, L"1409:00001409"},
         {L"fr-FR", 0x040c, L"040c:0000040c"},
         {L"fr-CA", 0x0c0c, L"0c0c:00001009;1009:00001009"},
         {L"fr-CH", 0x100c, L"100c:0000100c;0807:00000807"},
