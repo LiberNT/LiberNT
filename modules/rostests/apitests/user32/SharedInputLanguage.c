@@ -329,6 +329,25 @@ static const struct LayoutKey macedonianStandardKeys[] =
     {0x1a, VK_OEM_4, LayoutAltGr, 0x005b},
 };
 
+static const struct LayoutKey georgianQwertyKeys[] =
+{
+    {0x10, 'Q', 0, 0x10e5},
+    {0x10, 'Q', LayoutShift, 0},
+    {0x10, 'Q', LayoutCtrl, 0x0011},
+    {0x13, 'R', LayoutShift, 0x10e6},
+    {0x13, 'R', LayoutAltGr, 0x00ae},
+    {0x1e, 'A', 0, 0x10d0},
+    {0x1e, 'A', LayoutAltGr, 0x10fa},
+    {0x1e, 'A', LayoutAltGr | LayoutCapsLock, 0x10fa},
+    {0x1e, 'A', LayoutShift | LayoutAltGr, 0},
+    {0x1e, 'A', LayoutRightAlt, 0x10d0},
+    {0x24, 'J', LayoutCapsLock, 0x10ef},
+    {0x24, 'J', LayoutShift | LayoutCapsLock, 0x10df},
+    {0x26, 'L', LayoutShift, 0x20be},
+    {0x56, VK_OEM_102, 0, 0x005c},
+    {0x56, VK_OEM_102, LayoutShift, 0},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -445,6 +464,18 @@ static void CheckLatvianStandardDecimalKey(HKL layout)
     }
 }
 
+static void CheckGeorgianQwertyDecimalKey(HKL layout)
+{
+    BYTE state[256] = {0};
+    WCHAR text[8] = {0};
+    int length;
+
+    length = ToUnicodeEx(VK_DECIMAL, 0x53, state, text, ARRAYSIZE(text), 4, layout);
+    ok(length == 1, "Georgian QWERTY decimal key returned %d\n", length);
+    if (length == 1)
+        ok(text[0] == L',', "Georgian QWERTY decimal key returned U+%04x, expected comma\n", text[0]);
+}
+
 START_TEST(RegionalKeyboardLayouts)
 {
     static const struct
@@ -460,6 +491,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00020422", enhancedUkrainianKeys, ARRAYSIZE(enhancedUkrainianKeys)},
         {L"00020426", latvianStandardKeys, ARRAYSIZE(latvianStandardKeys)},
         {L"0001042F", macedonianStandardKeys, ARRAYSIZE(macedonianStandardKeys)},
+        {L"00010437", georgianQwertyKeys, ARRAYSIZE(georgianQwertyKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -523,6 +555,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckLatvianStandardComposition(layout);
                 CheckLatvianStandardDecimalKey(layout);
             }
+            else if (!lstrcmpiW(name, L"00010437"))
+                CheckGeorgianQwertyDecimalKey(layout);
         }
 
         if (GetKeyboardLayout(0) != saved)

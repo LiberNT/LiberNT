@@ -575,6 +575,7 @@ windows/system32/kbdfc.dll
 windows/system32/kbdfi.dll
 windows/system32/kbdfr.dll
 windows/system32/kbdgeo.dll
+windows/system32/kbdgeoqw.dll
 windows/system32/kbdgr.dll
 windows/system32/kbdgr1.dll
 windows/system32/kbdgre1.dll
