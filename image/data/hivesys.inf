@@ -768,6 +768,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809","Layout Text",0x00000000,%UK%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000809","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5025"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001409","Layout File",0x00000000,"kbdnzl.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001409","Layout Text",0x00000000,"NZ Aotearoa"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809","Layout File",0x00000000,"kbdir.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809","Layout Text",0x00000000,%IRISH%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00001809","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5014"

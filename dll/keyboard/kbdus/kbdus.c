@@ -80,8 +80,13 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* Oddities, and the remaining standard F-Keys */
   VK_EMPTY,     VK_OEM_102,     VK_F11,       VK_F12,
   /* - 59 - */
+#ifdef KBDUS_AOTEAROA
+  VK_CLEAR,      VK_OEM_WSCTRL, VK_OEM_FINISH, VK_OEM_JUMP, VK_EREOF,
+  VK_OEM_BACKTAB,VK_OEM_AUTO,   VK_EMPTY,      VK_EMPTY,    VK_ZOOM,
+#else
   VK_CLEAR,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY, /* EREOF */
   VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY,     VK_EMPTY, /* ZOOM */
+#endif
   VK_HELP,
   /* - 64 - */
   /* Even more F-Keys (for example, NCR keyboards from the early 90's) */
@@ -89,15 +94,24 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F21, VK_F22, VK_F23,
   /* - 6f - */
   /* Not sure who uses these codes */
+#ifdef KBDUS_AOTEAROA
+  VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
+  VK_EMPTY, 0xc1, VK_EMPTY, VK_EMPTY,
+#else
   VK_EMPTY, VK_EMPTY, VK_EMPTY,
   /* - 72 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
+#endif
   /* - 76 - */
   /* One more f-key */
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
+#ifdef KBDUS_AOTEAROA
+  VK_OEM_PA1, VK_TAB, VK_EMPTY, 0xc2,
+#else
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY, /* PA1 */
+#endif
 };
 
 ROSDATA VSC_VK extcode0_to_vk[] = {
@@ -211,7 +225,12 @@ ROSDATA VK_TO_WCHARS2 key_to_chars_2mod[] = {
   { VK_OEM_PLUS,   0, {'=', '+'} },
   { VK_OEM_1,      0, {';', ':'} },
   { VK_OEM_7,      0, {'\'','\"'} },
+#ifdef KBDUS_AOTEAROA
+  { VK_OEM_3,      0, {WCH_DEAD, '~'} },
+  { 0xff,          0, {'`', WCH_NONE} },
+#else
   { VK_OEM_3,      0, {'`', '~'} },
+#endif
   { VK_OEM_COMMA,  0, {',', '<'} },
   { VK_OEM_PERIOD, 0, {'.', '>'} },
   { VK_OEM_2,      0, {'/', '?'} },
@@ -356,6 +375,23 @@ ROSDATA VSC_LPWSTR extended_key_names[] = {
   { 0, NULL },
 };
 
+#ifdef KBDUS_AOTEAROA
+ROSDATA DEADKEY aotearoa_dead_keys[] = {
+  DEADTRANS(L'a', L'`', 0x0101, 0),
+  DEADTRANS(L'A', L'`', 0x0100, 0),
+  DEADTRANS(L'e', L'`', 0x0113, 0),
+  DEADTRANS(L'E', L'`', 0x0112, 0),
+  DEADTRANS(L'i', L'`', 0x012b, 0),
+  DEADTRANS(L'I', L'`', 0x012a, 0),
+  DEADTRANS(L'o', L'`', 0x014d, 0),
+  DEADTRANS(L'O', L'`', 0x014c, 0),
+  DEADTRANS(L'u', L'`', 0x016b, 0),
+  DEADTRANS(L'U', L'`', 0x016a, 0),
+  DEADTRANS(L' ', L'`', L'~', 0),
+  { 0, 0, 0 },
+};
+#endif
+
 /* Finally, the master table */
 ROSDATA KBDTABLES keyboard_layout_table = {
   /* modifier assignments */
@@ -364,9 +400,11 @@ ROSDATA KBDTABLES keyboard_layout_table = {
   /* character from vk tables */
   vk_to_wchar_master_table,
 
-  /* diacritical marks -- currently implemented by wine code */
-  /* English doesn't have any, anyway */
+#ifdef KBDUS_AOTEAROA
+  aotearoa_dead_keys,
+#else
   NULL,
+#endif
 
   /* Key names */
   (VSC_LPWSTR *)key_names,

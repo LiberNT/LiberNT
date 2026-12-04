@@ -493,6 +493,15 @@ static const struct LayoutKey bosnianCyrillicKeys[] =
     {0x10, 'Q', LayoutShift | LayoutAltGr, 0},
 };
 
+static const struct LayoutKey aotearoaKeys[] =
+{
+    {0x10, 'Q', 0, L'q'},
+    {0x10, 'Q', LayoutCapsLock, L'Q'},
+    {0x29, VK_OEM_3, LayoutShift, L'~'},
+    {0x5a, VK_OEM_WSCTRL, 0, 0},
+    {0x62, VK_ZOOM, 0, 0},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -526,6 +535,54 @@ static void CheckLayoutKey(HKL layout, const WCHAR *name, const struct LayoutKey
     if (key->character)
         ok(text[0] == key->character, "%ls scan %#x modifiers %#x produced U+%04x, expected U+%04x\n",
            name, key->scan, key->modifiers, text[0], key->character);
+}
+
+static void CheckAotearoaComposition(HKL layout)
+{
+    static const struct
+    {
+        UINT scan;
+        UINT vk;
+        WCHAR lower;
+        WCHAR upper;
+    } vowels[] =
+    {
+        {0x1e, 'A', 0x0101, 0x0100},
+        {0x12, 'E', 0x0113, 0x0112},
+        {0x17, 'I', 0x012b, 0x012a},
+        {0x18, 'O', 0x014d, 0x014c},
+        {0x16, 'U', 0x016b, 0x016a},
+        {0x39, VK_SPACE, L'~', L'~'},
+    };
+    BYTE plain[256] = {0};
+    WCHAR text[8] = {0};
+    UINT i, shift;
+    int count;
+
+    for (i = 0; i < ARRAYSIZE(vowels); ++i)
+    {
+        for (shift = 0; shift < 2; ++shift)
+        {
+            BYTE state[256] = {0};
+            WCHAR expected = shift ? vowels[i].upper : vowels[i].lower;
+
+            if (shift)
+                SetLayoutKeyboardState(state, LayoutShift);
+            count = ToUnicodeEx(VK_OEM_3, 0x29, plain, text, ARRAYSIZE(text), 0, layout);
+            ok(count == -1 && text[0] == L'`', "Aotearoa grave returned %d, U+%04x\n",
+               count, (UINT)text[0]);
+            count = ToUnicodeEx(vowels[i].vk, vowels[i].scan, state, text, ARRAYSIZE(text), 0, layout);
+            ok(count == 1 && text[0] == expected,
+               "Aotearoa character %#x shift %u returned %d, U+%04x, expected U+%04x\n",
+               vowels[i].vk, shift, count, (UINT)text[0], (UINT)expected);
+        }
+    }
+    count = ToUnicodeEx(VK_OEM_3, 0x29, plain, text, ARRAYSIZE(text), 0, layout);
+    ok(count == -1, "Aotearoa grave returned %d\n", count);
+    count = ToUnicodeEx('Q', 0x10, plain, text, ARRAYSIZE(text), 0, layout);
+    ok(count == 2 && text[0] == L'`' && text[1] == L'q',
+       "Aotearoa grave followed by q returned %d, U+%04x U+%04x\n",
+       count, (UINT)text[0], (UINT)text[1]);
 }
 
 static void CheckLatvianStandardComposition(HKL layout)
@@ -708,6 +765,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0000046D", bashkirKeys, ARRAYSIZE(bashkirKeys)},
         {L"00000485", sakhaKeys, ARRAYSIZE(sakhaKeys)},
         {L"0000201A", bosnianCyrillicKeys, ARRAYSIZE(bosnianCyrillicKeys)},
+        {L"00001409", aotearoaKeys, ARRAYSIZE(aotearoaKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -773,6 +831,8 @@ START_TEST(RegionalKeyboardLayouts)
             }
             else if (!lstrcmpiW(name, L"00010437"))
                 CheckGeorgianQwertyDecimalKey(layout);
+            else if (!lstrcmpiW(name, L"00001409"))
+                CheckAotearoaComposition(layout);
             else if (!lstrcmpiW(name, L"00050429"))
                 CheckPersianStandardLigature(layout);
             else if (!lstrcmpiW(name, L"00000485"))
