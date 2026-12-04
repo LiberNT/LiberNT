@@ -2952,6 +2952,107 @@ test_float_width_pushback(void)
 }
 
 
+
+static void
+test_bounded_float_width_pushback(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int ret; unsigned bits; int count; unsigned ch; } cases[] = {
+        { "len1", "1e+2x", 1, "%f%n%c", 1, 0x3f800000, 1, 0x5a },
+        { "len2", "1e+2x", 2, "%f%n%c", 1, 0x3f800000, 2, 0x5a },
+        { "len3", "1e+2x", 3, "%f%n%c", 1, 0x3f800000, 3, 0x5a },
+        { "len4", "1e+2x", 4, "%f%n%c", 1, 0x42c80000, 4, 0x5a },
+        { "len5", "1e+2x", 5, "%f%n%c", 2, 0x42c80000, 4, 0x78 },
+        { "w1", "1e+2x", 5, "%1f%n%c", 2, 0x3f800000, 1, 0x65 },
+        { "w2", "1e+2x", 5, "%2f%n%c", 2, 0x3f800000, 2, 0x2b },
+        { "w3", "1e+2x", 5, "%3f%n%c", 2, 0x3f800000, 3, 0x32 },
+        { "w4", "1e+2x", 5, "%4f%n%c", 2, 0x42c80000, 4, 0x78 },
+        { "w5", "1e+2x", 5, "%5f%n%c", 2, 0x42c80000, 4, 0x78 },
+        { "w4len3", "1e+2x", 3, "%4f%n%c", 1, 0x3f800000, 3, 0x5a },
+        { "w4len4", "1e+2x", 4, "%4f%n%c", 1, 0x42c80000, 4, 0x5a },
+        { "leadlen4", " 1e+2x", 4, "%3f%n%c", 1, 0x3f800000, 4, 0x5a },
+        { "leadlen5", " 1e+2x", 5, "%3f%n%c", 2, 0x3f800000, 4, 0x32 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float f;
+        unsigned bits;
+        int r, e, count;
+        char ch;
+        wchar_t winput[32], wformat[32], wch;
+        unsigned k;
+        f = 9.0f;
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &f, &count, &ch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == cases[i].bits && count == cases[i].count,
+           "ln-fwp-%s ret=%d errno=%d bits=%08x count=%d\n", cases[i].name, r, e, bits, count);
+        ok((unsigned char)ch == cases[i].ch, "ln-fwp-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; cases[i].input[k]; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        f = 9.0f;
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &f, &count, &wch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == cases[i].bits && count == cases[i].count,
+           "lw-fwp-%s ret=%d errno=%d bits=%08x count=%d\n", cases[i].name, r, e, bits, count);
+        ok((unsigned)wch == cases[i].ch, "lw-fwp-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+static void
+test_bounded_mb_conversion(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int count; unsigned out0; unsigned out1; unsigned out2; unsigned out3; } cases[] = {
+        { "c-trunc", "\x82\xa0x", 1, "%lc%n", 2, 0x30fb, 0x5a, 0x5a, 0x5a },
+        { "c-full", "\x82\xa0x", 2, "%lc%n", 2, 0x3042, 0x5a, 0x5a, 0x5a },
+        { "c-fullx", "\x82\xa0x", 3, "%lc%n", 2, 0x3042, 0x5a, 0x5a, 0x5a },
+        { "c2-trunc", "\x82\xa0\x82\xa0x", 3, "%2lc%n", 4, 0x3042, 0x30fb, 0x5a, 0x5a },
+        { "c2-full", "\x82\xa0\x82\xa0x", 4, "%2lc%n", 4, 0x3042, 0x3042, 0x5a, 0x5a },
+        { "s-trunc", "\x82\xa0x", 1, "%ls%n", 2, 0x30fb, 0, 0x5a, 0x5a },
+        { "s-full", "\x82\xa0x", 2, "%ls%n", 2, 0x3042, 0, 0x5a, 0x5a },
+        { "s-fullx", "\x82\xa0x", 3, "%ls%n", 3, 0x3042, 0x78, 0, 0x5a },
+        { "s2-trunc", "\x82\xa0\x82\xa0x", 3, "%ls%n", 4, 0x3042, 0x30fb, 0, 0x5a },
+        { "s2-full", "\x82\xa0\x82\xa0x", 4, "%ls%n", 4, 0x3042, 0x3042, 0, 0x5a },
+        { "s2-fullx", "\x82\xa0\x82\xa0x", 5, "%ls%n", 5, 0x3042, 0x3042, 0x78, 0 },
+        { "set-trunc", "\x82\xa0x", 1, "%l[\x82]%n", 2, 0x30fb, 0, 0x5a, 0x5a },
+        { "set-full", "\x82\xa0x", 2, "%l[\x82]%n", 2, 0x3042, 0, 0x5a, 0x5a },
+        { "set-fullx", "\x82\xa0x", 3, "%l[\x82]%n", 2, 0x3042, 0, 0x5a, 0x5a },
+    };
+    unsigned int i;
+    char *loc;
+    ok(psetlocale != NULL, "setlocale missing\n");
+    loc = psetlocale ? psetlocale(LC_CTYPE, "Japanese_Japan.932") : NULL;
+    ok(loc != NULL, "Japanese_Japan.932 locale unavailable\n");
+    if (!loc)
+        return;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t out[8];
+        int r, e, count;
+        unsigned k;
+        for (k = 0; k < 8; k++) out[k] = L'Z';
+        count = -7;
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, out, 8u, &count);
+        e = errno;
+        ok(r == 1 && e == 0 && count == cases[i].count,
+           "bm-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned)out[0] == cases[i].out0 && (unsigned)out[1] == cases[i].out1 &&
+           (unsigned)out[2] == cases[i].out2 && (unsigned)out[3] == cases[i].out3,
+           "bm-%s out=%04x,%04x,%04x,%04x\n", cases[i].name,
+           (unsigned)out[0], (unsigned)out[1], (unsigned)out[2], (unsigned)out[3]);
+    }
+    psetlocale(LC_CTYPE, "C");
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3613,6 +3714,8 @@ START_TEST(secure_scanf)
     ok(f == 0.5f, "w-floatplusdot f=%f\n", f);
 
     test_float_width_pushback();
+    test_bounded_float_width_pushback();
+    test_bounded_mb_conversion();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
