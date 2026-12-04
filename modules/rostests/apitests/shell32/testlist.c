@@ -32,6 +32,7 @@ extern void func_DesktopHideUsersFiles(void);
 extern void func_DesktopHideControlPanel(void);
 extern void func_DesktopNamespaceMenu(void);
 extern void func_DefaultDeleteCallback(void);
+extern void func_FolderMergeConflicts(void);
 extern void func_QueuedCopyConflicts(void);
 extern void func_DesktopRenameMnemonic(void);
 extern void func_FileContextMenuMnemonics(void);
@@ -177,6 +178,7 @@ const struct test winetest_testlist[] =
     { "DesktopHideControlPanel", func_DesktopHideControlPanel },
     { "DesktopNamespaceMenu", func_DesktopNamespaceMenu },
     { "DefaultDeleteCallback", func_DefaultDeleteCallback },
+    { "FolderMergeConflicts", func_FolderMergeConflicts },
     { "QueuedCopyConflicts", func_QueuedCopyConflicts },
     { "DesktopRenameMnemonic", func_DesktopRenameMnemonic },
     { "FileContextMenuMnemonics", func_FileContextMenuMnemonics },

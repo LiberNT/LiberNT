@@ -1666,8 +1666,8 @@ static DWORD copy_move_item(FILE_OPERATION *op, const FILE_ENTRY *feFrom, const 
             if (!NewPath.IsEmpty())
                 StringCchCopyW(szTarget, _countof(szTarget), NewPath);
         }
-        else if (!(op->req->fFlags & FOF_NOCONFIRMATION) &&
-                 !SHELL_ConfirmDialogW(op->hWndOwner, TargetIsDir ? ASK_OVERWRITE_FOLDER : ASK_OVERWRITE_FILE,
+        else if (!TargetIsDir && !(op->req->fFlags & FOF_NOCONFIRMATION) &&
+                 !SHELL_ConfirmDialogW(op->hWndOwner, ASK_OVERWRITE_FILE,
                                        PathFindFileNameW(szTarget), op))
         {
             return op->bCancelled ? ERROR_CANCELLED : ERROR_SUCCESS;
