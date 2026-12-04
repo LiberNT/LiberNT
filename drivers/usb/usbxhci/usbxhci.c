@@ -624,6 +624,8 @@ typedef struct _XHCI_SWENUM_WORK {
     UCHAR SlotId;
     BOOLEAN NeedsAddressDevice;  /* Issue ADDRESS_DEVICE at PASSIVE_LEVEL */
     UCHAR NewAddress;            /* USB address for SET_ADDRESS */
+    ULONG UsbdStatus;
+    ULONG BytesTransferred;
 } XHCI_SWENUM_WORK, *PXHCI_SWENUM_WORK;
 
 #define XHCI_DEFERRED_OPEN_TIMEOUT_US 1000000
@@ -5317,46 +5319,123 @@ XHCI_TtUpdateWorker(
 }
 
 static VOID
+XHCI_AttachSwEnumTransfer(
+    _In_ PXHCI_ENDPOINT Endpoint,
+    _Inout_ PXHCI_TRANSFER Transfer,
+    _Inout_ PXHCI_SWENUM_WORK Work)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Work->Endpoint == Endpoint);
+    ASSERT(!Work->Transfer);
+
+    KeAcquireSpinLock(&Endpoint->Lock, &OldIrql);
+    ASSERT(!Transfer->SwEnumWork);
+    InterlockedAnd((volatile LONG *)&Transfer->Flags,
+                   ~(XHCI_TRANSFER_FLAG_SWENUM_DONE | XHCI_TRANSFER_FLAG_SWENUM_CANCELED));
+    InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SWENUM_PENDING);
+    Work->Transfer = Transfer;
+    Transfer->SwEnumWork = Work;
+    KeReleaseSpinLock(&Endpoint->Lock, OldIrql);
+}
+
+static BOOLEAN
+XHCI_DetachSwEnumTransferLocked(
+    _In_ PXHCI_ENDPOINT Endpoint,
+    _Inout_ PXHCI_TRANSFER Transfer)
+{
+    PXHCI_SWENUM_WORK Work;
+
+    ASSERT(XHCI_IsLockIrql());
+    ASSERT(Endpoint && Transfer);
+
+    Work = Transfer->SwEnumWork;
+    if (!Work)
+        return FALSE;
+
+    ASSERT(Work->Transfer == Transfer);
+    ASSERT(Work->Endpoint == Endpoint);
+    ASSERT(Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_PENDING);
+
+    Work->Transfer = NULL;
+    Transfer->SwEnumWork = NULL;
+    InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SWENUM_CANCELED);
+    InterlockedAnd((volatile LONG *)&Transfer->Flags, ~XHCI_TRANSFER_FLAG_SWENUM_PENDING);
+    XHCI_RemoveActiveTransferLocked(Endpoint, Transfer);
+    Transfer->BytesTransferred = 0;
+    Transfer->UsbdStatus = USBD_STATUS_CANCELED;
+    return TRUE;
+}
+
+static BOOLEAN
+XHCI_IsSwEnumWorkCanceled(
+    _In_ PXHCI_SWENUM_WORK Work)
+{
+    KIRQL OldIrql;
+    BOOLEAN Canceled;
+
+    ASSERT(Work->Endpoint);
+
+    KeAcquireSpinLock(&Work->Endpoint->Lock, &OldIrql);
+    Canceled = !Work->Transfer ||
+               (Work->Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_CANCELED);
+    KeReleaseSpinLock(&Work->Endpoint->Lock, OldIrql);
+
+    return Canceled;
+}
+
+static VOID
 XHCI_CompleteSwEnumTransfer(
     _In_ PXHCI_EXTENSION Extension,
-    _In_opt_ PXHCI_ENDPOINT Endpoint,
-    _In_ PXHCI_TRANSFER Transfer)
+    _Inout_ PXHCI_SWENUM_WORK Work)
 {
     KIRQL OldIrql;
     ULONG PrevFlags;
-    PXHCI_ENDPOINT ActiveEndpoint;
+    PXHCI_ENDPOINT Endpoint = Work->Endpoint;
+    PXHCI_TRANSFER Transfer;
 
-    if (!Extension || !Transfer)
-        return;
+    ASSERT(Extension && Endpoint);
 
-    PrevFlags = InterlockedOr((volatile LONG *)&Transfer->Flags,
-                              XHCI_TRANSFER_FLAG_SWENUM_DONE);
-    if (PrevFlags & XHCI_TRANSFER_FLAG_SWENUM_DONE)
-        return;
+    KeAcquireSpinLock(&Endpoint->Lock, &OldIrql);
 
-    InterlockedAnd((volatile LONG *)&Transfer->Flags,
-                   ~XHCI_TRANSFER_FLAG_SWENUM_PENDING);
-
-    ActiveEndpoint = Endpoint ? Endpoint : Transfer->Endpoint;
-    if (ActiveEndpoint)
+    Transfer = Work->Transfer;
+    if (!Transfer)
     {
-        KeAcquireSpinLock(&ActiveEndpoint->Lock, &OldIrql);
-        XHCI_RemoveActiveTransferLocked(ActiveEndpoint, Transfer);
-        KeReleaseSpinLock(&ActiveEndpoint->Lock, OldIrql);
+        KeReleaseSpinLock(&Endpoint->Lock, OldIrql);
+        DPRINT1("usbxhci: SW-enum work %p lost its transfer to an abort\n", Work);
+        return;
     }
 
-    if (ActiveEndpoint &&
-        (Transfer->Flags & (XHCI_TRANSFER_FLAG_SET_ADDRESS | XHCI_TRANSFER_FLAG_GET_DESCRIPTOR)))
-        XHCI_HandleEnumerationTransfer(Extension, ActiveEndpoint, Transfer);
+    ASSERT(Transfer->SwEnumWork == Work);
+    Work->Transfer = NULL;
+    Transfer->SwEnumWork = NULL;
 
+    PrevFlags = InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SWENUM_DONE);
+    ASSERT(!(PrevFlags & XHCI_TRANSFER_FLAG_SWENUM_DONE));
+    ASSERT(PrevFlags & XHCI_TRANSFER_FLAG_SWENUM_PENDING);
+    InterlockedAnd((volatile LONG *)&Transfer->Flags, ~XHCI_TRANSFER_FLAG_SWENUM_PENDING);
+
+    if (PrevFlags & XHCI_TRANSFER_FLAG_SWENUM_CANCELED)
+    {
+        Work->UsbdStatus = USBD_STATUS_CANCELED;
+        Work->BytesTransferred = 0;
+    }
+
+    Transfer->BytesTransferred = Work->BytesTransferred;
+    Transfer->UsbdStatus = Work->UsbdStatus;
+    XHCI_RemoveActiveTransferLocked(Endpoint, Transfer);
+
+    if (Transfer->Flags & (XHCI_TRANSFER_FLAG_SET_ADDRESS | XHCI_TRANSFER_FLAG_GET_DESCRIPTOR))
+        XHCI_HandleEnumerationTransfer(Extension, Endpoint, Transfer);
+
+    /* Completed under Endpoint->Lock: an abort that loses the claim returns only after USBPORT marks the transfer completed */
     if (XhciRegPacket.UsbPortCompleteTransfer && Transfer->TransferParameters)
     {
-        /* Mark completed before handing to USBPORT to prevent double-completion */
         if (!InterlockedBitTestAndSet((volatile LONG *)&Transfer->Flags,
                                       XHCI_TRANSFER_FLAG_COMPLETED_BIT))
         {
             XhciRegPacket.UsbPortCompleteTransfer(Extension,
-                                                  ActiveEndpoint,
+                                                  Endpoint,
                                                   Transfer->TransferParameters,
                                                   Transfer->UsbdStatus,
                                                   Transfer->BytesTransferred);
@@ -5368,7 +5447,7 @@ XHCI_CompleteSwEnumTransfer(
         }
     }
 
-    XHCI_DereferenceEndpointForSwEnum(ActiveEndpoint);
+    KeReleaseSpinLock(&Endpoint->Lock, OldIrql);
 }
 
 static VOID NTAPI
@@ -5377,61 +5456,31 @@ XHCI_SwEnumWorker(
 {
     PXHCI_SWENUM_WORK Work = (PXHCI_SWENUM_WORK)Context;
     PXHCI_EXTENSION Extension;
-    PXHCI_TRANSFER Transfer;
     PXHCI_DEVICE_SLOT Slot = NULL;
-    PXHCI_ENDPOINT ActiveEndpoint = NULL;
-    BOOLEAN Canceled;
+    PXHCI_ENDPOINT ActiveEndpoint;
 
-    if (!Work)
-        return;
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Work && Work->Extension && Work->Endpoint);
 
     Extension = Work->Extension;
-    Transfer = Work->Transfer;
-
-    if (!Extension || !Transfer)
-        goto Done;
-
-    /*
-     * Use Work->Endpoint instead of Transfer->Endpoint to avoid UAF.
-     * The refcount (SwEnumRefCount) was incremented on Work->Endpoint
-     * at queue time. Transfer->Endpoint could become stale/different.
-     */
     ActiveEndpoint = Work->Endpoint;
     if (Work->SlotId)
         Slot = XHCI_GetSlot(Extension, Work->SlotId);
-    if (!Slot && ActiveEndpoint)
+    if (!Slot)
         Slot = ActiveEndpoint->Slot;
 
-    Canceled = Extension->StoppingOrRemoved ||
-               Extension->FatalError ||
-               (Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_CANCELED);
-    if (Canceled)
+    if (Extension->StoppingOrRemoved ||
+        Extension->FatalError ||
+        XHCI_IsSwEnumWorkCanceled(Work))
     {
-        Transfer->BytesTransferred = 0;
-        Transfer->UsbdStatus = USBD_STATUS_CANCELED;
-        XHCI_CompleteSwEnumTransfer(Extension, ActiveEndpoint, Transfer);
-        goto Done;
+        Work->UsbdStatus = USBD_STATUS_CANCELED;
+        Work->BytesTransferred = 0;
     }
-
-    /*
-     * If NeedsAddressDevice is set, we need to issue ADDRESS_DEVICE at PASSIVE_LEVEL.
-     * This was deferred from the SET_ADDRESS handler which runs at elevated IRQL.
-     * At PASSIVE_LEVEL, XHCI_SendCommand uses full timeout (100ms) and retries.
-     */
-    if (Work->NeedsAddressDevice)
+    else if (Work->NeedsAddressDevice)
     {
-        if (Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_CANCELED)
-        {
-            Transfer->BytesTransferred = 0;
-            Transfer->UsbdStatus = USBD_STATUS_CANCELED;
-            XHCI_CompleteSwEnumTransfer(Extension, ActiveEndpoint, Transfer);
-            goto Done;
-        }
-
         if (!Slot || !Slot->InUse)
         {
-            Transfer->BytesTransferred = 0;
-            Transfer->UsbdStatus = USBD_STATUS_DEV_NOT_RESPONDING;
+            Work->UsbdStatus = USBD_STATUS_DEV_NOT_RESPONDING;
         }
         else if (Slot->Addressed && Slot->UsbDeviceAddress == Work->NewAddress)
         {
@@ -5443,11 +5492,8 @@ XHCI_SwEnumWorker(
             DPRINT1("usbxhci: deferred ADDRESS_DEVICE skipped for slot %u (already addressed addr=%u)\n",
                     Slot->SlotId, Work->NewAddress);
 
-            if (ActiveEndpoint)
-                ActiveEndpoint->EndpointProperties.DeviceAddress = Work->NewAddress;
+            ActiveEndpoint->EndpointProperties.DeviceAddress = Work->NewAddress;
             XHCI_UpdateDeviceAddressMap(Extension, Slot, Work->NewAddress);
-            Transfer->BytesTransferred = 0;
-            Transfer->UsbdStatus = USBD_STATUS_SUCCESS;
         }
         else if (!Slot->Addressed)
         {
@@ -5480,49 +5526,157 @@ XHCI_SwEnumWorker(
                  * Unlink the endpoint from the slot to prevent CloseEndpoint from
                  * trying to access the disabled slot later.
                  */
-                if (ActiveEndpoint && ActiveEndpoint->Slot == Slot)
+                if (ActiveEndpoint->Slot == Slot)
                 {
                     if (ActiveEndpoint->EndpointId < RTL_NUMBER_OF(Slot->EndpointTable))
                         Slot->EndpointTable[ActiveEndpoint->EndpointId] = NULL;
                     ActiveEndpoint->Slot = NULL;
                 }
 
-                Transfer->BytesTransferred = 0;
-                Transfer->UsbdStatus = USBD_STATUS_DEV_NOT_RESPONDING;
-                /* Fall through to complete transfer with error */
+                Work->UsbdStatus = USBD_STATUS_DEV_NOT_RESPONDING;
             }
             else
             {
                 /* Update address maps with the new USB address */
-                if (ActiveEndpoint)
-                    ActiveEndpoint->EndpointProperties.DeviceAddress = Work->NewAddress;
+                ActiveEndpoint->EndpointProperties.DeviceAddress = Work->NewAddress;
                 XHCI_UpdateDeviceAddressMap(Extension, Slot, Work->NewAddress);
 
                 DPRINT("usbxhci: deferred slot %u SET_ADDRESS to addr=%u complete\n",
                        Slot->SlotId, Work->NewAddress);
-
-                Transfer->BytesTransferred = 0;
-                Transfer->UsbdStatus = USBD_STATUS_SUCCESS;
             }
         }
         else
         {
             DPRINT("usbxhci: deferred SET_ADDRESS map update for slot %u (old=%u new=%u)\n",
                    Slot->SlotId, Slot->UsbDeviceAddress, Work->NewAddress);
-            if (ActiveEndpoint)
-                ActiveEndpoint->EndpointProperties.DeviceAddress = Work->NewAddress;
+            ActiveEndpoint->EndpointProperties.DeviceAddress = Work->NewAddress;
             XHCI_UpdateDeviceAddressMap(Extension, Slot, Work->NewAddress);
-            Transfer->BytesTransferred = 0;
-            Transfer->UsbdStatus = USBD_STATUS_SUCCESS;
         }
     }
 
-    XHCI_CompleteSwEnumTransfer(Extension, ActiveEndpoint, Transfer);
+    XHCI_CompleteSwEnumTransfer(Extension, Work);
+    ASSERT(!Work->Transfer);
 
-Done:
-    if (Extension)
-        InterlockedDecrement(&Extension->SwEnumWorkerCount);
+    XHCI_DereferenceEndpointForSwEnum(ActiveEndpoint);
+    InterlockedDecrement(&Extension->SwEnumWorkerCount);
     ExFreePoolWithTag(Work, XHCI_TAG);
+}
+
+static VOID NTAPI
+XHCI_SwEnumWorkThread(
+    _In_ PVOID Context)
+{
+    PXHCI_EXTENSION Extension = (PXHCI_EXTENSION)Context;
+    PWORK_QUEUE_ITEM Item;
+    PWORKER_THREAD_ROUTINE Routine;
+    PVOID Parameter;
+    BOOLEAN Stop;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    for (;;)
+    {
+        KeWaitForSingleObject(&Extension->SwEnumWorkEvent, Executive, KernelMode, FALSE, NULL);
+
+        for (;;)
+        {
+            KeAcquireSpinLock(&Extension->SwEnumWorkLock, &OldIrql);
+            if (IsListEmpty(&Extension->SwEnumWorkList))
+            {
+                Stop = Extension->SwEnumWorkStop;
+                KeReleaseSpinLock(&Extension->SwEnumWorkLock, OldIrql);
+                break;
+            }
+            Item = CONTAINING_RECORD(RemoveHeadList(&Extension->SwEnumWorkList), WORK_QUEUE_ITEM, List);
+            KeReleaseSpinLock(&Extension->SwEnumWorkLock, OldIrql);
+
+            Routine = Item->WorkerRoutine;
+            Parameter = Item->Parameter;
+            ASSERT(Routine);
+            Routine(Parameter);
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        }
+
+        if (Stop)
+            break;
+    }
+
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static MPSTATUS
+XHCI_StartSwEnumWorkThread(
+    _Inout_ PXHCI_EXTENSION Extension)
+{
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(!Extension->SwEnumWorkThread);
+
+    KeInitializeSpinLock(&Extension->SwEnumWorkLock);
+    InitializeListHead(&Extension->SwEnumWorkList);
+    KeInitializeEvent(&Extension->SwEnumWorkEvent, SynchronizationEvent, FALSE);
+    Extension->SwEnumWorkStop = FALSE;
+
+    Status = PsCreateSystemThread(&Handle, THREAD_ALL_ACCESS, NULL, NULL, NULL,
+                                  XHCI_SwEnumWorkThread, Extension);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("usbxhci: cannot create the enumeration thread (0x%08lx)\n", Status);
+        return MP_STATUS_NO_RESOURCES;
+    }
+
+    Status = ObReferenceObjectByHandle(Handle, SYNCHRONIZE, *PsThreadType, KernelMode,
+                                       (PVOID *)&Extension->SwEnumWorkThread, NULL);
+    ZwClose(Handle);
+    ASSERT(NT_SUCCESS(Status));
+
+    return MP_STATUS_SUCCESS;
+}
+
+static VOID
+XHCI_StopSwEnumWorkThread(
+    _Inout_ PXHCI_EXTENSION Extension)
+{
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!Extension->SwEnumWorkThread)
+        return;
+
+    KeAcquireSpinLock(&Extension->SwEnumWorkLock, &OldIrql);
+    Extension->SwEnumWorkStop = TRUE;
+    KeReleaseSpinLock(&Extension->SwEnumWorkLock, OldIrql);
+    KeSetEvent(&Extension->SwEnumWorkEvent, IO_NO_INCREMENT, FALSE);
+
+    KeWaitForSingleObject(Extension->SwEnumWorkThread, Executive, KernelMode, FALSE, NULL);
+    ObDereferenceObject(Extension->SwEnumWorkThread);
+    Extension->SwEnumWorkThread = NULL;
+
+    ASSERT(IsListEmpty(&Extension->SwEnumWorkList));
+}
+
+static VOID
+XHCI_QueueSwEnumWork(
+    _In_ PXHCI_EXTENSION Extension,
+    _Inout_ PXHCI_SWENUM_WORK Work)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Extension->SwEnumWorkThread);
+
+    InterlockedIncrement(&Extension->SwEnumWorkerCount);
+    ExInitializeWorkItem(&Work->Item, XHCI_SwEnumWorker, Work);
+
+    KeAcquireSpinLock(&Extension->SwEnumWorkLock, &OldIrql);
+    ASSERT(!Extension->SwEnumWorkStop);
+    InsertTailList(&Extension->SwEnumWorkList, &Work->Item.List);
+    KeReleaseSpinLock(&Extension->SwEnumWorkLock, OldIrql);
+
+    KeSetEvent(&Extension->SwEnumWorkEvent, IO_NO_INCREMENT, FALSE);
 }
 
 typedef struct _XHCI_EP0_UPDATE_WORK {
@@ -12104,15 +12258,14 @@ XHCI_CompleteDebugHubRequest(
         if (Work)
         {
             RtlZeroMemory(Work, sizeof(*Work));
-            InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SWENUM_PENDING);
             Work->Extension = Extension;
-            Work->Transfer = Transfer;
             Work->Endpoint = Endpoint;
             Work->EndpointProperties = Endpoint->EndpointProperties;
             Work->SlotId = Endpoint->Slot->SlotId;
-            InterlockedIncrement(&Extension->SwEnumWorkerCount);
-            ExInitializeWorkItem(&Work->Item, XHCI_SwEnumWorker, Work);
-            ExQueueWorkItem(&Work->Item, DelayedWorkQueue);
+            Work->UsbdStatus = Transfer->UsbdStatus;
+            Work->BytesTransferred = Transfer->BytesTransferred;
+            XHCI_AttachSwEnumTransfer(Endpoint, Transfer, Work);
+            XHCI_QueueSwEnumWork(Extension, Work);
             return MP_STATUS_SUCCESS;
         }
 
@@ -12498,17 +12651,13 @@ XHCI_SubmitControlTransfer(
             }
 
             RtlZeroMemory(Work, sizeof(*Work));
-            InterlockedAnd((volatile LONG *)&Transfer->Flags,
-                           ~(XHCI_TRANSFER_FLAG_SWENUM_DONE |
-                             XHCI_TRANSFER_FLAG_SWENUM_CANCELED));
-            InterlockedOr((volatile LONG *)&Transfer->Flags,
-                          XHCI_TRANSFER_FLAG_SWENUM_PENDING);
             Work->Extension = Extension;
-            Work->Transfer = Transfer;
             Work->Endpoint = Endpoint;  /* Store endpoint for which reference was acquired */
             Work->EndpointProperties = Endpoint->EndpointProperties;
             Work->SlotId = Endpoint->Slot ? Endpoint->Slot->SlotId : 0;
             Work->NewAddress = Transfer->NewAddress;
+            Work->UsbdStatus = USBD_STATUS_SUCCESS;
+            Work->BytesTransferred = 0;
             /* Reference already acquired above */
 
             /*
@@ -12538,14 +12687,12 @@ XHCI_SubmitControlTransfer(
                          Endpoint->Slot->SlotId,
                          Transfer->NewAddress);
 
-                Transfer->BytesTransferred = 0;
-                Transfer->UsbdStatus = USBD_STATUS_SUCCESS;
             }
 
+            XHCI_AttachSwEnumTransfer(Endpoint, Transfer, Work);
+
             /* Queue async completion - USBPORT expects completion from DPC path */
-            InterlockedIncrement(&Extension->SwEnumWorkerCount);
-            ExInitializeWorkItem(&Work->Item, XHCI_SwEnumWorker, Work);
-            ExQueueWorkItem(&Work->Item, DelayedWorkQueue);
+            XHCI_QueueSwEnumWork(Extension, Work);
 
             return MP_STATUS_SUCCESS;
         }
@@ -14257,9 +14404,9 @@ XHCI_ResumeDebugPort(
     XHCI_WritePortLinkState(PortStatusReg, Port, PORT_LINK_STATE_U0);
 }
 
-static MPSTATUS NTAPI
-XHCI_StartController(PVOID MiniPortExtension,
-                     PUSBPORT_RESOURCES UsbPortResources)
+static MPSTATUS
+XHCI_StartControllerHardware(PVOID MiniPortExtension,
+                             PUSBPORT_RESOURCES UsbPortResources)
 {
     PXHCI_EXTENSION Extension = MiniPortExtension;
     PUCHAR Base;
@@ -14815,6 +14962,34 @@ XHCI_StartController(PVOID MiniPortExtension,
     return MP_STATUS_SUCCESS;
 }
 
+static MPSTATUS NTAPI
+XHCI_StartController(PVOID MiniPortExtension,
+                     PUSBPORT_RESOURCES UsbPortResources)
+{
+    PXHCI_EXTENSION Extension = MiniPortExtension;
+    BOOLEAN StartedThread = FALSE;
+    MPSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!Extension)
+        return MP_STATUS_ERROR;
+
+    if (!Extension->SwEnumWorkThread)
+    {
+        Status = XHCI_StartSwEnumWorkThread(Extension);
+        if (Status != MP_STATUS_SUCCESS)
+            return Status;
+        StartedThread = TRUE;
+    }
+
+    Status = XHCI_StartControllerHardware(MiniPortExtension, UsbPortResources);
+    if (Status != MP_STATUS_SUCCESS && StartedThread)
+        XHCI_StopSwEnumWorkThread(Extension);
+
+    return Status;
+}
+
 static VOID NTAPI
 XHCI_StopController(PVOID MiniPortExtension,
                     BOOLEAN IsDoNotCallMiniport)
@@ -14881,13 +15056,12 @@ XHCI_StopController(PVOID MiniPortExtension,
 
             KeAcquireSpinLock(&Ep0->Lock, &OldIrqlEp);
             Transfer = Ep0->ActiveTransfer;
-            KeReleaseSpinLock(&Ep0->Lock, OldIrqlEp);
-
-            if (Transfer && (Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_PENDING))
+            if (Transfer && Transfer->SwEnumWork)
             {
                 InterlockedOr((volatile LONG *)&Transfer->Flags,
                               XHCI_TRANSFER_FLAG_SWENUM_CANCELED);
             }
+            KeReleaseSpinLock(&Ep0->Lock, OldIrqlEp);
         }
     }
 
@@ -14906,6 +15080,8 @@ XHCI_StopController(PVOID MiniPortExtension,
         {
             KeDelayExecutionThread(KernelMode, FALSE, &Interval);
         }
+
+        XHCI_StopSwEnumWorkThread(Extension);
     }
 
     XHCI_ShutdownController(Extension, TRUE);
@@ -15874,11 +16050,13 @@ XHCI_AbortTransferOnEndpoint(PVOID MiniPortExtension,
     /* No xHC commands for a NULL/disabled slot: code-11 completions keep IMAN.IP asserted (INTx storm) */
     if (!Endpoint->Slot || !Endpoint->Slot->InUse || Endpoint->Slot->DisablePending)
     {
-        if (Transfer && (Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_PENDING))
-            InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SWENUM_CANCELED);
-
         /* Still disown the transfer so the freed USBPORT transfer cannot dangle on the active list */
         KeAcquireSpinLock(&Endpoint->Lock, &OldIrql);
+        if (Transfer && XHCI_DetachSwEnumTransferLocked(Endpoint, Transfer))
+        {
+            KeReleaseSpinLock(&Endpoint->Lock, OldIrql);
+            return;
+        }
         if (Transfer)
         {
             WasActive = XHCI_IsTransferActiveLocked(Endpoint, Transfer);
@@ -15904,10 +16082,15 @@ XHCI_AbortTransferOnEndpoint(PVOID MiniPortExtension,
         return;
     }
 
-    if (Transfer && (Transfer->Flags & XHCI_TRANSFER_FLAG_SWENUM_PENDING))
+    if (Transfer)
     {
-        InterlockedOr((volatile LONG *)&Transfer->Flags, XHCI_TRANSFER_FLAG_SWENUM_CANCELED);
-        return;
+        BOOLEAN Detached;
+
+        KeAcquireSpinLock(&Endpoint->Lock, &OldIrql);
+        Detached = XHCI_DetachSwEnumTransferLocked(Endpoint, Transfer);
+        KeReleaseSpinLock(&Endpoint->Lock, OldIrql);
+        if (Detached)
+            return;
     }
 
     /*
