@@ -843,7 +843,7 @@ _FUNCTION_ {
                     wchar_t *wstr = NULL, *wptr = NULL;
                     wchar_t outch;
                     char outbuf[MB_LEN_MAX];
-                    int outlen, outi;
+                    int outlen, outi, set_matched;
 #ifndef WIDE_SCANF
                     char inbuf[MB_LEN_MAX];
                     int inlen, mb_lead, mb_trail, mb_eof;
@@ -902,6 +902,7 @@ _FUNCTION_ {
 			format++;
 		    }
                     unterminated = !*format;
+                    set_matched = 0;
                     /* read until char is not suitable */
                     while ((width != 0) && (nch != _EOF_)) {
                         int fits;
@@ -913,6 +914,7 @@ _FUNCTION_ {
 			    fits = RtlAreBitsClear(&bitMask, nch, 1);
                         if (!fits)
                             break;
+                        set_matched = 1;
 #ifndef WIDE_SCANF
                         mb_lead = 0;
                         mb_eof = 0;
@@ -962,7 +964,7 @@ _FUNCTION_ {
                                 outbuf[0] = nch;
 #endif
                                 if (outlen < 0) {
-                                    *nptr = 0;
+                                    *nptr = '?';
                                 } else {
                                     if(size>outlen) {
                                         for (outi=0; outi<outlen; outi++)
@@ -987,6 +989,8 @@ _FUNCTION_ {
 #endif
                         if (width>0) width--;
                     }
+                    if (!st && set_matched && nch == _EOF_ && !suppress && !wide_output)
+                        *nptr = 0;
                     if (nch==_EOF_ && !conversion_done && st==0) {
                         _UNLOCK_FILE_(file);
                         HeapFree(GetProcessHeap(), 0, Mask);
