@@ -9,6 +9,7 @@
 #include <apitest.h>
 #include <errno.h>
 #include <limits.h>
+#include <locale.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -16,10 +17,12 @@ typedef int(CDECL *SSCANF8)(const char *, const char *, ...);
 typedef int(CDECL *SSCANFW)(const wchar_t *, const wchar_t *, ...);
 typedef int(CDECL *SNSSCANF8)(const char *, size_t, const char *, ...);
 typedef int(CDECL *SNSSCANFW)(const wchar_t *, size_t, const wchar_t *, ...);
+typedef char *(CDECL *PSETLOCALE)(int, const char *);
 static SSCANF8 psscanf_s;
 static SSCANFW pswscanf_s;
 static SNSSCANF8 psnscanf_s;
 static SNSSCANFW psnwscanf_s;
+static PSETLOCALE psetlocale;
 
 static int
 load(void)
@@ -36,6 +39,7 @@ load(void)
     ok(psnscanf_s != NULL, "_snscanf_s missing\n");
     psnwscanf_s = (void *)GetProcAddress(m, "_snwscanf_s");
     ok(psnwscanf_s != NULL, "_snwscanf_s missing\n");
+    psetlocale = (void *)GetProcAddress(m, "setlocale");
     return psscanf_s && pswscanf_s && psnscanf_s && psnwscanf_s;
 }
 
@@ -2216,6 +2220,127 @@ test_char3_width_prefixes(void)
     check_char_width_prefix_case("char3-C-wwl", "wwl", 1, wide_ab, wide_ab);
     check_char_width_prefix_case("char3-C-www", "www", 1, wide_ab, wide_ab);
 }
+
+
+typedef struct
+{
+    const char *name;
+    const char *input;
+    const char *format;
+    unsigned size;
+    int ret;
+    int err;
+    int count;
+    unsigned char expected[12];
+} CHAR_EDGE_NCASE;
+
+typedef struct
+{
+    const char *name;
+    const wchar_t *input;
+    const wchar_t *format;
+    unsigned size;
+    int ret;
+    int err;
+    int count;
+    unsigned char expected[12];
+} CHAR_EDGE_WCASE;
+
+static void
+check_char_edge_n(const CHAR_EDGE_NCASE *test)
+{
+    union { unsigned char b[32]; wchar_t w[16]; } u;
+    int r, e, count;
+
+    memset(u.b, 'Z', sizeof(u.b));
+    count = -7;
+    errno = 0;
+    r = psscanf_s(test->input, test->format, u.b, test->size, &count);
+    e = errno;
+    ok(r == test->ret, "%s ret=%d\n", test->name, r);
+    ok(e == test->err, "%s errno=%d\n", test->name, e);
+    ok(count == test->count, "%s count=%d\n", test->name, count);
+    ok(!memcmp(u.b, test->expected, sizeof(test->expected)), "%s destination differs\n", test->name);
+}
+
+static void
+check_char_edge_w(const CHAR_EDGE_WCASE *test)
+{
+    union { unsigned char b[32]; wchar_t w[16]; } u;
+    int r, e, count;
+
+    memset(u.b, 'Z', sizeof(u.b));
+    count = -7;
+    errno = 0;
+    r = pswscanf_s(test->input, test->format, u.b, test->size, &count);
+    e = errno;
+    ok(r == test->ret, "%s ret=%d\n", test->name, r);
+    ok(e == test->err, "%s errno=%d\n", test->name, e);
+    ok(count == test->count, "%s count=%d\n", test->name, count);
+    ok(!memcmp(u.b, test->expected, sizeof(test->expected)), "%s destination differs\n", test->name);
+}
+
+static void
+test_char_edges(void)
+{
+    static const CHAR_EDGE_NCASE narrow_cases[] = {
+    { "n-c4-s0", "wxyz", "%4c%n", 0, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "n-c4-s1", "wxyz", "%4c%n", 1, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "n-c4-s3", "wxyz", "%4c%n", 3, 0, ENOMEM, -7, { 0x00, 0x78, 0x79, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "n-c4-s4", "wxyz", "%4c%n", 4, 1, 0, 4, { 0x77, 0x78, 0x79, 0x7a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "n-c4-shortin-s0", "a", "%4c%n", 0, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "n-c4-shortin-s1", "a", "%4c%n", 1, 1, 0, 1, { 0x61, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "n-c4-shortin-s4", "a", "%4c%n", 4, 1, 0, 1, { 0x61, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } }
+    };
+    static const CHAR_EDGE_WCASE wide_cases[] = {
+    { "w-c4-s0", L"wxyz", L"%4c%n", 0, 0, ENOMEM, -7, { 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "w-c4-s1", L"wxyz", L"%4c%n", 1, 0, ENOMEM, -7, { 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "w-c4-s3", L"wxyz", L"%4c%n", 3, 0, ENOMEM, -7, { 0x00, 0x00, 0x78, 0x00, 0x79, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "w-c4-s4", L"wxyz", L"%4c%n", 4, 1, 0, 4, { 0x77, 0x00, 0x78, 0x00, 0x79, 0x00, 0x7a, 0x00, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "w-c4-shortin-s0", L"a", L"%4c%n", 0, 0, ENOMEM, -7, { 0x00, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "w-c4-shortin-s1", L"a", L"%4c%n", 1, 1, 0, 1, { 0x61, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "w-c4-shortin-s4", L"a", L"%4c%n", 4, 1, 0, 1, { 0x61, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-h-s2", L"\x20acx", L"%2hc%n", 2, 1, EILSEQ, 2, { 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-hh-s2", L"\x20acx", L"%2hhc%n", 2, 1, EILSEQ, 2, { 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-l-s4", L"\x20acx", L"%2lc%n", 4, 1, 0, 2, { 0xac, 0x20, 0x78, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-ll-s4", L"\x20acx", L"%2llc%n", 4, 1, 0, 2, { 0xac, 0x20, 0x78, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-hl-s4", L"\x20acx", L"%2hlc%n", 4, 1, 0, 2, { 0xac, 0x20, 0x78, 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-hlh-s2", L"\x20acx", L"%2hlhc%n", 2, 1, EILSEQ, 2, { 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-hll-s2", L"\x20acx", L"%2hllc%n", 2, 1, EILSEQ, 2, { 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-h-s0", L"\x20acx", L"%2hc%n", 0, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-h-s1", L"\x20acx", L"%2hc%n", 1, 1, EILSEQ, 2, { 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-hlh-s0", L"\x20acx", L"%2hlhc%n", 0, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "euro-hlh-s1", L"\x20acx", L"%2hlhc%n", 1, 1, EILSEQ, 2, { 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mb1-h-s0", L"\x3042", L"%hc%n", 0, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mb1-h-s1", L"\x3042", L"%hc%n", 1, 0, ENOMEM, -7, { 0x00, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mb1-h-s2", L"\x3042", L"%hc%n", 2, 1, 0, 1, { 0x82, 0xa0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mb2-h-s2", L"\x3042\x3042", L"%2hc%n", 2, 0, ENOMEM, -7, { 0x00, 0xa0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mb2-h-s3", L"\x3042\x3042", L"%2hc%n", 3, 0, ENOMEM, -7, { 0x00, 0xa0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mb2-h-s4", L"\x3042\x3042", L"%2hc%n", 4, 1, 0, 2, { 0x82, 0xa0, 0x82, 0xa0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mbx-h-s2", L"\x3042x", L"%2hc%n", 2, 0, ENOMEM, -7, { 0x00, 0xa0, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } },
+    { "mbx-h-s3", L"\x3042x", L"%2hc%n", 3, 1, 0, 2, { 0x82, 0xa0, 0x78, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a, 0x5a } }
+    };
+    unsigned i;
+    char *loc;
+
+    for (i = 0; i < sizeof(narrow_cases) / sizeof(narrow_cases[0]); i++)
+        check_char_edge_n(&narrow_cases[i]);
+    for (i = 0; i < sizeof(wide_cases) / sizeof(wide_cases[0]); i++) {
+        if (!strncmp(wide_cases[i].name, "mb", 2))
+            break;
+        check_char_edge_w(&wide_cases[i]);
+    }
+
+    ok(psetlocale != NULL, "setlocale missing\n");
+    loc = psetlocale ? psetlocale(LC_CTYPE, "Japanese_Japan.932") : NULL;
+    ok(loc != NULL, "Japanese_Japan.932 locale unavailable\n");
+    if (loc) {
+        for (; i < sizeof(wide_cases) / sizeof(wide_cases[0]); i++)
+            check_char_edge_w(&wide_cases[i]);
+        psetlocale(LC_CTYPE, "C");
+    }
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -2893,4 +3018,5 @@ START_TEST(secure_scanf)
     test_string_width_prefixes();
     test_char_width_prefixes();
     test_char3_width_prefixes();
+    test_char_edges();
 }
