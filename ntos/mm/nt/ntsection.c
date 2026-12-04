@@ -2073,7 +2073,9 @@ MiCreateSectionWithMode(
         Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
-            Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            /* An image section that cannot execute gets no signature check. */
+            if (!(AllocationAttributes & SEC_NOCACHE))
+                Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
