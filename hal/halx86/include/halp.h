@@ -775,6 +775,12 @@ HalpSecondaryQueryInformation(
     _Out_opt_ PULONG ReturnedLength);
 
 NTSTATUS
+HalpQueryProfileSourceInformation(
+    _In_ ULONG BufferSize,
+    _Inout_ PVOID Buffer,
+    _Out_opt_ PULONG ReturnedLength);
+
+NTSTATUS
 HalpSecondaryRegisterInterface(
     _In_ ULONG BufferSize,
     _In_ PVOID Buffer);
