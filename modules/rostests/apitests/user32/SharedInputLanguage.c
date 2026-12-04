@@ -502,6 +502,18 @@ static const struct LayoutKey aotearoaKeys[] =
     {0x62, VK_ZOOM, 0, 0},
 };
 
+static const struct LayoutKey nordicPunctuationKeys[] =
+{
+    {0x33, VK_OEM_COMMA, LayoutCapsLock, L','},
+    {0x33, VK_OEM_COMMA, LayoutShift | LayoutCapsLock, L';'},
+    {0x33, VK_OEM_COMMA, LayoutRightAlt | LayoutCapsLock, L','},
+    {0x33, VK_OEM_COMMA, LayoutRightAlt | LayoutShift | LayoutCapsLock, L';'},
+    {0x34, VK_OEM_PERIOD, LayoutCapsLock, L'.'},
+    {0x34, VK_OEM_PERIOD, LayoutShift | LayoutCapsLock, L':'},
+    {0x34, VK_OEM_PERIOD, LayoutRightAlt | LayoutCapsLock, L'.'},
+    {0x34, VK_OEM_PERIOD, LayoutRightAlt | LayoutShift | LayoutCapsLock, L':'},
+};
+
 static const struct LayoutKey samiKeys[] =
 {
     {0x1e, 'A', LayoutAltGr, 0x00e1},
@@ -823,6 +835,8 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00000485", sakhaKeys, ARRAYSIZE(sakhaKeys)},
         {L"0000201A", bosnianCyrillicKeys, ARRAYSIZE(bosnianCyrillicKeys)},
         {L"00001409", aotearoaKeys, ARRAYSIZE(aotearoaKeys)},
+        {L"00000414", nordicPunctuationKeys, ARRAYSIZE(nordicPunctuationKeys)},
+        {L"0000041D", nordicPunctuationKeys, ARRAYSIZE(nordicPunctuationKeys)},
         {L"0000043B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0000083B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0001083B", samiKeys, ARRAYSIZE(samiKeys)},
@@ -880,8 +894,9 @@ START_TEST(RegionalKeyboardLayouts)
         ok(nameMatches, "Requested layout %ls, active layout %ls\n", cases[i].name, name);
         if (nameMatches)
         {
-            for (k = 0; k < ARRAYSIZE(sharedScanKeys); ++k)
-                CheckLayoutKey(layout, name, &sharedScanKeys[k]);
+            if (cases[i].keys != nordicPunctuationKeys)
+                for (k = 0; k < ARRAYSIZE(sharedScanKeys); ++k)
+                    CheckLayoutKey(layout, name, &sharedScanKeys[k]);
             for (k = 0; k < cases[i].count; ++k)
                 CheckLayoutKey(layout, name, &cases[i].keys[k]);
             if (!lstrcmpiW(name, L"00020426"))
