@@ -2341,6 +2341,96 @@ test_char_edges(void)
     }
 }
 
+
+
+static void
+check_float_prefix_case(const char *name, const char *seq, const void *expected)
+{
+    union { unsigned char b[32]; float f; double d; } u;
+    char format[48];
+    wchar_t wf[64];
+    unsigned k;
+    int r, e, count;
+
+    sprintf(format, "%%%sf%%n", seq);
+    for (k = 0; format[k]; k++)
+        wf[k] = (unsigned char)format[k];
+    wf[k] = 0;
+    memset(u.b, 'Z', sizeof(u.b));
+    count = -7;
+    errno = 0;
+    r = psscanf_s("1.5", format, u.b, &count);
+    e = errno;
+    ok(r == 1, "n-%s ret=%d\n", name, r);
+    ok(e == 0, "n-%s errno=%d\n", name, e);
+    ok(count == 3, "n-%s count=%d\n", name, count);
+    ok(!memcmp(u.b, expected, 12), "n-%s destination differs\n", name);
+    memset(u.b, 'Z', sizeof(u.b));
+    count = -7;
+    errno = 0;
+    r = pswscanf_s(L"1.5", wf, u.b, &count);
+    e = errno;
+    ok(r == 1, "w-%s ret=%d\n", name, r);
+    ok(e == 0, "w-%s errno=%d\n", name, e);
+    ok(count == 3, "w-%s count=%d\n", name, count);
+    ok(!memcmp(u.b, expected, 12), "w-%s destination differs\n", name);
+}
+
+static void
+test_float_prefixes(void)
+{
+    static const unsigned char float15[] = { 0x00, 0x00, 0xc0, 0x3f, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char double15[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, 'Z', 'Z', 'Z', 'Z' };
+
+    check_float_prefix_case("fp-base", "", float15);
+    check_float_prefix_case("fp-h", "h", double15);
+    check_float_prefix_case("fp-hh", "hh", double15);
+    check_float_prefix_case("fp-l", "l", double15);
+    check_float_prefix_case("fp-ll", "ll", float15);
+    check_float_prefix_case("fp-w", "w", float15);
+    check_float_prefix_case("fp-hl", "hl", float15);
+    check_float_prefix_case("fp-lh", "lh", float15);
+    check_float_prefix_case("fp-hw", "hw", double15);
+    check_float_prefix_case("fp-wh", "wh", double15);
+    check_float_prefix_case("fp-lw", "lw", double15);
+    check_float_prefix_case("fp-wl", "wl", double15);
+    check_float_prefix_case("fp-L", "L", double15);
+    check_float_prefix_case("fp-Lh", "Lh", float15);
+    check_float_prefix_case("fp-hL", "hL", float15);
+    check_float_prefix_case("fp-Ll", "Ll", double15);
+    check_float_prefix_case("fp-lL", "lL", double15);
+    check_float_prefix_case("fp-Lw", "Lw", double15);
+    check_float_prefix_case("fp-wL", "wL", double15);
+    check_float_prefix_case("fp-hhh", "hhh", double15);
+    check_float_prefix_case("fp-lll", "lll", double15);
+    check_float_prefix_case("fp-www", "www", float15);
+    check_float_prefix_case("fp-hhl", "hhl", double15);
+    check_float_prefix_case("fp-hlh", "hlh", double15);
+    check_float_prefix_case("fp-lhh", "lhh", double15);
+    check_float_prefix_case("fp-llh", "llh", double15);
+    check_float_prefix_case("fp-lhl", "lhl", double15);
+    check_float_prefix_case("fp-hll", "hll", double15);
+    check_float_prefix_case("fp-ww", "ww", float15);
+    check_float_prefix_case("fp-LL", "LL", double15);
+    check_float_prefix_case("fp-LLh", "LLh", double15);
+    check_float_prefix_case("fp-Lhh", "Lhh", double15);
+    check_float_prefix_case("fp-hLh", "hLh", double15);
+    check_float_prefix_case("fp-lLh", "lLh", double15);
+    check_float_prefix_case("fp-Lwh", "Lwh", float15);
+    check_float_prefix_case("fp-Lhw", "Lhw", float15);
+    check_float_prefix_case("fp-wLh", "wLh", float15);
+    check_float_prefix_case("fp-lww", "lww", double15);
+    check_float_prefix_case("fp-hww", "hww", double15);
+    check_float_prefix_case("fp-wwh", "wwh", double15);
+    check_float_prefix_case("fp-LLhh", "LLhh", float15);
+    check_float_prefix_case("fp-lLhh", "lLhh", float15);
+    check_float_prefix_case("fp-Lll", "Lll", double15);
+    check_float_prefix_case("fp-llL", "llL", double15);
+    check_float_prefix_case("fp-hlw", "hlw", float15);
+    check_float_prefix_case("fp-lhw", "lhw", float15);
+    check_float_prefix_case("fp-hhlw", "hhlw", double15);
+}
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3019,4 +3109,5 @@ START_TEST(secure_scanf)
     test_char_width_prefixes();
     test_char3_width_prefixes();
     test_char_edges();
+    test_float_prefixes();
 }
