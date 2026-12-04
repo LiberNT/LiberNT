@@ -608,6 +608,7 @@ typedef struct _KPRCB
     ULONG CumulativeDpcSoftTimeLimitTicks;               // 0xBBC
     PVOID SingleDpcSoftTimeoutEventInfo;                 // 0xBC0
     ULONG64 PrcbPadBC8[7];                               // 0xBC8
+    /* FIXME: the Windows type is KGATE; the DPC thread waits on it as a synchronization event */
     KEVENT DpcGate;
     ULONG64 MPAffinity;                                  // 0xC18
     KDPC CallDpc;                                        // 0xC20

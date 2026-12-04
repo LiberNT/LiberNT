@@ -967,6 +967,7 @@ typedef struct _KPRCB
     ULONG DpcLogIndex; // 0x08320
     ULONG DpcLogBufferSize; // 0x08324
     ULONG PrcbPad92[6]; // 0x08328
+    /* FIXME: the Windows type is KGATE; the DPC thread waits on it as a synchronization event */
     KEVENT DpcGate;
     PVOID PrcbPad52; // 0x08358
     KDPC CallDpc; // 0x08360
