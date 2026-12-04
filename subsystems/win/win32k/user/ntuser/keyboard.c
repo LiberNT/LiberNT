@@ -411,13 +411,16 @@ IntTranslateChar(WORD wVirtKey,
             {
                 dwVkModBits = dwModBits;
 
-                /* If CapsLock is enabled for this key and locked, add SHIFT bit */
-                if ((pVkToVch->Attributes & wCaplokAttr) &&
-                    pKeyState &&
-                    IS_KEY_LOCKED(pKeyState, VK_CAPITAL))
+                if (pKeyState && IS_KEY_LOCKED(pKeyState, VK_CAPITAL))
                 {
-                    /* Note: we use special value here instead of getting VK_SHIFT mod bit - it's verified */
-                    dwVkModBits ^= KBDSHIFT;
+                    if (pVkToVch->Attributes & SGCAPS)
+                    {
+                        PVK_TO_WCHARS10 CapsRow = (PVK_TO_WCHARS10)((PBYTE)pVkToVch + pVkToVchTbl->cbSize);
+                        if (CapsRow->VirtualKey == pVkToVch->VirtualKey)
+                            pVkToVch = CapsRow;
+                    }
+                    else if (pVkToVch->Attributes & wCaplokAttr)
+                        dwVkModBits ^= KBDSHIFT;
                 }
 
                 if (dwVkModBits > pKbdTbl->pCharModifiers->wMaxModBits)
