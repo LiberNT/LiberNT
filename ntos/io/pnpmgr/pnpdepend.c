@@ -9,9 +9,6 @@
 #define NDEBUG
 #include <debug.h>
 
-/* From ntosp.h */
-#define PNP_DEPENDENCY_TYPE_INITIALIZATION 0x1
-#define PNP_DEPENDENCY_TYPE_START          0x2
 #define PNP_DEPENDENCY_TYPES (PNP_DEPENDENCY_TYPE_INITIALIZATION | PNP_DEPENDENCY_TYPE_START)
 
 typedef enum
@@ -32,6 +29,7 @@ typedef struct _PIP_DEPENDENCY
     PDEVICE_OBJECT Provider;
     UNICODE_STRING ProviderId;
     ULONG Types;
+    BOOLEAN Notified;
 } PIP_DEPENDENCY, *PPIP_DEPENDENCY;
 
 /* A name some device answered to, kept for reservations made afterwards */
@@ -211,7 +209,128 @@ PipDeleteDeviceDependencies(
     PipUnlockDependencies();
 }
 
-/* TODO: the relations are recorded and can be asked about; the start of a dependent is not held back for its providers */
+static
+BOOLEAN
+PipProviderHasStarted(
+    _In_ PDEVICE_OBJECT Provider)
+{
+    PDEVICE_NODE Node = IopGetDeviceNode(Provider);
+
+    /* A device the PnP manager does not start cannot be waited for */
+    if (Node == NULL)
+        return TRUE;
+
+    return (BOOLEAN)(Node->State == DeviceNodeStartPostWork ||
+                     Node->State == DeviceNodeStarted ||
+                     Node->State == DeviceNodeEnumeratePending ||
+                     Node->State == DeviceNodeEnumerateCompletion);
+}
+
+/*
+ * Whether a device still waits for a provider of the given dependency types.
+ * A provider only reserved by name has not shown up, so it is waited for too.
+ */
+BOOLEAN
+NTAPI
+PipDeviceAwaitsProviders(
+    _In_ PDEVICE_OBJECT Dependent,
+    _In_ ULONG Types)
+{
+    BOOLEAN Waits = FALSE;
+    PLIST_ENTRY Link;
+
+    PAGED_CODE();
+
+    /* Nearly every device has no dependency at all; the list is only locked once there is one */
+    if (PipDependencyLockReady != 2)
+        return FALSE;
+
+    PipLockDependencies();
+
+    for (Link = PipDependencies.Flink; Link != &PipDependencies; Link = Link->Flink)
+    {
+        PPIP_DEPENDENCY Dependency = CONTAINING_RECORD(Link, PIP_DEPENDENCY, Link);
+
+        if (Dependency->Dependent != Dependent || !(Dependency->Types & Types))
+            continue;
+
+        if (Dependency->Provider == NULL || !PipProviderHasStarted(Dependency->Provider))
+        {
+            Waits = TRUE;
+            break;
+        }
+    }
+
+    PipUnlockDependencies();
+    return Waits;
+}
+
+#define PIP_DEPENDENTS_AT_ONCE 16
+
+/* A provider started, or a name was bound to one that already had: its dependents are looked at again */
+VOID
+NTAPI
+PipProviderStarted(
+    _In_ PDEVICE_OBJECT Provider)
+{
+    PDEVICE_OBJECT Dependents[PIP_DEPENDENTS_AT_ONCE];
+    PLIST_ENTRY Link;
+    ULONG Count, i;
+    BOOLEAN More;
+
+    PAGED_CODE();
+
+    if (PipDependencyLockReady != 2)
+        return;
+
+    Link = NULL;
+    do
+    {
+        Count = 0;
+        More = FALSE;
+
+        PipLockDependencies();
+
+        for (Link = PipDependencies.Flink; Link != &PipDependencies; Link = Link->Flink)
+        {
+            PPIP_DEPENDENCY Dependency = CONTAINING_RECORD(Link, PIP_DEPENDENCY, Link);
+
+            if (Dependency->Provider != Provider || Dependency->Notified)
+                continue;
+
+            if (Count == PIP_DEPENDENTS_AT_ONCE)
+            {
+                More = TRUE;
+                break;
+            }
+
+            Dependency->Notified = TRUE;
+            ObReferenceObject(Dependency->Dependent);
+            Dependents[Count++] = Dependency->Dependent;
+        }
+
+        PipUnlockDependencies();
+
+        for (i = 0; i < Count; i++)
+        {
+            PiQueueDeviceAction(Dependents[i], PiActionEnumDeviceTree, NULL, NULL);
+            ObDereferenceObject(Dependents[i]);
+        }
+    } while (More);
+
+    /* The marks only keep one pass from queueing a dependent twice */
+    PipLockDependencies();
+    for (Link = PipDependencies.Flink; Link != &PipDependencies; Link = Link->Flink)
+    {
+        PPIP_DEPENDENCY Dependency = CONTAINING_RECORD(Link, PIP_DEPENDENCY, Link);
+
+        if (Dependency->Provider == Provider)
+            Dependency->Notified = FALSE;
+    }
+    PipUnlockDependencies();
+}
+
+/* TODO: a provider is removed without its dependents being removed first; which provider state an initialization dependency waits for is not known, a started one is waited for */
 NTSTATUS
 NTAPI
 IoSetDependency(
@@ -316,6 +435,10 @@ IoResolveDependency(
     }
 
     PipUnlockDependencies();
+
+    if (PipProviderHasStarted(Device))
+        PipProviderStarted(Device);
+
     return STATUS_SUCCESS;
 }
 

@@ -1214,6 +1214,21 @@ NTAPI
 PipDeleteDeviceDependencies(
     _In_ PDEVICE_OBJECT DeviceObject);
 
+/* From ntosp.h */
+#define PNP_DEPENDENCY_TYPE_INITIALIZATION 0x1
+#define PNP_DEPENDENCY_TYPE_START          0x2
+
+BOOLEAN
+NTAPI
+PipDeviceAwaitsProviders(
+    _In_ PDEVICE_OBJECT Dependent,
+    _In_ ULONG Types);
+
+VOID
+NTAPI
+PipProviderStarted(
+    _In_ PDEVICE_OBJECT Provider);
+
 NTSTATUS
 IopFreeDeviceNode(
     _In_ PDEVICE_NODE DeviceNode);
