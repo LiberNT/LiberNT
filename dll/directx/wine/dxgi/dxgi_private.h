@@ -160,13 +160,14 @@ struct dxgi_device
     struct wined3d_swapchain *implicit_swapchain;
     IWineDXGIAdapter *adapter;
     UINT max_frame_latency;
+    UINT creation_flags;
 #ifdef __REACTOS__
     INT gpu_thread_priority;
 #endif
 };
 
 HRESULT dxgi_device_init(struct dxgi_device *device, struct dxgi_device_layer *layer,
-        IDXGIFactory *factory, IDXGIAdapter *adapter,
+        IDXGIFactory *factory, IDXGIAdapter *adapter, UINT flags,
         const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count);
 
 /* IDXGIOutput */
