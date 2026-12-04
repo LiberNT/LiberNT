@@ -40,6 +40,8 @@ typedef enum _USERPREFMASKS
     UPM_DEFAULT = 0x80003E9E
 } USERPREFMASKS;
 
+#define UPM_CLIENTAREAANIMATION ((ULONGLONG)1 << 33)
+
 typedef enum
 {
     wmCenter = 0,
@@ -64,7 +66,6 @@ typedef struct _SPIVALUES
     HIGHCONTRASTW highcontrast;
     BOOL bScreenReader;
     AUDIODESCRIPTION audiodescription;
-    BOOL bClientAreaAnimation;
     BOOL bDisableOverlappedContent;
     ULONG ulMsgDuration;
     BOOL bSpeechRecognition;
@@ -120,7 +121,7 @@ typedef struct _SPIVALUES
     BOOL bPwrOffActive;
 
     /* UI Effects */
-    DWORD dwUserPrefMask;
+    ULONGLONG dwUserPrefMask;
     BOOL bFontSmoothing;
     UINT uiFontSmoothingType;
     UINT uiFontSmoothingContrast;
