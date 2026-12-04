@@ -1,0 +1,114 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     A direct map cache change flushes each frame once, whatever aliases map it
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t ULONG;
+typedef uint64_t ULONG64, MI_PTE, *PMI_PTE;
+typedef uintptr_t ULONG_PTR;
+typedef int32_t NTSTATUS;
+typedef unsigned char BOOLEAN;
+typedef void *PVOID;
+
+#define TRUE 1
+#define FALSE 0
+#define PAGE_SHIFT 12
+#define STATUS_SUCCESS 0
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BB)
+#define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
+#define MI_FRAME_CACHE_BATCH 64
+#define MI_DIRECT_CACHE_RUN MI_FRAME_CACHE_BATCH
+#define MI_LEAF_CACHE_MASK 0x18
+#define MI_LEAF_WRITECOMBINE 0x10
+#define FRAMES 128
+#define DIRECT_BASE 0x100000000ULL
+#define ALIAS_BASE 0x900000000ULL
+
+static struct { int SystemSpace; } MiSystem;
+static MI_PTE DirectPtes[FRAMES], AliasPtes[FRAMES];
+static int AliasMapped;
+static ULONG64 FlushedBytes, FlushedBase, TlbBases[4];
+static int TlbCount;
+
+static PVOID MiArchMapFrame(ULONG64 Frame) { return (PVOID)(ULONG_PTR)(DIRECT_BASE + (Frame << PAGE_SHIFT)); }
+static ULONG64 MiArchBootFrameAlias(ULONG Frame) { return ALIAS_BASE + ((ULONG64)Frame << PAGE_SHIFT); }
+static PMI_PTE MiPtLookup(void *Space, ULONG64 Address, void *Unused)
+{
+    (void)Space;
+    (void)Unused;
+    if (Address >= ALIAS_BASE)
+        return AliasMapped ? &AliasPtes[(Address - ALIAS_BASE) >> PAGE_SHIFT] : NULL;
+    return &DirectPtes[(Address - DIRECT_BASE) >> PAGE_SHIFT];
+}
+static BOOLEAN MiPtTranslate(void *Space, ULONG64 Address, ULONG64 *Physical, void *Unused)
+{
+    (void)Space;
+    (void)Address;
+    (void)Physical;
+    (void)Unused;
+    return FALSE;
+}
+static MI_PTE MiArchPteRead(PMI_PTE Slot) { return *Slot; }
+static void MiArchPteWrite(PMI_PTE Slot, MI_PTE Value) { *Slot = Value; }
+static BOOLEAN MiArchPteIsValid(MI_PTE Entry) { return (Entry & 1) != 0; }
+static ULONG64 MiArchPteFrame(MI_PTE Entry) { return Entry >> PAGE_SHIFT; }
+static MI_PTE MiArchPteWithCache(MI_PTE Entry, ULONG Flags) { return (Entry & ~(MI_PTE)MI_LEAF_CACHE_MASK) | Flags; }
+static ULONG MiArchPteLeafFlags(MI_PTE Entry) { return (ULONG)(Entry & MI_LEAF_CACHE_MASK); }
+static void KeInvalidateRangeAllCaches(PVOID Base, ULONG Length)
+{
+    if (FlushedBytes == 0)
+        FlushedBase = (ULONG64)(ULONG_PTR)Base;
+    FlushedBytes += Length;
+}
+static void MiArchTlbInvalidate(ULONG64 Base, ULONG64 Count, BOOLEAN AllProcessors)
+{
+    (void)Count;
+    (void)AllProcessors;
+    if (TlbCount < 4)
+        TlbBases[TlbCount] = Base;
+    TlbCount++;
+}
+
+@NTINIT_FUNCTION@
+
+static int Failures;
+#define CHECK(e, what) do { if (!(e)) { printf("FAIL %s\n", what); Failures++; } } while (0)
+
+static void Run(int Aliased)
+{
+    ULONG Frame, First = 32, Count = 16;
+    NTSTATUS Status;
+
+    for (Frame = 0; Frame < FRAMES; Frame++)
+        DirectPtes[Frame] = AliasPtes[Frame] = ((MI_PTE)Frame << PAGE_SHIFT) | 1;
+    AliasMapped = Aliased;
+    FlushedBytes = FlushedBase = 0;
+    TlbCount = 0;
+    Status = MiSetDirectRunCache(First, Count, MI_LEAF_WRITECOMBINE);
+    CHECK(Status == STATUS_SUCCESS, "the run changes its caching");
+    CHECK(FlushedBytes == ((ULONG64)Count << PAGE_SHIFT), "the run's lines are flushed once");
+    CHECK(FlushedBase == DIRECT_BASE + ((ULONG64)First << PAGE_SHIFT), "the flush goes through the direct map");
+    for (Frame = First; Frame < First + Count; Frame++)
+    {
+        CHECK(MiArchPteLeafFlags(DirectPtes[Frame]) == MI_LEAF_WRITECOMBINE, "the direct map takes the caching");
+        CHECK(!Aliased || MiArchPteLeafFlags(AliasPtes[Frame]) == MI_LEAF_WRITECOMBINE, "the alias takes the caching");
+    }
+    CHECK(MiArchPteLeafFlags(DirectPtes[First - 1]) == 0, "the frame before the run keeps its caching");
+    CHECK(MiArchPteLeafFlags(DirectPtes[First + Count]) == 0, "the frame after the run keeps its caching");
+    CHECK(TlbCount == (Aliased ? 2 : 1), "each changed mapping is invalidated");
+}
+
+int
+main(void)
+{
+    Run(TRUE);
+    Run(FALSE);
+    printf("direct cache: %d failed\n", Failures);
+    return Failures != 0;
+}
