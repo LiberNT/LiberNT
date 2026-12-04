@@ -358,3 +358,66 @@ START_TEST(CustomLocaleShortBufferContext)
     ok_err(ERROR_INSUFFICIENT_BUFFER);
     CheckCustomLocaleName(L"fr-TN");
 }
+
+static const SYSTEMTIME CustomLocaleFormatTime = {2026, 4, 5, 17, 17, 6, 7, 0};
+
+static void FormatCustomLocale(LCID Lcid, WCHAR Values[3][64], INT Lengths[3])
+{
+    Lengths[0] = GetDateFormatW(Lcid, 0, &CustomLocaleFormatTime, L"dddd MMMM",
+                                Values[0], ARRAYSIZE(Values[0]));
+    Lengths[1] = GetTimeFormatW(Lcid, 0, &CustomLocaleFormatTime, NULL,
+                                Values[1], ARRAYSIZE(Values[1]));
+    Lengths[2] = GetNumberFormatW(Lcid, 0, L"1234.5", NULL,
+                                  Values[2], ARRAYSIZE(Values[2]));
+}
+
+START_TEST(CustomLocaleFormattingContext)
+{
+    static const char *const Formatters[] = {"GetDateFormatW", "GetTimeFormatW", "GetNumberFormatW"};
+    static const WCHAR *const Belgian[] = {L"Freitag April", L"17:06:07", L"1.234,50"};
+    WCHAR Initial[3][64] = {{0}}, User[3][64] = {{0}}, Custom[3][64] = {{0}};
+    WCHAR Other[64] = {0}, Separator[2] = {0};
+    CHAR Ansi[64] = {0};
+    INT InitialLengths[3], UserLengths[3], CustomLengths[3], Length;
+    LCID Lcid;
+    unsigned int i;
+
+    FormatCustomLocale(LOCALE_CUSTOM_UNSPECIFIED, Initial, InitialLengths);
+    Lcid = LocaleNameToLCID(L"de-BE", 0);
+    ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+
+    FormatCustomLocale(LOCALE_CUSTOM_UNSPECIFIED, Custom, CustomLengths);
+    FormatCustomLocale(LOCALE_USER_DEFAULT, User, UserLengths);
+    for (i = 0; i < ARRAYSIZE(Formatters); ++i)
+    {
+        ok(InitialLengths[i] > 0 && UserLengths[i] == InitialLengths[i] && !lstrcmpW(User[i], Initial[i]),
+           "%s user default returned %d, %ls, expected %d, %ls\n",
+           Formatters[i], UserLengths[i], User[i], InitialLengths[i], Initial[i]);
+        ok(CustomLengths[i] == lstrlenW(Belgian[i]) + 1 && !lstrcmpW(Custom[i], Belgian[i]),
+           "%s custom locale returned %d, %ls, expected %ls\n",
+           Formatters[i], CustomLengths[i], Custom[i], Belgian[i]);
+    }
+
+    Length = GetDateFormatA(LOCALE_CUSTOM_UNSPECIFIED, 0, &CustomLocaleFormatTime, "dddd MMMM",
+                             Ansi, ARRAYSIZE(Ansi));
+    ok(Length == 14 && !lstrcmpA(Ansi, "Freitag April"),
+       "GetDateFormatA custom locale returned %d, %s\n", Length, Ansi);
+
+    Length = GetDateFormatEx(L"fr-DZ", 0, &CustomLocaleFormatTime, L"dddd MMMM",
+                             Other, ARRAYSIZE(Other), NULL);
+    ok(Length == 15 && !lstrcmpW(Other, L"vendredi avril"),
+       "GetDateFormatEx fr-DZ returned %d, %ls\n", Length, Other);
+    Other[0] = 0;
+    Length = GetTimeFormatEx(L"fr-DZ", 0, &CustomLocaleFormatTime, NULL,
+                             Other, ARRAYSIZE(Other));
+    ok(Length >= 3 && Length <= ARRAYSIZE(Other) && lstrcmpW(Other, Belgian[1]) && !lstrcmpW(Other + Length - 3, L"PM"),
+       "GetTimeFormatEx fr-DZ returned %d, %ls\n", Length, Other);
+    Other[0] = 0;
+    Length = GetLocaleInfoEx(L"fr-DZ", LOCALE_STHOUSAND, Separator, ARRAYSIZE(Separator));
+    ok_eq_int(Length, 2);
+    Length = GetNumberFormatEx(L"fr-DZ", 0, L"1234.5", NULL, Other, ARRAYSIZE(Other));
+    ok(Length == 9 && Other[0] == L'1' && Other[1] == Separator[0] && !lstrcmpW(Other + 2, L"234,50"),
+       "GetNumberFormatEx fr-DZ returned %d, %ls\n", Length, Other);
+
+    CheckCustomLocaleName(L"de-BE");
+}
