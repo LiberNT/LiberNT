@@ -349,6 +349,44 @@ FwpsInjectionHandleDestroy0(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+NTAPI
+FwpsGetPacketListSecurityInformation0(
+    _In_ NET_BUFFER_LIST *packetList,
+    _In_ UINT32 queryFlags,
+    _Inout_ FWPS_PACKET_LIST_INFORMATION0 *packetInformation)
+{
+    PWFP_PACKET Packet;
+    KIRQL OldIrql;
+    BOOLEAN Reinjected;
+
+    if (packetList == NULL || packetInformation == NULL)
+        return STATUS_FWP_NULL_POINTER;
+
+    if ((queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_INVALID_MASK) ==
+        FWPS_PACKET_LIST_INFORMATION_QUERY_INVALID_MASK)
+        return STATUS_FWP_INVALID_FLAGS;
+
+    if (queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_IPSEC)
+    {
+        /* TODO: report IPsec policy metadata when NETIO associates it with packets. */
+        packetInformation->ipsecInformation.flags = 0;
+    }
+
+    if (queryFlags & FWPS_PACKET_LIST_INFORMATION_QUERY_FWP)
+    {
+        KeAcquireSpinLock(&WfpLock, &OldIrql);
+        Packet = WfpFindPacketLocked(packetList);
+        Reinjected = Packet != NULL && Packet->Tag.Handle != NULL;
+        KeReleaseSpinLock(&WfpLock, OldIrql);
+
+        if (Reinjected)
+            packetInformation->fwpInformation.isReinjected = TRUE;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 FWPS_PACKET_INJECTION_STATE
 NTAPI
 FwpsQueryPacketInjectionState0(

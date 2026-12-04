@@ -52,6 +52,7 @@
 @ stdcall FwpmSubLayerDestroyEnumHandle0(ptr ptr)
 @ stdcall FwpsCalloutRegister3(ptr ptr ptr)
 @ stdcall FwpsFreeNetBufferList0(ptr)
+@ stdcall FwpsGetPacketListSecurityInformation0(ptr long ptr)
 @ stdcall FwpsQueryPacketInjectionState0(ptr ptr ptr)
 @ stdcall FwpsVirtualIfTunnelInfoSet0(ptr ptr)
 @ stdcall FwpmBfeStateGet0()
