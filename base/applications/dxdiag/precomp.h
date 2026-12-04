@@ -149,4 +149,15 @@ BOOL GetRegValue(HKEY hBaseKey, LPWSTR SubKey, LPWSTR ValueName, DWORD Type, LPW
 VOID InsertTabCtrlItem(HWND hDlgCtrl, INT Position, LPWSTR uId);
 VOID EnumerateDrivers(PVOID Context, HDEVINFO hList, PSP_DEVINFO_DATA pInfoData);
 
+typedef struct
+{
+    PWSTR Text;
+    SIZE_T Length;
+    SIZE_T Capacity;
+    WCHAR FirstPath[MAX_PATH];
+} DRIVER_FILES, *PDRIVER_FILES;
+
+BOOL CollectDriverFiles(HSPFILEQ hQueue, PDRIVER_FILES Files);
+VOID FreeDriverFiles(PDRIVER_FILES Files);
+
 #endif /* PRECOMP_H__ */

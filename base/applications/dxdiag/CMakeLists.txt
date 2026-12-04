@@ -5,6 +5,7 @@ include_directories(
 list(APPEND SOURCE
     system.c
     display.c
+    drvfiles.c
     sound.c
     music.c
     input.c
