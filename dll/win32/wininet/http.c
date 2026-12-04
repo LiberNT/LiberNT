@@ -3365,6 +3365,23 @@ static const data_stream_vtbl_t chunked_stream_vtbl = {
     chunked_destroy
 };
 
+#ifdef __REACTOS__
+/* Data past the declared length leaves the stream out of step, so the connection cannot carry another request */
+static void release_netconn_after_excess_data(http_request_t *request)
+{
+    if(request->data_stream != &request->netconn_stream.data_stream ||
+       !request->contentLength || request->contentLength == ~0 ||
+       request->read_size <= request->netconn_stream.content_length ||
+       !is_valid_netconn(request->netconn))
+        return;
+
+    request->read_size = request->netconn_stream.content_length;
+    request->netconn_stream.content_read = request->netconn_stream.content_length;
+    http_release_netconn(request, FALSE);
+}
+
+#endif
+
 /* set the request content length based on the headers */
 static DWORD set_content_length(http_request_t *request)
 {
@@ -5877,6 +5894,10 @@ static DWORD create_request(http_request_t *request, void *optional, DWORD optle
                 goto lend;
             if(!request->contentLength && !secure_proxy_connect)
                 http_release_netconn(request, TRUE);
+#ifdef __REACTOS__
+            if(!secure_proxy_connect)
+                release_netconn_after_excess_data(request);
+#endif
 
             if (!(request->hdr.dwFlags & INTERNET_FLAG_NO_AUTO_REDIRECT) && responseLen)
             {
@@ -6467,6 +6488,9 @@ static DWORD HTTP_HttpEndRequestW(http_request_t *request, DWORD dwFlags, DWORD_
     if ((res = set_content_length(request)) == ERROR_SUCCESS) {
         if(!request->contentLength)
             http_release_netconn(request, TRUE);
+#ifdef __REACTOS__
+        release_netconn_after_excess_data(request);
+#endif
     }
 
     if (res == ERROR_SUCCESS && !(request->hdr.dwFlags & INTERNET_FLAG_NO_AUTO_REDIRECT))
