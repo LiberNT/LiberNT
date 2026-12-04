@@ -3303,10 +3303,10 @@
 @ stdcall -arch=win64 WheaRegisterErrorSourceOverride(ptr ptr ptr)
 @ stdcall -arch=win64 WheaRemoveErrorSource(long)
 @ stdcall -arch=win64 WheaRemoveErrorSourceDeviceDriver(long)
-@ stdcall -arch=win64 WheaReportFatalHwErrorDeviceDriverEx(long ptr ptr long ptr long ptr ptr str ptr)
+@ stdcall -arch=win64 WheaReportFatalHwErrorDeviceDriverEx(long ptr ptr long ptr long ptr long ptr str ptr)
 @ stdcall -arch=win64 WheaReportHwError(ptr)
 @ stdcall -arch=win64 WheaReportHwErrorDeviceDriver(long ptr ptr long ptr long str)
-@ stdcall -arch=win64 WheaReportHwErrorDeviceDriverEx(long ptr ptr long ptr long ptr long str)
+@ stdcall -arch=win64 WheaReportHwErrorDeviceDriverEx(long ptr ptr long ptr long ptr long long str)
 @ stub -arch=win64 WheaRequestDeferredRecovery
 @ stdcall -arch=win64 WheaSignalHandlerOverride(long long)
 @ stub -arch=win64 WheaTerminateProcess

@@ -663,9 +663,12 @@ WheaReportHwErrorDeviceDriverEx(
     _In_reads_bytes_opt_(AdditionalDataLength) PUCHAR AdditionalData,
     _In_ ULONG AdditionalDataLength,
     _In_ LPGUID SectionTypeGuid,
+    _In_ ULONG Reserved,
     _In_ WHEA_ERROR_SEVERITY ErrorSeverity,
     _In_opt_ LPSTR DeviceFriendlyName)
 {
+    /* TODO: what the eighth argument carries is not known; WheaReportHwErrorDeviceDriver passes zero */
+    UNREFERENCED_PARAMETER(Reserved);
     /* TODO: the additional log data is dropped, reports having no log data buffer */
     UNREFERENCED_PARAMETER(AdditionalData);
     UNREFERENCED_PARAMETER(AdditionalDataLength);
@@ -689,16 +692,18 @@ WheaReportFatalHwErrorDeviceDriverEx(
     _In_reads_bytes_opt_(AdditionalDataLength) PUCHAR AdditionalData,
     _In_ ULONG AdditionalDataLength,
     _In_ LPGUID SectionTypeGuid,
+    _In_ ULONG Reserved,
     _In_ ULONG_PTR Unused,
     _In_opt_ LPSTR DeviceFriendlyName,
     _In_opt_ PVOID FatalContext)
 {
     NTSTATUS Status;
 
-    /* TODO: what the last argument tells the fatal path is not known; the additional log data is dropped */
+    /* TODO: what the eighth, ninth and last arguments tell the fatal path is not known */
+    UNREFERENCED_PARAMETER(Reserved);
     UNREFERENCED_PARAMETER(AdditionalData);
-    UNREFERENCED_PARAMETER(AdditionalDataLength);
     UNREFERENCED_PARAMETER(Unused);
+    UNREFERENCED_PARAMETER(AdditionalDataLength);
     UNREFERENCED_PARAMETER(FatalContext);
 
     Status = WheapReportDeviceDriverError(ErrorSourceId,

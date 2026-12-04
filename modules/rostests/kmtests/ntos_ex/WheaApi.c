@@ -164,6 +164,51 @@ TestDeviceDriverSource(
     if (Info != NULL)
         ExFreePoolWithTag(Info, 'tsTW');
 
+    {
+        typedef NTSTATUS (NTAPI *PREPORT_EX)(ULONG, PDEVICE_OBJECT, PUCHAR, ULONG, PUCHAR, ULONG, LPGUID, ULONG, WHEA_ERROR_SEVERITY, LPSTR);
+        typedef PWHEA_ERROR_SOURCE_DESCRIPTOR (NTAPI *PGET_SOURCE)(ULONG);
+        UNICODE_STRING ReportName = RTL_CONSTANT_STRING(L"WheaReportHwErrorDeviceDriverEx");
+        UNICODE_STRING SourceName = RTL_CONSTANT_STRING(L"WheaGetErrorSource");
+        PREPORT_EX pReportEx = MmGetSystemRoutineAddress(&ReportName);
+        PGET_SOURCE pGetSource = MmGetSystemRoutineAddress(&SourceName);
+        PWHEA_ERROR_SOURCE_DESCRIPTOR Descriptor;
+        UCHAR Additional[4] = { 9, 8, 7, 6 };
+
+        if (pReportEx)
+        {
+            ok_eq_hex(pReportEx(InitializedId, DeviceObject, Data, sizeof(Data), NULL, 0, &Section, 0,
+                                WheaErrSevCorrected, "DeviceEx"), STATUS_SUCCESS);
+            ok_eq_hex(pReportEx(InitializedId, DeviceObject, Data, sizeof(Data), NULL, 0, &Section, 0,
+                                WheaErrSevCorrected, NULL), STATUS_SUCCESS);
+            ok_eq_hex(pReportEx(InitializedId, DeviceObject, Data, 64, NULL, 0, &Section, 0,
+                                WheaErrSevCorrected, NULL), STATUS_INSUFFICIENT_RESOURCES);
+            ok_eq_hex(pReportEx(0x7FFFFF00, DeviceObject, Data, sizeof(Data), NULL, 0, &Section, 0,
+                                WheaErrSevCorrected, NULL), STATUS_INSUFFICIENT_RESOURCES);
+            ok_eq_hex(pReportEx(InitializedId, DeviceObject, Data, sizeof(Data), Additional, sizeof(Additional), &Section, 0,
+                                WheaErrSevCorrected, NULL), STATUS_SUCCESS);
+        }
+        else
+        {
+            skip(FALSE, "WheaReportHwErrorDeviceDriverEx missing\n");
+        }
+
+        if (pGetSource)
+        {
+            ok_eq_pointer(pGetSource(0x7FFFFF00), NULL);
+            Descriptor = pGetSource(InitializedId);
+            ok(Descriptor != NULL, "the source has no descriptor\n");
+            if (Descriptor != NULL)
+            {
+                ok_eq_int(Descriptor->Type, WheaErrSrcTypeDeviceDriver);
+                ok_eq_ulong(Descriptor->ErrorSourceId, InitializedId);
+            }
+        }
+        else
+        {
+            skip(FALSE, "WheaGetErrorSource missing\n");
+        }
+    }
+
     ok_eq_hex(WheaRemoveErrorSourceDeviceDriver(InitializedId), STATUS_SUCCESS);
     ok_eq_long(Uninitialized, 1L);
     ok_eq_int(WheaErrorSourceGetState(InitializedId), WheaErrSrcStateRemoved);
