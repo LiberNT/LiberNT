@@ -1,752 +1,744 @@
 /*
- * Copyright 2006 Stefan Dösinger
- *
- * This library is free software; you can redistribute it and/or
- * modify it under the terms of the GNU Lesser General Public
- * License as published by the Free Software Foundation; either
- * version 2.1 of the License, or (at your option) any later version.
- *
- * This library is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
- * Lesser General Public License for more details.
- *
- * You should have received a copy of the GNU Lesser General Public
- * License along with this library; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ * PROJECT:     LiberNT DirectDraw
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Lightweight 2D DirectDraw runtime on D3D11 and DXGI
+ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
  */
 
-#ifndef __WINE_DLLS_DDRAW_DDRAW_PRIVATE_H
-#define __WINE_DLLS_DDRAW_DDRAW_PRIVATE_H
+#pragma once
 
-#include <assert.h>
-#include <limits.h>
-#include <math.h>
-#include <stdbool.h>
-#define COBJMACROS
-#include "wine/debug.h"
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <ddraw.h>
+#include <d3d11.h>
+#include <dxgi.h>
+#include <d3dcompiler.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <new>
 
-#include "winbase.h"
-#include "wingdi.h"
-#include "winuser.h"
+extern LONG g_ddraw_module_refs;
 
-#include "d3d.h"
-#include "ddraw.h"
-#ifdef DDRAW_INIT_GUID
-#include "initguid.h"
-#endif
-#include "wine/list.h"
-#include "wine/wined3d.h"
+class DDrawInstance;
+class DDrawSurface;
+class DDrawClipper;
+class DDrawPalette;
 
-extern const struct wined3d_parent_ops ddraw_null_wined3d_parent_ops;
-extern DWORD force_refresh_rate;
-
-/*****************************************************************************
- * IDirectDraw implementation structure
- *****************************************************************************/
-struct FvfToDecl
+struct DDrawPrivateDataEntry
 {
-    DWORD fvf;
-    struct wined3d_vertex_declaration *decl;
-};
-
-#define DDRAW_INITIALIZED       0x00000001
-#define DDRAW_D3D_INITIALIZED   0x00000002
-#define DDRAW_RESTORE_MODE      0x00000004
-#define DDRAW_NO3D              0x00000008
-#define DDRAW_SCL_DDRAW1        0x00000010
-#define DDRAW_SCL_RECURSIVE     0x00000020
-#define DDRAW_SWAPPED           0x00000040
-
-#define DDRAW_STRIDE_ALIGNMENT  8
-
-#define DDRAW_WINED3D_FLAGS     (WINED3D_LEGACY_DEPTH_BIAS | WINED3D_RESTORE_MODE_ON_ACTIVATE \
-        | WINED3D_FOCUS_MESSAGES | WINED3D_PIXEL_CENTER_INTEGER | WINED3D_LEGACY_UNBOUND_RESOURCE_COLOR \
-        | WINED3D_NO_PRIMITIVE_RESTART | WINED3D_LEGACY_CUBEMAP_FILTERING | WINED3D_NO_DRAW_INDIRECT)
-
-#define DDRAW_WINED3D_SWAPCHAIN_FLAGS (WINED3D_SWAPCHAIN_ALLOW_MODE_SWITCH \
-        | WINED3D_SWAPCHAIN_IMPLICIT | WINED3D_SWAPCHAIN_REGISTER_TOPMOST_TIMER)
-
-#define DDRAW_MAX_ACTIVE_LIGHTS 32
-#define DDRAW_MAX_TEXTURES 8
-
-enum ddraw_device_state
-{
-    DDRAW_DEVICE_STATE_OK,
-    DDRAW_DEVICE_STATE_LOST,
-    DDRAW_DEVICE_STATE_NOT_RESTORED,
-};
-
-struct ddraw
-{
-    /* Interfaces */
-    IDirectDraw7 IDirectDraw7_iface;
-    IDirectDraw4 IDirectDraw4_iface;
-    IDirectDraw2 IDirectDraw2_iface;
-    IDirectDraw IDirectDraw_iface;
-    IDirect3D7 IDirect3D7_iface;
-    IDirect3D3 IDirect3D3_iface;
-    IDirect3D2 IDirect3D2_iface;
-    IDirect3D IDirect3D_iface;
-    struct wined3d_device_parent device_parent;
-
-    /* See comment in IDirectDraw::AddRef */
-    LONG                    ref7, ref4, ref2, ref3, ref1, numIfaces;
-
-    struct wined3d *wined3d;
-    struct wined3d_adapter *wined3d_adapter;
-    struct wined3d_output *wined3d_output;
-    struct wined3d_device *wined3d_device;
-    struct wined3d_device_context *immediate_context;
-    DWORD flags;
-    LONG device_state;
-
-    struct ddraw_surface *primary;
-    RECT primary_lock;
-    struct wined3d_texture *gdi_surface;
-    struct wined3d_swapchain *wined3d_swapchain;
-    struct wined3d_swapchain_state_parent state_parent;
-    HWND swapchain_window;
-
-    /* DirectDraw things, which are not handled by WineD3D */
-    DWORD                   cooperative_level;
-
-    /* D3D things */
-    HWND                    d3d_window;
-    struct list             d3ddevice_list;
-    struct d3d_device      *device_last_applied_state;
-    int                     d3dversion;
-
-    /* Various HWNDs */
-    HWND                    focuswindow;
-    HWND                    devicewindow;
-    HWND                    dest_window;
-
-    /* For the dll unload cleanup code */
-    struct list ddraw_list_entry;
-    /* The surface list - can't relay this to WineD3D
-     * because of IParent
-     */
-    struct list surface_list;
-
-    /* FVF management */
-    struct FvfToDecl       *decls;
-    UINT                    numConvertedDecls, declArraySize;
-
-    unsigned int frames;
-    DWORD prev_frame_time;
-};
-
-#define DDRAW_WINDOW_CLASS_NAME "DirectDrawDeviceWnd"
-
-HRESULT ddraw_init(struct ddraw *ddraw, DWORD flags, enum wined3d_device_type device_type);
-void ddraw_d3dcaps1_from_7(D3DDEVICEDESC *caps1, D3DDEVICEDESC7 *caps7);
-HRESULT ddraw_get_d3dcaps(const struct ddraw *ddraw, D3DDEVICEDESC7 *caps);
-void ddraw_update_lost_surfaces(struct ddraw *ddraw);
-
-static inline void ddraw_set_swapchain_window(struct ddraw *ddraw, HWND window)
-{
-    if (window == GetDesktopWindow())
-        window = NULL;
-    ddraw->swapchain_window = window;
-}
-
-/* Utility functions */
-void DDRAW_Convert_DDSCAPS_1_To_2(const DDSCAPS *pIn, DDSCAPS2 *pOut);
-void DDRAW_Convert_DDDEVICEIDENTIFIER_2_To_1(const DDDEVICEIDENTIFIER2 *pIn, DDDEVICEIDENTIFIER *pOut);
-struct wined3d_vertex_declaration *ddraw_find_decl(struct ddraw *ddraw, DWORD fvf);
-
-#define DDRAW_SURFACE_LOCATION_DEFAULT 0x00000001
-#define DDRAW_SURFACE_LOCATION_DRAW    0x00000002
-
-struct ddraw_surface
-{
-    /* IUnknown fields */
-    IDirectDrawSurface7 IDirectDrawSurface7_iface;
-    IDirectDrawSurface4 IDirectDrawSurface4_iface;
-    IDirectDrawSurface3 IDirectDrawSurface3_iface;
-    IDirectDrawSurface2 IDirectDrawSurface2_iface;
-    IDirectDrawSurface IDirectDrawSurface_iface;
-    IDirectDrawGammaControl IDirectDrawGammaControl_iface;
-    IDirect3DTexture2 IDirect3DTexture2_iface;
-    IDirect3DTexture IDirect3DTexture_iface;
-
-    LONG                     ref7, ref4, ref3, ref2, ref1, iface_count, gamma_count;
-    IUnknown                *ifaceToRelease;
-    IUnknown *texture_outer;
-
-    int                     version;
-
-    /* Connections to other Objects */
-    struct ddraw *ddraw;
-    unsigned int texture_location;
-    struct wined3d_texture *wined3d_texture;
-    struct wined3d_texture *draw_texture;
-    unsigned int sub_resource_idx;
-    struct wined3d_rendertarget_view *wined3d_rtv;
-    struct wined3d_private_store private_store;
-    struct d3d_device *device1;
-
-    /* This implementation handles attaching surfaces to other surfaces */
-    struct ddraw_surface *next_attached;
-    struct ddraw_surface *first_attached;
-    IUnknown                *attached_iface;
-    DWORD attach_saved_caps;
-
-    /* Complex surfaces are organized in a tree, although the tree is degenerated to a list in most cases.
-     * In mipmap and primary surfaces each level has only one attachment, which is the next surface level.
-     * Only the cube texture root has 6 surfaces attached, which then have a normal mipmap chain attached
-     * to them. So hardcode the array to 6, a dynamic array or a list would be an overkill.
-     */
-#define MAX_COMPLEX_ATTACHED 6
-    struct ddraw_surface *complex_array[MAX_COMPLEX_ATTACHED];
-    unsigned int is_implicit : 1;
-    unsigned int is_flip_chain_start : 1;
-    unsigned int is_lost : 1;
-    unsigned int sysmem_fallback : 1;
-
-    /* Surface description, for GetAttachedSurface */
-    DDSURFACEDESC2          surface_desc;
-
-    /* Clipper objects */
-    struct ddraw_clipper *clipper;
-    struct ddraw_palette *palette;
-
-    /* For the ddraw surface list */
-    struct list             surface_list_entry;
-
-    DWORD                   Handle;
-    HDC dc;
-};
-
-struct ddraw_texture
-{
-    unsigned int version;
-    DDSURFACEDESC2 surface_desc;
-
-    struct ddraw_surface *root;
-    struct wined3d_device *wined3d_device;
-
-    void *texture_memory;
-};
-
-HRESULT ddraw_surface_create(struct ddraw *ddraw, const DDSURFACEDESC2 *surface_desc,
-        struct ddraw_surface **surface, IUnknown *outer_unknown, unsigned int version);
-struct wined3d_rendertarget_view *ddraw_surface_get_rendertarget_view(struct ddraw_surface *surface);
-HRESULT ddraw_surface_update_frontbuffer(struct ddraw_surface *surface,
-        const RECT *rect, BOOL read, unsigned int swap_interval);
-
-static inline struct ddraw_surface *impl_from_IDirect3DTexture(IDirect3DTexture *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirect3DTexture_iface);
-}
-
-static inline struct ddraw_surface *impl_from_IDirect3DTexture2(IDirect3DTexture2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirect3DTexture2_iface);
-}
-
-static inline struct ddraw_surface *impl_from_IDirectDrawSurface(IDirectDrawSurface *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirectDrawSurface_iface);
-}
-
-static inline struct ddraw_surface *impl_from_IDirectDrawSurface2(IDirectDrawSurface2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirectDrawSurface2_iface);
-}
-
-static inline struct ddraw_surface *impl_from_IDirectDrawSurface3(IDirectDrawSurface3 *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirectDrawSurface3_iface);
-}
-
-static inline struct ddraw_surface *impl_from_IDirectDrawSurface4(IDirectDrawSurface4 *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirectDrawSurface4_iface);
-}
-
-static inline struct ddraw_surface *impl_from_IDirectDrawSurface7(IDirectDrawSurface7 *iface)
-{
-    return CONTAINING_RECORD(iface, struct ddraw_surface, IDirectDrawSurface7_iface);
-}
-
-struct ddraw_surface *unsafe_impl_from_IDirectDrawSurface(IDirectDrawSurface *iface);
-struct ddraw_surface *unsafe_impl_from_IDirectDrawSurface4(IDirectDrawSurface4 *iface);
-struct ddraw_surface *unsafe_impl_from_IDirectDrawSurface7(IDirectDrawSurface7 *iface);
-
-struct ddraw_surface *unsafe_impl_from_IDirect3DTexture(IDirect3DTexture *iface);
-struct ddraw_surface *unsafe_impl_from_IDirect3DTexture2(IDirect3DTexture2 *iface);
-
-#define DDRAW_INVALID_HANDLE ~0U
-
-enum ddraw_handle_type
-{
-    DDRAW_HANDLE_FREE,
-    DDRAW_HANDLE_MATERIAL,
-    DDRAW_HANDLE_MATRIX,
-    DDRAW_HANDLE_STATEBLOCK,
-    DDRAW_HANDLE_SURFACE,
-};
-
-struct ddraw_handle_entry
-{
-    void *object;
-    enum ddraw_handle_type type;
-};
-
-struct ddraw_handle_table
-{
-    struct ddraw_handle_entry *entries;
-    struct ddraw_handle_entry *free_entries;
-    UINT table_size;
-    UINT entry_count;
-};
-
-BOOL ddraw_handle_table_init(struct ddraw_handle_table *t, UINT initial_size);
-void ddraw_handle_table_destroy(struct ddraw_handle_table *t);
-DWORD ddraw_allocate_handle(struct ddraw_handle_table *t, void *object, enum ddraw_handle_type type);
-void *ddraw_free_handle(struct ddraw_handle_table *t, DWORD handle, enum ddraw_handle_type type);
-void *ddraw_get_object(struct ddraw_handle_table *t, DWORD handle, enum ddraw_handle_type type);
-extern struct ddraw_handle_table global_handle_table;
-
-struct d3d_device
-{
-    /* IUnknown */
-    IDirect3DDevice7 IDirect3DDevice7_iface;
-    IDirect3DDevice3 IDirect3DDevice3_iface;
-    IDirect3DDevice2 IDirect3DDevice2_iface;
-    IDirect3DDevice IDirect3DDevice_iface;
-    IUnknown IUnknown_inner;
-    LONG ref;
-    UINT version;
-    BOOL hardware_device;
-    BOOL have_draw_textures;
-
-    IUnknown *outer_unknown;
-    struct wined3d_device *wined3d_device;
-    struct wined3d_device_context *immediate_context;
-    struct ddraw *ddraw;
-    struct list ddraw_entry;
-    IUnknown *rt_iface;
-    struct ddraw_surface *target, *target_ds;
-
-    struct wined3d_streaming_buffer vertex_buffer, index_buffer;
-
-    /* Viewport management */
-    struct list viewport_list;
-    struct d3d_viewport *current_viewport;
-    D3DVIEWPORT7 active_viewport;
-
-    /* Required to keep track which of two available texture blending modes in d3ddevice3 is used */
-    BOOL legacyTextureBlending;
-    D3DTEXTUREBLEND texture_map_blend;
-
-    struct wined3d_matrix legacy_projection, legacy_clipspace;
-
-    /* Light state */
-    DWORD material;
-
-    /* Rendering functions to wrap D3D(1-3) to D3D7 */
-    D3DPRIMITIVETYPE primitive_type;
-    DWORD vertex_type;
-    DWORD render_flags;
-    DWORD nb_vertices;
-    BYTE *sysmem_vertex_buffer;
-    DWORD vertex_size;
-    DWORD buffer_size;
-
-    /* Handle management */
-    struct ddraw_handle_table handle_table;
-    D3DMATRIXHANDLE          world, proj, view;
-
-    struct wined3d_vec4 user_clip_planes[D3DMAXUSERCLIPPLANES];
-
-    struct wined3d_stateblock *recording, *state, *update_state;
-    const struct wined3d_stateblock_state *stateblock_state;
-
-    /* For temporary saving state during reset. */
-    struct wined3d_stateblock *saved_state;
-};
-
-HRESULT d3d_device_create(struct ddraw *ddraw, const GUID *guid, struct ddraw_surface *target, IUnknown *rt_iface,
-        UINT version, struct d3d_device **device, IUnknown *outer_unknown);
-enum wined3d_depth_buffer_type d3d_device_update_depth_stencil(struct d3d_device *device);
-
-/* The IID */
-extern const GUID IID_D3DDEVICE_WineD3D;
-
-static inline struct d3d_device *impl_from_IDirect3DDevice(IDirect3DDevice *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3d_device, IDirect3DDevice_iface);
-}
-
-static inline struct d3d_device *impl_from_IDirect3DDevice2(IDirect3DDevice2 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3d_device, IDirect3DDevice2_iface);
-}
-
-static inline struct d3d_device *impl_from_IDirect3DDevice3(IDirect3DDevice3 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3d_device, IDirect3DDevice3_iface);
-}
-
-static inline struct d3d_device *impl_from_IDirect3DDevice7(IDirect3DDevice7 *iface)
-{
-    return CONTAINING_RECORD(iface, struct d3d_device, IDirect3DDevice7_iface);
-}
-
-struct d3d_device *unsafe_impl_from_IDirect3DDevice(IDirect3DDevice *iface);
-struct d3d_device *unsafe_impl_from_IDirect3DDevice2(IDirect3DDevice2 *iface);
-struct d3d_device *unsafe_impl_from_IDirect3DDevice3(IDirect3DDevice3 *iface);
-struct d3d_device *unsafe_impl_from_IDirect3DDevice7(IDirect3DDevice7 *iface);
-
-struct ddraw_clipper
-{
-    IDirectDrawClipper IDirectDrawClipper_iface;
-    LONG ref;
-    HWND window;
-    HRGN region;
-    BOOL initialized;
-};
-
-HRESULT ddraw_clipper_init(struct ddraw_clipper *clipper);
-struct ddraw_clipper *unsafe_impl_from_IDirectDrawClipper(IDirectDrawClipper *iface);
-BOOL ddraw_clipper_is_valid(const struct ddraw_clipper *clipper);
-
-/*****************************************************************************
- * IDirectDrawPalette implementation structure
- *****************************************************************************/
-struct ddraw_palette
-{
-    /* IUnknown fields */
-    IDirectDrawPalette IDirectDrawPalette_iface;
-    LONG ref;
-
-    struct wined3d_palette *wined3d_palette;
-    struct ddraw *ddraw;
-    IUnknown *ifaceToRelease;
+    GUID guid;
+    void *data;
+    DWORD size;
     DWORD flags;
 };
 
-static inline struct ddraw_palette *impl_from_IDirectDrawPalette(IDirectDrawPalette *iface)
+class DDrawPrivateDataStore
 {
-    return CONTAINING_RECORD(iface, struct ddraw_palette, IDirectDrawPalette_iface);
-}
+public:
+    DDrawPrivateDataStore() : m_items(NULL), m_count(0), m_cap(0) {}
+    ~DDrawPrivateDataStore() { Clear(); }
+    void Clear();
+    HRESULT Set(REFGUID guid, const void *data, DWORD size, DWORD flags);
+    HRESULT Get(REFGUID guid, void *data, DWORD *size);
+    HRESULT Free(REFGUID guid);
 
-struct ddraw_palette *unsafe_impl_from_IDirectDrawPalette(IDirectDrawPalette *iface);
-
-HRESULT ddraw_palette_init(struct ddraw_palette *palette,
-        struct ddraw *ddraw, DWORD flags, PALETTEENTRY *entries);
-
-/* Helper structures */
-struct object_creation_info
-{
-    const CLSID *clsid;
-    HRESULT (*pfnCreateInstance)(IUnknown *pUnkOuter, REFIID riid,
-                                 void **ppObj);
+private:
+    DDrawPrivateDataEntry *m_items;
+    UINT m_count;
+    UINT m_cap;
 };
 
-/******************************************************************************
- * IDirect3DLight implementation structure - Wraps to D3D7
- ******************************************************************************/
-struct d3d_light
+class DDrawClipper final : public IDirectDrawClipper
 {
-    IDirect3DLight IDirect3DLight_iface;
-    LONG ref;
+public:
+    DDrawClipper();
+    ~DDrawClipper();
 
-    /* IDirect3DLight fields */
-    struct ddraw *ddraw;
+    STDMETHOD(QueryInterface)(REFIID riid, LPVOID *ppv) override;
+    STDMETHOD_(ULONG, AddRef)() override;
+    STDMETHOD_(ULONG, Release)() override;
+    STDMETHOD(GetClipList)(LPRECT lpRect, LPRGNDATA lpClipList, LPDWORD lpdwSize) override;
+    STDMETHOD(GetHWnd)(HWND *lphWnd) override;
+    STDMETHOD(Initialize)(LPDIRECTDRAW lpDD, DWORD dwFlags) override;
+    STDMETHOD(IsClipListChanged)(BOOL *lpbChanged) override;
+    STDMETHOD(SetClipList)(LPRGNDATA lpClipList, DWORD dwFlags) override;
+    STDMETHOD(SetHWnd)(DWORD dwFlags, HWND hWnd) override;
 
-    /* If this light is active for one viewport, put the viewport here */
-    struct d3d_viewport *active_viewport;
+    HWND GetBoundHWnd() const { return m_hwnd; }
 
-    D3DLIGHT2 light;
-    D3DLIGHT7 light7;
-
-    DWORD active_light_index;
-
-    struct list entry;
+private:
+    LONG m_ref;
+    bool m_initialized;
+    HWND m_hwnd;
+    HRGN m_rgn;
 };
 
-/* Helper functions */
-void light_activate(struct d3d_light *light);
-void light_deactivate(struct d3d_light *light);
-void d3d_light_init(struct d3d_light *light, struct ddraw *ddraw);
-struct d3d_light *unsafe_impl_from_IDirect3DLight(IDirect3DLight *iface);
-
-/******************************************************************************
- * IDirect3DMaterial implementation structure - Wraps to D3D7
- ******************************************************************************/
-struct d3d_material
+class DDrawPalette final : public IDirectDrawPalette
 {
-    IDirect3DMaterial3 IDirect3DMaterial3_iface;
-    IDirect3DMaterial2 IDirect3DMaterial2_iface;
-    IDirect3DMaterial IDirect3DMaterial_iface;
-    LONG  ref;
+public:
+    DDrawPalette();
+    ~DDrawPalette();
 
-    /* IDirect3DMaterial2 fields */
-    struct ddraw *ddraw;
-    D3DMATERIAL mat;
-    DWORD Handle;
+    HRESULT Init(DWORD caps, const PALETTEENTRY *entries);
+
+    STDMETHOD(QueryInterface)(REFIID riid, LPVOID *ppv) override;
+    STDMETHOD_(ULONG, AddRef)() override;
+    STDMETHOD_(ULONG, Release)() override;
+    STDMETHOD(GetCaps)(LPDWORD lpdwCaps) override;
+    STDMETHOD(GetEntries)(DWORD dwFlags, DWORD dwBase, DWORD dwNumEntries, LPPALETTEENTRY lpEntries) override;
+    STDMETHOD(Initialize)(LPDIRECTDRAW lpDD, DWORD dwFlags, LPPALETTEENTRY lpDDColorTable) override;
+    STDMETHOD(SetEntries)(DWORD dwFlags, DWORD dwStartingEntry, DWORD dwCount, LPPALETTEENTRY lpEntries) override;
+
+    const PALETTEENTRY *Entries() const { return m_entries; }
+    DWORD Caps() const { return m_caps; }
+    UINT EntryCount() const { return m_count; }
+    UINT Generation() const { return m_generation; }
+
+private:
+    LONG m_ref;
+    bool m_initialized;
+    DWORD m_caps;
+    UINT m_count;
+    UINT m_generation;
+    PALETTEENTRY m_entries[256];
 };
 
-/* Helper functions */
-void material_activate(struct d3d_device *device, struct d3d_material *material);
-struct d3d_material *d3d_material_create(struct ddraw *ddraw);
-
-enum ddraw_viewport_version
+class DDrawPresenter
 {
-    DDRAW_VIEWPORT_VERSION_NONE,
-    DDRAW_VIEWPORT_VERSION_1,
-    DDRAW_VIEWPORT_VERSION_2,
+public:
+    DDrawPresenter();
+    ~DDrawPresenter();
+
+    void ReleaseAll();
+    bool EnsureDevice(IDXGIAdapter1 *adapter);
+    bool PresentSurface(HWND hwnd,
+                        const uint8_t *pixels,
+                        UINT width,
+                        UINT height,
+                        UINT pitch,
+                        const DDPIXELFORMAT &pf,
+                        const DDrawPalette *palette,
+                        const RECT *src_rect,
+                        const RECT *dst_client_rect);
+
+private:
+    bool CompileShaders();
+    bool EnsureSwapChain(HWND hwnd, UINT width, UINT height);
+    bool EnsureUploadTexture(UINT width, UINT height, bool indexed8);
+    void UpdatePaletteLUT(const DDrawPalette *palette);
+
+    ID3D11Device *m_device;
+    ID3D11DeviceContext *m_ctx;
+    IDXGISwapChain *m_swapchain;
+    ID3D11RenderTargetView *m_rtv;
+    HWND m_swap_hwnd;
+    UINT m_swap_w;
+    UINT m_swap_h;
+
+    ID3D11VertexShader *m_vs;
+    ID3D11PixelShader *m_ps_bgra;
+    ID3D11PixelShader *m_ps_pal8;
+    ID3D11SamplerState *m_sampler;
+    ID3D11Buffer *m_cb;
+
+    ID3D11Texture2D *m_upload_tex;
+    ID3D11ShaderResourceView *m_upload_srv;
+    UINT m_tex_w;
+    UINT m_tex_h;
+    bool m_tex_indexed;
+
+    ID3D11Texture1D *m_pal_tex;
+    ID3D11ShaderResourceView *m_pal_srv;
+    UINT m_pal_gen;
+    const DDrawPalette *m_pal_ptr;
+
+    uint8_t *m_convert_buf;
+    size_t m_convert_cap;
 };
 
-/*****************************************************************************
- * IDirect3DViewport - Wraps to D3D7
- *****************************************************************************/
-struct d3d_viewport
+void DDrawFillPixelFormat(DDPIXELFORMAT *pf, DWORD bpp);
+void DDrawDesc1ToDesc2(const DDSURFACEDESC *src, DDSURFACEDESC2 *dst);
+void DDrawDesc2ToDesc1(const DDSURFACEDESC2 *src, DDSURFACEDESC *dst);
+DWORD DDrawPixelToBGRA(DWORD raw, const DDPIXELFORMAT &pf, const DDrawPalette *pal);
+DWORD DDrawBGRAToPixel(DWORD bgra, const DDPIXELFORMAT &pf);
+
+void DDrawRegisterSurfaceDC(HDC hdc, DDrawSurface *surface);
+void DDrawUnregisterSurfaceDC(HDC hdc);
+DDrawSurface *DDrawLookupSurfaceByDC(HDC hdc);
+
+class DDrawSurface
 {
-    IDirect3DViewport3 IDirect3DViewport3_iface;
-    LONG ref;
+public:
+    DDrawSurface(DDrawInstance *owner, const DDSURFACEDESC2 &desc, bool owns_owner_ref);
+    ~DDrawSurface();
 
-    /* IDirect3DViewport fields */
-    struct ddraw *ddraw;
+    bool AllocateBuffer();
 
-    /* If this viewport is active for one device, put the device here */
-    struct d3d_device *active_device;
+    ULONG AddRefCore();
+    ULONG ReleaseCore();
+    HRESULT QueryInterfaceCore(REFIID riid, LPVOID *ppv);
 
-    DWORD                     active_lights_count;
-    DWORD                     map_lights;
+    IDirectDrawSurface *AsV1() { return &m_v1; }
+    IDirectDrawSurface2 *AsV2() { return &m_v2; }
+    IDirectDrawSurface3 *AsV3() { return &m_v3; }
+    IDirectDrawSurface4 *AsV4() { return &m_v4; }
+    IDirectDrawSurface7 *AsV7() { return &m_v7; }
 
-    enum ddraw_viewport_version version;
+    static DDrawSurface *FromIUnknown(IUnknown *unk);
 
-    union
+    HRESULT AddAttachedSurfaceCore(DDrawSurface *other);
+    HRESULT DeleteAttachedSurfaceCore(DWORD flags, DDrawSurface *other);
+    HRESULT GetAttachedSurfaceCore(const DDSCAPS2 *caps, DDrawSurface **out);
+    HRESULT EnumAttachedSurfacesCore(void *ctx, void *cb, int ver);
+    HRESULT BltCore(LPRECT dst_rect, DDrawSurface *src, LPRECT src_rect, DWORD flags, LPDDBLTFX fx);
+    HRESULT BltFastCore(DWORD x, DWORD y, DDrawSurface *src, LPRECT src_rect, DWORD trans);
+    HRESULT FlipCore(DDrawSurface *override_target, DWORD flags);
+    HRESULT GetCapsCore(DDSCAPS2 *caps);
+    HRESULT GetClipperCore(LPDIRECTDRAWCLIPPER *out);
+    HRESULT SetClipperCore(LPDIRECTDRAWCLIPPER clipper);
+    HRESULT GetColorKeyCore(DWORD flags, LPDDCOLORKEY out);
+    HRESULT SetColorKeyCore(DWORD flags, LPDDCOLORKEY ck);
+    HRESULT GetDCCore(HDC *out);
+    HRESULT ReleaseDCCore(HDC hdc);
+    HRESULT GetPaletteCore(LPDIRECTDRAWPALETTE *out);
+    HRESULT SetPaletteCore(LPDIRECTDRAWPALETTE pal);
+    HRESULT GetPixelFormatCore(LPDDPIXELFORMAT out);
+    HRESULT GetSurfaceDescCore(DDSURFACEDESC2 *out);
+    HRESULT LockCore(LPRECT rect, DDSURFACEDESC2 *desc, DWORD flags, HANDLE evt);
+    HRESULT UnlockCore(const RECT *rect);
+    HRESULT RestoreCore();
+    HRESULT GetDDInterfaceCore(LPVOID *out);
+    HRESULT SetSurfaceDescCore(const DDSURFACEDESC2 *desc, DWORD flags);
+
+    void PresentPrimary(const RECT *dirty_screen_rect);
+    bool IsPrimary() const { return (m_desc.ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE) != 0; }
+    const DDSURFACEDESC2 &Desc() const { return m_desc; }
+    uint8_t *Pixels() const { return m_pixels; }
+    UINT Pitch() const { return m_pitch; }
+    DDrawPalette *Palette() const { return m_palette; }
+
+private:
+    void SyncGdiWindowRect(HWND hwnd, const RECT *client_dirty);
+    DDrawSurface *FindFlipChainNext();
+
+    class V1 final : public IDirectDrawSurface
     {
-        D3DVIEWPORT vp1;
-        D3DVIEWPORT2 vp2;
-    } viewports;
+    public:
+        DDrawSurface *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(AddAttachedSurface)(LPDIRECTDRAWSURFACE s) override;
+        STDMETHOD(AddOverlayDirtyRect)(LPRECT) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Blt)(LPRECT d, LPDIRECTDRAWSURFACE s, LPRECT sr, DWORD f, LPDDBLTFX fx) override;
+        STDMETHOD(BltBatch)(LPDDBLTBATCH, DWORD, DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(BltFast)(DWORD x, DWORD y, LPDIRECTDRAWSURFACE s, LPRECT sr, DWORD t) override;
+        STDMETHOD(DeleteAttachedSurface)(DWORD f, LPDIRECTDRAWSURFACE s) override;
+        STDMETHOD(EnumAttachedSurfaces)(LPVOID ctx, LPDDENUMSURFACESCALLBACK cb) override { return p->EnumAttachedSurfacesCore(ctx, (void *)cb, 1); }
+        STDMETHOD(EnumOverlayZOrders)(DWORD, LPVOID, LPDDENUMSURFACESCALLBACK) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Flip)(LPDIRECTDRAWSURFACE s, DWORD f) override;
+        STDMETHOD(GetAttachedSurface)(LPDDSCAPS c, LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(GetBltStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDSCAPS c) override;
+        STDMETHOD(GetClipper)(LPDIRECTDRAWCLIPPER *o) override { return p->GetClipperCore(o); }
+        STDMETHOD(GetColorKey)(DWORD f, LPDDCOLORKEY o) override { return p->GetColorKeyCore(f, o); }
+        STDMETHOD(GetDC)(HDC *o) override { return p->GetDCCore(o); }
+        STDMETHOD(GetFlipStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetOverlayPosition)(LPLONG, LPLONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetPalette)(LPDIRECTDRAWPALETTE *o) override { return p->GetPaletteCore(o); }
+        STDMETHOD(GetPixelFormat)(LPDDPIXELFORMAT o) override { return p->GetPixelFormatCore(o); }
+        STDMETHOD(GetSurfaceDesc)(LPDDSURFACEDESC o) override;
+        STDMETHOD(Initialize)(LPDIRECTDRAW, LPDDSURFACEDESC) override { return DDERR_ALREADYINITIALIZED; }
+        STDMETHOD(IsLost)() override { return DD_OK; }
+        STDMETHOD(Lock)(LPRECT r, LPDDSURFACEDESC d, DWORD f, HANDLE e) override;
+        STDMETHOD(ReleaseDC)(HDC h) override { return p->ReleaseDCCore(h); }
+        STDMETHOD(Restore)() override { return p->RestoreCore(); }
+        STDMETHOD(SetClipper)(LPDIRECTDRAWCLIPPER c) override { return p->SetClipperCore(c); }
+        STDMETHOD(SetColorKey)(DWORD f, LPDDCOLORKEY c) override { return p->SetColorKeyCore(f, c); }
+        STDMETHOD(SetOverlayPosition)(LONG, LONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(SetPalette)(LPDIRECTDRAWPALETTE pal) override { return p->SetPaletteCore(pal); }
+        STDMETHOD(Unlock)(LPVOID) override { return p->UnlockCore(NULL); }
+        STDMETHOD(UpdateOverlay)(LPRECT, LPDIRECTDRAWSURFACE, LPRECT, DWORD, LPDDOVERLAYFX) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayDisplay)(DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayZOrder)(DWORD, LPDIRECTDRAWSURFACE) override { return DDERR_UNSUPPORTED; }
+    };
 
-    struct list entry;
-    struct list light_list;
-    struct d3d_material *background;
-};
-
-struct d3d_viewport *unsafe_impl_from_IDirect3DViewport3(IDirect3DViewport3 *iface);
-struct d3d_viewport *unsafe_impl_from_IDirect3DViewport2(IDirect3DViewport2 *iface);
-struct d3d_viewport *unsafe_impl_from_IDirect3DViewport(IDirect3DViewport *iface);
-
-/* Helper functions */
-void viewport_activate(struct d3d_viewport *viewport, BOOL ignore_lights);
-void viewport_deactivate(struct d3d_viewport *viewport);
-void d3d_viewport_init(struct d3d_viewport *viewport, struct ddraw *ddraw);
-
-/*****************************************************************************
- * IDirect3DExecuteBuffer - Wraps to D3D7
- *****************************************************************************/
-struct d3d_execute_buffer
-{
-    IDirect3DExecuteBuffer IDirect3DExecuteBuffer_iface;
-    LONG ref;
-    /* IDirect3DExecuteBuffer fields */
-    struct ddraw *ddraw;
-    struct d3d_device *d3ddev;
-
-    D3DEXECUTEBUFFERDESC desc;
-    D3DEXECUTEDATA       data;
-
-    /* This buffer will store the transformed vertices */
-    unsigned int         index_size, index_pos;
-    unsigned int         vertex_size, src_vertex_pos;
-    struct wined3d_buffer *src_vertex_buffer, *dst_vertex_buffer, *index_buffer;
-
-    /* This flags is set to TRUE if we allocated ourselves the
-     * data buffer
-     */
-    BOOL                 need_free;
-};
-
-HRESULT d3d_execute_buffer_init(struct d3d_execute_buffer *execute_buffer,
-        struct d3d_device *device, D3DEXECUTEBUFFERDESC *desc);
-struct d3d_execute_buffer *unsafe_impl_from_IDirect3DExecuteBuffer(IDirect3DExecuteBuffer *iface);
-
-/* The execute function */
-HRESULT d3d_execute_buffer_execute(struct d3d_execute_buffer *execute_buffer,
-        struct d3d_device *device);
-
-/*****************************************************************************
- * IDirect3DVertexBuffer
- *****************************************************************************/
-struct d3d_vertex_buffer
-{
-    IDirect3DVertexBuffer7 IDirect3DVertexBuffer7_iface;
-    LONG ref;
-    unsigned int version;
-
-    /*** WineD3D and ddraw links ***/
-    struct wined3d_buffer *wined3d_buffer;
-    struct wined3d_vertex_declaration *wined3d_declaration;
-    struct ddraw *ddraw;
-
-    /*** Storage for D3D7 specific things ***/
-    DWORD                Caps;
-    DWORD                fvf;
-    DWORD                size;
-    BOOL                 dynamic;
-    bool discarded;
-    bool sysmem;
-};
-
-HRESULT d3d_vertex_buffer_create(struct d3d_vertex_buffer **buffer, struct ddraw *ddraw,
-        D3DVERTEXBUFFERDESC *desc);
-struct d3d_vertex_buffer *unsafe_impl_from_IDirect3DVertexBuffer(IDirect3DVertexBuffer *iface);
-struct d3d_vertex_buffer *unsafe_impl_from_IDirect3DVertexBuffer7(IDirect3DVertexBuffer7 *iface);
-
-/*****************************************************************************
- * Helper functions from utils.c
- *****************************************************************************/
-
-#define GET_TEXCOUNT_FROM_FVF(d3dvtVertexType) \
-    (((d3dvtVertexType) & D3DFVF_TEXCOUNT_MASK) >> D3DFVF_TEXCOUNT_SHIFT)
-
-#define GET_TEXCOORD_SIZE_FROM_FVF(d3dvtVertexType, tex_num) \
-    (((((d3dvtVertexType) >> (16 + (2 * (tex_num)))) + 1) & 0x03) + 1)
-
-void ddrawformat_from_wined3dformat(DDPIXELFORMAT *ddraw_format,
-        enum wined3d_format_id wined3d_format);
-BOOL wined3d_colour_from_ddraw_colour(const DDPIXELFORMAT *pf, const struct ddraw_palette *palette,
-        DWORD colour, struct wined3d_color *wined3d_colour);
-enum wined3d_format_id wined3dformat_from_ddrawformat(const DDPIXELFORMAT *format);
-unsigned int wined3dmapflags_from_ddrawmapflags(unsigned int flags);
-void DDRAW_dump_surface_desc(const DDSURFACEDESC2 *lpddsd);
-void dump_D3DMATRIX(const D3DMATRIX *mat);
-void DDRAW_dump_DDCAPS(const DDCAPS *lpcaps);
-DWORD get_flexible_vertex_size(DWORD d3dvtVertexType);
-void DDRAW_dump_DDSCAPS2(const DDSCAPS2 *in);
-void DDRAW_dump_cooperativelevel(DWORD cooplevel);
-void DDSD_to_DDSD2(const DDSURFACEDESC *in, DDSURFACEDESC2 *out);
-void DDSD2_to_DDSD(const DDSURFACEDESC2 *in, DDSURFACEDESC *out);
-
-void multiply_matrix(struct wined3d_matrix *dst, const struct wined3d_matrix *src1,
-        const struct wined3d_matrix *src2);
-
-static inline BOOL format_is_compressed(const DDPIXELFORMAT *format)
-{
-    return (format->dwFlags & DDPF_FOURCC) && (format->dwFourCC == WINED3DFMT_DXT1
-            || format->dwFourCC == WINED3DFMT_DXT2 || format->dwFourCC == WINED3DFMT_DXT3
-            || format->dwFourCC == WINED3DFMT_DXT4 || format->dwFourCC == WINED3DFMT_DXT5);
-}
-
-static inline BOOL format_is_paletteindexed(const DDPIXELFORMAT *fmt)
-{
-    DWORD flags = DDPF_PALETTEINDEXED1 | DDPF_PALETTEINDEXED2 | DDPF_PALETTEINDEXED4
-            | DDPF_PALETTEINDEXED8 | DDPF_PALETTEINDEXEDTO8;
-    return !!(fmt->dwFlags & flags);
-}
-
-static inline BOOL ddraw_surface_can_be_lost(const struct ddraw_surface *surface)
-{
-    DWORD caps = surface->surface_desc.ddsCaps.dwCaps;
-
-    /* Testing with DDCREATE_EMULATIONONLY showed that primary surfaces and Z buffers can
-     * be lost even if created with explicit DDCAPS_SYSTEMMEMORY. Textures can or cannot be lost
-     * depending on whether _SYSTEMMEMORY was given explicitly by the application. */
-    if (!(caps & DDSCAPS_SYSTEMMEMORY) || caps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_ZBUFFER))
-        return TRUE;
-
-    return surface->sysmem_fallback;
-}
-
-#define DDRAW_SURFACE_READ   0x00000001
-#define DDRAW_SURFACE_WRITE  0x00000002
-#define DDRAW_SURFACE_RW (DDRAW_SURFACE_READ | DDRAW_SURFACE_WRITE)
-
-static inline struct wined3d_texture *ddraw_surface_get_default_texture(struct ddraw_surface *surface, unsigned int flags)
-{
-    if (surface->draw_texture)
+    class V2 final : public IDirectDrawSurface2
     {
-        if (flags & DDRAW_SURFACE_READ && !(surface->texture_location & DDRAW_SURFACE_LOCATION_DEFAULT))
-        {
-            wined3d_device_context_copy_sub_resource_region(surface->ddraw->immediate_context,
-                    wined3d_texture_get_resource(surface->wined3d_texture), surface->sub_resource_idx, 0, 0, 0,
-                    wined3d_texture_get_resource(surface->draw_texture), surface->sub_resource_idx, NULL, 0);
-            surface->texture_location |= DDRAW_SURFACE_LOCATION_DEFAULT;
-        }
+    public:
+        DDrawSurface *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(AddAttachedSurface)(LPDIRECTDRAWSURFACE2 s) override;
+        STDMETHOD(AddOverlayDirtyRect)(LPRECT) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Blt)(LPRECT d, LPDIRECTDRAWSURFACE2 s, LPRECT sr, DWORD f, LPDDBLTFX fx) override;
+        STDMETHOD(BltBatch)(LPDDBLTBATCH, DWORD, DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(BltFast)(DWORD x, DWORD y, LPDIRECTDRAWSURFACE2 s, LPRECT sr, DWORD t) override;
+        STDMETHOD(DeleteAttachedSurface)(DWORD f, LPDIRECTDRAWSURFACE2 s) override;
+        STDMETHOD(EnumAttachedSurfaces)(LPVOID ctx, LPDDENUMSURFACESCALLBACK cb) override { return p->EnumAttachedSurfacesCore(ctx, (void *)cb, 2); }
+        STDMETHOD(EnumOverlayZOrders)(DWORD, LPVOID, LPDDENUMSURFACESCALLBACK) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Flip)(LPDIRECTDRAWSURFACE2 s, DWORD f) override;
+        STDMETHOD(GetAttachedSurface)(LPDDSCAPS c, LPDIRECTDRAWSURFACE2 *o) override;
+        STDMETHOD(GetBltStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDSCAPS c) override;
+        STDMETHOD(GetClipper)(LPDIRECTDRAWCLIPPER *o) override { return p->GetClipperCore(o); }
+        STDMETHOD(GetColorKey)(DWORD f, LPDDCOLORKEY o) override { return p->GetColorKeyCore(f, o); }
+        STDMETHOD(GetDC)(HDC *o) override { return p->GetDCCore(o); }
+        STDMETHOD(GetFlipStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetOverlayPosition)(LPLONG, LPLONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetPalette)(LPDIRECTDRAWPALETTE *o) override { return p->GetPaletteCore(o); }
+        STDMETHOD(GetPixelFormat)(LPDDPIXELFORMAT o) override { return p->GetPixelFormatCore(o); }
+        STDMETHOD(GetSurfaceDesc)(LPDDSURFACEDESC o) override;
+        STDMETHOD(Initialize)(LPDIRECTDRAW, LPDDSURFACEDESC) override { return DDERR_ALREADYINITIALIZED; }
+        STDMETHOD(IsLost)() override { return DD_OK; }
+        STDMETHOD(Lock)(LPRECT r, LPDDSURFACEDESC d, DWORD f, HANDLE e) override;
+        STDMETHOD(ReleaseDC)(HDC h) override { return p->ReleaseDCCore(h); }
+        STDMETHOD(Restore)() override { return p->RestoreCore(); }
+        STDMETHOD(SetClipper)(LPDIRECTDRAWCLIPPER c) override { return p->SetClipperCore(c); }
+        STDMETHOD(SetColorKey)(DWORD f, LPDDCOLORKEY c) override { return p->SetColorKeyCore(f, c); }
+        STDMETHOD(SetOverlayPosition)(LONG, LONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(SetPalette)(LPDIRECTDRAWPALETTE pal) override { return p->SetPaletteCore(pal); }
+        STDMETHOD(Unlock)(LPVOID) override { return p->UnlockCore(NULL); }
+        STDMETHOD(UpdateOverlay)(LPRECT, LPDIRECTDRAWSURFACE2, LPRECT, DWORD, LPDDOVERLAYFX) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayDisplay)(DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayZOrder)(DWORD, LPDIRECTDRAWSURFACE2) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetDDInterface)(LPVOID *o) override { return p->GetDDInterfaceCore(o); }
+        STDMETHOD(PageLock)(DWORD) override { return DD_OK; }
+        STDMETHOD(PageUnlock)(DWORD) override { return DD_OK; }
+    };
 
-        if (flags & DDRAW_SURFACE_WRITE)
-            surface->texture_location = DDRAW_SURFACE_LOCATION_DEFAULT;
-    }
-    return surface->wined3d_texture;
-}
-
-static inline struct wined3d_texture *ddraw_surface_get_draw_texture(struct ddraw_surface *surface, unsigned int flags)
-{
-    if (!surface->draw_texture)
-        return surface->wined3d_texture;
-
-    if (flags & DDRAW_SURFACE_READ && !(surface->texture_location & DDRAW_SURFACE_LOCATION_DRAW))
+    class V3 final : public IDirectDrawSurface3
     {
-        wined3d_device_context_copy_sub_resource_region(surface->ddraw->immediate_context,
-                wined3d_texture_get_resource(surface->draw_texture), surface->sub_resource_idx, 0, 0, 0,
-                wined3d_texture_get_resource(surface->wined3d_texture), surface->sub_resource_idx, NULL, 0);
-        surface->texture_location |= DDRAW_SURFACE_LOCATION_DRAW;
-    }
+    public:
+        DDrawSurface *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(AddAttachedSurface)(LPDIRECTDRAWSURFACE3 s) override;
+        STDMETHOD(AddOverlayDirtyRect)(LPRECT) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Blt)(LPRECT d, LPDIRECTDRAWSURFACE3 s, LPRECT sr, DWORD f, LPDDBLTFX fx) override;
+        STDMETHOD(BltBatch)(LPDDBLTBATCH, DWORD, DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(BltFast)(DWORD x, DWORD y, LPDIRECTDRAWSURFACE3 s, LPRECT sr, DWORD t) override;
+        STDMETHOD(DeleteAttachedSurface)(DWORD f, LPDIRECTDRAWSURFACE3 s) override;
+        STDMETHOD(EnumAttachedSurfaces)(LPVOID ctx, LPDDENUMSURFACESCALLBACK cb) override { return p->EnumAttachedSurfacesCore(ctx, (void *)cb, 3); }
+        STDMETHOD(EnumOverlayZOrders)(DWORD, LPVOID, LPDDENUMSURFACESCALLBACK) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Flip)(LPDIRECTDRAWSURFACE3 s, DWORD f) override;
+        STDMETHOD(GetAttachedSurface)(LPDDSCAPS c, LPDIRECTDRAWSURFACE3 *o) override;
+        STDMETHOD(GetBltStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDSCAPS c) override;
+        STDMETHOD(GetClipper)(LPDIRECTDRAWCLIPPER *o) override { return p->GetClipperCore(o); }
+        STDMETHOD(GetColorKey)(DWORD f, LPDDCOLORKEY o) override { return p->GetColorKeyCore(f, o); }
+        STDMETHOD(GetDC)(HDC *o) override { return p->GetDCCore(o); }
+        STDMETHOD(GetFlipStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetOverlayPosition)(LPLONG, LPLONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetPalette)(LPDIRECTDRAWPALETTE *o) override { return p->GetPaletteCore(o); }
+        STDMETHOD(GetPixelFormat)(LPDDPIXELFORMAT o) override { return p->GetPixelFormatCore(o); }
+        STDMETHOD(GetSurfaceDesc)(LPDDSURFACEDESC o) override;
+        STDMETHOD(Initialize)(LPDIRECTDRAW, LPDDSURFACEDESC) override { return DDERR_ALREADYINITIALIZED; }
+        STDMETHOD(IsLost)() override { return DD_OK; }
+        STDMETHOD(Lock)(LPRECT r, LPDDSURFACEDESC d, DWORD f, HANDLE e) override;
+        STDMETHOD(ReleaseDC)(HDC h) override { return p->ReleaseDCCore(h); }
+        STDMETHOD(Restore)() override { return p->RestoreCore(); }
+        STDMETHOD(SetClipper)(LPDIRECTDRAWCLIPPER c) override { return p->SetClipperCore(c); }
+        STDMETHOD(SetColorKey)(DWORD f, LPDDCOLORKEY c) override { return p->SetColorKeyCore(f, c); }
+        STDMETHOD(SetOverlayPosition)(LONG, LONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(SetPalette)(LPDIRECTDRAWPALETTE pal) override { return p->SetPaletteCore(pal); }
+        STDMETHOD(Unlock)(LPVOID) override { return p->UnlockCore(NULL); }
+        STDMETHOD(UpdateOverlay)(LPRECT, LPDIRECTDRAWSURFACE3, LPRECT, DWORD, LPDDOVERLAYFX) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayDisplay)(DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayZOrder)(DWORD, LPDIRECTDRAWSURFACE3) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetDDInterface)(LPVOID *o) override { return p->GetDDInterfaceCore(o); }
+        STDMETHOD(PageLock)(DWORD) override { return DD_OK; }
+        STDMETHOD(PageUnlock)(DWORD) override { return DD_OK; }
+        STDMETHOD(SetSurfaceDesc)(LPDDSURFACEDESC d, DWORD f) override;
+    };
 
-    if (flags & DDRAW_SURFACE_WRITE)
-        surface->texture_location = DDRAW_SURFACE_LOCATION_DRAW;
+    class V4 final : public IDirectDrawSurface4
+    {
+    public:
+        DDrawSurface *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(AddAttachedSurface)(LPDIRECTDRAWSURFACE4 s) override;
+        STDMETHOD(AddOverlayDirtyRect)(LPRECT) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Blt)(LPRECT d, LPDIRECTDRAWSURFACE4 s, LPRECT sr, DWORD f, LPDDBLTFX fx) override;
+        STDMETHOD(BltBatch)(LPDDBLTBATCH, DWORD, DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(BltFast)(DWORD x, DWORD y, LPDIRECTDRAWSURFACE4 s, LPRECT sr, DWORD t) override;
+        STDMETHOD(DeleteAttachedSurface)(DWORD f, LPDIRECTDRAWSURFACE4 s) override;
+        STDMETHOD(EnumAttachedSurfaces)(LPVOID ctx, LPDDENUMSURFACESCALLBACK2 cb) override { return p->EnumAttachedSurfacesCore(ctx, (void *)cb, 4); }
+        STDMETHOD(EnumOverlayZOrders)(DWORD, LPVOID, LPDDENUMSURFACESCALLBACK2) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Flip)(LPDIRECTDRAWSURFACE4 s, DWORD f) override;
+        STDMETHOD(GetAttachedSurface)(LPDDSCAPS2 c, LPDIRECTDRAWSURFACE4 *o) override;
+        STDMETHOD(GetBltStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDSCAPS2 c) override { return p->GetCapsCore(c); }
+        STDMETHOD(GetClipper)(LPDIRECTDRAWCLIPPER *o) override { return p->GetClipperCore(o); }
+        STDMETHOD(GetColorKey)(DWORD f, LPDDCOLORKEY o) override { return p->GetColorKeyCore(f, o); }
+        STDMETHOD(GetDC)(HDC *o) override { return p->GetDCCore(o); }
+        STDMETHOD(GetFlipStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetOverlayPosition)(LPLONG, LPLONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetPalette)(LPDIRECTDRAWPALETTE *o) override { return p->GetPaletteCore(o); }
+        STDMETHOD(GetPixelFormat)(LPDDPIXELFORMAT o) override { return p->GetPixelFormatCore(o); }
+        STDMETHOD(GetSurfaceDesc)(LPDDSURFACEDESC2 o) override { return p->GetSurfaceDescCore(o); }
+        STDMETHOD(Initialize)(LPDIRECTDRAW, LPDDSURFACEDESC2) override { return DDERR_ALREADYINITIALIZED; }
+        STDMETHOD(IsLost)() override { return DD_OK; }
+        STDMETHOD(Lock)(LPRECT r, LPDDSURFACEDESC2 d, DWORD f, HANDLE e) override { return p->LockCore(r, d, f, e); }
+        STDMETHOD(ReleaseDC)(HDC h) override { return p->ReleaseDCCore(h); }
+        STDMETHOD(Restore)() override { return p->RestoreCore(); }
+        STDMETHOD(SetClipper)(LPDIRECTDRAWCLIPPER c) override { return p->SetClipperCore(c); }
+        STDMETHOD(SetColorKey)(DWORD f, LPDDCOLORKEY c) override { return p->SetColorKeyCore(f, c); }
+        STDMETHOD(SetOverlayPosition)(LONG, LONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(SetPalette)(LPDIRECTDRAWPALETTE pal) override { return p->SetPaletteCore(pal); }
+        STDMETHOD(Unlock)(LPRECT r) override { return p->UnlockCore(r); }
+        STDMETHOD(UpdateOverlay)(LPRECT, LPDIRECTDRAWSURFACE4, LPRECT, DWORD, LPDDOVERLAYFX) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayDisplay)(DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayZOrder)(DWORD, LPDIRECTDRAWSURFACE4) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetDDInterface)(LPVOID *o) override { return p->GetDDInterfaceCore(o); }
+        STDMETHOD(PageLock)(DWORD) override { return DD_OK; }
+        STDMETHOD(PageUnlock)(DWORD) override { return DD_OK; }
+        STDMETHOD(SetSurfaceDesc)(LPDDSURFACEDESC2 d, DWORD f) override { return p->SetSurfaceDescCore(d, f); }
+        STDMETHOD(SetPrivateData)(REFGUID g, LPVOID d, DWORD s, DWORD f) override { return p->m_priv.Set(g, d, s, f); }
+        STDMETHOD(GetPrivateData)(REFGUID g, LPVOID d, LPDWORD s) override { return p->m_priv.Get(g, d, s); }
+        STDMETHOD(FreePrivateData)(REFGUID g) override { return p->m_priv.Free(g); }
+        STDMETHOD(GetUniquenessValue)(LPDWORD v) override { if (!v) return DDERR_INVALIDPARAMS; *v = p->m_uniqueness; return DD_OK; }
+        STDMETHOD(ChangeUniquenessValue)() override { ++p->m_uniqueness; return DD_OK; }
+    };
 
-    return surface->draw_texture;
-}
+    class V7 final : public IDirectDrawSurface7
+    {
+    public:
+        DDrawSurface *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(AddAttachedSurface)(LPDIRECTDRAWSURFACE7 s) override;
+        STDMETHOD(AddOverlayDirtyRect)(LPRECT) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Blt)(LPRECT d, LPDIRECTDRAWSURFACE7 s, LPRECT sr, DWORD f, LPDDBLTFX fx) override;
+        STDMETHOD(BltBatch)(LPDDBLTBATCH, DWORD, DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(BltFast)(DWORD x, DWORD y, LPDIRECTDRAWSURFACE7 s, LPRECT sr, DWORD t) override;
+        STDMETHOD(DeleteAttachedSurface)(DWORD f, LPDIRECTDRAWSURFACE7 s) override;
+        STDMETHOD(EnumAttachedSurfaces)(LPVOID ctx, LPDDENUMSURFACESCALLBACK7 cb) override { return p->EnumAttachedSurfacesCore(ctx, (void *)cb, 7); }
+        STDMETHOD(EnumOverlayZOrders)(DWORD, LPVOID, LPDDENUMSURFACESCALLBACK7) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(Flip)(LPDIRECTDRAWSURFACE7 s, DWORD f) override;
+        STDMETHOD(GetAttachedSurface)(LPDDSCAPS2 c, LPDIRECTDRAWSURFACE7 *o) override;
+        STDMETHOD(GetBltStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDSCAPS2 c) override { return p->GetCapsCore(c); }
+        STDMETHOD(GetClipper)(LPDIRECTDRAWCLIPPER *o) override { return p->GetClipperCore(o); }
+        STDMETHOD(GetColorKey)(DWORD f, LPDDCOLORKEY o) override { return p->GetColorKeyCore(f, o); }
+        STDMETHOD(GetDC)(HDC *o) override { return p->GetDCCore(o); }
+        STDMETHOD(GetFlipStatus)(DWORD) override { return DD_OK; }
+        STDMETHOD(GetOverlayPosition)(LPLONG, LPLONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetPalette)(LPDIRECTDRAWPALETTE *o) override { return p->GetPaletteCore(o); }
+        STDMETHOD(GetPixelFormat)(LPDDPIXELFORMAT o) override { return p->GetPixelFormatCore(o); }
+        STDMETHOD(GetSurfaceDesc)(LPDDSURFACEDESC2 o) override { return p->GetSurfaceDescCore(o); }
+        STDMETHOD(Initialize)(LPDIRECTDRAW, LPDDSURFACEDESC2) override { return DDERR_ALREADYINITIALIZED; }
+        STDMETHOD(IsLost)() override { return DD_OK; }
+        STDMETHOD(Lock)(LPRECT r, LPDDSURFACEDESC2 d, DWORD f, HANDLE e) override { return p->LockCore(r, d, f, e); }
+        STDMETHOD(ReleaseDC)(HDC h) override { return p->ReleaseDCCore(h); }
+        STDMETHOD(Restore)() override { return p->RestoreCore(); }
+        STDMETHOD(SetClipper)(LPDIRECTDRAWCLIPPER c) override { return p->SetClipperCore(c); }
+        STDMETHOD(SetColorKey)(DWORD f, LPDDCOLORKEY c) override { return p->SetColorKeyCore(f, c); }
+        STDMETHOD(SetOverlayPosition)(LONG, LONG) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(SetPalette)(LPDIRECTDRAWPALETTE pal) override { return p->SetPaletteCore(pal); }
+        STDMETHOD(Unlock)(LPRECT r) override { return p->UnlockCore(r); }
+        STDMETHOD(UpdateOverlay)(LPRECT, LPDIRECTDRAWSURFACE7, LPRECT, DWORD, LPDDOVERLAYFX) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayDisplay)(DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(UpdateOverlayZOrder)(DWORD, LPDIRECTDRAWSURFACE7) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(GetDDInterface)(LPVOID *o) override { return p->GetDDInterfaceCore(o); }
+        STDMETHOD(PageLock)(DWORD) override { return DD_OK; }
+        STDMETHOD(PageUnlock)(DWORD) override { return DD_OK; }
+        STDMETHOD(SetSurfaceDesc)(LPDDSURFACEDESC2 d, DWORD f) override { return p->SetSurfaceDescCore(d, f); }
+        STDMETHOD(SetPrivateData)(REFGUID g, LPVOID d, DWORD s, DWORD f) override { return p->m_priv.Set(g, d, s, f); }
+        STDMETHOD(GetPrivateData)(REFGUID g, LPVOID d, LPDWORD s) override { return p->m_priv.Get(g, d, s); }
+        STDMETHOD(FreePrivateData)(REFGUID g) override { return p->m_priv.Free(g); }
+        STDMETHOD(GetUniquenessValue)(LPDWORD v) override { if (!v) return DDERR_INVALIDPARAMS; *v = p->m_uniqueness; return DD_OK; }
+        STDMETHOD(ChangeUniquenessValue)() override { ++p->m_uniqueness; return DD_OK; }
+        STDMETHOD(SetPriority)(DWORD pr) override { p->m_priority = pr; return DD_OK; }
+        STDMETHOD(GetPriority)(LPDWORD pr) override { if (!pr) return DDERR_INVALIDPARAMS; *pr = p->m_priority; return DD_OK; }
+        STDMETHOD(SetLOD)(DWORD l) override { p->m_lod = l; return DD_OK; }
+        STDMETHOD(GetLOD)(LPDWORD l) override { if (!l) return DDERR_INVALIDPARAMS; *l = p->m_lod; return DD_OK; }
+    };
 
-static inline struct wined3d_texture *ddraw_surface_get_any_texture(struct ddraw_surface *surface, unsigned int flags)
-{
-    if ((surface->texture_location & DDRAW_SURFACE_LOCATION_DEFAULT)
-            || (surface->surface_desc.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY))
-        return ddraw_surface_get_default_texture(surface, flags);
+    LONG m_ref;
+    DDrawInstance *m_owner;
+    bool m_owns_owner_ref;
+    DDSURFACEDESC2 m_desc;
+    uint8_t *m_pixels;
+    bool m_owns_pixels;
+    UINT m_pitch;
+    bool m_locked;
+    RECT m_lock_rect;
+    bool m_lock_has_rect;
 
-    assert(surface->texture_location & DDRAW_SURFACE_LOCATION_DRAW);
-    return ddraw_surface_get_draw_texture(surface, flags);
-}
+    HDC m_dc;
+    HBITMAP m_dib;
+    void *m_dib_bits;
+    HGDIOBJ m_old_bmp;
 
-void d3d_device_sync_surfaces(struct d3d_device *device);
-void d3d_device_apply_state(struct d3d_device *device, BOOL clear_state);
+    DDrawClipper *m_clipper;
+    DDrawPalette *m_palette;
 
-/* Used for generic dumping */
-struct flag_info
-{
-    DWORD val;
-    const char *name;
+    DDrawSurface **m_attached;
+    UINT m_attached_count;
+    UINT m_attached_cap;
+
+    DWORD m_ck_flags;
+    DDCOLORKEY m_ck_src_blt;
+    DDCOLORKEY m_ck_dst_blt;
+    DDCOLORKEY m_ck_src_ovr;
+    DDCOLORKEY m_ck_dst_ovr;
+
+    DWORD m_uniqueness;
+    DWORD m_priority;
+    DWORD m_lod;
+    DDrawPrivateDataStore m_priv;
+
+    V1 m_v1;
+    V2 m_v2;
+    V3 m_v3;
+    V4 m_v4;
+    V7 m_v7;
 };
 
-#define FE(x) { x, #x }
-
-struct member_info
+class DDrawInstance
 {
-    DWORD val;
-    const char *name;
-    void (*func)(const void *);
-    ptrdiff_t offset;
+public:
+    DDrawInstance();
+    ~DDrawInstance();
+
+    HRESULT InitializeCore(GUID *guid);
+    ULONG AddRefCore();
+    ULONG ReleaseCore();
+    HRESULT QueryInterfaceCore(REFIID riid, LPVOID *ppv);
+
+    IDirectDraw *AsV1() { return &m_v1; }
+    IDirectDraw2 *AsV2() { return &m_v2; }
+    IDirectDraw3 *AsV3() { return &m_v3; }
+    IDirectDraw4 *AsV4() { return &m_v4; }
+    IDirectDraw7 *AsV7() { return &m_v7; }
+
+    HRESULT CreateClipperCore(DWORD flags, LPDIRECTDRAWCLIPPER *out, IUnknown *outer);
+    HRESULT CreatePaletteCore(DWORD flags, LPPALETTEENTRY entries, LPDIRECTDRAWPALETTE *out, IUnknown *outer);
+    HRESULT CreateSurfaceCore(const DDSURFACEDESC2 *desc, DDrawSurface **out, IUnknown *outer);
+    HRESULT DuplicateSurfaceCore(DDrawSurface *src, DDrawSurface **out);
+    HRESULT EnumDisplayModesCore(DWORD flags, const DDSURFACEDESC2 *filter, bool v2_desc, void *ctx, void *cb);
+    HRESULT EnumSurfacesCore(DWORD flags, const DDSURFACEDESC2 *desc, bool v2_desc, void *ctx, void *cb, int ver);
+    HRESULT GetCapsCore(LPDDCAPS hal, LPDDCAPS hel);
+    HRESULT GetDisplayModeCore(DDSURFACEDESC2 *out);
+    HRESULT GetFourCCCodesCore(LPDWORD num, LPDWORD codes);
+    HRESULT GetGDISurfaceCore(DDrawSurface **out);
+    HRESULT GetMonitorFrequencyCore(LPDWORD freq);
+    HRESULT GetScanLineCore(LPDWORD line);
+    HRESULT GetVerticalBlankStatusCore(LPBOOL status);
+    HRESULT RestoreDisplayModeCore();
+    HRESULT SetCooperativeLevelCore(HWND hwnd, DWORD flags);
+    HRESULT SetDisplayModeCore(DWORD w, DWORD h, DWORD bpp, DWORD refresh, DWORD flags);
+    HRESULT WaitForVerticalBlankCore(DWORD flags, HANDLE evt);
+    HRESULT GetAvailableVidMemCore(const DDSCAPS2 *caps, LPDWORD total, LPDWORD free_mem);
+    HRESULT GetDeviceIdentifierCore(DDDEVICEIDENTIFIER2 *id, DWORD flags, bool is_v7);
+
+    void RegisterSurface(DDrawSurface *s);
+    void UnregisterSurface(DDrawSurface *s);
+
+    HWND CoopHWnd() const { return m_coop_hwnd; }
+    DWORD CoopFlags() const { return m_coop_flags; }
+    DWORD ModeWidth() const { return m_mode_w; }
+    DWORD ModeHeight() const { return m_mode_h; }
+    DWORD ModeBpp() const { return m_mode_bpp; }
+    DWORD ModeRefresh() const { return m_mode_refresh; }
+    IDXGIAdapter1 *Adapter() const { return m_adapter; }
+    DDrawPresenter &Presenter() { return m_presenter; }
+
+private:
+    void RefreshDesktopMode();
+
+    class V1 final : public IDirectDraw
+    {
+    public:
+        DDrawInstance *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(Compact)() override { return DD_OK; }
+        STDMETHOD(CreateClipper)(DWORD f, LPDIRECTDRAWCLIPPER *o, IUnknown *u) override { return p->CreateClipperCore(f, o, u); }
+        STDMETHOD(CreatePalette)(DWORD f, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *o, IUnknown *u) override { return p->CreatePaletteCore(f, e, o, u); }
+        STDMETHOD(CreateSurface)(LPDDSURFACEDESC d, LPDIRECTDRAWSURFACE *o, IUnknown *u) override;
+        STDMETHOD(DuplicateSurface)(LPDIRECTDRAWSURFACE s, LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(EnumDisplayModes)(DWORD f, LPDDSURFACEDESC d, LPVOID c, LPDDENUMMODESCALLBACK cb) override;
+        STDMETHOD(EnumSurfaces)(DWORD f, LPDDSURFACEDESC d, LPVOID c, LPDDENUMSURFACESCALLBACK cb) override;
+        STDMETHOD(FlipToGDISurface)() override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDCAPS a, LPDDCAPS b) override { return p->GetCapsCore(a, b); }
+        STDMETHOD(GetDisplayMode)(LPDDSURFACEDESC d) override;
+        STDMETHOD(GetFourCCCodes)(LPDWORD n, LPDWORD c) override { return p->GetFourCCCodesCore(n, c); }
+        STDMETHOD(GetGDISurface)(LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(GetMonitorFrequency)(LPDWORD f) override { return p->GetMonitorFrequencyCore(f); }
+        STDMETHOD(GetScanLine)(LPDWORD l) override { return p->GetScanLineCore(l); }
+        STDMETHOD(GetVerticalBlankStatus)(LPBOOL s) override { return p->GetVerticalBlankStatusCore(s); }
+        STDMETHOD(Initialize)(GUID *g) override { return p->InitializeCore(g); }
+        STDMETHOD(RestoreDisplayMode)() override { return p->RestoreDisplayModeCore(); }
+        STDMETHOD(SetCooperativeLevel)(HWND h, DWORD f) override { return p->SetCooperativeLevelCore(h, f); }
+        STDMETHOD(SetDisplayMode)(DWORD w, DWORD h, DWORD b) override { return p->SetDisplayModeCore(w, h, b, 0, 0); }
+        STDMETHOD(WaitForVerticalBlank)(DWORD f, HANDLE e) override { return p->WaitForVerticalBlankCore(f, e); }
+    };
+
+    class V2 final : public IDirectDraw2
+    {
+    public:
+        DDrawInstance *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(Compact)() override { return DD_OK; }
+        STDMETHOD(CreateClipper)(DWORD f, LPDIRECTDRAWCLIPPER *o, IUnknown *u) override { return p->CreateClipperCore(f, o, u); }
+        STDMETHOD(CreatePalette)(DWORD f, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *o, IUnknown *u) override { return p->CreatePaletteCore(f, e, o, u); }
+        STDMETHOD(CreateSurface)(LPDDSURFACEDESC d, LPDIRECTDRAWSURFACE *o, IUnknown *u) override;
+        STDMETHOD(DuplicateSurface)(LPDIRECTDRAWSURFACE s, LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(EnumDisplayModes)(DWORD f, LPDDSURFACEDESC d, LPVOID c, LPDDENUMMODESCALLBACK cb) override;
+        STDMETHOD(EnumSurfaces)(DWORD f, LPDDSURFACEDESC d, LPVOID c, LPDDENUMSURFACESCALLBACK cb) override;
+        STDMETHOD(FlipToGDISurface)() override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDCAPS a, LPDDCAPS b) override { return p->GetCapsCore(a, b); }
+        STDMETHOD(GetDisplayMode)(LPDDSURFACEDESC d) override;
+        STDMETHOD(GetFourCCCodes)(LPDWORD n, LPDWORD c) override { return p->GetFourCCCodesCore(n, c); }
+        STDMETHOD(GetGDISurface)(LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(GetMonitorFrequency)(LPDWORD f) override { return p->GetMonitorFrequencyCore(f); }
+        STDMETHOD(GetScanLine)(LPDWORD l) override { return p->GetScanLineCore(l); }
+        STDMETHOD(GetVerticalBlankStatus)(LPBOOL s) override { return p->GetVerticalBlankStatusCore(s); }
+        STDMETHOD(Initialize)(GUID *g) override { return p->InitializeCore(g); }
+        STDMETHOD(RestoreDisplayMode)() override { return p->RestoreDisplayModeCore(); }
+        STDMETHOD(SetCooperativeLevel)(HWND h, DWORD f) override { return p->SetCooperativeLevelCore(h, f); }
+        STDMETHOD(SetDisplayMode)(DWORD w, DWORD h, DWORD b, DWORD r, DWORD f) override { return p->SetDisplayModeCore(w, h, b, r, f); }
+        STDMETHOD(WaitForVerticalBlank)(DWORD f, HANDLE e) override { return p->WaitForVerticalBlankCore(f, e); }
+        STDMETHOD(GetAvailableVidMem)(LPDDSCAPS c, LPDWORD t, LPDWORD f) override;
+    };
+
+    class V3 final : public IDirectDraw3
+    {
+    public:
+        DDrawInstance *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(Compact)() override { return DD_OK; }
+        STDMETHOD(CreateClipper)(DWORD f, LPDIRECTDRAWCLIPPER *o, IUnknown *u) override { return p->CreateClipperCore(f, o, u); }
+        STDMETHOD(CreatePalette)(DWORD f, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *o, IUnknown *u) override { return p->CreatePaletteCore(f, e, o, u); }
+        STDMETHOD(CreateSurface)(LPDDSURFACEDESC d, LPDIRECTDRAWSURFACE *o, IUnknown *u) override;
+        STDMETHOD(DuplicateSurface)(LPDIRECTDRAWSURFACE s, LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(EnumDisplayModes)(DWORD f, LPDDSURFACEDESC d, LPVOID c, LPDDENUMMODESCALLBACK cb) override;
+        STDMETHOD(EnumSurfaces)(DWORD f, LPDDSURFACEDESC d, LPVOID c, LPDDENUMSURFACESCALLBACK cb) override;
+        STDMETHOD(FlipToGDISurface)() override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDCAPS a, LPDDCAPS b) override { return p->GetCapsCore(a, b); }
+        STDMETHOD(GetDisplayMode)(LPDDSURFACEDESC d) override;
+        STDMETHOD(GetFourCCCodes)(LPDWORD n, LPDWORD c) override { return p->GetFourCCCodesCore(n, c); }
+        STDMETHOD(GetGDISurface)(LPDIRECTDRAWSURFACE *o) override;
+        STDMETHOD(GetMonitorFrequency)(LPDWORD f) override { return p->GetMonitorFrequencyCore(f); }
+        STDMETHOD(GetScanLine)(LPDWORD l) override { return p->GetScanLineCore(l); }
+        STDMETHOD(GetVerticalBlankStatus)(LPBOOL s) override { return p->GetVerticalBlankStatusCore(s); }
+        STDMETHOD(Initialize)(GUID *g) override { return p->InitializeCore(g); }
+        STDMETHOD(RestoreDisplayMode)() override { return p->RestoreDisplayModeCore(); }
+        STDMETHOD(SetCooperativeLevel)(HWND h, DWORD f) override { return p->SetCooperativeLevelCore(h, f); }
+        STDMETHOD(SetDisplayMode)(DWORD w, DWORD h, DWORD b, DWORD r, DWORD f) override { return p->SetDisplayModeCore(w, h, b, r, f); }
+        STDMETHOD(WaitForVerticalBlank)(DWORD f, HANDLE e) override { return p->WaitForVerticalBlankCore(f, e); }
+        STDMETHOD(GetAvailableVidMem)(LPDDSCAPS c, LPDWORD t, LPDWORD f) override;
+        STDMETHOD(GetSurfaceFromDC)(HDC hdc, LPDIRECTDRAWSURFACE *o) override;
+    };
+
+    class V4 final : public IDirectDraw4
+    {
+    public:
+        DDrawInstance *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(Compact)() override { return DD_OK; }
+        STDMETHOD(CreateClipper)(DWORD f, LPDIRECTDRAWCLIPPER *o, IUnknown *u) override { return p->CreateClipperCore(f, o, u); }
+        STDMETHOD(CreatePalette)(DWORD f, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *o, IUnknown *u) override { return p->CreatePaletteCore(f, e, o, u); }
+        STDMETHOD(CreateSurface)(LPDDSURFACEDESC2 d, LPDIRECTDRAWSURFACE4 *o, IUnknown *u) override;
+        STDMETHOD(DuplicateSurface)(LPDIRECTDRAWSURFACE4 s, LPDIRECTDRAWSURFACE4 *o) override;
+        STDMETHOD(EnumDisplayModes)(DWORD f, LPDDSURFACEDESC2 d, LPVOID c, LPDDENUMMODESCALLBACK2 cb) override;
+        STDMETHOD(EnumSurfaces)(DWORD f, LPDDSURFACEDESC2 d, LPVOID c, LPDDENUMSURFACESCALLBACK2 cb) override;
+        STDMETHOD(FlipToGDISurface)() override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDCAPS a, LPDDCAPS b) override { return p->GetCapsCore(a, b); }
+        STDMETHOD(GetDisplayMode)(LPDDSURFACEDESC2 d) override { return p->GetDisplayModeCore(d); }
+        STDMETHOD(GetFourCCCodes)(LPDWORD n, LPDWORD c) override { return p->GetFourCCCodesCore(n, c); }
+        STDMETHOD(GetGDISurface)(LPDIRECTDRAWSURFACE4 *o) override;
+        STDMETHOD(GetMonitorFrequency)(LPDWORD f) override { return p->GetMonitorFrequencyCore(f); }
+        STDMETHOD(GetScanLine)(LPDWORD l) override { return p->GetScanLineCore(l); }
+        STDMETHOD(GetVerticalBlankStatus)(LPBOOL s) override { return p->GetVerticalBlankStatusCore(s); }
+        STDMETHOD(Initialize)(GUID *g) override { return p->InitializeCore(g); }
+        STDMETHOD(RestoreDisplayMode)() override { return p->RestoreDisplayModeCore(); }
+        STDMETHOD(SetCooperativeLevel)(HWND h, DWORD f) override { return p->SetCooperativeLevelCore(h, f); }
+        STDMETHOD(SetDisplayMode)(DWORD w, DWORD h, DWORD b, DWORD r, DWORD f) override { return p->SetDisplayModeCore(w, h, b, r, f); }
+        STDMETHOD(WaitForVerticalBlank)(DWORD f, HANDLE e) override { return p->WaitForVerticalBlankCore(f, e); }
+        STDMETHOD(GetAvailableVidMem)(LPDDSCAPS2 c, LPDWORD t, LPDWORD f) override { return p->GetAvailableVidMemCore(c, t, f); }
+        STDMETHOD(GetSurfaceFromDC)(HDC hdc, LPDIRECTDRAWSURFACE4 *o) override;
+        STDMETHOD(RestoreAllSurfaces)() override { return DD_OK; }
+        STDMETHOD(TestCooperativeLevel)() override { return DD_OK; }
+        STDMETHOD(GetDeviceIdentifier)(LPDDDEVICEIDENTIFIER id, DWORD f) override;
+    };
+
+    class V7 final : public IDirectDraw7
+    {
+    public:
+        DDrawInstance *p;
+        STDMETHOD(QueryInterface)(REFIID r, LPVOID *o) override { return p->QueryInterfaceCore(r, o); }
+        STDMETHOD_(ULONG, AddRef)() override { return p->AddRefCore(); }
+        STDMETHOD_(ULONG, Release)() override { return p->ReleaseCore(); }
+        STDMETHOD(Compact)() override { return DD_OK; }
+        STDMETHOD(CreateClipper)(DWORD f, LPDIRECTDRAWCLIPPER *o, IUnknown *u) override { return p->CreateClipperCore(f, o, u); }
+        STDMETHOD(CreatePalette)(DWORD f, LPPALETTEENTRY e, LPDIRECTDRAWPALETTE *o, IUnknown *u) override { return p->CreatePaletteCore(f, e, o, u); }
+        STDMETHOD(CreateSurface)(LPDDSURFACEDESC2 d, LPDIRECTDRAWSURFACE7 *o, IUnknown *u) override;
+        STDMETHOD(DuplicateSurface)(LPDIRECTDRAWSURFACE7 s, LPDIRECTDRAWSURFACE7 *o) override;
+        STDMETHOD(EnumDisplayModes)(DWORD f, LPDDSURFACEDESC2 d, LPVOID c, LPDDENUMMODESCALLBACK2 cb) override;
+        STDMETHOD(EnumSurfaces)(DWORD f, LPDDSURFACEDESC2 d, LPVOID c, LPDDENUMSURFACESCALLBACK7 cb) override;
+        STDMETHOD(FlipToGDISurface)() override { return DD_OK; }
+        STDMETHOD(GetCaps)(LPDDCAPS a, LPDDCAPS b) override { return p->GetCapsCore(a, b); }
+        STDMETHOD(GetDisplayMode)(LPDDSURFACEDESC2 d) override { return p->GetDisplayModeCore(d); }
+        STDMETHOD(GetFourCCCodes)(LPDWORD n, LPDWORD c) override { return p->GetFourCCCodesCore(n, c); }
+        STDMETHOD(GetGDISurface)(LPDIRECTDRAWSURFACE7 *o) override;
+        STDMETHOD(GetMonitorFrequency)(LPDWORD f) override { return p->GetMonitorFrequencyCore(f); }
+        STDMETHOD(GetScanLine)(LPDWORD l) override { return p->GetScanLineCore(l); }
+        STDMETHOD(GetVerticalBlankStatus)(LPBOOL s) override { return p->GetVerticalBlankStatusCore(s); }
+        STDMETHOD(Initialize)(GUID *g) override { return p->InitializeCore(g); }
+        STDMETHOD(RestoreDisplayMode)() override { return p->RestoreDisplayModeCore(); }
+        STDMETHOD(SetCooperativeLevel)(HWND h, DWORD f) override { return p->SetCooperativeLevelCore(h, f); }
+        STDMETHOD(SetDisplayMode)(DWORD w, DWORD h, DWORD b, DWORD r, DWORD f) override { return p->SetDisplayModeCore(w, h, b, r, f); }
+        STDMETHOD(WaitForVerticalBlank)(DWORD f, HANDLE e) override { return p->WaitForVerticalBlankCore(f, e); }
+        STDMETHOD(GetAvailableVidMem)(LPDDSCAPS2 c, LPDWORD t, LPDWORD f) override { return p->GetAvailableVidMemCore(c, t, f); }
+        STDMETHOD(GetSurfaceFromDC)(HDC hdc, LPDIRECTDRAWSURFACE7 *o) override;
+        STDMETHOD(RestoreAllSurfaces)() override { return DD_OK; }
+        STDMETHOD(TestCooperativeLevel)() override { return DD_OK; }
+        STDMETHOD(GetDeviceIdentifier)(LPDDDEVICEIDENTIFIER2 id, DWORD f) override { return p->GetDeviceIdentifierCore(id, f, true); }
+        STDMETHOD(StartModeTest)(LPSIZE, DWORD, DWORD) override { return DDERR_UNSUPPORTED; }
+        STDMETHOD(EvaluateMode)(DWORD, DWORD *) override { return DDERR_UNSUPPORTED; }
+    };
+
+    LONG m_ref;
+    bool m_initialized;
+    IDXGIFactory1 *m_factory;
+    IDXGIAdapter1 *m_adapter;
+    DXGI_ADAPTER_DESC1 m_adapter_desc;
+
+    HWND m_coop_hwnd;
+    DWORD m_coop_flags;
+    DWORD m_mode_w;
+    DWORD m_mode_h;
+    DWORD m_mode_bpp;
+    DWORD m_mode_refresh;
+    bool m_mode_changed;
+
+    DDrawSurface *m_primary;
+    DDrawSurface **m_surfaces;
+    UINT m_surface_count;
+    UINT m_surface_cap;
+
+    DDrawPresenter m_presenter;
+
+    V1 m_v1;
+    V2 m_v2;
+    V3 m_v3;
+    V4 m_v4;
+    V7 m_v7;
 };
-
-/* Structure copy */
-#define ME(x,f,e) { x, #x, (void (*)(const void *))(f), offsetof(STRUCT, e) }
-
-#define DD_STRUCT_COPY_BYSIZE_(to,from,to_size,from_size)         \
-    do {                                                          \
-        DWORD __size = (to)->dwSize;                              \
-        DWORD __resetsize = min(to_size, sizeof(*to));            \
-        DWORD __copysize = min(__resetsize, from_size);           \
-        assert(to != from);                                       \
-        memcpy(to, from, __copysize);                             \
-        memset((char*)(to) + __copysize, 0, __resetsize - __copysize); \
-        (to)->dwSize = __size; /* restore size */                 \
-    } while (0)
-
-#define DD_STRUCT_COPY_BYSIZE(to,from) DD_STRUCT_COPY_BYSIZE_(to,from,(to)->dwSize,(from)->dwSize)
-
-HRESULT hr_ddraw_from_wined3d(HRESULT hr);
-
-void viewport_alloc_active_light_index(struct d3d_light *light);
-void viewport_free_active_light_index(struct d3d_light *light);
-
-#endif
