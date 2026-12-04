@@ -174,3 +174,6 @@ target_compile_definitions(kbdbash PRIVATE KBDRU1_BASHKIR)
 
 add_keyboard_layout(kbdyak kbdru)
 target_compile_definitions(kbdyak PRIVATE KBDRU_SAKHA)
+
+add_keyboard_layout(kbdbhc kbdycc)
+target_compile_definitions(kbdbhc PRIVATE KBDYCC_BOSNIAN_CYRILLIC)
