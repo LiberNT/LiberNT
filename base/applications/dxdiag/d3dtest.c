@@ -91,10 +91,12 @@ static LRESULT CALLBACK D3DTestWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LP
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
 
-static HWND D3DTestCreateWindow(BOOL BootMode)
+static HWND D3DTestCreateWindow(BOOL BootMode, BOOL FullScreen)
 {
     WNDCLASSEXW Class = { sizeof(Class) };
     HINSTANCE hInstance = GetModuleHandleW(NULL);
+    INT ScreenWidth = GetSystemMetrics(SM_CXSCREEN);
+    INT ScreenHeight = GetSystemMetrics(SM_CYSCREEN);
 
     Class.style = CS_OWNDC | CS_HREDRAW | CS_VREDRAW;
     Class.lpfnWndProc = D3DTestWindowProc;
@@ -104,8 +106,11 @@ static HWND D3DTestCreateWindow(BOOL BootMode)
     if (!RegisterClassExW(&Class) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return NULL;
 
+    if (FullScreen)
+        return CreateWindowExW(BootMode ? WS_EX_TOPMOST : 0, Class.lpszClassName, NULL, WS_POPUP,
+                               0, 0, ScreenWidth, ScreenHeight, NULL, NULL, hInstance, NULL);
     return CreateWindowExW(BootMode ? WS_EX_TOPMOST : 0, Class.lpszClassName, NULL, WS_POPUP,
-                           (GetSystemMetrics(SM_CXSCREEN) - WIDTH) / 2, (GetSystemMetrics(SM_CYSCREEN) - HEIGHT) / 2,
+                           (ScreenWidth - WIDTH) / 2, (ScreenHeight - HEIGHT) / 2,
                            WIDTH, HEIGHT, NULL, NULL, hInstance, NULL);
 }
 
@@ -116,7 +121,7 @@ static BOOL D3DRunTest(GUID *lpDevice, D3DTEST_API Api, BOOL BootMode, PD3DTEST_
     BOOL Passed;
 
     ZeroMemory(Result, sizeof(*Result));
-    hWnd = D3DTestCreateWindow(BootMode);
+    hWnd = D3DTestCreateWindow(BootMode, Api == D3DTEST_API_DDRAW_FULLSCREEN);
     if (!hWnd)
         return D3DTestFail(Result, D3DTestApis[Api].Name, "create-window", HRESULT_FROM_WIN32(GetLastError()));
 

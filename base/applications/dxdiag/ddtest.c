@@ -8,9 +8,6 @@
 #include "precomp.h"
 
 #define DDTEST_SQUARE 100
-#define DDTEST_MODE_WIDTH 640
-#define DDTEST_MODE_HEIGHT 480
-#define DDTEST_MODE_BPP 32
 
 typedef struct
 {
@@ -19,7 +16,6 @@ typedef struct
     IDirectDrawSurface7 *Back;
     IDirectDrawClipper *Clipper;
     BOOL Fullscreen;
-    BOOL ModeSet;
     RECT Target;
     LONG Width;
     LONG Height;
@@ -88,17 +84,19 @@ static BOOL DDTestSetupWindowed(DDTEST *Test, HWND hWnd, PD3DTEST_RESULT Result)
 static BOOL DDTestSetupFullscreen(DDTEST *Test, HWND hWnd, PD3DTEST_RESULT Result)
 {
     DDSCAPS2 Caps = { DDSCAPS_BACKBUFFER };
+    DDSURFACEDESC2 Mode;
     HRESULT hr;
 
     hr = IDirectDraw7_SetCooperativeLevel(Test->DirectDraw, hWnd, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
     if (FAILED(hr))
         return D3DTestFail(Result, "DDRAW_FULLSCREEN", "set-cooperative-level", hr);
-    hr = IDirectDraw7_SetDisplayMode(Test->DirectDraw, DDTEST_MODE_WIDTH, DDTEST_MODE_HEIGHT, DDTEST_MODE_BPP, 0, 0);
+    ZeroMemory(&Mode, sizeof(Mode));
+    Mode.dwSize = sizeof(Mode);
+    hr = IDirectDraw7_GetDisplayMode(Test->DirectDraw, &Mode);
     if (FAILED(hr))
-        return D3DTestFail(Result, "DDRAW_FULLSCREEN", "set-display-mode", hr);
-    Test->ModeSet = TRUE;
-    Test->Width = DDTEST_MODE_WIDTH;
-    Test->Height = DDTEST_MODE_HEIGHT;
+        return D3DTestFail(Result, "DDRAW_FULLSCREEN", "get-display-mode", hr);
+    Test->Width = Mode.dwWidth;
+    Test->Height = Mode.dwHeight;
 
     Test->Primary = DDTestCreateSurface(Test->DirectDraw, DDSD_BACKBUFFERCOUNT, DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX, 0, 0, 1, &hr);
     if (!Test->Primary)
@@ -164,8 +162,6 @@ static VOID DDTestRelease(DDTEST *Test)
         IDirectDrawSurface7_Release(Test->Primary);
     if (Test->Clipper)
         IDirectDrawClipper_Release(Test->Clipper);
-    if (Test->ModeSet)
-        IDirectDraw7_RestoreDisplayMode(Test->DirectDraw);
     if (Test->DirectDraw)
         IDirectDraw7_Release(Test->DirectDraw);
 }
