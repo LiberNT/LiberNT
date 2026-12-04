@@ -376,6 +376,11 @@ ReferenceInfFile(struct InfFileDetails* infFile);
 VOID
 DereferenceInfFile(struct InfFileDetails* infFile);
 
+struct DriverInfoElement;
+BOOL
+SETUPAPI_PublishSelectedDriver(
+    IN struct DriverInfoElement *SelectedDriver);
+
 BOOL
 DestroyDriverInfoElement(struct DriverInfoElement* driverInfo);
 

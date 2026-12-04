@@ -2280,6 +2280,8 @@ SetupDiInstallDriverFiles(
             goto done;
         }
 
+        if (!SETUPAPI_PublishSelectedDriver(SelectedDriver))
+            TRACE("%s stays unpublished (error 0x%lx)\n", debugstr_w(SelectedDriver->Details.InfFileName), GetLastError());
         SourceDirectory = SETUPAPI_GetInfSourceDirectory(SelectedDriver->InfFileDetails, SourceBuffer);
 
         ret = SetupDiGetActualSectionToInstallW(

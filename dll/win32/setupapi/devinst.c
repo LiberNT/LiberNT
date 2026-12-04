@@ -7207,6 +7207,33 @@ InfIsFromOEMLocation(
     return TRUE;
 }
 
+BOOL
+SETUPAPI_PublishSelectedDriver(
+    IN struct DriverInfoElement *SelectedDriver)
+{
+    WCHAR NewFileName[MAX_PATH];
+    struct InfFileDetails *NewInfFileDetails;
+    BOOL NeedtoCopyFile;
+
+    if (!InfIsFromOEMLocation(SelectedDriver->Details.InfFileName, &NeedtoCopyFile))
+        return FALSE;
+    if (!NeedtoCopyFile)
+        return TRUE;
+    if (!SetupCopyOEMInfW(SelectedDriver->Details.InfFileName, NULL, SPOST_NONE, SP_COPY_NOOVERWRITE, NewFileName,
+                          MAX_PATH, NULL, NULL) &&
+        GetLastError() != ERROR_FILE_EXISTS)
+    {
+        return FALSE;
+    }
+    NewInfFileDetails = CreateInfFileDetails(NewFileName);
+    if (!NewInfFileDetails)
+        return FALSE;
+    DereferenceInfFile(SelectedDriver->InfFileDetails);
+    SelectedDriver->InfFileDetails = NewInfFileDetails;
+    strcpyW(SelectedDriver->Details.InfFileName, NewFileName);
+    return TRUE;
+}
+
 static BOOL
 GetSoftwareValue(
     IN HINF hInf,
@@ -7751,7 +7778,6 @@ SetupDiInstallDevice(
     DWORD ConfigFlags, ConfigFlagsType;
     HKEY hKey = INVALID_HANDLE_VALUE;
     HKEY hHwKey = INVALID_HANDLE_VALUE;
-    BOOL NeedtoCopyFile;
     LARGE_INTEGER fullVersion;
     LONG rc;
     PVOID Context = NULL;
@@ -7862,34 +7888,9 @@ SetupDiInstallDevice(
     lpFullGuidString[RequiredSize + 1] = '}';
     lpFullGuidString[RequiredSize + 2] = '\0';
 
-    /* Copy .inf file to Inf\ directory (if needed) */
-    Result = InfIsFromOEMLocation(SelectedDriver->Details.InfFileName, &NeedtoCopyFile);
+    Result = SETUPAPI_PublishSelectedDriver(SelectedDriver);
     if (!Result)
         goto cleanup;
-    if (NeedtoCopyFile)
-    {
-        WCHAR NewFileName[MAX_PATH];
-        struct InfFileDetails *newInfFileDetails;
-        Result = SetupCopyOEMInfW(
-            SelectedDriver->Details.InfFileName,
-            NULL,
-            SPOST_NONE,
-            SP_COPY_NOOVERWRITE,
-            NewFileName, MAX_PATH,
-            NULL,
-            NULL);
-        if (!Result && GetLastError() != ERROR_FILE_EXISTS)
-            goto cleanup;
-        /* Create a new struct InfFileDetails, and set it to
-         * SelectedDriver->InfFileDetails, to release use of
-         * current InfFile */
-        newInfFileDetails = CreateInfFileDetails(NewFileName);
-        if (!newInfFileDetails)
-            goto cleanup;
-        DereferenceInfFile(SelectedDriver->InfFileDetails);
-        SelectedDriver->InfFileDetails = newInfFileDetails;
-        strcpyW(SelectedDriver->Details.InfFileName, NewFileName);
-    }
 
     deviceInfo = (struct DeviceInfo *)DeviceInfoData->Reserved;
 

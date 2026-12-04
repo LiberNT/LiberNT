@@ -18,6 +18,7 @@ extern void func_PackageRootDevice(void);
 extern void func_DriverFeatureScore(void);
 extern void func_DriverFilesNeedReboot(void);
 extern void func_DriverPackageSignerScore(void);
+extern void func_DriverStoreDestination(void);
 extern void func_DevicePdoName(void);
 extern void func_DeviceDisablePersist(void);
 extern void func_DevicePowerOnDisable(void);
@@ -76,6 +77,7 @@ const struct test winetest_testlist[] =
     { "DriverFeatureScore", func_DriverFeatureScore },
     { "DriverFilesNeedReboot", func_DriverFilesNeedReboot },
     { "DriverPackageSignerScore", func_DriverPackageSignerScore },
+    { "DriverStoreDestination", func_DriverStoreDestination },
     { "DevicePdoName", func_DevicePdoName },
     { "DeviceDisablePersist", func_DeviceDisablePersist },
     { "DevicePowerOnDisable", func_DevicePowerOnDisable },
