@@ -190,6 +190,7 @@ static const UNICODE_STRING CdNameCurrentOut = RTL_CONSTANT_STRING(L"\\CurrentOu
 static const UNICODE_STRING CdNameScreenBuffer = RTL_CONSTANT_STRING(L"\\ScreenBuffer");
 static const UNICODE_STRING CdNameConsole = RTL_CONSTANT_STRING(L"\\Console");
 static const UNICODE_STRING CdNameRoot = RTL_CONSTANT_STRING(L"\\");
+static const UNICODE_STRING CdNameReference = RTL_CONSTANT_STRING(L"\\Reference");
 static const UNICODE_STRING CdNameRelReference = RTL_CONSTANT_STRING(L"Reference");
 static const UNICODE_STRING CdNameRelConnection = RTL_CONSTANT_STRING(L"Connection");
 
@@ -1594,7 +1595,8 @@ CdDispatchCreate(
     }
     else if (Related)
     {
-        if (Related->Type == CdFileServer && CdNameIs(Name, &CdNameRelReference))
+        if (Related->Type == CdFileServer &&
+            (CdNameIs(Name, &CdNameRelReference) || CdNameIs(Name, &CdNameReference)))
         {
             if (Related->Server->Console)
             {
