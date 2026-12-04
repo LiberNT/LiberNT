@@ -335,6 +335,14 @@ DxgkPostDisplayCoreKeepsFirmwareTiming(
 
 FORCEINLINE
 BOOLEAN
+DxgkPostDisplayCoreResetTakesDisplay(
+    _In_ KIRQL Irql)
+{
+    return Irql > DISPATCH_LEVEL;
+}
+
+FORCEINLINE
+BOOLEAN
 DxgkPostDisplayCoreFirmwareTopologyUsable(
     _In_ SIZE_T PathCount)
 {

@@ -410,6 +410,15 @@ DxgkPostDisplayTestDesktopSourceSize(VOID)
     ok_bool_true(DxgkPostDisplayCoreKeepsFirmwareTiming(800, 600, 0, 0), "without a preferred raster the firmware timing stands");
 }
 
+static
+VOID
+DxgkPostDisplayTestResetTakesDisplay(VOID)
+{
+    ok(!DxgkPostDisplayCoreResetTakesDisplay(PASSIVE_LEVEL), "A passive display reset, such as a reboot, must not take the display\n");
+    ok(!DxgkPostDisplayCoreResetTakesDisplay(DISPATCH_LEVEL), "A dispatch-level display reset must not take the display\n");
+    ok(DxgkPostDisplayCoreResetTakesDisplay(HIGH_LEVEL), "A stop at HIGH_LEVEL must take the display\n");
+}
+
 START_TEST(DxgkPostDisplayHandoff)
 {
     DxgkPostDisplayTestRestartableFailure();
@@ -420,6 +429,7 @@ START_TEST(DxgkPostDisplayHandoff)
     DxgkPostDisplayTestClaim();
     DxgkPostDisplayTestHeadlessSize();
     DxgkPostDisplayTestDesktopSourceSize();
+    DxgkPostDisplayTestResetTakesDisplay();
     DxgkPostDisplayTestBootScreenAction();
     DxgkPostDisplayTestFirmwareScanout();
     DxgkPostDisplayTestDisplayOnlyCommitsAtStart();
