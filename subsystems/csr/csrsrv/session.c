@@ -234,6 +234,23 @@ CsrSbCreateSession(IN PSB_API_MSG ApiMessage)
         return TRUE;
     }
 
+    /* Set the Exception Port for us */
+    Status = NtSetInformationProcess(hProcess,
+                                     ProcessExceptionPort,
+                                     &CsrApiPort,
+                                     sizeof(CsrApiPort));
+
+    /* Check for success */
+    if (!NT_SUCCESS(Status))
+    {
+        /* Fail the request */
+        CsrDeallocateProcess(CsrProcess);
+        CsrReleaseProcessLock();
+
+        /* Strange as it seems, NTSTATUSes are actually returned */
+        return (BOOLEAN)STATUS_NO_MEMORY;
+    }
+
     /* Get the Create Time */
     Status = NtQueryInformationThread(hThread,
                                       ThreadTimes,
