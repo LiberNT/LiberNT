@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_CommReadTimeout(void);
 extern void func_MapViewOfFile3(void);
 extern void func_TokenExports(void);
 extern void func_HeapGrowInPlace(void);
@@ -291,6 +292,7 @@ extern void func_ReplacePartitionUnit(void);
 extern void func_LoadStringByReference(void);
 const struct test winetest_testlist[] =
 {
+    { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
     { "PackageInfo", func_PackageInfo },

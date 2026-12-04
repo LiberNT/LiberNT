@@ -9,6 +9,7 @@ add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
+    CommReadTimeout.c
     HeapGrowInPlace.c
     LoadStringByReference.c
     ApiSetHosts.c
