@@ -175,6 +175,7 @@ list(APPEND SOURCE
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
     StdHandleInheritance.c
+    StdHandleStartupFlags.c
     StreamRename.c
     StrippedImageLayout.c
     PosixRename.c
