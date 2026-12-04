@@ -825,6 +825,49 @@ static void CheckSakhaLigatures(HKL layout)
     }
 }
 
+static const struct LayoutKey cherokeeNationKeys[] =
+{
+    {0x1e, 'A', 0, 0x13a0},
+    {0x1e, 'A', LayoutShift, 0x13cc},
+    {0x1e, 'A', LayoutCapsLock, 0x13a0},
+    {0x1e, 'A', LayoutAltGr, L'a'},
+    {0x1e, 'A', LayoutAltGr | LayoutCapsLock, L'A'},
+    {0x1e, 'A', LayoutCtrl | LayoutShift, 0},
+    {0x28, VK_OEM_3, 0, 0x0027},
+    {0x29, VK_OEM_7, 0, 0x0060},
+};
+
+static void CheckCherokeeNationLigatures(HKL layout)
+{
+    static const struct
+    {
+        UINT scan, vk, count;
+        WCHAR expected[3];
+    } cases[] =
+    {
+        {0x02, '1', 3, {0x13e3, 0x13b3, 0x13a9}},
+        {0x03, '2', 3, {0x13a3, 0x13cf, 0x13f2}},
+        {0x04, '3', 2, {0x13e9, 0x13d9}},
+    };
+    BYTE state[256] = {0};
+    UINT i;
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        WCHAR text[8] = {0};
+        int count = ToUnicodeEx(cases[i].vk, cases[i].scan, state, text, ARRAYSIZE(text), 4, layout);
+        UINT unit;
+
+        ok(count == cases[i].count, "Cherokee Nation scan %#x returned %d UTF-16 units\n",
+           cases[i].scan, count);
+        if (count == cases[i].count)
+            for (unit = 0; unit < cases[i].count; ++unit)
+                ok(text[unit] == cases[i].expected[unit],
+                   "Cherokee Nation scan %#x unit %u returned U+%04x, expected U+%04x\n",
+                   cases[i].scan, unit, (UINT)text[unit], (UINT)cases[i].expected[unit]);
+    }
+}
+
 static void CheckSwissFrenchComposition(HKL layout, const WCHAR *name)
 {
     static const struct
@@ -896,6 +939,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0001083B", samiKeys, ARRAYSIZE(samiKeys)},
         {L"0000100C", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
         {L"0000046E", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
+        {L"0000045C", cherokeeNationKeys, ARRAYSIZE(cherokeeNationKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -972,6 +1016,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckSamiComposition(layout, name, !lstrcmpiW(name, L"0000043B"));
             else if (cases[i].keys == swissFrenchKeys)
                 CheckSwissFrenchComposition(layout, name);
+            else if (cases[i].keys == cherokeeNationKeys)
+                CheckCherokeeNationLigatures(layout);
         }
 
         if (GetKeyboardLayout(0) != saved)
