@@ -223,10 +223,9 @@ VOID
 LdrpRemoveImageRange(
     _In_ PLDR_DATA_TABLE_ENTRY Entry);
 
-BOOLEAN
+PLDR_DATA_TABLE_ENTRY
 LdrpFindImageByAddress(
-    _In_ PVOID Address,
-    _Out_ PLDR_DATA_TABLE_ENTRY *Entry);
+    _In_ PVOID Address);
 
 FORCEINLINE
 BOOLEAN
