@@ -184,6 +184,18 @@ target_compile_definitions(kbdcher PRIVATE KBDUS_CHEROKEE_NATION)
 add_keyboard_layout(kbdcherp kbdus)
 target_compile_definitions(kbdcherp PRIVATE KBDUS_CHEROKEE_PHONETIC)
 
+add_keyboard_layout(kbdiulat kbdus)
+target_compile_definitions(kbdiulat PRIVATE KBDUS_INUKTITUT_LATIN)
+
+add_keyboard_layout(kbdinuk2 kbdus)
+target_compile_definitions(kbdinuk2 PRIVATE KBDUS_INUKTITUT_NAQITTAUT)
+
+add_keyboard_layout(kbdinuk3 kbdus)
+target_compile_definitions(kbdinuk3 PRIVATE KBDUS_INUKTITUT_NATTILIK)
+
+add_keyboard_layout(kbdhaw kbdus)
+target_compile_definitions(kbdhaw PRIVATE KBDUS_HAWAIIAN)
+
 add_keyboard_layout(kbdnzl kbdus)
 target_compile_definitions(kbdnzl PRIVATE KBDUS_AOTEAROA)
 

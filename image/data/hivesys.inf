@@ -845,6 +845,20 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout Id",0x00000000,"0037"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout Text",0x00000000,"Cherokee Nation Phonetic"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000085d","Layout File",0x00000000,"kbdiulat.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000085d","Layout Text",0x00000000,"Inuktitut - Latin"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d","Layout File",0x00000000,"kbdinuk2.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d","Layout Id",0x00000000,"00a7"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045d","Layout Text",0x00000000,"Inuktitut - Naqittaut"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d","Layout File",0x00000000,"kbdinuk3.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d","Layout Id",0x00000000,"00d4"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002045d","Layout Text",0x00000000,"Inuktitut - Nattilik"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000475","Layout File",0x00000000,"kbdhaw.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000475","Layout Text",0x00000000,"Hawaiian"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e","Layout File",0x00000000,"kbdsf.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e","Layout Text",0x00000000,"Luxembourgish"
 

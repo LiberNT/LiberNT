@@ -988,6 +988,72 @@ static void CheckCherokeePhoneticComposition(HKL layout)
     ToUnicodeEx(VK_SPACE, 0x39, plain, text, ARRAYSIZE(text), 0, layout);
 }
 
+static const struct LayoutKey inuktitutLatinKeys[] =
+{
+    {0x1e, 'A', 0, L'a'},
+    {0x1e, 'A', LayoutCapsLock, 0x1591},
+    {0x1e, 'A', LayoutAltGr, 0x1592},
+    {0x1e, 'A', LayoutCtrl | LayoutShift, 0},
+    {0x02, '1', LayoutShift, L'1'},
+    {0x56, VK_OEM_5, LayoutCapsLock, L'/'},
+    {0x29, VK_OEM_8, LayoutShift, L'~'},
+};
+
+static const struct LayoutKey inuktitutNaqittautKeys[] =
+{
+    {0x1e, 'A', LayoutCapsLock, 0x1591},
+    {0x1e, 'A', LayoutAltGr, 0x1592},
+    {0x02, '1', LayoutShift, L'!'},
+    {0x29, VK_OEM_8, LayoutShift, L'~'},
+    {0x56, VK_OEM_5, LayoutCapsLock, L'/'},
+};
+
+static const struct LayoutKey inuktitutNattilikKeys[] =
+{
+    {0x1e, 'A', 0, 0x1591},
+    {0x1e, 'A', LayoutShift, 0x148d},
+    {0x1e, 'A', LayoutCapsLock, L'a'},
+    {0x1e, 'A', LayoutCtrl | LayoutShift, 1},
+    {0x56, VK_OEM_102, 0, L'/'},
+    {0x56, VK_OEM_102, LayoutCapsLock, 0x005c},
+};
+
+static const struct LayoutKey hawaiianKeys[] =
+{
+    {0x1e, 'A', 0, L'a'},
+    {0x1e, 'A', LayoutAltGr, 0x0101},
+    {0x1e, 'A', LayoutAltGr | LayoutCapsLock, 0x0100},
+    {0x12, 'E', LayoutShift | LayoutAltGr, 0x0112},
+    {0x1e, 'A', LayoutCtrl | LayoutShift, 0},
+};
+
+static void CheckInuktitutComposition(HKL layout, BOOL nattilik)
+{
+    BYTE plain[256] = {0}, state[256] = {0};
+    WCHAR text[8] = {0};
+    int count;
+
+    count = ToUnicodeEx(VK_OEM_6, 0x1b, plain, text, ARRAYSIZE(text), 0, layout);
+    ok(count == -1 && text[0] == L']', "Inuktitut dead bracket returned %d, U+%04x\n",
+       count, (UINT)text[0]);
+
+    if (!nattilik)
+        SetLayoutKeyboardState(state, LayoutCapsLock);
+    count = ToUnicodeEx('W', 0x11, state, text, ARRAYSIZE(text), 0, layout);
+    ok(count == 1 && text[0] == 0x1404, "Inuktitut dead bracket followed by W returned %d, U+%04x\n",
+       count, (UINT)text[0]);
+
+    if (nattilik)
+    {
+        ZeroMemory(state, sizeof(state));
+        SetLayoutKeyboardState(state, LayoutShift | LayoutAltGr);
+        count = ToUnicodeEx('3', 0x04, state, text, ARRAYSIZE(text), 4, layout);
+        ok(count == 2 && text[0] == 0xd806 && text[1] == 0xdeb5,
+           "Nattilik Shift+AltGr+3 returned %d, U+%04x U+%04x\n",
+           count, (UINT)text[0], (UINT)text[1]);
+    }
+}
+
 START_TEST(RegionalKeyboardLayouts)
 {
     static const struct
@@ -1026,6 +1092,10 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0000046E", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
         {L"0000045C", cherokeeNationKeys, ARRAYSIZE(cherokeeNationKeys)},
         {L"0001045C", cherokeePhoneticKeys, ARRAYSIZE(cherokeePhoneticKeys)},
+        {L"0000085D", inuktitutLatinKeys, ARRAYSIZE(inuktitutLatinKeys)},
+        {L"0001045D", inuktitutNaqittautKeys, ARRAYSIZE(inuktitutNaqittautKeys)},
+        {L"0002045D", inuktitutNattilikKeys, ARRAYSIZE(inuktitutNattilikKeys)},
+        {L"00000475", hawaiianKeys, ARRAYSIZE(hawaiianKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -1106,6 +1176,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckCherokeeNationLigatures(layout);
             else if (cases[i].keys == cherokeePhoneticKeys)
                 CheckCherokeePhoneticComposition(layout);
+            else if (cases[i].keys == inuktitutNaqittautKeys || cases[i].keys == inuktitutNattilikKeys)
+                CheckInuktitutComposition(layout, cases[i].keys == inuktitutNattilikKeys);
         }
 
         if (GetKeyboardLayout(0) != saved)
