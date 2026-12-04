@@ -567,6 +567,7 @@ VOID NTAPI ProtocolReceive(
     ETH_HEADER HeaderStorage;
     PVOID HeaderBuffer;
     ULONG FrameSize;
+    PIP_INTERFACE Interface;
 
     for (Nbl = NetBufferLists; Nbl; Nbl = NET_BUFFER_LIST_NEXT_NBL(Nbl))
     {
@@ -595,6 +596,15 @@ VOID NTAPI ProtocolReceive(
                                                        &PacketType);
             if (NdisStatus != NDIS_STATUS_SUCCESS)
                 continue;
+
+            Interface = Adapter->Context;
+            if (Interface)
+            {
+                if (((PUCHAR)HeaderBuffer)[0] & 1)
+                    Interface->Stats.InNUnicast++;
+                else
+                    Interface->Stats.InUnicast++;
+            }
 
             PacketSize = FrameSize - Adapter->HeaderSize;
 
@@ -1235,6 +1245,14 @@ VOID LANTransmit(
 
     /* Update interface stats */
     Interface->Stats.OutBytes += Size;
+    if (LinkAddress && !(((PUCHAR)LinkAddress)[0] & 1))
+    {
+        Interface->Stats.OutUnicast++;
+    }
+    else
+    {
+        Interface->Stats.OutNUnicast++;
+    }
 
 	TI_DbgPrint(MID_TRACE, ("NdisSend\n"));
 	NdisSendNetBufferLists(Adapter->NdisHandle,

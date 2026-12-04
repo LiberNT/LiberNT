@@ -100,12 +100,12 @@ STRINGTABLE
 BEGIN
     IDS_ETHERNET_INTERFACE_STAT     "介面統計資料\n\n"
     IDS_ETHERNET_THEADER            "                           已接收              已傳送\n\n"
-    IDS_ETHERNET_BYTES              "位元組               %14lu %15lu\n"
-    IDS_ETHERNET_UNICAST_PACKET     "單點傳播封包         %14lu %15lu\n"
-    IDS_ETHERNET_NON_UNICAST_PACKET "非單點傳播封包       %14lu %15lu\n"
-    IDS_ETHERNET_DISCARD            "丟棄                 %14lu %15lu\n"
-    IDS_ETHERNET_ERROR              "錯誤                 %14lu %15lu\n"
-    IDS_ETHERNET_UNKNOWN            "不明的協定           %14lu\n"
+    IDS_ETHERNET_BYTES              "位元組               %14I64u %15I64u\n"
+    IDS_ETHERNET_UNICAST_PACKET     "單點傳播封包         %14I64u %15I64u\n"
+    IDS_ETHERNET_NON_UNICAST_PACKET "非單點傳播封包       %14I64u %15I64u\n"
+    IDS_ETHERNET_DISCARD            "丟棄                 %14I64u %15I64u\n"
+    IDS_ETHERNET_ERROR              "錯誤                 %14I64u %15I64u\n"
+    IDS_ETHERNET_UNKNOWN            "不明的協定           %14I64u\n"
 END
 
 STRINGTABLE
