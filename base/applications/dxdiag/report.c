@@ -76,6 +76,17 @@ WriteReportContainer(HANDLE file, IDxDiagContainer *container, const WCHAR *sect
     WCHAR name[MAX_PATH], childSection[MAX_PATH];
     DWORD count, index;
     HRESULT hr = S_OK;
+    BOOL hasDriverModel = FALSE;
+
+    if (displayAdapter)
+    {
+        VARIANT model;
+
+        VariantInit(&model);
+        hasDriverModel = SUCCEEDED(IDxDiagContainer_GetProp(container, L"szDriverModelEnglish", &model))
+                         && V_VT(&model) == VT_BSTR && V_BSTR(&model) && *V_BSTR(&model);
+        VariantClear(&model);
+    }
 
     if (*section)
     {
@@ -94,11 +105,13 @@ WriteReportContainer(HANDLE file, IDxDiagContainer *container, const WCHAR *sect
         if (SUCCEEDED(hr)) hr = IDxDiagContainer_GetProp(container, name, &value);
         if (SUCCEEDED(hr) && V_VT(&value) != VT_BSTR)
             hr = VariantChangeType(&value, &value, VARIANT_ALPHABOOL, VT_BSTR);
-        if (SUCCEEDED(hr)) hr = WriteReportText(file, name);
+        if (SUCCEEDED(hr))
+            hr = WriteReportText(file, hasDriverModel && !wcscmp(name, L"szDriverModelEnglish")
+                                 ? L"Driver Model" : name);
         if (SUCCEEDED(hr)) hr = WriteReportText(file, L": ");
         if (SUCCEEDED(hr) && V_BSTR(&value)) hr = WriteReportText(file, V_BSTR(&value));
         if (SUCCEEDED(hr)) hr = WriteReportText(file, L"\r\n");
-        if (SUCCEEDED(hr) && displayAdapter && V_BSTR(&value) && !wcscmp(name, L"szDeviceName"))
+        if (SUCCEEDED(hr) && displayAdapter && !hasDriverModel && V_BSTR(&value) && !wcscmp(name, L"szDeviceName"))
             hr = WriteDriverModel(file, V_BSTR(&value));
         VariantClear(&value);
     }
