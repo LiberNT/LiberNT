@@ -5142,7 +5142,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExEx( CALINFO_ENUMPROCEXEX proc, L
  */
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsW( DATEFMT_ENUMPROCW proc, LCID lcid, DWORD flags )
 {
-    return Internal_EnumDateFormats( proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumDateFormats( proc, get_locale_for_info( &lcid, 0 ),
                                      flags, TRUE, FALSE, FALSE, 0 );
 }
 
@@ -5379,7 +5379,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumSystemLocalesEx( LOCALE_ENUMPROCEX proc, DWORD
  */
 BOOL WINAPI DECLSPEC_HOTPATCH EnumTimeFormatsW( TIMEFMT_ENUMPROCW proc, LCID lcid, DWORD flags )
 {
-    return Internal_EnumTimeFormats( proc, NlsValidateLocale( &lcid, 0 ), flags, TRUE, FALSE, 0 );
+    return Internal_EnumTimeFormats( proc, get_locale_for_info( &lcid, 0 ), flags, TRUE, FALSE, 0 );
 }
 
 
@@ -5846,7 +5846,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoW( LCID lcid, CALID calendar, CALTYP
 
     TRACE( "%04lx %lu 0x%lx %p %d %p\n", lcid, calendar, type, buffer, len, value );
 
-    if (!(locale = NlsValidateLocale( &lcid, 0 )))
+    if (!(locale = get_locale_for_info( &lcid, 0 )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
