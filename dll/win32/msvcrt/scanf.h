@@ -29,6 +29,7 @@
 #define _EOF_ WEOF
 #define _EOF_RET (short)WEOF
 #define _ISSPACE_(c) iswspace(c)
+#define _ISSTRSPACE_(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
 #define _WIDE2SUPPORTED_(c) c /* No conversion needed (wide to wide) */
 #define _CHAR2SUPPORTED_(c) c /* FIXME: convert char to wide char */
 #define _CHAR2DIGIT_(c, base) wchar2digit((c), (base))
@@ -39,6 +40,7 @@
 #define _EOF_ EOF
 #define _EOF_RET EOF
 #define _ISSPACE_(c) isspace(c)
+#define _ISSTRSPACE_(c) ((c) == ' ' || ((c) >= '\t' && (c) <= '\r'))
 #define _WIDE2SUPPORTED_(c) c /* FIXME: convert wide char to char */
 #define _CHAR2SUPPORTED_(c) c /* No conversion needed (char to char) */
 #define _CHAR2DIGIT_(c, base) char2digit((c), (base))
@@ -568,7 +570,7 @@ _FUNCTION_ {
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                     /* read until whitespace */
-                    while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                    while (width!=0 && (nch!=_EOF_) && !_ISSTRSPACE_(nch)) {
                         input_consumed = 1;
                         if (!suppress) {
 #ifdef WIDE_SCANF
@@ -629,7 +631,7 @@ _FUNCTION_ {
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                     /* read until whitespace */
-                    while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+                    while (width!=0 && (nch!=_EOF_) && !_ISSTRSPACE_(nch)) {
 #ifndef WIDE_SCANF
                         inbuf[0] = nch;
                         inlen = 1;
@@ -1100,6 +1102,7 @@ _FUNCTION_ {
 #undef _EOF_RET
 #undef _EOF_INPUT_RET
 #undef _ISSPACE_
+#undef _ISSTRSPACE_
 #undef _CHAR2SUPPORTED_
 #undef _WIDE2SUPPORTED_
 #undef _CHAR2DIGIT_
