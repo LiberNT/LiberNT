@@ -91,6 +91,8 @@ extern void func_CreateFileDirectory(void);
 extern void func_CreateFileTruncate(void);
 extern void func_CreateProcess(void);
 extern void func_CreateProcessProtection(void);
+extern void func_CustomLocaleConversionContext(void);
+extern void func_CustomLocaleQueryContext(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
@@ -430,6 +432,8 @@ const struct test winetest_testlist[] =
     { "CreateFileTruncate",          func_CreateFileTruncate },
     { "CreateProcess",               func_CreateProcess },
     { "CreateProcessProtection",     func_CreateProcessProtection },
+    { "CustomLocaleConversionContext", func_CustomLocaleConversionContext },
+    { "CustomLocaleQueryContext",   func_CustomLocaleQueryContext },
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
     { "JobCloseAssign",              func_JobCloseAssign },
