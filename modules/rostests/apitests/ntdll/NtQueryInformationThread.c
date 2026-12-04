@@ -766,6 +766,7 @@ QueryDescriptor(
     return NtQueryInformationThread(NtCurrentThread(), ThreadDescriptorTableEntry, Entry, Length, ReturnLength);
 }
 
+#if defined(_M_IX86) || defined(_M_AMD64)
 static
 void
 CheckFlatDescriptor(
@@ -784,6 +785,7 @@ CheckFlatDescriptor(
     ok(Entry->HighWord.Bits.Default_Big == 1, "%s default size %u\n", Name, Entry->HighWord.Bits.Default_Big);
     ok(Entry->HighWord.Bits.Granularity == 1, "%s granularity %u\n", Name, Entry->HighWord.Bits.Granularity);
 }
+#endif
 
 static
 void
@@ -791,8 +793,11 @@ Test_ThreadDescriptorTableEntry(void)
 {
     static const ULONG Selectors[] = { 0, 3, 0x1b, 0x23, 0x3b, 0x123, 0xdeadbeef };
     TEST_DESCRIPTOR_ENTRY Entry;
-    ULONG ReturnLength, Base, Limit, i;
+    ULONG ReturnLength, i;
+#if defined(_M_IX86) || defined(_M_AMD64)
+    ULONG Base, Limit;
     CONTEXT Context;
+#endif
     NTSTATUS Status;
 
     if (sizeof(PVOID) == sizeof(ULONG64))
@@ -812,6 +817,7 @@ Test_ThreadDescriptorTableEntry(void)
         return;
     }
 
+#if defined(_M_IX86) || defined(_M_AMD64)
     if (ProbeIsWow64())
     {
         skip("WoW64 answers the class from the 32-bit context\n");
@@ -858,6 +864,7 @@ Test_ThreadDescriptorTableEntry(void)
     ok_ntstatus(Status, STATUS_NO_LDT);
     Status = QueryDescriptor(Context.SegDs + 0x100, sizeof(Entry), &Entry, &ReturnLength);
     ok_ntstatus(Status, STATUS_ACCESS_VIOLATION);
+#endif
 }
 
 START_TEST(NtQueryInformationThread)
