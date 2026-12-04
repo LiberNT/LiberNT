@@ -46,7 +46,6 @@ set(COMPAT_RUNTIME_MODULES
     cryptnet
     cryptsp
     cryptui
-    d3dwine
     dbgcore
     dbghelp
     d3d10

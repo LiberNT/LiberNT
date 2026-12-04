@@ -345,7 +345,6 @@ static const CATEGORY_RULE Rules[] =
     { "d3dcompiler_43_winetest", "*", "graphics:direct3d" },
     { "d3dcompiler_47_winetest", "*", "graphics:direct3d" },
     { "d3dkmt_apitest", "*", "graphics:direct3d" },
-    { "d3drm_winetest", "*", "graphics:direct3d" },
     { "d3dx9_35_winetest", "*", "graphics:direct3d" },
     { "d3dx9_36_winetest", "*", "graphics:direct3d" },
     { "d3dx9_42_winetest", "*", "graphics:direct3d" },

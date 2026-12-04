@@ -16,7 +16,7 @@
 #include <d3dumddi.h>
 #include <libernt/drivers/directx/softgpu_2d_shared.h>
 
-#include "softgpuum_backend.h"
+#include "rpi3vc4um_backend.h"
 
 #define SOFTGPUUM_ADAPTER_MAGIC  0x53475541u /* 'SGUA' */
 #define SOFTGPUUM_DEVICE_MAGIC   0x53475544u /* 'SGUD' */

@@ -4078,6 +4078,13 @@ DxgkpQueryAdapterInfoCaptured(
                                                 (ULONG)DriverName.Version,
                                                 DriverName.UmdFileName,
                                                 ARRAYSIZE(DriverName.UmdFileName));
+            if (NT_SUCCESS(Status) &&
+                (DriverName.UmdFileName[0] == UNICODE_NULL ||
+                 wcscmp(DriverName.UmdFileName, L"<>") == 0))
+            {
+                DriverName.UmdFileName[0] = UNICODE_NULL;
+                Status = STATUS_OBJECT_NAME_NOT_FOUND;
+            }
             if (Status == STATUS_OBJECT_NAME_NOT_FOUND &&
                 Adapter->MiniportContext != NULL &&
                 Adapter->MiniportContext->IsBasicRenderAdapter &&

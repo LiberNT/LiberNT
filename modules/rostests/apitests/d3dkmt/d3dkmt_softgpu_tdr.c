@@ -40,7 +40,7 @@ static BOOL IsSoftGpu(D3DKMT_HANDLE hAdapter)
     D3DKMT_QUERYADAPTERINFO query = {0};
     const WCHAR *base, *cursor;
 
-    info.Version = KMTUMDVERSION_DX9;
+    info.Version = KMTUMDVERSION_DX11;
     query.hAdapter = hAdapter;
     query.Type = KMTQAITYPE_UMDRIVERNAME;
     query.pPrivateDriverData = &info;
@@ -52,7 +52,7 @@ static BOOL IsSoftGpu(D3DKMT_HANDLE hAdapter)
     for (cursor = base; *cursor; ++cursor)
         if (*cursor == L'\\' || *cursor == L'/')
             base = cursor + 1;
-    return lstrcmpiW(base, L"softgpuum.dll") == 0;
+    return lstrcmpiW(base, L"softgpud3d.dll") == 0;
 }
 
 static void TdrTeardown(TDR_CONTEXT *Ctx)

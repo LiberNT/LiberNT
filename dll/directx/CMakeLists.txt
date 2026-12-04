@@ -2,7 +2,6 @@
 add_subdirectory(d3d8thk)
 if(REACTOS_USE_WDDM)
     add_subdirectory(d3dumdrt)
-    add_subdirectory(softgpuum)
     if((ARCH STREQUAL "arm64") AND RPI3_SUPPORT)
         add_subdirectory(rpi3vc4um)
     endif()
