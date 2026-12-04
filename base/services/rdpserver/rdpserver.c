@@ -43,6 +43,7 @@
 #include <ntsecapi.h>
 #include <cfgmgr32.h>
 #include "transfer.h"
+#include "clipboard.h"
 #include "gfx.h"
 #include "broker.h"
 #include "sessionstate.h"
@@ -109,6 +110,8 @@ typedef struct DESKTOP_CONTEXT
     ULONGLONG Frames, Updates, Inputs;
     HANDLE Vcm;
     RDP_TRANSFER *Transfer;
+    RDP_CLIPBOARD *Clipboard;
+    AGENT_CLIPBOARD_MESSAGE *ClipboardMessage;
     DispServerContext *Disp;
     RDP_GFX *Gfx;
     BOOL GfxTried, Deferred, Asking;
@@ -516,6 +519,121 @@ static BOOL StartTransfer(DESKTOP_CONTEXT *ctx)
     return ctx->Transfer != NULL;
 }
 
+static BOOL OfferClipboard(void *context, BOOL text)
+{
+    DESKTOP_CONTEXT *ctx = context;
+    AGENT_CLIPBOARD_MESSAGE *message = ctx->ClipboardMessage;
+    BOOL ok;
+    if (!ctx->Agent || !AgentEnter(ctx->Agent, ctx->Owner)) return FALSE;
+    message->Code = AGENT_CLIPBOARD;
+    message->Operation = AGENT_CLIPBOARD_OFFER;
+    message->Total = text;
+    message->Length = 0;
+    ok = AgentWrite(ctx->Agent, message, FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data));
+    AgentLeave(ctx->Agent);
+    return ok;
+}
+
+static BOOL ReadClipboard(void *context, BYTE **data, UINT32 *size)
+{
+    DESKTOP_CONTEXT *ctx = context;
+    AGENT_CLIPBOARD_MESSAGE *message = ctx->ClipboardMessage;
+    BYTE *buffer = NULL;
+    ULONG total = 0, filled = 0;
+    DWORD read;
+    BOOL ok;
+    *data = NULL;
+    *size = 0;
+    if (!ctx->Agent || !AgentEnter(ctx->Agent, ctx->Owner)) return FALSE;
+    message->Code = AGENT_CLIPBOARD;
+    message->Operation = AGENT_CLIPBOARD_READ;
+    message->Total = message->Length = 0;
+    ok = AgentWrite(ctx->Agent, message, FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data));
+    while (ok)
+    {
+        ok = AgentRead(ctx->Agent, message, sizeof(*message), &read, AGENT_TIMEOUT) &&
+             read >= FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data) && message->Code == AGENT_CLIPBOARD &&
+             message->Length <= AGENT_CLIPBOARD_CHUNK && read == FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data) + message->Length &&
+             message->Total <= AGENT_CLIPBOARD_MAX && (!buffer || message->Total == total) &&
+             message->Length <= message->Total - filled;
+        if (!ok)
+        {
+            AgentAbandon(ctx->Agent);
+            break;
+        }
+        if (message->Operation != AGENT_CLIPBOARD_DATA || !message->Total) break;
+        if (!buffer)
+        {
+            total = message->Total;
+            buffer = malloc(total);
+            if (!buffer)
+            {
+                AgentAbandon(ctx->Agent);
+                ok = FALSE;
+                break;
+            }
+        }
+        memcpy(buffer + filled, message->Data, message->Length);
+        filled += message->Length;
+        if (filled == total) break;
+    }
+    AgentLeave(ctx->Agent);
+    if (!ok || !buffer || filled != total)
+    {
+        free(buffer);
+        return FALSE;
+    }
+    *data = buffer;
+    *size = total;
+    return TRUE;
+}
+
+static BOOL WriteClipboard(DESKTOP_CONTEXT *ctx, ULONG operation, const BYTE *data, UINT32 size)
+{
+    AGENT_CLIPBOARD_MESSAGE *message = ctx->ClipboardMessage;
+    UINT32 offset = 0;
+    BOOL ok = TRUE;
+    if (size > AGENT_CLIPBOARD_MAX) return FALSE;
+    if (!ctx->Agent || !AgentEnter(ctx->Agent, ctx->Owner)) return FALSE;
+    message->Code = AGENT_CLIPBOARD;
+    message->Operation = operation;
+    message->Total = size;
+    do
+    {
+        message->Length = min(size - offset, AGENT_CLIPBOARD_CHUNK);
+        if (message->Length) memcpy(message->Data, data + offset, message->Length);
+        offset += message->Length;
+        ok = AgentWrite(ctx->Agent, message, FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data) + message->Length);
+    } while (ok && offset < size);
+    AgentLeave(ctx->Agent);
+    return ok;
+}
+
+static BOOL DeliverClipboard(void *context, const BYTE *data, UINT32 size)
+{
+    return WriteClipboard(context, AGENT_CLIPBOARD_DATA, data, size);
+}
+
+static BOOL FailClipboard(void *context)
+{
+    return WriteClipboard(context, AGENT_CLIPBOARD_FAIL, NULL, 0);
+}
+
+static void StartClipboard(DESKTOP_CONTEXT *ctx)
+{
+    CLIPBOARD_SESSION session = {ctx, OfferClipboard, ReadClipboard, DeliverClipboard, FailClipboard};
+    if (!WTSVirtualChannelManagerIsChannelJoined(ctx->Vcm, "cliprdr")) return;
+    ctx->ClipboardMessage = malloc(sizeof(*ctx->ClipboardMessage));
+    if (ctx->ClipboardMessage) ctx->Clipboard = ClipboardOpen(ctx->Vcm, &ctx->rdp, &session, Log);
+    if (!ctx->Clipboard) Log("Clipboard redirection is not available");
+}
+
+static void StopClipboard(DESKTOP_CONTEXT *ctx)
+{
+    ClipboardClose(ctx->Clipboard);
+    ctx->Clipboard = NULL;
+}
+
 static BOOL ControllerPostConnect(freerdp_peer *peer)
 {
     DESKTOP_CONTEXT *ctx = (DESKTOP_CONTEXT *)peer->context;
@@ -562,6 +680,7 @@ static BOOL PostConnect(freerdp_peer *peer)
         return FALSE;
     }
     if (!StartTransfer(ctx)) return FALSE;
+    StartClipboard(ctx);
     Log("Authenticated peer %s; desktop %dx%d", peer->hostname, ctx->Width, ctx->Height);
     return TRUE;
 }
@@ -995,6 +1114,11 @@ static BOOL CaptureAgent(DESKTOP_CONTEXT *ctx, BOOL frame)
     if (ok && frame && reply->Status != AGENT_FRAME_GONE && !MapSurface(ctx, reply)) ok = FALSE;
     AgentLeave(ctx->Agent);
     if (!ok || !shown) return FALSE;
+    if (ctx->Clipboard && !ClipboardPoll(ctx->Clipboard, reply->ClipboardSerial, reply->ClipboardText, reply->ClipboardRender))
+    {
+        Log("Clipboard redirection stopped");
+        StopClipboard(ctx);
+    }
     if (!frame) return TRUE;
     if (reply->Status == AGENT_FRAME_GONE) return FALSE;
     if (reply->Status == AGENT_FRAME_CHANGED) ctx->PointerSent = TRUE;
@@ -1031,6 +1155,8 @@ static void ContextFree(freerdp_peer *peer, rdpContext *rdp)
     (void)peer;
     SecureZeroMemory(ctx->NlaPassword, sizeof(ctx->NlaPassword));
     TransferStop(ctx->Transfer);
+    StopClipboard(ctx);
+    free(ctx->ClipboardMessage);
     disp_server_context_free(ctx->Disp);
     GfxFree(ctx->Gfx);
     freerdp_bitmap_planar_context_free(ctx->Planar);
@@ -1119,10 +1245,11 @@ static DWORD WINAPI ClientThread(void *arg)
     {
         BOOL capture;
         events[0] = StopEvent;
-        count = peer->GetEventHandles(peer, events + 1, 30);
+        count = peer->GetEventHandles(peer, events + 1, 29);
         if (!count) break;
         events[++count] = WTSVirtualChannelManagerGetEventHandle(ctx->Vcm);
         if (ctx->Gfx && GfxEventHandle(ctx->Gfx)) events[++count] = GfxEventHandle(ctx->Gfx);
+        if (ctx->Clipboard && ClipboardEventHandle(ctx->Clipboard)) events[++count] = ClipboardEventHandle(ctx->Clipboard);
         wait = 100;
         if (ctx->Active && peer->activated)
         {
@@ -1135,6 +1262,11 @@ static DWORD WINAPI ClientThread(void *arg)
         if (!peer->CheckFileDescriptor(peer)) break;
         if (!WTSVirtualChannelManagerCheckFileDescriptorEx(ctx->Vcm, peer->activated)) break;
         if (ctx->Gfx && !GfxHandleMessages(ctx->Gfx)) break;
+        if (ctx->Clipboard && !ClipboardHandleMessages(ctx->Clipboard))
+        {
+            Log("Clipboard redirection stopped");
+            StopClipboard(ctx);
+        }
         if (ctx->Authorized && !ctx->GfxTried && freerdp_settings_get_bool(ctx->rdp.settings, FreeRDP_SupportGraphicsPipeline) &&
             WTSVirtualChannelManagerGetDrdynvcState(ctx->Vcm) == DRDYNVC_STATE_READY) OpenGraphicsPipeline(ctx);
         if (!ControllerMode && ctx->Authorized && !ctx->Disp &&
