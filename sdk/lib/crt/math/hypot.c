@@ -13,6 +13,8 @@
 #include <math.h>
 #include <stdint.h>
 
+double __cdecl __acrt_report_math_error(int type, char const* name, double arg1, double arg2, double retval, int error);
+
 #if (_MSC_VER >= 1920)
 #pragma function(_hypot)
 #endif
@@ -40,10 +42,7 @@ _hypot(double x, double y)
     union { double f; uint64_t i; } ux = { x }, uy = { y }, ut;
     int ex, ey;
     double_t hx, lx, hy, ly, z;
-    double result;
-
-    if (isnan(x) || isnan(y))
-        return x + y;
+    double result, argx = x, argy = y;
 
     ux.i &= -1ULL >> 1;
     uy.i &= -1ULL >> 1;
@@ -78,6 +77,6 @@ _hypot(double x, double y)
     sq(&hy, &ly, y);
     result = z * sqrt(ly + lx + hy + hx);
     if (isinf(result))
-        errno = ERANGE;
+        return __acrt_report_math_error(_OVERFLOW, "_hypot", argx, argy, result, ERANGE);
     return result;
 }
