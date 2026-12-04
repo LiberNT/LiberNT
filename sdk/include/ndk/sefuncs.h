@@ -75,6 +75,38 @@ NTAPI
 SeTokenImpersonationLevel(
     _In_ PACCESS_TOKEN Token);
 
+//
+// Access Checks
+//
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTKERNELAPI
+BOOLEAN
+NTAPI
+SeAccessCheckWithHint(
+    _In_ PSECURITY_DESCRIPTOR SecurityDescriptor,
+    _In_ ULONG SecurityDescriptorFlags,
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ACCESS_MASK PreviouslyGrantedAccess,
+    _Outptr_opt_ PPRIVILEGE_SET *Privileges,
+    _In_ PGENERIC_MAPPING GenericMapping,
+    _In_ KPROCESSOR_MODE AccessMode,
+    _Out_ PACCESS_MASK GrantedAccess,
+    _Out_ PNTSTATUS AccessStatus);
+
+_IRQL_requires_max_(PASSIVE_LEVEL)
+NTKERNELAPI
+BOOLEAN
+NTAPI
+SeAccessCheckEx(
+    _In_ PSECURITY_SUBJECT_CONTEXT SubjectSecurityContext,
+    _In_ BOOLEAN SubjectContextLocked,
+    _Inout_ PSE_ACCESS_REQUEST Request,
+    _Inout_ PSE_ACCESS_REPLY Reply,
+    _Inout_opt_ PSE_AUDIT_INFO AuditInfo,
+    _In_ KPROCESSOR_MODE AccessMode);
+
 #endif
 
 //
@@ -333,6 +365,29 @@ NtQueryInformationToken(
     _Out_writes_bytes_to_opt_(TokenInformationLength, *ReturnLength) PVOID TokenInformation,
     _In_ ULONG TokenInformationLength,
     _Out_ PULONG ReturnLength);
+
+__kernel_entry
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtGetCachedSigningLevel(
+    _In_ HANDLE File,
+    _Out_ PULONG Flags,
+    _Out_ PSE_SIGNING_LEVEL SigningLevel,
+    _Out_writes_bytes_to_opt_(*ThumbprintSize, *ThumbprintSize) PUCHAR Thumbprint,
+    _Inout_opt_ PULONG ThumbprintSize,
+    _Out_opt_ PULONG ThumbprintAlgorithm);
+
+__kernel_entry
+NTSYSCALLAPI
+NTSTATUS
+NTAPI
+NtSetCachedSigningLevel(
+    _In_ ULONG Flags,
+    _In_ SE_SIGNING_LEVEL InputSigningLevel,
+    _In_reads_(SourceFileCount) PHANDLE SourceFiles,
+    _In_ ULONG SourceFileCount,
+    _In_opt_ HANDLE TargetFile);
 
 __kernel_entry
 NTSYSCALLAPI

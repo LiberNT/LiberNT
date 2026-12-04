@@ -513,3 +513,176 @@ IoRequestDeviceRemovalForReset(
     /* TODO: the device stack is not torn down and rebuilt for a function-level reset */
     return STATUS_SUCCESS;
 }
+
+/* Observed on Windows 11: the driver object flag a registered priority callback sets, and eight callbacks at most */
+#define IOP_DRVO_PRIORITY_CALLBACK 0x00000200
+#define IOP_PRIORITY_CALLBACK_COUNT 8
+
+typedef struct _IOP_PRIORITY_CALLBACK
+{
+    PDRIVER_OBJECT DriverObject;
+    PDRIVER_PRIORITY_CALLBACK Callback;
+} IOP_PRIORITY_CALLBACK;
+
+static EX_PUSH_LOCK IopPriorityCallbackLock;
+static IOP_PRIORITY_CALLBACK IopPriorityCallbacks[IOP_PRIORITY_CALLBACK_COUNT];
+
+NTSTATUS
+NTAPI
+IoRegisterPriorityCallback(
+    _In_ PDRIVER_OBJECT DriverObject,
+    _In_ PDRIVER_PRIORITY_CALLBACK Callback)
+{
+    NTSTATUS Status = STATUS_INVALID_PARAMETER;
+    ULONG i;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&IopPriorityCallbackLock);
+
+    if (DriverObject->Flags & IOP_DRVO_PRIORITY_CALLBACK)
+    {
+        Status = STATUS_ALREADY_REGISTERED;
+    }
+    else
+    {
+        for (i = 0; i < IOP_PRIORITY_CALLBACK_COUNT; i++)
+        {
+            if (IopPriorityCallbacks[i].DriverObject != NULL) continue;
+
+            IopPriorityCallbacks[i].DriverObject = DriverObject;
+            IopPriorityCallbacks[i].Callback = Callback;
+            DriverObject->Flags |= IOP_DRVO_PRIORITY_CALLBACK;
+            Status = STATUS_SUCCESS;
+            break;
+        }
+    }
+
+    ExReleasePushLockExclusive(&IopPriorityCallbackLock);
+    KeLeaveCriticalRegion();
+    return Status;
+}
+
+VOID
+NTAPI
+IoUnregisterPriorityCallback(
+    _In_ PDRIVER_OBJECT DriverObject)
+{
+    ULONG i;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&IopPriorityCallbackLock);
+
+    if (DriverObject->Flags & IOP_DRVO_PRIORITY_CALLBACK)
+    {
+        for (i = 0; i < IOP_PRIORITY_CALLBACK_COUNT; i++)
+        {
+            if (IopPriorityCallbacks[i].DriverObject != DriverObject) continue;
+
+            IopPriorityCallbacks[i].DriverObject = NULL;
+            IopPriorityCallbacks[i].Callback = NULL;
+            break;
+        }
+
+        DriverObject->Flags &= ~IOP_DRVO_PRIORITY_CALLBACK;
+    }
+
+    ExReleasePushLockExclusive(&IopPriorityCallbackLock);
+    KeLeaveCriticalRegion();
+}
+
+NTSTATUS
+NTAPI
+IoBoostThreadIo(
+    _In_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT TargetPriority,
+    _In_ BOOLEAN Unboost,
+    _In_ ULONG Flags)
+{
+    if (Flags != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Unboost)
+    {
+        ASSERT(Thread->IoBoostCount != 0);
+        InterlockedDecrement((PLONG)&Thread->IoBoostCount);
+        return STATUS_SUCCESS;
+    }
+
+    /* TODO: when the registered drivers are called is not known; none is for a thread whether or not it has a request pending with one */
+    UNREFERENCED_PARAMETER(TargetPriority);
+
+    InterlockedIncrement((PLONG)&Thread->IoBoostCount);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+IoConvertFileHandleToKernelHandle(
+    _In_opt_ HANDLE Handle,
+    _In_ KPROCESSOR_MODE PreviousMode,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ BOOLEAN OverrideAccessCheck,
+    _Out_ HANDLE *KernelHandle)
+{
+    OBJECT_HANDLE_INFORMATION HandleInformation;
+    PFILE_OBJECT FileObject;
+    PFILE_OBJECT Duplicated;
+    HANDLE NewHandle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *KernelHandle = NULL;
+
+    if (Handle == NULL)
+        return STATUS_SUCCESS;
+
+    Status = ObReferenceObjectByHandle(Handle, 0, IoFileObjectType, PreviousMode, (PVOID *)&FileObject, &HandleInformation);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (!OverrideAccessCheck && (DesiredAccess & ~HandleInformation.GrantedAccess) != 0)
+    {
+        ObDereferenceObject(FileObject);
+        return STATUS_ACCESS_DENIED;
+    }
+
+    Status = ObDuplicateObject(PsGetCurrentProcess(),
+                               Handle,
+                               PsInitialSystemProcess,
+                               &NewHandle,
+                               DesiredAccess,
+                               OBJ_KERNEL_HANDLE,
+                               0,
+                               KernelMode);
+    if (NT_SUCCESS(Status))
+    {
+        /* The handle may have been closed and reused between the two looks at it */
+        Status = ObReferenceObjectByHandle(NewHandle, 0, IoFileObjectType, KernelMode, (PVOID *)&Duplicated, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            ObCloseHandle(NewHandle, KernelMode);
+        }
+        else
+        {
+            if (Duplicated == FileObject)
+            {
+                *KernelHandle = NewHandle;
+            }
+            else
+            {
+                Status = STATUS_OBJECT_TYPE_MISMATCH;
+                ObCloseHandle(NewHandle, KernelMode);
+            }
+
+            ObDereferenceObject(Duplicated);
+        }
+    }
+
+    ObDereferenceObject(FileObject);
+    return Status;
+}

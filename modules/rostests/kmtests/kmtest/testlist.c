@@ -90,6 +90,7 @@ KMT_TESTFUNC Test_PoRequestPowerIrpIrql;
 KMT_TESTFUNC Test_NdisSgDma;
 KMT_TESTFUNC Test_NdisCheckForHang;
 KMT_TESTFUNC Test_IoDeviceNumaNode;
+KMT_TESTFUNC Test_IoStartDependency;
 KMT_TESTFUNC Test_ExWddmPoFx;
 KMT_TESTFUNC Test_RtlAvlTree;
 KMT_TESTFUNC Test_RtlCaptureContext;
@@ -194,6 +195,7 @@ const KMT_TEST TestList[] =
     { "PoFxState",                     Test_PoFxState },
     { "PoRequestPowerIrpIrql",         Test_PoRequestPowerIrpIrql },
     { "IoDeviceNumaNode",              Test_IoDeviceNumaNode },
+    { "IoStartDependency",             Test_IoStartDependency },
     { "BatteryClassNotify",           Test_BatteryClassNotify },
     { "XpdmVersion",                  Test_XpdmVersion },
     { "KeWaitTerminate",              Test_KeWaitTerminate },

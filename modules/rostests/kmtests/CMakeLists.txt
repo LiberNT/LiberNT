@@ -179,6 +179,10 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ex/ExPool2.c
     ntos_ex/ExPools.c
     ntos_ex/ExProbeForWrite.c
+    ntos_ex/ExAutoExpandPushLock.c
+    ntos_ex/ExTryQueueWorkItem.c
+    ntos_ex/ExUnblockPushLock.c
+    ntos_ke/KeCalloutStack.c
     ntos_ex/ExPushLock.c
     ntos_ex/ExResource.c
     ntos_ex/ExResourceDeleteHeld.c
@@ -207,6 +211,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlPerFileObjectContext.c
     ntos_fsrtl/FsRtlQueryFileLock.c
     ntos_fsrtl/FsRtlTunnel.c
+    ntos_io/IoGenericIrpExtension.c
     ntos_io/IoDevicePropertyData.c
     ntos_io/IoExtras.c
     rtl/RtlExtras.c
@@ -437,6 +442,30 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ps/PsSystemThread.c
     ntos_ps/PsPico.c
     ntos_ps/PsJobCommit.c
+    ntos_se/SeQuerySecurityAttributes.c
+    ntos_se/SeAccessCheckVariants.c
+    ntos_po/PoCoalescingCallback.c
+    ntos_io/IoMiniCompletionPacket.c
+    ntos_ke/KeSweepLocalCaches.c
+    ntos_ps/PsSiloIdentifier.c
+    ntos_ex/ExCacheAwarePushLock.c
+    ntos_po/EmErrataManager.c
+    ntos_ke/HalFlushIoBuffers.c
+    ntos_ex/ExPushLockConvert.c
+    rtl/RtlInterlockedBitRun.c
+    ntos_ke/KdPowerHandler.c
+    ntos_io/IoActivityTracing.c
+    rtl/RtlProcessTrustLabelAce.c
+    ntos_ex/ExFastResource.c
+    ntos_ke/KeTimer2.c
+    rtl/RtlKernelExtras2.c
+    ntos_se/SeKernelExtras2.c
+    ntos_ps/PsKernelExtras2.c
+    ntos_io/IoKernelExtras2.c
+    ntos_fsrtl/FsRtlNotifyLite.c
+    ntos_io/IoBoostAndBootDevice.c
+    ntos_io/IoStartDependency.c
+    ntos_po/PoFxDeviceRelation.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c

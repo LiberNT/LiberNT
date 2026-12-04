@@ -467,6 +467,37 @@ RtlAddMandatoryAce(IN OUT PACL Acl,
     return RtlpAddKnownAce(Acl, Revision, Flags, MandatoryFlags, LabelSid, AceType);
 }
 
+NTSTATUS
+NTAPI
+RtlAddProcessTrustLabelAce(
+    _Inout_ PACL Acl,
+    _In_ ULONG AceRevision,
+    _In_ ULONG AceFlags,
+    _In_ PSID ProcessTrustLabelSid,
+    _In_ UCHAR AceType,
+    _In_ ACCESS_MASK AccessMask)
+{
+    SID_IDENTIFIER_AUTHORITY TrustAuthority = {SECURITY_PROCESS_TRUST_AUTHORITY};
+    PAGED_CODE_RTL();
+
+    if (!Acl || !RtlValidAcl(Acl)) return STATUS_INVALID_ACL;
+    if (AceType != SYSTEM_PROCESS_TRUST_LABEL_ACE_TYPE) return STATUS_INVALID_PARAMETER;
+    if (!ProcessTrustLabelSid || !RtlValidSid(ProcessTrustLabelSid)) return STATUS_INVALID_SID;
+
+    /* A trust label names a protection type and a signer level, nothing else */
+    if ((*RtlSubAuthorityCountSid(ProcessTrustLabelSid) != 2) ||
+        !RtlEqualMemory(RtlIdentifierAuthoritySid(ProcessTrustLabelSid), &TrustAuthority, sizeof(TrustAuthority)))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if ((Acl->AclRevision > ACL_REVISION4) || (AceRevision > ACL_REVISION4)) return STATUS_REVISION_MISMATCH;
+    if (AceFlags & ~VALID_INHERIT_FLAGS) return STATUS_INVALID_PARAMETER;
+    if (AccessMask & 0xFF000000) return STATUS_INVALID_PARAMETER;
+
+    return RtlpAddKnownAce(Acl, AceRevision, AceFlags, AccessMask, ProcessTrustLabelSid, AceType);
+}
+
 /*
  * @implemented
  */

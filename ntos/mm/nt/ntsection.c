@@ -3049,6 +3049,83 @@ NtCreateSection(
 
 NTSTATUS
 NTAPI
+NtCreateSectionEx(
+    _Out_ PHANDLE SectionHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ POBJECT_ATTRIBUTES ObjectAttributes,
+    _In_opt_ PLARGE_INTEGER MaximumSize,
+    _In_ ULONG SectionPageProtection,
+    _In_ ULONG AllocationAttributes,
+    _In_opt_ HANDLE FileHandle,
+    _Inout_updates_opt_(ExtendedParameterCount) PMEM_EXTENDED_PARAMETER ExtendedParameters,
+    _In_ ULONG ExtendedParameterCount)
+{
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    NTSTATUS Status = STATUS_SUCCESS;
+    MEM_EXTENDED_PARAMETER Parameter;
+    ULONG i;
+
+    PAGED_CODE();
+
+    if (ExtendedParameterCount != 0 && ExtendedParameters == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        if (PreviousMode != KernelMode && ExtendedParameterCount != 0)
+        {
+            ProbeForRead(ExtendedParameters,
+                         (SIZE_T)ExtendedParameterCount * sizeof(MEM_EXTENDED_PARAMETER),
+                         sizeof(ULONG64));
+        }
+
+        for (i = 0; i < ExtendedParameterCount; i++)
+        {
+            Parameter = ExtendedParameters[i];
+
+            switch (Parameter.Type)
+            {
+                case MemSectionExtendedParameterNumaNode:
+                    /* The node is a preference; it only has to exist */
+                    if (Parameter.ULong >= KeNumberNodes)
+                        Status = STATUS_INVALID_PARAMETER;
+                    break;
+
+                case MemSectionExtendedParameterUserPhysicalFlags:
+                case MemSectionExtendedParameterSigningLevel:
+                    /* TODO: user physical flags and a signing level are not taken */
+                    Status = STATUS_NOT_SUPPORTED;
+                    break;
+
+                default:
+                    Status = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+
+            if (!NT_SUCCESS(Status))
+                break;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return NtCreateSection(SectionHandle,
+                           DesiredAccess,
+                           ObjectAttributes,
+                           MaximumSize,
+                           SectionPageProtection,
+                           AllocationAttributes,
+                           FileHandle);
+}
+
+NTSTATUS
+NTAPI
 NtOpenSection(
     _Out_ PHANDLE SectionHandle,
     _In_ ACCESS_MASK DesiredAccess,

@@ -442,6 +442,137 @@ FsRtlChangeBackingFileObject(
     return STATUS_NOT_SUPPORTED;
 }
 
+#ifndef FSCTL_QUERY_DIRECT_ACCESS_EXTENTS
+#define FSCTL_QUERY_DIRECT_ACCESS_EXTENTS CTL_CODE(FILE_DEVICE_FILE_SYSTEM, 230, METHOD_NEITHER, FILE_ANY_ACCESS)
+#endif
+
+/* Observed on Windows 11: the device object extension flag that refuses legacy filters */
+#define FSRTLP_DOE_NO_LEGACY_FILTERS 0x00002000
+
+NTSTATUS
+NTAPI
+FsRtlDisallowLegacyFilterOnDevice(
+    _In_ PDEVICE_OBJECT DeviceObject)
+{
+    KIRQL OldIrql;
+
+    switch (DeviceObject->DeviceType)
+    {
+        case FILE_DEVICE_CD_ROM_FILE_SYSTEM:
+        case FILE_DEVICE_DISK_FILE_SYSTEM:
+        case FILE_DEVICE_NETWORK_FILE_SYSTEM:
+        case FILE_DEVICE_TAPE_FILE_SYSTEM:
+        case FILE_DEVICE_DFS_FILE_SYSTEM:
+            break;
+
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    /* TODO: the flag is set; attaching a legacy filter to the device is not refused for it */
+    OldIrql = KeAcquireQueuedSpinLock(LockQueueIoDatabaseLock);
+    IoGetDevObjExtension(DeviceObject)->ExtensionFlags |= FSRTLP_DOE_NO_LEGACY_FILTERS;
+    KeReleaseQueuedSpinLock(LockQueueIoDatabaseLock, OldIrql);
+
+    return STATUS_SUCCESS;
+}
+
+/*
+ * Asks the file system which extents back a range of a file. The answer's
+ * first field says how many 16-byte extents the caller's block has room for.
+ */
+NTSTATUS
+NTAPI
+FsRtlGetFileExtents(
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG Flags,
+    _In_ LONGLONG FileOffset,
+    _In_ LONGLONG Length,
+    _Inout_ PVOID Extents)
+{
+    QUERY_DIRECT_ACCESS_EXTENTS Query;
+    PDEVICE_OBJECT DeviceObject;
+    PIO_STACK_LOCATION Stack;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    PAGED_CODE();
+
+    DeviceObject = IoGetRelatedDeviceObject(FileObject);
+
+    Irp = IoAllocateIrp(DeviceObject->StackSize, FALSE);
+    if (Irp == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Query.FileOffset = FileOffset;
+    Query.Length = Length;
+    Query.Flags = Flags;
+    Query.Reserved = 0;
+
+    Irp->RequestorMode = KernelMode;
+    Irp->UserBuffer = Extents;
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_FILE_SYSTEM_CONTROL;
+    Stack->MinorFunction = IRP_MN_KERNEL_CALL;
+    Stack->FileObject = FileObject;
+    Stack->Parameters.FileSystemControl.FsControlCode = FSCTL_QUERY_DIRECT_ACCESS_EXTENTS;
+    Stack->Parameters.FileSystemControl.InputBufferLength = sizeof(Query);
+    Stack->Parameters.FileSystemControl.OutputBufferLength = *(PULONG)Extents * 16 + 8;
+    Stack->Parameters.FileSystemControl.Type3InputBuffer = &Query;
+
+    Status = IoSynchronousCallDriver(DeviceObject, Irp);
+    IoFreeIrp(Irp);
+    return Status;
+}
+
+/* Observed on Windows 11: the filter manager's table has its name query in the fourth slot and its release in the fifth */
+typedef struct _FSRTLP_FLTMGR_CALLS
+{
+    PVOID Other[3];
+    NTSTATUS (NTAPI *GetFileNameInformation)(PFILE_OBJECT File, ULONG NameOptions, PUNICODE_STRING FileName, PVOID *FileNameInformation);
+    VOID (NTAPI *ReleaseFileNameInformation)(PVOID FileNameInformation);
+} FSRTLP_FLTMGR_CALLS, *PFSRTLP_FLTMGR_CALLS;
+
+static PFSRTLP_FLTMGR_CALLS volatile FsRtlpFltMgrCalls;
+
+PVOID
+NTAPI
+FsRtlRegisterFltMgrCalls(
+    _In_opt_ PVOID Calls)
+{
+    /* TODO: only the two name routines of the table are called */
+    return InterlockedExchangePointer((PVOID volatile *)&FsRtlpFltMgrCalls, Calls);
+}
+
+NTSTATUS
+NTAPI
+FsRtlGetFileNameInformation(
+    _In_ PFILE_OBJECT File,
+    _In_ ULONG NameOptions,
+    _Out_ PUNICODE_STRING FileName,
+    _Out_ PVOID *FileNameInformation)
+{
+    PFSRTLP_FLTMGR_CALLS Calls = FsRtlpFltMgrCalls;
+
+    if (Calls == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    return Calls->GetFileNameInformation(File, NameOptions, FileName, FileNameInformation);
+}
+
+VOID
+NTAPI
+FsRtlReleaseFileNameInformation(
+    _In_ PVOID FileNameInformation)
+{
+    PFSRTLP_FLTMGR_CALLS Calls = FsRtlpFltMgrCalls;
+
+    ASSERT(Calls != NULL);
+    Calls->ReleaseFileNameInformation(FileNameInformation);
+}
+
 BOOLEAN
 NTAPI
 FsRtlCheckFileSystemFilterCallbacksRegistered(

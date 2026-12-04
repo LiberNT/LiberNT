@@ -17,6 +17,7 @@
 typedef struct _FSRTL_CONTEXT_HEAD
 {
     LIST_ENTRY Contexts;
+    PFSRTL_PER_FILE_CONTEXT Reserved;
 } FSRTL_CONTEXT_HEAD, *PFSRTL_CONTEXT_HEAD;
 
 typedef struct _FSRTL_FILE_OBJECT_CONTEXTS
@@ -280,6 +281,7 @@ FsRtlInsertPerFileContext(
         }
 
         InitializeListHead(&Head->Contexts);
+        Head->Reserved = NULL;
         *PerFileContextPointer = Head;
     }
 
@@ -288,6 +290,81 @@ FsRtlInsertPerFileContext(
     ExReleaseFastMutex(&FsRtlContextMutex);
 
     return STATUS_SUCCESS;
+}
+
+/* One context per file may be kept in a slot of its own, off the list */
+NTSTATUS
+NTAPI
+FsRtlInsertPerFileContextWithReserve(
+    _In_ PVOID *PerFileContextPointer,
+    _In_ PFSRTL_PER_FILE_CONTEXT Context,
+    _In_ BOOLEAN Reserve)
+{
+    PFSRTL_CONTEXT_HEAD Head;
+
+    PAGED_CODE();
+
+    if (PerFileContextPointer == NULL) return STATUS_INVALID_DEVICE_REQUEST;
+
+    if (!Reserve) return FsRtlInsertPerFileContext(PerFileContextPointer, Context);
+
+    ExAcquireFastMutex(&FsRtlContextMutex);
+
+    Head = (PFSRTL_CONTEXT_HEAD)*PerFileContextPointer;
+
+    if (Head == NULL)
+    {
+        Head = ExAllocatePoolWithTag(NonPagedPool,
+                                     sizeof(FSRTL_CONTEXT_HEAD),
+                                     FSRTL_CONTEXT_TAG);
+
+        if (Head == NULL)
+        {
+            ExReleaseFastMutex(&FsRtlContextMutex);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+
+        InitializeListHead(&Head->Contexts);
+        *PerFileContextPointer = Head;
+    }
+
+    Head->Reserved = Context;
+
+    ExReleaseFastMutex(&FsRtlContextMutex);
+
+    return STATUS_SUCCESS;
+}
+
+PFSRTL_PER_FILE_CONTEXT
+NTAPI
+FsRtlRemovePerFileContextWithReserve(
+    _In_ PVOID *PerFileContextPointer,
+    _In_opt_ PVOID OwnerId,
+    _In_opt_ PVOID InstanceId)
+{
+    PFSRTL_PER_FILE_CONTEXT Found = NULL;
+    PFSRTL_CONTEXT_HEAD Head;
+
+    PAGED_CODE();
+
+    if (PerFileContextPointer == NULL) return NULL;
+
+    ExAcquireFastMutex(&FsRtlContextMutex);
+
+    Head = (PFSRTL_CONTEXT_HEAD)*PerFileContextPointer;
+
+    if (Head != NULL && Head->Reserved != NULL &&
+        FsRtlpContextMatches(Head->Reserved->OwnerId, Head->Reserved->InstanceId, OwnerId, InstanceId))
+    {
+        Found = Head->Reserved;
+        Head->Reserved = NULL;
+    }
+
+    ExReleaseFastMutex(&FsRtlContextMutex);
+
+    if (Found != NULL) return Found;
+
+    return FsRtlRemovePerFileContext(PerFileContextPointer, OwnerId, InstanceId);
 }
 
 PFSRTL_PER_FILE_CONTEXT
@@ -327,6 +404,12 @@ FsRtlLookupPerFileContext(
                 Found = Context;
                 break;
             }
+        }
+
+        if (Found == NULL && Head->Reserved != NULL &&
+            FsRtlpContextMatches(Head->Reserved->OwnerId, Head->Reserved->InstanceId, OwnerId, InstanceId))
+        {
+            Found = Head->Reserved;
         }
     }
 
@@ -405,6 +488,12 @@ FsRtlTeardownPerFileContexts(
         Detached = Head->Contexts;
         Detached.Flink->Blink = &Detached;
         Detached.Blink->Flink = &Detached;
+    }
+
+    if ((Head != NULL) && (Head->Reserved != NULL))
+    {
+        InsertTailList(&Detached, &Head->Reserved->Links);
+        Head->Reserved = NULL;
     }
 
     ExReleaseFastMutex(&FsRtlContextMutex);

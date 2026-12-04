@@ -82,6 +82,7 @@ extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
+extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlVirtualUnwindFragment(void);
 extern void func_RtlVirtualUnwindTailJump(void);
@@ -149,6 +150,7 @@ extern void func_NtQueryOpenSubKeys(void);
 extern void func_NtQuerySection(void);
 extern void func_NtQuerySectionImageNoExecute(void);
 extern void func_NtQuerySecurityAttributesToken(void);
+extern void func_NtSectionAndSigningServices(void);
 extern void func_NtQuerySecurityObject(void);
 extern void func_NtSetSecurityObjectStatus(void);
 extern void func_PipeMailslotSecurity(void);
@@ -399,6 +401,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_AMD64
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
+    { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
     { "RtlVirtualUnwindTailJump",       func_RtlVirtualUnwindTailJump },
@@ -465,6 +468,7 @@ const struct test winetest_testlist[] =
     { "NtQuerySection",                 func_NtQuerySection },
     { "NtQuerySectionImageNoExecute",   func_NtQuerySectionImageNoExecute },
     { "NtQuerySecurityAttributesToken", func_NtQuerySecurityAttributesToken },
+    { "NtSectionAndSigningServices", func_NtSectionAndSigningServices },
     { "NtQuerySecurityObject",          func_NtQuerySecurityObject },
     { "NtSetSecurityObjectStatus",      func_NtSetSecurityObjectStatus },
     { "PipeMailslotSecurity",           func_PipeMailslotSecurity },

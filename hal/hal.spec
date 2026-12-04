@@ -193,8 +193,8 @@
 @ stdcall -arch=ppc HalpPpcDeferExternal()
 @ stdcall -arch=ppc HalpPpcRestoreExternal()
 @ stub -arch=x86_64 HalAcpiGetTableEx
-@ stub -arch=x86_64 HalDmaAllocateCrashDumpRegistersEx
-@ stub -arch=x86_64 HalDmaFreeCrashDumpRegistersEx
+@ stdcall -arch=i386,x86_64 HalDmaAllocateCrashDumpRegistersEx(ptr long long ptr ptr)
+@ stdcall -arch=i386,x86_64 HalDmaFreeCrashDumpRegistersEx(ptr long)
 @ stub -arch=x86_64 HalEnumerateProcessors
 @ stub -arch=x86_64 HalHandleMcheck
 @ stub -arch=x86_64 HalInitializeOnResume

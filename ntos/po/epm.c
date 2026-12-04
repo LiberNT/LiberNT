@@ -53,7 +53,10 @@ PopEpmOverlayMode(
     NTSTATUS Status;
 
     PAGED_CODE();
-    ASSERT(PopEpmKey != NULL);
+
+    /* Without the power schemes key there is no overlay to read */
+    if (PopEpmKey == NULL)
+        return PoEffectivePowerModeBalanced;
 
     RtlInitUnicodeString(&ValueName, AcPower ? L"ActiveOverlayAcPowerScheme" : L"ActiveOverlayDcPowerScheme");
     Status = ZwQueryValueKey(PopEpmKey, &ValueName, KeyValuePartialInformation, Info, sizeof(Buffer), &Length);

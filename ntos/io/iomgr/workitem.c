@@ -171,3 +171,19 @@ IoTryQueueWorkItem(
     ExQueueWorkItem(&IoWorkItem->WorkItem, QueueType);
     return TRUE;
 }
+
+BOOLEAN
+NTAPI
+IoQueueWorkItemToNode(
+    _Inout_ PIO_WORKITEM IoWorkItem,
+    _In_ PIO_WORKITEM_ROUTINE_EX WorkerRoutine,
+    _In_ WORK_QUEUE_TYPE QueueType,
+    _In_opt_ PVOID Context,
+    _In_ ULONG NodeNumber)
+{
+    /* TODO: worker queues are not kept per node, so the node asked for is not honoured */
+    UNREFERENCED_PARAMETER(NodeNumber);
+
+    IoQueueWorkItemEx(IoWorkItem, WorkerRoutine, QueueType, Context);
+    return TRUE;
+}
