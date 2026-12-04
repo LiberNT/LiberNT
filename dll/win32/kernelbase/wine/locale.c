@@ -5110,7 +5110,7 @@ LCID WINAPI DECLSPEC_HOTPATCH ConvertDefaultLocale( LCID lcid )
 BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoW( CALINFO_ENUMPROCW proc, LCID lcid,
                                                  CALID id, CALTYPE type )
 {
-    return Internal_EnumCalendarInfo( proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumCalendarInfo( proc, get_locale_for_info( &lcid, 0 ),
                                       id, type, TRUE, FALSE, FALSE, 0 );
 }
 
@@ -5121,7 +5121,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoW( CALINFO_ENUMPROCW proc, LCID lc
 BOOL WINAPI DECLSPEC_HOTPATCH EnumCalendarInfoExW( CALINFO_ENUMPROCEXW proc, LCID lcid,
                                                    CALID id, CALTYPE type )
 {
-    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumCalendarInfo( (CALINFO_ENUMPROCW)proc, get_locale_for_info( &lcid, 0 ),
                                       id, type, TRUE, TRUE, FALSE, 0 );
 }
 
@@ -5152,7 +5152,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsW( DATEFMT_ENUMPROCW proc, LCID lci
  */
 BOOL WINAPI DECLSPEC_HOTPATCH EnumDateFormatsExW( DATEFMT_ENUMPROCEXW proc, LCID lcid, DWORD flags )
 {
-    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, NlsValidateLocale( &lcid, 0 ),
+    return Internal_EnumDateFormats( (DATEFMT_ENUMPROCW)proc, get_locale_for_info( &lcid, 0 ),
                                      flags, TRUE, TRUE, FALSE, 0 );
 }
 
