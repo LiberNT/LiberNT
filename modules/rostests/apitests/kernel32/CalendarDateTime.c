@@ -1359,3 +1359,50 @@ START_TEST(CustomLocaleCalendarContext)
     ok(!lstrcmpW(Custom.DateEx, Named.Date), "EnumDateFormatsExW returned %ls, expected %ls\n",
        Custom.DateEx, Named.Date);
 }
+
+static CHAR *CalendarContextFormatA;
+
+static BOOL CALLBACK CaptureCalendarFormatA(CHAR *Format)
+{
+    lstrcpynA(CalendarContextFormatA, Format, 64);
+    return FALSE;
+}
+
+static BOOL CALLBACK CaptureCalendarFormatExA(CHAR *Format, CALID Id)
+{
+    UNREFERENCED_PARAMETER(Id);
+    return CaptureCalendarFormatA(Format);
+}
+
+START_TEST(AnsiDateFormatEnumeration)
+{
+    static const DWORD Flags[] = {DATE_SHORTDATE, DATE_LONGDATE};
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Flags); ++Index)
+    {
+        CHAR Format[64] = {0}, Expected[64] = {0};
+        WCHAR Wide[64] = {0};
+        BOOL Result;
+        INT Length;
+
+        CalendarContextFormat = Wide;
+        Result = EnumDateFormatsExW(CaptureCalendarFormatEx, LOCALE_USER_DEFAULT, Flags[Index]);
+        ok(Result && Wide[0], "EnumDateFormatsExW for %#lx failed with %lu\n",
+           Flags[Index], GetLastError());
+
+        Length = WideCharToMultiByte(CP_ACP, 0, Wide, -1, Expected, ARRAYSIZE(Expected), NULL, NULL);
+        ok(Length > 1, "WideCharToMultiByte failed with %lu\n", GetLastError());
+
+        CalendarContextFormatA = Format;
+        Result = EnumDateFormatsExA(CaptureCalendarFormatExA, LOCALE_USER_DEFAULT,
+                                    Flags[Index] | LOCALE_USE_CP_ACP);
+        ok(Result && Format[0], "EnumDateFormatsExA for %#lx failed with %lu\n",
+           Flags[Index], GetLastError());
+        ok(!lstrcmpA(Format, Expected), "EnumDateFormatsExA for %#lx returned %s, expected %s\n",
+           Flags[Index], Format, Expected);
+    }
+
+    CalendarContextFormat = NULL;
+    CalendarContextFormatA = NULL;
+}

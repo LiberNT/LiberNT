@@ -4572,11 +4572,16 @@ static BOOL call_enum_date_func( DATEFMT_ENUMPROCW proc, const NLS_LOCALE_DATA *
 
     if (str) memcpy( buffer, locale_strings + str + 1, (locale_strings[str] + 1) * sizeof(WCHAR) );
     if (exex) return ((DATEFMT_ENUMPROCEXEX)proc)( buffer, id, lparam );
-    if (ex) return ((DATEFMT_ENUMPROCEXW)proc)( buffer, id );
-    if (unicode) return proc( buffer );
-    WideCharToMultiByte( get_locale_codepage( locale, flags ), 0, buffer, -1,
-                         buffA, ARRAY_SIZE(buffA), NULL, NULL );
-    return proc( (WCHAR *)buffA );
+    if (unicode)
+    {
+        if (ex) return ((DATEFMT_ENUMPROCEXW)proc)( buffer, id );
+        return proc( buffer );
+    }
+    if (!WideCharToMultiByte( get_locale_codepage( locale, flags ), 0, buffer, -1,
+                              buffA, ARRAY_SIZE(buffA), NULL, NULL ))
+        return FALSE;
+    if (ex) return ((DATEFMT_ENUMPROCEXA)proc)( buffA, id );
+    return ((DATEFMT_ENUMPROCA)proc)( buffA );
 }
 
 
