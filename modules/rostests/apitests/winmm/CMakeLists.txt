@@ -1,5 +1,5 @@
 
-add_executable(winmm_apitest mapper.c testlist.c)
+add_executable(winmm_apitest defaultchange.c mapper.c testlist.c)
 target_link_libraries(winmm_apitest wine uuid)
 set_module_type(winmm_apitest win32cui)
 add_importlibs(winmm_apitest winmm setupapi ole32 msvcrt kernel32 ntdll)

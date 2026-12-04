@@ -8,10 +8,12 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_defaultchange(void);
 extern void func_mapper(void);
 
 const struct test winetest_testlist[] =
 {
+    { "defaultchange", func_defaultchange },
     { "mapper", func_mapper },
     { 0, 0 }
 };
