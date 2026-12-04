@@ -5,7 +5,7 @@
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 #
 
-add_library(k1xpmic MODULE k1xpmic.c k1xpmic.rc)
+add_library(k1xpmic MODULE k1xpmic.c p1rtc.c k1xpmic.rc)
 set_module_type(k1xpmic kernelmodedriver)
 add_importlibs(k1xpmic ntoskrnl hal)
 add_cd_file(TARGET k1xpmic DESTINATION reactos/system32/drivers NO_CAB FOR all)

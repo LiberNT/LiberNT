@@ -12,6 +12,7 @@
 #include <spb.h>
 #define RESHUB_USE_HELPER_ROUTINES
 #include <reshub.h>
+#include "p1rtc.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -30,6 +31,7 @@
 #define P1_POWER_KEY_SHORT      (1U << 2)
 #define P1_WRITE_MAXIMUM        16
 #define K1XPMIC_OPEN_ATTEMPTS   50
+#define K1XPMIC_CRYSTAL_START_MS 1000
 
 typedef struct _K1XPMIC_COMMON
 {
@@ -391,6 +393,49 @@ K1PmicRegisterTimeCallback(_In_ PK1XPMIC_EXTENSION Extension)
 }
 
 static NTSTATUS
+K1PmicSelectCrystalClock(_In_ PK1XPMIC_EXTENSION Extension)
+{
+    LARGE_INTEGER Delay;
+    UCHAR Control = 0, Wanted, Initial = 0;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Extension->HasPmic);
+
+    K1PmicLock(Extension);
+    Status = K1PmicAccess(Extension, P1_RTC_CONTROL, &Control, 1, FALSE);
+    Initial = Control;
+    if (NT_SUCCESS(Status) && !(Control & P1_RTC_CONTROL_CRYSTAL))
+    {
+        Wanted = (UCHAR)(Control | P1_RTC_CONTROL_CRYSTAL);
+        Status = K1PmicAccess(Extension, P1_RTC_CONTROL, &Wanted, 1, TRUE);
+        if (NT_SUCCESS(Status))
+        {
+            Control = Wanted;
+            Delay.QuadPart = -10000LL * K1XPMIC_CRYSTAL_START_MS;
+            KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+        }
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Wanted = P1RtcLpoControl(Control);
+        if (Wanted != Control)
+            Status = K1PmicAccess(Extension, P1_RTC_CONTROL, &Wanted, 1, TRUE);
+        if (NT_SUCCESS(Status))
+            Control = Wanted;
+    }
+    K1PmicUnlock(Extension);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT((Control & P1RtcLpoControl(0)) == P1RtcLpoControl(0));
+    DPRINT1("K1XPMIC: 32 kHz clock from the crystal (RTC_CTRL 0x%02x -> 0x%02x)\n", Initial, Control);
+    if (P1RtcLpoControl(Initial) != Initial)
+        DPRINT1("K1XPMIC: WARNING: the boot firmware did not select the 32 kHz crystal; "
+                "devices powered before this point started on the internal clock\n");
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
 K1PmicStart(_In_ PK1XPMIC_EXTENSION Extension, _In_ PIO_STACK_LOCATION Stack)
 {
     PCM_RESOURCE_LIST Resources = Stack->Parameters.StartDevice.AllocatedResourcesTranslated;
@@ -422,6 +467,10 @@ K1PmicStart(_In_ PK1XPMIC_EXTENSION Extension, _In_ PIO_STACK_LOCATION Stack)
         return Status;
     }
     Extension->HasPmic = TRUE;
+
+    Status = K1PmicSelectCrystalClock(Extension);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("K1XPMIC: 32 kHz crystal not selected 0x%08lx\n", Status);
 
     K1PmicLock(Extension);
     Status = K1PmicReadTime(Extension, &Time);
