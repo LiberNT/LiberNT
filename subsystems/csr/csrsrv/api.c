@@ -293,8 +293,6 @@ CsrpRegisterSessionClient(IN PCLIENT_ID ClientId)
     if (!NT_SUCCESS(Status)) goto Cleanup;
     Status = NtQueryInformationThread(hThread, ThreadTimes, &KernelTimes, sizeof(KernelTimes), NULL);
     if (!NT_SUCCESS(Status)) goto Cleanup;
-    Status = NtSetInformationProcess(hProcess, ProcessExceptionPort, &CsrApiPort, sizeof(CsrApiPort));
-    if (!NT_SUCCESS(Status)) goto Cleanup;
 
     CsrAcquireProcessLock();
     if (CsrLocateThreadByClientId(NULL, ClientId))
