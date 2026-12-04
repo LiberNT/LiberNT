@@ -31,6 +31,7 @@ option(HOST_TEST_DHCPCSVC "Build native DHCP client tests" ON)
 option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
 option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
+option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_STORPORT "Build native Storport tests" ON)
@@ -54,6 +55,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_IEXPLORE)
     add_subdirectory(iexplore)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_EXPLORER)
+    add_subdirectory(explorer)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_EXT4)
