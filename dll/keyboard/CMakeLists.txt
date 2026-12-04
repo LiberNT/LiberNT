@@ -178,6 +178,9 @@ target_compile_definitions(kbdyak PRIVATE KBDRU_SAKHA)
 add_keyboard_layout(kbdbhc kbdycc)
 target_compile_definitions(kbdbhc PRIVATE KBDYCC_BOSNIAN_CYRILLIC)
 
+add_keyboard_layout(kbdcher kbdus)
+target_compile_definitions(kbdcher PRIVATE KBDUS_CHEROKEE_NATION)
+
 add_keyboard_layout(kbdnzl kbdus)
 target_compile_definitions(kbdnzl PRIVATE KBDUS_AOTEAROA)
 
