@@ -282,6 +282,7 @@ _FUNCTION_ {
 	    int h_prefix = 0;
 	    int l_prefix = 0;
 	    int L_prefix = 0;
+	    int w_prefix = 0;
 	    int prefix_finished = 0;
 	    int I64_prefix = 0;
 	    int width_score = 0;
@@ -329,8 +330,8 @@ _FUNCTION_ {
 			prefix_finished = 1;
 		    }
 		    break;
-		case 'w': width_score++; break;
-		case 'L': L_prefix = 1; break;
+		case 'w': w_prefix++; width_score++; break;
+		case 'L': L_prefix++; break;
 		case 'I':
 		    if (*(format + 1) == '6' &&
 			*(format + 2) == '4') {
@@ -482,6 +483,7 @@ _FUNCTION_ {
                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
 #endif
                     int negative = 0;
+                    int float_width_score = width_score - w_prefix + L_prefix;
                     struct fpnum fp;
                     double cur;
 
@@ -527,7 +529,7 @@ _FUNCTION_ {
 
                     st = 1;
                     if (!suppress) {
-                        if (L_prefix || l_prefix) _SET_NUMBER_(double);
+                        if (float_width_score) _SET_NUMBER_(double);
                         else _SET_NUMBER_(float);
                     }
                 }
