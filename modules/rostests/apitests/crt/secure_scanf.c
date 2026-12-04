@@ -3053,6 +3053,95 @@ test_bounded_mb_conversion(void)
 }
 
 
+
+static void
+test_bounded_nul_float(void)
+{
+    static const struct { const char *name; const char *input; unsigned size; unsigned length; int ret; int count; unsigned ch; } cases[] = {
+        { "digit-len1", "1\0x", 3, 1, 1, 1, 0x5a },
+        { "digit-len2", "1\0x", 3, 2, 2, 1, 0x00 },
+        { "digit-len3", "1\0x", 3, 3, 2, 1, 0x00 },
+        { "exp-len2", "1e\0x", 4, 2, 1, 2, 0x5a },
+        { "exp-len3", "1e\0x", 4, 3, 2, 2, 0x00 },
+        { "exp-len4", "1e\0x", 4, 4, 2, 2, 0x00 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float f;
+        unsigned bits, k;
+        int r, e, count;
+        char ch;
+        wchar_t winput[8], wformat[16], wch;
+        f = 9.0f;
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, "%f%n%c", &f, &count, &ch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == 0x3f800000 && count == cases[i].count,
+           "ln-nulf-%s ret=%d errno=%d bits=%08x count=%d\n", cases[i].name, r, e, bits, count);
+        ok((unsigned char)ch == cases[i].ch, "ln-nulf-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; k < cases[i].size; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; "%f%n%c"[k]; k++) wformat[k] = (unsigned char)"%f%n%c"[k];
+        wformat[k] = 0;
+        f = 9.0f;
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &f, &count, &wch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == 0x3f800000 && count == cases[i].count,
+           "lw-nulf-%s ret=%d errno=%d bits=%08x count=%d\n", cases[i].name, r, e, bits, count);
+        ok((unsigned)wch == cases[i].ch, "lw-nulf-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+static void
+test_bounded_nul_mb_conversion(void)
+{
+    static const struct { const char *name; unsigned length; const char *format; int ret; int err; int count; unsigned out0; unsigned out1; unsigned out2; unsigned ch; } cases[] = {
+        { "c-trunc", 1, "%lc%n%c", 1, 0, 2, 0x30fb, 0x5a, 0x5a, 0x5a },
+        { "c-nul", 2, "%lc%n%c", 1, 42, 2, 0x003f, 0x5a, 0x5a, 0x5a },
+        { "c-nulx", 3, "%lc%n%c", 2, 42, 2, 0x003f, 0x5a, 0x5a, 0x78 },
+        { "s-trunc", 1, "%ls%n", 1, 0, 2, 0x30fb, 0, 0x5a, 0x5a },
+        { "s-nul", 2, "%ls%n", 1, 42, 2, 0x003f, 0, 0x5a, 0x5a },
+        { "s-nulx", 3, "%ls%n", 1, 42, 3, 0x003f, 0x78, 0, 0x5a },
+        { "set-trunc", 1, "%l[\x82]%n", 1, 0, 2, 0x30fb, 0, 0x5a, 0x5a },
+        { "set-nul", 2, "%l[\x82]%n", 1, 42, 2, 0x003f, 0, 0x5a, 0x5a },
+        { "set-nulx", 3, "%l[\x82]%n", 1, 42, 2, 0x003f, 0, 0x5a, 0x5a },
+    };
+    unsigned int i;
+    char *loc;
+    ok(psetlocale != NULL, "setlocale missing\n");
+    loc = psetlocale ? psetlocale(LC_CTYPE, "Japanese_Japan.932") : NULL;
+    ok(loc != NULL, "Japanese_Japan.932 locale unavailable\n");
+    if (!loc)
+        return;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        wchar_t out[8];
+        int r, e, count;
+        char ch;
+        unsigned k;
+        for (k = 0; k < 8; k++) out[k] = L'Z';
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s("\x82\0x", cases[i].length, cases[i].format, out, 8u, &count, &ch, 1u);
+        e = errno;
+        ok(r == cases[i].ret && e == cases[i].err && count == cases[i].count,
+           "bnm-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok((unsigned)out[0] == cases[i].out0 && (unsigned)out[1] == cases[i].out1 &&
+           (unsigned)out[2] == cases[i].out2 && (unsigned char)ch == cases[i].ch,
+           "bnm-%s out=%04x,%04x,%04x ch=%02x\n", cases[i].name,
+           (unsigned)out[0], (unsigned)out[1], (unsigned)out[2], (unsigned char)ch);
+    }
+    psetlocale(LC_CTYPE, "C");
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3716,6 +3805,8 @@ START_TEST(secure_scanf)
     test_float_width_pushback();
     test_bounded_float_width_pushback();
     test_bounded_mb_conversion();
+    test_bounded_nul_float();
+    test_bounded_nul_mb_conversion();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
