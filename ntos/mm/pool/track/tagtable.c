@@ -18,7 +18,7 @@ PoolTagHash(ULONG Tag)
 {
     ULONG Hash = Tag * 0x9E3779B1UL;
 
-    return (Hash >> 16) & (POOL_TAG_TABLE_ENTRIES - 2);
+    return (ULONG)(((ULONG64)Hash * (POOL_TAG_TABLE_ENTRIES - 1)) >> 32);
 }
 
 VOID

@@ -124,6 +124,101 @@ TestTrackGrowth(POOL_TAG_TABLE *Tables)
     CHECK(Usage.Bytes[1] == 0);
 }
 
+static
+ULONG
+TrackSingleTagSlot(POOL_TAG_TABLE *Table, ULONG Tag)
+{
+    ULONG Found = POOL_TAG_TABLE_ENTRIES;
+    ULONG i;
+
+    PoolTagTrackerInitialize(&Tracker);
+    CHECK(PoolTagTrackerAddTable(&Tracker, Table));
+    PoolTagCharge(&Tracker, Tag, 0, 16);
+
+    for (i = 0; i < POOL_TAG_TABLE_ENTRIES - 1; i++)
+    {
+        if ((ULONG)Table->Entry[i].Tag == Tag)
+        {
+            CHECK(Found == POOL_TAG_TABLE_ENTRIES);
+            Found = i;
+        }
+    }
+
+    CHECK(Found < POOL_TAG_TABLE_ENTRIES - 1);
+    CHECK((ULONG)Table->Entry[POOL_TAG_TABLE_ENTRIES - 1].Tag == POOL_TAG_OVERFLOW);
+    CHECK(Table->Entry[POOL_TAG_TABLE_ENTRIES - 1].Allocations[0] == 0);
+    return Found;
+}
+
+static
+void
+TestTrackHashDistribution(POOL_TAG_TABLE *Table)
+{
+    static const ULONG EdgeTags[] = { 1u, 0x7FFFFFFFu, 0x80000000u, 0xFFFFFFFFu };
+    UCHAR Seen[POOL_TAG_TABLE_ENTRIES];
+    POOL_TAG_USAGE Usage;
+    ULONG OddHomes = 0;
+    ULONG EvenHomes = 0;
+    ULONG DistinctTop = 0;
+    ULONG i;
+
+    PoolHostProcessor = 0;
+
+    for (i = 0; i < 128; i++)
+    {
+        ULONG Slot = TrackSingleTagSlot(Table, 0x54000001u + i);
+
+        if (Slot & 1)
+            OddHomes++;
+        else
+            EvenHomes++;
+    }
+    CHECK(OddHomes >= 32);
+    CHECK(EvenHomes >= 32);
+
+    memset(Seen, 0, sizeof(Seen));
+    for (i = 0; i < 64; i++)
+    {
+        ULONG Slot = TrackSingleTagSlot(Table, ((i + 1u) << 24) | 0x006F6F50u);
+
+        if (!Seen[Slot])
+        {
+            Seen[Slot] = 1;
+            DistinctTop++;
+        }
+    }
+    CHECK(DistinctTop >= 48);
+
+    PoolTagTrackerInitialize(&Tracker);
+    CHECK(PoolTagTrackerAddTable(&Tracker, Table));
+    for (i = 0; i < RTL_NUMBER_OF(EdgeTags); i++)
+        PoolTagCharge(&Tracker, EdgeTags[i], 0, 32);
+    for (i = 0; i < RTL_NUMBER_OF(EdgeTags); i++)
+    {
+        CHECK(PoolTagQuery(&Tracker, EdgeTags[i], &Usage));
+        CHECK(Usage.Allocations[0] == 1 && Usage.Bytes[0] == 32);
+    }
+    CHECK(!PoolTagQuery(&Tracker, POOL_TAG_OVERFLOW, &Usage));
+    PoolTagCharge(&Tracker, 0, 0, 16);
+    PoolTagCharge(&Tracker, POOL_TAG_OVERFLOW, 0, 24);
+    CHECK(PoolTagQuery(&Tracker, POOL_TAG_OVERFLOW, &Usage));
+    CHECK(Usage.Allocations[0] == 2 && Usage.Bytes[0] == 40);
+
+    PoolTagTrackerInitialize(&Tracker);
+    CHECK(PoolTagTrackerAddTable(&Tracker, Table));
+    for (i = 0; i < POOL_TAG_TABLE_ENTRIES - 1; i++)
+        PoolTagCharge(&Tracker, 0x20000001u + i, 0, 8);
+    CHECK(!PoolTagQuery(&Tracker, POOL_TAG_OVERFLOW, &Usage));
+    PoolTagCharge(&Tracker, 0x30000001u, 0, 8);
+    CHECK(PoolTagQuery(&Tracker, POOL_TAG_OVERFLOW, &Usage));
+    CHECK(Usage.Allocations[0] == 1 && Usage.Bytes[0] == 8);
+    for (i = 0; i < POOL_TAG_TABLE_ENTRIES - 1; i++)
+    {
+        CHECK(PoolTagQuery(&Tracker, 0x20000001u + i, &Usage));
+        CHECK(Usage.Allocations[0] == 1 && Usage.Bytes[0] == 8);
+    }
+}
+
 void
 TestTrack(void)
 {
@@ -160,6 +255,7 @@ TestTrack(void)
     }
 
     TestTrackGrowth(Tables);
+    TestTrackHashDistribution(&Tables[0]);
 
     PoolTagTrackerInitialize(&Tracker);
     CHECK(PoolTagTrackerAddTable(&Tracker, &Tables[0]));
