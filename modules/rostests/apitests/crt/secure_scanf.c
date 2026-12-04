@@ -2431,6 +2431,101 @@ test_float_prefixes(void)
     check_float_prefix_case("fp-hhlw", "hhlw", double15);
 }
 
+
+static void
+check_count_prefix_case(const char *name, const char *seq, const void *expected)
+{
+    union { unsigned char b[32]; long long v; } u;
+    char format[56], label[80];
+    wchar_t wf[80];
+    unsigned k;
+    int r, e;
+
+    sprintf(format, "%%*3d%%%sn", seq);
+    for (k = 0; format[k]; k++)
+        wf[k] = (unsigned char)format[k];
+    wf[k] = 0;
+    memset(u.b, 'Z', sizeof(u.b));
+    errno = 0;
+    r = psscanf_s("123x", format, u.b);
+    e = errno;
+    sprintf(label, "n-%s", name);
+    check_valid_count_bytes(label, r, e, u.b, expected, 12);
+    memset(u.b, 'Z', sizeof(u.b));
+    errno = 0;
+    r = pswscanf_s(L"123x", wf, u.b);
+    e = errno;
+    sprintf(label, "w-%s", name);
+    check_valid_count_bytes(label, r, e, u.b, expected, 12);
+}
+
+static void
+test_count_prefixes(void)
+{
+    static const unsigned char count_int[] = { 0x03, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char count_short[] = { 0x03, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char count_zero64[] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z' };
+
+    check_count_prefix_case("np-base", "", count_int);
+    check_count_prefix_case("np-h", "h", count_short);
+    check_count_prefix_case("np-hh", "hh", count_int);
+    check_count_prefix_case("np-l", "l", count_int);
+    check_count_prefix_case("np-ll", "ll", count_zero64);
+    check_count_prefix_case("np-w", "w", count_int);
+    check_count_prefix_case("np-hl", "hl", count_int);
+    check_count_prefix_case("np-lh", "lh", count_int);
+    check_count_prefix_case("np-hw", "hw", count_short);
+    check_count_prefix_case("np-wh", "wh", count_short);
+    check_count_prefix_case("np-lw", "lw", count_int);
+    check_count_prefix_case("np-wl", "wl", count_int);
+    check_count_prefix_case("np-L", "L", count_int);
+    check_count_prefix_case("np-Lh", "Lh", count_int);
+    check_count_prefix_case("np-hL", "hL", count_int);
+    check_count_prefix_case("np-Ll", "Ll", count_int);
+    check_count_prefix_case("np-lL", "lL", count_int);
+    check_count_prefix_case("np-Lw", "Lw", count_int);
+    check_count_prefix_case("np-wL", "wL", count_int);
+    check_count_prefix_case("np-hhh", "hhh", count_int);
+    check_count_prefix_case("np-lll", "lll", count_zero64);
+    check_count_prefix_case("np-www", "www", count_int);
+    check_count_prefix_case("np-hhl", "hhl", count_short);
+    check_count_prefix_case("np-hlh", "hlh", count_short);
+    check_count_prefix_case("np-lhh", "lhh", count_short);
+    check_count_prefix_case("np-llh", "llh", count_zero64);
+    check_count_prefix_case("np-lhl", "lhl", count_int);
+    check_count_prefix_case("np-hll", "hll", count_zero64);
+    check_count_prefix_case("np-ww", "ww", count_int);
+    check_count_prefix_case("np-LL", "LL", count_int);
+    check_count_prefix_case("np-LLh", "LLh", count_int);
+    check_count_prefix_case("np-Lhh", "Lhh", count_short);
+    check_count_prefix_case("np-hLh", "hLh", count_short);
+    check_count_prefix_case("np-lLh", "lLh", count_int);
+    check_count_prefix_case("np-Lwh", "Lwh", count_int);
+    check_count_prefix_case("np-Lhw", "Lhw", count_int);
+    check_count_prefix_case("np-wLh", "wLh", count_int);
+    check_count_prefix_case("np-lww", "lww", count_int);
+    check_count_prefix_case("np-hww", "hww", count_short);
+    check_count_prefix_case("np-wwh", "wwh", count_short);
+    check_count_prefix_case("np-LLhh", "LLhh", count_int);
+    check_count_prefix_case("np-lLhh", "lLhh", count_int);
+    check_count_prefix_case("np-Lll", "Lll", count_zero64);
+    check_count_prefix_case("np-llL", "llL", count_zero64);
+    check_count_prefix_case("np-hlw", "hlw", count_int);
+    check_count_prefix_case("np-lhw", "lhw", count_int);
+    check_count_prefix_case("np-hhlw", "hhlw", count_short);
+    check_count_prefix_case("np-I32", "I32", count_int);
+    check_count_prefix_case("np-I64", "I64", count_zero64);
+    check_count_prefix_case("np-j", "j", count_zero64);
+    check_count_prefix_case("np-hI64", "hI64", count_zero64);
+    check_count_prefix_case("np-I64h", "I64h", count_zero64);
+    check_count_prefix_case("np-lI64", "lI64", count_zero64);
+    check_count_prefix_case("np-I64l", "I64l", count_zero64);
+    check_count_prefix_case("np-hhw", "hhw", count_int);
+    check_count_prefix_case("np-hhww", "hhww", count_int);
+    check_count_prefix_case("np-hlhh", "hlhh", count_int);
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3110,4 +3205,5 @@ START_TEST(secure_scanf)
     test_char3_width_prefixes();
     test_char_edges();
     test_float_prefixes();
+    test_count_prefixes();
 }
