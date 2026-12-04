@@ -131,6 +131,9 @@ KMT_TESTFUNC Test_PsKernelExtras2;
 KMT_TESTFUNC Test_IoKernelExtras2;
 KMT_TESTFUNC Test_FsRtlNotifyLite;
 KMT_TESTFUNC Test_IoBoostAndBootDevice;
+KMT_TESTFUNC Test_PoFxDeviceRelation;
+KMT_TESTFUNC Test_SeStringSidNames2;
+KMT_TESTFUNC Test_WheaFatalReport;
 KMT_TESTFUNC Test_IoStartDependencyReserve;
 KMT_TESTFUNC Test_IoStartDependencyResolve;
 KMT_TESTFUNC Test_ExPushLock;
@@ -724,6 +727,9 @@ const KMT_TEST TestList[] =
     { "IoKernelExtras2",               Test_IoKernelExtras2 },
     { "FsRtlNotifyLite",               Test_FsRtlNotifyLite },
     { "IoBoostAndBootDevice",          Test_IoBoostAndBootDevice },
+    { "PoFxDeviceRelation",            Test_PoFxDeviceRelation },
+    { "SeStringSidNames2",             Test_SeStringSidNames2 },
+    { "-WheaFatalReport",              Test_WheaFatalReport },
     { "-IoStartDependencyReserve",     Test_IoStartDependencyReserve },
     { "-IoStartDependencyResolve",     Test_IoStartDependencyResolve },
     { "ExPushLock",                         Test_ExPushLock },

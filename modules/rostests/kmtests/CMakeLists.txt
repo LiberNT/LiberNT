@@ -464,6 +464,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlNotifyLite.c
     ntos_io/IoBoostAndBootDevice.c
     ntos_io/IoStartDependency.c
+    ntos_po/PoFxDeviceRelation.c
     ntos_se/SeAccessCheck.c
     ntos_se/SeExtras.c
     ntos_se/SeHelpers.c

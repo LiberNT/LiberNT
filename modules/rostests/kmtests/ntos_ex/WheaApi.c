@@ -192,6 +192,17 @@ TestDeviceDriverSource(
             skip(FALSE, "WheaReportHwErrorDeviceDriverEx missing\n");
         }
 
+        {
+            typedef NTSTATUS (NTAPI *PREPORT_FATAL)(ULONG, PDEVICE_OBJECT, PUCHAR, ULONG, PUCHAR, ULONG, LPGUID, ULONG, ULONG_PTR, LPSTR, PVOID);
+            UNICODE_STRING FatalName = RTL_CONSTANT_STRING(L"WheaReportFatalHwErrorDeviceDriverEx");
+            PREPORT_FATAL pReportFatal = MmGetSystemRoutineAddress(&FatalName);
+
+            if (pReportFatal)
+                ok_eq_hex(pReportFatal(0x7FFFFF00, DeviceObject, Data, sizeof(Data), NULL, 0, &Section, 0, 0, NULL, NULL), STATUS_INSUFFICIENT_RESOURCES);
+            else
+                skip(FALSE, "WheaReportFatalHwErrorDeviceDriverEx missing\n");
+        }
+
         if (pGetSource)
         {
             ok_eq_pointer(pGetSource(0x7FFFFF00), NULL);
@@ -295,6 +306,43 @@ TestMiscExports(VOID)
     ok_eq_hex(NtCopyFileChunk(NULL, NULL, NULL, &IoStatus, 0, &Offset, &Offset, NULL, NULL, 0), STATUS_ACCESS_VIOLATION);
 
     trace("VslDeleteSecureSection(NULL): %lx\n", VslDeleteSecureSection(NULL));
+}
+
+/* Ends in the stop it tests, so it only runs when asked for by name */
+START_TEST(WheaFatalReport)
+{
+    typedef NTSTATUS (NTAPI *PREPORT_FATAL)(ULONG, PDEVICE_OBJECT, PUCHAR, ULONG, PUCHAR, ULONG, LPGUID, ULONG, ULONG_PTR, LPSTR, PVOID);
+    UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Device\\LiberNTWheaFatalTest");
+    UNICODE_STRING ReportName = RTL_CONSTANT_STRING(L"WheaReportFatalHwErrorDeviceDriverEx");
+    PREPORT_FATAL pReportFatal = MmGetSystemRoutineAddress(&ReportName);
+    WHEA_ERROR_SOURCE_CONFIGURATION_DEVICE_DRIVER Config;
+    GUID Section = { 0x11111111, 0x2222, 0x3333, { 4, 4, 4, 4, 4, 4, 4, 4 } };
+    UCHAR Data[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    PDEVICE_OBJECT DeviceObject = NULL;
+    NTSTATUS Status;
+
+    if (!pReportFatal)
+    {
+        skip(FALSE, "WheaReportFatalHwErrorDeviceDriverEx missing\n");
+        return;
+    }
+
+    Status = IoCreateDevice(KmtDriverObject, 0, &DeviceName, FILE_DEVICE_UNKNOWN, 0, FALSE, &DeviceObject);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    RtlZeroMemory(&Config, sizeof(Config));
+    Config.Version = WHEA_DEVICE_DRIVER_CONFIG_V2;
+    Config.Initialize = TestInitialize;
+    Config.Uninitialize = TestUninitialize;
+    Config.MaxSectionDataLength = 16;
+    Config.MaxSectionsPerReport = 2;
+    InitializedId = 0;
+    ok_eq_hex(WheaAddErrorSourceDeviceDriver((PVOID)0x1234, &Config, 1), STATUS_SUCCESS);
+
+    pReportFatal(InitializedId, DeviceObject, Data, sizeof(Data), NULL, 0, &Section, 0, 0, "Fatal", NULL);
+    ok(FALSE, "the system went on after a fatal hardware error report\n");
 }
 
 START_TEST(WheaApi)

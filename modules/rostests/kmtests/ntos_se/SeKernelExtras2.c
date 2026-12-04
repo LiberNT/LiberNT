@@ -164,6 +164,56 @@ TestAccessInformation(VOID)
     PsDereferencePrimaryToken(Token);
 }
 
+/* TODO: not run on Windows 11: its reference system has no security authority and never returns from these lookups */
+START_TEST(SeStringSidNames2)
+{
+    PSTRING_TO_SID pConvert = Routine(L"SeConvertStringSidToSid");
+    PSID Sid;
+    NTSTATUS Status;
+
+    if (!pConvert)
+    {
+        skip(FALSE, "SeConvertStringSidToSid missing\n");
+        return;
+    }
+
+    Sid = NULL;
+    Status = pConvert(L"SY", &Sid);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status) && Sid != NULL)
+    {
+        ok_eq_uint(*RtlSubAuthorityCountSid(Sid), 1);
+        ok_eq_ulong(*RtlSubAuthoritySid(Sid, 0), 18UL);
+        ExFreePool(Sid);
+    }
+
+    Sid = NULL;
+    Status = pConvert(L"ba", &Sid);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status) && Sid != NULL)
+    {
+        ok_eq_uint(*RtlSubAuthorityCountSid(Sid), 2);
+        ok_eq_ulong(*RtlSubAuthoritySid(Sid, 0), 32UL);
+        ok_eq_ulong(*RtlSubAuthoritySid(Sid, 1), 544UL);
+        ExFreePool(Sid);
+    }
+
+    Sid = (PSID)1;
+    ok_eq_hex(pConvert(L"S-1-5-18x", &Sid), STATUS_INVALID_SID);
+    ok_eq_pointer(Sid, NULL);
+    Sid = (PSID)1;
+    ok_eq_hex(pConvert(L"ZZ", &Sid), STATUS_INVALID_SID);
+    ok_eq_pointer(Sid, NULL);
+    Sid = (PSID)1;
+    ok_eq_hex(pConvert(L"SYX", &Sid), STATUS_INVALID_SID);
+    Sid = (PSID)1;
+    ok_eq_hex(pConvert(L"", &Sid), STATUS_INVALID_SID);
+    Sid = (PSID)1;
+    ok_eq_hex(pConvert(L"S-2-5-18", &Sid), STATUS_INVALID_SID);
+    Sid = (PSID)1;
+    ok_eq_hex(pConvert(L"S-1-5-", &Sid), STATUS_INVALID_SID);
+}
+
 START_TEST(SeStringSid2)
 {
     TestStringSid();
