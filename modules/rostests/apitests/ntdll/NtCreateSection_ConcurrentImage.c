@@ -84,49 +84,49 @@ ImageTransfer(
     return NT_SUCCESS(Status) ? Information.TransferAddress : NULL;
 }
 
-START_TEST(NtCreateSection_ConcurrentImage)
+/* The creators would otherwise also pay for writing back what the copy left in the cache */
+static
+BOOL
+FlushCopy(
+    _In_ PCWSTR Path)
 {
-    WCHAR Source[MAX_PATH], TempDir[MAX_PATH], Single[MAX_PATH], Shared[MAX_PATH];
-    CREATOR Creators[CREATORS];
+    HANDLE File;
+    BOOL Flushed;
+
+    File = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Flushed = FlushFileBuffers(File);
+    CloseHandle(File);
+    return Flushed;
+}
+
+static
+BOOLEAN
+RunCreators(
+    _In_reads_(CREATORS) PCWSTR *Paths,
+    _Out_writes_(CREATORS) PCREATOR Creators,
+    _Out_ PULONG64 MedianCpu)
+{
     HANDLE Threads[CREATORS];
-    HANDLE Start, Section;
+    HANDLE Start;
     volatile LONG Ready = 0;
-    ULONG64 SingleCpu, TotalCpu = 0;
-    PVOID Transfer = NULL;
-    NTSTATUS Status;
-    ULONG Length, i, Started = 0;
+    ULONG64 Cpu[CREATORS], Value;
+    ULONG i, j, Started = 0;
 
-    Length = GetSystemDirectoryW(Source, ARRAYSIZE(Source));
-    if (!Length || Length + ARRAYSIZE(L"\\shell32.dll") > ARRAYSIZE(Source))
-    {
-        skip("Invalid system directory length %lu\n", Length);
-        return;
-    }
-    wcscpy(Source + Length, L"\\shell32.dll");
-
-    ok(GetTempPathW(ARRAYSIZE(TempDir), TempDir) != 0, "GetTempPathW failed %lu\n", GetLastError());
-    ok(GetTempFileNameW(TempDir, L"ics", 0, Single) != 0, "GetTempFileNameW failed %lu\n", GetLastError());
-    ok(GetTempFileNameW(TempDir, L"ics", 0, Shared) != 0, "GetTempFileNameW failed %lu\n", GetLastError());
-    ok(CopyFileW(Source, Single, FALSE), "CopyFileW failed %lu\n", GetLastError());
-    ok(CopyFileW(Source, Shared, FALSE), "CopyFileW failed %lu\n", GetLastError());
-
-    Status = CreateImageSection(Single, &Section, &SingleCpu);
-    ok_ntstatus(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-    NtClose(Section);
-
+    *MedianCpu = 0;
+    for (i = 0; i < CREATORS; i++)
+        Creators[i].Section = NULL;
     Start = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Start != NULL, "CreateEventW failed %lu\n", GetLastError());
     if (Start == NULL)
-        goto Cleanup;
+        return FALSE;
 
     for (i = 0; i < CREATORS; i++)
     {
-        Creators[i].Path = Shared;
+        Creators[i].Path = Paths[i];
         Creators[i].Start = Start;
         Creators[i].Ready = &Ready;
-        Creators[i].Section = NULL;
         Creators[i].Status = STATUS_PENDING;
         Creators[i].Cpu = 0;
         Threads[i] = CreateThread(NULL, 0, CreatorThread, &Creators[i], 0, NULL);
@@ -138,14 +138,56 @@ START_TEST(NtCreateSection_ConcurrentImage)
 
     while (Ready != (LONG)Started)
         Sleep(1);
-    Sleep(50);
     SetEvent(Start);
     WaitForMultipleObjects(Started, Threads, TRUE, INFINITE);
 
     for (i = 0; i < Started; i++)
     {
         ok_ntstatus(Creators[i].Status, STATUS_SUCCESS);
-        TotalCpu += Creators[i].Cpu;
+        CloseHandle(Threads[i]);
+        for (j = i, Value = Creators[i].Cpu; j > 0 && Cpu[j - 1] > Value; j--)
+            Cpu[j] = Cpu[j - 1];
+        Cpu[j] = Value;
+    }
+    CloseHandle(Start);
+    if (Started != 0)
+        *MedianCpu = Cpu[Started / 2];
+
+    ok(Started == CREATORS, "Started %lu of %u creators\n", Started, CREATORS);
+    return Started == CREATORS;
+}
+
+static
+VOID
+CloseCreators(
+    _Inout_updates_(CREATORS) PCREATOR Creators)
+{
+    ULONG i;
+
+    for (i = 0; i < CREATORS; i++)
+    {
+        if (Creators[i].Section != NULL)
+            NtClose(Creators[i].Section);
+        Creators[i].Section = NULL;
+    }
+}
+
+static
+VOID
+CompareCreators(
+    _In_reads_(CREATORS) PCWSTR *Shared,
+    _In_reads_(CREATORS) PCWSTR *Distinct)
+{
+    CREATOR Creators[CREATORS];
+    ULONG64 SharedCpu, DistinctCpu;
+    PVOID Transfer = NULL;
+    BOOLEAN Ran;
+    ULONG i;
+
+    /* Sixteen creators of one file against sixteen creators of as many files, under the same load */
+    Ran = RunCreators(Shared, Creators, &SharedCpu);
+    for (i = 0; Ran && i < CREATORS; i++)
+    {
         if (Creators[i].Section == NULL)
             continue;
         if (Transfer == NULL)
@@ -153,24 +195,58 @@ START_TEST(NtCreateSection_ConcurrentImage)
         else
             ok(ImageTransfer(Creators[i].Section) == Transfer, "Section %lu has a different image\n", i);
     }
+    CloseCreators(Creators);
+    if (!Ran)
+        return;
 
-    ok(Started == CREATORS, "Started %lu of %u creators\n", Started, CREATORS);
-    ok(SingleCpu != 0, "No cycles counted for one creation\n");
-    ok(TotalCpu <= 4 * SingleCpu,
-       "%lu concurrent creators used %I64u cycles, one creation used %I64u cycles\n",
-       Started, TotalCpu, SingleCpu);
-    trace("%lu concurrent creators used %I64u cycles, one creation used %I64u cycles\n",
-          Started, TotalCpu, SingleCpu);
+    Ran = RunCreators(Distinct, Creators, &DistinctCpu);
+    CloseCreators(Creators);
+    if (!Ran)
+        return;
 
-    for (i = 0; i < Started; i++)
+    /* A creator that finds the image being prepared waits for it instead of preparing it again */
+    ok(DistinctCpu != 0, "No cycles counted for the creators of distinct files\n");
+    ok(SharedCpu * 16 <= DistinctCpu,
+       "The median creator of one file used %I64u cycles, the median creator of distinct files %I64u cycles\n",
+       SharedCpu, DistinctCpu);
+    trace("The median creator of one file used %I64u cycles, the median creator of distinct files %I64u cycles\n",
+          SharedCpu, DistinctCpu);
+}
+
+START_TEST(NtCreateSection_ConcurrentImage)
+{
+    WCHAR Source[MAX_PATH], TempDir[MAX_PATH], Files[CREATORS + 1][MAX_PATH];
+    PCWSTR Shared[CREATORS], Distinct[CREATORS];
+    ULONG Length, i, Named = 0;
+    BOOL Copied = TRUE;
+
+    Length = GetModuleFileNameW(NULL, Source, ARRAYSIZE(Source));
+    if (!Length || Length >= ARRAYSIZE(Source))
     {
-        if (Creators[i].Section != NULL)
-            NtClose(Creators[i].Section);
-        CloseHandle(Threads[i]);
+        skip("GetModuleFileNameW failed %lu\n", GetLastError());
+        return;
     }
-    CloseHandle(Start);
 
-Cleanup:
-    DeleteFileW(Single);
-    DeleteFileW(Shared);
+    ok(GetTempPathW(ARRAYSIZE(TempDir), TempDir) != 0, "GetTempPathW failed %lu\n", GetLastError());
+    for (i = 0; Copied && i < CREATORS + 1; i++)
+    {
+        Copied = GetTempFileNameW(TempDir, L"ics", 0, Files[i]) != 0;
+        ok(Copied, "GetTempFileNameW failed %lu\n", GetLastError());
+        if (!Copied)
+            break;
+        Named++;
+        Copied = CopyFileW(Source, Files[i], FALSE) && FlushCopy(Files[i]);
+        ok(Copied, "Copying %ls failed %lu\n", Files[i], GetLastError());
+    }
+    for (i = 0; i < CREATORS; i++)
+    {
+        Shared[i] = Files[0];
+        Distinct[i] = Files[i + 1];
+    }
+
+    if (Copied)
+        CompareCreators(Shared, Distinct);
+
+    for (i = 0; i < Named; i++)
+        DeleteFileW(Files[i]);
 }
