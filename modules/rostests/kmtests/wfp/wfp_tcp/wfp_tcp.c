@@ -443,6 +443,211 @@ TestExportsAreCode(VOID)
     ok(Forwarded == 0, "%lu of %lu fwpkclnt.sys exports are forwarders\n", Forwarded, Total);
 }
 
+
+static
+ULONG
+CountAndCopyChain(
+    _In_ PNET_BUFFER_LIST Chain,
+    _Out_writes_bytes_(Capacity) UCHAR *Output,
+    _In_ ULONG Capacity)
+{
+    ULONG Total = 0;
+    ULONG Copied = 0;
+
+    while (Chain != NULL)
+    {
+        PNET_BUFFER NetBuffer;
+
+        for (NetBuffer = NET_BUFFER_LIST_FIRST_NB(Chain);
+             NetBuffer != NULL;
+             NetBuffer = NET_BUFFER_NEXT_NB(NetBuffer))
+        {
+            ULONG Left = NET_BUFFER_DATA_LENGTH(NetBuffer);
+            PMDL Mdl = NET_BUFFER_CURRENT_MDL(NetBuffer);
+            ULONG MdlOffset = NET_BUFFER_CURRENT_MDL_OFFSET(NetBuffer);
+
+            Total += Left;
+            while (Mdl != NULL && Left != 0)
+            {
+                ULONG Chunk = min(MmGetMdlByteCount(Mdl) - MdlOffset, Left);
+                PUCHAR Source;
+
+                if (Copied < Capacity)
+                {
+                    ULONG Part = min(Chunk, Capacity - Copied);
+                    Source = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
+                    if (Source == NULL)
+                    {
+                        return Total;
+                    }
+                    RtlCopyMemory(Output + Copied, Source + MdlOffset, Part);
+                    Copied += Part;
+                }
+                Left -= Chunk;
+                MdlOffset = 0;
+                Mdl = Mdl->Next;
+            }
+        }
+        Chain = NET_BUFFER_LIST_NEXT_NBL(Chain);
+    }
+    return Total;
+}
+
+static
+VOID
+TestStreamHelpers(VOID)
+{
+    static const UCHAR FirstA[] = "abcdef";
+    static const UCHAR FirstB[] = "ghijklmn";
+    static const UCHAR SecondData[] = "0123456789";
+    static const UCHAR Expected[] = "fghijkl12345";
+    NET_BUFFER_LIST_POOL_PARAMETERS Parameters;
+    NDIS_HANDLE Pool;
+    PNET_BUFFER_LIST First = NULL, Second = NULL, Clone = NULL;
+    PUCHAR BufferA = NULL, BufferB = NULL, BufferC = NULL;
+    PMDL MdlA = NULL, MdlB = NULL, MdlC = NULL;
+    FWPS_STREAM_DATA0 StreamData;
+    FWPS_PACKET_LIST_INFORMATION0 PacketInfo;
+    UCHAR Cloned[sizeof(Expected) - 1];
+    NTSTATUS Status;
+    ULONG Total;
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    Parameters.Header.Revision = NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+    Parameters.Header.Size = NDIS_SIZEOF_NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+    Parameters.ProtocolId = NDIS_PROTOCOL_ID_DEFAULT;
+    Parameters.fAllocateNetBuffer = TRUE;
+    Parameters.PoolTag = 'tcfW';
+    Pool = NdisAllocateNetBufferListPool(NULL, &Parameters);
+    ok(Pool != NULL, "NdisAllocateNetBufferListPool returned NULL\n");
+    if (Pool == NULL)
+    {
+        return;
+    }
+
+    BufferA = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(FirstA) - 1, 'tcfW');
+    BufferB = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(FirstB) - 1, 'tcfW');
+    BufferC = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(SecondData) - 1, 'tcfW');
+    ok(BufferA != NULL && BufferB != NULL && BufferC != NULL, "stream fixture allocation failed\n");
+    if (BufferA == NULL || BufferB == NULL || BufferC == NULL)
+    {
+        goto Cleanup;
+    }
+    RtlCopyMemory(BufferA, FirstA, sizeof(FirstA) - 1);
+    RtlCopyMemory(BufferB, FirstB, sizeof(FirstB) - 1);
+    RtlCopyMemory(BufferC, SecondData, sizeof(SecondData) - 1);
+
+    MdlA = IoAllocateMdl(BufferA, sizeof(FirstA) - 1, FALSE, FALSE, NULL);
+    MdlB = IoAllocateMdl(BufferB, sizeof(FirstB) - 1, FALSE, FALSE, NULL);
+    MdlC = IoAllocateMdl(BufferC, sizeof(SecondData) - 1, FALSE, FALSE, NULL);
+    ok(MdlA != NULL && MdlB != NULL && MdlC != NULL, "stream fixture MDL allocation failed\n");
+    if (MdlA == NULL || MdlB == NULL || MdlC == NULL)
+    {
+        goto Cleanup;
+    }
+    MmBuildMdlForNonPagedPool(MdlA);
+    MmBuildMdlForNonPagedPool(MdlB);
+    MmBuildMdlForNonPagedPool(MdlC);
+    MdlA->Next = MdlB;
+
+    First = NdisAllocateNetBufferAndNetBufferList(Pool, 0, 0, MdlA, 2, 10);
+    Second = NdisAllocateNetBufferAndNetBufferList(Pool, 0, 0, MdlC, 1, 8);
+    ok(First != NULL && Second != NULL, "stream fixture NBL allocation failed %p %p\n", First, Second);
+    if (First == NULL || Second == NULL)
+    {
+        goto Cleanup;
+    }
+    First->Next = Second;
+
+    RtlZeroMemory(&StreamData, sizeof(StreamData));
+    StreamData.netBufferListChain = First;
+    StreamData.dataLength = sizeof(Expected) - 1;
+    StreamData.dataOffset.netBufferList = First;
+    StreamData.dataOffset.netBuffer = NET_BUFFER_LIST_FIRST_NB(First);
+    StreamData.dataOffset.mdl = MdlA;
+    StreamData.dataOffset.mdlOffset = 5;
+    StreamData.dataOffset.netBufferOffset = 3;
+
+    Status = FwpsCloneStreamData0(&StreamData, NULL, NULL, 0, &Clone);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Clone != NULL, "FwpsCloneStreamData0 returned a NULL clone\n");
+    if (NT_SUCCESS(Status) && Clone != NULL)
+    {
+        RtlZeroMemory(Cloned, sizeof(Cloned));
+        Total = CountAndCopyChain(Clone, Cloned, sizeof(Cloned));
+        ok(Total == sizeof(Expected) - 1, "clone contains %lu bytes, expected %u\n", Total, (ULONG)sizeof(Expected) - 1);
+        ok(RtlCompareMemory(Cloned, Expected, sizeof(Expected) - 1) == sizeof(Expected) - 1,
+           "clone bytes do not match the indicated stream range\n");
+        ok(NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(First)) == 10 &&
+           NET_BUFFER_DATA_LENGTH(NET_BUFFER_LIST_FIRST_NB(Second)) == 8,
+           "clone changed the source data lengths\n");
+        FwpsDiscardClonedStreamData0(Clone, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+    }
+
+    /* Windows 11 10.0.26300 black-box pin: with QUERY_ALL_OUTBOUND the call
+     * succeeds, ipsecInformation is zeroed (no IPsec state), and
+     * fwpInformation is NOT written at all for a packet that carries no WFP
+     * injection metadata (the 0xff fill must survive). */
+    RtlFillMemory(&PacketInfo, sizeof(PacketInfo), 0xff);
+    Status = FwpsGetPacketListSecurityInformation0(First,
+                                                   FWPS_PACKET_LIST_INFORMATION_QUERY_ALL_OUTBOUND,
+                                                   &PacketInfo);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok(PacketInfo.ipsecInformation.flags == 0, "unexpected IPsec bits %08lx\n", PacketInfo.ipsecInformation.flags);
+        ok(PacketInfo.fwpInformation.isReinjected == 1, "fwpInformation written for a non-injected packet\n");
+    }
+    RtlFillMemory(&PacketInfo, sizeof(PacketInfo), 0xff);
+    Status = FwpsGetPacketListSecurityInformation0(First, 3, &PacketInfo);
+    ok_eq_hex(Status, STATUS_FWP_INVALID_FLAGS);
+    Status = FwpsGetPacketListSecurityInformation0(First, 0, &PacketInfo);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = FwpsGetPacketListSecurityInformation0(NULL, 0, &PacketInfo);
+    ok_eq_hex(Status, STATUS_FWP_NULL_POINTER);
+
+Cleanup:
+    if (Second != NULL)
+    {
+        if (First != NULL)
+        {
+            First->Next = NULL;
+        }
+        NdisFreeNetBufferList(Second);
+    }
+    if (First != NULL)
+    {
+        NdisFreeNetBufferList(First);
+    }
+    if (MdlC != NULL)
+    {
+        IoFreeMdl(MdlC);
+    }
+    if (MdlB != NULL)
+    {
+        IoFreeMdl(MdlB);
+    }
+    if (MdlA != NULL)
+    {
+        MdlA->Next = NULL;
+        IoFreeMdl(MdlA);
+    }
+    if (BufferC != NULL)
+    {
+        ExFreePoolWithTag(BufferC, 'tcfW');
+    }
+    if (BufferB != NULL)
+    {
+        ExFreePoolWithTag(BufferB, 'tcfW');
+    }
+    if (BufferA != NULL)
+    {
+        ExFreePoolWithTag(BufferA, 'tcfW');
+    }
+    NdisFreeNetBufferListPool(Pool);
+}
+
 static
 VOID
 TestSetup(
@@ -488,6 +693,7 @@ TestSetup(
     Status = FwpmTransactionCommit0(EngineHandle);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
+    TestStreamHelpers();
     TestRedirectHandle();
     TestExportsAreCode();
 }

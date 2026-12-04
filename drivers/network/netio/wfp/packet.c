@@ -129,6 +129,21 @@ WfpCreatePacket(
     return Packet;
 }
 
+BOOLEAN
+WfpPacketIsInjected(
+    _In_ const NET_BUFFER_LIST *NetBufferList)
+{
+    PWFP_PACKET Packet;
+    BOOLEAN Injected;
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Packet = WfpFindPacketLocked(NetBufferList);
+    Injected = Packet != NULL && Packet->Tag.Handle != NULL;
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    return Injected;
+}
+
 VOID
 WfpDereferencePacket(
     _In_ PWFP_PACKET Packet)

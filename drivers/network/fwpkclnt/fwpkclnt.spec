@@ -191,20 +191,20 @@
 @ stub FwpsCalloutRegisterWithoutDevice0
 @ stub FwpsCancelEndpointDeleteNotification0
 @ stub FwpsClassifyOptionSet0
-@ stub FwpsCloneStreamData0
+@ stdcall -thunk FwpsCloneStreamData0(ptr ptr ptr long ptr) netio.FwpsCloneStreamData0
 @ stub FwpsCompleteClassify0
 @ stub FwpsCompleteOperation0
 @ stdcall -thunk FwpsConstructIpHeaderForTransportPacket0(ptr long long ptr ptr long int64 ptr long long ptr long long) netio.FwpsConstructIpHeaderForTransportPacket0
 @ stdcall -thunk FwpsCopyStreamDataToBuffer0(ptr ptr ptr ptr) netio.FwpsCopyStreamDataToBuffer0
 @ stdcall -thunk FwpsDereferenceNetBufferList0(ptr long) netio.FwpsDereferenceNetBufferList0
 @ stub FwpsDereferencevSwitchPacketContext0
-@ stub FwpsDiscardClonedStreamData0
+@ stdcall -thunk FwpsDiscardClonedStreamData0(ptr long long) netio.FwpsDiscardClonedStreamData0
 @ stub FwpsFlowAbort0
 @ stdcall -thunk FwpsFlowAssociateContext0(int64 long long int64) netio.FwpsFlowAssociateContext0
 @ stdcall -thunk FwpsFlowRemoveContext0(int64 long long) netio.FwpsFlowRemoveContext0
 @ stub FwpsForceReclassifyLayer0
 @ stub FwpsFreeMemory0
-@ stub FwpsGetPacketListSecurityInformation0
+@ stdcall -thunk FwpsGetPacketListSecurityInformation0(ptr long ptr) netio.FwpsGetPacketListSecurityInformation0
 @ stub FwpsIPSecGetPacketListSecurityInformation
 @ stub FwpsInjectForwardAsync0
 @ stub FwpsInjectMacReceiveAsync0

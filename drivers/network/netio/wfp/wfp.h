@@ -210,6 +210,10 @@ VOID
 WfpDereferencePacket(
     _In_ PWFP_PACKET Packet);
 
+BOOLEAN
+WfpPacketIsInjected(
+    _In_ const NET_BUFFER_LIST *NetBufferList);
+
 NTSTATUS
 WfpQueryFilter(
     _In_ HANDLE EngineHandle,

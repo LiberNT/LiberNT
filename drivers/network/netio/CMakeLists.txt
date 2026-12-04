@@ -17,6 +17,7 @@ list(APPEND SOURCE
     wfp/engine.c
     wfp/flow.c
     wfp/packet.c
+    wfp/stream.c
     wfp/layers.c
     fwp_ipsec.c
     iphlp.c
