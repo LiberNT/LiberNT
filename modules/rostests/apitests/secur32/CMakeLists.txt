@@ -3,6 +3,7 @@ list(APPEND SOURCE
     LogonFailure.c
     LogonRights.c
     LogonTypes.c
+    LsaClientExit.c
     Negotiate.c
     S4ULogon.c
     TargetInfo.c
