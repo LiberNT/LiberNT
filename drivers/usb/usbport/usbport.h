@@ -1534,11 +1534,6 @@ USBPORT_DisarmHcWake(
 
 VOID
 NTAPI
-USBPORT_DoSetPowerD0(
-  IN PDEVICE_OBJECT FdoDevice);
-
-VOID
-NTAPI
 USBPORT_HcWakeDpc(
   IN PRKDPC Dpc,
   IN PVOID DeferredContext,
