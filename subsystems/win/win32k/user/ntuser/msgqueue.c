@@ -1238,6 +1238,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    PUSER_SENT_MESSAGE SaveMsg, Message;
    NTSTATUS WaitStatus;
    LARGE_INTEGER Timeout;
+   ULONGLONG Deadline;
    PLIST_ENTRY Entry;
    PWND pWnd;
    BOOLEAN SwapStateEnabled = FALSE;
@@ -1318,6 +1319,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    }
 
    Timeout.QuadPart = Int32x32To64(-10000,uTimeout); // Pass SMTO test with a TO of 0x80000000.
+   Deadline = KeQueryInterruptTime() - Timeout.QuadPart;
    TRACE("Timeout val %lld\n",Timeout.QuadPart);
 
    Message->Msg.hwnd = Wnd;
@@ -1414,6 +1416,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
       do
       {
+         if (uTimeout && Timeout.QuadPart <= 0)
+         {
+            ULONGLONG Now = KeQueryInterruptTime();
+            Timeout.QuadPart = (Now >= Deadline) ? 0 : -(LONGLONG)(Deadline - Now);
+         }
+
          UserLeaveCo();
 
          WaitStatus = KeWaitForMultipleObjects( 3,
@@ -1430,7 +1438,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          if (WaitStatus == STATUS_TIMEOUT)
          {
             if ((Flags & SMTO_NOTIMEOUTIFNOTHUNG) && !MsqIsHung(ptirec, MSQ_HUNG))
+            {
+               Deadline = KeQueryInterruptTime() - Int32x32To64(-10000, uTimeout);
                continue;
+            }
 
             /* Look up if the message has not yet been dispatched, if so
                make sure it can't pass a result and it must not set the completion event anymore */
