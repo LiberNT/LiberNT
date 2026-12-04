@@ -562,7 +562,8 @@ test_RawSMBios(VOID)
 {
     static UCHAR Raw[64 * 1024];
     const UCHAR *Structure, *End, *Next;
-    UINT Size, Returned, Seen = 0;
+    UINT Size, Returned, Seen = 0, Count = 0;
+    BOOL Terminated = FALSE;
 
     Size = pGetSystemFirmwareTable('RSMB', 0, NULL, 0);
     ok(Size > 8, "The raw SMBIOS table takes %u bytes\n", Size);
@@ -574,18 +575,33 @@ test_RawSMBios(VOID)
     ok(*(DWORD *)(Raw + 4) == Size - 8, "Structure table length is %lu, %u expected\n", *(DWORD *)(Raw + 4), Size - 8);
 
     End = Raw + Size;
-    for (Structure = Raw + 8; Structure + 4 <= End && Structure[1] >= 4 && Structure + Structure[1] <= End;
-         Structure = Next + 2)
+    for (Structure = Raw + 8; Structure + 4 <= End; Structure = Next + 2)
     {
+        if (Structure[1] < 4 || Structure + Structure[1] > End)
+        {
+            ok(0, "SMBIOS structure %u of type %u has length %u at offset %u\n", Count, Structure[0], Structure[1],
+               (UINT)(Structure - Raw));
+            break;
+        }
         if (Structure[0] <= 1)
             Seen |= 1u << Structure[0];
         Next = Structure + Structure[1];
         while (Next + 1 < End && (Next[0] || Next[1]))
             ++Next;
         if (Next + 1 >= End)
+        {
+            ok(0, "The strings of SMBIOS structure %u of type %u are not terminated\n", Count, Structure[0]);
             break;
+        }
+        Count++;
+        if (Structure[0] == 127)
+        {
+            Terminated = TRUE;
+            break;
+        }
     }
     ok(Seen == 3, "SMBIOS structures of type 0 and 1 seen: 0x%x\n", Seen);
+    ok(Terminated, "No end-of-table structure among %u SMBIOS structures\n", Count);
 }
 
 static
