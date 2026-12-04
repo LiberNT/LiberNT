@@ -26,6 +26,8 @@ typedef struct _RAW_VCB
     SHARE_ACCESS ShareAccess;
     LARGE_INTEGER VolumeSize;
     ULONG BytesPerSector;
+    ULONG MediaChangeCount;
+    BOOLEAN MediaChangeCountKnown;
     BOOLEAN Dismounted;
     PVPB SpareVpb;
 } RAW_VCB, *PRAW_VCB;
@@ -91,6 +93,56 @@ RawFsIsRawFileSystemDeviceObject(
 }
 
 static
+NTSTATUS
+RawQueryVerifyInformation(
+    _In_ PDEVICE_OBJECT TargetDeviceObject,
+    _In_ ULONG ControlCode,
+    _Out_writes_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size)
+{
+    IO_STATUS_BLOCK IoStatus = {0};
+    KEVENT Event;
+    PIRP Irp;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
+    Irp = IoBuildDeviceIoControlRequest(ControlCode,
+                                        TargetDeviceObject,
+                                        NULL,
+                                        0,
+                                        Buffer,
+                                        Size,
+                                        FALSE,
+                                        &Event,
+                                        &IoStatus);
+    if (Irp == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+    IoGetNextIrpStackLocation(Irp)->Flags |= SL_OVERRIDE_VERIFY_VOLUME;
+    Status = IoCallDriver(TargetDeviceObject, Irp);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = IoStatus.Status;
+    }
+
+    if (NT_SUCCESS(Status) && IoStatus.Information != Size)
+        return STATUS_INVALID_DEVICE_REQUEST;
+
+    return Status;
+}
+
+static
+LONGLONG
+RawGeometrySize(
+    _In_ const DISK_GEOMETRY *Geometry)
+{
+    return Geometry->Cylinders.QuadPart * Geometry->TracksPerCylinder *
+           Geometry->SectorsPerTrack * Geometry->BytesPerSector;
+}
+
+static
 VOID
 RawCompleteRequest(
     _In_ PIRP Irp,
@@ -148,6 +200,25 @@ RawInitializeVcb(
     Vcb->Vpb = Vpb;
     Vcb->BytesPerSector = 512;
 
+    if ((Vpb->RealDevice->Characteristics & FILE_REMOVABLE_MEDIA) &&
+        (Vpb->RealDevice->DeviceType == FILE_DEVICE_DISK ||
+         Vpb->RealDevice->DeviceType == FILE_DEVICE_CD_ROM))
+    {
+        Status = RawQueryVerifyInformation(TargetDeviceObject,
+                                           IOCTL_STORAGE_CHECK_VERIFY,
+                                           &Vcb->MediaChangeCount,
+                                           sizeof(Vcb->MediaChangeCount));
+        if (NT_SUCCESS(Status))
+        {
+            Vcb->MediaChangeCountKnown = TRUE;
+            InterlockedAnd((PLONG)&Vpb->RealDevice->Flags, ~DO_VERIFY_VOLUME);
+        }
+        else if (Vpb->RealDevice->Flags & DO_VERIFY_VOLUME)
+        {
+            return Status;
+        }
+    }
+
     KeInitializeEvent(&Event, SynchronizationEvent, FALSE);
 
     Irp = IoBuildDeviceIoControlRequest(IOCTL_DISK_GET_DRIVE_GEOMETRY,
@@ -174,10 +245,7 @@ RawInitializeVcb(
     if (NT_SUCCESS(Status) && Geometry.BytesPerSector != 0)
     {
         Vcb->BytesPerSector = Geometry.BytesPerSector;
-        Vcb->VolumeSize.QuadPart = Geometry.Cylinders.QuadPart *
-                                   Geometry.TracksPerCylinder *
-                                   Geometry.SectorsPerTrack *
-                                   Geometry.BytesPerSector;
+        Vcb->VolumeSize.QuadPart = RawGeometrySize(&Geometry);
     }
 
     KeClearEvent(&Event);
@@ -414,6 +482,8 @@ RawReadWriteDeviceControl(
 {
     PIO_STACK_LOCATION StackPtr = IoGetCurrentIrpStackLocation(Irp);
     PRAW_VCB Vcb = VcbVoid;
+    BOOLEAN Transfer = StackPtr->MajorFunction == IRP_MJ_READ ||
+                       StackPtr->MajorFunction == IRP_MJ_WRITE;
 
     UNREFERENCED_PARAMETER(DeviceObject);
 
@@ -423,8 +493,23 @@ RawReadWriteDeviceControl(
         return STATUS_VOLUME_DISMOUNTED;
     }
 
+    if (Transfer && KeGetCurrentIrql() == PASSIVE_LEVEL &&
+        !(Irp->Flags & IRP_PAGING_IO) &&
+        !(StackPtr->Flags & SL_OVERRIDE_VERIFY_VOLUME) &&
+        (Vcb->Vpb->RealDevice->Flags & DO_VERIFY_VOLUME))
+    {
+        NTSTATUS Status = IoVerifyVolume(Vcb->Vpb->RealDevice, TRUE);
+        if (NT_SUCCESS(Status) && Vcb->Dismounted)
+            Status = STATUS_VOLUME_DISMOUNTED;
+        if (!NT_SUCCESS(Status))
+        {
+            RawCompleteRequest(Irp, Status, 0);
+            return Status;
+        }
+    }
+
     /* The file position of a synchronous file follows each transfer */
-    if ((StackPtr->MajorFunction == IRP_MJ_READ || StackPtr->MajorFunction == IRP_MJ_WRITE) &&
+    if (Transfer &&
         StackPtr->FileObject != NULL &&
         (StackPtr->FileObject->Flags & FO_SYNCHRONOUS_IO) &&
         !(Irp->Flags & IRP_PAGING_IO))
@@ -815,6 +900,56 @@ RawUserFsCtrl(
     }
 }
 
+static
+NTSTATUS
+RawVerifyVolume(
+    _In_opt_ PRAW_VCB Vcb,
+    _In_ PVPB Vpb)
+{
+    DISK_GEOMETRY Geometry;
+    ULONG ChangeCount;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Vcb == NULL || Vcb->Dismounted || Vcb->Vpb != Vpb)
+        return STATUS_VOLUME_DISMOUNTED;
+    if (!(Vpb->RealDevice->Flags & DO_VERIFY_VOLUME))
+        return STATUS_SUCCESS;
+
+    Status = RawQueryVerifyInformation(Vcb->TargetDeviceObject,
+                                       IOCTL_STORAGE_CHECK_VERIFY,
+                                       &ChangeCount,
+                                       sizeof(ChangeCount));
+    if (!NT_SUCCESS(Status)) return Status;
+
+    if (!Vcb->MediaChangeCountKnown || Vcb->MediaChangeCount != ChangeCount)
+    {
+        if (!Vcb->MediaChangeCountKnown || Vpb->RealDevice->DeviceType != FILE_DEVICE_CD_ROM)
+        {
+            RawCheckForDismount(Vcb, TRUE);
+            return STATUS_WRONG_VOLUME;
+        }
+
+        Status = RawQueryVerifyInformation(Vcb->TargetDeviceObject,
+                                           IOCTL_DISK_GET_DRIVE_GEOMETRY,
+                                           &Geometry,
+                                           sizeof(Geometry));
+        if (!NT_SUCCESS(Status)) return Status;
+        if (Geometry.BytesPerSector != Vcb->BytesPerSector ||
+            RawGeometrySize(&Geometry) != Vcb->VolumeSize.QuadPart)
+        {
+            RawCheckForDismount(Vcb, TRUE);
+            return STATUS_WRONG_VOLUME;
+        }
+
+        Vcb->MediaChangeCount = ChangeCount;
+    }
+
+    InterlockedAnd((PLONG)&Vpb->RealDevice->Flags, ~DO_VERIFY_VOLUME);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 RawFileSystemControl(
     _In_ PVOID VcbVoid,
@@ -836,7 +971,7 @@ RawFileSystemControl(
             break;
 
         case IRP_MN_VERIFY_VOLUME:
-            Status = STATUS_SUCCESS;
+            Status = RawVerifyVolume(Vcb, StackPtr->Parameters.VerifyVolume.Vpb);
             break;
 
         case IRP_MN_USER_FS_REQUEST:
