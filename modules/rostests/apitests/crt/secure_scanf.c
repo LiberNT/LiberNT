@@ -3142,6 +3142,60 @@ test_bounded_nul_mb_conversion(void)
 }
 
 
+
+
+static void
+test_pointer_width(void)
+{
+    static const struct { const char *name; const char *input; unsigned length; const char *format; int count; unsigned long long ptr; unsigned ch; } cases[] = {
+        { "hex", "1234x", 5, "%p%n%c", 4, 0x1234, 0x78 },
+        { "hexprefix", "0x1234x", 7, "%p%n%c", 1, 0, 0x78 },
+        { "prefixonly", "0x", 2, "%p%n%c", 1, 0, 0x78 },
+        { "plus", "+123x", 5, "%p%n%c", 4, 0x123, 0x78 },
+        { "minus", "-123x", 5, "%p%n%c", 4, 0xfffffffffffffeddULL, 0x78 },
+        { "width4", "123456", 6, "%4p%n%c", 4, 0x1234, 0x35 },
+        { "width5prefix", "0x1234x", 7, "%5p%n%c", 1, 0, 0x78 },
+        { "space-width2", " 123x", 5, "%2p%n%c", 3, 0x12, 0x33 },
+        { "uppercase", "0XABcDx", 7, "%p%n%c", 1, 0, 0x58 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        void *ptr;
+        unsigned long long pv;
+        int r, e, count;
+        char ch;
+        wchar_t winput[16], wformat[16], wch;
+        unsigned k;
+        ptr = (void *)(uintptr_t)0x5a5a5a5a5a5a5a5aULL;
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s(cases[i].input, cases[i].length, cases[i].format, &ptr, &count, &ch, 1u);
+        e = errno;
+        pv = (unsigned long long)(uintptr_t)ptr;
+        ok(r == 2 && e == 0 && count == cases[i].count,
+           "lp-n-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok(pv == cases[i].ptr && (unsigned char)ch == cases[i].ch,
+           "lp-n-%s ptr=%llx ch=%02x\n", cases[i].name, pv, (unsigned char)ch);
+        for (k = 0; k < cases[i].length; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        ptr = (void *)(uintptr_t)0x5a5a5a5a5a5a5a5aULL;
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, cases[i].length, wformat, &ptr, &count, &wch, 1u);
+        e = errno;
+        pv = (unsigned long long)(uintptr_t)ptr;
+        ok(r == 2 && e == 0 && count == cases[i].count,
+           "lp-w-%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+        ok(pv == cases[i].ptr && (unsigned)wch == cases[i].ch,
+           "lp-w-%s ptr=%llx ch=%04x\n", cases[i].name, pv, (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3807,6 +3861,7 @@ START_TEST(secure_scanf)
     test_bounded_mb_conversion();
     test_bounded_nul_float();
     test_bounded_nul_mb_conversion();
+    test_pointer_width();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
