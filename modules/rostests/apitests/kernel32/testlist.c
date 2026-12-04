@@ -125,6 +125,7 @@ extern void func_AppPolicy(void);
 extern void func_GetSystemWow64Directory(void);
 extern void func_GetTempFileName(void);
 extern void func_GetTempPath2(void);
+extern void func_GetThreadSelectorEntry(void);
 extern void func_GetThreadTimes(void);
 extern void func_GetUILanguageInfo(void);
 extern void func_GetVolumeInformation(void);
@@ -418,6 +419,7 @@ const struct test winetest_testlist[] =
     { "GetSystemWow64Directory",     func_GetSystemWow64Directory },
     { "GetTempFileName",             func_GetTempFileName },
     { "GetTempPath2",                func_GetTempPath2 },
+    { "GetThreadSelectorEntry",      func_GetThreadSelectorEntry },
     { "GetThreadTimes",              func_GetThreadTimes },
     { "GetUILanguageInfo",           func_GetUILanguageInfo },
     { "GetVolumeInformation",        func_GetVolumeInformation },
