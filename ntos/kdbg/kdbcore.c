@@ -181,6 +181,21 @@ KdbpBreakPointNr(
     return Index;
 }
 
+static
+BOOLEAN
+KdbpSameAddressSpace(
+    _In_opt_ PEPROCESS Owner,
+    _In_opt_ PEPROCESS Process,
+    _In_ ULONG_PTR Address)
+{
+    if (Owner == Process)
+        return TRUE;
+
+    /* Session space is shared by every process of one session */
+    return (Owner != NULL) && (Process != NULL) && MmIsSessionAddress((PVOID)Address) &&
+           (Owner->Session != NULL) && (Owner->Session == Process->Session);
+}
+
 /*
  * Whether a breakpoint belongs to what is running now. A breakpoint set on a
  * user address belongs to the process it was set in; one in the system
@@ -194,7 +209,7 @@ KdbpBreakPointApplies(
     if (BreakPoint->Global)
         return TRUE;
 
-    return (BreakPoint->Process == KdbCurrentProcess);
+    return KdbpSameAddressSpace(BreakPoint->Process, KdbCurrentProcess, BreakPoint->Address);
 }
 
 /*
@@ -1361,7 +1376,7 @@ KdbpWasBreakPointRemoved(
         if (!Removed->Valid || (Removed->Address != Address))
             continue;
 
-        if (Removed->Global || (Removed->Process == Process))
+        if (Removed->Global || KdbpSameAddressSpace(Removed->Process, Process, Address))
             return TRUE;
     }
 

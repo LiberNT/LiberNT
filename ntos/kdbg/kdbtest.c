@@ -1152,6 +1152,48 @@ KdbpTestSessionMemory(VOID)
     }
     KdbpTestCheck((Reader != NULL) && (Magic == IMAGE_DOS_SIGNATURE) && (Header[0] == 'M') && (Header[1] == 'Z'),
                   "the session image at %p reads through a process of its session (magic 0x%04x)", Image, Magic);
+
+    if (Reader != NULL)
+    {
+        KD_BREAKPOINT_TYPE Instruction = KD_BREAKPOINT_VALUE;
+        KD_BREAKPOINT_TYPE Original = 0, Written = 0, Restored = 0;
+        CHAR Line[KDB_TEST_LINE_MAX];
+        PCHAR Condition = NULL;
+        PEPROCESS Owner = NULL;
+        BOOLEAN Global = TRUE;
+        ULONG NtHeaders = 0, Entry = 0;
+        PUCHAR Target;
+        LONG Number;
+
+        KdbCurrentProcess = Reader;
+        KdbpSafeReadMemory(&NtHeaders, (PUCHAR)Image + FIELD_OFFSET(IMAGE_DOS_HEADER, e_lfanew), sizeof(NtHeaders));
+        KdbpSafeReadMemory(&Entry,
+                           (PUCHAR)Image + NtHeaders + FIELD_OFFSET(IMAGE_NT_HEADERS, OptionalHeader.AddressOfEntryPoint),
+                           sizeof(Entry));
+        Target = (PUCHAR)Image + Entry;
+        KdbpSafeReadMemory(&Original, Target, sizeof(Original));
+
+        KdbpTestFormat(Line, "bp 0x%p", Target);
+        KdbpTestCommand(Line, "Breakpoint", NULL);
+        Number = KdbpGetNextBreakPointNr(0);
+        while ((Number >= 0) && (Number < KDB_TEST_MAX_BREAKPOINTS) && KdbpTestBreakPointUsed[Number])
+            Number = KdbpGetNextBreakPointNr((ULONG)Number + 1);
+        KdbpTestCheck((Number >= 0) &&
+                      KdbpGetBreakPointInfo((ULONG)Number, NULL, NULL, NULL, NULL, NULL, NULL, &Global, &Owner, &Condition) &&
+                      !Global && (Owner == Reader),
+                      "a breakpoint on a session address belongs to the session of the process looked at");
+        KdbpSafeReadMemory(&Written, Target, sizeof(Written));
+        KdbpTestCheck(Written == Instruction, "bp wrote the breakpoint instruction in the session image");
+
+        if (Number >= 0)
+        {
+            KdbpTestFormat(Line, "bc %ld", Number);
+            KdbpTestRun(Line, NULL);
+        }
+        KdbCurrentProcess = Reader;
+        KdbpSafeReadMemory(&Restored, Target, sizeof(Restored));
+        KdbpTestCheck(Restored == Original, "bc put the session image's instruction back");
+    }
     KdbpTestRestore();
 }
 
