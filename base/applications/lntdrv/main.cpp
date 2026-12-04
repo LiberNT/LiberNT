@@ -12,6 +12,7 @@
 #include "trust.hpp"
 
 #include <commctrl.h>
+#include <libernt/pkgqueue.h>
 #include <dwmapi.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
@@ -39,6 +40,7 @@ enum : UINT
     WM_APP_NAME,
     WM_APP_SCAN_DONE,
     WM_APP_SCAN_WAIT,
+    WM_APP_ITEMSTATE,
 };
 
 enum Page
@@ -125,6 +127,13 @@ struct InstalledMessage
 {
     std::vector<Outcome> Outcomes;
     bool Cancelled;
+};
+
+struct ItemStateMessage
+{
+    ULONG Index;
+    PKGQ_STATE State;
+    ULONG Percent;
 };
 
 struct ActionMessage
@@ -1039,65 +1048,150 @@ public:
         m_Cancel->Release();
     }
 
+    /* The table shows each update's own progress; the step lines describe the install that runs. */
+    class RowProgress : public Reporter
+    {
+    public:
+        RowProgress(PPKGQ_QUEUE queue, ULONG index) : m_Queue(queue), m_Index(index) {}
+
+        void operator()(const std::wstring &text, int percent) const
+        {
+            (void)text;
+            if (percent >= 0 && percent <= 100)
+                PkgqReportProgress(m_Queue, m_Index, (ULONG)percent);
+        }
+
+    private:
+        PPKGQ_QUEUE m_Queue;
+        ULONG m_Index;
+    };
+
+    static DWORD CALLBACK QueueDownload(PVOID context, PPKGQ_QUEUE queue, ULONG index)
+    {
+        InstallJob *self = (InstallJob *)context;
+        const Choice &choice = self->m_Chosen[index];
+        DeviceInfo current;
+        DWORD fetch;
+
+        if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
+            !NeedsDriver(current))
+        {
+            self->m_Skipped[index] = true;
+            return ERROR_SUCCESS;
+        }
+        if (IsCancelled(self->m_Cancel))
+        {
+            PkgqCancel(queue);
+            return ERROR_CANCELLED;
+        }
+        /* Once the catalog is unreachable, later downloads fail the same way without trying */
+        if (self->m_Offline)
+            return self->m_Offline;
+        fetch = PrefetchPackage(choice.Update, RowProgress(queue, index), self->m_Cancel);
+        if (IsCancelled(self->m_Cancel))
+            PkgqCancel(queue);
+        if (!fetch)
+            self->m_Fetched[index] = true;
+        else if (IsOfflineError(fetch))
+            self->m_Offline = fetch;
+        self->m_Outcomes[index].Error = fetch;
+        return fetch;
+    }
+
+    static DWORD CALLBACK QueueInstall(PVOID context, PPKGQ_QUEUE queue, ULONG index)
+    {
+        InstallJob *self = (InstallJob *)context;
+        const Choice &choice = self->m_Chosen[index];
+        Outcome &outcome = self->m_Outcomes[index];
+        std::wstring step = FormatText(IDS_INSTALL_STEP, NumberText(self->m_Offset + index + 1),
+                                       NumberText(self->m_Total), OfferedName(choice.Update));
+
+        if (IsCancelled(self->m_Cancel))
+        {
+            PkgqCancel(queue);
+            outcome.Error = ERROR_CANCELLED;
+            return ERROR_CANCELLED;
+        }
+        if (self->m_Skipped[index])
+        {
+            outcome.Skipped = true;
+            outcome.Error = ERROR_SUCCESS;
+            return ERROR_SUCCESS;
+        }
+        outcome.Error = RunInstall(self->m_hwnd, choice.Device, choice.Update, outcome.Reboot, outcome.Detail,
+                                   PostProgress(self->m_hwnd, self->m_Job, step, self->m_Offset + index,
+                                                self->m_Total),
+                                   self->m_Cancel);
+        if (IsCancelled(self->m_Cancel))
+            PkgqCancel(queue);
+        Post(self->m_hwnd, WM_APP_PROGRESS, self->m_Job,
+             new ProgressMessage{ step, std::wstring(), std::wstring(), 100,
+                                  self->m_Offset + (size_t)InterlockedIncrement(&self->m_Done), self->m_Total });
+        return outcome.Error;
+    }
+
+    static VOID CALLBACK QueueChanged(PVOID context, ULONG index, PKGQ_STATE state, ULONG percent, DWORD result)
+    {
+        InstallJob *self = (InstallJob *)context;
+
+        (void)result;
+        Post(self->m_hwnd, WM_APP_ITEMSTATE, self->m_Job, new ItemStateMessage{ index, state, percent });
+    }
+
     void Run()
     {
         InstalledMessage *installed = new InstalledMessage;
-        std::vector<std::wstring> fetched;
+        std::vector<ULONG> flags(m_Chosen.size(), 0);
+        PKGQ_CALLBACKS callbacks = { this, QueueDownload, QueueInstall, QueueChanged };
+        PPKGQ_QUEUE queue;
 
         installed->Cancelled = false;
-        for (size_t i = 0; i < m_Chosen.size() && !IsCancelled(m_Cancel); i++)
-        {
-            const Choice &choice = m_Chosen[i];
-            std::wstring step = FormatText(IDS_INSTALL_STEP, NumberText(m_Offset + i + 1), NumberText(m_Total),
-                                           OfferedName(choice.Update));
-            DeviceInfo current;
-            DWORD fetch;
-
-            if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
-                !NeedsDriver(current))
-            {
-                continue;
-            }
-            fetch = PrefetchPackage(choice.Update, PostProgress(m_hwnd, m_Job, step, m_Offset + i, m_Total), m_Cancel);
-            if (!fetch)
-                fetched.push_back(choice.Update.Id);
-            else if (IsOfflineError(fetch))
-                break;
-        }
+        m_Outcomes.clear();
+        m_Skipped.assign(m_Chosen.size(), false);
+        m_Fetched.assign(m_Chosen.size(), false);
+        m_Offline = ERROR_SUCCESS;
+        m_Done = 0;
         for (size_t i = 0; i < m_Chosen.size(); i++)
         {
             const Choice &choice = m_Chosen[i];
-            Outcome outcome = { choice.Device.Name, choice.Update.Title, std::wstring(), ERROR_SUCCESS, FALSE,
-                                false, std::wstring() };
-            std::wstring step = FormatText(IDS_INSTALL_STEP, NumberText(m_Offset + i + 1), NumberText(m_Total),
-                                           OfferedName(choice.Update));
-            DeviceInfo current;
 
-            if (IsCancelled(m_Cancel))
-            {
-                outcome.Error = ERROR_CANCELLED;
-                installed->Cancelled = true;
-            }
-            else if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
-                     !NeedsDriver(current))
-            {
-                outcome.Skipped = true;
-            }
-            else
-            {
-                outcome.Error = RunInstall(m_hwnd, choice.Device, choice.Update, outcome.Reboot, outcome.Detail,
-                                           PostProgress(m_hwnd, m_Job, step, m_Offset + i, m_Total), m_Cancel);
-                if (outcome.Error == ERROR_CANCELLED)
-                    installed->Cancelled = true;
-            }
-            Trace(choice.Device.Name + L": " + choice.Update.Title + L": " +
-                                OutcomeText(outcome));
-            installed->Outcomes.push_back(outcome);
-            Post(m_hwnd, WM_APP_PROGRESS, m_Job,
-                 new ProgressMessage{ step, std::wstring(), std::wstring(), 100, m_Offset + i + 1, m_Total });
+            m_Outcomes.push_back(Outcome{ choice.Device.Name, choice.Update.Title, std::wstring(), ERROR_SUCCESS,
+                                          FALSE, false, std::wstring() });
+            /* A network driver restarts the adapter, so it installs once nothing is left to download */
+            if (!_wcsicmp(choice.Device.Class.c_str(), L"Net"))
+                flags[i] = PKGQ_ITEM_INSTALL_LAST;
         }
-        for (const std::wstring &id : fetched)
-            DiscardPrefetchedPackage(id);
+
+        queue = PkgqCreate((ULONG)m_Chosen.size(), flags.data(), &callbacks);
+        if (queue)
+        {
+            PkgqRun(queue);
+            for (size_t i = 0; i < m_Chosen.size(); i++)
+            {
+                if (PkgqGetState(queue, (ULONG)i) == PkgqCancelled)
+                {
+                    m_Outcomes[i].Error = ERROR_CANCELLED;
+                    installed->Cancelled = true;
+                }
+                else if (m_Outcomes[i].Error == ERROR_CANCELLED)
+                {
+                    installed->Cancelled = true;
+                }
+            }
+            PkgqDestroy(queue);
+        }
+        else
+        {
+            for (Outcome &outcome : m_Outcomes)
+                outcome.Error = ERROR_NOT_ENOUGH_MEMORY;
+        }
+        for (size_t i = 0; i < m_Chosen.size(); i++)
+        {
+            Trace(m_Chosen[i].Device.Name + L": " + m_Chosen[i].Update.Title + L": " + OutcomeText(m_Outcomes[i]));
+            if (m_Fetched[i])
+                DiscardPrefetchedPackage(m_Chosen[i].Update.Id);
+        }
+        installed->Outcomes = m_Outcomes;
         Post(m_hwnd, WM_APP_INSTALLED, m_Job, installed);
     }
 
@@ -1108,6 +1202,11 @@ private:
     size_t m_Total;
     UINT m_Job;
     CancelFlag *m_Cancel;
+    std::vector<Outcome> m_Outcomes;
+    std::vector<bool> m_Skipped;
+    std::vector<bool> m_Fetched;
+    DWORD m_Offline;
+    LONG m_Done;
 };
 
 class ActionJob : public Job
@@ -1239,6 +1338,16 @@ private:
                     SetTotalProgress(progress->Finished, progress->Total);
                 }
                 delete progress;
+                return TRUE;
+            }
+            case WM_APP_ITEMSTATE:
+            {
+                ItemStateMessage *item = (ItemStateMessage *)lParam;
+                HWND table = GetDlgItem(m_Pages[PageInstall], IDC_INSTALL_TABLE);
+
+                if ((UINT)wParam == m_Job && table)
+                    PkgqViewSetState(table, (int)item->Index, item->State, item->Percent, NULL);
+                delete item;
                 return TRUE;
             }
             case WM_APP_FOUND:
@@ -1392,6 +1501,12 @@ private:
 
             if (header->idFrom == IDC_DEVICES)
                 return OnDeviceNotify(page, header);
+            if (header->idFrom == IDC_INSTALL_TABLE && header->code == NM_CUSTOMDRAW)
+            {
+                SetWindowLongPtrW(page, DWLP_MSGRESULT,
+                                  PkgqViewCustomDraw(header->hwndFrom, (LPNMLVCUSTOMDRAW)lParam));
+                return TRUE;
+            }
             else if (header->idFrom == IDC_HISTORY_LIST && header->code == LVN_ITEMCHANGED)
                 UpdateButtons();
         }
@@ -1705,6 +1820,8 @@ private:
 
     void Show(int page)
     {
+        if (page != PageInstall)
+            HideInstallTable();
         if (m_Current >= 0 && m_Current != page)
             ShowWindow(m_Pages[m_Current], SW_HIDE);
         m_Current = page;
@@ -2194,6 +2311,103 @@ private:
         Show(PageDone);
     }
 
+    /* One row per update of the batch, in queue order, where the single item bar was. */
+    void ShowInstallTable(const std::vector<Choice> &chosen)
+    {
+        static const UINT StateText[PkgqStateCount] = {
+            IDS_QUEUE_QUEUED, IDS_QUEUE_DOWNLOADING, IDS_QUEUE_DOWNLOADED, IDS_QUEUE_INSTALLING,
+            IDS_QUEUE_INSTALLED, IDS_QUEUE_FAILED, IDS_QUEUE_CANCELLED };
+        HWND page = m_Pages[PageInstall];
+        HWND item = GetDlgItem(page, IDC_PROGRESS_ITEM), total = GetDlgItem(page, IDC_PROGRESS_TOTAL);
+        HWND count = GetDlgItem(page, IDC_PROGRESS_COUNT), table;
+        PKGQ_VIEW_TEXT text = {};
+        RECT bar, totalRect, countRect, client;
+        PCWSTR columns[3];
+        int widths[3], width, gap;
+
+        HideInstallTable();
+        for (int i = 0; i < PkgqStateCount; i++)
+        {
+            m_TableText[i] = LoadText(StateText[i]);
+            text.State[i] = m_TableText[i].c_str();
+        }
+        m_TableText[PkgqStateCount] = LoadText(IDS_QUEUE_PERCENT);
+        m_TableText[PkgqStateCount + 1] = LoadText(IDS_COL_DEVICE);
+        m_TableText[PkgqStateCount + 2] = LoadText(IDS_COL_DRIVER);
+        m_TableText[PkgqStateCount + 3] = LoadText(IDS_COL_STATUS);
+        text.PercentFormat = m_TableText[PkgqStateCount].c_str();
+        for (int i = 0; i < 3; i++)
+            columns[i] = m_TableText[PkgqStateCount + 1 + i].c_str();
+
+        GetWindowRect(item, &bar);
+        MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&bar, 2);
+        if (!m_LayoutSaved)
+        {
+            GetWindowRect(total, &m_TotalHome);
+            GetWindowRect(count, &m_CountHome);
+            MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&m_TotalHome, 2);
+            MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&m_CountHome, 2);
+            m_LayoutSaved = true;
+        }
+        totalRect = m_TotalHome;
+        countRect = m_CountHome;
+        GetClientRect(page, &client);
+        gap = totalRect.top - bar.bottom;
+        width = bar.right - bar.left;
+        /* The total bar and its count move under the table, which takes the rest of the page */
+        SetWindowPos(count, NULL, countRect.left, client.bottom - (countRect.bottom - countRect.top), 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(total, NULL, totalRect.left,
+                     client.bottom - (countRect.bottom - countRect.top) - gap / 2 - (totalRect.bottom - totalRect.top),
+                     0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        GetWindowRect(total, &totalRect);
+        MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&totalRect, 2);
+        ShowWindow(item, SW_HIDE);
+        table = CreateWindowExW(0, WC_LISTVIEWW, NULL,
+                                WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL,
+                                bar.left, bar.top, width, totalRect.top - gap / 2 - bar.top, page,
+                                (HMENU)(ULONG_PTR)IDC_INSTALL_TABLE, m_Instance, NULL);
+        if (!table)
+            return;
+        SendMessageW(table, WM_SETFONT, SendMessageW(page, WM_GETFONT, 0, 0), FALSE);
+        widths[2] = width * 17 / 50;
+        widths[0] = (width - widths[2] - GetSystemMetrics(SM_CXVSCROLL) - 4) / 2;
+        widths[1] = width - widths[2] - widths[0] - GetSystemMetrics(SM_CXVSCROLL) - 4;
+        PkgqViewInit(table, 3, columns, widths, &text);
+        for (const Choice &choice : chosen)
+        {
+            std::wstring driver = OfferedName(choice.Update);
+            PCWSTR cells[3] = { choice.Device.Name.c_str(), driver.c_str(), L"" };
+
+            PkgqViewAddItem(table, 3, cells);
+        }
+    }
+
+    void RestoreProgressLayout()
+    {
+        HWND page = m_Pages[PageInstall];
+
+        if (!m_LayoutSaved)
+            return;
+        SetWindowPos(GetDlgItem(page, IDC_PROGRESS_TOTAL), NULL, m_TotalHome.left, m_TotalHome.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(GetDlgItem(page, IDC_PROGRESS_COUNT), NULL, m_CountHome.left, m_CountHome.top, 0, 0,
+                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    void HideInstallTable()
+    {
+        HWND page = m_Pages[PageInstall];
+        HWND table = page ? GetDlgItem(page, IDC_INSTALL_TABLE) : NULL;
+
+        if (!table)
+            return;
+        PkgqViewDestroy(table);
+        DestroyWindow(table);
+        ShowWindow(GetDlgItem(page, IDC_PROGRESS_ITEM), SW_SHOW);
+        RestoreProgressLayout();
+    }
+
     void StartInstall(const std::vector<Choice> &chosen)
     {
         HWND hwnd = m_hwnd;
@@ -2209,6 +2423,7 @@ private:
         SetItemProgress(-1);
         SetTotalProgress(m_Outcomes.size(), m_Installed.size());
         Show(PageInstall);
+        ShowInstallTable(chosen);
         if (!StartJob(new InstallJob(hwnd, chosen, m_Outcomes.size(), m_Installed.size(), job, cancel)))
         {
             Show(PageDevices);
@@ -2318,6 +2533,10 @@ private:
     std::wstring m_ScanResume;
     std::set<std::wstring> m_Installed;
     bool m_InstallIdle = false;
+    std::wstring m_TableText[PkgqStateCount + 4];
+    RECT m_TotalHome = {};
+    RECT m_CountHome = {};
+    bool m_LayoutSaved = false;
     bool m_Cancelled = false;
     bool m_Busy = false;
     UINT m_Frame = 0;
