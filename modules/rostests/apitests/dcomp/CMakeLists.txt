@@ -4,6 +4,7 @@ add_executable(dcomp_apitest
     noredirection.c
     target_lifetime.c
     visual.c
+    visual_tree.c
     testlist.c)
 
 set_module_type(dcomp_apitest win32cui)

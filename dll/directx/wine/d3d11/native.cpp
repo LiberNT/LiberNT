@@ -7217,6 +7217,11 @@ public:
     LUID primary_adapter_luid = {};
     D3DDDI_VIDEO_PRESENT_SOURCE_ID primary_source = 0;
     bool composition = false;
+    ULONGLONG dcomp_surface_token = 0;
+    bool dcomp_published = false;
+    HRESULT EnsureDCompSurface();
+    HRESULT PublishDComp(NativeTexture2D *texture);
+    void DestroyDCompSurface();
     bool exclusive = false;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID scanout_source = 0;
     NativeTexture2D *scanout[3] = {};
@@ -7276,6 +7281,7 @@ public:
         DrainPublishes();
         DumpTrace();
         RetirePublication();
+        DestroyDCompSurface();
         CloseReleaseEvents();
         /* The publishing thread signals the drain while it holds the lock. */
         EnterCriticalSection(&publish_lock);
@@ -7319,8 +7325,6 @@ public:
     HRESULT CarryForward(const DXGI_PRESENT_PARAMETERS *);
     HRESULT Scroll(const DXGI_PRESENT_PARAMETERS *);
     HRESULT QueuePublish(const DWM_DX_SURFACE_EXCHANGE &, HANDLE release);
-    void SetLayer(DWM_DX_SURFACE_EXCHANGE &) const;
-    void Place();
     void CompletePublish(NativePublishRecord *);
     void DrainPublishes();
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
@@ -7364,7 +7368,27 @@ public:
         delete this;
         return 0;
     }
-    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT *size, void *data) override { NativeLock guard(device); return private_data.Get(guid, size, data); }
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID guid, UINT *size, void *data) override
+    {
+        NativeLock guard(device);
+        if (IsEqualGUID(guid, GUID_LiberNTDCompSurfaceToken))
+        {
+            if (!composition) return DXGI_ERROR_NOT_FOUND;
+            if (!size) return E_INVALIDARG;
+            if (*size < sizeof(LIBERNT_DCOMP_SURFACE_TOKEN) || !data)
+            {
+                *size = sizeof(LIBERNT_DCOMP_SURFACE_TOKEN);
+                return data ? DXGI_ERROR_MORE_DATA : S_OK;
+            }
+            HRESULT hr = EnsureDCompSurface();
+            if (FAILED(hr)) return hr;
+            LIBERNT_DCOMP_SURFACE_TOKEN token = {dcomp_surface_token};
+            memcpy(data, &token, sizeof(token));
+            *size = sizeof(token);
+            return S_OK;
+        }
+        return private_data.Get(guid, size, data);
+    }
     HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID guid, UINT size, const void *data) override;
     HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID guid, const IUnknown *data) override { NativeLock guard(device); return private_data.Set(guid, sizeof(data), &data, const_cast<IUnknown *>(data)); }
     HRESULT STDMETHODCALLTYPE GetParent(REFIID iid, void **out) override { return factory->QueryInterface(iid, out); }
@@ -7605,71 +7629,93 @@ public:
     }
 };
 
-#define NATIVE_LAYER_LIMIT 0x1000000
+HRESULT NativeSwapChain::EnsureDCompSurface()
+{
+    if (dcomp_surface_token) return S_OK;
+    DWM_DCOMP_EXCHANGE req = {};
+    req.StructSize = sizeof(req);
+    req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
+    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    if (status < 0) return StatusToHresult(status);
+    dcomp_surface_token = req.SurfaceToken;
+    return S_OK;
+}
+
+void NativeSwapChain::DestroyDCompSurface()
+{
+    if (!dcomp_surface_token) return;
+    DWM_DCOMP_EXCHANGE req = {};
+    req.StructSize = sizeof(req);
+    req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
+    req.SurfaceToken = dcomp_surface_token;
+    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+    dcomp_surface_token = 0;
+    dcomp_published = false;
+    (void)AllReleased(5000);
+}
+
+HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
+{
+    HRESULT hr = EnsureDCompSurface();
+    if (FAILED(hr)) return hr;
+    DXGI_FORMAT format = texture->desc.Format;
+    if (format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB) format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    else if (format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB) format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (format != DXGI_FORMAT_B8G8R8A8_UNORM && format != DXGI_FORMAT_R8G8B8A8_UNORM &&
+            format != DXGI_FORMAT_R10G10B10A2_UNORM && format != DXGI_FORMAT_R16G16B16A16_FLOAT)
+        return DXGI_ERROR_UNSUPPORTED;
+
+    D3DKMT_HANDLE shared = 0;
+    HANDLE release = ReleaseEvent(texture, &shared);
+    if (!release) return E_OUTOFMEMORY;
+
+    DWM_DCOMP_EXCHANGE req = {};
+    req.StructSize = sizeof(req);
+    req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
+    req.SurfaceToken = dcomp_surface_token;
+    req.AdapterLuid = device->adapter_luid;
+    req.GlobalShare = shared;
+    req.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
+    req.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
+    req.Info.Width = desc.Width;
+    req.Info.Height = desc.Height;
+    req.Info.Format = format;
+    req.Flags = DWM_DCOMP_SURFACE_RETAINED;
+    if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
+        req.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
+    else if (desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
+        req.Flags |= DWM_DCOMP_SURFACE_STRAIGHT_ALPHA;
+    req.ReadyEvent = reinterpret_cast<ULONG_PTR>(release);
+
+    if (!device->software_render)
+    {
+        HANDLE gpu_done = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (gpu_done)
+        {
+            if (SUCCEEDED(device->EnqueueSetEvent(gpu_done)))
+                WaitForSingleObject(gpu_done, 5000);
+            CloseHandle(gpu_done);
+        }
+        else
+        {
+            device->context->Flush();
+        }
+    }
+    ResetEvent(release);
+    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    if (status < 0)
+    {
+        SetEvent(release);
+        return StatusToHresult(status);
+    }
+    dcomp_published = true;
+    return S_OK;
+}
 
 HRESULT STDMETHODCALLTYPE NativeSwapChain::SetPrivateData(REFGUID guid, UINT size, const void *data)
 {
     NativeLock guard(device);
-    if (!IsEqualGUID(guid, GUID_ReactOSDXGICompositionWindow))
-        return private_data.Set(guid, size, data, NULL);
-    if (!composition || !data || size != sizeof(reactos_dxgi_composition_target))
-        return E_INVALIDARG;
-    reactos_dxgi_composition_target target;
-    memcpy(&target, data, sizeof(target));
-    if (!IsWindow(target.window)) return E_INVALIDARG;
-    const LONG limit = NATIVE_LAYER_LIMIT;
-    if (target.offset_x < -limit || target.offset_x > limit ||
-            target.offset_y < -limit || target.offset_y > limit) return E_INVALIDARG;
-    RECT clip = {};
-    if (target.has_clip)
-    {
-        clip.left = max(-limit, min(limit, target.clip.left));
-        clip.top = max(-limit, min(limit, target.clip.top));
-        clip.right = max(clip.left, min(limit, target.clip.right));
-        clip.bottom = max(clip.top, min(limit, target.clip.bottom));
-    }
-    bool moved = layer_x != target.offset_x || layer_y != target.offset_y ||
-            layer_has_clip != !!target.has_clip || (target.has_clip && !EqualRect(&layer_clip, &clip));
-    if (window != target.window)
-    {
-        HRESULT hr = RetirePublication();
-        if (FAILED(hr)) return hr;
-        window = target.window;
-    }
-    layer_x = target.offset_x;
-    layer_y = target.offset_y;
-    layer_has_clip = !!target.has_clip;
-    layer_clip = clip;
-    DrainPublishes();
-    if (transport_valid && !publication.GlobalShare)
-        return Publish(transport);
-    if (moved && publication.GlobalShare)
-        Place();
-    return S_OK;
-}
-
-void NativeSwapChain::SetLayer(DWM_DX_SURFACE_EXCHANGE &exchange) const
-{
-    const LONG limit = NATIVE_LAYER_LIMIT;
-    RECT clip = {layer_x, layer_y, min(limit, layer_x + static_cast<LONG>(source_width)),
-            min(limit, layer_y + static_cast<LONG>(source_height))};
-    if (layer_has_clip && !IntersectRect(&clip, &clip, &layer_clip))
-        SetRect(&clip, layer_x, layer_y, layer_x, layer_y);
-    exchange.LayerOffsetX = layer_x;
-    exchange.LayerOffsetY = layer_y;
-    exchange.LayerClip.left = clip.left;
-    exchange.LayerClip.top = clip.top;
-    exchange.LayerClip.right = clip.right;
-    exchange.LayerClip.bottom = clip.bottom;
-}
-
-void NativeSwapChain::Place()
-{
-    DWM_DX_SURFACE_EXCHANGE exchange = publication;
-    exchange.Action = DWM_DX_SURFACE_PLACE;
-    exchange.Flags = DWM_DX_PUBLISH_LAYER;
-    SetLayer(exchange);
-    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE);
+    return private_data.Set(guid, size, data, NULL);
 }
 
 DWORD WINAPI NativeSwapChain::DestroyPending(void *argument)
@@ -7851,6 +7897,18 @@ void NativeSwapChain::CloseReleaseEvents()
 HRESULT NativeSwapChain::RetirePublication()
 {
     DrainPublishes();
+    if (composition && dcomp_surface_token && dcomp_published)
+    {
+        DWM_DCOMP_EXCHANGE req = {};
+        req.StructSize = sizeof(req);
+        req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
+        req.SurfaceToken = dcomp_surface_token;
+        req.Flags = DWM_DCOMP_SURFACE_CLEAR;
+        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        dcomp_published = false;
+        if (!AllReleased(5000)) return DXGI_ERROR_WAS_STILL_DRAWING;
+        return S_OK;
+    }
     if (!publication.GlobalShare) return S_OK;
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
@@ -8296,8 +8354,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
         exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
     if (composition)
     {
-        exchange.Flags |= DWM_DX_PUBLISH_LAYER;
-        SetLayer(exchange);
+        return PublishDComp(texture);
     }
     /* FIXME: a zero-size source region presents the whole buffer; Windows fills the window with one texel */
     else if (source_width && source_height && (source_width < desc.Width || source_height < desc.Height))
@@ -9474,9 +9531,12 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     if (!primary && !exclusive && sequence)
     {
         transport_valid = transport != NULL;
-        /* An unbound composition chain retains the latest frame. Commit
-         * publishes it when a visual first acquires a target window. */
-        if (window)
+        if (composition)
+        {
+            hr = PublishDComp(source);
+            if (FAILED(hr)) return hr;
+        }
+        else if (window)
         {
             hr = ForeignAdapter() ? PublishForeign(source) : Publish(source);
             if (FAILED(hr)) return hr;
@@ -9518,7 +9578,7 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         back_damage[back_presents++ % ARRAYSIZE(back_damage)] = NativePresentDamage(desc, parameters);
         /* The application renders into the new back buffer once Present
          * returns, so DWM must have released that frame first. */
-        if (window && !transports[0] && !exclusive)
+        if ((window || composition) && !transports[0] && !exclusive)
         {
             HANDLE event = ReleaseEvent(buffers[0], NULL);
             if (event && WaitForSingleObject(event, 0) != WAIT_OBJECT_0)

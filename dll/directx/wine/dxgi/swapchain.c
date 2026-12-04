@@ -337,45 +337,8 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetPrivateData(IDXGISwapChain4 
         REFGUID guid, UINT data_size, const void *data)
 {
     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
-#ifdef __REACTOS__
-    struct reactos_dxgi_composition_target target;
-#endif
 
     TRACE("iface %p, guid %s, data_size %u, data %p.\n", iface, debugstr_guid(guid), data_size, data);
-
-#ifdef __REACTOS__
-    if (IsEqualGUID(guid, &GUID_ReactOSDXGICompositionWindow))
-    {
-        RECT composition_source, composition_target;
-        BOOL should_present;
-
-        if (!data || data_size != sizeof(target))
-            return E_INVALIDARG;
-        memcpy(&target, data, sizeof(target));
-        if (!IsWindow(target.window))
-            return E_INVALIDARG;
-
-        wined3d_mutex_lock();
-        wined3d_swapchain_set_window(swapchain->wined3d_swapchain, target.window);
-        wined3d_swapchain_set_composition(swapchain->wined3d_swapchain, TRUE,
-                swapchain->alpha_mode == DXGI_ALPHA_MODE_PREMULTIPLIED,
-                target.offset_x, target.offset_y,
-                target.has_clip ? &target.clip : NULL);
-        should_present = swapchain->composition && swapchain->presented
-                && d3d11_swapchain_composition_rects(swapchain, NULL,
-                &composition_source, &composition_target);
-        wined3d_mutex_unlock();
-
-        if (should_present)
-        {
-            HRESULT hr = wined3d_swapchain_present(swapchain->wined3d_swapchain,
-                    &composition_source, &composition_target, NULL, 0, 0);
-            if (FAILED(hr))
-                return hr;
-        }
-        return S_OK;
-    }
-#endif
 
     return dxgi_set_private_data(&swapchain->private_store, guid, data_size, data);
 }
