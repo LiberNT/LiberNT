@@ -23,13 +23,14 @@
 
 #include <config.h>
 #include "iphlpapi_private.h"
+#include <netioapi.h>
 
 #define IP_FORWARD_ADD 3
 #define IP_FORWARD_DEL 2
 
 WINE_DEFAULT_DEBUG_CHANNEL(iphlpapi);
 
-DWORD createIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
+static DWORD writeIpForwardEntry(PMIB_IPFORWARDROW pRoute, DWORD infoClass) {
     HANDLE tcpFile;
     NTSTATUS status = openTcpFile( &tcpFile, FILE_READ_DATA | FILE_WRITE_DATA );
     TCP_REQUEST_SET_INFORMATION_EX_ROUTE_ENTRY req =
@@ -44,7 +45,7 @@ DWORD createIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
         status = getIpEntityForIfIndex( tcpFile, pRoute->dwForwardIfIndex, &id );
 
         if( NT_SUCCESS(status) ) {
-            req.Req.ID.toi_class                = INFO_CLASS_PROTOCOL;
+            req.Req.ID.toi_class                = infoClass;
             req.Req.ID.toi_type                 = INFO_TYPE_PROVIDER;
             req.Req.ID.toi_id                   = IP_MIB_ARPTABLE_ENTRY_ID;
             req.Req.ID.toi_entity.tei_instance  = id.tei_instance;
@@ -59,7 +60,7 @@ DWORD createIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
             rte->ire_mask    = pRoute->dwForwardMask;
             rte->ire_gw      = pRoute->dwForwardNextHop;
             rte->ire_index   = pRoute->dwForwardIfIndex;
-            rte->ire_type    = IP_FORWARD_ADD;
+            rte->ire_type    = infoClass == INFO_CLASS_PROTOCOL ? IP_FORWARD_ADD : pRoute->dwForwardType;
             rte->ire_proto   = pRoute->dwForwardProto;
             rte->ire_age     = pRoute->dwForwardAge;
             rte->ire_metric1 = pRoute->dwForwardMetric1;
@@ -88,9 +89,36 @@ DWORD createIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
 	return RtlNtStatusToDosError(status);
 }
 
-DWORD setIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
-    FIXME(":stub\n");
-    return (DWORD) 0;
+DWORD createIpForwardEntry(PMIB_IPFORWARDROW pRoute)
+{
+    return writeIpForwardEntry(pRoute, INFO_CLASS_PROTOCOL);
+}
+
+DWORD setIpForwardMetric(PMIB_IPFORWARDROW pRoute)
+{
+    return writeIpForwardEntry(pRoute, INFO_CLASS_IMPLEMENTATION);
+}
+
+DWORD setIpForwardEntry(PMIB_IPFORWARDROW pRoute)
+{
+    MIB_IPINTERFACE_ROW iface = {0};
+    MIB_IPFORWARDROW route;
+    DWORD error;
+
+    if (!pRoute || pRoute->dwForwardProto != MIB_IPPROTO_NETMGMT || pRoute->dwForwardMetric1 == MAXDWORD)
+        return ERROR_INVALID_PARAMETER;
+    iface.Family = AF_INET;
+    iface.InterfaceIndex = pRoute->dwForwardIfIndex;
+    error = GetIpInterfaceEntry(&iface);
+    if (error == ERROR_NOT_FOUND)
+        return ERROR_FILE_NOT_FOUND;
+    if (error)
+        return error;
+    if (pRoute->dwForwardMetric1 < iface.Metric)
+        return ERROR_BAD_ARGUMENTS;
+    route = *pRoute;
+    route.dwForwardMetric1 -= iface.Metric;
+    return setIpForwardMetric(&route);
 }
 
 DWORD deleteIpForwardEntry( PMIB_IPFORWARDROW pRoute ) {
