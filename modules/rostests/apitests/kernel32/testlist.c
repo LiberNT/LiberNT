@@ -92,6 +92,7 @@ extern void func_CreateFileDirectory(void);
 extern void func_CreateFileTruncate(void);
 extern void func_CreateProcess(void);
 extern void func_CreateProcessProtection(void);
+extern void func_CustomLocaleAnsiEnumerationContext(void);
 extern void func_CustomLocaleCalendarContext(void);
 extern void func_CustomLocaleConversionContext(void);
 extern void func_CustomLocaleFallbackContext(void);
@@ -440,6 +441,7 @@ const struct test winetest_testlist[] =
     { "CreateFileTruncate",          func_CreateFileTruncate },
     { "CreateProcess",               func_CreateProcess },
     { "CreateProcessProtection",     func_CreateProcessProtection },
+    { "CustomLocaleAnsiEnumerationContext", func_CustomLocaleAnsiEnumerationContext },
     { "CustomLocaleCalendarContext", func_CustomLocaleCalendarContext },
     { "CustomLocaleConversionContext", func_CustomLocaleConversionContext },
     { "CustomLocaleFallbackContext", func_CustomLocaleFallbackContext },
