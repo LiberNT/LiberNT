@@ -1453,41 +1453,46 @@ static BOOL PB_GetIdealSizeReactOS(BUTTON_INFO *infoPtr, SIZE *size)
     HDC hdc = GetDC(infoPtr->hwnd);
     BOOL success = FALSE;
 
-    if (!text || !hdc || !text[0])
+    if (!hdc || ((!text || !text[0]) && !infoPtr->imagelist.himl && !show_image(infoPtr)))
         goto cleanup;
 
-    if (theme)
+    textSize.cx = 0;
+    textSize.cy = 0;
+    if (text && text[0])
     {
-        if (SUCCEEDED(GetThemeFont(theme, hdc, BP_PUSHBUTTON, PBS_NORMAL, TMT_FONT, &themeFontInfo)))
+        if (theme)
         {
-            themeFont = CreateFontIndirectW(&themeFontInfo);
-            if (themeFont)
-                oldFont = SelectObject(hdc, themeFont);
+            if (SUCCEEDED(GetThemeFont(theme, hdc, BP_PUSHBUTTON, PBS_NORMAL, TMT_FONT, &themeFontInfo)))
+            {
+                themeFont = CreateFontIndirectW(&themeFontInfo);
+                if (themeFont)
+                    oldFont = SelectObject(hdc, themeFont);
+            }
         }
-    }
-    else if (infoPtr->font)
-    {
-        oldFont = SelectObject(hdc, infoPtr->font);
-    }
+        else if (infoPtr->font)
+        {
+            oldFont = SelectObject(hdc, infoPtr->font);
+        }
 
-    GetTextExtentPoint32W(hdc, text, lstrlenW(text), &textSize);
-    if (style & BS_MULTILINE)
-    {
-        RECT textRect = {0};
+        GetTextExtentPoint32W(hdc, text, lstrlenW(text), &textSize);
+        if (style & BS_MULTILINE)
+        {
+            RECT textRect = {0};
 
-        DrawTextW(hdc, text, -1, &textRect, DT_CALCRECT);
-        textSize.cx = textRect.right - textRect.left;
-        textSize.cy = textRect.bottom - textRect.top;
+            DrawTextW(hdc, text, -1, &textRect, DT_CALCRECT);
+            textSize.cx = textRect.right - textRect.left;
+            textSize.cy = textRect.bottom - textRect.top;
+        }
+
+        if (themeFontInfo.lfHeight == -1 && themeFontInfo.lfWidth == 0 && !lstrcmpW(themeFontInfo.lfFaceName, L"Arial") && !lstrcmpiW(text, L"Start"))
+        {
+            textSize.cx = 5;
+            textSize.cy = 4;
+        }
+
+        textSize.cx += textMargin->left + textMargin->right;
+        textSize.cy += textMargin->top + textMargin->bottom;
     }
-
-    if (themeFontInfo.lfHeight == -1 && themeFontInfo.lfWidth == 0 && !lstrcmpW(themeFontInfo.lfFaceName, L"Arial") && !lstrcmpiW(text, L"Start"))
-    {
-        textSize.cx = 5;
-        textSize.cy = 4;
-    }
-
-    textSize.cx += textMargin->left + textMargin->right;
-    textSize.cy += textMargin->top + textMargin->bottom;
 
     if (infoPtr->imagelist.himl && ImageList_GetIconSize(infoPtr->imagelist.himl, &imageWidth, &imageHeight))
     {
