@@ -1502,7 +1502,17 @@ private:
         bool cancelEnabled = m_Current != PageInstall || !IsCancelled(m_Cancel);
         bool nextEnabled = m_Current == PageDone;
         bool usable = entry && !m_Busy && entry->Action == L"install" && !entry->Result && EntryInUse(*entry);
+        bool anyTicked = false, anyUnticked = false;
 
+        for (const DeviceInfo &item : m_Devices)
+        {
+            if (!m_Found.count(item.InstanceId))
+                continue;
+            if (Ticked(item))
+                anyTicked = true;
+            else
+                anyUnticked = true;
+        }
         if (m_Current == PageDevices)
             nextEnabled = !InstallList().empty();
         ShowWindow(GetDlgItem(m_hwnd, IDC_FRAME_BACK), back ? SW_SHOW : SW_HIDE);
@@ -1514,6 +1524,8 @@ private:
         EnableMenuItem(GetSystemMenu(m_hwnd, FALSE), SC_CLOSE,
                        MF_BYCOMMAND | (m_Current != PageInstall && !m_Busy ? MF_ENABLED : MF_GRAYED));
         EnableWindow(GetDlgItem(m_Pages[PageDevices], IDC_DETAILS), device != NULL);
+        EnableWindow(GetDlgItem(m_Pages[PageDevices], IDC_SELECT_ALL), anyUnticked && !m_Busy);
+        EnableWindow(GetDlgItem(m_Pages[PageDevices], IDC_SELECT_NONE), anyTicked && !m_Busy);
         EnableWindow(GetDlgItem(m_Pages[PageHistory], IDC_ROLLBACK), usable);
         EnableWindow(GetDlgItem(m_Pages[PageHistory], IDC_REMOVE), usable);
     }
