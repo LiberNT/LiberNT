@@ -20,6 +20,10 @@
 
 /* Icons */
 #define IDI_MAIN            3000
+#define IDI_PKGQ_WAITING    3001
+#define IDI_PKGQ_DOWNLOAD   3002
+#define IDI_PKGQ_DONE       3003
+#define IDI_PKGQ_FAILED     3004
 
 
 #define IDC_STATIC          -1
@@ -334,7 +338,6 @@
 #define IDS_OOBE_APPS_NOSPACE       5625
 #define IDS_OOBE_APPS_NOSPACE_TEXT  5626
 #define IDS_APPS_INSTALLED          5628
-#define IDS_APPS_COL_STATUS         5629
 #define IDS_PKGQ_QUEUED             5630
 #define IDS_PKGQ_DOWNLOADING        5631
 #define IDS_PKGQ_PERCENT            5632
@@ -343,6 +346,9 @@
 #define IDS_PKGQ_INSTALLED          5635
 #define IDS_PKGQ_FAILED             5636
 #define IDS_PKGQ_CANCELLED          5637
+#define IDS_PKGQ_TITLE              5638
+#define IDS_PKGQ_SUMMARY            5639
+#define IDS_PKGQ_ACTIVE             5640
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701

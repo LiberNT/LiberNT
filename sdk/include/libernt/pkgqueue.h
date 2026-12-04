@@ -141,45 +141,41 @@ VOID
 PkgqDestroy(
     _In_opt_ PPKGQ_QUEUE Queue);
 
-/* A report-view list showing one row per item; the status column draws the item's progress. */
+/* A list of the queue's packages: a summary with the overall progress, then one row per package
+ * with its status icon, name, status line and, while it works, its own progress. */
+#define WC_PKGQLISTW L"LiberNT.PackageList"
+
 typedef struct _PKGQ_VIEW_TEXT
 {
+    PCWSTR Title;
+    PCWSTR SummaryFormat;   /* "%lu of %lu installed" */
+    PCWSTR ActiveFormat;    /* "%lu in progress", appended to the summary while work runs */
+    PCWSTR PercentFormat;   /* "Downloading %lu%%" */
     PCWSTR State[PkgqStateCount];
-    PCWSTR PercentFormat;
+    HICON Icons[PkgqStateCount];
 } PKGQ_VIEW_TEXT, *PPKGQ_VIEW_TEXT;
 
-VOID
-PkgqViewInit(
-    _In_ HWND List,
-    _In_ ULONG ColumnCount,
-    _In_reads_(ColumnCount) PCWSTR const *Columns,
-    _In_reads_(ColumnCount) const int *Widths,
-    _In_ const PKGQ_VIEW_TEXT *Text);
+/* The strings and icons stay owned by the caller and must outlive the window. */
+HWND
+PkgqViewCreate(
+    _In_ HWND Parent,
+    _In_ UINT Id,
+    _In_ const RECT *Rect,
+    _In_ const PKGQ_VIEW_TEXT *Text,
+    _In_opt_ HFONT Font);
 
 int
 PkgqViewAddItem(
-    _In_ HWND List,
-    _In_ ULONG ColumnCount,
-    _In_reads_(ColumnCount) PCWSTR const *Cells);
+    _In_ HWND View,
+    _In_ PCWSTR Title);
 
-/* Records the item's state and percent and repaints only its status cell. Call on the list's thread. */
 VOID
 PkgqViewSetState(
-    _In_ HWND List,
+    _In_ HWND View,
     _In_ int Item,
     _In_ PKGQ_STATE State,
     _In_ ULONG Percent,
     _In_opt_ PCWSTR Detail);
-
-/* Handles NM_CUSTOMDRAW of the list; returns the value the parent returns for it. */
-LRESULT
-PkgqViewCustomDraw(
-    _In_ HWND List,
-    _Inout_ LPNMLVCUSTOMDRAW Draw);
-
-VOID
-PkgqViewDestroy(
-    _In_ HWND List);
 
 #ifdef __cplusplus
 }

@@ -1501,12 +1501,6 @@ private:
 
             if (header->idFrom == IDC_DEVICES)
                 return OnDeviceNotify(page, header);
-            if (header->idFrom == IDC_INSTALL_TABLE && header->code == NM_CUSTOMDRAW)
-            {
-                SetWindowLongPtrW(page, DWLP_MSGRESULT,
-                                  PkgqViewCustomDraw(header->hwndFrom, (LPNMLVCUSTOMDRAW)lParam));
-                return TRUE;
-            }
             else if (header->idFrom == IDC_HISTORY_LIST && header->code == LVN_ITEMCHANGED)
                 UpdateButtons();
         }
@@ -2260,88 +2254,57 @@ private:
         Show(PageDone);
     }
 
-    /* One row per update of the batch, in queue order, where the single item bar was. */
+    /* The package list: one row per update of the batch, in queue order, where the single item bar was. */
     void ShowInstallTable(const std::vector<Choice> &chosen)
     {
         static const UINT StateText[PkgqStateCount] = {
             IDS_QUEUE_QUEUED, IDS_QUEUE_DOWNLOADING, IDS_QUEUE_DOWNLOADED, IDS_QUEUE_INSTALLING,
             IDS_QUEUE_INSTALLED, IDS_QUEUE_FAILED, IDS_QUEUE_CANCELLED };
+        static const UINT StateIcon[PkgqStateCount] = {
+            IDI_PKGQ_WAITING, IDI_PKGQ_DOWNLOAD, IDI_PKGQ_WAITING, 0, IDI_PKGQ_DONE, IDI_PKGQ_FAILED,
+            IDI_PKGQ_WAITING };
         HWND page = m_Pages[PageInstall];
         HWND item = GetDlgItem(page, IDC_PROGRESS_ITEM), total = GetDlgItem(page, IDC_PROGRESS_TOTAL);
         HWND count = GetDlgItem(page, IDC_PROGRESS_COUNT), table;
-        PKGQ_VIEW_TEXT text = {};
-        RECT bar, totalRect, countRect, client;
-        PCWSTR columns[3];
-        int widths[3], width, gap;
+        RECT bar, client, area;
+        int iconSize = GetSystemMetrics(SM_CYSMICON) >= 24 ? 40 : 20;
 
         HideInstallTable();
         for (int i = 0; i < PkgqStateCount; i++)
         {
             m_TableText[i] = LoadText(StateText[i]);
-            text.State[i] = m_TableText[i].c_str();
+            m_ViewText.State[i] = m_TableText[i].c_str();
+            if (StateIcon[i] && !m_ViewText.Icons[i])
+                m_ViewText.Icons[i] = (HICON)LoadImageW(m_Instance, MAKEINTRESOURCEW(StateIcon[i]), IMAGE_ICON,
+                                                        iconSize, iconSize, LR_DEFAULTCOLOR);
         }
         m_TableText[PkgqStateCount] = LoadText(IDS_QUEUE_PERCENT);
-        m_TableText[PkgqStateCount + 1] = LoadText(IDS_COL_DEVICE);
-        m_TableText[PkgqStateCount + 2] = LoadText(IDS_COL_DRIVER);
-        m_TableText[PkgqStateCount + 3] = LoadText(IDS_COL_STATUS);
-        text.PercentFormat = m_TableText[PkgqStateCount].c_str();
-        for (int i = 0; i < 3; i++)
-            columns[i] = m_TableText[PkgqStateCount + 1 + i].c_str();
+        m_TableText[PkgqStateCount + 1] = LoadText(IDS_QUEUE_TITLE);
+        m_TableText[PkgqStateCount + 2] = LoadText(IDS_QUEUE_SUMMARY);
+        m_TableText[PkgqStateCount + 3] = LoadText(IDS_QUEUE_ACTIVE);
+        m_ViewText.PercentFormat = m_TableText[PkgqStateCount].c_str();
+        m_ViewText.Title = m_TableText[PkgqStateCount + 1].c_str();
+        m_ViewText.SummaryFormat = m_TableText[PkgqStateCount + 2].c_str();
+        m_ViewText.ActiveFormat = m_TableText[PkgqStateCount + 3].c_str();
 
+        /* The list has its own summary and overall bar; the page's step lines stay above it */
         GetWindowRect(item, &bar);
         MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&bar, 2);
-        if (!m_LayoutSaved)
-        {
-            GetWindowRect(total, &m_TotalHome);
-            GetWindowRect(count, &m_CountHome);
-            MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&m_TotalHome, 2);
-            MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&m_CountHome, 2);
-            m_LayoutSaved = true;
-        }
-        totalRect = m_TotalHome;
-        countRect = m_CountHome;
         GetClientRect(page, &client);
-        gap = totalRect.top - bar.bottom;
-        width = bar.right - bar.left;
-        /* The total bar and its count move under the table, which takes the rest of the page */
-        SetWindowPos(count, NULL, countRect.left, client.bottom - (countRect.bottom - countRect.top), 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        SetWindowPos(total, NULL, totalRect.left,
-                     client.bottom - (countRect.bottom - countRect.top) - gap / 2 - (totalRect.bottom - totalRect.top),
-                     0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        GetWindowRect(total, &totalRect);
-        MapWindowPoints(HWND_DESKTOP, page, (LPPOINT)&totalRect, 2);
         ShowWindow(item, SW_HIDE);
-        table = CreateWindowExW(0, WC_LISTVIEWW, NULL,
-                                WS_CHILD | WS_VISIBLE | WS_BORDER | LVS_REPORT | LVS_NOSORTHEADER | LVS_SINGLESEL,
-                                bar.left, bar.top, width, totalRect.top - gap / 2 - bar.top, page,
-                                (HMENU)(ULONG_PTR)IDC_INSTALL_TABLE, m_Instance, NULL);
+        ShowWindow(total, SW_HIDE);
+        ShowWindow(count, SW_HIDE);
+        SetRect(&area, bar.left, bar.top, bar.right, client.bottom);
+        table = PkgqViewCreate(page, IDC_INSTALL_TABLE, &area, &m_ViewText,
+                               (HFONT)SendMessageW(page, WM_GETFONT, 0, 0));
         if (!table)
             return;
-        SendMessageW(table, WM_SETFONT, SendMessageW(page, WM_GETFONT, 0, 0), FALSE);
-        widths[2] = width * 17 / 50;
-        widths[0] = (width - widths[2] - GetSystemMetrics(SM_CXVSCROLL) - 4) / 2;
-        widths[1] = width - widths[2] - widths[0] - GetSystemMetrics(SM_CXVSCROLL) - 4;
-        PkgqViewInit(table, 3, columns, widths, &text);
         for (const Choice &choice : chosen)
         {
-            std::wstring driver = OfferedName(choice.Update);
-            PCWSTR cells[3] = { choice.Device.Name.c_str(), driver.c_str(), L"" };
+            std::wstring name = choice.Device.Name + L" \x00B7 " + OfferedName(choice.Update);
 
-            PkgqViewAddItem(table, 3, cells);
+            PkgqViewAddItem(table, name.c_str());
         }
-    }
-
-    void RestoreProgressLayout()
-    {
-        HWND page = m_Pages[PageInstall];
-
-        if (!m_LayoutSaved)
-            return;
-        SetWindowPos(GetDlgItem(page, IDC_PROGRESS_TOTAL), NULL, m_TotalHome.left, m_TotalHome.top, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        SetWindowPos(GetDlgItem(page, IDC_PROGRESS_COUNT), NULL, m_CountHome.left, m_CountHome.top, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void HideInstallTable()
@@ -2351,10 +2314,10 @@ private:
 
         if (!table)
             return;
-        PkgqViewDestroy(table);
         DestroyWindow(table);
         ShowWindow(GetDlgItem(page, IDC_PROGRESS_ITEM), SW_SHOW);
-        RestoreProgressLayout();
+        ShowWindow(GetDlgItem(page, IDC_PROGRESS_TOTAL), SW_SHOW);
+        ShowWindow(GetDlgItem(page, IDC_PROGRESS_COUNT), SW_SHOW);
     }
 
     void StartInstall(const std::vector<Choice> &chosen)
@@ -2483,9 +2446,7 @@ private:
     std::set<std::wstring> m_Installed;
     bool m_InstallIdle = false;
     std::wstring m_TableText[PkgqStateCount + 4];
-    RECT m_TotalHome = {};
-    RECT m_CountHome = {};
-    bool m_LayoutSaved = false;
+    PKGQ_VIEW_TEXT m_ViewText = {};
     bool m_Cancelled = false;
     bool m_Busy = false;
     UINT m_Frame = 0;
