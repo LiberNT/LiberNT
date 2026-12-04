@@ -175,6 +175,7 @@ MiSyncProcessCounters(
     Process->Vm.Instance.PageFaultCount = (ULONG)Counters.PageFaultCount;
     Process->Vm.Instance.WorkingSetSize = (SIZE_T)(Counters.WorkingSetSize >> PAGE_SHIFT);
     Process->Vm.Instance.WorkingSetPrivateSize = (SIZE_T)(Counters.PrivateWorkingSetSize >> PAGE_SHIFT);
+    Process->Vm.Instance.HardFaultCount = (ULONG)Counters.HardFaultCount;
     Process->Vm.Instance.PeakWorkingSetSize = (SIZE_T)(Counters.PeakWorkingSetSize >> PAGE_SHIFT);
     Process->CommitCharge = (SIZE_T)(Counters.PagefileUsage >> PAGE_SHIFT);
     Process->NumberOfPrivatePages = (SIZE_T)MI_ATOMIC_READ64(&Native->Space.PrivatePages);

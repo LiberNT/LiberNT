@@ -297,6 +297,7 @@ extern void func_ThreadStackRelease(void);
 extern void func_ScanfSecure(void);
 extern void func_StackProbe(void);
 extern void func_SystemProcessExtension(void);
+extern void func_SystemProcessMemory(void);
 extern void func_SystemTimeAtBoot(void);
 extern void func_RtlSecondsSince1970ToTime(void);
 extern void func_TimerResolution(void);
@@ -611,6 +612,7 @@ const struct test winetest_testlist[] =
     { "ScanfSecure",                    func_ScanfSecure },
     { "StackProbe",                     func_StackProbe },
     { "SystemProcessExtension",         func_SystemProcessExtension },
+    { "SystemProcessMemory",            func_SystemProcessMemory },
     { "SystemTimeAtBoot",               func_SystemTimeAtBoot },
     { "RtlSecondsSince1970ToTime", func_RtlSecondsSince1970ToTime },
     { "TimerResolution",                func_TimerResolution },

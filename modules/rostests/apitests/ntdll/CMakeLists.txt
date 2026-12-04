@@ -293,6 +293,7 @@ list(APPEND SOURCE
     StackProbe.c
     SystemInfo.c
     SystemProcessExtension.c
+    SystemProcessMemory.c
     SystemTimeAtBoot.c
     Timer.c
     UserHiveLinks.c
