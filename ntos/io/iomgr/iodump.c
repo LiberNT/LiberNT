@@ -34,6 +34,43 @@ IopReadCrashControl(VOID)
     RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"CrashControl", QueryTable, NULL, NULL);
 }
 
+static
+BOOLEAN
+IopIsBootPageFileDisabled(VOID)
+{
+    static const UNICODE_STRING KeyName =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Session Manager\\Memory Management");
+    static const UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"PagingFiles");
+    union
+    {
+        KEY_VALUE_PARTIAL_INFORMATION Info;
+        UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + 2 * sizeof(WCHAR)];
+    } Value;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Key;
+    NTSTATUS Status;
+    ULONG Length;
+    const WCHAR *Data = (const WCHAR *)Value.Info.Data;
+
+    PAGED_CODE();
+
+    InitializeObjectAttributes(&Attributes, (PUNICODE_STRING)&KeyName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenKey(&Key, KEY_QUERY_VALUE, &Attributes);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    Status = ZwQueryValueKey(Key, (PUNICODE_STRING)&ValueName, KeyValuePartialInformation,
+                             &Value, sizeof(Value), &Length);
+    ZwClose(Key);
+
+    return NT_SUCCESS(Status) && Value.Info.Type == REG_MULTI_SZ &&
+           (Value.Info.DataLength == sizeof(WCHAR) ||
+            Value.Info.DataLength == 2 * sizeof(WCHAR)) &&
+           Data[0] == UNICODE_NULL &&
+           (Value.Info.DataLength == sizeof(WCHAR) || Data[1] == UNICODE_NULL);
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 BOOLEAN
@@ -75,6 +112,9 @@ IoInitializeBootPageFileCrashDump(
     IN PCUNICODE_STRING BootDeviceName)
 {
     PAGED_CODE();
+
+    if (IopIsBootPageFileDisabled())
+        return FALSE;
 
     return KdpInitializeBootPageFileCrashDump(BootDeviceName);
 }

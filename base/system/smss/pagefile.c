@@ -334,7 +334,8 @@ SmpGetPagingFileSize(IN PUNICODE_STRING FileName,
 
 NTSTATUS
 NTAPI
-SmpDeletePagingFile(IN PUNICODE_STRING FileName)
+SmpDeletePagingFile(IN PUNICODE_STRING FileName,
+                    IN BOOLEAN CheckAttributes)
 {
     NTSTATUS Status;
     OBJECT_ATTRIBUTES ObjectAttributes;
@@ -342,6 +343,14 @@ SmpDeletePagingFile(IN PUNICODE_STRING FileName)
     HANDLE FileHandle;
     FILE_DISPOSITION_INFORMATION Disposition;
     FILE_BASIC_INFORMATION BasicInfo;
+    ACCESS_MASK Access = DELETE;
+    ULONG OpenOptions = FILE_NON_DIRECTORY_FILE;
+
+    if (CheckAttributes)
+    {
+        Access |= FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        OpenOptions |= FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
+    }
 
     /* Open the page file */
     InitializeObjectAttributes(&ObjectAttributes,
@@ -350,13 +359,26 @@ SmpDeletePagingFile(IN PUNICODE_STRING FileName)
                                NULL,
                                NULL);
     Status = NtOpenFile(&FileHandle,
-                        DELETE,
+                        Access,
                         &ObjectAttributes,
                         &IoStatusBlock,
                         FILE_SHARE_DELETE | FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        FILE_NON_DIRECTORY_FILE);
+                        OpenOptions);
     if (NT_SUCCESS(Status))
     {
+        if (CheckAttributes)
+        {
+            const ULONG RequiredAttributes = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+            Status = NtQueryInformationFile(FileHandle, &IoStatusBlock, &BasicInfo, sizeof(BasicInfo),
+                                            FileBasicInformation);
+            if (!NT_SUCCESS(Status) || (BasicInfo.FileAttributes & RequiredAttributes) != RequiredAttributes ||
+                (BasicInfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            {
+                NtClose(FileHandle);
+                return NT_SUCCESS(Status) ? STATUS_CANNOT_DELETE : Status;
+            }
+        }
+
         /* Delete it */
         Disposition.DeleteFile = TRUE;
         Status = NtSetInformationFile(FileHandle,
@@ -576,7 +598,7 @@ SmpCreatePagingFileOnFixedDrive(IN PSMP_PAGEFILE_DESCRIPTOR Descriptor,
         {
             /* Try to find a crash dump and extract it */
             DPRINT("SMSS:PFILE: Checking for crash dump in `%wZ' on boot volume\n", &Descriptor->Name);
-            SmpCheckForCrashDump(&Descriptor->Name);
+            SmpCheckForCrashDump(&Descriptor->Name, NULL);
 
             /* Update how much free space we have now that we extracted a dump */
             Status = SmpGetVolumeFreeSpace(Volume);
@@ -682,7 +704,7 @@ RetryPageFile:
         /* Delete the current page file and fail */
         if (ShouldDelete)
         {
-            if (NT_SUCCESS(SmpDeletePagingFile(&Descriptor->Name)))
+            if (NT_SUCCESS(SmpDeletePagingFile(&Descriptor->Name, FALSE)))
                 SmpGetVolumeFreeSpace(Volume);
         }
         DPRINT1("SMSS:PFILE: Failing for min 0x%I64X, max 0x%I64X, real min 0x%I64X\n",
@@ -700,7 +722,7 @@ RecoverCorruptPageFile:
     if (!CorruptFileDeleted)
     {
         CorruptFileDeleted = TRUE;
-        Status = SmpDeletePagingFile(&Descriptor->Name);
+        Status = SmpDeletePagingFile(&Descriptor->Name, FALSE);
         if (NT_SUCCESS(Status))
         {
             Status = SmpGetVolumeFreeSpace(Volume);
@@ -1099,6 +1121,26 @@ SmpCreateVolumeDescriptors(VOID)
     return STATUS_SUCCESS;
 }
 
+static
+VOID
+SmpRemoveUnconfiguredPagingFile(VOID)
+{
+    WCHAR Buffer[] = STANDARD_PAGING_FILE_NAME;
+    UNICODE_STRING FileName;
+    BOOLEAN CanDiscard;
+    WCHAR Drive = RtlUpcaseUnicodeChar(SharedUserData->NtSystemRoot[0]);
+
+    if (Drive < L'A' || Drive > L'Z' || SharedUserData->NtSystemRoot[1] != L':')
+        return;
+
+    Buffer[STANDARD_DRIVE_LETTER_OFFSET] = Drive;
+    RtlInitUnicodeString(&FileName, Buffer);
+
+    SmpCheckForCrashDump(&FileName, &CanDiscard);
+    if (CanDiscard)
+        SmpDeletePagingFile(&FileName, TRUE);
+}
+
 NTSTATUS
 NTAPI
 SmpCreatePagingFiles(VOID)
@@ -1115,6 +1157,7 @@ SmpCreatePagingFiles(VOID)
         /* The list should be empty -- nothing to do */
         ASSERT(IsListEmpty(&SmpPagingFileDescriptorList));
         DPRINT1("SMSS:PFILE: No paging file was requested\n");
+        SmpRemoveUnconfiguredPagingFile();
         return STATUS_SUCCESS;
     }
 

@@ -1307,8 +1307,7 @@ WritePagingFile(const std::wstring &entry)
     LONG error;
 
     data.push_back(UNICODE_NULL);
-    if (!entry.empty())
-        data.push_back(UNICODE_NULL);
+    data.push_back(UNICODE_NULL);
     error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, MEMORY_MANAGEMENT_KEY, 0, KEY_SET_VALUE, &key);
     if (error == ERROR_SUCCESS)
     {
