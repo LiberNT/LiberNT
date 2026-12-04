@@ -909,7 +909,8 @@ static DWORD SHNotifyMoveFileW(FILE_OPERATION *op, LPCWSTR src, LPCWSTR dest, BO
     if (FAILED(FileOpCallback(op, IsRen ? FOCE_PRERENAMEITEM : FOCE_PREMOVEITEM, src, dest, attrib)))
         return ERROR_CANCELLED;
 
-    ret = MoveFileWithProgressW(src, dest, SHCopyProgressRoutine, op, MOVEFILE_REPLACE_EXISTING);
+    ret = MoveFileWithProgressW(src, dest, SHCopyProgressRoutine, op,
+                                MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
 
     // A cancelled move must not be retried by the non-cancellable fallback.
     if (!ret && (op->bCancelled || GetLastError() == ERROR_REQUEST_ABORTED))
