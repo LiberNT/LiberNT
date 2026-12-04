@@ -15,6 +15,7 @@ extern void func_FrameMove(void);
 extern void func_GfxBatch(void);
 extern void func_GfxCachePolicy(void);
 extern void func_GfxCaps(void);
+extern void func_GfxClearBands(void);
 extern void func_GfxSolidFill(void);
 extern void func_GfxStartup(void);
 extern void func_OpenH264(void);
@@ -56,6 +57,7 @@ const struct test winetest_testlist[] =
     { "GfxBatch", func_GfxBatch },
     { "GfxCachePolicy", func_GfxCachePolicy },
     { "GfxCaps", func_GfxCaps },
+    { "GfxClearBands", func_GfxClearBands },
     { "GfxSolidFill", func_GfxSolidFill },
     { "GfxStartup", func_GfxStartup },
     { "OpenH264", func_OpenH264 },
