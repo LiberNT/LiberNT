@@ -578,6 +578,12 @@ _FUNCTION_ {
                             outbuf[0] = nch;
 #endif
                             if (outlen < 0) {
+                                if(size<=locinfo->mb_cur_max) {
+                                    _UNLOCK_FILE_(file);
+                                    *sptr_beg = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
                                 *sptr = outbuf[0];
                             } else {
                                 if(size>outlen) {
@@ -713,6 +719,12 @@ _FUNCTION_ {
                             outbuf[0] = nch;
 #endif
                             if (outlen < 0) {
+                                if(size<locinfo->mb_cur_max) {
+                                    _UNLOCK_FILE_(file);
+                                    *pstr = 0;
+                                    *_errno() = ENOMEM;
+                                    return rd;
+                                }
                                 *str = outbuf[0];
                             } else {
                                 if(size >= outlen) {
