@@ -386,7 +386,9 @@ IntTranslateChar(WORD wVirtKey,
     WORD wCaplokAttr;
 
     dwModBits = pKeyState ? IntGetModBits(pKbdTbl, pKeyState) : 0;
-    bAltGr = pKeyState && (pKbdTbl->fLocaleFlags & KLLF_ALTGR) && IS_KEY_DOWN(pKeyState, VK_RMENU);
+    bAltGr = pKeyState && (pKbdTbl->fLocaleFlags & KLLF_ALTGR) &&
+             (dwModBits & (KBDALT | KBDCTRL)) == (KBDALT | KBDCTRL) &&
+             IS_KEY_DOWN(pKeyState, VK_RMENU);
     wCaplokAttr = bAltGr ? CAPLOKALTGR : CAPLOK;
 
     TRACE("TryToTranslate: %04x %x\n", wVirtKey, dwModBits);
