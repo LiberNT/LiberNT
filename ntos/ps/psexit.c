@@ -201,7 +201,6 @@ PspReapRoutine(
     }
 }
 
-/* TODO: a thread made by NtCreateThreadEx and ended by another thread keeps the stack the kernel allocated for it */
 static
 VOID
 PspReleaseUserStack(

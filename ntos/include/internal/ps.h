@@ -823,6 +823,7 @@ PspCreateThread(
     _In_ PINITIAL_TEB InitialTeb,
     _In_opt_ PINITIAL_TEB Wow64InitialTeb,
     _In_ ULONG CreateFlags,
+    _In_ BOOLEAN FreeStackOnTermination,
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
     _In_opt_ PVOID Win32StartAddress);

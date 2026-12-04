@@ -841,6 +841,7 @@ MmCreateTeb(
     _In_ PCLIENT_ID ClientId,
     _In_ PINITIAL_TEB InitialTeb,
     _In_opt_ PINITIAL_TEB Wow64InitialTeb,
+    _In_ BOOLEAN FreeStackOnTermination,
     _Out_ PTEB *BaseTeb)
 {
     ULONG_PTR HighestAddress = (ULONG_PTR)MM_HIGHEST_VAD_ADDRESS;
@@ -889,6 +890,8 @@ MmCreateTeb(
             Teb->NtTib.StackBase = InitialTeb->StackBase;
             Teb->NtTib.StackLimit = InitialTeb->StackLimit;
             Teb->DeallocationStack = InitialTeb->AllocatedStackBase;
+            if (FreeStackOnTermination && InitialTeb->AllocatedStackBase != NULL)
+                Teb->ReservedPad1 = TRUE;
         }
         else
         {
@@ -914,6 +917,8 @@ MmCreateTeb(
                 Teb32->NtTib.StackBase = PtrToUlong(Wow64InitialTeb->StackBase);
                 Teb32->NtTib.StackLimit = PtrToUlong(Wow64InitialTeb->StackLimit);
                 Teb32->DeallocationStack = PtrToUlong(Wow64InitialTeb->AllocatedStackBase);
+                if (FreeStackOnTermination && Wow64InitialTeb->AllocatedStackBase != NULL)
+                    Teb32->ReservedPad1 = TRUE;
             }
 
             Teb32->NtTib.Self = PtrToUlong(Teb32);
