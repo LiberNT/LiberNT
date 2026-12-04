@@ -7,6 +7,7 @@ list(APPEND SOURCE
     NetScheduleJobEnum.c
     NetStatisticsGet.c
     NetWkstaGetInfo.c
+    NetUserAddHandles.c
     NetUserEnum.c
     NetUserGetLocalGroups.c
     RemoteComputerSupports.c

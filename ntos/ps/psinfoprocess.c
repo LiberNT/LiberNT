@@ -825,6 +825,7 @@ NtQueryInformationProcess(
         ProcessInformationClass == ProcessSessionInformation ||
         ProcessInformationClass == ProcessPriorityClass ||
         ProcessInformationClass == ProcessIoCounters ||
+        ProcessInformationClass == ProcessHandleCount ||
         ProcessInformationClass == ProcessVmCounters ||
         ProcessInformationClass == ProcessAffinityUpdateMode ||
         ProcessInformationClass == ProcessDefaultCpuSetsInformation ||
