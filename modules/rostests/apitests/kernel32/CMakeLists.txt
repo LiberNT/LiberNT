@@ -271,6 +271,7 @@ list(APPEND SOURCE
     WaitFileHandle.c
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
+    WorkItemException.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
