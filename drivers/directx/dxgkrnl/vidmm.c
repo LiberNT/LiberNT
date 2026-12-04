@@ -1715,7 +1715,11 @@ DxgkVidMmMapVirtualPresentAllocation(
         return STATUS_INVALID_PARAMETER;
 
     Borrowed = UserAllocationHandle != NULL &&
-               DxgkGpuVaFindAllocationMapping(Device->ProcessRecord, UserAllocationHandle, Allocation->Size, &UserAddress);
+               DxgkGpuVaFindAllocationMapping(Device->ProcessRecord,
+                                              UserAllocationHandle,
+                                              Allocation->Size,
+                                              Allocation->CreationGpuVirtualAddress,
+                                              &UserAddress);
 
     /* Reuse the mapping of an earlier Present through the same binding.
      * The pin validates it: a binding destroyed since (allocation
@@ -9715,6 +9719,7 @@ DxgkpCreateAllocationCaptured(
             }
             if (!NT_SUCCESS(Status))
                 break;
+            Allocation->CreationGpuVirtualAddress = GpuVirtualAddress;
             pCreateAllocation->pAllocationInfo2[MapIndex].GpuVirtualAddress =
                 GpuVirtualAddress;
         }
