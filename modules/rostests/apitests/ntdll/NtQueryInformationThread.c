@@ -746,6 +746,120 @@ Test_ThreadCycleTimeRunning(void)
     CloseHandle(hThread);
 }
 
+typedef struct _TEST_DESCRIPTOR_ENTRY
+{
+    ULONG Selector;
+    LDT_ENTRY Descriptor;
+} TEST_DESCRIPTOR_ENTRY;
+
+static
+NTSTATUS
+QueryDescriptor(
+    _In_ ULONG Selector,
+    _In_ ULONG Length,
+    _Out_ TEST_DESCRIPTOR_ENTRY *Entry,
+    _Out_ PULONG ReturnLength)
+{
+    memset(Entry, 0x11, sizeof(*Entry));
+    Entry->Selector = Selector;
+    *ReturnLength = 0xdeadbeef;
+    return NtQueryInformationThread(NtCurrentThread(), ThreadDescriptorTableEntry, Entry, Length, ReturnLength);
+}
+
+static
+void
+CheckFlatDescriptor(
+    _In_ const LDT_ENTRY *Entry,
+    _In_ ULONG Type,
+    _In_ PCSTR Name)
+{
+    ULONG Base = Entry->BaseLow | (Entry->HighWord.Bits.BaseMid << 16) | (Entry->HighWord.Bits.BaseHi << 24);
+    ULONG Limit = Entry->LimitLow | (Entry->HighWord.Bits.LimitHi << 16);
+
+    ok(Base == 0, "%s base %#lx\n", Name, Base);
+    ok(Limit == 0xfffff, "%s limit %#lx\n", Name, Limit);
+    ok((Entry->HighWord.Bits.Type & ~1) == Type, "%s type %#x\n", Name, Entry->HighWord.Bits.Type);
+    ok(Entry->HighWord.Bits.Dpl == 3, "%s DPL %u\n", Name, Entry->HighWord.Bits.Dpl);
+    ok(Entry->HighWord.Bits.Pres == 1, "%s present %u\n", Name, Entry->HighWord.Bits.Pres);
+    ok(Entry->HighWord.Bits.Default_Big == 1, "%s default size %u\n", Name, Entry->HighWord.Bits.Default_Big);
+    ok(Entry->HighWord.Bits.Granularity == 1, "%s granularity %u\n", Name, Entry->HighWord.Bits.Granularity);
+}
+
+static
+void
+Test_ThreadDescriptorTableEntry(void)
+{
+    static const ULONG Selectors[] = { 0, 3, 0x1b, 0x23, 0x3b, 0x123, 0xdeadbeef };
+    TEST_DESCRIPTOR_ENTRY Entry;
+    ULONG ReturnLength, Base, Limit, i;
+    CONTEXT Context;
+    NTSTATUS Status;
+
+    if (sizeof(PVOID) == sizeof(ULONG64))
+    {
+        /* Only an x86 thread has a descriptor table, so the class is not implemented for any selector or length */
+        for (i = 0; i < _countof(Selectors); i++)
+        {
+            Status = QueryDescriptor(Selectors[i], sizeof(Entry), &Entry, &ReturnLength);
+            ok(Status == STATUS_NOT_IMPLEMENTED, "selector %#lx: status %#lx\n", Selectors[i], Status);
+            ok(ReturnLength == 0xdeadbeef, "selector %#lx: return length %#lx\n", Selectors[i], ReturnLength);
+            ok(*(PULONG)&Entry.Descriptor == 0x11111111, "selector %#lx: descriptor written\n", Selectors[i]);
+        }
+        Status = QueryDescriptor(0x23, sizeof(Entry) - 1, &Entry, &ReturnLength);
+        ok_ntstatus(Status, STATUS_NOT_IMPLEMENTED);
+        Status = QueryDescriptor(0x23, 0, &Entry, &ReturnLength);
+        ok_ntstatus(Status, STATUS_NOT_IMPLEMENTED);
+        return;
+    }
+
+    if (ProbeIsWow64())
+    {
+        skip("WoW64 answers the class from the 32-bit context\n");
+        return;
+    }
+
+    memset(&Context, 0, sizeof(Context));
+    Context.ContextFlags = CONTEXT_SEGMENTS | CONTEXT_CONTROL;
+    ok(GetThreadContext(GetCurrentThread(), &Context), "GetThreadContext failed: %lu\n", GetLastError());
+
+    Status = QueryDescriptor(Context.SegDs, sizeof(Entry) - 1, &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_INFO_LENGTH_MISMATCH);
+
+    Status = QueryDescriptor(0, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok(*(PULONG)&Entry.Descriptor == 0 && *((PULONG)&Entry.Descriptor + 1) == 0, "the null selector has a descriptor\n");
+    Status = QueryDescriptor(3, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+
+    Status = QueryDescriptor(Context.SegCs, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    ok_long(ReturnLength, sizeof(LDT_ENTRY));
+    CheckFlatDescriptor(&Entry.Descriptor, 0x1a, "code");
+
+    Status = QueryDescriptor(Context.SegDs, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    CheckFlatDescriptor(&Entry.Descriptor, 0x12, "data");
+    Status = QueryDescriptor(Context.SegDs & ~3, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    CheckFlatDescriptor(&Entry.Descriptor, 0x12, "data at ring 0");
+
+    Status = QueryDescriptor(Context.SegFs, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_SUCCESS);
+    Base = Entry.Descriptor.BaseLow | (Entry.Descriptor.HighWord.Bits.BaseMid << 16) | (Entry.Descriptor.HighWord.Bits.BaseHi << 24);
+    Limit = Entry.Descriptor.LimitLow | (Entry.Descriptor.HighWord.Bits.LimitHi << 16);
+    ok(Base == (ULONG)(ULONG_PTR)NtCurrentTeb(), "TEB descriptor base %#lx, TEB %p\n", Base, NtCurrentTeb());
+    ok(Limit == 0xfff || Limit == 0x4000, "TEB descriptor limit %#lx\n", Limit);
+    ok((Entry.Descriptor.HighWord.Bits.Type & ~1) == 0x12, "TEB descriptor type %#x\n", Entry.Descriptor.HighWord.Bits.Type);
+    ok(Entry.Descriptor.HighWord.Bits.Dpl == 3, "TEB descriptor DPL %u\n", Entry.Descriptor.HighWord.Bits.Dpl);
+    ok(Entry.Descriptor.HighWord.Bits.Granularity == 0, "TEB descriptor granularity %u\n", Entry.Descriptor.HighWord.Bits.Granularity);
+
+    /* A selector of the local table fails without one; one past the global table faults */
+    Status = QueryDescriptor(0xdeadbeef, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_NO_LDT);
+    Status = QueryDescriptor(Context.SegDs + 0x100, sizeof(Entry), &Entry, &ReturnLength);
+    ok_ntstatus(Status, STATUS_ACCESS_VIOLATION);
+}
+
 START_TEST(NtQueryInformationThread)
 {
     Test_ThreadBasicInformationClass();
@@ -754,4 +868,5 @@ START_TEST(NtQueryInformationThread)
     Test_ThreadNameInformation();
     Test_ThreadCycleTimeShortRun();
     Test_ThreadCycleTimeRunning();
+    Test_ThreadDescriptorTableEntry();
 }

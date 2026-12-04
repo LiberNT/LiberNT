@@ -542,6 +542,9 @@ Ke386GetGdtEntryThread(
     IN PKGDTENTRY Descriptor
 );
 
+#define PspArchQueryDescriptorThread PspQueryDescriptorThread
+#define PSP_ARCH_DESCRIPTOR_TABLE_ENTRY_CLASS PSP_INFO_EXACT(sizeof(DESCRIPTOR_TABLE_ENTRY))
+
 VOID
 NTAPI
 KiFlushNPXState(

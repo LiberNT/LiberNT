@@ -199,10 +199,6 @@ list(APPEND SOURCE_CRT_TESTS
 )
 
 if(ARCH STREQUAL "i386")
-    if(NOT MSVC)
-        # Keep signaling NaNs intact while writing the cdecl argument to the stack.
-        set_source_files_properties(../crt/_fpclass.c PROPERTIES COMPILE_OPTIONS "-mno-80387")
-    endif()
     list(APPEND SOURCE_CRT_TESTS
         ../crt/fpcontrol.c)
     list(APPEND SOURCE_CRT_TESTS

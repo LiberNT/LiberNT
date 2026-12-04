@@ -187,9 +187,14 @@ set(BOOTCD_HYBRID_COMMAND)
 if(DEFINED EFI_PLATFORM_ID)
     string(UUID _bootcd_disk NAMESPACE 354fa6e5-5e45-49af-91bf-1fd2754e470a NAME "LiberNT boot CD" TYPE SHA1)
     string(SUBSTRING "${_bootcd_disk}" 0 8 _bootcd_signature)
+    set(_bootcd_hybrid_mbr)
     set(BOOTCD_HYBRID_DEPENDS native-mkdiskimg)
+    if(BOOTLOADER_UEFI AND (ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64") AND NOT MSVC)
+        set(_bootcd_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
+        list(APPEND BOOTCD_HYBRID_DEPENDS biosisombr)
+    endif()
     set(BOOTCD_HYBRID_COMMAND
-        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
+        COMMAND native-mkdiskimg -cd ${REACTOS_BINARY_DIR}/LiberNT.iso ${_bootcd_hybrid_mbr} -signature ${_bootcd_signature} -diskid ${_bootcd_disk})
 endif()
 
 
