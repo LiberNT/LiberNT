@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <sddl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <swdevice.h>
 #include <cfgmgr32.h>
 #include <initguid.h>
@@ -59,6 +60,15 @@ static UINT32 PointerPixels[RDPVDD_POINTER_MAX * RDPVDD_POINTER_MAX];
 static BYTE PointerTransparent[RDPVDD_POINTER_MAX * RDPVDD_POINTER_MAX];
 static BYTE PointerMask[RDPVDD_POINTER_MAX * 2 * (RDPVDD_POINTER_MAX / 8)];
 static AGENT_POINTER_REPLY PointerReply;
+static HANDLE ClipboardThread, ClipboardRendered;
+static HWND ClipboardWindow;
+static CRITICAL_SECTION ClipboardLock;
+static volatile LONG ClipboardSerial, ClipboardText;
+static BOOL ClipboardRender, ClipboardFailed;
+static BYTE *ClipboardData;
+static ULONG ClipboardTotal, ClipboardFilled;
+
+#define WM_CLIPBOARD_OFFER (WM_APP + 1)
 
 static BOOL Transfer(BOOL write, void *buffer, DWORD size, DWORD *done)
 {
@@ -835,6 +845,223 @@ static void HandleInput(const AGENT_INPUT_REQUEST *request)
     else if (request->Kind == AGENT_MOUSE) DesktopMouse(&Input, Width, Height, request->Flags, request->X, request->Y);
 }
 
+static void RenderClipboardText(void)
+{
+    BYTE *data = NULL;
+    ULONG total = 0;
+    HGLOBAL memory;
+    EnterCriticalSection(&ClipboardLock);
+    free(ClipboardData);
+    ClipboardData = NULL;
+    ClipboardTotal = ClipboardFilled = 0;
+    ClipboardFailed = FALSE;
+    ClipboardRender = TRUE;
+    ResetEvent(ClipboardRendered);
+    LeaveCriticalSection(&ClipboardLock);
+    WaitForSingleObject(ClipboardRendered, 10000);
+    EnterCriticalSection(&ClipboardLock);
+    ClipboardRender = FALSE;
+    if (!ClipboardFailed && ClipboardData && ClipboardFilled == ClipboardTotal)
+    {
+        data = ClipboardData;
+        total = ClipboardTotal;
+        ClipboardData = NULL;
+    }
+    LeaveCriticalSection(&ClipboardLock);
+    if (!data) return;
+    memory = GlobalAlloc(GMEM_MOVEABLE, total + sizeof(WCHAR));
+    if (memory)
+    {
+        BYTE *text = GlobalLock(memory);
+        memcpy(text, data, total);
+        memset(text + total, 0, sizeof(WCHAR));
+        GlobalUnlock(memory);
+        if (!SetClipboardData(CF_UNICODETEXT, memory)) GlobalFree(memory);
+    }
+    free(data);
+}
+
+static LRESULT CALLBACK ClipboardWindowProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    switch (message)
+    {
+        case WM_CLIPBOARDUPDATE:
+            if (GetClipboardOwner() != window)
+            {
+                InterlockedExchange(&ClipboardText, IsClipboardFormatAvailable(CF_UNICODETEXT));
+                InterlockedIncrement(&ClipboardSerial);
+            }
+            return 0;
+        case WM_CLIPBOARD_OFFER:
+            if (OpenClipboard(window))
+            {
+                EmptyClipboard();
+                if (wparam) SetClipboardData(CF_UNICODETEXT, NULL);
+                CloseClipboard();
+            }
+            return 0;
+        case WM_RENDERFORMAT:
+            if (wparam == CF_UNICODETEXT) RenderClipboardText();
+            return 0;
+        case WM_RENDERALLFORMATS:
+            if (OpenClipboard(window))
+            {
+                if (GetClipboardOwner() == window) EmptyClipboard();
+                CloseClipboard();
+            }
+            return 0;
+        case WM_DESTROY:
+            RemoveClipboardFormatListener(window);
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+static DWORD WINAPI ClipboardMain(void *parameter)
+{
+    WNDCLASSW type = {0};
+    MSG message;
+    type.lpfnWndProc = ClipboardWindowProc;
+    type.hInstance = GetModuleHandleW(NULL);
+    type.lpszClassName = L"LiberNTRDPClipboard";
+    RegisterClassW(&type);
+    ClipboardWindow = CreateWindowExW(0, type.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, type.hInstance, NULL);
+    if (!ClipboardWindow || !AddClipboardFormatListener(ClipboardWindow))
+    {
+        Log("Cannot watch the clipboard error=%lu", GetLastError());
+        if (ClipboardWindow) DestroyWindow(ClipboardWindow);
+        ClipboardWindow = NULL;
+        SetEvent((HANDLE)parameter);
+        return 1;
+    }
+    InterlockedExchange(&ClipboardText, IsClipboardFormatAvailable(CF_UNICODETEXT));
+    SetEvent((HANDLE)parameter);
+    while (GetMessageW(&message, NULL, 0, 0) > 0) DispatchMessageW(&message);
+    ClipboardWindow = NULL;
+    return 0;
+}
+
+static void StartClipboard(void)
+{
+    HANDLE started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    InitializeCriticalSection(&ClipboardLock);
+    ClipboardRendered = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (started && ClipboardRendered) ClipboardThread = CreateThread(NULL, 0, ClipboardMain, started, 0, NULL);
+    if (ClipboardThread) WaitForSingleObject(started, INFINITE);
+    if (started) CloseHandle(started);
+}
+
+static void StopClipboard(void)
+{
+    if (ClipboardThread)
+    {
+        if (ClipboardWindow) PostMessageW(ClipboardWindow, WM_CLOSE, 0, 0);
+        WaitForSingleObject(ClipboardThread, 5000);
+        CloseHandle(ClipboardThread);
+    }
+    if (ClipboardRendered) CloseHandle(ClipboardRendered);
+    free(ClipboardData);
+    DeleteCriticalSection(&ClipboardLock);
+}
+
+static BOOL SendClipboardText(AGENT_CLIPBOARD_MESSAGE *message)
+{
+    BYTE *data = NULL;
+    ULONG total = 0, offset = 0;
+    DWORD start = GetTickCount();
+    while (!OpenClipboard(NULL))
+    {
+        if (GetTickCount() - start > 1000) break;
+        Sleep(20);
+    }
+    if (GetTickCount() - start <= 1000)
+    {
+        HANDLE memory = GetClipboardOwner() != ClipboardWindow ? GetClipboardData(CF_UNICODETEXT) : NULL;
+        const WCHAR *text = memory ? GlobalLock(memory) : NULL;
+        if (text)
+        {
+            SIZE_T chars = wcsnlen(text, GlobalSize(memory) / sizeof(WCHAR));
+            total = (ULONG)min((chars + 1) * sizeof(WCHAR), AGENT_CLIPBOARD_MAX);
+            data = malloc(total);
+            if (data)
+            {
+                memcpy(data, text, total - sizeof(WCHAR));
+                memset(data + total - sizeof(WCHAR), 0, sizeof(WCHAR));
+            }
+            else total = 0;
+            GlobalUnlock(memory);
+        }
+        CloseClipboard();
+    }
+    message->Code = AGENT_CLIPBOARD;
+    message->Operation = data ? AGENT_CLIPBOARD_DATA : AGENT_CLIPBOARD_FAIL;
+    message->Total = total;
+    do
+    {
+        message->Length = min(total - offset, AGENT_CLIPBOARD_CHUNK);
+        if (message->Length) memcpy(message->Data, data + offset, message->Length);
+        offset += message->Length;
+        if (!Send(message, FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data) + message->Length))
+        {
+            free(data);
+            return FALSE;
+        }
+    } while (offset < total);
+    free(data);
+    return TRUE;
+}
+
+static void TakeClipboardData(const AGENT_CLIPBOARD_MESSAGE *message)
+{
+    EnterCriticalSection(&ClipboardLock);
+    if (ClipboardRender && !ClipboardFailed)
+    {
+        if (message->Operation == AGENT_CLIPBOARD_FAIL || !message->Total || message->Total > AGENT_CLIPBOARD_MAX)
+            ClipboardFailed = TRUE;
+        else
+        {
+            if (!ClipboardData)
+            {
+                ClipboardData = malloc(message->Total);
+                ClipboardTotal = message->Total;
+                ClipboardFilled = 0;
+                if (!ClipboardData) ClipboardFailed = TRUE;
+            }
+            if (ClipboardData && (message->Total != ClipboardTotal || message->Length > ClipboardTotal - ClipboardFilled))
+                ClipboardFailed = TRUE;
+            if (!ClipboardFailed)
+            {
+                memcpy(ClipboardData + ClipboardFilled, message->Data, message->Length);
+                ClipboardFilled += message->Length;
+            }
+        }
+        if (ClipboardFailed || ClipboardFilled == ClipboardTotal) SetEvent(ClipboardRendered);
+    }
+    LeaveCriticalSection(&ClipboardLock);
+}
+
+static BOOL ServeClipboard(AGENT_CLIPBOARD_MESSAGE *message, DWORD size)
+{
+    if (size < FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data) || message->Length > AGENT_CLIPBOARD_CHUNK ||
+        size != FIELD_OFFSET(AGENT_CLIPBOARD_MESSAGE, Data) + message->Length)
+        return FALSE;
+    switch (message->Operation)
+    {
+        case AGENT_CLIPBOARD_OFFER:
+            if (ClipboardWindow) PostMessageW(ClipboardWindow, WM_CLIPBOARD_OFFER, message->Total != 0, 0);
+            return TRUE;
+        case AGENT_CLIPBOARD_READ:
+            return SendClipboardText(message);
+        case AGENT_CLIPBOARD_DATA:
+        case AGENT_CLIPBOARD_FAIL:
+            TakeClipboardData(message);
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 static BOOL Serve(BYTE *message, DWORD size)
 {
     AGENT_FRAME_REPLY reply;
@@ -856,9 +1083,19 @@ static BOOL Serve(BYTE *message, DWORD size)
             if (size != sizeof(AGENT_INPUT_REQUEST)) return FALSE;
             HandleInput((AGENT_INPUT_REQUEST *)message);
             return TRUE;
+        case AGENT_CLIPBOARD:
+            return ServeClipboard((AGENT_CLIPBOARD_MESSAGE *)message, size);
         case AGENT_CAPTURE:
             if (size != sizeof(AGENT_CAPTURE_REQUEST)) return FALSE;
             reply.Code = AGENT_FRAME;
+            reply.ClipboardSerial = (ULONG)InterlockedCompareExchange(&ClipboardSerial, 0, 0);
+            reply.ClipboardText = InterlockedCompareExchange(&ClipboardText, 0, 0) != 0;
+            if (ClipboardThread)
+            {
+                EnterCriticalSection(&ClipboardLock);
+                reply.ClipboardRender = ClipboardRender && !ClipboardData && !ClipboardFailed;
+                LeaveCriticalSection(&ClipboardLock);
+            }
             return Capture((AGENT_CAPTURE_REQUEST *)message, &reply) && Send(&reply, sizeof(reply));
         default:
             return FALSE;
@@ -907,7 +1144,11 @@ int AgentMain(DWORD serviceId, const WCHAR *pipeName, const WCHAR *display, AGEN
     WCHAR name[128];
     DWORD session = 0, client = 0, read;
     HANDLE service;
-    static AGENT_ATTACH_REQUEST request;
+    static union
+    {
+        AGENT_ATTACH_REQUEST Attach;
+        AGENT_CLIPBOARD_MESSAGE Clipboard;
+    } request;
     BYTE *message = (BYTE *)&request;
     const DWORD capacity = sizeof(request);
     Log = log;
@@ -942,8 +1183,10 @@ int AgentMain(DWORD serviceId, const WCHAR *pipeName, const WCHAR *display, AGEN
         return 1;
     }
     Log("Agent of session %lu serves the service", session);
+    StartClipboard();
     while (Transfer(FALSE, message, capacity, &read) && Serve(message, read));
     SecureZeroMemory(message, capacity);
+    StopClipboard();
     Detach();
     DesktopLeave(&Thread);
     CloseHandle(Pipe);
