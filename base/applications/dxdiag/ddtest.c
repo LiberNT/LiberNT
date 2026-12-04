@@ -107,6 +107,11 @@ static BOOL DDTestSetupFullscreen(DDTEST *Test, HWND hWnd, PD3DTEST_RESULT Resul
     return TRUE;
 }
 
+static HRESULT DDTestRestore(PVOID Context)
+{
+    return IDirectDraw7_RestoreAllSurfaces(((DDTEST *)Context)->DirectDraw);
+}
+
 static BOOL DDTestFrame(DDTEST *Test, DWORD Elapsed, PCSTR Api, PD3DTEST_RESULT Result)
 {
     DDBLTFX Fill;
@@ -118,15 +123,19 @@ static BOOL DDTestFrame(DDTEST *Test, DWORD Elapsed, PCSTR Api, PD3DTEST_RESULT 
     ZeroMemory(&Fill, sizeof(Fill));
     Fill.dwSize = sizeof(Fill);
     hr = IDirectDrawSurface7_Blt(Test->Back, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &Fill);
-    if (FAILED(hr))
+    if (!DDTestRecover(hr, DDTestRestore, Test, &hr))
         return D3DTestFail(Result, Api, "clear", hr);
+    if (hr == S_FALSE)
+        return TRUE;
 
     x = DDTestBounce(Elapsed, 300, Test->Width - DDTEST_SQUARE);
     y = DDTestBounce(Elapsed, 200, Test->Height - DDTEST_SQUARE);
     SetRect(&Square, x, y, x + DDTEST_SQUARE, y + DDTEST_SQUARE);
     hr = IDirectDrawSurface7_GetDC(Test->Back, &hdc);
-    if (FAILED(hr))
+    if (!DDTestRecover(hr, DDTestRestore, Test, &hr))
         return D3DTestFail(Result, Api, "get-dc", hr);
+    if (hr == S_FALSE)
+        return TRUE;
     FillRect(hdc, &Square, (HBRUSH)GetStockObject(WHITE_BRUSH));
     D3DTestDrawStats(hdc, Result, Test->Height);
     IDirectDrawSurface7_ReleaseDC(Test->Back, hdc);
@@ -135,7 +144,7 @@ static BOOL DDTestFrame(DDTEST *Test, DWORD Elapsed, PCSTR Api, PD3DTEST_RESULT 
         hr = IDirectDrawSurface7_Flip(Test->Primary, NULL, DDFLIP_WAIT);
     else
         hr = IDirectDrawSurface7_Blt(Test->Primary, &Test->Target, Test->Back, NULL, DDBLT_WAIT, NULL);
-    if (FAILED(hr))
+    if (!DDTestRecover(hr, DDTestRestore, Test, &hr))
         return D3DTestFail(Result, Api, Test->Fullscreen ? "flip" : "present", hr);
     return TRUE;
 }

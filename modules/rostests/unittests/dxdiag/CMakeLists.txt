@@ -6,10 +6,12 @@ include_directories(
 
 list(APPEND SOURCE
     D3DClick.c
+    DDLost.c
     D3DMark.c
     D3DStats.c
     DriverFiles.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dclick.c
+    ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/ddlost.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dhud.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dmark.c
     ${REACTOS_SOURCE_DIR}/base/applications/dxdiag/d3dstats.c

@@ -127,6 +127,8 @@ typedef struct
 
 VOID D3DTestClickBegin(PD3DTEST_CLICK Click, const RECT *Window, BOOL Down);
 BOOL D3DTestClickOutside(PD3DTEST_CLICK Click, BOOL Down, POINT Cursor);
+typedef HRESULT (*PDDTEST_RESTORE)(PVOID Context);
+BOOL DDTestRecover(HRESULT Status, PDDTEST_RESTORE Restore, PVOID Context, HRESULT *Result);
 BOOL D3DTestContinue(PD3DTEST_RESULT Result, DWORD Start, DWORD *Elapsed);
 BOOL D3DTestFail(PD3DTEST_RESULT Result, PCSTR Api, PCSTR Stage, HRESULT Status);
 VOID D3DTestStatsBegin(D3DTEST_STATS *Stats);
