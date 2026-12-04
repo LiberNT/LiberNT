@@ -199,4 +199,13 @@ BEGIN
     IDS_SPEED_MB "%1 MB/秒"
     IDS_ERROR_PROTECTED "このパッケージは保護されたシステム ファイルを置き換えます。"
     IDS_ERROR_DRIVERLESS_FUNCTION "このドライバーではデバイスの一部にドライバーがなくなるため、以前のドライバーに戻しました。"
+    IDS_QUEUE_QUEUED "Waiting"
+    IDS_QUEUE_DOWNLOADING "Downloading..."
+    IDS_QUEUE_PERCENT "Downloading %lu%%"
+    IDS_QUEUE_DOWNLOADED "Waiting to install"
+    IDS_QUEUE_INSTALLING "Installing..."
+    IDS_QUEUE_INSTALLED "Installed"
+    IDS_QUEUE_FAILED "Failed"
+    IDS_QUEUE_CANCELLED "Skipped"
+    IDS_COL_STATUS "Status"
 END

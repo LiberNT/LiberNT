@@ -192,4 +192,13 @@ BEGIN
     IDS_SPEED_MB "%1 MB/s"
     IDS_ERROR_PROTECTED "The package would replace a protected system file."
     IDS_ERROR_DRIVERLESS_FUNCTION "The driver left part of this device without a driver, so the previous driver was put back."
+    IDS_QUEUE_QUEUED "Waiting"
+    IDS_QUEUE_DOWNLOADING "Downloading..."
+    IDS_QUEUE_PERCENT "Downloading %lu%%"
+    IDS_QUEUE_DOWNLOADED "Waiting to install"
+    IDS_QUEUE_INSTALLING "Installing..."
+    IDS_QUEUE_INSTALLED "Installed"
+    IDS_QUEUE_FAILED "Failed"
+    IDS_QUEUE_CANCELLED "Skipped"
+    IDS_COL_STATUS "Status"
 END

@@ -28,6 +28,7 @@
 #define IDC_PROGRESS_TOTAL           1023
 #define IDC_PROGRESS_COUNT           1024
 #define IDC_PROGRESS_SPEED           1025
+#define IDC_INSTALL_TABLE            1026
 #define IDC_RESULTS                  1040
 #define IDC_DONE_NOTE                1041
 #define IDC_HISTORY_LIST             1050
@@ -159,3 +160,12 @@
 #define IDS_STATUS_NO_DRIVER_NEEDED  2138
 #define IDS_PROGRESS_QUERY_UPDATE    2139
 #define IDS_ERROR_DRIVERLESS_FUNCTION 2140
+#define IDS_QUEUE_QUEUED             2141
+#define IDS_QUEUE_DOWNLOADING        2142
+#define IDS_QUEUE_PERCENT            2143
+#define IDS_QUEUE_DOWNLOADED         2144
+#define IDS_QUEUE_INSTALLING         2145
+#define IDS_QUEUE_INSTALLED          2146
+#define IDS_QUEUE_FAILED             2147
+#define IDS_QUEUE_CANCELLED          2148
+#define IDS_COL_STATUS               2149
