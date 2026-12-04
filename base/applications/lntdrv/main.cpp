@@ -461,67 +461,56 @@ static DWORD CheckChildFunctions(HWND owner, const DeviceInfo &device, const Cat
     return ERROR_LNTDRV_DRIVERLESS_FUNCTION;
 }
 
-DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
-                 std::wstring &detail, const Reporter &report, CancelFlag *cancel)
+class DownloadProgress : public ProgressCallback
 {
-    class DownloadProgress : public ProgressCallback
+public:
+    DownloadProgress(const Reporter &reporter, const std::wstring &text)
+        : m_Report(reporter), m_Text(text), m_Last(-2), m_Tick(GetTickCount64()), m_Bytes(0), m_Rate(0)
     {
-    public:
-        DownloadProgress(const Reporter &reporter, const std::wstring &text)
-            : m_Report(reporter), m_Text(text), m_Last(-2), m_Tick(GetTickCount64()), m_Bytes(0), m_Rate(0)
+    }
+
+    void operator()(ULONGLONG received, ULONGLONG total)
+    {
+        ULONGLONG now = GetTickCount64(), elapsed = now - m_Tick;
+        int step = total ? (int)(received * 100 / total) : (int)(received >> 18);
+
+        if (elapsed >= RatePeriod && received >= m_Bytes)
         {
+            m_Rate = (received - m_Bytes) * 1000 / elapsed;
+            m_Tick = now;
+            m_Bytes = received;
         }
-
-        void operator()(ULONGLONG received, ULONGLONG total)
+        if (step != m_Last)
         {
-            ULONGLONG now = GetTickCount64(), elapsed = now - m_Tick;
-            int step = total ? (int)(received * 100 / total) : (int)(received >> 18);
-
-            if (elapsed >= RatePeriod && received >= m_Bytes)
-            {
-                m_Rate = (received - m_Bytes) * 1000 / elapsed;
-                m_Tick = now;
-                m_Bytes = received;
-            }
-            if (step != m_Last)
-            {
-                m_Last = step;
-                m_Report.Download(m_Text, total ? step : -1, SpeedText(m_Rate));
-            }
+            m_Last = step;
+            m_Report.Download(m_Text, total ? step : -1, SpeedText(m_Rate));
         }
+    }
 
-    private:
-        const Reporter &m_Report;
-        std::wstring m_Text;
-        int m_Last;
-        ULONGLONG m_Tick;
-        ULONGLONG m_Bytes;
-        ULONGLONG m_Rate;
-    };
+private:
+    const Reporter &m_Report;
+    std::wstring m_Text;
+    int m_Last;
+    ULONGLONG m_Tick;
+    ULONGLONG m_Bytes;
+    ULONGLONG m_Rate;
+};
+
+static const WCHAR PackageReadyName[] = L"\\ready";
+
+static bool PackageReady(const std::wstring &directory)
+{
+    return !directory.empty() && GetFileAttributesW((directory + PackageReadyName).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+static DWORD DownloadPackage(const CatalogUpdate &update, const Reporter &report, CancelFlag *cancel)
+{
     Catalog catalog;
     std::vector<CatalogFile> files;
-    std::wstring offered = OfferedName(update);
     std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
-    HistoryEntry entry;
-    PackageDriver driver;
-    FunctionState functions;
-    bool uncovered = false;
     DWORD error;
 
-    reboot = FALSE;
-    detail.clear();
     catalog.SetCancel(cancel ? cancel->Value() : NULL);
-    entry.Action = L"install";
-    entry.UpdateId = update.Id;
-    entry.Title = update.Title;
-    entry.Version = update.Version;
-    entry.Device = device.Name;
-    entry.InstanceId = device.InstanceId;
-    entry.PreviousInf = device.Inf;
-    entry.PreviousVersion = device.DriverVersion;
-
-    Trace(L"install: " + device.Name + L" (" + device.InstanceId + L"): " + update.Title + L" " + update.Version +
-          L", update " + update.Id);
     report(LoadText(update.Revision.empty() ? IDS_PROGRESS_QUERY : IDS_PROGRESS_QUERY_UPDATE), -1);
     error = PrepareDownloads();
     if (error)
@@ -563,6 +552,76 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
             if (error)
                 Trace(L"unpack: " + name + L" failed: " + CodeText(error));
         }
+    }
+    if (!error && IsCancelled(cancel))
+        error = ERROR_CANCELLED;
+    if (!error)
+    {
+        HANDLE ready = CreateFileW((directory + PackageReadyName).c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, NULL);
+
+        if (ready == INVALID_HANDLE_VALUE)
+            error = GetLastError();
+        else
+            CloseHandle(ready);
+    }
+    return error;
+}
+
+/* Fetches an update before any install of the run, so a driver that restarts the network cannot cut later downloads */
+static DWORD PrefetchPackage(const CatalogUpdate &update, const Reporter &report, CancelFlag *cancel)
+{
+    DWORD error;
+
+    if (PackageReady(PackageDirectory(update.Id)))
+        return ERROR_SUCCESS;
+    error = DownloadPackage(update, report, cancel);
+    Trace(L"download: update " + update.Id + (error ? L" not fetched before the installs: " + CodeText(error)
+                                                       : std::wstring(L" fetched before the installs")));
+    return error;
+}
+
+static void DiscardPrefetchedPackage(const std::wstring &updateId)
+{
+    std::wstring directory = PackageDirectory(updateId);
+
+    if (PackageReady(directory))
+        DeleteTree(directory);
+}
+
+DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
+                 std::wstring &detail, const Reporter &report, CancelFlag *cancel)
+{
+    std::wstring offered = OfferedName(update);
+    std::wstring directory = PackageDirectory(update.Id), package = directory + L"\\package";
+    HistoryEntry entry;
+    PackageDriver driver;
+    FunctionState functions;
+    bool uncovered = false, prefetched = PackageReady(directory);
+    DWORD error;
+
+    reboot = FALSE;
+    detail.clear();
+    entry.Action = L"install";
+    entry.UpdateId = update.Id;
+    entry.Title = update.Title;
+    entry.Version = update.Version;
+    entry.Device = device.Name;
+    entry.InstanceId = device.InstanceId;
+    entry.PreviousInf = device.Inf;
+    entry.PreviousVersion = device.DriverVersion;
+
+    Trace(L"install: " + device.Name + L" (" + device.InstanceId + L"): " + update.Title + L" " + update.Version +
+          L", update " + update.Id);
+    if (prefetched)
+    {
+        Trace(L"download: update " + update.Id + L" was fetched before the installs");
+        error = ERROR_SUCCESS;
+    }
+    else
+    {
+        error = DownloadPackage(update, report, cancel);
+        DeleteFileW((directory + PackageReadyName).c_str());
     }
     if (!error && IsCancelled(cancel))
         error = ERROR_CANCELLED;
@@ -663,7 +722,8 @@ DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &upda
         {
             Trace(L"result: " + device.InstanceId + L" is no longer present after the install");
         }
-        DeleteTree(directory);
+        if (!prefetched)
+            DeleteTree(directory);
     }
     else
     {
@@ -982,8 +1042,28 @@ public:
     void Run()
     {
         InstalledMessage *installed = new InstalledMessage;
+        std::vector<std::wstring> fetched;
 
         installed->Cancelled = false;
+        for (size_t i = 0; i < m_Chosen.size() && !IsCancelled(m_Cancel); i++)
+        {
+            const Choice &choice = m_Chosen[i];
+            std::wstring step = FormatText(IDS_INSTALL_STEP, NumberText(m_Offset + i + 1), NumberText(m_Total),
+                                           OfferedName(choice.Update));
+            DeviceInfo current;
+            DWORD fetch;
+
+            if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
+                !NeedsDriver(current))
+            {
+                continue;
+            }
+            fetch = PrefetchPackage(choice.Update, PostProgress(m_hwnd, m_Job, step, m_Offset + i, m_Total), m_Cancel);
+            if (!fetch)
+                fetched.push_back(choice.Update.Id);
+            else if (IsOfflineError(fetch))
+                break;
+        }
         for (size_t i = 0; i < m_Chosen.size(); i++)
         {
             const Choice &choice = m_Chosen[i];
@@ -1016,6 +1096,8 @@ public:
             Post(m_hwnd, WM_APP_PROGRESS, m_Job,
                  new ProgressMessage{ step, std::wstring(), std::wstring(), 100, m_Offset + i + 1, m_Total });
         }
+        for (const std::wstring &id : fetched)
+            DiscardPrefetchedPackage(id);
         Post(m_hwnd, WM_APP_INSTALLED, m_Job, installed);
     }
 
@@ -2455,6 +2537,26 @@ int RunCommand(int argc, LPWSTR *argv)
                 return !IsOfflineError(error);
             }
 
+            const CatalogUpdate *Candidate(size_t index, const SearchPlan &plan) const
+            {
+                DeviceInfo target;
+
+                if (!FindDevice(m_Groups[index].front().InstanceId, target) ||
+                    !(m_Generic ? WantsCatalogDriver(target) : NeedsDriver(target)))
+                {
+                    return NULL;
+                }
+                for (size_t i = 0; i < plan.Updates.size() && i < MaximumCandidates; i++)
+                {
+                    if (!IsUnfitOffer(HKEY_LOCAL_MACHINE, plan.Updates[i], plan.Ids) &&
+                        StateOf(target, plan.Updates[i], m_History) != ChoiceState::Same)
+                    {
+                        return &plan.Updates[i];
+                    }
+                }
+                return NULL;
+            }
+
             size_t Installed() const { return m_Installed; }
             size_t Failed() const { return m_Failed; }
             size_t Absent() const { return m_Absent; }
@@ -2483,8 +2585,40 @@ int RunCommand(int argc, LPWSTR *argv)
             missing += std::count_if(group.begin(), group.end(), NeedsDriver);
             plans.push_back(DevicePlan(group.front()));
         }
+        class CollectSink : public PlanSink
+        {
+        public:
+            bool operator()(size_t index, SearchPlan &plan)
+            {
+                UNREFERENCED_PARAMETER(index);
+                UNREFERENCED_PARAMETER(plan);
+                return true;
+            }
+        } collect;
+        std::vector<std::wstring> fetched;
+
         Print(FormatText(IDS_CLI_MISSING_TOTAL, NumberText(missing)));
-        error = ScanPlans(catalog, plans, sink);
+        error = ScanPlans(catalog, plans, collect);
+        for (size_t index = 0; !error && index < plans.size(); index++)
+        {
+            const CatalogUpdate *candidate = sink.Candidate(index, plans[index]);
+            DWORD fetch;
+
+            if (!candidate)
+                continue;
+            fetch = PrefetchPackage(*candidate, PrintProgress(), NULL);
+            if (!fetch)
+                fetched.push_back(candidate->Id);
+            else if (IsOfflineError(fetch))
+                break;
+        }
+        for (size_t index = 0; !error && index < plans.size(); index++)
+        {
+            if (!sink(index, plans[index]))
+                error = ERROR_CANCELLED;
+        }
+        for (const std::wstring &id : fetched)
+            DiscardPrefetchedPackage(id);
         if (InstallAllStopped(error, sink.Failed(), exitCode))
             Print(ErrorText(error));
         Print(FormatText(IDS_CLI_SUMMARY, NumberText(sink.Installed()), NumberText(sink.Absent()),
