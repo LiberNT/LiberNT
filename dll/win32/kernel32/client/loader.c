@@ -414,6 +414,14 @@ BasepIsMissingPrivateDll(IN LPCWSTR lpLibFileName,
         return FALSE;
 
     RtlInitUnicodeString(&FileName, lpLibFileName);
+    RtlInitEmptyUnicodeString(&Prefix, Buffer, sizeof(Buffer));
+    if (NT_SUCCESS(RtlAppendUnicodeToString(&Prefix, SharedUserData->NtSystemRoot)) &&
+        NT_SUCCESS(RtlAppendUnicodeToString(&Prefix, L"\\System32\\DriverStore\\")) &&
+        RtlPrefixUnicodeString(&Prefix, &FileName, TRUE))
+    {
+        return TRUE;
+    }
+
     for (Index = 0; Index < RTL_NUMBER_OF(SystemDirectories); Index++)
     {
         RtlInitEmptyUnicodeString(&Prefix, Buffer, sizeof(Buffer));
