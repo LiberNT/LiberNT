@@ -648,7 +648,7 @@ _FUNCTION_ {
                             if(size>1) {
 #ifndef WIDE_SCANF
                                 if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
-                                    outch = 0;
+                                    outch = '?';
                                     *_errno() = EILSEQ;
                                 } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
                                     *_errno() = EILSEQ;
@@ -792,7 +792,7 @@ _FUNCTION_ {
                             }
 #ifndef WIDE_SCANF
                             if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
-                                outch = 0;
+                                outch = '?';
                                 *_errno() = EILSEQ;
                             } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
                                 *_errno() = EILSEQ;
@@ -950,7 +950,7 @@ _FUNCTION_ {
                                 if(size>1) {
 #ifndef WIDE_SCANF
                                     if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
-                                        outch = 0;
+                                        outch = '?';
                                         *_errno() = EILSEQ;
                                     } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
                                         *_errno() = EILSEQ;
