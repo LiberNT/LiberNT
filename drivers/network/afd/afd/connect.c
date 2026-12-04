@@ -422,6 +422,7 @@ StreamSocketConnectSendComplete(
 
     ASSERT(FCB->SendIrp.InFlightRequest == Irp);
     FCB->SendIrp.InFlightRequest = NULL;
+    AfdApplySendWindow(FCB);
 
     while (!IsListEmpty(&FCB->PendingIrpList[FUNCTION_CONNECTEX]))
     {
