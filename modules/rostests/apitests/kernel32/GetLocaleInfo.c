@@ -634,3 +634,72 @@ START_TEST(GetLocaleKeyboardProfiles)
     else
         skip("GetLocaleInfoEx not found in kernel32.dll\n");
 }
+
+START_TEST(GetCherokeeLatinLocaleInfo)
+{
+    const struct
+    {
+        const WCHAR *Name;
+        const WCHAR *Parent;
+        const WCHAR *Region;
+        DWORD Neutral;
+    } Cases[] =
+    {
+        {L"chr-Latn", L"chr", L"ZZ", 1},
+        {L"chr-Latn-US", L"chr-Latn", L"US", 0},
+    };
+    unsigned int i, j;
+
+    for (i = 0; i < ARRAYSIZE(Cases); ++i)
+    {
+        const struct
+        {
+            LCTYPE Type;
+            const WCHAR *Expected;
+        } Fields[] =
+        {
+            {LOCALE_SNAME, Cases[i].Name},
+            {LOCALE_SPARENT, Cases[i].Parent},
+            {LOCALE_SSCRIPTS, L"Latn;"},
+            {LOCALE_SISO3166CTRYNAME, Cases[i].Region},
+            {LOCALE_SSHORTDATE, L"M/d/yyyy"},
+            {LOCALE_SLONGDATE, L"dddd, MMMM dd,yyyy"},
+            {LOCALE_SKEYBOARDSTOINSTALL, L"045c:0000045c;045c:0001045c;0409:00000409"},
+        };
+        WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+        LCID Lcid;
+        DWORD Number;
+        INT Length;
+
+        ok(IsValidLocaleName(Cases[i].Name), "%ls was rejected\n", Cases[i].Name);
+        Lcid = LocaleNameToLCID(Cases[i].Name, 0);
+        ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+        Lcid = LocaleNameToLCID(Cases[i].Name, LOCALE_ALLOW_NEUTRAL_NAMES);
+        ok_eq_hex(Lcid, LOCALE_CUSTOM_UNSPECIFIED);
+
+        for (j = 0; j < ARRAYSIZE(Fields); ++j)
+        {
+            Name[0] = 0;
+            Length = GetLocaleInfoEx(Cases[i].Name, Fields[j].Type, Name, ARRAYSIZE(Name));
+            ok(Length == lstrlenW(Fields[j].Expected) + 1 && !lstrcmpiW(Name, Fields[j].Expected),
+               "%ls returned %d, %ls for field %#lx, expected %ls\n",
+               Cases[i].Name, Length, Name, Fields[j].Type, Fields[j].Expected);
+        }
+
+        Number = 0xdeadbeef;
+        Length = GetLocaleInfoEx(Cases[i].Name, LOCALE_IDEFAULTLANGUAGE | LOCALE_RETURN_NUMBER,
+                                 (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Length == 2 && Number == 0x045c,
+           "%ls returned %d, %#lx for the default language\n", Cases[i].Name, Length, Number);
+        Number = 0xdeadbeef;
+        Length = GetLocaleInfoEx(Cases[i].Name, LOCALE_INEUTRAL | LOCALE_RETURN_NUMBER,
+                                 (WCHAR *)&Number, sizeof(Number) / sizeof(WCHAR));
+        ok(Length == 2 && Number == Cases[i].Neutral,
+           "%ls returned %d, %lu for neutrality\n", Cases[i].Name, Length, Number);
+
+        Name[0] = 0;
+        Length = ResolveLocaleName(Cases[i].Name, Name, ARRAYSIZE(Name));
+        ok(Length == 12 && !lstrcmpW(Name, L"chr-Cher-US"),
+           "%ls resolved to %d, %ls\n", Cases[i].Name, Length, Name);
+    }
+}
