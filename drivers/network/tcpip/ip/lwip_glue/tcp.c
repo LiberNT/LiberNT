@@ -782,51 +782,49 @@ void
 LibTCPListenCallback(void *arg)
 {
     struct lwip_callback_msg *msg = arg;
+    PTCP_PCB Listener;
     u8_t backlog;
 
     ASSERT(msg);
 
     if (!msg->Input.Listen.Connection->SocketContext)
     {
-        msg->Output.Listen.NewPcb = NULL;
+        msg->Output.Listen.Error = ERR_CLSD;
         goto done;
     }
 
     /* lwIP stores the backlog in a u8_t. Saturate larger TDI values. */
     backlog = msg->Input.Listen.Backlog > 0xffU ?
               0xffU : (u8_t)msg->Input.Listen.Backlog;
-    msg->Output.Listen.NewPcb =
-        tcp_listen_with_backlog((PTCP_PCB)msg->Input.Listen.Connection->SocketContext,
-                                backlog);
+    Listener = tcp_listen_with_backlog_and_err(msg->Input.Listen.Connection->SocketContext,
+                                               backlog, &msg->Output.Listen.Error);
 
-    if (msg->Output.Listen.NewPcb)
+    if (Listener != NULL)
     {
-        tcp_accept(msg->Output.Listen.NewPcb, InternalAcceptEventHandler);
+        /* lwIP consumes the bound PCB only when conversion succeeds. */
+        msg->Input.Listen.Connection->SocketContext = Listener;
+        tcp_accept(Listener, InternalAcceptEventHandler);
     }
 
 done:
     KeSetEvent(&msg->Event, IO_NO_INCREMENT, FALSE);
 }
 
-PTCP_PCB
+err_t
 LibTCPListen(PCONNECTION_ENDPOINT Connection, const UINT backlog)
 {
     struct lwip_callback_msg msg;
-    PTCP_PCB ret;
 
     KeInitializeEvent(&msg.Event, NotificationEvent, FALSE);
     msg.Input.Listen.Connection = Connection;
     msg.Input.Listen.Backlog = backlog;
 
     if (tcpip_callback_with_block(LibTCPListenCallback, &msg, 1) != ERR_OK)
-        return NULL;
+        return ERR_MEM;
 
-    if (WaitForEventSafely(&msg.Event))
-        ret = msg.Output.Listen.NewPcb;
-    else
-        ret = NULL;
-
-    return ret;
+    if (!WaitForEventSafely(&msg.Event))
+        return ERR_CLSD;
+    return msg.Output.Listen.Error;
 }
 
 static

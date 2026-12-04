@@ -41,29 +41,28 @@ NTSTATUS TCPCheckPeerForAccept(PVOID Context,
                                      WhoIsConnecting->RemoteAddressLength);
 }
 
-static BOOLEAN TCPAuthorizeListen(PCONNECTION_ENDPOINT Connection)
+static BOOLEAN TCPAuthorizeListen(PADDRESS_FILE AddrFile, ULONG64 EndpointId, HANDLE ProcessId)
 {
-    PADDRESS_FILE AddrFile = Connection->AddressFile;
     WFP_SHIM_ENDPOINT Endpoint;
 
     if (AddrFile->Address.Type == IP_ADDRESS_V6)
         return TRUE;
 
     RtlZeroMemory(&Endpoint, sizeof(Endpoint));
-    Endpoint.EndpointId = Connection->WfpEndpointId;
+    Endpoint.EndpointId = EndpointId;
     Endpoint.WildcardAddress = AddrIsUnspecified(&AddrFile->Address);
     Endpoint.Protocol = IPPROTO_TCP;
     Endpoint.LocalAddress = DN2H(AddrFile->Address.Address.IPv4Address);
     Endpoint.LocalPort = WN2H(AddrFile->Port);
     Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
-    Endpoint.ProcessId = AddrFile->ProcessId;
+    Endpoint.ProcessId = ProcessId;
 
     return WfpShimAuthorizeListen(&Endpoint);
 }
 
 /* This listen is on a socket we keep as internal.  That socket has the same
  * lifetime as the address file */
-NTSTATUS TCPListen(PCONNECTION_ENDPOINT Connection, UINT Backlog)
+static NTSTATUS TCPListen(PCONNECTION_ENDPOINT Connection, UINT Backlog, HANDLE ProcessId)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     ip_addr_t AddressToBind;
@@ -111,20 +110,90 @@ NTSTATUS TCPListen(PCONNECTION_ENDPOINT Connection, UINT Backlog)
         }
     }
 
-    if (NT_SUCCESS(Status) && !TCPAuthorizeListen(Connection))
+    if (NT_SUCCESS(Status) && !TCPAuthorizeListen(Connection->AddressFile, Connection->WfpEndpointId, ProcessId))
         Status = STATUS_ACCESS_DENIED;
 
     if (NT_SUCCESS(Status))
     {
-        Connection->SocketContext = LibTCPListen(Connection, Backlog);
-        if (!Connection->SocketContext)
-            Status = STATUS_UNSUCCESSFUL;
+        Status = TCPTranslateError(LibTCPListen(Connection, Backlog));
     }
 
     UnlockObject(Connection);
 
     TI_DbgPrint(DEBUG_TCP,("[IP, TCPListen] Leaving. Status = %x\n", Status));
 
+    return Status;
+}
+
+NTSTATUS
+TCPGetListener(PADDRESS_FILE AddressFile, TCP_LISTENER_REQUEST Request, PCONNECTION_ENDPOINT *Result)
+{
+    PCONNECTION_ENDPOINT Listener;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    *Result = NULL;
+    KeWaitForSingleObject(&AddressFile->ListenerCreation, Executive, KernelMode, FALSE, NULL);
+    LockObject(AddressFile);
+    Listener = AddressFile->Listener;
+    if (Listener != NULL)
+    {
+        if (Request == TcpListenerForAccept ||
+            (Request == TcpListenerForSharedBind && AddressFile->ListenerAllowsReuse))
+        {
+            ReferenceObject(Listener);
+        }
+        else
+        {
+            Status = STATUS_SHARING_VIOLATION;
+        }
+    }
+    UnlockObject(AddressFile);
+
+    if (Listener != NULL)
+    {
+        KeReleaseMutex(&AddressFile->ListenerCreation, FALSE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        if (Request == TcpListenerForSharedBind &&
+            !TCPAuthorizeListen(AddressFile, Listener->WfpEndpointId, PsGetCurrentProcessId()))
+        {
+            DereferenceObject(Listener);
+            return STATUS_ACCESS_DENIED;
+        }
+        *Result = Listener;
+        return STATUS_SUCCESS;
+    }
+
+    Listener = TCPAllocateConnectionEndpoint(NULL);
+    if (Listener == NULL)
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    else
+    {
+        Status = TCPSocket(Listener, AddressFile->Family, SOCK_STREAM, AddressFile->Protocol);
+        if (NT_SUCCESS(Status))
+        {
+            LockObject(AddressFile);
+            ReferenceObject(AddressFile);
+            Listener->AddressFile = AddressFile;
+            ReferenceObject(Listener);
+            AddressFile->ListenerAllowsReuse = (Request == TcpListenerForSharedBind);
+            AddressFile->Listener = Listener;
+            UnlockObject(AddressFile);
+
+            ReferenceObject(Listener);
+            Status = TCPListen(Listener, 1024, Request == TcpListenerForAccept ?
+                               AddressFile->ProcessId : PsGetCurrentProcessId());
+            if (!NT_SUCCESS(Status))
+                TCPClose(Listener);
+        }
+        if (!NT_SUCCESS(Status))
+            DereferenceObject(Listener);
+    }
+    if (NT_SUCCESS(Status))
+        *Result = Listener;
+    KeReleaseMutex(&AddressFile->ListenerCreation, FALSE);
     return Status;
 }
 
