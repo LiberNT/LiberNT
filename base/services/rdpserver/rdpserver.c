@@ -45,7 +45,6 @@
 #include "transfer.h"
 #include "gfx.h"
 #include "broker.h"
-#include "sessionstate.h"
 #include "agent.h"
 #include "desktop.h"
 #include "openh264.h"
@@ -1628,11 +1627,6 @@ static void WINAPI ServiceMain(DWORD argc, char **argv)
         code = GetLastError();
         goto done;
     }
-    if (!SessionStateStart(Log))
-    {
-        code = GetLastError();
-        goto done;
-    }
     /* The controller connects to the console session's server directly */
     if (ControllerEnabled(ServiceConfig))
     {
@@ -1644,7 +1638,6 @@ static void WINAPI ServiceMain(DWORD argc, char **argv)
         code = RunBroker(key, changed);
     }
 done:
-    SessionStateStop();
     if (key) RegCloseKey(key);
     if (changed) CloseHandle(changed);
     if (SessionStopEvent) CloseHandle(SessionStopEvent);
