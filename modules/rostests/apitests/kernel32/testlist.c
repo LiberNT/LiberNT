@@ -119,6 +119,7 @@ extern void func_GetCurrentThreadStackLimits(void);
 extern void func_GetDriveType(void);
 extern void func_GetEnvironmentVariable(void);
 extern void func_GetFinalPathNameByHandle(void);
+extern void func_GetCherokeeLatinLocaleInfo(void);
 extern void func_GetLocaleDateFormats(void);
 extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
@@ -431,6 +432,7 @@ const struct test winetest_testlist[] =
     { "GetDriveType",                func_GetDriveType },
     { "GetEnvironmentVariable",      func_GetEnvironmentVariable },
     { "GetFinalPathNameByHandle",    func_GetFinalPathNameByHandle },
+    { "GetCherokeeLatinLocaleInfo",  func_GetCherokeeLatinLocaleInfo },
     { "GetLocaleDateFormats",        func_GetLocaleDateFormats },
     { "GetLocaleInfo",               func_GetLocaleInfo },
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
