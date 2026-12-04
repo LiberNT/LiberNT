@@ -171,6 +171,7 @@ extern void func_StdHandleStartupFlags(void);
 extern void func_StreamRename(void);
 extern void func_StrippedImageLayout(void);
 extern void func_PosixRename(void);
+extern void func_LocaleNameAliasToLCID(void);
 extern void func_LocaleNameToLCID(void);
 extern void func_lstrcpynW(void);
 extern void func_lstrlen(void);
@@ -467,6 +468,7 @@ const struct test winetest_testlist[] =
     { "StreamRename",                func_StreamRename },
     { "StrippedImageLayout",         func_StrippedImageLayout },
     { "PosixRename",                 func_PosixRename },
+    { "LocaleNameAliasToLCID",       func_LocaleNameAliasToLCID },
     { "LocaleNameToLCID",            func_LocaleNameToLCID },
     { "lstrcpynW",                   func_lstrcpynW },
     { "lstrlen",                     func_lstrlen },
