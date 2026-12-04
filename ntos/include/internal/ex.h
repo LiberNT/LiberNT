@@ -409,6 +409,11 @@ ExDupHandleTable(
     _In_ PEX_DUPLICATE_HANDLE_CALLBACK DupHandleProcedure,
     _In_ ULONG_PTR Mask);
 
+VOID
+NTAPI
+ExInsertHandleTable(
+    _Inout_ PHANDLE_TABLE HandleTable);
+
 PULONG
 NTAPI
 ExGetHandleCachedReferenceCount(

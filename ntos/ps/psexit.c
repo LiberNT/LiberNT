@@ -583,6 +583,7 @@ PspTerminateProcessThreads(
     ExReleasePushLockExclusive(&Process->ProcessLock);
     KeLeaveCriticalRegion();
 
+    KeEnterCriticalRegion();
     Thread = PsGetNextProcessThread(Process, NULL);
     while (Thread != NULL)
     {
@@ -598,6 +599,7 @@ PspTerminateProcessThreads(
         Status = STATUS_SUCCESS;
         Thread = PsGetNextProcessThread(Process, Thread);
     }
+    KeLeaveCriticalRegion();
 
     /* No last thread will tell the provider that a pico process with none has ended */
     if (Status == STATUS_NOTHING_TO_TERMINATE && !WasExiting && Process->PicoCreated)
@@ -710,6 +712,18 @@ PspDeleteProcess(
     PAGED_CODE();
 
     Process->ProcessDelete = TRUE;
+
+    if (Process->ObjectTable != NULL)
+    {
+        KAPC_STATE ApcState;
+
+        ASSERT(Process->HasAddressSpace);
+        ASSERT(Process->ActiveThreads == 0);
+        KeStackAttachProcess(&Process->Pcb, &ApcState);
+        ObKillProcess(Process);
+        KeUnstackDetachProcess(&ApcState);
+        ASSERT(Process->ObjectTable == NULL);
+    }
 
     /* A process deleted without having exited leaves its jobs while it still has its identifier */
     PspRemoveProcessFromJob(Process);
