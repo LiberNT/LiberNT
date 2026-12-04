@@ -3534,6 +3534,73 @@ test_integer_width1_digits(void)
 }
 
 
+
+
+static void
+test_float_lexical(void)
+{
+    static const struct { const char *name; const char *input; const char *format; int ret; unsigned bits; int count; unsigned ch; } cases[] = {
+        { "inf-lower", "infx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "inf-upper", "INFx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "infinity-lower", "infinityx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "infinity-mixed", "InFiNiTyx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "nan-lower", "nanx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "nan-upper", "NANx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "nan-parens", "nan(abc)x", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "nan-empty-parens", "nan()x", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "neginf", "-infx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "plusinf", "+infx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "partial-i", "ix", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "partial-in", "inx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "partial-infi", "infix", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "partial-infin", "infimx", "%f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "inf-w1", "infx", "%1f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "inf-w2", "infx", "%2f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "inf-w3", "infx", "%3f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "infinity-w8", "infinityx", "%8f%n%c", 0, 0x41100000, -7, 0x5a },
+        { "hex", "0x1p2x", "%f%n%c", 2, 0x00000000, 1, 0x78 },
+        { "hex-upper", "0X1P+2x", "%f%n%c", 2, 0x00000000, 1, 0x58 },
+        { "hex-exp-end", "0x1p+", "%f%n%c", 2, 0x00000000, 1, 0x78 },
+        { "hex-exp-x", "0x1p+x", "%f%n%c", 2, 0x00000000, 1, 0x78 },
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        float f;
+        unsigned bits;
+        int r, e, count;
+        char ch;
+        wchar_t winput[40], wformat[20], wch;
+        unsigned k;
+        f = 9.0f;
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psscanf_s(cases[i].input, cases[i].format, &f, &count, &ch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == cases[i].bits && count == cases[i].count,
+           "n-flx-%s ret=%d errno=%d bits=%08x count=%d\n",
+           cases[i].name, r, e, bits, count);
+        ok((unsigned char)ch == cases[i].ch, "n-flx-%s ch=%02x\n", cases[i].name, (unsigned char)ch);
+        for (k = 0; cases[i].input[k]; k++) winput[k] = (unsigned char)cases[i].input[k];
+        winput[k] = 0;
+        for (k = 0; cases[i].format[k]; k++) wformat[k] = (unsigned char)cases[i].format[k];
+        wformat[k] = 0;
+        f = 9.0f;
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = pswscanf_s(winput, wformat, &f, &count, &wch, 1u);
+        e = errno;
+        memcpy(&bits, &f, sizeof(bits));
+        ok(r == cases[i].ret && e == 0 && bits == cases[i].bits && count == cases[i].count,
+           "w-flx-%s ret=%d errno=%d bits=%08x count=%d\n",
+           cases[i].name, r, e, bits, count);
+        ok((unsigned)wch == cases[i].ch, "w-flx-%s ch=%04x\n", cases[i].name, (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -4206,6 +4273,7 @@ START_TEST(secure_scanf)
     test_integer_base_prefixes();
     test_integer_width1_prefixes();
     test_integer_width1_digits();
+    test_float_lexical();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
