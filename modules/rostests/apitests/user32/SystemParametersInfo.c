@@ -7,6 +7,8 @@
 
 #include "precomp.h"
 
+#include <winreg.h>
+
 static HWND hWnd1, hWnd2;
 
 static BOOL g_bReadyForDisplayChange = FALSE;
