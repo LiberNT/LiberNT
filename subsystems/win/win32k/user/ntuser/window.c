@@ -2160,6 +2160,9 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
       goto AllocError;
    }
 
+   InitializeListHead(&pWnd->PropListHead);
+   pWnd->PropListItems = 0;
+
    TRACE("Created window object with handle %p\n", hWnd);
 
    /*
@@ -2222,6 +2225,9 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
 
    InitializeListHead(&pWnd->ThreadListEntry);
    pWnd->head.pti->cWindows++;
+
+   ASSERT(IsListEmpty(&pWnd->PropListHead));
+   ASSERT(pWnd->PropListItems == 0);
 
    if (Class->spicn && !Class->spicnSm)
    {
@@ -2345,9 +2351,6 @@ PWND FASTCALL IntCreateWindow(CREATESTRUCTW* Cs,
          UserAddCallProcToClass(pWnd->pcls, CallProc);
       }
    }
-
-   InitializeListHead(&pWnd->PropListHead);
-   pWnd->PropListItems = 0;
 
    if (!(pWnd->style & (WS_CHILD | WS_POPUP)))
       pWnd->state |= WNDS_SENDSIZEMOVEMSGS;
