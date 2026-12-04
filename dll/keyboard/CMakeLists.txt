@@ -181,6 +181,9 @@ target_compile_definitions(kbdbhc PRIVATE KBDYCC_BOSNIAN_CYRILLIC)
 add_keyboard_layout(kbdcher kbdus)
 target_compile_definitions(kbdcher PRIVATE KBDUS_CHEROKEE_NATION)
 
+add_keyboard_layout(kbdcherp kbdus)
+target_compile_definitions(kbdcherp PRIVATE KBDUS_CHEROKEE_PHONETIC)
+
 add_keyboard_layout(kbdnzl kbdus)
 target_compile_definitions(kbdnzl PRIVATE KBDUS_AOTEAROA)
 

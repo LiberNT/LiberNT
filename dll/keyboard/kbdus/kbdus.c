@@ -84,7 +84,7 @@ ROSDATA USHORT scancode_to_vk[] = {
   /* Oddities, and the remaining standard F-Keys */
   VK_EMPTY,     VK_OEM_102,     VK_F11,       VK_F12,
   /* - 59 - */
-#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION)
+#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC)
   VK_CLEAR,      VK_OEM_WSCTRL, VK_OEM_FINISH, VK_OEM_JUMP, VK_EREOF,
   VK_OEM_BACKTAB,VK_OEM_AUTO,   VK_EMPTY,      VK_EMPTY,    VK_ZOOM,
 #else
@@ -98,7 +98,7 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F21, VK_F22, VK_F23,
   /* - 6f - */
   /* Not sure who uses these codes */
-#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION)
+#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC)
   VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
   VK_EMPTY, 0xc1, VK_EMPTY, VK_EMPTY,
 #else
@@ -111,7 +111,7 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
-#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION)
+#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC)
   VK_OEM_PA1, VK_TAB, VK_EMPTY, 0xc2,
 #else
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY, /* PA1 */
@@ -244,6 +244,334 @@ ROSDATA LIGATURE3 cherokee_nation_ligatures[] = {
   { '3', 0, { 0x13e9, 0x13d9, WCH_NONE } },
   { 0, 0 }
 };
+#elif defined(KBDUS_CHEROKEE_PHONETIC)
+ROSDATA MODIFIERS modifier_bits = {
+  modifier_keys,
+  3,
+  { 0, 1, 2, SHFT_INVALID }
+};
+
+ROSDATA VK_TO_WCHARS3 cherokee_phonetic_chars[] = {
+  { VK_BACK,       0,       { 0x0008, 0x0008, 0x007f } },
+  { VK_TAB,        0,       { 0x0009, 0x0009, WCH_NONE } },
+  { VK_RETURN,     0,       { 0x000d, 0x000d, 0x000a } },
+  { VK_ESCAPE,     0,       { 0x001b, 0x001b, 0x001b } },
+  { VK_SPACE,      0,       { L' ', L' ', WCH_NONE } },
+  { '0',           0,       { L'0', L')', WCH_NONE } },
+  { '1',           0,       { L'1', L'!', WCH_NONE } },
+  { '2',           0,       { L'2', L'@', WCH_NONE } },
+  { '3',           0,       { L'3', L'#', WCH_NONE } },
+  { '4',           0,       { L'4', L'$', WCH_NONE } },
+  { '5',           0,       { L'5', L'%', WCH_NONE } },
+  { '6',           0,       { L'6', L'^', WCH_NONE } },
+  { '7',           0,       { L'7', L'&', WCH_NONE } },
+  { '8',           0,       { L'8', L'*', WCH_NONE } },
+  { '9',           0,       { L'9', L'(', WCH_NONE } },
+  { 'A',           SGCAPS,  { 0x13a0, 0x13a0, 0x0001 } },
+  { 'A',           0,       { L'a', L'A', 0x0001 } },
+  { 'B',           SGCAPS,  { WCH_NONE, WCH_NONE, 0x0002 } },
+  { 'B',           0,       { L'b', L'B', 0x0002 } },
+  { 'C',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0003 } },
+  { 0xff,          0,       { L'c', L'C', WCH_NONE } },
+  { 'C',           0,       { L'c', L'C', 0x0003 } },
+  { 'D',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0004 } },
+  { 0xff,          0,       { L'd', L'D', WCH_NONE } },
+  { 'D',           0,       { L'd', L'D', 0x0004 } },
+  { 'E',           SGCAPS,  { 0x13a1, 0x13a1, 0x0005 } },
+  { 'E',           0,       { L'e', L'E', 0x0005 } },
+  { 'F',           SGCAPS,  { WCH_NONE, WCH_NONE, 0x0006 } },
+  { 'F',           0,       { L'f', L'F', 0x0006 } },
+  { 'G',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0007 } },
+  { 0xff,          0,       { L'g', L'G', WCH_NONE } },
+  { 'G',           0,       { L'g', L'G', 0x0007 } },
+  { 'H',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0008 } },
+  { 0xff,          0,       { L'h', L'H', WCH_NONE } },
+  { 'H',           0,       { L'h', L'H', 0x0008 } },
+  { 'I',           SGCAPS,  { 0x13a2, 0x13a2, 0x0009 } },
+  { 'I',           0,       { L'i', L'I', 0x0009 } },
+  { 'J',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x000a } },
+  { 0xff,          0,       { L'j', L'J', WCH_NONE } },
+  { 'J',           0,       { L'j', L'J', 0x000a } },
+  { 'K',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x000b } },
+  { 0xff,          0,       { L'k', L'K', WCH_NONE } },
+  { 'K',           0,       { L'k', L'K', 0x000b } },
+  { 'L',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x000c } },
+  { 0xff,          0,       { L'l', L'L', WCH_NONE } },
+  { 'L',           0,       { L'l', L'L', 0x000c } },
+  { 'M',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x000d } },
+  { 0xff,          0,       { L'm', L'M', WCH_NONE } },
+  { 'M',           0,       { L'm', L'M', 0x000d } },
+  { 'N',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x000e } },
+  { 0xff,          0,       { L'n', L'N', WCH_NONE } },
+  { 'N',           0,       { L'n', L'N', 0x000e } },
+  { 'O',           SGCAPS,  { 0x13a3, 0x13a3, 0x000f } },
+  { 'O',           0,       { L'o', L'O', 0x000f } },
+  { 'P',           SGCAPS,  { WCH_NONE, WCH_NONE, 0x0010 } },
+  { 'P',           0,       { L'p', L'P', 0x0010 } },
+  { 'Q',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0011 } },
+  { 0xff,          0,       { L'q', L'Q', WCH_NONE } },
+  { 'Q',           0,       { L'q', L'Q', 0x0011 } },
+  { 'R',           SGCAPS,  { WCH_NONE, WCH_NONE, 0x0012 } },
+  { 'R',           0,       { L'r', L'R', 0x0012 } },
+  { 'S',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0013 } },
+  { 0xff,          0,       { L's', L'S', WCH_NONE } },
+  { 'S',           0,       { L's', L'S', 0x0013 } },
+  { 'T',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0014 } },
+  { 0xff,          0,       { L't', L'T', WCH_NONE } },
+  { 'T',           0,       { L't', L'T', 0x0014 } },
+  { 'U',           SGCAPS,  { 0x13a4, 0x13a4, 0x0015 } },
+  { 'U',           0,       { L'u', L'U', 0x0015 } },
+  { 'V',           SGCAPS,  { 0x13a5, 0x13a5, 0x0016 } },
+  { 'V',           0,       { L'v', L'V', 0x0016 } },
+  { 'W',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0017 } },
+  { 0xff,          0,       { L'w', L'W', WCH_NONE } },
+  { 'W',           0,       { L'w', L'W', 0x0017 } },
+  { 'X',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0018 } },
+  { 0xff,          0,       { L'x', L'X', WCH_NONE } },
+  { 'X',           0,       { L'x', L'X', 0x0018 } },
+  { 'Y',           SGCAPS,  { WCH_DEAD, WCH_DEAD, 0x0019 } },
+  { 0xff,          0,       { L'y', L'Y', WCH_NONE } },
+  { 'Y',           0,       { L'y', L'Y', 0x0019 } },
+  { 'Z',           SGCAPS,  { WCH_NONE, WCH_NONE, 0x001a } },
+  { 'Z',           0,       { L'z', L'Z', 0x001a } },
+  { VK_MULTIPLY,   0,       { L'*', L'*', WCH_NONE } },
+  { VK_ADD,        0,       { L'+', L'+', WCH_NONE } },
+  { VK_SUBTRACT,   0,       { L'-', L'-', WCH_NONE } },
+  { VK_OEM_1,      0,       { L';', L':', WCH_NONE } },
+  { VK_OEM_PLUS,   0,       { L'=', L'+', WCH_NONE } },
+  { VK_OEM_COMMA,  0,       { L',', L'<', WCH_NONE } },
+  { VK_OEM_MINUS,  0,       { L'-', L'_', WCH_NONE } },
+  { VK_OEM_PERIOD, 0,       { L'.', L'>', WCH_NONE } },
+  { VK_OEM_2,      0,       { L'/', L'?', WCH_NONE } },
+  { VK_OEM_3,      0,       { L'`', L'~', WCH_NONE } },
+  { VK_OEM_4,      0,       { L'[', L'{', 0x001b } },
+  { VK_OEM_5,      0,       { 0x005c, L'|', 0x001c } },
+  { VK_OEM_6,      0,       { L']', L'}', 0x001d } },
+  { VK_OEM_7,      0,       { 0x0027, 0x0022, WCH_NONE } },
+  { VK_OEM_102,    0,       { 0x005c, L'|', 0x001c } },
+  { 0, 0 }
+};
+
+#define CHEROKEE_PASS_THROUGH(prefix) \
+  DEADTRANS(0x001b, prefix, 0x001b, 0), DEADTRANS(0x001c, prefix, 0x001c, 0), \
+  DEADTRANS(0x001d, prefix, 0x001d, 0), DEADTRANS(L'!', prefix, L'!', 0), \
+  DEADTRANS(0x0022, prefix, 0x0022, 0), DEADTRANS(L'#', prefix, L'#', 0), \
+  DEADTRANS(L'$', prefix, L'$', 0), DEADTRANS(L'%', prefix, L'%', 0), \
+  DEADTRANS(L'&', prefix, L'&', 0), DEADTRANS(0x0027, prefix, 0x0027, 0), \
+  DEADTRANS(L'(', prefix, L'(', 0), DEADTRANS(L')', prefix, L')', 0), \
+  DEADTRANS(L'*', prefix, L'*', 0), DEADTRANS(L'+', prefix, L'+', 0), \
+  DEADTRANS(L',', prefix, L',', 0), DEADTRANS(L'-', prefix, L'-', 0), \
+  DEADTRANS(L'.', prefix, L'.', 0), DEADTRANS(L'/', prefix, L'/', 0), \
+  DEADTRANS(L'0', prefix, L'0', 0), DEADTRANS(L'1', prefix, L'1', 0), \
+  DEADTRANS(L'2', prefix, L'2', 0), DEADTRANS(L'3', prefix, L'3', 0), \
+  DEADTRANS(L'4', prefix, L'4', 0), DEADTRANS(L'5', prefix, L'5', 0), \
+  DEADTRANS(L'6', prefix, L'6', 0), DEADTRANS(L'7', prefix, L'7', 0), \
+  DEADTRANS(L'8', prefix, L'8', 0), DEADTRANS(L'9', prefix, L'9', 0), \
+  DEADTRANS(L':', prefix, L':', 0), DEADTRANS(L';', prefix, L';', 0), \
+  DEADTRANS(L'<', prefix, L'<', 0), DEADTRANS(L'=', prefix, L'=', 0), \
+  DEADTRANS(L'>', prefix, L'>', 0), DEADTRANS(L'?', prefix, L'?', 0), \
+  DEADTRANS(L'@', prefix, L'@', 0), DEADTRANS(L'C', prefix, L'C', 0), \
+  DEADTRANS(L'D', prefix, L'D', 0), DEADTRANS(L'G', prefix, L'G', 0), \
+  DEADTRANS(L'H', prefix, L'H', 0), DEADTRANS(L'K', prefix, L'K', 0), \
+  DEADTRANS(L'L', prefix, L'L', 0), DEADTRANS(L'M', prefix, L'M', 0), \
+  DEADTRANS(L'N', prefix, L'N', 0), DEADTRANS(L'Q', prefix, L'Q', 0), \
+  DEADTRANS(L'S', prefix, L'S', 0), DEADTRANS(L'T', prefix, L'T', 0), \
+  DEADTRANS(L'W', prefix, L'W', 0), DEADTRANS(L'X', prefix, L'X', 0), \
+  DEADTRANS(L'Y', prefix, L'Y', 0), DEADTRANS(L'[', prefix, L'[', 0), \
+  DEADTRANS(0x005c, prefix, 0x005c, 0), DEADTRANS(L']', prefix, L']', 0), \
+  DEADTRANS(L'^', prefix, L'^', 0), DEADTRANS(L'_', prefix, L'_', 0), \
+  DEADTRANS(L'`', prefix, L'`', 0), DEADTRANS(L'c', prefix, L'c', 0), \
+  DEADTRANS(L'd', prefix, L'd', 0), DEADTRANS(L'g', prefix, L'g', 0), \
+  DEADTRANS(L'h', prefix, L'h', 0), DEADTRANS(L'k', prefix, L'k', 0), \
+  DEADTRANS(L'l', prefix, L'l', 0), DEADTRANS(L'm', prefix, L'm', 0), \
+  DEADTRANS(L'n', prefix, L'n', 0), DEADTRANS(L'q', prefix, L'q', 0), \
+  DEADTRANS(L's', prefix, L's', 0), DEADTRANS(L't', prefix, L't', 0), \
+  DEADTRANS(L'w', prefix, L'w', 0), DEADTRANS(L'x', prefix, L'x', 0), \
+  DEADTRANS(L'y', prefix, L'y', 0), DEADTRANS(L'{', prefix, L'{', 0), \
+  DEADTRANS(L'|', prefix, L'|', 0), DEADTRANS(L'}', prefix, L'}', 0), \
+  DEADTRANS(L'~', prefix, L'~', 0),
+#define CHEROKEE_VOWELS(prefix, a, e, i, o, u, v) \
+  DEADTRANS(0x13a0, prefix, a, 0), DEADTRANS(0x13a1, prefix, e, 0), \
+  DEADTRANS(0x13a2, prefix, i, 0), DEADTRANS(0x13a3, prefix, o, 0), \
+  DEADTRANS(0x13a4, prefix, u, 0), DEADTRANS(0x13a5, prefix, v, 0),
+
+ROSDATA DEADKEY cherokee_phonetic_composition[] = {
+  DEADTRANS(L' ', L'C', 0x13a7, 0),
+  DEADTRANS(0x13a0, L'C', 0x13a7, 0),
+  CHEROKEE_VOWELS(L'D', 0x13d3, 0x13d5, 0x13d7, 0x13d9, 0x13da, 0x13db)
+  DEADTRANS(L' ', L'D', 0x13d3, 0),
+  DEADTRANS(L'D', L'D', 0x039b, DKF_DEAD),
+  DEADTRANS(L'L', L'D', 0x0394, DKF_DEAD),
+  DEADTRANS(L'S', L'D', 0x0398, DKF_DEAD),
+  DEADTRANS(L'd', L'D', 0x039b, DKF_DEAD),
+  DEADTRANS(L'l', L'D', 0x0394, DKF_DEAD),
+  DEADTRANS(L's', L'D', 0x0398, DKF_DEAD),
+  CHEROKEE_VOWELS(L'G', 0x13a6, 0x13a8, 0x13a9, 0x13aa, 0x13ab, 0x13ac)
+  DEADTRANS(L' ', L'G', 0x13a6, 0),
+  DEADTRANS(L'H', L'G', 0x039a, DKF_DEAD),
+  DEADTRANS(L'W', L'G', 0x0396, DKF_DEAD),
+  DEADTRANS(L'h', L'G', 0x039a, DKF_DEAD),
+  DEADTRANS(L'w', L'G', 0x0396, DKF_DEAD),
+  CHEROKEE_VOWELS(L'H', 0x13ad, 0x13ae, 0x13af, 0x13b0, 0x13b1, 0x13b2)
+  DEADTRANS(L' ', L'H', 0x13ad, 0),
+  DEADTRANS(L'N', L'H', 0x0395, DKF_DEAD),
+  DEADTRANS(L'n', L'H', 0x0395, DKF_DEAD),
+  CHEROKEE_VOWELS(L'J', 0x13e3, 0x13e4, 0x13e5, 0x13e6, 0x13e7, 0x13e8)
+  DEADTRANS(L' ', L'J', 0x13e3, 0),
+  DEADTRANS(L' ', L'K', 0x13a7, 0),
+  DEADTRANS(L'H', L'K', 0x0399, DKF_DEAD),
+  DEADTRANS(L'W', L'K', 0x0397, DKF_DEAD),
+  DEADTRANS(L'h', L'K', 0x0399, DKF_DEAD),
+  DEADTRANS(L'w', L'K', 0x0397, DKF_DEAD),
+  DEADTRANS(0x13a0, L'K', 0x13a7, 0),
+  DEADTRANS(0x13a3, L'K', 0x13aa, 0),
+  CHEROKEE_VOWELS(L'L', 0x13b3, 0x13b4, 0x13b5, 0x13b6, 0x13b7, 0x13b8)
+  DEADTRANS(L' ', L'L', 0x13b3, 0),
+  DEADTRANS(L' ', L'M', 0x13b9, 0),
+  DEADTRANS(0x13a0, L'M', 0x13b9, 0),
+  DEADTRANS(0x13a1, L'M', 0x13ba, 0),
+  DEADTRANS(0x13a2, L'M', 0x13bb, 0),
+  DEADTRANS(0x13a3, L'M', 0x13bc, 0),
+  DEADTRANS(0x13a4, L'M', 0x13bd, 0),
+  CHEROKEE_VOWELS(L'N', 0x13be, 0x13c1, 0x13c2, 0x13c3, 0x13c4, 0x13c5)
+  DEADTRANS(L' ', L'N', 0x13be, 0),
+  DEADTRANS(L'H', L'N', 0x13c0, 0),
+  DEADTRANS(L'h', L'N', 0x13c0, 0),
+  DEADTRANS(L' ', L'Q', 0x13ca, 0),
+  DEADTRANS(0x13a0, L'Q', 0x13c6, 0),
+  DEADTRANS(0x13a1, L'Q', 0x13c7, 0),
+  DEADTRANS(0x13a2, L'Q', 0x13c8, 0),
+  DEADTRANS(0x13a3, L'Q', 0x13c9, 0),
+  DEADTRANS(0x13a4, L'Q', 0x0391, DKF_DEAD),
+  DEADTRANS(0x13a5, L'Q', 0x13cb, 0),
+  CHEROKEE_VOWELS(L'S', 0x13cc, 0x13ce, 0x13cf, 0x13d0, 0x13d1, 0x13d2)
+  DEADTRANS(L' ', L'S', 0x13cd, 0),
+  DEADTRANS(L'X', L'S', 0x13cd, 0),
+  DEADTRANS(L'`', L'S', 0x13cd, 0),
+  DEADTRANS(L'x', L'S', 0x13cd, 0),
+  DEADTRANS(L' ', L'T', 0x13d4, 0),
+  DEADTRANS(L'L', L'T', 0x0392, DKF_DEAD),
+  DEADTRANS(L'S', L'T', 0x0393, DKF_DEAD),
+  DEADTRANS(L'l', L'T', 0x0392, DKF_DEAD),
+  DEADTRANS(L's', L'T', 0x0393, DKF_DEAD),
+  DEADTRANS(0x13a0, L'T', 0x13d4, 0),
+  DEADTRANS(0x13a1, L'T', 0x13d6, 0),
+  DEADTRANS(0x13a2, L'T', 0x13d8, 0),
+  DEADTRANS(0x13a4, L'T', 0x13da, 0),
+  DEADTRANS(0x13a5, L'T', 0x13db, 0),
+  CHEROKEE_VOWELS(L'W', 0x13e9, 0x13ea, 0x13eb, 0x13ec, 0x13ed, 0x13ee)
+  DEADTRANS(L' ', L'W', 0x13e9, 0),
+  DEADTRANS(L' ', L'X', L'X', 0),
+  CHEROKEE_VOWELS(L'Y', 0x13ef, 0x13f0, 0x13f1, 0x13f2, 0x13f3, 0x13f4)
+  DEADTRANS(L' ', L'Y', 0x13ef, 0),
+  DEADTRANS(L' ', L'c', 0x13a7, 0),
+  DEADTRANS(0x13a0, L'c', 0x13a7, 0),
+  CHEROKEE_VOWELS(L'd', 0x13d3, 0x13d5, 0x13d7, 0x13d9, 0x13da, 0x13db)
+  DEADTRANS(L' ', L'd', 0x13d3, 0),
+  DEADTRANS(L'D', L'd', 0x039b, DKF_DEAD),
+  DEADTRANS(L'L', L'd', 0x0394, DKF_DEAD),
+  DEADTRANS(L'S', L'd', 0x0398, DKF_DEAD),
+  DEADTRANS(L'd', L'd', 0x039b, DKF_DEAD),
+  DEADTRANS(L'l', L'd', 0x0394, DKF_DEAD),
+  DEADTRANS(L's', L'd', 0x0398, DKF_DEAD),
+  CHEROKEE_VOWELS(L'g', 0x13a6, 0x13a8, 0x13a9, 0x13aa, 0x13ab, 0x13ac)
+  DEADTRANS(L' ', L'g', 0x13a6, 0),
+  DEADTRANS(L'H', L'g', 0x039a, DKF_DEAD),
+  DEADTRANS(L'W', L'g', 0x0396, DKF_DEAD),
+  DEADTRANS(L'h', L'g', 0x039a, DKF_DEAD),
+  DEADTRANS(L'w', L'g', 0x0396, DKF_DEAD),
+  CHEROKEE_VOWELS(L'h', 0x13ad, 0x13ae, 0x13af, 0x13b0, 0x13b1, 0x13b2)
+  DEADTRANS(L' ', L'h', 0x13ad, 0),
+  DEADTRANS(L'N', L'h', 0x0395, DKF_DEAD),
+  DEADTRANS(L'n', L'h', 0x0395, DKF_DEAD),
+  CHEROKEE_VOWELS(L'j', 0x13e3, 0x13e4, 0x13e5, 0x13e6, 0x13e7, 0x13e8)
+  DEADTRANS(L' ', L'j', 0x13e3, 0),
+  DEADTRANS(L' ', L'k', 0x13a7, 0),
+  DEADTRANS(L'H', L'k', 0x0399, DKF_DEAD),
+  DEADTRANS(L'W', L'k', 0x0397, DKF_DEAD),
+  DEADTRANS(L'h', L'k', 0x0399, DKF_DEAD),
+  DEADTRANS(L'w', L'k', 0x0397, DKF_DEAD),
+  DEADTRANS(0x13a0, L'k', 0x13a7, 0),
+  DEADTRANS(0x13a3, L'k', 0x13aa, 0),
+  CHEROKEE_VOWELS(L'l', 0x13b3, 0x13b4, 0x13b5, 0x13b6, 0x13b7, 0x13b8)
+  DEADTRANS(L' ', L'l', 0x13b3, 0),
+  DEADTRANS(L' ', L'm', 0x13b9, 0),
+  DEADTRANS(0x13a0, L'm', 0x13b9, 0),
+  DEADTRANS(0x13a1, L'm', 0x13ba, 0),
+  DEADTRANS(0x13a2, L'm', 0x13bb, 0),
+  DEADTRANS(0x13a3, L'm', 0x13bc, 0),
+  DEADTRANS(0x13a4, L'm', 0x13bd, 0),
+  CHEROKEE_VOWELS(L'n', 0x13be, 0x13c1, 0x13c2, 0x13c3, 0x13c4, 0x13c5)
+  DEADTRANS(L' ', L'n', 0x13be, 0),
+  DEADTRANS(L'H', L'n', 0x13c0, 0),
+  DEADTRANS(L'h', L'n', 0x13c0, 0),
+  DEADTRANS(L' ', L'q', 0x13ca, 0),
+  DEADTRANS(0x13a0, L'q', 0x13c6, 0),
+  DEADTRANS(0x13a1, L'q', 0x13c7, 0),
+  DEADTRANS(0x13a2, L'q', 0x13c8, 0),
+  DEADTRANS(0x13a3, L'q', 0x13c9, 0),
+  DEADTRANS(0x13a4, L'q', 0x0391, DKF_DEAD),
+  DEADTRANS(0x13a5, L'q', 0x13cb, 0),
+  CHEROKEE_VOWELS(L's', 0x13cc, 0x13ce, 0x13cf, 0x13d0, 0x13d1, 0x13d2)
+  DEADTRANS(L' ', L's', 0x13cd, 0),
+  DEADTRANS(L'X', L's', 0x13cd, 0),
+  DEADTRANS(L'`', L's', 0x13cd, 0),
+  DEADTRANS(L'x', L's', 0x13cd, 0),
+  DEADTRANS(L' ', L't', 0x13d4, 0),
+  DEADTRANS(L'I', L't', 0x039b, DKF_DEAD),
+  DEADTRANS(L'L', L't', 0x0392, DKF_DEAD),
+  DEADTRANS(L'S', L't', 0x0393, DKF_DEAD),
+  DEADTRANS(L'i', L't', 0x039b, DKF_DEAD),
+  DEADTRANS(L'l', L't', 0x0392, DKF_DEAD),
+  DEADTRANS(L's', L't', 0x0393, DKF_DEAD),
+  DEADTRANS(0x13a0, L't', 0x13d4, 0),
+  DEADTRANS(0x13a1, L't', 0x13d6, 0),
+  DEADTRANS(0x13a2, L't', 0x13d8, 0),
+  DEADTRANS(0x13a4, L't', 0x13da, 0),
+  DEADTRANS(0x13a5, L't', 0x13db, 0),
+  CHEROKEE_VOWELS(L'w', 0x13e9, 0x13ea, 0x13eb, 0x13ec, 0x13ed, 0x13ee)
+  DEADTRANS(L' ', L'w', 0x13e9, 0),
+  DEADTRANS(L' ', L'x', L'x', 0),
+  CHEROKEE_VOWELS(L'y', 0x13ef, 0x13f0, 0x13f1, 0x13f2, 0x13f3, 0x13f4)
+  DEADTRANS(L' ', L'y', 0x13ef, 0),
+  CHEROKEE_PASS_THROUGH(0x0391)
+  CHEROKEE_VOWELS(0x0391, 0x13c6, 0x13c7, 0x13c8, 0x13c9, 0x13ca, 0x13cb)
+  DEADTRANS(L' ', 0x0391, 0x13c6, 0),
+  CHEROKEE_PASS_THROUGH(0x0392)
+  CHEROKEE_VOWELS(0x0392, 0x13dd, 0x13de, 0x13df, 0x13e0, 0x13e1, 0x13e2)
+  DEADTRANS(L' ', 0x0392, 0x13dd, 0),
+  CHEROKEE_PASS_THROUGH(0x0393)
+  CHEROKEE_VOWELS(0x0393, 0x13e3, 0x13e4, 0x13e5, 0x13e6, 0x13e7, 0x13e8)
+  DEADTRANS(L' ', 0x0393, 0x13e3, 0),
+  CHEROKEE_PASS_THROUGH(0x0394)
+  CHEROKEE_VOWELS(0x0394, 0x13dc, 0x13a1, 0x13a2, 0x13a3, 0x13a4, 0x13a5)
+  DEADTRANS(L' ', 0x0394, 0x13dc, 0),
+  CHEROKEE_PASS_THROUGH(0x0395)
+  CHEROKEE_VOWELS(0x0395, 0x13bf, 0x13a1, 0x13a2, 0x13a3, 0x13a4, 0x13a5)
+  DEADTRANS(L' ', 0x0395, 0x13bf, 0),
+  CHEROKEE_PASS_THROUGH(0x0396)
+  CHEROKEE_VOWELS(0x0396, 0x13c6, 0x13c7, 0x13c8, 0x13c9, 0x13ca, 0x13cb)
+  DEADTRANS(L' ', 0x0396, 0x13c6, 0),
+  CHEROKEE_PASS_THROUGH(0x0397)
+  CHEROKEE_VOWELS(0x0397, 0x13c6, 0x13c7, 0x13c8, 0x13c9, 0x13ca, 0x13cb)
+  DEADTRANS(L' ', 0x0397, 0x13c6, 0),
+  CHEROKEE_PASS_THROUGH(0x0398)
+  CHEROKEE_VOWELS(0x0398, 0x13e3, 0x13e4, 0x13e5, 0x13e6, 0x13e7, 0x13e8)
+  DEADTRANS(L' ', 0x0398, 0x13e3, 0),
+  CHEROKEE_PASS_THROUGH(0x0399)
+  CHEROKEE_VOWELS(0x0399, 0x13a7, 0x13a1, 0x13a2, 0x13aa, 0x13a4, 0x13a5)
+  DEADTRANS(L' ', 0x0399, 0x13a7, 0),
+  CHEROKEE_PASS_THROUGH(0x039a)
+  CHEROKEE_VOWELS(0x039a, 0x13a7, 0x13a1, 0x13a2, 0x13aa, 0x13a4, 0x13a5)
+  DEADTRANS(L' ', 0x039a, 0x13a7, 0),
+  CHEROKEE_PASS_THROUGH(0x039b)
+  CHEROKEE_VOWELS(0x039b, 0x13d4, 0x13d6, 0x13d8, 0x13a3, 0x13da, 0x13db)
+  DEADTRANS(L' ', 0x039b, 0x13d4, 0),
+  { 0, 0, 0 }
+};
+
+#undef CHEROKEE_VOWELS
+#undef CHEROKEE_PASS_THROUGH
 #else
 ROSDATA MODIFIERS modifier_bits = {
   modifier_keys,
@@ -367,6 +695,8 @@ ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
   vk_master(1, keypad_numbers),
 #ifdef KBDUS_CHEROKEE_NATION
   vk_master(5, cherokee_nation_chars),
+#elif defined(KBDUS_CHEROKEE_PHONETIC)
+  vk_master(3, cherokee_phonetic_chars),
 #else
   vk_master(2, key_to_chars_2mod),
   vk_master(3, key_to_chars_3mod),
@@ -485,6 +815,8 @@ ROSDATA KBDTABLES keyboard_layout_table = {
 
 #ifdef KBDUS_AOTEAROA
   aotearoa_dead_keys,
+#elif defined(KBDUS_CHEROKEE_PHONETIC)
+  cherokee_phonetic_composition,
 #else
   NULL,
 #endif

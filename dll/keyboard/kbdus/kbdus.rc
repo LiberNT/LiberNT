@@ -3,6 +3,10 @@
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Cherokee Nation Keyboard Layout"
 #define REACTOS_STR_INTERNAL_NAME     "kbdcher"
 #define REACTOS_STR_ORIGINAL_FILENAME "kbdcher.dll"
+#elif defined(KBDUS_CHEROKEE_PHONETIC)
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Cherokee Nation Phonetic Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdcherp"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdcherp.dll"
 #elif defined(KBDUS_AOTEAROA)
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT NZ Aotearoa Keyboard Layout"
 #define REACTOS_STR_INTERNAL_NAME     "kbdnzl"
