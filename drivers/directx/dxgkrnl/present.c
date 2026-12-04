@@ -2311,6 +2311,43 @@ DxgkpCaptureBlit(
     return Status;
 }
 
+/* A pixel value no copy of the region is expected to leave behind: alpha 0 under an opaque desktop. */
+#define DXGKP_CAPTURE_SENTINEL 0x00A5C35AUL
+
+static NTSTATUS
+DxgkpCaptureWriteSentinel(
+    _In_ PDXGKVMM_ALLOCATION Staging,
+    _In_ ULONG Offset)
+{
+    PVOID CpuAddress;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Offset + sizeof(ULONG) <= Staging->Size);
+
+    Status = DxgkVidMmMapAllocationCpu(Staging, &CpuAddress);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    WriteULongNoFence((volatile ULONG *)((PUCHAR)CpuAddress + Offset), DXGKP_CAPTURE_SENTINEL);
+    return DxgkVidMmInvalidateReferencedAllocationCache(Staging, Offset, sizeof(ULONG));
+}
+
+static BOOLEAN
+DxgkpCaptureSentinelSurvived(
+    _In_ PDXGKVMM_ALLOCATION Staging,
+    _In_ ULONG Offset)
+{
+    PVOID CpuAddress;
+
+    PAGED_CODE();
+    ASSERT(Offset + sizeof(ULONG) <= Staging->Size);
+
+    if (!NT_SUCCESS(DxgkVidMmInvalidateReferencedAllocationCache(Staging, Offset, sizeof(ULONG))) ||
+        !NT_SUCCESS(DxgkVidMmMapAllocationCpu(Staging, &CpuAddress)))
+        return FALSE;
+    return ReadULongNoFence((volatile ULONG *)((PUCHAR)CpuAddress + Offset)) == DXGKP_CAPTURE_SENTINEL;
+}
+
 static NTSTATUS
 DxgkpCaptureScanoutBlit(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -2368,6 +2405,8 @@ DxgkpCaptureDesktop(
     PVOID CpuAddress;
     ULONG Row;
     ULONGLONG RequiredBytes, RegionOffset, RegionBytes, Generation;
+    ULONG SentinelOffset;
+    BOOLEAN CopyMissing = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -2541,8 +2580,13 @@ DxgkpCaptureDesktop(
         Entry.SourceOpenBindingHandle = NULL;
         Entry.hSource = Queue->MmioCurrentHandle;
         Entry.SourceAllocation = Queue->MmioCurrentAllocation;
-        Status = DxgkpCaptureScanoutBlit(Adapter, Queue, &Entry);
-        for (Overlay = 0; NT_SUCCESS(Status) && Overlay < RXGK_PRESENT_MAX_OVERLAYS; ++Overlay)
+        SentinelOffset = (ULONG)Capture->Region.top * Cached->Surface.Pitch +
+                         (ULONG)Capture->Region.left * sizeof(ULONG);
+        Status = DxgkpCaptureWriteSentinel(Staging, SentinelOffset);
+        if (NT_SUCCESS(Status))
+            Status = DxgkpCaptureScanoutBlit(Adapter, Queue, &Entry);
+        CopyMissing = NT_SUCCESS(Status) && DxgkpCaptureSentinelSurvived(Staging, SentinelOffset);
+        for (Overlay = 0; NT_SUCCESS(Status) && !CopyMissing && Overlay < RXGK_PRESENT_MAX_OVERLAYS; ++Overlay)
         {
             const DXGKRNL_PRESENT_OVERLAY *Plane = &Queue->MmioCurrentOverlays[Overlay];
             RECT Visible;
@@ -2574,10 +2618,11 @@ DxgkpCaptureDesktop(
         Entry.SourceAllocation = NULL;
         Entry.SourceOpenBindingReference = PrimaryBinding;
         Entry.SourceOpenBindingHandle = PrimaryBindingHandle;
-        if (Status == STATUS_INVALID_PARAMETER)
+        if (Status == STATUS_INVALID_PARAMETER || CopyMissing)
         {
-            /* FIXME: some miniports refuse a copy of the compositor's flip buffer into the capture surface; the compositor serves screen reads instead */
-            DXGKRNL_WARN("DxgkpCaptureDesktop: the miniport refused the scanout copy; screen reads go to the compositor\n");
+            /* FIXME: some miniports refuse, or complete without performing, a copy of the compositor's flip buffer into the capture surface; the compositor serves screen reads instead */
+            DXGKRNL_WARN("DxgkpCaptureDesktop: the miniport %s the scanout copy; screen reads go to the compositor\n",
+                         CopyMissing ? "skipped" : "refused");
             Adapter->CddCaptureUnsupported = TRUE;
             Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
             Status = STATUS_SUCCESS;
