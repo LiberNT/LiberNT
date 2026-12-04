@@ -1,5 +1,11 @@
 #define REACTOS_VERSION_DLL
+#ifdef KBDRU1_BASHKIR
+#define REACTOS_STR_FILE_DESCRIPTION  "LiberNT Bashkir Keyboard Layout"
+#define REACTOS_STR_INTERNAL_NAME     "kbdbash"
+#define REACTOS_STR_ORIGINAL_FILENAME "kbdbash.dll"
+#else
 #define REACTOS_STR_FILE_DESCRIPTION  "LiberNT RU (Typewriter) Keyboard Layout"
 #define REACTOS_STR_INTERNAL_NAME     "kbdru1"
 #define REACTOS_STR_ORIGINAL_FILENAME "kbdru1.dll"
+#endif
 #include <libernt/version.rc>
