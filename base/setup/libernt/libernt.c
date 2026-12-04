@@ -261,7 +261,6 @@ FsVolCallback(
         }
 
         case ChangeSystemPartition:
-            /* Only move the system partition to the disk being installed to. */
             if (InstallPartition && Param1 &&
                 ((PPARTENTRY)Param1)->DiskEntry == InstallPartition->DiskEntry)
             {
