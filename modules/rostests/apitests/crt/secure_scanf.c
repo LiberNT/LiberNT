@@ -3196,6 +3196,53 @@ test_pointer_width(void)
 }
 
 
+
+
+static void
+test_pointer_prefixes(void)
+{
+    static const char *formats[] = {
+        "%p%n%c", "%hp%n%c", "%hhp%n%c", "%hhhp%n%c", "%lp%n%c", "%llp%n%c",
+        "%wp%n%c", "%Lp%n%c", "%jp%n%c", "%I32p%n%c", "%I64p%n%c"
+    };
+    unsigned int i;
+    for (i = 0; i < sizeof(formats) / sizeof(formats[0]); i++) {
+        unsigned char out[16];
+        int r, e, count, k;
+        char ch;
+        wchar_t winput[8], wformat[24], wch;
+        memset(out, 'Z', sizeof(out));
+        count = -7;
+        ch = 'Z';
+        errno = 0;
+        r = psnscanf_s("123x", 4, formats[i], out, &count, &ch, 1u);
+        e = errno;
+        ok(r == 2 && e == 0 && count == 3,
+           "pp-n-%s ret=%d errno=%d count=%d\n", formats[i], r, e, count);
+        ok(!memcmp(out, "\x23\x01\0\0\0\0\0\0ZZZZ", 12) && ch == 'x',
+           "pp-n-%s out=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x ch=%02x\n",
+           formats[i], out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7],
+           out[8], out[9], out[10], out[11], (unsigned char)ch);
+        for (k = 0; k < 4; k++) winput[k] = (unsigned char)"123x"[k];
+        winput[4] = 0;
+        for (k = 0; formats[i][k]; k++) wformat[k] = (unsigned char)formats[i][k];
+        wformat[k] = 0;
+        memset(out, 'Z', sizeof(out));
+        count = -7;
+        wch = L'Z';
+        errno = 0;
+        r = psnwscanf_s(winput, 4, wformat, out, &count, &wch, 1u);
+        e = errno;
+        ok(r == 2 && e == 0 && count == 3,
+           "pp-w-%s ret=%d errno=%d count=%d\n", formats[i], r, e, count);
+        ok(!memcmp(out, "\x23\x01\0\0\0\0\0\0ZZZZ", 12) && wch == L'x',
+           "pp-w-%s out=%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x%02x ch=%04x\n",
+           formats[i], out[0], out[1], out[2], out[3], out[4], out[5], out[6], out[7],
+           out[8], out[9], out[10], out[11], (unsigned)wch);
+    }
+}
+
+
 START_TEST(secure_scanf)
 {
     char d[16];
@@ -3862,6 +3909,7 @@ START_TEST(secure_scanf)
     test_bounded_nul_float();
     test_bounded_nul_mb_conversion();
     test_pointer_width();
+    test_pointer_prefixes();
     test_legacy_lexical();
     test_literal_edges();
     test_integer_overflow();
