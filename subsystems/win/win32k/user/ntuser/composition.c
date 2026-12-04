@@ -597,6 +597,30 @@ IntCompositionWakeFlushWaiters(VOID)
     }
 }
 
+static VOID
+IntCompositionFramePresented(VOID)
+{
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(g_DwmFramePresented <= g_DwmFrameIssued);
+    g_DwmFramePresented = g_DwmFrameIssued;
+    IntCompositionWakeFlushWaiters();
+}
+
+static VOID
+IntCompositionFrameIssued(
+    _In_ BOOLEAN Dirty)
+{
+    BOOLEAN Settled;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(g_DwmFramePresented <= g_DwmFrameIssued);
+    Settled = g_DwmFramePresented == g_DwmFrameIssued;
+    ++g_DwmFrameIssued;
+    /* A frame with nothing to draw, fetched once every earlier frame was presented, is what the screen already shows */
+    if (!Dirty && Settled)
+        IntCompositionFramePresented();
+}
+
 NTSTATUS
 IntCompositionDwmPresented(_In_ DWORD_PTR Param)
 {
@@ -610,8 +634,7 @@ IntCompositionDwmPresented(_In_ DWORD_PTR Param)
     }
     if (Param != DWM_PRESENTED_FRAME)
         return STATUS_INVALID_PARAMETER;
-    g_DwmFramePresented = g_DwmFrameIssued;
-    IntCompositionWakeFlushWaiters();
+    IntCompositionFramePresented();
     return STATUS_SUCCESS;
 }
 
@@ -4123,7 +4146,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         IntCompositionMarkDamage(TRUE);
     else
     {
-        ++g_DwmFrameIssued;
+        IntCompositionFrameIssued(Frame.Dirty != 0);
         g_DwmLastFrameTime = (LONGLONG)KeQueryInterruptTime();
     }
     return Status;
