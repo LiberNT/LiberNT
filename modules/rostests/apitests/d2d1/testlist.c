@@ -2,22 +2,36 @@
 #include <apitest.h>
 
 extern void func_BitmapSourceEffect(void);
+extern void func_BuiltinEffects(void);
+extern void func_ColorContext(void);
+extern void func_EffectGraph(void);
+extern void func_GradientStops(void);
+extern void func_EffectImpl(void);
 extern void func_FillMesh(void);
 extern void func_GeometryOps(void);
 extern void func_Layer(void);
 extern void func_Path(void);
 extern void func_PrimitiveBlend(void);
 extern void func_SvgDocument(void);
+extern void func_TargetSupport(void);
+extern void func_TextAtlas(void);
 
 const struct test winetest_testlist[] =
 {
     { "BitmapSourceEffect", func_BitmapSourceEffect },
+    { "BuiltinEffects", func_BuiltinEffects },
+    { "ColorContext", func_ColorContext },
+    { "EffectGraph", func_EffectGraph },
+    { "GradientStops", func_GradientStops },
+    { "EffectImpl", func_EffectImpl },
     { "FillMesh", func_FillMesh },
     { "GeometryOps", func_GeometryOps },
     { "Layer", func_Layer },
     { "Path", func_Path },
     { "PrimitiveBlend", func_PrimitiveBlend },
     { "SvgDocument", func_SvgDocument },
+    { "TargetSupport", func_TargetSupport },
+    { "TextAtlas", func_TextAtlas },
 
     { 0, 0 }
 };
