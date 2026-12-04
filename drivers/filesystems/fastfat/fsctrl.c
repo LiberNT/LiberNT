@@ -3494,7 +3494,10 @@ Return Value:
     //  Force Mm to get rid of its referenced file objects.
     //
 
-    FatFlushFat( IrpContext, Vcb );
+    Status = FatFlushFat( IrpContext, Vcb );
+    if (!NT_SUCCESS(Status)) {
+        return Status;
+    }
 
     FatPurgeReferencedFileObjects( IrpContext, Vcb->RootDcb, Flush );
 
@@ -3586,13 +3589,22 @@ Return Value:
     //  If we successully locked the volume, see if it is clean now.
     //
 
-    if (NT_SUCCESS( Status ) &&
+    if (FileObject != NULL && NT_SUCCESS( Status ) &&
         FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY ) &&
         !FlagOn( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY ) &&
         !CcIsThereDirtyData(Vcb->Vpb)) {
 
-        FatMarkVolume( IrpContext, Vcb, VolumeClean );
-        ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+        _SEH2_TRY {
+            Status = FatFlushDevice( NULL, Vcb->TargetDeviceObject );
+            if (NT_SUCCESS(Status)) {
+                FatMarkVolume( IrpContext, Vcb, VolumeClean );
+                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+            }
+        } _SEH2_FINALLY {
+            if (_SEH2_AbnormalTermination() || !NT_SUCCESS(Status)) {
+                (VOID)FatUnlockVolumeInternal( IrpContext, Vcb, FileObject );
+            }
+        } _SEH2_END;
     }
 
     NT_ASSERT( !NT_SUCCESS(Status) || (Vcb->OpenFileCount == (CLONG)( FileObject? 1: 0 )));
@@ -6419,9 +6431,7 @@ Return Value:
 
             FatUnpinRepinnedBcbs( IrpContext );
 
-            Status = FatHijackIrpAndFlushDevice( IrpContext,
-                                                 Irp,
-                                                 Vcb->TargetDeviceObject );
+            Status = FatFlushDevice( Irp, Vcb->TargetDeviceObject );
 
             if (!NT_SUCCESS(Status)) {
                 FatNormalizeAndRaiseStatus( IrpContext, Status );
@@ -7545,7 +7555,7 @@ Return Value:
 
 
 _Requires_lock_held_(_Global_critical_region_)
-VOID
+NTSTATUS
 FatFlushAndCleanVolume(
     IN PIRP_CONTEXT IrpContext,
     IN PIRP Irp,
@@ -7579,6 +7589,8 @@ Return Value:
 
 --*/
 {
+    NTSTATUS Status = STATUS_SUCCESS;
+
     PAGED_CODE();
 
     //
@@ -7595,7 +7607,10 @@ Return Value:
 
     if (FlushType != NoFlush) {
 
-        (VOID) FatFlushVolume( IrpContext, Vcb, FlushType );
+        Status = FatFlushVolume( IrpContext, Vcb, FlushType );
+        if (!NT_SUCCESS(Status) && FlushType != FlushAndInvalidate) {
+            return Status;
+        }
     }
 
     FatCloseEaFile( IrpContext, Vcb, FALSE );
@@ -7606,7 +7621,13 @@ Return Value:
 
     if (FlushType != NoFlush) {
 
-        (VOID)FatHijackIrpAndFlushDevice( IrpContext, Irp, Vcb->TargetDeviceObject );
+        NTSTATUS DeviceStatus = FatFlushDevice( Irp, Vcb->TargetDeviceObject );
+        if (NT_SUCCESS(Status)) {
+            Status = DeviceStatus;
+        }
+        if (!NT_SUCCESS(Status) && FlushType != FlushAndInvalidate) {
+            return Status;
+        }
     }
 
     //
@@ -7639,7 +7660,7 @@ Return Value:
         (VOID)KeRemoveQueueDpc( &Vcb->CleanVolumeDpc );
 
 
-        if (FlushType != NoFlush) {
+        if (FlushType != NoFlush && NT_SUCCESS(Status)) {
 
             //
             //  The volume is now clean, note it.
@@ -7663,6 +7684,7 @@ Return Value:
         }
     }
 
+    return Status;
 }
 
 #if (NTDDI_VERSION >= NTDDI_WIN8)
