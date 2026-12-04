@@ -47,6 +47,7 @@ extern void func_tcp_nodelay(void);
 extern void func_udp_connreset(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
+extern void func_udp_send_msg_size(void);
 extern void func_WSAAsync(void);
 extern void func_WSAIoctl(void);
 extern void func_WSARecv(void);
@@ -102,6 +103,7 @@ const struct test winetest_testlist[] =
     { "udp_connreset", func_udp_connreset },
     { "udp_queue", func_udp_queue },
     { "udp_quic", func_udp_quic },
+    { "udp_send_msg_size", func_udp_send_msg_size },
     { "WSAAsync", func_WSAAsync },
     { "WSAIoctl", func_WSAIoctl },
     { "WSARecv", func_WSARecv },

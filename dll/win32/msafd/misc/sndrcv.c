@@ -787,6 +787,58 @@ MsafdSendTo(SOCKET Handle,
             LPINT lpErrno);
 
 INT
+MsafdSendMsg(SOCKET Handle,
+             LPWSAMSG lpMsg,
+             DWORD dwFlags,
+             LPDWORD lpNumberOfBytesSent,
+             LPWSAOVERLAPPED lpOverlapped,
+             LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine,
+             LPWSATHREADID lpThreadId,
+             LPINT lpErrno)
+{
+    PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
+
+    if (!Socket)
+    {
+        *lpErrno = WSAENOTSOCK;
+        return SOCKET_ERROR;
+    }
+    if (!lpMsg)
+    {
+        *lpErrno = WSAEFAULT;
+        return SOCKET_ERROR;
+    }
+    if (!(Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS))
+    {
+        *lpErrno = WSAEINVAL;
+        return SOCKET_ERROR;
+    }
+    if (!lpMsg->Control.buf != !lpMsg->Control.len)
+    {
+        *lpErrno = WSAEFAULT;
+        return SOCKET_ERROR;
+    }
+    if (!lpMsg->name && Socket->SharedData->State != SocketConnected)
+    {
+        *lpErrno = WSAEINVAL;
+        return SOCKET_ERROR;
+    }
+
+    return MsafdSendTo(Handle,
+                       lpMsg->lpBuffers,
+                       lpMsg->dwBufferCount,
+                       lpNumberOfBytesSent,
+                       dwFlags,
+                       lpMsg->name,
+                       lpMsg->namelen,
+                       lpMsg->Control.len ? &lpMsg->Control : NULL,
+                       lpOverlapped,
+                       lpCompletionRoutine,
+                       lpThreadId,
+                       lpErrno);
+}
+
+INT
 PASCAL
 WSPSendMsg(SOCKET Handle,
            LPWSAMSG lpMsg,
@@ -795,48 +847,17 @@ WSPSendMsg(SOCKET Handle,
            LPWSAOVERLAPPED lpOverlapped,
            LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine)
 {
-    PSOCKET_INFORMATION Socket = GetSocketStructure(Handle);
     INT Errno = NO_ERROR;
     INT Result;
 
-    if (!Socket)
-    {
-        WSASetLastError(WSAENOTSOCK);
-        return SOCKET_ERROR;
-    }
-    if (!lpMsg)
-    {
-        WSASetLastError(WSAEFAULT);
-        return SOCKET_ERROR;
-    }
-    if (!(Socket->SharedData->ServiceFlags1 & XP1_CONNECTIONLESS))
-    {
-        WSASetLastError(WSAEINVAL);
-        return SOCKET_ERROR;
-    }
-    if (!lpMsg->Control.buf != !lpMsg->Control.len)
-    {
-        WSASetLastError(WSAEFAULT);
-        return SOCKET_ERROR;
-    }
-    if (!lpMsg->name && Socket->SharedData->State != SocketConnected)
-    {
-        WSASetLastError(WSAEINVAL);
-        return SOCKET_ERROR;
-    }
-
-    Result = MsafdSendTo(Handle,
-                         lpMsg->lpBuffers,
-                         lpMsg->dwBufferCount,
-                         lpNumberOfBytesSent,
-                         dwFlags,
-                         lpMsg->name,
-                         lpMsg->namelen,
-                         lpMsg->Control.len ? &lpMsg->Control : NULL,
-                         lpOverlapped,
-                         lpCompletionRoutine,
-                         NULL,
-                         &Errno);
+    Result = MsafdSendMsg(Handle,
+                          lpMsg,
+                          dwFlags,
+                          lpNumberOfBytesSent,
+                          lpOverlapped,
+                          lpCompletionRoutine,
+                          NULL,
+                          &Errno);
     if (Result == SOCKET_ERROR)
         WSASetLastError(Errno);
     return Result;
