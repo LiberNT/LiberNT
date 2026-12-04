@@ -17,6 +17,7 @@ extern void func_bundle(void);
 extern void func_capsuse(void);
 extern void func_cmdsig(void);
 extern void func_committed(void);
+extern void func_composition(void);
 extern void func_createlayout(void);
 extern void func_ddibuild(void);
 extern void func_descheap(void);
@@ -75,6 +76,7 @@ const struct test winetest_testlist[] =
     { "capsuse", func_capsuse },
     { "cmdsig", func_cmdsig },
     { "committed", func_committed },
+    { "composition", func_composition },
     { "createlayout", func_createlayout },
     { "ddibuild", func_ddibuild },
     { "descheap", func_descheap },

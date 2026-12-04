@@ -9,6 +9,7 @@ list(APPEND SOURCE
     capsuse.cpp
     cmdsig.cpp
     committed.cpp
+    composition.cpp
     createlayout.cpp
     ddibuild.cpp
     descheap.cpp
