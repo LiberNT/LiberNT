@@ -50,6 +50,7 @@ extern void func_DeskWallpaper(void);
 extern void func_DestroyCursorIcon(void);
 extern void func_DestroyActiveWindow(void);
 extern void func_DestroyWindow(void);
+extern void func_GetMenuStringErrors(void);
 extern void func_DialogAccelerator(void);
 extern void func_DialogDpiChangeBehavior(void);
 extern void func_DpiHostingBehavior(void);
@@ -248,6 +249,7 @@ const struct test winetest_testlist[] =
     { "DestroyCursorIcon", func_DestroyCursorIcon },
     { "DestroyActiveWindow", func_DestroyActiveWindow },
     { "DestroyWindow", func_DestroyWindow },
+    { "GetMenuStringErrors", func_GetMenuStringErrors },
     { "DialogAccelerator", func_DialogAccelerator },
     { "DialogDpiChangeBehavior", func_DialogDpiChangeBehavior },
     { "DpiHostingBehavior", func_DpiHostingBehavior },
