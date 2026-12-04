@@ -231,7 +231,7 @@ static void CheckOtherMakerBuild()
     gpu.push_back(L"PCI\\VEN_8086&DEV_A780");
     while (lenovo.HardwareIds.size() < 300)
         lenovo.HardwareIds.push_back(L"PCI\\VEN_8086&DEV_" + std::wstring(lenovo.HardwareIds.size() < 200 ? L"4692" : L"A780") +
-                                     L"&SUBSYS_" + std::to_wstring(1000 + lenovo.HardwareIds.size()) + L"17AA");
+                                     L"&SUBSYS_" + NumberText(1000 + lenovo.HardwareIds.size()) + L"17AA");
     ok(!SupportsHardwareIds(lenovo, gpu), "another maker's build of the same chip was accepted\n");
 
     mixed = lenovo;
@@ -248,7 +248,7 @@ static void CheckOtherMakerBuild()
     codec.push_back(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_00000000");
     while (asus.HardwareIds.size() < 300)
         asus.HardwareIds.push_back(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_1043" +
-                                   std::to_wstring(1000 + asus.HardwareIds.size()));
+                                   NumberText(1000 + asus.HardwareIds.size()));
     ok(!SupportsHardwareIds(asus, codec), "another maker's codec build was accepted\n");
     codec[1] = L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0888&SUBSYS_10431F43";
     ok(SupportsHardwareIds(asus, codec), "the same maker's codec build was rejected\n");

@@ -229,7 +229,8 @@ std::wstring CodeText(DWORD error)
         std::wstring message = text;
 
         LocalFree(text);
-        while (!message.empty() && (message.back() == L'\n' || message.back() == L'\r' || message.back() == L' '))
+        while (!message.empty() && (message[message.size() - 1] == L'\n' || message[message.size() - 1] == L'\r' ||
+                                     message[message.size() - 1] == L' '))
             message.pop_back();
         out += L" (" + message + L")";
     }
