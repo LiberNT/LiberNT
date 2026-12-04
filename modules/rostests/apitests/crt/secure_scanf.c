@@ -974,6 +974,74 @@ check_width_prefix_case(const char *name, const char *format,
     ok(!memcmp(u.b, wide_expected, 8), "w-%s destination differs\n", name);
 }
 
+
+
+static void
+check_char_width_prefix_case(const char *name, const char *seq, int upper,
+                             const void *narrow_expected, const void *wide_expected)
+{
+    union { unsigned char b[32]; wchar_t w[16]; } u;
+    char format[40];
+    wchar_t wf[64];
+    unsigned k;
+    int r, e, count;
+
+    sprintf(format, "%%2%s%c%%n", seq, upper ? 'C' : 'c');
+    for (k = 0; format[k]; k++)
+        wf[k] = (unsigned char)format[k];
+    wf[k] = 0;
+    memset(u.b, 'Z', sizeof(u.b));
+    count = -7;
+    errno = 0;
+    r = psscanf_s("abc", format, u.b, (unsigned)8, &count);
+    e = errno;
+    ok(r == 1, "n-%s ret=%d\n", name, r);
+    ok(e == 0, "n-%s errno=%d\n", name, e);
+    ok(count == 2, "n-%s count=%d\n", name, count);
+    ok(!memcmp(u.b, narrow_expected, 8), "n-%s destination differs\n", name);
+    memset(u.b, 'Z', sizeof(u.b));
+    count = -7;
+    errno = 0;
+    r = pswscanf_s(L"abc", wf, u.b, (unsigned)8, &count);
+    e = errno;
+    ok(r == 1, "w-%s ret=%d\n", name, r);
+    ok(e == 0, "w-%s errno=%d\n", name, e);
+    ok(count == 2, "w-%s count=%d\n", name, count);
+    ok(!memcmp(u.b, wide_expected, 8), "w-%s destination differs\n", name);
+}
+
+static void
+test_char_width_prefixes(void)
+{
+    static const unsigned char narrow_ab[] = { 'a', 'b', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' };
+    static const unsigned char wide_ab[] = { 'a', 0, 'b', 0, 'Z', 'Z', 'Z', 'Z' };
+
+    check_char_width_prefix_case("charpf-c-base", "", 0, narrow_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-h", "h", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-c-hh", "hh", 0, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-c-l", "l", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-ll", "ll", 0, narrow_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-w", "w", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-hl", "hl", 0, narrow_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-lh", "lh", 0, narrow_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-hw", "hw", 0, narrow_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-wh", "wh", 0, narrow_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-lw", "lw", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-c-wl", "wl", 0, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-C-base", "", 1, wide_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-h", "h", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-hh", "hh", 1, narrow_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-l", "l", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-C-ll", "ll", 1, wide_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-w", "w", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-C-hl", "hl", 1, wide_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-lh", "lh", 1, wide_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-hw", "hw", 1, wide_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-wh", "wh", 1, wide_ab, narrow_ab);
+    check_char_width_prefix_case("charpf-C-lw", "lw", 1, wide_ab, wide_ab);
+    check_char_width_prefix_case("charpf-C-wl", "wl", 1, wide_ab, wide_ab);
+}
+
 static void
 test_string_width_prefixes(void)
 {
@@ -2760,4 +2828,5 @@ START_TEST(secure_scanf)
     test_w_prefix_integer_width();
     test_legacy_integer_prefixes();
     test_string_width_prefixes();
+    test_char_width_prefixes();
 }
