@@ -348,6 +348,42 @@ static const struct LayoutKey georgianQwertyKeys[] =
     {0x56, VK_OEM_102, LayoutShift, 0},
 };
 
+static const struct LayoutKey armenianPhoneticKeys[] =
+{
+    {0x02, '1', 0, 0x0567},
+    {0x02, '1', LayoutAltGr, 0x0031},
+    {0x02, '1', LayoutShift | LayoutAltGr, 0x0021},
+    {0x1e, 'A', 0, 0x0561},
+    {0x1e, 'A', LayoutCapsLock, 0x0531},
+    {0x1e, 'A', LayoutShift | LayoutCapsLock, 0x0561},
+    {0x56, VK_OEM_102, 0, 0x00bb},
+    {0x56, VK_OEM_102, LayoutShift, 0x00ab},
+};
+
+static const struct LayoutKey armenianTypewriterKeys[] =
+{
+    {0x02, '1', 0, 0x0586},
+    {0x02, '1', LayoutCapsLock, 0x0556},
+    {0x05, '4', LayoutShift, 0x058f},
+    {0x1e, 'A', 0, 0x057b},
+    {0x1e, 'A', LayoutShift, 0x054b},
+    {0x28, VK_OEM_3, 0, 0x0580},
+    {0x28, VK_OEM_3, LayoutAltGr, 0x0027},
+    {0x56, VK_OEM_102, 0, 0},
+};
+
+static const struct LayoutKey persianStandardKeys[] =
+{
+    {0x02, '1', 0, 0x06f1},
+    {0x02, '1', LayoutCtrl | LayoutShift, 0x200d},
+    {0x05, '4', 0, 0x06f4},
+    {0x05, '4', LayoutCtrl | LayoutShift, 0x200f},
+    {0x1e, 'A', 0, 0x0634},
+    {0x1e, 'A', LayoutShift, 0x0624},
+    {0x1e, 'A', LayoutCapsLock, 0x0634},
+    {0x28, VK_OEM_7, LayoutShift, 0x061b},
+};
+
 static void SetLayoutKeyboardState(BYTE *state, UINT modifiers)
 {
     if (modifiers & LayoutShift)
@@ -476,6 +512,23 @@ static void CheckGeorgianQwertyDecimalKey(HKL layout)
         ok(text[0] == L',', "Georgian QWERTY decimal key returned U+%04x, expected comma\n", text[0]);
 }
 
+static void CheckPersianStandardLigature(HKL layout)
+{
+    static const WCHAR expected[] = {0x0631, 0x06cc, 0x0627, 0x0644};
+    BYTE state[256] = {0};
+    WCHAR text[8] = {0};
+    int length;
+    UINT i;
+
+    SetLayoutKeyboardState(state, LayoutShift);
+    length = ToUnicodeEx('4', 0x05, state, text, ARRAYSIZE(text), 4, layout);
+    ok(length == ARRAYSIZE(expected), "Persian Standard Shift+4 returned %d\n", length);
+    if (length == ARRAYSIZE(expected))
+        for (i = 0; i < ARRAYSIZE(expected); ++i)
+            ok(text[i] == expected[i], "Persian ligature unit %u returned U+%04x, expected U+%04x\n",
+               i, text[i], expected[i]);
+}
+
 START_TEST(RegionalKeyboardLayouts)
 {
     static const struct
@@ -492,6 +545,9 @@ START_TEST(RegionalKeyboardLayouts)
         {L"00020426", latvianStandardKeys, ARRAYSIZE(latvianStandardKeys)},
         {L"0001042F", macedonianStandardKeys, ARRAYSIZE(macedonianStandardKeys)},
         {L"00010437", georgianQwertyKeys, ARRAYSIZE(georgianQwertyKeys)},
+        {L"0002042B", armenianPhoneticKeys, ARRAYSIZE(armenianPhoneticKeys)},
+        {L"0003042B", armenianTypewriterKeys, ARRAYSIZE(armenianTypewriterKeys)},
+        {L"00050429", persianStandardKeys, ARRAYSIZE(persianStandardKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -557,6 +613,8 @@ START_TEST(RegionalKeyboardLayouts)
             }
             else if (!lstrcmpiW(name, L"00010437"))
                 CheckGeorgianQwertyDecimalKey(layout);
+            else if (!lstrcmpiW(name, L"00050429"))
+                CheckPersianStandardLigature(layout);
         }
 
         if (GetKeyboardLayout(0) != saved)

@@ -1008,6 +1008,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429","Layout Text",0x00000000,%PERSIAN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00000429","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5124"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429","Layout File",0x00000000,"kbdfar.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429","Layout Text",0x00000000,"Persian (Standard)"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00050429","Layout Id",0x00000000,"003a"
+
 ; HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010426","Layout File",0x00000000,"kbdlv1.dll"
 ; HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010426","Layout Text",0x00000000,%LATVIAN_QWERTY%
 ; HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\00010426","Layout Id",0x00000000,"0015"
@@ -1026,10 +1030,18 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b","Layout File",
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b","Layout Text",0x00000000,%ARMENIAN_EASTERN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042b","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5120"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b","Layout File",0x00000000,"kbdarmph.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b","Layout Text",0x00000000,"Armenian Phonetic"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0002042b","Layout Id",0x00000000,"0038"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout File",0x00000000,"kbdarmw.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout Text",0x00000000,%ARMENIAN_WESTERN%
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout Id",0x00000000,"0025"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001042b","Layout Display Name",0x00000000,"@%SystemRoot%\system32\input.dll,-5121"
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b","Layout File",0x00000000,"kbdarmty.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b","Layout Text",0x00000000,"Armenian Typewriter"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0003042b","Layout Id",0x00000000,"0039"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout File",0x00000000,"kbdazel.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000042c","Layout Text",0x00000000,%AZERI_LATIN%

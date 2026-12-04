@@ -555,7 +555,9 @@ windows/system32/kbda2.dll
 windows/system32/kbda3.dll
 windows/system32/kbdal.dll
 windows/system32/kbdarme.dll
+windows/system32/kbdarmph.dll
 windows/system32/kbdarmw.dll
+windows/system32/kbdarmty.dll
 windows/system32/kbdaze.dll
 windows/system32/kbdazel.dll
 windows/system32/kbdbe.dll
@@ -571,6 +573,7 @@ windows/system32/kbdda.dll
 windows/system32/kbddv.dll
 windows/system32/kbdest.dll
 windows/system32/kbdfa.dll
+windows/system32/kbdfar.dll
 windows/system32/kbdfc.dll
 windows/system32/kbdfi.dll
 windows/system32/kbdfr.dll
