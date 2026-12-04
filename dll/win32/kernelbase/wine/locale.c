@@ -314,6 +314,9 @@ static const NLS_LOCALE_HEADER *locale_table;
 static const WCHAR *locale_strings;
 static const NLS_LOCALE_DATA *system_locale;
 static const NLS_LOCALE_DATA *user_locale;
+#ifdef __REACTOS__
+static void *volatile custom_locale;
+#endif
 
 static CPTABLEINFO codepages[128];
 static unsigned int nb_codepages;
@@ -746,6 +749,27 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
             locale = get_locale_data( name_entry->idx );
         return locale;
     }
+}
+
+
+#ifdef __REACTOS__
+static void remember_custom_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
+{
+    if ((lcid & ~0x80000000) == LOCALE_CUSTOM_UNSPECIFIED)
+        InterlockedCompareExchangePointer( &custom_locale, (void *)locale, NULL );
+}
+#endif
+
+static const NLS_LOCALE_DATA *get_locale_for_info( LCID *lcid, ULONG flags )
+{
+#ifdef __REACTOS__
+    if (*lcid == LOCALE_CUSTOM_UNSPECIFIED)
+    {
+        const NLS_LOCALE_DATA *locale = InterlockedCompareExchangePointer( &custom_locale, NULL, NULL );
+        if (locale) return locale;
+    }
+#endif
+    return NlsValidateLocale( lcid, flags );
 }
 
 
@@ -6401,7 +6425,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoA( LCID lcid, LCTYPE lctype, char *buf
         SetLastError( ERROR_INVALID_FLAGS );
         return 0;
     }
-    if (!(locale = NlsValidateLocale( &lcid, 0 )))
+    if (!(locale = get_locale_for_info( &lcid, 0 )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
@@ -6442,7 +6466,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoW( LCID lcid, LCTYPE lctype, WCHAR *bu
 
     TRACE( "(lcid=0x%lx,lctype=0x%lx,%p,%d)\n", lcid, lctype, buffer, len );
 
-    if (!(locale = NlsValidateLocale( &lcid, 0 )))
+    if (!(locale = get_locale_for_info( &lcid, 0 )))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
         return 0;
@@ -6462,6 +6486,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WC
     TRACE( "%s 0x%lx %p %d\n", debugstr_w(name), info, buffer, len );
 
 #ifdef __REACTOS__
+    if (locale) remember_custom_locale( lcid, locale );
     if (len < 0 || (len && !buffer))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -7228,7 +7253,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH IsValidNLSVersion( NLS_FUNCTION func, const WCHAR
  */
 INT WINAPI DECLSPEC_HOTPATCH LCIDToLocaleName( LCID lcid, WCHAR *name, INT count, DWORD flags )
 {
-    const NLS_LOCALE_DATA *locale = NlsValidateLocale( &lcid, flags );
+    const NLS_LOCALE_DATA *locale = get_locale_for_info( &lcid, flags );
 
     if (!locale)
     {
@@ -7421,6 +7446,7 @@ LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
         lcid = locale->idefaultlanguage;
 #ifdef __REACTOS__
     lcid &= ~0x80000000;
+    remember_custom_locale( lcid, locale );
 #endif
     return lcid;
 }
