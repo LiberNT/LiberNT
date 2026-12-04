@@ -527,6 +527,14 @@ static VOID KdpCleanupCrashDumpCore(VOID)
     KdpCrashDumpState.CoreInitialized = FALSE;
 }
 
+static VOID KdpSetFullDumpSpace(_Inout_ PDUMP_HEADER64 Header)
+{
+    ASSERT(Header->DumpType == DUMP_TYPE_FULL);
+    ASSERT(Header->PhysicalMemoryBlock.NumberOfPages <= (MAXULONG64 - DUMP_HEADER64_SIZE) >> PAGE_SHIFT);
+
+    Header->RequiredDumpSpace.QuadPart = DUMP_HEADER64_SIZE + (Header->PhysicalMemoryBlock.NumberOfPages << PAGE_SHIFT);
+}
+
 static NTSTATUS KdpAllocateCrashDumpCoreResources(VOID)
 {
     PHYSICAL_ADDRESS HighestAddress;
@@ -549,6 +557,7 @@ static NTSTATUS KdpAllocateCrashDumpCoreResources(VOID)
         return Status;
     if (HeaderSize != DUMP_HEADER64_SIZE)
         return STATUS_INTERNAL_ERROR;
+    KdpSetFullDumpSpace(KdpCrashDumpState.Header);
 
     KdpCrashDumpState.CrashLogBufferSize = min(KdPrintBufferSize, KDP_RAW_LOG_RESERVE_SIZE - PAGE_SIZE);
     if (KdpCrashDumpState.CrashLogBufferSize == 0)
@@ -1638,6 +1647,7 @@ NTSTATUS NTAPI KdpWriteCrashDump(VOID)
     {
         TotalPages = KdpCrashDumpState.Header->PhysicalMemoryBlock.NumberOfPages;
         RequestedPages = TotalPages;
+        KdpSetFullDumpSpace(KdpCrashDumpState.Header);
     }
 
     DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "KD: Crash dump selected %I64u pages, writing %I64u pages (%I64u bytes) to a %I64u-byte target.\n", RequestedPages, TotalPages, KdpCrashDumpState.Header->RequiredDumpSpace.QuadPart, KdpCrashDumpState.Capacity.QuadPart);

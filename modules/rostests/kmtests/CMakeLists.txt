@@ -762,6 +762,7 @@ list(APPEND KMTEST_SOURCE
     ntos_ex/ExHandleInformation_user.c
     ntos_kd/KdBreakRequest_user.c
     ntos_kd/KdDebugService_user.c
+    ntos_kd/KdCrashDumpFile_user.c
     ntos_kd/KdLiveDump_user.c
     ntos_kd/KdPullRemoteFile_user.c
     ntos_kd/NtSystemDebugControl.c
