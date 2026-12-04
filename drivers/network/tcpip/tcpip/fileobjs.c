@@ -523,9 +523,10 @@ PADDRESS_FILE AddrSearchNext(
             SearchContext->Protocol,
             A2S(SearchContext->Address)));
 
-        /* See if this address matches the search criteria */
+        /* See if this address matches the search criteria; a closed address only waits for its last reference */
         if ((Current->Port    == SearchContext->Port) &&
             (Current->Protocol == SearchContext->Protocol) &&
+            (ReadNoFence(&Current->Sharers) != 0) &&
             (AddrFileReceiveMatch(Current, SearchContext->Address)) &&
             /* This also takes the reference returned to the caller. An
              * address file being freed is not a match. */
