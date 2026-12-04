@@ -639,7 +639,7 @@ NtCreateThread(
                            CreateFlags,
                            NULL,
                            NULL,
-                           NULL);
+                           PsArchGetUserThreadStartRoutine(&SafeContext));
 }
 
 #ifdef _WIN64

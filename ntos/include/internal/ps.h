@@ -269,6 +269,11 @@ PsArchInitializeUserThreadContext(
     _In_opt_ PVOID Argument,
     _In_ PVOID StackBase);
 
+PVOID
+NTAPI
+PsArchGetUserThreadStartRoutine(
+    _In_ PCONTEXT Context);
+
 #ifndef PspArchCaptureXStateContext
 #define PspArchCaptureXStateContext PspCaptureNoXStateContext
 #define PspArchCompleteXStateContext PspCompleteNoXStateContext

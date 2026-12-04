@@ -60,6 +60,14 @@ PspGetOrSetContextKernelRoutine(
     KeSetEvent(&Request->Event, IO_NO_INCREMENT, FALSE);
 }
 
+PVOID
+NTAPI
+PsArchGetUserThreadStartRoutine(
+    _In_ PCONTEXT Context)
+{
+    return (PVOID)(ULONG_PTR)Context->Gpr3;
+}
+
 VOID
 NTAPI
 PsArchInitializeUserThreadContext(
