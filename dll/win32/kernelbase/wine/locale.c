@@ -7419,6 +7419,9 @@ LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
     }
     if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral)
         lcid = locale->idefaultlanguage;
+#ifdef __REACTOS__
+    lcid &= ~0x80000000;
+#endif
     return lcid;
 }
 
