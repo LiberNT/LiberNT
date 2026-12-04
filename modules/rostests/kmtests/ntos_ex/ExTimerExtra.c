@@ -354,8 +354,36 @@ TestHighResolutionTimer(VOID)
 
     Result = ExDeleteTimer(Timer, TRUE, TRUE, NULL);
     ok_eq_bool(Result, FALSE);
+    QueryTimerResolution(&Maximum, &Minimum, &After);
+    trace("resolution %lu after the periodic timer was deleted\n", After);
 
     /* With no high-resolution timer set the clock goes back to the step it ran at */
+    /* Other components change the step at any time: each check spans one set and its cancel or delete */
+    Timer = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
+    ok(Timer != NULL, "ExAllocateTimer failed\n");
+    if (Timer == NULL)
+        return;
+
+    QueryTimerResolution(&Maximum, &Minimum, &Before);
+    Result = ExSetTimer(Timer, -10LL * 1000 * 1000 * 60, 0, NULL);
+    ok_eq_bool(Result, FALSE);
+    Result = ExCancelTimer(Timer, NULL);
+    ok_bool_true(Result, "cancel pending");
+    QueryTimerResolution(&Maximum, &Minimum, &After);
+    ok_eq_ulong(After, Before);
+    Result = ExDeleteTimer(Timer, TRUE, TRUE, NULL);
+    ok_eq_bool(Result, FALSE);
+
+    Timer = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
+    ok(Timer != NULL, "ExAllocateTimer failed\n");
+    if (Timer == NULL)
+        return;
+
+    QueryTimerResolution(&Maximum, &Minimum, &Before);
+    Result = ExSetTimer(Timer, -10LL * 1000 * 1000 * 60, 0, NULL);
+    ok_eq_bool(Result, FALSE);
+    Result = ExDeleteTimer(Timer, TRUE, TRUE, NULL);
+    ok_bool_true(Result, "delete pending");
     QueryTimerResolution(&Maximum, &Minimum, &After);
     ok_eq_ulong(After, Before);
 }
