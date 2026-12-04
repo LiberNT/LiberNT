@@ -718,13 +718,15 @@ ObpIncrementHandleCount(
      */
     if (AccessState != NULL)
     {
+        /* FIXME: OBJ_FORCE_ACCESS_CHECK does not run the descriptor access check for a kernel-mode open */
         Status = ObpValidateAccessMask(ObjectType,
                                        AccessState,
                                        (BOOLEAN)(OpenReason == ObCreateHandle),
                                        (BOOLEAN)(OpenReason != ObCreateHandle &&
                                                  AccessMode != KernelMode &&
                                                  CheckObjectAccess),
-                                       AccessMode);
+                                       (HandleAttributes & OBJ_FORCE_ACCESS_CHECK) ?
+                                       UserMode : AccessMode);
         if (!NT_SUCCESS(Status)) return Status;
 
         if (OpenReason == ObCreateHandle)
