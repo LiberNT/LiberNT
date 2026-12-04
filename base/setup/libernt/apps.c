@@ -18,6 +18,8 @@
 #include <bcrypt.h>
 #include <msi.h>
 
+#include <libernt/pkgqueue.h>
+
 #include "oobe.h"
 #include "resource.h"
 
@@ -357,18 +359,6 @@ AppsPageProc(
     return FALSE;
 }
 
-static VOID
-SetProgressText(
-    _In_ HWND hWnd,
-    _In_ UINT uID,
-    _In_ PCWSTR Name)
-{
-    WCHAR Text[256];
-
-    LoadPrintfW(Text, ARRAYSIZE(Text), uID, Name);
-    SetWindowTextW(hWnd, Text);
-}
-
 static BOOL
 IsInternetConnected(VOID)
 {
@@ -443,7 +433,8 @@ static HRESULT
 DownloadFile(
     _In_ POOBE_APP App,
     _In_ PCWSTR LocalPath,
-    _In_ POOBE_PROGRESS Progress)
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index)
 {
     IBackgroundCopyManager* Manager = NULL;
     IBackgroundCopyJob* Job = NULL;
@@ -475,11 +466,15 @@ DownloadFile(
     if (FAILED(hr))
         goto Quit;
 
-    SendMessageW(Progress->hwndProgress, PBM_SETRANGE32, 0, 100);
-    SendMessageW(Progress->hwndProgress, PBM_SETPOS, 0, 0);
-
     for (;;)
     {
+        if (PkgqIsCancelled(Queue))
+        {
+            hrJob = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+            IBackgroundCopyJob_Cancel(Job);
+            break;
+        }
+
         hr = IBackgroundCopyJob_GetState(Job, &State);
         if (FAILED(hr))
             break;
@@ -488,8 +483,9 @@ DownloadFile(
         {
             if (JobProgress.BytesTotal != BG_SIZE_UNKNOWN && JobProgress.BytesTotal != 0)
             {
-                SendMessageW(Progress->hwndProgress, PBM_SETPOS,
-                             (WPARAM)(JobProgress.BytesTransferred * 100 / JobProgress.BytesTotal), 0);
+                PkgqReportProgress(Queue, Index,
+                                   (ULONG)(min(JobProgress.BytesTransferred, JobProgress.BytesTotal) * 100 /
+                                           JobProgress.BytesTotal));
             }
             if (JobProgress.BytesTransferred != LastBytes)
             {
@@ -709,10 +705,25 @@ OobeResultText(
         StringCchPrintfW(Code, cchCode, L"%lu", Result);
 }
 
-DWORD
-InstallOobeApp(
+static BOOL
+GetAppPackagePath(
+    _In_ POOBE_APP App,
+    _Out_writes_(cchFolder) PWSTR Folder,
+    _In_ SIZE_T cchFolder,
+    _Out_writes_(cchPath) PWSTR Path,
+    _In_ SIZE_T cchPath)
+{
+    return GetTempPathW((DWORD)cchFolder, Folder) &&
+           SUCCEEDED(StringCchCatW(Folder, cchFolder, L"LiberNT Components")) &&
+           SUCCEEDED(StringCchPrintfW(Path, cchPath, L"%s\\%s", Folder, App->File));
+}
+
+/* Download stage: room, connection, transfer and the publisher check; the package waits for its install. */
+static DWORD
+DownloadOobeApp(
     _Inout_ POOBE_APP App,
-    _In_ POOBE_PROGRESS Progress)
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index)
 {
     WCHAR Folder[MAX_PATH];
     WCHAR Path[MAX_PATH];
@@ -723,54 +734,48 @@ InstallOobeApp(
     if (GetSystemDriveSpace(NULL, &FreeMb) && App->SpaceMb > FreeMb)
     {
         DPRINT1("Component %S needs %lu MB, drive has %I64u MB free\n", App->Name, App->SpaceMb, FreeMb);
-        App->Result = ERROR_DISK_FULL;
-        return App->Result;
+        return App->Result = ERROR_DISK_FULL;
     }
-
-    if (!GetTempPathW(ARRAYSIZE(Folder), Folder) ||
-        FAILED(StringCchCatW(Folder, ARRAYSIZE(Folder), L"LiberNT Components")) ||
-        FAILED(StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\%s", Folder, App->File)))
-    {
-        App->Result = ERROR_BUFFER_OVERFLOW;
-        return App->Result;
-    }
+    if (!GetAppPackagePath(App, Folder, ARRAYSIZE(Folder), Path, ARRAYSIZE(Path)))
+        return App->Result = ERROR_BUFFER_OVERFLOW;
     CreateDirectoryW(Folder, NULL);
     DeleteFileW(Path);
 
-    SetProgressText(Progress->hwndActivity, IDS_OOBE_DOWNLOADING, App->Name);
-    SetWindowTextW(Progress->hwndItem, App->Url);
     if (!WaitForInternet())
     {
         DPRINT1("No Internet connection, %S is not downloaded\n", App->Name);
-        App->Result = ERROR_NETWORK_UNREACHABLE;
-        return App->Result;
+        return App->Result = ERROR_NETWORK_UNREACHABLE;
     }
 
-    hr = DownloadFile(App, Path, Progress);
+    hr = DownloadFile(App, Path, Queue, Index);
     if (FAILED(hr))
     {
         DPRINT1("Download of %S failed, hr 0x%08lx\n", App->Url, hr);
-        App->Result = (DWORD)hr;
-        return App->Result;
+        DeleteFileW(Path);
+        return App->Result = (DWORD)hr;
     }
 
     Trusted = App->Sha256[0] ? FileHashMatches(Path, App->Sha256) : FileSignedBy(Path, App->Signer);
     if (!Trusted)
     {
         DeleteFileW(Path);
-        App->Result = (DWORD)TRUST_E_NOSIGNATURE;
-        return App->Result;
+        return App->Result = (DWORD)TRUST_E_NOSIGNATURE;
     }
+    return App->Result = ERROR_SUCCESS;
+}
 
-    SetProgressText(Progress->hwndActivity, IDS_OOBE_INSTALLING, App->Name);
-    SetWindowTextW(Progress->hwndItem, L"");
-    SetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE,
-                      GetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE) | PBS_MARQUEE);
-    SendMessageW(Progress->hwndProgress, PBM_SETMARQUEE, TRUE, 0);
+/* Install stage: runs the downloaded package and removes it. */
+static DWORD
+InstallDownloadedOobeApp(
+    _Inout_ POOBE_APP App)
+{
+    WCHAR Folder[MAX_PATH];
+    WCHAR Path[MAX_PATH];
+
+    if (!GetAppPackagePath(App, Folder, ARRAYSIZE(Folder), Path, ARRAYSIZE(Path)))
+        return App->Result = ERROR_BUFFER_OVERFLOW;
+
     App->Result = RunPackage(App, Path);
-    SendMessageW(Progress->hwndProgress, PBM_SETMARQUEE, FALSE, 0);
-    SetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE,
-                      GetWindowLongPtrW(Progress->hwndProgress, GWL_STYLE) & ~PBS_MARQUEE);
     DeleteFileW(Path);
 
     if (IsInstallSuccess(App->Result))
@@ -785,4 +790,94 @@ InstallOobeApp(
         DPRINT1("Component %S was not installed: %S (%S)\n", App->Name, Message, Code);
     }
     return App->Result;
+}
+
+typedef struct _OOBE_QUEUE_CONTEXT
+{
+    POOBE_APP Apps;
+    PULONG Map;
+    HWND Notify;
+} OOBE_QUEUE_CONTEXT, *POOBE_QUEUE_CONTEXT;
+
+static DWORD CALLBACK
+OobeQueueDownload(
+    _In_ PVOID Context,
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index)
+{
+    POOBE_QUEUE_CONTEXT Oobe = Context;
+
+    return DownloadOobeApp(&Oobe->Apps[Oobe->Map[Index]], Queue, Index);
+}
+
+static DWORD CALLBACK
+OobeQueueInstall(
+    _In_ PVOID Context,
+    _In_ PPKGQ_QUEUE Queue,
+    _In_ ULONG Index)
+{
+    POOBE_QUEUE_CONTEXT Oobe = Context;
+
+    UNREFERENCED_PARAMETER(Queue);
+    return InstallDownloadedOobeApp(&Oobe->Apps[Oobe->Map[Index]]);
+}
+
+static VOID CALLBACK
+OobeQueueChanged(
+    _In_ PVOID Context,
+    _In_ ULONG Index,
+    _In_ PKGQ_STATE State,
+    _In_ ULONG Percent,
+    _In_ DWORD Result)
+{
+    POOBE_QUEUE_CONTEXT Oobe = Context;
+
+    UNREFERENCED_PARAMETER(Result);
+    if (Oobe->Notify)
+        PostMessageW(Oobe->Notify, PM_COMPONENT_CHANGED, Index, MAKELPARAM(State, Percent > 100 ? 0xFFFF : Percent));
+}
+
+DWORD
+InstallOobeApps(
+    _Inout_updates_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ BOOL UnattendedOnly,
+    _In_opt_ HWND Notify)
+{
+    PKGQ_CALLBACKS Callbacks = { 0 };
+    OOBE_QUEUE_CONTEXT Context;
+    PPKGQ_QUEUE Queue;
+    ULONG Index, Chosen = 0;
+    DWORD Error;
+
+    Context.Apps = Apps;
+    Context.Notify = Notify;
+    Context.Map = HeapAlloc(ProcessHeap, 0, (Count ? Count : 1) * sizeof(*Context.Map));
+    if (!Context.Map)
+        return ERROR_NOT_ENOUGH_MEMORY;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (UnattendedOnly ? Apps[Index].Unattended : Apps[Index].Selected)
+            Context.Map[Chosen++] = Index;
+    }
+
+    Callbacks.Context = &Context;
+    Callbacks.Download = OobeQueueDownload;
+    Callbacks.Install = OobeQueueInstall;
+    Callbacks.Changed = OobeQueueChanged;
+    Queue = PkgqCreate(Chosen, NULL, &Callbacks);
+    if (!Queue)
+    {
+        HeapFree(ProcessHeap, 0, Context.Map);
+        return ERROR_NOT_ENOUGH_MEMORY;
+    }
+    Error = PkgqRun(Queue);
+    for (Index = 0; Index < Chosen; Index++)
+    {
+        if (PkgqGetState(Queue, Index) == PkgqCancelled)
+            Apps[Context.Map[Index]].Result = ERROR_CANCELLED;
+    }
+    PkgqDestroy(Queue);
+    HeapFree(ProcessHeap, 0, Context.Map);
+    return Error;
 }
