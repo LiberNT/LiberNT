@@ -289,13 +289,16 @@ MiClampBytes(
 #define MI_DIRECT_CACHE_RUN MI_FRAME_CACHE_BATCH
 
 static NTSTATUS
-MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
+MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags, ULONG64 Pending[2][2])
 {
     ULONG64 Bases[2];
     PMI_PTE Slots[2][MI_DIRECT_CACHE_RUN];
     MI_PTE Updated[2][MI_DIRECT_CACHE_RUN];
     BOOLEAN Changed[2] = { FALSE, FALSE };
+    BOOLEAN Break = FALSE;
     ULONG Index, Page;
+
+    ASSERT(Count != 0 && Count <= MI_DIRECT_CACHE_RUN);
 
     Bases[0] = (ULONG64)(ULONG_PTR)MiArchMapFrame(Frame);
     Bases[1] = MiArchBootFrameAlias(Frame);
@@ -345,6 +348,8 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
                 Slots[Index][Page] = NULL;
             else
                 Changed[Index] = TRUE;
+            if (Slots[Index][Page] != NULL && MiArchPteNeedsBreak(Entry, Updated[Index][Page]))
+                Break = TRUE;
         }
     }
     if (Changed[0] || Changed[1])
@@ -353,17 +358,26 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
     {
         if (!Changed[Index])
             continue;
-        for (Page = 0; Page < Count; Page++)
+        if (Break)
         {
-            if (Slots[Index][Page] != NULL)
-                MiArchPteWrite(Slots[Index][Page], 0);
+            for (Page = 0; Page < Count; Page++)
+            {
+                if (Slots[Index][Page] != NULL)
+                    MiArchPteWrite(Slots[Index][Page], 0);
+            }
+            MiArchTlbInvalidate(Bases[Index], Count, TRUE);
         }
-        MiArchTlbInvalidate(Bases[Index], Count, TRUE);
         for (Page = 0; Page < Count; Page++)
         {
             if (Slots[Index][Page] != NULL)
                 MiArchPteWrite(Slots[Index][Page], Updated[Index][Page]);
         }
+        if (Break)
+            continue;
+        ASSERT(Pending[Index][1] == 0 || Pending[Index][1] <= Bases[Index]);
+        if (Pending[Index][1] == 0)
+            Pending[Index][0] = Bases[Index];
+        Pending[Index][1] = Bases[Index] + ((ULONG64)Count << PAGE_SHIFT);
     }
     return STATUS_SUCCESS;
 }
@@ -371,9 +385,10 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
 NTSTATUS
 MiSetDirectFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
 {
+    ULONG64 Pending[2][2] = { { 0, 0 }, { 0, 0 } };
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index;
 
-    ASSERT(Count <= MI_FRAME_CACHE_BATCH);
     if (Frame >= MiSystem.Pfn.DirectFrames)
         return STATUS_SUCCESS;
     if (Count > MiSystem.Pfn.DirectFrames - Frame)
@@ -382,9 +397,16 @@ MiSetDirectFrameCache(ULONG Frame, ULONG Count, ULONG Flags)
     {
         ULONG Run = (Count < MI_DIRECT_CACHE_RUN) ? Count : MI_DIRECT_CACHE_RUN;
 
-        Status = MiSetDirectRunCache(Frame, Run, Flags);
+        Status = MiSetDirectRunCache(Frame, Run, Flags, Pending);
         Frame += Run;
         Count -= Run;
+    }
+    for (Index = 0; Index < RTL_NUMBER_OF(Pending); Index++)
+    {
+        if (Pending[Index][1] == 0)
+            continue;
+        ASSERT(Pending[Index][1] > Pending[Index][0]);
+        MiArchTlbInvalidate(Pending[Index][0], (Pending[Index][1] - Pending[Index][0]) >> PAGE_SHIFT, TRUE);
     }
     return Status;
 }
