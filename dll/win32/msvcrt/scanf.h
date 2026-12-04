@@ -609,6 +609,11 @@ _FUNCTION_ {
 	    widecharstring: { /* read a word into a wchar_t* */
 		    wchar_t *sptr = suppress ? NULL : va_arg(ap, wchar_t*);
                     wchar_t *sptr_beg = sptr;
+                    wchar_t outch;
+#ifndef WIDE_SCANF
+                    char inbuf[MB_LEN_MAX];
+                    int inlen;
+#endif
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -619,9 +624,25 @@ _FUNCTION_ {
                         nch = _GETC_(file);
                     /* read until whitespace */
                     while (width!=0 && (nch!=_EOF_) && !_ISSPACE_(nch)) {
+#ifndef WIDE_SCANF
+                        inbuf[0] = nch;
+                        inlen = 1;
+                        if (_isleadbyte_l((unsigned char)nch, locale)) {
+                            inbuf[1] = _GETC_(file);
+                            inlen = 2;
+                        }
+#endif
                         if (!suppress) {
                             if(size>1) {
-                                *sptr++ = _WIDE2SUPPORTED_(nch);
+#ifndef WIDE_SCANF
+                                if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
+                                    outch = 0;
+                                    *_errno() = EILSEQ;
+                                }
+#else
+                                outch = nch;
+#endif
+                                *sptr++ = outch;
                                 size--;
                             } else {
                                 _UNLOCK_FILE_(file);
@@ -716,6 +737,11 @@ _FUNCTION_ {
 	  widecharacter: { /* read single character into a wchar_t */
                     wchar_t *str = suppress ? NULL : va_arg(ap, wchar_t*);
                     wchar_t *pstr = str;
+                    wchar_t outch;
+#ifndef WIDE_SCANF
+                    char inbuf[MB_LEN_MAX];
+                    int inlen;
+#endif
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
 #else
@@ -724,6 +750,14 @@ _FUNCTION_ {
                     if (width == -1) width = 1;
                     while (width && (nch != _EOF_))
                     {
+#ifndef WIDE_SCANF
+                        inbuf[0] = nch;
+                        inlen = 1;
+                        if (_isleadbyte_l((unsigned char)nch, locale)) {
+                            inbuf[1] = _GETC_(file);
+                            inlen = 2;
+                        }
+#endif
                         if (!suppress) {
                             if(size) size--;
                             else {
@@ -732,7 +766,15 @@ _FUNCTION_ {
                                 *_errno() = ENOMEM;
                                 return rd;
                             }
-                            *str++ = _WIDE2SUPPORTED_(nch);
+#ifndef WIDE_SCANF
+                            if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
+                                outch = 0;
+                                *_errno() = EILSEQ;
+                            }
+#else
+                            outch = nch;
+#endif
+                            *str++ = outch;
                         }
                         st++;
                         width--;
