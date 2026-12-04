@@ -279,3 +279,47 @@ START_TEST(CustomLocaleQueryContext)
         CheckCustomLocaleName(L"fr-TN");
     }
 }
+
+START_TEST(CustomLocaleValidationContext)
+{
+    WCHAR UserName[LOCALE_NAME_MAX_LENGTH] = {0};
+    BOOL Result;
+
+    ok(GetUserDefaultLocaleName(UserName, ARRAYSIZE(UserName)) != 0,
+       "GetUserDefaultLocaleName failed with %lu\n", GetLastError());
+    CheckCustomLocaleName(UserName);
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLocaleName(L"fr-TN");
+    ok(Result, "IsValidLocaleName rejected fr-TN\n");
+    ok_err(0xdeadbeef);
+    CheckCustomLocaleName(L"fr-TN");
+
+    SetLastError(0xdeadbeef);
+    Result = IsValidLocaleName(L"zz-Unknown");
+    ok(!Result, "IsValidLocaleName accepted zz-Unknown\n");
+    ok_err(0xdeadbeef);
+    CheckCustomLocaleName(L"fr-TN");
+}
+
+START_TEST(CustomLocaleResolutionContext)
+{
+    WCHAR UserName[LOCALE_NAME_MAX_LENGTH] = {0};
+    WCHAR Name[LOCALE_NAME_MAX_LENGTH] = {0};
+    INT Length;
+
+    ok(GetUserDefaultLocaleName(UserName, ARRAYSIZE(UserName)) != 0,
+       "GetUserDefaultLocaleName failed with %lu\n", GetLastError());
+    CheckCustomLocaleName(UserName);
+
+    SetLastError(0xdeadbeef);
+    Length = ResolveLocaleName(L"fr-DZ", NULL, 0);
+    ok_eq_int(Length, 6);
+    ok_err(0xdeadbeef);
+    CheckCustomLocaleName(L"fr-DZ");
+
+    Length = ResolveLocaleName(L"fr-TN", Name, ARRAYSIZE(Name));
+    ok(Length == 6 && !lstrcmpW(Name, L"fr-TN"),
+       "ResolveLocaleName returned %d, %ls, expected fr-TN\n", Length, Name);
+    CheckCustomLocaleName(L"fr-DZ");
+}
