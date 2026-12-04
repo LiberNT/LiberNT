@@ -413,6 +413,29 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         {L"fr-CA", 0x0c0c, L"0c0c:00001009;1009:00001009"},
         {L"fr-CH", 0x100c, L"100c:0000100c;0807:00000807"},
         {L"fr-CM", 0x2c0c, L"2c0c:0000040c"},
+        {L"fr-LU", 0x140c, L"140c:0000100C;140c:0000040c"},
+        {L"fr-MC", 0x180c, L"180c:0000040c"},
+        {L"fr-RE", 0x200c, L"200c:0000040c"},
+        {L"fr-CD", 0x240c, L"240c:0000040c"},
+        {L"fr-SN", 0x280c, L"280c:0000040c"},
+        {L"fr-CI", 0x300c, L"300c:0000040c"},
+        {L"fr-ML", 0x340c, L"340c:0000040c"},
+        {L"fr-MA", 0x380c, L"380c:0000040c"},
+        {L"fr-HT", 0x3c0c, L"3c0c:0000040c"},
+        {L"fr-DZ", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-TN", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-BF", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-BJ", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-NE", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-TG", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-GA", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-CG", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-GN", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-GP", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-MQ", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-YT", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-PF", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
+        {L"fr-NC", LOCALE_CUSTOM_UNSPECIFIED, L"040c:0000040c"},
         {L"de-DE", 0x0407, L"0407:00000407"},
         {L"fi-FI", 0x040b, L"040b:0000040b"},
         {L"es-ES", 0x0c0a, L"0c0a:0000040a"},
@@ -527,6 +550,9 @@ static void Test_GetLocaleKeyboardProfiles(FN_GetLocaleInfoEx *get_locale_info_e
         int expected = lstrlenW(cases[i].profiles) + 1;
         int ret;
         DWORD error;
+
+        if (!get_locale_info_ex && cases[i].lcid == LOCALE_CUSTOM_UNSPECIFIED)
+            continue;
 
         ret = get_locale_info_ex ? get_locale_info_ex(cases[i].name, LOCALE_SKEYBOARDSTOINSTALL, NULL, 0)
                                  : GetLocaleInfoW(cases[i].lcid, LOCALE_SKEYBOARDSTOINSTALL, NULL, 0);
