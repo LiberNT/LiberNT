@@ -751,15 +751,17 @@ _FUNCTION_ {
 	        }
 		break;
 	    case 'n': {
+		    int count_width_score = width_score - w_prefix + L_prefix;
+
  		    if (!suppress) {
 			if (I64_prefix) {
 			    long long *n = va_arg(ap, long long*);
+			    *n = 0;
+			} else if (count_width_score == -1) {
+			    short *n = va_arg(ap, short*);
 			    *n = consumed - 1;
 			} else if (l_prefix) {
 			    long *n = va_arg(ap, long*);
-			    *n = consumed - 1;
-			} else if (h_prefix == 1) {
-			    short *n = va_arg(ap, short*);
 			    *n = consumed - 1;
 			} else {
 			    int *n = va_arg(ap, int*);
