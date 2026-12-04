@@ -2818,6 +2818,76 @@ test_mbs_conversion(void)
     for (i = 0; i < sizeof(wide_cases) / sizeof(wide_cases[0]); i++)
         check_mbs_w2n(&wide_cases[i]);
 
+    {
+        struct { const char *name; const void *input; int wide; int ret; int x; int count; } cases[] = {
+            { "ws-int-n-fullspace", "\x81\x40" "7", 0, 0, -7, -7 },
+            { "ws-int-n-ascii", " 7", 0, 1, 7, 2 },
+            { "ws-int-w-fullspace", L"\x3000" L"7", 1, 1, 7, 2 },
+            { "ws-int-w-ascii", L" 7", 1, 1, 7, 2 },
+        };
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            int r, e, x, count;
+            x = -7;
+            count = -7;
+            errno = 0;
+            if (cases[i].wide)
+                r = pswscanf_s((const wchar_t *)cases[i].input, L"%d%n", &x, &count);
+            else
+                r = psscanf_s((const char *)cases[i].input, "%d%n", &x, &count);
+            e = errno;
+            ok(r == cases[i].ret && e == 0 && x == cases[i].x && count == cases[i].count,
+               "%s ret=%d errno=%d x=%d count=%d\n", cases[i].name, r, e, x, count);
+        }
+    }
+    {
+        union { unsigned char b[32]; wchar_t w[16]; } u;
+        static const struct { const char *name; const void *input; int wide; int count; unsigned char expected[16]; } cases[] = {
+            { "ws-str-n-fullspace", "a\x81\x40" "b", 0, 4, { 0x61, 0x81, 0x40, 0x62, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' } },
+            { "ws-str-n-ascii", "a b", 0, 1, { 0x61, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' } },
+            { "ws-str-w-fullspace", L"a\x3000" L"b", 1, 3, { 0x61, 0x00, 0x00, 0x30, 0x62, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' } },
+            { "ws-str-w-ascii", L"a b", 1, 1, { 0x61, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' } },
+            { "ws-strlead-n-fullspace", "\x81\x40" "x", 0, 3, { 0x81, 0x40, 0x78, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' } },
+            { "ws-strlead-w-fullspace", L"\x3000" L"x", 1, 2, { 0x78, 0x00, 0x00, 0x00, 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z', 'Z' } },
+        };
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            int r, e, count;
+            memset(u.b, 'Z', sizeof(u.b));
+            count = -7;
+            errno = 0;
+            if (cases[i].wide)
+                r = pswscanf_s((const wchar_t *)cases[i].input, L"%s%n", u.w, 16u, &count);
+            else
+                r = psscanf_s((const char *)cases[i].input, "%s%n", u.b, 16u, &count);
+            e = errno;
+            ok(r == 1 && e == 0 && count == cases[i].count,
+               "%s ret=%d errno=%d count=%d\n", cases[i].name, r, e, count);
+            ok(!memcmp(u.b, cases[i].expected, sizeof(cases[i].expected)), "%s destination differs\n", cases[i].name);
+        }
+    }
+    {
+        union { unsigned char b[32]; wchar_t w[16]; } u;
+        static const struct { const char *name; const void *input; int wide; int count; unsigned char expected[4]; } cases[] = {
+            { "ws-fmt-n-fullspace", "\x81\x40" "x", 0, 1, { 0x81, 'Z', 'Z', 'Z' } },
+            { "ws-fmt-n-ascii", " x", 0, 2, { 0x78, 'Z', 'Z', 'Z' } },
+            { "ws-fmt-w-fullspace", L"\x3000" L"x", 1, 2, { 0x78, 0x00, 'Z', 'Z' } },
+            { "ws-fmt-w-ascii", L" x", 1, 2, { 0x78, 0x00, 'Z', 'Z' } },
+        };
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            int r, e, count;
+            memset(u.b, 'Z', sizeof(u.b));
+            count = -7;
+            errno = 0;
+            if (cases[i].wide)
+                r = pswscanf_s((const wchar_t *)cases[i].input, L" %c%n", u.w, 1u, &count);
+            else
+                r = psscanf_s((const char *)cases[i].input, " %c%n", u.b, 1u, &count);
+            e = errno;
+            ok(r == 1 && e == 0 && count == cases[i].count && !memcmp(u.b, cases[i].expected, sizeof(cases[i].expected)),
+               "%s ret=%d errno=%d count=%d bytes=%02x%02x%02x%02x\n",
+               cases[i].name, r, e, count, u.b[0], u.b[1], u.b[2], u.b[3]);
+        }
+    }
+
     psetlocale(LC_CTYPE, "C");
 }
 
