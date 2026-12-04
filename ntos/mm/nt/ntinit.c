@@ -347,11 +347,8 @@ MiSetDirectRunCache(ULONG Frame, ULONG Count, ULONG Flags)
                 Changed[Index] = TRUE;
         }
     }
-    for (Index = 0; Index < RTL_NUMBER_OF(Bases); Index++)
-    {
-        if (Changed[Index])
-            KeInvalidateRangeAllCaches((PVOID)(ULONG_PTR)Bases[Index], Count << PAGE_SHIFT);
-    }
+    if (Changed[0] || Changed[1])
+        KeInvalidateRangeAllCaches((PVOID)(ULONG_PTR)Bases[0], Count << PAGE_SHIFT);
     for (Index = 0; Index < RTL_NUMBER_OF(Bases); Index++)
     {
         if (!Changed[Index])
