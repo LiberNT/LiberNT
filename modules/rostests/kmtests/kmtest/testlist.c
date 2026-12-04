@@ -67,6 +67,8 @@ KMT_TESTFUNC Test_KeSystemCallInt2E;
 KMT_TESTFUNC Test_IoRemoveChild;
 KMT_TESTFUNC Test_IoRemoveUnload;
 KMT_TESTFUNC Test_IoSwDeviceInUse;
+KMT_TESTFUNC Test_IoSwDeviceRemoveInUse;
+KMT_TESTFUNC Test_IoSwDeviceUninstallInUse;
 KMT_TESTFUNC Test_MmMapLockedPagesSpecifyCache;
 KMT_TESTFUNC Test_NtCreateSection;
 KMT_TESTFUNC Test_NtSystemDebugControl;
@@ -174,6 +176,8 @@ const KMT_TEST TestList[] =
     { "IoRemoveChild",                Test_IoRemoveChild },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
     { "IoSwDeviceInUse",              Test_IoSwDeviceInUse },
+    { "IoSwDeviceRemoveInUse",        Test_IoSwDeviceRemoveInUse },
+    { "IoSwDeviceUninstallInUse",     Test_IoSwDeviceUninstallInUse },
     { "MmMapLockedPagesSpecifyCache", Test_MmMapLockedPagesSpecifyCache },
     { "NtCreateSection",              Test_NtCreateSection },
     { "NdisSgDma",                    Test_NdisSgDma },

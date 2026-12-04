@@ -1569,7 +1569,9 @@ SetupDiRemoveDevice(HDEVINFO DeviceInfoSet, PSP_DEVINFO_DATA DeviceInfoData)
 
     cr = CM_Query_And_Remove_SubTree_ExW(Device->dnDevInst, &VetoType, VetoName,
                                        ARRAYSIZE(VetoName), CM_REMOVE_UI_NOT_OK, Set->hMachine);
-    if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
+    if (cr == CR_REMOVE_VETOED)
+        Device->InstallParams.Flags |= DI_NEEDREBOOT;
+    else if (cr != CR_SUCCESS && cr != CR_NO_SUCH_DEVNODE)
     {
         SetLastError(GetErrorCodeFromCrCode(cr));
         return FALSE;
