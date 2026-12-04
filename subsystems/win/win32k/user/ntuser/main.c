@@ -756,6 +756,7 @@ InitThreadCallback(PETHREAD Thread)
         goto error;
     }
 
+    co_UserInitFallbackKeyLayout();
     pDefKL = W32kGetDefaultKeyLayout();
     UserAssignmentLock((PVOID*)&(ptiCurrent->KeyboardLayout), pDefKL);
 
