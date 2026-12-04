@@ -802,7 +802,7 @@ public:
         {
             name = LocalDeviceName(device);
             if (name.empty())
-                name = updates.empty() ? model : updates.front().Model;
+                name = updates.empty() || updates.front().Match <= 0 ? model : updates.front().Model;
         }
         if (!name.empty())
         {
