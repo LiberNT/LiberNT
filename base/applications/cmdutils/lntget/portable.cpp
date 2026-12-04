@@ -69,6 +69,12 @@ std::wstring FileNamePart(const std::wstring &path)
     return slash == std::wstring::npos ? path : path.substr(slash + 1);
 }
 
+bool ContainsPath(const std::vector<std::wstring> &paths, const std::wstring &path)
+{
+    return std::find_if(paths.begin(), paths.end(),
+                        [&path](const std::wstring &entry) { return _wcsicmp(entry.c_str(), path.c_str()) == 0; }) != paths.end();
+}
+
 bool SafeAlias(const std::wstring &alias)
 {
     return !alias.empty() && alias.find_first_of(L"\\/:*?\"<>|") == std::wstring::npos && alias != L"." && alias != L"..";
@@ -339,6 +345,7 @@ Status InstallPortable(const PackageRecord &package, const InstallerEntry &insta
         links.push_back(link);
     }
 
+    const bool binariesDependOnPath = AsciiEquals(installer.type, "zip") && installer.archiveBinariesDependOnPath;
     std::vector<std::wstring> pathEntries;
     std::vector<std::wstring> symlinks;
     std::wstring firstTarget;
@@ -352,25 +359,44 @@ Status InstallPortable(const PackageRecord &package, const InstallerEntry &insta
         if (_wcsicmp(aliasPath.c_str(), link.target.c_str()) != 0)
             AddTrackedEntry(trackedFiles, aliasPath);
         if (firstTarget.empty()) firstTarget = link.target;
-        const std::wstring symlink = JoinPath(linksDirectory, link.alias);
-        DeleteFileW(symlink.c_str());
-        if (CreateSymbolicLinkW(symlink.c_str(), link.target.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+        if (!binariesDependOnPath)
         {
-            symlinks.push_back(symlink);
-            continue;
+            const std::wstring symlink = JoinPath(linksDirectory, link.alias);
+            DeleteFileW(symlink.c_str());
+            if (CreateSymbolicLinkW(symlink.c_str(), link.target.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+            {
+                symlinks.push_back(symlink);
+                continue;
+            }
+            TracePortable("symbolic link " + Utf8FromWide(symlink) + " failed with " + DecimalString(GetLastError()) +
+                          "; adding the package directory to PATH");
         }
-        TracePortable("symbolic link " + Utf8FromWide(symlink) + " failed with " + DecimalString(GetLastError()) +
-                      "; adding the package directory to PATH");
         const std::wstring directory = ParentPath(link.target);
+        if (ContainsPath(pathEntries, directory))
+            continue;
         status = AppendPathVariable(machineScope, directory);
         if (!status) return status;
-        if (std::find_if(pathEntries.begin(), pathEntries.end(),
-                         [&directory](const std::wstring &entry) { return _wcsicmp(entry.c_str(), directory.c_str()) == 0; }) == pathEntries.end())
-            pathEntries.push_back(directory);
+        pathEntries.push_back(directory);
     }
     if (!symlinks.empty())
     {
         status = AppendPathVariable(machineScope, linksDirectory);
+        if (!status) return status;
+    }
+    for (const std::wstring &symlink : previous.symlinks)
+    {
+        if (!ContainsPath(symlinks, symlink) && !DeleteFileW(symlink.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND &&
+            GetLastError() != ERROR_PATH_NOT_FOUND)
+        {
+            const DWORD error = GetLastError();
+            return Status::Fail(error, "cannot remove " + Utf8FromWide(symlink) + ": " + WindowsErrorMessage(error));
+        }
+    }
+    for (const std::wstring &directory : previous.pathEntries)
+    {
+        if (ContainsPath(pathEntries, directory))
+            continue;
+        status = RemovePathVariable(machineScope, directory);
         if (!status) return status;
     }
 
