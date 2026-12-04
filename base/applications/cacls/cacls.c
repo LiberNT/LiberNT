@@ -22,6 +22,7 @@
 /* command line options */
 BOOL OptionT = FALSE, OptionE = FALSE, OptionC = FALSE;
 BOOL OptionG = FALSE, OptionR = FALSE, OptionP = FALSE, OptionD = FALSE;
+BOOL OptionS = FALSE;
 LPCTSTR GUser, GPerm, RUser, PUser, PPerm, DUser;
 
 static GENERIC_MAPPING FileGenericMapping =
@@ -87,6 +88,26 @@ PrintFileDacl(IN LPTSTR FilePath,
                             &SDSize))
         {
             PACL Dacl;
+
+            if (OptionS)
+            {
+                LPTSTR StringSD = NULL;
+
+                if (ConvertSecurityDescriptorToStringSecurityDescriptor(SecurityDescriptor,
+                                                                        SDDL_REVISION_1,
+                                                                        DACL_SECURITY_INFORMATION,
+                                                                        &StringSD,
+                                                                        NULL))
+                {
+                    ConPrintf(StdOut, L"%s \"%s\"\n", FullFileName, StringSD);
+                    LocalFree(StringSD);
+                    Ret = TRUE;
+                }
+
+                HeapFree(GetProcessHeap(), 0, SecurityDescriptor);
+                return Ret;
+            }
+
             BOOL DaclPresent;
             BOOL DaclDefaulted;
 
@@ -422,7 +443,7 @@ PrintDaclsOfFiles(LPCTSTR pszFiles)
         return FALSE;
     do
     {
-        if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        if (!OptionS && (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
             continue;
 
         if (!PrintFileDacl(FilePath, FindData.cFileName))
@@ -1191,6 +1212,10 @@ int _tmain(int argc, const TCHAR *argv[])
             }
             InvalidParameter = TRUE;
             break;
+        }
+        else if (_tcsicmp(argv[i], _T("/S")) == 0)
+        {
+            OptionS = TRUE;
         }
         else
         {
