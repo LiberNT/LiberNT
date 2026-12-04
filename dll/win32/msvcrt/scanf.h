@@ -612,7 +612,7 @@ _FUNCTION_ {
                     wchar_t outch;
 #ifndef WIDE_SCANF
                     char inbuf[MB_LEN_MAX];
-                    int inlen;
+                    int inlen, mb_lead, mb_trail;
 #endif
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
@@ -627,9 +627,13 @@ _FUNCTION_ {
 #ifndef WIDE_SCANF
                         inbuf[0] = nch;
                         inlen = 1;
-                        if (_isleadbyte_l((unsigned char)nch, locale)) {
-                            inbuf[1] = _GETC_(file);
-                            inlen = 2;
+                        mb_lead = _isleadbyte_l((unsigned char)nch, locale);
+                        if (mb_lead) {
+                            mb_trail = _GETC_(file);
+                            if (mb_trail != _EOF_) {
+                                inbuf[1] = mb_trail;
+                                inlen = 2;
+                            }
                         }
 #endif
                         if (!suppress) {
@@ -637,6 +641,8 @@ _FUNCTION_ {
 #ifndef WIDE_SCANF
                                 if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
                                     outch = 0;
+                                    *_errno() = EILSEQ;
+                                } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
                                     *_errno() = EILSEQ;
                                 }
 #else
@@ -740,7 +746,7 @@ _FUNCTION_ {
                     wchar_t outch;
 #ifndef WIDE_SCANF
                     char inbuf[MB_LEN_MAX];
-                    int inlen;
+                    int inlen, mb_lead, mb_trail;
 #endif
 #ifdef SECURE
                     unsigned size = suppress ? UINT_MAX : va_arg(ap, unsigned);
@@ -753,9 +759,13 @@ _FUNCTION_ {
 #ifndef WIDE_SCANF
                         inbuf[0] = nch;
                         inlen = 1;
-                        if (_isleadbyte_l((unsigned char)nch, locale)) {
-                            inbuf[1] = _GETC_(file);
-                            inlen = 2;
+                        mb_lead = _isleadbyte_l((unsigned char)nch, locale);
+                        if (mb_lead) {
+                            mb_trail = _GETC_(file);
+                            if (mb_trail != _EOF_) {
+                                inbuf[1] = mb_trail;
+                                inlen = 2;
+                            }
                         }
 #endif
                         if (!suppress) {
@@ -769,6 +779,8 @@ _FUNCTION_ {
 #ifndef WIDE_SCANF
                             if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
                                 outch = 0;
+                                *_errno() = EILSEQ;
+                            } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
                                 *_errno() = EILSEQ;
                             }
 #else
