@@ -231,11 +231,7 @@ Test_SyscallNumbers()
     ok_eq_ulong(g_HandlerCalled, 1UL);
 
     /* Test invalid win32k syscall number without user32.dll loaded */
-#ifdef _M_IX86
-    ValidateSyscall(0x1FFF, 0xffffffbf);
-#else
     ValidateSyscall(0x1FFF, (ULONG)STATUS_INVALID_SYSTEM_SERVICE);
-#endif
 
     ok_eq_ulong(g_HandlerCalled, 2UL);
 
@@ -244,11 +240,7 @@ Test_SyscallNumbers()
     LoadUser32();
 
     /* Test invalid win32k syscall number */
-#ifdef _M_IX86
-    ValidateSyscall(0x1FFF, 0xffffffbf);
-#else
     ValidateSyscall(0x1FFF, (ULONG)STATUS_INVALID_SYSTEM_SERVICE);
-#endif
 
     /* Test invalid syscall table number */
     ValidateSyscall(0x2000 + g_NoopSyscallNumber, STATUS_SUCCESS);
