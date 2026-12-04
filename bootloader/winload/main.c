@@ -99,8 +99,55 @@ OslParseStartup(
 }
 
 static
+BOOLEAN
+OslNetworkBootParameters(
+    _Out_ POSL_PARAMETERS Parameters,
+    _In_opt_ PCWSTR Override)
+{
+    WCHAR LoadOptions[BM_LOAD_OPTIONS_CHARS];
+
+    if (Override)
+    {
+        if (!NT_SUCCESS(RtlStringCchCopyW(LoadOptions, RTL_NUMBER_OF(LoadOptions), Override)))
+            return FALSE;
+    }
+    else
+    {
+#ifdef OSL_NETBOOT_URL
+#ifdef OSL_NETBOOT_ADDRESS
+        if (!NT_SUCCESS(RtlStringCchPrintfW(LoadOptions, RTL_NUMBER_OF(LoadOptions),
+                                            L"MININT RDRAMSIZE=%hs HTTPBOOTURL=%hs HTTPBOOTIP=%hs",
+                                            OSL_NETBOOT_RAMDISK_EXTRA, OSL_NETBOOT_URL, OSL_NETBOOT_ADDRESS)))
+#else
+        if (!NT_SUCCESS(RtlStringCchPrintfW(LoadOptions, RTL_NUMBER_OF(LoadOptions),
+                                            L"MININT RDRAMSIZE=%hs HTTPBOOTURL=%hs",
+                                            OSL_NETBOOT_RAMDISK_EXTRA, OSL_NETBOOT_URL)))
+#endif
+        {
+            return FALSE;
+        }
+#else
+        return FALSE;
+#endif
+    }
+
+    if (!wcsstr(LoadOptions, L"HTTPBOOTURL="))
+        return FALSE;
+
+    RtlZeroMemory(Parameters, sizeof(*Parameters));
+    Parameters->OsDevice.Type = BcdDeviceBoot;
+    Parameters->OsDevice.Ramdisk = TRUE;
+    RtlStringCchCopyW(Parameters->SystemRoot, RTL_NUMBER_OF(Parameters->SystemRoot), L"\\Windows");
+    RtlStringCchCopyW(Parameters->KernelFile, RTL_NUMBER_OF(Parameters->KernelFile), L"ntoskrnl.exe");
+    RtlStringCchCopyW(Parameters->HalFile, RTL_NUMBER_OF(Parameters->HalFile), L"hal.dll");
+    RtlStringCchCopyW(Parameters->LoadOptions, RTL_NUMBER_OF(Parameters->LoadOptions), LoadOptions);
+    return TRUE;
+}
+
+static
 PBM_ENTRY
-OslSelectEntry(VOID)
+OslSelectEntry(
+    _Out_ PBOOLEAN NetworkBoot)
 {
     static WCHAR EditedOptions[BM_LOAD_OPTIONS_CHARS];
     const ULONG PrefixChars = RTL_NUMBER_OF(BM_LOAD_OPTIONS_PREFIX) - 1;
@@ -111,6 +158,7 @@ OslSelectEntry(VOID)
     PVOID Store = NULL;
     ULONG Chars, Size, Count, Default, Start, i;
 
+    *NetworkBoot = FALSE;
     Options = FwGetLoadOptions(&Chars);
     for (i = 0; Options && i < Chars && Options[i] != UNICODE_NULL; i++)
     {
@@ -153,7 +201,17 @@ OslSelectEntry(VOID)
 
     if (!Store || !BcdOpenStore(Store, Size))
     {
-        FwPrint(L"The Boot Configuration Data store is missing or corrupt.\r\n");
+        /* Boot manager invocations carry object/store paths and must keep the edited-options checks. */
+        if (Id[0] == UNICODE_NULL && StorePath[0] == UNICODE_NULL &&
+            OslNetworkBootParameters(&OslParameters, Override))
+        {
+            *NetworkBoot = TRUE;
+            OslTrace("OS loader: using network boot load options");
+        }
+        else
+        {
+            FwPrint(L"The Boot Configuration Data store is missing or corrupt.\r\n");
+        }
         return NULL;
     }
 
@@ -420,23 +478,29 @@ OslMain(VOID)
     KD_BOOT_DEBUGGER Debugger;
     DK_DEVICE OsDevice;
     SIZE_T Length;
+    BOOLEAN NetworkBoot = FALSE;
 
     OslTrace("OS loader: selecting the boot entry");
-    Entry = OslSelectEntry();
-    if (!Entry)
+    Entry = OslSelectEntry(&NetworkBoot);
+    if (!Entry && !NetworkBoot)
         return;
 
     OslTrace("OS loader: reading the boot entry");
 
-    if (!OslGetParameters(Entry, &OslParameters) ||
-        !OslNarrow(SystemRoot, sizeof(SystemRoot) - 1, OslParameters.SystemRoot) ||
+    if (!NetworkBoot && !OslGetParameters(Entry, &OslParameters))
+    {
+        FwPrint(L"The boot entry has no usable OS device, system root or load options.\r\n");
+        return;
+    }
+
+    if (!OslNarrow(SystemRoot, sizeof(SystemRoot) - 1, OslParameters.SystemRoot) ||
         !OslNarrow(Options, sizeof(Options), OslParameters.LoadOptions))
     {
         FwPrint(L"The boot entry has no usable OS device, system root or load options.\r\n");
         return;
     }
 
-    if (Entry->EditedOptions && !OslEditedOptionsAllowed(Entry, Options))
+    if (!NetworkBoot && Entry->EditedOptions && !OslEditedOptionsAllowed(Entry, Options))
     {
         OslTrace("OS loader: refused the edited boot options");
         FwPrint(L"Edited boot options may not change where the system is downloaded, synchronized or installed from.\r\n");

@@ -11,6 +11,8 @@ set(BOOTLOADER_HTTP_BOOT_URL "" CACHE STRING
     "URL of the live image the boot manager's HTTP boot downloads")
 set(BOOTLOADER_HTTP_BOOT_IP "" CACHE STRING
     "Static IPv4 address/prefix[,gateway] of the boot manager's HTTP boot; empty uses DHCP")
+set(BOOTLOADER_MEDIA_RAMDISK_EXTRA "64M" CACHE STRING
+    "Writable space added to the RAM disk of the live medium")
 if(BOOTLOADER_HTTP_BOOT_URL)
     set(_bootloader_http_boot ON)
 else()
