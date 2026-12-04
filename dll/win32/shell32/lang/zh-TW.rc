@@ -806,6 +806,7 @@ BEGIN
     IDS_TRASHMULTIPLE_TEXT "您確定要將這「%1」項傳送到資源回收筒嗎?"
     IDS_CANTTRASH_TEXT "項目「%1」無法傳送到資源回收筒。您要徹底刪除它嗎？"
     IDS_OVERWRITEFILE_TEXT "這個資料夾已包含名為「%1」的檔案。\n\n您想要取代它嗎？"
+    IDS_NOTOALL "全部否(&L)"
     IDS_OVERWRITEFILE_CAPTION "確認覆寫文件"
     IDS_OVERWRITEFOLDER_TEXT "本資料夾已經有名稱為「%1」的資料夾。\n\n如果現有資料夾中的檔案名稱與正要移動或複製資料夾中的檔案名稱相同，\n檔案將會被取代。您仍然要移動或複製資料夾嗎？"
 

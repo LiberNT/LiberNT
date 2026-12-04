@@ -154,7 +154,8 @@ cleanup:
     return ret;
 }
 
-int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll);
+int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon,
+                        BOOL bYesToAll, BOOL bNoToAll);
 
 static bool SHELL_IsSafeRelativeName(LPCWSTR Name)
 {
@@ -187,7 +188,7 @@ static int SHELL_ConfirmOverwriteFile(HWND hWnd, LPCWSTR pszPath, BOOL bYesToAll
     FormatMessageW(FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_ARGUMENT_ARRAY,
                    szText, 0, 0, szBuffer, _countof(szBuffer), (va_list*)args);
     HICON hIcon = LoadIconW(shell32_hInstance, MAKEINTRESOURCEW(IDI_SHELL_FOLDER_MOVE2));
-    return SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, bYesToAll);
+    return SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, bYesToAll, bYesToAll);
 }
 
 struct FILECONTENTS_PROGRESS
@@ -432,6 +433,7 @@ HRESULT CFSDropTarget::_CopyFileContents(IDataObject *pDataObject)
     }
 
     BOOL bYesToAll = FALSE;
+    BOOL bNoToAll = FALSE;
     for (UINT i = 0; SUCCEEDED(hr) && i < pGroup->cItems; ++i)
     {
         const FILEDESCRIPTORW &Descriptor = pGroup->fgd[i];
@@ -475,6 +477,13 @@ HRESULT CFSDropTarget::_CopyFileContents(IDataObject *pDataObject)
         DWORD dwDisposition = CREATE_NEW;
         if (PathFileExistsW(szPath))
         {
+            if (bNoToAll)
+            {
+                Progress.DoneSize = ItemEnd;
+                Progress.DoneItems++;
+                Progress.Update();
+                continue;
+            }
             if (!bYesToAll)
             {
                 Progress.Block(TRUE);
@@ -483,6 +492,14 @@ HRESULT CFSDropTarget::_CopyFileContents(IDataObject *pDataObject)
                 if (Answer == IDC_YESTOALL)
                 {
                     bYesToAll = TRUE;
+                }
+                else if (Answer == IDC_NOTOALL)
+                {
+                    bNoToAll = TRUE;
+                    Progress.DoneSize = ItemEnd;
+                    Progress.DoneItems++;
+                    Progress.Update();
+                    continue;
                 }
                 else if (Answer == IDNO)
                 {

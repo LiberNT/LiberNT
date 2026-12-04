@@ -205,6 +205,9 @@
 #define IDS_FORMAT_WARNING        185
 #define IDS_FORMAT_COMPLETE       186
 
+/* File operation strings */
+#define IDS_NOTOALL               187
+
 /* Warning format system drive dialog strings */
 #define IDS_NO_FORMAT_TITLE       188
 #define IDS_NO_FORMAT             189
@@ -479,6 +482,7 @@
 /* Yes to all msgbox */
 #define IDD_YESTOALL_MSGBOX  20
 #define IDC_YESTOALL         0x3207
+#define IDC_NOTOALL          0x3208
 #define IDC_YESTOALL_ICON    0x4300
 #define IDC_YESTOALL_MESSAGE 0x4301
 

@@ -39,6 +39,7 @@ typedef struct
 {
     SHFILEOPSTRUCTW *req;
     DWORD dwYesToAllMask;
+    DWORD dwNoToAllMask;
     BOOL bManyItems;
     BOOL bCancelled;
     IOperationsProgressDialog *progress;
@@ -188,6 +189,7 @@ struct confirm_msg_info
     LPWSTR lpszCaption;
     HICON hIcon;
     BOOL bYesToAll;
+    BOOL bNoToAll;
 };
 
 /* as some buttons may be hidden and the dialog height may change we may need
@@ -196,6 +198,9 @@ static void confirm_msg_move_button(HWND hDlg, INT iId, INT *xPos, INT yOffset, 
 {
     HWND hButton = GetDlgItem(hDlg, iId);
     RECT r;
+
+    if (!hButton)
+        return;
 
     if (bShow)
     {
@@ -270,10 +275,41 @@ static INT_PTR ConfirmMsgBox_Init(HWND hDlg, LPARAM lParam)
     GetWindowRect(hDlg, &r);
     width = r.right - r.left;
     height = r.bottom - r.top - yOffset;
+
+    if (info->bNoToAll)
+    {
+        WCHAR text[64];
+        RECT button;
+        POINT point;
+        HWND hNoToAll, hYesToAll = GetDlgItem(hDlg, IDC_YESTOALL);
+
+        if (!LoadStringW(shell32_hInstance, IDS_NOTOALL, text, ARRAYSIZE(text)))
+            StringCchCopyW(text, ARRAYSIZE(text), L"No to a&ll");
+        GetWindowRect(hYesToAll, &button);
+        point.x = button.left;
+        point.y = button.top;
+        ScreenToClient(hDlg, &point);
+        hNoToAll = CreateWindowExW(0, L"Button", text,
+                                   WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                   point.x, point.y, button.right - button.left, button.bottom - button.top,
+                                   hDlg, (HMENU)(UINT_PTR)IDC_NOTOALL, shell32_hInstance, NULL);
+        if (hNoToAll)
+        {
+            SendMessageW(hNoToAll, WM_SETFONT,
+                         SendDlgItemMessageW(hDlg, IDYES, WM_GETFONT, 0, 0), FALSE);
+            SetWindowPos(hNoToAll, GetDlgItem(hDlg, IDCANCEL), 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            width += button.right - button.left + 5;
+        }
+    }
+
     MoveWindow(hDlg, (GetSystemMetrics(SM_CXSCREEN) - width)/2,
         (GetSystemMetrics(SM_CYSCREEN) - height)/2, width, height, FALSE);
 
+    GetClientRect(hDlg, &r);
+    xPos = r.right - 7;
     confirm_msg_move_button(hDlg, IDCANCEL,     &xPos, yOffset, info->bYesToAll);
+    confirm_msg_move_button(hDlg, IDC_NOTOALL,  &xPos, yOffset, info->bNoToAll);
     confirm_msg_move_button(hDlg, IDNO,         &xPos, yOffset, TRUE);
     confirm_msg_move_button(hDlg, IDC_YESTOALL, &xPos, yOffset, info->bYesToAll);
     confirm_msg_move_button(hDlg, IDYES,        &xPos, yOffset, TRUE);
@@ -300,7 +336,8 @@ static INT_PTR CALLBACK ConfirmMsgBoxProc(HWND hDlg, UINT uMsg, WPARAM wParam, L
     return FALSE;
 }
 
-int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon, BOOL bYesToAll)
+int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hIcon,
+                        BOOL bYesToAll, BOOL bNoToAll)
 {
     struct confirm_msg_info info;
 
@@ -308,6 +345,7 @@ int SHELL_ConfirmMsgBox(HWND hWnd, LPWSTR lpszText, LPWSTR lpszCaption, HICON hI
     info.lpszCaption = lpszCaption;
     info.hIcon = hIcon;
     info.bYesToAll = bYesToAll;
+    info.bNoToAll = bNoToAll;
     return DialogBoxParamW(shell32_hInstance, MAKEINTRESOURCEW(IDD_YESTOALL_MSGBOX), hWnd, ConfirmMsgBoxProc, (LPARAM)&info);
 }
 
@@ -399,6 +437,8 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     int ret;
 
     assert(nKindOfDialog >= 0 && nKindOfDialog < 32);
+    if (op && (op->dwNoToAllMask & (1 << nKindOfDialog)))
+        return FALSE;
     if (op && (op->dwYesToAllMask & (1 << nKindOfDialog)))
         return TRUE;
 
@@ -413,7 +453,9 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
     hIcon = LoadIconW(ids.hIconInstance, (LPWSTR)MAKEINTRESOURCE(ids.icon_resource_id));
 
     _OperationBlockUI(op, TRUE);
-    ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, op && op->bManyItems);
+    ret = SHELL_ConfirmMsgBox(hWnd, szBuffer, szCaption, hIcon, op && op->bManyItems,
+                              op && op->bManyItems &&
+                              (nKindOfDialog == ASK_OVERWRITE_FILE || nKindOfDialog == ASK_OVERWRITE_FOLDER));
     _OperationBlockUI(op, FALSE);
     if (op)
     {
@@ -421,6 +463,11 @@ static BOOL SHELL_ConfirmDialogW(HWND hWnd, int nKindOfDialog, LPCWSTR szDir, FI
         {
             op->dwYesToAllMask |= (1 << nKindOfDialog);
             ret = IDYES;
+        }
+        if (ret == IDC_NOTOALL)
+        {
+            op->dwNoToAllMask |= (1 << nKindOfDialog);
+            ret = IDNO;
         }
         if (ret == IDCANCEL)
             op->bCancelled = TRUE;
