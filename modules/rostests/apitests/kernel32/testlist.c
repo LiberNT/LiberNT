@@ -76,6 +76,7 @@ extern void func_CreateProcess(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
+extern void func_CsrProcessLifetime(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
 extern void func_PipeZeroLengthRead(void);
@@ -239,6 +240,7 @@ extern void func_LimitedProcessQueries(void);
 extern void func_SystemFileCacheSize(void);
 extern void func_SecureBootFlag(void);
 extern void func_TerminateProcess(void);
+extern void func_TerminateProcessStartingThreads(void);
 extern void func_TerminateThread(void);
 extern void func_ThreadpoolPriority(void);
 extern void func_TlsFree(void);
@@ -372,6 +374,7 @@ const struct test winetest_testlist[] =
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
     { "JobCloseAssign",              func_JobCloseAssign },
+    { "CsrProcessLifetime",          func_CsrProcessLifetime },
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
@@ -532,6 +535,7 @@ const struct test winetest_testlist[] =
     { "SystemFileCacheSize",         func_SystemFileCacheSize },
     { "SecureBootFlag",              func_SecureBootFlag },
     { "TerminateProcess",            func_TerminateProcess },
+    { "TerminateProcessStartingThreads", func_TerminateProcessStartingThreads },
     { "TerminateThread",             func_TerminateThread },
     { "ThreadpoolPriority",          func_ThreadpoolPriority },
     { "TlsFree",                     func_TlsFree },

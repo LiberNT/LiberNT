@@ -45,7 +45,7 @@ CsrpRegisterClientThread(PCLIENT_ID ClientId, BOOLEAN Connecting)
     if (!NT_SUCCESS(Status)) return STATUS_ILLEGAL_FUNCTION;
 
     if ((!Connecting && !Process->ClientPort) ||
-        (Process->Flags & (CsrProcessTerminating | CsrProcessTerminated | CsrProcessLastThreadTerminated)))
+        (Process->Flags & (CsrProcessTerminating | CsrProcessTerminated)))
     {
         CsrUnlockProcess(Process);
         return STATUS_PROCESS_IS_TERMINATING;
@@ -277,6 +277,7 @@ CsrpRegisterSessionClient(IN PCLIENT_ID ClientId)
     HANDLE hProcess = NULL, hThread = NULL;
     PCSR_PROCESS CsrProcess;
     PCSR_THREAD CsrThread;
+    PCSR_PROCESS_EXIT_WAIT ExitWait;
     PCSR_SERVER_DLL ServerDll;
     PVOID ProcessData;
     NTSTATUS Status;
@@ -322,9 +323,20 @@ CsrpRegisterSessionClient(IN PCLIENT_ID ClientId)
     CsrThread->ThreadHandle = hThread;
     ProtectHandle(hThread);
     CsrThread->Flags = 0;
+    Status = CsrPrepareProcessExitWait(hProcess, &ExitWait);
+    if (!NT_SUCCESS(Status))
+    {
+        UnProtectHandle(hThread);
+        CsrDeallocateProcess(CsrProcess);
+        CsrDeallocateThread(CsrThread);
+        CsrReleaseProcessLock();
+        goto Cleanup;
+    }
+
     Status = CsrInsertThread(CsrProcess, CsrThread);
     if (!NT_SUCCESS(Status))
     {
+        CsrCancelProcessExitWait(ExitWait);
         UnProtectHandle(hThread);
         CsrDeallocateProcess(CsrProcess);
         CsrDeallocateThread(CsrThread);
@@ -354,7 +366,7 @@ CsrpRegisterSessionClient(IN PCLIENT_ID ClientId)
         }
     }
 
-    CsrInsertProcess(NULL, CsrProcess);
+    CsrInsertProcess(NULL, CsrProcess, ExitWait);
     CsrReleaseProcessLock();
     return;
 
@@ -907,13 +919,6 @@ CsrApiRequestThread(IN PVOID Parameter)
 
                     /* Destroy the thread in the API Message */
                     CsrDestroyThread(&ReceiveMsg.Header.ClientId);
-
-                    /* Check if the thread was actually ourselves */
-                    if (CsrProcess->ThreadCount == 1)
-                    {
-                        /* Kill the process manually here */
-                        CsrDestroyProcess(&CsrThread->ClientId, 0);
-                    }
 
                     /* Remove our extra reference */
                     CsrLockedDereferenceThread(CsrThread);

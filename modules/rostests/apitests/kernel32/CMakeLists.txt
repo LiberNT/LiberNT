@@ -79,6 +79,7 @@ list(APPEND SOURCE
     FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c
+    CsrProcessLifetime.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
@@ -245,6 +246,7 @@ list(APPEND SOURCE
     SystemFileCacheSize.c
     SecureBootFlag.c
     TerminateProcess.c
+    TerminateProcessStartingThreads.c
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
