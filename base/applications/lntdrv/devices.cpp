@@ -379,15 +379,21 @@ DWORD InstalledDriverRank(const DeviceInfo &device)
     SP_DEVINSTALL_PARAMS_W params = { sizeof(params) };
     SP_DRVINFO_DATA_W driver = { sizeof(driver) };
     DWORD rank = MAXDWORD;
+    HINF hinf;
 
     if (device.Inf.empty() || device.InfSection.empty() || !GetWindowsDirectoryW(windows, _countof(windows)))
         return MAXDWORD;
     inf = std::wstring(windows) + L"\\INF\\" + device.Inf;
     if (inf.size() >= MAX_PATH)
         return MAXDWORD;
+    hinf = SetupOpenInfFileW(inf.c_str(), NULL, INF_STYLE_WIN4, NULL);
     set = SetupDiCreateDeviceInfoList(NULL, NULL);
     if (set == INVALID_HANDLE_VALUE)
+    {
+        if (hinf != INVALID_HANDLE_VALUE)
+            SetupCloseInfFile(hinf);
         return MAXDWORD;
+    }
     if (SetupDiOpenDeviceInfoW(set, device.InstanceId.c_str(), NULL, 0, &data) &&
         SetupDiGetDeviceInstallParamsW(set, &data, &params))
     {
@@ -401,8 +407,14 @@ DWORD InstalledDriverRank(const DeviceInfo &device)
                 SP_DRVINSTALL_PARAMS install = { sizeof(install) };
                 std::vector<BYTE> buffer;
                 SP_DRVINFO_DETAIL_DATA_W *detail = DriverDetail(set, &data, &driver, buffer);
+                WCHAR actual[LINE_LEN];
 
-                if (detail && _wcsicmp(detail->SectionName, device.InfSection.c_str()) == 0 &&
+                /* A device set up from the driver database names the decorated section, setupapi the model's */
+                if (detail && (_wcsicmp(detail->SectionName, device.InfSection.c_str()) == 0 ||
+                               (hinf != INVALID_HANDLE_VALUE &&
+                                SetupDiGetActualSectionToInstallW(hinf, detail->SectionName, actual, _countof(actual),
+                                                                  NULL, NULL) &&
+                                _wcsicmp(actual, device.InfSection.c_str()) == 0)) &&
                     SetupDiGetDriverInstallParamsW(set, &data, &driver, &install) && install.Rank < rank)
                 {
                     rank = install.Rank;
@@ -412,6 +424,8 @@ DWORD InstalledDriverRank(const DeviceInfo &device)
         }
     }
     SetupDiDestroyDeviceInfoList(set);
+    if (hinf != INVALID_HANDLE_VALUE)
+        SetupCloseInfFile(hinf);
     return rank;
 }
 
@@ -763,6 +777,11 @@ DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &ver
     if (offered == installed)
         return DriverOrder::Same;
     return offered > installed ? DriverOrder::Newer : DriverOrder::Older;
+}
+
+DWORD InstalledPackageRank(const DeviceInfo &device)
+{
+    return InstalledDriverRank(device);
 }
 
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver)

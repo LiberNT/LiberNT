@@ -222,8 +222,30 @@ static void CheckInstallAllSelection()
        "a device that needs a driver is not selected for /installall\n");
 }
 
+static void CheckInstalledSectionRanks()
+{
+    std::vector<DeviceInfo> devices;
+    size_t checked = 0;
+
+    ok(EnumerateDevices(devices) == ERROR_SUCCESS, "EnumerateDevices failed\n");
+    for (const DeviceInfo &device : devices)
+    {
+        /* A device set up from the driver database names its decorated install section */
+        if (!HasDriver(device) || device.InfSection.find(L'.') == std::wstring::npos ||
+            _wcsnicmp(device.Inf.c_str(), L"oem", 3) == 0)
+        {
+            continue;
+        }
+        checked++;
+        ok(InstalledPackageRank(device) != MAXDWORD, "%ls: %ls [%ls] has no rank\n", device.InstanceId.c_str(),
+           device.Inf.c_str(), device.InfSection.c_str());
+    }
+    trace("%u device(s) on a decorated install section\n", (unsigned)checked);
+}
+
 START_TEST(DeviceRules)
 {
+    CheckInstalledSectionRanks();
     CheckNullDriver(L"oem27.inf", L"", true);
     CheckNullDriver(L"oem27.inf", L"amdgpio2", false);
     CheckNullDriver(L"", L"", false);
