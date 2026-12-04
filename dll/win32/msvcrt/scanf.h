@@ -369,7 +369,8 @@ _FUNCTION_ {
 	    }
             if (width_specified && width == 0 &&
                 (*format == 'p' || *format == 'P' || *format == 'x' || *format == 'X' ||
-                 *format == 'o' || *format == 'u' || *format == 'd' || *format == 'i' || *format == 'I' ||
+                 *format == 'o' || *format == 'O' || *format == 'u' || *format == 'U' ||
+                 *format == 'd' || *format == 'D' || *format == 'i' || *format == 'I' ||
                  *format == 'e' || *format == 'E' || *format == 'f' || *format == 'g' ||
                  *format == 'G' || *format == 's' || *format == 'S' || *format == 'c' ||
                  *format == 'C' || *format == '['))
@@ -386,12 +387,15 @@ _FUNCTION_ {
 		base = 16;
 		goto number;
 	    case 'o': /* octal integer */
+	    case 'O':
 		base = 8;
 		goto number;
 	    case 'u': /* unsigned decimal integer */
+	    case 'U':
 		base = 10;
 		goto number;
 	    case 'd': /* signed decimal integer */
+	    case 'D':
 		base = 10;
 		goto number;
 	    case 'I':
