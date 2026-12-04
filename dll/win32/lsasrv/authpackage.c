@@ -2276,6 +2276,52 @@ LsapCopyClientString(
 }
 
 
+static
+BOOLEAN
+LsapIsServiceSid(
+    _In_ PSID Sid)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+
+    return RtlEqualMemory(RtlIdentifierAuthoritySid(Sid), &NtAuthority, sizeof(NtAuthority)) &&
+           *RtlSubAuthorityCountSid(Sid) >= 1 &&
+           *RtlSubAuthoritySid(Sid, 0) == SECURITY_SERVICE_ID_BASE_RID;
+}
+
+
+static
+NTSTATUS
+LsapCheckServiceLogonRight(
+    _In_ PSID Sid)
+{
+    LSAPR_HANDLE PolicyHandle = NULL;
+    LSAPR_HANDLE AccountHandle = NULL;
+    ACCESS_MASK SystemAccess = 0;
+    NTSTATUS Status;
+
+    Status = LsarOpenPolicy(NULL, NULL, 0, &PolicyHandle);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (NT_SUCCESS(LsarOpenAccount(PolicyHandle, Sid, ACCOUNT_VIEW, &AccountHandle)))
+    {
+        if (!NT_SUCCESS(LsarGetSystemAccessAccount(AccountHandle, &SystemAccess)))
+            SystemAccess = 0;
+        LsarClose(&AccountHandle);
+    }
+
+    LsarClose(&PolicyHandle);
+
+    if ((SystemAccess & SECURITY_ACCESS_DENY_SERVICE_LOGON) ||
+        !(SystemAccess & SECURITY_ACCESS_SERVICE_LOGON))
+    {
+        return STATUS_LOGON_TYPE_NOT_GRANTED;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+
 /*
  * Log on a virtual account.
  *
@@ -2377,6 +2423,19 @@ LsapLogonVirtualUser(
             Status = STATUS_NONE_MAPPED;
             goto done;
         }
+    }
+
+    if (LsapIsServiceSid(UserSid))
+    {
+        Status = STATUS_ACCESS_DENIED;
+        goto done;
+    }
+
+    if (LogonType == Service)
+    {
+        Status = LsapCheckServiceLogonRight(UserSid);
+        if (!NT_SUCCESS(Status))
+            goto done;
     }
 
     /* Start the logon session the token will reference */

@@ -4635,6 +4635,25 @@ LsapValidMappingName(const UNICODE_STRING *Name)
     return TRUE;
 }
 
+static BOOLEAN
+LsapSidInDomain(PSID Sid, PSID DomainSid)
+{
+    UCHAR DomainCount;
+    UCHAR Index;
+
+    if (!RtlValidSid(DomainSid))
+        return FALSE;
+    DomainCount = *RtlSubAuthorityCountSid(DomainSid);
+    if (*RtlSubAuthorityCountSid(Sid) <= DomainCount ||
+        !RtlEqualMemory(RtlIdentifierAuthoritySid(Sid), RtlIdentifierAuthoritySid(DomainSid),
+                        sizeof(SID_IDENTIFIER_AUTHORITY)))
+        return FALSE;
+    for (Index = 0; Index < DomainCount; Index++)
+        if (*RtlSubAuthoritySid(Sid, Index) != *RtlSubAuthoritySid(DomainSid, Index))
+            return FALSE;
+    return TRUE;
+}
+
 NTSTATUS
 LsapFindSidMapping(const UNICODE_STRING *Domain, const UNICODE_STRING *Account,
                    PSID Sid, PULONG Size)
@@ -4683,6 +4702,7 @@ LntLsarSidNameMapping(PLSAPR_SERVER_NAME SystemName, ULONG Operation,
     ULONG AccountChars = Account->Length / sizeof(WCHAR);
     BYTE Existing[SECURITY_MAX_SID_SIZE];
     DWORD Size, Chars, Type, Index;
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
     HKEY Key;
     LONG Error;
     NTSTATUS Status;
@@ -4729,13 +4749,27 @@ LntLsarSidNameMapping(PLSAPR_SERVER_NAME SystemName, ULONG Operation,
     if (Error != ERROR_SUCCESS)
         goto registry_result;
 
-    if (Operation == LsaSidNameMappingOperation_Add && AccountChars && _wcsicmp(Name, L"NT SERVICE"))
+    if (Operation == LsaSidNameMappingOperation_Add && AccountChars)
     {
-        Size = sizeof(Existing);
-        Error = RegQueryValueExW(Key, Name, NULL, &Type, Existing, &Size);
-        if (Error != ERROR_SUCCESS)
+        if (!_wcsicmp(Name, L"NT SERVICE"))
         {
-            *Result = LsaSidNameMappingOperation_DomainNotFound;
+            RtlInitializeSid((PSID)Existing, &NtAuthority, 1);
+            *RtlSubAuthoritySid((PSID)Existing, 0) = SECURITY_SERVICE_ID_BASE_RID;
+        }
+        else
+        {
+            Size = sizeof(Existing);
+            Error = RegQueryValueExW(Key, Name, NULL, &Type, Existing, &Size);
+            if (Error != ERROR_SUCCESS)
+            {
+                *Result = LsaSidNameMappingOperation_DomainNotFound;
+                Status = STATUS_INVALID_PARAMETER;
+                goto close;
+            }
+        }
+        if (Sid && RtlValidSid(Sid) && !LsapSidInDomain(Sid, (PSID)Existing))
+        {
+            *Result = LsaSidNameMappingOperation_DomainSidPrefixMismatch;
             Status = STATUS_INVALID_PARAMETER;
             goto close;
         }
