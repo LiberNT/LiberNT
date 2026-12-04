@@ -40,20 +40,59 @@ static void Key(WORD VirtualKey, BOOL Up)
     ok(SendInput(1, &Input, sizeof(Input)) == 1, "SendInput of key %u failed: %lu\n", VirtualKey, GetLastError());
 }
 
-static void Type(PCSTR Text)
+static HWND VisibleStartMenu(void)
 {
-    for (; *Text; Text++)
+    HWND Menu = FindWindowW(L"StartMenu2", NULL);
+
+    return Menu && IsWindowVisible(Menu) ? Menu : NULL;
+}
+
+/* Polls for state the shell reaches on its own, up to the given bound */
+static BOOL WaitFor(BOOL (*Condition)(PVOID), PVOID Context, DWORD Timeout)
+{
+    DWORD Start = GetTickCount();
+
+    while (!Condition(Context))
     {
-        Key((WORD)(*Text & ~0x20), FALSE);
-        Key((WORD)(*Text & ~0x20), TRUE);
-        Sleep(60);
+        if (GetTickCount() - Start >= Timeout)
+            return FALSE;
+        Sleep(50);
     }
+    return TRUE;
+}
+
+static BOOL StartMenuShown(PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    return VisibleStartMenu() != NULL;
+}
+
+static BOOL SearchTextIs(PVOID Context)
+{
+    HWND Menu = VisibleStartMenu();
+    HWND Edit = Menu ? FindWindowExW(Menu, NULL, L"EDIT", NULL) : NULL;
+    WCHAR Text[32];
+
+    if (!Edit)
+        return FALSE;
+    Text[0] = UNICODE_NULL;
+    SendMessageTimeoutW(Edit, WM_GETTEXT, _countof(Text), (LPARAM)Text, SMTO_ABORTIFHUNG, 1000, NULL);
+    return !lstrcmpiW(Text, (PCWSTR)Context);
+}
+
+static BOOL WinverShown(PVOID Context)
+{
+    FOUND *Found = Context;
+
+    EnumWindows(FindWinver, (LPARAM)Found);
+    return Found->Window != NULL;
 }
 
 START_TEST(StartSearchCommand)
 {
+    static const char Command[] = "winver";
     FOUND Found = { NULL, 0 };
-    DWORD Start = GetTickCount();
+    BOOL Shown = FALSE;
     int i;
 
     for (i = 0; i < 100 && !FindWindowW(L"Shell_TrayWnd", NULL); i++)
@@ -64,20 +103,27 @@ START_TEST(StartSearchCommand)
     if (Found.Window)
         return;
 
-    Sleep(3000);
-    Key(VK_LWIN, FALSE);
-    Key(VK_LWIN, TRUE);
-    Sleep(2500);
-    Type("winver");
-    Sleep(3000);
+    /* The Windows key is pressed again only while the menu stays hidden, so it never closes an open menu */
+    for (i = 0; i < 5 && !Shown; i++)
+    {
+        Key(VK_LWIN, FALSE);
+        Key(VK_LWIN, TRUE);
+        Shown = WaitFor(StartMenuShown, NULL, 4000);
+    }
+    ok(Shown, "the Windows key did not open the Start menu\n");
+    if (!Shown)
+        return;
+
+    for (i = 0; Command[i]; i++)
+    {
+        Key((WORD)(Command[i] & ~0x20), FALSE);
+        Key((WORD)(Command[i] & ~0x20), TRUE);
+    }
+    ok(WaitFor(SearchTextIs, (PVOID)L"winver", 10000), "the Start search box did not get the typed command\n");
     Key(VK_RETURN, FALSE);
     Key(VK_RETURN, TRUE);
 
-    while (!Found.Window && GetTickCount() - Start < 30000)
-    {
-        Sleep(250);
-        EnumWindows(FindWinver, (LPARAM)&Found);
-    }
+    WaitFor(WinverShown, &Found, 30000);
     ok(Found.Window != NULL, "typing winver in the Start search and pressing Enter did not start winver.exe\n");
     if (Found.Window)
     {
