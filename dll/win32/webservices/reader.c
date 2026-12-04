@@ -4120,6 +4120,7 @@ static HRESULT str_to_double( const unsigned char *str, ULONG len, double *ret )
         *ret = 0;
         return S_OK;
     }
+    if (found_exponent && !found_digit) return WS_E_INVALID_FORMAT;
 
     if (_snscanf_l( p, len, "%lf", c_locale, &tmp ) != 1) return WS_E_INVALID_FORMAT;
     *ret = tmp;
