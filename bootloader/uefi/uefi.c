@@ -880,28 +880,35 @@ FwGetRemovableMediaPath(VOID)
         { IMAGE_FILE_MACHINE_ARM64, L"\\EFI\\BOOT\\BOOTAA64.EFI" },
         { IMAGE_FILE_MACHINE_RISCV64, L"\\EFI\\BOOT\\BOOTRISCV64.EFI" },
     };
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
+    {
+        if (Paths[i].Machine == FwGetImageMachine())
+            return Paths[i].Path;
+    }
+
+    return NULL;
+}
+
+USHORT
+FwGetImageMachine(VOID)
+{
     EFI_LOADED_IMAGE_PROTOCOL* LoadedImage;
     PIMAGE_NT_HEADERS NtHeaders;
-    ULONG i;
 
     if (EFI_ERROR(GlobalSystemTable->BootServices->HandleProtocol(GlobalImageHandle,
                                                                   &FwLoadedImageGuid,
                                                                   (VOID**)&LoadedImage)))
     {
-        return NULL;
+        return 0;
     }
 
     NtHeaders = RtlImageNtHeader(LoadedImage->ImageBase);
     if (!NtHeaders)
-        return NULL;
+        return 0;
 
-    for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
-    {
-        if (Paths[i].Machine == NtHeaders->FileHeader.Machine)
-            return Paths[i].Path;
-    }
-
-    return NULL;
+    return NtHeaders->FileHeader.Machine;
 }
 
 BOOLEAN

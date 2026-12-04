@@ -92,6 +92,12 @@ OfwWriteText(
         OfwWrite(OfwStdout, Text, Length);
 }
 
+USHORT
+FwGetImageMachine(VOID)
+{
+    return IMAGE_FILE_MACHINE_NATIVE;
+}
+
 VOID
 FwPrint(
     _In_ PCWSTR Format,
