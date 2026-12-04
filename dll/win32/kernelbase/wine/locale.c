@@ -7568,9 +7568,6 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
     UINT pos, datalen;
     const NLS_LOCALE_DATA *locale = get_locale_by_name( name, &lcid );
 
-#ifdef __REACTOS__
-    if (locale) remember_custom_locale( lcid, locale );
-#endif
     if (!locale)
     {
         static const WCHAR valid[] = L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -7591,6 +7588,9 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
         }
     }
 
+#ifdef __REACTOS__
+    if (locale) remember_custom_locale( lcid, locale );
+#endif
     pos = locale ? (locale->inotneutral ? locale->sname : locale->ssortlocale) : 0;
     datalen = locale_strings[pos] + 1;
 
