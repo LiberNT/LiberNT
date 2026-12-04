@@ -15,7 +15,6 @@
 #define PKGQ_VIEW_TIMER 0x504B
 #define PKGQ_VIEW_FRAME_MS 60
 #define PKGQ_STRIPE_SIZE 8
-#define PKGQ_BAR_MIN 32
 
 typedef struct _PKGQ_VIEW
 {
@@ -304,7 +303,7 @@ PkgqViewFill(
     SetBkColor(Dc, Old);
 }
 
-/* The status text keeps the left lane; a slim bar of its own fills the right lane. */
+/* The status text sits on the item's bar, which spans the whole cell. */
 static VOID
 PkgqViewDrawStatus(
     _In_ HWND List,
@@ -315,11 +314,10 @@ PkgqViewDrawStatus(
     int Item = (int)Draw->nmcd.dwItemSpec;
     PKGQ_STATE State;
     ULONG Percent;
-    COLORREF Back, Text, Accent, Track;
+    COLORREF Back, Text, Accent, Track, Fill;
     WCHAR Status[256];
     LVITEMW Cell = { 0 };
     RECT Rect, Label, Bar;
-    int Height, Lane;
 
     PkgqViewUnpack(Draw->nmcd.lItemlParam, &State, &Percent);
     Rect.top = View->StatusColumn;
@@ -334,59 +332,44 @@ PkgqViewDrawStatus(
     Text = Draw->clrText == CLR_DEFAULT ? GetSysColor(COLOR_WINDOWTEXT) : Draw->clrText;
     Accent = GetSysColor(COLOR_HIGHLIGHT);
     Track = PkgqViewBlend(Accent, Back, 40);
+    Fill = PkgqViewBlend(Accent, Back, 112);
     if (State == PkgqFailed)
         Text = RGB(196, 43, 28);
     else if (State == PkgqQueued || State == PkgqCancelled)
         Text = PkgqViewBlend(Text, Back, 160);
+
+    PkgqViewFill(Dc, &Rect, Back);
+    if (State == PkgqDownloading || State == PkgqInstalling)
+    {
+        Bar = Rect;
+        InflateRect(&Bar, -2, -2);
+        PkgqViewFill(Dc, &Bar, Track);
+        if (PkgqViewAnimated(State, Percent))
+        {
+            HBRUSH Stripes = PkgqViewStripeBrush(View, Fill, Track);
+            POINT Origin;
+
+            if (Stripes)
+            {
+                SetBrushOrgEx(Dc, Bar.left + View->Phase, Bar.top, &Origin);
+                FillRect(Dc, &Bar, Stripes);
+                SetBrushOrgEx(Dc, Origin.x, Origin.y, NULL);
+            }
+        }
+        else
+        {
+            Bar.right = Bar.left + MulDiv(Bar.right - Bar.left, (int)Percent, 100);
+            PkgqViewFill(Dc, &Bar, Fill);
+        }
+    }
 
     Cell.iSubItem = View->StatusColumn;
     Cell.pszText = Status;
     Cell.cchTextMax = ARRAYSIZE(Status);
     Status[0] = UNICODE_NULL;
     SendMessageW(List, LVM_GETITEMTEXTW, Item, (LPARAM)&Cell);
-
-    PkgqViewFill(Dc, &Rect, Back);
     Label = Rect;
-    Label.left += 6;
-    Label.right -= 6;
-    if (State == PkgqDownloading || State == PkgqInstalling)
-    {
-        SIZE Extent = { 0 };
-
-        GetTextExtentPoint32W(Dc, Status, (int)wcslen(Status), &Extent);
-        /* The text keeps its width; the bar takes the rest of the cell, never less than its minimum */
-        Lane = Label.right - (Label.left + Extent.cx + 8);
-        if (Lane < PKGQ_BAR_MIN)
-            Lane = PKGQ_BAR_MIN;
-        Label.right = Rect.right - 6 - Lane - 8;
-        Height = max(4, (Rect.bottom - Rect.top) / 3);
-        Bar.left = Rect.right - 6 - Lane;
-        Bar.right = Rect.right - 6;
-        Bar.top = Rect.top + (Rect.bottom - Rect.top - Height) / 2;
-        Bar.bottom = Bar.top + Height;
-        if (Bar.right > Bar.left)
-        {
-            PkgqViewFill(Dc, &Bar, Track);
-            if (PkgqViewAnimated(State, Percent))
-            {
-                HBRUSH Stripes = PkgqViewStripeBrush(View, Accent, Track);
-                POINT Origin;
-
-                if (Stripes)
-                {
-                    SetBrushOrgEx(Dc, Bar.left + View->Phase, Bar.top, &Origin);
-                    FillRect(Dc, &Bar, Stripes);
-                    SetBrushOrgEx(Dc, Origin.x, Origin.y, NULL);
-                }
-            }
-            else
-            {
-                Bar.right = Bar.left + MulDiv(Bar.right - Bar.left, (int)Percent, 100);
-                PkgqViewFill(Dc, &Bar, Accent);
-            }
-        }
-    }
-
+    InflateRect(&Label, -6, 0);
     SetBkMode(Dc, TRANSPARENT);
     SetTextColor(Dc, Text);
     DrawTextW(Dc, Status, -1, &Label, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
