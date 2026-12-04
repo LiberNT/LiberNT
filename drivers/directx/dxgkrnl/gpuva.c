@@ -2823,6 +2823,85 @@ DxgkGpuVaFlushPageTableUpdatesForDeviceNoResetWait(
     return DxgkpGpuVaFlushPageTableUpdates(Process, Device, FALSE);
 }
 
+static BOOLEAN
+GpuVaUpperZeroSupported(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return (BOOLEAN)(Adapter->GpuMmuCapsValid && Adapter->GpuMmuCaps.ZeroInPteSupported);
+}
+
+static BOOLEAN
+GpuVaEntryIsZero(
+    _In_ CONST DXGK_PTE *Entry)
+{
+    return (BOOLEAN)(Entry->Valid && Entry->Zero);
+}
+
+static VOID
+GpuVaSetZeroEntry(
+    _Out_ DXGK_PTE *Entry)
+{
+    Entry->Flags = 0;
+    Entry->PageAddress = 0;
+    Entry->Valid = 1;
+    Entry->Zero = 1;
+}
+
+/*
+ * GpuVaEnsureChildTable
+ * Return the table below Table->Entries[Index], allocating it when missing.
+ * A missing child under a Zero entry inherits the Zero state in every entry,
+ * so the range it covers keeps reading zero once the entry points at it.
+ * Caller MUST hold GpuVaLock.
+ */
+static PDXGKRNL_GPUVA_PAGE_TABLE
+GpuVaEnsureChildTable(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
+    _In_ ULONG Index,
+    _In_ ULONGLONG CoverageBase)
+{
+    PDXGKRNL_GPUVA_PAGE_TABLE Child;
+    BOOLEAN Zero;
+    ULONG ChildIndex;
+
+    ASSERT(Table->Level > 0);
+    ASSERT(Index < Table->EntryCount);
+    ASSERT((CoverageBase & ((1ULL << GpuVaLevelShift(Process->Adapter, Table->Level)) - 1ULL)) == 0);
+
+    Child = Table->Children[Index];
+    if (Child != NULL)
+        return Child;
+
+    Zero = GpuVaEntryIsZero(&Table->Entries[Index]);
+    Child = GpuVaAllocPageTable(Process, Table->Level - 1, CoverageBase, Table, Index);
+    if (Child == NULL)
+        return NULL;
+    ASSERT(Child->Level + 1 == Table->Level);
+    if (Zero)
+    {
+        for (ChildIndex = 0; ChildIndex < Child->EntryCount; ChildIndex++)
+            GpuVaSetZeroEntry(&Child->Entries[ChildIndex]);
+        if (!NT_SUCCESS(GpuVaNotifyPageTableUpdate(Process, Child, 0, Child->EntryCount, CoverageBase)))
+            return NULL;
+    }
+    Table->Children[Index] = Child;
+    GpuVaLinkChildEntry(Table, Index, Child);
+    if (!NT_SUCCESS(GpuVaNotifyPageTableUpdate(Process, Table, Index, 1, CoverageBase)))
+    {
+        if (Zero)
+            GpuVaSetZeroEntry(&Table->Entries[Index]);
+        else
+        {
+            Table->Entries[Index].Flags = 0;
+            Table->Entries[Index].PageTableAddress = 0;
+        }
+        Table->Children[Index] = NULL;
+        return NULL;
+    }
+    return Child;
+}
+
 /*
  * GpuVaGetLeafTable
  * Walk the radix from the root to the leaf covering Va, lazily allocating
@@ -2853,27 +2932,14 @@ GpuVaGetLeafTable(
         Child = Table->Children[Index];
         if (Child == NULL)
         {
-            ULONGLONG CoverageBase;
-
             if (!Allocate)
                 return NULL;
-            CoverageBase = Va & ~((1ULL << GpuVaLevelShift(Adapter, Level)) - 1ULL);
-            Child = GpuVaAllocPageTable(Process, Level - 1, CoverageBase, Table, Index);
+            Child = GpuVaEnsureChildTable(Process,
+                                          Table,
+                                          Index,
+                                          Va & ~((1ULL << GpuVaLevelShift(Adapter, Level)) - 1ULL));
             if (Child == NULL)
                 return NULL;
-            Table->Children[Index] = Child;
-            GpuVaLinkChildEntry(Table, Index, Child);
-            if (!NT_SUCCESS(GpuVaNotifyPageTableUpdate(Process,
-                                                       Table,
-                                                       Index,
-                                                       1,
-                                                       CoverageBase)))
-            {
-                Table->Entries[Index].Flags = 0;
-                Table->Entries[Index].PageTableAddress = 0;
-                Table->Children[Index] = NULL;
-                return NULL;
-            }
         }
         Table = Child;
     }
@@ -2954,9 +3020,69 @@ GpuVaAllocationPageAddress(
 }
 
 /*
+ * GpuVaClearTableSpan
+ * Clear the entries of Table over [Start, End), which lies inside the table's
+ * coverage.  A Zero entry wholly inside the span is cleared at its own level;
+ * one the span covers only in part is first split into a Zero child table.
+ * Caller MUST hold GpuVaLock.
+ */
+static VOID
+GpuVaClearTableSpan(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
+    _In_ ULONGLONG Start,
+    _In_ ULONGLONG End)
+{
+    PDXGKRNL_ADAPTER Adapter = Process->Adapter;
+    ULONGLONG EntryCoverage = 1ULL << GpuVaLevelShift(Adapter, Table->Level);
+    ULONGLONG Va;
+    ULONGLONG Next;
+
+    ASSERT(Start < End);
+    ASSERT(Start >= Table->CoverageBase);
+
+    for (Va = Start; Va < End; Va = Next)
+    {
+        ULONGLONG EntryBase = Va & ~(EntryCoverage - 1ULL);
+        ULONG Index = GpuVaPteIndexFor(Adapter, Va, Table->Level);
+        PDXGKRNL_GPUVA_PAGE_TABLE Child;
+
+        Next = min(End, EntryBase + EntryCoverage);
+        ASSERT(Next > Va);
+        if (Index >= Table->EntryCount)
+            return;
+        if (Table->Level == 0)
+        {
+            Table->Entries[Index].Flags = 0;
+            Table->Entries[Index].PageAddress = 0;
+            GpuVaMarkChunkPage(Table, Index, FALSE);
+            (VOID)GpuVaNotifyPageTableUpdate(Process, Table, Index, 1, EntryBase);
+            continue;
+        }
+        Child = Table->Children[Index];
+        if (Child == NULL)
+        {
+            if (!GpuVaEntryIsZero(&Table->Entries[Index]))
+                continue;
+            if (Va != EntryBase || Next != EntryBase + EntryCoverage)
+                Child = GpuVaEnsureChildTable(Process, Table, Index, EntryBase);
+            if (Child == NULL)
+            {
+                /* FIXME: a partial clear that cannot split the Zero entry clears the whole entry */
+                Table->Entries[Index].Flags = 0;
+                Table->Entries[Index].PageTableAddress = 0;
+                (VOID)GpuVaNotifyPageTableUpdate(Process, Table, Index, 1, EntryBase);
+                continue;
+            }
+        }
+        GpuVaClearTableSpan(Process, Child, Va, Next);
+    }
+}
+
+/*
  * GpuVaClearPteSpan
- * Zero the leaf PTEs over [Address, Address + SizeInBytes).  Never
- * allocates; untouched (never-mapped) pages are skipped.
+ * Clear the translation over [Address, Address + SizeInBytes).  Never
+ * allocates a table for never-mapped space.
  * Caller MUST hold GpuVaLock.
  */
 static VOID
@@ -2965,26 +3091,99 @@ GpuVaClearPteSpan(
     _In_ D3DGPU_VIRTUAL_ADDRESS Address,
     _In_ ULONGLONG SizeInBytes)
 {
-    ULONGLONG Offset;
+    PDXGKRNL_GPUVA_PAGE_TABLE Root = (PDXGKRNL_GPUVA_PAGE_TABLE)Process->hRootPageTable;
 
-    for (Offset = 0; Offset < SizeInBytes; Offset += GPUVA_PAGE_SIZE)
+    if (SizeInBytes == 0 || Root == NULL || Process->Adapter == NULL ||
+        !Process->Adapter->PageTableLevelsValid || Address > MAXULONGLONG - SizeInBytes)
     {
-        PDXGKRNL_GPUVA_PAGE_TABLE Leaf =
-            GpuVaGetLeafTable(Process, Address + Offset, FALSE);
-        ULONG Index;
-
-        if (Leaf == NULL)
-            continue;
-        Index = GpuVaPteIndexFor(Process->Adapter, Address + Offset, 0);
-        Leaf->Entries[Index].Flags = 0;
-        Leaf->Entries[Index].PageAddress = 0;
-        GpuVaMarkChunkPage(Leaf, Index, FALSE);
-        (VOID)GpuVaNotifyPageTableUpdate(Process,
-                                         Leaf,
-                                         Index,
-                                         1,
-                                         Address + Offset);
+        return;
     }
+    GpuVaClearTableSpan(Process, Root, Address, Address + SizeInBytes);
+}
+
+/*
+ * GpuVaWriteZeroTableSpan
+ * Make [Start, End) of Table read as zero.  Where the span covers a whole
+ * upper-level entry that has no child and the GPU MMU takes Zero at every
+ * level, the entry itself becomes Zero; elsewhere the walk descends to leaf
+ * Zero PTEs.  *Done advances past every completed entry.
+ * Caller MUST hold GpuVaLock.
+ */
+static NTSTATUS
+GpuVaWriteZeroTableSpan(
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKRNL_GPUVA_PAGE_TABLE Table,
+    _In_ ULONGLONG Start,
+    _In_ ULONGLONG End,
+    _Inout_ PULONGLONG Done)
+{
+    PDXGKRNL_ADAPTER Adapter = Process->Adapter;
+    ULONGLONG EntryCoverage = 1ULL << GpuVaLevelShift(Adapter, Table->Level);
+    ULONGLONG Va;
+    ULONGLONG Next;
+    NTSTATUS Status;
+
+    ASSERT(Start < End);
+    ASSERT(Start >= Table->CoverageBase);
+    ASSERT(*Done == Start);
+
+    for (Va = Start; Va < End; Va = Next)
+    {
+        ULONGLONG EntryBase = Va & ~(EntryCoverage - 1ULL);
+        ULONG Index = GpuVaPteIndexFor(Adapter, Va, Table->Level);
+        PDXGKRNL_GPUVA_PAGE_TABLE Child;
+
+        Next = min(End, EntryBase + EntryCoverage);
+        ASSERT(Next > Va);
+        if (Index >= Table->EntryCount)
+            return STATUS_INVALID_PARAMETER;
+        if (Table->Level == 0)
+        {
+            GpuVaSetZeroEntry(&Table->Entries[Index]);
+            GpuVaMarkChunkPage(Table, Index, FALSE);
+            Status = GpuVaNotifyPageTableUpdate(Process, Table, Index, 1, EntryBase);
+            if (!NT_SUCCESS(Status))
+            {
+                Table->Entries[Index].Flags = 0;
+                Table->Entries[Index].PageAddress = 0;
+                return Status;
+            }
+            *Done = Next;
+            continue;
+        }
+        Child = Table->Children[Index];
+        if (Child == NULL &&
+            Va == EntryBase && Next == EntryBase + EntryCoverage &&
+            GpuVaUpperZeroSupported(Adapter))
+        {
+            GpuVaSetZeroEntry(&Table->Entries[Index]);
+            Status = GpuVaNotifyPageTableUpdate(Process, Table, Index, 1, EntryBase);
+            if (!NT_SUCCESS(Status))
+            {
+                Table->Entries[Index].Flags = 0;
+                Table->Entries[Index].PageTableAddress = 0;
+                return Status;
+            }
+            *Done = Next;
+            continue;
+        }
+        if (Child == NULL && GpuVaEntryIsZero(&Table->Entries[Index]))
+        {
+            *Done = Next;
+            continue;
+        }
+        if (Child == NULL)
+        {
+            Child = GpuVaEnsureChildTable(Process, Table, Index, EntryBase);
+            if (Child == NULL)
+                return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Status = GpuVaWriteZeroTableSpan(Process, Child, Va, Next, Done);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        ASSERT(*Done == Next);
+    }
+    return STATUS_SUCCESS;
 }
 
 /*
@@ -3010,6 +3209,24 @@ GpuVaWritePteSpan(
     {
         GpuVaClearPteSpan(Process, Address, SizeInBytes);
         return STATUS_SUCCESS;
+    }
+    if (Allocation == NULL)
+    {
+        PDXGKRNL_GPUVA_PAGE_TABLE Root = (PDXGKRNL_GPUVA_PAGE_TABLE)Process->hRootPageTable;
+        ULONGLONG Done = Address;
+        NTSTATUS Status;
+
+        if (SizeInBytes == 0)
+            return STATUS_SUCCESS;
+        if (Root == NULL || Process->Adapter == NULL || !Process->Adapter->PageTableLevelsValid ||
+            Address > MAXULONGLONG - SizeInBytes)
+        {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        Status = GpuVaWriteZeroTableSpan(Process, Root, Address, Address + SizeInBytes, &Done);
+        if (!NT_SUCCESS(Status) && Done > Address)
+            GpuVaClearPteSpan(Process, Address, Done - Address);
+        return Status;
     }
 
     for (Offset = 0; Offset < SizeInBytes; Offset += GPUVA_PAGE_SIZE)
