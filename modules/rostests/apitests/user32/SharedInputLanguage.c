@@ -305,6 +305,7 @@ static const struct LayoutKey enhancedUkrainianKeys[] =
 
 static const struct LayoutKey latvianStandardKeys[] =
 {
+    {0x10, 'Q', LayoutCtrl | LayoutShift, 0},
     {0x12, 'E', LayoutAltGr, 0x0113},
     {0x12, 'E', LayoutShift | LayoutAltGr, 0x0112},
     {0x18, 'O', LayoutAltGr, 0x014d},
@@ -423,6 +424,13 @@ static const struct LayoutKey mongolianCyrillicKeys[] =
     {0x56, VK_OEM_102, 0, 0x005c},
 };
 
+static const struct LayoutKey usControlKeys[] =
+{
+    {0x1e, 'A', LayoutCtrl | LayoutShift, 0x0001},
+    {0x2c, 'Z', LayoutCtrl | LayoutShift, 0x001a},
+    {0x07, '6', LayoutCtrl | LayoutShift, 0x001e},
+};
+
 static const struct LayoutKey tajikKeys[] =
 {
     {0x0c, VK_OEM_MINUS, 0, 0x0493},
@@ -437,6 +445,8 @@ static const struct LayoutKey tajikKeys[] =
 
 static const struct LayoutKey turkmenKeys[] =
 {
+    {0x10, 'Q', LayoutCtrl, 0x0011},
+    {0x10, 'Q', LayoutCtrl | LayoutShift, 0},
     {0x12, 'E', 0, 0x0065},
     {0x12, 'E', LayoutCapsLock, 0x0045},
     {0x2b, VK_OEM_5, LayoutAltGr, 0x007c},
@@ -447,6 +457,8 @@ static const struct LayoutKey turkmenKeys[] =
 
 static const struct LayoutKey bashkirKeys[] =
 {
+    {0x10, 'Q', LayoutCtrl, 0x0011},
+    {0x10, 'Q', LayoutCtrl | LayoutShift, 0},
     {0x03, '2', 0, 0x04e9},
     {0x03, '2', LayoutCapsLock, 0x04e8},
     {0x09, '8', LayoutAltGr, 0x20bd},
@@ -456,6 +468,8 @@ static const struct LayoutKey bashkirKeys[] =
 
 static const struct LayoutKey sakhaKeys[] =
 {
+    {0x10, 'Q', LayoutCtrl, 0x0011},
+    {0x10, 'Q', LayoutCtrl | LayoutShift, 0},
     {0x07, '6', 0, 0x04e9},
     {0x07, '6', LayoutCapsLock, 0x04e8},
     {0x09, '8', LayoutAltGr, 0x20bd},
@@ -658,6 +672,7 @@ START_TEST(RegionalKeyboardLayouts)
         UINT count;
     } cases[] =
     {
+        {L"00000409", usControlKeys, ARRAYSIZE(usControlKeys)},
         {L"00000416", abntKeys, ARRAYSIZE(abntKeys)},
         {L"00010416", abntKeys, ARRAYSIZE(abntKeys)},
         {L"00000422", ukrainianKeys, ARRAYSIZE(ukrainianKeys)},

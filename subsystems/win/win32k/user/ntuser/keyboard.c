@@ -467,7 +467,9 @@ IntTranslateChar(WORD wVirtKey,
        Note: we could add it to layout table, but windows does not have it there */
     if (wVirtKey >= 'A' && wVirtKey <= 'Z' &&
         pKeyState && IS_KEY_DOWN(pKeyState, VK_CONTROL) &&
-        !IS_KEY_DOWN(pKeyState, VK_MENU))
+        !IS_KEY_DOWN(pKeyState, VK_MENU) &&
+        (!(dwModBits & KBDSHIFT) ||
+         pKbdTbl->pCharModifiers->ModNumber[dwModBits] != SHFT_INVALID))
     {
         *pwcTranslatedChar = (wVirtKey - 'A') + 1; /* ASCII control character */
         *pbDead = FALSE;
