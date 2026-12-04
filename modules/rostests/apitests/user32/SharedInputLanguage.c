@@ -632,6 +632,30 @@ static void CheckAotearoaComposition(HKL layout)
     ok(count == 2 && text[0] == L'`' && text[1] == L'q',
        "Aotearoa grave followed by q returned %d, U+%04x U+%04x\n",
        count, (UINT)text[0], (UINT)text[1]);
+
+    count = ToUnicodeEx(VK_OEM_3, 0x29, plain, text, ARRAYSIZE(text), 4, layout);
+    ok(count == -1 && text[0] == 0x0060, "Aotearoa grave preview returned %d, U+%04x\n",
+       count, (UINT)text[0]);
+    count = ToUnicodeEx('A', 0x1e, plain, text, ARRAYSIZE(text), 0, layout);
+    ok(count == 1 && text[0] == L'a', "Aotearoa A after grave preview returned %d, U+%04x\n",
+       count, (UINT)text[0]);
+
+    count = ToUnicodeEx(VK_OEM_3, 0x29, plain, text, ARRAYSIZE(text), 0, layout);
+    ok(count == -1 && text[0] == 0x0060, "Aotearoa grave returned %d, U+%04x\n",
+       count, (UINT)text[0]);
+    {
+        BYTE ctrl[256] = {0};
+
+        SetLayoutKeyboardState(ctrl, LayoutCtrl);
+        count = ToUnicodeEx('A', 0x1e, ctrl, text, ARRAYSIZE(text), 0, layout);
+        ok(count == 1 && text[0] == 1, "Aotearoa Ctrl+A returned %d, U+%04x\n", count, (UINT)text[0]);
+    }
+    count = ToUnicodeEx('A', 0x1e, plain, text, ARRAYSIZE(text), 4, layout);
+    ok(count == 1 && text[0] == 0x0101, "Aotearoa A preview after grave returned %d, U+%04x\n",
+       count, (UINT)text[0]);
+    count = ToUnicodeEx('A', 0x1e, plain, text, ARRAYSIZE(text), 0, layout);
+    ok(count == 1 && text[0] == 0x0101, "Aotearoa A after its preview returned %d, U+%04x\n",
+       count, (UINT)text[0]);
 }
 
 static void CheckSamiComposition(HKL layout, const WCHAR *name, BOOL norwegian)
@@ -903,6 +927,67 @@ static void CheckSwissFrenchComposition(HKL layout, const WCHAR *name)
     ToUnicodeEx(VK_SPACE, 0x39, plain, text, ARRAYSIZE(text), 0, layout);
 }
 
+static const struct LayoutKey cherokeePhoneticKeys[] =
+{
+    {0x1e, 'A', 0, 0x13a0},
+    {0x1e, 'A', LayoutShift, 0x13a0},
+    {0x1e, 'A', LayoutCapsLock, L'a'},
+    {0x1e, 'A', LayoutShift | LayoutCapsLock, L'A'},
+    {0x20, 'D', LayoutCapsLock, L'd'},
+    {0x30, 'B', 0, 0},
+    {0x30, 'B', LayoutCapsLock, L'b'},
+    {0x1e, 'A', LayoutAltGr, 0},
+    {0x28, VK_OEM_7, 0, 0x0027},
+    {0x29, VK_OEM_3, 0, 0x0060},
+};
+
+static void CheckCherokeePhoneticComposition(HKL layout)
+{
+    static const struct
+    {
+        UINT scan, vk, modifiers, flags;
+        int count;
+        WCHAR character;
+    } cases[] =
+    {
+        {0x20, 'D', 0, 0, -1, L'd'},
+        {0x26, 'L', 0, 0, -1, 0},
+        {0x1e, 'A', 0, 4, 1, 0x13dc},
+        {0x1e, 'A', 0, 0, 1, 0x13dc},
+        {0x14, 'T', 0, 0, -1, L't'},
+        {0x26, 'L', 0, 0, -1, 0},
+        {0x1e, 'A', 0, 0, 1, 0x13dd},
+        {0x14, 'T', 0, 0, -1, L't'},
+        {0x17, 'I', LayoutCapsLock, 0, -1, 0},
+        {0x1e, 'A', 0, 0, 1, 0x13d4},
+        {0x10, 'Q', 0, 0, -1, L'q'},
+        {0x16, 'U', 0, 0, -1, 0},
+        {0x1e, 'A', 0, 0, 1, 0x13c6},
+        {0x20, 'D', 0, 0, -1, L'd'},
+        {0x1e, 'A', LayoutCtrl, 0, 1, 1},
+        {0x30, 'B', 0, 0, 0, 0},
+        {0x1e, 'A', 0, 0, 1, 0x13d3},
+    };
+    BYTE plain[256] = {0};
+    WCHAR text[8] = {0};
+    UINT i;
+
+    ToUnicodeEx(VK_SPACE, 0x39, plain, text, ARRAYSIZE(text), 0, layout);
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        BYTE state[256] = {0};
+        int count;
+
+        SetLayoutKeyboardState(state, cases[i].modifiers);
+        text[0] = 0xffff;
+        count = ToUnicodeEx(cases[i].vk, cases[i].scan, state, text, ARRAYSIZE(text), cases[i].flags, layout);
+        ok(count == cases[i].count && (!count || text[0] == cases[i].character),
+           "Cherokee Phonetic step %u returned %d, U+%04x, expected %d, U+%04x\n",
+           i, count, (UINT)text[0], cases[i].count, (UINT)cases[i].character);
+    }
+    ToUnicodeEx(VK_SPACE, 0x39, plain, text, ARRAYSIZE(text), 0, layout);
+}
+
 START_TEST(RegionalKeyboardLayouts)
 {
     static const struct
@@ -940,6 +1025,7 @@ START_TEST(RegionalKeyboardLayouts)
         {L"0000100C", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
         {L"0000046E", swissFrenchKeys, ARRAYSIZE(swissFrenchKeys)},
         {L"0000045C", cherokeeNationKeys, ARRAYSIZE(cherokeeNationKeys)},
+        {L"0001045C", cherokeePhoneticKeys, ARRAYSIZE(cherokeePhoneticKeys)},
     };
     HKL saved, *loaded;
     HWND window;
@@ -1018,6 +1104,8 @@ START_TEST(RegionalKeyboardLayouts)
                 CheckSwissFrenchComposition(layout, name);
             else if (cases[i].keys == cherokeeNationKeys)
                 CheckCherokeeNationLigatures(layout);
+            else if (cases[i].keys == cherokeePhoneticKeys)
+                CheckCherokeePhoneticComposition(layout);
         }
 
         if (GetKeyboardLayout(0) != saved)

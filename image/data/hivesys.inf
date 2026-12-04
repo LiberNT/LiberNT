@@ -841,6 +841,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000100c","Layout Displa
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045c","Layout File",0x00000000,"kbdcher.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000045c","Layout Text",0x00000000,"Cherokee Nation"
 
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout File",0x00000000,"kbdcherp.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout Id",0x00000000,"0037"
+HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0001045c","Layout Text",0x00000000,"Cherokee Nation Phonetic"
+
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e","Layout File",0x00000000,"kbdsf.dll"
 HKLM,"SYSTEM\CurrentControlSet\Control\Keyboard Layouts\0000046e","Layout Text",0x00000000,"Luxembourgish"
 
