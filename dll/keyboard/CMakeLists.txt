@@ -141,3 +141,6 @@ target_compile_definitions(kbdlvst PRIVATE KBDLV_STANDARD)
 
 add_keyboard_layout(kbdmacst kbdmac)
 target_compile_definitions(kbdmacst PRIVATE KBDMAC_STANDARD)
+
+add_keyboard_layout(kbdgeoqw kbdgeo)
+target_compile_definitions(kbdgeoqw PRIVATE KBDGEO_QWERTY)
