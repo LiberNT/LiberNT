@@ -167,7 +167,8 @@ MiVerifyImageSigning(
 NTSTATUS
 MiValidateImageSigningPolicy(
     _In_ PFILE_OBJECT FileObject,
-    _Inout_ PLONG SigningState)
+    _Inout_ PLONG SigningState,
+    _In_ KPROCESSOR_MODE PreviousMode)
 {
     ULONG Policy = PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), PSP_SIGNATURE_POLICY);
     BOOLEAN Verified;
@@ -176,7 +177,7 @@ MiValidateImageSigningPolicy(
 
     PAGED_CODE();
 
-    if (!(Policy & 9) || ExGetPreviousMode() != UserMode)
+    if (!(Policy & 9) || PreviousMode != UserMode)
         return STATUS_SUCCESS;
 
     State = InterlockedCompareExchange(SigningState, MI_IMAGE_SIGNING_UNKNOWN, MI_IMAGE_SIGNING_UNKNOWN);

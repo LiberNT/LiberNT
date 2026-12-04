@@ -26,6 +26,7 @@
 #define CHILD_API_MISSING 0x2000
 #define CHILD_MITIGATION_NOT_ENFORCED 0x4000
 #define CHILD_WRONG_MITIGATION_ERROR 0x8000
+#define CHILD_SIGNATURE_CHILD_CREATION_FAILED 0x10000000
 
 #define CHILD_UIPI_BLOCKED_POSTED 0x00010000
 #define CHILD_UIPI_WRONG_ERROR 0x00020000
@@ -281,6 +282,38 @@ CheckChildCreationDenied(
         HelperFail(Failures, CHILD_WRONG_DENIAL_ERROR, Description, Error);
 }
 
+static VOID
+CheckChildCreationAllowed(
+    _Inout_ PDWORD Failures,
+    _Inout_ PWSTR CommandLine,
+    _In_ PCSTR Description)
+{
+    PROCESS_INFORMATION Info;
+    STARTUPINFOW Startup;
+    DWORD ExitCode = 0, Wait;
+
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    ZeroMemory(&Info, sizeof(Info));
+    SetLastError(0xdeadbeef);
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+                        NULL, NULL, &Startup, &Info))
+    {
+        HelperFail(Failures, CHILD_SIGNATURE_CHILD_CREATION_FAILED, Description, GetLastError());
+        return;
+    }
+
+    Wait = WaitForSingleObject(Info.hProcess, 5000);
+    if (Wait != WAIT_OBJECT_0 || !GetExitCodeProcess(Info.hProcess, &ExitCode) || ExitCode != 0)
+    {
+        TerminateProcess(Info.hProcess, 0);
+        HelperFail(Failures, CHILD_SIGNATURE_CHILD_CREATION_FAILED, Description,
+                   Wait != WAIT_OBJECT_0 ? Wait : ExitCode);
+    }
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+}
+
 static DWORD
 RunChildPolicyChild(VOID)
 {
@@ -353,6 +386,18 @@ RunSignatureChild(VOID)
     {
         HelperFail(&Failures, CHILD_WRONG_SIGNATURE_ERROR,
                    "unsigned DLL rejection error", Error);
+    }
+
+    if (GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path)))
+    {
+        WCHAR CommandLine[MAX_PATH * 2];
+
+        if (SUCCEEDED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine),
+                                      L"\"%s\" Mitigations child noop", Path)))
+        {
+            CheckChildCreationAllowed(&Failures, CommandLine,
+                                      "unsigned child process creation was blocked by signature policy");
+        }
     }
 
     if (!GetSystemDirectoryW(Path, ARRAYSIZE(Path)) ||

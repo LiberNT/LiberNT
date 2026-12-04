@@ -2073,7 +2073,7 @@ MiCreateSectionWithMode(
         Status = MiCreateImageControlAreaWaiting(File, SystemDll, &Control);
         if (NT_SUCCESS(Status))
         {
-            Status = MiValidateImageSigningPolicy(File, &Control->SigningState);
+            Status = MiValidateImageSigningPolicy(File, &Control->SigningState, PreviousMode);
             if (!NT_SUCCESS(Status))
                 MiDereferenceControlArea(Control);
             else if (SystemDll)
