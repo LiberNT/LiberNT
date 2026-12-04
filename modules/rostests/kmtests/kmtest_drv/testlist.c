@@ -131,6 +131,8 @@ KMT_TESTFUNC Test_PsKernelExtras2;
 KMT_TESTFUNC Test_IoKernelExtras2;
 KMT_TESTFUNC Test_FsRtlNotifyLite;
 KMT_TESTFUNC Test_IoBoostAndBootDevice;
+KMT_TESTFUNC Test_IoStartDependencyReserve;
+KMT_TESTFUNC Test_IoStartDependencyResolve;
 KMT_TESTFUNC Test_ExPushLock;
 KMT_TESTFUNC Test_ExResourceExtra;
 KMT_TESTFUNC Test_ExResourceStress;
@@ -722,6 +724,8 @@ const KMT_TEST TestList[] =
     { "IoKernelExtras2",               Test_IoKernelExtras2 },
     { "FsRtlNotifyLite",               Test_FsRtlNotifyLite },
     { "IoBoostAndBootDevice",          Test_IoBoostAndBootDevice },
+    { "-IoStartDependencyReserve",     Test_IoStartDependencyReserve },
+    { "-IoStartDependencyResolve",     Test_IoStartDependencyResolve },
     { "ExPushLock",                         Test_ExPushLock },
     { "ExResourceExtra",                    Test_ExResourceExtra },
     { "ExResourceStress",                   Test_ExResourceStress },
