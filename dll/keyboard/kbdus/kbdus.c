@@ -24,6 +24,14 @@
 #endif
 #endif
 
+#if defined(KBDUS_INUKTITUT_LATIN) || defined(KBDUS_INUKTITUT_NAQITTAUT)
+#define KBDUS_INUKTITUT_EXTENDED_SCANS
+#endif
+
+#if defined(KBDUS_INUKTITUT_EXTENDED_SCANS) || defined(KBDUS_INUKTITUT_NATTILIK) || defined(KBDUS_HAWAIIAN)
+#define KBDUS_INUKTITUT_OR_HAWAIIAN
+#endif
+
 #define VK_EMPTY  0xff   /* The non-existent VK */
 
 #define KNUMS     KBDNUMPAD|KBDSPECIAL /* Special + number pad */
@@ -48,12 +56,18 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_LCONTROL,
   'A',          'S',          'D',          'F',
   'G',          'H',          'J',          'K',
-#ifdef KBDUS_CHEROKEE_NATION
+#if defined(KBDUS_INUKTITUT_EXTENDED_SCANS)
+  'L',          VK_OEM_1,     VK_OEM_3,     VK_OEM_8,
+#elif defined(KBDUS_CHEROKEE_NATION)
   'L',          VK_OEM_1,     VK_OEM_3,     VK_OEM_7,
 #else
   'L',          VK_OEM_1,     VK_OEM_7,     VK_OEM_3,
 #endif
+#ifdef KBDUS_INUKTITUT_EXTENDED_SCANS
+  VK_LSHIFT,    VK_OEM_7,
+#else
   VK_LSHIFT,    VK_OEM_5,
+#endif
   /* - 2c - */
   /* Third letters row */
   'Z',          'X',          'C',          'V',
@@ -82,9 +96,14 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_SNAPSHOT,
   /* - 55 - */
   /* Oddities, and the remaining standard F-Keys */
+#ifdef KBDUS_INUKTITUT_EXTENDED_SCANS
+  VK_EMPTY,     VK_OEM_5,       VK_F11,       VK_F12,
+#else
   VK_EMPTY,     VK_OEM_102,     VK_F11,       VK_F12,
+#endif
   /* - 59 - */
-#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC)
+#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC) || \
+    defined(KBDUS_INUKTITUT_OR_HAWAIIAN)
   VK_CLEAR,      VK_OEM_WSCTRL, VK_OEM_FINISH, VK_OEM_JUMP, VK_EREOF,
   VK_OEM_BACKTAB,VK_OEM_AUTO,   VK_EMPTY,      VK_EMPTY,    VK_ZOOM,
 #else
@@ -98,7 +117,8 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F21, VK_F22, VK_F23,
   /* - 6f - */
   /* Not sure who uses these codes */
-#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC)
+#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC) || \
+    defined(KBDUS_INUKTITUT_OR_HAWAIIAN)
   VK_OEM_PA3, VK_EMPTY, VK_OEM_RESET,
   VK_EMPTY, 0xc1, VK_EMPTY, VK_EMPTY,
 #else
@@ -111,7 +131,8 @@ ROSDATA USHORT scancode_to_vk[] = {
   VK_F24,
   /* - 77 - */
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY,
-#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC)
+#if defined(KBDUS_AOTEAROA) || defined(KBDUS_CHEROKEE_NATION) || defined(KBDUS_CHEROKEE_PHONETIC) || \
+    defined(KBDUS_INUKTITUT_OR_HAWAIIAN)
   VK_OEM_PA1, VK_TAB, VK_EMPTY, 0xc2,
 #else
   VK_EMPTY, VK_EMPTY, VK_EMPTY, VK_EMPTY, /* PA1 */
@@ -572,6 +593,498 @@ ROSDATA DEADKEY cherokee_phonetic_composition[] = {
 
 #undef CHEROKEE_VOWELS
 #undef CHEROKEE_PASS_THROUGH
+#elif defined(KBDUS_INUKTITUT_EXTENDED_SCANS)
+ROSDATA MODIFIERS modifier_bits = {
+  modifier_keys,
+  7,
+  { 0, 1, 2, SHFT_INVALID, SHFT_INVALID, SHFT_INVALID, 3, 4 }
+};
+
+ROSDATA VK_TO_WCHARS5 regional_chars[] = {
+  { VK_BACK,       0,       { 0x0008, 0x0008, 0x007f, WCH_NONE, WCH_NONE } },
+  { VK_TAB,        0,       { 0x0009, 0x0009, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_RETURN,     0,       { 0x000d, 0x000d, 0x000a, WCH_NONE, WCH_NONE } },
+  { VK_ESCAPE,     0,       { 0x001b, 0x001b, 0x001b, WCH_NONE, WCH_NONE } },
+  { VK_SPACE,      0,       { L' ', L' ', L' ', WCH_NONE, WCH_NONE } },
+#ifdef KBDUS_INUKTITUT_NAQITTAUT
+  { '0',           SGCAPS,  { L'0', L')', WCH_NONE, L']', L'+' } },
+  { '0',           0,       { 0x153e, 0x0000, WCH_NONE, L']', L'+' } },
+  { '1',           SGCAPS,  { L'1', L'!', WCH_NONE, L'!', 0x00a2 } },
+  { '1',           0,       { 0x1595, 0x0000, WCH_NONE, L'!', 0x00a2 } },
+  { '2',           SGCAPS,  { L'2', L'@', WCH_NONE, L'@', 0x00ae } },
+  { '2',           0,       { 0x1449, 0x0000, WCH_NONE, L'@', 0x00ae } },
+  { '3',           SGCAPS,  { L'3', L'#', WCH_NONE, L'#', 0x00bc } },
+  { '3',           0,       { 0x1550, 0x0000, WCH_NONE, L'#', 0x00bc } },
+  { '4',           SGCAPS,  { L'4', L'$', WCH_NONE, L'$', 0x00bd } },
+  { '4',           0,       { 0x1483, 0x0000, WCH_NONE, L'$', 0x00bd } },
+  { '5',           SGCAPS,  { L'5', L'%', WCH_NONE, L'%', 0x00be } },
+  { '5',           0,       { 0x1466, 0x0000, WCH_NONE, L'%', 0x00be } },
+  { '6',           SGCAPS,  { L'6', L'^', WCH_NONE, L'*', L'^' } },
+  { '6',           0,       { 0x1585, 0x0000, WCH_NONE, L'*', L'^' } },
+  { '7',           SGCAPS,  { L'7', L'&', WCH_NONE, L'&', 0x2154 } },
+  { '7',           0,       { 0x14bb, 0x0000, WCH_NONE, L'&', 0x2154 } },
+  { '8',           SGCAPS,  { L'8', L'*', WCH_NONE, 0x2022, 0x00a9 } },
+  { '8',           0,       { 0x14d0, 0x0000, WCH_NONE, 0x2022, 0x00a9 } },
+  { '9',           SGCAPS,  { L'9', L'(', WCH_NONE, L'[', 0x00f7 } },
+  { '9',           0,       { 0x14ea, 0x0000, WCH_NONE, L'[', 0x00f7 } },
+#else
+  { '0',           SGCAPS,  { L'0', L'0', WCH_NONE, L']', L'+' } },
+  { '0',           0,       { 0x153e, L'0', WCH_NONE, L']', L'+' } },
+  { '1',           SGCAPS,  { L'1', L'1', WCH_NONE, L'!', 0x00a2 } },
+  { '1',           0,       { 0x1595, L'1', WCH_NONE, L'!', 0x00a2 } },
+  { '2',           SGCAPS,  { L'2', L'2', WCH_NONE, L'@', 0x00ae } },
+  { '2',           0,       { 0x1449, L'2', WCH_NONE, L'@', 0x00ae } },
+  { '3',           SGCAPS,  { L'3', L'3', WCH_NONE, L'#', 0x00bc } },
+  { '3',           0,       { 0x1550, L'3', WCH_NONE, L'#', 0x00bc } },
+  { '4',           SGCAPS,  { L'4', L'4', WCH_NONE, L'$', 0x00bd } },
+  { '4',           0,       { 0x1483, L'4', WCH_NONE, L'$', 0x00bd } },
+  { '5',           SGCAPS,  { L'5', L'5', WCH_NONE, L'%', 0x00be } },
+  { '5',           0,       { 0x1466, L'5', WCH_NONE, L'%', 0x00be } },
+  { '6',           SGCAPS,  { L'6', L'6', WCH_NONE, L'*', L'^' } },
+  { '6',           0,       { 0x1585, L'6', WCH_NONE, L'*', L'^' } },
+  { '7',           SGCAPS,  { L'7', L'7', WCH_NONE, L'&', 0x2154 } },
+  { '7',           0,       { 0x14bb, L'7', WCH_NONE, L'&', 0x2154 } },
+  { '8',           SGCAPS,  { L'8', L'8', WCH_NONE, 0x2022, 0x00a9 } },
+  { '8',           0,       { 0x14d0, L'8', WCH_NONE, 0x2022, 0x00a9 } },
+  { '9',           SGCAPS,  { L'9', L'9', WCH_NONE, L'[', 0x00f7 } },
+  { '9',           0,       { 0x14ea, L'9', WCH_NONE, L'[', 0x00f7 } },
+#endif
+  { 'A',           SGCAPS,  { L'a', L'A', 0x0001, 0x1592, 0x148e } },
+  { 'A',           0,       { 0x1591, 0x148d, 0x0001, 0x1592, 0x148e } },
+  { 'B',           SGCAPS,  { L'b', L'B', 0x0002, 0x1456, L'}' } },
+  { 'B',           0,       { 0x1455, 0x157c, 0x0002, 0x1456, L'}' } },
+  { 'C',           SGCAPS,  { L'c', L'C', 0x0003, 0x1584, 0x154c } },
+  { 'C',           0,       { 0x1583, 0x154b, 0x0003, 0x1584, 0x154c } },
+  { 'D',           SGCAPS,  { L'd', L'D', 0x0004, 0x1582, 0x1549 } },
+  { 'D',           0,       { 0x1581, 0x1548, 0x0004, 0x1582, 0x1549 } },
+  { 'E',           SGCAPS,  { L'e', L'E', 0x0005, 0x1580, 0x1547 } },
+  { 'E',           0,       { 0x157f, 0x1546, 0x0005, 0x1580, 0x1547 } },
+  { 'F',           SGCAPS,  { L'f', L'F', 0x0006, 0x1470, 0x1556 } },
+  { 'F',           0,       { 0x146f, 0x1555, 0x0006, 0x1470, 0x1556 } },
+  { 'G',           SGCAPS,  { L'g', L'G', 0x0007, 0x1451, WCH_NONE } },
+  { 'G',           0,       { 0x1450, L'(', 0x0007, 0x1451, WCH_NONE } },
+  { 'H',           SGCAPS,  { L'h', L'H', 0x0008, 0x14f2, WCH_NONE } },
+  { 'H',           0,       { 0x14f1, L')', 0x0008, 0x14f2, WCH_NONE } },
+  { 'I',           SGCAPS,  { L'i', L'I', 0x0009, 0x14c3, 0x15a5 } },
+  { 'I',           0,       { 0x14c2, 0x15a4, 0x0009, 0x14c3, 0x15a5 } },
+  { 'J',           SGCAPS,  { L'j', L'J', 0x000a, 0x14a8, 0x152b } },
+  { 'J',           0,       { 0x14a7, 0x152a, 0x000a, 0x14a8, 0x152b } },
+  { 'K',           SGCAPS,  { L'k', L'K', 0x000b, 0x14c5, 0x1558 } },
+  { 'K',           0,       { 0x14c4, 0x1557, 0x000b, 0x14c5, 0x1558 } },
+  { 'L',           SGCAPS,  { L'l', L'L', 0x000c, 0x14d8, 0x15a3 } },
+  { 'L',           0,       { 0x14d7, 0x15a2, 0x000c, 0x14d8, 0x15a3 } },
+  { 'M',           SGCAPS,  { L'm', L'M', 0x000d, 0x14ab, 0x14db } },
+  { 'M',           0,       { 0x14aa, 0x14da, 0x000d, 0x14ab, 0x14db } },
+  { 'N',           SGCAPS,  { L'n', L'N', 0x000e, 0x14f5, 0x14c8 } },
+  { 'N',           0,       { 0x14f4, 0x14c7, 0x000e, 0x14f5, 0x14c8 } },
+  { 'O',           SGCAPS,  { L'o', L'O', 0x000f, 0x14d6, 0x15a1 } },
+  { 'O',           0,       { 0x14d5, 0x15a0, 0x000f, 0x14d6, 0x15a1 } },
+  { 'P',           SGCAPS,  { L'p', L'P', 0x0010, 0x1529, WCH_NONE } },
+  { 'P',           0,       { 0x1528, 0x15a6, 0x0010, 0x1529, WCH_NONE } },
+  { 'Q',           SGCAPS,  { L'q', L'Q', 0x0011, 0x1590, 0x148c } },
+  { 'Q',           0,       { 0x158f, 0x148b, 0x0011, 0x1590, 0x148c } },
+#ifdef KBDUS_INUKTITUT_NAQITTAUT
+  { 'R',           SGCAPS,  { L'r', L'R', 0x0012, 0x146e, WCH_NONE } },
+  { 'R',           0,       { 0x146d, 0x1595, 0x0012, 0x146e, WCH_NONE } },
+#else
+  { 'R',           SGCAPS,  { L'r', L'R', 0x0012, 0x146e, WCH_NONE } },
+  { 'R',           0,       { 0x146d, 0x1596, 0x0012, 0x146e, WCH_NONE } },
+#endif
+  { 'S',           SGCAPS,  { L's', L'S', 0x0013, 0x1406, 0x1434 } },
+  { 'S',           0,       { 0x1405, 0x1433, 0x0013, 0x1406, 0x1434 } },
+  { 'T',           SGCAPS,  { L't', L'T', 0x0014, 0x144f, 0x1672 } },
+  { 'T',           0,       { 0x144e, 0x1671, 0x0014, 0x144f, 0x1672 } },
+  { 'U',           SGCAPS,  { L'u', L'U', 0x0015, 0x14a6, 0x1676 } },
+  { 'U',           0,       { 0x14a5, 0x1675, 0x0015, 0x14a6, 0x1676 } },
+  { 'V',           SGCAPS,  { L'v', L'V', 0x0016, 0x1473, L'{' } },
+  { 'V',           0,       { 0x1472, L'?', 0x0016, 0x1473, L'{' } },
+  { 'W',           SGCAPS,  { L'w', L'W', 0x0017, 0x1404, 0x1432 } },
+  { 'W',           0,       { 0x1403, 0x1431, 0x0017, 0x1404, 0x1432 } },
+  { 'X',           SGCAPS,  { L'x', L'X', 0x0018, 0x140b, 0x1439 } },
+  { 'X',           0,       { 0x140a, 0x1438, 0x0018, 0x140b, 0x1439 } },
+  { 'Y',           SGCAPS,  { L'y', L'Y', 0x0019, 0x14f0, 0x1674 } },
+  { 'Y',           0,       { 0x14ef, 0x1673, 0x0019, 0x14f0, 0x1674 } },
+  { 'Z',           SGCAPS,  { L'z', L'Z', 0x001a, 0x1594, 0x1491 } },
+  { 'Z',           0,       { 0x1593, 0x1490, 0x001a, 0x1594, 0x1491 } },
+  { VK_MULTIPLY,   0,       { L'*', L'*', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_ADD,        0,       { L'+', L'+', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_SUBTRACT,   0,       { L'-', L'-', WCH_NONE, WCH_NONE, WCH_NONE } },
+#ifdef KBDUS_INUKTITUT_NAQITTAUT
+  { VK_OEM_1,      0,       { L';', L':', WCH_NONE, 0x014b, WCH_NONE } },
+  { VK_OEM_PLUS,   SGCAPS,  { L'=', L'+', WCH_NONE, L'=', WCH_NONE } },
+  { VK_OEM_PLUS,   0,       { 0x155d, 0x0000, WCH_NONE, L'=', WCH_NONE } },
+#else
+  { VK_OEM_1,      0,       { L';', L':', WCH_NONE, 0x014b, 0x014a } },
+  { VK_OEM_PLUS,   SGCAPS,  { L'=', L'+', WCH_NONE, L'=', WCH_NONE } },
+  { VK_OEM_PLUS,   0,       { 0x155d, L'+', WCH_NONE, L'=', WCH_NONE } },
+#endif
+  { VK_OEM_COMMA,  0,       { L',', L'<', WCH_NONE, WCH_NONE, WCH_NONE } },
+#ifdef KBDUS_INUKTITUT_NAQITTAUT
+  { VK_OEM_MINUS,  SGCAPS,  { L'-', L'_', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_MINUS,  0,       { 0x2212, 0x0000, WCH_NONE, WCH_NONE, WCH_NONE } },
+#else
+  { VK_OEM_MINUS,  SGCAPS,  { L'-', L'_', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_MINUS,  0,       { L'-', 0x2212, WCH_NONE, WCH_NONE, WCH_NONE } },
+#endif
+  { VK_OEM_PERIOD, 0,       { L'.', L'>', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_2,      SGCAPS,  { L'/', L'?', WCH_NONE, 0x152e, 0x155a } },
+  { VK_OEM_2,      0,       { 0x152d, 0x1559, WCH_NONE, 0x152e, 0x155a } },
+  { VK_OEM_3,      0,       { 0x0027, 0x0022, WCH_NONE, 0x0142, 0x0141 } },
+  { VK_OEM_4,      SGCAPS,  { L'[', L'{', WCH_NONE, 0x201c, 0x201d } },
+  { VK_OEM_4,      0,       { 0x14a1, 0x1505, WCH_NONE, 0x201c, 0x201d } },
+  { VK_OEM_5,      SGCAPS,  { 0x005c, L'|', WCH_NONE, WCH_NONE, L'|' } },
+  { VK_OEM_5,      0,       { L'/', 0x0000, WCH_NONE, WCH_NONE, L'|' } },
+#ifdef KBDUS_INUKTITUT_NAQITTAUT
+  { VK_OEM_6,      0,       { WCH_DEAD, L'[', WCH_NONE, 0x2018, 0x2019 } },
+  { 0xff,          0,       { L']', WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+#else
+  { VK_OEM_6,      SGCAPS,  { L']', L'}', WCH_NONE, 0x2018, 0x2019 } },
+  { VK_OEM_6,      0,       { 0x141e, 0x0000, WCH_NONE, 0x2018, 0x2019 } },
+#endif
+  { VK_OEM_7,      SGCAPS,  { 0x005c, L'|', WCH_NONE, WCH_NONE, L'|' } },
+  { VK_OEM_7,      0,       { L'/', 0x0000, WCH_NONE, WCH_NONE, L'|' } },
+  { VK_OEM_8,      0,       { L'`', L'~', WCH_NONE, WCH_NONE, L'~' } },
+  { 0, 0 }
+};
+
+#ifdef KBDUS_INUKTITUT_NAQITTAUT
+
+ROSDATA DEADKEY regional_dead_keys[] = {
+  DEADTRANS(0x1403, L']', 0x1404, 0),
+  DEADTRANS(0x1405, L']', 0x1406, 0),
+  DEADTRANS(0x140a, L']', 0x140b, 0),
+  DEADTRANS(0x1431, L']', 0x1432, 0),
+  DEADTRANS(0x1433, L']', 0x1434, 0),
+  DEADTRANS(0x1438, L']', 0x1439, 0),
+  DEADTRANS(0x144e, L']', 0x144f, 0),
+  DEADTRANS(0x1450, L']', 0x1451, 0),
+  DEADTRANS(0x1455, L']', 0x1456, 0),
+  DEADTRANS(0x146d, L']', 0x146e, 0),
+  DEADTRANS(0x146f, L']', 0x1470, 0),
+  DEADTRANS(0x1472, L']', 0x1473, 0),
+  DEADTRANS(0x148b, L']', 0x148c, 0),
+  DEADTRANS(0x148d, L']', 0x148e, 0),
+  DEADTRANS(0x1490, L']', 0x1491, 0),
+  DEADTRANS(0x14a5, L']', 0x14a6, 0),
+  DEADTRANS(0x14a7, L']', 0x14a8, 0),
+  DEADTRANS(0x14aa, L']', 0x14ab, 0),
+  DEADTRANS(0x14c2, L']', 0x14c3, 0),
+  DEADTRANS(0x14c4, L']', 0x14c5, 0),
+  DEADTRANS(0x14c7, L']', 0x14c8, 0),
+  DEADTRANS(0x14d5, L']', 0x14d6, 0),
+  DEADTRANS(0x14d7, L']', 0x14d8, 0),
+  DEADTRANS(0x14da, L']', 0x14db, 0),
+  DEADTRANS(0x14ef, L']', 0x14f0, 0),
+  DEADTRANS(0x14f1, L']', 0x14f2, 0),
+  DEADTRANS(0x14f4, L']', 0x14f5, 0),
+  DEADTRANS(0x1528, L']', 0x1529, 0),
+  DEADTRANS(0x152a, L']', 0x152b, 0),
+  DEADTRANS(0x152d, L']', 0x152e, 0),
+  DEADTRANS(0x1546, L']', 0x1547, 0),
+  DEADTRANS(0x1548, L']', 0x1549, 0),
+  DEADTRANS(0x154b, L']', 0x154c, 0),
+  DEADTRANS(0x1555, L']', 0x1556, 0),
+  DEADTRANS(0x1557, L']', 0x1558, 0),
+  DEADTRANS(0x1559, L']', 0x155a, 0),
+  DEADTRANS(0x157f, L']', 0x1580, 0),
+  DEADTRANS(0x1581, L']', 0x1582, 0),
+  DEADTRANS(0x1583, L']', 0x1584, 0),
+  DEADTRANS(0x158f, L']', 0x1590, 0),
+  DEADTRANS(0x1591, L']', 0x1592, 0),
+  DEADTRANS(0x1593, L']', 0x1594, 0),
+  DEADTRANS(0x15a0, L']', 0x15a1, 0),
+  DEADTRANS(0x15a2, L']', 0x15a3, 0),
+  DEADTRANS(0x15a4, L']', 0x15a5, 0),
+  DEADTRANS(0x1671, L']', 0x1672, 0),
+  DEADTRANS(0x1673, L']', 0x1674, 0),
+  DEADTRANS(0x1675, L']', 0x1676, 0),
+  { 0, 0, 0 }
+};
+#endif
+
+#elif defined(KBDUS_INUKTITUT_NATTILIK)
+ROSDATA MODIFIERS modifier_bits = {
+  modifier_keys,
+  7,
+  { 0, 1, 2, 3, SHFT_INVALID, SHFT_INVALID, 4, 5 }
+};
+
+ROSDATA VK_TO_WCHARS6 regional_chars[] = {
+  { VK_BACK,       0,       { 0x0008, 0x0008, 0x007f, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_TAB,        0,       { 0x0009, 0x0009, WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_RETURN,     0,       { 0x000d, 0x000d, 0x000a, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_ESCAPE,     0,       { 0x001b, 0x001b, 0x001b, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_SPACE,      0,       { L' ', L' ', WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '0',           SGCAPS,  { 0x153e, 0x15a8, WCH_NONE, WCH_NONE, L']', 0x15a9 } },
+  { '0',           0,       { L'0', L')', WCH_NONE, WCH_NONE, L']', 0x15a9 } },
+  { '1',           SGCAPS,  { 0x1595, WCH_LGTR, WCH_NONE, WCH_NONE, L'!', WCH_LGTR } },
+  { '1',           0,       { L'1', L'!', WCH_NONE, WCH_NONE, L'!', WCH_LGTR } },
+  { '2',           SGCAPS,  { 0x1449, WCH_LGTR, WCH_NONE, 0x0000, L'@', WCH_LGTR } },
+  { '2',           0,       { L'2', L'@', WCH_NONE, 0x0000, L'@', WCH_LGTR } },
+  { '3',           SGCAPS,  { 0x1550, WCH_LGTR, WCH_NONE, WCH_NONE, L'#', WCH_LGTR } },
+  { '3',           0,       { L'3', L'#', WCH_NONE, WCH_NONE, L'#', WCH_LGTR } },
+  { '4',           SGCAPS,  { 0x1483, 0x1560, WCH_NONE, WCH_NONE, L'$', 0x1562 } },
+  { '4',           0,       { L'4', L'$', WCH_NONE, WCH_NONE, L'$', 0x1562 } },
+  { '5',           SGCAPS,  { 0x1466, 0x1564, WCH_NONE, WCH_NONE, L'%', 0x1565 } },
+  { '5',           0,       { L'5', L'%', WCH_NONE, WCH_NONE, L'%', 0x1565 } },
+  { '6',           SGCAPS,  { 0x1585, 0x1566, WCH_NONE, 0x001e, L'*', 0x1567 } },
+  { '6',           0,       { L'6', L'^', WCH_NONE, 0x001e, L'*', 0x1567 } },
+  { '7',           SGCAPS,  { 0x14bb, WCH_LGTR, WCH_NONE, WCH_NONE, L'&', WCH_LGTR } },
+  { '7',           0,       { L'7', L'&', WCH_NONE, WCH_NONE, L'&', WCH_LGTR } },
+  { '8',           SGCAPS,  { 0x14d0, WCH_LGTR, WCH_NONE, WCH_NONE, 0x2022, WCH_LGTR } },
+  { '8',           0,       { L'8', L'*', WCH_NONE, WCH_NONE, 0x2022, WCH_LGTR } },
+  { '9',           SGCAPS,  { 0x14ea, WCH_LGTR, WCH_NONE, WCH_NONE, L'[', WCH_LGTR } },
+  { '9',           0,       { L'9', L'(', WCH_NONE, WCH_NONE, L'[', WCH_LGTR } },
+  { 'A',           SGCAPS,  { 0x1591, 0x148d, 0x0001, 0x0001, 0x1406, 0x148e } },
+  { 'A',           0,       { L'a', L'A', 0x0001, 0x0001, 0x1406, 0x148e } },
+  { 'B',           SGCAPS,  { 0x1455, 0x157c, 0x0002, 0x0002, 0x1456, L'}' } },
+  { 'B',           0,       { L'b', L'B', 0x0002, 0x0002, 0x1456, L'}' } },
+  { 'C',           SGCAPS,  { 0x1583, 0x154b, 0x0003, 0x0003, 0x1584, 0x154c } },
+  { 'C',           0,       { L'c', L'C', 0x0003, 0x0003, 0x1584, 0x154c } },
+  { 'D',           SGCAPS,  { 0x1581, 0x1548, 0x0004, 0x0004, 0x1470, 0x1549 } },
+  { 'D',           0,       { L'd', L'D', 0x0004, 0x0004, 0x1470, 0x1549 } },
+  { 'E',           SGCAPS,  { 0x157f, 0x1546, 0x0005, 0x0005, 0x1580, 0x1547 } },
+  { 'E',           0,       { L'e', L'E', 0x0005, 0x0005, 0x1580, 0x1547 } },
+  { 'F',           SGCAPS,  { 0x146f, 0x1555, 0x0006, 0x0006, 0x1451, 0x1556 } },
+  { 'F',           0,       { L'f', L'F', 0x0006, 0x0006, 0x1451, 0x1556 } },
+  { 'G',           SGCAPS,  { 0x1450, L'(', 0x0007, 0x0007, 0x14f2, WCH_NONE } },
+  { 'G',           0,       { L'g', L'G', 0x0007, 0x0007, 0x14f2, WCH_NONE } },
+  { 'H',           SGCAPS,  { 0x14f1, L')', 0x0008, 0x0008, 0x14a8, WCH_NONE } },
+  { 'H',           0,       { L'h', L'H', 0x0008, 0x0008, 0x14a8, WCH_NONE } },
+  { 'I',           SGCAPS,  { 0x14c2, 0x15a4, 0x0009, 0x0009, 0x14c3, 0x15a5 } },
+  { 'I',           0,       { L'i', L'I', 0x0009, 0x0009, 0x14c3, 0x15a5 } },
+  { 'J',           SGCAPS,  { 0x14a7, 0x152a, 0x000a, 0x000a, 0x14c5, 0x152b } },
+  { 'J',           0,       { L'j', L'J', 0x000a, 0x000a, 0x14c5, 0x152b } },
+  { 'K',           SGCAPS,  { 0x14c4, 0x1557, 0x000b, 0x000b, 0x14d8, 0x1558 } },
+  { 'K',           0,       { L'k', L'K', 0x000b, 0x000b, 0x14d8, 0x1558 } },
+  { 'L',           SGCAPS,  { 0x14d7, 0x15a2, 0x000c, 0x000c, 0x014b, 0x15a3 } },
+  { 'L',           0,       { L'l', L'L', 0x000c, 0x000c, 0x014b, 0x15a3 } },
+  { 'M',           SGCAPS,  { 0x14aa, 0x14da, 0x000d, 0x000d, 0x14ab, 0x14db } },
+  { 'M',           0,       { L'm', L'M', 0x000d, 0x000d, 0x14ab, 0x14db } },
+  { 'N',           SGCAPS,  { 0x14f4, 0x14c7, 0x000e, 0x000e, 0x14f5, 0x14c8 } },
+  { 'N',           0,       { L'n', L'N', 0x000e, 0x000e, 0x14f5, 0x14c8 } },
+  { 'O',           SGCAPS,  { 0x14d5, 0x15a0, 0x000f, 0x000f, 0x14d6, 0x15a1 } },
+  { 'O',           0,       { L'o', L'O', 0x000f, 0x000f, 0x14d6, 0x15a1 } },
+  { 'P',           SGCAPS,  { 0x1528, 0x15a6, 0x0010, 0x0010, 0x1529, 0x15ae } },
+  { 'P',           0,       { L'p', L'P', 0x0010, 0x0010, 0x1529, 0x15ae } },
+  { 'Q',           SGCAPS,  { 0x158f, 0x148b, 0x0011, 0x0011, 0x1590, 0x148c } },
+  { 'Q',           0,       { L'q', L'Q', 0x0011, 0x0011, 0x1590, 0x148c } },
+  { 'R',           SGCAPS,  { 0x146d, 0x1595, 0x0012, 0x0012, 0x146e, WCH_NONE } },
+  { 'R',           0,       { L'r', L'R', 0x0012, 0x0012, 0x146e, WCH_NONE } },
+  { 'S',           SGCAPS,  { 0x1405, 0x1433, 0x0013, 0x0013, 0x1582, 0x1434 } },
+  { 'S',           0,       { L's', L'S', 0x0013, 0x0013, 0x1582, 0x1434 } },
+  { 'T',           SGCAPS,  { 0x144e, 0x1671, 0x0014, 0x0014, 0x144f, 0x1672 } },
+  { 'T',           0,       { L't', L'T', 0x0014, 0x0014, 0x144f, 0x1672 } },
+  { 'U',           SGCAPS,  { 0x14a5, 0x1675, 0x0015, 0x0015, 0x14a6, 0x1676 } },
+  { 'U',           0,       { L'u', L'U', 0x0015, 0x0015, 0x14a6, 0x1676 } },
+  { 'V',           SGCAPS,  { 0x1472, L'?', 0x0016, 0x0016, 0x1473, L'{' } },
+  { 'V',           0,       { L'v', L'V', 0x0016, 0x0016, 0x1473, L'{' } },
+  { 'W',           SGCAPS,  { 0x1403, 0x1431, 0x0017, 0x0017, 0x1404, 0x1432 } },
+  { 'W',           0,       { L'w', L'W', 0x0017, 0x0017, 0x1404, 0x1432 } },
+  { 'X',           SGCAPS,  { 0x140a, 0x1438, 0x0018, 0x0018, 0x140b, 0x1439 } },
+  { 'X',           0,       { L'x', L'X', 0x0018, 0x0018, 0x140b, 0x1439 } },
+  { 'Y',           SGCAPS,  { 0x14ef, 0x1673, 0x0019, 0x0019, 0x14f0, 0x1674 } },
+  { 'Y',           0,       { L'y', L'Y', 0x0019, 0x0019, 0x14f0, 0x1674 } },
+  { 'Z',           SGCAPS,  { 0x1593, 0x1490, 0x001a, 0x001a, 0x1594, 0x1491 } },
+  { 'Z',           0,       { L'z', L'Z', 0x001a, 0x001a, 0x1594, 0x1491 } },
+  { VK_MULTIPLY,   0,       { L'*', L'*', WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_ADD,        0,       { L'+', L'+', WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_SUBTRACT,   0,       { L'-', L'-', WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_1,      0,       { L';', L':', WCH_NONE, WCH_NONE, 0x0142, 0x014a } },
+  { VK_OEM_PLUS,   SGCAPS,  { 0x155d, 0x15ac, WCH_NONE, WCH_NONE, L'=', 0x15ad } },
+  { VK_OEM_PLUS,   0,       { L'=', L'+', WCH_NONE, WCH_NONE, L'=', 0x15ad } },
+  { VK_OEM_COMMA,  0,       { L',', L'<', WCH_NONE, WCH_NONE, 0x0161, 0x0160 } },
+  { VK_OEM_MINUS,  SGCAPS,  { 0x2212, 0x15aa, WCH_NONE, 0x001f, WCH_NONE, 0x15ab } },
+  { VK_OEM_MINUS,  0,       { L'-', L'_', WCH_NONE, 0x001f, WCH_NONE, 0x15ab } },
+  { VK_OEM_PERIOD, 0,       { L'.', L'>', WCH_NONE, WCH_NONE, 0x0159, 0x0158 } },
+  { VK_OEM_2,      SGCAPS,  { 0x152d, 0x1559, WCH_NONE, WCH_NONE, 0x152e, 0x155a } },
+  { VK_OEM_2,      0,       { L'/', L'?', WCH_NONE, WCH_NONE, 0x152e, 0x155a } },
+  { VK_OEM_3,      0,       { L'`', L'~', WCH_NONE, WCH_NONE, WCH_NONE, L'~' } },
+  { VK_OEM_4,      SGCAPS,  { 0x14a1, 0x1505, 0x001b, WCH_NONE, 0x201c, 0x201d } },
+  { VK_OEM_4,      0,       { L'[', L'{', 0x001b, WCH_NONE, 0x201c, 0x201d } },
+  { VK_OEM_5,      SGCAPS,  { L'/', L'|', 0x001c, WCH_NONE, 0x1592, L'|' } },
+  { VK_OEM_5,      0,       { 0x005c, L'|', 0x001c, WCH_NONE, 0x1592, L'|' } },
+  { VK_OEM_6,      SGCAPS,  { WCH_DEAD, L'[', 0x001d, WCH_NONE, 0x2018, 0x2019 } },
+  { 0xff,          0,       { L']', WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_6,      0,       { L']', WCH_NONE, 0x001d, WCH_NONE, 0x2018, 0x2019 } },
+  { VK_OEM_7,      0,       { 0x0027, 0x0022, WCH_NONE, WCH_NONE, WCH_NONE, 0x0141 } },
+  { VK_OEM_102,    SGCAPS,  { L'/', L'|', 0x001c, WCH_NONE, 0x1592, L'|' } },
+  { VK_OEM_102,    0,       { 0x005c, L'|', 0x001c, WCH_NONE, 0x1592, L'|' } },
+  { 0, 0 }
+};
+
+ROSDATA DEADKEY regional_dead_keys[] = {
+  DEADTRANS(L' ', L']', L']', 0),
+  DEADTRANS(L'/', L']', 0x1592, 0),
+  DEADTRANS(L']', L']', L']', 0),
+  DEADTRANS(0x1403, L']', 0x1404, 0),
+  DEADTRANS(0x1405, L']', 0x1582, 0),
+  DEADTRANS(0x140a, L']', 0x140b, 0),
+  DEADTRANS(0x1431, L']', 0x1432, 0),
+  DEADTRANS(0x1433, L']', 0x1434, 0),
+  DEADTRANS(0x1438, L']', 0x1439, 0),
+  DEADTRANS(0x144e, L']', 0x144f, 0),
+  DEADTRANS(0x1450, L']', 0x14f2, 0),
+  DEADTRANS(0x1455, L']', 0x1456, 0),
+  DEADTRANS(0x146d, L']', 0x146e, 0),
+  DEADTRANS(0x146f, L']', 0x1451, 0),
+  DEADTRANS(0x1472, L']', 0x1473, 0),
+  DEADTRANS(0x148b, L']', 0x148c, 0),
+  DEADTRANS(0x148d, L']', 0x148e, 0),
+  DEADTRANS(0x1490, L']', 0x1491, 0),
+  DEADTRANS(0x14a5, L']', 0x14a6, 0),
+  DEADTRANS(0x14a7, L']', 0x14c5, 0),
+  DEADTRANS(0x14aa, L']', 0x14ab, 0),
+  DEADTRANS(0x14c2, L']', 0x14c3, 0),
+  DEADTRANS(0x14c4, L']', 0x14d8, 0),
+  DEADTRANS(0x14c7, L']', 0x14c8, 0),
+  DEADTRANS(0x14d5, L']', 0x14d6, 0),
+  DEADTRANS(0x14d7, L']', 0x014b, 0),
+  DEADTRANS(0x14da, L']', 0x14db, 0),
+  DEADTRANS(0x14ef, L']', 0x14f0, 0),
+  DEADTRANS(0x14f1, L']', 0x14a8, 0),
+  DEADTRANS(0x14f4, L']', 0x14f5, 0),
+  DEADTRANS(0x1528, L']', 0x1529, 0),
+  DEADTRANS(0x152a, L']', 0x152b, 0),
+  DEADTRANS(0x152d, L']', 0x152e, 0),
+  DEADTRANS(0x1546, L']', 0x1547, 0),
+  DEADTRANS(0x1548, L']', 0x1549, 0),
+  DEADTRANS(0x154b, L']', 0x154c, 0),
+  DEADTRANS(0x1555, L']', 0x1556, 0),
+  DEADTRANS(0x1557, L']', 0x1558, 0),
+  DEADTRANS(0x1559, L']', 0x155a, 0),
+  DEADTRANS(0x1560, L']', 0x1562, 0),
+  DEADTRANS(0x1564, L']', 0x1565, 0),
+  DEADTRANS(0x1566, L']', 0x1567, 0),
+  DEADTRANS(0x157f, L']', 0x1580, 0),
+  DEADTRANS(0x1581, L']', 0x1470, 0),
+  DEADTRANS(0x1583, L']', 0x1584, 0),
+  DEADTRANS(0x158f, L']', 0x1590, 0),
+  DEADTRANS(0x1591, L']', 0x1406, 0),
+  DEADTRANS(0x1593, L']', 0x1594, 0),
+  DEADTRANS(0x15a0, L']', 0x15a1, 0),
+  DEADTRANS(0x15a2, L']', 0x15a3, 0),
+  DEADTRANS(0x15a4, L']', 0x15a5, 0),
+  DEADTRANS(0x15a6, L']', 0x15ae, 0),
+  DEADTRANS(0x15a8, L']', 0x15a9, 0),
+  DEADTRANS(0x15aa, L']', 0x15ab, 0),
+  DEADTRANS(0x15ac, L']', 0x15ad, 0),
+  DEADTRANS(0x1671, L']', 0x1672, 0),
+  DEADTRANS(0x1673, L']', 0x1674, 0),
+  DEADTRANS(0x1675, L']', 0x1676, 0),
+  { 0, 0, 0 }
+};
+
+ROSDATA LIGATURE2 regional_ligatures[] = {
+  { '1', 1, { 0xd806, 0xdeb0 } },
+  { '1', 5, { 0xd806, 0xdeb1 } },
+  { '2', 1, { 0xd806, 0xdeb2 } },
+  { '2', 5, { 0xd806, 0xdeb2 } },
+  { '3', 1, { 0xd806, 0xdeb4 } },
+  { '3', 5, { 0xd806, 0xdeb5 } },
+  { '7', 1, { 0xd806, 0xdeb6 } },
+  { '7', 5, { 0xd806, 0xdeb7 } },
+  { '8', 1, { 0xd806, 0xdeb8 } },
+  { '8', 5, { 0xd806, 0xdeb9 } },
+  { '9', 1, { 0xd806, 0xdeba } },
+  { '9', 5, { 0xd806, 0xdebb } },
+  { 0, 0 }
+};
+
+#elif defined(KBDUS_HAWAIIAN)
+ROSDATA MODIFIERS modifier_bits = {
+  modifier_keys,
+  7,
+  { 0, 1, 2, SHFT_INVALID, SHFT_INVALID, SHFT_INVALID, 3, 4 }
+};
+
+ROSDATA VK_TO_WCHARS5 regional_chars[] = {
+  { VK_BACK,       0,       { 0x0008, 0x0008, 0x007f, WCH_NONE, WCH_NONE } },
+  { VK_TAB,        0,       { 0x0009, 0x0009, WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_RETURN,     0,       { 0x000d, 0x000d, 0x000a, WCH_NONE, WCH_NONE } },
+  { VK_ESCAPE,     0,       { 0x001b, 0x001b, 0x001b, WCH_NONE, WCH_NONE } },
+  { VK_SPACE,      0,       { L' ', L' ', L' ', WCH_NONE, WCH_NONE } },
+  { '0',           0,       { L'0', L')', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '1',           0,       { L'1', L'!', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '2',           0,       { L'2', L'@', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '3',           0,       { L'3', L'#', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '4',           0,       { L'4', L'$', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '5',           0,       { L'5', L'%', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '6',           0,       { L'6', L'^', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '7',           0,       { L'7', L'&', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '8',           0,       { L'8', L'*', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { '9',           0,       { L'9', L'(', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { 'A',           SGCAPS,  { L'a', L'A', 0x0001, 0x0101, 0x0100 } },
+  { 'A',           0,       { L'A', L'a', 0x0001, 0x0100, 0x0101 } },
+  { 'B',           SGCAPS,  { L'b', L'B', 0x0002, WCH_NONE, WCH_NONE } },
+  { 'B',           0,       { L'B', L'b', 0x0002, WCH_NONE, WCH_NONE } },
+  { 'C',           SGCAPS,  { L'c', L'C', 0x0003, WCH_NONE, WCH_NONE } },
+  { 'C',           0,       { L'C', L'c', 0x0003, WCH_NONE, WCH_NONE } },
+  { 'D',           SGCAPS,  { L'd', L'D', 0x0004, WCH_NONE, WCH_NONE } },
+  { 'D',           0,       { L'D', L'd', 0x0004, WCH_NONE, WCH_NONE } },
+  { 'E',           SGCAPS,  { L'e', L'E', 0x0005, 0x0113, 0x0112 } },
+  { 'E',           0,       { L'E', L'e', 0x0005, 0x0112, 0x0113 } },
+  { 'F',           SGCAPS,  { L'f', L'F', 0x0006, WCH_NONE, WCH_NONE } },
+  { 'F',           0,       { L'F', L'f', 0x0006, WCH_NONE, WCH_NONE } },
+  { 'G',           SGCAPS,  { L'g', L'G', 0x0007, WCH_NONE, WCH_NONE } },
+  { 'G',           0,       { L'G', L'g', 0x0007, WCH_NONE, WCH_NONE } },
+  { 'H',           SGCAPS,  { L'h', L'H', 0x0008, WCH_NONE, WCH_NONE } },
+  { 'H',           0,       { L'H', L'h', 0x0008, WCH_NONE, WCH_NONE } },
+  { 'I',           SGCAPS,  { L'i', L'I', 0x0009, 0x012b, 0x012a } },
+  { 'I',           0,       { L'I', L'i', 0x0009, 0x012a, 0x012b } },
+  { 'J',           SGCAPS,  { L'j', L'J', 0x000a, WCH_NONE, WCH_NONE } },
+  { 'J',           0,       { L'J', L'j', 0x000a, WCH_NONE, WCH_NONE } },
+  { 'K',           SGCAPS,  { L'k', L'K', 0x000b, WCH_NONE, WCH_NONE } },
+  { 'K',           0,       { L'K', L'k', 0x000b, WCH_NONE, WCH_NONE } },
+  { 'L',           SGCAPS,  { L'l', L'L', 0x000c, WCH_NONE, WCH_NONE } },
+  { 'L',           0,       { L'L', L'l', 0x000c, WCH_NONE, WCH_NONE } },
+  { 'M',           SGCAPS,  { L'm', L'M', 0x000d, WCH_NONE, WCH_NONE } },
+  { 'M',           0,       { L'M', L'm', 0x000d, WCH_NONE, WCH_NONE } },
+  { 'N',           SGCAPS,  { L'n', L'N', 0x000e, WCH_NONE, WCH_NONE } },
+  { 'N',           0,       { L'N', L'n', 0x000e, WCH_NONE, WCH_NONE } },
+  { 'O',           SGCAPS,  { L'o', L'O', 0x000f, 0x014d, 0x014c } },
+  { 'O',           0,       { L'O', L'o', 0x000f, 0x014c, 0x014d } },
+  { 'P',           SGCAPS,  { L'p', L'P', 0x0010, WCH_NONE, WCH_NONE } },
+  { 'P',           0,       { L'P', L'p', 0x0010, WCH_NONE, WCH_NONE } },
+  { 'Q',           SGCAPS,  { L'q', L'Q', 0x0011, WCH_NONE, WCH_NONE } },
+  { 'Q',           0,       { L'Q', L'q', 0x0011, WCH_NONE, WCH_NONE } },
+  { 'R',           SGCAPS,  { L'r', L'R', 0x0012, WCH_NONE, WCH_NONE } },
+  { 'R',           0,       { L'R', L'r', 0x0012, WCH_NONE, WCH_NONE } },
+  { 'S',           SGCAPS,  { L's', L'S', 0x0013, WCH_NONE, WCH_NONE } },
+  { 'S',           0,       { L'S', L's', 0x0013, WCH_NONE, WCH_NONE } },
+  { 'T',           SGCAPS,  { L't', L'T', 0x0014, WCH_NONE, WCH_NONE } },
+  { 'T',           0,       { L'T', L't', 0x0014, WCH_NONE, WCH_NONE } },
+  { 'U',           SGCAPS,  { L'u', L'U', 0x0015, 0x016b, 0x016a } },
+  { 'U',           0,       { L'U', L'u', 0x0015, 0x016a, 0x016b } },
+  { 'V',           SGCAPS,  { L'v', L'V', 0x0016, WCH_NONE, WCH_NONE } },
+  { 'V',           0,       { L'V', L'v', 0x0016, WCH_NONE, WCH_NONE } },
+  { 'W',           SGCAPS,  { L'w', L'W', 0x0017, WCH_NONE, WCH_NONE } },
+  { 'W',           0,       { L'W', L'w', 0x0017, WCH_NONE, WCH_NONE } },
+  { 'X',           SGCAPS,  { L'x', L'X', 0x0018, WCH_NONE, WCH_NONE } },
+  { 'X',           0,       { L'X', L'x', 0x0018, WCH_NONE, WCH_NONE } },
+  { 'Y',           SGCAPS,  { L'y', L'Y', 0x0019, WCH_NONE, WCH_NONE } },
+  { 'Y',           0,       { L'Y', L'y', 0x0019, WCH_NONE, WCH_NONE } },
+  { 'Z',           SGCAPS,  { L'z', L'Z', 0x001a, WCH_NONE, WCH_NONE } },
+  { 'Z',           0,       { L'Z', L'z', 0x001a, WCH_NONE, WCH_NONE } },
+  { VK_MULTIPLY,   0,       { L'*', L'*', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_ADD,        0,       { L'+', L'+', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_SUBTRACT,   0,       { L'-', L'-', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_1,      0,       { L';', L':', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_PLUS,   0,       { L'=', L'+', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_COMMA,  0,       { L',', L'<', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_MINUS,  0,       { L'-', L'_', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_PERIOD, 0,       { L'.', L'>', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_2,      0,       { L'/', L'?', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_3,      0,       { L'`', L'~', WCH_NONE, WCH_NONE, WCH_NONE } },
+  { VK_OEM_4,      0,       { L'[', L'{', 0x001b, WCH_NONE, WCH_NONE } },
+  { VK_OEM_5,      0,       { 0x005c, L'|', 0x001c, WCH_NONE, WCH_NONE } },
+  { VK_OEM_6,      0,       { L']', L'}', 0x001d, WCH_NONE, WCH_NONE } },
+  { VK_OEM_7,      SGCAPS,  { 0x02bb, 0x0022, WCH_NONE, 0x0027, 0x0022 } },
+  { VK_OEM_7,      0,       { 0x02bb, 0x0022, WCH_NONE, 0x0022, 0x0027 } },
+  { VK_OEM_102,    0,       { 0x005c, L'|', 0x001c, WCH_NONE, WCH_NONE } },
+  { 0, 0 }
+};
+
 #else
 ROSDATA MODIFIERS modifier_bits = {
   modifier_keys,
@@ -697,6 +1210,10 @@ ROSDATA VK_TO_WCHAR_TABLE vk_to_wchar_master_table[] = {
   vk_master(5, cherokee_nation_chars),
 #elif defined(KBDUS_CHEROKEE_PHONETIC)
   vk_master(3, cherokee_phonetic_chars),
+#elif defined(KBDUS_INUKTITUT_NATTILIK)
+  vk_master(6, regional_chars),
+#elif defined(KBDUS_INUKTITUT_OR_HAWAIIAN)
+  vk_master(5, regional_chars),
 #else
   vk_master(2, key_to_chars_2mod),
   vk_master(3, key_to_chars_3mod),
@@ -817,6 +1334,8 @@ ROSDATA KBDTABLES keyboard_layout_table = {
   aotearoa_dead_keys,
 #elif defined(KBDUS_CHEROKEE_PHONETIC)
   cherokee_phonetic_composition,
+#elif defined(KBDUS_INUKTITUT_NAQITTAUT) || defined(KBDUS_INUKTITUT_NATTILIK)
+  regional_dead_keys,
 #else
   NULL,
 #endif
@@ -837,6 +1356,16 @@ ROSDATA KBDTABLES keyboard_layout_table = {
   3,
   sizeof(cherokee_nation_ligatures[0]),
   (PLIGATURE1)cherokee_nation_ligatures
+#elif defined(KBDUS_INUKTITUT_NATTILIK)
+  MAKELONG(KLLF_ALTGR, 1),
+  2,
+  sizeof(regional_ligatures[0]),
+  (PLIGATURE1)regional_ligatures
+#elif defined(KBDUS_INUKTITUT_OR_HAWAIIAN)
+  MAKELONG(KLLF_ALTGR, 1),
+  0,
+  0,
+  NULL
 #else
   MAKELONG(0, 1), /* Version 1.0 */
 
