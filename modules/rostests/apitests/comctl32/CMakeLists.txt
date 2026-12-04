@@ -3,6 +3,7 @@ list(APPEND SOURCE
     ../include/msgtrace.c
     button.c
     ButtonClickPoint.c
+    ButtonImeContext.c
     ClassModule.c
     DllGetVersion.c
     EditCreateNotify.c
