@@ -61,6 +61,7 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
 set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
+        amd64/fabs.c
         amd64/fmod.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyint.c
         ${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/amd64/nearbyintf.c
