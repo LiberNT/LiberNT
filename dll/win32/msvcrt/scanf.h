@@ -841,8 +841,13 @@ _FUNCTION_ {
                     int wide_output;
                     char *nstr = NULL, *nptr = NULL;
                     wchar_t *wstr = NULL, *wptr = NULL;
+                    wchar_t outch;
                     char outbuf[MB_LEN_MAX];
                     int outlen, outi;
+#ifndef WIDE_SCANF
+                    char inbuf[MB_LEN_MAX];
+                    int inlen, mb_lead, mb_trail, mb_eof;
+#endif
 #ifdef SECURE
                     unsigned size;
 #else
@@ -908,10 +913,38 @@ _FUNCTION_ {
 			    fits = RtlAreBitsClear(&bitMask, nch, 1);
                         if (!fits)
                             break;
+#ifndef WIDE_SCANF
+                        mb_lead = 0;
+                        mb_eof = 0;
+                        if (wide_output) {
+                            inbuf[0] = nch;
+                            inlen = 1;
+                            mb_lead = _isleadbyte_l((unsigned char)nch, locale);
+                            if (mb_lead) {
+                                mb_trail = _GETC_(file);
+                                if (mb_trail != _EOF_) {
+                                    inbuf[1] = mb_trail;
+                                    inlen = 2;
+                                } else {
+                                    mb_eof = 1;
+                                }
+                            }
+                        }
+#endif
 			if (!suppress) {
                             if (wide_output) {
                                 if(size>1) {
-                                    *wptr++ = nch;
+#ifndef WIDE_SCANF
+                                    if (_mbtowc_l(&outch, inbuf, inlen, locale) < 0) {
+                                        outch = 0;
+                                        *_errno() = EILSEQ;
+                                    } else if (!mb_lead && scanf_invalid_mbsingle(inbuf, locale)) {
+                                        *_errno() = EILSEQ;
+                                    }
+#else
+                                    outch = nch;
+#endif
+                                    *wptr++ = outch;
                                     size--;
                                     st++;
                                 } else {
@@ -948,6 +981,10 @@ _FUNCTION_ {
                         } else
                             st++;
                         nch = _GETC_(file);
+#ifndef WIDE_SCANF
+                        if (mb_eof)
+                            nch = _EOF_;
+#endif
                         if (width>0) width--;
                     }
                     if (nch==_EOF_ && !conversion_done && st==0) {
