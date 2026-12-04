@@ -53,8 +53,6 @@ TestStringSid(VOID)
     Sid = (PSID)1;
     ok_eq_hex(pConvert(NULL, &Sid), STATUS_INVALID_PARAMETER);
     ok_eq_hex(pConvert(L"S-1-5-18", NULL), STATUS_INVALID_PARAMETER);
-
-    /* TODO: names and malformed strings are not checked: looking one up never returns on the Windows 11 reference system, which runs no security authority */
 }
 
 static
@@ -164,12 +162,57 @@ TestAccessInformation(VOID)
     PsDereferencePrimaryToken(Token);
 }
 
-/* TODO: not run on Windows 11: its reference system has no security authority and never returns from these lookups */
 START_TEST(SeStringSidNames2)
 {
+    static const struct
+    {
+        PCWSTR String;
+        NTSTATUS Status;
+        UCHAR Revision;
+        UCHAR Count;
+        ULONGLONG Authority;
+        ULONG First;
+        ULONG Last;
+    } Cases[] =
+    {
+        { L"SY", STATUS_INVALID_SID },
+        { L"ba", STATUS_INVALID_SID },
+        { L"WD", STATUS_INVALID_SID },
+        { L"ZZ", STATUS_INVALID_SID },
+        { L"SYX", STATUS_INVALID_SID },
+        { L"", STATUS_INVALID_SID },
+        { L"S", STATUS_INVALID_SID },
+        { L"S-", STATUS_INVALID_SID },
+        { L"S-1", STATUS_INVALID_SID },
+        { L"S-1-5", STATUS_INVALID_SID },
+        { L"S-1-5-", STATUS_INVALID_SID },
+        { L"S-1-5-18-", STATUS_INVALID_SID },
+        { L"S-1-5-18x", STATUS_INVALID_SID },
+        { L"S-1-5--18", STATUS_INVALID_SID },
+        { L"S-1-5-+18", STATUS_INVALID_SID },
+        { L" S-1-5-18", STATUS_INVALID_SID },
+        { L"S-1-5-18 ", STATUS_INVALID_SID },
+        { L"S-256-5-18", STATUS_INVALID_SID },
+        { L"S-1-281474976710656-7", STATUS_INVALID_SID },
+        { L"S-1-5-18", STATUS_SUCCESS, 1, 1, 5, 18, 18 },
+        { L"s-1-5-18", STATUS_SUCCESS, 1, 1, 5, 18, 18 },
+        { L"S-01-05-018", STATUS_SUCCESS, 1, 1, 5, 18, 18 },
+        { L"S-1-0x5-0x12", STATUS_SUCCESS, 1, 1, 5, 18, 18 },
+        { L"S-1-0X5-0XaB", STATUS_SUCCESS, 1, 1, 5, 171, 171 },
+        { L"S-0-5-18", STATUS_SUCCESS, 0, 1, 5, 18, 18 },
+        { L"S-2-5-18", STATUS_SUCCESS, 2, 1, 5, 18, 18 },
+        { L"S-255-5-18", STATUS_SUCCESS, 255, 1, 5, 18, 18 },
+        { L"S-1-5-4294967295", STATUS_SUCCESS, 1, 1, 5, 4294967295UL, 4294967295UL },
+        { L"S-1-5-4294967296", STATUS_SUCCESS, 1, 1, 5, 4294967295UL, 4294967295UL },
+        { L"S-1-281474976710655-7", STATUS_SUCCESS, 1, 1, 0xFFFFFFFFFFFFULL, 7, 7 },
+        { L"S-1-5-32-544", STATUS_SUCCESS, 1, 2, 5, 32, 544 },
+        { L"S-1-5-1-2-3-4-5-6-7-8-9-10-11-12-13-14-15", STATUS_SUCCESS, 1, 15, 5, 1, 15 },
+    };
     PSTRING_TO_SID pConvert = Routine(L"SeConvertStringSidToSid");
-    PSID Sid;
+    ULONGLONG Authority;
     NTSTATUS Status;
+    ULONG Index, Byte;
+    PISID Sid;
 
     if (!pConvert)
     {
@@ -177,41 +220,33 @@ START_TEST(SeStringSidNames2)
         return;
     }
 
-    Sid = NULL;
-    Status = pConvert(L"SY", &Sid);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status) && Sid != NULL)
+    for (Index = 0; Index < RTL_NUMBER_OF(Cases); Index++)
     {
-        ok_eq_uint(*RtlSubAuthorityCountSid(Sid), 1);
-        ok_eq_ulong(*RtlSubAuthoritySid(Sid, 0), 18UL);
+        /* The output starts as NULL every time: Windows 11 releases what it finds there when it refuses the string */
+        Sid = NULL;
+        Status = pConvert(Cases[Index].String, (PSID *)&Sid);
+        ok(Status == Cases[Index].Status, "[%ls] returned 0x%lx, expected 0x%lx\n", Cases[Index].String, Status, Cases[Index].Status);
+        if (!NT_SUCCESS(Status) || Sid == NULL)
+        {
+            ok(Sid == NULL, "[%ls] left %p\n", Cases[Index].String, Sid);
+            continue;
+        }
+
+        Authority = 0;
+        for (Byte = 0; Byte < sizeof(Sid->IdentifierAuthority.Value); Byte++)
+            Authority = (Authority << 8) | Sid->IdentifierAuthority.Value[Byte];
+
+        ok(Sid->Revision == Cases[Index].Revision, "[%ls] revision %u\n", Cases[Index].String, Sid->Revision);
+        ok(Sid->SubAuthorityCount == Cases[Index].Count, "[%ls] count %u\n", Cases[Index].String, Sid->SubAuthorityCount);
+        ok(Authority == Cases[Index].Authority, "[%ls] authority 0x%I64x\n", Cases[Index].String, Authority);
+        if (Sid->SubAuthorityCount != 0)
+        {
+            ok(*RtlSubAuthoritySid(Sid, 0) == Cases[Index].First, "[%ls] first %lu\n", Cases[Index].String, *RtlSubAuthoritySid(Sid, 0));
+            ok(*RtlSubAuthoritySid(Sid, Sid->SubAuthorityCount - 1) == Cases[Index].Last, "[%ls] last %lu\n",
+               Cases[Index].String, *RtlSubAuthoritySid(Sid, Sid->SubAuthorityCount - 1));
+        }
         ExFreePool(Sid);
     }
-
-    Sid = NULL;
-    Status = pConvert(L"ba", &Sid);
-    ok_eq_hex(Status, STATUS_SUCCESS);
-    if (NT_SUCCESS(Status) && Sid != NULL)
-    {
-        ok_eq_uint(*RtlSubAuthorityCountSid(Sid), 2);
-        ok_eq_ulong(*RtlSubAuthoritySid(Sid, 0), 32UL);
-        ok_eq_ulong(*RtlSubAuthoritySid(Sid, 1), 544UL);
-        ExFreePool(Sid);
-    }
-
-    Sid = (PSID)1;
-    ok_eq_hex(pConvert(L"S-1-5-18x", &Sid), STATUS_INVALID_SID);
-    ok_eq_pointer(Sid, NULL);
-    Sid = (PSID)1;
-    ok_eq_hex(pConvert(L"ZZ", &Sid), STATUS_INVALID_SID);
-    ok_eq_pointer(Sid, NULL);
-    Sid = (PSID)1;
-    ok_eq_hex(pConvert(L"SYX", &Sid), STATUS_INVALID_SID);
-    Sid = (PSID)1;
-    ok_eq_hex(pConvert(L"", &Sid), STATUS_INVALID_SID);
-    Sid = (PSID)1;
-    ok_eq_hex(pConvert(L"S-2-5-18", &Sid), STATUS_INVALID_SID);
-    Sid = (PSID)1;
-    ok_eq_hex(pConvert(L"S-1-5-", &Sid), STATUS_INVALID_SID);
 }
 
 START_TEST(SeStringSid2)
