@@ -685,14 +685,16 @@ std::string DeviceAttributes()
 {
     SystemTarget system = CurrentSystem();
     DWORD revision = 0, size = sizeof(revision);
+    char version[48];
 
     if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"UBR",
                      RRF_RT_REG_DWORD, NULL, &revision, &size) != ERROR_SUCCESS)
     {
         revision = 0;
     }
-    return "E:OSVersion=" + std::to_string(system.Major) + "." + std::to_string(system.Minor) + "." +
-           std::to_string(system.Build) + "." + std::to_string(revision) +
+    snprintf(version, sizeof(version), "%lu.%lu.%lu.%lu", system.Major, system.Minor, system.Build,
+             (ULONG)revision);
+    return std::string("E:OSVersion=") + version +
            "&OSArchitecture=" + Utf8(NativeArchitecture()) +
            "&InstallationType=" + (system.Server ? "Server" : "Client") + "&";
 }
