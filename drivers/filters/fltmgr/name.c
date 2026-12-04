@@ -19,6 +19,13 @@ typedef struct _FLTP_NAME_INFORMATION
     WCHAR Buffer[ANYSIZE_ARRAY];
 } FLTP_NAME_INFORMATION, *PFLTP_NAME_INFORMATION;
 
+typedef struct _FLTP_NAME_PROVIDER_FRAME
+{
+    LIST_ENTRY Link;
+    PVOID Thread;
+    PFLT_INSTANCE Provider;
+} FLTP_NAME_PROVIDER_FRAME, *PFLTP_NAME_PROVIDER_FRAME;
+
 static
 NTSTATUS
 FltpAllocatePath(
@@ -600,6 +607,40 @@ FltpInsertCachedName(
 
 static
 PFLT_INSTANCE
+FltpNameQueryInstance(
+    _In_ PFLT_INSTANCE Instance)
+{
+    PFLT_INSTANCE Result = Instance;
+    PFLTP_NAME_PROVIDER_FRAME Frame;
+    PVOID Thread = KeGetCurrentThread();
+    PLIST_ENTRY Link;
+
+    KeEnterCriticalRegion();
+    ExAcquirePushLockShared(&FltGlobals.NameProviderLock);
+    for (Link = FltGlobals.NameProviderStack.Flink;
+         Link != &FltGlobals.NameProviderStack;
+         Link = Link->Flink)
+    {
+        Frame = CONTAINING_RECORD(Link, FLTP_NAME_PROVIDER_FRAME, Link);
+        if (Frame->Thread != Thread)
+        {
+            continue;
+        }
+
+        if (Frame->Provider->Volume == Instance->Volume &&
+            FltpCompareAltitude(&Instance->Altitude, &Frame->Provider->Altitude) >= 0)
+        {
+            Result = Frame->Provider;
+        }
+        break;
+    }
+    ExReleasePushLockShared(&FltGlobals.NameProviderLock);
+    KeLeaveCriticalRegion();
+    return Result;
+}
+
+static
+PFLT_INSTANCE
 FltpFindNameProvider(
     _In_ PFLT_INSTANCE Instance,
     _In_ BOOLEAN IncludeSelf)
@@ -657,13 +698,17 @@ FltpGetName(
                             Method == FLT_FILE_NAME_QUERY_ALWAYS_ALLOW_CACHE_LOOKUP)
                                ? STATUS_FLT_NAME_CACHE_MISS
                                : STATUS_FLT_INVALID_NAME_REQUEST;
-    PFLT_VOLUME Volume = Instance->Volume;
+    PFLT_VOLUME Volume;
     PFLT_INSTANCE Provider;
+    FLTP_NAME_PROVIDER_FRAME ProviderFrame;
     FLT_NAME_CONTROL NameControl;
     BOOLEAN Unopened = FALSE, Cache = FALSE;
     UNICODE_STRING Path;
     NTSTATUS Status;
     LONG Generation;
+
+    Instance = FltpNameQueryInstance(Instance);
+    Volume = Instance->Volume;
 
     Provider = FltpFindNameProvider(Instance, (NameOptions & FLT_FILE_NAME_REQUEST_FROM_CURRENT_PROVIDER) != 0);
     if (Provider != NULL)
@@ -675,12 +720,26 @@ FltpGetName(
         }
 
         RtlInitEmptyUnicodeString(&NameControl.Name, NULL, 0);
+        ProviderFrame.Thread = KeGetCurrentThread();
+        ProviderFrame.Provider = Provider;
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusive(&FltGlobals.NameProviderLock);
+        InsertHeadList(&FltGlobals.NameProviderStack, &ProviderFrame.Link);
+        ExReleasePushLockExclusive(&FltGlobals.NameProviderLock);
+        KeLeaveCriticalRegion();
+
         Status = Provider->Filter->GenerateFileName(Provider,
                                                     FileObject,
                                                     CallbackData,
                                                     NameOptions & ~FLT_FILE_NAME_REQUEST_FROM_CURRENT_PROVIDER,
                                                     &Cache,
                                                     &NameControl);
+
+        KeEnterCriticalRegion();
+        ExAcquirePushLockExclusive(&FltGlobals.NameProviderLock);
+        RemoveEntryList(&ProviderFrame.Link);
+        ExReleasePushLockExclusive(&FltGlobals.NameProviderLock);
+        KeLeaveCriticalRegion();
         ExReleaseRundownProtection(&Provider->Base.RundownRef);
         if (NT_SUCCESS(Status))
         {
