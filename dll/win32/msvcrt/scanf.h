@@ -177,6 +177,7 @@ struct _STRTOD_NAME_(strtod_scanf_ctx) {
     FILE *file;
 #endif
     int length;
+    int input_length;
     int read;
     int fetched;
     int cur;
@@ -184,6 +185,8 @@ struct _STRTOD_NAME_(strtod_scanf_ctx) {
     unsigned int stored;
     wchar_t pushback[16];
     BOOL err;
+    BOOL eof;
+    BOOL input_end;
 };
 
 static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
@@ -191,19 +194,26 @@ static wchar_t _STRTOD_NAME_(strtod_scanf_get)(void *ctx)
     struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
 
     context->cur = _EOF_;
-    if (!context->length) return WEOF;
+    if (!context->length) {
+        if (context->input_length == 0) context->input_end = TRUE;
+        return WEOF;
+    }
     if (context->back) {
         context->cur = context->pushback[(context->stored - context->back) % 16];
         context->back--;
     } else {
         context->cur = _GETC_FUNC_(context->file);
         context->fetched++;
-        if (context->cur == _EOF_) return WEOF;
+        if (context->cur == _EOF_) {
+            context->eof = TRUE;
+            return WEOF;
+        }
         context->pushback[context->stored % 16] = context->cur;
         context->stored++;
     }
 
     if (context->length > 0) context->length--;
+    if (context->input_length > 0) context->input_length--;
     context->read++;
     return context->cur;
 }
@@ -212,11 +222,12 @@ static void _STRTOD_NAME_(strtod_scanf_unget)(void *ctx)
 {
     struct _STRTOD_NAME_(strtod_scanf_ctx) *context = ctx;
 
-    if (context->read <= 0 || context->back >= 16 || context->cur == _EOF_) {
+    if (context->read <= 0 || context->back >= 16) {
         context->err = TRUE;
         return;
     }
     if (context->length >= 0) context->length++;
+    if (context->input_length >= 0) context->input_length++;
     context->read--;
     context->back++;
     context->cur = context->pushback[(context->stored - context->back) % 16];
@@ -488,6 +499,7 @@ _FUNCTION_ {
                     struct _STRTOD_NAME_(strtod_scanf_ctx) ctx = {locinfo, file, width};
 #endif
                     int negative = 0;
+                    ctx.input_length = -1;
                     int float_width_score = width_score - w_prefix + L_prefix;
                     struct fpnum fp;
                     double cur;
@@ -507,6 +519,7 @@ _FUNCTION_ {
                     size_t remaining = length - (consumed - 1);
                     if (remaining <= INT_MAX && (ctx.length < 0 || (size_t)ctx.length > remaining))
                         ctx.length = (int)remaining;
+                    ctx.input_length = (int)remaining;
 #endif
 
                     fp = fpnum_parse(_STRTOD_NAME_(strtod_scanf_get),
@@ -516,8 +529,13 @@ _FUNCTION_ {
                         _UNLOCK_FILE_(file);
                         return _EOF_RET;
                     }
-                    if(ctx.err || !ctx.read)
+                    if(ctx.err || !ctx.read) {
+                        if(!ctx.err && !rd && (ctx.eof || ctx.input_end)) {
+                            _UNLOCK_FILE_(file);
+                            return _EOF_INPUT_RET;
+                        }
                         break;
+                    }
 #ifdef STRING_LEN
                     consumed += ctx.read - 1;
                     file += ctx.read - 1;
