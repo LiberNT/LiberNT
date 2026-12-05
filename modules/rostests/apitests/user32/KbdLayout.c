@@ -111,3 +111,88 @@ START_TEST(KbdLayout)
 {
     testKeyboardLayouts();
 }
+
+#define SWISS_SHIFT 1
+#define SWISS_CTRL  2
+#define SWISS_ALTGR 4
+#define SWISS_CAPS  8
+
+START_TEST(SwissCapsLock)
+{
+    static const UINT modifiers[] =
+    {
+        0, SWISS_SHIFT, SWISS_CAPS, SWISS_SHIFT | SWISS_CAPS,
+        SWISS_CTRL, SWISS_CTRL | SWISS_CAPS, SWISS_CTRL | SWISS_SHIFT, SWISS_CTRL | SWISS_SHIFT | SWISS_CAPS,
+        SWISS_ALTGR, SWISS_ALTGR | SWISS_CAPS, SWISS_ALTGR | SWISS_SHIFT, SWISS_ALTGR | SWISS_SHIFT | SWISS_CAPS,
+    };
+    static const struct
+    {
+        UINT scan;
+        WCHAR expected[ARRAYSIZE(modifiers)];
+    } keys[] =
+    {
+        {0x1a, {0x00fc, 0x00e8, 0x00dc, 0x00c8, 0x001b, 0x001b, 0, 0, 0x005b, 0x005b, 0, 0}},
+        {0x27, {0x00f6, 0x00e9, 0x00d6, 0x00c9, 0, 0, 0, 0, 0, 0, 0, 0}},
+        {0x28, {0x00e4, 0x00e0, 0x00c4, 0x00c0, 0, 0, 0, 0, 0x007b, 0x007b, 0, 0}},
+        {0x1e, {L'a', L'A', L'A', L'a', 1, 1, 1, 1, 0, 0, 0, 0}},
+    };
+    HKL *loaded, layout;
+    BOOL already_loaded = FALSE;
+    INT count, i;
+    UINT key, mode;
+
+    count = GetKeyboardLayoutList(0, NULL);
+    loaded = count > 0 ? HeapAlloc(GetProcessHeap(), 0, count * sizeof(*loaded)) : NULL;
+    if (!loaded || GetKeyboardLayoutList(count, loaded) != count)
+    {
+        skip("Could not save the loaded keyboard layouts\n");
+        if (loaded)
+            HeapFree(GetProcessHeap(), 0, loaded);
+        return;
+    }
+
+    layout = LoadKeyboardLayoutW(L"00000807", KLF_NOTELLSHELL);
+    for (i = 0; i < count; ++i)
+        if (loaded[i] == layout)
+            already_loaded = TRUE;
+    HeapFree(GetProcessHeap(), 0, loaded);
+
+    ok((ULONG_PTR)layout == 0x08070807, "Swiss German layout returned %p\n", layout);
+    if ((ULONG_PTR)layout != 0x08070807)
+        goto cleanup;
+
+    for (key = 0; key < ARRAYSIZE(keys); ++key)
+    {
+        UINT vk = MapVirtualKeyExW(keys[key].scan, MAPVK_VSC_TO_VK_EX, layout);
+        ok(vk != 0, "Swiss German scan %#x has no virtual key\n", keys[key].scan);
+        if (vk == 0)
+            continue;
+        for (mode = 0; mode < ARRAYSIZE(modifiers); ++mode)
+        {
+            BYTE state[256] = {0};
+            WCHAR text[8] = {0};
+            UINT mask = modifiers[mode];
+            WCHAR expected = keys[key].expected[mode];
+            INT length;
+
+            if (mask & SWISS_SHIFT)
+                state[VK_SHIFT] = state[VK_LSHIFT] = 0x80;
+            if (mask & (SWISS_CTRL | SWISS_ALTGR))
+                state[VK_CONTROL] = state[VK_LCONTROL] = 0x80;
+            if (mask & SWISS_ALTGR)
+                state[VK_MENU] = state[VK_RMENU] = 0x80;
+            if (mask & SWISS_CAPS)
+                state[VK_CAPITAL] = 1;
+            length = ToUnicodeEx(vk, keys[key].scan, state, text, ARRAYSIZE(text), 4, layout);
+            ok(length == (expected ? 1 : 0),
+               "Swiss German scan %#x mask %#x returned %d\n", keys[key].scan, mask, length);
+            if (length == 1 && expected)
+                ok(text[0] == expected, "Swiss German scan %#x mask %#x returned U+%04x, expected U+%04x\n",
+                   keys[key].scan, mask, text[0], expected);
+        }
+    }
+
+cleanup:
+    if (layout && !already_loaded)
+        ok(UnloadKeyboardLayout(layout), "Could not unload Swiss German layout, error %lu\n", GetLastError());
+}
