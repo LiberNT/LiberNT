@@ -563,10 +563,12 @@ WfpAuthorize(
     HANDLE TokenHandle = NULL;
     WCHAR SystemName[] = L"System";
     FWP_BYTE_BLOB SystemAppId = {sizeof(SystemName), (UINT8 *)SystemName};
+    BOOLEAN BindRedirect = LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 ||
+                           LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V6;
 
     RtlZeroMemory(&Metadata, sizeof(Metadata));
     Metadata.currentMetadataValues = FWPS_METADATA_FIELD_TRANSPORT_ENDPOINT_HANDLE;
-    if (LayerId != FWPS_LAYER_ALE_BIND_REDIRECT_V4)
+    if (!BindRedirect)
     {
         Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_COMPARTMENT_ID;
         Metadata.compartmentId = WFP_COMPARTMENT_ID;
@@ -594,13 +596,16 @@ WfpAuthorize(
         Metadata.currentMetadataValues |= FWPS_METADATA_FIELD_PROCESS_ID;
         Metadata.processId = (UINT64)(ULONG_PTR)ProcessId;
     }
-    if (LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 &&
-        ProcessId == PsGetProcessId(PsInitialSystemProcess))
+    if (BindRedirect && ProcessId == PsGetProcessId(PsInitialSystemProcess))
     {
+        ULONG PackageIdField = LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4
+                               ? FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_PACKAGE_ID
+                               : FWPS_FIELD_ALE_BIND_REDIRECT_V6_ALE_PACKAGE_ID;
+
         Values[AppIdField].value.type = FWP_BYTE_BLOB_TYPE;
         Values[AppIdField].value.byteBlob = &SystemAppId;
-        Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_PACKAGE_ID].value.type = FWP_SID;
-        Values[FWPS_FIELD_ALE_BIND_REDIRECT_V4_ALE_PACKAGE_ID].value.sid = SeExports->SeNullSid;
+        Values[PackageIdField].value.type = FWP_SID;
+        Values[PackageIdField].value.sid = SeExports->SeNullSid;
     }
     else if (WfpGetProcessPath(ProcessId, &ProcessPath))
     {
@@ -654,6 +659,45 @@ WfpShimRedirectBind(
 
     Endpoint->LocalAddress = RtlUlongByteSwap(Local->sin_addr.s_addr);
     Endpoint->LocalPort = RtlUshortByteSwap(Local->sin_port);
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+WfpShimRedirectBindV6(
+    _Inout_ PWFP_SHIM_ENDPOINT Endpoint,
+    _Inout_updates_all_(16) VOID *LocalAddress,
+    _Inout_ PULONG ScopeId)
+{
+    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_MAX] = {0};
+    FWPS_BIND_REQUEST0 BindRequest = {0};
+    SOCKADDR_IN6 *Local = (SOCKADDR_IN6 *)&BindRequest.localAddressAndPort;
+    FWP_BYTE_ARRAY16 Address;
+
+    if (WfpLayerFilters[FWPS_LAYER_ALE_BIND_REDIRECT_V6] == 0)
+        return TRUE;
+
+    Local->sin6_family = AF_INET6;
+    Local->sin6_port = RtlUshortByteSwap(Endpoint->LocalPort);
+    Local->sin6_scope_id = *ScopeId;
+    RtlCopyMemory(&Local->sin6_addr, LocalAddress, sizeof(Local->sin6_addr));
+    RtlCopyMemory(Address.byteArray16, LocalAddress, sizeof(Address.byteArray16));
+    Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_ADDRESS].value.type = FWP_BYTE_ARRAY16_TYPE;
+    Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_ADDRESS].value.byteArray16 = &Address;
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_ADDRESS_TYPE],
+                 Endpoint->WildcardAddress ? NlatUnspecified : NlatUnicast);
+    WfpSetValue16(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_LOCAL_PORT], Endpoint->LocalPort);
+    WfpSetValue8(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_IP_PROTOCOL], Endpoint->Protocol);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_FLAGS], 0);
+    WfpSetValue32(&Values[FWPS_FIELD_ALE_BIND_REDIRECT_V6_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+    if (!WfpAuthorize(FWPS_LAYER_ALE_BIND_REDIRECT_V6, Values, RTL_NUMBER_OF(Values),
+                      FWPS_FIELD_ALE_BIND_REDIRECT_V6_ALE_APP_ID, Endpoint->EndpointId,
+                      Endpoint->ProcessId, &BindRequest) || Local->sin6_family != AF_INET6)
+        return FALSE;
+
+    RtlCopyMemory(LocalAddress, &Local->sin6_addr, sizeof(Local->sin6_addr));
+    *ScopeId = Local->sin6_scope_id;
+    Endpoint->LocalPort = RtlUshortByteSwap(Local->sin6_port);
     return TRUE;
 }
 

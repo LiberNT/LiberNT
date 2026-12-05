@@ -694,9 +694,6 @@ static BOOLEAN AddrClassifyBind(
 {
   WFP_SHIM_ENDPOINT Endpoint;
 
-  if (Address->Type == IP_ADDRESS_V6 && !(DualStack && AddrIsUnspecified(Address)))
-    return TRUE;
-
   RtlZeroMemory(&Endpoint, sizeof(Endpoint));
   Endpoint.EndpointId = EndpointId;
   Endpoint.WildcardAddress = AddrIsUnspecified(Address);
@@ -708,6 +705,18 @@ static BOOLEAN AddrClassifyBind(
   Endpoint.LocalPort = WN2H(*Port);
   Endpoint.InterfaceType = (Endpoint.LocalAddress >> 24) == 127 ? IF_TYPE_SOFTWARE_LOOPBACK : IF_TYPE_ETHERNET_CSMACD;
   Endpoint.ProcessId = PsGetCurrentProcessId();
+
+  if (Address->Type == IP_ADDRESS_V6 && !(DualStack && Endpoint.WildcardAddress))
+  {
+    if (!Redirect)
+      return TRUE;
+
+    if (!WfpShimRedirectBindV6(&Endpoint, Address->Address.IPv6Address, &Address->ScopeId))
+      return FALSE;
+
+    *Port = WH2N(Endpoint.LocalPort);
+    return TRUE;
+  }
 
   if (!Redirect)
     return WfpShimAuthorizeBind(&Endpoint);

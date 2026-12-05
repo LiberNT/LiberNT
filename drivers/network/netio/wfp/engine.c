@@ -2856,7 +2856,8 @@ WfpClassify(
         {
             PWFP_BIND_CLASSIFICATION Request = NULL;
             const VOID *ClassifyContext = NULL;
-            if (LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 && LayerData != NULL)
+            if ((LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V4 ||
+                 LayerId == FWPS_LAYER_ALE_BIND_REDIRECT_V6) && LayerData != NULL)
             {
                 Request = WfpCreateBindRequest(LayerData, Filter->Runtime.filterId, RightsBefore);
                 ClassifyContext = Request != NULL ? (const VOID *)Request : &WfpUnavailableBindContext;
