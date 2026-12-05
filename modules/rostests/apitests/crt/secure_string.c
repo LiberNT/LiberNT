@@ -202,6 +202,18 @@ START_TEST(secure_string)
         static const wchar_t wcount0err[]={0,L'b',L'c',L'd',L'e',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
         static const wchar_t wxx2[]={L'x',L'x',L'c',L'd',L'e',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
         static const wchar_t wonex[]={L'x',0,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const char cszero[]={0,0,0,0,0,0,0,0x55,0x55,0x55,0x55,0x55};
+        static const char cszero1[]={0,'b','c','d','e','f',0,0x55,0x55,0x55,0x55,0x55};
+        static const char cszero3[]={0,0,0,'d','e','f',0,0x55,0x55,0x55,0x55,0x55};
+        static const char sx5[]={'x','x','x','x','x','f',0,0x55,0x55,0x55,0x55,0x55};
+        static const char cqxxerr[]={0,'x','x','q','q','q','q','q',0x55,0x55,0x55,0x55};
+        static const char cq0err[]={0,'q','q','q','q','q','q','q',0x55,0x55,0x55,0x55};
+        static const wchar_t wszero[]={0,0,0,0,0,0,0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t wszero1[]={0,L'b',L'c',L'd',L'e',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t wszero3[]={0,0,0,L'd',L'e',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t wx5[]={L'x',L'x',L'x',L'x',L'x',L'f',0,0x5555,0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t wqxxerr[]={0,L'x',L'x',L'q',L'q',L'q',L'q',L'q',0x5555,0x5555,0x5555,0x5555};
+        static const wchar_t wq0err[]={0,L'q',L'q',L'q',L'q',L'q',L'q',L'q',0x5555,0x5555,0x5555,0x5555};
 #define SABCDEF fillc(c);memcpy(c,"abcdef",7)
 #define SWABCDEF fillw(w);memcpy(w,L"abcdef",7*sizeof(wchar_t))
 #define SET8(setup,size,val,expect,exp) do{setup;errno=0;r=p_strset_s(c,size,val);e=errno;chk8("strset-" #expect,r,e,expect,c,exp,12);}while(0)
@@ -235,6 +247,21 @@ START_TEST(secure_string)
         errno=0;r=p_wcsset_s(NULL,1,L'x');e=errno;ok(r==EINVAL,"wcsset-null ret=%d\n",r);ok(e==EINVAL,"wcsset-null errno=%d\n",e);
         errno=0;r=p_wcsnset_s(NULL,1,L'x',1);e=errno;ok(r==EINVAL,"wcsnset-null ret=%d\n",r);ok(e==EINVAL,"wcsnset-null errno=%d\n",e);
         errno=0;r=p_wcsnset_s(NULL,0,L'x',0);e=errno;ok(r==0,"wcsnset-null000 ret=%d\n",r);ok(e==0,"wcsnset-null000 errno=%d\n",e);
+        SET8(SABCDEF,7,0,0,cszero);NSET8(SABCDEF,7,0,1,0,cszero1);NSET8(SABCDEF,7,0,3,0,cszero3);NSET8(SABCDEF,7,0,10,0,cszero);
+        NSET8(SABCDEF,6,'x',5,EINVAL,serrset);NSET8(SABCDEF,6,'x',6,EINVAL,serrset);NSET8(SABCDEF,7,'x',5,0,sx5);NSET8(SABCDEF,10,'x',9,0,sx);
+        SETW(SWABCDEF,7,0,0,wszero);NSETW(SWABCDEF,7,0,1,0,wszero1);NSETW(SWABCDEF,7,0,3,0,wszero3);NSETW(SWABCDEF,7,0,10,0,wszero);
+        NSETW(SWABCDEF,6,L'x',5,EINVAL,werrset);NSETW(SWABCDEF,6,L'x',6,EINVAL,werrset);NSETW(SWABCDEF,7,L'x',5,0,wx5);NSETW(SWABCDEF,10,L'x',9,0,wx);
+        SET8(SZ,0,'x',EINVAL,czerofill);SETW(SWZ,0,L'x',EINVAL,wzerofill);
+        NSET8(SQ,4,'x',10,EINVAL,cqxxerr);NSET8(SQ,4,'x',0,EINVAL,cq0err);SET8(SQ,4,'x',EINVAL,cqxxerr);
+        NSETW(SWQ,4,L'x',10,EINVAL,wqxxerr);NSETW(SWQ,4,L'x',0,EINVAL,wq0err);SETW(SWQ,4,L'x',EINVAL,wqxxerr);
+        SABCDEF;errno=7;r=p_strnset_s(c,6,'x',2);e=errno;chk8e("strnset-unterm-errno",r,e,EINVAL,EINVAL,c,serrnset,12);
+        SWABCDEF;errno=7;r=p_wcsnset_s(w,6,L'x',2);e=errno;chkwe("wcsnset-unterm-errno",r,e,EINVAL,EINVAL,w,werrnset,12);
+        SABCDEF;errno=7;r=p_strnset_s(c,7,'x',0);e=errno;chk8e("strnset-count0-errno",r,e,7,0,c,abcdef,12);
+        SWABCDEF;errno=7;r=p_wcsnset_s(w,7,L'x',0);e=errno;chkwe("wcsnset-count0-errno",r,e,7,0,w,wabcdef,12);
+        errno=7;r=p_strnset_s(NULL,0,'x',0);e=errno;ok(r==0,"strnset-null000-errno ret=%d\n",r);ok(e==7,"strnset-null000-errno errno=%d\n",e);
+        errno=7;r=p_wcsnset_s(NULL,0,L'x',0);e=errno;ok(r==0,"wcsnset-null000-errno ret=%d\n",r);ok(e==7,"wcsnset-null000-errno errno=%d\n",e);
+        errno=7;r=p_strset_s(NULL,1,'x');e=errno;ok(r==EINVAL,"strset-null-errno ret=%d\n",r);ok(e==EINVAL,"strset-null-errno errno=%d\n",e);
+        errno=7;r=p_wcsset_s(NULL,1,L'x');e=errno;ok(r==EINVAL,"wcsset-null-errno ret=%d\n",r);ok(e==EINVAL,"wcsset-null-errno errno=%d\n",e);
 #undef SET8
 #undef NSET8
 #undef SETW
