@@ -6708,6 +6708,11 @@ INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count 
         return 0;
     }
 #endif
+    if (!count)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return 0;
+    }
     return get_locale_info( system_locale, system_lcid, LOCALE_SNAME, name, count );
 }
 
@@ -6860,6 +6865,8 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
 {
+    DWORD pos;
+
 #ifdef __REACTOS__
     if (len < 0 || (len && !name))
     {
@@ -6867,7 +6874,14 @@ INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
         return 0;
     }
 #endif
-    return get_locale_info( user_locale, user_lcid, LOCALE_SNAME, name, len );
+    pos = get_locale_name_pos( user_locale, user_lcid );
+    if (len <= locale_strings[pos])
+    {
+        if (len > 0) lstrcpynW( name, locale_strings + pos + 1, len );
+        SetLastError( ERROR_CANNOT_COPY );
+        return 0;
+    }
+    return locale_return_string( pos, LOCALE_SNAME, name, len );
 }
 
 #ifndef __REACTOS__
