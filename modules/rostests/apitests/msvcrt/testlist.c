@@ -117,6 +117,7 @@ extern void func__strset(void);
 extern void func__wcsrev(void);
 extern void func__wcsset(void);
 extern void func__wcsnset(void);
+extern void func_secure_fltcvt(void);
 extern void func_secure_string(void);
 extern void func_secure_memory(void);
 extern void func_secure_case(void);
@@ -329,6 +330,7 @@ const struct test winetest_testlist[] =
     { "_wcsrev", func__wcsrev },
     { "_wcsset", func__wcsset },
     { "_wcsnset", func__wcsnset },
+    { "secure_fltcvt", func_secure_fltcvt },
     { "secure_string", func_secure_string },
     { "secure_memory", func_secure_memory },
     { "secure_case", func_secure_case },
