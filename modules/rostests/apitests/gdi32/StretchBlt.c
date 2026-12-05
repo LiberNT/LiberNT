@@ -1039,10 +1039,85 @@ static void test_StretchBlt_CoordinateSpace(void)
     DeleteDC(hdcSrc);
 }
 
+/* Only destination pixels whose sample lands inside the source surface are drawn */
+static void test_StretchBlt_SourceOutsideSurface(void)
+{
+    static const struct
+    {
+        int xDest, yDest, cxDest, cyDest;
+        int xSrc, ySrc, cxSrc, cySrc;
+        int firstX, firstY, cx, cy;
+        int srcX, srcY, stepX, stepY;
+    } tests[] =
+    {
+        { 0, 0, 2, 2, 14, 0, 4, 4, 0, 0, 1, 2, 14, 0, 2, 2 },
+        { 0, 0, 4, 4, -10, 0, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 4, 8, 0, 0, 4, -4, 0, 6, 4, 2, 0, 0, 1, 0 },
+    };
+    BITMAPINFO bmi = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB } };
+    HDC hdcDst = CreateCompatibleDC(NULL), hdcSrc = CreateCompatibleDC(NULL);
+    HBITMAP hbmDst, hbmSrc, hbmOldDst, hbmOldSrc;
+    ULONG *dst, *src, expected;
+    UINT i, j, x, y, wrong;
+    BOOL ret;
+
+    hbmDst = CreateDIBSection(hdcDst, &bmi, DIB_RGB_COLORS, (void **)&dst, NULL, 0);
+    hbmSrc = CreateDIBSection(hdcSrc, &bmi, DIB_RGB_COLORS, (void **)&src, NULL, 0);
+    ok(hbmDst != NULL && hbmSrc != NULL, "CreateDIBSection failed\n");
+    if (hbmDst == NULL || hbmSrc == NULL)
+    {
+        if (hbmDst) DeleteObject(hbmDst);
+        if (hbmSrc) DeleteObject(hbmSrc);
+        DeleteDC(hdcDst);
+        DeleteDC(hdcSrc);
+        return;
+    }
+    hbmOldDst = SelectObject(hdcDst, hbmDst);
+    hbmOldSrc = SelectObject(hdcSrc, hbmSrc);
+
+    for (i = 0; i < ARRAYSIZE(tests); i++)
+    {
+        for (j = 0; j < 256; j++)
+        {
+            dst[j] = 0x00111111;
+            src[j] = 0x00010000 | ((j & 15) << 8) | (j >> 4);
+        }
+
+        ret = StretchBlt(hdcDst, tests[i].xDest, tests[i].yDest, tests[i].cxDest, tests[i].cyDest,
+                         hdcSrc, tests[i].xSrc, tests[i].ySrc, tests[i].cxSrc, tests[i].cySrc, SRCCOPY);
+        ok(ret, "%u: StretchBlt failed\n", i);
+
+        for (j = 0, wrong = 0; j < 256; j++)
+        {
+            x = j & 15;
+            y = j >> 4;
+            expected = 0x00111111;
+            if ((int)x >= tests[i].firstX && (int)x < tests[i].firstX + tests[i].cx &&
+                (int)y >= tests[i].firstY && (int)y < tests[i].firstY + tests[i].cy)
+            {
+                expected = 0x00010000 |
+                           ((tests[i].srcX + ((int)x - tests[i].firstX) * tests[i].stepX) << 8) |
+                           (tests[i].srcY + ((int)y - tests[i].firstY) * tests[i].stepY);
+            }
+            if (dst[j] != expected)
+                wrong++;
+        }
+        ok(wrong == 0, "%u: %u pixels differ\n", i, wrong);
+    }
+
+    SelectObject(hdcDst, hbmOldDst);
+    SelectObject(hdcSrc, hbmOldSrc);
+    DeleteObject(hbmDst);
+    DeleteObject(hbmSrc);
+    DeleteDC(hdcDst);
+    DeleteDC(hdcSrc);
+}
+
 START_TEST(StretchBlt)
 {
     test_StretchBlt_halftone();
     test_StretchBlt_CoordinateSpace();
+    test_StretchBlt_SourceOutsideSurface();
 
     trace("\n\n## Start of generalized StretchBlt tests.\n\n");
     test_StretchBlt();

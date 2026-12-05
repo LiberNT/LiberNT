@@ -1346,6 +1346,48 @@ IntStretchBltSourceRejected(
            IntStretchSpanOverlaps(yFirst, yLast, 0, psizl->cy);
 }
 
+/* A source span reaching outside the surface keeps the destination pixels whose sample lands inside it,
+   counted along both well-ordered spans, and their piece keeps the original orientation */
+static
+BOOL
+IntClipStretchSourceSpan(
+    _Inout_ LONG *plDst0,
+    _Inout_ LONG *plDst1,
+    _Inout_ LONG *plSrc0,
+    _Inout_ LONG *plSrc1,
+    _In_ LONG lSize)
+{
+    BOOL bDstFlip = (*plDst0 > *plDst1), bSrcFlip = (*plSrc0 > *plSrc1);
+    LONGLONG d0 = bDstFlip ? *plDst1 : *plDst0, d1 = bDstFlip ? *plDst0 : *plDst1;
+    LONGLONG s0 = bSrcFlip ? *plSrc1 : *plSrc0, s1 = bSrcFlip ? *plSrc0 : *plSrc1;
+    LONGLONG cxDst = d1 - d0, cxSrc = s1 - s0, a, b, k0, k1;
+
+    if (cxDst <= 0 || cxSrc <= 0 || (s0 >= 0 && s1 <= lSize))
+        return TRUE;
+
+    a = max(0, -s0);
+    b = min(cxSrc, (LONGLONG)lSize - s0);
+    if (a >= b)
+        return FALSE;
+    k0 = (a * cxDst + cxSrc - 1) / cxSrc;
+    k1 = min(cxDst, (b * cxDst + cxSrc - 1) / cxSrc);
+    if (k0 >= k1)
+        return FALSE;
+    ASSERT(d0 + k1 <= d1);
+    ASSERT(s0 + b <= lSize);
+
+    /* FIXME: pieces of stretches at a fractional ratio start one pixel off from Windows in some cases */
+    d1 = d0 + k1;
+    d0 = d0 + k0;
+    s1 = s0 + b;
+    s0 = s0 + a;
+    *plDst0 = (LONG)(bDstFlip ? d1 : d0);
+    *plDst1 = (LONG)(bDstFlip ? d0 : d1);
+    *plSrc0 = (LONG)(bSrcFlip ? s1 : s0);
+    *plSrc1 = (LONG)(bSrcFlip ? s0 : s1);
+    return TRUE;
+}
+
 BOOL
 NTAPI
 GreStretchBltMask(
@@ -1386,6 +1428,7 @@ GreStretchBltMask(
     ROP4 rop4;
     BOOL Case0000, Case0101, Case1010, CaseExcept;
     BOOL bHugeDest, bHugeSrc;
+    BOOL bSampled;
 
     rop4 = WIN32_ROP4_TO_ENG_ROP4(dwRop4);
 
@@ -1572,6 +1615,14 @@ GreStretchBltMask(
         SourceRect.bottom += DCSrc->ptlDCOrig.y;
     }
 
+    /* bSampled is cleared when no destination pixel samples the source surface */
+    /* TODO: clip masked stretches too, shifting the mask origin with the source */
+    bSampled = !UsesSource || UsesMask || !DCSrc->dclevel.pSurface ||
+               (IntClipStretchSourceSpan(&DestRect.left, &DestRect.right, &SourceRect.left, &SourceRect.right,
+                                         DCSrc->dclevel.pSurface->SurfObj.sizlBitmap.cx) &&
+                IntClipStretchSourceSpan(&DestRect.top, &DestRect.bottom, &SourceRect.top, &SourceRect.bottom,
+                                         DCSrc->dclevel.pSurface->SurfObj.sizlBitmap.cy));
+
     BrushOrigin = DCDest->ptlFillOrigin;
 
     /* Only prepare Source and Dest, hdcMask represents a DIB */
@@ -1622,7 +1673,11 @@ GreStretchBltMask(
           DestRect.left, DestRect.top, DestRect.right, DestRect.bottom);
 
     /* Perform the bitblt operation */
-    if (!UsesSource && !UsesMask)
+    if (!bSampled)
+    {
+        Status = TRUE;
+    }
+    else if (!UsesSource && !UsesMask)
     {
         /* Pattern and destination rops involve no source, so there is
            nothing to stretch: this is a plain rect operation */
