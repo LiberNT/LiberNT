@@ -382,11 +382,11 @@ _FUNCTION_ {
             zero_width = width_specified && width == 0;
             if (zero_width) {
                 if (*format != 'c' && *format != 'C' && *format != '[' &&
-                    *format != '%' && *format != 'n') {
+                    *format != 'n') {
                     while ((nch!=_EOF_) && _ISSPACE_(nch))
                         nch = _GETC_(file);
                 }
-                if (nch==_EOF_ && !rd && !conversion_done) {
+                if (*format != 'n' && nch==_EOF_ && !rd && !conversion_done) {
                     _UNLOCK_FILE_(file);
                     return _EOF_INPUT_RET;
                 }
