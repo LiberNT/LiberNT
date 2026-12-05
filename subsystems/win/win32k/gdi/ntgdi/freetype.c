@@ -7553,6 +7553,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
         /* Is lfHeight specified? */
         if (LogFont->lfHeight != 0)
         {
+
             if (labs(max(LogFont->lfHeight, -LONG_MAX)) < ScaledHeight)
             {
                 /* HeightBigger Penalty 600 */
@@ -7685,6 +7686,7 @@ GetFontPenalty(const LOGFONTW *               LogFont,
     }
 
     /* Is the candidate a non-vector font? */
+    /* FIXME: the vector height penalties are charged to raster fonts and compare a negative lfHeight as is */
     if (!(TM->tmPitchAndFamily & (TMPF_TRUETYPE | TMPF_VECTOR)))
     {
         if (LogFont->lfHeight != 0 && TM->tmHeight < LogFont->lfHeight)
@@ -7741,6 +7743,16 @@ GetFontPenalty(const LOGFONTW *               LogFont,
 
 #undef GOT_PENALTY
 
+/* Faces that tie on penalty go to the face of the ANSI_VAR_FONT stock font */
+static BOOL
+IntIsDefaultMappingFace(_In_ PFONTGDI FontGDI)
+{
+    FT_Face Face = FontGDI->SharedFace->Face;
+
+    return Face->family_name && _stricmp(Face->family_name, "MS Sans Serif") == 0;
+}
+
+
 static __inline VOID
 FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
                      const LOGFONTW *LogFont,
@@ -7780,7 +7792,9 @@ FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
                 continue;
 
             IntRequestFontSize(Match->Font, LogFont->lfWidth, LogFont->lfHeight);
-            if (*MatchPenalty == MAXULONG || Match->Penalty < *MatchPenalty)
+            if (*MatchPenalty == MAXULONG || Match->Penalty < *MatchPenalty ||
+                (Match->Penalty == *MatchPenalty && IntIsDefaultMappingFace(Match->Font) &&
+                 !IntIsDefaultMappingFace(ObjToGDI(*FontObj, FONT))))
             {
                 *FontObj = GDIToObj(Match->Font, FONT);
                 *MatchPenalty = Match->Penalty;
@@ -7826,7 +7840,9 @@ FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
             OldOtmSize = OtmSize;
 
             Penalty = GetFontPenalty(LogFont, Otm, Face->style_name);
-            if (!BestFont || Penalty < BestPenalty)
+            if (!BestFont || Penalty < BestPenalty ||
+                (Penalty == BestPenalty && IntIsDefaultMappingFace(FontGDI) &&
+                 !IntIsDefaultMappingFace(BestFont)))
             {
                 BestFont = FontGDI;
                 BestPenalty = Penalty;
@@ -7851,7 +7867,9 @@ FindBestFontFromList(FONTOBJ **FontObj, ULONG *MatchPenalty,
         Match->Penalty = BestPenalty;
     }
 
-    if (*MatchPenalty == MAXULONG || BestPenalty < *MatchPenalty)
+    if (*MatchPenalty == MAXULONG || BestPenalty < *MatchPenalty ||
+        (BestPenalty == *MatchPenalty && IntIsDefaultMappingFace(BestFont) &&
+         !IntIsDefaultMappingFace(ObjToGDI(*FontObj, FONT))))
     {
         *FontObj = GDIToObj(BestFont, FONT);
         *MatchPenalty = BestPenalty;
