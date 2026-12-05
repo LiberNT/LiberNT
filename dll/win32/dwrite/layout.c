@@ -2728,7 +2728,30 @@ static HRESULT layout_compute_effective_runs(struct dwrite_textlayout *layout)
     layout->metrics.left = is_rtl ? layout->metrics.layoutWidth - layout->metrics.width : 0.0f;
     layout->metrics.left -= layout_get_rtl_trailing_whitespace_width(layout);
     layout->metrics.top = 0.0f;
+#ifdef __REACTOS__
+    {
+        struct layout_effective_run *depth_run;
+        struct layout_line *depth_line;
+
+        layout->metrics.maxBidiReorderingDepth = 1;
+        LIST_FOR_EACH_ENTRY(depth_line, &layout->lines, struct layout_line, entry)
+        {
+            UINT8 low = 0xff, high = 0;
+
+            LIST_FOR_EACH_ENTRY(depth_run, &depth_line->runs, struct layout_effective_run, line_entry)
+            {
+                low = min(low, depth_run->bidi_level);
+                high = max(high, depth_run->bidi_level);
+            }
+            /* FIXME: the depth is taken as the span of bidi levels on a line */
+            if (high >= low)
+                layout->metrics.maxBidiReorderingDepth = max(layout->metrics.maxBidiReorderingDepth,
+                                                            (UINT32)(high - low + 1));
+        }
+    }
+#else
     layout->metrics.maxBidiReorderingDepth = 1; /* FIXME */
+#endif
 
     /* Add explicit underlined runs */
     run = layout_get_next_text_run(layout, NULL);
