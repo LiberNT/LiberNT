@@ -100,6 +100,7 @@ struct UConverter
 };
 
 #define ICU_NAME_MAX 64
+#define UCNV_MAX_CONVERTER_NAME_LENGTH 60
 
 #define IcuTestBit(Map, Byte) (((Map)[(Byte) >> 3] >> ((Byte) & 7)) & 1)
 #define IcuSetBit(Map, Byte) ((Map)[(Byte) >> 3] |= (BYTE)(1 << ((Byte) & 7)))
@@ -772,10 +773,15 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
     if (!Err || U_FAILURE(*Err))
         return NULL;
 
-    if (Name && (!*Name || *Name == ','))
+    if (Name)
     {
-        *Err = U_ILLEGAL_ARGUMENT_ERROR;
-        return NULL;
+        size_t Length = strcspn(Name, ",");
+
+        if (!Length || Length >= UCNV_MAX_CONVERTER_NAME_LENGTH)
+        {
+            *Err = U_ILLEGAL_ARGUMENT_ERROR;
+            return NULL;
+        }
     }
 
     Info = Name ? IcuFindCodePage(Name, ',', Err) : IcuGetDefaultCodePage();
@@ -802,31 +808,24 @@ UConverter * U_EXPORT2 ucnv_open(const char *Name, UErrorCode *Err)
 
 UConverter * U_EXPORT2 ucnv_openU(const UChar *Name, UErrorCode *Err)
 {
-    char Local[ICU_NAME_MAX], *Narrow = Local;
-    UConverter *Converter;
-    size_t Length;
+    char Narrow[UCNV_MAX_CONVERTER_NAME_LENGTH];
+    size_t Index;
 
-    if (!Name || !Err || U_FAILURE(*Err))
+    if (!Err || U_FAILURE(*Err))
+        return NULL;
+    if (!Name)
         return ucnv_open(NULL, Err);
 
-    Length = wcslen(Name);
-    if (Length >= sizeof(Local))
+    for (Index = 0; Index < sizeof(Narrow) - 1 && Name[Index]; ++Index)
+        Narrow[Index] = Name[Index] <= 0x7f ? (char)Name[Index] : '-';
+    if (Name[Index])
     {
-        Narrow = HeapAlloc(GetProcessHeap(), 0, Length + 1);
-        if (!Narrow)
-        {
-            *Err = U_MEMORY_ALLOCATION_ERROR;
-            return NULL;
-        }
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return NULL;
     }
 
-    for (size_t Index = 0; Index < Length; ++Index)
-        Narrow[Index] = Name[Index] <= 0x7f ? (char)Name[Index] : '-';
-    Narrow[Length] = '\0';
-    Converter = ucnv_open(Narrow, Err);
-    if (Narrow != Local)
-        HeapFree(GetProcessHeap(), 0, Narrow);
-    return Converter;
+    Narrow[Index] = '\0';
+    return ucnv_open(Narrow, Err);
 }
 
 void U_EXPORT2 ucnv_close(UConverter *Cnv)

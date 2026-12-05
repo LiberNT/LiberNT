@@ -816,6 +816,46 @@ static void TestWideConverterNames(HMODULE Icu, HMODULE Forward)
     }
 }
 
+static void TestConverterNameLengths(HMODULE Icu)
+{
+    static const UINT Lengths[] = {59, 60, 64, 128};
+    PFN_UCNV_OPEN_U OpenWide = Icu ? (PFN_UCNV_OPEN_U)GetProcAddress(Icu, "ucnv_openU") : NULL;
+
+    for (UINT Options = 0; Options < 2; ++Options)
+    {
+        for (UINT Index = 0; Index < ARRAYSIZE(Lengths); ++Index)
+        {
+            char Narrow[129];
+            WCHAR Wide[129];
+            UINT Length = Lengths[Index];
+            int32_t Status = 0, WideStatus = 0;
+            BOOL FitsWide = Length < 60;
+            BOOL FitsNarrow = Options || FitsWide;
+
+            for (UINT Byte = 0; Byte < Length; ++Byte)
+            {
+                char Value = '-';
+
+                if (Byte < 5) Value = "UTF-8"[Byte];
+                else if (Options) Value = Byte == 5 ? ',' : 'x';
+                Narrow[Byte] = Value;
+                Wide[Byte] = Value;
+            }
+            Narrow[Length] = 0;
+            Wide[Length] = 0;
+
+            UConverter *Converter = pucnv_open ? pucnv_open(Narrow, &Status) : NULL;
+            UConverter *WideConverter = OpenWide ? OpenWide(Wide, &WideStatus) : NULL;
+            ok(pucnv_open && (Converter != NULL) == FitsNarrow && Status == (FitsNarrow ? 0 : 1),
+               "Narrow name of size %u with options %u returned %p, status %d\n", Length, Options, Converter, Status);
+            ok(OpenWide && (WideConverter != NULL) == FitsWide && WideStatus == (FitsWide ? 0 : 1),
+               "Wide name of size %u with options %u returned %p, status %d\n", Length, Options, WideConverter, WideStatus);
+            if (Converter && pucnv_close) pucnv_close(Converter);
+            if (WideConverter && pucnv_close) pucnv_close(WideConverter);
+        }
+    }
+}
+
 START_TEST(converter_metadata)
 {
     HMODULE Icu = LoadLibraryA("icu.dll");
@@ -847,6 +887,7 @@ START_TEST(converter_metadata)
     TestAnsiMimeLabels(Icu);
     TestDefaultConverterSetting(Icu, Forward);
     TestWideConverterNames(Icu, Forward);
+    TestConverterNameLengths(Icu);
     if (Forward) FreeLibrary(Forward);
     if (Icu) FreeLibrary(Icu);
 }
