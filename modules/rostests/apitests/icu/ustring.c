@@ -395,6 +395,7 @@ static void TestStandardConverterLabels(HMODULE Icu)
         {"ISO-8859-9", "ISO_8859-9:1989"},
         {"ISO-8859-13", "ISO-8859-13"},
         {"ISO-8859-15", "ISO-8859-15"},
+        {"US-ASCII", "ANSI_X3.4-1968"},
     };
     PFN_UCNV_STANDARD_NAME StandardName =
         Icu ? (PFN_UCNV_STANDARD_NAME)GetProcAddress(Icu, "ucnv_getStandardName") : NULL;
