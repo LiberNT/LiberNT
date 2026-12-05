@@ -21,6 +21,7 @@ typedef struct _ICU_CODEPAGE
 {
     const char *Name;
     UINT CodePage;
+    int32_t Ccsid;
     const char *Mime;
     const char *Iana;
     const char *Aliases;
@@ -29,49 +30,49 @@ typedef struct _ICU_CODEPAGE
 /* Aliases are NUL separated; names compare without case or punctuation. */
 static const ICU_CODEPAGE IcuCodePages[] =
 {
-    { "UTF-8", CP_UTF8, "UTF-8", "UTF-8", "unicode-1-1-utf-8\0" },
-    { "US-ASCII", 20127, "US-ASCII", "ANSI_X3.4-1968", "ascii\0ansi_x3.4-1968\0iso646-us\0us\0csascii\0" },
-    { "ISO-8859-1", 28591, "ISO-8859-1", "ISO_8859-1:1987", "latin1\0l1\0iso_8859-1:1987\0csisolatin1\0" },
-    { "ISO-8859-2", 28592, "ISO-8859-2", "ISO_8859-2:1987", "latin2\0l2\0iso_8859-2:1987\0csisolatin2\0" },
-    { "ISO-8859-3", 28593, "ISO-8859-3", "ISO_8859-3:1988", "latin3\0l3\0iso_8859-3:1988\0csisolatin3\0" },
-    { "ISO-8859-4", 28594, "ISO-8859-4", "ISO_8859-4:1988", "latin4\0l4\0iso_8859-4:1988\0csisolatin4\0" },
-    { "ISO-8859-5", 28595, "ISO-8859-5", "ISO_8859-5:1988", "cyrillic\0iso_8859-5:1988\0csisolatincyrillic\0" },
-    { "ISO-8859-6", 28596, "ISO-8859-6", "ISO_8859-6:1987", "arabic\0iso_8859-6:1987\0csisolatinarabic\0" },
-    { "ISO-8859-7", 28597, "ISO-8859-7", "ISO_8859-7:1987", "greek\0greek8\0iso_8859-7:1987\0csisolatingreek\0" },
-    { "ISO-8859-8", 28598, "ISO-8859-8", "ISO_8859-8:1988", "hebrew\0iso_8859-8:1988\0csisolatinhebrew\0" },
-    { "ISO-8859-9", 28599, "ISO-8859-9", "ISO_8859-9:1989", "latin5\0l5\0iso_8859-9:1989\0csisolatin5\0" },
-    { "ISO-8859-13", 28603, "ISO-8859-13", "ISO-8859-13", "latin7\0" },
-    { "ISO-8859-15", 28605, "ISO-8859-15", "ISO-8859-15", "latin9\0latin-9\0" },
-    { "windows-1250", 1250, "windows-1250", "windows-1250", "" },
-    { "windows-1251", 1251, "windows-1251", "windows-1251", "" },
-    { "windows-1252", 1252, "windows-1252", "windows-1252", "" },
-    { "windows-1253", 1253, "windows-1253", "windows-1253", "" },
-    { "windows-1254", 1254, "windows-1254", "windows-1254", "" },
-    { "windows-1255", 1255, "windows-1255", "windows-1255", "" },
-    { "windows-1256", 1256, "windows-1256", "windows-1256", "" },
-    { "windows-1257", 1257, "windows-1257", "windows-1257", "" },
-    { "windows-1258", 1258, "windows-1258", "windows-1258", "" },
-    { "windows-874", 874, NULL, "windows-874", "tis-620\0" },
-    { "IBM437", 437, NULL, "IBM437", "cspc8codepage437\0" },
-    { "IBM850", 850, NULL, "IBM850", "cspc850multilingual\0" },
-    { "IBM852", 852, NULL, "IBM852", "cspcp852\0" },
-    { "IBM855", 855, NULL, "IBM855", "csibm855\0" },
-    { "IBM857", 857, NULL, "IBM857", "csibm857\0" },
-    { "IBM860", 860, NULL, "IBM860", "csibm860\0" },
-    { "IBM861", 861, NULL, "IBM861", "csibm861\0" },
-    { "IBM862", 862, NULL, "IBM862", "cspc862latinhebrew\0" },
-    { "IBM863", 863, NULL, "IBM863", "csibm863\0" },
-    { "IBM864", 864, NULL, "IBM864", "csibm864\0" },
-    { "IBM865", 865, NULL, "IBM865", "csibm865\0" },
-    { "IBM866", 866, NULL, "IBM866", "csibm866\0" },
-    { "IBM869", 869, NULL, "IBM869", "cp-gr\0csibm869\0" },
-    { "KOI8-R", 20866, "KOI8-R", "KOI8-R", "cskoi8r\0" },
-    { "KOI8-U", 21866, "KOI8-U", "KOI8-U", "" },
-    { "macintosh", 10000, NULL, "macintosh", "mac\0csmacintosh\0macroman\0" },
-    { "Shift_JIS", 932, "Shift_JIS", "Shift_JIS", "ms_kanji\0csshiftjis\0windows-31j\0cswindows31j\0sjis\0" },
-    { "GBK", 936, "GBK", "GBK", "gb2312\0csgb2312\0" },
-    { "windows-949", 949, NULL, "KS_C_5601-1987", "ks_c_5601-1989\0korean\0csksc56011987\0uhc\0" },
-    { "Big5", 950, "Big5", "Big5", "csbig5\0x-big5\0" },
+    { "UTF-8", CP_UTF8, 1208, "UTF-8", "UTF-8", "unicode-1-1-utf-8\0" },
+    { "US-ASCII", 20127, 367, "US-ASCII", "ANSI_X3.4-1968", "ascii\0ansi_x3.4-1968\0iso646-us\0us\0csascii\0" },
+    { "ISO-8859-1", 28591, 819, "ISO-8859-1", "ISO_8859-1:1987", "latin1\0l1\0iso_8859-1:1987\0csisolatin1\0" },
+    { "ISO-8859-2", 28592, 912, "ISO-8859-2", "ISO_8859-2:1987", "latin2\0l2\0iso_8859-2:1987\0csisolatin2\0" },
+    { "ISO-8859-3", 28593, 913, "ISO-8859-3", "ISO_8859-3:1988", "latin3\0l3\0iso_8859-3:1988\0csisolatin3\0" },
+    { "ISO-8859-4", 28594, 914, "ISO-8859-4", "ISO_8859-4:1988", "latin4\0l4\0iso_8859-4:1988\0csisolatin4\0" },
+    { "ISO-8859-5", 28595, 915, "ISO-8859-5", "ISO_8859-5:1988", "cyrillic\0iso_8859-5:1988\0csisolatincyrillic\0" },
+    { "ISO-8859-6", 28596, 1089, "ISO-8859-6", "ISO_8859-6:1987", "arabic\0iso_8859-6:1987\0csisolatinarabic\0" },
+    { "ISO-8859-7", 28597, 9005, "ISO-8859-7", "ISO_8859-7:1987", "greek\0greek8\0iso_8859-7:1987\0csisolatingreek\0" },
+    { "ISO-8859-8", 28598, 5012, "ISO-8859-8", "ISO_8859-8:1988", "hebrew\0iso_8859-8:1988\0csisolatinhebrew\0" },
+    { "ISO-8859-9", 28599, 920, "ISO-8859-9", "ISO_8859-9:1989", "latin5\0l5\0iso_8859-9:1989\0csisolatin5\0" },
+    { "ISO-8859-13", 28603, 921, "ISO-8859-13", "ISO-8859-13", "latin7\0" },
+    { "ISO-8859-15", 28605, 923, "ISO-8859-15", "ISO-8859-15", "latin9\0latin-9\0" },
+    { "windows-1250", 1250, 5346, "windows-1250", "windows-1250", "" },
+    { "windows-1251", 1251, 5347, "windows-1251", "windows-1251", "" },
+    { "windows-1252", 1252, 5348, "windows-1252", "windows-1252", "" },
+    { "windows-1253", 1253, 5349, "windows-1253", "windows-1253", "" },
+    { "windows-1254", 1254, 5350, "windows-1254", "windows-1254", "" },
+    { "windows-1255", 1255, 9447, "windows-1255", "windows-1255", "" },
+    { "windows-1256", 1256, 9448, "windows-1256", "windows-1256", "" },
+    { "windows-1257", 1257, 9449, "windows-1257", "windows-1257", "" },
+    { "windows-1258", 1258, 5354, "windows-1258", "windows-1258", "" },
+    { "windows-874", 874, 0, NULL, "windows-874", "tis-620\0" },
+    { "IBM437", 437, 437, NULL, "IBM437", "cspc8codepage437\0" },
+    { "IBM850", 850, 850, NULL, "IBM850", "cspc850multilingual\0" },
+    { "IBM852", 852, 852, NULL, "IBM852", "cspcp852\0" },
+    { "IBM855", 855, 855, NULL, "IBM855", "csibm855\0" },
+    { "IBM857", 857, 857, NULL, "IBM857", "csibm857\0" },
+    { "IBM860", 860, 860, NULL, "IBM860", "csibm860\0" },
+    { "IBM861", 861, 861, NULL, "IBM861", "csibm861\0" },
+    { "IBM862", 862, 862, NULL, "IBM862", "cspc862latinhebrew\0" },
+    { "IBM863", 863, 863, NULL, "IBM863", "csibm863\0" },
+    { "IBM864", 864, 864, NULL, "IBM864", "csibm864\0" },
+    { "IBM865", 865, 865, NULL, "IBM865", "csibm865\0" },
+    { "IBM866", 866, 866, NULL, "IBM866", "csibm866\0" },
+    { "IBM869", 869, 869, NULL, "IBM869", "cp-gr\0csibm869\0" },
+    { "KOI8-R", 20866, 878, "KOI8-R", "KOI8-R", "cskoi8r\0" },
+    { "KOI8-U", 21866, 1168, "KOI8-U", "KOI8-U", "" },
+    { "macintosh", 10000, 0, NULL, "macintosh", "mac\0csmacintosh\0macroman\0" },
+    { "Shift_JIS", 932, 943, "Shift_JIS", "Shift_JIS", "ms_kanji\0csshiftjis\0windows-31j\0cswindows31j\0sjis\0" },
+    { "GBK", 936, 0, "GBK", "GBK", "gb2312\0csgb2312\0" },
+    { "windows-949", 949, 0, NULL, "KS_C_5601-1987", "ks_c_5601-1989\0korean\0csksc56011987\0uhc\0" },
+    { "Big5", 950, 0, "Big5", "Big5", "csbig5\0x-big5\0" },
 };
 
 struct UConverter
@@ -826,6 +827,19 @@ UBool U_EXPORT2 ucnv_isFixedWidth(const UConverter *Cnv, UErrorCode *Err)
 
     Type = ucnv_getType(Cnv);
     return Type == UCNV_SBCS || Type == UCNV_US_ASCII;
+}
+
+int32_t U_EXPORT2 ucnv_getCCSID(const UConverter *Cnv, UErrorCode *Err)
+{
+    if (!Err || U_FAILURE(*Err))
+        return -1;
+    if (!Cnv)
+    {
+        *Err = U_ILLEGAL_ARGUMENT_ERROR;
+        return -1;
+    }
+
+    return Cnv->Info->Ccsid;
 }
 
 const char * U_EXPORT2 ucnv_getName(const UConverter *Cnv, UErrorCode *Err)

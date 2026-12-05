@@ -16,6 +16,7 @@
 @ cdecl ucnv_fromUCountPending(ptr ptr)
 @ cdecl ucnv_fromUnicode(ptr ptr ptr ptr ptr ptr long ptr)
 @ cdecl ucnv_getAvailableName(long)
+@ cdecl ucnv_getCCSID(ptr ptr)
 @ cdecl ucnv_getDefaultName()
 @ cdecl ucnv_getFromUCallBack(ptr ptr ptr)
 @ cdecl ucnv_getMaxCharSize(ptr)
