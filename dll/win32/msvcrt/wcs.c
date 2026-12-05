@@ -2591,13 +2591,17 @@ INT CDECL wcsncpy_s( wchar_t *dst, size_t elem, const wchar_t *src, size_t count
     WCHAR *p = dst;
     BOOL truncate = (count == _TRUNCATE);
 
-    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
-    if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
     if (!count)
     {
+        if (!dst && !MSVCRT_CHECK_PMT(elem == 0)) return EINVAL;
+        if (!dst) return 0;
+        if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
         *dst = 0;
         return 0;
     }
+
+    if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
+    if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(src != NULL))
     {
         *dst = 0;
@@ -2677,12 +2681,6 @@ errno_t CDECL wcsncat_s(wchar_t *dst, size_t elem, const wchar_t *src, size_t co
 
     if (!MSVCRT_CHECK_PMT(dst != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(elem > 0)) return EINVAL;
-    if (count == 0) return 0;
-    if (!MSVCRT_CHECK_PMT(src != NULL))
-    {
-        *dst = 0;
-        return EINVAL;
-    }
 
     for (i = 0; i < elem; i++) if (!dst[i]) break;
 
@@ -2693,12 +2691,19 @@ errno_t CDECL wcsncat_s(wchar_t *dst, size_t elem, const wchar_t *src, size_t co
         return EINVAL;
     }
 
+    if (count == 0) return 0;
+    if (!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = 0;
+        return EINVAL;
+    }
+
     for (j = 0; (j + i) < elem; j++)
     {
         if(count == _TRUNCATE && j + i == elem - 1)
         {
             dst[j + i] = '\0';
-            return STRUNCATE;
+            return src[j] == '\0' ? 0 : STRUNCATE;
         }
         if(j == count || (dst[j + i] = src[j]) == '\0')
         {
