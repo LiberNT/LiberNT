@@ -467,6 +467,10 @@ SharedFace_Create(FT_Face Face, PSHARED_MEM Memory)
         Ptr->CmapFirst = 0;
         Ptr->CmapLast = 0;
 #endif
+        Ptr->VertCached = FALSE;
+        Ptr->Gsub = NULL;
+        Ptr->GsubSize = 0;
+        Ptr->VertFeature = 0;
         SharedFaceCache_Init(&Ptr->EnglishUS);
         SharedFaceCache_Init(&Ptr->UserLanguage);
 
@@ -583,6 +587,8 @@ SharedFace_Release(PSHARED_FACE Ptr, BOOL bDoLock)
         SharedMem_Release(Ptr->Memory);
         SharedFaceCache_Release(&Ptr->EnglishUS);
         SharedFaceCache_Release(&Ptr->UserLanguage);
+        if (Ptr->Gsub)
+            ExFreePoolWithTag(Ptr->Gsub, TAG_FONT);
         ExFreePoolWithTag(Ptr, TAG_FONT);
     }
 
@@ -5666,6 +5672,199 @@ get_glyph_index(FT_Face ft_face, UINT glyph)
     return FT_Get_Char_Index(ft_face, glyph);
 }
 
+#define GSUB_NO_COVERAGE MAXULONG
+
+/* Characters drawn upright in vertical text (Unicode Vertical_Orientation U and Tu) */
+static const struct
+{
+    WCHAR First;
+    WCHAR Last;
+} g_UprightInVertical[] =
+{
+    { 0x00A7, 0x00A7 }, { 0x00A9, 0x00A9 }, { 0x00AE, 0x00AE }, { 0x00B1, 0x00B1 },
+    { 0x00BC, 0x00BE }, { 0x00D7, 0x00D7 }, { 0x00F7, 0x00F7 }, { 0x02EA, 0x02EB },
+    { 0x1100, 0x11FF }, { 0x1401, 0x167F }, { 0x18B0, 0x18FF }, { 0x2016, 0x2016 },
+    { 0x2020, 0x2021 }, { 0x2030, 0x2031 }, { 0x203B, 0x203C }, { 0x2042, 0x2042 },
+    { 0x2047, 0x2049 }, { 0x2051, 0x2051 }, { 0x2065, 0x2065 }, { 0x20DD, 0x20E0 },
+    { 0x20E2, 0x20E4 }, { 0x2100, 0x2101 }, { 0x2103, 0x2109 }, { 0x210F, 0x210F },
+    { 0x2113, 0x2114 }, { 0x2116, 0x2117 }, { 0x211E, 0x2123 }, { 0x2125, 0x2125 },
+    { 0x2127, 0x2127 }, { 0x2129, 0x2129 }, { 0x212E, 0x212E }, { 0x2135, 0x213F },
+    { 0x2145, 0x214A }, { 0x214C, 0x214D }, { 0x214F, 0x2189 }, { 0x218C, 0x218F },
+    { 0x221E, 0x221E }, { 0x2234, 0x2235 }, { 0x2300, 0x2307 }, { 0x230C, 0x231F },
+    { 0x2324, 0x2328 }, { 0x232B, 0x232B }, { 0x237D, 0x239A }, { 0x23BE, 0x23CD },
+    { 0x23CF, 0x23CF }, { 0x23D1, 0x23DB }, { 0x23E2, 0x2422 }, { 0x2424, 0x24FF },
+    { 0x25A0, 0x2619 }, { 0x2620, 0x2767 }, { 0x2776, 0x2793 }, { 0x2B12, 0x2B2F },
+    { 0x2B50, 0x2B59 }, { 0x2B97, 0x2B97 }, { 0x2BB8, 0x2BD1 }, { 0x2BD3, 0x2BEB },
+    { 0x2BF0, 0x2BFF }, { 0x2E50, 0x2E51 }, { 0x2E80, 0x3007 }, { 0x3012, 0x3013 },
+    { 0x3020, 0x302F }, { 0x3031, 0x309F }, { 0x30A1, 0x30FB }, { 0x30FD, 0xA4CF },
+    { 0xA960, 0xA97F }, { 0xAC00, 0xD7FF }, { 0xE000, 0xFAFF }, { 0xFE10, 0xFE1F },
+    { 0xFE30, 0xFE48 }, { 0xFE50, 0xFE57 }, { 0xFE5F, 0xFE62 }, { 0xFE67, 0xFE6F },
+    { 0xFF01, 0xFF07 }, { 0xFF0A, 0xFF0C }, { 0xFF0E, 0xFF19 }, { 0xFF1F, 0xFF3A },
+    { 0xFF3C, 0xFF3C }, { 0xFF3E, 0xFF3E }, { 0xFF40, 0xFF5A }, { 0xFFE0, 0xFFE2 },
+    { 0xFFE4, 0xFFE7 }, { 0xFFF0, 0xFFF8 }, { 0xFFFC, 0xFFFD },
+};
+
+static BOOL
+IntIsUprightInVertical(_In_ WCHAR Char)
+{
+    ULONG Low = 0, High = RTL_NUMBER_OF(g_UprightInVertical);
+
+    while (Low < High)
+    {
+        ULONG Middle = (Low + High) / 2;
+
+        if (Char < g_UprightInVertical[Middle].First)
+            High = Middle;
+        else if (Char > g_UprightInVertical[Middle].Last)
+            Low = Middle + 1;
+        else
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static ULONG
+IntGsubWord(_In_ PSHARED_FACE SharedFace, _In_ ULONG Offset)
+{
+    if (Offset > SharedFace->GsubSize || SharedFace->GsubSize - Offset < 2)
+        return 0;
+    return (SharedFace->Gsub[Offset] << 8) | SharedFace->Gsub[Offset + 1];
+}
+
+static VOID
+IntLoadVerticalFeature(_Inout_ PSHARED_FACE SharedFace)
+{
+    static const char Tags[][4] = { { 'v', 'r', 't', '2' }, { 'v', 'e', 'r', 't' } };
+    FT_ULong Size = 0;
+    PBYTE Gsub;
+    ULONG FeatureList, Count, Tag, i;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+    ASSERT(!SharedFace->VertCached);
+
+    SharedFace->VertCached = TRUE;
+    if (FT_Load_Sfnt_Table(SharedFace->Face, TTAG_GSUB, 0, NULL, &Size) || Size < 10 || Size > MAXLONG)
+        return;
+
+    Gsub = ExAllocatePoolWithTag(PagedPool, Size, TAG_FONT);
+    if (!Gsub)
+        return;
+    if (FT_Load_Sfnt_Table(SharedFace->Face, TTAG_GSUB, 0, Gsub, &Size))
+    {
+        ExFreePoolWithTag(Gsub, TAG_FONT);
+        return;
+    }
+    SharedFace->Gsub = Gsub;
+    SharedFace->GsubSize = (ULONG)Size;
+
+    FeatureList = IntGsubWord(SharedFace, 6);
+    if (!FeatureList)
+        return;
+    Count = IntGsubWord(SharedFace, FeatureList);
+    for (Tag = 0; Tag < RTL_NUMBER_OF(Tags); Tag++)
+    {
+        for (i = 0; i < Count; i++)
+        {
+            ULONG Record = FeatureList + 2 + i * 6;
+
+            if (Record > SharedFace->GsubSize || SharedFace->GsubSize - Record < 6)
+                break;
+            if (RtlEqualMemory(Gsub + Record, Tags[Tag], 4))
+            {
+                SharedFace->VertFeature = FeatureList + IntGsubWord(SharedFace, Record + 4);
+                return;
+            }
+        }
+    }
+}
+
+static ULONG
+IntGsubCoverageIndex(_In_ PSHARED_FACE SharedFace, _In_ ULONG Coverage, _In_ FT_UInt Glyph)
+{
+    ULONG Format = IntGsubWord(SharedFace, Coverage);
+    ULONG Count = IntGsubWord(SharedFace, Coverage + 2);
+    ULONG i;
+
+    if (Format == 1)
+    {
+        for (i = 0; i < Count; i++)
+        {
+            if (IntGsubWord(SharedFace, Coverage + 4 + i * 2) == Glyph)
+                return i;
+        }
+    }
+    else if (Format == 2)
+    {
+        for (i = 0; i < Count; i++)
+        {
+            ULONG Range = Coverage + 4 + i * 6;
+            ULONG First = IntGsubWord(SharedFace, Range);
+            ULONG Last = IntGsubWord(SharedFace, Range + 2);
+
+            if (Glyph >= First && Glyph <= Last)
+                return IntGsubWord(SharedFace, Range + 4) + (Glyph - First);
+        }
+    }
+    return GSUB_NO_COVERAGE;
+}
+
+/* Applies the single substitutions of the vrt2 or vert feature, as a vertical face does */
+static FT_UInt
+IntGetVerticalGlyph(_Inout_ PSHARED_FACE SharedFace, _In_ FT_UInt Glyph)
+{
+    ULONG LookupList, LookupCount, i;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    if (!SharedFace->VertCached)
+        IntLoadVerticalFeature(SharedFace);
+    if (!SharedFace->VertFeature)
+        return Glyph;
+
+    LookupList = IntGsubWord(SharedFace, 8);
+    LookupCount = IntGsubWord(SharedFace, SharedFace->VertFeature + 2);
+    for (i = 0; i < LookupCount; i++)
+    {
+        ULONG Index = IntGsubWord(SharedFace, SharedFace->VertFeature + 4 + i * 2);
+        ULONG Lookup = LookupList + IntGsubWord(SharedFace, LookupList + 2 + Index * 2);
+        ULONG Type = IntGsubWord(SharedFace, Lookup);
+        ULONG SubCount = IntGsubWord(SharedFace, Lookup + 4);
+        ULONG j;
+
+        for (j = 0; j < SubCount; j++)
+        {
+            ULONG Sub = Lookup + IntGsubWord(SharedFace, Lookup + 6 + j * 2);
+            ULONG SubType = Type;
+            ULONG Format, Coverage;
+
+            if (SubType == 7 && IntGsubWord(SharedFace, Sub) == 1)
+            {
+                /* Extension subtable: the real subtable lies at a 32-bit offset */
+                SubType = IntGsubWord(SharedFace, Sub + 2);
+                Sub += (IntGsubWord(SharedFace, Sub + 4) << 16) | IntGsubWord(SharedFace, Sub + 6);
+            }
+            if (SubType != 1)
+                continue;
+
+            Format = IntGsubWord(SharedFace, Sub);
+            Coverage = IntGsubCoverageIndex(SharedFace, Sub + IntGsubWord(SharedFace, Sub + 2), Glyph);
+            if (Coverage == GSUB_NO_COVERAGE)
+                continue;
+            if (Format == 1)
+            {
+                Glyph = (Glyph + (SHORT)IntGsubWord(SharedFace, Sub + 4)) & 0xFFFF;
+                break;
+            }
+            if (Format == 2 && Coverage < IntGsubWord(SharedFace, Sub + 4))
+            {
+                Glyph = IntGsubWord(SharedFace, Sub + 6 + Coverage * 2);
+                break;
+            }
+        }
+    }
+    return Glyph;
+}
+
 static inline BOOL
 IntIsRasterFace(FT_Face face)
 {
@@ -5743,6 +5942,7 @@ FontLink_Chain_FindGlyph(
     FT_Face face;
 
     // Try the default font at first
+    /* FIXME: text drawn with a vertical (@) face neither substitutes vertical forms nor turns upright glyphs */
     index = get_glyph_index_flagged(pChain->pDefFace, code, fCodeAsIndex);
     if (index)
     {
@@ -5934,11 +6134,13 @@ ftGdiGetGlyphOutline(
     DWORD width, height, pitch, needed = 0;
     FT_Bitmap ft_bitmap;
     FT_Error error;
-    INT left, right, top = 0, bottom = 0;
+    INT left, right, top = 0, bottom = 0, boxLeft, boxTop;
     FT_Int load_flags = FT_LOAD_IGNORE_GLOBAL_ADVANCE_WIDTH;
     FLOATOBJ eM11, widthRatio, eTemp;
-    FT_Matrix mat, transMat = identityMat;
+    FT_Matrix mat, transMat = identityMat, horiMat = identityMat;
     BOOL needsTransform = FALSE;
+    BOOL bVertical = FALSE;
+    LONG OtmDescent;
     BOOL bEmuBold;
     INT orientation;
     LONG aveWidth;
@@ -5999,12 +6201,21 @@ ftGdiGetGlyphOutline(
         EngSetLastError(ERROR_GEN_FAILURE);
         return GDI_ERROR;
     }
+    OtmDescent = potm->otmDescent;
     IntMatrixFromMx(&mat, DC_pmxWorldToDevice(dc));
     FT_Set_Transform(ft_face, &mat, NULL);
 
     TEXTOBJ_UnlockText(TextObj);
 
     glyph_index = get_glyph_index_flagged(ft_face, wch, (iFormat & GGO_GLYPH_INDEX));
+    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index && FT_IS_SCALABLE(ft_face))
+    {
+        FT_UInt HoriIndex = glyph_index;
+
+        /* A vertical face turns the vertical form of a glyph, or an upright character */
+        glyph_index = IntGetVerticalGlyph(FontGDI->SharedFace, glyph_index);
+        bVertical = (glyph_index != HoriIndex) || IntIsUprightInVertical(wch);
+    }
     iFormat &= ~GGO_GLYPH_INDEX;
 
     if (orientation || (iFormat != GGO_METRICS && iFormat != GGO_BITMAP) || aveWidth ||
@@ -6106,6 +6317,17 @@ ftGdiGetGlyphOutline(
         needsTransform = TRUE;
     }
 
+    /* The matrix without the vertical turn places the glyph and its advance */
+    horiMat = transMat;
+
+    /* Vertical turn: 90 degrees counter-clockwise */
+    if (bVertical)
+    {
+        static const FT_Matrix VerticalMat = { 0, -(1 << 16), 1 << 16, 0 };
+        FT_Matrix_Multiply(&VerticalMat, &transMat);
+        needsTransform = TRUE;
+    }
+
     /* World transform */
     {
         FT_Matrix ftmatrix;
@@ -6117,6 +6339,7 @@ ftGdiGetGlyphOutline(
         if (memcmp(&ftmatrix, &identityMat, sizeof(identityMat)) != 0)
         {
             FT_Matrix_Multiply(&ftmatrix, &transMat);
+            FT_Matrix_Multiply(&ftmatrix, &horiMat);
             needsTransform = TRUE;
         }
     }
@@ -6128,6 +6351,7 @@ ftGdiGetGlyphOutline(
         DPRINT("Rotation Trans!\n");
         IntEscapeMatrix(&rotationMat, orientation);
         FT_Matrix_Multiply(&rotationMat, &transMat);
+        FT_Matrix_Multiply(&rotationMat, &horiMat);
         needsTransform = TRUE;
     }
 
@@ -6141,6 +6365,7 @@ ftGdiGetGlyphOutline(
         extraMat.yx = FT_FixedFromFIXED(pmat2->eM12);
         extraMat.yy = FT_FixedFromFIXED(pmat2->eM22);
         FT_Matrix_Multiply(&extraMat, &transMat);
+        FT_Matrix_Multiply(&extraMat, &horiMat);
         needsTransform = TRUE;
     }
 
@@ -6191,9 +6416,9 @@ ftGdiGetGlyphOutline(
         top = (top + 63) & -64;
 
         DPRINT("Transformed box: (%d,%d - %d,%d)\n", left, top, right, bottom);
-        vec.x = ft_face->glyph->metrics.horiAdvance;
+        vec.x = bVertical ? ft_face->glyph->metrics.vertAdvance : ft_face->glyph->metrics.horiAdvance;
         vec.y = 0;
-        FT_Vector_Transform(&vec, &transMat);
+        FT_Vector_Transform(&vec, bVertical ? &horiMat : &transMat);
         if (bEmuBold)
         {
             FT_Vector vecBold;
@@ -6212,6 +6437,8 @@ ftGdiGetGlyphOutline(
         gm.gmCellIncX = (vec.x+63) >> 6;
         gm.gmCellIncY = -((vec.y+63) >> 6);
     }
+    boxLeft = left;
+    boxTop = top;
     if (iFormat == GGO_METRICS || iFormat == GGO_BITMAP)
     {
         IntGetMonoInkBox(ft_face->glyph, needsTransform ? &transMat : NULL,
@@ -6222,6 +6449,20 @@ ftGdiGetGlyphOutline(
     gm.gmBlackBoxY = (top - bottom) >> 6;
     gm.gmptGlyphOrigin.x = left >> 6;
     gm.gmptGlyphOrigin.y = top >> 6;
+    if (bVertical)
+    {
+        FT_Vector Shift;
+
+        /* The turned glyph hangs from the vertical origin, its top side bearing away */
+        if (FT_HAS_VERTICAL(ft_face))
+            Shift.x = ft_face->glyph->metrics.horiBearingY + ft_face->glyph->metrics.vertBearingY;
+        else
+            Shift.x = ft_face->glyph->metrics.vertAdvance + OtmDescent * 64;
+        Shift.y = OtmDescent * 64;
+        FT_Vector_Transform(&Shift, &horiMat);
+        gm.gmptGlyphOrigin.x = ((Shift.x + boxLeft) & -64) >> 6;
+        gm.gmptGlyphOrigin.y = ((Shift.y + boxTop + 63) & -64) >> 6;
+    }
     if (iFormat == GGO_METRICS)
     {
         if (gm.gmBlackBoxX == 0)
@@ -9802,6 +10043,8 @@ GreGetGlyphIndicesW(
             pgi[i] = DefChar;
         else if (bRaster)
             pgi[i] = pwc[i];
+        else if (FontGDI->IsVertical)
+            pgi[i] = IntGetVerticalGlyph(FontGDI->SharedFace, pgi[i]);
     }
     IntUnLockFreeType();
 
