@@ -823,6 +823,7 @@ struct dwritefactory
     IDWriteFontFallback1 *fallback;
 
     struct system_fonts_timestamp system_set_timestamp;
+    struct font_expiration *system_expiration;
     IDWriteFontSet4 *system_sets[SYSTEM_FONTSET_COUNT];
 
     IDWriteFontFileLoader *localfontfileloader;
@@ -870,6 +871,8 @@ static void factory_cleanup_fontset(struct dwritefactory *factory)
             factory->system_sets[i] = NULL;
         }
     }
+    release_font_expiration(factory->system_expiration);
+    factory->system_expiration = NULL;
 }
 
 static void release_dwritefactory(struct dwritefactory *factory)
@@ -1847,12 +1850,13 @@ static HRESULT WINAPI dwritefactory3_CreateFontFaceReference(IDWriteFactory7 *if
     return hr;
 }
 
+static const WCHAR system_fonts_key[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts";
+
 static HKEY open_fonts_key(HKEY root)
 {
     HKEY hkey = NULL;
 
-    RegOpenKeyExW(root, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
-            0, GENERIC_READ | KEY_QUERY_VALUE, &hkey);
+    RegOpenKeyExW(root, system_fonts_key, 0, GENERIC_READ | KEY_QUERY_VALUE, &hkey);
 
     return hkey;
 }
@@ -1974,6 +1978,91 @@ static void get_system_fonts_mtime(HKEY root, FILETIME *mtime)
     }
 }
 
+static void get_system_fonts_timestamp(struct system_fonts_timestamp *timestamp)
+{
+    get_system_fonts_mtime(HKEY_LOCAL_MACHINE, &timestamp->machine);
+    get_system_fonts_mtime(HKEY_CURRENT_USER, &timestamp->user);
+}
+
+static BOOL system_fonts_changed(const struct system_fonts_timestamp *current,
+        const struct system_fonts_timestamp *previous)
+{
+    return CompareFileTime(&current->machine, &previous->machine) || CompareFileTime(&current->user, &previous->user);
+}
+
+struct font_expiration *addref_font_expiration(struct font_expiration *expiration)
+{
+    if (expiration)
+        InterlockedIncrement(&expiration->refcount);
+    return expiration;
+}
+
+void release_font_expiration(struct font_expiration *expiration)
+{
+    if (!expiration || InterlockedDecrement(&expiration->refcount))
+        return;
+    if (expiration->machine_key)
+        RegCloseKey(expiration->machine_key);
+    if (expiration->user_key)
+        RegCloseKey(expiration->user_key);
+    CloseHandle(expiration->event);
+    free(expiration);
+}
+
+static HKEY watch_fonts_key(HKEY root, HANDLE event)
+{
+    DWORD filter = REG_NOTIFY_CHANGE_LAST_SET;
+    WCHAR path[ARRAY_SIZE(system_fonts_key)], *separator;
+    BOOL subtree = FALSE;
+    HKEY key;
+    LONG status;
+
+    wcscpy(path, system_fonts_key);
+    while ((status = RegOpenKeyExW(root, path, 0, KEY_NOTIFY, &key)) == ERROR_FILE_NOT_FOUND ||
+            status == ERROR_PATH_NOT_FOUND)
+    {
+        if (!(separator = wcsrchr(path, '\\')))
+            return NULL;
+        *separator = 0;
+        subtree = filter == REG_NOTIFY_CHANGE_NAME;
+        filter = REG_NOTIFY_CHANGE_NAME;
+    }
+    if (status != ERROR_SUCCESS)
+        return NULL;
+    if (RegNotifyChangeKeyValue(key, subtree, filter | REG_NOTIFY_THREAD_AGNOSTIC, event, TRUE) == ERROR_SUCCESS)
+        return key;
+    RegCloseKey(key);
+    return NULL;
+}
+
+static struct font_expiration *create_font_expiration(const struct system_fonts_timestamp *timestamp)
+{
+    struct system_fonts_timestamp current;
+    struct font_expiration *expiration;
+
+    if (!(expiration = calloc(1, sizeof(*expiration))))
+        return NULL;
+    if (!(expiration->event = CreateEventW(NULL, TRUE, FALSE, NULL)))
+    {
+        free(expiration);
+        return NULL;
+    }
+    expiration->refcount = 1;
+    expiration->machine_key = watch_fonts_key(HKEY_LOCAL_MACHINE, expiration->event);
+    expiration->user_key = watch_fonts_key(HKEY_CURRENT_USER, expiration->event);
+    if (!expiration->machine_key && !expiration->user_key)
+    {
+        release_font_expiration(expiration);
+        return NULL;
+    }
+
+    get_system_fonts_timestamp(&current);
+    if (system_fonts_changed(&current, timestamp))
+        SetEvent(expiration->event);
+
+    return expiration;
+}
+
 static int __cdecl create_system_fontset_compare(const void *left, const void *right)
 {
     const WCHAR *_l = *(WCHAR **)left, *_r = *(WCHAR **)right;
@@ -2012,23 +2101,28 @@ static void fontset_add_registered_fonts(IDWriteFontSetBuilder2 *builder, HKEY r
 static HRESULT factory_create_system_fontset(struct dwritefactory *factory, const struct system_fonts_timestamp *timestamp)
 {
     IDWriteFontSetBuilder2 *builder;
+    struct font_expiration *expiration;
     IDWriteFontSet4 *fontset;
     HRESULT hr;
 
     if (FAILED(hr = create_fontset_builder(&factory->IDWriteFactory7_iface, TRUE, &builder))) return hr;
 
+    expiration = create_font_expiration(timestamp);
     fontset_add_registered_fonts(builder, HKEY_LOCAL_MACHINE, DWRITE_FONT_SOURCE_TYPE_PER_MACHINE);
     fontset_add_registered_fonts(builder, HKEY_CURRENT_USER, DWRITE_FONT_SOURCE_TYPE_PER_USER);
 
-    hr = fontset_builder_create_cached_set(builder, &fontset);
+    hr = fontset_builder_create_cached_set(builder, expiration, &fontset);
     IDWriteFontSetBuilder2_Release(builder);
     if (SUCCEEDED(hr))
     {
         factory_cleanup_fontset(factory);
         memset(factory->system_collections, 0, sizeof(factory->system_collections));
         factory->system_set_timestamp = *timestamp;
+        factory->system_expiration = expiration;
         factory->system_sets[SYSTEM_FONTSET_LEGACY] = fontset;
     }
+    else
+        release_font_expiration(expiration);
 
     return hr;
 }
@@ -2037,13 +2131,16 @@ static HRESULT factory_refresh_system_fontsets(struct dwritefactory *factory)
 {
     struct system_fonts_timestamp timestamp;
 
-    get_system_fonts_mtime(HKEY_LOCAL_MACHINE, &timestamp.machine);
-    get_system_fonts_mtime(HKEY_CURRENT_USER, &timestamp.user);
+    get_system_fonts_timestamp(&timestamp);
 
     if (!factory->system_sets[SYSTEM_FONTSET_LEGACY] ||
-            CompareFileTime(&timestamp.machine, &factory->system_set_timestamp.machine) > 0 ||
-            CompareFileTime(&timestamp.user, &factory->system_set_timestamp.user))
+            system_fonts_changed(&timestamp, &factory->system_set_timestamp) ||
+            (factory->system_expiration && WaitForSingleObject(factory->system_expiration->event, 0) == WAIT_OBJECT_0))
+    {
+        if (factory->system_expiration)
+            SetEvent(factory->system_expiration->event);
         return factory_create_system_fontset(factory, &timestamp);
+    }
 
     return S_OK;
 }
