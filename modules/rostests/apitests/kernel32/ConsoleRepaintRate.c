@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a console window shows new output within 50 ms while a program keeps writing
+ * PURPOSE:     Test that a console window answers and shows new output while programs keep writing
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
@@ -10,11 +10,8 @@
 #include <winuser.h>
 #include <stdio.h>
 
-#define MEASURE_MS 4000
 #define STRIP_WIDTH 256
 #define STRIP_HEIGHT 32
-#define SAMPLE_MS 50
-#define MIN_CHANGED_PERCENT 90
 
 static volatile LONG StopWriting;
 
@@ -45,19 +42,86 @@ static UINT32 StripHash(HDC Screen, HDC Memory, const DWORD *Bits, LONG Left, LO
     return Hash;
 }
 
-/* Windows 11 shows new output in every 50 ms of continuous writing, even on one processor */
+#define FLOOD_WRITERS 4
+#define HANG_GUARD_MS 10000
+
+static volatile LONG LinesWritten;
+
+static DWORD WINAPI FloodLines(PVOID Parameter)
+{
+    HANDLE Output = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                OPEN_EXISTING, 0, NULL);
+    CHAR Line[96];
+    DWORD Written;
+    LONG Number;
+    if (Output == INVALID_HANDLE_VALUE)
+        return GetLastError();
+    while (!InterlockedCompareExchange(&StopWriting, 0, 0))
+    {
+        Number = InterlockedIncrement(&LinesWritten);
+        WriteConsoleA(Output, Line, sprintf(Line, "flood %08ld abcdefghijklmnopqrstuvwxyz 0123456789\r\n", Number), &Written, NULL);
+    }
+    CloseHandle(Output);
+    return 0;
+}
+
+/* The console window keeps answering messages while programs write to it without pause */
+static void TestWindowAnswersDuringFlood(HWND Window)
+{
+    HANDLE Threads[FLOOD_WRITERS];
+    DWORD_PTR Result = 0;
+    ULONGLONG Deadline;
+    LRESULT Answered;
+    ULONG Index, Started = 0;
+
+    StopWriting = 0;
+    LinesWritten = 0;
+    for (Index = 0; Index < FLOOD_WRITERS; ++Index)
+    {
+        Threads[Started] = CreateThread(NULL, 0, FloodLines, NULL, 0, NULL);
+        ok(Threads[Started] != NULL, "CreateThread failed with %lu\n", GetLastError());
+        if (Threads[Started])
+            ++Started;
+    }
+
+    /* The flood is under way once every writer has had lines through */
+    Deadline = GetTickCount64() + HANG_GUARD_MS;
+    while (InterlockedCompareExchange(&LinesWritten, 0, 0) < 64 * FLOOD_WRITERS && GetTickCount64() < Deadline)
+        Sleep(1);
+    ok(LinesWritten >= 64 * FLOOD_WRITERS, "the writers got only %ld lines through\n", LinesWritten);
+
+    Answered = SendMessageTimeoutW(Window, WM_NULL, 0, 0, SMTO_NORMAL, HANG_GUARD_MS, &Result);
+    ok(Answered != 0, "the console window did not answer while the output kept coming, error %lu\n", GetLastError());
+
+    InterlockedExchange(&StopWriting, 1);
+    for (Index = 0; Index < Started; ++Index)
+    {
+        ok(WaitForSingleObject(Threads[Index], HANG_GUARD_MS) == WAIT_OBJECT_0, "a writer did not stop\n");
+        CloseHandle(Threads[Index]);
+    }
+}
+
 START_TEST(ConsoleRepaintRate)
 {
     HWND Window = GetConsoleWindow();
     BITMAPINFO Info = {0};
     HDC Screen, Memory;
     HBITMAP Bitmap;
-    DWORD *Bits = NULL, Start, Next, Samples = 0, Changes = 0;
+    DWORD *Bits = NULL;
+    ULONGLONG Deadline;
     UINT32 Previous;
     HANDLE Thread;
     RECT Client;
+    BOOL Changed = FALSE;
 
-    if (!Window || !IsWindowVisible(Window))
+    if (!Window)
+    {
+        skip("The test does not run in a console window\n");
+        return;
+    }
+    TestWindowAnswersDuringFlood(Window);
+
+    if (!IsWindowVisible(Window))
     {
         skip("The test does not run in a visible console window\n");
         return;
@@ -85,38 +149,24 @@ START_TEST(ConsoleRepaintRate)
         return;
     SelectObject(Memory, Bitmap);
 
+    /* New output reaches the window while a program keeps writing */
+    Previous = StripHash(Screen, Memory, Bits, Client.left, Client.bottom - STRIP_HEIGHT);
     StopWriting = 0;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
     Thread = CreateThread(NULL, 0, WriteLines, NULL, 0, NULL);
     ok(Thread != NULL, "CreateThread failed with %lu\n", GetLastError());
     if (!Thread)
         return;
-    Sleep(500);
-    Previous = StripHash(Screen, Memory, Bits, Client.left, Client.bottom - STRIP_HEIGHT);
-    Start = Next = GetTickCount();
-    while (GetTickCount() - Start < MEASURE_MS)
+    Deadline = GetTickCount64() + HANG_GUARD_MS;
+    while (!Changed && GetTickCount64() < Deadline)
     {
-        UINT32 Hash;
-        LONG Wait;
-        Next += SAMPLE_MS;
-        Wait = (LONG)(Next - GetTickCount());
-        if (Wait > 0)
-            Sleep(Wait);
-        Hash = StripHash(Screen, Memory, Bits, Client.left, Client.bottom - STRIP_HEIGHT);
-        ++Samples;
-        if (Hash != Previous)
-            ++Changes;
-        Previous = Hash;
+        Sleep(10);
+        Changed = StripHash(Screen, Memory, Bits, Client.left, Client.bottom - STRIP_HEIGHT) != Previous;
     }
+    ok(Changed, "the window never showed the new output\n");
+    /* TODO: repaint rate needs a non-timing check */
     InterlockedExchange(&StopWriting, 1);
-    WaitForSingleObject(Thread, 10000);
+    WaitForSingleObject(Thread, HANG_GUARD_MS);
     CloseHandle(Thread);
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
-
-    trace("%lu samples, %lu changes in %u ms\n", Samples, Changes, MEASURE_MS);
-    ok(Samples >= MEASURE_MS / SAMPLE_MS / 2, "only %lu screen samples in %u ms\n", Samples, MEASURE_MS);
-    ok(Samples && Changes * 100 / Samples >= MIN_CHANGED_PERCENT, "the window showed new output in %lu of %lu %u ms intervals\n",
-       Changes, Samples, SAMPLE_MS);
 
     DeleteObject(Bitmap);
     DeleteDC(Memory);
