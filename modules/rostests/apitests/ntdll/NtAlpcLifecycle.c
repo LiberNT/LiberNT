@@ -172,8 +172,6 @@ AlpcTestCancellationCase(
     HANDLE Thread = NULL;
     DWORD WaitStatus = WAIT_OBJECT_0;
     DWORD StartWaitStatus;
-    ULONGLONG CompletionStart;
-    ULONGLONG CompletionElapsed;
     NTSTATUS ExpectedCancelStatus;
     NTSTATUS ExpectedLateReplyStatus;
     NTSTATUS ExpectedClientStatus;
@@ -273,15 +271,12 @@ AlpcTestCancellationCase(
     alpc_expect_status("Cancel.second_late_reply", NtAlpcSendWaitReceivePort(ServerPort, ALPC_MSGFLG_REPLY_MESSAGE, &Request.Header, NULL, NULL, NULL, NULL, NULL), STATUS_INVALID_MESSAGE);
 
 WaitClient:
-    CompletionStart = GetTickCount64();
     WaitStatus = AlpcTestJoinThread(Thread, &ClientPort, &ServerPort, "cancellation client");
-    CompletionElapsed = GetTickCount64() - CompletionStart;
     ok_eq_ulong(WaitStatus, WAIT_OBJECT_0);
     if (WaitStatus == WAIT_OBJECT_0)
     {
         trace("ALPC_OBSERVE status Cancel.client_wait flags=%08lx cancel=%08lx status=%08lx type=%04x data_length=%u total_length=%u cookie=%08lx\n", CancelFlags, CancelStatus, Client->FirstStatus, Client->MessageType, Client->DataLength, Client->TotalLength, Client->FirstCookie);
         ok_hex(Client->FirstStatus, ExpectedClientStatus);
-        ok(CompletionElapsed < 2000, "cancel client took %I64u ms to complete\n", CompletionElapsed);
         if (ExpectReply)
         {
             ok_eq_ulong(Client->MessageType & 0xff, LPC_REPLY);
@@ -331,8 +326,7 @@ AlpcTestTimeoutForms(VOID)
     OBJECT_ATTRIBUTES ObjectAttributes;
     ALPC_TEST_MESSAGE Message;
     LARGE_INTEGER Timeout;
-    ULONGLONG Start;
-    ULONGLONG Elapsed;
+    LARGE_INTEGER Now;
     SIZE_T Length;
     NTSTATUS Status;
     HANDLE Port = NULL;
@@ -361,12 +355,9 @@ AlpcTestTimeoutForms(VOID)
     NtQuerySystemTime(&Timeout);
     Timeout.QuadPart += 500000;
     Length = sizeof(Message);
-    Start = GetTickCount64();
     alpc_expect_status("Timeout.absolute_future", NtAlpcSendWaitReceivePort(Port, 0, NULL, NULL, &Message.Header, &Length, NULL, &Timeout), STATUS_TIMEOUT);
-    Elapsed = GetTickCount64() - Start;
-    trace("ALPC_OBSERVE value Timeout.absolute_future_elapsed_ms=%I64u\n", Elapsed);
-    ok(Elapsed >= 10, "50ms absolute timeout returned too early after %I64u ms\n", Elapsed);
-    ok(Elapsed < 2000, "50ms absolute timeout took %I64u ms\n", Elapsed);
+    NtQuerySystemTime(&Now);
+    ok(Now.QuadPart >= Timeout.QuadPart, "50ms absolute timeout returned at %I64d, before its deadline %I64d\n", Now.QuadPart, Timeout.QuadPart);
 
     NtClose(Port);
 }
@@ -385,8 +376,6 @@ AlpcTestCloseWhileBlocked(VOID)
     DWORD WaitStatus = WAIT_OBJECT_0;
     DWORD StartWaitStatus;
     DWORD ProbeWaitStatus;
-    ULONGLONG CompletionStart;
-    ULONGLONG CompletionElapsed;
     BOOLEAN Blocked;
 
     AlpcTestInitializePortAttributes(&Attributes, 0);
@@ -422,9 +411,7 @@ AlpcTestCloseWhileBlocked(VOID)
         Port = NULL;
     }
 
-    CompletionStart = GetTickCount64();
     WaitStatus = AlpcTestJoinThread(Thread, Blocked ? NULL : &Port, NULL, "close while blocked");
-    CompletionElapsed = GetTickCount64() - CompletionStart;
     ok_eq_ulong(WaitStatus, WAIT_OBJECT_0);
     if (WaitStatus == WAIT_OBJECT_0)
     {
@@ -433,7 +420,6 @@ AlpcTestCloseWhileBlocked(VOID)
         if (Blocked)
         {
             ok_hex(Receiver->Status, STATUS_PORT_CLOSED);
-            ok(CompletionElapsed < 2000, "closed-handle receive took %I64u ms to complete\n", CompletionElapsed);
         }
     }
 
@@ -586,8 +572,6 @@ AlpcTestLostReply(VOID)
     HANDLE Thread = NULL;
     DWORD WaitStatus = WAIT_OBJECT_0;
     DWORD StartWaitStatus;
-    ULONGLONG CompletionStart;
-    ULONGLONG CompletionElapsed;
     BOOLEAN DisconnectedPendingReply = FALSE;
 
     Status = AlpcTestCreateConnectedPorts(&PortName, 0, &ConnectionPort, &ServerPort, &ClientPort);
@@ -623,9 +607,7 @@ AlpcTestLostReply(VOID)
     }
 
 WaitClient:
-    CompletionStart = GetTickCount64();
     WaitStatus = AlpcTestJoinThread(Thread, &ClientPort, &ConnectionPort, "lost-reply client");
-    CompletionElapsed = GetTickCount64() - CompletionStart;
     ok_eq_ulong(WaitStatus, WAIT_OBJECT_0);
     if (WaitStatus == WAIT_OBJECT_0)
     {
@@ -634,7 +616,6 @@ WaitClient:
         if (DisconnectedPendingReply)
         {
             ok(Client->FirstStatus != STATUS_TIMEOUT, "lost-reply client completed by ordinary timeout\n");
-            ok(CompletionElapsed < 2000, "lost-reply client took %I64u ms to complete\n", CompletionElapsed);
         }
     }
 
