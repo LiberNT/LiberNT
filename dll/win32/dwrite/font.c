@@ -350,6 +350,9 @@ struct dwrite_fontcollection
     LONG refcount;
 
     IDWriteFactory7 *factory;
+#ifdef __REACTOS__
+    BOOL com_factory_ref; /* a system collection also holds a COM reference on the factory */
+#endif
     DWRITE_FONT_FAMILY_MODEL family_model;
     struct dwrite_fontfamily_data **family_data;
     size_t size;
@@ -510,7 +513,15 @@ struct dwrite_fontset
     unsigned int count;
 
     BOOL is_system;
+#ifdef __REACTOS__
+    BOOL cached;        /* the factory's system font set cache points at it */
+    BOOL internal_ref;  /* keeps the factory alive without a COM reference */
+#endif
 };
+
+#ifdef __REACTOS__
+static void fontset_use_internal_factory_ref(IDWriteFontSet1 *iface);
+#endif
 
 struct dwrite_fontset_builder
 {
@@ -3325,7 +3336,16 @@ static ULONG WINAPI dwritefontcollection_Release(IDWriteFontCollection3 *iface)
 
     if (!refcount)
     {
+#ifdef __REACTOS__
+        IDWriteFactory7 *factory = collection->factory;
+        BOOL com_factory_ref = collection->com_factory_ref;
+
+        factory_detach_fontcollection(factory, iface);
+        if (com_factory_ref)
+            IDWriteFactory7_Release(factory);
+#else
         factory_detach_fontcollection(collection->factory, iface);
+#endif
         for (i = 0; i < collection->count; ++i)
             release_fontfamily_data(collection->family_data[i]);
         for (i = 0; i < collection->set.count; ++i)
@@ -3509,8 +3529,15 @@ static HRESULT fontset_create_from_font_collection(struct dwrite_fontcollection 
     /* TODO: create a set for EUDC collection to have a single path for all collection types */
 
     if (collection->set.count)
-        return fontset_create_from_set(collection->factory, collection->set.entries,
+    {
+        hr = fontset_create_from_set(collection->factory, collection->set.entries,
                 collection->set.count, FALSE, (IDWriteFontSet **)fontset);
+#ifdef __REACTOS__
+        if (SUCCEEDED(hr))
+            fontset_use_internal_factory_ref(*fontset);
+#endif
+        return hr;
+    }
 
     for (i = 0; i < collection->count; ++i)
         count += collection->family_data[i]->count;
@@ -3523,6 +3550,10 @@ static HRESULT fontset_create_from_font_collection(struct dwrite_fontcollection 
             fonts[k++] = collection->family_data[i]->fonts[j];
 
     hr = fontset_create_from_font_data(collection->factory, fonts, count, fontset);
+#ifdef __REACTOS__
+    if (SUCCEEDED(hr))
+        fontset_use_internal_factory_ref(*fontset);
+#endif
 
     free(fonts);
 
@@ -3683,7 +3714,11 @@ static void init_font_collection(struct dwrite_fontcollection *collection, IDWri
     collection->IDWriteFontCollection3_iface.lpVtbl = &fontcollectionvtbl;
     collection->refcount = 1;
     collection->factory = factory;
+#ifdef __REACTOS__
+    factory_internal_addref(collection->factory);
+#else
     IDWriteFactory7_AddRef(collection->factory);
+#endif
     collection->family_model = family_model;
 }
 
@@ -5036,6 +5071,16 @@ HRESULT get_system_fontcollection(IDWriteFactory7 *factory, DWRITE_FONT_FAMILY_M
     {
         hr = create_font_collection_from_set(factory, fontset, family_model, &IID_IDWriteFontCollection, (void **)collection);
         IDWriteFontSet_Release(fontset);
+#ifdef __REACTOS__
+        if (SUCCEEDED(hr))
+        {
+            struct dwrite_fontcollection *object = impl_from_IDWriteFontCollection3((IDWriteFontCollection3 *)*collection);
+
+            assert(!object->com_factory_ref);
+            IDWriteFactory7_AddRef(factory);
+            object->com_factory_ref = TRUE;
+        }
+#endif
     }
 
     return hr;
@@ -5143,6 +5188,11 @@ HRESULT get_eudc_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3
         return E_OUTOFMEMORY;
 
     init_font_collection(collection, factory, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE);
+#ifdef __REACTOS__
+    /* The EUDC collection holds a COM reference on the factory like the system collection */
+    IDWriteFactory7_AddRef(factory);
+    collection->com_factory_ref = TRUE;
+#endif
 
     *ret = &collection->IDWriteFontCollection3_iface;
 
@@ -7770,7 +7820,16 @@ static ULONG WINAPI dwritefontset_Release(IDWriteFontSet3 *iface)
 
     if (!refcount)
     {
+#ifdef __REACTOS__
+        if (set->cached)
+            factory_detach_system_fontset(set->factory, (IDWriteFontSet *)iface);
+        if (set->internal_ref)
+            factory_internal_release(set->factory);
+        else
+            IDWriteFactory7_Release(set->factory);
+#else
         IDWriteFactory7_Release(set->factory);
+#endif
         for (i = 0; i < set->count; ++i)
             release_fontset_entry(set->entries[i]);
         free(set->entries);
@@ -8256,6 +8315,35 @@ static void init_fontset(struct dwrite_fontset *object, IDWriteFactory7 *factory
     object->count = count;
     object->is_system = is_system;
 }
+
+#ifdef __REACTOS__
+void fontset_mark_cached(IDWriteFontSet *iface)
+{
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3((IDWriteFontSet3 *)iface);
+
+    set->cached = TRUE;
+}
+
+/* Takes back an AddRef that reached a set whose last reference was already released */
+void fontset_undo_revival(IDWriteFontSet *iface)
+{
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3((IDWriteFontSet3 *)iface);
+    LONG refcount = InterlockedDecrement(&set->refcount);
+
+    assert(refcount == 0);
+}
+
+/* A font set made from a collection keeps the factory alive without a COM reference */
+static void fontset_use_internal_factory_ref(IDWriteFontSet1 *iface)
+{
+    struct dwrite_fontset *set = impl_from_IDWriteFontSet3((IDWriteFontSet3 *)iface);
+
+    assert(!set->internal_ref);
+    factory_internal_addref(set->factory);
+    IDWriteFactory7_Release(set->factory);
+    set->internal_ref = TRUE;
+}
+#endif
 
 HRESULT fontset_create_from_set(IDWriteFactory7 *factory, struct dwrite_fontset_entry **src_entries,
         unsigned int count, BOOL is_system, IDWriteFontSet **ret)

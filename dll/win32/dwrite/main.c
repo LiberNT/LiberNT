@@ -20,6 +20,9 @@
 
 #define COBJMACROS
 
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 #include <stdarg.h>
 #include <math.h>
 
@@ -602,6 +605,11 @@ struct dwritefactory
     IDWriteFactory7 IDWriteFactory7_iface;
     IDWriteFontDownloadQueue IDWriteFontDownloadQueue_iface;
     LONG refcount;
+#ifdef __REACTOS__
+    /* COM references plus the references objects hold without counting in refcount */
+    LONG lifetime;
+    IDWriteFontSet *system_fontset;
+#endif
 
     IDWriteFontCollection *system_collections[DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE + 1];
     IDWriteFontCollection1 *eudc_collection;
@@ -791,6 +799,9 @@ static ULONG WINAPI dwritefactory_AddRef(IDWriteFactory7 *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
+#ifdef __REACTOS__
+    InterlockedIncrement(&factory->lifetime);
+#endif
     return refcount;
 }
 
@@ -801,11 +812,49 @@ static ULONG WINAPI dwritefactory_Release(IDWriteFactory7 *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
+#ifdef __REACTOS__
+    assert(refcount != ~0u);
+    if (!InterlockedDecrement(&factory->lifetime))
+        release_dwritefactory(factory);
+#else
     if (!refcount)
         release_dwritefactory(factory);
+#endif
 
     return refcount;
 }
+
+#ifdef __REACTOS__
+/* Collections and the font sets made from them keep the factory alive without a COM reference */
+void factory_internal_addref(IDWriteFactory7 *iface)
+{
+    struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+    LONG lifetime = InterlockedIncrement(&factory->lifetime);
+
+    assert(lifetime > 1);
+}
+
+void factory_internal_release(IDWriteFactory7 *iface)
+{
+    struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+    LONG lifetime = InterlockedDecrement(&factory->lifetime);
+
+    assert(lifetime >= 0);
+    if (!lifetime)
+        release_dwritefactory(factory);
+}
+
+/* The system font set is cached without a reference; its last release clears the cache */
+void factory_detach_system_fontset(IDWriteFactory7 *iface, IDWriteFontSet *fontset)
+{
+    struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
+
+    EnterCriticalSection(&factory->cs);
+    if (factory->system_fontset == fontset)
+        factory->system_fontset = NULL;
+    LeaveCriticalSection(&factory->cs);
+}
+#endif
 
 static HRESULT WINAPI dwritefactory_GetSystemFontCollection(IDWriteFactory7 *iface,
         IDWriteFontCollection **collection, BOOL check_for_updates)
@@ -1765,12 +1814,41 @@ HRESULT create_system_fontset(IDWriteFactory7 *factory_iface, REFIID riid, void 
     EnterCriticalSection(&factory->cs);
 
     if (CompareFileTime(&timestamp, &factory->system_set.timestamp) > 0)
+    {
         hr = factory_create_system_fontset(factory, &timestamp);
+#ifdef __REACTOS__
+        factory->system_fontset = NULL;
+#endif
+    }
+
+#ifdef __REACTOS__
+    /* A cached set whose count already dropped to zero is being destroyed and is not handed out again */
+    if (SUCCEEDED(hr) && factory->system_fontset)
+    {
+        if (IDWriteFontSet_AddRef(factory->system_fontset) > 1)
+        {
+            fontset = factory->system_fontset;
+            LeaveCriticalSection(&factory->cs);
+            hr = IDWriteFontSet_QueryInterface(fontset, riid, obj);
+            IDWriteFontSet_Release(fontset);
+            return hr;
+        }
+        fontset_undo_revival(factory->system_fontset);
+        factory->system_fontset = NULL;
+    }
+#endif
 
     if (SUCCEEDED(hr))
     {
         hr = fontset_create_from_set(factory_iface, factory->system_set.entries,
                 factory->system_set.count, TRUE, &fontset);
+#ifdef __REACTOS__
+        if (SUCCEEDED(hr))
+        {
+            fontset_mark_cached(fontset);
+            factory->system_fontset = fontset;
+        }
+#endif
     }
 
     LeaveCriticalSection(&factory->cs);
@@ -2317,6 +2395,9 @@ static void init_dwritefactory(struct dwritefactory *factory, DWRITE_FACTORY_TYP
             &shareddwritefactoryvtbl : &dwritefactoryvtbl;
     factory->IDWriteFontDownloadQueue_iface.lpVtbl = &dwritefontdownloadqueue_vtbl;
     factory->refcount = 1;
+#ifdef __REACTOS__
+    factory->lifetime = 1;
+#endif
     factory->localfontfileloader = get_local_fontfile_loader();
 
     list_init(&factory->collection_loaders);
@@ -2335,7 +2416,11 @@ void factory_detach_fontcollection(IDWriteFactory7 *iface, IDWriteFontCollection
     for (i = 0; i < ARRAY_SIZE(factory->system_collections); ++i)
         InterlockedCompareExchangePointer((void **)&factory->system_collections[i], NULL, collection);
     InterlockedCompareExchangePointer((void **)&factory->eudc_collection, NULL, collection);
+#ifdef __REACTOS__
+    factory_internal_release(iface);
+#else
     IDWriteFactory7_Release(iface);
+#endif
 }
 
 void factory_detach_gdiinterop(IDWriteFactory7 *iface, IDWriteGdiInterop1 *interop)
