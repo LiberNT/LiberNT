@@ -4558,6 +4558,43 @@ static HRESULT WINAPI dwritetextlayout_HitTestTextPosition(IDWriteTextLayout4 *i
 
     position = min(position, layout->length);
 
+#ifdef __REACTOS__
+    /* Text on lines that do not fit in the layout height is trimmed away and reported as one box */
+    if (layout->format.trimming.granularity != DWRITE_TRIMMING_GRANULARITY_NONE && position < layout->length)
+    {
+        struct layout_line *trim_line;
+        UINT32 line_start = 0;
+        float top = layout->metrics.top;
+        BOOL first = TRUE;
+
+        LIST_FOR_EACH_ENTRY(trim_line, &layout->lines, struct layout_line, entry)
+        {
+            if (!first && top + trim_line->metrics.height > layout->metrics.layoutHeight)
+            {
+                if (position >= line_start)
+                {
+                    metrics->textPosition = line_start;
+                    metrics->length = layout->length - line_start;
+                    metrics->left = 0.0f;
+                    metrics->top = top;
+                    metrics->width = 0.0f;
+                    metrics->height = 0.0f;
+                    metrics->bidiLevel = layout->format.readingdir == DWRITE_READING_DIRECTION_RIGHT_TO_LEFT ? 1 : 0;
+                    metrics->isText = TRUE;
+                    metrics->isTrimmed = TRUE;
+                    *point_x = metrics->left;
+                    *point_y = metrics->top;
+                    return S_OK;
+                }
+                break;
+            }
+            first = FALSE;
+            line_start += trim_line->metrics.length;
+            top += trim_line->metrics.height;
+        }
+    }
+#endif
+
     if (position == layout->length)
     {
         struct layout_line *line = LIST_ENTRY(list_tail(&layout->lines), struct layout_line, entry);
